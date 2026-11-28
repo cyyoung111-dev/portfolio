@@ -235,6 +235,10 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
     ||['WRITE_REQUIRED','NOT_CREATED'].includes(d.snapshotState));
   const hasDerivedProof=hasCompleteFundDerivedProof;
   const beforeDerived=await valuation();
+  // Preview explicitly excludes zero-unit rows. Every already stored active
+  // source date must be present in valuation proof, not just new imports.
+  if(preview.identical.some(row=>!beforeDerived.some(d=>d.date===row.date)))
+    throw Error('NAV_DERIVED_READBACK_UNVERIFIED');
   const candidateDates=new Set(candidates.map(d=>d.date));
   const confirmedCandidate=d=>d?.navState==='EXISTING_CONFIRMED'
     &&d.valuationRequired===true&&d.unitsApplied===true&&d.reconciled===true;
