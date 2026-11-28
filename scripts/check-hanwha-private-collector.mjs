@@ -181,7 +181,7 @@ assert.equal(isRecentUnpublishedHanwhaCloseDay(waitingRow,{...grace,today:'2026-
 assert.equal(isRecentUnpublishedHanwhaCloseDay(waitingRow,{...grace,
  latestPublishedDate:waitingDate}),false,'published-but-not-imported must fail');
 function recentUnpublishedFixture({publicationExpected=true,unitsApplied=true,
- reconciled=true,sourceDate='2026-11-12',navState='NAV_MISSING'}={}){
+ reconciled=true,sourceDate='2026-11-12',navState='NAV_MISSING',missingStored=false}={}){
  const actionLog=[],navWrites=[];
  const fetchImpl=async(destination,opts={})=>{
   const host=new URL(destination).hostname;
@@ -205,9 +205,10 @@ function recentUnpublishedFixture({publicationExpected=true,unitsApplied=true,
    identical:[{date:sourceDate,existingNav:1999.32,uploadedNav:1999.32}]
   })};
   if(p.action==='getFundValuationStatus')return {ok:true,json:async()=>({
-   status:'ok',fundResults:{F00001:{dates:[{
-    ...waitingRow,publicationExpected,unitsApplied,reconciled,navState
-   }]}}
+   status:'ok',fundResults:{F00001:{dates:[
+    ...(!missingStored&&sourceDate!==waitingDate?[{...waitingRow,date:sourceDate,navState:'EXISTING_CONFIRMED',evaluationState:'EXISTING_VALID',snapshotState:'EXISTING_VALID'}]:[]),
+    {...waitingRow,publicationExpected,unitsApplied,reconciled,navState}
+   ]}}
   })};
   if(p.action==='collectHanwhaFundNav'){
    navWrites.push(p.mode);
@@ -248,6 +249,11 @@ for(const options of [
   /HANWHA_DERIVED_NAV_UNVERIFIED/,
   'Tuesday delayed Friday NAV must not be silently accepted indefinitely');
  assert.deepEqual(f.navWrites,[]);
+}
+{
+ const f=recentUnpublishedFixture({missingStored:true});
+ await assert.rejects(()=>runDeferred(f),/HANWHA_DERIVED_READBACK_UNVERIFIED/);
+ assert.deepEqual(f.navWrites,[],'missing stored date cannot pass through publication grace');
 }
 console.log(JSON.stringify({kind:'HANWHA_RECENT_NAV_GRACE_OFFLINE_PASS',
  scenarios:16,financeWrites:0,gasDeployments:0,telegramSends:0}));
