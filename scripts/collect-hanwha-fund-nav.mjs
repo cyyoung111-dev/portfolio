@@ -224,6 +224,10 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
    return items;
  };
  const beforeDerived=await valuation();
+ // The append-only preview rejects zero-unit rows for this fund.
+ // A missing persisted NAV date is not a successful empty valuation.
+ if(preview.identical.some(row=>!beforeDerived.some(d=>d.date===row.date)))
+   throw Error('HANWHA_DERIVED_READBACK_UNVERIFIED');
  const candidateDates=new Set(candidates.map(d=>d.date));
  const confirmedCandidate=d=>d?.navState==='EXISTING_CONFIRMED'
    &&d.valuationRequired===true&&d.unitsApplied===true&&d.reconciled===true;

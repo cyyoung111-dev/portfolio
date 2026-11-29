@@ -881,7 +881,7 @@ console.log('Incomplete close client: authentication, explicit schedule, bounded
    if(p.action==='getFundValuationStatus'){
      checks++;
      const first=row();
-     const dates=options.duplicate?[first,first]:
+     const dates=options.missing?[]:options.duplicate?[first,first]:
        [{...first,...(refreshes?{evaluationState:'EXISTING_VALID',snapshotState:'EXISTING_VALID'}:{})}];
      return {ok:true,json:async()=>({status:'ok',fundResults:{F00002:{dates}}})};
    }
@@ -926,6 +926,9 @@ console.log('Incomplete close client: authentication, explicit schedule, bounded
     error=>error?.message===reason);
   assert.equal(f.refreshes,0,'unverified source or units never initiate a write');
  }
+ const missing=makeCase({missing:true});
+ await assert.rejects(()=>run({...args,fetchImpl:missing.fetchImpl}),/NAV_DERIVED_READBACK_UNVERIFIED/);
+ assert.equal(missing.refreshes,0,'stored NAV without valuation date cannot pass or write');
  const duplicate=makeCase({duplicate:true});
  await assert.rejects(()=>run({...args,fetchImpl:duplicate.fetchImpl}),/NAV_DERIVED_SCHEMA/);
  assert.equal(duplicate.refreshes,0);
@@ -972,7 +975,7 @@ console.log('Incomplete close client: authentication, explicit schedule, bounded
        status:'ok',code:'F00002',candidates:[],updates:[],warnings:[],errors:[],duplicates:[],zeroUnits:[],
        identical:JSON.parse(p.data).rows.map(r=>({date:r.date,existingNav:r.nav,uploadedNav:r.nav}))})};
      if(p.action==='getFundValuationStatus')return {ok:true,json:async()=>({
-       status:'ok',fundResults:{F00002:{dates:[state]}}})};
+       status:'ok',fundResults:{F00002:{dates:[...source.map(r=>r.gijunYmd.replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3')).filter(date=>date!==state.date).map(date=>({...day,date,navState:'EXISTING_CONFIRMED',evaluationState:'EXISTING_VALID',snapshotState:'EXISTING_VALID'})),state]}}})};
      throw Error('MUST_NOT_CALL_FINANCE_WRITE');
    }
  });
