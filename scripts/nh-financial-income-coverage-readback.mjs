@@ -17,7 +17,7 @@ export function assessNhFinancialCoverage(d,{expectedVersion='9.303',asOf}={}){
  d.readOnly!==true||d.diagnosticOnly!==true||d.accountListVerified!==true||
  (d.annualIncomeVerified!==undefined&&d.annualIncomeVerified!==false)||
  ['tokenIssued','bearerExposed','financialOriginalWritten','financialTaxClassificationVerified','accountTaxTypeVerified','fullYearCoverage'].some(k=>d[k]!==false))fail();
- const newer=expectedVersion==='9.304'||expectedVersion==='9.305';
+ const newer=['9.304','9.305','9.306'].includes(expectedVersion);
  const rejectedForVersion=new Set([...rejected,...(newer?['CONTINUATION_UNVERIFIED']:[])]);
  const today=date(d.asOf);if(asOf!==undefined&&d.asOf!==asOf)fail();
  const month=today.getUTCMonth()+1,year=today.getUTCFullYear();

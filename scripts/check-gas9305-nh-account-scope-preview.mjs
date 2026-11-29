@@ -184,3 +184,21 @@ console.log('PASS: 9.305 NH coverage readback, bounded 01 scope, no-data warning
 
 console.log('PASS: 9.305 candidate, account-types-only, no transaction routes, no token issuance, no identifiers or tax assertions');
 console.log('GAS9305_SOURCE_PREVIEW '+JSON.stringify(manifest));
+
+// 9.306 inherits the 9.305 NH response contracts; its composer only
+// changes the response version for these endpoints. Require explicit version.
+const {composeGas9306NavRefreshPreview}=await import('./compose-gas9306-nav-refresh-preview.mjs');
+const {candidate:nav9306}=composeGas9306NavRefreshPreview();
+assert.match(nav9306,/gasVersion:'9\.306',mode:'ACCOUNT_SCOPE_ONLY'/);
+const scope9306={...normal.result,gasVersion:'9.306'};
+assert.equal(assessNhAccountScope(scope9306,{expectedVersion:'9.306'}).gasVersion,'9.306');
+assert.throws(()=>assessNhAccountScope(scope9306),/NH_ACCOUNT_SCOPE_UNVERIFIED/);
+assert.throws(()=>assessNhAccountScope({...scope9306,transactionQueries:1},{expectedVersion:'9.306'}),/NH_ACCOUNT_SCOPE_UNVERIFIED/);
+const covered9306={...liveCoverage,gasVersion:'9.306'};
+const coverage9306=assessNhFinancialCoverage(covered9306,{expectedVersion:'9.306',asOf:'20261119'});
+assert.equal(coverage9306.contractStatus,coverage.contractStatus);
+assert.equal(coverage9306.annualIncomeVerified,false);
+assert.throws(()=>assessNhFinancialCoverage(covered9306,{expectedVersion:'9.305'}),/NH_FINANCE_COVERAGE_UNVERIFIED/);
+const noPagination={...covered9306,windows:covered9306.windows.map(({pagination,...rest})=>rest)};
+assert.throws(()=>assessNhFinancialCoverage(noPagination,{expectedVersion:'9.306'}),/NH_FINANCE_COVERAGE_UNVERIFIED/);
+console.log('NH 9.306 inherited coverage and account scope readback contracts PASS');
