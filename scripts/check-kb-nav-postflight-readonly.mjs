@@ -816,3 +816,44 @@ const neither=structuredClone(exampleArchive);
 for(const f of neither.funds)f.anchorState='UNVERIFIED';
 await assert.rejects(()=>previewCrosscheckedNav({...candidateOptions,archive:neither,fetchImpl:async()=>assert.fail('no eligible fund must not call GAS')}),/NAV_CANDIDATE_CROSSCHECK_UNVERIFIED/);
 console.log('NAV crosschecked candidate exact-class and read-only GAS preview PASS');
+
+// The captured archive is byte-pinned. Historical evidence is NOT accepted
+// by the same-day source adapter or the private collector.
+const {HISTORICAL_NAV_ARCHIVE_PATH}=await import('./preview-crosschecked-nav-readonly.mjs');
+const historicalBytes=fs.readFileSync(HISTORICAL_NAV_ARCHIVE_PATH);
+const historicalArchive=JSON.parse(historicalBytes);
+assert.throws(()=>selectCrosscheckedCandidate(historicalArchive,'F00002','2026-11-30'),/NAV_CANDIDATE_ARCHIVE_UNVERIFIED/);
+let historicalCalls=[];
+const historicalOptions={...candidateOptions,historicalBytes,now:new Date('2026-11-30T08:00:00+09:00'),
+ fetchImpl:async(dest,opts)=>{
+  const action=opts.body.get('action');historicalCalls.push(action);
+  if(action==='getAutomationStatus')return {ok:true,json:async()=>opts.body.get('accessToken')==='test-candidate-token'
+   ?{status:'ok',gasVersion:'9.305',automation:{closeRun:{runDate:'2026-11-29'}}}
+   :{status:'error',message:'인증 실패'}};
+  assert.equal(action,'previewFundNavImport');
+  const input=JSON.parse(opts.body.get('data'));
+  assert.equal(input.appendOnly,true);assert.equal(input.ackWarnings,false);assert.equal(input.rows.length,5);
+  return {ok:true,json:async()=>({status:'ok',code:input.code,
+   identical:input.rows.slice(0,2).map(r=>({date:r.date,existingNav:r.nav,uploadedNav:r.nav})),
+   candidates:input.rows.slice(2),updates:[],warnings:[],errors:[],duplicates:[],zeroUnits:[]})};
+ }};
+const historicalResult=await previewCrosscheckedNav(historicalOptions);
+assert.equal(historicalResult.historicalOnly,true);
+assert.equal(historicalResult.evidenceDay,'2026-11-27');
+assert.equal(historicalResult.asOfKst,'2026-11-30');
+assert.equal(historicalResult.latestNavVerified,false);
+assert.equal(historicalResult.importAuthorized,false);
+assert.equal(historicalResult.financialWrites,0);
+assert.ok(historicalResult.results.every(r=>r.identicalCount===2&&r.candidateCount===3));
+assert.deepEqual(historicalCalls,['getAutomationStatus','getAutomationStatus','previewFundNavImport','previewFundNavImport']);
+for(const change of [
+ {historicalBytes:Buffer.concat([historicalBytes,Buffer.from(' ')])},
+ {now:new Date('2026-12-05T08:00:00+09:00')},
+ {now:new Date('2026-11-26T08:00:00+09:00')}
+])await assert.rejects(()=>previewCrosscheckedNav({...historicalOptions,...change,fetchImpl:async()=>assert.fail('invalid historical evidence must not contact GAS')}),/NAV_CANDIDATE_HISTORICAL_/);
+const historicalJob=workflow.jobs['historical-candidate-preview-readonly'];
+assert.match(historicalJob.if,/github.event_name == 'push'/);
+assert.match(historicalJob.if,/github.run_attempt == 1/);
+assert.match(historicalJob.steps.at(-1).run,/--historical-20261127/);
+assert.doesNotMatch(JSON.stringify(historicalJob),/--apply|collectKbFundNav|collectHanwhaFundNav/);
+console.log('NAV historical artifact pin, bounded read-only preview, no stale source promotion PASS');
