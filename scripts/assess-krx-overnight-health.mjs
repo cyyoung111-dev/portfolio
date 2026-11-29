@@ -3,6 +3,7 @@
 // diagnose-backfill-status.mjs. Never call a GAS write endpoint or log secrets.
 import fs from 'node:fs';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
+import {usSessionStatus} from './us-market-session-calendar.mjs';
 
 // The prior READ_ONLY sanitizer already classifies these values; never
 // forward free-form GAS exception text or an unrecognized reason to logs.
@@ -182,11 +183,21 @@ function isolatedFundWarningAfterCompleteKrx(data,{now,issues,slots}) {
    ||c.closeErrorPresent!==false||c.closeErrorCount!==0
    ||c.runStale!==false||c.snapshotStale!==false
    ||c.krxPublicationWaiting===true)return false;
- const actualLastSession=previousOpenKrxDate(kstDay(now));
- return date===actualLastSession
-   &&['expectedRunDate','expectedSnapshotDate'].every(k=>c[k]===date)
-   &&['officialKrxPriceHistoryLastDate','snapshotLastDate',
-      'priceHistoryLastDate'].every(k=>data[k]===date);
+ const today=kstDay(now), actualLastSession=previousOpenKrxDate(today);
+ if(!actualLastSession||!['expectedRunDate','expectedSnapshotDate'].every(k=>c[k]===date)
+   ||data.officialKrxPriceHistoryLastDate!==actualLastSession
+   ||data.snapshotLastDate!==date||data.priceHistoryLastDate!==date)return false;
+ if(date===actualLastSession)return true;
+ // A Friday US session can complete the Saturday KST mixed-asset close.
+ // Limit the exception to Sunday, with exact Friday KRX/US sessions and
+ // Saturday stored/expected dates. No stale or unknown session waiver.
+ const saturday=previousDay(today), friday=previousDay(saturday);
+ return new Date(today+'T00:00:00Z').getUTCDay()===0
+   &&date===saturday&&actualLastSession===friday
+   &&krxSessionStatus(today)==='CLOSED'&&krxSessionStatus(saturday)==='CLOSED'
+   &&usSessionStatus(friday)==='OPEN'
+   &&data.tradeSnapshotWorkerLastResult?.status==='IDLE'
+   &&data.tradeSnapshotWorkerTriggerAudit?.clockReady===true;
 }
 // Weekend/holiday recovery may leave a non-terminal KRX PRICE marker when
 // no Korean regular session existed. A later US close can legitimately create
@@ -374,7 +385,12 @@ export function assessKrxOvernightHealth(data,{now=new Date()}={}) {
     isolatedFundWarning,
     issues,
     closeSavedCompleteButOverallNonNormal:completedButNonNormal,
-    snapshotDateAlignment,alertFocus:isolatedFundWarning
+    snapshotDateAlignment,
+    // Dates are sanitized; expose the exact alignment inputs for future audits.
+    expectedCloseRunDate:safeRunDate(data.close?.expectedRunDate),
+    expectedSnapshotDate:safeRunDate(data.close?.expectedSnapshotDate),
+    priceHistoryLastDate:safeRunDate(data.priceHistoryLastDate),
+    alertFocus:isolatedFundWarning
       ?'KRX_COMPLETE_FUND_NAV_WARNING_SEPARATE_REVIEW'
       :nonTradingCloseHold?'NO_KRX_SESSION_CLOSE_FINALITY_UNVERIFIED'
       :alertFocus,

@@ -615,3 +615,52 @@ console.log('KRX overnight health: read-only contract, queued/failed/mismatched/
 }
 
 console.log('KRX nightly known fund NAV warning split: 33 fail-closed gates PASS');
+
+ // #734: Sunday 11/29 real mixed-asset CLOSE shape. This is a KRX-only
+ // qualified result, not a verified NAV or per-code Snapshot.
+ {
+  const friday='2026-11-27',saturday='2026-11-28',sunday='2026-11-29';
+  const close=summarizeCloseStatus({
+   portfolioClose:{runDate:saturday,priceOk:true,fundOk:true,errors:[]},
+   closeRun:{state:'COMPLETE',stage:'COMPLETE',runDate:saturday},
+   fundAttempt:{date:saturday,state:'DONE'},portfolioCloseLastError:'',fundLastError:'',
+   fundLastWarning:'NAV_MISSING',portfolioCloseRunStale:false,snapshotStale:false,
+   expectedPortfolioCloseRunDate:saturday,expectedSnapshotDate:saturday
+  });
+  const input={...good,gasVersion:'9.305',overallStatus:'WARNING',
+   fundWarningClass:'NAV_PUBLICATION_OR_INPUT_PENDING',
+   officialKrxPriceHistoryLastDate:friday,snapshotLastDate:saturday,priceHistoryLastDate:saturday,
+   historical2310:slot(saturday,'NO_WORK'),historical0030:slot(sunday,'NO_WORK'),
+   tradeSnapshotDeferredCount:0,tradeSnapshotWorkerLastResult:{status:'IDLE'},
+   tradeSnapshotWorkerTriggerAudit:{clockReady:true},
+   latestBackfill:{attempted:false,ok:null},latestHistoricalBackfill:{attempted:true,ok:true},close};
+  const read=x=>assessKrxOvernightHealth(x,{now:new Date('2026-11-29T07:55:00+09:00')});
+  const result=read(input);
+  assert.equal(result.status,'KRX_COMPLETE_FUND_NAV_WARNING_UNVERIFIED');
+  assert.equal(result.snapshotDateAlignment,'SNAPSHOT_AHEAD_OF_KRX');
+  assert.equal(result.rawOverallStatus,'WARNING');
+  assert.equal(result.workerCheckpointEvidence.snapshotIntegrityVerified,false);
+  assert.equal(result.expectedCloseRunDate,saturday);
+  assert.equal(result.expectedSnapshotDate,saturday);
+  assert.equal(result.priceHistoryLastDate,saturday);
+  for(const change of [
+   {officialKrxPriceHistoryLastDate:'2026-11-26'},
+   {priceHistoryLastDate:friday},{snapshotLastDate:friday},
+   {close:{...close,expectedRunDate:friday}},{close:{...close,expectedSnapshotDate:friday}},
+   {close:{...close,fundErrorPresent:true}},{close:{...close,runStale:true}},
+   {tradeSnapshotWorkerLastResult:{status:'RUNNING'}},
+   {tradeSnapshotWorkerTriggerAudit:{clockReady:false}},
+   {pendingCount:1,pendingDates:[saturday]},
+   {historical0030:slot(sunday,'FAILED')},{overallStatus:'ERROR'}
+  ])assert.equal(read({...input,...change}).status,'ACTION_REQUIRED');
+  // July 3 is a US full equity holiday. Even with dates aligned, the
+  // Friday-US-close explanation cannot be used.
+  const hFri='2026-07-03',hSat='2026-07-04',hSun='2026-07-05';
+  const holiday={...input,officialKrxPriceHistoryLastDate:hFri,
+   snapshotLastDate:hSat,priceHistoryLastDate:hSat,
+   historical2310:slot(hSat,'NO_WORK'),historical0030:slot(hSun,'NO_WORK'),
+   close:{...close,runDate:hSat,summaryRunDate:hSat,fundAttemptDate:hSat,
+    expectedRunDate:hSat,expectedSnapshotDate:hSat}};
+  assert.equal(assessKrxOvernightHealth(holiday,{now:new Date(hSun+'T07:55:00+09:00')}).status,'ACTION_REQUIRED');
+  console.log('KRX_SUNDAY_MIXED_ASSET_CLOSE_WARNING_SPLIT_PASS');
+ }
