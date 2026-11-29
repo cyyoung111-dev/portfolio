@@ -321,7 +321,8 @@ assert.deepEqual(workflow.on.push.paths,[
  '.github/workflows/kb-fund-nav-collect.yml',
  'scripts/collect-kb-fund-nav.mjs',
  'scripts/collect-hanwha-public-nav.mjs',
- 'scripts/collect-fidelity-public-nav.mjs'
+ 'scripts/collect-fidelity-public-nav.mjs',
+ 'ops/evidence/nav-public-20261127-run45921712796-artifact15164915222.json'
 ]);
 for(const name of ['source-public','collect','hanwha-collect','postflight-readonly']){
  const guard=workflow.jobs[name].if;
