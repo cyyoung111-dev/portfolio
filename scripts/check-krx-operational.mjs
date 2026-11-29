@@ -804,7 +804,8 @@ console.log('Incomplete close client: authentication, explicit schedule, bounded
   '.github/workflows/kb-fund-nav-collect.yml',
   'scripts/collect-kb-fund-nav.mjs',
   'scripts/collect-hanwha-public-nav.mjs',
-  'scripts/collect-fidelity-public-nav.mjs'
+  'scripts/collect-fidelity-public-nav.mjs',
+  'ops/evidence/nav-public-20261127-run45921712796-artifact15164915222.json'
  ]});
  assert.match(parsed.jobs['source-public'].if,/github.event_name == 'push'/);
  assert.doesNotMatch(parsed.jobs.collect.if,/github.event_name == 'push'/,'no private GAS deployment or import from push');

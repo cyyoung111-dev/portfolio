@@ -22,6 +22,7 @@ on:
       - 'scripts/collect-kb-fund-nav.mjs'
       - 'scripts/collect-hanwha-public-nav.mjs'
       - 'scripts/collect-fidelity-public-nav.mjs'
+      - 'ops/evidence/nav-public-20261127-run45921712796-artifact15164915222.json'
 permissions:
   contents: read
 concurrency:
@@ -303,3 +304,37 @@ jobs:
           GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
           GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
         run: node scripts/audit-kb-nav-postflight-readonly.mjs --both
+
+  # One-time historical evidence readback only when the pinned public archive
+  # is added to trusted main. Never a private collector, retry or new schedule.
+  historical-candidate-preview-readonly:
+    if: github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.run_attempt == 1
+    environment: portfolio-production-gas
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Admit only the newly added immutable archive
+        id: historical
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          path='ops/evidence/nav-public-20261127-run45921712796-artifact15164915222.json'
+          if [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BEFORE_SHA^{commit}" && ! git cat-file -e "$BEFORE_SHA:$path" 2>/dev/null && git cat-file -e "HEAD:$path"; then
+            echo 'admitted=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'admitted=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Reconcile historical NAV archive with existing GAS preview only
+        if: steps.historical.outputs.admitted == 'true'
+        env:
+          GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
+          GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
+        run: node scripts/preview-crosschecked-nav-readonly.mjs --historical-20261127
