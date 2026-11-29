@@ -2,15 +2,29 @@
 // No import, refresh, close resume, deployment or financial writes.
 import {pathToFileURL} from 'node:url';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {assessCandidateEligibility,safeCandidateFailure} from './nav-crosschecked-candidate.mjs';
 import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
 import {supportsPublishedFundNavGasVersion} from './issue860-fund-nav-release-compat.mjs';
 
-export async function previewCrosscheckedNav({archive,url,token,now=new Date(),fetchImpl=fetch}={}){
+// Historical evidence is deliberately pinned to the exact downloaded public
+// artifact, not a generic stale-source exception or a Writer input.
+export const HISTORICAL_NAV_ARCHIVE_PATH='ops/evidence/nav-public-20261127-run45921712796-artifact15164915222.json';
+const HISTORICAL_SHA256='69bd4479211046dd28c17de40d4ff3ab88e648c6d6adf308a8504ea82ac7c29e';
+export async function previewCrosscheckedNav({archive,url,token,now=new Date(),fetchImpl=fetch,historicalBytes}={}){
  const endpoint=validateWebAppUrl(url);
  if(typeof token!=='string'||!token.trim())throw Error('NAV_CANDIDATE_AUTH_MISSING');
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
- const {sources,failures}=assessCandidateEligibility(archive,today);
+ let evidenceDay=today;
+ if(historicalBytes!==undefined){
+  if(!Buffer.isBuffer(historicalBytes)||createHash('sha256').update(historicalBytes).digest('hex')!==HISTORICAL_SHA256)
+   throw Error('NAV_CANDIDATE_HISTORICAL_DIGEST_UNVERIFIED');
+  archive=JSON.parse(historicalBytes.toString('utf8'));
+  evidenceDay=archive.asOfKst;
+  const age=(Date.parse(today)-Date.parse(evidenceDay))/86400000;
+  if(!Number.isSafeInteger(age)||age<0||age>7)throw Error('NAV_CANDIDATE_HISTORICAL_WINDOW_UNVERIFIED');
+ }
+ const {sources,failures}=assessCandidateEligibility(archive,evidenceDay);
  if(!sources.length)throw Error(failures[0]?.reason||'NAV_CANDIDATE_ARCHIVE_UNVERIFIED');
  const request=async(action,args={},credential=token)=>{
   if(!['getAutomationStatus','previewFundNavImport'].includes(action))throw Error('NAV_CANDIDATE_READ_ONLY');
@@ -64,13 +78,16 @@ export async function previewCrosscheckedNav({archive,url,token,now=new Date(),f
  }
  if(!results.length)throw Error(failures[0]?.reason||'NAV_CANDIDATE_PREVIEW_UNVERIFIED');
  return {kind:'NAV_CANDIDATE_GAS_PREVIEW_READ_ONLY',gasVersion:status.gasVersion,
+  evidenceDay,asOfKst:today,historicalOnly:historicalBytes!==undefined,latestNavVerified:false,
   results,failures,allFundsPreviewed:results.length===2&&failures.length===0,
   financialWrites:0,importAuthorized:false,writerInvoked:false};
 }
 if(import.meta.url===pathToFileURL(process.argv[1]||'').href){
  try{
-  const archive=JSON.parse(readFileSync(process.argv[2]||'', 'utf8'));
-  const report=await previewCrosscheckedNav({archive,url:process.env.GAS_WEB_APP_URL,token:process.env.GAS_ACCESS_TOKEN});
+  const historical=process.argv[2]==='--historical-20261127';
+  if(process.argv.length!==3)throw Error('NAV_CANDIDATE_ARCHIVE_UNVERIFIED');
+  const bytes=readFileSync(historical?HISTORICAL_NAV_ARCHIVE_PATH:process.argv[2]);
+  const report=await previewCrosscheckedNav({...(historical?{historicalBytes:bytes}:{archive:JSON.parse(bytes.toString('utf8'))}),url:process.env.GAS_WEB_APP_URL,token:process.env.GAS_ACCESS_TOKEN});
   console.log(JSON.stringify(report));
   if(!report.allFundsPreviewed)process.exitCode=1;
  }catch(e){console.error(/^NAV_CANDIDATE_[A-Z_]+$/.test(e?.message||'')?e.message:'NAV_CANDIDATE_PREVIEW_UNVERIFIED');process.exitCode=1;}
