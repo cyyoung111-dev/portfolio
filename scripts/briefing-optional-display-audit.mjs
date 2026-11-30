@@ -20,7 +20,7 @@ const CONF=Object.freeze({
   investors:{max:2,re:/^시장 수급 \[/m}
  })
 });
-export function summarizeOptionalDelivery(kind,counts,message,{futuresNotExpected=false}={}){
+export function summarizeOptionalDelivery(kind,counts,message,{futuresNotExpected=false,krxPublicationPending}={}){
  const defs=CONF[kind];
  if(!defs||typeof message!=='string'||message.length>4000)return null;
  const groups={};
@@ -28,9 +28,12 @@ export function summarizeOptionalDelivery(kind,counts,message,{futuresNotExpecte
   const available=counts?.[key];
   if(!Number.isInteger(available)||available<0||available>max)return null;
   const present=re.test(message);
+  const pending=kind==='close'&&(key==='vkospi'||key==='turnover')
+    &&krxPublicationPending?.[key]===true;
   groups[key]={
    sourced:available,total:max,
-   status:available===0?(kind==='morning'&&key==='futures'&&futuresNotExpected?'NOT_EXPECTED':'SOURCE_UNAVAILABLE')
+   status:available===0?(kind==='morning'&&key==='futures'&&futuresNotExpected?'NOT_EXPECTED'
+    :pending?'PUBLICATION_PENDING':'SOURCE_UNAVAILABLE')
     :!present?'NOT_DISPLAYED'
     :available===max?'DISPLAYED':'PARTIAL_DISPLAYED'
   };
