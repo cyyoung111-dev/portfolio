@@ -61,6 +61,32 @@ await assert.rejects(()=>runPublicHanwhaSource({now:clock,
  /HANWHA_SOURCE_HTTP_UNVERIFIED/);
 assert.equal(calls,1,'HTTP 403 must not retry or masquerade as network');
 
+for(const status of [502,503,504]){
+ calls=0;
+ const recovered=await runPublicHanwhaSource({now:clock,fetchImpl:async(u,o)=>{
+  calls++;
+  if(calls===1){checked(u,o);return {ok:false,status};}
+  assert.equal(u.hostname,'www.funetf.co.kr');
+  assert.equal(u.searchParams.get('fundCd'),'K55213C50702');
+  return {ok:true,json:async()=>[
+   {gijunYmd:'20261108',gijunGa:1868.41},{gijunYmd:'20261109',gijunGa:1868.42}
+  ]};
+ }});
+ assert.equal(calls,2,'one primary outage and one exact-class secondary read');
+ assert.equal(recovered.sourceUsed,'FUNETF_CRPE_SECONDARY');
+ assert.equal(recovered.primaryTransport,'HANWHA_SOURCE_HTTP_'+status);
+ assert.equal(recovered.writerInvoked,false);
+ assert.deepEqual(recovered.rows,[{date:'2026-11-08',nav:1868.41}]);
+}
+for(const status of [401,404,429,500]){
+ calls=0;
+ await assert.rejects(()=>runPublicHanwhaSource({now:clock,fetchImpl:async()=>{
+  calls++;
+  return {ok:false,status};
+ }}),/HANWHA_SOURCE_HTTP_UNVERIFIED/);
+ assert.equal(calls,1);
+}
+
 calls=0;
 await assert.rejects(()=>runPublicHanwhaSource({now:clock,
  fetchImpl:async()=>{calls++;return {ok:true,json:async()=>({list:[

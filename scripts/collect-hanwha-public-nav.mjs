@@ -46,8 +46,8 @@ export async function runPublicHanwhaSource({now=new Date(),fetchImpl=fetch}={})
  url.search=new URLSearchParams({fundCd:FUND_CD,period:'',startDate:from,endDate:to});
  // A transient GitHub-runner connection failure should not discard a valid
  // official C-RPe quotation. Retry only transport errors, with a *bounded*
- // total wait that is shorter than the old single 60s request. HTTP failures
- // and invalid official responses remain fail-closed, never cross-class data.
+ // total wait that is shorter than the old single 60s request. Server
+ // outage status may use the secondary; authorization and schema errors stop.
  let response,transportError='HANWHA_SOURCE_NETWORK_UNVERIFIED';
  for(const timeoutMs of [15000,25000]){
   try{
@@ -61,11 +61,11 @@ export async function runPublicHanwhaSource({now=new Date(),fetchImpl=fetch}={})
     ?'HANWHA_SOURCE_TIMEOUT_UNVERIFIED':'HANWHA_SOURCE_NETWORK_UNVERIFIED';
   }
  }
- if(!response){
-  // The direct Hanwha endpoint has independently failed on the runner.
-  // Secondary FunETF class K55213C50702 was live-verified with 7/7 exact
-  // persisted NAV overlaps (Issue #860, 2026-11-11). Only a primary transport
-  // outage enables this class-pinned fallback; never mask malformed/HTTP data.
+ const gatewayOutage=response?.ok===false&&[502,503,504].includes(response.status);
+ if(!response||gatewayOutage){
+  // This class-pinned secondary was verified with 7/7 persisted overlaps
+  // (Issue #860). The private collector still rechecks persisted overlap.
+  const primaryTransport=gatewayOutage?'HANWHA_SOURCE_HTTP_'+response.status:transportError;
   const secondary=await readHanwhaFunetf({now,fetchImpl});
   if(secondary.today!==to||!secondary.eligible.length)
     throw Error('HANWHA_SECONDARY_DATE_UNVERIFIED');
@@ -73,7 +73,7 @@ export async function runPublicHanwhaSource({now=new Date(),fetchImpl=fetch}={})
   return {mode:'SOURCE_ONLY',writerInvoked:false,code:'F00001',
     lookupCode:HANWHA_CRPE_CLASS_ID,classCode:'C-RPe',
     provider:'HANWHA_2045_CRPE',
-    sourceUsed:'FUNETF_CRPE_SECONDARY',primaryTransport:transportError,
+    sourceUsed:'FUNETF_CRPE_SECONDARY',primaryTransport,
     sourceRows:rows.length,sameDayExcluded:secondary.sameDayExcluded,
     historicalCutoffExclusive:to,from,to,latestDate:rows.at(-1).date,rows};
  }
