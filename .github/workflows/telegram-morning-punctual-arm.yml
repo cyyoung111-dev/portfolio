@@ -90,6 +90,7 @@ jobs:
           # Optional KRX EOD market breadth; no new key is issued automatically.
           KRX_AUTH_KEY: ${{ secrets.KRX_AUTH_KEY }}
           TELEGRAM_DISPATCH_MODE: ${{ github.event_name == 'workflow_dispatch' && 'rescue' || '' }}
+          KOFIA_STATISTICS_SERVICE_KEY: ${{ secrets.KOFIA_STATISTICS_SERVICE_KEY }}
         run: node scripts/telegram-morning-workflow.mjs prepare
       - name: Claim original dated briefing before contacting Telegram
         if: steps.prepare.outputs.ready == 'true'
