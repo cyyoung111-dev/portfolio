@@ -331,32 +331,15 @@ def reconcile_candidate(primary, secondary, latest_day):
             "secondaryMissingDates": sorted(set(primary) - set(secondary)),
             "latestRequestedWeekdayPresent": latest_day in primary}
 
-def build_archive(today, fetch_primary=fetch_nav, fetch_secondary=read_naver_history):
+def run_archive():
     # Candidate evidence only. No GAS, no private data, no authorization
     # to import, and no inferred holidays or carried-forward prices.
+    today = dt.datetime.now(ZoneInfo("Asia/Seoul")).date()
     days = completed_weekdays(today)
     report = {"kind": "PUBLIC_NAV_CANDIDATE_ARCHIVE", "asOfKst": today.isoformat(),
               "requestedDates": [d.isoformat() for d in days], "funds": [],
               "financialWrites": 0, "gasCalls": 0, "importAuthorized": False}
-    secondary_by_fund = {}
-    secondary_denied = False
-    # https://stock.naver.com provides an independent per-class daily history.
-    # Retrieve each class once before the per-day DIS calls and retain it even
-    # when DIS is unavailable. It is evidence, not an eligible Writer input.
-    for fund, isin, _, _ in FUNDS:
-        status, rows = "SKIPPED_AFTER_ACCESS_DENIAL", {}
-        if not secondary_denied:
-            try:
-                rows = fetch_secondary(isin, today, days)
-                status = "RETRIEVED"
-            except AccessDenied as exc:
-                secondary_denied = True
-                status = str(exc)
-            except ValueError as exc:
-                status = str(exc)
-        secondary_by_fund[fund] = (status, rows)
-
-    primary_denied = False
+    primary_denied = secondary_denied = False
     for fund, isin, keyword, anchor_nav in FUNDS:
         result = {"fund": fund, "standardCode": isin, "anchorDate": ANCHOR.isoformat(),
                   "source": URL, "rows": [], "missing": [], "anchorState": "UNVERIFIED"}
@@ -367,7 +350,7 @@ def build_archive(today, fetch_primary=fetch_nav, fetch_secondary=read_naver_his
                 result["missing"].append({"date": iso, "reason": "SKIPPED_AFTER_ACCESS_DENIAL"})
                 continue
             try:
-                nav = fetch_primary(isin, keyword, day)
+                nav = fetch_nav(isin, keyword, day)
                 if day == ANCHOR:
                     result["anchorState"] = "MATCH" if nav == anchor_nav else "MISMATCH"
                 if day in days:
@@ -378,10 +361,18 @@ def build_archive(today, fetch_primary=fetch_nav, fetch_secondary=read_naver_his
             except ValueError as exc:
                 result["missing"].append({"date": iso, "reason": str(exc)})
             time.sleep(1)
-        result["secondaryState"], secondary = secondary_by_fund[fund]
-        result["secondarySource"] = NAVER_ORIGIN
-        result["secondaryRows"] = [{"date": d, "nav": str(v)} for d, v in sorted(secondary.items())]
-        result["secondaryLatestDate"] = max(secondary, default=None)
+        secondary = {}
+        if not secondary_denied:
+            try:
+                secondary = read_naver_history(isin, today, days)
+                result["secondaryState"] = "RETRIEVED"
+            except AccessDenied as exc:
+                secondary_denied = True
+                result["secondaryState"] = str(exc)
+            except ValueError as exc:
+                result["secondaryState"] = str(exc)
+        else:
+            result["secondaryState"] = "SKIPPED_AFTER_ACCESS_DENIAL"
         result["rows"] = [{"date": d, "nav": str(v)} for d, v in sorted(primary.items())]
         result["crosscheck"] = reconcile_candidate(primary, secondary, days[-1].isoformat())
         report["funds"].append(result)
@@ -393,11 +384,6 @@ def build_archive(today, fetch_primary=fetch_nav, fetch_secondary=read_naver_his
         and f["crosscheck"]["state"] == "CROSSCHECK_MATCHED"
         and f["crosscheck"]["latestRequestedWeekdayPresent"]
         for f in report["funds"])
-    return report
-
-def run_archive():
-    today = dt.datetime.now(ZoneInfo("Asia/Seoul")).date()
-    report = build_archive(today)
     print(json.dumps(report, ensure_ascii=False))
     return 0 if report["archiveComplete"] else 1
 
@@ -452,21 +438,6 @@ def self_test():
     assert reconcile_candidate(a, {"2026-11-16": Decimal("1")}, "2026-11-18")["state"] == "INSUFFICIENT_OVERLAP"
     assert reconcile_candidate(a, {**a, "2026-11-17": Decimal("9")}, "2026-11-18")["state"] == "CONFLICT"
     assert not reconcile_candidate(a, a, "2026-11-19")["latestRequestedWeekdayPresent"]
-    def unavailable(*args):
-        raise AccessDenied("HTTP_403")
-
-    seen_classes = []
-    def published(code, today, days):
-        seen_classes.append(code)
-        return {days[-1].isoformat(): Decimal("1000.25")}
-
-    archive = build_archive(dt.date(2026, 11, 23), unavailable, published)
-    assert seen_classes == [f[1] for f in FUNDS]
-    assert not archive["archiveComplete"] and not archive["importAuthorized"]
-    for fund in archive["funds"]:
-        assert fund["secondaryRows"] == [{"date": "2026-11-20", "nav": "1000.25"}]
-        assert fund["secondaryLatestDate"] == "2026-11-20"
-        assert fund["rows"] == [] and fund["crosscheck"]["state"] == "INSUFFICIENT_OVERLAP"
     print("KOFIA_AND_NAVER_NAV_PROBE_SELF_TEST_PASS")
 
 if __name__ == "__main__":
