@@ -92,8 +92,12 @@ export async function collectMorningPrefetch({now=()=>new Date(),
   ||received>Date.parse(date+'T07:40:00+09:00')
   ||received>now().getTime()+2000)return {status:'PREFETCH_NOT_VERIFIED',reason:'NH_NIGHT_REFERENCE_INVALID'};
  try{
+  const verified=validateNhNight({date,clock:ref.clock,contract:ref.contract,
+   contractMonth:ref.contractMonth,value:ref.value},date,ref.receivedAt);
+  if(!verified||ref.officialClose!==false)
+   return {status:'PREFETCH_NOT_VERIFIED',reason:'NH_NIGHT_REFERENCE_INVALID'};
   mkdir('.telegram-runtime',{recursive:true});
-  writeFile(path,JSON.stringify(ref),{mode:0o600,flag:'wx'});
+  writeFile(path,JSON.stringify(verified),{mode:0o600,flag:'wx'});
   return {status:'PREFETCH_VERIFIED',date};
  }catch{return {status:'PREFETCH_FILE_UNVERIFIED'};}
 }
@@ -101,6 +105,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   const event=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
   const r=await collectMorningPrefetch({event});
+  if(r.status==='PREFETCH_VERIFIED')
+   fs.appendFileSync(process.env.GITHUB_OUTPUT,'date='+r.date+'\n');
   console.log(JSON.stringify({kind:'NH_MORNING_PREFETCH',status:r.status,
    reason:r.reason||null,authStatus:r.authStatus||null,date:r.date||null}));
  }catch{console.log(JSON.stringify({kind:'NH_MORNING_PREFETCH',status:'PREFETCH_EXECUTION_UNVERIFIED'}));}
