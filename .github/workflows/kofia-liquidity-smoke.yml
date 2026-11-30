@@ -20,4 +20,6 @@ jobs:
         with:
           node-version: '24'
       - name: Probe KOFIA public display feed (read-only; no secrets)
+        env:
+          KOFIA_STATISTICS_SERVICE_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.KOFIA_STATISTICS_SERVICE_KEY || '' }}
         run: node scripts/probe-kofia-liquidity-readonly.mjs
