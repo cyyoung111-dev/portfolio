@@ -8,6 +8,7 @@ const started=Date.now();
 const result=await readKofiaLiquidity(date);
 console.log(JSON.stringify({kind:'KOFIA_LIVE_READONLY_PROBE',date,
  source:result?.source??null,
+ officialKeyConfigured:Boolean(process.env.KOFIA_STATISTICS_SERVICE_KEY?.trim()),
  status:result?'PARTIAL_OR_VERIFIED':'SOURCE_UNAVAILABLE',
  deposits:result?.deposits?'VERIFIED':'UNAVAILABLE',
  credit:result?.margin?'VERIFIED':'UNAVAILABLE',
