@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readKofiaLiquidity,verifyKofiaLiquidity,formatKofiaLiquidity}
+import {readKofiaLiquidity,verifyKofiaLiquidity,formatKofiaLiquidity,verifyOfficialCredit}
  from './briefing-kofia-liquidity.mjs';
 import {formatFullMorningBriefing} from './telegram-morning-report.mjs';
 import {formatClose} from './telegram-close-workflow.mjs';
@@ -76,3 +76,49 @@ assert.equal(await fallback([series[0],series[0]]),null);
 assert.equal(await fallback([{...series[0],customerDepositDiff:'0'},series[1]]),null);
 assert.equal(await fallback(series,'2026-11-25'),null);
 assert.equal(await fallback(series,'2026-12-10'),null);
+
+const creditRow={basDt:'20261126',crdTrFingWhl:'24653000000000',
+ crdTrFingScrs:'18000000000000',crdTrFingKosdaq:'6653000000000'};
+const official=(item=[creditRow],body={})=>({response:{header:{resultCode:'00'},
+ body:{pageNo:1,totalCount:Array.isArray(item)?item.length:1,items:{item},...body}}});
+const exact=verifyOfficialCredit('2026-11-30',official());
+assert.equal(exact.balanceMillion,24653000);
+assert.equal(exact.kospiMillion+exact.kosdaqMillion,exact.balanceMillion);
+assert.deepEqual(verifyOfficialCredit('2026-11-30',official(creditRow)),exact);
+for(const rows of [[creditRow,creditRow],[{...creditRow,basDt:'20261201'}],
+ [{...creditRow,basDt:'20261101'}],[{...creditRow,crdTrFingWhl:'999'}],
+ [{...creditRow,crdTrFingKosdaq:'invalid'}]]){
+ assert.equal(verifyOfficialCredit('2026-11-30',official(rows)),null);
+}
+assert.equal(verifyOfficialCredit('2026-11-30',official([creditRow],{totalCount:2})),null);
+assert.equal(verifyOfficialCredit('2026-11-30',{response:{header:{resultCode:'20'}}}),null);
+let officialCalls=0;
+const officialFetch=async(url,opts)=>{
+ const u=new URL(url);
+ if(u.hostname==='apis.data.go.kr'){
+  officialCalls++;
+  assert.equal(u.pathname,'/1160100/service/GetKofiaStatisticsInfoService/getGrantingOfCreditBalanceInfo');
+  assert.equal(u.searchParams.get('serviceKey'),'TEST+KEY=');
+  assert.equal(u.searchParams.get('beginBasDt'),'20261120');
+  assert.equal(u.searchParams.get('endBasDt'),'20261201');
+  assert.equal(u.searchParams.get('pageNo'),'1');
+  assert.equal(opts.redirect,'error');
+  return {ok:true,json:async()=>official()};
+ }
+ if(u.hostname==='stock.naver.com')return {ok:true,json:async()=>({content:series})};
+ return {ok:false};
+};
+const both=await readKofiaLiquidity('2026-11-30',{fetchImpl:officialFetch,officialKey:'TEST%2BKEY%3D'});
+assert.equal(both.source,'NAVER_KOFIA_OFFICIAL');
+assert.equal(both.margin.balanceMillion,24653000);
+assert.match(formatKofiaLiquidity(both),/예탁금 85\.10조.*신용융자 24\.65조.*신용 금융위 API/);
+assert.equal(officialCalls,1);
+assert.equal((await readKofiaLiquidity('2026-11-30',{fetchImpl:officialFetch,officialKey:''})).margin,null);
+assert.equal(officialCalls,1);
+const primaryOnly=await readKofiaLiquidity(date,{fetchImpl:mock,officialKey:'TEST'});
+assert.equal(primaryOnly.source,'KOFIA_FREESIS_PUBLIC');
+assert.equal(officialCalls,1);
+const badOfficial=await readKofiaLiquidity('2026-11-30',{officialKey:'TEST',fetchImpl:async url=>
+ url.startsWith('https://stock.naver.com/')?{ok:true,json:async()=>({content:series})}:{ok:false}});
+assert.equal(badOfficial.margin,null);
+console.log('KOFIA_OFFICIAL_CREDIT_PASS exactDate, wonUnit, componentSum, duplicate, pagination, optIn, fallback, credentialScope');
