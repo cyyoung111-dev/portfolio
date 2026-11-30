@@ -8,6 +8,8 @@ import {runPublicHanwhaSource} from './collect-hanwha-public-nav.mjs';
 import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
 import {validateAppendOnlyNavPreview,hasCompleteFundDerivedProof} from './nav-append-only-preview-contract.mjs';
 
+import {verifiedHistoricalNavRecovery} from './nav-historical-recovery.mjs';
+
 const CODE='F00001',PROVIDER='HANWHA_2045_CRPE',CLASS='C-RPe';
 const DATE=/^\d{4}-\d{2}-\d{2}$/;
 const validDay=d=>typeof d==='string'&&DATE.test(d)&&
@@ -33,7 +35,7 @@ export function isRecentUnpublishedHanwhaCloseDay(row,{closeDate,today,latestPub
 }
 
 export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
- retryDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
+ historicalRecovery=false,retryDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
  const endpoint=validateWebAppUrl(url);
  if(typeof token!=='string'||!token.trim())throw Error('HANWHA_AUTH_MISSING');
  const today=new Intl.DateTimeFormat('en-CA',{
@@ -112,18 +114,28 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
  // GAS explicitly rejects F00001 same-day refresh, and a same-day NAV may
  // still be provisional. Bound both the import candidate and all derived
  // valuation checks to the latest completed KST calendar day.
- const valuationTo=closeDate<today?closeDate:shift(today,-1);
+ let valuationTo=closeDate<today?closeDate:shift(today,-1);
  if(valuationTo<from)throw Error('HANWHA_CLOSE_DATE_UNVERIFIED');
- const source=await runPublicHanwhaSource({now,fetchImpl});
- const rows=source.rows.filter(r=>r.date>=from&&r.date<=valuationTo);
+ let source,recovery;
+ try {
+   source=await runPublicHanwhaSource({now,fetchImpl});
+ } catch(error) {
+   recovery=verifiedHistoricalNavRecovery({code:CODE,today,valuationTo,
+     enabled:historicalRecovery,failure:error?.message});
+   if(!recovery)throw error;
+   source={rows:recovery.rows,sourceUsed:'FUNETF_CRPE_SECONDARY'};
+   valuationTo=recovery.to;
+ }
+ const valuationFrom=recovery?.from??from;
+ const rows=source.rows.filter(r=>r.date>=valuationFrom&&r.date<=valuationTo);
  if(!rows.length||rows.length>8)throw Error('HANWHA_SOURCE_RANGE_UNVERIFIED');
  if(!['HANWHA_PRIMARY','FUNETF_CRPE_SECONDARY'].includes(source.sourceUsed))
    throw Error('HANWHA_SOURCE_PROVIDER_UNVERIFIED');
  const usingSecondary=source.sourceUsed==='FUNETF_CRPE_SECONDARY';
  const data={code:CODE,provider:PROVIDER,classCode:CLASS,appendOnly:true,
-   ackWarnings:false,sourceText:usingSecondary
+   ackWarnings:false,sourceText:recovery?.sourceText??(usingSecondary
      ?'K55213C50702 FunETF HANWHA C-RPe'
-     :'008942 HANWHA C-RPe',rows};
+     :'008942 HANWHA C-RPe'),rows};
  // Initial READ-ONLY preview may retry ONCE on transport/429/502/503/504.
  // No retry of financial writes, 401/403/other HTTP, or schema mismatch.
  let preview;
@@ -141,6 +153,8 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
  // Retain the established secondary source overlap error for a complete
  // no-overlap preview, before any write or derived stage.
  if(!verifiedPreview.ok)throw Error('HANWHA_PREVIEW_'+verifiedPreview.reason);
+ if(recovery&&!preview.identical.some(row=>row.date===recovery.from))
+   throw Error('HANWHA_HISTORICAL_RECOVERY_ANCHOR_UNVERIFIED');
  // A secondary source must re-prove at least one exact class NAV already
  // persisted by GAS. Historical overlap is independently audited, but this
  // recheck protects future source or share-class changes before any write.
@@ -149,11 +163,11 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
      &&Number(item.uploadedNav)===r.nav)))
    throw Error('HANWHA_SECONDARY_OFFICIAL_OVERLAP_UNVERIFIED');
  const candidates=verifiedPreview.candidates;
- const proof=await request('getFundValuationStatus',{from,to:valuationTo,code:CODE});
+ const proof=await request('getFundValuationStatus',{from:valuationFrom,to:valuationTo,code:CODE});
  const dates=proof?.fundResults?.[CODE]?.dates,seen=new Set();
  if(proof.status!=='ok'||!Array.isArray(dates)||dates.length>8
    ||dates.some(d=>{
-     if(d?.code!==CODE||!validDay(d.date)||d.date<from||d.date>valuationTo
+     if(d?.code!==CODE||!validDay(d.date)||d.date<valuationFrom||d.date>valuationTo
        ||seen.has(d.date)||typeof d.valuationRequired!=='boolean'
        ||typeof d.unitsApplied!=='boolean'||typeof d.reconciled!=='boolean')
        return true;
@@ -202,14 +216,14 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
      throw Error('HANWHA_IMPORT_READBACK_UNVERIFIED');
  }
  const valuation=async()=>{
-   const result=await request('getFundValuationStatus',{from,to:valuationTo,code:CODE});
+   const result=await request('getFundValuationStatus',{from:valuationFrom,to:valuationTo,code:CODE});
    const items=result?.fundResults?.[CODE]?.dates;
    const seenDates=new Set();
    if(result?.status!=='ok'||!Array.isArray(items)||items.length>8)
      throw Error('HANWHA_VALUATION_SCHEMA_UNVERIFIED');
    for(const d of items){
      if(!d||d.code!==CODE||!validDay(d.date)
-       ||d.date<from||d.date>valuationTo||seenDates.has(d.date)
+       ||d.date<valuationFrom||d.date>valuationTo||seenDates.has(d.date)
        ||typeof d.valuationRequired!=='boolean'
        ||typeof d.unitsApplied!=='boolean'||typeof d.reconciled!=='boolean'
        ||!['EXISTING_VALID','NOT_REQUIRED','WRITE_REQUIRED','NOT_CREATED']
@@ -271,6 +285,8 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
    throw Error('HANWHA_DERIVED_READBACK_UNVERIFIED');
  if(final.some(d=>!isWaiting(d)&&!hasDerivedProof(d)))
     throw Error('HANWHA_DERIVED_PENDING');
+ if(recovery)return {mode:'HISTORICAL_RECOVERY',complete:false,code:CODE,through:recovery.to,
+   imported:candidates.length,derivedRepaired:eligible.length,importAckRecovered};
  const waiting=final.filter(d=>needsWrite(d)&&isWaiting(d));
  if(waiting.length)return {mode:'DEFERRED',complete:false,code:CODE,
    reason:'OFFICIAL_NAV_AWAITING_PUBLICATION',
@@ -286,9 +302,14 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
 
 }
 if(import.meta.url===pathToFileURL(process.argv[1]||'').href){
- try{console.log(JSON.stringify(await run({
-   url:process.env.GAS_WEB_APP_URL,token:process.env.GAS_ACCESS_TOKEN,
-   apply:process.argv.includes('--apply')})));}
+ try{
+   const result=await run({
+     url:process.env.GAS_WEB_APP_URL,token:process.env.GAS_ACCESS_TOKEN,
+     apply:process.argv.includes('--apply'),
+     historicalRecovery:process.env.NAV_HISTORICAL_RECOVERY==='true'});
+   console.log(JSON.stringify(result));
+   if(result.mode==='HISTORICAL_RECOVERY')process.exitCode=1;
+ }
  catch(e){
    console.error(/^HANWHA_[A-Z_]+$/.test(e?.message||'')?e.message:'HANWHA_PREVIEW_UNVERIFIED');
    process.exitCode=1;

@@ -3,6 +3,7 @@ import {supportsPublishedFundNavGasVersion} from './issue860-fund-nav-release-co
 import {classifyFundError} from './diagnose-backfill-status.mjs';
 import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
 import {validateAppendOnlyNavPreview,hasCompleteFundDerivedProof} from './nav-append-only-preview-contract.mjs';
+import {verifiedHistoricalNavRecovery} from './nav-historical-recovery.mjs';
 export const sourceUrl='https://www.funetf.co.kr/api/public/product/view/fundnav';
 export function parseNav(data,from,to) {
   if(!Array.isArray(data)||!data.length)throw Error('NAV_SOURCE_EMPTY');
@@ -76,7 +77,7 @@ export function isRecentUnpublishedKbCloseDay(row,{closeDate,today,latestPublish
      row.evaluationState===t||row.snapshotState===t);
 }
 export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
-  retryDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
+  historicalRecovery=false,retryDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
   const endpoint=validateWebAppUrl(url);
   if(typeof token!=='string'||!token.trim())throw Error('NAV_AUTH_MISSING');
   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
@@ -152,12 +153,25 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
     ||closeDate<from||closeDate>to)throw Error('NAV_CLOSE_DATE');
   // Apply the same completed-day boundary as Hanwha, including when the
   // current calendar day's closeRun has already started or failed.
-  const valuationTo=closeDate<today?closeDate:offset(-1);
+  let valuationTo=closeDate<today?closeDate:offset(-1);
   if(valuationTo<from)throw Error('NAV_CLOSE_DATE');
-  const {rows:received,sourceHref}=await readPublishedKbNav({from,to,fetchImpl});
+  let received,sourceText,recovery;
+  try {
+    const source=await readPublishedKbNav({from,to,fetchImpl});
+    received=source.rows;
+    sourceText='KR5223AQ0185 AQ018 S-T '+source.sourceHref;
+  } catch(error) {
+    recovery=verifiedHistoricalNavRecovery({code:'F00002',today,valuationTo,
+      enabled:historicalRecovery,failure:error?.message});
+    if(!recovery)throw error;
+    received=recovery.rows;
+    sourceText=recovery.sourceText;
+    valuationTo=recovery.to;
+  }
+  const valuationFrom=recovery?.from??from;
   const rows=received.filter(row=>row.date<=valuationTo);
   if(!rows.length)throw Error('NAV_SOURCE_NO_PRIOR_DAY_ROWS');
-  const input={code:'F00002',provider:'KB_VALUE_ST',classCode:'AQ018',ackWarnings:true,appendOnly:true,sourceText:'KR5223AQ0185 AQ018 S-T '+sourceHref,rows};
+  const input={code:'F00002',provider:'KB_VALUE_ST',classCode:'AQ018',ackWarnings:!recovery,appendOnly:true,sourceText,rows};
   // A preview is READ-ONLY. Transport or 429/502/503/504 is not an import failure.
   // Avoid 300s of a hung GAS request; retry the exact same preview ONCE.
   // Never retry 401/403/other HTTP, rejected/invalid preview, import or refresh.
@@ -173,8 +187,10 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
       await retryDelay(1500);
     }
   }
-  const verifiedPreview=validateAppendOnlyNavPreview(preview,'F00002',rows,{allowZeroUnits:true});
+  const verifiedPreview=validateAppendOnlyNavPreview(preview,'F00002',rows,{allowZeroUnits:!recovery});
   if(!verifiedPreview.ok)throw Error('NAV_PREVIEW_'+verifiedPreview.reason);
+  if(recovery&&!preview.identical.some(row=>row.date===recovery.from))
+    throw Error('NAV_HISTORICAL_RECOVERY_ANCHOR_UNVERIFIED');
   const candidates=verifiedPreview.candidates;
   if(!apply)return {mode:'DRY_RUN',sourceRows:rows.length,candidates:candidates.length,imported:0};
   let importAckRecovered=false;
@@ -218,12 +234,12 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
       throw Error('NAV_READBACK_FAILED');
   }
   const valuation=async()=>{
-    const r=await request('getFundValuationStatus',{from,to:valuationTo,code:'F00002'});
+    const r=await request('getFundValuationStatus',{from:valuationFrom,to:valuationTo,code:'F00002'});
     const dates=r.fundResults?.F00002?.dates,seen=new Set();
     // A duplicate or out-of-window date is not permission to refresh twice.
     if(r.status!=='ok'||!Array.isArray(dates)||dates.length>32||dates.some(d=>{
       if(typeof d?.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)
-          ||d.date<from||d.date>valuationTo||seen.has(d.date))return true;
+          ||d.date<valuationFrom||d.date>valuationTo||seen.has(d.date))return true;
       seen.add(d.date);return false;
     }))throw Error('NAV_DERIVED_SCHEMA');
     return dates;
@@ -286,6 +302,8 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
     throw Error('NAV_DERIVED_READBACK_UNVERIFIED');
   if(final.some(d=>!isWaiting(d)&&!hasDerivedProof(d)))
     throw Error('NAV_DERIVED_PENDING');
+  if(recovery)return {mode:'HISTORICAL_RECOVERY',complete:false,through:recovery.to,
+    imported:candidates.length,derivedRepaired:eligible.length,importAckRecovered};
   const waiting=final.filter(d=>needsWrite(d)&&isWaiting(d));
   if(waiting.length)return {mode:'DEFERRED',complete:false,
     reason:'OFFICIAL_NAV_AWAITING_PUBLICATION',sourceRows:rows.length,
@@ -310,7 +328,8 @@ if(import.meta.url===pathToFileURL(process.argv[1]||'').href){
     const sourceOnly=process.argv.includes('--source-only');
     const apply=!sourceOnly&&process.argv.includes('--apply');
     const result=sourceOnly?await runPublicSourceOnly()
-      :await run({url:process.env.GAS_WEB_APP_URL,token:process.env.GAS_ACCESS_TOKEN,apply});
+      :await run({url:process.env.GAS_WEB_APP_URL,token:process.env.GAS_ACCESS_TOKEN,apply,
+        historicalRecovery:process.env.NAV_HISTORICAL_RECOVERY==='true'});
     console.log(JSON.stringify(result));
     process.exitCode=kbNavCollectorExitCode(result,{apply});
   }

@@ -858,3 +858,72 @@ assert.match(historicalJob.if,/github.run_attempt == 1/);
 assert.match(historicalJob.steps.at(-1).run,/--historical-20261127/);
 assert.doesNotMatch(JSON.stringify(historicalJob),/--apply|collectKbFundNav|collectHanwhaFundNav/);
 console.log('NAV historical artifact pin, bounded read-only preview, no stale source promotion PASS');
+
+const {verifiedHistoricalNavRecovery}=await import('./nav-historical-recovery.mjs');
+for(const [code,script,sourceFailure,action,anchor] of [
+ ['F00002','./collect-kb-fund-nav.mjs','NAV_SOURCE_HTTP_403','collectKbFundNav',1862.76],
+ ['F00001','./collect-hanwha-fund-nav.mjs','HANWHA_FUNETF_HTTP_UNVERIFIED','collectHanwhaFundNav',1816.57]
+]){
+ const {run}=await import(script);
+ const today='2026-12-01', through='2026-11-27', from='2026-11-23';
+ const evidence={code,today,valuationTo:'2026-11-30',enabled:true,failure:sourceFailure};
+ const archive=verifiedHistoricalNavRecovery(evidence);
+ assert.equal(archive.rows[0].nav,anchor);
+ assert.equal(archive.rows.length,5);
+ for(const change of [{enabled:false},{today:'2026-12-05'},{valuationTo:'2026-11-26'},{failure:'BAD_SCHEMA'}])
+  assert.equal(verifiedHistoricalNavRecovery({...evidence,...change}),null);
+ for(const hasAnchor of [false,true]){
+  let imports=0;
+  const token='historical-test-token';
+  const respond=payload=>({ok:true,json:async()=>payload});
+  const fetchImpl=async (dest, opts)=>{
+   if(new URL(dest).hostname==='www.hanwhafund.co.kr')throw new Error('transport failed');
+   if(new URL(dest).hostname==='www.funetf.co.kr')return {ok:false,status:403};
+   const data=opts.body;
+   switch(data.get('action')){
+    case 'getAutomationStatus':
+     return respond(data.get('accessToken')===token
+       ?{status:'ok',gasVersion:'9.306',automation:{closeRun:{runDate:'2026-11-30',state:'COMPLETE'}}}
+       :{status:'error',message:'인증 실패'});
+    case 'previewFundNavImport': {
+     const input=JSON.parse(data.get('data'));
+     assert.equal(input.appendOnly,true);
+     assert.equal(input.ackWarnings,false);
+     const identical=input.rows.filter(row=>imports>0||hasAnchor&&row.date===from);
+     return respond({status:'ok',code,identical:identical.map(row=>({
+      date:row.date,existingNav:row.nav,uploadedNav:row.nav
+     })),candidates:input.rows.filter(row=>!identical.includes(row)),updates:[],warnings:[],errors:[],duplicates:[],zeroUnits:[]});
+    }
+    case action: {
+     const input=JSON.parse(data.get('data'));
+     assert.equal(data.get('mode'),'import');
+     assert.deepEqual(input.rows,archive.rows.slice(1));
+     assert.equal(imports++,0);
+     return respond({status:'ok',saveState:'success'});
+    }
+    case 'getFundValuationStatus':
+     assert.equal(data.get('from'),from);
+     assert.equal(data.get('to'),through);
+     return respond({status:'ok',fundResults:{[code]:{dates:archive.rows.map(({date})=>({
+      date,code,valuationRequired:true,unitsApplied:true,reconciled:true,
+      navState:'EXISTING_CONFIRMED',evaluationState:'EXISTING_VALID',snapshotState:'EXISTING_VALID'
+     }))}}});
+    default: assert.fail('unexpected historical recovery action');
+   }
+  };
+  const pending=run({url:'https://script.google.com/macros/s/testing/exec',token,
+   now:new Date(today+'T13:00:00+09:00'),fetchImpl,apply:true,historicalRecovery:true});
+  if(!hasAnchor){
+   await assert.rejects(pending,/HISTORICAL_RECOVERY_ANCHOR_UNVERIFIED/);
+   assert.equal(imports,0);
+  }else{
+   const recovered=await pending;
+   assert.equal(recovered.mode,'HISTORICAL_RECOVERY');
+   assert.equal(recovered.complete,false);
+   assert.equal(recovered.through,through);
+   assert.equal(recovered.imported,4);
+   assert.equal(imports,1);
+  }
+ }
+}
+console.log('Proven historical NAV recovery only: exact anchor, bounded import, derived readback, current source still unresolved PASS');
