@@ -20,6 +20,19 @@ assert.equal(await loadCapturedNight(date,{...options,fetchImpl:makeFetch(artifa
 assert.equal(await loadCapturedNight(date,{...options,fetchImpl:makeFetch(artifact,{...run,conclusion:'failure'})}),null);
 assert.equal(await loadCapturedNight(date,{...options,decode:async()=>({...captured,receivedAt:'2026-10-28T08:01:00+09:00'})}),null);
 assert.equal(await loadCapturedNight(date,{...options,decode:async()=>({...captured,tradingDate:'2026-10-27'})}),null);
+const prefetchArtifact={...artifact,name:'nh-night-prefetch-'+date};
+const prefetchRun={...run,name:'Telegram morning early-armed fallback',
+ path:'.github/workflows/telegram-morning-punctual-arm.yml',event:'push',created_at:'2026-10-27T22:21:00Z'};
+const prefetchOptions={...options,prefetch:true,fetchImpl:makeFetch(prefetchArtifact,prefetchRun),
+ decode:async (_buf,filename)=>{
+  assert.equal(filename,'nh-night-prefetch.json');
+  return captured;
+ }};
+assert.equal((await loadCapturedNight(date,prefetchOptions))?.value,900.05);
+for(const change of [{run_attempt:2},{path:run.path},{created_at:'2026-10-27T22:19:00Z'},{event:'pull_request'}])
+ assert.equal(await loadCapturedNight(date,{...prefetchOptions,fetchImpl:makeFetch(prefetchArtifact,{...prefetchRun,...change})}),null);
+assert.equal(await loadCapturedNight(date,{...prefetchOptions,
+ decode:async()=>({...captured,receivedAt:'2026-10-28T07:40:01+09:00'})}),null);
 const zipScript="import io,sys,zipfile\nb=io.BytesIO()\nwith zipfile.ZipFile(b,'w') as z:z.writestr('reference.json',sys.argv[1])\nsys.stdout.buffer.write(b.getvalue())";
 const zipped=spawnSync('python3',['-c',zipScript,JSON.stringify(captured)]);
 assert.equal(zipped.status,0);

@@ -35,9 +35,9 @@ function mock({runs=[run],artifacts=[artifact],fail=false,badSchema=false}={}){
  return {fetchImpl,paths};
 }
 async function audit(input={}){
- const {verifySent=async()=>null,...mockInput}=input;
+ const {verifySent=async()=>null,readPrefetch=async()=>null,...mockInput}=input;
  const f=mock(mockInput);
- const result=await auditNhNightSchedule({now:when,repository:repo,token:'GH_READ_TOKEN',fetchImpl:f.fetchImpl,verifySent});
+ const result=await auditNhNightSchedule({now:when,repository:repo,token:'GH_READ_TOKEN',fetchImpl:f.fetchImpl,verifySent,readPrefetch});
  assert.equal(f.paths.length,2,'one read for runs and one for artifacts, zero NH API calls');
  return result;
 }
@@ -57,6 +57,13 @@ const verifiedSent=async args=>{deliveryArgs.push(args);return {date,verifiedSen
 assert.deepEqual(await audit({runs:[lateRun],artifacts:[],verifySent:verifiedSent}),
  {date,status:'CAPTURE_MISSED_MORNING_SENT',ok:false,runs:0,lateRuns:1,
   artifacts:0,morningDeliveryVerified:true});
+assert.deepEqual(await audit({runs:[lateRun],artifacts:[],readPrefetch:async (day,options)=>{
+ assert.equal(day,date);
+ assert.equal(options.prefetch,true);
+ return {source:'NH',tradingDate:date};
+},verifySent:async()=>assert.fail('a SENT artifact cannot prove NH capture')}),
+ {date,status:'CAPTURE_RECOVERED_BY_PREFETCH',ok:true,runs:0,lateRuns:1,
+  artifacts:0,primaryStatus:'SCHEDULE_LATE_NO_REFERENCE',referenceSource:'NH_GAS_PREFETCH'});
 assert.equal(deliveryArgs.length,1);
 assert.equal(deliveryArgs[0].date,date);
 assert.equal(deliveryArgs[0].repository,repo);
@@ -92,3 +99,7 @@ assert.equal(workflow.jobs.audit.steps.at(-1).env.GAS_ACCESS_TOKEN,undefined);
 const source=fs.readFileSync('scripts/nh-night-capture-audit.mjs','utf8');
 assert.doesNotMatch(source,/api[.]nh|GAS_WEB_APP_URL|NHPLUG_APP_KEY|TELEGRAM_BOT_TOKEN|sendMessage|fetchNhNightFromGas/);
 console.log('NH capture health: scheduled run, missing/late, failure, artifact provenance, no NH secret PASS');
+const early=YAML.parse(fs.readFileSync('.github/workflows/telegram-morning-punctual-arm.yml','utf8')).jobs.armed.steps;
+assert.equal(early.at(-2).name,'Archive Telegram API-confirmed SENT proof');
+assert.equal(early.at(-1).with.name,'nh-night-prefetch-$'+'{{ steps.nh_prefetch.outputs.date }}');
+assert.equal(early.at(-1)['continue-on-error'],true);

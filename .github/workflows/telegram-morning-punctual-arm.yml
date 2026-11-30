@@ -68,6 +68,7 @@ jobs:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
         run: node scripts/telegram-ai-watch-prefetch.mjs
       - name: Prefetch verified 06:00 NH night from existing 07:30 GAS proxy
+        id: nh_prefetch
         env:
           TELEGRAM_MORNING_SENTINEL_VERIFIED: ${{ github.event_name == 'push' && steps.verify_sentinel.outputs.verified || 'false' }}
           GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
@@ -114,5 +115,15 @@ jobs:
           name: ${{ steps.prepare.outputs.artifact_name }}-sent
           path: .telegram-runtime/sent.json
           retention-days: 14
+          if-no-files-found: error
+          include-hidden-files: true
+      - name: Preserve verified NH prefetch after guarded delivery
+        if: steps.nh_prefetch.outputs.date != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: nh-night-prefetch-${{ steps.nh_prefetch.outputs.date }}
+          path: .telegram-runtime/nh-night-prefetch.json
+          retention-days: 2
           if-no-files-found: error
           include-hidden-files: true

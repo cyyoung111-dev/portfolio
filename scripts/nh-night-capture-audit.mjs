@@ -2,6 +2,8 @@ import {pathToFileURL} from 'node:url';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
 import {verifyLateScheduledMorningSent} from './telegram-morning-late-sent-readonly.mjs';
 
+import {loadCapturedNight} from './nh-capture-artifact.mjs';
+
 const REPO='cyyoung111-dev/portfolio';
 const WORKFLOW='nh-night-capture.yml';
 const REFERENCE='NH night reference capture';
@@ -15,7 +17,7 @@ function kstNow(instant){
 }
 export async function auditNhNightSchedule({
   now=()=>new Date(),fetchImpl=fetch,token,repository=REPO,
-  verifySent=verifyLateScheduledMorningSent
+  verifySent=verifyLateScheduledMorningSent,readPrefetch=loadCapturedNight
 }={}){
   if(repository!==REPO||typeof token!=='string'||!token)throw Error('NH_AUDIT_CONFIG');
   const clock=kstNow(now());
@@ -73,6 +75,13 @@ export async function auditNhNightSchedule({
     :'CAPTURE_RUN_FAILED';
   const result={date,status,ok:status==='CAPTURE_CONFIRMED',
     runs:timelyRuns.length,lateRuns:lateRuns.length,artifacts:artifacts.length};
+  // A verified early-arm artifact proves reference recovery independently
+  // of whether Telegram was sent or the dedicated schedule was delayed.
+  if(!result.ok&&artifacts.length===0){
+    const reference=await readPrefetch(date,{prefetch:true,repository,token,fetchImpl,now});
+    if(reference)return {...result,status:'CAPTURE_RECOVERED_BY_PREFETCH',ok:true,
+      primaryStatus:status,referenceSource:'NH_GAS_PREFETCH'};
+  }
   // The independent capture is still missing. A verified, API-accepted morning
   // delivery only downgrades the repeated GitHub scheduler delay to a warning;
   // it must never claim that the NH capture artifact or 06:00 tick exists.

@@ -235,7 +235,8 @@ for(const c of checks){
    assert.equal(warm.env.TELEGRAM_BOT_TOKEN,undefined);
    const source=fs.readFileSync('scripts/telegram-morning-prefetch.mjs','utf8');
    assert.ok(source.includes('PREFETCH_NOT_VERIFIED'));
-   assert.ok(!source.includes('GITHUB_OUTPUT'));
+   assert.match(source,/PREFETCH_VERIFIED[^\n]*\n\s*fs\.appendFileSync\(process\.env\.GITHUB_OUTPUT,'date='/);
+   assert.doesNotMatch(source,/GITHUB_OUTPUT[^\n]*ready=/);
  }
  assert.equal(steps.find(s=>s.id==='arm').run,'node scripts/telegram-punctual-arm.mjs '+c.kind);
  assert.equal(steps.find(s=>s.id==='prepare').run,'node scripts/'+c.script+' prepare'+(c.kind==='close'?' armed':''));
@@ -258,7 +259,7 @@ for(const c of checks){
  assert.equal(send.if,"steps.prepare.outputs.ready == 'true'");
  assert.equal(steps.find(s=>s.name?.includes('Claim original dated')).with.path,c.root+'/claim.json');
  assert.equal(steps.find(s=>s.name?.includes('SENT proof')).with.path,c.root+'/sent.json');
- assert.equal(steps.filter(s=>s.uses?.startsWith('actions/upload-artifact@')).length,2);
+ assert.equal(steps.filter(s=>s.uses?.startsWith('actions/upload-artifact@')).length,c.kind==='morning'?3:2);
  assert.equal(src.includes('sendMessage'),false,'never bypass production Telegram API guard');
 }
 
