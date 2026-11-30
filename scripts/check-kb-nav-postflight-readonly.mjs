@@ -927,3 +927,18 @@ for(const [code,script,sourceFailure,action,anchor] of [
  }
 }
 console.log('Proven historical NAV recovery only: exact anchor, bounded import, derived readback, current source still unresolved PASS');
+
+const {reconcileKbNav}=await import('./read-kb-crosschecked-nav.mjs');
+{
+ const fundCode='KR5223AQ0185';
+ const info={Data:[[{FUND_CD:fundCode,FUND_NM:'KB밸류포커스 S-T',TRD_DT:'20261130',STD_PRC:'1,200.00'}]]};
+ const prices=['2026-11-25','2026-11-26','2026-11-27','2026-11-30'].map(
+  tradeDate=>({tradeDate,basePrice:'1200.00'}));
+ const grid={Data:[prices.map(p=>({TRD_DT:p.tradeDate.replaceAll('-','.'),STD_PRC:'1,200.00',TAX_STD_PRC:'999.99'}))]};
+ const pair=(i,g,p)=>reconcileKbNav(i,g,{fundCode,prices:p},'2026-11-20','2026-11-30');
+ assert.deepEqual(pair(info,grid,prices).rows.map(r=>r.date),prices.slice(0,-1).map(r=>r.tradeDate));
+ assert.throws(()=>pair(info,grid,[{...prices[0],basePrice:'1199.99'},...prices.slice(1)]),/PRICE_CONFLICT/);
+ assert.throws(()=>pair(info,grid,[prices[0],...prices]),/SCHEMA/);
+ assert.throws(()=>pair({Data:[[{...info.Data[0][0],FUND_CD:'wrong'}]]},grid,prices),/SCHEMA/);
+ assert.throws(()=>pair(info,grid,prices.slice(2)),/OVERLAP/);
+}
