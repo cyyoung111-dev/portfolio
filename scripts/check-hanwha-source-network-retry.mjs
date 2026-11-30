@@ -3,6 +3,7 @@
 // account access. Network retries must NOT weaken code/class/date validation.
 import assert from 'node:assert/strict';
 import {runPublicHanwhaSource} from './collect-hanwha-public-nav.mjs';
+import {reconcileWooriNav} from './read-hanwha-woori-nav.mjs';
 
 const clock=new Date('2026-11-09T12:00:00+09:00');
 const valid={list:[
@@ -48,13 +49,13 @@ calls=0;
 await assert.rejects(()=>runPublicHanwhaSource({now:clock,
  fetchImpl:async()=>{calls++;throw Error('PRIVATE_ACCOUNT_URL');}}),
  e=>e.message==='HANWHA_FUNETF_NETWORK_UNVERIFIED');
-assert.equal(calls,3,'Two primary attempts and one exact-class secondary attempt only');
+assert.equal(calls,5,'Two primary attempts, FunETF, then two independent reads');
 
 calls=0;
 await assert.rejects(()=>runPublicHanwhaSource({now:clock,
  fetchImpl:async()=>{calls++;const e=Error('PRIVATE');e.name='TimeoutError';throw e;}}),
  e=>e.message==='HANWHA_FUNETF_NETWORK_UNVERIFIED');
-assert.equal(calls,3,'Two timed-out primary attempts plus one bounded secondary attempt');
+assert.equal(calls,5,'Unavailable paired sources preserve the original source status');
 calls=0;
 await assert.rejects(()=>runPublicHanwhaSource({now:clock,
  fetchImpl:async()=>{calls++;return {ok:false,status:403};}}),
@@ -97,10 +98,38 @@ await assert.rejects(()=>runPublicHanwhaSource({now:clock,
  fetchImpl:async()=>({ok:true,json:async()=>({list:[
   {wkdate:'2026-11-09',price:'1,868.42'}
  ]})})}),/HANWHA_SOURCE_NO_PRIOR_DAY_ROWS/);
+
+const alternative=[
+ {tradeDate:'2026-11-05',basePrice:'1930.20'},
+ {tradeDate:'2026-11-06',basePrice:'1939.57'},
+ {tradeDate:'2026-11-08',basePrice:'1868.41'},
+ {tradeDate:'2026-11-09',basePrice:'1868.42'}
+];
+const html='<input type="hidden" name="PRD_CD" value="P040010183">'
+ +'<dt>한화LIFEPLUS적격TDF2045증권투자신탁(주식혼합-재간접형)C-RPe</dt>'
+ +'<form id="lineChart">'+alternative.map(row=>
+   '<input type="hidden" name="BAS_DT" value="'+row.tradeDate.replaceAll('-','')+'">'
+   +'<input type="hidden" name="PFTRT" value="'+row.basePrice+'">').join('')+'</form>';
+const naver={fundCode:'K55213C50702',prices:alternative};
+const fallback=await runPublicHanwhaSource({now:clock,fetchImpl:async url=>{
+ const host=new URL(url).hostname;
+ if(host==='www.hanwhafund.co.kr')return {ok:false,status:503};
+ if(host==='www.funetf.co.kr')return {ok:false,status:403};
+ if(host==='svc.wooribank.com')return {ok:true,text:async()=>html};
+ assert.equal(host,'stock.naver.com');
+ return {ok:true,json:async()=>naver};
+}});
+assert.equal(fallback.sourceUsed,'WOORI_NAVER_CRPE');
+assert.equal(fallback.lookupCode,'K55213C50702');
+assert.deepEqual(fallback.rows,alternative.slice(0,3).map(r=>({date:r.tradeDate,nav:Number(r.basePrice)})));
+assert.throws(()=>reconcileWooriNav(html,{...naver,fundCode:'K55213C50694'},'2026-11-09'),/SCHEMA_UNVERIFIED/);
+assert.throws(()=>reconcileWooriNav(html.replace('C-RPe','C-RP'),naver,'2026-11-09'),/SCHEMA_UNVERIFIED/);
+assert.throws(()=>reconcileWooriNav(html.replace('1930.20','1930.21'),naver,'2026-11-09'),/NAV_CONFLICT/);
+assert.throws(()=>reconcileWooriNav(html,{...naver,prices:alternative.slice(1)},'2026-11-09'),/OVERLAP_UNVERIFIED/);
 console.log(JSON.stringify({
  kind:'HANWHA_NAV_BOUNDED_TRANSPORT_RETRY',
  firstAttemptSuccessCalls:1,recoveredCalls:2,
- permanentNetworkFailureCalls:3,httpFailureCalls:1,
+ permanentNetworkFailureCalls:5,httpFailureCalls:1,
  exactFundCd:'008942',exactClass:'C-RPe',
  malformedDataFailClosed:true,todaysUnpublishedNavNotImported:true,
  financialWrites:0,gasDeployments:0,telegramSends:0

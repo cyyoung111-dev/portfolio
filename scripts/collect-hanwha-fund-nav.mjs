@@ -4,7 +4,7 @@ import {supportsPublishedFundNavGasVersion} from './issue860-fund-nav-release-co
 // Preview is default. Explicit --apply enables writer only after independent
 // source, class, dates, preview, snapshot/units and active-lease checks.
 import {pathToFileURL} from 'node:url';
-import {runPublicHanwhaSource} from './collect-hanwha-public-nav.mjs';
+import {runPublicHanwhaSource,HANWHA_NAV_SOURCES} from './collect-hanwha-public-nav.mjs';
 import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
 import {validateAppendOnlyNavPreview,hasCompleteFundDerivedProof} from './nav-append-only-preview-contract.mjs';
 
@@ -129,13 +129,13 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
  const valuationFrom=recovery?.from??from;
  const rows=source.rows.filter(r=>r.date>=valuationFrom&&r.date<=valuationTo);
  if(!rows.length||rows.length>8)throw Error('HANWHA_SOURCE_RANGE_UNVERIFIED');
- if(!['HANWHA_PRIMARY','FUNETF_CRPE_SECONDARY'].includes(source.sourceUsed))
+ const providerDetails=Object.hasOwn(HANWHA_NAV_SOURCES,source.sourceUsed)
+   ?HANWHA_NAV_SOURCES[source.sourceUsed]:null;
+ if(!providerDetails||(!recovery&&source.lookupCode!==providerDetails.lookupCode))
    throw Error('HANWHA_SOURCE_PROVIDER_UNVERIFIED');
- const usingSecondary=source.sourceUsed==='FUNETF_CRPE_SECONDARY';
+ const usingSecondary=source.sourceUsed!=='HANWHA_PRIMARY';
  const data={code:CODE,provider:PROVIDER,classCode:CLASS,appendOnly:true,
-   ackWarnings:false,sourceText:recovery?.sourceText??(usingSecondary
-     ?'K55213C50702 FunETF HANWHA C-RPe'
-     :'008942 HANWHA C-RPe'),rows};
+   ackWarnings:false,sourceText:recovery?.sourceText??providerDetails.sourceText,rows};
  // Initial READ-ONLY preview may retry ONCE on transport/429/502/503/504.
  // No retry of financial writes, 401/403/other HTTP, or schema mismatch.
  let preview;

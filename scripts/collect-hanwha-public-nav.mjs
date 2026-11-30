@@ -1,8 +1,14 @@
 import {pathToFileURL} from 'node:url';
 import {readHanwhaFunetf,HANWHA_CRPE_CLASS_ID} from './probe-hanwha-funetf-public.mjs';
+import {readWooriHanwhaNav} from './read-hanwha-woori-nav.mjs';
 
 export const SOURCE_URL='https://www.hanwhafund.co.kr/api/fund/dailyPrice';
 export const FUND_CD='008942';
+export const HANWHA_NAV_SOURCES={
+ HANWHA_PRIMARY:{lookupCode:FUND_CD,sourceText:'008942 HANWHA C-RPe'},
+ FUNETF_CRPE_SECONDARY:{lookupCode:HANWHA_CRPE_CLASS_ID,sourceText:'K55213C50702 FunETF HANWHA C-RPe'},
+ WOORI_NAVER_CRPE:{lookupCode:HANWHA_CRPE_CLASS_ID,sourceText:'K55213C50702 HANWHA C-RPe Woori Bank + Naver'}
+};
 const iso=/^\d{4}-\d{2}-\d{2}$/;
 
 function parseDate(value){
@@ -66,7 +72,23 @@ export async function runPublicHanwhaSource({now=new Date(),fetchImpl=fetch}={})
   // This class-pinned secondary was verified with 7/7 persisted overlaps
   // (Issue #860). The private collector still rechecks persisted overlap.
   const primaryTransport=gatewayOutage?'HANWHA_SOURCE_HTTP_'+response.status:transportError;
-  const secondary=await readHanwhaFunetf({now,fetchImpl});
+  let secondary;
+  try{secondary=await readHanwhaFunetf({now,fetchImpl});}
+  catch(error){
+   if(!['HANWHA_FUNETF_NETWORK_UNVERIFIED','HANWHA_FUNETF_HTTP_UNVERIFIED',
+     'HANWHA_FUNETF_PRIOR_PUBLICATION_MISSING'].includes(error?.message))throw error;
+   let rows;
+   try{rows=await readWooriHanwhaNav({today:to,fetchImpl});}
+   catch(fallbackError){
+    if(fallbackError?.message==='HANWHA_WOORI_NAV_SOURCE_UNAVAILABLE')throw error;
+    throw fallbackError;
+   }
+   return {mode:'SOURCE_ONLY',writerInvoked:false,code:'F00001',
+     lookupCode:HANWHA_CRPE_CLASS_ID,classCode:'C-RPe',
+     provider:'HANWHA_2045_CRPE',sourceUsed:'WOORI_NAVER_CRPE',primaryTransport,
+     sourceRows:rows.length,historicalCutoffExclusive:to,from,to,
+     latestDate:rows.at(-1).date,rows};
+  }
   if(secondary.today!==to||!secondary.eligible.length)
     throw Error('HANWHA_SECONDARY_DATE_UNVERIFIED');
   const rows=secondary.eligible;
@@ -97,7 +119,7 @@ export async function runPublicHanwhaSource({now=new Date(),fetchImpl=fetch}={})
 if(import.meta.url===pathToFileURL(process.argv[1]||'').href){
  try{console.log(JSON.stringify(await runPublicHanwhaSource()));}
  catch(e){
-  console.error(/^HANWHA_SOURCE_[A-Z_]+$/.test(e?.message||'')?e.message:'HANWHA_SOURCE_UNVERIFIED');
+  console.error(/^HANWHA_(?:SOURCE|FUNETF|WOORI_NAV)_[A-Z_]+$/.test(e?.message||'')?e.message:'HANWHA_SOURCE_UNVERIFIED');
   process.exitCode=1;
  }
 }
