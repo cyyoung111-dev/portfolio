@@ -1,11 +1,16 @@
 name: issue860-hanwha-funetf-source-probe
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/read-hanwha-woori-nav.mjs'
+      - '.github/workflows/issue860-hanwha-funetf-source-probe.yml'
   push:
     branches: [main]
     paths:
       - 'scripts/probe-hanwha-funetf-public.mjs'
       - 'scripts/check-issue860-hanwha-funetf-probe.mjs'
+      - 'scripts/read-hanwha-woori-nav.mjs'
       - '.github/workflows/issue860-hanwha-funetf-source-probe.yml'
 permissions:
   contents: read
@@ -14,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   public-source-only:
-    if: github.repository == 'cyyoung111-dev/portfolio'
+    if: github.repository == 'cyyoung111-dev/portfolio' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -26,3 +31,22 @@ jobs:
         run: node scripts/check-issue860-hanwha-funetf-probe.mjs
       - name: Probe public Hanwha C-RPe class NAV (READ ONLY)
         run: node scripts/probe-hanwha-funetf-public.mjs
+  woori-naver-readonly:
+    if: github.repository == 'cyyoung111-dev/portfolio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Verify live exact-class Hanwha NAV through both published sources
+        run: |
+          node --input-type=module <<'JS'
+          import {readWooriHanwhaNav} from './scripts/read-hanwha-woori-nav.mjs';
+          const today = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+          const rows = await readWooriHanwhaNav({today});
+          console.log(JSON.stringify({fund:'F00001',source:'WOORI_NAVER_CRPE',matched:rows.length,latest:rows.at(-1).date,financialWrites:0}));
+          JS

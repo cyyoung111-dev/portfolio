@@ -5,7 +5,7 @@
 import {pathToFileURL} from 'node:url';
 import {runBackfillStatus} from './diagnose-backfill-status.mjs';
 import {runPublicSourceOnly} from './collect-kb-fund-nav.mjs';
-import {runPublicHanwhaSource} from './collect-hanwha-public-nav.mjs';
+import {runPublicHanwhaSource,HANWHA_NAV_SOURCES} from './collect-hanwha-public-nav.mjs';
 import {summarizeFundRows} from './diagnose-fund-valuation-readonly.mjs';
 import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
 import {describeFundCloseCheckpoint} from './assess-krx-overnight-health.mjs';
@@ -169,7 +169,7 @@ export async function readKbExactNavPreview({url,token,date,nav,fetchImpl=fetch,
  if(typeof token!=='string'||!token.trim()||!isDay(date)
    ||!Number.isFinite(nav)||nav<=0)throw Error('KB_POSTFLIGHT_PREVIEW_CONFIG');
  if(!['F00001','F00002'].includes(code))throw Error('KB_POSTFLIGHT_PREVIEW_CONFIG');
- if(code==='F00001'&&!['HANWHA_PRIMARY','FUNETF_CRPE_SECONDARY'].includes(sourceUsed))
+ if(code==='F00001'&&!Object.hasOwn(HANWHA_NAV_SOURCES,sourceUsed))
    throw Error('HANWHA_POSTFLIGHT_SOURCE_UNVERIFIED');
  const input=code==='F00002'
    ?{code,provider:'KB_VALUE_ST',classCode:'AQ018',
@@ -177,9 +177,7 @@ export async function readKbExactNavPreview({url,token,date,nav,fetchImpl=fetch,
      sourceText:'KR5223AQ0185 AQ018 S-T OFFICIAL_READ_ONLY',rows:[{date,nav}]}
    :{code,provider:'HANWHA_2045_CRPE',classCode:'C-RPe',
      appendOnly:true,ackWarnings:false,
-     sourceText:sourceUsed==='HANWHA_PRIMARY'
-       ?'008942 HANWHA C-RPe OFFICIAL_READ_ONLY'
-       :'K55213C50702 FunETF HANWHA C-RPe OFFICIAL_READ_ONLY',
+     sourceText:HANWHA_NAV_SOURCES[sourceUsed].sourceText+' OFFICIAL_READ_ONLY',
      rows:[{date,nav}]};
  // Retrying an exact, READ-ONLY preview once is safe after a transient
  // transport, rate-limit, or 200/HTML response. Never retry an unauthorized
@@ -228,8 +226,8 @@ export async function auditKbNavPostflight({url,token,now=new Date(),
    throw Error('KB_POSTFLIGHT_SOURCE_UNVERIFIED');
  if(fundCode==='F00001'&&(source.code!=='F00001'
    ||source.provider!=='HANWHA_2045_CRPE'||source.classCode!=='C-RPe'
-   ||!((source.sourceUsed==='HANWHA_PRIMARY'&&source.lookupCode==='008942')
-     ||(source.sourceUsed==='FUNETF_CRPE_SECONDARY'&&source.lookupCode==='K55213C50702'))))
+   ||!Object.hasOwn(HANWHA_NAV_SOURCES,source.sourceUsed)
+   ||source.lookupCode!==HANWHA_NAV_SOURCES[source.sourceUsed].lookupCode))
    throw Error('HANWHA_POSTFLIGHT_SOURCE_UNVERIFIED');
  const target=navAuditTarget(close.runDate,today,completedDaysOnly);
  const valuationTo=completedDaysOnly?target:today;
@@ -270,7 +268,8 @@ const HANWHA_PUBLIC_FAILURES=new Set([
  'HANWHA_SOURCE_NO_PRIOR_DAY_ROWS','HANWHA_SECONDARY_DATE_UNVERIFIED',
  'HANWHA_FUNETF_NETWORK_UNVERIFIED','HANWHA_FUNETF_HTTP_UNVERIFIED',
  'HANWHA_FUNETF_JSON_UNVERIFIED','HANWHA_FUNETF_SCHEMA_OR_RANGE_UNVERIFIED',
- 'HANWHA_FUNETF_PRIOR_PUBLICATION_MISSING'
+ 'HANWHA_FUNETF_PRIOR_PUBLICATION_MISSING','HANWHA_WOORI_NAV_SCHEMA_UNVERIFIED',
+ 'HANWHA_WOORI_NAV_CONFLICT','HANWHA_WOORI_NAV_OVERLAP_UNVERIFIED'
 ]);
 export function safeNavPostflightFailureReason(code,error){
  const reason=typeof error?.message==='string'?error.message:'';
