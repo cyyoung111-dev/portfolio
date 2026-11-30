@@ -4,6 +4,7 @@ import {classifyFundError} from './diagnose-backfill-status.mjs';
 import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
 import {validateAppendOnlyNavPreview,hasCompleteFundDerivedProof} from './nav-append-only-preview-contract.mjs';
 import {verifiedHistoricalNavRecovery} from './nav-historical-recovery.mjs';
+import {readCrosscheckedKbNav} from './read-kb-crosschecked-nav.mjs';
 export const sourceUrl='https://www.funetf.co.kr/api/public/product/view/fundnav';
 export function parseNav(data,from,to) {
   if(!Array.isArray(data)||!data.length)throw Error('NAV_SOURCE_EMPTY');
@@ -25,7 +26,18 @@ export function parseNav(data,from,to) {
 }
 // Public class NAV does not require the private GAS session. Persisting this
 // source independently lets a stalled writer catch up after the gate reopens.
-export async function readPublishedKbNav({from,to,fetchImpl=fetch}){
+export async function readPublishedKbNav(options){
+ try{return await readFunEtfNav(options);}
+ catch(error){
+  if(!/^NAV_SOURCE_(?:NETWORK_UNVERIFIED|HTTP_(?:403|502|503|504))$/.test(error.message))throw error;
+  try{return await readCrosscheckedKbNav({...options,fetchImpl:options.fetchImpl??fetch});}
+  catch(secondary){
+   if(secondary.message==='NAV_CROSSCHECK_UNAVAILABLE')throw error;
+   throw secondary;
+  }
+ }
+}
+async function readFunEtfNav({from,to,fetchImpl=fetch}){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(from||'')||!/^\d{4}-\d{2}-\d{2}$/.test(to||'')||from>to)
     throw Error('NAV_SOURCE_RANGE');
   const source=new URL(sourceUrl);
@@ -48,13 +60,13 @@ export async function runPublicSourceOnly({now=new Date(),fetchImpl=fetch}={}){
   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
   const offset=n=>new Date(Date.parse(today+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
   const from=offset(-31),to=today;
-  const {rows:received}=await readPublishedKbNav({from,to,fetchImpl});
+  const {rows:received,sourceUsed}=await readPublishedKbNav({from,to,fetchImpl});
   // Publishing a dated quote is not proof of same-day final NAV. Keep
   // current KST calendar-day quotes out of the archive's eligible history.
   const rows=received.filter(row=>row.date<today);
   if(!rows.length)throw Error('NAV_SOURCE_NO_PRIOR_DAY_ROWS');
   return {mode:'SOURCE_ONLY',writerInvoked:false,code:'F00002',classCode:'AQ018',
-    sourceRows:rows.length,sameDayExcluded:received.length-rows.length,
+    sourceUsed:sourceUsed??'FUNETF',sourceRows:rows.length,sameDayExcluded:received.length-rows.length,
     historicalCutoffExclusive:today,from,to,latestDate:rows.at(-1).date,rows};
 }
 // Latest-close NAV still awaiting official publication is not a bad writer.
@@ -155,10 +167,11 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
   // current calendar day's closeRun has already started or failed.
   let valuationTo=closeDate<today?closeDate:offset(-1);
   if(valuationTo<from)throw Error('NAV_CLOSE_DATE');
-  let received,sourceText,recovery;
+  let received,sourceText,recovery,paired=false;
   try {
     const source=await readPublishedKbNav({from,to,fetchImpl});
     received=source.rows;
+    paired=source.sourceUsed==='NAVER_FUNDGUIDE_ST';
     sourceText='KR5223AQ0185 AQ018 S-T '+source.sourceHref;
   } catch(error) {
     recovery=verifiedHistoricalNavRecovery({code:'F00002',today,valuationTo,
@@ -171,7 +184,7 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
   const valuationFrom=recovery?.from??from;
   const rows=received.filter(row=>row.date<=valuationTo);
   if(!rows.length)throw Error('NAV_SOURCE_NO_PRIOR_DAY_ROWS');
-  const input={code:'F00002',provider:'KB_VALUE_ST',classCode:'AQ018',ackWarnings:!recovery,appendOnly:true,sourceText,rows};
+  const input={code:'F00002',provider:'KB_VALUE_ST',classCode:'AQ018',ackWarnings:!recovery&&!paired,appendOnly:true,sourceText,rows};
   // A preview is READ-ONLY. Transport or 429/502/503/504 is not an import failure.
   // Avoid 300s of a hung GAS request; retry the exact same preview ONCE.
   // Never retry 401/403/other HTTP, rejected/invalid preview, import or refresh.
@@ -187,8 +200,9 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
       await retryDelay(1500);
     }
   }
-  const verifiedPreview=validateAppendOnlyNavPreview(preview,'F00002',rows,{allowZeroUnits:!recovery});
+  const verifiedPreview=validateAppendOnlyNavPreview(preview,'F00002',rows,{allowZeroUnits:!recovery&&!paired});
   if(!verifiedPreview.ok)throw Error('NAV_PREVIEW_'+verifiedPreview.reason);
+  if(paired&&!preview.identical.length)throw Error('NAV_CROSSCHECK_STORED_OVERLAP_UNVERIFIED');
   if(recovery&&!preview.identical.some(row=>row.date===recovery.from))
     throw Error('NAV_HISTORICAL_RECOVERY_ANCHOR_UNVERIFIED');
   const candidates=verifiedPreview.candidates;
