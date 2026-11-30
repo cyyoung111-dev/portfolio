@@ -472,3 +472,16 @@ if(viewContext.__donutModel().total!==5000)
 }
 
 console.log('✅ 거래 저장·전량 매도·마지막 거래 삭제의 보유현황 반영 검사 통과');
+
+{
+  const buy = {acct:'ISA', name:'수량 검증', date:'2026-11-24', tradeType:'buy', qty:'2', price:100};
+  const sale = {...buy, date:'2026-11-26', tradeType:'sell', qty:'1', price:150};
+  context.rawTrades = [buy, {...buy, date:'2026-11-25', qty:'3', price:120}, sale];
+  context.syncHoldingsFromTrades({clearWhenEmpty:true});
+  const holding = context.rawHoldings[0];
+  const realized = context.calcRealizedPnl();
+  if (holding.qty !== 4 || holding.costAmt !== 448 || holding.cost !== 112 ||
+      realized.totalPnl !== 38 || realized.totalCost !== 112) {
+    throw Error('문자열 수량 거래를 재조회한 뒤 수량 또는 이동평균원가 불일치');
+  }
+}
