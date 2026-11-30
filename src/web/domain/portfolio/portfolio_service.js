@@ -22,8 +22,9 @@ function calcRealizedPnl() {
     const key = t.acct + '||' + t.name;
     if (!costMap[key]) costMap[key] = { qty: 0, totalCost: 0 };
     if (t.tradeType === 'buy') {
-      costMap[key].qty       += (t.qty || 0);
-      costMap[key].totalCost += (t.qty || 0) * (t.price || 0);
+      const qty = Number(t.qty) || 0;
+      costMap[key].qty += qty;
+      costMap[key].totalCost += qty * (t.price || 0);
     } else if (t.tradeType === 'sell') {
       const avgCost = costMap[key].qty > 0 ? costMap[key].totalCost / costMap[key].qty : 0;
       const sellQty = Math.min(t.qty || 0, costMap[key].qty);
@@ -102,8 +103,9 @@ function syncHoldingsFromTrades(options) {
       map[key] = { accountId:t.accountId || (typeof getAccountId === 'function' ? getAccountId(t.acct) : null), acct: t.acct, name: t.name, type: epType, taxType: acctTax, qty: 0, totalCost: 0, fund: !!t.fund };
     }
     if (t.tradeType === 'buy') {
-      map[key].qty       += (t.qty || 0);
-      map[key].totalCost += (t.qty || 0) * (t.price || 0);
+      const qty = Number(t.qty) || 0;
+      map[key].qty += qty;
+      map[key].totalCost += qty * (t.price || 0);
     } else if (t.tradeType === 'sell') {
       const avgCost = map[key].qty > 0 ? map[key].totalCost / map[key].qty : 0;
       const sellQty = Math.min(t.qty || 0, map[key].qty);
