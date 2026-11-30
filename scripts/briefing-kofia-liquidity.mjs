@@ -86,20 +86,69 @@ async function readNaverDeposit(date,fetchImpl){
   return {date:observed,balanceMillion:value*100,source:'NAVER_DEPOSIT'};
  }catch{return null;}
 }
-export async function readKofiaLiquidity(date,{fetchImpl=fetch}={}){
+// FSC official statistics API supplies KRW, unlike FreeSIS (KRW millions).
+const OFFICIAL_CREDIT='https://apis.data.go.kr/1160100/service/GetKofiaStatisticsInfoService/getGrantingOfCreditBalanceInfo';
+const won=value=>{
+ const str=typeof value==='number'?String(value):value;
+ if(typeof str!=='string'||!/^(?:0|[1-9]\d*)$/.test(str))return null;
+ const n=Number(str);
+ return Number.isSafeInteger(n)&&n>=0&&n<1e15?n:null;
+};
+export function verifyOfficialCredit(date,json){
+ if(!isDay(date)||String(json?.response?.header?.resultCode)!=='00')return null;
+ const body=json.response.body,raw=body?.items?.item;
+ const list=Array.isArray(raw)?raw:raw&&typeof raw==='object'?[raw]:[];
+ if(!list.length||list.length>20||String(body.pageNo)!=='1'
+  ||String(body.totalCount)!==String(list.length))return null;
+ const accepted=[],seen=new Set();
+ for(const row of list){
+  if(typeof row?.basDt!=='string'||!/^\d{8}$/.test(row.basDt))return null;
+  const d=toDate(row.basDt);
+  if(!isDay(d)||d>date||Date.parse(date)-Date.parse(d)>10*864e5||seen.has(d))return null;
+  seen.add(d);
+  const total=won(row.crdTrFingWhl),kospi=won(row.crdTrFingScrs),kosdaq=won(row.crdTrFingKosdaq);
+  if(total===null||total<=0||kospi===null||kosdaq===null
+    ||Math.abs(total-kospi-kosdaq)>2000000)return null;
+  accepted.push({date:d,balanceMillion:total/1e6,kospiMillion:kospi/1e6,kosdaqMillion:kosdaq/1e6});
+ }
+ return accepted.sort((a,b)=>b.date.localeCompare(a.date))[0]??null;
+}
+async function readOfficialCredit(date,key,fetchImpl){
+ // Opt-in credential, sent only to the fixed official host; never log it or the URL.
+ if(typeof key!=='string'||!key.trim())return null;
+ try{
+  const url=new URL(OFFICIAL_CREDIT);
+  const from=new Date(Date.parse(date)-10*864e5).toISOString().slice(0,10);
+  const end=new Date(Date.parse(date)+864e5).toISOString().slice(0,10);
+  const normalized=key.trim();
+  const decoded=/%[0-9a-f]{2}/i.test(normalized)?decodeURIComponent(normalized):normalized;
+  url.search=new URLSearchParams({serviceKey:decoded,resultType:'json',numOfRows:'20',
+   pageNo:'1',beginBasDt:from.replaceAll('-',''),endBasDt:end.replaceAll('-','')}).toString();
+  const response=await fetchImpl(url.toString(),{redirect:'error',signal:AbortSignal.timeout(3500)});
+  if(!response?.ok)return null;
+  const length=Number(response.headers?.get?.('content-length'));
+  if(Number.isFinite(length)&&length>1000000)return null;
+  return verifyOfficialCredit(date,await response.json());
+ }catch{return null;}
+}
+export async function readKofiaLiquidity(date,{fetchImpl=fetch,officialKey=process.env.KOFIA_STATISTICS_SERVICE_KEY}={}){
  if(!isDay(date)||typeof fetchImpl!=='function')return null;
  const [funds,credit]=await Promise.all([
   readObject(date,'STATSCU0100000060BO',fetchImpl),
   readObject(date,'STATSCU0100000070BO',fetchImpl)]);
  const primary=verifyKofiaLiquidity(date,funds,credit);
- if(primary?.deposits)return primary;
- const deposits=await readNaverDeposit(date,fetchImpl);
- if(!deposits)return primary;
+ const [deposits,officialMargin]=await Promise.all([
+  primary?.deposits?Promise.resolve(primary.deposits):readNaverDeposit(date,fetchImpl),
+  primary?.margin?Promise.resolve(null):readOfficialCredit(date,officialKey,fetchImpl)]);
+ const margin=primary?.margin??officialMargin;
+ if(officialMargin)return {source:primary?.deposits?'KOFIA_FREESIS_OFFICIAL':
+  deposits?'NAVER_KOFIA_OFFICIAL':'KOFIA_OFFICIAL',asOfKst:date,deposits:deposits??null,margin};
+ if(primary?.deposits||!deposits)return primary;
  return {source:primary?.margin?'KOFIA_NAVER':'NAVER_DEPOSIT',asOfKst:date,
-  deposits,margin:primary?.margin??null};
+  deposits,margin:margin??null};
 }
 export function formatKofiaLiquidity(result,{maxLength=140}={}){
- if(!['KOFIA_FREESIS_PUBLIC','KOFIA_NAVER','NAVER_DEPOSIT'].includes(result?.source)||!isDay(result?.asOfKst)
+ if(!['KOFIA_FREESIS_PUBLIC','KOFIA_NAVER','NAVER_DEPOSIT','KOFIA_OFFICIAL','KOFIA_FREESIS_OFFICIAL','NAVER_KOFIA_OFFICIAL'].includes(result?.source)||!isDay(result?.asOfKst)
   ||!Number.isInteger(maxLength)||maxLength<70||maxLength>300)return '';
  const parts=[];
  const recent=row=>row&&isDay(row.date)
@@ -116,7 +165,10 @@ export function formatKofiaLiquidity(result,{maxLength=140}={}){
    parts.push('신용융자 '+(result.margin.balanceMillion/1e6).toFixed(2)
      +'조('+result.margin.date.slice(5)+')');
  const label=result.source==='NAVER_DEPOSIT'?'네이버증권':
-   result.source==='KOFIA_NAVER'?'예탁금 네이버증권·신용 금투협':'금투협 FreeSIS';
+   result.source==='KOFIA_NAVER'?'예탁금 네이버증권·신용 금투협':
+   result.source==='KOFIA_OFFICIAL'?'금융위·금투협 공식 API':
+   result.source==='KOFIA_FREESIS_OFFICIAL'?'예탁금 FreeSIS·신용 금융위 API':
+   result.source==='NAVER_KOFIA_OFFICIAL'?'예탁금 네이버증권·신용 금융위 API':'금투협 FreeSIS';
  const text=parts.length?'시장자금: '+parts.join(' · ')+' ['+label+' · 기준일별]':'';
  return text.length<=maxLength?text:'';
 }
