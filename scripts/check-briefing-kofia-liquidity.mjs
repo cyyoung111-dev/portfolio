@@ -64,3 +64,15 @@ const closeEmpty=formatClose(date,[]);
 assert.doesNotMatch(closeEmpty,/시장자금:|금투협 FreeSIS/);
 assert.ok(close.length<=4000);
 console.log('KOFIA_LIQUIDITY_BRIEFING_PASS sourceUnits=KRW_millions, exactDate, duplicate, components, zeroWrites, optionalOutput, morningAndClose');
+
+const series=[{bizdate:'20261126',customerDeposit:'851021',customerDepositDiff:'15914',creditLoan:'246530'},
+ {bizdate:'20261125',customerDeposit:'835107'}];
+const fallback=(content,day='2026-11-30')=>readKofiaLiquidity(day,{fetchImpl:async url=>
+ url.startsWith('https://stock.naver.com/')?{ok:true,json:async()=>({content})}:{ok:false}});
+const alternative=await fallback(series);
+assert.equal(alternative.margin,null);
+assert.match(formatKofiaLiquidity(alternative),/예탁금 85\.10조\(11-26\).*네이버증권/);
+assert.equal(await fallback([series[0],series[0]]),null);
+assert.equal(await fallback([{...series[0],customerDepositDiff:'0'},series[1]]),null);
+assert.equal(await fallback(series,'2026-11-25'),null);
+assert.equal(await fallback(series,'2026-12-10'),null);
