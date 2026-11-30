@@ -426,7 +426,24 @@ const providerDown=await prepareClose({...options,fetchSecondary:async()=>{throw
 assert.equal(providerDown.ready,true,'non-NH feed failure must never prevent NH message');
 assert.match(providerDown.message,/S&P 500: 7,720.39/);
 assert.match(providerDown.message,/VIX: 검증값 미확보/);
-assert.equal((await deliverClose(prepared,{now,send:async()=>{sent++;}})).status,'SENT');
+assert.deepEqual(prepared.krxPublicationPending,{vkospi:true,turnover:true});
+const optionalSent=[];
+const savedLog=console.log;
+try{
+ console.log=line=>{if(line.includes('CLOSE_OPTIONAL_SENT_AUDIT'))optionalSent.push(JSON.parse(line));};
+ assert.equal((await deliverClose(prepared,{now,send:async()=>{sent++;}})).status,'SENT');
+ const readFailed=await prepareClose({...options,fetchVkospi:async()=>[],
+  fetchTurnover:async()=>[]});
+ await deliverClose(readFailed,{now,send:async()=>{}});
+}finally{
+ console.log=savedLog;
+}
+assert.equal(optionalSent.length,2);
+for(const group of ['vkospi','turnover']){
+ assert.equal(optionalSent[0].groups[group].status,'PUBLICATION_PENDING');
+ assert.equal(optionalSent[1].groups[group].status,'SOURCE_UNAVAILABLE');
+}
+assert.equal(optionalSent[0].groups.liquidity.status,'SOURCE_UNAVAILABLE');
 assert.equal(sent,1);
 await assert.rejects(deliverClose(prepared,{now,attempt:2,send:async()=>{sent++;}}),/PAYLOAD_INVALID/);
 await assert.rejects(deliverClose({...prepared,date:'2026-10-29'},{now,send:async()=>{sent++;}}),/PAYLOAD_INVALID/);

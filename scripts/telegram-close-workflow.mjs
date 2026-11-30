@@ -376,6 +376,10 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
   const failedGroups=[];
   const sourceReasons=[],futuresReasons=[];
   const krxDailyPublished=isKrxDailyPublicationEligible(window.date,now());
+  const krxPublicationPending={
+   vkospi:!krxDailyPublished&&fetchVkospi===readClosingVkospi,
+   turnover:!krxDailyPublished&&fetchTurnover===readClosingKrxTurnoverFromGas
+  };
   // Only the built-in KRX Open API reader is skipped. Dependency-injected
   // sources in offline tests or later approved timely provider remain eligible.
   const onSourceReason=detail=>{
@@ -418,7 +422,7 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
    (async()=>{try{rates=verifyTreasuryCurve(window.date,await fetchRates(window.date,{fetchImpl,onDiagnostic:onSourceReason}));}
     catch{rates=[];}})(),
    (async()=>{try{
-      if(!krxDailyPublished&&fetchVkospi===readClosingVkospi){
+      if(krxPublicationPending.vkospi){
        onSourceReason({kind:'VKOSPI_READ',status:'KRX_TPLUSONE_NOT_PUBLISHED'});
        vkospi=[];return;
       }
@@ -427,7 +431,7 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
         onDiagnostic:onSourceReason}));
      }catch{failedGroups.push('VKOSPI');}})(),
    (async()=>{try{
-      if(!krxDailyPublished&&fetchTurnover===readClosingKrxTurnoverFromGas){
+      if(krxPublicationPending.turnover){
        onSourceReason({kind:'KRX_TURNOVER_READ',status:'KRX_TPLUSONE_NOT_PUBLISHED'});
        turnover=[];return;
       }
@@ -484,6 +488,7 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
     coverage,quality,cacheSource:usedCache?'VERIFIED_1650_ARTIFACT':'LIVE_ONLY',
     futuresCount:futures.length,ratesCount:rates.length,vkospiCount:vkospi.length,
     turnoverCount:turnover.length,
+    krxPublicationPending,
     liquidityStatus:{deposits:Boolean(liquidity?.deposits),margin:Boolean(liquidity?.margin)},
     investorMarkets:investors?.markets?.length||0,
     // Market-only public rows; no tokens, accounts or GAS ledger data. The
@@ -563,6 +568,8 @@ export async function deliverClose(payload,{now=()=>new Date(),token,chatId,atte
     outgoing=formatClose(window.date,fresh.nh,fresh.secondary,fresh.domestic,
       fresh.stocks,fresh.macros,fresh.markets,r.futures,now(),rates,vkospi,fearGreed,evidence,turnover,r.liquidity||null,r.investors||null,{priorVkospi:fresh.priorVkospi,priorTurnover:fresh.priorTurnover,skhy:fresh.skhy});
     if(!outgoing||outgoing.length>4000)throw Error('TELEGRAM_CLOSE_PAYLOAD_INVALID');
+    const krxPending=krxSessionStatus(window.date)==='OPEN'
+      &&!isKrxDailyPublicationEligible(window.date,now());
     optionalDisplay=summarizeOptionalDelivery('close',{
       futures:selectCurrentFuturesRows(window.date,r.futures,now()).length,
       treasury:rates.length,vkospi:vkospi.length,
@@ -570,7 +577,12 @@ export async function deliverClose(payload,{now=()=>new Date(),token,chatId,atte
       liquidity:Number(Boolean(r.liquidity?.deposits))
         +Number(Boolean(r.liquidity?.margin)),
       investors:r.investors?.markets?.length||0
-    },compactBriefingForDelivery(outgoing,{mode:'close'}));
+    },compactBriefingForDelivery(outgoing,{mode:'close'}),{
+      krxPublicationPending:{
+        vkospi:krxPending&&payload.krxPublicationPending?.vkospi===true,
+        turnover:krxPending&&payload.krxPublicationPending?.turnover===true
+      }
+    });
   }
   const deliveredText=compactBriefingForDelivery(outgoing,{mode:'close'});
   if(!deliveredText||deliveredText.length>4000)throw Error('TELEGRAM_CLOSE_PAYLOAD_INVALID');
