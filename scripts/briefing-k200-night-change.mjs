@@ -1,3 +1,4 @@
+import {krxSessionStatus} from './krx-session-calendar.mjs';
 // K200 night delta must compare the same listed futures CONTRACT to the prior
 // regular DAY-session SETTLEMENT. It MUST NOT compare against KOSPI200 spot,
 // previous night last trade, another contract month or an indicative close.
@@ -41,4 +42,66 @@ export function formatK200NightChange(delta){
   +'pt ['+delta.settlementDate+' KRX] 대비 '
   +s(delta.points)+'pt ('+s(delta.percent)+'%)'
   +' · 야간 마지막 체결 기준';
+}
+
+// A separate night-to-night measure, not a settlement-based market return.
+// Compare only the immediately preceding KRX trading day, same NH contract,
+// exact 06:00 reference, and an independently authenticated capture artifact.
+export function priorK200NightDate(date){
+ if(!day(date)||krxSessionStatus(date)!=='OPEN')return null;
+ const cursor=new Date(date+'T00:00:00Z');
+ for(let i=0;i<12;i++){
+  cursor.setUTCDate(cursor.getUTCDate()-1);
+  const candidate=cursor.toISOString().slice(0,10);
+  const status=krxSessionStatus(candidate);
+  if(status==='UNKNOWN')return null;
+  if(status==='OPEN')return candidate;
+ }
+ return null;
+}
+const validNight=(row,date)=>{
+ const received=Date.parse(row?.receivedAt);
+ return row?.source==='NH'&&row.kind==='REFERENCE'&&row.tradingDate===date
+  &&row.officialClose===false&&row.sourceUpdatedAt===date+'T06:00:00+09:00'
+  &&row.clock==='06:00:00'&&/^K[A-Z0-9]{8}$/.test(row.contract||'')
+  &&/^20\d\d-(?:03|06|09|12)$/.test(row.contractMonth||'')
+  &&tick(row.value)&&Number.isFinite(received)
+  &&received>=Date.parse(date+'T07:30:00+09:00')
+  &&received<Date.parse(date+'T08:00:00+09:00');
+};
+export function verifiedK200PriorNightChange(reference,baseline,{date}={}){
+ const prior=priorK200NightDate(date);
+ if(!prior||!validNight(reference,date)||!validNight(baseline,prior)
+  ||reference.contract!==baseline.contract||reference.contractMonth!==baseline.contractMonth)return null;
+ const points=Math.round((reference.value-baseline.value)*20)/20;
+ const percent=points/baseline.value*100;
+ if(!Number.isFinite(percent)||Math.abs(percent)>30)return null;
+ return Object.freeze({points,percent,priorValue:baseline.value,priorDate:prior,
+  contract:reference.contract});
+}
+export function formatK200PriorNightChange(delta){
+ if(!delta)return null;
+ const signed=n=>(n>=0?'+':'')+n.toFixed(2);
+ return '전일 야간 06:00 '+delta.priorValue.toFixed(2)+'pt ['+delta.priorDate
+  +' · NH 동일 월물] 대비 '+signed(delta.points)+'pt ('+signed(delta.percent)
+  +'%) · 야간끼리 비교, 정산가 기준 아님';
+}
+export async function loadPriorK200Night(date,{load,token,repository,fetchImpl,now=()=>new Date()}={}){
+ const prior=priorK200NightDate(date);
+ if(!prior||typeof load!=='function'||!token)return null;
+ // Read only existing, authenticated capture/prefetch artifacts. No fresh NH
+ // request, no historical scrape, no token issuance, no delay to SEND.
+ const deadline=AbortSignal.timeout(6000);
+ const boundedFetch=(url,opts={})=>fetchImpl(url,{...opts,
+  signal:opts.signal?AbortSignal.any([opts.signal,deadline]):deadline});
+ const rows=await Promise.all([false,true].map(async prefetch=>{
+  try{return await load(prior,{token,repository,fetchImpl:boundedFetch,now,prefetch});}
+  catch{return null;}
+ }));
+ if(deadline.aborted)return null;
+ const valid=rows.filter(row=>validNight(row,prior));
+ if(!valid.length)return null;
+ if(valid.some(row=>row.contract!==valid[0].contract
+  ||row.contractMonth!==valid[0].contractMonth||row.value!==valid[0].value))return null;
+ return valid[0];
 }
