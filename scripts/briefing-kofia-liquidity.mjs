@@ -1,3 +1,4 @@
+import {validateGasEndpoint} from './nh-gas-proxy.mjs';
 // Read-only KOFIA FreeSIS public statistical display feed (not a stable public API).
 // Source units: KRW millions. Publication is delayed; NEVER relabel as today's data.
 // This module never writes to Sheets, GAS, portfolio records or Telegram.
@@ -86,12 +87,36 @@ async function readNaverDeposit(date,fetchImpl){
   return {date:observed,balanceMillion:value*100,source:'NAVER_DEPOSIT'};
  }catch{return null;}
 }
-export async function readKofiaLiquidity(date,{fetchImpl=fetch}={}){
+export async function readOfficialCredit(date,{fetchImpl=fetch,url=process.env.GAS_WEB_APP_URL,token=process.env.GAS_ACCESS_TOKEN}={}){
+ if(!isDay(date)||!url||!token)return {state:'PROXY_UNCONFIGURED'};
+ try {
+  const response=await fetchImpl(validateGasEndpoint(url),{method:'POST',
+   body:new URLSearchParams({action:'getKofiaCreditReadOnly',accessToken:token}),
+   signal:AbortSignal.timeout(12000)});
+  if(!response.ok)return {state:'GAS_HTTP_UNVERIFIED',http:response.status};
+  const result=await response.json();
+  if(result.status!=='ok')return {state:'GAS_RESPONSE_UNVERIFIED'};
+  if(result.state!=='VERIFIED')return {state:['KEY_MISSING','PROVIDER_REJECTED','NETWORK_UNVERIFIED','COVERAGE_UNVERIFIED'].includes(result.state)?result.state:'GAS_RESPONSE_UNVERIFIED',
+   providerCode:/^\d{2}$/.test(result.providerCode)?result.providerCode:null,http:Number.isInteger(result.http)?result.http:null};
+  const r=result.row;
+  if(result.asOf!==date||result.unit!=='KRW'||result.http!==200||result.providerCode!=='00'||!isDay(r?.date)
+    ||r.date>date||Date.parse(date)-Date.parse(r.date)>10*864e5||
+    ![r.total,r.kospi,r.kosdaq].every(n=>Number.isSafeInteger(n)&&n>=0)||!r.total||r.kospi+r.kosdaq!==r.total)
+   return {state:'COVERAGE_UNVERIFIED'};
+  return {state:'VERIFIED',date:r.date,balanceMillion:r.total/1e6,kospiMillion:r.kospi/1e6,kosdaqMillion:r.kosdaq/1e6};
+ }catch{return {state:'NETWORK_UNVERIFIED'};}
+}
+export async function readKofiaLiquidity(date,{fetchImpl=fetch,url=process.env.GAS_WEB_APP_URL,token=process.env.GAS_ACCESS_TOKEN}={}){
  if(!isDay(date)||typeof fetchImpl!=='function')return null;
  const [funds,credit]=await Promise.all([
   readObject(date,'STATSCU0100000060BO',fetchImpl),
-  readObject(date,'STATSCU0100000070BO',fetchImpl)]);
- const primary=verifyKofiaLiquidity(date,funds,credit);
+  url && token ? readOfficialCredit(date,{fetchImpl,url,token}) : readObject(date,'STATSCU0100000070BO',fetchImpl)]);
+ const primary=verifyKofiaLiquidity(date,funds,url && token ? null : credit);
+ if(credit?.state==='VERIFIED'){
+  const deposits=primary?.deposits??await readNaverDeposit(date,fetchImpl);
+  return {source:primary?.deposits?'KOFIA_FREESIS_OFFICIAL':deposits?'NAVER_KOFIA_OFFICIAL':'KOFIA_OFFICIAL',
+   asOfKst:date,deposits,margin:credit};
+ }
  if(primary?.deposits)return primary;
  const deposits=await readNaverDeposit(date,fetchImpl);
  if(!deposits)return primary;
@@ -99,7 +124,7 @@ export async function readKofiaLiquidity(date,{fetchImpl=fetch}={}){
   deposits,margin:primary?.margin??null};
 }
 export function formatKofiaLiquidity(result,{maxLength=140}={}){
- if(!['KOFIA_FREESIS_PUBLIC','KOFIA_NAVER','NAVER_DEPOSIT'].includes(result?.source)||!isDay(result?.asOfKst)
+ if(!['KOFIA_FREESIS_PUBLIC','KOFIA_NAVER','NAVER_DEPOSIT','KOFIA_FREESIS_OFFICIAL','NAVER_KOFIA_OFFICIAL','KOFIA_OFFICIAL'].includes(result?.source)||!isDay(result?.asOfKst)
   ||!Number.isInteger(maxLength)||maxLength<70||maxLength>300)return '';
  const parts=[];
  const recent=row=>row&&isDay(row.date)
@@ -115,7 +140,9 @@ export function formatKofiaLiquidity(result,{maxLength=140}={}){
     -result.margin.kosdaqMillion)<=2)
    parts.push('신용융자 '+(result.margin.balanceMillion/1e6).toFixed(2)
      +'조('+result.margin.date.slice(5)+')');
- const label=result.source==='NAVER_DEPOSIT'?'네이버증권':
+ const label=result.source==='KOFIA_FREESIS_OFFICIAL'?'예탁금 FreeSIS·신용 금융위 API':
+   result.source==='NAVER_KOFIA_OFFICIAL'?'예탁금 네이버증권·신용 금융위 API':
+   result.source==='KOFIA_OFFICIAL'?'금융위·금투협 공식 API':result.source==='NAVER_DEPOSIT'?'네이버증권':
    result.source==='KOFIA_NAVER'?'예탁금 네이버증권·신용 금투협':'금투협 FreeSIS';
  const text=parts.length?'시장자금: '+parts.join(' · ')+' ['+label+' · 기준일별]':'';
  return text.length<=maxLength?text:'';
