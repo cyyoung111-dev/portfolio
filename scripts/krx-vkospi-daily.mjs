@@ -22,8 +22,19 @@ export function selectOfficialKrxVkospiDaily(date,payload){
  const raw=String(selected[0]?.CLSPRC_IDX??'').trim().replaceAll(',','');
  const value=raw!==''?Number(raw):NaN;
  if(!Number.isFinite(value)||value<=0||value>=200)return [];
+ // Official derivative index response carries both change points and rate.
+ const field=key=>{
+  const raw=String(selected[0]?.[key]??'').trim().replaceAll(',','');
+  return /^[+-]?\d+(?:\.\d+)?$/.test(raw)?Number(raw):NaN;
+ };
+ const points=field('CMPPREVDD_IDX'),changePercent=field('FLUC_RT');
+ const previousClose=value-points;
+ const movement=Number.isFinite(points)&&Number.isFinite(changePercent)
+  &&previousClose>0&&previousClose<200
+  &&Math.abs(points/previousClose*100-changePercent)<=0.005001
+  ?{previousClose,changePercent}:{}; 
  return [{id:'VKOSPI',label:'VKOSPI',date,value,
-  source:'KRX_OFFICIAL',role:'NON_NH_REFERENCE_ONLY'}];
+  source:'KRX_OFFICIAL',role:'NON_NH_REFERENCE_ONLY',...movement}];
 }
 export async function readOfficialKrxVkospiDaily(date,{
  authKey=process.env.KRX_AUTH_KEY,fetchImpl=fetch,now=()=>new Date(),
