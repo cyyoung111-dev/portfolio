@@ -1,4 +1,4 @@
-import {formatDatedMarketMovement} from './briefing-market-movement.mjs';
+import {formatDatedMarketMovement,verifiedMovementFields} from './briefing-market-movement.mjs';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
 import {isOfficialCloseWindow} from './krx-official-daily-index.mjs';
 import {expectedMorningDate,MORNING_SERIES} from './telegram-morning-report.mjs';
@@ -49,7 +49,7 @@ export function normalizeClosingNhStocks(date,data){
    const config=MORNING_SERIES.find(x=>x.id===item.id);
    if(!config)continue;
    result.push({id:item.id,label:config.label,symbol:config.symbol,date:expected,
-     value:row.price,changePercent:p===null?null:(row.price/p-1)*100,source:'NH_REGULAR_CLOSE'});
+     value:row.price,changePercent:p===null?null:(row.price/p-1)*100,...(p===null?{}:{previousClose:p}),source:'NH_REGULAR_CLOSE'});
  }
  return result;
 }
@@ -184,7 +184,7 @@ export async function readYahooClosingUsStocks(date,{
     const row=await fetchDaily(config.label,config.symbol,date,
       {fetchImpl,now:now(),host});
     const candidate={id:item.id,label:config.label,symbol:config.symbol,
-      date:row?.date,value:row?.value,changePercent:row?.changePercent,
+      date:row?.date,value:row?.value,changePercent:row?.changePercent,...verifiedMovementFields(row),
       source:'YAHOO_DAILY_REFERENCE'};
     if(row?.source==='Yahoo Finance 일봉'&&row.label===config.label
       &&row.symbol===config.symbol&&validClosingStockReference(date,candidate))
@@ -238,7 +238,7 @@ export function selectYahooClosingKrDaily(date,item,chart,{now=new Date()}={}){
  const changePercent=previous.length===1
    ?(exact[0].value/previous[0].value-1)*100:null;
  return {id:item.id,label:config.label,symbol:config.symbol,date,
-  value:exact[0].value,changePercent,source:'YAHOO_KR_DAILY_REFERENCE'};
+  value:exact[0].value,changePercent,...(previous.length===1?{previousClose:previous[0].value}:{}),source:'YAHOO_KR_DAILY_REFERENCE'};
 }
 export async function readYahooClosingKrStocks(date,{
  now=()=>new Date(),fetchImpl=fetch,onDiagnostic=()=>{}
@@ -317,7 +317,7 @@ export function validateClosingMacro(date,id,row){
    ||(row.changePercent!==null&&!Number.isFinite(row.changePercent)))return null;
  if(id==='UST10Y'&&!(row.value>0&&row.value<20))return null;
  return {id,label:definition.label,symbol:definition.symbol,date:expected,
-   value:row.value,changePercent:row.changePercent,source:'YAHOO_DAILY_REFERENCE'};
+   value:row.value,changePercent:row.changePercent,...verifiedMovementFields(row),source:'YAHOO_DAILY_REFERENCE'};
 }
 export async function readClosingMacros(date,{fetchImpl=fetch,now=()=>new Date(),
  fetchDaily=fetchDatedDaily}={}){
