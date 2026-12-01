@@ -266,3 +266,89 @@ console.log(JSON.stringify({kind:'GAS9308_SCOPED_SNAPSHOT_READ_PREVIEW_PASS',
  oldReadCells:oldScoped.reads,newReadCells:newScoped.reads,backupCopies:newScoped.backups,
  cases:['noncontiguous','manual_preserved','no_op','outside_target_blocked','missing_date','date_race','rollback','legacy_unchanged'],
  productionDeploymentApproved:false,financialWrites:0}));
+
+
+// 9.309 combined candidate: exercise the exact composed backup functions.
+// Test transport semantics in isolation, not actual Google service latency.
+const {composeGas9309FundSnapshotPreview}=await import('./compose-gas9309-fund-snapshot-preview.mjs');
+const templatePreview=composeGas9309FundSnapshotPreview();
+assert.equal(templatePreview.manifest.version,'9.309');
+assert.equal(templatePreview.manifest.productionDeploymentApproved,false);
+assert.throws(()=>assertGasReleaseReady(templatePreview.candidate),/GAS_RELEASE_SOURCE_NOT_APPROVED/);
+new vm.Script(templatePreview.candidate);
+function exerciseTemplateBackup({template=true,capacity=1000000,failInsert=false,drift=false,empty=false,failTrim=false}={}){
+ const calls=[],registry=[],tabs=[],props=new Map();
+ const source={
+  getName:()=> 'SNAP',getLastRow:()=>17612,getLastColumn:()=>12,
+  getMaxRows:()=>50000,getMaxColumns:()=>12,
+  getRange:()=>({copyTo:target=>{calls.push('copyTo');target.copy();}})
+ };
+ function backup(name,options){
+  const templated=options?.template===source;
+  let copied=templated&&!empty,rows=templated?50000:1000,cols=templated?12:26;
+  const tab={name,getName:()=>name,getLastRow:()=>copied?17612:0,
+   getLastColumn:()=>copied?12:0,getMaxRows:()=>rows,getMaxColumns:()=>cols,
+   deleteColumns:(_start,n)=>{calls.push('deleteColumns');cols-=n;},
+   insertRowsAfter:(_at,n)=>{calls.push('insertRowsAfter');rows+=n;},
+   deleteRows:(_at,n)=>{calls.push('deleteRows');if(failTrim)throw Error('TRIM_TIMEOUT');rows-=n;},
+   getRange:()=>({copy:()=>{copied=true;}})
+  };
+  tabs.push(tab);return tab;
+ }
+ const ss={
+  getSheetByName:n=>tabs.find(t=>t.name===n)||null,
+  insertSheet:(n,options)=>{
+   calls.push(options?.template===source?'templateInsert':'legacyInsert');
+   const tab=backup(n,options);
+   if(failInsert)throw Error('INSERT_ACK_LOST');
+   return tab;
+  }
+ };
+ const ctx=vm.createContext({
+  CONFIG:{SHEET_SNAPSHOT:'SNAP',TIMEZONE:'Asia/Seoul'},
+  _issue507GateInside_:true,SNAPSHOT_REPAIR_STATE_KEY:'repair',SYSTEM_BACKUP_SIGNATURE_VERSION:2,
+  _snapshotBackupOperationId:'',
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,
+   setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},
+  _readSystemBackupRegistry:()=>[],_registerSystemBackup:r=>registry.push(r),
+  _sheetContentSignature:s=>s===source?'MATCH':drift?'DRIFT':'MATCH',
+  _fundSheetCapacity:()=>capacity===null?null:{remainingCells:capacity},
+  _cleanupSystemBackups:()=>{throw Error('UNEXPECTED_CLEANUP');},
+  _codeColumnForSheet:()=>0,_setCodeColumnText:()=>{},
+  Utilities:{formatDate:()=> '20261202_090000',getUuid:()=> 'abcdef-test'},
+  SpreadsheetApp:{flush:()=>calls.push('flush')},Logger:{log:()=>{}}
+ });
+ vm.runInContext(getFn(templatePreview.candidate,'_backupSnapshotBeforeWrite')+'\n'+getFn(templatePreview.candidate,'_backupSheetBeforeWrite'),ctx);
+ let result,error=null;
+ try{result=ctx._backupSnapshotBeforeWrite(ss,source,template);}catch(e){error=e.message;}
+ return {calls,registry,tabs,result,error};
+}
+const templateOk=exerciseTemplateBackup();
+assert.equal(templateOk.error,null);
+assert.deepEqual(templateOk.calls,['templateInsert','deleteRows','flush']);
+assert.equal(templateOk.result.signature,templateOk.result.sourceSignature);
+assert.equal(templateOk.registry.length,1);
+assert.equal(templateOk.tabs[0].getMaxRows(),17612);
+for(const opts of [{capacity:null},{capacity:599999}]){
+ const rejected=exerciseTemplateBackup(opts);
+ assert.match(rejected.error,/FUND_SNAPSHOT_TEMPLATE_CAPACITY_/);
+ assert.equal(rejected.tabs.length,0);assert.equal(rejected.registry.length,0);
+}
+for(const opts of [{failInsert:true},{drift:true},{empty:true},{failTrim:true}]){
+ const rejected=exerciseTemplateBackup(opts);
+ assert.ok(rejected.error);assert.equal(rejected.registry.length,0);
+ assert.equal(rejected.calls.filter(c=>c==='templateInsert').length,1);
+ assert.ok(!rejected.calls.includes('legacyInsert'),'no fallback after uncertain copy');
+}
+const legacyBackup=exerciseTemplateBackup({template:false});
+assert.equal(legacyBackup.error,null);
+assert.deepEqual(legacyBackup.calls,['legacyInsert','deleteColumns','insertRowsAfter','copyTo','deleteRows','flush'].filter(c=>c!=='deleteRows'));
+assert.equal(legacyBackup.registry.length,1);
+const combinedWrite=exerciseScopedSnapshot(templatePreview.candidate);
+assert.equal(combinedWrite.error,null);
+assert.deepEqual(combinedWrite.data,newScoped.data);
+assert.equal(combinedWrite.backups,1);
+assert.deepEqual(combinedWrite.touched,[162]);
+console.log(JSON.stringify({kind:'GAS9309_TEMPLATE_BACKUP_PREVIEW_PASS',candidate:templatePreview.manifest.candidateGitBlob,
+ tested:['template','full-grid-capacity','lost-ack','hash-drift','empty-copy','trim-timeout','legacy','scoped-writer'],
+ productionDeploymentApproved:false,financialWrites:0}));
