@@ -70,6 +70,9 @@ jobs:
           else
             npm install --no-package-lock --no-audit --no-fund --ignore-scripts
           fi
+      - name: Verify edited holdings in isolated desktop and narrow Chrome sessions
+        if: github.event_name == 'pull_request'
+        run: node scripts/verify-portfolio-trade-screen.mjs
       - name: Full release checks
         if: github.event_name != 'workflow_run' || (steps.gas_source.outputs.changed == 'true' && steps.gas_source.outputs.manual_only != 'true')
         env:
