@@ -9,6 +9,9 @@ const validDate=date=>typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)
  &&Number.isFinite(Date.parse(date+'T00:00:00Z'))
  &&new Date(date+'T00:00:00Z').toISOString().slice(0,10)===date;
 const validValue=v=>Number.isFinite(v)&&v>0&&v<200;
+const movement=row=>validValue(row.previousClose)&&Number.isFinite(row.changePercent)
+ &&Math.abs((row.value/row.previousClose-1)*100-row.changePercent)<=0.005001
+ ?{previousClose:row.previousClose,changePercent:row.changePercent}:{};
 
 export function selectClosingVkospi(date,payload){
  if(!validDate(date)||payload?.status!=='ok'||payload.symbol!==SYMBOL
@@ -27,7 +30,7 @@ export function verifyClosingVkospi(date,rows=[]){
  return row?.id==='VKOSPI'&&row.label==='VKOSPI'&&row.date===date
   &&row.source===SOURCE&&row.role==='NON_NH_REFERENCE_ONLY'&&validValue(row.value)
   ?[{id:'VKOSPI',label:'VKOSPI',date,value:row.value,source:SOURCE,
-    role:'NON_NH_REFERENCE_ONLY'}]:[];
+    role:'NON_NH_REFERENCE_ONLY',...movement(row)}]:[];
 }
 export async function readClosingVkospi(date,{
  url=process.env.GAS_WEB_APP_URL,token=process.env.GAS_ACCESS_TOKEN,

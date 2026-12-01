@@ -28,7 +28,7 @@ export async function loadMorningDomesticDailyIndexes(date,{fetchImpl=fetch,now=
       ||before[0].source!=='FDR_KRX_CACHE'||current[0].role!=='NON_NH_DAILY_INDEX')
     return [];
    return [{label:config.label,symbol:config.symbol,date:expected,value:current[0].value,
-     changePercent:(current[0].value/before[0].value-1)*100,source:'FDR_KRX_CACHE',role:'NON_NH_DAILY_INDEX'}];
+     previousClose:before[0].value,changePercent:(current[0].value/before[0].value-1)*100,source:'FDR_KRX_CACHE',role:'NON_NH_DAILY_INDEX'}];
   });
  }catch{return [];}
 }
@@ -120,7 +120,7 @@ export async function fetchDatedDaily(label,symbol,tradingDate,{fetchImpl=fetch,
   const priorDay=selectedIndex>0?list[selectedIndex-1]:null;
   const prior=priorDay&&!duplicates.has(priorDay[0])?priorDay[1]:null;
   const result={label,symbol,date,value,changePercent:prior>0
-    ?(value/prior-1)*100:null,source:'Yahoo Finance 일봉'};
+    ?(value/prior-1)*100:null,source:'Yahoo Finance 일봉',...(prior>0?{previousClose:prior}:{})};
   if(include52Week&&completeOhlcShape&&expectedSessionDate===date){
    const range=verifiedYahoo52WeekRange(annual,date);
    if(range)result.range52w=range;
@@ -157,7 +157,7 @@ export async function fillMissingMorningVix(date,rows,{now=new Date(),fetchImpl=
  try{onDiagnostic({kind:'MORNING_VIX_FALLBACK',status:verified?'VERIFIED':'UNVERIFIED'});}catch{}
  return verified?[...rows.filter(r=>r?.symbol!==info.symbol),row]:rows;
 }
-export async function runTelegramMorning({now=()=>new Date(),fetchImpl=fetch,token,chatId,event='schedule',attempt=1,allowLateTest=false,referenceFetch=async()=>null,send=sendTelegram,onSourceDiagnostic=()=>{},financialEvidence=null,financialEvidenceNow=null,watchEvidence=null}={}) {
+export async function runTelegramMorning({now=()=>new Date(),fetchImpl=fetch,token,chatId,event='schedule',attempt=1,allowLateTest=false,referenceFetch=async()=>null,send=sendTelegram,onSourceDiagnostic=()=>{},financialEvidence=null,financialEvidenceNow=null,watchEvidence=null,priorNightReferenceNow=()=>null}={}) {
   if(Number(attempt)!==1)throw new Error('TELEGRAM_RETRY_BLOCKED');
   if(event==='test') { await send(token,chatId,'텔레그램 브리핑 연결 시험입니다. 실제 시장 브리핑은 아닙니다.',{fetchImpl}); return {status:'TEST_SENT'}; }
   if(event!=='schedule')throw new Error('TELEGRAM_EVENT_INVALID');
@@ -240,7 +240,8 @@ export async function runTelegramMorning({now=()=>new Date(),fetchImpl=fetch,tok
   const currentEvidence=typeof financialEvidenceNow==='function'
     ?financialEvidenceNow():financialEvidence;
   const message=formatMorningBriefing(first.date,reference,values,{
-    now:now(),fearGreed,supplements,financialEvidence:currentEvidence,watchEvidence});
+    now:now(),fearGreed,supplements,financialEvidence:currentEvidence,watchEvidence,
+    priorNightReference:priorNightReferenceNow()});
   const display=summarizeOptionalDelivery('morning',{
     futures:(supplementRows.futures||[]).length,
     treasury:(supplementRows.treasury||[]).length,

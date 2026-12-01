@@ -51,7 +51,9 @@ const fetched=await readTreasuryCurve(date,{fetchImpl:async(url,options)=>{
  return {ok:true,headers:{get:()=> 'text/csv'},text:async()=>samples[ids.find(x=>x==='UST10Y_FRED'&&id==='DGS10'||x==='UST2Y'&&id==='DGS2'||x==='UST3Y'&&id==='DGS3')]};
 }});
 assert.equal(requests.length,3);
-assert.deepEqual(fetched,valid);
+assert.deepEqual(fetched,valid.map((x,i)=>({...x,previousDate:'2026-10-29',previousClose:[4.21,4.25,4.55][i]})));
+assert.match(formatTreasuryCurve(date,fetched),/미 국채 2년: 4\.20% \(-1\.0bp\)/);
+assert.match(formatTreasuryCurve(date,fetched),/미 국채 10년: 4\.60% \(\+5\.0bp\)/);
 const priorCsv={
  UST2Y:'observation_date,DGS2\n2026-10-29,4.20\n',
  UST3Y:'observation_date,DGS3\n2026-10-29,4.30\n',

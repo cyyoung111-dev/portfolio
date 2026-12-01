@@ -1,3 +1,4 @@
+import {formatMarketMovement} from './briefing-market-movement.mjs';
 // 17:00 KST market context: last VALID trading-session quotes from US index
 // futures, never US spot-index closes, settlement prices or NH equity closes.
 // Yahoo intraday quotes can be delayed. Require <= 25 minutes age; no stale
@@ -122,7 +123,7 @@ export function formatCurrentFutures(date,rows=[],now=new Date(date+'T17:00:00+0
   const time=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Seoul',
    hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(x.asOf));
   return x.label+': '+x.value.toLocaleString('en-US',{maximumFractionDigits:2})
-   +'pt'+(Number.isFinite(x.changePercent)?' ('+(x.changePercent>=0?'+':'')+x.changePercent.toFixed(2)+'%)':'')
+   +'pt'+formatMarketMovement(x,'pt')
    +' ['+time+' KST · Yahoo 지연 참고]';
  });
  lines.push(...(good.length?good:['유효한 최근 거래값 미확보 — 직전 미국 현물 종가를 현재값으로 대체하지 않음']));

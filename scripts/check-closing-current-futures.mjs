@@ -30,7 +30,7 @@ const withReference=chart('NQ=F');
 withReference.chart.result[0].meta.chartPreviousClose=27750;
 const moved=validateCurrentFuturesQuote(date,'NQ',withReference,instant);
 assert.ok(Math.abs(moved.changePercent-(28000/27750-1)*100)<1e-9);
-assert.match(formatCurrentFutures(date,[moved],instant),/28,000pt \(\+0\.90%\)/);
+assert.match(formatCurrentFutures(date,[moved],instant),/28,000pt \(\+0\.90%\) \+250\.00pt/);
 assert.doesNotMatch(formatCurrentFutures(date,[{...moved,changePercent:99}],instant),/99\.00%/);
 withReference.chart.result[0].meta.previousClose=27000;
 assert.equal(validateCurrentFuturesQuote(date,'NQ',withReference,instant).changePercent,undefined);

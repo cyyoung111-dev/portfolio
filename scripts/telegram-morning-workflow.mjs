@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {scheduledWindow,lateTestWindow,runTelegramMorning,sendTelegram,fetchNightReference} from './telegram-morning-briefing.mjs';
 import {loadCapturedNight} from './nh-capture-artifact.mjs';
+import {loadPriorK200Night} from './briefing-k200-night-change.mjs';
 import {loadPrefetchedNight} from './telegram-morning-prefetch.mjs';
 import {deliveryTrigger} from './telegram-delivery-trigger.mjs';
 import {deliverAndRecordWeekday,confirmClaimedWeekdayDelivery} from './telegram-weekday-sent-proof.mjs';
@@ -14,7 +15,7 @@ import {loadEarlyAiWatch} from './telegram-ai-watch-prefetch.mjs';
 import {verifyLateScheduledMorningSent} from './telegram-morning-late-sent-readonly.mjs';
 
 export async function prepareMorning({now=()=>new Date(),fetchImpl=fetch,githubToken,repository,attempt=1,mode='rescue',run=runTelegramMorning,loadReference=loadCapturedNight,
-  loadPrefetch=loadPrefetchedNight,recoverReference=fetchNightReference,
+  loadPrefetch=loadPrefetchedNight,recoverReference=fetchNightReference,loadPriorReference=loadCapturedNight,
   loadFinancialEvidence=async()=>null,onRecoveryDiagnostic=()=>{},gasUrl=process.env.GAS_WEB_APP_URL,
   gasToken=process.env.GAS_ACCESS_TOKEN}={}) {
   if(repository!=='cyyoung111-dev/portfolio'||!githubToken||Number(attempt)!==1)throw Error('TELEGRAM_WORKFLOW_CONFIG');
@@ -95,7 +96,12 @@ export async function prepareMorning({now=()=>new Date(),fetchImpl=fetch,githubT
   if(!lateTest)console.log(JSON.stringify({kind:'NH_NIGHT_REFERENCE_CHAIN',
     date:window.date,capture:hadCapture?'VERIFIED':'UNAVAILABLE',
     source:referenceOrigin,recovery:recoveryDiagnostic}));
+  const priorNightState={value:null};
+  // Optional already-captured prior session; never await it on the SEND path.
+  if(reference&&!lateTest)void loadPriorK200Night(window.date,{load:loadPriorReference,
+    token:githubToken,repository,fetchImpl,now}).then(value=>{priorNightState.value=value;},()=>{});
   const result=await run({now,fetchImpl,event:'schedule',attempt,allowLateTest:lateTest,
+    priorNightReferenceNow:()=>priorNightState.value,
     financialEvidenceNow:()=>financialState.value,
      // Read-only optional early capture; null never blocks 07:40 delivery.
      watchEvidence:lateTest?null:loadEarlyAiWatch(window.date,{now}),

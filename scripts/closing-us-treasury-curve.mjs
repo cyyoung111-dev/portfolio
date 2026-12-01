@@ -1,3 +1,4 @@
+import {formatExactMarketMovement} from './briefing-market-movement.mjs';
 // Supplemental, read-only US Treasury constant-maturity daily H.15 series.
 // No yield is presented as a live 17:00 price. No stale-day substitution.
 import {expectedMorningDate} from './telegram-morning-report.mjs';
@@ -50,7 +51,11 @@ export function verifyTreasuryCurve(date,rows=[]){
   const x=matching[0];
   if(x.label!==entry.label||!allowed.includes(x.date)||!['FRED_H15_DAILY','US_TREASURY_PAR_DAILY'].includes(x.source)
     ||!Number.isFinite(x.value)||x.value<=0||x.value>=30)return [];
-  return [{id:x.id,label:x.label,date:x.date,value:x.value,source:x.source}];
+  const previousDate=expectedMorningDate('UST10Y',x.date);
+  const previousOk=previousDate&&x.previousDate===previousDate
+   &&Number.isFinite(x.previousClose)&&x.previousClose>0&&x.previousClose<30;
+  return [{id:x.id,label:x.label,date:x.date,value:x.value,source:x.source,
+   ...(previousOk?{previousDate,previousClose:x.previousClose}:{})}];
  });
  // H.15 constant-maturity and Treasury PAR are different yield measures.
  // Treat caller-supplied mixed-source rates as unverified, not arithmetic inputs.
@@ -82,7 +87,10 @@ export async function readTreasuryCurve(date,{fetchImpl=fetch,onDiagnostic=()=>{
     .find(Boolean)||null;
    emit(entry.id,!row?'NO_EXACT_VALID_ROW'
     :row.date===expected?'VERIFIED':'PUBLISHED_PRIOR_SESSION');
-   return row;
+   if(!row)return null;
+   const previousDate=expectedMorningDate('UST10Y',row.date);
+   const previous=previousDate?parseTreasuryFredCsv(entry.id,previousDate,csv):null;
+   return previous?{...row,previousDate,previousClose:previous.value}:row;
   }catch{emit(entry.id,'NETWORK_OR_PARSE_FAILED');return null;}
  }));
  const fred=found.filter(Boolean);
@@ -98,7 +106,7 @@ export function formatTreasuryCurve(date,rows=[]){
  const lines=['■ 미국 국채금리 (FRED H.15 / 미 재무부 Par · 최근 발표 관측일)'];
  for(const entry of RATES){
   const x=safe.find(r=>r.id===entry.id);
-  lines.push(entry.label+': '+(x?x.value.toFixed(2)+'% ['+x.date
+  lines.push(entry.label+': '+(x?x.value.toFixed(2)+'%'+formatExactMarketMovement(x.value,x.previousClose,'',{yieldRate:true})+' ['+x.date
     +(x.date===expected?'':' · 발표 지연 자료')+']'
     +(x.source==='US_TREASURY_PAR_DAILY'?' (미 재무부 Par)':'')
     :'최근 허용 관측일 자료 미확보'));

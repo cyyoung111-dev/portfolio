@@ -9,7 +9,8 @@ import {yahoo52WeekRequested,formatMorningYahoo52WeekRanges}
 // Numbers are sourced from dated observations only. Missing inputs remain missing.
 import {formatFearGreed} from './briefing-fear-greed.mjs';
 import {formatAiEventHighlights} from './briefing-ai-event-watch.mjs';
-import {verifiedK200NightChange,formatK200NightChange} from './briefing-k200-night-change.mjs';
+import {verifiedK200NightChange,formatK200NightChange,verifiedK200PriorNightChange,formatK200PriorNightChange} from './briefing-k200-night-change.mjs';
+import {formatDatedMarketMovement} from './briefing-market-movement.mjs';
 import {calculateSkhyParity,formatSkhyParity,formatSkhyQuote} from './briefing-skhy-adr-parity.mjs';
 
 export const MORNING_SERIES = Object.freeze([
@@ -143,8 +144,7 @@ function entry(map,id,options={}){
     &&x?.source==='Yahoo Finance 일봉'&&x?.referenceOnly===true
     &&Number.isFinite(x.value)&&x.value>0);
   if(['SPX','NASDAQ','NDX'].includes(id)&&dated.length===1){
-    const x=dated[0],change=Number.isFinite(x.changePercent)
-      ?' ('+(x.changePercent>=0?'+':'')+x.changePercent.toFixed(2)+'%)':'';
+    const x=dated[0],change=formatDatedMarketMovement(x,id);
     return info.label+': '+x.value.toLocaleString('en-US',{maximumFractionDigits:2})
       +change+' ['+x.date+' · Yahoo 일봉 참고 / NH 미확보]';
   }
@@ -163,7 +163,7 @@ function entry(map,id,options={}){
   else if(id==='COPPER')unit=' USD/lb';
   else if(id==='BTC')unit=' USD';
   const v=amount.toLocaleString('en-US',{maximumFractionDigits:id==='UST10Y'?3:2});
-  const change=Number.isFinite(r.changePercent)?' ('+(r.changePercent>=0?'+':'')+r.changePercent.toFixed(2)+'%)':'';
+  const change=formatDatedMarketMovement(r,id);
   const reference=r.source==='NH_INDEX_DAILY'||r.source==='NH_REGULAR_CLOSE'?'':
     r.source==='KRX_OFFICIAL'?' · KRX':r.source==='MARKET_MASTER'?' · 자료원장 참고':
     r.source==='FDR_KRX_CACHE'?' · FDR 참고':
@@ -233,7 +233,9 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
    const r=map.get(item.symbol);
    return r&&(item.id!=='UST10Y'||(r.value>0&&r.value<20));
   }).length;
-  const lines=['[한국장 장전 종합 브리핑 | '+date+']','기준: 07:30 KST · 기준일별 종가 / 외부 참고값만 출처 표시','',
+  const nightMove=formatK200NightChange(verifiedK200NightChange(reference,options.nightBaseline,{date}))
+    ||formatK200PriorNightChange(verifiedK200PriorNightChange(reference,options.priorNightReference,{date}));
+  const lines=['[한국장 장전 종합 브리핑 | '+date+']','기준: 07:30 KST · 기준일별 종가 / 외부 참고값만 출처 표시 · ≈는 등락률 역산','',
   '■ 1. 오늘의 결론 / 시장 국면',regime(map),'',
   // First show the last completed US session and semiconductor leadership.
   '■ 2. 밤사이 미국장 / 반도체',
@@ -246,10 +248,7 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
   reference && Number.isFinite(reference.value) && reference.value>0
     ?'코스피200 야간선물: '+reference.value.toFixed(2)+'pt [06:00 확인 · '+reference.tradingDate+'] · 마지막 체결값, 거래소 정산가 아님'
     :'코스피200 야간선물: 당일 참고값 미확보',
-  ...(formatK200NightChange(verifiedK200NightChange(reference,
-    options?.nightBaseline,{date}))
-    ?[formatK200NightChange(verifiedK200NightChange(reference,
-      options?.nightBaseline,{date}))]:[]),
+  ...(reference?(nightMove?[nightMove]:['전일 야간선물 비교: 동일 월물 검증값 미확보']):[]),
   ...(options.supplements?.futures?[options.supplements.futures]:[]),'',
   '■ 5. 환율 / 금리 / 변동성',
   ...['USDKRW','DXY','UST10Y'].map(id=>entry(map,id,options)),

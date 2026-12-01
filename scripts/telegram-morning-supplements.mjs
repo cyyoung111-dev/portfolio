@@ -1,3 +1,4 @@
+import {formatMarketMovement,formatExactMarketMovement} from './briefing-market-movement.mjs';
 // Presentation-only morning supplements. Never replace NH operating closes,
 // snapshots, trades, dividends or dated claim/SENT logic.
 import {expectedMorningDate,MORNING_SERIES} from './telegram-morning-report.mjs';
@@ -104,7 +105,7 @@ export function formatMorningFutures(date,rows=[],now=new Date(date+'T07:40:00+0
   const comparable=changeBasis==='YAHOO_CHART_PREVIOUS_CLOSE'
    &&Number.isFinite(previousClose)&&previousClose>0&&Number.isFinite(changePercent)
    &&Math.abs(changePercent-(v.value/previousClose-1)*100)<0.000001;
-  return [{...quote,...(comparable?{changePercent}:{})}];
+  return [{...quote,...(comparable?{previousClose,changePercent}:{})}];
  });
  if(!safe.length){
   const state=morningFuturesExpectation(date,now);
@@ -113,8 +114,7 @@ export function formatMorningFutures(date,rows=[],now=new Date(date+'T07:40:00+0
   return '미국 선물 ES/NQ/YM/RTY: 최근 검증된 시세 미확보';
  }
  return '미국 선물 참고: '+safe.map(r=>r.id+' '+r.value.toLocaleString('en-US',
-  {maximumFractionDigits:2})+(Number.isFinite(r.changePercent)
-    ?' ('+(r.changePercent>=0?'+':'')+r.changePercent.toFixed(2)+'%)':'')
+  {maximumFractionDigits:2})+'pt'+formatMarketMovement(r,'pt')
   +' ('+kst(new Date(r.asOf)).hhmm+')').join(' · ')
   +' [KST · Yahoo 지연 시세, CME 점검시간에는 최종 체결값 · '+safe.length+'/4'
   +(safe.some(r=>Number.isFinite(r.changePercent))?' · 등락률 Yahoo 비교 기준':'')+']';
@@ -124,7 +124,7 @@ export function formatMorningTreasury(date,rows=[]){
  const pick=id=>safe.find(x=>x.id===id);
  const a=pick('UST2Y'),b=pick('UST3Y'),c=pick('UST10Y_FRED');
  const expected=expectedMorningDate('SPX',date);
- const pct=x=>!x?'미확보':x.value.toFixed(2)+'% ['+x.date
+ const pct=x=>!x?'미확보':x.value.toFixed(2)+'%'+formatExactMarketMovement(x.value,x.previousClose,'',{yieldRate:true})+' ['+x.date
    +(x.date===expected?'':' · 발표 지연')+']'
    +(x.source==='US_TREASURY_PAR_DAILY'?' (미 재무부 Par)':'');
  return '미 국채 2Y '+pct(a)+' · 3Y '+pct(b)
@@ -136,7 +136,7 @@ export function formatMorningTreasury(date,rows=[]){
 export function formatMorningVkospi(rows=[]){
  const x=rows.length===1?rows[0]:null;
  return 'VKOSPI: '+(x&&x.id==='VKOSPI'&&num(x.value)
-   ?x.value.toFixed(2)+' ['+x.date+' · KRX 참고]':'확정 기준일 자료 미확보');
+   ?x.value.toFixed(2)+formatMarketMovement(x,'pt')+' ['+x.date+' · KRX 참고]':'확정 기준일 자료 미확보');
 }
 export function formatMorningTurnover(date,rows=[]){
  const valid=verifyOfficialKrxTurnover(date,rows);

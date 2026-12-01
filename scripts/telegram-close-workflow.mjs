@@ -1,3 +1,4 @@
+import {formatMarketMovement,formatExactMarketMovement,verifiedMovementFields} from './briefing-market-movement.mjs';
 import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
@@ -108,7 +109,7 @@ export function verifiedNhCloseRows(date,rows){
     ||row.date!==expected||!Number.isFinite(row.value)||row.value<=0
     ||(row.changePercent!==null&&!Number.isFinite(row.changePercent)))continue;
   accepted.push({label:target.label,symbol:target.symbol,source:'NH_INDEX_DAILY',
-    date:expected,value:row.value,changePercent:row.changePercent});
+    date:expected,value:row.value,changePercent:row.changePercent,...verifiedMovementFields(row)});
  }
  return accepted;
 }
@@ -156,7 +157,7 @@ export async function fetchDomesticCloseIndexes(date,{fetchImpl=fetch,now=()=>ne
    ||current[0].role!=='NON_NH_DAILY_INDEX'||current[0].priceType!=='PUBLISHED_EOD_REFERENCE')
     return [];
   return [{type,label:labels[type],date,source:'FDR_KRX_CACHE',role:'NON_NH_DAILY_INDEX',
-    value:current[0].value,changePercent:(current[0].value/prior.value-1)*100,
+    value:current[0].value,previousClose:prior.value,changePercent:(current[0].value/prior.value-1)*100,
     priceType:'PUBLISHED_EOD_REFERENCE'}];
  });
 }
@@ -193,27 +194,27 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
  const verifiedVkospi=verifyClosingVkospi(date,vkospi);
  const verifiedTurnover=verifyOfficialKrxTurnover(date,turnover);
  const lines=['['+date+' 장후 시장 브리핑]',
-  '기준: 국내 당일 마감 · 17시 해외 선물 · 미국 현물 직전 완료장','',
+  '기준: 국내 당일 마감 · 17시 해외 선물 · 미국 현물 직전 완료장 · ≈는 등락률 역산','',
   '■ 국내 시장 (당일 종가)'];
  for(const label of NH_UNVERIFIED.slice(0,3)){
   const matches=validDomestic.filter(x=>x.label===label);
   if(matches.length!==1){lines.push(label+': 검증된 당일 종가 미확보');continue;}
   const x=matches[0];
-  const change=Number.isFinite(x.changePercent)
-    ?' ('+(x.changePercent>=0?'+':'')+x.changePercent.toFixed(2)+'%)':'';
+  const change=formatMarketMovement(x,'pt');
   const provenance=x.source==='KRX_OFFICIAL'?'KRX'
     :x.source==='YAHOO_SHINHAN_CROSSCHECKED_EOD'?'Yahoo·신한 참고':'FDR 참고';
   lines.push(label+': '+x.value.toLocaleString('en-US',{maximumFractionDigits:2})
     +change+' ['+date+' · '+provenance+']');
  }
  const vk=verifiedVkospi[0];
- lines.push('VKOSPI: '+(vk?vk.value.toFixed(2)+' ['+date+' · KRX]':'당일 확정치 미확보'));
+ const vkPriorDate=expectedMorningDate('KOSPI',date);
+ const vkPrior=vkPriorDate?verifyClosingVkospi(vkPriorDate,priorKrx?.priorVkospi||[])[0]:null;
+ lines.push('VKOSPI: '+(vk?vk.value.toFixed(2)+(vkPrior?formatExactMarketMovement(vk.value,vkPrior.value,'pt'):formatMarketMovement(vk,'pt'))+' ['+date+' · KRX]':'당일 확정치 미확보'));
  lines.push('',formatCurrentFutures(date,futures,now),'','■ 미국 현물시장 (직전 완료장)');
  for(const target of NH_VERIFIED){
   const row=valid.find(r=>r.symbol===target.symbol);
   if(!row){lines.push(target.label+': 완료 종가 미확보');continue;}
-  const change=Number.isFinite(row.changePercent)
-    ?' ('+(row.changePercent>=0?'+':'')+row.changePercent.toFixed(2)+'%)':'';
+  const change=formatMarketMovement(row,'pt');
   lines.push(target.label+': '+row.value.toLocaleString('en-US',{maximumFractionDigits:2})
     +change+' ['+row.date+']');
  }
@@ -229,7 +230,7 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
   const item=candidates[0];
   const provenance=item.source==='CBOE_VIX_DAILY'?'CBOE 참고':item.source==='YAHOO_SOX_DAILY_REFERENCE'?'Yahoo 참고':'FRED 참고';
   lines.push(label+': '+item.value.toLocaleString('en-US',{maximumFractionDigits:2})
-    +(Number.isFinite(item.changePercent)?' ('+(item.changePercent>=0?'+':'')+item.changePercent.toFixed(2)+'%)':'')
+    +formatMarketMovement(item,'pt')
     +' ['+item.date+' · '+provenance+']');
  }
  const coverage=summarizeCloseCoverage(date,{nh:valid,domestic:validDomestic,

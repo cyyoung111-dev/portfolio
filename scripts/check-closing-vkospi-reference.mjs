@@ -194,6 +194,11 @@ const dateRaw='20261102',directRow={IDX_NM:'코스피 200 변동성지수',
  BAS_DD:dateRaw,CLSPRC_IDX:'25.42'};
 const derivative={OutBlock_1:[directRow,{...directRow,IDX_NM:'코스피 200 변동성매칭 양매도지수'}]};
 assert.deepEqual(selectOfficialKrxVkospiDaily(date,derivative),row);
+const movingVk=selectOfficialKrxVkospiDaily(date,{OutBlock_1:[{...directRow,CLSPRC_IDX:'25.50',CMPPREVDD_IDX:'-0.50',FLUC_RT:'-1.92'}]});
+assert.equal(movingVk[0].previousClose,26);
+assert.equal(movingVk[0].changePercent,-1.92);
+assert.deepEqual(verifyClosingVkospi(date,movingVk),movingVk);
+assert.equal(selectOfficialKrxVkospiDaily(date,{OutBlock_1:[{...directRow,CLSPRC_IDX:'25.50',CMPPREVDD_IDX:'-0.50',FLUC_RT:'-2.50'}]})[0].previousClose,undefined);
 assert.deepEqual(selectOfficialKrxVkospiDaily(date,{OutBlock_1:[directRow,directRow]}),[]);
 assert.deepEqual(selectOfficialKrxVkospiDaily(date,{OutBlock_1:[{...directRow,BAS_DD:'20261101'}]}),[]);
 assert.deepEqual(selectOfficialKrxVkospiDaily(date,{OutBlock_1:[{...directRow,CLSPRC_IDX:'NaN'}]}),[]);

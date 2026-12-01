@@ -48,6 +48,13 @@ const priorTurnover=[
   source:'KRX_OFFICIAL_INDEX_DAILY',role:'NON_NH_REFERENCE_ONLY'}];
 const skhy=[{symbol:'SKHY',label:'SK하이닉스 ADR',date:us,value:142.25,source:'NASDAQ_DAILY_REFERENCE'}];
 const all={nh,domestic,secondary,stocks,macros,markets};
+// Preserve an exact, consistent previous close through the prepared artifact.
+const exactMovement=sanitizePreclose(date,{...all,secondary:[{...secondary[0],changePercent:2,previousClose:50000}],
+ stocks:[{...stocks[0],changePercent:5,previousClose:70000}]});
+assert.equal(exactMovement.secondary[0].previousClose,50000);
+assert.equal(exactMovement.stocks[0].previousClose,70000);
+const invalidMovement=sanitizePreclose(date,{...all,secondary:[{...secondary[0],changePercent:2,previousClose:49000}]});
+assert.equal(invalidMovement.secondary[0].previousClose,undefined);
 const priorCalls=[];
 const recovered=await readMissingCloseReferences(date,{priorVkospi},{
  now,fetchPriorVkospi:async()=>assert.fail('complete cache must not fetch again'),
@@ -163,7 +170,7 @@ assert.equal(prepared.message.split('\n').filter(x=>x.startsWith('VKOSPI:')).len
 const {formatClose}=await import('./telegram-close-workflow.mjs');
 const withToday=formatClose(date,nh,secondary,domestic,stocks,macros,markets,[],now(),[],
  [{...priorVkospi[0],date}],null,null,[{...priorTurnover[0],date}],null,null,{priorVkospi,priorTurnover});
-assert.match(withToday,/VKOSPI: 24\.20 \[2026-10-30 · KRX\]/);
+assert.match(withToday,/VKOSPI: 24\.20 \(\+0\.00%\) \+0\.00pt \[2026-10-30 · KRX\]/);
 assert.doesNotMatch(withToday,/VKOSPI 직전 공표:|KOSPI 지수 구성종목 거래대금 직전 공표:/);
 assert.match(withToday,/KOSDAQ 지수 구성종목 거래대금 직전 공표: 6\.30조원/);
 let sends=0;
