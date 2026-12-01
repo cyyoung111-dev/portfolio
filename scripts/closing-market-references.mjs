@@ -1,4 +1,4 @@
-import {formatDatedMarketMovement} from './briefing-market-movement.mjs';
+import {formatDatedMarketMovement,verifiedMovementFields} from './briefing-market-movement.mjs';
 import {expectedMorningDate} from './telegram-morning-report.mjs';
 import {fetchDatedDaily} from './telegram-morning-briefing.mjs';
 import {closingStockSessions} from './closing-extra-daily-sources.mjs';
@@ -25,7 +25,7 @@ export function validateClosingMarketReference(date,id,row){
    ||row.date!==expected||!Number.isFinite(row.value)||row.value<=0
    ||!(row.changePercent==null||Number.isFinite(row.changePercent)))return null;
  return {id,label:item.label,symbol:item.symbol,date:expected,value:row.value,
-  changePercent:row.changePercent??null,source:'YAHOO_DAILY_REFERENCE'};
+  changePercent:row.changePercent??null,source:'YAHOO_DAILY_REFERENCE',...verifiedMovementFields(row)};
 }
 export async function readClosingMarketReferences(date,{fetchImpl=fetch,now=()=>new Date(),
  fetchDaily=fetchDatedDaily}={}){
