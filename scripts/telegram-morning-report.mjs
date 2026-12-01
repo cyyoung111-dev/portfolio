@@ -235,7 +235,7 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
   }).length;
   const nightMove=formatK200NightChange(verifiedK200NightChange(reference,options.nightBaseline,{date}))
     ||formatK200PriorNightChange(verifiedK200PriorNightChange(reference,options.priorNightReference,{date}));
-  const lines=['[한국장 장전 종합 브리핑 | '+date+']','기준: 07:30 KST · 기준일별 종가 / 외부 참고값만 출처 표시','',
+  const lines=['[한국장 장전 종합 브리핑 | '+date+']','기준: 07:30 KST · 기준일별 종가 / 외부 참고값만 출처 표시 · ≈는 등락률 역산','',
   '■ 1. 오늘의 결론 / 시장 국면',regime(map),'',
   // First show the last completed US session and semiconductor leadership.
   '■ 2. 밤사이 미국장 / 반도체',
