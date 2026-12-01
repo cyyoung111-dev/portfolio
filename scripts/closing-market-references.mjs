@@ -1,3 +1,4 @@
+import {formatDatedMarketMovement} from './briefing-market-movement.mjs';
 import {expectedMorningDate} from './telegram-morning-report.mjs';
 import {fetchDatedDaily} from './telegram-morning-briefing.mjs';
 import {closingStockSessions} from './closing-extra-daily-sources.mjs';
@@ -49,8 +50,7 @@ export function formatClosingMarketReferences(date,rows=[]){
   if(valid.length!==1){lines.push(item.label+': 검증된 완료 일봉 미확보');continue;}
   const x=valid[0];
   const amount=x.value.toLocaleString('en-US',{maximumFractionDigits:2});
-  const change=Number.isFinite(x.changePercent)
-   ?' ('+(x.changePercent>=0?'+':'')+x.changePercent.toFixed(2)+'%)':'';
+  const change=formatDatedMarketMovement(x,item.id);
   const period=item.id==='BTC'?'UTC 일봉':'완료 거래일 일봉';
   lines.push(item.label+': '+amount+item.unit+change+' ['+x.date+' · '+period+']');
  }
