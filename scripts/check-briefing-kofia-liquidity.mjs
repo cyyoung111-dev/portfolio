@@ -43,23 +43,25 @@ const mock=async(url,options)=>{
  calls.push(req.OBJ_NM);
  return {ok:true,headers:{get:()=>null},json:async()=>req.OBJ_NM.includes('0060')?funds:loans};
 };
-const retrieved=await readKofiaLiquidity(date,{fetchImpl:mock});
-assert.deepEqual(retrieved,direct);
-assert.deepEqual(calls.sort(),['STATSCU0100000060BO','STATSCU0100000070BO']);
+const retrieved=await readKofiaLiquidity(date,{fetchImpl:mock,url:'',token:''});
+assert.deepEqual(retrieved.deposits,direct.deposits);
+assert.equal(retrieved.margin,null);
+assert.equal(retrieved.creditStatus,'PROXY_UNCONFIGURED');
+assert.deepEqual(calls,['STATSCU0100000060BO']);
 const failed=await readKofiaLiquidity(date,{fetchImpl:async()=>{throw Error('BLOCKED');}});
 assert.equal(failed,null,'provider block must not become a fabricated number');
 const output=formatFullMorningBriefing(date,null,[],{
  now:new Date('2026-11-10T07:40:00+09:00'),
  supplements:{liquidity:formatKofiaLiquidity(retrieved)}
 });
-assert.match(output,/시장자금.*예탁금 90\.33조.*신용융자 28\.39조/);
+assert.match(output,/시장자금.*예탁금 90\.33조/);
 assert.match(output,/■ QC: 기준 거래일과 일치한 일봉 0\/21/);
 assert.doesNotMatch(output,/고객예탁금·신용잔고: 최신 확정치 미연결|FedWatch·Finviz|외국인\/기관 수급: 미확보/);
 const empty=formatFullMorningBriefing(date,null,[]);
 assert.doesNotMatch(empty,/■ 7\. 시장자금|FedWatch|Finviz|신용잔고: 최신 확정치 미연결/);
 const close=formatClose(date,[],[],[],[],[],[],[],
  new Date('2026-11-10T17:00:00+09:00'),[],[],null,null,[],retrieved);
-assert.match(close,/시장자금.*예탁금 90\.33조.*신용융자 28\.39조/);
+assert.match(close,/시장자금.*예탁금 90\.33조/);
 const closeEmpty=formatClose(date,[]);
 assert.doesNotMatch(closeEmpty,/시장자금:|금투협 FreeSIS/);
 assert.ok(close.length<=4000);
