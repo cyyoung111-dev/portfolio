@@ -209,6 +209,10 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
   lines.push(label+': '+x.value.toLocaleString('en-US',{maximumFractionDigits:2})
     +change+' ['+date+' · '+provenance+']');
  }
+ if(Array.isArray(priorKrx?.breadth)&&priorKrx.breadth.length){
+   const breadth=formatMorningBreadth(date,priorKrx.breadth,now);
+   if(!breadth.includes('공식 일봉 미검증'))lines.push(breadth);
+ }
  const vk=verifiedVkospi[0];
  const vkPriorDate=expectedMorningDate('KOSPI',date);
  const vkPrior=vkPriorDate?verifyClosingVkospi(vkPriorDate,priorKrx?.priorVkospi||[])[0]:null;

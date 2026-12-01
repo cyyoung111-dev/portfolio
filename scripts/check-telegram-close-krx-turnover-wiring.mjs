@@ -1,3 +1,4 @@
+import {compactBriefingForDelivery} from './briefing-message-compact.mjs';
 import assert from 'node:assert/strict';
 import {CLOSE_SOURCE_CATALOG,summarizeCloseCoverage,formatCloseCoverageSummary}
  from './briefing-source-coverage.mjs';
@@ -47,6 +48,9 @@ assert.deepEqual(failed.statuses.filter(x=>x.id.startsWith('KRX_TURNOVER_'))
 assert.throws(()=>summarizeCloseCoverage(day,{nh,turnover:{},expectedUsDate:us}),
  /COVERAGE_INPUT_INVALID/);
 
+const breadth=['KOSPI','KOSDAQ'].map(id=>({id,date:us,
+ source:'KRX_OFFICIAL_STOCK_DAILY',role:'NON_NH_REFERENCE_ONLY',
+ advances:320,declines:280,unchanged:20,excluded:0,issues:620}));
 let calls=0;
 const options={
  now,repository:'cyyoung111-dev/portfolio',githubToken:'TEST_GITHUB_TOKEN',
@@ -57,7 +61,7 @@ const options={
  fetchNh:async()=>nh,
  fetchDomestic:async()=>[],fetchSecondary:async()=>[],
  fetchStocks:async()=>[],fetchMacros:async()=>[],fetchMarkets:async()=>[],
- fetchFutures:async()=>[],fetchRates:async()=>[],fetchVkospi:async()=>[],
+ fetchBreadth:async()=>breadth,fetchFutures:async()=>[],fetchRates:async()=>[],fetchVkospi:async()=>[],
  fetchTurnover:async(date,{now:clock})=>{
   calls++;assert.equal(date,day);assert.equal(clock().getTime(),now().getTime());
   return [kospi,kosdaq];
@@ -79,7 +83,9 @@ const sent=await deliverClose(prepared,{now,send:async(_token,_chat,text)=>{
 assert.equal(sent.status,'SENT');
 assert.equal(sends,1);
 assert.match(received[0],/KOSDAQ 지수 구성종목 거래대금: 6\.30조원/);
-assert.ok(received[0].length<=4000);
+const delivered=compactBriefingForDelivery(received[0],{mode:'close'});
+assert.match(delivered,/시장폭 A\/D: KOSPI 320↑\/280↓\/20→ · KOSDAQ 320↑\/280↓\/20→ \[2026-11-05 · KRX 참고\]/);
+assert.ok(delivered.length<=3900);
 assert.deepEqual(prepared.reportInputs.turnover,[kospi,kosdaq]);
 for(const mutation of [
  {turnoverCount:1},
