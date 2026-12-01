@@ -194,7 +194,7 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
  const verifiedVkospi=verifyClosingVkospi(date,vkospi);
  const verifiedTurnover=verifyOfficialKrxTurnover(date,turnover);
  const lines=['['+date+' 장후 시장 브리핑]',
-  '기준: 국내 당일 마감 · 17시 해외 선물 · 미국 현물 직전 완료장','',
+  '기준: 국내 당일 마감 · 17시 해외 선물 · 미국 현물 직전 완료장 · ≈는 등락률 역산','',
   '■ 국내 시장 (당일 종가)'];
  for(const label of NH_UNVERIFIED.slice(0,3)){
   const matches=validDomestic.filter(x=>x.label===label);
@@ -209,7 +209,7 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
  const vk=verifiedVkospi[0];
  const vkPriorDate=expectedMorningDate('KOSPI',date);
  const vkPrior=vkPriorDate?verifyClosingVkospi(vkPriorDate,priorKrx?.priorVkospi||[])[0]:null;
- lines.push('VKOSPI: '+(vk?vk.value.toFixed(2)+(vkPrior?formatExactMarketMovement(vk.value,vkPrior.value,'pt'):'')+' ['+date+' · KRX]':'당일 확정치 미확보'));
+ lines.push('VKOSPI: '+(vk?vk.value.toFixed(2)+(vkPrior?formatExactMarketMovement(vk.value,vkPrior.value,'pt'):formatMarketMovement(vk,'pt'))+' ['+date+' · KRX]':'당일 확정치 미확보'));
  lines.push('',formatCurrentFutures(date,futures,now),'','■ 미국 현물시장 (직전 완료장)');
  for(const target of NH_VERIFIED){
   const row=valid.find(r=>r.symbol===target.symbol);
