@@ -1,5 +1,6 @@
 // Read-only EOD preparation: no GAS, portfolio, NH token, claim or Telegram writes.
 import fs from 'node:fs';
+import {verifiedMovementFields} from './briefing-market-movement.mjs';
 import {pathToFileURL} from 'node:url';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
 import {readNhMorningIndexes} from './nh-morning-index-source.mjs';
@@ -37,13 +38,13 @@ export function sanitizePreclose(date,source){
   .filter(x=>refSources.get(x?.label)?.includes(x.source)&&x.role==='NON_NH_REFERENCE_ONLY'
     &&x.date===us&&Number.isFinite(x.value)&&x.value>0)
   .map(x=>({label:x.label,source:x.source,role:'NON_NH_REFERENCE_ONLY',
-    date:us,value:x.value,changePercent:Number.isFinite(x.changePercent)?x.changePercent:null}));
+    date:us,value:x.value,changePercent:Number.isFinite(x.changePercent)?x.changePercent:null,...verifiedMovementFields(x)}));
  const stocks=(Array.isArray(source.stocks)?source.stocks:[]).filter(x=>{
    const t=stockSymbols.get(x?.id),expected=['SAMSUNG','SKHYNIX'].includes(x?.id)?date:session.us;
    return t&&x.label===t.label&&x.symbol===t.symbol&&x.date===expected
     &&validClosingStockReference(date,x);
  }).map(x=>({id:x.id,label:x.label,symbol:x.symbol,date:x.date,source:x.source,
-   value:x.value,changePercent:x.changePercent}));
+   value:x.value,changePercent:x.changePercent,...verifiedMovementFields(x)}));
  const macros=(Array.isArray(source.macros)?source.macros:[]).flatMap(x=>{
   const info=macroSymbols.get(x?.id);
   if(!info||x.symbol!==info.symbol||x.label!==info.label||x.source!=='YAHOO_DAILY_REFERENCE')return [];
