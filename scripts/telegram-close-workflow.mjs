@@ -24,6 +24,7 @@ import {formatCompactCloseLens} from './briefing-ai-industry-lens.mjs';
 import {formatSemiconductorCompanyMetrics} from './briefing-semiconductor-company-views.mjs';
 import {compactBriefingForDelivery} from './briefing-message-compact.mjs';
 import {fitAiFinancialEvidenceForBudget,auditSentFinancialEvidence} from './briefing-financial-evidence.mjs';
+import {readMorningBreadth,formatMorningBreadth} from './telegram-morning-breadth.mjs';
 import {readKofiaLiquidity,formatKofiaLiquidity} from './briefing-kofia-liquidity.mjs';
 import {readInvestorTrends,formatInvestorTrends} from './briefing-krx-investor-trends.mjs';
 import {summarizeOptionalDelivery} from './briefing-optional-display-audit.mjs';
@@ -193,8 +194,10 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
  const verifiedRates=verifyTreasuryCurve(date,rates);
  const verifiedVkospi=verifyClosingVkospi(date,vkospi);
  const verifiedTurnover=verifyOfficialKrxTurnover(date,turnover);
+ const [,domesticAssessment]=formatCompactCloseLens({date,domestic:validDomestic});
  const lines=['['+date+' 장후 시장 브리핑]',
   '기준: 국내 당일 마감 · 17시 해외 선물 · 미국 현물 직전 완료장 · ≈는 등락률 역산','',
+  ...(domesticAssessment?['■ 국내 마감 평가',domesticAssessment,'']:[]),
   '■ 국내 시장 (당일 종가)'];
  for(const label of NH_UNVERIFIED.slice(0,3)){
   const matches=validDomestic.filter(x=>x.label===label);
@@ -206,11 +209,15 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
   lines.push(label+': '+x.value.toLocaleString('en-US',{maximumFractionDigits:2})
     +change+' ['+date+' · '+provenance+']');
  }
+ if(Array.isArray(priorKrx?.breadth)&&priorKrx.breadth.length){
+   const breadth=formatMorningBreadth(date,priorKrx.breadth,now);
+   if(!breadth.includes('공식 일봉 미검증'))lines.push(breadth);
+ }
  const vk=verifiedVkospi[0];
  const vkPriorDate=expectedMorningDate('KOSPI',date);
  const vkPrior=vkPriorDate?verifyClosingVkospi(vkPriorDate,priorKrx?.priorVkospi||[])[0]:null;
  lines.push('VKOSPI: '+(vk?vk.value.toFixed(2)+(vkPrior?formatExactMarketMovement(vk.value,vkPrior.value,'pt'):formatMarketMovement(vk,'pt'))+' ['+date+' · KRX]':'당일 확정치 미확보'));
- lines.push('',formatCurrentFutures(date,futures,now),'','■ 미국 현물시장 (직전 완료장)');
+ lines.push('','■ 미국 현물시장 (직전 완료장)');
  for(const target of NH_VERIFIED){
   const row=valid.find(r=>r.symbol===target.symbol);
   if(!row){lines.push(target.label+': 완료 종가 미확보');continue;}
@@ -240,9 +247,10 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
  lines.push('',formatClosingExtra(date,stocks,macros,{omitUs10y:verifiedRates.some(x=>x.id==='UST10Y_FRED'&&
     x.date===expectedMorningDate('SPX',date))}),'',
   formatTreasuryCurve(date,verifiedRates),'',
+  formatCurrentFutures(date,futures,now),'',
   formatClosingMarketReferences(date,markets),'',
   ...formatCompactCloseLens({date,usDate:expectedMorningDate('SPX',date),
-    nh:valid,domestic:validDomestic,secondary,stocks,futures,now}),'',
+    nh:valid,secondary,stocks,now}),'',
   formatCloseCoverageSummary(coverage).split('\n')
     .filter(line=>!line.startsWith('미연결 참고지표:')).join('\n'),
   '※ 기본 가격·미국 지수: NH PLUG · 그 외 참고값 출처 별도 표기');
@@ -254,10 +262,10 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
    const position=lines.indexOf('■ 글로벌 참고 지표');
    if(position>=0)lines.splice(position,0,investorLine,'');
  }
- const liquidityLine=formatKofiaLiquidity(liquidity);
- if(liquidityLine&&lines.join('\n').length+liquidityLine.length+2<=3900){
+ const liquidityLine=formatKofiaLiquidity(liquidity,{maxLength:300});
+ if(liquidityLine&&lines.join('\n').length+liquidityLine.length+'■ 시장자금 (직전 공표)'.length+3<=3900){
    const position=lines.indexOf('■ 글로벌 참고 지표');
-   if(position>=0)lines.splice(position,0,liquidityLine,'');
+   if(position>=0)lines.splice(position,0,'■ 시장자금 (직전 공표)',liquidityLine,'');
  }
  const sentiment=formatFearGreed(fearGreed,{now});
  const baseline=lines.join('\n');
@@ -311,6 +319,13 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
    if(financialLines.length&&lines.join('\n').length+financialLines.join('\n').length+2<=3900)
      lines.splice(summaryIndex(),0,...financialLines,'');
  }
+ const watch=[];
+ const lens=lines.find(line=>line.startsWith('• 반도체:')&&line.includes('미국 반도체'));
+ if(lens)watch.push('미국 반도체 주도주의 상대강세가 이어지는지');
+ if(watch.length){
+   const note='■ 오늘 밤 관찰\n'+watch.join(' · ');
+   if(lines.join('\n').length+note.length+2<=3900)lines.splice(summaryIndex(),0,note,'');
+ }
  const rendered=lines.join('\n');
  return rendered;
 }
@@ -342,7 +357,7 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
  fetchMarkets=readClosingMarketReferences,fetchFutures=readCurrentFutures,
  fetchRates=readTreasuryCurve,fetchVkospi=readClosingVkospi,
  fetchTurnover=readClosingKrxTurnoverFromGas,fetchLiquidity=readKofiaLiquidity,
- fetchInvestorFlows=readInvestorTrends,fetchPriorReferences=readMissingCloseReferences,
+ fetchBreadth=readMorningBreadth,fetchInvestorFlows=readInvestorTrends,fetchPriorReferences=readMissingCloseReferences,
  loadPrepared=async()=>null,loadFinancialEvidence=async()=>null}={}){
   if(repository!==REPO||!githubToken||Number(attempt)!==1)throw Error('TELEGRAM_CLOSE_CONFIG');
   const window=closeWindow(now());if(!window.allowed)throw Error('TELEGRAM_CLOSE_LATE');
@@ -361,6 +376,12 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
   const optionalFinancialEvidence=Promise.resolve().then(()=>
     loadFinancialEvidence(window.date,{token:githubToken,repository,fetchImpl,now}))
     .catch(()=>null);
+  // Use the latest eligible official breadth date, giving the optional read
+  // the parallel collection window without delaying the protected send.
+  let breadth=[];
+  Promise.resolve().then(()=>fetchBreadth(window.date,{fetchImpl,now,
+    onDiagnostic:details=>console.log(JSON.stringify({kind:'CLOSE_BREADTH_READ',...details}))
+  })).then(rows=>{breadth=rows;}).catch(()=>{});
   // US NH indices and Korean KRX/FDR EOD references are independently
   // eligible. A missing NH response must not block verified domestic closes.
   // FRED/CBOE secondary references alone NEVER authorize sending.
@@ -441,7 +462,7 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
         onDiagnostic:onSourceReason}));
      }catch{turnover=[];failedGroups.push('TURNOVER');}})(),
     (async()=>{fearGreed=await readFearGreed({fetchImpl,now});})(),
-    (async()=>{try{liquidity=await fetchLiquidity(window.date,{fetchImpl});}
+    (async()=>{try{liquidity=await fetchLiquidity(window.date,{fetchImpl,url:gasUrl,token:gasToken});}
        catch{liquidity=null;}})(),
     (async()=>{try{investors=await fetchInvestorFlows(window.date,{mode:'close',fetchImpl,now});}
        catch{investors=null;}})(),
@@ -464,6 +485,7 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
     futures:futures.length,treasury:rates.length,vkospi:vkospi.length,
     turnover:turnover.length,priorVkospi:priorVkospi.length,priorTurnover:priorTurnover.length,skhy:skhy.length,investorMarkets:investors?.markets?.length||0,
     kofiaDeposits:Boolean(liquidity?.deposits),kofiaMargin:Boolean(liquidity?.margin),
+    kofiaCreditStatus:liquidity?.creditStatus??null,
     sourceReasons:[...sourceReasons,...futuresReasons]}));
   const verified=verifiedNhCloseRows(window.date,rows);
   const domesticVerified=verifiedDomesticCloseRows(window.date,domestic);
@@ -490,12 +512,12 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
     futuresCount:futures.length,ratesCount:rates.length,vkospiCount:vkospi.length,
     turnoverCount:turnover.length,
     krxPublicationPending,
-    liquidityStatus:{deposits:Boolean(liquidity?.deposits),margin:Boolean(liquidity?.margin)},
+    liquidityStatus:{deposits:Boolean(liquidity?.deposits),margin:Boolean(liquidity?.margin),creditStatus:liquidity?.creditStatus??null},
     investorMarkets:investors?.markets?.length||0,
     // Market-only public rows; no tokens, accounts or GAS ledger data. The
     // send step re-renders AI/US futures at the actual transmission time.
-    reportInputs:{nh:verified,secondary,domestic:domesticVerified,stocks,macros,markets,futures,rates,vkospi,turnover,priorVkospi,priorTurnover,skhy,liquidity,investors,fearGreed,...(financialEvidence?{financialEvidence}:{})},
-    message:formatClose(window.date,verified,secondary,domesticVerified,stocks,macros,markets,futures,now(),rates,vkospi,fearGreed,financialEvidence,turnover,liquidity,investors,{priorVkospi,priorTurnover,skhy})};
+    reportInputs:{nh:verified,secondary,domestic:domesticVerified,stocks,macros,markets,futures,rates,vkospi,turnover,priorVkospi,priorTurnover,skhy,breadth,liquidity,investors,fearGreed,...(financialEvidence?{financialEvidence}:{})},
+    message:formatClose(window.date,verified,secondary,domesticVerified,stocks,macros,markets,futures,now(),rates,vkospi,fearGreed,financialEvidence,turnover,liquidity,investors,{priorVkospi,priorTurnover,skhy,breadth})};
 }
 // Only the already-armed 16:35 runner uses this bounded wait when today's
 // core index closes are not yet published. Existing claim and SEND guards
@@ -567,7 +589,7 @@ export async function deliverClose(payload,{now=()=>new Date(),token,chatId,atte
       &&r.financialEvidence.usSessionDate===expectedMorningDate('SPX',window.date)
        ?r.financialEvidence:null;
     outgoing=formatClose(window.date,fresh.nh,fresh.secondary,fresh.domestic,
-      fresh.stocks,fresh.macros,fresh.markets,r.futures,now(),rates,vkospi,fearGreed,evidence,turnover,r.liquidity||null,r.investors||null,{priorVkospi:fresh.priorVkospi,priorTurnover:fresh.priorTurnover,skhy:fresh.skhy});
+      fresh.stocks,fresh.macros,fresh.markets,r.futures,now(),rates,vkospi,fearGreed,evidence,turnover,r.liquidity||null,r.investors||null,{priorVkospi:fresh.priorVkospi,priorTurnover:fresh.priorTurnover,skhy:fresh.skhy,breadth:r.breadth});
     if(!outgoing||outgoing.length>4000)throw Error('TELEGRAM_CLOSE_PAYLOAD_INVALID');
     const krxPending=krxSessionStatus(window.date)==='OPEN'
       &&!isKrxDailyPublicationEligible(window.date,now());
@@ -594,7 +616,8 @@ export async function deliverClose(payload,{now=()=>new Date(),token,chatId,atte
   // Only successful sends are logged, and only verified source counts/status.
   // Never include quote values, dates of private records or message content.
   if(optionalDisplay)console.log(JSON.stringify({
-    kind:'CLOSE_OPTIONAL_SENT_AUDIT',date:window.date,groups:optionalDisplay.groups
+    kind:'CLOSE_OPTIONAL_SENT_AUDIT',date:window.date,groups:optionalDisplay.groups,
+    creditStatus:payload.liquidityStatus?.creditStatus??null
   }));
   console.log(JSON.stringify({kind:'CLOSE_PRIOR_REFERENCE_SENT_AUDIT',date:window.date,
     vkospi:/^VKOSPI 직전 공표: [0-9]/m.test(deliveredText),

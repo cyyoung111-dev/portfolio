@@ -101,3 +101,17 @@ assert.match(closeReport,/수급 1\/1 · 시장자금 0\/2/,
  'verified cross-market investor data must count in closing QC');
 assert.ok(closeReport.length<=4000);
 console.log('KRX_INVESTOR_NAVER_REFERENCE_PASS cross-market/date/units/foreign-institution/partial/close-provisional/no-writes');
+
+const historyDates=['2026-11-09','2026-11-06','2026-11-05','2026-11-04','2026-11-03'];
+const historyResult=await readInvestorTrends(TODAY,{mode:'morning',
+ now:()=>new Date(TODAY+'T07:40:00+09:00'),fetchImpl:async url=>{
+  const market=new URL(url).searchParams.get('marketType');
+  const multiplier={KOSPI:1,KOSDAQ:0.1,ALL:1.1}[market];
+  return {ok:true,headers:{get:()=> 'application/json'},
+   json:async()=>({content:historyDates.flatMap(day=>response(day,multiplier).content)})};
+ }});
+const historyText=formatInvestorTrends(historyResult);
+assert.match(historyText,/5거래일 누적 \(11-09까지\)/);
+assert.doesNotMatch(historyText,/20거래일 누적/);
+assert.doesNotMatch(formatInvestorTrends({...historyResult,mode:'close',provisional:true}),/5거래일 누적/,
+ 'exclude provisional session from completed-date totals');
