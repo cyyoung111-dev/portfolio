@@ -1,3 +1,4 @@
+import {formatDatedMarketMovement} from './briefing-market-movement.mjs';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
 import {isOfficialCloseWindow} from './krx-official-daily-index.mjs';
 import {expectedMorningDate,MORNING_SERIES} from './telegram-morning-report.mjs';
@@ -346,8 +347,7 @@ export function formatClosingExtra(date,stocks=[],macros=[],{omitUs10y=false}={}
    if(rows.length!==1){lines.push(name+': 종가 미확보');continue;}
    const x=rows[0],unit=item.market==='KR'?'원':'USD';
    lines.push(name+': '+x.value.toLocaleString('en-US',{maximumFractionDigits:2})
-     +' '+unit+(Number.isFinite(x.changePercent)?' ('+(x.changePercent>=0?'+':'')
-     +x.changePercent.toFixed(2)+'%)':'')
+     +' '+unit+formatDatedMarketMovement(x,item.id)
      +' ['+x.date+(x.source==='NH_REGULAR_CLOSE'?'':x.source==='KRX_OFFICIAL'?' · KRX 공식 종가':x.source==='YAHOO_KR_DAILY_REFERENCE'?' · Yahoo 국내 일봉 참고 (공식 종가 아님)':' · Yahoo 일봉 참고')+']');
  }
  lines.push('','■ 환율·금리 (직전 완료 일봉, 실시간 아님)');
@@ -358,8 +358,7 @@ export function formatClosingExtra(date,stocks=[],macros=[],{omitUs10y=false}={}
    const x=rows[0],unit=item.id==='UST10Y'?'%':item.id==='USDKRW'?' KRW/USD':' index';
    lines.push(item.label+': '+x.value.toLocaleString('en-US',
       {maximumFractionDigits:item.id==='UST10Y'?3:2})+unit
-     +(Number.isFinite(x.changePercent)?' ('+(x.changePercent>=0?'+':'')
-       +x.changePercent.toFixed(2)+'%)':'')
+     +formatDatedMarketMovement(x,item.id)
      +' ['+x.date+' · Yahoo 일봉 참고]');
  }
  return lines.join('\n');
