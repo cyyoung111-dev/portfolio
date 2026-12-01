@@ -136,7 +136,7 @@ export function formatMorningTreasury(date,rows=[]){
 export function formatMorningVkospi(rows=[]){
  const x=rows.length===1?rows[0]:null;
  return 'VKOSPI: '+(x&&x.id==='VKOSPI'&&num(x.value)
-   ?x.value.toFixed(2)+' ['+x.date+' · KRX 참고]':'확정 기준일 자료 미확보');
+   ?x.value.toFixed(2)+formatMarketMovement(x,'pt')+' ['+x.date+' · KRX 참고]':'확정 기준일 자료 미확보');
 }
 export function formatMorningTurnover(date,rows=[]){
  const valid=verifyOfficialKrxTurnover(date,rows);
