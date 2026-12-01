@@ -117,3 +117,18 @@ assert.deepEqual(loaded,priorNight);
 assert.equal(await loadPriorK200Night(date,{token:'TEST',load:async(_,{prefetch})=>
  prefetch?{...priorNight,value:840}:priorNight}),null);
 console.log('K200 same-contract previous night and optional archived reference: PASS');
+
+const {formatMarketMovement,formatDatedMarketMovement,verifiedMovementFields}=await import('./briefing-market-movement.mjs');
+assert.equal(formatMarketMovement({value:102,previousClose:100,changePercent:2}),' (+2.00%) +2.00pt');
+assert.equal(formatMarketMovement({value:98,previousClose:100,changePercent:-2}),' (-2.00%) -2.00pt');
+assert.equal(formatMarketMovement({value:100,previousClose:100,changePercent:0}),' (+0.00%) +0.00pt');
+assert.equal(formatMarketMovement({value:102,changePercent:2}),' (+2.00%) ≈+2.00pt');
+assert.equal(formatMarketMovement({value:102,previousClose:100,changePercent:3}),'');
+assert.equal(formatMarketMovement({value:102,previousClose:-100,changePercent:2}),'');
+assert.equal(formatMarketMovement({value:102,changePercent:-100}),'');
+assert.equal(formatMarketMovement({value:102}),'');
+assert.equal(formatDatedMarketMovement({value:1400,previousClose:1390,changePercent:10/1390*100},'USDKRW'),' (+0.72%) +10.00원');
+assert.equal(formatDatedMarketMovement({value:4.05,previousClose:4,changePercent:1.25},'UST10Y'),' (+5.0bp)');
+assert.deepEqual(verifiedMovementFields({value:102,previousClose:100,changePercent:2}),{previousClose:100});
+assert.deepEqual(verifiedMovementFields({value:102,previousClose:90,changePercent:2}),{});
+console.log('Briefing movement units, exact baseline, approximate delta, conflict guards: PASS');
