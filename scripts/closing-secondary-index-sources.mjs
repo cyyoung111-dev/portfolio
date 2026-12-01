@@ -1,3 +1,4 @@
+import {verifiedMovementFields} from './briefing-market-movement.mjs';
 // Supplemental daily-index references. Never promote to NH operating closes,
 // price history, P&L, or Snapshots. Fail closed on missing/duplicate dates.
 import {expectedMorningDate} from './telegram-morning-report.mjs';
@@ -38,7 +39,7 @@ export function parseReferenceCsv(id,date,text,previousExpected=null){
  const previous=[...prices.keys()].filter(day=>day<date).sort().at(-1);
  if(!previous||(previousExpected!==null&&previous!==previousExpected))return null;
  return {id,label:SETTINGS[id].name,source:SETTINGS[id].source,
-  date,value:prices.get(date),changePercent:(prices.get(date)/prices.get(previous)-1)*100,
+  date,value:prices.get(date),previousClose:prices.get(previous),changePercent:(prices.get(date)/prices.get(previous)-1)*100,
   role:'NON_NH_REFERENCE_ONLY'};
 }
 // Exact CBOE date/previous session, reference only; never financial history.
@@ -81,7 +82,7 @@ export async function fetchSecondaryIndexes(day,{fetchImpl=fetch,fetchDaily=fetc
        ||row.date!==expected||!Number.isFinite(row.value)||row.value<=0
        ||!Number.isFinite(row.changePercent))continue;
      verified.push({id:'SOX',label:'SOX',date:expected,value:row.value,
-       changePercent:row.changePercent,source:'YAHOO_SOX_DAILY_REFERENCE',
+       changePercent:row.changePercent,...verifiedMovementFields(row),source:'YAHOO_SOX_DAILY_REFERENCE',
        role:'NON_NH_REFERENCE_ONLY'});
      break;
    }catch{/* provider not verified: retain explicit missing state */}
