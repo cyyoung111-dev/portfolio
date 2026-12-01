@@ -11,7 +11,7 @@ export function composeGas9307Portfolio() {
     source = source.replace(oldText, () => newText);
   }
 
-  // Maintain moving average by account, then sum unrounded positions by security.
+  // Maintain moving average by account, then sum each account’s reported KRW basis by security.
   replaceOnce('var identity = code || name;\n  var holding = map[identity];',
     "var identity = JSON.stringify([String(row[2] || '').trim(), code || name]);\n  var holding = map[identity];");
   const start = source.indexOf('function _snapshotHoldingState(map)');
@@ -26,7 +26,7 @@ export function composeGas9307Portfolio() {
     if (!total) total = result[key] = {name: position.name, code: position.code,
       qty: 0, costAmt: 0, assetType: position.assetType};
     total.qty += position.qty;
-    total.costAmt += position.totalCost;
+    total.costAmt += Math.round(position.totalCost);
   });
   Object.keys(result).forEach(function(key) {
     var total = result[key];
@@ -80,7 +80,7 @@ export function composeGas9307Portfolio() {
   // Preserve the effective NAV date when recording a carry into the snapshot.
   // Manual quotes retain their original provenance.
   replaceOnce("entry[5] || 'PRICE_HISTORY', entry[4] || '']);",
-    "(/^(FUND_NAV_CARRY|FUND_NAV_CARRY_INPUT_REQUIRED)$/.test(entry[5]) && value.sourceDate ? entry[5] + '@' + value.sourceDate : entry[5]) || 'PRICE_HISTORY', entry[4] || '']);");
+    "(/^(FUND_NAV_CARRY|FUND_NAV_CARRY_INPUT_REQUIRED)$/.test(entry[5]) && value.sourceDate ? 'FUND_NAV_CARRY@' + value.sourceDate : entry[5]) || 'PRICE_HISTORY', entry[4] || '']);");
 
   const route = "  if (params.action === 'getNhAuthStatusProxy') return handleGetNhAuthStatusProxy(params);";
   replaceOnce(route, route + "\n  if (params.action === 'getNhCmeQuoteProbe') return handleGetNhCmeQuoteProbe(params);");
