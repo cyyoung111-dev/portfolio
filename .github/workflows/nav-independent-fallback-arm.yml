@@ -123,11 +123,11 @@ jobs:
                 | all(["collect","hanwha-collect"][]; . as $name |
                     (if $name == "collect" then "Collect exact KB S-T published NAV and verify import" else "Import exact Hanwha C-RPe NAV through shared GAS FUND/backfill lease" end) as $writer |
                     [$jobs[] | select(.name == $name)] | length == 1 and all(.[];
-                      .status == "completed" and .conclusion == "success" and
-                      any(.steps[]?; .name == "Block stale scheduled NAV starts before private GAS" and .conclusion == "success") and
+                      .status == "completed" and .conclusion == "failure" and
+                      any(.steps[]?; .name == "Block stale scheduled NAV starts before private GAS" and .conclusion == "failure") and
                       any(.steps[]?; .name == $writer and .conclusion == "skipped")))
               end' <<< "$jobs" >/dev/null; then
-              continue # Public admission blocked; no private job entered.
+              continue # Both private admission checks blocked; no private job entered.
             else
               result=$?
               [[ "$result" == 1 ]] || { echo 'NAV_FALLBACK_JOBS_UNVERIFIED'; exit 1; }
