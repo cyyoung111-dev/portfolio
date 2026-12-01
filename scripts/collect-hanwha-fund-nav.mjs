@@ -215,15 +215,15 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
    if(!validateAppendOnlyNavPreview(check,CODE,candidates,{readback:true}).ok)
      throw Error('HANWHA_IMPORT_READBACK_UNVERIFIED');
  }
- const valuation=async()=>{
-   const result=await request('getFundValuationStatus',{from:valuationFrom,to:valuationTo,code:CODE});
+ const valuation=async(from=valuationFrom,to=valuationTo)=>{
+   const result=await request('getFundValuationStatus',{from,to,code:CODE});
    const items=result?.fundResults?.[CODE]?.dates;
    const seenDates=new Set();
    if(result?.status!=='ok'||!Array.isArray(items)||items.length>8)
      throw Error('HANWHA_VALUATION_SCHEMA_UNVERIFIED');
    for(const d of items){
      if(!d||d.code!==CODE||!validDay(d.date)
-       ||d.date<valuationFrom||d.date>valuationTo||seenDates.has(d.date)
+       ||d.date<from||d.date>to||seenDates.has(d.date)
        ||typeof d.valuationRequired!=='boolean'
        ||typeof d.unitsApplied!=='boolean'||typeof d.reconciled!=='boolean'
        ||!['EXISTING_VALID','NOT_REQUIRED','WRITE_REQUIRED','NOT_CREATED']
@@ -270,7 +270,7 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
      ackUncertain=true;
    }
    if(ackUncertain){
-     const checked=(await valuation()).find(x=>x.date===row.date);
+     const checked=(await valuation(row.date,row.date)).find(x=>x.date===row.date);
      if(!hasDerivedProof(checked))
        throw Error('HANWHA_DERIVED_READBACK_UNVERIFIED');
    }
