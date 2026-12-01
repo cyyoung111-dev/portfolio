@@ -59,7 +59,7 @@ export async function readNhMorningIndexes(date,{url,token,fetchImpl=fetch,
         reasons.push({id,reason:last.date!==expected?'EXPECTED_CLOSE_UNAVAILABLE':'PRIOR_CLOSE_UNAVAILABLE'});continue;
       }
       found.push({label:info.label,symbol:info.symbol,date:expected,value:last.value,
-        changePercent:(last.value/previous.value-1)*100,source:'NH_INDEX_DAILY'});
+        previousClose:previous.value,changePercent:(last.value/previous.value-1)*100,source:'NH_INDEX_DAILY'});
     }
     audit(found.length===VERIFIED.length?'ALL_VERIFIED':'PARTIAL_OR_MISSING',
       {verified:found.map(x=>VERIFIED.find(v=>MORNING_SERIES.find(y=>y.id===v.id)?.symbol===x.symbol)?.id).filter(Boolean),
