@@ -14,7 +14,7 @@ try {
  const buy={id:'tr_sandbox001',acct:'ISA',name,code,assetType:'ETF',date:'2026-11-24',tradeType:'buy',qty:10,price:100};
  const trades=[buy,{...buy,id:'tr_sandbox002',date:'2026-11-25',tradeType:'sell',qty:4,price:130}];
  const seed=`if(!localStorage.getItem('pf_v6_trades'))localStorage.setItem('pf_v6_trades',JSON.stringify(${JSON.stringify(trades)}));`;
- const setup=`window.addEventListener('load',()=>{
+ const setup=`window.addEventListener('load',()=>setTimeout(()=>{
   try{
    const edit=location.hash==='#edit';
    if(edit){
@@ -30,7 +30,7 @@ try {
    const summary=['s-total','s-pnl'].map(id=>document.getElementById(id).textContent.trim());
    document.getElementById('screen-proof').textContent=JSON.stringify({results,summary,width:innerWidth});
   }catch(e){document.getElementById('screen-proof').textContent='fixture error: '+e.message;}
- });`;
+ },500));`;
  const source=fs.readFileSync(path.join(root,'index.html'),'utf8');
  // Copy local scripts/styles; CSP denies all requests to external origins and all API writes.
  fs.cpSync(root,dir,{recursive:true});
