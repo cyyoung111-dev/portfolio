@@ -1,3 +1,4 @@
+import {expectedMorningDate} from './telegram-morning-report.mjs';
 // US Treasury daily PAR yield curve. Official public reference ONLY, not
 // a substitute labelled as Federal Reserve H.15 constant-maturity yields.
 // No quote persistence, GAS, NH tokens or financial writes.
@@ -66,6 +67,10 @@ export async function readOfficialTreasuryPar(allowedDates,{fetchImpl=fetch,onDi
   const xml=await res.text();
   const rows=parseTreasuryParXml(allowedDates,xml);
   emit(rows.length?'VERIFIED':'NO_EXACT_VALID_ROW');
-  return rows;
+  return rows.map(row=>{
+   const previousDate=expectedMorningDate('UST10Y',row.date);
+   const previous=previousDate?parseTreasuryParXml([previousDate],xml).find(x=>x.id===row.id):null;
+   return previous?{...row,previousDate,previousClose:previous.value}:row;
+  });
  }catch{emit('NETWORK_OR_PARSE_FAILED');return [];}
 }
