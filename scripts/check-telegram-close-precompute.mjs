@@ -48,6 +48,13 @@ const priorTurnover=[
   source:'KRX_OFFICIAL_INDEX_DAILY',role:'NON_NH_REFERENCE_ONLY'}];
 const skhy=[{symbol:'SKHY',label:'SK하이닉스 ADR',date:us,value:142.25,source:'NASDAQ_DAILY_REFERENCE'}];
 const all={nh,domestic,secondary,stocks,macros,markets};
+// Preserve an exact, consistent previous close through the prepared artifact.
+const exactMovement=sanitizePreclose(date,{...all,secondary:[{...secondary[0],changePercent:2,previousClose:50000}],
+ stocks:[{...stocks[0],changePercent:5,previousClose:70000}]});
+assert.equal(exactMovement.secondary[0].previousClose,50000);
+assert.equal(exactMovement.stocks[0].previousClose,70000);
+const invalidMovement=sanitizePreclose(date,{...all,secondary:[{...secondary[0],changePercent:2,previousClose:49000}]});
+assert.equal(invalidMovement.secondary[0].previousClose,undefined);
 const priorCalls=[];
 const recovered=await readMissingCloseReferences(date,{priorVkospi},{
  now,fetchPriorVkospi:async()=>assert.fail('complete cache must not fetch again'),
