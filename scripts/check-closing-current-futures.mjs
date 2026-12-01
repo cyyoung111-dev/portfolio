@@ -1,3 +1,4 @@
+import {compactBriefingForDelivery} from './briefing-message-compact.mjs';
 import assert from 'node:assert/strict';
 import {FUTURES,validateCurrentFuturesQuote,readCurrentFutures,formatCurrentFutures}
  from './closing-current-futures.mjs';
@@ -131,7 +132,10 @@ const nh=[
  {label:'NASDAQ100',symbol:'^NDX',source:'NH_INDEX_DAILY',date:'2026-10-30',value:28384.85,changePercent:-3.46}
 ];
 const preview=formatClose(date,nh,[],[],[],[],[],data);
-assert.ok(preview.indexOf('미국 지수선물')<preview.indexOf('미국 현물시장'));
+const delivered=compactBriefingForDelivery(preview,{mode:'close'});
+const headlineAt=delivered.indexOf('미국 주요 3지수');
+const futuresAt=delivered.indexOf('미국 지수선물');
+assert.ok(headlineAt>=0&&futuresAt>headlineAt,'completed US indexes must precede delayed futures');
 assert.match(preview,/미국 현물시장 \(직전 완료장\)/);
 assert.match(preview,/NASDAQ100: 28,384.85.*\[2026-10-30\]/);
 assert.match(preview,/NASDAQ100 선물: 25,001pt/);
