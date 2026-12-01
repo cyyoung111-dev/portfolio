@@ -54,8 +54,10 @@ function fixture({busy=false,invalidAuth=false,conflict=false,
    }
    if(p.action==='getFundValuationStatus'){
      assert.equal(p.code,'F00001');
-     assert.equal(p.to,'2026-11-05');
-     const dates=(missingDerived&&mutations>0||missingFinal&&refreshed.size===3?sourceRows.slice(1):sourceRows).map(row=>({
+     if(lostRefreshAck && p.from===p.to)assert.ok(refreshed.has(p.to));
+     else assert.equal(p.to,'2026-11-05');
+     const dates=(missingDerived&&mutations>0||missingFinal&&refreshed.size===3?sourceRows.slice(1):sourceRows)
+       .filter(row=>row.date>=p.from&&row.date<=p.to).map(row=>({
        code:'F00001',date:row.date,
        navState:navStored.has(row.date)?'EXISTING_CONFIRMED':'NAV_MISSING',
        unitsApplied:true,reconciled:true,valuationRequired:true,

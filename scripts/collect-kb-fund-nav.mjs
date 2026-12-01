@@ -247,13 +247,13 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
     if(!validateAppendOnlyNavPreview(check,'F00002',candidates,{readback:true}).ok)
       throw Error('NAV_READBACK_FAILED');
   }
-  const valuation=async()=>{
-    const r=await request('getFundValuationStatus',{from:valuationFrom,to:valuationTo,code:'F00002'});
+  const valuation=async(from=valuationFrom,to=valuationTo)=>{
+    const r=await request('getFundValuationStatus',{from,to,code:'F00002'});
     const dates=r.fundResults?.F00002?.dates,seen=new Set();
     // A duplicate or out-of-window date is not permission to refresh twice.
     if(r.status!=='ok'||!Array.isArray(dates)||dates.length>32||dates.some(d=>{
       if(typeof d?.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)
-          ||d.date<valuationFrom||d.date>valuationTo||seen.has(d.date))return true;
+          ||d.date<from||d.date>to||seen.has(d.date))return true;
       seen.add(d.date);return false;
     }))throw Error('NAV_DERIVED_SCHEMA');
     return dates;
@@ -301,7 +301,7 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
     // A lost refresh ACK is not permission to send another refresh.
     // Require the exact date's complete derived readback before continuing.
     if(ackUncertain){
-      const checked=(await valuation()).find(d=>d.date===day.date);
+      const checked=(await valuation(day.date,day.date)).find(d=>d.date===day.date);
       if(!hasDerivedProof(checked))throw Error('NAV_DERIVED_READBACK_UNVERIFIED');
     }
   }
