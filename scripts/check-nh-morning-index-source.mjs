@@ -70,6 +70,37 @@ const partial=await readNhMorningIndexes(day,{
 });
 assert.deepEqual(partialModes,['0','1']);
 assert.equal(partial.length,2,'never lose accepted NH cached rows to an inferior refresh');
+const complementary=await readNhMorningIndexes(day,{
+ url,token:'TEST-GAS-ACCESS',onDiagnostic:()=>{},
+ fetchImpl:async(_target,{body})=>{
+  const mode=new URLSearchParams(body).get('fresh');
+  const payload=validPayload();
+  if(mode==='0')payload.series.NASDAQ100.pop();
+  else {
+   payload.series.SP500.pop();
+   payload.series.NASDAQ[1].value=26200;
+  }
+  return {ok:true,json:async()=>payload};
+ }
+});
+assert.deepEqual(complementary.map(r=>r.symbol),['^GSPC','^IXIC','^NDX'],
+ 'complementary verified NH responses must retain all three indices');
+assert.equal(complementary[0].value,7720.39);
+assert.equal(complementary[1].value,26200,'verified fresh series supersedes its own cached series');
+assert.equal(complementary[1].previousClose,26000);
+assert.equal(complementary[2].value,29402.51);
+const missingPrior=await readNhMorningIndexes(day,{
+ url,token:'TEST-GAS-ACCESS',onDiagnostic:()=>{},
+ fetchImpl:async()=>{
+  const payload=validPayload();
+  payload.series.SP500[0].date='2026-10-27';
+  payload.series.SP500[0].sourceDate='2026-10-27';
+  return {ok:true,json:async()=>payload};
+ }
+});
+assert.deepEqual(missingPrior.map(r=>r.symbol),['^IXIC','^NDX'],
+ 'an older close is not the previous trading session');
+
 let yahooCalls=0;
 const yahoo=await collectMorningSeries(day,{
  skipSymbols:new Set(nh.map(x=>x.symbol)),
