@@ -163,7 +163,7 @@ assert.equal(prepared.message.split('\n').filter(x=>x.startsWith('VKOSPI:')).len
 const {formatClose}=await import('./telegram-close-workflow.mjs');
 const withToday=formatClose(date,nh,secondary,domestic,stocks,macros,markets,[],now(),[],
  [{...priorVkospi[0],date}],null,null,[{...priorTurnover[0],date}],null,null,{priorVkospi,priorTurnover});
-assert.match(withToday,/VKOSPI: 24\.20 \[2026-10-30 · KRX\]/);
+assert.match(withToday,/VKOSPI: 24\.20 \(\+0\.00%\) \+0\.00pt \[2026-10-30 · KRX\]/);
 assert.doesNotMatch(withToday,/VKOSPI 직전 공표:|KOSPI 지수 구성종목 거래대금 직전 공표:/);
 assert.match(withToday,/KOSDAQ 지수 구성종목 거래대금 직전 공표: 6\.30조원/);
 let sends=0;
