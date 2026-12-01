@@ -27,6 +27,13 @@ try {
    }
    const h=rows.find(h=>h.name==='격리 ETF');
    const results=[h.qty,h.costAmt,h.evalAmt,h.pnl,calcRealizedPnl().totalPnl,new Set(rawTrades.map(t=>t.id)).size];
+   const index=_buildCashflowAdjustedReturnIndex([
+     {date:'2026-11-24',evalAmt:1320},{date:'2026-11-25',evalAmt:1120},
+     {date:'2026-11-26',evalAmt:''},{date:'2026-11-27',evalAmt:1008}
+   ],rawTrades);
+   const mdd=_calcHistoryMdd(index,'returnIndex');
+   if(index.length!==3 || Math.abs(mdd.pct+10)>1e-8 || mdd.troughDate!=='2026-11-27')
+     throw Error('cashflow-adjusted MDD with missing snapshot mismatch');
    const recordDateQty=getQtyAtDate('격리 ETF','2026-11-25','ISA');
    if(recordDateQty!==8)throw Error('record date quantity '+recordDateQty);
    // Isolated additional account: old imports stored numeric quantities as strings.
