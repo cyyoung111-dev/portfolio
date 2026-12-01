@@ -144,6 +144,34 @@ const mocks={
 const result=await auditKbNavPostflight(mocks);
 assert.equal(result.verdict,'NAV_VERIFIED_CLOSE_INCOMPLETE');
 assert.deepEqual([statusCalls,publicCalls,gasCalls,previewCalls],[1,1,1,1]);
+assert.deepEqual(result.rangeEvidence.priorPublishedPendingDates,[]);
+const priorPublished={...verified,date:'2026-11-05',snapshotState:'WRITE_REQUIRED',
+ privateDetail:'NEVER_LOG_THIS_VALUE'};
+const priorGapAudit=await auditKbNavPostflight({...mocks,
+ statusReader:async()=>({close:{...close,state:'COMPLETE',fundOk:true}}),
+ valuationReader:async()=>({status:'ok',fundResults:{F00002:{code:'F00002',
+ dates:[verified,priorPublished]}}})});
+assert.equal(priorGapAudit.derivedConfirmed,true,'latest reference proof is still valid');
+assert.equal(priorGapAudit.navWorkflowPass,false,'known earlier published gap blocks success');
+assert.equal(priorGapAudit.pass,false);
+assert.equal(priorGapAudit.verdict,'PRIOR_PUBLISHED_NAV_OR_DERIVED_UNVERIFIED');
+assert.deepEqual(priorGapAudit.rangeEvidence.priorPublishedPendingDates,['2026-11-05']);
+assert.deepEqual(priorGapAudit.rangeEvidence.snapshotPendingDates,['2026-11-05']);
+assert.ok(!JSON.stringify(priorGapAudit).includes('NEVER_LOG_THIS_VALUE'));
+const awaitingWithGap=await auditKbNavPostflight({...mocks,
+ sourceReader:async()=>({writerInvoked:false,rows:source.slice(0,1)}),
+ valuationReader:async()=>({status:'ok',fundResults:{F00002:{code:'F00002',
+ dates:[{...priorPublished,navState:'NAV_MISSING'}]}}}),
+ previewReader:async()=>assert.fail('not published: no preview')});
+assert.equal(awaitingWithGap.navWorkflowPass,false);
+assert.deepEqual(awaitingWithGap.rangeEvidence.priorPublishedPendingDates,['2026-11-05']);
+const nonPublicationCarry=await auditKbNavPostflight({...mocks,
+ valuationReader:async()=>({status:'ok',fundResults:{F00002:{code:'F00002',
+ dates:[verified,{...priorPublished,date:'2026-11-01',navState:'NON_PUBLICATION_CARRY'}]}}})});
+assert.equal(nonPublicationCarry.navWorkflowPass,true,
+ 'do not presume an unpublished weekend date is a missing published NAV');
+assert.deepEqual(nonPublicationCarry.rangeEvidence.priorPublishedPendingDates,[]);
+
 // A 19:17 collector runs after today's CLOSE starts/finishes, but must
 // independently verify the exact prior-day NAV, not infer today's missing
 // publication equals successful collection. Normal daily-ops retains scope.
