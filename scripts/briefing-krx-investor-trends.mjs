@@ -81,7 +81,7 @@ export async function readInvestorTrends(date,{mode='morning',now=()=>new Date()
  const fetched=await Promise.all(MARKETS.map(async market=>{
   const url=new URL('/api/domestic/market/trend/daily',HOST);
   const params={tradeType:'KRX',marketType:market,
-   bizdate:expected.replaceAll('-',''),startIdx:'0',pageSize:'20'};
+   bizdate:expected.replaceAll('-',''),startIdx:'0',pageSize:'21'};
   for(const [k,v] of Object.entries(params))url.searchParams.set(k,v);
   try{
    const res=await fetchImpl(url.href,{method:'GET',redirect:'error',
@@ -91,12 +91,28 @@ export async function readInvestorTrends(date,{mode='morning',now=()=>new Date()
      .toLowerCase().includes('json'))return null;
    const size=Number(res.headers?.get?.('content-length'));
    if(Number.isFinite(size)&&size>600000)return null;
-   return verifyInvestorTrendMarket(expected,market,await res.json());
+   const data=await res.json();
+   const current=verifyInvestorTrendMarket(expected,market,data);
+   return current?{current,data}:null;
   }catch{return null;}
  }));
  if(fetched.some(x=>!x))return null;
- const verified=verifyInvestorTrendCrossMarket(expected,fetched);
- return verified?{...verified,mode,provisional:mode==='close'}:null;
+ const verified=verifyInvestorTrendCrossMarket(expected,fetched.map(x=>x.current));
+ if(!verified)return null;
+ const history=[verified];
+ // Today's provisional figure stays separate from completed-session sums.
+ for(let day=Date.parse(expected)-864e5, offset=1;history.length<21&&offset<=40;day-=864e5,offset++){
+  const session=new Date(day).toISOString().slice(0,10);
+  const status=krxSessionStatus(session);
+  if(status==='CLOSED')continue;
+  if(status!=='OPEN')break;
+  const rows=fetched.map(({data},i)=>verifyInvestorTrendMarket(session,MARKETS[i],data));
+  if(rows.some(x=>!x))break;
+  const checked=verifyInvestorTrendCrossMarket(session,rows);
+  if(!checked)break;
+  history.push(checked);
+ }
+ return {...verified,mode,provisional:mode==='close',...(history.length>1?{history}:{})};
 }
 export function formatInvestorTrends(result){
  if(!result||result.source!=='NAVER_KRX_INVESTOR_REFERENCE'
@@ -115,8 +131,23 @@ export function formatInvestorTrends(result){
     ||sum(INST)!==market.institutionKrw)return '';
  }
  const fmt=n=>(n>=0?'+':'−')+Math.round(Math.abs(n)/1e8).toLocaleString('en-US')+'억';
- return '시장 수급 ['+result.date.slice(5)+' · KRX 거래 · 네이버 참고'
+ const dayLine='시장 수급 ['+result.date.slice(5)+' · KRX 거래 · 네이버 참고'
   +(result.provisional?' 잠정':'')+'] '
   +'KOSPI 외 '+fmt(kospi.foreignKrw)+'/기관 '+fmt(kospi.institutionKrw)
   +' · KOSDAQ 외 '+fmt(kosdaq.foreignKrw)+'/기관 '+fmt(kosdaq.institutionKrw);
+ const detail=[kospi,kosdaq].every(x=>Number.isFinite(x.retailKrw)&&x.retailKrw===x.amounts?.['8000'])
+  ?'개인 KOSPI '+fmt(kospi.retailKrw)+' · KOSDAQ '+fmt(kosdaq.retailKrw):'';
+ const history=Array.isArray(result.history)?result.history.slice(result.provisional?1:0):[];
+ const sums=[5,20].flatMap(n=>{
+  const rows=history.slice(0,n);
+  if(rows.length!==n||rows.some(row=>!row?.markets?.every((market,i)=>market.market===MARKETS[i])
+   ||!verifyInvestorTrendCrossMarket(row.date,[...row.markets,row.all])))return [];
+  const last=rows[0].date.slice(5);
+  return [n+'거래일 누적 ('+last+'까지) '+['KOSPI','KOSDAQ'].map((market,i)=>{
+   const total=codes=>rows.reduce((acc,row)=>acc+codes.reduce((sum,code)=>
+    sum+row.markets[i].amounts[code],0),0);
+   return market+' 외 '+fmt(total(FOREIGN))+'/기관 '+fmt(total(INST))+'/개인 '+fmt(total(['8000']));
+  }).join(' · ')];
+ });
+ return [dayLine,detail,...sums].filter(Boolean).join('\n');
 }

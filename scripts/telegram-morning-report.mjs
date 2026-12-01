@@ -237,27 +237,27 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
     ||formatK200PriorNightChange(verifiedK200PriorNightChange(reference,options.priorNightReference,{date}));
   const lines=['[한국장 장전 종합 브리핑 | '+date+']','기준: 07:30 KST · 기준일별 종가 / 외부 참고값만 출처 표시 · ≈는 등락률 역산','',
   '■ 1. 오늘의 결론 / 시장 국면',regime(map),'',
-  // First show the last completed US session and semiconductor leadership.
-  '■ 2. 밤사이 미국장 / 반도체',
-  ...['SPX','DOW','NDX','NASDAQ','SOX','NVDA','MU','VIX'].map(id=>entry(map,id,options)),'',
-  '■ 3. 전일 한국장',...['KOSPI','KOSDAQ','KOSPI200','SAMSUNG','SKHYNIX'].map(id=>entry(map,id,options)),
-  ...(options.supplements?.turnover?[options.supplements.turnover]:[]),
-  ...(options.supplements?.breadth?[options.supplements.breadth]:[]),
-  ...(options.supplements?.investors?[options.supplements.investors]:[]),'',
-    '■ 4. 코스피200 야간선물 (06:00)',
+  '■ 4. 코스피200 야간선물 (06:00)',
   reference && Number.isFinite(reference.value) && reference.value>0
     ?'코스피200 야간선물: '+reference.value.toFixed(2)+'pt [06:00 확인 · '+reference.tradingDate+'] · 마지막 체결값, 거래소 정산가 아님'
     :'코스피200 야간선물: 당일 참고값 미확보',
   ...(reference?(nightMove?[nightMove]:['전일 야간선물 비교: 동일 월물 검증값 미확보']):[]),
-  ...(options.supplements?.futures?[options.supplements.futures]:[]),'',
+  ...(options.supplements?.futures?[options.supplements.futures]:[]),entry(map,'USDKRW',options),'',
+
+  '■ 2. 밤사이 미국장 / 반도체',
+  ...['SPX','DOW','NDX','NASDAQ','SOX','NVDA','MU'].map(id=>entry(map,id,options)),'',
+  '■ 3. 전일 한국장',...['KOSPI','KOSDAQ','KOSPI200','SAMSUNG','SKHYNIX'].map(id=>entry(map,id,options)),
+  ...(options.supplements?.turnover?[options.supplements.turnover]:[]),
+  ...(options.supplements?.breadth?[options.supplements.breadth]:[]),
+  ...(options.supplements?.investors?[options.supplements.investors]:[]),'',
+  ...(options.supplements?.liquidity
+   ?['■ 7. 시장자금 (공표 기준일)',options.supplements.liquidity,'']:[]),
   '■ 5. 환율 / 금리 / 변동성',
-  ...['USDKRW','DXY','UST10Y'].map(id=>entry(map,id,options)),
+  ...['VIX','DXY','UST10Y'].map(id=>entry(map,id,options)),
   ...(options.supplements?.treasury?[options.supplements.treasury]:[]),
   ...(options.supplements?.vkospi?[options.supplements.vkospi]:[]),'',
   '■ 6. 원자재 / 가상자산',
   ...['WTI','BRENT','GOLD','COPPER','BTC'].map(id=>entry(map,id,options)),'',
-  ...(options.supplements?.liquidity
-   ?['■ 7. 시장자금 (공표 기준일)',options.supplements.liquidity,'']:[]),
   ...morningAiMarketLens(map,date,options?.now||null,options?.financialEvidence||null),
   '■ 10. 오늘의 시나리오 (조건부, 확률 미산정)',
   ...outlook(map).slice(0,1),'',
@@ -337,7 +337,7 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
   const skhyLines=parity.length?parity:skhyQuote?[skhyQuote]:[];
   if(skhyLines.length){
     const candidate=lines.slice();
-    const insertAt=candidate.indexOf('■ 4. 코스피200 야간선물 (06:00)');
+    const insertAt=candidate.indexOf('■ 3. 전일 한국장');
     if(insertAt>=0){
       candidate.splice(insertAt,0,...skhyLines,'');
       if(candidate.join('\n').length>3900){

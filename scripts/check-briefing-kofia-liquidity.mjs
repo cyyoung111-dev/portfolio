@@ -76,3 +76,10 @@ assert.equal(await fallback([series[0],series[0]]),null);
 assert.equal(await fallback([{...series[0],customerDepositDiff:'0'},series[1]]),null);
 assert.equal(await fallback(series,'2026-11-25'),null);
 assert.equal(await fallback(series,'2026-12-10'),null);
+
+const rounded=await fallback([
+ {bizdate:'20261127',customerDeposit:'861538',customerDepositDiff:'10518'},...series
+],'2026-12-01');
+assert.equal(rounded.deposits.date,'2026-11-27');
+assert.match(formatKofiaLiquidity(rounded),/전 공표 \+10517\.0억/);
+assert.equal(rounded.deposits.changes[5],undefined,'never extrapolate missing sessions');

@@ -211,7 +211,7 @@ export async function runTelegramMorning({now=()=>new Date(),fetchImpl=fetch,tok
        supplementRows.turnover):'',
     breadth:supplementRows.breadth?.length
       ?formatMorningBreadth(first.date,supplementRows.breadth,now()):'',
-    liquidity:formatKofiaLiquidity(supplementRows.liquidity),
+    liquidity:formatKofiaLiquidity(supplementRows.liquidity,{maxLength:300}),
     investors:formatInvestorTrends(supplementRows.investors)
   };
   // Optional-source diagnostics are counts only: they must not conflate the
@@ -224,6 +224,7 @@ export async function runTelegramMorning({now=()=>new Date(),fetchImpl=fetch,tok
     breadth:(supplementRows.breadth||[]).length,
     kofiaDeposits:Boolean(supplementRows.liquidity?.deposits),
     kofiaMargin:Boolean(supplementRows.liquidity?.margin),
+    kofiaCreditStatus:supplementRows.liquidity?.creditStatus??null,
     investors:(supplementRows.investors?.markets?.length||0)
   }});}catch{}
   // Status-only KRX provider outcomes. Exact prices, payloads, keys and

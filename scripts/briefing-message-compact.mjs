@@ -2,8 +2,9 @@
 // Missing optional market observations are useful in operational logs, not in
 // a daily Telegram message. Never manufacture or carry forward a market value.
 const OPTIONAL_SECTIONS = [
- /^■ 2\. 전일 한국장$/,
- /^■ 3\. 밤사이 미국장 \/ 반도체$/,
+ /^■ [23]\. 전일 한국장$/,
+ /^■ 미국 현물시장 \(직전 완료장\)/,
+ /^■ [23]\. 밤사이 미국장 \/ 반도체$/,
  /^■ 4\. 코스피200 야간선물/,
  /^■ 5\. 환율 \/ 금리 \/ 변동성$/,
  /^■ 6\. 원자재 \/ 가상자산$/,
@@ -69,6 +70,9 @@ function pinUsHeadlines(raw,compact){
  }
  const headline=[heading,...values,...(alerts.length?['주요 변동: '+alerts.join(' · ')]:[]),''];
  existing.splice(firstSection,0,...headline);
+ const emptyUs=existing.findIndex(line=>line==='■ 미국 현물시장 (직전 완료장)');
+ if(emptyUs>=0&&(!existing.slice(emptyUs+1).find(Boolean)||
+    existing.slice(emptyUs+1).find(Boolean).startsWith('■ ')))existing.splice(emptyUs,1);
  return existing.join('\n');
 }
 export function compactBriefingForDelivery(message,{mode}={}){
@@ -96,5 +100,20 @@ export function compactBriefingForDelivery(message,{mode}={}){
    output.push(line);
  }
  while(output.at(-1)==='')output.pop();
- return pinUsHeadlines(message,output.join('\n'));
+ const pinned=pinUsHeadlines(message,output.join('\n'));
+ // Share provenance only across adjacent quotes with identical full suffixes.
+ const titled=mode==='morning'?pinned
+   .replace(/^■ 4\. 코스피200 야간선물 \(06:00\)$/m,'■ 개장 선행지표')
+   .replace(/^■ 2\. 밤사이 미국장 \/ 반도체$/m,'■ 미국 기술주·반도체')
+   .replace(/^■ 3\. 전일 한국장$/m,'■ 전일 한국장')
+   .replace(/^■ 7\. 시장자금 \(공표 기준일\)$/m,'■ 시장자금 (공표 기준일)')
+   .replace(/^■ 5\. 환율 \/ 금리 \/ 변동성$/m,'■ 위험·금리')
+   .replace(/^■ 6\. 원자재 \/ 가상자산$/m,'■ 원자재·가상자산')
+   .replace(/^■ 10\. 오늘의 시나리오 \(조건부, 확률 미산정\)$/m,'■ 오늘의 관찰') : pinned;
+ return titled.replace(/(?:^[^\n]+ \[\d{4}-\d{2}-\d{2}(?: · [^\]\n]+)?\](?:\n|$)){3,}/gm,block=>{
+   const rows=block.trimEnd().split('\n');
+   const suffix=rows[0].match(/ \[\d{4}-\d{2}-\d{2}(?: · [^\]\n]+)?\]$/)?.[0];
+   if(!suffix||!rows.every(row=>row.endsWith(suffix)))return block;
+   return suffix.trimStart()+'\n'+rows.map(row=>row.slice(0,-suffix.length)).join('\n')+(block.endsWith('\n')?'\n':'');
+ });
 }

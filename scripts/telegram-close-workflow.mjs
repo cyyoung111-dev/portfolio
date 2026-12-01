@@ -193,8 +193,10 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
  const verifiedRates=verifyTreasuryCurve(date,rates);
  const verifiedVkospi=verifyClosingVkospi(date,vkospi);
  const verifiedTurnover=verifyOfficialKrxTurnover(date,turnover);
+ const [,domesticAssessment]=formatCompactCloseLens({date,domestic:validDomestic});
  const lines=['['+date+' 장후 시장 브리핑]',
   '기준: 국내 당일 마감 · 17시 해외 선물 · 미국 현물 직전 완료장 · ≈는 등락률 역산','',
+  ...(domesticAssessment?['■ 국내 마감 평가',domesticAssessment,'']:[]),
   '■ 국내 시장 (당일 종가)'];
  for(const label of NH_UNVERIFIED.slice(0,3)){
   const matches=validDomestic.filter(x=>x.label===label);
@@ -210,7 +212,7 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
  const vkPriorDate=expectedMorningDate('KOSPI',date);
  const vkPrior=vkPriorDate?verifyClosingVkospi(vkPriorDate,priorKrx?.priorVkospi||[])[0]:null;
  lines.push('VKOSPI: '+(vk?vk.value.toFixed(2)+(vkPrior?formatExactMarketMovement(vk.value,vkPrior.value,'pt'):formatMarketMovement(vk,'pt'))+' ['+date+' · KRX]':'당일 확정치 미확보'));
- lines.push('',formatCurrentFutures(date,futures,now),'','■ 미국 현물시장 (직전 완료장)');
+ lines.push('','■ 미국 현물시장 (직전 완료장)');
  for(const target of NH_VERIFIED){
   const row=valid.find(r=>r.symbol===target.symbol);
   if(!row){lines.push(target.label+': 완료 종가 미확보');continue;}
@@ -240,9 +242,10 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
  lines.push('',formatClosingExtra(date,stocks,macros,{omitUs10y:verifiedRates.some(x=>x.id==='UST10Y_FRED'&&
     x.date===expectedMorningDate('SPX',date))}),'',
   formatTreasuryCurve(date,verifiedRates),'',
+  formatCurrentFutures(date,futures,now),'',
   formatClosingMarketReferences(date,markets),'',
   ...formatCompactCloseLens({date,usDate:expectedMorningDate('SPX',date),
-    nh:valid,domestic:validDomestic,secondary,stocks,futures,now}),'',
+    nh:valid,secondary,stocks,now}),'',
   formatCloseCoverageSummary(coverage).split('\n')
     .filter(line=>!line.startsWith('미연결 참고지표:')).join('\n'),
   '※ 기본 가격·미국 지수: NH PLUG · 그 외 참고값 출처 별도 표기');
@@ -254,10 +257,10 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
    const position=lines.indexOf('■ 글로벌 참고 지표');
    if(position>=0)lines.splice(position,0,investorLine,'');
  }
- const liquidityLine=formatKofiaLiquidity(liquidity);
- if(liquidityLine&&lines.join('\n').length+liquidityLine.length+2<=3900){
+ const liquidityLine=formatKofiaLiquidity(liquidity,{maxLength:300});
+ if(liquidityLine&&lines.join('\n').length+liquidityLine.length+'■ 시장자금 (직전 공표)'.length+3<=3900){
    const position=lines.indexOf('■ 글로벌 참고 지표');
-   if(position>=0)lines.splice(position,0,liquidityLine,'');
+   if(position>=0)lines.splice(position,0,'■ 시장자금 (직전 공표)',liquidityLine,'');
  }
  const sentiment=formatFearGreed(fearGreed,{now});
  const baseline=lines.join('\n');
@@ -310,6 +313,13 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
      Math.min(3900,3900-lines.join('\n').length-2));
    if(financialLines.length&&lines.join('\n').length+financialLines.join('\n').length+2<=3900)
      lines.splice(summaryIndex(),0,...financialLines,'');
+ }
+ const watch=[];
+ const lens=lines.find(line=>line.startsWith('• 반도체:')&&line.includes('미국 반도체'));
+ if(lens)watch.push('미국 반도체 주도주의 상대강세가 이어지는지');
+ if(watch.length){
+   const note='■ 오늘 밤 관찰\n'+watch.join(' · ');
+   if(lines.join('\n').length+note.length+2<=3900)lines.splice(summaryIndex(),0,note,'');
  }
  const rendered=lines.join('\n');
  return rendered;
@@ -464,6 +474,7 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
     futures:futures.length,treasury:rates.length,vkospi:vkospi.length,
     turnover:turnover.length,priorVkospi:priorVkospi.length,priorTurnover:priorTurnover.length,skhy:skhy.length,investorMarkets:investors?.markets?.length||0,
     kofiaDeposits:Boolean(liquidity?.deposits),kofiaMargin:Boolean(liquidity?.margin),
+    kofiaCreditStatus:liquidity?.creditStatus??null,
     sourceReasons:[...sourceReasons,...futuresReasons]}));
   const verified=verifiedNhCloseRows(window.date,rows);
   const domesticVerified=verifiedDomesticCloseRows(window.date,domestic);
@@ -490,7 +501,7 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
     futuresCount:futures.length,ratesCount:rates.length,vkospiCount:vkospi.length,
     turnoverCount:turnover.length,
     krxPublicationPending,
-    liquidityStatus:{deposits:Boolean(liquidity?.deposits),margin:Boolean(liquidity?.margin)},
+    liquidityStatus:{deposits:Boolean(liquidity?.deposits),margin:Boolean(liquidity?.margin),creditStatus:liquidity?.creditStatus??null},
     investorMarkets:investors?.markets?.length||0,
     // Market-only public rows; no tokens, accounts or GAS ledger data. The
     // send step re-renders AI/US futures at the actual transmission time.
@@ -594,7 +605,8 @@ export async function deliverClose(payload,{now=()=>new Date(),token,chatId,atte
   // Only successful sends are logged, and only verified source counts/status.
   // Never include quote values, dates of private records or message content.
   if(optionalDisplay)console.log(JSON.stringify({
-    kind:'CLOSE_OPTIONAL_SENT_AUDIT',date:window.date,groups:optionalDisplay.groups
+    kind:'CLOSE_OPTIONAL_SENT_AUDIT',date:window.date,groups:optionalDisplay.groups,
+    creditStatus:payload.liquidityStatus?.creditStatus??null
   }));
   console.log(JSON.stringify({kind:'CLOSE_PRIOR_REFERENCE_SENT_AUDIT',date:window.date,
     vkospi:/^VKOSPI 직전 공표: [0-9]/m.test(deliveredText),
