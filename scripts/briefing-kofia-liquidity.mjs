@@ -136,19 +136,19 @@ export async function readKofiaLiquidity(date,{fetchImpl=fetch,url=process.env.G
  if(!isDay(date)||typeof fetchImpl!=='function')return null;
  const [funds,credit]=await Promise.all([
   readObject(date,'STATSCU0100000060BO',fetchImpl),
-  url && token ? readOfficialCredit(date,{fetchImpl,url,token}) : readObject(date,'STATSCU0100000070BO',fetchImpl)]);
- const primary=verifyKofiaLiquidity(date,funds,url && token ? null : credit);
+  readOfficialCredit(date,{fetchImpl,url,token})]);
+ const primary=verifyKofiaLiquidity(date,funds,null);
  if(credit?.state==='VERIFIED'){
   const deposits=primary?.deposits??await readNaverDeposit(date,fetchImpl);
   return {source:primary?.deposits?'KOFIA_FREESIS_OFFICIAL':deposits?'NAVER_KOFIA_OFFICIAL':'KOFIA_OFFICIAL',
    asOfKst:date,deposits,margin:credit,creditStatus:credit.state};
  }
- const creditStatus=url&&token?credit?.state:null;
- if(primary?.deposits)return creditStatus?{...primary,creditStatus}:primary;
+ const creditStatus=credit.state;
+ if(primary?.deposits)return {...primary,creditStatus};
  const deposits=await readNaverDeposit(date,fetchImpl);
- if(!deposits)return primary??(creditStatus?{creditStatus}:null);
- return {source:primary?.margin?'KOFIA_NAVER':'NAVER_DEPOSIT',asOfKst:date,
-  deposits,margin:primary?.margin??null,...(creditStatus?{creditStatus}:{})};
+ if(!deposits)return creditStatus==='PROXY_UNCONFIGURED'?null:{creditStatus};
+ return {source:'NAVER_DEPOSIT',asOfKst:date,
+  deposits,margin:null,creditStatus};
 }
 export function formatKofiaLiquidity(result,{maxLength=140}={}){
  if(!['KOFIA_FREESIS_PUBLIC','KOFIA_NAVER','NAVER_DEPOSIT','KOFIA_FREESIS_OFFICIAL','NAVER_KOFIA_OFFICIAL','KOFIA_OFFICIAL'].includes(result?.source)||!isDay(result?.asOfKst)
