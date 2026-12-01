@@ -274,7 +274,7 @@ const {composeGas9309FundSnapshotPreview}=await import('./compose-gas9309-fund-s
 const templatePreview=composeGas9309FundSnapshotPreview();
 assert.equal(templatePreview.manifest.version,'9.309');
 assert.equal(templatePreview.manifest.productionDeploymentApproved,false);
-assert.throws(()=>assertGasReleaseReady(templatePreview.candidate),/GAS_RELEASE_SOURCE_NOT_APPROVED/);
+assert.throws(()=>assertGasReleaseReady(templatePreview.candidate),/GAS_RELEASE_UNREVIEWED_VERSION: 9\.309/);
 new vm.Script(templatePreview.candidate);
 function exerciseTemplateBackup({template=true,capacity=1000000,failInsert=false,drift=false,empty=false,failTrim=false}={}){
  const calls=[],registry=[],tabs=[],props=new Map();
