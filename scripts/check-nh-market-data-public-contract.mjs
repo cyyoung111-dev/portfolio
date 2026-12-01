@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {QUOTE_CONTRACTS,inspectMarketSpec,auditMarketSpecs} from './nh-market-data-public-contract.mjs';
+import {QUOTE_CONTRACTS,inspectMarketSpec,auditMarketSpecs,inspectCmeFieldEvidence} from './nh-market-data-public-contract.mjs';
 const fields=keys=>Object.fromEntries(keys.map(k=>[k,{type:'string'}]));
 const specs={};
 for(const [asset,route,inputs,outputs] of QUOTE_CONTRACTS){
@@ -25,6 +25,22 @@ assert.equal(good.groups.flatMap(g=>g.routes).length,8);
 assert.equal(good.groups.flatMap(g=>g.routes).filter(r=>r.role==='CANDIDATE').length,2);
 assert.equal(good.orders,0);assert.equal(good.accountQueries,0);
 assert.equal(good.financialWrites,0);assert.equal(good.liveQuotesVerified,false);
+assert.equal(good.groups.find(g=>g.asset==='gbfuture').cmeFieldEvidence.source,'NH_PUBLIC_OPENAPI');
+const fixture=structuredClone(specs.gbfuture);
+const detail=fixture.paths['/gbfuture/quote/v1/symbolDetail'].post.responses[200].content['application/json'].schema.properties.Output_0.properties;
+detail.frhm={type:'string',maxLength:4,description:'test HHmm',example:'0930'};
+fixture.paths['/gbfuture/quote/v1/sessionMock']={post:{summary:'거래 시간',responses:{200:{content:{'application/json':{schema:{properties:{Output_0:{type:'object',properties:{start:{type:'string',description:'test'}}}}}}}}}}};
+fixture.paths['/gbfuture/order/v1/sessionMock']={post:{summary:'거래 시간'}};
+const evidence=inspectCmeFieldEvidence(fixture);
+assert.equal(evidence.routes[1].fields.frhm.maxLength,4);
+assert.equal(evidence.routes[1].fields.frhm.example,'0930');
+assert.equal(evidence.routes[1].fields.adjv,null);
+assert.equal(evidence.sessionRoutes.length,1);
+assert.equal(evidence.sessionRoutes[0].outputs[0].fields.start.description,'test');
+assert.equal(evidence.authenticatedResponseVerified,false);
+assert.equal(evidence.clockTimezoneVerified,false);
+assert.equal(evidence.priceScaleVerified,false);
+
 const changed=structuredClone(specs.gbstock);
 const period=changed.paths['/gbstock/quote/v1/period'].post;
 period.requestBody.content['application/json'].schema.properties.Input_0.required.push('new_required');
