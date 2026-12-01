@@ -24,6 +24,7 @@ import {formatCompactCloseLens} from './briefing-ai-industry-lens.mjs';
 import {formatSemiconductorCompanyMetrics} from './briefing-semiconductor-company-views.mjs';
 import {compactBriefingForDelivery} from './briefing-message-compact.mjs';
 import {fitAiFinancialEvidenceForBudget,auditSentFinancialEvidence} from './briefing-financial-evidence.mjs';
+import {readMorningBreadth,formatMorningBreadth} from './telegram-morning-breadth.mjs';
 import {readKofiaLiquidity,formatKofiaLiquidity} from './briefing-kofia-liquidity.mjs';
 import {readInvestorTrends,formatInvestorTrends} from './briefing-krx-investor-trends.mjs';
 import {summarizeOptionalDelivery} from './briefing-optional-display-audit.mjs';
@@ -352,7 +353,7 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
  fetchMarkets=readClosingMarketReferences,fetchFutures=readCurrentFutures,
  fetchRates=readTreasuryCurve,fetchVkospi=readClosingVkospi,
  fetchTurnover=readClosingKrxTurnoverFromGas,fetchLiquidity=readKofiaLiquidity,
- fetchInvestorFlows=readInvestorTrends,fetchPriorReferences=readMissingCloseReferences,
+ fetchBreadth=readMorningBreadth,fetchInvestorFlows=readInvestorTrends,fetchPriorReferences=readMissingCloseReferences,
  loadPrepared=async()=>null,loadFinancialEvidence=async()=>null}={}){
   if(repository!==REPO||!githubToken||Number(attempt)!==1)throw Error('TELEGRAM_CLOSE_CONFIG');
   const window=closeWindow(now());if(!window.allowed)throw Error('TELEGRAM_CLOSE_LATE');
@@ -371,6 +372,12 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
   const optionalFinancialEvidence=Promise.resolve().then(()=>
     loadFinancialEvidence(window.date,{token:githubToken,repository,fetchImpl,now}))
     .catch(()=>null);
+  // Use the latest eligible official breadth date, giving the optional read
+  // the parallel collection window without delaying the protected send.
+  let breadth=[];
+  Promise.resolve().then(()=>fetchBreadth(window.date,{fetchImpl,now,
+    onDiagnostic:details=>console.log(JSON.stringify({kind:'CLOSE_BREADTH_READ',...details}))
+  })).then(rows=>{breadth=rows;}).catch(()=>{});
   // US NH indices and Korean KRX/FDR EOD references are independently
   // eligible. A missing NH response must not block verified domestic closes.
   // FRED/CBOE secondary references alone NEVER authorize sending.
@@ -451,7 +458,7 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
         onDiagnostic:onSourceReason}));
      }catch{turnover=[];failedGroups.push('TURNOVER');}})(),
     (async()=>{fearGreed=await readFearGreed({fetchImpl,now});})(),
-    (async()=>{try{liquidity=await fetchLiquidity(window.date,{fetchImpl});}
+    (async()=>{try{liquidity=await fetchLiquidity(window.date,{fetchImpl,url:gasUrl,token:gasToken});}
        catch{liquidity=null;}})(),
     (async()=>{try{investors=await fetchInvestorFlows(window.date,{mode:'close',fetchImpl,now});}
        catch{investors=null;}})(),
@@ -505,8 +512,8 @@ export async function prepareClose({now=()=>new Date(),fetchImpl=fetch,githubTok
     investorMarkets:investors?.markets?.length||0,
     // Market-only public rows; no tokens, accounts or GAS ledger data. The
     // send step re-renders AI/US futures at the actual transmission time.
-    reportInputs:{nh:verified,secondary,domestic:domesticVerified,stocks,macros,markets,futures,rates,vkospi,turnover,priorVkospi,priorTurnover,skhy,liquidity,investors,fearGreed,...(financialEvidence?{financialEvidence}:{})},
-    message:formatClose(window.date,verified,secondary,domesticVerified,stocks,macros,markets,futures,now(),rates,vkospi,fearGreed,financialEvidence,turnover,liquidity,investors,{priorVkospi,priorTurnover,skhy})};
+    reportInputs:{nh:verified,secondary,domestic:domesticVerified,stocks,macros,markets,futures,rates,vkospi,turnover,priorVkospi,priorTurnover,skhy,breadth,liquidity,investors,fearGreed,...(financialEvidence?{financialEvidence}:{})},
+    message:formatClose(window.date,verified,secondary,domesticVerified,stocks,macros,markets,futures,now(),rates,vkospi,fearGreed,financialEvidence,turnover,liquidity,investors,{priorVkospi,priorTurnover,skhy,breadth})};
 }
 // Only the already-armed 16:35 runner uses this bounded wait when today's
 // core index closes are not yet published. Existing claim and SEND guards
@@ -578,7 +585,7 @@ export async function deliverClose(payload,{now=()=>new Date(),token,chatId,atte
       &&r.financialEvidence.usSessionDate===expectedMorningDate('SPX',window.date)
        ?r.financialEvidence:null;
     outgoing=formatClose(window.date,fresh.nh,fresh.secondary,fresh.domestic,
-      fresh.stocks,fresh.macros,fresh.markets,r.futures,now(),rates,vkospi,fearGreed,evidence,turnover,r.liquidity||null,r.investors||null,{priorVkospi:fresh.priorVkospi,priorTurnover:fresh.priorTurnover,skhy:fresh.skhy});
+      fresh.stocks,fresh.macros,fresh.markets,r.futures,now(),rates,vkospi,fearGreed,evidence,turnover,r.liquidity||null,r.investors||null,{priorVkospi:fresh.priorVkospi,priorTurnover:fresh.priorTurnover,skhy:fresh.skhy,breadth:r.breadth});
     if(!outgoing||outgoing.length>4000)throw Error('TELEGRAM_CLOSE_PAYLOAD_INVALID');
     const krxPending=krxSessionStatus(window.date)==='OPEN'
       &&!isKrxDailyPublicationEligible(window.date,now());

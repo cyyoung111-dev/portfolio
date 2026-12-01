@@ -363,6 +363,15 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
     if(i>=0)lines.splice(i,1);
     message=lines.join('\n');
   }
+  // Prefer today's displayed amounts over longer history when the report is dense.
+  for(const name of ['investors','liquidity']){
+    if(message.length<=3900)break;
+    const supplemental=options.supplements?.[name];
+    if(!supplemental?.includes('\n'))continue;
+    const index=lines.indexOf(supplemental);
+    if(index>=0)lines[index]=supplemental.split('\n')[0];
+    message=lines.join('\n');
+  }
   const optional=[
     /^시장폭 A\/D:/,/^미국 선물 참고:/,/^미 국채 2Y /,
     /^지수 구성종목 거래대금:/,/^VKOSPI:/,/^시장 수급 \[/

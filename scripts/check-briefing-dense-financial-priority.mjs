@@ -1,3 +1,4 @@
+import {compactBriefingForDelivery} from './briefing-message-compact.mjs';
 import assert from 'node:assert/strict';
 import {MORNING_SERIES,expectedMorningDate,formatFullMorningBriefing}
  from './telegram-morning-report.mjs';
@@ -140,3 +141,16 @@ console.log('BRIEFING_DENSE_FINANCIAL_PRIORITY_PASS morning='
  +morningWith.length+'/'+morningWithout.length
  +' close='+closingWith.length+'/'+closingWithout.length
  +' SEC9+DART2+concise_metrics=VERIFIED');
+for(const [raw,mode,sections] of [
+ [morningWith,'morning',['미국 주요 3지수','오늘의 결론','개장 선행지표','미국 기술주·반도체','전일 한국장','위험·금리']],
+ [stress,'close',['미국 주요 3지수','국내 마감 평가','국내 시장','글로벌 참고 지표','장후 글로벌 반응']]
+]){
+ const output=compactBriefingForDelivery(raw,{mode});
+ let prior=-1;
+ for(const section of sections){
+  const pos=output.indexOf(section);
+  assert.ok(pos>prior,'missing or out-of-order section: '+section);
+  prior=pos;
+ }
+ assert.ok(output.length<=3900,'dense Telegram body must fit the delivery budget');
+}
