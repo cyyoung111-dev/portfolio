@@ -1,3 +1,4 @@
+import {formatMarketMovement,formatExactMarketMovement} from './briefing-market-movement.mjs';
 import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
@@ -199,21 +200,21 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
   const matches=validDomestic.filter(x=>x.label===label);
   if(matches.length!==1){lines.push(label+': 검증된 당일 종가 미확보');continue;}
   const x=matches[0];
-  const change=Number.isFinite(x.changePercent)
-    ?' ('+(x.changePercent>=0?'+':'')+x.changePercent.toFixed(2)+'%)':'';
+  const change=formatMarketMovement(x,'pt');
   const provenance=x.source==='KRX_OFFICIAL'?'KRX'
     :x.source==='YAHOO_SHINHAN_CROSSCHECKED_EOD'?'Yahoo·신한 참고':'FDR 참고';
   lines.push(label+': '+x.value.toLocaleString('en-US',{maximumFractionDigits:2})
     +change+' ['+date+' · '+provenance+']');
  }
  const vk=verifiedVkospi[0];
- lines.push('VKOSPI: '+(vk?vk.value.toFixed(2)+' ['+date+' · KRX]':'당일 확정치 미확보'));
+ const vkPriorDate=expectedMorningDate('KOSPI',date);
+ const vkPrior=vkPriorDate?verifyClosingVkospi(vkPriorDate,priorKrx?.priorVkospi||[])[0]:null;
+ lines.push('VKOSPI: '+(vk?vk.value.toFixed(2)+(vkPrior?formatExactMarketMovement(vk.value,vkPrior.value,'pt'):'')+' ['+date+' · KRX]':'당일 확정치 미확보'));
  lines.push('',formatCurrentFutures(date,futures,now),'','■ 미국 현물시장 (직전 완료장)');
  for(const target of NH_VERIFIED){
   const row=valid.find(r=>r.symbol===target.symbol);
   if(!row){lines.push(target.label+': 완료 종가 미확보');continue;}
-  const change=Number.isFinite(row.changePercent)
-    ?' ('+(row.changePercent>=0?'+':'')+row.changePercent.toFixed(2)+'%)':'';
+  const change=formatMarketMovement(row,'pt');
   lines.push(target.label+': '+row.value.toLocaleString('en-US',{maximumFractionDigits:2})
     +change+' ['+row.date+']');
  }
@@ -229,7 +230,7 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
   const item=candidates[0];
   const provenance=item.source==='CBOE_VIX_DAILY'?'CBOE 참고':item.source==='YAHOO_SOX_DAILY_REFERENCE'?'Yahoo 참고':'FRED 참고';
   lines.push(label+': '+item.value.toLocaleString('en-US',{maximumFractionDigits:2})
-    +(Number.isFinite(item.changePercent)?' ('+(item.changePercent>=0?'+':'')+item.changePercent.toFixed(2)+'%)':'')
+    +formatMarketMovement(item,'pt')
     +' ['+item.date+' · '+provenance+']');
  }
  const coverage=summarizeCloseCoverage(date,{nh:valid,domestic:validDomestic,
