@@ -161,3 +161,108 @@ assert.equal(rows[0],otherSnapshot);
 assert.equal(rows[1][7],200);
 
 console.log('GAS 9.306 NAV refresh scope, manual row, NAV source and release gate checks passed');
+
+
+// 9.308 exact-source successor preview: real writer + physical-date scoped
+// writer, with full backup mocked (not skipped), no private calls or writes.
+const {composeGas9308ScopedSnapshotReadPreview}=await import('./compose-gas9308-scoped-snapshot-read-preview.mjs');
+const scopedPreview=composeGas9308ScopedSnapshotReadPreview();
+assert.equal(assertGasReleaseReady(scopedPreview.parent),'9.308');
+assert.throws(()=>assertGasReleaseReady(scopedPreview.candidate),/GAS_RELEASE_SOURCE_NOT_APPROVED/);
+new vm.Script(scopedPreview.candidate);
+const getFn=(s,n)=>{
+ const a=s.indexOf('function '+n+'('),b=s.indexOf('\n}',a);
+ assert(a>=0&&b>a,n);return s.slice(a,b+2);
+};
+const functionNames=[...scopedPreview.parent.matchAll(/^function ([A-Za-z_$][\w$]*)\s*\(/gm)].map(m=>m[1]);
+assert.deepEqual(functionNames.filter(n=>getFn(scopedPreview.parent,n)!==getFn(scopedPreview.candidate,n)),['writeSnapshotRows']);
+function exerciseScopedSnapshot(source,{only=code,noChange=false,nonTargetChange=false,missing=false,changedScan=false,failWrite=false}={}){
+ const oldDate='2026-11-19',futureDate='2026-11-21';
+ const other=[date,stock,'Stock',1,200,200,230,230,30,15,'MANUAL',''];
+ const fund=[date,code,'Fund',1,100,100,190,190,90,90,'FUND_NAV_CARRY',''];
+ const replacement=[date,code,'Fund',1,100,100,200,200,100,100,'FUND_NAV',''];
+ // Noncontiguous target dates and a later unrelated row must retain slots.
+ const data=Array.from({length:200},()=>[oldDate,stock,'Stock',1,100,100,200,200,100,100,'NH','']);
+ data[20]=other.slice();data[160]=fund.slice();data[199][0]=futureDate;
+ if(missing){data[20][0]=oldDate;data[160][0]=oldDate;}
+ const original=JSON.parse(JSON.stringify(data));
+ let reads=0,backups=0,revision=0,scans=0,attempts=0;
+ const touched=[];
+ const sh={
+  getLastRow:()=>data.length+1,getLastColumn:()=>12,getMaxRows:()=>data.length+1,
+  getRange:(first,col,height,width)=>({
+   getValues:()=>{
+    reads+=height*width;
+    const out=data.slice(first-2,first-2+height).map(row=>row.slice(col-1,col-1+width));
+    if(width===1)scans++;
+    if(changedScan&&scans&&width===12&&first===22)out[0][0]=oldDate;
+    return out;
+   },
+   getFormulas:()=>Array.from({length:height},()=>Array(width).fill('')),
+   setValues:rows=>{
+    assert.equal(backups,1,'full backup before existing-date write');
+    touched.push(first);data.splice(first-2,rows.length,...rows.map(r=>Array.from(r)));
+    if(failWrite&&attempts++===0)throw Error('simulated lost write ACK');
+   }
+  })
+ };
+ const sig=r=>JSON.stringify(Array.from(r).slice(0,11));
+ const ctx=vm.createContext({
+  _issue507GateInside_:true,CONFIG:{SHEET_SNAPSHOT:'SNAP'},
+  LockService:{getScriptLock:()=>({hasLock:()=>true,waitLock(){},releaseLock(){}})},
+  PropertiesService:{getScriptProperties:()=>({setProperty(){}})},
+  Logger:{log(){}},SpreadsheetApp:{flush(){}},_snapshotBackupOperationId:'',
+  _normalizeDate:x=>String(x||'').slice(0,10),_cleanCode:x=>String(x||''),
+  _isFundCode:x=>/^F\d{5}$/.test(x),_dedupeSnapshotRows:r=>r,
+  _readFundUnits:()=>[],_filterSnapshotRowsByFundLifecycle:r=>r,
+  _classifyRawSnapshotDuplicateGroups:()=>[],
+  _mergeSnapshotRowsSafely:(_old,incoming)=>incoming,
+  _snapshotIntegrityKey:r=>r[1],_snapshotRowsSignature:r=>JSON.stringify(r.map(sig).sort()),
+  _snapshotComparableSignature:sig,
+  _backupSnapshotBeforeWrite:()=>{backups++;return {name:'MOCK'};},
+  _markSnapshotBackupStatus(){},_cleanupCurrentSystemBackup:()=>null,
+  _touchSnapshotIntegritySourceRevision:()=>{revision++;},
+  _normalizeCodeRows:r=>r,_setCodeColumnText(){},
+  _readRawSnapshotRowsByDate:(_ss,d)=>data.filter(r=>r[0]===d)
+ });
+ vm.runInContext(getFn(source,'writeSnapshotRows')+'\n'+getFn(source,'_writeSnapshotDateScoped_'),ctx);
+ const nextOther=other.slice();if(nonTargetChange){nextOther[7]=999;}
+ let error=null;
+ try{ctx.writeSnapshotRows({getSheetByName:()=>sh},date,
+  [nextOther,noChange?fund:replacement],true,null,[],false,only);}
+ catch(e){error=e.message;}
+ return {data,original,reads,backups,revision,scans,touched,error};
+}
+const oldScoped=exerciseScopedSnapshot(scopedPreview.parent);
+const newScoped=exerciseScopedSnapshot(scopedPreview.candidate);
+assert.equal(oldScoped.error,null);
+assert.equal(newScoped.error,null);
+assert.deepEqual(newScoped.data,oldScoped.data);
+assert.deepEqual(newScoped.touched,[162]);
+assert.equal(newScoped.backups,1);
+assert.equal(newScoped.revision,1);
+assert.equal(newScoped.data[160][7],200);
+assert.equal(newScoped.reads,oldScoped.reads-200*12+200+2*12);
+assert.equal(newScoped.scans,1);
+assert.deepEqual(newScoped.data[20],newScoped.original[20],'manual stock preserved');
+assert.deepEqual(newScoped.data[199],newScoped.original[199],'outside date preserved');
+const unchangedScoped=exerciseScopedSnapshot(scopedPreview.candidate,{noChange:true});
+assert.equal(unchangedScoped.error,null);assert.equal(unchangedScoped.backups,0);
+assert.deepEqual(unchangedScoped.data,unchangedScoped.original);
+const otherChanged=exerciseScopedSnapshot(scopedPreview.candidate,{nonTargetChange:true});
+assert.match(otherChanged.error,/FUND_SNAPSHOT_OUTSIDE_TARGET_UNVERIFIED/);
+assert.deepEqual(otherChanged.data,otherChanged.original);
+const missingScoped=exerciseScopedSnapshot(scopedPreview.candidate,{missing:true});
+assert.match(missingScoped.error,/FUND_SNAPSHOT_TARGET_DATE_MISSING/);assert.equal(missingScoped.backups,0);
+const raced=exerciseScopedSnapshot(scopedPreview.candidate,{changedScan:true});
+assert.match(raced.error,/FUND_SNAPSHOT_DATE_SCAN_CHANGED/);assert.equal(raced.backups,0);
+const rolled=exerciseScopedSnapshot(scopedPreview.candidate,{failWrite:true});
+assert.match(rolled.error,/simulated lost write ACK/);
+assert.deepEqual(rolled.data,rolled.original);
+const fullOld=exerciseScopedSnapshot(scopedPreview.parent,{only:''});
+const fullNew=exerciseScopedSnapshot(scopedPreview.candidate,{only:''});
+assert.deepEqual(fullNew,fullOld,'unscoped writer unchanged');
+console.log(JSON.stringify({kind:'GAS9308_SCOPED_SNAPSHOT_READ_PREVIEW_PASS',
+ oldReadCells:oldScoped.reads,newReadCells:newScoped.reads,backupCopies:newScoped.backups,
+ cases:['noncontiguous','manual_preserved','no_op','outside_target_blocked','missing_date','date_race','rollback','legacy_unchanged'],
+ productionDeploymentApproved:false,financialWrites:0}));
