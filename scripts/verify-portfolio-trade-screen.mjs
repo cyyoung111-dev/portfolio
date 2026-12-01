@@ -14,11 +14,12 @@ try {
  const buy={id:'tr_sandbox001',acct:'ISA',name,code,assetType:'ETF',date:'2026-11-24',tradeType:'buy',qty:10,price:100};
  const trades=[buy,{...buy,id:'tr_sandbox002',date:'2026-11-25',tradeType:'sell',qty:4,price:130}];
  const seed=`if(!localStorage.getItem('pf_v6_trades'))localStorage.setItem('pf_v6_trades',JSON.stringify(${JSON.stringify(trades)}));`;
- const setup=`document.addEventListener('DOMContentLoaded',()=>{
+ const setup=`window.addEventListener('load',()=>{
   try{
    const edit=location.hash==='#edit';
    if(edit){
     savedPrices['123456']=140;
+    savePriceCache();
     openAddTrade(rawTrades.find(t=>t.tradeType==='buy'));
     document.getElementById('te-qty').value='12';
     document.getElementById('te-price-krw').value='110';
@@ -41,7 +42,7 @@ try {
   for(const stage of ['edit','reopen']){
    const run=spawnSync(process.env.CHROME_BIN||'google-chrome',['--headless=new','--no-sandbox','--disable-gpu',
     '--disable-background-networking','--no-first-run','--no-default-browser-check','--disable-dev-shm-usage',
-    '--allow-file-access-from-files','--window-size='+width+',900','--user-data-dir='+path.join(dir,'profile-'+width),
+    '--virtual-time-budget=2000','--allow-file-access-from-files','--window-size='+width+',900','--user-data-dir='+path.join(dir,'profile-'+width),
     '--dump-dom',pathToFileURL(page).href+'#'+stage],{encoding:'utf8',maxBuffer:12*1024*1024,timeout:45000});
    assert.equal(run.status,0,'Isolated Chrome launch failed');
    const body=run.stdout.match(/<output id="screen-proof">([^<]*)<\/output>/)?.[1];
