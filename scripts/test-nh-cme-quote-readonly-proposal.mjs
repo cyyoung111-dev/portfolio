@@ -17,13 +17,17 @@ new vm.Script(preview);
 assert.doesNotMatch(fs.readFileSync('scripts/deploy-gas.mjs','utf8'),/nh-cme-quote|handleGetNhCmeQuoteProbe/);
 assert.doesNotMatch(fs.readFileSync('.github/workflows/gas-deploy.yml','utf8'),/nh-cme-quote|getNhCmeQuoteProbe/);
 
+const {composeGas9308Cme}=await import('./compose-gas9308-cme.mjs');
+const candidate=composeGas9308Cme();
+new vm.Script(candidate);
+const candidateHandler=candidate.slice(candidate.indexOf('function handleGetNhCmeQuoteProbe(params)'));
 const instant=new Date('2026-11-27T17:00:00+09:00'),date='2026-11-27';
 const master={source:'NH_PUBLIC_MASTER',quoteVerified:false,asOf:'20261127',
  rows:['ES','NQ','YM','RTY'].map(id=>({id,contract:id+'Z26',exchange:'FCME',expiry:'20261218',leadMonth:true,status:'MASTER_VERIFIED'}))};
 const contracts=master.rows.map(({id,contract,exchange,expiry})=>({id,contract,exchange,expiry}));
 const input={mode:'contract',date,masterDate:master.asOf,contracts:JSON.stringify(contracts)};
 const fakeSecret='TEST_PRIVATE_BEARER_DO_NOT_RETURN';
-function simulate({auth=true,cache=true,request=input,httpFailure,invalidIdentity=false,invalidClock=false,invalidDetail=false,network=false}={}){
+function simulate({auth=true,cache=true,request=input,httpFailure,invalidIdentity=false,invalidClock=false,invalidDetail=false,network=false,handler=extension}={}){
  const calls=[],sleeps=[];
  class FixedDate extends Date{
   constructor(...args){super(...(args.length?args:[instant.getTime()]));}
@@ -54,7 +58,7 @@ function simulate({auth=true,cache=true,request=input,httpFailure,invalidIdentit
     return {getResponseCode:()=>code,getContentText:()=>JSON.stringify({Output_0:row,secret:fakeSecret})};
   }},jsonError:message=>({status:'error',message}),jsonOk:out=>({status:'ok',...out})
  });
- vm.runInContext(extension,ctx);
+ vm.runInContext(handler,ctx);
  const result=JSON.parse(JSON.stringify(ctx.handleGetNhCmeQuoteProbe(request)));
  assert.doesNotMatch(JSON.stringify(result),/TEST_PRIVATE|PRIVATE_UPSTREAM/);
  return {result,calls,sleeps};
@@ -99,3 +103,11 @@ await assert.rejects(()=>probeNhCmeQuoteContract({url:'https://script.google.com
  token:'TEST_GAS_ACCESS_TOKEN',now:instant,masterReader:async()=>({...master,rows:master.rows.slice(0,3)}),
  fetchImpl:async()=>assert.fail('incomplete master must not call GAS')}),/NH_CME_MASTER_UNVERIFIED/);
 console.log('NH_CME_CENTRAL_SOURCE_PREVIEW_PASS master -> authenticated cached-token quote/detail -> validated contract; timezone/scale/live source NOT verified');
+
+const candidateBad=simulate({handler:candidateHandler,invalidDetail:true});
+const candidateReport=assessNhCmeQuoteContract(candidateBad.result,master,date);
+assert.equal(candidateReport.shapeVerified,0);
+assert.deepEqual(candidateReport.rows.map(row=>row.invalidFields),Array(4).fill(['zymd']));
+candidateBad.result.results[0].invalidFields.push(fakeSecret);
+assert.throws(()=>assessNhCmeQuoteContract(candidateBad.result,master,date),/RESPONSE_UNVERIFIED/);
+assert.equal(assessNhCmeQuoteContract(simulate({handler:candidateHandler}).result,master,date).shapeVerified,4);

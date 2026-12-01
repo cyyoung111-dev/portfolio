@@ -28,9 +28,17 @@ export function assessNhCmeQuoteContract(body,master,date){
    ||!stops.has(body.stopped)||!Array.isArray(body.results)||body.results.length>4
    ||(body.stopped==='NONE'&&body.results.length!==4))fail();
  const rows=body.results.map((r,i)=>{
-  if(!r||Object.keys(r).some(k=>!fields.includes(k))||r.id!==master.rows[i]?.id
+  if(!r||Object.keys(r).some(k=>!fields.includes(k) && !(k==='invalidFields' && r.status==='DETAIL_OR_CLOCK_SHAPE_UNVERIFIED'))||r.id!==master.rows[i]?.id
     ||r.contract!==master.rows[i]?.contract||!statuses.has(r.status))fail();
   if(r.status!=='CONTRACT_AND_PRICE_SHAPE_VERIFIED'){
+   if(r.invalidFields!==undefined){
+    const allowed=['cur1','zymd','oymd','cymd','sessionOrder','uymd','uhms','frhm','tohm'];
+    const invalid=r.invalidFields;
+    if(Object.keys(r).some(k=>!['id','contract','status','invalidFields'].includes(k))||
+      !Array.isArray(invalid)||!invalid.length||invalid.length>allowed.length||
+      invalid.some(k=>!allowed.includes(k))||new Set(invalid).size!==invalid.length)fail();
+    return {id:r.id,contract:r.contract,status:r.status,invalidFields:invalid.slice()};
+   }
    if(Object.keys(r).some(k=>!['id','contract','status'].includes(k)))fail();
    return {id:r.id,contract:r.contract,status:r.status};
   }
