@@ -1,4 +1,4 @@
-import {formatMarketMovement,formatExactMarketMovement} from './briefing-market-movement.mjs';
+import {formatMarketMovement,formatExactMarketMovement,verifiedMovementFields} from './briefing-market-movement.mjs';
 import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
@@ -109,7 +109,7 @@ export function verifiedNhCloseRows(date,rows){
     ||row.date!==expected||!Number.isFinite(row.value)||row.value<=0
     ||(row.changePercent!==null&&!Number.isFinite(row.changePercent)))continue;
   accepted.push({label:target.label,symbol:target.symbol,source:'NH_INDEX_DAILY',
-    date:expected,value:row.value,changePercent:row.changePercent});
+    date:expected,value:row.value,changePercent:row.changePercent,...verifiedMovementFields(row)});
  }
  return accepted;
 }
@@ -157,7 +157,7 @@ export async function fetchDomesticCloseIndexes(date,{fetchImpl=fetch,now=()=>ne
    ||current[0].role!=='NON_NH_DAILY_INDEX'||current[0].priceType!=='PUBLISHED_EOD_REFERENCE')
     return [];
   return [{type,label:labels[type],date,source:'FDR_KRX_CACHE',role:'NON_NH_DAILY_INDEX',
-    value:current[0].value,changePercent:(current[0].value/prior.value-1)*100,
+    value:current[0].value,previousClose:prior.value,changePercent:(current[0].value/prior.value-1)*100,
     priceType:'PUBLISHED_EOD_REFERENCE'}];
  });
 }
