@@ -28,7 +28,7 @@ export async function loadMorningDomesticDailyIndexes(date,{fetchImpl=fetch,now=
       ||before[0].source!=='FDR_KRX_CACHE'||current[0].role!=='NON_NH_DAILY_INDEX')
     return [];
    return [{label:config.label,symbol:config.symbol,date:expected,value:current[0].value,
-     changePercent:(current[0].value/before[0].value-1)*100,source:'FDR_KRX_CACHE',role:'NON_NH_DAILY_INDEX'}];
+     previousClose:before[0].value,changePercent:(current[0].value/before[0].value-1)*100,source:'FDR_KRX_CACHE',role:'NON_NH_DAILY_INDEX'}];
   });
  }catch{return [];}
 }
@@ -120,7 +120,7 @@ export async function fetchDatedDaily(label,symbol,tradingDate,{fetchImpl=fetch,
   const priorDay=selectedIndex>0?list[selectedIndex-1]:null;
   const prior=priorDay&&!duplicates.has(priorDay[0])?priorDay[1]:null;
   const result={label,symbol,date,value,changePercent:prior>0
-    ?(value/prior-1)*100:null,source:'Yahoo Finance 일봉'};
+    ?(value/prior-1)*100:null,source:'Yahoo Finance 일봉',...(prior>0?{previousClose:prior}:{})};
   if(include52Week&&completeOhlcShape&&expectedSessionDate===date){
    const range=verifiedYahoo52WeekRange(annual,date);
    if(range)result.range52w=range;
