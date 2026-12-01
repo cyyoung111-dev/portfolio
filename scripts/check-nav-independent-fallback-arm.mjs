@@ -128,7 +128,7 @@ if(jqProbe.status===0){
   ['private skipped',[{jobs:completed.map(j=>j.name==='collect'?{...j,conclusion:'skipped'}:j)}],1],
   ['missing job',[{jobs:completed.slice(0,2)}],1],
   ['duplicate job',[{jobs:[...completed,completed[0]]}],1],
-  ['both private admissions blocked',[{jobs:completed.slice(0,2).map(j=>({...j,steps:[{name:'Block stale scheduled NAV starts before private GAS',conclusion:'success'},{name:j.name==='collect'?'Collect exact KB S-T published NAV and verify import':'Import exact Hanwha C-RPe NAV through shared GAS FUND/backfill lease',conclusion:'skipped'}]}))}],0],
+  ['both private admissions blocked',[{jobs:completed.slice(0,2).map(j=>({...j,conclusion:'failure',steps:[{name:'Block stale scheduled NAV starts before private GAS',conclusion:'failure'},{name:j.name==='collect'?'Collect exact KB S-T published NAV and verify import':'Import exact Hanwha C-RPe NAV through shared GAS FUND/backfill lease',conclusion:'skipped'}]}))}],0],
   ['malformed',[{wrong:[]}],5]
  ]){
   const result=runFilter(data);
