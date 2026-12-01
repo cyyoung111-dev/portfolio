@@ -1,4 +1,4 @@
-import {formatMarketMovement} from './briefing-market-movement.mjs';
+import {formatMarketMovement,formatExactMarketMovement} from './briefing-market-movement.mjs';
 // Presentation-only morning supplements. Never replace NH operating closes,
 // snapshots, trades, dividends or dated claim/SENT logic.
 import {expectedMorningDate,MORNING_SERIES} from './telegram-morning-report.mjs';
@@ -124,7 +124,7 @@ export function formatMorningTreasury(date,rows=[]){
  const pick=id=>safe.find(x=>x.id===id);
  const a=pick('UST2Y'),b=pick('UST3Y'),c=pick('UST10Y_FRED');
  const expected=expectedMorningDate('SPX',date);
- const pct=x=>!x?'미확보':x.value.toFixed(2)+'% ['+x.date
+ const pct=x=>!x?'미확보':x.value.toFixed(2)+'%'+formatExactMarketMovement(x.value,x.previousClose,'',{yieldRate:true})+' ['+x.date
    +(x.date===expected?'':' · 발표 지연')+']'
    +(x.source==='US_TREASURY_PAR_DAILY'?' (미 재무부 Par)':'');
  return '미 국채 2Y '+pct(a)+' · 3Y '+pct(b)
