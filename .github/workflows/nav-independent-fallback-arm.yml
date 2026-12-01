@@ -120,14 +120,19 @@ jobs:
               if type != "array" or length == 0 or any(.[]; (.jobs | type) != "array")
               then error("NAV_FALLBACK_JOBS_UNVERIFIED")
               else [.[].jobs[]] as $jobs
-                | all(["collect","hanwha-collect","postflight-readonly"][];
-                    . as $name | ([ $jobs[] | select(.name == $name) ] | length == 1 and all(.[]; .status == "completed" and .conclusion == "success")))
+                | all(["collect","hanwha-collect"][]; . as $name |
+                    (if $name == "collect" then "Collect exact KB S-T published NAV and verify import" else "Import exact Hanwha C-RPe NAV through shared GAS FUND/backfill lease" end) as $writer |
+                    [$jobs[] | select(.name == $name)] | length == 1 and all(.[];
+                      .status == "completed" and .conclusion == "failure" and
+                      any(.steps[]?; .name == "Block stale scheduled NAV starts before private GAS" and .conclusion == "failure") and
+                      any(.steps[]?; .name == $writer and .conclusion == "skipped")))
               end' <<< "$jobs" >/dev/null; then
-              recent=1
-              break
+              continue # Both private admission checks blocked; no private job entered.
             else
               result=$?
               [[ "$result" == 1 ]] || { echo 'NAV_FALLBACK_JOBS_UNVERIFIED'; exit 1; }
+              recent=1 # Failed, partial, unknown, or completed private attempt: never replay.
+              break
             fi
           done < <(jq -c '.[]' <<< "$candidates")
           if ((recent > 0)); then

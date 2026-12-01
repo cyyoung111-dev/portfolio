@@ -54,8 +54,8 @@ assert.match(guard,/NAV_FALLBACK_GIT_MESSAGE_INVALID/);
 assert.match(guard,/ops: arm NAV fallback \$kst_day KST/);
 assert.match(check,/gh api --paginate --slurp/);
 assert.match(check,/actions\/runs\/\$id\/jobs/);
-assert.match(check,/\["collect","hanwha-collect","postflight-readonly"\]/);
-assert.match(check,/\.status == "completed" and \.conclusion == "success"/);
+assert.match(check,/\["collect","hanwha-collect"\]/);
+assert.match(check,/\.name == \$writer and \.conclusion == "skipped"/);
 assert.match(check,/NAV_FALLBACK_JOBS_UNVERIFIED/);
 assert.doesNotMatch(check,/\.conclusion == "success"\)\s*\]\s*\| length/);
 
@@ -121,13 +121,14 @@ const runFilter=jobs=>spawnSync('jq',['-e',jobFilter],{input:JSON.stringify(jobs
 const jqProbe=spawnSync('jq',['--version'],{encoding:'utf8'});
 if(jqProbe.status===0){
  for(const [label,data,expected] of [
-  ['all private verified',[{jobs:completed}],0],
-  ['public failure does not override private evidence',[{jobs:[...completed,{name:'source-public',status:'completed',conclusion:'failure'}]}],0],
+  ['completed private attempt suppresses fallback',[{jobs:completed}],1],
+  ['public failure does not override private evidence',[{jobs:[...completed,{name:'source-public',status:'completed',conclusion:'failure'}]}],1],
   ['source-only',[{jobs:[{name:'source-public',status:'completed',conclusion:'success'}]}],1],
   ['postflight failed',[{jobs:completed.map(j=>j.name==='postflight-readonly'?{...j,conclusion:'failure'}:j)}],1],
   ['private skipped',[{jobs:completed.map(j=>j.name==='collect'?{...j,conclusion:'skipped'}:j)}],1],
   ['missing job',[{jobs:completed.slice(0,2)}],1],
   ['duplicate job',[{jobs:[...completed,completed[0]]}],1],
+  ['both private admissions blocked',[{jobs:completed.slice(0,2).map(j=>({...j,conclusion:'failure',steps:[{name:'Block stale scheduled NAV starts before private GAS',conclusion:'failure'},{name:j.name==='collect'?'Collect exact KB S-T published NAV and verify import':'Import exact Hanwha C-RPe NAV through shared GAS FUND/backfill lease',conclusion:'skipped'}]}))}],0],
   ['malformed',[{wrong:[]}],5]
  ]){
   const result=runFilter(data);
