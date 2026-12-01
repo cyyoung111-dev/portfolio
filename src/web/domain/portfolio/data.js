@@ -298,10 +298,10 @@ function getQtyAtDate(name, dateStr, acct) {
   // 미래 날짜면 현재 보유수량 사용
   if (refDay > todayStr) {
     return rawHoldings.filter(h => h.name === name && !h.fund && (!acct || h.acct === acct))
-      .reduce((s, h) => s + (h.qty || 0), 0);
+      .reduce((s, h) => s + (Number(h.qty) || 0), 0);
   }
   // 과거/오늘: rawTrades에서 해당 날짜 이하 buy/sell 합산
-  let qty = 0;
+  const quantities = new Map();
   rawTrades
     .filter(t => t.name === name && t.date
       && (typeof _portfolioTradeDateKey === 'function' ? _portfolioTradeDateKey(t.date) : t.date) <= refDay
@@ -312,12 +312,14 @@ function getQtyAtDate(name, dateStr, acct) {
       return aDay.localeCompare(bDay);
     })
     .forEach(t => {
-      if (t.tradeType === 'buy')  qty += (t.qty || 0);
-      if (t.tradeType === 'sell') qty -= (t.qty || 0);
+      let qty = quantities.get(t.acct) || 0;
+      if (t.tradeType === 'buy')  qty += (Number(t.qty) || 0);
+      if (t.tradeType === 'sell') qty -= (Number(t.qty) || 0);
       if (t.tradeType === 'split' && Number(t.ratio) > 0) qty *= Number(t.ratio);
       if (t.tradeType === 'reverse_split' && Number(t.ratio) > 0) qty /= Number(t.ratio);
+      quantities.set(t.acct, qty);
     });
-  return Math.max(0, qty);
+  return Array.from(quantities.values()).reduce((sum, qty) => sum + Math.max(0, qty), 0);
 }
 
 // ════════════════════════════════════════════════════════════════

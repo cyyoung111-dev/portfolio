@@ -77,7 +77,9 @@ function _buildCashflowAdjustedReturnIndex(snapshots, trades) {
   const values = (Array.isArray(snapshots) ? snapshots : [])
     .map(snapshot => ({
       date: _histDateKey(snapshot?.date || ''),
-      evalAmt: Number(snapshot?.evalAmt || snapshot?.total || snapshot?.eval || 0),
+      evalAmt: [snapshot?.evalAmt, snapshot?.total, snapshot?.eval]
+        .filter(value => typeof value === 'number' || (typeof value === 'string' && value.trim() !== ''))
+        .map(Number).find(Number.isFinite),
     }))
     .filter(point => point.date && Number.isFinite(point.evalAmt) && point.evalAmt >= 0)
     .sort((a, b) => a.date.localeCompare(b.date));

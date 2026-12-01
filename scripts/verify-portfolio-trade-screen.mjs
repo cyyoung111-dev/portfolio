@@ -27,6 +27,22 @@ try {
    }
    const h=rows.find(h=>h.name==='격리 ETF');
    const results=[h.qty,h.costAmt,h.evalAmt,h.pnl,calcRealizedPnl().totalPnl,new Set(rawTrades.map(t=>t.id)).size];
+   const index=_buildCashflowAdjustedReturnIndex([
+     {date:'2026-11-24',evalAmt:1320},{date:'2026-11-25',evalAmt:1120},
+     {date:'2026-11-26',evalAmt:''},{date:'2026-11-27',evalAmt:1008}
+   ],rawTrades);
+   const mdd=_calcHistoryMdd(index,'returnIndex');
+   if(index.length!==3 || Math.abs(mdd.pct+10)>1e-8 || mdd.troughDate!=='2026-11-27')
+     throw Error('cashflow-adjusted MDD with missing snapshot mismatch');
+   const recordDateQty=getQtyAtDate('격리 ETF','2026-11-25','ISA');
+   if(recordDateQty!==8)throw Error('record date quantity '+recordDateQty);
+   // Isolated additional account: old imports stored numeric quantities as strings.
+   rawTrades.push({...rawTrades[0],acct:'일반',tradeType:'buy',date:'2026-11-24',qty:'2'},
+     {...rawTrades[0],acct:'일반',tradeType:'buy',date:'2026-11-25',qty:'3'},
+     {...rawTrades[0],acct:'일반',tradeType:'split',date:'2026-11-26',ratio:2});
+   if(getQtyAtDate('격리 ETF','2026-11-25')!==13 || getQtyAtDate('격리 ETF','2026-11-26')!==18)
+     throw Error('aggregate record date quantity mismatch');
+   rawTrades.splice(-3);
    const summary=['s-total','s-pnl'].map(id=>document.getElementById(id).textContent.trim());
    document.getElementById('screen-proof').textContent=JSON.stringify({results,summary,width:innerWidth});
   }catch(e){document.getElementById('screen-proof').textContent='fixture error: '+e.message;}
