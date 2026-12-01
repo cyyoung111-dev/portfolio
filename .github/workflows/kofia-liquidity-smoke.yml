@@ -6,10 +6,16 @@ on:
       - 'scripts/probe-kofia-liquidity-readonly.mjs'
       - '.github/workflows/kofia-liquidity-smoke.yml'
   workflow_dispatch:
+    inputs:
+      official_credit:
+        description: '기존 GAS 키로 공식 신용융자 1회 읽기'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   public-source-smoke:
+    if: github.event_name != 'workflow_dispatch' || !inputs.official_credit
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -21,3 +27,25 @@ jobs:
           node-version: '24'
       - name: Probe KOFIA public display feed (read-only; no secrets)
         run: node scripts/probe-kofia-liquidity-readonly.mjs
+  official-credit:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.official_credit
+    environment: portfolio-production-gas
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Read official credit through the deployed GAS route
+        env:
+          GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
+          GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {readOfficialCredit} from './scripts/briefing-kofia-liquidity.mjs';
+          const asOf = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul'}).format(new Date());
+          const result = await readOfficialCredit(asOf);
+          console.log(JSON.stringify({source:'FSC_KOFIA',asOf,unit:'KRW_MILLION',...result}));
+          if(result.state !== 'VERIFIED') process.exitCode = 1;
+          JS
