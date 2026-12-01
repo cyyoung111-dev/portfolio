@@ -11,6 +11,7 @@ export function formatMarketMovement(row,unit='pt',{digits=2,yieldRate=false}={}
  const value=row?.value,pct=row?.changePercent,prior=row?.previousClose;
  if(!Number.isFinite(value)||value<=0||!Number.isFinite(pct)||pct<=-100)return '';
  const exact=Number.isFinite(prior)&&prior>0;
+ if(prior!=null&&!exact)return '';
  const reconstructed=value/(1+pct/100);
  if(exact&&Math.abs((value/prior-1)*100-pct)>0.005001)return '';
  const baseline=exact?prior:reconstructed;
@@ -33,4 +34,12 @@ export function formatDatedMarketMovement(row,id){
 export function formatExactMarketMovement(value,previousClose,unit='pt',options={}){
  if(!Number.isFinite(value)||!Number.isFinite(previousClose)||previousClose<=0)return '';
  return formatMarketMovement({value,previousClose,changePercent:(value/previousClose-1)*100},unit,options);
+}
+
+// Keep only an independently present and arithmetically consistent baseline.
+export function verifiedMovementFields(row){
+ const value=row?.value,previousClose=row?.previousClose,pct=row?.changePercent;
+ return Number.isFinite(value)&&value>0&&Number.isFinite(previousClose)&&previousClose>0
+  &&Number.isFinite(pct)&&Math.abs((value/previousClose-1)*100-pct)<=0.005001
+  ?{previousClose}:{};
 }
