@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {verifiedK200NightChange,formatK200NightChange}
+import {verifiedK200NightChange,formatK200NightChange,verifiedK200PriorNightChange,formatK200PriorNightChange,priorK200NightDate,loadPriorK200Night}
  from './briefing-k200-night-change.mjs';
 import {secCikMap,parseSecRecentFiling,verifiedSecFiling,addOfficialSecFilings}
  from './briefing-ai-official-sec-events.mjs';
@@ -97,3 +97,23 @@ const noBaseline=formatFullMorningBriefing(date,ref,rows);
 assert.doesNotMatch(noBaseline,/전일 동일 월물 정산가/);
 assert.ok(message.length<=3900);
 console.log('AI official filings, K200 settlement difference, briefing order: PASS');
+
+const currentNight={...ref,clock:'06:00:00',receivedAt:date+'T07:31:00+09:00'};
+const priorNight={...currentNight,tradingDate:prior,sourceUpdatedAt:prior+'T06:00:00+09:00',receivedAt:prior+'T07:31:00+09:00',value:836.55};
+const nightDelta=verifiedK200PriorNightChange(currentNight,priorNight,{date});
+assert.equal(nightDelta.points,16.4);
+assert.match(formatK200PriorNightChange(nightDelta),/전일 야간 06:00 836\.55pt.*\+16\.40pt \(\+1\.96%\)/);
+assert.match(formatFullMorningBriefing(date,currentNight,rows,{priorNightReference:priorNight}),/전일 야간 06:00.*정산가 기준 아님/);
+assert.match(formatFullMorningBriefing(date,currentNight,rows),/전일 야간선물 비교: 동일 월물 검증값 미확보/);
+assert.equal(verifiedK200PriorNightChange(currentNight,{...priorNight,contractMonth:'2027-03'},{date}),null);
+assert.equal(verifiedK200PriorNightChange(currentNight,{...priorNight,receivedAt:prior+'T08:30:00+09:00'},{date}),null);
+assert.equal(verifiedK200PriorNightChange(currentNight,{...priorNight,tradingDate:'2026-11-10'},{date}),null);
+assert.equal(priorK200NightDate('2026-11-16'),'2026-11-13');
+assert.equal(priorK200NightDate('2026-11-15'),null);
+const loaded=await loadPriorK200Night(date,{token:'TEST',repository:'cyyoung111-dev/portfolio',
+ load:async(day,{prefetch})=>{assert.equal(day,prior);return prefetch?priorNight:null;},
+ fetchImpl:async()=>{throw Error('no network needed');}});
+assert.deepEqual(loaded,priorNight);
+assert.equal(await loadPriorK200Night(date,{token:'TEST',load:async(_,{prefetch})=>
+ prefetch?{...priorNight,value:840}:priorNight}),null);
+console.log('K200 same-contract previous night and optional archived reference: PASS');
