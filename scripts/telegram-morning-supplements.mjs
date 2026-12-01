@@ -1,3 +1,4 @@
+import {formatMarketMovement} from './briefing-market-movement.mjs';
 // Presentation-only morning supplements. Never replace NH operating closes,
 // snapshots, trades, dividends or dated claim/SENT logic.
 import {expectedMorningDate,MORNING_SERIES} from './telegram-morning-report.mjs';
@@ -104,7 +105,7 @@ export function formatMorningFutures(date,rows=[],now=new Date(date+'T07:40:00+0
   const comparable=changeBasis==='YAHOO_CHART_PREVIOUS_CLOSE'
    &&Number.isFinite(previousClose)&&previousClose>0&&Number.isFinite(changePercent)
    &&Math.abs(changePercent-(v.value/previousClose-1)*100)<0.000001;
-  return [{...quote,...(comparable?{changePercent}:{})}];
+  return [{...quote,...(comparable?{previousClose,changePercent}:{})}];
  });
  if(!safe.length){
   const state=morningFuturesExpectation(date,now);
@@ -113,8 +114,7 @@ export function formatMorningFutures(date,rows=[],now=new Date(date+'T07:40:00+0
   return '미국 선물 ES/NQ/YM/RTY: 최근 검증된 시세 미확보';
  }
  return '미국 선물 참고: '+safe.map(r=>r.id+' '+r.value.toLocaleString('en-US',
-  {maximumFractionDigits:2})+(Number.isFinite(r.changePercent)
-    ?' ('+(r.changePercent>=0?'+':'')+r.changePercent.toFixed(2)+'%)':'')
+  {maximumFractionDigits:2})+'pt'+formatMarketMovement(r,'pt')
   +' ('+kst(new Date(r.asOf)).hhmm+')').join(' · ')
   +' [KST · Yahoo 지연 시세, CME 점검시간에는 최종 체결값 · '+safe.length+'/4'
   +(safe.some(r=>Number.isFinite(r.changePercent))?' · 등락률 Yahoo 비교 기준':'')+']';
