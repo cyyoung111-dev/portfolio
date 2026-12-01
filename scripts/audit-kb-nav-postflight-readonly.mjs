@@ -234,7 +234,7 @@ export async function auditKbNavPostflight({url,token,now=new Date(),
  const valuationFrom=shift(valuationTo,-6);
  const proof=await valuationReader({url,token,from:valuationFrom,to:valuationTo,fetchImpl,code:fundCode});
  // Reuse the existing date-scoped, read-only GAS response validator.
- summarizeFundRows(proof,fundCode,valuationFrom,valuationTo);
+ const rangeEvidence=summarizeFundRows(proof,fundCode,valuationFrom,valuationTo);
  const referenceDate=expectedKbOfficialReferenceDate(target,source.rows);
  if(!isDay(referenceDate))throw Error('KB_POSTFLIGHT_REFERENCE_DATE_UNVERIFIED');
  const matching=proof.fundResults[fundCode].dates.filter(x=>x.date===referenceDate);
@@ -245,8 +245,26 @@ export async function auditKbNavPostflight({url,token,now=new Date(),
      nav:official.nav,fetchImpl,code:fundCode,sourceUsed:source.sourceUsed}),fundCode):false;
  // Expose only allow-listed GAS checkpoint enums. This is persisted runtime
  // evidence, not independent Apps Script Executions / successful close proof.
- return {...assessKbNavPostflight({close,officialRows:source.rows,
-   fundRow:matching[0]||null,today,officialNavMatched,completedDaysOnly}),
+ const assessment=assessKbNavPostflight({close,officialRows:source.rows,
+   fundRow:matching[0]||null,today,officialNavMatched,completedDaysOnly});
+ // The same bounded read already covers prior days. Do not let a valid
+ // latest NAV (or a publication wait) conceal a known older published gap.
+ // Only active, required rows with explicit evidence are considered; absence
+ // of a row or a non-publication carry is not assumed to be a missing NAV.
+ const publishedDates=new Set(source.rows.map(row=>row.date));
+ const priorPublishedPendingDates=proof.fundResults[fundCode].dates.filter(row=>
+   row.date<referenceDate&&row.valuationRequired===true&&
+   publishedDates.has(row.date)&&(
+     row.navState!=='EXISTING_CONFIRMED'||!row.unitsApplied||!row.reconciled||
+     row.evaluationState!=='EXISTING_VALID'||row.snapshotState!=='EXISTING_VALID'
+   )).map(row=>row.date).sort();
+ const priorGap=priorPublishedPendingDates.length>0;
+ return {...assessment,
+   ...(priorGap&&assessment.navWorkflowPass?{
+     verdict:'PRIOR_PUBLISHED_NAV_OR_DERIVED_UNVERIFIED',pass:false,
+     navWorkflowStatus:'NAV_INTEGRITY_UNVERIFIED',navWorkflowPass:false
+   }:{}),
+   rangeEvidence:{...rangeEvidence,priorPublishedPendingDates},
    ...(fundCode==='F00001'?{kind:'HANWHA_NAV_CLOSE_POSTFLIGHT_READ_ONLY',code:fundCode,sourceUsed:source.sourceUsed}:{}),
    fundCloseCheckpointEvidence:describeFundCloseCheckpoint(status)};
 }
