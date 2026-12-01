@@ -120,8 +120,12 @@ jobs:
               if type != "array" or length == 0 or any(.[]; (.jobs | type) != "array")
               then error("NAV_FALLBACK_JOBS_UNVERIFIED")
               else [.[].jobs[]] as $jobs
-                | ([ $jobs[] | select(.name == "source-public") ] | length == 1 and all(.[]; .conclusion == "success" and any(.steps[]?; .name == "Skip stale public NAV source requests before network access" and .conclusion == "success") and any(.steps[]?; .name == "Collect public KB S-T NAV independently of GAS" and .conclusion == "skipped"))) and all(["collect","hanwha-collect","postflight-readonly"][];
-                    . as $name | ([ $jobs[] | select(.name == $name) ] | length == 1 and all(.[]; .status == "completed" and .conclusion == "skipped")))
+                | all(["collect","hanwha-collect"][]; . as $name |
+                    (if $name == "collect" then "Collect exact KB S-T published NAV and verify import" else "Import exact Hanwha C-RPe NAV through shared GAS FUND/backfill lease" end) as $writer |
+                    [$jobs[] | select(.name == $name)] | length == 1 and all(.[];
+                      .status == "completed" and .conclusion == "success" and
+                      any(.steps[]?; .name == "Block stale scheduled NAV starts before private GAS" and .conclusion == "success") and
+                      any(.steps[]?; .name == $writer and .conclusion == "skipped")))
               end' <<< "$jobs" >/dev/null; then
               continue # Public admission blocked; no private job entered.
             else
