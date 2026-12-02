@@ -197,7 +197,7 @@ console.log('PASS sealed financial evidence roundtrip and read-only capture');
   activeCount:0,activeOwners:[],expiredUnconfirmedCount:0,timeoutRetirementCandidates:0}});
  const busy=(ageMinutes=0)=>{const v=gate();v.writerGate.activeCount=1;
   v.writerGate.activeOwners=[{functionName:'doPost',ageMinutes,terminalReceiptPresent:false,retirementEligible:false}];return v;};
- function scenario({gates=[gate(),gate()],physical=goodPreview,secondApi=api}={}){
+ function scenario({gates=[gate(),gate()],physical=goodPreview,secondApi=api,transportFailure}={}){
   const calls=[],waits=[],reports=[];let gateReads=0,ledgerReads=0;
   const result=verifyGas9298ReleaseReadOnly({url,token:secret,candidateVersion:'9.309',
     delay:async ms=>waits.push(ms),reportBlockedAutomation:x=>reports.push(x),
@@ -205,6 +205,8 @@ console.log('PASS sealed financial evidence roundtrip and read-only capture');
      const action=opt.method==='GET'?new URL(dest).searchParams.get('action'):opt.body.get('action');
      const auth=opt.method==='GET'?new URL(dest).searchParams.get('accessToken'):opt.body.get('accessToken');
      calls.push(action+(auth===secret?'':'_AUTH_PROBE'));
+     const failure=transportFailure?.(action,calls);
+     if(failure)return failure;
      if(action==='getTrades')return {ok:true,json:async()=>++ledgerReads===1?api:secondApi};
      if(action==='getWriterGateStatus')return {ok:true,json:async()=>gates[Math.min(gateReads++,gates.length-1)]};
      if(action==='getAutomationStatus')return {ok:true,json:async()=>auth===secret?healthy:{status:'error',message:'인증 실패'}};
@@ -234,5 +236,36 @@ console.log('PASS sealed financial evidence roundtrip and read-only capture');
  const changedAfterWait=scenario({gates:[busy(),gate(),gate()],secondApi:{...api,ledgerRevision:'0'.repeat(64)}});
  await assert.rejects(changedAfterWait.result,/FINANCIAL_INTEGRITY_UNVERIFIED/);
  assert.equal(changedAfterWait.calls.filter(x=>x==='getTrades').length,2);
+
+ const badBody=(host='script.googleusercontent.com',name='SyntaxError')=>({
+  ok:true,status:200,url:'https://'+host+'/private?token=PRIVATE_RESPONSE',
+  headers:{get:()=> 'text/html'},json:async()=>{throw Object.assign(Error('PRIVATE_BODY'),{name});}
+ });
+ const firstLedgerBody=scenario({transportFailure:(action,calls)=>
+  action==='getTrades'&&calls.filter(x=>x==='getTrades').length===1?badBody():null});
+ assert.equal((await firstLedgerBody.result).readbackAttempts,2);
+ assert.deepEqual(firstLedgerBody.waits,[3000]);
+ assert.equal(firstLedgerBody.reports[0].action,'getTrades');
+ assert.equal(firstLedgerBody.reports[0].phase,'JSON_UNAVAILABLE');
+ assert.doesNotMatch(JSON.stringify(firstLedgerBody.reports),/PRIVATE_RESPONSE|PRIVATE_BODY/);
+ const finalGateBody=scenario({transportFailure:(action,calls)=>
+  action==='getWriterGateStatus'&&calls.filter(x=>x==='getWriterGateStatus').length===2
+   ?badBody('script.googleusercontent.com','TimeoutError'):null});
+ assert.equal((await finalGateBody.result).readbackAttempts,2);
+ assert.deepEqual(finalGateBody.waits,[3000]);
+ assert.equal(finalGateBody.reports[0].phase,'BODY_TIMEOUT');
+ assert.equal(finalGateBody.calls.filter(x=>x==='getTrades').length,2);
+ const repeatBody=scenario({transportFailure:action=>action==='getTrades'?badBody():null});
+ await assert.rejects(repeatBody.result,/JSON_UNVERIFIED/);
+ assert.deepEqual(repeatBody.waits,[3000]);
+ assert.equal(repeatBody.calls.length,2);
+ const authPage=scenario({transportFailure:action=>action==='getTrades'?badBody('accounts.google.com'):null});
+ await assert.rejects(authPage.result,/JSON_UNVERIFIED/);assert.deepEqual(authPage.waits,[]);
+ const driftAfterBody=scenario({secondApi:{...api,ledgerRevision:'0'.repeat(64)},transportFailure:(action,calls)=>
+  action==='getWriterGateStatus'&&calls.filter(x=>x==='getWriterGateStatus').length===2?badBody():null});
+ await assert.rejects(driftAfterBody.result,/FINANCIAL_INTEGRITY_UNVERIFIED/);
+ assert.deepEqual(driftAfterBody.waits,[3000]);
+ console.log('GAS9309 read-only body recovery PASS: bounded full proof, no auth/hash bypass');
  console.log('GAS9309 preflight single ledger read + independent physical parity + bounded initial busy recheck PASS');
 }
+

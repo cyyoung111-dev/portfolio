@@ -1,7 +1,7 @@
 // Exact 9.298/9.300 release targets; same 9.297 preflight and read-only ledger proof.
 import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {verifyGas9295ReleaseReadOnly,activeOwnerWaitEvidence} from './issue734-gas9295-release-readonly.mjs';
+import {verifyGas9295ReleaseReadOnly,activeOwnerWaitEvidence,releaseReadTransportError} from './issue734-gas9295-release-readonly.mjs';
 import {assertGas9297ReadOnlyProof} from './issue734-gas9297-release-readonly.mjs';
 import {probeTradeHash} from './issue734-trade-v2-hash-readonly.mjs';
 import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
@@ -11,7 +11,7 @@ export async function readGas9298ReleaseProof({readState,readHash,readVersionGat
  const version=mode==='pre'?(candidateVersion==='9.309'?'9.308':candidateVersion==='9.308'?'9.307':candidateVersion==='9.307'?'9.306':candidateVersion==='9.306'?'9.305':candidateVersion==='9.305'?'9.304':candidateVersion==='9.304'?'9.303':candidateVersion==='9.303'?'9.302':candidateVersion==='9.302'?'9.301':candidateVersion==='9.301'?'9.300':'9.297'):candidateVersion;
  const retryable=new Set(['GAS9295_READONLY_NETWORK_UNVERIFIED','AUTOMATION_DIAG_NETWORK_FAILED','READBACK_NETWORK_UNVERIFIED']);
  if(mode==='post')retryable.add('GAS9295_READONLY_VERSION_MISMATCH');
- let writerWaited=false;
+ let writerWaited=false,bodyReadRetried=false;
  for(let attempt=1;attempt<=3;attempt++){
   try{
    const state=await readState(version);
@@ -49,6 +49,19 @@ export async function readGas9298ReleaseProof({readState,readHash,readVersionGat
     await delay(45000);
     continue;
    }
+   // One bounded retry of the entire read-only proof, not of deployment
+   // or a financial writer. A bad schema, auth denial, hash mismatch, or
+   // unknown writer never enters this branch.
+   if(['GAS9295_READONLY_JSON_UNVERIFIED','GAS9298_LEDGER_VERSION_UNVERIFIED_JSON'].includes(e?.message)
+      &&e.readonlyTransportRetry===true&&!bodyReadRetried&&attempt<3){
+    bodyReadRetried=true;
+    reportWriterWait({kind:'GAS_RELEASE_READ_TRANSPORT_RECHECK',...e.readTransport,
+      nextAttempt:attempt+1,delaySeconds:3,financeWrites:0,gasDeployments:0});
+    await delay(3000);
+    continue;
+   }
+   if(e?.readTransport)reportWriterWait({kind:'GAS_RELEASE_READ_TRANSPORT_BLOCKER',...e.readTransport,
+     financeWrites:0,gasDeployments:0});
    if(!retryable.has(e?.message)||attempt===3)throw e;
    await delay(3000*attempt);
   }
@@ -86,7 +99,7 @@ export async function readReleaseVersionGate({url,token,fetchImpl=fetch}={}){
   const code=response?.status;
   gateFail(code===401||code===403?'HTTP_AUTH':code===429?'HTTP_RATE_LIMIT':[502,503,504].includes(code)?'HTTP_GATEWAY':'HTTP_OTHER');
  }
- try{return await response.json()}catch{gateFail('JSON')}
+ try{return await response.json()}catch(error){throw releaseReadTransportError('GAS9298_LEDGER_VERSION_UNVERIFIED_JSON','getWriterGateStatus',response,error)}
 }
 export async function verifyGas9298ReleaseReadOnly({url,token,mode='pre',candidateVersion='9.298',fetchImpl=fetch,reportBlockedAutomation=()=>{},delay}={}){
  // One authenticated ledger response per complete proof attempt. Previously

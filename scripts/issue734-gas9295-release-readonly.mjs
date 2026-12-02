@@ -119,6 +119,28 @@ export function assessGas9295ReleaseState({ledger,gate,status,
  };
 }
 
+// JSON/body transport failure is not a successful financial read.
+// Report only fixed metadata. Never print response contents or signed URLs.
+export function releaseReadTransportError(code,action,response,error){
+ const phase=['TimeoutError','AbortError'].includes(error?.name)?'BODY_TIMEOUT':'JSON_UNAVAILABLE';
+ let host='UNKNOWN',contentType='UNKNOWN';
+ try{
+  const h=new URL(response?.url).hostname;
+  host=h==='script.google.com'?'GAS_WEB_APP':h==='script.googleusercontent.com'?'GOOGLE_CONTENT':
+   h==='accounts.google.com'?'GOOGLE_SIGN_IN':'OTHER';
+ }catch{}
+ try{
+  const mime=String(response?.headers?.get?.('content-type')||'').split(';')[0].trim().toLowerCase();
+  contentType=mime==='application/json'||mime.endsWith('+json')?'JSON':mime==='text/html'?'HTML':
+   mime==='text/plain'?'PLAIN':'OTHER';
+ }catch{}
+ const status=Number.isInteger(response?.status)&&response.status>=100&&response.status<=599?response.status:null;
+ const readAction=['getTrades','getWriterGateStatus'].includes(action)?action:'UNKNOWN';
+ return Object.assign(Error(code),{readonlyTransportRetry:readAction!=='UNKNOWN'
+   &&!['GOOGLE_SIGN_IN','OTHER'].includes(host)
+   &&(status===null||status===200),
+  readTransport:{action:readAction,phase,host,contentType,httpStatus:status}});
+}
 async function request(url,token,action,fetchImpl) {
  const urlObj=new URL(url);
  const isGet=action==='getWriterGateStatus';
@@ -135,7 +157,7 @@ async function request(url,token,action,fetchImpl) {
  try{response=await fetchImpl(isGet?urlObj.toString():url,options)}
  catch{fail('NETWORK_UNVERIFIED')}
  if(response?.ok!==true)fail('HTTP_UNVERIFIED');
- try{return await response.json()}catch{fail('JSON_UNVERIFIED')}
+ try{return await response.json()}catch(error){throw releaseReadTransportError('GAS9295_READONLY_JSON_UNVERIFIED',action,response,error)}
 }
 
 export async function verifyGas9295ReleaseReadOnly({url,token,
