@@ -7,7 +7,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [status, night, daytime, cme]
+        options: [status, night, daytime, cme, cme-session]
 permissions:
   contents: read
 concurrency:

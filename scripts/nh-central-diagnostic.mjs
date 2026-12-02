@@ -14,9 +14,13 @@ export function isSupportedNhCentralStatus(response) {
 export async function runCentralNhDiagnostic({mode='status',request=fetch,
   now=()=>new Date(),url=process.env.GAS_WEB_APP_URL,
   token=process.env.GAS_ACCESS_TOKEN,log=console.log}={}){
-  if(mode==='cme'){
-    const result=await probeNhCmeQuoteContract({url,token,now:now(),fetchImpl:request});
+  if(mode==='cme'||mode==='cme-session'){
+    const result=await probeNhCmeQuoteContract({url,token,now:now(),fetchImpl:request,sessionOnly:mode==='cme-session'});
     log(JSON.stringify(result));
+    if(mode==='cme-session'){
+      if(result.timezoneVerified!==4||result.sessionVerified!==4)throw Error('NH_CME_SESSION_INCOMPLETE');
+      return true;
+    }
     if(result.shapeVerified!==4)throw Error('NH_CME_QUOTES_INCOMPLETE');
     return true;
   }
