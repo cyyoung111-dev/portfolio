@@ -100,7 +100,46 @@ export function assessNhCmeQuoteContract(body,master,date){
   requests:body.requests,stopped:body.stopped,liveQuotesVerified:false,clockTimezoneVerified:false,
   priceScaleVerified:false,tokenIssued:false,financialWrites:0};
 }
-export async function probeNhCmeQuoteContract({url,token,now=new Date(),fetchImpl=fetch,
+export function assessNhCmeSession(body,master,date){
+ if(body?.status!=='ok'||body.provider!=='NH'||body.mode!=='CME_SESSION_ONLY'
+   ||body.date!==date||body.masterDate!==master.asOf||body.readOnly!==true||body.diagnosticOnly!==true
+   ||body.tokenIssued!==false||body.bearerExposed!==false||body.financialOriginalWritten!==false
+   ||!Number.isInteger(body.requests)||body.requests<0||body.requests>12
+   ||!stops.has(body.stopped)||!Array.isArray(body.results)||body.results.length>4
+   ||(body.stopped==='NONE'&&body.results.length!==4))
+   throw Error('NH_CME_SESSION_RESPONSE_UNVERIFIED');
+ const rows=body.results.map((r,i)=>{
+  if(r?.id!==master.rows[i]?.id||r?.contract!==master.rows[i]?.contract)
+   throw Error('NH_CME_SESSION_RESPONSE_UNVERIFIED');
+  const result={id:r.id,contract:r.contract,status:r.status};
+  const s=r.session;
+  if(r.status!=='SESSION_EVIDENCE'){
+   if(!statuses.has(r.status)||Object.hasOwn(r,'session'))throw Error('NH_CME_SESSION_RESPONSE_UNVERIFIED');
+   return result;
+  }
+  if(!s||!day(s.quoteDate)||!clock(s.quoteClock))
+   throw Error('NH_CME_SESSION_RESPONSE_UNVERIFIED');
+  const dates=['openDate','closeDate','detailTradeDate','detailUpdateDate'];
+  const clocks=['openClock','closeClock','detailUpdateClock'];
+  if(!dates.every(k=>s[k]===null||day(s[k]))||!clocks.every(k=>s[k]===null||clock(s[k]))
+   ||!(s.tickState==='OK'||statuses.has(s.tickState)))throw Error('NH_CME_SESSION_RESPONSE_UNVERIFIED');
+  const p=s.clockPair;
+  if(p!==null&&(s.tickState!=='OK'||!p||!day(p.koreaDate)||!day(p.exchangeDate)||!day(p.tradeDate)
+   ||!clock(p.koreaClock)||!clock(p.exchangeClock)||p.koreaDate!==s.quoteDate||p.koreaClock!==s.quoteClock))
+   throw Error('NH_CME_SESSION_RESPONSE_UNVERIFIED');
+  const sessionOrderVerified=day(s.openDate)&&day(s.closeDate)&&s.openDate<=s.closeDate;
+  const sessionDatesVerified=Boolean(p&&sessionOrderVerified&&s.detailTradeDate===p.tradeDate
+   &&s.openDate<=p.exchangeDate&&p.exchangeDate<=s.closeDate);
+  const clockPair=p&&Object.fromEntries(['koreaDate','koreaClock','exchangeDate','exchangeClock','tradeDate']
+   .map(k=>[k,p[k]]));
+  return {...result,session:{...Object.fromEntries([...dates,...clocks,'quoteDate','quoteClock','tickState']
+   .map(k=>[k,s[k]])),clockPair},quoteTimezone:p?'Asia/Seoul':null,sessionOrderVerified,sessionDatesVerified};
+ });
+ return {kind:'NH_CME_SESSION_READ_ONLY',date,masterDate:master.asOf,rows,requests:body.requests,
+  stopped:body.stopped,timezoneVerified:rows.filter(r=>r.quoteTimezone).length,
+  sessionVerified:rows.filter(r=>r.sessionDatesVerified).length,tokenIssued:false,financialWrites:0};
+}
+export async function probeNhCmeQuoteContract({url,token,now=new Date(),fetchImpl=fetch,sessionOnly=false,
  masterReader=loadNhCmeLeadContracts}={}){
  if(typeof token!=='string'||token.length<12)throw Error('NH_CME_PROXY_CONFIG');
  const endpoint=validateGasEndpoint(url);
@@ -119,10 +158,10 @@ export async function probeNhCmeQuoteContract({url,token,now=new Date(),fetchImp
  let response,body;
  try{
   response=await fetchImpl(endpoint,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded;charset=UTF-8'},
-   body:new URLSearchParams({action:'getNhCmeQuoteProbe',mode:'contract',date,masterDate:master.asOf,
+   body:new URLSearchParams({action:'getNhCmeQuoteProbe',mode:sessionOnly?'session':'contract',date,masterDate:master.asOf,
     contracts:JSON.stringify(contracts),accessToken:token}),redirect:'follow',signal:AbortSignal.timeout(120000)});
   if(!response?.ok)throw Error('HTTP');
   body=await response.json();
  }catch{throw Error('NH_CME_PROXY_UNAVAILABLE');}
- return assessNhCmeQuoteContract(body,master,date);
+ return sessionOnly?assessNhCmeSession(body,master,date):assessNhCmeQuoteContract(body,master,date);
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {composeGas9306NavRefreshPreview} from './compose-gas9306-nav-refresh-preview.mjs';
-import {probeNhCmeQuoteContract,assessNhCmeQuoteContract,reconcileNhCmeSettlement} from './nh-cme-quote-proxy-proposal.mjs';
+import {probeNhCmeQuoteContract,assessNhCmeQuoteContract,assessNhCmeSession,reconcileNhCmeSettlement} from './nh-cme-quote-proxy-proposal.mjs';
 
 const extension=fs.readFileSync(new URL('./nh-cme-quote-readonly-proposal.gs',import.meta.url),'utf8');
 const {candidate:parent,manifest}=composeGas9306NavRefreshPreview();
@@ -124,4 +124,19 @@ for(const [id,last,price,tick,change,rate] of [
  assert.equal(reconcileNhCmeSettlement(id,{...quote,reportedChange:change+tick},settlement),null);
  assert.equal(reconcileNhCmeSettlement(id,{...quote,reportedPercent:rate+.01},settlement),null);
  assert.equal(reconcileNhCmeSettlement(id,quote,{...settlement,price:price+.005}),null);
+}
+
+{
+ const session={openDate:'20261127',closeDate:'20261126',detailTradeDate:'20261127',
+  detailUpdateDate:'20261127',openClock:'170000',closeClock:'160000',detailUpdateClock:'030000',
+  quoteDate:'20261127',quoteClock:'030000',tickState:'OK',clockPair:{
+   koreaDate:'20261127',koreaClock:'030000',exchangeDate:'20261126',exchangeClock:'120000',tradeDate:'20261127'}};
+ const body={...good.result,mode:'CME_SESSION_ONLY',requests:12,
+  results:contracts.map(({id,contract})=>({id,contract,status:'SESSION_EVIDENCE',session}))};
+ const report=assessNhCmeSession(body,master,date);
+ assert.equal(report.timezoneVerified,4);
+ assert.equal(report.sessionVerified,0);
+ assert.ok(report.rows.every(row=>row.sessionOrderVerified===false));
+ const noTick={...body,results:body.results.map(row=>({...row,session:{...session,clockPair:null}}))};
+ assert.equal(assessNhCmeSession(noTick,master,date).timezoneVerified,0);
 }
