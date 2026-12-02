@@ -186,7 +186,7 @@ console.log('PASS: 9.298 blocker evidence wired and existing in-deploy post-read
  assert.doesNotMatch(jsonOk,/gasVersion\s*:/);
  const gate=version=>({status:'ok',gasVersion:version,writerGate:{mode:'OPEN',activeCount:0,activeOwners:[],repairAuthorized:false,timeoutRetirementCandidates:0}});
  const readState=async v=>state(v),readHash=async()=>hashes('UNSPECIFIED');
- for(const [mode,candidateVersion,version] of [['pre','9.298','9.297'],['post','9.298','9.298'],['pre','9.300','9.297'],['post','9.300','9.300'],['pre','9.301','9.300'],['post','9.301','9.301'],['pre','9.302','9.301'],['post','9.302','9.302'],['pre','9.303','9.302'],['post','9.303','9.303'],['pre','9.304','9.303'],['post','9.304','9.304']]){
+ for(const [mode,candidateVersion,version] of [['pre','9.298','9.297'],['post','9.298','9.298'],['pre','9.300','9.297'],['post','9.300','9.300'],['pre','9.301','9.300'],['post','9.301','9.301'],['pre','9.302','9.301'],['post','9.302','9.302'],['pre','9.303','9.302'],['post','9.303','9.303'],['pre','9.304','9.303'],['post','9.304','9.304'],['pre','9.309','9.308'],['post','9.309','9.309']]){
   let order=[];
   const result=await readGas9298ReleaseProof({mode,candidateVersion,
    readState:async v=>{order.push('state');assert.equal(v,version);return state(v)},

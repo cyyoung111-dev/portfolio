@@ -21,11 +21,11 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: '9.308 NH 해외선물 상세 검증: 기본은 읽기 전용 검증'
+        description: '9.309 펀드 스냅샷 백업: 기본은 읽기 전용 검증'
         required: true
         default: '진단만'
         type: choice
-        options: ['진단만', '9.308 실제 배포']
+        options: ['진단만', '9.309 실제 배포']
 
 permissions:
   contents: read
@@ -127,8 +127,8 @@ jobs:
       GAS_9305_ACCOUNT_SCOPE: 'false'
       GAS_9304_RELEASE_APPROVAL: 'false'
       GAS_9305_RELEASE_APPROVAL: 'false'
-      GAS_9308_CME: ${{ github.event_name == 'workflow_dispatch' && (inputs.operation == '진단만' || inputs.operation == '9.308 실제 배포') && 'true' || 'false' }}
-      GAS_9308_RELEASE_APPROVAL: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == '9.308 실제 배포' && 'true' || 'false' }}
+      GAS_9309_FUND_SNAPSHOT: ${{ github.event_name == 'workflow_dispatch' && (inputs.operation == '진단만' || inputs.operation == '9.309 실제 배포') && 'true' || 'false' }}
+      GAS_9309_RELEASE_APPROVAL: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == '9.309 실제 배포' && 'true' || 'false' }}
       GITHUB_SHA: ${{ needs.validate.outputs.sha }}
       GAS_EXPECTED_MAIN_SHA: ${{ needs.validate.outputs.sha }}
       GITHUB_TOKEN: ${{ github.token }}
@@ -158,18 +158,18 @@ jobs:
         id: gas9304_gate
         if: env.GAS_9304_NH_DIAGNOSTIC == 'true' && (env.GAS_DEPLOY_DRY_RUN == 'true' || env.GAS_9304_RELEASE_APPROVAL == 'true')
         run: node scripts/gas9298-release-readonly.mjs pre 9.304
-      - name: Require clean full GAS deployment inventory on 9.308 dry-run
-        if: env.GAS_9308_CME == 'true' && env.GAS_DEPLOY_DRY_RUN == 'true'
+      - name: Require clean full GAS deployment inventory on 9.309 dry-run
+        if: env.GAS_9309_FUND_SNAPSHOT == 'true' && env.GAS_DEPLOY_DRY_RUN == 'true'
         run: node scripts/issue507-deployment-inventory-readonly.mjs
-      - name: Verify published 9.307 idle writer and exact ledger before 9.308
-        id: gas9308_gate
-        if: env.GAS_9308_CME == 'true' && (env.GAS_DEPLOY_DRY_RUN == 'true' || env.GAS_9308_RELEASE_APPROVAL == 'true')
-        run: node scripts/gas9298-release-readonly.mjs pre 9.308
+      - name: Verify published 9.308 idle writer and exact ledger before 9.309
+        id: gas9309_gate
+        if: env.GAS_9309_FUND_SNAPSHOT == 'true' && (env.GAS_DEPLOY_DRY_RUN == 'true' || env.GAS_9309_RELEASE_APPROVAL == 'true')
+        run: node scripts/gas9298-release-readonly.mjs pre 9.309
       - name: Deploy GAS
         id: publish_gas
         if: env.GAS_FIRST_GATE_PHASE == 'none'
         env:
-          GAS_9308_LIVE_PREFLIGHT_VERIFIED: ${{ steps.gas9308_gate.outputs.verified || 'false' }}
+          GAS_9309_LIVE_PREFLIGHT_VERIFIED: ${{ steps.gas9309_gate.outputs.verified || 'false' }}
           GAS_9304_LIVE_PREFLIGHT_VERIFIED: ${{ steps.gas9304_gate.outputs.verified || 'false' }}
         run: node scripts/deploy-gas.mjs
       - name: Verify NH financial income live sample (no token issuance)
@@ -177,14 +177,12 @@ jobs:
         env:
           NH_FINANCE_EXPECTED_VERSION: '9.304'
         run: node scripts/nh-financial-income-coverage-readback.mjs
-      - name: Read official credit balance and NH CME quotes
-        if: env.GAS_DEPLOY_DRY_RUN != 'true' && env.GAS_9308_RELEASE_APPROVAL == 'true'
-        run: node scripts/probe-portfolio9307-readonly.mjs
-      - name: Verify current NAV and valuation after 9.308 (read only)
-        if: ${{ !cancelled() && steps.publish_gas.outcome == 'success' && env.GAS_DEPLOY_DRY_RUN != 'true' && env.GAS_9308_RELEASE_APPROVAL == 'true' }}
+      # NAV recovery verification is independent of NH diagnostic availability.
+      - name: Verify current NAV and valuation after 9.309 (read only)
+        if: ${{ !cancelled() && steps.publish_gas.outcome == 'success' && env.GAS_DEPLOY_DRY_RUN != 'true' && env.GAS_9309_RELEASE_APPROVAL == 'true' }}
         run: node scripts/audit-kb-nav-postflight-readonly.mjs --both
       - name: Activate NH current prices after real GAS deployment
-        if: env.GAS_DEPLOY_DRY_RUN != 'true' && env.GAS_FIRST_GATE_PHASE == 'none' && env.GAS_9298_NH_FINANCIAL_INCOME != 'true' && env.GAS_9304_NH_DIAGNOSTIC != 'true' && env.GAS_9308_CME != 'true'
+        if: env.GAS_DEPLOY_DRY_RUN != 'true' && env.GAS_FIRST_GATE_PHASE == 'none' && env.GAS_9298_NH_FINANCIAL_INCOME != 'true' && env.GAS_9304_NH_DIAGNOSTIC != 'true' && env.GAS_9309_FUND_SNAPSHOT != 'true'
         env:
           NHPLUG_APP_KEY: ${{ secrets.NHPLUG_APP_KEY }}
           NHPLUG_APP_SECRET: ${{ secrets.NHPLUG_APP_SECRET }}
