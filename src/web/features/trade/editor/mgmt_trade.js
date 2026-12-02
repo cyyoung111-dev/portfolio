@@ -654,14 +654,15 @@ function _validateTradeTimelineCorrection(candidate, editingId) {
   const next = editingIndex >= 0
     ? rawTrades.map((t,i) => i === editingIndex ? candidate : t)
     : rawTrades.concat(candidate);
+  const codesByName = _portfolioTradeCodesByName(previous ? next.concat(previous) : next);
   const affected = new Set([
-    (candidate.acct || '') + '||' + (candidate.name || ''),
-    ...(previous ? [(previous.acct || '') + '||' + (previous.name || '')] : [])
+    _portfolioTradePositionKey(candidate, codesByName),
+    ...(previous ? [_portfolioTradePositionKey(previous, codesByName)] : [])
   ]);
   let currentQty = 0;
   for (const key of affected) {
     const ordered = next.map((item,index) => ({item,index}))
-      .filter(({item}) => (item.acct || '') + '||' + (item.name || '') === key)
+      .filter(({item}) => _portfolioTradePositionKey(item, codesByName) === key)
       .sort((a,b) => _tradeEditorDateKey(a.item.date).localeCompare(_tradeEditorDateKey(b.item.date)) || a.index - b.index);
     let balance = 0;
     for (const {item} of ordered) {

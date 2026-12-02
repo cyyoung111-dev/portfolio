@@ -11,12 +11,17 @@ try {
  const root=path.resolve('src/web');
  const page=path.join(dir,'index.html');
  const code='123456', name='격리 ETF';
- const buy={id:'tr_sandbox001',acct:'ISA',name,code,assetType:'ETF',date:'2026-11-24',tradeType:'buy',qty:10,price:100};
- const trades=[buy,{...buy,id:'tr_sandbox002',date:'2026-11-25',tradeType:'sell',qty:4,price:130}];
+ const buy={id:'tr_sandbox001',acct:'ISA',name:'이전 격리 ETF',code,assetType:'ETF',date:'2026-11-24',tradeType:'buy',qty:10,price:100};
+ const trades=[buy,{...buy,name,id:'tr_sandbox002',date:'2026-11-25',tradeType:'sell',qty:4,price:130}];
  const seed=`if(!localStorage.getItem('pf_v6_trades'))localStorage.setItem('pf_v6_trades',JSON.stringify(${JSON.stringify(trades)}));`;
  const setup=`window.addEventListener('load',()=>setTimeout(()=>{
   try{
    const edit=location.hash==='#edit';
+   if(location.hash==='#reload'&&!sessionStorage.getItem('trade-screen-reloaded')){
+    sessionStorage.setItem('trade-screen-reloaded','1');
+    location.reload();
+    return;
+   }
    if(edit){
     savedPrices['123456']=140;
     savePriceCache();
@@ -26,7 +31,10 @@ try {
     document.querySelector('[data-te-action="save"]').click();
    }
    const h=rows.find(h=>h.name==='격리 ETF');
-   const results=[h.qty,h.costAmt,h.evalAmt,h.pnl,calcRealizedPnl().totalPnl,new Set(rawTrades.map(t=>t.id)).size];
+   const realized=calcRealizedPnl();
+   const results=[h.qty,h.cost,h.costAmt,h.evalAmt,h.pnl,realized.totalPnl,new Set(rawTrades.map(t=>t.id)).size];
+   if(Math.abs(h.pct-240/880*100)>1e-8 || Math.abs(realized.pct-80/440*100)>1e-8)
+     throw Error('return mismatch after edit');
    const index=_buildCashflowAdjustedReturnIndex([
      {date:'2026-11-24',evalAmt:1320},{date:'2026-11-25',evalAmt:1120},
      {date:'2026-11-26',evalAmt:''},{date:'2026-11-27',evalAmt:1008}
@@ -55,7 +63,7 @@ try {
  fs.writeFileSync(page,html);
  let reference;
  for(const width of [1440,412]){
-  for(const stage of ['edit','reopen']){
+  for(const stage of ['edit','reopen','reload']){
    const run=spawnSync(process.env.CHROME_BIN||'google-chrome',['--headless=new','--no-sandbox','--disable-gpu',
     '--disable-background-networking','--no-first-run','--no-default-browser-check','--disable-dev-shm-usage',
     '--virtual-time-budget=2000','--allow-file-access-from-files','--window-size='+width+',900','--user-data-dir='+path.join(dir,'profile-'+width),
@@ -64,7 +72,7 @@ try {
    const body=run.stdout.match(/<output id="screen-proof">([^<]*)<\/output>/)?.[1];
    assert(body && body.startsWith('{'),body||'Missing browser result');
    const proof=JSON.parse(body);
-   assert.deepEqual(proof.results,[8,880,1120,240,80,2]);
+   assert.deepEqual(proof.results,[8,110,880,1120,240,80,2]);
    assert(proof.summary.every(s=>s&&s!=='-'));
    if(!reference)reference=proof.summary;
    assert.deepEqual(proof.summary,reference);

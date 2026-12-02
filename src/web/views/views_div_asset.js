@@ -569,7 +569,8 @@ function calcDividends(year=_kstYear()) {
     const accountNames = new Set(accts);
     const ledgerAvailable = typeof rawTrades !== 'undefined' && Array.isArray(rawTrades);
     if (ledgerAvailable) rawTrades.forEach(t => {
-      if (t?.name === name && t.acct) accountNames.add(t.acct);
+      if (t?.acct && (t.name === name || (typeof normalizeStockCode === 'function'
+        && t.code && normalizeStockCode(t.code) === key))) accountNames.add(t.acct);
     });
     // Historical dividends belong to the account that owned the units on
     // entitlement date; current holdings must never reassign past income.
