@@ -186,7 +186,7 @@ export async function prepareMorning({now=()=>new Date(),fetchImpl=fetch,githubT
         return;
       }
       const allowed=['CONFIG_MISSING','ENDPOINT_INVALID','EXPECTED_DATE_INVALID','HTTP_UNAVAILABLE',
-        'GAS_RESPONSE_INVALID','ALL_VERIFIED','PARTIAL_OR_MISSING','NETWORK_OR_PARSE_FAILED'];
+        'GAS_RESPONSE_INVALID','ALL_VERIFIED','PARTIAL_OR_MISSING','NETWORK_OR_PARSE_FAILED','PREFETCH_VERIFIED'];
       const reasons=['PROVENANCE_OR_SERIES_INVALID','SERIES_LENGTH_INVALID',
         'ROW_SCHEMA_OR_DUPLICATE','EXPECTED_CLOSE_UNAVAILABLE','PRIOR_CLOSE_UNAVAILABLE'];
       const ids=['SPX','NASDAQ','NDX'];
@@ -195,7 +195,11 @@ export async function prepareMorning({now=()=>new Date(),fetchImpl=fetch,githubT
         &&reasons.includes(x?.reason)).map(x=>({id:x.id,reason:x.reason})):[];
       const verified=Array.isArray(entry.verified)?entry.verified.filter(id=>ids.includes(id)):[];
       console.log(JSON.stringify({kind:'NH_MORNING_INDEX_READ',status:entry.status,
-        missing,verified,expectedDate:entry.expectedDate||null}));
+        missing,verified,expectedDate:/^\d{4}-\d{2}-\d{2}$/.test(entry.expectedDate||'')?entry.expectedDate:null,
+        ...(['0','1'].includes(entry.freshMode)?{freshMode:entry.freshMode}:{}),
+        ...(Number.isSafeInteger(entry.elapsedMs)&&entry.elapsedMs>=0&&entry.elapsedMs<=120000?{elapsedMs:entry.elapsedMs}:{}),
+        ...(Number.isInteger(entry.httpStatus)&&entry.httpStatus>=100&&entry.httpStatus<=599?{httpStatus:entry.httpStatus}:{}),
+        ...(['FETCH_TIMEOUT','FETCH_FAILED','BODY_TIMEOUT','JSON_PARSE_FAILED','VALIDATION_FAILED'].includes(entry.failurePhase)?{failurePhase:entry.failurePhase}:{})}));
     }});
 
   if(!message)return {ready:false,status:result.status,date:window.date};

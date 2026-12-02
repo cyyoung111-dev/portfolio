@@ -2,6 +2,7 @@ import {compactBriefingForDelivery} from './briefing-message-compact.mjs';
 import { krxSessionStatus } from './krx-session-calendar.mjs';
 import {fetchNhNightFromGas} from './nh-gas-proxy.mjs';
 import {readNhMorningIndexes} from './nh-morning-index-source.mjs';
+import {loadPrefetchedNhIndexes} from './telegram-morning-prefetch.mjs';
 import {readNhStoredMorningStocks} from './nh-morning-stock-history.mjs';
 import {readFearGreed} from './briefing-fear-greed.mjs';
 import {formatKofiaLiquidity} from './briefing-kofia-liquidity.mjs';
@@ -175,7 +176,8 @@ export async function runTelegramMorning({now=()=>new Date(),fetchImpl=fetch,tok
     loadMorningMaster(first.date,{url:process.env.GAS_WEB_APP_URL,
       token:process.env.GAS_ACCESS_TOKEN,fetchImpl,now:now()}),
     readNhMorningIndexes(first.date,{url:process.env.GAS_WEB_APP_URL,
-      token:process.env.GAS_ACCESS_TOKEN,fetchImpl,now:now(),onDiagnostic:onSourceDiagnostic}),
+      token:process.env.GAS_ACCESS_TOKEN,fetchImpl,now:now(),onDiagnostic:onSourceDiagnostic,
+      initialRows:allowLateTest?[]:loadPrefetchedNhIndexes(first.date,{now})}),
     loadMorningDomesticDailyIndexes(first.date,{fetchImpl,now}),
     readNhStoredMorningStocks(first.date,{url:process.env.GAS_WEB_APP_URL,
       token:process.env.GAS_ACCESS_TOKEN,fetchImpl}),
