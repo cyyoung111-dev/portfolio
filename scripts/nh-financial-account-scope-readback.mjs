@@ -15,7 +15,7 @@ const exactKeys=(x,list)=>x&&typeof x==='object'&&!Array.isArray(x)&&
 const validCount=n=>Number.isSafeInteger(n)&&n>=0&&n<=10000;
 export function assessNhAccountScope(data,{expectedVersion='9.305'}={}){
  if(!exactKeys(data,keys)||data.status!=='ok'||data.provider!=='NH'||
- !['9.305','9.306','9.307','9.308','9.309'].includes(expectedVersion)||data.gasVersion!==expectedVersion||data.mode!=='ACCOUNT_SCOPE_ONLY'||
+ !['9.305','9.306','9.307','9.308','9.309','9.310'].includes(expectedVersion)||data.gasVersion!==expectedVersion||data.mode!=='ACCOUNT_SCOPE_ONLY'||
  data.readOnly!==true||data.diagnosticOnly!==true||data.accountListVerified!==true||
  data.accountOwnershipVerified!==false||data.accountTaxTypeVerified!==false||
  data.annualIncomeVerified!==false||data.fullYearCoverage!==false||

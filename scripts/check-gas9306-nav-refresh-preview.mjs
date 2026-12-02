@@ -18,30 +18,30 @@ const wf=YAML.parse(fs.readFileSync('.github/workflows/gas-deploy.yml','utf8'));
 const inputs=wf.on.workflow_dispatch.inputs;
 assert.deepEqual(Object.keys(inputs),['operation']);
 assert.equal(inputs.operation.default,'진단만');
-assert.deepEqual(inputs.operation.options,['진단만','9.309 실제 배포']);
+assert.deepEqual(inputs.operation.options,['진단만','9.310 실제 배포']);
 assert.equal(inputs.operation.type,'choice');
 assert.equal(inputs.operation.required,true);
 const job=wf.jobs.deploy,steps=job.steps;
 const inventoryLive=steps.find(s=>s.name==='Require clean full GAS deployment inventory before real deploy');
-const inventoryDry=steps.find(s=>s.name==='Require clean full GAS deployment inventory on 9.309 dry-run');
-const preflight=steps.find(s=>s.id==='gas9309_gate');
+const inventoryDry=steps.find(s=>s.name==='Require clean full GAS deployment inventory on 9.310 dry-run');
+const preflight=steps.find(s=>s.id==='gas9310_gate');
 const deploy=steps.find(s=>s.name==='Deploy GAS');
-const post=steps.find(s=>s.name==='Verify current NAV and valuation after 9.309 (read only)');
+const post=steps.find(s=>s.name==='Verify current NAV and valuation after 9.310 (read only)');
 assert(inventoryLive&&inventoryDry&&preflight&&deploy&&post);
 assert.equal(inventoryDry.run,inventoryLive.run);
-assert.equal(preflight.run,'node scripts/gas9298-release-readonly.mjs pre 9.309');
+assert.equal(preflight.run,'node scripts/gas9298-release-readonly.mjs pre 9.310');
 assert.equal(preflight['continue-on-error'],undefined);
 assert(steps.indexOf(inventoryLive)<steps.indexOf(preflight)&&steps.indexOf(inventoryDry)<steps.indexOf(preflight)&&steps.indexOf(preflight)<steps.indexOf(deploy)&&steps.indexOf(deploy)<steps.indexOf(post));
-assert.match(job.env.GAS_9309_RELEASE_APPROVAL,/workflow_dispatch.*inputs\.operation == '9\.309 실제 배포'/);
+assert.match(job.env.GAS_9310_RELEASE_APPROVAL,/workflow_dispatch.*inputs\.operation == '9\.310 실제 배포'/);
 assert.match(job.env.GAS_DEPLOY_DRY_RUN,/workflow_dispatch.*inputs\.operation == '진단만'/);
-assert.match(job.env.GAS_9309_FUND_SNAPSHOT,/inputs\.operation == '진단만'.*inputs\.operation == '9\.309 실제 배포'/);
+assert.match(job.env.GAS_9310_OPERATIONS,/inputs\.operation == '진단만'.*inputs\.operation == '9\.310 실제 배포'/);
 assert.match(job.concurrency.group,/inputs\.operation == '진단만'/);
 assert.equal(job.env.GAS_9304_RELEASE_APPROVAL,'false');
 assert.equal(job.env.GAS_9304_NH_DIAGNOSTIC,'false');
-assert.match(deploy.env.GAS_9309_LIVE_PREFLIGHT_VERIFIED,/gas9309_gate/);
-assert.match(post.if,/GAS_9309_RELEASE_APPROVAL == 'true'/);
+assert.match(deploy.env.GAS_9310_LIVE_PREFLIGHT_VERIFIED,/gas9310_gate/);
+assert.match(post.if,/GAS_9310_RELEASE_APPROVAL == 'true'/);
 assert.equal(post.run,'node scripts/audit-kb-nav-postflight-readonly.mjs --both');
-assert.match(steps.find(s=>s.name==='Activate NH current prices after real GAS deployment').if,/GAS_9309_FUND_SNAPSHOT != 'true'/);
+assert.match(steps.find(s=>s.name==='Activate NH current prices after real GAS deployment').if,/GAS_9310_OPERATIONS != 'true'/);
 
 const start=candidate.indexOf('function _refreshFundValuations(');
 const source=candidate.slice(start,candidate.indexOf('\n}',start)+2);
@@ -282,7 +282,7 @@ assert.throws(()=>assertIssue507ManualReleasePermission({version:'9.309',eventNa
 assert.doesNotThrow(()=>assertIssue507ManualReleasePermission({version:'9.309',eventName:'workflow_dispatch',approved9309:true}));
 assert.doesNotThrow(()=>assertIssue507ManualReleasePermission({version:'9.309',eventName:'workflow_dispatch',dryRun:true}));
 new vm.Script(templatePreview.candidate);
-function exerciseTemplateBackup({template=true,capacity=1000000,failInsert=false,drift=false,empty=false,failTrim=false}={}){
+function exerciseTemplateBackup({candidate=templatePreview.candidate,template=true,capacity=1000000,failInsert=false,drift=false,empty=false,failTrim=false}={}){
  const calls=[],registry=[],tabs=[],props=new Map();
  const source={
   getName:()=> 'SNAP',getLastRow:()=>17612,getLastColumn:()=>12,
@@ -324,7 +324,7 @@ function exerciseTemplateBackup({template=true,capacity=1000000,failInsert=false
   Utilities:{formatDate:()=> '20261202_090000',getUuid:()=> 'abcdef-test'},
   SpreadsheetApp:{flush:()=>calls.push('flush')},Logger:{log:()=>{}}
  });
- vm.runInContext(getFn(templatePreview.candidate,'_backupSnapshotBeforeWrite')+'\n'+getFn(templatePreview.candidate,'_backupSheetBeforeWrite'),ctx);
+ vm.runInContext(getFn(candidate,'_backupSnapshotBeforeWrite')+'\n'+getFn(candidate,'_backupSheetBeforeWrite'),ctx);
  let result,error=null;
  try{result=ctx._backupSnapshotBeforeWrite(ss,source,template);}catch(e){error=e.message;}
  return {calls,registry,tabs,result,error};
@@ -358,3 +358,37 @@ assert.deepEqual(combinedWrite.touched,[162]);
 console.log(JSON.stringify({kind:'GAS9309_TEMPLATE_BACKUP_PREVIEW_PASS',candidate:templatePreview.manifest.candidateGitBlob,
  tested:['template','full-grid-capacity','lost-ack','hash-drift','empty-copy','trim-timeout','legacy','scoped-writer'],
  productionDeploymentApproved:false,financialWrites:0}));
+
+{
+ const {composeGas9310Operations}=await import('./compose-gas9310-operations.mjs');
+ const {runInNewContext}=await import('node:vm');
+ const source=composeGas9310Operations();
+ assert.equal(exerciseTemplateBackup({candidate:source}).error,null);
+ for(const failure of [{failInsert:true},{drift:true},{empty:true},{failTrim:true}]){
+   const result=exerciseTemplateBackup({candidate:source,...failure});
+   assert.ok(result.error);assert.equal(result.registry.length,0);
+   assert.equal(result.calls.filter(c=>c==='templateInsert').length,1);
+ }
+ assert.deepEqual(exerciseScopedSnapshot(source).data,newScoped.data);
+ const night=getFn(source,'_nhProxyNightReference_');
+ assert(night.includes('LockService.getUserLock()')&&!night.includes('LockService.getScriptLock()'));
+ const router=source.slice(source.indexOf('function doPost('),source.indexOf('function _dispatchPortfolioPost_'));
+ const calls=[];
+ const ctx={_issue507GateInside_:false,
+   _dispatchPortfolioPost_:params=>{calls.push(['dispatch',params.action]);return params.action;},
+   _issue507GateInvoke_:(name,fn,self,args)=>{calls.push(['gate',name]);return fn.apply(self,args);}};
+ runInNewContext(router,ctx);
+ const send=body=>ctx.doPost({postData:{contents:body}});
+ for(const action of ['getNhAuthStatusProxy','getNhCmeQuoteProbe']){
+   calls.length=0;assert.equal(send('action='+action),action);
+   assert.deepEqual(calls,[['dispatch',action]]);assert.equal(ctx._issue507GateInside_,false);
+ }
+ for(const action of ['saveNhConfig','getPrices','importFundNav','refreshFundValuations']){
+   calls.length=0;assert.equal(send('action=getNhCmeQuoteProbe&action='+action),action);
+   assert.deepEqual(calls,[['gate','doPost'],['dispatch',action]]);
+ }
+ ctx._dispatchPortfolioPost_=()=>{throw Error('read failure');};
+ assert.throws(()=>send('action=getNhCmeQuoteProbe'),/read failure/);
+ assert.equal(ctx._issue507GateInside_,false);
+ console.log('PASS 9.310 exact reader dispatch, writer accounting and error cleanup');
+}
