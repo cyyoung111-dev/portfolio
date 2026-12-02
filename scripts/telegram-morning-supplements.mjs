@@ -242,12 +242,17 @@ export async function readMorningSupplements(date,{now=()=>new Date(),fetchImpl=
  const [usReferences,treasury,futures,vk,turnover,breadth,liquidity,investors]=await Promise.all([
   Promise.all(missing.map(async id=>{
    const info=MORNING_SERIES.find(x=>x.id===id);
-   try{
-    const row=await fetchDaily(info.label,info.symbol,date,{fetchImpl,now:now()});
-    return row?.date===expectedUs&&row.source==='Yahoo Finance 일봉'
-      &&row.symbol===info.symbol&&row.label===info.label&&num(row.value)
-      ?{...row,referenceOnly:true}:null;
-   }catch{return null;}
+   // Bounded backup host, only for missing NH series.
+   for(const host of ['query1.finance.yahoo.com','query2.finance.yahoo.com']){
+    try{
+     const row=await fetchDaily(info.label,info.symbol,date,{fetchImpl,now:now(),host,
+      expectedSessionDate:expectedUs});
+     if(row?.date===expectedUs&&row.source==='Yahoo Finance 일봉'
+       &&row.symbol===info.symbol&&row.label===info.label&&num(row.value))
+       return {...row,referenceOnly:true};
+    }catch{}
+   }
+   return null;
   })).then(x=>x.filter(Boolean)),
   readTreasuryCurve(date,{fetchImpl}).catch(()=>[]),
   readMorningFutures(date,{now,fetchImpl}).catch(()=>[]),

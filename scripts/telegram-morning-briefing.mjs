@@ -113,13 +113,16 @@ export async function fetchDatedDaily(label,symbol,tradingDate,{fetchImpl=fetch,
   // Use exact-date selection for these public reference series only.
   // Preserve the stock/index last-bar contract; its caller validates the date.
   const exactReference=['KRW=X','DX-Y.NYB','^VIX','^TNX','CL=F','BZ=F','GC=F','HG=F','BTC-USD'].includes(symbol);
-  const selectedIndex=exactReference&&expectedSessionDate
+  const exactUsIndex=MORNING_SERIES.find(x=>['SPX','NASDAQ','NDX'].includes(x.id)&&x.symbol===symbol);
+  const selectedIndex=(exactReference||exactUsIndex)&&expectedSessionDate
     ?list.findIndex(row=>row[0]===expectedSessionDate):list.length-1;
   if(selectedIndex<0)return null;
   const [date,value]=list[selectedIndex];
   if(duplicates.has(date))return null;
   const priorDay=selectedIndex>0?list[selectedIndex-1]:null;
-  const prior=priorDay&&!duplicates.has(priorDay[0])?priorDay[1]:null;
+  const expectedPrior=exactUsIndex&&expectedSessionDate?expectedMorningDate(exactUsIndex.id,date,now):null;
+  const prior=priorDay&&!duplicates.has(priorDay[0])
+    &&(!exactUsIndex||!expectedSessionDate||priorDay[0]===expectedPrior)?priorDay[1]:null;
   const result={label,symbol,date,value,changePercent:prior>0
     ?(value/prior-1)*100:null,source:'Yahoo Finance 일봉',...(prior>0?{previousClose:prior}:{})};
   if(include52Week&&completeOhlcShape&&expectedSessionDate===date){
@@ -169,8 +172,8 @@ export async function runTelegramMorning({now=()=>new Date(),fetchImpl=fetch,tok
   if(calendar!=='OPEN')throw new Error('TELEGRAM_CALENDAR_UNKNOWN');
   // Bounded concurrency reduces Yahoo rate limiting; the message still
   // identifies missing inputs rather than inferring or reusing stale prices.
-  // NH-supported indices never fall back to Yahoo or unverified GAS master.
-  // Other independently labeled reference series retain their existing policy.
+  // NH remains the operating source. Presentation-only, dated Yahoo
+  // fallbacks are collected separately and counted only in report QC.
   const [candidate,masterRows,nhRows,domesticRows,nhStockRows,fearGreed]=await Promise.all([
     referenceFetch(first.date,{fetchImpl,now}),
     loadMorningMaster(first.date,{url:process.env.GAS_WEB_APP_URL,

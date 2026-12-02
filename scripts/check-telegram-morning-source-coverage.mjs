@@ -110,3 +110,36 @@ assert.ok(!JSON.stringify(prepared.coverage).includes('1000.75'));
 assert.equal(prepared.referenceOrigin,'NONE');
 assert.equal(prepared.status,'PREPARED');
 console.log('TELEGRAM_MORNING_COVERAGE_PASS 21/21 15/21 missingIds UST10Y-unit privacy');
+
+const targetIds=['SPX','NASDAQ','NDX'];
+const indexRows=rows.filter(r=>targetIds.some(id=>MORNING_SERIES.find(x=>x.id===id).symbol===r.symbol));
+const without=rows.filter(r=>!indexRows.includes(r));
+const fallback=indexRows.map(r=>({...r,referenceOnly:true}));
+const fallbackText=formatFullMorningBriefing(date,null,without,{now:now(),supplements:{usReferences:fallback}});
+const fallbackQC=inspectMorningMessage(date,fallbackText,{now:now()});
+assert.equal(fallbackQC.verified,21);
+assert.equal(fallbackQC.status,'MATCHED_FORMATTED_QC');
+assert.deepEqual(fallbackQC.nhIndexCoverage,{primary:0,fallback:3,total:3});
+assert.equal(fallbackQC.sourceCounts.YAHOO_US_INDEX_FALLBACK,3);
+assert.match(fallbackText,/미국 NH 지수 0\/3 · Yahoo 대체 3\/3/);
+assert.match(fallbackText,/전일 일봉 기준\) · Yahoo 대체 일봉 포함/);
+assert.doesNotMatch(fallbackText,/판단 보류 — 미국지수/);
+const primary={...indexRows[0],source:'NH_INDEX_DAILY',value:5000};
+const mixed=formatFullMorningBriefing(date,null,[...without,primary],{now:now(),supplements:{usReferences:fallback}});
+const mixedQC=inspectMorningMessage(date,mixed,{now:now()});
+assert.deepEqual(mixedQC.nhIndexCoverage,{primary:1,fallback:2,total:3});
+assert.match(mixed,/S&P 500: 5,000 .*\[2026-10-30\]/);
+for(const invalid of [
+ {...fallback[0],date:'2026-10-29'},{...fallback[0],referenceOnly:false},
+ {...fallback[0],source:'UNKNOWN'},{...fallback[0],value:0}
+]){
+ const invalidText=formatFullMorningBriefing(date,null,without,{now:now(),supplements:{usReferences:[invalid,...fallback.slice(1)]}});
+ assert.equal(inspectMorningMessage(date,invalidText,{now:now()}).verified,20);
+}
+const dupText=formatFullMorningBriefing(date,null,without,{now:now(),supplements:{usReferences:[...fallback,fallback[0]]}});
+assert.equal(inspectMorningMessage(date,dupText,{now:now()}).verified,20);
+const {compactBriefingForDelivery}=await import('./briefing-message-compact.mjs');
+const compact=compactBriefingForDelivery(fallbackText,{mode:'morning'});
+assert.match(compact,/Yahoo 일봉 대체/);
+assert.match(compact,/미국 NH 지수 0\/3 · Yahoo 대체 3\/3/);
+console.log('TELEGRAM_MORNING_FALLBACK_COVERAGE_PASS NH primary preserved, accurate displayed coverage, source explicit');

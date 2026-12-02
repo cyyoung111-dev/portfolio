@@ -136,8 +136,8 @@ const outage=await runTelegramMorning({
 });
 assert.equal(outage.status,'SENT_SOURCE_MISSING');
 assert.equal(new Set(requestedYahoo).size,22,'15 primary Yahoo daily series plus three US reference reads and four delayed futures');
-assert.ok(requestedYahoo.length<=41,
- '15 primary daily series (up to two hosts), 3 reference-only indices, 4 futures (up to two hosts)');
+assert.ok(requestedYahoo.length<=44,
+ '15 primary daily series, 3 public fallback indices, 4 futures (up to two hosts each)');
 assert.ok([...new Set(requestedYahoo)].every(symbol=>
  requestedYahoo.filter(x=>x===symbol).length<=2),'per-series bounded Yahoo retry');
 assert.ok(NH_ONLY_INDEX_SYMBOLS.every(symbol=>requestedYahoo.includes(symbol)),
@@ -253,3 +253,20 @@ await readNhMorningIndexes(day,{url,token:'TEST-GAS-ACCESS',prefetch:true,onDiag
  fetchImpl:async()=>({ok:true,json:async()=>{throw Error('private payload');}})});
 assert.equal(parse[0].failurePhase,'JSON_PARSE_FAILED');
 console.log('NH early-arm exact-session prefetch, no duplicate delivery read, partial retention and transport evidence PASS');
+
+const {fetchDatedDaily}=await import('./telegram-morning-briefing.mjs');
+const chartAt=d=>Date.parse(d+'T09:30:00-04:00')/1000;
+const yahooChart=dates=>({chart:{result:[{meta:{symbol:'^GSPC',exchangeTimezoneName:'America/New_York'},
+ timestamp:dates.map(chartAt),indicators:{quote:[{close:dates.map((_d,i)=>100+i)}]}}]}});
+const dateArgs={now:new Date(day+'T07:40:00+09:00'),expectedSessionDate:'2026-10-29'};
+const exact=await fetchDatedDaily('S&P 500','^GSPC',day,{...dateArgs,
+ fetchImpl:async()=>({ok:true,json:async()=>yahooChart(['2026-10-28','2026-10-29'])})});
+assert.equal(exact.date,'2026-10-29');assert.equal(exact.previousClose,100);
+assert.equal(exact.value,101);
+const stalePrior=await fetchDatedDaily('S&P 500','^GSPC',day,{...dateArgs,
+ fetchImpl:async()=>({ok:true,json:async()=>yahooChart(['2026-10-27','2026-10-29'])})});
+assert.equal(stalePrior.value,101);assert.equal(stalePrior.changePercent,null);
+const missingDate=await fetchDatedDaily('S&P 500','^GSPC',day,{...dateArgs,
+ fetchImpl:async()=>({ok:true,json:async()=>yahooChart(['2026-10-27','2026-10-28'])})});
+assert.equal(missingDate,null);
+console.log('Exact Yahoo fallback session and prior close PASS');
