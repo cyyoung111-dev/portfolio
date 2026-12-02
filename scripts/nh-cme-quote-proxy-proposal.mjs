@@ -28,16 +28,24 @@ export function assessNhCmeQuoteContract(body,master,date){
    ||!stops.has(body.stopped)||!Array.isArray(body.results)||body.results.length>4
    ||(body.stopped==='NONE'&&body.results.length!==4))fail();
  const rows=body.results.map((r,i)=>{
-  if(!r||Object.keys(r).some(k=>!fields.includes(k) && !(k==='invalidFields' && r.status==='DETAIL_OR_CLOCK_SHAPE_UNVERIFIED'))||r.id!==master.rows[i]?.id
+  if(!r||Object.keys(r).some(k=>!fields.includes(k) && !(['invalidFields','detailSample'].includes(k) && r.status==='DETAIL_OR_CLOCK_SHAPE_UNVERIFIED'))||r.id!==master.rows[i]?.id
     ||r.contract!==master.rows[i]?.contract||!statuses.has(r.status))fail();
   if(r.status!=='CONTRACT_AND_PRICE_SHAPE_VERIFIED'){
    if(r.invalidFields!==undefined){
     const allowed=['cur1','zymd','oymd','cymd','sessionOrder','uymd','uhms','frhm','tohm'];
     const invalid=r.invalidFields;
-    if(Object.keys(r).some(k=>!['id','contract','status','invalidFields'].includes(k))||
+    if(Object.keys(r).some(k=>!['id','contract','status','invalidFields','detailSample'].includes(k))||
       !Array.isArray(invalid)||!invalid.length||invalid.length>allowed.length||
       invalid.some(k=>!allowed.includes(k))||new Set(invalid).size!==invalid.length)fail();
-    return {id:r.id,contract:r.contract,status:r.status,invalidFields:invalid.slice()};
+    const sample=r.detailSample;
+    if(sample!==undefined){
+     const keys=['oymd','cymd','uymd','uhms','frhm','tohm'];
+     if(!sample||typeof sample!=='object'||Array.isArray(sample)||Object.keys(sample).length!==keys.length||
+        !keys.every(k=>Object.hasOwn(sample,k)&&(sample[k]===null||
+          typeof sample[k]==='string'&&/^[0-9:. +\/-]{0,24}$/.test(sample[k]))))fail();
+    }
+    return {id:r.id,contract:r.contract,status:r.status,invalidFields:invalid.slice(),
+     ...(sample===undefined?{}:{detailSample:sample})};
    }
    if(Object.keys(r).some(k=>!['id','contract','status'].includes(k)))fail();
    return {id:r.id,contract:r.contract,status:r.status};
