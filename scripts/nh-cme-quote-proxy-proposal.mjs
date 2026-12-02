@@ -46,8 +46,12 @@ export function assessNhCmeQuoteContract(body,master,date){
     }
     const quote=r.quoteSample;
     if(quote!==undefined && (invalid.length!==1||invalid[0]!=='sessionOrder'
-      ||!quote||Object.keys(quote).length!==4||!positive(quote.last)||!positive(quote.previousClose)
-      ||!day(quote.tradeDate)||!clock(quote.tradeClock)))fail();
+      ||!quote||Object.keys(quote).length!==8||!positive(quote.last)||!positive(quote.previousClose)
+      ||!day(quote.tradeDate)||!clock(quote.tradeClock)
+      ||!(quote.previousBusinessDate===null||day(quote.previousBusinessDate))
+      ||!(quote.minimumTick===null||positive(quote.minimumTick))
+      ||!(quote.priceIndicator===null||typeof quote.priceIndicator==='string'&&/^[0-9A-L]$/.test(quote.priceIndicator))
+      ||!(quote.adjustValue===null||positive(quote.adjustValue))))fail();
     return {id:r.id,contract:r.contract,status:r.status,invalidFields:invalid.slice(),
      ...(sample===undefined?{}:{detailSample:sample}),
      ...(quote===undefined?{}:{quoteSample:quote})};

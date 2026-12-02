@@ -312,7 +312,7 @@ console.log('Central NH GAS no-direct-OAuth, date, bearer isolation, workflows P
     if(action==='getNhAuthStatusProxy')return {ok:true,json:async()=>({...accepted,tokenCached:cached})};
     assert.equal(opts.body.get('date'),actualDay);
     return {ok:true,json:async()=>({status:'ok',provider:'NH',readOnly:true,bearerExposed:false,
-     diagnosticOnly:true,tokenIssued:false,reference:validDayRef})};
+     diagnosticOnly:true,tokenIssued:false,reference:{...validDayRef,receivedAt:at().toISOString()}})};
    }}),true);
   assert.deepEqual(actions,expected);
   assert.match(logLines.join('\n'),expected.length===2?/REFERENCE_VERIFIED/:/attempted":false/);

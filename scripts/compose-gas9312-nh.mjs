@@ -61,7 +61,11 @@ export function composeGas9312Nh() {
         // Preserve its public values while the separate session dates are unresolved.
         if (invalid.length===1 && invalid[0]==='sessionOrder' && positive(q.pcls)) {
           result.quoteSample={last:Number(q.last),previousClose:Number(q.pcls),
-            tradeDate:q.bday,tradeClock:q.tdtm};
+            tradeDate:q.bday,tradeClock:q.tdtm,
+            previousBusinessDate:day(d.pymd)?d.pymd:null,
+            minimumTick:positive(d.pinc)?Number(d.pinc):null,
+            priceIndicator:typeof q.pind==='string'&&/^[0-9A-L]$/.test(q.pind)?q.pind:null,
+            adjustValue:positive(d.adjv)?Number(d.adjv):null};
         }
         results.push(result);
         continue;
