@@ -65,7 +65,10 @@ export function composeGas9312Nh() {
             previousBusinessDate:day(d.pymd)?d.pymd:null,
             minimumTick:positive(d.pinc)?Number(d.pinc):null,
             priceIndicator:typeof q.pind==='string'&&/^[0-9A-L]$/.test(q.pind)?q.pind:null,
-            adjustValue:positive(d.adjv)?Number(d.adjv):null};
+            adjustValue:positive(d.adjv)?Number(d.adjv):null,
+            reportedChange:typeof q.diff==='number'&&isFinite(q.diff)?q.diff:null,
+            reportedPercent:typeof q.rate==='number'&&isFinite(q.rate)?q.rate:null,
+            reportedSign:typeof q.sign==='string'&&/^[0-9]$/.test(q.sign)?q.sign:null};
         }
         results.push(result);
         continue;

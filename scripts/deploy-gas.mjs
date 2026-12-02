@@ -78,7 +78,7 @@ const REVIEWED_GAS_SOURCE_BLOBS = Object.freeze({
   // Full-source successor to verified 9.294; only a separately approved
   // manual dispatch with a same-run independent read-only idle gate may publish.
   '9.305': 'ed000678f26f1c3018880b7a556d5fb033328342',
-  '9.312': '8c9c45d7855b515a83c19fdf7cf9604cd9ed6f1f',
+  '9.312': 'df7719fa245199b0d2c6edd0c079dbe2fa76f3da',
   '9.311': 'd47588d9fc1d4f89310e006cc4c938caa68ff132',
   '9.310': '899d8a2df52bbb7831cf7795f1f272f12453468f',
   '9.309': 'e0e495d2fb5c00e5c628c6610d7b08d3408067fe',
