@@ -92,19 +92,21 @@ export function inspectTradeV2RevisionResponse(result){
   financeWrites:0
  };
 }
-export async function probeTradeHash({url,token,fetchImpl=fetch,includeMigrationPreview=false}={}){
+export async function probeTradeHash({url,token,fetchImpl=fetch,includeMigrationPreview=false,ledgerResponse}={}){
  const endpoint=validateWebAppUrl(url);
  if(typeof token!=='string'||token.length<12)throw Error('AUTH_MISSING');
- let response;
- try{response=await fetchImpl(endpoint,{
-   method:'POST',
-   headers:{'content-type':'application/x-www-form-urlencoded;charset=UTF-8'},
-   redirect:'follow',signal:AbortSignal.timeout(30000),
-   body:new URLSearchParams({action:'getTrades',accessToken:token})
- });}catch{throw Error('READBACK_NETWORK_UNVERIFIED');}
- if(!response?.ok)throw Error('READBACK_HTTP_UNVERIFIED');
- let data;
- try{data=await response.json();}catch{throw Error('READBACK_JSON_UNVERIFIED');}
+ let data=ledgerResponse;
+ if(data===undefined){
+  let response;
+  try{response=await fetchImpl(endpoint,{
+    method:'POST',
+    headers:{'content-type':'application/x-www-form-urlencoded;charset=UTF-8'},
+    redirect:'follow',signal:AbortSignal.timeout(30000),
+    body:new URLSearchParams({action:'getTrades',accessToken:token})
+  });}catch{throw Error('READBACK_NETWORK_UNVERIFIED');}
+  if(!response?.ok)throw Error('READBACK_HTTP_UNVERIFIED');
+  try{data=await response.json();}catch{throw Error('READBACK_JSON_UNVERIFIED');}
+ }
  const analysis=inspectTradeV2RevisionResponse(data);
  if(!includeMigrationPreview)return analysis;
  // This migration *preview* is a ScriptLock-protected read-only view of the

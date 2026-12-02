@@ -1,7 +1,7 @@
 // Exact 9.298/9.300 release targets; same 9.297 preflight and read-only ledger proof.
 import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {verifyGas9295ReleaseReadOnly} from './issue734-gas9295-release-readonly.mjs';
+import {verifyGas9295ReleaseReadOnly,activeOwnerWaitEvidence} from './issue734-gas9295-release-readonly.mjs';
 import {assertGas9297ReadOnlyProof} from './issue734-gas9297-release-readonly.mjs';
 import {probeTradeHash} from './issue734-trade-v2-hash-readonly.mjs';
 import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
@@ -35,15 +35,16 @@ export async function readGas9298ReleaseProof({readState,readHash,readVersionGat
    }else if(hash.gasVersion!==version)throw Error('GAS9298_LEDGER_INTEGRITY_UNVERIFIED');
    return {...proof,ledgerVersionEvidence,kind:candidateVersion==='9.309'?'GAS9309_RELEASE_READONLY':candidateVersion==='9.308'?'GAS9308_RELEASE_READONLY':candidateVersion==='9.307'?'GAS9307_RELEASE_READONLY':candidateVersion==='9.306'?'GAS9306_RELEASE_READONLY':candidateVersion==='9.305'?'GAS9305_RELEASE_READONLY':candidateVersion==='9.304'?'GAS9304_RELEASE_READONLY':candidateVersion==='9.303'?'GAS9303_RELEASE_READONLY':candidateVersion==='9.302'?'GAS9302_RELEASE_READONLY':candidateVersion==='9.301'?'GAS9301_RELEASE_READONLY':candidateVersion==='9.300'?'GAS9300_RELEASE_READONLY':'GAS9298_RELEASE_READONLY',mode,readbackAttempts:attempt};
   }catch(e){
-   // A genuine concurrent writer observed AFTER the ledger proof is not
-   // a failed write to retry. Discard all read evidence and recheck once,
+   // A recent concurrent owner at either gate is not a failed write to
+   // retry. Discard all read evidence and recheck once,
    // only for the current preflight. Never proceed solely on a later idle GET.
    if(mode==='pre'&&['9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309'].includes(candidateVersion)&&!writerWaited&&attempt<3
-      &&e?.message==='GAS9298_LEDGER_VERSION_UNVERIFIED_ACTIVE_WRITER'
+      &&['GAS9295_READONLY_WRITER_ACTIVE','GAS9298_LEDGER_VERSION_UNVERIFIED_ACTIVE_WRITER'].includes(e?.message)
       &&e.readonlyWaitSafe===true){
     writerWaited=true;
     reportWriterWait({kind:candidateVersion==='9.309'?'GAS9309_RELEASE_READONLY':candidateVersion==='9.308'?'GAS9308_RELEASE_READONLY':candidateVersion==='9.307'?'GAS9307_READONLY_WRITER_WAIT':candidateVersion==='9.306'?'GAS9306_READONLY_WRITER_WAIT':candidateVersion==='9.305'?'GAS9305_READONLY_WRITER_WAIT':candidateVersion==='9.304'?'GAS9304_READONLY_WRITER_WAIT':candidateVersion==='9.303'?'GAS9303_READONLY_WRITER_WAIT':candidateVersion==='9.302'?'GAS9302_READONLY_WRITER_WAIT':'GAS9301_READONLY_WRITER_WAIT',delaySeconds:45,
-      nextAttempt:attempt+1,activeCount:e.activeCount,writerClasses:e.writerClasses,
+      nextAttempt:attempt+1,phase:e.message==='GAS9295_READONLY_WRITER_ACTIVE'?'INITIAL_GATE':'FINAL_GATE',
+      activeCount:e.activeCount,writerClasses:e.writerClasses,
       financeWrites:0,gasDeployments:0});
     await delay(45000);
     continue;
@@ -69,16 +70,7 @@ export function assertReleaseVersionGateAfterHash(response,expectedVersion){
  if(g.timeoutRetirementCandidates!==0)gateFail('RETIREMENT_STATE');
  if(!Array.isArray(g.activeOwners)||g.activeOwners.length!==g.activeCount)gateFail('OWNER_STATE');
  if(g.activeCount!==0){
-  const known=new Set(['doGet','doPost','runDailyPortfolioClose1900','runDailyFundValuations',
-   'runPortfolioCloseWatchdog2030','runPendingTradeSnapshotRebuild','runPortfolioHistoricalBackfill2240',
-   'runDeferredFundAfterPortfolioCloseFailure','refreshEtfDividends']);
-  const err=Error('GAS9298_LEDGER_VERSION_UNVERIFIED_ACTIVE_WRITER');
-  // Report only known code identifiers and aggregate count, never owner data.
-  err.activeCount=g.activeCount;
-  err.writerClasses=[...new Set(g.activeOwners.map(o=>known.has(o?.functionName)?o.functionName:'OTHER'))].sort();
-  err.readonlyWaitSafe=g.activeOwners.every(o=>o&&typeof o.functionName==='string'
-   &&Number.isSafeInteger(o.ageMinutes)&&o.ageMinutes>=0&&o.ageMinutes<6
-   &&o.terminalReceiptPresent===false&&o.retirementEligible===false);
+  const err=Object.assign(Error('GAS9298_LEDGER_VERSION_UNVERIFIED_ACTIVE_WRITER'),activeOwnerWaitEvidence(g));
   throw err;
  }
 }
@@ -96,10 +88,22 @@ export async function readReleaseVersionGate({url,token,fetchImpl=fetch}={}){
  }
  try{return await response.json()}catch{gateFail('JSON')}
 }
-export async function verifyGas9298ReleaseReadOnly({url,token,mode='pre',candidateVersion='9.298',fetchImpl=fetch,reportBlockedAutomation=()=>{}}={}){
- return readGas9298ReleaseProof({mode,candidateVersion,
-   readState:expectedVersion=>verifyGas9295ReleaseReadOnly({url,token,fetchImpl,expectedVersion,reportBlockedAutomation}),
-   readHash:()=>probeTradeHash({url,token,fetchImpl,includeMigrationPreview:true}),
+export async function verifyGas9298ReleaseReadOnly({url,token,mode='pre',candidateVersion='9.298',fetchImpl=fetch,reportBlockedAutomation=()=>{},delay}={}){
+ // One authenticated ledger response per complete proof attempt. Previously
+ // getTrades was fetched twice and only row counts were compared between
+ // reads. Reuse the first response for independent PC canonical and physical
+ // sheet preview checks; a same-count value change now fails that comparison.
+ let ledgerResponse;
+ return readGas9298ReleaseProof({mode,candidateVersion,delay,
+   readState:expectedVersion=>{
+    ledgerResponse=undefined;
+    return verifyGas9295ReleaseReadOnly({url,token,fetchImpl,expectedVersion,reportBlockedAutomation,
+      captureLedger:ledger=>{ledgerResponse=ledger;}});
+   },
+   readHash:()=>{
+    if(ledgerResponse===undefined)throw Error('GAS9298_LEDGER_INTEGRITY_UNVERIFIED');
+    return probeTradeHash({url,token,fetchImpl,includeMigrationPreview:true,ledgerResponse});
+   },
    readVersionGate:()=>readReleaseVersionGate({url,token,fetchImpl}),
    reportWriterWait:reportBlockedAutomation});
 }

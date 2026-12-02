@@ -49,6 +49,18 @@ export function summarizeReleaseAutomationBlocker(status,expectedVersion) {
   latestBackfill:checkpoint(status?.latestBackfill),latestHistoricalBackfill:checkpoint(status?.latestHistoricalBackfill),
   financeWrites:0,gasDeployments:0,releaseAuthorized:false};
 }
+// Same bounded read-only wait policy at both admission and final version
+// check. Unknown/stale/retirement-pending owners are never cleared or retried.
+export function activeOwnerWaitEvidence(g){
+ const known=new Set(['doGet','doPost','runDailyPortfolioClose1900','runDailyFundValuations',
+  'runPortfolioCloseWatchdog2030','runPendingTradeSnapshotRebuild','runPortfolioHistoricalBackfill2240',
+  'runDeferredFundAfterPortfolioCloseFailure','refreshEtfDividends']);
+ return {activeCount:g.activeCount,
+  writerClasses:[...new Set(g.activeOwners.map(o=>known.has(o?.functionName)?o.functionName:'OTHER'))].sort(),
+  readonlyWaitSafe:g.timeoutRetirementCandidates===0&&g.activeOwners.every(o=>o&&typeof o.functionName==='string'
+   &&Number.isSafeInteger(o.ageMinutes)&&o.ageMinutes>=0&&o.ageMinutes<6
+   &&o.terminalReceiptPresent===false&&o.retirementEligible===false)};
+}
 export function assessGas9295ReleaseState({ledger,gate,status,
  expectedVersion='9.294',requireIdle=true,reportBlockedAutomation=()=>{}}={}){
  if(!['9.294','9.295','9.296','9.297','9.298','9.300','9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309'].includes(expectedVersion))fail('EXPECTED_VERSION_INVALID');
@@ -71,7 +83,8 @@ export function assessGas9295ReleaseState({ledger,gate,status,
    fail('WRITER_GATE_UNVERIFIED');
  // Do not emit owners, trade rows, financial data or the raw revision.
  if(JSON.stringify(g).includes('"token"'))fail('GATE_SECRET_EXPOSED');
- if(requireIdle&&g.activeCount!==0)fail('WRITER_ACTIVE');
+ if(requireIdle&&g.activeCount!==0)
+  throw Object.assign(Error('GAS9295_READONLY_WRITER_ACTIVE'),activeOwnerWaitEvidence(g));
  if(requireIdle&&g.timeoutRetirementCandidates!==0)fail('WRITER_RECONCILIATION_PENDING');
  if(status?.mode!=='READ_ONLY'||status.gasVersionReady!==true
   ||status.triggerReady!==true
@@ -126,7 +139,7 @@ async function request(url,token,action,fetchImpl) {
 }
 
 export async function verifyGas9295ReleaseReadOnly({url,token,
- expectedVersion='9.294',fetchImpl=fetch,reportBlockedAutomation=()=>{}}={}) {
+ expectedVersion='9.294',fetchImpl=fetch,reportBlockedAutomation=()=>{},captureLedger=()=>{}}={}) {
  const endpoint=validateWebAppUrl(url);
  if(typeof token!=='string'||token.length<12)fail('AUTH_MISSING');
  // getSettings is deliberately excluded: it may settle a pending code
@@ -153,6 +166,9 @@ export async function verifyGas9295ReleaseReadOnly({url,token,
     ||verifyGate.writerGate?.activeCount!==0)
    fail('PREFLIGHT_STATE_MOVED');
  }
+ // Capture only within this successful, authenticated proof attempt; the
+ // caller never logs raw rows. Independent physical preview still follows.
+ captureLedger(ledger);
  return summary;
 }
 export async function verifyGas9295PostdeployWithRetry({verify,

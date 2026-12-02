@@ -116,6 +116,8 @@ Check that a timed-out or outdated execution cannot overwrite newer valid result
 
 Avoid redundant locks or additional writer gates when existing controls already protect the same operation correctly.
 
+Reuse a single authenticated ledger response within each release proof attempt. Retain independent physical-sheet comparison, the final version/idle check, and the required authorization. A recent active owner may cause one bounded read-only recheck, not a write retry. Never waive a financial mismatch, clear an owner, or count a pending repair as success.
+
 For read-only operations, do not require financial-write validation unless the change affects a shared dependency.
 
 ## 6. Automation and Recovery
