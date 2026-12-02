@@ -3,13 +3,13 @@ on:
   workflow_dispatch:
     inputs:
       probe:
-        description: 'GAS centralized NH token status (no issuance) or verified night reference in 07:30–08:00 KST'
+        description: 'NH cached token status / 07:30–08:00 reference / 08:00–13:00 read-only probe (no new OAuth)'
         required: true
         default: status
         type: choice
-        options: [status, night]
-  # One independent no-write NH central-auth status read after this
-  # workflow's reviewed self-file update; no schedule or token issuance.
+        options: [status, night, daytime]
+  # One independent no-write NH central-auth status read and same-day
+  # daytime probe when eligible, after reviewed self-file update. No schedule.
   push:
     branches: [main]
     paths: ['.github/workflows/nhplug-readonly-diagnostic.yml']
@@ -35,5 +35,5 @@ jobs:
         env:
           GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
           GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
-          NH_CENTRAL_DIAG_MODE: ${{ github.event_name == 'push' && 'status' || inputs.probe }}
+          NH_CENTRAL_DIAG_MODE: ${{ github.event_name == 'push' && 'daytime' || inputs.probe }}
         run: node scripts/nh-central-diagnostic.mjs

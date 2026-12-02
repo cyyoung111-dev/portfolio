@@ -53,11 +53,13 @@ export function classifyGasHtml(html){
  return 'HTML_UNVERIFIED';
 }
 export async function callNhGasProxy(action,{url=process.env.GAS_WEB_APP_URL,
-  token=process.env.GAS_ACCESS_TOKEN,date,request=fetch,onTransportDiagnostic=()=>{}}={}){
+  token=process.env.GAS_ACCESS_TOKEN,date,request=fetch,onTransportDiagnostic=()=>{},timeoutMs=25000}={}){
  const report=(phase,meta={})=>{
   try{onTransportDiagnostic({kind:'NH_GAS_TRANSPORT',phase,...meta});}catch{}
  };
   if(!['getNhNightProxy','getNhAuthStatusProxy','getNhNightProbe','bootstrapNhTokenOnce20261030'].includes(action)||!token||token.length<12)
+    throw Error('NH_PROXY_CONFIG');
+  if(timeoutMs!==25000&&(timeoutMs!==60000||!['getNhNightProxy','getNhNightProbe'].includes(action)))
     throw Error('NH_PROXY_CONFIG');
   const target=validateGasEndpoint(url);
   const payload=new URLSearchParams({action,accessToken:token,...(date?{date}:{})});
@@ -65,7 +67,7 @@ export async function callNhGasProxy(action,{url=process.env.GAS_WEB_APP_URL,
   try{
     response=await request(target,{method:'POST',
       headers:{'content-type':'application/x-www-form-urlencoded;charset=UTF-8'},
-      body:payload,redirect:'follow',signal:AbortSignal.timeout(25000)});
+      body:payload,redirect:'follow',signal:AbortSignal.timeout(timeoutMs)});
   }catch(error){
     report(error?.name==='TimeoutError'||error?.name==='AbortError'
       ?'FETCH_TIMEOUT':'FETCH_FAILED');
@@ -76,8 +78,8 @@ export async function callNhGasProxy(action,{url=process.env.GAS_WEB_APP_URL,
     throw Error('NH_PROXY_NETWORK_OR_RESPONSE');
   }
   try{body=await response.json();}
-  catch{
-    report('JSON_PARSE_FAILED',classifyTransportResponse(response));
+  catch(error){
+    report(['TimeoutError','AbortError'].includes(error?.name)?'BODY_TIMEOUT':'JSON_PARSE_FAILED',classifyTransportResponse(response));
     throw Error('NH_PROXY_NETWORK_OR_RESPONSE');
   }
   if(body?.status!=='ok'||body?.provider!=='NH'||body.readOnly!==true) {
@@ -93,12 +95,14 @@ export async function callNhGasProxy(action,{url=process.env.GAS_WEB_APP_URL,
   return body;
 }
 export async function fetchNhNightFromGas(date,{now=()=>new Date(),
-  url=process.env.GAS_WEB_APP_URL,token=process.env.GAS_ACCESS_TOKEN,request=fetch,onError=()=>{}}={}){
+  url=process.env.GAS_WEB_APP_URL,token=process.env.GAS_ACCESS_TOKEN,request=fetch,onError=()=>{},
+  earlyPrefetch=false,onTransportDiagnostic=details=>console.log(JSON.stringify({...details,scope:'NIGHT_REFERENCE'}))}={}){
   const instant=now(),kst=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',
     year:'numeric',month:'2-digit',day:'2-digit'}).format(instant);
   if(kst!==date){onError('NH_NIGHT_DATE_MISMATCH');return null;}
   let body;
-  try{body=await callNhGasProxy('getNhNightProxy',{url,token,date,request});}
+  try{body=await callNhGasProxy('getNhNightProxy',{url,token,date,request,onTransportDiagnostic,
+    timeoutMs:earlyPrefetch?60000:25000});}
   catch(error){
     const code=String(error?.message||'');
     onError(/^NH_PROXY_[A-Z0-9_]{1,70}$/.test(code)?code:'NH_NIGHT_SOURCE_UNAVAILABLE');
@@ -141,14 +145,14 @@ export async function fetchNhNightFromGas(date,{now=()=>new Date(),
 
 export async function fetchNhNightProbeFromGas(date,{now=()=>new Date(),
  url=process.env.GAS_WEB_APP_URL,token=process.env.GAS_ACCESS_TOKEN,request=fetch,
- onError=()=>{}}={}){
+ onError=()=>{},onTransportDiagnostic=details=>console.log(JSON.stringify({...details,scope:'DAYTIME_NIGHT_PROBE'}))}={}){
  const instant=now(),p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{
    timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',
    hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(instant).map(x=>[x.type,x.value]));
  const minute=Number(p.hour)*60+Number(p.minute);
  if(date!==p.year+'-'+p.month+'-'+p.day||minute<480||minute>=780)return null;
  let body;
- try{body=await callNhGasProxy('getNhNightProbe',{url,token,date,request});}
+ try{body=await callNhGasProxy('getNhNightProbe',{url,token,date,request,onTransportDiagnostic,timeoutMs:60000});}
  catch(error) {
    const code=String(error?.message||'');
    if(/^NH_PROXY_[A-Z0-9_]{1,70}$/.test(code))onError(code);

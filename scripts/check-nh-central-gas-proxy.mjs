@@ -269,3 +269,52 @@ assert.ok(wf.jobs.deploy.steps.some(x=>x.name==='Activate NH current prices afte
  'current NH activation step must remain available');
 
 console.log('Central NH GAS no-direct-OAuth, date, bearer isolation, workflows PASS');
+
+ // Early capture is the only ordinary reference call allowed the longer
+ // budget. Diagnostics may not mint a token, fake a date or leak payload.
+{
+ const seen=[];
+ assert.equal(await fetchNhNightFromGas('2026-10-30',{now,url,token,earlyPrefetch:true,
+  request:async(_url,opts)=>{
+   assert.ok(opts.signal instanceof AbortSignal);
+   throw Object.assign(Error('private network'),{name:'TimeoutError'});
+  },onTransportDiagnostic:x=>seen.push(x)}),null);
+ assert.deepEqual(seen,[{kind:'NH_GAS_TRANSPORT',phase:'FETCH_TIMEOUT'}]);
+ const bodyTimeout=[];
+ await fetchNhNightFromGas('2026-10-30',{now,url,token,
+  request:async()=>({ok:true,json:async()=>{throw Object.assign(Error('private body'),{name:'AbortError'});}}),
+  onTransportDiagnostic:x=>bodyTimeout.push(x)});
+ assert.equal(bodyTimeout[0].phase,'BODY_TIMEOUT');
+ assert.doesNotMatch(JSON.stringify([seen,bodyTimeout]),/private|TEST-GAS/);
+ const {callNhGasProxy}=await import('./nh-gas-proxy.mjs');
+ await assert.rejects(callNhGasProxy('getNhAuthStatusProxy',{url,token,timeoutMs:60000,
+  request:async()=>assert.fail('auth budget must not change')}),/NH_PROXY_CONFIG/);
+ await assert.rejects(callNhGasProxy('getNhNightProxy',{url,token,timeoutMs:90000,
+  request:async()=>assert.fail('unbounded reference budget')}),/NH_PROXY_CONFIG/);
+}
+{
+ const actualDay='2026-11-03',actualClock=()=>new Date(actualDay+'T11:00:00+09:00');
+ const validDayRef={...ref,tradingDate:actualDay,sourceUpdatedAt:actualDay+'T06:00:00+09:00',
+  receivedAt:actualDay+'T10:59:59+09:00'};
+ for(const [cached,at,expected] of [
+  [true,actualClock,['getNhAuthStatusProxy','getNhNightProbe']],
+  [false,actualClock,['getNhAuthStatusProxy']],
+  [true,()=>new Date(actualDay+'T13:00:00+09:00'),['getNhAuthStatusProxy']],
+  [true,()=>new Date('2026-11-01T11:00:00+09:00'),['getNhAuthStatusProxy']]
+ ]){
+  const actions=[],logLines=[];
+  assert.equal(await runCentralNhDiagnostic({mode:'daytime',now:at,url,token,log:x=>logLines.push(x),
+   request:async(_url,opts)=>{
+    const action=opts.body.get('action');actions.push(action);
+    assert.ok(expected.includes(action),'never bootstrap or use normal capture route in daytime');
+    if(action==='getNhAuthStatusProxy')return {ok:true,json:async()=>({...accepted,tokenCached:cached})};
+    assert.equal(opts.body.get('date'),actualDay);
+    return {ok:true,json:async()=>({status:'ok',provider:'NH',readOnly:true,bearerExposed:false,
+     diagnosticOnly:true,tokenIssued:false,reference:validDayRef})};
+   }}),true);
+  assert.deepEqual(actions,expected);
+  assert.match(logLines.join('\n'),expected.length===2?/REFERENCE_VERIFIED/:/attempted":false/);
+  assert.doesNotMatch(logLines.join('\n'),/TEST-GAS-ACCESS-TOKEN|351.5|KA016C000/);
+ }
+}
+console.log('NH early-only bounded transport and cached-token daytime readback PASS');

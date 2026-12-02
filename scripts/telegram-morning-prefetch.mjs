@@ -69,7 +69,7 @@ export async function collectMorningPrefetch({now=()=>new Date(),
  const reasons=[];
  let ref=null;
  try{ref=await requestNight(date,{now,url:env.GAS_WEB_APP_URL,
-  token:env.GAS_ACCESS_TOKEN,onError:reason=>{
+  token:env.GAS_ACCESS_TOKEN,earlyPrefetch:true,onError:reason=>{
     if(/^NH_(?:NIGHT|PROXY)_[A-Z0-9_]{1,70}$/.test(String(reason)))reasons.push(reason);
   }});
  }catch{reasons.push('NH_NIGHT_SOURCE_UNAVAILABLE');}
