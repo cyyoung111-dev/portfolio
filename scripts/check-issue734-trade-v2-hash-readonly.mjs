@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {inspectPhysicalTradeParity,fetchParityOAuth} from './issue734-trade-source-parity-readonly.mjs';
 import {composeGas9295CodeMasterReusePreview} from './compose-gas9295-code-master-reuse-preview.mjs';
+import {verifyGas9298ReleaseReadOnly} from './gas9298-release-readonly.mjs';
 import {inspectTradeV2RevisionResponse,probeTradeHash,reconstructedRawSourceDigest}
  from './issue734-trade-v2-hash-readonly.mjs';
 
@@ -169,3 +170,69 @@ const captured=await captureTradeEvidence({url,token:secret,fetchImpl:async(dest
 assert.equal(captured.api.trades.length,2);
 assert.deepEqual(captureCalls,['previewTradeLedgerV2Migration','getTrades','previewTradeLedgerV2Migration']);
 console.log('PASS sealed financial evidence roundtrip and read-only capture');
+
+ // Exercise the actual current release wrapper, not just mock its proof.
+ // Physical revision is independent of the reused API response.
+{
+ const version='9.308';
+ const api={...response};delete api.gasVersion;
+ const goodPreview={status:'ok',migrationApplied:false,financeWrites:0,
+  sourceRows:rows.length,assignedIdsNeeded:0,existingIdsPreserved:rows.length,
+  sourceDigest:reconstructedRawSourceDigest(rows),proposedRevision:revision};
+ const trigger={hasClose:true,hasWatchdog:true,hasBackfill:true,hasHistoricalBackfill:true,
+  hasMidnightBackfill:true,hasIntegrityChange:true,hasIntegrityEdit:true,hasLedgerRebuild:true,
+  hasClean:true,hasMortgage:true,hasMorningBackfill:true,
+  closeCount:1,watchdogCount:1,backfillCount:1,historicalBackfillCount:1,
+  midnightBackfillCount:1,morningBackfillCount:1,hasLegacySplitTriggers:false,
+  hasDuplicateCloseTriggers:false,hasDuplicateWatchdogTriggers:false,hasDuplicateBackfillTriggers:false,
+  hasDuplicateHistoricalBackfillTriggers:false,hasDuplicateMidnightBackfillTriggers:false,
+  hasDuplicateMorningBackfillTriggers:false};
+ const healthy={status:'ok',gasVersion:version,automation:{gasVersion:version,
+  overallStatus:'WARNING',trigger,pendingKrxCloseDates:[],tradeLedgerWriteUnverified:false,
+  pendingTradeSnapshotRebuildFrom:'',tradeSnapshotDeferredCount:0,tradeSnapshotDeferredOldestDate:'',
+  tradeSnapshotWorkerLastResult:null,tradeSnapshotWorkerLastBusy:null,
+  tradeSnapshotWorkerTriggerAudit:{scope:'CURRENT_USER',visibleCount:1,clockCount:1,nonClockCount:0,unknownCount:0},
+  closeRun:{state:'COMPLETE',stage:'COMPLETE'},fundAttempt:{state:'DONE'}}};
+ const gate=()=>({status:'ok',gasVersion:version,writerGate:{mode:'OPEN',repairAuthorized:false,
+  activeCount:0,activeOwners:[],expiredUnconfirmedCount:0,timeoutRetirementCandidates:0}});
+ const busy=(ageMinutes=0)=>{const v=gate();v.writerGate.activeCount=1;
+  v.writerGate.activeOwners=[{functionName:'doPost',ageMinutes,terminalReceiptPresent:false,retirementEligible:false}];return v;};
+ function scenario({gates=[gate(),gate()],physical=goodPreview,secondApi=api}={}){
+  const calls=[],waits=[],reports=[];let gateReads=0,ledgerReads=0;
+  const result=verifyGas9298ReleaseReadOnly({url,token:secret,candidateVersion:'9.309',
+    delay:async ms=>waits.push(ms),reportBlockedAutomation:x=>reports.push(x),
+    fetchImpl:async(dest,opt)=>{
+     const action=opt.method==='GET'?new URL(dest).searchParams.get('action'):opt.body.get('action');
+     const auth=opt.method==='GET'?new URL(dest).searchParams.get('accessToken'):opt.body.get('accessToken');
+     calls.push(action+(auth===secret?'':'_AUTH_PROBE'));
+     if(action==='getTrades')return {ok:true,json:async()=>++ledgerReads===1?api:secondApi};
+     if(action==='getWriterGateStatus')return {ok:true,json:async()=>gates[Math.min(gateReads++,gates.length-1)]};
+     if(action==='getAutomationStatus')return {ok:true,json:async()=>auth===secret?healthy:{status:'error',message:'인증 실패'}};
+     if(action==='previewTradeLedgerV2Migration')return {ok:true,json:async()=>physical};
+     assert.fail('unexpected action '+action);
+    }});
+  return {result,calls,waits,reports};
+ }
+ const normal=scenario();
+ const proof=await normal.result;
+ assert.equal(proof.tradeV2HashVerified,true);assert.equal(proof.version,version);
+ assert.deepEqual(normal.calls,['getTrades','getWriterGateStatus','getAutomationStatus_AUTH_PROBE',
+  'getAutomationStatus','previewTradeLedgerV2Migration','getWriterGateStatus']);
+ assert.equal(normal.waits.length,0);
+ assert.doesNotMatch(JSON.stringify(proof),new RegExp(secret+'|'+revision));
+ const changedSameCount=scenario({physical:{...goodPreview,proposedRevision:'0'.repeat(64)}});
+ await assert.rejects(changedSameCount.result,/FINANCIAL_INTEGRITY_UNVERIFIED/);
+ assert.equal(changedSameCount.calls.filter(x=>x==='getTrades').length,1);
+ const recovered=scenario({gates:[busy(),gate(),gate()]});
+ assert.equal((await recovered.result).readbackAttempts,2);
+ assert.deepEqual(recovered.waits,[45000]);assert.equal(recovered.reports[0].phase,'INITIAL_GATE');
+ assert.equal(recovered.calls.filter(x=>x==='getTrades').length,2,'one per fresh proof');
+ const stillBusy=scenario({gates:[busy(),busy()]});
+ await assert.rejects(stillBusy.result,/WRITER_ACTIVE/);assert.deepEqual(stillBusy.waits,[45000]);
+ const stale=scenario({gates:[busy(6)]});
+ await assert.rejects(stale.result,/WRITER_ACTIVE/);assert.deepEqual(stale.waits,[]);
+ const changedAfterWait=scenario({gates:[busy(),gate(),gate()],secondApi:{...api,ledgerRevision:'0'.repeat(64)}});
+ await assert.rejects(changedAfterWait.result,/FINANCIAL_INTEGRITY_UNVERIFIED/);
+ assert.equal(changedAfterWait.calls.filter(x=>x==='getTrades').length,2);
+ console.log('GAS9309 preflight single ledger read + independent physical parity + bounded initial busy recheck PASS');
+}
