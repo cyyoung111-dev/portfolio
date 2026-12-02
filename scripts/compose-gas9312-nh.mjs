@@ -2,7 +2,36 @@ import assert from 'node:assert/strict';
 import {composeGas9311Nh} from './compose-gas9311-nh.mjs';
 
 export function composeGas9312Nh() {
-  const source = composeGas9311Nh();
+  let source = composeGas9311Nh();
+  const nightStart = source.indexOf('function _nhProxyNightReference_(');
+  const nightEnd = source.indexOf('\n// One-time operational bootstrap:', nightStart);
+  assert.ok(nightStart >= 0 && nightEnd > nightStart);
+  const night = source.slice(nightStart, nightEnd);
+  const earlyProbe = night
+    .replace('diagnosticOnly?(kst.minutes<480', 'diagnosticOnly?(kst.minutes<360')
+    .replace('kst.minutes<480||kst.minutes>=780)return', 'kst.minutes<360||kst.minutes>=780)return')
+    .replace("  if(diagnosticOnly&&!_nhValidTokenRecord_(props.getProperty('NHPLUG_AUTH_RECORD_V1'),\n      _nhTokenScope_(creds)))", "  var cachedToken=diagnosticOnly?_nhValidTokenRecord_(props.getProperty('NHPLUG_AUTH_RECORD_V1'),\n      _nhTokenScope_(creds)):null;\n  if(diagnosticOnly&&!cachedToken)")
+    .replaceAll('prior=cache.get(key)', 'prior=diagnosticOnly?null:cache.get(key)')
+    .replace("    try { body=_nhPost_('/krfuture/quote/v1/nightPeriod',{", '    var input={')
+    .replace('    },creds); } catch (error) {', `    };
+    try {
+      if(diagnosticOnly) {
+        if(Number(cachedToken.expiresAt)<=Date.now()+60000)throw Error('NH_PROXY_TOKEN_NOT_CACHED');
+        body=_nhJson_('https://api.nhplug.com:8443/krfuture/quote/v1/nightPeriod',{
+          method:'post',contentType:'application/json; charset=UTF-8',
+          followRedirects:false,muteHttpExceptions:true,
+          headers:{Authorization:'Bearer '+cachedToken.token,'x-client-id':creds.key,'x-client-secret':creds.secret},
+          payload:JSON.stringify({Input_0:input})
+        });
+      } else {
+        body=_nhPost_('/krfuture/quote/v1/nightPeriod',input,creds);
+      }
+    } catch (error) {`)
+    .replace("      if (/^NH_HTTP_", "      if (code==='NH_PROXY_TOKEN_NOT_CACHED') throw error;\n      if (/^NH_HTTP_")
+    .replace('    cache.put(key,JSON.stringify(output)', '    if(!diagnosticOnly)cache.put(key,JSON.stringify(output)')
+    .replace('// Narrow daytime verification after the 06:00 capture.', '// Verify the 06:00 reference after the night session.');
+  assert.notEqual(night, earlyProbe);
+  source = source.slice(0, nightStart) + earlyProbe + source.slice(nightEnd);
   const start = source.indexOf('function handleGetNhCmeQuoteProbe(params)');
   assert.ok(start >= 0);
   const nextFunction = source.indexOf('\nfunction ', start + 1);

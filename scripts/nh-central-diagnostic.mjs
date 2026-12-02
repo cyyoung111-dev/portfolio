@@ -33,7 +33,7 @@ export async function runCentralNhDiagnostic({mode='status',request=fetch,
       year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
       .formatToParts(now()).map(x=>[x.type,x.value]));
     const date=p.year+'-'+p.month+'-'+p.day,minute=Number(p.hour)*60+Number(p.minute);
-    if(minute<480||minute>=780||krxSessionStatus(date)!=='OPEN'){
+    if(minute<360||minute>=780||krxSessionStatus(date)!=='OPEN'){
       log(JSON.stringify({kind:'NH_DAYTIME_READBACK',date,status:'OUTSIDE_VERIFIED_WINDOW',attempted:false,tokenIssued:false}));return true;
     }
     if(!response.tokenCached){

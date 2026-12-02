@@ -1,4 +1,4 @@
-import {composeGas9311Nh} from './compose-gas9311-nh.mjs';
+import {composeGas9312Nh} from './compose-gas9312-nh.mjs';
 import {composeGas9310Operations} from './compose-gas9310-operations.mjs';
 import {composeGas9309FundSnapshotPreview} from './compose-gas9309-fund-snapshot-preview.mjs';
 import {composeGas9308Cme} from './compose-gas9308-cme.mjs';
@@ -78,6 +78,7 @@ const REVIEWED_GAS_SOURCE_BLOBS = Object.freeze({
   // Full-source successor to verified 9.294; only a separately approved
   // manual dispatch with a same-run independent read-only idle gate may publish.
   '9.305': 'ed000678f26f1c3018880b7a556d5fb033328342',
+  '9.312': '0fadbdb10e1820fe73753ded759d49fdfde94350',
   '9.311': 'd47588d9fc1d4f89310e006cc4c938caa68ff132',
   '9.310': '899d8a2df52bbb7831cf7795f1f272f12453468f',
   '9.309': 'e0e495d2fb5c00e5c628c6610d7b08d3408067fe',
@@ -447,7 +448,7 @@ export async function verifyPortfolioReceiptReadOnly(url, accessToken, fetchImpl
 }
 
 async function verifyWebApp(url, accessToken, expectedVersion) {
-  if(['9.300','9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.311'].includes(expectedVersion)){
+  if(['9.300','9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.311','9.312'].includes(expectedVersion)){
     const integrityReadback=await verifyGas9298ReleaseReadOnly({url,token:accessToken,mode:'post',candidateVersion:expectedVersion,
       reportBlockedAutomation:report=>console.log(JSON.stringify(report))});
     return {checked:true,ok:true,gasVersion:expectedVersion,integrityReadback};
@@ -736,7 +737,7 @@ export function summarizeGasReleaseFailure(error,stage) {
 }
 
 // Deployment approval for first stateful gate release is separate from merge.
-export function assertIssue507ManualReleasePermission({version,eventName,approved=false,approved9283=false,approved9284=false,approved9285=false,approved9286=false,approved9287=false,approved9288=false,approved9289=false,approved9290=false,approved9291=false,approved9292=false,approved9293=false,approved9294=false,approved9295=false,approved9296=false,approved9297=false,approved9298=false,approved9300=false,approved9301=false,approved9302=false,approved9303=false,approved9304=false,approved9305=false,approved9306=false,approved9307=false,approved9308=false,approved9309=false,approved9310=false,approved9311=false,dryRun=false,diagnosticOnly=false}={}) {
+export function assertIssue507ManualReleasePermission({version,eventName,approved=false,approved9283=false,approved9284=false,approved9285=false,approved9286=false,approved9287=false,approved9288=false,approved9289=false,approved9290=false,approved9291=false,approved9292=false,approved9293=false,approved9294=false,approved9295=false,approved9296=false,approved9297=false,approved9298=false,approved9300=false,approved9301=false,approved9302=false,approved9303=false,approved9304=false,approved9305=false,approved9306=false,approved9307=false,approved9308=false,approved9309=false,approved9310=false,approved9311=false,approved9312=false,dryRun=false,diagnosticOnly=false}={}) {
   if(dryRun||diagnosticOnly)return;
   if(version==='9.282'&&(eventName!=='workflow_dispatch'||approved!==true))
     throw Error('GAS_9282_EXPLICIT_MANUAL_RELEASE_REQUIRED');
@@ -766,6 +767,7 @@ export function assertIssue507ManualReleasePermission({version,eventName,approve
     throw Error('GAS_9294_EXPLICIT_MANUAL_RELEASE_REQUIRED');
   if(version==='9.309'&&(eventName!=='workflow_dispatch'||approved9309!==true))throw Error('GAS_9309_EXPLICIT_MANUAL_RELEASE_REQUIRED');
   if(version==='9.310'&&(eventName!=='workflow_dispatch'||approved9310!==true))throw Error('GAS_9310_EXPLICIT_MANUAL_RELEASE_REQUIRED');
+  if(version==='9.312'&&(eventName!=='workflow_dispatch'||approved9312!==true))throw Error('GAS_9312_EXPLICIT_MANUAL_RELEASE_REQUIRED');
   if(version==='9.311'&&(eventName!=='workflow_dispatch'||approved9311!==true))throw Error('GAS_9311_EXPLICIT_MANUAL_RELEASE_REQUIRED');
   if(version==='9.308'&&(eventName!=='workflow_dispatch'||approved9308!==true))throw Error('GAS_9308_EXPLICIT_MANUAL_RELEASE_REQUIRED');
   if(version==='9.307'&&(eventName!=='workflow_dispatch'||approved9307!==true))
@@ -961,7 +963,7 @@ export async function deploy() {
   const perf9294 = process.env.GAS_9294_CLOSE_OWNER_NAV === 'true';
   const perf9296 = process.env.GAS_9296_TRADE_UTF8 === 'true';
   const snapshot9309 = process.env.GAS_9309_FUND_SNAPSHOT === 'true';
-  const nh9311 = process.env.GAS_9311_NH === 'true';
+  const nh9312 = process.env.GAS_9312_NH === 'true';
   const operations9310 = process.env.GAS_9310_OPERATIONS === 'true';
   const cme9308 = process.env.GAS_9308_CME === 'true';
   const portfolio9307 = process.env.GAS_9307_PORTFOLIO === 'true';
@@ -975,11 +977,11 @@ export async function deploy() {
   const finance9298 = process.env.GAS_9298_NH_FINANCIAL_INCOME === 'true';
   const perf9297 = process.env.GAS_9297_NAV_TWO_STAGE === 'true';
   const perf9295 = process.env.GAS_9295_PRICE_MASTER_REUSE === 'true';
-  if (Number(fund9287)+Number(trade9288)+Number(perf9289)+Number(perf9290)+Number(perf9291)+Number(perf9292)+Number(perf9293)+Number(perf9294)+Number(perf9295)+Number(perf9296)+Number(perf9297)+Number(finance9298)+Number(integrated9300)+Number(diagnostic9301)+Number(diagnostic9302)+Number(diagnostic9303)+Number(diagnostic9304)+Number(diagnostic9305)+Number(nav9306)+Number(portfolio9307)+Number(cme9308)+Number(snapshot9309)+Number(operations9310)+Number(nh9311)>1)
+  if (Number(fund9287)+Number(trade9288)+Number(perf9289)+Number(perf9290)+Number(perf9291)+Number(perf9292)+Number(perf9293)+Number(perf9294)+Number(perf9295)+Number(perf9296)+Number(perf9297)+Number(finance9298)+Number(integrated9300)+Number(diagnostic9301)+Number(diagnostic9302)+Number(diagnostic9303)+Number(diagnostic9304)+Number(diagnostic9305)+Number(nav9306)+Number(portfolio9307)+Number(cme9308)+Number(snapshot9309)+Number(operations9310)+Number(nh9312)>1)
     throw Error('GAS_RELEASE_CANDIDATES_MUTUALLY_EXCLUSIVE');
   if (trade9288 && !dryRun && process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch')
     throw Error('GAS_9288_EXPLICIT_MANUAL_RELEASE_REQUIRED');
-  const source = nh9311 ? composeGas9311Nh() : operations9310 ? composeGas9310Operations() : snapshot9309 ? composeGas9309FundSnapshotPreview().candidate : cme9308 ? composeGas9308Cme() : portfolio9307 ? composeGas9307Portfolio() : nav9306
+  const source = nh9312 ? composeGas9312Nh() : operations9310 ? composeGas9310Operations() : snapshot9309 ? composeGas9309FundSnapshotPreview().candidate : cme9308 ? composeGas9308Cme() : portfolio9307 ? composeGas9307Portfolio() : nav9306
     ? composeGas9306NavRefreshPreview().candidate
     : diagnostic9305
     ? composeGas9305NhAccountScopePreview().candidate
@@ -1018,7 +1020,7 @@ export async function deploy() {
     : fund9287
       ? composeFundSnapshot9287SourcePreview().candidate
       : fs.readFileSync(SOURCE_PATH, 'utf8');
-  if (fund9287 || trade9288 || perf9289 || perf9290 || perf9291 || perf9292 || perf9293 || perf9294 || perf9295 || perf9296 || perf9297 || finance9298 || integrated9300 || diagnostic9301 || diagnostic9302 || diagnostic9303 || diagnostic9304 || diagnostic9305 || nav9306 || portfolio9307 || cme9308 || snapshot9309 || operations9310 || nh9311) assertGasReleaseReady(source); // exact candidate blob even in dry-run
+  if (fund9287 || trade9288 || perf9289 || perf9290 || perf9291 || perf9292 || perf9293 || perf9294 || perf9295 || perf9296 || perf9297 || finance9298 || integrated9300 || diagnostic9301 || diagnostic9302 || diagnostic9303 || diagnostic9304 || diagnostic9305 || nav9306 || portfolio9307 || cme9308 || snapshot9309 || operations9310 || nh9312) assertGasReleaseReady(source); // exact candidate blob even in dry-run
   // Do not publish a partial or unpinned GAS version, including on automatic main-push deploy.
   // Dry runs remain available for investigating deployment credentials.
   const expectedVersion = dryRun ? extractExpectedGasVersion(source) : assertGasReleaseReady(source);
@@ -1048,7 +1050,7 @@ export async function deploy() {
     approved9304:process.env.GAS_9304_RELEASE_APPROVAL==='true',
     approved9305:process.env.GAS_9305_RELEASE_APPROVAL==='true',
     approved9309:process.env.GAS_9309_RELEASE_APPROVAL==='true',
-    approved9311:process.env.GAS_9311_RELEASE_APPROVAL==='true',
+    approved9312:process.env.GAS_9312_RELEASE_APPROVAL==='true',
     approved9310:process.env.GAS_9310_RELEASE_APPROVAL==='true',
     approved9308:process.env.GAS_9308_RELEASE_APPROVAL==='true',
     approved9307:process.env.GAS_9307_RELEASE_APPROVAL==='true',
@@ -1124,7 +1126,7 @@ export async function deploy() {
   });
   if(expectedVersion==='9.309' && process.env.GAS_DEPLOY_DIAGNOSTIC_ONLY!=='true' && (releaseState.published.version!=='9.308'||process.env.GAS_9309_LIVE_PREFLIGHT_VERIFIED!=='true'))throw Error('GAS_9309_PUBLISHED_VERSION_OR_IDLE_GATE_UNVERIFIED');
   if(expectedVersion==='9.310' && process.env.GAS_DEPLOY_DIAGNOSTIC_ONLY!=='true' && (releaseState.published.version!=='9.309'||process.env.GAS_9310_LIVE_PREFLIGHT_VERIFIED!=='true'))throw Error('GAS_9310_PUBLISHED_VERSION_OR_IDLE_GATE_UNVERIFIED');
-  if(expectedVersion==='9.311' && process.env.GAS_DEPLOY_DIAGNOSTIC_ONLY!=='true' && (releaseState.published.version!=='9.310'||process.env.GAS_9311_LIVE_PREFLIGHT_VERIFIED!=='true'))throw Error('GAS_9311_PUBLISHED_VERSION_OR_IDLE_GATE_UNVERIFIED');
+  if(expectedVersion==='9.312' && process.env.GAS_DEPLOY_DIAGNOSTIC_ONLY!=='true' && (releaseState.published.version!=='9.311'||process.env.GAS_9312_LIVE_PREFLIGHT_VERIFIED!=='true'))throw Error('GAS_9312_PUBLISHED_VERSION_OR_IDLE_GATE_UNVERIFIED');
   if(expectedVersion==='9.308' && process.env.GAS_DEPLOY_DIAGNOSTIC_ONLY!=='true' && (releaseState.published.version!=='9.307'||process.env.GAS_9308_LIVE_PREFLIGHT_VERIFIED!=='true'))throw Error('GAS_9308_PUBLISHED_VERSION_OR_IDLE_GATE_UNVERIFIED');
   assertGas9307Prerequisites({version:expectedVersion,publishedVersion:releaseState.published.version,
     liveIdleVerified:process.env.GAS_9307_LIVE_PREFLIGHT_VERIFIED==='true',diagnosticOnly:process.env.GAS_DEPLOY_DIAGNOSTIC_ONLY==='true'});
@@ -1243,7 +1245,7 @@ export async function deploy() {
   stage='WEBAPP_VERIFY';
   const webAppCheck = await verifyWebApp(webAppUrl, env('GAS_ACCESS_TOKEN', { required: false }), expectedVersion);
   stage='AUTOMATION_VERIFY';
-  if(['9.298','9.300','9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.311'].includes(expectedVersion)){
+  if(['9.298','9.300','9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.311','9.312'].includes(expectedVersion)){
    console.log(JSON.stringify(webAppCheck.integrityReadback));
   }else if(expectedVersion==='9.297'){
    console.log(JSON.stringify(webAppCheck.navReadback));

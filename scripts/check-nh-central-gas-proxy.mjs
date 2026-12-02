@@ -297,6 +297,8 @@ console.log('Central NH GAS no-direct-OAuth, date, bearer isolation, workflows P
  const validDayRef={...ref,tradingDate:actualDay,sourceUpdatedAt:actualDay+'T06:00:00+09:00',
   receivedAt:actualDay+'T10:59:59+09:00'};
  for(const [cached,at,expected] of [
+  [true,()=>new Date(actualDay+'T05:59:59+09:00'),['getNhAuthStatusProxy']],
+  [true,()=>new Date(actualDay+'T06:00:00+09:00'),['getNhAuthStatusProxy','getNhNightProbe']],
   [true,actualClock,['getNhAuthStatusProxy','getNhNightProbe']],
   [false,actualClock,['getNhAuthStatusProxy']],
   [true,()=>new Date(actualDay+'T13:00:00+09:00'),['getNhAuthStatusProxy']],
