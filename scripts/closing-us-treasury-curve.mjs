@@ -35,11 +35,11 @@ export function parseTreasuryFredCsv(id,expected,source){
 }
 // H.15 rates are published one US business day after their observation.
 // Accept only the requested completed session or its immediately preceding
-// US weekday; retain the observed date and never call the older row current.
+// US bond-market session; retain the observed date and never call the older row current.
 export function treasuryPublishedDates(date){
- const expected=expectedMorningDate('SPX',date);
+ const expected=expectedMorningDate('UST10Y',date);
  if(!expected)return [];
- const prior=expectedMorningDate('SPX',expected);
+ const prior=expectedMorningDate('UST10Y',expected);
  return prior?[expected,prior]:[expected];
 }
 export function verifyTreasuryCurve(date,rows=[]){

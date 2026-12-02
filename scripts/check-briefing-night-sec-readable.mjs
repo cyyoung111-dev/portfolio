@@ -15,6 +15,10 @@ const baseline={source:'KRX_OFFICIAL',status:'FINAL',priceType:'SETTLEMENT',
  contract:'KA0161200',contractMonth:'2026-12',tradingDate:prior,value:836.55};
 const diff=verifiedK200NightChange(ref,baseline,{date});
 assert.equal(diff.points,16.4);
+const monday='2026-11-16';
+const mondayRef={...ref,tradingDate:monday,sourceUpdatedAt:monday+'T06:00:00+09:00'};
+assert.equal(verifiedK200NightChange(mondayRef,{...baseline,tradingDate:'2026-11-13'},{date:monday}).points,16.4);
+assert.equal(verifiedK200NightChange(mondayRef,{...baseline,tradingDate:'2026-11-15'},{date:monday}),null);
 assert.ok(Math.abs(diff.percent-16.4/836.55*100)<1e-9);
 assert.match(formatK200NightChange(diff),/\+16\.40pt/);
 assert.match(formatK200NightChange(diff),/KRX/);
