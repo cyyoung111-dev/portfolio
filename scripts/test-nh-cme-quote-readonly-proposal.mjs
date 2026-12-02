@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {composeGas9306NavRefreshPreview} from './compose-gas9306-nav-refresh-preview.mjs';
-import {probeNhCmeQuoteContract,assessNhCmeQuoteContract} from './nh-cme-quote-proxy-proposal.mjs';
+import {probeNhCmeQuoteContract,assessNhCmeQuoteContract,reconcileNhCmeSettlement} from './nh-cme-quote-proxy-proposal.mjs';
 
 const extension=fs.readFileSync(new URL('./nh-cme-quote-readonly-proposal.gs',import.meta.url),'utf8');
 const {candidate:parent,manifest}=composeGas9306NavRefreshPreview();
@@ -111,3 +111,17 @@ assert.deepEqual(candidateReport.rows.map(row=>row.invalidFields),Array(4).fill(
 candidateBad.result.results[0].invalidFields.push(fakeSecret);
 assert.throws(()=>assessNhCmeQuoteContract(candidateBad.result,master,date),/RESPONSE_UNVERIFIED/);
 assert.equal(assessNhCmeQuoteContract(simulate({handler:candidateHandler}).result,master,date).shapeVerified,4);
+
+for(const [id,last,price,tick,change,rate] of [
+ ['ES',7407.75,7415.25,.25,-7.5,-.1],
+ ['NQ',27378.25,27563.25,.25,-185,-.67],
+ ['YM',51209,50980,1,229,.45],
+ ['RTY',2782.6,2771.1,.1,11.5,.41],
+]){
+ const quote={last,minimumTick:tick,adjustValue:1,reportedChange:change,reportedPercent:rate};
+ const settlement={date:'20261201',price};
+ assert.equal(reconcileNhCmeSettlement(id,quote,settlement).points,change);
+ assert.equal(reconcileNhCmeSettlement(id,{...quote,reportedChange:change+tick},settlement),null);
+ assert.equal(reconcileNhCmeSettlement(id,{...quote,reportedPercent:rate+.01},settlement),null);
+ assert.equal(reconcileNhCmeSettlement(id,quote,{...settlement,price:price+.005}),null);
+}
