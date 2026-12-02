@@ -141,8 +141,8 @@ assert.deepEqual(oneShotOn.push.branches,['main']);
 assert.deepEqual(oneShotOn.push.paths,['.github/workflows/gas-production-inventory-readonly.yml']);
 assert.equal(oneShotOn.schedule,undefined);
 assert.equal(job.if,"github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.run_attempt <= 3");
-assert.equal(oneShotOn.workflow_dispatch.inputs.verify_9304.default,false);
-assert.equal(oneShotOn.workflow_dispatch.inputs.verify_9304.type,'boolean');
+assert.equal(oneShotOn.workflow_dispatch.inputs.verify_9309.default,false);
+assert.equal(oneShotOn.workflow_dispatch.inputs.verify_9309.type,'boolean');
 const mainStep=job.steps.find(s=>s.name==='Verify current main before release preflight or rerun');
 assert(mainStep);
 assert.match(mainStep.run,/assertCurrentMainRelease/);
@@ -152,21 +152,24 @@ assert(job.steps.indexOf(mainStep)<job.steps.findIndex(s=>s.run?.includes('issue
 assert.equal(job.environment,'portfolio-production-gas');
 assert.equal(job.concurrency.group,'gas-production-deploy');
 const preStep=job.steps.find(s=>s.id==='finance_preflight');
-const dryStep=job.steps.find(s=>s.name==='GAS 9.304 NH diagnostic dry-run only (no production code write)');
+const dryStep=job.steps.find(s=>s.name==='GAS 9.309 fund snapshot dry-run only (no production code write)');
 assert(preStep&&dryStep);
-assert.equal(preStep.if,"github.event_name == 'push' || inputs.verify_9304 == true");
-assert.equal(dryStep.if,"github.event_name == 'push' || inputs.verify_9304 == true");
+assert.equal(preStep.if,"github.event_name == 'push' || inputs.verify_9309 == true");
+assert.equal(dryStep.if,"github.event_name == 'push' || inputs.verify_9309 == true");
 assert.equal(mainStep.if,preStep.if);
 assert.equal(job.steps[0].with.ref,'${{ github.sha }}');
 assert.equal(job.steps[0].with['persist-credentials'],false);
 assert.equal(dryStep.env.GAS_DEPLOY_DRY_RUN,'true');
-assert.equal(dryStep.env.GAS_9304_RELEASE_APPROVAL,'false');
-assert.match(dryStep.env.GAS_9304_LIVE_PREFLIGHT_VERIFIED,/finance_preflight\.outputs\.verified/);
+assert.equal(dryStep.env.GAS_9309_FUND_SNAPSHOT,'true');
+assert.equal(preStep.run,'node scripts/gas9298-release-readonly.mjs pre 9.309');
+assert.equal(Object.hasOwn(dryStep.env,'GAS_9309_RELEASE_APPROVAL'),true);
+assert.equal(dryStep.env.GAS_9309_RELEASE_APPROVAL,'false');
+assert.match(dryStep.env.GAS_9309_LIVE_PREFLIGHT_VERIFIED,/finance_preflight\.outputs\.verified/);
 assert.equal(dryStep.run,'node scripts/deploy-gas.mjs');
 assert.equal(preStep['continue-on-error'],undefined);
 assert(job.steps.findIndex(s=>s.run?.includes('issue507-deployment-inventory-readonly.mjs'))<job.steps.indexOf(preStep));
 assert(job.steps.indexOf(preStep)<job.steps.indexOf(dryStep));
-console.log('PASS: protected current-main 9.298 dry-run, bounded operator reruns, explicit production approval remains separate');
+console.log('PASS: protected current-main 9.309 dry-run, bounded operator reruns, explicit production approval remains separate');
 
 {
  const deploySource=fs.readFileSync('scripts/deploy-gas.mjs','utf8');
@@ -186,7 +189,7 @@ console.log('PASS: 9.298 blocker evidence wired and existing in-deploy post-read
  assert.doesNotMatch(jsonOk,/gasVersion\s*:/);
  const gate=version=>({status:'ok',gasVersion:version,writerGate:{mode:'OPEN',activeCount:0,activeOwners:[],repairAuthorized:false,timeoutRetirementCandidates:0}});
  const readState=async v=>state(v),readHash=async()=>hashes('UNSPECIFIED');
- for(const [mode,candidateVersion,version] of [['pre','9.298','9.297'],['post','9.298','9.298'],['pre','9.300','9.297'],['post','9.300','9.300'],['pre','9.301','9.300'],['post','9.301','9.301'],['pre','9.302','9.301'],['post','9.302','9.302'],['pre','9.303','9.302'],['post','9.303','9.303'],['pre','9.304','9.303'],['post','9.304','9.304']]){
+ for(const [mode,candidateVersion,version] of [['pre','9.298','9.297'],['post','9.298','9.298'],['pre','9.300','9.297'],['post','9.300','9.300'],['pre','9.301','9.300'],['post','9.301','9.301'],['pre','9.302','9.301'],['post','9.302','9.302'],['pre','9.303','9.302'],['post','9.303','9.303'],['pre','9.304','9.303'],['post','9.304','9.304'],['pre','9.309','9.308'],['post','9.309','9.309']]){
   let order=[];
   const result=await readGas9298ReleaseProof({mode,candidateVersion,
    readState:async v=>{order.push('state');assert.equal(v,version);return state(v)},
