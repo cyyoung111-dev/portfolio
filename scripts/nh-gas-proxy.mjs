@@ -150,7 +150,7 @@ export async function fetchNhNightProbeFromGas(date,{now=()=>new Date(),
    timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',
    hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(instant).map(x=>[x.type,x.value]));
  const minute=Number(p.hour)*60+Number(p.minute);
- if(date!==p.year+'-'+p.month+'-'+p.day||minute<480||minute>=780)return null;
+ if(date!==p.year+'-'+p.month+'-'+p.day||minute<360||minute>=780)return null;
  let body;
  try{body=await callNhGasProxy('getNhNightProbe',{url,token,date,request,onTransportDiagnostic,timeoutMs:60000});}
  catch(error) {

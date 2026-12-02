@@ -27,13 +27,13 @@ export async function runCentralNhDiagnostic({mode='status',request=fetch,
       throw Error('NH_PROXY_STATUS_INVALID');
     log('NH_CENTRAL STATUS_OK TOKEN_CACHED_'+(response.tokenCached?'YES':'NO')+' NO_NH_OAUTH_REQUEST');
     if(mode==='status')return true;
-    // Only the existing same-day 08:00–13:00 diagnostic route, with cached
+    // Only the existing same-day 06:00–13:00 diagnostic route, with cached
     // token. No bootstrap, historical replay, artifact, finance or Telegram.
     const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Seoul',
       year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
       .formatToParts(now()).map(x=>[x.type,x.value]));
     const date=p.year+'-'+p.month+'-'+p.day,minute=Number(p.hour)*60+Number(p.minute);
-    if(minute<480||minute>=780||krxSessionStatus(date)!=='OPEN'){
+    if(minute<360||minute>=780||krxSessionStatus(date)!=='OPEN'){
       log(JSON.stringify({kind:'NH_DAYTIME_READBACK',date,status:'OUTSIDE_VERIFIED_WINDOW',attempted:false,tokenIssued:false}));return true;
     }
     if(!response.tokenCached){

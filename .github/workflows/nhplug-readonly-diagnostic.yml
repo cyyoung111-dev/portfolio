@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       probe:
-        description: 'NH cached token status / 07:30–08:00 reference / 08:00–13:00 read-only probe / CME quote contract (no new OAuth)'
+        description: 'NH cached token status / 07:30–08:00 reference / 06:00–13:00 read-only probe / CME quote contract (no new OAuth)'
         required: true
         default: status
         type: choice
