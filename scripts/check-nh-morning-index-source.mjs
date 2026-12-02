@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {readNhMorningIndexes} from './nh-morning-index-source.mjs';
+import {collectNhIndexPrefetch,loadPrefetchedNhIndexes} from './telegram-morning-prefetch.mjs';
 import {collectMorningSeries,formatFullMorningBriefing} from './telegram-morning-report.mjs';
 import {mergeMorningSourceRows,NH_ONLY_INDEX_SYMBOLS} from './telegram-morning-master.mjs';
 import {runTelegramMorning} from './telegram-morning-briefing.mjs';
@@ -204,3 +205,51 @@ assert.deepEqual(await readNhMorningIndexes(day,{url:'https://example.com/exec',
  token:'TEST-GAS-ACCESS',fetchImpl:async()=>{throw Error('UNEXPECTED_REQUEST');}}),[]);
 assert.deepEqual(await readNhMorningIndexes(day,{url,token:'',fetchImpl:async()=>{throw Error('UNEXPECTED_REQUEST');}}),[]);
 console.log('NH morning: centralized GAS, dated sources, three-series priority, skip duplicate Yahoo, spoof/stale fallback PASS');
+
+ // Early-arm source capture uses the same authenticated reader and a single
+ // cold-cache read, then avoids duplicate live delivery requests.
+const prefetchEnv={GITHUB_REPOSITORY:'cyyoung111-dev/portfolio',GITHUB_REF:'refs/heads/main',
+ GITHUB_RUN_ATTEMPT:'1',GITHUB_EVENT_NAME:'schedule',GITHUB_RUN_ID:'123456',
+ GAS_WEB_APP_URL:url,GAS_ACCESS_TOKEN:'TEST-GAS-ACCESS'};
+const earlyEvent={schedule:'20 22 * * 0-4',repository:{full_name:prefetchEnv.GITHUB_REPOSITORY}};
+const earlyClock=t=>()=>new Date(day+'T'+t+'+09:00');
+let savedIndexFile='',earlyRequests=0;
+const early=await collectNhIndexPrefetch({now:earlyClock('07:31:00'),env:prefetchEnv,event:earlyEvent,
+ reader:(date,options)=>readNhMorningIndexes(date,{...options,onDiagnostic:()=>{},
+  fetchImpl:async(_url,{body})=>{
+   earlyRequests++;assert.equal(body.get('fresh'),'0');return {ok:true,json:async()=>validPayload()};
+  }}),
+ mkdir:()=>{},writeFile:(path,contents,opts)=>{
+  assert.equal(path,'.telegram-runtime/nh-index-prefetch.json');assert.equal(opts.flag,'wx');savedIndexFile=contents;
+ }});
+assert.equal(early.status,'INDEX_PREFETCH_VERIFIED');assert.equal(early.verified,3);assert.equal(earlyRequests,1);
+const load=(contents=savedIndexFile,runId='123456',at='07:40:00')=>loadPrefetchedNhIndexes(day,{
+ runId,now:earlyClock(at),readFile:()=>contents});
+const retained=load();assert.equal(retained.length,3);
+const reuse=await readNhMorningIndexes(day,{url,token:'TEST-GAS-ACCESS',initialRows:retained,
+ fetchImpl:async()=>assert.fail('verified early capture must avoid delivery GAS call')});
+assert.deepEqual(reuse,nh);
+assert.deepEqual(load(savedIndexFile,'999999'),[]);
+assert.deepEqual(load(savedIndexFile,'123456','07:39:59'),[]);
+assert.deepEqual(load(savedIndexFile,'123456','08:10:00'),[]);
+for(const mutate of [x=>x.date='2026-10-29',x=>x.receivedAt=day+'T07:39:01+09:00',
+ x=>x.rows[0].source='YAHOO_FINANCE',x=>x.rows[0].changePercent+=1,x=>x.rows.push(x.rows[0])]){
+ const body=JSON.parse(savedIndexFile);mutate(body);assert.deepEqual(load(JSON.stringify(body)),[]);
+}
+let lateCalls=0;
+const late=await collectNhIndexPrefetch({now:earlyClock('07:37:00'),env:prefetchEnv,event:earlyEvent,
+ reader:async()=>{lateCalls++;return nh;},mkdir:()=>{},writeFile:()=>assert.fail('late write')});
+assert.equal(lateCalls,0);assert.notEqual(late.status,'INDEX_PREFETCH_VERIFIED');
+const partialSeed=await readNhMorningIndexes(day,{url,token:'TEST-GAS-ACCESS',initialRows:retained.slice(0,2),
+ onDiagnostic:()=>{},fetchImpl:async()=>{const e=Error('private transport');e.name='TimeoutError';throw e;}});
+assert.deepEqual(partialSeed,nh.slice(0,2),'verified early partial survives delivery transport failure');
+const transport=[];
+await readNhMorningIndexes(day,{url,token:'TEST-GAS-ACCESS',prefetch:true,onDiagnostic:x=>transport.push(x),
+ fetchImpl:async()=>{const e=Error('private error never logged');e.name='TimeoutError';throw e;}});
+assert.equal(transport.length,1);assert.equal(transport[0].failurePhase,'FETCH_TIMEOUT');
+assert.equal(transport[0].freshMode,'0');assert.ok(!JSON.stringify(transport).includes('private error'));
+const parse=[];
+await readNhMorningIndexes(day,{url,token:'TEST-GAS-ACCESS',prefetch:true,onDiagnostic:x=>parse.push(x),
+ fetchImpl:async()=>({ok:true,json:async()=>{throw Error('private payload');}})});
+assert.equal(parse[0].failurePhase,'JSON_PARSE_FAILED');
+console.log('NH early-arm exact-session prefetch, no duplicate delivery read, partial retention and transport evidence PASS');

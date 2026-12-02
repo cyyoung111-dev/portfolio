@@ -8,6 +8,7 @@ import {armedKstClock,authorizeArmedDelivery} from './telegram-punctual-arm.mjs'
 import {fetchNhNightFromGas} from './nh-gas-proxy.mjs';
 import {validateNhNight} from './nh-night-reference.mjs';
 import {nightAuthStatus} from './nh-morning-capture.mjs';
+import {readNhMorningIndexes,validatePrefetchedNhIndexRows} from './nh-morning-index-source.mjs';
 
 export const PREFETCH_PATH='.telegram-runtime/nh-night-prefetch.json';
 const HOUR=60*60000;
@@ -101,6 +102,46 @@ export async function collectMorningPrefetch({now=()=>new Date(),
   return {status:'PREFETCH_VERIFIED',date};
  }catch{return {status:'PREFETCH_FILE_UNVERIFIED'};}
 }
+// Use the already-running early-arm job. No additional cron, credentials,
+// provider fallback or delivery claim. The local file is usable only by the
+// same dated Actions run; no historical cache or downloaded artifact.
+export const INDEX_PREFETCH_PATH='.telegram-runtime/nh-index-prefetch.json';
+export async function collectNhIndexPrefetch({now=()=>new Date(),env=process.env,event,
+ reader=readNhMorningIndexes,writeFile=fs.writeFileSync,mkdir=fs.mkdirSync,path=INDEX_PREFETCH_PATH}={}){
+ const at=now(),check=prefetchAdmission({now:at,env,event}),runId=String(env.GITHUB_RUN_ID||'');
+ if(!check.allowed||!/^\d{1,24}$/.test(runId))return {status:'INDEX_PREFETCH_NOT_ADMITTED'};
+ const date=check.date,start=Date.parse(date+'T07:30:00+09:00'),stop=Date.parse(date+'T07:39:00+09:00');
+ if(at.getTime()<start||at.getTime()>=Date.parse(date+'T07:37:00+09:00'))
+  return {status:'INDEX_PREFETCH_OUTSIDE_WINDOW'};
+ let rows=[];
+ try{rows=validatePrefetchedNhIndexRows(date,await reader(date,{url:env.GAS_WEB_APP_URL,
+  token:env.GAS_ACCESS_TOKEN,prefetch:true}));}catch{}
+ const received=now();
+ if(!rows.length||!Number.isFinite(received.getTime())||received.getTime()<at.getTime()
+   ||received.getTime()>=stop)return {status:'INDEX_PREFETCH_UNVERIFIED',verified:0};
+ try{
+  mkdir('.telegram-runtime',{recursive:true});
+  writeFile(path,JSON.stringify({date,runId,receivedAt:received.toISOString(),rows}),{mode:0o600,flag:'wx'});
+  return {status:'INDEX_PREFETCH_VERIFIED',verified:rows.length};
+ }catch{return {status:'INDEX_PREFETCH_FILE_UNVERIFIED',verified:0};}
+}
+export function loadPrefetchedNhIndexes(date,{now=()=>new Date(),runId=process.env.GITHUB_RUN_ID,
+ path=INDEX_PREFETCH_PATH,readFile=fs.readFileSync}={}){
+ try{
+  if(!/^\d{1,24}$/.test(String(runId||'')))return [];
+  const at=now(),clock=armedKstClock(at);
+  if(clock?.date!==date||clock.minutes<460||clock.minutes>=490)return [];
+  const raw=readFile(path,'utf8');
+  if(typeof raw!=='string'||raw.length>3000)return [];
+  const body=JSON.parse(raw);
+  if(!body||Object.keys(body).sort().join(',')!=='date,receivedAt,rows,runId'
+   ||body.date!==date||body.runId!==String(runId))return [];
+  const received=Date.parse(body.receivedAt);
+  if(!Number.isFinite(received)||received<Date.parse(date+'T07:30:00+09:00')
+   ||received>=Date.parse(date+'T07:39:00+09:00')||received>at.getTime())return [];
+  return validatePrefetchedNhIndexRows(date,body.rows);
+ }catch{return [];}
+}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   const event=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
@@ -109,5 +150,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
    fs.appendFileSync(process.env.GITHUB_OUTPUT,'date='+r.date+'\n');
   console.log(JSON.stringify({kind:'NH_MORNING_PREFETCH',status:r.status,
    reason:r.reason||null,authStatus:r.authStatus||null,date:r.date||null}));
+  const indexes=await collectNhIndexPrefetch({event});
+  console.log(JSON.stringify({kind:'NH_MORNING_INDEX_PREFETCH',...indexes}));
  }catch{console.log(JSON.stringify({kind:'NH_MORNING_PREFETCH',status:'PREFETCH_EXECUTION_UNVERIFIED'}));}
 }

@@ -9,8 +9,29 @@ const VERIFIED=Object.freeze([
   {id:'NASDAQ',type:'NASDAQ',code:'COMP'},
   {id:'NDX',type:'NASDAQ100',code:'NDX'},
 ]);
+// Same-run prefetch is already validated against exact NH daily sessions by
+// this reader. Revalidate its public row shape before accepting local reuse.
+export function validatePrefetchedNhIndexRows(date,rows){
+ const expected=expectedMorningDate('SPX',date);
+ if(!expected||expected>=date||!Array.isArray(rows)||rows.length>VERIFIED.length)return [];
+ const seen=new Set(),accepted=[];
+ for(const r of rows){
+  const info=MORNING_SERIES.find(x=>VERIFIED.some(v=>v.id===x.id)&&x.symbol===r?.symbol);
+  if(!info||seen.has(r.symbol)||r.label!==info.label||r.date!==expected
+   ||r.source!=='NH_INDEX_DAILY'||!Number.isFinite(r.value)||r.value<=0
+   ||!Number.isFinite(r.previousClose)||r.previousClose<=0
+   ||!Number.isFinite(r.changePercent)
+   ||Math.abs(r.changePercent-(r.value/r.previousClose-1)*100)>1e-9
+   ||Object.keys(r).some(k=>!['label','symbol','date','value','previousClose','changePercent','source'].includes(k)))
+   return [];
+  seen.add(r.symbol);
+  accepted.push({label:info.label,symbol:r.symbol,date:r.date,value:r.value,
+   previousClose:r.previousClose,changePercent:r.changePercent,source:r.source});
+ }
+ return accepted;
+}
 export async function readNhMorningIndexes(date,{url,token,fetchImpl=fetch,
- onDiagnostic=details=>console.log(JSON.stringify(details))}={}){
+ prefetch=false,initialRows=[],onDiagnostic=details=>console.log(JSON.stringify(details))}={}){
  // Emit only fixed enums and public index IDs. Never log response bodies,
  // request tokens, endpoint URLs, live prices or private GAS error strings.
  const audit=(status,details={})=>{
@@ -29,17 +50,36 @@ export async function readNhMorningIndexes(date,{url,token,fetchImpl=fetch,
     from:from.toISOString().slice(0,10),to:expected,fresh:'0'});
   // Cached NH index history can lag the prior US close. Refresh only missing
   // verified series; both responses pass identical source/date checks.
-  const best=new Map();
+  const best=new Map(validatePrefetchedNhIndexRows(date,initialRows).map(r=>[r.symbol,r]));
   const accepted=()=>VERIFIED.map(({id})=>best.get(MORNING_SERIES.find(x=>x.id===id)?.symbol)).filter(Boolean);
-  for(const freshMode of ['0','1']){
+  if(best.size===VERIFIED.length){
+   audit('PREFETCH_VERIFIED',{verified:VERIFIED.map(x=>x.id),expectedDate:expected});
+   return accepted();
+  }
+  // The existing protected historical NH readback uses a 90s budget.
+  // Use that budget once BEFORE 07:40, never extend the delivery-time budget.
+  // Normal delivery retains its bounded cached/fresh recovery.
+  for(const freshMode of prefetch?['0']:['0','1']){
    body.set('fresh',freshMode);
+   const started=Date.now();
+   const elapsed=()=>Math.max(0,Math.min(120000,Date.now()-started));
+   let response,data;
    try{
-    const response=await fetchImpl(endpoint,{method:'POST',
+    response=await fetchImpl(endpoint,{method:'POST',
       headers:{'content-type':'application/x-www-form-urlencoded;charset=UTF-8'},
-      body,redirect:'follow',signal:AbortSignal.timeout(17000)});
-    if(!response.ok){audit('HTTP_UNAVAILABLE',{freshMode});continue;}
-    const data=await response.json();
-    if(data?.status!=='ok'||!data.series||!data.seriesMeta){audit('GAS_RESPONSE_INVALID',{freshMode});continue;}
+      body,redirect:'follow',signal:AbortSignal.timeout(prefetch?90000:17000)});
+   }catch(error){
+    audit('NETWORK_OR_PARSE_FAILED',{freshMode,expectedDate:expected,elapsedMs:elapsed(),
+      failurePhase:['TimeoutError','AbortError'].includes(error?.name)?'FETCH_TIMEOUT':'FETCH_FAILED'});
+    continue;
+   }
+   if(!response?.ok){audit('HTTP_UNAVAILABLE',{freshMode,expectedDate:expected,elapsedMs:elapsed(),
+    httpStatus:Number.isInteger(response?.status)&&response.status>=100&&response.status<=599?response.status:0});continue;}
+   try{data=await response.json();}
+   catch(error){audit('NETWORK_OR_PARSE_FAILED',{freshMode,expectedDate:expected,elapsedMs:elapsed(),
+    failurePhase:['TimeoutError','AbortError'].includes(error?.name)?'BODY_TIMEOUT':'JSON_PARSE_FAILED'});continue;}
+   try{
+    if(data?.status!=='ok'||!data.series||!data.seriesMeta){audit('GAS_RESPONSE_INVALID',{freshMode,expectedDate:expected,elapsedMs:elapsed()});continue;}
     const found=[],reasons=[];
     for(const {id,type,code} of VERIFIED){
       const info=MORNING_SERIES.find(x=>x.id===id),meta=data.seriesMeta[type],rows=data.series[type];
@@ -66,13 +106,13 @@ export async function readNhMorningIndexes(date,{url,token,fetchImpl=fetch,
     }
     audit(found.length===VERIFIED.length?'ALL_VERIFIED':'PARTIAL_OR_MISSING',
       {verified:found.map(x=>VERIFIED.find(v=>MORNING_SERIES.find(y=>y.id===v.id)?.symbol===x.symbol)?.id).filter(Boolean),
-       missing:reasons,expectedDate:expected,freshMode});
+       missing:reasons,expectedDate:expected,freshMode,elapsedMs:elapsed()});
     // Retain independently verified cached series when refresh is partial.
     // A verified fresh observation supersedes its own cached series only;
     // never combine a close and a comparison from different responses.
     for(const row of found)best.set(row.symbol,row);
     if(best.size===VERIFIED.length)return accepted();
-   }catch{audit('NETWORK_OR_PARSE_FAILED',{freshMode});}
+   }catch{audit('NETWORK_OR_PARSE_FAILED',{freshMode,expectedDate:expected,elapsedMs:elapsed(),failurePhase:'VALIDATION_FAILED'});}
   }
   return accepted();
 }
