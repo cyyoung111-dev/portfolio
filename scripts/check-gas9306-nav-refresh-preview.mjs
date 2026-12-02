@@ -358,3 +358,28 @@ assert.deepEqual(combinedWrite.touched,[162]);
 console.log(JSON.stringify({kind:'GAS9309_TEMPLATE_BACKUP_PREVIEW_PASS',candidate:templatePreview.manifest.candidateGitBlob,
  tested:['template','full-grid-capacity','lost-ack','hash-drift','empty-copy','trim-timeout','legacy','scoped-writer'],
  productionDeploymentApproved:false,financialWrites:0}));
+
+{
+ const {composeGas9310Operations}=await import('./compose-gas9310-operations.mjs');
+ const {runInNewContext}=await import('node:vm');
+ const source=composeGas9310Operations();
+ const router=source.slice(source.indexOf('function doPost('),source.indexOf('function _dispatchPortfolioPost_'));
+ const calls=[];
+ const ctx={_issue507GateInside_:false,
+   _dispatchPortfolioPost_:params=>{calls.push(['dispatch',params.action]);return params.action;},
+   _issue507GateInvoke_:(name,fn,self,args)=>{calls.push(['gate',name]);return fn.apply(self,args);}};
+ runInNewContext(router,ctx);
+ const send=body=>ctx.doPost({postData:{contents:body}});
+ for(const action of ['getNhAuthStatusProxy','getNhCmeQuoteProbe']){
+   calls.length=0;assert.equal(send('action='+action),action);
+   assert.deepEqual(calls,[['dispatch',action]]);assert.equal(ctx._issue507GateInside_,false);
+ }
+ for(const action of ['saveNhConfig','getPrices','importFundNav','refreshFundValuations']){
+   calls.length=0;assert.equal(send('action=getNhCmeQuoteProbe&action='+action),action);
+   assert.deepEqual(calls,[['gate','doPost'],['dispatch',action]]);
+ }
+ ctx._dispatchPortfolioPost_=()=>{throw Error('read failure');};
+ assert.throws(()=>send('action=getNhCmeQuoteProbe'),/read failure/);
+ assert.equal(ctx._issue507GateInside_,false);
+ console.log('PASS 9.310 exact reader dispatch, writer accounting and error cleanup');
+}

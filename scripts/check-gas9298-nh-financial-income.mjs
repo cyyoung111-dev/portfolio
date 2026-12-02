@@ -137,10 +137,9 @@ console.log('PASS: 9.298 immutable manual release, exact ledger and NAV compatib
 
 const oneShot=YAML.parse(fs.readFileSync('.github/workflows/gas-production-inventory-readonly.yml','utf8'));
 const oneShotOn=oneShot.on??oneShot.true,job=oneShot.jobs.inspect;
-assert.deepEqual(oneShotOn.push.branches,['main']);
-assert.deepEqual(oneShotOn.push.paths,['.github/workflows/gas-production-inventory-readonly.yml']);
+assert.equal(oneShotOn.push,undefined);
 assert.equal(oneShotOn.schedule,undefined);
-assert.equal(job.if,"github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.run_attempt <= 3");
+assert.equal(job.if,"github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt <= 3");
 assert.equal(oneShotOn.workflow_dispatch.inputs.verify_9310.default,false);
 assert.equal(oneShotOn.workflow_dispatch.inputs.verify_9310.type,'boolean');
 const mainStep=job.steps.find(s=>s.name==='Verify current main before release preflight or rerun');
@@ -154,8 +153,8 @@ assert.equal(job.concurrency.group,'gas-production-deploy');
 const preStep=job.steps.find(s=>s.id==='finance_preflight');
 const dryStep=job.steps.find(s=>s.name==='GAS 9.310 fund snapshot dry-run only (no production code write)');
 assert(preStep&&dryStep);
-assert.equal(preStep.if,"github.event_name == 'push' || inputs.verify_9310 == true");
-assert.equal(dryStep.if,"github.event_name == 'push' || inputs.verify_9310 == true");
+assert.equal(preStep.if,"inputs.verify_9310 == true");
+assert.equal(dryStep.if,"inputs.verify_9310 == true");
 assert.equal(mainStep.if,preStep.if);
 assert.equal(job.steps[0].with.ref,'${{ github.sha }}');
 assert.equal(job.steps[0].with['persist-credentials'],false);
