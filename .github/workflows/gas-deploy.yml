@@ -181,6 +181,17 @@ jobs:
       - name: Verify current NAV and valuation after 9.310 (read only)
         if: ${{ !cancelled() && steps.publish_gas.outcome == 'success' && env.GAS_DEPLOY_DRY_RUN != 'true' && env.GAS_9310_RELEASE_APPROVAL == 'true' }}
         run: node scripts/audit-kb-nav-postflight-readonly.mjs --both
+      - name: Verify deployed NH read-only route without issuing a token
+        if: ${{ !cancelled() && steps.publish_gas.outcome == 'success' && env.GAS_DEPLOY_DRY_RUN != 'true' && env.GAS_9310_RELEASE_APPROVAL == 'true' }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {callNhGasProxy} from './scripts/nh-gas-proxy.mjs';
+          const status = await callNhGasProxy('getNhAuthStatusProxy');
+          assert.equal(status.gasVersion, '9.310');
+          assert.equal(status.tokenIssued, false);
+          console.log('GAS 9.310 NH authenticated read verified, token issued=false');
+          JS
       - name: Activate NH current prices after real GAS deployment
         if: env.GAS_DEPLOY_DRY_RUN != 'true' && env.GAS_FIRST_GATE_PHASE == 'none' && env.GAS_9298_NH_FINANCIAL_INCOME != 'true' && env.GAS_9304_NH_DIAGNOSTIC != 'true' && env.GAS_9310_OPERATIONS != 'true'
         env:

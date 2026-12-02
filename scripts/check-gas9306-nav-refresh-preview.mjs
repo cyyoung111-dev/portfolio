@@ -282,7 +282,7 @@ assert.throws(()=>assertIssue507ManualReleasePermission({version:'9.309',eventNa
 assert.doesNotThrow(()=>assertIssue507ManualReleasePermission({version:'9.309',eventName:'workflow_dispatch',approved9309:true}));
 assert.doesNotThrow(()=>assertIssue507ManualReleasePermission({version:'9.309',eventName:'workflow_dispatch',dryRun:true}));
 new vm.Script(templatePreview.candidate);
-function exerciseTemplateBackup({template=true,capacity=1000000,failInsert=false,drift=false,empty=false,failTrim=false}={}){
+function exerciseTemplateBackup({candidate=templatePreview.candidate,template=true,capacity=1000000,failInsert=false,drift=false,empty=false,failTrim=false}={}){
  const calls=[],registry=[],tabs=[],props=new Map();
  const source={
   getName:()=> 'SNAP',getLastRow:()=>17612,getLastColumn:()=>12,
@@ -324,7 +324,7 @@ function exerciseTemplateBackup({template=true,capacity=1000000,failInsert=false
   Utilities:{formatDate:()=> '20261202_090000',getUuid:()=> 'abcdef-test'},
   SpreadsheetApp:{flush:()=>calls.push('flush')},Logger:{log:()=>{}}
  });
- vm.runInContext(getFn(templatePreview.candidate,'_backupSnapshotBeforeWrite')+'\n'+getFn(templatePreview.candidate,'_backupSheetBeforeWrite'),ctx);
+ vm.runInContext(getFn(candidate,'_backupSnapshotBeforeWrite')+'\n'+getFn(candidate,'_backupSheetBeforeWrite'),ctx);
  let result,error=null;
  try{result=ctx._backupSnapshotBeforeWrite(ss,source,template);}catch(e){error=e.message;}
  return {calls,registry,tabs,result,error};
@@ -363,6 +363,15 @@ console.log(JSON.stringify({kind:'GAS9309_TEMPLATE_BACKUP_PREVIEW_PASS',candidat
  const {composeGas9310Operations}=await import('./compose-gas9310-operations.mjs');
  const {runInNewContext}=await import('node:vm');
  const source=composeGas9310Operations();
+ assert.equal(exerciseTemplateBackup({candidate:source}).error,null);
+ for(const failure of [{failInsert:true},{drift:true},{empty:true},{failTrim:true}]){
+   const result=exerciseTemplateBackup({candidate:source,...failure});
+   assert.ok(result.error);assert.equal(result.registry.length,0);
+   assert.equal(result.calls.filter(c=>c==='templateInsert').length,1);
+ }
+ assert.deepEqual(exerciseScopedSnapshot(source).data,newScoped.data);
+ const night=getFn(source,'_nhProxyNightReference_');
+ assert(night.includes('LockService.getUserLock()')&&!night.includes('LockService.getScriptLock()'));
  const router=source.slice(source.indexOf('function doPost('),source.indexOf('function _dispatchPortfolioPost_'));
  const calls=[];
  const ctx={_issue507GateInside_:false,
