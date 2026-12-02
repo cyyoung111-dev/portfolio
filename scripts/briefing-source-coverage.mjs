@@ -89,15 +89,16 @@ export function summarizeCloseCoverage(date,{nh=[],domestic=[],secondary=[],stoc
       &&validClosingStockReference(date,x));
     statuses.push({id:entry.id,role:entry.role,status:state(rows.length===1,failed.has('STOCKS'))});
   }
+  const verifiedRates=verifyTreasuryCurve(date,rates);
+  const rate=id=>verifiedRates.find(x=>x.id===id)||null;
+  const rate10=rate('UST10Y_FRED');
   for(const entry of CLOSE_SOURCE_CATALOG.extraMacros){
     const rows=macros.filter(x=>x?.id===entry.id&&x.label===entry.label
       &&x.symbol===entry.symbol&&x.source==='YAHOO_DAILY_REFERENCE'
       &&(entry.id!=='UST10Y'||x.value<20)
       &&x.date===expectedUsDate&&validRow(x));
-    const fred10=entry.id==='UST10Y'&&rates.filter(x=>x?.id==='UST10Y_FRED'
-      &&x.label==='미 국채 10년'&&x.source==='FRED_H15_DAILY'
-      &&x.date===expectedUsDate&&validRow(x)&&x.value<30).length===1;
-    statuses.push({id:entry.id,role:entry.role,status:state(rows.length===1||fred10,failed.has('MACROS'))});
+    const treasury10=entry.id==='UST10Y'&&Boolean(rate10);
+    statuses.push({id:entry.id,role:entry.role,status:state(rows.length===1||treasury10,failed.has('MACROS'))});
   }
   for(const entry of CLOSE_SOURCE_CATALOG.extraMarkets){
     const expected=entry.id==='BTC'
@@ -111,9 +112,7 @@ export function summarizeCloseCoverage(date,{nh=[],domestic=[],secondary=[],stoc
   // H.15 can be published after its observation day. Use the same dated
   // validator as the displayed Treasury panel instead of requiring yesterday's
   // US close for every rate. Never compute a spread across different dates.
-  const verifiedRates=verifyTreasuryCurve(date,rates);
-  const rate=id=>verifiedRates.find(x=>x.id===id)||null;
-  const rate2=rate('UST2Y'),rate3=rate('UST3Y'),rate10=rate('UST10Y_FRED');
+  const rate2=rate('UST2Y'),rate3=rate('UST3Y');
   for(const [id] of rateIds)
     statuses.push({id,role:'OPTIONAL_MACRO',status:state(
       id==='UST2Y'?Boolean(rate2):id==='UST3Y'?Boolean(rate3)

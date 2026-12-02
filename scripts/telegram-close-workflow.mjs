@@ -244,8 +244,7 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
   secondary,stocks,macros,markets,rates:verifiedRates,vkospi:verifiedVkospi,
   turnover:verifiedTurnover,liquidity,investors,
   expectedUsDate:expectedMorningDate('SPX',date)});
- lines.push('',formatClosingExtra(date,stocks,macros,{omitUs10y:verifiedRates.some(x=>x.id==='UST10Y_FRED'&&
-    x.date===expectedMorningDate('SPX',date))}),'',
+ lines.push('',formatClosingExtra(date,stocks,macros,{omitUs10y:verifiedRates.some(x=>x.id==='UST10Y_FRED')}),'',
   formatTreasuryCurve(date,verifiedRates),'',
   formatCurrentFutures(date,futures,now),'',
   formatClosingMarketReferences(date,markets),'',

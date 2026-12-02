@@ -6,8 +6,8 @@ const local=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/S
  year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',
  hourCycle:'h23'}).formatToParts(now).map(x=>[x.type,x.value]));
 const day=local.year+'-'+local.month+'-'+local.day;
-const expected=expectedMorningDate('SPX',day);
-const month=day.slice(0,7).replace('-','');
+const expected=expectedMorningDate('UST10Y',day);
+const month=expected?.slice(0,7).replace('-','');
 const url=new URL('https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml');
 url.searchParams.set('data','daily_treasury_yield_curve');
 url.searchParams.set('field_tdr_date_value_month',month);
@@ -26,6 +26,7 @@ function output(details){console.log(JSON.stringify({kind:'TREASURY_PAR_YIELD_PU
  observedKst:day+' '+local.hour+':'+local.minute,expectedUsDate:expected,
  ...details,financialWrites:0,telegramSends:0}));}
 try{
+ if(!expected){output({result:'SESSION_UNVERIFIED'});process.exit(0);}
  const res=await fetch(url,{headers:{accept:'application/xml,text/xml,application/atom+xml'},
   redirect:'follow',signal:AbortSignal.timeout(12000)});
  const mime=String(res.headers.get('content-type')||'').toLowerCase();

@@ -22,12 +22,7 @@ export function verifiedK200NightChange(reference,baseline,{date}={}){
   ||baseline.contractMonth!==reference.contractMonth
   ||!day(baseline.tradingDate)||baseline.tradingDate>=date
   ||!tick(baseline.value))return null;
- const gapDays=(Date.parse(date+'T00:00:00Z')-Date.parse(baseline.tradingDate+'T00:00:00Z'))/86400000;
- if(gapDays<1||gapDays>4)return null;
- // Reject a 4-day gap when the last session is not verifiable in source;
- // holidays cannot be guessed by comparing dates alone. Only 1 day is
- // supported pending KRX trade-calendar validation for weekends/holidays.
- if(gapDays!==1)return null;
+ if(baseline.tradingDate!==priorK200NightDate(date))return null;
  const pt=Math.round((reference.value-baseline.value)*20)/20;
  const percent=pt/baseline.value*100;
  if(!Number.isFinite(percent)||Math.abs(percent)>30)return null;

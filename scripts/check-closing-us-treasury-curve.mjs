@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {parseTreasuryFredCsv,verifyTreasuryCurve,readTreasuryCurve,formatTreasuryCurve}
+import {parseTreasuryFredCsv,verifyTreasuryCurve,readTreasuryCurve,formatTreasuryCurve,treasuryPublishedDates}
  from './closing-us-treasury-curve.mjs';
 import {formatClose,prepareClose,deliverClose} from './telegram-close-workflow.mjs';
 import {CLOSE_SOURCE_CATALOG,summarizeCloseCoverage} from './briefing-source-coverage.mjs';
@@ -10,6 +10,8 @@ const samples={
  UST3Y:'observation_date,DGS3\n2026-10-29,4.25\n2026-10-30,4.30\n',
  UST10Y_FRED:'observation_date,DGS10\n2026-10-29,4.55\n2026-10-30,4.60\n'
 };
+assert.deepEqual(treasuryPublishedDates('2026-11-12'),['2026-11-10','2026-11-09']);
+assert.deepEqual(treasuryPublishedDates('2026-04-07'),['2026-04-06','2026-04-03']);
 const ids=['UST2Y','UST3Y','UST10Y_FRED'];
 const valid=ids.map(id=>parseTreasuryFredCsv(id,us,samples[id]));
 assert.ok(valid.every(Boolean));
