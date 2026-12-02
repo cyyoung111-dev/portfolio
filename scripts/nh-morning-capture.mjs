@@ -5,9 +5,10 @@ import {fetchNhNightFromGas,callNhGasProxy} from './nh-gas-proxy.mjs';
 
 // Status-only diagnosis: no new OAuth, no bearer returned or logged.
 export async function nightAuthStatus({request=fetch,url=process.env.GAS_WEB_APP_URL,
- token=process.env.GAS_ACCESS_TOKEN}={}){
+ token=process.env.GAS_ACCESS_TOKEN,
+ onTransportDiagnostic=details=>console.log(JSON.stringify({...details,scope:'NH_AUTH_STATUS'}))}={}){
  try{
-  const state=await callNhGasProxy('getNhAuthStatusProxy',{request,url,token});
+  const state=await callNhGasProxy('getNhAuthStatusProxy',{request,url,token,onTransportDiagnostic});
   return state?.enabled===true&&state.tokenIssued===false
    ?state.tokenCached===true?'TOKEN_CACHED':'TOKEN_NOT_CACHED'
    :'AUTH_STATUS_UNVERIFIED';

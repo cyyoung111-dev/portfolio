@@ -97,6 +97,7 @@ const warming=await collectMorningPrefetch({
   readRequests++;assert.equal(day,prefectDate);
   assert.equal(opts.token,warmEnv.GAS_ACCESS_TOKEN);
   assert.equal(opts.url,warmEnv.GAS_WEB_APP_URL);
+  assert.equal(opts.earlyPrefetch,true,'use longer timeout only before delivery');
   // Simulate a valid GAS server reception no later than current client clock.
   warmNow=clockAt('07:30:17').getTime();
   return warmReference;

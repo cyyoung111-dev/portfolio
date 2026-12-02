@@ -1,5 +1,6 @@
 import {pathToFileURL} from 'node:url';
-import {callNhGasProxy,fetchNhNightFromGas} from './nh-gas-proxy.mjs';
+import {callNhGasProxy,fetchNhNightFromGas,fetchNhNightProbeFromGas} from './nh-gas-proxy.mjs';
+import {krxSessionStatus} from './krx-session-calendar.mjs';
 
 // This CLI never requests NH OAuth tokens; only the GAS backend holds them.
 export function isSupportedNhCentralStatus(response) {
@@ -12,11 +13,32 @@ export function isSupportedNhCentralStatus(response) {
 export async function runCentralNhDiagnostic({mode='status',request=fetch,
   now=()=>new Date(),url=process.env.GAS_WEB_APP_URL,
   token=process.env.GAS_ACCESS_TOKEN,log=console.log}={}){
-  if(mode==='status'){
-    const response=await callNhGasProxy('getNhAuthStatusProxy',{url,token,request});
+  if(mode==='status'||mode==='daytime'){
+    const response=await callNhGasProxy('getNhAuthStatusProxy',{url,token,request,
+      onTransportDiagnostic:details=>log(JSON.stringify({...details,scope:'NH_DIAGNOSTIC_AUTH'}))});
     if(!isSupportedNhCentralStatus(response))
       throw Error('NH_PROXY_STATUS_INVALID');
     log('NH_CENTRAL STATUS_OK TOKEN_CACHED_'+(response.tokenCached?'YES':'NO')+' NO_NH_OAUTH_REQUEST');
+    if(mode==='status')return true;
+    // Only the existing same-day 08:00–13:00 diagnostic route, with cached
+    // token. No bootstrap, historical replay, artifact, finance or Telegram.
+    const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Seoul',
+      year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+      .formatToParts(now()).map(x=>[x.type,x.value]));
+    const date=p.year+'-'+p.month+'-'+p.day,minute=Number(p.hour)*60+Number(p.minute);
+    if(minute<480||minute>=780||krxSessionStatus(date)!=='OPEN'){
+      log(JSON.stringify({kind:'NH_DAYTIME_READBACK',date,status:'OUTSIDE_VERIFIED_WINDOW',attempted:false,tokenIssued:false}));return true;
+    }
+    if(!response.tokenCached){
+      log(JSON.stringify({kind:'NH_DAYTIME_READBACK',date,status:'CACHED_TOKEN_REQUIRED',attempted:false,tokenIssued:false}));return true;
+    }
+    let reason='NH_PROXY_NIGHT_UNAVAILABLE';
+    const ref=await fetchNhNightProbeFromGas(date,{now,url,token,request,
+      onError:code=>{reason=code;},
+      onTransportDiagnostic:details=>log(JSON.stringify({...details,scope:'NH_DIAGNOSTIC_DAYTIME'}))});
+    log(JSON.stringify({kind:'NH_DAYTIME_READBACK',date,status:ref?'REFERENCE_VERIFIED':'REFERENCE_UNVERIFIED',
+      reason:ref?null:reason,attempted:true,tokenIssued:false,financialWrites:0,telegramSends:0}));
+    if(!ref)throw Error('NH_PROXY_NIGHT_UNAVAILABLE');
     return true;
   }
   if(mode==='night'){
