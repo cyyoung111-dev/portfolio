@@ -163,12 +163,13 @@ const opts={now,supplements:{
  turnover:formatMorningTurnover(extras.turnoverDate,extras.turnover)
 }};
 const report=formatFullMorningBriefing(date,null,[],opts);
-assert.match(report,/S&P 500: 7,000 .*Yahoo 일봉 참고 \/ NH 미확보/);
-assert.match(report,/NASDAQ100: 7,000 .*Yahoo 일봉 참고 \/ NH 미확보/);
+assert.match(report,/S&P 500: 7,000 .*Yahoo 일봉 대체/);
+assert.match(report,/NASDAQ100: 7,000 .*Yahoo 일봉 대체/);
 assert.match(report,/미 국채 2Y 4\.00%/);
 assert.match(report,/VKOSPI: 24\.20/);
 assert.match(report,/미국 선물 참고: ES/);
-assert.match(report,/■ QC: 기준 거래일과 일치한 일봉 0\/21/);
+assert.match(report,/■ QC: 기준 거래일과 일치한 일봉 3\/21/);
+assert.match(report,/미국 NH 지수 0\/3 · Yahoo 대체 3\/3/);
 assert.ok(report.length<=3900, 'Telegram maximum length');
 
 // GAS retrieval is preferred, but transient missing/partial rows can
@@ -239,3 +240,17 @@ const noFallback=await readMorningSupplements(date,{
 assert.equal(noFallback.usReferences.length,0,'NH primary wins');
 assert.equal(formatMorningFutures(date,[],now).includes('미확보'),true);
 console.log('Morning supplement reference-only strict date, KST CME maintenance, FRED, GAS QC PASS');
+
+const fallbackHosts=[];
+const twoHost=await readMorningSupplements(date,{
+ now:()=>now,fetchImpl,url:gasUrl,token:'TEST_ACCESS_123456',nhRows:nh.slice(0,2),
+ fetchDaily:async(label,symbol,requested,options)=>{
+  fallbackHosts.push([symbol,options.host]);
+  assert.equal(requested,date);assert.equal(options.expectedSessionDate,expected);
+  if(options.host==='query1.finance.yahoo.com')throw Error('first host unavailable');
+  return {label,symbol,date:expected,value:1200,changePercent:2,source:'Yahoo Finance 일봉'};
+ }
+});
+assert.deepEqual(fallbackHosts,[[nh[2].symbol,'query1.finance.yahoo.com'],[nh[2].symbol,'query2.finance.yahoo.com']]);
+assert.equal(twoHost.usReferences.length,1);
+console.log('Morning missing NH public fallback: exact session + bounded backup host PASS');

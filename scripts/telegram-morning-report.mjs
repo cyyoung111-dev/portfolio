@@ -137,17 +137,6 @@ function signal(row){return Number.isFinite(row?.changePercent)?Number(row.chang
 function entry(map,id,options={}){
   const info=MORNING_SERIES.find(x=>x.id===id), r=info?map.get(info.symbol):null;
   if(!r || r.date==null || !Number.isFinite(Number(r.value)) || Number(r.value)<=0){
-  // A separate completed Yahoo daily reference is not an NH operating close.
-  const refs=options?.supplements?.usReferences||[];
-  const dated=refs.filter(x=>x?.symbol===info?.symbol&&x?.label===info?.label
-    &&x?.date===expectedMorningDate(id,options?.reportDate||'',options?.now||null)
-    &&x?.source==='Yahoo Finance 일봉'&&x?.referenceOnly===true
-    &&Number.isFinite(x.value)&&x.value>0);
-  if(['SPX','NASDAQ','NDX'].includes(id)&&dated.length===1){
-    const x=dated[0],change=formatDatedMarketMovement(x,id);
-    return info.label+': '+x.value.toLocaleString('en-US',{maximumFractionDigits:2})
-      +change+' ['+x.date+' · Yahoo 일봉 참고 / NH 미확보]';
-  }
   return info?.label+': 미확보';
  }
   let amount=Number(r.value);
@@ -165,6 +154,7 @@ function entry(map,id,options={}){
   const v=amount.toLocaleString('en-US',{maximumFractionDigits:id==='UST10Y'?3:2});
   const change=formatDatedMarketMovement(r,id);
   const reference=r.source==='NH_INDEX_DAILY'||r.source==='NH_REGULAR_CLOSE'?'':
+    r.referenceOnly===true&&r.source==='Yahoo Finance 일봉'&&['SPX','NASDAQ','NDX'].includes(id)?' · Yahoo 일봉 대체':
     r.source==='KRX_OFFICIAL'?' · KRX':r.source==='MARKET_MASTER'?' · 자료원장 참고':
     r.source==='FDR_KRX_CACHE'?' · FDR 참고':
     id==='VIX'&&r.source==='CBOE_VIX_DAILY'?' · CBOE 참고':' · Yahoo 참고';
@@ -229,6 +219,20 @@ function morningAiMarketLens(map,reportDate,now=null,financialEvidence=null) {
 export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
   options={...options,reportDate:date};
   const map=new Map(rows.filter(x=>{const item=MORNING_SERIES.find(i=>i.symbol===x?.symbol);return item&&hasExpectedMorningDate(item,date,x,options?.now||null);}).map(x=>[x.symbol,x]));
+  // Presentation-only same-session public closes, never financial source writes.
+  const fallbackRows=Array.isArray(options.supplements?.usReferences)?options.supplements.usReferences:[];
+  let fallbackCount=0;
+  for(const item of MORNING_SERIES.filter(x=>['SPX','NASDAQ','NDX'].includes(x.id))){
+   if(map.has(item.symbol))continue;
+   const matches=fallbackRows.filter(r=>r?.symbol===item.symbol);
+   if(matches.length!==1)continue;
+   const row=matches[0];
+   if(row.source!=='Yahoo Finance 일봉'||row.referenceOnly!==true
+      ||!hasExpectedMorningDate(item,date,row,options.now||null))continue;
+   const movement=formatDatedMarketMovement(row,item.id);
+   map.set(item.symbol,{...row,changePercent:movement?row.changePercent:null});
+   fallbackCount++;
+  }
   const verifiedDisplayed=MORNING_SERIES.filter(item=>{
    const r=map.get(item.symbol);
    return r&&(item.id!=='UST10Y'||(r.value>0&&r.value<20));
@@ -236,7 +240,7 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
   const nightMove=formatK200NightChange(verifiedK200NightChange(reference,options.nightBaseline,{date}))
     ||formatK200PriorNightChange(verifiedK200PriorNightChange(reference,options.priorNightReference,{date}));
   const lines=['[한국장 장전 종합 브리핑 | '+date+']','기준: 07:30 KST · 기준일별 종가 / 외부 참고값만 출처 표시 · ≈는 등락률 역산','',
-  '■ 1. 오늘의 결론 / 시장 국면',regime(map),'',
+  '■ 1. 오늘의 결론 / 시장 국면',regime(map)+(fallbackCount?' · Yahoo 대체 일봉 포함':''),'',
   '■ 4. 코스피200 야간선물 (06:00)',
   reference && Number.isFinite(reference.value) && reference.value>0
     ?'코스피200 야간선물: '+reference.value.toFixed(2)+'pt [06:00 확인 · '+reference.tradingDate+'] · 마지막 체결값, 거래소 정산가 아님'
@@ -263,6 +267,7 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
   ...outlook(map).slice(0,1),'',
   '■ QC: 기준 거래일과 일치한 일봉 '+verifiedDisplayed+'/'+MORNING_SERIES.length
    +' · 야간선물 '+(reference?'확보':'미확보'),
+  ...(fallbackCount?['미국 NH 지수 '+['SPX','NASDAQ','NDX'].filter(id=>map.get(MORNING_SERIES.find(x=>x.id===id).symbol)?.source==='NH_INDEX_DAILY').length+'/3 · Yahoo 대체 '+fallbackCount+'/3']:[]),
   '일봉은 각 항목 [날짜] 기준이며 현재가·KRX 공식 정산가와 다릅니다.'];
   // Keep sentiment optional: the original market report and 07:40 gate take priority.
   const sentiment=formatFearGreed(options?.fearGreed,{now:options?.now||new Date()});

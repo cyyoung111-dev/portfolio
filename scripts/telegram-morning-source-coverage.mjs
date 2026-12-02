@@ -11,6 +11,7 @@ const SOURCE_LABELS=Object.freeze({
  '자료원장 참고':'MARKET_MASTER',
  'FDR 참고':'FDR_KRX_CACHE',
  'Yahoo 참고':'YAHOO_DAILY_REFERENCE',
+ 'Yahoo 일봉 대체':'YAHOO_US_INDEX_FALLBACK',
  'CBOE 참고':'CBOE_VIX_DAILY'
 });
 const PRIMARY_SOURCE_BY_ID=Object.freeze({
@@ -36,7 +37,8 @@ export function inspectMorningMessage(date,message,{now=new Date(date+'T07:40:00
   const line=fields[0];
   const bracket=/\[([0-9]{4}-[0-9]{2}-[0-9]{2})(?: · (.+))?\]$/.exec(line);
   const source=bracket?(bracket[2]?SOURCE_LABELS[bracket[2]]:PRIMARY_SOURCE_BY_ID[item.id]):null;
-  if(line.includes('미확보')||!bracket||bracket[1]!==expected||!source||(source==='CBOE_VIX_DAILY'&&item.id!=='VIX')){
+  if(line.includes('미확보')||!bracket||bracket[1]!==expected||!source||(source==='CBOE_VIX_DAILY'&&item.id!=='VIX')
+    ||(source==='YAHOO_US_INDEX_FALLBACK'&&!['SPX','NASDAQ','NDX'].includes(item.id))){
    const reason=line.includes('미확보')?'NO_VERIFIED_ROW'
     :!bracket?'DATE_OR_SOURCE_MISSING'
     :bracket[1]!==expected?'SESSION_DATE_MISMATCH':'SOURCE_UNVERIFIED';
@@ -53,7 +55,9 @@ export function inspectMorningMessage(date,message,{now=new Date(date+'T07:40:00
   schemaVersion:1,verified:actual,total:MORNING_SERIES.length,
   status:consistent?'MATCHED_FORMATTED_QC':'QC_MISMATCH',
   missing:statuses.filter(x=>x.status!=='VERIFIED').map(x=>({id:x.id,expectedDate:x.expectedDate,reason:x.status})),
-  sourceCounts,nhNightReference:qc[3]==='확보'?'VERIFIED':'NOT_VERIFIED',
+  sourceCounts,nhIndexCoverage:{primary:statuses.filter(x=>['SPX','NASDAQ','NDX'].includes(x.id)&&x.source==='NH_INDEX_DAILY').length,
+   fallback:sourceCounts.YAHOO_US_INDEX_FALLBACK||0,total:3},
+  nhNightReference:qc[3]==='확보'?'VERIFIED':'NOT_VERIFIED',
   // Never construe a later audit as on-time market availability.
   observedInActualPrepare:true
  };
