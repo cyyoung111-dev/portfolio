@@ -28,13 +28,13 @@ export function assessNhCmeQuoteContract(body,master,date){
    ||!stops.has(body.stopped)||!Array.isArray(body.results)||body.results.length>4
    ||(body.stopped==='NONE'&&body.results.length!==4))fail();
  const rows=body.results.map((r,i)=>{
-  if(!r||Object.keys(r).some(k=>!fields.includes(k) && !(['invalidFields','detailSample'].includes(k) && r.status==='DETAIL_OR_CLOCK_SHAPE_UNVERIFIED'))||r.id!==master.rows[i]?.id
+  if(!r||Object.keys(r).some(k=>!fields.includes(k) && !(['invalidFields','detailSample','quoteSample'].includes(k) && r.status==='DETAIL_OR_CLOCK_SHAPE_UNVERIFIED'))||r.id!==master.rows[i]?.id
     ||r.contract!==master.rows[i]?.contract||!statuses.has(r.status))fail();
   if(r.status!=='CONTRACT_AND_PRICE_SHAPE_VERIFIED'){
    if(r.invalidFields!==undefined){
     const allowed=['cur1','zymd','oymd','cymd','sessionOrder','uymd','uhms','frhm','tohm'];
     const invalid=r.invalidFields;
-    if(Object.keys(r).some(k=>!['id','contract','status','invalidFields','detailSample'].includes(k))||
+    if(Object.keys(r).some(k=>!['id','contract','status','invalidFields','detailSample','quoteSample'].includes(k))||
       !Array.isArray(invalid)||!invalid.length||invalid.length>allowed.length||
       invalid.some(k=>!allowed.includes(k))||new Set(invalid).size!==invalid.length)fail();
     const sample=r.detailSample;
@@ -44,8 +44,13 @@ export function assessNhCmeQuoteContract(body,master,date){
         !keys.every(k=>Object.hasOwn(sample,k)&&(sample[k]===null||
           typeof sample[k]==='string'&&/^[0-9:. +\/-]{0,24}$/.test(sample[k]))))fail();
     }
+    const quote=r.quoteSample;
+    if(quote!==undefined && (invalid.length!==1||invalid[0]!=='sessionOrder'
+      ||!quote||Object.keys(quote).length!==4||!positive(quote.last)||!positive(quote.previousClose)
+      ||!day(quote.tradeDate)||!clock(quote.tradeClock)))fail();
     return {id:r.id,contract:r.contract,status:r.status,invalidFields:invalid.slice(),
-     ...(sample===undefined?{}:{detailSample:sample})};
+     ...(sample===undefined?{}:{detailSample:sample}),
+     ...(quote===undefined?{}:{quoteSample:quote})};
    }
    if(Object.keys(r).some(k=>!['id','contract','status'].includes(k)))fail();
    return {id:r.id,contract:r.contract,status:r.status};
