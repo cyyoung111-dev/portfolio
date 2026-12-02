@@ -37,8 +37,8 @@ export async function readGas9298ReleaseProof({readState,readHash,readVersionGat
   }catch(e){
    // A recent concurrent owner at either gate is not a failed write to
    // retry. Discard all read evidence and recheck once,
-   // only for the current preflight. Never proceed solely on a later idle GET.
-   if(mode==='pre'&&['9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309','9.310'].includes(candidateVersion)&&!writerWaited&&attempt<3
+   // only for a bounded preflight or the 9.310 post-publication readback. Never proceed solely on a later idle GET.
+   if((mode==='pre'||candidateVersion==='9.310')&&['9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309','9.310'].includes(candidateVersion)&&!writerWaited&&attempt<3
       &&['GAS9295_READONLY_WRITER_ACTIVE','GAS9298_LEDGER_VERSION_UNVERIFIED_ACTIVE_WRITER'].includes(e?.message)
       &&e.readonlyWaitSafe===true){
     writerWaited=true;

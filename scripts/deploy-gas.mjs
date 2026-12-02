@@ -446,7 +446,8 @@ export async function verifyPortfolioReceiptReadOnly(url, accessToken, fetchImpl
 
 async function verifyWebApp(url, accessToken, expectedVersion) {
   if(['9.300','9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309','9.310'].includes(expectedVersion)){
-    const integrityReadback=await verifyGas9298ReleaseReadOnly({url,token:accessToken,mode:'post',candidateVersion:expectedVersion});
+    const integrityReadback=await verifyGas9298ReleaseReadOnly({url,token:accessToken,mode:'post',candidateVersion:expectedVersion,
+      reportBlockedAutomation:report=>console.log(JSON.stringify(report))});
     return {checked:true,ok:true,gasVersion:expectedVersion,integrityReadback};
   }
   if(expectedVersion==='9.298'){
@@ -708,6 +709,12 @@ export function summarizeGasReleaseFailure(error,stage) {
     'GAS_AUTOMATION_VERSION_MISMATCH','GAS_AUTOMATION_UNEXPECTED_VERSION',
     'GAS_AUTOMATION_CONVERGENCE_INVALID','GAS_ROLLBACK_READBACK_INVALID',
     'GAS_DEPLOYMENT_READBACK_INVALID',
+    'GAS9295_READONLY_VERSION_MISMATCH','GAS9295_READONLY_WRITER_ACTIVE',
+    'GAS9295_READONLY_JSON_UNVERIFIED','GAS9295_READONLY_NETWORK_UNVERIFIED',
+    'GAS9295_READONLY_AUTOMATION_UNVERIFIED','GAS9295_READONLY_LEDGER_UNVERIFIED',
+    'GAS9297_READONLY_FINANCIAL_INTEGRITY_UNVERIFIED','GAS9298_LEDGER_INTEGRITY_UNVERIFIED',
+    'GAS9298_LEDGER_VERSION_UNVERIFIED_VERSION_MISMATCH','GAS9298_LEDGER_VERSION_UNVERIFIED_ACTIVE_WRITER',
+    'GAS9298_LEDGER_VERSION_UNVERIFIED_JSON','READBACK_NETWORK_UNVERIFIED',
     'GAS_DEPLOYMENT_CONCURRENT_VERSION_UNVERIFIED'];
   const message=typeof error?.message==='string'?error.message:'';
   const failureCode=diagnosticCodes.includes(message)?message:
