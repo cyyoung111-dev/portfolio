@@ -14,6 +14,19 @@ const day=s=>typeof s==='string'&&/^\d{8}$/.test(s)&&
  (()=>{const x=s.slice(0,4)+'-'+s.slice(4,6)+'-'+s.slice(6,8),d=new Date(x+'T00:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===x;})();
 const clock=s=>typeof s==='string'&&/^(?:[01]\d|2[0-3])[0-5]\d[0-5]\d(?:\d{1,6})?$/.test(s);
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
+const indexTicks={ES:0.25,NQ:0.25,YM:1,RTY:0.1};
+const onTick=(price,tick)=>Math.abs(price/tick-Math.round(price/tick))<1e-7;
+
+export function reconcileNhCmeSettlement(id,quote,settlement){
+ const tick=indexTicks[id];
+ if(!tick||quote.minimumTick!==tick||quote.adjustValue!==1
+   ||![quote.last,settlement.price].every(p=>onTick(p,tick)))return null;
+ const points=Number((quote.last-settlement.price).toFixed(2));
+ const percent=points/settlement.price*100;
+ if(!Number.isFinite(quote.reportedChange)||Math.abs(points-quote.reportedChange)>1e-7
+   ||!Number.isFinite(quote.reportedPercent)||Math.abs(percent-quote.reportedPercent)>0.0050001)return null;
+ return {date:settlement.date,price:settlement.price,unit:'INDEX_POINTS',points,percent};
+}
 export function assessNhCmeQuoteContract(body,master,date){
  const fail=()=>{throw Error('NH_CME_PROBE_RESPONSE_UNVERIFIED');};
  const outer=['status','provider','mode','date','masterDate','readOnly','diagnosticOnly','tokenIssued',
@@ -24,17 +37,18 @@ export function assessNhCmeQuoteContract(body,master,date){
    ||body.readOnly!==true||body.diagnosticOnly!==true
    ||['tokenIssued','bearerExposed','financialOriginalWritten','liveQuotesVerified','clockTimezoneVerified','priceScaleVerified']
     .some(k=>body[k]!==false)
-   ||!Number.isInteger(body.requests)||body.requests<0||body.requests>8
+   ||!Number.isInteger(body.requests)||body.requests<0||body.requests>12
    ||!stops.has(body.stopped)||!Array.isArray(body.results)||body.results.length>4
    ||(body.stopped==='NONE'&&body.results.length!==4))fail();
  const rows=body.results.map((r,i)=>{
-  if(!r||Object.keys(r).some(k=>!fields.includes(k) && !(['invalidFields','detailSample','quoteSample'].includes(k) && r.status==='DETAIL_OR_CLOCK_SHAPE_UNVERIFIED'))||r.id!==master.rows[i]?.id
+  const detailFields=['invalidFields','detailSample','quoteSample','settlementSample','settlementError'];
+  if(!r||Object.keys(r).some(k=>!fields.includes(k) && !(detailFields.includes(k) && r.status==='DETAIL_OR_CLOCK_SHAPE_UNVERIFIED'))||r.id!==master.rows[i]?.id
     ||r.contract!==master.rows[i]?.contract||!statuses.has(r.status))fail();
   if(r.status!=='CONTRACT_AND_PRICE_SHAPE_VERIFIED'){
    if(r.invalidFields!==undefined){
     const allowed=['cur1','zymd','oymd','cymd','sessionOrder','uymd','uhms','frhm','tohm'];
     const invalid=r.invalidFields;
-    if(Object.keys(r).some(k=>!['id','contract','status','invalidFields','detailSample','quoteSample'].includes(k))||
+    if(Object.keys(r).some(k=>!['id','contract','status',...detailFields].includes(k))||
       !Array.isArray(invalid)||!invalid.length||invalid.length>allowed.length||
       invalid.some(k=>!allowed.includes(k))||new Set(invalid).size!==invalid.length)fail();
     const sample=r.detailSample;
@@ -55,9 +69,20 @@ export function assessNhCmeQuoteContract(body,master,date){
       ||!(quote.reportedChange===null||Number.isFinite(quote.reportedChange))
       ||!(quote.reportedPercent===null||Number.isFinite(quote.reportedPercent))
       ||!(quote.reportedSign===null||typeof quote.reportedSign==='string'&&/^[0-9]$/.test(quote.reportedSign))))fail();
+    const settlement=r.settlementSample;
+    const settlementError=r.settlementError;
+    if(settlementError!==undefined&&(!quote||settlement!==undefined||!statuses.has(settlementError)
+      ||!['HTTP_401','HTTP_403','HTTP_429','TOKEN_EXPIRES','NETWORK_UNVERIFIED','HTTP_UNVERIFIED',
+       'JSON_UNVERIFIED','IDENTITY_UNVERIFIED'].includes(settlementError)))fail();
+    if(settlement!==undefined&&(!quote||!settlement||Object.keys(settlement).length!==3
+      ||!day(settlement.date)||settlement.date!==quote.previousBusinessDate||settlement.date>=master.asOf
+      ||!positive(settlement.price)||!(settlement.close===null||positive(settlement.close))))fail();
     return {id:r.id,contract:r.contract,status:r.status,invalidFields:invalid.slice(),
      ...(sample===undefined?{}:{detailSample:sample}),
-     ...(quote===undefined?{}:{quoteSample:quote})};
+     ...(quote===undefined?{}:{quoteSample:quote}),
+     ...(settlement===undefined?{}:{settlementSample:settlement,
+      settlementComparison:reconcileNhCmeSettlement(r.id,quote,settlement)}),
+     ...(settlementError===undefined?{}:{settlementError})};
    }
    if(Object.keys(r).some(k=>!['id','contract','status'].includes(k)))fail();
    return {id:r.id,contract:r.contract,status:r.status};
