@@ -3,16 +3,11 @@ on:
   workflow_dispatch:
     inputs:
       probe:
-        description: 'NH cached token status / 07:30–08:00 reference / 08:00–13:00 read-only probe (no new OAuth)'
+        description: 'NH cached token status / 07:30–08:00 reference / 08:00–13:00 read-only probe / CME quote contract (no new OAuth)'
         required: true
         default: status
         type: choice
-        options: [status, night, daytime]
-  # One independent no-write NH central-auth status read and same-day
-  # daytime probe when eligible, after reviewed self-file update. No schedule.
-  push:
-    branches: [main]
-    paths: ['.github/workflows/nhplug-readonly-diagnostic.yml']
+        options: [status, night, daytime, cme]
 permissions:
   contents: read
 concurrency:
@@ -20,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   readonly:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.run_attempt == 1))
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
     runs-on: ubuntu-latest
     environment: portfolio-production-gas
     timeout-minutes: 4
@@ -31,9 +26,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - name: NH centralized read-only status or night reference
+      - name: NH centralized read-only status, night reference or CME contract
         env:
           GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
           GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
-          NH_CENTRAL_DIAG_MODE: ${{ github.event_name == 'push' && 'daytime' || inputs.probe }}
+          NH_CENTRAL_DIAG_MODE: ${{ inputs.probe }}
         run: node scripts/nh-central-diagnostic.mjs

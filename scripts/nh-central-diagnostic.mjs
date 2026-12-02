@@ -1,5 +1,6 @@
 import {pathToFileURL} from 'node:url';
 import {callNhGasProxy,fetchNhNightFromGas,fetchNhNightProbeFromGas} from './nh-gas-proxy.mjs';
+import {probeNhCmeQuoteContract} from './nh-cme-quote-proxy-proposal.mjs';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
 
 // This CLI never requests NH OAuth tokens; only the GAS backend holds them.
@@ -13,6 +14,12 @@ export function isSupportedNhCentralStatus(response) {
 export async function runCentralNhDiagnostic({mode='status',request=fetch,
   now=()=>new Date(),url=process.env.GAS_WEB_APP_URL,
   token=process.env.GAS_ACCESS_TOKEN,log=console.log}={}){
+  if(mode==='cme'){
+    const result=await probeNhCmeQuoteContract({url,token,now:now(),fetchImpl:request});
+    log(JSON.stringify(result));
+    if(result.shapeVerified!==4)throw Error('NH_CME_QUOTES_INCOMPLETE');
+    return true;
+  }
   if(mode==='status'||mode==='daytime'){
     const response=await callNhGasProxy('getNhAuthStatusProxy',{url,token,request,
       onTransportDiagnostic:details=>log(JSON.stringify({...details,scope:'NH_DIAGNOSTIC_AUTH'}))});
@@ -59,5 +66,5 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
   try{
     if(process.env.GITHUB_REF!=='refs/heads/main')throw Error('NH_PROXY_MAIN_ONLY');
     await runCentralNhDiagnostic({mode:process.env.NH_CENTRAL_DIAG_MODE||'status'});
-  }catch(e){console.error(/^NH_PROXY_[A-Z_]+$/.test(e?.message||'')?e.message:'NH_PROXY_DIAGNOSTIC_FAILED');process.exitCode=1;}
+  }catch(e){console.error(/^NH_(?:PROXY|CME)_[A-Z_]+$/.test(e?.message||'')?e.message:'NH_PROXY_DIAGNOSTIC_FAILED');process.exitCode=1;}
 }
