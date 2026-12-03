@@ -73,7 +73,7 @@ const fields={'te-name':opts.name||'시험','te-qty':String(qty),'te-date':date,
  'te-price-fx':String(opts.fxPrice ?? 150),
  'te-fx-rate':String(opts.fxRate ?? 1300),
  'te-price-fx-krw':String(opts.fxPreview ?? 1),
- 'te-acct':opts.acct||'계좌','te-code':'005930','te-assettype':'주식',
+ 'te-acct':opts.acct||'계좌','te-code':opts.code||'005930','te-assettype':'주식',
  'te-memo':'','te-ratio':String(opts.ratio||'')};
 const elements=Object.fromEntries(Object.entries(fields).map(([k,value])=>[k,{value,style:{}}]));elements['te-error']={style:{},textContent:''};elements['te-fx-wrap']={style:{display:opts.fx ? '' : 'none'}};
 const ctx={window:{_currentTradeType:opts.type||'sell'},rawTrades:JSON.parse(JSON.stringify(trades)),EDITABLE_PRICES:[{name:'시험',code:'005930',assetType:'주식'}],STOCK_CODE:{},$el:id=>elements[id]||null,normName:x=>x,getEP:()=>({currency:opts.fx?'USD':'KRW'}),getAccountId:()=> 'A',genTradeId:()=>999};
@@ -101,6 +101,16 @@ assert.equal(renamedSale.holdings[0].qty,5);
 assert.equal(renamedSale.holdings[0].costAmt,500);
 assert.equal(renamedSale.pnl.totalPnl,150);
 assert.equal(run([{...renamed,code:'000660'}],5).saved,false,'a different code cannot fund the sale');
+const codedBuy={...row('2026-02-01','buy',10),id:201};
+const legacySale={...row('2026-03-01','sell',5),id:202,code:''};
+const correctedCode={type:'buy',editId:201,code:'000660'};
+const overdrawn=run([codedBuy,legacySale],1,'2026-02-01',correctedCode);
+assert.equal(overdrawn.saved,false,'code correction must still validate a later code-less sale');
+assert.equal(overdrawn.trades[0].code,'005930');
+assert.equal(overdrawn.trades[0].qty,10);
+const stillCovered=run([codedBuy,legacySale],6,'2026-02-01',correctedCode);
+assert.equal(stillCovered.saved,true);
+assert.equal(stillCovered.holdings[0].qty,1);
 const other=row('2026-02-01','buy',10);other.acct='다른계좌';
 assert.equal(run([other],1).saved,false,'other account cannot fund sale');
 const rejected=run([row('2026-03-01','buy',10)],1);

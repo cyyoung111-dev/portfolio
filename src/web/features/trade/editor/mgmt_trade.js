@@ -654,11 +654,19 @@ function _validateTradeTimelineCorrection(candidate, editingId) {
   const next = editingIndex >= 0
     ? rawTrades.map((t,i) => i === editingIndex ? candidate : t)
     : rawTrades.concat(candidate);
-  const codesByName = _portfolioTradeCodesByName(previous ? next.concat(previous) : next);
-  const affected = new Set([
-    _portfolioTradePositionKey(candidate, codesByName),
-    ...(previous ? [_portfolioTradePositionKey(previous, codesByName)] : [])
-  ]);
+  const codesByName = _portfolioTradeCodesByName(next);
+  const previousCodesByName = _portfolioTradeCodesByName(rawTrades);
+  const affected = new Set([_portfolioTradePositionKey(candidate, codesByName)]);
+  if (previous) affected.add(_portfolioTradePositionKey(previous, previousCodesByName));
+  for (const trade of rawTrades) {
+    if (trade === previous) continue;
+    const oldKey = _portfolioTradePositionKey(trade, previousCodesByName);
+    const newKey = _portfolioTradePositionKey(trade, codesByName);
+    if (oldKey !== newKey) {
+      affected.add(oldKey);
+      affected.add(newKey);
+    }
+  }
   let currentQty = 0;
   for (const key of affected) {
     const ordered = next.map((item,index) => ({item,index}))
