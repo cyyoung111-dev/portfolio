@@ -216,6 +216,25 @@ function auditStableToolbar(d,c) {
   if(compactMore.getAttribute('aria-expanded')!=='true'||sel('mobile-view-extras').hidden||
     w.getComputedStyle(utilities).display==='none')
    failures.push({role:'compact more reveals both secondary tabs and utilities'});
+  const extra=sel('mobile-view-extras'),reset=sel('btn-open-reset-dialog');
+  const extraBox=extra.getBoundingClientRect(),toolsBox=utilities.getBoundingClientRect();
+  const resetBox=reset.getBoundingClientRect(),exportBox=sel('btn-export-data').getBoundingClientRect();
+  const menuButtons=[...extra.querySelectorAll('button'),...utilities.querySelectorAll('button')];
+  const controlLabels=[sel('dateBadge'),sel('btn-asset-summary-more'),sel('quickFetchBtn').querySelector('span'),
+    sel('btn-price-lookup-toggle').querySelector('span'),...tabs,...extra.querySelectorAll('button'),
+    ...utilities.querySelectorAll('button span')];
+  if(Math.abs(extraBox.bottom-toolsBox.top)>1||Math.abs(extraBox.width-toolsBox.width)>1||
+     utilities.scrollWidth>utilities.clientWidth+1||resetBox.left<=exportBox.right+4||
+     menuButtons.some(btn=>Math.abs(btn.getBoundingClientRect().height-32)>1||btn.scrollWidth>btn.clientWidth+1)||
+     new Set(controlLabels.map(el=>w.getComputedStyle(el).fontSize)).size!==1)
+   failures.push({role:'one compact panel and consistent non-clipping labels',viewport:c.width,
+     gap:toolsBox.top-extraBox.bottom,resetGap:resetBox.left-exportBox.right,
+     fonts:controlLabels.map(e=>w.getComputedStyle(e).fontSize),
+     heights:menuButtons.map(e=>e.getBoundingClientRect().height)});
+  compactMore.click();
+  if(!extra.hidden||w.getComputedStyle(utilities).display!=='none')
+   failures.push({role:'closing more conceals its whole panel'});
+  compactMore.click();
  }else if(c.width<=768){
   if(w.getComputedStyle(more).display==='none'||w.getComputedStyle(utilities).display!=='none'
     ||!sel('viewSwitcher').getBoundingClientRect().height)
@@ -317,6 +336,11 @@ function auditStableToolbar(d,c) {
   if(detail.open||button.getAttribute('aria-expanded')!=='false'||!same(closed,reclosed,limit))failures.push({size,role:'close geometry'});
   w.setStatusLabel(w._priceStatusLayout('현재가 갱신 · 39개 · 화면만 반영','','저장 이력/Snapshot 미변경',lookup,'info'),'ok');
   if(!same(closed,geometry(),limit))failures.push({size,role:'price-only geometry'});
+  if(compact&&size>=11){
+   const info=label.querySelector('.price-status-note.is-info'),main=label.querySelector('.price-status-primary');
+   if(!info||!main||parseFloat(w.getComputedStyle(info).fontSize)>=parseFloat(w.getComputedStyle(main).fontSize))
+    failures.push({size,role:'secondary status stays smaller than result'});
+  }
   if(side){
     const base=headerGeometry();
     w._priceLookupDetail('toggle-summary');
@@ -571,7 +595,7 @@ function auditPhoneTypography(d,c,themes) {
    if(size==='8')smallest=scale;
    const shrink=[0,1,2,3,4].every(i=>after[i].font<=before[i].font+.01)
     &&before[0].font-scale>=1.9&&before[1].font-after[1].font>=.9;
-   const reducedCaption=size||[2,3,4].every(i=>after[i].font<before[i].font);
+   const reducedCaption=size||after[4].font<before[4].font;
    const controls=[2,3].every(i=>after[i].height===before[i].height&&after[i].width===before[i].width);
    const fits=[2,3,4].every(i=>nodes[i].scrollWidth<=nodes[i].clientWidth+1&&nodes[i].scrollHeight<=nodes[i].clientHeight+1);
    const keptTable=after[5].font===before[5].font;
