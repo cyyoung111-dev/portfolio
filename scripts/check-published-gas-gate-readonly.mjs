@@ -22,14 +22,15 @@ const deployWorkflow=fs.readFileSync('.github/workflows/gas-deploy.yml','utf8');
 const deployJob=deployWorkflow.split('\n  deploy:\n')[1];
 assert.ok(deployJob,'production deploy job must exist');
 assert.match(deployJob,/environment: portfolio-production-gas/);
-assert.match(deployJob,/concurrency:\s*\n\s+group: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.operation == '진단만' && 'gas-deploy-dry-run' \|\| 'gas-production-deploy' \}\}\s*\n\s+cancel-in-progress: false/);
+assert.match(deployJob,/concurrency:\s*\n\s+group: \$\{\{ github\.event_name == 'workflow_dispatch' && \(inputs\.operation == '진단만' \|\| inputs\.operation == 'ES 9.315 사전검증'\) && 'gas-deploy-dry-run' \|\| 'gas-production-deploy' \}\}\s*\n\s+cancel-in-progress: false/);
 for(const scenario of [
  {event:'workflow_dispatch',operation:'9.314 실제 배포'},
+ {event:'workflow_dispatch',operation:'ES 9.315 배포·조회 1회'},
  {event:'workflow_run',operation:null},
 ]){
  // The production branch of the real deploy expression must hold the same
  // lock as the audit; otherwise the tested v9.282 blob can become stale.
- const deployGroup=scenario.event==='workflow_dispatch' && scenario.operation==='진단만'
+ const deployGroup=scenario.event==='workflow_dispatch' && ['진단만','ES 9.315 사전검증'].includes(scenario.operation)
   ? 'gas-deploy-dry-run' : 'gas-production-deploy';
  assert.equal(auditGroup,deployGroup,
   'audit must not overlap a production deployment between source verification and runtime GET');

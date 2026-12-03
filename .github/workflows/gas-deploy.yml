@@ -21,11 +21,11 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: '9.314 NH 원천 조회: 기본은 읽기 전용 검증'
+        description: 'NH 읽기 전용 진단·운영 배포: 기본은 읽기 전용 검증'
         required: true
         default: '진단만'
         type: choice
-        options: ['진단만', '9.314 실제 배포']
+        options: ['진단만', '9.314 실제 배포', 'ES 9.315 사전검증', 'ES 9.315 배포·조회 1회']
 
 permissions:
   contents: read
@@ -85,13 +85,13 @@ jobs:
 
   deploy:
     # One-time opt-in permits CI-approved main releases without daily dispatch.
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && needs.validate.outputs.auto_source_changed == 'true' && needs.validate.outputs.auto_manual_only != 'true' && vars.GAS_AUTO_DEPLOY_ENABLED == 'true' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' && (inputs.operation != 'ES 9.315 배포·조회 1회' || github.run_attempt == 1) || (github.event_name == 'workflow_run' && needs.validate.outputs.auto_source_changed == 'true' && needs.validate.outputs.auto_manual_only != 'true' && vars.GAS_AUTO_DEPLOY_ENABLED == 'true' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository))
     environment: portfolio-production-gas
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      group: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == '진단만' && 'gas-deploy-dry-run' || 'gas-production-deploy' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && (inputs.operation == '진단만' || inputs.operation == 'ES 9.315 사전검증') && 'gas-deploy-dry-run' || 'gas-production-deploy' }}
       cancel-in-progress: false
     env:
       GAS_SCRIPT_ID: ${{ vars.GAS_SCRIPT_ID }}
@@ -100,7 +100,7 @@ jobs:
       GAS_DEPLOYMENT_ID: ${{ vars.GAS_DEPLOYMENT_ID }}
       GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
       CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
-      GAS_DEPLOY_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == '진단만' && 'true' || 'false' }}
+      GAS_DEPLOY_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && (inputs.operation == '진단만' || inputs.operation == 'ES 9.315 사전검증') && 'true' || 'false' }}
       GAS_FIRST_GATE_PHASE: none
       # Historical release candidates are retired from the operator UI.
       GAS_9293_ORPHANED_CLOSE: 'false'
@@ -127,6 +127,8 @@ jobs:
       GAS_9305_ACCOUNT_SCOPE: 'false'
       GAS_9304_RELEASE_APPROVAL: 'false'
       GAS_9305_RELEASE_APPROVAL: 'false'
+      GAS_9315_ES: ${{ github.event_name == 'workflow_dispatch' && (inputs.operation == 'ES 9.315 사전검증' || inputs.operation == 'ES 9.315 배포·조회 1회') && 'true' || 'false' }}
+      GAS_9315_RELEASE_APPROVAL: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'ES 9.315 배포·조회 1회' && 'true' || 'false' }}
       GAS_9314_NH: ${{ github.event_name == 'workflow_dispatch' && (inputs.operation == '진단만' || inputs.operation == '9.314 실제 배포') && 'true' || 'false' }}
       GAS_9314_RELEASE_APPROVAL: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == '9.314 실제 배포' && 'true' || 'false' }}
       GITHUB_SHA: ${{ needs.validate.outputs.sha }}
@@ -165,10 +167,18 @@ jobs:
         id: gas9314_gate
         if: env.GAS_9314_NH == 'true' && (env.GAS_DEPLOY_DRY_RUN == 'true' || env.GAS_9314_RELEASE_APPROVAL == 'true')
         run: node scripts/gas9298-release-readonly.mjs pre 9.314
+      - name: Require clean full GAS deployment inventory on 9.315 dry-run
+        if: env.GAS_9315_ES == 'true' && env.GAS_DEPLOY_DRY_RUN == 'true'
+        run: node scripts/issue507-deployment-inventory-readonly.mjs
+      - name: Verify published 9.314 idle writer and exact ledger before 9.315
+        id: gas9315_gate
+        if: env.GAS_9315_ES == 'true'
+        run: node scripts/gas9298-release-readonly.mjs pre 9.315
       - name: Deploy GAS
         id: publish_gas
         if: env.GAS_FIRST_GATE_PHASE == 'none'
         env:
+          GAS_9315_LIVE_PREFLIGHT_VERIFIED: ${{ steps.gas9315_gate.outputs.verified || 'false' }}
           GAS_9314_LIVE_PREFLIGHT_VERIFIED: ${{ steps.gas9314_gate.outputs.verified || 'false' }}
           GAS_9304_LIVE_PREFLIGHT_VERIFIED: ${{ steps.gas9304_gate.outputs.verified || 'false' }}
         run: node scripts/deploy-gas.mjs
@@ -188,8 +198,11 @@ jobs:
           assert.equal(status.tokenIssued, false);
           console.log('GAS 9.314 NH authenticated read verified, token issued=false');
           JS
+      - name: Query ES market hours once after verified 9.315 deployment
+        if: ${{ !cancelled() && steps.publish_gas.outcome == 'success' && env.GAS_DEPLOY_DRY_RUN != 'true' && env.GAS_9315_RELEASE_APPROVAL == 'true' }}
+        run: node scripts/read-es-hours-once.mjs
       - name: Activate NH current prices after real GAS deployment
-        if: env.GAS_DEPLOY_DRY_RUN != 'true' && env.GAS_FIRST_GATE_PHASE == 'none' && env.GAS_9298_NH_FINANCIAL_INCOME != 'true' && env.GAS_9304_NH_DIAGNOSTIC != 'true' && env.GAS_9314_NH != 'true'
+        if: env.GAS_DEPLOY_DRY_RUN != 'true' && env.GAS_FIRST_GATE_PHASE == 'none' && env.GAS_9298_NH_FINANCIAL_INCOME != 'true' && env.GAS_9304_NH_DIAGNOSTIC != 'true' && env.GAS_9314_NH != 'true' && env.GAS_9315_ES != 'true'
         env:
           NHPLUG_APP_KEY: ${{ secrets.NHPLUG_APP_KEY }}
           NHPLUG_APP_SECRET: ${{ secrets.NHPLUG_APP_SECRET }}
