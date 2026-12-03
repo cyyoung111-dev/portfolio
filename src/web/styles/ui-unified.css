@@ -1716,6 +1716,75 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   }
 }
 
+/* The two existing menu regions read as one compact disclosure on phones.
+   The controls retain their IDs, actions, keyboard order and desktop layout. */
+@media(max-width:600px) {
+  .wrap {
+    --mobile-control-type:max(10px,calc(var(--type-caption) - 1px));
+    --mobile-hint-type:max(9px,calc(var(--type-caption) - 2px));
+  }
+  .wrap > .hdr > :is(#dateBadge,#btn-asset-summary-more),
+  .action-bar.toolbar-stable .action-update-card > :is(#quickFetchBtn,#quickPriceBtn,.action-lookup-toggle),
+  .action-bar.toolbar-stable .action-update-card :is(#quickFetchBtn,#quickPriceBtn,.action-lookup-toggle) > span,
+  #mobileNav .mobile-view-button,
+  #toolbar-utilities .toolbar-section .toolbar-btn span,
+  #view-area[data-active-view] .acct-filter-track .acct-filter-btn,
+  #view-area[data-active-view] .acct-filter-track .acct-filter-type,
+  #view-area[data-active-view] .acct-type-filter-options .f-btn {
+    font-size:var(--mobile-control-type);
+  }
+  .wrap > .hdr p,
+  .action-bar.toolbar-stable #price-updated-label :is(.price-status-meta,.price-status-note.is-info) {
+    font-size:var(--mobile-hint-type);
+    line-height:1.35;
+  }
+  .action-bar.toolbar-stable .action-update-card > .action-date-input {
+    font-size:var(--mobile-control-type);
+  }
+  @supports (-webkit-touch-callout:none) {
+    .action-bar.toolbar-stable .action-update-card > .action-date-input {font-size:var(--ui-field-font)}
+  }
+  .action-bar.toolbar-stable .action-menu-stack:has(#mobileNav[data-expanded="true"]) {row-gap:0}
+  #mobileNav .mobile-view-extra:not([hidden]) {
+    margin-top:4px;
+    padding:5px 6px;
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    border:1px solid var(--ui-edge);border-bottom:0;
+    border-radius:var(--ui-command-radius) var(--ui-command-radius) 0 0;
+    background:var(--s1);
+  }
+  #mobileNav .mobile-view-extra:not([hidden])::before,
+  .action-bar.toolbar-stable #toolbar-utilities::before {
+    grid-column:1/-1;color:var(--muted);font-size:var(--mobile-hint-type);
+    font-weight:600;line-height:1.25;
+  }
+  #mobileNav .mobile-view-extra:not([hidden])::before {content:"화면 이동"}
+  .action-bar.toolbar-stable #toolbar-utilities::before {content:"관리 도구"}
+  #mobileNav .mobile-view-extra .mobile-view-button {
+    padding-inline:4px;background:var(--s2);border-color:var(--ui-edge);
+  }
+  .action-bar.toolbar-stable .action-menu-stack:has(#mobileNav[data-expanded="true"])
+    .toolbar-more-toggle[aria-expanded="false"] + #toolbar-utilities {
+    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;
+    margin:0;padding:5px 6px 6px;overflow:visible;
+    border:1px solid var(--ui-edge);border-radius:0 0 var(--ui-command-radius) var(--ui-command-radius);
+    background:var(--s1);
+  }
+  .action-bar.toolbar-stable .action-menu-stack:has(#mobileNav[data-expanded="true"] .mobile-view-extra[hidden]) #toolbar-utilities {
+    margin-top:4px;border-radius:var(--ui-command-radius);
+  }
+  #toolbar-utilities .toolbar-section {display:contents}
+  .action-bar.toolbar-stable #toolbar-utilities .toolbar-btn {
+    box-sizing:border-box;width:100%;min-width:0;height:32px;min-height:32px;
+    flex-direction:row;gap:4px;justify-content:center;padding:2px 4px;
+  }
+  .action-bar.toolbar-stable #toolbar-utilities .toolbar-btn svg {width:12px;height:12px;flex:0 0 12px}
+  .action-bar.toolbar-stable #toolbar-utilities #btn-open-reset-dialog {
+    width:auto;min-width:0;min-inline-size:0;justify-self:end;
+    padding-inline:7px;margin-inline-start:6px;
+  }
+}
+
 /* Phone typography: compact the entry, not the table or tap targets. */
 @media(max-width:600px) {
   .wrap > .hdr {margin-bottom:5px;padding-block:2px;gap:4px}
@@ -1724,11 +1793,7 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   .wrap #sum-row-1 .sc {padding-block:5px}
 
   .action-bar.toolbar-stable {margin-bottom:8px;gap:4px}
-  .action-bar.toolbar-stable .action-update-card > :is(#quickFetchBtn,#quickPriceBtn),
-  #mobileNav .mobile-view-button {
-    font-size:max(10px,calc(var(--type-caption) - 1px));
-  }
-  .action-bar.toolbar-stable #price-updated-label .price-status-note {
+  .action-bar.toolbar-stable #price-updated-label .price-status-note:not(.is-info) {
     font-size:max(11px,calc(var(--type-caption) - 1px));
     line-height:1.35;
   }
