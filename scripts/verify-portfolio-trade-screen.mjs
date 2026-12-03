@@ -138,10 +138,19 @@ try {
       throw Error('More must expose secondary tabs and existing management tools');
     more.click();
     const assetToggle=document.getElementById('btn-asset-summary-more'), asset=document.getElementById('sum-row-2');
-    if(getComputedStyle(asset).display!=='none')throw Error('Secondary assets start collapsed');
+    const face=getComputedStyle(assetToggle),closedArrow=getComputedStyle(assetToggle,'::after').transform;
+    if(getComputedStyle(asset).display!=='none'||assetToggle.getAttribute('aria-expanded')!=='false'||
+       !assetToggle.textContent.includes('펼치기')||assetToggle.getAttribute('aria-controls')!==asset.id||
+       face.borderTopStyle!=='solid'||face.borderTopColor==='rgba(0, 0, 0, 0)'||closedArrow==='none'||
+       Math.abs(assetToggle.getBoundingClientRect().height-32)>1||assetToggle.scrollWidth>assetToggle.clientWidth+1)
+      throw Error('Closed assets disclosure: '+JSON.stringify([innerWidth,getComputedStyle(asset).display,assetToggle.getAttribute('aria-expanded'),assetToggle.textContent,face.borderTopStyle,face.borderTopColor,closedArrow,assetToggle.getBoundingClientRect().height,assetToggle.scrollWidth,assetToggle.clientWidth]));
     assetToggle.click();
-    if(getComputedStyle(asset).display==='none')throw Error('Asset summary must expand through its real button');
+    if(getComputedStyle(asset).display==='none'||assetToggle.getAttribute('aria-expanded')!=='true'||
+       !assetToggle.textContent.includes('접기')||getComputedStyle(assetToggle,'::after').transform===closedArrow)
+      throw Error('Asset summary must expand through its real button');
     assetToggle.click();
+    if(getComputedStyle(asset).display!=='none'||assetToggle.getAttribute('aria-expanded')!=='false'||
+       !assetToggle.textContent.includes('펼치기'))throw Error('Asset summary must collapse again');
    }
    const summary=['s-total','s-pnl'].map(id=>document.getElementById(id).textContent.trim());
    document.getElementById('screen-proof').textContent=JSON.stringify({results,summary,width:innerWidth});

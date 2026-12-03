@@ -1637,10 +1637,25 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   .action-bar.toolbar-stable .action-update-card > :is(#quickFetchBtn,#quickPriceBtn):hover:not(:disabled)::before {
     background:var(--ui-hover);
   }
-  .action-bar.toolbar-stable .action-update-card > .action-lookup-toggle,
-  .wrap > .mobile-asset-summary-toggle {
+  .action-bar.toolbar-stable .action-update-card > .action-lookup-toggle {
     height:32px;min-height:32px;padding-block:2px;
     background:transparent;border-color:transparent;
+  }
+  #btn-asset-summary-more {
+    box-sizing:border-box;height:32px;min-height:32px;padding:2px 9px;gap:8px;
+    color:var(--text);background:var(--s2);border-color:var(--ui-edge);
+    font-weight:600;cursor:pointer;
+  }
+  #btn-asset-summary-more::after {
+    content:"";display:block;flex:0 0 auto;inline-size:6px;block-size:6px;
+    border:solid currentColor;border-width:0 1.5px 1.5px 0;
+    transform:translateY(-1px) rotate(45deg);
+  }
+  #btn-asset-summary-more[aria-expanded="true"]::after {
+    transform:translateY(1px) rotate(225deg);
+  }
+  @media(hover:hover) {
+    #btn-asset-summary-more:hover {background:var(--ui-hover)}
   }
   .action-bar.toolbar-stable .action-update-card > .action-date-input {height:32px;min-height:32px}
   .action-bar.toolbar-stable .action-update-card > .action-lookup-toggle[aria-expanded="true"] {
