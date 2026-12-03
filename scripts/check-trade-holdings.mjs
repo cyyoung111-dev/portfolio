@@ -7,6 +7,7 @@ const context = {
   rawHoldings: [{ acct: '기존', name: '잔존값', qty: 1 }],
   migrateLegacyTrades() {},
   getEP() { return null; },
+  getCode() { return ''; },
   getEPType(_ep, fallback) { return fallback || '주식'; },
   getAcctTaxType() { return '일반'; },
   EDITABLE_PRICES: [],

@@ -11,15 +11,37 @@ function _portfolioTradeDateKey(value) {
   return m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');
 }
 
+function _portfolioTradeCodesByName(trades) {
+  const codes = new Map();
+  for (const trade of trades) {
+    const code = normalizeStockCode(trade.code);
+    if (!trade.name || !code) continue;
+    if (!codes.has(trade.name)) codes.set(trade.name, code);
+    else if (codes.get(trade.name) !== code) codes.set(trade.name, '');
+  }
+  return codes;
+}
+
+function _portfolioTradeCode(trade, codesByName) {
+  return normalizeStockCode(trade.code) ||
+    (codesByName.has(trade.name) ? codesByName.get(trade.name) : getCode(trade.name));
+}
+
+function _portfolioTradePositionKey(trade, codesByName) {
+  const code = _portfolioTradeCode(trade, codesByName);
+  return JSON.stringify([trade.acct || '', code ? 'code' : 'name', code || trade.name || '']);
+}
+
 // ── 계좌+종목별 평균매수단가 계산 (FIFO 누적 방식)
 function calcRealizedPnl() {
   const sorted = [...rawTrades].sort((a,b) => _portfolioTradeDateKey(a.date).localeCompare(_portfolioTradeDateKey(b.date)));
+  const codesByName = _portfolioTradeCodesByName(rawTrades);
   const costMap = {}; // acct||name → { qty, totalCost }
   let totalPnl = 0, totalCost = 0;
 
   sorted.forEach(t => {
     if (!t.name || !t.acct || !t.tradeType) return;
-    const key = t.acct + '||' + t.name;
+    const key = _portfolioTradePositionKey(t, codesByName);
     if (!costMap[key]) costMap[key] = { qty: 0, totalCost: 0 };
     if (t.tradeType === 'buy') {
       const qty = Number(t.qty) || 0;
@@ -91,17 +113,19 @@ function syncHoldingsFromTrades(options) {
   // ── Step 1: 매수/매도 분리하여 보유 수량·평균단가 계산
   const map = {};
   const sorted = [...rawTrades].sort((a,b) => _portfolioTradeDateKey(a.date).localeCompare(_portfolioTradeDateKey(b.date)));
+  const codesByName = _portfolioTradeCodesByName(rawTrades);
 
   sorted.forEach(t => {
     if (!t.name || !t.acct) return;
-    const key = t.acct + '||' + t.name;
+    const key = _portfolioTradePositionKey(t, codesByName);
     if (!map[key]) {
       const _ep = getEP(t.name);
       const epType = getEPType(_ep, t.assetType);
       // ★ [계좌별 taxType] 계좌 기준으로 taxType 결정 (종목 단위 아님)
       const acctTax = (typeof getAcctTaxType === 'function') ? getAcctTaxType(t.acct) : '';
-      map[key] = { accountId:t.accountId || (typeof getAccountId === 'function' ? getAccountId(t.acct) : null), acct: t.acct, name: t.name, type: epType, taxType: acctTax, qty: 0, totalCost: 0, fund: !!t.fund };
+      map[key] = { accountId:t.accountId || (typeof getAccountId === 'function' ? getAccountId(t.acct) : null), acct: t.acct, name: t.name, code: _portfolioTradeCode(t, codesByName), type: epType, taxType: acctTax, qty: 0, totalCost: 0, fund: !!t.fund };
     }
+    map[key].name = t.name;
     if (t.tradeType === 'buy') {
       const qty = Number(t.qty) || 0;
       map[key].qty += qty;
@@ -122,6 +146,7 @@ function syncHoldingsFromTrades(options) {
   // ── Step 2: rawHoldings 재생성
   const newH = Object.values(map).filter(m => m.qty > 0).map(m => ({
     acct: m.acct, type: m.type, name: m.name, qty: m.qty,
+    ...(m.code ? {code:m.code} : {}),
     cost: m.qty > 0 ? Math.round(m.totalCost / m.qty) : 0,
     // 표시용 평균단가를 정수로 반올림해도 실제 매입금액 합계는 별도로 보존합니다.
     costAmt: Math.round(m.totalCost),
@@ -156,7 +181,7 @@ function computeRows(holdings) {
   return holdings.map(h => {
     const nn = normName(h.name);
     const ep = getEP(nn);
-    const code = normalizeStockCode(ep?.code || STOCK_CODE[nn] || STOCK_CODE[h.name] || '');
+    const code = normalizeStockCode(h.code) || normalizeStockCode(ep?.code || STOCK_CODE[nn] || STOCK_CODE[h.name] || '');
     const sector = (ep && ep.sector && ep.sector !== 'mixed') ? ep.sector : '기타';
     // ★ [환율 연동] 통화 정보 (기본 KRW)
     const currency = (ep?.currency || 'KRW').toUpperCase();

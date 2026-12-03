@@ -1733,7 +1733,7 @@ assert.deepEqual(gasRead.trades.map(t=>[t.ratio,t.fractionalCash,t.fund]),
 // Legacy mobile journal is an unknown-outcome write, not an auth failure.
 // Recovery must never resend trades/holdings; only a complete, second
 // read-only match plus durable on-device backup permits explicit archiving.
-for (const mode of ['match','server-diff','partial-read','source-changed','backup-failed',
+for (const mode of ['match','match-coded','server-diff','partial-read','source-changed','backup-failed',
   'account-mismatch','code-mismatch','fx-unverifiable']) {
   const x=setup();
   const trade={date:'2026-10-07',tradeType:'buy',acct:'계좌',name:'테스트',
@@ -1743,9 +1743,12 @@ for (const mode of ['match','server-diff','partial-read','source-changed','backu
   x.response.trades=[{...trade,ratio:0,fractionalCash:0,fund:false}];
   x.response.holdings=[{code:'005930',name:'테스트',qty:2,costAmt:200,
     assetType:'주식',acct:'계좌'}];
-  vm.runInContext("ACCOUNTS_MASTER.push({id:'account-001',displayName:'계좌'});rawTrades.push({date:'2026-10-07',tradeType:'buy',acct:'계좌',accountId:'account-001',name:'테스트',code:'005930',qty:2,price:100,assetType:'주식',memo:''});syncHoldingsFromTrades();_markPortfolioRemoteDirty();const j=_getPortfolioRemoteDirty();j.receiptProtocol=0;j.legacyUntracked=true;_persistPortfolioRemoteDirtyMap();",x.ctx);
-  assert.equal(vm.runInContext('rawHoldings[0].code',x.ctx),undefined,
-    'production holdings reducer does not store codes');
+  vm.runInContext("ACCOUNTS_MASTER.push({id:'account-001',displayName:'계좌'});rawTrades.push({date:'2026-10-07',tradeType:'buy',acct:'계좌',accountId:'account-001',name:'테스트',code:'005930',qty:2,price:100,assetType:'주식',memo:''});syncHoldingsFromTrades();",x.ctx);
+  assert.equal(vm.runInContext('rawHoldings[0].code',x.ctx),'005930');
+  const legacyCodeless=mode!=='match-coded';
+  if(legacyCodeless) vm.runInContext('delete rawHoldings[0].code;',x.ctx);
+  vm.runInContext("_markPortfolioRemoteDirty();const j=_getPortfolioRemoteDirty();j.receiptProtocol=0;j.legacyUntracked=true;_persistPortfolioRemoteDirtyMap();",x.ctx);
+  assert.equal(x.ctx._getPortfolioRemoteDirty().holdings[0].code,legacyCodeless?undefined:'005930');
   x.ctx.confirm=()=>true;
   let calls=0;
   x.ctx.requestGsheetActionJson=async action=>{
@@ -1780,9 +1783,11 @@ for (const mode of ['match','server-diff','partial-read','source-changed','backu
     const previous=x.ctx.localStorage.setItem;
     x.ctx.localStorage.setItem=(key,value)=>{if(key==='portfolio_verified_legacy_journal_archive_v1')throw Error('quota');return previous(key,value);};
   }
-  assert.equal(await x.ctx.archiveMatchedLegacyJournal(),mode==='match');
+  const expectArchive=mode==='match'||mode==='match-coded';
+  assert.equal(await x.ctx.archiveMatchedLegacyJournal(),expectArchive);
   assert.equal(x.writes,0,'legacy comparison must never POST financial data');
-  if(mode==='match') {
+  if(expectArchive) {
+    assert.equal(calls,2,'recovery must compare again before archiving');
     assert.equal(x.ctx._getPortfolioRemoteDirty(),null);
     const target=JSON.parse(before).target;
     const archive=JSON.parse(x.storage.get('portfolio_verified_legacy_journal_archive_v1'))[target];
@@ -1821,7 +1826,7 @@ for (const scenario of ['match','late-entered','exact-cost-new','exact-cost-old'
     "ACCOUNTS_MASTER.push({id:'acct-A',displayName:'일반'},"
     +" {id:'acct-B',displayName:'ISA'});"
     +"rawTrades.push(..."+JSON.stringify(scenario==='late-entered'?[...trades].reverse():trades)+");"
-    +"syncHoldingsFromTrades();_markPortfolioRemoteDirty();"
+    +"syncHoldingsFromTrades();rawHoldings.forEach(h=>delete h.code);_markPortfolioRemoteDirty();"
     +"const multiJournal=_getPortfolioRemoteDirty();"
     +"multiJournal.receiptProtocol=0;multiJournal.legacyUntracked=true;"
     +"_persistPortfolioRemoteDirtyMap();",x.ctx);

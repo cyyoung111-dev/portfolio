@@ -73,11 +73,13 @@ const fields={'te-name':opts.name||'시험','te-qty':String(qty),'te-date':date,
  'te-price-fx':String(opts.fxPrice ?? 150),
  'te-fx-rate':String(opts.fxRate ?? 1300),
  'te-price-fx-krw':String(opts.fxPreview ?? 1),
- 'te-acct':opts.acct||'계좌','te-code':'005930','te-assettype':'주식',
+ 'te-acct':opts.acct||'계좌','te-code':opts.code||'005930','te-assettype':'주식',
  'te-memo':'','te-ratio':String(opts.ratio||'')};
 const elements=Object.fromEntries(Object.entries(fields).map(([k,value])=>[k,{value,style:{}}]));elements['te-error']={style:{},textContent:''};elements['te-fx-wrap']={style:{display:opts.fx ? '' : 'none'}};
 const ctx={window:{_currentTradeType:opts.type||'sell'},rawTrades:JSON.parse(JSON.stringify(trades)),EDITABLE_PRICES:[{name:'시험',code:'005930',assetType:'주식'}],STOCK_CODE:{},$el:id=>elements[id]||null,normName:x=>x,getEP:()=>({currency:opts.fx?'USD':'KRW'}),getAccountId:()=> 'A',genTradeId:()=>999};
 ctx.rawHoldings=[];ctx.migrateLegacyTrades=()=>{};ctx.getEPType=()=> '주식';
+ctx.normalizeStockCode=value=>String(value||'').trim();
+ctx.getCode=()=> '';
 ctx.saveHoldings=()=>{ctx.saved=true};ctx.refreshAll=()=>{};
 const dataSource=fs.readFileSync('src/web/domain/portfolio/data.js','utf8');
 const start=dataSource.indexOf('function _commitTrades('),end=dataSource.indexOf('\n}',start)+2;
@@ -93,7 +95,22 @@ assert.equal(run([row('2026-02-01','buy',10)],10).saved,true,'exact available qu
 assert.equal(run([row('2026-02-01','buy',10)],11).saved,false,'overselling is rejected');
 assert.equal(run([row('2026-03-01','buy',100),row('2026-02-01','buy',10)],5).saved,true,'unsorted input uses chronological order');
 const renamed=row('2026-02-01','buy',10);renamed.name='이전이름';
-assert.equal(run([renamed],5).saved,false,'do not merge names only in validator while downstream accounting groups by name');
+const renamedSale=run([renamed],5,'2026-02-23',{price:130});
+assert.equal(renamedSale.saved,true,'same account and code can sell a position under its renamed label');
+assert.equal(renamedSale.holdings[0].qty,5);
+assert.equal(renamedSale.holdings[0].costAmt,500);
+assert.equal(renamedSale.pnl.totalPnl,150);
+assert.equal(run([{...renamed,code:'000660'}],5).saved,false,'a different code cannot fund the sale');
+const codedBuy={...row('2026-02-01','buy',10),id:201};
+const legacySale={...row('2026-03-01','sell',5),id:202,code:''};
+const correctedCode={type:'buy',editId:201,code:'000660'};
+const overdrawn=run([codedBuy,legacySale],1,'2026-02-01',correctedCode);
+assert.equal(overdrawn.saved,false,'code correction must still validate a later code-less sale');
+assert.equal(overdrawn.trades[0].code,'005930');
+assert.equal(overdrawn.trades[0].qty,10);
+const stillCovered=run([codedBuy,legacySale],6,'2026-02-01',correctedCode);
+assert.equal(stillCovered.saved,true);
+assert.equal(stillCovered.holdings[0].qty,1);
 const other=row('2026-02-01','buy',10);other.acct='다른계좌';
 assert.equal(run([other],1).saved,false,'other account cannot fund sale');
 const rejected=run([row('2026-03-01','buy',10)],1);
@@ -255,10 +272,10 @@ const qtyStart=dataFull.indexOf('function getQtyAtDate(');
 const qtyEnd=dataFull.indexOf('\n}',qtyStart)+2;
 const serviceFull=fs.readFileSync('src/web/domain/portfolio/portfolio_service.js','utf8');
 const keyStart=serviceFull.indexOf('function _portfolioTradeDateKey(');
-const keyEnd=serviceFull.indexOf('\n}',keyStart)+2;
+const keyEnd=serviceFull.indexOf('function calcRealizedPnl(',keyStart);
 assert.ok(qtyStart>=0&&qtyEnd>qtyStart&&keyStart>=0&&keyEnd>keyStart);
 const entitlementContext=vm.createContext({rawTrades:[dottedBuy,dottedSale],rawHoldings:[],
-  _kstTodayStr:()=> '2026-11-04'});
+  _kstTodayStr:()=> '2026-11-04',normalizeStockCode:value=>String(value||'').trim(),getCode:()=> ''});
 vm.runInContext(serviceFull.slice(keyStart,keyEnd)+'\n'+dataFull.slice(qtyStart,qtyEnd)
   +'\nglobalThis.__qty=getQtyAtDate;',entitlementContext);
 assert.equal(entitlementContext.__qty('시험','2026-02-15'),10);
@@ -266,6 +283,13 @@ assert.equal(entitlementContext.__qty('시험','2026-03-02'),2);
 entitlementContext.rawTrades[0]={...dottedBuy,qty:12};
 assert.equal(entitlementContext.__qty('시험','2026-02-15'),12);
 assert.equal(entitlementContext.__qty('시험','2026-03-02'),4);
+entitlementContext.rawTrades=[
+  {...renamed,id:31,qty:12,price:110},
+  {...row('2026-02-02','sell',4),id:32},
+  {...row('2026-02-01','buy',2),id:33,acct:'다른계좌'},
+];
+assert.equal(entitlementContext.__qty('시험','2026-02-02','계좌'),8);
+assert.equal(entitlementContext.__qty('시험','2026-02-02'),10);
 console.log('PASS: bulk dotted-date ISO normalization, legacy trading chronology and dividend entitlement units');
 
 
@@ -321,3 +345,17 @@ console.log('PASS: bulk dotted-date ISO normalization, legacy trading chronology
 }
 console.log('PASS: REAL bulk buy/sell/mixed atomic date rejection and ISO persistence');
 
+
+{
+  const ctx=vm.createContext({
+    rawTrades:[row('2026-02-01','buy',2),{...row('2026-02-01','buy',3),code:'000660'}],
+    rawHoldings:[],migrateLegacyTrades(){},normName:name=>name,normalizeStockCode:code=>String(code||''),
+    getCode:()=> '005930',getEP:()=>({code:'005930',currency:'KRW'}),
+    getEPType:()=> '주식',STOCK_CODE:{},exchangeRates:{},savedPrices:{'005930':120,'000660':200},
+  });
+  vm.runInContext(serviceFull,ctx);
+  ctx.syncHoldingsFromTrades();
+  const positions=ctx.computeRows(ctx.rawHoldings);
+  assert.equal(positions.reduce((total,position)=>total+position.evalAmt,0),840);
+  assert.deepEqual(ctx.rawHoldings.map(holding=>holding.code),['005930','000660']);
+}
