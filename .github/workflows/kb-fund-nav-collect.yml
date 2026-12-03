@@ -99,6 +99,36 @@ jobs:
           retention-days: 7
           if-no-files-found: error
         continue-on-error: true
+      - name: Record observation times for public NAV dates without additional fetches
+        if: always() && steps.public_admission.outputs.admitted == 'true'
+        env:
+          KB_SOURCE_STATUS: ${{ steps.public-nav.outcome }}
+          HANWHA_SOURCE_STATUS: ${{ steps.hanwha-public.outcome }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          for (const [code, classCode, status, path] of [
+            ['F00002','AQ018',process.env.KB_SOURCE_STATUS,'kb-public-nav.json'],
+            ['F00001','C-RPe',process.env.HANWHA_SOURCE_STATUS,'hanwha-public-nav.json']
+          ]) {
+            const base={kind:'NAV_PUBLICATION_OBSERVATION',code,classCode,
+              observedAtUtc:new Date().toISOString(),gasCalls:0,financialWrites:0};
+            try {
+              if(status!=='success')throw Error('source');
+              const p=JSON.parse(fs.readFileSync(path,'utf8'));
+              if(p.mode!=='SOURCE_ONLY'||p.writerInvoked!==false||p.code!==code||
+                p.classCode!==classCode||!/^\d{4}-\d{2}-\d{2}$/.test(p.historicalCutoffExclusive)||
+                !Array.isArray(p.rows)||!p.rows.length||p.rows.some(r=>!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||
+                r.date>=p.historicalCutoffExclusive||typeof r.nav!=='number'||!Number.isFinite(r.nav)||r.nav<=0))
+                throw Error('schema');
+              const dates=p.rows.map(r=>r.date).sort().slice(-3);
+              console.log(JSON.stringify({...base,status:'EXACT_CLASS_SOURCE_OBSERVED',
+                historicalCutoffExclusive:p.historicalCutoffExclusive,recentPublishedDates:dates}));
+            } catch {
+              console.log(JSON.stringify({...base,status:'SOURCE_UNVERIFIED'}));
+            }
+          }
+          JS
       - name: Record public source coverage without blocking private writer
         if: always() && steps.public_admission.outputs.admitted == 'true'
         env:

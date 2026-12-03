@@ -1,4 +1,5 @@
 import {pathToFileURL} from 'node:url';
+import {shouldCarryDuringNavPublicationWait} from './nav-publication-grace.mjs';
 import {supportsPublishedFundNavGasVersion} from './issue860-fund-nav-release-compat.mjs';
 import {classifyFundError} from './diagnose-backfill-status.mjs';
 import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
@@ -69,25 +70,11 @@ export async function runPublicSourceOnly({now=new Date(),fetchImpl=fetch}={}){
     sourceUsed:sourceUsed??'FUNETF',sourceRows:rows.length,sameDayExcluded:received.length-rows.length,
     historicalCutoffExclusive:today,from,to,latestDate:rows.at(-1).date,rows};
 }
-// Latest-close NAV still awaiting official publication is not a bad writer.
-// A narrow read-only deferral is permitted; stale history stays fail-closed.
-export function isRecentUnpublishedKbCloseDay(row,{closeDate,today,latestPublishedDate}={}){
- if(!row||typeof row.date!=='string'||row.date!==closeDate
-   ||!/^\d{4}-\d{2}-\d{2}$/.test(today||'')
-   ||!/^\d{4}-\d{2}-\d{2}$/.test(closeDate||'')
-   ||!/^\d{4}-\d{2}-\d{2}$/.test(latestPublishedDate||'')
-   ||row.date<=latestPublishedDate||row.date>today
-   ||row.publicationExpected!==true||row.valuationRequired!==true
-   ||row.unitsApplied!==true||row.reconciled!==true
-   ||!['UNPUBLISHED','NAV_MISSING'].includes(row.navState))return false;
- const ageDays=(Date.parse(today+'T00:00:00Z')
-   -Date.parse(closeDate+'T00:00:00Z'))/86400000;
- const weekday=new Date(closeDate+'T00:00:00Z').getUTCDay();
- const maxLagDays=weekday===5?3:1;
- return Number.isSafeInteger(ageDays)&&ageDays>=0&&ageDays<=maxLagDays
-   &&['WRITE_REQUIRED','NOT_CREATED'].some(t=>
-     row.evaluationState===t||row.snapshotState===t);
+// Keep the existing export; both classes share the same narrow carry policy.
+export function isRecentUnpublishedKbCloseDay(row, context){
+ return shouldCarryDuringNavPublicationWait(row,context);
 }
+
 export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
   historicalRecovery=false,retryDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
   const endpoint=validateWebAppUrl(url);
@@ -318,7 +305,7 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
     throw Error('NAV_DERIVED_PENDING');
   if(recovery)return {mode:'HISTORICAL_RECOVERY',complete:false,through:recovery.to,
     imported:candidates.length,derivedRepaired:eligible.length,importAckRecovered};
-  const waiting=final.filter(d=>needsWrite(d)&&isWaiting(d));
+  const waiting=final.filter(isWaiting);
   if(waiting.length)return {mode:'DEFERRED',complete:false,
     reason:'OFFICIAL_NAV_AWAITING_PUBLICATION',sourceRows:rows.length,
     candidates:candidates.length,imported:candidates.length,

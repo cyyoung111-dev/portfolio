@@ -10,6 +10,9 @@ import {assessKbNavPostflight,auditKbNavPostflight,auditHanwhaNavPostflight,audi
  safeNavPostflightFailureReason}
  from './audit-kb-nav-postflight-readonly.mjs';
 
+assert.equal(expectedKbOfficialReferenceDate('2026-12-25',[{date:'2026-12-24',nav:100}]),'2026-12-24');
+assert.equal(expectedKbOfficialReferenceDate('2026-12-25',[{date:'2026-12-25',nav:100}]),'2026-12-25');
+assert.equal(expectedKbOfficialReferenceDate('2028-12-25',[]),'2028-12-25');
 const today='2026-11-07',date='2026-11-06';
 const source=[{date:'2026-11-05',nav:2169.72},{date,nav:2100.55}];
 const close={state:'INCOMPLETE',runDate:date,priceOk:true,fundOk:false,

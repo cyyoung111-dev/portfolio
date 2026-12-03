@@ -4,6 +4,7 @@ import {supportsPublishedFundNavGasVersion} from './issue860-fund-nav-release-co
 // Preview is default. Explicit --apply enables writer only after independent
 // source, class, dates, preview, snapshot/units and active-lease checks.
 import {pathToFileURL} from 'node:url';
+import {shouldCarryDuringNavPublicationWait} from './nav-publication-grace.mjs';
 import {runPublicHanwhaSource,HANWHA_NAV_SOURCES} from './collect-hanwha-public-nav.mjs';
 import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
 import {validateAppendOnlyNavPreview,hasCompleteFundDerivedProof} from './nav-append-only-preview-contract.mjs';
@@ -16,22 +17,9 @@ const validDay=d=>typeof d==='string'&&DATE.test(d)&&
  Number.isFinite(Date.parse(d+'T00:00:00Z'))&&
  new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
 const shift=(day,n)=>new Date(Date.parse(day+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
-// Exact-class Hanwha NAV can be posted after a completed Friday close.
-// Only the most recent, still-unpublished close day may defer its *own*
-// valuation repair; all older, unsourced or unreconciled gaps fail closed.
-// This matches KB's reviewed publication-grace contract without any write.
-export function isRecentUnpublishedHanwhaCloseDay(row,{closeDate,today,latestPublishedDate}={}){
- if(!row||!validDay(closeDate)||!validDay(today)||!validDay(latestPublishedDate)
-   ||row.date!==closeDate||row.date<=latestPublishedDate||row.date>today
-   ||row.publicationExpected!==true||row.valuationRequired!==true
-   ||row.unitsApplied!==true||row.reconciled!==true
-   ||!['UNPUBLISHED','NAV_MISSING'].includes(row.navState))return false;
- const elapsed=(Date.parse(today+'T00:00:00Z')
-   -Date.parse(closeDate+'T00:00:00Z'))/86400000;
- const friday=new Date(closeDate+'T00:00:00Z').getUTCDay()===5;
- return Number.isSafeInteger(elapsed)&&elapsed>=0&&(friday?elapsed<=3:elapsed<=1)
-   &&(['WRITE_REQUIRED','NOT_CREATED'].includes(row.evaluationState)
-     ||['WRITE_REQUIRED','NOT_CREATED'].includes(row.snapshotState));
+// Keep the existing export; both classes share the same narrow carry policy.
+export function isRecentUnpublishedHanwhaCloseDay(row, context){
+ return shouldCarryDuringNavPublicationWait(row,context);
 }
 
 export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
@@ -287,7 +275,7 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
     throw Error('HANWHA_DERIVED_PENDING');
  if(recovery)return {mode:'HISTORICAL_RECOVERY',complete:false,code:CODE,through:recovery.to,
    imported:candidates.length,derivedRepaired:eligible.length,importAckRecovered};
- const waiting=final.filter(d=>needsWrite(d)&&isWaiting(d));
+ const waiting=final.filter(isWaiting);
  if(waiting.length)return {mode:'DEFERRED',complete:false,code:CODE,
    reason:'OFFICIAL_NAV_AWAITING_PUBLICATION',
    sourceRows:rows.length,candidates:candidates.length,
