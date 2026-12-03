@@ -11,12 +11,16 @@ import datetime as dt
 from decimal import Decimal, InvalidOperation
 import json
 import re
+import socket
+import ssl
 import sys
 import time
 import urllib.error
 import urllib.request
 import urllib.parse
 import xml.etree.ElementTree as ET
+from contextlib import redirect_stdout
+from io import StringIO
 from zoneinfo import ZoneInfo
 
 URL = "https://dis.kofia.or.kr/proframeWeb/XMLSERVICES/"
@@ -95,6 +99,50 @@ def extract_nav(body, isin, day):
 class AccessDenied(Exception):
     pass
 
+class NavTransportFailure(ValueError):
+    """Fixed transport category; never carries upstream exception text."""
+
+def nav_transport_failure(exc):
+    cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(cause, socket.gaierror):
+        return NavTransportFailure("TRANSPORT_DNS")
+    if isinstance(cause, ssl.SSLError):
+        return NavTransportFailure("TRANSPORT_TLS")
+    if isinstance(cause, TimeoutError):
+        return NavTransportFailure("TRANSPORT_TIMEOUT")
+    if isinstance(cause, ConnectionError):
+        return NavTransportFailure("TRANSPORT_CONNECTION")
+    return NavTransportFailure("TRANSPORT_UNVERIFIED")
+
+class PrimaryRequestGuard:
+    def __init__(self):
+        self.consecutive_transport_failures = 0
+        self.attempts = 0
+        self.stop_reason = None
+
+    def read(self, fetch, isin, keyword, day):
+        self.attempts += 1
+        try:
+            result = fetch(isin, keyword, day)
+        except AccessDenied:
+            self.stop_reason = "SKIPPED_AFTER_ACCESS_DENIAL"
+            raise
+        except NavTransportFailure as exc:
+            self.consecutive_transport_failures += 1
+            # DNS/TLS cannot vary by fund or date on this same host. Two
+            # consecutive other transport failures also empty this run's
+            # remaining primary budget. There is no retry or route change.
+            if str(exc) in ("TRANSPORT_DNS", "TRANSPORT_TLS") or self.consecutive_transport_failures >= 2:
+                self.stop_reason = "SKIPPED_AFTER_PRIMARY_TRANSPORT_FAILURE"
+            raise
+        except ValueError:
+            # The host responded. A fund/date/schema result isn't a
+            # network outage, and must not suppress the other fund.
+            self.consecutive_transport_failures = 0
+            raise
+        self.consecutive_transport_failures = 0
+        return result
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -117,7 +165,7 @@ def fetch_nav(isin, keyword, day):
             raise AccessDenied("HTTP_" + str(exc.code)) from exc
         raise ValueError("HTTP_" + str(exc.code)) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise ValueError("TRANSPORT_UNVERIFIED") from exc
+        raise nav_transport_failure(exc) from exc
     # Stop on access-denial pages, including when returned with HTTP 200.
     lower = body[:8192].lower()
     if b"firewall" in lower or b"access denied" in lower or b"request blocked" in lower:
@@ -137,20 +185,19 @@ def run_probe():
               "source": URL, "anchorDate": ANCHOR.isoformat(),
               "requestedRecentWeekday": latest.isoformat(), "results": [],
               "financialWrites": 0, "gasCalls": 0, "importAuthorized": False}
-    blocked = False
+    guard = PrimaryRequestGuard()
     for fund, isin, keyword, anchor_nav in FUNDS:
         for label, day in (("anchor", ANCHOR), ("recent", latest)):
             record = {"fund": fund, "standardCode": isin, "date": day.isoformat(), "check": label}
-            if blocked:
-                record["status"] = "SKIPPED_AFTER_ACCESS_DENIAL"
+            if guard.stop_reason:
+                record["status"] = guard.stop_reason
             else:
                 try:
-                    nav = fetch_nav(isin, keyword, day)
+                    nav = guard.read(fetch_nav, isin, keyword, day)
                     record["status"] = ("ANCHOR_MATCH" if nav == anchor_nav else "ANCHOR_MISMATCH") if label == "anchor" else "EXACT_DATE_CLASS_FOUND"
                     record["nav"] = str(nav)
                 except AccessDenied as exc:
                     record["status"] = str(exc)
-                    blocked = True
                 except ValueError as exc:
                     record["status"] = str(exc)
                 time.sleep(1)
@@ -331,40 +378,40 @@ def reconcile_candidate(primary, secondary, latest_day):
             "secondaryMissingDates": sorted(set(primary) - set(secondary)),
             "latestRequestedWeekdayPresent": latest_day in primary}
 
-def run_archive():
+def run_archive(today=None, fetch_primary=fetch_nav, fetch_secondary=read_naver_history, pause=time.sleep):
     # Candidate evidence only. No GAS, no private data, no authorization
     # to import, and no inferred holidays or carried-forward prices.
-    today = dt.datetime.now(ZoneInfo("Asia/Seoul")).date()
+    today = today or dt.datetime.now(ZoneInfo("Asia/Seoul")).date()
     days = completed_weekdays(today)
     report = {"kind": "PUBLIC_NAV_CANDIDATE_ARCHIVE", "asOfKst": today.isoformat(),
               "requestedDates": [d.isoformat() for d in days], "funds": [],
               "financialWrites": 0, "gasCalls": 0, "importAuthorized": False}
-    primary_denied = secondary_denied = False
+    guard = PrimaryRequestGuard()
+    secondary_denied = False
     for fund, isin, keyword, anchor_nav in FUNDS:
         result = {"fund": fund, "standardCode": isin, "anchorDate": ANCHOR.isoformat(),
                   "source": URL, "rows": [], "missing": [], "anchorState": "UNVERIFIED"}
         primary = {}
         for day in sorted(set([ANCHOR] + days)):
             iso = day.isoformat()
-            if primary_denied:
-                result["missing"].append({"date": iso, "reason": "SKIPPED_AFTER_ACCESS_DENIAL"})
+            if guard.stop_reason:
+                result["missing"].append({"date": iso, "reason": guard.stop_reason})
                 continue
             try:
-                nav = fetch_nav(isin, keyword, day)
+                nav = guard.read(fetch_primary, isin, keyword, day)
                 if day == ANCHOR:
                     result["anchorState"] = "MATCH" if nav == anchor_nav else "MISMATCH"
                 if day in days:
                     primary[iso] = nav
             except AccessDenied as exc:
-                primary_denied = True
                 result["missing"].append({"date": iso, "reason": str(exc)})
             except ValueError as exc:
                 result["missing"].append({"date": iso, "reason": str(exc)})
-            time.sleep(1)
+            pause(1)
         secondary = {}
         if not secondary_denied:
             try:
-                secondary = read_naver_history(isin, today, days)
+                secondary = fetch_secondary(isin, today, days)
                 result["secondaryState"] = "RETRIEVED"
             except AccessDenied as exc:
                 secondary_denied = True
@@ -376,6 +423,7 @@ def run_archive():
         result["rows"] = [{"date": d, "nav": str(v)} for d, v in sorted(primary.items())]
         result["crosscheck"] = reconcile_candidate(primary, secondary, days[-1].isoformat())
         report["funds"].append(result)
+    report["primaryTransport"] = {"attempts": guard.attempts, "stopReason": guard.stop_reason}
     # Even a successful archive is NOT an authorization to use its rows in
     # a Writer. A missing recent weekday can be a holiday or publication lag;
     # the report records it without declaring the portfolio complete.
@@ -438,6 +486,51 @@ def self_test():
     assert reconcile_candidate(a, {"2026-11-16": Decimal("1")}, "2026-11-18")["state"] == "INSUFFICIENT_OVERLAP"
     assert reconcile_candidate(a, {**a, "2026-11-17": Decimal("9")}, "2026-11-18")["state"] == "CONFLICT"
     assert not reconcile_candidate(a, a, "2026-11-19")["latestRequestedWeekdayPresent"]
+    assert str(nav_transport_failure(urllib.error.URLError(TimeoutError("raw private text")))) == "TRANSPORT_TIMEOUT"
+    assert str(nav_transport_failure(urllib.error.URLError(socket.gaierror(-3, "raw DNS")))) == "TRANSPORT_DNS"
+    assert str(nav_transport_failure(ssl.SSLError("raw TLS"))) == "TRANSPORT_TLS"
+    assert str(nav_transport_failure(ConnectionResetError("raw text"))) == "TRANSPORT_CONNECTION"
+
+    today = dt.date(2026, 12, 3)
+    for errors, expected_calls, skipped in (
+        ([AccessDenied("ACCESS_DENIED_BODY")], 1, "SKIPPED_AFTER_ACCESS_DENIAL"),
+        ([NavTransportFailure("TRANSPORT_DNS")], 1, "SKIPPED_AFTER_PRIMARY_TRANSPORT_FAILURE"),
+        ([NavTransportFailure("TRANSPORT_TIMEOUT"), NavTransportFailure("TRANSPORT_TIMEOUT")], 2,
+         "SKIPPED_AFTER_PRIMARY_TRANSPORT_FAILURE"),
+        ([NavTransportFailure("TRANSPORT_TIMEOUT"), ValueError("EXACT_CLASS_NOT_FOUND"),
+          NavTransportFailure("TRANSPORT_TIMEOUT"), NavTransportFailure("TRANSPORT_TIMEOUT")], 4,
+         "SKIPPED_AFTER_PRIMARY_TRANSPORT_FAILURE"),
+    ):
+        calls, secondary_calls = [], []
+        def broken(isin, keyword, stamp):
+            calls.append((isin, stamp))
+            assert len(calls) <= expected_calls, "transport stop must not make another request"
+            raise errors[len(calls) - 1]
+        def naver_available(isin, now, dates):
+            secondary_calls.append(isin)
+            return {d.isoformat(): Decimal("100") for d in dates}
+        with redirect_stdout(StringIO()) as capture:
+            code = run_archive(today, broken, naver_available, lambda _: None)
+        report = json.loads(capture.getvalue())
+        assert code == 1 and not report["archiveComplete"]
+        assert report["primaryTransport"] == {"attempts": expected_calls, "stopReason": skipped}
+        assert len(calls) == expected_calls == len(set(calls))
+        assert len(secondary_calls) == 2
+        assert all(not f["rows"] and f["secondaryState"] == "RETRIEVED" for f in report["funds"])
+        assert report["financialWrites"] == report["gasCalls"] == 0 and not report["importAuthorized"]
+
+    calls = []
+    def healthy(isin, keyword, stamp):
+        calls.append((isin, stamp))
+        if stamp == ANCHOR:
+            return next(anchor for _, code, _, anchor in FUNDS if code == isin)
+        return Decimal("100")
+    with redirect_stdout(StringIO()) as capture:
+        code = run_archive(today, healthy, naver_available, lambda _: None)
+    report = json.loads(capture.getvalue())
+    assert code == 0 and report["archiveComplete"] and len(calls) == 12
+    assert report["primaryTransport"] == {"attempts": 12, "stopReason": None}
+    assert all(f["crosscheck"]["state"] == "CROSSCHECK_MATCHED" for f in report["funds"])
     print("KOFIA_AND_NAVER_NAV_PROBE_SELF_TEST_PASS")
 
 if __name__ == "__main__":

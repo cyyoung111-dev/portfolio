@@ -24,6 +24,7 @@ jobs:
         id: parser
         run: python3 scripts/probe-kofia-fund-nav-readonly.py --self-test
       - name: Verify KOFIA and Naver multi-date candidate evidence
+        if: github.event_name == 'workflow_dispatch' && github.run_attempt == 1
         id: archive
         run: |
           status=0
