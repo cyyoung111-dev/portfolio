@@ -314,7 +314,8 @@ async function _fetchFromGsheetInner(dateStr, options) {
               priceMeta[i.code] = historyWindowStart
                 ? { savedAt: entry.savedAt || '', sourceDate: entry.date,
                     isFallback: entry.date !== dateStr }
-                : { savedAt: entry.savedAt || '', sourceDate: entry.date || '' };
+                : usdCodes.has(i.code) ? { savedAt: entry.savedAt || '', sourceDate: entry.date || '' }
+                  : (entry.savedAt ? { savedAt: entry.savedAt } : {});
             } else missingCodes.push({ name: i.name, code: i.code });
           });
         }
