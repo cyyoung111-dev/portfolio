@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {verifyLateScheduledMorningSent as verify} from './telegram-morning-late-sent-readonly.mjs';
-import {requiresLateMorningSentProof,mustFailLateMorningSend} from './telegram-morning-workflow.mjs';
+import {prepareMorning,requiresLateMorningSentProof,mustFailLateMorningSend} from './telegram-morning-workflow.mjs';
 const repo='cyyoung111-dev/portfolio',date='2026-11-13',id=43319571808;
 const path='.github/workflows/telegram-morning-punctual-arm.yml';
 const name='telegram-morning-claim-'+date;
@@ -72,4 +72,40 @@ assert.ok(source.includes('verifyLateScheduledMorningSent('));
 assert.match(source,/LATE_SCHEDULE_ALREADY_SENT/);
 assert.match(source,/ready=false/);
 assert.match(source,/deliverAndRecordWeekday/);
+// Replay 12/3's successful warm fallback, as well as a primary, recovery,
+// actual absence and disagreement between rendered QC and source metadata.
+const time=()=>new Date(date+'T07:40:00+09:00');
+const night={source:'NH',kind:'REFERENCE',tradingDate:date,
+  sourceUpdatedAt:date+'T06:00:00+09:00',receivedAt:date+'T07:30:22+09:00'};
+for(const [path,expectedArtifact,expectedSource,expectedRendered] of [
+ ['primary','VERIFIED','CAPTURE_ARTIFACT','VERIFIED'],
+ ['prefetch','NOT_VERIFIED','GAS_PREFETCH_0730','VERIFIED'],
+ ['recovery','NOT_VERIFIED','GAS_RECOVERY','VERIFIED'],
+ ['missing','NOT_VERIFIED','NONE','NOT_VERIFIED'],
+ ['mismatch','NOT_VERIFIED','GAS_PREFETCH_0730','INCONSISTENT'],
+]){
+ const entries=[],original=console.log;
+ try{
+  console.log=line=>entries.push(JSON.parse(line));
+  const prepared=await prepareMorning({now:time,githubToken:base.token,repository:repo,
+   gasUrl:'mock',gasToken:'mock',
+   fetchImpl:async()=>({ok:true,json:async()=>({total_count:0,artifacts:[]})}),
+   loadReference:async()=>path==='primary'?night:null,
+   loadPrefetch:async()=>['prefetch','mismatch'].includes(path)?night:null,
+   recoverReference:async()=>path==='recovery'?night:null,
+   loadPriorReference:async()=>null,run:async({send,referenceFetch})=>{
+    const ref=await referenceFetch();
+    const displayed=ref&&path!=='mismatch';
+    await send(null,null,'■ QC: 기준 거래일과 일치한 일봉 0/21 · 야간선물 '+(displayed?'확보':'미확보'));
+    return {referenceSource:ref?'NH':'NONE'};
+   }});
+  assert.equal(prepared.ready,true);
+ }finally{console.log=original;}
+ assert.deepEqual(entries.filter(x=>x.kind==='NH_NIGHT_REFERENCE_CHAIN'),[{
+  kind:'NH_NIGHT_REFERENCE_CHAIN',date,captureArtifact:expectedArtifact,
+  referenceInPreparedBriefing:expectedRendered,source:expectedSource,
+  recovery:path==='recovery'?'RECOVERY_VERIFIED':path==='missing'
+   ?'RECOVERY_NO_VALID_REFERENCE':'NOT_ATTEMPTED'
+ }],path);
+}
 console.log('MORNING_LATE_SCHEDULE_READONLY_PROOF_PASS 12 failure gates; no sends or financial writes');
