@@ -3,7 +3,7 @@
 .hist-bench-btn.active{border-color:var(--amber);background:var(--c-amber-15);color:var(--gold);font-weight:700}
 .hist-bench-btn.hist-bench-btn-clear{border-style:dashed}
 #view-area[data-active-view] .hist-bench-btn{font-size:var(--type-caption);min-height:32px}
-#histModeDay,#histModeWeek,#histModeMonth{font-size:var(--type-caption)!important}
+@media(min-width:601px){#histModeDay,#histModeWeek,#histModeMonth{font-size:var(--type-caption)!important}}
 html[data-ui-font-size] .hist-bench-btn{min-height:var(--control-height-sm);padding:var(--space-xs) var(--space-sm);border-radius:var(--radius-control)}
 .hist-query-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:70px;color:var(--gold);border-color:var(--c-amber-40)}
 .hist-query-btn:disabled{cursor:wait;opacity:.85}
@@ -140,7 +140,8 @@ html[data-ui-font-size] .hist-bench-btn{min-height:var(--control-height-sm);padd
 /* Unified history controls and clear money hierarchy, responsive on narrow phones. */
 .hist-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
 .hist-mode-controls{display:flex;align-items:stretch;background:var(--s2);border:1px solid var(--border);border-radius:9px;overflow:hidden;min-height:42px}
-.hist-mode-controls button{min-width:52px;min-height:42px;padding:8px 12px!important}
+.hist-mode-controls button{min-width:52px;min-height:42px}
+@media(min-width:601px){.hist-mode-controls button{padding:8px 12px!important}}
 .hist-month-input,.hist-range-select,.hist-controls>.hist-filter-details,.hist-query-btn{box-sizing:border-box;min-height:42px;border-radius:9px;font-size:.73rem}
 .hist-month-input,.hist-range-select{background:var(--s2);border:1px solid var(--border);color:var(--text);padding:7px 10px;min-width:0}
 .hist-month-input{width:150px;max-width:100%;color-scheme:dark}

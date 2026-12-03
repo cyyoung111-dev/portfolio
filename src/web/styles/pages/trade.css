@@ -12,7 +12,7 @@
 .btn-trade-type{padding:4px 10px;border-radius:6px;font-size:.72rem;cursor:pointer;transition:all .15s;border:1px solid var(--c-white-10);background:transparent;color:var(--muted)}
 .btn-trade-type.active{border-color:var(--amber);background:var(--c-amber-15);color:var(--gold)}
 
-@media(max-width:768px){
+@media(min-width:601px) and (max-width:768px){
   #tradesHeaderBtns .btn-sm{padding:4px 8px!important;font-size:var(--type-caption)!important}
 }
 @media(max-width:480px){
