@@ -3,11 +3,11 @@ on:
   workflow_dispatch:
     inputs:
       probe:
-        description: 'NH cached token status / 07:30–08:00 reference / 06:00–13:00 read-only probe / CME quote contract / ES market hours (no new OAuth)'
+        description: 'NH cached token status / 07:30–08:00 reference / 06:00–13:00 read-only probe / CME quote contract / ES market hours (es-hours-authorized-token issues only if cache is absent)'
         required: true
         default: status
         type: choice
-        options: [status, night, daytime, cme, cme-session, es-hours]
+        options: [status, night, daytime, cme, cme-session, es-hours, es-hours-authorized-token]
 permissions:
   contents: read
 concurrency:
@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: portfolio-production-gas
     timeout-minutes: 4
+    outputs:
+      token_needed: ${{ steps.cache_check.outputs.token_needed }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,7 +29,7 @@ jobs:
         with:
           node-version: '24'
       - name: NH centralized read-only status, night reference or CME contract
-        if: inputs.probe != 'es-hours'
+        if: inputs.probe != 'es-hours' && inputs.probe != 'es-hours-authorized-token'
         env:
           GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
           GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
@@ -40,3 +42,45 @@ jobs:
           GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
           NH_ES_HOURS_READ_ONLY: 'true'
         run: node scripts/read-es-hours-once.mjs
+      - name: Check existing token before any approved issuance
+        id: cache_check
+        if: inputs.probe == 'es-hours-authorized-token'
+        env:
+          GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
+          GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {callNhGasProxy} from './scripts/nh-gas-proxy.mjs';
+          import {readEsHoursOnce} from './scripts/read-es-hours-once.mjs';
+          const status=await callNhGasProxy('getNhAuthStatusProxy').catch(()=>null);
+          if(status?.gasVersion!=='9.315'||status.readOnly!==true||status.enabled!==true||
+             status.tokenIssued!==false||typeof status.tokenCached!=='boolean')
+            throw Error('NH_ES_CACHE_GATE_UNVERIFIED');
+          if(status.tokenCached){
+            console.log(JSON.stringify(await readEsHoursOnce({check:async()=>status})));
+            fs.appendFileSync(process.env.GITHUB_OUTPUT,'token_needed=false\n');
+          }else{
+            console.log('NH_ES_CACHE_ABSENT_APPROVED_ONE_SHOT');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT,'token_needed=true\n');
+          }
+          JS
+  es-authorized-token:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.probe == 'es-hours-authorized-token' && needs.readonly.outputs.token_needed == 'true'
+    needs: readonly
+    runs-on: ubuntu-latest
+    environment: portfolio-market-data
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Request one ephemeral NH token then read CME ES market hours once
+        env:
+          NHPLUG_APP_KEY: ${{ secrets.NHPLUG_APP_KEY }}
+          NHPLUG_APP_SECRET: ${{ secrets.NHPLUG_APP_SECRET }}
+          NH_ES_ONE_TOKEN_APPROVED: 'true'
+        run: node scripts/nh-es-ephemeral-auth.mjs
