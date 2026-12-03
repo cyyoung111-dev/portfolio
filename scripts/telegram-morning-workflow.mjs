@@ -89,13 +89,6 @@ export async function prepareMorning({now=()=>new Date(),fetchImpl=fetch,githubT
     try{onRecoveryDiagnostic({status:accepted?'VERIFIED':'NOT_VERIFIED',
       reason:accepted?null:recoveryDiagnostic});}catch{};
   }
-  // The one-off punctual worker invokes prepareMorning directly and does not
-  // provide onRecoveryDiagnostic. Always log this restricted provenance
-  // summary so a missing 06:00 reference is not silently indistinguishable
-  // from a missing NH token. Never log price, contract, endpoint or credential.
-  if(!lateTest)console.log(JSON.stringify({kind:'NH_NIGHT_REFERENCE_CHAIN',
-    date:window.date,capture:hadCapture?'VERIFIED':'UNAVAILABLE',
-    source:referenceOrigin,recovery:recoveryDiagnostic}));
   const priorNightState={value:null};
   // Optional already-captured prior session; never await it on the SEND path.
   if(reference&&!lateTest)void loadPriorK200Night(window.date,{load:loadPriorReference,
@@ -214,6 +207,15 @@ export async function prepareMorning({now=()=>new Date(),fetchImpl=fetch,githubT
   }
   if(message.length>4000)throw Error('TELEGRAM_PREPARED_INVALID');
   const coverage=inspectMorningMessage(window.date,message,{now:now()});
+  // Independent capture is only one path. Report its state separately from
+  // the reference actually included in the prepared message. SENT is separate.
+  if(!lateTest)console.log(JSON.stringify({kind:'NH_NIGHT_REFERENCE_CHAIN',
+    date:window.date,captureArtifact:hadCapture?'VERIFIED':'NOT_VERIFIED',
+    referenceInPreparedBriefing:!coverage?'UNVERIFIED'
+      :coverage.nhNightReference==='VERIFIED'&&source==='NH'?'VERIFIED'
+      :coverage.nhNightReference==='NOT_VERIFIED'&&source==='NONE'?'NOT_VERIFIED'
+      :'INCONSISTENT',
+    source:source==='NH'?referenceOrigin:'NONE',recovery:recoveryDiagnostic}));
   return {ready:true,status:'PREPARED',date:window.date,artifactName,message,coverage,referenceSource:source,
     referenceOrigin:source==='NH'?referenceOrigin:'NONE',...(lateTest?{mode:'late_test'}:{})};
 }
