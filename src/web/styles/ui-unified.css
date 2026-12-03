@@ -658,6 +658,8 @@ html[data-theme-mode="light"] input[type="date"]::-webkit-calendar-picker-indica
 .wrap > .hdr .date-badge {
   font-size:var(--type-caption);
   font-weight:650;
+  align-self:flex-start;
+  margin-top:4px;
 }
 /* Summary KPIs: value > label > note, not 24–30px decorative numbers. */
 .wrap .sum-row .sc {
@@ -1558,7 +1560,19 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
 
 /* Compact portfolio entry: keep the desktop dashboard and data unchanged. */
 @media(max-width:600px) {
-  .wrap > .hdr {margin-bottom:8px;padding-block:4px;gap:6px}
+  .wrap > .hdr {
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+    grid-template-rows:auto auto;align-items:center;
+    margin-bottom:8px;padding-block:4px;gap:6px;
+  }
+  .wrap > .hdr > div:first-child {grid-area:1/1/2/-1}
+  .wrap > .hdr > #dateBadge {grid-area:2/1;justify-self:start}
+  .wrap > .hdr > #btn-asset-summary-more {grid-area:2/2;justify-self:end}
+  .wrap > .hdr > :is(#dateBadge,#btn-asset-summary-more) {
+    box-sizing:border-box;min-width:0;max-width:100%;height:32px;margin:0;
+    font-family:var(--font-ui);font-size:max(10px,var(--type-caption));font-weight:650;white-space:nowrap;
+  }
+  .wrap > .hdr > #dateBadge {padding:0 8px;line-height:30px;box-shadow:none}
   .wrap > .hdr p {margin:2px 0 0}
   .wrap #sum-row-1 {gap:6px;margin-bottom:6px}
   .wrap #sum-row-1 .sc {min-height:0;padding:6px 9px}
@@ -1572,14 +1586,14 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   .wrap #sum-row-1 :is(.sc.c2,.sc.sc-cyan) .lbl {margin:0}
   .wrap #sum-row-1 :is(.sc.c2,.sc.sc-cyan) .val {font-size:var(--type-body)}
   .wrap #sum-row-1 :is(.sc.c2,.sc.sc-cyan) .sub {display:none}
-  .wrap > .mobile-asset-summary-toggle {
+  .wrap > .hdr > .mobile-asset-summary-toggle {
     display:inline-flex;align-items:center;
     min-height:44px;padding:3px 8px;margin:0 0 4px;
     font:inherit;font-size:max(11px,var(--type-caption));color:var(--muted);
     border:1px solid var(--ui-edge);border-radius:var(--ui-command-radius);background:var(--s1);
   }
-  .wrap > .mobile-asset-summary-toggle[aria-expanded="false"] + #sum-row-2 {display:none}
-  .wrap > .mobile-asset-summary-toggle:focus-visible {outline:2px solid var(--blue-lt);outline-offset:2px}
+  .wrap:has(> .hdr > #btn-asset-summary-more[aria-expanded="false"]) > #sum-row-2 {display:none}
+  .wrap > .hdr > .mobile-asset-summary-toggle:focus-visible {outline:2px solid var(--blue-lt);outline-offset:2px}
   .action-bar.toolbar-stable .action-update-card {
     width:100%;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:5px;
   }
@@ -1644,7 +1658,7 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   #btn-asset-summary-more {
     box-sizing:border-box;height:32px;min-height:32px;padding:2px 9px;gap:8px;
     color:var(--text);background:var(--s2);border-color:var(--ui-edge);
-    font-weight:600;cursor:pointer;
+    cursor:pointer;
   }
   #btn-asset-summary-more::after {
     content:"";display:block;flex:0 0 auto;inline-size:6px;block-size:6px;

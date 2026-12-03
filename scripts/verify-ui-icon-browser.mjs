@@ -229,6 +229,23 @@ function auditStableToolbar(d,c) {
   const lookup=w._priceLookupSummary();
   w.setStatusLabel('조회 중...','loading');
   if(!button.disabled||button.getAttribute('aria-expanded')!=='false')failures.push({size,role:'loading button'});
+  const badge=sel('dateBadge'),asset=sel('btn-asset-summary-more');
+  if(compact){
+   const original=badge.getAttribute('style');
+   badge.style.display='inline-block';
+   for(const status of ['⏳ 종가 조회 중...', '2026.12.03 종가', '2026.12.03 실시간']){
+    badge.textContent=status;
+    const a=badge.getBoundingClientRect(),b=asset.getBoundingClientRect();
+    if(a.right>b.left||Math.abs(a.top-b.top)>.5||a.height!==32||b.height!==32||
+       w.getComputedStyle(badge).fontSize!==w.getComputedStyle(asset).fontSize||
+       badge.scrollWidth>badge.clientWidth+1||asset.scrollWidth>asset.clientWidth+1)
+      failures.push({size,role:'aligned, matching, unclipped status and asset controls',status,
+        boxes:[a.toJSON(),b.toJSON()],fonts:[w.getComputedStyle(badge).fontSize,w.getComputedStyle(asset).fontSize]});
+   }
+   badge.textContent='';badge.setAttribute('style',original);
+  }else if(w.getComputedStyle(asset).display!=='none'){
+   failures.push({size,role:'asset toggle remains mobile-only'});
+  }
   const loading=geometry();
   const markup=w._priceStatusLayout('업데이트 완료 · 39/39개','거래 338건 · 보유 61건 · 미조회 0개','',lookup);
   w.setStatusLabel(markup,'ok');
