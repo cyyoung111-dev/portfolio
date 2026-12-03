@@ -1139,7 +1139,7 @@ export async function deploy() {
   });
   if(expectedVersion==='9.309' && process.env.GAS_DEPLOY_DIAGNOSTIC_ONLY!=='true' && (releaseState.published.version!=='9.308'||process.env.GAS_9309_LIVE_PREFLIGHT_VERIFIED!=='true'))throw Error('GAS_9309_PUBLISHED_VERSION_OR_IDLE_GATE_UNVERIFIED');
   if(expectedVersion==='9.310' && process.env.GAS_DEPLOY_DIAGNOSTIC_ONLY!=='true' && (releaseState.published.version!=='9.309'||process.env.GAS_9310_LIVE_PREFLIGHT_VERIFIED!=='true'))throw Error('GAS_9310_PUBLISHED_VERSION_OR_IDLE_GATE_UNVERIFIED');
-  if(expectedVersion==='9.316' && (releaseState.published.version!=='9.315'||process.env.GAS_9316_LIVE_PREFLIGHT_VERIFIED!=='true'))throw Error('GAS_9316_PUBLISHED_VERSION_OR_IDLE_GATE_UNVERIFIED');
+  if(expectedVersion==='9.316' && process.env.GAS_DEPLOY_DIAGNOSTIC_ONLY!=='true' && (releaseState.published.version!=='9.315'||process.env.GAS_9316_LIVE_PREFLIGHT_VERIFIED!=='true'))throw Error('GAS_9316_PUBLISHED_VERSION_OR_IDLE_GATE_UNVERIFIED');
   if(expectedVersion==='9.315' && process.env.GAS_DEPLOY_DIAGNOSTIC_ONLY!=='true' && (releaseState.published.version!=='9.314'||process.env.GAS_9315_LIVE_PREFLIGHT_VERIFIED!=='true'))throw Error('GAS_9315_PUBLISHED_VERSION_OR_IDLE_GATE_UNVERIFIED');
   if(expectedVersion==='9.314' && process.env.GAS_DEPLOY_DIAGNOSTIC_ONLY!=='true' && (releaseState.published.version!=='9.313'||process.env.GAS_9314_LIVE_PREFLIGHT_VERIFIED!=='true'))throw Error('GAS_9314_PUBLISHED_VERSION_OR_IDLE_GATE_UNVERIFIED');
   if(expectedVersion==='9.308' && process.env.GAS_DEPLOY_DIAGNOSTIC_ONLY!=='true' && (releaseState.published.version!=='9.307'||process.env.GAS_9308_LIVE_PREFLIGHT_VERIFIED!=='true'))throw Error('GAS_9308_PUBLISHED_VERSION_OR_IDLE_GATE_UNVERIFIED');
