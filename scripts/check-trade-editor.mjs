@@ -345,3 +345,17 @@ console.log('PASS: bulk dotted-date ISO normalization, legacy trading chronology
 }
 console.log('PASS: REAL bulk buy/sell/mixed atomic date rejection and ISO persistence');
 
+
+{
+  const ctx=vm.createContext({
+    rawTrades:[row('2026-02-01','buy',2),{...row('2026-02-01','buy',3),code:'000660'}],
+    rawHoldings:[],migrateLegacyTrades(){},normName:name=>name,normalizeStockCode:code=>String(code||''),
+    getCode:()=> '005930',getEP:()=>({code:'005930',currency:'KRW'}),
+    getEPType:()=> '주식',STOCK_CODE:{},exchangeRates:{},savedPrices:{'005930':120,'000660':200},
+  });
+  vm.runInContext(serviceFull,ctx);
+  ctx.syncHoldingsFromTrades();
+  const positions=ctx.computeRows(ctx.rawHoldings);
+  assert.equal(positions.reduce((total,position)=>total+position.evalAmt,0),840);
+  assert.deepEqual(ctx.rawHoldings.map(holding=>holding.code),['005930','000660']);
+}
