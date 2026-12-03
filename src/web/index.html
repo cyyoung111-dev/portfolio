@@ -29,7 +29,7 @@
 <link rel="stylesheet" href="styles/pages/trade.css?v=20260903-1">
 <link rel="stylesheet" href="styles/typography-roles.css?v=20261118-8">
 <!-- Unified control + panel design; last stylesheet intentionally owns the visual layer -->
-<link rel="stylesheet" href="styles/ui-unified.css?v=20261203-6">
+<link rel="stylesheet" href="styles/ui-unified.css?v=20261203-7">
 
 </head>
 <body>
@@ -53,7 +53,7 @@
 <div class="sub" id="s-net-sub">투자+부동산-대출</div>
 </div>
 </div>
-<button id="btn-asset-summary-more" type="button" class="mobile-asset-summary-toggle" aria-expanded="false" aria-controls="sum-row-2">주담대·부동산 보기</button>
+<button id="btn-asset-summary-more" type="button" class="mobile-asset-summary-toggle" aria-expanded="false" aria-controls="sum-row-2">주담대·부동산 펼치기</button>
 <div class="sum-row sum-row-2 fade d2" id="sum-row-2" style="grid-template-columns:repeat(2,1fr);margin-top:0">
 <div class="sc sc-loan">
 <div class="lbl"><svg class="ui-label-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9 12 3l9 6M5 10v9M10 10v9M14 10v9M19 10v9M3 21h18"/></svg>주담대 잔액</div>
@@ -237,7 +237,7 @@
 <script defer src="features/trade/editor/mgmt_trade.js?v=20261203-1"></script>
 <script defer src="features/import/mgmt_bulk.js?v=20261118-8"></script>
 <script defer src="domain/migration/mgmt_migration.js?v=20260903-1"></script>
-<script defer src="app/event_delegation.js?v=20261203-3"></script>
+<script defer src="app/event_delegation.js?v=20261203-4"></script>
 <script defer src="app/bootstrap.js?v=20261027-3"></script>
 <!-- HOLDING EDITOR MODAL -->
 
@@ -399,7 +399,7 @@
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       // PR468: 자동화 상태·좌수 정정 UI 변경은 서비스워커 버전과 함께 배포합니다.
-      navigator.serviceWorker.register('sw.js?v=20261203-6', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('sw.js?v=20261203-7', { updateViaCache: 'none' }).catch(() => {});
     });
   }
 </script>

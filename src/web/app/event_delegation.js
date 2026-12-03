@@ -16,7 +16,7 @@ function _toggleAssetSummary() {
   if (!button) return;
   const expanded = button.getAttribute('aria-expanded') !== 'true';
   button.setAttribute('aria-expanded', String(expanded));
-  button.textContent = expanded ? '주담대·부동산 접기' : '주담대·부동산 보기';
+  button.textContent = expanded ? '주담대·부동산 접기' : '주담대·부동산 펼치기';
 }
 
 function registerGlobalEventDelegation() {
