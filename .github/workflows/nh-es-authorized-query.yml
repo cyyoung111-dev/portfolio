@@ -38,7 +38,7 @@ jobs:
           import {callNhGasProxy} from './scripts/nh-gas-proxy.mjs';
           import {readEsHoursOnce} from './scripts/read-es-hours-once.mjs';
           const status=await callNhGasProxy('getNhAuthStatusProxy').catch(()=>null);
-          if(!['9.315','9.316'].includes(status?.gasVersion)||status.readOnly!==true||status.enabled!==true||
+          if(!['9.315','9.316','9.317'].includes(status?.gasVersion)||status.readOnly!==true||status.enabled!==true||
              status.tokenIssued!==false||typeof status.tokenCached!=='boolean')
             throw Error('NH_ES_CACHE_GATE_UNVERIFIED');
           if(status.tokenCached){

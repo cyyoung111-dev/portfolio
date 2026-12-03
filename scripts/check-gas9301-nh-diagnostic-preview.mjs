@@ -77,7 +77,7 @@ const wf=YAML.parse(fs.readFileSync('.github/workflows/gas-deploy.yml','utf8'));
 const inputs=wf.on.workflow_dispatch.inputs;
 assert.deepEqual(Object.keys(inputs),['operation']);
 assert.equal(inputs.operation.default,'진단만');
-assert.deepEqual(inputs.operation.options,['진단만','9.314 실제 배포','ES 9.315 사전검증','ES 9.315 배포·조회 1회','ES 9.316 응답판정 배포·조회 1회']);
+assert.deepEqual(inputs.operation.options,['진단만','9.314 실제 배포','ES 9.315 사전검증','ES 9.315 배포·조회 1회','ES 9.316 응답판정 배포·조회 1회','ES 9.317 시각진단 배포·조회 1회']);
 const job=wf.jobs.deploy,steps=job.steps,pre=steps.find(s=>s.id==='gas9304_gate'),dep=steps.find(s=>s.name==='Deploy GAS');
 const dryInv=steps.find(s=>s.name==='Require clean full GAS deployment inventory on 9.304 dry-run');
 const liveInv=steps.find(s=>s.name==='Require clean full GAS deployment inventory before real deploy');
