@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {composeGas9314Nh} from './compose-gas9314-nh.mjs';
-import {composeEsHoursPilot} from './compose-es-hours-pilot.mjs';
+import {composeEsHoursPilot,composeGas9315EsPilot,composeGas9316EsResponse} from './compose-es-hours-pilot.mjs';
 const source=composeGas9314Nh(), integrated=composeEsHoursPilot(source);
 assert.doesNotThrow(()=>new vm.Script(integrated));
 const base='  if (params.mode===\'es-hours-pilot\') return _readEsHoursPilot_(params);\n';
@@ -12,7 +12,7 @@ assert.ok(match);
 const handlers=match[0]+integrated.slice(integrated.lastIndexOf('\nfunction _readEsHoursPilot_'));
 const today='2026-12-03', row={fdv_excg_cd:'CME',fdv_pdt_cd:'ES',mpn_lcl_hur:'17:00',mls_lcl_hur:'160000',smi_yn:'N',ignored:'raw fixture payload'};
 const payload={rsp_cd:'00000',Output_0:[row]};
-function make(opts={}){
+function make(opts={},source=handlers){
  const calls=[];
  const ctx=vm.createContext({_nhProxyAuthenticated_:()=>!opts.noAuth,Utilities:{formatDate:()=>today},jsonError:error=>({error}),jsonOk:body=>body,
   _nhCredentials_:()=>({key:'fixture',secret:'fixture'}),_nhEnabled_:()=>!opts.disabled,
@@ -20,7 +20,7 @@ function make(opts={}){
   _nhTokenScope_:()=>null,PropertiesService:{getScriptProperties:()=>({getProperty:()=>null})},
   UrlFetchApp:{fetch:(url,req)=>{calls.push([url,req]);if(opts.transportError)throw Error('untrusted raw text');return {
     getResponseCode:()=>opts.http??200,getContentText:()=>opts.raw??JSON.stringify(opts.payload??payload)};}}});
- vm.runInContext(handlers,ctx);
+ vm.runInContext(source,ctx);
  return {calls,invoke:(args={})=>ctx.handleGetNhCmeQuoteProbe({date:today,product:'ES',mode:'es-hours-pilot',...args})};
 }
 test('composed existing authenticated route requests exact NH ES once',()=>{
@@ -80,7 +80,47 @@ test('no currently valid NH cache means no ES request, and valid cache permits e
    return {ok:true,json:async()=>({status:'ok',provider:'NH',sampleState:'NH_ES_HOURS_SAMPLE',mode:'es-hours-pilot',product:'ES',date:'2026-12-03',readOnly:true,requestCount:1,tokenIssued:false,financialWrites:0,sessionVerified:false,openLocal:'170000',closeLocal:'160000',dst:'N'})};
   }};
  await assert.rejects(readEsHoursOnce({...opts,check:async()=>({...gate,tokenCached:false})}),/NH_ES_HOURS_CACHED_TOKEN_REQUIRED/);
+ await assert.rejects(readEsHoursOnce({...opts,expectedVersion:'9.316'}),/NH_ES_HOURS_GATE_UNVERIFIED/);
+ await assert.rejects(readEsHoursOnce({...opts,expectedVersion:null,check:async()=>({...gate,gasVersion:'9.317'})}),/NH_ES_HOURS_GATE_UNVERIFIED/);
  assert.equal(transportCalls,0);
  assert.equal((await readEsHoursOnce(opts)).requests,1);
- assert.equal(transportCalls,1);
+ assert.equal((await readEsHoursOnce({...opts,expectedVersion:null,check:async()=>({...gate,gasVersion:'9.316'})})).requests,1);
+ assert.equal(transportCalls,2);
+});
+
+test('9.316 changes only the ES gate and version, preserving the pinned 9.315 source',async()=>{
+ const {assertGasReleaseReady,assertIssue507ManualReleasePermission}=await import('./deploy-gas.mjs');
+ const before=composeGas9315EsPilot(), after=composeGas9316EsResponse();
+ assert.doesNotThrow(()=>new vm.Script(after));
+ assert.doesNotThrow(()=>assertGasReleaseReady(before));
+ assert.doesNotThrow(()=>assertGasReleaseReady(after));
+ const start='    // ';
+ const cut=src=>{const from=src.indexOf(start,src.lastIndexOf('\nfunction _readEsHoursPilot_'));
+   return src.slice(0,from)+src.slice(src.indexOf('    var rows=',from));};
+ assert.equal(cut(after).replaceAll('9.316','9.315'),cut(before));
+ assert.throws(()=>assertIssue507ManualReleasePermission({version:'9.316',eventName:'workflow_run',approved9316:true}),/GAS_9316_EXPLICIT_MANUAL/);
+ assert.throws(()=>assertIssue507ManualReleasePermission({version:'9.316',eventName:'workflow_dispatch',approved9316:false}),/GAS_9316_EXPLICIT_MANUAL/);
+ assert.doesNotThrow(()=>assertIssue507ManualReleasePermission({version:'9.316',eventName:'workflow_dispatch',approved9316:true}));
+});
+test('9.316 requires unambiguous NH business completion and a unique exact ES row',()=>{
+ const next=composeGas9316EsResponse();
+ const slice=match[0]+next.slice(next.lastIndexOf('\nfunction _readEsHoursPilot_'));
+ for(const [patch,state] of [
+  [{rsp_cd:'0',rsp_msg:'정상 조회되었습니다.'},'NH_ES_HOURS_SAMPLE'],
+  [{rsp_cd:'60805',message:{rsp_msg:'조회가 완료되었습니다'}},'NH_ES_HOURS_SAMPLE'],
+  [{rsp_cd:'00000',rsp_msg:'조회 실패'},'NH_ES_HOURS_BUSINESS_UNVERIFIED'],
+  [{rsp_cd:'IGW03001',rsp_msg:'조회 완료'},'NH_ES_HOURS_BUSINESS_UNVERIFIED'],
+  [{rsp_cd:'00000',rsp_msg:'정상 처리',message:{rsp_msg:'권한 없음'}},'NH_ES_HOURS_BUSINESS_UNVERIFIED'],
+  [{rsp_cd:'0'},'NH_ES_HOURS_BUSINESS_UNVERIFIED'],
+  [{rsp_msg:'조회 완료',Output_0:[row,row]},'NH_ES_HOURS_IDENTITY_UNVERIFIED'],
+  [{rsp_msg:'조회 완료',Output_0:[{...row,fdv_pdt_cd:'NQ'}]},'NH_ES_HOURS_IDENTITY_UNVERIFIED'],
+  [{rsp_msg:'조회 완료',Output_0:[{...row,mpn_lcl_hur:'25:00'}]},'NH_ES_HOURS_CLOCK_FORMAT_UNVERIFIED']
+ ]) {
+   const q=make({payload:{...payload,...patch}},slice), v=q.invoke();
+   assert.equal(v.sampleState??v.error,state);
+   assert.equal(q.calls.length,1);
+ }
+ const q=make({noToken:true},slice);
+ assert.equal(q.invoke().error,'NH_CME_CACHED_TOKEN_REQUIRED');
+ assert.equal(q.calls.length,0);
 });

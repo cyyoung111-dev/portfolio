@@ -3,13 +3,89 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
-import {pathToFileURL} from 'node:url';
+import {spawn} from 'node:child_process';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {createServer} from 'node:http';
+
+// Don't use --dump-dom's virtual clock to exit immediately after editing:
+// DOM writes and the profile's on-disk Local Storage commit are separate.
+// A graceful Browser.close preserves the restart test without seeding the edited state.
+async function readFixtureInChrome({profile,width,url}) {
+ const browser=spawn(process.env.CHROME_BIN||'google-chrome',[
+  '--headless=new','--no-sandbox','--disable-gpu','--disable-background-networking',
+  '--no-first-run','--no-default-browser-check','--disable-dev-shm-usage',
+  '--remote-debugging-pipe','--window-size='+width+',900',
+  '--user-data-dir='+profile,'about:blank'
+ ],{stdio:['ignore','ignore','ignore','pipe','pipe']});
+ const pending=new Map();
+ let nextId=0, buffer='';
+ const finished=new Promise(resolve=>{
+  browser.once('error',error=>resolve({error}));
+  browser.once('exit',(code,signal)=>resolve({code,signal}));
+ });
+ const deadline=setTimeout(()=>browser.kill('SIGKILL'),30000);
+ const finishPending=reason=>{
+  for(const {reject} of pending.values())reject(Error(reason));
+  pending.clear();
+ };
+ void finished.then(()=>finishPending('Browser exited before fixture proof'));
+ browser.stdio[3].on('error',()=>finishPending('Browser command pipe closed'));
+ browser.stdio[4].on('error',()=>finishPending('Browser reply pipe closed'));
+ browser.stdio[4].setEncoding('utf8');
+ browser.stdio[4].on('data',chunk=>{
+  buffer+=chunk;
+  for(let i;(i=buffer.indexOf('\0'))>=0;){
+   const data=JSON.parse(buffer.slice(0,i));buffer=buffer.slice(i+1);
+   const call=pending.get(data.id);
+   if(!call)continue;
+   pending.delete(data.id);
+   if(data.error)call.reject(Error('Browser fixture command failed: '+call.method));
+   else call.resolve(data.result);
+  }
+ });
+ const call=(method,params={},sessionId)=>new Promise((resolve,reject)=>{
+  const id=++nextId;
+  pending.set(id,{resolve,reject,method});
+  browser.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
+ });
+ try {
+  const {targetId}=await call('Target.createTarget',{url:'about:blank'});
+  const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
+  await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+  const nav=await call('Page.navigate',{url},sessionId);
+  assert.equal(nav.errorText,undefined,'Isolated fixture could not navigate');
+  let proof;
+  for(let n=0;n<100&&!proof;n++){
+   try {
+    const reply=await call('Runtime.evaluate',{
+     expression:'document.getElementById("screen-proof")?.textContent',
+     returnByValue:true
+    },sessionId);
+    proof=reply?.result?.value;
+   } catch(e) {
+    // A native reload can replace the execution context between polls.
+    if(browser.exitCode!==null||browser.killed)throw e;
+   }
+   if(!proof)await sleep(100);
+  }
+  assert.ok(proof,'Missing browser result');
+  browser.stdio[3].write(JSON.stringify({id:++nextId,method:'Browser.close'})+'\0');
+  const outcome=await finished;
+  assert.equal(outcome.code,0,'Isolated Chrome did not close the profile cleanly');
+  return proof;
+ } finally {
+  clearTimeout(deadline);
+  if(browser.exitCode===null&&!browser.killed)browser.kill('SIGKILL');
+  await finished;
+ }
+}
 
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'portfolio-trade-screen-'));
+const served=path.join(dir,'site');
+let server;
 try {
  const root=path.resolve('src/web');
- const page=path.join(dir,'index.html');
+ const page=path.join(served,'index.html');
  const code='123456', name='격리 ETF';
  const buy={id:'tr_sandbox001',acct:'ISA',name:'이전 격리 ETF',code,assetType:'ETF',date:'2026-11-24',tradeType:'buy',qty:10,price:100};
  const trades=[buy,{...buy,name,id:'tr_sandbox002',date:'2026-11-25',tradeType:'sell',qty:4,price:130}];
@@ -34,7 +110,7 @@ try {
    const realized=calcRealizedPnl();
    const results=[h.qty,h.cost,h.costAmt,h.evalAmt,h.pnl,realized.totalPnl,new Set(rawTrades.map(t=>t.id)).size];
    if(Math.abs(h.pct-240/880*100)>1e-8 || Math.abs(realized.pct-80/440*100)>1e-8)
-     throw Error('return mismatch after edit');
+     throw Error('return mismatch after edit: '+location.hash+' '+innerWidth+' '+JSON.stringify({results,hasFixturePrice:savedPrices['123456']===140}));
    const index=_buildCashflowAdjustedReturnIndex([
      {date:'2026-11-24',evalAmt:1320},{date:'2026-11-25',evalAmt:1120},
      {date:'2026-11-26',evalAmt:''},{date:'2026-11-27',evalAmt:1008}
@@ -57,21 +133,43 @@ try {
  },500));`;
  const source=fs.readFileSync(path.join(root,'index.html'),'utf8');
  // Copy local scripts/styles; CSP denies all requests to external origins and all API writes.
- fs.cpSync(root,dir,{recursive:true});
- const html=source.replace('<head>',`<head><meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data:; script-src 'self' file: 'unsafe-inline'; style-src 'self' file: 'unsafe-inline'; connect-src 'none'; worker-src 'none'"><script>${seed}</script>`)
+ fs.cpSync(root,served,{recursive:true});
+ const html=source.replace('<head>',`<head><meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; worker-src 'none'"><script>${seed}</script>`)
   .replace('</body>',`<output id="screen-proof"></output><script>${setup}</script></body>`);
  fs.writeFileSync(page,html);
+ // file:// localStorage behavior is undefined across browser processes. Use one
+ // real loopback origin throughout; CSP still denies every connection from the app.
+ const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8',
+   '.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml',
+   '.png':'image/png','.woff2':'font/woff2','.webmanifest':'application/manifest+json'};
+ server=createServer((req,res)=>{
+   try{
+    const origin='http://127.0.0.1:'+server.address().port;
+    if(req.method!=='GET'||req.headers.host!==new URL(origin).host||!req.url?.startsWith('/'))
+      throw Error('Invalid fixture request');
+    const url=new URL(req.url,origin);
+    const target=path.resolve(served,'.'+decodeURIComponent(url.pathname));
+    if(url.origin!==origin||!target.startsWith(served+path.sep)||!fs.statSync(target).isFile())
+      throw Error('Invalid fixture asset');
+    res.writeHead(200,{'content-type':types[path.extname(target)]||'application/octet-stream','cache-control':'no-store'});
+    res.end(fs.readFileSync(target));
+   }catch{
+    res.writeHead(404);res.end();
+   }
+ });
+ await new Promise((resolve,reject)=>{
+   server.once('error',reject);
+   server.listen(0,'127.0.0.1',resolve);
+ });
+ const pageUrl='http://127.0.0.1:'+server.address().port+'/index.html';
  let reference;
- for(const width of [1440,412]){
+ for(const width of [1440,500,412]){
   for(const stage of ['edit','reopen','reload']){
-   const run=spawnSync(process.env.CHROME_BIN||'google-chrome',['--headless=new','--no-sandbox','--disable-gpu',
-    '--disable-background-networking','--no-first-run','--no-default-browser-check','--disable-dev-shm-usage',
-    '--virtual-time-budget=2000','--allow-file-access-from-files','--window-size='+width+',900','--user-data-dir='+path.join(dir,'profile-'+width),
-    '--dump-dom',pathToFileURL(page).href+'#'+stage],{encoding:'utf8',maxBuffer:12*1024*1024,timeout:45000});
-   assert.equal(run.status,0,'Isolated Chrome launch failed');
-   const body=run.stdout.match(/<output id="screen-proof">([^<]*)<\/output>/)?.[1];
+   const body=await readFixtureInChrome({profile:path.join(dir,'profile-'+width),
+     width,url:pageUrl+'#'+stage});
    assert(body && body.startsWith('{'),body||'Missing browser result');
    const proof=JSON.parse(body);
+   assert.equal(proof.width,width,'Expected exact isolated viewport');
    assert.deepEqual(proof.results,[8,110,880,1120,240,80,2]);
    assert(proof.summary.every(s=>s&&s!=='-'));
    if(!reference)reference=proof.summary;
@@ -79,4 +177,7 @@ try {
    console.log(JSON.stringify({stage,...proof,financialWrites:0}));
   }
  }
-}finally{fs.rmSync(dir,{recursive:true,force:true});}
+}finally{
+ if(server?.listening)await new Promise(resolve=>server.close(resolve));
+ fs.rmSync(dir,{recursive:true,force:true});
+}
