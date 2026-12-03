@@ -307,6 +307,8 @@ const domestic=[
  {type:'KOSPI200',label:'KOSPI 200',date:day,source:'FDR_KRX_CACHE',role:'NON_NH_DAILY_INDEX',priceType:'PUBLISHED_EOD_REFERENCE',value:890.07,changePercent:-4.89}
 ];
 const dailyMsg=formatClose(day,rows,[],domestic);
+assert.match(dailyMsg,/배경\(관측\): KOSPI −4\.54%.*KOSDAQ −3\.99%.*직접 원인 미확인/);
+assert.match(dailyMsg,/다음 장\(조건부\):.*약세 지속 가능.*재평가/);
 assert.match(dailyMsg,/KOSPI: 5,668.26.*FDR 참고/);
 assert.match(dailyMsg,/KOSDAQ: 723.15.*2026-10-30/);
 assert.match(dailyMsg,/KOSPI 200: 890.07/);

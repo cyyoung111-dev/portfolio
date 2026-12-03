@@ -1,3 +1,4 @@
+import {closeMarketContext} from './briefing-market-context.mjs';
 import {formatMarketMovement,formatExactMarketMovement,verifiedMovementFields} from './briefing-market-movement.mjs';
 import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
@@ -318,13 +319,19 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
    if(financialLines.length&&lines.join('\n').length+financialLines.join('\n').length+2<=3900)
      lines.splice(summaryIndex(),0,...financialLines,'');
  }
- const watch=[];
- const lens=lines.find(line=>line.startsWith('• 반도체:')&&line.includes('미국 반도체'));
- if(lens)watch.push('미국 반도체 주도주의 상대강세가 이어지는지');
- if(watch.length){
-   const note='■ 오늘 밤 관찰\n'+watch.join(' · ');
-   if(lines.join('\n').length+note.length+2<=3900)lines.splice(summaryIndex(),0,note,'');
- }
+ // Use only inputs that passed the shared market/flow validators. Do not
+ // turn provisional net trading or parallel price moves into causation.
+ const editorial=closeMarketContext({date,
+   kospi:validDomestic.find(x=>x.label==='KOSPI'),
+   kosdaq:validDomestic.find(x=>x.label==='KOSDAQ'),
+   verifiedFlows:investorLine?investors:null,
+   verifiedFutures:selectCurrentFuturesRows(date,futures,now).map(row=>({...row,date}))});
+ const budget=()=>3900-lines.join('\n').length;
+ const marketHeader=lines.indexOf('■ 미국 현물시장 (직전 완료장)');
+ if(marketHeader>=0&&budget()>=editorial.reason.length+2)
+   lines.splice(marketHeader,0,editorial.reason,'');
+ if(budget()>=editorial.outlook.length+'■ 오늘 밤·다음 장 관찰'.length+3)
+   lines.splice(summaryIndex(),0,'■ 오늘 밤·다음 장 관찰',editorial.outlook,'');
  const rendered=lines.join('\n');
  return rendered;
 }
