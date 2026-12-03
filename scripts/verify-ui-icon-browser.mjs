@@ -231,6 +231,18 @@ function auditStableToolbar(d,c) {
      gap:toolsBox.top-extraBox.bottom,resetGap:resetBox.left-exportBox.right,
      fonts:controlLabels.map(e=>w.getComputedStyle(e).fontSize),
      heights:menuButtons.map(e=>e.getBoundingClientRect().height)});
+  const labelButton=extra.querySelector('.mobile-view-button');
+  const normal=w.getComputedStyle(labelButton);
+  const menuStyle=['color','backgroundColor','borderTopColor','borderTopWidth','borderRadius',
+    'fontSize','fontWeight','lineHeight','letterSpacing','textAlign','height'];
+  const managed=[...utilities.querySelectorAll('button')];
+  if(!managed.filter(e=>e!==reset).every(e=>{
+    const box=w.getComputedStyle(e),label=w.getComputedStyle(e.querySelector('span'));
+    return menuStyle.every(k=>normal[k]===box[k])&&label.color===normal.color&&label.fontWeight===normal.fontWeight;
+   })||managed.some(e=>w.getComputedStyle(e.querySelector('svg')).display!=='none')||
+   w.getComputedStyle(reset).color===normal.color||w.getComputedStyle(reset).borderTopColor===normal.borderTopColor)
+   failures.push({role:'navigation and utilities share one button style while reset stays distinct',
+    styles:[labelButton,...managed].map(e=>menuStyle.map(k=>w.getComputedStyle(e)[k]))});
   compactMore.click();
   if(!extra.hidden||w.getComputedStyle(utilities).display!=='none')
    failures.push({role:'closing more conceals its whole panel'});
