@@ -106,7 +106,7 @@ const wf=YAML.parse(fs.readFileSync('.github/workflows/gas-deploy.yml','utf8'));
 const inputs=(wf.on??wf.true).workflow_dispatch.inputs;
 assert.deepEqual(Object.keys(inputs),['operation']);
 assert.equal(inputs.operation.default,'진단만');
-assert.deepEqual(inputs.operation.options,['진단만','9.314 실제 배포','ES 9.315 사전검증','ES 9.315 배포·조회 1회']);
+assert.deepEqual(inputs.operation.options,['진단만','9.314 실제 배포','ES 9.315 사전검증','ES 9.315 배포·조회 1회','ES 9.316 응답판정 배포·조회 1회']);
 assert.equal(wf.jobs.deploy.environment,'portfolio-production-gas');
 assert.equal(wf.jobs.deploy.concurrency['cancel-in-progress'],false);
 const env=wf.jobs.deploy.env;

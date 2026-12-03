@@ -30,7 +30,7 @@ export async function runRegisteredNhReadOnly({url,token,fetchImpl=fetch,
  // future 9.x solely because its number is greater.
  // Forensic callers can require one exact GAS version.
  const versionOk=expectedGasVersion===null
-   ?['9.284','9.285','9.294','9.295','9.296','9.297','9.298','9.300','9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.311','9.312','9.313','9.314','9.315'].includes(master?.gasVersion)
+   ?['9.284','9.285','9.294','9.295','9.296','9.297','9.298','9.300','9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.311','9.312','9.313','9.314','9.315','9.316'].includes(master?.gasVersion)
    :master?.gasVersion===expectedGasVersion;
  if(master?.status!=='ok'||master?.readOnly!==true
     ||!versionOk||!Array.isArray(master.codes))

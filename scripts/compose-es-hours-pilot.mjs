@@ -58,3 +58,25 @@ function _readEsHoursPilot_(params) {
 }
 `;
 
+
+// Keep the reviewed 9.315 source byte-exact; 9.316 changes only the ES response gate.
+const previousEsResponseGate = String.raw`    // Require a known success code when present. Unknown non-empty codes do not certify a sample.
+    var codes=[body.rsp_cd,body.message&&body.message.rsp_cd].filter(function(v){return v!=null&&v!=='';});
+    if(codes.some(function(v){return v!=='00000';}))return jsonError('NH_ES_HOURS_BUSINESS_UNVERIFIED');
+`;
+const verifiedEsResponseGate = String.raw`    // NH: HTTP 200 and one numeric code are not sufficient to approve data.
+    var codes=[body.rsp_cd,body.message&&body.message.rsp_cd].filter(function(v){return v!=null&&v!=='';});
+    var msgs=[body.rsp_msg,body.message&&body.message.rsp_msg].filter(function(v){return v!=null&&v!=='';});
+    var validMessages=msgs.length>0&&msgs.every(function(v){
+      return typeof v==='string'&&/^(정상처리되었습니다|정상조회되었습니다|정상적으로처리되었습니다|조회가완료되었습니다|조회완료|조회성공|정상처리)[.!。]?$/.test(v.replace(/\s/g,''));
+    });
+    if(codes.some(function(v){return typeof v!=='string'||/^IGW/i.test(v);})||!validMessages)
+      return jsonError('NH_ES_HOURS_BUSINESS_UNVERIFIED');
+`;
+export function composeGas9316EsResponse() {
+ const prior=composeGas9315EsPilot();
+ assert.equal(prior.split(previousEsResponseGate).length,2,'ES response gate changed');
+ const upgraded=prior.replace(previousEsResponseGate,verifiedEsResponseGate).replaceAll('9.315','9.316');
+ assert.notEqual(upgraded,prior);
+ return upgraded;
+}
