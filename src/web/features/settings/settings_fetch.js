@@ -25,6 +25,54 @@ function _normalizeFetchedPriceCurrency(price, quoteCurrency, itemCurrency, rate
 //   → 같은 날짜 요청이 이미 진행 중이면 새로 조회하지 않고 그 결과를 같이 기다림 (요청 1개로 통합)
 const _inFlightFetches = {};
 
+// Only consume dated USD/KRW from the same workbook. Live FX still assists
+// trade entry, but never stands in for a missing valuation history row.
+const _portfolioUsdValuationQuotes = new Map();
+let _portfolioUsdFxRead = null;
+function _selectPortfolioUsdFx(payload, from, asOf) {
+  if (payload?.status !== 'CONFIRMED' || payload.source !== '환율이력' || !Array.isArray(payload.history)) return null;
+  const byDate = new Map();
+  for (const row of payload.history) {
+    const date = String(row?.date || ''), rate = Number(row?.rate);
+    if (row?.currency !== 'USD' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < from || date > asOf
+        || !Number.isFinite(rate) || rate < 10 || rate > 10000) continue;
+    if (byDate.has(date) && byDate.get(date) !== rate) return null;
+    byDate.set(date, rate);
+  }
+  const date = Array.from(byDate.keys()).sort().pop();
+  return date ? {date, rate:byDate.get(date), asOf} : null;
+}
+function _readPortfolioUsdFx(asOf, targetUrl, generation, forceFresh) {
+  const now = Date.now(), key = JSON.stringify([asOf,targetUrl,generation]);
+  if (!forceFresh && _portfolioUsdFxRead?.key === key && now - _portfolioUsdFxRead.startedAt < 300000)
+    return _portfolioUsdFxRead.promise;
+  const from = _kstDateOffset(asOf, -4);
+  const promise = Promise.resolve().then(() => requestGsheetActionJson(
+    'getExchangeRateHistory', {from,to:asOf,currencies:'USD'}, {timeoutMs:12000,retry:0,targetUrl}
+  )).then(result => _selectPortfolioUsdFx(result, from, asOf)).catch(() => null);
+  _portfolioUsdFxRead = {key, startedAt:now, promise};
+  return promise;
+}
+function _applyPortfolioUsdValuationQuotes(results) {
+  const evidence = results?.__portfolioUsdValuation;
+  if (!evidence) return false;
+  let changed = false;
+  for (const [code, next] of Object.entries(evidence)) {
+    const previous = _portfolioUsdValuationQuotes.get(code) || null;
+    if (JSON.stringify(next) !== JSON.stringify(previous)) changed = true;
+    if (next) _portfolioUsdValuationQuotes.set(code, next);
+    else _portfolioUsdValuationQuotes.delete(code);
+  }
+  return changed;
+}
+function _portfolioUsdValuationFor(code, price) {
+  const evidence = _portfolioUsdValuationQuotes.get(code);
+  return evidence && evidence.quote === price
+    && (typeof isGsheetConnectionCurrent !== 'function'
+      || isGsheetConnectionCurrent(evidence.targetUrl,evidence.generation)) ? evidence : null;
+}
+
+
 function _isCurrentPriceTarget(item) {
   const rawItemName = String(item?.name || '').trim();
   const itemName = normName(rawItemName);
@@ -124,6 +172,10 @@ async function _fetchFromGsheetInner(dateStr, options) {
       ..._gsheetCodeList.filter(g => g.code && !epCodeSet.has(g.code) && _isCurrentPriceTarget(g))
     ];
     const epItems = [...epWithCode, ...extraItems];
+    const usdCodes = new Set(epItems.filter(i => String(i.currency || '').toUpperCase() === 'USD').map(i => i.code));
+    const usdFxPromise = usdCodes.size
+      ? _readPortfolioUsdFx(dateStr, targetUrl, generation, !!options?.forceFresh)
+      : null;
 
     const epNoCode  = EDITABLE_PRICES.filter(i => !i.code && _isCurrentPriceTarget(i)); // 현재 보유 중인 코드 없는 종목 (펀드·TDF)
     window._gsheetPriceTargetCount = epItems.length + epNoCode.length;
@@ -225,7 +277,7 @@ async function _fetchFromGsheetInner(dateStr, options) {
                 const list = data2.prices[m.code] || [];
                 const entry = pickLatestOnOrBefore(list, dateStr);
                 if (entry && entry.price > 0) {
-                  codeResults[m.code] = Math.round(entry.price);
+                  codeResults[m.code] = usdCodes.has(m.code) ? Number(entry.price) : Math.round(entry.price);
                   priceMeta[m.code] = {
                     savedAt: entry.savedAt || '',
                     sourceDate: entry.date || '',
@@ -257,11 +309,13 @@ async function _fetchFromGsheetInner(dateStr, options) {
             const entry = historyWindowStart
               ? pickLatestOnOrBefore(dated, dateStr) : pickLatestPreferManual(dated);
             if (entry && entry.price > 0) {
-              codeResults[i.code] = Math.round(entry.price);
+              codeResults[i.code] = String(i.currency || '').toUpperCase() === 'USD'
+                ? Number(entry.price) : Math.round(entry.price);
               priceMeta[i.code] = historyWindowStart
                 ? { savedAt: entry.savedAt || '', sourceDate: entry.date,
                     isFallback: entry.date !== dateStr }
-                : (entry.savedAt ? { savedAt: entry.savedAt } : {});
+                : usdCodes.has(i.code) ? { savedAt: entry.savedAt || '', sourceDate: entry.date || '' }
+                  : (entry.savedAt ? { savedAt: entry.savedAt } : {});
             } else missingCodes.push({ name: i.name, code: i.code });
           });
         }
@@ -316,7 +370,19 @@ async function _fetchFromGsheetInner(dateStr, options) {
       .filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= dateStr)
       .sort();
     const resultDate = datedResults[datedResults.length - 1] || responseResolvedPriceDate;
+    const usdFx = usdFxPromise ? await usdFxPromise : null;
+    if (!isCurrentConnection()) return null;
+    const usdValuation = Object.create(null);
+    for (const code of usdCodes) {
+      const quote = Number(results[code]), quoteDate = String(priceMeta[code]?.sourceDate || '');
+      const hasDatedQuote = Number.isFinite(quote) && quote > 0
+        && /^\d{4}-\d{2}-\d{2}$/.test(quoteDate) && quoteDate <= dateStr
+        && quoteDate >= _kstDateOffset(dateStr,-7);
+      // A dated USD quote can support USD-only valuation even without FX.
+      usdValuation[code] = hasDatedQuote ? {...usdFx, quote, quoteDate, targetUrl, generation} : null;
+    }
     Object.defineProperties(results, {
+      __portfolioUsdValuation: {value:usdValuation},
       __gsheetPriceMeta: { value: priceMeta },
       __gsheetResolvedPriceDate: { value: resultDate }
     });
@@ -676,6 +742,7 @@ async function quickFetchByDate() {
       const isToday = (usedDate === getDateStr(0));
       const isFallback = (usedDate !== targetDate);
       const label = isToday ? '실시간' : usedDate.replace(/-/g, '.') + ' 종가';
+      _applyPortfolioUsdValuationQuotes(results);
       Object.entries(results).forEach(([key, price]) => {
         savedPrices[key]     = price;
         savedPriceDates[key] = _resolvePriceDateLabel(label, key, results?.__gsheetPriceMeta);
@@ -851,6 +918,7 @@ async function autoLoadPrices() {
       const isToday = (usedDateStr === dateStr);
       const isFallback = (usedDateStr !== dateStr);
       const dateLabel = isToday ? '실시간' : usedDateStr.replace(/-/g,'.') + ' 종가';
+      _applyPortfolioUsdValuationQuotes(results);
       Object.entries(results).forEach(([key, price]) => {
         savedPrices[key]     = price;
         savedPriceDates[key] = _resolvePriceDateLabel(dateLabel, key, results?.__gsheetPriceMeta);
@@ -963,7 +1031,8 @@ async function pollCurrentPrices() {
     // rebuilding desktop/mobile tables, charts and Settings state every 60s.
     // Compare display dates and FX too: equal amounts alone are not enough.
     const nextUpdated = latestSourceDate ? latestSourceDate.replace(/-/g, '.') : lastUpdated;
-    const sameQuoteInputs = Array.isArray(rows) && rows.length > 0
+    const valuationChanged = _applyPortfolioUsdValuationQuotes(results);
+    const sameQuoteInputs = !valuationChanged && Array.isArray(rows) && rows.length > 0
       && Object.is(nextUpdated, lastUpdated)
       && entries.every(([key, price], i) =>
         Object.is(savedPrices[key], price) && savedPriceDates[key] === nextLabels[i])
