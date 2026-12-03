@@ -154,7 +154,8 @@ for (const [code,classCode,standardCode,className] of [
 const written=[];
 context.XLSX.utils={book_new:()=>({sheets:[]}),aoa_to_sheet:rows=>({rows}),book_append_sheet:(book,sheet,name)=>book.sheets.push({sheet,name})};
 context.XLSX.writeFile=(book,name)=>written.push({book,name}); context.showToast=()=>{};
-context.downloadFundNavTemplate('F00001'); context.downloadFundNavTemplate('F00002'); context.downloadFundNavTemplate('F00003');
+context.loadPortfolioXlsxForAction=async()=>context.XLSX;
+await context.downloadFundNavTemplate('F00001'); await context.downloadFundNavTemplate('F00002'); await context.downloadFundNavTemplate('F00003');
 assert.deepEqual(written.map(item=>[item.name,...item.book.sheets.map(sheet=>sheet.name)]),[
   ['F00001_NAV_입력양식.xlsx','NAV입력','사용방법'],
   ['F00002_NAV_입력양식.xlsx','NAV입력','사용방법'],['F00003_NAV_입력양식.xlsx','NAV입력','사용방법']

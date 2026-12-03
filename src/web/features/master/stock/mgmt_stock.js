@@ -330,8 +330,9 @@ function smDelete(idx) {
   buildStockMgmt();
 }
 // ── CSV 양식 다운로드
-function smCsvDownloadTemplate() {
-  if (typeof XLSX === 'undefined') { showToast('라이브러리 로딩 중입니다. 잠시 후 다시 시도해주세요.', 'warn'); return; }
+async function smCsvDownloadTemplate() {
+  const XLSX = await loadPortfolioXlsxForAction();
+  if (!XLSX) return;
   const wb  = XLSX.utils.book_new();
   const rows = [
     ['종목명', '종목코드', '유형', '섹터', '통화', '시장'],
@@ -353,10 +354,11 @@ function smCsvDownloadTemplate() {
 // ── CSV 파일 업로드 처리
 // ── xlsx/csv 공통 파서 헬퍼
 // 파일을 읽어서 {headers:[], rows:[[]]} 형태로 반환 (callback)
-function parseUploadFile(file, callback) {
+async function parseUploadFile(file, callback) {
   const isXlsx = /\.xlsx?$/i.test(file.name);
   if (isXlsx) {
-    if (typeof XLSX === 'undefined') { showToast('라이브러리 로딩 중입니다. 잠시 후 다시 시도해주세요.', 'warn'); return; }
+    const XLSX = await loadPortfolioXlsxForAction();
+    if (!XLSX) return;
     const reader = new FileReader();
     reader.onload = e => {
       try {

@@ -80,8 +80,9 @@ function buildScheduleSection() {
   </div>`;
 }
 
-function downloadScheduleTemplate() {
-  if (typeof XLSX === 'undefined') { showToast('라이브러리 로딩 중입니다. 잠시 후 다시 시도해주세요.', 'warn'); return; }
+async function downloadScheduleTemplate() {
+  const XLSX = await loadPortfolioXlsxForAction();
+  if (!XLSX) return;
   const wb  = XLSX.utils.book_new();
   const rows = [
     ['날짜', '대출잔액', '납입원금', '납입이자'],

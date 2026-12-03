@@ -30,14 +30,15 @@ function _buildExportSection(totalEval, totalCost) {
 // 시트2: 계좌별 요약
 // 시트3: 섹터별 요약
 let _portfolioExportBusy = false;
-function exportPortfolioExcel() {
+async function exportPortfolioExcel() {
   if (_portfolioExportBusy) return;
-  if (typeof XLSX === 'undefined') { showToast('라이브러리 로딩 중입니다. 잠시 후 다시 시도해주세요.', 'warn'); return; }
   const hasPortfolio = Array.isArray(rows) && rows.length > 0;
   const hasRealEstate = Number(REAL_ESTATE?.currentValue || REAL_ESTATE?.purchasePrice || 0) > 0;
   const hasLoan = Number(LOAN?.originalAmt || LOAN?.balance || 0) > 0 || (Array.isArray(LOAN_SCHEDULE) && LOAN_SCHEDULE.length > 0);
   if (!hasPortfolio && !hasRealEstate && !hasLoan) { showToast('내보낼 자산 데이터가 없습니다', 'warn'); return; }
   _portfolioExportBusy = true;
+  const XLSX = await loadPortfolioXlsxForAction();
+  if (!XLSX) { _portfolioExportBusy = false; return; }
   setTimeout(() => { _portfolioExportBusy = false; }, 2000); // 중간 오류가 발생해도 잠금 자동 해제
 
   const wb = XLSX.utils.book_new();

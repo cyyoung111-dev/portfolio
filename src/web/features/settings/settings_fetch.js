@@ -569,7 +569,7 @@ async function quickFetchByDate() {
     btn.disabled = false;
     if (priceBtn) priceBtn.disabled = false;
     btn.removeAttribute('aria-busy');
-    btn.querySelector('span').textContent = '업데이트';
+    btn.querySelector('span').textContent = '전체 동기화';
     _fullPortfolioUpdateInProgress = false;
     return;
   }
@@ -690,7 +690,7 @@ async function quickFetchByDate() {
     btn.disabled = false;
     if (priceBtn) priceBtn.disabled = false;
     btn.removeAttribute('aria-busy');
-    btn.querySelector('span').textContent = '업데이트';
+    btn.querySelector('span').textContent = '전체 동기화';
     const totalMs = Date.now() - fullUpdateStartedAt;
     // A failed restore/prices/render is recorded as failed, with absent
     // substage durations left null (NEVER 0ms success). Financial events
@@ -727,11 +727,11 @@ function getDateStr(daysAgo) {
 //   GAS 재배포 없이 프론트만 업데이트됐을 때 경고 토스트 표시
 const EXPECTED_GAS_VERSION = '9.285';
 // The checked-in GAS source stays pinned at the staged 9.285 baseline.
-// Published production 9.294 is independently observed by the protected
-// 2026-11-15 overnight read; it shares the current bootstrap response contract.
+// Production 9.318 was independently verified and uses the same bootstrap
+// response contract. List only observed compatible builds; do not use a version range.
 // An explicitly approved live version must not trigger a spurious redeploy
 // warning. Unknown future versions still warn (no broad numeric >= match).
-const COMPATIBLE_GAS_VERSIONS = Object.freeze(['9.281', '9.282', '9.283', '9.284', EXPECTED_GAS_VERSION, '9.286', '9.287', '9.294', '9.295', '9.296', '9.297', '9.298', '9.300', '9.301', '9.302', '9.303', '9.304','9.305','9.306','9.307','9.308','9.309','9.310']);
+const COMPATIBLE_GAS_VERSIONS = Object.freeze(['9.281', '9.282', '9.283', '9.284', EXPECTED_GAS_VERSION, '9.286', '9.287', '9.294', '9.295', '9.296', '9.297', '9.298', '9.300', '9.301', '9.302', '9.303', '9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.318']);
 
 
 async function autoLoadPrices() {
@@ -1051,7 +1051,7 @@ async function refreshCurrentPricesOnly() {
     } finally {
       btn.disabled = false;
       btn.removeAttribute('aria-busy');
-      if (label) label.textContent = '현재가';
+      if (label) label.textContent = '현재가만 조회';
       if (fullBtn) fullBtn.disabled = false;
     }
   })();

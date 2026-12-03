@@ -149,8 +149,9 @@ function _buildFundNavTemplateRows(code) {
   };
 }
 
-function downloadFundNavTemplate(code) {
-  if (typeof XLSX === 'undefined') { showToast('SheetJS 라이브러리 로드 후 다시 시도하세요.', 'warn'); return; }
+async function downloadFundNavTemplate(code) {
+  const XLSX = await loadPortfolioXlsxForAction();
+  if (!XLSX) return;
   const rows = _buildFundNavTemplateRows(code);
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows.input), 'NAV입력');
@@ -599,12 +600,13 @@ async function handleFundNavImportFile(file) {
   if (!file || _fundUnitBusy) return;
   const requestId = ++_fundNavPasteRequestId;
   const code = _fundNavImportState.code;
+  const connection = _editorGsheetConnection();
   if (!/\.(xlsx|xls|csv)$/i.test(file.name)) { _fundNavImportState.parseError = 'xlsx, xls, csv 파일만 지원합니다.'; buildEditorUI(); return; }
   _fundUnitBusy = true;
   _fundNavImportState = { ..._fundNavImportState, filename: file.name, payload: null, preview: null, parseError: '' };
   buildEditorUI();
   try {
-    if (typeof XLSX === 'undefined') throw new Error('SheetJS 라이브러리 로드 후 다시 시도하세요.');
+    const XLSX = await loadPortfolioXlsx();
     const buffer = await file.arrayBuffer();
     const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
     const sheet = workbook.Sheets[workbook.SheetNames[0]];
@@ -612,7 +614,8 @@ async function handleFundNavImportFile(file) {
     const parsed = _parseFundNavMatrix(matrix, code);
     const guide = FUND_NAV_IMPORT_GUIDE[code];
     const data = { code, provider: guide.provider, classCode: guide.classCode, rows: parsed.rows, sourceText: parsed.sourceText };
-    const connection = _editorGsheetConnection();
+    if (requestId !== _fundNavPasteRequestId || code !== _fundNavImportState.code
+        || !_isEditorGsheetConnectionCurrent(connection)) return;
     const result = await requestGsheetFormJson(
       'previewFundNavImport',
       { data: JSON.stringify(data) },
