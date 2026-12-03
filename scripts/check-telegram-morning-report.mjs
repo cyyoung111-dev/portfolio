@@ -135,6 +135,8 @@ const report=formatFullMorningBriefing(date,ref,rows);
 assert.equal(formatMorningBriefing(date,ref,rows),report);
 for (const part of ['오늘의 결론','전일 한국장','밤사이 미국장','코스피200 야간선물','환율 / 금리','원자재','오늘의 시나리오','QC'])assert.ok(report.includes(part),part);
 assert.match(report,/위험선호 신호 우세/);
+assert.match(report,/배경\(관측\): S&P 500 \+0\.50%.*SOX \+0\.40%.*VIX −2\.30%/);
+assert.match(report,/투자판단:.*시나리오.*재평가/);
 assert.match(report,/AI 산업·반도체 종합평가/);
 assert.match(report,/■ 삼성전자·SK하이닉스 정량 지표/);
 assert.doesNotMatch(report,/5인 정량 관점|• 버핏:|• 애크먼:|• 피터 린치:|• 다모다란:|• 하워드 막스:/);

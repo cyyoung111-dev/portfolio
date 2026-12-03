@@ -1,3 +1,4 @@
+import {morningMarketContext} from './briefing-market-context.mjs';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
 import {usSessionStatus} from './us-market-session-calendar.mjs';
 import {fitAiFinancialEvidenceForBudget} from './briefing-financial-evidence.mjs';
@@ -174,18 +175,6 @@ function regime(map) {
   const word=up?'위험선호 신호 우세':down?'위험회피 신호 우세':'혼조 — 방향성 확인 필요';
   return word+(fx && Math.abs(fx.changePercent)>=0.5?' / 원·달러 변동 유의':'')+' (전일 일봉 기준)';
 }
-function outlook(map) {
-  const spx=signal(evidence(map,'SPX')),sox=signal(evidence(map,'SOX')),vix=signal(evidence(map,'VIX'));
-  if(spx===null||sox===null||vix===null)return [
-    'Base: 방향 판단 유보(필수 해외지표 미확보)',
-    'Bull: 미국지수·SOX 동반 상승과 VIX 하락 확인',
-    'Bear: 미국지수·SOX 동반 하락과 VIX 상승 확인'
-  ];
-  const base=spx>0&&sox>0&&vix<0?'강세 신호 동행':spx<0&&sox<0&&vix>0?'약세 신호 동행':'상충 신호·보수적 접근';
-  return ['Base: '+base+' (전일 데이터 기반)',
-    'Bull: 한국 장초반 상승 확산·외국인 수급 동반 시',
-    'Bear: VIX 반등·원화 약세·반도체 상대약세 시'];
-}
 // Compact, evidence-bounded AI market signals. Investor-specific commentary
 // is omitted to retain sourced market supplements within Telegram limits.
 function morningAiMarketLens(map,reportDate,now=null,financialEvidence=null) {
@@ -239,8 +228,11 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
   }).length;
   const nightMove=formatK200NightChange(verifiedK200NightChange(reference,options.nightBaseline,{date}))
     ||formatK200PriorNightChange(verifiedK200PriorNightChange(reference,options.priorNightReference,{date}));
+  const editorial=morningMarketContext({sessionDate:expectedMorningDate('SPX',date,options.now||null),
+    spx:evidence(map,'SPX'),sox:evidence(map,'SOX'),vix:evidence(map,'VIX'),fx:evidence(map,'USDKRW'),
+    fxDate:expectedMorningDate('USDKRW',date,options.now||null)});
   const lines=['[한국장 장전 종합 브리핑 | '+date+']','기준: 07:30 KST · 기준일별 종가 / 외부 참고값만 출처 표시 · ≈는 등락률 역산','',
-  '■ 1. 오늘의 결론 / 시장 국면',regime(map)+(fallbackCount?' · Yahoo 대체 일봉 포함':''),'',
+  '■ 1. 오늘의 결론 / 시장 국면',regime(map)+(fallbackCount?' · Yahoo 대체 일봉 포함':''),editorial.reason,'',
   '■ 4. 코스피200 야간선물 (06:00)',
   reference && Number.isFinite(reference.value) && reference.value>0
     ?'코스피200 야간선물: '+reference.value.toFixed(2)+'pt [06:00 확인 · '+reference.tradingDate+'] · 마지막 체결값, 거래소 정산가 아님'
@@ -264,7 +256,7 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
   ...['WTI','BRENT','GOLD','COPPER','BTC'].map(id=>entry(map,id,options)),'',
   ...morningAiMarketLens(map,date,options?.now||null,options?.financialEvidence||null),
   '■ 10. 오늘의 시나리오 (조건부, 확률 미산정)',
-  ...outlook(map).slice(0,1),'',
+  editorial.outlook,'',
   '■ QC: 기준 거래일과 일치한 일봉 '+verifiedDisplayed+'/'+MORNING_SERIES.length
    +' · 야간선물 '+(reference?'확보':'미확보'),
   ...(fallbackCount?['미국 NH 지수 '+['SPX','NASDAQ','NDX'].filter(id=>map.get(MORNING_SERIES.find(x=>x.id===id).symbol)?.source==='NH_INDEX_DAILY').length+'/3 · Yahoo 대체 '+fallbackCount+'/3']:[]),
@@ -358,7 +350,8 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
   // These notes are interpretations/disclaimers, not missing source values.
   const lowerPriorityNotes=[
     /^■ 10\. 오늘의 시나리오 /,
-    /^Base:/,
+    /^투자판단:/,
+    /^배경(?:\(관측\))?:/,
     /^• 실수요: 빅테크 CAPEX/,
     /^일봉은 각 항목 \[날짜\] 기준/
   ];
