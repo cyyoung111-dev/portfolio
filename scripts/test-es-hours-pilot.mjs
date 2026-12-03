@@ -81,7 +81,7 @@ test('no currently valid NH cache means no ES request, and valid cache permits e
   }};
  await assert.rejects(readEsHoursOnce({...opts,check:async()=>({...gate,tokenCached:false})}),/NH_ES_HOURS_CACHED_TOKEN_REQUIRED/);
  await assert.rejects(readEsHoursOnce({...opts,expectedVersion:'9.316'}),/NH_ES_HOURS_GATE_UNVERIFIED/);
- await assert.rejects(readEsHoursOnce({...opts,expectedVersion:null,check:async()=>({...gate,gasVersion:'9.317'})}),/NH_ES_HOURS_GATE_UNVERIFIED/);
+ await assert.rejects(readEsHoursOnce({...opts,expectedVersion:null,check:async()=>({...gate,gasVersion:'9.318'})}),/NH_ES_HOURS_GATE_UNVERIFIED/);
  assert.equal(transportCalls,0);
  assert.equal((await readEsHoursOnce(opts)).requests,1);
  assert.equal((await readEsHoursOnce({...opts,expectedVersion:null,check:async()=>({...gate,gasVersion:'9.316'})})).requests,1);
