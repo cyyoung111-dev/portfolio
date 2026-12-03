@@ -12,7 +12,7 @@ export async function readEsHoursOnce({url=process.env.GAS_WEB_APP_URL,token=pro
  const status=await check('getNhAuthStatusProxy',{url,token,request});
  // Ordinary read-only diagnostics can use either reviewed release during cutover.
  // A release run still requires its exact version before the one ES request.
- const approvedVersions=['9.315','9.316','9.317'];
+ const approvedVersions=['9.315','9.316','9.317','9.318'];
  if(!approvedVersions.includes(status?.gasVersion)||(expectedVersion!==null&&status.gasVersion!==expectedVersion)||status?.readOnly!==true||status?.enabled!==true||
     status?.tokenIssued!==false||typeof status?.tokenCached!=='boolean')throw Error('NH_ES_HOURS_GATE_UNVERIFIED');
  if(clockEvidence&&expectedVersion!=='9.317')throw Error('NH_ES_HOURS_GATE_UNVERIFIED');
