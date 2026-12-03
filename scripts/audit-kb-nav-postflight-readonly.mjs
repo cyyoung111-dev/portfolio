@@ -10,24 +10,26 @@ import {summarizeFundRows} from './diagnose-fund-valuation-readonly.mjs';
 import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
 import {describeFundCloseCheckpoint} from './assess-krx-overnight-health.mjs';
 import {hasFundNavPublicationGrace} from './nav-publication-grace.mjs';
+import {krxSessionStatus} from './krx-session-calendar.mjs';
 
 const DAY=/^\d{4}-\d{2}-\d{2}$/;
 const isDay=d=>typeof d==='string'&&DAY.test(d)&&
  Number.isFinite(Date.parse(d+'T00:00:00Z'))&&
  new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
 const shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
-// GAS closeRun tracks calendar days, whereas KB AQ018 public official NAV
-// can legitimately stop at Friday over the weekend. Require Friday (not
-// arbitrary stale Thursday) unless a newer Saturday/Sunday NAV is ACTUALLY
-// present in the independently fetched official source. Weekday close still
-// requires that weekday's exact publication.
+// GAS CLOSE can be dated on a weekend or a confirmed KRX holiday.
+// Require the most recent open-day reference unless the exact fund source
+// independently published a newer NAV. Never infer a holiday from no rows.
 export function expectedKbOfficialReferenceDate(closeDate,rows=[]) {
  if(!isDay(closeDate)||!Array.isArray(rows))return null;
- const dow=new Date(closeDate+'T00:00:00Z').getUTCDay();
- if(dow!==0&&dow!==6)return closeDate;
- const friday=shift(closeDate,dow===6?-1:-2);
- return rows.filter(x=>isDay(x?.date)&&x.date>=friday&&x.date<=closeDate)
-   .map(x=>x.date).sort().at(-1)||friday;
+ if(krxSessionStatus(closeDate)!=='CLOSED'||rows.some(x=>x?.date===closeDate))return closeDate;
+ for(let offset=1;offset<=14;offset++){
+   const day=shift(closeDate,-offset),session=krxSessionStatus(day);
+   if(session==='UNKNOWN')return closeDate;
+   if(session==='OPEN')return rows.filter(x=>isDay(x?.date)&&x.date>=day&&x.date<=closeDate)
+     .map(x=>x.date).sort().at(-1)||day;
+ }
+ return closeDate;
 }
 const kstToday=now=>new Intl.DateTimeFormat('en-CA',{
  timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'
