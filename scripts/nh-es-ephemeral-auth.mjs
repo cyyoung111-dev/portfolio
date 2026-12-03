@@ -18,7 +18,7 @@ async function jsonOnce(request,url,init,phase){
 }
 export function allowFreshEs(env){
  return env.GITHUB_REPOSITORY==='cyyoung111-dev/portfolio'&&env.GITHUB_REF==='refs/heads/main'&&
- env.GITHUB_WORKFLOW_REF==='cyyoung111-dev/portfolio/.github/workflows/nhplug-readonly-diagnostic.yml@refs/heads/main'&&
+ env.GITHUB_WORKFLOW_REF==='cyyoung111-dev/portfolio/.github/workflows/nh-es-authorized-query.yml@refs/heads/main'&&
  env.GITHUB_EVENT_NAME==='workflow_dispatch'&&env.GITHUB_RUN_ATTEMPT==='1'&&env.NH_ES_ONE_TOKEN_APPROVED==='true';
 }
 export async function freshEsOnce({key,secret,request=fetch,report=()=>{}}={}){
