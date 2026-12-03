@@ -80,9 +80,12 @@ test('no currently valid NH cache means no ES request, and valid cache permits e
    return {ok:true,json:async()=>({status:'ok',provider:'NH',sampleState:'NH_ES_HOURS_SAMPLE',mode:'es-hours-pilot',product:'ES',date:'2026-12-03',readOnly:true,requestCount:1,tokenIssued:false,financialWrites:0,sessionVerified:false,openLocal:'170000',closeLocal:'160000',dst:'N'})};
   }};
  await assert.rejects(readEsHoursOnce({...opts,check:async()=>({...gate,tokenCached:false})}),/NH_ES_HOURS_CACHED_TOKEN_REQUIRED/);
+ await assert.rejects(readEsHoursOnce({...opts,expectedVersion:'9.316'}),/NH_ES_HOURS_GATE_UNVERIFIED/);
+ await assert.rejects(readEsHoursOnce({...opts,expectedVersion:null,check:async()=>({...gate,gasVersion:'9.317'})}),/NH_ES_HOURS_GATE_UNVERIFIED/);
  assert.equal(transportCalls,0);
  assert.equal((await readEsHoursOnce(opts)).requests,1);
- assert.equal(transportCalls,1);
+ assert.equal((await readEsHoursOnce({...opts,expectedVersion:null,check:async()=>({...gate,gasVersion:'9.316'})})).requests,1);
+ assert.equal(transportCalls,2);
 });
 
 test('9.316 changes only the ES gate and version, preserving the pinned 9.315 source',async()=>{

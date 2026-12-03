@@ -10,7 +10,10 @@ export async function readEsHoursOnce({url=process.env.GAS_WEB_APP_URL,token=pro
  const target=validateGasEndpoint(url);
  if(typeof token!=='string'||token.length<12) throw Error('NH_ES_HOURS_AUTH_REQUIRED');
  const status=await check('getNhAuthStatusProxy',{url,token,request});
- if(!['9.315','9.316'].includes(expectedVersion)||status?.gasVersion!==expectedVersion||status?.readOnly!==true||status?.enabled!==true||
+ // Ordinary read-only diagnostics can use either reviewed release during cutover.
+ // A release run still requires its exact version before the one ES request.
+ const approvedVersions=['9.315','9.316'];
+ if(!approvedVersions.includes(status?.gasVersion)||(expectedVersion!==null&&status.gasVersion!==expectedVersion)||status?.readOnly!==true||status?.enabled!==true||
     status?.tokenIssued!==false||typeof status?.tokenCached!=='boolean')throw Error('NH_ES_HOURS_GATE_UNVERIFIED');
  if(!status.tokenCached)throw Error('NH_ES_HOURS_CACHED_TOKEN_REQUIRED');
  const date=kstDate(now());let response, row;
@@ -41,7 +44,9 @@ export function canRunEsHoursOnce(env) {
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   if(!canRunEsHoursOnce(process.env))throw Error('NH_ES_HOURS_MANUAL_MAIN_ONLY');
-  console.log(JSON.stringify(await readEsHoursOnce({expectedVersion:process.env.GAS_9316_RELEASE_APPROVAL==='true'?'9.316':'9.315'})));
+  const onRelease=process.env.GITHUB_WORKFLOW_REF.endsWith('/gas-deploy.yml@refs/heads/main');
+  const expectedVersion=onRelease?(process.env.GAS_9316_RELEASE_APPROVAL==='true'?'9.316':'9.315'):null;
+  console.log(JSON.stringify(await readEsHoursOnce({expectedVersion})));
  }catch(e){
   console.error(/^NH_(?:ES_HOURS|CME)_[A-Z_]{1,56}$/.test(e?.message||'')?e.message:'NH_ES_HOURS_READBACK_FAILED');
   process.exitCode=1;
