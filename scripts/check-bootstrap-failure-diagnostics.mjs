@@ -1901,6 +1901,36 @@ function quickFixture(f) {
  assert.ok(posted.some(p=>p.action==='syncTrades'&&JSON.parse(p.data.data)[0].qty===3));
  assert.equal(q.seen.length,1);assert.equal(q.button.disabled,false);
 }
+// A failed full sync must display a known prior price or an honest unknown.
+for(const specimen of [
+ {date:null,price:null,tag:null,expected:'가격 확인 불가'},
+ {date:'2026.10.24',price:150,tag:'2026.10.24 종가',expected:'2026.10.24 기존 종가'},
+ {date:'2026.10.25',price:150,tag:'실시간',expected:'2026.10.25 기존 가격'},
+ {date:'2026.10.25',price:0,tag:'실시간',expected:'가격 확인 불가'},
+ {date:'2026.10.26',price:150,tag:'실시간',expected:'가격 확인 불가'},
+ {date:'2026.02.31',price:150,tag:'종가',expected:'가격 확인 불가'}
+]){
+ h=setup();
+ const q=quickFixture(h),badge={style:{display:'none'},textContent:''};
+ const read=h.ctx.document.getElementById;
+ h.ctx.document.getElementById=id=>id==='dateBadge'?badge:read(id);
+ h.ctx.loadSettings=async()=>true;
+ h.ctx.fetchFromGsheet=async()=>null;
+ vm.runInContext('rawTrades.push({qty:1}); lastUpdated='+JSON.stringify(specimen.date)+
+  '; savedPrices.demo='+JSON.stringify(specimen.price)+'; savedPriceDates.demo='+JSON.stringify(specimen.tag),h.ctx);
+ await h.ctx.quickFetchByDate();
+ assert.match(q.status.at(-1).message,/가격 조회 결과 없음/);
+ assert.equal(badge.style.display,'inline-block');
+ assert.equal(badge.textContent,specimen.expected);
+ assert.equal(h.writes,0,'badge fallback must not write');
+ // The same browser can recover; the success branch must keep its newly
+ // matched price state rather than overwrite it with the fallback label.
+ h.ctx.fetchFromGsheet=async()=>({demo:151});
+ h.ctx.updateDateBadge=(date,live)=>{badge.textContent=date+(live?' 실시간':' 종가')};
+ await h.ctx.quickFetchByDate();
+ assert.equal(badge.textContent,'2026.10.25 실시간');
+ assert.equal(h.writes,0);
+}
 for(const mode of ['ok','read-failed','backup-failed']) {
  h=setup();h.response.codes=[{name:'테스트',code:'005930',type:'주식'}];
  h.response.trades=[{date:'2026-10-07',tradeType:'buy',acct:'계좌',name:'테스트',code:'005930',qty:2,price:100}];
