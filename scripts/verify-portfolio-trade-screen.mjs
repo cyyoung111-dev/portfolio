@@ -51,7 +51,7 @@ async function readFixtureInChrome({profile,width,url}) {
  try {
   const {targetId}=await call('Target.createTarget',{url:'about:blank'});
   const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
-  await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+  await call('Emulation.setDeviceMetricsOverride',{width,height:width<=600?844:900,deviceScaleFactor:1,mobile:false},sessionId);
   const nav=await call('Page.navigate',{url},sessionId);
   assert.equal(nav.errorText,undefined,'Isolated fixture could not navigate');
   let proof;
@@ -127,6 +127,22 @@ try {
    if(getQtyAtDate('격리 ETF','2026-11-25')!==13 || getQtyAtDate('격리 ETF','2026-11-26')!==18)
      throw Error('aggregate record date quantity mismatch');
    rawTrades.splice(-3);
+   if(innerWidth===390){
+    const cell=document.querySelector('#view-area table tbody tr');
+    if(!cell||cell.getBoundingClientRect().bottom>innerHeight)throw Error('First holding must fit in the compact viewport');
+    const primary=Array.from(document.querySelectorAll('.mobile-view-primary [data-mobile-view]'),x=>x.dataset.mobileView);
+    if(primary.join(',')!=='acct,trades,history,div')throw Error('Missing mobile primary tabs');
+    const more=document.querySelector('.mobile-view-more');
+    more.click();
+    if(document.getElementById('mobile-view-extras').hidden||getComputedStyle(document.getElementById('toolbar-utilities')).display==='none')
+      throw Error('More must expose secondary tabs and existing management tools');
+    more.click();
+    const assetToggle=document.getElementById('btn-asset-summary-more'), asset=document.getElementById('sum-row-2');
+    if(getComputedStyle(asset).display!=='none')throw Error('Secondary assets start collapsed');
+    assetToggle.click();
+    if(getComputedStyle(asset).display==='none')throw Error('Asset summary must expand through its real button');
+    assetToggle.click();
+   }
    const summary=['s-total','s-pnl'].map(id=>document.getElementById(id).textContent.trim());
    document.getElementById('screen-proof').textContent=JSON.stringify({results,summary,width:innerWidth});
   }catch(e){document.getElementById('screen-proof').textContent='fixture error: '+e.message;}
@@ -163,7 +179,7 @@ try {
  });
  const pageUrl='http://127.0.0.1:'+server.address().port+'/index.html';
  let reference;
- for(const width of [1440,500,412]){
+ for(const width of [1440,500,412,390]){
   for(const stage of ['edit','reopen','reload']){
    const body=await readFixtureInChrome({profile:path.join(dir,'profile-'+width),
      width,url:pageUrl+'#'+stage});

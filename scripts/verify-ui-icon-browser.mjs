@@ -204,7 +204,19 @@ function auditStableToolbar(d,c) {
  const same=(a,b,limit)=>a.slice(0,limit).every((r,i)=>r.every((v,j)=>Math.abs(v-b[i][j])<=1));
  const cases=[],failures=[];
  const more=sel('btn-toolbar-more'), utilities=sel('toolbar-utilities');
- if(c.width<=768){
+ const compact=c.width<=600;
+ const compactMore=sel('mobileNav').querySelector('.mobile-view-more');
+ if(compact){
+  const tabs=[...d.querySelectorAll('.mobile-view-primary [data-mobile-view]')];
+  const ids=tabs.map(e=>e.dataset.mobileView);
+  if(ids.join(',')!=='acct,trades,history,div'||tabs.some(e=>e.getBoundingClientRect().width<44)||
+    w.getComputedStyle(utilities).display!=='none'||w.getComputedStyle(sel('viewSwitcher')).display!=='none')
+   failures.push({role:'four compact tabs, desktop tabs and utilities hidden',ids});
+  compactMore.click();
+  if(compactMore.getAttribute('aria-expanded')!=='true'||sel('mobile-view-extras').hidden||
+    w.getComputedStyle(utilities).display==='none')
+   failures.push({role:'compact more reveals both secondary tabs and utilities'});
+ }else if(c.width<=768){
   if(w.getComputedStyle(more).display==='none'||w.getComputedStyle(utilities).display!=='none'
     ||!sel('viewSwitcher').getBoundingClientRect().height)
    failures.push({role:'mobile utilities collapsed without hiding main tabs'});
@@ -281,11 +293,11 @@ function auditStableToolbar(d,c) {
   }
   const card=d.querySelector('.action-update-card').getBoundingClientRect();
   const menu=d.querySelector('.toolbar-btn-group').getBoundingClientRect();
-  const nav=d.querySelector('#viewSwitcher').getBoundingClientRect();
-  const navButtons=[...d.querySelectorAll('#viewSwitcher .vs-btn')];
+  const navEl=sel(compact?'mobileNav':'viewSwitcher');
+  const nav=navEl.getBoundingClientRect();
+  const navButtons=[...d.querySelectorAll(compact?'.mobile-view-primary [data-mobile-view]':'#viewSwitcher .vs-btn')];
   const first=navButtons[0]?.getBoundingClientRect();
   const managementEl=d.querySelector('.toolbar-btn-group');
-  const navEl=d.querySelector('#viewSwitcher');
   const groups=[...managementEl.querySelectorAll('.toolbar-section')];
   const expectedGroups=[['btn-trigger-import','btn-export-data','btn-open-reset-dialog'],['fixed-btn-stocks','fixed-btn-gsheet','btn-open-tab-settings']];
   const groupIds=groups.map(g=>[...g.querySelectorAll('button')].map(b=>b.id));
@@ -300,18 +312,21 @@ function auditStableToolbar(d,c) {
   const rightAligned=Math.abs(menu.right-nav.right)<=1&&
     (!menuFits||Math.abs(lastSection.right-menu.right)<=1)&&
     (!navFits||Math.abs(lastTab.right-nav.right)<=1);
-  if(navButtons.length!==9||!first||!navButtons[0].classList.contains('active')||
-     nav.top<menu.bottom-1||
+  if(navButtons.length!==(compact?4:9)||!first||!navButtons[0].classList.contains('active')||
+     (compact?menu.top<nav.bottom-1:nav.top<menu.bottom-1)||
      (desktop&&(Math.min(menu.left,nav.left)<card.right-1||Math.abs(menu.top-card.top)>1||!rightAligned))||
      (!desktop&&(Math.abs(nav.left-menu.left)>1||menu.top<card.bottom-1))||
      nav.right>c.width+1||menu.right>c.width+1)
     failures.push({size,role:'menu stack geometry',desktop,card:[card.left,card.top,card.right,card.bottom],menu:[menu.left,menu.top,menu.right,menu.bottom],nav:[nav.left,nav.top,nav.right,nav.bottom],tabCount:navButtons.length,rightAligned,menuFits,navFits,lastSectionRight:lastSection.right,lastTabRight:lastTab?.right});
   const statusWidth=label.getBoundingClientRect().width;
   if(statusWidth<card.width-20)failures.push({size,role:'status uses card width',statusWidth,cardWidth:card.width});
-  if(closed[0][2]!==126||closed.slice(1,4).some(b=>b[2]!==58||b[3]!==44)||closed[0][3]!==44||card.right>c.width+1)failures.push({size,role:'command dimensions',closed,cardRight:card.right});
+  const commandSize=compact
+   ?(closed[0][2]>=110&&closed[0][3]>=40&&closed.slice(1,3).every(b=>b[2]>=110&&b[3]>=44&&Math.abs(b[1]-closed[1][1])<=1)&&closed[0][1]>closed[1][1])
+   :(closed[0][2]===126&&closed[0][3]===44&&closed.slice(1,4).every(b=>b[2]===58&&b[3]===44));
+  if(!commandSize||card.right>c.width+1)failures.push({size,role:'command dimensions',closed,cardRight:card.right});
   cases.push({size,dateWidth:closed[0][2],buttonWidth:closed[1][2],buttonHeight:closed[1][3],fixedDesktopToolbar:desktop,stableWideHeader:side?true:null,headerHeight:closedHeader[0][1],navBelowManagement:nav.top>=menu.bottom-1,rightAligned:desktop?rightAligned:null,tabCount:navButtons.length,geometry:!failures.some(f=>f.size===size)});
  }
- if(c.width<=768)more.setAttribute('aria-expanded','false');
+ if(compact)compactMore.click();else if(c.width<=768)more.setAttribute('aria-expanded','false');
  return {ok:failures.length===0,cases,failures};
 }
 
@@ -533,7 +548,7 @@ try{
  'const results=[]; let done=0;'+
  'for(const c of cases){const f=document.createElement("iframe");f.style.cssText="width:"+c.width+"px;height:1100px;border:0";'+
  'f.onload=()=>{try{const d=f.contentDocument;const icons=[...d.querySelectorAll("svg.ui-brand-icon,svg.ui-label-icon,svg.hist-query-icon")];'+
- 'const boxes=icons.map(e=>({w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height}));'+
+ 'const compact=c.unified&&c.width<=600;const boxes=icons.filter(e=>!compact||!e.closest("#sum-row-2")).map(e=>({w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height}));'+
  'const cards=[...d.querySelectorAll(".sum-row .sc")].map(e=>e.getBoundingClientRect().height);'+
  'const header=d.querySelector(".hdr").getBoundingClientRect().height;const title=d.querySelector(".hist-view-title").getBoundingClientRect().height;'+
  'const controls=auditControlRoles(d,c);'+
@@ -542,7 +557,7 @@ try{
  'const matrix=auditViewMatrix(d,c,wholeViewFixtures,dialogFixtures);'+
  'const feedback=auditStatusTypography(d,c,divStatusMarkup,syncMarkup,wholeViewFixtures,dialogFixtures);'+
  'const warning=auditWarningContrast(d,c,warningThemes);'+
- 'const ok=warning.ok&&feedback.ok&&matrix.ok&&detail.ok&&toolbar.ok&&controls.ok&&icons.length===9&&boxes.every(b=>b.w>=12&&b.w<=20&&b.h>=12&&b.h<=20)&&cards.length===6&&cards.every(h=>h>0&&h<=200)&&header<=120&&title<=60;'+
+ 'const ok=warning.ok&&feedback.ok&&matrix.ok&&detail.ok&&toolbar.ok&&controls.ok&&icons.length===9&&boxes.every(b=>b.w>=12&&b.w<=20&&b.h>=12&&b.h<=20)&&cards.length===6&&cards.every((h,i)=>(compact&&i>=4)?h===0:h>0&&h<=200)&&header<=120&&title<=60;'+
  'results.push({width:c.width,unified:c.unified,ok,boxes,maxCard:Math.max(...cards),header,title,controls,toolbar,detail,matrix,feedback,warning});'+
  '}catch(e){results.push({width:c.width,unified:c.unified,ok:false,error:String(e)});}'+
  'if(++done===cases.length)document.getElementById("result").textContent=JSON.stringify(results);};'+

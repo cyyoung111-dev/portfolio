@@ -158,6 +158,60 @@ function buildTabBar() {
     });
     vs.appendChild(btn);
   });
+  buildCompactMobileTabs();
+}
+
+// 모바일은 자주 쓰는 네 화면을 먼저 노출하고, 기존 보기 순서·숨김 설정을 존중합니다.
+function buildCompactMobileTabs() {
+  const nav = $el('mobileNavInner');
+  if (!nav) return;
+  const container = $el('mobileNav');
+  if (!container) return;
+  const priorOpen = container.dataset.expanded === 'true';
+  const primaryIds = ['acct','trades','history','div'];
+  const labels = {acct:'보유',trades:'거래',history:'손익',div:'배당'};
+  const shown = TAB_ORDER.filter(t => !t.hidden);
+  const main = primaryIds.map(id => shown.find(t => t.id === id)).filter(Boolean);
+  const rest = shown.filter(t => !primaryIds.includes(t.id));
+  const row = document.createElement('div');
+  row.className = 'mobile-view-primary';
+  function makeButton(tab, compact) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.mobileView = tab.id;
+    button.className = 'mobile-view-button' + (currentView === tab.id ? ' active' : '');
+    button.setAttribute('aria-pressed', String(currentView === tab.id));
+    button.textContent = compact ? labels[tab.id] : tab.label;
+    button.addEventListener('click', event => {
+      if (compact) {
+        container.dataset.expanded = 'false';
+      }
+      switchView(tab.id);
+      if (event.detail === 0) nav.querySelector('[data-mobile-view="' + tab.id + '"]')?.focus({preventScroll:true});
+    });
+    return button;
+  }
+  main.forEach(t => row.appendChild(makeButton(t,true)));
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'mobile-view-button mobile-view-more';
+  more.textContent = '더보기';
+  more.setAttribute('aria-controls', 'mobile-view-extras toolbar-utilities');
+  const otherActive = rest.find(t => t.id === currentView);
+  if (otherActive) more.setAttribute('aria-label', '더보기 · 현재 '+otherActive.label);
+  const extra = document.createElement('div');
+  extra.id = 'mobile-view-extras';
+  extra.className = 'mobile-view-extra';
+  rest.forEach(t => extra.appendChild(makeButton(t,false)));
+  function setExpanded(expanded) {
+    container.dataset.expanded = String(expanded);
+    more.setAttribute('aria-expanded', String(expanded));
+    extra.hidden = !expanded || rest.length === 0;
+  }
+  more.addEventListener('click', () => setExpanded(container.dataset.expanded !== 'true'));
+  setExpanded(priorOpen || Boolean(otherActive));
+  row.appendChild(more);
+  nav.replaceChildren(row,extra);
 }
 
 // ── 탭 순서 설정 패널
