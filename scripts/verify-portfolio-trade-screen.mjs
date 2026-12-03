@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {pathToFileURL} from 'node:url';
+import {createServer} from 'node:http';
 
 // Don't use --dump-dom's virtual clock to exit immediately after editing:
 // DOM writes and the profile's on-disk Local Storage commit are separate.
@@ -14,7 +14,7 @@ async function readFixtureInChrome({profile,width,url}) {
  const browser=spawn(process.env.CHROME_BIN||'google-chrome',[
   '--headless=new','--no-sandbox','--disable-gpu','--disable-background-networking',
   '--no-first-run','--no-default-browser-check','--disable-dev-shm-usage',
-  '--allow-file-access-from-files','--remote-debugging-pipe','--window-size='+width+',900',
+  '--remote-debugging-pipe','--window-size='+width+',900',
   '--user-data-dir='+profile,'about:blank'
  ],{stdio:['ignore','ignore','ignore','pipe','pipe']});
  const pending=new Map();
@@ -81,9 +81,11 @@ async function readFixtureInChrome({profile,width,url}) {
 }
 
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'portfolio-trade-screen-'));
+const served=path.join(dir,'site');
+let server;
 try {
  const root=path.resolve('src/web');
- const page=path.join(dir,'index.html');
+ const page=path.join(served,'index.html');
  const code='123456', name='격리 ETF';
  const buy={id:'tr_sandbox001',acct:'ISA',name:'이전 격리 ETF',code,assetType:'ETF',date:'2026-11-24',tradeType:'buy',qty:10,price:100};
  const trades=[buy,{...buy,name,id:'tr_sandbox002',date:'2026-11-25',tradeType:'sell',qty:4,price:130}];
@@ -108,7 +110,7 @@ try {
    const realized=calcRealizedPnl();
    const results=[h.qty,h.cost,h.costAmt,h.evalAmt,h.pnl,realized.totalPnl,new Set(rawTrades.map(t=>t.id)).size];
    if(Math.abs(h.pct-240/880*100)>1e-8 || Math.abs(realized.pct-80/440*100)>1e-8)
-     throw Error('return mismatch after edit');
+     throw Error('return mismatch after edit: '+location.hash+' '+innerWidth+' '+JSON.stringify({results,hasFixturePrice:savedPrices['123456']===140}));
    const index=_buildCashflowAdjustedReturnIndex([
      {date:'2026-11-24',evalAmt:1320},{date:'2026-11-25',evalAmt:1120},
      {date:'2026-11-26',evalAmt:''},{date:'2026-11-27',evalAmt:1008}
@@ -131,15 +133,40 @@ try {
  },500));`;
  const source=fs.readFileSync(path.join(root,'index.html'),'utf8');
  // Copy local scripts/styles; CSP denies all requests to external origins and all API writes.
- fs.cpSync(root,dir,{recursive:true});
- const html=source.replace('<head>',`<head><meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data:; script-src 'self' file: 'unsafe-inline'; style-src 'self' file: 'unsafe-inline'; connect-src 'none'; worker-src 'none'"><script>${seed}</script>`)
+ fs.cpSync(root,served,{recursive:true});
+ const html=source.replace('<head>',`<head><meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; worker-src 'none'"><script>${seed}</script>`)
   .replace('</body>',`<output id="screen-proof"></output><script>${setup}</script></body>`);
  fs.writeFileSync(page,html);
+ // file:// localStorage behavior is undefined across browser processes. Use one
+ // real loopback origin throughout; CSP still denies every connection from the app.
+ const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8',
+   '.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml',
+   '.png':'image/png','.woff2':'font/woff2','.webmanifest':'application/manifest+json'};
+ server=createServer((req,res)=>{
+   try{
+    const origin='http://127.0.0.1:'+server.address().port;
+    if(req.method!=='GET'||req.headers.host!==new URL(origin).host||!req.url?.startsWith('/'))
+      throw Error('Invalid fixture request');
+    const url=new URL(req.url,origin);
+    const target=path.resolve(served,'.'+decodeURIComponent(url.pathname));
+    if(url.origin!==origin||!target.startsWith(served+path.sep)||!fs.statSync(target).isFile())
+      throw Error('Invalid fixture asset');
+    res.writeHead(200,{'content-type':types[path.extname(target)]||'application/octet-stream','cache-control':'no-store'});
+    res.end(fs.readFileSync(target));
+   }catch{
+    res.writeHead(404);res.end();
+   }
+ });
+ await new Promise((resolve,reject)=>{
+   server.once('error',reject);
+   server.listen(0,'127.0.0.1',resolve);
+ });
+ const pageUrl='http://127.0.0.1:'+server.address().port+'/index.html';
  let reference;
  for(const width of [1440,500,412]){
   for(const stage of ['edit','reopen','reload']){
    const body=await readFixtureInChrome({profile:path.join(dir,'profile-'+width),
-     width,url:pathToFileURL(page).href+'#'+stage});
+     width,url:pageUrl+'#'+stage});
    assert(body && body.startsWith('{'),body||'Missing browser result');
    const proof=JSON.parse(body);
    assert.equal(proof.width,width,'Expected exact isolated viewport');
@@ -150,4 +177,7 @@ try {
    console.log(JSON.stringify({stage,...proof,financialWrites:0}));
   }
  }
-}finally{fs.rmSync(dir,{recursive:true,force:true});}
+}finally{
+ if(server?.listening)await new Promise(resolve=>server.close(resolve));
+ fs.rmSync(dir,{recursive:true,force:true});
+}
