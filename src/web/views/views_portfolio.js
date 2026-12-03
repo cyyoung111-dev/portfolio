@@ -73,7 +73,8 @@ function _portfolioDataKey() {
     rows.map(r => [
       r.acct, r.name, r.code, r.type, r.sector, r.fund,
       r.taxType, (typeof getAcctTaxType === 'function' ? getAcctTaxType(r.acct) : ''),
-      r.qty, r.price, r.cost, r.costAmt, r.evalAmt, r.pnl, r.pct
+      r.qty, r.price, r.cost, r.costAmt, r.evalAmt, r.pnl, r.pct,
+      r.currency, r.usdEffects, r.usdEffectsReason, r.usdFxDate, r.usdQuoteDate
     ]),
     EDITABLE_PRICES.map(ep => [ep.name, ep.code, ep.assetType, ep.type]),
   ]);
@@ -381,7 +382,7 @@ function renderMergeView(area) {
   if (_mergeListCache.key !== mergeDataKey) {
     const merged = {};
     rows.forEach(r => {
-      const key = r.name;
+      const key = r.currency === 'USD' && r.code ? 'USD:' + r.code : r.name;
       if (!merged[key]) {
         merged[key] = { name:r.name, type:r.type, sector:r.sector, code:r.code||'', evalAmt:0, costAmt:0, pnl:0, acctSet:new Set(), totalQty:0, breakdown:[] };
       }
@@ -455,12 +456,15 @@ function renderMergeView(area) {
     const acctNames = m.accts.join(' · ');
     const detailId = 'merge-detail-'+idx;
     const isMulti = m.breakdown.length > 1;
+    const hasUsd = m.breakdown.some(r => r.currency === 'USD');
+    const canExpand = isMulti || hasUsd;
+    const needsUsdMark = m.breakdown.some(r => r.currency === 'USD' && r.priceUnverified);
     const acctDots = m.accts.map(a=>`<span class="adot" style="background:${ACCT_COLORS[a]}" title="${a}"></span>`).join('');
     const avgCostMerge = m.totalQty > 0 ? Math.round(m.costAmt / m.totalQty) : null;
-    const curPriceMerge = m.breakdown[0]?.price ?? null;
+    const curPriceMerge = needsUsdMark ? null : m.breakdown[0]?.price ?? null;
 
-    html += `<tr style="cursor:${isMulti?'pointer':'default'}" ${isMulti?`data-portfolio-action="merge-detail" data-detail-id="${_escapeHtml(detailId)}"`:''} title="${isMulti?'클릭하면 계좌별 상세 보기':''}">
-      <td class="fw6"><span data-portfolio-action="trade-group" data-gname="${_escapeHtml(m.name)}" class="dotted-link" title="종목별 거래 보기">${_escapeHtml(m.name)}</span>${isMulti?` <span style="font-size:.65rem;color:var(--pink);margin-left:4px">▸ ${m.breakdown.length}계좌</span>`:''}${m.code?`<span class="lbl-62-mt2">${_escapeHtml(m.code)}</span>`:''}</td>
+    html += `<tr style="cursor:${isMulti?'pointer':'default'}" ${isMulti?`data-portfolio-action="merge-detail" data-detail-id="${_escapeHtml(detailId)}"`:''} title="${canExpand?'손익 상세 보기':''}">
+      <td class="fw6"><span data-portfolio-action="trade-group" data-gname="${_escapeHtml(m.name)}" class="dotted-link" title="종목별 거래 보기">${_escapeHtml(m.name)}</span>${hasUsd ? ` <button type="button" class="btn-ghost-muted" data-portfolio-action="merge-detail" data-detail-id="${_escapeHtml(detailId)}" aria-controls="${detailId}" aria-expanded="false">손익 상세</button>` : isMulti ? ` <span style="font-size:.65rem;color:var(--pink);margin-left:4px">▸ ${m.breakdown.length}계좌</span>` : ''}${m.code?`<span class="lbl-62-mt2">${_escapeHtml(m.code)}</span>`:''}</td>
       <td><span class="tag">${_escapeHtml(m.type)}</span></td>
       <td>${acctDots} <span class="txt-muted-72">${_escapeHtml(acctNames)}</span></td>
       <td class="num">${m.totalQty > 0 ? m.totalQty.toLocaleString() : '-'}</td>
@@ -468,8 +472,8 @@ function renderMergeView(area) {
       <td class="num">${fmtW(m.costAmt)}</td>
       <td class="num">${curPriceMerge != null ? curPriceMerge.toLocaleString() : '-'}</td>
       <td class="num">${fmtW(m.evalAmt)}</td>
-      <td class="num" style="color:${pC}">${pS}${fmt(m.pnl)}</td>
-      <td class="num" style="color:${pC}">${pS}${m.pct.toFixed(1)}%</td>
+      <td class="num" style="color:${pC}">${needsUsdMark ? '평가 확인 대기' : hasUsd ? (m.pnl > 0 ? '+' : '')+fmtW(m.pnl)+'원' : pS+fmt(m.pnl)}</td>
+      <td class="num" style="color:${pC}">${needsUsdMark ? '–' : pS+m.pct.toFixed(1)+'%'}</td>
       <td>
         <div class="flex-center-gap8">
           <span class="mono" style="font-size:var(--type-body);font-weight:600;color:var(--pink);min-width:42px">${weight}%</span>
@@ -480,25 +484,40 @@ function renderMergeView(area) {
       </td>
     </tr>`;
 
-    if (isMulti) {
-      html += `<tr id="${detailId}" style="display:none;"><td colspan="11" style="padding:0">
-        <table style="width:100%;background:var(--s2)"><thead><tr>
+    if (canExpand) {
+      html += `<tr id="${detailId}" style="display:none;"><td colspan="11" style="padding:0">`;
+      if (hasUsd) {
+        const won = v => (v > 0 ? '+' : '') + fmtW(v) + '원';
+        html += `<div class="p-8-14" style="max-width:min(78vw,460px);line-height:1.55;white-space:normal">
+          <div class="lbl-62-muted">미실현 원화 손익 · 거래 평균 매입환율 기준</div>
+          ${m.breakdown.filter(r => r.currency === 'USD').map(r => {
+            const d = r.usdEffects;
+            return `<div><strong>${_escapeHtml(r.acct || '계좌')}</strong>${d
+              ? ` <strong style="color:${pColor(r.pnl)}">${won(r.pnl)}</strong>
+                <div>주가 효과 ${won(d.price)} / 환율 효과 ${won(d.fx)}</div>
+                <div class="lbl-62-muted">매입환율 ${fmtW(d.buyFx)}원 · 평가환율 ${fmtW(d.valuationFx)}원</div>
+                <div class="lbl-62-muted">주가일 ${_escapeHtml(r.usdQuoteDate)} · 환율일 ${_escapeHtml(r.usdFxDate)}</div>`
+              : ' · ' + _escapeHtml(r.usdEffectsReason || '근거 미확인') + ' · 분해하지 않음'}</div>`;
+          }).join('')}</div>`;
+      }
+      if (isMulti) html += `<table style="width:100%;background:var(--s2)"><thead><tr>
           <th class="p-8-14">계좌</th><th class="num">수량</th><th class="num">매수단가</th><th class="num">현재가</th><th class="num">평가금액</th><th class="num">손익</th><th class="num">수익률</th>
         </tr></thead><tbody>`;
-      m.breakdown.forEach(r => {
+      if (isMulti) m.breakdown.forEach(r => {
         const rC = pColor(r.pnl), rS = pSign(r.pnl);
-        const priceCell = r.fund ? `<span class="c-cyan">${r.price.toLocaleString()}</span>` : r.price ? r.price.toLocaleString() : '-';
+        const priceCell = r.currency === 'USD' && r.priceUnverified ? '–' : r.fund ? `<span class="c-cyan">${r.price.toLocaleString()}</span>` : r.price ? r.price.toLocaleString() : '-';
         html += `<tr style="border-top:1px solid var(--border)">
           <td class="p-8-14"><span class="adot" style="background:${ACCT_COLORS[r.acct]}"></span>${_escapeHtml(r.acct || '-')}</td>
           <td class="mono">${r.qty!=null?r.qty.toLocaleString():'-'}</td>
           <td class="mono">${r.cost!=null?r.cost.toLocaleString():'-'}</td>
           <td class="mono">${priceCell}</td>
           <td class="mono">${fmtW(r.evalAmt)}</td>
-          <td class="mono" style="color:${rC}">${rS}${fmt(r.pnl)}</td>
-          <td class="mono" style="color:${rC}">${rS}${r.pct.toFixed(1)}%</td>
+          <td class="mono" style="color:${rC}">${r.currency === 'USD' && r.priceUnverified ? '평가 확인 대기' : rS+fmt(r.pnl)}</td>
+          <td class="mono" style="color:${rC}">${r.currency === 'USD' && r.priceUnverified ? '–' : rS+r.pct.toFixed(1)+'%'}</td>
         </tr>`;
       });
-      html += `</tbody></table></td></tr>`;
+      if (isMulti) html += `</tbody></table>`;
+      html += `</td></tr>`;
     }
   });
 
@@ -508,7 +527,10 @@ function renderMergeView(area) {
 
 function toggleMergeDetail(id) {
   const el = $el(id);
-  if (el) el.style.display = el.style.display === 'none' ? 'table-row' : 'none';
+  if (!el) return;
+  const expanded = el.style.display === 'none';
+  el.style.display = expanded ? 'table-row' : 'none';
+  el.parentElement?.querySelector('[aria-controls="'+id+'"]')?.setAttribute('aria-expanded', String(expanded));
 }
 
 
