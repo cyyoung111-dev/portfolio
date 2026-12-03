@@ -1800,7 +1800,7 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
     font-weight:600;
   }
   .wrap > .hdr > #dateBadge {
-    align-self:center!important;height:24px;line-height:22px;
+    margin-block-start:4px;height:24px;line-height:22px;
     padding-inline:6px;border-radius:var(--ui-command-radius);
   }
   .wrap > .hdr > #btn-asset-summary-more {
