@@ -9,6 +9,7 @@ import {runPublicHanwhaSource,HANWHA_NAV_SOURCES} from './collect-hanwha-public-
 import {summarizeFundRows} from './diagnose-fund-valuation-readonly.mjs';
 import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
 import {describeFundCloseCheckpoint} from './assess-krx-overnight-health.mjs';
+import {hasFundNavPublicationGrace} from './nav-publication-grace.mjs';
 
 const DAY=/^\d{4}-\d{2}-\d{2}$/;
 const isDay=d=>typeof d==='string'&&DAY.test(d)&&
@@ -101,11 +102,9 @@ export function assessKbNavPostflight({close,officialRows,fundRow,today,official
  // It never modifies CLOSE, retries a writer, or invents a publication.
  const navVerified=officiallyPublished&&latestPublishedDate===referenceDate
    &&storedNavConfirmed&&officialNavMatched===true&&derivedConfirmed;
- const publicationLagDays=latestPublishedDate==='-'?Infinity
-   :(Date.parse(referenceDate+'T00:00:00Z')
-     -Date.parse(latestPublishedDate+'T00:00:00Z'))/86400000;
- const navAwaitingPublication=!officiallyPublished&&officialRows.length>0
-   &&publicationLagDays>0&&publicationLagDays<=7;
+ const navAwaitingPublication=!officiallyPublished&&hasFundNavPublicationGrace({
+   date:referenceDate,today,latestPublishedDate
+ });
  // A once-valid NAV from an abandoned CLOSE date cannot be reported
  // healthy indefinitely merely because the public provider is also stale.
  // Allow a week for long market holidays; older gaps need investigation.

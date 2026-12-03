@@ -936,7 +936,7 @@ console.log('Incomplete close client: authentication, explicit schedule, bounded
 }
 // #734: A recent close NAV often publishes the following morning. The
 // authenticated GAS state calls this NAV_MISSING (not UNPUBLISHED) after
-// midnight. Defer ONLY that exact close date, never synthesize NAV or write.
+// midnight. A bounded pending publication never synthesizes NAV or writes it.
 {
  const {run,isRecentUnpublishedKbCloseDay,kbNavCollectorExitCode}=await import('./collect-kb-fund-nav.mjs');
  const day={date:'2026-11-12',code:'F00002',navState:'NAV_MISSING',
@@ -953,9 +953,9 @@ console.log('Incomplete close client: authentication, explicit schedule, bounded
   [{...day,navState:'UNVERIFIED'},args],
   [{...day,navState:'EXISTING_CONFIRMED'},args],
   [day,{...args,latestPublishedDate:'2026-11-12'}],
-  [day,{...args,today:'2026-11-14'}],
+  [day,{...args,today:'2026-11-17'}],
   [day,{...args,closeDate:'2026-11-11'}],
-  [{...day,evaluationState:'EXISTING_VALID',snapshotState:'EXISTING_VALID'},args],
+  [{...day,evaluationState:'NOT_REQUIRED',snapshotState:'EXISTING_VALID'},args],
  ];
  for(const [row,ctx] of bad)assert.equal(
    isRecentUnpublishedKbCloseDay(row,ctx),false,'lag never masks stale/unverified data');
@@ -1009,7 +1009,7 @@ console.log('Incomplete close client: authentication, explicit schedule, bounded
  assert.equal(deferred.financialWritesNotAuthorized,true);
  assert(!observed.includes('collectKbFundNav'),'no NAV writes before publication');
  for(const config of [
-  latest('2026-11-14'), // stale two-day non-Friday gap
+  latest('2026-11-17'), // three confirmed KRX sessions after Thursday
   latest('2026-11-13',{...day,unitsApplied:false}),
   latest('2026-11-13',{...day,date:'2026-11-11'}),
   latest('2026-11-13',day,[...navSource,{gijunYmd:'20261112',gijunGa:2001.22}])

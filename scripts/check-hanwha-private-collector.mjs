@@ -176,10 +176,12 @@ assert.equal(isRecentUnpublishedHanwhaCloseDay(waitingRow,grace),true);
 for(const changes of [
  {publicationExpected:false},{unitsApplied:false},{reconciled:false},
  {date:'2026-11-12'},{navState:'EXISTING_CONFIRMED'},
- {valuationRequired:false},{evaluationState:'EXISTING_VALID',snapshotState:'EXISTING_VALID'}
+ {valuationRequired:false},{evaluationState:'NOT_REQUIRED',snapshotState:'EXISTING_VALID'}
 ])assert.equal(isRecentUnpublishedHanwhaCloseDay({...waitingRow,...changes},grace),false);
-assert.equal(isRecentUnpublishedHanwhaCloseDay(waitingRow,{...grace,today:'2026-11-17'}),false,
- 'Friday source publication grace ends on Tuesday');
+assert.equal(isRecentUnpublishedHanwhaCloseDay(waitingRow,{...grace,today:'2026-11-17'}),true,
+ 'Tuesday is the second business session after Friday');
+assert.equal(isRecentUnpublishedHanwhaCloseDay(waitingRow,{...grace,today:'2026-11-18'}),false,
+ 'Wednesday is outside the Friday publication grace');
 assert.equal(isRecentUnpublishedHanwhaCloseDay(waitingRow,{...grace,
  latestPublishedDate:waitingDate}),false,'published-but-not-imported must fail');
 function recentUnpublishedFixture({publicationExpected=true,unitsApplied=true,
@@ -247,9 +249,9 @@ for(const options of [
 }
 {
  const f=recentUnpublishedFixture();
- await assert.rejects(()=>runDeferred(f,new Date('2026-11-17T01:20:00Z')),
+ await assert.rejects(()=>runDeferred(f,new Date('2026-11-18T01:20:00Z')),
   /HANWHA_DERIVED_NAV_UNVERIFIED/,
-  'Tuesday delayed Friday NAV must not be silently accepted indefinitely');
+  'Wednesday delayed Friday NAV must not be silently accepted indefinitely');
  assert.deepEqual(f.navWrites,[]);
 }
 {
