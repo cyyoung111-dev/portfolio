@@ -1615,16 +1615,16 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   .mobile-view-button:focus-visible {outline:2px solid var(--blue-lt);outline-offset:2px}
 }
 
-/* On phones, draw smaller controls without shrinking their hit area or text. */
+/* Phone controls use compact actual bounds while keeping readable captions. */
 @media(max-width:600px) {
   .action-bar.toolbar-stable .action-update-card > :is(#quickFetchBtn,#quickPriceBtn) {
-    box-sizing:border-box;width:min(100%,124px);height:44px;min-height:44px;
+    box-sizing:border-box;width:min(100%,112px);height:34px;min-height:34px;
     position:relative;isolation:isolate;border-color:transparent;background:transparent;
   }
   .action-bar.toolbar-stable .action-update-card > #quickFetchBtn {justify-self:end}
   .action-bar.toolbar-stable .action-update-card > #quickPriceBtn {justify-self:start}
   .action-bar.toolbar-stable .action-update-card > :is(#quickFetchBtn,#quickPriceBtn)::before {
-    content:"";position:absolute;inset:6px 2px;z-index:-1;pointer-events:none;
+    content:"";position:absolute;inset:2px;z-index:-1;pointer-events:none;
     border:1px solid var(--ui-selected-edge);border-radius:var(--ui-command-radius);
     background:var(--ui-selected-bg);
   }
@@ -1639,8 +1639,10 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   }
   .action-bar.toolbar-stable .action-update-card > .action-lookup-toggle,
   .wrap > .mobile-asset-summary-toggle {
+    height:32px;min-height:32px;padding-block:2px;
     background:transparent;border-color:transparent;
   }
+  .action-bar.toolbar-stable .action-update-card > .action-date-input {height:32px;min-height:32px}
   .action-bar.toolbar-stable .action-update-card > .action-lookup-toggle[aria-expanded="true"] {
     background:var(--ui-selected-bg);border-color:var(--ui-selected-edge);
   }
@@ -1649,6 +1651,24 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   #view-area[data-active-view] .acct-filter-track .acct-filter-btn {
     position:relative;isolation:isolate;background:transparent;border-color:transparent;
   }
+  #mobileNav .mobile-view-button,
+  #view-area[data-active-view] .acct-filter-track :is(.acct-filter-btn,.acct-filter-btn.is-multiline) {
+    height:32px;min-height:32px;padding-block:1px;
+  }
+  #view-area[data-active-view] .acct-filter-track {
+    grid-template-columns:repeat(var(--acct-filter-count),minmax(54px,1fr));
+  }
+  /* The saved broker label may be two spans. Keep them on one line so
+     a parenthesized account type stays readable on the second line. */
+  #view-area[data-active-view] .acct-filter-track .acct-filter-btn:has(>.acct-filter-name + .acct-filter-name) {
+    display:grid;grid-template-columns:repeat(2,max-content);align-content:center;
+  }
+  #view-area[data-active-view] .acct-filter-track .acct-filter-btn:has(>.acct-filter-name + .acct-filter-name) > .acct-filter-type {
+    grid-column:1/-1;
+  }
+  #view-area[data-active-view] .acct-filter-controls {margin-bottom:8px}
+  #view-area[data-active-view] :is(.acct-filter-group,.acct-type-filter-group) {gap:4px}
+  #view-area[data-active-view] .acct-type-filter-group {margin-top:6px}
   #mobileNav .mobile-view-button[aria-pressed="true"],
   #mobileNav .mobile-view-more[aria-expanded="true"],
   #view-area[data-active-view] .acct-filter-track .acct-filter-btn:is(.active,[aria-pressed="true"]) {
@@ -1657,10 +1677,11 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   #mobileNav .mobile-view-button[aria-pressed="true"]::before,
   #mobileNav .mobile-view-more[aria-expanded="true"]::before,
   #view-area[data-active-view] .acct-filter-track .acct-filter-btn:is(.active,[aria-pressed="true"])::before {
-    content:"";position:absolute;inset:6px 2px;pointer-events:none;z-index:-1;
+    content:"";position:absolute;inset:2px;pointer-events:none;z-index:-1;
     border-radius:var(--ui-command-radius);background:var(--ui-selected-bg);
     border-block-end:2px solid var(--gold);
   }
+  #view-area[data-active-view] .acct-type-filter-options .f-btn {min-height:28px;padding-block:2px}
   #view-area[data-active-view] .acct-type-filter-options .f-btn:not(.active) {
     background:transparent;border-color:transparent;
   }

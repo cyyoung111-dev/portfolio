@@ -236,19 +236,19 @@ function auditStableToolbar(d,c) {
   for(const id of ['quickFetchBtn','quickPriceBtn']){
    const el=sel(id), face=w.getComputedStyle(el,'::before');
    const bounds=el.getBoundingClientRect();
-   if(compact && (bounds.width>125 || bounds.width<110 || bounds.height<44 ||
-      face.content==='none'||parseFloat(face.top)<5||parseFloat(face.bottom)<5||face.pointerEvents!=='none'))
-    failures.push({role:'compact appearance preserves update hit area',id,size});
+   if(compact && (bounds.width>113 || bounds.width<108 || Math.abs(bounds.height-34)>1 ||
+      face.content==='none'||parseFloat(face.top)<1||parseFloat(face.bottom)<1||face.pointerEvents!=='none'))
+    failures.push({role:'compact update area is actually smaller',id,size});
    if(!compact&&face.content!=='none')failures.push({role:'desktop must not get compact button styling',id,size});
   }
   if(compact){
    const active=d.querySelector('.mobile-view-button[aria-pressed="true"]');
    const idle=d.querySelector('.mobile-view-button[aria-pressed="false"]');
    const indicate=active&&w.getComputedStyle(active,'::before');
-   if(!active||!idle||active.getBoundingClientRect().height<44||idle.getBoundingClientRect().height<44||
+   if(!active||!idle||Math.abs(active.getBoundingClientRect().height-32)>1||Math.abs(idle.getBoundingClientRect().height-32)>1||
       indicate.content==='none'||parseFloat(indicate.borderBlockEndWidth)<2||
       w.getComputedStyle(idle,'::before').content!=='none')
-    failures.push({role:'only selected mobile tab is visually emphasized; tap areas remain 44px',size});
+    failures.push({role:'only selected mobile tab is emphasized at compact height',size});
   }
   for(const id of ['quickFetchBtn','quickPriceBtn']){
    const el=sel(id), caption=el.querySelector('span'), a=el.getBoundingClientRect(), b=caption.getBoundingClientRect();
@@ -338,7 +338,7 @@ function auditStableToolbar(d,c) {
   const statusWidth=label.getBoundingClientRect().width;
   if(statusWidth<card.width-20)failures.push({size,role:'status uses card width',statusWidth,cardWidth:card.width});
   const commandSize=compact
-   ?(closed[0][2]>=110&&closed[0][3]>=40&&closed.slice(1,3).every(b=>b[2]>=110&&b[3]>=44&&Math.abs(b[1]-closed[1][1])<=1)&&closed[0][1]>closed[1][1])
+   ?(closed[0][2]>=110&&closed[0][3]>=31&&closed[0][3]<=33&&closed.slice(1,3).every(b=>b[2]>=108&&Math.abs(b[3]-34)<=1&&Math.abs(b[1]-closed[1][1])<=1)&&closed[0][1]>closed[1][1])
    :(closed[0][2]===126&&closed[0][3]===44&&closed.slice(1,4).every(b=>b[2]===58&&b[3]===44));
   if(!commandSize||card.right>c.width+1)failures.push({size,role:'command dimensions',closed,cardRight:card.right});
   cases.push({size,dateWidth:closed[0][2],buttonWidth:closed[1][2],buttonHeight:closed[1][3],fixedDesktopToolbar:desktop,stableWideHeader:side?true:null,headerHeight:closedHeader[0][1],navBelowManagement:nav.top>=menu.bottom-1,rightAligned:desktop?rightAligned:null,tabCount:navButtons.length,geometry:!failures.some(f=>f.size===size)});
@@ -368,7 +368,7 @@ function auditCompactDetails(d,c,acctMarkup,planMarkup) {
    check(Boolean(active&&idle&&parseFloat(w.getComputedStyle(active,'::before').borderBlockEndWidth)>=2&&
      w.getComputedStyle(idle,'::before').content==='none'),{size,role:'mobile account filter selection remains visible'});
   }
-  check(buttons.length===11&&rects.every(b=>Math.abs(b.height-44)<=1&&Math.abs(b.y-rects[0].y)<=1),{size,role:'account height/row',heights:rects.map(b=>b.height)});
+  check(buttons.length===11&&rects.every(b=>Math.abs(b.height-(c.width<=600?32:44))<=1&&Math.abs(b.y-rects[0].y)<=1),{size,role:'account height/row',heights:rects.map(b=>b.height)});
   for(const b of buttons){
    const r=b.getBoundingClientRect();
    check([...b.children].every(e=>{const z=e.getBoundingClientRect();return z.top>=r.top&&z.bottom<=r.bottom+1&&e.scrollWidth<=e.clientWidth+1}),{size,role:'account label fit',account:b.getAttribute('aria-label')});
