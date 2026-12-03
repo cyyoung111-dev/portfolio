@@ -95,7 +95,7 @@ function _tradeRepairDateIsValid(value) {
 }
 
 function _getTradesMissingDate() {
-  return rawTrades.filter(t => t && !_tradeRepairDateIsValid(t.date));
+  return rawTrades.filter(t => t && !_tradeRepairDateIsValid(_portfolioTradeDateKey(t.date)));
 }
 
 function _buildTradeDateRepairHTML() {
@@ -121,20 +121,47 @@ function _buildTradeDateRepairHTML() {
 
 // 거래표 정렬/필터와 무관하게 전체 원장을 날짜순으로 계산합니다.
 // 화면이 최신순이면 매도행이 매수행보다 먼저 렌더링되어 원가 0으로 계산되던 문제를 방지합니다.
+function _tradeIsUsdUs(t, code) {
+  const byCode = code && typeof getEPByCode === 'function' ? getEPByCode(code) : null;
+  const ep = byCode || (typeof getEP === 'function' ? getEP(t.name) : null);
+  return String(ep?.currency || '').trim().toUpperCase() === 'USD'
+    && ['US','USA','NYSE','NASDAQ','AMEX','OTC'].includes(String(ep?.market || '').trim().toUpperCase());
+}
+function _tradeExecutionFxVerified(t) {
+  const usd = Number(t.priceRaw), fx = Number(t.fxRateAtBuy), krw = Number(t.price);
+  return [usd,fx,krw].every(v=>Number.isFinite(v) && v>0) && Math.abs(Math.round(usd*fx)-krw)<0.000001;
+}
 function _buildTradeRealizedContext(trades) {
-  const positions = {};
+  const positions = Object.create(null);
+  const usdByTrade = new Set();
+  const keyByTrade = new Map();
+  const codesByName = typeof _portfolioTradeCodesByName === 'function' ? _portfolioTradeCodesByName(trades || []) : null;
   const realizedByTrade = new Map();
   // Match the portfolio holdings/realized reducer: historical trade imports
   // may contain YYYY.M.D or YYYY/M/D and cannot be sorted as raw strings.
   const sorted = [...(trades || [])].sort((a, b) =>
     _portfolioTradeDateKey(a.date).localeCompare(_portfolioTradeDateKey(b.date)));
   sorted.forEach(t => {
-    const key = String(t.acct || '') + '||' + String(t.name || '');
-    if (!positions[key]) positions[key] = { qty: 0, totalCost: 0 };
+    const code = codesByName && typeof _portfolioTradeCode === 'function' ? _portfolioTradeCode(t,codesByName) : String(t.code || '');
+    const isUsd = typeof _tradeIsUsdUs === 'function' && _tradeIsUsdUs(t,code);
+    const key = isUsd && code ? JSON.stringify(['USD',t.acct || '',code]) : String(t.acct || '') + '||' + String(t.name || '');
+    keyByTrade.set(t,key);
+    if (isUsd) usdByTrade.add(t);
+    if (!positions[key]) positions[key] = { qty: 0, totalCost: 0, usdCost: 0, usdVerified:true, krwVerified:true, fxVerified:true };
     const position = positions[key];
     if (t.tradeType === 'buy') {
-      position.qty += Number(t.qty) || 0;
-      position.totalCost += (Number(t.qty) || 0) * (Number(t.price) || 0);
+      const qty = Number(t.qty) || 0;
+      const price = Number(t.price) || 0;
+      position.qty += qty;
+      position.totalCost += qty * price;
+      if (isUsd && qty > 0) {
+        const raw = Number(t.priceRaw);
+        if (Number.isFinite(raw) && raw > 0) position.usdCost += qty*raw;
+        else position.usdVerified = false;
+        if (!Number.isFinite(price) || !(price > 0)) position.krwVerified = false;
+        if (!_tradeExecutionFxVerified(t) || !_tradeRepairDateIsValid(_portfolioTradeDateKey(t.date))) position.fxVerified = false;
+        if (!_tradeRepairDateIsValid(_portfolioTradeDateKey(t.date))) position.usdVerified = position.krwVerified = false;
+      }
       return;
     }
     // Splits change the per-share acquisition basis but not total cost.
@@ -152,19 +179,67 @@ function _buildTradeRealizedContext(trades) {
     const sellQty = Math.min(Number(t.qty) || 0, position.qty);
     const pnl = ((Number(t.price) || 0) - avgCost) * sellQty;
     const pct = avgCost > 0 ? (((Number(t.price) || 0) - avgCost) / avgCost * 100) : null;
-    realizedByTrade.set(t, { pnl, pct, avgCost, sellQty });
+    const realized = { pnl, pct, avgCost, sellQty };
+    if (isUsd) {
+      const requested = Number(t.qty);
+      const hasBasisQty = sellQty > 0 && Number.isFinite(requested) && Math.abs(requested-sellQty)<0.0000001 && _tradeRepairDateIsValid(_portfolioTradeDateKey(t.date));
+      const factor = hasBasisQty ? sellQty/position.qty : 0;
+      const saleUsd = Number(t.priceRaw), saleKrw = Number(t.price);
+      const usdAcquisition = hasBasisQty && position.usdVerified && position.usdCost > 0 ? position.usdCost*factor : null;
+      const usdProceeds = Number.isFinite(saleUsd) && saleUsd>0 && Number.isFinite(requested) && requested>0 ? saleUsd*requested : null;
+      const krwAcquisition = hasBasisQty && position.krwVerified && avgCost>0 ? avgCost*sellQty : null;
+      const krwProceeds = Number.isFinite(saleKrw) && saleKrw>0 && Number.isFinite(requested) && requested>0 ? saleKrw*requested : null;
+      const usdPnl = usdAcquisition !== null && usdProceeds !== null ? usdProceeds-usdAcquisition : null;
+      const krwPnl = krwAcquisition !== null && krwProceeds !== null ? krwProceeds-krwAcquisition : null;
+      const executionFx = _tradeExecutionFxVerified(t) ? Number(t.fxRateAtBuy) : null;
+      const buyFx = position.fxVerified && usdAcquisition!==null && krwAcquisition!==null ? krwAcquisition/usdAcquisition : null;
+      const stock = buyFx!==null && executionFx!==null && usdPnl!==null && krwPnl!==null ? Math.round(usdPnl*buyFx) : null;
+      realized.usdSale = {
+        usd:{acquisition:usdAcquisition,proceeds:usdProceeds,pnl:usdPnl,pct:usdPnl!==null?usdPnl/usdAcquisition*100:null},
+        krw:{acquisition:krwAcquisition,proceeds:krwProceeds,pnl:krwPnl,pct:krwPnl!==null?krwPnl/krwAcquisition*100:null},
+        attribution:{stock,fx:stock!==null?Math.round(krwPnl)-stock:null,buyFx,executionFx},
+      };
+      if (position.qty > 0 && sellQty > 0) position.usdCost *= Math.max(0,1-sellQty/position.qty);
+    }
+    realizedByTrade.set(t, realized);
     position.qty -= sellQty;
     position.totalCost -= sellQty * avgCost;
     if (position.qty < 0.0001) {
       position.qty = 0;
       position.totalCost = 0;
+      position.usdCost = 0;
+      position.usdVerified = position.krwVerified = position.fxVerified = true;
     }
   });
   const currentAvgByKey = {};
   Object.entries(positions).forEach(([key, position]) => {
     currentAvgByKey[key] = position.qty > 0 ? position.totalCost / position.qty : 0;
   });
-  return { realizedByTrade, currentAvgByKey };
+  return { realizedByTrade, currentAvgByKey, keyByTrade, usdByTrade };
+}
+
+function _renderUsdTradeSale(sale) {
+  if (!sale) return '';
+  const n=(v,c,signed=false)=>{
+    if (!Number.isFinite(v)) return '미확인';
+    const sign = v<0?'−':signed && v>0?'+':'';
+    return c==='USD' ? sign+'$'+Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+      : sign+Math.round(Math.abs(v)).toLocaleString('ko-KR')+'원';
+  };
+  const pct=v=>Number.isFinite(v)?` (${v>0?'+':''}${v.toFixed(1)}%)`:'';
+  const row=(label,k,signed=false)=>`<div class="usd-sale-row"><span>${label}</span>
+    <strong>${n(sale.krw[k],'KRW',signed)}${signed?pct(sale.krw.pct):''}</strong>
+    <strong>${n(sale.usd[k],'USD',signed)}${signed?pct(sale.usd.pct):''}</strong></div>`;
+  const fx=sale.attribution;
+  const rate=value=>Number.isFinite(value)?value.toLocaleString('ko-KR',{maximumFractionDigits:6})+'원/USD':'미확인';
+  return `<details class="usd-trade-sale" data-trade-no-edit="1" data-tg-no-toggle="1"><summary>매도 실현손익 상세</summary>
+    <div class="usd-sale-row usd-sale-head"><span></span><span>원화 · KRW</span><span>달러 · USD</span></div>
+    ${row('매도분 원가','acquisition')}${row('매도금액','proceeds')}${row('실현손익','pnl',true)}
+    <div class="usd-sale-effects"><span>주가 효과 <strong>${n(fx.stock,'KRW',true)}</strong></span>
+    <span>환율 효과 <strong>${n(fx.fx,'KRW',true)}</strong></span></div>
+    <small>매입 기준환율 ${rate(fx.buyFx)} · 기록된 매도 환율 ${rate(fx.executionFx)}${fx.stock===null?' · 분해에 필요한 거래 근거 미확인':''}</small>
+    <small>미실현 보유손익 및 현금과 별도</small>
+    </details>`;
 }
 
 // ── 거래이력: 테이블 HTML 생성 (행별 평균단가 계산 포함)
@@ -199,19 +274,20 @@ function _buildTradesTableHTML(list) {
     const name = String(t.name || '');
     const code = String(t.code || '');
     const memo = String(t.memo || '');
-    const mapKey = acct + '||' + name;
+    const mapKey = tradePnlContext.keyByTrade?.get(t) || acct + '||' + name;
+    const isUsdTrade = tradePnlContext.usdByTrade?.has(t) === true;
     const isBuy  = t.tradeType === 'buy';
     const isSell = t.tradeType === 'sell';
     const price  = t.price ?? 0;
     const date   = t.date  || '';
     const realized = isSell ? tradePnlContext.realizedByTrade.get(t) : null;
-    const pnl = realized ? realized.pnl : null;
-    const pct = realized ? realized.pct : null;
+    const pnl = realized?.usdSale ? realized.usdSale.krw.pnl : realized ? realized.pnl : null;
+    const pct = realized?.usdSale ? realized.usdSale.krw.pct : realized ? realized.pct : null;
     // ★ 손익분기 단가: 현재 포지션의 평균 매수단가
     const currentAvg = tradePnlContext.currentAvgByKey[mapKey] || 0;
     // 현재가 대비 손익분기까지 남은 %
     const currentPrice = (savedPrices[getCode(name)] || savedPrices[name] || 0);
-    const beGap = currentAvg > 0 && currentPrice > 0
+    const beGap = !isUsdTrade && currentAvg > 0 && currentPrice > 0
       ? ((currentAvg - currentPrice) / currentPrice * 100)
       : null;
     const pC = pnl === null ? '' : pnl >= 0 ? 'var(--green)' : 'var(--red)';
@@ -250,7 +326,8 @@ function _buildTradesTableHTML(list) {
           ${pnl !== null ? `
             <div style="color:${pC};font-weight:600;font-size:var(--type-body);font-variant-numeric:tabular-nums">${pS}${Math.round(pnl).toLocaleString()}</div>
             <div style="font-size:.65rem;color:${pC}">${pS}${pct!==null?pct.toFixed(1):'0.0'}%</div>
-          ` : `<span style="color:var(--muted)">-</span>`}
+          ` : `<span style="color:var(--muted)">${realized?.usdSale ? '미확인' : '-'}</span>`}
+          ${realized?.usdSale ? _renderUsdTradeSale(realized.usdSale) : ''}
         </td>
         <td class="col-hide-mobile" style="padding:8px 10px;text-align:right">
           ${isBuy && currentAvg > 0 ? `

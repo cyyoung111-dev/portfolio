@@ -450,7 +450,7 @@ function renderMergeView(area) {
       <h3>${usdRows.length?'기타 보유 종목':'🔀 종목별 합산'} <span style="color:var(--muted);font-size:.75rem;font-weight:400">(${shown.length}개 종목)</span>
         <span style="font-size:.70rem;color:var(--amber);margin-left:8px;font-weight:400">▸ ${sortLabel}</span>
       </h3>
-      <div class="tsum">평가 <b>${fmt(grandEval)}</b> &nbsp; 손익 <span style="color:${gC}">${gS}${fmt(grandPnl)} (${gS}${grandPct.toFixed(1)}%)</span></div>
+      <div class="tsum">평가 <b>${fmt(grandEval)}</b> <small>(현금 제외)</small> &nbsp; 손익 <span style="color:${gC}">${gS}${fmt(grandPnl)} (${gS}${grandPct.toFixed(1)}%)</span></div>
     </div>
     <div class="overflow-x-auto"><table><thead><tr>
       ${thSort('name','종목명')}
@@ -602,9 +602,9 @@ function _renderPortfolioUsdPanel(all, us, unclassified, showEffects) {
   const needsEvidence=usPositions.some(r => !r.usdEffects);
   return `<section class="portfolio-currency" aria-label="통합 및 미국 보유 손익">
     <div class="currency-integrated">
-      ${_renderPortfolioCurrencyMetrics(integrated,'KRW','전체 통합 · 원화')}
+      ${_renderPortfolioCurrencyMetrics(integrated,'KRW','전체 통합 · 원화 (현금 제외)')}
       <details class="currency-integrated-detail"><summary>통합 손익 상세</summary>
-        <small>국내 등 전체 보유와 미국 종목 원화 환산액을 합산합니다. 미국 주가·환율 효과는 전체 원화 손익에 이미 포함됩니다.</small>
+        <small>현재 보유 종목만 합산합니다. 매도 실현손익과 현금은 포함하지 않으며, 미국 주가·환율 효과는 전체 원화 평가손익에 이미 포함됩니다.</small>
         ${nonUsd.length ? `<div class="currency-effects"><span>${otherLabel} ${_portfolioCurrencyPnl(otherPnl,'KRW')}</span></div>` : ''}
         ${effectsLabel(unclassified ? {price:null,fx:null} : effects, '미국 주가 효과')}
       </details>

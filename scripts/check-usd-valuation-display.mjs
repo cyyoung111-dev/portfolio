@@ -117,7 +117,7 @@ assert.match(area.innerHTML,/미국 주가 효과[^]*?−500원/);
 assert.match(area.innerHTML,/\+50,500원/);
 assert.match(area.innerHTML,/\$900\.00/);
 assert.match(area.innerHTML,/\$0\.00/);
-assert.equal([...area.innerHTML.matchAll(/>전체 통합 · 원화</g)].length,1);
+assert.equal([...area.innerHTML.matchAll(/>전체 통합 · 원화 \(현금 제외\)</g)].length,1);
 const combinedMarkup=area.innerHTML;
 
 const missingRate={...mark,quote:110,rate:undefined,date:undefined};
@@ -166,3 +166,58 @@ if (process.env.USD_PREVIEW_HTML) {
   document.documentElement.dataset.usdLayoutProof = visible(desktop) ? 'desktop-ok' : 'mobile-ok';
   </script></body></html>`);
 }
+
+
+// A sale and the remaining mark are two independent ledgers/display measures.
+vm.runInContext(read('views/views_trades.js'),ctx);
+const sampleBuy = {...buy(2,100,1300,'2026-12-01'),name:'VOO',id:'b1'};
+const partialSell = {...sell(1),name:'VOO',id:'s1',priceRaw:110,fxRateAtBuy:1400};
+const entireSell = {...partialSell,id:'s2',qty:2};
+ctx.savedPrices.VOO=108;
+apply({...mark,quote:108,rate:1390});
+row([sampleBuy,partialSell]);
+const partial=ctx._buildTradeRealizedContext(rawTrades).realizedByTrade.get(partialSell).usdSale;
+assert.deepEqual(plain(partial.usd),{acquisition:100,proceeds:110,pnl:10,pct:10});
+assert.equal(partial.krw.pnl,24000);
+assert.deepEqual(plain(partial.attribution),{stock:13000,fx:11000,buyFx:1300,executionFx:1400});
+assert.equal(rows[0].qty,1);
+assert.equal(rows[0].pnl,20120,'remaining value excludes already realized sale');
+assert.equal(rows[0].usdAmounts.evaluation-rows[0].usdAmounts.acquisition,8);
+ctx.renderMergeView(area);
+assert.match(area.innerHTML,/현금 제외/);
+assert.match(area.innerHTML,/\+20,120원/);
+assert.doesNotMatch(area.innerHTML,/\+24,000원/);
+const saleDetails = ctx._renderUsdTradeSale(partial);
+assert.match(saleDetails,/<details class="usd-trade-sale" data-trade-no-edit/);
+for(const value of ['+$10.00','+24,000원','+13,000원','+11,000원','1,400원/USD']) assert.ok(saleDetails.includes(value),value);
+ctx._tradeSort={key:'date',dir:1};
+assert.match(ctx._buildTradesTableHTML(rawTrades),/매도 실현손익 상세/);
+assert.doesNotMatch(ctx._buildTradesTableHTML([sampleBuy]),/매도 실현손익 상세/);
+row([sampleBuy,entireSell]);
+assert.equal(rows.length,0);
+assert.equal(ctx._buildTradeRealizedContext(rawTrades).realizedByTrade.get(entireSell).usdSale.krw.pnl,48000);
+const noSaleFx={...partialSell,fxRateAtBuy:undefined};
+const partialWithoutExecutionFx=ctx._buildTradeRealizedContext([sampleBuy,noSaleFx]).realizedByTrade.get(noSaleFx).usdSale;
+assert.equal(partialWithoutExecutionFx.usd.pnl,10);
+assert.equal(partialWithoutExecutionFx.krw.pnl,24000);
+assert.equal(partialWithoutExecutionFx.attribution.fx,null);
+assert.equal(partialWithoutExecutionFx.attribution.executionFx,null,'neither current 1390 nor live placeholder 9999 is used');
+assert.match(ctx._renderUsdTradeSale(partialWithoutExecutionFx),/분해에 필요한 거래 근거 미확인/);
+const noBuyFx={...sampleBuy,fxRateAtBuy:undefined};
+assert.equal(ctx._buildTradeRealizedContext([noBuyFx,partialSell]).realizedByTrade.get(partialSell).usdSale.attribution.stock,null);
+const splitSale={...partialSell,price:77000,priceRaw:55};
+const splitTxn={...sampleBuy,tradeType:'split',ratio:2,date:'2026.12.2'};
+const splitResult=ctx._buildTradeRealizedContext([splitSale,splitTxn,sampleBuy]).realizedByTrade.get(splitSale).usdSale;
+assert.equal(splitResult.usd.pnl,5);
+assert.equal(splitResult.krw.pnl,12000);
+assert.equal(splitResult.attribution.fx,5500);
+const krBuy={name:'삼성전자',code:'005930',acct,date:'2026-12-01',qty:2,price:96000,tradeType:'buy'};
+const krSell={...krBuy,qty:1,price:100000,date:day,tradeType:'sell'};
+const krResult=ctx._buildTradeRealizedContext([krBuy,krSell]).realizedByTrade.get(krSell);
+assert.equal(krResult.pnl,4000);
+assert.equal(krResult.usdSale,undefined);
+const saleWithoutUnits=ctx._buildTradeRealizedContext([partialSell]).realizedByTrade.get(partialSell).usdSale;
+assert.equal(saleWithoutUnits.krw.pnl,null);
+assert.equal(saleWithoutUnits.usd.pnl,null);
+assert.equal(saleWithoutUnits.krw.proceeds,154000);
+console.log('Partial/full USD sale, independent remaining mark, absent execution FX, split chronology and domestic realized regressions PASS.');

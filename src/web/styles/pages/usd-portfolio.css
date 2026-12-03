@@ -96,3 +96,17 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Native trade details: opening them does not open the trade editor. */
+.usd-trade-sale { margin-top: 3px; min-width: 0; color: var(--text); font-size: var(--type-caption); }
+.usd-trade-sale summary { cursor: pointer; color: var(--muted); white-space: nowrap; }
+.usd-trade-sale[open] { width: min(72vw, 20rem); border-top: 1px solid var(--border); padding-top: 4px; }
+.usd-sale-row { display: grid; grid-template-columns: minmax(4em,1fr) 1fr 1fr; gap: 5px; margin: 2px 0; }
+.usd-sale-row > span:first-child { text-align: left; color: var(--muted); }
+.usd-sale-head, .usd-trade-sale small { color: var(--muted); }
+.usd-trade-sale small { display: block; white-space: normal; }
+.usd-sale-effects { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 3px 8px; margin: 4px 0; }
+@media (max-width: 760px) {
+  .usd-sale-row { column-gap: 4px; }
+  .usd-sale-row > strong { overflow-wrap: anywhere; }
+}
