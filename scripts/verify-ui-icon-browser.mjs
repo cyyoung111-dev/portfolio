@@ -250,9 +250,11 @@ function auditStableToolbar(d,c) {
   if(!button.disabled||button.getAttribute('aria-expanded')!=='false')failures.push({size,role:'loading button'});
   const badge=sel('dateBadge'),asset=sel('btn-asset-summary-more');
   if(compact){
-   const original=badge.getAttribute('style');
+   const original=badge.getAttribute('style'),initialLabel=badge.textContent;
+   if(w.getComputedStyle(badge).display==='none'||initialLabel!=='가격 확인 전')
+    failures.push({role:'mobile badge has an honest placeholder before any response'});
    badge.style.display='inline-block';
-   for(const status of ['⏳ 종가 조회 중...', '2026.12.03 종가', '2026.12.03 실시간']){
+   for(const status of ['⏳ 종가 조회 중...', '2026.12.03 종가', '2026.12.03 실시간','2026.12.02 기존 종가','가격 확인 불가']){
     badge.textContent=status;
     const a=badge.getBoundingClientRect(),b=asset.getBoundingClientRect();
     if(a.right>b.left||Math.abs(a.top-b.top)>.5||a.height!==32||b.height!==32||
@@ -261,7 +263,8 @@ function auditStableToolbar(d,c) {
       failures.push({size,role:'aligned, matching, unclipped status and asset controls',status,
         boxes:[a.toJSON(),b.toJSON()],fonts:[w.getComputedStyle(badge).fontSize,w.getComputedStyle(asset).fontSize]});
    }
-   badge.textContent='';badge.setAttribute('style',original);
+   badge.textContent=initialLabel;
+   if(original===null)badge.removeAttribute('style');else badge.setAttribute('style',original);
   }else if(w.getComputedStyle(asset).display!=='none'){
    failures.push({size,role:'asset toggle remains mobile-only'});
   }
@@ -593,15 +596,17 @@ function auditPhoneTypography(d,c,themes) {
    if(c.width>600){if(mismatch)failures.push({theme,size,role:'desktop unaffected'});continue}
    const scale=after[0].font;
    if(size==='8')smallest=scale;
-   const shrink=[0,1,2,3,4].every(i=>after[i].font<=before[i].font+.01)
-    &&before[0].font-scale>=1.9&&before[1].font-after[1].font>=.9;
+   const shrink=[1,2,3,4].every(i=>after[i].font<=before[i].font+.01)
+    &&before[1].font-after[1].font>=.9;
+   const subtitle=parseFloat(w.getComputedStyle(d.querySelector('.hdr p')).fontSize);
+   const hierarchy=Math.abs(scale-after[3].font-3)<.05&&subtitle<after[3].font;
    const reducedCaption=size||after[4].font<before[4].font;
    const controls=[2,3].every(i=>after[i].height===before[i].height&&after[i].width===before[i].width);
    const fits=[2,3,4].every(i=>nodes[i].scrollWidth<=nodes[i].clientWidth+1&&nodes[i].scrollHeight<=nodes[i].clientHeight+1);
    const keptTable=after[5].font===before[5].font;
    const spaces=after[6].margin<before[6].margin&&after[7].margin<before[7].margin&&after[5].top<before[5].top;
-   if(!shrink||!reducedCaption||!controls||!fits||!keptTable||!spaces||(size==='12'&&scale<=smallest))
-    failures.push({theme,size,shrink,reducedCaption,controls,fits,keptTable,spaces,after,before});
+   if(!hierarchy||!shrink||!reducedCaption||!controls||!fits||!keptTable||!spaces||(size==='12'&&scale<=smallest))
+    failures.push({theme,size,hierarchy,subtitle,shrink,reducedCaption,controls,fits,keptTable,spaces,after,before});
   }
  }
  for(const [key,value] of [['themeMode',prior[0]],['uiFontSize',prior[1]]]){

@@ -661,6 +661,11 @@ html[data-theme-mode="light"] input[type="date"]::-webkit-calendar-picker-indica
   align-self:flex-start;
   margin-top:4px;
 }
+.wrap > .hdr > .date-badge-initial {display:none}
+.wrap > .hdr > .date-badge-loading {
+  color:var(--blue-lt);background:var(--c-blue2-15);border-color:var(--c-blue2-30);
+}
+.wrap > .hdr > .date-badge-fallback {color:var(--muted);background:var(--s2)}
 /* Summary KPIs: value > label > note, not 24–30px decorative numbers. */
 .wrap .sum-row .sc {
   padding:clamp(9px,var(--ui-card-padding,12px),14px);
@@ -1722,6 +1727,7 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   .wrap {
     --mobile-control-type:max(10px,calc(var(--type-caption) - 1px));
     --mobile-hint-type:max(9px,calc(var(--type-caption) - 2px));
+    -webkit-text-size-adjust:100%;text-size-adjust:100%;
   }
   .wrap > .hdr > :is(#dateBadge,#btn-asset-summary-more),
   .action-bar.toolbar-stable .action-update-card > :is(#quickFetchBtn,#quickPriceBtn,.action-lookup-toggle),
@@ -1729,10 +1735,11 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   #mobileNav .mobile-view-button,
   #toolbar-utilities .toolbar-section .toolbar-btn span,
   #view-area[data-active-view] .acct-filter-track .acct-filter-btn,
-  #view-area[data-active-view] .acct-filter-track .acct-filter-type,
+  #view-area[data-active-view] .acct-filter-track :is(.acct-filter-name,.acct-filter-type),
   #view-area[data-active-view] .acct-type-filter-options .f-btn {
     font-size:var(--mobile-control-type);
   }
+  .wrap > .hdr > .date-badge-initial {display:inline-block}
   .wrap > .hdr p,
   .action-bar.toolbar-stable #price-updated-label :is(.price-status-meta,.price-status-note.is-info) {
     font-size:var(--mobile-hint-type);
@@ -1788,7 +1795,7 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
 /* Phone typography: compact the entry, not the table or tap targets. */
 @media(max-width:600px) {
   .wrap > .hdr {margin-bottom:5px;padding-block:2px;gap:4px}
-  .wrap > .hdr h1 {font-size:var(--type-title)}
+  .wrap > .hdr h1 {font-size:calc(var(--mobile-control-type) + 3px)}
   .wrap #sum-row-1 :is(.sc.c1,.sc.c3) .val {font-size:var(--type-value)}
   .wrap #sum-row-1 .sc {padding-block:5px}
 

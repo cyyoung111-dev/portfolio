@@ -539,6 +539,27 @@ function _resolvePriceDateLabel(baseLabel, key, responseMeta) {
   return baseLabel;
 }
 
+// The requested picker date is not evidence of a displayed price.
+function _renderUnavailablePriceBadge() {
+  const badge = $el('dateBadge');
+  if (!badge) return;
+  const input = String(lastUpdated || '');
+  const parsed = input.match(/^(\d{4})[-.](\d{2})[-.](\d{2})$/);
+  const iso = parsed ? parsed.slice(1).join('-') : '';
+  const stamp = Date.parse(iso + 'T00:00:00Z');
+  const normalized = Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0,10) === iso
+    && iso <= getDateStr(0) ? iso.replace(/-/g,'.') : '';
+  const keys = Object.keys(savedPrices || {}).filter(key =>
+    Number.isFinite(Number(savedPrices[key])) && Number(savedPrices[key]) > 0);
+  // In-memory old prices may include intraday, fallback or manual prices.
+  // Only display "종가" if the priced entries themselves support the label.
+  const knownClose = keys.length > 0 && keys.every(key => savedPriceDates?.[key] === normalized + ' 종가');
+  badge.className = 'date-badge date-badge-fallback';
+  badge.style.display = 'inline-block';
+  badge.textContent = normalized && keys.length
+    ? normalized + (knownClose ? ' 기존 종가' : ' 기존 가격') : '가격 확인 불가';
+}
+
 let _fullPortfolioUpdateInProgress = false;
 
 async function quickFetchByDate() {
@@ -553,6 +574,7 @@ async function quickFetchByDate() {
 
   const fullUpdateStartedAt = Date.now();
   let fullUpdateSucceeded = false;
+  let verifiedPriceBadge = false;
   // One user click = one timing record, unlike independent stage samples.
   // In-memory only: no account/position/price/URL/date in the record.
   const fullUpdateTiming = {restoreMs:null,pricesMs:null,renderMs:null};
@@ -565,6 +587,7 @@ async function quickFetchByDate() {
   setStatusLabel('⏳ ' + targetDate + ' 종가 조회 중...', 'loading');
 
   if (!GSHEET_API_URL) {
+    _renderUnavailablePriceBadge();
     setStatusLabel('❌ 구글시트 미연동 · <button data-status-action="gsheet" class="btn-link">🔗 연동 →</button>', 'error');
     btn.disabled = false;
     if (priceBtn) priceBtn.disabled = false;
@@ -659,6 +682,7 @@ async function quickFetchByDate() {
       });
       lastUpdated = usedDate.replace(/-/g, '.');
       updateDateBadge(lastUpdated, isToday);
+      verifiedPriceBadge = true;
       savePriceCache();
       const cnt   = Object.keys(results).length;
       const total = _currentPriceTargetCount();
@@ -686,6 +710,7 @@ async function quickFetchByDate() {
     // A successfully restored ledger must remain visible if price refresh fails.
     try { refreshAll(); } catch(ignore) {}
   } finally {
+    if (!verifiedPriceBadge) _renderUnavailablePriceBadge();
     _fullPortfolioUpdateInProgress = false;
     btn.disabled = false;
     if (priceBtn) priceBtn.disabled = false;
@@ -761,11 +786,10 @@ async function autoLoadPrices() {
   // 과거에는 "오늘 캐시가 있으면 스킵" 최적화가 있었지만,
   // 같은 날짜 내 다른 기기/GAS 수동저장 최신값을 놓쳐 평가금액 불일치가 발생할 수 있어 제거.
   const cachedDate = lastUpdated;
-  const todayLabel = dateStr.replace(/-/g,'.');
   const cacheCount = Object.keys(savedPrices).length;
 
   if (!GSHEET_API_URL) {
-    updateDateBadge(cachedDate || todayLabel, false);
+    _renderUnavailablePriceBadge();
     if (cacheCount > 0) {
       const total = _currentPriceTargetCount();
       setStatusLabel(`📦 캐시 종가 사용 중 · ${cacheCount}/${total}개 · <button data-status-action="gsheet" class="btn-link-blue">⚙️ 재동기화 설정 →</button>`, 'warn');
@@ -787,7 +811,7 @@ async function autoLoadPrices() {
       .replace(/[&<>"']/g, ch => ({
         '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
       })[ch]);
-    updateDateBadge(cachedDate || todayLabel, false);
+    _renderUnavailablePriceBadge();
     setStatusLabel('⚠️ GAS 전체 복원 미완료 · ' + safeReason
       + ' · 가격조회 중단 · 원본 보존 · <button type="button" data-status-action="gsheet" class="btn-link-blue">외부연동 진단 확인 →</button>', 'warn');
     // Local cached valuation may still be displayed, but never marked live.
@@ -798,9 +822,7 @@ async function autoLoadPrices() {
   if (badge) {
     badge.textContent = '⏳ 종가 조회 중...';
     badge.style.display = 'inline-block';
-    badge.style.background = 'rgba(59,130,246,.15)';
-    badge.style.color = 'var(--blue-lt)';
-    badge.style.border = '1px solid var(--c-blue2-30)';
+    badge.className = 'date-badge date-badge-loading';
   }
   setStatusLabel('⏳ NH·KRX 평가가격 조회 중...', 'loading');
 
@@ -848,25 +870,23 @@ async function autoLoadPrices() {
       refreshAll();
     } else {
       // ── GSheet 실패 → 캐시 가격으로 대체 ──
+      _renderUnavailablePriceBadge();
       if (cacheCount > 0) {
         const total = _currentPriceTargetCount();
-        updateDateBadge(cachedDate || todayLabel, false);
         setStatusLabel(`⚠️ 조회 실패 · 캐시 종가 사용 중 <span class="c-muted">(${cachedDate||'?'})</span> · ${cacheCount}/${total}개`, 'warn');
         refreshAll();
       } else {
-        updateDateBadge(todayLabel, false);
         setStatusLabel('❌ 종가 조회 실패 · 재동기화 설정 및 종목코드 등록 확인 필요', 'error');
       }
     }
   } catch(e) {
     if (!stillCurrent()) return;
+    _renderUnavailablePriceBadge();
     if (cacheCount > 0) {
       const total = _currentPriceTargetCount();
-      updateDateBadge(cachedDate || todayLabel, false);
       setStatusLabel(`⚠️ 조회 오류 · 캐시 종가 사용 중 <span class="c-muted">(${cachedDate||'?'})</span> · ${cacheCount}/${total}개`, 'warn');
       refreshAll();
     } else {
-      updateDateBadge(todayLabel, false);
       setStatusLabel('❌ 조회 오류: ' + e.message, 'error');
     }
   }
