@@ -1,3 +1,36 @@
+// Excel is optional: do not load or parse this library before an Excel action.
+let _portfolioXlsxLoading = null;
+function loadPortfolioXlsx() {
+  const isReady = () => Boolean(window.XLSX?.utils && typeof window.XLSX.read === 'function' && typeof window.XLSX.writeFile === 'function');
+  if (isReady()) return Promise.resolve(window.XLSX);
+  if (_portfolioXlsxLoading) return _portfolioXlsxLoading;
+  _portfolioXlsxLoading = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const fail = () => {
+      clearTimeout(timer);
+      script.remove();
+      reject(new Error('엑셀 기능을 불러오지 못했습니다. 연결을 확인하고 다시 시도해주세요.'));
+    };
+    const timer = setTimeout(fail, 12000);
+    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    script.integrity = 'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw';
+    script.crossOrigin = 'anonymous';
+    script.onload = () => {
+      if (!isReady()) { fail(); return; }
+      clearTimeout(timer);
+      resolve(window.XLSX);
+    };
+    script.onerror = fail;
+    document.head.appendChild(script);
+  }).finally(() => { _portfolioXlsxLoading = null; });
+  return _portfolioXlsxLoading;
+}
+
+async function loadPortfolioXlsxForAction() {
+  try { return await loadPortfolioXlsx(); }
+  catch (error) { showToast(error.message, 'warn', 5000); return null; }
+}
+
 // 필터 버튼 클래스 헬퍼
 function _fBtnClass(active) { return active ? 'f-btn active' : 'f-btn'; }
 

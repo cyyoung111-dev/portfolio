@@ -3,11 +3,20 @@
 //  의존: mgmt_*, settings_sync.js
 // ════════════════════════════════════════════════════════════════
 
+function _toggleToolbarUtilities() {
+  const button = $el('btn-toolbar-more');
+  if (!button) return;
+  const expanded = button.getAttribute('aria-expanded') !== 'true';
+  button.setAttribute('aria-expanded', String(expanded));
+  button.textContent = expanded ? '관리 도구 접기' : '관리 도구 더보기';
+}
+
 function registerGlobalEventDelegation() {
   const clickHandlers = {
     // action bar / fixed tab
     quickFetchBtn:          () => typeof quickFetchByDate === 'function' && quickFetchByDate(),
     quickPriceBtn:          () => typeof refreshCurrentPricesOnly === 'function' && refreshCurrentPricesOnly(),
+    'btn-toolbar-more':     _toggleToolbarUtilities,
     'btn-export-data':      () => typeof exportData === 'function' && exportData(),
     'btn-trigger-import':   () => { const input = $el('importFileInput'); if (input) input.click(); },
     'btn-open-reset-dialog':() => typeof openResetDialog === 'function' && openResetDialog(),

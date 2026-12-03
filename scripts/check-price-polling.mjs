@@ -449,7 +449,7 @@ await checkParallelHistory({usdQuote:true,missingFx:true,funds:false});
 const html = fs.readFileSync('src/web/index.html', 'utf8');
 const delegates = fs.readFileSync('src/web/app/event_delegation.js', 'utf8');
 assert.match(html, /id="quickPriceBtn"/);
-assert.match(html, /aria-label="현재가만 갱신"/);
+assert.match(html, /aria-label="현재가만 조회"/);
 assert.match(delegates, /quickPriceBtn:\s*\(\) => typeof refreshCurrentPricesOnly/);
 const manualMatch = source.match(/async function refreshCurrentPricesOnly\(\)\s*\{([\s\S]*?)\n\}/);
 assert.ok(manualMatch,'missing manual price-only handler');
@@ -460,7 +460,7 @@ const manualSource = 'let _manualPriceRefreshInFlight = null;\n'
 async function testManual({date='2026-11-01',connected=true,boot=true,fullBusy=false,
   result=true,pending=false}={}) {
   const calls=[],status=[];
-  const btn={disabled:false,busy:false,label:{textContent:'현재가'},
+  const btn={disabled:false,busy:false,label:{textContent:'현재가만 조회'},
     setAttribute(name){this.busy=name==='aria-busy';},
     removeAttribute(name){if(name==='aria-busy')this.busy=false;},
     querySelector(){return this.label;}};
@@ -489,7 +489,7 @@ async function testManual({date='2026-11-01',connected=true,boot=true,fullBusy=f
   const ok=await p;
   assert.equal(btn.disabled,false);
   assert.equal(btn.busy,false);
-  assert.equal(btn.label.textContent,'현재가');
+  assert.equal(btn.label.textContent,'현재가만 조회');
   assert.equal(full.disabled,fullBusy,'full button must be restored to original state');
   return {ok,calls,status};
 }

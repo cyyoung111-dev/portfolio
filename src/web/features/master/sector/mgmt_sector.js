@@ -287,8 +287,9 @@ function secMgmtConfirm() {
 }
 
 // ── 섹터 양식 다운로드
-function secCsvDownloadTemplate() {
-  if (typeof XLSX === 'undefined') { showToast('라이브러리 로딩 중입니다. 잠시 후 다시 시도해주세요.', 'warn'); return; }
+async function secCsvDownloadTemplate() {
+  const XLSX = await loadPortfolioXlsxForAction();
+  if (!XLSX) return;
   const wb  = XLSX.utils.book_new();
   const rows = [
     ['섹터명', '색상(hex)'],

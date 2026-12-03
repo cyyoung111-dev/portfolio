@@ -375,7 +375,7 @@ function _divTaxComparisonPanel(summary,year,scenario=_divScenarioForSummary(sum
     '<button type="button" class="btn-ghost-sm" data-div-action="apply-other-income">귀속연도별 저장</button>'+(remote?'<button type="button" class="btn-ghost-sm" data-div-action="reload-tax-scenario">서버값 다시 불러오기</button><div class="ui-status-meta">다시 불러오면 현재 입력칸은 서버 확인값으로 교체됩니다. 저장되지 않은 수정값은 먼저 확인하세요.</div>':'')+
     '<div class="ui-status-meta">빈칸은 미확인 (0과 구분). 기존 값을 지우고 저장하면 해당 금액 해제. 금융 원본 미변경.</div></details>'+
     (!scenario.adjustmentValid||!scenario.grossUpValid?'<div class="ui-status-text">입력 금액 재확인 필요 · 세액 비교 보류</div>':'')+
-    '<div class="div-tax-table-scroll"><table class="div-tax-table"><tbody>'+row('현금 배당 총액',scenario.normalGross)+row('과세 제외 감액배당',scenario.capitalExempt)+row('ETF 과표 제외 차액',scenario.etfTaxDifference)+row('과세대상 배당 참고액',scenario.taxableGross)+row(scenario.certificateSpecialUsed?'입력 특례배당 총액':'공시 일치 특례배당',scenario.selectedSpecialGross)+row('특례 미신청 합산 금융소득',scenario.ordinaryWithoutApplication)+row('특례 신청 가정 합산 금융소득',scenario.ordinaryWithApplication)+
+    '<div class="div-tax-table-scroll" role="region" aria-label="배당 세금 자료 · 가로 스크롤" tabindex="0"><table class="div-tax-table"><tbody>'+row('현금 배당 총액',scenario.normalGross)+row('과세 제외 감액배당',scenario.capitalExempt)+row('ETF 과표 제외 차액',scenario.etfTaxDifference)+row('과세대상 배당 참고액',scenario.taxableGross)+row(scenario.certificateSpecialUsed?'입력 특례배당 총액':'공시 일치 특례배당',scenario.selectedSpecialGross)+row('특례 미신청 합산 금융소득',scenario.ordinaryWithoutApplication)+row('특례 신청 가정 합산 금융소득',scenario.ordinaryWithApplication)+
     (c?row('미신청 금융소득 추가 부담 (지방세 포함)',c.withoutApplication)+row('신청 금융소득 추가 부담 (지방세 포함)',c.withApplication)+row(c.savings>=0?'신청 가정 절감액':'신청 가정 추가 부담',Math.abs(c.savings)):'')+
     '</tbody></table></div><div class="ui-status-meta">'+(!rules.comparisonReviewed?'해당 귀속연도의 비교과세 세법은 아직 검증되지 않았습니다.':!c?'이자·기타 금융소득과 다른 종합소득 과세표준 입력 시 세액 비교 표시.':(c.grossUpKnown?'입력 배당가산 반영. ':'배당가산 미입력 항목 0 가정. ')+'제62조 비교과세·배당가산 10%·배당세액공제 한도 반영. 일반 14% 적용 금융소득 가정.')+
     ' 외국납부세액공제·당연종합과세·특수세율·기납부세액·기타 공제 및 건강보험료 미포함. 실제 신고세액 아님.</div></section>';
@@ -443,11 +443,11 @@ function _divTaxPanel(summary,selected,dividendRows=[]) {
   return `<section class="div-tax-panel" aria-label="세제 유형별 연간 배당">
     <h3 class="h3-card">세제 유형별 연간 배당</h3>
     <div class="ui-status-meta">전체 보유·매도 종목의 지급연도 기준 · 세전 · 공시·등록 + 예상</div>
-    <div class="div-tax-table-scroll"><table class="div-tax-table"><thead><tr><th>계좌 유형</th><th>연간 합계</th><th>공시·등록</th><th>예상분</th><th>입금확인(세전)</th></tr></thead><tbody>
+    <div class="div-tax-table-scroll" role="region" aria-label="배당 세금 자료 · 가로 스크롤" tabindex="0"><table class="div-tax-table"><thead><tr><th>계좌 유형</th><th>연간 합계</th><th>공시·등록</th><th>예상분</th><th>입금확인(세전)</th></tr></thead><tbody>
     ${[...types,'all'].map(k=>`<tr class="${k==='all'?'div-tax-total':''}"><td>${k==='all'?'합계':DIV_TAX_LABELS[k]}</td><td>${money(summary[k].annual)}</td><td>${money(summary[k].actual)}</td><td>${money(summary[k].annual-summary[k].actual)}</td><td>${money(summary[k].received)}</td></tr>`).join('')}
     </tbody></table></div>
     <div class="ui-status-heading">고배당기업 분리과세 · 신청 가정</div>
-    <div class="div-tax-table-scroll"><table class="div-tax-table"><tbody>
+    <div class="div-tax-table-scroll" role="region" aria-label="배당 세금 자료 · 가로 스크롤" tabindex="0"><table class="div-tax-table"><tbody>
     <tr><td>미신청 시 금융소득 합산 참고</td><td>${money(scenario.ordinaryWithoutApplication)}원</td></tr>
     <tr><td>공시 근거 일치 특례배당 (참고)</td><td>${money(scenario.reviewedGross)}원</td></tr>
     <tr><td>특례 여부 미확인 (합산 유지)</td><td>${money(scenario.pendingGross)}원</td></tr>
@@ -483,7 +483,7 @@ function _divSpecialEvidenceTable(rows,year) {
     const evidenceLinks=[...eligibilityLinks.map(url=>sourceLink(url,'고배당 공시')), ...paymentLinks.map(e=>sourceLink(e.paymentUrl,e.recordDate?e.recordDate+' 배당':'배당 참고'))].join(' · ');
     result.push('<tr><td>'+esc(row.name)+'</td><td>'+Math.round(bucket.specialReviewed).toLocaleString('ko-KR')+'</td><td>'+Math.round(bucket.specialPending).toLocaleString('ko-KR')+'</td><td>'+((company.state==='reviewRequired'?'정정·재검토 · ':company.state==='candidate'?'KIND 해당 · ':company.state==='stale'?'갱신 필요 · ':'')+(evidenceLinks||'미확인'))+'</td></tr>');
   }
-  return result.length?'<details><summary>종목별 특례 검토 금액 (일반계좌)</summary><div class="div-tax-table-scroll"><table class="div-tax-table"><thead><tr><th>종목</th><th>공시 일치</th><th>미확인</th><th>근거</th></tr></thead><tbody>'+result.join('')+'</tbody></table></div></details>':'';
+  return result.length?'<details><summary>종목별 특례 검토 금액 (일반계좌)</summary><div class="div-tax-table-scroll" role="region" aria-label="배당 세금 자료 · 가로 스크롤" tabindex="0"><table class="div-tax-table"><thead><tr><th>종목</th><th>공시 일치</th><th>미확인</th><th>근거</th></tr></thead><tbody>'+result.join('')+'</tbody></table></div></details>':'';
 }
 function _setDivMonthFilter(month) {
   const next = Number(month);

@@ -203,6 +203,14 @@ function auditStableToolbar(d,c) {
  });
  const same=(a,b,limit)=>a.slice(0,limit).every((r,i)=>r.every((v,j)=>Math.abs(v-b[i][j])<=1));
  const cases=[],failures=[];
+ const more=sel('btn-toolbar-more'), utilities=sel('toolbar-utilities');
+ if(c.width<=768){
+  if(w.getComputedStyle(more).display==='none'||w.getComputedStyle(utilities).display!=='none'
+    ||!sel('viewSwitcher').getBoundingClientRect().height)
+   failures.push({role:'mobile utilities collapsed without hiding main tabs'});
+  more.setAttribute('aria-expanded','true');
+  if(w.getComputedStyle(utilities).display==='none')failures.push({role:'mobile utilities expanded'});
+ }
  for(const size of [8,11,12]){
   d.documentElement.dataset.uiFontSize=String(size);
   w._lastPriceLookup={tossResultCount:37,krxResultCount:0,recentHistoryFallbackCount:2,tossStatus:'SUCCESS',serverElapsedMs:71900,clientRoundTripMs:76200,recentHistoryFallbackItems:[{name:'합성 테스트 종목',code:'F00001',priceDate:'2026-11-17'}]};
@@ -213,6 +221,12 @@ function auditStableToolbar(d,c) {
   const markup=w._priceStatusLayout('업데이트 완료 · 39/39개','거래 338건 · 보유 61건 · 미조회 0개','',lookup);
   w.setStatusLabel(markup,'ok');
   const closed=geometry(),detail=label.querySelector('details');
+  for(const id of ['quickFetchBtn','quickPriceBtn']){
+   const el=sel(id), caption=el.querySelector('span'), a=el.getBoundingClientRect(), b=caption.getBoundingClientRect();
+   if(b.top<a.top-1||b.bottom>a.bottom+1||b.left<a.left-1||b.right>a.right+1||caption.scrollWidth>caption.clientWidth+1)
+    failures.push({role:'update label fit',id,size,viewport:c.width});
+  }
+
   const headerGeometry=()=>[d.querySelector('.action-bar'),d.querySelector('.action-update-card'),label,label.querySelector('.price-status-primary'),d.querySelector('#view-area')].map(e=>{
     const r=e.getBoundingClientRect();return [r.y,r.height];
   });
@@ -236,6 +250,9 @@ function auditStableToolbar(d,c) {
   if(!detail.open||button.getAttribute('aria-expanded')!=='true'||!same(closed,opened,limit))failures.push({size,role:'open geometry',closed,opened});
   w._priceLookupDetail('timings');
   const nested=geometry();
+  const close=label.querySelector('.price-lookup-detail-close')?.getBoundingClientRect();
+  if(!close||close.width<43.5||close.height<43.5)failures.push({role:'detail close touch target',size});
+
   const nestedBox=sel('price-lookup-detail').getBoundingClientRect(), headerBottom=d.querySelector('.action-bar').getBoundingClientRect().bottom;
   if(side) {
     const panel=detail.getBoundingClientRect();
@@ -294,6 +311,7 @@ function auditStableToolbar(d,c) {
   if(closed[0][2]!==126||closed.slice(1,4).some(b=>b[2]!==58||b[3]!==44)||closed[0][3]!==44||card.right>c.width+1)failures.push({size,role:'command dimensions',closed,cardRight:card.right});
   cases.push({size,dateWidth:closed[0][2],buttonWidth:closed[1][2],buttonHeight:closed[1][3],fixedDesktopToolbar:desktop,stableWideHeader:side?true:null,headerHeight:closedHeader[0][1],navBelowManagement:nav.top>=menu.bottom-1,rightAligned:desktop?rightAligned:null,tabCount:navButtons.length,geometry:!failures.some(f=>f.size===size)});
  }
+ if(c.width<=768)more.setAttribute('aria-expanded','false');
  return {ok:failures.length===0,cases,failures};
 }
 
@@ -462,6 +480,42 @@ function auditStatusTypography(d,c,divMarkup,syncMarkup,fixtures,dialogs) {
  return {ok:errors.length===0,checks,errors:errors.slice(0,24)};
 }
 
+function auditWarningContrast(d,c,themes) {
+ if(!c.unified)return {ok:true,samples:[]};
+ const w=d.defaultView,html=d.documentElement;
+ const priorMode=html.dataset.themeMode,priorStyle=html.getAttribute('style');
+ const label=d.querySelector('#price-updated-label'),original=label.innerHTML;
+ label.innerHTML='<span class="price-status-note">기준가 공표 대기</span>';
+ const note=label.firstElementChild;
+ const panel=d.createElement('div');
+ panel.className='fund-nav-import';
+ panel.innerHTML='<span class="fund-nav-import-warning">입력 확인 필요</span>';
+ d.body.append(panel);
+ const lum=css=>{
+  const [r,g,b]=css.match(/[0-9.]+/g).slice(0,3).map(x=>x/255)
+   .map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
+  return .2126*r+.7152*g+.0722*b;
+ };
+ const ratio=(text,bg)=>{
+  const a=lum(text),b=lum(bg);
+  return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+ };
+ const samples=[];
+ for(const name of ['light','light_mint','light_rose','light_contrast','ocean','contrast']){
+  const theme=themes[name];html.dataset.themeMode=theme.mode;
+  for(const [key,value] of Object.entries(theme.vars))html.style.setProperty(key,value);
+  const noteContrast=ratio(w.getComputedStyle(note).color,theme.vars['--s2'].replace(/^#(..)(..)(..)$/,(m,r,g,b)=>'rgb('+[r,g,b].map(s=>parseInt(s,16)).join(',')+')'));
+  const navContrast=ratio(w.getComputedStyle(panel.firstElementChild).color,w.getComputedStyle(panel).backgroundColor);
+  samples.push({name,noteContrast,navContrast});
+ }
+ if(priorStyle==null)html.removeAttribute('style');else html.setAttribute('style',priorStyle);
+ if(priorMode==null)delete html.dataset.themeMode;else html.dataset.themeMode=priorMode;
+ panel.remove();label.innerHTML=original;
+ return {ok:samples.every(x=>x.noteContrast>=4.5&&x.navContrast>=4.5),samples};
+}
+const themeSource=fs.readFileSync(path.join(root,'shared/theme.js'),'utf8');
+const warningThemes=vm.runInNewContext(themeSource.split('const THEME_STORAGE_KEY')[0]+'\nTHEMES');
+
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'portfolio-ui-browser-'));
 try{
  const htmlPath=path.join(dir,'check.html');
@@ -472,6 +526,7 @@ try{
  'const auditCompactDetails='+auditCompactDetails.toString()+';'+
  'const auditViewMatrix='+auditViewMatrix.toString()+';'+
  'const auditStatusTypography='+auditStatusTypography.toString()+';'+
+ 'const auditWarningContrast='+auditWarningContrast.toString()+';const warningThemes='+JSON.stringify(warningThemes)+';'+
  'const divStatusMarkup='+JSON.stringify(divStatusMarkup).replace(/</g,'\\u003c')+';const syncMarkup='+JSON.stringify(syncMarkup).replace(/</g,'\\u003c')+';'+
  'const wholeViewFixtures='+JSON.stringify(wholeViewFixtures).replace(/</g,'\\u003c')+';const dialogFixtures='+JSON.stringify(dialogFixtures).replace(/</g,'\\u003c')+';'+
  'const acctMarkup='+JSON.stringify(acctArea.innerHTML).replace(/</g,'\\u003c')+';const planMarkup='+JSON.stringify(planMarkup).replace(/</g,'\\u003c')+';'+
@@ -486,8 +541,9 @@ try{
  'const detail=auditCompactDetails(d,c,acctMarkup,planMarkup);'+
  'const matrix=auditViewMatrix(d,c,wholeViewFixtures,dialogFixtures);'+
  'const feedback=auditStatusTypography(d,c,divStatusMarkup,syncMarkup,wholeViewFixtures,dialogFixtures);'+
- 'const ok=feedback.ok&&matrix.ok&&detail.ok&&toolbar.ok&&controls.ok&&icons.length===9&&boxes.every(b=>b.w>=12&&b.w<=20&&b.h>=12&&b.h<=20)&&cards.length===6&&cards.every(h=>h>0&&h<=200)&&header<=120&&title<=60;'+
- 'results.push({width:c.width,unified:c.unified,ok,boxes,maxCard:Math.max(...cards),header,title,controls,toolbar,detail,matrix,feedback});'+
+ 'const warning=auditWarningContrast(d,c,warningThemes);'+
+ 'const ok=warning.ok&&feedback.ok&&matrix.ok&&detail.ok&&toolbar.ok&&controls.ok&&icons.length===9&&boxes.every(b=>b.w>=12&&b.w<=20&&b.h>=12&&b.h<=20)&&cards.length===6&&cards.every(h=>h>0&&h<=200)&&header<=120&&title<=60;'+
+ 'results.push({width:c.width,unified:c.unified,ok,boxes,maxCard:Math.max(...cards),header,title,controls,toolbar,detail,matrix,feedback,warning});'+
  '}catch(e){results.push({width:c.width,unified:c.unified,ok:false,error:String(e)});}'+
  'if(++done===cases.length)document.getElementById("result").textContent=JSON.stringify(results);};'+
  'f.srcdoc=c.html;document.body.appendChild(f);}</script>';

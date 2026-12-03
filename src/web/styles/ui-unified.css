@@ -1126,7 +1126,7 @@ html[data-theme-mode="light"] input[type="date"]::-webkit-calendar-picker-indica
   border-radius:var(--ui-command-radius);
 }
 #price-updated-label .price-lookup-detail li {line-height:var(--line-reading);overflow-wrap:anywhere}
-#price-updated-label .price-lookup-detail-close {min-height:24px}
+#price-updated-label .price-lookup-detail-close {min-height:44px;min-width:44px}
 #toast-container .toast {font-family:var(--font-ui);font-size:var(--type-body);border-radius:var(--ui-surface-radius)}
 /* iOS native form focus may zoom below 16px; use the same floor for all
    editable fields on that platform rather than one anomalous month input. */
@@ -1521,3 +1521,37 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
 .div-tax-table .div-tax-total{border-top:1px solid var(--border);font-weight:650;color:var(--cyan)}
 .div-tax-panel .ui-status-meta{color:var(--muted)}
 .div-tax-filter{margin:8px 0 4px}
+
+/* Preserve full labels and let horizontal scrolling absorb the width. */
+@media(max-width:480px) {
+  #view-area[data-active-view] .acct-filter-track {
+    grid-template-columns:repeat(var(--acct-filter-count),minmax(48px,1fr));
+  }
+}
+.action-bar.toolbar-stable .action-update-card>:is(#quickFetchBtn,#quickPriceBtn) span {
+  white-space:normal;
+  word-break:keep-all;
+  line-height:1;
+  text-align:center;
+}
+:is(.fund-nav-import-warning,.fund-nav-warning-ack,
+    #price-updated-label .price-status-note:not(.is-info)) {
+  font-size:max(12px,var(--type-caption));
+}
+@media(max-width:768px) {
+  .action-bar.toolbar-stable .toolbar-more-toggle {
+    display:inline-flex;align-items:center;justify-self:start;
+    min-height:44px;padding:6px 10px;
+    color:var(--text);background:var(--s2);border:1px solid var(--ui-edge);
+    border-radius:var(--ui-command-radius);font:inherit;
+  }
+  .action-bar.toolbar-stable .toolbar-more-toggle[aria-expanded="false"] + .toolbar-btn-group {
+    display:none;
+  }
+  .action-bar.toolbar-stable .toolbar-more-toggle:focus-visible {
+    outline:2px solid var(--blue-lt);outline-offset:2px;
+  }
+  .div-tax-table-scroll .div-tax-table :is(th,td):first-child {
+    position:sticky;inset-inline-start:0;z-index:1;background:var(--s1);
+  }
+}

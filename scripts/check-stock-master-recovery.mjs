@@ -101,8 +101,8 @@ for(const [source,names] of [
   assert.match(source,/container\.querySelectorAll\('input,button'\)/,
     'management controls must be disabled while bootstrap pending');
 }
-assert.match(html,/mgmt_stock\.js\?v=20261014-5/);
-assert.match(html,/mgmt_sector\.js\?v=20261012-2/);
+assert.match(html,/mgmt_stock\.js\?v=20261203-2/);
+assert.match(html,/mgmt_sector\.js\?v=20261203-2/);
 assert.match(html,/sw\.js\?v=\d{8}-\d+/);
 assert.match(sw,/portfolio-cache-\d{8}-\d+/);
 assert.match(html,/styles\/responsive\.css\?v=20261115-2/);
@@ -141,8 +141,8 @@ assert.match(sw,/views_history\.js\?v=20261118-10/);
 const settings=fs.readFileSync('src/web/features/settings/settings.js','utf8');
 assert.match(settings,/if \(_gsBootRestored && isGsheetConnectionCurrent\(bootTarget, bootGeneration\)/,
  'successful bootstrap must re-render disabled controls');
-assert.match(html,/mgmt_stock\.js\?v=20261014-5/);
-assert.match(html,/mgmt_sector\.js\?v=20261012-2/);
+assert.match(html,/mgmt_stock\.js\?v=20261203-2/);
+assert.match(html,/mgmt_sector\.js\?v=20261203-2/);
 assert.match(html,/settings\.js\?v=20261118-11/);
 assert.match(sw,/settings\.js\?v=20261118-11/);
 const stockSource=fs.readFileSync('src/web/features/master/stock/mgmt_stock.js','utf8');

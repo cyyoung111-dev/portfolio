@@ -505,7 +505,7 @@ assert.match(html, /features\/settings\/settings\.js\?v=20261118-11/,'부트스�
 assert.match(html, /features\/settings\/settings_tabsync\.js\?v=20261118-8/,'거래 탭 원격 재동기화 로직 캐시 버전 갱신');
 assert.match(html, /features\/settings\/settings_net\.js\?v=20261115-1/,'연결 generation 로직 캐시 버전 갱신');
 assert.match(html, /features\/settings\/settings_fetch\.js\?v=\d{8}-\d+/,'현재가 연결 격리 로직 캐시 버전 갱신');
-assert.match(html, /features\/management\/mgmt_editor\.js\?v=20261118-10/,'편집기 연결별 캐시 로직 버전 갱신');
+assert.match(html, /features\/management\/mgmt_editor\.js\?v=20261203-2/,'편집기 연결별 캐시 로직 버전 갱신');
 assert.match(gas, /handleSyncTrades\(params\.data, params\.rebuildFrom \|\| '', params\.explicitEmpty === '1'\)/,
   'GAS syncTrades가 명시적 빈 원장 재시도 컨텍스트를 전달');
 assert.match(gas, /TRADE_SNAPSHOT_REBUILD_PENDING_KEY[\s\S]*function _readPendingTradeSnapshotRebuild[\s\S]*function _setPendingTradeSnapshotRebuild/,
@@ -529,7 +529,7 @@ assert.match(web, /localStorage\.setItem\(HIST_BENCHMARK_STORAGE_KEY/);
 assert.match(ui, /KOSDAQ:'KOSDAQ'/);
 assert.match(history, /KOSDAQ: \{ color:/);
 assert.match(pipeline, /평가 기준 \$\{latestDate\}/);
-assert.match(html, /core\/core_ui\.js\?v=20260917-2/);
+assert.match(html, /core\/core_ui\.js\?v=20261203-2/);
 
 // TWR은 별도 도입하지 않고 기존 현금흐름 조정 지수만 유지
 assert.match(fs.readFileSync('src/web/views/views_history_utils.js', 'utf8'), /_buildCashflowAdjustedReturnIndex/);
