@@ -54,7 +54,7 @@ export async function inspect({url,token,transport=fetch,now=Date.now()}={}){
   let response;
   const params=new URLSearchParams({action,accessToken:token}), target=new URL(endpoint);
   const options={method:'POST',redirect:'follow',body:params,signal:AbortSignal.timeout(timeout)};
-  if(action==='getWriterGateStatus'){target.search=params;options.method='GET';delete options.body;}
+  if(action==='getWriterGateStatus'||action==='getAutomationStatus'){target.search=params;options.method='GET';delete options.body;}
   try{response=await transport(target.toString(),options);}
   catch{guard(false,'NETWORK_'+action.toUpperCase());}
   guard(response?.ok===true,'HTTP_'+action.toUpperCase());
@@ -65,7 +65,10 @@ export async function inspect({url,token,transport=fetch,now=Date.now()}={}){
  const state=idleStatus(await read('getAutomationStatus',45000));
  const result=classify(await read('diagnoseWorkbookCells',180000),now);
  const after=idleGate(await read('getWriterGateStatus',30000));
- guard(after.finished===g.finished&&after.barrierAt===g.barrierAt,'GATE_CHANGED');
+ // The existing inventory POST may take and close its own gate receipt.
+ // Do not infer deletion readiness from this screening result.
+ guard(Number.isSafeInteger(g.finished)&&[g.finished,g.finished+1].includes(after.finished)&&
+       after.barrierAt===g.barrierAt,'GATE_CHANGED');
  guard(idleStatus(await read('getAutomationStatus',45000))===state,'AUTOMATION_CHANGED');
  return result;
 }
