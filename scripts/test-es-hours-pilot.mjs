@@ -57,3 +57,30 @@ test('invalid response or identity does not yield a verified sample',()=>{
  }
 });
 
+
+import {readEsHoursOnce,canRunEsHoursOnce} from './read-es-hours-once.mjs';
+test('ES-only command is restricted to manual first attempts on trusted main workflows',()=>{
+ const env={GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'cyyoung111-dev/portfolio',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_RUN_ATTEMPT:'1',
+  GITHUB_WORKFLOW_REF:'cyyoung111-dev/portfolio/.github/workflows/nhplug-readonly-diagnostic.yml@refs/heads/main',NH_ES_HOURS_READ_ONLY:'true'};
+ assert.equal(canRunEsHoursOnce(env),true);
+ for(const patch of [{GITHUB_EVENT_NAME:'schedule'},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_REF:'refs/heads/other'},
+  {GITHUB_WORKFLOW_REF:'unrelated'},{NH_ES_HOURS_READ_ONLY:'false'}])
+   assert.equal(canRunEsHoursOnce({...env,...patch}),false);
+ assert.equal(canRunEsHoursOnce({...env,GITHUB_WORKFLOW_REF:'cyyoung111-dev/portfolio/.github/workflows/gas-deploy.yml@refs/heads/main'}),false);
+ assert.equal(canRunEsHoursOnce({...env,GITHUB_WORKFLOW_REF:'cyyoung111-dev/portfolio/.github/workflows/gas-deploy.yml@refs/heads/main',GAS_9315_RELEASE_APPROVAL:'true'}),true);
+});
+test('no currently valid NH cache means no ES request, and valid cache permits exactly one',async()=>{
+ let transportCalls=0;
+ const gate={gasVersion:'9.315',readOnly:true,enabled:true,tokenCached:true,tokenIssued:false};
+ const opts={url:'https://script.google.com/macros/s/FIXTURE/exec',token:'fixture-long-not-secret',
+  now:()=>new Date('2026-12-03T04:30:00Z'),check:async()=>gate,request:async(_,req)=>{
+   transportCalls++;
+   assert.equal(req.body.get('mode'),'es-hours-pilot');
+   assert.equal(req.body.get('product'),'ES');
+   return {ok:true,json:async()=>({status:'ok',provider:'NH',sampleState:'NH_ES_HOURS_SAMPLE',mode:'es-hours-pilot',product:'ES',date:'2026-12-03',readOnly:true,requestCount:1,tokenIssued:false,financialWrites:0,sessionVerified:false,openLocal:'170000',closeLocal:'160000',dst:'N'})};
+  }};
+ await assert.rejects(readEsHoursOnce({...opts,check:async()=>({...gate,tokenCached:false})}),/NH_ES_HOURS_CACHED_TOKEN_REQUIRED/);
+ assert.equal(transportCalls,0);
+ assert.equal((await readEsHoursOnce(opts)).requests,1);
+ assert.equal(transportCalls,1);
+});

@@ -11,7 +11,8 @@ export async function readEsHoursOnce({url=process.env.GAS_WEB_APP_URL,token=pro
  if(typeof token!=='string'||token.length<12) throw Error('NH_ES_HOURS_AUTH_REQUIRED');
  const status=await check('getNhAuthStatusProxy',{url,token,request});
  if(status?.gasVersion!=='9.315'||status?.readOnly!==true||status?.enabled!==true||
-    status?.tokenCached!==true||status?.tokenIssued!==false)throw Error('NH_ES_HOURS_GATE_UNVERIFIED');
+    status?.tokenIssued!==false||typeof status?.tokenCached!=='boolean')throw Error('NH_ES_HOURS_GATE_UNVERIFIED');
+ if(!status.tokenCached)throw Error('NH_ES_HOURS_CACHED_TOKEN_REQUIRED');
  const date=kstDate(now());let response, row;
  try{
   response=await request(target,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded;charset=UTF-8'},
@@ -30,11 +31,16 @@ export async function readEsHoursOnce({url=process.env.GAS_WEB_APP_URL,token=pro
  return {kind:'NH_ES_HOURS_SAMPLE',checkedKstDate:date,product:'ES',openLocal:row.openLocal,
   closeLocal:row.closeLocal,dst:row.dst,requests:1,tokenIssued:false,financialWrites:0,sessionVerified:false};
 }
+export function canRunEsHoursOnce(env) {
+ const repo='cyyoung111-dev/portfolio', main='refs/heads/main', prefix=repo+'/.github/workflows/';
+ if(env.GITHUB_REF!==main||env.GITHUB_REPOSITORY!==repo||
+    env.GITHUB_EVENT_NAME!=='workflow_dispatch'||env.GITHUB_RUN_ATTEMPT!=='1')return false;
+ return (env.GITHUB_WORKFLOW_REF===prefix+'gas-deploy.yml@'+main&&env.GAS_9315_RELEASE_APPROVAL==='true')||
+   (env.GITHUB_WORKFLOW_REF===prefix+'nhplug-readonly-diagnostic.yml@'+main&&env.NH_ES_HOURS_READ_ONLY==='true');
+}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
-  if(process.env.GITHUB_REF!=='refs/heads/main'||process.env.GITHUB_REPOSITORY!=='cyyoung111-dev/portfolio'||
-     process.env.GITHUB_EVENT_NAME!=='workflow_dispatch'||process.env.GITHUB_RUN_ATTEMPT!=='1'||
-     process.env.GAS_9315_RELEASE_APPROVAL!=='true')throw Error('NH_ES_HOURS_MANUAL_MAIN_ONLY');
+  if(!canRunEsHoursOnce(process.env))throw Error('NH_ES_HOURS_MANUAL_MAIN_ONLY');
   console.log(JSON.stringify(await readEsHoursOnce()));
  }catch(e){
   console.error(/^NH_(?:ES_HOURS|CME)_[A-Z_]{1,56}$/.test(e?.message||'')?e.message:'NH_ES_HOURS_READBACK_FAILED');

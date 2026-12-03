@@ -3,11 +3,11 @@ on:
   workflow_dispatch:
     inputs:
       probe:
-        description: 'NH cached token status / 07:30–08:00 reference / 06:00–13:00 read-only probe / CME quote contract (no new OAuth)'
+        description: 'NH cached token status / 07:30–08:00 reference / 06:00–13:00 read-only probe / CME quote contract / ES market hours (no new OAuth)'
         required: true
         default: status
         type: choice
-        options: [status, night, daytime, cme, cme-session]
+        options: [status, night, daytime, cme, cme-session, es-hours]
 permissions:
   contents: read
 concurrency:
@@ -27,8 +27,16 @@ jobs:
         with:
           node-version: '24'
       - name: NH centralized read-only status, night reference or CME contract
+        if: inputs.probe != 'es-hours'
         env:
           GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
           GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
           NH_CENTRAL_DIAG_MODE: ${{ inputs.probe }}
         run: node scripts/nh-central-diagnostic.mjs
+      - name: Read ES market hours once without deploying GAS
+        if: inputs.probe == 'es-hours'
+        env:
+          GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
+          GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
+          NH_ES_HOURS_READ_ONLY: 'true'
+        run: node scripts/read-es-hours-once.mjs
