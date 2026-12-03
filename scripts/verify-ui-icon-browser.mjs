@@ -161,10 +161,12 @@ function auditControlRoles(d,c) {
   const command=d.querySelector('.plan-subtab');
   const controls=[...fixture.querySelectorAll('button'),...settings.querySelectorAll('.settings-tab,.settings-dialog__footer button')];
   const style=g(command),min=32;
-  const expectedHeight=e=>e.matches('.f-btn,.f-btn-sm,.plan-subtab,.div-month-filter button,.settings-tab')?30:e.matches('.btn-purple-sm,.btn-amber,.btn-apply')?36:32;
+  const insideCompact=e=>c.width<=600&&host.contains(e);
+  const expectedHeight=e=>insideCompact(e)?32:e.matches('.f-btn,.f-btn-sm,.plan-subtab,.div-month-filter button,.settings-tab')?30:e.matches('.btn-purple-sm,.btn-amber,.btn-apply')?36:32;
   for(const e of controls){
    const cs=g(e);
-   if(Math.abs(parseFloat(cs.fontSize)-size)>.01||parseFloat(cs.borderRadius)!==8||parseFloat(cs.minHeight)!==expectedHeight(e)||
+   const font=insideCompact(e)?parseFloat(g(d.getElementById('btn-asset-summary-more')).fontSize):size;
+   if(Math.abs(parseFloat(cs.fontSize)-font)>.01||parseFloat(cs.borderRadius)!==8||parseFloat(cs.minHeight)!==expectedHeight(e)||
       (e.getBoundingClientRect().height>0&&Math.abs(e.getBoundingClientRect().height-expectedHeight(e))>1)||
       !cs.fontFamily.includes('Pretendard'))
      failures.push({role:e.className,size,font:cs.fontSize,radius:cs.borderRadius,min:cs.minHeight,actualHeight:e.getBoundingClientRect().height});
@@ -179,11 +181,13 @@ function auditControlRoles(d,c) {
    if(Math.abs(parseFloat(cs.fontSize)-size)>.01)failures.push({role:e.className,size,font:cs.fontSize});
   }
   for(const e of [d.querySelector('#histRangeSelect'),d.querySelector('#histStartMonth'),d.querySelector('#btn-history-query')]){
-   const cs=g(e);if(parseFloat(cs.height)!==36||parseFloat(cs.minHeight)!==36)
+   const cs=g(e),h=insideCompact(e)&&e.tagName==='BUTTON'?32:36;
+   if(parseFloat(cs.height)!==h||parseFloat(cs.minHeight)!==h)
     failures.push({role:e.id,size,height:cs.height,min:cs.minHeight});
   }
   const active=[...fixture.querySelectorAll('.plan-subtab.is-active,.div-month-filter button.active,.f-btn.active')];
-  if(!active.every(e=>g(e).backgroundColor===g(active[0]).backgroundColor&&g(e).color===g(active[0]).color))
+  const activeBg=e=>insideCompact(e)?d.defaultView.getComputedStyle(e,'::before').backgroundColor:g(e).backgroundColor;
+  if(!active.every(e=>activeBg(e)===activeBg(active[0])&&g(e).color===g(active[0]).color))
     failures.push({role:'active tab/filter',size,colors:active.map(e=>[g(e).color,g(e).backgroundColor])});
   const dlg=settings.querySelector('.settings-dialog');
   if(dlg.getBoundingClientRect().width>c.width+1)failures.push({role:'settings width',size});
@@ -467,7 +471,7 @@ function auditCompactDetails(d,c,acctMarkup,planMarkup) {
 
 /* UI matrix: actual renderers for main views with isolated dummy dependencies,
    representative financial-detail cards and actual dynamic overlay builders. */
-function auditViewMatrix(d,c,fixtures,dialogs) {
+function auditViewMatrix(d,c,fixtures,dialogs,divStatus,syncPanel) {
  if(!c.unified)return {ok:true,views:[],dialogs:[]};
  const host=d.querySelector('#view-area'),prior=host.dataset.activeView,oldSize=d.documentElement.dataset.uiFontSize;
  const f=d.createElement('section');f.style.minWidth='0';host.appendChild(f);
@@ -475,14 +479,17 @@ function auditViewMatrix(d,c,fixtures,dialogs) {
  const errors=[],views=[],dialogResults=[];
  const closeTo=(a,b)=>Math.abs(a-b)<=.5;
  const assertFont=(e,size,role,view)=>{if(!e||!closeTo(parseFloat(style(e).fontSize),size))errors.push({view,role,expected:size,actual:e?style(e).fontSize:null})};
- const assertButton=(e,size,h,role,view)=>{if(!e){errors.push({view,role,missing:true});return}const b=style(e);if(!closeTo(parseFloat(b.fontSize),size)||!closeTo(parseFloat(b.minHeight),h)||!closeTo(parseFloat(b.borderRadius),8))errors.push({view,role,size,height:h,actual:[b.fontSize,b.minHeight,b.borderRadius]});};
+ const assertButton=(e,size,h,role,view)=>{if(!e){errors.push({view,role,missing:true});return}const b=style(e);const compact=c.width<=600&&host.contains(e);
+  if(compact){size=parseFloat(style(d.getElementById('btn-asset-summary-more')).fontSize);h=32}
+  if(!closeTo(parseFloat(b.fontSize),size)||!closeTo(parseFloat(b.minHeight),h)||!closeTo(parseFloat(b.borderRadius),8))errors.push({view,role,size,height:h,actual:[b.fontSize,b.minHeight,b.borderRadius]});};
  const sample={
   sector:['.sector-hdr h4','.sector-hdr .sval'],trades:['.trade-stat-value'],tradegroup:['.tg-name'],
   asset:['.asset-summary-value','.asset-detail-grid .fw-600'],div:['.div-stat-value'],
   plan:['.s2-rounded>.lbl-62-muted-3+div']
  };
  for(const [view,markup] of Object.entries(fixtures)){
-  host.dataset.activeView=view;f.innerHTML=markup;
+  host.dataset.activeView=view;f.innerHTML=markup+
+   (view==='div'?divStatus:['trades','asset'].includes(view)?syncPanel:'');
   if(view==='tradegroup')f.querySelector('.tg-detail').style.display='block';
   if(view==='stocks')f.querySelector('#acctMgmtNewWrap').style.display='block';
   const viewErrors=errors.length;
@@ -504,6 +511,24 @@ function auditViewMatrix(d,c,fixtures,dialogs) {
    }
    if(view==='stocks')assertButton(f.querySelector('#btn-acct-add'),size,36,'account add',view);
    if(view==='gsheet')assertButton(f.querySelector('[data-status-action="automation-refresh"]'),size,36,'automation refresh',view);
+   if(c.width<=600){
+    const disclosure=d.getElementById('btn-asset-summary-more'),font=style(disclosure).fontSize;
+    const neutral=w.getComputedStyle(disclosure,'::before');
+    const covered=[...f.querySelectorAll('button:not([hidden]):not(:where(.acct-filter-btn,.btn-link,.btn-link-blue,.btn-close-icon,.editor-close,.btn-move-icon,[role="switch"],[role="dialog"] button,.editor-overlay button,.settings-overlay button))')].filter(visible);
+    for(const e of covered){
+     const p=w.getComputedStyle(e,'::before'),r=e.getBoundingClientRect();
+     if(style(e).fontSize!==font||!closeTo(r.height,32)||p.content==='none'||
+        p.top!==neutral.top||p.bottom!==neutral.bottom||p.borderRadius!==neutral.borderRadius||
+        p.pointerEvents!=='none'||e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1)
+      errors.push({view,size,role:'visible compact button',label:e.id||e.textContent.trim(),font:style(e).fontSize,
+        height:r.height,scroll:[e.clientWidth,e.scrollWidth,e.clientHeight,e.scrollHeight],inset:[p.top,p.bottom]});
+    }
+    if(view==='trades'){
+     const [bulk,buy,sell]=['bulk','add-buy','add-sell'].map(action=>f.querySelector('[data-trade-action="'+action+'"]'));
+     if(new Set([bulk,buy,sell].map(e=>style(e).color)).size!==3)
+      errors.push({view,size,role:'bulk, buy and sell remain visually distinct'});
+    }
+   }
   }
   views.push({view,ok:errors.length===viewErrors});
  }
@@ -528,7 +553,7 @@ function auditViewMatrix(d,c,fixtures,dialogs) {
   shell.remove();
  }
  if(oldSize===undefined)delete d.documentElement.dataset.uiFontSize;else d.documentElement.dataset.uiFontSize=oldSize;
- return {ok:errors.length===0,views,dialogs:dialogResults,errors:errors.slice(0,30),errorCount:errors.length};
+ return {ok:errors.length===0,views,dialogs:dialogResults,errors:errors.slice(0,80),errorCount:errors.length};
 }
 
 
@@ -705,7 +730,7 @@ try{
  'const controls=auditControlRoles(d,c);'+
  'const toolbar=auditStableToolbar(d,c);'+
  'const detail=auditCompactDetails(d,c,acctMarkup,planMarkup);'+
- 'const matrix=auditViewMatrix(d,c,wholeViewFixtures,dialogFixtures);'+
+ 'const matrix=auditViewMatrix(d,c,wholeViewFixtures,dialogFixtures,divStatusMarkup,syncMarkup);'+
  'const feedback=auditStatusTypography(d,c,divStatusMarkup,syncMarkup,wholeViewFixtures,dialogFixtures);'+
  'const warning=auditWarningContrast(d,c,warningThemes);const phone=auditPhoneTypography(d,c,warningThemes);'+
  'const ok=phone.ok&&warning.ok&&feedback.ok&&matrix.ok&&detail.ok&&toolbar.ok&&controls.ok&&icons.length===9&&boxes.every(b=>b.w>=12&&b.w<=20&&b.h>=12&&b.h<=20)&&cards.length===6&&cards.every((h,i)=>(compact&&i>=4)?h===0:h>0&&h<=200)&&header<=120&&title<=60;'+

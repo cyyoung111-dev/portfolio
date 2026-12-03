@@ -1094,7 +1094,8 @@ html[data-theme-mode="light"] input[type="date"]::-webkit-calendar-picker-indica
 }
 /* The history row shares a taller field/query height than ordinary inputs.
    Declare this after the generic field rule and retain exact role dimensions. */
-#view-area[data-active-view] .hist-controls :is(input.hist-month-input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]):not([type="range"]),select.hist-range-select,button.hist-query-btn) {
+#view-area[data-active-view] .hist-controls :is(input.hist-month-input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]):not([type="range"]),select.hist-range-select),
+#view-area[data-active-view] .hist-controls button.hist-query-btn {
   height:var(--ui-primary-height);min-height:var(--ui-primary-height);
 }
 :is(#view-area[data-active-view],.editor-box,#tradeEditOverlay,#bulkImportOverlay,.settings-dialog,.action-bar,.col-filter-dropdown) select option {
@@ -1838,6 +1839,53 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
     .action-bar.toolbar-stable #toolbar-utilities .toolbar-btn:hover:not(:disabled)::before {
       background:var(--ui-hover);
     }
+  }
+}
+
+/* One compact secondary-button scale in the mobile tab body. The small
+   painted face is separate from the hit area. Inputs, modal controls and
+   inline icon/link controls retain their distinct layout and behavior. */
+@media(max-width:600px) {
+  .wrap > #view-area[data-active-view]:not([hidden]) button:not([hidden]):not(:where(
+    .acct-filter-btn,.btn-link,.btn-link-blue,.btn-close-icon,.editor-close,.btn-move-icon,
+    [role="switch"],[role="dialog"] button,.editor-overlay button,.settings-overlay button
+  )) {
+    box-sizing:border-box;position:relative;isolation:isolate;
+    height:32px;min-height:32px;padding:2px 8px;gap:4px;
+    border:1px solid transparent;border-radius:var(--ui-command-radius);
+    font:600 max(9px,calc(var(--mobile-control-type) - 1px))/1.15 var(--font-ui);
+    color:var(--pf-tab-btn-text,var(--text));background:transparent;box-shadow:none;
+    text-align:center;white-space:nowrap;
+  }
+  .wrap > #view-area[data-active-view]:not([hidden]) button:not([hidden]):not(:where(
+    .acct-filter-btn,.btn-link,.btn-link-blue,.btn-close-icon,.editor-close,.btn-move-icon,
+    [role="switch"],[role="dialog"] button,.editor-overlay button,.settings-overlay button
+  ))::before {
+    content:"";position:absolute;inset:3px 4px;z-index:-1;pointer-events:none;
+    background:var(--pf-tab-btn-bg,var(--s2));
+    border:1px solid var(--pf-tab-btn-edge,var(--ui-edge));
+    border-radius:var(--ui-command-radius);
+  }
+  #view-area[data-active-view] button:is(
+    .btn-purple-sm,.btn-amber-sm,.btn-amber,.btn-apply,.btn-gold,.hist-query-btn,.active,.is-active,
+    [aria-pressed="true"],[aria-selected="true"]
+  ) {
+    --pf-tab-btn-text:var(--gold);--pf-tab-btn-bg:var(--ui-selected-bg);--pf-tab-btn-edge:var(--ui-selected-edge);
+  }
+  #view-area[data-active-view] button:is(.btn-sm-purple,.btn-buy-sm,.btn-buy-lg,.btn-add-green) {
+    --pf-tab-btn-text:var(--green-lt);--pf-tab-btn-bg:var(--c-green-08);--pf-tab-btn-edge:var(--c-green3-30);
+  }
+  #view-area[data-active-view] button:is(.btn-sell,.btn-sell-sm,.btn-sell-lg,.btn-danger,.btn-danger-lg,.btn-danger-ghost,.btn-del-sm) {
+    --pf-tab-btn-text:var(--red-lt);--pf-tab-btn-bg:var(--c-red-08);--pf-tab-btn-edge:var(--c-red-35);
+  }
+  #view-area[data-active-view] :is(.hist-mode-controls button,.hist-benchmark-options .hist-bench-btn,.acct-type-filter-options .f-btn) {
+    height:32px;min-height:32px;padding-block:2px;
+  }
+  #view-area[data-active-view] .acct-filter-track :is(.acct-filter-btn,.acct-filter-name,.acct-filter-type) {
+    font-size:max(9px,calc(var(--mobile-control-type) - 1px));
+  }
+  #view-area[data-active-view] .acct-filter-track .acct-filter-btn:is(.active,[aria-pressed="true"])::before {
+    inset-block:3px;
   }
 }
 
