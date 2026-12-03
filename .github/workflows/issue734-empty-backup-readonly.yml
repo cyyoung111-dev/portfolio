@@ -4,7 +4,7 @@ on:
     paths: ['scripts/empty-backup-9318-inventory.mjs', '.github/workflows/issue734-empty-backup-readonly.yml']
   push:
     branches: [main]
-    paths: ['.github/workflows/issue734-empty-backup-readonly.yml']
+    paths: ['scripts/empty-backup-9318-inventory.mjs', '.github/workflows/issue734-empty-backup-readonly.yml']
   workflow_dispatch:
 permissions:
   contents: read

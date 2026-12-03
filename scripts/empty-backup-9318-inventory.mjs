@@ -39,8 +39,11 @@ export function classify(p,now){
 function idleGate(p){const g=p?.writerGate;guard(p?.status==='ok'&&p?.gasVersion==='9.318'&&g?.mode==='OPEN'&&g.activeCount===0&&g.repairAuthorized===false&&g.timeoutRetirementCandidates===0&&
  Array.isArray(g.activeOwners)&&!g.activeOwners.length,'WRITER_GATE_UNVERIFIED');return g;}
 function idleStatus(p){
- const a=p?.automation, c=a?.portfolioClose??a?.closeRun, stage=c?.stage;
- guard(p?.status==='ok'&&p.gasVersion==='9.318'&&a?.gasVersion==='9.318'&&typeof stage==='string','AUTOMATION_SCHEMA');
+ // closeRun owns the normalized stage; portfolioClose is a separate receipt.
+ const a=p?.automation, stage=a?.closeRun?.stage??a?.portfolioClose?.stage;
+ guard(p?.status==='ok','AUTOMATION_RESPONSE');
+ guard(p.gasVersion==='9.318'&&a?.gasVersion==='9.318','AUTOMATION_VERSION');
+ guard(typeof stage==='string'&&stage.length>0,'AUTOMATION_STAGE_MISSING');
  guard(!['PRICE','FUND','RUNNING','START','STARTED','IN_PROGRESS','FUND_PENDING','BACKUP','SNAPSHOT','NAV_WRITE','RETRYING'].includes(stage)&&
  !['IN_PROGRESS','RUNNING','START','STARTED','RETRYING'].includes(a?.fundAttempt?.state),'AUTOMATION_BUSY');
  return JSON.stringify([stage,a?.fundAttempt?.state??null]);
@@ -87,7 +90,7 @@ async function test(){
   assert.equal(classify(wrap({...row,...change}),now).counts.candidate,0);
  }
  const gate={status:'ok',gasVersion:'9.318',writerGate:{mode:'OPEN',activeCount:0,activeOwners:[],repairAuthorized:false,timeoutRetirementCandidates:0,finished:7}};
- const auto={status:'ok',gasVersion:'9.318',automation:{gasVersion:'9.318',portfolioClose:{stage:'COMPLETE'}}};
+ const auto={status:'ok',gasVersion:'9.318',automation:{gasVersion:'9.318',closeRun:{stage:'COMPLETE'},portfolioClose:{priceOk:true}}};
  const cfg={url:'https://script.google.com/macros/s/fixture/exec',token:'test-not-live-token',now};
  const called=[];
  const transport=async(_url,opts)=>{const a=(opts.body??new URL(_url).searchParams).get('action');called.push(a);return {ok:true,json:async()=>a==='getWriterGateStatus'?gate:a==='getAutomationStatus'?auto:wrap(row)}};
