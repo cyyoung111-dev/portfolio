@@ -221,8 +221,7 @@ function auditStableToolbar(d,c) {
   const resetBox=reset.getBoundingClientRect(),exportBox=sel('btn-export-data').getBoundingClientRect();
   const menuButtons=[...extra.querySelectorAll('button'),...utilities.querySelectorAll('button')];
   const controlLabels=[sel('quickFetchBtn').querySelector('span'),
-    sel('btn-price-lookup-toggle').querySelector('span'),...tabs,...extra.querySelectorAll('button'),
-    ...utilities.querySelectorAll('button span')];
+    sel('btn-price-lookup-toggle').querySelector('span'),...tabs];
   if(Math.abs(extraBox.bottom-toolsBox.top)>1||Math.abs(extraBox.width-toolsBox.width)>1||
      utilities.scrollWidth>utilities.clientWidth+1||resetBox.left<=exportBox.right+4||
      menuButtons.some(btn=>Math.abs(btn.getBoundingClientRect().height-32)>1||btn.scrollWidth>btn.clientWidth+1)||
@@ -236,11 +235,23 @@ function auditStableToolbar(d,c) {
   const menuStyle=['color','backgroundColor','borderTopColor','borderTopWidth','borderRadius',
     'fontSize','fontWeight','lineHeight','letterSpacing','textAlign','height'];
   const managed=[...utilities.querySelectorAll('button')];
+  const disclosure=sel('btn-asset-summary-more');
+  const disclosureStyle=w.getComputedStyle(disclosure);
+  const faceStyle=['backgroundColor','borderTopColor','borderTopWidth','borderRadius','top','bottom','left','right'];
+  const disclosureFace=w.getComputedStyle(disclosure,'::before');
+  if(!menuButtons.every(e=>{
+    const face=w.getComputedStyle(e,'::before');
+    const width=e.getBoundingClientRect().width;
+    return Math.abs(e.getBoundingClientRect().height-2-parseFloat(face.top)-parseFloat(face.bottom)-24)<.5&&
+      width>=32&&face.pointerEvents==='none'&&w.getComputedStyle(e).fontSize===disclosureStyle.fontSize&&
+      faceStyle.every(k=>(e===reset&&k==='borderTopColor')||face[k]===disclosureFace[k]);
+   }))
+   failures.push({role:'more buttons match the compact 24px disclosure face without shrinking targets'});
   if(!managed.filter(e=>e!==reset).every(e=>{
     const box=w.getComputedStyle(e),label=w.getComputedStyle(e.querySelector('span'));
     return menuStyle.every(k=>normal[k]===box[k])&&label.color===normal.color&&label.fontWeight===normal.fontWeight;
    })||managed.some(e=>w.getComputedStyle(e.querySelector('svg')).display!=='none')||
-   w.getComputedStyle(reset).color===normal.color||w.getComputedStyle(reset).borderTopColor===normal.borderTopColor)
+   w.getComputedStyle(reset).color===normal.color||w.getComputedStyle(reset,'::before').borderTopColor===disclosureFace.borderTopColor)
    failures.push({role:'navigation and utilities share one button style while reset stays distinct',
     styles:[labelButton,...managed].map(e=>menuStyle.map(k=>w.getComputedStyle(e)[k]))});
   compactMore.click();

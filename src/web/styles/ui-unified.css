@@ -1782,33 +1782,27 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   .action-bar.toolbar-stable #toolbar-utilities .toolbar-btn {
     box-sizing:border-box;width:100%;min-width:0;height:32px;min-height:32px;
     display:inline-flex;align-items:center;justify-content:center;padding:2px 4px;
-    font-size:var(--mobile-control-type);font-weight:550;line-height:1.2;
+    line-height:1.2;
     letter-spacing:0;text-align:center;white-space:nowrap;
-    color:var(--text);background:var(--s2);border:1px solid var(--ui-edge);
+    color:var(--text);border:1px solid transparent;
     border-radius:var(--ui-command-radius);box-shadow:none;
   }
   .action-bar.toolbar-stable #toolbar-utilities .toolbar-btn > span {
     font:inherit;color:inherit;
   }
   .action-bar.toolbar-stable #toolbar-utilities .toolbar-btn > svg {display:none}
-  #mobileNav .mobile-view-extra .mobile-view-button[aria-pressed="true"] {font-weight:700}
-  @media(hover:hover) {
-    #mobileNav .mobile-view-extra .mobile-view-button:hover:not([aria-pressed="true"]),
-    .action-bar.toolbar-stable #toolbar-utilities .toolbar-btn:hover:not(:disabled) {
-      background:var(--ui-hover);border-color:var(--ui-selected-edge);
-    }
-  }
   .action-bar.toolbar-stable #toolbar-utilities #btn-open-reset-dialog {
     width:auto;min-width:0;min-inline-size:0;justify-self:end;
     padding-inline:8px;margin-inline-start:6px;
-    color:var(--red-lt);border-color:var(--c-red-35);
+    color:var(--red-lt);
   }
 }
 
-/* The summary controls are secondary to the headline and sync controls.
-   Let the disclosure look 24px tall without shrinking its 32px target. */
+/* Secondary controls share a 24px face without shrinking their 32px targets. */
 @media(max-width:600px) {
-  .wrap > .hdr > :is(#dateBadge,#btn-asset-summary-more) {
+  .wrap > .hdr > :is(#dateBadge,#btn-asset-summary-more),
+  #mobileNav .mobile-view-extra .mobile-view-button,
+  .action-bar.toolbar-stable #toolbar-utilities .toolbar-btn {
     font-size:max(9px,calc(var(--mobile-control-type) - 1px));
     font-weight:600;
   }
@@ -1821,14 +1815,29 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
     padding-inline:9px;gap:6px;justify-content:center;
     background:transparent;border-color:transparent;
   }
-  .wrap > .hdr > #btn-asset-summary-more::before {
+  #mobileNav .mobile-view-extra .mobile-view-button,
+  .action-bar.toolbar-stable #toolbar-utilities .toolbar-btn {
+    position:relative;isolation:isolate;background:transparent;border-color:transparent;
+  }
+  .wrap > .hdr > #btn-asset-summary-more::before,
+  #mobileNav .mobile-view-extra .mobile-view-button::before,
+  .action-bar.toolbar-stable #toolbar-utilities .toolbar-btn::before {
     content:"";position:absolute;inset:3px 4px;z-index:-1;pointer-events:none;
     background:var(--s2);border:1px solid var(--ui-edge);
     border-radius:var(--ui-command-radius);
   }
   .wrap > .hdr > #btn-asset-summary-more::after {inline-size:5px;block-size:5px}
+  #mobileNav .mobile-view-extra .mobile-view-button[aria-pressed="true"] {font-weight:700}
+  #mobileNav .mobile-view-extra .mobile-view-button[aria-pressed="true"]::before {
+    background:var(--ui-selected-bg);border-block-end:2px solid var(--gold);
+  }
+  .action-bar.toolbar-stable #toolbar-utilities #btn-open-reset-dialog::before {border-color:var(--c-red-35)}
   @media(hover:hover) {
-    .wrap > .hdr > #btn-asset-summary-more:hover::before {background:var(--ui-hover)}
+    .wrap > .hdr > #btn-asset-summary-more:hover::before,
+    #mobileNav .mobile-view-extra .mobile-view-button:hover:not([aria-pressed="true"])::before,
+    .action-bar.toolbar-stable #toolbar-utilities .toolbar-btn:hover:not(:disabled)::before {
+      background:var(--ui-hover);
+    }
   }
 }
 
