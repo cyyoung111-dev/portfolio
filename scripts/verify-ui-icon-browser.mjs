@@ -518,6 +518,59 @@ function auditStatusTypography(d,c,divMarkup,syncMarkup,fixtures,dialogs) {
  return {ok:errors.length===0,checks,errors:errors.slice(0,24)};
 }
 
+/* Compare targeted phone typography with the same shell without the new
+   spacing rules. Keep controls, table type, PC and user font choices intact. */
+function auditPhoneTypography(d,c,themes) {
+ if(!c.unified)return {ok:true};
+ const html=d.documentElement,w=d.defaultView,host=d.getElementById('view-area');
+ const label=d.getElementById('price-updated-label');
+ const prior=[html.dataset.themeMode,html.dataset.uiFontSize,html.getAttribute('style'),host.innerHTML,host.dataset.activeView,label.innerHTML];
+ const sheet=d.styleSheets[0],ruleIndex=sheet.cssRules.length-1,phoneRule=sheet.cssRules[ruleIndex].cssText;
+ if(!phoneRule.includes('calc(var(--type-caption) - 1px)'))return {ok:false,reason:'missing phone typography'};
+ host.dataset.activeView='acct';
+ host.innerHTML='<div class="acct-filter-controls"><div class="acct-filter-group"></div><div class="acct-type-filter-group"></div></div><div class="tbl-wrap"><table><tbody><tr><td>테스트 종목</td></tr></tbody></table></div>';
+ label.innerHTML='<div class="price-status-note">↩ 요청일 2026.12.03 데이터 없음 · 2026.12.02 사용</div>';
+ const nodes=['.hdr h1','#s-total','#quickFetchBtn','#mobileNav .mobile-view-button','.price-status-note','td','.action-bar','.acct-filter-controls']
+  .map(sel=>d.querySelector(sel));
+ const measure=()=>nodes.map(e=>{
+  if(!e)return null;
+  const s=w.getComputedStyle(e),b=e.getBoundingClientRect();
+  return {font:parseFloat(s.fontSize),height:b.height,width:b.width,top:b.top,margin:parseFloat(s.marginBottom)};
+ });
+ const failures=[];
+ for(const theme of ['light','ocean']){
+  html.dataset.themeMode=themes[theme].mode;
+  for(const [key,value] of Object.entries(themes[theme].vars))html.style.setProperty(key,value);
+  let smallest=0;
+  for(const size of [undefined,'8','12']){
+   if(size)html.dataset.uiFontSize=size;else delete html.dataset.uiFontSize;
+   const after=measure();
+   sheet.deleteRule(ruleIndex);
+   const before=measure();
+   sheet.insertRule(phoneRule,ruleIndex);
+   const mismatch=after.some((r,i)=>JSON.stringify(r)!==JSON.stringify(before[i]));
+   if(c.width>600){if(mismatch)failures.push({theme,size,role:'desktop unaffected'});continue}
+   const scale=after[0].font;
+   if(size==='8')smallest=scale;
+   const shrink=[0,1,2,3,4].every(i=>after[i].font<=before[i].font+.01)
+    &&before[0].font-scale>=1.9&&before[1].font-after[1].font>=.9;
+   const reducedCaption=size||[2,3,4].every(i=>after[i].font<before[i].font);
+   const controls=[2,3].every(i=>after[i].height===before[i].height&&after[i].width===before[i].width);
+   const fits=[2,3,4].every(i=>nodes[i].scrollWidth<=nodes[i].clientWidth+1&&nodes[i].scrollHeight<=nodes[i].clientHeight+1);
+   const keptTable=after[5].font===before[5].font;
+   const spaces=after[6].margin<before[6].margin&&after[7].margin<before[7].margin&&after[5].top<before[5].top;
+   if(!shrink||!reducedCaption||!controls||!fits||!keptTable||!spaces||(size==='12'&&scale<=smallest))
+    failures.push({theme,size,shrink,reducedCaption,controls,fits,keptTable,spaces,after,before});
+  }
+ }
+ for(const [key,value] of [['themeMode',prior[0]],['uiFontSize',prior[1]]]){
+  if(value===undefined)delete html.dataset[key];else html.dataset[key]=value;
+ }
+ if(prior[2]==null)html.removeAttribute('style');else html.setAttribute('style',prior[2]);
+ host.innerHTML=prior[3];host.dataset.activeView=prior[4];label.innerHTML=prior[5];
+ return {ok:!failures.length,failures};
+}
+
 function auditWarningContrast(d,c,themes) {
  if(!c.unified)return {ok:true,samples:[]};
  const w=d.defaultView,html=d.documentElement;
@@ -564,6 +617,7 @@ try{
  'const auditCompactDetails='+auditCompactDetails.toString()+';'+
  'const auditViewMatrix='+auditViewMatrix.toString()+';'+
  'const auditStatusTypography='+auditStatusTypography.toString()+';'+
+ 'const auditPhoneTypography='+auditPhoneTypography.toString()+';'+
  'const auditWarningContrast='+auditWarningContrast.toString()+';const warningThemes='+JSON.stringify(warningThemes)+';'+
  'const divStatusMarkup='+JSON.stringify(divStatusMarkup).replace(/</g,'\\u003c')+';const syncMarkup='+JSON.stringify(syncMarkup).replace(/</g,'\\u003c')+';'+
  'const wholeViewFixtures='+JSON.stringify(wholeViewFixtures).replace(/</g,'\\u003c')+';const dialogFixtures='+JSON.stringify(dialogFixtures).replace(/</g,'\\u003c')+';'+
@@ -579,9 +633,9 @@ try{
  'const detail=auditCompactDetails(d,c,acctMarkup,planMarkup);'+
  'const matrix=auditViewMatrix(d,c,wholeViewFixtures,dialogFixtures);'+
  'const feedback=auditStatusTypography(d,c,divStatusMarkup,syncMarkup,wholeViewFixtures,dialogFixtures);'+
- 'const warning=auditWarningContrast(d,c,warningThemes);'+
- 'const ok=warning.ok&&feedback.ok&&matrix.ok&&detail.ok&&toolbar.ok&&controls.ok&&icons.length===9&&boxes.every(b=>b.w>=12&&b.w<=20&&b.h>=12&&b.h<=20)&&cards.length===6&&cards.every((h,i)=>(compact&&i>=4)?h===0:h>0&&h<=200)&&header<=120&&title<=60;'+
- 'results.push({width:c.width,unified:c.unified,ok,boxes,maxCard:Math.max(...cards),header,title,controls,toolbar,detail,matrix,feedback,warning});'+
+ 'const warning=auditWarningContrast(d,c,warningThemes);const phone=auditPhoneTypography(d,c,warningThemes);'+
+ 'const ok=phone.ok&&warning.ok&&feedback.ok&&matrix.ok&&detail.ok&&toolbar.ok&&controls.ok&&icons.length===9&&boxes.every(b=>b.w>=12&&b.w<=20&&b.h>=12&&b.h<=20)&&cards.length===6&&cards.every((h,i)=>(compact&&i>=4)?h===0:h>0&&h<=200)&&header<=120&&title<=60;'+
+ 'results.push({width:c.width,unified:c.unified,ok,boxes,maxCard:Math.max(...cards),header,title,controls,toolbar,detail,matrix,feedback,warning,phone});'+
  '}catch(e){results.push({width:c.width,unified:c.unified,ok:false,error:String(e)});}'+
  'if(++done===cases.length)document.getElementById("result").textContent=JSON.stringify(results);};'+
  'f.srcdoc=c.html;document.body.appendChild(f);}</script>';

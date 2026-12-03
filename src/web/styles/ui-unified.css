@@ -1686,3 +1686,24 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
     background:transparent;border-color:transparent;
   }
 }
+
+/* Phone typography: compact the entry, not the table or tap targets. */
+@media(max-width:600px) {
+  .wrap > .hdr {margin-bottom:5px;padding-block:2px;gap:4px}
+  .wrap > .hdr h1 {font-size:var(--type-title)}
+  .wrap #sum-row-1 :is(.sc.c1,.sc.c3) .val {font-size:var(--type-value)}
+  .wrap #sum-row-1 .sc {padding-block:5px}
+
+  .action-bar.toolbar-stable {margin-bottom:8px;gap:4px}
+  .action-bar.toolbar-stable .action-update-card > :is(#quickFetchBtn,#quickPriceBtn),
+  #mobileNav .mobile-view-button {
+    font-size:max(10px,calc(var(--type-caption) - 1px));
+  }
+  .action-bar.toolbar-stable #price-updated-label .price-status-note {
+    font-size:max(11px,calc(var(--type-caption) - 1px));
+    line-height:1.35;
+  }
+  #view-area[data-active-view="acct"] .acct-filter-controls {margin-bottom:5px}
+  #view-area[data-active-view="acct"] :is(.acct-filter-group,.acct-type-filter-group) {gap:2px}
+  #view-area[data-active-view="acct"] .acct-type-filter-group {margin-top:4px}
+}
