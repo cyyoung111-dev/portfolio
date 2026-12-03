@@ -40,7 +40,11 @@ function row(trades) {
 }
 const first=buy(1,100,1300);
 assert.equal(row([first]).priceUnverified,true,'latest live FX cannot substitute dated valuation evidence');
-assert.equal(rows[0].evalAmt,130000,'USD never displayed as KRW if dated FX is missing');
+assert.equal(rows[0].evalAmt,130000,'legacy fallback stays internal if dated FX is missing');
+assert.deepEqual(plain(rows[0].usdAmounts),{acquisition:100,evaluation:null,krwAcquisition:130000,krwEvaluation:null});
+apply({quote,quoteDate:fxDay,targetUrl:target,generation:1});
+assert.deepEqual(plain(row([first]).usdAmounts),{acquisition:100,evaluation:110,krwAcquisition:130000,krwEvaluation:null});
+assert.equal(rows[0].usdEffects,null,'a dated USD quote without FX can qualify USD only');
 assert.equal(ctx._applyPortfolioUsdValuationQuotes({__portfolioUsdValuation:{VOO:mark}}),true);
 assert.equal(apply(mark),false,'same evidence should not trigger a full redraw');
 assert.equal(row([first]).evalAmt,154000);
@@ -49,8 +53,9 @@ assert.equal(rows[0].usdEffects.price,13000);
 assert.equal(rows[0].usdEffects.fx,11000);
 ctx.renderMergeView(area);
 assert.match(area.innerHTML,/손익 상세/);
-assert.match(area.innerHTML,/주가 효과 \+13,000원 \/ 환율 효과 \+11,000원/);
-assert.match(area.innerHTML,/환율일 2026-12-02/);
+assert.match(area.innerHTML,/주가 효과 <strong class="currency-amount currency-up">\+13,000원/);
+assert.match(area.innerHTML,/환율 평가손익 <strong class="currency-amount currency-up">\+11,000원/);
+assert.match(area.innerHTML,/환율 기준일 2026-12-02/);
 ctx.toggleMergeDetail('merge-detail-0');
 assert.equal(aria,'true');
 ctx.toggleMergeDetail('merge-detail-0');
@@ -66,6 +71,11 @@ assert.equal(rawHoldings[0].usdCost,100);
 assert.doesNotMatch(JSON.stringify(rawHoldings),/usdCost/,'derived USD basis cannot be persisted');
 const bad = {...first, fxRateAtBuy:undefined};
 assert.equal(row([bad,buy(1,100,1300)]).usdEffects,null);
+assert.equal(rows[0].usdAmounts.acquisition,200,'USD principal does not rely on a buy-time exchange rate');
+const missingBasis = {...bad,priceRaw:undefined};
+assert.equal(row([missingBasis]).usdAmounts.acquisition,null);
+assert.equal(rows[0].usdAmounts.evaluation,110);
+assert.equal(rows[0].usdAmounts.krwEvaluation,154000);
 assert.equal(row([bad,sell(1),first]).usdEffects.price,13000);
 target='sheet-b';
 assert.equal(row([first]).usdEffects,null,'connection change never reuses the prior workbook’s evidence');
@@ -73,24 +83,86 @@ target='sheet-a';
 assert.equal(apply(null),true);
 row([first]);
 ctx.renderMergeView(area);
-assert.match(area.innerHTML,/평가 확인 대기/);
-assert.doesNotMatch(area.innerHTML,/환율 효과 \+11,000원/);
+assert.match(area.innerHTML,/일부 근거 미확인/);
+assert.doesNotMatch(area.innerHTML,/\+11,000원/);
 console.log('USD valuation display: official dated FX input, independent currency attribution, partial sales, splits, stale/absent FX and real merge renderer PASS.');
 
+const fixtures=[
+ {code:'VOO',name:'VOO',qty:1,buy:100,quote:110,fx:1300,currency:'USD',market:'US'},
+ {code:'AAPL',name:'애플',qty:2,buy:200,quote:190,fx:1350,currency:'USD',market:'US'},
+ {code:'QQQ',name:'QQQ',qty:1,buy:400,quote:410,fx:1350,currency:'USD',market:'US'},
+ {code:'005930',name:'삼성전자',qty:5,buy:96000,quote:100000,fx:1,currency:'KRW',market:'KR'},
+];
+ctx.getEP=n=>fixtures.find(r=>r.name===n);
+ctx.getEPByCode=code=>fixtures.find(r=>r.code===code);
+ctx.getEPType=(r,t)=>r?.assetType||t||'주식';
+ctx.getCode=n=>ctx.getEP(n)?.code||'';
+ctx.savedPrices=Object.fromEntries(fixtures.map(r=>[r.code,r.quote]));
+ctx._applyPortfolioUsdValuationQuotes({__portfolioUsdValuation:Object.fromEntries(
+ fixtures.filter(r=>r.currency==='USD').map(r=>[r.code,{...mark,quote:r.quote}]))});
+row(fixtures.map(r=>({acct,code:r.code,name:r.name,qty:r.qty,date:day,tradeType:'buy',price:r.buy*r.fx,
+ ...(r.currency==='USD'?{priceRaw:r.buy,fxRateAtBuy:r.fx}:{})})));
+assert.deepEqual(plain(ctx._portfolioCurrencyMetrics(rows,'KRW')),
+ {acquisition:1690000,evaluation:1760000,pnl:70000,pct:70000/1690000*100});
+const us=rows.filter(r=>r.currency==='USD');
+assert.deepEqual(plain(ctx._portfolioCurrencyMetrics(us,'USD')),{acquisition:900,evaluation:900,pnl:0,pct:0});
+const usKrw=ctx._portfolioCurrencyMetrics(us,'KRW');
+assert.equal(usKrw.evaluation,1260000);
+assert.deepEqual(plain(ctx._portfolioCurrencyEffects(us,usKrw)),{price:-500,fx:50500});
+ctx.renderMergeView(area);
+assert.match(area.innerHTML,/1,760,000원/);
+assert.match(area.innerHTML,/\+70,000원/);
+assert.match(area.innerHTML,/국내·원화 항목 손익[^]*?\+20,000원/);
+assert.match(area.innerHTML,/미국 주가 효과[^]*?−500원/);
+assert.match(area.innerHTML,/\+50,500원/);
+assert.match(area.innerHTML,/\$900\.00/);
+assert.match(area.innerHTML,/\$0\.00/);
+assert.equal([...area.innerHTML.matchAll(/>전체 통합 · 원화</g)].length,1);
+const combinedMarkup=area.innerHTML;
+
+const missingRate={...mark,quote:110,rate:undefined,date:undefined};
+apply(missingRate);
+ctx.recomputeRows();
+const partialUs=rows.filter(r=>r.currency==='USD');
+assert.equal(ctx._portfolioCurrencyMetrics(partialUs,'USD').evaluation,900);
+assert.equal(ctx._portfolioCurrencyMetrics(partialUs,'KRW').evaluation,null);
+assert.equal(ctx._portfolioCurrencyMetrics(rows,'KRW').pnl,null);
+assert.equal(ctx._portfolioCurrencyEffects(partialUs,ctx._portfolioCurrencyMetrics(partialUs,'KRW')).fx,null);
+ctx.renderMergeView(area);
+assert.match(area.innerHTML,/\$900\.00/);
+assert.doesNotMatch(area.innerHTML,/1,760,000원|\+50,500원/);
+assert.match(area.innerHTML,/미확인/);
+
+const many=Array.from({length:39},()=>({...us[0]}));
+assert.equal(ctx._portfolioCurrencyMetrics(many,'USD').evaluation,39*110);
+assert.equal(ctx._portfolioCurrencyMetrics(many,'KRW').evaluation,39*154000);
+rows.splice(0,rows.length,rows.find(r=>r.currency==='KRW'));
+ctx.renderMergeView(area);
+assert.match(area.innerHTML,/🔀 종목별 합산/);
+assert.doesNotMatch(area.innerHTML,/currency-desktop|통합 손익 상세/);
+console.log('39-position rollups and three US tickers + domestic combined portfolio PASS; no duplicate conversions or zero substitutions.');
+
 if (process.env.USD_PREVIEW_HTML) {
-  apply(mark);
-  row([first]);
-  ctx.renderMergeView(area);
   const index = fs.readFileSync('src/web/index.html','utf8');
   const css = [...index.matchAll(/<link rel="stylesheet" href="(styles\/[^"?]+)(?:\?[^"]*)?">/g)]
     .map(([,file])=>fs.readFileSync('src/web/'+file,'utf8')).join('\n');
-  fs.writeFileSync(process.env.USD_PREVIEW_HTML, `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}
-    body{margin:0;font-family:"Noto Sans CJK KR",sans-serif}.preview-title{padding:18px 14px 12px}.preview-title h1{font-size:19px;margin:0 0 5px}.preview-title p{font-size:12px;margin:0;color:var(--muted)}</style>
-    <body><main class="wrap" style="padding:0 10px"><header class="preview-title"><h1>미국 ETF · 원화 손익</h1><p>가상 거래 · 모바일 미리보기 (운영 미반영)</p></header>
-    <div id="view-area" data-active-view="merge">${area.innerHTML}</div></main>
-    <script>document.querySelector('[aria-controls="merge-detail-0"]').addEventListener('click',()=>{
-      const el=document.getElementById('merge-detail-0');
-      el.style.display=el.style.display==='none'?'table-row':'none';
-      document.querySelector('[aria-controls="merge-detail-0"]').setAttribute('aria-expanded',String(el.style.display==='table-row'));
-    });document.querySelector('[aria-controls="merge-detail-0"]').click();</script></body></html>`);
+  fs.writeFileSync(process.env.USD_PREVIEW_HTML, `<!doctype html><html lang="ko" data-ui-font-size="9"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style>
+  <body><main class="wrap"><div id="view-area" data-active-view="merge">${combinedMarkup}</div></main>
+  <script>
+  const integrated=document.querySelector('.currency-integrated-detail'); integrated.querySelector('summary').click();
+  const desktop=document.querySelector('.currency-desktop'),mobile=document.querySelector('.currency-mobile');
+  const effect=desktop.querySelector('.currency-effect-col'),toggle=desktop.querySelector('input');
+  const visible=x=>getComputedStyle(x).display!=='none';
+  if (visible(desktop)) {
+    if (!visible(effect)) throw Error('desktop effects unexpectedly hidden');
+    toggle.click(); if (visible(effect)) throw Error('desktop effects toggle failed');
+    toggle.click(); if (!visible(effect)) throw Error('desktop effects restore failed');
+  } else {
+    if (!visible(mobile)) throw Error('mobile positions missing');
+    const first=Array.from(mobile.querySelectorAll('.currency-position')).find(el=>el.querySelector('summary').textContent.includes('VOO'));
+    first.querySelector('summary').click(); if (!first.open) throw Error('mobile detail toggle failed');
+  }
+  if(!integrated.open) throw Error('integrated details did not expand');
+  document.documentElement.dataset.usdLayoutProof = visible(desktop) ? 'desktop-ok' : 'mobile-ok';
+  </script></body></html>`);
 }

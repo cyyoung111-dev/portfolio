@@ -378,7 +378,8 @@ async function _fetchFromGsheetInner(dateStr, options) {
       const hasDatedQuote = Number.isFinite(quote) && quote > 0
         && /^\d{4}-\d{2}-\d{2}$/.test(quoteDate) && quoteDate <= dateStr
         && quoteDate >= _kstDateOffset(dateStr,-7);
-      usdValuation[code] = usdFx && hasDatedQuote ? {...usdFx, quote, quoteDate, targetUrl, generation} : null;
+      // A dated USD quote can support USD-only valuation even without FX.
+      usdValuation[code] = hasDatedQuote ? {...usdFx, quote, quoteDate, targetUrl, generation} : null;
     }
     Object.defineProperties(results, {
       __portfolioUsdValuation: {value:usdValuation},
