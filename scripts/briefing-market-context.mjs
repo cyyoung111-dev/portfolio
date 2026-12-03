@@ -22,7 +22,7 @@ export function morningMarketContext({sessionDate,spx,sox,vix,fx,fxDate}={}){
  const fxHint=won?' 원·달러 '+pct(won.move)+' ['+fxDate+']도 확인.':'';
  const outlook=up?'투자판단: 장초반 국내 반도체·상승 종목 수가 함께 늘면 강세 시나리오. 원·달러 급등이나 상승폭 반납 시 재평가.'
   :down?'투자판단: 장초반 외국인 매도와 원·달러 상승이 겹치면 약세 시나리오. 매도 완화와 반도체 반등 시 재평가.'
-   :'투자판단: 장초반 코스피200·반도체·외국인 수급을 확인한 뒤 방향 판단.';
+   :'투자판단: 개장 후 반도체 강세·외국인 매수 동반 시 반등 가능. 원화 약세·순매도 동반 시 하락 위험.';
  return {reason,outlook:outlook+fxHint};
 }
 const flowText=(n)=>Number.isFinite(n)?(n<0?'−':'+')+
@@ -44,6 +44,6 @@ export function closeMarketContext({date,kospi,kosdaq,verifiedFlows,verifiedFutu
  const next='다음 장(조건부): '+(strong
    ?'미국 기술주 강세와 원·달러 안정이 동행하면 국내 강세 지속 가능. 반대면 재평가.'
    :weak?'미국 기술주 약세와 원·달러 상승이 겹치면 국내 약세 지속 가능. 둘이 완화되면 재평가.'
-    :'미국 기술주·원/달러·외국인 수급이 같은 방향으로 움직이는지 확인.');
+    :'미국 기술주 강세·원화 안정 시 반등 가능. 기술주 약세·외국인 매도 동반 시 하락 위험.');
  return {reason,outlook:next+(es&&nq?' 장후 지연 선물 참고: '+samples([es,nq])+'.':'')};
 }

@@ -12,11 +12,11 @@ assert.match(morningMarketContext({sessionDate:date,spx:row(-1),sox:row(-2),vix:
 const partial=morningMarketContext({sessionDate:date,spx:row(0.5),sox:row(4,y),vix:row(Infinity)});
 assert.match(partial.reason,/비교 지표가 부족/);
 assert.doesNotMatch(partial.reason,/\+4|Infinity/);
-assert.match(partial.outlook,/확인한 뒤 방향 판단/);
+assert.match(partial.outlook,/반등 가능.*하락 위험/);
 const close=closeMarketContext({date,kospi:row(-0.11),kosdaq:row(0.42),
  verifiedFlows:{date,provisional:true,markets:[{date,market:'KOSPI',foreignKrw:-1200000000,institutionKrw:500000000}]}});
 assert.match(close.reason,/KOSPI −0\.11%.*KOSDAQ \+0\.42%.*엇갈림.*잠정 순매수 외국인 −12억 원\/기관 \+5억 원/);
-assert.match(close.outlook,/다음 장\(조건부\)/);
+assert.match(close.outlook,/다음 장\(조건부\).*반등 가능.*하락 위험/);
 const noFlow=closeMarketContext({date,kospi:row(1),kosdaq:row(2),
  verifiedFlows:{date:y,provisional:true,markets:[{date:y,market:'KOSPI',foreignKrw:1200000000,institutionKrw:500000000}]}});
 assert.doesNotMatch(noFlow.reason,/순매수|12억/);
