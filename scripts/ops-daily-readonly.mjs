@@ -7,7 +7,7 @@ import {appendFileSync} from 'node:fs';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
 import {verifyLateScheduledMorningSent} from './telegram-morning-late-sent-readonly.mjs';
 import {verifyLateCloseSent} from './telegram-close-late-verdict.mjs';
-import {auditKbNavPostflight,auditHanwhaNavPostflight,safeNavPostflightFailureReason} from './audit-kb-nav-postflight-readonly.mjs';
+import {auditKbNavPostflight,auditHanwhaNavPostflight,expectedKbOfficialReferenceDate,safeNavPostflightFailureReason} from './audit-kb-nav-postflight-readonly.mjs';
 import {runBackfillStatus} from './diagnose-backfill-status.mjs';
 import {auditSnapshotExact} from './issue734-snapshot-exact-readonly.mjs';
 
@@ -47,6 +47,26 @@ export function verifiedPersistedClose(date,close){
   &&DAY.test(close.expectedRunDate||'')&&close.expectedRunDate<=date
   &&DAY.test(close.expectedSnapshotDate||'')&&close.expectedSnapshotDate<=date;
 }
+// Today's portfolio CLOSE and the latest completed-day NAV obligation
+// are different dates. Allow a previous reference only in the explicit
+// collector scope and only when the known calendar and official row agree.
+function navReferenceMatches(report,date,today){
+ if(report?.closeDate!==date)return false;
+ if(report.navScope!=='COMPLETED_DAYS_ONLY'){
+  return (!report.navScope||report.navScope==='CLOSE_SESSION')
+    &&report.officialReferenceDate===date;
+ }
+ const target=today===date?before(date):date;
+ if(report.asOfKst!==today||report.navTargetDate!==target
+    ||krxSessionStatus(target)==='UNKNOWN')return false;
+ const official=report.officiallyPublished===true&&report.latestPublishedDate===report.officialReferenceDate
+    &&DAY.test(report.officialReferenceDate||'')&&report.officialReferenceDate<=target
+    ? [{date:report.officialReferenceDate}] : [];
+ const expected=expectedKbOfficialReferenceDate(target,official);
+ return expected===report.officialReferenceDate
+    &&krxSessionStatus(expected)!=='UNKNOWN'
+    &&(report.officiallyPublished===false||official.length===1);
+}
 export function classifyDailyOperations({date,now,morningProof,closeProof,navRuns,navReport,hanwhaReport,navFailure,hanwhaFailure,closeStatus,snapshotEvidence}){
  if(!DAY.test(date)||krxSessionStatus(date)!=='OPEN'
     ||!(now instanceof Date)||!Number.isFinite(now.getTime())
@@ -58,10 +78,15 @@ export function classifyDailyOperations({date,now,morningProof,closeProof,navRun
  const morning=telegram(morningProof===true,isDue(now,date,490),'TRUSTED_CLAIM_AND_SENT');
  const close=telegram(closeProof===true,isDue(now,date,1080),'TRUSTED_CLAIM_AND_SENT');
  const navDue=isDue(now,date,21*60+10);
+ const today=kstClock(now).day;
+ const execution=safeStatus(typeof navRuns==='string'?navRuns:navRuns?.state);
+ const preGasBlocks=Number.isSafeInteger(navRuns?.scheduledPreGasBlocks)&&navRuns.scheduledPreGasBlocks>0
+   ?navRuns.scheduledPreGasBlocks:execution==='NAV_ADMISSION_BLOCKED'?1:0;
+ const privateFailures=Number.isSafeInteger(navRuns?.privateFailures)&&navRuns.privateFailures>0
+   ?navRuns.privateFailures:execution==='NAV_EXECUTION_FAILED'?1:0;
  const classifyFund=(report,scope,failure)=>{
-  const exact=report?.closeDate===date
-   &&report?.officialReferenceDate===date
-   &&report?.navWorkflowStatus==='NAV_DATA_VERIFIED'
+  const referenceMatches=navReferenceMatches(report,date,today);
+  const exact=referenceMatches&&report?.officiallyPublished!==false&&report?.navWorkflowStatus==='NAV_DATA_VERIFIED'
    &&report?.officialNavMatched===true
    &&report?.storedNavConfirmed===true
    &&report?.derivedConfirmed===true;
@@ -69,12 +94,12 @@ export function classifyDailyOperations({date,now,morningProof,closeProof,navRun
   // into a harmless publication delay.
   const pending=report?.navWorkflowStatus==='OFFICIAL_NAV_AWAITING_PUBLICATION'
    &&report?.officiallyPublished===false
-   &&report?.officialReferenceDate===date
-   &&report?.closeDate===date
+   &&referenceMatches
    &&report?.closeDateVerified===true
    &&report?.runStale===false&&report?.snapshotStale===false;
   return {state:exact?'PASS':!navDue?'WAITING':pending?'PUBLICATION_PENDING':'EVIDENCE_MISSING',
-   scope,verified:exact,execution:safeStatus(navRuns),...(failure?{reason:safeStatus(failure)}:{})};
+   scope,verified:exact,execution,referenceDate:referenceMatches?report.officialReferenceDate:null,
+   ...(failure?{reason:safeStatus(failure)}:{})};
  };
  const nav=classifyFund(navReport,'KB_OFFICIAL_NAV_AND_DERIVED',navFailure);
  // Never infer Hanwha from a green KB collector or from the shared close.
@@ -102,7 +127,7 @@ export function classifyDailyOperations({date,now,morningProof,closeProof,navRun
   &&['PASS','PUBLICATION_PENDING'].includes(hanwha.state)
   &&pendingStatusCompatible
   &&pendingReport.closeDate===date
-  &&pendingReport.officialReferenceDate===date
+  &&navReferenceMatches(pendingReport,date,today)
   &&pendingReport.officiallyPublished===false
   &&pendingReport.closeState==='INCOMPLETE'
   &&pendingReport.closeDateVerified===true
@@ -120,13 +145,23 @@ export function classifyDailyOperations({date,now,morningProof,closeProof,navRun
    &&snapshotEvidence.externalWriterExcludedVerified===false
    &&snapshotEvidence.exactWriterOwnerVerified===false
    &&snapshotEvidence.financialWrites===0;
+ const closeSnapshotStale=navDue&&closeStatus?.runDate===date
+  &&closeStatus.summaryRunDate===date&&closeStatus.summaryPresent===true
+  &&closeStatus.snapshotStale===true;
  const snapshot={state:snapOk?'PASS':'NOT_FULLY_AUDITED',verified:snapOk,
+  ...(!snapOk&&closeSnapshotStale?{reason:'CURRENT_CLOSE_SNAPSHOT_STALE'}:{}),
   scope:'GAS_STORED_VS_RECOMPUTED_SNAPSHOT_NOT_EXTERNAL_WRITER_OR_OFFICIAL_PRICE',
   storedRows:snapOk?snapshotEvidence.storedRows:null};
+ const navSchedule={execution,scheduledPreGasBlocks:preGasBlocks,privateFailures,
+  state:preGasBlocks===0?(['RUN_LIST_UNVERIFIED','NAV_EXECUTION_UNVERIFIED','UNVERIFIED'].includes(execution)
+   ?'SCHEDULE_EVIDENCE_UNVERIFIED':execution==='NOT_DUE'?'NOT_DUE':'NO_SCHEDULE_BLOCK_OBSERVED'):
+   nav.verified&&hanwha.verified&&nav.referenceDate===hanwha.referenceDate
+    ?'SCHEDULE_BLOCKED_NAV_DATA_RECOVERED':'SCHEDULE_BLOCKED_NAV_RECOVERY_UNVERIFIED',
+  scope:'PRE_GAS_SCHEDULE_ADMISSION_NOT_FINANCIAL_DATA'};
  const coreVerified=morning.verified&&close.verified&&nav.verified&&hanwha.verified&&savedClose.verified;
  return {kind:'PORTFOLIO_DAILY_OPERATIONS_READ_ONLY',date,
   morningTelegram:morning,closeTelegram:close,kbNav:nav,hanwhaNav:hanwha,
-  savedClose,snapshot,
+  navSchedule,savedClose,snapshot,
   overall:coreVerified?(snapOk?'CORE_AND_SNAPSHOT_INTERNAL_VERIFIED_WRITER_UNAUDITED'
     :'CORE_CHECKPOINTS_VERIFIED_SNAPSHOT_UNAUDITED'):'CORE_EVIDENCE_INCOMPLETE',
   writerOwnershipVerified:false,externalWriterExcludedVerified:false,
@@ -142,11 +177,13 @@ function acceptedNavRuns(runs,date){
   &&Number.isSafeInteger(r.id)&&Number.isFinite(Date.parse(r.created_at))
   &&kstClock(new Date(r.created_at)).day===date);
 }
-export function classifyNavRuns(runs,jobsByRunId,date){
- if(!Array.isArray(runs)||runs.length>100)return 'RUN_LIST_UNVERIFIED';
+export function classifyNavRuns(runs,jobsByRunId,date,{includeDetails=false}={}){
+ const result=(state,scheduledPreGasBlocks=0,privateFailures=0)=>includeDetails
+   ?{state,scheduledPreGasBlocks,privateFailures}:state;
+ if(!Array.isArray(runs)||runs.length>100)return result('RUN_LIST_UNVERIFIED');
  const candidates=acceptedNavRuns(runs,date);
- if(!candidates.length)return 'NO_ACCEPTED_EXECUTION_OBSERVED';
- let failing=false,completed=false,active=false,admissionBlocked=false;
+ if(!candidates.length)return result('NO_ACCEPTED_EXECUTION_OBSERVED');
+ let privateFailures=0,completed=false,active=false,scheduledPreGasBlocks=0;
  for(const run of candidates){
   if(['queued','in_progress','waiting','requested','pending'].includes(run.status)){
    active=true;continue;
@@ -163,24 +200,25 @@ export function classifyNavRuns(runs,jobsByRunId,date){
   if(mapped.every(j=>j?.status==='completed'&&j.conclusion==='success'))completed=true;
   else {
    const [kb,hanwha,post]=mapped;
-   const beforePrivateGas=job=>{
+   const beforePrivateGas=(job,writerName)=>{
     if(job?.status!=='completed'||job.conclusion!=='failure'||!Array.isArray(job.steps))return false;
     const gate=job.steps.filter(s=>s.name==='Block stale scheduled NAV starts before private GAS');
-    const writer=job.steps.filter(s=>[
-     'Collect exact KB S-T published NAV and verify import',
-     'Import exact Hanwha C-RPe NAV through shared GAS FUND/backfill lease'
-    ].includes(s.name));
+    const writer=job.steps.filter(s=>s.name===writerName);
     return gate.length===1&&gate[0].conclusion==='failure'
       &&writer.length===1&&writer[0].conclusion==='skipped';
    };
-   if(beforePrivateGas(kb)&&beforePrivateGas(hanwha)&&post?.status==='completed'&&post.conclusion==='skipped')
-    admissionBlocked=true;
-   else if(mapped.some(j=>j?.status==='completed'&&j.conclusion==='failure'))failing=true;
+   if(run.event==='schedule'
+      &&beforePrivateGas(kb,'Collect exact KB S-T published NAV and verify import')
+      &&beforePrivateGas(hanwha,'Import exact Hanwha C-RPe NAV through shared GAS FUND/backfill lease')
+      &&post?.status==='completed'&&post.conclusion==='skipped')
+    scheduledPreGasBlocks++;
+   else if(mapped.some(j=>j?.status==='completed'&&j.conclusion==='failure'))privateFailures++;
   }
  }
- return completed?'ALL_NAV_JOBS_EXECUTED_NOT_DATA_VERIFIED'
+ return result(completed?'ALL_NAV_JOBS_EXECUTED_NOT_DATA_VERIFIED'
   :active?'NAV_EXECUTION_IN_PROGRESS'
-  :failing?'NAV_EXECUTION_FAILED':admissionBlocked?'NAV_ADMISSION_BLOCKED':'NAV_EXECUTION_UNVERIFIED';
+  :privateFailures?'NAV_EXECUTION_FAILED':scheduledPreGasBlocks?'NAV_ADMISSION_BLOCKED':'NAV_EXECUTION_UNVERIFIED',
+  scheduledPreGasBlocks,privateFailures);
 }
 // A truncated, duplicate or inconsistent list cannot establish absence or
 // execution success. Do not silently accept a partial page as complete.
@@ -223,7 +261,7 @@ async function navRunnerEvidence({token,date,fetchImpl=fetch}){
     return 'RUN_LIST_UNVERIFIED';
    jobs[r.id]=d.jobs;
   }
-  return classifyNavRuns(data.workflow_runs,jobs,date);
+  return classifyNavRuns(data.workflow_runs,jobs,date,{includeDetails:true});
  }catch{return 'RUN_LIST_UNVERIFIED';}
 }
 export async function runDailyOperations({
@@ -256,7 +294,7 @@ export async function runDailyOperations({
   // source or exact NAV/derived readback. A failure in KB cannot skip Hanwha.
   let sharedStatus;
   const readStatus=args=>sharedStatus??=(Promise.resolve().then(()=>statusReader(args)));
-  const options={now,url:gasUrl,token:gasToken,fetchImpl,statusReader:readStatus};
+  const options={now,url:gasUrl,token:gasToken,fetchImpl,statusReader:readStatus,completedDaysOnly:true};
   try{closeStatus=(await readStatus({url:gasUrl,token:gasToken,fetchImpl}))?.close??null;}catch{}
   try{navReport=await navReader(options);}catch(error){navFailure=safeNavPostflightFailureReason('F00002',error);}
   try{hanwhaReport=await hanwhaReader(options);}catch(error){hanwhaFailure=safeNavPostflightFailureReason('F00001',error);}
@@ -288,6 +326,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
    appendFileSync(process.env.GITHUB_STEP_SUMMARY,
     '### Daily portfolio evidence (read only)\n'+
     fields.map(k=>'- '+k+': **'+summary[k].state+'** ('+summary[k].scope+')'+(summary[k].reason?' · '+summary[k].reason:'')).join('\n')+
+    '\nNAV reference dates: KB **'+(summary.kbNav.referenceDate||'-')+'**, Hanwha **'+(summary.hanwhaNav.referenceDate||'-')+'**.'+
+    '\nNAV schedule: **'+summary.navSchedule.state+'** ('+summary.navSchedule.scheduledPreGasBlocks+' pre-GAS schedule blocks; '+summary.navSchedule.privateFailures+' other private-stage failures).'+
     '\nOverall: **'+summary.overall+'**. Snapshot is internal reconciliation only; external writer exclusion and official price origin remain unverified.\n');
   }
   if(!['CORE_CHECKPOINTS_VERIFIED_SNAPSHOT_UNAUDITED',

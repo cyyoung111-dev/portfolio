@@ -230,6 +230,64 @@ assert.equal(classifyNavRuns([run,{...run,id:124,status:'in_progress',conclusion
  'NAV_EXECUTION_IN_PROGRESS');
 assert.equal(classifyNavRuns([run],{123:[...jobs[123],jobs[123][0]]},fri),
  'NAV_EXECUTION_UNVERIFIED');
+// Replay the observed 12/3 pattern with synthetic NAV data only: the
+// 18:10/19:17 cron deliveries miss their gates, the 20:35 dispatch verifies
+// 12/2 NAV and its derived data, and the 12/3 whole-portfolio CLOSE is stale.
+const dec3='2026-12-03',dec2='2026-12-02',decNow=at(dec3+'T22:30:00+09:00');
+const decRuns=[
+ {...run,id:201,created_at:dec3+'T11:28:46Z',conclusion:'failure'},
+ {...run,id:202,created_at:dec3+'T11:35:07Z',event:'workflow_dispatch'},
+ {...run,id:203,created_at:dec3+'T12:38:08Z',conclusion:'failure'}
+];
+const decJobs={201:rejectedJobs[123],202:jobs[123],203:rejectedJobs[123]};
+const detailed=classifyNavRuns(decRuns,decJobs,dec3,{includeDetails:true});
+assert.deepEqual(detailed,{state:'ALL_NAV_JOBS_EXECUTED_NOT_DATA_VERIFIED',scheduledPreGasBlocks:2,privateFailures:0});
+for(const order of [[decRuns[2],decRuns[1],decRuns[0]],[decRuns[1],decRuns[0],decRuns[2]]])
+ assert.deepEqual(classifyNavRuns(order,decJobs,dec3,{includeDetails:true}),detailed);
+const decPrivateProblem=classifyNavRuns(decRuns,{...decJobs,203:privateFailure[123]},dec3,{includeDetails:true});
+assert.equal(decPrivateProblem.privateFailures,1,'private-phase failure remains visible despite successful execution elsewhere');
+const swappedWriter=[{...rejectedJobs[123][0],steps:rejectedJobs[123][1].steps},...rejectedJobs[123].slice(1)];
+assert.equal(classifyNavRuns([decRuns[0]],{201:swappedWriter},dec3),'NAV_EXECUTION_FAILED',
+ 'another fund’s skipped writer is not pre-GAS proof');
+const decEvidence={...evidence,asOfKst:dec3,closeDate:dec3,navScope:'COMPLETED_DAYS_ONLY',
+ navTargetDate:dec2,officialReferenceDate:dec2,latestPublishedDate:dec2,officiallyPublished:true,
+ closeComplete:false,snapshotStale:true};
+const decHanwha={...decEvidence,kind:hanwhaEvidence.kind,code:hanwhaEvidence.code};
+const decClose={...persisted,runDate:dec3,summaryRunDate:dec3,snapshotStale:true,
+ state:'INCOMPLETE',stage:'PRICE',expectedRunDate:dec2,expectedSnapshotDate:dec3};
+const decInput={date:dec3,now:decNow,morningProof:true,closeProof:true,navRuns:detailed,
+ navReport:decEvidence,hanwhaReport:decHanwha,closeStatus:decClose};
+const dec=classifyDailyOperations(decInput);
+assert.equal(dec.kbNav.state,'PASS');assert.equal(dec.hanwhaNav.state,'PASS');
+assert.equal(dec.kbNav.referenceDate,dec2);assert.equal(dec.hanwhaNav.referenceDate,dec2);
+assert.equal(dec.navSchedule.state,'SCHEDULE_BLOCKED_NAV_DATA_RECOVERED');
+assert.equal(dec.savedClose.state,'EVIDENCE_MISSING');
+assert.equal(dec.snapshot.state,'NOT_FULLY_AUDITED');
+assert.equal(dec.snapshot.reason,'CURRENT_CLOSE_SNAPSHOT_STALE');
+assert.equal(dec.overall,'CORE_EVIDENCE_INCOMPLETE','verified NAV must not green today’s CLOSE');
+for(const flawed of [
+ {...decHanwha,navScope:'CLOSE_SESSION'}, {...decHanwha,asOfKst:dec2},
+ {...decHanwha,officialReferenceDate:'2026-12-01',latestPublishedDate:'2026-12-01'},
+ {...decHanwha,latestPublishedDate:'2026-12-01'}, {...decHanwha,officiallyPublished:false},
+ {...decHanwha,navTargetDate:dec3},{...decHanwha,storedNavConfirmed:false},
+ {...decHanwha,derivedConfirmed:false},{...decHanwha,officialNavMatched:false}
+]){
+ const partial=classifyDailyOperations({...decInput,hanwhaReport:flawed});
+ assert.equal(partial.hanwhaNav.state,'EVIDENCE_MISSING');
+ assert.equal(partial.navSchedule.state,'SCHEDULE_BLOCKED_NAV_RECOVERY_UNVERIFIED');
+}
+const noRunProof=classifyDailyOperations({...decInput,navRuns:'RUN_LIST_UNVERIFIED'});
+assert.equal(noRunProof.navSchedule.state,'SCHEDULE_EVIDENCE_UNVERIFIED');
+assert.equal(noRunProof.kbNav.state,'PASS','readback does not require a green run list');
+let decisionReads=0;
+const integratedDec=await runDailyOperations({now:decNow,gasUrl:'https://example.invalid',gasToken:'fixture',
+ morningReader:async()=>({verifiedSent:true}),closeReader:async()=>({date:dec3,verified:true}),
+ navRunReader:async()=>detailed,statusReader:async()=>({close:decClose}),
+ navReader:async opts=>{assert.equal(opts.completedDaysOnly,true);decisionReads++;return decEvidence;},
+ hanwhaReader:async opts=>{assert.equal(opts.completedDaysOnly,true);decisionReads++;return decHanwha;},
+ snapshotReader:async()=>assert.fail('do not fetch a partial portfolio snapshot')});
+assert.equal(decisionReads,2);assert.deepEqual(integratedDec,dec);
+
 let jobReads=[];
 const pushRuns=Array.from({length:8},(_,i)=>({...run,id:200+i,event:'push'}));
 const retired={...run,id:300,event:'workflow_run'};
