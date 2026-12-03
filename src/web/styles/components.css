@@ -1115,3 +1115,5 @@ html[data-ui-font-size] .tbl-head,html[data-ui-font-size] .settings-panel{paddin
 :root{--status-warning-text:#fde68a}
 html[data-theme-mode="light"]{--status-warning-text:#713f12}
 .toolbar-more-toggle{display:none}
+
+.mobile-asset-summary-toggle,#mobileNav{display:none}
