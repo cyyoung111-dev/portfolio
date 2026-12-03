@@ -21,6 +21,24 @@ function kstClock(now){
  const minute=Number(parts.hour)*60+Number(parts.minute);
  return {date,weekday,minute};
 }
+// Add observation detail without changing admission decisions consumed by
+// the independent fallback. An early GitHub dispatch is not a late run.
+export function describeNavAdmissionTiming({eventName,cron,now,result}={}){
+ if(!(now instanceof Date)||!Number.isFinite(now.getTime()))throw Error('NAV_ADMISSION_CLOCK_INVALID');
+ const seen=kstClock(now);
+ const hh=String(Math.floor(seen.minute/60)).padStart(2,'0');
+ const mm=String(seen.minute%60).padStart(2,'0');
+ const slot=eventName==='schedule'&&SLOTS[String(cron||'')];
+ let timingReason=eventName==='schedule'?'UNKNOWN_SCHEDULE':'NOT_SCHEDULED';
+ if(slot){
+  if(!slot.days.includes(seen.weekday))timingReason='OUTSIDE_SLOT_WEEKDAY';
+  else if(result?.status==='ADMITTED_SAME_RUN_CONTINUATION')timingReason='SAME_RUN_CONTINUATION';
+  else if(seen.minute<slot.from)timingReason='BEFORE_SLOT';
+  else if(seen.minute>slot.through)timingReason='AFTER_SLOT';
+  else timingReason='IN_SLOT';
+ }
+ return {observedKst:seen.date+' '+hh+':'+mm+' KST',timingReason};
+}
 // The second private collector belongs to the same serial workflow. An
 // admitted KB job can run beyond its original START slot. Only its actual
 // same-run start timestamp may authorize a bounded continuation, never a
@@ -64,7 +82,9 @@ if(import.meta.url===pathToFileURL(process.argv[1]||'').href){
    eventName:process.env.GITHUB_EVENT_NAME,cron:process.env.NAV_SCHEDULE_CRON,
    now,priorAdmittedAt:process.env.NAV_PRIOR_ADMITTED_AT
   });
-  console.log(JSON.stringify({kind:'NAV_SCHEDULE_ADMISSION',...result,
+  const timing=describeNavAdmissionTiming({eventName:process.env.GITHUB_EVENT_NAME,
+   cron:process.env.NAV_SCHEDULE_CRON,now,result});
+  console.log(JSON.stringify({kind:'NAV_SCHEDULE_ADMISSION',...result,...timing,
    gasCalls:0,financialWrites:0}));
   if(process.env.GITHUB_STEP_SUMMARY){
    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,

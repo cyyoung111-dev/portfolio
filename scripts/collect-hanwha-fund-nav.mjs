@@ -43,7 +43,7 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
  }).format(now);
  if(!validDay(today))throw Error('HANWHA_DATE_UNVERIFIED');
  const from=shift(today,-7);
- const request=async(action,args={},credential=token,timeoutMs=180000)=>{
+ const request=async(action,args={},credential=token,timeoutMs=180000,statusStage)=>{
    const phase=action==='getAutomationStatus'?'STATUS'
      :action==='previewFundNavImport'?'PREVIEW'
      :action==='getFundValuationStatus'?'VALUATION'
@@ -52,7 +52,7 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
    const startedMs=Date.now();
    const stageAudit=(outcome,httpStatus)=>{
      if(!apply)return;
-     console.error('FUND_NAV_STAGE code=F00001 phase='+phase+' outcome='+outcome
+     console.error('FUND_NAV_STAGE code=F00001 phase='+(phase==='STATUS'&&['STATUS_AUTH_PROBE','STATUS_AUTHENTICATED'].includes(statusStage)?statusStage:phase)+' outcome='+outcome
        +' elapsedMs='+Math.max(0,Date.now()-startedMs)
        +(Number.isInteger(httpStatus)&&httpStatus>=400&&httpStatus<=599?' httpStatus='+httpStatus:''));
    };
@@ -98,9 +98,9 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
  // independently verified NAV/close. Bound the two read-only gates only.
  // All import/refresh writes keep their existing timeout/no-retry policy.
  const statusReadBudgetMs=120000;
- const probe=await request('getAutomationStatus',{},'HANWHA_AUTH_PROBE',statusReadBudgetMs);
+ const probe=await request('getAutomationStatus',{},'HANWHA_AUTH_PROBE',statusReadBudgetMs,'STATUS_AUTH_PROBE');
  if(probe.status!=='error'||probe.message!=='인증 실패')throw Error('HANWHA_AUTH_GUARD');
- const state=await request('getAutomationStatus',{},token,statusReadBudgetMs);
+ const state=await request('getAutomationStatus',{},token,statusReadBudgetMs,'STATUS_AUTHENTICATED');
  if(state.status!=='ok'||!supportsPublishedFundNavGasVersion('HANWHA',state.gasVersion))
    throw Error('HANWHA_VERSION_UNVERIFIED');
  const a=state.automation;

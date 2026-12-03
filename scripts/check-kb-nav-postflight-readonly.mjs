@@ -970,3 +970,5 @@ const {reconcileKbNav}=await import('./read-kb-crosschecked-nav.mjs');
  assert.throws(()=>pair({Data:[[{...info.Data[0][0],FUND_CD:'wrong'}]]},grid,prices),/SCHEMA/);
  assert.throws(()=>pair(info,grid,prices.slice(2)),/OVERLAP/);
 }
+
+await import('./test-nav-prewrite-observability.mjs');
