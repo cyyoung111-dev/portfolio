@@ -3,8 +3,82 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
+import {spawn} from 'node:child_process';
+import {setTimeout as sleep} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
+
+// Don't use --dump-dom's virtual clock to exit immediately after editing:
+// DOM writes and the profile's on-disk Local Storage commit are separate.
+// A graceful Browser.close preserves the restart test without seeding the edited state.
+async function readFixtureInChrome({profile,width,url}) {
+ const browser=spawn(process.env.CHROME_BIN||'google-chrome',[
+  '--headless=new','--no-sandbox','--disable-gpu','--disable-background-networking',
+  '--no-first-run','--no-default-browser-check','--disable-dev-shm-usage',
+  '--allow-file-access-from-files','--remote-debugging-pipe','--window-size='+width+',900',
+  '--user-data-dir='+profile,'about:blank'
+ ],{stdio:['ignore','ignore','ignore','pipe','pipe']});
+ const pending=new Map();
+ let nextId=0, buffer='';
+ const finished=new Promise(resolve=>{
+  browser.once('error',error=>resolve({error}));
+  browser.once('exit',(code,signal)=>resolve({code,signal}));
+ });
+ const deadline=setTimeout(()=>browser.kill('SIGKILL'),30000);
+ const finishPending=reason=>{
+  for(const {reject} of pending.values())reject(Error(reason));
+  pending.clear();
+ };
+ void finished.then(()=>finishPending('Browser exited before fixture proof'));
+ browser.stdio[3].on('error',()=>finishPending('Browser command pipe closed'));
+ browser.stdio[4].on('error',()=>finishPending('Browser reply pipe closed'));
+ browser.stdio[4].setEncoding('utf8');
+ browser.stdio[4].on('data',chunk=>{
+  buffer+=chunk;
+  for(let i;(i=buffer.indexOf('\0'))>=0;){
+   const data=JSON.parse(buffer.slice(0,i));buffer=buffer.slice(i+1);
+   const call=pending.get(data.id);
+   if(!call)continue;
+   pending.delete(data.id);
+   if(data.error)call.reject(Error('Browser fixture command failed: '+call.method));
+   else call.resolve(data.result);
+  }
+ });
+ const call=(method,params={},sessionId)=>new Promise((resolve,reject)=>{
+  const id=++nextId;
+  pending.set(id,{resolve,reject,method});
+  browser.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
+ });
+ try {
+  const {targetId}=await call('Target.createTarget',{url:'about:blank'});
+  const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
+  await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+  const nav=await call('Page.navigate',{url},sessionId);
+  assert.equal(nav.errorText,undefined,'Isolated fixture could not navigate');
+  let proof;
+  for(let n=0;n<100&&!proof;n++){
+   try {
+    const reply=await call('Runtime.evaluate',{
+     expression:'document.getElementById("screen-proof")?.textContent',
+     returnByValue:true
+    },sessionId);
+    proof=reply?.result?.value;
+   } catch(e) {
+    // A native reload can replace the execution context between polls.
+    if(browser.exitCode!==null||browser.killed)throw e;
+   }
+   if(!proof)await sleep(100);
+  }
+  assert.ok(proof,'Missing browser result');
+  browser.stdio[3].write(JSON.stringify({id:++nextId,method:'Browser.close'})+'\0');
+  const outcome=await finished;
+  assert.equal(outcome.code,0,'Isolated Chrome did not close the profile cleanly');
+  return proof;
+ } finally {
+  clearTimeout(deadline);
+  if(browser.exitCode===null&&!browser.killed)browser.kill('SIGKILL');
+  await finished;
+ }
+}
 
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'portfolio-trade-screen-'));
 try {
@@ -62,16 +136,13 @@ try {
   .replace('</body>',`<output id="screen-proof"></output><script>${setup}</script></body>`);
  fs.writeFileSync(page,html);
  let reference;
- for(const width of [1440,412]){
+ for(const width of [1440,500,412]){
   for(const stage of ['edit','reopen','reload']){
-   const run=spawnSync(process.env.CHROME_BIN||'google-chrome',['--headless=new','--no-sandbox','--disable-gpu',
-    '--disable-background-networking','--no-first-run','--no-default-browser-check','--disable-dev-shm-usage',
-    '--virtual-time-budget=2000','--allow-file-access-from-files','--window-size='+width+',900','--user-data-dir='+path.join(dir,'profile-'+width),
-    '--dump-dom',pathToFileURL(page).href+'#'+stage],{encoding:'utf8',maxBuffer:12*1024*1024,timeout:45000});
-   assert.equal(run.status,0,'Isolated Chrome launch failed');
-   const body=run.stdout.match(/<output id="screen-proof">([^<]*)<\/output>/)?.[1];
+   const body=await readFixtureInChrome({profile:path.join(dir,'profile-'+width),
+     width,url:pathToFileURL(page).href+'#'+stage});
    assert(body && body.startsWith('{'),body||'Missing browser result');
    const proof=JSON.parse(body);
+   assert.equal(proof.width,width,'Expected exact isolated viewport');
    assert.deepEqual(proof.results,[8,110,880,1120,240,80,2]);
    assert(proof.summary.every(s=>s&&s!=='-'));
    if(!reference)reference=proof.summary;
