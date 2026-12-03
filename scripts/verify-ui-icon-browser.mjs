@@ -234,6 +234,23 @@ function auditStableToolbar(d,c) {
   w.setStatusLabel(markup,'ok');
   const closed=geometry(),detail=label.querySelector('details');
   for(const id of ['quickFetchBtn','quickPriceBtn']){
+   const el=sel(id), face=w.getComputedStyle(el,'::before');
+   const bounds=el.getBoundingClientRect();
+   if(compact && (bounds.width>125 || bounds.width<110 || bounds.height<44 ||
+      face.content==='none'||parseFloat(face.top)<5||parseFloat(face.bottom)<5||face.pointerEvents!=='none'))
+    failures.push({role:'compact appearance preserves update hit area',id,size});
+   if(!compact&&face.content!=='none')failures.push({role:'desktop must not get compact button styling',id,size});
+  }
+  if(compact){
+   const active=d.querySelector('.mobile-view-button[aria-pressed="true"]');
+   const idle=d.querySelector('.mobile-view-button[aria-pressed="false"]');
+   const indicate=active&&w.getComputedStyle(active,'::before');
+   if(!active||!idle||active.getBoundingClientRect().height<44||idle.getBoundingClientRect().height<44||
+      indicate.content==='none'||parseFloat(indicate.borderBlockEndWidth)<2||
+      w.getComputedStyle(idle,'::before').content!=='none')
+    failures.push({role:'only selected mobile tab is visually emphasized; tap areas remain 44px',size});
+  }
+  for(const id of ['quickFetchBtn','quickPriceBtn']){
    const el=sel(id), caption=el.querySelector('span'), a=el.getBoundingClientRect(), b=caption.getBoundingClientRect();
    if(b.top<a.top-1||b.bottom>a.bottom+1||b.left<a.left-1||b.right>a.right+1||caption.scrollWidth>caption.clientWidth+1)
     failures.push({role:'update label fit',id,size,viewport:c.width});
@@ -345,6 +362,12 @@ function auditCompactDetails(d,c,acctMarkup,planMarkup) {
   host.dataset.activeView='acct';box.innerHTML=acctMarkup;
   const track=box.querySelector('.acct-filter-track'),buttons=[...track.querySelectorAll('.acct-filter-btn')];
   const rects=buttons.map(b=>b.getBoundingClientRect());
+  if(c.width<=600){
+   const active=buttons.find(b=>b.getAttribute('aria-pressed')==='true'||b.classList.contains('active'));
+   const idle=buttons.find(b=>b!==active);
+   check(Boolean(active&&idle&&parseFloat(w.getComputedStyle(active,'::before').borderBlockEndWidth)>=2&&
+     w.getComputedStyle(idle,'::before').content==='none'),{size,role:'mobile account filter selection remains visible'});
+  }
   check(buttons.length===11&&rects.every(b=>Math.abs(b.height-44)<=1&&Math.abs(b.y-rects[0].y)<=1),{size,role:'account height/row',heights:rects.map(b=>b.height)});
   for(const b of buttons){
    const r=b.getBoundingClientRect();
