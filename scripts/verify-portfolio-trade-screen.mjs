@@ -138,12 +138,15 @@ try {
       throw Error('More must expose secondary tabs and existing management tools');
     more.click();
     const assetToggle=document.getElementById('btn-asset-summary-more'), asset=document.getElementById('sum-row-2');
-    const face=getComputedStyle(assetToggle),closedArrow=getComputedStyle(assetToggle,'::after').transform;
+    const face=getComputedStyle(assetToggle,'::before'),closedArrow=getComputedStyle(assetToggle,'::after').transform;
     if(getComputedStyle(asset).display!=='none'||assetToggle.getAttribute('aria-expanded')!=='false'||
        !assetToggle.textContent.includes('펼치기')||assetToggle.getAttribute('aria-controls')!==asset.id||
        face.borderTopStyle!=='solid'||face.borderTopColor==='rgba(0, 0, 0, 0)'||closedArrow==='none'||
        Math.abs(assetToggle.getBoundingClientRect().height-32)>1||assetToggle.scrollWidth>assetToggle.clientWidth+1)
       throw Error('Closed assets disclosure: '+JSON.stringify([innerWidth,getComputedStyle(asset).display,assetToggle.getAttribute('aria-expanded'),assetToggle.textContent,face.borderTopStyle,face.borderTopColor,closedArrow,assetToggle.getBoundingClientRect().height,assetToggle.scrollWidth,assetToggle.clientWidth]));
+    const hit=assetToggle.getBoundingClientRect();
+    if(document.elementFromPoint(hit.x+hit.width/2,hit.y+2)!==assetToggle)
+      throw Error('Asset disclosure top touch area must remain available beyond its smaller face');
     assetToggle.click();
     if(getComputedStyle(asset).display==='none'||assetToggle.getAttribute('aria-expanded')!=='true'||
        !assetToggle.textContent.includes('접기')||getComputedStyle(assetToggle,'::after').transform===closedArrow)

@@ -220,7 +220,7 @@ function auditStableToolbar(d,c) {
   const extraBox=extra.getBoundingClientRect(),toolsBox=utilities.getBoundingClientRect();
   const resetBox=reset.getBoundingClientRect(),exportBox=sel('btn-export-data').getBoundingClientRect();
   const menuButtons=[...extra.querySelectorAll('button'),...utilities.querySelectorAll('button')];
-  const controlLabels=[sel('dateBadge'),sel('btn-asset-summary-more'),sel('quickFetchBtn').querySelector('span'),
+  const controlLabels=[sel('quickFetchBtn').querySelector('span'),
     sel('btn-price-lookup-toggle').querySelector('span'),...tabs,...extra.querySelectorAll('button'),
     ...utilities.querySelectorAll('button span')];
   if(Math.abs(extraBox.bottom-toolsBox.top)>1||Math.abs(extraBox.width-toolsBox.width)>1||
@@ -257,8 +257,13 @@ function auditStableToolbar(d,c) {
    for(const status of ['⏳ 종가 조회 중...', '2026.12.03 종가', '2026.12.03 실시간','2026.12.02 기존 종가','가격 확인 불가']){
     badge.textContent=status;
     const a=badge.getBoundingClientRect(),b=asset.getBoundingClientRect();
-    if(a.right>b.left||Math.abs(a.top-b.top)>.5||a.height!==32||b.height!==32||
-       w.getComputedStyle(badge).fontSize!==w.getComputedStyle(asset).fontSize||
+    const badgeType=parseFloat(w.getComputedStyle(badge).fontSize);
+    const commandType=parseFloat(w.getComputedStyle(sel('quickFetchBtn').querySelector('span')).fontSize);
+    const face=w.getComputedStyle(asset,'::before');
+    const faceHeight=b.height-2-parseFloat(face.top)-parseFloat(face.bottom);
+    if(a.right>b.left||Math.abs(a.top+a.height/2-b.top-b.height/2)>.5||a.height!==24||
+       b.height!==32||b.width<117||Math.abs(faceHeight-24)>.5||face.pointerEvents!=='none'||
+       badgeType!==parseFloat(w.getComputedStyle(asset).fontSize)||Math.abs(commandType-badgeType-1)>.05||
        badge.scrollWidth>badge.clientWidth+1||asset.scrollWidth>asset.clientWidth+1)
       failures.push({size,role:'aligned, matching, unclipped status and asset controls',status,
         boxes:[a.toJSON(),b.toJSON()],fonts:[w.getComputedStyle(badge).fontSize,w.getComputedStyle(asset).fontSize]});

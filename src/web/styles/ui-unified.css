@@ -1792,6 +1792,33 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   }
 }
 
+/* The summary controls are secondary to the headline and sync controls.
+   Let the disclosure look 24px tall without shrinking its 32px target. */
+@media(max-width:600px) {
+  .wrap > .hdr > :is(#dateBadge,#btn-asset-summary-more) {
+    font-size:max(9px,calc(var(--mobile-control-type) - 1px));
+    font-weight:600;
+  }
+  .wrap > .hdr > #dateBadge {
+    align-self:center!important;height:24px;line-height:22px;
+    padding-inline:6px;border-radius:var(--ui-command-radius);
+  }
+  .wrap > .hdr > #btn-asset-summary-more {
+    position:relative;isolation:isolate;min-width:min(118px,100%);
+    padding-inline:9px;gap:6px;justify-content:center;
+    background:transparent;border-color:transparent;
+  }
+  .wrap > .hdr > #btn-asset-summary-more::before {
+    content:"";position:absolute;inset:3px 4px;z-index:-1;pointer-events:none;
+    background:var(--s2);border:1px solid var(--ui-edge);
+    border-radius:var(--ui-command-radius);
+  }
+  .wrap > .hdr > #btn-asset-summary-more::after {inline-size:5px;block-size:5px}
+  @media(hover:hover) {
+    .wrap > .hdr > #btn-asset-summary-more:hover::before {background:var(--ui-hover)}
+  }
+}
+
 /* Phone typography: compact the entry, not the table or tap targets. */
 @media(max-width:600px) {
   .wrap > .hdr {margin-bottom:5px;padding-block:2px;gap:4px}
