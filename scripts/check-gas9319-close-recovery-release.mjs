@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {prepareCloseQueueRelease,BASE_BLOB,CANDIDATE_BLOB} from './prepare-gas9319-close-queue-release.mjs';
+const r=prepareCloseQueueRelease();
+assert.equal(r.manifest.baselineBlob,BASE_BLOB);
+assert.equal(r.manifest.candidateBlob,CANDIDATE_BLOB);
+assert.equal(r.manifest.manualDeploymentAuthorized,false);
+assert.throws(()=>prepareCloseQueueRelease({baseline:'modified'}),/predecessor bytes changed/);
+assert.doesNotMatch(readFileSync('.github/workflows/gas-deploy.yml','utf8'),/9\.319|prepare-gas9319/);
+assert.doesNotMatch(readFileSync('scripts/deploy-gas.mjs','utf8'),new RegExp(CANDIDATE_BLOB));
+const tests=spawnSync(process.execPath,['--test','scripts/test-gas-close-queue-checkpoint-preview.mjs'],{encoding:'utf8'});
+process.stdout.write(tests.stdout||'');
+assert.equal(tests.status,0,tests.stderr||'candidate tests failed');
+console.log(JSON.stringify(r.manifest));

@@ -8,10 +8,11 @@ export const closeQueueCheckpoint=String.raw`        // Protect exact-date sched
         // The existing summary handshake clears this date only after success.
         if (deferQueueCompletion && !targetDate && closeVerification.required
             && closeVerification.date === requestedCloseDate
+            && closeVerification.expected > 0
             && closeVerification.confirmed === closeVerification.expected
             && _krxCalendarStatus_(requestedCloseDate) === 'OPEN'
             && _normalizeDate(props.getProperty('snapshot_last_success_date') || '') !== requestedCloseDate) {
-          if (!_enqueuePendingKrxCloseDate_(props, requestedCloseDate))
+          if (!_enqueuePendingKrxCloseDate_(props, requestedCloseDate, false, true))
             throw new Error('CLOSE_RECOVERY_QUEUE_NOT_PERSISTED');
         }
 `;
