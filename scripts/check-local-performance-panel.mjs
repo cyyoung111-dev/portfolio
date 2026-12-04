@@ -20,8 +20,8 @@ for(const key of ['restoreMs','pricesMs','renderMs'])
  assert.match(fetch,new RegExp('fullUpdateTiming\\.'+key),'stage not correlated: '+key);
 for(const stage of ['load.full-update','load.full-restore','load.full-prices','load.full-render'])
  assert.match(fetch,new RegExp(stage.replaceAll('.','\\.'),'g'),'full-update stage missing: '+stage);
-assert.match(html,/settings_perf_monitor\.js\?v=20261115-5/);
-assert.match(sw,/settings_perf_monitor\.js\?v=20261115-5/);
+assert.match(html,/settings_perf_monitor\.js\?v=20261204-4/);
+assert.match(sw,/settings_perf_monitor\.js\?v=20261204-4/);
 const swVersion=html.match(/sw\.js\?v=(\d{8}-\d+)/)?.[1];
 assert.ok(swVersion, 'registered service worker version must be present');
 assert.match(sw,new RegExp(`portfolio-cache-${swVersion}`));

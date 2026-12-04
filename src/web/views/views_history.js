@@ -613,9 +613,9 @@ async function loadAutomationStatusFromGsheet() {
       : '';
     const referenceErrorOnly = isNeverRun && !a.portfolioCloseLastError && !!a.fundLastError;
     body.innerHTML = `
-      ${closeDisplay?.detail ? `<div style="color:var(--amber);font-size:.68rem;margin-bottom:8px">${_escapeHtml(closeDisplay.detail)} · 원본 전체 상태: ${_escapeHtml(a.overallStatus || '미확인')}</div>` : ''}
-      ${a.krxPublication?.waiting ? `<div style="color:var(--amber);font-size:.68rem;margin-bottom:8px">KRX ${_escapeHtml(a.krxPublication.tradeDate || '')} 종가 공시 대기 · ${_escapeHtml(a.krxPublication.availableAfter || '')} 이후 공개 · 08:45 자동 재조회</div>` : ''}
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;font-size:.68rem;line-height:1.55">
+      ${closeDisplay?.detail ? `<div class="gsheet-copy gsheet-alert" style="color:var(--amber)">${_escapeHtml(closeDisplay.detail)} · 원본 전체 상태: ${_escapeHtml(a.overallStatus || '미확인')}</div>` : ''}
+      ${a.krxPublication?.waiting ? `<div class="gsheet-copy gsheet-alert" style="color:var(--amber)">KRX ${_escapeHtml(a.krxPublication.tradeDate || '')} 종가 공시 대기 · ${_escapeHtml(a.krxPublication.availableAfter || '')} 이후 공개 · 08:45 자동 재조회</div>` : ''}
+      <div class="gsheet-automation-grid">
         <div><span style="color:var(--muted)">GAS 버전</span><br><b>${_escapeHtml(a.gasVersion || data.gasVersion || '-')}</b></div>
         <div><span style="color:var(--muted)">19시 통합 트리거</span><br><b style="color:${a.trigger?.hasClose && !a.trigger?.hasDuplicateCloseTriggers ? 'var(--green-lt)' : 'var(--red-lt)'}">${closeTrigger}</b></div>
         <div><span style="color:var(--muted)">기존 분리 트리거</span><br><b style="color:${a.trigger?.hasLegacySplitTriggers ? 'var(--red-lt)' : 'var(--green-lt)'}">${a.trigger?.hasLegacySplitTriggers ? '남아 있음' : '없음'}</b></div>
@@ -628,7 +628,7 @@ async function loadAutomationStatusFromGsheet() {
         <div><span style="color:var(--muted)">공식 KRX 종가 최근일</span><br><b>${_escapeHtml(a.officialKrxPriceHistoryLastDate || '확인되지 않음')}</b></div>
         <div><span style="color:var(--muted)">조회 시각</span><br><b>${_escapeHtml(a.checkedAt || '-')}</b></div>
       </div>
-      <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);font-size:.66rem;color:${errorText ? (referenceErrorOnly ? 'var(--amber)' : 'var(--red-lt)') : 'var(--muted)'};white-space:pre-wrap">
+      <div class="gsheet-copy gsheet-subsection" style="color:${errorText ? (referenceErrorOnly ? 'var(--amber)' : 'var(--red-lt)') : 'var(--muted)'};white-space:pre-wrap">
         ${incomplete
           ? ('미완료 실행: ' + _escapeHtml(closeRun.startedAt || '-') + ' / 단계 ' + _escapeHtml(closeRun.stage || '미상') + (errorText ? ' · 이전 오류(참고): ' + _escapeHtml(errorText) : ' · 완료 기록이 없어 확인 필요'))
           : errorText
@@ -874,67 +874,66 @@ function renderGsheetView(area) {
   const restored = typeof _gsBootRestored !== 'undefined' && _gsBootRestored === true && !_gsPortfolioRestoreRequired;
 
   area.innerHTML = `
-    <div style="padding:12px 0 8px">
-      <div style="font-size:var(--type-body);font-weight:650;color:var(--text);margin-bottom:16px">🔗 외부연동</div>
+    <div class="gsheet-settings">
+      <h2 class="gsheet-page-title">외부연동</h2>
 
       <!-- 연동 상태 카드 -->
-      <div style="background:${isLinked ? 'var(--c-green-08)' : 'var(--s2)'};
-                  border:1px solid ${isLinked ? 'var(--c-green-30)' : 'var(--border)'};
-                  border-radius:10px;padding:12px 16px;margin-bottom:16px;display:flex;align-items:center;gap:10px">
-        <div style="font-size:1.3rem">${isLinked ? '✅' : '⭕'}</div>
-        <div>
-          <div style="font-size:var(--type-body);font-weight:650;color:${isLinked ? 'var(--green)' : 'var(--muted)'}">${isLinked ? (restored ? '연동·복원 완료' : 'URL 저장됨 · 전체 복원 미완료') : '연동 안됨'}</div>
-          <div style="font-size:.65rem;color:var(--muted);margin-top:2px;word-break:break-all">${isLinked ? currentUrl.slice(0, 60) + (currentUrl.length > 60 ? '…' : '') : '구글 Apps Script 웹앱 URL을 입력하세요'}</div>
+      <div class="gsheet-card gsheet-connection" data-tone="${restored ? 'success' : isLinked ? 'warning' : 'neutral'}">
+        <div class="gsheet-card-heading">
+          <div>
+            <h3 class="gsheet-card-title">${isLinked ? (restored ? '연동·복원 완료' : 'URL 저장됨 · 전체 복원 미완료') : '연동 안됨'}</h3>
+            <div class="gsheet-copy gsheet-url">${isLinked ? currentUrl.slice(0, 60) + (currentUrl.length > 60 ? '…' : '') : '구글 Apps Script 웹앱 URL을 입력하세요'}</div>
+          </div>
+          ${isLinked ? `<button id="btn-clear-gsheet-url" class="btn-del-sm gsheet-action-danger">해제</button>` : ''}
         </div>
-        ${isLinked ? `<button id="btn-clear-gsheet-url" class="btn-del-sm" style="margin-left:auto;flex-shrink:0">해제</button>` : ''}
       </div>
 
       <!-- 자동화 상태 -->
-      <div style="background:var(--s2);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:12px">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <div class="gsheet-card">
+        <div class="gsheet-card-heading">
           <div>
-            <div style="font-size:var(--type-body);font-weight:650;color:var(--text)">⏱️ 자동화 상태</div>
-            <div style="font-size:.62rem;color:var(--muted);margin-top:2px">19시 통합 마감과 최근 운영 결과를 읽기 전용으로 확인합니다.</div>
+            <h3 class="gsheet-card-title">⏱️ 자동화 상태</h3>
+            <div class="gsheet-copy">19시 통합 마감과 최근 운영 결과를 읽기 전용으로 확인합니다.</div>
           </div>
-          <div style="display:flex;align-items:center;gap:8px">
-            <span id="automationStatusBadge" style="font-size:.62rem;border:1px solid var(--border);border-radius:999px;padding:3px 8px;background:var(--s1);color:var(--muted)">미확인</span>
+          <div class="gsheet-actions">
+            <span id="automationStatusBadge" class="gsheet-badge">미확인</span>
             <button data-status-action="automation-refresh" class="btn-purple-sm">새로고침</button>
           </div>
         </div>
-        <div id="automationStatusBody" style="font-size:.68rem;color:var(--muted);min-height:2.4em">상태 조회 전입니다.</div>
+        <div id="automationStatusBody" class="gsheet-copy gsheet-status">상태 조회 전입니다.</div>
       </div>
 
       <!-- PC financial restore diagnostic, distinct from GAS automation status. -->
       ${isLinked ? (() => {
         const d = _portfolioLocalReceiptSummary();
-        return `<div style="background:var(--s2);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:12px">
-          <div style="font-size:var(--type-body);font-weight:650;margin-bottom:6px">PC 거래·보유 복원 진단 · 읽기 전용</div>
-          <div style="font-size:.66rem;color:var(--muted);margin-bottom:7px">위 자동화 정상 여부와 별도입니다. 이 기기의 미전송 기록만 상태·건수로 표시하며 거래 데이터·토큰은 보여주지 않습니다.</div>
-          <div style="font-size:.69rem;line-height:1.9">복원 상태: <b>${restored ? '완료' : '미완료'}</b> · ${restored ? '진단' : '저장 확인 오류'}: <b>${d.reason}</b></div>
-          <div style="font-size:.69rem;line-height:1.9">복구사본 보존: <b>${d.pending ? '있음' : '없음'}</b> · 거래원장 전체 <b>${d.trades}</b>건 · 보유자료 <b>${d.holdings}</b>건 · 저장 시도 <b>${d.attempted}</b>건 · 완료 미확인 <b>${d.unconfirmed}</b>건</div>
-          <div style="font-size:.66rem;color:var(--muted);margin-bottom:8px">${d.needsLegacyReview ? '구버전 기록: 별도 대조 필요 · ' : ''}${d.receiptProtocol ? '서버 저장 결과 확인 기능 사용 중 · ' : ''}자료 삭제·자동 승인·강제 동기화는 수행하지 않습니다.</div>
+        return `<div class="gsheet-card">
+          <h3 class="gsheet-card-title">PC 거래·보유 복원 진단 · 읽기 전용</h3>
+          <div class="gsheet-copy">위 자동화 정상 여부와 별도입니다. 이 기기의 미전송 기록만 상태·건수로 표시하며 거래 데이터·토큰은 보여주지 않습니다.</div>
+          <div class="gsheet-copy gsheet-facts">복원 상태: <b>${restored ? '완료' : '미완료'}</b> · ${restored ? '진단' : '저장 확인 오류'}: <b>${d.reason}</b></div>
+          <div class="gsheet-copy gsheet-facts">복구사본 보존: <b>${d.pending ? '있음' : '없음'}</b> · 거래원장 전체 <b>${d.trades}</b>건 · 보유자료 <b>${d.holdings}</b>건 · 저장 시도 <b>${d.attempted}</b>건 · 완료 미확인 <b>${d.unconfirmed}</b>건</div>
+          <div class="gsheet-copy">${d.needsLegacyReview ? '구버전 기록: 별도 대조 필요 · ' : ''}${d.receiptProtocol ? '서버 저장 결과 확인 기능 사용 중 · ' : ''}자료 삭제·자동 승인·강제 동기화는 수행하지 않습니다.</div>
           <button data-status-action="portfolio-receipt-readonly" class="btn-purple-sm">서버 저장 결과 확인 · 읽기 전용</button>
-          <div id="portfolioReceiptDiagnosis" role="status" style="font-size:.68rem;color:var(--muted);margin-top:8px;overflow-wrap:anywhere">조회 전입니다.</div>
-          <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
-            <div style="font-size:.67rem;color:var(--muted);margin-bottom:7px">거래원장 저장 실패 기록과 PC 복구사본을 보존하며, PC·서버 거래원장·보유현황·펀드 설정이 모두 일치할 때만 PC의 완료 상태를 복구합니다. 서버 금융 원장에는 쓰지 않습니다. 일치하지 않으면 아무것도 삭제하지 않습니다.</div>
+          <div id="portfolioReceiptDiagnosis" role="status" class="gsheet-copy">조회 전입니다.</div>
+          <div class="gsheet-subsection">
+            <div class="gsheet-copy">거래원장 저장 실패 기록과 PC 복구사본을 보존하며, PC·서버 거래원장·보유현황·펀드 설정이 모두 일치할 때만 PC의 완료 상태를 복구합니다. 서버 금융 원장에는 쓰지 않습니다. 일치하지 않으면 아무것도 삭제하지 않습니다.</div>
             <button id="btn-reconcile-failed-v2-receipt" data-status-action="portfolio-receipt-reconcile" class="btn-purple-sm">PC·서버 자료 대조 후 안전 복원</button>
-            <div id="portfolioFailedReceiptRepairStatus" role="status" style="font-size:.68rem;color:var(--muted);margin-top:8px;overflow-wrap:anywhere">${typeof _escapeHtml==='function'?_escapeHtml(_pcFailedTradeReceiptRepairStatus):'준비됨'}</div>
+            <div id="portfolioFailedReceiptRepairStatus" role="status" class="gsheet-copy">${typeof _escapeHtml==='function'?_escapeHtml(_pcFailedTradeReceiptRepairStatus):'준비됨'}</div>
           </div>
           ${d.pending && d.receiptProtocol && d.unconfirmed === 1
-            && typeof _repairFailedTradeV2Delta === 'function' ? `<div id="portfolioTradeDelta" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
-            <div style="font-size:var(--type-body);font-weight:650;margin-bottom:6px">미동기화 거래 저장 · 별도 확인</div>
-            <div style="font-size:.67rem;color:var(--muted);margin-bottom:7px">실패 뒤 거래를 추가하거나 수정했다면, 서버와 다른 거래만 먼저 검토하세요. 자동 저장·삭제는 하지 않습니다.</div>
+            && typeof _repairFailedTradeV2Delta === 'function' ? `<div id="portfolioTradeDelta" class="gsheet-subsection">
+            <h3 class="gsheet-card-title">미동기화 거래 저장 · 별도 확인</h3>
+            <div class="gsheet-copy">실패 뒤 거래를 추가하거나 수정했다면, 서버와 다른 거래만 먼저 검토하세요. 자동 저장·삭제는 하지 않습니다.</div>
             <button type="button" data-status-action="portfolio-delta-preview" class="btn-purple-sm">거래 변경 미리보기 · 읽기 전용</button>
-            <button type="button" data-status-action="portfolio-delta-apply" class="btn-purple-sm" style="display:none" hidden>확인한 거래 변경만 저장</button>
-            <div role="status" style="font-size:.68rem;color:var(--muted);margin-top:8px;white-space:normal">미리보기 전입니다.</div>
+            <button type="button" data-status-action="portfolio-delta-apply" class="btn-purple-sm gsheet-action-primary" style="display:none" hidden>확인한 거래 변경만 저장</button>
+            <div role="status" class="gsheet-copy">미리보기 전입니다.</div>
           </div>` : ''}
         </div>`;
       })() : ''}
 
       <!-- Recovery tools are not routine toolbar commands. Opening this panel alone does not fetch NAV. -->
-      ${isLinked ? `<div style="background:var(--s2);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:12px">
-        <div style="font-size:var(--type-body);font-weight:650;margin-bottom:6px">펀드 NAV 복구</div>
-        <div style="font-size:.66rem;color:var(--muted);margin-bottom:8px">자동 갱신이 기본입니다. 공식 NAV 수동 입력·엑셀 업로드, 과거 평가 누락이나 좌수 오류를 정정할 때만 사용합니다.</div>
+      ${isLinked ? `<div class="gsheet-card">
+        <h3 class="gsheet-card-title">펀드 NAV 복구</h3>
+        <div class="gsheet-copy">자동 갱신이 기본입니다. 공식 NAV 수동 입력·엑셀 업로드, 과거 평가 누락이나 좌수 오류를 정정할 때만 사용합니다.</div>
         <button id="btn-open-fund-nav-recovery" type="button" class="btn-purple-sm">펀드 NAV 복구</button>
       </div>` : ''}
 
@@ -942,110 +941,110 @@ function renderGsheetView(area) {
       ${window.PortfolioPerfTelemetry?.renderSettingsHtml?.() || ''}
 
       <!-- URL 입력 -->
-      <div style="background:var(--s2);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:12px">
-        <div style="font-size:var(--type-body);font-weight:650;color:var(--text);margin-bottom:8px">Apps Script 웹앱 URL</div>
-        <div style="display:flex;gap:6px;align-items:stretch;flex-wrap:wrap">
+      <div class="gsheet-card">
+        <h3 class="gsheet-card-title">Apps Script 웹앱 URL</h3>
+        <div class="gsheet-actions">
           <input id="gsheetUrlInput" type="text"
             value="${currentUrl.replace(/"/g,'&quot;')}"
             placeholder="https://script.google.com/macros/s/..."
-            style="flex:1;background:var(--s1);border:1px solid var(--border);border-radius:var(--ui-command-radius,var(--radius-control));padding:7px 10px;color:var(--text);font-size:var(--ui-field-font,var(--type-body));min-width:0"
+            class="gsheet-field"
           />
-          <button id="btn-save-gsheet-url" class="btn-purple-sm">저장 · 연결 테스트</button>
+          <button id="btn-save-gsheet-url" class="btn-purple-sm gsheet-action-primary">저장 · 연결 테스트</button>
         </div>
-        <div id="gsheetTestResult" style="margin-top:8px;font-size:.68rem;color:var(--muted);min-height:1.2em">${(()=>{try{const s=localStorage.getItem('pf_gsheet_test_result');if(s){const p=JSON.parse(s);return `<span style="color:${p.color||'var(--muted)'}">${p.msg||''}</span>`;}}catch(e){}return '';})()}</div>
+        <div id="gsheetTestResult" class="gsheet-copy">${(()=>{try{const s=localStorage.getItem('pf_gsheet_test_result');if(s){const p=JSON.parse(s);return `<span style="color:${p.color||'var(--muted)'}">${p.msg||''}</span>`;}}catch(e){}return '';})()}</div>
       </div>
 
       <!-- GAS 요청 접근 토큰 -->
-      <div style="background:var(--s2);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:12px">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <div class="gsheet-card">
+        <div class="gsheet-card-heading">
           <div>
-            <div style="font-size:var(--type-body);font-weight:650;color:var(--text)">🛡️ GAS 요청 접근 토큰</div>
-            <div style="font-size:.62rem;color:var(--muted);margin-top:2px">GAS의 Script Properties에 설정한 access_token과 같은 값을 이 브라우저에 저장합니다.</div>
+            <h3 class="gsheet-card-title">🛡️ GAS 요청 접근 토큰</h3>
+            <div class="gsheet-copy">GAS의 Script Properties에 설정한 access_token과 같은 값을 이 브라우저에 저장합니다.</div>
           </div>
-          <span style="font-size:.62rem;color:${accessTokenConfigured ? 'var(--green-lt)' : 'var(--amber)'};border:1px solid var(--border);border-radius:999px;padding:3px 8px;background:var(--s1)">${serverAuthEnabled ? (accessTokenConfigured ? '서버 인증 켜짐 · 브라우저 토큰 있음' : '서버 인증 켜짐 · 토큰 필요') : (accessTokenConfigured ? '브라우저 토큰 있음' : '선택 설정')}</span>
+          <span class="gsheet-badge" style="color:${accessTokenConfigured ? 'var(--green-lt)' : 'var(--amber)'}">${serverAuthEnabled ? (accessTokenConfigured ? '서버 인증 켜짐 · 브라우저 토큰 있음' : '서버 인증 켜짐 · 토큰 필요') : (accessTokenConfigured ? '브라우저 토큰 있음' : '선택 설정')}</span>
         </div>
-        <div style="display:flex;gap:6px;align-items:stretch;flex-wrap:wrap">
+        <div class="gsheet-actions">
           <input id="gsheetAccessTokenInput" type="password" value="" autocomplete="off" placeholder="24자 이상의 GAS access_token"
-            style="flex:1;background:var(--s1);border:1px solid var(--border);border-radius:var(--ui-command-radius,var(--radius-control));padding:7px 10px;color:var(--text);font-size:var(--ui-field-font,var(--type-body));min-width:220px"/>
-          <button id="btn-save-gsheet-access-token" class="btn-purple-sm">저장 · 검증</button>
-          ${accessTokenConfigured ? '<button id="btn-clear-gsheet-access-token" class="btn-del-sm">브라우저 토큰 삭제</button>' : ''}
+            class="gsheet-field"/>
+          <button id="btn-save-gsheet-access-token" class="btn-purple-sm gsheet-action-primary">저장 · 검증</button>
+          ${accessTokenConfigured ? '<button id="btn-clear-gsheet-access-token" class="btn-del-sm gsheet-action-danger">브라우저 토큰 삭제</button>' : ''}
         </div>
-        <div id="gsheetAccessTokenStatus" style="margin-top:8px;font-size:.68rem;color:var(--muted);min-height:1.2em">${serverAuthEnabled ? 'GAS 요청 인증이 활성화되어 있습니다.' : 'GAS에서 access_token을 설정하기 전에는 기존 호환 모드입니다.'} 토큰 원문은 화면에 다시 표시하지 않습니다.</div>
+        <div id="gsheetAccessTokenStatus" class="gsheet-copy">${serverAuthEnabled ? 'GAS 요청 인증이 활성화되어 있습니다.' : 'GAS에서 access_token을 설정하기 전에는 기존 호환 모드입니다.'} 토큰 원문은 화면에 다시 표시하지 않습니다.</div>
       </div>
 
 
-      ${legacyPending ? `<div style="background:var(--s2);border:1px solid var(--c-amber-30,var(--border));border-radius:10px;padding:14px 16px;margin-bottom:12px">
-        <div style="font-size:var(--type-body);font-weight:650;color:var(--amber)">미확인 모바일 거래·보유 기록</div>
-        <p style="font-size:.68rem;color:var(--muted);margin:8px 0">이전 버전에서 저장 완료가 확인되지 않은 로컬 자료입니다. 자동 재전송·삭제하지 않습니다. 반드시 백업 후 서버와 읽기 전용 대조하세요.</p>
-        <div style="display:flex;flex-wrap:wrap;gap:7px">
+      ${legacyPending ? `<div class="gsheet-card" data-tone="warning">
+        <h3 class="gsheet-card-title">미확인 모바일 거래·보유 기록</h3>
+        <p class="gsheet-copy">이전 버전에서 저장 완료가 확인되지 않은 로컬 자료입니다. 자동 재전송·삭제하지 않습니다. 반드시 백업 후 서버와 읽기 전용 대조하세요.</p>
+        <div class="gsheet-actions">
           <button id="btn-export-legacy-journal" class="btn-purple-sm">원본 기록 백업</button>
           <button id="btn-diagnose-legacy-journal" class="btn-purple-sm">서버 원장 대조</button>
           <button id="btn-archive-legacy-journal" class="btn-ghost-sm">완전 일치 시 보류 해제</button>
-        </div><p id="legacyJournalStatus" role="status" style="font-size:.68rem;white-space:pre-line;color:var(--amber);margin:10px 0 0">${typeof _legacyReviewStatus === 'string' && typeof _escapeHtml === 'function' ? _escapeHtml(_legacyReviewStatus) : ''}</p>
+        </div><p id="legacyJournalStatus" role="status" class="gsheet-copy gsheet-status" style="color:var(--amber);white-space:pre-line">${typeof _legacyReviewStatus === 'string' && typeof _escapeHtml === 'function' ? _escapeHtml(_legacyReviewStatus) : ''}</p>
       </div>` : ''}
 
       <!-- 공공데이터포털 API 키 입력 -->
-      <div style="background:var(--s2);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:12px">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <div class="gsheet-card">
+        <div class="gsheet-card-heading">
           <div>
-            <div style="font-size:var(--type-body);font-weight:650;color:var(--text)">🧾 공공데이터포털 API 인증키</div>
-            <div style="font-size:.62rem;color:var(--muted);margin-top:2px">KRX상장종목정보(종목코드)와 주식배당정보 조회에 사용됩니다.</div>
+            <h3 class="gsheet-card-title">🧾 공공데이터포털 API 인증키</h3>
+            <div class="gsheet-copy">KRX상장종목정보(종목코드)와 주식배당정보 조회에 사용됩니다.</div>
           </div>
-          <span id="publicDataConfiguredBadge" style="font-size:.62rem;color:${publicDataKey ? 'var(--green-lt)' : 'var(--amber)'};border:1px solid var(--border);border-radius:999px;padding:3px 8px;background:var(--s1)">${publicDataKey ? '키 저장됨 (GAS)' : '키 미설정 (GAS)'}</span>
+          <span id="publicDataConfiguredBadge" class="gsheet-badge" style="color:${publicDataKey ? 'var(--green-lt)' : 'var(--amber)'}">${publicDataKey ? '키 저장됨 (GAS)' : '키 미설정 (GAS)'}</span>
         </div>
-        <div style="display:flex;gap:6px;align-items:stretch;flex-wrap:wrap">
+        <div class="gsheet-actions">
           <input id="publicDataKeyInput" type="password" value="" placeholder="공공데이터포털 Encoding 인증키"
-            style="flex:1;background:var(--s1);border:1px solid var(--border);border-radius:var(--ui-command-radius,var(--radius-control));padding:7px 10px;color:var(--text);font-size:var(--ui-field-font,var(--type-body));min-width:220px"
+            class="gsheet-field"
           />
-          <button id="btn-save-public-data-key" class="btn-purple-sm">키 저장·교체</button>
-           ${publicDataKey ? '<button id="btn-clear-public-data-key" class="btn-del-sm">GAS 키 삭제</button>' : ''}
+          <button id="btn-save-public-data-key" class="btn-purple-sm gsheet-action-primary">키 저장·교체</button>
+           ${publicDataKey ? '<button id="btn-clear-public-data-key" class="btn-del-sm gsheet-action-danger">GAS 키 삭제</button>' : ''}
         </div>
-        <div id="publicDataKeyStatus" style="margin-top:8px;font-size:.68rem;color:var(--muted);min-height:1.2em">${publicDataKey ? 'GAS 키 저장 확인 · 실제 배당·종목 조회 성공은 별도 확인이 필요합니다.' : '키 미설정 · 공식 종목명·배당 자동조회가 제한될 수 있습니다.'} 빈 입력으로는 삭제되지 않습니다.</div>
+        <div id="publicDataKeyStatus" class="gsheet-copy">${publicDataKey ? 'GAS 키 저장 확인 · 실제 배당·종목 조회 성공은 별도 확인이 필요합니다.' : '키 미설정 · 공식 종목명·배당 자동조회가 제한될 수 있습니다.'} 빈 입력으로는 삭제되지 않습니다.</div>
       </div>
 
       <!-- KRX AUTH_KEY 입력 -->
-      <div style="background:var(--s2);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:12px">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <div class="gsheet-card">
+        <div class="gsheet-card-heading">
           <div>
-            <div style="font-size:var(--type-body);font-weight:650;color:var(--text)">🔑 KRX Open API AUTH_KEY</div>
-            <div style="font-size:.62rem;color:var(--muted);margin-top:2px">GAS Script Properties에 저장되며 공식 종가·지수·시장 자료 조회에 사용됩니다. GitHub Actions 키와 별도입니다.</div>
+            <h3 class="gsheet-card-title">🔑 KRX Open API AUTH_KEY</h3>
+            <div class="gsheet-copy">GAS Script Properties에 저장되며 공식 종가·지수·시장 자료 조회에 사용됩니다. GitHub Actions 키와 별도입니다.</div>
           </div>
-          <span id="krxConfiguredBadge" style="font-size:.62rem;color:${krxAuthKey ? 'var(--green-lt)' : 'var(--amber)'};border:1px solid var(--border);border-radius:999px;padding:3px 8px;background:var(--s1)">${krxAuthKey ? '키 저장됨 (GAS)' : '키 미설정 (GAS)'}</span>
+          <span id="krxConfiguredBadge" class="gsheet-badge" style="color:${krxAuthKey ? 'var(--green-lt)' : 'var(--amber)'}">${krxAuthKey ? '키 저장됨 (GAS)' : '키 미설정 (GAS)'}</span>
         </div>
-        <div style="display:flex;gap:6px;align-items:stretch;flex-wrap:wrap">
+        <div class="gsheet-actions">
           <input id="krxAuthKeyInput" type="password" value="" placeholder="KRX Open API AUTH_KEY"
-            style="flex:1;background:var(--s1);border:1px solid var(--border);border-radius:var(--ui-command-radius,var(--radius-control));padding:7px 10px;color:var(--text);font-size:var(--ui-field-font,var(--type-body));min-width:220px"
+            class="gsheet-field"
           />
-          <button id="btn-save-krx-auth-key" class="btn-purple-sm">키 저장·교체</button>
-           ${krxAuthKey ? '<button id="btn-clear-krx-auth-key" class="btn-del-sm">GAS 키 삭제</button>' : ''}
+          <button id="btn-save-krx-auth-key" class="btn-purple-sm gsheet-action-primary">키 저장·교체</button>
+           ${krxAuthKey ? '<button id="btn-clear-krx-auth-key" class="btn-del-sm gsheet-action-danger">GAS 키 삭제</button>' : ''}
         </div>
-        <div id="krxAuthKeyStatus" style="margin-top:8px;font-size:.68rem;color:var(--muted);min-height:1.2em">${krxAuthKey ? 'GAS 키 저장 확인 · 공식 조회 성공 여부는 별도 검증합니다.' : 'GAS 키 미설정 · 공식 KRX API 조회가 제한될 수 있습니다.'} 빈 입력으로는 삭제되지 않습니다.</div>
-         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px">
+        <div id="krxAuthKeyStatus" class="gsheet-copy">${krxAuthKey ? 'GAS 키 저장 확인 · 공식 조회 성공 여부는 별도 검증합니다.' : 'GAS 키 미설정 · 공식 KRX API 조회가 제한될 수 있습니다.'} 빈 입력으로는 삭제되지 않습니다.</div>
+         <div class="gsheet-actions">
            <input id="krxProbeDate" type="date" value="${krxProbeDate}" aria-label="KRX 공식 조회 검증 거래일"
-             style="background:var(--s1);border:1px solid var(--border);border-radius:var(--ui-command-radius,var(--radius-control));padding:6px;color:var(--text);font-size:var(--ui-field-font,var(--type-body))"/>
+             class="gsheet-field"/>
            <button id="btn-diagnose-krx" class="btn-purple-sm">GAS KRX 실제 조회</button>
          </div>
-         <div id="krxSourceStatus" role="status" style="margin-top:7px;font-size:.68rem;color:var(--muted);min-height:1.3em">${krxDiag ? (krxDiag.verified ? '실제 조회 성공' : '실제 조회 미확인') + ' · 마지막 확인 ' + krxDiag.checkedAt + ' KST · 거래일 ' + krxDiag.sourceDate : '실제 조회: 미확인 · 마지막 확인: 없음 · 원천: GAS → KRX 공식 API'}</div>
-         <div style="margin-top:5px;font-size:.64rem;color:var(--muted)">휴장일·미게시 거래일은 조회되지 않을 수 있습니다. GitHub Secrets와 분리 관리하며 <a href="https://github.com/cyyoung111-dev/portfolio/actions/workflows/optional-krx-gas-smoke.yml" target="_blank" rel="noopener noreferrer">GitHub KRX 독립 테스트</a>는 별도로 확인합니다.</div>
+         <div id="krxSourceStatus" role="status" class="gsheet-copy">${krxDiag ? (krxDiag.verified ? '실제 조회 성공' : '실제 조회 미확인') + ' · 마지막 확인 ' + krxDiag.checkedAt + ' KST · 거래일 ' + krxDiag.sourceDate : '실제 조회: 미확인 · 마지막 확인: 없음 · 원천: GAS → KRX 공식 API'}</div>
+         <div class="gsheet-copy">휴장일·미게시 거래일은 조회되지 않을 수 있습니다. GitHub Secrets와 분리 관리하며 <a href="https://github.com/cyyoung111-dev/portfolio/actions/workflows/optional-krx-gas-smoke.yml" target="_blank" rel="noopener noreferrer">GitHub KRX 독립 테스트</a>는 별도로 확인합니다.</div>
       </div>
 
-      <div style="background:var(--s2);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:12px">
-        <div style="font-size:var(--type-body);font-weight:650">NH PLUG 국내·미국 현재가·종가</div>
-        <div id="nhConfigStatus" style="font-size:.68rem;margin:8px 0">${window.GAS_API_KEY_STATUS?.nh?.enabled ? 'NH GAS 설정됨 · 실제 현재가·종가 표본은 연결상태 확인 필요' : 'NH GAS 운영 설정 미확인 · 연결상태 확인 필요'}</div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <input id="nhAppKeyInput" type="password" autocomplete="new-password" placeholder="NH App Key" />
-          <input id="nhAppSecretInput" type="password" autocomplete="new-password" placeholder="NH App Secret" />
+      <div class="gsheet-card">
+        <h3 class="gsheet-card-title">NH PLUG 국내·미국 현재가·종가</h3>
+        <div id="nhConfigStatus" class="gsheet-copy">${window.GAS_API_KEY_STATUS?.nh?.enabled ? 'NH GAS 설정됨 · 실제 현재가·종가 표본은 연결상태 확인 필요' : 'NH GAS 운영 설정 미확인 · 연결상태 확인 필요'}</div>
+        <div class="gsheet-actions">
+          <input id="nhAppKeyInput" class="gsheet-field" type="password" autocomplete="new-password" placeholder="NH App Key" />
+          <input id="nhAppSecretInput" class="gsheet-field" type="password" autocomplete="new-password" placeholder="NH App Secret" />
           <button id="btn-diagnose-nh" class="btn-purple-sm">NH PLUG 연결상태 확인</button>
-          <button id="btn-save-nh-config" class="btn-purple-sm">NH 연결 및 전환</button>
+          <button id="btn-save-nh-config" class="btn-purple-sm gsheet-action-primary">NH 연결 및 전환</button>
         </div>
       </div>
       <!-- 안내 -->
-      <div style="background:var(--s2);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:12px">
-        <div style="font-size:var(--type-body);font-weight:650;color:var(--text);margin-bottom:10px">📋 연동 방법</div>
-        <div style="display:flex;flex-direction:column;gap:8px;font-size:.70rem;color:var(--muted);line-height:1.6">
+      <div class="gsheet-card">
+        <h3 class="gsheet-card-title">📋 연동 방법</h3>
+        <div class="gsheet-copy gsheet-steps">
           <div><span style="color:var(--c-purple-45);font-weight:700">①</span> Google Drive에서 새 스프레드시트 생성</div>
           <div><span style="color:var(--c-purple-45);font-weight:700">②</span> 확장 프로그램 → Apps Script 열기</div>
-          <div><span style="color:var(--c-purple-45);font-weight:700">③</span> <code style="background:var(--s1);padding:1px 5px;border-radius:3px;font-size:.68rem">apps_script.gs</code> 코드를 붙여넣기 후 저장</div>
+          <div><span style="color:var(--c-purple-45);font-weight:700">③</span> <code class="gsheet-inline-code">apps_script.gs</code> 코드를 붙여넣기 후 저장</div>
           <div><span style="color:var(--c-purple-45);font-weight:700">④</span> 배포 → 새 배포 → 웹앱 선택 → 액세스: <b style="color:var(--text)">모든 사용자</b></div>
           <div><span style="color:var(--c-purple-45);font-weight:700">⑤</span> 생성된 웹앱 URL을 위 입력창에 붙여넣고 <b style="color:var(--text)">저장 · 연결 테스트</b></div>
         </div>

@@ -76,6 +76,19 @@ const renderCommon={rows:[sampleHolding],rawTrades:[sampleTrade],ACCT_COLORS:{'�
  savedPrices:{'000001':1500},getCode:()=> '000001',renderTabSyncPanel:()=>'',_portfolioDataKey:()=> 'sample',
  GSHEET_API_URL:'',EDITABLE_PRICES:[],window:{},localStorage:{getItem:()=>null},$el:()=>null};
 const tradeSource=readView('views/views_trades.js'),groupSource=readView('views/views_tradegroup.js'),managementSource=readView('views/views_history.js');
+const perfRender=readView('features/settings/settings_perf_monitor.js');
+const perfFixture=vm.runInNewContext(perfRender.slice(perfRender.indexOf('function pftelemetry_renderSettingsHtml('),
+ perfRender.indexOf('function pftelemetry_status('))+'\n;pftelemetry_renderSettingsHtml();',
+ {pftelemetry_enabled:()=>false});
+const connectedGsheet=renderSample(managementSource,'renderGsheetView',{
+ ...renderCommon,GSHEET_API_URL:'https://script.google.com/macros/s/'+'example'.repeat(9),_gsBootRestored:false,
+ getGsheetAccessToken:()=>true,_pendingLegacyJournal:()=>true,_escapeHtml:String,
+ _portfolioLocalReceiptSummary:()=>({pending:true,trades:350,holdings:61,attempted:3,unconfirmed:1,receiptProtocol:true,
+ reason:'SYNC_RECEIPT_FAILED / PORTFOLIO_SYNC_FAILED'}),_pcFailedTradeReceiptRepairStatus:'서버 저장 결과 확인 필요',
+ _repairFailedTradeV2Delta:empty,loadAutomationStatusFromGsheet:empty,
+ window:{GAS_API_KEY_STATUS:{requestAuthenticationEnabled:true,krxAuthKeyConfigured:true,publicDataApiKeyConfigured:true},
+ PortfolioPerfTelemetry:{renderSettingsHtml:()=>perfFixture}}
+});
 const wholeViewFixtures={
  acct:acctArea.innerHTML,
  sector:renderSample(acctSource,'renderSectorView',renderCommon),
@@ -488,7 +501,8 @@ function auditViewMatrix(d,c,fixtures,dialogs,divStatus,syncPanel) {
  const closeTo=(a,b)=>Math.abs(a-b)<=.5;
  const assertFont=(e,size,role,view)=>{if(!e||!closeTo(parseFloat(style(e).fontSize),size))errors.push({view,role,expected:size,actual:e?style(e).fontSize:null})};
  const assertButton=(e,size,h,role,view)=>{if(!e){errors.push({view,role,missing:true});return}const b=style(e);const compact=c.width<=600&&host.contains(e);
-  if(compact){size=parseFloat(style(d.getElementById('btn-asset-summary-more')).fontSize);h=32}
+  if(view==='gsheet'){size=Math.max(10,size);h=compact?32:30}
+  else if(compact){size=parseFloat(style(d.getElementById('btn-asset-summary-more')).fontSize);h=32}
   else if(c.width>=981&&host.contains(e))h=30;
   if(!closeTo(parseFloat(b.fontSize),size)||!closeTo(parseFloat(b.minHeight),h)||!closeTo(parseFloat(b.borderRadius),8))errors.push({view,role,size,height:h,actual:[b.fontSize,b.minHeight,b.borderRadius]});};
  const sample={
@@ -517,7 +531,7 @@ function auditViewMatrix(d,c,fixtures,dialogs,divStatus,syncPanel) {
      if(!visible(e)||e.matches('.btn-link,.btn-link-blue,.btn-close-icon,.editor-close,.btn-move-icon,.price-status-chip,[role="switch"]')||
         e.closest('.editor-overlay,.settings-overlay,[role="dialog"],.col-filter-dropdown'))continue;
      const b=style(e),r=e.getBoundingClientRect();
-     if(!closeTo(r.height,30)||!closeTo(parseFloat(b.fontSize),size)||e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1)
+     if(!closeTo(r.height,30)||!closeTo(parseFloat(b.fontSize),view==='gsheet'?Math.max(10,size):size)||e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1)
       errors.push({view,size,role:'compact desktop command',label:e.id||e.textContent.trim(),height:r.height,font:b.fontSize,scroll:[e.clientWidth,e.scrollWidth,e.clientHeight,e.scrollHeight]});
     }
     for(const e of f.querySelectorAll('.acct-filter-name,.acct-filter-type'))if(visible(e)&&e.scrollWidth>e.clientWidth+1)
@@ -534,7 +548,7 @@ function auditViewMatrix(d,c,fixtures,dialogs,divStatus,syncPanel) {
    }
    if(view==='stocks')assertButton(f.querySelector('#btn-acct-add'),size,36,'account add',view);
    if(view==='gsheet')assertButton(f.querySelector('[data-status-action="automation-refresh"]'),size,36,'automation refresh',view);
-   if(c.width<=600){
+   if(c.width<=600&&view!=='gsheet'){
     const disclosure=d.getElementById('btn-asset-summary-more'),font=style(disclosure).fontSize;
     const neutral=w.getComputedStyle(disclosure,'::before');
     const covered=[...f.querySelectorAll('button:not([hidden]):not(:where(.acct-filter-btn,.btn-link,.btn-link-blue,.btn-close-icon,.editor-close,.btn-move-icon,[role="switch"],[role="dialog"] button,.editor-overlay button,.settings-overlay button))')].filter(visible);
@@ -624,7 +638,7 @@ function auditStatusTypography(d,c,divMarkup,syncMarkup,fixtures,dialogs) {
   }
   host.dataset.activeView='gsheet';f.innerHTML=fixtures.gsheet;
   for(const id of ['automationStatusBody','gsheetTestResult','gsheetAccessTokenStatus','publicDataKeyStatus','krxAuthKeyStatus','krxSourceStatus','nhConfigStatus'])
-   verify(f.querySelector('#'+id),size,500,id);
+   verify(f.querySelector('#'+id),Math.max(10,size),500,id);
   host.dataset.activeView='stocks';f.innerHTML=fixtures.stocks;
   for(const id of ['acctMgmtMsg','smMgmtMsg','secMgmtMsg'])verify(f.querySelector('#'+id),size,500,id);
   for(const [kind,markup] of Object.entries(dialogs)){
@@ -805,6 +819,46 @@ function auditDesktopButtonReadability(d,c,themes) {
  return {ok:same&&!results.length,same,failures:results.slice(0,30)};
 }
 
+function auditExternalConnection(d,c,connected,themes) {
+ if(!c.unified)return {ok:true,checks:0};
+ const w=d.defaultView,host=d.getElementById('view-area'),html=d.documentElement;
+ const prior=[host.innerHTML,host.dataset.activeView,html.dataset.uiFontSize,html.getAttribute('style'),html.dataset.themeMode];
+ host.dataset.activeView='gsheet';host.innerHTML=connected;
+ const still=d.createElement('style');still.textContent='*{transition:none!important}';d.head.append(still);
+ const root=host.querySelector('.gsheet-settings'),cards=[...root.querySelectorAll('.gsheet-card')];
+ const g=e=>w.getComputedStyle(e),box=e=>e.getBoundingClientRect(),failures=[];
+ const primary=root.querySelector('[data-status-action="portfolio-delta-apply"]');
+ const queries=[root.querySelector('[data-status-action="portfolio-delta-preview"]'),
+   root.querySelector('#btn-diagnose-nh'),root.querySelector('#btn-save-nh-config'),
+   root.querySelector('#btn-clear-gsheet-url')];
+ let checks=0;
+ for(const key of ['ocean','light']){
+  html.dataset.themeMode=themes[key].mode;
+  for(const [k,v] of Object.entries(themes[key].vars))html.style.setProperty(k,v);
+  for(const size of [8,11,12]){
+   html.dataset.uiFontSize=String(size);
+   const report=(label,ok)=>{checks++;if(!ok)failures.push({key,size,label});};
+   const height=c.width<=600?32:30;
+   report('all cards same radius/width',cards.length>=9&&new Set(cards.map(x=>g(x).borderRadius)).size===1
+     &&cards.every(x=>Math.abs(box(x).width-box(root).width)<1));
+   report('same card headings',new Set([...root.querySelectorAll('.gsheet-card-title')].map(x=>g(x).fontSize)).size===1);
+   report('unrestored connection not shown as success',root.querySelector('.gsheet-connection').dataset.tone==='warning');
+   report('reviewed-save hidden',g(primary).display==='none');
+   report('query/save/destructive have distinct fills',new Set(queries.slice(1).map(x=>g(x).backgroundColor)).size===3);
+   for(const e of [...root.querySelectorAll('button:not([hidden]),.gsheet-field,.gsheet-badge,.gsheet-copy')]){
+    const r=box(e),b=box(root);
+    report(e.id||e.tagName,e.clientWidth===0||(r.left>=b.left-1&&r.right<=b.right+1&&(e.tagName==='INPUT'||e.scrollWidth<=e.clientWidth+1)));
+    if(e.tagName==='BUTTON')report('button label and height',parseFloat(g(e).fontSize)===Math.max(10,size)
+      &&r.height>=height-.5&&e.scrollHeight<=e.clientHeight+1);
+   }
+  }
+ }
+ still.remove();host.innerHTML=prior[0];host.dataset.activeView=prior[1];
+ if(prior[2]===undefined)delete html.dataset.uiFontSize;else html.dataset.uiFontSize=prior[2];
+ if(prior[3]===null)html.removeAttribute('style');else html.setAttribute('style',prior[3]);
+ if(prior[4]===undefined)delete html.dataset.themeMode;else html.dataset.themeMode=prior[4];
+ return {ok:!failures.length,checks,failures:failures.slice(0,25)};
+}
 const themeSource=fs.readFileSync(path.join(root,'shared/theme.js'),'utf8');
 const warningThemes=vm.runInNewContext(themeSource.split('const THEME_STORAGE_KEY')[0]+'\nTHEMES');
 
@@ -814,6 +868,7 @@ try{
  const runner='<!DOCTYPE html><meta charset="utf-8"><pre id="result">PENDING</pre><script>'+
  'const cases='+JSON.stringify(cases).replace(/</g,'\\u003c')+';'+
  'const auditControlRoles='+auditControlRoles.toString()+';'+
+ 'const auditExternalConnection='+auditExternalConnection.toString()+';const connectedGsheet='+JSON.stringify(connectedGsheet).replace(/</g,'\\u003c')+';'+
  'const auditDesktopButtonReadability='+auditDesktopButtonReadability.toString()+';'+
  'const auditStableToolbar='+auditStableToolbar.toString()+';'+
  'const auditCompactDetails='+auditCompactDetails.toString()+';'+
@@ -837,8 +892,9 @@ try{
  'const feedback=auditStatusTypography(d,c,divStatusMarkup,syncMarkup,wholeViewFixtures,dialogFixtures);'+
  'const warning=auditWarningContrast(d,c,warningThemes);const phone=auditPhoneTypography(d,c,warningThemes);'+
  'const readability=auditDesktopButtonReadability(d,c,warningThemes);'+
- 'const ok=readability.ok&&phone.ok&&warning.ok&&feedback.ok&&matrix.ok&&detail.ok&&toolbar.ok&&controls.ok&&icons.length===9&&boxes.every(b=>b.w>=12&&b.w<=20&&b.h>=12&&b.h<=20)&&cards.length===6&&cards.every((h,i)=>(compact&&i>=4)?h===0:h>0&&h<=200)&&header<=120&&title<=60;'+
- 'results.push({width:c.width,unified:c.unified,ok,boxes,maxCard:Math.max(...cards),header,title,controls,toolbar,detail,matrix,feedback,warning,phone,readability});'+
+ 'const external=auditExternalConnection(d,c,connectedGsheet,warningThemes);'+
+ 'const ok=external.ok&&readability.ok&&phone.ok&&warning.ok&&feedback.ok&&matrix.ok&&detail.ok&&toolbar.ok&&controls.ok&&icons.length===9&&boxes.every(b=>b.w>=12&&b.w<=20&&b.h>=12&&b.h<=20)&&cards.length===6&&cards.every((h,i)=>(compact&&i>=4)?h===0:h>0&&h<=200)&&header<=120&&title<=60;'+
+ 'results.push({width:c.width,unified:c.unified,ok,boxes,maxCard:Math.max(...cards),header,title,controls,toolbar,detail,matrix,feedback,warning,phone,readability,external});'+
  '}catch(e){results.push({width:c.width,unified:c.unified,ok:false,error:String(e)});}'+
  'if(++done===cases.length)document.getElementById("result").textContent=JSON.stringify(results);};'+
  'f.srcdoc=c.html;document.body.appendChild(f);}</script>';
@@ -858,6 +914,6 @@ try{
  assert(report.every(r=>r.ok),JSON.stringify(report.filter(r=>!r.ok)));
  console.log('UI_REAL_BROWSER_LAYOUT_PASS '+JSON.stringify(report.map(r=>({
    viewport:r.width,unifiedCss:r.unified,maxIcon:Math.max(...r.boxes.map(b=>Math.max(b.w,b.h))),
-   maxCard:r.maxCard,header:r.header,title:r.title,controls:r.controls.samples,toolbar:r.toolbar.cases,detail:r.detail.cases,viewMatrix:r.matrix.views,dialogMatrix:r.matrix.dialogs,statusChecks:r.feedback.checks
+   maxCard:r.maxCard,header:r.header,title:r.title,controls:r.controls.samples,toolbar:r.toolbar.cases,detail:r.detail.cases,viewMatrix:r.matrix.views,dialogMatrix:r.matrix.dialogs,statusChecks:r.feedback.checks,externalChecks:r.external.checks
  }))));
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

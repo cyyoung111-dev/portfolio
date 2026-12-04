@@ -2012,3 +2012,110 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
     opacity:1;
   }
 }
+
+/* External connections only. Match card and control roles without changing
+   application header, action wiring, data or recovery behavior. */
+.gsheet-settings {
+  --gs-copy: max(10px, var(--type-caption));
+  --gs-ink: color-mix(in srgb, var(--text) 82%, var(--muted));
+  --gs-command-height: 30px;
+  display:grid;gap:10px;padding-block:10px 8px;min-width:0;
+}
+.gsheet-settings .gsheet-page-title {
+  margin:0;font:700 max(13px,var(--type-title))/1.25 var(--font-ui);color:var(--text);
+}
+.gsheet-settings .gsheet-card {
+  display:grid;gap:7px;min-width:0;
+  padding:12px 14px;border:1px solid var(--ui-edge);
+  border-radius:var(--ui-surface-radius);background:var(--s2);
+}
+.gsheet-settings .gsheet-card-heading {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;
+}
+.gsheet-settings .gsheet-card-heading > * {min-width:0;max-width:100%}
+.gsheet-settings .gsheet-card-title {
+  margin:0;font:700 max(11px,var(--type-body))/1.3 var(--font-ui);color:var(--text);
+}
+.gsheet-settings .gsheet-connection[data-tone="success"] {
+  background:color-mix(in srgb,var(--green) 9%,var(--s2));
+  border-color:color-mix(in srgb,var(--green) 38%,var(--ui-edge));
+}
+.gsheet-settings :is(.gsheet-connection,.gsheet-card)[data-tone="warning"] {
+  background:color-mix(in srgb,var(--amber) 8%,var(--s2));
+  border-color:color-mix(in srgb,var(--amber) 38%,var(--ui-edge));
+}
+.gsheet-settings .gsheet-copy,
+.gsheet-settings .gsheet-automation-grid {
+  margin:0;min-width:0;overflow-wrap:anywhere;
+  color:var(--gs-ink);font:400 var(--gs-copy)/1.5 var(--font-ui);
+}
+.gsheet-settings .gsheet-copy b,
+.gsheet-settings .gsheet-automation-grid b {color:var(--text)}
+.gsheet-settings .gsheet-card-heading .gsheet-copy {margin-top:2px}
+.gsheet-settings .gsheet-copy:empty {display:none}
+.gsheet-settings .gsheet-status {min-height:1.5em}
+.gsheet-settings .gsheet-alert {margin-bottom:6px}
+.gsheet-settings .gsheet-steps {display:grid;gap:5px}
+.gsheet-settings .gsheet-inline-code {background:var(--s1);padding:1px 4px;border-radius:4px}
+.gsheet-settings .gsheet-facts {line-height:1.55}
+.gsheet-settings .gsheet-badge {
+  display:inline-flex;align-items:center;min-width:0;min-height:22px;
+  border:1px solid var(--ui-edge);border-radius:999px;
+  background:var(--s1);color:var(--gs-ink);padding:2px 8px;
+  font:650 var(--gs-copy)/1.3 var(--font-ui);white-space:normal;overflow-wrap:anywhere;
+}
+.gsheet-settings .gsheet-actions {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.gsheet-settings .gsheet-subsection {
+  min-width:0;display:grid;gap:6px;padding-top:8px;border-top:1px solid var(--ui-edge);
+}
+.gsheet-settings .gsheet-subsection[style] {margin-top:8px}
+.gsheet-settings .gsheet-automation-grid {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:8px;
+}
+.gsheet-settings .gsheet-automation-grid > div {
+  min-width:0;border:1px solid var(--ui-edge);border-radius:var(--ui-command-radius);
+  background:var(--s1);padding:5px 7px;
+}
+.gsheet-settings .gsheet-automation-grid > div > span {color:var(--gs-ink)!important}
+.gsheet-settings .gsheet-perf-results {overflow-x:auto}
+.wrap > #view-area[data-active-view="gsheet"]:not([hidden]) .gsheet-settings button:not([hidden]),
+.wrap > #view-area[data-active-view="gsheet"]:not([hidden]) .gsheet-settings .gsheet-field {
+  box-sizing:border-box;justify-self:start;max-width:100%;height:auto;
+  min-height:var(--gs-command-height);padding:4px 8px;
+  border:1px solid var(--ui-edge);border-radius:var(--ui-command-radius);
+  background:var(--s1);color:var(--text);
+  font:650 var(--gs-copy)/1.25 var(--font-ui);overflow-wrap:anywhere;white-space:normal;
+}
+.wrap > #view-area[data-active-view="gsheet"]:not([hidden]) .gsheet-settings button::before {content:none}
+.gsheet-settings button[hidden] {display:none!important}
+.wrap > #view-area[data-active-view="gsheet"]:not([hidden]) .gsheet-settings .gsheet-field {
+  flex:1 1 168px;min-width:0;font-weight:450;
+}
+.wrap > #view-area[data-active-view="gsheet"]:not([hidden]) .gsheet-settings .gsheet-field[type="date"] {
+  flex:0 1 auto;
+}
+.wrap > #view-area[data-active-view="gsheet"]:not([hidden]) .gsheet-settings .gsheet-action-primary:not([hidden]) {
+  color:color-mix(in srgb,var(--text) 77%,var(--gold));
+  background:var(--ui-selected-bg);border-color:var(--ui-selected-edge);
+}
+.wrap > #view-area[data-active-view="gsheet"]:not([hidden]) .gsheet-settings button.gsheet-action-danger:not([hidden]) {
+  color:color-mix(in srgb,var(--text) 63%,var(--red-lt));
+  background:var(--c-red-08);border-color:var(--c-red-35);
+}
+.wrap > #view-area[data-active-view="gsheet"]:not([hidden]) .gsheet-settings button:hover:not(:disabled):not([hidden]) {
+  border-color:color-mix(in srgb,var(--text) 62%,var(--ui-edge));
+}
+@media(max-width:600px){
+  .gsheet-settings {--gs-command-height:32px;gap:8px}
+  .gsheet-settings .gsheet-card {padding:10px}
+}
+@supports (-webkit-touch-callout:none) {
+  @media(max-width:600px){
+    .wrap > #view-area[data-active-view="gsheet"]:not([hidden]) .gsheet-settings .gsheet-field {font-size:max(16px,var(--gs-copy))}
+  }
+}
+#view-area[data-active-view="gsheet"] .gsheet-settings :is(
+  #automationStatusBody,#gsheetTestResult,#gsheetAccessTokenStatus,#publicDataKeyStatus,
+  #krxAuthKeyStatus,#krxSourceStatus,#nhConfigStatus,#portfolioReceiptDiagnosis,
+  #portfolioFailedReceiptRepairStatus,#legacyJournalStatus,#perfGasStatus,[role="status"]
+) {font:500 var(--gs-copy)/1.5 var(--font-ui)}
