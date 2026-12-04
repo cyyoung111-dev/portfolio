@@ -616,17 +616,17 @@ async function loadAutomationStatusFromGsheet() {
       ${closeDisplay?.detail ? `<div class="gsheet-copy gsheet-alert" style="color:var(--amber)">${_escapeHtml(closeDisplay.detail)} · 원본 전체 상태: ${_escapeHtml(a.overallStatus || '미확인')}</div>` : ''}
       ${a.krxPublication?.waiting ? `<div class="gsheet-copy gsheet-alert" style="color:var(--amber)">KRX ${_escapeHtml(a.krxPublication.tradeDate || '')} 종가 공시 대기 · ${_escapeHtml(a.krxPublication.availableAfter || '')} 이후 공개 · 08:45 자동 재조회</div>` : ''}
       <div class="gsheet-automation-grid">
-        <div><span style="color:var(--muted)">GAS 버전</span><br><b>${_escapeHtml(a.gasVersion || data.gasVersion || '-')}</b></div>
-        <div><span style="color:var(--muted)">19시 통합 트리거</span><br><b style="color:${a.trigger?.hasClose && !a.trigger?.hasDuplicateCloseTriggers ? 'var(--green-lt)' : 'var(--red-lt)'}">${closeTrigger}</b></div>
-        <div><span style="color:var(--muted)">기존 분리 트리거</span><br><b style="color:${a.trigger?.hasLegacySplitTriggers ? 'var(--red-lt)' : 'var(--green-lt)'}">${a.trigger?.hasLegacySplitTriggers ? '남아 있음' : '없음'}</b></div>
-        <div><span style="color:var(--muted)">${incomplete ? '미완료 실행 시작' : '마지막 통합 실행'}</span><br><b>${currentCloseStarted}${closeStageInfo}</b></div>
-        <div><span style="color:var(--muted)">일반 종목</span><br><b>${priceState}${!incomplete && close.priceDate ? ' · ' + _escapeHtml(close.priceDate) : ''}${!incomplete && Number.isFinite(Number(close.priceRows)) && close.priceRows ? ' · ' + Number(close.priceRows) + '행' : ''}</b></div>
-        <div><span style="color:var(--muted)">펀드</span><br><b>${fundState}${incomplete ? '' : (close.fundLastDate ? ' · ' + _escapeHtml(close.fundLastDate) : (a.fundLastDate ? ' · ' + _escapeHtml(a.fundLastDate) : ''))}</b></div>
-        <div><span style="color:var(--muted)">펀드 실행 진단</span><br><b style="color:${fundTimedOut ? 'var(--amber)' : 'var(--muted)'}">${fundAttemptWarning || _escapeHtml(fundAttempt.state || '최근 시도 없음')}</b></div>
-        <div><span style="color:var(--muted)">Snapshot 최근일</span><br><b>${_escapeHtml(a.snapshotLastDate || '-')}</b></div>
-        <div><span style="color:var(--muted)">전체 가격이력 최근일 (NAV 포함)</span><br><b>${_escapeHtml(a.priceHistoryLastDate || '-')}</b></div>
-        <div><span style="color:var(--muted)">공식 KRX 종가 최근일</span><br><b>${_escapeHtml(a.officialKrxPriceHistoryLastDate || '확인되지 않음')}</b></div>
-        <div><span style="color:var(--muted)">조회 시각</span><br><b>${_escapeHtml(a.checkedAt || '-')}</b></div>
+        <div><span class="gsheet-metric-label">GAS 버전</span><br><b>${_escapeHtml(a.gasVersion || data.gasVersion || '-')}</b></div>
+        <div><span class="gsheet-metric-label">19시 통합 트리거</span><br><b style="color:${a.trigger?.hasClose && !a.trigger?.hasDuplicateCloseTriggers ? 'var(--green-lt)' : 'var(--red-lt)'}">${closeTrigger}</b></div>
+        <div><span class="gsheet-metric-label">기존 분리 트리거</span><br><b style="color:${a.trigger?.hasLegacySplitTriggers ? 'var(--red-lt)' : 'var(--green-lt)'}">${a.trigger?.hasLegacySplitTriggers ? '남아 있음' : '없음'}</b></div>
+        <div><span class="gsheet-metric-label">${incomplete ? '미완료 실행 시작' : '마지막 통합 실행'}</span><br><b>${currentCloseStarted}${closeStageInfo}</b></div>
+        <div><span class="gsheet-metric-label">일반 종목</span><br><b>${priceState}${!incomplete && close.priceDate ? ' · ' + _escapeHtml(close.priceDate) : ''}${!incomplete && Number.isFinite(Number(close.priceRows)) && close.priceRows ? ' · ' + Number(close.priceRows) + '행' : ''}</b></div>
+        <div><span class="gsheet-metric-label">펀드</span><br><b>${fundState}${incomplete ? '' : (close.fundLastDate ? ' · ' + _escapeHtml(close.fundLastDate) : (a.fundLastDate ? ' · ' + _escapeHtml(a.fundLastDate) : ''))}</b></div>
+        <div><span class="gsheet-metric-label">펀드 실행 진단</span><br><b style="color:${fundTimedOut ? 'var(--amber)' : 'var(--muted)'}">${fundAttemptWarning || _escapeHtml(fundAttempt.state || '최근 시도 없음')}</b></div>
+        <div><span class="gsheet-metric-label">Snapshot 최근일</span><br><b>${_escapeHtml(a.snapshotLastDate || '-')}</b></div>
+        <div><span class="gsheet-metric-label">전체 가격이력 최근일 (NAV 포함)</span><br><b>${_escapeHtml(a.priceHistoryLastDate || '-')}</b></div>
+        <div><span class="gsheet-metric-label">공식 KRX 종가 최근일</span><br><b>${_escapeHtml(a.officialKrxPriceHistoryLastDate || '확인되지 않음')}</b></div>
+        <div><span class="gsheet-metric-label">조회 시각</span><br><b>${_escapeHtml(a.checkedAt || '-')}</b></div>
       </div>
       <div class="gsheet-copy gsheet-subsection" style="color:${errorText ? (referenceErrorOnly ? 'var(--amber)' : 'var(--red-lt)') : 'var(--muted)'};white-space:pre-wrap">
         ${incomplete
