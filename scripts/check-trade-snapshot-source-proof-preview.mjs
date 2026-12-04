@@ -4,9 +4,12 @@ import {createHash} from 'node:crypto';
 import vm from 'node:vm';
 import {prepareCloseQueueRelease} from './prepare-gas9319-close-queue-release.mjs';
 import {prepareTradeSnapshotSourceProofPreview} from './prepare-trade-snapshot-source-proof-preview.mjs';
+import {prepareTradeSnapshotRelease} from './prepare-gas9320-trade-snapshot-release.mjs';
 
 const original=prepareCloseQueueRelease().candidate;
-const proposal=prepareTradeSnapshotSourceProofPreview({baseline:original});
+const release=process.argv.includes('--release-9320');
+const proposal=release ? {source:prepareTradeSnapshotRelease({baseline:original}).candidate,deploymentAuthorized:false}
+  : prepareTradeSnapshotSourceProofPreview({baseline:original});
 assert.equal(proposal.deploymentAuthorized,false);
 const t0={id:'tr_change001',date:'2026-08-28',tradeType:'buy',acct:'fixture',
   name:'SYNTHETIC',code:'000001',qty:1,price:1000,assetType:'주식',memo:''};
@@ -134,4 +137,4 @@ assert.equal(transient.rebuildInvoked,0);
 const done=scenario(proposal.source,{mode:'success'});
 assert.equal(done.saved.saveState,'success');
 assert.equal(done.queueBefore,null);
-console.log('9.319 V2 저장·실제 변경 감지 격리 회귀: 11개 시나리오 통과');
+console.log((release?'9.320':'9.319')+' V2 저장·실제 변경 감지 격리 회귀: 11개 시나리오 통과');

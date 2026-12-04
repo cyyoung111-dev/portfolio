@@ -753,10 +753,11 @@ function getDateStr(daysAgo) {
 const EXPECTED_GAS_VERSION = '9.285';
 // The checked-in GAS source stays pinned at the staged 9.285 baseline.
 // Production 9.318 was independently verified and uses the same bootstrap
-// response contract. List only observed compatible builds; do not use a version range.
+// response contract. 9.320 preserves that contract in the pinned source replay.
+// An exact compatibility entry is not an approval to publish that build.
 // An explicitly approved live version must not trigger a spurious redeploy
 // warning. Unknown future versions still warn (no broad numeric >= match).
-const COMPATIBLE_GAS_VERSIONS = Object.freeze(['9.281', '9.282', '9.283', '9.284', EXPECTED_GAS_VERSION, '9.286', '9.287', '9.294', '9.295', '9.296', '9.297', '9.298', '9.300', '9.301', '9.302', '9.303', '9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.318','9.319']);
+const COMPATIBLE_GAS_VERSIONS = Object.freeze(['9.281', '9.282', '9.283', '9.284', EXPECTED_GAS_VERSION, '9.286', '9.287', '9.294', '9.295', '9.296', '9.297', '9.298', '9.300', '9.301', '9.302', '9.303', '9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.318','9.319','9.320']);
 
 
 async function autoLoadPrices() {

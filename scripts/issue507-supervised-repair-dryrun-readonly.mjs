@@ -13,7 +13,7 @@ const DIGEST=/^[0-9a-f]{64}$/;
 const CHUNK=6,MAX_DATES=60;
 // The strict-diagnostic response contract is independently present in the
 // pinned v9.281 baseline and reviewed v9.282 source. Preserve v9.244 legacy.
-const SUPPORTED_GAS_VERSIONS=new Set(['9.244','9.281','9.282','9.319']);
+const SUPPORTED_GAS_VERSIONS=new Set(['9.244','9.281','9.282','9.319','9.320']);
 function validateSelectedDates(dates){
   guard(Array.isArray(dates)&&dates.length>0&&dates.length<=MAX_DATES
     &&dates.every(iso)&&dates.every((d,i)=>i===0||d>dates[i-1]),'EXPLICIT_DATES');

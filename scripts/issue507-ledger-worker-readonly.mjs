@@ -89,7 +89,7 @@ export function summarizeDiagnostics(payload,dates) {
 function assertAutomationEvidence(automation){
   if(!automation||automation.mode!=='READ_ONLY'
     ||!['9.237','9.238','9.239','9.240','9.241','9.242','9.243','9.244',
-      '9.255','9.256','9.257','9.258','9.273','9.274','9.281','9.282','9.283','9.284','9.285','9.319'].includes(automation.gasVersion)
+      '9.255','9.256','9.257','9.258','9.273','9.274','9.281','9.282','9.283','9.284','9.285','9.319','9.320'].includes(automation.gasVersion)
     ||typeof automation.triggerReady!=='boolean'
     ||!Array.isArray(automation.triggerMissing))
     throw new Error('ISSUE507_AUTOMATION_SCHEMA');
@@ -230,7 +230,7 @@ export async function selfTest(){
       phase:'DATE_DIAGNOSTIC',processed:0,deferred:0,
       blockedDate:'2025-12-31',sourceCheck:''}},evidence);
   assert.equal(phased.workerLastPhase,'DATE_DIAGNOSTIC');
-  for(const gasVersion of ['9.255','9.256','9.257','9.258','9.273','9.274','9.281','9.282','9.283','9.284','9.285','9.319']) {
+  for(const gasVersion of ['9.255','9.256','9.257','9.258','9.273','9.274','9.281','9.282','9.283','9.284','9.285','9.319','9.320']) {
     const current=summarizeEvidence({...a,gasVersion,
       tradeSnapshotWorkerLastResult:{status:'RUNNING',
         at:'2026-10-19T11:07:00.000Z',runStartedAt:'2026-10-19T11:02:23.565Z',
