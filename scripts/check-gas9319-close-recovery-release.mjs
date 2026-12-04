@@ -17,10 +17,10 @@ assert.doesNotMatch(readFileSync('.github/workflows/gas-deploy.yml','utf8'),/9\.
 assert.equal(assertGasReleaseReady(r.candidate),'9.319');
 assert.throws(()=>assertGasReleaseReady(r.candidate+'\\n// drift'),/NOT_APPROVED/);
 assert.deepEqual(assertPublishedReleaseFundNavSupport('9.319'),{version:'9.319',kb:true,hanwha:true,financialWrites:0});
-assert.equal(supportsPublishedFundNavGasVersion('KB','9.320'),false);
-assert.equal(supportsPublishedFundNavGasVersion('HANWHA','9.320'),false);
+assert.equal(supportsPublishedFundNavGasVersion('KB','9.321'),false);
+assert.equal(supportsPublishedFundNavGasVersion('HANWHA','9.321'),false);
 assert.equal(APPROVED_DIVIDEND_GAS.has('9.319'),true);
-assert.equal(APPROVED_DIVIDEND_GAS.has('9.320'),false);
+assert.equal(APPROVED_DIVIDEND_GAS.has('9.321'),false);
 const env={version:'9.319',eventName:'workflow_dispatch',runAttempt:'1',
  workflowRef:'cyyoung111-dev/portfolio/.github/workflows/gas-9319-close-release.yml@refs/heads/main'};
 assert.doesNotThrow(()=>assertIssue507ManualReleasePermission({...env,approved9319:true}));

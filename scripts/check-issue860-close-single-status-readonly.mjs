@@ -38,6 +38,15 @@ const network=async(dest,opt)=>{
 const report=await readIssue860Once({url,token,fetchImpl:network});
 assert.equal(calls,1);
 assert.equal(report.gasVersion,'9.284');
+for(const version of ['9.319','9.320','9.321']){
+ const fixture=()=>readIssue860Once({url,token,fetchImpl:async(_dest,opt)=>{
+  assert.equal(opt.body.get('action'),'getAutomationStatus');
+  return {ok:true,json:async()=>({...data,gasVersion:version,automation:{...data.automation,gasVersion:version}})};
+ }});
+ if(version==='9.321')await assert.rejects(fixture);
+ else assert.equal((await fixture()).gasVersion,version);
+}
+
 const postFailure=await readIssue860Once({url,token,fetchImpl:async()=>({
  ok:true,json:async()=>({
   ...data,gasVersion:'9.287',automation:{...data.automation,gasVersion:'9.287'}

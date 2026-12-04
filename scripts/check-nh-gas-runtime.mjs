@@ -482,6 +482,17 @@ const nextProbe=await runRegisteredNhReadOnly({
 });
 assert.equal(nextProbe.gasVersion,'9.285');
 assert.equal(nextProbe.persist,false);
+const compatible9320=await runRegisteredNhReadOnly({
+ url:'https://script.google.com/macros/s/TEST/exec',token:'private-token',
+ fetchImpl:fetchVersion('9.320')
+});
+assert.equal(compatible9320.gasVersion,'9.320');
+assert.equal(compatible9320.persist,false);
+assert.equal(compatible9320.financialWrites,0);
+await assert.rejects(runRegisteredNhReadOnly({
+ url:'https://script.google.com/macros/s/TEST/exec',token:'private-token',
+ fetchImpl:fetchVersion('9.321')}),/MASTER_UNVERIFIED/);
+
 for(const version of ['9.294','9.295']){
  const probe=await runRegisteredNhReadOnly({
   url:'https://script.google.com/macros/s/TEST/exec',token:'private-token',

@@ -6,7 +6,7 @@ import {composeIssue860Gas9291Preview} from './compose-issue860-gas9291-preview.
 import {composeIssue860Gas9292CloseStatePreview} from './compose-issue860-gas9292-close-state-preview.mjs';
 import {assertGasReleaseReady} from './deploy-gas.mjs';
 for(const kind of ['KB','HANWHA']){
- for(const v of ['9.285','9.289','9.291','9.292','9.298','9.300','9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.311','9.312','9.313','9.314','9.315','9.316','9.317','9.318','9.319'])
+ for(const v of ['9.285','9.289','9.291','9.292','9.298','9.300','9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.311','9.312','9.313','9.314','9.315','9.316','9.317','9.318','9.319','9.320'])
   assert.equal(supportsPublishedFundNavGasVersion(kind,v),true,
    kind+' reviewed release '+v);
  for(const v of ['9.290','9.299','9.999',null,''])
