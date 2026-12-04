@@ -94,6 +94,19 @@ jobs:
             since="$(date -u -d "$kst_day 08:45:00 +0900" +%FT%TZ)"
             echo 'NAV_FALLBACK_MORNING_DEDUPE_SINCE_0845_KST'
           fi
+          # Poll only inside the same previously authorized session.
+          if ((10#$kst_clock >= 2020)); then
+            window_open=2020; window_close=2110
+          else
+            window_open=1010; window_close=1210
+          fi
+          in_original_window() {
+            local seen_day seen_clock
+            seen_day="$(TZ=Asia/Seoul date +%F)" || return 1
+            seen_clock="$(TZ=Asia/Seoul date +%H%M)" || return 1
+            [[ "$seen_day" == "$kst_day" && "$seen_clock" =~ ^[0-9]{4}$ ]] &&
+              ((10#$seen_clock >= window_open && 10#$seen_clock <= window_close))
+          }
           # Queued regular NAV is not proof of work; give it a short,
           # bounded chance to resolve, then fail closed if still uncertain.
           # A terminal attempt is excluded only when *both* private writer
@@ -140,28 +153,43 @@ jobs:
             done <<< "$candidates"
             if ((active)); then printf 'PENDING'; else printf 'CLEAR'; fi
           }
-          for retry in 0 1 2; do
+          # Four minutes of actual wall-clock observation, not a new wake.
+          # The job's overall timeout and both dispatch guards still apply.
+          deadline=$((SECONDS+240))
+          for ((read=1;read<=9;read++)); do
+            if ! in_original_window; then state=EXPIRED; break; fi
             state="$(classify_period)" || { echo 'NAV_FALLBACK_EVIDENCE_UNVERIFIED'; exit 1; }
-            [[ "$state" == 'PENDING' && "$retry" != 2 ]] || break
+            if ! in_original_window; then state=EXPIRED; break; fi
+            if ((SECONDS>deadline)); then state=PENDING; break; fi
+            [[ "$state" == 'PENDING' && "$read" != 9 ]] || break
+            remaining=$((deadline-SECONDS))
+            if ((remaining<=0)); then break; fi
+            pause=30
+            if ((remaining<pause)); then pause=$remaining; fi
             echo 'NAV_FALLBACK_RECHECKING_PENDING_ADMISSION'
-            sleep 20
+            sleep "$pause"
           done
           case "$state" in
             ATTEMPTED)
               echo 'NAV_FALLBACK_TRUSTED_COLLECTION_ATTEMPTED_OR_UNCERTAIN'
+              echo 'dispatch=false' >> "$GITHUB_OUTPUT" ;;
+            EXPIRED)
+              echo 'NAV_FALLBACK_PAUSED_AT_WINDOW_CLOSE_NO_DISPATCH'
               echo 'dispatch=false' >> "$GITHUB_OUTPUT" ;;
             PENDING)
               echo 'NAV_FALLBACK_PENDING_WITHOUT_WRITE_PROOF'
               echo 'dispatch=false' >> "$GITHUB_OUTPUT" ;;
             CLEAR)
               echo 'NAV_FALLBACK_NO_TRUSTED_COLLECTION_SUCCESS'
-              echo 'dispatch=true' >> "$GITHUB_OUTPUT" ;;
+              printf 'dispatch=true\nwindow_open=%s\nwindow_close=%s\n' "$window_open" "$window_close" >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;
           esac
       - name: Dispatch existing protected NAV workflow (not NAV commit)
         if: steps.dedupe.outputs.dispatch == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          NAV_WINDOW_OPEN: ${{ steps.dedupe.outputs.window_open }}
+          NAV_WINDOW_CLOSE: ${{ steps.dedupe.outputs.window_close }}
         run: |
           set -euo pipefail
           # The recheck must never turn an expired arm into a late dispatch.
@@ -169,10 +197,10 @@ jobs:
           kst_day="$(TZ=Asia/Seoul date +%F)"
           clock="$(TZ=Asia/Seoul date +%H%M)"
           lag_s="$(( $(date +%s) - $(date -d "$armed" +%s) ))"
-          if [[ "${armed:0:10}" != "$kst_day" ]] ||
+          if [[ "${armed:0:10}" != "$kst_day" ||
+                ! "$NAV_WINDOW_OPEN:$NAV_WINDOW_CLOSE" =~ ^(1010:1210|2020:2110)$ ]] ||
              (( lag_s < -60 || lag_s > 7200 ||
-                (10#$clock < 1010 || 10#$clock > 1210) &&
-                (10#$clock < 2020 || 10#$clock > 2110) )); then
+                10#$clock < NAV_WINDOW_OPEN || 10#$clock > NAV_WINDOW_CLOSE )); then
             echo 'NAV_FALLBACK_EXPIRED_BEFORE_DISPATCH'
             exit 1
           fi

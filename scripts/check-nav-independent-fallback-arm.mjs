@@ -159,32 +159,51 @@ if(jqProbe.status===0) {
  try {
   const sh=(name,body)=>fs.writeFileSync(pathLib.join(dir,name),'#!/bin/bash\n'+body+'\n',{mode:0o700});
   sh('date',`case "$*" in
-  +%F) echo 2026-12-04;; +%u) echo 5;; +%H%M) echo 1020;;
+  +%F) echo 2026-12-04;; +%u) echo 5;;
+  +%H%M) [[ "\${MOCK_EXPIRE:-}" == 1 && -f "$MOCK_PATH/count" ]] && echo 1211 || echo "\${MOCK_CLOCK:-1020}";;
+  +%s) /usr/bin/date -d '2026-12-04 10:21:00+09:00' +%s;;
   *) /usr/bin/date "$@";;
   esac`);
   sh('sleep','exit 0');
   sh('gh',`case "$*" in
+  'workflow run '*) printf 'simulated dispatch\n' >> "$MOCK_PATH/sent";;
   *'/jobs?'*) cat "$MOCK_PATH/jobs";;
   *'/runs?'*) n=0; [ ! -f "$MOCK_PATH/count" ] || read n < "$MOCK_PATH/count"; n=$((n+1)); echo "$n" > "$MOCK_PATH/count"; cat "$MOCK_PATH/run-$n";;
   *) exit 99;;
   esac`);
-  for(const [label,states,jobs,value,reads] of [
+  fs.mkdirSync(pathLib.join(dir,'ops'));
+  fs.writeFileSync(pathLib.join(dir,path),'kind=portfolio-nav-fallback-v1\narmed=2026-12-04T10:20:00+09:00\n');
+  for(const [label,states,jobs,value,reads,expire] of [
    ['late regular resolves to zero-write', ['queued','completed'],[{jobs:denied}], 'true',2],
    ['active regular admitted', ['in_progress','completed'],[{jobs:admitted}], 'false',2],
-   ['pending never proves no-write', ['queued','in_progress','in_progress'],[{jobs:denied}], 'false',3],
+   ['both pre-write gates fail after the previous three reads', ['queued','queued','in_progress','completed'],[{jobs:denied}], 'true',4],
+   ['pending never proves no-write', Array(9).fill('in_progress'),[{jobs:denied}], 'false',9],
+   ['partial and ambiguous writer evidence', ['queued','completed'],[{jobs:[denied[0],admitted[1]]}], 'false',2],
+   ['original admission window expires while polling', ['queued'],[{jobs:denied}], 'false',1,true],
    ['terminal result ambiguous', ['completed'],[{jobs:[...denied,denied[0]]}], 'false',1],
    ['malformed API returns no permission', ['completed'],[{invalid:[]}], null,1]
   ]) {
-   for(const f of ['out','count']) fs.rmSync(pathLib.join(dir,f),{force:true});
+   for(const f of ['out','count','sent']) fs.rmSync(pathLib.join(dir,f),{force:true});
    for(let i=0;i<states.length;i++)fs.writeFileSync(pathLib.join(dir,'run-'+(i+1)),JSON.stringify([{workflow_runs:[run(states[i])]}]));
    fs.writeFileSync(pathLib.join(dir,'jobs'),JSON.stringify(jobs));
    const out=pathLib.join(dir,'out');
-   const result=spawnSync('bash',['-c',check],{encoding:'utf8',env:{...process.env,
-    PATH:dir+':'+process.env.PATH,MOCK_PATH:dir,GITHUB_OUTPUT:out,GITHUB_REPOSITORY:'test/synthetic'}});
+   const env={...process.env,PATH:dir+':'+process.env.PATH,MOCK_PATH:dir,MOCK_EXPIRE:expire?'1':'0',
+    GITHUB_OUTPUT:out,GITHUB_REPOSITORY:'test/synthetic'};
+   const result=spawnSync('bash',['-c',check],{encoding:'utf8',env});
    assert.equal(result.status,value===null?1:0,label+' '+result.stderr);
    assert.equal(Number(fs.readFileSync(pathLib.join(dir,'count'),'utf8')),reads,label);
-   if(value===null)assert(!fs.existsSync(out),label);
-   else assert.equal(fs.readFileSync(out,'utf8').trim(),'dispatch='+value,label);
+   if(value===null){assert(!fs.existsSync(out),label);continue;}
+   const outputs=Object.fromEntries(fs.readFileSync(out,'utf8').trim().split('\n').map(line=>line.split('=')));
+   assert.equal(outputs.dispatch,value,label);
+   if(value==='true'){
+    const dispatchEnv={...env,NAV_WINDOW_OPEN:outputs.window_open,NAV_WINDOW_CLOSE:outputs.window_close};
+    const wrongWindow=spawnSync('bash',['-c',dispatch],{cwd:dir,encoding:'utf8',env:{...dispatchEnv,MOCK_CLOCK:'2031'}});
+    assert.equal(wrongWindow.status,1,label+' cannot dispatch in a different session');
+    assert(!fs.existsSync(pathLib.join(dir,'sent')),label);
+    const one=spawnSync('bash',['-c',dispatch],{cwd:dir,encoding:'utf8',env:dispatchEnv});
+    assert.equal(one.status,0,label+' '+one.stdout+one.stderr);
+    assert.equal(fs.readFileSync(pathLib.join(dir,'sent'),'utf8').trim(),'simulated dispatch',label);
+   }else assert(!fs.existsSync(pathLib.join(dir,'sent')),label);
   }
   console.log('NAV_FALLBACK_PENDING_TRANSITION_WORKFLOW_SHELL_PASS; real dispatches=0');
  }finally{fs.rmSync(dir,{force:true,recursive:true});}
