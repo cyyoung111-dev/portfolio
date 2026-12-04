@@ -1,0 +1,112 @@
+/* The currency comparison is limited to the portfolio merge view. */
+.portfolio-currency {
+  --currency-border: var(--border);
+  margin: 0 0 12px;
+  color: var(--text);
+}
+.portfolio-currency h3 { margin: 0; font-size: var(--type-body); }
+.portfolio-currency small, .currency-note { color: var(--muted); }
+.portfolio-currency .currency-up { color: var(--green); }
+.portfolio-currency .currency-down { color: var(--red); }
+.currency-amount, .currency-position-pnl { font-variant-numeric: tabular-nums; }
+.currency-integrated, .currency-two-metrics, .currency-desktop, .currency-mobile { margin: 0 0 10px; }
+.currency-integrated, .currency-desktop, .currency-mobile {
+  border: 1px solid var(--currency-border);
+  border-radius: 10px;
+  background: var(--s2);
+}
+.currency-integrated .currency-metric { border: 0; }
+.currency-metric {
+  background: var(--s2);
+  border: 1px solid var(--currency-border);
+  border-radius: 9px;
+  padding: 7px 10px;
+  min-width: 0;
+}
+.currency-metric > span { display: block; color: var(--muted); font-size: var(--type-caption); }
+.currency-metric > strong { display: block; margin: 2px 0; font-size: var(--type-value); }
+.currency-metric-bottom, .currency-effects {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: 10px;
+  row-gap: 3px;
+  font-size: var(--type-caption);
+}
+.currency-two-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+.currency-integrated-detail { border-top: 1px solid var(--currency-border); padding: 5px 10px; }
+.currency-integrated-detail summary { cursor: pointer; font-size: var(--type-caption); }
+.currency-integrated-detail .currency-effects { margin-top: 5px; }
+.currency-compare-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; gap: 8px; }
+.currency-compare-head label { cursor: pointer; font-size: var(--type-caption); white-space: nowrap; }
+.currency-compare-head input { vertical-align: middle; margin: 0; }
+.currency-compare { width: 100%; }
+.currency-compare td, .currency-compare th { white-space: nowrap; text-align: right; padding: 5px 7px; }
+.currency-compare th:first-child { text-align: left; }
+.currency-compare thead tr:first-child th:not(:first-child) { text-align: center; }
+.currency-compare tfoot { background: var(--s3, var(--s2)); }
+.currency-compare .currency-group-start { border-left: 1px solid var(--currency-border); }
+.currency-compare td small, .currency-compare tbody th small { display: block; }
+.currency-desktop:has(.currency-compare-head input:not(:checked)) .currency-effect-col { display: none; }
+.currency-mobile { display: none; }
+.currency-note { font-size: var(--type-caption); margin: 4px 0 9px; }
+@media (max-width: 760px) {
+  .currency-mobile { display: block; }
+  .currency-desktop { display: none; }
+  .currency-mobile > h3 { padding: 7px 10px; }
+  .currency-mobile .currency-position { border-top: 1px solid var(--currency-border); padding: 7px 10px; }
+  .currency-position summary {
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
+    list-style: none;
+    line-height: 1.35;
+  }
+  .currency-position summary::-webkit-details-marker { display: none; }
+  .currency-position summary > span:first-child { min-width: 0; max-width: 51%; overflow-wrap: anywhere; }
+  .currency-position summary > span:first-child > strong::after { content: ' ▸'; color: var(--muted); }
+  .currency-position[open] summary > span:first-child > strong::after { content: ' ▾'; }
+  .currency-position summary > span:first-child > small, .currency-position-pnl > span { display: block; }
+  .currency-position-pnl { text-align: right; white-space: nowrap; }
+  .currency-position-pnl > span { color: var(--muted); font-size: var(--type-caption); }
+  .currency-position-detail {
+    margin-top: 5px;
+    border: 1px solid var(--currency-border);
+    border-radius: 7px;
+    padding: 5px 7px;
+  }
+  .currency-position-detail table { width: 100%; margin: 3px 0; }
+  .currency-position-detail td, .currency-position-detail th {
+    padding: 3px 4px;
+    font-size: var(--type-caption);
+    text-align: right;
+    white-space: nowrap;
+  }
+  .currency-position-detail th:first-child { text-align: left; }
+  .currency-account-evidence { margin-top: 4px; }
+}
+.currency-compare caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Native trade details: opening them does not open the trade editor. */
+.usd-trade-sale { margin-top: 3px; min-width: 0; color: var(--text); font-size: var(--type-caption); }
+.usd-trade-sale summary { cursor: pointer; color: var(--muted); white-space: nowrap; }
+.usd-trade-sale[open] { width: min(72vw, 20rem); border-top: 1px solid var(--border); padding-top: 4px; }
+.usd-sale-row { display: grid; grid-template-columns: minmax(4em,1fr) 1fr 1fr; gap: 5px; margin: 2px 0; }
+.usd-sale-row > span:first-child { text-align: left; color: var(--muted); }
+.usd-sale-head, .usd-trade-sale small { color: var(--muted); }
+.usd-trade-sale small { display: block; white-space: normal; }
+.usd-sale-effects { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 3px 8px; margin: 4px 0; }
+@media (max-width: 760px) {
+  .usd-sale-row { column-gap: 4px; }
+  .usd-sale-row > strong { overflow-wrap: anywhere; }
+}

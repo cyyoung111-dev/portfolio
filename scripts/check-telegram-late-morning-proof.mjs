@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {verifyLateScheduledMorningSent as verify} from './telegram-morning-late-sent-readonly.mjs';
-import {prepareMorning,requiresLateMorningSentProof,mustFailLateMorningSend} from './telegram-morning-workflow.mjs';
+import {prepareMorning,morningScheduledPreparePhase,requiresLateMorningSentProof,mustFailLateMorningSend} from './telegram-morning-workflow.mjs';
+import {scheduledWindow} from './telegram-morning-briefing.mjs';
 const repo='cyyoung111-dev/portfolio',date='2026-11-13',id=43319571808;
 const path='.github/workflows/telegram-morning-punctual-arm.yml';
 const name='telegram-morning-claim-'+date;
@@ -46,15 +47,25 @@ for(const patch of [
 await assert.rejects(verify({...base,repository:'other/repo',fetchImpl:async()=>assert.fail('must not GET')}),
  /TELEGRAM_SCHEDULE_LATE_UNVERIFIED/);
 const source=fs.readFileSync('scripts/telegram-morning-workflow.mjs','utf8');
+const at=time=>new Date('2026-12-04T'+time+'+09:00');
+const phase=(event,mode,time)=>morningScheduledPreparePhase(mode,event,scheduledWindow(at(time)),at(time));
+const needsProof=(mode,event,time)=>requiresLateMorningSentProof(mode,event,scheduledWindow(at(time)),at(time));
 for(const event of ['schedule','workflow_run']){
- assert.equal(requiresLateMorningSentProof('prepare',event,false),true,
+ assert.equal(phase(event,'prepare','07:01:10'),'EARLY','replay the 12/4 early GitHub start');
+ assert.equal(phase(event,'prepare','07:39:59'),'EARLY');
+ assert.equal(needsProof('prepare',event,'07:39:59'),false);
+ assert.equal(phase(event,'prepare','07:40:00'),'IN_WINDOW');
+ assert.equal(phase(event,'prepare','08:09:59'),'IN_WINDOW');
+ assert.equal(phase(event,'prepare','08:10:00'),'LATE');
+ assert.equal(needsProof('prepare',event,'08:10:00'),true,
   'late upstream or scheduled PREPARE must verify prior SENT before green');
- assert.equal(requiresLateMorningSentProof('prepare',event,true),false);
- assert.equal(requiresLateMorningSentProof('send',event,false),false,
+ assert.equal(needsProof('prepare',event,'07:40:00'),false);
+ assert.equal(needsProof('send',event,'08:10:00'),false,
   'late SEND must not be converted to a proof-only successful no-op');
 }
 for(const event of ['workflow_dispatch','push','unknown']){
- assert.equal(requiresLateMorningSentProof('prepare',event,false),false);
+ assert.equal(needsProof('prepare',event,'08:10:00'),false);
+ assert.equal(phase(event,'prepare','07:01:10'),null);
 }
 assert.equal(mustFailLateMorningSend('send','schedule',false),true);
 assert.equal(mustFailLateMorningSend('send','workflow_run',false),true);
@@ -64,6 +75,7 @@ assert.equal(mustFailLateMorningSend('send','workflow_dispatch',false,'late_test
 assert.equal(mustFailLateMorningSend('send','schedule',true),false);
 assert.equal(mustFailLateMorningSend('prepare','schedule',false),false);
 assert.match(source,/if\(requiresLateMorningSentProof\(process\.argv\[2\],/);
+assert.match(source,/EARLY_SCHEDULE_NO_SEND[\s\S]*?process\.exit\(0\);[\s\S]*?await verifyLateScheduledMorningSent/);
 assert.match(source,/if\(mustFailLateMorningSend\(process\.argv\[2\],/);
 assert.match(source,/throw Error\('TELEGRAM_SEND_OUTSIDE_WINDOW'\)/);
 assert.doesNotMatch(source,/if\(process\.env\.GITHUB_EVENT_NAME==='schedule'&&!clock\.allowed\)/);
