@@ -2,7 +2,7 @@
 
 한국자금중개 [외환환율](https://www.kmbco.com/kor/rate/exchange_rate.do)의 USD 일자별 [엑셀 예시](https://www.kmbco.com/kor/rate/exchange_rate_excel.do?dType=USD&sDate=2026-12-01&eDate=2026-12-04)에서 정확한 일자와 **매매기준율**만 사용한다. XLS 열 `종가` 또는 재정환율/현찰/장중 값으로 대체하지 않는다. 날짜는 KST. 2026년 MAR만 허용한다. [서울외국환중개 2027년 TWAP 변경 공지](https://www.smbs.co.kr/ExRate/Twap.jsp)에 따라 2027년은 공식 원천·공표 기준 검증 후 별도 적용한다.
 
-`python scripts/preview-usd-fx-daily.py --target YYYY-MM-DD --sheet-json private-range.json [--closed-json independently-verified-closures.json]`은 운영 접근 없이 검증된 A:C 전체 값 사본만 읽는다. A1:C1은 `날짜 | 통화 | 환율`, 날짜는 ISO 텍스트, 환율은 KRW/1 USD 숫자다. 엑셀 판독은 `xlrd` 사용. 기존 USD 키가 같은 값이면 변경 없음, 다르면 중단. 중복·누락 날짜·기존 통화 오염에는 쓰지 않는다. 현재 날짜 확정값이 없으면 공표 미확인으로 남긴다. 휴장 목록은 별도로 증명된 날짜만 넣고, 누락만으로 휴장 처리하지 않는다. 확인된 휴장도 행을 만들지 않는다. 미확인 중간일이 있으면 오늘 값만 덧붙여 과거의 구멍을 가리지 않는다. 테스트: `python scripts/check-usd-fx-daily.py`.
+`python scripts/preview-usd-fx-daily.py --target YYYY-MM-DD --sheet-json private-range.json [--closed-json independently-verified-closures.json]`은 운영 접근 없이 검증된 A:C 전체 값 사본만 읽는다. A1:C1은 `날짜 | 통화 | 환율`, 날짜는 ISO 텍스트, 환율은 KRW/1 USD 숫자다. 엑셀 판독은 `xlrd` 사용. 기존 USD 키가 같은 값이면 변경 없음, 다르면 중단. 중복·누락 날짜·기존 통화 오염에는 쓰지 않는다. 현재 날짜 확정값이 없으면 공표 미확인으로 남긴다. 토·일과 검증한 2025-12-31/2026-01-01은 휴장 규칙에 포함된다. 그 밖의 평일 휴장은 별도로 증명된 날짜만 명시하고, 누락만으로 휴장 처리하지 않는다. 휴장일에 공식 원천이나 저장 행이 있으면 충돌로 멈춘다. 확인된 휴장도 행을 만들지 않는다. 미확인 중간일이 있으면 오늘 값만 덧붙여 과거의 구멍을 가리지 않는다. 테스트: `python scripts/check-usd-fx-daily.py`.
 
 ## 연결 후보와 쓰기 선행 조건
 

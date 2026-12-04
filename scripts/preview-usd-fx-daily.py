@@ -18,6 +18,7 @@ FLOOR = date(2026, 1, 1)
 CEILING = date(2026, 12, 31)
 BOUNDARY = date(2025, 12, 30)
 BOUNDARY_RATE = Decimal("1433.90")
+YEAR_START_FX_CLOSED = {date(2025, 12, 31), date(2026, 1, 1)}
 XLS_MAGIC = bytes.fromhex('d0cf11e0a1b11ae1')
 LIMIT = 2_000_000
 
@@ -121,14 +122,17 @@ def make_plan(target, rows, source, certified_closed):
     existing = inspect_sheet(rows, target)
     def result(status, **extra):
         return {'status': status, 'date': target.isoformat(), 'write': False, **extra}
-    if set(source).intersection(certified_closed):
+    def is_closed(day):
+        return day.weekday() >= 5 or day in YEAR_START_FX_CLOSED or day in certified_closed
+
+    if any(is_closed(d) for d in source.keys() | existing.keys()):
         return result('CALENDAR_CONFLICT')
     # Validate official samples for existing keys in the overlap; never overwrite or repair a conflict.
     prior_conflict = any(existing[d] != source[d] for d in existing.keys() & source.keys())
     if prior_conflict:
         return result('EXISTING_RATE_CONFLICT')
-    if target in certified_closed:
-        return result('CALENDAR_CONFLICT' if target in existing else 'FX_CLOSED_NO_ROW')
+    if is_closed(target):
+        return result('FX_CLOSED_NO_ROW')
     if target not in source:
         return result('FX_SOURCE_ROW_UNVERIFIED')
     if target in existing:
@@ -139,7 +143,7 @@ def make_plan(target, rows, source, certified_closed):
         return result('EXISTING_OVERLAP_UNVERIFIED')
     gap = max(existing) + timedelta(days=1)
     while gap < target:
-        if gap not in certified_closed:
+        if not is_closed(gap):
             return result('REVIEW_PREVIOUS_GAP', firstUnverified=gap.isoformat())
         gap += timedelta(days=1)
     return result('APPEND_CANDIDATE_ONLY', sheet='환율이력', method='MAR_2026',

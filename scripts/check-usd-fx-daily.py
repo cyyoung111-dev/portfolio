@@ -43,4 +43,17 @@ base = ['2025-12-30', 'USD', 1433.9]
 assert plan(d4, [rows[0],base,*rows[1:]], source, set())['status'] == 'APPEND_CANDIDATE_ONLY'
 error(lambda: plan(d4, [rows[0],['2025-12-30','USD',1434.9],*rows[1:]],source,set()), 'BOUNDARY_RATE_MISMATCH')
 error(lambda: parse([fx['SOURCE_HEADER'], ['2026/12/05', 1322.8]],d5,d6), 'KMB_SOURCE_WEEKEND')
-print('USD FX daily: 21 checks PASS (0 writes)')
+# Weekends and the verified year boundary need no maintenance file.
+friday = rows + [['2026-12-04', 'USD', 1322.8]]
+monday = source | {d7: Decimal('1324')}
+assert plan(d5, friday, source, set())['status'] == 'FX_CLOSED_NO_ROW'
+assert plan(d7, friday, monday, set())['status'] == 'APPEND_CANDIDATE_ONLY'
+assert plan(d7, friday, monday | {d5: Decimal('1320')}, set())['status'] == 'CALENDAR_CONFLICT'
+assert plan(d7, friday + [['2026-12-05', 'USD', 1320]], monday, set())['status'] == 'CALENDAR_CONFLICT'
+ny = date(2026, 1, 1)
+jan2 = date(2026, 1, 2)
+year_start = {fx['BOUNDARY']: fx['BOUNDARY_RATE'], jan2: Decimal('1434.90')}
+assert plan(ny, [rows[0],base], {fx['BOUNDARY']: fx['BOUNDARY_RATE']}, set())['status'] == 'FX_CLOSED_NO_ROW'
+assert plan(jan2, [rows[0],base], year_start, set())['status'] == 'APPEND_CANDIDATE_ONLY'
+assert plan(jan2, [rows[0],base], year_start | {ny: Decimal('1434')}, set())['status'] == 'CALENDAR_CONFLICT'
+print('USD FX daily: 28 checks PASS (0 writes)')
