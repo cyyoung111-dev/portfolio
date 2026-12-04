@@ -822,6 +822,7 @@ async function reconcileFailedTradeReceiptFromUI() {
 }
 
 async function reviewFailedTradeDeltaFromUI(apply=false) {
+  if(typeof _repairFailedTradeV2Delta!=='function')return;
   const panel=document.getElementById('portfolioTradeDelta');
   const result=panel?.querySelector('[role="status"]');
   const save=panel?.querySelector('[data-status-action="portfolio-delta-apply"]');
@@ -919,12 +920,14 @@ function renderGsheetView(area) {
             <button id="btn-reconcile-failed-v2-receipt" data-status-action="portfolio-receipt-reconcile" class="btn-purple-sm">PC·서버 자료 대조 후 안전 복원</button>
             <div id="portfolioFailedReceiptRepairStatus" role="status" style="font-size:.68rem;color:var(--muted);margin-top:8px;overflow-wrap:anywhere">${typeof _escapeHtml==='function'?_escapeHtml(_pcFailedTradeReceiptRepairStatus):'준비됨'}</div>
           </div>
-          <div id="portfolioTradeDelta" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+          ${d.pending && d.receiptProtocol && d.unconfirmed === 1
+            && typeof _repairFailedTradeV2Delta === 'function' ? `<div id="portfolioTradeDelta" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+            <div style="font-size:var(--type-body);font-weight:650;margin-bottom:6px">미동기화 거래 저장 · 별도 확인</div>
             <div style="font-size:.67rem;color:var(--muted);margin-bottom:7px">실패 뒤 거래를 추가하거나 수정했다면, 서버와 다른 거래만 먼저 검토하세요. 자동 저장·삭제는 하지 않습니다.</div>
             <button type="button" data-status-action="portfolio-delta-preview" class="btn-purple-sm">거래 변경 미리보기 · 읽기 전용</button>
             <button type="button" data-status-action="portfolio-delta-apply" class="btn-purple-sm" style="display:none" hidden>확인한 거래 변경만 저장</button>
             <div role="status" style="font-size:.68rem;color:var(--muted);margin-top:8px;white-space:normal">미리보기 전입니다.</div>
-          </div>
+          </div>` : ''}
         </div>`;
       })() : ''}
 
