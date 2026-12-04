@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import YAML from 'yaml';
 import {assessNavScheduledAdmission,assessNavPublicAdmission} from './nav-schedule-admission.mjs';
 import {assessKbNavPostflight,auditKbNavPostflight,auditHanwhaNavPostflight,auditBothNavPostflight,
- expectedKbOfficialReferenceDate,verifyKbOfficialNavPreview,readKbExactNavPreview,
+ expectedKbOfficialReferenceDate,assessOfficialNavMatch,verifyKbOfficialNavPreview,readKbExactNavPreview,
  safeNavPostflightFailureReason}
  from './audit-kb-nav-postflight-readonly.mjs';
 
@@ -127,6 +127,16 @@ for(const fault of [{...exactPreview(),candidates:[{date}]},
  {...exactPreview(),warnings:[{date}]}])
  assert.equal(verifyKbOfficialNavPreview(date,2100.55,fault),false);
 assert.equal(verifyKbOfficialNavPreview(date,2100.55,null),false);
+const correctedValue=2100.56;
+const changed={...exactPreview(),identical:[],
+ updates:[{date,existingNav:2100.55,uploadedNav:correctedValue}],
+ warnings:[{date,reason:'기존 NAV와 다른 값',previousNav:2100.55,nav:correctedValue}]};
+assert.equal(assessOfficialNavMatch(date,2100.55,exactPreview()),'EXACT_MATCH');
+assert.equal(assessOfficialNavMatch(date,correctedValue,changed),'PUBLISHED_STORED_VALUE_CONFLICT');
+assert.equal(assessOfficialNavMatch(date,correctedValue,{...changed,warnings:[]}),'UNVERIFIED');
+assert.equal(assessOfficialNavMatch(date,correctedValue,{...changed,code:'F00001'}),'UNVERIFIED');
+assert.equal(assessOfficialNavMatch(date,correctedValue,{...changed,duplicates:[{date}]}),'UNVERIFIED');
+assert.equal(assessOfficialNavMatch(date,correctedValue,{...changed,updates:[...changed.updates,...changed.updates]}),'UNVERIFIED');
 const proof={status:'ok',fundResults:{F00002:{code:'F00002',
  dates:[verified]}}};
 const mocks={

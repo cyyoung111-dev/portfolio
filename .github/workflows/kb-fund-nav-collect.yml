@@ -28,6 +28,9 @@ permissions:
 concurrency:
   group: kb-fund-nav-collect
   cancel-in-progress: false
+  # Preserve a queued protected recovery when a late cron arrives. All runs
+  # still serialize; per-slot admission and the shared GAS lease are unchanged.
+  queue: max
 jobs:
   # Public source has no GAS token, no private workbook or deployment access.
   # Its failure must not falsely mark the protected import as successful.

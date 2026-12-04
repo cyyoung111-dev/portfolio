@@ -2,6 +2,8 @@
 // Pure contract check. No network, dispatch, financial writes, or secrets.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import pathLib from 'node:path';
 import {spawnSync} from 'node:child_process';
 import YAML from 'yaml';
 
@@ -43,7 +45,13 @@ assert.doesNotMatch(check,/select\(\.event == "schedule" or \.event == "workflow
  'independent fallback must ignore retired KRX-linked wake');
 assert.match(check,/select\(\.event == "schedule" or \.event == "workflow_dispatch"\)/,
  'only schedule/manual NAV attempts suppress fallback');
-assert.match(check,/NAV_FALLBACK_TRUSTED_COLLECTION_ALREADY_ACTIVE_OR_DONE/);
+assert.match(check,/NAV_FALLBACK_TRUSTED_COLLECTION_ATTEMPTED_OR_UNCERTAIN/);
+assert.match(check,/NAV_FALLBACK_PENDING_WITHOUT_WRITE_PROOF/);
+assert.match(dispatch,/NAV_FALLBACK_EXPIRED_BEFORE_DISPATCH/);
+const collector=YAML.parse(fs.readFileSync('.github/workflows/kb-fund-nav-collect.yml','utf8'));
+assert.equal(collector.concurrency.queue,'max','late cron must not replace queued fallback');
+assert.equal(collector.concurrency['cancel-in-progress'],false);
+assert.equal(collector.concurrency.group,'kb-fund-nav-collect');
 assert.match(check,/NAV_FALLBACK_EVENING_DEDUPE_SINCE_1700_KST/);
 assert.match(check,/NAV_FALLBACK_MORNING_DEDUPE_SINCE_0845_KST/);
 assert.match(check,/date -u -d "\$kst_day 17:00:00 \+0900"/);
@@ -55,7 +63,7 @@ assert.match(guard,/ops: arm NAV fallback \$kst_day KST/);
 assert.match(check,/gh api --paginate --slurp/);
 assert.match(check,/actions\/runs\/\$id\/jobs/);
 assert.match(check,/\["collect","hanwha-collect"\]/);
-assert.match(check,/\.name == \$writer and \.conclusion == "skipped"/);
+assert.match(check,/\.name == \$writer\)\] \| length == 1 and \.\[0\]\.conclusion == "skipped"/);
 assert.match(check,/NAV_FALLBACK_JOBS_UNVERIFIED/);
 assert.doesNotMatch(check,/\.conclusion == "success"\)\s*\]\s*\| length/);
 
@@ -137,4 +145,47 @@ if(jqProbe.status===0){
  console.log('NAV_PRIVATE_JOB_EVIDENCE_OFFLINE_PASS');
 }else if(process.env.CI){
  throw Error('jq required for CI NAV evidence regression');
+}
+
+// Run the exact workflow dedupe shell with isolated, sequential API fixtures.
+if(jqProbe.status===0) {
+ const dir=fs.mkdtempSync(pathLib.join(os.tmpdir(),'isolated-nav-dedupe-'));
+ const admitted=completed.slice(0,2);
+ const denied=admitted.map(j=>({...j,conclusion:'failure',steps:[
+  {name:'Block stale scheduled NAV starts before private GAS',conclusion:'failure'},
+  {name:j.name==='collect'?'Collect exact KB S-T published NAV and verify import':'Import exact Hanwha C-RPe NAV through shared GAS FUND/backfill lease',conclusion:'skipped'}
+ ]}));
+ const run=status=>({id:1,status,event:'schedule',head_branch:'main',created_at:'2026-12-04T00:30:00Z'});
+ try {
+  const sh=(name,body)=>fs.writeFileSync(pathLib.join(dir,name),'#!/bin/bash\n'+body+'\n',{mode:0o700});
+  sh('date',`case "$*" in
+  +%F) echo 2026-12-04;; +%u) echo 5;; +%H%M) echo 1020;;
+  *) /usr/bin/date "$@";;
+  esac`);
+  sh('sleep','exit 0');
+  sh('gh',`case "$*" in
+  *'/jobs?'*) cat "$MOCK_PATH/jobs";;
+  *'/runs?'*) n=0; [ ! -f "$MOCK_PATH/count" ] || read n < "$MOCK_PATH/count"; n=$((n+1)); echo "$n" > "$MOCK_PATH/count"; cat "$MOCK_PATH/run-$n";;
+  *) exit 99;;
+  esac`);
+  for(const [label,states,jobs,value,reads] of [
+   ['late regular resolves to zero-write', ['queued','completed'],[{jobs:denied}], 'true',2],
+   ['active regular admitted', ['in_progress','completed'],[{jobs:admitted}], 'false',2],
+   ['pending never proves no-write', ['queued','in_progress','in_progress'],[{jobs:denied}], 'false',3],
+   ['terminal result ambiguous', ['completed'],[{jobs:[...denied,denied[0]]}], 'false',1],
+   ['malformed API returns no permission', ['completed'],[{invalid:[]}], null,1]
+  ]) {
+   for(const f of ['out','count']) fs.rmSync(pathLib.join(dir,f),{force:true});
+   for(let i=0;i<states.length;i++)fs.writeFileSync(pathLib.join(dir,'run-'+(i+1)),JSON.stringify([{workflow_runs:[run(states[i])]}]));
+   fs.writeFileSync(pathLib.join(dir,'jobs'),JSON.stringify(jobs));
+   const out=pathLib.join(dir,'out');
+   const result=spawnSync('bash',['-c',check],{encoding:'utf8',env:{...process.env,
+    PATH:dir+':'+process.env.PATH,MOCK_PATH:dir,GITHUB_OUTPUT:out,GITHUB_REPOSITORY:'test/synthetic'}});
+   assert.equal(result.status,value===null?1:0,label+' '+result.stderr);
+   assert.equal(Number(fs.readFileSync(pathLib.join(dir,'count'),'utf8')),reads,label);
+   if(value===null)assert(!fs.existsSync(out),label);
+   else assert.equal(fs.readFileSync(out,'utf8').trim(),'dispatch='+value,label);
+  }
+  console.log('NAV_FALLBACK_PENDING_TRANSITION_WORKFLOW_SHELL_PASS; real dispatches=0');
+ }finally{fs.rmSync(dir,{force:true,recursive:true});}
 }

@@ -94,59 +94,87 @@ jobs:
             since="$(date -u -d "$kst_day 08:45:00 +0900" +%FT%TZ)"
             echo 'NAV_FALLBACK_MORNING_DEDUPE_SINCE_0845_KST'
           fi
-          # Only schedule and dispatch can enter the current private collector.
-          # Retired workflow_run and source-only push cannot suppress recovery.
-          # Query every page within the current period; fail closed on API errors.
-          runs="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/workflows/kb-fund-nav-collect.yml/runs?per_page=100&branch=main&created=>=$since")"
-          candidates="$(jq -er --arg since "$since" '
-            if type != "array" or length == 0 or any(.[]; (.workflow_runs | type) != "array")
-            then error("NAV_FALLBACK_RUNS_UNVERIFIED")
-            else [.[].workflow_runs[]
-              | select(.created_at >= $since)
-              | select(.head_branch == "main")
-              | select(.event == "schedule" or .event == "workflow_dispatch")]
-            end' <<< "$runs")"
-          recent=0
-          while IFS= read -r run; do
-            id="$(jq -er '.id | select(type == "number")' <<< "$run")"
-            status="$(jq -er '.status | select(type == "string")' <<< "$run")"
-            if [[ "$status" != 'completed' ]]; then
-              # Keep queued/running trusted writer attempts serialized.
-              recent=1
-              break
-            fi
-            jobs="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100&filter=latest")"
-            if jq -e '
-              if type != "array" or length == 0 or any(.[]; (.jobs | type) != "array")
-              then error("NAV_FALLBACK_JOBS_UNVERIFIED")
-              else [.[].jobs[]] as $jobs
-                | all(["collect","hanwha-collect"][]; . as $name |
-                    (if $name == "collect" then "Collect exact KB S-T published NAV and verify import" else "Import exact Hanwha C-RPe NAV through shared GAS FUND/backfill lease" end) as $writer |
-                    [$jobs[] | select(.name == $name)] | length == 1 and all(.[];
-                      .status == "completed" and .conclusion == "failure" and
-                      any(.steps[]?; .name == "Block stale scheduled NAV starts before private GAS" and .conclusion == "failure") and
-                      any(.steps[]?; .name == $writer and .conclusion == "skipped")))
-              end' <<< "$jobs" >/dev/null; then
-              continue # Both private admission checks blocked; no private job entered.
-            else
-              result=$?
-              [[ "$result" == 1 ]] || { echo 'NAV_FALLBACK_JOBS_UNVERIFIED'; exit 1; }
-              recent=1 # Failed, partial, unknown, or completed private attempt: never replay.
-              break
-            fi
-          done < <(jq -c '.[]' <<< "$candidates")
-          if ((recent > 0)); then
-            echo 'NAV_FALLBACK_TRUSTED_COLLECTION_ALREADY_ACTIVE_OR_DONE'
-            echo 'dispatch=false' >> "$GITHUB_OUTPUT"
-          else
-            echo 'NAV_FALLBACK_NO_TRUSTED_COLLECTION_SUCCESS'
-            echo 'dispatch=true' >> "$GITHUB_OUTPUT"
-          fi
+          # Queued regular NAV is not proof of work; give it a short,
+          # bounded chance to resolve, then fail closed if still uncertain.
+          # A terminal attempt is excluded only when *both* private writer
+          # steps are proven skipped after their admission checks failed.
+          classify_period() {
+            local runs candidates run id status jobs result active=0
+            runs="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/workflows/kb-fund-nav-collect.yml/runs?per_page=100&branch=main&created=>=$since")" || return 2
+            candidates="$(jq -cer --arg since "$since" '
+              if type != "array" or length == 0 or any(.[]; (.workflow_runs | type) != "array")
+              then error("NAV_FALLBACK_RUNS_UNVERIFIED")
+              else [.[].workflow_runs[]
+                | select(.created_at >= $since)
+                | select(.head_branch == "main")
+                | select(.event == "schedule" or .event == "workflow_dispatch")]
+              end' <<< "$runs")" || return 2
+            candidates="$(jq -c '.[]' <<< "$candidates")" || return 2
+            while IFS= read -r run; do
+              [[ -n "$run" ]] || continue
+              id="$(jq -er '.id | select(type == "number")' <<< "$run")" || return 2
+              status="$(jq -er '.status | select(type == "string" and length > 0)' <<< "$run")" || return 2
+              if [[ "$status" != 'completed' ]]; then
+                active=1
+                continue
+              fi
+              jobs="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100&filter=latest")" || return 2
+              if jq -e '
+                if type != "array" or length == 0 or any(.[]; (.jobs | type) != "array")
+                then error("NAV_FALLBACK_JOBS_UNVERIFIED")
+                else [.[].jobs[]] as $jobs
+                  | all(["collect","hanwha-collect"][]; . as $name |
+                      (if $name == "collect" then "Collect exact KB S-T published NAV and verify import" else "Import exact Hanwha C-RPe NAV through shared GAS FUND/backfill lease" end) as $writer |
+                      [$jobs[] | select(.name == $name)] | length == 1 and all(.[];
+                        .status == "completed" and .conclusion == "failure" and
+                        ([.steps[]? | select(.name == "Block stale scheduled NAV starts before private GAS")] | length == 1 and .[0].conclusion == "failure") and
+                        ([.steps[]? | select(.name == $writer)] | length == 1 and .[0].conclusion == "skipped")))
+                end' <<< "$jobs" >/dev/null; then
+                continue
+              else
+                result=$?
+                [[ "$result" == 1 ]] || return 2
+                printf 'ATTEMPTED'
+                return 0
+              fi
+            done <<< "$candidates"
+            if ((active)); then printf 'PENDING'; else printf 'CLEAR'; fi
+          }
+          for retry in 0 1 2; do
+            state="$(classify_period)" || { echo 'NAV_FALLBACK_EVIDENCE_UNVERIFIED'; exit 1; }
+            [[ "$state" == 'PENDING' && "$retry" != 2 ]] || break
+            echo 'NAV_FALLBACK_RECHECKING_PENDING_ADMISSION'
+            sleep 20
+          done
+          case "$state" in
+            ATTEMPTED)
+              echo 'NAV_FALLBACK_TRUSTED_COLLECTION_ATTEMPTED_OR_UNCERTAIN'
+              echo 'dispatch=false' >> "$GITHUB_OUTPUT" ;;
+            PENDING)
+              echo 'NAV_FALLBACK_PENDING_WITHOUT_WRITE_PROOF'
+              echo 'dispatch=false' >> "$GITHUB_OUTPUT" ;;
+            CLEAR)
+              echo 'NAV_FALLBACK_NO_TRUSTED_COLLECTION_SUCCESS'
+              echo 'dispatch=true' >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
       - name: Dispatch existing protected NAV workflow (not NAV commit)
         if: steps.dedupe.outputs.dispatch == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # The recheck must never turn an expired arm into a late dispatch.
+          armed="$(sed -n 's/^armed=//p' ops/nav-independent-arm-trigger.txt)"
+          kst_day="$(TZ=Asia/Seoul date +%F)"
+          clock="$(TZ=Asia/Seoul date +%H%M)"
+          lag_s="$(( $(date +%s) - $(date -d "$armed" +%s) ))"
+          if [[ "${armed:0:10}" != "$kst_day" ]] ||
+             (( lag_s < -60 || lag_s > 7200 ||
+                (10#$clock < 1010 || 10#$clock > 1210) &&
+                (10#$clock < 2020 || 10#$clock > 2110) )); then
+            echo 'NAV_FALLBACK_EXPIRED_BEFORE_DISPATCH'
+            exit 1
+          fi
           gh workflow run kb-fund-nav-collect.yml --repo "$GITHUB_REPOSITORY" --ref main
           echo 'NAV_FALLBACK_DISPATCH_ACCEPTED_NOT_NAV_COMMITTED'
