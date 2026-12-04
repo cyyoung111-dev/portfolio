@@ -25,4 +25,7 @@ for(const [mode,lens] of [['morning','한국장 관전'],['close','오늘 밤 �
 let aborted=false;
 const partial=await readAiCompanyWatch({date,expectedUsDate,now,budgetMs:10,fetchImpl:(url,{signal})=>url.includes('openai')?Promise.resolve({ok:true,text:async()=>htmlO}):new Promise(r=>signal.addEventListener('abort',()=>{aborted=true;r({ok:false})}))});
 assert.equal(partial.items.length,1);assert(aborted);
-console.log('18 isolated checks: official URL + date, optional quote, rendering, budget and no blocking');
+let historicalCalls=0;
+const beforeListing=await readAiCompanyWatch({date:'2026-11-19',expectedUsDate:'2026-11-18',now,fetchImpl:async()=>({ok:false}),fetchDaily:async()=>{historicalCalls++;return quote;}});
+assert.equal(historicalCalls,0);assert.equal(beforeListing.quote,null);
+console.log('20 isolated checks: official URL + date, optional quote, rendering, budget and no blocking');

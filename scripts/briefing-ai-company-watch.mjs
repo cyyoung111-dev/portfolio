@@ -3,6 +3,8 @@ const COMPANIES=[
  {id:'anthropic',label:'Anthropic',url:'https://www.anthropic.com/news',path:/^\/news\/[a-z0-9-]+\/?$/},
  {id:'openai',label:'OpenAI',url:'https://openai.com/news/',path:/^\/index\/[a-z0-9-]+\/?$/}
 ];
+// First verified Nasdaq regular session; no historical query before listing.
+const ANT_FIRST_SESSION='2026-11-19';
 const EVENTS=/\b(ipo|s-1|funding|fundrais\w*|series [a-z]|acqui\w*|partner\w*|agreement|contract|chip\w*|compute|data cent(?:er|re)\w*|model\w*|claude (?:opus|haiku|sonnet|fable|mythos)|gpt[- ]\d[.\d]*|launch\w*)\b/i;
 const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
 const text=s=>s.replace(/<[^>]+>/g,' ').replace(/&(?:amp|quot|apos|nbsp|#39);/g,x=>({'&amp;':'&','&quot;':'"','&apos;':"'",'&nbsp;':' ','&#39;':"'"})[x]).replace(/[\s\u200b]+/g,' ').trim();
@@ -42,7 +44,7 @@ export function parseAiCompanyNews(companyId,html,targetDay){
  return [...candidates.values()].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,1);
 }
 function checkedQuote(row,expected){
- if(row?.symbol!=='ANT'||row?.date!==expected||row?.unit!=='USD'||row?.source!=='YAHOO_DAILY_REFERENCE'||!(row.value>0)||!Number.isFinite(row.value)||!Number.isFinite(row.changePercent)||Math.abs(row.changePercent)>300)return null;
+ if(expected<ANT_FIRST_SESSION||row?.symbol!=='ANT'||row?.date!==expected||row?.unit!=='USD'||row?.source!=='YAHOO_DAILY_REFERENCE'||!(row.value>0)||!Number.isFinite(row.value)||!Number.isFinite(row.changePercent)||Math.abs(row.changePercent)>300)return null;
  return {symbol:'ANT',date:row.date,unit:'USD',source:row.source,value:row.value,changePercent:row.changePercent};
 }
 export async function readAiCompanyWatch({date,expectedUsDate,now,fetchImpl=fetch,fetchDaily,budgetMs=1200}={}){
@@ -53,7 +55,7 @@ export async function readAiCompanyWatch({date,expectedUsDate,now,fetchImpl=fetc
   try{const page=await optionalFetch(c.url);if(page.ok&&!ctl.signal.aborted){const html=await page.text();if(!ctl.signal.aborted){const items=parseAiCompanyNews(c.id,html,date);result.items.push(...items);
     result.sourceStatus[c.id]=items.length?'VERIFIED_EVENT':'NO_VERIFIED_MATCH';}}}catch{}
  });
- if(typeof fetchDaily==='function')tasks.push((async()=>{
+ if(expectedUsDate>=ANT_FIRST_SESSION&&typeof fetchDaily==='function')tasks.push((async()=>{
   try{const v=await fetchDaily('Anthropic','ANT',date,{fetchImpl:optionalFetch,now,expectedSessionDate:expectedUsDate,requireUsd:true});if(!ctl.signal.aborted){result.quote=checkedQuote(v,expectedUsDate);if(result.quote)result.sourceStatus.ANT='VERIFIED_CLOSE';}}catch{}
  })());
  try{await Promise.race([Promise.all(tasks),new Promise(r=>{timer=setTimeout(r,budgetMs);})]);return {...result,items:[...result.items],sourceStatus:{...result.sourceStatus}};}
