@@ -227,6 +227,8 @@ function registerGlobalEventDelegation() {
       else if (action === 'automation-refresh' && typeof loadAutomationStatusFromGsheet === 'function') loadAutomationStatusFromGsheet();
       else if (action === 'portfolio-receipt-readonly' && typeof diagnosePortfolioReceiptsReadOnly === 'function') diagnosePortfolioReceiptsReadOnly();
       else if (action === 'portfolio-receipt-reconcile' && typeof reconcileFailedTradeReceiptFromUI === 'function') reconcileFailedTradeReceiptFromUI();
+      else if (action === 'portfolio-delta-preview' && typeof reviewFailedTradeDeltaFromUI === 'function') reviewFailedTradeDeltaFromUI(false);
+      else if (action === 'portfolio-delta-apply' && typeof reviewFailedTradeDeltaFromUI === 'function') reviewFailedTradeDeltaFromUI(true);
       return;
     }
 
