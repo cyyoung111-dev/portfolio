@@ -299,20 +299,20 @@
     wrap.replaceChildren(note, table);
   }
   function pftelemetry_renderSettingsHtml() {
-    return '<div style="background:var(--s2);border:1px solid var(--border);border-radius:10px;padding:12px 16px;margin-bottom:12px">'
-      + '<div style="font-size:.74rem;font-weight:700">PC·모바일 조회시간 자동 진단</div>'
-      + '<p style="font-size:.66rem;color:var(--muted);margin:7px 0">새 계정 없이 기존 Google 계정의 독립 성능 수집기를 사용합니다. 기기 구분·조회 단계·소요시간·성공 여부만 7일간 전용 스크립트 저장소에 보관합니다. 금융 원본과 무관하며 기기별 동의가 필요합니다.</p>'
-      + '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">'
+    return '<div class="gsheet-card">'
+      + '<h3 class="gsheet-card-title">PC·모바일 조회시간 자동 진단</h3>'
+      + '<p class="gsheet-copy">새 계정 없이 기존 Google 계정의 독립 성능 수집기를 사용합니다. 기기 구분·조회 단계·소요시간·성공 여부만 7일간 전용 스크립트 저장소에 보관합니다. 금융 원본과 무관하며 기기별 동의가 필요합니다.</p>'
+      + '<div class="gsheet-actions">'
       + '<button id="perfLocalSummary" type="button" class="btn-ghost-sm">이 기기 최근 조회시간</button>'
       + '<button id="perfLocalCopy" type="button" class="btn-ghost-sm">측정 요약 복사</button>'
-      + '<button id="perfGasEnable" type="button" class="btn-purple-sm">수집 시작·연결 확인</button>'
+      + '<button id="perfGasEnable" type="button" class="btn-purple-sm gsheet-action-primary">수집 시작·연결 확인</button>'
       + '<button id="perfGasSummary" type="button" class="btn-purple-sm">PC·모바일 비교</button>'
       + '<button id="perfGasStop" type="button" class="btn-ghost-sm">수집 중지</button></div>'
-      + '<p id="perfGasStatus" role="status" style="font-size:.65rem;color:var(--muted);margin:7px 0">'
+      + '<p id="perfGasStatus" role="status" class="gsheet-copy">'
       + (pftelemetry_enabled() ? '수집 사용 중 (기기별 동의 저장)' : '수집 비활성화 · 수집 시작을 눌러 기기별 연결 확인')
-      + '</p><div id="perfLocalSummaryBody" style="overflow-x:auto;font-size:.69rem;margin:8px 0"></div>'
-      + '<p style="font-size:.61rem;color:var(--muted);margin:5px 0">동일 전체 업데이트 실행은 최근 최대 12회까지 별도로 묶어 합산합니다. 구간별 표본의 중앙값 합산은 사용하지 않습니다. 현재 탭의 최근 최대 60개 측정값입니다. 정상 3회 이상일 때 중앙값·p95를 표시하고 실패 건수는 별도로 보입니다. 요약 복사는 조회시간만 복사하며 금융 자료를 포함하지 않습니다. 새로고침 후 기록은 초기화됩니다.</p>'
-      + '<div id="perfGasSummaryBody" style="overflow-x:auto;font-size:.66rem"></div></div>';
+      + '</p><div id="perfLocalSummaryBody" class="gsheet-copy gsheet-perf-results"></div>'
+      + '<p class="gsheet-copy">동일 전체 업데이트 실행은 최근 최대 12회까지 별도로 묶어 합산합니다. 구간별 표본의 중앙값 합산은 사용하지 않습니다. 현재 탭의 최근 최대 60개 측정값입니다. 정상 3회 이상일 때 중앙값·p95를 표시하고 실패 건수는 별도로 보입니다. 요약 복사는 조회시간만 복사하며 금융 자료를 포함하지 않습니다. 새로고침 후 기록은 초기화됩니다.</p>'
+      + '<div id="perfGasSummaryBody" class="gsheet-copy gsheet-perf-results"></div></div>';
   }
   function pftelemetry_status(message) {
     const el = document.getElementById('perfGasStatus');
