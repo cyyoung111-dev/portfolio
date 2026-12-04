@@ -1932,8 +1932,7 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
     font-size:var(--type-caption);line-height:1.15;
   }
 
-  /* Keep the existing button colors, selection states and focus rings. A
-     filter, adjacent action and disclosure use the same compact height. */
+  /* A filter, adjacent action and disclosure use the same compact height. */
   .wrap > #view-area[data-active-view] :is(
     button:not(:where(.btn-link,.btn-link-blue,.btn-close-icon,.editor-close,.btn-move-icon,
       .price-status-chip,[role="switch"],.col-filter-dropdown button,
@@ -1972,5 +1971,44 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   .wrap > #view-area[data-active-view] :is(.h3-section,.hist-view-title),
   .wrap > #view-area[data-active-view="merge"] .tbl-head h3 {
     font-size:var(--type-title);font-weight:700;line-height:1.25;
+  }
+}
+
+@media(min-width:981px) {
+  /* PC labels are commands, not muted metadata. Keep semantic accents while
+     anchoring the text contrast to each theme's primary foreground. */
+  .action-bar.toolbar-stable :is(.toolbar-section .toolbar-btn,#viewSwitcher .vs-btn),
+  #view-area[data-active-view] :is(.f-btn,.f-btn-sm,.hist-bench-btn,.hist-mode-controls button,
+    .btn-sort-toggle,.btn-toggle-purple,.btn-toggle-purple-sm,.acct-filter-btn) {
+    color:var(--text);
+  }
+  .action-bar.toolbar-stable .action-update-card > :is(.action-refresh-btn,.action-lookup-toggle) {
+    color:var(--text);
+  }
+  .action-bar.toolbar-stable .action-update-card > #quickFetchBtn {
+    color:color-mix(in srgb,var(--text) 70%,var(--gold));
+  }
+  .action-bar.toolbar-stable .action-update-card > #quickPriceBtn {
+    color:color-mix(in srgb,var(--text) 70%,var(--blue-lt));
+  }
+  .action-bar.toolbar-stable .toolbar-section .toolbar-btn-danger {
+    color:color-mix(in srgb,var(--text) 65%,var(--red-lt));
+  }
+  .action-bar.toolbar-stable .toolbar-section .toolbar-btn {padding-inline:3px}
+  .action-bar.toolbar-stable .action-update-card > :is(#quickFetchBtn,#quickPriceBtn) > span {
+    text-wrap:balance;
+  }
+  .action-bar.toolbar-stable :is(.toolbar-section .toolbar-btn,#viewSwitcher .vs-btn):is(.active,[aria-pressed="true"],[aria-current="page"]),
+  .action-bar.toolbar-stable .action-update-card > .action-lookup-toggle[aria-expanded="true"],
+  #view-area[data-active-view] :is(.f-btn,.f-btn-sm,.hist-bench-btn,.hist-mode-controls button,
+    .btn-sort-toggle,.btn-toggle-purple,.btn-toggle-purple-sm,.plan-subtab,.div-month-filter button,
+    .acct-filter-track .acct-filter-btn):is(.active,.is-active,[aria-selected="true"],[aria-pressed="true"]) {
+    color:color-mix(in srgb,var(--text) 75%,var(--gold));
+    background:var(--ui-selected-bg);
+    border-color:color-mix(in srgb,var(--text) 55%,var(--amber));
+    box-shadow:inset 0 -2px 0 currentColor;
+  }
+  #view-area[data-active-view] .acct-filter-track .acct-filter-btn .acct-filter-type {
+    opacity:1;
   }
 }

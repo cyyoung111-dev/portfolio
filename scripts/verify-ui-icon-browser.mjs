@@ -740,6 +740,71 @@ function auditWarningContrast(d,c,themes) {
  panel.remove();label.innerHTML=original;
  return {ok:samples.every(x=>x.noteContrast>=4.5&&x.navContrast>=4.5),samples};
 }
+function auditDesktopButtonReadability(d,c,themes) {
+ if(!c.unified)return {ok:true};
+ const w=d.defaultView,html=d.documentElement,host=d.getElementById('view-area');
+ const restore=[html.getAttribute('style'),html.dataset.themeMode,host.innerHTML,host.dataset.activeView];
+ const sheet=d.styleSheets[0],idx=[...sheet.cssRules].findIndex(r=>r.cssText.includes('text-wrap: balance'));
+ if(idx<0)return {ok:false,reason:'desktop label rules not found'};
+ const rule=sheet.cssRules[idx].cssText;
+ host.dataset.activeView='acct';
+ host.innerHTML='<button class="f-btn">전체</button> <button class="f-btn active" aria-pressed="true">보유 중</button>';
+ const bar=d.querySelector('.action-bar.toolbar-stable');
+ const nav=bar.querySelector('#viewSwitcher');
+ const fixed=bar.querySelector('#fixed-btn-gsheet');
+ const lookup=bar.querySelector('.action-lookup-toggle');
+ const tabs=[...nav.querySelectorAll('.vs-btn')];
+ const st=tabs.map(e=>e.className);
+ const fixedClass=fixed.className,expanded=lookup.getAttribute('aria-expanded');
+ tabs.forEach((e,i)=>e.classList.toggle('active',i===0));
+ fixed.classList.add('active');
+ lookup.setAttribute('aria-expanded','true');
+ const geometry=()=>[bar,bar.querySelector('.action-update-card'),bar.querySelector('.action-menu-stack'),
+   ...bar.querySelectorAll('button')].map(e=>{const b=e.getBoundingClientRect();return [b.x,b.y,b.width,b.height]});
+ const after=geometry();
+ sheet.deleteRule(idx);
+ const before=geometry();
+ sheet.insertRule(rule,idx);
+ const same=after.every((row,i)=>row.every((a,j)=>Math.abs(a-before[i][j])<.51));
+ const noMotion=d.createElement('style');noMotion.textContent='*{transition:none!important}';d.head.append(noMotion);
+ const canvas=d.createElement('canvas');canvas.width=canvas.height=1;
+ const ctx=canvas.getContext('2d',{willReadFrequently:true});
+ const lum=rgb=>rgb.slice(0,3).map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4)
+   .reduce((sum,x,i)=>sum+x*[.2126,.7152,.0722][i],0);
+ const ratio=(a,b)=>(Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+ const get=e=>w.getComputedStyle(e);
+ const results=[];
+ if(c.width>=981)for(const [name,theme] of Object.entries(themes)){
+  if(!theme?.vars)continue;
+  html.dataset.themeMode=theme.mode;
+  for(const [k,v] of Object.entries(theme.vars))html.style.setProperty(k,v);
+  const checks=[...bar.querySelectorAll('#quickFetchBtn,#quickPriceBtn,.action-lookup-toggle,#toolbar-utilities .toolbar-btn'),
+    ...tabs,...host.querySelectorAll('button')];
+  for(const button of checks){
+   const label=button.querySelector('.vs-btn-label, :scope>span')||button;
+   const parents=[];for(let e=button;e;e=e.parentElement)parents.unshift(e);
+   ctx.clearRect(0,0,1,1);
+   ctx.fillStyle=theme.vars['--bg'];ctx.fillRect(0,0,1,1);
+   for(const e of parents){ctx.fillStyle=get(e).backgroundColor;ctx.fillRect(0,0,1,1);}
+   const bg=lum([...ctx.getImageData(0,0,1,1).data]);
+   ctx.fillStyle=get(label).color;ctx.fillRect(0,0,1,1);
+   const contrast=ratio(bg,lum([...ctx.getImageData(0,0,1,1).data]));
+   const selected=button.matches('.active,[aria-pressed="true"],[aria-expanded="true"]');
+   if(contrast<4.5||selected&&!get(button).boxShadow.includes('inset')||
+       label.scrollWidth>label.clientWidth+1&&label!==button)
+    results.push({name,label:label.textContent.trim(),contrast,selected,shadow:get(button).boxShadow,fit:[label.scrollWidth,label.clientWidth]});
+  }
+ }
+ noMotion.remove();
+ tabs.forEach((e,i)=>{e.className=st[i];});fixed.className=fixedClass;
+ if(expanded===null)lookup.removeAttribute('aria-expanded');else lookup.setAttribute('aria-expanded',expanded);
+ if(restore[0]===null)html.removeAttribute('style');else html.setAttribute('style',restore[0]);
+ if(restore[1]===undefined)delete html.dataset.themeMode;else html.dataset.themeMode=restore[1];
+ host.innerHTML=restore[2];
+ if(restore[3]===undefined)delete host.dataset.activeView;else host.dataset.activeView=restore[3];
+ return {ok:same&&!results.length,same,failures:results.slice(0,30)};
+}
+
 const themeSource=fs.readFileSync(path.join(root,'shared/theme.js'),'utf8');
 const warningThemes=vm.runInNewContext(themeSource.split('const THEME_STORAGE_KEY')[0]+'\nTHEMES');
 
@@ -749,6 +814,7 @@ try{
  const runner='<!DOCTYPE html><meta charset="utf-8"><pre id="result">PENDING</pre><script>'+
  'const cases='+JSON.stringify(cases).replace(/</g,'\\u003c')+';'+
  'const auditControlRoles='+auditControlRoles.toString()+';'+
+ 'const auditDesktopButtonReadability='+auditDesktopButtonReadability.toString()+';'+
  'const auditStableToolbar='+auditStableToolbar.toString()+';'+
  'const auditCompactDetails='+auditCompactDetails.toString()+';'+
  'const auditViewMatrix='+auditViewMatrix.toString()+';'+
@@ -770,8 +836,9 @@ try{
  'const matrix=auditViewMatrix(d,c,wholeViewFixtures,dialogFixtures,divStatusMarkup,syncMarkup);'+
  'const feedback=auditStatusTypography(d,c,divStatusMarkup,syncMarkup,wholeViewFixtures,dialogFixtures);'+
  'const warning=auditWarningContrast(d,c,warningThemes);const phone=auditPhoneTypography(d,c,warningThemes);'+
- 'const ok=phone.ok&&warning.ok&&feedback.ok&&matrix.ok&&detail.ok&&toolbar.ok&&controls.ok&&icons.length===9&&boxes.every(b=>b.w>=12&&b.w<=20&&b.h>=12&&b.h<=20)&&cards.length===6&&cards.every((h,i)=>(compact&&i>=4)?h===0:h>0&&h<=200)&&header<=120&&title<=60;'+
- 'results.push({width:c.width,unified:c.unified,ok,boxes,maxCard:Math.max(...cards),header,title,controls,toolbar,detail,matrix,feedback,warning,phone});'+
+ 'const readability=auditDesktopButtonReadability(d,c,warningThemes);'+
+ 'const ok=readability.ok&&phone.ok&&warning.ok&&feedback.ok&&matrix.ok&&detail.ok&&toolbar.ok&&controls.ok&&icons.length===9&&boxes.every(b=>b.w>=12&&b.w<=20&&b.h>=12&&b.h<=20)&&cards.length===6&&cards.every((h,i)=>(compact&&i>=4)?h===0:h>0&&h<=200)&&header<=120&&title<=60;'+
+ 'results.push({width:c.width,unified:c.unified,ok,boxes,maxCard:Math.max(...cards),header,title,controls,toolbar,detail,matrix,feedback,warning,phone,readability});'+
  '}catch(e){results.push({width:c.width,unified:c.unified,ok:false,error:String(e)});}'+
  'if(++done===cases.length)document.getElementById("result").textContent=JSON.stringify(results);};'+
  'f.srcdoc=c.html;document.body.appendChild(f);}</script>';
