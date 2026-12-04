@@ -18,6 +18,11 @@ on:
       - 'src/gas/apps_script.gs'
       - '.github/workflows/issue-507-supervised-repair-dryrun-readonly.yml'
   workflow_dispatch:
+    inputs:
+      dates:
+        description: '쉼표로 구분한 정확한 날짜(오름차순, 최대 60개); 빈 값은 기존 지연 목록만 진단'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -53,4 +58,5 @@ jobs:
         env:
           GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
           GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
+          SNAPSHOT_AUDIT_DATES: ${{ inputs.dates }}
         run: node scripts/issue507-supervised-repair-dryrun-readonly.mjs
