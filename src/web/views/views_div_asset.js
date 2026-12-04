@@ -756,8 +756,14 @@ function _renderUsdDividendSection(usdRows) {
   }),{annual:0,declared:0,gross:0,net:0,netCount:0,tax:0,taxCount:0});
   const measured=(v,confirmed)=>confirmed ? fmtUsd(v) : '미확인';
   return `<section class="div-usd-panel" aria-label="미국 주식 ETF 배당 USD">
-    <div class="div-usd-heading"><div class="ui-status-heading">미국 주식·ETF 배당 · USD</div><span class="ui-status-meta">공시 자동연동·증권사 입금조회 미연결</span></div>
+    <div class="div-usd-heading"><div class="ui-status-heading">미국 주식·ETF 배당 · USD</div><span class="ui-status-meta">증권사 입금조회 미연결</span></div>
     <p class="ui-status-meta">공시의 주당 금액과 실제 세후 입금액은 다릅니다. 배당 설정에 USD로 입력하고, 보유 확인일은 배당락 전 거래일을 사용하세요. 입금 확인·원천세는 증권사에서 확인한 건만 기록합니다. 아래 USD 금액은 국내 원화 배당·세금 추정 합계에 섞지 않습니다.</p>
+    <details class="div-usd-source-preview">
+      <summary>분배금 출처 미리보기</summary>
+      <p class="ui-status-meta">검증용 파일만 불러옵니다. 운용사 예상액과 공급사 대조값은 배당 기록이나 실입금 합계에 저장하지 않습니다. 날짜는 미국 시장 기준일입니다.</p>
+      <label class="ui-status-meta">미리보기 JSON <input type="file" accept=".json,application/json" data-usd-source-preview-file></label>
+      <div class="ui-status-meta" role="status" data-usd-source-preview-output></div>
+    </details>
     ${usdRows.length ? `<div class="div-usd-values">
       <span>등록 세전 <b>${measured(sum.declared,sum.declared>0)}</b></span>
       <span>추가 예상 <b>${measured(Math.max(0,sum.annual-sum.declared),sum.annual>sum.declared)}</b></span>

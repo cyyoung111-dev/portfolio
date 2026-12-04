@@ -353,6 +353,10 @@ function registerGlobalEventDelegation() {
   });
 
   document.addEventListener('change', function(e) {
+    if (e.target?.matches?.('[data-usd-source-preview-file]')) {
+      if (typeof _loadUsdSourcePreviewFromFile === 'function') _loadUsdSourcePreviewFromFile(e.target);
+      return;
+    }
     if (e.target.matches('[data-fund-nav-warning-ack]') && typeof handleFundNavWarningAck === 'function') {
       handleFundNavWarningAck(e.target.checked);
       return;

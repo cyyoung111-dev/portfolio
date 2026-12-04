@@ -76,6 +76,64 @@ function _divIdKey(name) {
 // ── 배당 관리 DOM 생성 (buildDivMgmt)
 // Deliberately not an ordinary ticker key: cached/older viewers calculate
 // KRW dividends by matching ticker/name. They must not match these USD events.
+// This isolated preview never touches DIVDATA, the ledger or a backend save.
+function _validateUsdSourcePreview(payload) {
+  if (payload?.schema !== 'usd-dividend-preview-v1' || !Array.isArray(payload.events)
+      || !payload.events.length || payload.events.length > 2) throw Error('invalid preview');
+  const sourceByTicker = {
+    BCI: 'https://www.aberdeeninvestments.com/docs?editionId=5e9e5fb4-6a81-48af-9324-b3950138c02c',
+    LTPZ: 'https://massive.com/docs/rest/stocks/corporate-actions/dividends',
+  };
+  const goodDay = value => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const d = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(+d) && d.toISOString().slice(0,10) === value;
+  };
+  const seen = new Set();
+  return payload.events.map(row => {
+    const {ticker,status,currency,amount,exDate,payDate,source} = row || {};
+    if (!Object.hasOwn(sourceByTicker,ticker) || source !== sourceByTicker[ticker] || seen.has(ticker))
+      throw Error('invalid preview source');
+    seen.add(ticker);
+    if (status === 'unavailable') return {ticker,status,source};
+    if (status !== (ticker === 'BCI' ? 'estimate' : 'provider_review') || currency !== 'USD'
+        || !Number.isFinite(amount) || amount <= 0 || !goodDay(exDate) || !goodDay(payDate) || exDate > payDate)
+      throw Error('invalid preview event');
+    return {ticker,status,amount,exDate,payDate,source};
+  });
+}
+
+async function _loadUsdSourcePreviewFromFile(input) {
+  const output = input?.closest('.div-usd-panel')?.querySelector('[data-usd-source-preview-output]');
+  const file = input?.files?.[0];
+  if (!output || !file) return;
+  output.replaceChildren();
+  try {
+    if (file.size > 16000) throw Error('oversized');
+    const rows = _validateUsdSourcePreview(JSON.parse(await file.text()));
+    const usd = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:6});
+    for (const row of rows) {
+      const line = document.createElement('div');
+      line.className = 'div-usd-row';
+      const content = document.createElement('span');
+      content.textContent = row.status === 'unavailable' ? row.ticker + ' · 조회 미확인'
+        : row.ticker + ' · ' + (row.status === 'estimate' ? '운용사 예상' : '공급사 대조용')
+        + ' · 주당 ' + usd.format(row.amount) + ' · 배당락 ' + row.exDate + ' · 지급 ' + row.payDate;
+      const source = document.createElement('a');
+      source.href = row.source;
+      source.target = '_blank';
+      source.rel = 'noopener noreferrer';
+      source.textContent = '출처';
+      line.append(content,source);
+      output.append(line);
+    }
+  } catch {
+    output.textContent = '미리보기 파일을 검증하지 못했어요. 배당 기록은 변경하지 않았어요.';
+  } finally {
+    input.value = '';
+  }
+}
+
 const USD_DIVIDEND_KEY_PREFIX = 'USD_DIV_V1:';
 function _dividendInstrumentCurrency(ep) {
   const currency = String(ep?.currency || ep?.cur || '').trim().toUpperCase();
