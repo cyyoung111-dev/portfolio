@@ -78,7 +78,7 @@ assert.match(history,/fullRestoreDone = typeof _gsBootRestored !== 'undefined'/,
 assert.match(history,/전체 설정 복원 미완료: 변경·저장하지 말고/,
  'read-only partial restore must warn that editing and saving are unsafe');
 
-assert.match(html,/settings_sync\.js\?v=20261103-1/);
+assert.match(html,/settings_sync\.js\?v=20261204-3/);
 
 const portfolioDataAsset = html.match(/domain\/portfolio\/data\.js\?v=([\d-]+)/)?.[0];
 assert.ok(portfolioDataAsset,'portfolio model script must be explicitly versioned');
@@ -134,9 +134,9 @@ assert.match(phoneUi,/\.action-bar \.action-update-card>\.action-refresh-btn spa
 assert.match(viewerUnified,/@media\(max-width:300px\)[\s\S]*grid-template-columns:minmax\(0,1fr\)/,
   'accessibility zoom must stack primary controls');
 
-assert.match(html,/views_history\.js\?v=20261118-10/);
-assert.match(sw,/settings_sync\.js\?v=20261103-1/);
-assert.match(sw,/views_history\.js\?v=20261118-10/);
+assert.match(html,/views_history\.js\?v=20261204-3/);
+assert.match(sw,/settings_sync\.js\?v=20261204-3/);
+assert.match(sw,/views_history\.js\?v=20261204-3/);
 
 const settings=fs.readFileSync('src/web/features/settings/settings.js','utf8');
 assert.match(settings,/if \(_gsBootRestored && isGsheetConnectionCurrent\(bootTarget, bootGeneration\)/,
