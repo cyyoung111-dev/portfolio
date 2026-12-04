@@ -1,3 +1,4 @@
+import {appendAiCompanyWatch} from './briefing-ai-company-watch.mjs';
 import {formatVixMovement} from './briefing-market-movement.mjs';
 import {morningMarketContext} from './briefing-market-context.mjs';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
@@ -381,5 +382,5 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
     message=lines.join('\n');
   }
   if(message.length>3900)throw Error('TELEGRAM_FULL_BRIEFING_TOO_LONG');
-  return message;
+  return appendAiCompanyWatch(message,{date,expectedUsDate:expectedWatchDate,mode:'morning',watch:options.aiCompanyWatch});
 }
