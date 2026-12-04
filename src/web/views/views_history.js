@@ -45,10 +45,13 @@ function _isVerifiedHistoryPoint(point) {
 // Existing servers do not return this optional field; their totals remain authoritative.
 function _historyValuationAttribution(snapshot, date, total) {
   const evidence = snapshot?.valuationAttribution;
-  if (evidence?.basis !== 'HOLDINGS_EXACT_DATE_V1' || evidence.date !== date || !Number.isFinite(total)) return null;
+  if (!evidence || evidence.date !== date || !Number.isFinite(total)) return null;
+  const closedCarry=evidence.basis==='HOLDINGS_CLOSED_FX_CARRY_V1';
+  if (!closedCarry && evidence.basis!=='HOLDINGS_EXACT_DATE_V1') return null;
+  if (closedCarry && (!/^\d{4}-\d{2}-\d{2}$/.test(evidence.fxSourceDate || '') || evidence.fxSourceDate>=date)) return null;
   const { instrumentPnlKrw, fxPnlKrw } = evidence;
   if (![instrumentPnlKrw, fxPnlKrw].every(Number.isSafeInteger) || instrumentPnlKrw + fxPnlKrw !== total) return null;
-  return { instrumentPnlKrw, fxPnlKrw };
+  return { instrumentPnlKrw, fxPnlKrw, ...(closedCarry ? {fxSourceDate:evidence.fxSourceDate} : {}) };
 }
 
 function _historyAttributionToggle(event) {
@@ -156,7 +159,7 @@ function _drawHistoryChart(wrap, snapshots, _mode, benchmarkOpt) {
   let fxSegment = [];
   const signedKrw = amount => `${amount > 0 ? '+' : ''}${_fmtKrw(amount)}`;
   const attributionText = p => p.attribution
-    ? `원화 평가손익 ${signedKrw(p.pnl)} = 상품 평가손익 ${signedKrw(p.attribution.instrumentPnlKrw)} + 환율 평가손익 ${signedKrw(p.attribution.fxPnlKrw)}`
+    ? `원화 평가손익 ${signedKrw(p.pnl)} = 상품 평가손익 ${signedKrw(p.attribution.instrumentPnlKrw)} + 환율 평가손익 ${signedKrw(p.attribution.fxPnlKrw)}${p.attribution.fxSourceDate ? ' · 외환 휴장 이월 '+p.attribution.fxSourceDate : ''}`
     : (_isVerifiedHistoryPoint(p)
       ? `원화 평가손익 ${signedKrw(p.pnl)} · 환율·매입원가 근거 미확보: 세부 손익 미표시`
       : '스냅샷 확인 필요: 손익 미표시');

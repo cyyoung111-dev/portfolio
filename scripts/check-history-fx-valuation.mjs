@@ -49,3 +49,9 @@ assert.match(wrap.innerHTML,/data-history-fx-layer visibility="hidden"><\/g>/);
 assert.match(fs.readFileSync('src/web/views/views_history_render.js','utf8'),
   /histChartWrap'\)\?\.addEventListener\('change', _historyAttributionToggle\)/);
 console.log('PASS: dated holdings attribution, missing evidence gaps, default totals, and chart controls');
+
+const boundary={date:'2026-01-01',evalAmt:420120,costAmt:380000,
+  valuationAttribution:{...result,basis:'HOLDINGS_CLOSED_FX_CARRY_V1',date:'2026-01-01',fxSourceDate:'2025-12-30'}};
+context._drawHistoryChart(wrap,[boundary,{...pts[0]}],'day',{});
+assert.match(wrap.innerHTML,/외환 휴장 이월 2025-12-30/);
+assert.equal(context._historyValuationAttribution({...boundary,valuationAttribution:{...boundary.valuationAttribution,fxSourceDate:'2026-01-02'}},boundary.date,40120),null);
