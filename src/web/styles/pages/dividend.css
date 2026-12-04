@@ -64,3 +64,13 @@
   .div-stat-value{font-size:.85rem}
   #div-month-chart{height:80px!important}
 }
+
+/* USD receipts stay visibly separate from the domestic KRW aggregate. */
+.div-usd-panel { padding: 11px 12px; margin: 0 0 12px; background: var(--s1); border: 1px solid var(--border); border-radius: 10px; }
+.div-usd-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.div-usd-panel p { margin: 5px 0 7px; }
+.div-usd-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(126px,1fr)); gap: 5px 9px; font-size: var(--type-caption); }
+.div-usd-values b { display: block; font-size: var(--type-body); }
+.div-usd-panel details { margin-top: 7px; font-size: var(--type-caption); }
+.div-usd-panel summary { cursor: pointer; color: var(--cyan); }
+.div-usd-row { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; padding: 5px 0; border-top: 1px solid var(--border); }

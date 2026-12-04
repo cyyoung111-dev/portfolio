@@ -35,6 +35,8 @@ if (!/async function fetchFromGsheet\(dateStr, options\)/.test(source)
 
 // Extract actual production functions; the mocked portfolio computation has
 // explicit price * quantity semantics, not just a counter for recomputeRows.
+const valuationSource = source.match(/function _applyPortfolioUsdValuationQuotes\(results\) \{[\s\S]*?\n\}/)?.[0];
+assert.ok(valuationSource);
 const pollSource = 'async function pollCurrentPrices() {' + polling[1] + '\n}';
 const recomputeSource = 'function recomputeRows() {' + recompute[1] + '\n}';
 const resolverSource = 'function _resolvePriceDateLabel(baseLabel, key, responseMeta) {' + resolver[1] + '\n}';
@@ -115,7 +117,7 @@ const testPoll = async ({ view = 'gsheet', hidden = false, response = { '005930'
     savePriceCache:()=>{ persistedCount++; },
     console:{ warn:()=>{} }
   });
-  vm.runInContext(recomputeSource + '\n' + resolverSource + '\n' + pollSource, context);
+  vm.runInContext(recomputeSource + '\n' + resolverSource + '\nconst _portfolioUsdValuationQuotes = new Map();\n' + valuationSource + '\n' + pollSource, context);
   if (concurrent || concurrentContext) {
     const first = vm.runInContext('pollCurrentPrices()', context);
     if (concurrentContext === 'epoch') context._gsSettingsLoadEpoch = 2;
@@ -334,7 +336,7 @@ async function testStartupAuto({busy=false, manual=false, historical=false,
     setStatusLabel:()=>{}, updateDateBadge:()=>{}, savePriceCache:()=>{localSaves++;},
     refreshAll:()=>{paints++;}
   });
-  vm.runInContext(startupSource,ctx);
+  vm.runInContext('const _portfolioUsdValuationQuotes = new Map();\n' + valuationSource + '\n' + startupSource,ctx);
   const done=vm.runInContext('autoLoadPrices()',ctx);
   await Promise.resolve();
   if(busy||manual||historical) {

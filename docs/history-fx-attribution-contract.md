@@ -1,0 +1,6 @@
+# History holdings P&L split (candidate)
+The existing getHistorySource response contains date, KRW acquisition and market value, not trade-currency cost or source-day FX. The browser does not infer them, reuse current FX, or issue additional date requests.
+The opt-in FX line consumes this optional field on a snapshot:
+`valuationAttribution: {basis:"HOLDINGS_EXACT_DATE_V1", date:"YYYY-MM-DD", instrumentPnlKrw: integer, fxPnlKrw: integer}`.
+The sum must equal the original snapshot evaluation minus acquisition basis. Missing or mismatched evidence stays a gap; domestic-only confirmed FX zero is valid. Dividend, realized P&L and cash are excluded.
+Before connecting the candidate read-only composer, prove each date's canonical account+instrument rows against the authoritative snapshot and ledger revision, join USD remaining basis from version-matched trade metadata under the same average-cost/corporate-action rules, and supply confirmed same-date closing quote and FX separately. Quote/FX carried into the legacy valuation may remain in the total but must not produce an attribution point. The composer does not query, cache, synchronize or write any financial source. It is deliberately not registered with GAS: deploying this chart alone will show the split only if an authorized reader already supplies the optional evidence.

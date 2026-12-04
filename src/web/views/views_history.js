@@ -41,6 +41,35 @@ function _isVerifiedHistoryPoint(point) {
   return !HISTORY_BLOCKING_INTEGRITY_STATUSES.includes(String(point?.integrityStatus || 'UNCHECKED'));
 }
 
+// Opt-in attribution requires an exact evaluation date and independently proven source amounts.
+// Existing servers do not return this optional field; their totals remain authoritative.
+function _historyValuationAttribution(snapshot, date, total) {
+  const evidence = snapshot?.valuationAttribution;
+  if (evidence?.basis !== 'HOLDINGS_EXACT_DATE_V1' || evidence.date !== date || !Number.isFinite(total)) return null;
+  const { instrumentPnlKrw, fxPnlKrw } = evidence;
+  if (![instrumentPnlKrw, fxPnlKrw].every(Number.isSafeInteger) || instrumentPnlKrw + fxPnlKrw !== total) return null;
+  return { instrumentPnlKrw, fxPnlKrw };
+}
+
+function _historyAttributionToggle(event) {
+  const box = event.target;
+  if (!box?.matches('[data-history-fx-toggle]')) return;
+  const chart = event.currentTarget;
+  box.toggleAttribute('checked', box.checked);
+  chart.querySelector('[data-history-fx-layer]')?.setAttribute('visibility', box.checked ? 'visible' : 'hidden');
+  chart.querySelector('[data-history-fx-detail]')?.toggleAttribute('hidden', !box.checked);
+  if (typeof _captureSuccessfulHistoryView === 'function') _captureSuccessfulHistoryView();
+}
+
+function _historyAttributionDateChanged(event) {
+  const select = event.target;
+  if (!select?.matches('[data-history-fx-date]')) return;
+  const output = event.currentTarget.querySelector('[data-history-fx-values]');
+  if (output) output.textContent = select.selectedOptions[0]?.dataset.values || '';
+  Array.from(select.options).forEach(option => option.toggleAttribute('selected', option.selected));
+  if (typeof _captureSuccessfulHistoryView === 'function') _captureSuccessfulHistoryView();
+}
+
 function _drawHistoryChart(wrap, snapshots, _mode, benchmarkOpt) {
   const W = Math.min(wrap.clientWidth || 700, 900);
   const H = 260;
@@ -58,7 +87,11 @@ function _drawHistoryChart(wrap, snapshots, _mode, benchmarkOpt) {
     navInputRequiredCodes: Array.isArray(s.navInputRequiredCodes) ? s.navInputRequiredCodes : [],
     integrityStatus: String(s.integrityStatus || 'UNCHECKED'),
   }));
-  pts.forEach(p => { p.pnl = p.eval - p.cost; });
+  pts.forEach((p, i) => {
+    p.pnl = p.eval - p.cost;
+    p.attribution = _isVerifiedHistoryPoint(p)
+      ? _historyValuationAttribution(snapshots[i], p.rawDate, p.pnl) : null;
+  });
 
   // 거래별 순현금흐름을 제거한 기간수익률을 연결해 추가 매수·매도를 성과로 오인하지 않습니다.
   const portfolioMddPoints = _buildCashflowAdjustedReturnIndex(
@@ -96,8 +129,10 @@ function _drawHistoryChart(wrap, snapshots, _mode, benchmarkOpt) {
     wrap.innerHTML = '<div style="padding:36px;text-align:center;color:var(--amber)">⚠️ 선택 기간의 Snapshot이 모두 오류/충돌 상태라 정상 손익선을 표시할 수 없습니다.</div>';
     return;
   }
-  const minMoney = Math.min(...validPts.map(p => p.pnl));
-  const maxMoney = Math.max(...validPts.map(p => p.pnl));
+  const fxAmounts = validPts.filter(p => p.attribution).map(p => p.attribution.fxPnlKrw);
+  const moneyValues = validPts.map(p => p.pnl).concat(fxAmounts);
+  const minMoney = Math.min(...moneyValues);
+  const maxMoney = Math.max(...moneyValues);
   const moneyPad = (maxMoney - minMoney) * 0.1 || Math.max(Math.abs(maxMoney), Math.abs(minMoney)) * 0.08 || 1000000;
   const yMoneyMin = minMoney - moneyPad;
   const yMoneyMax = maxMoney + moneyPad;
@@ -116,6 +151,29 @@ function _drawHistoryChart(wrap, snapshots, _mode, benchmarkOpt) {
   });
   if (pnlSegment.length) pnlSegments.push(pnlSegment);
   const pnlLines = pnlSegments.map(segment => `<polyline points="${segment.join(' ')}" fill="none" stroke="var(--green)" stroke-width="2.5" stroke-linejoin="round"/>`).join('');
+  const fxStroke = '#a78bfa';
+  const fxSegments = [];
+  let fxSegment = [];
+  const signedKrw = amount => `${amount > 0 ? '+' : ''}${_fmtKrw(amount)}`;
+  const attributionText = p => p.attribution
+    ? `원화 평가손익 ${signedKrw(p.pnl)} = 상품 평가손익 ${signedKrw(p.attribution.instrumentPnlKrw)} + 환율 평가손익 ${signedKrw(p.attribution.fxPnlKrw)}`
+    : (_isVerifiedHistoryPoint(p)
+      ? `원화 평가손익 ${signedKrw(p.pnl)} · 환율·매입원가 근거 미확보: 세부 손익 미표시`
+      : '스냅샷 확인 필요: 손익 미표시');
+  const fxDots = pts.map((p, i) => {
+    if (!p.attribution) {
+      if (fxSegment.length) fxSegments.push(fxSegment);
+      fxSegment = [];
+      return '';
+    }
+    const x = xScale(i).toFixed(1);
+    const y = yMoney(p.attribution.fxPnlKrw).toFixed(1);
+    fxSegment.push(`${x},${y}`);
+    return `<circle cx="${x}" cy="${y}" r="2" fill="${fxStroke}"><title>${_escapeHtml(p.rawDate + ' · ' + attributionText(p))}</title></circle>`;
+  }).join('');
+  if (fxSegment.length) fxSegments.push(fxSegment);
+  const fxLines = fxSegments.filter(segment => segment.length > 1).map(segment =>
+    `<polyline points="${segment.join(' ')}" fill="none" stroke="${fxStroke}" stroke-width="2" stroke-dasharray="5 4"/>`).join('');
   const invalidPointCount = pts.reduce((count, p) => count + (!_isVerifiedHistoryPoint(p) ? 1 : 0), 0);
   const denseIntegrityMarkers = invalidPointCount > 24;
   const integrityMarkers = pts.map((p, i) => {
@@ -247,6 +305,15 @@ function _drawHistoryChart(wrap, snapshots, _mode, benchmarkOpt) {
     : '').join('');
 
   wrap.innerHTML = `
+    <div class="hist-legend-list">
+      <label class="hist-legend-chip"><input type="checkbox" data-history-fx-toggle><span>환율 평가손익선 표시</span></label>
+      ${fxAmounts.length ? '' : '<span class="hist-context-note">이 기간은 환율·매입원가 근거가 없어 환율선이 비어 있습니다.</span>'}
+    </div>
+    <div data-history-fx-detail hidden>
+      <p class="hist-context-note">원화 평가손익 = 상품 평가손익 + 환율 평가손익. 배당·실현손익·현금 제외. 근거 없는 날짜는 선을 잇지 않습니다.</p>
+      <label>기준일 <select data-history-fx-date>${pts.map((p, i) => `<option${i === pts.length - 1 ? ' selected' : ''} data-values="${_escapeHtml(attributionText(p))}">${_escapeHtml(p.rawDate)}</option>`).join('')}</select></label>
+      <p data-history-fx-values aria-live="polite">${_escapeHtml(attributionText(lastPt))}</p>
+    </div>
     <svg class="hist-chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="선택 기간 손익 및 비교지수 변화 추이" style="display:block;max-width:100%;font-variant-numeric:tabular-nums">
       <defs>
         <linearGradient id="pnlGrad" x1="0" y1="0" x2="0" y2="1">
@@ -264,6 +331,7 @@ function _drawHistoryChart(wrap, snapshots, _mode, benchmarkOpt) {
         stroke="${lastPt.pnl >= 0 ? 'var(--green)' : 'var(--red)'}" stroke-width="0.8" stroke-dasharray="3,3"/>
       <!-- 손익 라인 -->
       ${pnlLines}
+      <g data-history-fx-layer visibility="hidden">${fxLines}${fxDots}</g>
       ${integrityMarkers}
       ${navInputMarkers}
       ${benchLineSvg}
@@ -274,7 +342,7 @@ function _drawHistoryChart(wrap, snapshots, _mode, benchmarkOpt) {
     <div class="hist-legend-list" aria-label="선택한 비교지수 수익률">
       <span class="hist-legend-chip" title="현금흐름 반영 MDD 구간: ${_escapeHtml(portfolioMdd.troughDate ? `${portfolioMdd.peakDate || '-'} → ${portfolioMdd.troughDate}` : '선택 기간 내 하락 없음')}">
         <span class="hist-legend-mark hist-legend-mark-portfolio" style="--hist-accent:${pnlColor}"></span>
-        <span class="hist-legend-label">나의 손익</span>
+        <span class="hist-legend-label">원화 평가손익</span>
         <strong style="color:${portfolioDeltaColor}">${portfolioDelta >= 0 ? '+' : ''}${portfolioDelta.toFixed(1)}%</strong>
       </span>
       ${hasBench ? benchLines.map(line => {
