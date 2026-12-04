@@ -59,9 +59,11 @@ function dateInZone(instant, zone) {
   const p=Object.fromEntries(parts.map(part=>[part.type,part.value]));
   return `${p.year}-${p.month}-${p.day}`;
 }
+import {readAiCompanyWatch} from './briefing-ai-company-watch.mjs';
+
 export async function fetchDatedDaily(label,symbol,tradingDate,{fetchImpl=fetch,
  now=new Date(),host='query1.finance.yahoo.com',
- include52Week=false,expectedSessionDate=null}={}) {
+ include52Week=false,expectedSessionDate=null,requireUsd=false}={}) {
  try {
   if(!['query1.finance.yahoo.com','query2.finance.yahoo.com'].includes(host)
     ||!(now instanceof Date)||!Number.isFinite(now.getTime()))return null;
@@ -80,6 +82,7 @@ export async function fetchDatedDaily(label,symbol,tradingDate,{fetchImpl=fetch,
   const chart=(await response.json())?.chart?.result?.[0];
   const quote=chart?.indicators?.quote?.[0];
   if(chart?.meta?.symbol!==symbol||!chart.meta.exchangeTimezoneName
+    ||(requireUsd&&chart.meta.currency!=='USD')
     ||!Array.isArray(chart.timestamp)||!Array.isArray(quote?.close))return null;
   const rows=new Map(),annual=[],duplicates=new Set();
   const closes=quote.close, highs=quote.high, lows=quote.low;
@@ -114,17 +117,19 @@ export async function fetchDatedDaily(label,symbol,tradingDate,{fetchImpl=fetch,
   // Preserve the stock/index last-bar contract; its caller validates the date.
   const exactReference=['KRW=X','DX-Y.NYB','^VIX','^TNX','CL=F','BZ=F','GC=F','HG=F','BTC-USD'].includes(symbol);
   const exactUsIndex=MORNING_SERIES.find(x=>['SPX','NASDAQ','NDX'].includes(x.id)&&x.symbol===symbol);
-  const selectedIndex=(exactReference||exactUsIndex)&&expectedSessionDate
+  const exactQuote=exactUsIndex||requireUsd;
+  const selectedIndex=(exactReference||exactQuote)&&expectedSessionDate
     ?list.findIndex(row=>row[0]===expectedSessionDate):list.length-1;
   if(selectedIndex<0)return null;
   const [date,value]=list[selectedIndex];
   if(duplicates.has(date))return null;
   const priorDay=selectedIndex>0?list[selectedIndex-1]:null;
-  const expectedPrior=exactUsIndex&&expectedSessionDate?expectedMorningDate(exactUsIndex.id,date,now):null;
+  const expectedPrior=exactQuote&&expectedSessionDate?expectedMorningDate(exactUsIndex?.id||'SPX',date,now):null;
   const prior=priorDay&&!duplicates.has(priorDay[0])
-    &&(!exactUsIndex||!expectedSessionDate||priorDay[0]===expectedPrior)?priorDay[1]:null;
+    &&(!exactQuote||!expectedSessionDate||priorDay[0]===expectedPrior)?priorDay[1]:null;
   const result={label,symbol,date,value,changePercent:prior>0
     ?(value/prior-1)*100:null,source:'Yahoo Finance 일봉',...(prior>0?{previousClose:prior}:{})};
+  if(requireUsd) Object.assign(result,{unit:'USD',source:'YAHOO_DAILY_REFERENCE'});
   if(include52Week&&completeOhlcShape&&expectedSessionDate===date){
    const range=verifiedYahoo52WeekRange(annual,date);
    if(range)result.range52w=range;
@@ -174,6 +179,9 @@ export async function runTelegramMorning({now=()=>new Date(),fetchImpl=fetch,tok
   // identifies missing inputs rather than inferring or reusing stale prices.
   // NH remains the operating source. Presentation-only, dated Yahoo
   // fallbacks are collected separately and counted only in report QC.
+  let aiCompanyWatch=null;
+  void readAiCompanyWatch({date:first.date,expectedUsDate:expectedMorningDate('SPX',first.date,now()),
+    now:now(),fetchImpl,fetchDaily:fetchDatedDaily}).then(watch=>{aiCompanyWatch=watch;}).catch(()=>{});
   const [candidate,masterRows,nhRows,domesticRows,nhStockRows,fearGreed]=await Promise.all([
     referenceFetch(first.date,{fetchImpl,now}),
     loadMorningMaster(first.date,{url:process.env.GAS_WEB_APP_URL,
@@ -245,8 +253,9 @@ export async function runTelegramMorning({now=()=>new Date(),fetchImpl=fetch,tok
     && candidate.sourceUpdatedAt===`${first.date}T06:00:00+09:00` ? candidate : null;
   const currentEvidence=typeof financialEvidenceNow==='function'
     ?financialEvidenceNow():financialEvidence;
+  if(aiCompanyWatch)try{onSourceDiagnostic({kind:'AI_COMPANY_WATCH_OPTIONAL',...aiCompanyWatch.sourceStatus});}catch{}
   const message=formatMorningBriefing(first.date,reference,values,{
-    now:now(),fearGreed,supplements,financialEvidence:currentEvidence,watchEvidence,
+    now:now(),fearGreed,supplements,financialEvidence:currentEvidence,watchEvidence,aiCompanyWatch,
     priorNightReference:priorNightReferenceNow()});
   const display=summarizeOptionalDelivery('morning',{
     futures:(supplementRows.futures||[]).length,
