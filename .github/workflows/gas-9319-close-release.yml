@@ -1,0 +1,87 @@
+name: GAS 9.319 scheduled CLOSE release
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: '9.319 대상 사전검증 또는 별도 승인된 실제 게시'
+        type: choice
+        required: true
+        default: preflight-only
+        options: [preflight-only, approved-publish]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Verify current main
+        run: node scripts/gas-release-gate.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Install test dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --ignore-scripts
+          else
+            npm install --no-package-lock --no-audit --no-fund --ignore-scripts
+          fi
+      - name: Verify exact candidate and existing operating contracts
+        run: node scripts/check-gas9319-close-recovery-release.mjs && node scripts/check-gas-close-shared-read-preview.mjs && node scripts/check-portfolio-ui-update.mjs
+  release:
+    needs: verify
+    if: github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: portfolio-production-gas
+    concurrency:
+      group: gas-production-deploy
+      cancel-in-progress: false
+    env:
+      GAS_SCRIPT_ID: ${{ vars.GAS_SCRIPT_ID }}
+      GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
+      GAS_SERVER_FILE_NAME: ${{ vars.GAS_SERVER_FILE_NAME }}
+      GAS_DEPLOYMENT_ID: ${{ vars.GAS_DEPLOYMENT_ID }}
+      GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
+      CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+      GAS_EXPECTED_MAIN_SHA: ${{ github.sha }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Verify current main again inside production gate
+        run: node scripts/gas-release-gate.mjs
+      - name: Require clean complete GAS deployment inventory
+        run: node scripts/issue507-deployment-inventory-readonly.mjs
+      - name: Prove published 9.318 idle gate and exact ledger
+        id: close_gate
+        run: node scripts/gas9298-release-readonly.mjs pre 9.319
+      - name: Validate exact project source, no writes
+        if: inputs.operation == 'preflight-only'
+        env:
+          GAS_DEPLOY_DRY_RUN: 'true'
+          GAS_9319_CLOSE: 'true'
+          GAS_9319_RELEASE_APPROVAL: 'false'
+          GAS_9319_LIVE_PREFLIGHT_VERIFIED: ${{ steps.close_gate.outputs.verified || 'false' }}
+        run: node scripts/deploy-gas.mjs
+      - name: Publish exact 9.319 and verify ledger and idle gate
+        if: inputs.operation == 'approved-publish'
+        env:
+          GAS_DEPLOY_DRY_RUN: 'false'
+          GAS_9319_CLOSE: 'true'
+          GAS_9319_RELEASE_APPROVAL: 'true'
+          GAS_9319_LIVE_PREFLIGHT_VERIFIED: ${{ steps.close_gate.outputs.verified || 'false' }}
+        run: node scripts/deploy-gas.mjs
