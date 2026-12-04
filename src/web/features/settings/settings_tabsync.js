@@ -3,9 +3,16 @@
 //  의존: settings.js(공유 상태/저장 함수)
 // ════════════════════════════════════════════════════════════════
 
+function _tabSyncLabels(tabId) {
+  if (tabId === 'div') return { heading: '배당 저장본', action: '서버 저장본 불러오기' };
+  if (tabId === 'trades') return { heading: '거래원장 복원', action: '서버 거래원장 불러오기' };
+  if (tabId === 'asset') return { heading: '부동산 설정', action: '부동산 설정 서버에 저장' };
+  return { heading: '포트폴리오 서버 동기화', action: '종목·보유 동기화', detail: '서버 복원이 필요한 경우 먼저 불러오고, 복원이 끝난 상태에서는 설정·종목·보유·거래를 서버에 저장합니다.' };
+}
+
 function _tabSyncText(tabId) {
   const info = TAB_SYNC_STATUS[tabId];
-  const actionLabel = tabId === 'div' ? 'GAS 데이터 다시 받기' : '재동기화';
+  const actionLabel = _tabSyncLabels(tabId).action;
   if (!GSHEET_API_URL) return { text: `${actionLabel}: 연동 설정 필요`, color: 'var(--muted)' };
   if (!info || !info.ts) return { text: `${actionLabel}: 실행 기록 없음`, color: 'var(--muted)' };
   const t = new Date(info.ts);
@@ -22,13 +29,14 @@ function _tabSyncText(tabId) {
 
 function renderTabSyncPanel(tabId) {
   const st = _tabSyncText(tabId);
+  const labels = _tabSyncLabels(tabId);
   const disabled = !GSHEET_API_URL ? 'disabled' : '';
   return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:var(--s2);border:1px solid var(--border);border-radius:10px">
     <div style="display:flex;flex-direction:column;gap:2px">
-      <div class="ui-status-heading" style="color:var(--text)">🔄 수동 재동기화</div>
+      <div class="ui-status-heading" style="color:var(--text)">${labels.heading}</div>
       <span id="sync-badge-${tabId}" class="ui-status-text" style="color:${st.color}">${st.text}</span>
     </div>
-    <button data-sync-tab="${tabId}" id="sync-btn-${tabId}" class="btn-purple-sm" ${disabled}>🔄 재동기화</button>
+    <button data-sync-tab="${tabId}" id="sync-btn-${tabId}" class="btn-purple-sm" ${labels.detail ? `title="${labels.detail}"` : ''} ${disabled}>${labels.action}</button>
   </div>`;
 }
 
@@ -103,6 +111,7 @@ async function manualSyncByTab(tabId) {
 
   let ok = false;
   let blockedByStaleTradeV2 = false;
+  let successLabel = { div: '배당 서버 저장본 반영 확인', asset: '부동산 설정 서버 저장 확인' }[tabId];
   try {
     if (tabId === 'div') {
       // 배당 탭 재동기화는 GAS의 마지막 정상 DIVDATA를 현재 브라우저로 다시 받습니다.
@@ -129,7 +138,7 @@ async function manualSyncByTab(tabId) {
       if (ok) {
         try { refreshAll(); } catch(e) {}
         try { if (typeof renderView === 'function') renderView(); } catch(e) {}
-        showToast(`거래 ${rawTrades.length}건 · 보유 ${rawHoldings.length}건 원격 복원`, 'ok');
+        successLabel = `서버 원장 반영 확인 · 거래 ${rawTrades.length}건 · 보유 ${rawHoldings.length}건`;
       }
     } else {
       // A read-only emergency master may populate 40+ local codes even when
@@ -138,6 +147,7 @@ async function manualSyncByTab(tabId) {
       // When bootstrap failed, this button is an authoritative GAS -> local
       // restore retry, not a write. The forced path checks both remote ledgers.
       const needsRemoteRestore = !_gsBootRestored || _gsPortfolioRestoreRequired;
+      successLabel = '서버 포트폴리오 불러오기 확인';
       if (needsRemoteRestore) {
         const loaded = await loadSettings(undefined, { forcePortfolioRestore: true });
         ok = !!loaded;
@@ -156,6 +166,7 @@ async function manualSyncByTab(tabId) {
       // 기존 정상 복원 상태의 동기화 동작은 유지합니다.
       const hasLocalData = EDITABLE_PRICES.length > 0 || rawTrades.length > 0;
       if (hasLocalData) {
+        successLabel = '종목·보유 및 거래 서버 저장 확인';
         // 로컬 데이터 있음 → GAS에 업로드
         // A manual sync is complete only after ALL four writes succeed.
         // A partial trade/Snapshot rebuild must never display "completed".
@@ -210,7 +221,7 @@ async function manualSyncByTab(tabId) {
   if (ok) {
     _setTabSyncStatus(tabId, 'ok');
     if (tabId === 'div' && typeof _setDividendLinkState === 'function') _setDividendLinkState('ok', '✅ GAS 저장 배당 데이터를 현재 화면에 다시 반영했습니다.');
-    showToast('재동기화 완료', 'ok');
+    showToast(successLabel, 'ok');
   } else {
     if (blockedByStaleTradeV2) {
       _setTabSyncStatus(tabId, 'fail',
@@ -223,6 +234,6 @@ async function manualSyncByTab(tabId) {
     if (tabId !== 'stocks' || (_gsBootRestored && !_gsPortfolioRestoreRequired))
       _setTabSyncStatus(tabId, 'fail');
     if (tabId === 'div' && typeof _setDividendLinkState === 'function') _setDividendLinkState('fail', '❌ GAS 배당 데이터 다시 받기에 실패했습니다.');
-    showToast('재동기화 실패', 'error');
+    showToast(_tabSyncLabels(tabId).action + ' 미확인', 'error');
   }
 }

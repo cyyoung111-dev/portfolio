@@ -121,7 +121,7 @@ const divEnd=divStatusSource.indexOf('  <!-- ── 수량 0 숨김',divStart);
 assert(divStart>=0&&divEnd>divStart,'dividend panel not found');
 const divStatusMarkup=vm.runInNewContext('\x60'+divStatusSource.slice(divStart,divEnd)+'\x60',{
  _dividendLinkState:{state:'idle',message:'자동 연동 대기 중'},GSHEET_API_URL:'fixture',
- _escapeHtml:String,_tabSyncText:()=>({text:'GAS 데이터 다시 받기: 최근 성공'}),
+ _escapeHtml:String,_tabSyncText:()=>({text:'서버 저장본 불러오기: 최근 성공'}),
  dividendUpdatedLabel:'2026.11.18 09:30',publicKeySaved:true,publicKeyLabel:'공공데이터 키 저장됨'
 });
 const syncSource=readView('features/settings/settings_tabsync.js');

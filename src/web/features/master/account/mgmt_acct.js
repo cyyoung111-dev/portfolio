@@ -401,5 +401,5 @@ function applyRealEstate() {
   renderSummary();
   renderView();
   closeRealEstateEditor();
-  showToast('부동산 정보 저장 완료 · GAS 동기화 중', 'ok');
+  showToast(GSHEET_API_URL ? '부동산 정보 화면 반영 · 서버 저장 미확인' : '부동산 정보 화면 반영 · 서버 미연동', 'info');
 }

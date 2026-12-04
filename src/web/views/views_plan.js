@@ -175,7 +175,7 @@ function _bindPlanEvents(area, totalEval, totalCost) {
       // ★ saveSettings도 호출 — GSheet 연동 모드에서 EDITABLE_PRICES(targetWeight 포함)를 GAS에 저장
       // REMOTE_ONLY_KEYS로 인해 lsSave(EDITABLES_KEY)가 차단되는 경우를 대비
       if (typeof saveSettings === 'function') saveSettings(true);
-      showToast('목표 비중 저장 완료', 'ok');
+      showToast(GSHEET_API_URL ? '목표 비중 화면 반영 · 서버 저장 미확인' : '목표 비중 화면 반영 · 서버 미연동', 'info');
       renderView(true);
     }
 
@@ -199,7 +199,7 @@ function _bindPlanEvents(area, totalEval, totalCost) {
       _planSettings.isaContributionLimit = _planNumber(($el('isa-contribution-limit')?.value || '').replace(/,/g, ''), 0);
       _planSettings.isaContributionUsed = _planNumber(($el('isa-contribution-used')?.value || '').replace(/,/g, ''), 0);
       _savePlanSettings();
-      showToast('ISA 정보 저장 완료', 'ok');
+      showToast('ISA 정보는 이 브라우저에만 저장됩니다.', 'info');
       renderView(true);
       return;
     }

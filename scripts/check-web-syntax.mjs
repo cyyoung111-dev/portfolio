@@ -82,10 +82,10 @@ const systemSource = fs.readFileSync(path.join(webRoot, 'views/views_system.js')
 if (!dividendSource.includes("_setDividendLinkState('syncing'")
     || !dividendSource.includes('_refreshSeibroEtfDividends(true)')
     || !dividendViewSource.includes('id="dividendLinkStatus"')
-    || !dividendViewSource.includes('📥 배당 데이터 갱신')
-    || !dividendViewSource.includes('☁️ GAS 데이터 다시 받기')
+    || !dividendViewSource.includes('📥 외부 배당 조회·저장')
+    || !dividendViewSource.includes('☁️ 서버 저장본 불러오기')
     || !dividendViewSource.includes('화면 배당 데이터 최근 갱신')
-    || !tabSyncSource.includes("tabId === 'div' ? 'GAS 데이터 다시 받기' : '재동기화'")
+    || !tabSyncSource.includes("heading: '배당 저장본', action: '서버 저장본 불러오기'")
     || !tabSyncSource.includes('const loaded = await loadDividendSettings()')) {
   console.error('❌ 배당 갱신 시각 또는 외부 갱신/GAS 복원 상태의 역할 구분이 누락됐습니다.');
   process.exit(1);
@@ -300,3 +300,60 @@ if (!dividendViewSource.includes('class="div-link-panel"')
 }
 
 console.log(`✅ Syntax check passed (${files.length} files)`);
+
+// Run actual tab-sync handlers with stubs only. The UI must tell users which
+// direction each operation runs in without issuing an additional remote call.
+{
+  const { default: assert } = await import('node:assert/strict');
+  const calls = [];
+  const settingReads = [];
+  const context = vm.createContext({
+    GSHEET_API_URL: 'https://example.invalid', TAB_SYNC_STATUS: {}, TAB_SYNC_BUSY: {},
+    TAB_SYNC_STATUS_KEY: 'test', _gsBootRestored: true, _gsPortfolioRestoreRequired: false,
+    rawTrades: [{}], rawHoldings: [{}], EDITABLE_PRICES: [{}], currentView: 'other',
+    $el: () => null, lsSave() {},
+    showToast: (message, type) => calls.push([message, type]),
+    loadDividendSettings: async () => (calls.push('read-dividend'), true),
+    loadSettings: async (_, opts) => (settingReads.push(opts?.forcePortfolioRestore), true),
+    persistRealEstateSettings: async () => (calls.push('write-property'), true),
+    saveSettings: async () => (calls.push('write-settings'), true),
+    syncCodesToGsheet: async () => (calls.push('write-codes'), { status: 'ok' }),
+    syncHoldingsToGsheet: async () => (calls.push('write-holdings'), { status: 'ok' }),
+    syncTradesToGsheet: async () => (calls.push('write-trades'), { status: 'ok' })
+  });
+  vm.runInContext(tabSyncSource, context);
+  for (const [tab, text] of [
+    ['div', '서버 저장본 불러오기'], ['trades', '서버 거래원장 불러오기'],
+    ['asset', '부동산 설정 서버에 저장'], ['stocks', '종목·보유 동기화']
+  ]) {
+    assert.ok(context.renderTabSyncPanel(tab).includes('>' + text + '</button>'));
+  }
+  await context.manualSyncByTab('div');
+  await context.manualSyncByTab('trades');
+  await context.manualSyncByTab('asset');
+  // Replace only the legacy connection verification with an isolated fixture.
+  context._manualStockSyncV2ReadGuard = async () => true;
+  await context.manualSyncByTab('stocks');
+  assert.deepEqual(calls, [
+    'read-dividend', ['배당 서버 저장본 반영 확인', 'ok'],
+    ['서버 원장 반영 확인 · 거래 1건 · 보유 1건', 'ok'],
+    'write-property', ['부동산 설정 서버 저장 확인', 'ok'],
+    'write-settings', 'write-codes', 'write-holdings', 'write-trades',
+    ['종목·보유 및 거래 서버 저장 확인', 'ok']
+  ]);
+  assert.deepEqual(settingReads, [true]);
+  context._gsBootRestored = false;
+  await context.manualSyncByTab('stocks');
+  assert.deepEqual(settingReads, [true, true]);
+  assert.deepEqual(calls.at(-1), ['서버 포트폴리오 불러오기 확인', 'ok']);
+  context.persistRealEstateSettings = async () => false;
+  context._gsBootRestored = true;
+  await context.manualSyncByTab('asset');
+  assert.deepEqual(calls.at(-1), ['부동산 설정 서버에 저장 미확인', 'error']);
+  const priceEditorSource = fs.readFileSync(path.join(webRoot, 'features/management/mgmt_editor.js'), 'utf8');
+  const applyPrices = priceEditorSource.slice(priceEditorSource.indexOf('async function applyPrices()'));
+  assert.match(applyPrices, /'서버 저장 확인 중' : '서버 미연동'/);
+  assert.doesNotMatch(applyPrices, /저장 완료|업데이트 완료/);
+  assert.match(priceEditorSource.slice(0, priceEditorSource.indexOf('async function applyPrices()')), /가격 서버 저장 확인/);
+  console.log('PASS: tab-sync direction, single success toast, unconfirmed write and local/remote price wording');
+}
