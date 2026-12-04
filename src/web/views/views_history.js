@@ -908,21 +908,21 @@ function renderGsheetView(area) {
         const d = _portfolioLocalReceiptSummary();
         return `<div class="gsheet-card">
           <h3 class="gsheet-card-title">PC 거래·보유 복원 진단 · 읽기 전용</h3>
-          <div class="gsheet-copy">위 자동화 정상 여부와 별도입니다. 이 기기의 미전송 기록만 상태·건수로 표시하며 거래 데이터·토큰은 보여주지 않습니다.</div>
+          <div class="gsheet-copy">자동화 상태와 별개로, 이 기기의 미전송 기록과 서버 저장 요청 결과를 확인합니다.</div>
           <div class="gsheet-copy gsheet-facts">복원 상태: <b>${restored ? '완료' : '미완료'}</b> · ${restored ? '진단' : '저장 확인 오류'}: <b>${d.reason}</b></div>
           <div class="gsheet-copy gsheet-facts">복구사본 보존: <b>${d.pending ? '있음' : '없음'}</b> · 거래원장 전체 <b>${d.trades}</b>건 · 보유자료 <b>${d.holdings}</b>건 · 저장 시도 <b>${d.attempted}</b>건 · 완료 미확인 <b>${d.unconfirmed}</b>건</div>
-          <div class="gsheet-copy">${d.needsLegacyReview ? '구버전 기록: 별도 대조 필요 · ' : ''}${d.receiptProtocol ? '서버 저장 결과 확인 기능 사용 중 · ' : ''}자료 삭제·자동 승인·강제 동기화는 수행하지 않습니다.</div>
+          <div class="gsheet-copy">${d.needsLegacyReview ? '구버전 기록은 별도 대조가 필요합니다. ' : ''}서버 요청의 완료 여부를 조회하는 버튼입니다. 거래 원장 자체나 평가 재계산은 별도로 확인합니다.</div>
           <button data-status-action="portfolio-receipt-readonly" class="btn-purple-sm">서버 저장 결과 확인 · 읽기 전용</button>
           <div id="portfolioReceiptDiagnosis" role="status" class="gsheet-copy">조회 전입니다.</div>
           <div class="gsheet-subsection">
-            <div class="gsheet-copy">거래원장 저장 실패 기록과 PC 복구사본을 보존하며, PC·서버 거래원장·보유현황·펀드 설정이 모두 일치할 때만 PC의 완료 상태를 복구합니다. 서버 금융 원장에는 쓰지 않습니다. 일치하지 않으면 아무것도 삭제하지 않습니다.</div>
+            <div class="gsheet-copy">PC와 서버의 거래·보유·펀드 설정이 모두 같을 때만 이 PC의 실패 표시를 정리합니다. 서버 원장은 바꾸지 않습니다.</div>
             <button id="btn-reconcile-failed-v2-receipt" data-status-action="portfolio-receipt-reconcile" class="btn-purple-sm">PC·서버 자료 대조 후 안전 복원</button>
             <div id="portfolioFailedReceiptRepairStatus" role="status" class="gsheet-copy">${typeof _escapeHtml==='function'?_escapeHtml(_pcFailedTradeReceiptRepairStatus):'준비됨'}</div>
           </div>
           ${d.pending && d.receiptProtocol && d.unconfirmed === 1
             && typeof _repairFailedTradeV2Delta === 'function' ? `<div id="portfolioTradeDelta" class="gsheet-subsection">
             <h3 class="gsheet-card-title">미동기화 거래 저장 · 별도 확인</h3>
-            <div class="gsheet-copy">실패 뒤 거래를 추가하거나 수정했다면, 서버와 다른 거래만 먼저 검토하세요. 자동 저장·삭제는 하지 않습니다.</div>
+            <div class="gsheet-copy">실패 뒤 추가·수정한 거래가 있다면 미리보기로 차이를 확인하세요. 그다음 저장 버튼을 눌러야 서버에 반영됩니다.</div>
             <button type="button" data-status-action="portfolio-delta-preview" class="btn-purple-sm">거래 변경 미리보기 · 읽기 전용</button>
             <button type="button" data-status-action="portfolio-delta-apply" class="btn-purple-sm gsheet-action-primary" style="display:none" hidden>확인한 거래 변경만 저장</button>
             <div role="status" class="gsheet-copy">미리보기 전입니다.</div>
@@ -999,7 +999,7 @@ function renderGsheetView(area) {
           <button id="btn-save-public-data-key" class="btn-purple-sm gsheet-action-primary">키 저장·교체</button>
            ${publicDataKey ? '<button id="btn-clear-public-data-key" class="btn-del-sm gsheet-action-danger">GAS 키 삭제</button>' : ''}
         </div>
-        <div id="publicDataKeyStatus" class="gsheet-copy">${publicDataKey ? 'GAS 키 저장 확인 · 실제 배당·종목 조회 성공은 별도 확인이 필요합니다.' : '키 미설정 · 공식 종목명·배당 자동조회가 제한될 수 있습니다.'} 빈 입력으로는 삭제되지 않습니다.</div>
+        <div id="publicDataKeyStatus" class="gsheet-copy">${publicDataKey ? '키 저장됨 · 배당·종목 조회 성공 여부는 별도입니다.' : '키 미설정 · 공식 종목명·배당 자동조회가 제한될 수 있습니다.'} 빈 입력으로는 삭제되지 않습니다.</div>
       </div>
 
       <!-- KRX AUTH_KEY 입력 -->
@@ -1018,7 +1018,7 @@ function renderGsheetView(area) {
           <button id="btn-save-krx-auth-key" class="btn-purple-sm gsheet-action-primary">키 저장·교체</button>
            ${krxAuthKey ? '<button id="btn-clear-krx-auth-key" class="btn-del-sm gsheet-action-danger">GAS 키 삭제</button>' : ''}
         </div>
-        <div id="krxAuthKeyStatus" class="gsheet-copy">${krxAuthKey ? 'GAS 키 저장 확인 · 공식 조회 성공 여부는 별도 검증합니다.' : 'GAS 키 미설정 · 공식 KRX API 조회가 제한될 수 있습니다.'} 빈 입력으로는 삭제되지 않습니다.</div>
+        <div id="krxAuthKeyStatus" class="gsheet-copy">${krxAuthKey ? '키 저장됨 · 아래에서 공식 조회를 확인할 수 있습니다.' : 'GAS 키 미설정 · 공식 KRX API 조회가 제한될 수 있습니다.'} 빈 입력으로는 삭제되지 않습니다.</div>
          <div class="gsheet-actions">
            <input id="krxProbeDate" type="date" value="${krxProbeDate}" aria-label="KRX 공식 조회 검증 거래일"
              class="gsheet-field"/>
