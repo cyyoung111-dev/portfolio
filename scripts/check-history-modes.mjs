@@ -199,31 +199,87 @@ assert.match(viewSource, /const denseIntegrityMarkers = invalidPointCount > 24/)
 assert.match(viewSource, /if \(denseIntegrityMarkers\)[\s\S]*PAD\.top \+ 8/);
 assert.match(pipelineSource, /충돌 분류 · MANUAL 보호/);
 
-// Actual automation status UI: one bounded request, no retry amplification.
+// Actual automation status UI: one bounded read per pending connection,
+// shared across repeated clicks and pane mounts without caching old results.
 {
-  const automationSource=viewSource.match(/async function loadAutomationStatusFromGsheet\(\)[\s\S]*?\n}/)[0];
-  const body={dataset:{},innerHTML:''},badge={style:{},textContent:''};
-  let resolveRequest, requests=0, current=true;
-  const ui={document:{getElementById:id=>id==='automationStatusBody'?body:badge},
-    GSHEET_API_URL:'https://example.invalid',getGsheetConnectionGeneration:()=>1,
-    isGsheetConnectionCurrent:()=>current,_escapeHtml:s=>s,
-    requestGsheetActionJson:(_action,_params,opts)=>{
-      requests++;assert.equal(opts.timeoutMs,60000);assert.equal(opts.retry,0);
-      assert.equal(opts.preserveError,true);assert.equal(opts.targetUrl,ui.GSHEET_API_URL);
-      return new Promise(r=>{resolveRequest=r;});
+  const automationSource=viewSource.match(/let _automationStatusInFlight[\s\S]*?async function loadAutomationStatusFromGsheet\(\)[\s\S]*?\n}/)[0];
+  const newPane=()=>({body:{innerHTML:''},badge:{style:{},textContent:''}});
+  let pane=newPane(), generation=1;
+  const calls=[];
+  const ui={document:{getElementById:id=>id==='automationStatusBody'?pane?.body:pane?.badge},
+    GSHEET_API_URL:'https://example.invalid', getGsheetConnectionGeneration:()=>generation,
+    isGsheetConnectionCurrent:(url,version)=>url===ui.GSHEET_API_URL && version===generation,
+    _describePortfolioCloseStatus:()=>null, _escapeHtml:s=>s,
+    requestGsheetActionJson:(action,params,opts)=>{
+      assert.equal(action,'getAutomationStatus','only the read-only status action is allowed');
+      assert.deepEqual(Object.keys(params),[]);
+      assert.equal(opts.timeoutMs,60000); assert.equal(opts.retry,0);
+      assert.equal(opts.preserveError,true); assert.equal(opts.targetUrl,ui.GSHEET_API_URL);
+      return new Promise((resolve,reject)=>calls.push({resolve,reject,opts}));
     }};
   vm.runInNewContext(automationSource,ui);
-  const first=ui.loadAutomationStatusFromGsheet();
-  await ui.loadAutomationStatusFromGsheet();assert.equal(requests,1);
-  resolveRequest({status:'error',message:'요청 timeout (60000ms)'});await first;
-  assert.equal(badge.textContent,'조회 실패');assert.equal(body.dataset.loading,undefined);
-  assert.match(body.innerHTML,/60000ms/);
-  const second=ui.loadAutomationStatusFromGsheet();assert.equal(requests,2);
-  current=false;const pendingHtml=body.innerHTML;
-  resolveRequest({status:'error',message:'OLD_RESPONSE'});await second;
-  assert.equal(body.innerHTML,pendingHtml);assert.equal(body.dataset.loading,undefined);
-}
+  await (async()=>{
+    const start=()=>ui.loadAutomationStatusFromGsheet();
+    const ok=checkedAt=>({status:'ok',automation:{overallStatus:'NORMAL',checkedAt}});
+    const detached=pane;
+    const first=start();
+    await start();
+    pane=newPane();
+    const remounted=start();
+    await start();
+    assert.equal(calls.length,1);
+    assert.equal(pane.badge.textContent,'조회 중');
+    calls[0].resolve(ok('SHARED_RESULT'));
+    await Promise.all([first,remounted]);
+    assert.equal(pane.badge.textContent,'정상');
+    assert.match(pane.body.innerHTML,/SHARED_RESULT/);
+    assert.doesNotMatch(detached.body.innerHTML,/SHARED_RESULT/);
 
+    const second=start();
+    pane=newPane();
+    const failedRemount=start();
+    assert.equal(calls.length,2);
+    calls[1].reject(new Error('요청 timeout (60000ms)'));
+    await Promise.all([second,failedRemount]);
+    assert.equal(pane.badge.textContent,'조회 실패');
+    assert.match(pane.body.innerHTML,/60000ms/);
+
+    const third=start();
+    assert.equal(calls.length,3);
+    calls[2].resolve({status:'error',message:'REPEATED_FAILURE'});
+    await third;
+    assert.match(pane.body.innerHTML,/REPEATED_FAILURE/);
+
+    const old=start();
+    ui.GSHEET_API_URL='https://alternate.invalid';
+    generation++;
+    const newer=start(); // same DOM; URL generation changes while old read is pending
+    assert.equal(calls.length,5);
+    calls[3].resolve({status:'error',message:'STALE_ENDPOINT'});
+    await old;
+    assert.equal(pane.badge.textContent,'조회 중');
+    assert.doesNotMatch(pane.body.innerHTML,/STALE_ENDPOINT/);
+    await start();
+    assert.equal(calls.length,5,'stale settlement must not clear the newer active request');
+    generation++;
+    const retokened=start(); // same URL and DOM but a new credential generation
+    assert.equal(calls.length,6);
+    calls[5].resolve(ok('CURRENT_CREDENTIAL'));
+    await retokened;
+    calls[4].resolve(ok('STALE_CREDENTIAL'));
+    await newer;
+    assert.match(pane.body.innerHTML,/CURRENT_CREDENTIAL/);
+    assert.doesNotMatch(pane.body.innerHTML,/STALE_CREDENTIAL/);
+
+    const explicitRefresh=start();
+    assert.equal(calls.length,7,'user refresh after settlement must get a fresh result');
+    pane=null;
+    await start();
+    calls[6].resolve(ok('REMOVED_PANE'));
+    await explicitRefresh;
+    assert.equal(calls.length,7);
+  })();
+}
 
 // Operational close status is separate from source-level NAV publication.
 // Never present incomplete/old execution as completed merely to hide WARNING.

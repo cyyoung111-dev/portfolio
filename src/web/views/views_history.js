@@ -556,27 +556,44 @@ function _describePortfolioCloseStatus(a) {
   };
 }
 
+// Share the bounded read across clicks and replacements of the external
+// connection pane. This is pending work only, not a cache of resolved status.
+let _automationStatusInFlight = null;
+
 async function loadAutomationStatusFromGsheet() {
   const body = document.getElementById('automationStatusBody');
   const badge = document.getElementById('automationStatusBadge');
   if (!body || !badge) return;
-  if (!GSHEET_API_URL) {
+  const targetUrl = String(GSHEET_API_URL || '').trim();
+  if (!targetUrl) {
     badge.textContent = '연동 필요';
     badge.style.color = 'var(--amber)';
     body.innerHTML = '<div style="color:var(--muted)">Apps Script 웹앱을 먼저 연결하세요.</div>';
     return;
   }
-  if (body.dataset.loading === '1') return;
-  const targetUrl = GSHEET_API_URL;
   const generation = getGsheetConnectionGeneration();
-  const isCurrent = () => isGsheetConnectionCurrent(targetUrl, generation);
-  body.dataset.loading = '1';
+  const isCurrentPane = () => isGsheetConnectionCurrent(targetUrl, generation)
+    && document.getElementById('automationStatusBody') === body
+    && document.getElementById('automationStatusBadge') === badge;
+  let flight = _automationStatusInFlight;
+  if (!flight || flight.targetUrl !== targetUrl || flight.generation !== generation) {
+    flight = { targetUrl, generation, panes: new WeakMap() };
+    const startedFlight = flight;
+    _automationStatusInFlight = startedFlight;
+    startedFlight.promise = requestGsheetActionJson('getAutomationStatus', {}, {
+      targetUrl, timeoutMs: 60000, retry: 0, preserveError: true
+    }).finally(() => {
+      if (_automationStatusInFlight === startedFlight) _automationStatusInFlight = null;
+    });
+  }
+  if (flight.panes.get(body) === badge) return;
+  flight.panes.set(body, badge);
   badge.textContent = '조회 중';
   badge.style.color = 'var(--amber)';
   body.innerHTML = '<div style="color:var(--muted)">자동화 상태를 조회하고 있습니다. 최대 60초 정도 걸릴 수 있습니다.</div>';
   try {
-    const data = await requestGsheetActionJson('getAutomationStatus', {}, { targetUrl, timeoutMs: 60000, retry: 0, preserveError: true });
-    if (!isCurrent()) return;
+    const data = await flight.promise;
+    if (!isCurrentPane()) return;
     if (!data || data.status !== 'ok' || !data.automation) throw new Error(data?.message || '자동화 상태 응답 오류');
     const a = data.automation;
     const close = a.portfolioClose || {};
@@ -639,12 +656,10 @@ async function loadAutomationStatusFromGsheet() {
               : (a.fundLastWarning ? '최근 경고: ' + _escapeHtml(a.fundLastWarning) : '최근 오류 없음')))}
       </div>`;
   } catch (error) {
-    if (!isCurrent()) return;
+    if (!isCurrentPane()) return;
     badge.textContent = '조회 실패';
     badge.style.color = 'var(--red-lt)';
     body.innerHTML = '<div style="color:var(--red-lt)">자동화 상태 조회 실패: ' + _escapeHtml(error?.message || String(error)) + '</div>';
-  } finally {
-    delete body.dataset.loading;
   }
 }
 
