@@ -764,11 +764,11 @@ async function autoLoadPrices() {
   // The startup read has lower priority than an explicit user refresh.
   // Never launch a competing read while a full restore or price-only request
   // already owns the viewport. This avoids p=0/p=1 overlapping GAS calls.
-  if (_fullPortfolioUpdateInProgress || _manualPriceRefreshInFlight) return;
+  if (_fullPortfolioUpdateInProgress || _manualPriceRefreshInFlight) return 'SKIPPED';
   const dateStr = getDateStr(0);
   const badge = $el('dateBadge');
   const selectedDate = $el('quickDateInput');
-  if (selectedDate?.value && selectedDate.value !== dateStr) return;
+  if (selectedDate?.value && selectedDate.value !== dateStr) return 'SKIPPED';
   const targetUrl = String(GSHEET_API_URL || '').trim();
   const generation = typeof getGsheetConnectionGeneration === 'function'
     ? getGsheetConnectionGeneration() : null;
@@ -787,7 +787,11 @@ async function autoLoadPrices() {
   // 과거에는 "오늘 캐시가 있으면 스킵" 최적화가 있었지만,
   // 같은 날짜 내 다른 기기/GAS 수동저장 최신값을 놓쳐 평가금액 불일치가 발생할 수 있어 제거.
   const cachedDate = lastUpdated;
-  const cacheCount = Object.keys(savedPrices).length;
+  const cacheCount = Object.values(savedPrices || {}).filter(p => Number.isFinite(Number(p)) && Number(p) > 0).length;
+  const cachedIso = String(cachedDate || '').replace(/\./g, '-');
+  const cachedMs = Date.parse(cachedIso + 'T00:00:00Z');
+  const datedCache = cacheCount > 0 && /^\d{4}-\d{2}-\d{2}$/.test(cachedIso)
+    && Number.isFinite(cachedMs) && new Date(cachedMs).toISOString().slice(0,10) === cachedIso && cachedIso <= dateStr;
 
   if (!GSHEET_API_URL) {
     _renderUnavailablePriceBadge();
@@ -798,7 +802,7 @@ async function autoLoadPrices() {
       setStatusLabel('💡 재동기화 설정 시 자동 종가 조회 · <button data-status-action="gsheet" class="btn-link-blue">⚙️ 설정하기 →</button>', 'idle');
     }
     refreshAll();
-    return;
+    return 'SKIPPED';
   }
 
   // A failed bootstrap is a Settings/connection failure, not evidence of
@@ -817,25 +821,43 @@ async function autoLoadPrices() {
       + ' · 가격조회 중단 · 원본 보존 · <button type="button" data-status-action="gsheet" class="btn-link-blue">외부연동 진단 확인 →</button>', 'warn');
     // Local cached valuation may still be displayed, but never marked live.
     if (cacheCount > 0) refreshAll();
-    return;
+    return 'SKIPPED';
   }
 
-  if (badge) {
+  // Reuse the restored ledger and previously stored prices for this display
+  // only. Do not save or certify the stored prices as a fresh quote.
+  if (!stillCurrent()) return 'SKIPPED';
+  let previewRendered = false;
+  if (datedCache) {
+    _renderUnavailablePriceBadge();
+    setStatusLabel('최근 저장 가격 표시 · 최신 가격 확인 중', 'info');
+    try {
+      if (typeof currentView !== 'undefined' && currentView === 'gsheet') {
+        recomputeRows();
+        if (typeof invalidateViewCache === 'function') invalidateViewCache();
+        renderSummary();
+      } else {
+        refreshAll({ preserveTabBar: true });
+      }
+      previewRendered = true;
+    } catch (_) { /* a preview failure never blocks the authenticated refresh */ }
+  } else if (badge) {
     badge.textContent = '⏳ 종가 조회 중...';
     badge.style.display = 'inline-block';
     badge.className = 'date-badge date-badge-loading';
   }
-  setStatusLabel('⏳ NH·KRX 평가가격 조회 중...', 'loading');
+  if (!datedCache) setStatusLabel('⏳ NH·KRX 평가가격 조회 중...', 'loading');
 
   try {
     let results = null;
     let usedDateStr = dateStr;
+    let usedHistoryRequest = false;
 
     // 오늘 조회
     results = await fetchFromGsheet(dateStr);
     // A manual restore may have completed while this lower-priority read was
     // in flight; never reapply its earlier quote or start a history fallback.
-    if (!stillCurrent()) return;
+    if (!stillCurrent()) return 'SKIPPED';
     const resolvedDate = results?.__gsheetResolvedPriceDate ?? window._gsheetResolvedPriceDate;
     if (resolvedDate && resolvedDate < dateStr) {
       usedDateStr = resolvedDate;
@@ -843,8 +865,9 @@ async function autoLoadPrices() {
 
     // Same one-request fallback for initial automatic price restoration.
     if (!results || Object.keys(results).length === 0) {
+      usedHistoryRequest = true;
       results = await fetchFromGsheet(getDateStr(1), { historyWindowStart: getDateStr(5) });
-      if (!stillCurrent()) return;
+      if (!stillCurrent()) return 'SKIPPED';
       usedDateStr = results?.__gsheetResolvedPriceDate || getDateStr(1);
     }
 
@@ -865,32 +888,36 @@ async function autoLoadPrices() {
       const portfolioMsg = _pricePortfolioSummary();
       const diagMsg = _priceDiagSummary(results);
       const lookupMsg = _priceLookupSummary();
-      const primary = `✅ 업데이트 완료 <span class="price-status-divider">·</span> <span class="c-gold">${dayLabel}</span> <span class="price-status-count">${cnt}/${total}개</span>`;
+      const usedHistory = usedHistoryRequest || isFallback;
+      const caption = usedHistory ? '최근 가격이력 반영' : '가격 조회 완료';
+      const primary = `✅ ${caption} <span class="price-status-divider">·</span> <span class="c-gold">${dayLabel}</span> <span class="price-status-count">${cnt}/${total}개</span>`;
       const note = isFallback ? `↩ 오늘 ${dateStr.replace(/-/g,'.')} 데이터 없음 · ${usedDateStr.replace(/-/g,'.')} 사용` : '';
       setStatusLabel(_priceStatusLayout(primary, portfolioMsg + diagMsg, note, lookupMsg), 'ok');
-      refreshAll();
+      refreshAll({ preserveTabBar: true });
+      return usedHistory ? 'HISTORY' : 'CURRENT';
     } else {
       // ── GSheet 실패 → 캐시 가격으로 대체 ──
       _renderUnavailablePriceBadge();
       if (cacheCount > 0) {
         const total = _currentPriceTargetCount();
         setStatusLabel(`⚠️ 조회 실패 · 캐시 종가 사용 중 <span class="c-muted">(${cachedDate||'?'})</span> · ${cacheCount}/${total}개`, 'warn');
-        refreshAll();
+        if (!previewRendered) refreshAll();
       } else {
         setStatusLabel('❌ 종가 조회 실패 · 재동기화 설정 및 종목코드 등록 확인 필요', 'error');
       }
     }
   } catch(e) {
-    if (!stillCurrent()) return;
+    if (!stillCurrent()) return 'SKIPPED';
     _renderUnavailablePriceBadge();
     if (cacheCount > 0) {
       const total = _currentPriceTargetCount();
       setStatusLabel(`⚠️ 조회 오류 · 캐시 종가 사용 중 <span class="c-muted">(${cachedDate||'?'})</span> · ${cacheCount}/${total}개`, 'warn');
-      refreshAll();
+      if (!previewRendered) refreshAll();
     } else {
       setStatusLabel('❌ 조회 오류: ' + e.message, 'error');
     }
   }
+  return cacheCount > 0 ? 'CACHED_ONLY' : 'FAILED';
 }
 
 // 현재가 polling은 화면 표시용으로만 사용합니다. GAS의 persist=0을 명시해
@@ -1121,11 +1148,14 @@ setTimeout(async () => {
       _recordLookupPerf('load.initial-restore', Date.now() - restoreStartedAt);
   }
   const priceStartedAt = Date.now();
+  let initialPriceResult = 'FAILED';
   try {
-    if (typeof autoLoadPrices === 'function') await autoLoadPrices();
+    if (typeof autoLoadPrices === 'function') initialPriceResult = await autoLoadPrices();
   } finally {
-    if (typeof _recordLookupPerf === 'function')
-      _recordLookupPerf('load.initial-prices', Date.now() - priceStartedAt);
+    if (typeof _recordLookupPerf === 'function' && initialPriceResult !== 'SKIPPED') {
+      const verified = initialPriceResult === 'CURRENT' || initialPriceResult === 'HISTORY';
+      _recordLookupPerf('load.initial-prices', Date.now() - priceStartedAt, verified ? 'ok' : 'error');
+    }
   }
   startPricePolling();
 }, 100);
