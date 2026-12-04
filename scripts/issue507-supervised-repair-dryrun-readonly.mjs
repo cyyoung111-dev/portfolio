@@ -13,7 +13,12 @@ const DIGEST=/^[0-9a-f]{64}$/;
 const CHUNK=6,MAX_DATES=60;
 // The strict-diagnostic response contract is independently present in the
 // pinned v9.281 baseline and reviewed v9.282 source. Preserve v9.244 legacy.
-const SUPPORTED_GAS_VERSIONS=new Set(['9.244','9.281','9.282']);
+const SUPPORTED_GAS_VERSIONS=new Set(['9.244','9.281','9.282','9.319']);
+function validateSelectedDates(dates){
+  guard(Array.isArray(dates)&&dates.length>0&&dates.length<=MAX_DATES
+    &&dates.every(iso)&&dates.every((d,i)=>i===0||d>dates[i-1]),'EXPLICIT_DATES');
+  return dates.slice();
+}
 function guard(ok,code){if(!ok)throw Error('ISSUE507_REPAIR_DRYRUN_'+code);}
 function count(n){guard(Number.isSafeInteger(n)&&n>=0&&n<=1000000,'COUNT');return n;}
 function iso(s){
@@ -172,7 +177,8 @@ export function assessBatch(response,requested){
   return {days,revision:response.integritySourceRevision,
     digest:response.strictSourceDigest};
 }
-export function summarize(before,after,batches){
+export function summarize(before,after,batches,selectedDates){
+  const wanted=selectedDates===undefined?before?.dates:validateSelectedDates(selectedDates);
   guard(before?.dates&&after?.dates
     &&SUPPORTED_GAS_VERSIONS.has(before.gasVersion)
     &&before.gasVersion===after.gasVersion
@@ -180,8 +186,8 @@ export function summarize(before,after,batches){
     &&before.cursor===after.cursor&&before.pendingFrom===after.pendingFrom,
     'QUEUE_CHANGED');
   const days=batches.flatMap(b=>b.days);
-  guard(days.length===before.dates.length
-    &&days.map(x=>x.date).join('|')===before.dates.join('|'),
+  guard(days.length===wanted.length
+    &&days.map(x=>x.date).join('|')===wanted.join('|'),
     'INCOMPLETE_SCAN');
   const anchor=batches[0];
   guard(anchor&&DIGEST.test(anchor.digest),'STRICT_ANCHOR_MISSING');
@@ -193,7 +199,9 @@ export function summarize(before,after,batches){
     for(const [k,v] of Object.entries(d.duplicateReasons))reasons[k]=count((reasons[k]||0)+v);
   }
   const totals={
-    deferredDates:count(days.length),
+    deferredDates:count(before.dates.length),
+    checkedDates:count(days.length),
+    scope:selectedDates===undefined?'DEFERRED_QUEUE':'EXPLICIT_DATES',
     duplicateGroups:count(days.reduce((sum,d)=>sum+d.duplicateGroups,0)),
     sourceErrorDates:count(days.filter(d=>d.sourceErrors>0).length),
     sourceErrorRecords:count(days.reduce((sum,d)=>sum+d.sourceErrors,0)),
@@ -233,7 +241,8 @@ async function request(url,token,action,args,fetchImpl){
   guard(res?.ok,'HTTP');try{return await res.json();}
   catch {throw Error('ISSUE507_REPAIR_DRYRUN_JSON');}
 }
-export async function runReadonly({url,token,fetchImpl=fetch}){
+export async function runReadonly({url,token,fetchImpl=fetch,selectedDates}){
+  const requested=selectedDates===undefined?undefined:validateSelectedDates(selectedDates);
   const endpoint=validateWebAppUrl(url);
   guard(typeof token==='string'&&token.trim(),'TOKEN_MISSING');
   const bogus=token==='ISSUE507_REPAIR_DRYRUN_INVALID_TOKEN'
@@ -242,22 +251,24 @@ export async function runReadonly({url,token,fetchImpl=fetch}){
   guard(denied?.status==='error'&&denied.message==='인증 실패','AUTH_GUARD');
   const status=await request(endpoint,token,'getAutomationStatus',{},fetchImpl);
   const before=validateInventory(status);
-  guard(before.dates.length>0&&before.dates.length<=MAX_DATES,'DATE_LIMIT');
+  const dates=requested??before.dates;
+  guard(dates.length>0&&dates.length<=MAX_DATES,'DATE_LIMIT');
   const batches=[];
-  for(let i=0;i<before.dates.length;i+=CHUNK){
-    const wanted=before.dates.slice(i,i+CHUNK);
+  for(let i=0;i<dates.length;i+=CHUNK){
+    const wanted=dates.slice(i,i+CHUNK);
     const response=await request(endpoint,token,'diagnoseSnapshotIntegrityRange',
       {dates:wanted.join(','),strictReadonly:'1'},fetchImpl);
     batches.push(assessBatch(response,wanted));
   }
   // An independent complete digest re-read, not merely a cached version token.
+  const anchorDate=dates.slice(0,1);
   const verify=await request(endpoint,token,'diagnoseSnapshotIntegrityRange',
-    {dates:before.dates.slice(0,1).join(','),strictReadonly:'1'},fetchImpl);
-  const afterProof=assessBatch(verify,before.dates.slice(0,1));
+    {dates:anchorDate.join(','),strictReadonly:'1'},fetchImpl);
+  const afterProof=assessBatch(verify,anchorDate);
   batches.push({...afterProof,days:[]});
   const finalStatus=await request(endpoint,token,'getAutomationStatus',{},fetchImpl);
   const after=validateInventory(finalStatus);
-  return summarize(before,after,batches);
+  return summarize(before,after,batches,requested);
 }
 function fixtureDay(date='2026-01-07'){
   const a=[date,'000001','INTERNAL',1,100,100,110,110,10,10,'KRX',''];
@@ -457,6 +468,44 @@ export async function selfTest(){
   assert.equal(report.writeAllowed,false);
   assert.ok(!JSON.stringify(report).includes('000001'));
   assert.ok(!JSON.stringify(report).includes('INTERNAL'));
+  // A pending cursor can exist with zero deferred dates. Inspect exactly the
+  // requested stored dates without expanding, clearing or declaring the queue clean.
+  const pending={...baseStatus,gasVersion:'9.319',automation:{...baseStatus.automation,
+    gasVersion:'9.319',tradeSnapshotDeferredDates:[],tradeSnapshotDeferredCount:0,
+    tradeSnapshotDeferredOldestDate:'',tradeSnapshotDeferredCursor:'',pendingTradeSnapshotRebuildFrom:'2026-01-01'}};
+  const targetOptions={url:'https://script.google.com/macros/s/TEST/exec',token:'TEST_TOKEN'};
+  const targets=['2026-08-30','2026-08-31','2026-12-03'];
+  const repairRead=async(shift=false)=>{
+    let statusReads=0;
+    const seen=[];
+    const out=await runReadonly({...targetOptions,selectedDates:targets,fetchImpl:async(_url,{body})=>{
+      const action=body.get('action');
+      if(body.get('accessToken')!=='TEST_TOKEN')return {ok:true,json:async()=>({status:'error',message:'인증 실패'})};
+      if(action==='getAutomationStatus'){
+        statusReads++;
+        const data=structuredClone(pending);
+        if(shift&&statusReads===2)data.automation.pendingTradeSnapshotRebuildFrom='2026-01-02';
+        return {ok:true,json:async()=>data};
+      }
+      assert.equal(action,'diagnoseSnapshotIntegrityRange');
+      assert.equal(body.get('strictReadonly'),'1');
+      const dates=body.get('dates').split(',');
+      seen.push(dates);
+      return {ok:true,json:async()=>({...payload,checkedDates:dates,diagnostics:dates.map(fixtureDay)})};
+    }});
+    assert.deepEqual(seen,[targets,targets.slice(0,1)]);
+    return out;
+  };
+  const exact=await repairRead();
+  assert.equal(exact.gasVersion,'9.319');
+  assert.equal(exact.deferredDates,0);
+  assert.equal(exact.checkedDates,3);
+  assert.equal(exact.scope,'EXPLICIT_DATES');
+  assert.equal(exact.writeAllowed,false);
+  assert.equal(exact.changesToDeferredQueue,0);
+  await assert.rejects(()=>repairRead(true),/QUEUE_CHANGED/);
+  for(const selectedDates of [[],['2026-02-30'],[targets[1],targets[0]],[targets[0],targets[0]],Array(61).fill(targets[0])])
+    await assert.rejects(()=>runReadonly({...targetOptions,selectedDates,fetchImpl:()=>assert.fail('invalid date must not start any request')}),/EXPLICIT_DATES/);
   assert.deepEqual(calls,['getAutomationStatus','getAutomationStatus',
     'diagnoseSnapshotIntegrityRange','diagnoseSnapshotIntegrityRange',
     'getAutomationStatus']);
@@ -466,7 +515,9 @@ if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){
   try {
     if(process.argv.includes('--self-test'))await selfTest();
     else console.log(JSON.stringify(await runReadonly({
-      url:process.env.GAS_WEB_APP_URL,token:process.env.GAS_ACCESS_TOKEN})));
+      url:process.env.GAS_WEB_APP_URL,token:process.env.GAS_ACCESS_TOKEN,
+      selectedDates:process.env.SNAPSHOT_AUDIT_DATES===undefined||process.env.SNAPSHOT_AUDIT_DATES===''
+        ?undefined:process.env.SNAPSHOT_AUDIT_DATES.split(',')})));
   } catch(e) {
     const value=String(e?.message||'');
     if(process.argv.includes('--self-test'))console.error(String(e?.stack||e).slice(0,2000));
