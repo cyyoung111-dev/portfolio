@@ -745,7 +745,7 @@ async function diagnosePortfolioReceiptsReadOnly() {
 let _pcFailedTradeReceiptRepairBusy=false;
 let _pcFailedTradeReceiptRepairStatus='PC·서버 거래원장과 보유자료가 일치할 때만 PC의 실패 기록을 안전하게 정리합니다.';
 async function reconcileFailedTradeReceiptFromUI() {
-  if(_pcFailedTradeReceiptRepairBusy)return;
+  if(_pcFailedTradeReceiptRepairBusy||typeof _tradeRepairBusy!=='undefined'&&_tradeRepairBusy)return;
   const target=String(GSHEET_API_URL||'').trim();
   const generation=typeof getGsheetConnectionGeneration==='function'
     ?getGsheetConnectionGeneration():null;
@@ -821,6 +821,44 @@ async function reconcileFailedTradeReceiptFromUI() {
   }
 }
 
+async function reviewFailedTradeDeltaFromUI(apply=false) {
+  if(typeof _repairFailedTradeV2Delta!=='function')return;
+  const panel=document.getElementById('portfolioTradeDelta');
+  const result=panel?.querySelector('[role="status"]');
+  const save=panel?.querySelector('[data-status-action="portfolio-delta-apply"]');
+  const preview=panel?.querySelector('[data-status-action="portfolio-delta-preview"]');
+  if(!result||!save||!preview||_tradeRepairBusy||_pcFailedTradeReceiptRepairBusy)return;
+  if(apply&&!_tradeRepairPreview)return;
+  save.hidden=true;save.style.display='none';preview.disabled=true;
+  result.textContent=apply?'승인된 변경을 다시 대조하는 중…':'서버 원장과 PC 변경을 읽기 전용으로 비교하는 중…';
+  try {
+    const out=await _repairFailedTradeV2Delta(apply);
+    if(!out.ok){
+      result.textContent=out.submitted
+        ?'저장 완료를 확인하지 못했습니다 ['+out.code+']. 다시 누르지 말고 서버 저장 결과를 확인하세요.'
+        :'대조 조건을 충족하지 않아 저장하지 않았습니다 ['+out.code+']. PC 원본을 보존했습니다.';
+      return;
+    }
+    if(apply){
+      result.textContent='거래원장 '+out.count+'건 서버 재조회 확인 · 신규 '+out.adds
+        +'건, 변경 '+out.updates+'건. 보유자료·설정은 직접 저장하지 않았습니다.';
+      return;
+    }
+    result.textContent='미리보기: 신규 '+out.adds+'건 · 변경 '+out.updates+'건 · 삭제 0건. 아직 저장하지 않았습니다.';
+    const list=document.createElement('ul');
+    for(const x of out.changes){
+      const item=document.createElement('li');
+      item.textContent=(x.type==='update'?'변경 ':'신규 ')
+        +x.date+' · '+x.acct+' · '+x.name+' ('+x.code+') · '+x.side+' · '+x.qty+' × '+x.price
+        +(x.changes.length?' · '+x.changes.map(v=>v.key+': '+(v.before===''?'없음':v.before)
+          +' → '+(v.after===''?'없음':v.after)).join(' / '):'');
+      list.appendChild(item);
+    }
+    result.appendChild(list);
+    save.hidden=false;save.style.removeProperty('display');
+  } finally {preview.disabled=false;}
+}
+
 function renderGsheetView(area) {
   const currentUrl = GSHEET_API_URL || '';
   const isLinked = !!currentUrl;
@@ -882,6 +920,14 @@ function renderGsheetView(area) {
             <button id="btn-reconcile-failed-v2-receipt" data-status-action="portfolio-receipt-reconcile" class="btn-purple-sm">PC·서버 자료 대조 후 안전 복원</button>
             <div id="portfolioFailedReceiptRepairStatus" role="status" style="font-size:.68rem;color:var(--muted);margin-top:8px;overflow-wrap:anywhere">${typeof _escapeHtml==='function'?_escapeHtml(_pcFailedTradeReceiptRepairStatus):'준비됨'}</div>
           </div>
+          ${d.pending && d.receiptProtocol && d.unconfirmed === 1
+            && typeof _repairFailedTradeV2Delta === 'function' ? `<div id="portfolioTradeDelta" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+            <div style="font-size:var(--type-body);font-weight:650;margin-bottom:6px">미동기화 거래 저장 · 별도 확인</div>
+            <div style="font-size:.67rem;color:var(--muted);margin-bottom:7px">실패 뒤 거래를 추가하거나 수정했다면, 서버와 다른 거래만 먼저 검토하세요. 자동 저장·삭제는 하지 않습니다.</div>
+            <button type="button" data-status-action="portfolio-delta-preview" class="btn-purple-sm">거래 변경 미리보기 · 읽기 전용</button>
+            <button type="button" data-status-action="portfolio-delta-apply" class="btn-purple-sm" style="display:none" hidden>확인한 거래 변경만 저장</button>
+            <div role="status" style="font-size:.68rem;color:var(--muted);margin-top:8px;white-space:normal">미리보기 전입니다.</div>
+          </div>` : ''}
         </div>`;
       })() : ''}
 

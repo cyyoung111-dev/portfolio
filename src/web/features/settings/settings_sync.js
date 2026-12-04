@@ -575,6 +575,171 @@ async function _reconcileFailedTradeV2ReceiptWithoutRemoteWrite(options) {
     localCount:rawTrades.length,remoteWrites:0};
 }
 
+// Explicit two-step recovery for a terminal FAILED request with later local edits.
+// Never replay or mark the failed request COMPLETE. Only the standard v2 writer
+// can commit a newly reviewed no-delete delta against the verified preimage.
+const _tradeRepairArchiveKey='pf_trade_v2_rebase_archive_v1';
+let _tradeRepairPreview=null;
+let _tradeRepairBusy=false;
+async function _repairFailedTradeV2Delta(apply=false) {
+  if(_tradeRepairBusy)return {ok:false,code:'LOCAL_SYNC_BUSY'};
+  _tradeRepairBusy=true;
+  const approved=apply?_tradeRepairPreview:null;
+  _tradeRepairPreview=null; // every attempt consumes its one-use review
+  let submitted=false;
+  const fail=code=>({ok:false,code,submitted});
+  try {
+    if(apply&&!approved)return fail('PREVIEW_REQUIRED');
+    const target=String(GSHEET_API_URL||'').trim();
+    const generation=getGsheetConnectionGeneration();
+    const current=()=>!!target&&isGsheetConnectionCurrent(target,generation);
+    const localBusy=()=>!!_saveHoldingsGasTimer||_portfolioRemoteSyncQueuesByTarget.has(target)
+      ||_pendingExplicitEmptyTradeSyncFlightsByTarget.has(target)
+      ||!!_getPendingExplicitEmptyTradeSync(target);
+    if(!current()||localBusy())return fail('LOCAL_SYNC_BUSY');
+    const records=_readPortfolioRecoveryReceipts(), group=records[target]||{};
+    const old=group.syncTradesV2, dirty=_getPortfolioRemoteDirty();
+    if(!old?.attempted||old.completed===true||old.action!=='syncTradesV2'
+        ||old.readbackConfirmedRevision||!old.id||old.params?.tradeLedgerProtocolVersion!=='2'
+        ||String(old.params.explicitEmpty||'')==='1'
+        ||Object.values(group).some(v=>v!==old&&v?.attempted&&v.completed!==true))
+      return fail('UNRESOLVED_RECEIPT');
+    if(!dirty||dirty.target!==target||dirty.receiptProtocol!==1||dirty.legacyUntracked===true
+        ||!dirty.epoch||!Array.isArray(dirty.trades)||!Array.isArray(dirty.holdings)
+        ||!Array.isArray(dirty.tradeV2DeleteIds)||dirty.tradeV2DeleteIds.length)
+      return fail('UNVERIFIED_LOCAL_JOURNAL');
+    const base=dirty.tradeV2Baseline;
+    if(base?.protocol!==2||base.targetUrl!==target||!Array.isArray(base.trades)
+        ||!/^[a-f0-9]{64}$/.test(String(base.revision||''))
+        ||old.params.expectedLedgerRevision!==base.revision)
+      return fail('FAILED_PREIMAGE_UNVERIFIED');
+    const oldIntents=JSON.parse(old.params.intents||'null');
+    if(!Array.isArray(oldIntents)||oldIntents.some(x=>!['create','update'].includes(x?.type)))
+      return fail('FAILED_INTENTS_UNVERIFIED');
+    const sort=rows=>rows.slice().sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')));
+    const hash=rows=>_tradeV2BrowserSha256(sort(rows).map(_tradeV2BrowserCanonical));
+    const snapshot=JSON.stringify(dirty),receipts=JSON.stringify(records);
+    const rows=JSON.parse(JSON.stringify(dirty.trades));
+    const localRevision=await hash(rows);
+    const stable=async()=>current()&&!localBusy()
+      &&JSON.stringify(_getPortfolioRemoteDirty())===snapshot
+      &&JSON.stringify(_readPortfolioRecoveryReceipts())===receipts
+      &&await hash(rawTrades)===localRevision
+      &&current()&&!localBusy()
+      &&JSON.stringify(_getPortfolioRemoteDirty())===snapshot
+      &&JSON.stringify(_readPortfolioRecoveryReceipts())===receipts;
+    if(await hash(base.trades)!==base.revision||!await stable())
+      return fail('LOCAL_OR_BASELINE_CHANGED');
+    const opt={targetUrl:target,generation,timeoutMs:60000,retry:0,preserveError:true};
+    const readReceipt=()=>requestGsheetFormJson('getPortfolioSyncReceipt',{
+      ...old.params,kind:old.action,operationId:old.id
+    },{...opt,timeoutMs:20000});
+    const failed=x=>x?.status==='ok'&&x.kind===old.action&&x.operationId===old.id
+      &&x.receiptState==='FAILED';
+    const readLedger=async expected=>{
+      const x=await requestGsheetActionJson('getTrades',{},opt);
+      if(!current()||x?.status!=='ok'||x.tradeLedgerProtocolVersion!==2
+          ||x.ledgerRevision!==expected||!Array.isArray(x.trades)||await hash(x.trades)!==expected)
+        throw Error('SERVER_LEDGER_CHANGED_OR_UNVERIFIED');
+      return x.trades;
+    };
+    if(!failed(await readReceipt()))return fail('FAILED_RECEIPT_NOT_CONFIRMED');
+    const remote=await readLedger(base.revision);
+    const contract=await _prepareTradeV2SyncContract({revision:base.revision,trades:remote},rows,[]);
+    const intents=JSON.parse(contract.intents);
+    if(!intents.length||intents.length>25
+        ||intents.some(i=>!['create','update'].includes(i.type)))
+      return fail('NO_OR_OVERSIZED_CHANGE');
+    const pinned={target,generation,oldId:old.id,epoch:dirty.epoch,base:base.revision,
+      destination:contract.targetRevision,intents:contract.intents,
+      proof:await _tradeV2BrowserSha256([snapshot,receipts])};
+    if(!await stable())return fail('LOCAL_OR_BASELINE_CHANGED');
+    const priorById=new Map(remote.map(x=>[x.id,x]));
+    const nextById=new Map(rows.map(x=>[x.id,x]));
+    const comparable=x=>JSON.stringify(_tradeV2BrowserCanonical(x).slice(1,8));
+    const existing=new Set(remote.map(comparable));
+    const newFingerprints=new Set();
+    for(const i of intents.filter(x=>x.type==='create')){
+      const fingerprint=comparable(nextById.get(i.id));
+      if(existing.has(fingerprint)||newFingerprints.has(fingerprint))
+        return fail('POSSIBLE_DUPLICATE_TRADE');
+      newFingerprints.add(fingerprint);
+    }
+    const fields=['거래일','매수/매도','계좌','종목명','종목코드','수량','단가','자산유형',
+      '메모','비율','단주정산','외화단가','매입환율'];
+    const summary={adds:intents.filter(i=>i.type==='create').length,
+      updates:intents.filter(i=>i.type==='update').length,
+      changes:intents.map(i=>{
+        const next=nextById.get(i.id),previous=priorById.get(i.id);
+        const canonical=_tradeV2BrowserCanonical(next);
+        const before=previous?_tradeV2BrowserCanonical(previous):null;
+        const changes=fields.flatMap((key,j)=>!before||before[j+1]===canonical[j+1]
+          ?[]:[{key,before:before[j+1],after:canonical[j+1]}]);
+        return {type:i.type,date:next.date,name:next.name,code:next.code,changes,
+          acct:next.acct,side:next.tradeType,qty:next.qty,price:next.price};
+      })};
+    if(!apply){_tradeRepairPreview=pinned;return {ok:true,...summary};}
+    if(JSON.stringify(pinned)!==JSON.stringify(approved))return fail('PREVIEW_CHANGED');
+
+    // One last independent read, keep the original failed payload and the
+    // entire dirty journal in local backup before releasing the active slot.
+    await readLedger(base.revision);
+    if(!failed(await readReceipt())||!await stable())return fail('FINAL_RECHECK_CHANGED');
+    const archive=lsGet(_tradeRepairArchiveKey,{});
+    if(!archive||typeof archive!=='object'||Array.isArray(archive))
+      return fail('LOCAL_ARCHIVE_UNVERIFIED');
+    const key=JSON.stringify([target,old.id,dirty.epoch,pinned.destination]);
+    if(archive[key]&&(JSON.stringify(archive[key].priorReceipt)!==JSON.stringify(old)
+        ||JSON.stringify(archive[key].priorDirtyJournal)!==snapshot))
+      return fail('LOCAL_ARCHIVE_CONFLICT');
+    const saved={...archive,[key]:{priorReceipt:old,priorDirtyJournal:dirty,
+      serverRevision:base.revision,reviewedRevision:contract.targetRevision}};
+    lsSave(_tradeRepairArchiveKey,saved);
+    if(JSON.stringify(lsGet(_tradeRepairArchiveKey,null))!==JSON.stringify(saved))
+      return fail('LOCAL_ARCHIVE_WRITE_FAILED');
+    if(!current()||localBusy()||JSON.stringify(_getPortfolioRemoteDirty())!==snapshot
+        ||JSON.stringify(_readPortfolioRecoveryReceipts())!==receipts)
+      return fail('LOCAL_OR_BASELINE_CHANGED');
+    const remaining={...group};
+    delete remaining.syncTradesV2;
+    if(!_savePortfolioRecoveryReceipts({...records,[target]:remaining}))
+      return fail('LOCAL_RECEIPT_RELEASE_FAILED');
+    const {targetRevision,...request}=contract;
+    const params={...request,explicitEmpty:'',rebuildFrom:''};
+    submitted=true;
+    const response=await _requestPortfolioRecoveryWrite('syncTradesV2',params,{
+      ...opt,recoveryScope:'trade-v2-repair:'+old.id
+    });
+    if(response?.status!=='ok'||response.receiptState!=='COMPLETE'){
+      // If write-ahead never advanced to attempted, restore the old active
+      // pointer after re-reading the journal. Once attempted, leave the new
+      // receipt in place for the regular read-only result check.
+      const now=_readPortfolioRecoveryReceipts(), nowTarget=now[target]||{};
+      const pending=nowTarget.syncTradesV2;
+      if(current()&&(!pending||pending.attempted===false&&pending.scope==='trade-v2-repair:'+old.id)
+          &&JSON.stringify(_getPortfolioRemoteDirty())===snapshot
+          &&_savePortfolioRecoveryReceipts({...now,[target]:{...nowTarget,syncTradesV2:old}})) {
+        submitted=false;
+        return fail('NEW_SAVE_NOT_STARTED');
+      }
+      return fail('NEW_SAVE_NOT_CONFIRMED');
+    }
+    const verified=await readLedger(targetRevision);
+    if(verified.length!==rows.length||_getPortfolioRemoteDirty()?.epoch!==dirty.epoch
+        ||!_acknowledgePortfolioTradeV2Sync(target,base,{revision:targetRevision,trades:verified})
+        ||!_markTradeV2ReadbackConfirmed_(target,params,targetRevision))
+      return fail('NEW_SAVE_LOCAL_ACK_UNVERIFIED');
+    window._tradeLedgerV2BaselineTargets={...(window._tradeLedgerV2BaselineTargets||{}),
+      [target]:{targetUrl:target,generation,protocol:2,revision:targetRevision,trades:verified}};
+    // Do not upload or discard holdings, fund settings, or other local work.
+    return {ok:true,submitted:true,count:verified.length,...summary};
+  } catch(error) {
+    const code=String(error?.message||'');
+    return fail(/^(SERVER_LEDGER_CHANGED_OR_UNVERIFIED|TRADE_[A-Z0-9_]+)$/.test(code)
+      ?code:'REPAIR_VALIDATION_FAILED');
+  } finally {_tradeRepairBusy=false;}
+}
+
 function _readPortfolioRecoveryReceipts() {
   const value = lsGet(PORTFOLIO_RECOVERY_RECEIPTS_KEY, {});
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};

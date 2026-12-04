@@ -282,3 +282,115 @@ console.log('ISSUE734_TWO_DEVICE_CAS_SHADOW_PASS '+JSON.stringify({
  pcOrAndroidHardwareVerified:false,
  stockTabReadOnlyGuard:true,upstreamSettingsWritesProtected:true
 }));
+
+// Terminal FAILED plus a newer PC journal: preview, explicit commit, original
+// persisted, exact readback, and conflict or incomplete results fail closed.
+async function repairFixture(options={}) {
+ const target='https://gas.example/repair',gen=18,oldId='pr_failed_repair0001';
+ const prior={...before,acct:'ISA'};
+ const updated={...prior,date:'2026-11-09'};
+ const additions=Array.from({length:12},(_,i)=>({...prior,id:'tr_newrepair'+String(i).padStart(3,'0'),
+   date:'2026-11-10',qty:i+1,priceRaw:undefined,fxRateAtBuy:undefined,price:1200}));
+ const rows=[updated,...additions];
+ const sort=a=>a.slice().sort((x,y)=>x.date.localeCompare(y.date));
+ const digest=a=>ctx._tradeV2BrowserSha256(sort(a).map(ctx._tradeV2BrowserCanonical));
+ const base={targetUrl:target,protocol:2,revision:await digest([prior]),trades:[prior]};
+ const failedParams=await ctx._prepareTradeV2SyncContract(base,[updated],[]);
+ const original={action:'syncTradesV2',id:oldId,attempted:true,completed:false,
+   scope:'previous',params:failedParams};
+ const clone=(x)=>JSON.parse(JSON.stringify(x));
+ const state={dict:{portfolio_recovery_receipts_v1:{[target]:{syncTradesV2:original}}},
+   dirty:{target,epoch:'epoch-1',receiptProtocol:1,tradeV2DeleteIds:[],tradeV2Baseline:base,
+     trades:clone(rows),holdings:[],fundDirect:{}},server:clone([prior]),writes:0,reads:0};
+ const get=(k,d)=>state.dict[k]===undefined?d:clone(state.dict[k]);
+ const env=vm.createContext({window:{},GSHEET_API_URL:target,crypto:webcrypto,TextEncoder,
+   rawTrades:clone(rows),getGsheetConnectionGeneration:()=>gen,
+   isGsheetConnectionCurrent:(t,g)=>t===target&&g===gen,
+   _saveHoldingsGasTimer:null,_portfolioRemoteSyncQueuesByTarget:new Map(),
+   _pendingExplicitEmptyTradeSyncFlightsByTarget:new Map(),_getPendingExplicitEmptyTradeSync:()=>null,
+   _getPortfolioRemoteDirty:()=>state.dirty,
+   lsGet:get,lsSave:(k,v)=>{if(!options.archiveFailure||!k.includes('archive'))state.dict[k]=clone(v);},
+   _acknowledgePortfolioTradeV2Sync:(_t,b,v)=>{
+     assert.equal(state.dirty.tradeV2Baseline.revision,b.revision);
+     state.dirty.tradeV2Baseline={...b,...v};return true;
+   },
+   requestGsheetActionJson:async action=>{
+     assert.equal(action,'getTrades');state.reads++;
+     let revision=await digest(state.server);
+     if(options.badReadback&&state.writes)revision='0'.repeat(64);
+     return {status:'ok',tradeLedgerProtocolVersion:2,ledgerRevision:revision,trades:clone(state.server)};
+   },
+   requestGsheetFormJson:async(action,params,opts)=>{
+     if(action==='getPortfolioSyncReceipt'){
+       const receiptState=params.operationId===oldId?(options.priorState||'FAILED'):
+         options.unavailableBefore?'UNKNOWN':state.ackId===params.operationId?'COMPLETE':'NOT_FOUND';
+       return {status:'ok',kind:params.kind,operationId:params.operationId,receiptState};
+     }
+     assert.equal(action,'syncTradesV2');assert.equal(opts.retry,0);
+     state.writes++;
+     const changes=JSON.parse(params.intents), payload=JSON.parse(params.data);
+     assert.equal(params.expectedLedgerRevision,await digest(state.server));
+     assert.equal(changes.filter(x=>x.type==='create').length,12);
+     assert.equal(changes.filter(x=>x.type==='update').length,1);
+     assert.equal(changes.some(x=>x.type==='delete'),false);
+     assert.equal(payload[0].id,prior.id);
+     assert.equal(payload[0].date,updated.date);
+     assert.ok(Object.values(get('pf_trade_v2_rebase_archive_v1',{}))
+       .some(x=>x.priorReceipt.id===oldId && x.priorDirtyJournal.trades.length===13));
+     state.server=payload;state.ackId=params.operationId;
+     if(options.lostAck)return null;
+     return {status:'ok',receiptState:'COMPLETE',operationId:params.operationId};
+   }});
+ const wrappers=['_tradeV2NormalizeCode','_tradeV2BrowserCanonical','_tradeV2BrowserSha256',
+  '_prepareTradeV2SyncContract','_markTradeV2ReadbackConfirmed_','_readPortfolioRecoveryReceipts',
+  '_savePortfolioRecoveryReceipts','_requestPortfolioRecoveryWrite','_repairFailedTradeV2Delta'];
+ const declarations="const PORTFOLIO_RECOVERY_RECEIPTS_KEY='portfolio_recovery_receipts_v1';"
+  +"const _tradeRepairArchiveKey='pf_trade_v2_rebase_archive_v1';let _tradeRepairPreview=null;let _tradeRepairBusy=false;";
+ vm.runInContext(declarations+wrappers.map(extract).join('\n'),env);
+ return {state,env,target,oldId,prior,run:(apply)=>env._repairFailedTradeV2Delta(apply)};
+}
+{
+ const a=await repairFixture({lostAck:true});
+ assert.equal((await a.run(true)).code,'PREVIEW_REQUIRED');
+ const plan=await a.run(false);
+ assert.equal(plan.ok,true,JSON.stringify(plan));assert.equal(plan.adds,12);assert.equal(plan.updates,1);
+ assert.equal(a.state.writes,0);assert.equal(Object.keys(a.state.dict).length,1);
+ const result=await a.run(true);
+ assert.equal(result.ok,true,JSON.stringify(result));assert.equal(result.count,13);
+ assert.equal(a.state.writes,1);
+ assert.equal((await a.run(true)).code,'PREVIEW_REQUIRED');
+ assert.equal(a.state.writes,1);assert.ok(a.state.dirty,'never clear non-ledger local work');
+ const conflict=await repairFixture();assert.equal((await conflict.run(false)).ok,true);
+ conflict.state.server[0].memo='concurrent change';
+ assert.equal((await conflict.run(true)).code,'SERVER_LEDGER_CHANGED_OR_UNVERIFIED');
+ assert.equal(conflict.state.writes,0);
+ const local=await repairFixture();assert.equal((await local.run(false)).ok,true);
+ local.state.dirty.epoch='epoch-2';
+ assert.equal((await local.run(true)).code,'PREVIEW_CHANGED');assert.equal(local.state.writes,0);
+ const unconfirmed=await repairFixture({priorState:'PARTIAL'});
+ assert.equal((await unconfirmed.run(false)).code,'FAILED_RECEIPT_NOT_CONFIRMED');
+ const noBackup=await repairFixture({archiveFailure:true});assert.equal((await noBackup.run(false)).ok,true);
+ assert.equal((await noBackup.run(true)).code,'LOCAL_ARCHIVE_WRITE_FAILED');assert.equal(noBackup.state.writes,0);
+ const notStarted=await repairFixture({unavailableBefore:true});assert.equal((await notStarted.run(false)).ok,true);
+ assert.equal((await notStarted.run(true)).code,'NEW_SAVE_NOT_STARTED');assert.equal(notStarted.state.writes,0);
+ assert.equal(notStarted.state.dict.portfolio_recovery_receipts_v1[notStarted.target].syncTradesV2.id,notStarted.oldId);
+ const badRead=await repairFixture({badReadback:true});assert.equal((await badRead.run(false)).ok,true);
+ const uncertain=await badRead.run(true);
+ assert.equal(uncertain.code,'SERVER_LEDGER_CHANGED_OR_UNVERIFIED');assert.equal(uncertain.submitted,true);
+ assert.equal(badRead.state.writes,1);assert.equal((await badRead.run(true)).code,'PREVIEW_REQUIRED');
+ const duplicate=await repairFixture();
+ duplicate.state.dirty.trades.push({...duplicate.state.dirty.trades[1],id:'tr_duplicate_new'});
+ duplicate.env.rawTrades.push({...duplicate.env.rawTrades[1],id:'tr_duplicate_new'});
+ assert.equal((await duplicate.run(false)).code,'POSSIBLE_DUPLICATE_TRADE');
+ assert.equal(duplicate.state.writes,0);
+ const deletion=await repairFixture();deletion.state.dirty.tradeV2DeleteIds.push(deletion.prior.id);
+ assert.equal((await deletion.run(false)).code,'UNVERIFIED_LOCAL_JOURNAL');assert.equal(deletion.state.writes,0);
+ const events=fs.readFileSync('src/web/app/event_delegation.js','utf8');
+ const view=fs.readFileSync('src/web/views/views_history.js','utf8');
+ assert.match(events,/portfolio-delta-preview.*reviewFailedTradeDeltaFromUI\(false\)/);
+ assert.match(events,/portfolio-delta-apply.*reviewFailedTradeDeltaFromUI\(true\)/);
+ assert.match(view,/portfolio-delta-apply"[^>]*hidden/);
+ console.log('PC_TRADE_FAILED_DELTA_RECOVERY_PASS '+JSON.stringify({reviewedAdds:12,reviewedEdits:1,
+  duplicateWrites:0,oldReceiptPreserved:true,conflictBlocked:true,partialBlocked:true,
+  unverifiedReadbackNotCompleted:true,productionWrites:0}));
+}
