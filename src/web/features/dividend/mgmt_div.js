@@ -81,8 +81,8 @@ function _validateUsdSourcePreview(payload) {
   if (payload?.schema !== 'usd-dividend-preview-v1' || !Array.isArray(payload.events)
       || !payload.events.length || payload.events.length > 2) throw Error('invalid preview');
   const sourceByTicker = {
-    BCI: 'https://www.aberdeeninvestments.com/docs?editionId=5e9e5fb4-6a81-48af-9324-b3950138c02c',
-    LTPZ: 'https://massive.com/docs/rest/stocks/corporate-actions/dividends',
+    BCI: ['https://www.aberdeeninvestments.com/docs?editionId=5e9e5fb4-6a81-48af-9324-b3950138c02c'],
+    LTPZ: ['https://massive.com/docs/rest/stocks/corporate-actions/dividends','https://etfiq.com/funds/ltpz/dividends/'],
   };
   const goodDay = value => {
     if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -91,15 +91,17 @@ function _validateUsdSourcePreview(payload) {
   };
   const seen = new Set();
   return payload.events.map(row => {
-    const {ticker,status,currency,amount,exDate,payDate,source} = row || {};
-    if (!Object.hasOwn(sourceByTicker,ticker) || source !== sourceByTicker[ticker] || seen.has(ticker))
+    const {ticker,status,currency,amount,exDate,payDate,source,asOf} = row || {};
+    if (!Object.hasOwn(sourceByTicker,ticker) || !sourceByTicker[ticker].includes(source) || seen.has(ticker))
       throw Error('invalid preview source');
     seen.add(ticker);
     if (status === 'unavailable') return {ticker,status,source};
     if (status !== (ticker === 'BCI' ? 'estimate' : 'provider_review') || currency !== 'USD'
         || !Number.isFinite(amount) || amount <= 0 || !goodDay(exDate) || !goodDay(payDate) || exDate > payDate)
       throw Error('invalid preview event');
-    return {ticker,status,amount,exDate,payDate,source};
+    if (source === sourceByTicker.LTPZ[1] && (!goodDay(asOf) || asOf < exDate))
+      throw Error('invalid ETFIQ evidence date');
+    return {ticker,status,amount,exDate,payDate,source,asOf:goodDay(asOf) ? asOf : ''};
   });
 }
 
@@ -118,12 +120,13 @@ async function _loadUsdSourcePreviewFromFile(input) {
       const content = document.createElement('span');
       content.textContent = row.status === 'unavailable' ? row.ticker + ' · 조회 미확인'
         : row.ticker + ' · ' + (row.status === 'estimate' ? '운용사 예상' : '공급사 대조용')
-        + ' · 주당 ' + usd.format(row.amount) + ' · 배당락 ' + row.exDate + ' · 지급 ' + row.payDate;
+        + ' · 주당 ' + usd.format(row.amount) + ' · 배당락 ' + row.exDate + ' · 지급 ' + row.payDate
+        + (row.asOf ? ' · 자료 기준 ' + row.asOf : '');
       const source = document.createElement('a');
       source.href = row.source;
       source.target = '_blank';
       source.rel = 'noopener noreferrer';
-      source.textContent = '출처';
+      source.textContent = row.source === 'https://etfiq.com/funds/ltpz/dividends/' ? 'ETFIQ 출처' : '출처';
       line.append(content,source);
       output.append(line);
     }

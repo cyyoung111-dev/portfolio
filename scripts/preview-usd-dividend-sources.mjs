@@ -4,6 +4,9 @@ import { pathToFileURL } from 'node:url';
 const BCI_SOURCE = 'https://www.aberdeeninvestments.com/docs?editionId=5e9e5fb4-6a81-48af-9324-b3950138c02c';
 const BCI_CAL = 'https://www.aberdeeninvestments.com/docs?editionId=b8431c66-0010-4359-bcd7-b097010a32cc';
 const LTPZ_SOURCE = 'https://massive.com/docs/rest/stocks/corporate-actions/dividends';
+const LTPZ_IQ = 'https://etfiq.com/data/dividends/ltpz.json';
+const LTPZ_IQ_PAGE = 'https://etfiq.com/funds/ltpz/dividends/';
+const LTPZ_CAL = 'https://www.pimco.com/us/en/documents/e6f1d8cec7723afc8f4445cbb5ee03540f9fa655a38d97a9872f5f6fdfe82d4ab2351b3bb59dbad7114f3bcfb0137eb9281a838ba9376bc6a5556aef2c678e542641d7615dabcae5cccc71f1d24e78c6220256edfd6e7a80319ed6c186a61e35?app=dot';
 const LTPZ_API = 'https://api.massive.com/stocks/v1/dividends';
 export function validDate(s) {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
@@ -34,6 +37,44 @@ export function parseBci2026(estimate, schedule) {
       || exDate > payDate || recordDate > payDate || payDate.slice(0,4) !== '2026') throw Error('BCI documents disagree');
   return {ticker:'BCI',status:'estimate',currency:'USD',amount,exDate,payDate,source:BCI_SOURCE};
 }
+export function parseLtpzEtfiq(payload, calendar, now = new Date()) {
+  if (!/PIMCO ETFs - 2026 Dividend Calendar/.test(calendar)
+      || !/^\s*LTPZ:\s+PIMCO 15\+ Year U\.S\. TIPS Index Exchange-Traded Fund\s*$/m.test(calendar))
+    throw Error('unexpected PIMCO calendar');
+  // First rows belong to MONTHLY DISTRIBUTION, not the quarterly table.
+  const field = name => {
+    const row = calendar.match(new RegExp('^\\s*'+name+'[ \\t]+([^\\r\\n]+)$','m'));
+    const dates = row?.[1].match(/\d{2}\/\d{2}\/\d{2}\b/g)?.map(us);
+    if (dates?.length !== 13) throw Error('unexpected monthly calendar columns');
+    return dates;
+  };
+  const exDates = field('Ex-Dividend Date');
+  const recordDates = field('Record Date');
+  const payDates = field('Payable Date');
+  const asOf = payload?.asOf;
+  const dateNow = now.toISOString().slice(0,10);
+  // The publisher's as-of date is a data date, not the time we downloaded it.
+  if (payload?.schemaVersion !== 1 || payload?.ticker !== 'LTPZ' || payload?.cite?.publisher !== 'ETFIQ'
+      || payload?.cite?.as_of !== asOf || !validDate(asOf) || asOf > dateNow
+      || +new Date(dateNow) - +new Date(asOf) > 9 * 86400000 || !Array.isArray(payload.payments))
+    throw Error('unexpected or stale ETFIQ payload');
+  const declared = payload.v2?.declared;
+  const row = declared?.last;
+  if (!row || declared?.held?.length !== 0 || !Array.isArray(row.disagree) || row.disagree.length
+      || !['ex, pay date ahead','paid'].includes(row.status)
+      || !validDate(row.ex) || row.ex > asOf || payload.last !== row.ex
+      || !Number.isFinite(row.amount) || row.amount <= 0
+      || row.feed !== 'Tiingo end-of-day distributions' || row.payFrom !== 'Tiingo corporate actions'
+      || !Array.isArray(row.confirmedBy) || !row.confirmedBy.some(x=>x.kind === 'Tiingo corporate actions' && x.amount === row.amount))
+    throw Error('unverified source event');
+  const exact = payload.payments.filter(p=>p?.ex === row.ex);
+  const slot = exDates.indexOf(row.ex);
+  if (exact.length !== 1 || exact[0].amount !== row.amount || slot < 0 || row.record !== recordDates[slot]
+      || row.pay !== payDates[slot] || row.pay < row.ex) throw Error('ETFIQ/PIMCO event mismatch');
+  // This exact fund is a US-listed USD share class; this JSON has no currency field.
+  return {ticker:'LTPZ',status:'provider_review',currency:'USD',amount:row.amount,exDate:row.ex,payDate:row.pay,
+    source:LTPZ_IQ_PAGE,calendarSource:LTPZ_CAL,asOf};
+}
 export function parseLtpzTrial(payload) {
   if (payload?.status !== 'OK' || !Array.isArray(payload.results) || payload.next_url) throw Error('unexpected or incomplete Massive response');
   const rows = payload.results.filter(r => r?.ticker === 'LTPZ' && r.ex_dividend_date === '2026-12-01');
@@ -53,11 +94,21 @@ async function downloadPdfText(url) {
 export async function collectPreview(key, deps = {}) {
   const pdf = deps.pdf ?? downloadPdfText;
   const request = deps.request ?? fetch;
+  const publicRequest = deps.publicRequest ?? fetch;
+  const now = deps.now ?? new Date();
   const unavailable = (ticker,source,reason) => ({ticker,status:'unavailable',source,reason});
   const [bci,ltpz] = await Promise.all([
     Promise.all([pdf(BCI_SOURCE),pdf(BCI_CAL)]).then(x=>parseBci2026(...x)).catch(()=>unavailable('BCI',BCI_SOURCE,'ISSUER_DOC_UNVERIFIED')),
     (async()=>{
-      if (!key) return unavailable('LTPZ',LTPZ_SOURCE,'API_KEY_REQUIRED');
+      try {
+        const result = await publicRequest(LTPZ_IQ,{signal:AbortSignal.timeout(12000),redirect:'error'});
+        if (!result.ok || !/application\/json/i.test(result.headers.get('content-type')||'')) throw Error('ETFIQ JSON unavailable');
+        const payload = await result.text();
+        if (payload.length > 100000) throw Error('ETFIQ payload cap');
+        return parseLtpzEtfiq(JSON.parse(payload),await pdf(LTPZ_CAL),now);
+      } catch {
+        if (!key) return unavailable('LTPZ',LTPZ_IQ_PAGE,'PUBLIC_EVENT_UNVERIFIED');
+      }
       try {
         const url = new URL(LTPZ_API);
         url.search = new URLSearchParams({ticker:'LTPZ',ex_dividend_date:'2026-12-01',limit:'10'});
@@ -67,7 +118,7 @@ export async function collectPreview(key, deps = {}) {
       } catch { return unavailable('LTPZ',LTPZ_SOURCE,'PROVIDER_EVENT_UNVERIFIED'); }
     })()
   ]);
-  return {schema:'usd-dividend-preview-v1',checkedAt:new Date().toISOString(),events:[bci,ltpz]};
+  return {schema:'usd-dividend-preview-v1',checkedAt:now.toISOString(),events:[bci,ltpz]};
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const result = await collectPreview(process.env.MASSIVE_API_KEY?.trim());
