@@ -1913,6 +1913,12 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
     --desktop-menu-height:36px;
     --desktop-inline-height:30px;
   }
+  /* Horizontal scrolling must not reserve a vertical scrollbar gutter
+     from the 36px tiles when system font metrics differ. */
+  .action-bar.toolbar-stable .action-menu-stack > #viewSwitcher {
+    overflow-x:auto;overflow-y:hidden;
+    padding-block:2px 4px;
+  }
   .action-bar.toolbar-stable :is(.toolbar-section .toolbar-btn,#viewSwitcher .vs-btn) {
     box-sizing:border-box;
     height:var(--desktop-menu-height);min-height:var(--desktop-menu-height);
