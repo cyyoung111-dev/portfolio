@@ -19,15 +19,16 @@ export function verifyFearGreed(row,{now=new Date()}={}){
   if(!validScore(score)||!Object.hasOwn(LABELS,rating)
     ||!Number.isFinite(stamp)||stamp>at+120000||at-stamp>MAX_AGE_MS)return null;
   const weekAgo=validScore(row.weekAgo)?row.weekAgo:null;
+  const previousClose=validScore(row.previousClose)?Math.round(row.previousClose*10)/10:null;
   return {score:Math.round(score*10)/10,rating,observedAt:new Date(stamp).toISOString(),
-    weekAgo:weekAgo===null?null:Math.round(weekAgo*10)/10,source:'CNN_FEAR_GREED'};
+    previousClose,weekAgo:weekAgo===null?null:Math.round(weekAgo*10)/10,source:'CNN_FEAR_GREED'};
 }
 export function parseFearGreed(data,{now=new Date()}={}){
   const current=data?.fear_and_greed;
   if(!current||typeof current!=='object')return null;
   return verifyFearGreed({
     score:current.score,rating:current.rating,observedAt:current.timestamp,
-    weekAgo:current.previous_1_week
+    previousClose:current.previous_close,weekAgo:current.previous_1_week
   },{now});
 }
 export async function readFearGreed({fetchImpl=fetch,now=()=>new Date()}={}){
@@ -55,8 +56,12 @@ function kstStamp(iso){
 export function formatFearGreed(input,{now=new Date()}={}){
   const row=verifyFearGreed(input,{now});
   if(!row)return 'CNN 미국주식 공포·탐욕: 미확보 (원천·시각 미검증)';
+  const signed=(x,d)=>(x<0?'-':'+')+Math.abs(x).toFixed(d);
+  const diff=row.previousClose===null?null:row.score-row.previousClose;
+  const comparison=diff===null?'':` · 전일 ${row.previousClose.toFixed(1)} → ${signed(diff,1)}p`
+    +(row.previousClose>0?` (${signed(diff/row.previousClose*100,2)}%)`:'');
   const week=row.weekAgo===null?'':` · 1주 ${row.score-row.weekAgo>=0?'+':''}${(row.score-row.weekAgo).toFixed(1)}p`;
-  return `CNN 미국주식 공포·탐욕: ${row.score.toFixed(1)}/100 (${LABELS[row.rating]})${week} [${kstStamp(row.observedAt)} KST]`;
+  return `CNN 미국주식 공포·탐욕: ${row.score.toFixed(1)}/100 (${LABELS[row.rating]})${comparison}${week} [${kstStamp(row.observedAt)} KST]`;
 }
 
 /**
@@ -70,6 +75,6 @@ export function fearGreedDisplayStatus(message){
   if(!lines.length)return 'OMITTED';
   if(lines.length!==1)return 'AMBIGUOUS';
   if(lines[0]===prefix+'미확보 (원천·시각 미검증)')return 'UNAVAILABLE';
-  const scoreLine=/^CNN 미국주식 공포·탐욕: (?:100|[1-9]?\d)\.\d\/100 \((?:극단적 공포|공포|중립|탐욕|극단적 탐욕)\)(?: · 1주 [+-]?\d+\.\dp)? \[\d{2}\/\d{2} \d{2}:\d{2} KST\]$/;
+  const scoreLine=/^CNN 미국주식 공포·탐욕: (?:100|[1-9]?\d)\.\d\/100 \((?:극단적 공포|공포|중립|탐욕|극단적 탐욕)\)(?: · 전일 (?:100\.0|[1-9]?\d\.\d) → [+-]\d+\.\dp(?: \([+-]\d+\.\d{2}%\))?)?(?: · 1주 [+-]?\d+\.\dp)? \[\d{2}\/\d{2} \d{2}:\d{2} KST\]$/;
   return scoreLine.test(lines[0])?'DISPLAYED':'UNVERIFIED_FORMAT';
 }

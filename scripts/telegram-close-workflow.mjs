@@ -1,5 +1,5 @@
-import {closeMarketContext} from './briefing-market-context.mjs';
-import {formatMarketMovement,formatExactMarketMovement,verifiedMovementFields} from './briefing-market-movement.mjs';
+import {closeMarketContext,briefingEditorialStatus} from './briefing-market-context.mjs';
+import {formatMarketMovement,formatExactMarketMovement,verifiedMovementFields,formatVixMovement} from './briefing-market-movement.mjs';
 import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
@@ -15,11 +15,11 @@ import {verifyCrosscheckedYahooIndexes} from './yahoo-shinhan-crosschecked-close
 import {deliveryTrigger} from './telegram-delivery-trigger.mjs';
 import {deliverAndRecordWeekday,confirmClaimedWeekdayDelivery} from './telegram-weekday-sent-proof.mjs';
 import {summarizeCloseCoverage,formatCloseCoverageSummary,closeQualityDecision} from './briefing-source-coverage.mjs';
-import {readClosingStockSources,readClosingMacros,formatClosingExtra} from './closing-extra-daily-sources.mjs';
+import {readClosingStockSources,readClosingMacros,formatClosingExtra,validateClosingMacro} from './closing-extra-daily-sources.mjs';
 import {loadPreparedClose} from './telegram-close-prepared-artifact.mjs';
 import {verifyLateCloseSent} from './telegram-close-late-verdict.mjs';
 import {sanitizePreclose,readMissingCloseReferences} from './telegram-close-precompute.mjs';
-import {readClosingMarketReferences,formatClosingMarketReferences} from './closing-market-references.mjs';
+import {readClosingMarketReferences,formatClosingMarketReferences,validateClosingMarketReference} from './closing-market-references.mjs';
 import {readCurrentFutures,formatCurrentFutures,selectCurrentFuturesRows} from './closing-current-futures.mjs';
 import {formatCompactCloseLens} from './briefing-ai-industry-lens.mjs';
 import {formatSemiconductorCompanyMetrics} from './briefing-semiconductor-company-views.mjs';
@@ -189,16 +189,33 @@ export function verifiedDomesticCloseRows(date,rows){
  }
  return valid;
 }
+function singleVerified(rows,validate){
+ const matches=(Array.isArray(rows)?rows:[]).map(validate).filter(Boolean);
+ return matches.length===1?matches[0]:null;
+}
 export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=[],markets=[],futures=[],now=new Date(date+'T17:00:00+09:00'),rates=[],vkospi=[],fearGreed=null,financialEvidence=null,turnover=[],liquidity=null,investors=null,priorKrx=null){
  const valid=verifiedNhCloseRows(date,rows);
  const validDomestic=verifiedDomesticCloseRows(date,domestic);
  const verifiedRates=verifyTreasuryCurve(date,rates);
  const verifiedVkospi=verifyClosingVkospi(date,vkospi);
  const verifiedTurnover=verifyOfficialKrxTurnover(date,turnover);
- const [,domesticAssessment]=formatCompactCloseLens({date,domestic:validDomestic});
+ const investorLine=investors?.date===date&&investors?.mode==='close'&&investors?.provisional===true
+   ?formatInvestorTrends(investors):'';
+ const editorial=closeMarketContext({date,
+   kospi:validDomestic.find(x=>x.label==='KOSPI'),
+   kosdaq:validDomestic.find(x=>x.label==='KOSDAQ'),
+   verifiedFlows:investorLine?investors:null,
+   verifiedFutures:selectCurrentFuturesRows(date,futures,now).map(row=>({...row,date})),
+   fx:singleVerified(macros,x=>validateClosingMacro(date,'USDKRW',
+     x?.source==='YAHOO_DAILY_REFERENCE'?{...x,source:'Yahoo Finance 일봉'}:x)),
+   btc:singleVerified(markets,x=>validateClosingMarketReference(date,'BTC',x)),
+   wti:singleVerified(markets,x=>validateClosingMarketReference(date,'WTI',x)),
+   gold:singleVerified(markets,x=>validateClosingMarketReference(date,'GOLD',x)),
+   yield10:verifiedRates.find(x=>x.id==='UST10Y_FRED')});
  const lines=['['+date+' 장후 시장 브리핑]',
   '기준: 국내 당일 마감 · 17시 해외 선물 · 미국 현물 직전 완료장 · ≈는 등락률 역산','',
-  ...(domesticAssessment?['■ 국내 마감 평가',domesticAssessment,'']:[]),
+  '■ 국내 마감 평가',editorial.reason,
+  '■ 오늘 밤·다음 장 관찰',editorial.outlook,'',
   '■ 국내 시장 (당일 종가)'];
  for(const label of NH_UNVERIFIED.slice(0,3)){
   const matches=validDomestic.filter(x=>x.label===label);
@@ -238,7 +255,7 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
   const item=candidates[0];
   const provenance=item.source==='CBOE_VIX_DAILY'?'CBOE 참고':item.source==='YAHOO_SOX_DAILY_REFERENCE'?'Yahoo 참고':'FRED 참고';
   lines.push(label+': '+item.value.toLocaleString('en-US',{maximumFractionDigits:2})
-    +formatMarketMovement(item,'pt')
+    +(label==='VIX'?formatVixMovement(item):formatMarketMovement(item,'pt'))
     +' ['+item.date+' · '+provenance+']');
  }
  const coverage=summarizeCloseCoverage(date,{nh:valid,domestic:validDomestic,
@@ -256,8 +273,6 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
   '※ 기본 가격·미국 지수: NH PLUG · 그 외 참고값 출처 별도 표기');
  // Published FreeSIS settlement-date totals, never presented as a same-day
  // trading close. A missing source must not add another repetitive warning.
- const investorLine=investors?.date===date&&investors?.mode==='close'&&investors?.provisional===true
-   ?formatInvestorTrends(investors):'';
  if(investorLine&&lines.join('\n').length+investorLine.length+2<=3900){
    const position=lines.indexOf('■ 글로벌 참고 지표');
    if(position>=0)lines.splice(position,0,investorLine,'');
@@ -319,19 +334,6 @@ export function formatClose(date,rows,secondary=[],domestic=[],stocks=[],macros=
    if(financialLines.length&&lines.join('\n').length+financialLines.join('\n').length+2<=3900)
      lines.splice(summaryIndex(),0,...financialLines,'');
  }
- // Use only inputs that passed the shared market/flow validators. Do not
- // turn provisional net trading or parallel price moves into causation.
- const editorial=closeMarketContext({date,
-   kospi:validDomestic.find(x=>x.label==='KOSPI'),
-   kosdaq:validDomestic.find(x=>x.label==='KOSDAQ'),
-   verifiedFlows:investorLine?investors:null,
-   verifiedFutures:selectCurrentFuturesRows(date,futures,now).map(row=>({...row,date}))});
- const budget=()=>3900-lines.join('\n').length;
- const marketHeader=lines.indexOf('■ 미국 현물시장 (직전 완료장)');
- if(marketHeader>=0&&budget()>=editorial.reason.length+2)
-   lines.splice(marketHeader,0,editorial.reason,'');
- if(budget()>=editorial.outlook.length+'■ 오늘 밤·다음 장 관찰'.length+3)
-   lines.splice(summaryIndex(),0,'■ 오늘 밤·다음 장 관찰',editorial.outlook,'');
  const rendered=lines.join('\n');
  return rendered;
 }
@@ -633,6 +635,8 @@ export async function deliverClose(payload,{now=()=>new Date(),token,chatId,atte
   // optional-indicator status, never the public score, token or full payload.
   const sentimentStatus=Object.hasOwn(payload,'futuresCount')
     ? fearGreedDisplayStatus(deliveredText) : 'LEGACY_UNVERIFIED';
+  console.log(JSON.stringify({kind:'BRIEFING_EDITORIAL_SENT',briefing:'close',
+    date:window.date,...briefingEditorialStatus(deliveredText)}));
   console.log(JSON.stringify({kind:'CNN_FEAR_GREED_DELIVERY',briefing:'close',
     date:window.date,status:sentimentStatus}));
   return {status:'SENT',date:window.date};

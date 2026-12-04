@@ -53,7 +53,9 @@ function pinUsHeadlines(raw,compact){
  if(!byName.some(Boolean))return compact;
  const existing=compact.split('\n').filter(line=>!US_HEADLINES.some(
   name=>line.startsWith(name+': ')));
- const firstSection=existing.findIndex(line=>line.startsWith('■ '));
+ const summary=existing.findIndex(line=>/^■ (?:10\. 오늘의 시나리오|오늘 밤·다음 장 관찰)/.test(line));
+ const firstSection=summary<0?existing.findIndex(line=>line.startsWith('■ ')):
+  existing.findIndex((line,i)=>i>summary&&line.startsWith('■ '));
  if(firstSection<0)return compact;
  const heading='■ 미국 주요 3지수 (직전 완료장)';
  const values=byName.map((line,i)=>line||US_HEADLINES[i]+': 미확보');

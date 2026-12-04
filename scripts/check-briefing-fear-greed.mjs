@@ -5,6 +5,8 @@ import {CNN_FEAR_GREED_URL,readFearGreed,parseFearGreed,verifyFearGreed,formatFe
 import {formatFullMorningBriefing,MORNING_SERIES,expectedMorningDate}
   from './telegram-morning-report.mjs';
 import {formatClose} from './telegram-close-workflow.mjs';
+import {sendTelegram} from './telegram-morning-briefing.mjs';
+import {formatVixMovement} from './briefing-market-movement.mjs';
 
 const morning=new Date('2026-11-04T07:40:00+09:00');
 const close=new Date('2026-11-04T17:00:00+09:00');
@@ -16,8 +18,9 @@ assert.equal(valid.score,23.4);
 assert.equal(valid.rating,'extreme fear');
 assert.equal(valid.observedAt,'2026-11-03T21:32:00.000Z');
 assert.equal(valid.weekAgo,31.2);
+assert.equal(valid.previousClose,25.2);
 assert.match(formatFearGreed(valid,{now:morning}),
-  /CNN 미국주식 공포·탐욕: 23\.4\/100 \(극단적 공포\) · 1주 -7\.8p \[11\/04 06:32 KST\]/);
+  /CNN 미국주식 공포·탐욕: 23\.4\/100 \(극단적 공포\) · 전일 25\.2 → -1\.8p \(-7\.14%\) · 1주 -7\.8p \[11\/04 06:32 KST\]/);
 assert.match(formatFearGreed(valid,{now:close}),/23\.4\/100/);
 for(const bad of [
   {fear_and_greed:{...sample.fear_and_greed,score:101}},
@@ -31,6 +34,11 @@ for(const bad of [
   assert.equal(parseFearGreed(bad,{now:morning}),null);
 }
 assert.equal(verifyFearGreed({...valid,observedAt:'2026-10-01T00:00:00Z'},{now:close}),null);
+assert.match(formatFearGreed({...valid,previousClose:0},{now:morning}),/전일 0\.0 → \+23\.4p ·/);
+assert.doesNotMatch(formatFearGreed({...valid,previousClose:NaN},{now:morning}),/전일/);
+assert.doesNotMatch(formatFearGreed({...valid,previousClose:'25.2'},{now:morning}),/전일/);
+assert.match(formatVixMovement({value:15.84,previousClose:16.2,changePercent:-2.22222}),/\(-2\.22%\) -0\.36pt \/ 전일 16\.20pt/);
+assert.doesNotMatch(formatVixMovement({value:15.84,changePercent:-2.22222}),/전일/);
 assert.match(formatFearGreed(null,{now:morning}),/미확보/);
 assert.match(formatFearGreed({...valid,score:NaN},{now:morning}),/미확보/);
 let requested=0;
@@ -105,4 +113,18 @@ for(const file of ['scripts/telegram-morning-workflow.mjs','scripts/telegram-clo
     'CNN display log must happen after Telegram send succeeds: '+file);
 }
 
+// Exercise the same transport formatter using an isolated fake endpoint.
+for(const [body,expected] of [[denseMorning,'투자판단:'],[closeReport,'오늘 밤 미국장(조건부):']]){
+ let delivered;
+ await sendTelegram('1234:fixture-only-valid-token','-100',body,{fetchImpl:async(_url,data)=>{
+  delivered=JSON.parse(data.body).text;
+  return {ok:true,json:async()=>({ok:true})};
+ }});
+ assert.ok(delivered.length<=4000);
+ assert.ok(delivered.includes(expected),delivered);
+ assert.ok(delivered.indexOf(expected)<900);
+ assert.match(delivered,/^배경(?:\(관측\))?:/m);
+ assert.match(delivered,/전일 25\.2 → -1\.8p \(-7\.14%\)/);
+ assert.equal(fearGreedDisplayStatus(delivered),'DISPLAYED');
+}
 console.log('BRIEFING_CNN_FEAR_GREED_PASS source validation, KST, fallback, AM/PM, payload budget');

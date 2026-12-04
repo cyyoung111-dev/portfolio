@@ -43,3 +43,10 @@ export function verifiedMovementFields(row){
   &&Number.isFinite(pct)&&Math.abs((value/previousClose-1)*100-pct)<=0.005001
   ?{previousClose}:{};
 }
+
+// Show the actual baseline only when it reconciles with the sourced change.
+export function formatVixMovement(row){
+ const change=formatMarketMovement(row,'pt');
+ return change&&verifiedMovementFields(row).previousClose!==undefined
+  ?change+' / 전일 '+row.previousClose.toFixed(2)+'pt':change;
+}
