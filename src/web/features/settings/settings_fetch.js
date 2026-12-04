@@ -756,7 +756,7 @@ const EXPECTED_GAS_VERSION = '9.285';
 // response contract. List only observed compatible builds; do not use a version range.
 // An explicitly approved live version must not trigger a spurious redeploy
 // warning. Unknown future versions still warn (no broad numeric >= match).
-const COMPATIBLE_GAS_VERSIONS = Object.freeze(['9.281', '9.282', '9.283', '9.284', EXPECTED_GAS_VERSION, '9.286', '9.287', '9.294', '9.295', '9.296', '9.297', '9.298', '9.300', '9.301', '9.302', '9.303', '9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.318']);
+const COMPATIBLE_GAS_VERSIONS = Object.freeze(['9.281', '9.282', '9.283', '9.284', EXPECTED_GAS_VERSION, '9.286', '9.287', '9.294', '9.295', '9.296', '9.297', '9.298', '9.300', '9.301', '9.302', '9.303', '9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.318','9.319']);
 
 
 async function autoLoadPrices() {

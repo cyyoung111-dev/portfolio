@@ -60,7 +60,7 @@ for (const [file,name] of [
 const settings=web('features/settings/settings.js'), pricing=web('features/settings/settings_fetch.js');
 const versions=pricing.slice(pricing.indexOf('const EXPECTED_GAS_VERSION'),pricing.indexOf('async function autoLoadPrices'));
 const bootstrap='async function bootstrapGsheetSettings'+settings.split('async function bootstrapGsheetSettings')[1].split('\nasync function ')[0];
-for (const [version,warning] of [['9.318',false],['9.310',false],['9.319',true]]) {
+for (const [version,warning] of [['9.318',false],['9.310',false],['9.319',false],['9.320',true]]) {
  const toasts=[];
  const context=vm.createContext({window:{_lastGasVersion:version},GSHEET_API_URL:'fixture',
   _gsBootRestored:false,_gsBootPromise:null,getGsheetConnectionGeneration:()=>1,
