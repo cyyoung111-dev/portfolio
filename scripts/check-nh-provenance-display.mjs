@@ -71,7 +71,7 @@ assert.equal(vk.points[0].value,31.25);
 // Run the actual production SVG chart renderer and assert the final visible
 // source/date/value comes from the SAME latest dated source row, not the
 // carried-forward snapshot date.
-const chartStart=chart.indexOf('function _drawHistoryChart(');
+const chartStart=chart.indexOf('function _historyValuationAttribution(');
 const chartEnd=chart.indexOf('\nfunction _drawHistoryTable(',chartStart);
 assert.ok(chartStart>=0&&chartEnd>chartStart);
 const chartCtx={

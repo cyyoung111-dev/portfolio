@@ -239,8 +239,16 @@ export async function deliverPrepared(payload,{now=()=>new Date(),token,chatId,a
 // A delayed downstream workflow is not proof a morning message was sent.
 // Late PREPAREs can succeed only with an independently verified, dated SENT
 // artifact; late SENDs are never allowed to become green no-ops.
-export const requiresLateMorningSentProof=(mode,event,allowed)=>
- mode==='prepare'&&!allowed&&['schedule','workflow_run'].includes(event);
+export function morningScheduledPreparePhase(mode,event,clock,instant){
+ if(mode!=='prepare'||!['schedule','workflow_run'].includes(event))return null;
+ if(clock.allowed)return 'IN_WINDOW';
+ // Use the same KST date as scheduledWindow; an early trigger has no
+ // current-day SENT proof to look up and must never reach claim/sending.
+ const opens=Date.parse(clock.date+'T07:40:00+09:00');
+ return instant.getTime()<opens?'EARLY':'LATE';
+}
+export const requiresLateMorningSentProof=(mode,event,clock,instant)=>
+ morningScheduledPreparePhase(mode,event,clock,instant)==='LATE';
 export const mustFailLateMorningSend=(mode,event,allowed,dispatchMode='')=>
  mode==='send'&&!allowed&&!(event==='workflow_dispatch'&&dispatchMode==='late_test');
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
@@ -250,7 +258,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   // Never let the connection-test mode (or an omitted mode) send market data.
   if(process.env.GITHUB_EVENT_NAME==='workflow_dispatch'
      &&!['rescue','late_test'].includes(process.env.TELEGRAM_DISPATCH_MODE))throw Error('TELEGRAM_DISPATCH_MODE_INVALID');
-  const clock=scheduledWindow(new Date());
+  const instant=new Date(),clock=scheduledWindow(instant);
   // GitHub can deliver a scheduled retry hours late after the 07:40 send.
   // Only a same-run, dated, regular-window CLAIM+SENT proof makes it a safe
   // no-op; a missing provider-confirmed receipt remains a visible failure.
@@ -260,8 +268,15 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     process.env.GITHUB_EVENT_NAME,clock.allowed,
     process.env.TELEGRAM_DISPATCH_MODE))
     throw Error('TELEGRAM_SEND_OUTSIDE_WINDOW');
+  if(morningScheduledPreparePhase(process.argv[2],
+    process.env.GITHUB_EVENT_NAME,clock,instant)==='EARLY'){
+   fs.appendFileSync(process.env.GITHUB_OUTPUT,'ready=false\n');
+   console.log(JSON.stringify({status:'EARLY_SCHEDULE_NO_SEND',date:clock.date,
+     readOnly:true,telegramSends:0,financeWrites:0}));
+   process.exit(0);
+  }
   if(requiresLateMorningSentProof(process.argv[2],
-    process.env.GITHUB_EVENT_NAME,clock.allowed)){
+    process.env.GITHUB_EVENT_NAME,clock,instant)){
    const proof=await verifyLateScheduledMorningSent({date:clock.date,
      repository:process.env.GITHUB_REPOSITORY,token:process.env.GITHUB_TOKEN});
    fs.appendFileSync(process.env.GITHUB_OUTPUT,'ready=false\n');
