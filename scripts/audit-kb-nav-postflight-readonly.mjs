@@ -164,6 +164,25 @@ export function verifyKbOfficialNavPreview(date,nav,payload,code='F00002') {
    &&Number(payload.identical[0].existingNav)===nav
    &&Number(payload.identical[0].uploadedNav)===nav;
 }
+// A value mismatch is different from a missing source or an unavailable
+// preview. This does NOT establish that the old value is automation-owned
+// and never authorizes a write, even when the review sees a changed NAV.
+export function assessOfficialNavMatch(date,nav,payload,code='F00002') {
+ if(verifyKbOfficialNavPreview(date,nav,payload,code))return 'EXACT_MATCH';
+ if(!['F00001','F00002'].includes(code)||!isDay(date)||!Number.isFinite(nav)||nav<=0||
+   payload?.status!=='ok'||payload.code!==code||
+   !['candidates','identical','errors','duplicates','zeroUnits']
+     .every(key=>Array.isArray(payload[key])&&payload[key].length===0)||
+   !Array.isArray(payload.updates)||payload.updates.length!==1||
+   !Array.isArray(payload.warnings))return 'UNVERIFIED';
+ const {date:actual,existingNav,uploadedNav}=payload.updates[0]??{};
+ if(actual!==date||uploadedNav!==nav||!Number.isFinite(existingNav)||existingNav<=0||
+   existingNav===nav)return 'UNVERIFIED';
+ const changes=payload.warnings.filter(w=>w?.reason==='기존 NAV와 다른 값');
+ return changes.length===1&&changes[0].date===date&&changes[0].previousNav===existingNav&&
+   changes[0].nav===nav?'PUBLISHED_STORED_VALUE_CONFLICT':'UNVERIFIED';
+}
+
 export async function readKbExactNavPreview({url,token,date,nav,fetchImpl=fetch,
  retryDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),code='F00002',sourceUsed}={}) {
  const endpoint=validateWebAppUrl(url);
@@ -241,9 +260,11 @@ export async function auditKbNavPostflight({url,token,now=new Date(),
  const matching=proof.fundResults[fundCode].dates.filter(x=>x.date===referenceDate);
  if(matching.length>1)throw Error('KB_POSTFLIGHT_DUPLICATE_DATE');
  const official=source.rows.find(x=>x.date===referenceDate);
- const officialNavMatched=official?verifyKbOfficialNavPreview(referenceDate,
+ const officialValueStatus=official?assessOfficialNavMatch(referenceDate,
    official.nav,await previewReader({url,token,date:referenceDate,
-     nav:official.nav,fetchImpl,code:fundCode,sourceUsed:source.sourceUsed}),fundCode):false;
+     nav:official.nav,fetchImpl,code:fundCode,sourceUsed:source.sourceUsed}),fundCode)
+   :'NOT_PUBLISHED';
+ const officialNavMatched=officialValueStatus==='EXACT_MATCH';
  // Expose only allow-listed GAS checkpoint enums. This is persisted runtime
  // evidence, not independent Apps Script Executions / successful close proof.
  const assessment=assessKbNavPostflight({close,officialRows:source.rows,
@@ -260,7 +281,11 @@ export async function auditKbNavPostflight({url,token,now=new Date(),
      row.evaluationState!=='EXISTING_VALID'||row.snapshotState!=='EXISTING_VALID'
    )).map(row=>row.date).sort();
  const priorGap=priorPublishedPendingDates.length>0;
- return {...assessment,
+ return {...assessment,officialValueStatus,
+   ...(officialValueStatus==='PUBLISHED_STORED_VALUE_CONFLICT'?{
+     verdict:'OFFICIAL_NAV_STORED_VALUE_CONFLICT',pass:false,
+     navWorkflowStatus:'NAV_VALUE_CONFLICT',navWorkflowPass:false
+   }:{}),
    ...(priorGap&&assessment.navWorkflowPass?{
      verdict:'PRIOR_PUBLISHED_NAV_OR_DERIVED_UNVERIFIED',pass:false,
      navWorkflowStatus:'NAV_INTEGRITY_UNVERIFIED',navWorkflowPass:false
