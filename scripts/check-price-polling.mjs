@@ -304,7 +304,9 @@ console.log('✅ 현재가 polling 설정 탭 rows·손익·캐시 갱신, DOM �
 // response after the restore epoch, workbook, selection or manual poll changes.
 const startupMatch = source.match(/async function autoLoadPrices\(\) \{([\s\S]*?)\n\}/);
 assert.ok(startupMatch, 'startup price loader must be covered by actual-source VM');
-const startupSource = 'async function autoLoadPrices() {' + startupMatch[1] + '\n}';
+const startupPriceBadge = source.match(/function _renderUnavailablePriceBadge\(\) \{[\s\S]*?\n\}/)?.[0];
+assert.ok(startupPriceBadge, 'startup preview must use the real stored-price badge');
+const startupSource = startupPriceBadge + '\nasync function autoLoadPrices() {' + startupMatch[1] + '\n}';
 async function testStartupAuto({busy=false, manual=false, historical=false,
   takeover='', empty=false}={}) {
   let calls=0, paints=0, localSaves=0, generation=1;
@@ -343,6 +345,9 @@ async function testStartupAuto({busy=false, manual=false, historical=false,
     return {calls,paints,localSaves,cache:priceCache};
   }
   assert.equal(calls,1,'uncontended startup still fetches fresh GAS quotes');
+  assert.equal(paints,1,'dated preview must paint before the network result');
+  assert.match(badge.textContent,/2026\.11\.14 기존 종가/);
+  assert.equal(localSaves,0,'stored preview must not persist a quote');
   if(takeover==='restore') {
     // User's latest full update finished before the startup network answered.
     ctx._fullPortfolioUpdateInProgress=true;
@@ -362,7 +367,7 @@ async function testStartupAuto({busy=false, manual=false, historical=false,
 }
 const startupNormal=await testStartupAuto();
 assert.equal(startupNormal.calls,1);
-assert.equal(startupNormal.paints,1,'uncontended initial load still renders');
+assert.equal(startupNormal.paints,2,'stored preview and verified remote result each paint once');
 assert.equal(startupNormal.cache['005930'],150);
 assert.equal(startupNormal.localSaves,1);
 for (const opts of [{busy:true},{manual:true},{historical:true}]) {
@@ -374,7 +379,7 @@ for (const opts of [{busy:true},{manual:true},{historical:true}]) {
 for (const takeover of ['restore','manual','date','connection']) {
   const x=await testStartupAuto({takeover});
   assert.equal(x.calls,1);
-  assert.equal(x.paints,0,'stale startup GET must not repaint after '+takeover);
+  assert.equal(x.paints,1,'only the earlier stored preview paints; stale GET must not repaint after '+takeover);
   assert.equal(x.localSaves,0,'stale startup GET must not persist cache after '+takeover);
   assert.equal(x.cache['005930'],100,'stale startup GET must not overwrite newer quote after '+takeover);
 }
