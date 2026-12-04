@@ -125,8 +125,8 @@ const divStatusMarkup=vm.runInNewContext('\x60'+divStatusSource.slice(divStart,d
  dividendUpdatedLabel:'2026.11.18 09:30',publicKeySaved:true,publicKeyLabel:'공공데이터 키 저장됨'
 });
 const syncSource=readView('features/settings/settings_tabsync.js');
-const syncMarkup=vm.runInNewContext(renderer(syncSource,'renderTabSyncPanel')+'\nrenderTabSyncPanel("asset");',{
- GSHEET_API_URL:'fixture',_tabSyncText:()=>({text:'재동기화: 최근 실패 · 테스트',color:'var(--red-lt)'})
+const syncMarkup=vm.runInNewContext(renderer(syncSource,'_tabSyncLabels')+'\n'+renderer(syncSource,'renderTabSyncPanel')+'\nrenderTabSyncPanel("asset");',{
+ GSHEET_API_URL:'fixture',_tabSyncText:()=>({text:'부동산 설정 서버에 저장: 최근 실패 · 테스트',color:'var(--red-lt)'})
 });
 const feedbackFunctions='let _dividendLinkState={};const GSHEET_API_URL="fixture";'+renderer(readView('features/dividend/mgmt_div.js'),'_setDividendLinkState')+
  renderer(readView('views/views_history_state.js'),'_setHistoryStatus')+';function _historySnapshotGapHtml(){return ""}';
