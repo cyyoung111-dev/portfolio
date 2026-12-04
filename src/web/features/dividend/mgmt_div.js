@@ -74,23 +74,109 @@ function _divIdKey(name) {
 }
 
 // ── 배당 관리 DOM 생성 (buildDivMgmt)
+// Deliberately not an ordinary ticker key: cached/older viewers calculate
+// KRW dividends by matching ticker/name. They must not match these USD events.
+// This isolated preview never touches DIVDATA, the ledger or a backend save.
+function _validateUsdSourcePreview(payload) {
+  if (payload?.schema !== 'usd-dividend-preview-v1' || !Array.isArray(payload.events)
+      || !payload.events.length || payload.events.length > 2) throw Error('invalid preview');
+  const sourceByTicker = {
+    BCI: ['https://www.aberdeeninvestments.com/docs?editionId=5e9e5fb4-6a81-48af-9324-b3950138c02c'],
+    LTPZ: ['https://massive.com/docs/rest/stocks/corporate-actions/dividends','https://etfiq.com/funds/ltpz/dividends/'],
+  };
+  const goodDay = value => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const d = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(+d) && d.toISOString().slice(0,10) === value;
+  };
+  const seen = new Set();
+  return payload.events.map(row => {
+    const {ticker,status,currency,amount,exDate,payDate,source,asOf} = row || {};
+    if (!Object.hasOwn(sourceByTicker,ticker) || !sourceByTicker[ticker].includes(source) || seen.has(ticker))
+      throw Error('invalid preview source');
+    seen.add(ticker);
+    if (status === 'unavailable') return {ticker,status,source};
+    if (status !== (ticker === 'BCI' ? 'estimate' : 'provider_review') || currency !== 'USD'
+        || !Number.isFinite(amount) || amount <= 0 || !goodDay(exDate) || !goodDay(payDate) || exDate > payDate)
+      throw Error('invalid preview event');
+    if (source === sourceByTicker.LTPZ[1] && (!goodDay(asOf) || asOf < exDate))
+      throw Error('invalid ETFIQ evidence date');
+    return {ticker,status,amount,exDate,payDate,source,asOf:goodDay(asOf) ? asOf : ''};
+  });
+}
+
+async function _loadUsdSourcePreviewFromFile(input) {
+  const output = input?.closest('.div-usd-panel')?.querySelector('[data-usd-source-preview-output]');
+  const file = input?.files?.[0];
+  if (!output || !file) return;
+  output.replaceChildren();
+  try {
+    if (file.size > 16000) throw Error('oversized');
+    const rows = _validateUsdSourcePreview(JSON.parse(await file.text()));
+    const usd = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:6});
+    for (const row of rows) {
+      const line = document.createElement('div');
+      line.className = 'div-usd-row';
+      const content = document.createElement('span');
+      content.textContent = row.status === 'unavailable' ? row.ticker + ' · 조회 미확인'
+        : row.ticker + ' · ' + (row.status === 'estimate' ? '운용사 예상' : '공급사 대조용')
+        + ' · 주당 ' + usd.format(row.amount) + ' · 배당락 ' + row.exDate + ' · 지급 ' + row.payDate
+        + (row.asOf ? ' · 자료 기준 ' + row.asOf : '');
+      const source = document.createElement('a');
+      source.href = row.source;
+      source.target = '_blank';
+      source.rel = 'noopener noreferrer';
+      source.textContent = row.source === 'https://etfiq.com/funds/ltpz/dividends/' ? 'ETFIQ 출처' : '출처';
+      line.append(content,source);
+      output.append(line);
+    }
+  } catch {
+    output.textContent = '미리보기 파일을 검증하지 못했어요. 배당 기록은 변경하지 않았어요.';
+  } finally {
+    input.value = '';
+  }
+}
+
+const USD_DIVIDEND_KEY_PREFIX = 'USD_DIV_V1:';
+function _dividendInstrumentCurrency(ep) {
+  const currency = String(ep?.currency || ep?.cur || '').trim().toUpperCase();
+  const market = String(ep?.market || '').trim().toUpperCase();
+  const us = ['US','USA','NYSE','NASDAQ','AMEX','OTC','NYSEARCA','ARCA'].includes(market);
+  if (currency === 'USD' && (!market || us)) return 'USD';
+  if ((!currency || currency === 'KRW') && !us && (!market || ['KR','KRX','KOSPI','KOSDAQ','ETF'].includes(market))) return 'KRW';
+  return '';
+}
+function _dividendManualStorage(name) {
+  const ep = typeof getEP === 'function' ? getEP(name) : null;
+  const currency = _dividendInstrumentCurrency(ep);
+  const key = (typeof getDivKey === 'function') ? getDivKey(name) : name;
+  if (currency !== 'USD') return {currency,key};
+  const code = String(ep?.code || '').trim().toUpperCase();
+  return /^[A-Z][A-Z0-9.-]{0,11}$/.test(code)
+    ? {currency,key:USD_DIVIDEND_KEY_PREFIX+code} : {currency:'',key:''};
+}
 function buildDivMgmt() {
   const container = $el('divMgmtBody');
   if (!container) return;
 
   // 보유 종목 기준으로 DIVDATA 기본값 초기화
   const names = [...new Set(rawHoldings.filter(h => !h.fund).map(h => h.name))];
+  const usdNames = new Set(names.filter(name => _dividendManualStorage(name).currency === 'USD'));
+  if (typeof rawTrades !== 'undefined' && Array.isArray(rawTrades)) rawTrades.forEach(trade => {
+    if (trade?.name && _dividendManualStorage(trade.name).currency === 'USD') usdNames.add(trade.name);
+  });
   names.forEach(name => {
-    const divKey = (typeof getDivKey === 'function') ? getDivKey(name) : name;
-    if (!DIVDATA[divKey]) DIVDATA[divKey] = { perShare: 0, freq: '-', months: [], note: '' };
+    const {currency,key} = _dividendManualStorage(name);
+    if (currency === 'KRW' && !DIVDATA[key]) DIVDATA[key] = { perShare: 0, freq: '-', months: [], note: '' };
   });
 
   const renderItems = (items, label, color) => {
     if (!items.length) return '';
     let section = `<div style="font-size:.66rem;font-weight:800;color:${color};padding:8px 2px 5px;border-bottom:1px solid var(--border)">${label} <span style="color:var(--muted);font-weight:500">${items.length}종목</span></div>`;
     items.forEach(name => {
-    const divKey = (typeof getDivKey === 'function') ? getDivKey(name) : name;
-    const d = DIVDATA[divKey];
+    const {currency,key} = _dividendManualStorage(name);
+    const d = DIVDATA[key] || {};
+    const unit = currency === 'USD' ? ' USD' : '원';
     const source = d.providerCheckStatus === 'NO_EVENTS' ? 'SEIBro 조회기간 내 0건 · 기존 자료 유지(무배당 확정 아님)'
       : d.refreshState === 'UNVERIFIED' ? '최신 갱신 미확인 · 기존 자료'
       : d.source === 'MANUAL' ? '수동 입력' : (d.note || '배당 정보 없음');
@@ -98,7 +184,7 @@ function buildDivMgmt() {
     section += `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--border);padding:10px 2px">
       <div style="min-width:0">
         <div style="font-size:.72rem;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${_escapeHtml(name)}</div>
-        <div class="lbl-60-muted-mt">${eventCount ? `배당 ${eventCount}건 · ${_escapeHtml(source)}` : d.perShare > 0 ? `주당 ${Number(d.perShare).toLocaleString()}원 · ${_escapeHtml(d.freq || '-')} · ${_escapeHtml(source)}` : _escapeHtml(source)}</div>
+        <div class="lbl-60-muted-mt">${eventCount ? `배당 ${eventCount}건 · ${_escapeHtml(source)}` : d.perShare > 0 ? `주당 ${Number(d.perShare).toLocaleString()}${unit} · ${_escapeHtml(d.freq || '-')} · ${_escapeHtml(source)}` : _escapeHtml(source)}</div>
       </div>
       <button type="button" data-div-action="manual-open" data-div-name="${_escapeHtml(name)}" class="btn-amber-sm" style="flex-shrink:0">✏️ 입력</button>
     </div>`;
@@ -106,13 +192,15 @@ function buildDivMgmt() {
     return section;
   };
 
-  const etfNames = names.filter(name => {
+  const krwNames = names.filter(name => _dividendManualStorage(name).currency === 'KRW');
+  const etfNames = krwNames.filter(name => {
     const ep = typeof getEP === 'function' ? getEP(name) : null;
     return (ep?.assetType || ep?.type) === 'ETF';
   });
-  const stockNames = names.filter(name => !etfNames.includes(name));
+  const stockNames = krwNames.filter(name => !etfNames.includes(name));
   const h = renderItems(stockNames, '📈 일반 종목', 'var(--text)')
-    + renderItems(etfNames, '🧺 ETF', 'var(--cyan)');
+    + renderItems(etfNames, '🧺 ETF', 'var(--cyan)')
+    + renderItems([...usdNames], '미국 상장 · USD 수동 입력', 'var(--cyan)');
 
   container.innerHTML = h || '<div style="color:var(--muted);font-size:.75rem;padding:20px;text-align:center">보유 종목이 없어요</div>';
 
@@ -122,9 +210,14 @@ let _divManualName = '';
 function openDivManualEditor(name) {
   const modal = $el('divManualModal');
   if (!modal || !name) return;
+  const {currency,key:divKey} = _dividendManualStorage(name);
+  if (!currency) { showToast('종목 시장·통화를 확인해주세요. 배당 수동 입력은 KRW·USD만 지원합니다.', 'error'); return; }
   _divManualName = name;
-  const divKey = (typeof getDivKey === 'function') ? getDivKey(name) : name;
-  const d = DIVDATA[divKey] || DIVDATA[name] || { perShare: 0, freq: '-', months: [] };
+  const d = DIVDATA[divKey] || (currency === 'KRW' ? DIVDATA[name] : null) || { perShare: 0, freq: '-', months: [] };
+  const currencyLabel = $el('dv_amt_unit_manual');
+  if (currencyLabel) currencyLabel.textContent = '주당 배당금 (' + currency + ')';
+  const amountField = $el('dv_amt_manual');
+  if (amountField) amountField.placeholder = currency === 'USD' ? '예: 0.25' : '예: 350';
   const freq = d.freq || '-';
   $el('divManualTitle').textContent = `${name} 배당 입력`;
   $el('dv_amt_manual').value = Number(d.perShare || 0) || '';
@@ -144,12 +237,14 @@ function addDivManualEventRow(event) {
   const container = $el('divManualEvents');
   if (!container) return;
   const row = document.createElement('div');
+  const usd = _dividendManualStorage(_divManualName).currency === 'USD';
+  const unit = usd ? 'USD' : '원';
   row.className = 'div-manual-event-row';
   row.style.cssText = `display:grid;grid-template-columns:${window.innerWidth <= 480 ? '1fr 1fr' : '1fr 1fr 90px 30px'};gap:5px;align-items:end;margin-bottom:6px`;
   row.innerHTML = `
-    <label class="lbl-60-muted-mt">배당 기준일<input type="date" data-div-event="date" value="${_escapeHtml(String(event?.date || '').slice(0, 10))}" class="input-full-73" style="margin-top:3px"/></label>
+    <label class="lbl-60-muted-mt">${usd ? '배당락 전 보유 확인일' : '배당 기준일'}<input type="date" data-div-event="date" value="${_escapeHtml(String(event?.date || '').slice(0, 10))}" class="input-full-73" style="margin-top:3px"/></label>
     <label class="lbl-60-muted-mt">지급일<input type="date" data-div-event="payDate" value="${_escapeHtml(String(event?.payDate || '').slice(0, 10))}" class="input-full-73" style="margin-top:3px"/></label>
-    <label class="lbl-60-muted-mt">주당 금액<input type="number" min="0" step="any" data-div-event="amount" value="${Number(event?.amount || 0) || ''}" placeholder="원" class="input-full-73" style="margin-top:3px"/><span style="display:flex;align-items:center;gap:4px;margin-top:4px;white-space:nowrap;font-size:.59rem"><input type="checkbox" data-div-event="receivedConfirmed" ${event?.receivedConfirmed === true ? 'checked' : ''}/> 입금 확인 (수동)</span><input type="number" min="0" step="any" data-div-event="netReceived" value="${event?.netReceived != null && Number.isFinite(Number(event.netReceived)) ? Number(event.netReceived) : ''}" placeholder="세후 실입금 총액(원)" title="해당 배당 이벤트 전체 실제 입금액, 주당 금액 아님" class="input-full-73" style="margin-top:4px"/><input type="number" min="0" step="any" data-div-event="withheldTax" value="${event?.withheldTax != null && Number.isFinite(Number(event.withheldTax)) ? Number(event.withheldTax) : ''}" placeholder="원천징수 총액(원)" title="해당 배당 이벤트 전체 실제 원천징수액, 주당 금액 아님" class="input-full-73" style="margin-top:4px"/></label>
+    <label class="lbl-60-muted-mt">주당 금액<input type="number" min="0" step="any" data-div-event="amount" value="${Number(event?.amount || 0) || ''}" placeholder="${unit}" class="input-full-73" style="margin-top:3px"/><span style="display:flex;align-items:center;gap:4px;margin-top:4px;white-space:nowrap;font-size:.59rem"><input type="checkbox" data-div-event="receivedConfirmed" ${event?.receivedConfirmed === true ? 'checked' : ''}/> 입금 확인 (수동)</span><input type="number" min="0" step="any" data-div-event="netReceived" value="${event?.netReceived != null && Number.isFinite(Number(event.netReceived)) ? Number(event.netReceived) : ''}" placeholder="세후 실입금 총액(${unit})" title="해당 배당 이벤트 전체 실제 입금액, 주당 금액 아님" class="input-full-73" style="margin-top:4px"/><input type="number" min="0" step="any" data-div-event="withheldTax" value="${event?.withheldTax != null && Number.isFinite(Number(event.withheldTax)) ? Number(event.withheldTax) : ''}" placeholder="원천징수 총액(${unit})" title="해당 배당 이벤트 전체 실제 원천징수액, 주당 금액 아님" class="input-full-73" style="margin-top:4px"/></label>
     <button type="button" data-div-action="manual-event-remove" class="btn-cancel-sm" title="배당 건 삭제">−</button>`;
   container.appendChild(row);
 }
@@ -169,6 +264,8 @@ function closeDivManualEditor() {
 async function saveDivManualEditor() {
   if (!_divManualName) return;
   const savedName = _divManualName;
+  const {currency,key:divKey} = _dividendManualStorage(savedName);
+  if (!currency || !divKey) { showToast('종목 시장·통화를 확인해주세요.', 'error'); return; }
   const perShare = Number($el('dv_amt_manual')?.value || 0);
   const freq = $el('dv_freq_manual')?.value || '-';
   const months = String($el('dv_months_manual')?.value || '').split(',')
@@ -186,7 +283,7 @@ async function saveDivManualEditor() {
       source: 'MANUAL',
     };
   }).filter(event => event.date || event.payDate || event.amount).sort((a, b) => a.date.localeCompare(b.date));
-  if (events.some(event => !/^\d{4}-\d{2}-\d{2}$/.test(event.date) || event.amount <= 0)) {
+  if (events.some(event => !/^\d{4}-\d{2}-\d{2}$/.test(event.date) || !Number.isFinite(event.amount) || event.amount <= 0)) {
     showToast('각 배당 건의 기준일과 주당 금액을 확인해주세요', 'error'); return;
   }
   // One code and payment event is one economic dividend, regardless of
@@ -206,30 +303,34 @@ async function saveDivManualEditor() {
         && (!Number.isFinite(ev.withheldTax) || ev.withheldTax < 0))
       || (!ev.receivedConfirmed
         && (ev.netReceived !== undefined || ev.withheldTax !== undefined)))) {
-    showToast('세후 실입금·원천징수 총액은 입금 확인된 건에만 0원 이상으로 입력해주세요.', 'error'); return;
+    showToast('세후 실입금·원천징수 총액은 입금 확인된 건에만 0 이상으로 입력해주세요.', 'error'); return;
   }
   // Never equate an event or elapsed pay date with actual receipt.
   if (events.some(event => event.receivedConfirmed
       && (!/^\d{4}-\d{2}-\d{2}$/.test(event.payDate) || event.payDate > _kstTodayStr()))) {
     showToast('입금 확인은 지급일이 지난 배당 건만 선택할 수 있습니다.', 'error'); return;
   }
+  if (!Number.isFinite(perShare) || perShare < 0) { showToast('주당 배당금 숫자를 확인해주세요.', 'error'); return; }
   if (!events.length && perShare <= 0) { showToast('배당 건 또는 예상 주당 배당금을 입력해주세요', 'error'); return; }
   if (!events.length && (freq === '-' || months.length === 0)) { showToast('예상 배당의 지급 주기와 지급 월을 입력해주세요', 'error'); return; }
   const eventMonths = events.map(event => Number((event.payDate || event.date).slice(5, 7))).filter(Boolean);
   const savedMonths = [...new Set([...months, ...eventMonths])].sort((a, b) => a - b);
   const latestEventAmount = events.length ? events[events.length - 1].amount : perShare;
-  const divKey = (typeof getDivKey === 'function') ? getDivKey(_divManualName) : _divManualName;
   const hadPrevious = Object.prototype.hasOwnProperty.call(DIVDATA, divKey);
   const previous = hadPrevious ? DIVDATA[divKey] : undefined;
   DIVDATA[divKey] = {
-    ...(DIVDATA[divKey] || DIVDATA[_divManualName] || {}),
+    ...(DIVDATA[divKey] || (currency === 'KRW' ? DIVDATA[savedName] : null) || {}),
     perShare: perShare > 0 ? perShare : latestEventAmount,
     freq, months: savedMonths, events,
     source: 'MANUAL', note: `수동 입력${events.length ? ` · 배당 ${events.length}건` : ''}`, updatedAt: new Date().toISOString(),
   };
   const saveButton = document.querySelector('#divManualModal [data-div-action="manual-save"]');
   if (saveButton) { saveButton.disabled = true; saveButton.textContent = '저장 중...'; }
-  const savedToGas = await persistDividendSettings(true);
+  // USD writes only the namespace key, via the existing exact readback path.
+  // Never fall back to merging old full settings for a USD manual edit.
+  const savedToGas = currency === 'USD'
+    ? (typeof saveDividendSettings === 'function' && await saveDividendSettings(true, {divDataPatch:{[divKey]:DIVDATA[divKey]}}))
+    : await persistDividendSettings(true);
   if (!savedToGas) {
     if (hadPrevious) DIVDATA[divKey] = previous;
     else delete DIVDATA[divKey];
@@ -487,6 +588,7 @@ function _hasSeibroDividend(code, name) {
 
 function _getLegacyDividendFetchItems() {
   return EDITABLE_PRICES.filter(ep => {
+    if (_dividendInstrumentCurrency(ep) !== 'KRW') return false;
     const holding = rawHoldings.find(h => h.name === ep.name && !h.fund);
     if (!holding || !/^\d{6}$/.test(_normDivCode(ep.code))) return false; // Korean public API only
     // SEIBro로 확정된 ETF는 Settings.DIVDATA를 그대로 사용하고 공공데이터/GF로 덮어쓰지 않습니다.
@@ -525,8 +627,32 @@ function _setDividendLinkState(state, message) {
   if (syncButton) syncButton.disabled = state === 'syncing' || !GSHEET_API_URL;
 }
 
+function _hasMixedMarketEtfDividendTargets() {
+  const foreignEtf = row => {
+    const ep = typeof getEP === 'function' && row?.name ? getEP(row.name) : null;
+    const type = String(row?.assetType || row?.type || ep?.assetType || ep?.type || '').toUpperCase();
+    return type === 'ETF' && _dividendInstrumentCurrency(ep) !== 'KRW';
+  };
+  const holdings = typeof rawHoldings !== 'undefined' && Array.isArray(rawHoldings) ? rawHoldings : [];
+  if (holdings.some(x => Number(x?.qty) > 0 && foreignEtf(x))) return true;
+  if (typeof rawTrades === 'undefined' || !Array.isArray(rawTrades) || typeof _kstTodayStr !== 'function') return false;
+  const last = _kstTodayStr();
+  // Conservative one-year window for the existing TTM ETF target scan.
+  const year = Number(last.slice(0,4));
+  const first = String(year-1)+last.slice(4);
+  return rawTrades.some(t => {
+    const day = String(t?.date || '').trim().replace(/[.\/]/g,'-').slice(0,10);
+    return day >= first && day <= last && foreignEtf(t);
+  });
+}
 async function _refreshSeibroEtfDividends(force) {
   if (!GSHEET_API_URL || typeof requestGsheetFormJson !== 'function') return false;
+  // Current production does not yet exclude USD ETFs from its server target
+  // scan. Do not start a mixed refresh or guess at a domestic match.
+  if (_hasMixedMarketEtfDividendTargets()) {
+    _seibroRefreshDetail = '해외 ETF가 있어 국내 ETF 재조회 보류 · 기존 국내 분배금 자료 유지';
+    return false;
+  }
   if (_seibroRefreshPromise) return _seibroRefreshPromise;
   const targetUrl = String(GSHEET_API_URL).trim();
   const generation = typeof getGsheetConnectionGeneration === 'function' ? getGsheetConnectionGeneration() : null;

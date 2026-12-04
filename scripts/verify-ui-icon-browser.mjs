@@ -106,7 +106,8 @@ const divStatusSource=readView('views/views_div_asset.js');
 const divStart=divStatusSource.indexOf('  <!-- ── 배당 자동 연동 + 수동 갱신 ── -->');
 const divEnd=divStatusSource.indexOf('  <!-- ── 수량 0 숨김',divStart);
 assert(divStart>=0&&divEnd>divStart,'dividend panel not found');
-const divStatusMarkup=vm.runInNewContext('\x60'+divStatusSource.slice(divStart,divEnd)+'\x60',{
+const divStatusMarkup=vm.runInNewContext(renderer(divStatusSource,'_renderUsdDividendSection')+'\n\x60'+divStatusSource.slice(divStart,divEnd)+'\x60',{
+ usdDivRows:[{name:'시험 미국ETF',taxCode:'VOO',annualDiv:6,actualDiv:2.5,receivedDiv:2.5,netReceivedDiv:2.12,netReceivedCount:1,withheldTaxDiv:0.38,withheldTaxCount:1}],
  _dividendLinkState:{state:'idle',message:'자동 연동 대기 중'},GSHEET_API_URL:'fixture',
  _escapeHtml:String,_tabSyncText:()=>({text:'GAS 데이터 다시 받기: 최근 성공'}),
  dividendUpdatedLabel:'2026.11.18 09:30',publicKeySaved:true,publicKeyLabel:'공공데이터 키 저장됨'
