@@ -1905,3 +1905,72 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   #view-area[data-active-view="acct"] :is(.acct-filter-group,.acct-type-filter-group) {gap:2px}
   #view-area[data-active-view="acct"] .acct-type-filter-group {margin-top:4px}
 }
+
+/* Desktop density: two purposeful scales, without changing phone/tablet,
+   input labels, numeric emphasis, popup controls or semantic colors. */
+@media(min-width:981px) {
+  :root {
+    --desktop-menu-height:36px;
+    --desktop-inline-height:30px;
+  }
+  /* Horizontal scrolling must not reserve a vertical scrollbar gutter
+     from the 36px tiles when system font metrics differ. */
+  .action-bar.toolbar-stable .action-menu-stack > #viewSwitcher {
+    overflow-x:auto;overflow-y:hidden;
+    padding-block:2px 4px;
+  }
+  .action-bar.toolbar-stable :is(.toolbar-section .toolbar-btn,#viewSwitcher .vs-btn) {
+    box-sizing:border-box;
+    height:var(--desktop-menu-height);min-height:var(--desktop-menu-height);
+    border-radius:var(--ui-command-radius);
+    padding-block:2px;gap:1px;
+  }
+  .action-bar.toolbar-stable :is(.toolbar-btn,.vs-btn-icon) svg {
+    width:14px;height:14px;
+  }
+  .action-bar.toolbar-stable :is(.toolbar-btn span,.vs-btn-label) {
+    font-size:var(--type-caption);line-height:1.15;
+  }
+
+  /* Keep the existing button colors, selection states and focus rings. A
+     filter, adjacent action and disclosure use the same compact height. */
+  .wrap > #view-area[data-active-view] :is(
+    button:not(:where(.btn-link,.btn-link-blue,.btn-close-icon,.editor-close,.btn-move-icon,
+      .price-status-chip,[role="switch"],.col-filter-dropdown button,
+      .editor-overlay button,.settings-overlay button,[role="dialog"] button)),
+    .hist-controls>.hist-filter-details>summary,
+    :is(.hist-detail-panel,.hist-benchmark-details,.hist-source-coverage)>summary,
+    label.btn-amber-outline
+  ) {
+    box-sizing:border-box;
+    height:var(--desktop-inline-height);min-height:var(--desktop-inline-height);
+    padding-block:2px;
+    border-radius:var(--ui-command-radius);
+    font-family:var(--font-ui);font-size:var(--type-caption);line-height:1.15;
+  }
+  #view-area[data-active-view] .acct-filter-track .acct-filter-btn {
+    line-height:1.05;min-width:max-content;padding-inline:4px;
+  }
+  #view-area[data-active-view] .acct-filter-track {
+    grid-template-columns:repeat(var(--acct-filter-count),minmax(min-content,1fr));
+  }
+  #view-area[data-active-view] .acct-filter-track .acct-filter-btn:has(>.acct-filter-name + .acct-filter-name) {
+    display:grid;grid-template-columns:repeat(2,max-content);align-content:center;
+  }
+  #view-area[data-active-view] .acct-filter-track .acct-filter-btn:has(>.acct-filter-name + .acct-filter-name) > .acct-filter-type {
+    grid-column:1/-1;
+  }
+  #view-area[data-active-view] :is(.hist-mode-controls,.hist-controls>.hist-filter-details) {
+    height:var(--desktop-inline-height);min-height:var(--desktop-inline-height);
+  }
+  .wrap > #view-area[data-active-view] .hist-controls :is(input.hist-month-input,select.hist-range-select) {
+    --ui-primary-height:var(--desktop-inline-height);
+    padding-block:2px;
+  }
+  /* Only headings for the whole view get the title role. Card values,
+     subsections, table headers and cells keep their existing size roles. */
+  .wrap > #view-area[data-active-view] :is(.h3-section,.hist-view-title),
+  .wrap > #view-area[data-active-view="merge"] .tbl-head h3 {
+    font-size:var(--type-title);font-weight:700;line-height:1.25;
+  }
+}
