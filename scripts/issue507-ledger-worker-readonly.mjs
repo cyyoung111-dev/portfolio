@@ -86,13 +86,17 @@ export function summarizeDiagnostics(payload,dates) {
     throw new Error('ISSUE507_DIAGNOSTIC_MISSING');
   return out.sort((a,b)=>a.date.localeCompare(b.date));
 }
-export function summarizeEvidence(automation,diagnostics){
+function assertAutomationEvidence(automation){
   if(!automation||automation.mode!=='READ_ONLY'
     ||!['9.237','9.238','9.239','9.240','9.241','9.242','9.243','9.244',
-      '9.255','9.256','9.257','9.258','9.273','9.274','9.281','9.282','9.283','9.284','9.285'].includes(automation.gasVersion)
+      '9.255','9.256','9.257','9.258','9.273','9.274','9.281','9.282','9.283','9.284','9.285','9.319'].includes(automation.gasVersion)
     ||typeof automation.triggerReady!=='boolean'
-    ||!Array.isArray(automation.triggerMissing)
-    ||!Array.isArray(diagnostics)||diagnostics.length!==8)
+    ||!Array.isArray(automation.triggerMissing))
+    throw new Error('ISSUE507_AUTOMATION_SCHEMA');
+}
+export function summarizeEvidence(automation,diagnostics){
+  assertAutomationEvidence(automation);
+  if(!Array.isArray(diagnostics)||diagnostics.length!==8)
     throw new Error('ISSUE507_AUTOMATION_SCHEMA');
   const byDate=Object.fromEntries(diagnostics.map(x=>[x.date,x]));
   if(EARLY.concat(REGRESSION).some(date=>!byDate[date]))
@@ -164,6 +168,8 @@ export async function runReadonly({url,token,fetchImpl=fetch}){
   if(typeof token!=='string'||!token.trim())throw new Error('ISSUE507_TOKEN_MISSING');
   // runBackfillStatus independently enforces unauthorized-token rejection.
   const automation=await runBackfillStatus({url:endpoint,token,fetchImpl});
+  // Stop before scanning any historical dates if the runtime contract is unknown.
+  assertAutomationEvidence(automation);
   const payloads=[];
   for(const dates of [EARLY,REGRESSION]){
     const response=await request(endpoint,token,dates,fetchImpl);
@@ -224,7 +230,7 @@ export async function selfTest(){
       phase:'DATE_DIAGNOSTIC',processed:0,deferred:0,
       blockedDate:'2025-12-31',sourceCheck:''}},evidence);
   assert.equal(phased.workerLastPhase,'DATE_DIAGNOSTIC');
-  for(const gasVersion of ['9.255','9.256','9.257','9.258','9.273','9.274','9.281','9.282','9.283','9.284','9.285']) {
+  for(const gasVersion of ['9.255','9.256','9.257','9.258','9.273','9.274','9.281','9.282','9.283','9.284','9.285','9.319']) {
     const current=summarizeEvidence({...a,gasVersion,
       tradeSnapshotWorkerLastResult:{status:'RUNNING',
         at:'2026-10-19T11:07:00.000Z',runStartedAt:'2026-10-19T11:02:23.565Z',
@@ -268,6 +274,46 @@ export async function selfTest(){
     assert.ok(caught,'failed dependency must fail the real read-only entry point');
     assert.equal(safeReadonlyFailureCode(caught),expected);
   }
+  const trigger=Object.fromEntries([
+    ...['hasClose','hasWatchdog','hasBackfill','hasHistoricalBackfill','hasMidnightBackfill',
+      'hasIntegrityChange','hasClean','hasMortgage','hasMorningBackfill','hasIntegrityEdit','hasLedgerRebuild']
+      .map(key=>[key,true]),
+    ...['closeCount','watchdogCount','backfillCount','historicalBackfillCount',
+      'midnightBackfillCount','morningBackfillCount'].map(key=>[key,1]),
+    ...['Close','Watchdog','Backfill','HistoricalBackfill','MidnightBackfill','MorningBackfill']
+      .map(key=>['hasDuplicate'+key+'Triggers',false]),
+    ['hasLegacySplitTriggers',false]
+  ]);
+  for(const gasVersion of ['9.319','9.999']){
+    const actions=[];
+    const mock=async(_url,{body})=>{
+      const action=body.get('action');actions.push(action);
+      assert.ok(['getAutomationStatus','diagnoseSnapshotIntegrityRange'].includes(action));
+      const json=()=>{
+        if(body.get('accessToken')!=='fixture')return {status:'error',message:'인증 실패'};
+        if(action==='getAutomationStatus')return {status:'ok',gasVersion,automation:{
+          gasVersion,trigger,pendingKrxCloseDates:[],pendingTradeSnapshotRebuildFrom:'2026-01-01',
+          tradeLedgerWriteUnverified:false,tradeSnapshotDeferredCount:0,overallStatus:'INCOMPLETE',
+          tradeSnapshotWorkerTriggerAudit:{scope:'CURRENT_USER',visibleCount:1,clockCount:1,
+            nonClockCount:0,unknownCount:0}}};
+        const checkedDates=body.get('dates').split(',');
+        return {status:'ok',checkedDates,diagnostics:checkedDates.map(date=>sample(date,'VALID',39))};
+      };
+      return {ok:true,json};
+    };
+    const input={url:'https://script.google.com/macros/s/Fixture/exec',token:'fixture',fetchImpl:mock};
+    if(gasVersion==='9.319'){
+      const result=await runReadonly(input);
+      assert.equal(result.pendingTradeSnapshotRebuildFrom,'2026-01-01');
+      assert.equal(result.operationallyComplete,false);
+      assert.deepEqual(actions,['getAutomationStatus','getAutomationStatus',
+        'diagnoseSnapshotIntegrityRange','diagnoseSnapshotIntegrityRange']);
+    }else{
+      await assert.rejects(runReadonly(input),/ISSUE507_AUTOMATION_SCHEMA/);
+      assert.deepEqual(actions,['getAutomationStatus','getAutomationStatus'],
+        'unproven version must not start a historical range scan');
+    }
+  }
   for(const message of ['AUTOMATION_DIAG_PRIVATE_SECRET','ISSUE507_PRIVATE_SECRET',
     'AUTOMATION_DIAG_NON_JSON PRIVATE_ACCOUNT','private account 123'])
     assert.equal(safeReadonlyFailureCode(new Error(message)),'ISSUE507_UNKNOWN_FAILURE');
@@ -284,7 +330,7 @@ export async function selfTest(){
       diagnostics:rows},EARLY),error=>safeReadonlyFailureCode(error)===code,
       'actual dynamically constructed schema errors must remain classifiable');
   }
-  return{mode:'LOCAL_CONTRACT_TEST',result:'PASS',cases:34};
+  return{mode:'LOCAL_CONTRACT_TEST',result:'PASS',cases:36};
 }
 if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){
   try{

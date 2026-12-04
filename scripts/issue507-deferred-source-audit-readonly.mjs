@@ -11,7 +11,7 @@ const DATE=/^\d{4}-\d{2}-\d{2}$/;
 const STATUS=new Set(['VALID','PARTIAL','MISMATCH','CONFLICT',
   'SOURCE_INCOMPLETE','NO_SNAPSHOT','PRICE_SUSPICIOUS']);
 const CHUNK_SIZE=6;
-const SUPPORTED_GAS_VERSION=new Set(['9.244','9.245','9.246','9.247','9.248','9.249','9.250','9.251','9.252','9.253','9.254','9.255','9.256','9.257','9.258','9.273','9.274','9.281','9.282','9.283','9.284','9.285']);
+const SUPPORTED_GAS_VERSION=new Set(['9.244','9.245','9.246','9.247','9.248','9.249','9.250','9.251','9.252','9.253','9.254','9.255','9.256','9.257','9.258','9.273','9.274','9.281','9.282','9.283','9.284','9.285','9.319']);
 const MAX_AUDIT_DATES=60;
 function day(s){
   if(typeof s!=='string'||!DATE.test(s))return false;
@@ -211,8 +211,8 @@ export async function selfTest(){
     'live audit must run only from approved main via explicit dispatch');
   const dates=['2025-12-31','2026-01-01','2026-01-02',
     '2026-01-05','2026-01-06','2026-01-07','2026-01-08'];
-  const snapshot=()=>({status:'ok',gasVersion:'9.244',automation:{
-    gasVersion:'9.244',tradeSnapshotDeferredDates:dates.slice(),
+  const snapshot=()=>({status:'ok',gasVersion:'9.319',automation:{
+    gasVersion:'9.319',tradeSnapshotDeferredDates:dates.slice(),
     tradeSnapshotDeferredCount:dates.length,
     tradeSnapshotDeferredOldestDate:dates[0],tradeSnapshotDeferredCursor:'2026-01-01',
     pendingTradeSnapshotRebuildFrom:'2026-01-09'}});
@@ -294,7 +294,10 @@ export async function selfTest(){
     /ISSUE507_DEFERRED_DATES_SCHEMA/);
   const changed=snapshot();changed.automation.tradeSnapshotDeferredDates.pop();
   assert.throws(()=>validateInventory(changed),/INVENTORY_SCHEMA/);
-  assert.throws(()=>validateInventory({...snapshot(),gasVersion:'9.243'}),/INVENTORY_SCHEMA/);
+  for(const gasVersion of ['9.243','9.999']){
+    const unknown=snapshot();unknown.gasVersion=unknown.automation.gasVersion=gasVersion;
+    assert.throws(()=>validateInventory(unknown),/INVENTORY_SCHEMA/);
+  }
   const prior=snapshot();
   prior.gasVersion='9.252';prior.automation.gasVersion='9.252';
   assert.doesNotThrow(()=>validateInventory(prior),
