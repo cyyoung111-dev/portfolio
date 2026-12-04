@@ -618,5 +618,5 @@ function changeSelectedTradesAcct() {
     typeof getAccountId==='function'
       ?{...t,accountId:getAccountId(newAcct)}:t));
   _commitTrades();
-  showToast(`${proposal.changed}건을 로컬에 반영했습니다 · 서버 저장 확인 중`, 'ok');
+  showToast(`${proposal.changed}건 화면 반영 · 서버 저장 확인 중`, 'info');
 }

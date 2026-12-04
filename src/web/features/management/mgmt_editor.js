@@ -1432,7 +1432,7 @@ async function _syncManualPricesToGsheet(gasSaveTargets, gasDate) {
       if (d && d.status === 'ok') {
         if (d.snapshotWarning) showToast('가격은 저장됐지만 스냅샷 갱신 실패: ' + d.snapshotWarning, 'warn', 8000);
         _editorHistoryCache.clear();
-        if (typeof showToast === 'function') showToast(`☁️ GAS 동기화 완료 (${gasSaveTargets.length}건)`, 'ok');
+        if (typeof showToast === 'function') showToast(`☁️ 가격 서버 저장 확인 (${gasSaveTargets.length}건)`, 'ok');
         return;
       }
       console.info('[batchSaveManualPrices] 배치 응답 없음 → 건별 저장으로 전환');
@@ -1464,7 +1464,7 @@ async function _syncManualPricesToGsheet(gasSaveTargets, gasDate) {
     showToast(`⚠️ GAS 저장 실패 ${gasFailedCount}건${sample ? ' (' + sample + (gasFailedKeys.length > 3 ? ' 외' : '') + ')' : ''}`, 'warn');
   } else if (typeof showToast === 'function') {
     _editorHistoryCache.clear();
-    showToast(`☁️ GAS 동기화 완료 (${gasSaveTargets.length}건)`, 'ok');
+    showToast(`☁️ 가격 서버 저장 확인 (${gasSaveTargets.length}건)`, 'ok');
   }
 }
 
@@ -1508,6 +1508,7 @@ async function applyPrices() {
     }
   });
 
+  const priceSaveStatus = gasSaveTargets.length && GSHEET_API_URL ? '서버 저장 확인 중' : '서버 미연동';
   // GAS 저장은 백그라운드로 진행합니다.
   // 로컬 저장/화면 반영을 먼저 끝내 기존처럼 빠르게 저장 버튼이 응답하도록 합니다.
   if (gasSaveTargets.length > 0 && GSHEET_API_URL) {
@@ -1518,7 +1519,7 @@ async function applyPrices() {
   recomputeRows();
   lastUpdated = dateStr;
   const _lbl = $el('price-updated-label');
-  if (_lbl) setStatusLabel(`✅ 업데이트 완료 · <span class="c-gold">${lastUpdated}</span> · ${updatedCount}개 종목 반영`, 'ok');
+  if (_lbl) setStatusLabel(`${updatedCount}개 종목 화면 반영 · <span class="c-gold">${lastUpdated}</span>`, 'idle');
 
   const fetchedDate = $el('quickDateInput')?.value || '';
   const todayStr = _kstTodayStr(); // ★ KST 기준 오늘 날짜
@@ -1527,19 +1528,19 @@ async function applyPrices() {
 
   saveHoldings();
 
-  // ★ 저장 완료 피드백 — 버튼·본문에 표시 후 1.5초 뒤 닫힘
+  // ★ 화면 반영 피드백 — 버튼·본문에 표시 후 1.5초 뒤 닫힘
   const applyBtn = $el('pe-panel-price-footer')
                 || $el('priceEditor')?.querySelector('.btn-apply-prices');
   if (applyBtn) {
     applyBtn.disabled = true;
-    applyBtn.innerHTML = `✅ 저장 완료 (${updatedCount}개)`;
-    applyBtn.style.background = 'var(--green)';
+    applyBtn.innerHTML = `화면 반영 (${updatedCount}개)`;
+    applyBtn.style.background = 'var(--s3)';
   }
   const body = $el('editorBody');
   if (body) {
     const done = document.createElement('div');
-    done.style.cssText = 'text-align:center;padding:18px 0 8px;font-size:.82rem;color:var(--green-lt);font-weight:600';
-    done.innerHTML = `✅ ${updatedCount}개 종목 현재가가 저장되었습니다.<br><span style="font-size:.70rem;color:var(--muted)">${_escapeHtml(dateStr)} ${_escapeHtml(timeStr)} 기준 · GAS 동기화는 백그라운드 진행</span>`;
+    done.style.cssText = 'text-align:center;padding:18px 0 8px;font-size:.82rem;color:var(--text);font-weight:600';
+    done.innerHTML = `${updatedCount}개 종목 현재가를 화면에 반영했습니다.<br><span style="font-size:.70rem;color:var(--muted)">${_escapeHtml(dateStr)} ${_escapeHtml(timeStr)} 기준 · ${priceSaveStatus}</span>`;
     body.prepend(done);
   }
   _applyPricesRunning = false;

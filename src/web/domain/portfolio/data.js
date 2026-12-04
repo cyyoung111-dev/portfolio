@@ -1664,7 +1664,7 @@ async function _retryPendingExplicitEmptyTradeSync(options) {
       }
 
       if (!options?.quiet && typeof showToast === 'function') {
-        showToast('새 거래 원격 동기화가 완료되지 않았습니다. 다시 저장해 주세요.', 'warn', 7000);
+        showToast('새 거래의 서버 저장이 확인되지 않았습니다. 같은 거래를 다시 입력하기 전에 마지막 서버 저장 결과를 확인해 주세요.', 'warn', 7000);
       }
       return false;
     };

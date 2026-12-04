@@ -171,7 +171,7 @@ assert.match(settings, /const explicitAuthoritativePull = options\?\.forcePortfo
   '실제 empty pending 성공에서만 메모리 빈 원장을 적용하고 stale preflight 재적용을 막음');
 assert.match(settings, /if \(applyForcedPortfolioRestore\) \{[\s\S]*if \(!tradesLoaded \|\| !holdingsLoaded\) return false[\s\S]*rawTrades\.length = 0[\s\S]*else \{[\s\S]*rawHoldings\.length = 0[\s\S]*saveHoldings\(\{ skipGsheet: true \}\)/,
   '강제 원격 복원은 정상 빈 거래·보유 배열도 적용해 이전 로컬 데이터를 제거');
-assert.match(tabSync, /tabId === 'trades'[\s\S]*loadSettings\(undefined, \{ forcePortfolioRestore: true \}\)[\s\S]*원격 복원/,
+assert.match(tabSync, /tabId === 'trades'[\s\S]*loadSettings\(undefined, \{ forcePortfolioRestore: true \}\)[\s\S]*서버 원장 반영 확인/,
   '거래 탭 재동기화는 로컬 업로드가 아니라 원격 거래·보유 authoritative pull');
 assert.doesNotMatch(tabSync, /tabId === 'trades' && rawTrades\.length === 0/,
   '로컬 거래 존재 여부로 거래 재동기화 방향을 바꾸지 않음');
@@ -500,12 +500,12 @@ assert.match(tradesView, /deletedFrom[\s\S]*allowEmptyTradeSync: before > 0 && r
   '마지막 거래 삭제 시 삭제된 거래의 최초 날짜를 재시도 영향 시작일로 보존');
 assert.match(html, /settings_sync\.js\?v=20261204-3/,'거래동기화 자산 캐시 버전 갱신');
 assert.match(html, /domain\/portfolio\/data\.js\?v=\d{8}-\d+/,'거래 저장 로직 캐시 버전 갱신');
-assert.match(html, /views\/views_trades\.js\?v=20261118-7/,'거래 삭제 로직 캐시 버전 갱신');
+assert.match(html, /views\/views_trades\.js\?v=20261204-5/,'거래 삭제 로직 캐시 버전 갱신');
 assert.match(html, /features\/settings\/settings\.js\?v=20261118-11/,'부트스트랩 재시도 로직 캐시 버전 갱신');
-assert.match(html, /features\/settings\/settings_tabsync\.js\?v=20261118-8/,'거래 탭 원격 재동기화 로직 캐시 버전 갱신');
+assert.match(html, /features\/settings\/settings_tabsync\.js\?v=20261204-5/,'거래 탭 원격 재동기화 로직 캐시 버전 갱신');
 assert.match(html, /features\/settings\/settings_net\.js\?v=20261115-1/,'연결 generation 로직 캐시 버전 갱신');
 assert.match(html, /features\/settings\/settings_fetch\.js\?v=\d{8}-\d+/,'현재가 연결 격리 로직 캐시 버전 갱신');
-assert.match(html, /features\/management\/mgmt_editor\.js\?v=20261203-2/,'편집기 연결별 캐시 로직 버전 갱신');
+assert.match(html, /features\/management\/mgmt_editor\.js\?v=20261204-5/,'편집기 연결별 캐시 로직 버전 갱신');
 assert.match(gas, /handleSyncTrades\(params\.data, params\.rebuildFrom \|\| '', params\.explicitEmpty === '1'\)/,
   'GAS syncTrades가 명시적 빈 원장 재시도 컨텍스트를 전달');
 assert.match(gas, /TRADE_SNAPSHOT_REBUILD_PENDING_KEY[\s\S]*function _readPendingTradeSnapshotRebuild[\s\S]*function _setPendingTradeSnapshotRebuild/,

@@ -121,12 +121,12 @@ const divEnd=divStatusSource.indexOf('  <!-- ── 수량 0 숨김',divStart);
 assert(divStart>=0&&divEnd>divStart,'dividend panel not found');
 const divStatusMarkup=vm.runInNewContext('\x60'+divStatusSource.slice(divStart,divEnd)+'\x60',{
  _dividendLinkState:{state:'idle',message:'자동 연동 대기 중'},GSHEET_API_URL:'fixture',
- _escapeHtml:String,_tabSyncText:()=>({text:'GAS 데이터 다시 받기: 최근 성공'}),
+ _escapeHtml:String,_tabSyncText:()=>({text:'서버 저장본 불러오기: 최근 성공'}),
  dividendUpdatedLabel:'2026.11.18 09:30',publicKeySaved:true,publicKeyLabel:'공공데이터 키 저장됨'
 });
 const syncSource=readView('features/settings/settings_tabsync.js');
-const syncMarkup=vm.runInNewContext(renderer(syncSource,'renderTabSyncPanel')+'\nrenderTabSyncPanel("asset");',{
- GSHEET_API_URL:'fixture',_tabSyncText:()=>({text:'재동기화: 최근 실패 · 테스트',color:'var(--red-lt)'})
+const syncMarkup=vm.runInNewContext(renderer(syncSource,'_tabSyncLabels')+'\n'+renderer(syncSource,'renderTabSyncPanel')+'\nrenderTabSyncPanel("asset");',{
+ GSHEET_API_URL:'fixture',_tabSyncText:()=>({text:'부동산 설정 서버에 저장: 최근 실패 · 테스트',color:'var(--red-lt)'})
 });
 const feedbackFunctions='let _dividendLinkState={};const GSHEET_API_URL="fixture";'+renderer(readView('features/dividend/mgmt_div.js'),'_setDividendLinkState')+
  renderer(readView('views/views_history_state.js'),'_setHistoryStatus')+';function _historySnapshotGapHtml(){return ""}';
