@@ -60,6 +60,18 @@ export async function readGas9298ReleaseProof({readState,readHash,readVersionGat
     await delay(3000);
     continue;
    }
+   // Emit the final blocked evidence from the reads already performed. Do not
+   // add another GET, extend the wait, or downgrade a blocked proof.
+   if(candidateVersion==='9.320'&&Array.isArray(e?.writerOwnerEvidence)
+     &&['GAS9295_READONLY_WRITER_ACTIVE','GAS9298_LEDGER_VERSION_UNVERIFIED_ACTIVE_WRITER',
+       'GAS9298_LEDGER_VERSION_UNVERIFIED_RETIREMENT_STATE'].includes(e?.message)){
+    try{reportWriterWait({kind:'GAS9320_WRITER_BLOCKED_READONLY',stage:
+      e.message==='GAS9295_READONLY_WRITER_ACTIVE'?'INITIAL_GATE':'FINAL_GATE',
+      reason:e.message,mode,attempt,readOnlyRecheckUsed:writerWaited,
+      activeCount:e.activeCount,owners:e.writerOwnerEvidence,
+      processActivityVerified:false,clearAuthorized:false,financeWrites:0,gasDeployments:0});}
+    catch{/* logging cannot replace or weaken the original safety error */}
+   }
    if(e?.readTransport)reportWriterWait({kind:'GAS_RELEASE_READ_TRANSPORT_BLOCKER',...e.readTransport,
      financeWrites:0,gasDeployments:0});
    if(!retryable.has(e?.message)||attempt===3)throw e;
@@ -80,7 +92,16 @@ export function assertReleaseVersionGateAfterHash(response,expectedVersion){
  if(g?.mode!=='OPEN')gateFail('MODE');
  if(!Number.isSafeInteger(g.activeCount)||g.activeCount<0||g.activeCount>24)gateFail('ACTIVE_COUNT_INVALID');
  if(g.repairAuthorized!==false)gateFail('REPAIR_STATE');
- if(g.timeoutRetirementCandidates!==0)gateFail('RETIREMENT_STATE');
+ if(g.timeoutRetirementCandidates!==0){
+  // Preserve the existing error precedence. Attach sanitized data only if
+  // the retirement count and owner list passed their independent bounds.
+  if(g.activeCount>0&&Array.isArray(g.activeOwners)&&g.activeOwners.length===g.activeCount
+    &&Number.isSafeInteger(g.timeoutRetirementCandidates)&&g.timeoutRetirementCandidates>0
+    &&g.timeoutRetirementCandidates<=g.activeCount){
+   throw Object.assign(Error('GAS9298_LEDGER_VERSION_UNVERIFIED_RETIREMENT_STATE'),activeOwnerWaitEvidence(g));
+  }
+  gateFail('RETIREMENT_STATE');
+ }
  if(!Array.isArray(g.activeOwners)||g.activeOwners.length!==g.activeCount)gateFail('OWNER_STATE');
  if(g.activeCount!==0){
   const err=Object.assign(Error('GAS9298_LEDGER_VERSION_UNVERIFIED_ACTIVE_WRITER'),activeOwnerWaitEvidence(g));
