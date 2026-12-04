@@ -308,7 +308,7 @@ const domestic=[
 ];
 const dailyMsg=formatClose(day,rows,[],domestic);
 assert.match(dailyMsg,/배경\(관측\): KOSPI −4\.54%.*KOSDAQ −3\.99%.*직접 원인 미확인/);
-assert.match(dailyMsg,/다음 장\(조건부\):.*약세 지속 가능.*재평가/);
+assert.match(dailyMsg,/오늘 밤 미국장\(조건부\):.*선물 비교가 제한돼 방향 판단 보류/);
 assert.match(dailyMsg,/KOSPI: 5,668.26.*FDR 참고/);
 assert.match(dailyMsg,/KOSDAQ: 723.15.*2026-10-30/);
 assert.match(dailyMsg,/KOSPI 200: 890.07/);

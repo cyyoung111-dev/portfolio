@@ -125,11 +125,12 @@ const liveFutures=[
  id,label,symbol,value,asOf:new Date(date+'T16:57:00+09:00').toISOString(),
  source:'YAHOO_DELAYED_FUTURES_REFERENCE'
 }));
-const sentiment={score:28.5,rating:'fear',weekAgo:41.5,
+const sentiment={score:28.5,rating:'fear',previousClose:30,weekAgo:41.5,
  observedAt:new Date(date+'T15:10:00+09:00').toISOString(),source:'CNN_FEAR_GREED'};
 const stress=formatClose(date,nh,secondary,domestic,stocks,macros,
  markets,liveFutures,closeClock,rates,vk,sentiment,financial,turnover);
 assert.match(stress,/확보 4\/4/);
+assert.match(stress,/전일 30\.0 → -1\.5p \(-5\.00%\)/);
 assert.match(stress,/삼성전자·SK하이닉스 정량 지표/);
 assert.match(stress,/참고 PBR 1\.50배/);
 assert.match(stress,/PBR 2\.00배/);
@@ -142,8 +143,8 @@ console.log('BRIEFING_DENSE_FINANCIAL_PRIORITY_PASS morning='
  +' close='+closingWith.length+'/'+closingWithout.length
  +' SEC9+DART2+concise_metrics=VERIFIED');
 for(const [raw,mode,sections] of [
- [morningWith,'morning',['미국 주요 3지수','오늘의 결론','개장 선행지표','미국 기술주·반도체','전일 한국장','위험·금리']],
- [stress,'close',['미국 주요 3지수','국내 마감 평가','국내 시장','글로벌 참고 지표','장후 글로벌 반응']]
+ [morningWith,'morning',['오늘의 결론','배경(관측):','투자판단:','미국 주요 3지수','개장 선행지표','미국 기술주·반도체','전일 한국장','위험·금리']],
+ [stress,'close',['국내 마감 평가','배경(관측):','오늘 밤 미국장(조건부):','미국 주요 3지수','국내 시장','글로벌 참고 지표','장후 글로벌 반응']]
 ]){
  const output=compactBriefingForDelivery(raw,{mode});
  let prior=-1;

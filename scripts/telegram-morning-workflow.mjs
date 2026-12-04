@@ -1,3 +1,5 @@
+import {briefingEditorialStatus} from './briefing-market-context.mjs';
+import {compactBriefingForDelivery} from './briefing-message-compact.mjs';
 import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {scheduledWindow,lateTestWindow,runTelegramMorning,sendTelegram,fetchNightReference} from './telegram-morning-briefing.mjs';
@@ -231,9 +233,12 @@ export async function deliverPrepared(payload,{now=()=>new Date(),token,chatId,a
   console.log(JSON.stringify({kind:'MORNING_FINANCIAL_SENT_AUDIT',
     date:window.date,...auditSentFinancialEvidence(payload.message,
       expectedMorningDate('SPX',window.date))}));
+  const sentText=lateTest?payload.message:compactBriefingForDelivery(payload.message,{mode:'morning'});
+  console.log(JSON.stringify({kind:'BRIEFING_EDITORIAL_SENT',briefing:'morning',
+    date:window.date,...briefingEditorialStatus(sentText)}));
   // Diagnostic only after Telegram send confirmation; no score or payload log.
   console.log(JSON.stringify({kind:'CNN_FEAR_GREED_DELIVERY',briefing:'morning',
-    date:window.date,status:fearGreedDisplayStatus(payload.message)}));
+    date:window.date,status:fearGreedDisplayStatus(sentText)}));
   return {status:'SENT',date:window.date};
 }
 // A delayed downstream workflow is not proof a morning message was sent.

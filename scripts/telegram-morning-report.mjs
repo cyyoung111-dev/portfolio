@@ -1,3 +1,4 @@
+import {formatVixMovement} from './briefing-market-movement.mjs';
 import {morningMarketContext} from './briefing-market-context.mjs';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
 import {usSessionStatus} from './us-market-session-calendar.mjs';
@@ -153,7 +154,7 @@ function entry(map,id,options={}){
   else if(id==='COPPER')unit=' USD/lb';
   else if(id==='BTC')unit=' USD';
   const v=amount.toLocaleString('en-US',{maximumFractionDigits:id==='UST10Y'?3:2});
-  const change=formatDatedMarketMovement(r,id);
+  const change=id==='VIX'?formatVixMovement(r):formatDatedMarketMovement(r,id);
   const reference=r.source==='NH_INDEX_DAILY'||r.source==='NH_REGULAR_CLOSE'?'':
     r.referenceOnly===true&&r.source==='Yahoo Finance 일봉'&&['SPX','NASDAQ','NDX'].includes(id)?' · Yahoo 일봉 대체':
     r.source==='KRX_OFFICIAL'?' · KRX':r.source==='MARKET_MASTER'?' · 자료원장 참고':
@@ -230,9 +231,14 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
     ||formatK200PriorNightChange(verifiedK200PriorNightChange(reference,options.priorNightReference,{date}));
   const editorial=morningMarketContext({sessionDate:expectedMorningDate('SPX',date,options.now||null),
     spx:evidence(map,'SPX'),sox:evidence(map,'SOX'),vix:evidence(map,'VIX'),fx:evidence(map,'USDKRW'),
-    fxDate:expectedMorningDate('USDKRW',date,options.now||null)});
+    fxDate:expectedMorningDate('USDKRW',date,options.now||null),
+    btc:evidence(map,'BTC'),btcDate:expectedMorningDate('BTC',date,options.now||null),
+    yield10:map.get('^TNX'),yieldDate:expectedMorningDate('UST10Y',date,options.now||null),
+    wti:evidence(map,'WTI'),wtiDate:expectedMorningDate('WTI',date,options.now||null),
+    gold:evidence(map,'GOLD'),goldDate:expectedMorningDate('GOLD',date,options.now||null)});
   const lines=['[한국장 장전 종합 브리핑 | '+date+']','기준: 07:30 KST · 기준일별 종가 / 외부 참고값만 출처 표시 · ≈는 등락률 역산','',
-  '■ 1. 오늘의 결론 / 시장 국면',regime(map)+(fallbackCount?' · Yahoo 대체 일봉 포함':''),editorial.reason,'',
+  '■ 1. 오늘의 결론 / 시장 국면',regime(map)+(fallbackCount?' · Yahoo 대체 일봉 포함':''),editorial.reason,
+  '■ 10. 오늘의 시나리오 (조건부, 확률 미산정)',editorial.outlook,'',
   '■ 4. 코스피200 야간선물 (06:00)',
   reference && Number.isFinite(reference.value) && reference.value>0
     ?'코스피200 야간선물: '+reference.value.toFixed(2)+'pt [06:00 확인 · '+reference.tradingDate+'] · 마지막 체결값, 거래소 정산가 아님'
@@ -255,8 +261,6 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
   '■ 6. 원자재 / 가상자산',
   ...['WTI','BRENT','GOLD','COPPER','BTC'].map(id=>entry(map,id,options)),'',
   ...morningAiMarketLens(map,date,options?.now||null,options?.financialEvidence||null),
-  '■ 10. 오늘의 시나리오 (조건부, 확률 미산정)',
-  editorial.outlook,'',
   '■ QC: 기준 거래일과 일치한 일봉 '+verifiedDisplayed+'/'+MORNING_SERIES.length
    +' · 야간선물 '+(reference?'확보':'미확보'),
   ...(fallbackCount?['미국 NH 지수 '+['SPX','NASDAQ','NDX'].filter(id=>map.get(MORNING_SERIES.find(x=>x.id===id).symbol)?.source==='NH_INDEX_DAILY').length+'/3 · Yahoo 대체 '+fallbackCount+'/3']:[]),
@@ -277,7 +281,7 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
    &&options.financialEvidence.usSessionDate===expectedMorningDate('SPX',date)
     ?fitAiFinancialEvidenceForBudget(options.financialEvidence,
       3900-lines.join('\n').length-2):[];
-  const evidenceIndex=lines.indexOf('■ 10. 오늘의 시나리오 (조건부, 확률 미산정)');
+  const evidenceIndex=lines.findIndex(line=>line.startsWith('■ QC:'));
   if(financialLines.length&&evidenceIndex>=0
    &&lines.join('\n').length+financialLines.join('\n').length+2<=3900)
     lines.splice(evidenceIndex,0,...financialLines,'');
@@ -346,12 +350,8 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
     }
   }
   let message=lines.join('\n');
-  // Preserve VERIFIED supplemental market readings before generic commentary.
-  // These notes are interpretations/disclaimers, not missing source values.
+  // The top editorial and verified prices are not budget-cut candidates.
   const lowerPriorityNotes=[
-    /^■ 10\. 오늘의 시나리오 /,
-    /^투자판단:/,
-    /^배경(?:\(관측\))?:/,
     /^• 실수요: 빅테크 CAPEX/,
     /^일봉은 각 항목 \[날짜\] 기준/
   ];
