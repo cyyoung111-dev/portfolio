@@ -2255,7 +2255,7 @@ for (const failure of [
   assert.equal(calls.length,failure.count,failure.stage+': stop after failed step');
   assert.equal(vm.runInContext('TAB_SYNC_STATUS.stocks.state',x.ctx),'fail',
     failure.stage+': incomplete workbook must not display success');
-  assert.deepEqual(toasts,[['재동기화 실패','error']]);
+  assert.deepEqual(toasts,[['종목·보유 동기화 미확인','error']]);
 }
 // Codex #912: a verified all-sold portfolio has legitimate empty holdings,
 // but its remaining historical trade ledger still needs Snapshot sync.

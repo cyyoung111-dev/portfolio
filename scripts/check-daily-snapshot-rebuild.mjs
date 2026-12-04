@@ -171,7 +171,7 @@ assert.match(settings, /const explicitAuthoritativePull = options\?\.forcePortfo
   '실제 empty pending 성공에서만 메모리 빈 원장을 적용하고 stale preflight 재적용을 막음');
 assert.match(settings, /if \(applyForcedPortfolioRestore\) \{[\s\S]*if \(!tradesLoaded \|\| !holdingsLoaded\) return false[\s\S]*rawTrades\.length = 0[\s\S]*else \{[\s\S]*rawHoldings\.length = 0[\s\S]*saveHoldings\(\{ skipGsheet: true \}\)/,
   '강제 원격 복원은 정상 빈 거래·보유 배열도 적용해 이전 로컬 데이터를 제거');
-assert.match(tabSync, /tabId === 'trades'[\s\S]*loadSettings\(undefined, \{ forcePortfolioRestore: true \}\)[\s\S]*원격 복원/,
+assert.match(tabSync, /tabId === 'trades'[\s\S]*loadSettings\(undefined, \{ forcePortfolioRestore: true \}\)[\s\S]*서버 원장 반영 확인/,
   '거래 탭 재동기화는 로컬 업로드가 아니라 원격 거래·보유 authoritative pull');
 assert.doesNotMatch(tabSync, /tabId === 'trades' && rawTrades\.length === 0/,
   '로컬 거래 존재 여부로 거래 재동기화 방향을 바꾸지 않음');
