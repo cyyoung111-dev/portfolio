@@ -129,8 +129,8 @@ assert(tabDefs.includes("label:'계좌별'")&&tabBuilder.includes('vs.appendChil
 const navFixture=tabDefs+";let TAB_ORDER=TAB_DEFAULTS.map(t=>({...t}));let currentView='acct';const switchView=v=>{currentView=v;buildTabBar()};const saveTabOrder=()=>{};"+tabBuilder+";buildTabBar();";
 const toolbarFixtureScript='<script>const $el=id=>document.getElementById(id);const _escapeHtml=s=>String(s);'+statusSlice+setterSlice+navFixture+feedbackFunctions+'</'+'script>';
 const cases=[];
-for(const width of [1440,1366,1100,1024,768,390,320]){
- for(const unified of (width===1366||width===1100||width===1024?[true]:[true,false])){
+for(const width of [1440,1366,1280,1100,1024,980,768,390,320]){
+ for(const unified of ([1366,1280,1100,1024,980].includes(width)?[true]:[true,false])){
   cases.push({width,unified,html:documentWithStyles(unified).replace('</body>',toolbarFixtureScript+'</body>')});
  }
 }
@@ -161,8 +161,9 @@ function auditControlRoles(d,c) {
   const command=d.querySelector('.plan-subtab');
   const controls=[...fixture.querySelectorAll('button'),...settings.querySelectorAll('.settings-tab,.settings-dialog__footer button')];
   const style=g(command),min=32;
+  const desktop=e=>c.width>=981&&host.contains(e)&&!e.closest('.col-filter-dropdown');
   const insideCompact=e=>c.width<=600&&host.contains(e);
-  const expectedHeight=e=>insideCompact(e)?32:e.matches('.f-btn,.f-btn-sm,.plan-subtab,.div-month-filter button,.settings-tab')?30:e.matches('.btn-purple-sm,.btn-amber,.btn-apply')?36:32;
+  const expectedHeight=e=>insideCompact(e)?32:desktop(e)?30:e.matches('.f-btn,.f-btn-sm,.plan-subtab,.div-month-filter button,.settings-tab')?30:e.matches('.btn-purple-sm,.btn-amber,.btn-apply')?36:32;
   for(const e of controls){
    const cs=g(e);
    const font=insideCompact(e)?parseFloat(g(d.getElementById('btn-asset-summary-more')).fontSize):size;
@@ -173,7 +174,7 @@ function auditControlRoles(d,c) {
   }
   for(const e of [d.querySelector('#histRangeSelect'),d.querySelector('#histStartMonth'),fixture.querySelector('.cfd-search'),editor.querySelector('#re-name')]){
    const cs=g(e);
-   if(Math.abs(parseFloat(cs.fontSize)-(size+2))>.01||parseFloat(cs.borderRadius)!==8||parseFloat(cs.minHeight)<min)
+   if(Math.abs(parseFloat(cs.fontSize)-(size+2))>.01||parseFloat(cs.borderRadius)!==8||parseFloat(cs.minHeight)<(desktop(e)&&e.closest('.hist-controls')?30:min))
     failures.push({role:e.id||e.className,size,font:cs.fontSize,radius:cs.borderRadius,min:cs.minHeight});
   }
   for(const e of status.querySelectorAll('.price-status-primary,.price-lookup-summary-title,.price-lookup-detail,.price-status-chip')){
@@ -181,7 +182,7 @@ function auditControlRoles(d,c) {
    if(Math.abs(parseFloat(cs.fontSize)-size)>.01)failures.push({role:e.className,size,font:cs.fontSize});
   }
   for(const e of [d.querySelector('#histRangeSelect'),d.querySelector('#histStartMonth'),d.querySelector('#btn-history-query')]){
-   const cs=g(e),h=insideCompact(e)&&e.tagName==='BUTTON'?32:36;
+   const cs=g(e),h=desktop(e)?30:insideCompact(e)&&e.tagName==='BUTTON'?32:36;
    if(parseFloat(cs.height)!==h||parseFloat(cs.minHeight)!==h)
     failures.push({role:e.id,size,height:cs.height,min:cs.minHeight});
   }
@@ -390,6 +391,13 @@ function auditStableToolbar(d,c) {
   const nav=navEl.getBoundingClientRect();
   const navButtons=[...d.querySelectorAll(compact?'.mobile-view-primary [data-mobile-view]':'#viewSwitcher .vs-btn')];
   const first=navButtons[0]?.getBoundingClientRect();
+  if(c.width>=981){
+   for(const b of [...navButtons,...d.querySelectorAll('#toolbar-utilities .toolbar-btn')]){
+    const st=w.getComputedStyle(b);
+    if(Math.abs(b.getBoundingClientRect().height-36)>.5||parseFloat(st.borderRadius)!==8)
+     failures.push({size,role:'unified desktop menu',label:b.id||b.textContent,height:b.getBoundingClientRect().height,radius:st.borderRadius});
+   }
+  }
   const managementEl=d.querySelector('.toolbar-btn-group');
   const groups=[...managementEl.querySelectorAll('.toolbar-section')];
   const expectedGroups=[['btn-trigger-import','btn-export-data','btn-open-reset-dialog'],['fixed-btn-stocks','fixed-btn-gsheet','btn-open-tab-settings']];
@@ -444,7 +452,7 @@ function auditCompactDetails(d,c,acctMarkup,planMarkup) {
    check(Boolean(active&&idle&&parseFloat(w.getComputedStyle(active,'::before').borderBlockEndWidth)>=2&&
      w.getComputedStyle(idle,'::before').content==='none'),{size,role:'mobile account filter selection remains visible'});
   }
-  check(buttons.length===11&&rects.every(b=>Math.abs(b.height-(c.width<=600?32:44))<=1&&Math.abs(b.y-rects[0].y)<=1),{size,role:'account height/row',heights:rects.map(b=>b.height)});
+  check(buttons.length===11&&rects.every(b=>Math.abs(b.height-(c.width<=600?32:c.width>=981?30:44))<=1&&Math.abs(b.y-rects[0].y)<=1),{size,role:'account height/row',heights:rects.map(b=>b.height)});
   for(const b of buttons){
    const r=b.getBoundingClientRect();
    check([...b.children].every(e=>{const z=e.getBoundingClientRect();return z.top>=r.top&&z.bottom<=r.bottom+1&&e.scrollWidth<=e.clientWidth+1}),{size,role:'account label fit',account:b.getAttribute('aria-label')});
@@ -481,6 +489,7 @@ function auditViewMatrix(d,c,fixtures,dialogs,divStatus,syncPanel) {
  const assertFont=(e,size,role,view)=>{if(!e||!closeTo(parseFloat(style(e).fontSize),size))errors.push({view,role,expected:size,actual:e?style(e).fontSize:null})};
  const assertButton=(e,size,h,role,view)=>{if(!e){errors.push({view,role,missing:true});return}const b=style(e);const compact=c.width<=600&&host.contains(e);
   if(compact){size=parseFloat(style(d.getElementById('btn-asset-summary-more')).fontSize);h=32}
+  else if(c.width>=981&&host.contains(e))h=30;
   if(!closeTo(parseFloat(b.fontSize),size)||!closeTo(parseFloat(b.minHeight),h)||!closeTo(parseFloat(b.borderRadius),8))errors.push({view,role,size,height:h,actual:[b.fontSize,b.minHeight,b.borderRadius]});};
  const sample={
   sector:['.sector-hdr h4','.sector-hdr .sval'],trades:['.trade-stat-value'],tradegroup:['.tg-name'],
@@ -499,7 +508,21 @@ function auditViewMatrix(d,c,fixtures,dialogs,divStatus,syncPanel) {
    // All visible financial table header/cells follow caption/body; a nested
    // badge or secondary text may intentionally retain its own caption role.
    for(const e of f.querySelectorAll('table th,table td'))if(visible(e))assertFont(e,e.tagName==='TH'?size:size+2,e.tagName,view);
-   for(const e of f.querySelectorAll('.h3-card,.h3-section,.section-title,.card-title,.tbl-head h3'))if(visible(e))assertFont(e,size+2,'section heading',view);
+   for(const e of f.querySelectorAll('.h3-card,.h3-section,.section-title,.card-title,.tbl-head h3'))if(visible(e)) {
+    const mainTitle=c.width>=981&&(e.matches('.h3-section')||view==='merge'&&e.matches('.tbl-head h3'));
+    assertFont(e,size+(mainTitle?4:2),'section heading',view);
+   }
+   if(c.width>=981){
+    for(const e of f.querySelectorAll('button,summary,label.btn-amber-outline')){
+     if(!visible(e)||e.matches('.btn-link,.btn-link-blue,.btn-close-icon,.editor-close,.btn-move-icon,.price-status-chip,[role="switch"]')||
+        e.closest('.editor-overlay,.settings-overlay,[role="dialog"],.col-filter-dropdown'))continue;
+     const b=style(e),r=e.getBoundingClientRect();
+     if(!closeTo(r.height,30)||!closeTo(parseFloat(b.fontSize),size)||e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1)
+      errors.push({view,size,role:'compact desktop command',label:e.id||e.textContent.trim(),height:r.height,font:b.fontSize,scroll:[e.clientWidth,e.scrollWidth,e.clientHeight,e.scrollHeight]});
+    }
+    for(const e of f.querySelectorAll('.acct-filter-name,.acct-filter-type'))if(visible(e)&&e.scrollWidth>e.clientWidth+1)
+     errors.push({view,size,role:'desktop account label fit',label:e.textContent});
+   }
    if(view==='trades'){
     assertButton(f.querySelector('[data-trade-action="bulk"]'),size,36,'bulk entry',view);
     assertButton(f.querySelector('[data-trade-action="add-sell"]'),size,32,'sell',view);
@@ -523,11 +546,11 @@ function auditViewMatrix(d,c,fixtures,dialogs,divStatus,syncPanel) {
       errors.push({view,size,role:'visible compact button',label:e.id||e.textContent.trim(),font:style(e).fontSize,
         height:r.height,scroll:[e.clientWidth,e.scrollWidth,e.clientHeight,e.scrollHeight],inset:[p.top,p.bottom]});
     }
-    if(view==='trades'){
-     const [bulk,buy,sell]=['bulk','add-buy','add-sell'].map(action=>f.querySelector('[data-trade-action="'+action+'"]'));
-     if(new Set([bulk,buy,sell].map(e=>style(e).color)).size!==3)
-      errors.push({view,size,role:'bulk, buy and sell remain visually distinct'});
-    }
+   }
+   if(view==='trades'&&(c.width<=600||c.width>=981)){
+    const [bulk,buy,sell]=['bulk','add-buy','add-sell'].map(action=>f.querySelector('[data-trade-action="'+action+'"]'));
+    if(new Set([bulk,buy,sell].map(e=>style(e).color)).size!==3)
+     errors.push({view,size,role:'bulk, buy and sell remain visually distinct'});
    }
   }
   views.push({view,ok:errors.length===viewErrors});
@@ -622,8 +645,14 @@ function auditPhoneTypography(d,c,themes) {
  const html=d.documentElement,w=d.defaultView,host=d.getElementById('view-area');
  const label=d.getElementById('price-updated-label');
  const prior=[html.dataset.themeMode,html.dataset.uiFontSize,html.getAttribute('style'),host.innerHTML,host.dataset.activeView,label.innerHTML];
- const sheet=d.styleSheets[0],ruleIndex=sheet.cssRules.length-1,phoneRule=sheet.cssRules[ruleIndex].cssText;
- if(!phoneRule.includes('calc(var(--type-caption) - 1px)'))return {ok:false,reason:'missing phone typography'};
+ const sheet=d.styleSheets[0];
+ const cssRules=[...sheet.cssRules];
+ const ruleIndex=cssRules.findIndex(rule=>rule.conditionText?.replaceAll(' ','')==='(max-width:600px)'&&
+   rule.cssText.includes('calc(var(--type-caption) - 1px)')&&rule.cssText.includes('.price-status-note:not(.is-info)'));
+ if(ruleIndex<0)return {ok:false,reason:'missing phone typography'};
+ const phoneRule=cssRules[ruleIndex].cssText;
+ const desktopIndex=cssRules.findIndex(rule=>rule.cssText.includes('--desktop-inline-height: 30px'));
+ if(desktopIndex<0)return {ok:false,reason:'missing desktop density'};
  host.dataset.activeView='acct';
  host.innerHTML='<div class="acct-filter-controls"><div class="acct-filter-group"></div><div class="acct-type-filter-group"></div></div><div class="tbl-wrap"><table><tbody><tr><td>테스트 종목</td></tr></tbody></table></div>';
  label.innerHTML='<div class="price-status-note">↩ 요청일 2026.12.03 데이터 없음 · 2026.12.02 사용</div>';
@@ -642,6 +671,14 @@ function auditPhoneTypography(d,c,themes) {
   for(const size of [undefined,'8','12']){
    if(size)html.dataset.uiFontSize=size;else delete html.dataset.uiFontSize;
    const after=measure();
+   if(c.width<=980){
+    const css=sheet.cssRules[desktopIndex].cssText;
+    sheet.deleteRule(desktopIndex);
+    const untouched=measure();
+    sheet.insertRule(css,desktopIndex);
+    if(JSON.stringify(untouched)!==JSON.stringify(after))
+     failures.push({theme,size,role:'desktop density must not affect mobile/tablet'});
+   }
    sheet.deleteRule(ruleIndex);
    const before=measure();
    sheet.insertRule(phoneRule,ruleIndex);
