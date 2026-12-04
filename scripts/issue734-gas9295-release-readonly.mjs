@@ -55,8 +55,20 @@ export function activeOwnerWaitEvidence(g){
  const known=new Set(['doGet','doPost','runDailyPortfolioClose1900','runDailyFundValuations',
   'runPortfolioCloseWatchdog2030','runPendingTradeSnapshotRebuild','runPortfolioHistoricalBackfill2240',
   'runDeferredFundAfterPortfolioCloseFailure','refreshEtfDividends']);
- return {activeCount:g.activeCount,
-  writerClasses:[...new Set(g.activeOwners.map(o=>known.has(o?.functionName)?o.functionName:'OTHER'))].sort(),
+ // Only fixed classifications and bounded minutes are eligible for logs. These
+ // are registry observations, never proof that a writer is running or safe to clear.
+ const writerOwnerEvidence=g.activeOwners.map(o=>{
+  const ageMinutes=Number.isSafeInteger(o?.ageMinutes)&&o.ageMinutes>=0&&o.ageMinutes<=525600
+    ? o.ageMinutes:null;
+  const terminalReceiptPresent=typeof o?.terminalReceiptPresent==='boolean'?o.terminalReceiptPresent:null;
+  const state=terminalReceiptPresent===true?'TERMINAL_RECEIPT_RECORDED'
+    :terminalReceiptPresent===null||ageMinutes===null?'EVIDENCE_INCOMPLETE'
+    :ageMinutes<6?'RECENT_WITHOUT_RECEIPT':'AGED_WITHOUT_RECEIPT';
+  return {writerClass:known.has(o?.functionName)?o.functionName:'OTHER',
+    ageMinutes,terminalReceiptPresent,state};
+ });
+ return {activeCount:g.activeCount,writerOwnerEvidence,
+  writerClasses:[...new Set(writerOwnerEvidence.map(o=>o.writerClass))].sort(),
   readonlyWaitSafe:g.timeoutRetirementCandidates===0&&g.activeOwners.every(o=>o&&typeof o.functionName==='string'
    &&Number.isSafeInteger(o.ageMinutes)&&o.ageMinutes>=0&&o.ageMinutes<6
    &&o.terminalReceiptPresent===false&&o.retirementEligible===false)};
