@@ -74,3 +74,12 @@
 .div-usd-panel details { margin-top: 7px; font-size: var(--type-caption); }
 .div-usd-panel summary { cursor: pointer; color: var(--cyan); }
 .div-usd-row { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; padding: 5px 0; border-top: 1px solid var(--border); }
+
+/* Match the existing compact desktop disclosure controls; mobile stays compact. */
+@media (min-width: 981px) {
+  .div-usd-panel details > summary {
+    box-sizing: border-box;
+    min-height: 30px;
+    line-height: 30px;
+  }
+}
