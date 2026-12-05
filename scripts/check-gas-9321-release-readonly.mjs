@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {assess9321ReadOnly,assert9321Dispatch,bind9321RuntimeRead,resolve9321Endpoint} from './gas-9321-release-readonly.mjs';
+import {assessGas9295ReleaseState} from './issue734-gas9295-release-readonly.mjs';
 const repo='cyyoung111-dev/portfolio';
 const dispatch={GITHUB_REPOSITORY:repo,GITHUB_REF:'refs/heads/main',
  GITHUB_WORKFLOW_REF:repo+'/.github/workflows/gas-9321-release-readonly.yml@refs/heads/main',
@@ -131,4 +132,71 @@ const owner={activeCount:1,writerOwnerEvidence:[{writerClass:'runPendingTradeSna
  assert.equal(result.checked.snapshotQueueObserved.rebuildFrom,null);
  assert.equal(result.checked.snapshotQueueObserved.deferredCount,null);cases++;
 }
+// Reproduce both routes that previously collapsed the answer to one label.
+const ledger={status:'ok',tradeLedgerProtocolVersion:2,trades:[{id:'tr_fixture0001'}],ledgerRevision:'a'.repeat(64)};
+const readGateShape={...gate,writerGate:{...gate.writerGate,expiredUnconfirmedCount:0}};
+const idleWriter={activeCount:0,owners:[],currentExecutionProven:false};
+for(const [state,why,expectedReasons,start,counts] of [
+ [{...status,pendingTradeSnapshotRebuildFrom:'2026-01-22',pendingCount:2},'AUTOMATION_OR_QUEUE_UNVERIFIED',
+  ['SNAPSHOT_REBUILD_PENDING','PENDING_BACKFILL'],'2026-01-22',[0,2]],
+ [{...status,tradeSnapshotDeferredCount:2,pendingCount:1},'SNAPSHOT_QUEUE_PENDING',
+  ['SNAPSHOT_DEFERRED_PENDING','PENDING_BACKFILL'],null,[2,1]],
+ [{...status,pendingTradeSnapshotRebuildFrom:'2026-02-30',pendingCount:900},'AUTOMATION_OR_QUEUE_UNVERIFIED',
+  ['SNAPSHOT_REBUILD_CURSOR_UNVERIFIED','PENDING_COUNT_UNVERIFIED'],null,[0,null]],
+ [{...status,mode:'SENSITIVE_STRING',pendingTradeSnapshotRebuildFrom:'2026-01-22',pendingCount:2},'AUTOMATION_OR_QUEUE_UNVERIFIED',
+  ['MODE_NOT_READ_ONLY','SNAPSHOT_REBUILD_PENDING','PENDING_BACKFILL'],null,[null,null]]
+]){
+ const calls=[];
+ const checked=await assess9321ReadOnly({
+  readMetadata:async()=>{calls.push('metadata');return metadata;},
+  readRuntime:async({reportBlockedAutomation})=>{
+   calls.push('runtime');return assessGas9295ReleaseState({ledger,gate:readGateShape,status:state,expectedVersion:'9.319',reportBlockedAutomation});
+  },
+  readStatus:async()=>{calls.push('status');throw Error('must not fetch again');},
+  readGate:async()=>{calls.push('gate');throw Error('must not fetch again');}
+ });
+ assert.equal(checked.status,'BLOCKED');assert.equal(checked.reason,why);
+ assert.equal(checked.diagnosticStage,'RUNTIME_INITIAL');
+ assert.equal(checked.writerObservationStage,'RUNTIME_INITIAL');
+ assert.deepEqual(checked.snapshotQueueObserved,{rebuildFrom:start,deferredCount:counts[0],pendingCount:counts[1],reasons:expectedReasons});
+ assert.deepEqual(checked.writerGateObserved,idleWriter);
+ assert.deepEqual(calls,['metadata','runtime']);assert.equal(checked.releaseReady,false);
+ assert(!JSON.stringify(checked).includes('SENSITIVE_STRING'));cases++;
+}
+{
+ const x=await fixture({s:{...status,pendingTradeSnapshotRebuildFrom:'2026-01-22',pendingCount:2,triggerReady:false,
+  privateOwner:'SENSITIVE_STRING'}});
+ assert.equal(x.checked.reason,'AUTOMATION_OR_QUEUE_UNVERIFIED');
+ assert.equal(x.checked.diagnosticStage,'AUTOMATION_RECHECK');assert.equal(x.checked.writerObservationStage,'RUNTIME_INITIAL');
+ assert.deepEqual(x.checked.snapshotQueueObserved,{rebuildFrom:'2026-01-22',deferredCount:0,pendingCount:2,
+  reasons:['TRIGGER_NOT_READY','SNAPSHOT_REBUILD_PENDING','PENDING_BACKFILL']});
+ assert.deepEqual(x.checked.writerGateObserved,idleWriter);
+ assert.deepEqual(x.calls,['metadata','runtime','metadata','status']);cases++;
+}
+{
+ const x=await fixture({s:{...status,mode:'SENSITIVE_STRING',pendingTradeSnapshotRebuildFrom:'2026-01-22',pendingCount:2}});
+ assert.equal(x.checked.reason,'AUTOMATION_OR_QUEUE_UNVERIFIED');
+ assert.deepEqual(x.checked.snapshotQueueObserved,{rebuildFrom:null,deferredCount:null,pendingCount:null,
+  reasons:['MODE_NOT_READ_ONLY','SNAPSHOT_REBUILD_PENDING','PENDING_BACKFILL']});cases++;
+}
+{
+ const x=await fixture({s:{...status,overallStatus:'SENSITIVE_STRING',tradeSnapshotWorkerRuntimeAssessment:'STALE_RUNNING_TIMEOUT_SUSPECTED',
+  close:{stage:'FUND_PENDING',fundState:'IN_PROGRESS',owner:'SENSITIVE_STRING'}}});
+ assert.equal(x.checked.reason,'CLOSE_OR_WORKER_UNVERIFIED');assert.equal(x.checked.diagnosticStage,'AUTOMATION_RECHECK');
+ assert.deepEqual(x.checked.closeStateObserved,{overallStatus:'UNKNOWN',closeStage:'FUND_PENDING',fundState:'IN_PROGRESS',
+  workerAssessment:'STALE_RUNNING_TIMEOUT_SUSPECTED'});
+ assert.deepEqual(x.checked.writerGateObserved,idleWriter);
+ assert.deepEqual(x.calls,['metadata','runtime','metadata','status']);cases++;
+}
+{
+ const x=await fixture({g:{...gate,writerGate:{...gate.writerGate,activeCount:1,activeOwners:[{token:'SENSITIVE_STRING'}]}}});
+ assert.equal(x.checked.reason,'WRITER_ACTIVE');assert.equal(x.checked.diagnosticStage,'WRITER_GATE_RECHECK');
+ assert.equal(x.checked.writerObservationStage,'WRITER_GATE_RECHECK');
+ assert.equal(x.checked.writerGateObserved.activeCount,1);
+ assert.equal(x.checked.writerGateObserved.currentExecutionProven,false);
+ assert.deepEqual(x.calls,green.calls);cases++;
+}
+assert.throws(()=>assessGas9295ReleaseState({ledger,gate:readGateShape,
+ status:{...status,pendingTradeSnapshotRebuildFrom:'2026-01-22'},expectedVersion:'9.319',
+ reportBlockedAutomation(){throw Error('diagnostic failed');}}),/GAS9295_READONLY_AUTOMATION_STATUS_UNVERIFIED/);cases++;
 console.log(JSON.stringify({cases,productionCalls:0,writes:0,publishAuthorized:false}));

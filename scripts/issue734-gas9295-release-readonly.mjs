@@ -137,13 +137,23 @@ export function assessGas9295ReleaseState({ledger,gate,status,
  }
  if(requireIdle&&g.timeoutRetirementCandidates!==0)fail('WRITER_RECONCILIATION_PENDING');
  const {reasons,pendingSince}=classifyReleaseAutomationStatus(status);
- if(reasons.length) {
-   reportBlockedAutomation({kind:'GAS_RELEASE_AUTOMATION_STATUS_BLOCKER_READONLY',
-    version:expectedVersion,reasons,pendingSince,financeWrites:0,gasDeployments:0,releaseAuthorized:false});
-   fail('AUTOMATION_STATUS_UNVERIFIED');
+ const pendingFinancial=requireIdle&&(status.tradeSnapshotDeferredCount!==0||status.pendingCount!==0);
+ if(reasons.length||(expectedVersion==='9.319'&&pendingFinancial)) {
+   const existing={kind:'GAS_RELEASE_AUTOMATION_STATUS_BLOCKER_READONLY',
+    version:expectedVersion,reasons,pendingSince,financeWrites:0,gasDeployments:0,releaseAuthorized:false};
+   if(expectedVersion==='9.319'){
+    Object.assign(existing,{
+     reasons:[...reasons,...(goodInt(status.tradeSnapshotDeferredCount,600)&&status.tradeSnapshotDeferredCount>0?['SNAPSHOT_DEFERRED_PENDING']:[]),
+      ...(goodInt(status.pendingCount,600)&&status.pendingCount>0?['PENDING_BACKFILL']:[])],
+     initialWriterCount:g.activeCount,readOnlyModeVerified:status.mode==='READ_ONLY',
+     deferredCount:goodInt(status.tradeSnapshotDeferredCount,600)?status.tradeSnapshotDeferredCount:null,
+     pendingCount:goodInt(status.pendingCount,600)?status.pendingCount:null
+    });
+   }
+   try{reportBlockedAutomation(existing);}catch{/* Diagnostics never affect the guard. */}
  }
- if(requireIdle&&(status.tradeSnapshotDeferredCount!==0
-    ||status.pendingCount!==0))fail('PENDING_FINANCIAL_RECOVERY');
+ if(reasons.length)fail('AUTOMATION_STATUS_UNVERIFIED');
+ if(pendingFinancial)fail('PENDING_FINANCIAL_RECOVERY');
  if(requireIdle&&(status.close.stage==='PRICE'
     ||status.close.stage==='FUND'
     ||status.close.stage==='FUND_PENDING'
