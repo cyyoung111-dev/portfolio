@@ -53,11 +53,16 @@ const status={mode:'READ_ONLY',gasVersion:'9.319',gasVersionReady:true,triggerRe
  close:{stage:'COMPLETE',fundState:'DONE'},tradeSnapshotWorkerRuntimeAssessment:'NOT_RUNNING'};
 const gate={status:'ok',gasVersion:'9.319',writerGate:{mode:'OPEN',activeCount:0,activeOwners:[],repairAuthorized:false,
  timeoutRetirementCandidates:0}};
-async function fixture({m1=metadata,m2=metadata,r=runtime,s=status,g=gate,error=null,expire=false}={}){
+async function fixture({m1=metadata,m2=metadata,r=runtime,s=status,g=gate,error=null,expire=false,queueRow=null,writerData=null}={}){
  const calls=[];let now=1000;
  const checked=await assess9321ReadOnly({clock:()=>now,readMetadata:async()=>{
   calls.push('metadata');if(calls.length===1&&expire)now+=120001;return calls.length===1?m1:m2;
- },readRuntime:async()=>{calls.push('runtime');if(error)throw Error(error);return r;},
+ },readRuntime:async({reportBlockedAutomation})=>{
+  calls.push('runtime');
+  if(queueRow)reportBlockedAutomation(queueRow);
+  if(error)throw Object.assign(Error(error),writerData);
+  return r;
+ },
  readStatus:async()=>{calls.push('status');return s;},readGate:async()=>{calls.push('gate');return g;}});
  assert.equal(checked.publishAuthorized,false);assert.equal(checked.activationAuthorized,false);
  assert.equal(checked.releaseReady,false);assert.equal(checked.financeWrites,0);assert.equal(checked.gasWrites,0);
@@ -89,5 +94,41 @@ for(const [opts,reason,last] of [
  const x=await fixture(opts);
  assert.equal(x.checked.status,'BLOCKED');assert.equal(x.checked.reason,reason);
  assert.equal(x.calls.at(-1),last);cases++;
+}
+const secondary={kind:'GAS_RELEASE_AUTOMATION_STATUS_SECONDARY_READONLY',version:'9.319',
+ reasons:['SNAPSHOT_REBUILD_PENDING','SNAPSHOT_DEFERRED_PENDING'],pendingSince:'2026-01-07',
+ deferredCount:3,pendingCount:0,raw:'SENSITIVE_STRING'};
+const owner={activeCount:1,writerOwnerEvidence:[{writerClass:'runPendingTradeSnapshotRebuild',
+ ageMinutes:12,terminalReceiptPresent:false,state:'AGED_WITHOUT_RECEIPT',token:'SENSITIVE_STRING'}]};
+{
+ const result=await fixture({queueRow:secondary,error:'GAS9295_READONLY_WRITER_ACTIVE',writerData:owner});
+ assert.equal(result.checked.reason,'WRITER_ACTIVE');
+ assert.deepEqual(result.checked.snapshotQueueObserved,{rebuildFrom:'2026-01-07',deferredCount:3,pendingCount:0,reasons:secondary.reasons});
+ assert.deepEqual(result.checked.writerGateObserved,{activeCount:1,owners:[{writerClass:'runPendingTradeSnapshotRebuild',
+ ageMinutes:12,terminalReceiptPresent:false,state:'AGED_WITHOUT_RECEIPT'}],currentExecutionProven:false});
+ assert.deepEqual(result.calls,['metadata','runtime']);cases++;
+}
+{
+ const result=await fixture({queueRow:{...secondary,pendingSince:null,reasons:[],deferredCount:0},
+  error:'GAS9321_NO_READ_RETRY'});
+ assert.equal(result.checked.reason,'READ_INCOMPLETE_NO_RETRY');
+ assert.deepEqual(result.checked.snapshotQueueObserved,{rebuildFrom:null,deferredCount:0,pendingCount:0,reasons:[]});
+ assert(!Object.hasOwn(result.checked,'writerGateObserved'));cases++;
+}
+{
+ const result=await fixture({queueRow:{...secondary,reasons:['SENSITIVE_STRING']},
+  error:'GAS9295_READONLY_WRITER_ACTIVE',writerData:{...owner,writerOwnerEvidence:[{
+   writerClass:'SENSITIVE_STRING',ageMinutes:2e7,terminalReceiptPresent:'SENSITIVE_STRING',state:'SENSITIVE_STRING'
+  }]}});
+ assert(!Object.hasOwn(result.checked,'snapshotQueueObserved'));
+ assert.deepEqual(result.checked.writerGateObserved.owners,[{
+  writerClass:'OTHER',ageMinutes:null,terminalReceiptPresent:null,state:'EVIDENCE_INCOMPLETE'
+ }]);cases++;
+}
+{
+ const result=await fixture({queueRow:{...secondary,pendingSince:'2026-02-30',deferredCount:601},
+  error:'GAS9295_READONLY_WRITER_ACTIVE'});
+ assert.equal(result.checked.snapshotQueueObserved.rebuildFrom,null);
+ assert.equal(result.checked.snapshotQueueObserved.deferredCount,null);cases++;
 }
 console.log(JSON.stringify({cases,productionCalls:0,writes:0,publishAuthorized:false}));
