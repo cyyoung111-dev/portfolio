@@ -5,8 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import {spawnSync} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
+import {setTimeout as sleep} from 'node:timers/promises';
 
 const root=path.resolve('src/web');
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
@@ -119,7 +120,8 @@ const divStatusSource=readView('views/views_div_asset.js');
 const divStart=divStatusSource.indexOf('  <!-- ── 배당 자동 연동 + 수동 갱신 ── -->');
 const divEnd=divStatusSource.indexOf('  <!-- ── 수량 0 숨김',divStart);
 assert(divStart>=0&&divEnd>divStart,'dividend panel not found');
-const divStatusMarkup=vm.runInNewContext('\x60'+divStatusSource.slice(divStart,divEnd)+'\x60',{
+const divStatusMarkup=vm.runInNewContext(renderer(divStatusSource,'_renderUsdDividendSection')+'\n\x60'+divStatusSource.slice(divStart,divEnd)+'\x60',{
+ usdDivRows:[{name:'시험 미국ETF',taxCode:'VOO',annualDiv:6,actualDiv:2.5,receivedDiv:2.5,netReceivedDiv:2.12,netReceivedCount:1,withheldTaxDiv:0.38,withheldTaxCount:1}],
  _dividendLinkState:{state:'idle',message:'자동 연동 대기 중'},GSHEET_API_URL:'fixture',
  _escapeHtml:String,_tabSyncText:()=>({text:'서버 저장본 불러오기: 최근 성공'}),
  dividendUpdatedLabel:'2026.11.18 09:30',publicKeySaved:true,publicKeyLabel:'공공데이터 키 저장됨'
@@ -862,10 +864,81 @@ function auditExternalConnection(d,c,connected,themes) {
 const themeSource=fs.readFileSync(path.join(root,'shared/theme.js'),'utf8');
 const warningThemes=vm.runInNewContext(themeSource.split('const THEME_STORAGE_KEY')[0]+'\nTHEMES');
 
+// The virtual-time DOM dump can finish without waiting for all nested frames.
+// Read the actual page state through Chrome's local pipe; a pending render
+// is never a pass. Keep the original assertions and viewport matrix.
+async function readBrowserReport(bin, url, profile) {
+ const proc=spawn(bin,['--headless=new','--no-sandbox','--disable-gpu',
+  '--disable-background-networking','--disable-dev-shm-usage',
+  '--host-resolver-rules=MAP * ~NOTFOUND','--remote-debugging-pipe',
+  '--user-data-dir='+profile,'about:blank'],
+  {stdio:['ignore','ignore','pipe','pipe','pipe']});
+ const requests=new Map();
+ let id=0, buffer='', stderr='', state;
+ const finished=new Promise(resolve=>{
+  proc.once('error',error=>resolve({error}));
+  proc.once('close',(code,signal)=>resolve({code,signal}));
+ });
+ const rejectPending=err=>{
+  for(const req of requests.values())req.reject(err);
+  requests.clear();
+ };
+ const pipes=proc.stdio;
+ for(const pipe of [pipes[3],pipes[4]])pipe.on('error',rejectPending);
+ void finished.then(result=>rejectPending(result.error??Error('Chrome exited: '+JSON.stringify(result))));
+ pipes[2].setEncoding('utf8').on('data',chunk=>{stderr=(stderr+chunk).slice(-1600);});
+ pipes[4].setEncoding('utf8').on('data',chunk=>{
+  buffer+=chunk;
+  let end;
+  while((end=buffer.indexOf('\0'))!==-1){
+   const msg=JSON.parse(buffer.slice(0,end));
+   buffer=buffer.slice(end+1);
+   const req=requests.get(msg.id);
+   if(!req)continue;
+   requests.delete(msg.id);
+   if(msg.error)req.reject(Error(req.method+': '+msg.error.message));
+   else req.resolve(msg.result);
+  }
+ });
+ const call=(method,params={},sessionId)=>new Promise((resolve,reject)=>{
+  const callId=++id;
+  requests.set(callId,{resolve,reject,method});
+  pipes[3].write(JSON.stringify({id:callId,method,params,sessionId})+'\0');
+ });
+ const deadline=setTimeout(()=>proc.kill('SIGKILL'),35000);
+ try{
+  const {targetId}=await call('Target.createTarget',{url:'about:blank'});
+  const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
+  const nav=await call('Page.navigate',{url},sessionId);
+  assert.equal(nav.errorText,undefined,'Could not open the isolated layout fixture');
+  const end=Date.now()+25000;
+  while(Date.now()<end){
+   const {result,exceptionDetails}=await call('Runtime.evaluate',{
+    expression:'({result:document.getElementById("result")?.textContent, progress:window.__layoutProgress, errors:window.__layoutErrors})',
+    returnByValue:true
+   },sessionId);
+   assert(!exceptionDetails,exceptionDetails?.text);
+   state=result?.value;
+   if(state?.errors?.length)throw Error('Layout fixture error: '+state.errors.join('; '));
+   if(state?.result&&state.result!=='PENDING')return JSON.parse(state.result);
+   await sleep(100);
+  }
+  throw Error('Layout fixture timed out: '+JSON.stringify(state));
+ }catch(error){
+  throw Error(error.message+'; progress='+JSON.stringify(state?.progress)+'; Chrome stderr='+stderr,{cause:error});
+ }finally{
+  clearTimeout(deadline);
+  if(proc.exitCode===null&&!proc.killed)proc.kill('SIGKILL');
+  await finished;
+ }
+}
+
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'portfolio-ui-browser-'));
 try{
  const htmlPath=path.join(dir,'check.html');
  const runner='<!DOCTYPE html><meta charset="utf-8"><pre id="result">PENDING</pre><script>'+
+ 'window.__layoutErrors=[];window.__layoutProgress={count:0,finished:[]};'+
+ 'window.addEventListener("error",e=>window.__layoutErrors.push(e.message));'+
  'const cases='+JSON.stringify(cases).replace(/</g,'\\u003c')+';'+
  'const auditControlRoles='+auditControlRoles.toString()+';'+
  'const auditExternalConnection='+auditExternalConnection.toString()+';const connectedGsheet='+JSON.stringify(connectedGsheet).replace(/</g,'\\u003c')+';'+
@@ -879,9 +952,9 @@ try{
  'const divStatusMarkup='+JSON.stringify(divStatusMarkup).replace(/</g,'\\u003c')+';const syncMarkup='+JSON.stringify(syncMarkup).replace(/</g,'\\u003c')+';'+
  'const wholeViewFixtures='+JSON.stringify(wholeViewFixtures).replace(/</g,'\\u003c')+';const dialogFixtures='+JSON.stringify(dialogFixtures).replace(/</g,'\\u003c')+';'+
  'const acctMarkup='+JSON.stringify(acctArea.innerHTML).replace(/</g,'\\u003c')+';const planMarkup='+JSON.stringify(planMarkup).replace(/</g,'\\u003c')+';'+
- 'const results=[]; let done=0;'+
+ 'const results=[]; let done=0;window.__layoutProgress.count=cases.length;'+
  'for(const c of cases){const f=document.createElement("iframe");f.style.cssText="width:"+c.width+"px;height:1100px;border:0";'+
- 'f.onload=()=>{try{const d=f.contentDocument;const icons=[...d.querySelectorAll("svg.ui-brand-icon,svg.ui-label-icon,svg.hist-query-icon")];'+
+ 'f.onload=()=>{f.onload=null;try{const d=f.contentDocument;const icons=[...d.querySelectorAll("svg.ui-brand-icon,svg.ui-label-icon,svg.hist-query-icon")];'+
  'const compact=c.unified&&c.width<=600;const boxes=icons.filter(e=>!compact||!e.closest("#sum-row-2")).map(e=>({w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height}));'+
  'const cards=[...d.querySelectorAll(".sum-row .sc")].map(e=>e.getBoundingClientRect().height);'+
  'const header=d.querySelector(".hdr").getBoundingClientRect().height;const title=d.querySelector(".hist-view-title").getBoundingClientRect().height;'+
@@ -896,21 +969,16 @@ try{
  'const ok=external.ok&&readability.ok&&phone.ok&&warning.ok&&feedback.ok&&matrix.ok&&detail.ok&&toolbar.ok&&controls.ok&&icons.length===9&&boxes.every(b=>b.w>=12&&b.w<=20&&b.h>=12&&b.h<=20)&&cards.length===6&&cards.every((h,i)=>(compact&&i>=4)?h===0:h>0&&h<=200)&&header<=120&&title<=60;'+
  'results.push({width:c.width,unified:c.unified,ok,boxes,maxCard:Math.max(...cards),header,title,controls,toolbar,detail,matrix,feedback,warning,phone,readability,external});'+
  '}catch(e){results.push({width:c.width,unified:c.unified,ok:false,error:String(e)});}'+
+ 'window.__layoutProgress.finished.push([c.width,c.unified]);'+
  'if(++done===cases.length)document.getElementById("result").textContent=JSON.stringify(results);};'+
  'f.srcdoc=c.html;document.body.appendChild(f);}</script>';
  fs.writeFileSync(htmlPath,runner);
  const candidates=[process.env.CHROME_BIN,'google-chrome','chromium','chromium-browser'].filter(Boolean);
  const bin=candidates.find(c=>spawnSync(c,['--version'],{encoding:'utf8'}).status===0);
  assert(bin,'CI requires a real Chromium browser; do not silently skip layout testing');
- const proc=spawnSync(bin,['--headless=new','--no-sandbox','--disable-gpu',
-  '--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND',
-  '--virtual-time-budget=6000','--dump-dom',pathToFileURL(htmlPath).href],
-  {encoding:'utf8',timeout:45000,maxBuffer:16*1024*1024});
- assert.equal(proc.status,0,proc.error?.message||String(proc.stderr).slice(-1000));
- const match=proc.stdout.match(/<pre id="result">([^<]+)<\/pre>/);
- assert(match&&match[1]!=='PENDING','browser result missing (not a successful check)');
- const report=JSON.parse(match[1].replaceAll('&quot;','"').replaceAll('&amp;','&'));
- assert.equal(report.length,cases.length);
+ const report=await readBrowserReport(bin,pathToFileURL(htmlPath).href,path.join(dir,'profile'));
+ const keys=entries=>entries.map(({width,unified})=>width+':'+unified).sort();
+ assert.deepEqual(keys(report),keys(cases),'Browser report must cover each viewport and CSS mode exactly once');
  assert(report.every(r=>r.ok),JSON.stringify(report.filter(r=>!r.ok)));
  console.log('UI_REAL_BROWSER_LAYOUT_PASS '+JSON.stringify(report.map(r=>({
    viewport:r.width,unifiedCss:r.unified,maxIcon:Math.max(...r.boxes.map(b=>Math.max(b.w,b.h))),
