@@ -11,7 +11,7 @@ assert.equal((source.match(/fetchFromGsheet\(getDateStr\(1\), \{ historyWindowSt
 const automatic=source.match(/async function autoLoadPrices\(\) \{[\s\S]*?\n\}/)?.[0];
 assert.ok(automatic);
 assert.doesNotMatch(automatic,/historyWindowStart/,'startup does not repeat the inner history request');
-assert.match(automatic,/fetchFromGsheet\(dateStr, \{ startupBudget: true \}\)/);
+assert.match(automatic,/fetchFromGsheet\(dateStr, \{ startupBudget: true, readEvidence \}\)/);
 assert.ok(source.includes("+'|h='")||source.includes("+ '|h='"),'window must change request identity');
 for(const stage of ['load.full-restore','load.full-prices','load.full-render','load.full-update']) assert.ok(source.includes(stage));
 const prices={
