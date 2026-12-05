@@ -10,7 +10,7 @@ assert.equal(built.manifest.mounted,false);
 assert.equal(built.manifest.deploymentAuthorized,false);
 assert.ok(built.candidate.startsWith(base+'\n'));
 assert.throws(()=>prepareSnapshotSplitGasAdapterReview({baseline:base+'\n'}),/exact 9.320/);
-assert.throws(()=>prepareSnapshotSplitGasAdapterReview({baseline:base,coordinator:'replaced'}),/exact #1547/);
+assert.throws(()=>prepareSnapshotSplitGasAdapterReview({baseline:base,coordinator:'replaced'}),/exact #1548/);
 const native=name=>base.match(new RegExp('^function '+name+'\\([^]*?^\\}','m'))?.[0]||assert.fail(name);
 const date='2026-01-07', next='2026-01-08', book='fixture-workbook';
 const ck='trade_snapshot_split_review_v1', permit='trade_snapshot_split_review_permit_v1', cursor='cursor';
@@ -25,12 +25,12 @@ function rig(){
  const writeCounts=()=>events.filter(x=>x==='write').length;
  class FakeDate extends Date{static now(){return time;}}
  const stored=()=>rows.slice(1).filter(r=>r[0]===date);
- const sheet={getLastRow:()=>rows.length,getLastColumn:()=>12,getRange:(r,c,n,w)=>({
+ const sheet={getLastRow:()=>o.sheetOverLimit?20002:rows.length,getLastColumn:()=>12,getRange:(r,c,n,w)=>({
    getValues:()=>rows.slice(r-1,r-1+n).map(x=>x.slice(c-1,c-1+w)),
    getFormulas:()=>Array.from({length:n},(_,i)=>Array.from({length:w},(_,j)=>o.formula&&r+i===2&&c+j===4?'=1':''))
    ,setValues:out=>{
     assert.equal(held,true);assert.equal(!!backup,true);assert.equal(r,2);assert.equal(n,1);
-    assert.equal(props.has(permit),false);
+    assert.equal(props.has(permit),false);assert.equal(JSON.parse(props.get(ck)).phase,'APPLYING');
     rows.splice(r-1,n,...cp(out));events.push('write');
    }
  })};
@@ -49,7 +49,7 @@ function rig(){
  _snapshotDateValues_:()=>cp(stored()),_snapshotIntegrityKey:r=>r[1],
  _snapshotComparableSignature:r=>JSON.stringify(r.slice(0,11)),
  _buildSnapshotRangeIndexes:(r,dates)=>{
-  assert.deepEqual([...dates],[date]);events.push('index');
+  assert.deepEqual([...dates],[date]);events.push('index');time+=o.indexMs??0;
   if(o.changeDuringIndex)input++; // external edit without a posted revision
   return r;
  },
@@ -63,7 +63,11 @@ function rig(){
  },
  _issue507AssertDrain_:()=>{events.push('drain');return {activeCount:o.gateBusy?1:0,proof:'ADMISSION_BARRIER_AND_COMPLETION_RECEIPTS'};},
  _backupSheetBeforeWrite:(_s,_sh,name,template)=>{
-   assert.equal(name,'snapshot');assert.equal(template,true);events.push('backup');backup={snapshot:cp(rows)};
+   assert.equal(name,'snapshot');assert.equal(template,true);
+   assert.equal(JSON.parse(props.get(ck)).phase,'PREPARED');
+   assert.equal(props.has(permit),true);events.push('backup');time+=o.backupMs??0;
+   if(o.backupInterrupted)throw Error('fixture backup interrupted before send');
+   backup={snapshot:cp(rows)};
    if(o.changeAfterBackup){input++;revision++;}
    return {name:'backup',signature:'fixture-signature',sourceSignature:o.backupDrift?'drift':'fixture-signature',copySignatureDrift:!!o.backupDrift};
  },
@@ -117,5 +121,21 @@ for(const mode of ['source','trade','cell','formula','indexMismatch','badSource'
  assert.equal(q.run().advanced,false);assert.equal(q.record().phase,'APPLYING');
  q.o.lostFlush=false;assert.equal(q.run().advanced,false);
  assert.equal(q.frontier(),date);assert.equal(q.record().phase,'APPLYING');cases++;
+}
+for(const fault of [
+ ['indexMs',211000,'WRITE_PRE_BACKUP_WINDOW_EXPIRED',false],
+ ['backupMs',235000,'WRITE_POST_BACKUP_WINDOW_EXPIRED',true],
+ ['sheetOverLimit',true,'SNAPSHOT_BACKUP_ROW_LIMIT',false],
+ ['backupInterrupted',true,'REVIEW_STEP_UNVERIFIED',true]
+]){
+ const [mode,value,reason,attemptedBackup]=fault,q=rig();
+ wait(q,'PREPARED_NEXT_INVOCATION');q.approve();q.o[mode]=value;
+ wait(q,reason);assert.equal(q.record().phase,'PREPARED');
+ assert.equal(q.props.has(permit),true,'no permit consumed by failed staging');
+ assert.equal(q.writes(),0);assert.equal(q.frontier(),date);
+ assert.equal(q.events.includes('backup'),attemptedBackup);
+ q.o[mode]=false;wait(q,'AWAIT_INDEPENDENT_READBACK');
+ assert.equal(q.writes(),1);assert.equal(q.frontier(),date);
+ assert.equal(q.run().status,'ADVANCED_ONE');assert.equal(q.frontier(),next);cases++;
 }
 console.log(JSON.stringify({nativeSnapshotSplitChecks:cases,existingDateScopedWriter:true,liveCalls:0,mounted:false}));

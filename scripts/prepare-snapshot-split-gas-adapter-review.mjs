@@ -10,7 +10,7 @@ const nativeAdapter=String.raw`
 // menu, release composer or runtime entry point is connected to this function.
 function _snapshotSplitGasAdapterReview_(ss) {
   var ckKey='trade_snapshot_split_review_v1', permitKey='trade_snapshot_split_review_permit_v1';
-  var begun=Date.now(), activeProof=null, preparationRead=null;
+  var begun=Date.now(), activeProof=null, preparationRead=null, stagedWrite=null;
   if(typeof _issue507GateInside_==='undefined'||_issue507GateInside_!==true)
     return {status:'PENDING',reason:'ADMITTED_MAINTENANCE_CONTEXT_REQUIRED',advanced:false};
   var props=PropertiesService.getScriptProperties();
@@ -152,7 +152,7 @@ function _snapshotSplitGasAdapterReview_(ss) {
       verifyTargetFormulas(date);
       return Object.assign(fence,{desired:desired,officialSourcesVerified:true,protectedRowsClear:true,noDuplicateKeys:true,noSourceErrors:true});
     },
-    verifyBackupAndApplyCas:function(l,date,state,plan){
+    stageWriteBeforeSend:function(l,date,state,plan){
       locked(l);
       var gate=_issue507AssertDrain_(), permit=parse(permitKey);
       var intent=hh([ss.getId(),date,state.ledgerHash,state.sourceHash,state.preimageHash,state.expectedHash]);
@@ -160,36 +160,53 @@ function _snapshotSplitGasAdapterReview_(ss) {
          !permit||permit.workbookId!==ss.getId()||permit.intent!==intent||permit.ownerEditingPaused!==true||
          !(permit.expiresAt>Date.now()+120000)||permit.expiresAt>Date.now()+900000||
          js(parse(ckKey))!==js(state)||_readPendingTradeSnapshotRebuild()?.from!==date)fail();
-      // Always re-read raw values independently before backup. The earlier
-      // read is for preparation only; it never authorizes the native write.
+      var tab=ss.getSheetByName(CONFIG.SHEET_SNAPSHOT);
+      if(!tab||tab.getLastColumn()!==12)fail();
+      if(tab.getLastRow()>20001)return {ready:false,reason:'SNAPSHOT_BACKUP_ROW_LIMIT'};
+      // Independently read authoritative values on both sides of the backup.
       var current=composite(l,date,state);
       if(current.ledgerHash!==state.ledgerHash||current.sourceHash!==state.sourceHash||
-         current.snapshotHash!==state.preimageHash||rowsDigest(plan.desired,date)!==state.expectedHash||
-         Date.now()-begun>=210000)fail();
+         current.snapshotHash!==state.preimageHash||rowsDigest(plan.desired,date)!==state.expectedHash)fail();
+      if(Date.now()-begun>=210000)return {ready:false,reason:'WRITE_PRE_BACKUP_WINDOW_EXPIRED'};
       verifyTargetFormulas(date);
-      if(Date.now()-begun>=210000)fail();
-      props.deleteProperty(permitKey);
-      if(props.getProperty(permitKey)!==null)fail();
-      var tab=ss.getSheetByName(CONFIG.SHEET_SNAPSHOT);
-      if(!tab||tab.getLastRow()>20001||tab.getLastColumn()!==12)fail();
+      if(Date.now()-begun>=210000)return {ready:false,reason:'WRITE_PRE_BACKUP_WINDOW_EXPIRED'};
+      if(tab.getLastRow()>20001)return {ready:false,reason:'SNAPSHOT_BACKUP_ROW_LIMIT'};
       var backup=_backupSnapshotBeforeWrite(ss,tab,true);
       if(!backup||!backup.name||!backup.signature||backup.signature!==backup.sourceSignature||
          backup.copySignatureDrift!==false||!ss.getSheetByName(backup.name)||
          _sheetContentSignature(ss.getSheetByName(backup.name))!==backup.signature)fail();
-      // Never reuse an earlier read across the backup boundary.
+      if(Date.now()-begun>=235000)return {ready:false,reason:'WRITE_POST_BACKUP_WINDOW_EXPIRED'};
       var afterBackup=composite(l,date,state);
       if(afterBackup.ledgerHash!==state.ledgerHash||afterBackup.sourceHash!==state.sourceHash||
-         afterBackup.snapshotHash!==state.preimageHash||Date.now()-begun>=235000)fail();
+         afterBackup.snapshotHash!==state.preimageHash)fail();
+      if(Date.now()-begun>=235000)return {ready:false,reason:'WRITE_POST_BACKUP_WINDOW_EXPIRED'};
       verifyTargetFormulas(date);
-      var existing=tab.getRange(2,1,tab.getLastRow()-1,12).getValues();
+      var rowCount=tab.getLastRow();
+      if(rowCount>20001)return {ready:false,reason:'SNAPSHOT_BACKUP_ROW_LIMIT'};
+      var existing=tab.getRange(2,1,rowCount-1,12).getValues();
       var sameDate=existing.filter(function(row){return _normalizeDate(row[0])===date;});
+      gate=_issue507AssertDrain_();
       if(rowsDigest(sameDate,date)!==state.preimageHash||
-        _issue507AssertDrain_()?.proof!=='ADMISSION_BARRIER_AND_COMPLETION_RECEIPTS'||
-        permit.expiresAt<=Date.now()+95000||Date.now()-begun>=235000)fail();
-      // Same pinned one-date writer, native preimage validation and
-      // compensation, without any backup cleanup. APPLYING is retained on
-      // any error; no RPC replay or blanket overwrite.
-      _writeSnapshotDateScoped_(ss,tab,date,existing,plan.desired,12);
+         !gate||gate.proof!=='ADMISSION_BARRIER_AND_COMPLETION_RECEIPTS'||gate.activeCount!==0||
+         js(parse(ckKey))!==js(state)||_readPendingTradeSnapshotRebuild()?.from!==date||
+         js(parse(permitKey))!==js(permit)||permit.expiresAt<=Date.now()+95000)fail();
+      if(Date.now()-begun>=235000)return {ready:false,reason:'WRITE_POST_BACKUP_WINDOW_EXPIRED'};
+      // Consume the capability only after complete staging. If the following
+      // journal cannot be confirmed, no write is sent and a new permit is needed.
+      props.deleteProperty(permitKey);
+      if(props.getProperty(permitKey)!==null)fail();
+      var receipt={ready:true,sendBefore:Math.min(begun+235000,permit.expiresAt-95000)};
+      stagedWrite={receipt:receipt,lock:l,date:date,applying:js(Object.assign({},state,{phase:'APPLYING'})),
+        tab:tab,existing:existing,desired:plan.desired};
+      return receipt;
+    },
+    sendStagedWriteCas:function(l,date,state,receipt){
+      var ready=stagedWrite;
+      stagedWrite=null;
+      if(!ready||ready.receipt!==receipt||ready.lock!==l||ready.date!==date||ready.applying!==js(state))fail();
+      // Immediately enter the native date-scoped writer. A lost reply retains
+      // APPLYING; only independent readback may advance, never replay a write.
+      _writeSnapshotDateScoped_(ss,ready.tab,date,ready.existing,ready.desired,12);
       _touchSnapshotIntegritySourceRevision({date:date});
     },
     readbackIndependent:function(l,date){
@@ -214,13 +231,13 @@ function _snapshotSplitGasAdapterReview_(ss) {
   return _reviewSnapshotSplitStepNative_({io:io,startedAt:begun});
 }
 `;
-const splitBlob='42196e0442eda7371a0386200198456ef35cbdc3';
+const splitBlob='4a0bcbcc9a922fa53df9fa86b7eaa6b8adb9504f';
 export function prepareSnapshotSplitGasAdapterReview({
  baseline=prepareTradeSnapshotRelease().candidate,
  coordinator=readFileSync(new URL('./review-snapshot-rebuild-split-step.mjs',import.meta.url),'utf8'),
 }={}){
  assert.equal(gitBlob(baseline),CANDIDATE_BLOB,'exact 9.320 source required');
- assert.equal(gitBlob(coordinator),splitBlob,'exact #1547 coordinator required');
+ assert.equal(gitBlob(coordinator),splitBlob,'exact #1548 coordinator required');
  for(const name of ['_issue507AssertDrain_','_backupSnapshotBeforeWrite','_writeSnapshotDateScoped_',
   '_buildSnapshotRangeReadContext','_buildSnapshotRangeIndexes','_buildIndexedSnapshotRows','diagnoseSnapshotIntegrity']){
    assert.match(baseline,new RegExp('^function '+name+'\\(','m'));

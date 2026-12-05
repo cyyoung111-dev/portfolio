@@ -23,6 +23,7 @@ function verifiedProof(p){
 function verifiedState(s,date){
   return validKey(s)&&s.date===date && (s.phase==='PREPARED'||s.phase==='APPLYING');
 }
+const stagingReasons=new Set(['WRITE_PRE_BACKUP_WINDOW_EXPIRED','WRITE_POST_BACKUP_WINDOW_EXPIRED','SNAPSHOT_BACKUP_ROW_LIMIT']);
 const pending=reason=>({status:'PENDING',reason,advanced:false});
 
 /**
@@ -94,17 +95,24 @@ export async function reviewSplitSnapshotStep({io,now=Date.now,startedAt=now()}=
       const plan=await io.prepareWrite(lock,date,state);
       if(!within(240000)||!matches(state,plan)||!verifiedProof(plan)||plan?.snapshotHash!==state.preimageHash)
         return pending('WRITE_PLAN_NOT_VERIFIED_IN_WINDOW');
+      // Backup and all potentially slow pre-send checks occur before APPLYING.
+      // A shutdown during staging cannot leave an unattempted write journal.
+      const staged=await io.stageWriteBeforeSend(lock,date,state,plan);
+      if(staged?.ready!==true)
+        return pending(stagingReasons.has(staged?.reason)?staged.reason:'WRITE_STAGE_NOT_VERIFIED');
+      const inSendWindow=()=>within(235000)&&Number.isFinite(staged.sendBefore)&&now()<staged.sendBefore;
+      if(!inSendWindow())return pending('WRITE_WINDOW_EXPIRED_BEFORE_SEND');
       const applying={...state,phase:'APPLYING'};
       if(!await io.saveCheckpointCas(lock,state,applying))return pending('CHECKPOINT_NOT_VERIFIED');
       // Diff application cannot be tried twice after an uncertain reply.
       // No fallback write from this coordinator; preservation takes priority.
-      if(!within(240000)){
+      if(!inSendWindow()){
         // This invocation has not called the writer. Restore PREPARED only
         // by verified CAS; do not undo any checkpoint from a different run.
         if(!await io.saveCheckpointCas(lock,applying,state))return pending('APPLY_STATUS_UNCERTAIN_NO_RETRY');
         return pending('WRITE_WINDOW_EXPIRED_BEFORE_SEND');
       }
-      await io.verifyBackupAndApplyCas(lock,date,applying,plan);
+      await io.sendStagedWriteCas(lock,date,applying,staged);
       return pending('AWAIT_INDEPENDENT_READBACK');
     });
   } catch {

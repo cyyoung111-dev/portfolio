@@ -16,13 +16,20 @@ function rig(){
   inspectDate:async()=>{events.push('inspect'); now=o.inspectMs??274000;return {...evidence(),...o.inspectOverride};},
   readFence:async()=>({...evidence(),...o.fenceOverride}),
   saveCheckpointCas:async(_l,old,p)=>{if(o.failCheckpoint||!same(old,checkpoint))return false;
-   checkpoint=p;if(o.delayApplying&&p?.phase==='APPLYING')now=241000;
+   checkpoint=p;if(o.delayApplying&&p?.phase==='APPLYING')now=o.applyingAt??241000;
    events.push(p?.phase??'invalidate');return true;},
   prepareWrite:async()=>{events.push('prepareWrite');now=o.planMs??87000;return {...evidence(),...o.planOverride};},
-  verifyBackupAndApplyCas:async(_l,d,p,plan)=>{
-   assert.equal(d,date);assert.equal(p.phase,'APPLYING');assert.equal(checkpoint.phase,'APPLYING');
+  stageWriteBeforeSend:async(_l,d,p,plan)=>{
+   assert.equal(d,date);assert.equal(p.phase,'PREPARED');assert.equal(checkpoint.phase,'PREPARED');
    assert.equal(plan.snapshotHash,saved);assert.equal(p.ledgerHash,ledger);assert.equal(p.sourceHash,source);
    events.push('backup');if(o.backupFail)throw Error('private fixture');
+   if(o.stagingReason)return {ready:false,reason:o.stagingReason};
+   if(o.delayAfterStage)now=235000;
+   return {ready:true,d,sendBefore:o.sendBefore??235000};
+  },
+  sendStagedWriteCas:async(_l,d,p,receipt)=>{
+   assert.equal(d,date);assert.equal(receipt.d,d);assert.equal(receipt.ready,true);
+   assert.equal(p.phase,'APPLYING');assert.equal(checkpoint.phase,'APPLYING');
    events.push('write');if(!o.noCommit)saved=expected;
    if(o.lostAck)throw Error('private network fixture');
   },
@@ -44,7 +51,7 @@ const reason=async(v,r)=>assert.equal((await v.run()).reason,r);
  assert.equal(count(v.events,'write'),0);assert.equal(v.ck().phase,'PREPARED');
  await reason(v,'AWAIT_INDEPENDENT_READBACK');assert.equal(v.date(),first);assert.equal(v.ck().phase,'APPLYING');
  assert.deepEqual(await v.run(),{status:'ADVANCED_ONE',date:first,following:next,advanced:true});
- assert.deepEqual(v.events,['inspect','PREPARED','prepareWrite','APPLYING','backup','write','readback','advance']);n++;
+ assert.deepEqual(v.events,['inspect','PREPARED','prepareWrite','backup','APPLYING','write','readback','advance']);n++;
 }
 for(const change of ['ledger','source','date','stored']){
  const q=rig();await reason(q,'PREPARED_NEXT_INVOCATION');
@@ -105,9 +112,25 @@ for(const [mode,reject] of [['source','DATE_PROOF_UNAVAILABLE'],['protected','DA
 }
 {
  const q=rig();await q.run();q.o.backupFail=true;await reason(q,'REVIEW_STEP_UNVERIFIED');
- await reason(q,'APPLY_STATUS_UNCERTAIN_NO_RETRY');assert.equal(count(q.events,'write'),0);n++;
+ assert.equal(q.ck().phase,'PREPARED');assert.equal(count(q.events,'write'),0);
+ q.o.backupFail=false;await reason(q,'AWAIT_INDEPENDENT_READBACK');
+ assert.equal((await q.run()).status,'ADVANCED_ONE');assert.equal(count(q.events,'write'),1);n++;
+}
+for(const result of ['WRITE_PRE_BACKUP_WINDOW_EXPIRED','WRITE_POST_BACKUP_WINDOW_EXPIRED','SNAPSHOT_BACKUP_ROW_LIMIT','UNTRUSTED_FREEFORM']){
+ const q=rig();await q.run();q.o.stagingReason=result;
+ await reason(q,result==='UNTRUSTED_FREEFORM'?'WRITE_STAGE_NOT_VERIFIED':result);
+ assert.equal(q.ck().phase,'PREPARED');assert.equal(q.date(),first);assert.equal(count(q.events,'write'),0);n++;
+}
+{
+ const q=rig();await q.run();q.o.delayAfterStage=true;await reason(q,'WRITE_WINDOW_EXPIRED_BEFORE_SEND');
+ assert.equal(q.ck().phase,'PREPARED');assert.equal(count(q.events,'APPLYING'),0);assert.equal(count(q.events,'write'),0);n++;
 }
 {
  const q=rig();q.setBadState({phase:'APPLYING',date:first});await reason(q,'CHECKPOINT_SCOPE_UNVERIFIED');assert.deepEqual(q.events,[]);n++;
+}
+{
+ const q=rig();await q.run();q.o.sendBefore=90000;q.o.delayApplying=true;q.o.applyingAt=90000;
+ await reason(q,'WRITE_WINDOW_EXPIRED_BEFORE_SEND');
+ assert.equal(q.ck().phase,'PREPARED');assert.equal(count(q.events,'write'),0);n++;
 }
 console.log(JSON.stringify({splitSnapshotReviewChecks:n,liveCalls:0,productionAdapterConnected:false}));
