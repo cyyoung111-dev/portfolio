@@ -11,6 +11,28 @@ const HASH=/^[0-9a-f]{64}$/;
 const fail=code=>{throw Error('GAS9295_READONLY_'+code)};
 const goodInt=(n,max)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
 
+function strictStatusDay(value) {
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
+ const d=new Date(value+'T00:00:00Z');
+ return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value?value:null;
+}
+
+export function classifyReleaseAutomationStatus(status) {
+ const reasons=[];
+ const add=(ok,name)=>{if(!ok)reasons.push(name);};
+ add(status?.mode==='READ_ONLY','MODE_NOT_READ_ONLY');
+ add(status?.gasVersionReady===true,'GAS_VERSION_NOT_READY');
+ add(status?.triggerReady===true,'TRIGGER_NOT_READY');
+ add(status?.tradeLedgerWriteUnverified===false,'LEDGER_WRITE_NOT_VERIFIED');
+ const raw=status?.pendingTradeSnapshotRebuildFrom;
+ const pendingSince=strictStatusDay(raw);
+ add(raw==='-',pendingSince?'SNAPSHOT_REBUILD_PENDING':'SNAPSHOT_REBUILD_CURSOR_UNVERIFIED');
+ add(goodInt(status?.tradeSnapshotDeferredCount,600),'SNAPSHOT_DEFERRED_COUNT_UNVERIFIED');
+ add(goodInt(status?.pendingCount,600),'PENDING_COUNT_UNVERIFIED');
+ add(!!status?.close&&typeof status.close==='object','CLOSE_STATUS_UNVERIFIED');
+ return {reasons,pendingSince};
+}
+
 // Only explicit, sanitized fields from the already-fetched automation status.
 export function summarizeReleaseAutomationBlocker(status,expectedVersion) {
  const c=status?.close||{};
@@ -98,14 +120,12 @@ export function assessGas9295ReleaseState({ledger,gate,status,
  if(requireIdle&&g.activeCount!==0)
   throw Object.assign(Error('GAS9295_READONLY_WRITER_ACTIVE'),activeOwnerWaitEvidence(g));
  if(requireIdle&&g.timeoutRetirementCandidates!==0)fail('WRITER_RECONCILIATION_PENDING');
- if(status?.mode!=='READ_ONLY'||status.gasVersionReady!==true
-  ||status.triggerReady!==true
-  ||status.tradeLedgerWriteUnverified!==false
-  ||status.pendingTradeSnapshotRebuildFrom!=='-'
-  ||!goodInt(status.tradeSnapshotDeferredCount,600)
-  ||!goodInt(status.pendingCount,600)
-  ||!status.close||typeof status.close!=='object')
+ const {reasons,pendingSince}=classifyReleaseAutomationStatus(status);
+ if(reasons.length) {
+   reportBlockedAutomation({kind:'GAS_RELEASE_AUTOMATION_STATUS_BLOCKER_READONLY',
+    version:expectedVersion,reasons,pendingSince,financeWrites:0,gasDeployments:0,releaseAuthorized:false});
    fail('AUTOMATION_STATUS_UNVERIFIED');
+ }
  if(requireIdle&&(status.tradeSnapshotDeferredCount!==0
     ||status.pendingCount!==0))fail('PENDING_FINANCIAL_RECOVERY');
  if(requireIdle&&(status.close.stage==='PRICE'
