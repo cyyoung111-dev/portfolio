@@ -161,6 +161,46 @@ for (const [payload, outcome] of [
   assert.equal(sanitized.originalDataWritten, false);
   assert.doesNotMatch(JSON.stringify(sanitized), /TEST_DO_NOT_LOG|9001/);
 }
+
+ // Exercise the deployed GAS wire shape (both source fields) with mocked public provider replies.
+ for (const [scenario, expected] of [
+   ['mixed', 'MIXED_COMMON_AND_PREFERRED'],
+   ['no-rows-then-clean-retry', 'MATCHED_COMMON_TARGET_EVENT'],
+   ['partial-then-clean-retry', 'PROVIDER_UNVERIFIED'],
+ ]) {
+   const requests = [];
+   const originalSheet = ctx.getss;
+   ctx.getss = () => {throw Error('Sheets access forbidden in SK source diagnosis');};
+   const item = (amount) => ({stckIssuCmpyNm:'에스케이', crno:'123', stckGenrDvdnAmt:amount,
+     dvdnBasDt:'20260401', cashDvdnPayDt:'20260424'});
+   ctx.UrlFetchApp = {fetchAll: rs => rs.map(r => {
+     const url = new URL(r.url);
+     requests.push(url.pathname);
+     if (url.pathname.includes('getItemInfo')) {
+       assert.equal(url.searchParams.get('likeSrtnCd'), '034730');
+       return response(200, envelope([{srtnCd:'034730', itmsNm:'에스케이', crno:'123'}]));
+     }
+     assert.match(url.pathname, /getDiviInfo_V2$/);
+     if (!url.searchParams.has('crno')) {
+       assert.equal(url.searchParams.get('stckIssuCmpyNm'), 'SK');
+       return response(200, envelope([item('6500')]));
+     }
+     if (scenario === 'mixed') return response(200, envelope([item('6500'), item('6550')]));
+     if (scenario === 'no-rows-then-clean-retry') return response(200, envelope());
+     return response(200, envelope([item('6550')], 2)); // Page 2 repeats page 1: not a clean source.
+   })};
+   const realWire = ctx.handleDividendPublicFetch(['034730'], ['SK'], 'TEST_DO_NOT_LOG');
+   assert.equal(realWire.source, 'PUBLIC_DATA');
+   assert.equal(realWire.dividends['034730'].events[0].source, 'PUBLIC_DATA');
+   assert.equal(classifySkPublicDividend(realWire).outcome, expected, scenario);
+   assert.equal(requests.length, scenario === 'mixed' ? 2 : scenario === 'no-rows-then-clean-retry' ? 3 : 4);
+   if (scenario === 'partial-then-clean-retry') {
+     assert.equal(realWire.diagnostics.dividend['034730'].status, 'PARTIAL_PAGE');
+     assert.equal(realWire.diagnostics.retry['034730'].status, 'OK');
+   }
+   ctx.getss = originalSheet;
+ }
+
 const skRequests = [];
 const skOutcome = await runSkPublicDividendDiagnosis({
   url: 'https://script.google.com/macros/s/TEST/exec', token: 'TEST_NOT_REAL',
