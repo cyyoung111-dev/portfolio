@@ -20,7 +20,7 @@ assert.deepEqual(assertPublishedReleaseFundNavSupport('9.319'),{version:'9.319',
 assert.equal(supportsPublishedFundNavGasVersion('KB','9.322'),false);
 assert.equal(supportsPublishedFundNavGasVersion('HANWHA','9.322'),false);
 assert.equal(APPROVED_DIVIDEND_GAS.has('9.319'),true);
-assert.equal(APPROVED_DIVIDEND_GAS.has('9.321'),false);
+assert.equal(APPROVED_DIVIDEND_GAS.has('9.322'),false);
 const env={version:'9.319',eventName:'workflow_dispatch',runAttempt:'1',
  workflowRef:'cyyoung111-dev/portfolio/.github/workflows/gas-9319-close-release.yml@refs/heads/main'};
 assert.doesNotThrow(()=>assertIssue507ManualReleasePermission({...env,approved9319:true}));
