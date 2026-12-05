@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {assess9321ReadOnly,assert9321Dispatch,bind9321RuntimeRead} from './gas-9321-release-readonly.mjs';
+import {assess9321ReadOnly,assert9321Dispatch,bind9321RuntimeRead,resolve9321Endpoint} from './gas-9321-release-readonly.mjs';
 const repo='cyyoung111-dev/portfolio';
 const dispatch={GITHUB_REPOSITORY:repo,GITHUB_REF:'refs/heads/main',
  GITHUB_WORKFLOW_REF:repo+'/.github/workflows/gas-9321-release-readonly.yml@refs/heads/main',
@@ -11,6 +11,19 @@ for(const [key,value] of Object.entries({GITHUB_REPOSITORY:'other/repo',GITHUB_R
  assert.throws(()=>assert9321Dispatch({...dispatch,[key]:value}),/READ_ONLY_DISPATCH_REQUIRED/);cases++;
 }
 const base='https://script.google.com/macros/s/TEST_9321_DEPLOYMENT_X/exec';
+for(const deploymentId of [undefined,'','  ','TEST_9321_DEPLOYMENT_X']){
+ assert.deepEqual(resolve9321Endpoint({url:base,deploymentId}),
+  {url:base,deploymentId:'TEST_9321_DEPLOYMENT_X'});cases++;
+}
+for(const [url,deploymentId] of [
+ [base,'OTHER_DEPLOYMENT_ID'],[base,123],[base+'?action=getTrades',''],
+ [base.replace('/exec','/dev'),''],[base.replace('script.google.com','example.org'),''],
+ [base.replace('script.google.com','script.google.com:444'),''],
+ [base.replace('TEST_9321_DEPLOYMENT_X','TOO_SHORT'),''],
+ [base.replace('TEST_9321_DEPLOYMENT_X','TEST%2F9321_DEPLOYMENT_X'),''],
+]){
+ assert.throws(()=>resolve9321Endpoint({url,deploymentId}),/ENDPOINT_UNVERIFIED/);cases++;
+}
 let requests=0;
 const fetchRead=bind9321RuntimeRead({url:base,deploymentId:'TEST_9321_DEPLOYMENT_X',fetchImpl:async()=>{requests++;}});
 const body=action=>new URLSearchParams({action,accessToken:'FAKE_TEST_TOKEN'});

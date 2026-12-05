@@ -37,6 +37,23 @@ export function assert9321Dispatch(env) {
   throw Error('GAS9321_READ_ONLY_DISPATCH_REQUIRED');
 }
 
+// Some established environments register only the canonical /exec URL.
+// Derive only its exact ID when the separate variable is unset, and send the
+// same resolved ID to both the project metadata check and the runtime reader.
+export function resolve9321Endpoint({url,deploymentId}={}) {
+ let endpoint;
+ try {endpoint=new URL(validateWebAppUrl(url));}
+ catch {throw Error('GAS9321_ENDPOINT_UNVERIFIED');}
+ const fromUrl=deploymentIdFromWebAppUrl(endpoint.href);
+ if(endpoint.origin!=='https://script.google.com'||!/^[A-Za-z0-9_-]{15,160}$/.test(fromUrl))
+  throw Error('GAS9321_ENDPOINT_UNVERIFIED');
+ if(deploymentId!==undefined&&deploymentId!==null&&typeof deploymentId!=='string')
+  throw Error('GAS9321_ENDPOINT_UNVERIFIED');
+ const configured=deploymentId?.trim()||'';
+ if(configured&&configured!==fromUrl)throw Error('GAS9321_ENDPOINT_UNVERIFIED');
+ return {url:endpoint.href,deploymentId:fromUrl};
+}
+
 // Restrict the inherited read-only verifier to this exact deployment and action set.
 // Never run getSettings (it can settle a pending deletion), or send write actions.
 export function bind9321RuntimeRead({url,deploymentId,fetchImpl=fetch}={}) {
@@ -90,7 +107,8 @@ export async function assess9321ReadOnly({readMetadata,readRuntime,readStatus,re
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try {
   assert9321Dispatch(process.env);
-  const url=process.env.GAS_WEB_APP_URL, deploymentId=process.env.GAS_DEPLOYMENT_ID;
+  const {url,deploymentId}=resolve9321Endpoint({url:process.env.GAS_WEB_APP_URL,
+   deploymentId:process.env.GAS_DEPLOYMENT_ID});
   const fetchImpl=bind9321RuntimeRead({url,deploymentId});
   const token=process.env.GAS_ACCESS_TOKEN;
   if(typeof token!=='string'||token.length<12)throw Error('GAS9321_AUTH_MISSING');
@@ -105,8 +123,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
    readStatus:()=>runBackfillStatus({url,token,fetchImpl}),readGate:()=>readReleaseVersionGate({url,token,fetchImpl})});
   console.log(JSON.stringify(out));
   if(out.status!=='EVIDENCE_VERIFIED')process.exitCode=2;
- }catch {
-  console.log(JSON.stringify(denied('READ_ONLY_ENTRY_UNVERIFIED')));
+ }catch(e) {
+  console.log(JSON.stringify(denied(e?.message==='GAS9321_ENDPOINT_UNVERIFIED'?
+   'OPERATING_ENDPOINT_UNVERIFIED':'READ_ONLY_ENTRY_UNVERIFIED')));
   process.exitCode=2;
  }
 }
