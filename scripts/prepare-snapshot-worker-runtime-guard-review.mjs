@@ -63,6 +63,52 @@ function _snapshotWorkerReplayVerified_(date, proof, marker) {
     && _snapshotWorkerVerifiedDigest_(date, proof.storedRows) === marker.digest;
 }
 
+// Accept a no-op only for the currently queued past date whose full stored
+// data agrees with fresh calculation and has positive date-scoped provenance.
+// This is consistency with the frozen stored official-source inputs, not a
+// fresh remote request or a replacement for independent source checks.
+function _snapshotWorkerFreshNoopProof_(date, proof) {
+  if (!proof || !Array.isArray(proof.expectedRows) ||
+      !Array.isArray(proof.priceIntegrity) || !Array.isArray(proof.fundNavStates) ||
+      !Array.isArray(proof.foreignFxStates) || proof.foreignFxStates.length) return false;
+  var fields = ['missingCodes','unexpectedCodes','qtyMismatches','costAmtMismatches',
+    'evalUnitMismatches','evalAmtMismatches','sourceMismatches'];
+  if (fields.some(function(key){return !Array.isArray(proof[key]) || proof[key].length > 0;})) return false;
+  var digest = _snapshotWorkerVerifiedDigest_(date,proof.expectedRows);
+  if (!digest || !_snapshotWorkerReplayVerified_(date,proof,{date:date,digest:digest})) return false;
+  var prices = Object.create(null), funds = Object.create(null), seenFunds = 0;
+  for (var i = 0; i < proof.priceIntegrity.length; i++) {
+    var p = proof.priceIntegrity[i];
+    if (!p || !p.code || prices[p.code]) return false;
+    prices[p.code] = p;
+  }
+  for (var j = 0; j < proof.fundNavStates.length; j++) {
+    var n = proof.fundNavStates[j];
+    if (!n || !n.code || funds[n.code]) return false;
+    funds[n.code] = n;
+  }
+  var all = proof.expectedRows.every(function(row) {
+    var code = _snapshotIntegrityKey(row), label = String(row[10]).trim().toUpperCase(), price = prices[code];
+    if (!code || Number(row[3]) <= 0 || Number(row[6]) <= 0) return false;
+    if (/^F[0-9]{5}$/.test(code)) {
+      var fund = funds[code];
+      seenFunds++;
+      return label === 'FUND_NAV' && fund && fund.source === 'FUND_NAV'
+        && fund.temporary === false && fund.sourceDate === date && fund.valueDate === date;
+    }
+    var qty = Number(row[3]), inputPrice = price && Number(price.storedPrice);
+    var expectedAmount = Math.round(Math.round(inputPrice) * qty);
+    return /^[0-9A-Z]{6}$/.test(code) && price && price.status === 'VALID'
+      && price.date === date && price.sourceDate === date && price.currency === 'KRW'
+      && /^(KRX|KRX_OTP|KRX_CONFIRMED_CLOSE)$/.test(label)
+      && String(price.source || '').trim().toUpperCase() === label
+      && inputPrice > 0 && Number.isSafeInteger(expectedAmount)
+      && expectedAmount === Number(row[7])
+      && Number((expectedAmount / qty).toFixed(2)) === Number(row[6]);
+  });
+  return all && seenFunds === proof.fundNavStates.length;
+}
+
 `;
 function once(s,a,b) {
   assert.equal(s.split(a).length,2,'Snapshot runtime review anchor drift: '+a.slice(0,130));
@@ -79,10 +125,31 @@ export function prepareSnapshotRuntimeGuardReview(options) {
     assert.ok(body,name); replace(body,edit(body));
   };
   replace('function _assessTradeSnapshotWorkerDate_(ss, target, markPhase) {',workerGuard+
-    'function _assessTradeSnapshotWorkerDate_(ss, target, markPhase, budget, firstDate) {');
-  sliceEdit('_assessTradeSnapshotWorkerDate_',s => once(s,
+    'function _assessTradeSnapshotWorkerDate_(ss, target, markPhase, budget, firstDate, allowFreshNoop) {');
+  sliceEdit('_assessTradeSnapshotWorkerDate_',s => {
+    s=once(s,"  var before = _diagnoseTradeSnapshotWorkerDate_(ss,target);",`  var sourceRevision = null;
+  if (allowFreshNoop && target < today()
+      && LockService.getScriptLock().hasLock() && !_tradeLedgerWriteUnverified_()) {
+    try { sourceRevision = _peekSnapshotIntegritySourceRevisionReadonly_(); }
+    catch (ignored) {}
+  }
+  var before = _diagnoseTradeSnapshotWorkerDate_(ss,target);`);
+    return once(s,
     "  phase('DATE_REBUILD');\n  var result = _rebuildDailySnapshotsLocked(target,target,{});",
     `  if (budget && _snapshotWorkerReplayVerified_(target,before,budget.load())) return {state:'VALID'};
+  if (sourceRevision !== null && _snapshotWorkerFreshNoopProof_(target,before)) {
+    var stillSame = false;
+    try {
+      var current = _readPendingTradeSnapshotRebuild();
+      var baseline = PropertiesService.getScriptProperties().getProperty(TRADE_LEDGER_FINGERPRINT_KEY);
+      stillSame = !!(current && current.from === target && /^[a-f0-9]{64}$/.test(baseline || '')
+        && LockService.getScriptLock().hasLock() && !_tradeLedgerWriteUnverified_()
+        && _tradeLedgerContentFingerprint_(ss) === baseline
+        && _peekSnapshotIntegritySourceRevisionReadonly_() === sourceRevision);
+    } catch (ignored) {}
+    if (!stillSame) return {state:'PENDING',reason:'SOURCE_RECHECK'};
+    return {state:'VALID',noRewrite:true};
+  }
   if (budget && !budget.canStartWrite()) return {state:'PENDING',reason:budget.overBudget(target,firstDate)};
   phase('DATE_REBUILD');
   var guard = budget ? {canStart:budget.canStartWrite,writtenDigest:''} : null;
@@ -92,9 +159,10 @@ export function prepareSnapshotRuntimeGuardReview(options) {
   if (guard && result && result.rebuilt === 1 && !result.skipped && !result.errors.length && guard.writtenDigest)
     budget.remember(target,guard.writtenDigest);
   if (budget && result && !result.skipped && !result.errors.length && !budget.canStartPostcheck())
-    return {state:'PENDING',reason:'POSTWRITE_PROOF_PENDING'};`));
+    return {state:'PENDING',reason:'POSTWRITE_PROOF_PENDING'};`);
+  });
   replace("['DISCOVERY_BUDGET','NEXT_DATE_BUDGET','BATCH_LIMIT'].indexOf(result.pendingReason)",
-    "['DISCOVERY_BUDGET','NEXT_DATE_BUDGET','BATCH_LIMIT','WRITE_BUDGET','WRITE_BUDGET_REPEATED','POSTWRITE_PROOF_PENDING'].indexOf(result.pendingReason)");
+    "['DISCOVERY_BUDGET','NEXT_DATE_BUDGET','BATCH_LIMIT','WRITE_BUDGET','WRITE_BUDGET_REPEATED','POSTWRITE_PROOF_PENDING','SOURCE_RECHECK'].indexOf(result.pendingReason)");
   sliceEdit('runPendingTradeSnapshotRebuild',s => {
     s=once(s,'  var startedMs = Date.now(), deadline = startedMs + 240000;',
       '  var startedMs = _snapshotRuntimeReviewEntryMs || Date.now(), deadline = startedMs + 240000;');
@@ -122,7 +190,8 @@ export function prepareSnapshotRuntimeGuardReview(options) {
     var discovery = retryFrontierOnly ? {dates:(function(){var out={};out[pending.from]=true;return out;})(),complete:true}
       : _collectTradeSnapshotWorkerDates_(ss,pending.from,last,startedMs + 120000);`);
     s=once(s,'    if (!ordered.length || ordered.length <= batch.length) {','    if (!retryFrontierOnly && (!ordered.length || ordered.length <= batch.length)) {');
-    s=once(s,'      var attempt = _assessTradeSnapshotWorkerDate_(ss,target,markPhase);',`      var attempt = _assessTradeSnapshotWorkerDate_(ss,target,markPhase,budget,i===0);
+    s=once(s,'      var attempt = _assessTradeSnapshotWorkerDate_(ss,target,markPhase);',`      var attempt = _assessTradeSnapshotWorkerDate_(ss,target,markPhase,budget,i===0,
+        fingerprint.state === 'UNCHANGED' && i === 0 && target === pending.from);
       if (attempt.state === 'PENDING') return _markTradeSnapshotWorkerResult_({status:'PENDING',
         processed:processed,blockedDate:target,deferred:deferredCount,pendingReason:attempt.reason});`);
     s=once(s,'        JSON.stringify({from:following,updatedAt:new Date().toISOString()}));',
@@ -175,7 +244,7 @@ export function prepareSnapshotRuntimeGuardReview(options) {
     return s;
   });
   const reasons = "'DISCOVERY_BUDGET','NEXT_DATE_BUDGET','BATCH_LIMIT'";
-  const added = reasons+",'WRITE_BUDGET','WRITE_BUDGET_REPEATED','POSTWRITE_PROOF_PENDING'";
+  const added = reasons+",'WRITE_BUDGET','WRITE_BUDGET_REPEATED','POSTWRITE_PROOF_PENDING','SOURCE_RECHECK'";
   const reader = once(previous.reader,reasons,added), health = once(previous.health,reasons,added);
   new vm.Script(gas,{filename:'snapshot-runtime.offline-review.gs'});
   const reviewBlob=gitBlob(gas);
