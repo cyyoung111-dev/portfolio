@@ -241,7 +241,19 @@ async function request(url,token,action,args,fetchImpl){
   guard(res?.ok,'HTTP');try{return await res.json();}
   catch {throw Error('ISSUE507_REPAIR_DRYRUN_JSON');}
 }
-export async function runReadonly({url,token,fetchImpl=fetch,selectedDates}){
+const SNAPSHOT_GAS_TIMING_KEYS=['totalMs','readMs','indexBuildMs','calculationMs'];
+const durationMs=value=>Number.isFinite(value)&&value>=0&&value<=3600000?Math.round(value):null;
+function snapshotGasTiming(performanceValue){
+  const values={};
+  if(!performanceValue||typeof performanceValue!=='object'||Array.isArray(performanceValue))return values;
+  for(const key of SNAPSHOT_GAS_TIMING_KEYS){
+    if(!Object.hasOwn(performanceValue,key))continue;
+    const ms=durationMs(performanceValue[key]);
+    if(ms!==null)values[key]=ms;
+  }
+  return values;
+}
+export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,now=()=>performance.now()}){
   const requested=selectedDates===undefined?undefined:validateSelectedDates(selectedDates);
   const endpoint=validateWebAppUrl(url);
   guard(typeof token==='string'&&token.trim(),'TOKEN_MISSING');
@@ -253,22 +265,28 @@ export async function runReadonly({url,token,fetchImpl=fetch,selectedDates}){
   const before=validateInventory(status);
   const dates=requested??before.dates;
   guard(dates.length>0&&dates.length<=MAX_DATES,'DATE_LIMIT');
-  const batches=[];
-  for(let i=0;i<dates.length;i+=CHUNK){
-    const wanted=dates.slice(i,i+CHUNK);
+  const batches=[],auditTiming=[];
+  const inspect=async(wanted,stage)=>{
+    const start=now();
     const response=await request(endpoint,token,'diagnoseSnapshotIntegrityRange',
       {dates:wanted.join(','),strictReadonly:'1'},fetchImpl);
-    batches.push(assessBatch(response,wanted));
+    const wallMs=durationMs(now()-start);
+    const batch=assessBatch(response,wanted);
+    // Report bounded numeric timings only. Missing server metrics are not zero.
+    auditTiming.push({stage,dateCount:wanted.length,wallMs,gas:snapshotGasTiming(response.performance)});
+    return batch;
+  };
+  for(let i=0;i<dates.length;i+=CHUNK){
+    const wanted=dates.slice(i,i+CHUNK);
+    batches.push(await inspect(wanted,i===0?'FIRST_BATCH':'ADDITIONAL_BATCH'));
   }
   // An independent complete digest re-read, not merely a cached version token.
   const anchorDate=dates.slice(0,1);
-  const verify=await request(endpoint,token,'diagnoseSnapshotIntegrityRange',
-    {dates:anchorDate.join(','),strictReadonly:'1'},fetchImpl);
-  const afterProof=assessBatch(verify,anchorDate);
+  const afterProof=await inspect(anchorDate,'INDEPENDENT_ANCHOR');
   batches.push({...afterProof,days:[]});
   const finalStatus=await request(endpoint,token,'getAutomationStatus',{},fetchImpl);
   const after=validateInventory(finalStatus);
-  return summarize(before,after,batches,requested);
+  return {...summarize(before,after,batches,requested),auditTiming};
 }
 function fixtureDay(date='2026-01-07'){
   const a=[date,'000001','INTERNAL',1,100,100,110,110,10,10,'KRX',''];
@@ -477,8 +495,8 @@ export async function selfTest(){
   const targets=['2026-08-30','2026-08-31','2026-12-03'];
   const repairRead=async(shift=false)=>{
     let statusReads=0;
-    const seen=[];
-    const out=await runReadonly({...targetOptions,selectedDates:targets,fetchImpl:async(_url,{body})=>{
+    const times=[100,211.7,240,293.2],seen=[];
+    const out=await runReadonly({...targetOptions,selectedDates:targets,now:()=>times.shift(),fetchImpl:async(_url,{body})=>{
       const action=body.get('action');
       if(body.get('accessToken')!=='TEST_TOKEN')return {ok:true,json:async()=>({status:'error',message:'인증 실패'})};
       if(action==='getAutomationStatus'){
@@ -491,7 +509,10 @@ export async function selfTest(){
       assert.equal(body.get('strictReadonly'),'1');
       const dates=body.get('dates').split(',');
       seen.push(dates);
-      return {ok:true,json:async()=>({...payload,checkedDates:dates,diagnostics:dates.map(fixtureDay)})};
+      const performance=seen.length===1
+        ?{totalMs:97.2,readMs:65,indexBuildMs:16,calculationMs:12,secret:'MUST_NOT_LOG'}
+        :{totalMs:44,readMs:'MUST_NOT_LOG',indexBuildMs:-1,calculationMs:Infinity};
+      return {ok:true,json:async()=>({...payload,checkedDates:dates,diagnostics:dates.map(fixtureDay),performance})};
     }});
     assert.deepEqual(seen,[targets,targets.slice(0,1)]);
     return out;
@@ -503,6 +524,14 @@ export async function selfTest(){
   assert.equal(exact.scope,'EXPLICIT_DATES');
   assert.equal(exact.writeAllowed,false);
   assert.equal(exact.changesToDeferredQueue,0);
+  assert.deepEqual(exact.auditTiming,[
+    {stage:'FIRST_BATCH',dateCount:3,wallMs:112,gas:{totalMs:97,readMs:65,indexBuildMs:16,calculationMs:12}},
+    {stage:'INDEPENDENT_ANCHOR',dateCount:1,wallMs:53,gas:{totalMs:44}}
+  ]);
+  assert.ok(!JSON.stringify(exact).includes('MUST_NOT_LOG'));
+  assert.deepEqual(report.auditTiming.map(x=>[x.stage,x.gas]),[
+    ['FIRST_BATCH',{}],['INDEPENDENT_ANCHOR',{}]
+  ]);
   await assert.rejects(()=>repairRead(true),/QUEUE_CHANGED/);
   for(const selectedDates of [[],['2026-02-30'],[targets[1],targets[0]],[targets[0],targets[0]],Array(61).fill(targets[0])])
     await assert.rejects(()=>runReadonly({...targetOptions,selectedDates,fetchImpl:()=>assert.fail('invalid date must not start any request')}),/EXPLICIT_DATES/);
