@@ -39,8 +39,10 @@ The fixture drives the assembled worker with the real sheet reader, fingerprint,
 discovery, digest and phase boundaries, using synthetic Google services. Tests
 exercise the unchanged native calculator with 33 synthetic positions (30 KRX
 and three provider-specific funds for the closed-day tests), and the
-existing assessor with guarded, injected rebuild outcomes. Direct financial
-writes are never attempted by the harness. No production timing or convergence
+existing assessor with both injected status outcomes and the actual native
+plan, copy, backup verification, date-scoped write and rollback against
+in-memory Google adapters. No production financial writes or cloud benchmark
+for the revised complete storage path were attempted. No production timing or convergence
 claim. The budget gate cannot cancel a running Google service call. ScriptLock does not
 block a spreadsheet user editing directly; the fresh fence detects changes
 between reads, not atomic external edits after the last read. A future separately

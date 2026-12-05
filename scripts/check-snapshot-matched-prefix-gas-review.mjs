@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {createHash} from 'node:crypto';
+import {verifySnapshotMatchedPrefixStorage} from './snapshot-matched-prefix-legacy-writer-fixture.mjs';
 import {prepareSnapshotMatchedPrefixGasReview as prepare} from './prepare-snapshot-matched-prefix-gas-review.mjs';
 import {prepareSnapshotSplitScheduledCandidate as prepareExisting} from './prepare-snapshot-split-scheduled-candidate.mjs';
 
@@ -30,6 +31,7 @@ function rig(o={}){
   const fp=vm.runInContext('TRADE_LEDGER_FINGERPRINT_KEY',ctx);
   const props=new Map([[key,o.raw??JSON.stringify({from:o.from??d1})]]);
   if(o.journal)props.set(o.journal,'fixture checkpoint');
+  if(o.badRetainedReceipt)props.set('trade_snapshot_match_recheck_review_v1',o.badRetainedReceipt);
   let snapshot=[Array(12).fill('header'),row(d1),row(d2)];
   if(o.mismatch===d1)snapshot[1][11]='different';
   if(o.mismatch===d2)snapshot[2][11]='different';
@@ -262,14 +264,14 @@ for(const invalid of ['2026-02-30','2026-02-29','2026-13-01','2026-00-12','2026-
   check({discovery:{complete:true,dates:{[d1]:true,[invalid]:true}}},
     'MATCH_PREFIX_ANCHOR_UNVERIFIED',0);
 }
-check({financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true},'MATCH_PREFIX_RECALC_RECHECK_REQUIRED',0);
+check({financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true},'MATCH_PREFIX_RECALC_WRITE_NOT_PROVEN',0);
 check({financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true,rebuildBlocked:true},'MATCH_PREFIX_RECALC_UNRESOLVED',0);
 check({financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true,rebuildCrash:true},'MATCH_PREFIX_RECALC_UNRESOLVED',0);
 check({financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true,rebuildLate:true},'MATCH_PREFIX_RECALC_STATE_CHANGED',0);
 check({financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,legacySourceGap:true},'MATCH_PREFIX_RECALC_UNRESOLVED',0);
 check({financialMismatch:d1,delayMs:120001},'MATCH_PREFIX_RECALC_BUDGET',0);
 check({financialMismatch:d1,delayMs:120000,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true},
-  'MATCH_PREFIX_RECALC_RECHECK_REQUIRED',0);
+  'MATCH_PREFIX_RECALC_WRITE_NOT_PROVEN',0);
 check({financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true,rebuildExternalCursor:true},
   'MATCH_PREFIX_RECALC_STATE_CHANGED',0);
 check({financialMismatch:d1,priceChanged:true},'MATCH_PREFIX_SOURCE_OR_QUEUE_CHANGED',0);
@@ -279,7 +281,7 @@ check({financialMismatch:d1,formula:true},'MATCH_PREFIX_FORMULA_OR_READ_GAP',0);
 check({financialMismatch:d1,storedManual:true},'MATCH_PREFIX_FIRST_DATE_NOT_PROVEN',0);
 check({financialMismatch:d2,useLegacyAssessor:true},'MATCH_PREFIX_ADVANCED',1,d2);
 check({actualMath:true},'MATCH_PREFIX_ADVANCED',2,d3);
-check({actualMath:true,financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true},'MATCH_PREFIX_RECALC_RECHECK_REQUIRED',0);
+check({actualMath:true,financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true},'MATCH_PREFIX_RECALC_WRITE_NOT_PROVEN',0);
 check({actualMath:true,mismatch:d1,useLegacyAssessor:true},'MATCH_PREFIX_FIRST_DATE_NOT_PROVEN',0);
 check({actualMath:true,financialMismatch:d2,useLegacyAssessor:true},'MATCH_PREFIX_ADVANCED',1,d2);
 
@@ -287,7 +289,7 @@ const staged=rig({actualMath:true,financialMismatch:d2,useLegacyAssessor:true,re
 assert.equal(staged.run().reason,'MATCH_PREFIX_ADVANCED'); // first only
 assert.deepEqual(staged.stats().rebuilt,[]);
 assert.equal(JSON.parse(staged.stats().raw).from,d2);
-assert.equal(staged.run().reason,'MATCH_PREFIX_RECALC_RECHECK_REQUIRED');
+assert.equal(staged.run().reason,'MATCH_PREFIX_RECALC_WRITE_NOT_PROVEN');
 assert.deepEqual(staged.stats().rebuilt,[d2]);
 assert.equal(JSON.parse(staged.stats().raw).from,d2);
 assert.equal(staged.run().reason,'MATCH_PREFIX_ADVANCED'); // exact independent reproof on a fresh lock
@@ -329,4 +331,8 @@ assert.equal(progression.run().nextCursor,tue);
 assert.equal(progression.stats().legacyCalls,0);
 assert.equal(progression.stats().cursorWrites.length,2);
 checks++;
+check({badRetainedReceipt:'invalid'},'MATCH_BACKUP_RECEIPT_UNVERIFIED',0);
+check({badRetainedReceipt:JSON.stringify({date:d2,name:'wrong',signature:'a'.repeat(64),operationId:'other'})},
+  'MATCH_BACKUP_RECEIPT_UNVERIFIED',0);
+checks+=verifySnapshotMatchedPrefixStorage(isolated.candidate);
 console.log('Snapshot matched-prefix GAS worker: '+checks+' isolated cases passed (no live calls or real writes).');
