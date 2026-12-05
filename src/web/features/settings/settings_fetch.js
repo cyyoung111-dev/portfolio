@@ -93,6 +93,110 @@ function _currentPriceTargetCount() {
   return EDITABLE_PRICES.filter(_isCurrentPriceTarget).length;
 }
 
+// Automatic startup only. Calendar arrays are checked against the existing
+// source calendars by the startup regression, not inferred from empty quotes.
+const STARTUP_PRICE_CLOSED_DATES = {"KR": {"2026": ["2026-01-01", "2026-02-16", "2026-02-17", "2026-02-18", "2026-03-02", "2026-05-01", "2026-05-05", "2026-05-25", "2026-06-03", "2026-07-17", "2026-08-17", "2026-09-24", "2026-09-25", "2026-10-05", "2026-10-09", "2026-12-25", "2026-12-31"], "2027": ["2027-01-01", "2027-02-08", "2027-02-09", "2027-03-01", "2027-05-03", "2027-05-05", "2027-05-13", "2027-07-19", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16", "2027-10-04", "2027-10-11", "2027-12-27", "2027-12-31"]}, "US": {"2026": ["2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25", "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25"], "2027": ["2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24"]}};
+function _startupMarketClock(now, zone) {
+  const parts = new Intl.DateTimeFormat('en-GB', {timeZone:zone, year:'numeric',
+    month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
+  const p = Object.fromEntries(parts.map(x=>[x.type,x.value]));
+  return {date:p.year+'-'+p.month+'-'+p.day, minutes:Number(p.hour)*60+Number(p.minute)};
+}
+function _startupMarketSession(market, date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return 'UNKNOWN';
+  const d = new Date(date+'T00:00:00Z');
+  if (!Number.isFinite(d.getTime()) || d.toISOString().slice(0,10)!==date) return 'UNKNOWN';
+  if (d.getUTCDay()===0 || d.getUTCDay()===6) return 'CLOSED';
+  const days = STARTUP_PRICE_CLOSED_DATES[market]?.[date.slice(0,4)];
+  return Array.isArray(days) ? (days.includes(date)?'CLOSED':'OPEN') : 'UNKNOWN';
+}
+function _startupTargetMarket(item) {
+  const market=String(item?.market || '').trim().toUpperCase();
+  if (['US','USA','NYSE','NASDAQ','AMEX','OTC'].includes(market)) return 'US';
+  if (['KR','KOR','KRX','KOSPI','KOSDAQ','KONEX'].includes(market)) return 'KR';
+  // Domestic instrument identifiers, not currency alone. A real explicit
+  // foreign market or a USD record without a market is not guessed.
+  if ((!market || market==='UNSPECIFIED') && String(item?.currency||'').toUpperCase()!=='USD'
+    && (/^[0-9]{4}[0-9A-Z]{2}$/.test(item?.code||'') || /^F\d{5}$/.test(item?.code||''))) return 'KR';
+  return '';
+}
+function _startupClosedTarget(item, iso, now) {
+  try {
+    const market=_startupTargetMarket(item);
+    const kr=_startupMarketClock(now,'Asia/Seoul');
+    if (!market || kr.date!==iso) return null;
+    if (market==='KR') return _startupMarketSession('KR',iso)==='CLOSED'?{market,to:iso}:null;
+    const ny=_startupMarketClock(now,'America/New_York');
+    if (_startupMarketSession('US',ny.date)==='CLOSED'
+      // Saturday KST can still be Friday's open session in New York.
+      // Only cut over after the US regular close; no new weekday polling policy.
+      || (_startupMarketSession('KR',iso)==='CLOSED' && ny.date<iso
+        && _startupMarketSession('US',ny.date)==='OPEN' && ny.minutes>=960))
+      return {market,to:ny.date};
+  } catch (_) {}
+  return null;
+}
+function _startupPriceTargets() {
+  const byCode = new Map(), uncoded = new Map();
+  const add=(item)=>{
+    const name=String(item?.name || '').trim();
+    const code=normalizeStockCode(item?.code||'');
+    if (!name || !code || byCode.has(code)) return;
+    byCode.set(code,{...item,code,name});
+  };
+  if (typeof getEPWithCode==='function') getEPWithCode().filter(_isCurrentPriceTarget).forEach(add);
+  const source=typeof _gsheetCodeList!=='undefined'&&Array.isArray(_gsheetCodeList)?_gsheetCodeList:[];
+  source.filter(_isCurrentPriceTarget).forEach(add);
+  for (const item of rawHoldings || []) {
+    if (item?.fund || !(Number(item?.qty)>0) || !item.name) continue;
+    const code=normalizeStockCode(item.code || STOCK_CODE[normName(item.name)] || STOCK_CODE[item.name] || '');
+    const master=code&&typeof getEPByCode==='function' ? getEPByCode(code) : null;
+    add({...item,...master,code,name:master?.name||item.name});
+  }
+  const codesByName = new Map(), trackName=(name,code)=>{
+    const key=normName(name); if(!key||!code||!byCode.has(code))return;
+    if(!codesByName.has(key))codesByName.set(key,new Set());
+    codesByName.get(key).add(code);
+  };
+  for (const [code,item] of byCode) trackName(item.name,code);
+  for (const item of rawHoldings || []) if (item?.name && Number(item?.qty)>0)
+    trackName(item.name,normalizeStockCode(item.code || STOCK_CODE[normName(item.name)] || STOCK_CODE[item.name] || ''));
+  for(const item of EDITABLE_PRICES || []) {
+    const key=normName(item?.name||'');
+    if(!item?.code && key && !codesByName.has(key) && !uncoded.has(key) && _isCurrentPriceTarget(item))
+      uncoded.set(key,item);
+  }
+  return {coded:[...byCode.values()],uncoded:[...uncoded.values()],codesByName};
+}
+function _startupCacheCoverage(targets, cache) {
+  const ownPositive=key=>!!key&&Object.prototype.hasOwnProperty.call(cache,key)
+    && Number.isFinite(Number(cache[key]))&&Number(cache[key])>0;
+  const hits=new Set(), uncoded=new Set(targets.uncoded.map(i=>normName(i.name)));
+  const codeSet=new Set(targets.coded.map(i=>i.code));
+  for (const k of Object.keys(cache)) {
+    if (!ownPositive(k)) continue;
+    if (codeSet.has(k)) { hits.add('c:'+k);continue; }
+    const name=normName(k), matched=targets.codesByName.get(name);
+    if(matched?.size===1)hits.add('c:'+matched.values().next().value);
+    else if(!matched&&uncoded.has(name))hits.add('n:'+name);
+  }
+  return {cached:hits.size,total:targets.coded.length+targets.uncoded.length};
+}
+function _startupReadOutcome(data) {
+  if (data?.status==='ok' && data.prices && typeof data.prices==='object') return 'OK';
+  if (['CLIENT_TIMEOUT','HTTP_401','HTTP_403','HTTP_429','INVALID_RESPONSE','SERVER_ERROR'].includes(data?.errorCode))
+    return data.errorCode;
+  return 'UNVERIFIED';
+}
+function _startupReadLabel(evidence) {
+  const labels={CLOSED:'휴장·생략',OK:'응답 확인',EMPTY:'확정값 없음',PARTIAL:'일부 확인',
+    CLIENT_TIMEOUT:'시간 초과',HTTP_401:'인증 실패',HTTP_403:'접근 거부',HTTP_429:'요청 제한',
+    INVALID_RESPONSE:'응답 형식 오류',SERVER_ERROR:'서버·네트워크 오류',UNVERIFIED:'응답 미확인'};
+  return [['quote','현재가'],['stockHistory','종가 이력'],['fundHistory','펀드 이력']]
+    .filter(([key])=>Object.hasOwn(labels,evidence[key]))
+    .map(([key,label])=>label+' '+labels[evidence[key]]).join(' · ');
+}
+
 async function fetchFromGsheet(dateStr, options) {
   const targetUrl = String(GSHEET_API_URL || '').trim();
   const generation = typeof getGsheetConnectionGeneration === 'function'
@@ -171,16 +275,18 @@ async function _fetchFromGsheetInner(dateStr, options) {
       ...holdingExtras,
       ..._gsheetCodeList.filter(g => g.code && !epCodeSet.has(g.code) && _isCurrentPriceTarget(g))
     ];
-    const epItems = [...epWithCode, ...extraItems];
+    const isToday = dateStr === getDateStr(0);
+    const boundedStartup = options?.startupBudget === true && !options?.persist && isToday;
+    const startupTargets = boundedStartup ? _startupPriceTargets() : null;
+    const epItems = startupTargets ? startupTargets.coded : [...epWithCode, ...extraItems];
     const usdCodes = new Set(epItems.filter(i => String(i.currency || '').toUpperCase() === 'USD').map(i => i.code));
     const usdFxPromise = usdCodes.size
       ? _readPortfolioUsdFx(dateStr, targetUrl, generation, !!options?.forceFresh)
       : null;
 
-    const epNoCode  = EDITABLE_PRICES.filter(i => !i.code && _isCurrentPriceTarget(i)); // 현재 보유 중인 코드 없는 종목 (펀드·TDF)
+    const epNoCode = startupTargets ? startupTargets.uncoded
+      : EDITABLE_PRICES.filter(i => !i.code && _isCurrentPriceTarget(i)); // 현재 보유 중인 코드 없는 종목 (펀드·TDF)
     window._gsheetPriceTargetCount = epItems.length + epNoCode.length;
-    // ★ isToday: 오늘 날짜면 주말 여부 관계없이 getPrices(실시간) 우선 시도
-    const isToday = (dateStr === getDateStr(0));
     // Only bounded holiday fallback may select the latest within a date range.
     const historyWindowStart = typeof options?.historyWindowStart === 'string'
       && /^\d{4}-\d{2}-\d{2}$/.test(options.historyWindowStart)
@@ -197,9 +303,18 @@ async function _fetchFromGsheetInner(dateStr, options) {
     let usedStockHistory = false;
     // Narrow budget for the automatic non-writing startup only. Manual sync
     // and price polling retain their existing timeout/retry semantics.
-    const boundedStartup = options?.startupBudget === true && !options?.persist && isToday;
-    const startupHistory = {timeoutMs:12000, retry:0, waitForBody:true, targetUrl};
-    const startupQuote = {timeoutMs:30000, retry:0, waitForBody:true, targetUrl};
+    const readEvidence = boundedStartup ? options?.readEvidence : null;
+    const noteRead = (stage,data)=>{if(readEvidence)readEvidence[stage]=_startupReadOutcome(data);};
+    const startupHistory = {timeoutMs:12000, retry:0, waitForBody:true, preserveError:true, targetUrl};
+    const startupQuote = {timeoutMs:30000, retry:0, waitForBody:true, preserveError:true, targetUrl};
+    const closed = new Map();
+    if (boundedStartup) {
+      const clock = options?.startupClock || new Date();
+      for(const item of epItems){
+        const state=_startupClosedTarget(item,dateStr,clock);
+        if(state)closed.set(item.code,state);
+      }
+    }
 
     // 펀드 이력은 주식 현재가/이력과 독립적인 읽기이므로 먼저 시작합니다.
     // 실패는 즉시 처리하여 주식 응답을 기다리는 동안 미처리 rejection을 만들지 않습니다.
@@ -214,18 +329,22 @@ async function _fetchFromGsheetInner(dateStr, options) {
     if (epItems.length > 0) {
       const codes = epItems.map(i => i.code).join(',');
       if (isToday) {
-        // 오늘 (주말 포함) → getPrices 실시간 조회
-        // 실시간 응답이 일시 실패해도 전체 조회를 중단하지 않고 가격 이력으로 대체합니다.
-        try {
+        // Manual/polling keep the existing path. Closed startup targets go
+        // straight into the single dated history request, not the live batch.
+        const liveItems = boundedStartup ? epItems.filter(item=>!closed.has(item.code)) : epItems;
+        missingCodes = epItems.filter(item=>closed.has(item.code)).map(i=>({name:i.name,code:i.code}));
+        if (!liveItems.length && readEvidence) readEvidence.quote='CLOSED';
+        if (liveItems.length) try {
           window._lastPriceLookup = null;
           window._gsheetResolvedPriceDate = '';
           const roundTripStarted = Date.now();
           const data = await requestGsheetActionJson(
             'getPrices',
-            { codes, persist: options?.persist ? '1' : '0' },
+            { codes: liveItems.map(i=>i.code).join(','), persist: options?.persist ? '1' : '0' },
             boundedStartup ? startupQuote : { timeoutMs: 90000, retry: 0, targetUrl }
           );
           if (!isCurrentConnection()) return null;
+          noteRead('quote',data);
           if (!data || data.status !== 'ok' || !data.prices) {
             throw new Error(data?.message || '실시간 가격 응답 오류');
           }
@@ -245,7 +364,7 @@ async function _fetchFromGsheetInner(dateStr, options) {
             .sort()
             .slice(-1)[0] || '';
           window._gsheetResolvedPriceDate = responseResolvedPriceDate;
-          epItems.forEach(i => {
+          liveItems.forEach(i => {
             const price = _normalizeFetchedPriceCurrency(data.prices[i.code], data.priceCurrencies?.[i.code], i.currency, data.exchangeRates || {});
             const sourceDate = String(responsePriceDates[i.code] || '');
             const normalized = window.MarketDataProvider.normalizeMarketPrice({
@@ -264,8 +383,13 @@ async function _fetchFromGsheetInner(dateStr, options) {
             }
             else missingCodes.push({ name: i.name, code: i.code });
           });
+          if (readEvidence && readEvidence.quote==='OK') {
+            const hits=liveItems.filter(item=>Object.hasOwn(codeResults,item.code)).length;
+            if(hits!==liveItems.length)readEvidence.quote=hits?'PARTIAL':'EMPTY';
+          }
         } catch(e) {
-          console.warn('[fetchFromGsheet] getPrices 실패, 가격 이력으로 대체:', e.message);
+          if (readEvidence && !readEvidence.quote) noteRead('quote',null);
+          if (!boundedStartup) console.warn('[fetchFromGsheet] getPrices 실패, 가격 이력으로 대체:', e.message);
           missingCodes = epItems.map(i => ({ name: i.name, code: i.code }));
         }
         // ★ 실시간 조회에서 못 받은 종목은 getPriceHistory로 재시도
@@ -278,10 +402,17 @@ async function _fetchFromGsheetInner(dateStr, options) {
               boundedStartup ? startupHistory : { timeoutMs: 15000, retry: 1, targetUrl }
             );
             if (!isCurrentConnection()) return null;
+            noteRead('stockHistory',data2);
             if (data2 && data2.status === 'ok' && data2.prices) {
+              const attempted=missingCodes.length;
               missingCodes = missingCodes.filter(m => {
                 const list = data2.prices[m.code] || [];
-                const datedList = boundedStartup ? (Array.isArray(list) ? list : []).filter(e => /^\d{4}-\d{2}-\d{2}$/.test(String(e?.date || '')) && e.date <= dateStr) : list;
+                const session=closed.get(m.code);
+                const firstDate=_kstDateOffset(dateStr,-7);
+                const datedList = boundedStartup ? (Array.isArray(list) ? list : []).filter(e =>
+                  /^\d{4}-\d{2}-\d{2}$/.test(String(e?.date || '')) && e.date >= firstDate
+                  && e.date <= (session?.to||dateStr)
+                  && (!session || _startupMarketSession(session.market,e.date)==='OPEN')) : list;
                 const entry = pickLatestOnOrBefore(datedList, dateStr);
                 if (entry && entry.price > 0) {
                   usedStockHistory = true;
@@ -295,8 +426,10 @@ async function _fetchFromGsheetInner(dateStr, options) {
                 }
                 return true;
               });
+              if (readEvidence && missingCodes.length)
+                readEvidence.stockHistory=missingCodes.length===attempted?'EMPTY':'PARTIAL';
             }
-          } catch(e) {}
+          } catch(e) { if (readEvidence && !readEvidence.stockHistory) noteRead('stockHistory',null); }
         }
       } else {
         // Exact historical dates preserve manual override precedence. A
@@ -339,6 +472,7 @@ async function _fetchFromGsheetInner(dateStr, options) {
       try {
         const data = await noCodeHistoryPromise;
         if (!isCurrentConnection()) return null;
+        noteRead('fundHistory',data);
         if (data && data.status === 'ok' && data.prices) {
           epNoCode.forEach(i => {
             const entries = data.prices[i.name];
@@ -358,7 +492,10 @@ async function _fetchFromGsheetInner(dateStr, options) {
             }
           });
         }
-      } catch(e) {} // 코드 없는 종목 조회 실패는 무시
+      } catch(e) { if (readEvidence && !readEvidence.fundHistory) noteRead('fundHistory',null); }
+      const hits=Object.keys(noCodeResults).length;
+      if (readEvidence && readEvidence.fundHistory==='OK' && hits!==epNoCode.length)
+        readEvidence.fundHistory=hits?'PARTIAL':'EMPTY';
     }
 
     if (!isCurrentConnection()) return null;
@@ -393,7 +530,8 @@ async function _fetchFromGsheetInner(dateStr, options) {
       __portfolioUsdValuation: {value:usdValuation},
       __gsheetPriceMeta: { value: priceMeta },
       __gsheetResolvedPriceDate: { value: resultDate },
-      __gsheetUsedStockHistory: { value: usedStockHistory }
+      __gsheetUsedStockHistory: { value: usedStockHistory },
+      __gsheetClosedSessionHistoryOnly: {value: !!epItems.length && closed.size===epItems.length}
     });
     window._gsheetPriceMeta = priceMeta;
     return Object.keys(results).length > 0 ? results : null;
@@ -863,7 +1001,13 @@ async function autoLoadPrices() {
   // 과거에는 "오늘 캐시가 있으면 스킵" 최적화가 있었지만,
   // 같은 날짜 내 다른 기기/GAS 수동저장 최신값을 놓쳐 평가금액 불일치가 발생할 수 있어 제거.
   const cachedDate = lastUpdated;
-  const cacheCount = Object.values(savedPrices || {}).filter(p => Number.isFinite(Number(p)) && Number(p) > 0).length;
+  const cached = _startupCacheCoverage(_startupPriceTargets(),savedPrices || {});
+  const cacheCount = cached.cached;
+  const readEvidence = {};
+  const failDetail=()=>{
+    const detail=_startupReadLabel(readEvidence);
+    return detail ? ' · '+detail : '';
+  };
   const cachedIso = String(cachedDate || '').replace(/\./g, '-');
   const cachedMs = Date.parse(cachedIso + 'T00:00:00Z');
   const datedCache = cacheCount > 0 && /^\d{4}-\d{2}-\d{2}$/.test(cachedIso)
@@ -872,8 +1016,7 @@ async function autoLoadPrices() {
   if (!GSHEET_API_URL) {
     _renderUnavailablePriceBadge();
     if (cacheCount > 0) {
-      const total = _currentPriceTargetCount();
-      setStatusLabel(`📦 캐시 종가 사용 중 · ${cacheCount}/${total}개 · <button data-status-action="gsheet" class="btn-link-blue">⚙️ 재동기화 설정 →</button>`, 'warn');
+      setStatusLabel(`📦 캐시 종가 사용 중 · ${cacheCount}/${cached.total}개 · <button data-status-action="gsheet" class="btn-link-blue">⚙️ 재동기화 설정 →</button>`, 'warn');
     } else {
       setStatusLabel('💡 재동기화 설정 시 자동 종가 조회 · <button data-status-action="gsheet" class="btn-link-blue">⚙️ 설정하기 →</button>', 'idle');
     }
@@ -931,7 +1074,7 @@ async function autoLoadPrices() {
     // five-day request from the automatic first screen.
 
     // 오늘 조회
-    results = await fetchFromGsheet(dateStr, { startupBudget: true });
+    results = await fetchFromGsheet(dateStr, { startupBudget: true, readEvidence });
     // A manual restore may have completed while this lower-priority read was
     // in flight; never reapply its earlier quote or start a history fallback.
     if (!stillCurrent()) return 'SKIPPED';
@@ -941,8 +1084,8 @@ async function autoLoadPrices() {
     }
 
     if (results && Object.keys(results).length > 0) {
-      const isToday = (usedDateStr === dateStr);
-      const isFallback = (usedDateStr !== dateStr);
+      const isToday = usedDateStr === dateStr && !results.__gsheetClosedSessionHistoryOnly;
+      const isFallback = usedDateStr !== dateStr;
       const dateLabel = isToday ? '실시간' : usedDateStr.replace(/-/g,'.') + ' 종가';
       _applyPortfolioUsdValuationQuotes(results);
       Object.entries(results).forEach(([key, price]) => {
@@ -961,30 +1104,28 @@ async function autoLoadPrices() {
       const usedHistory = results.__gsheetUsedStockHistory === true || isFallback;
       const caption = usedHistory ? '최근 가격이력 반영' : '가격 조회 완료';
       const primary = `✅ ${caption} <span class="price-status-divider">·</span> <span class="c-gold">${dayLabel}</span> <span class="price-status-count">${cnt}/${total}개</span>`;
-      const note = isFallback ? `↩ 오늘 ${dateStr.replace(/-/g,'.')} 데이터 없음 · ${usedDateStr.replace(/-/g,'.')} 사용` : '';
-      setStatusLabel(_priceStatusLayout(primary, portfolioMsg + diagMsg, note, lookupMsg), 'ok');
+      const note = isFallback ? `↩ ${usedDateStr.replace(/-/g,'.')} 기준 · ${results.__gsheetClosedSessionHistoryOnly?'휴장일 종가 조회':'이전 종가 사용'}` : '';
+      setStatusLabel(_priceStatusLayout(primary, portfolioMsg + diagMsg, [note,_startupReadLabel(readEvidence)].filter(Boolean).join(' · '), lookupMsg), 'ok');
       refreshAll({ preserveTabBar: true });
       return usedHistory ? 'HISTORY' : 'CURRENT';
     } else {
       // ── GSheet 실패 → 캐시 가격으로 대체 ──
       _renderUnavailablePriceBadge();
       if (cacheCount > 0) {
-        const total = _currentPriceTargetCount();
-        setStatusLabel(`⚠️ 조회 실패 · 캐시 종가 사용 중 <span class="c-muted">(${cachedDate||'?'})</span> · ${cacheCount}/${total}개`, 'warn');
+        setStatusLabel(`⚠️ 조회 실패 · 캐시 종가 사용 중 <span class="c-muted">(${datedCache?cachedIso:'기준일 미확인'})</span> · ${cacheCount}/${cached.total}개${failDetail()}`, 'warn');
         if (!previewRendered) refreshAll();
       } else {
-        setStatusLabel('❌ 종가 조회 실패 · 재동기화 설정 및 종목코드 등록 확인 필요', 'error');
+        setStatusLabel('❌ 종가 조회 실패 · 사용할 저장 종가 없음' + failDetail(), 'error');
       }
     }
   } catch(e) {
     if (!stillCurrent()) return 'SKIPPED';
     _renderUnavailablePriceBadge();
     if (cacheCount > 0) {
-      const total = _currentPriceTargetCount();
-      setStatusLabel(`⚠️ 조회 오류 · 캐시 종가 사용 중 <span class="c-muted">(${cachedDate||'?'})</span> · ${cacheCount}/${total}개`, 'warn');
+      setStatusLabel(`⚠️ 조회 오류 · 캐시 종가 사용 중 <span class="c-muted">(${datedCache?cachedIso:'기준일 미확인'})</span> · ${cacheCount}/${cached.total}개${failDetail()}`, 'warn');
       if (!previewRendered) refreshAll();
     } else {
-      setStatusLabel('❌ 조회 오류: ' + e.message, 'error');
+      setStatusLabel('❌ 가격 조회 오류' + failDetail(), 'error');
     }
   }
   return cacheCount > 0 ? 'CACHED_ONLY' : 'FAILED';

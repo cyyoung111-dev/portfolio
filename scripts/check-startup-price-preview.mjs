@@ -17,11 +17,13 @@ const make=({cache=true,last=past,view='portfolio',ready=true,res=[],picked=date
   _gsSettingsLoadEpoch:1,currentView:view,window:{},lastUpdated:last,
   savedPrices:cache?{x:10}:{},savedPriceDates:{},
   getGsheetConnectionGeneration:()=>1,isGsheetConnectionCurrent:()=>connection,
+  _startupPriceTargets:()=>({}),_startupCacheCoverage:()=>({cached:cache?1:0,total:1}),
+  _startupReadLabel:e=>e.quote==='CLIENT_TIMEOUT'?'현재가 시간 초과':e.quote==='CLOSED'?'현재가 휴장·생략':'',
   getDateStr:i=>i===0?date:i===1?past:'2026-11-30',
   $el:id=>id==='dateBadge'?badge:input,_renderUnavailablePriceBadge:()=>{badge.textContent='기존 가격';log.push(['cachedBadge']);},
   setStatusLabel:(s,t)=>log.push(['status',s,t]),
   refreshAll:()=>log.push(['render']),recomputeRows:()=>log.push(['recompute']),invalidateViewCache:()=>log.push(['invalidate']),renderSummary:()=>log.push(['summary']),
-  fetchFromGsheet:(...args)=>{log.push(['query',...args]);return Promise.resolve(res[next++]);},
+  fetchFromGsheet:(...args)=>{log.push(['query',...args]);if(args[1]?.readEvidence)args[1].readEvidence.quote='CLIENT_TIMEOUT';return Promise.resolve(res[next++]);},
   updateDateBadge:(d,live)=>log.push(['badge',d,live]),
   savePriceCache:()=>log.push(['saveLocal']),_resolvePriceDateLabel:x=>x,_currentPriceTargetCount:()=>1,
   _pricePortfolioSummary:()=>'',_priceDiagSummary:()=>'',_priceLookupSummary:()=>'',_priceStatusLayout:s=>s
@@ -43,6 +45,15 @@ assert.equal(await history.go(),'HISTORY');assert(history.log.some(x=>x[0]==='st
 const fallback=make({res:[null,null]});
 assert.equal(await fallback.go(),'CACHED_ONLY');assert.equal(fallback.log.filter(x=>x[0]==='query').length,1,'startup must not request a second history window');assert.equal(fallback.log.filter(x=>x[0]==='render').length,1);
 assert(!fallback.log.some(x=>x[0]==='saveLocal'));
+assert(fallback.log.some(x=>x[0]==='status'&&x[1].includes('현재가 시간 초과')));
+const unknownDate=make({last:'',res:[null]});
+assert.equal(await unknownDate.go(),'CACHED_ONLY');
+assert(unknownDate.log.some(x=>x[0]==='status'&&x[1].includes('기준일 미확인')));
+const closedSameDate=make({res:[Object.defineProperties({x:11},{
+  __gsheetUsedStockHistory:{value:true},__gsheetClosedSessionHistoryOnly:{value:true},__gsheetResolvedPriceDate:{value:date}
+})]});
+assert.equal(await closedSameDate.go(),'HISTORY');
+assert(closedSameDate.log.some(x=>x[0]==='badge'&&x[2]===false));
 const noCache=make({cache:false,res:[null,null]});
 assert.equal(await noCache.go(),'FAILED');assert(!noCache.log.some(x=>x[0]==='render'));
 const futureCache=make({last:'2026-12-06',res:[{x:11}]});
