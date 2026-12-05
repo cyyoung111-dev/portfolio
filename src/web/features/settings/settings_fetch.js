@@ -1104,8 +1104,9 @@ async function autoLoadPrices() {
       const usedHistory = results.__gsheetUsedStockHistory === true || isFallback;
       const caption = usedHistory ? '최근 가격이력 반영' : '가격 조회 완료';
       const primary = `✅ ${caption} <span class="price-status-divider">·</span> <span class="c-gold">${dayLabel}</span> <span class="price-status-count">${cnt}/${total}개</span>`;
-      const note = isFallback ? `↩ ${usedDateStr.replace(/-/g,'.')} 기준 · ${results.__gsheetClosedSessionHistoryOnly?'휴장일 종가 조회':'이전 종가 사용'}` : '';
-      setStatusLabel(_priceStatusLayout(primary, portfolioMsg + diagMsg, [note,_startupReadLabel(readEvidence)].filter(Boolean).join(' · '), lookupMsg), 'ok');
+      const fallbackNote = isFallback ? `↩ ${usedDateStr.replace(/-/g,'.')} 기준 · ${results.__gsheetClosedSessionHistoryOnly?'휴장일 종가 조회':'이전 종가 사용'}` : '';
+      const note = [fallbackNote,_startupReadLabel(readEvidence)].filter(Boolean).join(' · ');
+      setStatusLabel(_priceStatusLayout(primary, portfolioMsg + diagMsg, note, lookupMsg), 'ok');
       refreshAll({ preserveTabBar: true });
       return usedHistory ? 'HISTORY' : 'CURRENT';
     } else {
