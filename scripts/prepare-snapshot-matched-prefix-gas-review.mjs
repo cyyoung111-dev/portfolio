@@ -8,17 +8,21 @@ import {prepareSnapshotSplitScheduledCandidate} from './prepare-snapshot-split-s
 const BASE='decc1b6cb2a03b37f029b2c2160caaad0089997a';
 const hook='    var ordered = Object.keys(dates).sort(), batch = ordered.slice(0,2);';
 const native=String.raw`
-function _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, deadline) {
+function _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, proofDeadline, workerDeadline, markPhase) {
+  var wrote=false, legacyInvoked=false;
   var result=function(status,reason,n,next) {
-    return {status:status,reason:reason,processed:n||0,nextCursor:next||'',financeWrites:0};
+    return {status:status,reason:reason,processed:n||0,nextCursor:next||'',financeWrites:legacyInvoked?null:0,legacyInvoked:legacyInvoked};
   };
-  var wrote=false;
   try {
     var props=PropertiesService.getScriptProperties(), key=TRADE_SNAPSHOT_REBUILD_PENDING_KEY;
     var raw=props.getProperty(key), day=today(), receipt=JSON.parse(raw||'null');
-    var dayOK=function(d){return typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&_normalizeDate(d)===d;};
+    var dayOK=function(d){
+      if(typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d))return false;
+      var ms=Date.parse(d+'T00:00:00Z');
+      return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===d;
+    };
     var fence=function(){
-      return _issue507GateInside_===true&&lock.hasLock()&&Date.now()<deadline&&today()===day&&
+      return _issue507GateInside_===true&&lock.hasLock()&&Date.now()<proofDeadline&&today()===day&&
         props.getProperty(key)===raw&&!_tradeLedgerWriteUnverified_()&&
         props.getProperty('trade_snapshot_split_review_v1')===null&&
         props.getProperty('trade_snapshot_split_review_permit_v1')===null;
@@ -74,28 +78,41 @@ function _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, deadline) 
     };
     var before=read(), b=before.context.base;
     var index=_buildSnapshotRangeIndexes(b,days,{});
-    var passed=[];
+    var passed=[], provenMismatch='';
     for(var j=0;j<days.length;j++){
       if(!fence())return result('PENDING','MATCH_PREFIX_STOPPED');
       var date=days[j], d=diagnoseSnapshotIntegrity(b.ss,date,null,index);
       var physical=b.valuesByName[CONFIG.SHEET_SNAPSHOT].slice(1).filter(function(r){return _normalizeDate(r[0])===date;});
-      if(!d||d.status!=='VALID'||!Array.isArray(d.expectedRows)||!Array.isArray(d.priceIntegrity)||
+      if(!d||!['VALID','MISMATCH'].includes(d.status)||!Array.isArray(d.expectedRows)||!Array.isArray(d.priceIntegrity)||
          !Array.isArray(d.fundNavStates)||d.expectedRowCount!==d.expectedRows.length||d.storedRowCount!==physical.length||
          ['duplicateKeys','conflictKeys','sourceDataErrors','missingCodes','unexpectedCodes','foreignFxStates']
            .some(function(k){return !Array.isArray(d[k])||d[k].length;})||
          !d.expectedRows.every(function(r){return confirmed(d,r,date);}))break;
       var expected=rows(d.expectedRows,date), stored=rows(physical,date);
-      if(!expected||!stored||JSON.stringify(expected)!==JSON.stringify(stored))break;
+      if(!expected||!stored||expected.length!==stored.length||
+         expected.some(function(r,i){return r[0]!==stored[i][0];}))break;
+      if(JSON.stringify(expected)!==JSON.stringify(stored)){
+        // Route only diagnosed arithmetic mismatches, never auxiliary-only
+        // differences, unverified data or a second date in the same invocation.
+        if(j===0&&d.status==='MISMATCH'&&expected.every(function(r,i){
+          return [0,1,2,10,11].every(function(k){return r[1][k]===stored[i][1][k];});
+        })&&expected.some(function(r,i){
+          return [3,5,6,7].some(function(k){return r[1][k]!==stored[i][1][k];});
+        }))provenMismatch=date;
+        break;
+      }
+      if(d.status!=='VALID')break;
       passed.push(date);
     }
-    if(!passed.length)return result('PENDING','MATCH_PREFIX_FIRST_DATE_NOT_PROVEN');
+    if(!passed.length&&!provenMismatch)return result('PENDING','MATCH_PREFIX_FIRST_DATE_NOT_PROVEN');
+    var fencedDates=provenMismatch?[provenMismatch]:passed;
     var snapshot=ss.getSheetByName(CONFIG.SHEET_SNAPSHOT), height=snapshot.getLastRow();
     if(height<2||snapshot.getLastColumn()!==12)return result('PENDING','MATCH_PREFIX_TARGET_UNVERIFIED');
     var gridDates=snapshot.getRange(2,1,height-1,1).getValues(), slots=[];
     if(gridDates.length!==height-1)return result('PENDING','MATCH_PREFIX_TARGET_UNVERIFIED');
-    gridDates.forEach(function(r,i){if(passed.indexOf(_normalizeDate(r[0]))!==-1)slots.push(i+2);});
+    gridDates.forEach(function(r,i){if(fencedDates.indexOf(_normalizeDate(r[0]))!==-1)slots.push(i+2);});
     var targetCount=b.valuesByName[CONFIG.SHEET_SNAPSHOT].slice(1)
-      .filter(function(r){return passed.indexOf(_normalizeDate(r[0]))!==-1;}).length;
+      .filter(function(r){return fencedDates.indexOf(_normalizeDate(r[0]))!==-1;}).length;
     if(slots.length!==targetCount)return result('PENDING','MATCH_PREFIX_TARGET_UNVERIFIED');
     for(var a=0;a<slots.length;){
       if(!fence())return result('PENDING','MATCH_PREFIX_STOPPED');
@@ -105,9 +122,24 @@ function _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, deadline) 
         return result('PENDING','MATCH_PREFIX_FORMULA_OR_READ_GAP');
       a=z+1;
     }
-    var after=read(), next=_dateOffset(passed[passed.length-1],1);
-    if(after.rev!==before.rev||after.digest!==before.digest||after.baseline!==before.baseline||
-       !dayOK(next)||next<=receipt.from||next>day||!fence())
+    var after=read();
+    if(after.rev!==before.rev||after.digest!==before.digest||after.baseline!==before.baseline||!fence())
+      return result('PENDING','MATCH_PREFIX_SOURCE_OR_QUEUE_CHANGED');
+    if(provenMismatch){
+      // A reserve is an admission gate, not cancellation of a GAS service
+      // call. No new trigger or handoff receipt is persisted. Even after VALID,
+      // re-prove exact equality on the next invocation before moving the cursor.
+      if(!Number.isSafeInteger(workerDeadline)||workerDeadline-Date.now()<120000)
+        return result('PENDING','MATCH_PREFIX_RECALC_BUDGET');
+      if(!fence())return result('PENDING','MATCH_PREFIX_SOURCE_OR_QUEUE_CHANGED');
+      legacyInvoked=true;
+      var recalc=_assessTradeSnapshotWorkerDate_(ss,provenMismatch,markPhase);
+      if(!fence())return result('PENDING','MATCH_PREFIX_RECALC_STATE_CHANGED');
+      return result('PENDING',recalc&&recalc.state==='VALID'
+        ?'MATCH_PREFIX_RECALC_RECHECK_REQUIRED':'MATCH_PREFIX_RECALC_UNRESOLVED');
+    }
+    var next=_dateOffset(passed[passed.length-1],1);
+    if(!dayOK(next)||next<=receipt.from||next>day||!fence())
       return result('PENDING','MATCH_PREFIX_SOURCE_OR_QUEUE_CHANGED');
     // Script Properties has no native CAS. This is a compare-and-set while
     // holding the existing worker lock; no writes to snapshot or ledger.
@@ -117,7 +149,7 @@ function _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, deadline) 
     if(props.getProperty(key)!==replacement)return result('PENDING','MATCH_PREFIX_COMMIT_UNKNOWN');
     return result('PENDING','MATCH_PREFIX_ADVANCED',passed.length,next);
   } catch(ignored) {
-    return result('PENDING',wrote?'MATCH_PREFIX_COMMIT_UNKNOWN':'MATCH_PREFIX_PROOF_UNVERIFIED');
+    return result('PENDING',wrote?'MATCH_PREFIX_COMMIT_UNKNOWN':legacyInvoked?'MATCH_PREFIX_RECALC_UNRESOLVED':'MATCH_PREFIX_PROOF_UNVERIFIED');
   }
 }
 `;
@@ -128,11 +160,11 @@ export function prepareSnapshotMatchedPrefixGasReview({
   assert.equal(gitBlob(baseline),BASE,'exact scheduled observer candidate required');
   assert.equal(baseline.split(hook).length,2,'worker hook must be unique');
   assert.equal(typeof isolatedFixture,'boolean');
-  ['_buildTradeBacklogReadContext_','_issue507StrictReadSourceDigest_','_tradeLedgerRowsFingerprint_','diagnoseSnapshotIntegrity'].forEach(name=>{
+  ['_buildTradeBacklogReadContext_','_issue507StrictReadSourceDigest_','_tradeLedgerRowsFingerprint_','diagnoseSnapshotIntegrity','_assessTradeSnapshotWorkerDate_'].forEach(name=>{
     assert.match(baseline,new RegExp('^function '+name+'\\(','m'));
   });
   const candidate=baseline.replace(hook,()=>hook+
-    '\n    if ('+isolatedFixture+' && ss.getId() === "!ISOLATED_MATCHED_PREFIX_FIXTURE!") return _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, startedMs + 180000);')+'\n'+native;
+    '\n    if ('+isolatedFixture+' && ss.getId() === "!ISOLATED_MATCHED_PREFIX_FIXTURE!") return _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, startedMs + 180000, deadline, markPhase);')+'\n'+native;
   new vm.Script(candidate,{filename:'snapshot-matched-prefix.review-only.gs'});
   return {candidate,manifest:Object.freeze({baseBlob:BASE,candidateBlob:gitBlob(candidate),deployable:false,
     activeByDefault:false,fixtureEnabled:isolatedFixture,financeWrites:0,liveCalls:0})};

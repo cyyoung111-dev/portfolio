@@ -17,13 +17,15 @@ const row=(d,src='KRX')=>[d,'000001','fixture',2,10,20,12,24,4,20,src,''];
 const instant=Date.parse('2026-12-05T12:50Z');
 function rig(o={}){
   let now=instant, owned=false, reads=0, plans=0, gateCalls=0, legacyCalls=0, revision=17;
-  const proved=[], cursorWrites=[], deletes=[];
+  const proved=[], cursorWrites=[], deletes=[], rebuilt=[];
   const ctx=vm.createContext({Date:class extends Date{static now(){return now;}},
     Utilities:{DigestAlgorithm:{SHA_256:'SHA256'},computeDigest:(_a,s)=>[...createHash('sha256').update(s).digest()]},
     Logger:{log:()=>{}}
   });
   vm.runInContext((o.disabled?review:isolated).candidate,ctx);
   const conf=vm.runInContext('CONFIG',ctx);
+  const realIndex=ctx._buildSnapshotRangeIndexes, realDiagnose=ctx.diagnoseSnapshotIntegrity,
+    realAssessor=ctx._assessTradeSnapshotWorkerDate_;
   const key=vm.runInContext('TRADE_SNAPSHOT_REBUILD_PENDING_KEY',ctx);
   const fp=vm.runInContext('TRADE_LEDGER_FINGERPRINT_KEY',ctx);
   const props=new Map([[key,o.raw??JSON.stringify({from:o.from??d1})]]);
@@ -31,6 +33,8 @@ function rig(o={}){
   let snapshot=[Array(12).fill('header'),row(d1),row(d2)];
   if(o.mismatch===d1)snapshot[1][11]='different';
   if(o.mismatch===d2)snapshot[2][11]='different';
+  if(o.financialMismatch)snapshot.find(r=>r[0]===o.financialMismatch)[7]=99;
+  if(o.storedManual)snapshot[1][10]='MANUAL';
   if(o.duplicate)snapshot.push(row(d1));
   if(o.empty)snapshot=[snapshot[0],row(d2)];
   let source=[[d1,12],[d2,12],[d3,12]];
@@ -78,9 +82,9 @@ function rig(o={}){
     _markTradeSnapshotWorkerResult_:value=>value,
     _buildSnapshotRangeIndexes:()=>{assert(owned);plans++;return {};},
     diagnoseSnapshotIntegrity:(_fake,date)=>{
-      assert(owned);proved.push(date);if(o.slow)now+=181000;
+      assert(owned);proved.push(date);if(o.slow)now+=181000;if(o.delayMs)now+=o.delayMs;
       let expected=row(date,o.foreign?'FX_USD':o.manual?'MANUAL':'KRX');
-      return {status:o.bad===date?'MISMATCH':'VALID',expectedRows:[expected],expectedRowCount:1,
+      return {status:o.bad===date||snapshot.some(r=>r[0]===date&&r[7]===99)?'MISMATCH':'VALID',expectedRows:[expected],expectedRowCount:1,
         storedRowCount:snapshot.slice(1).filter(r=>r[0]===date).length,
         duplicateKeys:o.duplicate?['fixture']:[],conflictKeys:[],sourceDataErrors:[],missingCodes:[],unexpectedCodes:[],
         foreignFxStates:o.foreign?[{}]:[],fundNavStates:[],
@@ -108,9 +112,45 @@ function rig(o={}){
     }
     return nativeRead(ss);
   };
+  if(o.actualMath){
+    const codes=Array.from({length:33},(_,i)=>String(i+1).padStart(6,'0'));
+    ledger=[Array(11).fill('header'),...codes.map((c,i)=>['2026-01-05','buy','fixture-account','fixture'+i,c,2,10,'주식',0,0,''])];
+    source=[Array(6).fill('header'),...codes.flatMap((c,i)=>['2026-01-07',d1,d2].map(date=>[date,c,'fixture'+i,12,'','KRX']))];
+    snapshot=[Array(12).fill('header'),...[d1,d2].flatMap(date=>codes.map((c,i)=>{
+      const v=[date,c,'fixture'+i,2,10,20,12,24,4,20,'KRX',''];
+      if(i===0&&date===o.financialMismatch)v[7]=99;
+      if(i===0&&date===o.mismatch)v[11]='stored reconciliation note';
+      return v;
+    }))];
+    all[conf.SHEET_CODES]=()=>[Array(6).fill('header'),...codes.map((c,i)=>[c,'fixture'+i,'주식','','KRW','KRX'])];
+    ctx._issue507GateInside_=true;
+    props.set(fp,ctx._tradeLedgerRowsFingerprint_(ledger.slice(1)));
+    ctx._issue507GateInside_=false;
+    ctx._buildSnapshotRangeIndexes=(...arg)=>{assert(owned);plans++;return realIndex(...arg);};
+    ctx.diagnoseSnapshotIntegrity=(...arg)=>{assert(owned);proved.push(arg[1]);return realDiagnose(...arg);};
+  }
+  if(o.useLegacyAssessor){
+    ctx._assessTradeSnapshotWorkerDate_=(...arg)=>{assert(owned);legacyCalls++;return realAssessor(...arg);};
+    ctx._diagnoseTradeSnapshotWorkerDate_=(actual,date)=>{
+      assert(owned);assert.equal(actual,book);assert.equal(date,JSON.parse(props.get(key)).from);
+      let r={status:rebuilt.length&&!o.rebuildBlocked?'VALID':'MISMATCH',duplicateKeys:[],sourceDataErrors:[],storedRows:[],expectedRowCount:1};
+      if(o.legacySourceGap)r.status='SOURCE_INCOMPLETE';
+      return r;
+    };
+    ctx._rebuildDailySnapshotsLocked=(from,to)=>{
+      assert(owned);assert.equal(from,to);
+      assert.equal(from,JSON.parse(props.get(key)).from);rebuilt.push(from);
+      if(o.rebuildCrash)throw Error('synthetic service failure');
+      if(o.rebuildLate)now+=181000;
+      if(o.rebuildExternalCursor)props.set(key,JSON.stringify({from,updatedAt:'external-fixture-change'}));
+      if(o.rebuildBlocked)return {errors:['synthetic guarded rejection']};
+      if(o.rebuildRepair)snapshot.filter(r=>r[0]===from&&r[7]===99).forEach(r=>r[7]=24);
+      return {errors:[]};
+    };
+  }
   if(o.discovery)ctx._collectTradeSnapshotWorkerDates_=()=>o.discovery;
   return {run:()=>JSON.parse(JSON.stringify(ctx.runPendingTradeSnapshotRebuild())),stats:()=>({reads,plans,legacyCalls,
-    gateCalls,owned,proved,cursorWrites,deletes,raw:props.get(key)})};
+    gateCalls,owned,proved,cursorWrites,deletes,rebuilt,raw:props.get(key)})};
 }
 
 let checks=0;
@@ -121,7 +161,12 @@ function check(o,reason,n,next){
   assert.equal(s.owned,false);
   assert.equal(s.gateCalls,1);
   if(o.disabled||o.realId){assert.equal(s.legacyCalls,1);assert.equal(s.reads,0);}
-  else assert.equal(s.legacyCalls,0);
+  else {
+    assert.equal(s.legacyCalls,o.expectLegacy?1:0);
+    assert.equal(r.legacyInvoked??false,!!o.expectLegacy);
+    assert.deepEqual(s.rebuilt,o.expectRebuild?[o.from??d1]:[]);
+    if(o.expectLegacy)assert.equal(r.financeWrites,null);
+  }
   assert.equal(s.cursorWrites.length,n||o.writeError||o.noReadback?1:0);
   if(n){
     assert.equal(JSON.parse(s.raw).from,next);assert.equal(r.nextCursor,next);
@@ -156,4 +201,45 @@ check({realId:true},'BLOCKED',0);
 check({busy:true},'BUSY',0);
 check({dirty:true},'LEDGER_WRITE_UNVERIFIED',0);
 check({discovery:{complete:false}},'PENDING',0);
-console.log('Snapshot matched-prefix GAS worker: '+checks+' isolated cases passed (no live calls or financial writes).');
+// Calendar guard is independently tested before source reads, not just by
+// testing the native legacy normalizer's string treatment.
+for(const invalid of ['2026-02-30','2026-02-29','2026-13-01','2026-00-12','2026-01-00','2026-04-31']){
+  check({from:invalid,discovery:{complete:true,dates:{[invalid]:true}}},
+    'MATCH_PREFIX_ANCHOR_UNVERIFIED',0);
+  check({discovery:{complete:true,dates:{[d1]:true,[invalid]:true}}},
+    'MATCH_PREFIX_ANCHOR_UNVERIFIED',0);
+}
+check({financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true},'MATCH_PREFIX_RECALC_RECHECK_REQUIRED',0);
+check({financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true,rebuildBlocked:true},'MATCH_PREFIX_RECALC_UNRESOLVED',0);
+check({financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true,rebuildCrash:true},'MATCH_PREFIX_RECALC_UNRESOLVED',0);
+check({financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true,rebuildLate:true},'MATCH_PREFIX_RECALC_STATE_CHANGED',0);
+check({financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,legacySourceGap:true},'MATCH_PREFIX_RECALC_UNRESOLVED',0);
+check({financialMismatch:d1,delayMs:120001},'MATCH_PREFIX_RECALC_BUDGET',0);
+check({financialMismatch:d1,delayMs:120000,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true},
+  'MATCH_PREFIX_RECALC_RECHECK_REQUIRED',0);
+check({financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true,rebuildExternalCursor:true},
+  'MATCH_PREFIX_RECALC_STATE_CHANGED',0);
+check({financialMismatch:d1,priceChanged:true},'MATCH_PREFIX_SOURCE_OR_QUEUE_CHANGED',0);
+check({financialMismatch:d1,divdataChanged:true},'MATCH_PREFIX_SOURCE_OR_QUEUE_CHANGED',0);
+check({financialMismatch:d1,cursorChanged:true},'MATCH_PREFIX_PROOF_UNVERIFIED',0);
+check({financialMismatch:d1,formula:true},'MATCH_PREFIX_FORMULA_OR_READ_GAP',0);
+check({financialMismatch:d1,storedManual:true},'MATCH_PREFIX_FIRST_DATE_NOT_PROVEN',0);
+check({financialMismatch:d2,useLegacyAssessor:true},'MATCH_PREFIX_ADVANCED',1,d2);
+check({actualMath:true},'MATCH_PREFIX_ADVANCED',2,d3);
+check({actualMath:true,financialMismatch:d1,useLegacyAssessor:true,expectLegacy:true,expectRebuild:true},'MATCH_PREFIX_RECALC_RECHECK_REQUIRED',0);
+check({actualMath:true,mismatch:d1,useLegacyAssessor:true},'MATCH_PREFIX_FIRST_DATE_NOT_PROVEN',0);
+check({actualMath:true,financialMismatch:d2,useLegacyAssessor:true},'MATCH_PREFIX_ADVANCED',1,d2);
+
+const staged=rig({actualMath:true,financialMismatch:d2,useLegacyAssessor:true,rebuildRepair:true});
+assert.equal(staged.run().reason,'MATCH_PREFIX_ADVANCED'); // first only
+assert.deepEqual(staged.stats().rebuilt,[]);
+assert.equal(JSON.parse(staged.stats().raw).from,d2);
+assert.equal(staged.run().reason,'MATCH_PREFIX_RECALC_RECHECK_REQUIRED');
+assert.deepEqual(staged.stats().rebuilt,[d2]);
+assert.equal(JSON.parse(staged.stats().raw).from,d2);
+assert.equal(staged.run().reason,'MATCH_PREFIX_ADVANCED'); // exact independent reproof on a fresh lock
+assert.deepEqual(staged.stats().rebuilt,[d2]); // not retried after success
+assert.equal(JSON.parse(staged.stats().raw).from,d3);
+assert.equal(staged.stats().cursorWrites.length,2);
+checks++;
+console.log('Snapshot matched-prefix GAS worker: '+checks+' isolated cases passed (no live calls or real writes).');

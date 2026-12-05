@@ -9,6 +9,8 @@ source, observer mode, release allowlist nor workflows are changed.
 
 - The raw cursor must still describe the first native candidate. No jump over a
   calendar gap, no empty-date attestation, and no more than two contiguous dates.
+  A UTC date round-trip rejects impossible dates such as 2026-02-30 instead of
+  relying on the worker's format normalizer.
 - Use the shared frozen Snapshot index and exact 12-cell keyed stored-versus-
   expected match. Requires nonempty unique rows and exact-date official KRW
   pricing or confirmed fund NAV. US/FX, carried/estimated/manual sources,
@@ -23,11 +25,14 @@ source, observer mode, release allowlist nor workflows are changed.
   receipt, queue delete, financial write, backup, or new trigger is introduced.
 
 The fixture drives the assembled worker with the real sheet reader, fingerprint,
-discovery, digest and phase boundaries, using synthetic Google services and
-deterministic calculation results. Existing calculator and observer regressions
-remain separate. No production timing or convergence claim. ScriptLock does not
+discovery, digest and phase boundaries, using synthetic Google services. Tests
+exercise the unchanged native calculator with 33 synthetic positions, and the
+existing assessor with guarded, injected rebuild outcomes. Direct financial
+writes are never attempted by the harness. No production timing or convergence
+claim. The budget gate cannot cancel a running Google service call. ScriptLock does not
 block a spreadsheet user editing directly; the fresh fence detects changes
 between reads, not atomic external edits after the last read. A future separately
-approved release must specify the nonmatch handoff (particularly a permanently
-unproven first date), prove realistic timing and prevent concurrent direct edits
-during any operational verification. Do not publish this candidate.
+approved release must demonstrate realistic full timing, preserve a monitored
+path for dates still unproved or unchanged after legacy assessment, and prevent
+concurrent direct edits during any operational verification. Do not publish
+this candidate.
