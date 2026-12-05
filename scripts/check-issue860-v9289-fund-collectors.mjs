@@ -8,7 +8,7 @@ import {run as collectHanwha} from './collect-hanwha-fund-nav.mjs';
 const now=new Date('2026-11-11T01:00:00Z');
 const url='https://script.google.com/macros/s/TEST_COLLECTOR_VERSION/exec';
 const token='TEST_TOKEN_DO_NOT_USE_IN_PRODUCTION';
-function fixture(version,code,{sourceNetworkFailure=false,secondaryNetworkFailure=false,secondaryNoOverlap=false}={}){
+function fixture(version,code,{sourceNetworkFailure=false,secondaryNetworkFailure=false,secondaryNoOverlap=false,pendingRebuild=false}={}){
  const calls=[];
  const fetchImpl=async(destination,options={})=>{
   const endpoint=new URL(destination);
@@ -41,7 +41,7 @@ function fixture(version,code,{sourceNetworkFailure=false,secondaryNetworkFailur
       closeRun:{runDate:'2026-11-10',state:'INCOMPLETE'},
       fundAttempt:{state:'DONE',date:'2026-11-09'},
       tradeLedgerWriteUnverified:false,
-      pendingTradeSnapshotRebuildFrom:'',
+      pendingTradeSnapshotRebuildFrom:pendingRebuild?'2026-01-07':'',
       tradeSnapshotDeferredCount:0
      }}};
   }
@@ -80,6 +80,34 @@ for(const [kind,runner,code,error] of [
   error,kind+' must refuse unreviewed GAS 9.290');
  assert(!unsupported.calls.some(x=>x.includes('OFFICIAL_SOURCE')));
 }
+// 9.321 compatibility does not bypass snapshot-busy or exact version guards.
+let reviewed9321Cases=0;
+for(const [kind,runner,code,busyError,versionError] of [
+ ['KB',collectKb,'F00002',/^NAV_WRITER_BUSY$/, /^NAV_VERSION$/],
+ ['HANWHA',collectHanwha,'F00001',/^HANWHA_WRITER_BUSY$/, /^HANWHA_VERSION_UNVERIFIED$/],
+]){
+ for(const version of ['9.319','9.320','9.321']){
+  const f=fixture(version,code);
+  const result=await runner({url,token,now,fetchImpl:f.fetchImpl,apply:false});
+  assert.equal(result.mode,'DRY_RUN');
+  assert.equal(result.candidates,0);
+  assert(f.calls.includes(kind+'_OFFICIAL_SOURCE'));
+  assert(f.calls.includes('previewFundNavImport'));
+  reviewed9321Cases++;
+ }
+ for(const version of ['9.322','9.321-dev','09.321']){
+  const f=fixture(version,code);
+  await assert.rejects(runner({url,token,now,fetchImpl:f.fetchImpl,apply:false}),error=>versionError.test(error.message));
+  assert.deepEqual(f.calls,['getAutomationStatus','getAutomationStatus']);
+  reviewed9321Cases++;
+ }
+ const busy=fixture('9.321',code,{pendingRebuild:true});
+ await assert.rejects(runner({url,token,now,fetchImpl:busy.fetchImpl,apply:false}),error=>busyError.test(error.message));
+ assert.deepEqual(busy.calls,['getAutomationStatus','getAutomationStatus']);
+ reviewed9321Cases++;
+}
+console.log('PASS: '+reviewed9321Cases+' exact-release collector fixture cases; live calls 0');
+
 const offline=fixture('9.289','F00001',{sourceNetworkFailure:true});
 const fallback=await collectHanwha({url,token,now,fetchImpl:offline.fetchImpl,apply:false});
 assert.equal(fallback.mode,'DRY_RUN');
