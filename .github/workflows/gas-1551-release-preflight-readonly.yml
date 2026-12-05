@@ -1,0 +1,51 @@
+name: GAS #1551 release candidate project comparison (read only)
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/gas-1551-release-preflight-readonly.yml'
+      - 'scripts/gas-1551-release-preflight-readonly.mjs'
+      - 'scripts/check-gas-1551-release-preflight-readonly.mjs'
+      - 'scripts/gas-manifest-pair-readonly.mjs'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Verify exact source and fail closed fixtures
+        run: node scripts/check-gas-1551-release-preflight-readonly.mjs
+  project-evidence:
+    needs: isolated
+    if: github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    environment: portfolio-production-gas
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Verify repository main is still the selected commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/gas-release-gate.mjs
+      - name: Compare published and editor settings without publishing
+        env:
+          GAS_SCRIPT_ID: ${{ vars.GAS_SCRIPT_ID }}
+          GAS_DEPLOYMENT_ID: ${{ vars.GAS_DEPLOYMENT_ID }}
+          GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
+          GAS_SERVER_FILE_NAME: ${{ vars.GAS_SERVER_FILE_NAME }}
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: node scripts/gas-1551-release-preflight-readonly.mjs --read-project
