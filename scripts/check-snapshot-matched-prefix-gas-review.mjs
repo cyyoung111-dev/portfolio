@@ -33,7 +33,7 @@ function rig(o={}){
   let snapshot=[Array(12).fill('header'),row(d1),row(d2)];
   if(o.mismatch===d1)snapshot[1][11]='different';
   if(o.mismatch===d2)snapshot[2][11]='different';
-  if(o.financialMismatch)snapshot.find(r=>r[0]===o.financialMismatch)[7]=99;
+  if(o.financialMismatch&&!o.calendar)snapshot.find(r=>r[0]===o.financialMismatch)[7]=99;
   if(o.storedManual)snapshot[1][10]='MANUAL';
   if(o.duplicate)snapshot.push(row(d1));
   if(o.empty)snapshot=[snapshot[0],row(d2)];
@@ -41,6 +41,7 @@ function rig(o={}){
   let settings=[['key','value'],['DIVDATA','{}']];
   let dividends=[Array(5).fill('header'),['000001','','',d3,'']];
   let ledger=[Array(11).fill('header'),[d1,1,2,3,'000001',5,6,7,8,9,10]];
+  let refreshCalendarOfficial=null;
   let all={
     [conf.SHEET_TRADES]:()=>ledger,[conf.SHEET_SNAPSHOT]:()=>snapshot,[conf.SHEET_PH]:()=>source,
     [conf.SHEET_SETTINGS]:()=>settings,[conf.SHEET_ETF_DIVIDENDS]:()=>dividends
@@ -129,6 +130,58 @@ function rig(o={}){
     ctx._buildSnapshotRangeIndexes=(...arg)=>{assert(owned);plans++;return realIndex(...arg);};
     ctx.diagnoseSnapshotIntegrity=(...arg)=>{assert(owned);proved.push(arg[1]);return realDiagnose(...arg);};
   }
+  if(o.calendar){
+    const fri=o.holiday?'2026-05-04':'2026-01-09', sat=o.holiday?'2026-05-05':'2026-01-10',
+      sun='2026-01-11', mon='2026-01-12', closed=o.holiday?[sat]:[sat,sun], observed=o.holiday?[fri,...closed]:[fri,...closed,mon];
+    const stocks=Array.from({length:o.stockOnly?33:30},(_,i)=>String(i+1).padStart(6,'0'));
+    const funds=o.stockOnly?[]:['F00001','F00002','F00003'];
+    const providers=['HANWHA_2045_CRPE','KB_VALUE_ST','FIDELITY_BIG4_S'];
+    const records=[...stocks.map((c,i)=>({c,n:'fixture'+i,f:false,i})),
+      ...funds.map((c,i)=>({c,n:'fund'+i,f:true,i}))];
+    const label=(a,when)=>{
+      const canCarry=closed.includes(when)&&(o.closedExactStock&&a.c===stocks[0]?false:true)||
+        when===mon&&(a.f?o.openFundPending&&a.i===0:o.openStockPending&&a.i===0);
+      if(!canCarry)return a.f?'FUND_NAV':'KRX';
+      return (a.f?'FUND_NAV':'KRX')+'_CARRY@'+(o.badCarryDate&&a.c===stocks[0]?'2026-01-08':fri);
+    };
+    ledger=[Array(11).fill('header'),...records.map(a=>['2026-01-02','buy','synthetic',a.n,a.c,a.f?1:2,a.f?1000:10,'주식',0,0,''])];
+    if(o.weekendTrade)ledger.push([sat,'buy','synthetic','fixture0',stocks[0],0,10,'주식',0,0,'']);
+    const master=[Array(6).fill('header'),...records.map(a=>[a.c,a.n,'주식','','KRW',o.wrongMarket&&a.c===stocks[0]?'NYSE':'KRX'])];
+    const fundUnits=[Array(6).fill('header'),...records.filter(a=>a.f).map(a=>[a.c,a.n,providers[a.i],'2026-01-02',1000,''])];
+    if(o.fundLifecycle)fundUnits.push([funds[0],'fund0',providers[0],sat,1000,'']);
+    let nav=[Array(9).fill('header'),...records.filter(a=>a.f).flatMap(a=>observed.filter(d=>label(a,d)==='FUND_NAV').map(d=>
+      [d,a.c,a.n,1200,d,1000,1200,'',o.missingFundProvider&&d===fri&&a.i===0?'':providers[a.i]]))];
+    if(o.duplicateFund)nav.push(nav[1].slice());
+    if(o.fundConflict){const copy=nav[1].slice();copy[3]=1300;nav.push(copy);}
+    if(o.lateFund){const copy=nav[1].slice();copy[0]=mon;nav[1]=copy;}
+    source=[Array(6).fill('header'),...records.filter(a=>!a.f).flatMap(a=>observed.filter(d=>label(a,d)==='KRX').map(d=>[d,a.c,a.n,12,'','KRX']))];
+    if(o.duplicateRef)source.push(source[1].slice());
+    if(o.unverifiedRef)source[1][5]='GOOGLEFINANCE';
+    if(o.badZeroRef){const bad=source[1].slice();bad[3]=0;source.push(bad);}
+    snapshot=[Array(12).fill('header'),...observed.flatMap(d=>records.map(a=>{
+      const data=a.f?[d,a.c,a.n,1,1000,1000,1200,1200,200,20,label(a,d),'']:
+        [d,a.c,a.n,2,10,20,12,24,4,20,label(a,d),''];
+      if(o.financialMismatch===d&&a.c===stocks[0])data[7]=999;
+      return data;
+    }))];
+    // This fixture includes the three native index dimensions used by the new
+    // predicate (calendar, stock provenance, provider-specific raw fund NAV).
+    all[conf.SHEET_CODES]=()=>master;all[ctx.FUND_UNITS_SHEET]=()=>fundUnits;all[ctx.FUND_NAV_SHEET]=()=>nav;
+    refreshCalendarOfficial=()=>{
+      assert.equal(owned,false);
+      if(o.openStockPending)source.push([mon,stocks[0],'fixture0',12,'','KRX']);
+      if(o.openFundPending)nav.push([mon,funds[0],'fund0',1200,mon,1000,1200,'',providers[0]]);
+      snapshot.forEach(r=>{if(r[0]===mon&&String(r[10]).includes('_CARRY@'))
+        r[10]=r[1]===funds[0]?'FUND_NAV':'KRX';
+      });
+      revision++;
+    };
+    ctx._issue507GateInside_=true;
+    props.set(fp,ctx._tradeLedgerRowsFingerprint_(ledger.slice(1)));
+    ctx._issue507GateInside_=false;
+    ctx._buildSnapshotRangeIndexes=(...arg)=>{assert(owned);plans++;return realIndex(...arg);};
+    ctx.diagnoseSnapshotIntegrity=(...arg)=>{assert(owned);proved.push(arg[1]);return realDiagnose(...arg);};
+  }
   if(o.useLegacyAssessor){
     ctx._assessTradeSnapshotWorkerDate_=(...arg)=>{assert(owned);legacyCalls++;return realAssessor(...arg);};
     ctx._diagnoseTradeSnapshotWorkerDate_=(actual,date)=>{
@@ -149,7 +202,7 @@ function rig(o={}){
     };
   }
   if(o.discovery)ctx._collectTradeSnapshotWorkerDates_=()=>o.discovery;
-  return {run:()=>JSON.parse(JSON.stringify(ctx.runPendingTradeSnapshotRebuild())),stats:()=>({reads,plans,legacyCalls,
+  return {run:()=>JSON.parse(JSON.stringify(ctx.runPendingTradeSnapshotRebuild())),refreshCalendarOfficial,stats:()=>({reads,plans,legacyCalls,
     gateCalls,owned,proved,cursorWrites,deletes,rebuilt,raw:props.get(key)})};
 }
 
@@ -241,5 +294,39 @@ assert.equal(staged.run().reason,'MATCH_PREFIX_ADVANCED'); // exact independent 
 assert.deepEqual(staged.stats().rebuilt,[d2]); // not retried after success
 assert.equal(JSON.parse(staged.stats().raw).from,d3);
 assert.equal(staged.stats().cursorWrites.length,2);
+checks++;
+const fri='2026-01-09', sat='2026-01-10', sun='2026-01-11', mon='2026-01-12', tue='2026-01-13';
+check({calendar:true,from:fri},'MATCH_PREFIX_ADVANCED',2,sun); // exact-date funds; Friday/Saturday
+check({calendar:true,from:sat},'MATCH_PREFIX_ADVANCED',2,mon); // both weekend dates; 30 KRX + 3 NAV
+check({calendar:true,from:mon},'MATCH_PREFIX_ADVANCED',1,tue);
+check({calendar:true,from:'2026-05-05',holiday:true,stockOnly:true},'MATCH_PREFIX_ADVANCED',1,'2026-05-06');
+check({calendar:true,from:'2026-05-05',holiday:true},'MATCH_PREFIX_CARRY_REFERENCE_UNVERIFIED',0);
+for(const input of [{openStockPending:true},{openFundPending:true},{openStockPending:true,openFundPending:true}]){
+  check({calendar:true,from:mon,...input},'MATCH_PREFIX_SESSION_VALUE_PENDING',0);
+  const r=rig({calendar:true,from:sun,...input}).run();
+  assert.equal(r.reason,'MATCH_PREFIX_ADVANCED');
+  assert.equal(r.processed,1);assert.equal(r.nextCursor,mon);
+  assert.equal(r.nextDateReason,'MATCH_PREFIX_SESSION_VALUE_PENDING');
+  assert.equal(r.legacyInvoked,false);checks++;
+}
+for(const bad of [{duplicateRef:true},{badZeroRef:true},{unverifiedRef:true},{wrongMarket:true},
+  {weekendTrade:true},{duplicateFund:true},{missingFundProvider:true},{fundLifecycle:true},{closedExactStock:true}]){
+  check({calendar:true,from:sat,...bad},'MATCH_PREFIX_CARRY_REFERENCE_UNVERIFIED',0);
+}
+for(const bad of [{fundConflict:true},{lateFund:true},{financialMismatch:sat},{badCarryDate:true}]){
+  check({calendar:true,from:sat,...bad},'MATCH_PREFIX_FIRST_DATE_NOT_PROVEN',0);
+}
+for(const o of [{priceChanged:true},{divdataChanged:true},{etfChanged:true},{targetChanged:true}])
+  check({calendar:true,from:sat,...o},'MATCH_PREFIX_SOURCE_OR_QUEUE_CHANGED',0);
+check({calendar:true,from:sat,cursorChanged:true},'MATCH_PREFIX_PROOF_UNVERIFIED',0);
+check({calendar:true,from:sat,shortFormulaRead:true},'MATCH_PREFIX_FORMULA_OR_READ_GAP',0);
+const progression=rig({calendar:true,from:sat,openStockPending:true,openFundPending:true});
+assert.equal(progression.run().nextCursor,mon);
+assert.equal(progression.run().reason,'MATCH_PREFIX_SESSION_VALUE_PENDING');
+assert.equal(JSON.parse(progression.stats().raw).from,mon);
+progression.refreshCalendarOfficial();
+assert.equal(progression.run().nextCursor,tue);
+assert.equal(progression.stats().legacyCalls,0);
+assert.equal(progression.stats().cursorWrites.length,2);
 checks++;
 console.log('Snapshot matched-prefix GAS worker: '+checks+' isolated cases passed (no live calls or real writes).');

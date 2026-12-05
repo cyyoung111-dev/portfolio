@@ -64,21 +64,80 @@ function _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, proofDeadl
       }
       return normalized.sort(function(a,b){return a[0].localeCompare(b[0]);});
     };
-    var confirmed=function(p,r,date){
-      var code=_snapshotIntegrityKey(r), src=r[10];
-      if(/^F[0-9]{5}$/.test(code)){
-        var f=p.fundNavStates.filter(function(x){return x.code===code;});
-        return src==='FUND_NAV'&&f.length===1&&f[0].temporary===false&&
-          f[0].source===src&&f[0].sourceDate===date&&f[0].valueDate===date;
+    var officialStock=/^(KRX|KRX_OTP|KRX_CONFIRMED_CLOSE|NH_REGULAR_CLOSE)$/;
+    var carryLabel=/^(KRX|KRX_OTP|KRX_CONFIRMED_CLOSE|NH_REGULAR_CLOSE|FUND_NAV)_CARRY@(\d{4}-\d{2}-\d{2})$/;
+    var closedAnchor=function(date){
+      // The candidate uses the repo's verified historical calendar, not the
+      // preliminary 2027 map. A gap with UNKNOWN may not be leapt.
+      if(date.slice(0,4)!=='2026'||_krxCalendarStatus_(date)!=='CLOSED')return '';
+      for(var step=1;step<=7;step++){
+        var dayBefore=_dateOffset(date,-step);
+        if(!dayOK(dayBefore)||dayBefore.slice(0,4)!=='2026')return '';
+        var state=_krxCalendarStatus_(dayBefore);
+        if(state==='OPEN')return dayBefore;
+        if(state!=='CLOSED')return '';
       }
-      var pr=p.priceIntegrity.filter(function(x){return x.code===code;});
-      return /^(KRX|KRX_OTP|KRX_CONFIRMED_CLOSE|NH_REGULAR_CLOSE)$/.test(src)&&
-        pr.length===1&&pr[0].status==='VALID'&&pr[0].date===date&&pr[0].sourceDate===date&&
-        pr[0].currency==='KRW'&&pr[0].source===src&&Number(pr[0].storedPrice)>0;
+      return '';
     };
     var before=read(), b=before.context.base;
-    var index=_buildSnapshotRangeIndexes(b,days,{});
-    var passed=[], provenMismatch='';
+    var anchors={};
+    days.forEach(function(d){anchors[d]=closedAnchor(d);});
+    var indexedDates=Array.from(new Set(days.concat(Object.values(anchors).filter(Boolean)))).sort();
+    var index=_buildSnapshotRangeIndexes(b,indexedDates,{});
+    var trades=b.valuesByName[CONFIG.SHEET_TRADES].slice(1);
+    var noInterveningTrade=function(code,anchor,date){
+      return !trades.some(function(r){
+        var t=_normalizeDate(r[0]), raw=String(r[4]||'').trim(), name=String(r[3]||'').trim();
+        if(t<=anchor||t>date)return false;
+        var known=_cleanCode(raw)||raw||(index.nameToCode||{})[name];
+        return !known||known===code;
+      });
+    };
+    var officialFund=function(p,r,code,source,asOf,anchor,isCarry){
+      var f=p.fundNavStates.filter(function(x){return x.code===code;});
+      if(f.length!==1||f[0].source!==source||f[0].sourceDate!==anchor||f[0].temporary!==isCarry)return false;
+      // The indexed result carries the source date but not valueDate. Require
+      // an independent, unique row in the frozen NAV sheet, not a source label
+      // or an inferred confirmation. The calc is also compared against raw NAV.
+      var configs=index.fundConfigs||[], active=_fundUnitsAtDate(configs,code,asOf);
+      if(!active||!active.provider||!(Number(active.units)>0))return false;
+      if(isCarry){
+        var dow=new Date(asOf+'T00:00:00Z').getUTCDay();
+        if((dow!==0&&dow!==6)||_fundNavExpectedPublicationDate(asOf,code)!==false||
+           configs.some(function(x){return x.code===code&&x.startDate>anchor&&x.startDate<=asOf;}))return false;
+      }
+      var navRows=b.valuesByName[FUND_NAV_SHEET].slice(1).filter(function(v){
+        return _cleanCode(v[1])===code&&_normalizeDate(v[4])>=anchor&&_normalizeDate(v[4])<=asOf&&
+          _normalizeDate(v[0])<=asOf&&(!v[8]||String(v[8])===active.provider);
+      });
+      var official=navRows.filter(function(v){return _normalizeDate(v[0])===anchor&&_normalizeDate(v[4])===anchor;});
+      if(official.length!==1||String(official[0][8]||'')!==active.provider||
+         navRows.some(function(v){return _normalizeDate(v[4])!==anchor||Number(v[3])!==Number(official[0][3]);}))return false;
+      var nav=Number(official[0][3]), evaluated=_indexedFundEvaluation(index,code,asOf);
+      return Number.isFinite(nav)&&nav>0&&evaluated&&evaluated.sourceDate===anchor&&evaluated.nav===nav&&
+        evaluated.units===Number(active.units)&&evaluated.evalAmt===Number(r[7])&&Number(r[3])===1&&Number(r[6])===evaluated.evalAmt;
+    };
+    var confirmed=function(p,r,date){
+      var code=_snapshotIntegrityKey(r), src=String(r[10]||''), carry=src.match(carryLabel), fund=_isFundCode(code);
+      if(!carry){
+        if(fund)return src==='FUND_NAV'&&officialFund(p,r,code,src,date,date,false);
+        var pr=p.priceIntegrity.filter(function(x){return x.code===code;});
+        return officialStock.test(src)&&_krxCalendarStatus_(date)==='OPEN'&&
+          pr.length===1&&pr[0].status==='VALID'&&pr[0].date===date&&pr[0].sourceDate===date&&
+          pr[0].currency==='KRW'&&pr[0].source===src&&Number(pr[0].storedPrice)>0;
+      }
+      var ref=anchors[date];
+      if(!ref||carry[2]!==ref||!noInterveningTrade(code,ref,date))return false;
+      if(fund)return carry[1]==='FUND_NAV'&&officialFund(p,r,code,src,date,ref,true);
+      var item=(index.codeByCode||{})[code], base=carry[1];
+      if(!item||item.currency!=='KRW'||!_isKrxDailyCloseTarget_(item)||!officialStock.test(base))return false;
+      var raw=((index.priceSeriesByCode||{})[code]||[]).filter(function(x){return x.date>=ref&&x.date<=date;});
+      var prices=((index.priceIntegrityByDate||{})[ref]||[]).filter(function(x){return x.code===code;});
+      return raw.length===1&&raw[0].date===ref&&raw[0].source===base&&raw[0].price>0&&
+        prices.length===1&&prices[0].status==='VALID'&&prices[0].currency==='KRW'&&
+        prices[0].source===base&&prices[0].sourceDate===ref&&prices[0].storedPrice===raw[0].price;
+    };
+    var passed=[], provenMismatch='', waitReason='';
     for(var j=0;j<days.length;j++){
       if(!fence())return result('PENDING','MATCH_PREFIX_STOPPED');
       var date=days[j], d=diagnoseSnapshotIntegrity(b.ss,date,null,index);
@@ -86,15 +145,20 @@ function _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, proofDeadl
       if(!d||!['VALID','MISMATCH'].includes(d.status)||!Array.isArray(d.expectedRows)||!Array.isArray(d.priceIntegrity)||
          !Array.isArray(d.fundNavStates)||d.expectedRowCount!==d.expectedRows.length||d.storedRowCount!==physical.length||
          ['duplicateKeys','conflictKeys','sourceDataErrors','missingCodes','unexpectedCodes','foreignFxStates']
-           .some(function(k){return !Array.isArray(d[k])||d[k].length;})||
-         !d.expectedRows.every(function(r){return confirmed(d,r,date);}))break;
+           .some(function(k){return !Array.isArray(d[k])||d[k].length;}))break;
+      var hasCarry=d.expectedRows.some(function(r){return carryLabel.test(String(r[10]||''));});
+      if(!d.expectedRows.every(function(r){return confirmed(d,r,date);})){
+        if(hasCarry)waitReason=_krxCalendarStatus_(date)==='OPEN'
+          ?'MATCH_PREFIX_SESSION_VALUE_PENDING':'MATCH_PREFIX_CARRY_REFERENCE_UNVERIFIED';
+        break;
+      }
       var expected=rows(d.expectedRows,date), stored=rows(physical,date);
       if(!expected||!stored||expected.length!==stored.length||
          expected.some(function(r,i){return r[0]!==stored[i][0];}))break;
       if(JSON.stringify(expected)!==JSON.stringify(stored)){
         // Route only diagnosed arithmetic mismatches, never auxiliary-only
         // differences, unverified data or a second date in the same invocation.
-        if(j===0&&d.status==='MISMATCH'&&expected.every(function(r,i){
+        if(j===0&&!hasCarry&&d.status==='MISMATCH'&&expected.every(function(r,i){
           return [0,1,2,10,11].every(function(k){return r[1][k]===stored[i][1][k];});
         })&&expected.some(function(r,i){
           return [3,5,6,7].some(function(k){return r[1][k]!==stored[i][1][k];});
@@ -104,7 +168,7 @@ function _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, proofDeadl
       if(d.status!=='VALID')break;
       passed.push(date);
     }
-    if(!passed.length&&!provenMismatch)return result('PENDING','MATCH_PREFIX_FIRST_DATE_NOT_PROVEN');
+    if(!passed.length&&!provenMismatch)return result('PENDING',waitReason||'MATCH_PREFIX_FIRST_DATE_NOT_PROVEN');
     var fencedDates=provenMismatch?[provenMismatch]:passed;
     var snapshot=ss.getSheetByName(CONFIG.SHEET_SNAPSHOT), height=snapshot.getLastRow();
     if(height<2||snapshot.getLastColumn()!==12)return result('PENDING','MATCH_PREFIX_TARGET_UNVERIFIED');
@@ -147,7 +211,9 @@ function _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, proofDeadl
     wrote=true;
     props.setProperty(key,replacement);
     if(props.getProperty(key)!==replacement)return result('PENDING','MATCH_PREFIX_COMMIT_UNKNOWN');
-    return result('PENDING','MATCH_PREFIX_ADVANCED',passed.length,next);
+    var advanced=result('PENDING','MATCH_PREFIX_ADVANCED',passed.length,next);
+    if(waitReason)advanced.nextDateReason=waitReason;
+    return advanced;
   } catch(ignored) {
     return result('PENDING',wrote?'MATCH_PREFIX_COMMIT_UNKNOWN':legacyInvoked?'MATCH_PREFIX_RECALC_UNRESOLVED':'MATCH_PREFIX_PROOF_UNVERIFIED');
   }
@@ -160,7 +226,7 @@ export function prepareSnapshotMatchedPrefixGasReview({
   assert.equal(gitBlob(baseline),BASE,'exact scheduled observer candidate required');
   assert.equal(baseline.split(hook).length,2,'worker hook must be unique');
   assert.equal(typeof isolatedFixture,'boolean');
-  ['_buildTradeBacklogReadContext_','_issue507StrictReadSourceDigest_','_tradeLedgerRowsFingerprint_','diagnoseSnapshotIntegrity','_assessTradeSnapshotWorkerDate_'].forEach(name=>{
+  ['_buildTradeBacklogReadContext_','_issue507StrictReadSourceDigest_','_tradeLedgerRowsFingerprint_','diagnoseSnapshotIntegrity','_assessTradeSnapshotWorkerDate_','_krxCalendarStatus_','_fundNavExpectedPublicationDate','_indexedFundEvaluation'].forEach(name=>{
     assert.match(baseline,new RegExp('^function '+name+'\\(','m'));
   });
   const candidate=baseline.replace(hook,()=>hook+

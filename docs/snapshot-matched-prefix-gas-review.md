@@ -13,8 +13,19 @@ source, observer mode, release allowlist nor workflows are changed.
   relying on the worker's format normalizer.
 - Use the shared frozen Snapshot index and exact 12-cell keyed stored-versus-
   expected match. Requires nonempty unique rows and exact-date official KRW
-  pricing or confirmed fund NAV. US/FX, carried/estimated/manual sources,
-  malformed rows and incomplete or conflicting evidence are not skippable.
+  pricing or confirmed fund NAV. On verified 2026 KRX-closed days only, a
+  precisely sourced last-session KRW close may qualify. The fund extension is
+  narrower: weekends with no publication under the fund's own rule, with a
+  unique provider-specific NAV row and unchanged lifecycle. Verify the anchor
+  price/NAV from the same freshly fenced range, not from an old audit or a
+  stored CARRY tag alone. US/FX, estimated/manual sources, malformed rows and
+  incomplete or conflicting evidence are not skippable.
+- Open-session carry is a distinct pending reason, not an automatic
+  recalculation, deletion or completion. Leave the cursor on that date so a
+  future run can re-prove the same date when the official value arrives.
+  A carried-date mismatch never calls the legacy assessor. The candidate uses
+  the existing confirmed 2026 KRX calendar; it does not promote tentative
+  calendars or infer weekday NAV closure from the stock exchange alone.
 - Match the frozen ledger against the worker's recorded fingerprint. Re-read and
   hash the raw ranges independently, including Settings DIVDATA, distribution
   history, FX and physical Snapshot. Check the target formula grid and fail closed
@@ -26,7 +37,8 @@ source, observer mode, release allowlist nor workflows are changed.
 
 The fixture drives the assembled worker with the real sheet reader, fingerprint,
 discovery, digest and phase boundaries, using synthetic Google services. Tests
-exercise the unchanged native calculator with 33 synthetic positions, and the
+exercise the unchanged native calculator with 33 synthetic positions (30 KRX
+and three provider-specific funds for the closed-day tests), and the
 existing assessor with guarded, injected rebuild outcomes. Direct financial
 writes are never attempted by the harness. No production timing or convergence
 claim. The budget gate cannot cancel a running Google service call. ScriptLock does not
