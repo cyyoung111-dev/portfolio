@@ -117,8 +117,23 @@ export function assessGas9295ReleaseState({ledger,gate,status,
    fail('WRITER_GATE_UNVERIFIED');
  // Do not emit owners, trade rows, financial data or the raw revision.
  if(JSON.stringify(g).includes('"token"'))fail('GATE_SECRET_EXPOSED');
- if(requireIdle&&g.activeCount!==0)
+ if(requireIdle&&g.activeCount!==0) {
+  // The automation response was already retrieved. Show independent queue
+  // blockers now instead of asking for another live run after the owner clears.
+  // This is not terminal proof, a retry request, or permission to proceed.
+  if(expectedVersion==='9.319'&&status?.mode==='READ_ONLY'){
+   const {reasons,pendingSince}=classifyReleaseAutomationStatus(status);
+   if(goodInt(status?.tradeSnapshotDeferredCount,600)&&status.tradeSnapshotDeferredCount>0)
+    reasons.push('SNAPSHOT_DEFERRED_PENDING');
+   if(goodInt(status?.pendingCount,600)&&status.pendingCount>0)reasons.push('PENDING_BACKFILL');
+   if(reasons.length) {
+    try{reportBlockedAutomation({kind:'GAS_RELEASE_AUTOMATION_STATUS_SECONDARY_READONLY',
+     version:expectedVersion,reasons,pendingSince,financeWrites:0,gasDeployments:0,releaseAuthorized:false});}
+    catch{/* No change to admission, retry, or deployment decisions. */}
+   }
+  }
   throw Object.assign(Error('GAS9295_READONLY_WRITER_ACTIVE'),activeOwnerWaitEvidence(g));
+ }
  if(requireIdle&&g.timeoutRetirementCandidates!==0)fail('WRITER_RECONCILIATION_PENDING');
  const {reasons,pendingSince}=classifyReleaseAutomationStatus(status);
  if(reasons.length) {
@@ -266,3 +281,4 @@ if(invoked) {
   process.exitCode=1;
  }
 }
+

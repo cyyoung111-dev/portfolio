@@ -40,4 +40,29 @@ assert.throws(()=>assessGas9295ReleaseState({ledger,gate,status:{...valid,close:
  {message:'GAS9295_READONLY_CLOSE_OR_WORKER_ACTIVE'});checks++;
 assert.throws(()=>assessGas9295ReleaseState({ledger,gate,status:{...valid,pendingTradeSnapshotRebuildFrom:'2026-01-07'},expectedVersion,requireIdle:false}),
  {message:'GAS9295_READONLY_AUTOMATION_STATUS_UNVERIFIED'});checks++;
+// Match the 9.320 preflight's published 9.319 gate; logs are diagnostic only.
+const activeGate={...gate,writerGate:{...gate.writerGate,activeCount:1,
+ activeOwners:[{functionName:'runPendingTradeSnapshotRebuild',ageMinutes:31,
+ terminalReceiptPresent:false,retirementEligible:false,unrelated:'SECRET-OWNER-EXAMPLE'}]}};
+const secondary=(status=valid,callback=r=>reports.push(r),g=activeGate)=>assessGas9295ReleaseState({
+ ledger,gate:g,status,expectedVersion,reportBlockedAutomation:callback});
+reports=[];
+assert.throws(()=>secondary({...valid,pendingTradeSnapshotRebuildFrom:'2026-01-07',
+ tradeSnapshotDeferredCount:3,pendingCount:2,raw:'SECRET-RAW-EXAMPLE'}),e=>
+ e.message==='GAS9295_READONLY_WRITER_ACTIVE'&&e.readonlyWaitSafe===false);
+assert.deepEqual(reports,[{kind:'GAS_RELEASE_AUTOMATION_STATUS_SECONDARY_READONLY',
+ version:'9.319',reasons:['SNAPSHOT_REBUILD_PENDING','SNAPSHOT_DEFERRED_PENDING','PENDING_BACKFILL'],
+ pendingSince:'2026-01-07',financeWrites:0,gasDeployments:0,releaseAuthorized:false}]);checks++;
+reports=[];
+assert.throws(()=>secondary({...valid,pendingTradeSnapshotRebuildFrom:'SECRET-CURSOR'}),/WRITER_ACTIVE/);
+assert.deepEqual(reports[0].reasons,['SNAPSHOT_REBUILD_CURSOR_UNVERIFIED']);
+assert.equal(reports[0].pendingSince,null);checks++;
+reports=[];
+assert.throws(()=>secondary(),/WRITER_ACTIVE/);assert.equal(reports.length,0);checks++;
+assert.throws(()=>secondary({...valid,mode:'WRITE',pendingTradeSnapshotRebuildFrom:'2026-01-07'}),/WRITER_ACTIVE/);
+assert.equal(reports.length,0);checks++;
+assert.throws(()=>secondary({...valid,gasVersion:'9.318',pendingTradeSnapshotRebuildFrom:'2026-01-07'}),/VERSION_MISMATCH/);
+assert.equal(reports.length,0);checks++;
+assert.throws(()=>secondary({...valid,pendingCount:1},()=>{throw Error('logger unavailable');}),/WRITER_ACTIVE/);checks++;
 console.log(JSON.stringify({releaseAutomationBlockerChecks:checks,releaseGateUnchanged:true,liveCalls:0}));
+
