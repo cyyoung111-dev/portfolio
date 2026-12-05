@@ -1,0 +1,53 @@
+name: GAS 9.321 release evidence (read only)
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Confirm read-only evidence collection; no publish or activation
+        type: choice
+        required: true
+        default: do-not-run
+        options: [do-not-run, read-only]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Check fail-closed cases without credentials
+        run: node scripts/check-gas-9321-release-readonly.mjs
+  production-read-only:
+    needs: isolated
+    if: github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.operation == 'read-only'
+    environment: portfolio-production-gas
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Confirm checked-out commit is still main
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/gas-release-gate.mjs
+      - name: Read candidate and operating evidence without write or publish
+        env:
+          GAS_PREFLIGHT_OPERATION: ${{ inputs.operation }}
+          GAS_SCRIPT_ID: ${{ vars.GAS_SCRIPT_ID }}
+          GAS_DEPLOYMENT_ID: ${{ vars.GAS_DEPLOYMENT_ID }}
+          GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
+          GAS_SERVER_FILE_NAME: ${{ vars.GAS_SERVER_FILE_NAME }}
+          GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: node scripts/gas-9321-release-readonly.mjs
