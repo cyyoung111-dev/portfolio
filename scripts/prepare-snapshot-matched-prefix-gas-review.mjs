@@ -46,6 +46,79 @@ function _snapshotMatchSettleProtectedBackup_(ss, operationId, succeeded, messag
   });
   return []; // periodic cleanup skips non-COMPLETED; no direct delete
 }
+function _snapshotMatchRealDate_(d) {
+  if(typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d))return false;
+  var ms=Date.parse(d+'T00:00:00Z');
+  return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===d;
+}
+function _snapshotMatchCursorRecord_(raw) {
+  var r=JSON.parse(raw||'null');
+  return r&&!Array.isArray(r)&&['from','from,updatedAt'].includes(Object.keys(r).sort().join(','))&&
+    _snapshotMatchRealDate_(r.from)&&(!('updatedAt' in r)||typeof r.updatedAt==='string')?r:null;
+}
+function _snapshotMatchReadBackupReceipt_(raw) {
+  if(typeof raw!=='string'||raw.length>1200)throw Error('receipt shape');
+  var r=JSON.parse(raw), shape=r&&Object.keys(r).sort().join(',');
+  if(!['date,name,operationId,signature','after,before,date,name,operationId,signature'].includes(shape)||
+     !_snapshotMatchRealDate_(r.date)||typeof r.name!=='string'||r.name.indexOf(CONFIG.SHEET_SNAPSHOT+'_백업_')!==0||
+     !/^[a-f0-9]{64}$/.test(r.signature||'')||typeof r.operationId!=='string'||
+     r.operationId.indexOf('rebuildDailySnapshots|'+r.date+'|'+r.date+'|')!==0)throw Error('receipt identity');
+  if(shape.indexOf('after,')===0){
+    if(typeof r.before!=='string'||typeof r.after!=='string')throw Error('receipt cursor shape');
+    var before=_snapshotMatchCursorRecord_(r.before), after=_snapshotMatchCursorRecord_(r.after);
+    if(!before||!after||before.from!==r.date||typeof after.updatedAt!=='string'||
+       !Number.isFinite(Date.parse(after.updatedAt))||
+       ![_dateOffset(r.date,1),_dateOffset(r.date,2)].includes(after.from))throw Error('receipt cursor scope');
+  }
+  return r;
+}
+function _snapshotMatchExactPreservedBackup_(ss, r) {
+  var records=_readSystemBackupRegistry().filter(function(item){return item.name===r.name;});
+  var item=records[0], copy=ss.getSheetByName(r.name);
+  return records.length===1&&item.operationId===r.operationId&&item.source===CONFIG.SHEET_SNAPSHOT&&
+    item.systemGenerated===true&&item.signature===r.signature&&item.sourceSignature===r.signature&&
+    item.copySignatureDrift===false&&['CREATED','AWAITING_RECHECK'].includes(item.status)&&copy&&
+    _sheetContentSignature(copy)===r.signature?item:null;
+}
+function _snapshotMatchFinalizeAfterCursor_(ss, lock, props, raw, r, proofDeadline) {
+  var key=TRADE_SNAPSHOT_REBUILD_PENDING_KEY;
+  var safe=function(){
+    return _issue507GateInside_===true&&lock.hasLock()&&Date.now()<proofDeadline&&
+      props.getProperty(key)===r.after&&props.getProperty(SNAPSHOT_MATCH_RECEIPT_)===raw&&
+      !_tradeLedgerWriteUnverified_()&&props.getProperty('trade_snapshot_split_review_v1')===null&&
+      props.getProperty('trade_snapshot_split_review_permit_v1')===null;
+  };
+  try {
+    if(!safe())return false;
+    var item=_snapshotMatchExactPreservedBackup_(ss,r);
+    if(!item||!safe())return false;
+    // Clear and read back the exact journal before permitting backup cleanup.
+    // A crash after clear but before registry settlement leaves a harmless held
+    // backup, rather than making a still-referenced preimage deletable.
+    props.deleteProperty(SNAPSHOT_MATCH_RECEIPT_);
+    if(props.getProperty(SNAPSHOT_MATCH_RECEIPT_)!==null)return false;
+    if(lock.hasLock()&&props.getProperty(key)===r.after) {
+      try{_markSnapshotBackupStatus(item,'COMPLETED');}catch(ignoreRegistry){/* keep protected on uncertainty */}
+    }
+    return true;
+  } catch(ignoreRelease){return false;}
+}
+function _snapshotMatchResumeAfterCursor_(ss, lock, proofDeadline) {
+  try {
+    var props=PropertiesService.getScriptProperties(), raw=props.getProperty(SNAPSHOT_MATCH_RECEIPT_);
+    if(raw===null)return null;
+    var r=_snapshotMatchReadBackupReceipt_(raw), cursor=props.getProperty(TRADE_SNAPSHOT_REBUILD_PENDING_KEY);
+    if(!r.after)return _snapshotMatchCursorRecord_(cursor)?.from===r.date?null:
+      {status:'PENDING',reason:'MATCH_BACKUP_RECEIPT_UNVERIFIED',processed:0,financeWrites:0};
+    if(cursor===r.before)return null; // cursor not committed: ordinary independent reproof, never replay the writer
+    if(cursor===r.after){
+      var cleared=_snapshotMatchFinalizeAfterCursor_(ss,lock,props,raw,r,proofDeadline);
+      return {status:'PENDING',reason:cleared?'MATCH_BACKUP_RESUMED':'MATCH_PREFIX_ADVANCED_BACKUP_HELD',
+        processed:0,nextCursor:_snapshotMatchCursorRecord_(r.after).from,financeWrites:0,legacyInvoked:false};
+    }
+  }catch(ignoreResume){/* unknown cursor or receipt: never overwrite it */}
+  return {status:'PENDING',reason:'MATCH_BACKUP_RECEIPT_UNVERIFIED',processed:0,financeWrites:0};
+}
 function _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, proofDeadline, workerDeadline, markPhase) {
   var wrote=false, legacyInvoked=false;
   var result=function(status,reason,n,next) {
@@ -56,20 +129,11 @@ function _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, proofDeadl
     var raw=props.getProperty(key), day=today(), receipt=JSON.parse(raw||'null');
     var backupRaw=props.getProperty(SNAPSHOT_MATCH_RECEIPT_), backup=null;
     if(backupRaw!==null){
-      if(backupRaw.length>600)return result('PENDING','MATCH_BACKUP_RECEIPT_UNVERIFIED');
-      try{backup=JSON.parse(backupRaw);}catch(ignore){return result('PENDING','MATCH_BACKUP_RECEIPT_UNVERIFIED');}
-      if(!backup||Object.keys(backup).sort().join(',')!=='date,name,operationId,signature'||
-         !receipt||backup.date!==receipt.from||typeof backup.name!=='string'||
-         backup.name.indexOf(CONFIG.SHEET_SNAPSHOT+'_백업_')!==0||
-         !/^[a-f0-9]{64}$/.test(backup.signature||'')||
-         typeof backup.operationId!=='string'||backup.operationId.indexOf('rebuildDailySnapshots|'+backup.date+'|'+backup.date+'|')!==0)
+      try{backup=_snapshotMatchReadBackupReceipt_(backupRaw);}catch(ignore){return result('PENDING','MATCH_BACKUP_RECEIPT_UNVERIFIED');}
+      if(!receipt||backup.date!==receipt.from||backup.after&&backup.before!==raw)
         return result('PENDING','MATCH_BACKUP_RECEIPT_UNVERIFIED');
     }
-    var dayOK=function(d){
-      if(typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d))return false;
-      var ms=Date.parse(d+'T00:00:00Z');
-      return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===d;
-    };
+    var dayOK=_snapshotMatchRealDate_;
     var fence=function(){
       return _issue507GateInside_===true&&lock.hasLock()&&Date.now()<proofDeadline&&today()===day&&
         props.getProperty(key)===raw&&!_tradeLedgerWriteUnverified_()&&
@@ -239,18 +303,8 @@ function _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, proofDeadl
     }
     // Read and verify the retained backup independently before the final
     // fresh raw-source fence. Release only this exact backup after cursor readback.
-    var releasable=null;
-    if(backup){
-      var records=_readSystemBackupRegistry().filter(function(r){
-        return r.name===backup.name&&r.operationId===backup.operationId&&r.source===CONFIG.SHEET_SNAPSHOT&&
-          r.systemGenerated===true&&r.signature===backup.signature&&r.sourceSignature===backup.signature&&
-          r.copySignatureDrift===false&&['CREATED','AWAITING_RECHECK'].includes(r.status);
-      });
-      var preserved=ss.getSheetByName(backup.name);
-      if(records.length!==1||!preserved||_sheetContentSignature(preserved)!==backup.signature||!fence())
-        return result('PENDING','MATCH_BACKUP_RECHECK_UNVERIFIED');
-      releasable=records[0];
-    }
+    if(backup&&(!_snapshotMatchExactPreservedBackup_(ss,backup)||!fence()))
+      return result('PENDING','MATCH_BACKUP_RECHECK_UNVERIFIED');
     var after=read();
     if(after.rev!==before.rev||after.digest!==before.digest||after.baseline!==before.baseline||
        props.getProperty(SNAPSHOT_MATCH_RECEIPT_)!==backupRaw||!fence())
@@ -281,25 +335,22 @@ function _snapshotMatchedPrefixGasReview_(ss, lock, pending, ordered, proofDeadl
     // Script Properties has no native CAS. This is a compare-and-set while
     // holding the existing worker lock; no writes to snapshot or ledger.
     var replacement=JSON.stringify({from:next,updatedAt:new Date().toISOString()});
+    var staged=null, stagedRaw=null;
+    if(backup){
+      staged={date:backup.date,name:backup.name,signature:backup.signature,operationId:backup.operationId,
+        before:raw,after:replacement};
+      stagedRaw=JSON.stringify(staged);
+      if(props.getProperty(SNAPSHOT_MATCH_RECEIPT_)!==backupRaw||!fence())
+        return result('PENDING','MATCH_PREFIX_SOURCE_OR_QUEUE_CHANGED');
+      props.setProperty(SNAPSHOT_MATCH_RECEIPT_,stagedRaw);
+      if(props.getProperty(SNAPSHOT_MATCH_RECEIPT_)!==stagedRaw||!fence())
+        return result('PENDING','MATCH_BACKUP_ADVANCE_UNVERIFIED');
+    }
     wrote=true;
     props.setProperty(key,replacement);
     if(props.getProperty(key)!==replacement)return result('PENDING','MATCH_PREFIX_COMMIT_UNKNOWN');
-    // If interrupted here, the durable receipt remains and any future run
-    // fails closed on the changed frontier. Never delete or implicitly release.
-    if(releasable){
-      if(props.getProperty(SNAPSHOT_MATCH_RECEIPT_)!==backupRaw||!lock.hasLock())
-        return result('PENDING','MATCH_PREFIX_ADVANCED_BACKUP_HELD',passed.length,next);
-      try{
-        _markSnapshotBackupStatus(releasable,'COMPLETED');
-        var settled=_readSystemBackupRegistry().filter(function(r){
-          return r.name===backup.name&&r.operationId===backup.operationId&&r.signature===backup.signature&&r.status==='COMPLETED';
-        });
-        if(settled.length!==1)return result('PENDING','MATCH_PREFIX_ADVANCED_BACKUP_HELD',passed.length,next);
-        props.deleteProperty(SNAPSHOT_MATCH_RECEIPT_);
-        if(props.getProperty(SNAPSHOT_MATCH_RECEIPT_)!==null)
-          return result('PENDING','MATCH_PREFIX_ADVANCED_BACKUP_HELD',passed.length,next);
-      }catch(ignoreRelease){return result('PENDING','MATCH_PREFIX_ADVANCED_BACKUP_HELD',passed.length,next);}
-    }
+    if(staged&&!_snapshotMatchFinalizeAfterCursor_(ss,lock,props,stagedRaw,staged,proofDeadline))
+      return result('PENDING','MATCH_PREFIX_ADVANCED_BACKUP_HELD',passed.length,next);
     var advanced=result('PENDING','MATCH_PREFIX_ADVANCED',passed.length,next);
     if(waitReason)advanced.nextDateReason=waitReason;
     return advanced;
@@ -324,6 +375,10 @@ export function prepareSnapshotMatchedPrefixGasReview({
     assert.equal(candidate.split(a).length,2,'backup guard source anchor must be unique');
     candidate=candidate.replace(a,()=>b);
   };
+  const queueHook="    var pending = _readPendingTradeSnapshotRebuild(), deferred = _readTradeSnapshotDeferredState_();";
+  replaceExact(queueHook,queueHook+'\n    if ('+isolatedFixture+' && ss.getId() === "!ISOLATED_MATCHED_PREFIX_FIXTURE!") {\n'+
+    '      var matchRecovery = _snapshotMatchResumeAfterCursor_(ss, lock, startedMs + 180000);\n'+
+    '      if (matchRecovery) return matchRecovery;\n    }');
   const backupGate="  if (templateCopy && (backup.getLastRow() !== rowCount || backup.getLastColumn() !== colCount || backupSignature !== sourceSignature))";
   replaceExact(backupGate,backupGate.replace('templateCopy &&','(templateCopy || (_snapshotMatchBackupScope_ && sourceName===CONFIG.SHEET_SNAPSHOT)) &&'));
   const backupError="    throw new Error('FUND_SNAPSHOT_TEMPLATE_COPY_UNVERIFIED');";

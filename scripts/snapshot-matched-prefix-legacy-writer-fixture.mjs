@@ -6,14 +6,18 @@ const d2='2026-11-26',d3='2026-11-27';
 const dayshift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+86400000*n).toISOString().slice(0,10);
 const stringify=JSON.stringify;
 function rig(code,{mode='',days=240}={}) {
-  let events=[], props=new Map(), held=false, sequence=0, mutating=false, writes=0, loseCursor=false, loseReceiptRemoval=false;
+  let events=[], props=new Map(), held=false, sequence=0, mutating=false, writes=0, loseCursor=false, loseReceiptRemoval=false, loseCursorReply=false, loseAdvanceReceipt=false, loseRegistryCompletion=false;
   const tabs=new Map();
   const secret={openById(){throw Error('No external workbook');},flush(){events.push(['flush']);},getActiveSpreadsheet(){throw Error('No active access');}};
   const c=vm.createContext({Logger:{log:()=>{}},SpreadsheetApp:secret,
     PropertiesService:{getScriptProperties:()=>({
       getProperty:k=>props.get(k)??null,setProperty(k,v){
         if(loseCursor&&k==='trade_snapshot_rebuild_pending_v1'||mode==='lostReceipt'&&k==='trade_snapshot_match_recheck_review_v1')return this;
-        props.set(k,v);return this;
+        if(loseAdvanceReceipt&&k==='trade_snapshot_match_recheck_review_v1'&&JSON.parse(v).after)return this;
+        if(loseRegistryCompletion&&k==='snapshot_backup_last_status'&&JSON.parse(v).status==='COMPLETED')throw Error('registry completion interrupted');
+        props.set(k,v);
+        if(loseCursorReply&&k==='trade_snapshot_rebuild_pending_v1')throw Error('cursor reply lost after commit');
+        return this;
       },deleteProperty(k){if(loseReceiptRemoval&&k==='trade_snapshot_match_recheck_review_v1')return this;
         props.delete(k);return this;}
     })},
@@ -39,7 +43,7 @@ function rig(code,{mode='',days=240}={}) {
     const sheet={
       getName:()=>n,getSheetId:()=>id,getParent:()=>book,getLastRow:()=>rows.length,getLastColumn:()=>Math.max(0,...rows.map(r=>r.length)),
       getMaxRows:()=>gr,getMaxColumns:()=>gc,deleteColumns(i,n){gc-=n;},deleteRows(i,n){gr-=n;},insertRowsAfter(i,n){gr+=n;},
-      snapshot:()=>structuredClone(rows), tamper(){rows[1][7]=-987;}, getDataRange(){return this.getRange(1,1,this.getLastRow(),this.getLastColumn());},
+      snapshot:()=>structuredClone(rows), fixtureAppend(extra){rows.push(...extra);}, tamper(){rows[1][7]=-987;}, getDataRange(){return this.getRange(1,1,this.getLastRow(),this.getLastColumn());},
       getRange(top,left,h=1,w=1){
         assert(top>=1&&left>=1&&h>=1&&w>=1);
         const range={
@@ -97,6 +101,15 @@ function rig(code,{mode='',days=240}={}) {
   return {r,status,events,held,original,intended,snapshots,book,
     receipt:()=>props.get('trade_snapshot_match_recheck_review_v1')??null,
     discardCursorWrite(){loseCursor=true;}, discardReceiptRemoval(){loseReceiptRemoval=true;},
+    loseNextCursorReply(){loseCursorReply=true;}, discardAdvanceReceipt(){loseAdvanceReceipt=true;},
+    interruptRegistryCompletion(){loseRegistryCompletion=true;},
+    restoreMetadata(){loseCursor=loseReceiptRemoval=loseCursorReply=loseAdvanceReceipt=loseRegistryCompletion=false;},
+    replaceCursorRaw(raw){props.set(KEY,raw);},
+    addNextConfirmedDate(){
+      const next=rows=>rows.slice(-33).map((row)=>[d3,...row.slice(1)]);
+      book.getSheetByName(SNAP).fixtureAppend(next(intended));
+      book.getSheetByName(config.SHEET_PH).fixtureAppend(next(prices));
+    },
     runAgain:()=>JSON.parse(stringify(c.runPendingTradeSnapshotRebuild())),readCursor:()=>JSON.parse(props.get(KEY)).from};
 }
 
@@ -139,13 +152,78 @@ export function verifySnapshotMatchedPrefixStorage(candidate){
   assert.equal(lostCursor.runAgain().reason,'MATCH_PREFIX_COMMIT_UNKNOWN');
   assert.equal(lostCursor.readCursor(),d2);assert(lostCursor.receipt());
   assert.equal(lostCursor.status().status,'AWAITING_RECHECK');assert.equal(deleted(lostCursor).length,0);
+  lostCursor.restoreMetadata();
+  assert.equal(lostCursor.runAgain().reason,'MATCH_PREFIX_ADVANCED');
+  assert.equal(lostCursor.readCursor(),d3);assert.equal(lostCursor.receipt(),null);
+  assert.equal(writes(lostCursor).length,1);
   checks++;
   const lostRelease=rig(candidate);
   lostRelease.discardReceiptRemoval();
   assert.equal(lostRelease.runAgain().reason,'MATCH_PREFIX_ADVANCED_BACKUP_HELD');
   assert.equal(lostRelease.readCursor(),d3);assert(lostRelease.receipt());
-  assert.equal(lostRelease.runAgain().reason,'MATCH_BACKUP_RECEIPT_UNVERIFIED');
-  assert.equal(deleted(lostRelease).length,0);
+  assert.equal(lostRelease.status().status,'AWAITING_RECHECK');
+  assert.equal(lostRelease.runAgain().reason,'MATCH_PREFIX_ADVANCED_BACKUP_HELD');
+  lostRelease.restoreMetadata();
+  const resumed=lostRelease.runAgain();
+  assert.equal(resumed.reason,'MATCH_BACKUP_RESUMED');
+  assert.equal(resumed.processed,0);assert.equal(resumed.financeWrites,0);
+  assert.equal(lostRelease.readCursor(),d3);assert.equal(lostRelease.receipt(),null);
+  assert.equal(lostRelease.status().status,'COMPLETED');
+  assert.equal(writes(lostRelease).length,1);assert.equal(deleted(lostRelease).length,0);
+  checks++;
+  const committed=rig(candidate);
+  committed.loseNextCursorReply();
+  assert.equal(committed.runAgain().reason,'MATCH_PREFIX_COMMIT_UNKNOWN');
+  assert.equal(committed.readCursor(),d3);assert(committed.receipt());
+  committed.restoreMetadata();
+  assert.equal(committed.runAgain().reason,'MATCH_BACKUP_RESUMED');
+  assert.equal(committed.receipt(),null);assert.equal(writes(committed).length,1);
+  assert.equal(deleted(committed).length,0);
+  checks++;
+  const lostStage=rig(candidate);
+  lostStage.discardAdvanceReceipt();
+  assert.equal(lostStage.runAgain().reason,'MATCH_BACKUP_ADVANCE_UNVERIFIED');
+  assert.equal(lostStage.readCursor(),d2);assert(!JSON.parse(lostStage.receipt()).after);
+  lostStage.restoreMetadata();
+  assert.equal(lostStage.runAgain().reason,'MATCH_PREFIX_ADVANCED');
+  assert.equal(lostStage.readCursor(),d3);assert.equal(lostStage.receipt(),null);
+  assert.equal(writes(lostStage).length,1);
+  checks++;
+  const replaced=rig(candidate);
+  replaced.loseNextCursorReply();
+  assert.equal(replaced.runAgain().reason,'MATCH_PREFIX_COMMIT_UNKNOWN');
+  replaced.restoreMetadata();
+  replaced.replaceCursorRaw(stringify({from:d3,updatedAt:'other operation'}));
+  assert.equal(replaced.runAgain().reason,'MATCH_BACKUP_RECEIPT_UNVERIFIED');
+  assert(replaced.receipt());assert.equal(writes(replaced).length,1);assert.equal(deleted(replaced).length,0);
+  checks++;
+  const archived=rig(candidate);
+  archived.loseNextCursorReply();
+  assert.equal(archived.runAgain().reason,'MATCH_PREFIX_COMMIT_UNKNOWN');
+  archived.restoreMetadata();
+  archived.book.getSheetByName(archived.status().name).tamper();
+  assert.equal(archived.runAgain().reason,'MATCH_PREFIX_ADVANCED_BACKUP_HELD');
+  assert(archived.receipt());assert.equal(archived.status().status,'AWAITING_RECHECK');
+  assert.equal(writes(archived).length,1);assert.equal(deleted(archived).length,0);
+  checks++;
+  const registry=rig(candidate);
+  registry.interruptRegistryCompletion();
+  assert.equal(registry.runAgain().reason,'MATCH_PREFIX_ADVANCED');
+  assert.equal(registry.readCursor(),d3);assert.equal(registry.receipt(),null);
+  assert.equal(registry.status().status,'AWAITING_RECHECK');
+  assert.notEqual(registry.runAgain().reason,'MATCH_BACKUP_RECEIPT_UNVERIFIED');
+  assert.equal(writes(registry).length,1);assert.equal(deleted(registry).length,0);
+  checks++;
+  const progressing=rig(candidate);
+  progressing.loseNextCursorReply();
+  assert.equal(progressing.runAgain().reason,'MATCH_PREFIX_COMMIT_UNKNOWN');
+  assert.equal(progressing.readCursor(),d3);
+  progressing.restoreMetadata();
+  assert.equal(progressing.runAgain().reason,'MATCH_BACKUP_RESUMED');
+  progressing.addNextConfirmedDate();
+  assert.equal(progressing.runAgain().reason,'MATCH_PREFIX_ADVANCED');
+  assert.equal(progressing.readCursor(),dayshift(d3,1));
+  assert.equal(progressing.receipt(),null);assert.equal(writes(progressing).length,1);
   checks++;
   return checks;
 }

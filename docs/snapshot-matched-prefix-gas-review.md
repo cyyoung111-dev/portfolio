@@ -50,3 +50,21 @@ approved release must demonstrate realistic full timing, preserve a monitored
 path for dates still unproved or unchanged after legacy assessment, and prevent
 concurrent direct edits during any operational verification. Do not publish
 this candidate.
+
+### Resume after an interrupted cursor commit
+
+The guarded writer records the exact before/after queue strings in its durable
+backup receipt only after independent date reproof and before moving the cursor.
+The fixture-only entry checks this receipt even when date discovery finds no
+candidates. An unchanged cursor requires another independent proof, not a
+second snapshot write. If the exact new cursor is already present, cleanup
+re-verifies the exact registered preimage and then clears the receipt under the
+same lock, without replaying any financial write or moving the cursor again.
+An unrelated cursor or changed/missing preimage does not qualify.
+
+Backup cleanup eligibility comes after confirmed receipt removal. Interruption
+after receipt removal but before registry completion preferentially leaves a
+retained backup for separate investigation; it does not block queue processing.
+The checks include dropped journal writes, dropped cursor writes, a committed
+cursor with a lost response, repeated receipt-clear failure followed by recovery,
+an independently changed cursor, a changed preimage and registry interruption.
