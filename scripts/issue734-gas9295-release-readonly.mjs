@@ -96,7 +96,7 @@ export function activeOwnerWaitEvidence(g){
    &&o.terminalReceiptPresent===false&&o.retirementEligible===false)};
 }
 export function assessGas9295ReleaseState({ledger,gate,status,
- expectedVersion='9.294',requireIdle=true,reportBlockedAutomation=()=>{}}={}){
+ expectedVersion='9.294',requireIdle=true,reportBlockedAutomation=()=>{},detailedAutomationBlockers=false}={}){
  if(!['9.294','9.295','9.296','9.297','9.298','9.300','9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.311','9.312','9.313','9.314','9.315','9.316','9.317','9.318','9.319','9.320'].includes(expectedVersion))fail('EXPECTED_VERSION_INVALID');
  if(gate?.status!=='ok'||gate.gasVersion!==expectedVersion
   ||status?.gasVersion!==expectedVersion)fail('VERSION_MISMATCH');
@@ -137,13 +137,24 @@ export function assessGas9295ReleaseState({ledger,gate,status,
  }
  if(requireIdle&&g.timeoutRetirementCandidates!==0)fail('WRITER_RECONCILIATION_PENDING');
  const {reasons,pendingSince}=classifyReleaseAutomationStatus(status);
- if(reasons.length) {
-   reportBlockedAutomation({kind:'GAS_RELEASE_AUTOMATION_STATUS_BLOCKER_READONLY',
-    version:expectedVersion,reasons,pendingSince,financeWrites:0,gasDeployments:0,releaseAuthorized:false});
-   fail('AUTOMATION_STATUS_UNVERIFIED');
+ const pendingFinancial=requireIdle&&(status.tradeSnapshotDeferredCount!==0||status.pendingCount!==0);
+ const detailed=expectedVersion==='9.319'&&detailedAutomationBlockers===true;
+ if(reasons.length||(detailed&&pendingFinancial)) {
+   const existing={kind:'GAS_RELEASE_AUTOMATION_STATUS_BLOCKER_READONLY',
+    version:expectedVersion,reasons,pendingSince,financeWrites:0,gasDeployments:0,releaseAuthorized:false};
+   if(detailed){
+    Object.assign(existing,{
+     reasons:[...reasons,...(goodInt(status.tradeSnapshotDeferredCount,600)&&status.tradeSnapshotDeferredCount>0?['SNAPSHOT_DEFERRED_PENDING']:[]),
+      ...(goodInt(status.pendingCount,600)&&status.pendingCount>0?['PENDING_BACKFILL']:[])],
+     initialWriterCount:g.activeCount,readOnlyModeVerified:status.mode==='READ_ONLY',
+     deferredCount:goodInt(status.tradeSnapshotDeferredCount,600)?status.tradeSnapshotDeferredCount:null,
+     pendingCount:goodInt(status.pendingCount,600)?status.pendingCount:null
+    });
+   }
+   try{reportBlockedAutomation(existing);}catch{/* Diagnostics never affect the guard. */}
  }
- if(requireIdle&&(status.tradeSnapshotDeferredCount!==0
-    ||status.pendingCount!==0))fail('PENDING_FINANCIAL_RECOVERY');
+ if(reasons.length)fail('AUTOMATION_STATUS_UNVERIFIED');
+ if(pendingFinancial)fail('PENDING_FINANCIAL_RECOVERY');
  if(requireIdle&&(status.close.stage==='PRICE'
     ||status.close.stage==='FUND'
     ||status.close.stage==='FUND_PENDING'
@@ -209,7 +220,7 @@ async function request(url,token,action,fetchImpl) {
 }
 
 export async function verifyGas9295ReleaseReadOnly({url,token,
- expectedVersion='9.294',fetchImpl=fetch,reportBlockedAutomation=()=>{},captureLedger=()=>{}}={}) {
+ expectedVersion='9.294',fetchImpl=fetch,reportBlockedAutomation=()=>{},captureLedger=()=>{},detailedAutomationBlockers=false}={}) {
  const endpoint=validateWebAppUrl(url);
  if(typeof token!=='string'||token.length<12)fail('AUTH_MISSING');
  // getSettings is deliberately excluded: it may settle a pending code
@@ -218,7 +229,7 @@ export async function verifyGas9295ReleaseReadOnly({url,token,
  const gate=await request(endpoint,token,'getWriterGateStatus',fetchImpl);
  const status=await runBackfillStatus({url:endpoint,token,fetchImpl});
  const summary=assessGas9295ReleaseState({
-  ledger,gate,status,expectedVersion,reportBlockedAutomation
+  ledger,gate,status,expectedVersion,reportBlockedAutomation,detailedAutomationBlockers
  });
  // Recheck immediately before publication: an intervening trade or writer
  // must not be confused with the static same-moment proof.

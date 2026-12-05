@@ -91,10 +91,27 @@ function exactDay(day){
  return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===day?day:null;
 }
 function sanitizeConcurrentQueue(row) {
- if(row?.kind!=='GAS_RELEASE_AUTOMATION_STATUS_SECONDARY_READONLY'||row.version!==LIVE||
+ if(!['GAS_RELEASE_AUTOMATION_STATUS_SECONDARY_READONLY','GAS_RELEASE_AUTOMATION_STATUS_BLOCKER_READONLY',
+    'GAS_RELEASE_AUTOMATION_STATUS_FINAL_READONLY'].includes(row?.kind)||row.version!==LIVE||
     !Array.isArray(row.reasons)||row.reasons.length>queueReasons.size||row.reasons.some(v=>!queueReasons.has(v)))return null;
- return {rebuildFrom:exactDay(row.pendingSince),deferredCount:count(row.deferredCount,600),
-  pendingCount:count(row.pendingCount,600),reasons:[...new Set(row.reasons)]};
+ const trusted=row.kind==='GAS_RELEASE_AUTOMATION_STATUS_SECONDARY_READONLY'||row.readOnlyModeVerified===true;
+ return {rebuildFrom:trusted?exactDay(row.pendingSince):null,deferredCount:trusted?count(row.deferredCount,600):null,
+  pendingCount:trusted?count(row.pendingCount,600):null,reasons:[...new Set(row.reasons)]};
+}
+function summarizeFinalAutomation(status,{reasons,pendingSince}) {
+ const deferred=count(status.tradeSnapshotDeferredCount,600), pending=count(status.pendingCount,600);
+ return sanitizeConcurrentQueue({kind:'GAS_RELEASE_AUTOMATION_STATUS_FINAL_READONLY',version:LIVE,
+  readOnlyModeVerified:status.mode==='READ_ONLY',pendingSince,deferredCount:deferred,pendingCount:pending,
+  reasons:[...reasons,...(deferred>0?['SNAPSHOT_DEFERRED_PENDING']:[]),...(pending>0?['PENDING_BACKFILL']:[])]});
+}
+function summarizeCloseState(status) {
+ const pick=(value,allowed)=>allowed.includes(value)?value:'UNKNOWN';
+ return {overallStatus:pick(status?.overallStatus,['NORMAL','WARNING','ERROR','INCOMPLETE','NEVER_RUN']),
+  closeStage:pick(status?.close?.stage,['PRICE','FUND','FUND_PENDING','COMPLETE','ERROR']),
+  fundState:pick(status?.close?.fundState,['DONE','ERROR','UNKNOWN_LEGACY','TIMEOUT_SUSPECTED','IN_PROGRESS']),
+  workerAssessment:pick(status?.tradeSnapshotWorkerRuntimeAssessment,
+   ['NOT_RUNNING','RUNNING_RECENT_UNCONFIRMED','RUNNING_START_UNAVAILABLE',
+    'FUTURE_START_UNVERIFIED','STALE_RUNNING_TIMEOUT_SUSPECTED','NO_CHECKPOINT'])};
 }
 function sanitizeActiveWriter(error){
  const entries=error?.writerOwnerEvidence,n=count(error?.activeCount,24);
@@ -108,27 +125,49 @@ function sanitizeActiveWriter(error){
 }
 
 export async function assess9321ReadOnly({readMetadata,readRuntime,readStatus,readGate,clock=Date.now}={}) {
- let concurrentQueue=null;
- const reportBlockedAutomation=row=>{const queue=sanitizeConcurrentQueue(row);if(queue)concurrentQueue=queue;};
+ let concurrentQueue=null, initialWriter=null, stage='METADATA_INITIAL';
+ const reportBlockedAutomation=row=>{
+  const queue=sanitizeConcurrentQueue(row);
+  if(!queue)return;
+  concurrentQueue=queue;
+  if(row.kind==='GAS_RELEASE_AUTOMATION_STATUS_BLOCKER_READONLY'&&row.initialWriterCount===0)
+   initialWriter={activeCount:0,owners:[],currentExecutionProven:false};
+ };
+ const blocked=(reason,{queue=concurrentQueue,writer=initialWriter,close=null}={})=>{
+  const out={...denied(reason),diagnosticStage:stage};
+  if(queue)out.snapshotQueueObserved=queue;
+  if(writer){
+   out.writerGateObserved=writer;
+   out.writerObservationStage=stage==='WRITER_GATE_RECHECK'?'WRITER_GATE_RECHECK':'RUNTIME_INITIAL';
+  }
+  if(close)out.closeStateObserved=close;
+  return out;
+ };
  const start=clock();
  const fresh=()=>{const at=clock();return Number.isSafeInteger(start)&&Number.isSafeInteger(at)&&at>=start&&at-start<=120000;};
  try {
   if(!metadataOk(await readMetadata()))return denied('PINNED_SETTINGS_OR_SOURCE_UNVERIFIED');
   if(!fresh())return denied('EVIDENCE_EXPIRED');
-  if(!runtimeOk(await readRuntime({reportBlockedAutomation})))return denied('RUNTIME_INTEGRITY_UNVERIFIED');
+  stage='RUNTIME_INITIAL';
+  if(!runtimeOk(await readRuntime({reportBlockedAutomation})))return blocked('RUNTIME_INTEGRITY_UNVERIFIED');
+  initialWriter={activeCount:0,owners:[],currentExecutionProven:false};
   if(!fresh())return denied('EVIDENCE_EXPIRED');
+  stage='METADATA_RECHECK';
   if(!metadataOk(await readMetadata()))return denied('PINNED_SETTINGS_CHANGED_DURING_READ');
   if(!fresh())return denied('EVIDENCE_EXPIRED');
+  stage='AUTOMATION_RECHECK';
   const status=await readStatus();
   if(status?.gasVersion!==LIVE)return denied('RUNTIME_VERSION_UNVERIFIED');
-  if(classifyReleaseAutomationStatus(status).reasons.length||
-    status.tradeSnapshotDeferredCount!==0||status.pendingCount!==0)
-   return denied('AUTOMATION_OR_QUEUE_UNVERIFIED');
+  const classification=classifyReleaseAutomationStatus(status);
+  concurrentQueue=summarizeFinalAutomation(status,classification);
+  if(classification.reasons.length||status.tradeSnapshotDeferredCount!==0||status.pendingCount!==0)
+   return blocked('AUTOMATION_OR_QUEUE_UNVERIFIED');
   if(!['NORMAL','WARNING'].includes(status.overallStatus)||
     status.close.stage!=='COMPLETE'||status.close.fundState==='IN_PROGRESS'||
     status.tradeSnapshotWorkerRuntimeAssessment!=='NOT_RUNNING')
-   return denied('CLOSE_OR_WORKER_UNVERIFIED');
+   return blocked('CLOSE_OR_WORKER_UNVERIFIED',{close:summarizeCloseState(status)});
   if(!fresh())return denied('EVIDENCE_EXPIRED');
+  stage='WRITER_GATE_RECHECK';
   assertReleaseVersionGateAfterHash(await readGate(),LIVE);
   if(!fresh())return denied('EVIDENCE_EXPIRED');
   return {status:'EVIDENCE_VERIFIED',reason:'READ_ONLY_NOT_DEPLOY_PERMISSION',reviewVersion:VERSION,
@@ -137,13 +176,12 @@ export async function assess9321ReadOnly({readMetadata,readRuntime,readStatus,re
    allTriggerOwnersVerified:false,...limits};
  }catch(e){
   const reason=fixedReasons.get(e?.message)??'PREFLIGHT_EVIDENCE_UNVERIFIED';
-  const result=denied(reason);
-  if(['WRITER_ACTIVE','WRITER_RECONCILIATION_PENDING','READ_INCOMPLETE_NO_RETRY'].includes(reason)){
-   if(concurrentQueue)result.snapshotQueueObserved=concurrentQueue;
-   const writer=sanitizeActiveWriter(e);
-   if(writer)result.writerGateObserved=writer;
+  if(['WRITER_ACTIVE','WRITER_RECONCILIATION_PENDING','READ_INCOMPLETE_NO_RETRY',
+      'AUTOMATION_OR_QUEUE_UNVERIFIED','SNAPSHOT_QUEUE_PENDING','CLOSE_OR_WORKER_ACTIVE'].includes(reason)){
+   const writer=sanitizeActiveWriter(e)??(stage==='WRITER_GATE_RECHECK'?null:initialWriter);
+   return blocked(reason,{writer});
   }
-  return result;
+  return denied(reason);
  }
 }
 
@@ -160,7 +198,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
    serverName:process.env.GAS_SERVER_FILE_NAME,accessToken});
   // The existing 9.320 pre-mode verifies its predecessor, exactly 9.319.
   // This reuses only that production baseline proof, not any 9.320 candidate permission.
-  const readRuntime=({reportBlockedAutomation})=>verifyGas9298ReleaseReadOnly({url,token,fetchImpl,mode:'pre',candidateVersion:'9.320',reportBlockedAutomation,
+  const readRuntime=({reportBlockedAutomation})=>verifyGas9298ReleaseReadOnly({url,token,fetchImpl,mode:'pre',candidateVersion:'9.320',reportBlockedAutomation,detailedAutomationBlockers:true,
    delay:async()=>{throw Error('GAS9321_NO_READ_RETRY');}});
   const out=await assess9321ReadOnly({readMetadata,readRuntime,
    readStatus:()=>runBackfillStatus({url,token,fetchImpl}),readGate:()=>readReleaseVersionGate({url,token,fetchImpl})});
