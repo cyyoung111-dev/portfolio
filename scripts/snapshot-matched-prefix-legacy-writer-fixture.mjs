@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 const d2='2026-11-26',d3='2026-11-27';
 const dayshift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+86400000*n).toISOString().slice(0,10);
 const stringify=JSON.stringify;
-function rig(code,{mode='',days=240}={}) {
+function rig(code,{mode='',days=240,pilot=false}={}) {
   let events=[], props=new Map(), held=false, sequence=0, mutating=false, writes=0, loseCursor=false, loseReceiptRemoval=false, loseCursorReply=false, loseAdvanceReceipt=false, loseRegistryCompletion=false;
   const tabs=new Map();
   const secret={openById(){throw Error('No external workbook');},flush(){events.push(['flush']);},getActiveSpreadsheet(){throw Error('No active access');}};
@@ -30,8 +30,9 @@ function rig(code,{mode='',days=240}={}) {
     UrlFetchApp:new Proxy({},{get(){throw Error('No network');}})});
   vm.runInContext(code,c);
   const config=c.CONFIG, SNAP=config.SHEET_SNAPSHOT, KEY=c.TRADE_SNAPSHOT_REBUILD_PENDING_KEY;
+  const event=pilot?{triggerUid:'9230000000000000000'}:undefined;
   const book={
-    getId:()=> '!ISOLATED_MATCHED_PREFIX_FIXTURE!',getSheets:()=>[...tabs.values()],
+    getId:()=>pilot?'VMDeploymentFixtureOwner12345':'!ISOLATED_MATCHED_PREFIX_FIXTURE!',getSheets:()=>[...tabs.values()],
     getSheetByName:n=>tabs.get(n)||null,
     insertSheet(n){if(!n.startsWith(SNAP+'_백업_'))throw Error('Unexpected sheet create '+n);events.push(['createBackup',n]);return make(n,[],1000,26);},
     deleteSheet(sh){if(!sh.getName().startsWith(SNAP+'_백업_'))throw Error('Unexpected deletion');events.push(['deleteBackup',sh.getName(),sh.snapshot()]);tabs.delete(sh.getName());}
@@ -95,7 +96,14 @@ function rig(code,{mode='',days=240}={}) {
   Object.assign(c,{_issue507GateInside_:true,getss:()=>book,today:()=> '2026-12-05'});
   props.set(c.TRADE_LEDGER_FINGERPRINT_KEY,c._tradeLedgerRowsFingerprint_(ledger.slice(1)));
   props.set(KEY,stringify({from:d2,updatedAt:'fixture'}));
-  let r;mutating=true; try{r=JSON.parse(stringify(c.runPendingTradeSnapshotRebuild()));}finally{mutating=false;}
+  if(pilot){
+    const t=Date.now();
+    c.ScriptApp={EventType:{CLOCK:'CLOCK'},getProjectTriggers:()=>[{getHandlerFunction:()=> 'runPendingTradeSnapshotRebuild',
+      getEventType:()=> 'CLOCK',getUniqueId:()=>event.triggerUid}]};
+    props.set(c.SNAPSHOT_MATCH_PILOT_KEY_,stringify({mode:'SINGLE_DATE_EXISTING_CLOCK',startsAt:t-1000,expiresAt:t+120000,
+      from:d2,workbookId:book.getId(),triggerId:event.triggerUid}));
+  }
+  let r;mutating=true; try{r=JSON.parse(stringify(c.runPendingTradeSnapshotRebuild(event)));}finally{mutating=false;}
   let original=book.getSheetByName(SNAP).snapshot();
   const status=()=>JSON.parse(props.get('snapshot_backup_last_status')??'null');
   return {r,status,events,held,original,intended,snapshots,book,
@@ -110,7 +118,7 @@ function rig(code,{mode='',days=240}={}) {
       book.getSheetByName(SNAP).fixtureAppend(next(intended));
       book.getSheetByName(config.SHEET_PH).fixtureAppend(next(prices));
     },
-    runAgain:()=>JSON.parse(stringify(c.runPendingTradeSnapshotRebuild())),readCursor:()=>JSON.parse(props.get(KEY)).from};
+    runAgain:()=>JSON.parse(stringify(c.runPendingTradeSnapshotRebuild(event))),readCursor:()=>JSON.parse(props.get(KEY)).from};
 }
 
 export function verifySnapshotMatchedPrefixStorage(candidate){
@@ -226,4 +234,20 @@ export function verifySnapshotMatchedPrefixStorage(candidate){
   assert.equal(progressing.receipt(),null);assert.equal(writes(progressing).length,1);
   checks++;
   return checks;
+}
+
+export function verifySnapshotMatchedPrefixReleaseStorage(candidate){
+  const f=rig(candidate,{pilot:true});
+  assert.equal(f.r.reason,'MATCH_PREFIX_RECALC_RECHECK_REQUIRED');
+  assert.equal(f.r.phase,'MATCH_PILOT_TERMINAL');
+  assert.equal(f.readCursor(),d2);assert.equal(f.status().status,'AWAITING_RECHECK');
+  f.loseNextCursorReply();
+  assert.equal(f.runAgain().reason,'MATCH_PREFIX_COMMIT_UNKNOWN');
+  assert.equal(f.readCursor(),d3);assert(f.receipt());
+  f.restoreMetadata();
+  assert.equal(f.runAgain().reason,'MATCH_BACKUP_RESUMED');
+  assert.equal(f.status().status,'COMPLETED');assert.equal(f.receipt(),null);
+  assert.equal(f.runAgain().reason,'MATCH_PILOT_DATE_OUTSIDE_SCOPE');
+  assert.equal(f.events.filter(e=>e[0]==='targetWrite').length,1);
+  assert.equal(f.events.filter(e=>e[0]==='deleteBackup').length,0);
 }
