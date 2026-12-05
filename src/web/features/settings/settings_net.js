@@ -22,10 +22,11 @@ function _recordLookupPerf(stage, elapsedMs, result = 'ok') {
 }
 
 // AbortSignal.timeout 미지원 브라우저 대응
-function fetchWithTimeout(url, ms, options) {
+function fetchWithTimeout(url, ms, options, readBody) {
   const ctrl = new AbortController();
   const tid = setTimeout(() => ctrl.abort(), ms);
-  return fetch(url, { ...options, signal: ctrl.signal })
+  const response = fetch(url, { ...options, signal: ctrl.signal });
+  return (typeof readBody === 'function' ? response.then(readBody) : response)
     .finally(() => clearTimeout(tid));
 }
 
@@ -52,24 +53,25 @@ async function requestJsonWithPolicy(url, opts) {
   const startedAt = Date.now();
   for (let i = 0; i <= retry; i++) {
     try {
-      const res = await fetchWithTimeout(url, timeoutMs, fetchOptions);
-      if (!res.ok) {
-        const error = new Error(`HTTP ${res.status}`);
-        // Expose only a fixed HTTP status category, never URLs, tokens, or
-        // server response bodies. A 401/403 during bootstrap is not a
-        // missing stock-code error.
-        error.errorCode = res.status === 401 ? 'HTTP_401'
-          : res.status === 403 ? 'HTTP_403'
-          : res.status === 429 ? 'HTTP_429'
-          : 'SERVER_ERROR';
-        throw error;
-      }
-      try {
-        const body = await res.json();
-        _recordLookupPerf('network.' + (o.action || 'unknown'), Date.now() - startedAt,
-          body?.status === 'error' ? 'error' : 'ok');
-        return body;
-      } catch (error) { error.errorCode = 'INVALID_RESPONSE'; throw error; }
+      const parse = async res => {
+        if (!res.ok) {
+          const error = new Error(`HTTP ${res.status}`);
+          error.errorCode = res.status === 401 ? 'HTTP_401'
+            : res.status === 403 ? 'HTTP_403'
+            : res.status === 429 ? 'HTTP_429' : 'SERVER_ERROR';
+          throw error;
+        }
+        try { return await res.json(); } catch (error) {
+          if (error.name !== 'AbortError') error.errorCode = 'INVALID_RESPONSE';
+          throw error;
+        }
+      };
+      const body = o.waitForBody === true
+        ? await fetchWithTimeout(url, timeoutMs, fetchOptions, parse)
+        : await parse(await fetchWithTimeout(url, timeoutMs, fetchOptions));
+      _recordLookupPerf('network.' + (o.action || 'unknown'), Date.now() - startedAt,
+        body?.status === 'error' ? 'error' : 'ok');
+      return body;
     } catch (error) {
       lastError = error;
       // Retrying authentication denials or a rate-limit response after only

@@ -7,7 +7,11 @@ const wrapper=source.match(/async function fetchFromGsheet\(dateStr, options\) \
 const target=source.match(/function _isCurrentPriceTarget\(item\) \{[\s\S]*?\n\}/)?.[0];
 assert.ok(inner&&wrapper&&target,'production functions available');
 assert.doesNotMatch(source,/for \(let d = 1; d <= 5; d\+\+\)/,'no sequential 5-day loop');
-assert.equal((source.match(/fetchFromGsheet\(getDateStr\(1\), \{ historyWindowStart: getDateStr\(5\) \}\)/g)||[]).length,2);
+assert.equal((source.match(/fetchFromGsheet\(getDateStr\(1\), \{ historyWindowStart: getDateStr\(5\) \}\)/g)||[]).length,1,'only manual full sync keeps its exact bounded holiday window');
+const automatic=source.match(/async function autoLoadPrices\(\) \{[\s\S]*?\n\}/)?.[0];
+assert.ok(automatic);
+assert.doesNotMatch(automatic,/historyWindowStart/,'startup does not repeat the inner history request');
+assert.match(automatic,/fetchFromGsheet\(dateStr, \{ startupBudget: true \}\)/);
 assert.ok(source.includes("+'|h='")||source.includes("+ '|h='"),'window must change request identity');
 for(const stage of ['load.full-restore','load.full-prices','load.full-render','load.full-update']) assert.ok(source.includes(stage));
 const prices={
