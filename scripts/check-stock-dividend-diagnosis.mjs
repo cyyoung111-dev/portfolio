@@ -131,3 +131,52 @@ console.log('PASS: actual public provider HTTP/JSON/API/zero/pagination/network 
  }
 }
 console.log('PASS: actual paginated dividend batch/single complete history, failures/repeated/changing/empty pages and bounded requests preserve original data');
+
+
+import {classifySkPublicDividend, runSkPublicDividendDiagnosis} from './run-sk-common-dividend-readonly.mjs';
+const skEvent = (amount, payDate = '2026-04-24', date = '2026-04-01') => ({
+  amount, payDate, date, source: 'PUBLIC_DATA',
+});
+const skPayload = (events, {listed = 'OK', dividend = 'OK', retry, code = '034730'} = {}) => ({
+  status: 'ok', source: 'PUBLIC_DATA', dividends: {[code]: {events, source: 'PUBLIC_DATA', crno: 'TEST_DO_NOT_LOG'}},
+  diagnostics: {listed: {[code]: {status: listed}}, dividend: {[code]: {status: dividend}},
+    retry: {[code]: {status: retry}}, normalized: {[code]: {acceptedEvents: events.length}}},
+});
+for (const [payload, outcome] of [
+  [skPayload([skEvent(6500), skEvent(6550)]), 'MIXED_COMMON_AND_PREFERRED'],
+  [skPayload([skEvent(6550)]), 'PREFERRED_AMOUNT_ONLY'],
+  [skPayload([skEvent(6500)]), 'MATCHED_COMMON_TARGET_EVENT'],
+  [skPayload([skEvent(6500)], {dividend: 'NO_ROWS', retry: 'OK'}), 'MATCHED_COMMON_TARGET_EVENT'],
+  [skPayload([skEvent(6550, '')]), 'PAY_DATE_UNVERIFIED'],
+  [skPayload([skEvent(6500), skEvent(6550, '2026-04-25')]), 'PAY_DATE_UNVERIFIED'],
+  [skPayload([skEvent(6500)], {dividend: 'PARTIAL_PAGE'}), 'PROVIDER_UNVERIFIED'],
+  [skPayload([skEvent(6500)], {listed: 'IDENTITY_MISMATCH'}), 'PROVIDER_UNVERIFIED'],
+  [skPayload([skEvent(6550)], {code: '03473K'}), 'RESPONSE_UNVERIFIED'],
+  [skPayload([skEvent(1500, '2026-08-28', '2026-08-18')]), 'TARGET_EVENT_NOT_FOUND'],
+  [skPayload([skEvent(9001)]), 'OTHER_EVENT_UNVERIFIED'],
+  [skPayload([skEvent(6550, 'TEST_DO_NOT_LOG')]), 'OTHER_EVENT_UNVERIFIED'],
+]) {
+  const sanitized = classifySkPublicDividend(payload);
+  assert.equal(sanitized.outcome, outcome);
+  assert.equal(sanitized.originalDataWritten, false);
+  assert.doesNotMatch(JSON.stringify(sanitized), /TEST_DO_NOT_LOG|9001/);
+}
+const skRequests = [];
+const skOutcome = await runSkPublicDividendDiagnosis({
+  url: 'https://script.google.com/macros/s/TEST/exec', token: 'TEST_NOT_REAL',
+  fetchImpl: async (url, options) => {
+    skRequests.push({url, ...Object.fromEntries(new URLSearchParams(options.body))});
+    return {ok: true, json: async () => skPayload([skEvent(6500)])};
+  },
+});
+assert.equal(skOutcome.outcome, 'MATCHED_COMMON_TARGET_EVENT');
+assert.deepEqual(skRequests, [{url: 'https://script.google.com/macros/s/TEST/exec',
+  action: 'dividendPublic', codes: '034730', names: 'SK', accessToken: 'TEST_NOT_REAL'}]);
+assert.doesNotMatch(JSON.stringify(skOutcome), /TEST_NOT_REAL|TEST_DO_NOT_LOG/);
+const skFlow = YAML.parse(fs.readFileSync('.github/workflows/sk-common-dividend-readonly.yml','utf8'));
+assert.deepEqual(Object.keys(skFlow.on), ['workflow_dispatch']);
+assert.deepEqual(skFlow.permissions, {contents: 'read'});
+assert.match(skFlow.jobs.diagnose.if, /refs\/heads\/main/);
+assert.match(skFlow.jobs.diagnose.if, /workflow_dispatch/);
+assert.match(skFlow.jobs.diagnose.if, /github\.run_attempt == 1/);
+console.log('SK common-stock single-ticker diagnosis passed');
