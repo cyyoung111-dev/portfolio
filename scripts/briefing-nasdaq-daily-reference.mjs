@@ -24,7 +24,7 @@ function closedUsSession(usDate,now){
  return date>usDate||(date===usDate
   &&Number(p.hour)*60+Number(p.minute)>=16*60+15);
 }
-export function parseNasdaqDailyHistorical(symbol,usDate,body,now=new Date()){
+export function parseNasdaqDailyHistorical(symbol,usDate,body,now=new Date(),watchPriorDate=null){
  if(!/^[A-Z0-9]{1,6}$/.test(symbol)||!isDate(usDate)
    ||!(now instanceof Date)||!Number.isFinite(now.getTime())
    ||!closedUsSession(usDate,now))return null;
@@ -36,12 +36,12 @@ export function parseNasdaqDailyHistorical(symbol,usDate,body,now=new Date()){
  if(new Set(dated.map(x=>x.date)).size!==dated.length)return null;
  const target=dated.find(x=>x.date===usDate);
  const previous=dated.filter(x=>x.date<usDate).sort((a,b)=>b.date.localeCompare(a.date))[0];
- if(!target||!previous)return null;
+ if(!target||!previous||watchPriorDate&&previous.date!==watchPriorDate)return null;
  return {symbol,date:usDate,value:target.value,
   changePercent:(target.value/previous.value-1)*100,
   source:'NASDAQ_DAILY_REFERENCE'};
 }
-export async function readNasdaqDailyHistorical(symbol,usDate,{fetchImpl=fetch,now=new Date()}={}){
+export async function readNasdaqDailyHistorical(symbol,usDate,{fetchImpl=fetch,now=new Date(),watchPriorDate=null}={}){
  if(!/^[A-Z0-9]{1,6}$/.test(symbol)||!isDate(usDate)
   ||!(now instanceof Date)||!closedUsSession(usDate,now))return null;
  const from=new Date(Date.parse(usDate+'T00:00:00Z')-12*86400000)
@@ -59,6 +59,6 @@ export async function readNasdaqDailyHistorical(symbol,usDate,{fetchImpl=fetch,n
    redirect:'error',signal:AbortSignal.timeout(6500)});
   if(!response?.ok)return null;
   const data=await response.json();
-  return parseNasdaqDailyHistorical(symbol,usDate,data,now);
+  return parseNasdaqDailyHistorical(symbol,usDate,data,now,watchPriorDate);
  }catch{return null;}
 }
