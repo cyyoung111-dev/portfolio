@@ -123,19 +123,35 @@ function syncHoldingsFromTrades(options) {
       const epType = getEPType(_ep, t.assetType);
       // ★ [계좌별 taxType] 계좌 기준으로 taxType 결정 (종목 단위 아님)
       const acctTax = (typeof getAcctTaxType === 'function') ? getAcctTaxType(t.acct) : '';
-      map[key] = { accountId:t.accountId || (typeof getAccountId === 'function' ? getAccountId(t.acct) : null), acct: t.acct, name: t.name, code: _portfolioTradeCode(t, codesByName), type: epType, taxType: acctTax, qty: 0, totalCost: 0, fund: !!t.fund };
+      map[key] = { accountId:t.accountId || (typeof getAccountId === 'function' ? getAccountId(t.acct) : null), acct: t.acct, name: t.name, code: _portfolioTradeCode(t, codesByName), type: epType, taxType: acctTax, qty: 0, totalCost: 0, usdCost: 0, usdBasisComplete: true, usdFxBasisComplete: true, fund: !!t.fund };
     }
     map[key].name = t.name;
     if (t.tradeType === 'buy') {
       const qty = Number(t.qty) || 0;
       map[key].qty += qty;
       map[key].totalCost += qty * (t.price || 0);
+      if (qty > 0) {
+        const raw = Number(t.priceRaw), fx = Number(t.fxRateAtBuy);
+        const krw = Number(t.price);
+        // USD acquisition and its KRW reconciliation are independent:
+        // a recorded dollar amount need not disappear when FX is missing.
+        if (Number.isFinite(raw) && raw > 0) map[key].usdCost += qty * raw;
+        else map[key].usdBasisComplete = false;
+        if (!(Number.isFinite(raw) && raw > 0 && Number.isFinite(fx) && fx > 0
+            && Number.isFinite(krw) && krw > 0 && Math.abs(Math.round(raw * fx) - krw) < 0.000001)) {
+          map[key].usdFxBasisComplete = false;
+        }
+      }
     } else if (t.tradeType === 'sell') {
       const avgCost = map[key].qty > 0 ? map[key].totalCost / map[key].qty : 0;
       const sellQty = Math.min(t.qty || 0, map[key].qty);
+      if (map[key].qty > 0) map[key].usdCost *= 1 - sellQty / map[key].qty;
       map[key].qty       -= sellQty;
       map[key].totalCost -= sellQty * avgCost;
-      if (map[key].qty < 0.0001) { map[key].qty = 0; map[key].totalCost = 0; }
+      if (map[key].qty < 0.0001) {
+        map[key].qty = 0; map[key].totalCost = 0;
+        map[key].usdCost = 0; map[key].usdBasisComplete = true; map[key].usdFxBasisComplete = true;
+      }
     } else if (t.tradeType === 'split' || t.tradeType === 'reverse_split') {
       const ratio = Number(t.ratio);
       if (!(ratio > 0) || map[key].qty <= 0) return;
@@ -144,14 +160,22 @@ function syncHoldingsFromTrades(options) {
   });
 
   // ── Step 2: rawHoldings 재생성
-  const newH = Object.values(map).filter(m => m.qty > 0).map(m => ({
-    acct: m.acct, type: m.type, name: m.name, qty: m.qty,
-    ...(m.code ? {code:m.code} : {}),
-    cost: m.qty > 0 ? Math.round(m.totalCost / m.qty) : 0,
-    // 표시용 평균단가를 정수로 반올림해도 실제 매입금액 합계는 별도로 보존합니다.
-    costAmt: Math.round(m.totalCost),
-    ...(m.fund ? {fund: true} : {})
-  }));
+  const newH = Object.values(map).filter(m => m.qty > 0).map(m => {
+    const holding = {
+      acct: m.acct, type: m.type, name: m.name, qty: m.qty,
+      ...(m.code ? {code:m.code} : {}),
+      cost: m.qty > 0 ? Math.round(m.totalCost / m.qty) : 0,
+      // 표시용 평균단가를 정수로 반올림해도 실제 매입금액 합계는 별도로 보존합니다.
+      costAmt: Math.round(m.totalCost),
+      ...(m.fund ? {fund: true} : {})
+    };
+    // Read-only derived basis must not ride local exports or remote writes.
+    if (m.usdBasisComplete && m.usdCost > 0) Object.defineProperties(holding, {
+      usdCost: {value:m.usdCost},
+      usdFxBasisComplete: {value:m.usdFxBasisComplete},
+    });
+    return holding;
+  });
   // 모든 종목을 전량 매도한 경우 newH가 빈 배열이어도 과거 보유현황을 남기지 않습니다.
   rawHoldings.length = 0;
   newH.forEach(h => rawHoldings.push(h));
@@ -177,16 +201,25 @@ function syncHoldingsFromTrades(options) {
   }
 }
 
+// Display-only decomposition. Use the remaining position's implied weighted
+// acquisition FX. The two whole-won amounts add to the displayed KRW P/L.
+function _portfolioUsdEffects({quote, fxRate, qty, usdCost, costAmt, evalAmt}) {
+  if (![quote, fxRate, qty, usdCost, costAmt, evalAmt].every(v => Number.isFinite(v) && v > 0)) return null;
+  const buyFx = costAmt / usdCost;
+  const price = Math.round(quote * qty * buyFx - costAmt);
+  return { price, fx:Math.round(evalAmt - costAmt) - price, buyFx, valuationFx:fxRate };
+}
+
 function computeRows(holdings) {
   return holdings.map(h => {
     const nn = normName(h.name);
-    const ep = getEP(nn);
-    const code = normalizeStockCode(h.code) || normalizeStockCode(ep?.code || STOCK_CODE[nn] || STOCK_CODE[h.name] || '');
+    const positionCode = normalizeStockCode(h.code);
+    const ep = (positionCode && typeof getEPByCode === 'function' ? getEPByCode(positionCode) : null) || getEP(nn);
+    const code = positionCode || normalizeStockCode(ep?.code || STOCK_CODE[nn] || STOCK_CODE[h.name] || '');
     const sector = (ep && ep.sector && ep.sector !== 'mixed') ? ep.sector : '기타';
     // ★ [환율 연동] 통화 정보 (기본 KRW)
     const currency = (ep?.currency || 'KRW').toUpperCase();
-    const fxRate   = currency !== 'KRW' ? (exchangeRates[currency] || 0) : 1;
-    const hasFx    = currency !== 'KRW' && fxRate > 0;
+
 
     if (h.fund) {
       const fd = fundDirect[h.name];
@@ -207,7 +240,16 @@ function computeRows(holdings) {
     // 가격이 없으면 반올림된 취득단가를 시장가격처럼 사용하지 않습니다.
     const quote = [code && savedPrices[code], savedPrices[nn], savedPrices[h.name]]
       .map(Number).find(price => Number.isFinite(price) && price > 0);
-    const hasVerifiedQuote = quote !== undefined;
+    const isUsd = currency === 'USD';
+    const usdValuation = isUsd && typeof _portfolioUsdValuationFor === 'function'
+      ? _portfolioUsdValuationFor(code, quote) : null;
+    const fxRate = isUsd ? (usdValuation?.rate || 0) : currency !== 'KRW' ? (exchangeRates[currency] || 0) : 1;
+    const hasFx = currency !== 'KRW' && Number.isFinite(fxRate) && fxRate > 0;
+    const usdMarket = String(ep?.market || '').trim().toUpperCase();
+    const usdMarketValid = ['US','USA','NYSE','NASDAQ','AMEX','OTC'].includes(usdMarket);
+    const usdQuoteVerified = isUsd && usdMarketValid && !!usdValuation;
+    const usdValuationMissing = isUsd && (!usdQuoteVerified || !hasFx);
+    const hasVerifiedQuote = quote !== undefined && !usdValuationMissing;
     const pRaw = hasVerifiedQuote ? quote : h.cost;
     // 거래 합계가 있으면 반올림된 평균단가×수량 대신 실제 거래원가를 사용합니다.
     const hasStoredCostAmt = h.costAmt !== undefined && h.costAmt !== null && h.costAmt !== '';
@@ -232,6 +274,19 @@ function computeRows(holdings) {
       pnl:  evalAmt - costAmt,
       pct:  costAmt > 0 ? (evalAmt - costAmt) / costAmt * 100 : 0,
       currency, fxRate,
+      ...(isUsd ? {
+        usdMarketVerified:usdMarketValid,
+        usdAmounts:{
+          acquisition:Number.isFinite(h.usdCost) && h.usdCost > 0 ? h.usdCost : null,
+          evaluation:usdQuoteVerified && Number.isFinite(quote * h.qty) && h.qty > 0 ? quote * h.qty : null,
+          krwAcquisition:Number.isFinite(costAmt) && costAmt > 0 ? costAmt : null,
+          krwEvaluation:hasVerifiedQuote && Number.isFinite(evalAmt) ? evalAmt : null,
+        },
+        usdEffects:hasVerifiedQuote && h.usdFxBasisComplete === true
+        ? _portfolioUsdEffects({quote,fxRate,qty:h.qty,usdCost:h.usdCost,costAmt,evalAmt}) : null,
+        usdFxDate:usdValuation?.date || '', usdQuoteDate:usdValuation?.quoteDate || '',
+        usdEffectsReason:!usdMarketValid ? '시장 분류 확인 필요' : !usdQuoteVerified ? '시세 확인 필요'
+          : !hasFx ? '평가 환율 확인 필요' : '매입 외화단가·환율 확인 필요'} : {}),
     };
   }).filter(Boolean);
 }

@@ -500,7 +500,13 @@ assert.match(tradesView, /deletedFrom[\s\S]*allowEmptyTradeSync: before > 0 && r
   '마지막 거래 삭제 시 삭제된 거래의 최초 날짜를 재시도 영향 시작일로 보존');
 assert.match(html, /settings_sync\.js\?v=20261204-3/,'거래동기화 자산 캐시 버전 갱신');
 assert.match(html, /domain\/portfolio\/data\.js\?v=\d{8}-\d+/,'거래 저장 로직 캐시 버전 갱신');
-assert.match(html, /views\/views_trades\.js\?v=20261204-5/,'거래 삭제 로직 캐시 버전 갱신');
+const tradeCacheVersion = html.match(/src="views\/views_trades\.js\?v=(\d{8}-\d+)"/)?.[1] ?? '';
+const [tradeCacheDate, tradeCacheRevision] = tradeCacheVersion.split('-').map(Number);
+assert.ok(tradeCacheDate > 20261204 || (tradeCacheDate === 20261204 && tradeCacheRevision >= 5),
+  '거래 삭제 로직 캐시 버전은 최초 수정본(20261204-5) 이상이어야 함');
+const tradeServiceWorker = fs.readFileSync('src/web/sw.js', 'utf8');
+assert.ok(tradeServiceWorker.includes("'./views/views_trades.js?v=" + tradeCacheVersion + "'"),
+  '거래 화면의 HTML 및 서비스워커 프리캐시 버전이 동일해야 함');
 assert.match(html, /features\/settings\/settings\.js\?v=20261118-11/,'부트스트랩 재시도 로직 캐시 버전 갱신');
 assert.match(html, /features\/settings\/settings_tabsync\.js\?v=20261204-5/,'거래 탭 원격 재동기화 로직 캐시 버전 갱신');
 assert.match(html, /features\/settings\/settings_net\.js\?v=20261205-2/,'연결 generation 로직 캐시 버전 갱신');

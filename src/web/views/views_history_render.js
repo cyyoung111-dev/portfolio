@@ -59,6 +59,8 @@ function renderHistoryView(area) {
   // With the default 1-year preset, the manual month must stay blank.
   // A previous successful custom view is restored independently below.
   if (!_restoreSuccessfulHistoryView()) _setHistoryStatus($el('histStatusMsg'), 'query_ready');
+  $el('histChartWrap')?.addEventListener('change', _historyAttributionToggle);
+  $el('histChartWrap')?.addEventListener('change', _historyAttributionDateChanged);
   $el('histRangeSelect')?.addEventListener('change', _onHistoryRangeChange);
   $el('histStartMonth')?.addEventListener('change', _onHistoryStartMonthChange);
   $el('histDetailDate')?.addEventListener('change', async () => {

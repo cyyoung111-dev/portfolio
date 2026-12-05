@@ -73,7 +73,8 @@ function _portfolioDataKey() {
     rows.map(r => [
       r.acct, r.name, r.code, r.type, r.sector, r.fund,
       r.taxType, (typeof getAcctTaxType === 'function' ? getAcctTaxType(r.acct) : ''),
-      r.qty, r.price, r.cost, r.costAmt, r.evalAmt, r.pnl, r.pct
+      r.qty, r.price, r.cost, r.costAmt, r.evalAmt, r.pnl, r.pct,
+      r.currency, r.usdMarketVerified, r.usdAmounts, r.usdEffects, r.usdEffectsReason, r.usdFxDate, r.usdQuoteDate
     ]),
     EDITABLE_PRICES.map(ep => [ep.name, ep.code, ep.assetType, ep.type]),
   ]);
@@ -379,9 +380,9 @@ function renderMergeView(area) {
   const mergeDataKey = _portfolioDataKey();
 
   if (_mergeListCache.key !== mergeDataKey) {
-    const merged = {};
+    const merged = Object.create(null);
     rows.forEach(r => {
-      const key = r.name;
+      const key = JSON.stringify(r.currency === 'USD' ? ['USD',r.code || r.name] : ['other',r.name]);
       if (!merged[key]) {
         merged[key] = { name:r.name, type:r.type, sector:r.sector, code:r.code||'', evalAmt:0, costAmt:0, pnl:0, acctSet:new Set(), totalQty:0, breakdown:[] };
       }
@@ -416,8 +417,15 @@ function renderMergeView(area) {
     return 0;
   });
 
-  const grandEval = sorted.reduce((s,r) => s+r.evalAmt, 0);
-  const grandCost = sorted.reduce((s,r) => s+r.costAmt, 0);
+  const usdRows = sorted.filter(m => m.breakdown.some(r => r.currency === 'USD'));
+  const confirmedUS = usdRows.filter(m => m.breakdown.every(r => r.usdMarketVerified));
+  const other = sorted.filter(m => !m.breakdown.some(r => r.currency === 'USD'));
+  const shown = usdRows.length ? other : sorted;
+  const grandEval = shown.reduce((s,r) => s+r.evalAmt, 0);
+  const grandCost = shown.reduce((s,r) => s+r.costAmt, 0);
+  const totalWeightBase = usdRows.length
+    ? _portfolioCurrencyMetrics(sorted.flatMap(m=>m.breakdown),'KRW').evaluation
+    : grandEval;
   const grandPnl  = grandEval - grandCost;
   const grandPct  = grandCost > 0 ? grandPnl/grandCost*100 : 0;
   const gC = pColor(grandPnl), gS = pSign(grandPnl);
@@ -429,12 +437,20 @@ function renderMergeView(area) {
       data-portfolio-action="merge-sort" data-key="${_escapeHtml(key)}">${_escapeHtml(label)}${icon}</th>`;
   };
 
-  let html = `<div class="tbl-wrap">
+  const previousEffectToggle = usdRows.length ? area.querySelector?.('.currency-compare-head input') : null;
+  let html = usdRows.length ? _renderPortfolioUsdPanel(
+    sorted,confirmedUS,usdRows.length-confirmedUS.length,previousEffectToggle?.checked !== false
+  ) : '';
+  if (!shown.length) {
+    area.innerHTML = html;
+    return;
+  }
+  html += `<div class="tbl-wrap">
     <div class="tbl-head">
-      <h3>🔀 종목별 합산 <span style="color:var(--muted);font-size:.75rem;font-weight:400">(${sorted.length}개 종목)</span>
+      <h3>${usdRows.length?'기타 보유 종목':'🔀 종목별 합산'} <span style="color:var(--muted);font-size:.75rem;font-weight:400">(${shown.length}개 종목)</span>
         <span style="font-size:.70rem;color:var(--amber);margin-left:8px;font-weight:400">▸ ${sortLabel}</span>
       </h3>
-      <div class="tsum">평가 <b>${fmt(grandEval)}</b> &nbsp; 손익 <span style="color:${gC}">${gS}${fmt(grandPnl)} (${gS}${grandPct.toFixed(1)}%)</span></div>
+      <div class="tsum">평가 <b>${fmt(grandEval)}</b> <small>(현금 제외)</small> &nbsp; 손익 <span style="color:${gC}">${gS}${fmt(grandPnl)} (${gS}${grandPct.toFixed(1)}%)</span></div>
     </div>
     <div class="overflow-x-auto"><table><thead><tr>
       ${thSort('name','종목명')}
@@ -449,9 +465,9 @@ function renderMergeView(area) {
       <th class="num">비중</th>
     </tr></thead><tbody>`;
 
-  sorted.forEach((m, idx) => {
+  shown.forEach((m, idx) => {
     const pC = pColor(m.pnl), pS = pSign(m.pnl);
-    const weight = grandEval > 0 ? (m.evalAmt/grandEval*100).toFixed(1) : '0.0';
+    const weight = totalWeightBase > 0 ? (m.evalAmt/totalWeightBase*100).toFixed(1) : null;
     const acctNames = m.accts.join(' · ');
     const detailId = 'merge-detail-'+idx;
     const isMulti = m.breakdown.length > 1;
@@ -460,7 +476,7 @@ function renderMergeView(area) {
     const curPriceMerge = m.breakdown[0]?.price ?? null;
 
     html += `<tr style="cursor:${isMulti?'pointer':'default'}" ${isMulti?`data-portfolio-action="merge-detail" data-detail-id="${_escapeHtml(detailId)}"`:''} title="${isMulti?'클릭하면 계좌별 상세 보기':''}">
-      <td class="fw6"><span data-portfolio-action="trade-group" data-gname="${_escapeHtml(m.name)}" class="dotted-link" title="종목별 거래 보기">${_escapeHtml(m.name)}</span>${isMulti?` <span style="font-size:.65rem;color:var(--pink);margin-left:4px">▸ ${m.breakdown.length}계좌</span>`:''}${m.code?`<span class="lbl-62-mt2">${_escapeHtml(m.code)}</span>`:''}</td>
+      <td class="fw6"><span data-portfolio-action="trade-group" data-gname="${_escapeHtml(m.name)}" class="dotted-link" title="종목별 거래 보기">${_escapeHtml(m.name)}</span>${isMulti ? ` <span style="font-size:.65rem;color:var(--pink);margin-left:4px">▸ ${m.breakdown.length}계좌</span>` : ''}${m.code?`<span class="lbl-62-mt2">${_escapeHtml(m.code)}</span>`:''}</td>
       <td><span class="tag">${_escapeHtml(m.type)}</span></td>
       <td>${acctDots} <span class="txt-muted-72">${_escapeHtml(acctNames)}</span></td>
       <td class="num">${m.totalQty > 0 ? m.totalQty.toLocaleString() : '-'}</td>
@@ -470,19 +486,18 @@ function renderMergeView(area) {
       <td class="num">${fmtW(m.evalAmt)}</td>
       <td class="num" style="color:${pC}">${pS}${fmt(m.pnl)}</td>
       <td class="num" style="color:${pC}">${pS}${m.pct.toFixed(1)}%</td>
-      <td>
-        <div class="flex-center-gap8">
+      <td>${weight === null ? '미확인' : `<div class="flex-center-gap8">
           <span class="mono" style="font-size:var(--type-body);font-weight:600;color:var(--pink);min-width:42px">${weight}%</span>
           <div style="width:50px;height:4px;background:var(--s2);border-radius:3px;flex-shrink:0">
             <div style="width:${Math.min(parseFloat(weight),100)}%;height:100%;background:var(--pink);border-radius:3px"></div>
           </div>
-        </div>
+        </div>`}
       </td>
     </tr>`;
 
     if (isMulti) {
-      html += `<tr id="${detailId}" style="display:none;"><td colspan="11" style="padding:0">
-        <table style="width:100%;background:var(--s2)"><thead><tr>
+      html += `<tr id="${detailId}" style="display:none;"><td colspan="11" style="padding:0">`;
+      html += `<table style="width:100%;background:var(--s2)"><thead><tr>
           <th class="p-8-14">계좌</th><th class="num">수량</th><th class="num">매수단가</th><th class="num">현재가</th><th class="num">평가금액</th><th class="num">손익</th><th class="num">수익률</th>
         </tr></thead><tbody>`;
       m.breakdown.forEach(r => {
@@ -498,7 +513,8 @@ function renderMergeView(area) {
           <td class="mono" style="color:${rC}">${rS}${r.pct.toFixed(1)}%</td>
         </tr>`;
       });
-      html += `</tbody></table></td></tr>`;
+      html += `</tbody></table>`;
+      html += `</td></tr>`;
     }
   });
 
@@ -508,8 +524,120 @@ function renderMergeView(area) {
 
 function toggleMergeDetail(id) {
   const el = $el(id);
-  if (el) el.style.display = el.style.display === 'none' ? 'table-row' : 'none';
+  if (!el) return;
+  const expanded = el.style.display === 'none';
+  el.style.display = expanded ? 'table-row' : 'none';
+  el.parentElement?.querySelector('[aria-controls="'+id+'"]')?.setAttribute('aria-expanded', String(expanded));
 }
 
 
 // ★ click 핸들러는 event_delegation.js에서 통합 처리
+
+// Keep USD and KRW display measures independent, and make aggregate totals
+// unavailable if any relevant holdings are missing data. A true zero is valid.
+function _portfolioCompleteTotal(items, select) {
+  if (!items.length) return null;
+  const values = items.map(select);
+  if (!values.every(Number.isFinite)) return null;
+  const total = values.reduce((a,b) => a+b,0);
+  return Number.isFinite(total) ? total : null;
+}
+function _portfolioCurrencyMetrics(rows, currency) {
+  const usd = currency === 'USD';
+  const acquisition = _portfolioCompleteTotal(rows, r => usd ? r.usdAmounts?.acquisition
+    : r.currency === 'USD' ? r.usdAmounts?.krwAcquisition : r.costAmt);
+  const evaluation = _portfolioCompleteTotal(rows, r => usd ? r.usdAmounts?.evaluation
+    : r.currency === 'USD' ? r.usdAmounts?.krwEvaluation : r.evalAmt);
+  const pnl = acquisition === null || evaluation === null ? null : evaluation - acquisition;
+  return {acquisition,evaluation,pnl,pct:pnl !== null && acquisition > 0 ? pnl/acquisition*100 : null};
+}
+function _portfolioCurrencyEffects(rows, krw) {
+  const price = _portfolioCompleteTotal(rows, r => r.usdEffects?.price);
+  const fx = _portfolioCompleteTotal(rows, r => r.usdEffects?.fx);
+  return price !== null && fx !== null && krw.pnl !== null
+    ? {price, fx:Math.round(krw.pnl)-price} : {price:null,fx:null};
+}
+function _portfolioCurrencyNumber(value, currency, signed=false) {
+  if (!Number.isFinite(value)) return '미확인';
+  const sign = value < 0 ? '−' : signed && value > 0 ? '+' : '';
+  return currency === 'USD'
+    ? sign+'$'+Math.abs(value).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+    : sign+Math.round(Math.abs(value)).toLocaleString('ko-KR')+'원';
+}
+function _portfolioCurrencyPnl(value,currency,pct) {
+  const cls = !Number.isFinite(value) || value === 0 ? '' : value > 0 ? ' currency-up' : ' currency-down';
+  const percent = Number.isFinite(pct) ? ` <small>${pct>0?'+':''}${pct.toFixed(1)}%</small>` : '';
+  return `<strong class="currency-amount${cls}">${_portfolioCurrencyNumber(value,currency,true)}</strong>${percent}`;
+}
+function _renderPortfolioCurrencyMetrics(stats, currency, label) {
+  return `<div class="currency-metric currency-metric-${currency.toLowerCase()}">
+    <span>${label}</span><strong>${_portfolioCurrencyNumber(stats.evaluation,currency)}</strong>
+    <div class="currency-metric-bottom"><span>매입 ${_portfolioCurrencyNumber(stats.acquisition,currency)}</span>
+    <span>손익 ${_portfolioCurrencyPnl(stats.pnl,currency,stats.pct)}</span></div></div>`;
+}
+function _renderPortfolioUsdPanel(all, us, unclassified, showEffects) {
+  const allPositions = all.flatMap(m=>m.breakdown);
+  const usPositions = us.flatMap(m=>m.breakdown);
+  const krw = _portfolioCurrencyMetrics(usPositions,'KRW');
+  const usd = _portfolioCurrencyMetrics(usPositions,'USD');
+  const integrated = _portfolioCurrencyMetrics(allPositions,'KRW');
+  const nonUsd = allPositions.filter(r => r.currency !== 'USD');
+  const otherPnl = _portfolioCurrencyMetrics(nonUsd,'KRW').pnl;
+  const otherLabel = nonUsd.every(r=>!r.currency || r.currency === 'KRW') ? '국내·원화 항목 손익' : '그 외 보유 손익';
+  const effects = _portfolioCurrencyEffects(usPositions,krw);
+  const effectsLabel = (e, label='주가 효과') => `<div class="currency-effects"><span>${label} ${_portfolioCurrencyPnl(e.price,'KRW')}</span><span>환율 평가손익 ${_portfolioCurrencyPnl(e.fx,'KRW')}</span></div>`;
+  const metrics = (m) => {
+    const k=_portfolioCurrencyMetrics(m.breakdown,'KRW');
+    return {krw:k,usd:_portfolioCurrencyMetrics(m.breakdown,'USD'),effects:_portfolioCurrencyEffects(m.breakdown,k)};
+  };
+  const compareCells = (v, currency) => `<td class="currency-group-start">${_portfolioCurrencyNumber(v.acquisition,currency)}</td>
+    <td>${_portfolioCurrencyNumber(v.evaluation,currency)}</td><td>${_portfolioCurrencyPnl(v.pnl,currency,v.pct)}</td>`;
+  const effectCells=e=>`<td class="currency-effect-col currency-group-start">${_portfolioCurrencyPnl(e.price,'KRW')}</td>
+    <td class="currency-effect-col">${_portfolioCurrencyPnl(e.fx,'KRW')}</td>`;
+  const positionEvidence = (positions, showAmounts) => positions.map(r=>{
+    const k = _portfolioCurrencyMetrics([r],'KRW'), u = _portfolioCurrencyMetrics([r],'USD');
+    return `<div class="currency-account-evidence"><small>${_escapeHtml(r.acct||'계좌')} · 미국 거래일 ${_escapeHtml(r.usdQuoteDate||'미확인')} · 환율 기준일 ${_escapeHtml(r.usdFxDate||'미확인')}${r.usdEffects ? '' : ' · '+_escapeHtml(r.usdEffectsReason||'근거 미확인')}</small>
+      ${showAmounts ? `<div>원화 ${_portfolioCurrencyPnl(k.pnl,'KRW',k.pct)} · USD ${_portfolioCurrencyPnl(u.pnl,'USD',u.pct)}</div>` : ''}</div>`;
+  }).join('');
+  const needsEvidence=usPositions.some(r => !r.usdEffects);
+  return `<section class="portfolio-currency" aria-label="통합 및 미국 보유 손익">
+    <div class="currency-integrated">
+      ${_renderPortfolioCurrencyMetrics(integrated,'KRW','전체 통합 · 원화 (현금 제외)')}
+      <details class="currency-integrated-detail"><summary>통합 손익 상세</summary>
+        <small>현재 보유 종목만 합산합니다. 매도 실현손익과 현금은 포함하지 않으며, 미국 주가·환율 효과는 전체 원화 평가손익에 이미 포함됩니다.</small>
+        ${nonUsd.length ? `<div class="currency-effects"><span>${otherLabel} ${_portfolioCurrencyPnl(otherPnl,'KRW')}</span></div>` : ''}
+        ${effectsLabel(unclassified ? {price:null,fx:null} : effects, '미국 주가 효과')}
+      </details>
+    </div>
+    ${unclassified ? `<p class="currency-note">거래시장을 확인하지 못한 USD 종목 ${unclassified}개는 미국 비교에서 제외했습니다.</p>` : ''}
+    ${us.length ? `<h3>미국 보유 합계</h3>
+    <div class="currency-two-metrics">${_renderPortfolioCurrencyMetrics(krw,'KRW','원화 기준 · KRW')}${_renderPortfolioCurrencyMetrics(usd,'USD','달러 기준 · USD')}</div>
+    <div class="currency-desktop"><div class="currency-compare-head"><h3>종목별 비교 <small>${us.length}개</small></h3>
+      <label><input type="checkbox"${showEffects ? ' checked' : ''}> 주가·환율 열 표시</label></div>
+      <div class="overflow-x-auto"><table class="currency-compare">
+        <caption>미국 종목별 원화와 달러 평가 비교</caption>
+        <thead><tr><th scope="col">종목</th><th scope="colgroup" colspan="3" class="currency-group-start">원화 · KRW</th><th scope="colgroup" colspan="3" class="currency-group-start">달러 · USD</th><th scope="colgroup" colspan="2" class="currency-effect-col currency-group-start">원화 손익 분해</th></tr>
+          <tr><th scope="col">종목코드</th><th scope="col" class="currency-group-start">매입금액</th><th scope="col">평가금액</th><th scope="col">평가손익</th>
+          <th scope="col" class="currency-group-start">매입금액</th><th scope="col">평가금액</th><th scope="col">평가손익</th>
+          <th scope="col" class="currency-effect-col currency-group-start">주가 효과</th><th scope="col" class="currency-effect-col">환율 평가손익</th></tr></thead>
+        <tbody>${us.map(m=>{const d=metrics(m);return `<tr><th scope="row"><span data-portfolio-action="trade-group" data-gname="${_escapeHtml(m.name)}" class="dotted-link">${_escapeHtml(m.code||m.name)}</span><small>${_escapeHtml(m.name)}</small></th>
+            ${compareCells(d.krw,'KRW')}${compareCells(d.usd,'USD')}${effectCells(d.effects)}</tr>`;}).join('')}</tbody>
+        <tfoot><tr><th scope="row">미국 보유 합계</th>${compareCells(krw,'KRW')}${compareCells(usd,'USD')}${effectCells(effects)}</tr></tfoot>
+      </table></div>
+      <details class="currency-integrated-detail"><summary>미국 종목 기준일·계좌 상세</summary>
+      ${us.map(m=>`<section class="currency-account-evidence"><strong>${_escapeHtml(m.code||m.name)}</strong>${positionEvidence(m.breakdown,true)}</section>`).join('')}
+      </details></div>
+    <div class="currency-mobile"><h3>보유 종목 <small>${us.length}개</small></h3>
+      ${us.map(m=>{const d=metrics(m);return `<details class="currency-position"><summary><span><strong>${_escapeHtml(m.code||m.name)}</strong><small>${_escapeHtml(m.name)}</small></span>
+        <span class="currency-position-pnl">${_portfolioCurrencyPnl(d.krw.pnl,'KRW',d.krw.pct)}<span>USD ${_portfolioCurrencyPnl(d.usd.pnl,'USD',d.usd.pct)}</span></span></summary>
+        <div class="currency-position-detail"><small>손익 상세</small><table><thead><tr><th scope="col">항목</th><th scope="col">원화 · KRW</th><th scope="col">달러 · USD</th></tr></thead>
+        <tbody><tr><th scope="row">매입금액</th><td>${_portfolioCurrencyNumber(d.krw.acquisition,'KRW')}</td><td>${_portfolioCurrencyNumber(d.usd.acquisition,'USD')}</td></tr>
+        <tr><th scope="row">평가금액</th><td>${_portfolioCurrencyNumber(d.krw.evaluation,'KRW')}</td><td>${_portfolioCurrencyNumber(d.usd.evaluation,'USD')}</td></tr>
+        <tr><th scope="row">평가손익</th><td>${_portfolioCurrencyPnl(d.krw.pnl,'KRW')}</td><td>${_portfolioCurrencyPnl(d.usd.pnl,'USD')}</td></tr></tbody></table>
+        ${effectsLabel(d.effects)}
+        ${positionEvidence(m.breakdown,m.breakdown.length > 1)}
+        </div></details>`;}).join('')}
+    </div>
+    <p class="currency-note">미실현 평가손익 · 환율 효과는 원화 손익에 포함${needsEvidence?' · 일부 근거 미확인: 해당 금액과 합계는 대기':''}</p>` : ''}
+  </section>`;
+}

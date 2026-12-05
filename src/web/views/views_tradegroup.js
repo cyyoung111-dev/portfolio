@@ -110,6 +110,7 @@ function _tgBuildGroup(name, acctFilter) {
 }
 
 function renderTradeGroupView(area) {
+  const saleContext = typeof _buildTradeRealizedContext === 'function' ? _buildTradeRealizedContext(rawTrades) : null;
   const sourceTrades = _tgFilter.acct ? rawTrades.filter(t => t.acct === _tgFilter.acct) : rawTrades;
   const nameList = [...new Set(sourceTrades.map(t => t.name).filter(Boolean))].sort((a,b) => a.localeCompare(b,'ko'));
   const queryKey = _tgSearchKey(_tgFilter.name);
@@ -229,6 +230,7 @@ function renderTradeGroupView(area) {
                     const run = runByAcct[acctKey] || (runByAcct[acctKey] = { qty: 0, cost: 0 });
                     const isBuy  = t.tradeType === 'buy';
                     const isSell = t.tradeType === 'sell';
+                    const usdSale = isSell ? saleContext?.realizedByTrade?.get(t)?.usdSale : null;
                     const price  = t.price || 0;
                     const qty    = t.qty   || 0;
                     const amount = price * qty;
@@ -261,7 +263,7 @@ function renderTradeGroupView(area) {
                       </td>
                       <td style="padding:7px 12px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:var(--type-body)">${amount.toLocaleString()}</td>
                       <td style="padding:7px 12px;text-align:right">
-                        ${pnlCell || '<span style="color:var(--muted)">-</span>'}
+                        ${usdSale ? _renderUsdTradeSale(usdSale) : pnlCell || '<span style="color:var(--muted)">-</span>'}
                       </td>
                       <td style="padding:7px 12px;text-align:left;color:var(--muted);font-size:var(--type-body)">${_escapeHtml(t.memo||'')}</td>
                       <td style="padding:7px 12px;text-align:center">

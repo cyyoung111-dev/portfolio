@@ -409,6 +409,7 @@ function _mergeDividendBucket(target,source) {
 function _divTaxSummary(dividendRows) {
   const result=Object.fromEntries(Object.keys(DIV_TAX_LABELS).map(k=>[k,_newDividendBucket()]));
   for(const row of dividendRows){
+    if (row.currency && row.currency !== 'KRW') continue;
     for(const [acct,bucket] of Object.entries(row.accountDividendBreakdown||{}))
       _mergeDividendBucket(result[_divAccountTaxType(acct)],bucket);
     _mergeDividendBucket(result.unclassified,row.unallocatedDividendBreakdown);
@@ -506,7 +507,9 @@ function _sortDividendMatrixRows(rows) {
   };
 }
 
-function calcDividends(year=_kstYear()) {
+function calcDividends(year=_kstYear(), currencyScope='KRW') {
+  const usdPrefix='USD_DIV_V1:';
+  if (currencyScope !== 'KRW' && currencyScope !== 'USD') return [];
   // 보유 종목별 계좌 집계 (펀드 제외)
   const acctMap = {};
   const currentQtyMap = {};
@@ -541,10 +544,17 @@ function calcDividends(year=_kstYear()) {
     // 실제 배당 이벤트는 예상 주당 배당금/지급월이 없어도 집계할 수 있습니다.
     if (!hasEstimate && events.length === 0) return;
 
-    // key가 코드이면 name으로 역매핑, 아니면 key 자체가 name
-    const name = codeToNameMap[key] || key;
+    const usdEntry = key.startsWith(usdPrefix);
+    const codeKey = usdEntry ? key.slice(usdPrefix.length) : key;
+    // Foreign records must have the isolated currency key, match a master
+    // ticker, and never feed the default KRW calculations or tax views.
+    if (usdEntry !== (currencyScope === 'USD') || (usdEntry && !codeToNameMap[codeKey])) return;
+    const name = codeToNameMap[codeKey] || codeKey;
     const accts = acctMap[name] || [];
     const ep = typeof getEP === 'function' ? getEP(name) : null;
+    const currency = typeof _dividendInstrumentCurrency === 'function' ? _dividendInstrumentCurrency(ep)
+      : String(ep?.currency || ep?.cur || 'KRW').trim().toUpperCase();
+    if (currency !== currencyScope || (usdEntry && (dd.source !== 'MANUAL' || String(ep?.code || '').trim() !== codeKey))) return;
     const masterType = String(ep?.assetType || ep?.type || '').trim().toUpperCase();
     const assetType = masterType === 'ETF' ? 'ETF' : '주식';
     const taxSecurity=(ep&&['주식','STOCK'].includes(masterType))?(String(ep.currency||ep.cur||'').toUpperCase()==='USD'?'해외주식':'주식'):masterType;
@@ -570,7 +580,7 @@ function calcDividends(year=_kstYear()) {
     const ledgerAvailable = typeof rawTrades !== 'undefined' && Array.isArray(rawTrades);
     if (ledgerAvailable) rawTrades.forEach(t => {
       if (t?.acct && (t.name === name || (typeof normalizeStockCode === 'function'
-        && t.code && normalizeStockCode(t.code) === key))) accountNames.add(t.acct);
+        && t.code && normalizeStockCode(t.code) === codeKey))) accountNames.add(t.acct);
     });
     // Historical dividends belong to the account that owned the units on
     // entitlement date; current holdings must never reassign past income.
@@ -679,7 +689,7 @@ function calcDividends(year=_kstYear()) {
       actualDiv += div;
       monthlyDeclaredGross[month] = (monthlyDeclaredGross[month] || 0) + div;
       const receiptConfirmed=ev?.receivedConfirmed===true && /^\d{4}-\d{2}-\d{2}$/.test(payDate) && payDate<=_kstTodayStr();
-      const special=typeof PlanCalculations==='undefined'?'pending':PlanCalculations.specialDividendEvidence({
+      const special=currencyScope==='USD' ? '' : typeof PlanCalculations==='undefined'?'pending':PlanCalculations.specialDividendEvidence({
         code:taxCode,assetType:taxSecurity,recordDate:evDate,payDate,amount,year:thisYear,declared:true}).status;
       attributeGross(evDate,month,div,qty,true,receiptConfirmed,special);
       if (receiptConfirmed) {
@@ -714,7 +724,7 @@ function calcDividends(year=_kstYear()) {
         const div = dd.perShare * qty;
         annualDiv += div;
         monthlyDiv[month] = (monthlyDiv[month] || 0) + div;
-        const special=typeof PlanCalculations==='undefined'?'pending':PlanCalculations.specialDividendEvidence({
+        const special=currencyScope==='USD' ? '' : typeof PlanCalculations==='undefined'?'pending':PlanCalculations.specialDividendEvidence({
           code:taxCode,assetType:taxSecurity,year:thisYear,declared:false}).status;
         attributeGross(refDate,Number(month),div,qty,false,false,special);
       }
@@ -724,7 +734,7 @@ function calcDividends(year=_kstYear()) {
     const totalQty = currentQtyMap[name] || 0;
 
     if (annualDiv > 0 || totalQty > 0) {
-      result.push({ name, assetType, taxCode, totalQty, accts, dd, annualDiv, monthlyDiv,
+      result.push({ name, assetType, taxCode, currency, totalQty, accts, dd, annualDiv, monthlyDiv,
         actualDiv, receivedDiv, netReceivedDiv, withheldTaxDiv,
         netReceivedCount, withheldTaxCount, monthlyDeclaredGross,
         monthlyReceivedGross, monthlyNetReceived, monthlyWithheldTax,
@@ -735,6 +745,37 @@ function calcDividends(year=_kstYear()) {
   });
 
   return result;
+}
+
+function _renderUsdDividendSection(usdRows) {
+  const fmtUsd = value => new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:4}).format(value);
+  const sum = usdRows.reduce((acc,r) => ({
+    annual:acc.annual+r.annualDiv, declared:acc.declared+r.actualDiv, gross:acc.gross+r.receivedDiv,
+    net:acc.net+r.netReceivedDiv, netCount:acc.netCount+r.netReceivedCount,
+    tax:acc.tax+r.withheldTaxDiv,taxCount:acc.taxCount+r.withheldTaxCount
+  }),{annual:0,declared:0,gross:0,net:0,netCount:0,tax:0,taxCount:0});
+  const measured=(v,confirmed)=>confirmed ? fmtUsd(v) : '미확인';
+  return `<section class="div-usd-panel" aria-label="미국 주식 ETF 배당 USD">
+    <div class="div-usd-heading"><div class="ui-status-heading">미국 주식·ETF 배당 · USD</div><span class="ui-status-meta">증권사 입금조회 미연결</span></div>
+    <p class="ui-status-meta">공시의 주당 금액과 실제 세후 입금액은 다릅니다. 배당 설정에 USD로 입력하고, 보유 확인일은 배당락 전 거래일을 사용하세요. 입금 확인·원천세는 증권사에서 확인한 건만 기록합니다. 아래 USD 금액은 국내 원화 배당·세금 추정 합계에 섞지 않습니다.</p>
+    <details class="div-usd-source-preview">
+      <summary>분배금 출처 미리보기</summary>
+      <p class="ui-status-meta">검증용 파일만 불러옵니다. 운용사 예상액과 공급사 대조값은 배당 기록이나 실입금 합계에 저장하지 않습니다. 날짜는 미국 시장 기준일입니다.</p>
+      <label class="ui-status-meta">미리보기 JSON <input type="file" accept=".json,application/json" data-usd-source-preview-file></label>
+      <div class="ui-status-meta" role="status" data-usd-source-preview-output></div>
+    </details>
+    ${usdRows.length ? `<div class="div-usd-values">
+      <span>등록 세전 <b>${measured(sum.declared,sum.declared>0)}</b></span>
+      <span>추가 예상 <b>${measured(Math.max(0,sum.annual-sum.declared),sum.annual>sum.declared)}</b></span>
+      <span>세후 실입금 <b>${measured(sum.net,sum.netCount>0)}</b></span>
+      <span>직접 기록 원천세 <b>${measured(sum.tax,sum.taxCount>0)}</b></span></div>
+      <details><summary>USD 종목별 상세</summary>${usdRows.map(r=>`<div class="div-usd-row">
+        <span>${_escapeHtml(r.name)} <small>${_escapeHtml(r.taxCode)}</small></span>
+        <span>등록 세전 ${measured(r.actualDiv,r.actualDiv>0)}</span>
+        <span>실입금 ${measured(r.netReceivedDiv,r.netReceivedCount>0)}</span>
+      </div>`).join('')}</details>`
+      : '<div class="ui-status-text">USD 배당 자료 미등록 · 무배당 또는 실입금 0으로 보지 않습니다.</div>'}
+  </section>`;
 }
 
 function renderDivView(area, skipFetch) {
@@ -755,6 +796,7 @@ function renderDivView(area, skipFetch) {
 
   // 수량 0 숨김 적용
   const allDivRows = calcDividends();
+  const usdDivRows = calcDividends(nowYear,'USD');
   const taxSummary=_divTaxSummary(allDivRows);
   const taxRows=_divTaxFilteredRows(allDivRows,_divTaxFilter);
   const divRows = _divHideZeroQty ? taxRows.filter(r => r.totalQty > 0) : taxRows;
@@ -820,7 +862,7 @@ function renderDivView(area, skipFetch) {
   <div style="margin-bottom:14px">
     <div class="div-link-panel" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px;padding:10px 12px;background:var(--s2);border:1px solid var(--border);border-radius:10px">
       <div style="display:flex;flex-direction:column;gap:2px">
-        <div class="ui-status-heading" style="color:var(--text)">🔗 배당 연동 상태</div>
+        <div class="ui-status-heading" style="color:var(--text)">🔗 국내 배당 연동 상태</div>
         <span id="dividendLinkStatus" data-state="${_dividendLinkState?.state || 'idle'}" class="ui-status-text">${_escapeHtml(_dividendLinkState?.message || (GSHEET_API_URL ? '자동 연동 대기 중' : 'GAS 연동 설정 필요'))}</span>
         <span id="sync-badge-div" class="ui-status-meta" title="외부 배당 API 조회와 무관하게, GAS에 저장된 배당 데이터를 이 브라우저로 다시 받은 최근 실행 결과입니다." style="font-size:.64rem;color:var(--muted)">${typeof _tabSyncText === 'function' ? _tabSyncText('div').text : ''}</span>
         <span class="ui-status-meta" title="현재 화면의 종목별 배당 데이터 updatedAt 중 가장 최근 시각입니다." style="font-size:.62rem;color:var(--muted)">📅 화면 배당 데이터 최근 갱신 · ${dividendUpdatedLabel}</span>
@@ -838,13 +880,16 @@ function renderDivView(area, skipFetch) {
 
   <div style="background:var(--s2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
     <div>
-      <div class="ui-status-heading" style="color:var(--text)">🧾 배당 API 상태</div>
-      <div style="font-size:.62rem;color:var(--muted);margin-top:2px">ETF는 배당 탭 진입 시 GAS가 SEIBro 이력을 자동 갱신합니다. 일반 종목은 공공데이터에서 조회하며, 조회·저장이 미확인인 자료는 기존 값을 유지하고 경고합니다.</div>
+      <div class="ui-status-heading" style="color:var(--text)">🧾 국내 배당 조회 상태</div>
+      <div style="font-size:.62rem;color:var(--muted);margin-top:2px">국내 상장 ETF는 SEIBro, 국내 주식은 공공데이터에서 조회합니다. 조회·저장 미확인 시 기존 값을 유지합니다. 공시 조회는 실제 입금 확인이 아닙니다.</div>
     </div>
     <span style="font-size:.62rem;color:${publicKeySaved ? 'var(--green-lt)' : 'var(--amber)'};border:1px solid var(--border);border-radius:999px;padding:3px 8px;background:var(--s1)">${publicKeyLabel}</span>
     <div id="divFetchStatus" style="flex-basis:100%;font-size:.66rem;color:var(--muted);min-height:1.2em"></div>
   </div>
 
+  ${_renderUsdDividendSection(usdDivRows)}
+
+  <div class="ui-status-heading" style="margin:8px 0">국내 원화 배당 · KRW</div>
   <!-- ── 수량 0 숨김 토글 ── -->
   <div style="display:flex;justify-content:flex-end;margin-bottom:8px">
     <button data-div-action="toggle-zero" class="btn-sort-toggle${_divHideZeroQty?' active':''}" style="font-size:.70rem">
@@ -865,7 +910,7 @@ function renderDivView(area, skipFetch) {
       <div class="div-stat-sub">전체 계좌 · 세전</div>
     </div>
     <div class="div-stat-card">
-      <div class="div-stat-label">일반계좌 연간 세후 참고</div>
+      <div class="div-stat-label">일반계좌 연간 세후 참고 (원화)</div>
       <div class="div-stat-value c-amber">${fmtW(totalAfterTax)}</div>
       <div class="div-stat-sub">15.4% 단순 가정 · 월 ${fmtW(monthlyAfter)} · 최종 세액 아님</div>
     </div>
@@ -1081,6 +1126,7 @@ function renderDivView(area, skipFetch) {
   const noDivNames = rawHoldings
     .filter(h => {
       if (h.fund) return false;
+      if (typeof _dividendManualStorage === 'function' && _dividendManualStorage(h.name).currency !== 'KRW') return false;
       const divKey = (typeof getDivKey === 'function') ? getDivKey(h.name) : h.name;
       const dd = DIVDATA[divKey] || DIVDATA[h.name];
       return !dd || dd.perShare === 0;
@@ -1088,8 +1134,8 @@ function renderDivView(area, skipFetch) {
     .map(h=>h.name).filter((v,i,a)=>a.indexOf(v)===i);
   if (noDivNames.length > 0) {
     html += `<div style="background:var(--s1);border:1px solid var(--border);border-radius:10px;padding:10px 14px;font-size:.75rem;color:var(--muted);margin-bottom:14px">
-      <span style="font-weight:600;color:var(--text)">🚫 배당 없는 종목</span>
-      <span style="margin-left:8px">${noDivNames.join(' · ')}</span>
+      <span style="font-weight:600;color:var(--text)">국내 배당 자료 미확인</span>
+      <span style="margin-left:8px">${noDivNames.map(_escapeHtml).join(' · ')}</span>
     </div>`;
   }
 
@@ -1110,7 +1156,7 @@ function renderDivView(area, skipFetch) {
         <div id="divManualTitle" style="font-size:var(--type-body);font-weight:650;color:var(--text)">배당 수동 입력</div>
         <button type="button" data-div-action="manual-close" class="btn-cancel-sm">✕</button>
       </div>
-      <label class="lbl-62-muted-3" for="dv_amt_manual">주당 배당금 (원)</label>
+      <label id="dv_amt_unit_manual" class="lbl-62-muted-3" for="dv_amt_manual">주당 배당금 (KRW)</label>
       <input type="number" min="0" step="any" id="dv_amt_manual" placeholder="예: 350" class="input-full-73" style="margin:5px 0 12px"/>
       <div style="font-size:.61rem;color:var(--muted);margin:-7px 0 12px">향후 예상 계산용 기본 금액입니다. 실제 지급액은 아래 배당 건별 금액을 우선 적용합니다.</div>
       <div class="lbl-62-muted-3">지급 주기</div>

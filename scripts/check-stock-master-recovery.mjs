@@ -134,9 +134,10 @@ assert.match(phoneUi,/\.action-bar \.action-update-card>\.action-refresh-btn spa
 assert.match(viewerUnified,/@media\(max-width:300px\)[\s\S]*grid-template-columns:minmax\(0,1fr\)/,
   'accessibility zoom must stack primary controls');
 
-assert.match(html,/views_history\.js\?v=20261204-6/);
+const historyPinVersions = [html,sw].map(src=>src.match(/views_history\.js\?v=(\d{8})-(\d+)\b/));
+assert.ok(historyPinVersions.every(p=>p && (Number(p[1])>20261204 || (p[1]==='20261204' && Number(p[2])>=6))), 'history cache pin must not regress');
+assert.deepEqual(historyPinVersions[0].slice(1),historyPinVersions[1].slice(1), 'HTML and SW must request identical history versions');
 assert.match(sw,/settings_sync\.js\?v=20261204-3/);
-assert.match(sw,/views_history\.js\?v=20261204-6/);
 
 const settings=fs.readFileSync('src/web/features/settings/settings.js','utf8');
 assert.match(settings,/if \(_gsBootRestored && isGsheetConnectionCurrent\(bootTarget, bootGeneration\)/,

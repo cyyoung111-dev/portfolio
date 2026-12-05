@@ -58,8 +58,9 @@ assert.doesNotMatch(codeRepairFn, /range\.setValues\(values\)|_setCodeColumnText
 assert.match(pipeline, /미검증 날짜는 저장 Snapshot으로 표시/);
 assert.match(view, /HISTORY_BLOCKING_INTEGRITY_STATUSES[^\n]*PARTIAL[^\n]*MISMATCH[^\n]*CONFLICT[^\n]*NO_SNAPSHOT/);
 assert.match(view, /portfolioSnapshots[\s\S]*filter\(_isVerifiedHistoryPoint\)/);
-assert.match(html, /views\/views_history\.js\?v=20261204-6/);
-assert.match(sw, /views\/views_history\.js\?v=20261204-6/);
+const historyPinVersions = [html,sw].map(src=>src.match(/views_history\.js\?v=(\d{8})-(\d+)\b/));
+assert.ok(historyPinVersions.every(p=>p && (Number(p[1])>20261204 || (p[1]==='20261204' && Number(p[2])>=6))), 'history cache pin must not regress');
+assert.deepEqual(historyPinVersions[0].slice(1),historyPinVersions[1].slice(1), 'HTML and SW must request identical history versions');
 const viewerScriptVersion=html.match(/views\/views_portfolio\.js\?v=(\d{8}-\d+)/);
 const systemScriptVersion=html.match(/views\/views_system\.js\?v=(\d{8}-\d+)/);
 const cacheVersion=sw.match(/const CACHE_NAME\s*=\s*'portfolio-cache-(\d{8}-\d+)'/);

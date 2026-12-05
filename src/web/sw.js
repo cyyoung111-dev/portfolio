@@ -2,32 +2,35 @@
 //  sw.js — 서비스워커 (PWA 오프라인 캐싱)
 //  정적 파일 배포 시 CACHE_NAME과 PRECACHE_URLS의 쿼리 버전을 함께 올립니다.
 // ════════════════════════════════════════════════════════════════
-const CACHE_NAME = 'portfolio-cache-20261205-2';
+const CACHE_NAME = 'portfolio-cache-20261205-3';
 
 // 오프라인에서도 최소한 앱 껍데기는 뜨도록 미리 저장해둘 파일들
 const PRECACHE_URLS = [
   './',
   './index.html',
   './manifest.json',
+  './views/views_tradegroup.js?v=20261205-3',
+  './views/views_trades.js?v=20261205-3',
+  './styles/pages/usd-portfolio.css?v=20261205-3',
   './styles/tokens.css?v=20260903-1',
   './styles/base.css?v=20261115-1',
   './styles/components.css?v=20261203-3',
   './styles/layout.css?v=20261101-1',
   './styles/responsive.css?v=20261115-2',
   './styles/pages/plan.css?v=20261118-6',
-  './styles/pages/dividend.css?v=20261118-8',
+  './styles/pages/dividend.css?v=20261205-3',
   './styles/pages/asset.css?v=20260903-1',
   './styles/pages/history.css?v=20261203-1',
   './styles/pages/trade.css?v=20261203-1',
   './styles/typography-roles.css?v=20261118-8',
   './styles/ui-unified.css?v=20261204-4',
   './shared/theme.js?v=20261115-1',
-  './domain/portfolio/portfolio_service.js?v=20261203-1',
+  './domain/portfolio/portfolio_service.js?v=20261205-3',
   './domain/portfolio/data.js?v=20261204-5',
   './domain/plan/plan_calculations.js?v=20261118-19',
   './views/views_asset.js?v=20261118-6',
-  './views/views_portfolio.js?v=20261118-7',
-  './views/views_div_asset.js?v=20261204-5',
+  './views/views_portfolio.js?v=20261205-3',
+  './views/views_div_asset.js?v=20261205-3',
   './views/views_plan.js?v=20261204-5',
   './views/views_plan_overview.js?v=20261118-18',
   './views/views_plan_export.js?v=20261203-2',
@@ -44,18 +47,18 @@ const PRECACHE_URLS = [
   './features/settings/settings_persistence_utils.js?v=20261025-2',
   './features/settings/settings_sync.js?v=20261204-3',
   './features/settings/settings_tabsync.js?v=20261204-5',
-  './features/settings/settings_fetch.js?v=20261205-2',
+  './features/settings/settings_fetch.js?v=20261205-3',
   './features/trade/editor/mgmt_trade.js?v=20261203-1',
   './features/management/mgmt_editor.js?v=20261204-5',
-  './features/dividend/mgmt_div.js?v=20261118-11',
+  './features/dividend/mgmt_div.js?v=20261205-3',
   './domain/market/domestic_index_eod.js?v=20261030-1',
   './views/views_history_benchmark.js?v=20261030-1',
   './views/views_history_utils.js?v=20261012-1',
   './views/views_history_state.js?v=20261117-1',
   './views/views_history_pipeline.js?v=20261012-1',
-  './views/views_history_render.js?v=20261117-3',
-  './views/views_history.js?v=20261204-6',
-  './app/event_delegation.js?v=20261204-3',
+  './views/views_history_render.js?v=20261205-3',
+  './views/views_history.js?v=20261205-3',
+  './app/event_delegation.js?v=20261205-3',
 ];
 
 // 설치 시: 기본 파일 미리 캐싱
