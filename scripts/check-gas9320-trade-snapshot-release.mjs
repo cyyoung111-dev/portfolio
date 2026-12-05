@@ -84,7 +84,8 @@ assert(compat?.includes("'9.319'")&&compat.includes("'9.320'")&&!compat.includes
 for(const kind of ['KB','HANWHA']){
   assert(supportsPublishedFundNavGasVersion(kind,'9.319'));
   assert(supportsPublishedFundNavGasVersion(kind,'9.320'));
-  assert(!supportsPublishedFundNavGasVersion(kind,'9.321'));
+  assert(supportsPublishedFundNavGasVersion(kind,'9.321'));
+  assert(!supportsPublishedFundNavGasVersion(kind,'9.322'));
 }
 assert(APPROVED_DIVIDEND_GAS.has('9.319')&&APPROVED_DIVIDEND_GAS.has('9.320')&&!APPROVED_DIVIDEND_GAS.has('9.321'));
 for(const [mode,version] of [['pre','9.319'],['post','9.320']]){

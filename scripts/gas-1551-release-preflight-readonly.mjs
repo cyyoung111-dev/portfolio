@@ -37,10 +37,11 @@ export function prepare1551ReadOnlyEvidence({observer=prepareSnapshotSplitSchedu
  assert.throws(()=>assertGasReleaseReady(preview),/GAS_RELEASE_UNREVIEWED_VERSION/);
  for(const name of navFunctions) assert.equal(get(preview,name),get(baseline,name),name);
  const navPolicy={kb:supportsPublishedFundNavGasVersion('KB',VERSION),hanwha:supportsPublishedFundNavGasVersion('HANWHA',VERSION)};
- assert.deepEqual(navPolicy,{kb:false,hanwha:false},'preflight must not enable collection');
+ // The allowlist is a static compatibility fact, not permission to deploy or run NAV.
+ assert.deepEqual(navPolicy,{kb:true,hanwha:true},'KB and Hanwha must both recognize the exact reviewed version');
  return {baseline,report:{kind:'SNAPSHOT_1551_SOURCE_EVIDENCE',reviewVersion:VERSION,
    exactCandidate:PREVIEW,exactRollback:BASE,navSourceContractsUnchanged:true,navContractsChecked:navFunctions.length,
-   navPolicy,navNetworkRequests:0,releaseReady:false,...fences}};
+   navPolicy,navNetworkRequests:0,liveNavBehaviorVerified:false,releaseReady:false,...fences}};
 }
 export function assertReadOnlyDispatch(env){
  if(env.GITHUB_REPOSITORY!==REPO||env.GITHUB_REF!=='refs/heads/main'||env.GITHUB_WORKFLOW_REF!==WORKFLOW||
