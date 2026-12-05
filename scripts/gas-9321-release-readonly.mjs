@@ -198,7 +198,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
    serverName:process.env.GAS_SERVER_FILE_NAME,accessToken});
   // The existing 9.320 pre-mode verifies its predecessor, exactly 9.319.
   // This reuses only that production baseline proof, not any 9.320 candidate permission.
-  const readRuntime=({reportBlockedAutomation})=>verifyGas9298ReleaseReadOnly({url,token,fetchImpl,mode:'pre',candidateVersion:'9.320',reportBlockedAutomation,
+  const readRuntime=({reportBlockedAutomation})=>verifyGas9298ReleaseReadOnly({url,token,fetchImpl,mode:'pre',candidateVersion:'9.320',reportBlockedAutomation,detailedAutomationBlockers:true,
    delay:async()=>{throw Error('GAS9321_NO_READ_RETRY');}});
   const out=await assess9321ReadOnly({readMetadata,readRuntime,
    readStatus:()=>runBackfillStatus({url,token,fetchImpl}),readGate:()=>readReleaseVersionGate({url,token,fetchImpl})});

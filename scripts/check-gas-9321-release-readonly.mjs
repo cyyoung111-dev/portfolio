@@ -150,7 +150,7 @@ for(const [state,why,expectedReasons,start,counts] of [
  const checked=await assess9321ReadOnly({
   readMetadata:async()=>{calls.push('metadata');return metadata;},
   readRuntime:async({reportBlockedAutomation})=>{
-   calls.push('runtime');return assessGas9295ReleaseState({ledger,gate:readGateShape,status:state,expectedVersion:'9.319',reportBlockedAutomation});
+   calls.push('runtime');return assessGas9295ReleaseState({ledger,gate:readGateShape,status:state,expectedVersion:'9.319',reportBlockedAutomation,detailedAutomationBlockers:true});
   },
   readStatus:async()=>{calls.push('status');throw Error('must not fetch again');},
   readGate:async()=>{calls.push('gate');throw Error('must not fetch again');}
@@ -198,5 +198,5 @@ for(const [state,why,expectedReasons,start,counts] of [
 }
 assert.throws(()=>assessGas9295ReleaseState({ledger,gate:readGateShape,
  status:{...status,pendingTradeSnapshotRebuildFrom:'2026-01-22'},expectedVersion:'9.319',
- reportBlockedAutomation(){throw Error('diagnostic failed');}}),/GAS9295_READONLY_AUTOMATION_STATUS_UNVERIFIED/);cases++;
+ detailedAutomationBlockers:true,reportBlockedAutomation(){throw Error('diagnostic failed');}}),/GAS9295_READONLY_AUTOMATION_STATUS_UNVERIFIED/);cases++;
 console.log(JSON.stringify({cases,productionCalls:0,writes:0,publishAuthorized:false}));

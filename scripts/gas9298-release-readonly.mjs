@@ -122,7 +122,7 @@ export async function readReleaseVersionGate({url,token,fetchImpl=fetch}={}){
  }
  try{return await response.json()}catch(error){throw releaseReadTransportError('GAS9298_LEDGER_VERSION_UNVERIFIED_JSON','getWriterGateStatus',response,error)}
 }
-export async function verifyGas9298ReleaseReadOnly({url,token,mode='pre',candidateVersion='9.298',fetchImpl=fetch,reportBlockedAutomation=()=>{},delay}={}){
+export async function verifyGas9298ReleaseReadOnly({url,token,mode='pre',candidateVersion='9.298',fetchImpl=fetch,reportBlockedAutomation=()=>{},detailedAutomationBlockers=false,delay}={}){
  // One authenticated ledger response per complete proof attempt. Previously
  // getTrades was fetched twice and only row counts were compared between
  // reads. Reuse the first response for independent PC canonical and physical
@@ -131,7 +131,7 @@ export async function verifyGas9298ReleaseReadOnly({url,token,mode='pre',candida
  return readGas9298ReleaseProof({mode,candidateVersion,delay,
    readState:expectedVersion=>{
     ledgerResponse=undefined;
-    return verifyGas9295ReleaseReadOnly({url,token,fetchImpl,expectedVersion,reportBlockedAutomation,
+    return verifyGas9295ReleaseReadOnly({url,token,fetchImpl,expectedVersion,reportBlockedAutomation,detailedAutomationBlockers,
       captureLedger:ledger=>{ledgerResponse=ledger;}});
    },
    readHash:()=>{
