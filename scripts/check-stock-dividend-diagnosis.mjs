@@ -220,3 +220,29 @@ assert.match(skFlow.jobs.diagnose.if, /refs\/heads\/main/);
 assert.match(skFlow.jobs.diagnose.if, /workflow_dispatch/);
 assert.match(skFlow.jobs.diagnose.if, /github\.run_attempt == 1/);
 console.log('SK common-stock single-ticker diagnosis passed');
+
+const skReportChecks = (payload) => classifySkPublicDividend(payload).providerChecks;
+const skChecksKnown = {listed: 'OK', dividend: 'OK', retry: 'STATUS_NOT_REPORTED', normalizationCount: 'MATCH'};
+assert.deepEqual(skReportChecks(skPayload([skEvent(6500)], {listed:'IDENTITY_MISMATCH'})),
+  {...skChecksKnown, listed:'IDENTITY_MISMATCH'});
+assert.deepEqual(skReportChecks(skPayload([skEvent(6500)], {dividend:'PARTIAL_PAGE',retry:'OK'})),
+  {...skChecksKnown, dividend:'PARTIAL_PAGE',retry:'OK'});
+assert.deepEqual(skReportChecks(skPayload([skEvent(6500)], {dividend:'NO_ROWS',retry:'HTTP_ERROR'})),
+  {...skChecksKnown, dividend:'NO_ROWS',retry:'HTTP_ERROR'});
+for (const [count, label] of [[0,'MISMATCH'],[null,'NOT_REPORTED'],[-1,'INVALID'],['1','INVALID']]) {
+  const payload = skPayload([skEvent(6500)]);
+  payload.diagnostics.normalized['034730'].acceptedEvents = count;
+  assert.deepEqual(skReportChecks(payload), {...skChecksKnown,normalizationCount:label});
+  assert.deepEqual(classifySkPublicDividend(payload).evidence,[]);
+}
+const skNoProviderMetadata = skPayload([skEvent(6500)]);
+delete skNoProviderMetadata.diagnostics;
+assert.deepEqual(skReportChecks(skNoProviderMetadata), {
+  listed:'NOT_REPORTED',dividend:'NOT_REPORTED',retry:'NOT_REPORTED',normalizationCount:'NOT_REPORTED',
+});
+const skUnsafeStage = skPayload([skEvent(6500)], {listed:'TEST_DO_NOT_LOG',dividend:'HTTP_ERROR'});
+skUnsafeStage.diagnostics.dividend['034730'].providerError = 'TEST_DO_NOT_LOG';
+assert.deepEqual(skReportChecks(skUnsafeStage), {...skChecksKnown,listed:'UNRECOGNIZED',dividend:'HTTP_ERROR'});
+assert.doesNotMatch(JSON.stringify(classifySkPublicDividend(skUnsafeStage)), /TEST_DO_NOT_LOG/);
+assert.equal(skReportChecks(skPayload([skEvent(6500)])), undefined);
+console.log('PASS: SK provider diagnostics identify failing stages without raw fields or amount leakage');

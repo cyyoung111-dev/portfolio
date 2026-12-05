@@ -7,22 +7,39 @@ const EXPECTED_PAY_DATE = '2026-04-24'; // Historical comparison key, not assert
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const KNOWN_AMOUNTS = new Set([6500, 6550]);
 
+// Only fixed labels may reach Actions logs; never serialize the provider payload.
+const STAGE_STATUSES = new Set([
+  'OK', 'NO_ROWS', 'NETWORK_ERROR', 'HTTP_ERROR', 'JSON_INVALID', 'API_ERROR',
+  'RESPONSE_INVALID', 'PARTIAL_PAGE', 'IDENTITY_MISMATCH',
+]);
+function stageStatus(entry) {
+  if (entry == null) return 'NOT_REPORTED';
+  if (entry.status == null) return 'STATUS_NOT_REPORTED';
+  return STAGE_STATUSES.has(entry.status) ? entry.status : 'UNRECOGNIZED';
+}
+
 export function classifySkPublicDividend(data) {
-  const summary = (outcome, evidence = []) => ({
+  const summary = (outcome, evidence = [], providerChecks) => ({
     mode: 'SK_COMMON_DIVIDEND_READ_ONLY', outcome, recordDate: RECORD_DATE,
     historicalPayDate: EXPECTED_PAY_DATE, evidence, originalDataWritten: false,
+    ...(providerChecks ? {providerChecks} : {}),
   });
   const record = data?.dividends?.[CODE];
   if (data?.status !== 'ok' || data?.source !== 'PUBLIC_DATA' || record?.source !== 'PUBLIC_DATA'
       || !Array.isArray(record.events) || Object.keys(data.dividends).length !== 1)
     return summary('RESPONSE_UNVERIFIED');
   const diag = data.diagnostics;
-  const listed = diag?.listed?.[CODE]?.status;
-  const dividends = diag?.dividend?.[CODE]?.status;
-  const retry = diag?.retry?.[CODE]?.status;
-  if (listed !== 'OK' || (dividends !== 'OK' && !(dividends === 'NO_ROWS' && retry === 'OK'))
-      || diag?.normalized?.[CODE]?.acceptedEvents !== record.events.length)
-    return summary('PROVIDER_UNVERIFIED');
+  const listed = stageStatus(diag?.listed?.[CODE]);
+  const dividend = stageStatus(diag?.dividend?.[CODE]);
+  const retry = stageStatus(diag?.retry?.[CODE]);
+  const accepted = diag?.normalized?.[CODE]?.acceptedEvents;
+  const normalizationCount = accepted == null ? 'NOT_REPORTED'
+    : !Number.isSafeInteger(accepted) || accepted < 0 ? 'INVALID'
+    : accepted === record.events.length ? 'MATCH' : 'MISMATCH';
+  const checks = {listed, dividend, retry, normalizationCount};
+  if (listed !== 'OK' || (dividend !== 'OK' && !(dividend === 'NO_ROWS' && retry === 'OK'))
+      || normalizationCount !== 'MATCH')
+    return summary('PROVIDER_UNVERIFIED', [], checks);
   const events = record.events.filter(event => event?.date === RECORD_DATE);
   if (!events.length) return summary('TARGET_EVENT_NOT_FOUND');
   // Unexpected values are not logged. Keep only the two public disclosure amounts.
