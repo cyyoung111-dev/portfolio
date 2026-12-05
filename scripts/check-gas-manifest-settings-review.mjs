@@ -88,4 +88,14 @@ test('unsafe prototype and interrupted JSON do not parse into approval',()=>{
  assert.equal(review(manifest,'{"__proto__":{}}').reason,'UNSAFE_MANIFEST_KEY');
  assert.equal(review(manifest,'{').status,'BLOCKED');
 });
+test('large, rounded, exponent, and signed-zero numbers cannot mask unrelated changes',()=>{
+ for (const atom of ['9007199254740993','1e400','1.0000000000000001','-0']){
+  const raw=JSON.stringify({...added,unknownNumericSetting:'fixture'}).replace('"fixture"',atom);
+  assert.equal(review(manifest,raw).reason,'MANIFEST_UNSUPPORTED_NUMBER');
+ }
+});
+test('safe integer setting drift is blocked and a preserved safe integer is accepted',()=>{
+ assert.equal(review({...manifest,numericSetting:1},{...added,numericSetting:2}).reason,'UNRELATED_MANIFEST_CHANGE');
+ assert.equal(review({...manifest,numericSetting:1},{...added,numericSetting:1}).status,'EXACT_SHEETS_V4_ADDITION_REVIEW_ONLY');
+});
 console.log(JSON.stringify({tests:n,exactProductionGateReproduced:true,serviceOnlyClassified:true,unsafeDiffsDenied:true,liveApiCalls:0,deployAuthorized:false}));

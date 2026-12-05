@@ -27,7 +27,14 @@ function strict(s){
   }else if(ch==='['){
    i++;ws();while(s[i]!==']'){visit(depth+1);ws();if(s[i]!==',')break;i++;}i++;
   }else if(ch==='"'){readString();}
-  else{while(i<s.length&&!/[\x20\t\r\n,\]}]/.test(s[i]))i++;}
+  else{
+   const start=i;
+   while(i<s.length&&!/[\x20\t\r\n,\]}]/.test(s[i]))i++;
+   const atom=s.slice(start,i);
+   if(/^[\d-]/.test(atom)&&
+      (!/^(?:0|-?[1-9][0-9]*)$/.test(atom)||!Number.isSafeInteger(Number(atom))))
+     throw Error('MANIFEST_UNSUPPORTED_NUMBER');
+  }
  }
  visit(0);ws();
  if(i!==s.length||!value||Array.isArray(value)||typeof value!=='object')throw Error('MANIFEST_ROOT');
