@@ -45,6 +45,9 @@ function stable(v){
  if(v&&typeof v==='object')return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}';
  return JSON.stringify(v);
 }
+export function fingerprintCanonicalManifest(source) {
+ return fingerprint(stable(strict(source)));
+}
 const same=(x,y)=>stable(x)===stable(y);
 const obj=x=>x&&typeof x==='object'&&!Array.isArray(x);
 const referencesSheets=x=>obj(x)&&(String(x.userSymbol||'').toLowerCase()==='sheets'||String(x.serviceId||'').toLowerCase()==='sheets');

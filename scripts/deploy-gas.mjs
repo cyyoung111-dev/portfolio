@@ -1,3 +1,4 @@
+import {matchesSheetsV4Preflight} from './gas-sheets-v4-preflight.mjs';
 import {prepareCloseQueueRelease,CANDIDATE_BLOB as TRADE9320_BASE_BLOB} from './prepare-gas9319-close-queue-release.mjs';
 import {prepareTradeSnapshotRelease,CANDIDATE_BLOB as TRADE9320_CANDIDATE_BLOB} from './prepare-gas9320-trade-snapshot-release.mjs';
 import {composeGas9318EsClockFormat} from './compose-gas9318-es-clock-format.mjs';
@@ -1128,7 +1129,23 @@ export async function deploy() {
   const deployedTarget = selectServerFile(deployedContent.files, target.name);
   // Validate *all* files before checking alreadyDeployed or starting any write.
   // A malicious extra SERVER_JS cannot ride along with a pinned apps_script.gs.
-  if (!dryRun||expectedVersion==='9.320') assertGasProjectFileSet(currentContent.files, target.name, deployedContent.files);
+  if (!dryRun||expectedVersion==='9.320') {
+    try {
+      assertGasProjectFileSet(currentContent.files, target.name, deployedContent.files);
+    } catch (error) {
+      // This read-only result cannot enter the content/version/deployment write paths.
+      if (!dryRun || !String(error?.message).startsWith('GAS_PROJECT_MANIFEST_DRIFT:') ||
+          !matchesSheetsV4Preflight({
+            dryRun, releaseVersion: expectedVersion, workflowRef: process.env.GITHUB_WORKFLOW_REF,
+            event: process.env.GITHUB_EVENT_NAME, runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+            releaseApproval: process.env.GAS_9320_RELEASE_APPROVAL,
+            scriptId, deploymentId, deployment,
+            publishedSource: deployedContent.files.find(file => file.name === 'appsscript')?.source,
+            headSource: currentContent.files.find(file => file.name === 'appsscript')?.source,
+          })) throw error;
+      console.log('GAS_SHEETS_V4_PINNED_MANIFEST_VERIFIED_READ_ONLY');
+    }
+  }
   if(!dryRun||expectedVersion==='9.320'){
     // A partially failed release can leave gated project HEAD with an
     // uninstrumented web-app deployment. Verify BOTH, not just /exec.
