@@ -126,11 +126,12 @@ export function assessGas9295ReleaseState({ledger,gate,status,
    if(goodInt(status?.tradeSnapshotDeferredCount,600)&&status.tradeSnapshotDeferredCount>0)
     reasons.push('SNAPSHOT_DEFERRED_PENDING');
    if(goodInt(status?.pendingCount,600)&&status.pendingCount>0)reasons.push('PENDING_BACKFILL');
-   if(reasons.length) {
-    try{reportBlockedAutomation({kind:'GAS_RELEASE_AUTOMATION_STATUS_SECONDARY_READONLY',
-     version:expectedVersion,reasons,pendingSince,financeWrites:0,gasDeployments:0,releaseAuthorized:false});}
-    catch{/* No change to admission, retry, or deployment decisions. */}
-   }
+   try{reportBlockedAutomation({kind:'GAS_RELEASE_AUTOMATION_STATUS_SECONDARY_READONLY',
+    version:expectedVersion,reasons,pendingSince,
+    deferredCount:goodInt(status.tradeSnapshotDeferredCount,600)?status.tradeSnapshotDeferredCount:null,
+    pendingCount:goodInt(status.pendingCount,600)?status.pendingCount:null,
+    financeWrites:0,gasDeployments:0,releaseAuthorized:false});}
+   catch{/* No change to admission, retry, or deployment decisions. */}
   }
   throw Object.assign(Error('GAS9295_READONLY_WRITER_ACTIVE'),activeOwnerWaitEvidence(g));
  }
