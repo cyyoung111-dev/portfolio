@@ -10,7 +10,7 @@ const nativeAdapter=String.raw`
 // menu, release composer or runtime entry point is connected to this function.
 function _snapshotSplitGasAdapterReview_(ss) {
   var ckKey='trade_snapshot_split_review_v1', permitKey='trade_snapshot_split_review_permit_v1';
-  var begun=Date.now(), activeProof=null;
+  var begun=Date.now(), activeProof=null, preparationRead=null;
   if(typeof _issue507GateInside_==='undefined'||_issue507GateInside_!==true)
     return {status:'PENDING',reason:'ADMITTED_MAINTENANCE_CONTEXT_REQUIRED',advanced:false};
   var props=PropertiesService.getScriptProperties();
@@ -121,7 +121,11 @@ function _snapshotSplitGasAdapterReview_(ss) {
     },
     readFence:function(l,date){
       var state=parse(ckKey)||activeProof;if(!state)fail();
-      return composite(l,date,state);
+      var fence=composite(l,date,state);
+      // For a PREPARED checkpoint this read can feed the same invocation's
+      // index. Do not carry it to another lock, date, or verification phase.
+      if(state.phase==='PREPARED')preparationRead={lock:l,state:js(state),fence:fence};
+      return fence;
     },
     saveCheckpointCas:function(l,previous,next){
       locked(l);
@@ -131,7 +135,12 @@ function _snapshotSplitGasAdapterReview_(ss) {
       return js(parse(ckKey))===js(next);
     },
     prepareWrite:function(l,date,state){
-      var fence=composite(l,date,state);
+      locked(l);
+      var prepared=preparationRead;
+      preparationRead=null;
+      if(!prepared||prepared.lock!==l||prepared.state!==js(state)||
+         prepared.fence.date!==date||_peekSnapshotIntegritySourceRevisionReadonly_()!==prepared.fence.revision)fail();
+      var fence=prepared.fence;
       if(fence.snapshotHash!==state.preimageHash||fence.sourceHash!==state.sourceHash||fence.ledgerHash!==state.ledgerHash)fail();
       // Short route for write phase: no full single-day diagnostic and no
       // caching raw rows between invocations. Exact legacy planned digest
@@ -151,6 +160,8 @@ function _snapshotSplitGasAdapterReview_(ss) {
          !permit||permit.workbookId!==ss.getId()||permit.intent!==intent||permit.ownerEditingPaused!==true||
          !(permit.expiresAt>Date.now()+120000)||permit.expiresAt>Date.now()+900000||
          js(parse(ckKey))!==js(state)||_readPendingTradeSnapshotRebuild()?.from!==date)fail();
+      // Always re-read raw values independently before backup. The earlier
+      // read is for preparation only; it never authorizes the native write.
       var current=composite(l,date,state);
       if(current.ledgerHash!==state.ledgerHash||current.sourceHash!==state.sourceHash||
          current.snapshotHash!==state.preimageHash||rowsDigest(plan.desired,date)!==state.expectedHash||
@@ -165,6 +176,7 @@ function _snapshotSplitGasAdapterReview_(ss) {
       if(!backup||!backup.name||!backup.signature||backup.signature!==backup.sourceSignature||
          backup.copySignatureDrift!==false||!ss.getSheetByName(backup.name)||
          _sheetContentSignature(ss.getSheetByName(backup.name))!==backup.signature)fail();
+      // Never reuse an earlier read across the backup boundary.
       var afterBackup=composite(l,date,state);
       if(afterBackup.ledgerHash!==state.ledgerHash||afterBackup.sourceHash!==state.sourceHash||
          afterBackup.snapshotHash!==state.preimageHash||Date.now()-begun>=235000)fail();

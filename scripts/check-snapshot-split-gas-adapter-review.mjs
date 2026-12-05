@@ -42,10 +42,17 @@ function rig(){
  _tradeLedgerWriteUnverified_:()=>!!o.ledgerDirty,today:()=> '2026-12-05',
  _readPendingTradeSnapshotRebuild:()=>JSON.parse(props.get(cursor)||'null'),_normalizeDate:x=>x,
  _peekSnapshotIntegritySourceRevisionReadonly_:()=>String(revision),
- _buildSnapshotRangeReadContext:(_s,op)=>({ss:{isolated:true},valuesByName:values(!op.historyOnly)}),
+ _buildSnapshotRangeReadContext:(_s,op)=>{
+  events.push(op.historyOnly?'history-read':'full-read');
+  return {ss:{isolated:true},valuesByName:values(!op.historyOnly)};
+ },
  _snapshotDateValues_:()=>cp(stored()),_snapshotIntegrityKey:r=>r[1],
  _snapshotComparableSignature:r=>JSON.stringify(r.slice(0,11)),
- _buildSnapshotRangeIndexes:(r,dates)=>{assert.deepEqual([...dates],[date]);events.push('index');return r;},
+ _buildSnapshotRangeIndexes:(r,dates)=>{
+  assert.deepEqual([...dates],[date]);events.push('index');
+  if(o.changeDuringIndex)input++; // external edit without a posted revision
+  return r;
+ },
  _buildIndexedSnapshotRows:()=>[o.indexMismatch?[...after.slice(0,8),999,...after.slice(9)]:cp(after)],
  diagnoseSnapshotIntegrity:(snapshot,d)=>{
    assert.equal(snapshot.isolated,true);assert.equal(d,date);
@@ -86,19 +93,23 @@ let cases=0;
 function wait(q,reason){assert.equal(q.run().reason,reason);}
 {
  const q=rig();wait(q,'PREPARED_NEXT_INVOCATION');assert.equal(q.frontier(),date);
+ const start=q.events.length;
  q.approve();wait(q,'AWAIT_INDEPENDENT_READBACK');
+ assert.deepEqual(q.events.slice(start),['history-read','index','drain','history-read','backup','history-read','drain','write']);
  assert.equal(q.reads(),1);assert.equal(q.frontier(),date);assert.equal(q.writes(),1);
  assert.equal(q.run().status,'ADVANCED_ONE');assert.equal(q.frontier(),next);
  assert.deepEqual(q.actual().slice(1),[after,other]);assert.equal(q.record(),null);
  assert.equal(q.events.filter(x=>x==='backup').length,1);cases++;
 }
-for(const mode of ['source','trade','cell','formula','indexMismatch','badSource','ledgerDirty','lockBusy','noAdmission','noPermit','gateBusy','backupDrift','changeAfterBackup']){
+for(const mode of ['source','trade','cell','formula','indexMismatch','badSource','ledgerDirty','lockBusy','noAdmission','noPermit','gateBusy','backupDrift','changeAfterBackup','changeDuringIndex']){
  const q=rig();
  if(!['badSource','ledgerDirty','lockBusy','noAdmission'].includes(mode)){wait(q,'PREPARED_NEXT_INVOCATION');if(mode!=='noPermit')q.approve();}
  if(mode==='source')q.source();else if(mode==='trade')q.changeTrades();else if(mode==='cell')q.changeCell();
  else if(mode==='noAdmission')q.c._issue507GateInside_=false;else if(mode!=='noPermit')q.o[mode]=true;
  const result=q.run();assert.equal(result.advanced,false,mode);
  assert.equal(q.writes(),0,mode);assert.equal(q.frontier(),date,mode);
+ if(mode==='changeDuringIndex')assert.equal(q.events.includes('backup'),false,'fresh pre-backup read must catch an external edit');
+ if(mode==='changeAfterBackup')assert.equal(q.events.includes('backup'),true,'fresh post-backup read must catch an external edit');
  assert.deepEqual(q.actual()[2],other,mode);cases++;
 }
 {
