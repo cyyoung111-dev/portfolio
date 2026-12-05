@@ -62,7 +62,7 @@ async function fetchFromGsheet(dateStr, options) {
     && options.historyWindowStart <= dateStr ? options.historyWindowStart : '';
   const requestKey = targetUrl + '|' + generation + '|' + dateStr
     + '|p=' + (options?.persist ? '1' : '0')
-    + '|h=' + historyWindowStart;
+    + '|h=' + historyWindowStart + '|startup=' + (options?.startupBudget === true && !options?.persist ? '1' : '0');
   const forceFresh = !!options?.forceFresh;
   // 다른 연결의 in-flight 요청은 재사용하거나 기다리지 않습니다.
   if (forceFresh && _inFlightFetches[requestKey]) {
@@ -142,6 +142,12 @@ async function _fetchFromGsheetInner(dateStr, options) {
     let missingCodes = [];
     const priceMeta = {};
     let responseResolvedPriceDate = '';
+    let usedStockHistory = false;
+    // Narrow budget for the automatic non-writing startup only. Manual sync
+    // and price polling retain their existing timeout/retry semantics.
+    const boundedStartup = options?.startupBudget === true && !options?.persist && isToday;
+    const startupHistory = {timeoutMs:12000, retry:0, waitForBody:true, targetUrl};
+    const startupQuote = {timeoutMs:30000, retry:0, waitForBody:true, targetUrl};
 
     // 펀드 이력은 주식 현재가/이력과 독립적인 읽기이므로 먼저 시작합니다.
     // 실패는 즉시 처리하여 주식 응답을 기다리는 동안 미처리 rejection을 만들지 않습니다.
@@ -149,7 +155,7 @@ async function _fetchFromGsheetInner(dateStr, options) {
       ? Promise.resolve().then(() => requestGsheetActionJson(
           'getPriceHistory',
           { from: _kstDateOffset(dateStr, -90), to: dateStr, codes: epNoCode.map(i => i.name).join(',') },
-          { timeoutMs: 15000, retry: 1, targetUrl }
+          boundedStartup ? startupHistory : { timeoutMs: 15000, retry: 1, targetUrl }
         )).catch(() => null)
       : Promise.resolve(null);
 
@@ -165,7 +171,7 @@ async function _fetchFromGsheetInner(dateStr, options) {
           const data = await requestGsheetActionJson(
             'getPrices',
             { codes, persist: options?.persist ? '1' : '0' },
-            { timeoutMs: 90000, retry: 0, targetUrl }
+            boundedStartup ? startupQuote : { timeoutMs: 90000, retry: 0, targetUrl }
           );
           if (!isCurrentConnection()) return null;
           if (!data || data.status !== 'ok' || !data.prices) {
@@ -217,14 +223,16 @@ async function _fetchFromGsheetInner(dateStr, options) {
             const data2 = await requestGsheetActionJson(
               'getPriceHistory',
               { from: _kstDateOffset(dateStr, -7), to: dateStr, codes: missingCodesStr },
-              { timeoutMs: 15000, retry: 1, targetUrl }
+              boundedStartup ? startupHistory : { timeoutMs: 15000, retry: 1, targetUrl }
             );
             if (!isCurrentConnection()) return null;
             if (data2 && data2.status === 'ok' && data2.prices) {
               missingCodes = missingCodes.filter(m => {
                 const list = data2.prices[m.code] || [];
-                const entry = pickLatestOnOrBefore(list, dateStr);
+                const datedList = boundedStartup ? (Array.isArray(list) ? list : []).filter(e => /^\d{4}-\d{2}-\d{2}$/.test(String(e?.date || '')) && e.date <= dateStr) : list;
+                const entry = pickLatestOnOrBefore(datedList, dateStr);
                 if (entry && entry.price > 0) {
+                  usedStockHistory = true;
                   codeResults[m.code] = Math.round(entry.price);
                   priceMeta[m.code] = {
                     savedAt: entry.savedAt || '',
@@ -318,7 +326,8 @@ async function _fetchFromGsheetInner(dateStr, options) {
     const resultDate = datedResults[datedResults.length - 1] || responseResolvedPriceDate;
     Object.defineProperties(results, {
       __gsheetPriceMeta: { value: priceMeta },
-      __gsheetResolvedPriceDate: { value: resultDate }
+      __gsheetResolvedPriceDate: { value: resultDate },
+      __gsheetUsedStockHistory: { value: usedStockHistory }
     });
     window._gsheetPriceMeta = priceMeta;
     return Object.keys(results).length > 0 ? results : null;
@@ -851,24 +860,17 @@ async function autoLoadPrices() {
   try {
     let results = null;
     let usedDateStr = dateStr;
-    let usedHistoryRequest = false;
+    // A single inner history fallback is enough. Never start a second
+    // five-day request from the automatic first screen.
 
     // 오늘 조회
-    results = await fetchFromGsheet(dateStr);
+    results = await fetchFromGsheet(dateStr, { startupBudget: true });
     // A manual restore may have completed while this lower-priority read was
     // in flight; never reapply its earlier quote or start a history fallback.
     if (!stillCurrent()) return 'SKIPPED';
     const resolvedDate = results?.__gsheetResolvedPriceDate ?? window._gsheetResolvedPriceDate;
     if (resolvedDate && resolvedDate < dateStr) {
       usedDateStr = resolvedDate;
-    }
-
-    // Same one-request fallback for initial automatic price restoration.
-    if (!results || Object.keys(results).length === 0) {
-      usedHistoryRequest = true;
-      results = await fetchFromGsheet(getDateStr(1), { historyWindowStart: getDateStr(5) });
-      if (!stillCurrent()) return 'SKIPPED';
-      usedDateStr = results?.__gsheetResolvedPriceDate || getDateStr(1);
     }
 
     if (results && Object.keys(results).length > 0) {
@@ -888,7 +890,7 @@ async function autoLoadPrices() {
       const portfolioMsg = _pricePortfolioSummary();
       const diagMsg = _priceDiagSummary(results);
       const lookupMsg = _priceLookupSummary();
-      const usedHistory = usedHistoryRequest || isFallback;
+      const usedHistory = results.__gsheetUsedStockHistory === true || isFallback;
       const caption = usedHistory ? '최근 가격이력 반영' : '가격 조회 완료';
       const primary = `✅ ${caption} <span class="price-status-divider">·</span> <span class="c-gold">${dayLabel}</span> <span class="price-status-count">${cnt}/${total}개</span>`;
       const note = isFallback ? `↩ 오늘 ${dateStr.replace(/-/g,'.')} 데이터 없음 · ${usedDateStr.replace(/-/g,'.')} 사용` : '';
