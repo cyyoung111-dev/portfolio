@@ -124,7 +124,7 @@ assert.equal(hasChangedVerifiedPublicDividendAmounts([skCommon],[{...skPreferred
  'a new declaration on a different record date is allowed');
 assert.equal(hasChangedVerifiedPublicDividendAmounts([skCommon],[{...skPreferred,payDate:'2026-04-25'}]),false,
  'a different payment date is not the same verified event');
-async function collectorFixture(mode='ok') {
+async function collectorFixture(mode='ok', {statusVersion, catalogVersion}={}) {
  const calls=[],cache={'111111':{source:'SEIBRO',updatedAt:'2026-10-25'},'333333':{source:'GOOGLEFINANCE',perShare:7},'444444':{source:'MANUAL',perShare:99}};
  let saved=false;
  if(mode==='single-preferred')cache['333333']={source:'PUBLIC_DATA',perShare:6500,events:[{date:'2026-04-01',payDate:'2026-04-24',amount:6500}]};
@@ -132,10 +132,10 @@ async function collectorFixture(mode='ok') {
   const p=new URLSearchParams(options.body),action=p.get('action');calls.push(action);
   if(p.get('accessToken')==='DIVIDEND_BAD_AUTH_PROBE')return{ok:true,json:async()=>({status:mode==='auth-bad'?'ok':'error'})};
   let out={status:'ok'};
-  if(action==='getAutomationStatus')out.gasVersion=mode==='version'?'9.265':mode==='future'?'9.299':mode==='compatible9320'?'9.320':mode==='future9321'?'9.321':mode==='current'?'9.296':'9.282';
+  if(action==='getAutomationStatus')out.gasVersion=mode==='version'?'9.265':mode==='future'?'9.299':mode==='compatible9320'?'9.320':mode==='current'?'9.296':'9.282';
   if(action==='refreshEtfDividends')Object.assign(out,mode==='no-targets'?{skipped:true,reason:'NO_TARGETS',targetCount:0,targetCodes:[]}:{saved:true,refreshed:true,targetCount:1,targetCodes:['111111'],noEventCount:0,historyRows:1});
   if(action==='getDividendSettings')out.divData=mode==='readback-bad'&&saved?{}:structuredClone(cache);
-  if(action==='getCodeListReadOnly'){out.status=mode.startsWith('catalog-')?'error':'ok';out.message=mode==='catalog-private'?'PRIVATE_KEY':mode.replace('catalog-','');out.readOnly=true;out.gasVersion=mode==='compatible9320'?'9.320':mode==='future9321'?'9.321':mode==='current'?'9.296':mode==='catalogFutureVersion'?'9.299':'9.282';out.publicDataApiKeyConfigured=true;out.codes=[{code:'111111',type:'ETF',name:'A'},{code:'999999',type:'ETF',name:'inactive'},{code:'333333',type:'주식',name:'B'},{code:'444444',type:'주식',name:'C'}];}
+  if(action==='getCodeListReadOnly'){out.status=mode.startsWith('catalog-')?'error':'ok';out.message=mode==='catalog-private'?'PRIVATE_KEY':mode.replace('catalog-','');out.readOnly=true;out.gasVersion=mode==='compatible9320'?'9.320':mode==='current'?'9.296':mode==='catalogFutureVersion'?'9.299':'9.282';out.publicDataApiKeyConfigured=true;out.codes=[{code:'111111',type:'ETF',name:'A'},{code:'999999',type:'ETF',name:'inactive'},{code:'333333',type:'주식',name:'B'},{code:'444444',type:'주식',name:'C'}];}
   assert.ok(!['getCodeList','getSettings'].includes(action),'source refresh must not enter unrelated settlement writers');
   if(action==='dividendPublic') {assert.equal(p.get('names'),'B|C');out.dividends={'333333':{source:'PUBLIC_DATA',perShare:12,events:[{date:'2026-09-30',amount:12}]}};out.diagnostics={dividend:{'333333':{status:mode==='partial-page'?'PARTIAL_PAGE':mode==='no-events'?'NO_ROWS':'OK'}},retry:{}};}
   if(action==='dividendPublic'&&mode==='collision'){
@@ -151,6 +151,8 @@ async function collectorFixture(mode='ok') {
   }
   if(action==='dividendPublic'&&mode==='no-events'){out.dividends={};out.diagnostics.dividend['333333'].returnedRows=0;out.diagnostics.normalized={'333333':{inputRows:0,acceptedEvents:0,rejected:{identity:0,date:0}}};}
   if(action==='saveDividendSettings'){const patch=JSON.parse(p.get('data'));assert.deepEqual(Object.keys(patch),['333333']);Object.assign(cache,patch);saved=true;out.saved=true;if(mode==='lost-stock-ack')return {ok:true,json:async()=>{throw Error('ACK LOST')}};}
+  if(action==='getAutomationStatus'&&statusVersion)out.gasVersion=statusVersion;
+  if(action==='getCodeListReadOnly'&&catalogVersion)out.gasVersion=catalogVersion;
   return{ok:true,json:async()=>out};
  };
  const run=()=>runDividendRefresh({url:'https://script.google.com/macros/s/TEST/exec',token:'TEST',fetchImpl,asOf:new Date('2026-10-25T12:00:00Z')});
@@ -159,7 +161,30 @@ async function collectorFixture(mode='ok') {
 {const f=await collectorFixture(),r=await f.run();assert.equal(r.etfChecked,1);assert.equal(r.stockUpdated,1);assert.equal(r.stockUnverified,0);assert.equal(f.cache['444444'].perShare,99);}
 {const f=await collectorFixture('current'),r=await f.run();assert.equal(r.etfChecked,1,'reviewed deployed GAS 9.296 must be accepted');assert.equal(r.stockUpdated,1);}
 {const f=await collectorFixture('compatible9320'),r=await f.run();assert.equal(r.etfChecked,1);assert.equal(r.stockUpdated,1);assert.equal(f.cache['444444'].perShare,99);}
-{const f=await collectorFixture('future9321');await assert.rejects(f.run(),/DIVIDEND_VERSION/);assert.ok(!f.calls.includes('refreshEtfDividends'));assert.ok(!f.calls.includes('saveDividendSettings'));}
+// The 9.321 gate must accept both status and catalog without weakening writer guards.
+for(const version of ['9.319','9.320','9.321']){
+ const f=await collectorFixture('ok',{statusVersion:version,catalogVersion:version}),r=await f.run();
+ assert.equal(r.etfChecked,1);
+ assert.equal(r.stockUpdated,1);
+ assert.equal(f.cache['444444'].perShare,99);
+ assert.equal(f.calls.filter(x=>x==='saveDividendSettings').length,1);
+}
+for(const mode of ['single-preferred','collision','partial-page','lost-stock-ack','readback-bad']){
+ const f=await collectorFixture(mode,{statusVersion:'9.321',catalogVersion:'9.321'});
+ const writeAllowed=mode==='lost-stock-ack'||mode==='readback-bad';
+ if(mode==='readback-bad')await assert.rejects(f.run(),/READBACK/);
+ else assert.equal((await f.run()).stockUpdated,writeAllowed?1:0);
+ assert.equal(f.calls.filter(x=>x==='saveDividendSettings').length,writeAllowed?1:0);
+}
+for(const [statusVersion,catalogVersion,error] of [
+ ['9.322','9.321',/DIVIDEND_VERSION/],['9.321','9.322',/DIVIDEND_MASTER_READ_FAILED/],
+ ['9.321-dev','9.321',/DIVIDEND_VERSION/],
+]){
+ const f=await collectorFixture('ok',{statusVersion,catalogVersion});
+ await assert.rejects(f.run(),error);
+ assert.ok(!f.calls.includes('refreshEtfDividends'));
+ assert.ok(!f.calls.includes('saveDividendSettings'));
+}
 
 {const f=await collectorFixture('collision'),r=await f.run();
  assert.equal(r.stockUpdated,0,'mixed common and preferred stock records are never saved');

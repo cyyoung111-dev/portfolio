@@ -80,14 +80,14 @@ assert.throws(()=>assess({}, {...gate,writerGate:{...gate.writerGate,activeCount
 
 const web=readFileSync('src/web/features/settings/settings_fetch.js','utf8');
 const compat=web.match(/const COMPATIBLE_GAS_VERSIONS = Object.freeze\(\[([^\]]+)\]/)?.[1];
-assert(compat?.includes("'9.319'")&&compat.includes("'9.320'")&&!compat.includes("'9.321'"));
+assert(compat?.includes("'9.319'")&&compat.includes("'9.320'")&&compat.includes("'9.321'")&&!compat.includes("'9.322'"));
 for(const kind of ['KB','HANWHA']){
   assert(supportsPublishedFundNavGasVersion(kind,'9.319'));
   assert(supportsPublishedFundNavGasVersion(kind,'9.320'));
   assert(supportsPublishedFundNavGasVersion(kind,'9.321'));
   assert(!supportsPublishedFundNavGasVersion(kind,'9.322'));
 }
-assert(APPROVED_DIVIDEND_GAS.has('9.319')&&APPROVED_DIVIDEND_GAS.has('9.320')&&!APPROVED_DIVIDEND_GAS.has('9.321'));
+assert(APPROVED_DIVIDEND_GAS.has('9.319')&&APPROVED_DIVIDEND_GAS.has('9.320')&&APPROVED_DIVIDEND_GAS.has('9.321')&&!APPROVED_DIVIDEND_GAS.has('9.322'));
 for(const [mode,version] of [['pre','9.319'],['post','9.320']]){
   let requestedVersion;
   await assert.rejects(readGas9298ReleaseProof({mode,candidateVersion:'9.320',
