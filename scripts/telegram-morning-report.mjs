@@ -1,3 +1,4 @@
+import {appendAiCompanyWatch} from './briefing-ai-company-watch.mjs';
 import {formatVixMovement} from './briefing-market-movement.mjs';
 import {morningMarketContext} from './briefing-market-context.mjs';
 import {krxSessionStatus} from './krx-session-calendar.mjs';
@@ -10,7 +11,7 @@ import {yahoo52WeekRequested,formatMorningYahoo52WeekRanges}
 // Original multi-asset morning briefing structure, rendered in one Telegram message.
 // Numbers are sourced from dated observations only. Missing inputs remain missing.
 import {formatFearGreed} from './briefing-fear-greed.mjs';
-import {formatAiEventHighlights} from './briefing-ai-event-watch.mjs';
+import {appendAiWatchMoves} from './briefing-ai-event-watch.mjs';
 import {verifiedK200NightChange,formatK200NightChange,verifiedK200PriorNightChange,formatK200PriorNightChange} from './briefing-k200-night-change.mjs';
 import {formatDatedMarketMovement} from './briefing-market-movement.mjs';
 import {calculateSkhyParity,formatSkhyParity,formatSkhyQuote} from './briefing-skhy-adr-parity.mjs';
@@ -293,37 +294,7 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
   if(trendLines.length&&trendAt>=0
     &&lines.join('\n').length+trendLines.join('\n').length+2<=3700)
    lines.splice(trendAt,0,...trendLines,'');
-  // Optional early-armed watch highlights: a material US price move, not
-  // a claim that news, orders or earnings have changed. Never replace core rows.
-  const expectedWatchDate=expectedMorningDate('NVDA',date,options?.now||null);
-  const watch=options?.watchEvidence;
-  if(watch?.expectedUsDate===expectedWatchDate&&Array.isArray(watch.events)){
-    const ndx=evidence(map,'NDX');
-    const events=watch.events.map(row=>({
-      ...row,relativeToNdxPp:ndx&&Number.isFinite(ndx.changePercent)
-        ?row.changePercent-ndx.changePercent:null
-    }));
-    const watchLines=formatAiEventHighlights({
-      expectedUsDate:expectedWatchDate,events
-    });
-    const watchAt=lines.indexOf('■ 8. AI 산업·반도체 종합평가 (전일 일봉 기반)');
-    if(watchLines.length&&watchAt>=0){
-      // Prefer 3 events, gracefully reduce to 1 before dropping the section.
-      // Never displace source dates, NH night reference, prices or QC.
-      for(let count=watchLines.length-2;count>=1;count--){
-        const chosen=[watchLines[0],...watchLines.slice(1,1+count),watchLines.at(-1)];
-        const candidate=lines.slice(),genericIndex=candidate.findIndex(line=>
-          line.startsWith('• 실수요: 빅테크 CAPEX'));
-        if(genericIndex>=0)candidate.splice(genericIndex,1);
-        const insertAt=candidate.indexOf('■ 8. AI 산업·반도체 종합평가 (전일 일봉 기반)');
-        candidate.splice(insertAt,0,...chosen,'');
-        if(candidate.join('\n').length<=3900){
-          lines.splice(0,lines.length,...candidate);
-          break;
-        }
-      }
-    }
-  }
+
   // Optional independently dated SKHY ADR to KRX share comparison. This is
   // never a forecast for the KRX opening price or a synchronized market quote.
   const parity=formatSkhyParity(calculateSkhyParity({
@@ -381,5 +352,9 @@ export function formatFullMorningBriefing(date,reference,rows=[],options={}) {
     message=lines.join('\n');
   }
   if(message.length>3900)throw Error('TELEGRAM_FULL_BRIEFING_TOO_LONG');
-  return message;
+  const expectedWatchDate=expectedMorningDate('NVDA',date,options?.now||null);
+  const ndx=evidence(map,'NDX');
+  const companies=appendAiCompanyWatch(message,{date,expectedUsDate:expectedWatchDate,mode:'morning',watch:options.aiCompanyWatch});
+  return appendAiWatchMoves(companies,{watch:options.watchEvidence,expectedUsDate:expectedWatchDate,
+    mode:'morning',marketChangePercent:ndx?.changePercent});
 }

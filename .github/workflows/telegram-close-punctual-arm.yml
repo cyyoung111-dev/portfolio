@@ -73,6 +73,14 @@ jobs:
             echo 'CLOSE_SENTINEL_WRONG_KST_DATE'; exit 1
           fi
           echo 'verified=true' >> "$GITHUB_OUTPUT"
+      # Optional work uses the existing early-arm runner, not a second send.
+      - name: Optional close AI watch before 16:55 (read-only, fail-open)
+        if: github.event_name != 'push' || steps.verify_sentinel.outputs.verified == 'true'
+        timeout-minutes: 1
+        continue-on-error: true
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: node scripts/telegram-ai-watch-prefetch.mjs close
       - name: Wait for original 17:00 KST guarded delivery window
         id: arm
         env:

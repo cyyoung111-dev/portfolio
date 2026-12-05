@@ -66,8 +66,8 @@ const prepared=await prepare({now,env,fetchImpl:fakeFetch,fetchDaily,readCapture
  collectCore:fakeCore,mkdir:()=>{},
  writeFile:(path,value)=>{assert.ok(!files.has(path));files.set(path,value);}});
 assert.equal(prepared.ready,true);
-assert.equal(prepared.verifiedAi,38);
-assert.equal(prepared.totalAi,38);
+assert.equal(prepared.verifiedAi,40);
+assert.equal(prepared.totalAi,40);
 assert.equal(prepared.highlighted,2);
 const message=files.get('.telegram-runtime/manual-preview-message.txt');
 assert.match(message,/^\[수동 검증 테스트 · 2026-11-12/);
@@ -76,7 +76,7 @@ assert.match(message,/SK하이닉스 ADR 환산 비교/);
 assert.match(message,/원주 약 1,897,046원/);
 assert.match(message,/코어위브/);
 assert.match(message,/마이크론/);
-assert.match(message,/AI 추적 확인: 38\/38개사/);
+assert.match(message,/AI 추적 확인: 40\/40개사/);
 assert.match(message,/11:20 KST/);
 assert.ok(message.length<=4096);
 let dispatched='';
@@ -85,7 +85,7 @@ const proof=await send({now,env,readFile:path=>files.get(path),
  sendMessage:async(_t,_c,value)=>{dispatched=value;}});
 assert.equal(dispatched,message);
 assert.equal(proof.status,'SENT');
-assert.equal(proof.verifiedAi,38);
+assert.equal(proof.verifiedAi,40);
 assert.equal(proof.kind,'AI_MANUAL_PREVIEW');
 const duplicate=await prepare({now,env,fetchImpl:async()=>({ok:true,
  json:async()=>({total_count:1,artifacts:[{name:'telegram-morning-ai-preview-claim-'+date}]})}),
@@ -100,4 +100,4 @@ await assert.rejects(()=>prepare({now,env,fetchImpl:fakeFetch,
  fetchDaily:async()=>null}),/AI_COVERAGE_INSUFFICIENT/);
 assert.throws(()=>makeManualPreviewMessage(date,'fake',null,now()),
  /CORE_BODY_INVALID/);
-console.log('38-company real-data manual preview separate claim/send test: PASS');
+console.log('Eligible-company real-data manual preview separate claim/send test: PASS');

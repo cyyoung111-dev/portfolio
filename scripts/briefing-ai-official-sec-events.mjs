@@ -1,4 +1,4 @@
-// Optional official SEC *filing presence* evidence for the day's 0-3
+// Optional official SEC *filing presence* evidence for the day's material
 // material watch moves. Form/date proves an issuer filing exists, NOT that
 // the filing caused the move, contained an earnings beat, or changed CAPEX.
 // Missing EDGAR evidence does not inhibit the 07:40 regular briefing.
@@ -58,35 +58,57 @@ export function verifiedSecFiling(value,{symbol,usDate}={}){
   ||!VALID_FORMS.has(value.form)||!day(value.filed)||!day(usDate)
   ||value.filed>usDate
   ||Date.parse(usDate+'T00:00:00Z')-Date.parse(value.filed+'T00:00:00Z')>2*86400000
-  ||!/^0\d{9}-\d{2}-\d{6}$/.test(value.accession||''))return null;
+  ||!/^0\d{9}-\d{2}-\d{6}$/.test(value.accession||'')
+  ||(value.cik!=null&&!/^[0-9]{10}$/.test(value.cik)))return null;
  return Object.freeze({symbol,form:value.form,filed:value.filed,
-  accession:value.accession,source:'SEC_EDGAR_SUBMISSIONS'});
+  accession:value.accession,source:'SEC_EDGAR_SUBMISSIONS',...(value.cik?{cik:value.cik}:{})});
 }
 export async function addOfficialSecFilings(events,{usDate,now=new Date(),
- fetchImpl=fetch,userAgent=process.env.SEC_USER_AGENT}={}){
- if(!Array.isArray(events)||events.length>3||!day(usDate)
-  ||!secAgent(userAgent))return events;
+ fetchImpl=fetch,userAgent=process.env.SEC_USER_AGENT,inspectAll=false,budgetSignal=null,onProgress=()=>{}}={}){
+ if(!Array.isArray(events)||events.length>(inspectAll?AI_EVENT_WATCH.length:3)||!day(usDate))return events;
+ const fallback=(event,causeStatus)=>inspectAll?{...event,causeStatus}:event;
+ if(!secAgent(userAgent))return events.map(event=>fallback(event,'SOURCE_UNAVAILABLE'));
  const chosen=events.filter(x=>allowSymbol(x?.symbol)&&x?.date===usDate);
- if(chosen.length!==events.length)return events;
+ if(chosen.length!==events.length||!chosen.length)return events;
  const safeFetch=(url,options)=>fetchImpl(url,{
   ...options,headers:{accept:'application/json','user-agent':userAgent},
-  redirect:'error',signal:AbortSignal.timeout(4500)});
+  redirect:'error',signal:AbortSignal.any([AbortSignal.timeout(2200),...(budgetSignal?[budgetSignal]:[])])});
  let tickerMap={};
  try{
   const response=await safeFetch('https://www.sec.gov/files/company_tickers.json',{});
-  if(!response?.ok)return events;
+  if(!response?.ok||budgetSignal?.aborted)throw Error('SEC_MAP_UNAVAILABLE');
   tickerMap=secCikMap(await response.json(),chosen.map(e=>e.symbol));
- }catch{return events;}
- const enriched=await Promise.all(chosen.map(async event=>{
-  const cik=tickerMap[event.symbol];
-  if(!cik)return event;
-  try{
-   const result=await safeFetch('https://data.sec.gov/submissions/CIK'+cik+'.json',{});
-   if(!result?.ok)return event;
-   const filing=parseSecRecentFiling(await result.json(),{
-    symbol:event.symbol,cik,usDate,now});
-   return filing?{...event,filing}:event;
-  }catch{return event;}
+ }catch{return events.map(event=>fallback(event,'SOURCE_UNAVAILABLE'));}
+ const result=chosen.map(event=>fallback(event,'NOT_CHECKED'));let next=0,nextRequestStart=0;
+ const publish=(index,value)=>{
+  if(budgetSignal?.aborted)return;
+  result[index]=value;
+  if(inspectAll)onProgress(index,value);
+ };
+ async function pace(){
+  if(!inspectAll)return;
+  const now=performance.now(), start=Math.max(nextRequestStart,now);
+  nextRequestStart=start+125;
+  if(start>now)await new Promise(resolve=>setTimeout(resolve,start-now));
+  if(budgetSignal?.aborted)throw Error('SEC_BUDGET_ENDED');
+ }
+ await Promise.all(Array.from({length:Math.min(chosen.length,6)},async()=>{
+  while(next<chosen.length&&!budgetSignal?.aborted){
+   const i=next++,event=chosen[i],cik=tickerMap[event.symbol];
+   try{
+    if(!cik)throw Error('SEC_SYMBOL_UNAVAILABLE');
+    await pace();
+    const response=await safeFetch('https://data.sec.gov/submissions/CIK'+cik+'.json',{});
+    if(!response?.ok)throw Error('SEC_SUBMISSIONS_UNAVAILABLE');
+    const body=await response.json();
+    const r=body?.filings?.recent;
+    if(body?.cik!==Number(cik)||!Array.isArray(r?.form)||!r.form.length||!Array.isArray(r.filingDate)
+      ||!Array.isArray(r.accessionNumber)||r.form.length>2000||r.form.length!==r.filingDate.length||r.form.length!==r.accessionNumber.length)
+        throw Error('SEC_SUBMISSIONS_INVALID');
+    const filing=parseSecRecentFiling(body,{symbol:event.symbol,cik,usDate,now});
+    publish(i,filing?{...fallback(event,'OFFICIAL_EVENT'),filing:inspectAll?{...filing,cik}:filing}:fallback(event,'CHECKED_NO_DIRECT_REASON'));
+   }catch{publish(i,fallback(event,'SOURCE_UNAVAILABLE'));}
+  }
  }));
- return enriched;
+ return result;
 }

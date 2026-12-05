@@ -24,10 +24,13 @@ export const AI_EVENT_WATCH = Object.freeze([
   ['LRCX','램리서치','EQUIPMENT','large'],['WDC','웨스턴디지털','STORAGE','medium'],
   ['NOW','서비스나우','SOFTWARE','large'],['DDOG','데이터독','SOFTWARE','medium'],
   // Existing briefing core companies retained, not removed from original coverage.
-  ['NVDA','엔비디아','GPU','large'],['AVGO','브로드컴','NETWORK','medium']
-].map(([symbol,label,sector,tier])=>Object.freeze({symbol,label,sector,tier})));
+  ['NVDA','엔비디아','GPU','large'],['AVGO','브로드컴','NETWORK','medium'],
+  ['PANW','팔로알토 네트웍스','CYBERSECURITY','large'],['CRM','세일즈포스','SOFTWARE','large'],
+  ['ANT','앤트로픽','AI_MODEL','volatile','2026-11-19']
+].map(([symbol,label,sector,tier,firstSession])=>Object.freeze({symbol,label,sector,tier,...(firstSession?{firstSession}:{})})));
 
-const THRESHOLD=Object.freeze({large:4,medium:6,volatile:10});
+export const AI_MOVE_THRESHOLD=3;
+export const aiWatchOnDate=date=>AI_EVENT_WATCH.filter(x=>!x.firstSession||x.firstSession<=date);
 const validDay=date=>typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)
   &&Number.isFinite(Date.parse(date+'T00:00:00Z'))
   &&new Date(date+'T00:00:00Z').toISOString().slice(0,10)===date;
@@ -38,7 +41,7 @@ const SECTOR_LABEL=Object.freeze({
  NETWORK:'네트워크',PLATFORM:'플랫폼',SOFTWARE:'소프트웨어',
  POWER:'전력',CLOUD:'클라우드',EQUIPMENT:'반도체 장비',GPU:'AI 반도체',
  COOLING:'전력·냉각',INTERCONNECT:'반도체 연결',DATA_CENTER:'데이터센터',
- OPTICAL:'광통신',STORAGE:'데이터 저장'
+ OPTICAL:'광통신',STORAGE:'데이터 저장',CYBERSECURITY:'사이버보안',AI_MODEL:'AI 모델'
 });
 
 // Pure selector: a large stock move is an OBSERVATION, not proof of earnings
@@ -47,14 +50,14 @@ export function selectAiEventHighlights({expectedUsDate,prices=[],marketChangePe
  if(!validDay(expectedUsDate)||!Array.isArray(prices))return [];
  const ndx=Number.isFinite(marketChangePercent)?Number(marketChangePercent):null;
  const ranked=[];
- for(const item of AI_EVENT_WATCH){
+ for(const item of aiWatchOnDate(expectedUsDate)){
   const found=prices.filter(row=>row?.symbol===item.symbol&&row?.label===item.label
    &&row?.date===expectedUsDate
    &&row?.unit==='USD'&&['YAHOO_DAILY_REFERENCE','NASDAQ_DAILY_REFERENCE'].includes(row?.source)
    &&Number.isFinite(row.value)&&row.value>0
    &&Number.isFinite(row.changePercent)&&Math.abs(row.changePercent)<=300);
   if(found.length!==1)continue;
-  const move=found[0].changePercent,threshold=THRESHOLD[item.tier];
+  const move=found[0].changePercent,threshold=AI_MOVE_THRESHOLD;
   if(Math.abs(move)<threshold)continue;
   const relative=ndx===null?null:move-ndx;
   ranked.push({...item,date:expectedUsDate,source:found[0].source,
@@ -63,18 +66,8 @@ export function selectAiEventHighlights({expectedUsDate,prices=[],marketChangePe
  }
  ranked.sort((a,b)=>b.score-a.score||Math.abs(b.changePercent)-Math.abs(a.changePercent)
    ||a.symbol.localeCompare(b.symbol));
- // Avoid three near-identical headlines from a single group.
- const selection=[],selectedSectors=new Set(),max=Math.min(3,Math.max(0,Number(limit)||0));
- for(const row of ranked){
-  if(selection.length>=max)break;
-  if(selectedSectors.has(row.sector))continue;
-  selection.push(row);selectedSectors.add(row.sector);
- }
- for(const row of ranked){
-  if(selection.length>=max)break;
-  if(!selection.includes(row))selection.push(row);
- }
- return selection;
+ const max=Math.min(AI_EVENT_WATCH.length,Math.max(0,Math.trunc(Number(limit)||0)));
+ return ranked.slice(0,max);
 }
 
 // Items must still match the completed, expected NY session when formatted.
@@ -99,4 +92,49 @@ export function formatAiEventHighlights({expectedUsDate,events=[]}={}){
    +(Number.isFinite(x.relativeToNdxPp)?' · 나스닥100 대비 '
      +(x.relativeToNdxPp>=0?'+':'')+x.relativeToNdxPp.toFixed(2)+'%p':'') ),
   '※ 주가 변동만 검증됨. 실적·계약·공시 원인은 별도 확인 전 단정하지 않습니다.'];
+}
+
+// The complete material set is investigated upstream. Limit detailed display,
+// not investigation; missing quotes and unavailable cause evidence are distinct.
+export function appendAiWatchMoves(message,{watch,expectedUsDate,mode,maxLength=3900,marketChangePercent=null}={}){
+ if(watch?.expectedUsDate!==expectedUsDate||!validDay(expectedUsDate)||!['morning','close'].includes(mode)||!Array.isArray(watch.events))return message;
+ const config=aiWatchOnDate(expectedUsDate);
+ if(!Number.isInteger(watch.verified)||watch.total!==config.length||watch.verified<0||watch.verified>watch.total||watch.events.length>watch.verified)return message;
+ const seen=new Set();
+ const events=[];
+ for(const x of watch.events){
+  const item=config.find(a=>a.symbol===x?.symbol&&a.label===x.label);
+  if(!item||seen.has(item.symbol)||x.date!==expectedUsDate||!Number.isFinite(x.value)||x.value<=0
+    ||!Number.isFinite(x.changePercent)||Math.abs(x.changePercent)<AI_MOVE_THRESHOLD||Math.abs(x.changePercent)>300
+    ||!['NASDAQ_DAILY_REFERENCE','YAHOO_DAILY_REFERENCE'].includes(x.source))return message;
+  seen.add(item.symbol);
+  const status=['OFFICIAL_EVENT','CHECKED_NO_DIRECT_REASON','SOURCE_UNAVAILABLE','NOT_CHECKED'].includes(x.causeStatus)?x.causeStatus:'NOT_CHECKED';
+  events.push({...item,date:x.date,value:x.value,source:x.source,changePercent:x.changePercent,
+    relativeToNdxPp:Number.isFinite(marketChangePercent)?x.changePercent-marketChangePercent:null,
+    filing:x.filing,causeStatus:status});
+ }
+ events.sort((a,b)=>((b.causeStatus==='OFFICIAL_EVENT')-(a.causeStatus==='OFFICIAL_EVENT'))
+  ||Math.abs(b.changePercent)-Math.abs(a.changePercent)||a.symbol.localeCompare(b.symbol));
+ const reason=x=>x.causeStatus==='OFFICIAL_EVENT'?'공시 있음·인과 미확인':x.causeStatus==='CHECKED_NO_DIRECT_REASON'?'공시 확인·직접 근거 없음':x.causeStatus==='SOURCE_UNAVAILABLE'?'공시 조회 불가':'원인 확인 미완료';
+ const label=mode==='morning'?'한국장 참고':'오늘 밤 미국장 참고';
+ const head='■ AI 밸류체인 주요 변동 · '+label+' ('+expectedUsDate+' 미국 정규장)';
+ const coverage='시세 '+watch.verified+'/'+watch.total+' 확인'+(watch.verified<watch.total?' · '+(watch.total-watch.verified)+'종목 미확인':'')+
+   (events.length?' · ±3% 이상 '+events.length+'종목':watch.verified?' · 확인분 중 ±3% 이상 없음':'');
+ const sourceLink=x=>{
+   const f=x.filing;
+   if(x.causeStatus!=='OFFICIAL_EVENT'||f?.symbol!==x.symbol||f.source!=='SEC_EDGAR_SUBMISSIONS'
+    ||!/^\d{10}$/.test(f.cik||'')||!/^0\d{9}-\d{2}-\d{6}$/.test(f.accession||''))return '';
+   return ' https://www.sec.gov/Archives/edgar/data/'+String(Number(f.cik))+'/'
+    +f.accession.replaceAll('-','')+'/'+f.accession+'-index.htm';
+ };
+ const detailed=x=>formatAiEventHighlights({expectedUsDate,events:[x]})[1]+' · '+reason(x)+sourceLink(x);
+ for(let count=Math.min(3,events.length);count>=0;count--){
+   const list=events.slice(count),compact=list.length?'기타: '+list.map(x=>x.symbol+' '+pct(x.changePercent)+'('+reason(x)+')').join(', '):'';
+   const lines=[head,coverage,...events.slice(0,count).map(detailed),compact].filter(Boolean);
+   if(message.length+2+lines.join('\n').length<=maxLength)return message+'\n\n'+lines.join('\n');
+ }
+ // One short honest note is preferable to crowding out primary market rows.
+ const unfinished=events.filter(x=>x.causeStatus==='NOT_CHECKED'||x.causeStatus==='SOURCE_UNAVAILABLE').length;
+ const summary='AI 감시: '+coverage+(unfinished?' · 원인 확인 미완료 '+unfinished+'종목':'');
+ return message.length+1+summary.length<=maxLength?message+'\n'+summary:message;
 }
