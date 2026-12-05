@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {prepareSnapshotSplitScheduledCandidate as prepare} from './prepare-snapshot-split-scheduled-candidate.mjs';
 import {prepareTradeSnapshotRelease} from './prepare-gas9320-trade-snapshot-release.mjs';
 
@@ -142,5 +142,36 @@ for(const [options,reason,reads] of [
  assert.equal(retried.reason,'SCHEDULE_EXISTING_ROWS_MATCH');assert.equal(q.stats().elapsed,84000);
  assert.equal(q.stats().propertyWrites,0);assert.equal(q.stats().legacyCalls,0);assert.equal(q.stats().sheetWrites,0);
  assert.equal(q.cursor(),date);checks++;
+}
+// Run the complete composed source with simulated Google services;
+// use the real admission gate, calculator, price proof, and date reader.
+{
+ const id='fixture-workbook-safe-01',uid='4034124084959907503',date='2026-01-07';
+ const flag='trade_snapshot_split_scheduled_observe_v1',key='trade_snapshot_rebuild_pending_v1';
+ const logs=[], props=new Map(), working=new Map();let writes=0;
+ const guard={getProperty:k=>props.get(k)??null,setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k),getProperties:()=>Object.fromEntries(props)};
+ const lock={hasLock(){return this.busy===true;},waitLock(){if(!this.tryLock())throw Error('test lock');},tryLock(){if(this.busy)return false;this.busy=true;return true;},releaseLock(){this.busy=false;}};
+ function deny(){writes++;throw Error('unexpected Sheet write');}
+ const mk=(data)=>({getLastRow:()=>data.length,getLastColumn:()=>Math.max(...data.map(r=>r.length)),
+  getRange:(r,c,h,w)=>({getValues:()=>Array.from({length:h},(_,i)=>Array.from({length:w},(_,j)=>data[r-1+i]?.[c-1+j]??'')),getFormulas:()=>Array.from({length:h},()=>Array(w).fill('')),setValues:deny,setValue:deny}),insertRowAfter:deny,deleteRows:deny,copyTo:deny});
+ const ss={getId:()=>id,getSheetByName:k=>working.get(k)??null,insertSheet:deny,deleteSheet:deny};
+ function formatDate(value,_tz,format){const iso=new Date(value).toISOString();return format.includes('HH')?iso.replace('T',' ').slice(0,19):iso.slice(0,10);}
+ const ctx=vm.createContext({SpreadsheetApp:{getActiveSpreadsheet:()=>ss,openById:()=>assert.fail('no outside id'),flush:deny},
+  PropertiesService:{getScriptProperties:()=>guard},LockService:{getScriptLock:()=>lock},
+  UrlFetchApp:{fetch:()=>assert.fail('no network')},CacheService:{getScriptCache:()=>({get:()=>null,put:()=>{},remove:()=>{}})},
+  ScriptApp:{EventType:{CLOCK:'CLOCK'},getProjectTriggers:()=>[{getHandlerFunction:()=> 'runPendingTradeSnapshotRebuild',getEventType:()=> 'CLOCK',getUniqueId:()=>uid}],newTrigger:deny},
+  Utilities:{formatDate,getUuid:randomUUID,DigestAlgorithm:{SHA_256:'SHA256'},Charset:{UTF_8:'UTF8'},computeDigest:(_a,s)=>[...createHash('sha256').update(String(s)).digest()]}, Logger:{log:x=>logs.push(x)}});
+ vm.runInContext(candidate,ctx);
+ const cfg=vm.runInContext('CONFIG',ctx);
+ working.set(cfg.SHEET_TRADES,mk([Array(11).fill('H'),[date,'buy','','Fixture','000001',2,10,'주식','','','']]));
+ working.set(cfg.SHEET_CODES,mk([Array(6).fill('H'),['000001','Fixture','주식','','KRW','KRX']]));
+ working.set(cfg.SHEET_PH,mk([Array(6).fill('H'),[date,'000001','Fixture',12,'','KRX']]));
+ const stored=[date,'000001','Fixture',2,10,20,12,24,4,20,'KRX',''];working.set(cfg.SHEET_SNAPSHOT,mk([Array(12).fill('H'),stored]));
+ props.set(key,JSON.stringify({from:date}));props.set('snapshot_integrity_source_revision_v1',JSON.stringify({revision:10,all:10,dates:{},ranges:[]}));
+ props.set(flag,JSON.stringify({mode:'OBSERVE_ONE_DATE',date,workbookId:id,triggerId:uid,startsAt:Date.now()-1000,expiresAt:Date.now()+60000}));
+ const result=JSON.parse(JSON.stringify(ctx.runPendingTradeSnapshotRebuild({triggerUid:uid})));
+ assert.equal(result.reason,'SCHEDULE_EXISTING_ROWS_MATCH');checks++;
+ stored[3]=1;assert.equal(ctx.runPendingTradeSnapshotRebuild({triggerUid:uid}).reason,'SCHEDULE_MISMATCH_MAINTENANCE_REQUIRED');
+ assert.equal(props.get(key),JSON.stringify({from:date}));assert.equal(writes,0);assert.equal(lock.hasLock(),false);checks++;
 }
 console.log(JSON.stringify({scheduledCandidateChecks:checks,releaseModified:false,oneExistingHandler:true,liveCalls:0}));
