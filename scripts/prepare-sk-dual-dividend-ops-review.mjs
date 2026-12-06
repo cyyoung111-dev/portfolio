@@ -6,7 +6,7 @@ import {assertGasReleaseReady} from './deploy-gas.mjs';
 
 export const ACTION = 'diagnoseSkDualDividendReadReview';
 const BASE = '87b72e1fb6f5d94bf7034df4813c786c2c4b724b';
-const OUT = 'eeefe4fa02859be11ea0b4dbc3b69d7fe7aa60bd';
+const OUT = 'acfd33858e5d712b243665dd38e4c54db0c7305d';
 const POST = 'function doPost(e) {';
 const GET = 'function doGet(e) {';
 const CLIENT = String.raw`
@@ -18,7 +18,7 @@ function _skDualDividendBoundedReadPost_(event) {
   var denied = function() { return _skDualDivReviewJson_({ok:false,error:'SK_DUAL_READ_REVIEW_NOT_AUTHORIZED'}); };
   try {
     var body = event && event.postData;
-    if (!body || !/^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/i.test(String(body.type || '')) ||
+    if ((event.queryString != null && event.queryString !== '') || !body || !/^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/i.test(String(body.type || '')) ||
         typeof body.contents !== 'string' || body.contents.length > 8192) return denied();
     var params = Object.create(null);
     var pairs = body.contents.split('&');

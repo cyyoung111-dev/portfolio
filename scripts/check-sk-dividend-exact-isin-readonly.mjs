@@ -166,7 +166,7 @@ console.log(JSON.stringify({skIsinReadOnlyChecks:tests,liveCalls:0}));
     }}});
   vm.runInContext(candidate,ctx,{timeout:5000});
   if(o.projector)ctx._runSkDualDividendReadForOperator_=o.projector;
-  const e={parameter:{action:skOpsAction},postData:{type:o.mime??'application/x-www-form-urlencoded;charset=UTF-8',
+  const e={queryString:o.query??null,parameter:{action:skOpsAction},postData:{type:o.mime??'application/x-www-form-urlencoded;charset=UTF-8',
    contents:o.raw??new URLSearchParams({...form,...o.params}).toString()}};
   assert.equal(typeof ctx.runSkDualDividendReadReview,'undefined');
   const raw=(o.get?ctx.doGet(e):ctx.doPost(e)).text;
@@ -182,7 +182,7 @@ console.log(JSON.stringify({skIsinReadOnlyChecks:tests,liveCalls:0}));
   [{params:{accessToken:'incorrect'}},deny,0,0],[{noAuth:true},deny,0,0],
   [{expiry:null},deny,0,0],[{expiry:new Date(now).toISOString()},deny,0,0],
   [{expiry:new Date(now+601000).toISOString()},deny,0,0],[{expiry:'2026-02-30T11:35:00.000Z'},deny,0,0],
-  [{mime:'text/plain'},deny,0,0],[{params:{operation:'other'}},deny,0,0],[{params:{code:'999999'}},deny,0,0],
+  [{query:'accessToken=mock-query-value'},deny,0,0],[{mime:'text/plain'},deny,0,0],[{params:{operation:'other'}},deny,0,0],[{params:{code:'999999'}},deny,0,0],
   [{raw:new URLSearchParams(form)+'&action='+skOpsAction},deny,0,0],
   [{projector:()=>({status:apiKey,financialWrites:0,raw:token})},'SOURCE_UNVERIFIED',0,0]
  ];
