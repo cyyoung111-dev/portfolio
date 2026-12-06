@@ -129,8 +129,14 @@ function insertOnce(source, anchor, substitute) {
 }
 
 export function composeGas9319HistoryFxCandidate() {
-  let source=prepareCloseQueueRelease().candidate;
-  assert.equal(createHash('sha256').update(source).digest('hex'),HISTORY_FX_BASE_SHA256,'not the reviewed 9.319 base');
+  const base=prepareCloseQueueRelease().candidate;
+  assert.equal(createHash('sha256').update(base).digest('hex'),HISTORY_FX_BASE_SHA256,'not the reviewed 9.319 base');
+  return composeReviewedHistoryFxSource(base);
+}
+
+export function composeReviewedHistoryFxSource(source) {
+  const sha=createHash('sha256').update(source).digest('hex');
+  assert.ok([HISTORY_FX_BASE_SHA256,'2f962db909f44b761763eceeeebac84b0ff6adab16a158eb93d810371f6df90a'].includes(sha),'not an exact reviewed History FX base');
   const fn='function _historySourceBuild(fromStr, toStr) {';
   source=insertOnce(source,fn,HISTORY_FX_HELPERS+'\n'+fn);
   const samples='  var carriedFundSamples = [], carriedPriceSamples = [];';

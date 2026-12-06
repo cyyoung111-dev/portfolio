@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {pathToFileURL} from 'node:url';
 import {prepareCloseQueueRelease} from './prepare-gas9319-close-queue-release.mjs';
 import {composeGas9319HistoryFxCandidate} from './compose-gas9319-history-fx-candidate.mjs';
 
-const candidate=composeGas9319HistoryFxCandidate(), base=prepareCloseQueueRelease().candidate;
+export function assertHistoryFxCandidate(candidate,base){
 new vm.Script(candidate);
 const functions = src => Object.fromEntries(Array.from(src.matchAll(/^function ([\w$]+)\(/gm), m=>[m[1],src.slice(m.index,src.indexOf('\n}',m.index)+2)]));
 const cf=functions(candidate), bf=functions(base);
@@ -25,12 +26,13 @@ function read(input={}) {
     fxSeriesByCurrency:{USD:input.rates??[{date,rate:1390}]},
     historyPriceSeriesByCode:{VOO:input.quotes??[quote]},priceSeriesByCode:{VOO:input.allQuotes??[quote]},
   };
+  const rawFx=input.rawFx??[['날짜','통화','환율'],...(idx.fxSeriesByCurrency.USD.map(x=>[x.date,'USD',x.rate]))];
   const sandbox=vm.createContext({
     CONFIG:{SHEET_TRADES:'trades'}, getss:()=>({}),
     _normalizeDate:x=>String(x||''),_cleanCode:x=>String(x||''),_getSnapshotIntegritySourceRevision:()=>'stub',
     _indexedLatest:(xs,d)=>xs.filter(x=>x.date<=d).at(-1),
     _isFundCode:x=>x.startsWith('F00'),
-    _buildSnapshotRangeReadContext:()=>({valuesByName:{trades:[input.header??header,...ledger]},readMs:0}),
+    _buildSnapshotRangeReadContext:()=>({valuesByName:{trades:[input.header??header,...ledger], '환율이력':rawFx},readMs:0}),
     _buildSnapshotRangeIndexes:()=>idx, _historyNonTradeHoldings:()=>[], _historySourceDates:()=>[date],
     _historySourceRows:()=>input.rows??[kr,us],
     jsonOk:x=>x,jsonError:message=>({message}),
@@ -72,4 +74,9 @@ assert.deepEqual(read({ledger:[trade('buy','A',1,'',''),trade('sell','A',1,'',''
   trade('buy','A',1,100,1300,date)]}).snapshots[0].valuationAttribution,good.snapshots[0].valuationAttribution);
 assert.deepEqual(read({ledger:[trade('buy','A',2,50,1300),
   trade('reverse_split','A',0,'','',date,2)]}).snapshots[0].valuationAttribution, good.snapshots[0].valuationAttribution);
-console.log('PASS: exact v9.319 source candidate, historical reader parity, verified FX, strict gaps');
+return {read,proof,trade,kr,us,quote};
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
+  assertHistoryFxCandidate(composeGas9319HistoryFxCandidate(),prepareCloseQueueRelease().candidate);
+  console.log('PASS: exact v9.319 source candidate, historical reader parity, verified FX, strict gaps');
+}
