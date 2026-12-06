@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {prepareNavEffectiveDate9321Review} from './prepare-gas9321-nav-effective-date-review.mjs';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {inspectManifestPair} from './gas-manifest-pair-readonly.mjs';
@@ -68,3 +70,36 @@ assert.match(wf,/contents: read/);
 assert.doesNotMatch(wf,/approved-publish|deploy-gas\.mjs|ScriptApp|\.gs\s*\|/);
 assert.equal((wf.match(/--read-project/g)||[]).length,1);tests++;
 console.log(JSON.stringify({offlineCases:tests,navContracts:report.navContractsChecked,liveCalls:0,publishAuthorized:false}));
+
+// Verify the offline-only NAV provenance delta on the same pinned observer.
+const navReview=prepareNavEffectiveDate9321Review();
+assert.equal(navReview.manifest.baseBlob,report.exactCandidate);
+assert.equal(navReview.manifest.publishAuthorized,false);
+assert.equal(navReview.manifest.activationAuthorized,false);
+assert.equal(navReview.manifest.liveCalls,0);
+assert.throws(()=>prepareNavEffectiveDate9321Review({base:navReview.candidate}),/exact preflight-reviewed observer/);
+const extractNav=(src,name)=>{
+ const start=src.indexOf('function '+name+'(');
+ assert.ok(start>=0,name);
+ const end=src.indexOf('\n}',start);
+ assert.ok(end>start,name);
+ return src.slice(start,end+2);
+};
+const navContext=vm.createContext({_fundUnitsAtDate:()=>({units:1000,provider:'fixture'})});
+vm.runInContext(extractNav(navReview.candidate,'_indexedFundEvaluation'),navContext);
+const navIndex={metrics:{fundNavLookupCount:0},fundNavConflictsByCode:{},fundNavSeriesByCode:{F00001:[
+ {nav:12000,sourceDate:'2026-01-06',valueDate:'2026-01-07',provider:'fixture'},
+ {nav:12500,sourceDate:'2026-01-08',valueDate:'2026-01-09',provider:'fixture'}
+]}};
+const selected=navContext._indexedFundEvaluation(navIndex,'F00001','2026-01-08');
+assert.equal(selected.sourceDate,'2026-01-06');
+assert.equal(selected.valueDate,'2026-01-07');
+assert.equal(selected.evalAmt,12000);
+assert.equal(selected.carried,true);
+const effective=navContext._indexedFundEvaluation(navIndex,'F00001','2026-01-09');
+assert.equal(effective.valueDate,'2026-01-09');
+assert.equal(effective.evalAmt,12500);
+assert.equal(navContext._indexedFundEvaluation(navIndex,'F00001','2026-01-05'),null);
+assert.match(extractNav(navReview.candidate,'diagnoseSnapshotIntegrity'),
+ /valueDate: fundEvaluation \? fundEvaluation\.valueDate : ''/);
+console.log(JSON.stringify({navEffectiveDateReview:'PASS',liveCalls:0,publishAuthorized:false}));
