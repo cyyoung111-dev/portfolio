@@ -1,0 +1,48 @@
+name: Snapshot timeout stage one-time read only
+
+# Deliberately no schedule, push or PR event; PR uses the existing offline CI.
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Read the last stage only
+        options: [timeout-stage-readonly]
+        type: choice
+        required: true
+      started_at_utc:
+        description: Independently observed timed-out trigger start, UTC YYYY-MM-DDTHH:mm:ss.000Z
+        type: string
+        required: true
+      duration_ms:
+        description: Exact observed duration in milliseconds
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot-timeout-stage-readonly
+  cancel-in-progress: false
+
+jobs:
+  diagnostic:
+    if: github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.operation == 'timeout-stage-readonly'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: portfolio-production-gas
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Read one existing automation status and report only the matched stage
+        env:
+          GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
+          GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
+          SNAPSHOT_TIMEOUT_OPERATION: ${{ inputs.operation }}
+          SNAPSHOT_TIMEOUT_STARTED_UTC: ${{ inputs.started_at_utc }}
+          SNAPSHOT_TIMEOUT_DURATION_MS: ${{ inputs.duration_ms }}
+        run: node scripts/snapshot-timeout-stage-readonly.mjs
