@@ -1,4 +1,5 @@
-import { ACTION as skOpsAction, prepareSkDualDividendOpsReview as makeSkOpsReview } from './prepare-sk-dual-dividend-ops-review.mjs';
+import { prepareCloseQueueRelease } from './prepare-gas9319-close-queue-release.mjs';
+import { ACTION as skOpsAction, prepareSkDualDividendOpsReview as makeSkOpsReview, prepareSkDualDividend9319OpsReview as makeSk9319OpsReview } from './prepare-sk-dual-dividend-ops-review.mjs';
 import vm from 'node:vm';
 import {prepareSkDualDividendReadReview,SK_REVIEW_GAS as src} from './prepare-sk-dual-dividend-gas-review.mjs';
 import assert from 'node:assert/strict';
@@ -123,7 +124,19 @@ console.log(JSON.stringify({skIsinReadOnlyChecks:tests,liveCalls:0}));
 
 
 {
- const {candidate,manifest}=makeSkOpsReview();
+ const prior=makeSkOpsReview();
+ const baseline=prepareCloseQueueRelease().candidate;
+ const v319=makeSk9319OpsReview({base:baseline});
+ assert.equal(v319.manifest.reviewVersion,'9.319');
+ assert.equal(v319.manifest.productionSourceChanged,false);
+ assert.throws(()=>makeSk9319OpsReview({base:prior.candidate}),/exact approved 9.319/);
+ const prefix=v319.candidate.split('\nfunction _runSkDualDividendReadForOperator_() {')[0];
+ const reconstructed=prefix.split('\n').filter(line=>!(
+   line.includes("e.parameter.action === '"+skOpsAction+"'") ||
+   line.includes("params.action === '"+skOpsAction+"'")
+ )).join('\n');
+ assert.equal(reconstructed,baseline+'\n','every original 9.319 byte preserved after removing two route lines');
+ for(const {candidate,manifest} of [prior,v319]) {
  assert.equal(manifest.publishAuthorized,false);
  assert.throws(()=>makeSkOpsReview({base:candidate}),/exact merged/);
  const common={srtnCd:'034730',isinCd:'KR7034730002',stckGenrDvdnAmt:6500,scrsItmsKcdNm:'보통주'};
@@ -190,5 +203,7 @@ console.log(JSON.stringify({skIsinReadOnlyChecks:tests,liveCalls:0}));
   const projected=[deny,'SK_DUAL_READ_REVIEW_POST_ONLY'].includes(status)?[]:['financialWrites','status'];
   assert.deepEqual(execute(o),[status,calls,locks,projected],JSON.stringify(o));
  }
- console.log('PASS '+checks.length+' bounded operator-route cases; no real credentials, provider, or sheet access');
+ console.log('PASS '+checks.length+' bounded operator-route cases on '+(manifest.reviewVersion??'9.321')+'; no real credentials, provider, or sheet access');
+ }
 }
+
