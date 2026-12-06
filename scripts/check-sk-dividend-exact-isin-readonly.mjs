@@ -60,3 +60,6 @@ for(const [fault,count,sibling] of [['normal',2,true],['common-only',2,false],['
  assert.equal(r.preferredAmountField,sibling?'PREFERRED':null);tests++;
 }
 console.log(JSON.stringify({skIsinReadOnlyChecks:tests,liveCalls:0}));
+
+// Exercise the GAS editor-side review through the existing offline CI command.
+await import('./check-sk-dual-dividend-gas-review.mjs');
