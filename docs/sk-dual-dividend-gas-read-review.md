@@ -6,4 +6,4 @@
 - HTTPS GET, redirect 금지, 상장 최대 2회, 배당 최대 3페이지. 불완전·중복 응답 또는 식별 충돌에서 보수적으로 미확인 판정을 반환합니다. Provider 승인 권한과 실제 응답 형식은 아직 미확인입니다.
 - [금융위 상장 종목정보](https://www.data.go.kr/data/15094775/openapi.do), [금융위 주식배당정보](https://www.data.go.kr/data/15043284/openapi.do), [한국예탁결제원 SEIBro 배당 공시](https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL/user/company/BIP_CNTS01027V.xml&menuNo=21&issuco_custno=4350&rgt_racd=103&rgt_std_dt=20260401). 보통주 공식 표준코드는 [KRX](https://kind.krx.co.kr/external/2024/06/17/000049/20240617000082/68155.htm), 우선주 단축코드는 [SK IR](https://www.sk-incorp.com/kr/ir/faq.aspx)로 별도 확인 가능. 우선주 ISIN은 실행 전제인 고정 후보 식별자이며 실제 상장 API가 부합하지 않으면 그대로 멈춥니다.
 
-변경 검증: `node scripts/check-sk-dual-dividend-gas-review.mjs`; 기존 #1549 검사에서도 동일 모의를 실행합니다. 운영 키 읽기, 외부 호출, 시트 접근, 배포는 모의에서 금지합니다.
+변경 검증: `node scripts/check-sk-dividend-exact-isin-readonly.mjs`; 기존 #1549 검사와 GAS 모의를 함께 실행합니다. 운영 키 읽기, 외부 호출, 시트 접근, 배포는 모의에서 금지합니다.
