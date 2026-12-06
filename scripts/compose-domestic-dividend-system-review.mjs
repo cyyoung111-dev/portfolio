@@ -1,32 +1,54 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {gasFunctions,candidateGuard} from './domestic-dividend-identity-contract.mjs';
+import {gasFunctions,gasReceiptFunctions,candidateGuard} from './domestic-dividend-identity-contract.mjs';
 const paths={
  gas:['src/gas/apps_script.gs','954fd4aeae767ddac0cb161d3a81003b5b699d1c'],
  web:['src/web/features/dividend/mgmt_div.js','19da83e1e63ca46047826cd5e8fa90a12e4438af'],
- scheduled:['scripts/run-dividend-source-refresh.mjs','4d141bbefbf86d30315680fc41d1bcd2ae558cc7'],
+ scheduled:['scripts/run-dividend-source-refresh.mjs',['4d141bbefbf86d30315680fc41d1bcd2ae558cc7','424322689b598983e8ce9f3e8226f3457c5e6ea6']],
 };
 const blob=s=>{ const b=Buffer.from(s);return createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex'); };
 const one=(s,a,b)=>{assert.equal(s.split(a).length,2,'anchor moved: '+a.slice(0,72));return s.replace(a,()=>b);};
 const many=(s,a,b,n)=>{assert.equal(s.split(a).length,n+1,'anchors moved: '+a.slice(0,72));return s.replaceAll(a,()=>b);};
 export function composeDomesticDividendSystemReview() {
- let [gas,web,scheduled]=Object.values(paths).map(([f,sha])=>{const s=readFileSync(new URL('../'+f, import.meta.url),'utf8');assert.equal(blob(s),sha,f);return s;});
+ let [gas,web,scheduled]=Object.values(paths).map(([f,sha])=>{const s=readFileSync(new URL('../'+f, import.meta.url),'utf8');assert.ok((Array.isArray(sha)?sha:[sha]).includes(blob(s)),f);return s;});
  gas=one(gas,"  if (params.action === 'dividendPublic') {",`  if (params.action === 'dividendPublicExact') {
     return handleDomesticDividendExact(String(params.codes || '').split(','), _getPublicDataApiKey());
   }
   if (params.action === 'dividendPublic') {`);
  gas=one(gas,"'dividend', 'dividendPublic',","'dividend', 'dividendPublic', 'dividendPublicExact',");
- gas=one(gas,'function handleDividendPublicFetch(',gasFunctions+'\n'+candidateGuard+'\nfunction handleDividendPublicFetch(');
+ gas=one(gas,'function handleDividendPublicFetch(',gasFunctions+'\n'+gasReceiptFunctions+'\n'+candidateGuard+'\nfunction handleDividendPublicFetch(');
+ gas=one(gas,'function _preserveSeibroDivData(existingDivData, incomingDivData) {','function _preserveSeibroDivData(existingDivData, incomingDivData, receiptNow) {');
  gas=one(gas,'  Object.keys(existingDivData || {}).forEach(function(key) {',`  Object.keys(incomingDivData || {}).forEach(function(key) {
     var incoming=incomingDivData[key], source=String(incoming && incoming.source || '').toUpperCase();
     if (source !== 'PUBLIC_DATA' && source !== 'GOOGLEFINANCE') return;
-    if (source === 'PUBLIC_DATA' && _isExactDomesticDividendRecord_(key,incoming)) return;
+    if (source === 'PUBLIC_DATA' && _verifyDomesticDividendReceipt_(key,incoming,receiptNow===undefined?Date.now():receiptNow)) {
+      merged[key]=Object.assign({},incoming);
+      delete merged[key].identityReceipt;
+      return;
+    }
     if (Object.prototype.hasOwnProperty.call(existingDivData || {},key)) merged[key]=existingDivData[key];
     else delete merged[key];
   });
   Object.keys(existingDivData || {}).forEach(function(key) {`);
- gas=one(gas,'    settings.DIVDATA = _preserveSeibroDivData(existingDivData, divData);',`    settings.DIVDATA = _preserveSeibroDivData(existingDivData, divData);
+ gas=one(gas,'    settings.DIVDATA = _preserveSeibroDivData(existingDivData, divData);',`    // Full generic settings still protect DIVDATA; this is the dedicated save.
+    // Refuse the whole mixed patch on invalid automatic input, instead of
+    // returning saved:true while quietly preserving old values.
+    var receiptNow=Date.now();
+    var rejected=Object.keys(divData || {}).some(function(code) {
+      var next=divData[code], old=existingDivData[code], source=String(next && next.source || '').toUpperCase();
+      if(JSON.stringify(next)===JSON.stringify(old))return false; // unchanged older client echo
+      var containsAutomatic=Array.isArray(next && next.events)&&next.events.some(function(e) {
+        return ['PUBLIC_DATA','GOOGLEFINANCE'].indexOf(String(e && e.source || '').toUpperCase())>=0;
+      });
+      if(source!=='PUBLIC_DATA' && source!=='GOOGLEFINANCE')return containsAutomatic || Boolean(next && next.identityReceipt);
+      var previousSource=String(old && old.source || '').toUpperCase();
+      return source!=='PUBLIC_DATA' || !_verifyDomesticDividendReceipt_(code,next,receiptNow)
+        || previousSource==='MANUAL' || previousSource==='SEIBRO'
+        || _domesticDividendChangesStoredFacts_(old,next);
+    });
+    if(rejected)return jsonError('자동 배당 저장 증거 불일치 · 기존 자료 유지',{errorCode:'DIVIDEND_EXACT_SAVE_UNVERIFIED'});
+    settings.DIVDATA = _preserveSeibroDivData(existingDivData, divData, receiptNow);
     if (JSON.stringify(existingDivData) === JSON.stringify(settings.DIVDATA))
       return jsonOk({saved:true,key:'DIVDATA',unchanged:true});`);
  web=one(web,'function _normDivCode(code) {',candidateGuard+'\nfunction _normDivCode(code) {');
@@ -54,7 +76,7 @@ export function composeDomesticDividendSystemReview() {
     for(const code of part) {
       const x=data.dividends[code], q=data.qualified?.[code];
       if(q?.code!==code||!/^KR[A-Z0-9]{9}[0-9]$/.test(String(q.isin||''))) continue;
-      if(q.status==='EXACT_MATCH'&&q.isin===x?.securityIsin&&_isExactDomesticDividendRecord_(code,x)) dividends[code]=x;
+      if(q.status==='EXACT_MATCH'&&q.isin===x?.securityIsin&&x?.identityReceipt&&_isExactDomesticDividendRecord_(code,x)) dividends[code]=x;
       else if(q.status==='NO_VERIFIED_EVENTS') noEvents.add(code);
     }
   }
@@ -63,7 +85,8 @@ export function composeDomesticDividendSystemReview() {
 
 `+web.slice(b);
  web=one(web,"          source: ev?.source || obj?.source || '',","          source: ev?.source || obj?.source || '',\n          securityCode: ev?.securityCode, securityIsin: ev?.securityIsin,");
- web=one(web,"    next.source = obj?.source || 'GOOGLEFINANCE';","    next.source = obj?.source || 'GOOGLEFINANCE';\n    next.securityCode=obj?.securityCode; next.securityIsin=obj?.securityIsin; next.identityContract=obj?.identityContract;");
+ web=one(web,"    next.source = obj?.source || 'GOOGLEFINANCE';","    next.source = obj?.source || 'GOOGLEFINANCE';\n    next.securityCode=obj?.securityCode; next.securityIsin=obj?.securityIsin; next.identityContract=obj?.identityContract; next.identityReceipt=obj?.identityReceipt;");
+ web=one(web,'    DIVDATA[code] = next;',`    const clean = { ...next }; delete clean.identityReceipt; DIVDATA[code] = clean;`);
  // Code keys are the only base for automatic refresh. Manual name aliases are retained as protection only.
  web=one(web,"      const prev = DIVDATA[storeKey] || DIVDATA[divKey] || {};","      if (String(DIVDATA[divKey]?.source || '').toUpperCase() === 'MANUAL') return;\n      const prev = DIVDATA[storeKey] || {};");
  web=one(web,"      const prev = DIVDATA[storeKey] || DIVDATA[getDivKey(name)] || {};","      if (String(DIVDATA[getDivKey(name)]?.source || '').toUpperCase() === 'MANUAL') return;\n      const prev = DIVDATA[storeKey] || {};");
@@ -84,7 +107,7 @@ export function composeDomesticDividendSystemReview() {
  const sr=scheduled.indexOf('   const retry=pub.diagnostics'), er=scheduled.indexOf('  stockUpdated=',sr);
  assert.ok(sr>=0&&er>sr);
  scheduled=scheduled.slice(0,sr)+`   const q=pub.qualified[c.code];
-   if(q?.status==='EXACT_MATCH'&&q.code===c.code&&q.isin===x?.securityIsin&&_isExactDomesticDividendRecord_(c.code,x)&&!(String(old?.source).toUpperCase()==='PUBLIC_DATA'&&hasChangedVerifiedPublicDividendAmounts(old?.events,x.events)))
+   if(q?.status==='EXACT_MATCH'&&q.code===c.code&&q.isin===x?.securityIsin&&x?.identityReceipt&&_isExactDomesticDividendRecord_(c.code,x)&&!(String(old?.source).toUpperCase()==='PUBLIC_DATA'&&hasChangedVerifiedPublicDividendAmounts(old?.events,x.events)))
      patch[c.code]={...old,...x,updatedAt:new Date().toISOString(),refreshState:'VERIFIED'};
   }
   for(const c of stocks){
