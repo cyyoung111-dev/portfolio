@@ -23,6 +23,14 @@ on:
         description: '쉼표로 구분한 정확한 날짜(오름차순, 최대 60개); 빈 값은 기존 지연 목록만 진단'
         required: false
         type: string
+      expected_frontier:
+        description: '앞구간 전용: 승인한 운영 대기 시작일(YYYY-MM-DD), 다르면 중단'
+        required: false
+        type: string
+      frontier_days:
+        description: '앞구간 전용: 시작일부터 연속 확인할 일수(1~12). 기존 dates와 동시 사용 금지'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -59,4 +67,6 @@ jobs:
           GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
           GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
           SNAPSHOT_AUDIT_DATES: ${{ inputs.dates }}
+          SNAPSHOT_EXPECTED_FRONTIER: ${{ inputs.expected_frontier }}
+          SNAPSHOT_FRONTIER_DAYS: ${{ inputs.frontier_days }}
         run: node scripts/issue507-supervised-repair-dryrun-readonly.mjs

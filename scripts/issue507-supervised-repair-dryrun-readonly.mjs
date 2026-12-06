@@ -10,7 +10,7 @@ import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
 const STATUS=new Set(['VALID','PARTIAL','MISMATCH','CONFLICT',
   'SOURCE_INCOMPLETE','NO_SNAPSHOT','PRICE_SUSPICIOUS']);
 const DIGEST=/^[0-9a-f]{64}$/;
-const CHUNK=6,MAX_DATES=60;
+const CHUNK=6,MAX_DATES=60,FRONTIER_MAX_DAYS=12;
 // The strict-diagnostic response contract is independently present in the
 // pinned v9.281 baseline and reviewed v9.282 source. Preserve v9.244 legacy.
 const SUPPORTED_GAS_VERSIONS=new Set(['9.244','9.281','9.282','9.319','9.320']);
@@ -162,7 +162,43 @@ export function assessDay(d){
       :'VERIFY_OTHER_MISMATCHES'
   };
 }
-export function assessBatch(response,requested){
+const frontierSources=new Set(['KRX','KRX_OFFICIAL','FUND_NAV']);
+function frontierScopeUnverified(d){
+ // The transport returns diagnostic rows, not a proof of raw sheet formulas
+ // or official publication date. These checks classify a read-only candidate.
+ return [...d.storedRows,...d.expectedRows].some(r=>
+  !frontierSources.has(String(r[10]??'').trim().toUpperCase())||
+  !code(r[1])||![3,4,5,6,7,8,9].every(i=>typeof r[i]==='number'&&Number.isFinite(r[i])));
+}
+function moveDate(date,n){
+ return new Date(Date.parse(date+'T00:00:00Z')+86400000*n).toISOString().slice(0,10);
+}
+function validateFrontierSpec(spec,selectedDates,today){
+ if(spec===undefined)return null;
+ guard(spec&&Object.keys(spec).sort().join(',')==='days,expectedFrom'&&selectedDates===undefined&&iso(today)
+  &&iso(spec.expectedFrom)&&spec.expectedFrom<today&&Number.isSafeInteger(spec.days)&&spec.days>=1&&spec.days<=FRONTIER_MAX_DAYS
+  &&moveDate(spec.expectedFrom,spec.days-1)<today,'FRONTIER_SCOPE');
+ return Array.from({length:spec.days},(_,i)=>moveDate(spec.expectedFrom,i));
+}
+function classifyFrontierDate(day){
+ if(day.sourceErrors||day.reportedStatus==='SOURCE_INCOMPLETE')return 'SOURCE_INCOMPLETE';
+ if(day.sourceScopeUnverified)return 'SOURCE_OR_CURRENCY_UNVERIFIED';
+ if(day.duplicateGroups)return 'DUPLICATE_ROWS';
+ if(!day.storedRows||!day.expectedRows)return 'EMPTY_UNVERIFIED';
+ if(day.reportedStatus!=='VALID'||day.missingExpectedRows||day.unexpectedStoredRows||
+    day.storedRows!==day.expectedRows||day.expectedRowsWithoutStoredSignature!==0)
+  return 'ROW_MISMATCH_OR_CONFLICT';
+ return null;
+}
+function planFrontierPrefix(report,wanted){
+ const i=report.days.findIndex(x=>classifyFrontierDate(x)!==null);
+ const last=i<0?wanted.length:i;
+ return {kind:'FRONTIER_PREFIX_REVIEW_ONLY',from:wanted[0],through:wanted.at(-1),
+  matchingPrefixDates:wanted.slice(0,last), firstBlocker:i<0?null:
+   {date:wanted[i],reason:classifyFrontierDate(report.days[i])},
+  needsSeparateReproof:true,automaticAdvanceAllowed:false,queueWrites:0,financeWrites:0};
+}
+export function assessBatch(response,requested,{frontierReview=false}={}){
   guard(response?.status==='ok'&&Array.isArray(response.checkedDates)
     &&Array.isArray(response.diagnostics)
     &&response.checkedDates.length===requested.length
@@ -172,7 +208,10 @@ export function assessBatch(response,requested){
     &&response.integritySourceRevision.length>0,
     'STRICT_REQUIRED');
   guard(response.checkedDates.join('|')===requested.join('|'),'DATE_SEQUENCE');
-  const days=response.diagnostics.map(assessDay);
+  const days=response.diagnostics.map(d=>{
+    const result=assessDay(d);
+    return frontierReview?{...result,sourceScopeUnverified:frontierScopeUnverified(d)}:result;
+  });
   guard(days.map(x=>x.date).join('|')===requested.join('|'),'DIAGNOSTIC_ORDER');
   return {days,revision:response.integritySourceRevision,
     digest:response.strictSourceDigest};
@@ -253,7 +292,9 @@ function snapshotGasTiming(performanceValue){
   }
   return values;
 }
-export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,now=()=>performance.now()}){
+export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,frontier,
+  today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),now=()=>performance.now()}){
+  const frontierDates=validateFrontierSpec(frontier,selectedDates,today);
   const requested=selectedDates===undefined?undefined:validateSelectedDates(selectedDates);
   const endpoint=validateWebAppUrl(url);
   guard(typeof token==='string'&&token.trim(),'TOKEN_MISSING');
@@ -263,7 +304,11 @@ export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,now=(
   guard(denied?.status==='error'&&denied.message==='인증 실패','AUTH_GUARD');
   const status=await request(endpoint,token,'getAutomationStatus',{},fetchImpl);
   const before=validateInventory(status);
-  const dates=requested??before.dates;
+  if(frontierDates){
+    guard(before.gasVersion==='9.319','FRONTIER_VERSION');
+    guard(before.pendingFrom===frontierDates[0],'FRONTIER_CHANGED');
+  }
+  const dates=frontierDates??requested??before.dates;
   guard(dates.length>0&&dates.length<=MAX_DATES,'DATE_LIMIT');
   const batches=[],auditTiming=[];
   const inspect=async(wanted,stage)=>{
@@ -271,7 +316,9 @@ export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,now=(
     const response=await request(endpoint,token,'diagnoseSnapshotIntegrityRange',
       {dates:wanted.join(','),strictReadonly:'1'},fetchImpl);
     const wallMs=durationMs(now()-start);
-    const batch=assessBatch(response,wanted);
+    const batch=assessBatch(response,wanted,{frontierReview:frontierDates!==null});
+    if(frontierDates&&batches.length)
+      guard(batch.revision===batches[0].revision&&batch.digest===batches[0].digest,'SOURCE_CHANGED');
     // Report bounded numeric timings only. Missing server metrics are not zero.
     auditTiming.push({stage,dateCount:wanted.length,wallMs,gas:snapshotGasTiming(response.performance)});
     return batch;
@@ -286,7 +333,8 @@ export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,now=(
   batches.push({...afterProof,days:[]});
   const finalStatus=await request(endpoint,token,'getAutomationStatus',{},fetchImpl);
   const after=validateInventory(finalStatus);
-  return {...summarize(before,after,batches,requested),auditTiming};
+  const report={...summarize(before,after,batches,frontierDates??requested),auditTiming};
+  return frontierDates?{...report,scope:'OBSERVED_QUEUE_PREFIX',frontierPlan:planFrontierPrefix(report,frontierDates)}:report;
 }
 function fixtureDay(date='2026-01-07'){
   const a=[date,'000001','INTERNAL',1,100,100,110,110,10,10,'KRX',''];
@@ -538,15 +586,98 @@ export async function selfTest(){
   assert.deepEqual(calls,['getAutomationStatus','getAutomationStatus',
     'diagnoseSnapshotIntegrityRange','diagnoseSnapshotIntegrityRange',
     'getAutomationStatus']);
-  console.log('Issue #507 recovery dry-run STRICT READ ONLY contract: PASS');
+  // A frontier is a *plan*, never a request to mutate the queue.
+  const date='2026-01-12', today='2026-12-06', frontier={expectedFrom:date,days:12};
+  const inventory=(pendingFrom=date,gasVersion='9.319')=>({status:'ok',gasVersion,automation:{
+    gasVersion,pendingTradeSnapshotRebuildFrom:pendingFrom,tradeSnapshotDeferredDates:[],
+    tradeSnapshotDeferredCount:0,tradeSnapshotDeferredOldestDate:'',tradeSnapshotDeferredCursor:''}});
+  const dayFor=(d,{mismatch=false,manual=false,empty=false,missingSource=false}={})=>{
+    const row=[d,'000001','SIMULATED_ONLY',1,10,10,12,12,2,20,manual?'MANUAL':'KRX',''];
+    const stored=mismatch?[d,'000001','SIMULATED_ONLY',1,10,10,12,11,1,10,'KRX','']:row;
+    return {date:d,status:missingSource?'SOURCE_INCOMPLETE':mismatch?'MISMATCH':'VALID',
+      storedRows:empty?[]:[stored],expectedRows:empty?[]:[row],sourceDataErrors:missingSource?['SIMULATED_PRIVATE']:[],
+      duplicateKeys:[],missingCodes:[],unexpectedCodes:[],duplicateSummary:{groups:0}};
+  };
+  const sim=(opts={})=>{
+    const calls=[],ranges=[];
+    let authChecks=0,strictReads=0;
+    return {calls,ranges,execute:()=>runReadonly({
+      url:'https://script.google.com/macros/s/TEST/exec',token:'VALID_FIXTURE_TOKEN',today,frontier,
+      ...opts.input,fetchImpl:async(_url,{body,method})=>{
+       assert.equal(method,'POST');
+       const a=body.get('action');calls.push(a);
+       assert(!body.has('apply'));assert(!body.has('write'));assert(!body.has('persist'));
+       let data;
+       if(a==='getAutomationStatus'){
+        assert.equal(body.size,2);
+        if(body.get('accessToken')!=='VALID_FIXTURE_TOKEN')data={status:'error',message:'인증 실패'};
+        else data=authChecks++===0?inventory(opts.initialFrom,opts.gasVersion):inventory(opts.finalFrom,opts.gasVersion);
+       }else{
+        assert.equal(a,'diagnoseSnapshotIntegrityRange');assert.equal(body.size,4);
+        assert.equal(body.get('strictReadonly'),'1');
+        const checkedDates=body.get('dates').split(',');ranges.push(checkedDates);
+        strictReads++;
+        if(opts.throwAt===strictReads)throw Error('SIMULATED_PRIVATE');
+        data={status:'ok',checkedDates,integritySourceRevision:'synthetic-revision',strictSourceDigest:'a'.repeat(64),
+          diagnostics:checkedDates.map(d=>dayFor(d,opts.special?.[d]))};
+        if(opts.driftAt===strictReads)data.strictSourceDigest='b'.repeat(64);
+        if(opts.shortAt===strictReads)data.checkedDates=checkedDates.slice(0,-1);
+       }
+       return {ok:true,json:async()=>data};
+      }})};
+  };
+  const goodSim=sim(), front=await goodSim.execute();
+  assert.equal(front.scope,'OBSERVED_QUEUE_PREFIX');
+  assert.equal(front.checkedDates,12);assert.deepEqual(goodSim.ranges.map(r=>r.length),[6,6,1]);
+  assert.deepEqual(goodSim.ranges[2],[date]);
+  assert.equal(front.frontierPlan.matchingPrefixDates.length,12);
+  assert.equal(front.frontierPlan.firstBlocker,null);assert.equal(front.writeAllowed,false);
+  assert.equal(front.frontierPlan.automaticAdvanceAllowed,false);
+  assert.equal(front.frontierPlan.queueWrites,0);
+  assert(!JSON.stringify(front).includes('SIMULATED_ONLY'));
+  for(const [kind,reason] of Object.entries({mismatch:'ROW_MISMATCH_OR_CONFLICT',manual:'SOURCE_OR_CURRENCY_UNVERIFIED',
+    empty:'EMPTY_UNVERIFIED',missingSource:'SOURCE_INCOMPLETE'})){
+   const check=await sim({special:{'2026-01-14':{[kind]:true}}}).execute();
+   assert.deepEqual(check.frontierPlan.matchingPrefixDates,['2026-01-12','2026-01-13']);
+   assert.deepEqual(check.frontierPlan.firstBlocker,{date:'2026-01-14',reason});
+   assert.equal(check.checkedDates,12);assert.equal(check.frontierPlan.queueWrites,0);
+  }
+  for(const [opts,reason,maxCalls] of [
+   [{initialFrom:'2026-01-13'},/FRONTIER_CHANGED/,2],
+   [{gasVersion:'9.320'},/FRONTIER_VERSION/,2],
+   [{driftAt:2},/SOURCE_CHANGED/,4],
+   [{driftAt:3},/SOURCE_CHANGED/,5],
+   [{shortAt:1},/STRICT_REQUIRED/,3],
+   [{throwAt:2},/DRYRUN_NETWORK/,4],
+   [{finalFrom:'2026-01-13'},/QUEUE_CHANGED/,6],
+   [{input:{frontier:{expectedFrom:'2026-02-30',days:1}}},/FRONTIER_SCOPE/,0],
+   [{input:{frontier:{expectedFrom:'2026-01-12',days:13}}},/FRONTIER_SCOPE/,0],
+   [{input:{frontier:{expectedFrom:'2026-12-05',days:2}}},/FRONTIER_SCOPE/,0],
+   [{input:{selectedDates:[date]}},/FRONTIER_SCOPE/,0],
+  ]){
+   const run=sim(opts);
+   await assert.rejects(()=>run.execute(),reason);
+   assert.equal(run.calls.length,maxCalls);
+  }
+  console.log('Issue #507 recovery dry-run STRICT READ ONLY contract: PASS; frontier fixtures: 16 (no live calls).');
 }
 if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){
   try {
     if(process.argv.includes('--self-test'))await selfTest();
-    else console.log(JSON.stringify(await runReadonly({
+    else {
+     const days=process.env.SNAPSHOT_FRONTIER_DAYS||'', expectedFrom=process.env.SNAPSHOT_EXPECTED_FRONTIER||'';
+     const frontier=days||expectedFrom?{days:/^(?:[1-9]|1[0-2])$/.test(days)?Number(days):NaN,expectedFrom}:undefined;
+     if(frontier)guard(process.env.GITHUB_REPOSITORY==='cyyoung111-dev/portfolio'&&
+       process.env.GITHUB_REF==='refs/heads/main'&&process.env.GITHUB_EVENT_NAME==='workflow_dispatch'&&
+       process.env.GITHUB_RUN_ATTEMPT==='1'&&process.env.GITHUB_WORKFLOW_REF===
+         'cyyoung111-dev/portfolio/.github/workflows/issue-507-supervised-repair-dryrun-readonly.yml@refs/heads/main',
+       'FRONTIER_DISPATCH');
+     console.log(JSON.stringify(await runReadonly({
+      frontier,
       url:process.env.GAS_WEB_APP_URL,token:process.env.GAS_ACCESS_TOKEN,
       selectedDates:process.env.SNAPSHOT_AUDIT_DATES===undefined||process.env.SNAPSHOT_AUDIT_DATES===''
         ?undefined:process.env.SNAPSHOT_AUDIT_DATES.split(',')})));
+    }
   } catch(e) {
     const value=String(e?.message||'');
     if(process.argv.includes('--self-test'))console.error(String(e?.stack||e).slice(0,2000));
