@@ -163,12 +163,50 @@ export function assessDay(d){
   };
 }
 const frontierSources=new Set(['KRX','KRX_OFFICIAL','FUND_NAV']);
-function frontierScopeUnverified(d){
- // The transport returns diagnostic rows, not a proof of raw sheet formulas
- // or official publication date. These checks classify a read-only candidate.
- return [...d.storedRows,...d.expectedRows].some(r=>
-  !frontierSources.has(String(r[10]??'').trim().toUpperCase())||
-  !code(r[1])||![3,4,5,6,7,8,9].every(i=>typeof r[i]==='number'&&Number.isFinite(r[i])));
+const carrySource=/^(FUND_NAV|KRX|KRX_OFFICIAL)_CARRY@(\d{4}-\d{2}-\d{2})$/;
+function frontierSourceEvidence(d){
+ // Counts only. A matching carry tag is not proof that a close or NAV exists.
+ const counts={fundNavCarryAsOfVerified:0,fundNavCarryEvidencePending:0,krxCarryCloseUnverified:0,otherSourceOrNumericUnverified:0};
+ const byKey=rows=>{
+   const map=new Map();
+   for(const row of rows){const k=code(row[1]);const group=map.get(k)||[];group.push(row);map.set(k,group);}
+   return map;
+ };
+ const stored=byKey(d.storedRows), expected=byKey(d.expectedRows);
+ const navStates=new Map(), foreignCodes=new Set();
+ for(const state of Array.isArray(d.fundNavStates)?d.fundNavStates:[]){
+   const k=code(state?.code), group=navStates.get(k)||[];group.push(state);navStates.set(k,group);
+ }
+ for(const state of Array.isArray(d.foreignFxStates)?d.foreignFxStates:[]) foreignCodes.add(code(state?.code));
+ for(const k of new Set([...stored.keys(),...expected.keys()])){
+   const a=stored.get(k)||[], b=expected.get(k)||[], rows=[...a,...b];
+   const sources=[...new Set(rows.map(r=>String(r[10]??'').trim().toUpperCase()))];
+   if(!k||rows.some(r=>![3,4,5,6,7,8,9].every(i=>typeof r[i]==='number'&&Number.isFinite(r[i])))){
+     counts.otherSourceOrNumericUnverified++;continue;
+   }
+   if(sources.every(src=>frontierSources.has(src)))continue;
+   const source=sources[0], tag=sources.length===1&&carrySource.exec(source);
+   if(!tag||!iso(tag[2])||tag[2]>=d.date){
+     counts.otherSourceOrNumericUnverified++;continue;
+   }
+   if(tag[1]!=='FUND_NAV'){
+     if(/^\d[A-Z0-9]{5}$/.test(k))counts.krxCarryCloseUnverified++;
+     else counts.otherSourceOrNumericUnverified++;
+     continue;
+   }
+   const evidence=navStates.get(k)||[], nav=evidence[0], e=b[0];
+   // valueDate is the NAV row's effective inclusion date, not the Snapshot date.
+   // Older responses may omit it, in which case the carry remains pending.
+   const fundVerified=/^F\d{5}$/.test(k)&&Array.isArray(d.foreignFxStates)&&!foreignCodes.has(k)
+     &&a.length===1&&b.length===1&&signature(a[0])===signature(e)
+     &&e[3]>0&&e[6]>0&&Number.isSafeInteger(e[7])&&e[7]>0&&
+     Math.round(e[7]/e[3]*100)===Math.round(e[6]*100)
+     &&e[7]-e[5]===e[8]
+     &&evidence.length===1&&nav.source===source&&nav.temporary===true&&nav.sourceDate===tag[2]
+     &&iso(nav.valueDate)&&nav.valueDate>=nav.sourceDate&&nav.valueDate<=d.date;
+   counts[fundVerified?'fundNavCarryAsOfVerified':'fundNavCarryEvidencePending']++;
+ }
+ return counts;
 }
 function moveDate(date,n){
  return new Date(Date.parse(date+'T00:00:00Z')+86400000*n).toISOString().slice(0,10);
@@ -182,12 +220,15 @@ function validateFrontierSpec(spec,selectedDates,today){
 }
 function classifyFrontierDate(day){
  if(day.sourceErrors||day.reportedStatus==='SOURCE_INCOMPLETE')return 'SOURCE_INCOMPLETE';
- if(day.sourceScopeUnverified)return 'SOURCE_OR_CURRENCY_UNVERIFIED';
  if(day.duplicateGroups)return 'DUPLICATE_ROWS';
  if(!day.storedRows||!day.expectedRows)return 'EMPTY_UNVERIFIED';
- if(day.reportedStatus!=='VALID'||day.missingExpectedRows||day.unexpectedStoredRows||
-    day.storedRows!==day.expectedRows||day.expectedRowsWithoutStoredSignature!==0)
+ if(day.missingExpectedRows||day.unexpectedStoredRows||day.storedRows!==day.expectedRows||
+    day.expectedRowsWithoutStoredSignature!==0||!['VALID','PRICE_SUSPICIOUS'].includes(day.reportedStatus))
   return 'ROW_MISMATCH_OR_CONFLICT';
+ if(day.sourceEvidence.otherSourceOrNumericUnverified)return 'SOURCE_OR_CURRENCY_UNVERIFIED';
+ if(day.sourceEvidence.krxCarryCloseUnverified)return 'KRX_CARRY_CLOSE_UNVERIFIED';
+ if(day.sourceEvidence.fundNavCarryEvidencePending)return 'FUND_NAV_CARRY_EVIDENCE_PENDING';
+ if(day.reportedStatus!=='VALID')return 'ROW_MISMATCH_OR_CONFLICT';
  return null;
 }
 function planFrontierPrefix(report,wanted){
@@ -210,7 +251,10 @@ export function assessBatch(response,requested,{frontierReview=false}={}){
   guard(response.checkedDates.join('|')===requested.join('|'),'DATE_SEQUENCE');
   const days=response.diagnostics.map(d=>{
     const result=assessDay(d);
-    return frontierReview?{...result,sourceScopeUnverified:frontierScopeUnverified(d)}:result;
+    if(!frontierReview)return result;
+    const sourceEvidence=frontierSourceEvidence(d);
+    return {...result,sourceEvidence,sourceScopeUnverified:Boolean(sourceEvidence.krxCarryCloseUnverified||
+      sourceEvidence.fundNavCarryEvidencePending||sourceEvidence.otherSourceOrNumericUnverified)};
   });
   guard(days.map(x=>x.date).join('|')===requested.join('|'),'DIAGNOSTIC_ORDER');
   return {days,revision:response.integritySourceRevision,
@@ -642,6 +686,36 @@ export async function selfTest(){
    assert.deepEqual(check.frontierPlan.firstBlocker,{date:'2026-01-14',reason});
    assert.equal(check.checkedDates,12);assert.equal(check.frontierPlan.queueWrites,0);
   }
+  // Real response shape, synthetic rows only. Exact-date mode must not change.
+  const navRow=[date,'F00001','SIMULATED_ONLY',1,10,10,12,12,2,20,'FUND_NAV_CARRY@2026-01-09',''];
+  const krxRow=[date,'12345A','SIMULATED_ONLY',1,10,10,12,12,2,20,'KRX_CARRY@2026-01-09',''];
+  const nav={code:'F00001',source:navRow[10],sourceDate:'2026-01-09',valueDate:'2026-01-09',temporary:true};
+  const inspectCarry=(rows,navStates=[nav],other={})=>assessBatch({status:'ok',checkedDates:[date],
+    strictSourceDigest:'a'.repeat(64),integritySourceRevision:'synth',
+    diagnostics:[{...dayFor(date),expectedRows:rows,storedRows:rows,fundNavStates:navStates,foreignFxStates:[],...other}]
+  },[date],{frontierReview:true}).days[0];
+  for(const [rows,navStates,overrides,reason,verified] of [
+    [[navRow],[nav],{},null,1],
+    [[navRow,krxRow],[nav],{},'KRX_CARRY_CLOSE_UNVERIFIED',1],
+    [[krxRow],[],{},'KRX_CARRY_CLOSE_UNVERIFIED',0],
+    [[navRow],[],{},'FUND_NAV_CARRY_EVIDENCE_PENDING',0],
+    [[navRow],[{...nav,valueDate:undefined}],{},'FUND_NAV_CARRY_EVIDENCE_PENDING',0],
+    [[navRow],[{...nav,valueDate:'2026-01-13'}],{},'FUND_NAV_CARRY_EVIDENCE_PENDING',0],
+    [[navRow],[{...nav,sourceDate:'2026-01-08'}],{},'FUND_NAV_CARRY_EVIDENCE_PENDING',0],
+    [[navRow],[nav,nav],{},'FUND_NAV_CARRY_EVIDENCE_PENDING',0],
+    [[navRow],[nav],{foreignFxStates:[{code:'F00001'}]},'FUND_NAV_CARRY_EVIDENCE_PENDING',0],
+    [[navRow],[nav],{foreignFxStates:undefined},'FUND_NAV_CARRY_EVIDENCE_PENDING',0],
+    [[navRow],[nav],{status:'PRICE_SUSPICIOUS'},'ROW_MISMATCH_OR_CONFLICT',1],
+    [[navRow],[nav],{storedRows:[[...navRow.slice(0,7),13,...navRow.slice(8)]]},'ROW_MISMATCH_OR_CONFLICT',0],
+    [[[...navRow.slice(0,6),'12',...navRow.slice(7)]],[nav],{},'SOURCE_OR_CURRENCY_UNVERIFIED',0],
+    [[[...krxRow.slice(0,10),'KRX_CARRY@2026-02-30','']],[],{},'SOURCE_OR_CURRENCY_UNVERIFIED',0],
+    [[[...krxRow.slice(0,10),'KRX_CARRY@2026-01-12','']],[],{},'SOURCE_OR_CURRENCY_UNVERIFIED',0],
+  ]){
+    const d=inspectCarry(rows,navStates,overrides);
+    assert.equal(classifyFrontierDate(d),reason);
+    assert.equal(d.sourceEvidence.fundNavCarryAsOfVerified,verified);
+    assert(!JSON.stringify(d).match(/SIMULATED_ONLY|F00001|12345A/));
+  }
   for(const [opts,reason,maxCalls] of [
    [{initialFrom:'2026-01-13'},/FRONTIER_CHANGED/,2],
    [{gasVersion:'9.320'},/FRONTIER_VERSION/,2],
@@ -659,7 +733,7 @@ export async function selfTest(){
    await assert.rejects(()=>run.execute(),reason);
    assert.equal(run.calls.length,maxCalls);
   }
-  console.log('Issue #507 recovery dry-run STRICT READ ONLY contract: PASS; frontier fixtures: 16 (no live calls).');
+  console.log('Issue #507 recovery dry-run STRICT READ ONLY contract: PASS; frontier fixtures: 16; carry fixtures: 15 (no live calls).');
 }
 if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){
   try {
