@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {createHmac} from 'node:crypto';
 import vm from 'node:vm';
 import {isolateGasBusinessLogic} from './gas-business-fixture.mjs';
 import {composeDomesticDividendSystemReview} from './compose-domestic-dividend-system-review.mjs';
@@ -11,7 +12,12 @@ const checkNoWrite=()=>{throw Error('operating data mutation forbidden in test')
 ctx.getss=checkNoWrite;
 ctx.jsonOk=x=>({status:'ok',...x});ctx.jsonError=message=>({status:'error',message});
 ctx._getPublicDataApiKey=()=> 'ONLY_MOCK';
-ctx._isAuthorizedRequest=()=>true;
+ctx._isAuthorizedRequest=()=>true; 
+const signKey='synthetic_signing_key_only_AAAAAAAAAAAAAAAAAAAAAA';
+let currentKey=signKey, clock=1760000000000;
+ctx.Date=class extends Date{static now(){return clock;}};
+ctx.PropertiesService={getScriptProperties:()=>({getProperty:k=>k==='domestic_dividend_proof_key_v1'?currentKey:null})};
+ctx.Utilities={Charset:{UTF_8:'UTF_8'},computeHmacSha256Signature:(body,key)=>Array.from(createHmac('sha256',key).update(body).digest(),n=>n>127?n-256:n)};
 const date='20261203', corp='1101110000000', other='1101110000001';
 const common={srtnCd:'A034730',isinCd:'KR7034730002',crno:corp,basDt:date,itmsNm:'SK',scrsItmsKcdNm:'보통주'};
 const pref={...common,srtnCd:'A03473K',isinCd:'KR703473K016',scrsItmsKcdNm:'우선주'};
@@ -73,7 +79,61 @@ const merged=JSON.parse(JSON.stringify(ctx._preserveSeibroDivData(saved,{'034730
  '123456':{source:'GOOGLEFINANCE',perShare:41}})));
 assert.deepEqual(merged['034730'],old);
 assert.deepEqual(merged['03473K'],manual);assert.deepEqual(merged['005930'],etf);assert.deepEqual(merged['USD:NVDA'],manual);
-assert.equal(merged['0012A0'].perShare,123);assert.ok(!Object.hasOwn(merged,'123456'));
+assert.equal(merged['0012A0'].perShare,123);assert.equal(merged['0012A0'].identityReceipt,undefined);assert.ok(!Object.hasOwn(merged,'123456'));
+let actualWrites=0,backupWrites=0, persisted={DIVDATA:structuredClone(saved)};
+ctx.LockService={getScriptLock:()=>({waitLock(){},releaseLock(){}})};
+ctx._readSettingsMap=()=>structuredClone(persisted);
+ctx.getss=()=>({getSheetByName:()=>({})});
+ctx._backupSheetBeforeWrite=()=>{backupWrites++;return 'FAKE_BACKUP';};
+ctx._writeSettingsMap=x=>{actualWrites++;persisted=structuredClone(x);};
+ctx._markSnapshotBackupStatus=()=>{};
+ctx.SpreadsheetApp={flush(){}};
+const exactRecord=r.dividends['0012A0'];
+const doSave=x=>ctx.doPost({postData:{contents:'action=saveDividendSettings&data='+encodeURIComponent(JSON.stringify(x))}});
+assert.equal(ctx._verifyDomesticDividendReceipt_('0012A0',exactRecord,clock),true);
+assert.equal(ctx._verifyDomesticDividendReceipt_('0012A0',exactRecord,clock+1800000),false);
+const clone=structuredClone;
+for(const edit of [
+ x=>{ delete x.identityReceipt; },
+ x=>{ x.identityReceipt.mac='0'.repeat(64); },
+ x=>{ x.identityReceipt.expiresAt+=1; },
+ x=>{ x.perShare=999; x.events[0].amount=999; },
+ x=>{ x.events[0].receivedConfirmed=true; x.events[0].netReceived=42; },
+ x=>{ x.events[0].month=9; },
+ x=>{ x.securityIsin=common.isinCd; x.events[0].securityIsin=common.isinCd; },
+ x=>{ x.events[0].payDate='2026-04-25'; },
+ x=>{ x.events[0].date='2026-02-30'; },
+ x=>{ x.events[0].payDate='2026-04-31'; },
+ x=>{ x.source='GOOGLEFINANCE'; },
+ x=>{ x.source='MANUAL'; delete x.identityReceipt; },
+ x=>{ x.source='SEIBRO'; delete x.identityReceipt; },
+]){
+ const x=clone(exactRecord);edit(x);
+ const response=doSave({'0012A0':x,'USD:NEW':{source:'MANUAL',perShare:1}});
+ assert.equal(response.status,'error');assert.equal(actualWrites,0);assert.equal(backupWrites,0);
+}
+assert.equal(doSave({'034730':r.dividends['034730']}).status,'error'); // existing different historical amount
+assert.equal(doSave({'03473K':r.dividends['03473K']}).status,'error'); // existing manual
+assert.equal(doSave({'005930':r.dividends['005930']}).status,'error'); // existing SEIBro
+assert.equal(actualWrites,0);
+clock+=1800000;assert.equal(doSave({'0012A0':exactRecord}).status,'error');clock-=1800000;
+assert.equal(actualWrites,0);
+currentKey='';
+assert.equal(run({codes:'0012A0'}).r.dividends['0012A0'].perShare,123); // source review still works
+assert.equal(run({codes:'0012A0'}).r.dividends['0012A0'].identityReceipt,undefined);
+assert.equal(doSave({'0012A0':exactRecord}).status,'error');
+currentKey=signKey;
+assert.equal(doSave({'0012A0':exactRecord}).saved,true);
+assert.equal(actualWrites,1);assert.equal(backupWrites,1);assert.equal(persisted.DIVDATA['0012A0'].perShare,123);
+assert.equal(persisted.DIVDATA['0012A0'].identityReceipt,undefined);
+assert.deepEqual(persisted.DIVDATA['034730'],saved['034730']);
+assert.deepEqual(persisted.DIVDATA['USD:NVDA'],saved['USD:NVDA']);
+assert.equal(doSave({'0012A0':persisted.DIVDATA['0012A0']}).unchanged,true);
+assert.equal(actualWrites,1);
+const manualUs={source:'MANUAL',perShare:2,events:[{source:'MANUAL',date:'2026-04-01',payDate:'2026-04-24',amount:2}]};
+assert.equal(doSave({'USD:NVDA':manualUs}).saved,true);
+assert.deepEqual(persisted.DIVDATA['USD:NVDA'],manualUs);
+assert.equal(actualWrites,2);
 const audit=auditDomesticDividendHistory({catalog:[{code:'034730'},{code:'03473K'},{code:'0012A0'},{code:'005930',assetType:'ETF'},{code:'NVDA',market:'NASDAQ',currency:'USD'}],
  stored:saved,qualified:r.qualified,candidates:r.dividends});
 assert.equal(audit.originalDataWritten,false);
@@ -93,7 +153,13 @@ assert.deepEqual(Array.from(ui._getLegacyDividendFetchItems(),x=>x.code),['03473
 let result=await ui._fetchDividendSource('dividendPublicExact',[{code:'03473K'},{code:'0012A0'}]);
 assert.equal(action,'dividendPublicExact');assert.deepEqual(JSON.parse(JSON.stringify(params)),{codes:'03473K,0012A0'});
 assert.deepEqual(Object.keys(result.dividends),['03473K','0012A0']);
-assert.equal(ui._normalizeDividendResponse(result.dividends['03473K'],{}).events[0].securityCode,'03473K');
+const normalized=ui._normalizeDividendResponse(result.dividends['03473K'],{});
+assert.equal(normalized.events[0].securityCode,'03473K');
+assert.deepEqual(JSON.parse(JSON.stringify(normalized.identityReceipt)),r.dividends['03473K'].identityReceipt);
+assert.equal(ctx._verifyDomesticDividendReceipt_('03473K',normalized,clock),true);
+const oldRes=structuredClone(r);delete oldRes.dividends['03473K'].identityReceipt;
+ui.requestGsheetActionJson=async()=>oldRes;
+assert.equal(Object.keys((await ui._fetchDividendSource('dividendPublicExact',[{code:'03473K'}])).dividends).length,0);
 ui.requestGsheetActionJson=async()=>({...r,identityContract:undefined});
 result=await ui._fetchDividendSource('dividendPublicExact',[{code:'03473K'}]);
 assert.equal(Object.keys(result.dividends).length,0);
@@ -110,7 +176,10 @@ try {
    else if(a==='getCodeListReadOnly')body={status:'ok',readOnly:true,gasVersion:'9.319',publicDataApiKeyConfigured:true,
      codes:[{code:'034730'},{code:'03473K'},{code:'0012A0'},{code:'0012A0'},{code:'NVDA',market:'NASDAQ',currency:'USD'},{code:'005930',assetType:'ETF'}]};
    else if(a==='refreshEtfDividends')body={status:'ok',skipped:true,reason:'NO_TARGETS',targetCodes:[],targetCount:0};
-   else if(a==='getDividendSettings')body={status:'ok',divData:{...saved,...patch}};
+   else if(a==='getDividendSettings'){
+     const readback=structuredClone(patch??{});Object.values(readback).forEach(x=>delete x.identityReceipt);
+     body={status:'ok',divData:{...saved,...readback}};
+   }
    else if(a==='dividendPublicExact'){assert.equal(p.get('codes'),'034730,03473K,0012A0');body=r;}
    else if(a==='saveDividendSettings'){patch=JSON.parse(p.get('data'));body={status:'ok',saved:true};}
    else throw Error('Unexpected mocked action '+a);
@@ -118,5 +187,6 @@ try {
  }});
  assert.equal(output.stockUpdated,1);assert.deepEqual(Object.keys(patch),['0012A0']);
  assert.equal(actions.filter(x=>x==='saveDividendSettings').length,1);
+ assert.ok(patch['0012A0'].identityReceipt);
 } finally {fs.rmSync(temp,{force:true});}
-console.log('PASS: exact-code GAS read, domestic UI, scheduler, protected writes, stored-history dry run; no network or real writes');
+console.log('PASS: exact-code GAS read, domestic UI, scheduler, protected writes, stored-history dry run; receipt transport/tamper/calendar/false acknowledgement/old-client guards; no network or real writes');
