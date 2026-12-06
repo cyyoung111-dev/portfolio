@@ -69,7 +69,7 @@
     "check:ci-coverage": "node scripts/check-ci-coverage.mjs",
     "check:briefing-gas-scheduler": "node scripts/check-briefing-gas-scheduler.mjs",
     "check:krx-operational": "node scripts/check-krx-operational.mjs && node scripts/check-hanwha-private-collector.mjs && node scripts/check-hanwha-source-network-retry.mjs && node scripts/check-gas9284-hanwha-leased-preview.mjs",
-    "check:krx-readonly-coverage": "node scripts/check-krx-readonly-coverage.mjs && node scripts/check-issue507-jan12-krx-readonly-review.mjs",
+    "check:krx-readonly-coverage": "node scripts/check-krx-readonly-coverage.mjs && node scripts/check-issue507-jan12-krx-readonly-review.mjs && node scripts/check-review-kodex-jan-snapshot.mjs",
     "check:krx-session-index": "node scripts/check-krx-session-index.mjs",
     "check:stock-master-recovery": "node scripts/check-stock-master-recovery.mjs",
     "check:bootstrap-failure-diagnostics": "node scripts/check-bootstrap-failure-diagnostics.mjs && node scripts/check-portfolio-sync-receipts.mjs",

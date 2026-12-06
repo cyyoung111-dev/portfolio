@@ -1,0 +1,54 @@
+{
+  "product": "KODEX 증권",
+  "ticker": "102970",
+  "issuerProductId": "2ETF15",
+  "source": "https://www.samsungfund.com/api/v1/kodex/product-earning/2ETF15.do?srchTerm=12",
+  "sourceClass": "ISSUER_PUBLISHED_MARKET_CLOSE",
+  "sourceIsExchangeFeed": false,
+  "rows": [
+    {
+      "date": "20260109",
+      "marketClose": 16115
+    },
+    {
+      "date": "20260112",
+      "marketClose": 16260
+    },
+    {
+      "date": "20260113",
+      "marketClose": 16450
+    },
+    {
+      "date": "20260114",
+      "marketClose": 16910
+    },
+    {
+      "date": "20260115",
+      "marketClose": 17315
+    },
+    {
+      "date": "20260116",
+      "marketClose": 17570
+    },
+    {
+      "date": "20260119",
+      "marketClose": 17595
+    },
+    {
+      "date": "20260120",
+      "marketClose": 17460
+    },
+    {
+      "date": "20260121",
+      "marketClose": 17150
+    },
+    {
+      "date": "20260122",
+      "marketClose": 17515
+    },
+    {
+      "date": "20260123",
+      "marketClose": 18765
+    }
+  ]
+}
