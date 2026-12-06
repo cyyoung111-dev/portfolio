@@ -9380,7 +9380,7 @@ function _indexedFundEvaluation(context, code, date) {
   var evalAmt = Math.round(best.nav * Number(active.units) / 1000);
   if (!Number.isSafeInteger(evalAmt) || evalAmt < 0) throw new Error('펀드 평가금액 계산 범위 초과: ' + code);
   return { evalAmt: evalAmt, nav: best.nav, units: Number(active.units),
-    sourceDate: best.sourceDate, carried: best.sourceDate < date };
+    sourceDate: best.sourceDate, valueDate: best.valueDate, carried: best.sourceDate < date };
 }
 
 function _buildSnapshotRangeIndexes(readContext, dates, options) {
