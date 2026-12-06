@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {gitBlob} from './prepare-gas9319-close-queue-release.mjs';
-import {prepareSkDualDividendReadReview} from './prepare-sk-dual-dividend-gas-review.mjs';
+import {gitBlob, prepareCloseQueueRelease, CANDIDATE_BLOB as CLOSE_9319_BLOB} from './prepare-gas9319-close-queue-release.mjs';
+import {prepareSkDualDividendReadReview, SK_REVIEW_GAS} from './prepare-sk-dual-dividend-gas-review.mjs';
 import {assertGasReleaseReady} from './deploy-gas.mjs';
 
 export const ACTION = 'diagnoseSkDualDividendReadReview';
@@ -58,8 +58,7 @@ function insert(base,before,after){
   assert.equal(base.split(before).length,2,'unique insertion anchor required');
   return base.replace(before,after);
 }
-export function prepareSkDualDividendOpsReview({base=prepareSkDualDividendReadReview().candidate}={}) {
-  assert.equal(gitBlob(base),BASE,'exact merged SK review artifact required');
+function composeOperatorRoute(base) {
   assert.ok(!base.includes(ACTION),'duplicate operator route');
   let candidate=insert(base,GET,GET+
     "\n  if (e && e.parameter && e.parameter.action === '"+ACTION+"') return _skDualDivReviewJson_({ok:false,error:'SK_DUAL_READ_REVIEW_POST_ONLY'});");
@@ -68,10 +67,31 @@ export function prepareSkDualDividendOpsReview({base=prepareSkDualDividendReadRe
     "  if (!_issue507GateInside_) {\n    if (params.action === 'getNhAuthStatusProxy'");
   assert.equal(candidate.split(POST).length,2,'unique POST route required');
   candidate=insert(candidate,'function runSkDualDividendReadReview() {','function _runSkDualDividendReadForOperator_() {');
-  candidate+='\n'+CLIENT;
-  assert.equal(gitBlob(candidate),OUT,'exact diagnostic review output required');
-  new vm.Script(candidate,{filename:'sk-dual-dividend-ops-review.gs'});
+  return candidate+'\n'+CLIENT;
+}
+
+function verify(candidate, expected, filename) {
+  assert.equal(gitBlob(candidate),expected,'exact diagnostic review output required');
+  new vm.Script(candidate,{filename});
   assert.throws(()=>assertGasReleaseReady(candidate),/GAS_RELEASE_(?:UNREVIEWED_VERSION|SOURCE_NOT_APPROVED)/);
+}
+
+export function prepareSkDualDividendOpsReview({base=prepareSkDualDividendReadReview().candidate}={}) {
+  assert.equal(gitBlob(base),BASE,'exact merged SK review artifact required');
+  const candidate=composeOperatorRoute(base);
+  verify(candidate,OUT,'sk-dual-dividend-ops-review.gs');
   return {candidate,manifest:Object.freeze({reviewOnly:true,baseBlob:BASE,candidateBlob:OUT,
     publishAuthorized:false,activationAuthorized:false,liveCalls:0,financialWrites:0})};
+}
+
+
+export const SK_DUAL_9319_OPS_REVIEW_BLOB = '437ef0e51f605b96aad9f2d79325522a3111498f';
+export function prepareSkDualDividend9319OpsReview({base=prepareCloseQueueRelease().candidate}={}) {
+  assert.equal(gitBlob(base),CLOSE_9319_BLOB,'exact approved 9.319 close-queue source required');
+  assert.ok(!base.includes('runSkDualDividendReadReview'),'duplicate diagnostic');
+  const candidate=composeOperatorRoute(base+'\n'+SK_REVIEW_GAS);
+  verify(candidate,SK_DUAL_9319_OPS_REVIEW_BLOB,'sk-dual-dividend-9319-ops-review.gs');
+  return {candidate,manifest:Object.freeze({kind:'SK_DUAL_DIVIDEND_9319_OPERATOR_REVIEW',reviewOnly:true,
+    baseBlob:CLOSE_9319_BLOB,candidateBlob:SK_DUAL_9319_OPS_REVIEW_BLOB,reviewVersion:'9.319',
+    productionSourceChanged:false,publishAuthorized:false,activationAuthorized:false,liveCalls:0,financialWrites:0})};
 }
