@@ -71,11 +71,15 @@ function handleDomesticDividendExact(codes, key) {
        ||['OK','NO_ROWS'].indexOf(stage.status)<0){qualified[c].status='DIVIDEND_SOURCE_UNVERIFIED';return;}
     var r=_qualifyDomesticDividendRows_(rows,x);
     qualified[c]={status:r.status,code:c,isin:x.isin};
-    if(r.status==='EXACT_MATCH')dividends[c]={securityCode:c,securityIsin:x.isin,
+    if(r.status==='EXACT_MATCH'){
+      dividends[c]={securityCode:c,securityIsin:x.isin,
       identityContract:'KRX_EXACT_V1',events:r.events,source:'PUBLIC_DATA',listedName:x.name,
       months:Array.from(new Set(r.events.map(function(e){return e.month;}))),
       freq:r.events.length>=10?'월배당':r.events.length>=4?'분기':r.events.length>=2?'반기':'연간',
       perShare:Number((r.events.reduce(function(s,e){return s+e.amount;},0)/r.events.length).toFixed(4))};
+      var proof=_issueDomesticDividendReceipt_(c,dividends[c],Date.now());
+      if(proof)dividends[c].identityReceipt=proof;
+    }
   });});
   return jsonOk({identityContract:'KRX_EXACT_V1',dividends:dividends,qualified:qualified});
 }
@@ -110,21 +114,74 @@ function _qualifyDomesticDividendRows_(rows, x) {
 }
 `;
 
+// GAS-only server receipt. The browser and scheduler may forward this
+// opaque evidence but do not receive the signing key. No state writes on read.
+export const gasReceiptFunctions=String.raw`
+function _domesticDividendReceiptInput_(code,x,expiresAt) {
+  return JSON.stringify(['KRX_EXACT_RECEIPT_V1',code,x.securityIsin,expiresAt,Number(x.perShare),
+    x.events.map(function(e){return [e.date,e.payDate||'',Number(e.amount)];})]);
+}
+function _domesticDividendReceiptKey_() {
+  var key=PropertiesService.getScriptProperties().getProperty('domestic_dividend_proof_key_v1') || '';
+  return /^[A-Za-z0-9_-]{43,128}$/.test(key)?key:'';
+}
+function _domesticDividendReceiptMac_(code,x,expiresAt,key) {
+  return Utilities.computeHmacSha256Signature(_domesticDividendReceiptInput_(code,x,expiresAt),key,Utilities.Charset.UTF_8)
+    .map(function(n){return ('0'+((n+256)%256).toString(16)).slice(-2);}).join('');
+}
+function _issueDomesticDividendReceipt_(code,x,now) {
+  var key=_domesticDividendReceiptKey_();
+  if(!key||!_isExactDomesticDividendRecord_(code,x))return null;
+  var expiresAt=now+1800000;
+  return {expiresAt:expiresAt,mac:_domesticDividendReceiptMac_(code,x,expiresAt,key)};
+}
+function _verifyDomesticDividendReceipt_(code,x,now) {
+  var r=x&&x.identityReceipt;
+  if(!_isExactDomesticDividendRecord_(code,x)||!r||!Number.isSafeInteger(r.expiresAt)||
+     r.expiresAt<=now||r.expiresAt-now>1800000||!/^[a-f0-9]{64}$/.test(String(r.mac||'')))return false;
+  var key=_domesticDividendReceiptKey_();
+  if(!key)return false;
+  var mac=_domesticDividendReceiptMac_(code,x,r.expiresAt,key), mismatch=0;
+  for(var i=0;i<mac.length;i++)mismatch|=mac.charCodeAt(i)^r.mac.charCodeAt(i);
+  return mismatch===0;
+}
+function _domesticDividendChangesStoredFacts_(old,x) {
+  if(!old||String(old.source||'').toUpperCase()!=='PUBLIC_DATA'||!Array.isArray(old.events))return false;
+  if(old.securityIsin&&old.securityIsin!==x.securityIsin)return true;
+  var incoming={};
+  x.events.forEach(function(e){incoming[e.date]=e;});
+  return old.events.some(function(e){
+    var d=_exactDomesticDividendIso_(e&&e.date), v=Number(e&&e.amount);
+    if(!d||d<'2026-01-01'||!Number.isFinite(v)||v<=0)return false;
+    var a=incoming[d], p=String(e.payDate||'');
+    return !a||Number(a.amount)!==v||Boolean(p&&a.payDate!==p);
+  });
+}
+`;
+
 // This guard is rendered verbatim on both automatic consumers, and is also the GAS save admission rule.
 export const candidateGuard = String.raw`
+function _exactDomesticDividendIso_(value) {
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return '';
+  var d=new Date(value+'T00:00:00.000Z');
+  return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value?value:'';
+}
 function _isExactDomesticDividendRecord_(code, value) {
   var target=String(code||'').trim().toUpperCase();
   if(!/^(?=[A-Z0-9]*[0-9])[A-Z0-9]{6}$/.test(target)
      || !value || value.identityContract!=='KRX_EXACT_V1'||value.source!=='PUBLIC_DATA'
      ||target!==value.securityCode||!/^KR[A-Z0-9]{9}[0-9]$/.test(String(value.securityIsin||''))
-     ||!Number.isFinite(Number(value.perShare))||Number(value.perShare)<=0
+     ||!Number.isFinite(value.perShare)||value.perShare<=0
      ||!Array.isArray(value.events)||!value.events.length) return false;
   var unique={}; var sum=0;
   var valid=value.events.every(function(e){
-     var d=String(e&&e.date||''),p=String(e&&e.payDate||''), amount=Number(e&&e.amount);
-     if(!e||e.source!=='PUBLIC_DATA'||e.securityCode!==target||e.securityIsin!==value.securityIsin
-       || !/^\d{4}-\d{2}-\d{2}$/.test(d)||d<'2026-01-01'||unique[d]||!Number.isFinite(amount)||amount<=0
-       ||p&&(!/^\d{4}-\d{2}-\d{2}$/.test(p)||p<d))return false;
+     if(!e||Object.keys(e).some(function(k) {
+       return ['date','payDate','month','amount','securityCode','securityIsin','source'].indexOf(k)<0;
+     }))return false;
+     var d=e.date,p=e.payDate,amount=e.amount;
+     if(typeof p!=='string'||e.month!==undefined&&e.month!==Number(String(p||d||'').slice(5,7))||e.source!=='PUBLIC_DATA'||e.securityCode!==target||e.securityIsin!==value.securityIsin
+       || !_exactDomesticDividendIso_(d)||d<'2026-01-01'||unique[d]||!Number.isFinite(amount)||amount<=0
+       ||p&&(!_exactDomesticDividendIso_(p)||p<d))return false;
      unique[d]=true;sum+=amount;return true;
   });
   return valid && Math.abs(Number(value.perShare)-Number((sum/value.events.length).toFixed(4)))<1e-9;
