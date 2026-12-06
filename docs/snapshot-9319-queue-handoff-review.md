@@ -1,0 +1,15 @@
+# GAS 9.319 snapshot queue handoff — review only
+
+Base and rollback are the immutable 9.319 candidate (`bb3034c4689379bb8c035fe8287e8de76fe6a829`). This pull request builds and checks a proposed worker update offline. It does not publish a script, assign a production release number, alter the runtime manifest, change trigger schedules, or authorize activation. It does not stack the experimental 9.321 NAV, FX, or dividend paths on this change.
+
+- The two narrow date columns use invocation-local reads of up to 2,000 rows. Each pass still saves the identical legacy checkpoint after each 500-row logical digest step. No persisted plan change, queue reset, Property migration, or copying one pass's read into the other. 9.319 and this proposal can resume each other's work in either pass.
+- Applies date-level reuse and time checks only from the existing snapshot worker. A missing Snapshot tab cannot clear a pending start. Unverified deferral cannot move the cursor; an unconfirmed final cursor deletion cannot report completion. Same-date write fences, backup signature checks and post-write readback remain. The rollback fixture keeps the completed write and copy: it does not reverse already verified financial data.
+- Only the existing worker and its snapshot helpers change in the generated source; close, trade and NAV entry points are unchanged. The builder is not connected to a publisher and neither a production script nor an Actions deployment configuration is edited.
+
+## Before considering a deployment
+
+1. Confirm the actual scheduled trigger's source/handler and rollback artifact and the current target. A web deployment version is not by itself proof of what an installed clock trigger executes. Confirm the effective settings, active writers, current cursor/deferred state and date-scan compatibility in a bounded read-only preflight. The existing 9.321 empty-queue check is not authority to erase or reset queue state.
+2. Record date-scoped backup and original evidence that can be verified separately. Block on an active/reconciling writer, an unknown cursor, missing or changed source evidence, or insufficient runtime budget. The existing ScriptLock alone does not rule out concurrent manual/API writes; establish how they are excluded for the first real run. Confirm a rollback switches source back without force-resetting Properties or deleting date backups.
+3. Obtain separate production approval. Observe the first normal scheduled cycle, no forced write or backlog migration. Require evidence of date/cursor progress, no duplicated writes, copy/readback confirmation if a write actually occurs, and no new timeouts. If still in doubt, retain queue and backup and stop escalation. Real trigger compatibility, independent backup protection and elapsed times are not proven by the fixture.
+
+Checks: `node scripts/check-snapshot-ordered-scan-review.mjs` and `node scripts/check-snapshot-batch-scan-resume.mjs`. They exercise the exact candidate bytes on isolated adapters (no external services); the earlier hosted #1576 timings are for different bytes and are not release timing evidence.

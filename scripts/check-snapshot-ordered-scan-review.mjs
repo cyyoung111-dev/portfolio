@@ -1,5 +1,6 @@
 // Evaluates the exact composed native path against in-memory Google service adapters.
 import vm from 'node:vm';
+import {prepareSnapshot9319QueueHandoff} from './prepare-snapshot-9319-queue-handoff.mjs';
 import fs from 'node:fs';
 import test from 'node:test';
 import {compose,blob,BASE} from './compose-snapshot-budget-review.mjs';
@@ -22,10 +23,12 @@ function rig(code,{mode='',days=240,pilot=false}={}) {
         if((loseCursor||mode==='lostCursor')&&k==='trade_snapshot_rebuild_pending_v1'||mode==='lostReceipt'&&k==='trade_snapshot_match_recheck_review_v1')return this;
         if(loseAdvanceReceipt&&k==='trade_snapshot_match_recheck_review_v1'&&JSON.parse(v).after)return this;
         if(loseRegistryCompletion&&k==='snapshot_backup_last_status'&&JSON.parse(v).status==='COMPLETED')throw Error('registry completion interrupted');
+        if(mode==='lostDeferred'&&k==='trade_snapshot_rebuild_deferred_v1')return this;
         props.set(k,v);
         if(loseCursorReply&&k==='trade_snapshot_rebuild_pending_v1')throw Error('cursor reply lost after commit');
         return this;
       },deleteProperty(k){if(loseReceiptRemoval&&k==='trade_snapshot_match_recheck_review_v1')return this;
+        if(mode==='lostClear'&&k==='trade_snapshot_rebuild_pending_v1')return this;
         props.delete(k);return this;}
     })},
     LockService:{getScriptLock:()=>({
@@ -112,6 +115,8 @@ function rig(code,{mode='',days=240,pilot=false}={}) {
     props.set(c.SNAPSHOT_MATCH_PILOT_KEY_,stringify({mode:'SINGLE_DATE_EXISTING_CLOCK',startsAt:t-1000,expiresAt:t+120000,
       from:d2,workbookId:book.getId(),triggerId:event.triggerUid}));
   }
+  if(mode==='missingTab')tabs.delete(SNAP);
+  if(mode==='lostDeferred')c._assessTradeSnapshotWorkerDate_=()=>({state:'DEFERRED'});
   const calc=c._buildSnapshotRowsFromTradeAndPriceHistory;
   c._buildSnapshotRowsFromTradeAndPriceHistory=(...args)=>{calculations++;return calc(...args);};
   const read=c._buildSnapshotRangeReadContext;
@@ -140,9 +145,10 @@ function rig(code,{mode='',days=240,pilot=false}={}) {
   const repeated=c._collectDailySnapshotDates;
   c._collectDailySnapshotDates=(...a)=>{rediscoveries++;return repeated(...a);};
   let r;mutating=true; try{r=JSON.parse(stringify(c.runPendingTradeSnapshotRebuild(event)));}finally{mutating=false;}
-  let original=book.getSheetByName(SNAP).snapshot();
+  let original=book.getSheetByName(SNAP)?.snapshot();
   const status=()=>JSON.parse(props.get('snapshot_backup_last_status')??'null');
   return {r,status,events,held,original,intended,snapshots,book,calculations,proofs,datesWritten,rediscoveries,
+    loadSource(src){vm.runInContext(src,c);Object.assign(c,{_issue507GateInside_:true,getss:()=>book,today:()=> '2026-12-05'});},
     getRawCursor:()=>props.get(KEY)||null, getDeferred:()=>c._readTradeSnapshotDeferredState_(),
     receipt:()=>props.get('trade_snapshot_match_recheck_review_v1')??null,
     discardCursorWrite(){loseCursor=true;}, discardReceiptRemoval(){loseReceiptRemoval=true;},
@@ -261,4 +267,44 @@ test('the batch optimization leaves the existing write and backup guards byte-fo
  assert.equal(manifest.reviewOnly,true);
  assert.equal(manifest.productionDeploymentAuthorized,false);
  console.log('COMBINED_REVIEW_BLOB',manifest.candidateGitBlob);
+});
+
+const handoff=prepareSnapshot9319QueueHandoff({base});
+test('handoff cannot claim deployment and changes only snapshot worker/helpers',()=>{
+ assert.equal(handoff.manifest.rollbackGitBlob,BASE);
+ assert.equal(handoff.manifest.deploymentAuthorized,false);
+ const funcs=s=>Object.fromEntries([...s.matchAll(/^function (\w+)\(/gm)].map(m=>[m[1],s.slice(m.index,s.indexOf('\n}',m.index)+2)]));
+ const before=funcs(base),after=funcs(handoff.candidate);
+ assert.deepEqual(Object.keys(after).filter(k=>after[k]!==before[k]).sort(),[
+  '_assessTradeSnapshotWorkerDate_','_buildSnapshotRangeReadContext','_collectTradeSnapshotWorkerDates_','_rebuildDailySnapshotsLocked',
+  '_snapshotBudgetReviewImage_','_snapshotBudgetReviewTarget_','_snapshotBudgetReviewTyped_','runPendingTradeSnapshotRebuild','writeSnapshotRows'
+ ].sort());
+ assert.equal(Object.keys(before).filter(k=>!(k in after)).length,0);
+});
+test('handoff preserves pending work when the Snapshot tab cannot be verified',()=>{
+ const r=rig(handoff.candidate,{mode:'missingTab',days:30});
+ assert.equal(r.r.status,'PENDING');assert.equal(r.readCursor(),d2);assert.equal(events(r,'targetWrite').length,0);
+});
+test('handoff does not advance when deferral cannot be read back',()=>{
+ const r=rig(handoff.candidate,{mode:'lostDeferred',days:30});
+ assert.equal(r.r.status,'PENDING');assert.equal(r.readCursor(),d2);
+ assert.deepEqual(Array.from(r.getDeferred().dates),[]);assert.equal(events(r,'targetWrite').length,0);
+});
+test('handoff does not report completion when pending deletion was not persisted',()=>{
+ const r=rig(handoff.candidate,{mode:'lostClear',days:30});
+ assert.equal(r.r.status,'PENDING');assert.equal(r.readCursor(),d3);
+});
+test('lost cursor after one verified write: rollback sees the same pending date and never double-writes',()=>{
+ const r=rig(handoff.candidate,{mode:'lostCursor',days:30});
+ assert.equal(r.r.status,'PENDING');assert.equal(r.readCursor(),d2);assert.equal(events(r,'targetWrite').length,1);
+ const backup=events(r,'createBackup')[0][1], originalBackup=r.book.getSheetByName(backup).snapshot();
+ r.loadSource(base);
+ assert.equal(r.runAgain().status,'COMPLETED');
+ assert.equal(events(r,'targetWrite').length,1);
+ assert.deepEqual(r.book.getSheetByName(backup).snapshot(),originalBackup);
+});
+test('handoff processes a large real-shape mismatch once through the native fixture path',()=>{
+ const r=rig(handoff.candidate,{days:240});
+ assert.equal(r.r.status,'COMPLETED');assert.equal(r.datesWritten,1);assert.equal(r.rediscoveries,0);
+ assert.deepEqual(r.original,r.intended);assert.equal(events(r,'deleteBackup').length,0);
 });

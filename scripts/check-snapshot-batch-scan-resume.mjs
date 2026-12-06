@@ -1,3 +1,4 @@
+import {prepareSnapshot9319QueueHandoff} from './prepare-snapshot-9319-queue-handoff.mjs';
 import {prepareSnapshotOrderedScanReview,scanner,INITIAL_SCAN_ORIGINAL_SHA,INITIAL_SCAN_BATCHED_SHA} from './prepare-snapshot-ordered-scan-review.mjs';import test from 'node:test';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';
 const review=prepareSnapshotOrderedScanReview();
 const baseline=scanner(review.budget).text, candidate=scanner(review.candidate).text;
@@ -59,3 +60,38 @@ test('old implementation never advances on mixed reading after rollback',()=>{
  const f=make();f.run(candidate,2);assert.equal(f.run(baseline).complete,false);
 });
 test('expired budget does not start a Sheets read',()=>{const f=make();assert.equal(f.run(candidate,0).complete,false);assert.equal(f.reads.length,0);});
+
+const handoff=scanner(prepareSnapshot9319QueueHandoff().candidate).text;
+test('handoff reads wide but retains both 500-row digest passes and identical date prefix',()=>{
+ const old=make(), next=make();
+ assert.deepEqual(next.run(handoff),old.run(baseline));
+ for(const tab of ['p','s']){
+   assert.equal(old.reads.filter(r=>r[0]===tab).length,32);
+   assert.equal(next.reads.filter(r=>r[0]===tab).length,8);
+   assert.equal(next.reads.filter(r=>r[0]===tab&&r[1]===2).length,2);
+ }
+ assert.deepEqual(old.reads.filter(r=>!['p','s'].includes(r[0])),next.reads.filter(r=>!['p','s'].includes(r[0])));
+});
+for(const [oldBudget,newBudget,pass] of [[1,1,0],[37,13,1]]){
+ test('upgrade and rollback resume and produce identical bytes in pass '+pass,()=>{
+   const old=make(), next=make(), expected=make().run(baseline);
+   assert.equal(old.run(baseline,oldBudget).complete,false);
+   assert.equal(next.run(handoff,newBudget).complete,false);
+   assert.equal(next.snapshot().pass,pass);
+   assert.equal(next.snapshot().row,502);
+   assert.deepEqual(next.snapshot(),old.snapshot());
+   assert.deepEqual(old.run(handoff),expected);
+   assert.deepEqual(next.run(baseline),expected);
+   assert.equal(old.snapshot(),null);assert.equal(next.snapshot(),null);
+ });
+}
+test('rollback-compatible batch still rejects a same-shape mutation on the second pass',()=>{
+ const q=make({change:true});assert.equal(q.run(handoff).complete,false);assert.equal(q.snapshot(),null);
+});
+test('rollback-compatible batch rejects truncated physical reads before any checkpoint advances',()=>{
+ const q=make({missing:true});assert.throws(()=>q.run(handoff),/READ_INCOMPLETE/);assert.equal(q.snapshot(),null);
+});
+test('unsupported fixture-format checkpoint fails closed without erasing its evidence',()=>{
+ const q=make();q.run(candidate,1);const before=q.snapshot();
+ assert.throws(()=>q.run(handoff),/STATE_INVALID/);assert.deepEqual(q.snapshot(),before);
+});
