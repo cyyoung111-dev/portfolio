@@ -1,11 +1,16 @@
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { TRADE_V2_GAS_RECEIPTS as v2 } from './trade-v2-gas-receipts.mjs';
-const gas=fs.readFileSync('src/gas/apps_script.gs','utf8');
+import {prepareCloseQueueRelease} from './prepare-gas9319-close-queue-release.mjs';
+import {composePcReceiptPartialReasonReview} from './compose-pc-receipt-partial-reason-review.mjs';
+const base=prepareCloseQueueRelease().candidate;
+const gas=composePcReceiptPartialReasonReview(base);
+assert.throws(()=>composePcReceiptPartialReasonReview(base+' '), /unexpected 9.319/);
 const extract=(s,a,b)=>{const x=s.indexOf(a),y=s.indexOf(b,x+1);assert(x>=0&&y>x);return s.slice(x,y)};
 const legacy=s=>extract(s,'function _portfolioSyncFollowupRecovered_','function handlePortfolioSyncWithReceipt(');
 const newer=s=>extract(s,'function _tradeV2ReceiptState_','function handleTradeSyncV2WithReceipt_');
+const redact=s=>s.replace(legacy(s),'').replace(newer(s),'');
+assert.equal(redact(gas),redact(base),'all code outside existing read handlers and state checks, including writers and dispatch, must be byte-identical');
 const val=fs.readFileSync('src/web/views/views_history.js','utf8');
 const fixture=(source,kind,opts={})=>{
   const secret='ONLY_SYNTHETIC';
@@ -43,11 +48,13 @@ const cases=[
  [{noRecord:true},'NOT_FOUND'],[{record:{requestHash:'other'}},'CONFLICT']
 ];
 for(const kind of ['syncTrades','syncTradesV2']){
- const now=legacy(gas)+newer(v2);
+ const now=legacy(gas)+newer(gas);
+ const before=legacy(base)+newer(base);
  for(const [fixtureOpts,state,reason] of [...cases,...(kind==='syncTrades'?
   [[{broken:true},'PARTIAL','FOLLOWUP_CHECK_UNAVAILABLE']]:
   [[{broken:true},'UNKNOWN'],[{record:{state:'SOURCE_VERIFIED',proofFingerprint:'old'}},'PARTIAL','COMPLETION_FINGERPRINT_UNVERIFIED']])]){
    const cur=fixture(now,kind,fixtureOpts); const orig=cur({});
+   assert.deepEqual(orig,fixture(before,kind,fixtureOpts)({}),'unchanged 9.319 response without opt-in');
    assert.equal(orig.receiptState,state); assert(!Object.hasOwn(orig,'partialReason'));
    const diag=cur({includePartialReason:'1'});
    assert.equal(diag.receiptState,state);assert.equal(diag.partialReason,reason);

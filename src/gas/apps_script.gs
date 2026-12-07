@@ -10568,47 +10568,34 @@ function _recordPortfolioSyncSnapshotCompletion_(ss) {
     return true;
   } catch(ignore) {Logger.log('복구 저장 재계산 완료 근거 기록 실패');return false;}
 }
-function _portfolioSyncFollowupRecovered_(record, diagnostic) {
+function _portfolioSyncFollowupRecovered_(record) {
   if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_portfolioSyncFollowupRecovered_', _portfolioSyncFollowupRecovered_, this, arguments);
-  function missing(code) { if(diagnostic)diagnostic.code=code;return false; }
   try {
     var props=PropertiesService.getScriptProperties();
     var raw=props.getProperty(PORTFOLIO_SYNC_SNAPSHOT_COMPLETION_KEY),proof=raw?JSON.parse(raw):null;
-    if (!proof) return missing('COMPLETION_PROOF_MISSING');
-    if (!(Date.parse(proof.at)>Date.parse(record.at)) || proof.sourceId!==getss().getId())
-      return missing('COMPLETION_PROOF_NOT_CURRENT');
+    if (!proof || !(Date.parse(proof.at)>Date.parse(record.at)) || proof.sourceId!==getss().getId()) return false;
     var fingerprint=props.getProperty(TRADE_LEDGER_FINGERPRINT_KEY);
-    if (!fingerprint || fingerprint!==proof.fingerprint || fingerprint!==_tradeLedgerContentFingerprint_(getss()))
-      return missing('COMPLETION_FINGERPRINT_UNVERIFIED');
+    if (!fingerprint || fingerprint!==proof.fingerprint || fingerprint!==_tradeLedgerContentFingerprint_(getss())) return false;
     var deferred=_readTradeSnapshotDeferredState_().dates;
     var from=String(record.affectedFrom||''),to=String(record.affectedTo||'');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from>to)
-      return deferred.length===0 || missing('SNAPSHOT_DATES_DEFERRED');
-    return !deferred.some(function(date){return date>=from && date<=to;}) || missing('SNAPSHOT_DATES_DEFERRED');
-  } catch(ignore) {return missing('FOLLOWUP_CHECK_UNAVAILABLE');}
+      return deferred.length===0;
+    return !deferred.some(function(date){return date>=from && date<=to;});
+  } catch(ignore) {return false;}
 }
 
-function _portfolioSyncReceiptState_(input, record, diagnostic) {
+function _portfolioSyncReceiptState_(input, record) {
   if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_portfolioSyncReceiptState_', _portfolioSyncReceiptState_, this, arguments);
   if (!record) return 'NOT_FOUND';
   if (record.requestHash !== input.requestHash || record.kind !== input.kind || record.id !== input.id
       || record.sourceId !== getss().getId()) return 'CONFLICT';
   if (record.state !== 'COMPLETE' && !(record.state==='PARTIAL' && input.kind==='syncTrades')) return 'UNKNOWN';
-  if (input.kind === 'syncTrades') {
-    if (_tradeLedgerWriteUnverified_()) {
-      if(diagnostic)diagnostic.code='LEDGER_WRITE_UNVERIFIED';
-      return 'PARTIAL';
-    }
-    if (PropertiesService.getScriptProperties().getProperty(TRADE_SNAPSHOT_REBUILD_PENDING_KEY)) {
-      if(diagnostic)diagnostic.code='SNAPSHOT_REBUILD_PENDING';
-      return 'PARTIAL';
-    }
-  }
+  if (input.kind === 'syncTrades' && (_tradeLedgerWriteUnverified_() || PropertiesService.getScriptProperties().getProperty(TRADE_SNAPSHOT_REBUILD_PENDING_KEY))) return 'PARTIAL';
   var response = JSON.parse((input.kind === 'syncTrades' ? handleGetTrades() : handleGetHoldings()).getContent());
   var rows = input.kind === 'syncTrades' ? response.trades : response.holdings;
   if (response.status !== 'ok' || !Array.isArray(rows)) return 'UNKNOWN';
   if (_portfolioSyncDigest_(_portfolioSyncCanonical_(input.kind, rows)) !== record.contentHash) return 'CHANGED';
-  if (record.state==='PARTIAL' && !_portfolioSyncFollowupRecovered_(record,diagnostic)) return 'PARTIAL';
+  if (record.state==='PARTIAL' && !_portfolioSyncFollowupRecovered_(record)) return 'PARTIAL';
   return 'COMPLETE';
 }
 function handleGetPortfolioSyncReceipt(params) {
@@ -10619,11 +10606,7 @@ function handleGetPortfolioSyncReceipt(params) {
     locked=true;
     var input=_portfolioSyncReceiptInput_(params.kind,params.operationId,params.data||'[]',params.rebuildFrom,params.explicitEmpty);
     var raw=PropertiesService.getScriptProperties().getProperty(input.key);
-    var diagnostic=params.includePartialReason==='1'?{}:null;
-    var state=_portfolioSyncReceiptState_(input,raw?JSON.parse(raw):null,diagnostic);
-    var response={operationId:input.id,kind:input.kind,receiptState:state};
-    if(state==='PARTIAL'&&diagnostic&&diagnostic.code)response.partialReason=diagnostic.code;
-    return jsonOk(response);
+    return jsonOk({operationId:input.id,kind:input.kind,receiptState:_portfolioSyncReceiptState_(input,raw?JSON.parse(raw):null)});
   } catch(err) { return jsonError('저장 완료 기록 확인 불가',{errorCode:'SYNC_RECEIPT_UNAVAILABLE'}); }
   finally { if(locked)lock.releaseLock(); }
 }
