@@ -367,8 +367,13 @@ export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,front
     auditTiming.push({stage,dateCount:wanted.length,wallMs,gas:snapshotGasTiming(response.performance)});
     return batch;
   };
-  for(let i=0;i<dates.length;i+=CHUNK){
-    const wanted=dates.slice(i,i+CHUNK);
+  // The strict range handler binds one shared source image and independently
+  // rereads it after calculation. A bounded frontier does not need to repeat
+  // that pair for two six-day calls. Preserve the independent anchor below
+  // and the legacy chunk size for every non-frontier request.
+  const batchSize=frontierDates ? FRONTIER_MAX_DAYS : CHUNK;
+  for(let i=0;i<dates.length;i+=batchSize){
+    const wanted=dates.slice(i,i+batchSize);
     batches.push(await inspect(wanted,i===0?'FIRST_BATCH':'ADDITIONAL_BATCH'));
   }
   // An independent complete digest re-read, not merely a cached version token.
@@ -672,8 +677,9 @@ export async function selfTest(){
   };
   const goodSim=sim(), front=await goodSim.execute();
   assert.equal(front.scope,'OBSERVED_QUEUE_PREFIX');
-  assert.equal(front.checkedDates,12);assert.deepEqual(goodSim.ranges.map(r=>r.length),[6,6,1]);
-  assert.deepEqual(goodSim.ranges[2],[date]);
+  assert.equal(front.checkedDates,12);assert.deepEqual(goodSim.ranges.map(r=>r.length),[12,1]);
+  assert.deepEqual(goodSim.ranges[1],[date]);
+  assert.equal(goodSim.calls.length,5);
   assert.equal(front.frontierPlan.matchingPrefixDates.length,12);
   assert.equal(front.frontierPlan.firstBlocker,null);assert.equal(front.writeAllowed,false);
   assert.equal(front.frontierPlan.automaticAdvanceAllowed,false);
@@ -686,6 +692,14 @@ export async function selfTest(){
    assert.deepEqual(check.frontierPlan.firstBlocker,{date:'2026-01-14',reason});
    assert.equal(check.checkedDates,12);assert.equal(check.frontierPlan.queueWrites,0);
   }
+  const legacyExplicit=sim({input:{frontier:undefined,selectedDates:goodSim.ranges[0]}});
+  const legacyExplicitResult=await legacyExplicit.execute();
+  assert.deepEqual(legacyExplicit.ranges.map(r=>r.length),[6,6,1]);
+  assert.equal(legacyExplicitResult.checkedDates,12);
+  assert.equal(legacyExplicitResult.writeAllowed,false);
+  const oneDay=sim({input:{frontier:{expectedFrom:date,days:1}}});
+  await oneDay.execute();
+  assert.deepEqual(oneDay.ranges,[[date],[date]],'even a one-day frontier still requires an independent anchor reread');
   // Real response shape, synthetic rows only. Exact-date mode must not change.
   const navRow=[date,'F00001','SIMULATED_ONLY',1,10,10,12,12,2,20,'FUND_NAV_CARRY@2026-01-09',''];
   const krxRow=[date,'12345A','SIMULATED_ONLY',1,10,10,12,12,2,20,'KRX_CARRY@2026-01-09',''];
@@ -720,10 +734,11 @@ export async function selfTest(){
    [{initialFrom:'2026-01-13'},/FRONTIER_CHANGED/,2],
    [{gasVersion:'9.320'},/FRONTIER_VERSION/,2],
    [{driftAt:2},/SOURCE_CHANGED/,4],
-   [{driftAt:3},/SOURCE_CHANGED/,5],
+   [{shortAt:2},/STRICT_REQUIRED/,4],
    [{shortAt:1},/STRICT_REQUIRED/,3],
+   [{throwAt:1},/DRYRUN_NETWORK/,3],
    [{throwAt:2},/DRYRUN_NETWORK/,4],
-   [{finalFrom:'2026-01-13'},/QUEUE_CHANGED/,6],
+   [{finalFrom:'2026-01-13'},/QUEUE_CHANGED/,5],
    [{input:{frontier:{expectedFrom:'2026-02-30',days:1}}},/FRONTIER_SCOPE/,0],
    [{input:{frontier:{expectedFrom:'2026-01-12',days:13}}},/FRONTIER_SCOPE/,0],
    [{input:{frontier:{expectedFrom:'2026-12-05',days:2}}},/FRONTIER_SCOPE/,0],
@@ -733,7 +748,7 @@ export async function selfTest(){
    await assert.rejects(()=>run.execute(),reason);
    assert.equal(run.calls.length,maxCalls);
   }
-  console.log('Issue #507 recovery dry-run STRICT READ ONLY contract: PASS; frontier fixtures: 16; carry fixtures: 15 (no live calls).');
+  console.log('Issue #507 recovery dry-run STRICT READ ONLY contract: PASS; 12+1 bounded frontier, exact-date 6+6+1 compatibility, 15 carry cases (no live calls).');
 }
 if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){
   try {

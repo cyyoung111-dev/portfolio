@@ -18,9 +18,14 @@ exact approved 9.319 frontier at the start. If it has moved, stop without
 reading any Snapshot date. Use the actual calendar, not only KRX weekdays:
 weekend Snapshot rows can exist, and uncertain rows are never skipped.
 
-There are at most two six-date requests plus one independent re-read of the
-first date. The source digest/revision and observed queue must agree across
-the read. Classify the consecutive match up to the first duplicate, empty
+The bounded frontier uses one request for all 1–12 dates plus one independent
+re-read of the first date. Non-frontier/explicit-date mode keeps its existing
+six-date requests. The strict range handler reads the source independently at
+the start and after calculation; the separate anchor remains required, even for
+a one-day frontier. The source digest/revision and observed queue must agree
+across both requests. A timeout or partial result is a blocked observation,
+not a fallback retry or evidence of a match. The isolated candidate proves
+the request contract, not the live duration of a 12-date request. Classify the consecutive match up to the first duplicate, empty
 date, source/valuation gap, unverified source, or mismatch. Later valid
 dates never jump a blocker. Emit bounded dates and reasons only. The existing
 server reader and light gate bookkeeping are unchanged; no new privileged
