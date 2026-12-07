@@ -1005,7 +1005,7 @@ async function diagnosePortfolioReceiptsReadOnly() {
       // GAS getPortfolioSyncReceipt is a READ-ONLY receipt inquiry although
       // the authenticated transport uses POST. Do not invoke a sync action.
       const response = await requestGsheetFormJson('getPortfolioSyncReceipt', {
-        ...(record.params || {}), kind:record.action, operationId:record.id
+        ...(record.params || {}), kind:record.action, operationId:record.id, includePartialReason:'1'
       }, {targetUrl:target, generation, timeoutMs:15000, retry:0, preserveError:true});
       if (typeof isGsheetConnectionCurrent === 'function'
           && !isGsheetConnectionCurrent(target, generation)) return;
@@ -1035,7 +1035,19 @@ async function diagnosePortfolioReceiptsReadOnly() {
         status.textContent = '연결이 변경되어 조회를 중단했습니다.';
         return;
       }
-      result.push(actionLabel + ': ' + statusLabel + (partialDetail ? ' (' + partialDetail + ')' : ''));
+      const reasons = {
+        LEDGER_WRITE_UNVERIFIED:'서버 원장 저장 검증 대기',
+        SNAPSHOT_REBUILD_PENDING:'스냅샷 재계산 대기',
+        SNAPSHOT_DATES_DEFERRED:'재계산 보류 날짜 있음',
+        COMPLETION_PROOF_MISSING:'재계산 완료 기록 미확인',
+        COMPLETION_PROOF_NOT_CURRENT:'현재 저장 요청에 해당하는 완료 기록 미확인',
+        COMPLETION_FINGERPRINT_UNVERIFIED:'완료 기록과 현재 원장 일치 미확인',
+        FOLLOWUP_CHECK_UNAVAILABLE:'서버 후속 상태 확인 불가'
+      };
+      const reason = state === 'PARTIAL' && identityOk && Object.hasOwn(reasons,response?.partialReason)
+        ? reasons[response.partialReason] : '';
+      result.push(actionLabel + ': ' + statusLabel
+        + (reason ? ' · ' + reason : '') + (partialDetail ? ' (' + partialDetail + ')' : ''));
     } catch (_) {
       result.push((record.action === 'syncHoldings' ? '보유자료 저장' : '거래원장 저장') + ': 서버 조회 오류');
     }

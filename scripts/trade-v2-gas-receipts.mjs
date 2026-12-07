@@ -58,14 +58,15 @@ function _tradeV2CheckpointVerified_(meta,ss,from,to) {
   props.setProperty(key,JSON.stringify(record));
   return record;
 }
-function _tradeV2ReceiptState_(input,record,ss) {
+function _tradeV2ReceiptState_(input,record,ss,diagnostic) {
+  function partial(code){if(diagnostic)diagnostic.code=code;return 'PARTIAL';}
   if(!record)return 'NOT_FOUND';
   if(record.id!==input.id||record.kind!=='syncTradesV2'||
      record.sourceId!==ss.getId()||record.requestHash!==input.requestHash)
     return 'CONFLICT';
   if(record.state==='FAILED')return 'FAILED';
-  if(_tradeLedgerWriteUnverified_()||_readPendingTradeSnapshotRebuild())
-    return 'PARTIAL';
+  if(_tradeLedgerWriteUnverified_())return partial('LEDGER_WRITE_UNVERIFIED');
+  if(_readPendingTradeSnapshotRebuild())return partial('SNAPSHOT_REBUILD_PENDING');
   // Snapshot workers can defer an unresolved date and clear the pending
   // marker. No receipt may attest COMPLETE while its affected range is
   // deferred. A crash before affectedFrom/To were recorded is conservative:
@@ -76,9 +77,9 @@ function _tradeV2ReceiptState_(input,record,ss) {
   var from=String(record.affectedFrom||''),to=String(record.affectedTo||'');
   if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(from)||
      !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(to)||from>to){
-    if(deferred.length)return 'PARTIAL';
+    if(deferred.length)return partial('SNAPSHOT_DATES_DEFERRED');
   }else if(deferred.some(function(day){return day>=from&&day<=to;})){
-    return 'PARTIAL';
+    return partial('SNAPSHOT_DATES_DEFERRED');
   }
   var read=JSON.parse(handleGetTrades(ss).getContent());
   if(read.status!=='ok'||read.tradeLedgerProtocolVersion!==2)
@@ -94,13 +95,13 @@ function _tradeV2ReceiptState_(input,record,ss) {
     var props=PropertiesService.getScriptProperties();
     var fp=props.getProperty(TRADE_LEDGER_FINGERPRINT_KEY);
     return fp&&fp===record.proofFingerprint &&
-      fp===_tradeLedgerContentFingerprint_(ss)?'COMPLETE':'PARTIAL';
+      fp===_tradeLedgerContentFingerprint_(ss)?'COMPLETE':partial('COMPLETION_FINGERPRINT_UNVERIFIED');
   }
   // STARTED and PARTIAL must NOT auto-upgrade on a matching ledger hash.
   // Require a newer, writer-fingerprint-bound Snapshot worker completion
   // proof. The same v1 proof already verifies date ranges and deferred dates.
   if(record.state==='STARTED'||record.state==='PARTIAL')
-    return _portfolioSyncFollowupRecovered_(record)?'COMPLETE':'PARTIAL';
+    return _portfolioSyncFollowupRecovered_(record,diagnostic)?'COMPLETE':'PARTIAL';
   return 'UNKNOWN';
 }
 function handleTradeV2ReceiptReadOnly_(params) {
@@ -110,9 +111,12 @@ function handleTradeV2ReceiptReadOnly_(params) {
     locked=true;
     var input=_tradeV2ReceiptInput_(params),ss=getss(),props=PropertiesService.getScriptProperties();
     var raw=props.getProperty(input.key),record=raw?JSON.parse(raw):null;
-    return jsonOk({operationId:input.id,kind:input.kind,
-      tradeLedgerProtocolVersion:2,tradeFxMetadataVersion:1,
-      receiptState:_tradeV2ReceiptState_(input,record,ss)});
+    var diagnostic=params.includePartialReason==='1'?{}:null;
+    var state=_tradeV2ReceiptState_(input,record,ss,diagnostic);
+    var response={operationId:input.id,kind:input.kind,
+      tradeLedgerProtocolVersion:2,tradeFxMetadataVersion:1,receiptState:state};
+    if(state==='PARTIAL'&&diagnostic&&diagnostic.code)response.partialReason=diagnostic.code;
+    return jsonOk(response);
   }catch(err){return jsonError('거래 v2 저장 영수증 조회 실패',{errorCode:'TRADE_V2_RECEIPT_UNAVAILABLE'});}
   finally{if(locked)lock.releaseLock();}
 }
