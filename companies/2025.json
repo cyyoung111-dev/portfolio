@@ -3,9 +3,9 @@
   "classification": "CANDIDATE_ONLY",
   "source": "https://kind.krx.co.kr/valueup/dividend.do?method=valueupHighDividendMain",
   "businessYear": 2025,
-  "retrievedAt": "2026-11-30T17:00:46.821988+09:00",
+  "retrievedAt": "2026-12-07T16:54:56.284889+09:00",
   "sourceSha256": "b31a41713be60a188d3a972938205fcf5e035fcd3fd4a4994e03c1c3455d009d",
-  "masterSha256": "21b0d82d139829fe1f72a471249e363be835c4036c9db00eb052834b1b941e98",
+  "masterSha256": "c700fa20eaafcecba60366c5acec0a9abf5096f55828d9204c31af6d040677aa",
   "total": 631,
   "rows": [
     {
@@ -7580,10 +7580,7 @@
   "changes": {
     "added": [],
     "removed": [],
-    "changed": [
-      "016360",
-      "039560"
-    ]
+    "changed": []
   },
   "recheckCodes": [
     "016360",
