@@ -218,6 +218,22 @@ function validateFrontierSpec(spec,selectedDates,today){
   &&moveDate(spec.expectedFrom,spec.days-1)<today,'FRONTIER_SCOPE');
  return Array.from({length:spec.days},(_,i)=>moveDate(spec.expectedFrom,i));
 }
+function validateApprovedWindow(window,frontier,selectedDates,today){
+ if(window===undefined)return null;
+ guard(window&&Object.keys(window).sort().join(',')==='days,from,through'&&
+  frontier===undefined&&selectedDates===undefined&&iso(today)&&iso(window.from)&&
+  iso(window.through)&&window.from<=window.through&&window.through<today&&
+  Number.isSafeInteger(window.days)&&window.days>=1&&window.days<=FRONTIER_MAX_DAYS,
+  'APPROVED_WINDOW_SCOPE');
+ return {from:window.from,through:window.through,days:window.days};
+}
+function selectApprovedWindowDates(window,pendingFrom){
+ guard(iso(pendingFrom)&&pendingFrom>=window.from&&pendingFrom<=window.through,
+  'FRONTIER_OUTSIDE_APPROVED_WINDOW');
+ const available=Math.round((Date.parse(window.through+'T00:00:00Z')-
+   Date.parse(pendingFrom+'T00:00:00Z'))/86400000)+1;
+ return Array.from({length:Math.min(window.days,available)},(_,i)=>moveDate(pendingFrom,i));
+}
 function classifyFrontierDate(day){
  if(day.sourceErrors||day.reportedStatus==='SOURCE_INCOMPLETE')return 'SOURCE_INCOMPLETE';
  if(day.duplicateGroups)return 'DUPLICATE_ROWS';
@@ -355,9 +371,10 @@ function snapshotGasTiming(performanceValue){
   }
   return values;
 }
-export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,frontier,
+export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,frontier,approvedWindow,
   today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),now=()=>performance.now()}){
-  const frontierDates=validateFrontierSpec(frontier,selectedDates,today);
+  const window=validateApprovedWindow(approvedWindow,frontier,selectedDates,today);
+  let frontierDates=validateFrontierSpec(frontier,selectedDates,today);
   const requested=selectedDates===undefined?undefined:validateSelectedDates(selectedDates);
   const endpoint=validateWebAppUrl(url);
   guard(typeof token==='string'&&token.trim(),'TOKEN_MISSING');
@@ -367,9 +384,10 @@ export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,front
   guard(denied?.status==='error'&&denied.message==='인증 실패','AUTH_GUARD');
   const status=await request(endpoint,token,'getAutomationStatus',{},fetchImpl,'STATUS_BEFORE');
   const before=validateInventory(status);
-  if(frontierDates){
+  if(frontierDates||window){
     guard(before.gasVersion==='9.319','FRONTIER_VERSION');
-    guard(before.pendingFrom===frontierDates[0],'FRONTIER_CHANGED');
+    if(window)frontierDates=selectApprovedWindowDates(window,before.pendingFrom);
+    else guard(before.pendingFrom===frontierDates[0],'FRONTIER_CHANGED');
   }
   const dates=frontierDates??requested??before.dates;
   guard(dates.length>0&&dates.length<=MAX_DATES,'DATE_LIMIT');
@@ -402,7 +420,9 @@ export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,front
   const finalStatus=await request(endpoint,token,'getAutomationStatus',{},fetchImpl,'STATUS_AFTER');
   const after=validateInventory(finalStatus);
   const report={...summarize(before,after,batches,frontierDates??requested),auditTiming};
-  return frontierDates?{...report,scope:'OBSERVED_QUEUE_PREFIX',frontierPlan:planFrontierPrefix(report,frontierDates)}:report;
+  if(!frontierDates)return report;
+  return {...report,scope:'OBSERVED_QUEUE_PREFIX',frontierPlan:planFrontierPrefix(report,frontierDates),
+    ...(window?{approvedWindow:{from:window.from,through:window.through,maxDates:window.days}}:{})};
 }
 function fixtureDay(date='2026-01-07'){
   const a=[date,'000001','INTERNAL',1,100,100,110,110,10,10,'KRX',''];
@@ -791,6 +811,47 @@ export async function selfTest(){
   assert.equal(safeFailureLog(Error('FIXTURE_PRIVATE_BODY')),'ISSUE507_REPAIR_DRYRUN_UNKNOWN');
   assert.equal(safeFailureLog(Error('ISSUE507_REPAIR_DRYRUN_FRONTIER_CHANGED')),
     'ISSUE507_REPAIR_DRYRUN_FRONTIER_CHANGED');
+  // Bounds apply before any date read, including the independent recheck.
+  const approvedWindow={from:'2026-01-24',through:'2026-02-15',days:12};
+  const windowFixture=(initialFrom,opts={})=>sim({...opts,initialFrom,
+    finalFrom:opts.finalFrom??initialFrom,
+    input:{frontier:undefined,approvedWindow,...opts.input}});
+  for(const [start,last,count] of [
+    ['2026-01-24','2026-02-04',12],
+    ['2026-01-30','2026-02-10',12],
+    ['2026-02-12','2026-02-15',4],
+    ['2026-02-15','2026-02-15',1],
+  ]){
+    const run=windowFixture(start), out=await run.execute();
+    assert.equal(out.checkedDates,count); assert.deepEqual(run.ranges.map(r=>r.length),[count,1]);
+    assert.deepEqual(run.ranges[1],[start]);
+    assert.equal(out.frontierPlan.from,start); assert.equal(out.frontierPlan.through,last);
+    assert.deepEqual(out.approvedWindow,{from:approvedWindow.from,through:approvedWindow.through,maxDates:12});
+    assert.equal(out.frontierPlan.automaticAdvanceAllowed,false);
+    assert.equal(out.writeAllowed,false);assert.equal(out.changesToDeferredQueue,0);assert.equal(out.changesToSourceData,0);
+  }
+  for(const [start,opts,error,calls] of [
+    ['2026-01-23',{},'FRONTIER_OUTSIDE_APPROVED_WINDOW',2],
+    ['2026-02-16',{},'FRONTIER_OUTSIDE_APPROVED_WINDOW',2],
+    ['',{},'FRONTIER_OUTSIDE_APPROVED_WINDOW',2],
+    ['2026-02-30',{},'INVENTORY_DATES',2],
+    ['2026-02-12',{gasVersion:'9.320'},'FRONTIER_VERSION',2],
+    ['2026-02-12',{finalFrom:'2026-02-13'},'QUEUE_CHANGED',5],
+    ['2026-02-12',{shortAt:1},'STRICT_REQUIRED',3],
+    ['2026-02-12',{driftAt:2},'SOURCE_CHANGED',4],
+    ['2026-02-12',{input:{frontier}},'APPROVED_WINDOW_SCOPE',0],
+    ['2026-02-12',{input:{selectedDates:[date]}},'APPROVED_WINDOW_SCOPE',0],
+    ['2026-02-12',{input:{approvedWindow:{...approvedWindow,through:''}}},'APPROVED_WINDOW_SCOPE',0],
+    ['2026-02-12',{input:{approvedWindow:{...approvedWindow,through:today}}},'APPROVED_WINDOW_SCOPE',0],
+    ['2026-02-12',{input:{approvedWindow:{...approvedWindow,from:'2026-03-01'}}},'APPROVED_WINDOW_SCOPE',0],
+    ['2026-02-12',{input:{approvedWindow:{...approvedWindow,days:13}}},'APPROVED_WINDOW_SCOPE',0],
+  ]){
+    const run=windowFixture(start,opts);
+    await assert.rejects(()=>run.execute(),new RegExp('ISSUE507_REPAIR_DRYRUN_'+error+'$'));
+    assert.equal(run.calls.length,calls);
+    if(calls<=2)assert.deepEqual(run.ranges,[]);
+  }
+  console.log('Approved window: PASS; 4 bounded successes and 14 safe stops (no live calls).');
   console.log('Request failure stage log: PASS; 8 simulated failures, no sensitive output or retries.');
   console.log('Issue #507 recovery dry-run STRICT READ ONLY contract: PASS; 12+1 bounded frontier, exact-date 6+6+1 compatibility, 15 carry cases (no live calls).');
 }
@@ -799,14 +860,17 @@ if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){
     if(process.argv.includes('--self-test'))await selfTest();
     else {
      const days=process.env.SNAPSHOT_FRONTIER_DAYS||'', expectedFrom=process.env.SNAPSHOT_EXPECTED_FRONTIER||'';
-     const frontier=days||expectedFrom?{days:/^(?:[1-9]|1[0-2])$/.test(days)?Number(days):NaN,expectedFrom}:undefined;
-     if(frontier)guard(process.env.GITHUB_REPOSITORY==='cyyoung111-dev/portfolio'&&
+     const from=process.env.SNAPSHOT_APPROVED_WINDOW_START||'', through=process.env.SNAPSHOT_APPROVED_WINDOW_END||'';
+     const limit=/^(?:[1-9]|1[0-2])$/.test(days)?Number(days):NaN;
+     const approvedWindow=(from||through)?{from,through,days:limit}:undefined;
+     const frontier=(expectedFrom||(!approvedWindow&&days))?{days:limit,expectedFrom}:undefined;
+     if(frontier||approvedWindow)guard(process.env.GITHUB_REPOSITORY==='cyyoung111-dev/portfolio'&&
        process.env.GITHUB_REF==='refs/heads/main'&&process.env.GITHUB_EVENT_NAME==='workflow_dispatch'&&
        process.env.GITHUB_RUN_ATTEMPT==='1'&&process.env.GITHUB_WORKFLOW_REF===
          'cyyoung111-dev/portfolio/.github/workflows/issue-507-supervised-repair-dryrun-readonly.yml@refs/heads/main',
        'FRONTIER_DISPATCH');
      console.log(JSON.stringify(await runReadonly({
-      frontier,
+      frontier,approvedWindow,
       url:process.env.GAS_WEB_APP_URL,token:process.env.GAS_ACCESS_TOKEN,
       selectedDates:process.env.SNAPSHOT_AUDIT_DATES===undefined||process.env.SNAPSHOT_AUDIT_DATES===''
         ?undefined:process.env.SNAPSHOT_AUDIT_DATES.split(',')})));
