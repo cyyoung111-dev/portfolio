@@ -96,6 +96,108 @@ test('PARTIAL holdings-only record still makes no ledger request',async()=>{
  const x=await check({kind:'syncHoldings'});assert.deepEqual(x.calls,['getPortfolioSyncReceipt']);
 });
 
+// Read-only stored unit prices while a matching trade receipt is partial.
+{
+const all=read('../src/web/views/views_history.js');
+const from=all.indexOf('async function _readPartialPortfolioTradeReceiptLedger_(');
+const to=all.indexOf('async function diagnosePortfolioReceiptsReadOnly()');
+assert(from>=0&&to>from);
+const patch=all.slice(from,to);
+const seed=[{id:'tr_trade_0001',date:'2026-08-01',tradeType:'buy',acct:'demo',name:'A',code:'005930',qty:1,price:1000}];
+const today='2026-12-07', begin='2026-12-01';
+const approvedRead=new Set(['getPortfolioSyncReceipt','getTrades','getPriceHistory']);
+function element(){return {textContent:'',children:[],appendChild(x){this.children.push(x)}};}
+async function exercise(opt={}){
+ const rows=structuredClone(seed), holdings=[{code:'005930'},{code:'999999'}, {code:'<unsafe>'}];
+ const target='https://example.invalid/isolated';
+ const pending={action:'syncTradesV2',attempted:true,completed:false,id:'PRIVATE_RECEIPT_ID',
+   params:{tradeLedgerProtocolVersion:'2',data:JSON.stringify(rows)}};
+ const dirty={target,epoch:'demo',trades:structuredClone(rows),holdings};
+ let gen=5, receiptCount=0, ledgerCount=0, writes=0, priceCalls=0;
+ const calls=[], sent=[], panel=element();
+ let visible=panel;
+ const harness={
+  Date:class extends Date{static now(){return new Date('2026-12-06T15:30:00Z').getTime();}},Intl,TextEncoder,crypto:webcrypto,
+  GSHEET_API_URL:target,_gsBootRestored:false,_gsPortfolioRestoreRequired:true,
+  savedPrices:{'005930':77},savedPriceDates:{'005930':'old'},
+  document:{getElementById:id=>id==='portfolioPartialStoredPriceStatus'?visible:null,createElement:()=>element()},
+  getGsheetConnectionGeneration:()=>gen,isGsheetConnectionCurrent:(t,g)=>t===target&&g===gen,
+  _getPortfolioRemoteDirty:()=>opt.noDirty?null:dirty,
+  _readPortfolioRecoveryReceipts:()=>({[target]:{syncTradesV2:pending,...(opt.two?{x:{attempted:true,completed:false}}:{})}}),
+  lsSave(){writes++;throw Error('no writes')},localStorage:{setItem(){writes++;throw Error('no writes')}},
+  refreshAll(){writes++;throw Error('no valuation changes')},
+  requestGsheetFormJson:async(a,p,o)=>{
+   assert(approvedRead.has(a));assert.equal(a,'getPortfolioSyncReceipt');calls.push(a);assert.equal(o.retry,0);
+   assert.equal(p.operationId,pending.id);
+   receiptCount++;
+   return {status:'ok',kind:pending.action,operationId:pending.id,receiptState:receiptCount===3?opt.finalStatus??'PARTIAL':opt.receipt??'PARTIAL'};
+  },
+  requestGsheetActionJson:async(a,p,o)=>{
+   assert(approvedRead.has(a));calls.push(a);assert.equal(o.retry,0);
+   if(a==='getTrades'){
+    ledgerCount++;
+    const trades=structuredClone(rows);
+    if(opt.ledgerMismatch||opt.ledgerAfterPrice&&ledgerCount===3) trades[0].qty=4;
+    return {status:'ok',tradeLedgerProtocolVersion:2,trades,ledgerRevision:await ctx._tradeV2BrowserSha256(trades.map(ctx._tradeV2BrowserCanonical))};
+   }
+   assert.equal(a,'getPriceHistory');priceCalls++;sent.push(p);
+   if(opt.network)throw Error('SECRET_INTERNAL');
+   if(opt.nav)visible=null;
+   if(opt.drift)gen++;
+   if(opt.localDrift)dirty.holdings.splice(0,1);
+   return {status:'ok',prices:opt.prices??{'005930':[{date:'2026-12-04',price:88200},{date:'2026-12-03',price:88000}],'999999':[{date:'2026-12-04',price:600}]}};
+  }
+ };
+ const ctx=vm.createContext(harness);
+ vm.runInContext(canonicalCode+'\n'+patch,ctx);
+ const saved=JSON.stringify({dirty,pending,prices:harness.savedPrices,dates:harness.savedPriceDates});
+ const p=ctx.previewPartialPortfolioStoredPricesReadOnly();
+ if(opt.concurrent)await ctx.previewPartialPortfolioStoredPricesReadOnly();
+ await p;
+ if(!opt.localDrift)assert.equal(JSON.stringify({dirty,pending,prices:harness.savedPrices,dates:harness.savedPriceDates}),saved);
+ assert.equal(writes,0);assert.equal(harness._gsBootRestored,false);assert.equal(harness._gsPortfolioRestoreRequired,true);
+ const visibleText=panel.textContent+' '+panel.children.flatMap(x=>x.children.map(y=>y.textContent)).join(' ');
+ assert.doesNotMatch(visibleText,/PRIVATE_RECEIPT_ID|SECRET_INTERNAL|example\.invalid|999999|unsafe/);
+ return {text:visibleText,calls,sent,priceCalls,list:panel.children};
+}
+test('PARTIAL matching ledger: prices only for intersecting code and visible date; no write',async()=>{
+ const z=await exercise();
+ assert.deepEqual(z.calls,['getPortfolioSyncReceipt','getTrades','getPortfolioSyncReceipt','getTrades','getPriceHistory','getPortfolioSyncReceipt','getTrades']);
+ assert.equal(z.sent[0].from,begin);assert.equal(z.sent[0].to,today);assert.equal(z.sent[0].codes,'005930');
+ assert.match(z.text,/✅.*실시간·환산·평가 아님.*저장 차단 유지/);
+ assert.match(z.text,/005930 · 88,200 · 저장일 2026-12-04/);
+});
+for(const [l,x] of [['other receipt',{receipt:'FAILED'}],['complete receipt',{receipt:'COMPLETE'}],['two unresolved',{two:true}],['ledger mismatch',{ledgerMismatch:true}],['no local copy',{noDirty:true}]])
+ test(l+' does not call price endpoint',async()=>{
+  const z=await exercise(x);assert.equal(z.priceCalls,0);assert.equal(z.list.length,0);
+ });
+for(const [l,x] of [
+ ['future price',{prices:{'005930':[{date:'2026-12-08',price:5}]}}],
+ ['too old',{prices:{'005930':[{date:'2026-11-30',price:5}]}}],
+ ['ambiguous same-date records',{prices:{'005930':[{date:'2026-12-04',price:5},{date:'2026-12-04',price:6}]}}],
+ ['malformed value',{prices:{'005930':[{date:'2026-12-04',price:'<img>'}]}}],
+ ['missing history',{prices:{}}],
+ ['remote ledger change',{ledgerAfterPrice:true}],
+ ['local copy change during price read',{localDrift:true}],
+ ['connection change',{drift:true}],
+ ['view closed',{nav:true}],
+ ['receipt changed after price read',{finalStatus:'COMPLETE'}],
+ ['network failure',{network:true}]
+])test(l+' never displays a price',async()=>{
+ const z=await exercise(x);assert.equal(z.priceCalls,1);assert.equal(z.list.length,0);
+});
+test('double click permits only one isolated readonly price query',async()=>{
+ const z=await exercise({concurrent:true});assert.equal(z.priceCalls,1);assert.equal(z.list.length,1);
+});
+test('PC button routes to preview only and leaves existing restore button/gate untouched',()=>{
+ const event=read('../src/web/app/event_delegation.js');
+ assert.match(all,/data-status-action="portfolio-partial-stored-prices"/);
+ assert.match(all,/data-status-action="portfolio-receipt-reconcile"/);
+ assert.match(event,/action === 'portfolio-partial-stored-prices'.*previewPartialPortfolioStoredPricesReadOnly\(\)/);
+ assert.doesNotMatch(patch,/persist|_gsBootRestored\s*=|_gsPortfolioRestoreRequired\s*=|_applyPortfolio|savedPrices\s*\[/);
+});
+
+}
 for(const {label,fn} of checks){
  try{await fn();}catch(e){throw new Error('PC partial receipt: '+label,{cause:e});}
 }
