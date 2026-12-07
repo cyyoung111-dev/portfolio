@@ -762,6 +762,83 @@ function _portfolioLocalReceiptSummary() {
   };
 }
 
+// Only diagnose a stable PARTIAL receipt. Never settle it or touch the local
+// recovery journal even if the ledger matches: the derived state is separate.
+async function _readPartialPortfolioTradeReceiptLedger_(record, target, generation) {
+  const unavailable = 'PC·서버 거래원장 대조 미확인';
+  try {
+    const kind = record?.action;
+    if (!['syncTrades','syncTradesV2'].includes(kind)
+        || !target || !record?.id || typeof record.params?.data !== 'string'
+        || typeof _tradeV2BrowserCanonical !== 'function'
+        || typeof _tradeV2BrowserSha256 !== 'function'
+        || typeof isGsheetConnectionCurrent !== 'function'
+        || typeof _getPortfolioRemoteDirty !== 'function'
+        || typeof _readPortfolioRecoveryReceipts !== 'function') return unavailable;
+    const opts = {targetUrl:target, generation, timeoutMs:20000, retry:0, preserveError:true};
+    const readDirty = () => _getPortfolioRemoteDirty();
+    const readRecord = () => Object.values(_readPortfolioRecoveryReceipts()?.[target] || {})
+      .find(r => r?.action === kind && r.id === record.id);
+    const dirty = readDirty();
+    const savedRecord = JSON.stringify(record);
+    if (!dirty || dirty.target !== target || !dirty.epoch || !Array.isArray(dirty.trades)
+        || JSON.stringify(readRecord()) !== savedRecord) return unavailable;
+    const savedDirty = JSON.stringify(dirty);
+    const stable = () => isGsheetConnectionCurrent(target, generation)
+      && JSON.stringify(readDirty()) === savedDirty && JSON.stringify(readRecord()) === savedRecord;
+    if (!stable()) return unavailable;
+    const idOK = id => /^(tr|srv)_[A-Za-z0-9_-]{6,128}$/.test(id);
+    const canonical = (rows, requireIds) => {
+      if (!Array.isArray(rows) || !rows.length) throw Error('LEDGER_SHAPE');
+      const seen = new Set();
+      return rows.slice().sort((a,b) => String(a?.date || '').localeCompare(String(b?.date || '')))
+        .map(t => {
+          if (!t || typeof t !== 'object' || typeof t.date !== 'string'
+              || !/^\d{4}-\d{2}-\d{2}$/.test(t.date)
+              || !Number.isFinite(Date.parse(t.date+'T00:00Z'))
+              || new Date(t.date+'T00:00Z').toISOString().slice(0,10) !== t.date
+              || typeof t.tradeType !== 'string' || !t.tradeType || !String(t.name || '').trim()
+              || t.qty == null || t.qty === '' || t.price == null || t.price === '')
+            throw Error('LEDGER_ROW');
+          const row = _tradeV2BrowserCanonical(t);
+          if (requireIds && (!idOK(row[0]) || seen.has(row[0]))) throw Error('LEDGER_IDS');
+          if (requireIds) seen.add(row[0]);
+          return row;
+        });
+    };
+    const requireLocalIds = kind === 'syncTradesV2';
+    if (requireLocalIds && record.params.tradeLedgerProtocolVersion !== '2') return unavailable;
+    const compareProjection = rows => requireLocalIds ? rows : rows.map(r => r.slice(1));
+    const intended = JSON.stringify(compareProjection(canonical(JSON.parse(record.params.data), requireLocalIds)));
+    const pc = JSON.stringify(compareProjection(canonical(dirty.trades, requireLocalIds)));
+    // A subsequent local edit is not attributable to the earlier receipt.
+    if (pc !== intended) return 'PC 사본이 당시 전송 내용과 달라 대조 보류';
+    const ledger = async () => {
+      if (!stable()) throw Error('CONNECTION_OR_LOCAL_CHANGED');
+      const s = await requestGsheetActionJson('getTrades', {}, {...opts,timeoutMs:60000});
+      if (!stable() || s?.status !== 'ok' || s.tradeLedgerProtocolVersion !== 2
+          || !/^[a-f0-9]{64}$/.test(String(s.ledgerRevision || ''))) throw Error('UNVERIFIED_LEDGER');
+      const data = canonical(s.trades, true);
+      if (await _tradeV2BrowserSha256(data) !== s.ledgerRevision || !stable()) throw Error('LEDGER_CHANGED');
+      return {reviewed:JSON.stringify(compareProjection(data)), revision:s.ledgerRevision};
+    };
+    const first = await ledger();
+    const proof = await requestGsheetFormJson('getPortfolioSyncReceipt', {
+      ...record.params, kind, operationId:record.id
+    }, opts);
+    if (!stable() || proof?.status !== 'ok' || proof.operationId !== record.id || proof.kind !== kind
+        || proof.receiptState !== 'PARTIAL') return unavailable;
+    const second = await ledger();
+    if (!stable() || first.revision !== second.revision || first.reviewed !== second.reviewed) return unavailable;
+    if (second.reviewed !== intended) return 'PC 사본과 서버 거래 내용 다름 · 재저장하지 않음';
+    return requireLocalIds
+      ? 'PC·서버 거래원장 일치 · 후속 처리 완료는 별도 확인'
+      : 'PC·서버 거래 내용 일치(구형 기록: 거래 ID 대조 제외) · 후속 처리 완료는 별도 확인';
+  } catch (_) {
+    return unavailable;
+  }
+}
+
 async function diagnosePortfolioReceiptsReadOnly() {
   const status = document.getElementById('portfolioReceiptDiagnosis');
   if (!status) return;
@@ -819,7 +896,14 @@ async function diagnosePortfolioReceiptsReadOnly() {
         UNKNOWN:'상태 확인 불가', CONFLICT:'저장 기록 충돌',
         UNAVAILABLE:'조회 결과 확인 불가'
       }[state] || '조회 결과 확인 불가';
-      result.push(actionLabel + ': ' + statusLabel);
+      const partialDetail = state === 'PARTIAL' && ['syncTrades','syncTradesV2'].includes(record.action)
+        ? await _readPartialPortfolioTradeReceiptLedger_(record, target, generation) : '';
+      if (typeof isGsheetConnectionCurrent === 'function'
+          && !isGsheetConnectionCurrent(target, generation)) {
+        status.textContent = '연결이 변경되어 조회를 중단했습니다.';
+        return;
+      }
+      result.push(actionLabel + ': ' + statusLabel + (partialDetail ? ' (' + partialDetail + ')' : ''));
     } catch (_) {
       result.push((record.action === 'syncHoldings' ? '보유자료 저장' : '거래원장 저장') + ': 서버 조회 오류');
     }
