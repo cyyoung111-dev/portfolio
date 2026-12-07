@@ -314,15 +314,34 @@ export function summarize(before,after,batches,selectedDates){
     automaticDuplicateDeletionAllowed:false,writeAllowed:false,
     note:'This report classifies blockers, NOT rows to delete. A separately approved writer must re-read originals under ScriptLock and verify backups, full RAW source, historical ledger, KRX/NAV/FX, and post-write invariants.'};
 }
-async function request(url,token,action,args,fetchImpl){
+// Only locally defined stage labels and a numeric HTTP status enter logs.
+const REQUEST_STAGES=new Set(['AUTH_CHECK','STATUS_BEFORE','FIRST_BATCH',
+  'ADDITIONAL_BATCH','INDEPENDENT_ANCHOR','STATUS_AFTER']);
+class RequestFailure extends Error {
+  constructor(code,stage,status){
+    super('ISSUE507_REPAIR_DRYRUN_'+code);
+    this.stage=REQUEST_STAGES.has(stage)?stage:'UNKNOWN';
+    if(Number.isInteger(status)&&status>=100&&status<=599)this.httpStatus=status;
+  }
+}
+function safeFailureLog(error){
+  const value=String(error?.message||'');
+  const code=/^ISSUE507_REPAIR_DRYRUN_[A-Z_]+$/.test(value)
+    ?value:'ISSUE507_REPAIR_DRYRUN_UNKNOWN';
+  if(!(error instanceof RequestFailure))return code;
+  return code+' stage='+error.stage+
+    (error.httpStatus===undefined?'':' httpStatus='+error.httpStatus);
+}
+async function request(url,token,action,args,fetchImpl,stage){
   let res;
   try {res=await fetchImpl(url,{method:'POST',redirect:'follow',
     headers:{'content-type':'application/x-www-form-urlencoded;charset=UTF-8'},
     body:new URLSearchParams({action,...args,accessToken:token}),
     signal:AbortSignal.timeout(240000)});}
-  catch {throw Error('ISSUE507_REPAIR_DRYRUN_NETWORK');}
-  guard(res?.ok,'HTTP');try{return await res.json();}
-  catch {throw Error('ISSUE507_REPAIR_DRYRUN_JSON');}
+  catch {throw new RequestFailure('NETWORK',stage);}
+  if(!res?.ok)throw new RequestFailure('HTTP',stage,res?.status);
+  try{return await res.json();}
+  catch {throw new RequestFailure('JSON',stage,res.status);}
 }
 const SNAPSHOT_GAS_TIMING_KEYS=['totalMs','readMs','indexBuildMs','calculationMs'];
 const durationMs=value=>Number.isFinite(value)&&value>=0&&value<=3600000?Math.round(value):null;
@@ -344,9 +363,9 @@ export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,front
   guard(typeof token==='string'&&token.trim(),'TOKEN_MISSING');
   const bogus=token==='ISSUE507_REPAIR_DRYRUN_INVALID_TOKEN'
     ?'ISSUE507_REPAIR_DRYRUN_INVALID_TOKEN_2':'ISSUE507_REPAIR_DRYRUN_INVALID_TOKEN';
-  const denied=await request(endpoint,bogus,'getAutomationStatus',{},fetchImpl);
+  const denied=await request(endpoint,bogus,'getAutomationStatus',{},fetchImpl,'AUTH_CHECK');
   guard(denied?.status==='error'&&denied.message==='인증 실패','AUTH_GUARD');
-  const status=await request(endpoint,token,'getAutomationStatus',{},fetchImpl);
+  const status=await request(endpoint,token,'getAutomationStatus',{},fetchImpl,'STATUS_BEFORE');
   const before=validateInventory(status);
   if(frontierDates){
     guard(before.gasVersion==='9.319','FRONTIER_VERSION');
@@ -358,7 +377,7 @@ export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,front
   const inspect=async(wanted,stage)=>{
     const start=now();
     const response=await request(endpoint,token,'diagnoseSnapshotIntegrityRange',
-      {dates:wanted.join(','),strictReadonly:'1'},fetchImpl);
+      {dates:wanted.join(','),strictReadonly:'1'},fetchImpl,stage);
     const wallMs=durationMs(now()-start);
     const batch=assessBatch(response,wanted,{frontierReview:frontierDates!==null});
     if(frontierDates&&batches.length)
@@ -380,7 +399,7 @@ export async function runReadonly({url,token,fetchImpl=fetch,selectedDates,front
   const anchorDate=dates.slice(0,1);
   const afterProof=await inspect(anchorDate,'INDEPENDENT_ANCHOR');
   batches.push({...afterProof,days:[]});
-  const finalStatus=await request(endpoint,token,'getAutomationStatus',{},fetchImpl);
+  const finalStatus=await request(endpoint,token,'getAutomationStatus',{},fetchImpl,'STATUS_AFTER');
   const after=validateInventory(finalStatus);
   const report={...summarize(before,after,batches,frontierDates??requested),auditTiming};
   return frontierDates?{...report,scope:'OBSERVED_QUEUE_PREFIX',frontierPlan:planFrontierPrefix(report,frontierDates)}:report;
@@ -672,6 +691,12 @@ export async function selfTest(){
         if(opts.driftAt===strictReads)data.strictSourceDigest='b'.repeat(64);
         if(opts.shortAt===strictReads)data.checkedDates=checkedDates.slice(0,-1);
        }
+       if(opts.responseFailure?.at===calls.length){
+        if(opts.responseFailure.kind==='NETWORK')throw Error('FIXTURE_PRIVATE_URL_AND_TOKEN');
+        if(opts.responseFailure.kind==='HTTP')return {ok:false,status:503,
+          json:()=>assert.fail('non-success HTTP body must not be parsed')};
+        return {ok:true,status:200,json:async()=>{throw SyntaxError('FIXTURE_PRIVATE_BODY');}};
+       }
        return {ok:true,json:async()=>data};
       }})};
   };
@@ -748,6 +773,25 @@ export async function selfTest(){
    await assert.rejects(()=>run.execute(),reason);
    assert.equal(run.calls.length,maxCalls);
   }
+  const frontierStages=['AUTH_CHECK','STATUS_BEFORE','FIRST_BATCH','INDEPENDENT_ANCHOR','STATUS_AFTER'];
+  const stageCases=frontierStages.map((stage,index)=>({stage,at:index+1,kind:'JSON',http:200}));
+  stageCases.push({stage:'ADDITIONAL_BATCH',at:4,kind:'JSON',http:200,
+    input:{frontier:undefined,selectedDates:goodSim.ranges[0]}},
+    {stage:'FIRST_BATCH',at:3,kind:'HTTP',http:503},{stage:'AUTH_CHECK',at:1,kind:'NETWORK'});
+  for(const {stage,at,kind,http,input} of stageCases){
+    const run=sim({input,responseFailure:{at,kind}});
+    await assert.rejects(()=>run.execute(),error=>{
+      assert.equal(safeFailureLog(error),'ISSUE507_REPAIR_DRYRUN_'+kind+' stage='+stage+
+        (http===undefined?'':' httpStatus='+http));
+      assert(!safeFailureLog(error).includes('FIXTURE_PRIVATE'));
+      return true;
+    });
+    assert.equal(run.calls.length,at,'do not continue or retry a failed read');
+  }
+  assert.equal(safeFailureLog(Error('FIXTURE_PRIVATE_BODY')),'ISSUE507_REPAIR_DRYRUN_UNKNOWN');
+  assert.equal(safeFailureLog(Error('ISSUE507_REPAIR_DRYRUN_FRONTIER_CHANGED')),
+    'ISSUE507_REPAIR_DRYRUN_FRONTIER_CHANGED');
+  console.log('Request failure stage log: PASS; 8 simulated failures, no sensitive output or retries.');
   console.log('Issue #507 recovery dry-run STRICT READ ONLY contract: PASS; 12+1 bounded frontier, exact-date 6+6+1 compatibility, 15 carry cases (no live calls).');
 }
 if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){
@@ -768,10 +812,8 @@ if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){
         ?undefined:process.env.SNAPSHOT_AUDIT_DATES.split(',')})));
     }
   } catch(e) {
-    const value=String(e?.message||'');
     if(process.argv.includes('--self-test'))console.error(String(e?.stack||e).slice(0,2000));
-    else console.error(/^ISSUE507_REPAIR_DRYRUN_[A-Z_]+$/.test(value)
-      ?value:'ISSUE507_REPAIR_DRYRUN_UNKNOWN');
+    else console.error(safeFailureLog(e));
     process.exitCode=1;
   }
 }
