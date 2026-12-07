@@ -18,7 +18,7 @@ timer();
 const blocked=await reading;
 assert(abortSignal.aborted);assert.equal(blocked.errorCode,'CLIENT_TIMEOUT');assert.equal(cleared,1);
 const helpers=s.slice(s.indexOf('const STARTUP_PRICE_CLOSED_DATES'),s.indexOf('async function fetchFromGsheet'));
-const real=[exact(s,'_normalizeFetchedPriceCurrency'),exact(s,'_isCurrentPriceTarget'),helpers,exact(s,'_fetchFromGsheetInner')].join('\n');
+const real=[exact(s,'_needsServerOnlyPriceLookup'),exact(s,'_normalizeFetchedPriceCurrency'),exact(s,'_isCurrentPriceTarget'),helpers,exact(s,'_fetchFromGsheetInner')].join('\n');
 const date='2026-12-07',prior='2026-12-04';
 async function quotes({startupBudget=true,persist=false,history=true}={}){
  const calls=[], pendingQuote=Promise.withResolvers(), pendingFund=Promise.withResolvers();

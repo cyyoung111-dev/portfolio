@@ -37,7 +37,10 @@ if (!/async function fetchFromGsheet\(dateStr, options\)/.test(source)
 // explicit price * quantity semantics, not just a counter for recomputeRows.
 const valuationSource = source.match(/function _applyPortfolioUsdValuationQuotes\(results\) \{[\s\S]*?\n\}/)?.[0];
 assert.ok(valuationSource);
-const pollSource = 'async function pollCurrentPrices() {' + polling[1] + '\n}';
+const lookupGuard = source.slice(source.indexOf('function _needsServerOnlyPriceLookup()'),
+  source.indexOf('// The verified 9.319 GET handlers'));
+assert.match(lookupGuard,/^function _needsServerOnlyPriceLookup/);
+const pollSource = lookupGuard + '\n' + 'async function pollCurrentPrices() {' + polling[1] + '\n}';
 const recomputeSource = 'function recomputeRows() {' + recompute[1] + '\n}';
 const resolverSource = 'function _resolvePriceDateLabel(baseLabel, key, responseMeta) {' + resolver[1] + '\n}';
 const testPoll = async ({ view = 'gsheet', hidden = false, response = { '005930': 12345 }, fail = false,
@@ -308,7 +311,7 @@ const startupMatch = source.match(/async function autoLoadPrices\(\) \{([\s\S]*?
 assert.ok(startupMatch, 'startup price loader must be covered by actual-source VM');
 const startupPriceBadge = source.match(/function _renderUnavailablePriceBadge\(\) \{[\s\S]*?\n\}/)?.[0];
 assert.ok(startupPriceBadge, 'startup preview must use the real stored-price badge');
-const startupSource = startupPriceBadge + '\nasync function autoLoadPrices() {' + startupMatch[1] + '\n}';
+const startupSource = lookupGuard + '\n' + startupPriceBadge + '\nasync function autoLoadPrices() {' + startupMatch[1] + '\n}';
 async function testStartupAuto({busy=false, manual=false, historical=false,
   takeover='', empty=false}={}) {
   let calls=0, paints=0, localSaves=0, generation=1;
@@ -394,13 +397,14 @@ console.log('INITIAL_AUTO_PRICE_PRIORITY_PASS startupFresh=1 blockedBefore=3 sta
 // Deferred responses verify concurrency without a wall-clock performance threshold.
 const innerLoader = source.match(/async function _fetchFromGsheetInner\(dateStr, options\) \{[\s\S]*?\n\}/)?.[0];
 assert.ok(innerLoader);
-async function checkParallelHistory({fundFailure=false, stale=false, stocks=true, funds=true, usdQuote=false, missingFx=false}={}) {
-  let finishStock, finishFund, connected=true;
+async function checkParallelHistory({fundFailure=false, stale=false, stocks=true, funds=true, usdQuote=false, missingFx=false, journalRace=false}={}) {
+  let finishStock, finishFund, connected=true, dirty=false;
   const calls=[];
   const stockResponse=new Promise(resolve=>{finishStock=resolve;});
   const fundResponse=new Promise((resolve,reject)=>{finishFund=fundFailure?reject:resolve;});
   const ctx=vm.createContext({
     GSHEET_API_URL:'test-gas',window:{},exchangeRates:{},console:{warn(){},info(){}},
+    _getPortfolioRemoteDirty:()=>dirty?{}:null,
     getGsheetConnectionGeneration:()=>1,isGsheetConnectionCurrent:()=>connected,
     normName:x=>x,normalizeStockCode:x=>x,
     rawHoldings:stocks?[{name:'Stock',code:'005930',qty:1}]:[],
@@ -419,8 +423,8 @@ async function checkParallelHistory({fundFailure=false, stale=false, stocks=true
   })};
   const targetPredicate=source.match(/function _isCurrentPriceTarget\(item\) \{[\s\S]*?\n\}/)[0];
   const currencyNormalizer=source.match(/function _normalizeFetchedPriceCurrency\([^]*?\n\}/)[0];
-  vm.runInContext(currencyNormalizer+'\n'+targetPredicate+'\n'+innerLoader,ctx);
-  const pending=vm.runInContext("_fetchFromGsheetInner('2026-10-26',{persist:true,targetUrl:'test-gas',generation:1})",ctx);
+  vm.runInContext(lookupGuard+'\n'+currencyNormalizer+'\n'+targetPredicate+'\n'+innerLoader,ctx);
+  const pending=vm.runInContext(`_fetchFromGsheetInner('2026-10-26',{persist:${!journalRace},polling:${journalRace},targetUrl:'test-gas',generation:1})`,ctx);
   await Promise.resolve(); await Promise.resolve();
   assert.equal(calls.length,Number(stocks)+Number(funds),'both independent reads start before either finishes');
   if(funds) {
@@ -434,9 +438,10 @@ async function checkParallelHistory({fundFailure=false, stale=false, stocks=true
     ]}});
   }
   if(stale) connected=false;
+  if(journalRace) dirty=true;
   if(stocks)finishStock({status:'ok',prices:{'005930':usdQuote?350:200},priceDates:{'005930':'2026-10-26'},...(usdQuote?{priceCurrencies:{'005930':'USD'},exchangeRates:missingFx?{}:{USD:1400}}:{})});
   const result=await pending;
-  if(stale){assert.equal(result,null);assert.equal(ctx.window._gsheetPriceMeta,undefined);return;}
+  if(stale||journalRace){assert.equal(result,null);assert.equal(ctx.window._gsheetPriceMeta,undefined);assert.deepEqual(ctx.exchangeRates,{});return;}
   assert.equal(result?.['005930'],stocks?(usdQuote?(missingFx?undefined:490000):200):undefined);
   assert.equal(result?.Fund,funds&&!fundFailure?100:undefined);
   if(funds&&!fundFailure)assert.equal(result.__gsheetPriceMeta.Fund.sourceDate,'2026-10-26');
@@ -449,6 +454,7 @@ await checkParallelHistory({funds:false});
 console.log('PASS: independent stock/fund reads overlap; failure isolation and stale-connection guard preserved');
 
 await checkParallelHistory({usdQuote:true,funds:false});
+await checkParallelHistory({usdQuote:true,funds:false,journalRace:true});
 await checkParallelHistory({usdQuote:true,missingFx:true,funds:false});
 
 
@@ -463,7 +469,7 @@ const manualMatch = source.match(/async function refreshCurrentPricesOnly\(\)\s*
 assert.ok(manualMatch,'missing manual price-only handler');
 assert.doesNotMatch(manualMatch[1], /loadSettings\(|persist:\s*true|savePriceCache\(|getPriceHistory\(/);
 assert.match(manualMatch[1], /await pollCurrentPrices\(\)/);
-const manualSource = 'let _manualPriceRefreshInFlight = null;\n'
+const manualSource = lookupGuard + '\n' + 'let _manualPriceRefreshInFlight = null;\n'
   + 'async function refreshCurrentPricesOnly() {' + manualMatch[1] + '\n}';
 async function testManual({date='2026-11-01',connected=true,boot=true,fullBusy=false,
   result=true,pending=false}={}) {
@@ -481,6 +487,7 @@ async function testManual({date='2026-11-01',connected=true,boot=true,fullBusy=f
     getDateStr:()=> '2026-11-01',
     $el:id=>id==='quickPriceBtn'?btn:id==='quickFetchBtn'?full:id==='quickDateInput'?{value:date}:null,
     setStatusLabel:(message,type)=>status.push({message,type}),
+    _showServerStoredPriceLookup:async()=>{calls.push('server-only');return true;},
     pollCurrentPrices:async()=>{calls.push('poll');if(pending)await gate;return result;}
   });
   vm.runInContext(manualSource,ctx);
@@ -505,7 +512,7 @@ const manualOk=await testManual({pending:true});
 assert.equal(manualOk.ok,true);
 assert.equal(manualOk.calls.length,1);
 assert.equal((await testManual({date:'2026-10-30'})).calls.length,0,'past-date quote must not overwrite historical view');
-assert.equal((await testManual({boot:false})).calls.length,0,'unverified bootstrap blocks price-only button');
+assert.deepEqual((await testManual({boot:false})).calls,['server-only'],'unverified bootstrap never polls or blocks the isolated lookup');
 assert.equal((await testManual({fullBusy:true})).calls.length,0,'full restore blocks concurrent quote refresh');
 assert.equal((await testManual({connected:false})).calls.length,0,'no GAS must not request price');
 const manualMissing=await testManual({result:false});
@@ -550,3 +557,111 @@ assert.match(fetchOuter[1], /'\|p='\s*\+\s*\(options\?\.persist/);
   assert.equal((await next).kind,'fresh-quote');
 }
 console.log('PASS: read-only price lookup isolated from same-date persist=true writer');
+
+// Exercise the actual toolbar + isolated read functions, not a replacement
+// that can accidentally pass while the production handler remains coupled.
+const isolatedLookupSource = source.slice(source.indexOf('function _needsServerOnlyPriceLookup()'),
+  source.indexOf('function startPricePolling()')) + '\n'
+  + source.slice(source.indexOf('function _priceStatusLayout('),source.indexOf('function _pricePortfolioSummary('));
+const storedHoldings = [
+  {code:'A005930',qty:2,assetType:'주식'},
+  {code:'F00001',qty:1,assetType:'펀드'},
+  {code:'F00080',qty:1,assetType:'펀드'},
+  {code:'ZZZ',qty:0,assetType:'주식'},
+  {code:'VT',qty:2,assetType:'ETF'}
+];
+const storedPrices = { '005930':[{date:'2026-12-03',price:60000},{date:'2026-12-02',price:59000}],
+  F00001:[{date:'2026-12-04',price:100500}], VT:[{date:'2026-12-04',price:130.25}],
+  DIRTY:[{date:'2026-12-04',price:99999}] };
+async function testStoredLookup({boot=false,dirty=false,pendingEmpty=false,date='2026-12-04',change,
+  missing=false, badPrice=null, badHolding=null, denied=false, duplicate=false}={}) {
+  const events=[], statuses=[], access=[];
+  const input={value:date};
+  const label={textContent:'현재가만 조회'};
+  const btn={disabled:false,setAttribute(){},removeAttribute(){},querySelector(){return label;}};
+  const full={disabled:false};
+  const local={version:'LOCAL-UNSAVED',rawTrades:[{code:'DIRTY',qty:999}],prices:{DIRTY:77}};
+  for(const val of [local.rawTrades[0], local.rawTrades, local.prices,local])Object.freeze(val);
+  const writes=()=>assert.fail('storage, restoration or valuation must not be called');
+  const today='2026-12-07';
+  let generation=22, epoch=9, reads=0;
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const ctx=vm.createContext({
+    GSHEET_API_URL:'workbook-A',_gsBootRestored:boot,_gsPortfolioRestoreRequired:false,_gsSettingsLoadEpoch:epoch,
+    document:{hidden:false},getDateStr:()=>today,getGsheetConnectionGeneration:()=>generation,
+    isGsheetConnectionCurrent:(t,g)=>t==='workbook-A'&&g===generation,
+    _getPortfolioRemoteDirty:()=>dirty?local:null,
+    _getPendingExplicitEmptyTradeSync:()=>pendingEmpty?local:null,
+    savedPrices:local.prices,rawTrades:local.rawTrades,savePriceCache:writes,refreshAll:writes,
+    loadSettings:writes,lsSave:writes,requestGsheetFormJson:writes,
+    $el:id=>id==='quickDateInput'?input:id==='quickPriceBtn'?btn:id==='quickFetchBtn'?full:null,
+    setStatusLabel:(msg,type)=>statuses.push({msg,type}),
+    pollCurrentPrices:async()=>{events.push('LIVE');return true;},
+    requestGsheetActionJson:async(action,params,opts)=>{
+      events.push(action);
+      access.push(JSON.parse(JSON.stringify({params,opts})));
+      if(action==='getHoldings'){
+        if(++reads===1&&duplicate)await gate;
+        if(denied)return {status:'error',message:'unauthorized'};
+        let rows=storedHoldings;
+        if(badHolding)rows=rows.concat(badHolding);
+        if(reads===2&&change==='holdings')rows=rows.filter(x=>x.code!=='VT');
+        if(reads===2&&change==='type')rows=rows.concat({code:'VT',qty:1,assetType:'펀드'});
+        if(reads===2&&change==='order')rows=[...rows].reverse();
+        return {status:'ok',holdings:rows};
+      }
+      assert.equal(action,'getPriceHistory');
+      if(change==='target'){generation++;ctx.GSHEET_API_URL='workbook-B';}
+      if(change==='epoch')ctx._gsSettingsLoadEpoch=++epoch;
+      if(change==='hidden')ctx.document.hidden=true;
+      if(change==='date')input.value='2026-12-03';
+      return {status:'ok',prices:missing?{}:{...storedPrices,...badPrice}};
+    }
+  });
+  vm.runInContext(isolatedLookupSource,ctx);
+  const run=()=>vm.runInContext('refreshCurrentPricesOnly()',ctx);
+  const task=run();
+  if(duplicate){
+    assert.equal(btn.disabled,true); assert.equal(full.disabled,true);
+    const also=run();
+    assert.deepEqual(events,['getHoldings']);
+    release();
+    assert.equal(await also,true);
+  }
+  const ok=await task;
+  assert.equal(btn.disabled,false); assert.equal(full.disabled,false);
+  assert.deepEqual(local.prices,{DIRTY:77}); assert.equal(local.rawTrades[0].qty,999);
+  assert.equal(ctx._gsBootRestored,boot);
+  for(const got of access){
+    assert.equal(got.opts.targetUrl,'workbook-A');
+    assert.equal(got.opts.generation,22); assert.equal(got.opts.retry,0);
+  }
+  return {ok, events, access, msg:statuses.at(-1)?.msg};
+}
+for(const state of [{},{boot:true,dirty:true},{boot:true,pendingEmpty:true},{duplicate:true},{change:'order'}]){
+  const got=await testStoredLookup(state);
+  assert.equal(got.ok,true);
+  assert.deepEqual(got.events,['getHoldings','getPriceHistory','getHoldings']);
+  assert.deepEqual(got.access[1].params,{from:'2026-11-28',to:'2026-12-04',codes:'005930,F00001,VT'});
+  assert.match(got.msg,/서버 저장값 3\/3건/);
+  assert.match(got.msg,/005930 · 60,000 · 기준일 2026-12-03/);
+  assert.match(got.msg,/펀드 · 저장 총 평가액\(NAV 아님\)/);
+  assert.match(got.msg,/평가 재계산 아님/);
+  assert.doesNotMatch(got.msg,/DIRTY|ZZZ|F00080|59,000/);
+}
+for(const change of ['target','date','holdings','type','epoch','hidden']){
+  const got=await testStoredLookup({change});
+  assert.equal(got.ok,false);
+  assert.doesNotMatch(got.msg,/60,000|100,500/);
+}
+assert.deepEqual((await testStoredLookup({denied:true})).events,['getHoldings']);
+assert.deepEqual((await testStoredLookup({date:'2026-02-30'})).events,[]);
+assert.deepEqual((await testStoredLookup({date:'2026-12-08'})).events,[]);
+assert.deepEqual((await testStoredLookup({boot:true,date:'2026-12-07'})).events,['LIVE']);
+assert.equal((await testStoredLookup({badHolding:{code:'A111111',qty:'x'}})).ok,false);
+assert.equal((await testStoredLookup({missing:true})).ok,false);
+const bad = await testStoredLookup({badPrice:{ VT:[{date:'2026-12-04',price:101},{date:'2026-12-04',price:102}]}});
+assert.match(bad.msg,/서버 저장값 2\/3건/);
+assert.doesNotMatch(bad.msg,/VT ·/);
+console.log('PC_MOBILE_SERVER_ONLY_LOOKUP_PASS cases=18 liveLedgerWrites=0 localLedgerWrites=0');

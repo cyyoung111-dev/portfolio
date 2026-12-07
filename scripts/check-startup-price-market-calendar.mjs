@@ -7,7 +7,7 @@ import {usSessionStatus} from './us-market-session-calendar.mjs';
 const source=readFileSync('src/web/features/settings/settings_fetch.js','utf8');
 const fn=name=>source.match(new RegExp('(?:async )?function '+name+'\\([^]*?\\n\\}'))?.[0]||assert.fail(name);
 const helpers=source.slice(source.indexOf('const STARTUP_PRICE_CLOSED_DATES'),source.indexOf('async function fetchFromGsheet'));
-const real=[fn('_isCurrentPriceTarget'),helpers,fn('_normalizeFetchedPriceCurrency'),fn('_fetchFromGsheetInner')].join('\n');
+const real=[fn('_needsServerOnlyPriceLookup'),fn('_isCurrentPriceTarget'),helpers,fn('_normalizeFetchedPriceCurrency'),fn('_fetchFromGsheetInner')].join('\n');
 
 function setup({iso='2026-12-05',local='10:36',domestic=true,foreign=true,stockFailure=false,historyFailure=false,manual=false}={}){
  const calls=[],readEvidence={};

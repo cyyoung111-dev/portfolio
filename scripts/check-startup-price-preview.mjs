@@ -4,16 +4,17 @@ import vm from 'node:vm';
 const source=readFileSync(new URL('../src/web/features/settings/settings_fetch.js',import.meta.url),'utf8');
 const start=source.indexOf('async function autoLoadPrices()'), end=source.indexOf('// 현재가 polling',start);
 const fxHelpers=source.slice(source.indexOf('const _portfolioUsdValuationQuotes'),source.indexOf('function _isCurrentPriceTarget'));
-const selected=fxHelpers+source.slice(start,end);
+const lookupGuard=source.slice(source.indexOf('function _needsServerOnlyPriceLookup()'),source.indexOf('// The verified 9.319 GET handlers'));
+const selected=fxHelpers+lookupGuard+source.slice(start,end);
 const startWrapper=source.indexOf('let initialPriceResult');
 const wrap=source.slice(startWrapper,source.indexOf('  startPricePolling();',startWrapper));
 const date='2026-12-05',past='2026-12-04';
-const make=({cache=true,last=past,view='portfolio',ready=true,res=[],picked=date}={})=>{
+const make=({cache=true,last=past,view='portfolio',ready=true,res=[],picked=date,dirty=false}={})=>{
  const log=[], badge={style:{}}, input={value:picked};
  let next=0, connection=true;
  const ctx=vm.createContext({
   Date,GSHEET_API_URL:'https://example.invalid',_fullPortfolioUpdateInProgress:false,
-  _manualPriceRefreshInFlight:null,_gsBootRestored:ready,_gsPortfolioRestoreRequired:!ready,
+  _manualPriceRefreshInFlight:null,_getPortfolioRemoteDirty:()=>dirty?{}:null,_gsBootRestored:ready,_gsPortfolioRestoreRequired:!ready,
   _gsSettingsLoadEpoch:1,currentView:view,window:{},lastUpdated:last,
   savedPrices:cache?{x:10}:{},savedPriceDates:{},
   getGsheetConnectionGeneration:()=>1,isGsheetConnectionCurrent:()=>connection,
@@ -60,6 +61,8 @@ const futureCache=make({last:'2026-12-06',res:[{x:11}]});
 assert.equal(await futureCache.go(),'CURRENT');assert.equal(futureCache.log[0][0],'status');assert(futureCache.log[0][1].includes('NH·KRX'));
 const invalid=make({ready:false});
 assert.equal(await invalid.go(),'SKIPPED');assert(!invalid.log.some(x=>x[0]==='query'));
+const warmDirty=make({dirty:true});
+assert.equal(await warmDirty.go(),'SKIPPED');assert(!warmDirty.log.some(x=>x[0]==='query'));
 const otherDate=make({picked:past});
 assert.equal(await otherDate.go(),'SKIPPED');assert.equal(otherDate.log.length,0);
 const settings=make({view:'gsheet',res:[null,null]});

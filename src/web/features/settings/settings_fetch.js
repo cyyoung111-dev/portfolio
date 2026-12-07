@@ -238,8 +238,10 @@ async function _fetchFromGsheetInner(dateStr, options) {
     ? options.generation
     : (typeof getGsheetConnectionGeneration === 'function' ? getGsheetConnectionGeneration() : 0);
   if (!targetUrl) return null;
-  const isCurrentConnection = () => typeof isGsheetConnectionCurrent !== 'function'
-    || isGsheetConnectionCurrent(targetUrl, generation);
+  const localPriceView = !options?.persist && (options?.polling || options?.startupBudget);
+  const isCurrentConnection = () => (typeof isGsheetConnectionCurrent !== 'function'
+    || isGsheetConnectionCurrent(targetUrl, generation))
+    && (!localPriceView || !_needsServerOnlyPriceLookup());
   if (!isCurrentConnection()) return null;
   try {
     const pickLatestPreferManual = (list) => {
@@ -990,6 +992,7 @@ async function autoLoadPrices() {
     ? _gsSettingsLoadEpoch : null;
   const stillCurrent = () =>
     !_fullPortfolioUpdateInProgress && !_manualPriceRefreshInFlight
+    && !_needsServerOnlyPriceLookup()
     && getDateStr(0) === dateStr
     && (!selectedDate?.value || selectedDate.value === dateStr)
     && String(GSHEET_API_URL || '').trim() === targetUrl
@@ -1025,10 +1028,9 @@ async function autoLoadPrices() {
   }
 
   // A failed bootstrap is a Settings/connection failure, not evidence of
-  // missing stock codes or missing close prices. Never issue additional
-  // getPrices/getPriceHistory requests against an unverified portfolio.
-  if (typeof _gsBootRestored !== 'undefined'
-      && (!_gsBootRestored || _gsPortfolioRestoreRequired)) {
+  // missing stock codes or missing close prices. Startup never calls the
+  // separate, user-initiated server-only lookup.
+  if (_needsServerOnlyPriceLookup()) {
     const reason = typeof getGsheetSettingsLoadFailure === 'function'
       ? getGsheetSettingsLoadFailure() : '';
     const safeReason = String(reason || '전체 거래·보유 복원 완료 확인 필요')
@@ -1037,7 +1039,7 @@ async function autoLoadPrices() {
       })[ch]);
     _renderUnavailablePriceBadge();
     setStatusLabel('⚠️ GAS 전체 복원 미완료 · ' + safeReason
-      + ' · 가격조회 중단 · 원본 보존 · <button type="button" data-status-action="gsheet" class="btn-link-blue">외부연동 진단 확인 →</button>', 'warn');
+      + ' · 현재가만 조회에서 서버 저장값 확인 가능 · 원본 보존 · <button type="button" data-status-action="gsheet" class="btn-link-blue">외부연동 진단 확인 →</button>', 'warn');
     // Local cached valuation may still be displayed, but never marked live.
     if (cacheCount > 0) refreshAll();
     return 'SKIPPED';
@@ -1139,8 +1141,7 @@ let _pricePollingVisibilityBound = false;
 
 async function pollCurrentPrices() {
   if (document.hidden || !GSHEET_API_URL || _fullPortfolioUpdateInProgress) return false;
-  if (typeof _gsBootRestored !== 'undefined'
-      && (!_gsBootRestored || _gsPortfolioRestoreRequired)) return false;
+  if (_needsServerOnlyPriceLookup()) return false;
   // Coalesce only calls from the same connection, restore epoch and KST date.
   // A slow/stale old GAS connection must never block a newly restored one.
   const requestDate = getDateStr(0);
@@ -1169,8 +1170,7 @@ async function pollCurrentPrices() {
       _recordLookupPerf('price.poll-network', Date.now() - priceRequestStartedAt, results ? 'ok' : 'error');
     // Never apply an in-flight request to a different workbook or hidden tab.
     if (document.hidden || _fullPortfolioUpdateInProgress
-        || (typeof _gsBootRestored !== 'undefined'
-            && (!_gsBootRestored || _gsPortfolioRestoreRequired))
+        || _needsServerOnlyPriceLookup()
         || (settingsLoadEpoch !== null && _gsSettingsLoadEpoch !== settingsLoadEpoch)
         || getDateStr(0) !== requestDate
         || (dateInput?.value && dateInput.value !== requestDate)
@@ -1267,10 +1267,117 @@ async function pollCurrentPrices() {
   }
 }
 
+// Pending local edits do not authorize revaluing local holdings with new quotes.
+function _needsServerOnlyPriceLookup() {
+  return (typeof _gsBootRestored !== 'undefined'
+      && (!_gsBootRestored || _gsPortfolioRestoreRequired))
+    || (typeof _isPortfolioRemoteSyncPending === 'function' && _isPortfolioRemoteSyncPending())
+    || (typeof _getPortfolioRemoteDirty === 'function' && !!_getPortfolioRemoteDirty())
+    || (typeof _getPendingExplicitEmptyTradeSync === 'function'
+      && !!_getPendingExplicitEmptyTradeSync());
+}
+
+// The verified 9.319 GET handlers below do not settle the save journal.
+// Do not use getBootstrap/getTrades: server reads there can settle code deletes.
+async function _readServerStoredPriceLookup(date, stillCurrent, targetUrl, generation) {
+  const validDay = day => {
+    if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+    const t = Date.parse(day + 'T00:00:00Z');
+    return Number.isFinite(t) && new Date(t).toISOString().slice(0,10) === day;
+  };
+  if (!validDay(date) || date > getDateStr(0) || !stillCurrent()) return null;
+  const from = new Date(Date.parse(date + 'T00:00:00Z') - 6*86400000).toISOString().slice(0,10);
+  const read = (action, params) => requestGsheetActionJson(action, params, {
+    targetUrl,generation,timeoutMs:20000,retry:0,preserveError:true
+  });
+  const readUniverse = async () => {
+    const data = await read('getHoldings', {});
+    if (!stillCurrent() || data?.status !== 'ok' || !Array.isArray(data.holdings)) return null;
+    const codes = new Map();
+    for (const holding of data.holdings) {
+      if (typeof holding?.qty !== 'number' || !Number.isFinite(holding.qty)) return null;
+      if (holding.qty <= 0) continue;
+      const code = String(holding.code || '').trim().toUpperCase().replace(/^A(?=\d{6}$)/,'');
+      if (!/^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(code)) continue;
+      const type = String(holding.assetType || '').trim().toUpperCase();
+      const kind = ['F00001','F00002','F00003'].includes(code) ? 'fund'
+        : !type || /^F\d{5}$/.test(code) || /펀드|TDF|FUND/.test(type) ? 'unknown' : 'unit';
+      const previous = codes.get(code);
+      codes.set(code, previous && previous !== kind ? 'unknown' : kind);
+    }
+    if (codes.size > 120) return null;
+    return [...codes].sort(([a],[b]) => a.localeCompare(b));
+  };
+  const universe = await readUniverse();
+  if (!universe || !stillCurrent()) return null;
+  const eligible = universe.filter(([,kind]) => kind !== 'unknown');
+  if (!eligible.length) return {rows:[], eligible:0, excluded:universe.length};
+  const result = await read('getPriceHistory', {from,to:date,codes:eligible.map(([code])=>code).join(',')});
+  if (!stillCurrent() || result?.status !== 'ok' || !result.prices
+      || typeof result.prices !== 'object' || Array.isArray(result.prices)) return null;
+  const confirm = await readUniverse();
+  // Only the code/type set is used. Quantities and account balances are never
+  // displayed or combined with prices, even if a save is still pending.
+  if (!stillCurrent() || !confirm || JSON.stringify(confirm) !== JSON.stringify(universe)) return null;
+  const rows = [];
+  for (const [code,kind] of eligible) {
+    if (!Object.hasOwn(result.prices,code)) continue;
+    const points = result.prices[code];
+    if (!Array.isArray(points) || !points.length || points.length > 7
+        || !points.every(p => validDay(p?.date) && p.date >= from && p.date <= date
+          && typeof p.price === 'number' && Number.isFinite(p.price) && p.price > 0)
+        || new Set(points.map(p=>p.date)).size !== points.length) continue;
+    const last = points.reduce((a,b)=>a.date > b.date ? a : b);
+    rows.push({code,kind,day:last.date,price:last.price});
+  }
+  return {rows,eligible:eligible.length,excluded:universe.length-eligible.length};
+}
+
+async function _showServerStoredPriceLookup(dateInput, selectedDate) {
+  const target = String(GSHEET_API_URL || '').trim();
+  const generation = getGsheetConnectionGeneration();
+  const epoch = _gsSettingsLoadEpoch;
+  const sameConnection = () => isGsheetConnectionCurrent(target,generation)
+    && _gsSettingsLoadEpoch === epoch;
+  const stillCurrent = () => sameConnection() && !document.hidden
+    && $el('quickDateInput') === dateInput
+    && (dateInput?.value || getDateStr(0)) === selectedDate;
+  setStatusLabel('⏳ 서버 저장 가격 확인 중 · 저장 작업 없음', 'loading');
+  let result = null;
+  try { result = await _readServerStoredPriceLookup(selectedDate,stillCurrent,target,generation); }
+  catch (_) {}
+  if (!stillCurrent()) {
+    if (sameConnection()) setStatusLabel('⚠️ 조회 조건이 바뀌어 결과를 표시하지 않았습니다', 'warn');
+    return false;
+  }
+  if (!result?.rows.length) {
+    setStatusLabel(result
+      ? '⚠️ 선택일 이전 7일(선택일 포함)에 표시할 수 있는 서버 저장값 없음'
+      : '⚠️ 서버 저장값 확인 불가 · 기존 평가와 저장 상태는 변경하지 않았습니다', 'warn');
+    return false;
+  }
+  const count = result.rows.length;
+  const total = result.eligible;
+  const fmt = new Intl.NumberFormat('ko-KR',{maximumFractionDigits:8});
+  const groups = [['unit','일반 종목 · 저장 단가'],['fund','펀드 · 저장 총 평가액(NAV 아님)']];
+  const detail = groups.map(([kind,label]) => {
+    const subset = result.rows.filter(r=>r.kind===kind);
+    return subset.length ? '<strong>'+label+'</strong><ul>'+subset.map(r =>
+      '<li>'+r.code+' · '+fmt.format(r.price)+' · 기준일 '+r.day+'</li>').join('')+'</ul>' : '';
+  }).join('');
+  // Every dynamic HTML value is strict ASCII code, strict ISO date or a formatted finite number.
+  const summary = '서버 저장값 '+count+'/'+total+'건';
+  setStatusLabel(_priceStatusLayout('⚠️ '+summary,
+    '', '실시간 가격·환산·평가 재계산 아님 · 미저장 거래와 저장 보호 유지'
+     +(result.excluded?' · 종목 유형 미확인 '+result.excluded+'건 제외':''),
+    '<details class="price-lookup-summary" aria-label="서버 저장값 조회 상세"><summary class="price-lookup-summary-head">'+summary+' 보기</summary>'+detail+'</details>'), 'warn');
+  return true;
+}
+
 let _manualPriceRefreshInFlight = null;
 
-// Read-only price action: reuse the exact same non-persistent polling path.
-// Full server restore remains the explicit "업데이트" action and bootstrap.
+// A verified local portfolio uses the non-persistent polling path. A pending
+// restore uses only the independent server display, never a local revaluation.
 async function refreshCurrentPricesOnly() {
   const btn = $el('quickPriceBtn');
   const fullBtn = $el('quickFetchBtn');
@@ -1285,13 +1392,10 @@ async function refreshCurrentPricesOnly() {
     setStatusLabel('전체 데이터 복원 진행 중 · 완료 후 현재가를 갱신해주세요', 'warn');
     return false;
   }
-  if (typeof _gsBootRestored !== 'undefined'
-      && (!_gsBootRestored || _gsPortfolioRestoreRequired)) {
-    setStatusLabel('원격 데이터 복원 미완료 · 전체 업데이트로 연결 상태를 확인해주세요', 'warn');
-    return false;
-  }
+  const serverOnly = _needsServerOnlyPriceLookup();
+  const selectedDate = dateInput?.value || getDateStr(0);
   // Never show a today's quote as if it belonged to a selected past date.
-  if (dateInput?.value && dateInput.value !== getDateStr(0)) {
+  if (!serverOnly && selectedDate !== getDateStr(0)) {
     setStatusLabel('현재가 갱신은 오늘 날짜에서만 가능합니다 · 날짜를 오늘로 변경해주세요', 'warn');
     return false;
   }
@@ -1300,9 +1404,10 @@ async function refreshCurrentPricesOnly() {
   const label = btn.querySelector('span');
   if (label) label.textContent = '조회 중';
   if (fullBtn) fullBtn.disabled = true;
-  setStatusLabel('NH 현재가 확인 중 · 거래·보유·Snapshot 동기화 없음', 'loading');
+  if (!serverOnly) setStatusLabel('NH 현재가 확인 중 · 거래·보유·Snapshot 동기화 없음', 'loading');
   const pending = (async () => {
     try {
+      if (serverOnly) return await _showServerStoredPriceLookup(dateInput, selectedDate);
       const ok = await pollCurrentPrices();
       if (!ok) setStatusLabel('현재가 미확보 · 마지막 정상 평가가격 유지', 'warn');
       return ok;
