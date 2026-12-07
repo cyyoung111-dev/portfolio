@@ -2,6 +2,7 @@
 import vm from 'node:vm';
 import {prepareSnapshot9319QueueHandoff} from './prepare-snapshot-9319-queue-handoff.mjs';
 import fs from 'node:fs';
+import {prepareSnapshot9319BackupDeadlineReview} from './prepare-snapshot-9319-backup-deadline-review.mjs';
 import test from 'node:test';
 import {compose,blob,BASE} from './compose-snapshot-budget-review.mjs';
 import {prepareCloseQueueRelease} from './prepare-gas9319-close-queue-release.mjs';
@@ -141,6 +142,26 @@ function rig(code,{mode='',days=240,pilot=false}={}) {
     const next=rows=>rows.slice(-33).map(row=>[d3,...row.slice(1)]);
     book.getSheetByName(SNAP).fixtureAppend(next(intended));
     book.getSheetByName(config.SHEET_PH).fixtureAppend(next(prices));
+  }
+  let injectSlowRead=true;
+  if(mode==='lateBackupSource'||mode==='deferredLateBackupSource'){
+    const sig=c._sheetContentSignature;
+    c._sheetContentSignature=(sh,...rest)=>{
+      const result=sig(sh,...rest);
+      if(injectSlowRead&&sh.getName()===SNAP){
+        injectSlowRead=false;clock=347741;events.push(['lateBackupSource']);
+      }
+      return result;
+    };
+    if(mode==='deferredLateBackupSource'){props.delete(KEY);c._deferTradeSnapshotDate_(d2);}
+  }
+  if(mode==='lateBackupCapacity'){
+    const capacity=c._fundSheetCapacity;
+    c._fundSheetCapacity=(...args)=>{
+      const result=capacity(...args);
+      if(injectSlowRead){injectSlowRead=false;clock=347741;events.push(['lateBackupCapacity']);}
+      return result;
+    };
   }
   const repeated=c._collectDailySnapshotDates;
   c._collectDailySnapshotDates=(...a)=>{rediscoveries++;return repeated(...a);};
@@ -307,4 +328,60 @@ test('handoff processes a large real-shape mismatch once through the native fixt
  const r=rig(handoff.candidate,{days:240});
  assert.equal(r.r.status,'COMPLETED');assert.equal(r.datesWritten,1);assert.equal(r.rediscoveries,0);
  assert.deepEqual(r.original,r.intended);assert.equal(events(r,'deleteBackup').length,0);
+});
+
+
+const backupDeadline=prepareSnapshot9319BackupDeadlineReview({base});
+test('backup deadline extension uses the exact handoff and is isolated from live workbooks',()=>{
+  assert.equal(backupDeadline.manifest.parentGitBlob,handoff.manifest.candidateGitBlob);
+  assert.equal(backupDeadline.manifest.rollbackGitBlob,BASE);
+  assert.equal(backupDeadline.manifest.deploymentAuthorized,false);
+  const funcs=s=>new Map([...s.matchAll(/^function (\w+)\(/gm)].map(m=>[m[1],s.slice(m.index,s.indexOf('\n}',m.index)+2)]));
+  const before=funcs(handoff.candidate),after=funcs(backupDeadline.candidate);
+  assert.equal(after.size,before.size);
+  assert.deepEqual([...after].filter(([k,v])=>before.get(k)!==v).map(([k])=>k).sort(),[
+    '_assessTradeSnapshotWorkerDate_','_backupSheetBeforeWrite','_backupSnapshotBeforeWrite',
+    '_rebuildDailySnapshotsLocked','runPendingTradeSnapshotRebuild','writeSnapshotRows'
+  ].sort());
+  const r=rig(backupDeadline.candidate,{mode:'liveIdentity',days:30});
+  assert.equal(r.r.status,'REVIEW_ONLY');
+  assert.equal(events(r,'targetWrite').length,0);
+});
+for(const mode of ['lateBackupSource','lateBackupCapacity','deferredLateBackupSource']){
+  test(mode+' stops before creating a backup, then resumes the exact date once',()=>{
+    const r=rig(backupDeadline.candidate,{mode,days:30});
+    assert.equal(events(r,mode==='deferredLateBackupSource'?'lateBackupSource':mode).length,1);
+    assert.equal(r.r.status,'PENDING');
+    assert.equal(r.r.blockedDate,d2);
+    if(mode==='deferredLateBackupSource'){
+      assert.deepEqual(Array.from(r.getDeferred().dates),[d2]);
+      assert.equal(r.getDeferred().cursor,'');
+    }else assert.equal(r.readCursor(),d2);
+    assert.equal(events(r,'createBackup').length,0);
+    assert.equal(events(r,'deleteBackup').length,0);
+    assert.equal(events(r,'targetWrite').length,0);
+    assert.deepEqual(r.original,r.snapshots);
+    assert.equal(r.status(),null);
+    assert.equal(r.held,false);
+    assert.equal(r.runAgain().status,mode==='deferredLateBackupSource'?'DEFERRED_RESOLVED':'COMPLETED');
+    assert.equal(events(r,'createBackup').length,1);
+    assert.equal(events(r,'targetWrite').length,1);
+    assert.equal(events(r,'deleteBackup').length,0);
+    assert.equal(r.runAgain().status,'IDLE');
+    assert.equal(events(r,'targetWrite').length,1);
+  });
+}
+test('negative control: prior handoff still creates a backup after a slow signature read',()=>{
+  const r=rig(handoff.candidate,{mode:'lateBackupSource',days:30});
+  assert.equal(events(r,'lateBackupSource').length,1);
+  assert.equal(events(r,'createBackup').length,1);
+  assert.equal(events(r,'targetWrite').length,0);
+});
+test('if a copy is already underway when time runs out, preserve backup and do not write original',()=>{
+  const r=rig(backupDeadline.candidate,{mode:'afterBackupBudget',days:30});
+  assert.equal(r.r.status,'PENDING');
+  assert.equal(r.readCursor(),d2);
+  assert.equal(events(r,'createBackup').length,1);
+  assert.equal(events(r,'deleteBackup').length,0);
+  assert.equal(events(r,'targetWrite').length,0);
 });
