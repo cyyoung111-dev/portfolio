@@ -27,8 +27,16 @@ on:
         description: '앞구간 전용: 승인한 운영 대기 시작일(YYYY-MM-DD), 다르면 중단'
         required: false
         type: string
+      approved_window_start:
+        description: '승인 구간의 첫 날짜(YYYY-MM-DD). 끝 날짜와 함께 입력. dates 및 expected_frontier와 동시 사용 금지'
+        required: false
+        type: string
+      approved_window_end:
+        description: '승인 구간의 마지막 날짜(YYYY-MM-DD, 포함). 이 날짜를 넘겨 조회하지 않음'
+        required: false
+        type: string
       frontier_days:
-        description: '앞구간 전용: 시작일부터 연속 확인할 일수(1~12). 기존 dates와 동시 사용 금지'
+        description: '앞구간 전용: 연속 확인할 최대 일수(1~12). 기존 dates와 동시 사용 금지'
         required: false
         type: string
 
@@ -68,5 +76,7 @@ jobs:
           GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
           SNAPSHOT_AUDIT_DATES: ${{ inputs.dates }}
           SNAPSHOT_EXPECTED_FRONTIER: ${{ inputs.expected_frontier }}
+          SNAPSHOT_APPROVED_WINDOW_START: ${{ inputs.approved_window_start }}
+          SNAPSHOT_APPROVED_WINDOW_END: ${{ inputs.approved_window_end }}
           SNAPSHOT_FRONTIER_DAYS: ${{ inputs.frontier_days }}
         run: node scripts/issue507-supervised-repair-dryrun-readonly.mjs
