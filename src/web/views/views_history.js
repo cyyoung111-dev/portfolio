@@ -764,7 +764,7 @@ function _portfolioLocalReceiptSummary() {
 
 // Only diagnose a stable PARTIAL receipt. Never settle it or touch the local
 // recovery journal even if the ledger matches: the derived state is separate.
-async function _readPartialPortfolioTradeReceiptLedger_(record, target, generation) {
+async function _readPartialPortfolioTradeReceiptLedger_(record, target, generation, withProof=false) {
   const unavailable = 'PC·서버 거래원장 대조 미확인';
   try {
     const kind = record?.action;
@@ -831,12 +831,116 @@ async function _readPartialPortfolioTradeReceiptLedger_(record, target, generati
     const second = await ledger();
     if (!stable() || first.revision !== second.revision || first.reviewed !== second.reviewed) return unavailable;
     if (second.reviewed !== intended) return 'PC 사본과 서버 거래 내용 다름 · 재저장하지 않음';
+    if (withProof) {
+      const ledgerCodes = new Set(JSON.parse(pc).map(row => row[requireLocalIds ? 5 : 4]));
+      const codes = [...new Set((Array.isArray(dirty.holdings) ? dirty.holdings : [])
+        .map(row => _tradeV2NormalizeCode(row?.code))
+        .filter(code => /^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(code) && ledgerCodes.has(code)))].sort();
+      return {ok:true, codes, stable, verifyAfterPrice:async () => {
+        const currentLedger = await ledger();
+        return stable() && currentLedger.revision === second.revision
+          && currentLedger.reviewed === intended;
+      }};
+    }
     return requireLocalIds
       ? 'PC·서버 거래원장 일치 · 후속 처리 완료는 별도 확인'
       : 'PC·서버 거래 내용 일치(구형 기록: 거래 ID 대조 제외) · 후속 처리 완료는 별도 확인';
   } catch (_) {
     return unavailable;
   }
+}
+
+let _partialStoredPricePreviewBusy = false;
+async function previewPartialPortfolioStoredPricesReadOnly() {
+  if (_partialStoredPricePreviewBusy) return;
+  const status = document.getElementById('portfolioPartialStoredPriceStatus');
+  if (!status) return;
+  const target = String(GSHEET_API_URL || '').trim();
+  const generation = typeof getGsheetConnectionGeneration === 'function'
+    ? getGsheetConnectionGeneration() : null;
+  const stillVisible = () => document.getElementById('portfolioPartialStoredPriceStatus') === status;
+  const say = message => { if (stillVisible()) status.textContent = message; };
+  const current = () => !!target && generation != null && stillVisible()
+    && typeof isGsheetConnectionCurrent === 'function' && isGsheetConnectionCurrent(target, generation);
+  _partialStoredPricePreviewBusy = true;
+  try {
+    say('⏳ 원장 일치 재확인 후 서버 저장 단가를 읽는 중…');
+    if (!current() || typeof _readPortfolioRecoveryReceipts !== 'function') {
+      say('⚠️ 연결을 확인할 수 없어 단가를 표시하지 않았습니다.');
+      return;
+    }
+    const records = Object.values(_readPortfolioRecoveryReceipts()?.[target] || {})
+      .filter(r => r?.attempted === true && r.completed !== true);
+    const record = records[0];
+    if (records.length !== 1 || !record?.id || !['syncTrades','syncTradesV2'].includes(record.action)) {
+      say('⚠️ 단일 거래원장 저장 기록을 확인할 수 없어 단가를 표시하지 않았습니다.');
+      return;
+    }
+    const opts = {targetUrl:target, generation, timeoutMs:20000, retry:0, preserveError:true};
+    const receipt = await requestGsheetFormJson('getPortfolioSyncReceipt', {
+      ...record.params, kind:record.action, operationId:record.id
+    }, opts);
+    if (!current() || receipt?.status !== 'ok' || receipt.kind !== record.action
+        || receipt.operationId !== record.id || receipt.receiptState !== 'PARTIAL') {
+      say('⚠️ 일부 완료 상태를 확인할 수 없어 단가를 표시하지 않았습니다.');
+      return;
+    }
+    const proof = await _readPartialPortfolioTradeReceiptLedger_(record, target, generation, true);
+    if (!current() || proof?.ok !== true || !proof.stable() || !proof.codes.length) {
+      say('⚠️ 원장 일치 또는 확인 가능한 보유 종목코드를 다시 확인하지 못했습니다.');
+      return;
+    }
+    const kst = new Date(Date.now()+9*3600000);
+    const to = kst.toISOString().slice(0,10);
+    const from = new Date(kst.getTime()-6*86400000).toISOString().slice(0,10);
+    const codes = proof.codes.slice(0,40);
+    const prices = await requestGsheetActionJson('getPriceHistory', {
+      from,to,codes:codes.join(',')
+    }, {...opts,timeoutMs:30000});
+    if (!current() || !proof.stable() || prices?.status !== 'ok' || !prices.prices
+        || typeof prices.prices !== 'object' || Array.isArray(prices.prices)) {
+      say('⚠️ 저장 단가의 읽기 결과를 확인하지 못했습니다.');
+      return;
+    }
+    const confirm = await requestGsheetFormJson('getPortfolioSyncReceipt', {
+      ...record.params, kind:record.action, operationId:record.id
+    }, opts);
+    if (!current() || !proof.stable() || confirm?.status !== 'ok' || confirm.kind !== record.action
+        || confirm.operationId !== record.id || confirm.receiptState !== 'PARTIAL'
+        || !await proof.verifyAfterPrice() || !current() || !proof.stable()) {
+      say('⚠️ 조회 중 원장이나 저장 상태가 바뀌어 단가를 표시하지 않았습니다.');
+      return;
+    }
+    const format = new Intl.NumberFormat('ko-KR',{maximumFractionDigits:8});
+    const list = document.createElement('ul');
+    let count = 0;
+    for (const code of codes) {
+      if (!Object.hasOwn(prices.prices,code)) continue;
+      const rows = prices.prices[code];
+      if (!Array.isArray(rows) || !rows.length || rows.length > 7) continue;
+      const safe = rows.every(r => typeof r?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date)
+        && r.date >= from && r.date <= to && Number.isFinite(Date.parse(r.date+'T00:00Z'))
+        && new Date(r.date+'T00:00Z').toISOString().slice(0,10) === r.date
+        && typeof r.price === 'number' && Number.isFinite(r.price) && r.price > 0);
+      if (!safe || new Set(rows.map(r=>r.date)).size !== rows.length) continue;
+      const last = rows.slice().sort((a,b)=>b.date.localeCompare(a.date))[0];
+      const li = document.createElement('li');
+      li.textContent = code + ' · ' + format.format(last.price) + ' · 저장일 ' + last.date;
+      list.appendChild(li);
+      count++;
+    }
+    if (!current() || !proof.stable()) return;
+    if (!count) {
+      say('⚠️ 최근 7일에 확인 가능한 서버 저장 단가가 없습니다.');
+      return;
+    }
+    say('✅ 서버 저장 단가 '+count+'/'+codes.length+'건'
+      +(proof.codes.length>codes.length?' · 최대 40종목 표시':'')
+      +' · 저장된 값 그대로 표시(실시간·환산·평가 아님) · 저장 차단 유지');
+    status.appendChild(list);
+  } catch (_) {
+    say('⚠️ 저장 단가를 확인하지 못했습니다. 원본·저장 상태는 바꾸지 않았습니다.');
+  } finally { _partialStoredPricePreviewBusy = false; }
 }
 
 async function diagnosePortfolioReceiptsReadOnly() {
@@ -1084,6 +1188,11 @@ function renderGsheetView(area) {
           <div class="gsheet-copy">${d.needsLegacyReview ? '구버전 기록은 별도 대조가 필요합니다. ' : ''}서버 요청의 완료 여부를 조회하는 버튼입니다. 거래 원장 자체나 평가 재계산은 별도로 확인합니다.</div>
           <button data-status-action="portfolio-receipt-readonly" class="btn-purple-sm">서버 저장 결과 확인 · 읽기 전용</button>
           <div id="portfolioReceiptDiagnosis" role="status" class="gsheet-copy">조회 전입니다.</div>
+          ${!restored && d.pending && d.unconfirmed === 1 ? `<div class="gsheet-subsection">
+            <div class="gsheet-copy">PC·서버 원장이 일치할 때만 최근 저장 단가를 보여줍니다. 평가액·실시간 조회·저장은 하지 않습니다.</div>
+            <button type="button" data-status-action="portfolio-partial-stored-prices" class="btn-purple-sm">서버 저장 단가 보기 · 읽기 전용</button>
+            <div id="portfolioPartialStoredPriceStatus" role="status" class="gsheet-copy">조회 전입니다.</div>
+          </div>` : ''}
           <div class="gsheet-subsection">
             <div class="gsheet-copy">PC와 서버의 거래·보유·펀드 설정이 모두 같을 때만 이 PC의 실패 표시를 정리합니다. 서버 원장은 바꾸지 않습니다.</div>
             <button id="btn-reconcile-failed-v2-receipt" data-status-action="portfolio-receipt-reconcile" class="btn-purple-sm">PC·서버 자료 대조 후 안전 복원</button>
