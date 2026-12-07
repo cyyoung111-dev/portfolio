@@ -2788,3 +2788,6 @@ console.log('PASS: stock/asset resync blocks provisional codes and local writes 
   console.log(JSON.stringify({kind:'MOBILE_HOLDINGS_COUNT_NO_DOUBLE_FUNDS_PASS',
     rawHoldings:61,fundEntries:2,displayedCount:61,financeWrites:0}));
 }
+
+// Exercise the PARTIAL receipt branch with synthetic, read-only endpoints.
+await import('./check-pc-partial-receipt-readonly.mjs');
