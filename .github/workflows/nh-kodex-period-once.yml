@@ -1,0 +1,70 @@
+name: NH KODEX 기간별 종가 별도 승인 1회 읽기
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_issue_token:
+        description: 'NH 토큰 1회 발급과 KODEX KRX 정규장 일봉 1회 조회 승인'
+        type: boolean
+        default: false
+        required: true
+      target_dates:
+        description: '확정 18개 대상일, YYYY-MM-DD를 콤마로 구분'
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: nhplug-readonly-diagnostic
+  cancel-in-progress: false
+jobs:
+  readonly:
+    if: github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.confirm_issue_token == true
+    runs-on: ubuntu-latest
+    environment: portfolio-production-gas
+    timeout-minutes: 3
+    outputs:
+      token_needed: ${{ steps.nh_status.outputs.token_needed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Confirm an existing valid token is absent before any issue
+        id: nh_status
+        env:
+          GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
+          GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
+          NH_KODEX_TARGET_DATES: ${{ inputs.target_dates }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {callNhGasProxy} from './scripts/nh-gas-proxy.mjs';
+          import {assertApprovedIncidentDates,existingTokenGate} from './scripts/nh-kodex-period-once.mjs';
+          assertApprovedIncidentDates(process.env.NH_KODEX_TARGET_DATES);
+          const result=existingTokenGate(await callNhGasProxy('getNhAuthStatusProxy').catch(()=>null));
+          console.log(result);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,'token_needed='+(result==='MAY_ISSUE_ONE_EPHEMERAL')+'\n');
+          JS
+  one-shot:
+    needs: readonly
+    if: github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.confirm_issue_token == true && needs.readonly.outputs.token_needed == 'true'
+    runs-on: ubuntu-latest
+    environment: portfolio-market-data
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Request one ephemeral token and read 18 dates once
+        env:
+          NHPLUG_APP_KEY: ${{ secrets.NHPLUG_APP_KEY }}
+          NHPLUG_APP_SECRET: ${{ secrets.NHPLUG_APP_SECRET }}
+          NH_KODEX_ONE_TOKEN_APPROVED: 'true'
+          NH_KODEX_NO_ACTIVE_CACHED_TOKEN: 'true'
+          NH_KODEX_TARGET_DATES: ${{ inputs.target_dates }}
+        run: node scripts/nh-kodex-period-once.mjs
