@@ -20,11 +20,11 @@ const cases=String.raw`
 const check=(v,label)=>{if(!v)throw Error(label)};
 const $el=id=>document.getElementById(id), getDateStr=()=> '2026-12-08';
 let GSHEET_API_URL='https://fixture.invalid/exec',generation=1,_gsSettingsLoadEpoch=0;
-let fullFinish,priceFinish,auth=true,emptyPrices=false,action=[],polls=0,financeWrites=0,restores=0,run=0;
+let fullFinish,priceFinish,auth=true,emptyPrices=false,omitStock=false,action=[],polls=0,financeWrites=0,restores=0,run=0;
 const getGsheetConnectionGeneration=()=>generation;
 const isGsheetConnectionCurrent=(target,g)=>target===GSHEET_API_URL&&g===generation;
 const _renderUnavailablePriceBadge=()=>{},refreshAll=()=>{};
-const _gsBootRestored=true,_gsPortfolioRestoreRequired=false;
+const _gsBootRestored=true;let _gsPortfolioRestoreRequired=false;
 const stopWrite=()=>{financeWrites++;throw Error('WRITER_CALL')};const fetchFromGsheet=stopWrite;
 const loadSettings=()=>{restores++;_gsSettingsLoadEpoch++;return new Promise(r=>{fullFinish=r})};
 const getGsheetSettingsLoadFailure=()=> 'SYNC_RECEIPT_PARTIAL';
@@ -37,7 +37,7 @@ async function requestGsheetActionJson(name,data,opts){
  if(name!=='getPriceHistory')return stopWrite();
  check(data.codes==='005930,F00001'&&data.to==='2026-12-08','scope');
  await new Promise(r=>{priceFinish=r});
- return {status:'ok',prices:emptyPrices?{}:{'005930':[{date:'2026-12-08',price:12345}],F00001:[{date:'2026-12-07',price:87654}]}};
+ return {status:'ok',prices:emptyPrices?{}:{...(omitStock?{}:{'005930':[{date:'2026-12-08',price:12345}]}),F00001:[{date:'2026-12-07',price:87654}]}};
 }
 `;
 const run=String.raw`
@@ -48,19 +48,23 @@ full.addEventListener('click',()=>{f=quickFetchByDate()});price.addEventListener
 day.value=getDateStr(0);day.addEventListener('input',_resetParallelPriceStatus);
 (async()=>{
  check((innerWidth>=1000 && !matchMedia('(max-width: 600px)').matches)||(innerWidth<=600&&matchMedia('(max-width: 600px)').matches),'viewport is neither PC nor narrow');
+ const visible=el=>!!el && el.getClientRects().length>0 && getComputedStyle(el).visibility==='visible';
+ check(result.hidden&&!visible(result)&&result.getBoundingClientRect().height===0,'initial hidden panel reserves no space');
  full.click();await tick();
  check(full.disabled&&!price.disabled&&restores===1,'restore owns only its button');
  price.click();price.click();await tick();
  check(full.disabled&&price.disabled&&action.join(',')==='getHoldings,getPriceHistory','one concurrent read only');
  priceFinish();check(await p,'read resolves while restore active');
  check(full.disabled&&!price.disabled&&action.join(',')==='getHoldings,getPriceHistory,getHoldings','lookup does not unlock restore');
- check(result.textContent.includes('저장 단가')&&result.textContent.includes('저장 총 평가액')&&result.textContent.includes('2026-12-07'),'labels and date');
+ check(result.classList.contains('sl-ok')&&result.textContent==='✅ 서버 저장값 2/2건 · 실시간 아님'&&!result.querySelector('details'),'complete is compact and has no box or warning');
+ omitStock=true;price.click();await tick();priceFinish();check(await p,'partial read resolves');
+ check(result.classList.contains('sl-warn')&&result.textContent.includes('서버 저장값 1/2건 · 누락 1건'),'partial has explicit warning');
+ check(!result.textContent.includes('저장 단가')&&result.textContent.includes('저장 총 평가액')&&result.textContent.includes('2026-12-07'),'partial details preserve type and date');
  check(sync.textContent.includes('복원 중')&&!sync.textContent.includes('서버 저장값'),'separate status');
  // The original toolbar toggle can be enabled while the second result is visible.
  const mainToggle=$el('btn-price-lookup-toggle');
  const mainDetail='<details class="price-lookup-summary"><summary class="price-lookup-summary-head">기존 조회 상세</summary>기존 내용</details>';
  const native=result.querySelector('details'), trigger=native?.querySelector('summary');
- const visible=el=>!!el && el.getClientRects().length>0 && getComputedStyle(el).visibility==='visible';
  check(visible(trigger),'stored detail is visible before original toggle is enabled');
  setStatusLabel(_priceStatusLayout('복원 중','','',mainDetail),'warn');
  check(!mainToggle.disabled&&!visible(sync.querySelector('summary')),'existing toolbar owns only its own native trigger');
@@ -75,7 +79,7 @@ day.value=getDateStr(0);day.addEventListener('input',_resetParallelPriceStatus);
 
  fullFinish(false);await f;
  check(!full.disabled&&!price.disabled&&sync.textContent.includes('재계산 완료를 확인하지 못했습니다')&&!result.hidden&&visible(sync),'restore warning survives');
- day.value='2026-12-07';day.dispatchEvent(new Event('input'));check(result.hidden&&!result.textContent,'date invalidates result');
+ day.value='2026-12-07';day.dispatchEvent(new Event('input'));check(result.hidden&&!result.textContent&&!visible(result)&&result.getBoundingClientRect().height===0,'date invalidates result without blank box');
  day.value=getDateStr(0);await refreshCurrentPricesOnly();check(polls===1,'non-restore current quote preserved');
  full.click();await tick();price.click();await tick();
  fullFinish(false);await f;check(price.disabled&&!full.disabled,'restore finishing first does not unlock lookup');
@@ -83,9 +87,17 @@ day.value=getDateStr(0);day.addEventListener('input',_resetParallelPriceStatus);
  full.click();await tick();auth=false;price.click();await p;
  check(result.textContent.includes('서버 저장값 확인 불가')&&full.disabled&&!price.disabled&&visible(result)&&!result.querySelector('details'),'auth error visible without an empty box');
  fullFinish(false);await f;
- auth=true;emptyPrices=true;full.click();await tick();price.click();await tick();priceFinish();await p;
+ auth=true;omitStock=false;emptyPrices=true;full.click();await tick();price.click();await tick();priceFinish();await p;
  check(visible(result)&&result.textContent.includes('서버 저장값 없음')&&!result.querySelector('details'),'no data text visible without empty details');
  fullFinish(false);await f;
+ const savedWarning=sync.textContent;
+ _gsPortfolioRestoreRequired=true;auth=false;
+ price.click();check(await p===false,'standalone stored read failure');
+ check(visible(result)&&result.textContent.includes('서버 저장값 확인 불가')
+   &&!result.querySelector('details')&&sync.textContent===savedWarning,'standalone error no blank box, keeps restore warning');
+ auth=true;emptyPrices=false;price.click();await tick();priceFinish();check(await p,'standalone stored read success');
+ check(result.classList.contains('sl-ok')&&result.textContent.includes('2/2건')
+   &&!result.querySelector('details')&&sync.textContent===savedWarning,'standalone success compact, keeps restore warning');
  check(financeWrites===0&&restores===4,'no extra starts or finance mutations');
  document.body.dataset.result='PASS_'+(innerWidth<=600?'MOBILE':'PC');
 })().catch(e=>{document.body.dataset.result='FAIL';document.body.append('FAIL '+e.message)});

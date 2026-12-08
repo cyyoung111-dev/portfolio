@@ -1211,6 +1211,7 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   line-height:var(--line-body);
 }
 /* The stored-price result has its own inline native details trigger. */
+#parallel-price-status[hidden] {display:none}
 .action-bar.toolbar-stable .action-update-card > #parallel-price-status:not([hidden]) {
   grid-column:1/-1;grid-row:auto;
   display:block;
