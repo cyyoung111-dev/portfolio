@@ -472,7 +472,7 @@ assert.match(manualMatch[1], /await pollCurrentPrices\(\)/);
 const manualSource = lookupGuard + '\n' + 'let _manualPriceRefreshInFlight = null;\n'
   + 'async function refreshCurrentPricesOnly() {' + manualMatch[1] + '\n}';
 async function testManual({date='2026-11-01',connected=true,boot=true,fullBusy=false,
-  result=true,pending=false}={}) {
+  result=true,pending=false,hasSeparatePanel=true}={}) {
   const calls=[],status=[];
   const btn={disabled:false,busy:false,label:{textContent:'현재가만 조회'},
     setAttribute(name){this.busy=name==='aria-busy';},
@@ -484,10 +484,11 @@ async function testManual({date='2026-11-01',connected=true,boot=true,fullBusy=f
   const ctx=vm.createContext({
     GSHEET_API_URL: connected?'https://script.google.com/macros/s/TEST/exec':'',
     _gsBootRestored: boot,_gsPortfolioRestoreRequired:false,
+    _fullPortfolioUpdateInProgress:fullBusy,_resetParallelPriceStatus(){},_clearStaleParallelPriceStatus(){},
     getDateStr:()=> '2026-11-01',
-    $el:id=>id==='quickPriceBtn'?btn:id==='quickFetchBtn'?full:id==='quickDateInput'?{value:date}:null,
+    $el:id=>id==='quickPriceBtn'?btn:id==='quickFetchBtn'?full:id==='quickDateInput'?{value:date}:id==='parallel-price-status'&&hasSeparatePanel?{}:null,
     setStatusLabel:(message,type)=>status.push({message,type}),
-    _showServerStoredPriceLookup:async()=>{calls.push('server-only');return true;},
+    _showServerStoredPriceLookup:async(_input,_date,{parallel}={})=>{calls.push(parallel?'parallel-server-only':'server-only');return true;},
     pollCurrentPrices:async()=>{calls.push('poll');if(pending)await gate;return result;}
   });
   vm.runInContext(manualSource,ctx);
@@ -513,7 +514,8 @@ assert.equal(manualOk.ok,true);
 assert.equal(manualOk.calls.length,1);
 assert.equal((await testManual({date:'2026-10-30'})).calls.length,0,'past-date quote must not overwrite historical view');
 assert.deepEqual((await testManual({boot:false})).calls,['server-only'],'unverified bootstrap never polls or blocks the isolated lookup');
-assert.equal((await testManual({fullBusy:true})).calls.length,0,'full restore blocks concurrent quote refresh');
+assert.deepEqual((await testManual({fullBusy:true})).calls,['parallel-server-only'],'a running restore allows only the separated stored-price read');
+assert.equal((await testManual({fullBusy:true,hasSeparatePanel:false})).calls.length,0,'a mixed cached page cannot use the shared status in parallel');
 assert.equal((await testManual({connected:false})).calls.length,0,'no GAS must not request price');
 const manualMissing=await testManual({result:false});
 assert.equal(manualMissing.ok,false);

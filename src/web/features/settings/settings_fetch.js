@@ -715,7 +715,7 @@ function _pricePortfolioSummary() {
 }
 
 function setStatusLabel(html, type) {
-  _clearStaleParallelPriceStatus();
+  if (typeof _clearStaleParallelPriceStatus === 'function') _clearStaleParallelPriceStatus();
   // type: 'idle' | 'loading' | 'ok' | 'warn' | 'error'
   const el = $el('price-updated-label');
   if (!el) return;
@@ -1338,7 +1338,7 @@ async function _readServerStoredPriceLookup(date, stillCurrent, targetUrl, gener
 }
 
 // A concurrent read has its own status, so it cannot hide a restore/save error.
-let _parallelPriceStillCurrent = null;
+var _parallelPriceStillCurrent = null;
 function _resetParallelPriceStatus() {
   _parallelPriceStillCurrent = null;
   const el = $el('parallel-price-status');
@@ -1422,7 +1422,7 @@ async function refreshCurrentPricesOnly() {
   }
   // The full update's button and status have a different owner. Never
   // poll, revalue local positions or unlock that button during a restore.
-  const parallel = _fullPortfolioUpdateInProgress || fullBtn?.disabled === true;
+  const parallel = (typeof _fullPortfolioUpdateInProgress !== 'undefined' && _fullPortfolioUpdateInProgress) || fullBtn?.disabled === true;
   if (parallel && !$el('parallel-price-status')) return false; // stale cached HTML
   if (!parallel) _resetParallelPriceStatus();
   const serverOnly = parallel || _needsServerOnlyPriceLookup();
@@ -1486,7 +1486,8 @@ function startPricePolling() {
     qi.addEventListener?.('input', _resetParallelPriceStatus);
     qi.addEventListener?.('change', _resetParallelPriceStatus);
   }
-  document.addEventListener?.('visibilitychange', _clearStaleParallelPriceStatus);
+  if (typeof document !== 'undefined')
+    document.addEventListener?.('visibilitychange', _clearStaleParallelPriceStatus);
 })();
 // EDITABLE_PRICES 기본값 (하드코딩) — syncEditables에서 localStorage로 덮어씌워짐
 
