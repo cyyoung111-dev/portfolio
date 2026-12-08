@@ -144,10 +144,71 @@ function inspectSnapshotCheckpointBackupFixture_(input) {
       throw Error('SNAPSHOT_UNVERIFIED');
     return h;
   }
+  var restoreId='!SNAPSHOT_CHECKPOINT_RESTORE_TARGET_FIXTURE!';
+  var objectId='fixture:private-snapshot-v2';
+  var ownerId='fixture:owner';
+  function privateMetadata(store,id) {
+    id=id||objectId;
+    budget();
+    var m=store.readMetadata(id);
+    if(!exactNames(m,['objectId','ownerId','scope','reviewers','folderId','trashed','sharedDrive'])||
+      m.objectId!==id||m.ownerId!==ownerId||m.scope!=='RESTRICTED'||
+      !Array.isArray(m.reviewers)||m.reviewers.length||m.folderId!=='fixture:owner-only-vault'||
+      m.trashed!==false||m.sharedDrive!==false)throw Error('PRIVATE_STORAGE_UNVERIFIED');
+    return JSON.stringify(m);
+  }
+  function bundleWire(capture,sheet,raw) {
+    return JSON.stringify({
+      schema:'fixture-snapshot-private-bundle-v2',source:fixtureId,copy:copyId,
+      capture:capture,sheet:sheet,keys:keys.slice(),raw:raw
+    });
+  }
+  function readBundle(store,expectedSeal) {
+    var meta=privateMetadata(store), copyMeta=privateMetadata(store,copyId);
+    budget();var wire=store.read(objectId);
+    if(typeof wire!=='string'||!wire.length||wire.length>50000||
+      digest('snapshot-fixture-bundle-v2',wire)!==expectedSeal)throw Error('PRIVATE_BUNDLE_UNVERIFIED');
+    var b=JSON.parse(wire);
+    if(!exactNames(b,['schema','source','copy','capture','sheet','keys','raw'])||
+      b.schema!=='fixture-snapshot-private-bundle-v2'||b.source!==fixtureId||b.copy!==copyId||
+      !hash(b.capture)||!hash(b.sheet)||JSON.stringify(b.keys)!==JSON.stringify(keys)||
+      !Array.isArray(b.raw)||b.raw.length!==keys.length||
+      bundleWire(b.capture,b.sheet,b.raw)!==wire||(privateMetadata(store)!==meta||privateMetadata(store,copyId)!==copyMeta))
+      throw Error('PRIVATE_BUNDLE_UNVERIFIED');
+    validatedQueue(function(k){return b.raw[keys.indexOf(k)];});
+    return b;
+  }
+  function proveRestore() {
+    if(!input.backupStore||!input.copy||input.copy.getId()!==copyId||
+      !input.restoreTarget||input.restoreTarget.getId()!==restoreId||
+      !input.restoreStore||input.restoreStore===input.backupStore||
+      typeof input.restoreStore.readExact!=='function'||typeof input.restoreStore.applyExact!=='function'||
+      typeof input.restoreStore.copySnapshotFrom!=='function'||!hash(input.expectedSeal))
+      return deny('RESTORE_FIXTURE_ONLY');
+    var b=readBundle(input.backupStore,input.expectedSeal);
+    if(sheetProof(input.copy)!==b.sheet)return deny('PRIVATE_COPY_MISMATCH');
+    // These hooks are synthetic-only and act on an independently initialized
+    // restore target. Null is explicit absence, never serialized as "null".
+    var restored=input.restoreTarget;
+    var queue=input.restoreStore;
+    budget();queue.copySnapshotFrom(copyId,restoreId);
+    for(var i=0;i<keys.length;i++){budget();queue.applyExact(restoreId,keys[i],b.raw[i]);}
+    var check=function() {
+      var rq=validatedQueue(function(k){return queue.readExact(restoreId,k);},restored);
+      return JSON.stringify(rq)===JSON.stringify(b.raw)&&sheetProof(restored)===b.sheet;
+    };
+    if(!check()||!check()||sheetProof(input.copy)!==b.sheet||
+      JSON.stringify(readBundle(input.backupStore,input.expectedSeal))!==JSON.stringify(b))
+      return deny('RESTORE_READBACK_MISMATCH');
+    return {status:'FIXTURE_INDEPENDENT_RESTORE_MATCH',reviewOnly:true,recoveryClaim:false};
+  }
   try {
-    if((mode!=='PRE_COPY'&&mode!=='POST_COPY')||!book||book.getId()!==fixtureId||
+    if(mode==='PROVE_RESTORE') {
+      phase='RESTORE_FIXTURE_FAILED';return proveRestore();
+    }
+    if((mode!=='PRE_COPY'&&mode!=='POST_COPY'&&mode!=='SEAL_COPY')||!book||book.getId()!==fixtureId||
       typeof input.fixtureReadExclusion!=='function')return deny('FIXTURE_ONLY');
-    if(mode==='POST_COPY'&&(!input.copy||input.copy.getId()!==copyId||
+    if(mode!=='PRE_COPY'&&(!input.copy||input.copy.getId()!==copyId||
       typeof input.fixtureReadPrivateQueue!=='function'||!hash(input.preCopyDigest)))
       return deny('PRIVATE_COPY_UNVERIFIED');
     phase='LOCK_BUSY';lock=LockService.getScriptLock();
@@ -159,7 +220,7 @@ function inspectSnapshotCheckpointBackupFixture_(input) {
     var q1=validatedQueue(pull,book);
     phase='SNAPSHOT_UNVERIFIED';var h1=sheetProof(book);
     var cop=null, copyQueue=null;
-    if(mode==='POST_COPY') {
+    if(mode!=='PRE_COPY') {
       phase='PRIVATE_COPY_UNVERIFIED';
       copyQueue=validatedQueue(input.fixtureReadPrivateQueue);
       cop=sheetProof(input.copy);
@@ -175,16 +236,36 @@ function inspectSnapshotCheckpointBackupFixture_(input) {
       JSON.stringify(lease)!==JSON.stringify(endLease)||JSON.stringify(epoch)!==JSON.stringify(endEpoch))
       return deny('SOURCE_CHANGED');
     var capture=digest('snapshot-fixture-capture-v1',[fixtureId,lease,epoch,h1,q1]);
-    if(mode==='POST_COPY'){
+    if(mode!=='PRE_COPY'){
       if(capture!==input.preCopyDigest) return deny('PRE_COPY_SOURCE_CHANGED');
       if(cop!==h1||JSON.stringify(copyQueue)!==JSON.stringify(q1))return deny('PRIVATE_COPY_MISMATCH');
+    }
+    if(mode==='SEAL_COPY'){
+      phase='PRIVATE_STORAGE_UNVERIFIED';
+      var store=input.backupStore;
+      if(!store||typeof store.createExclusive!=='function')return deny(phase);
+      var privateBefore=privateMetadata(store), copyBefore=privateMetadata(store,copyId);
+      var wire=bundleWire(capture,h1,q1);
+      var seal=digest('snapshot-fixture-bundle-v2',wire);
+      budget();if(store.createExclusive(objectId,wire)!==true)return deny('PRIVATE_BUNDLE_NOT_CREATED');
+      if(privateMetadata(store)!==privateBefore||privateMetadata(store,copyId)!==copyBefore)return deny(phase);
+      readBundle(store,seal);
+      // Refuse to acknowledge a sealed backup if the lease expired or source
+      // moved while its separate checkpoint bundle was being committed.
+      if(JSON.stringify(trusted())!==JSON.stringify(lease)||
+        JSON.stringify(gateProof())!==JSON.stringify(epoch)||
+        JSON.stringify(validatedQueue(pull,book))!==JSON.stringify(q1)||
+        sheetProof(book)!==h1||sheetProof(input.copy)!==h1||
+        JSON.stringify(validatedQueue(input.fixtureReadPrivateQueue))!==JSON.stringify(q1))
+        return deny('SOURCE_CHANGED_DURING_SEAL');
+      return {status:'FIXTURE_PRIVATE_BUNDLE_SEALED',seal:seal,reviewOnly:true,recoveryClaim:false};
     }
     return {status:mode==='POST_COPY'?'FIXTURE_COPY_READBACK_MATCH':'FIXTURE_PRE_COPY_CAPTURED',
       digest:capture,reviewOnly:true,recoveryClaim:false};
   } catch(e) {
     var label=e&&String(e.message);
     return deny(['BUDGET_EXCEEDED','CHECKPOINT_UNVERIFIED','QUEUE_UNVERIFIED',
-      'SNAPSHOT_UNVERIFIED','EXCLUSION_UNVERIFIED','WRITER_NOT_EXCLUDED'].indexOf(label)>=0?
+      'SNAPSHOT_UNVERIFIED','EXCLUSION_UNVERIFIED','WRITER_NOT_EXCLUDED','PRIVATE_STORAGE_UNVERIFIED','PRIVATE_BUNDLE_UNVERIFIED'].indexOf(label)>=0?
       label:phase);
   } finally {if(acquired)lock.releaseLock();}
 }
