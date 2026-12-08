@@ -21,3 +21,8 @@ maintainer branch was modified.
   Google Sheets timing on the new scope. Previous synthetic Sheets 601
   request demonstration is reusable API evidence, not execution of these
   two new scopes. Ready only for review, not publish/run.
+
+The trade-close source policy for this review now accepts verified NH/KRX only.
+See [domestic NH/KRX review](domestic-nh-krx-close-review.md) for the request
+contract and the separate authenticated readback requirement. Retained issuer
+files are historical evidence, not approved production trade-price sources.

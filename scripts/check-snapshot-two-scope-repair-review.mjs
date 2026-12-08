@@ -20,9 +20,9 @@ const createPlan=()=>{
   snapshots.push({kind:'amount',date,code,row,before,after});}
  const prices=[];
  for(const [i,date] of priceDates.entries()){const row=285+i,code='102970',before=snap(row,date,code),after=structuredClone(before);
-  after[6]=n(25);after[7]=n(25);after[8]=n(15);after[9]=n(150);after[10]=s('ISSUER_PUBLISHED_CLOSE');
+  after[6]=n(25);after[7]=n(25);after[8]=n(15);after[9]=n(150);after[10]=s('NH_REGULAR_CLOSE');
   snapshots.push({kind:'reprice',date,code,row,before,after,calendar:'OPEN'});
-  if(date!=='2026-02-23')prices.push({date,code,cells:[s(date),s(code),s('fixture'),n(25),s('2026-12-08T20:37:02+09:00'),s('ISSUER_PUBLISHED_CLOSE')]});}
+  if(date!=='2026-02-23')prices.push({date,code,cells:[s(date),s(code),s('fixture'),n(25),s('2026-12-08T20:37:02+09:00'),s('NH_REGULAR_CLOSE')]});}
  return {schema:'issue734-repair-301-17-v1',operation:'1'.repeat(64),sourceDigest:'2'.repeat(64),
   workbook:'fixture-only-sheet-id-123',snapshotSheet:77,priceSheet:78,snapshots,prices};
 };
@@ -130,4 +130,14 @@ test('both fresh scopes require exclusive write proof and independent immutable 
 });
 test('owner entry is closed without independently provisioned authority',()=>{
  assert.throws(()=>ctx.issue734RunScopedSnapshotRepair_(),/AUTHORITY_NOT_PROVISIONED/);
+});
+test('issuer evidence cannot authorize ETF snapshot currency or price rows',()=>{
+ const cut=fixture({group:'kodex'});cut.plan.snapshots[0].after[10]=s('ISSUER_PUBLISHED_CLOSE');
+ assert.throws(cut.run,/CLOSE_SCOPE/);assert.equal(cut.op.submit,0);
+ const add=fixture({group:'kodex'});add.plan.prices[0].cells[5]=s('ISSUER_PUBLISHED_CLOSE');
+ assert.throws(add.run,/PRICE_SCOPE/);assert.equal(add.op.submit,0);
+});
+test('source labels on the quote and snapshot must agree',()=>{
+ const a=fixture({group:'kodex'});a.plan.prices[0].cells[5]=s('KRX_OFFICIAL');
+ assert.throws(a.run,/PRICE_SCOPE/);assert.equal(a.op.submit,0);
 });
