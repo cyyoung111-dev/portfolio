@@ -1,4 +1,4 @@
-function normalizeReceiptCode(raw) {
+export function normalizeReceiptCode(raw) {
   let code=String(raw||'').trim().toUpperCase();
   if(!code)return '';
   if(/^[0-9]+$/.test(code))return code.padStart(6,'0');
@@ -27,6 +27,10 @@ function canonicalReceiptTrade(t) {
     numeric(t?.price??0,false),String(t?.assetType||'주식'),String(t?.memo||''),
     numeric(t?.ratio,true),numeric(t?.fractionalCash,true),raw,rate];
 }
+async function digestReceiptText(input) {
+  const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
+}
 // Rebuild the GAS receipt identity from the original attempted request, never
 // from the current ledger. This has no network, repair, or storage-write path.
 export async function readReceiptIdentityOne(readGroup) {
@@ -53,7 +57,7 @@ export async function readReceiptIdentityOne(readGroup) {
     if ((p.rebuildFrom && !date(p.rebuildFrom)) || (p.explicitEmpty && p.explicitEmpty !== '1'))
       return fail('INVALID');
     const byDate = (a,b) => a.date.localeCompare(b.date);
-    let input;
+    let input, canonicalLedger;
     if (kind === 'syncTradesV2') {
       const revision = p.expectedLedgerRevision;
       if (String(p.tradeLedgerProtocolVersion) !== '2' || typeof revision !== 'string'
@@ -62,8 +66,13 @@ export async function readReceiptIdentityOne(readGroup) {
       const intents = JSON.parse(p.intents);
       if (!Array.isArray(intents)) return fail('INVALID');
       // Server hashes the ordered canonical rows and original intent objects.
-      input = JSON.stringify([kind,rows.slice().sort(byDate).map(r=>canonicalReceiptTrade({...r,qty:r.qty||0,price:r.price||0})),
-        revision,intents,p.rebuildFrom||'',p.explicitEmpty||'']);
+      const canonical = rows.slice().sort(byDate).map(r=>canonicalReceiptTrade({...r,qty:r.qty||0,price:r.price||0}));
+      input = JSON.stringify([kind,canonical,revision,intents,p.rebuildFrom||'',p.explicitEmpty||'']);
+      const ids = new Set(canonical.map(r=>r[0]));
+      if (ids.size === canonical.length && [...ids].every(id=>/^(tr|srv)_[A-Za-z0-9_-]{6,128}$/.test(id))
+          && (canonical.length > 0 || p.explicitEmpty === '1')) {
+        canonicalLedger = JSON.stringify(canonical);
+      }
     } else {
       const canonical = kind === 'syncHoldings'
         ? rows.map(r => [String(r.code||''),String(r.name||''),parseFloat(r.qty)||0,parseFloat(r.costAmt)||0,
@@ -78,11 +87,13 @@ export async function readReceiptIdentityOne(readGroup) {
       input = JSON.stringify(canonical)+'|'+(p.rebuildFrom||'')+'|'+(p.explicitEmpty||'');
     }
     // Legacy signatures hash the raw string, not JSON.stringify(string).
-    const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(input));
-    const requestHash = Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
+    const [requestHash,targetLedgerRevision] = await Promise.all([
+      digestReceiptText(input), canonicalLedger === undefined ? null : digestReceiptText(canonicalLedger)
+    ]);
     const latest = select();
     if (latest.length !== 1 || JSON.stringify(latest[0]) !== original) return fail('CHANGED');
-    return {state:'READY',identity:{kind,operationId,requestHash}};
+    return {state:'READY',identity:{kind,operationId,requestHash,
+      ...(targetLedgerRevision === null ? {} : {targetLedgerRevision})}};
   } catch (_) { return fail('INVALID'); }
 }
 
@@ -131,7 +142,9 @@ export function bindReceiptIdentityPage({document,storage,workers}) {
       } else if (result.state === 'READY') {
         field.value = JSON.stringify(result.identity);
         field.hidden = false;
-        status.textContent = '✅ 대조용 식별값만 표시했습니다. 저장 완료 여부는 아직 확인하지 않았습니다.';
+        status.textContent = result.identity.targetLedgerRevision
+          ? '✅ 식별값과 저장될 원장의 대조값만 표시했습니다. 현재 원장 일치와 재계산 완료는 아직 미확인입니다.'
+          : '✅ 요청 식별값을 표시했습니다. 이 요청은 원장 대조값을 제공하지 않습니다.';
       } else {
         status.textContent = '⚠️ 이 브라우저에서 미확인 요청을 정확히 1건으로 특정하지 못했습니다.';
       }
