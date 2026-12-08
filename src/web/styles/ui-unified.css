@@ -1323,6 +1323,12 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
     grid-template-columns:332px minmax(0,1fr);
     gap:12px;
   }
+  /* Match the right menu's two-row track on desktop, without fixing the
+     card height or clipping longer status text. */
+  .action-bar.toolbar-stable > .action-update-card {
+    align-self:stretch;
+    align-content:start;
+  }
   .action-bar.toolbar-stable .action-menu-stack {
     justify-self:end;
     width:max-content;max-width:100%;
@@ -1338,20 +1344,18 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   }
 }
 
-/* Wide desktop: use the same normal-flow status card and menu tracks
-   in both states. The side diagnostics must not size any grid row or move
-   the view below. Longer drill-down lists scroll inside that panel. */
+/* Wide desktop: a short default card follows the menu height, while an
+   open side diagnostics panel has its own minimum and scrolls internally.
+   The right menu keeps its top anchor in either state. */
 @media(min-width:1360px) {
   .action-bar.toolbar-stable {
     grid-template-columns:minmax(332px,1fr) max-content;
   }
   .action-bar.toolbar-stable .action-update-card {
     position:relative;
-    min-height:112px;
-    align-content:start;
   }
   .action-bar.toolbar-stable .action-update-card:has(#price-updated-label .price-lookup-summary[open]) {
-    width:100%;max-width:660px;
+    width:100%;max-width:660px;min-height:112px;
   }
   .action-bar.toolbar-stable #price-updated-label .price-status-content > .price-lookup-summary[open] {
     position:absolute;

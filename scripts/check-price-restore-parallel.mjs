@@ -7,8 +7,8 @@ import {spawnSync} from 'node:child_process';
 
 const html=fs.readFileSync('src/web/index.html','utf8'),s=fs.readFileSync('src/web/features/settings/settings_fetch.js','utf8');
 const slice=(a,b)=>{const start=s.indexOf(a),end=s.indexOf(b,start+1);assert.ok(start>=0&&end>start);return s.slice(start,end)};
-const card=html.match(/<div class="action-update-card">[^]*?<div id="parallel-price-status"[^>]*><\/div>\s*<\/div>/)?.[0];
-assert.ok(card);
+const toolbar=html.split('<!-- ACTION BAR -->')[1]?.split('<!-- TAB SETTINGS OVERLAY -->')[0];
+assert.ok(toolbar?.includes('id="parallel-price-status"')&&toolbar.includes('id="viewSwitcher"'));
 const styles = Array.from(html.matchAll(/href="(styles\/[^"?]+\.css)\?/g),
   ([, f]) => fs.readFileSync('src/web/'+f,'utf8')).join('\n');
 
@@ -49,6 +49,37 @@ async function requestGsheetActionJson(name,data,opts){
 const run=String.raw`
 const full=$el('quickFetchBtn'), price=$el('quickPriceBtn'), result=$el('parallel-price-status'), sync=$el('price-updated-label'), day=$el('quickDateInput');
 const tick=()=>new Promise(r=>setTimeout(r,0));
+// The actual application generates these view tabs at startup. Use labels of
+// the same lengths while keeping this rendering fixture independent of app I/O.
+const views=$el('viewSwitcher');
+views.innerHTML=['종목별','섹터별','계좌별','거래 관리','종목별 거래','손익 그래프','배당','부동산','투자 계획']
+  .map(x=>'<button class="vs-btn" type="button"><span class="vs-btn-label">'+x+'</span></button>').join('');
+const card=document.querySelector('.action-update-card'), menu=document.querySelector('.action-menu-stack');
+const rect=e=>e.getBoundingClientRect(), nearly=(a,b)=>Math.abs(a-b)<=1;
+function checkToolbarGeometry(){
+ const front=rect($el('toolbar-utilities')), tabs=rect(views), top=rect(card), right=rect(menu);
+ const buttonSizes=[rect(full).height,rect(price).height];
+ check(buttonSizes.every(n=>n>0),'both lookup buttons are visible');
+ if(matchMedia('(min-width: 1100px)').matches){
+   check(nearly(top.top,right.top)&&nearly(top.bottom,tabs.bottom)&&nearly(tabs.bottom,right.bottom),
+    'normal desktop cards align with the two right rows: '+top.bottom+' / '+tabs.bottom);
+   check(front.bottom<tabs.top&&nearly(front.right,tabs.right),'right rows and edge stable');
+   const width=rect(full).width, menuTop=right.top, saved=sync.innerHTML, savedClass=sync.className;
+   setStatusLabel('⚠️ '+('복원 미확인 거래는 원본을 보호합니다. ').repeat(14),'warn');
+   check(rect(card).bottom>rect(views).bottom&&nearly(rect(menu).top,menuTop),'long warning grows without shifting right menu');
+   check(rect(sync).bottom<=rect(card).bottom&&nearly(rect(full).width,width)&&nearly(rect(full).height,buttonSizes[0])&&nearly(rect(price).height,buttonSizes[1]),'warning not clipped and button sizes unchanged');
+   const open='<details class="price-lookup-summary" open><summary class="price-lookup-summary-head">조회 상세</summary>'+
+     ('<p>확인한 조회 상세 단계</p>').repeat(14)+'</details>';
+   setStatusLabel(_priceStatusLayout('복원 중','','',open),'warn');
+   const panel=sync.querySelector('details');
+   check(panel.open&&rect(panel).height>0&&rect(panel).bottom<=rect(card).bottom
+     &&nearly(rect(menu).top,menuTop)&&nearly(rect(full).width,width),'expanded detail stays visible and right menu anchored');
+   setStatusLabel(saved,savedClass.includes('sl-idle')?'idle':'loading');
+ }else{
+   check(right.top>=top.bottom&&rect(card).height!==right.height,'mobile preserves stacked intrinsic layout');
+ }
+}
+
 let f,p;
 full.addEventListener('click',()=>{f=quickFetchByDate()});price.addEventListener('click',()=>{p=refreshCurrentPricesOnly()});
 day.value=getDateStr(0);day.addEventListener('input',_resetParallelPriceStatus);
@@ -56,6 +87,7 @@ day.value=getDateStr(0);day.addEventListener('input',_resetParallelPriceStatus);
  check((innerWidth>=1000 && !matchMedia('(max-width: 600px)').matches)||(innerWidth<=600&&matchMedia('(max-width: 600px)').matches),'viewport is neither PC nor narrow');
  const visible=el=>!!el && el.getClientRects().length>0 && getComputedStyle(el).visibility==='visible';
  check(result.hidden&&!visible(result)&&result.getBoundingClientRect().height===0,'initial hidden panel reserves no space');
+ checkToolbarGeometry();
  full.click();await tick();
  check(full.disabled&&!price.disabled&&restores===1,'restore owns only its button');
  price.click();price.click();await tick();
@@ -125,10 +157,10 @@ day.value=getDateStr(0);day.addEventListener('input',_resetParallelPriceStatus);
 `;
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'price-read-restore-'));
 try{
- const loc=path.join(dir,'trial.html');fs.writeFileSync(loc,'<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><style>'+styles+'</style></head><body><div class="action-bar toolbar-stable">'+card+'</div>'+'<script>'+cases+'\n'+source+'\n'+run+'</script></body></html>');
+ const loc=path.join(dir,'trial.html');fs.writeFileSync(loc,'<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><style>'+styles+'</style></head><body><div class="wrap">'+toolbar+'</div>'+'<script>'+cases+'\n'+source+'\n'+run+'</script></body></html>');
  const chrome=[process.env.CHROME_BIN,'google-chrome','chromium','chromium-browser'].filter(Boolean).find(c=>spawnSync(c,['--version'],{timeout:5000}).status===0);
  assert.ok(chrome,'Chromium required for both viewport checks');
- for(const [width,view]of [[1440,'PC'],[500,'MOBILE']]){
+ for(const [width,view]of [[1440,'PC'],[1280,'PC'],[500,'MOBILE']]){
    const r=spawnSync(chrome,['--headless','--no-sandbox','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','--virtual-time-budget=2200','--dump-dom','--window-size='+width+',900','--user-data-dir='+path.join(dir,view),pathToFileURL(loc).href],{encoding:'utf8',timeout:20000});
    assert.equal(r.status,0,r.stderr?.slice(-1200));
    assert.ok(r.stdout.includes('data-result="PASS_'+view+'"'),(r.stdout.match(/FAIL [^<]+/g)||[]).at(-1)||'Browser did not complete '+view);
