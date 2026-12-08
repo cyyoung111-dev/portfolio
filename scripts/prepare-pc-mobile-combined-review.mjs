@@ -98,6 +98,9 @@ export function mergePcMobileReadCandidates(base,price,receipt) {
   return candidate;
 }
 export function composePcReceiptWebCombinedReview(source=fs.readFileSync('src/web/views/views_history.js','utf8')) {
+  // The new local-only control is not part of this historical fixture.
+  // Byte-pin the remainder and keep the original diagnostic code under review.
+  source = source.replace(/^ {10}<!-- receipt-identity-one:start -->\n[\s\S]*?^ {10}<!-- receipt-identity-one:end -->\n/m, '');
   assert.equal(gitBlob(source),COMBINED_PINS.receiptWeb,'receipt browser baseline drift');
   const before=region(source,'async function diagnosePortfolioReceiptsReadOnly() {','let _pcFailedTradeReceiptRepairBusy=');
   let part=once(before,

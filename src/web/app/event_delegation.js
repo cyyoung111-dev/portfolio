@@ -226,6 +226,7 @@ function registerGlobalEventDelegation() {
       if (action === 'gsheet' && typeof switchView === 'function') switchView('gsheet');
       else if (action === 'automation-refresh' && typeof loadAutomationStatusFromGsheet === 'function') loadAutomationStatusFromGsheet();
       else if (action === 'portfolio-receipt-readonly' && typeof diagnosePortfolioReceiptsReadOnly === 'function') diagnosePortfolioReceiptsReadOnly();
+      else if (action === 'portfolio-receipt-identity' && typeof showPortfolioReceiptIdentityOne === 'function') showPortfolioReceiptIdentityOne(statusAction);
       else if (action === 'portfolio-partial-stored-prices' && typeof previewPartialPortfolioStoredPricesReadOnly === 'function') previewPartialPortfolioStoredPricesReadOnly();
       else if (action === 'portfolio-receipt-reconcile' && typeof reconcileFailedTradeReceiptFromUI === 'function') reconcileFailedTradeReceiptFromUI();
       else if (action === 'portfolio-delta-preview' && typeof reviewFailedTradeDeltaFromUI === 'function') reviewFailedTradeDeltaFromUI(false);

@@ -1228,6 +1228,13 @@ function renderGsheetView(area) {
           <div class="gsheet-copy">${d.needsLegacyReview ? '구버전 기록은 별도 대조가 필요합니다. ' : ''}서버 요청의 완료 여부를 조회하는 버튼입니다. 거래 원장 자체나 평가 재계산은 별도로 확인합니다.</div>
           <button data-status-action="portfolio-receipt-readonly" class="btn-purple-sm">서버 저장 결과 확인 · 읽기 전용</button>
           <div id="portfolioReceiptDiagnosis" role="status" class="gsheet-copy">조회 전입니다.</div>
+          <!-- receipt-identity-one:start -->
+          ${d.pending && d.unconfirmed === 1 ? `<div class="gsheet-subsection">
+            <button type="button" data-status-action="portfolio-receipt-identity" class="btn-purple-sm">미확인 1건 대조용 식별값 보기 · 이 기기만</button>
+            <div id="portfolioReceiptIdentityStatus" role="status" class="gsheet-copy">서버에 요청하거나 재저장하지 않습니다.</div>
+            <textarea id="portfolioReceiptIdentityValue" aria-label="비공개 대조용 식별값" rows="3" readonly hidden></textarea>
+          </div>` : ''}
+          <!-- receipt-identity-one:end -->
           ${!restored && d.pending && d.unconfirmed === 1 ? `<div class="gsheet-subsection">
             <div class="gsheet-copy">PC·서버 원장이 일치할 때만 저장값을 표시합니다. 일반 종목 단가와 펀드 총 평가액을 구분하며, 실시간 조회·평가 재계산·저장은 하지 않습니다.</div>
             <button type="button" data-status-action="portfolio-partial-stored-prices" class="btn-purple-sm">서버 저장값 보기 · 읽기 전용</button>
