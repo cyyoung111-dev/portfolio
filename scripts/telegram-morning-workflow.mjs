@@ -2,6 +2,7 @@ import {briefingEditorialStatus} from './briefing-market-context.mjs';
 import {compactBriefingForDelivery} from './briefing-message-compact.mjs';
 import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
+import {safeMorningDomesticDiagnostics} from './telegram-morning-domestic-eod.mjs';
 import {scheduledWindow,lateTestWindow,runTelegramMorning,sendTelegram,fetchNightReference} from './telegram-morning-briefing.mjs';
 import {loadCapturedNight} from './nh-capture-artifact.mjs';
 import {loadPriorK200Night} from './briefing-k200-night-change.mjs';
@@ -96,12 +97,17 @@ export async function prepareMorning({now=()=>new Date(),fetchImpl=fetch,githubT
   if(reference&&!lateTest)void loadPriorK200Night(window.date,{load:loadPriorReference,
     token:githubToken,repository,fetchImpl,now}).then(value=>{priorNightState.value=value;},()=>{});
   const result=await run({now,fetchImpl,event:'schedule',attempt,allowLateTest:lateTest,
-    priorNightReferenceNow:()=>priorNightState.value,
+    priorNightReferenceNow:()=>priorNightState.value,domesticIndexGithubToken:githubToken,
     financialEvidenceNow:()=>financialState.value,
      // Read-only optional early capture; null never blocks 07:40 delivery.
      watchEvidence:lateTest?null:loadEarlyAiWatch(window.date,{now}),
     referenceFetch:async()=>reference,send:async(_token,_chat,text)=>{message=text;},
     onSourceDiagnostic:entry=>{
+      if(entry?.kind==='MORNING_DOMESTIC_INDEX_REASONS'){
+        console.log(JSON.stringify({kind:'MORNING_DOMESTIC_INDEX_REASONS',
+          date:window.date,results:safeMorningDomesticDiagnostics(entry.results)}));
+        return;
+      }
       if(entry?.kind==='OPTIONAL_DISPLAY_AUDIT'&&entry.briefing==='morning'){
         const groups=entry.groups||{};
         const keys=['futures','treasury','vkospi','turnover','breadth','liquidity','investors'];

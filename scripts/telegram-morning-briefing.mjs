@@ -13,25 +13,23 @@ import {readMorningSupplements,formatMorningFutures,formatMorningTreasury,
 import {MORNING_SERIES, expectedMorningDate, hasExpectedMorningDate, collectMorningSeries, formatFullMorningBriefing} from './telegram-morning-report.mjs';
 import {readCboeVixReference} from './closing-secondary-index-sources.mjs';
 import {verifiedYahoo52WeekRange} from './briefing-yahoo-52week-range.mjs';
-import domesticIndexEod from '../src/web/domain/market/domestic_index_eod.js';
+import {loadMorningDomesticEod,safeMorningDomesticDiagnostics} from './telegram-morning-domestic-eod.mjs';
 import {loadMorningMaster,mergeMorningSourceRows,NH_ONLY_INDEX_SYMBOLS} from './telegram-morning-master.mjs';
 export async function fetchNightReference(date,options={}) { return fetchNhNightFromGas(date,options); }
-export async function loadMorningDomesticDailyIndexes(date,{fetchImpl=fetch,now=()=>new Date()}={}){
+export async function loadMorningDomesticDailyIndexes(date,{fetchImpl=fetch,now=()=>new Date(),
+ githubToken,onDiagnostic=()=>{}}={}){
  const expected=expectedMorningDate('KOSPI',date);
  const prior=expected?expectedMorningDate('KOSPI',expected):null;
- if(!expected||!prior)return [];
- try{
-  const out=await domesticIndexEod.loadSeries(['KOSPI','KOSDAQ','KOSPI200'],prior,expected,{fetchImpl,now});
-  return ['KOSPI','KOSDAQ','KOSPI200'].flatMap(id=>{
-   const config=MORNING_SERIES.find(x=>x.id===id),data=out.seriesMap[id]||[];
-   const current=data.filter(x=>x.date===expected),before=data.filter(x=>x.date===prior);
-   if(!config||current.length!==1||before.length!==1||current[0].source!=='FDR_KRX_CACHE'
-      ||before[0].source!=='FDR_KRX_CACHE'||current[0].role!=='NON_NH_DAILY_INDEX')
-    return [];
-   return [{label:config.label,symbol:config.symbol,date:expected,value:current[0].value,
-     previousClose:before[0].value,changePercent:(current[0].value/before[0].value-1)*100,source:'FDR_KRX_CACHE',role:'NON_NH_DAILY_INDEX'}];
-  });
- }catch{return [];}
+ const results=await loadMorningDomesticEod(expected,prior,{fetchImpl,now,githubToken});
+ try{onDiagnostic({kind:'MORNING_DOMESTIC_INDEX_REASONS',results:safeMorningDomesticDiagnostics(results)});}catch{}
+ return results.flatMap(r=>{
+  const config=MORNING_SERIES.find(x=>x.id===r.id);
+  if(!config||r.status!=='VERIFIED')return [];
+  const changePercent=(r.value/r.previousClose-1)*100;
+  if(!Number.isFinite(changePercent))return [];
+  return [{label:config.label,symbol:config.symbol,date:r.expected,value:r.value,
+   previousClose:r.previousClose,changePercent,source:'FDR_KRX_CACHE',role:'NON_NH_DAILY_INDEX'}];
+ });
 }
 
 // All supported verified daily sources; no abbreviated seven-ticker list.
@@ -167,7 +165,7 @@ export async function fillMissingMorningVix(date,rows,{now=new Date(),fetchImpl=
  try{onDiagnostic({kind:'MORNING_VIX_FALLBACK',status:verified?'VERIFIED':'UNVERIFIED'});}catch{}
  return verified?[...rows.filter(r=>r?.symbol!==info.symbol),row]:rows;
 }
-export async function runTelegramMorning({now=()=>new Date(),fetchImpl=fetch,token,chatId,event='schedule',attempt=1,allowLateTest=false,referenceFetch=async()=>null,send=sendTelegram,onSourceDiagnostic=()=>{},financialEvidence=null,financialEvidenceNow=null,watchEvidence=null,priorNightReferenceNow=()=>null}={}) {
+export async function runTelegramMorning({now=()=>new Date(),fetchImpl=fetch,token,chatId,event='schedule',attempt=1,allowLateTest=false,referenceFetch=async()=>null,send=sendTelegram,onSourceDiagnostic=()=>{},financialEvidence=null,financialEvidenceNow=null,watchEvidence=null,priorNightReferenceNow=()=>null,domesticIndexGithubToken}={}) {
   if(Number(attempt)!==1)throw new Error('TELEGRAM_RETRY_BLOCKED');
   if(event==='test') { await send(token,chatId,'텔레그램 브리핑 연결 시험입니다. 실제 시장 브리핑은 아닙니다.',{fetchImpl}); return {status:'TEST_SENT'}; }
   if(event!=='schedule')throw new Error('TELEGRAM_EVENT_INVALID');
@@ -190,7 +188,7 @@ export async function runTelegramMorning({now=()=>new Date(),fetchImpl=fetch,tok
     readNhMorningIndexes(first.date,{url:process.env.GAS_WEB_APP_URL,
       token:process.env.GAS_ACCESS_TOKEN,fetchImpl,now:now(),onDiagnostic:onSourceDiagnostic,
       initialRows:allowLateTest?[]:loadPrefetchedNhIndexes(first.date,{now})}),
-    loadMorningDomesticDailyIndexes(first.date,{fetchImpl,now}),
+    loadMorningDomesticDailyIndexes(first.date,{fetchImpl,now,githubToken:domesticIndexGithubToken,onDiagnostic:onSourceDiagnostic}),
     readNhStoredMorningStocks(first.date,{url:process.env.GAS_WEB_APP_URL,
       token:process.env.GAS_ACCESS_TOKEN,fetchImpl}),
     readFearGreed({fetchImpl,now}),
