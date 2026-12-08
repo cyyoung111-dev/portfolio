@@ -1,0 +1,190 @@
+// Synthetic-only review helper. Not dispatched by doGet, doPost or any trigger.
+function inspectSnapshotCheckpointBackupFixture_(input) {
+  var mode=input&&input.stage;
+  var book=input&&input.book;
+  var fixtureId='!SNAPSHOT_CHECKPOINT_BACKUP_SOURCE_FIXTURE!';
+  var copyId='!SNAPSHOT_CHECKPOINT_BACKUP_PRIVATE_COPY_FIXTURE!';
+  var keys=[TRADE_SNAPSHOT_REBUILD_PENDING_KEY,TRADE_SNAPSHOT_DEFERRED_DATES_KEY,
+    'trade_snapshot_date_scan_v1',SNAPSHOT_INTEGRITY_SOURCE_REVISION_KEY];
+  var specNames=[CONFIG.SHEET_PH,CONFIG.SHEET_SNAPSHOT,FUND_NAV_SHEET,CONFIG.SHEET_ETF_DIVIDENDS,
+    '환율이력',CONFIG.SHEET_TRADES,CONFIG.SHEET_SETTINGS];
+  var deadline=Date.now()+8000;
+  var lock=null, acquired=false, phase='FIXTURE_UNAVAILABLE';
+  function deny(status) {return {status:status,reviewOnly:true,recoveryClaim:false};}
+  function budget() {if(Date.now()>=deadline)throw Error('BUDGET_EXCEEDED');}
+  function digest(domain,value) {
+    budget();
+    return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+      domain+'\u0000'+JSON.stringify(value),Utilities.Charset.UTF_8).map(function(b) {
+        return ('0'+(b&255).toString(16)).slice(-2);
+      }).join('');
+  }
+  function isoDay(s) {
+    if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;
+    var ms=Date.parse(s+'T00:00:00Z');
+    return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===s;
+  }
+  function validInstant(s) {
+    if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(s))return false;
+    var ms=Date.parse(s);
+    return Number.isFinite(ms)&&new Date(ms).toISOString()===s;
+  }
+  function obj(v) {return v&&typeof v==='object'&&!Array.isArray(v);}
+  function exactNames(v,expected) {
+    if(!obj(v))return false;
+    var actual=Object.keys(v).sort();
+    return JSON.stringify(actual)===JSON.stringify(expected.slice().sort());
+  }
+  function int(v,min,max) {return Number.isSafeInteger(v)&&v>=min&&v<=max;}
+  function hash(v) {return typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);}
+  function validDays(values,limit) {
+    return Array.isArray(values)&&values.length<=limit&&values.every(function(day,i){
+      return isoDay(day)&&(!i||values[i-1]<day);
+    });
+  }
+  function validatedQueue(read, sourceBook) {
+    // All reads are exact allow-listed keys. Null means absent, not unreadable.
+    var limits=[256,8000,7500,7000];
+    var bytes=keys.map(function(key,i){
+      var raw=read(key);
+      if(raw!==null&&(typeof raw!=='string'||!raw.length||raw.length>limits[i]))throw Error('QUEUE_UNVERIFIED');
+      return raw;
+    });
+    var q=bytes.map(function(raw){return raw===null?null:JSON.parse(raw);});
+    if(bytes.some(function(raw,i){return raw!==null&&(!obj(q[i])||JSON.stringify(q[i])!==raw);}))
+      throw Error('QUEUE_UNVERIFIED'); // native compact form; also rejects duplicate JSON keys
+    var p=q[0], d=q[1], c=q[2], rev=q[3];
+    if(p&&(!exactNames(p,['from','updatedAt'])||!isoDay(p.from)||!validInstant(p.updatedAt)))
+      throw Error('QUEUE_UNVERIFIED');
+    if(d&&(!exactNames(d,['dates','cursor'])||!validDays(d.dates,600)||!d.dates.length||
+      !(d.cursor===''||isoDay(d.cursor))))throw Error('QUEUE_UNVERIFIED');
+    if(!exactNames(rev,['revision','all','dates','ranges'])||
+      !int(rev.revision,0,Number.MAX_SAFE_INTEGER)||!int(rev.all,0,rev.revision)||!obj(rev.dates)||
+      !Object.keys(rev.dates).every(function(k){return isoDay(k)&&int(rev.dates[k],0,rev.revision);})||
+      !Array.isArray(rev.ranges)||!rev.ranges.every(function(r){
+        return exactNames(r,['from','revision'])&&isoDay(r.from)&&int(r.revision,0,rev.revision);
+      }))throw Error('QUEUE_UNVERIFIED');
+    if(c) {
+      if(!exactNames(c,['identity','pass','sheet','row','hash','expected','dates','settingsDates'])||
+        !p||typeof c.identity!=='string'||!int(c.pass,0,1)||!int(c.sheet,0,specNames.length)||
+        !int(c.row,2,Number.MAX_SAFE_INTEGER)||!(c.hash===''||hash(c.hash))||
+        !(c.expected===''||hash(c.expected))||(c.pass===0&&c.expected!=='')||
+        !validDays(c.dates,3)||!validDays(c.settingsDates,3))throw Error('CHECKPOINT_UNVERIFIED');
+      var id=JSON.parse(c.identity);
+      if(!Array.isArray(id)||JSON.stringify(id)!==c.identity||id.length!==5||id[0]!==p.from||!isoDay(id[1])||
+        !isoDay(id[2])||id[0]>id[1]||id[1]>id[2]||id[3]!==String(rev.revision)||
+        !Array.isArray(id[4])||id[4].length!==specNames.length||
+        !id[4].every(function(shape,i){
+          return Array.isArray(shape)&&shape.length===3&&shape[0]===specNames[i]&&
+            int(shape[1],0,Number.MAX_SAFE_INTEGER)&&int(shape[2],0,Number.MAX_SAFE_INTEGER);
+        })||(c.sheet<specNames.length&&c.row>Math.max(2,id[4][c.sheet][1]+1))||
+        c.dates.concat(c.settingsDates).some(function(day){return day<id[0]||day>id[1]||day>=id[2];}))
+        throw Error('CHECKPOINT_UNVERIFIED');
+      if(sourceBook&&!id[4].every(function(item){
+        var sh=sourceBook.getSheetByName(item[0]); // geometry only, never source contents
+        return item[1]===(sh?sh.getLastRow():0)&&item[2]===(sh?sh.getLastColumn():0);
+      }))throw Error('CHECKPOINT_UNVERIFIED');
+      // A later trading day or change outside the approved window may still
+      // invalidate the checkpoint; a byte-for-byte copy isn't restoration proof.
+    }
+    return bytes;
+  }
+  function trusted() {
+    // Test-only witness supplied by a synthetic test double. Future live work
+    // must independently enforce and attest to exclusion of ALL these writers.
+    budget();
+    var w=input.fixtureReadExclusion();
+    if(!obj(w)||typeof w.fixtureLease!=='string'||!/^fixture:[a-z0-9-]{1,40}$/.test(w.fixtureLease)||
+      w.sameUserEditorsExcluded!==true||w.externalClientsExcluded!==true||
+      w.legacyAndHeadWritersExcluded!==true||w.ownerOnly!==true||
+      !int(w.expiresAt,Date.now()+1,Number.MAX_SAFE_INTEGER))throw Error('EXCLUSION_UNVERIFIED');
+    return [w.fixtureLease,w.expiresAt];
+  }
+  function gateProof() {
+    var props=PropertiesService.getScriptProperties();
+    var gate=_issue507GateRead_(props); // exact baseline, validates schema, no gate writes
+    if(gate.mode!=='DRAINING'||Object.keys(gate.active).length!==0)
+      throw Error('WRITER_NOT_EXCLUDED');
+    return [gate.releaseId,gate.barrierAt,gate.finished,Number(gate.expiredUnconfirmedCount||0)];
+  }
+  function cell(v) {
+    if(typeof v==='string'&&v.length<=50000)return ['s',v];
+    if(typeof v==='number'&&Number.isFinite(v))return ['n',Object.is(v,-0)?'-0':v];
+    if(typeof v==='boolean')return ['b',v];
+    if(v instanceof Date&&Number.isFinite(v.getTime()))return ['d',v.toISOString()];
+    throw Error('SNAPSHOT_UNVERIFIED');
+  }
+  function sheetProof(wb) {
+    budget();
+    var sheet=wb.getSheetByName(CONFIG.SHEET_SNAPSHOT);
+    if(!sheet)throw Error('SNAPSHOT_UNVERIFIED');
+    var rows=sheet.getLastRow(), cols=sheet.getLastColumn();
+    var tz=wb.getSpreadsheetTimeZone();
+    if(!int(rows,2,50000)||!int(cols,12,32)||rows*cols>800000||tz!=='Asia/Seoul')
+      throw Error('SNAPSHOT_UNVERIFIED');
+    var h=digest('snapshot-fixture-sheet-v1',[rows,cols,tz]);
+    for(var at=1;at<=rows;at+=250) {
+      budget();
+      var count=Math.min(250,rows-at+1), range=sheet.getRange(at,1,count,cols);
+      var values=range.getValues(), formulas=range.getFormulas();
+      if(!Array.isArray(values)||!Array.isArray(formulas)||values.length!==count||formulas.length!==count)
+        throw Error('SNAPSHOT_UNVERIFIED');
+      var wire=values.map(function(row,i){
+        var f=formulas[i];
+        if(!Array.isArray(row)||!Array.isArray(f)||row.length!==cols||f.length!==cols||
+          f.some(function(x){return typeof x!=='string'||(x!==''&&x.charAt(0)!=='=');}))
+          throw Error('SNAPSHOT_UNVERIFIED');
+        return row.map(function(v,j){return [cell(v),f[j]];});
+      });
+      if(at===1&&(values[0][0]!=='날짜'||values[0][1]!=='종목코드'))
+        throw Error('SNAPSHOT_UNVERIFIED');
+      h=digest('snapshot-fixture-chunk-v1',[h,at,wire]);
+    }
+    if(sheet.getLastRow()!==rows||sheet.getLastColumn()!==cols)
+      throw Error('SNAPSHOT_UNVERIFIED');
+    return h;
+  }
+  try {
+    if((mode!=='PRE_COPY'&&mode!=='POST_COPY')||!book||book.getId()!==fixtureId||
+      typeof input.fixtureReadExclusion!=='function')return deny('FIXTURE_ONLY');
+    if(mode==='POST_COPY'&&(!input.copy||input.copy.getId()!==copyId||
+      typeof input.fixtureReadPrivateQueue!=='function'||!hash(input.preCopyDigest)))
+      return deny('PRIVATE_COPY_UNVERIFIED');
+    phase='LOCK_BUSY';lock=LockService.getScriptLock();
+    acquired=lock.tryLock(150);if(!acquired)return deny(phase);
+    phase='EXCLUSION_UNVERIFIED';var lease=trusted();
+    phase='WRITER_NOT_EXCLUDED';var epoch=gateProof();
+    phase='QUEUE_UNVERIFIED';var props=PropertiesService.getScriptProperties();
+    var pull=function(k){return props.getProperty(k);};
+    var q1=validatedQueue(pull,book);
+    phase='SNAPSHOT_UNVERIFIED';var h1=sheetProof(book);
+    var cop=null, copyQueue=null;
+    if(mode==='POST_COPY') {
+      phase='PRIVATE_COPY_UNVERIFIED';
+      copyQueue=validatedQueue(input.fixtureReadPrivateQueue);
+      cop=sheetProof(input.copy);
+      if(cop!==sheetProof(input.copy)||
+        JSON.stringify(copyQueue)!==JSON.stringify(validatedQueue(input.fixtureReadPrivateQueue)))
+        return deny('PRIVATE_COPY_CHANGED');
+    }
+    phase='SNAPSHOT_UNVERIFIED';var h2=sheetProof(book);
+    phase='QUEUE_UNVERIFIED';var q2=validatedQueue(pull,book);
+    phase='EXCLUSION_UNVERIFIED';var endLease=trusted();
+    phase='WRITER_NOT_EXCLUDED';var endEpoch=gateProof();
+    if(h1!==h2||JSON.stringify(q1)!==JSON.stringify(q2)||
+      JSON.stringify(lease)!==JSON.stringify(endLease)||JSON.stringify(epoch)!==JSON.stringify(endEpoch))
+      return deny('SOURCE_CHANGED');
+    var capture=digest('snapshot-fixture-capture-v1',[fixtureId,lease,epoch,h1,q1]);
+    if(mode==='POST_COPY'){
+      if(capture!==input.preCopyDigest) return deny('PRE_COPY_SOURCE_CHANGED');
+      if(cop!==h1||JSON.stringify(copyQueue)!==JSON.stringify(q1))return deny('PRIVATE_COPY_MISMATCH');
+    }
+    return {status:mode==='POST_COPY'?'FIXTURE_COPY_READBACK_MATCH':'FIXTURE_PRE_COPY_CAPTURED',
+      digest:capture,reviewOnly:true,recoveryClaim:false};
+  } catch(e) {
+    var label=e&&String(e.message);
+    return deny(['BUDGET_EXCEEDED','CHECKPOINT_UNVERIFIED','QUEUE_UNVERIFIED',
+      'SNAPSHOT_UNVERIFIED','EXCLUSION_UNVERIFIED','WRITER_NOT_EXCLUDED'].indexOf(label)>=0?
+      label:phase);
+  } finally {if(acquired)lock.releaseLock();}
+}
