@@ -9,17 +9,21 @@ const html=fs.readFileSync('src/web/index.html','utf8'),s=fs.readFileSync('src/w
 const slice=(a,b)=>{const start=s.indexOf(a),end=s.indexOf(b,start+1);assert.ok(start>=0&&end>start);return s.slice(start,end)};
 const card=html.match(/<div class="action-update-card">[^]*?<div id="parallel-price-status"[^>]*><\/div>\s*<\/div>/)?.[0];
 assert.ok(card);
-const source=slice('function setStatusLabel(','function _resolvePriceDateLabel(')+
+const styles = Array.from(html.matchAll(/href="(styles\/[^"?]+\.css)\?/g),
+  ([, f]) => fs.readFileSync('src/web/'+f,'utf8')).join('\n');
+
+const source=slice('function _priceStatusLayout(', 'function _pricePortfolioSummary(')+
+ slice('function setStatusLabel(','function _resolvePriceDateLabel(')+
  slice('let _fullPortfolioUpdateInProgress','function getDateStr(')+
  slice('function _needsServerOnlyPriceLookup()', 'function startPricePolling()');
 const cases=String.raw`
 const check=(v,label)=>{if(!v)throw Error(label)};
 const $el=id=>document.getElementById(id), getDateStr=()=> '2026-12-08';
 let GSHEET_API_URL='https://fixture.invalid/exec',generation=1,_gsSettingsLoadEpoch=0;
-let fullFinish,priceFinish,auth=true,action=[],polls=0,financeWrites=0,restores=0,run=0;
+let fullFinish,priceFinish,auth=true,emptyPrices=false,action=[],polls=0,financeWrites=0,restores=0,run=0;
 const getGsheetConnectionGeneration=()=>generation;
 const isGsheetConnectionCurrent=(target,g)=>target===GSHEET_API_URL&&g===generation;
-const _renderUnavailablePriceBadge=()=>{},refreshAll=()=>{},_priceStatusLayout=(a,b,c,d)=>[a,b,c,d].join(' ');
+const _renderUnavailablePriceBadge=()=>{},refreshAll=()=>{};
 const _gsBootRestored=true,_gsPortfolioRestoreRequired=false;
 const stopWrite=()=>{financeWrites++;throw Error('WRITER_CALL')};const fetchFromGsheet=stopWrite;
 const loadSettings=()=>{restores++;_gsSettingsLoadEpoch++;return new Promise(r=>{fullFinish=r})};
@@ -33,7 +37,7 @@ async function requestGsheetActionJson(name,data,opts){
  if(name!=='getPriceHistory')return stopWrite();
  check(data.codes==='005930,F00001'&&data.to==='2026-12-08','scope');
  await new Promise(r=>{priceFinish=r});
- return {status:'ok',prices:{'005930':[{date:'2026-12-08',price:12345}],F00001:[{date:'2026-12-07',price:87654}]}};
+ return {status:'ok',prices:emptyPrices?{}:{'005930':[{date:'2026-12-08',price:12345}],F00001:[{date:'2026-12-07',price:87654}]}};
 }
 `;
 const run=String.raw`
@@ -52,23 +56,43 @@ day.value=getDateStr(0);day.addEventListener('input',_resetParallelPriceStatus);
  check(full.disabled&&!price.disabled&&action.join(',')==='getHoldings,getPriceHistory,getHoldings','lookup does not unlock restore');
  check(result.textContent.includes('저장 단가')&&result.textContent.includes('저장 총 평가액')&&result.textContent.includes('2026-12-07'),'labels and date');
  check(sync.textContent.includes('복원 중')&&!sync.textContent.includes('서버 저장값'),'separate status');
+ // The original toolbar toggle can be enabled while the second result is visible.
+ const mainToggle=$el('btn-price-lookup-toggle');
+ const mainDetail='<details class="price-lookup-summary"><summary class="price-lookup-summary-head">기존 조회 상세</summary>기존 내용</details>';
+ const native=result.querySelector('details'), trigger=native?.querySelector('summary');
+ const visible=el=>!!el && el.getClientRects().length>0 && getComputedStyle(el).visibility==='visible';
+ check(visible(trigger),'stored detail is visible before original toggle is enabled');
+ setStatusLabel(_priceStatusLayout('복원 중','','',mainDetail),'warn');
+ check(!mainToggle.disabled&&!visible(sync.querySelector('summary')),'existing toolbar owns only its own native trigger');
+ check(visible(trigger),'stored detail trigger visible while original toolbar toggle enabled');
+ check(trigger.textContent.trim()==='서버 저장값 상세 보기','clear detail label');
+ check(!native.open&&native.getBoundingClientRect().height<=trigger.getBoundingClientRect().height+2,'detail collapsed by default');
+ trigger.click();
+ check(native.open&&visible(native.querySelector('li'))&&!sync.querySelector('details').open,'stored detail opens alone');
+ const bounds=result.getBoundingClientRect(), details=native.getBoundingClientRect();
+ check(details.left>=bounds.left-1&&details.right<=bounds.right+1&&details.bottom<=bounds.bottom+1,'detail expands inside its own status area');
+ trigger.click();check(!native.open,'stored detail closes');
+
  fullFinish(false);await f;
- check(!full.disabled&&!price.disabled&&sync.textContent.includes('재계산 완료를 확인하지 못했습니다')&&!result.hidden,'restore warning survives');
+ check(!full.disabled&&!price.disabled&&sync.textContent.includes('재계산 완료를 확인하지 못했습니다')&&!result.hidden&&visible(sync),'restore warning survives');
  day.value='2026-12-07';day.dispatchEvent(new Event('input'));check(result.hidden&&!result.textContent,'date invalidates result');
  day.value=getDateStr(0);await refreshCurrentPricesOnly();check(polls===1,'non-restore current quote preserved');
  full.click();await tick();price.click();await tick();
  fullFinish(false);await f;check(price.disabled&&!full.disabled,'restore finishing first does not unlock lookup');
  generation++;priceFinish();check(await p===false&&result.hidden,'stale source never appears');
  full.click();await tick();auth=false;price.click();await p;
- check(result.textContent.includes('서버 저장값 확인 불가')&&full.disabled&&!price.disabled,'auth error fail closed');
+ check(result.textContent.includes('서버 저장값 확인 불가')&&full.disabled&&!price.disabled&&visible(result)&&!result.querySelector('details'),'auth error visible without an empty box');
  fullFinish(false);await f;
- check(financeWrites===0&&restores===3,'no extra starts or finance mutations');
+ auth=true;emptyPrices=true;full.click();await tick();price.click();await tick();priceFinish();await p;
+ check(visible(result)&&result.textContent.includes('서버 저장값 없음')&&!result.querySelector('details'),'no data text visible without empty details');
+ fullFinish(false);await f;
+ check(financeWrites===0&&restores===4,'no extra starts or finance mutations');
  document.body.dataset.result='PASS_'+(innerWidth<=600?'MOBILE':'PC');
 })().catch(e=>{document.body.dataset.result='FAIL';document.body.append('FAIL '+e.message)});
 `;
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'price-read-restore-'));
 try{
- const loc=path.join(dir,'trial.html');fs.writeFileSync(loc,'<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"></head><body>'+card+'<script>'+cases+'\n'+source+'\n'+run+'</script></body></html>');
+ const loc=path.join(dir,'trial.html');fs.writeFileSync(loc,'<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><style>'+styles+'</style></head><body><div class="action-bar toolbar-stable">'+card+'</div>'+'<script>'+cases+'\n'+source+'\n'+run+'</script></body></html>');
  const chrome=[process.env.CHROME_BIN,'google-chrome','chromium','chromium-browser'].filter(Boolean).find(c=>spawnSync(c,['--version'],{timeout:5000}).status===0);
  assert.ok(chrome,'Chromium required for both viewport checks');
  for(const [width,view]of [[1440,'PC'],[500,'MOBILE']]){
