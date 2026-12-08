@@ -26,15 +26,17 @@ ctx.renderHistoryView(area);
 assert(area.innerHTML.includes('손익 그래프'));
 const fixture=html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'')
 .replace(/<link\b[^>]*>/gi,'')
+.replace(/<style id="mobile-toolbar-safety">[\s\S]*?<\/style>/i,'')
 .replace(/<div id="view-area" class="fade d4"><\/div>/,
  '<div id="view-area" class="fade d4" data-active-view="history">'+area.innerHTML+'</div>');
 assert(fixture.includes('hist-view-title'));
 const allStyles=[...html.matchAll(/<link rel="stylesheet" href="(styles\/[^"?]+)(?:\?[^"]*)?">/g)]
  .map(m=>[m[1],fs.readFileSync(path.join(root,m[1]),'utf8')]);
 assert(allStyles.some(([f])=>f==='styles/ui-unified.css'));
+const safetyStyles=html.match(/<style id="mobile-toolbar-safety">([\s\S]*?)<\/style>/i)?.[1]??'';
 function documentWithStyles(includeUnified){
  const css=allStyles.filter(([f])=>includeUnified||f!=='styles/ui-unified.css')
-  .map(([,s])=>s).join('\n');
+  .map(([f,s])=>f==='styles/ui-unified.css'?safetyStyles+'\n'+s:s).join('\n')+(includeUnified?'':'\n'+safetyStyles);
  return fixture.replace('</head>','<style>'+css+'</style></head>');
 }
 const acctSource=fs.readFileSync(path.join(root,'views/views_portfolio.js'),'utf8');
@@ -144,8 +146,8 @@ assert(tabDefs.includes("label:'계좌별'")&&tabBuilder.includes('vs.appendChil
 const navFixture=tabDefs+";let TAB_ORDER=TAB_DEFAULTS.map(t=>({...t}));let currentView='acct';const switchView=v=>{currentView=v;buildTabBar()};const saveTabOrder=()=>{};"+tabBuilder+";buildTabBar();";
 const toolbarFixtureScript='<script>const $el=id=>document.getElementById(id);const _escapeHtml=s=>String(s);'+statusSlice+setterSlice+navFixture+feedbackFunctions+'</'+'script>';
 const cases=[];
-for(const width of [1440,1366,1280,1100,1024,980,768,390,320]){
- for(const unified of ([1366,1280,1100,1024,980].includes(width)?[true]:[true,false])){
+for(const width of [1440,1366,1280,1100,1024,980,768,600,430,390,360,320]){
+ for(const unified of ([600,430,360].includes(width)?[false]:[1366,1280,1100,1024,980].includes(width)?[true]:[true,false])){
   cases.push({width,unified,html:documentWithStyles(unified).replace('</body>',toolbarFixtureScript+'</body>')});
  }
 }
@@ -214,7 +216,28 @@ function auditControlRoles(d,c) {
 
 
 function auditStableToolbar(d,c) {
- if(!c.unified)return {ok:true,cases:[]};
+ if(!c.unified){
+  if(c.width>768)return {ok:true,cases:[]};
+  const w=d.defaultView, q=id=>d.getElementById(id);
+  const box=e=>e.getBoundingClientRect();
+  const card=d.querySelector('.action-update-card'),menu=d.querySelector('.action-menu-stack');
+  const nav=q('viewSwitcher'), tools=q('toolbar-utilities'), label=q('price-updated-label');
+  const controls=['quickDateInput','quickFetchBtn','quickPriceBtn','btn-price-lookup-toggle'].map(q);
+  const failures=[];
+  for(const text of ['NH 가격 조회 중…','조회 실패 · 캐시 종가 사용 중 (기준일 미확인) · 3/5개 · 종가 이력 시간 초과']){
+   w.setStatusLabel(text,text.endsWith('…')?'loading':'warn');
+   const l=box(label), a=box(card), m=box(menu), n=box(nav), t=box(tools);
+   const commands=controls.map(box);
+   if(l.width<a.width-28||l.height>100||l.top<Math.max(...commands.map(e=>e.bottom))-1||
+      a.bottom>m.top+1||t.bottom>n.top+1||n.right>c.width+1||t.right>c.width+1||
+      commands.some(b=>b.left<a.left-1||b.right>a.right+1||b.width<44)||
+      commands.some((a,i)=>commands.slice(i+1).some(b=>
+        Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1)))
+    failures.push({role:'mobile layout with optional stylesheet missing',width:c.width,
+      status:[l.width,l.height],card:[a.width,a.height],menu:[m.width,m.height],tabs:[n.width,n.height]});
+  }
+  return {ok:!failures.length,cases:[],failures};
+ }
  const w=d.defaultView,sel=id=>d.getElementById(id),button=sel('btn-price-lookup-toggle'),label=sel('price-updated-label');
  const overlay=sel('tabSettingsOverlay');overlay.style.display='none';
  const date=sel('quickDateInput');date.value='2026-11-18';

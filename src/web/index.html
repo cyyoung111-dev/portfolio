@@ -29,6 +29,36 @@
 <link rel="stylesheet" href="styles/pages/trade.css?v=20261203-1">
 <link rel="stylesheet" href="styles/typography-roles.css?v=20261118-8">
 <link rel="stylesheet" href="styles/pages/usd-portfolio.css?v=20261205-3">
+<!-- Keep the phone controls usable even when the optional visual stylesheet does not load.
+     This structural fallback is intentionally lower specificity than ui-unified.css. -->
+<style id="mobile-toolbar-safety">
+@media (max-width:768px) {
+  .toolbar-stable {
+    display:grid;grid-template-columns:minmax(0,1fr);gap:8px;overflow:visible;
+  }
+  :where(.toolbar-stable) .action-update-card {
+    box-sizing:border-box;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:6px;width:100%;max-width:100%;min-width:0;min-height:0;
+  }
+  :where(.toolbar-stable) .action-update-card > :is(.action-date-input,.action-refresh-btn) {
+    box-sizing:border-box;width:100%;max-width:100%;min-width:0;
+  }
+  :where(.toolbar-stable) .action-update-card > #price-updated-label,
+  :where(.toolbar-stable) .action-update-card > #price-updated-label.has-price-details,
+  :where(.toolbar-stable) .action-update-card > #parallel-price-status:not([hidden]) {
+    box-sizing:border-box;grid-column:1/-1;width:100%;max-width:100%;min-width:0;
+    white-space:normal;word-break:normal;overflow-wrap:anywhere;
+  }
+  :where(.toolbar-stable) .action-menu-stack {
+    display:grid;grid-template-columns:minmax(0,1fr);gap:6px;
+    width:100%;min-width:0;
+  }
+  :where(.toolbar-stable) .action-menu-stack > :is(.toolbar-btn-group,#viewSwitcher) {
+    box-sizing:border-box;width:100%;max-width:100%;min-width:0;margin:0;
+    overflow-x:auto;overflow-y:hidden;
+  }
+}
+</style>
 <!-- Unified control + panel design; last stylesheet intentionally owns the visual layer -->
 <link rel="stylesheet" href="styles/ui-unified.css?v=20261208-6">
 
@@ -401,7 +431,7 @@
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       // PR468: 자동화 상태·좌수 정정 UI 변경은 서비스워커 버전과 함께 배포합니다.
-      navigator.serviceWorker.register('sw.js?v=20261208-6', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('sw.js?v=20261209-1', { updateViaCache: 'none' }).catch(() => {});
     });
   }
 </script>
