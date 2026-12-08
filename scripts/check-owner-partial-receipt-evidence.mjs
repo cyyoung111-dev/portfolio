@@ -6,7 +6,7 @@ import {prepareOwnerPartialReceiptEvidence} from './prepare-owner-partial-receip
 import {assertGasReleaseReady} from './deploy-gas.mjs';
 
 const baseline=prepareCloseQueueRelease().candidate;
-const owner='synthetic@example.invalid',projectId='synthetic_Project_1234',workbookId='synthetic_Workbook_1234';
+const projectId='synthetic_Project_1234',workbookId='synthetic_Workbook_1234';
 const op='synthetic_TradeRequest_1234',requestHash='a'.repeat(64);
 const fields=['날짜','매수/매도','계좌','종목명','종목코드','수량','단가','자산유형','메모','비율','단주정산','외화단가','매입환율','거래ID'];
 const rows=[fields,['2026-01-06','buy','private-test-account','private-test-name','005930',1,100,'주식','','','','','','tr_fixture100']];
@@ -43,7 +43,6 @@ function setup(options={}){
   const ctx=vm.createContext({
     Utilities:{DigestAlgorithm:{SHA_256:'SHA_256'},Charset:{UTF_8:'UTF_8'},
       computeDigest:(_alg,value)=>[...createHash('sha256').update(value).digest()],sleep:block},
-    Session:{getActiveUser:()=>({getEmail:()=>options.owner??owner}),getEffectiveUser:()=>({getEmail:()=>options.effective??owner})},
     ScriptApp:{getScriptId:()=>options.project??projectId,newTrigger:block,deleteTrigger:block},
     SpreadsheetApp:{getActiveSpreadsheet:()=>ss,openById:block,flush:block},
     LockService:{getScriptLock:()=>({tryLock:n=>{assert.equal(n,1000);return locked=!options.busy;},
@@ -57,7 +56,7 @@ function setup(options={}){
   const normalized=['2026-01-06','buy','private-test-account','private-test-name','005930','1','100','주식','','',''].join('\u001e');
   const fp=sha(JSON.stringify([normalized]));
   const put=(k,v)=>vals.set(k,typeof v==='string'?v:JSON.stringify(v));
-  const pin={ownerEmail:owner,projectId,workbookId,operationId:op,requestHash,targetLedgerRevision:rev};
+  const pin={projectId,workbookId,operationId:op,requestHash,targetLedgerRevision:rev};
   const gate={releaseId:ctx.ISSUE507_GATE_RELEASE_ID,mode:options.draining?'DRAINING':'OPEN',
     active:options.active?{entry:{name:'writer',startedAt:1}}:{},completed:[],barrierAt:0,finished:0};
   put(keys.gate,options.gateMissing?'':gate);
@@ -77,7 +76,7 @@ function setup(options={}){
   assert.equal(out.editorOnly,true);
   vm.runInContext(out.candidate.slice(baseline.length),ctx);
   ctx._issue507GateInside_=false;
-  const report=vm.runInContext('runOwnerPartialReceiptEvidence()',ctx);
+  const report=vm.runInContext('runOwnerPartialReceiptEvidence_()',ctx);
   assert.equal(forbidden,0);
   assert.equal(locked,false);
   assert.equal(ctx._issue507GateInside_,false);
@@ -89,8 +88,6 @@ function setup(options={}){
 }
 const cases=[
  [{},'COMPLETION_WITNESS_MISSING',2],
- [{owner:''},'OWNER_NOT_VERIFIED',0],
- [{effective:'other@example.invalid'},'OWNER_NOT_VERIFIED',0],
  [{project:'project-drift'},'PROJECT_OR_RELEASE_MISMATCH',0],
  [{workbook:'workbook-drift'},'WORKBOOK_MISMATCH',0],
  [{busy:true},'BUSY',0],
@@ -133,7 +130,10 @@ const {out,pin}=setup();
 assert.throws(()=>assertGasReleaseReady(out.candidate),/GAS_RELEASE_SOURCE_NOT_APPROVED/);
 assert.throws(()=>prepareOwnerPartialReceiptEvidence({...pin,operationId:'BAD\nDATA'},baseline),/operation ID/);
 assert.throws(()=>prepareOwnerPartialReceiptEvidence(pin,baseline+'\n'),/exact v376/);
-assert.throws(()=>prepareOwnerPartialReceiptEvidence({...pin,extraSecret:'x'},baseline),/exact six/);
+assert.throws(()=>prepareOwnerPartialReceiptEvidence({...pin,extraSecret:'x'},baseline),/exact five/);
 assert(!out.candidate.slice(baseline.length).includes('function doPost'));
 assert(!out.candidate.slice(baseline.length).includes('function doGet'));
-console.log('OWNER_PARTIAL_RECEIPT_EVIDENCE_PASS '+(cases.length+6)+' cases; exact v376, same request, no deployed actions');
+assert(!out.candidate.slice(baseline.length).includes('Session.'));
+assert.match(out.candidate.slice(baseline.length),/function runOwnerPartialReceiptEvidence_\(\)/);
+assert.doesNotMatch(baseline,/runOwnerPartialReceiptEvidence/);
+console.log('OWNER_PARTIAL_RECEIPT_EVIDENCE_PASS '+(cases.length+9)+' cases; exact v376, same request, no deployed actions');

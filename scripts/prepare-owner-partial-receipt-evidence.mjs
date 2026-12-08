@@ -25,9 +25,8 @@ function _ownerPartialReceiptEvidence_(pin) {
   var sha=/^[a-f0-9]{64}$/;
   var lock=null,locked=false,prior=_issue507GateInside_;
   try{
-    var active=String(Session.getActiveUser().getEmail()||'').toLowerCase();
-    var effective=String(Session.getEffectiveUser().getEmail()||'').toLowerCase();
-    if(!active||active!==pin.ownerEmail||effective!==pin.ownerEmail)return result('OWNER_NOT_VERIFIED');
+    // The invocation itself is editor-only and must be authorized by the
+    // project's existing Google editor ACL. No web or email scope fallback.
     if(ISSUE507_GATE_API_VERSION!=='9.319'||ScriptApp.getScriptId()!==pin.projectId)
       return result('PROJECT_OR_RELEASE_MISMATCH');
     var ss=SpreadsheetApp.getActiveSpreadsheet();
@@ -126,15 +125,14 @@ function _ownerPartialReceiptEvidence_(pin) {
 
 export function prepareOwnerPartialReceiptEvidence(pin,baseline=prepareCloseQueueRelease().candidate){
   assert.equal(gitBlob(baseline),OWNER_RECEIPT_BASE,'exact v376 source required');
-  const names=['ownerEmail','projectId','workbookId','operationId','requestHash','targetLedgerRevision'];
+  const names=['projectId','workbookId','operationId','requestHash','targetLedgerRevision'];
   assert(pin&&typeof pin==='object'&&Object.keys(pin).length===names.length&&
-    names.every(k=>Object.hasOwn(pin,k)&&typeof pin[k]==='string'),'only exact six private pins');
-  assert(/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(pin.ownerEmail),'owner email required');
+    names.every(k=>Object.hasOwn(pin,k)&&typeof pin[k]==='string'),'only exact five private pins');
   for(const k of ['projectId','workbookId'])assert(/^[A-Za-z0-9_-]{20,150}$/.test(pin[k]),'invalid source pin');
   assert(/^[A-Za-z0-9_-]{16,100}$/.test(pin.operationId),'operation ID required');
   for(const k of ['requestHash','targetLedgerRevision'])assert(/^[a-f0-9]{64}$/.test(pin[k]),'invalid digest pin');
-  const fixed=Object.fromEntries(names.map(k=>[k,k==='ownerEmail'?pin[k].toLowerCase():pin[k]]));
-  const candidate=baseline+'\n'+readOnlyBody+'\nfunction runOwnerPartialReceiptEvidence() { return _ownerPartialReceiptEvidence_('+JSON.stringify(fixed)+'); }\n';
+  const fixed=Object.fromEntries(names.map(k=>[k,pin[k]]));
+  const candidate=baseline+'\n'+readOnlyBody+'\nfunction runOwnerPartialReceiptEvidence_() { return _ownerPartialReceiptEvidence_('+JSON.stringify(fixed)+'); }\n';
   new vm.Script(candidate,{filename:'owner-partial-receipt.preview.gs'});
   return {candidate, deploymentAuthorized:false, liveRunAuthorized:false, editorOnly:true};
 }
