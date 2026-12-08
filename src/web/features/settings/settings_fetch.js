@@ -976,6 +976,8 @@ const EXPECTED_GAS_VERSION = '9.285';
 const COMPATIBLE_GAS_VERSIONS = Object.freeze(['9.281', '9.282', '9.283', '9.284', EXPECTED_GAS_VERSION, '9.286', '9.287', '9.294', '9.295', '9.296', '9.297', '9.298', '9.300', '9.301', '9.302', '9.303', '9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.318','9.319','9.320','9.321']);
 
 
+// Do not let a late startup check replace the verified manual stored-price result.
+let _confirmedManualStoredPriceView = null;
 async function autoLoadPrices() {
   // The startup read has lower priority than an explicit user refresh.
   // Never launch a competing read while a full restore or price-only request
@@ -1031,6 +1033,10 @@ async function autoLoadPrices() {
   // missing stock codes or missing close prices. Startup never calls the
   // separate, user-initiated server-only lookup.
   if (_needsServerOnlyPriceLookup()) {
+    const manual = _confirmedManualStoredPriceView;
+    if (manual?.date === dateStr && manual.generation === generation
+        && manual.epoch === restoreEpoch && manual.target === targetUrl
+        && manual.input === selectedDate) return 'SKIPPED';
     const reason = typeof getGsheetSettingsLoadFailure === 'function'
       ? getGsheetSettingsLoadFailure() : '';
     const safeReason = String(reason || '전체 거래·보유 복원 완료 확인 필요')
@@ -1288,7 +1294,8 @@ async function _readServerStoredPriceLookup(date, stillCurrent, targetUrl, gener
   if (!validDay(date) || date > getDateStr(0) || !stillCurrent()) return null;
   const from = new Date(Date.parse(date + 'T00:00:00Z') - 6*86400000).toISOString().slice(0,10);
   const read = (action, params) => requestGsheetActionJson(action, params, {
-    targetUrl,generation,timeoutMs:20000,retry:0,preserveError:true
+    targetUrl,generation,timeoutMs:20000,retry:0,preserveError:true,waitForBody:true,
+    fetchOptions:{cache:'no-store'}
   });
   const readUniverse = async () => {
     const data = await read('getHoldings', {});
@@ -1337,6 +1344,7 @@ async function _showServerStoredPriceLookup(dateInput, selectedDate) {
   const target = String(GSHEET_API_URL || '').trim();
   const generation = getGsheetConnectionGeneration();
   const epoch = _gsSettingsLoadEpoch;
+  _confirmedManualStoredPriceView = null;
   const sameConnection = () => isGsheetConnectionCurrent(target,generation)
     && _gsSettingsLoadEpoch === epoch;
   const stillCurrent = () => sameConnection() && !document.hidden
@@ -1367,6 +1375,7 @@ async function _showServerStoredPriceLookup(dateInput, selectedDate) {
   }).join('');
   // Every dynamic HTML value is strict ASCII code, strict ISO date or a formatted finite number.
   const summary = '서버 저장값 '+count+'/'+total+'건';
+  _confirmedManualStoredPriceView = {target,generation,epoch,date:selectedDate,input:dateInput};
   setStatusLabel(_priceStatusLayout('⚠️ '+summary,
     '', '실시간 가격·환산·평가 재계산 아님 · 미저장 거래와 저장 보호 유지'
      +(result.excluded?' · 종목 유형 미확인 '+result.excluded+'건 제외':''),
