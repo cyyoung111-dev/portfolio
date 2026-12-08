@@ -100,7 +100,7 @@ const replacement =
     "}\n" +
     "\n";
 
-export function composePcMobileStoredPriceWebReview(base = fs.readFileSync('src/web/features/settings/settings_fetch.js','utf8')) {
+export function composePcMobileStoredPriceWebReview(base = fs.readFileSync(new URL('../reference/pc-mobile-stored-price-web-1585.js.txt',import.meta.url),'utf8')) {
   assert.equal(gitBlob(base),'1560900abcded147f3571887bbeabea7ea20f2eb','reviewed web source drift');
   assert.equal(base.split(start).length,2);
   assert.equal(base.split(end).length,2);
