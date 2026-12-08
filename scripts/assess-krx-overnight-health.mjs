@@ -56,6 +56,22 @@ const WORKER_CHECKPOINT_STATES=new Set(['RUNNING','IDLE','LEDGER_WRITE_UNVERIFIE
 const WORKER_RUNTIME_CLASSES=new Set(['NO_CHECKPOINT','NOT_RUNNING',
   'RUNNING_START_UNAVAILABLE','FUTURE_START_UNVERIFIED',
   'STALE_RUNNING_TIMEOUT_SUSPECTED','RUNNING_RECENT_UNCONFIRMED']);
+const SNAPSHOT_PUBLIC_WORKER_PHASES=new Set(['ENTRY','LEDGER_FINGERPRINT','QUEUE_READ',
+ 'DATE_DISCOVERY','DATE_SOURCE_COLLECTION','DATE_DISCOVERY_COMPLETE','DATE_DIAGNOSTIC',
+ 'CURSOR_COMMIT','DEFERRED_RETRY','DATE_PRECHECK','DATE_PRECHECK_COMPLETE','DATE_EXACT_MATCH','DATE_REBUILD',
+ 'DATE_REBUILD_COMPLETE','DATE_FAILURE_RECHECK','DATE_FAILURE_RECHECK_COMPLETE',
+ 'DATE_POSTCHECK','DATE_POSTCHECK_COMPLETE']);
+export function describeTradeSnapshotQueue(data) {
+  const next=safeRunDate(data?.pendingTradeSnapshotRebuildFrom);
+  const count=data?.tradeSnapshotDeferredCount;
+  const known=Number.isInteger(count)&&count>=0&&count<=600;
+  const oldest=safeRunDate(data?.tradeSnapshotDeferredOldestDate);
+  const k=next!=='-', d=known&&count>0;
+  return {next, deferredCount:known?count:null,deferredOldest:d?oldest:'-',
+    disposition:k?(d?'CURSOR_AND_DEFERRED':'CURSOR_PENDING'):
+      d?'DEFERRED_ONLY':known?'NO_QUEUE_REPORTED':'QUEUE_UNVERIFIED',
+    snapshotIntegrityVerified:false};
+}
 export function describeWorkerCheckpointEvidence(data,{now=new Date()}={}) {
   const last=data?.tradeSnapshotWorkerLastResult;
   const at=typeof last?.at==='string'?Date.parse(last.at):NaN;
@@ -75,7 +91,8 @@ export function describeWorkerCheckpointEvidence(data,{now=new Date()}={}) {
     :trigger.clockReady===true?'ONE_VISIBLE_CLOCK_TRIGGER':'NOT_READY';
   return {level:'GAS_SAVED_CHECKPOINT_ONLY',
     processApiExecutionVerified:false,snapshotIntegrityVerified:false,
-    checkpointStatus,checkpointAge,runtimeAssessment,triggerVisibility};
+    checkpointStatus,checkpointAge,runtimeAssessment,triggerVisibility,
+    lastPhase:SNAPSHOT_PUBLIC_WORKER_PHASES.has(last?.phase)?last.phase:'NOT_OBSERVED'};
 }
 
 // Project ONLY already-sanitized getAutomationStatus evidence; the existing
@@ -399,6 +416,7 @@ export function assessKrxOvernightHealth(data,{now=new Date()}={}) {
     historicalSlotReasons,
     historicalSlotRunDates,
     workerCheckpointEvidence:describeWorkerCheckpointEvidence(data,{now}),
+    tradeSnapshotQueueEvidence:describeTradeSnapshotQueue(data),
     fundCloseCheckpointEvidence:closeEvidence,
     lastBackfillFailureClass:safeBucket(
       data.latestBackfill?.failureClass,BACKFILL_FAILURE_CLASSES),
@@ -457,6 +475,8 @@ if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).
         '| Worker GAS 저장 체크포인트 | '+result.workerCheckpointEvidence.checkpointStatus+' |',
         '| Worker 체크포인트 최신성 | '+result.workerCheckpointEvidence.checkpointAge+' |',
         '| Worker RUNNING 평가 | '+result.workerCheckpointEvidence.runtimeAssessment+' |',
+        '| Worker 마지막 기록 단계 | '+result.workerCheckpointEvidence.lastPhase+' |',
+        '| 스냅샷 대기 위치 / 보류 건수 | '+result.tradeSnapshotQueueEvidence.next+' / '+(result.tradeSnapshotQueueEvidence.deferredCount??'미확인')+' |',
         '| Worker 트리거 현재 사용자 관측 | '+result.workerCheckpointEvidence.triggerVisibility+' |',
         '| Worker 실제 프로세스 실행 증명 | 미확인 (별도 script.processes 권한 필요) |',
         '| 마감 상태·단계 (GAS 저장값) | '+result.fundCloseCheckpointEvidence.closeState+
