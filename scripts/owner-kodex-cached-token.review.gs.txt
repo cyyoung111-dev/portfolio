@@ -1,0 +1,50 @@
+// No web route, menu, trigger, Sheet, or NH token issuance/revocation.
+// The owner must supply a separately verified binding in a private project.
+// This is not activated in the operating project.
+function issue734ReadKodexExistingTokenOnce(scopeCsv) {
+  const props=PropertiesService.getScriptProperties();
+  const owner=String(props.getProperty('ISSUE734_KODEX_OWNER_EMAIL')||'').trim();
+  const project=String(props.getProperty('ISSUE734_KODEX_SCRIPT_ID')||'').trim();
+  if(!owner||!project||project!==ScriptApp.getScriptId()||
+    Session.getEffectiveUser().getEmail()!==owner||Session.getActiveUser().getEmail()!==owner)
+    throw Error('KODEX_OWNER_SCOPE_UNVERIFIED');
+  const dates=String(scopeCsv||'').split(',').map(x=>x.trim()).sort();
+  const digest=x=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,x,Utilities.Charset.UTF_8);
+  const hex=b=>b.map(n=>(n&255).toString(16).padStart(2,'0')).join('');
+  if(dates.length!==18||new Set(dates).size!==18||hex(digest(dates.join(',')))!=='7c96290c48aba0a03572c297392ecbeaf90e24f63782a909f613baba92864e83')
+    throw Error('KODEX_TARGET_DATES_NOT_APPROVED');
+  if(props.getProperty('MARKET_DATA_PROVIDER')!=='NH')throw Error('KODEX_NH_NOT_ENABLED');
+  const key=props.getProperty('NHPLUG_APP_KEY'), secret=props.getProperty('NHPLUG_APP_SECRET');
+  if(!key||!secret)throw Error('KODEX_NH_AUTH_UNVERIFIED');
+  const credentialScope=Utilities.base64EncodeWebSafe(digest(JSON.stringify(['NH_PLUG','api.nhplug.com:8443',key,secret]))).replace(/=+$/g,'');
+  let record;
+  try{record=JSON.parse(props.getProperty('NHPLUG_AUTH_RECORD_V1')||'null');}catch{throw Error('KODEX_EXISTING_TOKEN_UNVERIFIED');}
+  if(record?.scope!==credentialScope||typeof record.token!=='string'||!/^\S+$/.test(record.token)||
+      !Number.isFinite(Number(record.expiresAt))||Number(record.expiresAt)<=Date.now()+60000)
+    throw Error('KODEX_EXISTING_TOKEN_UNVERIFIED');
+  let reply;
+  try{reply=UrlFetchApp.fetch('https://api.nhplug.com:8443/krstock/quote/v1/period',{
+     method:'post',contentType:'application/json; charset=UTF-8',followRedirects:false,muteHttpExceptions:true,
+     headers:{Authorization:'Bearer '+record.token},
+     payload:JSON.stringify({Input_0:{market_cd:'KRX',iem_cd:'102970',view_main_yn:'Y',gubun:'1',edate:'20260410',array_cnt:'68'}})
+  });}catch{throw Error('KODEX_READ_TRANSPORT_UNVERIFIED');}
+  if(reply.getResponseCode()!==200)throw Error('KODEX_READ_REJECTED');
+  let body;try{body=JSON.parse(reply.getContentText());}catch{throw Error('KODEX_READ_BODY_UNVERIFIED');}
+  if(typeof body?.Output_0?.iem_cd!=='string'||body.Output_0.iem_cd.trim()!=='102970'||
+    !Array.isArray(body.Output_1)||body.Output_1.length>68||
+    [body?.rsp_cd,body?.message?.rsp_cd].some(x=>x!==undefined&&x!==null&&x!==''&&(typeof x!=='string'||/^IGW/.test(x))))
+    throw Error('KODEX_READ_IDENTITY_UNVERIFIED');
+  const result=new Map();
+  for(const row of body.Output_1){
+    if(typeof row?.bsop_date!=='string'||!/^\d{8}$/.test(row.bsop_date))continue;
+    const d=row.bsop_date.replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
+    if(!dates.includes(d))continue;
+    if(result.has(d)||(row.iem_cd!==undefined&&String(row.iem_cd).trim()!=='102970'))throw Error('KODEX_READ_DUPLICATE_OR_IDENTITY');
+    const raw=typeof row.stck_prpr==='string'?row.stck_prpr.trim():'';
+    const n=Number(raw);result.set(d,/^\d+$/.test(raw)&&Number.isSafeInteger(n)&&n>0 ? n:null);
+  }
+  const present=dates.filter(d=>result.get(d)!=null),atReference=result.get('2026-02-23');
+  return {kind:'KODEX_EXISTING_TOKEN_READ_ONLY',dates:18,observed:present.map(d=>({date:d,observedKrw:result.get(d)})),
+    missing:dates.filter(d=>!present.includes(d)),existingKrxReference:atReference==null?'MISSING':atReference===29310?'MATCH':'CONFLICT',
+    tokenIssued:false,tokenChanged:false,financialWrites:0,authorizedForSnapshotWrite:false,unadjustedSameDayProofComplete:false};
+}
