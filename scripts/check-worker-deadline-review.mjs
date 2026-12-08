@@ -8,7 +8,7 @@ const candidate=composeDeadlineReview(baseline);
 const day='2026-02-02',start=1796736000000;
 const row=(code='102970',source='KRX')=>[day,code,'ETF',1,100,100,120,120,20,20,source];
 function fixture({pre=0,build=0,deferred=false,fail=false,live=false,priceSource='KRX',calendar='OPEN',
- expected=[row('102970',priceSource)],stored,duplicateKeys=[],sourceDataErrors=[],conflictKeys=[]}={}){
+ expected=[row('102970',priceSource)],stored,reflectWrite=false,duplicateKeys=[],sourceDataErrors=[],conflictKeys=[]}={}){
  let now=start;
  const changes=[], phases=[];
  class Clock extends Date{static now(){return now;}}
@@ -29,7 +29,9 @@ function fixture({pre=0,build=0,deferred=false,fail=false,live=false,priceSource
   _latestConfirmedSnapshotDate:()=>day,_krxCalendarStatus_:()=>calendar,
   _collectTradeSnapshotWorkerDates_:()=>({complete:true,dates:{[day]:true}}),
   _diagnoseTradeSnapshotWorkerDate_:()=>{changes.push('diagnose');now+=pre;return shape;},
-  _rebuildDailySnapshotsLocked:()=>{changes.push('writer');now+=build;return {errors:fail?[1]:[]};},
+  _rebuildDailySnapshotsLocked:()=>{changes.push('writer');now+=build;
+    if (reflectWrite && !fail) {shape.storedRows=structuredClone(shape.expectedRows);shape.storedRowCount=shape.expectedRowCount;}
+    return {errors:fail?[1]:[]};},
   _clearTradeSnapshotDeferredDate_:()=>changes.push('clearDeferred'),_deferTradeSnapshotDate_:()=>changes.push('addDeferred'),
   _writeTradeSnapshotDeferredState_:()=>changes.push('deferredCursor'),
   _clearPendingTradeSnapshotRebuild:()=>changes.push('clearQueue'),
@@ -101,4 +103,24 @@ test('fund rows, repeated identifiers and source errors never short-circuit',()=
    {stored:[etf],sourceDataErrors:['read issue']},{stored:[etf],duplicateKeys:['duplicate']}]) {
   const f=fixture(input);f.run();assert(f.changes.includes('writer'));
  }
+});
+
+test('next scheduled invocation reads back the already completed write without submitting it again',()=>{
+ const f=fixture({build:180001,reflectWrite:true});
+ const first=f.run();assert.equal(first.status,'PENDING');
+ assert.equal(first.phase,'DATE_REBUILD_COMPLETE');
+ assert.deepEqual(f.changes,['diagnose','writer']);
+ f.setTime(start+3600000);
+ const second=f.run();assert.equal(second.status,'COMPLETED');
+ assert.equal(f.changes.filter(x=>x==='writer').length,1);
+ assert.equal(f.changes.filter(x=>x==='completion').length,1);
+});
+test('next scheduled invocation cannot complete if the source becomes stale after a budget hold',()=>{
+ const before=row(), f=fixture({build:180001,reflectWrite:true,expected:[before]});
+ assert.equal(f.run().status,'PENDING');
+ before[10]='KRX_CARRY@2026-01-28';
+ f.setTime(start+3600000);
+ assert.equal(f.run().status,'DEFERRED_OUTSTANDING');
+ assert.equal(f.changes.filter(x=>x==='writer').length,1);
+ assert(!f.changes.includes('completion'));
 });

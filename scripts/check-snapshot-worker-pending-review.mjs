@@ -43,8 +43,12 @@ assert.throws(()=>readCtx.safeWorkerCheckpoint({...probe,pendingReason:'arbitrar
 for (const bad of [null, false, 0, {}, []])
   assert.throws(()=>readCtx.safeWorkerCheckpoint({...probe,pendingReason:bad}),/BAD_LEDGER_WORKER_CHECKPOINT/);
 const health=vm.createContext({Date,WORKER_CHECKPOINT_STATES:new Set(['PENDING']),WORKER_RUNTIME_CLASSES:new Set(['NOT_RUNNING'])});
-vm.runInContext(named(h,'describeWorkerCheckpointEvidence'),health);
+const phaseAllowlist=h.match(/^const SNAPSHOT_PUBLIC_WORKER_PHASES=new Set\(\[[\s\S]*?\]\);/m);
+assert.ok(phaseAllowlist,'worker checkpoint phase allowlist');
+vm.runInContext(phaseAllowlist[0]+'\n'+named(h,'describeWorkerCheckpointEvidence'),health);
 const good=health.describeWorkerCheckpointEvidence({tradeSnapshotWorkerLastResult:{...probe,pendingReason:reason[2]}},{now:new Date('2026-12-05T00:02:00Z')});
+assert.equal(good.lastPhase,'NOT_OBSERVED');
+assert.equal(health.describeWorkerCheckpointEvidence({tradeSnapshotWorkerLastResult:{...probe,phase:'DATE_EXACT_MATCH',pendingReason:reason[2]}}).lastPhase,'DATE_EXACT_MATCH');
 assert.equal(good.pendingReason,reason[2]);assert.equal(good.processApiExecutionVerified,false);assert.equal(good.snapshotIntegrityVerified,false);
 assert.equal(health.describeWorkerCheckpointEvidence({tradeSnapshotWorkerLastResult:{...probe,pendingReason:'Arbitrary'}}).pendingReason,undefined);
 console.log('Passed empty/manual/source-gap/post-write protections, 3 PENDING reasons, legacy status and telemetry sanitization.');

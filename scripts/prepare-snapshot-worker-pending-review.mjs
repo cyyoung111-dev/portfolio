@@ -25,7 +25,7 @@ const readerEdits = [
 ];
 
 const healthEdits = [
-  ["    processApiExecutionVerified:false,snapshotIntegrityVerified:false,\n    checkpointStatus,checkpointAge,runtimeAssessment,triggerVisibility};\n}\n", "    processApiExecutionVerified:false,snapshotIntegrityVerified:false,\n    checkpointStatus,checkpointAge,runtimeAssessment,triggerVisibility,\n    ...(last?.status==='PENDING'&&['DISCOVERY_BUDGET','NEXT_DATE_BUDGET','BATCH_LIMIT'].includes(last.pendingReason)\n      ? {pendingReason:last.pendingReason} : {})};\n}\n"]
+  ["    processApiExecutionVerified:false,snapshotIntegrityVerified:false,\n    checkpointStatus,checkpointAge,runtimeAssessment,triggerVisibility,\n    lastPhase:SNAPSHOT_PUBLIC_WORKER_PHASES.has(last?.phase)?last.phase:'NOT_OBSERVED'};\n}\n", "    processApiExecutionVerified:false,snapshotIntegrityVerified:false,\n    checkpointStatus,checkpointAge,runtimeAssessment,triggerVisibility,\n    lastPhase:SNAPSHOT_PUBLIC_WORKER_PHASES.has(last?.phase)?last.phase:'NOT_OBSERVED',\n    ...(last?.status==='PENDING'&&['DISCOVERY_BUDGET','NEXT_DATE_BUDGET','BATCH_LIMIT'].includes(last.pendingReason)\n      ? {pendingReason:last.pendingReason} : {})};\n}\n"]
 ];
 
 function applyExact(source, edits, label) {
