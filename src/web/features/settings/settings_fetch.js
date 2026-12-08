@@ -977,7 +977,6 @@ const COMPATIBLE_GAS_VERSIONS = Object.freeze(['9.281', '9.282', '9.283', '9.284
 
 
 // Do not let a late startup check replace the verified manual stored-price result.
-let _confirmedManualStoredPriceView = null;
 async function autoLoadPrices() {
   // The startup read has lower priority than an explicit user refresh.
   // Never launch a competing read while a full restore or price-only request
@@ -1033,7 +1032,7 @@ async function autoLoadPrices() {
   // missing stock codes or missing close prices. Startup never calls the
   // separate, user-initiated server-only lookup.
   if (_needsServerOnlyPriceLookup()) {
-    const manual = _confirmedManualStoredPriceView;
+    const manual = autoLoadPrices.confirmedManualStoredPriceView;
     if (manual?.date === dateStr && manual.generation === generation
         && manual.epoch === restoreEpoch && manual.target === targetUrl
         && manual.input === selectedDate) return 'SKIPPED';
@@ -1344,7 +1343,7 @@ async function _showServerStoredPriceLookup(dateInput, selectedDate) {
   const target = String(GSHEET_API_URL || '').trim();
   const generation = getGsheetConnectionGeneration();
   const epoch = _gsSettingsLoadEpoch;
-  _confirmedManualStoredPriceView = null;
+  if (typeof autoLoadPrices === 'function') autoLoadPrices.confirmedManualStoredPriceView = null;
   const sameConnection = () => isGsheetConnectionCurrent(target,generation)
     && _gsSettingsLoadEpoch === epoch;
   const stillCurrent = () => sameConnection() && !document.hidden
@@ -1375,7 +1374,8 @@ async function _showServerStoredPriceLookup(dateInput, selectedDate) {
   }).join('');
   // Every dynamic HTML value is strict ASCII code, strict ISO date or a formatted finite number.
   const summary = '서버 저장값 '+count+'/'+total+'건';
-  _confirmedManualStoredPriceView = {target,generation,epoch,date:selectedDate,input:dateInput};
+  if (typeof autoLoadPrices === 'function')
+    autoLoadPrices.confirmedManualStoredPriceView = {target,generation,epoch,date:selectedDate,input:dateInput};
   setStatusLabel(_priceStatusLayout('⚠️ '+summary,
     '', '실시간 가격·환산·평가 재계산 아님 · 미저장 거래와 저장 보호 유지'
      +(result.excluded?' · 종목 유형 미확인 '+result.excluded+'건 제외':''),
