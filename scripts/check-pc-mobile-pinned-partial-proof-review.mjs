@@ -8,7 +8,7 @@ import {assertGasReleaseReady} from './deploy-gas.mjs';
 
 const ordinary=composePcMobilePartialProofReview();
 const writer='https://writer.invalid/exec', origin='https://reader.invalid', key='isolated-fixture-377';
-const input=isolate({base:ordinary,binding:{writer,origin,key,endpoint:origin+'/portfolio/read/'+key}});
+const input=isolate({base:ordinary,binding:{writer,origin,key,workbook:'fixture-workbook',endpoint:origin+'/portfolio/read/'+key}});
 const bundle={...input,candidate:input.gas};
 assert.throws(()=>assertGasReleaseReady(bundle.candidate),/GAS_RELEASE_SOURCE_NOT_APPROVED/);
 const net=fs.readFileSync('src/web/features/settings/settings_net.js','utf8');
@@ -60,7 +60,7 @@ function make(opts={}){
     Logger:{log(){}},PropertiesService:{getScriptProperties:()=>config},
     LockService:{getScriptLock:()=>({tryLock(){if(opts.lockBusy)return false;locks++;return true;},releaseLock(){locks--;}})},
     ContentService:{MimeType:{JSON:'application/json'},createTextOutput:String=>({setMimeType:()=>Object.defineProperty(JSON.parse(String),'getContent',{value:()=>String})})},
-    SpreadsheetApp:{getActiveSpreadsheet:()=>({getSheetByName(n){
+    SpreadsheetApp:{openById:id=>({getId:()=>id,getSheetByName(n){
       if(n===gas.CONFIG.SHEET_TRADES){
         const rr=opts.duplicateIds?[row(t),row({...f,id:t.id})]:opts.mutateContent?[row({...t,qty:3}),row(f)]:[row(t),row(f)];
         return sheet([opts.badHeader?head.map(x=>x==='거래ID'?'wrong':x):head,...rr],'ledger');

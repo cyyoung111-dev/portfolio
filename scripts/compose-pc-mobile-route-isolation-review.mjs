@@ -11,14 +11,15 @@ function once(s,key,replacement){
 }
 function bindingOnly(b) {
   if(b===null)return null;
-  assert.ok(b&&Object.keys(b).sort().join(',')==='endpoint,key,origin,writer');
+  assert.ok(b&&Object.keys(b).sort().join(',')==='endpoint,key,origin,workbook,writer');
   assert.match(b.key,DEPLOYMENT_KEY);
+  assert.match(b.workbook,/^[A-Za-z0-9_-]{8,120}$/);
   const read=new URL(b.endpoint), writer=new URL(b.writer);
   assert.ok(read.protocol==='https:'&&read.origin===b.origin&&read.origin!==writer.origin);
   assert.ok(!read.port&&!read.username&&!read.password&&!read.search&&!read.hash);
   assert.ok(read.href===b.endpoint&&read.pathname===('/portfolio/read/'+b.key));
   assert.ok(writer.protocol==='https:'&&!writer.username&&!writer.password&&!writer.search&&!writer.hash&&writer.href===b.writer);
-  return {endpoint:read.href,key:b.key,writer:writer.href};
+  return {endpoint:read.href,key:b.key,writer:writer.href,workbook:b.workbook};
 }
 const allowlist={
   readStoredPriceLookup:['date'],
@@ -29,9 +30,20 @@ const allowlist={
 export function composePcMobileRouteIsolationReview({binding=null,base=composePcMobilePartialProofReview()}={}) {
   assert.equal(gitBlob(base.candidate),'8c77dbcaa3578affe96020cd05ba032ea2b77599');
   const pin=bindingOnly(binding);
-  const literal=JSON.stringify(pin), allow=JSON.stringify(allowlist);
+  const literal=JSON.stringify(pin && {endpoint:pin.endpoint,key:pin.key,writer:pin.writer});
+  const allow=JSON.stringify(allowlist);
   let gas=once(base.candidate,'function doGet(e) {','function _pcLegacyGetInactive_(e) {');
   gas=once(gas,'function doPost(e) {','function _pcLegacyPostInactive_(e) {');
+  const workbookStart=gas.indexOf('function getss() {');
+  const workbookEnd=gas.indexOf('\n}',workbookStart)+2;
+  assert.ok(workbookStart>=0&&workbookEnd>workbookStart,'missing workbook resolver');
+  gas=once(gas,gas.slice(workbookStart,workbookEnd),`function getss() {
+  var workbookId=${JSON.stringify(pin?.workbook??null)};
+  if (!workbookId) throw Error('READ_ROUTE_UNAVAILABLE');
+  var workbook=SpreadsheetApp.openById(workbookId);
+  if (!workbook || workbook.getId()!==workbookId) throw Error('READ_ROUTE_UNAVAILABLE');
+  return workbook;
+}`);
   gas+=`
 function _pcIsolatedReadReply_(value){
   value.routeProtocol=${JSON.stringify(PROTOCOL)};
@@ -82,6 +94,7 @@ function doPost(e){
 `;
   const browser=`
 const _portfolioIsolatedReadPin=Object.freeze(${literal}||{});
+let _portfolioStoredPriceDisplay=null;
 function _portfolioReadPin_(opts){
   const pin=_portfolioIsolatedReadPin;
   if(!pin.endpoint||!opts||opts.targetUrl!==pin.writer||!opts.stillCurrent?.()
@@ -124,6 +137,17 @@ async function _portfolioReadTransport_(action, fields, opts) {
   webPrice=once(webPrice,`  const data = await requestGsheetFormJson('readStoredPriceLookup',{date},
     {...options,timeoutMs:16000,accessTokenOverride:token});`,
     `  const data=await _portfolioReadTransport_('readStoredPriceLookup',{date},options);`);
+  webPrice=once(webPrice,`  const count = result.rows.length;`,
+    `  _portfolioStoredPriceDisplay={target,generation,epoch,date:selectedDate};
+  const count = result.rows.length;`);
+  webPrice=once(webPrice,`  if (_needsServerOnlyPriceLookup()) {
+    const reason = typeof getGsheetSettingsLoadFailure`,
+    `  if (_needsServerOnlyPriceLookup()) {
+    const shown=_portfolioStoredPriceDisplay;
+    // A late startup warning must not replace a verified explicit read for this view.
+    if (shown?.date===dateStr && shown.epoch===restoreEpoch
+        && isGsheetConnectionCurrent(shown.target,shown.generation)) return 'SKIPPED';
+    const reason = typeof getGsheetSettingsLoadFailure`);
   let webReceipt=once(base.webReceipt,`    const opts={targetUrl:target,generation,timeoutMs:16000,retry:0,preserveError:true,waitForBody:true};
     const marker=await requestJsonWithPolicy(
       buildGsheetActionUrl('getWriterGateStatus',{storedPriceRead:'1'},target),

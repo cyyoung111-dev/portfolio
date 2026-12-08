@@ -6,7 +6,7 @@ import {composePcMobileRouteIsolationReview as build} from './compose-pc-mobile-
 import {assertGasReleaseReady} from './deploy-gas.mjs';
 const base=composePcMobilePartialProofReview();
 const pin={key:'isolated-fixture-377',origin:'https://reader.invalid',
-  endpoint:'https://reader.invalid/portfolio/read/isolated-fixture-377',writer:'https://writer.invalid/exec'};
+  endpoint:'https://reader.invalid/portfolio/read/isolated-fixture-377',writer:'https://writer.invalid/exec',workbook:'fixture-workbook'};
 const cfg=build({binding:pin,base}), unconfigured=build({base});
 assert.throws(()=>assertGasReleaseReady(cfg.gas),/GAS_RELEASE_SOURCE_NOT_APPROVED/);
 for(const bad of [
@@ -28,7 +28,7 @@ function rig(flags={},bundle=cfg){
         mode:'OPEN',active:{},completed:[],finished:1,barrierAt:1});
       return null;
     },setProperty(){assert.fail('property write');},deleteProperty(){assert.fail('property delete');}})},
-    SpreadsheetApp:{getActiveSpreadsheet:()=>({getId:()=>'fixture-workbook',getSheetByName(n){
+    SpreadsheetApp:{openById:id=>({getId:()=>id,getSheetByName(n){
       const table=n===ctx.CONFIG.SHEET_HOLD?[['005930','Fixture',2,'',1,'주식','None']]
         :n===ctx.CONFIG.SHEET_PH?[['2026-12-07','005930','Fixture',42500,'']]:null;
       assert.ok(table,'unexpected sheet');

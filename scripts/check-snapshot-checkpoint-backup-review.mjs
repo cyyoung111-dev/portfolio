@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import vm from 'node:vm';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+const root = fs.mkdtempSync(path.join(os.tmpdir(),'snapshot-fixture-'));
+process.on('exit',()=>fs.rmSync(root,{recursive:true,force:true}));
 import {prepareSnapshotCheckpointBackupReview as prepare} from './prepare-snapshot-checkpoint-backup-review.mjs';
 
 const composed=prepare();
@@ -110,9 +115,9 @@ function rig(opt={}) {
   });
   s.runInContext(c);
   assert.deepEqual(readKeys.splice(0),['SS_ID'],'inherited 376 initialization, not fixture entry');
-  function call(stage,preCopyDigest){
+  function call(stage,preCopyDigest,extra={}){
     return c.inspectSnapshotCheckpointBackupFixture_({
-      stage,book:wb(false),copy:wb(true),preCopyDigest,
+      stage,book:wb(false),copy:wb(true),preCopyDigest,...extra,
       fixtureReadExclusion(){
         leaseReads++;
         const x=lease();
@@ -142,7 +147,7 @@ function rig(opt={}) {
     assert.ok(copyReadKeys.every(k=>keys.includes(k)));
     return {ops,readKeys,copyReadKeys};
   }
-  return {call,evidence};
+  return {call,evidence,wb};
 }
 let cases=0;
 function check(opts,state,method='PRE_COPY',prior){
@@ -188,4 +193,88 @@ check({},'PRE_COPY_SOURCE_CHANGED','POST_COPY','a'.repeat(64));
 const empty={noPending:true,noDeferred:true,noCheckpoint:true};
 const emptyDigest=check(empty,'FIXTURE_PRE_COPY_CAPTURED').digest;
 check(empty,'FIXTURE_COPY_READBACK_MATCH','POST_COPY',emptyDigest);
-console.log('SNAPSHOT_CHECKPOINT_BACKUP_FIXTURE_PASS cases='+cases+' liveCalls=0 writes=0 candidate='+composed.candidateBlob);
+
+const restoreId='!SNAPSHOT_CHECKPOINT_RESTORE_TARGET_FIXTURE!';
+const objectId='fixture:private-snapshot-v2';
+function vault(opt={}) {
+  const file=path.join(fs.mkdtempSync(path.join(root,'vault-')),'bundle.json');
+  const calls=[];
+  const client=()=>({
+    readMetadata(id){
+      return {objectId:id,ownerId:'fixture:owner',scope:opt.public==='both'||opt.public===id?'ANYONE':'RESTRICTED',
+        reviewers:opt.reviewers||[],folderId:'fixture:owner-only-vault',trashed:false,sharedDrive:!!opt.sharedDrive};
+    },
+    createExclusive(id,wire){calls.push(id);assert.equal(id,objectId);
+      if(!opt.dropWrite){try{fs.writeFileSync(file,wire,{flag:'wx',mode:0o600});}
+        catch(e){if(e.code==='EEXIST')return false;throw e;}
+        assert.equal(fs.statSync(file).mode&0o777,0o600);
+      }
+      if(opt.raiseOnCreate)throw Error('private detail must not be output');
+      return true;
+    },
+    read(id){assert.equal(id,objectId);return fs.existsSync(file)?fs.readFileSync(file,'utf8'):undefined;},
+  });
+  const tamper=()=>fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace('revision','Revision'));
+  return {client,calls,tamper};
+}
+function sealAndRestore(options={},expectSeal='FIXTURE_PRIVATE_BUNDLE_SEALED',expectRestore='FIXTURE_INDEPENDENT_RESTORE_MATCH'){
+  const a=rig(options.rig);
+  const baseline=a.call('PRE_COPY');
+  const v=vault(options.vault), backupStore=v.client();
+  const sealed=a.call('SEAL_COPY',baseline.digest,{backupStore});
+  assert.equal(sealed.status,expectSeal,JSON.stringify(options));
+  assert.doesNotMatch(JSON.stringify(sealed),/2026-|SYNTHETIC-SECRET-CODE|private detail/);
+  a.evidence();
+  cases++;
+  if(!sealed.seal) { assert.equal(v.calls.length,options.expectCreates||0);return; }
+  assert.match(sealed.seal,/^[a-f0-9]{64}$/);
+  assert.equal(a.call('SEAL_COPY',baseline.digest,{backupStore}).status,'PRIVATE_BUNDLE_NOT_CREATED');
+  cases++;
+  if(options.tamper)v.tamper();
+  const b=rig(options.restoreRig); // separate VM and store reader
+  const vals=new Map(keys.map(k=>[k,'stale']));
+  let restored=false;
+  const inputCopy=b.wb(true);
+  const copySheet=inputCopy.getSheetByName('스냅샷');
+  let rows,formulas;
+  const restoreTarget={...inputCopy,getId:()=>options.wrongTarget?sourceId:restoreId,
+    getSheetByName(n){
+      assert.ok(restored);
+      if(n!=='스냅샷')return null;
+      return {getLastRow:()=>rows.length,getLastColumn:()=>rows[0].length,
+        getRange:(row,col,n,w)=>({getValues:()=>rows.slice(row-1,row+n-1).map(r=>r.slice(col-1,col+w-1)),
+          getFormulas:()=>formulas.slice(row-1,row+n-1).map(r=>r.slice(col-1,col+w-1))})};
+    }};
+  const restoreStore={
+    copySnapshotFrom(from,to){assert.equal(from,copyId);assert.equal(to,restoreId);
+      const copied=copySheet.getRange(1,1,snapRows,snapCols);
+      rows=copied.getValues();formulas=copied.getFormulas();
+      if(options.corruptRestoredSheet)rows[1][7]=888;
+      restored=true;},
+    applyExact(id,k,value){assert.equal(id,restoreId);assert.ok(keys.includes(k));if(options.dropKey===k)return;
+      if(value===null)vals.delete(k);else vals.set(k,value);},
+    readExact(id,k){assert.equal(id,restoreId);return vals.has(k)?vals.get(k):null;},
+  };
+  const out=b.call('PROVE_RESTORE',null,{copy:inputCopy,backupStore:v.client(),expectedSeal:sealed.seal,restoreTarget,restoreStore});
+  assert.equal(out.status,expectRestore,JSON.stringify(options));
+  assert.equal(out.recoveryClaim,false);
+  assert.doesNotMatch(JSON.stringify(out),/2026-|SYNTHETIC-SECRET-CODE|private detail/);
+  b.evidence();
+  if(expectRestore==='FIXTURE_INDEPENDENT_RESTORE_MATCH'&&options.rig?.noPending)
+    assert.deepEqual([...vals.keys()],[keys[3]],'absence restored as absence');
+  cases++;
+}
+sealAndRestore();
+sealAndRestore({rig:empty});
+sealAndRestore({corruptRestoredSheet:true},undefined,'RESTORE_READBACK_MISMATCH');
+sealAndRestore({wrongTarget:true},undefined,'RESTORE_FIXTURE_ONLY');
+sealAndRestore({tamper:true},undefined,'PRIVATE_BUNDLE_UNVERIFIED');
+sealAndRestore({vault:{public:copyId}},'PRIVATE_STORAGE_UNVERIFIED');
+sealAndRestore({vault:{public:objectId}},'PRIVATE_STORAGE_UNVERIFIED');
+sealAndRestore({vault:{sharedDrive:true}},'PRIVATE_STORAGE_UNVERIFIED');
+sealAndRestore({vault:{reviewers:['another']}},'PRIVATE_STORAGE_UNVERIFIED');
+sealAndRestore({vault:{dropWrite:true},expectCreates:1},'PRIVATE_BUNDLE_UNVERIFIED');
+sealAndRestore({vault:{raiseOnCreate:true},expectCreates:1},'PRIVATE_STORAGE_UNVERIFIED');
+sealAndRestore({restoreRig:{copyTypeMismatch:true}},undefined,'PRIVATE_COPY_MISMATCH');
+sealAndRestore({rig:empty,dropKey:keys[0]},undefined,'RESTORE_FIXTURE_FAILED');
+console.log('SNAPSHOT_PRIVATE_VAULT_RESTORE_FIXTURE_PASS cases='+cases+' liveCalls=0 liveWrites=0 candidate='+composed.candidateBlob);
