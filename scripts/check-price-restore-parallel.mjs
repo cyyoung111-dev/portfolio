@@ -20,7 +20,7 @@ const cases=String.raw`
 const check=(v,label)=>{if(!v)throw Error(label)};
 const $el=id=>document.getElementById(id), getDateStr=()=> '2026-12-08';
 let GSHEET_API_URL='https://fixture.invalid/exec',generation=1,_gsSettingsLoadEpoch=0;
-let fullFinish,priceFinish,auth=true,emptyPrices=false,omitStock=false,action=[],polls=0,financeWrites=0,restores=0,run=0;
+let fullFinish,priceFinish,auth=true,emptyPrices=false,omitStock=false,fault='',action=[],polls=0,financeWrites=0,restores=0,run=0;
 const getGsheetConnectionGeneration=()=>generation;
 const isGsheetConnectionCurrent=(target,g)=>target===GSHEET_API_URL&&g===generation;
 const _renderUnavailablePriceBadge=()=>{},refreshAll=()=>{};
@@ -32,7 +32,13 @@ const pollCurrentPrices=async()=>{polls++;return true};
 async function requestGsheetActionJson(name,data,opts){
  check(opts.retry===0&&opts.targetUrl===GSHEET_API_URL&&opts.generation===generation,'unexpected transport contract');
  action.push(name);
- if(!auth)return {status:'error',errorCode:'AUTH_REQUIRED'};
+ if(!auth)return {status:'error',message:'인증 실패'};
+ if(fault==='quota'&&name==='getHoldings')return {status:'error',errorCode:'HTTP_429'};
+ if(fault==='malformed'&&name==='getHoldings')return {status:'ok',holdings:'<b>private-fixture-token</b>'};
+ if(fault==='timeout'&&name==='getPriceHistory')return {status:'error',errorCode:'CLIENT_TIMEOUT',message:'private-fixture-token'};
+ if(fault==='throw'&&name==='getPriceHistory')throw new Error('private-fixture-token');
+ if(fault==='verifyDenied'&&name==='getHoldings'&&action.at(-2)==='getPriceHistory')return {status:'error',errorCode:'HTTP_403'};
+ if(fault==='moved'&&name==='getHoldings'&&action.at(-2)==='getPriceHistory')return {status:'ok',holdings:[]};
  if(name==='getHoldings')return {status:'ok',holdings:[{code:'005930',qty:1,assetType:'주식'},{code:'F00001',qty:1,assetType:'펀드'}]};
  if(name!=='getPriceHistory')return stopWrite();
  check(data.codes==='005930,F00001'&&data.to==='2026-12-08','scope');
@@ -85,7 +91,7 @@ day.value=getDateStr(0);day.addEventListener('input',_resetParallelPriceStatus);
  fullFinish(false);await f;check(price.disabled&&!full.disabled,'restore finishing first does not unlock lookup');
  generation++;priceFinish();check(await p===false&&result.hidden,'stale source never appears');
  full.click();await tick();auth=false;price.click();await p;
- check(result.textContent.includes('서버 저장값 확인 불가')&&full.disabled&&!price.disabled&&visible(result)&&!result.querySelector('details'),'auth error visible without an empty box');
+ check(result.textContent.includes('보유 목록 조회: 인증 또는 권한 거부')&&full.disabled&&!price.disabled&&visible(result)&&!result.querySelector('details'),'auth error visible without an empty box');
  fullFinish(false);await f;
  auth=true;omitStock=false;emptyPrices=true;full.click();await tick();price.click();await tick();priceFinish();await p;
  check(visible(result)&&result.textContent.includes('서버 저장값 없음')&&!result.querySelector('details'),'no data text visible without empty details');
@@ -98,6 +104,21 @@ day.value=getDateStr(0);day.addEventListener('input',_resetParallelPriceStatus);
  auth=true;emptyPrices=false;price.click();await tick();priceFinish();check(await p,'standalone stored read success');
  check(result.classList.contains('sl-ok')&&result.textContent.includes('2/2건')
    &&!result.querySelector('details')&&sync.textContent===savedWarning,'standalone success compact, keeps restore warning');
+ for (const [kind,label,entersPrice,sequence] of [
+   ['quota','보유 목록 조회: 서버 요청 한도',false,['getHoldings']],
+   ['malformed','보유 목록 조회: 응답 형식 불일치',false,['getHoldings']],
+   ['timeout','가격이력 조회: 응답 시간 초과',false,['getHoldings','getPriceHistory']],
+   ['throw','가격이력 조회: 서버 응답 확인 불가',false,['getHoldings','getPriceHistory']],
+   ['verifyDenied','보유 목록 재확인: 인증 또는 권한 거부',true,['getHoldings','getPriceHistory','getHoldings']],
+   ['moved','보유 목록 재확인: 조회 중 보유 목록 변경',true,['getHoldings','getPriceHistory','getHoldings']]
+ ]) {
+   fault=kind;action=[];price.click();
+   if(entersPrice){await tick();priceFinish();}
+   check(await p===false,'fail-closed '+kind);
+   check(result.textContent.includes(label)&&!result.textContent.includes('private-fixture-token')
+     &&!result.querySelector('details')&&sync.textContent===savedWarning,'local-only failure label '+kind);
+   check(action.join()===sequence.join(),'no extra read or retry '+kind);
+ }
  check(financeWrites===0&&restores===4,'no extra starts or finance mutations');
  document.body.dataset.result='PASS_'+(innerWidth<=600?'MOBILE':'PC');
 })().catch(e=>{document.body.dataset.result='FAIL';document.body.append('FAIL '+e.message)});

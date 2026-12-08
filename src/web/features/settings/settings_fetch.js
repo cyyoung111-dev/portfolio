@@ -1282,24 +1282,48 @@ function _needsServerOnlyPriceLookup() {
 
 // The verified 9.319 GET handlers below do not settle the save journal.
 // Do not use getBootstrap/getTrades: server reads there can settle code deletes.
-async function _readServerStoredPriceLookup(date, stillCurrent, targetUrl, generation) {
+async function _readServerStoredPriceLookup(date, stillCurrent, targetUrl, generation, reportFailure) {
+  // Only fixed, local categories are returned to the status label; never pass
+  // responses, credentials, financial values or remote error text to it.
+  const fail = (stage, reason) => {
+    if (stillCurrent() && typeof reportFailure === 'function') reportFailure(stage, reason);
+    return null;
+  };
+  const reasonFor = data => {
+    if (data?.status === 'ok') return '응답 형식 불일치';
+    const code = data?.status === 'error' ? data.errorCode : null;
+    if (code === 'HTTP_401' || code === 'HTTP_403' || code === 'AUTH_REQUIRED'
+        || (data?.status === 'error' && data.message === '인증 실패')) return '인증 또는 권한 거부';
+    if (code === 'HTTP_429') return '서버 요청 한도';
+    if (code === 'CLIENT_TIMEOUT') return '응답 시간 초과';
+    if (code === 'INVALID_RESPONSE') return '응답 형식 불일치';
+    return '서버 응답 확인 불가';
+  };
   const validDay = day => {
     if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
     const t = Date.parse(day + 'T00:00:00Z');
     return Number.isFinite(t) && new Date(t).toISOString().slice(0,10) === day;
   };
-  if (!validDay(date) || date > getDateStr(0) || !stillCurrent()) return null;
+  if (!stillCurrent()) return null;
+  if (!validDay(date) || date > getDateStr(0)) return fail('조회 날짜', '날짜 확인 필요');
   const from = new Date(Date.parse(date + 'T00:00:00Z') - 6*86400000).toISOString().slice(0,10);
-  const read = (action, params) => requestGsheetActionJson(action, params, {
-    targetUrl,generation,timeoutMs:20000,retry:0,preserveError:true,waitForBody:true,
-    fetchOptions:{cache:'no-store'}
-  });
-  const readUniverse = async () => {
+  const read = async (action, params) => {
+    try {
+      return await requestGsheetActionJson(action, params, {
+        targetUrl,generation,timeoutMs:20000,retry:0,preserveError:true,waitForBody:true,
+        fetchOptions:{cache:'no-store'}
+      });
+    } catch (error) {
+      return {status:'error',errorCode:error?.name === 'AbortError' ? 'CLIENT_TIMEOUT' : 'SERVER_ERROR'};
+    }
+  };
+  const readUniverse = async stage => {
     const data = await read('getHoldings', {});
-    if (!stillCurrent() || data?.status !== 'ok' || !Array.isArray(data.holdings)) return null;
+    if (!stillCurrent()) return null;
+    if (data?.status !== 'ok' || !Array.isArray(data.holdings)) return fail(stage, reasonFor(data));
     const codes = new Map();
     for (const holding of data.holdings) {
-      if (typeof holding?.qty !== 'number' || !Number.isFinite(holding.qty)) return null;
+      if (typeof holding?.qty !== 'number' || !Number.isFinite(holding.qty)) return fail(stage, '응답 형식 불일치');
       if (holding.qty <= 0) continue;
       const code = String(holding.code || '').trim().toUpperCase().replace(/^A(?=\d{6}$)/,'');
       if (!/^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(code)) continue;
@@ -1309,20 +1333,22 @@ async function _readServerStoredPriceLookup(date, stillCurrent, targetUrl, gener
       const previous = codes.get(code);
       codes.set(code, previous && previous !== kind ? 'unknown' : kind);
     }
-    if (codes.size > 120) return null;
+    if (codes.size > 120) return fail(stage, '지원 조회 범위 초과');
     return [...codes].sort(([a],[b]) => a.localeCompare(b));
   };
-  const universe = await readUniverse();
+  const universe = await readUniverse('보유 목록 조회');
   if (!universe || !stillCurrent()) return null;
   const eligible = universe.filter(([,kind]) => kind !== 'unknown');
   if (!eligible.length) return {rows:[], eligible:0, excluded:universe.length};
   const result = await read('getPriceHistory', {from,to:date,codes:eligible.map(([code])=>code).join(',')});
-  if (!stillCurrent() || result?.status !== 'ok' || !result.prices
-      || typeof result.prices !== 'object' || Array.isArray(result.prices)) return null;
-  const confirm = await readUniverse();
+  if (!stillCurrent()) return null;
+  if (result?.status !== 'ok' || !result.prices
+      || typeof result.prices !== 'object' || Array.isArray(result.prices)) return fail('가격이력 조회', reasonFor(result));
+  const confirm = await readUniverse('보유 목록 재확인');
   // Only the code/type set is used. Quantities and account balances are never
   // displayed or combined with prices, even if a save is still pending.
-  if (!stillCurrent() || !confirm || JSON.stringify(confirm) !== JSON.stringify(universe)) return null;
+  if (!stillCurrent() || !confirm) return null;
+  if (JSON.stringify(confirm) !== JSON.stringify(universe)) return fail('보유 목록 재확인', '조회 중 보유 목록 변경');
   const rows = [];
   for (const [code,kind] of eligible) {
     if (!Object.hasOwn(result.prices,code)) continue;
@@ -1375,7 +1401,9 @@ async function _showServerStoredPriceLookup(dateInput, selectedDate, {parallel=f
   const report = separateStatus ? (html,type) => _setParallelPriceStatus(html,type,stillCurrent) : setStatusLabel;
   report('⏳ 서버 저장 가격 확인 중 · 저장 작업 없음', 'loading');
   let result = null;
-  try { result = await _readServerStoredPriceLookup(selectedDate,stillCurrent,target,generation); }
+  let failureLabel = '';
+  const onFailure = (stage,reason) => { failureLabel = ' · '+stage+': '+reason; };
+  try { result = await _readServerStoredPriceLookup(selectedDate,stillCurrent,target,generation,onFailure); }
   catch (_) {}
   if (!stillCurrent()) {
     if (separateStatus) _clearStaleParallelPriceStatus();
@@ -1385,7 +1413,7 @@ async function _showServerStoredPriceLookup(dateInput, selectedDate, {parallel=f
   if (!result?.rows.length) {
     report(result
       ? '⚠️ 선택일 이전 7일(선택일 포함)에 표시할 수 있는 서버 저장값 없음'
-      : '⚠️ 서버 저장값 확인 불가 · 기존 평가와 저장 상태는 변경하지 않았습니다', 'warn');
+      : '⚠️ 서버 저장값 확인 불가'+failureLabel+' · 기존 평가와 저장 상태는 변경하지 않았습니다', 'warn');
     return false;
   }
   const count = result.rows.length;
