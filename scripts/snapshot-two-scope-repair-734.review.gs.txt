@@ -118,6 +118,9 @@ function issue734ScopedSnapshotRepair_(plan,p) {
     const ms=Date.UTC(1899,11,30)+raw*86400000;
     return new Date(ms).toISOString().slice(0,10);
   };
+  // Accept only confirmed exact-date NH/KRX trade-close provenance for this review.
+  // The independently provisioned verifySources proof is still mandatory.
+  const isTradeCloseSource=x=>['NH_REGULAR_CLOSE','KRX','KRX_OTP','KRX_OFFICIAL'].includes(x);
   const snap=plan?.snapshots, adds=plan?.prices;
   const kodex=plan?.schema==='issue734-repair-kodex-18-17-v2';
   const amounts=plan?.schema==='issue734-repair-amount-283-v2';
@@ -146,7 +149,7 @@ function issue734ScopedSnapshotRepair_(plan,p) {
       amount++;amountDates.add(x.date);amountCodes.add(x.code);
     } else{
       require(x.code==='102970'&&x.date>='2026-02-02'&&x.date<='2026-04-10'&&x.calendar==='OPEN'&&
-        val(x.after[10])==='ISSUER_PUBLISHED_CLOSE','CLOSE_SCOPE');
+        isTradeCloseSource(val(x.after[10])),'CLOSE_SCOPE');
       reprice++;repriceDates.add(x.date);
     }
   }
@@ -157,7 +160,7 @@ function issue734ScopedSnapshotRepair_(plan,p) {
     require(pair&&x.date!=='2026-02-23'&&!prices.has(x.date)&&Array.isArray(x.cells)&&x.cells.length===6&&
       x.cells.every(value)&&val(x.cells[0])===x.date&&val(x.cells[1])===x.code&&val(x.cells[2])===val(pair.after[2])&&
       val(x.cells[3])===val(pair.after[6])&&typeof val(x.cells[4])==='string'&&
-      val(x.cells[5])==='ISSUER_PUBLISHED_CLOSE','PRICE_SCOPE');
+      val(x.cells[5])===val(pair.after[10])&&isTradeCloseSource(val(x.cells[5])),'PRICE_SCOPE');
     prices.add(x.date);
   }
   if(kodex) require(repriceDates.has('2026-02-23'),'EXACT_EXISTING_PRICE_DATE');
