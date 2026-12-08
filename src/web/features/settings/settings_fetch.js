@@ -1402,7 +1402,7 @@ async function _showServerStoredPriceLookup(dateInput, selectedDate, {parallel=f
   report(_priceStatusLayout('⚠️ '+summary,
     '', '실시간 가격·환산·평가 재계산 아님 · 미저장 거래와 저장 보호 유지'
      +(result.excluded?' · 종목 유형 미확인 '+result.excluded+'건 제외':''),
-    '<details class="price-lookup-summary" aria-label="서버 저장값 조회 상세"><summary class="price-lookup-summary-head">'+summary+' 보기</summary>'+detail+'</details>'), 'warn');
+    '<details class="price-lookup-summary" aria-label="서버 저장값 조회 상세"><summary class="price-lookup-summary-head">'+(parallel?'서버 저장값 상세 보기':summary+' 보기')+'</summary>'+detail+'</details>'), 'warn');
   return true;
 }
 
