@@ -1344,7 +1344,7 @@ function _resetParallelPriceStatus() {
   const el = $el('parallel-price-status');
   if (!el) return;
   el.hidden = true;
-  el.classList?.add('d-none');
+  el.className = 'd-none';
   el.textContent = '';
 }
 function _clearStaleParallelPriceStatus() {
@@ -1354,7 +1354,7 @@ function _setParallelPriceStatus(html,type,stillCurrent) {
   const el = $el('parallel-price-status');
   if (!el || !stillCurrent()) return false;
   _parallelPriceStillCurrent = stillCurrent;
-  el.className = 'action-status-label sl-' + (type === 'loading' ? 'loading' : 'warn');
+  el.className = 'action-status-label sl-' + (type === 'loading' || type === 'ok' ? type : 'warn');
   el.innerHTML = html;
   el.hidden = false;
   return true;
@@ -1370,13 +1370,15 @@ async function _showServerStoredPriceLookup(dateInput, selectedDate, {parallel=f
   const stillCurrent = () => sameConnection() && !document.hidden
     && $el('quickDateInput') === dateInput
     && (dateInput?.value || getDateStr(0)) === selectedDate;
-  const report = parallel ? (html,type) => _setParallelPriceStatus(html,type,stillCurrent) : setStatusLabel;
+  // Stored-value lookups must not replace a pending restoration or save warning.
+  const separateStatus = !!$el('parallel-price-status');
+  const report = separateStatus ? (html,type) => _setParallelPriceStatus(html,type,stillCurrent) : setStatusLabel;
   report('⏳ 서버 저장 가격 확인 중 · 저장 작업 없음', 'loading');
   let result = null;
   try { result = await _readServerStoredPriceLookup(selectedDate,stillCurrent,target,generation); }
   catch (_) {}
   if (!stillCurrent()) {
-    if (parallel) _clearStaleParallelPriceStatus();
+    if (separateStatus) _clearStaleParallelPriceStatus();
     else if (sameConnection()) setStatusLabel('⚠️ 조회 조건이 바뀌어 결과를 표시하지 않았습니다', 'warn');
     return false;
   }
@@ -1388,6 +1390,14 @@ async function _showServerStoredPriceLookup(dateInput, selectedDate, {parallel=f
   }
   const count = result.rows.length;
   const total = result.eligible;
+  const summary = '서버 저장값 '+count+'/'+total+'건';
+  if (!parallel && typeof autoLoadPrices === 'function')
+    autoLoadPrices.confirmedManualStoredPriceView = {target,generation,epoch,date:selectedDate,input:dateInput};
+  const missing = total-count;
+  if (!missing && !result.excluded) {
+    report('✅ '+summary+' · 실시간 아님', 'ok');
+    return true;
+  }
   const fmt = new Intl.NumberFormat('ko-KR',{maximumFractionDigits:8});
   const groups = [['unit','일반 종목 · 저장 단가'],['fund','펀드 · 저장 총 평가액(NAV 아님)']];
   const detail = groups.map(([kind,label]) => {
@@ -1396,13 +1406,10 @@ async function _showServerStoredPriceLookup(dateInput, selectedDate, {parallel=f
       '<li>'+r.code+' · '+fmt.format(r.price)+' · 기준일 '+r.day+'</li>').join('')+'</ul>' : '';
   }).join('');
   // Every dynamic HTML value is strict ASCII code, strict ISO date or a formatted finite number.
-  const summary = '서버 저장값 '+count+'/'+total+'건';
-  if (!parallel && typeof autoLoadPrices === 'function')
-    autoLoadPrices.confirmedManualStoredPriceView = {target,generation,epoch,date:selectedDate,input:dateInput};
-  report(_priceStatusLayout('⚠️ '+summary,
+  report(_priceStatusLayout('⚠️ '+summary+(missing?' · 누락 '+missing+'건':''),
     '', '실시간 가격·환산·평가 재계산 아님 · 미저장 거래와 저장 보호 유지'
      +(result.excluded?' · 종목 유형 미확인 '+result.excluded+'건 제외':''),
-    '<details class="price-lookup-summary" aria-label="서버 저장값 조회 상세"><summary class="price-lookup-summary-head">'+(parallel?'서버 저장값 상세 보기':summary+' 보기')+'</summary>'+detail+'</details>'), 'warn');
+    '<details class="price-lookup-summary" aria-label="서버 저장값 조회 상세"><summary class="price-lookup-summary-head">'+(separateStatus?'서버 저장값 상세 보기':summary+' 보기')+'</summary>'+detail+'</details>'), 'warn');
   return true;
 }
 
