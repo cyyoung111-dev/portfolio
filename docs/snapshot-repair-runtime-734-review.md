@@ -35,3 +35,9 @@ Operational dependencies **not supplied or verified**:
   schedule changes, credential use, or operational sheet writes were made.
 
 Validation: `node --test scripts/check-snapshot-repair-runtime-734.mjs` (also part of `npm run check:ci`).
+
+The snapshot-only interlock checks for unconfirmed expired executions before and
+after the v376 drain reconciler runs. A zero active count, an expired lease,
+or a process timestamp is not an exact terminal receipt. Expiry evidence is
+never deleted by the repair and blocks both initial execution and subsequent
+proof checks. Normal automatic admission and recovery behavior is unchanged.

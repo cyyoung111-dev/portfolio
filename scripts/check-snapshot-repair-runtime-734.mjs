@@ -118,3 +118,63 @@ test('exact v376 integration blocks unsafe resume and exposes no automatic entry
  assert.throws(()=>c.issue507ResumeWriters_(),/SNAPSHOT_REPAIR_NOT_SETTLED/);
  assert.throws(()=>c.issue734RunScopedSnapshotRepair_(),/AUTHORITY_NOT_PROVISIONED/);
 });
+
+{
+const {candidate:baseline}=prepareCloseQueueRelease();
+const runtime=readFileSync(new URL('./snapshot-repair-runtime-734.review.gs.txt',import.meta.url),'utf8');
+const raw=runtime.slice(runtime.indexOf('// Snapshot-only maintenance interlock.'));
+assert.ok(raw.startsWith('// Snapshot-only maintenance interlock.'));
+const E='issue507_writer_expired_unconfirmed_v1_';
+const K='issue507_writer_gate_v1', A='issue507_writer_gate_rollout_v1', t0=1796736000000;
+function fx(){
+ const p=new Map(), port={getProperty:k=>p.get(k)??null,setProperty:(k,v)=>p.set(k,v),
+   deleteProperty:k=>p.delete(k),getProperties:()=>Object.fromEntries(p)};
+ let now=t0, owned=false, ids=0;
+ class Clock extends Date {static now(){return now;}}
+ const c=vm.createContext({Date:Clock,PropertiesService:{getScriptProperties:()=>port},
+  LockService:{getScriptLock:()=>({hasLock:()=>owned,waitLock:()=>{owned=true},releaseLock:()=>{owned=false}})},
+  Utilities:{getUuid:()=>String(++ids)},Logger:{log:()=>{}}});
+ new vm.Script(baseline+'\n'+raw).runInContext(c);
+ function rollout(at=now){port.setProperty(A,JSON.stringify({releaseId:c.ISSUE507_GATE_RELEASE_ID,
+  oldDeploymentsDisabled:true,externalWritersBlocked:true,editorsBlocked:true,verifiedAt:at,
+  legacyDrainEvidence:{kind:'EXECUTIONS_UI',scope:'ALL_PROJECT_ACTORS_AND_VERSIONS',terminalOnly:true,reference:'isolated evidence'}}));}
+ return {proof:()=>c.issue734AssertSnapshotWriterBarrier_(port),port,p,c,rollout,
+  enter:()=>c._issue507GateEnter_('runPendingTradeSnapshotRebuild'),now:v=>{now=v},get:()=>JSON.parse(port.getProperty(K))};
+}
+test('v376 zero active after timeout is not positive terminal proof',()=>{
+ const x=fx();const token=x.enter();x.rollout();x.c.issue507BeginWriterDrain_();x.now(t0+46*60000);
+ assert.equal(x.c._issue507AssertDrain_().activeCount,0);
+ assert(x.p.has(E+token));assert.throws(x.proof,/SNAPSHOT_WRITER_TERMINAL_UNVERIFIED/);
+});
+test('new expiry generated during assert also blocks, without deleting marker',()=>{
+ const x=fx();const token=x.enter();x.rollout();x.c.issue507BeginWriterDrain_();x.now(t0+46*60000);
+ assert.throws(x.proof,/SNAPSHOT_WRITER_TERMINAL_UNVERIFIED/);assert(x.p.has(E+token));
+ assert.equal(x.get().mode,'DRAINING');
+});
+test('zero-active with real receipt, full barrier and explicit resume',()=>{
+ const x=fx();const token=x.enter();x.rollout();x.c.issue507BeginWriterDrain_();
+ x.now(t0+1000);x.c._issue507GateExit_(token);
+ assert.throws(x.proof,/GATE_NOT_DRAINED/);
+ assert.throws(x.enter,/GATE_MAINTENANCE/);
+ x.now(t0+420000);assert.equal(x.proof().activeCount,0);
+ assert.equal(x.c.issue507ResumeWriters_().mode,'OPEN');assert.doesNotThrow(x.enter);
+});
+test('a short observation cannot resolve a still-active writer',()=>{
+ const x=fx();x.enter();x.rollout();x.c.issue507BeginWriterDrain_();x.now(t0+420001);
+ assert.throws(x.proof,/GATE_NOT_DRAINED/);
+});
+test('no live rollout or stale rollout blocks gate entry without changing mode',()=>{
+ const x=fx();x.enter();assert.throws(()=>x.c.issue507BeginWriterDrain_(),/GATE_ROLLOUT_REQUIRED/);
+ x.rollout(t0-301000);assert.throws(()=>x.c.issue507BeginWriterDrain_(),/GATE_ROLLOUT_STALE/);
+ assert.equal(x.get().mode,'OPEN');
+});
+test('corrupt count or orphan expiry marker cannot be accepted',()=>{
+ for(const bad of ['counter','orphan']){
+  const x=fx();x.rollout();x.c.issue507BeginWriterDrain_();x.now(t0+420001);
+  if(bad==='counter'){const v=x.get();v.expiredUnconfirmedCount='0';x.port.setProperty(K,JSON.stringify(v));}
+  else x.port.setProperty(E+'orphan','{}');
+  assert.throws(x.proof,/SNAPSHOT_WRITER_TERMINAL_UNVERIFIED/);
+ }
+});
+
+}

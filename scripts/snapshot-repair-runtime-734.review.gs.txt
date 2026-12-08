@@ -7,7 +7,7 @@ function issue734RunScopedSnapshotRepair_() {
   if (!lock.tryLock(1000)) throw Error('WRITER_BUSY');
   try {
     const props = PropertiesService.getScriptProperties();
-    const initialDrain = _issue507AssertDrain_();
+    const initialDrain = issue734AssertSnapshotWriterBarrier_(props);
     if (initialDrain.activeCount !== 0) throw Error('DRAIN_NOT_VERIFIED');
     const a = issue734SnapshotRecoveryAuthority_();
     const configuredId = String(props.getProperty('SS_ID') || (typeof SS_ID==='undefined'?'':SS_ID));
@@ -37,7 +37,7 @@ function issue734RunScopedSnapshotRepair_() {
       now:()=>Date.now(),
       hash,
       proof:() => {
-        const drain=_issue507AssertDrain_();
+        const drain=issue734AssertSnapshotWriterBarrier_(props);
         if (!_issue507GateRead_(props) || drain.writeAuthorized !== false || drain.activeCount !== 0)
           throw Error('DRAIN_NOT_VERIFIED');
         return a.verifyExclusion(drain);
@@ -220,4 +220,26 @@ function issue734ScopedSnapshotRepair_(plan,p) {
   const restored=same(p.read(scope),before)&&same(p.read(scope),before)&&confirm();
   if(!restored)return {status:'HELD_ROLLBACK_UNCERTAIN'};
   p.save({...journal,state:'ROLLED_BACK'});return {status:'ROLLED_BACK',snapshotRows:0,priceRows:0};
+}
+
+// Snapshot-only maintenance interlock. Normal writer admission/expiry is unchanged.
+// The operator must reconcile timeouts independently; do not fabricate ENDED,
+// erase expiry markers, or interpret a zero active count as exact terminal proof.
+function issue734AssertSnapshotWriterBarrier_(props) {
+  function requireNoUnconfirmedExpiry() {
+    var gate=_issue507GateRead_(props);
+    var count=gate.expiredUnconfirmedCount;
+    if ((count!==undefined && (!Number.isSafeInteger(count) || count!==0)) ||
+        Object.keys(props.getProperties()).some(function(key) {
+          return key.indexOf('issue507_writer_expired_unconfirmed_v1_')===0;
+        })) throw Error('SNAPSHOT_WRITER_TERMINAL_UNVERIFIED');
+  }
+  requireNoUnconfirmedExpiry();
+  var proof=_issue507AssertDrain_();
+  // _issue507AssertDrain_ can reconcile, renumbering expired active leases
+  // into an unconfirmed audit state. Inspect again before trusting success.
+  requireNoUnconfirmedExpiry();
+  if (!proof || proof.activeCount!==0 || proof.writeAuthorized!==false)
+    throw Error('SNAPSHOT_WRITER_TERMINAL_UNVERIFIED');
+  return proof;
 }
