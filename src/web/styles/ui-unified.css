@@ -1345,7 +1345,7 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
 }
 
 /* Wide desktop: a short default card follows the menu height, while an
-   open side diagnostics panel has its own minimum and scrolls internally.
+   open side diagnostics panel scrolls inside that same height.
    The right menu keeps its top anchor in either state. */
 @media(min-width:1360px) {
   .action-bar.toolbar-stable {
@@ -1355,7 +1355,7 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
     position:relative;
   }
   .action-bar.toolbar-stable .action-update-card:has(#price-updated-label .price-lookup-summary[open]) {
-    width:100%;max-width:660px;min-height:112px;
+    width:100%;max-width:660px;
   }
   .action-bar.toolbar-stable #price-updated-label .price-status-content > .price-lookup-summary[open] {
     position:absolute;
