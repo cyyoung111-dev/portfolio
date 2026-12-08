@@ -715,6 +715,7 @@ function _pricePortfolioSummary() {
 }
 
 function setStatusLabel(html, type) {
+  if (typeof _clearStaleParallelPriceStatus === 'function') _clearStaleParallelPriceStatus();
   // type: 'idle' | 'loading' | 'ok' | 'warn' | 'error'
   const el = $el('price-updated-label');
   if (!el) return;
@@ -782,7 +783,7 @@ async function quickFetchByDate() {
   if (_fullPortfolioUpdateInProgress || _manualPriceRefreshInFlight) return;
   const dateInput = $el('quickDateInput');
   const btn = $el('quickFetchBtn');
-  const priceBtn = $el('quickPriceBtn');
+  _resetParallelPriceStatus();
 
   if (!dateInput.value) dateInput.value = getDateStr(0);
   const targetDate = dateInput.value;
@@ -795,7 +796,6 @@ async function quickFetchByDate() {
   const fullUpdateTiming = {restoreMs:null,pricesMs:null,renderMs:null};
   _fullPortfolioUpdateInProgress = true;
   btn.disabled = true;
-  if (priceBtn) priceBtn.disabled = true;
   btn.setAttribute('aria-busy', 'true');
   // 고정 너비 버튼 안에서 날짜·상태 영역과 겹치지 않도록 로딩 문구를 짧게 유지합니다.
   btn.querySelector('span').textContent = '로딩';
@@ -805,7 +805,6 @@ async function quickFetchByDate() {
     _renderUnavailablePriceBadge();
     setStatusLabel('❌ 구글시트 미연동 · <button data-status-action="gsheet" class="btn-link">🔗 연동 →</button>', 'error');
     btn.disabled = false;
-    if (priceBtn) priceBtn.disabled = false;
     btn.removeAttribute('aria-busy');
     btn.querySelector('span').textContent = '전체 동기화';
     _fullPortfolioUpdateInProgress = false;
@@ -929,7 +928,6 @@ async function quickFetchByDate() {
     if (!verifiedPriceBadge) _renderUnavailablePriceBadge();
     _fullPortfolioUpdateInProgress = false;
     btn.disabled = false;
-    if (priceBtn) priceBtn.disabled = false;
     btn.removeAttribute('aria-busy');
     btn.querySelector('span').textContent = '전체 동기화';
     const totalMs = Date.now() - fullUpdateStartedAt;
@@ -1339,26 +1337,51 @@ async function _readServerStoredPriceLookup(date, stillCurrent, targetUrl, gener
   return {rows,eligible:eligible.length,excluded:universe.length-eligible.length};
 }
 
-async function _showServerStoredPriceLookup(dateInput, selectedDate) {
+// A concurrent read has its own status, so it cannot hide a restore/save error.
+var _parallelPriceStillCurrent = null;
+function _resetParallelPriceStatus() {
+  _parallelPriceStillCurrent = null;
+  const el = $el('parallel-price-status');
+  if (!el) return;
+  el.hidden = true;
+  el.classList?.add('d-none');
+  el.textContent = '';
+}
+function _clearStaleParallelPriceStatus() {
+  if (_parallelPriceStillCurrent && !_parallelPriceStillCurrent()) _resetParallelPriceStatus();
+}
+function _setParallelPriceStatus(html,type,stillCurrent) {
+  const el = $el('parallel-price-status');
+  if (!el || !stillCurrent()) return false;
+  _parallelPriceStillCurrent = stillCurrent;
+  el.className = 'action-status-label sl-' + (type === 'loading' ? 'loading' : 'warn');
+  el.innerHTML = html;
+  el.hidden = false;
+  return true;
+}
+
+async function _showServerStoredPriceLookup(dateInput, selectedDate, {parallel=false}={}) {
   const target = String(GSHEET_API_URL || '').trim();
   const generation = getGsheetConnectionGeneration();
   const epoch = _gsSettingsLoadEpoch;
-  if (typeof autoLoadPrices === 'function') autoLoadPrices.confirmedManualStoredPriceView = null;
+  if (!parallel && typeof autoLoadPrices === 'function') autoLoadPrices.confirmedManualStoredPriceView = null;
   const sameConnection = () => isGsheetConnectionCurrent(target,generation)
     && _gsSettingsLoadEpoch === epoch;
   const stillCurrent = () => sameConnection() && !document.hidden
     && $el('quickDateInput') === dateInput
     && (dateInput?.value || getDateStr(0)) === selectedDate;
-  setStatusLabel('⏳ 서버 저장 가격 확인 중 · 저장 작업 없음', 'loading');
+  const report = parallel ? (html,type) => _setParallelPriceStatus(html,type,stillCurrent) : setStatusLabel;
+  report('⏳ 서버 저장 가격 확인 중 · 저장 작업 없음', 'loading');
   let result = null;
   try { result = await _readServerStoredPriceLookup(selectedDate,stillCurrent,target,generation); }
   catch (_) {}
   if (!stillCurrent()) {
-    if (sameConnection()) setStatusLabel('⚠️ 조회 조건이 바뀌어 결과를 표시하지 않았습니다', 'warn');
+    if (parallel) _clearStaleParallelPriceStatus();
+    else if (sameConnection()) setStatusLabel('⚠️ 조회 조건이 바뀌어 결과를 표시하지 않았습니다', 'warn');
     return false;
   }
   if (!result?.rows.length) {
-    setStatusLabel(result
+    report(result
       ? '⚠️ 선택일 이전 7일(선택일 포함)에 표시할 수 있는 서버 저장값 없음'
       : '⚠️ 서버 저장값 확인 불가 · 기존 평가와 저장 상태는 변경하지 않았습니다', 'warn');
     return false;
@@ -1374,9 +1397,9 @@ async function _showServerStoredPriceLookup(dateInput, selectedDate) {
   }).join('');
   // Every dynamic HTML value is strict ASCII code, strict ISO date or a formatted finite number.
   const summary = '서버 저장값 '+count+'/'+total+'건';
-  if (typeof autoLoadPrices === 'function')
+  if (!parallel && typeof autoLoadPrices === 'function')
     autoLoadPrices.confirmedManualStoredPriceView = {target,generation,epoch,date:selectedDate,input:dateInput};
-  setStatusLabel(_priceStatusLayout('⚠️ '+summary,
+  report(_priceStatusLayout('⚠️ '+summary,
     '', '실시간 가격·환산·평가 재계산 아님 · 미저장 거래와 저장 보호 유지'
      +(result.excluded?' · 종목 유형 미확인 '+result.excluded+'건 제외':''),
     '<details class="price-lookup-summary" aria-label="서버 저장값 조회 상세"><summary class="price-lookup-summary-head">'+summary+' 보기</summary>'+detail+'</details>'), 'warn');
@@ -1397,11 +1420,12 @@ async function refreshCurrentPricesOnly() {
     setStatusLabel('현재가 조회 불가 · GAS 연결 설정이 필요합니다', 'warn');
     return false;
   }
-  if (fullBtn && fullBtn.disabled) {
-    setStatusLabel('전체 데이터 복원 진행 중 · 완료 후 현재가를 갱신해주세요', 'warn');
-    return false;
-  }
-  const serverOnly = _needsServerOnlyPriceLookup();
+  // The full update's button and status have a different owner. Never
+  // poll, revalue local positions or unlock that button during a restore.
+  const parallel = (typeof _fullPortfolioUpdateInProgress !== 'undefined' && _fullPortfolioUpdateInProgress) || fullBtn?.disabled === true;
+  if (parallel && !$el('parallel-price-status')) return false; // stale cached HTML
+  if (!parallel) _resetParallelPriceStatus();
+  const serverOnly = parallel || _needsServerOnlyPriceLookup();
   const selectedDate = dateInput?.value || getDateStr(0);
   // Never show a today's quote as if it belonged to a selected past date.
   if (!serverOnly && selectedDate !== getDateStr(0)) {
@@ -1412,22 +1436,24 @@ async function refreshCurrentPricesOnly() {
   btn.setAttribute('aria-busy', 'true');
   const label = btn.querySelector('span');
   if (label) label.textContent = '조회 중';
-  if (fullBtn) fullBtn.disabled = true;
+  const ownsFullButton = !!fullBtn && !parallel;
+  if (ownsFullButton) fullBtn.disabled = true;
   if (!serverOnly) setStatusLabel('NH 현재가 확인 중 · 거래·보유·Snapshot 동기화 없음', 'loading');
   const pending = (async () => {
     try {
-      if (serverOnly) return await _showServerStoredPriceLookup(dateInput, selectedDate);
+      if (serverOnly) return await _showServerStoredPriceLookup(dateInput, selectedDate, {parallel});
       const ok = await pollCurrentPrices();
       if (!ok) setStatusLabel('현재가 미확보 · 마지막 정상 평가가격 유지', 'warn');
       return ok;
     } catch (_) {
-      setStatusLabel('현재가 조회 실패 · 마지막 정상 평가가격 유지', 'warn');
+      if (!parallel) setStatusLabel('현재가 조회 실패 · 마지막 정상 평가가격 유지', 'warn');
+      else _clearStaleParallelPriceStatus();
       return false;
     } finally {
       btn.disabled = false;
       btn.removeAttribute('aria-busy');
       if (label) label.textContent = '현재가만 조회';
-      if (fullBtn) fullBtn.disabled = false;
+      if (ownsFullButton) fullBtn.disabled = false;
     }
   })();
   _manualPriceRefreshInFlight = pending;
@@ -1455,7 +1481,13 @@ function startPricePolling() {
 // quickDateInput 오늘 날짜로 초기화 (★ KST 기준)
 (function() {
   const qi = $el('quickDateInput');
-  if (qi) qi.value = _kstTodayStr();
+  if (qi) {
+    qi.value = _kstTodayStr();
+    qi.addEventListener?.('input', _resetParallelPriceStatus);
+    qi.addEventListener?.('change', _resetParallelPriceStatus);
+  }
+  if (typeof document !== 'undefined')
+    document.addEventListener?.('visibilitychange', _clearStaleParallelPriceStatus);
 })();
 // EDITABLE_PRICES 기본값 (하드코딩) — syncEditables에서 localStorage로 덮어씌워짐
 
