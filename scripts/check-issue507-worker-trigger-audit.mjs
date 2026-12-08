@@ -195,6 +195,14 @@ for(const writerFails of [false,true]) {
 assert.deepEqual([...emitted].sort(),['DATE_PRECHECK','DATE_PRECHECK_COMPLETE',
   'DATE_REBUILD','DATE_REBUILD_COMPLETE','DATE_POSTCHECK','DATE_POSTCHECK_COMPLETE',
   'DATE_FAILURE_RECHECK','DATE_FAILURE_RECHECK_COMPLETE'].sort());
+for (const [state,phase] of [['RUNNING','DATE_EXACT_MATCH'],['PENDING','DATE_REBUILD_COMPLETE']]) {
+  const input=status(good,'9.319');
+  input.automation.tradeSnapshotWorkerLastResult={...staleWorker,status:state,phase,secret:'MUST_NOT_LEAK'};
+  const output=summarizeBackfillStatus(input);
+  assert.equal(output.tradeSnapshotWorkerLastResult.phase,phase);
+  assert.ok(!JSON.stringify(output).includes('MUST_NOT_LEAK'));
+  if (state==='PENDING') assert.equal(output.tradeSnapshotWorkerRuntimeAssessment,'NOT_RUNNING');
+}
 const invalidPhase=status(good,'9.256');
 invalidPhase.automation.tradeSnapshotWorkerLastResult={...staleWorker,phase:'UNTRUSTED_PHASE'};
 assert.throws(()=>summarizeBackfillStatus(invalidPhase),

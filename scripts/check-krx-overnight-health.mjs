@@ -61,7 +61,7 @@ assert.deepEqual(workerEvidence,{
   level:'GAS_SAVED_CHECKPOINT_ONLY',processApiExecutionVerified:false,
   snapshotIntegrityVerified:false,checkpointStatus:'RUNNING',
   checkpointAge:'WITHIN_3H',runtimeAssessment:'RUNNING_RECENT_UNCONFIRMED',
-  triggerVisibility:'ONE_VISIBLE_CLOCK_TRIGGER'
+  triggerVisibility:'ONE_VISIBLE_CLOCK_TRIGGER',lastPhase:'ENTRY'
 });
 const assessedWorker=assessKrxOvernightHealth(syntheticWorker,{now:time});
 assert.deepEqual(assessedWorker.workerCheckpointEvidence,workerEvidence);

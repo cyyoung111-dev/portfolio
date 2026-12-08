@@ -1,0 +1,245 @@
+// Owner-editor maintenance add-on. No web, menu, trigger, or automatic rollout.
+// Without an independently provisioned authority, this file is non-operational.
+function issue734RunScopedSnapshotRepair_() {
+  if (typeof issue734SnapshotRecoveryAuthority_ !== 'function') throw Error('AUTHORITY_NOT_PROVISIONED');
+  if (typeof Sheets === 'undefined' || typeof _issue507AssertDrain_ !== 'function') throw Error('RUNTIME_NOT_PROVISIONED');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) throw Error('WRITER_BUSY');
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const initialDrain = issue734AssertSnapshotWriterBarrier_(props);
+    if (initialDrain.activeCount !== 0) throw Error('DRAIN_NOT_VERIFIED');
+    const a = issue734SnapshotRecoveryAuthority_();
+    const configuredId = String(props.getProperty('SS_ID') || (typeof SS_ID==='undefined'?'':SS_ID));
+    if (!configuredId || configuredId !== a?.plan?.workbook ||
+        !a.ownerEmail || Session.getEffectiveUser().getEmail()!==a.ownerEmail ||
+        Session.getActiveUser().getEmail()!==a.ownerEmail) throw Error('OWNER_OR_WORKBOOK');
+    // getss() is itself gated in v376; do not globally disable admission.
+    const ss = SpreadsheetApp.openById(configuredId);
+    const approvalKey = 'issue734_snapshot_batch_exact_approval_v1';
+    if (!a || !ss || !a.plan || a.plan.workbook !== ss.getId()) throw Error('WORKBOOK');
+    const snap = ss.getSheetByName('스냅샷'), price = ss.getSheetByName('가격이력');
+    if (!snap || !price || snap.getSheetId() !== a.plan.snapshotSheet || price.getSheetId() !== a.plan.priceSheet)
+      throw Error('SHEET_IDENTITY');
+    const exec = a.plan.operation;
+    if (!/^[a-f0-9]{64}$/.test(exec)) throw Error('OPERATION');
+    const journalKey = 'issue734_snapshot_batch_journal_v1:' + exec;
+    const activeKey = 'issue734_snapshot_batch_active_v1';
+    const active=props.getProperty(activeKey);
+    if(active && active!==exec) throw Error('ANOTHER_SNAPSHOT_REPAIR_PENDING');
+    const hex = values => values.map(b => ('0'+(b&255).toString(16)).slice(-2)).join('');
+    const hash = value => hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+      JSON.stringify(value),Utilities.Charset.UTF_8));
+    const put = (key, v) => { const raw=JSON.stringify(v); props.setProperty(key,raw); if(props.getProperty(key)!==raw)throw Error('JOURNAL_READBACK'); };
+    const parse = key => { const raw=props.getProperty(key); return raw ? JSON.parse(raw) : null; };
+    const port = {
+      locked:()=>lock.hasLock(),
+      now:()=>Date.now(),
+      hash,
+      proof:() => {
+        const drain=issue734AssertSnapshotWriterBarrier_(props);
+        if (!_issue507GateRead_(props) || drain.writeAuthorized !== false || drain.activeCount !== 0)
+          throw Error('DRAIN_NOT_VERIFIED');
+        return a.verifyExclusion(drain);
+      },
+      verifySources:()=>a.verifySources(),
+      getLastPriceRow:()=>price.getLastRow(),
+      getPriceCapacity:()=>price.getMaxRows(),
+      priceKeys:()=>{
+        const last=price.getLastRow();
+        const values=last>=2 ? price.getRange(2,1,last-1,2).getValues() : [];
+        return values.map(row => [row[0] instanceof Date ?
+          Utilities.formatDate(row[0],ss.getSpreadsheetTimeZone(),'yyyy-MM-dd'):String(row[0]??''),
+          typeof row[1]==='number' ? String(row[1]).padStart(6,'0'):String(row[1]??'')]);
+      },
+      read:(scope)=>{
+        const ranges = scope.map(r => (r.sheet===a.plan.snapshotSheet ? "'스냅샷'!A" : "'가격이력'!A")+
+          r.row+':'+(r.sheet===a.plan.snapshotSheet ? 'L' : 'F')+r.row);
+        const map={};
+        // Exact GridData, not computed values. Bounded chunks avoid a large URL.
+        for(let i=0;i<ranges.length;i+=35){
+          const raw=Sheets.Spreadsheets.get(ss.getId(),{ranges:ranges.slice(i,i+35),
+            fields:'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue)))'});
+          for(const s of raw.sheets||[]) for(const g of s.data||[]){
+            const n=Number(g.startRow||0)+1;
+            if(Number(g.startColumn||0)!==0||!s.properties || (g.rowData||[]).length>1 ||
+              Object.prototype.hasOwnProperty.call(map,s.properties.sheetId+':'+n)) throw Error('GRID_RANGE');
+            map[s.properties.sheetId+':'+n]=(g.rowData||[])[0]?.values||[];
+          }
+        }
+        return scope.map(r=>{
+          const cells=map[r.sheet+':'+r.row];
+          if(!Array.isArray(cells))throw Error('GRID_MISSING');
+          return Array.from({length:r.sheet===a.plan.snapshotSheet?12:6},(_,i)=>{
+            const c=cells[i]||{};
+            if(!c.userEnteredValue && c.effectiveValue)throw Error('COMPUTED_WITHOUT_PREIMAGE');
+            return c.userEnteredValue || null;
+          });
+        });
+      },
+      approval:()=>props.getProperty(approvalKey),
+      consumeApproval:()=>{props.deleteProperty(approvalKey);return props.getProperty(approvalKey)===null;},
+      archive:a.verifyImmutableBackup,
+      checkpoint:()=>parse(journalKey),
+      save:v=>{
+        props.setProperty(activeKey,exec);
+        if(props.getProperty(activeKey)!==exec)throw Error('ACTIVE_READBACK');
+        put(journalKey,v);
+        if(['VERIFIED','ROLLED_BACK'].includes(v.state)){
+          props.deleteProperty(activeKey);
+          if(props.getProperty(activeKey)!==null)throw Error('ACTIVE_CLEAR_UNVERIFIED');
+        }
+      },
+      batch:requests=>Sheets.Spreadsheets.batchUpdate({requests},ss.getId()),
+      verifyResult:a.verifyAffectedDates
+    };
+    return issue734ScopedSnapshotRepair_(a.plan,port);
+  } finally { lock.releaseLock(); }
+}
+
+function issue734ScopedSnapshotRepair_(plan,p) {
+  const require = (ok,key)=>{if(!ok)throw Error(key);};
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+    Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+  const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+  const value=x=>{
+    if(x===null)return true;
+    if(!x||typeof x!=='object'||Object.keys(x).length!==1)return false;
+    return typeof x.stringValue==='string'||Number.isFinite(x.numberValue)||typeof x.boolValue==='boolean';
+  };
+  const val=x=>x?.stringValue??x?.numberValue;
+  const dateOf=x=>{
+    const raw=val(x);
+    if(day(raw))return raw;
+    // Sheets stores actual dates as day serials; use them for identity without
+    // rewriting or coercing the preserved A cell.
+    if(!Number.isInteger(raw)||raw<1||raw>200000)return null;
+    const ms=Date.UTC(1899,11,30)+raw*86400000;
+    return new Date(ms).toISOString().slice(0,10);
+  };
+  const snap=plan?.snapshots, adds=plan?.prices;
+  require(p.locked()&&plan?.schema==='issue734-repair-301-17-v1'&&digest(plan.operation)&&
+    digest(plan.sourceDigest)&&typeof plan.workbook==='string'&&plan.workbook.length>=20&&
+    Number.isInteger(plan.snapshotSheet)&&plan.snapshotSheet>=0&&Number.isInteger(plan.priceSheet)&&
+    plan.priceSheet>=0&&plan.snapshotSheet!==plan.priceSheet&&Array.isArray(snap)&&snap.length===301&&
+    Array.isArray(adds)&&adds.length===17,'EXACT_SCOPE');
+  const seen=new Set(), rowNumbers=new Set(), amountDates=new Set(), amountCodes=new Set(), repriceDates=new Set(), prices=new Set();
+  let amount=0, reprice=0;
+  for(const x of snap){
+    const cols = x.kind==='amount' ? [3,4,5,7,8,9] : x.kind==='reprice' ? [6,7,8,9,10] : null;
+    require(cols && day(x.date) && /^[A-Z0-9.-]{1,30}$/.test(x.code) &&
+      Number.isSafeInteger(x.row)&&x.row>=2&&x.row<=50000&&!rowNumbers.has(x.row)&&!seen.has(x.date+'|'+x.code)&&
+      Array.isArray(x.before)&&Array.isArray(x.after)&&x.before.length===12&&x.after.length===12&&
+      x.before.every(value)&&x.after.every(value)&&dateOf(x.before[0])===x.date&&String(val(x.before[1]))===x.code&&
+      x.after.every((v,i)=>cols.includes(i)||same(v,x.before[i]))&&!same(x.before,x.after),'BAD_SNAPSHOT');
+    require([3,4,5,6,7,8,9].every(i=>Number.isFinite(x.after[i]?.numberValue))&&
+      val(x.after[3])>0&&val(x.after[5])>=0&&val(x.after[6])>0&&
+      Math.abs(val(x.after[7]) - Math.round(val(x.after[3])*val(x.after[6])))<=1&&
+      Math.abs(val(x.after[8])-(val(x.after[7])-val(x.after[5])))<=1,'BAD_ARITHMETIC');
+    rowNumbers.add(x.row);seen.add(x.date+'|'+x.code);
+    if(x.kind==='amount'){
+      require(x.date>='2026-09-30'&&x.date<='2026-12-02','AMOUNT_DATE');
+      amount++;amountDates.add(x.date);amountCodes.add(x.code);
+    } else{
+      require(x.code==='102970'&&x.date>='2026-02-02'&&x.date<='2026-04-10'&&x.calendar==='OPEN'&&
+        val(x.after[10])==='ISSUER_PUBLISHED_CLOSE','CLOSE_SCOPE');
+      reprice++;repriceDates.add(x.date);
+    }
+  }
+  require(amount===283&&reprice===18&&amountDates.size===64&&amountCodes.size===6&&repriceDates.size===18,'TARGET_COUNTS');
+  for(const x of adds){
+    const pair=snap.find(y=>y.kind==='reprice'&&y.date===x.date&&y.code===x.code);
+    require(pair&&x.date!=='2026-02-23'&&!prices.has(x.date)&&Array.isArray(x.cells)&&x.cells.length===6&&
+      x.cells.every(value)&&val(x.cells[0])===x.date&&val(x.cells[1])===x.code&&val(x.cells[2])===val(pair.after[2])&&
+      val(x.cells[3])===val(pair.after[6])&&typeof val(x.cells[4])==='string'&&
+      val(x.cells[5])==='ISSUER_PUBLISHED_CLOSE','PRICE_SCOPE');
+    prices.add(x.date);
+  }
+  require(repriceDates.has('2026-02-23'),'EXACT_EXISTING_PRICE_DATE');
+  const binding=p.hash(plan), proof=p.proof();
+  const verified = q => p.locked() && q?.exclusive===true && typeof q.epoch==='string' && q.epoch &&
+    q.workbook===plan.workbook&&q.plan===binding&&q.allDirectAndExternalWritersExcluded===true&&
+    Number.isFinite(q.until)&&q.until-p.now()>=90000;
+  require(verified(proof),'EXCLUSION_OR_TIME');
+  const confirm=()=>{const q=p.proof();return verified(q)&&q.epoch===proof.epoch&&p.verifySources()===plan.sourceDigest;};
+  const recorded=p.checkpoint();
+  if(recorded&&['VERIFIED','ROLLED_BACK'].includes(recorded.state))
+    return {status:'HELD_EXISTING_ATTEMPT',state:recorded.state,writes:0};
+  require(recorded ? recorded.plan===binding && recorded.epoch===proof.epoch && confirm() :
+    p.approval()===binding && confirm(),'APPROVAL_OR_SOURCE');
+  const last=recorded ? recorded.priceLastRow : p.getLastPriceRow();
+  require(Number.isSafeInteger(last)&&last>=1&&last+17<=p.getPriceCapacity(),'PRICE_CAPACITY');
+  const scope=snap.map(t=>({row:t.row,sheet:plan.snapshotSheet})).
+    concat(adds.map((_,i)=>({row:last+1+i,sheet:plan.priceSheet})));
+  const before=snap.map(x=>x.before).concat(adds.map(()=>Array(6).fill(null)));
+  const after=snap.map(x=>x.after).concat(adds.map(x=>x.cells));
+  const archive=p.archive({plan:binding,operation:plan.operation,workbook:plan.workbook,scope,preimageDigest:p.hash(before)});
+  require(archive?.immutable===true&&archive.independentPrincipal===true&&
+    archive.retainedUntil>=p.now()+86400000&&archive.digest===p.hash(before)&&archive.id,'ARCHIVE_NOT_VERIFIED');
+  if(recorded){
+    require(recorded.scopeDigest===p.hash(scope)&&recorded.backup===archive.id,'CHECKPOINT_DRIFT');
+    const first=p.read(scope), second=p.read(scope);
+    if(!same(first,second)||!confirm()) return {status:'HELD_EXISTING_ATTEMPT',state:recorded.state,writes:0};
+    if(recorded.state==='ROLLBACK_PREPARED'&&same(first,before)){
+      p.save({...recorded,state:'ROLLED_BACK'});return {status:'READBACK_ROLLBACK_VERIFIED',writes:0};
+    }
+    if(recorded.state==='PREPARED'&&same(first,after)){
+      const audit=p.verifyResult({plan:binding,source:plan.sourceDigest,operation:plan.operation,scopeDigest:recorded.scopeDigest});
+      if(audit?.state==='VERIFIED'&&audit.plan===binding&&confirm()){
+        p.save({...recorded,state:'VERIFIED'});return {status:'READBACK_VERIFIED',writes:0};
+      }
+    }
+    return {status:'HELD_EXISTING_ATTEMPT',state:recorded.state,writes:0};
+  }
+  const keys=p.priceKeys();
+  require(keys.length===last-1&&adds.every(x=>!keys.some(k=>k[0]===x.date&&k[1]===x.code))&&
+    keys.filter(k=>k[0]==='2026-02-23'&&k[1]==='102970').length===1,'PRICE_KEY_DRIFT');
+  require(same(p.read(scope),before)&&p.getLastPriceRow()===last&&same(p.priceKeys(),keys)&&confirm(),'PREIMAGE_DRIFT');
+  const mk=(which)=>scope.flatMap((t,i)=>{
+    const a=i<snap.length?(snap[i].kind==='amount'?[[3,3],[7,3]]:[[6,5]]):[[0,6]];
+    return a.map(([start,n])=>({updateCells:{start:{sheetId:t.sheet,rowIndex:t.row-1,columnIndex:start},
+      rows:[{values:which[i].slice(start,start+n).map(v=>v===null?{}:{userEnteredValue:v})}],fields:'userEnteredValue'}}));
+  });
+  const journal={plan:binding,epoch:proof.epoch,scopeDigest:p.hash(scope),backup:archive.id,priceLastRow:last,state:'PREPARED'};
+  p.save(journal);
+  require(same(p.checkpoint(),journal)&&same(p.read(scope),before)&&p.getLastPriceRow()===last&&
+    confirm()&&p.consumeApproval(),'FINAL_GATE');
+  try{p.batch(mk(after));}catch(e){ /* resolve from exact readback, do not repeat a write */ }
+  const post=()=>{const a=p.read(scope), b=p.read(scope);return same(a,b)&&same(a,after)&&confirm();};
+  if(!post())return {status:'HELD_UNCERTAIN',writes:'UNKNOWN'};
+  const audit=p.verifyResult({plan:binding,source:plan.sourceDigest,operation:plan.operation,scopeDigest:journal.scopeDigest});
+  if(audit?.state==='VERIFIED'&&audit.plan===binding&&confirm()){
+    p.save({...journal,state:'VERIFIED'});return {status:'VERIFIED',snapshotRows:301,priceRows:17};
+  }
+  if(audit?.state!=='DEFINITE_FAILURE' || audit.plan!==binding || !post())
+    return {status:'HELD_VERIFICATION',writes:'POSTIMAGE_MATCHED'};
+  p.save({...journal,state:'ROLLBACK_PREPARED'});
+  if(!same(p.checkpoint(),{...journal,state:'ROLLBACK_PREPARED'})||!post())return {status:'HELD_ROLLBACK_GATE'};
+  try{p.batch(mk(before));}catch(e){ /* verify; never retry ambiguous rollback */ }
+  const restored=same(p.read(scope),before)&&same(p.read(scope),before)&&confirm();
+  if(!restored)return {status:'HELD_ROLLBACK_UNCERTAIN'};
+  p.save({...journal,state:'ROLLED_BACK'});return {status:'ROLLED_BACK',snapshotRows:0,priceRows:0};
+}
+
+// Snapshot-only maintenance interlock. Normal writer admission/expiry is unchanged.
+// The operator must reconcile timeouts independently; do not fabricate ENDED,
+// erase expiry markers, or interpret a zero active count as exact terminal proof.
+function issue734AssertSnapshotWriterBarrier_(props) {
+  function requireNoUnconfirmedExpiry() {
+    var gate=_issue507GateRead_(props);
+    var count=gate.expiredUnconfirmedCount;
+    if ((count!==undefined && (!Number.isSafeInteger(count) || count!==0)) ||
+        Object.keys(props.getProperties()).some(function(key) {
+          return key.indexOf('issue507_writer_expired_unconfirmed_v1_')===0;
+        })) throw Error('SNAPSHOT_WRITER_TERMINAL_UNVERIFIED');
+  }
+  requireNoUnconfirmedExpiry();
+  var proof=_issue507AssertDrain_();
+  // _issue507AssertDrain_ can reconcile, renumbering expired active leases
+  // into an unconfirmed audit state. Inspect again before trusting success.
+  requireNoUnconfirmedExpiry();
+  if (!proof || proof.activeCount!==0 || proof.writeAuthorized!==false)
+    throw Error('SNAPSHOT_WRITER_TERMINAL_UNVERIFIED');
+  return proof;
+}
