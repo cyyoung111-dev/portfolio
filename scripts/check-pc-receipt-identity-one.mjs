@@ -3,9 +3,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {createHash,webcrypto} from 'node:crypto';
 const load = path => readFileSync(path,'utf8');
-const read = load('src/web/features/settings/settings_sync.js');
-const implementation = load('src/web/features/settings/settings_receipt_identity.js');
-const canonical = read.slice(read.indexOf('function _tradeV2NormalizeCode'),read.indexOf('// Fail closed on an undeclared delete.'));
+import {readReceiptIdentityOne,bindReceiptIdentityPage,receiptWorkerAllowed} from '../src/web/core/receipt-identity-standalone.mjs';
 const a={id:'tr_fixture_alpha',date:'2026-12-07',tradeType:'BUY',name:'fixture 숨김',acct:'private-fixture',code:'5930',qty:2,price:1401,priceRaw:1,fxRateAtBuy:1401,ratio:0};
 const b={...a,id:'tr_fixture_beta',date:'2026-12-06',code:'brk.b',price:77,priceRaw:'',fxRateAtBuy:'',fractionalCash:0};
 const c={...b,id:'tr_fixture_gamma',date:a.date,code:'NVDA',price:68};
@@ -20,19 +18,10 @@ const records=[
   make('syncHoldings',[{...a,costAmt:14},{...b,costAmt:10}]),
   make('syncTradesV2',[],{tradeLedgerProtocolVersion:'2',expectedLedgerRevision:rev,intents:'[]',explicitEmpty:'1'})
 ];
-const forbidden=()=>assert.fail('network/storage write/clipboard used');
-const fields={
-  portfolioReceiptIdentityStatus:{isConnected:true,textContent:''},
-  portfolioReceiptIdentityValue:{isConnected:true,value:'',hidden:true}
-};
-let currentGroup={},generation=1;
-const ctx=vm.createContext({crypto:webcrypto,TextEncoder,fetch:forbidden,requestGsheetFormJson:forbidden,
-  XMLHttpRequest:forbidden,lsSave:forbidden,lsRemove:forbidden,localStorage:{setItem:forbidden,removeItem:forbidden},
-  navigator:{clipboard:{writeText:forbidden}},GSHEET_API_URL:'fixture-target',
-  getGsheetConnectionGeneration:()=>generation,
-  _readPortfolioRecoveryReceipts:()=>currentGroup,document:{getElementById:k=>fields[k]}});
-vm.runInContext(canonical+implementation,ctx);
-const check=(group)=>ctx._portfolioReceiptIdentityOne_(()=>group);
+const forbidden=()=>assert.fail('network or storage write used');
+const originalFetch=globalThis.fetch;
+globalThis.fetch=forbidden;
+const check=group=>readReceiptIdentityOne(()=>group);
 const known=[
   'b054d3f0c4ab7fbcf40b9618e79503232a401aff0b45722e631268ff7342660d','64b85e5cd4a225745cbb16bfe73a2ac5ecd33cb203bb91c3d5aa470241ad0445','75bd49b501b658d3c4c4fa6ea724c05ca7d06fe92bc4dbe2338cf344bf0e90a1','8ed12569ca8ca4921f671021cce6a9b82e4572b443fb31938d0b32ca898c7a4b'
 ];
@@ -61,19 +50,53 @@ for(const [group,state] of [
   [{r:{...r,params:{...r.params,explicitEmpty:'unexpected'}}},'INVALID']
 ]) assert.equal((await check(group)).state,state);
 let reads=0;
-assert.equal((await ctx._portfolioReceiptIdentityOne_(()=>++reads===1?{r}:{r:{...r,id:id+'z'}})).state,'CHANGED');
-const button={isConnected:true,disabled:false};
-currentGroup={'fixture-target':{r}};
-await ctx.showPortfolioReceiptIdentityOne(button);
-assert.equal(fields.portfolioReceiptIdentityValue.hidden,false);
-assert.equal(JSON.parse(fields.portfolioReceiptIdentityValue.value).requestHash,known[0]);
+assert.equal((await readReceiptIdentityOne(()=>++reads===1?{r}:{r:{...r,id:id+'z'}})).state,'CHANGED');
+const legacy={scriptURL:'https://fixture.invalid/portfolio/src/web/sw.js?v=20261208-1'};
+assert.equal(receiptWorkerAllowed(null),true);
+assert.equal(receiptWorkerAllowed(legacy),false);
+assert.equal(receiptWorkerAllowed({scriptURL:'https://fixture.invalid/sw.js'}),false);
+let click,changed,readKeys=[];
+let storedTarget='fixture-target',journal={'fixture-target':{r}},denied=false;
+const button={disabled:true,addEventListener(k,f){assert.equal(k,'click');click=f;}};
+const status={textContent:''},field={value:'',hidden:true};
+const nodes={'receipt-one-show':button,'receipt-one-status':status,'receipt-one-value':field};
+const workers={controller:legacy,addEventListener(k,f){assert.equal(k,'controllerchange');changed=f;}};
+const storage={getItem(k){readKeys.push(k);if(denied)throw Error('DENIED');
+  if(k==='gsheet_api_url')return JSON.stringify(storedTarget);
+  if(k==='portfolio_recovery_receipts_v1')return JSON.stringify(journal);
+  return forbidden();
+},setItem:forbidden,removeItem:forbidden};
+bindReceiptIdentityPage({document:{getElementById:k=>nodes[k]},storage,workers});
+assert.equal(button.disabled,true);
+assert.deepEqual(readKeys,[]);
+await click();
+assert.deepEqual(readKeys,[]);
+workers.controller=null;changed();
 assert.equal(button.disabled,false);
-const pending=ctx.showPortfolioReceiptIdentityOne(button); generation++; await pending;
-assert.equal(fields.portfolioReceiptIdentityValue.value,'');
-assert.equal(fields.portfolioReceiptIdentityValue.hidden,true);
-ctx.GSHEET_API_URL='other-target';
-await ctx.showPortfolioReceiptIdentityOne(button);
-assert.equal(fields.portfolioReceiptIdentityValue.hidden,true);
-assert.match(load('src/web/views/views_history.js'),/d\.pending && d\.unconfirmed === 1 \? `<div class="gsheet-subsection">\s*<button[^>]+data-status-action="portfolio-receipt-identity"/);
-assert.match(load('src/web/app/event_delegation.js'),/action === 'portfolio-receipt-identity'[^\n]+showPortfolioReceiptIdentityOne\(statusAction\)/);
-console.log('PC_RECEIPT_IDENTITY_ONE_PASS kinds=3 networkCalls=0 storageWrites=0');
+assert.deepEqual(readKeys,[]); // even an allowed page waits for the click
+await click();
+assert.equal(JSON.parse(field.value).requestHash,known[0]);
+assert.equal(field.hidden,false);
+assert.deepEqual(new Set(readKeys),new Set(['gsheet_api_url','portfolio_recovery_receipts_v1']));
+const pending=click();workers.controller=legacy;changed();await pending;
+assert.equal(field.value,'');assert.equal(field.hidden,true);assert.equal(button.disabled,true);
+workers.controller=null;changed();
+const swap=click();storedTarget='other-target';await swap;
+assert.equal(field.hidden,true);assert.equal(field.value,'');
+denied=true;await click();assert.match(status.textContent,/읽을 수 없습니다/);
+globalThis.fetch=originalFetch;
+const html=load('receipt-identity.html');
+const sources=[...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map(x=>x[1]);
+assert.deepEqual(sources,['./src/web/core/receipt-identity-standalone.mjs?v=20261208-3']);
+assert.match(html,/connect-src 'none'; form-action 'none'/);
+assert.doesNotMatch(html,/<(?:iframe|form|link)\b|<script[^>]*>[^<]+<\/script>/i);
+// Concrete deployment contract: the repository root redirects to the app
+// under src/web; there is no root worker or explicit widened app scope.
+assert.match(load('index.html'),/src\/web\/index\.html/);
+assert.match(load('src/web/index.html'),/serviceWorker\.register\('sw\.js\?v=[^']+', \{ updateViaCache: 'none' \}\)/);
+const rootPage=new URL('receipt-identity.html','https://fixture.invalid/portfolio/');
+const appScope=new URL('./','https://fixture.invalid/portfolio/src/web/sw.js');
+assert.equal(rootPage.origin,appScope.origin);
+assert.equal(rootPage.pathname.startsWith(appScope.pathname),false);
+assert.doesNotMatch(load('src/web/views/views_history.js'),/portfolio-receipt-identity/);
+console.log('PC_RECEIPT_IDENTITY_STANDALONE_PASS kinds=3 networkCalls=0 storageWrites=0 legacyWorker=blocked');
