@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {TARGETS,inspectWriterProcesses,reconcileObservedProcesses} from './issue734-writer-terminal-evidence-readonly.mjs';
+import {TARGETS,inspectWriterProcesses,reconcileObservedProcesses,openWriterAuditConnection} from './issue734-writer-terminal-evidence-readonly.mjs';
 
 assert.equal(TARGETS.length,14);
 assert.equal(TARGETS.filter(x=>x.name==='_tradeV2MigrationManual_').length,3);
@@ -79,11 +79,23 @@ await assert.rejects(
    startTime:'2026-11-09T10:33:17Z',processStatus:'COMPLETED'}]}),
  }),
  /ISSUE734_WRITER_AUDIT_PROCESS_SCHEMA/);
+let exchanges=0;
+await assert.rejects(()=>openWriterAuditConnection({credential:'',exchange:async()=>{exchanges++;}}),/PROCESS_CREDENTIAL_MISSING/);
+assert.equal(exchanges,0);
+assert.equal(await openWriterAuditConnection({credential:'fixture',exchange:async()=>token}),token);
+for(const [message,reason] of [
+ ['GAS_OAUTH_REAUTH_REQUIRED private details','PROCESS_CREDENTIAL_REAUTH_REQUIRED'],
+ ['GAS_OAUTH_CLIENT_REJECTED private details','PROCESS_CREDENTIAL_CLIENT_REJECTED'],
+ ['GAS_OAUTH_REFRESH_NETWORK_UNVERIFIED','PROCESS_CREDENTIAL_NETWORK_UNVERIFIED'],
+ ['untrusted private text','PROCESS_CREDENTIAL_UNVERIFIED'],
+])await assert.rejects(()=>openWriterAuditConnection({credential:'fixture',exchange:async()=>{throw Error(message);}}),
+ {message:'ISSUE734_WRITER_AUDIT_'+reason});
+await assert.rejects(()=>openWriterAuditConnection({credential:'fixture',exchange:async()=>null}),/PROCESS_TOKEN_UNVERIFIED/);
 const workflow=readFileSync('.github/workflows/issue734-writer-terminal-evidence-readonly.yml','utf8');
 assert.match(workflow,/^          CLASPRC_JSON: .*secrets\.CLASPRC_PROCESS_JSON/m);
 assert.doesNotMatch(workflow,/^          CLASPRC_JSON: .*secrets\.CLASPRC_JSON\s*$/m);
 assert.match(workflow,/^  workflow_dispatch:$/m);
 assert.doesNotMatch(workflow,/^  schedule:$/m);
 console.log(JSON.stringify({kind:'ISSUE734_WRITER_TERMINAL_EVIDENCE_SOURCE_PASS',
- cases:9,targets:TARGETS.length,paginationFailClosed:true,scopeFailureFailClosed:true,
+ cases:16,targets:TARGETS.length,paginationFailClosed:true,scopeFailureFailClosed:true,
  exactOwnerNotClaimed:true,gasWrites:0,financialWrites:0}));
