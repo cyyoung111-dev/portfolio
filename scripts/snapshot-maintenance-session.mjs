@@ -24,9 +24,12 @@ export async function advanceSnapshotSession({config:c,journal,live,clock=Date.n
  const binding=bindSnapshotSession(c);
  const ret=(status,step=null)=>({status,step});
  const fresh=(t,now)=>Number.isSafeInteger(t)&&t<=now&&now-t<=15000;
- const state=await journal.read(c.window);
+ let state=await journal.read(c.window);
  const stepIndex=state?.stepIndex??0;
- const stage=state?.pending?.stage??(abort?'RECOVER_LEGACY':order[stepIndex]);
+ const aborting=abort||state?.aborting===true;
+ const recoveryStep=stepIndex===2?'ROLLBACK_STAGE':'RECOVER_LEGACY';
+ const stage=state?.pending?.stage??(aborting?recoveryStep:order[stepIndex]);
+ const isRecovery=step=>['ROLLBACK_STAGE','RECOVER_LEGACY'].includes(step);
  const applied=(stage,e)=>{
    const common=e?.project===c.project&&e.deployment===c.deployment;
    if(!common)return false;
@@ -38,19 +41,30 @@ export async function advanceSnapshotSession({config:c,journal,live,clock=Date.n
    if(stage==='PROMOTE')return next&&e.gate==='DRAINING'&&e.activeWriters===0&&
      all(e.sameReleaseOnEditAndWeb,e.immutableBackupMatched,e.correctedReadbackMatched)&&e.dataSha===c.data;
    if(stage==='REOPEN')return next&&e.gate==='OPEN'&&all(e.noticeShowsReopened,e.readbackMatches)&&e.dataSha===c.data;
+   if(stage==='ROLLBACK_STAGE')return old&&e.gate==='DRAINING'&&e.activeWriters===0&&
+     all(e.bothFilesLocked,e.legacyReleaseRestored,e.legacyDeploymentAndEditorVerified)&&e.preimageSha===c.source;
    if(stage==='RECOVER_LEGACY')return old&&e.gate==='OPEN'&&
-     all(e.originalIntact,e.rollbackConfirmed,e.noticeShowsReopened)&&e.preimageSha===c.source;
+     all(e.originalIntact,e.rollbackConfirmed,e.noticeShowsReopened,e.legacyDeploymentAndEditorVerified)&&
+     e.preimageSha===c.source;
    return false;
  };
  const identify=(step,rev)=>hash([binding,step,rev]);
  if(state&&(state.binding!==binding||!Number.isSafeInteger(state.rev)||state.rev<1||
       !Number.isSafeInteger(state.stepIndex)||state.stepIndex<0||state.stepIndex>order.length||
       typeof state.done!=='boolean'||(state.done&&state.pending)||
-      (state.pending&&(![order[stepIndex],'RECOVER_LEGACY'].includes(state.pending.stage)||
-        state.pending.op!==identify(state.pending.stage,state.rev)))))
+      (state.pending&&(![order[stepIndex],recoveryStep].includes(state.pending.stage)||
+        (state.pending.claimRev!==undefined&&(!Number.isSafeInteger(state.pending.claimRev)||
+          state.pending.claimRev<1||state.pending.claimRev>state.rev))||
+        state.pending.op!==identify(state.pending.stage,state.pending.claimRev??state.rev)))))
    return ret('JOURNAL_MISMATCH');
  if(state?.done)return ret(state.outcome);
- if(stage==='RECOVER_LEGACY'&&(stepIndex===0||stepIndex>=3))
+ if(abort&&state?.pending&&state.aborting!==true){
+   const held={...state,rev:state.rev+1,aborting:true,
+     pending:{...state.pending,claimRev:state.pending.claimRev??state.rev}};
+   if(await journal.compareAndSet(c.window,state.rev,held)!==true)return ret('JOURNAL_RACE',stage);
+   state=held;
+ }
+ if(aborting&&!state?.pending&&(stepIndex===0||stepIndex>=3))
    return ret('SAFE_LEGACY_RECOVERY_UNAVAILABLE',stage);
  async function observe(step,expectedOp=null){
    const e=await live.observe({step,binding,window:c.window,expectedOp});
@@ -61,7 +75,8 @@ export async function advanceSnapshotSession({config:c,journal,live,clock=Date.n
    return e;
  }
  async function finish(previous,doneIndex,outcome=null){
-   const next={binding,rev:previous.rev+1,stepIndex:doneIndex,done:outcome!==null,outcome,pending:null,lastOp:previous.pending?.op??null};
+   const next={binding,rev:previous.rev+1,stepIndex:doneIndex,done:outcome!==null,outcome,pending:null,
+     aborting:previous.aborting===true,lastOp:previous.pending?.op??null};
    return await journal.compareAndSet(c.window,previous.rev,next)===true;
  }
  async function reconcile(pending){
@@ -69,7 +84,8 @@ export async function advanceSnapshotSession({config:c,journal,live,clock=Date.n
    // Missing, negative or incomplete observation is not authority to reissue an undefined operation.
    if(!e||e.receiptSettled!==true||!applied(pending.pending.stage,e))return ret('HOLD_UNSETTLED',pending.pending.stage);
    const recovered=pending.pending.stage==='RECOVER_LEGACY';
-   if(!await finish(pending,stepIndex+(recovered?0:1),recovered?'ABORTED_LEGACY_RESUMED':null))return ret('JOURNAL_RACE');
+   const nextIndex=pending.pending.stage==='ROLLBACK_STAGE'?1:stepIndex+(recovered?0:1);
+   if(!await finish(pending,nextIndex,recovered?'ABORTED_LEGACY_RESUMED':null))return ret('JOURNAL_RACE');
    return ret(recovered?'ABORTED_LEGACY_RESUMED':'STEP_CONFIRMED',pending.pending.stage);
  }
  if(state?.pending)return reconcile(state);
@@ -88,7 +104,7 @@ export async function advanceSnapshotSession({config:c,journal,live,clock=Date.n
      return ret('AWAIT_AUTOMATIC_SAVE_EVIDENCE',stage);
    return ret(await finish(state,5,'OPERATING_VERIFIED')?'OPERATING_VERIFIED':'JOURNAL_RACE',stage);
  }
- if(stage!=='RECOVER_LEGACY'&&(now<c.approvedAt||now>=c.expiresAt||!all(e.approvalCurrent,e.exclusiveLeaseHeld)))
+ if(!isRecovery(stage)&&(now<c.approvedAt||now>=c.expiresAt||!all(e.approvalCurrent,e.exclusiveLeaseHeld)))
    return ret('WINDOW_NOT_AUTHORIZED',stage);
  const drained=e.gate==='DRAINING'&&e.activeWriters===0&&e.drainVerified===true;
  const ready={
@@ -96,15 +112,20 @@ export async function advanceSnapshotSession({config:c,journal,live,clock=Date.n
    STAGE:priorFiles&&drained&&all(e.bothFilesLocked,e.sourceAndBackupMatched,e.storageReleaseReady),
    PROMOTE:priorFiles&&drained&&all(e.bothFilesLocked,e.sourceAndBackupMatched,e.sameReleaseOnEditAndWeb,e.noticeShowsPaused)&&e.sourceSha===c.release,
    REOPEN:nextFiles&&drained&&all(e.dataReadbackMatched,e.rollbackBackupPresent,e.targetUnlocked,e.oldFileRestoredExpected,e.promotionSealed)&&e.dataSha===c.data,
-   RECOVER_LEGACY:priorFiles&&drained&&all(e.recoveryControlReady,e.recoveryLeaseHeld,e.exactPreimageTwice,e.noPromotionIntent,e.noCapabilityIssued,e.bothLocksCanBeRestored)&&e.preimageSha===c.source,
+   ROLLBACK_STAGE:priorFiles&&drained&&
+     all(e.recoveryLeaseHeld,e.releaseRollbackReady,e.sameReleaseOnEditAndWeb,e.bothFilesLocked,
+       e.noPromotionIntent,e.noCapabilityIssued)&&e.sourceSha===c.release&&e.preimageSha===c.source,
+   RECOVER_LEGACY:priorFiles&&drained&&all(e.recoveryControlReady,e.recoveryLeaseHeld,e.exactPreimageTwice,
+     e.noPromotionIntent,e.noCapabilityIssued,e.bothLocksCanBeRestored,e.legacyDeploymentAndEditorVerified)&&e.preimageSha===c.source,
  }[stage];
  if(!ready)return ret('PRECONDITION_MISSING',stage);
  const rev=(state?.rev??0)+1;
- const pending={binding,rev,stepIndex,done:false,outcome:null,pending:{stage,op:identify(stage,rev)},lastOp:state?.lastOp??null};
+ const pending={binding,rev,stepIndex,done:false,outcome:null,aborting:aborting||isRecovery(stage),
+   pending:{stage,op:identify(stage,rev)},lastOp:state?.lastOp??null};
  if(await journal.compareAndSet(c.window,rev-1,pending)!==true)return ret('CLAIM_NOT_VERIFIED',stage);
  // A transport error after sending is intentionally not "failed" or replayable.
  const atDispatch=clock();
- if(!fresh(e.at,atDispatch)||(stage!=='RECOVER_LEGACY'&&atDispatch>=c.expiresAt)){
+ if(!fresh(e.at,atDispatch)||(!isRecovery(stage)&&atDispatch>=c.expiresAt)){
    // No service request was sent. Safely release only this exact claim; a
    // conflicting update stays held for independent journal observation.
    const released={...pending,rev:pending.rev+1,pending:null};
