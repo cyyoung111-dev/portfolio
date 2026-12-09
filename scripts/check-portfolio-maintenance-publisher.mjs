@@ -1,4 +1,3 @@
-import './check-portfolio-publisher-fence.mjs';
 import {createHash} from 'node:crypto';
 import {createPortfolioPublisherFence} from './portfolio-publisher-fence.mjs';
 import assert from 'node:assert/strict';
