@@ -27,29 +27,40 @@ const schema=['날짜','종목코드','종목명','수량','매수단가','매�
 const runtime=`
 var _activeSnapshotBindingCache_=null, _activeSnapshotSheetCache_=null;
 var _activeSnapshotViews_=new WeakSet();
-function _activeSnapshotBinding_(ss) {
-  if (!ss || typeof ss.getId!=='function') throw Error('SNAPSHOT_SOURCE_NOT_BOUND');
+function _snapshotRoutingSetting_() {
   if (!_activeSnapshotBindingCache_) {
-    var cfg = null;
-    try { cfg=JSON.parse(PropertiesService.getScriptProperties().getProperty('portfolio_active_snapshot_v1')||'null'); } catch(ignore) {}
+    var raw=PropertiesService.getScriptProperties().getProperty('portfolio_active_snapshot_v1'), cfg=null;
+    try { cfg=JSON.parse(raw||'null'); } catch(ignore) {}
     var id=/^[a-zA-Z0-9_-]{15,180}$/;
-    if (!cfg || cfg.version!==1 || !id.test(cfg.ledgerId||'') || !id.test(cfg.storeId||'') ||
-        !id.test(cfg.archiveId||'') || new Set([cfg.ledgerId,cfg.storeId,cfg.archiveId]).size!==3 ||
-        !Number.isSafeInteger(cfg.gid) || cfg.gid<0 || ss.getId()!==cfg.ledgerId)
+    if (!cfg || cfg.version!==1 || !id.test(cfg.ledgerId||'') ||
+        !Number.isSafeInteger(cfg.generation)||cfg.generation<0||
+        (cfg.mode!=='LEGACY'&&cfg.mode!=='DEDICATED'))
+      throw Error('SNAPSHOT_BINDING_UNVERIFIED');
+    if(cfg.mode==='LEGACY'&&(cfg.storeId!==undefined||cfg.archiveId!==undefined||cfg.gid!==undefined))
+      throw Error('SNAPSHOT_STAGE_SETTING_INVALID');
+    if(cfg.mode==='DEDICATED'&&(!id.test(cfg.storeId||'')||!id.test(cfg.archiveId||'')||
+       new Set([cfg.ledgerId,cfg.storeId,cfg.archiveId]).size!==3||
+       !Number.isSafeInteger(cfg.gid)||cfg.gid<0||cfg.generation===0))
       throw Error('SNAPSHOT_BINDING_UNVERIFIED');
     _activeSnapshotBindingCache_=Object.freeze(cfg);
   }
-  if (ss.getId()!==_activeSnapshotBindingCache_.ledgerId) throw Error('SNAPSHOT_SOURCE_NOT_BOUND');
   return _activeSnapshotBindingCache_;
+}
+function _snapshotRoutingIsDedicated_() { return _snapshotRoutingSetting_().mode==='DEDICATED'; }
+function _activeSnapshotBinding_(ss) {
+  var cfg=_snapshotRoutingSetting_();
+  if (!ss || typeof ss.getId!=='function'||ss.getId()!==cfg.ledgerId) throw Error('SNAPSHOT_SOURCE_NOT_BOUND');
+  return cfg;
 }
 function _activeSnapshotSheet_(ss,name) {
   if (name!==CONFIG.SHEET_SNAPSHOT || _activeSnapshotViews_.has(ss)) return ss.getSheetByName(name);
   var b=_activeSnapshotBinding_(ss);
+  if (b.mode==='LEGACY')return ss.getSheetByName(name);
   if (!_activeSnapshotSheetCache_) {
     var target=SpreadsheetApp.openById(b.storeId);
     if (!target || target.getId()!==b.storeId) throw Error('SNAPSHOT_WRONG_WORKBOOK');
     var sheet=target.getSheetById(b.gid);
-    if (!sheet || sheet.getSheetId()!==b.gid || sheet.getName()!==CONFIG.SHEET_SNAPSHOT ||
+    if (b.mode!=='DEDICATED'||!sheet||sheet.getSheetId()!==b.gid || sheet.getName()!==CONFIG.SHEET_SNAPSHOT ||
         sheet.getParent().getId()!==b.storeId || sheet.getLastColumn()!==12 ||
         JSON.stringify(sheet.getRange(1,1,1,12).getValues()[0])!==${JSON.stringify(JSON.stringify(schema))})
       throw Error('SNAPSHOT_WRONG_LAYOUT');
@@ -60,7 +71,7 @@ function _activeSnapshotSheet_(ss,name) {
 function _activeSnapshotView_(view) { _activeSnapshotViews_.add(view); return view; }
 function _activeSnapshotIdentity_(ss) {
   var b=_activeSnapshotBinding_(ss);
-  return b.storeId+'|'+b.gid;
+  return JSON.stringify([b.mode,b.generation,b.ledgerId,b.storeId||'',b.gid??'']);
 }
 function _copyActiveSnapshotBackup_(ss,sheet) {
   var b=_activeSnapshotBinding_(ss), store=_activeSnapshotSheet_(ss,CONFIG.SHEET_SNAPSHOT);
@@ -112,11 +123,11 @@ export function composeSnapshotStorageCutoverReview(source,{statusCandidate}={})
  edit('_buildSnapshotRangeReadContext','ss: { getSheetByName: sheetView }','ss: _activeSnapshotView_({ getSheetByName: sheetView })');
  edit('_buildTradeBacklogReadContext_','discoverySs:view','discoverySs:_activeSnapshotView_(view)');
  edit('_collectTradeSnapshotWorkerDates_','JSON.stringify([from,to,day,revision,shape])','JSON.stringify([from,to,day,revision,shape,_activeSnapshotIdentity_(ss)])');
- edit('writeSnapshotRows','sh = ss.insertSheet(CONFIG.SHEET_SNAPSHOT);',"throw Error('SNAPSHOT_TARGET_UNAVAILABLE');");
+ edit('writeSnapshotRows','sh = ss.insertSheet(CONFIG.SHEET_SNAPSHOT);',"if (_snapshotRoutingIsDedicated_()) throw Error('SNAPSHOT_TARGET_UNAVAILABLE');\n      sh = ss.insertSheet(CONFIG.SHEET_SNAPSHOT);");
  edit('_reconcileFundUnitDerivedRows',"if (!snap) { snap = ss.insertSheet(CONFIG.SHEET_SNAPSHOT); snap.appendRow(['날짜','종목코드','종목명','수량','매입단가','매입원금','평가단가','평가금액','손익','수익률','소스','저장일시']); }",
-  "if (!snap) throw Error('SNAPSHOT_TARGET_UNAVAILABLE');");
+  "if (!snap && _snapshotRoutingIsDedicated_()) throw Error('SNAPSHOT_TARGET_UNAVAILABLE');\n      if (!snap) { snap = ss.insertSheet(CONFIG.SHEET_SNAPSHOT); snap.appendRow(['날짜','종목코드','종목명','수량','매입단가','매입원금','평가단가','평가금액','손익','수익률','소스','저장일시']); }");
  edit('_backupSheetBeforeWrite','sourceName = String(sourceName || sheet.getName());',
-  'sourceName = String(sourceName || sheet.getName());\n  if (sourceName===CONFIG.SHEET_SNAPSHOT) return _copyActiveSnapshotBackup_(ss,sheet);');
+  'sourceName = String(sourceName || sheet.getName());\n  if (sourceName===CONFIG.SHEET_SNAPSHOT && _snapshotRoutingIsDedicated_()) return _copyActiveSnapshotBackup_(ss,sheet);');
  // Old maintenance records apply to historical backup tabs only. Retirement is
  // explicit; no global deletion or hard-coded historical repair is migrated.
  retired.forEach(name=>{
@@ -124,16 +135,16 @@ export function composeSnapshotStorageCutoverReview(source,{statusCandidate}={})
    const loc=source.indexOf(before);
    assert.ok(loc>0);
    const declaration=source.slice(loc,source.indexOf('\n',loc+1));
-   edit(name,declaration,declaration+"\n  throw Error('SNAPSHOT_LEGACY_MAINTENANCE_NOT_MIGRATED');");
+   edit(name,declaration,declaration+"\n  if (_snapshotRoutingIsDedicated_()) throw Error('SNAPSHOT_LEGACY_MAINTENANCE_NOT_MIGRATED');");
  });
  edit('initSheet','specs.forEach(function(spec) {',
-   'specs.forEach(function(spec) {\n    if (spec[0]===CONFIG.SHEET_SNAPSHOT) return;');
+   'specs.forEach(function(spec) {\n    if (spec[0]===CONFIG.SHEET_SNAPSHOT && _snapshotRoutingIsDedicated_()) return;');
  edit('_compactFundImportTargetColumns','specs.forEach(function(spec) {',
-   'specs.forEach(function(spec) {\n    if (spec.name===CONFIG.SHEET_SNAPSHOT) return;');
- edit('_ensureFundImportRowCapacity','var capacity = _fundSheetCapacity(ss);','var capacity = _fundSheetCapacity(sheet.getParent());');
- edit('_ensureFundImportRowCapacity','capacity = _fundSheetCapacity(ss);','capacity = _fundSheetCapacity(sheet.getParent());');
+   'specs.forEach(function(spec) {\n    if (spec.name===CONFIG.SHEET_SNAPSHOT && _snapshotRoutingIsDedicated_()) return;');
+ edit('_ensureFundImportRowCapacity','var capacity = _fundSheetCapacity(ss);','var capacity = _fundSheetCapacity(sheet.getName()===CONFIG.SHEET_SNAPSHOT && _snapshotRoutingIsDedicated_()?sheet.getParent():ss);');
+ edit('_ensureFundImportRowCapacity','capacity = _fundSheetCapacity(ss);','capacity = _fundSheetCapacity(sheet.getName()===CONFIG.SHEET_SNAPSHOT && _snapshotRoutingIsDedicated_()?sheet.getParent():ss);');
  edit('handlePrepareBackupCleanup','String(id) === String(source.getId())','String(id) === String(source.getId()) || String(id) === _activeSnapshotBinding_(source).storeId');
- edit('_cleanupCurrentSystemBackup','if (!record) return null;', "if (!record) return null;\n  if (record.source===CONFIG.SHEET_SNAPSHOT) return {deleted:false,reason:'SNAPSHOT_ARCHIVE_RETAINED'};");
+ edit('_cleanupCurrentSystemBackup','if (!record) return null;', "if (!record) return null;\n  if (record.source===CONFIG.SHEET_SNAPSHOT && _snapshotRoutingIsDedicated_()) return {deleted:false,reason:'SNAPSHOT_ARCHIVE_RETAINED'};");
  const code=[...edits.values()].sort((a,b)=>b.start-a.start)
    .reduce((out,e)=>out.slice(0,e.start)+e.body+out.slice(e.end),source);
  const head='function doPost(e) {\n';
@@ -154,14 +165,15 @@ export function composeSnapshotStorageCutoverReview(source,{statusCandidate}={})
 
 export function checkSnapshotStorageCutoverReview(source){
  const compiled=composeSnapshotStorageCutoverReview(source).compiled;
- const cfg={version:1,ledgerId:'fixture-ledger-source',storeId:'fixture-snapshot-target',archiveId:'fixture-private-archive',gid:0};
- function setup({broken,wrongSource,drift,ackLost,badHeader}={}){
-   const kv=new Map([['portfolio_active_snapshot_v1',JSON.stringify({...cfg,...broken})]]), copies=new Map();
+ const cfg={version:1,mode:'DEDICATED',generation:1,ledgerId:'fixture-ledger-source',storeId:'fixture-snapshot-target',archiveId:'fixture-private-archive',gid:0};
+ function setup({broken,wrongSource,drift,ackLost,badHeader,legacy=false,missing=false}={}){
+   const current=legacy?{version:1,mode:'LEGACY',generation:0,ledgerId:cfg.ledgerId}:{...cfg,...broken};
+   const kv=new Map(missing?[]:[['portfolio_active_snapshot_v1',JSON.stringify(current)]]), copies=new Map();
    const calls={legacy:0,copies:0,ledger:0,opens:[],writes:[]};
    const rows=[schema,['2026-10-01','005930','Fixture',1,1,1,10,10,9,900,'KRX','']];
    const archive={getId:()=>cfg.archiveId,getSheetById:id=>copies.get(id)};
    const original={getId:()=>wrongSource?'other-source-not-accepted':cfg.ledgerId,
-    getSheetByName(name){if(name==='스냅샷'){calls.legacy++;throw Error('LEGACY_SNAPSHOT_USED');}calls.ledger++;return null;}};
+    getSheetByName(name){if(name==='스냅샷'){calls.legacy++;if(legacy)return legacySheet;throw Error('LEGACY_SNAPSHOT_USED');}calls.ledger++;return null;}};
    const workbook={getId:()=>cfg.storeId,getSheetById:id=>id===0?sheet:null};
    const make=(book,grid,gid)=>({getParent:()=>book,getSheetId:()=>gid,getName:()=>book===archive?'Fixture Copy':'스냅샷',
     getLastColumn:()=>12,getLastRow:()=>grid.length,getMaxRows:()=>1000,getRange:(r,c,n,m)=>({
@@ -172,6 +184,8 @@ export function checkSnapshotStorageCutoverReview(source){
         calls.writes.push([r,c,n,m]);
         data.forEach((line,i)=>line.forEach((value,j)=>{grid[r-1+i]??=Array(12).fill('');grid[r-1+i][c-1+j]=value;}));
       }})});
+   const oldRow=rows[1].slice(); oldRow[7]=8;
+   const legacySheet=make(original,[schema,oldRow],2);
    const sheet=make(workbook,badHeader?[[...schema.slice(1),'WRONG'],rows[1]]:rows,0);
    sheet.copyTo=b=>{
     assert.equal(b,archive);calls.copies++;
@@ -233,6 +247,13 @@ export function checkSnapshotStorageCutoverReview(source){
  assert.deepEqual(f.calls.opens,[cfg.storeId,cfg.archiveId]);
  assert.equal(f.kv.has('portfolio_active_snapshot_backup_pending_v1'),false);
  for(const op of retired)assert.throws(()=>f.c[op](),/LEGACY_MAINTENANCE_NOT_MIGRATED/);
+ const installedButInactive=setup({legacy:true});
+ assert.equal(installedButInactive.c.handleGetHistoryDetail('2026-10-01').items[0].evalAmt,8);
+ assert.equal(installedButInactive.calls.opens.length,0);
+ assert.ok(installedButInactive.calls.legacy>0);
+ const lost=setup({missing:true});
+ assert.equal(lost.c.handleGetHistoryDetail('2026-10-01').status,'error');
+ assert.equal(lost.calls.legacy,0);
  for(const bad of [{badHeader:true},{wrongSource:true},{broken:{gid:12}},{broken:{archiveId:cfg.ledgerId}}]){
    const g=setup(bad);
    assert.equal(g.c.handleGetHistoryDetail('2026-10-01').status,'error');
@@ -317,4 +338,68 @@ export function checkSnapshotDualRuntimeReview(){
    {published:{...proof.published,bindingSha:h('a')}}])
    assert.equal(verifySnapshotDualRuntimeReview(plan,{...proof,...patch},now),false);
  return {negativeCases:14,productionWrites:0};
+}
+
+// Management-side review helper. An operator adapter must implement
+// compareAndSet under the Apps Script lock and verify an active write pause.
+// This module never reads a token, writes a property or resumes production.
+export async function applyStagedSnapshotPointerReview({plan,receipt,readSetting,compareAndSet,expected,target,now}) {
+ const id=/^[a-zA-Z0-9_-]{15,180}$/;
+ const legacy={version:1,mode:'LEGACY',generation:expected?.generation,ledgerId:expected?.ledgerId};
+ const next={version:1,mode:'DEDICATED',generation:legacy.generation+1,ledgerId:legacy.ledgerId,
+  storeId:target?.storeId,archiveId:target?.archiveId,gid:target?.gid};
+ const hashes={stage:digest(JSON.stringify(legacy)),destination:digest(JSON.stringify(next))};
+ if(!Number.isSafeInteger(legacy.generation)||legacy.generation<0||
+    !Number.isSafeInteger(next.generation)||!Number.isSafeInteger(next.gid)||next.gid<0||
+    ![legacy.ledgerId,next.storeId,next.archiveId].every(x=>id.test(x??''))||
+    new Set([legacy.ledgerId,next.storeId,next.archiveId]).size!==3||
+    !verifySnapshotDualRuntimeReview(plan,receipt,now)||receipt.bindingSha!==hashes.stage||
+    receipt.targetSha!==hashes.destination||typeof readSetting!=='function'||typeof compareAndSet!=='function')
+   return {stage:'BLOCKED',pointerChanged:false,resumeAuthorized:false};
+ const from=JSON.stringify(legacy),to=JSON.stringify(next);
+ if(await readSetting()!==from)return {stage:'STALE',pointerChanged:false,resumeAuthorized:false};
+ let attempted;
+ try{attempted=await compareAndSet({expected:from,replacement:to,pausedAfter:receipt.drainedAt});}
+ catch{return {stage:'UNSETTLED',pointerChanged:null,resumeAuthorized:false};}
+ if(attempted===false)return {stage:'STALE',pointerChanged:false,resumeAuthorized:false};
+ try{
+  if(attempted!==true||await readSetting()!==to)
+    return {stage:'UNSETTLED',pointerChanged:null,resumeAuthorized:false};
+ }catch{return {stage:'UNSETTLED',pointerChanged:null,resumeAuthorized:false};}
+ return {stage:'POINTER_CONFIRMED',pointerChanged:true,resumeAuthorized:false};
+}
+
+export async function checkStagedSnapshotPointerReview(){
+ const h=s=>s.repeat(64), now=2e12+700000;
+ const expected={version:1,mode:'LEGACY',generation:0,ledgerId:'fixture-ledger-staged'};
+ const target={storeId:'fixture-dedicated-store',archiveId:'fixture-archive-store',gid:123};
+ const from=JSON.stringify(expected);
+ const to=JSON.stringify({version:1,mode:'DEDICATED',generation:1,ledgerId:expected.ledgerId,...target});
+ const plan={serverSha:h('a'),pubManifest:h('b'),headManifest:h('c'),baseVersion:376,requiresMaintenance:true};
+ const base={sourceSha:plan.serverSha,bindingSha:digest(from),targetSha:digest(to),projectSha:h('f'),observedAt:now};
+ const receipt={bindingSha:base.bindingSha,targetSha:base.targetSha,projectSha:base.projectSha,
+   version:377,activeVersion:377,drainedAt:now-1000,gateMode:'DRAINING',activeWriters:0,
+   continuousFileLock:true,backupVerified:true,appNoticePaused:true,writeIntents:0,
+   editor:{...base,kind:'EDITOR_HEAD',manifestSha:plan.headManifest,evidence:'fixture-editor'},
+   published:{...base,kind:'PUBLISHED_VERSIONED',manifestSha:plan.pubManifest,evidence:'fixture-web'}};
+ let value=from,calls=0;
+ const apply=(settings={})=>applyStagedSnapshotPointerReview({plan,receipt,expected,target,now,
+  readSetting:()=>value,compareAndSet:req=>{
+    calls++;
+    assert.equal(req.pausedAfter,receipt.drainedAt);
+    if(value!==req.expected)return false;
+    value=req.replacement;return true;
+  },...settings});
+ assert.equal((await apply({receipt:{...receipt,activeVersion:376}})).stage,'BLOCKED');
+ assert.equal((await apply({target:{...target,storeId:target.archiveId}})).stage,'BLOCKED');
+ assert.equal(calls,0);
+ assert.deepEqual(await apply(),{stage:'POINTER_CONFIRMED',pointerChanged:true,resumeAuthorized:false});
+ assert.equal(value,to);
+ assert.equal((await apply()).stage,'STALE');
+ assert.equal(calls,1);
+ value=from;
+ assert.equal((await apply({compareAndSet(){value=to;throw Error('ACK_LOST');}})).stage,'UNSETTLED');
+ assert.equal((await apply()).stage,'STALE');
+ assert.equal(calls,1);
+ return {sharedPointerOnly:true,noAutomaticResume:true,productionWrites:0};
 }
