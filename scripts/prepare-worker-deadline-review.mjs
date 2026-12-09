@@ -71,9 +71,14 @@ export function composeDeadlineReview(s) {
  });
  edit('_collectTradeSnapshotWorkerDates_',s=>{
    s=swap(s,'(ss, from, to, deadline) {','(ss, from, to, deadline, reviewedLimit) {');
-   s=swap(s,'var identity = JSON.stringify([from,to,day,revision,shape]);',`var candidateLimit = reviewedLimit === 9 ? 9 : 3;
-  var identity = JSON.stringify(reviewedLimit === 9 ? [from,to,day,revision,shape,9] : [from,to,day,revision,shape]);`);
-   s=swap(s,'if (list.length > 3) list.length = 3;', 'if (list.length > candidateLimit) list.length = candidateLimit;');
+   s=swap(s,'var identity = JSON.stringify([from,to,day,revision,shape]);',`var candidateLimit = reviewedLimit === 31 ? 31 : 3;
+  var identity = JSON.stringify(reviewedLimit === 31 ? [from,to,day,revision,shape,31] : [from,to,day,revision,shape]);`);
+   s=swap(s,`      // Worker consumes two dates. A third proves pending work remains;
+      // later source dates cannot change this ordered prefix. Keep state
+      // bounded even for decades of history, then rescan from the new cursor.
+      if (list.length > 3) list.length = 3;`, `      // Keep one sentinel beyond the execution cap. Later dates cannot
+      // change this ordered prefix and persisted scan state remains bounded.
+      if (list.length > candidateLimit) list.length = candidateLimit;`);
    return swap(s,'candidates.length === 3 && cursor >= candidates[2]', 'candidates.length === candidateLimit && cursor >= candidates[candidateLimit - 1]');
  });
  edit('runPendingTradeSnapshotRebuild',s=>{
@@ -91,9 +96,9 @@ export function composeDeadlineReview(s) {
       if (retry.state === 'RETRY_LATER') return _markTradeSnapshotWorkerResult_({status:'PENDING',processed:0,
         phase:lastPhase,runStartedAt:runStartedAt,blockedDate:next});`);
    s=swap(s,'_collectTradeSnapshotWorkerDates_(ss,pending.from,last,startedMs + 120000);',
-     '_collectTradeSnapshotWorkerDates_(ss,pending.from,last,startedMs + 120000,9);');
+     '_collectTradeSnapshotWorkerDates_(ss,pending.from,last,startedMs + 120000,31);');
    s=swap(s,'var ordered = Object.keys(dates).sort(), batch = ordered.slice(0,2);',
-     'var ordered = Object.keys(dates).sort(), batch = ordered.slice(0,8);');
+     'var ordered = Object.keys(dates).sort(), batch = ordered.slice(0,30);');
    return swap(s,"_assessTradeSnapshotWorkerDate_(ss,target,markPhase);",`_assessTradeSnapshotWorkerDate_(ss,target,markPhase,deadline,i>=2);
       // Beyond the two original slots, advance only a proven no-write prefix.
       if (i>=2 && (attempt.state==='PREFIX_STOP'||attempt.state==='DEFERRED'))
