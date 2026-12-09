@@ -61,3 +61,7 @@ console.log('Snapshot promotion: owner-only, backup parity, gate stays paused, n
 const {checkStageSnapshotOperatingRelease}=await import('./stage-snapshot-operating-release.mjs');
 assert.deepEqual(await checkStageSnapshotOperatingRelease(),{fixtureApiWrites:4,productionWrites:0});
 console.log('Snapshot operating staging: exact editor/published manifests and fenced mutations.');
+
+const {checkSnapshotInstallationFence}=await import('./read-snapshot-installation-fence.mjs');
+assert.deepEqual(await checkSnapshotInstallationFence(),{staleDenied:true,unlockedDenied:true,providerWrites:0});
+console.log('Installation fence: live Drive metadata, fresh paused state and exact data receipt only.');
