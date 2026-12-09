@@ -13,7 +13,9 @@ const end=web.indexOf('async function quickFetchByDate');
 assert.ok(start>0&&end>start);
 assert.match(html,/class="action-update-card"[\s\S]*?id="portfolio-maintenance-status"[^>]*role="status"/);
 assert.match(web,/if \(await _readPortfolioMaintenanceStatus\(\)\) \{[\s\S]*?return false;/);
-assert.ok(html.includes('settings_fetch.js?v=20261209-2')&&sw.includes('settings_fetch.js?v=20261209-2'));
+const settingsVersion=html.match(/settings_fetch\.js\?v=(\d{8}-\d+)/)?.[1];
+assert.ok(settingsVersion&&sw.includes('settings_fetch.js?v='+settingsVersion)&&sw.includes('portfolio-cache-'+settingsVersion),
+ 'settings script revision must match the service-worker precache and cache namespace');
 const raw=prepareCloseQueueRelease().candidate;
 const review=composePortfolioMaintenanceStatus(raw);
 const values=new Map([['access_token','secret-fixture']]);
