@@ -126,7 +126,7 @@ test('next scheduled invocation cannot complete if the source becomes stale afte
  assert(!f.changes.includes('completion'));
 });
 
-function prefixFixture({problem=0,kind='mismatch',cost=0,discoveryIncomplete=false,totalDays=31}={}){
+function prefixFixture({problem=0,kind='mismatch',cost=0,discoveryIncomplete=false,totalDays=61}={}){
  let now=start;
  const shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
  const dates=Array.from({length:totalDays},(_,i)=>shift(day,i)), originallyIncorrect=new Set();
@@ -148,7 +148,7 @@ function prefixFixture({problem=0,kind='mismatch',cost=0,discoveryIncomplete=fal
    _readTradeSnapshotDeferredState_:()=>({dates:[],cursor:''}),
    _latestConfirmedSnapshotDate:()=>dates.at(-1),
    _collectTradeSnapshotWorkerDates_:(_ss,from,to,_deadline,limit)=>{
-     assert.equal(limit,31);assert.equal(to,dates.at(-1));
+     assert.equal(limit,61);assert.equal(to,dates.at(-1));
      return {complete:!discoveryIncomplete,dates:Object.fromEntries(dates.filter(x=>x>=from).map(x=>[x,true]))};
    },
    _diagnoseTradeSnapshotWorkerDate_:(_ss,date)=>{
@@ -167,11 +167,11 @@ function prefixFixture({problem=0,kind='mismatch',cost=0,discoveryIncomplete=fal
    _recordPortfolioSyncSnapshotCompletion_:()=>{},_dateOffset:shift});
  return {work,dates,run:()=>{const r=c.runPendingTradeSnapshotRebuild();shownCursor=work.cursor.at(-1)??shownCursor;return r;}};
 }
-test('thirty strictly equal dates advance without rebuilding, date 31 proves backlog remains',()=>{
+test('sixty strictly equal dates advance without rebuilding, date 61 proves backlog remains',()=>{
  const {run,work,dates}=prefixFixture();
  const r=run();
- assert.equal(r.status,'PENDING');assert.equal(r.processed,30);
- assert.deepEqual(work.asked,dates.slice(0,30));assert.equal(work.cursor.at(-1),dates[30]);
+ assert.equal(r.status,'PENDING');assert.equal(r.processed,60);
+ assert.deepEqual(work.asked,dates.slice(0,60));assert.equal(work.cursor.at(-1),dates[60]);
  assert.deepEqual(work.writes,[]);assert.equal(work.clear,0);
 });
 test('first unverified extra date remains pending and is not rewritten in that run',()=>{
@@ -193,8 +193,8 @@ test('deadline or incomplete discovery preserves the unproven date',()=>{
  const d=prefixFixture({discoveryIncomplete:true});assert.equal(d.run().status,'PENDING');
  assert.deepEqual(d.work.cursor,[]);assert.deepEqual(d.work.asked,[]);
 });
-test('actual date collector preserves its old limit and keeps date 31 for the reviewed batch',()=>{
- const now=start, table=Array.from({length:35},(_,i)=>[new Date(Date.UTC(2026,1,7+i)).toISOString().slice(0,10)]);
+test('actual date collector preserves its old limit and keeps date 61 for the reviewed batch',()=>{
+ const now=start, table=Array.from({length:65},(_,i)=>[new Date(Date.UTC(2026,1,7+i)).toISOString().slice(0,10)]);
  const mappedDate=(v)=>typeof v==='string'&&/^\d{4}-\d\d-\d\d$/.test(v)?v:'';
  const data=new Map();
  const props={getProperty:k=>data.get(k)??null,setProperty:(k,v)=>data.set(k,v),deleteProperty:k=>data.delete(k)};
@@ -210,25 +210,25 @@ test('actual date collector preserves its old limit and keeps date 31 for the re
    _normalizeDate:mappedDate,today:()=> '2026-12-09',
    _dateOffset:(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10)});
  const old=c._collectTradeSnapshotWorkerDates_(ss,'2026-02-07',table.at(-1)[0],now+120000);
- const next=c._collectTradeSnapshotWorkerDates_(ss,'2026-02-07',table.at(-1)[0],now+120000,31);
+ const next=c._collectTradeSnapshotWorkerDates_(ss,'2026-02-07',table.at(-1)[0],now+120000,61);
  assert.equal(old.complete,true);assert.equal(next.complete,true);
  assert.deepEqual(Object.keys(old.dates), table.slice(0,3).flat());
- assert.deepEqual(Object.keys(next.dates),table.slice(0,31).flat());
+ assert.deepEqual(Object.keys(next.dates),table.slice(0,61).flat());
  assert.equal(data.size,0);
 });
 
-test('exactly thirty final dates clear only after all thirty are proven',()=>{
- const f=prefixFixture({totalDays:30});const r=f.run();
- assert.equal(r.status,'COMPLETED');assert.equal(r.processed,30);assert.equal(f.work.clear,1);
- assert.deepEqual(f.work.writes,[]);assert.equal(f.work.asked.length,30);
+test('exactly sixty final dates clear only after all sixty are proven',()=>{
+ const f=prefixFixture({totalDays:60});const r=f.run();
+ assert.equal(r.status,'COMPLETED');assert.equal(r.processed,60);assert.equal(f.work.clear,1);
+ assert.deepEqual(f.work.writes,[]);assert.equal(f.work.asked.length,60);
 });
-test('time budget wins over the thirty-date cap and leaves next unverified date',()=>{
+test('time budget wins over the sixty-date cap and leaves next unverified date',()=>{
  const f=prefixFixture({cost:12000});const r=f.run();
  assert.equal(r.status,'PENDING');assert.equal(r.processed,15);
  assert.equal(f.work.cursor.at(-1),f.dates[15]);assert.equal(f.work.clear,0);assert.deepEqual(f.work.writes,[]);
 });
-test('date twenty-five mismatch never reaches the writer in the extended pass',()=>{
- const f=prefixFixture({problem:25});const r=f.run();
- assert.equal(r.status,'PENDING');assert.equal(r.processed,24);assert.equal(r.blockedDate,f.dates[24]);
- assert.equal(f.work.cursor.at(-1),f.dates[24]);assert.deepEqual(f.work.writes,[]);assert.equal(f.work.clear,0);
+test('date fifty-five mismatch never reaches the writer in the extended pass',()=>{
+ const f=prefixFixture({problem:55});const r=f.run();
+ assert.equal(r.status,'PENDING');assert.equal(r.processed,54);assert.equal(r.blockedDate,f.dates[54]);
+ assert.equal(f.work.cursor.at(-1),f.dates[54]);assert.deepEqual(f.work.writes,[]);assert.equal(f.work.clear,0);
 });
