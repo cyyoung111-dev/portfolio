@@ -1,0 +1,94 @@
+import {pathToFileURL} from 'node:url';
+import {exchangeClaspAccessToken} from './deploy-gas.mjs';
+import {assertCurrentMainRelease} from './gas-release-gate.mjs';
+import {composePortfolioMaintenanceStatus} from './compose-portfolio-maintenance-status-review.mjs';
+import {planSnapshotDualRuntimeReview} from './snapshot-storage-cutover-review.mjs';
+import {probePortfolioMaintenanceStatus} from './publish-portfolio-maintenance-status.mjs';
+
+const repo='cyyoung111-dev/portfolio';
+const trusted=repo+'/.github/workflows/snapshot-stage-live-preflight.yml@refs/heads/main';
+const id=x=>/^[a-zA-Z0-9_-]{15,180}$/.test(x??'');
+const sha=x=>/^[a-f0-9]{40}$/.test(x??'');
+function requireResult(value,reason){if(!value)throw Error(reason);}
+
+export async function preflightSnapshotStageLive({
+ env, fetchImpl=fetch, exchange=exchangeClaspAccessToken, verifyMain=assertCurrentMainRelease,
+ probe=probePortfolioMaintenanceStatus, plan=planSnapshotDualRuntimeReview
+}={}){
+ requireResult(env?.GITHUB_REPOSITORY===repo&&env.GITHUB_REF==='refs/heads/main'&&
+  env.GITHUB_WORKFLOW_REF===trusted&&env.GITHUB_EVENT_NAME==='workflow_dispatch'&&env.GITHUB_RUN_ATTEMPT==='1',
+ 'UNTRUSTED_SNAPSHOT_PREFLIGHT');
+ requireResult(id(env.GAS_SCRIPT_ID)&&id(env.GAS_DEPLOYMENT_ID)&&sha(env.GITHUB_SHA)&&
+  env.GAS_WEB_APP_URL==='https://script.google.com/macros/s/'+env.GAS_DEPLOYMENT_ID+'/exec','SNAPSHOT_PREFLIGHT_BINDING');
+ const main=()=>verifyMain({repository:repo,sha:env.GITHUB_SHA,token:env.GITHUB_TOKEN,fetchImpl});
+ await main();
+ let token;
+ try{token=await exchange(env.CLASPRC_JSON,fetchImpl);}
+ catch{throw Error('SNAPSHOT_PREFLIGHT_OAUTH_UNAVAILABLE');}
+ requireResult(typeof token==='string'&&token,'SNAPSHOT_PREFLIGHT_OAUTH_UNAVAILABLE');
+ const root='https://script.googleapis.com/v1/projects/'+env.GAS_SCRIPT_ID+'/';
+ async function get(path){
+   const r=await fetchImpl(root+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000),
+     headers:{authorization:'Bearer '+token,accept:'application/json'}});
+   requireResult(r.ok,'SNAPSHOT_PREFLIGHT_APPS_SCRIPT_READ_DENIED');
+   return await r.json();
+ }
+ const endpoint='deployments/'+env.GAS_DEPLOYMENT_ID;
+ const first=await get(endpoint);
+ const active=first.deploymentConfig;
+ requireResult(first.deploymentId===env.GAS_DEPLOYMENT_ID&&active?.scriptId===env.GAS_SCRIPT_ID&&
+  active.versionNumber===376&&active.manifestFileName==='appsscript'&&
+  first.entryPoints?.some(e=>e.entryPointType==='WEB_APP'&&e.webApp?.url===env.GAS_WEB_APP_URL),
+ 'SNAPSHOT_PREFLIGHT_DEPLOYMENT_DRIFT');
+ const [editor,published]=await Promise.all([get('content'),get('content?versionNumber=376')]);
+ requireResult(editor.scriptId===env.GAS_SCRIPT_ID&&published.scriptId===env.GAS_SCRIPT_ID,'SNAPSHOT_PREFLIGHT_PROJECT_DRIFT');
+ const src=published.files?.find(f=>f.type==='SERVER_JS')?.source?.replace(/\r\n/g,'\n');
+ let ready;
+ try{
+   const statusCandidate=composePortfolioMaintenanceStatus(src).source;
+   ready=plan({published:published.files,editor:editor.files,version:376,statusCandidate});
+ }catch{throw Error('SNAPSHOT_PREFLIGHT_EXACT_CANDIDATE_MISMATCH');}
+ requireResult(/^[a-f0-9]{64}$/.test(ready.serverSha??''),'SNAPSHOT_PREFLIGHT_EXACT_CANDIDATE_MISMATCH');
+ const gate=env.PORTFOLIO_STATUS_TOKEN?await probe({
+   webUrl:env.GAS_WEB_APP_URL,accessToken:env.PORTFOLIO_STATUS_TOKEN,fetchImpl
+ }):'NO_PROBE_CREDENTIAL';
+ const last=await get(endpoint);
+ requireResult(JSON.stringify(last.deploymentConfig)===JSON.stringify(active),'SNAPSHOT_PREFLIGHT_POINTER_MOVED');
+ await main();
+ return {
+   status:'SNAPSHOT_CANDIDATE_PREPARED_READ_ONLY',baselineVersion:376,candidateSha:ready.serverSha,
+   gateProbe:gate,serverInstallStarted:false,storageChanged:false,writeResumed:false
+ };
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ try{console.log(JSON.stringify(await preflightSnapshotStageLive({env:process.env})));}
+ catch(e){console.error(/^SNAPSHOT_[A-Z_]+$|^UNTRUSTED_SNAPSHOT_PREFLIGHT$/.test(e?.message??'')?e.message:'SNAPSHOT_PREFLIGHT_UNVERIFIED');process.exitCode=1;}
+}
+
+export async function checkSnapshotStageLivePreflight(source){
+ const repo='cyyoung111-dev/portfolio', script='fixture-apps-script-main', deployment='fixture-app-deployment';
+ const web='https://script.google.com/macros/s/'+deployment+'/exec';
+ const config={scriptId:script,versionNumber:376,manifestFileName:'appsscript'};
+ const env={GITHUB_REPOSITORY:repo,GITHUB_REF:'refs/heads/main',
+   GITHUB_WORKFLOW_REF:repo+'/.github/workflows/snapshot-stage-live-preflight.yml@refs/heads/main',
+   GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:'a'.repeat(40),
+   GAS_SCRIPT_ID:script,GAS_DEPLOYMENT_ID:deployment,GAS_WEB_APP_URL:web,PORTFOLIO_STATUS_TOKEN:'fixture'};
+ let count=0;
+ const args={env,exchange:()=> 'fixture-oauth',verifyMain(){},probe:()=> 'UNVERIFIED',
+   plan:({statusCandidate})=>{requireResult(statusCandidate.includes('getWriterGateStatus'),'FIXTURE_STATUS_REQUIRED');
+    return {serverSha:'a'.repeat(64)};},
+   fetchImpl:async (u,{method})=>{
+    count++;requireResult(method==='GET','FIXTURE_WRITE_FORBIDDEN');
+    const body=u.includes('/deployments/')?{deploymentId:deployment,deploymentConfig:config,
+     entryPoints:[{entryPointType:'WEB_APP',webApp:{url:web}}]}:
+     {scriptId:script,files:[{type:'SERVER_JS',source}]};
+    return {ok:true,json:()=>body};
+   }};
+ const p=await preflightSnapshotStageLive(args);
+ requireResult(count===4&&p.gateProbe==='UNVERIFIED'&&p.storageChanged===false&&p.serverInstallStarted===false,'FIXTURE_PREFLIGHT_MISMATCH');
+ let rejected=false;
+ try{await preflightSnapshotStageLive({...args,env:{...env,GITHUB_RUN_ATTEMPT:'2'}});}
+ catch(e){rejected=e.message==='UNTRUSTED_SNAPSHOT_PREFLIGHT';}
+ requireResult(rejected&&count===4,'FIXTURE_RERUN_NOT_REJECTED');
+ return {checkedReads:4,operatingWrites:0};
+}
