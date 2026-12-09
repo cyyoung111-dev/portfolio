@@ -144,3 +144,5 @@ for(const name of ownerSchedule20261209){
 console.log(JSON.stringify({snapshot283OwnerConsoleChecks:tested,fixture:true,financialWrites:0,operatingMutations:0}));
 
 await import('./snapshot283-owner-control-fixture.mjs');
+
+await import('./snapshot-storage-inventory-fixture.mjs');
