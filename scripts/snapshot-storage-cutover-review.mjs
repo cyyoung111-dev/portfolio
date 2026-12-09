@@ -5,6 +5,14 @@ import {fingerprintCanonicalManifest} from './gas-manifest-settings-review.mjs';
 
 // Source and rewrite counts are intentional: a changed GAS release needs a new audit.
 const digest=s=>createHash('sha256').update(s).digest('hex');
+export const snapshotOwnerOpsName='SnapshotMaintenanceOps';
+export const snapshotOwnerOpsSha='a1acbf1052fef92ddee1589144c38edf6b827c5785bdc5c04dee29db23ac555b';
+export function exactSnapshotOwnerOps(files) {
+ const list=(files??[]).filter(f=>f.name===snapshotOwnerOpsName);
+ assert.ok(list.length<=1&&list.every(f=>f.type==='SERVER_JS'&&typeof f.source==='string'&&
+   digest(f.source.replace(/\r\n/g,'\n').trim())===snapshotOwnerOpsSha),'SNAPSHOT_OWNER_OPS_DRIFT');
+ return list[0]??null;
+}
 const pin='34534ecdb9a0a2568211cafb178ab98ef0280fe8e8cf103495c1c0d3b7d59ebe';
 const route='_activeSnapshotSheet_';
 const direct=[
@@ -283,7 +291,11 @@ export function planSnapshotDualRuntimeReview({published,editor,version,statusCa
    assert.ok(manifest&&server);
    return {manifest,server};
  };
- const pub=files(published), head=files(editor);
+ // Keep the already verified owner controls present while HEAD is versioned.
+ const owner=exactSnapshotOwnerOps(editor);
+ assert.equal(exactSnapshotOwnerOps(published),null);
+ const headBaseline=owner?editor.filter(f=>f!==owner):editor;
+ const pub=files(published), head=files(headBaseline);
  assert.equal(pub.server.name,head.server.name);
  assert.equal(pub.server.source.replace(/\r\n/g,'\n'),head.server.source.replace(/\r\n/g,'\n'));
  const pubManifest='d3e1a7ae563a44104a2ad3ee1c67495f50b82bebc5be1e2365bed5eb65241242';
@@ -291,9 +303,14 @@ export function planSnapshotDualRuntimeReview({published,editor,version,statusCa
  assert.equal(fingerprintCanonicalManifest(pub.manifest.source),pubManifest);
  assert.equal(fingerprintCanonicalManifest(head.manifest.source),headManifest);
  const source=composeSnapshotPromotionConsoleReview(pub.server.source.replace(/\r\n/g,'\n'),statusCandidate).source;
+ const ownerFiles=owner?[{name:owner.name,type:owner.type,source:owner.source}]:[];
+ // The operator file is not a client route. Neither doGet nor doPost delegates
+ // to it; the pinned code must not refer to an operator entry point.
+ if(owner)assert.ok(!/snapshotOps(?:Readiness|PauseLegacy|RecoverLegacy)|_snapshotOpsLegacyControl_/.test(source));
  return Object.freeze({baseVersion:version,serverSha:digest(source),pubManifest,headManifest,
-  forVersioned:published.map(f=>f.type==='SERVER_JS'?{...f,source}:{...f}),
-  forEditor:editor.map(f=>f.type==='SERVER_JS'?{...f,source}:{...f}),
+  ownerOpsSha:owner?snapshotOwnerOpsSha:null,
+  forVersioned:[...published.map(f=>f.type==='SERVER_JS'?{...f,source}:{...f}),...ownerFiles],
+  forEditor:[...headBaseline.map(f=>f.type==='SERVER_JS'?{...f,source}:{...f}),...ownerFiles],
   requiresMaintenance:true,deployAuthorized:false});
 }
 

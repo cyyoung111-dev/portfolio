@@ -2,7 +2,7 @@ import {pathToFileURL} from 'node:url';
 import {exchangeClaspAccessToken} from './deploy-gas.mjs';
 import {assertCurrentMainRelease} from './gas-release-gate.mjs';
 import {composePortfolioMaintenanceStatus} from './compose-portfolio-maintenance-status-review.mjs';
-import {planSnapshotDualRuntimeReview} from './snapshot-storage-cutover-review.mjs';
+import {planSnapshotDualRuntimeReview,exactSnapshotOwnerOps} from './snapshot-storage-cutover-review.mjs';
 import {probePortfolioMaintenanceStatus} from './publish-portfolio-maintenance-status.mjs';
 
 const repo='cyyoung111-dev/portfolio';
@@ -69,6 +69,11 @@ export async function preflightSnapshotStageLive({
  'SNAPSHOT_PREFLIGHT_DEPLOYMENT_DRIFT');
  const [editor,published]=await Promise.all([get('content'),get('content?versionNumber=376')]);
  requireResult(editor.scriptId===env.GAS_SCRIPT_ID&&published.scriptId===env.GAS_SCRIPT_ID,'SNAPSHOT_PREFLIGHT_PROJECT_DRIFT');
+ // A single editor-only helper was installed and run unarmed. Treat it as
+ // separately pinned evidence, not as main runtime or a publishable file.
+ let owner;
+ try {owner=exactSnapshotOwnerOps(editor.files);}
+ catch {throw Error('SNAPSHOT_PREFLIGHT_OWNER_CONSOLE_DRIFT');}
  const src=published.files?.find(f=>f.type==='SERVER_JS')?.source?.replace(/\r\n/g,'\n');
  let ready;
  try{
@@ -85,7 +90,7 @@ export async function preflightSnapshotStageLive({
  await main();
  return {
    status:'SNAPSHOT_CANDIDATE_PREPARED_READ_ONLY',baselineVersion:376,candidateSha:ready.serverSha,
-   gateProbe:gate,processAccess,serverInstallStarted:false,storageChanged:false,writeResumed:false
+   gateProbe:gate,processAccess,ownerEditorControl:owner?'EXACT_UNPUBLISHED':'NOT_PRESENT',serverInstallStarted:false,storageChanged:false,writeResumed:false
  };
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
@@ -138,5 +143,15 @@ export async function checkSnapshotStageLivePreflight(source){
  requireResult(p.processAccess==='PROCESS_CREDENTIAL_NOT_CONFIGURED'&&
    await observedProcessAccess(a)==='PROCESS_READ_AVAILABLE'&&calls===1,'FIXTURE_PROCESS_VISIBILITY_MISMATCH');
  requireResult(await observedProcessAccess({...a,fetchImpl:()=>({ok:false,status:403})})==='PROCESS_ACCESS_DENIED','FIXTURE_PROCESS_DENIAL_MISMATCH');
+ const wrapped=(files)=>({...args,fetchImpl:async (u,o)=>{
+   const response=await args.fetchImpl(u,o);
+   if(!u.endsWith('/content'))return response;
+   const head=await response.json();
+   return {...response,json:()=>({...head,files:[...head.files,...files]})};
+ }});
+ let helperDenied=false;
+ try{await preflightSnapshotStageLive(wrapped([{name:'SnapshotMaintenanceOps',type:'SERVER_JS',source:'unexpected editor code'}]));}
+ catch(e){helperDenied=e.message==='SNAPSHOT_PREFLIGHT_OWNER_CONSOLE_DRIFT';}
+ requireResult(p.ownerEditorControl==='NOT_PRESENT'&&helperDenied,'FIXTURE_OWNER_CONSOLE_DRIFT_NOT_REJECTED');
  return {checkedReads:4,operatingWrites:0};
 }
