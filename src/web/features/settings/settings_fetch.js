@@ -825,12 +825,18 @@ async function _readPortfolioMaintenanceStatus() {
     } else if (mode === 'OPEN' && state.paused) {
       state.paused = false;
       _renderPortfolioMaintenanceStatus(view, 'resumed');
-    } else if (mode !== 'OPEN' && state.paused) {
+    } else if (state.paused) {
       _renderPortfolioMaintenanceStatus(view, 'checking');
+    } else {
+      // Clear a previous resume message on the next observation.
+      _renderPortfolioMaintenanceStatus(view, '');
     }
     clearTimeout(state.timer);
-    state.timer = state.paused && typeof document !== 'undefined' && !document.hidden
-      ? setTimeout(() => { if (current() && !document.hidden) void _readPortfolioMaintenanceStatus(); }, 31000) : null;
+    // Look for the next maintenance window even when the screen stays open.
+    // Do not poll a disconnected, hidden, or legacy endpoint that never answered.
+    state.supported = state.supported || mode === 'OPEN' || mode === 'DRAINING';
+    state.timer = state.supported && typeof document !== 'undefined' && !document.hidden
+      ? setTimeout(() => { if (current() && !document.hidden) void _readPortfolioMaintenanceStatus(); }, state.paused ? 31000 : 61000) : null;
     return state.paused;
   }).finally(() => { if (state.pending === pending) state.pending = null; });
   state.pending = pending;
