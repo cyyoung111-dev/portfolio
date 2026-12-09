@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {prepareCloseQueueRelease} from './prepare-gas9319-close-queue-release.mjs';
+import {composeSnapshot283OwnerConsoleReview} from './snapshot-283-owner-console-review.mjs';
+const {candidate:base}=prepareCloseQueueRelease();
+const review=composeSnapshot283OwnerConsoleReview(base);
+assert.equal(review.liveAuthorized,false);
+assert.equal(review.operationCanEditFinance,false);
+assert.equal(review.source.startsWith(base+'\n'),true);
+assert.throws(()=>composeSnapshot283OwnerConsoleReview(base+'\n'),/OPERATING_SOURCE_MISMATCH/);
+const configKey='snapshot283_fixture_console_config',boundKey='snapshot283_fixture_console_bound',
+ journalKey='snapshot283_fixture_repair_journal',gateKey='issue507_writer_gate_v1';
+const start=2e12,operator='snapshot-operator@example.invalid';
+const config={scopeDigest:'a'.repeat(64),sourceDigest:'b'.repeat(64),backupDigest:'c'.repeat(64),
+ expiresAt:start+650000,targetRows:283,externalWritersExcluded:true,ownersVerified:true,backupVerified:true,manualUseExcluded:true};
+function setup({target='!SNAPSHOT_283_EDITOR_FIXTURE!',active=operator,effective=operator, patch={}, busy=false}={}){
+ let locked=false,now=start,seq=0;
+ const p=new Map();const props={getProperty:k=>p.get(k)??null,getProperties:()=>Object.fromEntries(p),
+  setProperty:(k,v)=>p.set(k,v),deleteProperty:k=>p.delete(k)};
+ const lock={tryLock(){if(locked||busy)return false;locked=true;return true;},hasLock:()=>locked,
+   waitLock(){assert.equal(locked,false);locked=true;},releaseLock(){locked=false;}};
+ const c=vm.createContext({Date:class extends Date{static now(){return now;}},
+  SpreadsheetApp:{getActiveSpreadsheet:()=>({getId:()=>target})},
+  Session:{getActiveUser:()=>({getEmail:()=>active}),getEffectiveUser:()=>({getEmail:()=>effective})},
+  PropertiesService:{getScriptProperties:()=>props},LockService:{getScriptLock:()=>lock},
+  Utilities:{getUuid:()=>`fixture-${++seq}`},Logger:{log(){}}});
+ new vm.Script(review.source).runInContext(c);
+ const releaseId=vm.runInContext('ISSUE507_GATE_RELEASE_ID',c);
+ p.set(gateKey,JSON.stringify({releaseId,mode:'OPEN',active:{},completed:[],finished:0,barrierAt:start}));
+ p.set('issue507_writer_gate_rollout_v1',JSON.stringify({releaseId,oldDeploymentsDisabled:true,externalWritersBlocked:true,editorsBlocked:true,
+  legacyDrainEvidence:{kind:'EXECUTIONS_UI',scope:'ALL_PROJECT_ACTORS_AND_VERSIONS',terminalOnly:true,reference:'fixture only'},verifiedAt:start}));
+ p.set(configKey,JSON.stringify({...config,...patch}));
+ return {c,p,advance:ms=>{now+=ms;}};
+}
+let tested=0;
+for(const [opts,reason] of [[{target:'operating-workbook'},/FIXTURE_TARGET_REQUIRED/],[{active:''},/OPERATOR_UNVERIFIED/],
+ [{effective:'other@example.invalid'},/OPERATOR_UNVERIFIED/],[{busy:true},/MAINTENANCE_BUSY/],
+ [{patch:{ownersVerified:false}},/WINDOW_UNVERIFIED/],[{patch:{externalWritersExcluded:false}},/WINDOW_UNVERIFIED/],
+ [{patch:{manualUseExcluded:false}},/WINDOW_UNVERIFIED/],[{patch:{backupVerified:false}},/WINDOW_UNVERIFIED/],
+ [{patch:{targetRows:284}},/WINDOW_UNVERIFIED/],[{patch:{expiresAt:start+489999}},/BEGIN_UNVERIFIED/]]){
+ const {c,p}=setup(opts);assert.throws(()=>c.snapshot283PauseForRepair(),reason);
+ assert.equal(JSON.parse(p.get(gateKey)).mode,'OPEN');assert.equal(p.has(boundKey),false);tested++;
+}
+const f=setup(),g=f.c;
+assert.equal(g.snapshot283PauseForRepair().phase,'DRAINING');
+assert.throws(()=>g.snapshot283PauseForRepair(),/BEGIN_UNVERIFIED/);
+assert.throws(()=>g.snapshot283VerifyPaused(),/GATE_NOT_DRAINED/);
+f.advance(420000);
+assert.equal(g.snapshot283VerifyPaused().phase,'DRAIN_VERIFIED');
+assert.throws(()=>g.snapshot283ResumeAfterRepair(),/REPAIR_RESULT_UNVERIFIED/);
+const row={scopeDigest:config.scopeDigest,sourceDigest:config.sourceDigest,backupDigest:config.backupDigest,
+ phase:'WRITING',revisionConfirmed:true,consumeOnceStillOpen:false,exactReadbackCount:2};
+f.p.set(journalKey,JSON.stringify(row));assert.throws(()=>g.snapshot283ResumeAfterRepair(),/REPAIR_RESULT_UNVERIFIED/);
+f.p.set(journalKey,JSON.stringify({...row,phase:'VERIFIED',consumeOnceStillOpen:true}));assert.throws(()=>g.snapshot283ResumeAfterRepair(),/REPAIR_RESULT_UNVERIFIED/);
+f.p.set(journalKey,JSON.stringify({...row,phase:'VERIFIED'}));
+assert.equal(g.snapshot283ResumeAfterRepair().phase,'OPEN');assert.equal(JSON.parse(f.p.get(gateKey)).mode,'OPEN');tested++;
+const u=setup();
+const original=JSON.parse(u.p.get(gateKey));
+u.p.set(gateKey,JSON.stringify({...original,expiredUnconfirmedCount:1}));
+assert.throws(()=>u.c.snapshot283PauseForRepair(),/WRITER_END_UNVERIFIED/);tested++;
+const v=setup();const pending=v.c._issue507GateEnter_('fixture-trigger');
+v.c.snapshot283PauseForRepair();v.advance(420000);
+assert.throws(()=>v.c.snapshot283VerifyPaused(),/GATE_NOT_DRAINED/);
+v.c._issue507GateExit_(pending);assert.equal(v.c.snapshot283VerifyPaused().phase,'DRAIN_VERIFIED');tested++;
+console.log(JSON.stringify({snapshot283OwnerConsoleChecks:tested,fixture:true,financialWrites:0,operatingMutations:0}));
