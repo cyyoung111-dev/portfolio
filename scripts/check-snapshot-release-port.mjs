@@ -56,12 +56,14 @@ console.log('paired live provider transport fixture passed: 6 code mutations sim
 // services are Apps Script HTTP, durable records and the owner's storage port.
 const c={window:win,project:projectId,deployment:deploymentId,oldStore:'fixture-original-store',
  newStore:'fixture-target-store',backup:'fixture-backup-store',generation:0,rows:283,source:'b'.repeat(64),
- scope:'c'.repeat(64),data:'d'.repeat(64),release:sourceSha,approvedAt:now-1000,expiresAt:now+60000};
+ scope:'c'.repeat(64),data:'d'.repeat(64),release:sourceSha,approvedAt:now-10000,expiresAt:now+60000};
 let paused=false,lastOp=null,stableOriginal=true;
 const transitions=[];
 const owner={
  observe:v=>({window:win,project:projectId,deployment:deploymentId,binding:bindSnapshotSession(c),at:now,
   op:lastOp,receiptSettled:lastOp===v.expectedOp,store:c.oldStore,generation:0,gate:paused?'DRAINING':'OPEN',
+  barrierAt:now-9000,unlockReceipt:{source:'DRIVE_FILES_GET',window:c.window,actionAt:now-6000,
+   samples:[now-4500,now-3000].map(at=>({at,files:[c.oldStore,c.newStore].map(id=>({id,locked:false,lockedAt:null,canModifyContent:true}))}))},
   activeWriters:0,pauseAccepted:paused,drainVerified:paused,approvalCurrent:true,exclusiveLeaseHeld:true,
   singleOperatingDeployment:true,pauseControlReady:true,recoveryControlReady:true,noticeControlReady:true,
   recoveryBackupReadback:true,bothFilesLocked:true,sourceAndBackupMatched:true,storageReleaseReady:true,

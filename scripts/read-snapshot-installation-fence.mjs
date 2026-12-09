@@ -80,3 +80,42 @@ export async function checkSnapshotInstallationFence(){
    await assert.rejects(scenario(p),/SNAPSHOT_/);
  return {staleDenied:true,unlockedDenied:true,providerWrites:0};
 }
+
+
+// Read both expected files twice, strictly after the actual unlock action.
+// Never turn a UI acknowledgement, a partial result, or a prior window into
+// authority to reopen. Caller persists the unlock action timestamp beforehand.
+export function createSnapshotUnlockReader({
+ activeFile,candidateFile,window,driveToken,clock=Date.now,fetchImpl=fetch,
+ wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+}={}){
+ if(![activeFile,candidateFile,window].every(id)||activeFile===candidateFile||
+    typeof driveToken!=='string'||!driveToken)throw Error('SNAPSHOT_UNLOCK_READER_BINDING');
+ async function sample(){
+  const began=clock();
+  const files=await Promise.all([activeFile,candidateFile].map(async file=>{
+   const uri=new URL('https://www.googleapis.com/drive/v3/files/'+file);
+   uri.searchParams.set('fields','id,trashed,contentRestrictions(readOnly,restrictionTime),capabilities(canModifyContent)');
+   const result=await fetchImpl(uri,{method:'GET',redirect:'error',cache:'no-store',
+    headers:{authorization:'Bearer '+driveToken,accept:'application/json'},signal:AbortSignal.timeout(4500)});
+   if(!result.ok)throw Error('SNAPSHOT_UNLOCK_PROVIDER_DENIED');
+   const o=await result.json(), rs=o?.contentRestrictions??[];
+   if(o?.id!==file||o.trashed===true||o.capabilities?.canModifyContent!==true||
+      !Array.isArray(rs)||rs.some(x=>x?.readOnly!==false))
+    throw Error('SNAPSHOT_UNLOCK_NOT_SETTLED');
+   return {id:file,locked:false,lockedAt:null,canModifyContent:true};
+  }));
+  const at=clock();
+  if(at<began||at-began>5000)throw Error('SNAPSHOT_UNLOCK_STALE');
+  return {at,files};
+ }
+ return async function readUnlock({actionAt,expectedWindow}={}){
+  if(expectedWindow!==window||!Number.isSafeInteger(actionAt)||actionAt>=clock()||clock()-actionAt>30000)
+   throw Error('SNAPSHOT_UNLOCK_WINDOW');
+  const first=await sample();
+  await wait(1250);
+  const last=await sample();
+  if(last.at-first.at<1000||last.at-actionAt>30000)throw Error('SNAPSHOT_UNLOCK_STALE');
+  return {source:'DRIVE_FILES_GET',window,actionAt,samples:[first,last]};
+ };
+}

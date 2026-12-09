@@ -20,13 +20,14 @@ function fixture(ops={}){
   const route=h.slice(root.length);
   if(route==='deployments/'+deploy){
    reads++;
+   if(ops.deployHttp&&(ops.alwaysFail||reads===1))return {ok:false,status:ops.deployHttp};
    return {ok:!ops.apiDenied,json:async()=>({deploymentId:deploy,deploymentConfig:{...config,versionNumber:ops.wrongVersion||(ops.move&&reads===2)?377:376},
      entryPoints:[{entryPointType:'WEB_APP',webApp:{url:ops.wrongUrl?url+'-wrong':url}}]})};
   }
   assert.ok(['content','content?versionNumber=376'].includes(route));
   return {ok:true,json:async()=>({scriptId:ops.wrongProject?'not-binding':id,files:[]})};
  };
- return {mutations,args:{env:{...env,...ops.env},fetchImpl,exchange:async()=> 'fixture-token',
+ return {mutations,args:{env:{...env,...ops.env},fetchImpl,wait:async()=>{},exchange:async()=> 'fixture-token',
    verifyMain:async()=>{mainChecks++;if(ops.stale)throw Error('GAS_RELEASE_STALE_COMMIT');},
    planner:({previousVersion})=>{assert.equal(previousVersion,376);return {stage:[{type:'SERVER_JS',source:ops.wrongCandidate?src+'\n':src}]};}},
    counts:()=>({reads,mainChecks})};
@@ -34,6 +35,17 @@ function fixture(ops={}){
 const clean=fixture();
 assert.equal((await preflightMaintenanceStatus(clean.args)).status,'READ_ONLY_PREFLIGHT_VERIFIED');
 assert.deepEqual(clean.mutations,[]);assert.deepEqual(clean.counts(),{reads:2,mainChecks:2});
+const transient=fixture({deployHttp:503});
+assert.equal((await preflightMaintenanceStatus(transient.args)).status,'READ_ONLY_PREFLIGHT_VERIFIED');
+assert.deepEqual(transient.counts(),{reads:3,mainChecks:2});
+assert.deepEqual(transient.mutations,[]);
+for(const [status,reads] of [[404,1],[503,2],[429,2]]){
+ const f=fixture({deployHttp:status,alwaysFail:true});
+ await assert.rejects(preflightMaintenanceStatus(f.args),{message:'DEPLOYMENT_METADATA_HTTP_'+status});
+ assert.equal(f.counts().reads,reads);
+ assert.deepEqual(f.mutations,[]);
+}
+
 for(const [options,expected] of [
  [{env:{GITHUB_REF:'refs/heads/other'}},'UNTRUSTED_DISPATCH'],
  [{env:{GITHUB_RUN_ATTEMPT:'2'}},'UNTRUSTED_DISPATCH'],
@@ -56,4 +68,4 @@ for(const [edit,expected] of [
  const f=fixture();await assert.rejects(()=>preflightMaintenanceStatus({...f.args,...edit}),{message:expected});
 }
 assert.ok(routes.every(x=>x.startsWith('https://script.googleapis.com/v1/projects/')));
-console.log('Maintenance status release preflight: 17 cases; Apps Script metadata GET only.');
+console.log('Maintenance status release preflight: 21 cases; Apps Script metadata GET only.');
