@@ -8,7 +8,7 @@ const web=readFileSync(new URL('../src/web/features/settings/settings_fetch.js',
 const html=readFileSync(new URL('../src/web/index.html',import.meta.url),'utf8');
 const sw=readFileSync(new URL('../src/web/sw.js',import.meta.url),'utf8');
 const start=web.indexOf('let _portfolioMaintenanceStatus');
-const end=web.indexOf('let _fullPortfolioUpdateInProgress');
+const end=web.indexOf('async function quickFetchByDate');
 assert.ok(start>0&&end>start);
 assert.match(html,/class="action-update-card"[\s\S]*?id="portfolio-maintenance-status"[^>]*role="status"/);
 assert.match(web,/if \(await _readPortfolioMaintenanceStatus\(\)\) \{[\s\S]*?return false;/);
