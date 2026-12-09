@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import './check-snapshot-session-journal.mjs';
 import {createHash} from 'node:crypto';
-import {advanceSnapshotLiveSession,createSnapshotReleasePort} from './snapshot-release-port.mjs';
+import {advanceSnapshotLiveSession,advanceSnapshotWithOwnerJournal,createSnapshotReleasePort} from './snapshot-release-port.mjs';
 import {bindSnapshotSession} from './snapshot-maintenance-session.mjs';
 
 const win='fixture-window-staging', projectId='fixture-apps-script-project', deploymentId='fixture-deployment-id';
@@ -76,15 +80,24 @@ const sessionJournal={read:()=>structuredClone(transaction),compareAndSet:(_,rev
  if((transaction?.rev??0)!==revision)return false;
  transaction=structuredClone(entry);return true;
 }};
-const args={config:c,journal:sessionJournal,statusMarker:map(),runtime:owner,release:{...release,journal:map()},clock:()=>now};
-assert.equal((await advanceSnapshotLiveSession(args)).step,'PAUSE');
-assert.equal((await advanceSnapshotLiveSession(args)).step,'STAGE');
+const root=process.platform==='win32'?null:await mkdtemp(join(tmpdir(),'snapshot-integrated-fixture-'));
+try {
+const statusFallback=map(),deploymentFallback=map();
+const run=(extra={})=>root
+ ?advanceSnapshotWithOwnerJournal({directory:root,config:c,runtime:owner,release,clock:()=>now,...extra})
+ :advanceSnapshotLiveSession({config:c,journal:sessionJournal,statusMarker:statusFallback,
+   runtime:owner,release:{...release,journal:deploymentFallback},clock:()=>now,...extra});
+assert.equal((await run()).step,'PAUSE');
+assert.equal((await run()).step,'STAGE');
 assert.equal(active,377);
-assert.equal((await advanceSnapshotLiveSession({...args,abort:true})).step,'ROLLBACK_STAGE');
+assert.equal((await run({abort:true})).step,'ROLLBACK_STAGE');
 assert.equal(active,376);assert.equal(paused,true);
 stableOriginal=false;
-assert.deepEqual(await advanceSnapshotLiveSession(args),{status:'PRECONDITION_MISSING',step:'RECOVER_LEGACY'});
+assert.deepEqual(await run(),{status:'PRECONDITION_MISSING',step:'RECOVER_LEGACY'});
 stableOriginal=true;
-assert.deepEqual(await advanceSnapshotLiveSession(args),{status:'ABORTED_LEGACY_RESUMED',step:'RECOVER_LEGACY'});
+assert.deepEqual(await run(),{status:'ABORTED_LEGACY_RESUMED',step:'RECOVER_LEGACY'});
 assert.equal(paused,false);assert.deepEqual(transitions,['PAUSE','RECOVER_LEGACY']);
 console.log('integrated stage → exact release rollback → legacy reopen verified in isolation');
+
+} finally { if(root)await rm(root,{recursive:true,force:true}); }
+
