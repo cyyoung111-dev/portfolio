@@ -22,6 +22,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
+      - name: Install dependencies for offline contracts
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --ignore-scripts
+          else
+            npm install --no-package-lock --no-audit --no-fund --ignore-scripts
+          fi
       - name: Validate status-contract tests offline
         run: |
           node scripts/check-ops-daily-readonly.mjs
