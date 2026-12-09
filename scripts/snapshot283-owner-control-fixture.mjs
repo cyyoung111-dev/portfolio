@@ -30,22 +30,38 @@ function make(fault){
   kv.set('issue507_writer_gate_rollout_v1',rollout);
   const claim={projectId,workbookId,rows:283,scopeDigest,verifiedAt:now,expiresAt:now+900000,
     cardReleaseReceipt:H('tested update card'),writerExclusionReceipt:H('independent exclusion'),
-    backupReceipt:H('independent retained copy'),runbookReceipt:H('authorized scope'),rolloutDigest:H(rollout)};
+    backupReceipt:H('independent retained copy'),runbookReceipt:H('authorized scope'),rolloutDigest:H(rollout),preimageDigest:H('original rows')};
   if(fault==='bad-rollout')claim.rolloutDigest=H('different version');
-  const raw=JSON.stringify(claim),claimDigest=H(raw);
-  kv.set(keys.claim,fault==='mismatch'?raw+' ':raw);
-  const addition=composeSnapshot283OwnerControl(base,{projectId,workbookId,ownerDigest:H(owner),scopeDigest,claimDigest});
-  assert.equal(addition.webRouteCreated,false);
-  assert.equal(addition.financialWrites,0);
-  vm.runInContext(addition.file.source,ctx);
+  let claimDigest, activeClaim;
+  function activate(next) {
+    activeClaim=next;
+    const raw=JSON.stringify(next);claimDigest=H(raw);
+    kv.set(keys.claim,fault==='mismatch'?raw+' ':raw);
+    const addition=composeSnapshot283OwnerControl(base,{projectId,workbookId,ownerDigest:H(owner),scopeDigest:next.scopeDigest,claimDigest});
+    assert.equal(addition.webRouteCreated,false);
+    assert.equal(addition.financialWrites,0);
+    vm.runInContext(addition.file.source,ctx);
+  }
+  activate(claim);
   const gate=()=>JSON.parse(kv.get('issue507_writer_gate_v1'));
-  return {ctx,claim,claimDigest,kv,gate,advance:n=>now+=n,otherOwner:()=>ownerEmail='unknown@example.invalid',
-    terminal:(edit={})=>{
-      const j=JSON.stringify({claimDigest,scopeDigest,barrierAt:gate().barrierAt,exactReadbacks:2,
+  return {ctx,claim,kv,gate,advance:n=>now+=n,otherOwner:()=>ownerEmail='unknown@example.invalid',
+    terminal:(edit={},resumeEdit={})=>{
+      const j=JSON.stringify({claimDigest,scopeDigest:activeClaim.scopeDigest,barrierAt:gate().barrierAt,exactReadbacks:2,
         resultDigest:H('postimage'),uiPauseReceipt:H('visible blocked notice'),unsettledWrite:false,
         permissionTokenPresent:false,status:'VERIFIED',...edit});
-      kv.set(keys.journal,j);
-      kv.set(keys.resume,JSON.stringify({claimDigest,terminalDigest:H(j),observedAt:now,externalExclusionReceipt:claim.writerExclusionReceipt}));
+      kv.set(keys.journal+'.'+claimDigest,j);
+      kv.set(keys.resume+'.'+claimDigest,JSON.stringify({claimDigest,terminalDigest:H(j),observedAt:now,externalExclusionReceipt:claim.writerExclusionReceipt,...resumeEdit}));
+    }, nextCycle:(withArchive=true)=>{
+      const raw=kv.get(keys.state),prior=JSON.parse(raw);
+      const archive=JSON.stringify({previousClaimDigest:prior.claimDigest,previousControlDigest:H(raw),
+        previousTerminalDigest:prior.terminalDigest,retainedEvidenceDigest:H('checked durable archive')});
+      if(withArchive)kv.set('portfolio_snapshot283_previous_archive_v1',archive);
+      const currentRollout=JSON.stringify({...JSON.parse(rollout),verifiedAt:now});
+      kv.set('issue507_writer_gate_rollout_v1',currentRollout);
+      const next={...claim,verifiedAt:now,expiresAt:now+900000,scopeDigest:H('next approved date scope'),
+        rolloutDigest:H(currentRollout),previousArchiveDigest:H(archive)};
+      activate(next);
+      return {prior:prior.claimDigest,next:claimDigest};
     }};
 }
 assert.throws(()=>composeSnapshot283OwnerControl(base+' ',{}),/OPERATING_SOURCE_MISMATCH/);
@@ -83,4 +99,24 @@ f.terminal();
 assert.equal(f.ctx.portfolioSnapshot283Resume().phase,'OPEN');
 assert.equal(f.gate().mode,'OPEN');
 assert.equal(JSON.parse(f.kv.get(keys.state)).phase,'OPEN');
+for(const keep of [false,true]){
+ const x=make();x.ctx.portfolioSnapshot283Pause();x.advance(420000);x.terminal();x.ctx.portfolioSnapshot283Resume();
+ const ids=x.nextCycle(keep);
+ if(!keep){assert.throws(()=>x.ctx.portfolioSnapshot283Pause(),/PREVIOUS_ARCHIVE_UNVERIFIED/);assert.equal(x.gate().mode,'OPEN');continue;}
+ assert.notEqual(ids.prior,ids.next);
+ assert.equal(x.ctx.portfolioSnapshot283Pause().phase,'DRAINING');
+ assert.equal(x.kv.has(keys.journal+'.'+ids.prior),true);
+ assert.equal(x.kv.has(keys.journal+'.'+ids.next),false);
+ x.advance(420000);assert.throws(()=>x.ctx.portfolioSnapshot283Resume(),/TERMINAL_RECEIPT_UNVERIFIED/);
+ x.terminal();assert.equal(x.ctx.portfolioSnapshot283Resume().phase,'OPEN');
+}
+{
+ const x=make();x.ctx.portfolioSnapshot283Pause();x.advance(905000);
+ assert.throws(()=>x.ctx.portfolioSnapshot283VerifyPaused(),/MAINTENANCE_WINDOW_EXPIRED/);
+ x.terminal();
+ assert.throws(()=>x.ctx.portfolioSnapshot283Resume(),/EXPIRED_RECOVERY_UNVERIFIED/);
+ x.terminal({status:'ABORTED_NO_WRITE',writeEverIssued:false,resultDigest:x.claim.preimageDigest},
+   {currentPreimageDigest:x.claim.preimageDigest,expiredNoWriteReadbackReceipt:H('fresh no-write double read')});
+ assert.equal(x.ctx.portfolioSnapshot283Resume().phase,'OPEN');
+}
 console.log('Pinned v376 snapshot owner controls: authorization, real gate calls, unsettled and resumed paths passed; no operating installation.');
