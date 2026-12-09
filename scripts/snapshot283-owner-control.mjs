@@ -26,7 +26,12 @@ function _portfolioSnapshot283Control_(phase) {
     var t=Date.now(),key='portfolio_snapshot283_control_state_v1';
     var claimRaw=String(p.getProperty('portfolio_snapshot283_control_claim_v1')||'');
     var claim=JSON.parse(claimRaw||'null');
-    var saved=JSON.parse(p.getProperty(key)||'null');
+    var savedRaw=String(p.getProperty(key)||'');
+    var saved=JSON.parse(savedRaw||'null');
+    var cycle='.'+cfg.claimDigest;
+    var terminalKey='portfolio_snapshot283_write_terminal_v1'+cycle;
+    var permitKey='portfolio_snapshot283_write_permit_v1'+cycle;
+    var resumeKey='portfolio_snapshot283_resume_receipt_v1'+cycle;
     var s=_issue507GateRead_(p);
     function set(phaseName,barrierAt,terminalDigest) {
       var next={claimDigest:cfg.claimDigest,phase:phaseName,barrierAt:barrierAt,terminalDigest:terminalDigest||null};
@@ -38,12 +43,27 @@ function _portfolioSnapshot283Control_(phase) {
       claim.projectId!==cfg.projectId||claim.workbookId!==cfg.workbookId||claim.rows!==283||
       !hash.test(claim.cardReleaseReceipt)||!hash.test(claim.writerExclusionReceipt)||
       !hash.test(claim.backupReceipt)||!hash.test(claim.runbookReceipt)||
-      !Number.isSafeInteger(claim.expiresAt)||claim.expiresAt<=t||
+      !Number.isSafeInteger(claim.expiresAt)||
       !Number.isSafeInteger(claim.verifiedAt)||claim.verifiedAt>t||
       claim.expiresAt-claim.verifiedAt>1200000)throw Error('MAINTENANCE_CLAIM_UNVERIFIED');
+    var expired=claim.expiresAt<=t;
+    if(expired&&phase!=='RESUME')throw Error('MAINTENANCE_WINDOW_EXPIRED');
     if(phase==='PAUSE'){
-      if(saved||s.mode!=='OPEN'||t-claim.verifiedAt>90000||claim.expiresAt-t<600000||
-        p.getProperty('portfolio_snapshot283_write_terminal_v1'))throw Error('PAUSE_PRECONDITION');
+      if(s.mode!=='OPEN'||t-claim.verifiedAt>90000||claim.expiresAt-t<600000||
+        p.getProperty(terminalKey)||p.getProperty(permitKey)||savedRaw&&!saved)throw Error('PAUSE_PRECONDITION');
+      if(saved){
+        if(saved.phase!=='OPEN'||saved.claimDigest===cfg.claimDigest||!hash.test(saved.claimDigest)||
+           !hash.test(saved.terminalDigest)||p.getProperty('portfolio_snapshot283_write_permit_v1.'+saved.claimDigest))
+          throw Error('PREVIOUS_CYCLE_NOT_CLOSED');
+        var archiveRaw=String(p.getProperty('portfolio_snapshot283_previous_archive_v1')||'');
+        var archive=JSON.parse(archiveRaw||'null');
+        if(!archive||!hash.test(claim.previousArchiveDigest)||digest(archiveRaw)!==claim.previousArchiveDigest||
+           archive.previousClaimDigest!==saved.claimDigest||archive.previousControlDigest!==digest(savedRaw)||
+           archive.previousTerminalDigest!==saved.terminalDigest||!hash.test(archive.retainedEvidenceDigest))
+          throw Error('PREVIOUS_ARCHIVE_UNVERIFIED');
+      } else if(claim.previousArchiveDigest!==null && claim.previousArchiveDigest!==undefined) {
+        throw Error('UNEXPECTED_PREVIOUS_ARCHIVE');
+      }
       var rollout=String(p.getProperty('issue507_writer_gate_rollout_v1')||'');
       if(digest(rollout)!==claim.rolloutDigest)throw Error('ROLLOUT_CLAIM_MISMATCH');
       _issue507GateRollout_(p);
@@ -61,19 +81,26 @@ function _portfolioSnapshot283Control_(phase) {
       proof.barrierAt!==saved.barrierAt)throw Error('DRAIN_NOT_VERIFIED');
     if(phase==='VERIFY')return {phase:'DRAIN_VERIFIED',barrierAt:saved.barrierAt,financialWrites:0};
     if(phase!=='RESUME')throw Error('PHASE_UNVERIFIED');
-    var journalRaw=String(p.getProperty('portfolio_snapshot283_write_terminal_v1')||'');
+    var journalRaw=String(p.getProperty(terminalKey)||'');
     // The expected terminal receipt digest is supplied separately from the
     // journal. It is NOT created or inferred by the pause command.
     var terminal=JSON.parse(journalRaw||'null');
-    var resume=JSON.parse(p.getProperty('portfolio_snapshot283_resume_receipt_v1')||'null');
+    var resume=JSON.parse(p.getProperty(resumeKey)||'null');
     if(!terminal||terminal.claimDigest!==cfg.claimDigest||terminal.barrierAt!==saved.barrierAt||
       terminal.scopeDigest!==cfg.scopeDigest||terminal.exactReadbacks!==2||
       !hash.test(terminal.resultDigest)||!hash.test(terminal.uiPauseReceipt)||
-      terminal.unsettledWrite!==false||terminal.permissionTokenPresent!==false||
+      terminal.unsettledWrite!==false||terminal.permissionTokenPresent!==false||p.getProperty(permitKey)||
       !['VERIFIED','ROLLED_BACK','ABORTED_NO_WRITE'].includes(terminal.status)||
       !resume||resume.claimDigest!==cfg.claimDigest||resume.terminalDigest!==digest(journalRaw)||
       !Number.isSafeInteger(resume.observedAt)||resume.observedAt>t||t-resume.observedAt>90000||
       resume.externalExclusionReceipt!==claim.writerExclusionReceipt)throw Error('TERMINAL_RECEIPT_UNVERIFIED');
+    // An expired window cannot write. Only a bounded no-write recovery may
+    // reopen after independent, fresh readback of the unchanged preimage.
+    if(expired&&(t-claim.expiresAt>300000||terminal.status!=='ABORTED_NO_WRITE'||
+       terminal.writeEverIssued!==false||!hash.test(claim.preimageDigest)||
+       terminal.resultDigest!==claim.preimageDigest||resume.currentPreimageDigest!==claim.preimageDigest||
+       !hash.test(resume.expiredNoWriteReadbackReceipt)))
+      throw Error('EXPIRED_RECOVERY_UNVERIFIED');
     set('OPEN_PENDING',saved.barrierAt,resume.terminalDigest);
     var open=issue507ResumeWriters_();
     if(open.mode!=='OPEN'||_issue507GateRead_(p).mode!=='OPEN')throw Error('RESUME_NOT_VERIFIED');
