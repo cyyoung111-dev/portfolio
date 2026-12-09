@@ -493,7 +493,7 @@ assert.match(step.env.GAS_WEB_APP_URL,/vars[.]GAS_WEB_APP_URL/);
 const send=workflow.jobs.briefing.steps.find(s=>s.name==='Send claimed closing briefing once');
 assert.equal(send.env.GAS_ACCESS_TOKEN,undefined);
 assert.deepEqual(workflow.on.schedule.map(x=>x.cron),[
- '0 8 * * 1-5','5 8 * * 1-5',
+ '0 8 * * 1-5',
  '10 8 * * 1-5','20 8 * * 1-5','40 8 * * 1-5','50 8 * * 1-5'
 ]);
 assert.ok(Object.hasOwn(workflow.on,'workflow_dispatch'),
