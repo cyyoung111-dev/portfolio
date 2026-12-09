@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createHash} from 'node:crypto';
+import {createHash,generateKeyPairSync,sign} from 'node:crypto';
 import {advanceSnapshotLiveSession,advanceSnapshotWithOwnerJournal,createSnapshotReleasePort} from './snapshot-release-port.mjs';
 import {bindSnapshotSession} from './snapshot-maintenance-session.mjs';
 
@@ -59,8 +59,15 @@ const c={window:win,project:projectId,deployment:deploymentId,oldStore:'fixture-
  scope:'c'.repeat(64),data:'d'.repeat(64),release:sourceSha,approvedAt:now-10000,expiresAt:now+60000};
 let paused=false,lastOp=null,stableOriginal=true;
 const transitions=[];
+const signer='fixture-private-locked-metadata',nonce='e'.repeat(64);
+const keys=generateKeyPairSync('rsa',{modulusLength:2048});
+let supplyProof=true;
+const ownerProof={signer,publicKey:keys.publicKey.export({type:'spki',format:'pem'}),
+ publicKeySha:createHash('sha256').update(keys.publicKey.export({type:'spki',format:'der'})).digest('hex'),
+ readChallenge:()=>({nonce,actionAt:now-6000})};
 const owner={
- observe:v=>({window:win,project:projectId,deployment:deploymentId,binding:bindSnapshotSession(c),at:now,
+ observe:v=>{
+  const e={window:win,project:projectId,deployment:deploymentId,binding:bindSnapshotSession(c),at:now,
   op:lastOp,receiptSettled:lastOp===v.expectedOp,store:c.oldStore,generation:0,gate:paused?'DRAINING':'OPEN',
   barrierAt:now-9000,unlockReceipt:{source:'DRIVE_FILES_GET',window:c.window,actionAt:now-6000,
    samples:[now-4500,now-3000].map(at=>({at,files:[c.oldStore,c.newStore].map(id=>({id,locked:false,lockedAt:null,canModifyContent:true}))}))},
@@ -70,7 +77,15 @@ const owner={
   noticeShowsPaused:paused,noticeShowsReopened:!paused,recoveryLeaseHeld:true,exactPreimageTwice:stableOriginal,
   noPromotionIntent:true,noCapabilityIssued:true,bothLocksCanBeRestored:true,preimageSha:c.source,
   originalIntact:stableOriginal,rollbackConfirmed:!paused
- }),
+  };
+  if(v.step==='RECOVER_LEGACY'&&supplyProof){
+   const receipt=e.unlockReceipt;
+   const payload=Buffer.from(JSON.stringify({schema:1,signer,project:projectId,deployment:deploymentId,
+    window:win,binding:e.binding,nonce,observedFor:v.step,receipt})).toString('base64url');
+   e.unlockEnvelope={payload,signature:sign('RSA-SHA256',Buffer.from('snapshot-drive-unlock-v1.'+payload),keys.privateKey).toString('base64url')};
+  }
+  return e;
+ },
  execute:v=>{transitions.push(v.step);lastOp=v.op;
   if(v.step==='PAUSE')paused=true;
   else if(v.step==='RECOVER_LEGACY'){assert.equal(active,376);assert.deepEqual(editor,previous.editor);paused=false;}
@@ -85,7 +100,7 @@ const root=process.platform==='win32'?null:await mkdtemp(join(tmpdir(),'snapshot
 try {
 const statusFallback=map(),deploymentFallback=map();
 const run=(extra={})=>root
- ?advanceSnapshotWithOwnerJournal({directory:root,config:c,runtime:owner,release,clock:()=>now,...extra})
+ ?advanceSnapshotWithOwnerJournal({directory:root,config:c,runtime:owner,release,ownerProof,clock:()=>now,...extra})
  :advanceSnapshotLiveSession({config:c,journal:sessionJournal,statusMarker:statusFallback,
    runtime:owner,release:{...release,journal:deploymentFallback},clock:()=>now,...extra});
 assert.equal((await run()).step,'PAUSE');
@@ -96,6 +111,11 @@ assert.equal(active,376);assert.equal(paused,true);
 stableOriginal=false;
 assert.deepEqual(await run(),{status:'PRECONDITION_MISSING',step:'RECOVER_LEGACY'});
 stableOriginal=true;
+if(root){
+ supplyProof=false;
+ assert.deepEqual(await run(),{status:'PRECONDITION_MISSING',step:'RECOVER_LEGACY'});
+ supplyProof=true;
+}
 assert.deepEqual(await run(),{status:'ABORTED_LEGACY_RESUMED',step:'RECOVER_LEGACY'});
 assert.equal(paused,false);assert.deepEqual(transitions,['PAUSE','RECOVER_LEGACY']);
 console.log('integrated stage → exact release rollback → legacy reopen verified in isolation');
