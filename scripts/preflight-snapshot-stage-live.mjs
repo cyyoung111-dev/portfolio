@@ -18,8 +18,10 @@ export async function preflightSnapshotStageLive({
  requireResult(env?.GITHUB_REPOSITORY===repo&&env.GITHUB_REF==='refs/heads/main'&&
   env.GITHUB_WORKFLOW_REF===trusted&&env.GITHUB_EVENT_NAME==='workflow_dispatch'&&env.GITHUB_RUN_ATTEMPT==='1',
  'UNTRUSTED_SNAPSHOT_PREFLIGHT');
- requireResult(id(env.GAS_SCRIPT_ID)&&id(env.GAS_DEPLOYMENT_ID)&&sha(env.GITHUB_SHA)&&
-  env.GAS_WEB_APP_URL==='https://script.google.com/macros/s/'+env.GAS_DEPLOYMENT_ID+'/exec','SNAPSHOT_PREFLIGHT_BINDING');
+ const route=env.GAS_WEB_APP_URL?.match(/^https:\/\/script\.google\.com\/macros\/s\/([A-Za-z0-9_-]{15,180})\/exec$/);
+ requireResult(id(env.GAS_SCRIPT_ID)&&sha(env.GITHUB_SHA)&&route&&
+  (!env.GAS_DEPLOYMENT_ID||env.GAS_DEPLOYMENT_ID===route[1]),'SNAPSHOT_PREFLIGHT_BINDING');
+ const deploymentId=route[1];
  const main=()=>verifyMain({repository:repo,sha:env.GITHUB_SHA,token:env.GITHUB_TOKEN,fetchImpl});
  await main();
  let token;
@@ -33,10 +35,10 @@ export async function preflightSnapshotStageLive({
    requireResult(r.ok,'SNAPSHOT_PREFLIGHT_APPS_SCRIPT_READ_DENIED');
    return await r.json();
  }
- const endpoint='deployments/'+env.GAS_DEPLOYMENT_ID;
+ const endpoint='deployments/'+deploymentId;
  const first=await get(endpoint);
  const active=first.deploymentConfig;
- requireResult(first.deploymentId===env.GAS_DEPLOYMENT_ID&&active?.scriptId===env.GAS_SCRIPT_ID&&
+ requireResult(first.deploymentId===deploymentId&&active?.scriptId===env.GAS_SCRIPT_ID&&
   active.versionNumber===376&&active.manifestFileName==='appsscript'&&
   first.entryPoints?.some(e=>e.entryPointType==='WEB_APP'&&e.webApp?.url===env.GAS_WEB_APP_URL),
  'SNAPSHOT_PREFLIGHT_DEPLOYMENT_DRIFT');
@@ -90,5 +92,12 @@ export async function checkSnapshotStageLivePreflight(source){
  try{await preflightSnapshotStageLive({...args,env:{...env,GITHUB_RUN_ATTEMPT:'2'}});}
  catch(e){rejected=e.message==='UNTRUSTED_SNAPSHOT_PREFLIGHT';}
  requireResult(rejected&&count===4,'FIXTURE_RERUN_NOT_REJECTED');
+ const noExtraId=await preflightSnapshotStageLive({...args,env:{...env,GAS_DEPLOYMENT_ID:''}});
+ requireResult(noExtraId.status===p.status&&count===8,'FIXTURE_DEPLOYMENT_URL_NOT_USED');
+ for(const bad of [{GAS_DEPLOYMENT_ID:'fixture-wrong-deployment'},{GAS_WEB_APP_URL:web+'?token=bad'}]){
+  let safe=false;
+  try{await preflightSnapshotStageLive({...args,env:{...env,...bad}});}catch(error){safe=error.message==='SNAPSHOT_PREFLIGHT_BINDING';}
+  requireResult(safe&&count===8,'FIXTURE_WRONG_DEPLOYMENT_NOT_REJECTED');
+ }
  return {checkedReads:4,operatingWrites:0};
 }
