@@ -48,3 +48,30 @@ for(const [run,code,compatError] of [[kb,'F00002','NAV'],[hanwha,'F00001','HANWH
  }
 }
 console.log('NAV pre-write evidence: early/late/continuation, distinct status phases, redaction, unchanged no-write stop rules PASS');
+
+for(const [run,code,prefix] of [[kb,'F00002','NAV'],[hanwha,'F00001','HANWHA']]){
+ for(const [automation,reason] of [
+  [{pendingTradeSnapshotRebuildFrom:'FIXTURE-SENSITIVE-VALUE',tradeSnapshotDeferredCount:4},'SNAPSHOT_REBUILD_PENDING,SNAPSHOT_DEFERRED'],
+  [{tradeSnapshotWorkerLastResult:{status:'RUNNING'}},'SNAPSHOT_RUNNING'],
+  [{closeRun:{state:'RUNNING'}},'CLOSE_RUNNING'],
+  [{tradeLedgerWriteUnverified:true},'LEDGER_WRITE_UNVERIFIED'],
+  [null,'STATUS_UNVERIFIED'],
+  [{fundAttempt:{state:'RUNNING'}},'FUND_RUNNING'],
+ ]){
+  let calls=0;const safeLogs=[],savedConsole=console.error;console.error=msg=>safeLogs.push(msg);
+  try{
+   const go=()=>run({url:'https://script.google.com/macros/s/Fixture/exec',token:'fixture',apply:true,
+    now:new Date('2026-12-09T00:00:00Z'),fetchImpl:async(_url,opt)=>{
+     assert.equal(opt.body.get('action'),'getAutomationStatus');
+     calls++;
+     return {ok:true,json:async()=>calls===1?{status:'error',message:'인증 실패'}:
+      {status:'ok',gasVersion:'9.319',automation}};
+    }});
+   if(code==='F00002'&&reason==='FUND_RUNNING')assert.equal((await go()).mode,'DEFERRED');
+   else await assert.rejects(go,{message:prefix+'_WRITER_BUSY'});
+  }finally{console.error=savedConsole;}
+  assert.ok(safeLogs.includes('FUND_NAV_BUSY code='+code+' reasons='+reason));
+  assert.equal(calls,2,'busy gate must precede source and all write paths');
+  assert.ok(!safeLogs.join(' ').includes('FIXTURE-SENSITIVE-VALUE'));
+ }
+}
