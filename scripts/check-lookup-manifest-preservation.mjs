@@ -36,7 +36,17 @@ const checkPublication=(r,e,reason)=>{
   assert.equal(verdict.deployAuthorized,false);
   assert.equal(verdict.writeAuthorized,false);
 };
-checkPublication(proof,stagedEvidence,'FROZEN_QUEUE_REVIEW_MATCH');
+checkPublication(proof,stagedEvidence,'FROZEN_SNAPSHOT_BACKLOG_REVIEW_MATCH');
+const paired=delta=>({...stagedEvidence,before:{...observed,...delta},after:{...stagedEvidence.after,...delta}});
+checkPublication(proof,paired({rebuildFrom:null}),'FROZEN_QUEUE_REVIEW_MATCH');
+checkPublication(proof,paired({rebuildFrom:null,deferredCount:5}),'FROZEN_SNAPSHOT_BACKLOG_REVIEW_MATCH');
+checkPublication(proof,paired({deferredCount:5}),'FROZEN_SNAPSHOT_BACKLOG_REVIEW_MATCH');
+checkPublication(proof,{...paired({deferredCount:5}),window:{...quiet,mode:'OPEN'}},'NO_EXCLUSIVE_WINDOW');
+checkPublication(proof,paired({pendingCount:1}),'UNVERIFIED_RUNTIME');
+checkPublication(proof,paired({deferredCount:-1}),'UNVERIFIED_RUNTIME');
+checkPublication(proof,paired({deferredCount:601}),'UNVERIFIED_RUNTIME');
+checkPublication(proof,paired({rebuildFrom:'2026-02-30'}),'UNVERIFIED_RUNTIME');
+checkPublication(proof,{...stagedEvidence,after:{...stagedEvidence.after,deferredCount:5}},'QUEUE_OR_LEDGER_MOVED');
 checkPublication({...proof,restoredEditorFiles:make(p)},stagedEvidence,'RELEASE_FILES_UNVERIFIED');
 for(const key of ['allTriggerOwnersVerified','directOwnerWritersExcluded'])
   checkPublication(proof,{...stagedEvidence,window:{...quiet,[key]:false}},'NO_EXCLUSIVE_WINDOW');
@@ -45,4 +55,4 @@ for(const delta of [{activeWriters:1},{workerState:'RUNNING'},{ledgerWritePendin
   checkPublication(proof,{...stagedEvidence,after:{...stagedEvidence.after,...delta}},'UNVERIFIED_RUNTIME');
 for(const delta of [{rebuildFrom:'2026-02-08'},{queueRevision:'c'.repeat(64)},{ledgerRevision:'c'.repeat(64)}])
   checkPublication(proof,{...stagedEvidence,after:{...stagedEvidence.after,...delta}},'QUEUE_OR_LEDGER_MOVED');
-console.log('PASS: 12 integrated lookup publication evidence cases; no transport or deploy authority.');
+console.log('PASS: 21 integrated lookup publication evidence cases; no transport or deploy authority.');
