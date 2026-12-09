@@ -79,9 +79,12 @@ export async function advanceSnapshotSession({config:c,journal,live,clock=Date.n
  const nextFiles=e.store===c.newStore&&e.generation===c.generation+1;
  if(stage==='VERIFY'){
    // A verified normal save must post-date the specific reopen; no fabricated write or financial mutation.
+   // Apps Script may relabel historical runs with a deployment's current version.
+   // Require the code marker from the actual run and its independent storage readback.
    if(!nextFiles||e.gate!=='OPEN'||!all(e.noticeShowsReopened,e.appReadMatches,e.automaticSaveMatched)||
       !Number.isSafeInteger(e.reopenedAt)||!Number.isSafeInteger(e.saveAt)||
-      e.saveAt<=e.reopenedAt||e.saveAt>now||!state.lastOp||e.reopenOp!==state.lastOp||e.savedStore!==c.newStore)
+      e.saveAt<=e.reopenedAt||e.saveAt>now||!state.lastOp||e.reopenOp!==state.lastOp||e.savedStore!==c.newStore||
+      e.saveEvidence!=='EXECUTION_LOG_AND_STORAGE_READBACK'||e.saveSourceSha!==c.release)
      return ret('AWAIT_AUTOMATIC_SAVE_EVIDENCE',stage);
    return ret(await finish(state,5,'OPERATING_VERIFIED')?'OPERATING_VERIFIED':'JOURNAL_RACE',stage);
  }

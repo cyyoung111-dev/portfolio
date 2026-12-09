@@ -33,6 +33,7 @@ function setup(window='snapshot-first-session',rows=283){
        bothLocksCanBeRestored:true,preimageSha:c.source,originalIntact:true,rollbackConfirmed:!pointer,
        appReadMatches:pointer,automaticSaveMatched:saved,reopenedAt:epoch,saveAt:now,
        reopenOp,savedStore:pointer?c.newStore:c.oldStore,
+       saveEvidence:'EXECUTION_LOG_AND_STORAGE_READBACK',saveSourceSha:c.release,
       };
       return {...observed,...drift};
    },
@@ -53,7 +54,12 @@ function equal(a,b){assert.deepEqual(a,b);assertions++;}
 const f=setup();
 for(const expected of ['PAUSE','STAGE','PROMOTE','REOPEN'])equal(await f.call(),{status:'STEP_CONFIRMED',step:expected});
 equal((await f.call()).status,'AWAIT_AUTOMATIC_SAVE_EVIDENCE');
-f.save(); equal((await f.call()).status,'OPERATING_VERIFIED');
+f.save();
+for(const bad of [{saveEvidence:'DEPLOYMENT_VERSION_COLUMN'},{saveSourceSha:'0'.repeat(64)},{saveSourceSha:undefined},
+ {savedStore:f.c.oldStore}]){
+ f.drift(bad);equal((await f.call()).status,'AWAIT_AUTOMATIC_SAVE_EVIDENCE');
+}
+f.drift(null);equal((await f.call()).status,'OPERATING_VERIFIED');
 equal((await f.call()).status,'OPERATING_VERIFIED');equal(f.sent,['PAUSE','STAGE','PROMOTE','REOPEN']);
 const lost=setup();
 lost.lose('PROMOTE');await lost.call();await lost.call();
