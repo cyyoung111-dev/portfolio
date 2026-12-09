@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+import {prepareCloseQueueRelease} from './prepare-gas9319-close-queue-release.mjs';
+import {composePortfolioMaintenanceStatus} from './compose-portfolio-maintenance-status-review.mjs';
+
+const web=readFileSync(new URL('../src/web/features/settings/settings_fetch.js',import.meta.url),'utf8');
+const html=readFileSync(new URL('../src/web/index.html',import.meta.url),'utf8');
+const sw=readFileSync(new URL('../src/web/sw.js',import.meta.url),'utf8');
+const start=web.indexOf('let _portfolioMaintenanceStatus');
+const end=web.indexOf('let _fullPortfolioUpdateInProgress');
+assert.ok(start>0&&end>start);
+assert.match(html,/class="action-update-card"[\s\S]*?id="portfolio-maintenance-status"[^>]*role="status"/);
+assert.match(web,/if \(await _readPortfolioMaintenanceStatus\(\)\) \{[\s\S]*?return false;/);
+assert.ok(html.includes('settings_fetch.js?v=20261209-2')&&sw.includes('settings_fetch.js?v=20261209-2'));
+const raw=prepareCloseQueueRelease().candidate;
+const review=composePortfolioMaintenanceStatus(raw);
+const values=new Map([['access_token','secret-fixture']]);
+const p={getProperty:k=>values.get(k)??null,getProperties:()=>Object.fromEntries(values),setProperty(){throw Error('UNEXPECTED_WRITE')}};
+const lock={hasLock:()=>false,waitLock(){},releaseLock(){}};
+const send=(body,type='application/x-www-form-urlencoded')=>server.doPost({postData:{contents:body,type}});
+const server=vm.createContext({PropertiesService:{getScriptProperties:()=>p},LockService:{getScriptLock:()=>lock},
+  ContentService:{MimeType:{JSON:'JSON'},createTextOutput:t=>({setMimeType:()=>JSON.parse(t)})}});
+vm.runInContext(review.source,server);
+const releaseId=vm.runInContext('ISSUE507_GATE_RELEASE_ID',server);
+const state=mode=>values.set('issue507_writer_gate_v1',JSON.stringify({mode,releaseId,active:{},completed:[],finished:0,barrierAt:0}));
+state('DRAINING');
+assert.equal(send('action=getWriterGateStatus&accessToken=secret-fixture').writerGate.mode,'DRAINING');
+assert.equal(send('accessToken=bad&action=getWriterGateStatus').status,'error');
+for(const body of ['action=saveSettings&accessToken=secret-fixture',
+  'action=getWriterGateStatus&accessToken=secret-fixture&action=saveSettings',
+  'action=getWriterGateStatus&accessToken=%ZZ',
+  'action=getWriterGateStatus&accessToken=secret-fixture&data=1']){
+ assert.throws(()=>send(body),{message:'GATE_MAINTENANCE'});
+}
+assert.throws(()=>send('action=getWriterGateStatus&accessToken=secret-fixture','text/plain'),{message:'GATE_MAINTENANCE'});
+values.delete('access_token');
+assert.throws(()=>send('action=getWriterGateStatus&accessToken=secret-fixture'),{message:'GATE_MAINTENANCE'});
+values.set('access_token','secret-fixture');
+state('OPEN');
+assert.equal(send('action=getWriterGateStatus&accessToken=secret-fixture').writerGate.mode,'OPEN');
+let now=0, generation=0, calls=0, response;
+const view={textContent:'',hidden:true,classList:{toggle(){}}};
+const ctx=vm.createContext({GSHEET_API_URL:'fixture',Date:{now:()=>now},document:{hidden:false},
+  getGsheetConnectionGeneration:()=>generation,isGsheetConnectionCurrent:(u,g)=>u==='fixture'&&g===generation,
+  $el:id=>id==='portfolio-maintenance-status'?view:null,
+  setTimeout:()=>1,clearTimeout(){},
+  getGsheetAccessToken:()=> 'secret-fixture',
+  requestGsheetFormJson:(action,params,opts)=>{assert.equal(action,'getWriterGateStatus');assert.equal(opts.retry,0);calls++;return response;}});
+vm.runInContext(web.slice(start,end),ctx);
+const read=()=>ctx._readPortfolioMaintenanceStatus();const later=()=>{now+=31000;};
+response={status:'ok',writerGate:{mode:'OPEN'}};assert.equal(await read(),false);assert.equal(view.hidden,true);
+assert.equal(await read(),false);assert.equal(calls,1);
+later(); response={status:'ok',writerGate:{mode:'DRAINING'}};assert.equal(await read(),true);assert.match(view.textContent,/점검 중/);
+later(); response=null;assert.equal(await read(),true);assert.match(view.textContent,/확인하지 못했습니다/);
+later(); response={status:'ok',writerGate:{mode:'OPEN'}};assert.equal(await read(),false);assert.match(view.textContent,/재개됐습니다/);
+generation++; response={status:'error'};assert.equal(await read(),false);assert.equal(view.hidden,true);
+later(); let resolve;response=new Promise(r=>{resolve=r;});const delayed=read();await Promise.resolve();generation++;
+resolve({status:'ok',writerGate:{mode:'DRAINING'}});assert.equal(await delayed,true);assert.equal(view.hidden,true);
+console.log('Portfolio update-card maintenance notice: private status, routing and UI regression passed; no deployment or writes.');
