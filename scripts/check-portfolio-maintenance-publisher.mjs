@@ -14,9 +14,20 @@ const cfg={scriptId,versionNumber:376,manifestFileName:'appsscript',description:
 function fixture(fault){
   let version=376,head=structuredClone(editor),captured,guarded=false;
   const mutations=[],journal=[];
+  let stored;
   const reply=x=>({ok:true,json:async()=>structuredClone(x)});
   const bindMain=async()=>fault!=='stale-main';
-  const checkpoint=async x=>(journal.push(x.step),fault!=='journal');
+  const checkpoint=async x=>{
+    assert.equal(x.attemptId,stored.attemptId);assert.match(x.baselineSha,/^[a-f0-9]{64}$/);
+    journal.push(x.step);return fault!=='journal';
+  };
+  const recovery={
+    persist:async data=>{assert.equal(guarded,true);stored=structuredClone(data);},
+    read:async id=>{
+      assert.equal(guarded,true);assert.equal(id,stored.attemptId);
+      return fault==='missing-recovery'?null:fault==='drifted-recovery'?{...stored,editor:published}:structuredClone(stored);
+    }
+  };
   const fence={guard:async (call,{operation,minimumRemainingMs})=>{
     assert.ok(minimumRemainingMs>=90000);
     if(fault==='unfenced'||(fault==='expired'&&operation==='capture-version'))throw Error('lease');
@@ -45,7 +56,7 @@ function fixture(fault){
       return reply({scriptId,files:head});
     }
     if(p==='versions'){
-      assert.equal(method,'POST');
+      assert.equal(method,'POST');assert.ok(data.description.endsWith(stored.attemptId));
       captured=structuredClone(fault==='wrong-capture'?published:head);
       return reply({scriptId,versionNumber:377});
     }
@@ -57,7 +68,7 @@ function fixture(fault){
     assert.equal(guarded,true);assert.equal(version,377);assert.deepEqual(head,editor);
     return fault==='settled-health'?'UNHEALTHY_SETTLED':fault==='unknown-health'?'UNVERIFIED':'AUTHENTICATED_READ_ONLY_VERIFIED';
   };
-  return {args:{scriptId,webUrl,oauth,fetchImpl,fence,bindMain,checkpoint,probe:verify},mutations,
+  return {args:{scriptId,webUrl,oauth,fetchImpl,fence,bindMain,checkpoint,recovery,probe:verify},mutations,
     current:()=>({head,version})};
 }
 const named=['stage-editor','capture-version','restore-editor','activate'];
@@ -66,6 +77,8 @@ for(const [fault,status,writes,version] of [
   ['unfenced','NO_CHANGE',[],376],
   ['stale-main','NO_CHANGE',[],376],
   ['journal','NO_CHANGE',[],376],
+  ['missing-recovery','NO_CHANGE',[],376],
+  ['drifted-recovery','NO_CHANGE',[],376],
   ['lost-stage','HOLD_FOR_RECONCILIATION',named.slice(0,1),376],
   ['expired','HOLD_FOR_RECONCILIATION',named.slice(0,1),376],
   ['wrong-capture','ABORTED_EDITOR_RESTORED',named.slice(0,3),376],
@@ -98,4 +111,4 @@ for(const [fault,expected] of [[null,'AUTHENTICATED_READ_ONLY_VERIFIED'],['alien
   assert.equal(r,expected,fault??'nominal');
   assert.equal(get,fault==='alien'?0:fault==='bad-denial'?1:2);
 }
-console.log('Maintenance publisher: 14 fault and transport cases passed; isolated substitute only.');
+console.log('Maintenance publisher: 16 fault and transport cases passed; isolated substitute only.');
