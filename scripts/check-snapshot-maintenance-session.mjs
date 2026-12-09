@@ -31,6 +31,7 @@ function setup(window='snapshot-first-session',rows=283){
        dataReadbackMatched:true,rollbackBackupPresent:true,targetUnlocked:true,oldFileRestoredExpected:true,promotionSealed:pointer,
        recoveryLeaseHeld:true,exactPreimageTwice:true,noPromotionIntent:!pointer,noCapabilityIssued:!pointer,
        bothLocksCanBeRestored:true,preimageSha:c.source,originalIntact:true,rollbackConfirmed:!pointer,
+       releaseRollbackReady:true,legacyReleaseRestored:!staged,legacyDeploymentAndEditorVerified:!staged,
        appReadMatches:pointer,automaticSaveMatched:saved,reopenedAt:epoch,saveAt:now,
        reopenOp,savedStore:pointer?c.newStore:c.oldStore,
        saveEvidence:'EXECUTION_LOG_AND_STORAGE_READBACK',saveSourceSha:c.release,
@@ -43,6 +44,7 @@ function setup(window='snapshot-first-session',rows=283){
       if(step==='STAGE')staged=true;
       if(step==='PROMOTE')pointer=true;
       if(step==='REOPEN'){paused=false;reopenOp=op;}
+      if(step==='ROLLBACK_STAGE')staged=false;
       if(step==='RECOVER_LEGACY')paused=false;
       verified=op;
       if(lost===step)throw Error('reply lost');
@@ -71,6 +73,30 @@ equal(lost.sent,['PAUSE','STAGE','PROMOTE']);
 const safe=setup();
 await safe.call();safe.tick();equal((await safe.call()).status,'WINDOW_NOT_AUTHORIZED');
 equal((await safe.call(true)).status,'ABORTED_LEGACY_RESUMED');equal(safe.sent,['PAUSE','RECOVER_LEGACY']);
+const undo=setup();
+await undo.call();await undo.call();
+undo.drift({releaseRollbackReady:false});
+equal(await undo.call(true),{status:'PRECONDITION_MISSING',step:'ROLLBACK_STAGE'});
+equal(undo.sent,['PAUSE','STAGE']);
+undo.drift(null);undo.lose('ROLLBACK_STAGE');
+equal(await undo.call(true),{status:'HOLD_UNSETTLED',step:'ROLLBACK_STAGE'});
+undo.drift({legacyDeploymentAndEditorVerified:false});
+equal(await undo.call(),{status:'HOLD_UNSETTLED',step:'ROLLBACK_STAGE'});
+undo.drift(null);
+equal(await undo.call(),{status:'STEP_CONFIRMED',step:'ROLLBACK_STAGE'});
+equal(undo.journal().aborting,true);
+equal(await undo.call(),{status:'ABORTED_LEGACY_RESUMED',step:'RECOVER_LEGACY'});
+equal(undo.sent,['PAUSE','STAGE','ROLLBACK_STAGE','RECOVER_LEGACY']);
+const uncertainStage=setup();
+await uncertainStage.call();uncertainStage.lose('STAGE');
+equal((await uncertainStage.call()).status,'HOLD_UNSETTLED');
+uncertainStage.hide('STAGE');
+equal((await uncertainStage.call(true)).status,'HOLD_UNSETTLED');
+uncertainStage.hide(null);
+equal(await uncertainStage.call(),{status:'STEP_CONFIRMED',step:'STAGE'});
+equal(await uncertainStage.call(),{status:'STEP_CONFIRMED',step:'ROLLBACK_STAGE'});
+equal(await uncertainStage.call(),{status:'ABORTED_LEGACY_RESUMED',step:'RECOVER_LEGACY'});
+equal(uncertainStage.sent,['PAUSE','STAGE','ROLLBACK_STAGE','RECOVER_LEGACY']);
 const refusal=setup();
 refusal.drift({recoveryControlReady:false});
 equal((await refusal.call()).status,'PRECONDITION_MISSING');equal(refusal.sent,[]);
