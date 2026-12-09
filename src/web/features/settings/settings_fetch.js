@@ -776,6 +776,65 @@ function _renderUnavailablePriceBadge() {
     ? normalized + (knownClose ? ' 기존 종가' : ' 기존 가격') : '가격 확인 불가';
 }
 
+// The update card reports the authenticated managed-writer status only.
+let _portfolioMaintenanceStatus = null;
+function _renderPortfolioMaintenanceStatus(view, phase) {
+  const message = {
+    paused:'포트폴리오 점검 중 · 저장과 전체 동기화를 잠시 멈췄습니다. 재개 안내 전에는 Google 시트도 직접 수정하지 마세요.',
+    checking:'점검 재개 여부를 확인하지 못했습니다. 확인될 때까지 저장과 시트 직접 수정을 잠시 기다려 주세요.',
+    resumed:'포트폴리오 저장과 전체 동기화가 재개됐습니다.'
+  }[phase] || '';
+  if (view.textContent !== message) view.textContent = message;
+  view.hidden = !message;
+  view.classList.toggle('sl-ok', phase === 'resumed');
+  view.classList.toggle('sl-warn', phase !== 'resumed');
+}
+async function _readPortfolioMaintenanceStatus() {
+  const view = $el('portfolio-maintenance-status');
+  if (!view || typeof requestGsheetFormJson !== 'function' || typeof getGsheetAccessToken !== 'function'
+      || typeof getGsheetConnectionGeneration !== 'function'
+      || typeof isGsheetConnectionCurrent !== 'function') return false;
+  const target = typeof GSHEET_API_URL === 'string' ? GSHEET_API_URL : '';
+  const generation = getGsheetConnectionGeneration();
+  if (!target || !getGsheetAccessToken()) {
+    clearTimeout(_portfolioMaintenanceStatus?.timer);
+    _portfolioMaintenanceStatus = null;
+    _renderPortfolioMaintenanceStatus(view, '');
+    return false;
+  }
+  let state = _portfolioMaintenanceStatus;
+  if (!state || state.target !== target || state.generation !== generation) {
+    clearTimeout(state?.timer);
+    state = _portfolioMaintenanceStatus = {target,generation,checkedAt:null,paused:false,pending:null,timer:null};
+    _renderPortfolioMaintenanceStatus(view, '');
+  }
+  if (state.pending) return state.pending;
+  if (state.checkedAt !== null && Date.now() - state.checkedAt < 30000) return state.paused;
+  const current = () => _portfolioMaintenanceStatus === state && isGsheetConnectionCurrent(target,generation);
+  const pending = Promise.resolve().then(() => requestGsheetFormJson('getWriterGateStatus', {}, {
+    targetUrl:target,timeoutMs:3500,retry:0,waitForBody:true
+  })).catch(() => null).then(payload => {
+    if (!current()) return true; // a stale response must not start a save on a changed connection
+    state.checkedAt = Date.now();
+    const mode = payload?.status === 'ok' ? payload.writerGate?.mode : null;
+    if (mode === 'DRAINING') {
+      state.paused = true;
+      _renderPortfolioMaintenanceStatus(view, 'paused');
+    } else if (mode === 'OPEN' && state.paused) {
+      state.paused = false;
+      _renderPortfolioMaintenanceStatus(view, 'resumed');
+    } else if (mode !== 'OPEN' && state.paused) {
+      _renderPortfolioMaintenanceStatus(view, 'checking');
+    }
+    clearTimeout(state.timer);
+    state.timer = state.paused && typeof document !== 'undefined' && !document.hidden
+      ? setTimeout(() => { if (current() && !document.hidden) void _readPortfolioMaintenanceStatus(); }, 31000) : null;
+    return state.paused;
+  }).finally(() => { if (state.pending === pending) state.pending = null; });
+  state.pending = pending;
+  return pending;
+}
+
 let _fullPortfolioUpdateInProgress = false;
 
 async function quickFetchByDate() {
@@ -812,6 +871,10 @@ async function quickFetchByDate() {
   }
 
   try {
+    if (await _readPortfolioMaintenanceStatus()) {
+      setStatusLabel('점검 중이거나 연결이 변경돼 동기화를 시작하지 않았습니다.', 'warn');
+      return false;
+    }
     // 상단 업데이트 버튼은 현재가뿐 아니라 GAS에 저장된 설정·거래·보유·배당·부동산도
     // 다시 읽어야 합니다. 초기 부트스트랩이 일시적으로 실패했더라도 사용자가 이 버튼으로
     // 전체 데이터를 재복원할 수 있도록 가격 조회보다 먼저 통합 로드를 재시도합니다.
@@ -1521,8 +1584,15 @@ function startPricePolling() {
     qi.addEventListener?.('input', _resetParallelPriceStatus);
     qi.addEventListener?.('change', _resetParallelPriceStatus);
   }
-  if (typeof document !== 'undefined')
+  if (typeof document !== 'undefined') {
     document.addEventListener?.('visibilitychange', _clearStaleParallelPriceStatus);
+    if ($el('portfolio-maintenance-status')) {
+      document.addEventListener?.('visibilitychange', () => {
+        if (!document.hidden) void _readPortfolioMaintenanceStatus();
+      });
+      setTimeout(() => { if (!document.hidden) void _readPortfolioMaintenanceStatus(); }, 0);
+    }
+  }
 })();
 // EDITABLE_PRICES 기본값 (하드코딩) — syncEditables에서 localStorage로 덮어씌워짐
 
