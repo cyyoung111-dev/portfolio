@@ -113,13 +113,13 @@ export function advanceSnapshotLiveSession({config,journal,release,runtime,statu
 export async function advanceSnapshotWithOwnerJournal({
  directory,config,release,runtime,ownerProof,clock=Date.now,abort=false
 }={}){
- const verifiedRuntime=bindSnapshotOwnerProofRuntime({runtime,readChallenge:ownerProof?.readChallenge,
+ const {journal,statusMarker,deploymentJournal,unlockChallenge}=await openSnapshotOwnerJournals(directory);
+ const verifiedRuntime=bindSnapshotOwnerProofRuntime({runtime,readChallenge:unlockChallenge.read,
   verifyUnlockEnvelope:createSnapshotOwnerProofVerifier({
    publicKey:ownerProof?.publicKey,publicKeySha:ownerProof?.publicKeySha,signer:ownerProof?.signer,
    project:config?.project,deployment:config?.deployment,original:config?.oldStore,dedicated:config?.newStore,clock,
   }),
  });
- const {journal,statusMarker,deploymentJournal}=await openSnapshotOwnerJournals(directory);
  return advanceSnapshotLiveSession({
   config,journal,statusMarker,runtime:verifiedRuntime,clock,abort,release:{...release,journal:deploymentJournal},
  });
