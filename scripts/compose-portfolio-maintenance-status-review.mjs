@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import vm from 'node:vm';
 import {fingerprintCanonicalManifest} from './gas-manifest-settings-review.mjs';
+import {exactSnapshotOwnerOps} from './snapshot-storage-cutover-review.mjs';
 
 // Offline review only. The authentication and status renderer remain the
 // same v376 implementation used by its existing GET probe.
@@ -45,16 +46,20 @@ const manifestPins=Object.freeze({
   published:'d3e1a7ae563a44104a2ad3ee1c67495f50b82bebc5be1e2365bed5eb65241242',
   editor:'f0b8e6f169658e55e134b38c4d7567cb58fb7a5e9835856427e18996be4e33ed'
 });
-function exactFiles(files) {
-  assert.equal(files?.length,2,'expected only bound server and manifest');
-  const manifest=files.find(x=>x?.type==='JSON'&&x.name==='appsscript');
-  const server=files.find(x=>x?.type==='SERVER_JS'&&typeof x.name==='string'&&x.name!=='appsscript');
+function exactFiles(files,allowEditorHelper=false) {
+  assert.ok(Array.isArray(files),'invalid bundle');
+  const owner=exactSnapshotOwnerOps(files);
+  assert.ok(!owner||allowEditorHelper,'owner helper must not be published');
+  const core=files.filter(x=>x!==owner);
+  assert.equal(core.length,2,'expected only bound server and manifest');
+  const manifest=core.find(x=>x?.type==='JSON'&&x.name==='appsscript');
+  const server=core.find(x=>x?.type==='SERVER_JS'&&typeof x.name==='string'&&x.name!=='appsscript');
   assert.ok(manifest&&server&&typeof manifest.source==='string'&&typeof server.source==='string','invalid bundle');
-  return {manifest,server};
+  return {manifest,server,owner};
 }
 export function planMaintenanceStatusCutover({published,editor,previousVersion,pins=manifestPins}={}) {
   assert.equal(previousVersion,376,'unexpected predecessor');
-  const p=exactFiles(published),e=exactFiles(editor);
+  const p=exactFiles(published),e=exactFiles(editor,true);
   assert.equal(p.server.name,e.server.name,'server file changed');
   assert.equal(p.server.source.replace(/\r\n/g,'\n'),e.server.source.replace(/\r\n/g,'\n'),'editor code differs');
   assert.equal(fingerprintCanonicalManifest(p.manifest.source),pins.published,'published manifest changed');
@@ -66,11 +71,12 @@ export function planMaintenanceStatusCutover({published,editor,previousVersion,p
 }
 export function verifyMaintenanceStatusCutover(plan,{newVersion,captured,editorAfter,publishedVersion}={}) {
   try{
-    const same=(a,b)=>{
-      const x=exactFiles(a),y=exactFiles(b);
-      return x.manifest.source===y.manifest.source&&x.server.name===y.server.name&&x.server.source===y.server.source;
+    const same=(a,b,allowEditorHelper=false)=>{
+      const x=exactFiles(a,allowEditorHelper),y=exactFiles(b,allowEditorHelper);
+      return x.manifest.source===y.manifest.source&&x.server.name===y.server.name&&
+        x.server.source===y.server.source&&(x.owner?.source??null)===(y.owner?.source??null);
     };
     return Number.isSafeInteger(newVersion)&&newVersion>plan.previousVersion&&publishedVersion===plan.previousVersion&&
-      same(plan.stage,captured)&&same(plan.restore,editorAfter);
+      same(plan.stage,captured)&&same(plan.restore,editorAfter,true);
   }catch{return false;}
 }
