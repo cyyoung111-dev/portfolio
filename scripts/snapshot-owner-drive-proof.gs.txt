@@ -1,0 +1,43 @@
+// Install in the existing private metadata-only verifier, not the production
+// project. No web deployment. No files are modified and no keys are logged.
+function emitSnapshotUnlockProof() {
+  const prop = PropertiesService.getScriptProperties();
+  const raw = prop.getProperty('snapshot_owner_drive_proof_request_v1');
+  const pem = prop.getProperty('snapshot_owner_drive_proof_rsa_v1');
+  const targets = prop.getProperty('snapshot_owner_drive_proof_targets_v1');
+  const spec = JSON.parse(raw || 'null');
+  const target = JSON.parse(targets || 'null');
+  const id = x => typeof x === 'string' && /^[A-Za-z0-9_-]{15,180}$/.test(x);
+  const hex = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+  const started = Date.now();
+  if (!spec || !target || !pem || ![target.project,target.deployment,target.original,target.dedicated,spec.window].every(id) ||
+      target.original === target.dedicated || ![spec.binding,spec.nonce].every(hex) ||
+      !['REOPEN','RECOVER_LEGACY'].includes(spec.observedFor) || !Number.isSafeInteger(spec.actionAt) ||
+      spec.actionAt >= started || started - spec.actionAt > 15000) throw Error('SNAPSHOT_OWNER_PROOF_REQUEST');
+  const fields = 'id,trashed,contentRestrictions(readOnly),capabilities(canModifyContent)';
+  function sample() {
+    const files = [target.original,target.dedicated].map(id => {
+      const f = Drive.Files.get(id,{fields});
+      const rs = f?.contentRestrictions ?? [];
+      if (!f || f.id!==id || f.trashed===true || f.capabilities?.canModifyContent!==true ||
+         !Array.isArray(rs) || rs.some(x=>x?.readOnly!==false)) throw Error('SNAPSHOT_OWNER_PROOF_NOT_UNLOCKED');
+      return {id,locked:false,lockedAt:null,canModifyContent:true};
+    });
+    return {at:Date.now(),files};
+  }
+  const first = sample();
+  Utilities.sleep(1250);
+  const second = sample();
+  if (second.at-first.at<1000 || second.at-spec.actionAt>30000 ||
+      prop.getProperty('snapshot_owner_drive_proof_request_v1')!==raw ||
+      prop.getProperty('snapshot_owner_drive_proof_targets_v1')!==targets) throw Error('SNAPSHOT_OWNER_PROOF_STALE');
+  const body = {schema:1,signer:ScriptApp.getScriptId(),project:target.project,deployment:target.deployment,
+    window:spec.window,binding:spec.binding,nonce:spec.nonce,observedFor:spec.observedFor,
+    receipt:{source:'DRIVE_FILES_GET',window:spec.window,actionAt:spec.actionAt,samples:[first,second]}};
+  const clean = x => x.replace(/=+$/,'');
+  const payload = clean(Utilities.base64EncodeWebSafe(JSON.stringify(body),Utilities.Charset.UTF_8));
+  const bytes = Utilities.computeRsaSha256Signature('snapshot-drive-unlock-v1.'+payload,pem,Utilities.Charset.UTF_8);
+  const proof = {payload,signature:clean(Utilities.base64EncodeWebSafe(bytes))};
+  console.log(JSON.stringify(proof));
+  return proof;
+}
