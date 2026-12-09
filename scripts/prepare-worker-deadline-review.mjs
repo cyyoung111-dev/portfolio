@@ -71,8 +71,8 @@ export function composeDeadlineReview(s) {
  });
  edit('_collectTradeSnapshotWorkerDates_',s=>{
    s=swap(s,'(ss, from, to, deadline) {','(ss, from, to, deadline, reviewedLimit) {');
-   s=swap(s,'var identity = JSON.stringify([from,to,day,revision,shape]);',`var candidateLimit = reviewedLimit === 61 ? 61 : 3;
-  var identity = JSON.stringify(reviewedLimit === 61 ? [from,to,day,revision,shape,61] : [from,to,day,revision,shape]);`);
+   s=swap(s,'var identity = JSON.stringify([from,to,day,revision,shape]);',`var candidateLimit = reviewedLimit === 91 ? 91 : 3;
+  var identity = JSON.stringify(reviewedLimit === 91 ? [from,to,day,revision,shape,91] : [from,to,day,revision,shape]);`);
    s=swap(s,`      // Worker consumes two dates. A third proves pending work remains;
       // later source dates cannot change this ordered prefix. Keep state
       // bounded even for decades of history, then rescan from the new cursor.
@@ -96,9 +96,9 @@ export function composeDeadlineReview(s) {
       if (retry.state === 'RETRY_LATER') return _markTradeSnapshotWorkerResult_({status:'PENDING',processed:0,
         phase:lastPhase,runStartedAt:runStartedAt,blockedDate:next});`);
    s=swap(s,'_collectTradeSnapshotWorkerDates_(ss,pending.from,last,startedMs + 120000);',
-     '_collectTradeSnapshotWorkerDates_(ss,pending.from,last,startedMs + 120000,61);');
+     '_collectTradeSnapshotWorkerDates_(ss,pending.from,last,startedMs + 120000,91);');
    s=swap(s,'var ordered = Object.keys(dates).sort(), batch = ordered.slice(0,2);',
-     'var ordered = Object.keys(dates).sort(), batch = ordered.slice(0,60);');
+     'var ordered = Object.keys(dates).sort(), batch = ordered.slice(0,90);');
    return swap(s,"_assessTradeSnapshotWorkerDate_(ss,target,markPhase);",`_assessTradeSnapshotWorkerDate_(ss,target,markPhase,deadline,i>=2);
       // Beyond the two original slots, advance only a proven no-write prefix.
       if (i>=2 && (attempt.state==='PREFIX_STOP'||attempt.state==='DEFERRED'))
