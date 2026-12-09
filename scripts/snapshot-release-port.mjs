@@ -2,6 +2,7 @@ import {stageSnapshotOperatingRelease} from './stage-snapshot-operating-release.
 import {advanceSnapshotSession} from './snapshot-maintenance-session.mjs';
 import {createHash} from 'node:crypto';
 import {openSnapshotOwnerJournals} from './snapshot-session-journal.mjs';
+import {bindSnapshotOwnerProofRuntime,createSnapshotOwnerProofVerifier} from './snapshot-owner-drive-proof.mjs';
 
 const normalized=files=>files.map(({name,type,source})=>({name,type,source})).sort((a,b)=>a.name.localeCompare(b.name));
 const digest=files=>createHash('sha256').update(JSON.stringify(normalized(files))).digest('hex');
@@ -110,10 +111,16 @@ export function advanceSnapshotLiveSession({config,journal,release,runtime,statu
 // No default runner or secret lookup. Call this only on a protected owner runner
 // with a private, durable shared filesystem and real owner-runtime adapters.
 export async function advanceSnapshotWithOwnerJournal({
- directory,config,release,runtime,clock=Date.now,abort=false
+ directory,config,release,runtime,ownerProof,clock=Date.now,abort=false
 }={}){
+ const verifiedRuntime=bindSnapshotOwnerProofRuntime({runtime,readChallenge:ownerProof?.readChallenge,
+  verifyUnlockEnvelope:createSnapshotOwnerProofVerifier({
+   publicKey:ownerProof?.publicKey,publicKeySha:ownerProof?.publicKeySha,signer:ownerProof?.signer,
+   project:config?.project,deployment:config?.deployment,original:config?.oldStore,dedicated:config?.newStore,clock,
+  }),
+ });
  const {journal,statusMarker,deploymentJournal}=await openSnapshotOwnerJournals(directory);
  return advanceSnapshotLiveSession({
-  config,journal,statusMarker,runtime,clock,abort,release:{...release,journal:deploymentJournal},
+  config,journal,statusMarker,runtime:verifiedRuntime,clock,abort,release:{...release,journal:deploymentJournal},
  });
 }
