@@ -146,3 +146,5 @@ console.log(JSON.stringify({snapshot283OwnerConsoleChecks:tested,fixture:true,fi
 await import('./snapshot283-owner-control-fixture.mjs');
 
 await import('./snapshot-storage-inventory-fixture.mjs');
+
+await import('./snapshot-separate-reader-review-fixture.mjs');
