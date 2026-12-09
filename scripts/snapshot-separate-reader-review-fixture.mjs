@@ -43,7 +43,7 @@ assert.equal(handoff.liveWrites,0);
 assert.equal(handoff.productionReady,false);
 console.log('Split Snapshot worker review passed: '+handoff.tests);
 
-const {checkSnapshotStorageCutoverReview, checkSnapshotDualRuntimeReview, checkStagedSnapshotPointerReview}=await import('./snapshot-storage-cutover-review.mjs');
+const {checkSnapshotStorageCutoverReview, checkSnapshotDualRuntimeReview, checkStagedSnapshotPointerReview, checkSnapshotPromotionConsoleReview}=await import('./snapshot-storage-cutover-review.mjs');
 const routing=checkSnapshotStorageCutoverReview(source);
 assert.equal(routing.deployAuthorized,false);
 assert.equal(routing.productionWrites,0);
@@ -54,3 +54,6 @@ console.log('Separate snapshot deployment rehearsal: HEAD and published proof ca
 
 assert.deepEqual(await checkStagedSnapshotPointerReview(),{sharedPointerOnly:true,noAutomaticResume:true,productionWrites:0});
 console.log('Safe staged routing: both runtimes first, one shared switch, no silent fallback.');
+
+assert.deepEqual(checkSnapshotPromotionConsoleReview(source),{pointerWritesFixtureOnly:1,productionWrites:0});
+console.log('Snapshot promotion: owner-only, backup parity, gate stays paused, no replay on lost response.');
