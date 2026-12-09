@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import vm from 'node:vm';
+import {withSnapshotWorkerOperatingBudget} from './snapshot-worker-operating-budget.mjs';
 import {fingerprintCanonicalManifest} from './gas-manifest-settings-review.mjs';
 
 // Source and rewrite counts are intentional: a changed GAS release needs a new audit.
@@ -562,7 +563,7 @@ function snapshotResumePreparedStorage() {
 
 export function composeSnapshotPromotionConsoleReview(source,statusCandidate){
  const cutover=composeSnapshotStorageCutoverReview(source,{statusCandidate});
- const code=cutover.source+'\n'+promotionConsole+'\n'+dedicatedResumeConsole;
+ const code=withSnapshotWorkerOperatingBudget(cutover.source)+'\n'+promotionConsole+'\n'+dedicatedResumeConsole;
  return {compiled:new vm.Script(code),source:code,productionWrites:0,deployAuthorized:false};
 }
 
