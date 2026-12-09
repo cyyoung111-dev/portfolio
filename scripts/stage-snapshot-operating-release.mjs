@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {exactSnapshotOwnerOps,snapshotOwnerOpsSha} from './snapshot-storage-cutover-review.mjs';
 
 const makeHash=data=>createHash('sha256').update(data).digest('hex');
 const id=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{15,180}$/.test(x);
@@ -18,11 +19,18 @@ export async function stageSnapshotOperatingRelease({
  assert.ok(id(projectId)&&id(deploymentId)&&typeof token==='string'&&token.length>0);
  assert.ok(plan?.requiresMaintenance===true&&sha(plan.serverSha)&&previous?.version===plan.baseVersion);
  assert.ok(typeof readFence==='function'&&typeof journal?.read==='function'&&typeof journal?.put==='function');
- const snapshotKey=makeHash(JSON.stringify([projectId,deploymentId,plan.serverSha,previous.version]));
+ const installedOwner=exactSnapshotOwnerOps(previous.editor);
+ assert.equal(exactSnapshotOwnerOps(previous.published),null);
+ assert.equal(plan.ownerOpsSha??null,installedOwner?snapshotOwnerOpsSha:null);
+ const keyParts=[projectId,deploymentId,plan.serverSha,previous.version];
+ if(installedOwner)keyParts.push(snapshotOwnerOpsSha);
+ const snapshotKey=makeHash(JSON.stringify(keyParts));
  const serverHash=files=>{
    const f=normalizeFiles(files);
-   assert.equal(f.length,2);
-   const s=f.find(x=>x.type==='SERVER_JS');
+   const owner=exactSnapshotOwnerOps(f);
+   assert.equal(owner?.source??null,installedOwner?.source??null);
+   assert.equal(f.length,installedOwner?3:2);
+   const s=f.find(x=>x.type==='SERVER_JS'&&x!==owner);
    assert.ok(s&&typeof s.source==='string');
    return makeHash(s.source);
  };
@@ -58,7 +66,10 @@ export async function stageSnapshotOperatingRelease({
  const pointer=async version=>{
    const v=await api(depPath),c=v.deploymentConfig;
    assert.equal(v.deploymentId,deploymentId);assert.equal(c.scriptId,projectId);
-   assert.equal(c.versionNumber,version);assert.equal(c.manifestFileName,'appsscript');return c;
+   assert.equal(c.versionNumber,version);assert.equal(c.manifestFileName,'appsscript');
+   if(installedOwner)assert.ok(v.entryPoints?.length===1&&v.entryPoints[0].entryPointType==='WEB_APP',
+     'SNAPSHOT_STAGE_EDITOR_CONTROLS_REQUIRE_WEB_ONLY_DEPLOYMENT');
+   return c;
  };
  const before=await pointer(previous.version);
  assert.ok(sameFiles(await content(),previous.editor));
@@ -98,14 +109,19 @@ export async function stageSnapshotOperatingRelease({
  return {status:'STAGED_LEGACY_CONFIRMED',version,financialWrites:0,promoted:false,resumed:false};
 }
 
-export async function checkStageSnapshotOperatingRelease(){
+export async function checkStageSnapshotOperatingRelease(ownerSource=null){
  const projectId='fixture-apps-script-project',deploymentId='fixture-existing-deployment';
  const makeFiles=(s,manifest)=>[{name:'appsscript',type:'JSON',source:manifest},{name:'Code',type:'SERVER_JS',source:s}];
  const before={version:376,editor:makeFiles('legacy','{"sheets":"v4"}'),published:makeFiles('legacy','{}')};
  const plan={baseVersion:376,requiresMaintenance:true,serverSha:makeHash('new code'),
    forEditor:makeFiles('new code','{"sheets":"v4"}'),forVersioned:makeFiles('new code','{}')};
+ if(ownerSource!==null){
+   const helper={name:'SnapshotMaintenanceOps',type:'SERVER_JS',source:ownerSource};
+   before.editor.push(helper);
+   plan.forEditor.push(helper);plan.forVersioned.push(helper);plan.ownerOpsSha=snapshotOwnerOpsSha;
+ }
  const time=2e12;
- function fixture({closed=false,drift=false,lost=false}={}){
+ function fixture({closed=false,drift=false,lost=false,remoteExecution=false}={}){
   let source=before.editor,head=376,immutable={[376]:before.published};
   const receipts=new Map(),mutations=[];
   const configuration=()=>({scriptId:projectId,versionNumber:head,manifestFileName:'appsscript'});
@@ -118,7 +134,7 @@ export async function checkStageSnapshotOperatingRelease(){
       const path=url.slice(url.lastIndexOf(projectId)+projectId.length+1), data=body?JSON.parse(body):null;
       const ok=x=>({ok:true,json:()=>x});
       if(method==='GET'){
-        if(path.startsWith('deployments/'))return ok({deploymentId,deploymentConfig:configuration()});
+        if(path.startsWith('deployments/'))return ok({deploymentId,deploymentConfig:configuration(),entryPoints:[{entryPointType:'WEB_APP'},...(remoteExecution?[{entryPointType:'EXECUTION_API'}]:[])]});
         if(path==='content')return ok({scriptId:projectId,files:drift?[]:source});
         return ok({scriptId:projectId,files:immutable[Number(path.split('=')[1])]});
       }
@@ -139,6 +155,11 @@ export async function checkStageSnapshotOperatingRelease(){
  for(const opts of [{closed:true},{drift:true}]){
    const x=fixture(opts);await assert.rejects(()=>stageSnapshotOperatingRelease(x.args));
    assert.equal(x.mutations.length,0);
+ }
+ if(ownerSource!==null){
+   const exposed=fixture({remoteExecution:true});
+   await assert.rejects(()=>stageSnapshotOperatingRelease(exposed.args),/WEB_ONLY_DEPLOYMENT/);
+   assert.equal(exposed.mutations.length,0);
  }
  const blocked=fixture({lost:true});
  await assert.rejects(()=>stageSnapshotOperatingRelease(blocked.args),/VERSION_CAPTURE_ACK_LOST/);
