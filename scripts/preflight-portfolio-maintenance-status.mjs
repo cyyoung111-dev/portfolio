@@ -16,7 +16,8 @@ function dispatch(env) {
      env.GITHUB_EVENT_NAME!=='workflow_dispatch'||env.GITHUB_RUN_ATTEMPT!=='1')
     fail('UNTRUSTED_DISPATCH');
 }
-export async function preflightMaintenanceStatus({env,fetchImpl=fetch,exchange=exchangeClaspAccessToken,verifyMain=assertCurrentMainRelease,planner=planMaintenanceStatusCutover}) {
+export async function preflightMaintenanceStatus({env,fetchImpl=fetch,exchange=exchangeClaspAccessToken,verifyMain=assertCurrentMainRelease,planner=planMaintenanceStatusCutover,
+  wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}) {
   dispatch(env);
   if(!id(env.GAS_SCRIPT_ID)||!/^[a-f0-9]{40}$/.test(env.GITHUB_SHA??''))fail('RELEASE_BINDING_UNVERIFIED');
   const url=env.GAS_WEB_APP_URL?.match(/^https:\/\/script\.google\.com\/macros\/s\/([A-Za-z0-9_-]{15,180})\/exec$/);
@@ -35,12 +36,23 @@ export async function preflightMaintenanceStatus({env,fetchImpl=fetch,exchange=e
   if(typeof token!=='string'||!token)fail('OAUTH_UNVERIFIED');
   const root='https://script.googleapis.com/v1/projects/'+env.GAS_SCRIPT_ID+'/';
   const get=async suffix=>{
+    const kind=suffix.startsWith('deployments/')?'DEPLOYMENT':
+      suffix==='content'?'EDITOR':'PUBLISHED';
+    const retryable=new Set([429,500,502,503,504]);
     let response;
-    try{response=await fetchImpl(root+suffix,{method:'GET',redirect:'error',signal:AbortSignal.timeout(25000),
-      headers:{authorization:'Bearer '+token,accept:'application/json'}});}
-    catch{fail('METADATA_TRANSPORT_UNAVAILABLE');}
+    for(let attempt=0;attempt<2;attempt++){
+      try{response=await fetchImpl(root+suffix,{method:'GET',redirect:'error',signal:AbortSignal.timeout(25000),
+        headers:{authorization:'Bearer '+token,accept:'application/json'}});}
+      catch{fail('METADATA_TRANSPORT_UNAVAILABLE');}
+      if(response.ok||!retryable.has(response.status)||attempt===1)break;
+      await wait(1250);
+    }
     if([401,403].includes(response.status))fail('METADATA_ACCESS_DENIED');
-    if(!response.ok)fail('METADATA_READ_UNVERIFIED');
+    if(!response.ok){
+      const http=response.status;
+      if(Number.isInteger(http)&&http>=400&&http<=599)fail(kind+'_METADATA_HTTP_'+http);
+      fail('METADATA_READ_UNVERIFIED');
+    }
     try{return await response.json();}catch{fail('METADATA_RESPONSE_UNVERIFIED');}
   };
   const [deployed,editor]=await Promise.all([get('deployments/'+url[1]),get('content')]);
