@@ -36,3 +36,9 @@ assert.equal(d.status,'ok',JSON.stringify(d));assert.equal(d.items[0].evalAmt,10
 assert.equal(c.handleGetHistory('2026-10-01','2026-10-01').status,'ok');
 assert.equal(reads,2);
 console.log('Split Snapshot shadow read: pinned history summary/detail and original-context tests passed; no live route enabled.');
+
+const {runSeparateSnapshotWorkerReview}=await import('./snapshot-separate-worker-review.mjs');
+const handoff=runSeparateSnapshotWorkerReview(source);
+assert.equal(handoff.liveWrites,0);
+assert.equal(handoff.productionReady,false);
+console.log('Split Snapshot worker review passed: '+handoff.tests);
