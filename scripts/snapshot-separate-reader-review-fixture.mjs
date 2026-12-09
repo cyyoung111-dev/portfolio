@@ -42,3 +42,9 @@ const handoff=runSeparateSnapshotWorkerReview(source);
 assert.equal(handoff.liveWrites,0);
 assert.equal(handoff.productionReady,false);
 console.log('Split Snapshot worker review passed: '+handoff.tests);
+
+const {checkSnapshotStorageCutoverReview}=await import('./snapshot-storage-cutover-review.mjs');
+const routing=checkSnapshotStorageCutoverReview(source);
+assert.equal(routing.deployAuthorized,false);
+assert.equal(routing.productionWrites,0);
+console.log('Snapshot named storage routing: '+JSON.stringify(routing));
