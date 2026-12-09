@@ -23,14 +23,25 @@ export async function preflightMaintenanceStatus({env,fetchImpl=fetch,exchange=e
   if(!url||(env.GAS_DEPLOYMENT_ID&&env.GAS_DEPLOYMENT_ID!==url[1]))fail('DEPLOYMENT_BINDING_UNVERIFIED');
   const checkMain=()=>verifyMain({repository:REPO,sha:env.GITHUB_SHA,token:env.GITHUB_TOKEN,fetchImpl});
   await checkMain();
-  const token=await exchange(env.CLASPRC_JSON,fetchImpl);
+  let token;
+  try{token=await exchange(env.CLASPRC_JSON,fetchImpl);}
+  catch(e){
+    const m=String(e?.message??'');
+    if(m.startsWith('GAS_OAUTH_REAUTH_REQUIRED'))fail('OAUTH_REAUTH_REQUIRED');
+    if(m.startsWith('GAS_OAUTH_CLIENT_REJECTED'))fail('OAUTH_CLIENT_REJECTED');
+    if(m.startsWith('GAS_OAUTH_REFRESH_NETWORK_UNVERIFIED'))fail('OAUTH_REFRESH_UNAVAILABLE');
+    fail('OAUTH_CREDENTIAL_UNVERIFIED');
+  }
   if(typeof token!=='string'||!token)fail('OAUTH_UNVERIFIED');
   const root='https://script.googleapis.com/v1/projects/'+env.GAS_SCRIPT_ID+'/';
   const get=async suffix=>{
-    const response=await fetchImpl(root+suffix,{method:'GET',redirect:'error',signal:AbortSignal.timeout(15000),
-      headers:{authorization:'Bearer '+token,accept:'application/json'}});
+    let response;
+    try{response=await fetchImpl(root+suffix,{method:'GET',redirect:'error',signal:AbortSignal.timeout(25000),
+      headers:{authorization:'Bearer '+token,accept:'application/json'}});}
+    catch{fail('METADATA_TRANSPORT_UNAVAILABLE');}
+    if([401,403].includes(response.status))fail('METADATA_ACCESS_DENIED');
     if(!response.ok)fail('METADATA_READ_UNVERIFIED');
-    return response.json();
+    try{return await response.json();}catch{fail('METADATA_RESPONSE_UNVERIFIED');}
   };
   const [deployed,editor]=await Promise.all([get('deployments/'+url[1]),get('content')]);
   const cfg=deployed?.deploymentConfig;
@@ -40,7 +51,20 @@ export async function preflightMaintenanceStatus({env,fetchImpl=fetch,exchange=e
     fail('WEB_ROUTE_UNVERIFIED');
   const published=await get('content?versionNumber=376');
   if(editor?.scriptId!==env.GAS_SCRIPT_ID||published?.scriptId!==env.GAS_SCRIPT_ID)fail('PROJECT_UNVERIFIED');
-  const plan=planner({published:published.files,editor:editor.files,previousVersion:376});
+  let plan;
+  try{plan=planner({published:published.files,editor:editor.files,previousVersion:376});}
+  catch(e){
+    const m=String(e?.message??'');
+    const cases=[
+      ['published manifest changed','PUBLISHED_MANIFEST_DRIFT'],
+      ['editor manifest changed','EDITOR_MANIFEST_DRIFT'],
+      ['editor code differs','EDITOR_SOURCE_DRIFT'],
+      ['server file changed','SERVER_FILE_IDENTITY_DRIFT'],
+      ['bound server and manifest','PROJECT_FILESET_DRIFT'],
+      ['invalid bundle','PROJECT_FILESET_UNVERIFIED']
+    ];
+    fail(cases.find(([signal])=>m.includes(signal))?.[1]??'PUBLISHED_SOURCE_OR_MANIFEST_UNVERIFIED');
+  }
   const digest=sha(plan.stage.find(f=>f.type==='SERVER_JS').source);
   if(digest!==CANDIDATE)fail('CANDIDATE_UNVERIFIED');
   // Confirm no deployment pointer changed during observation. This is NOT
