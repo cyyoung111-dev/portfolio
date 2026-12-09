@@ -827,7 +827,7 @@ async function _readPortfolioMaintenanceStatus() {
   if (!target || !getGsheetAccessToken()) {
     clearTimeout(_portfolioMaintenanceStatus?.timer);
     _portfolioMaintenanceStatus = null;
-    clearTimeout(_portfolioPreparationScreen?.timer);
+    if (_portfolioPreparationScreen?.timer) clearTimeout(_portfolioPreparationScreen.timer);
     // The same-origin preparation notice contains no account data or write permission.
     const screen = _portfolioPreparationScreen = {};
     const preparing = await _readSnapshotPreparationNotice();
@@ -840,7 +840,7 @@ async function _readPortfolioMaintenanceStatus() {
     }, Math.max(1, _snapshotPreparationNotice.until - Date.now()));
     return false;
   }
-  clearTimeout(_portfolioPreparationScreen?.timer);
+  if (_portfolioPreparationScreen?.timer) clearTimeout(_portfolioPreparationScreen.timer);
   _portfolioPreparationScreen = null;
   let state = _portfolioMaintenanceStatus;
   if (!state || state.target !== target || state.generation !== generation) {
