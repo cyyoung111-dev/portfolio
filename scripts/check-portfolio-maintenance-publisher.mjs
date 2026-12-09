@@ -1,3 +1,6 @@
+import './check-portfolio-publisher-fence.mjs';
+import {createHash} from 'node:crypto';
+import {createPortfolioPublisherFence} from './portfolio-publisher-fence.mjs';
 import assert from 'node:assert/strict';
 import {prepareCloseQueueRelease} from './prepare-gas9319-close-queue-release.mjs';
 import {publishPortfolioMaintenanceStatus as publish,probePortfolioMaintenanceStatus as probe} from './publish-portfolio-maintenance-status.mjs';
@@ -28,11 +31,24 @@ function fixture(fault){
       return fault==='missing-recovery'?null:fault==='drifted-recovery'?{...stored,editor:published}:structuredClone(stored);
     }
   };
-  const fence={guard:async (call,{operation,minimumRemainingMs})=>{
-    assert.ok(minimumRemainingMs>=90000);
-    if(fault==='unfenced'||(fault==='expired'&&operation==='capture-version'))throw Error('lease');
-    guarded=true;try{return await call();}finally{guarded=false;}
-  }};
+  const sha=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
+  const now=1000000,projectDigest=sha(scriptId),deploymentDigest=sha(dep),ownerDigest=sha('owner'),
+    triggerDigests=[sha('known trigger')];
+  const b={observedAt:now,projectDigest};
+  const binding={projectDigest,deploymentDigest,ownerDigest,runDigest:sha('run'),
+    mainSha:'a'.repeat(40),inventoryDigest:sha([triggerDigests,[ownerDigest]])};
+  const fence=fault==='dummy-fence'?{guard:async fn=>fn()}:createPortfolioPublisherFence({binding,clock:()=>now,
+    readBarrier:async()=>({...b,deploymentDigest,mode:'DRAINING',activeCount:0,barrierAt:now-430000,
+      coveredTriggerDigests:triggerDigests,proof:'ADMISSION_BARRIER_AND_COMPLETION_RECEIPTS'}),
+    readInventory:async()=>({...b,editorAclReceipt:sha('acl'),terminalExecutionReceipt:sha('terminal'),
+      triggerDigests,editorDigests:[ownerDigest],unsettledExecutionDigests:[]}),
+    readExecutionLease:async()=>{
+      if(fault==='unfenced'||(fault==='expired'&&mutations.length===1&&guarded===false))throw Error('lease');
+      guarded=!guarded;
+      return {...b,...binding,state:'HELD',id:sha('lease'),expiresAt:now+280000,
+        editorExclusionReceipt:sha('exclusive editor'),releaseLockReceipt:sha('protected runner lock')};
+    }
+  });
   const fetchImpl=async(url,{method,body,headers,redirect})=>{
     assert.ok(url.startsWith('https://script.googleapis.com/v1/projects/'+scriptId+'/'));
     assert.equal(headers.authorization,'Bearer '+oauth);assert.equal(redirect,'error');
@@ -75,6 +91,7 @@ const named=['stage-editor','capture-version','restore-editor','activate'];
 for(const [fault,status,writes,version] of [
   [null,'PUBLISH_VERIFIED',named,377],
   ['unfenced','NO_CHANGE',[],376],
+  ['dummy-fence','NO_CHANGE',[],376],
   ['stale-main','NO_CHANGE',[],376],
   ['journal','NO_CHANGE',[],376],
   ['missing-recovery','NO_CHANGE',[],376],
@@ -111,4 +128,4 @@ for(const [fault,expected] of [[null,'AUTHENTICATED_READ_ONLY_VERIFIED'],['alien
   assert.equal(r,expected,fault??'nominal');
   assert.equal(get,fault==='alien'?0:fault==='bad-denial'?1:2);
 }
-console.log('Maintenance publisher: 16 fault and transport cases passed; isolated substitute only.');
+console.log('Maintenance publisher: 17 fault and transport cases passed; isolated substitute only.');
