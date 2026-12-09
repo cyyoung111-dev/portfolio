@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(v);
+const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+// The only installation precondition not established by CI. Read exact Drive
+// files from the provider, and correlate their same lock interval with an
+// authenticated gate reading and the current activation setting. No writes.
+export function createSnapshotInstallationFence({
+ projectId,deploymentId,window,activeFile,candidateFile,candidateSha,validUntil,
+ driveToken,readLiveGate,readWindowRecord,clock=Date.now,fetchImpl=fetch
+}={}){
+ assert.ok([projectId,deploymentId,window,activeFile,candidateFile].every(id));
+ assert.notEqual(activeFile,candidateFile);
+ assert.ok(sha(candidateSha)&&Number.isSafeInteger(validUntil));
+ assert.ok(typeof driveToken==='string'&&driveToken.length>0&&
+  typeof readLiveGate==='function'&&typeof readWindowRecord==='function');
+ async function lockOf(file){
+  const request=new URL('https://www.googleapis.com/drive/v3/files/'+file);
+  request.searchParams.set('fields','id,trashed,contentRestrictions(readOnly,restrictionTime)');
+  const res=await fetchImpl(request.href,{method:'GET',redirect:'error',signal:AbortSignal.timeout(5000),
+    headers:{authorization:'Bearer '+driveToken,accept:'application/json'}});
+  if(!res.ok)throw Error('SNAPSHOT_DRIVE_LOCK_READ_DENIED');
+  const out=await res.json();
+  const locks=out.contentRestrictions;
+  if(out.id!==file||out.trashed||!Array.isArray(locks)||locks.length!==1||locks[0].readOnly!==true)
+    throw Error('SNAPSHOT_DRIVE_FILE_NOT_LOCKED');
+  const time=Date.parse(locks[0].restrictionTime);
+  if(!Number.isSafeInteger(time))throw Error('SNAPSHOT_DRIVE_LOCK_TIME_UNKNOWN');
+  return time;
+ }
+ return async function readFence(){
+  const start=clock();
+  const [gate,work,activeAt,candidateAt]=await Promise.all([
+   readLiveGate(),readWindowRecord(window),lockOf(activeFile),lockOf(candidateFile)]);
+  const now=clock();
+  if(now>=validUntil||now-start>12000||!gate||!work||gate.projectId!==projectId||
+     gate.deploymentId!==deploymentId||gate.mode!=='DRAINING'||gate.activeWriters!==0||
+     !Number.isSafeInteger(gate.barrierAt)||gate.barrierAt>now||
+     !Number.isSafeInteger(gate.checkedAt)||now-gate.checkedAt>10000||gate.checkedAt>now||
+     work.window!==window||work.projectId!==projectId||work.deploymentId!==deploymentId||
+     work.candidateSha!==candidateSha||work.legacyPointer!==true||
+     work.activeFile!==activeFile||work.candidateFile!==candidateFile||
+     work.activeLockAt!==activeAt||work.candidateLockAt!==candidateAt||
+     Math.min(activeAt,candidateAt)<gate.barrierAt||Math.max(activeAt,candidateAt)>now||
+     work.dataVerified!==true||!Number.isSafeInteger(work.checkedAt)||
+     work.checkedAt<Math.max(activeAt,candidateAt)||work.checkedAt>now)
+   throw Error('SNAPSHOT_LIVE_FENCE_UNVERIFIED');
+  return {window,projectId,deploymentId,candidateSha,mode:'DRAINING',activeWriters:0,
+   filesLocked:true,dataVerified:true,legacyPointer:true,checkedAt:now,validUntil};
+ };
+}
+export async function checkSnapshotInstallationFence(){
+ const ids={projectId:'fixture-project-snapshot',deploymentId:'fixture-deploy-snapshot',window:'fixture-maintenance-window',
+  activeFile:'fixture-old-snapshot',candidateFile:'fixture-new-snapshot',candidateSha:'a'.repeat(64)};
+ const now=2e12,old=now-30000,locked=now-25000;
+ function scenario({gate={},work={},unlocked=false,changedTime=false,permission=false}={}){
+  return createSnapshotInstallationFence({...ids,validUntil:now+50000,clock:()=>now,driveToken:'fixture-secret',
+   readLiveGate:()=>({...ids,mode:'DRAINING',activeWriters:0,checkedAt:now,barrierAt:old,...gate}),
+   readWindowRecord:()=>({...ids,legacyPointer:true,dataVerified:true,checkedAt:now-200,
+    activeLockAt:locked,candidateLockAt:locked,...work}),
+   fetchImpl:async(url,opts)=>{
+    assert.equal(opts.method,'GET');
+    const u=new URL(url), file=u.pathname.split('/').at(-1);
+    assert.equal(u.hostname,'www.googleapis.com');
+    assert.ok([ids.activeFile,ids.candidateFile].includes(file));
+    return {ok:!permission,json:()=>({id:file,trashed:false,contentRestrictions:[{
+       readOnly:!unlocked,restrictionTime:new Date(locked+(changedTime?100:0)).toISOString()}]})};
+   }});
+ }
+ assert.equal((await scenario()()).filesLocked,true);
+ for(const p of [{unlocked:true},{permission:true},{changedTime:true},
+  {gate:{activeWriters:1}},{gate:{checkedAt:now-30000}},{work:{dataVerified:false}},{work:{legacyPointer:false}}])
+   await assert.rejects(scenario(p),/SNAPSHOT_/);
+ return {staleDenied:true,unlockedDenied:true,providerWrites:0};
+}
