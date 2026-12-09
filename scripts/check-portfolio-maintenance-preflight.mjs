@@ -45,5 +45,15 @@ for(const [options,expected] of [
 ]){
  const f=fixture(options);await assert.rejects(()=>preflightMaintenanceStatus(f.args),{message:expected});assert.deepEqual(f.mutations,[]);
 }
+for(const [edit,expected] of [
+ [{exchange:async()=>{throw Error('GAS_OAUTH_REAUTH_REQUIRED (HTTP 400): private hints');}},'OAUTH_REAUTH_REQUIRED'],
+ [{fetchImpl:async()=>{throw Error('private URL');}},'METADATA_TRANSPORT_UNAVAILABLE'],
+ [{fetchImpl:async()=>({status:403,ok:false})},'METADATA_ACCESS_DENIED'],
+ [{fetchImpl:async()=>({ok:true,json:async()=>{throw Error('provider details');}})},'METADATA_RESPONSE_UNVERIFIED'],
+ [{planner:()=>{throw Error('editor manifest changed private hash');}},'EDITOR_MANIFEST_DRIFT'],
+ [{planner:()=>{throw Error('editor code differs private bytes');}},'EDITOR_SOURCE_DRIFT'],
+]){
+ const f=fixture();await assert.rejects(()=>preflightMaintenanceStatus({...f.args,...edit}),{message:expected});
+}
 assert.ok(routes.every(x=>x.startsWith('https://script.googleapis.com/v1/projects/')));
-console.log('Maintenance status release preflight: 11 cases; Apps Script metadata GET only.');
+console.log('Maintenance status release preflight: 17 cases; Apps Script metadata GET only.');
