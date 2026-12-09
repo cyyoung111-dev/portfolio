@@ -26,6 +26,7 @@ jobs:
           GAS_DEPLOYMENT_ID: ${{ vars.GAS_DEPLOYMENT_ID }}
           GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
           PORTFOLIO_STATUS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
+          CLASPRC_PROCESS_JSON: ${{ secrets.CLASPRC_PROCESS_JSON }}
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/preflight-snapshot-stage-live.mjs
