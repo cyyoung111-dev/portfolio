@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import vm from 'node:vm';
 import {test} from 'node:test';
 import {composeDeadlineReview} from './prepare-worker-deadline-review.mjs';
@@ -123,4 +124,111 @@ test('next scheduled invocation cannot complete if the source becomes stale afte
  assert.equal(f.run().status,'DEFERRED_OUTSTANDING');
  assert.equal(f.changes.filter(x=>x==='writer').length,1);
  assert(!f.changes.includes('completion'));
+});
+
+function prefixFixture({problem=0,kind='mismatch',cost=0,discoveryIncomplete=false,totalDays=91}={}){
+ let now=start;
+ const shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const dates=Array.from({length:totalDays},(_,i)=>shift(day,i)), originallyIncorrect=new Set();
+ if(problem)originallyIncorrect.add(problem-1);
+ const work={cursor:[],asked:[],writes:[],deferred:[],clear:0};
+ class Clock extends Date{static now(){return now;}}
+ const ss={getId:()=>'!WORKER_DEADLINE_FIXTURE!',getSheetByName:()=>({getLastRow:()=>2})};
+ const props={setProperty:(_,v)=>work.cursor.push(JSON.parse(v).from)};
+ const c=vm.createContext({Date:Clock,Logger:{log(){}},SpreadsheetApp:{getActiveSpreadsheet:()=>ss},
+   LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
+   PropertiesService:{getScriptProperties:()=>props}});
+ new vm.Script(candidate).runInContext(c);
+ let shownCursor=day;
+ Object.assign(c,{_issue507GateInside_:true,getss:()=>ss,_normalizeDate:x=>x,_cleanCode:x=>x,
+   _isFundCode:x=>x[0]==='F',_krxCalendarStatus_:()=> 'OPEN',
+   _markTradeSnapshotWorkerResult_:x=>x,_tradeLedgerWriteUnverified_:()=>false,
+   _detectExternalTradeLedgerChanges_:()=>({state:'UNCHANGED'}),
+   _readPendingTradeSnapshotRebuild:()=>({from:shownCursor}),
+   _readTradeSnapshotDeferredState_:()=>({dates:[],cursor:''}),
+   _latestConfirmedSnapshotDate:()=>dates.at(-1),
+   _collectTradeSnapshotWorkerDates_:(_ss,from,to,_deadline,limit)=>{
+     assert.equal(limit,91);assert.equal(to,dates.at(-1));
+     return {complete:!discoveryIncomplete,dates:Object.fromEntries(dates.filter(x=>x>=from).map(x=>[x,true]))};
+   },
+   _diagnoseTradeSnapshotWorkerDate_:(_ss,date)=>{
+     work.asked.push(date);now+=cost;
+     const mismatch=originallyIncorrect.has(dates.indexOf(date));
+     const exact=[date,'102970','ETF',1,100,100,120,120,20,20,'KRX'];
+     const got=[...exact];
+     if(mismatch)got[8]+=0.1;
+     return {status:mismatch&&kind==='source-gap'?'SOURCE_INCOMPLETE':'VALID',expectedRowCount:1,storedRowCount:1,
+       expectedRows:[exact],storedRows:[got],duplicateKeys:[],sourceDataErrors:[],conflictKeys:[]};
+   },
+   _rebuildDailySnapshotsLocked:(_ss,date)=>{work.writes.push(date);originallyIncorrect.delete(dates.indexOf(date));return {errors:[]};},
+   _clearTradeSnapshotDeferredDate_:()=>{},
+   _deferTradeSnapshotDate_:date=>work.deferred.push(date),
+   _clearPendingTradeSnapshotRebuild:()=>{work.clear++},
+   _recordPortfolioSyncSnapshotCompletion_:()=>{},_dateOffset:shift});
+ return {work,dates,run:()=>{const r=c.runPendingTradeSnapshotRebuild();shownCursor=work.cursor.at(-1)??shownCursor;return r;}};
+}
+test('ninety strictly equal dates advance without rebuilding, date 91 proves backlog remains',()=>{
+ const {run,work,dates}=prefixFixture();
+ const r=run();
+ assert.equal(r.status,'PENDING');assert.equal(r.processed,90);
+ assert.deepEqual(work.asked,dates.slice(0,90));assert.equal(work.cursor.at(-1),dates[90]);
+ assert.deepEqual(work.writes,[]);assert.equal(work.clear,0);
+});
+test('first unverified extra date remains pending and is not rewritten in that run',()=>{
+ const {run,work,dates}=prefixFixture({problem:4});
+ const first=run();assert.equal(first.status,'PENDING');assert.equal(first.blockedDate,dates[3]);
+ assert.equal(work.cursor.at(-1),dates[3]);assert.deepEqual(work.writes,[]);
+ assert(!work.asked.includes(dates[4]));assert.equal(work.clear,0);
+ const second=run();assert.equal(second.status,'COMPLETED');assert.deepEqual(work.writes,[dates[3]]);
+});
+test('the extra slots do not defer incomplete sources or cross a gap',()=>{
+ const {run,work,dates}=prefixFixture({problem:3,kind:'source-gap'});
+ const r=run();assert.equal(r.status,'PENDING');assert.equal(r.blockedDate,dates[2]);
+ assert.equal(work.cursor.at(-1),dates[2]);
+ assert.deepEqual(work.asked,dates.slice(0,3));assert.deepEqual(work.writes,[]);assert.deepEqual(work.deferred,[]);
+});
+test('deadline or incomplete discovery preserves the unproven date',()=>{
+ const f=prefixFixture({cost:80000});assert.equal(f.run().status,'PENDING');
+ assert.equal(f.work.cursor.at(-1),f.dates[2]);assert.equal(f.work.clear,0);assert.deepEqual(f.work.writes,[]);
+ const d=prefixFixture({discoveryIncomplete:true});assert.equal(d.run().status,'PENDING');
+ assert.deepEqual(d.work.cursor,[]);assert.deepEqual(d.work.asked,[]);
+});
+test('actual date collector preserves its old limit and keeps date 91 for the reviewed batch',()=>{
+ const now=start, table=Array.from({length:95},(_,i)=>[new Date(Date.UTC(2026,1,7+i)).toISOString().slice(0,10)]);
+ const mappedDate=(v)=>typeof v==='string'&&/^\d{4}-\d\d-\d\d$/.test(v)?v:'';
+ const data=new Map();
+ const props={getProperty:k=>data.get(k)??null,setProperty:(k,v)=>data.set(k,v),deleteProperty:k=>data.delete(k)};
+ class Clock extends Date{static now(){return now;}}
+ const c=vm.createContext({Date:Clock,Utilities:{DigestAlgorithm:{SHA_256:'sha256'},
+   computeDigest:(_,s)=>createHash('sha256').update(s).digest()},
+   PropertiesService:{getScriptProperties:()=>props}});
+ new vm.Script(candidate).runInContext(c);
+ const sheet={getLastRow:()=>table.length+1,getLastColumn:()=>1,
+   getRange:(start,_col,n)=>({getValues:()=>table.slice(start-2,start-2+n)})};
+ const ss={getSheetByName:name=>name==='스냅샷'?sheet:null};
+ Object.assign(c,{_issue507GateInside_:true,_getSnapshotIntegritySourceRevision:()=> 'fixture',
+   _normalizeDate:mappedDate,today:()=> '2026-12-09',
+   _dateOffset:(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10)});
+ const old=c._collectTradeSnapshotWorkerDates_(ss,'2026-02-07',table.at(-1)[0],now+120000);
+ const next=c._collectTradeSnapshotWorkerDates_(ss,'2026-02-07',table.at(-1)[0],now+120000,91);
+ assert.equal(old.complete,true);assert.equal(next.complete,true);
+ assert.deepEqual(Object.keys(old.dates), table.slice(0,3).flat());
+ assert.deepEqual(Object.keys(next.dates),table.slice(0,91).flat());
+ assert.equal(data.size,0);
+});
+
+test('exactly ninety final dates clear only after all ninety are proven',()=>{
+ const f=prefixFixture({totalDays:90});const r=f.run();
+ assert.equal(r.status,'COMPLETED');assert.equal(r.processed,90);assert.equal(f.work.clear,1);
+ assert.deepEqual(f.work.writes,[]);assert.equal(f.work.asked.length,90);
+});
+test('time budget wins over the ninety-date cap and leaves next unverified date',()=>{
+ const f=prefixFixture({cost:12000});const r=f.run();
+ assert.equal(r.status,'PENDING');assert.equal(r.processed,15);
+ assert.equal(f.work.cursor.at(-1),f.dates[15]);assert.equal(f.work.clear,0);assert.deepEqual(f.work.writes,[]);
+});
+test('date eighty-five mismatch never reaches the writer in the extended pass',()=>{
+ const f=prefixFixture({problem:85});const r=f.run();
+ assert.equal(r.status,'PENDING');assert.equal(r.processed,84);assert.equal(r.blockedDate,f.dates[84]);
+ assert.equal(f.work.cursor.at(-1),f.dates[84]);assert.deepEqual(f.work.writes,[]);assert.equal(f.work.clear,0);
 });
