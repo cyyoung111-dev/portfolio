@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {prepareCloseQueueRelease} from './prepare-gas9319-close-queue-release.mjs';
-import {composePortfolioMaintenanceStatus} from './compose-portfolio-maintenance-status-review.mjs';
+import {composePortfolioMaintenanceStatus,planMaintenanceStatusCutover,verifyMaintenanceStatusCutover} from './compose-portfolio-maintenance-status-review.mjs';
+import {fingerprintCanonicalManifest} from './gas-manifest-settings-review.mjs';
 
 const web=readFileSync(new URL('../src/web/features/settings/settings_fetch.js',import.meta.url),'utf8');
 const html=readFileSync(new URL('../src/web/index.html',import.meta.url),'utf8');
@@ -57,4 +58,21 @@ later(); response={status:'ok',writerGate:{mode:'OPEN'}};assert.equal(await read
 generation++; response={status:'error'};assert.equal(await read(),false);assert.equal(view.hidden,true);
 later(); let resolve;response=new Promise(r=>{resolve=r;});const delayed=read();await Promise.resolve();generation++;
 resolve({status:'ok',writerGate:{mode:'DRAINING'}});assert.equal(await delayed,true);assert.equal(view.hidden,true);
+const pubManifest=JSON.stringify({timeZone:'Asia/Seoul',runtimeVersion:'V8'});
+const editorManifest=JSON.stringify({timeZone:'Asia/Seoul',runtimeVersion:'V8',dependencies:{
+  enabledAdvancedServices:[{userSymbol:'Sheets',version:'v4',serviceId:'sheets'}]}});
+const pins={published:fingerprintCanonicalManifest(pubManifest),editor:fingerprintCanonicalManifest(editorManifest)};
+const make=(manifest,source=raw)=>[{name:'appsscript',type:'JSON',source:manifest},{name:'Code',type:'SERVER_JS',source}];
+const original={published:make(pubManifest),editor:make(editorManifest),previousVersion:376,pins};
+const plan=planMaintenanceStatusCutover(original);
+assert.equal(plan.deployAuthorized,false);
+assert.equal(plan.stage[0].source,pubManifest);
+assert.equal(plan.restore[0].source,editorManifest);
+assert.throws(()=>planMaintenanceStatusCutover({...original,editor:make(editorManifest,raw+' ')}),/editor code differs/);
+assert.throws(()=>planMaintenanceStatusCutover({...original,published:make(editorManifest)}),/published manifest changed/);
+const receipt={newVersion:377,captured:plan.stage,editorAfter:plan.restore,publishedVersion:376};
+assert.equal(verifyMaintenanceStatusCutover(plan,receipt),true);
+assert.equal(verifyMaintenanceStatusCutover(plan,{...receipt,captured:make(editorManifest,review.source)}),false);
+assert.equal(verifyMaintenanceStatusCutover(plan,{...receipt,editorAfter:make(pubManifest)}),false);
+assert.equal(verifyMaintenanceStatusCutover(plan,{...receipt,publishedVersion:377}),false);
 console.log('Portfolio update-card maintenance notice: private status, routing and UI regression passed; no deployment or writes.');
