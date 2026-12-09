@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {chmod,mkdir,mkdtemp,readdir,readFile,rm,symlink,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {openSnapshotOwnerJournals as open} from './snapshot-session-journal.mjs';
+
+const window='local-snapshot-fixture-window',binding='a'.repeat(64),op='b'.repeat(64),sourceSha='c'.repeat(64);
+const record={binding,rev:1,stepIndex:0,done:false,outcome:null,aborting:false,lastOp:null,pending:{stage:'PAUSE',op}};
+if(process.argv[2]==='claim'){
+ const {journal}=await open(process.argv[3]);
+ console.log(String(await journal.compareAndSet(window,0,record)));
+}else if(process.platform==='win32'){
+ await assert.rejects(open(process.cwd()),/SNAPSHOT_PRIVATE_JOURNAL_STORAGE/);
+}else{
+ const root=await mkdtemp(join(tmpdir(),'snapshot-owner-journal-'));
+ try{
+  const contenders=Array.from({length:8},()=>new Promise((resolve,reject)=>{
+   const c=spawn(process.execPath,[fileURLToPath(import.meta.url),'claim',root]);
+   let out='',err='';
+   c.stdout.on('data',d=>out+=d);
+   c.stderr.on('data',d=>err+=d);
+   c.on('error',reject);
+   c.on('close',n=>n===0?resolve(out.trim()):reject(Error(err)));
+  }));
+  const claims=await Promise.all(contenders);
+  assert.equal(claims.filter(x=>x==='true').length,1);
+  assert.equal(claims.filter(x=>x==='false').length,7);
+  const {journal,statusMarker,deploymentJournal}=await open(root);
+  assert.deepEqual(await journal.read(window),record);
+  const next={...record,rev:2,stepIndex:1,pending:null,lastOp:op};
+  assert.equal(await journal.compareAndSet(window,1,next),true);
+  assert.deepEqual(await (await open(root)).journal.read(window),next);
+  assert.equal(await journal.compareAndSet(window,1,next),false);
+  await assert.rejects(journal.compareAndSet(window,2,{...next,rev:3,binding:'f'.repeat(64)}),/BINDING/);
+  await assert.rejects(journal.compareAndSet(window,2,{...next,rev:3,token:'must-not-persist'}),/SCHEMA/);
+  await assert.rejects(journal.read('../escape'),/KEY/);
+  const marker={op,version:377,sourceSha},markerKey=binding+':STAGE';
+  await statusMarker.put(markerKey,marker);
+  assert.deepEqual(await (await open(root)).statusMarker.read(markerKey),marker);
+  assert.equal(await statusMarker.read(binding+':ROLLBACK_STAGE'),null);
+  await assert.rejects(statusMarker.put(markerKey,{...marker,version:378}),/MARKER_EXISTS/);
+  const dk='1'.repeat(64), stageValue={sourceSha,window};
+  await assert.rejects(deploymentJournal.put(dk,{...stageValue,phase:'CAPTURE_WAIT_ACK'}),/DEPLOY_CONFLICT/);
+  const start={...stageValue,phase:'STAGE_PUBLISHED_WAIT_ACK'};
+  const twin=await Promise.allSettled([deploymentJournal.put(dk,start),deploymentJournal.put(dk,start)]);
+  assert.equal(twin.filter(r=>r.status==='fulfilled').length,1);
+  assert.deepEqual(await (await open(root)).deploymentJournal.read(dk),start);
+  for(const phase of ['CAPTURE_WAIT_ACK','STAGE_EDITOR_WAIT_ACK','POINT_WEB_WAIT_ACK'])
+   await deploymentJournal.put(dk,{...stageValue,phase});
+  const staged={...stageValue,phase:'STAGED_LEGACY_CONFIRMED',baseDigest:'2'.repeat(64),stageVersion:377};
+  await deploymentJournal.put(dk,staged);
+  const web={...staged,phase:'ROLLBACK_WEB_WAIT_ACK'};
+  assert.equal(await deploymentJournal.compareAndSet(dk,{...staged,stageVersion:378},web),false);
+  assert.equal(await deploymentJournal.compareAndSet(dk,staged,web),true);
+  const editor={...web,phase:'ROLLBACK_EDITOR_WAIT_ACK'};
+  await assert.rejects(deploymentJournal.put(dk,editor),/DEPLOY_CONFLICT/);
+  assert.equal(await deploymentJournal.compareAndSet(dk,web,{...editor,baseDigest:'3'.repeat(64)}),false);
+  assert.equal(await deploymentJournal.compareAndSet(dk,web,editor),true);
+  const restored={...editor,phase:'ROLLBACK_LEGACY_CONFIRMED'};
+  assert.equal(await deploymentJournal.compareAndSet(dk,editor,restored),true);
+  assert.deepEqual(await (await open(root)).deploymentJournal.read(dk),restored);
+  const markers=await readdir(root);
+  const found=(await Promise.all(markers.map(async d=>[d,await readdir(join(root,d))]))).find(([,e])=>e.length===2&&e.includes('0002.json'));
+  assert.ok(found);
+  const sessionDir=join(root,found[0]);
+  // Incomplete temporary revisions must not count as claims.
+  await writeFile(join(sessionDir,'.pending-crashed'),'{partial', {mode:0o600});
+  assert.deepEqual(await journal.read(window),next);
+  await writeFile(join(sessionDir,'0004.json'),JSON.stringify({...next,rev:4}),{mode:0o600});
+  await assert.rejects(journal.read(window),/GAP/);
+  await rm(join(sessionDir,'0004.json'));
+  await symlink(join(sessionDir,'0001.json'),join(sessionDir,'0003.json'));
+  await assert.rejects(journal.read(window),e=>e.code==='ELOOP');
+  await rm(join(sessionDir,'0003.json'));
+  const done={...next,rev:3,stepIndex:5,done:true,outcome:'OPERATING_VERIFIED'};
+  assert.equal(await journal.compareAndSet(window,2,done),true);
+  await assert.rejects(journal.compareAndSet(window,3,{...next,rev:4}),/BINDING/);
+  const denied=join(root,'open-directory');
+  await mkdir(denied,{mode:0o700}); await chmod(denied,0o755);
+  await assert.rejects(open(denied),/PERMISSION/);
+  const evidence=await readFile(join(sessionDir,'0003.json'),'utf8');
+  assert.ok(!evidence.includes('must-not-persist'));
+  console.log('Snapshot journal passed: one of eight independent processes admitted, exact crash recovery, immutable release marker, permission and integrity denials. No production access.');
+ }finally{await rm(root,{recursive:true,force:true});}
+}
