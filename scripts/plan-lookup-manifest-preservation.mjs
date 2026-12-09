@@ -46,6 +46,7 @@ export function matchesReleaseReadback(plan,{capturedVersion,stagedFiles,restore
 }
 // Read-only quote-only policy review. Does not alter normal GAS deploy gates.
 const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const deferredCount=x=>Number.isSafeInteger(x)&&x>=0&&x<=600;
 const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
 export function reviewFrozenQueue({before,after,window,now,filesMatched}={}){
  const out=reason=>({reason,reviewOnly:true,deployAuthorized:false,writeAuthorized:false});
@@ -58,12 +59,18 @@ export function reviewFrozenQueue({before,after,window,now,filesMatched}={}){
  for(const x of [before,after]){
    if(!x||x.barrier!==w.id||!Number.isSafeInteger(x.at)||x.at<w.since+420000||x.at>now||
       now-x.at>30000||x.activeWriters!==0||x.ledgerWritePending!==false||x.pendingCount!==0||
-      x.deferredCount!==0||x.workerState!=='NOT_RUNNING'||!hash(x.queueRevision)||
+      !deferredCount(x.deferredCount)||x.workerState!=='NOT_RUNNING'||!hash(x.queueRevision)||
       !hash(x.ledgerRevision)||(x.rebuildFrom!==null&&!day(x.rebuildFrom)))
      return out('UNVERIFIED_RUNTIME');
  }
- if(before.at>=after.at||before.rebuildFrom!==after.rebuildFrom||before.queueRevision!==after.queueRevision||
+ if(before.at>=after.at||before.rebuildFrom!==after.rebuildFrom||before.deferredCount!==after.deferredCount||
+   before.queueRevision!==after.queueRevision||
    before.ledgerRevision!==after.ledgerRevision) return out('QUEUE_OR_LEDGER_MOVED');
+ // A past-date rebuild cursor or deferred date remains pending; it is not
+ // proof of an active write. Accept it for lookup review only when both
+ // exact queue captures match inside the existing exclusive barrier.
+ if(before.rebuildFrom!==null||before.deferredCount!==0)
+   return out('FROZEN_SNAPSHOT_BACKLOG_REVIEW_MATCH');
  return out('FROZEN_QUEUE_REVIEW_MATCH');
 }
 
