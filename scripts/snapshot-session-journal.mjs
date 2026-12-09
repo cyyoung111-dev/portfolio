@@ -8,6 +8,7 @@ const keyOk=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(v);
 const stageOk=v=>['PAUSE','STAGE','PROMOTE','REOPEN','ROLLBACK_STAGE','RECOVER_LEGACY'].includes(v);
 const stagePhases=['STAGE_PUBLISHED_WAIT_ACK','CAPTURE_WAIT_ACK','STAGE_EDITOR_WAIT_ACK','POINT_WEB_WAIT_ACK',
  'STAGED_LEGACY_CONFIRMED','ROLLBACK_WEB_WAIT_ACK','ROLLBACK_EDITOR_WAIT_ACK','ROLLBACK_LEGACY_CONFIRMED'];
+const reopenSteps=new Set(['REOPEN','RECOVER_LEGACY']);
 const maxRevision=256;
 const maxSize=2048;
 const digest=s=>createHash('sha256').update(s).digest('hex');
@@ -20,6 +21,11 @@ function parse(s,revision){
  if(valid&&r.type==='releaseMarker'){
   valid=revision===1&&keys(['type','rev','binding','version','op','sourceSha'])&&
     Number.isSafeInteger(r.version)&&r.version>0&&sha(r.op)&&sha(r.sourceSha);
+ }else if(valid&&r.type==='unlockChallenge'){
+  valid=[1,2].includes(revision)&&keys(['type','rev','binding','window','step','nonce','preparedAt','actionAt','actionDigest'])&&
+   keyOk(r.window)&&reopenSteps.has(r.step)&&sha(r.nonce)&&Number.isSafeInteger(r.preparedAt)&&
+   (revision===1?(r.actionAt===null&&r.actionDigest===null):
+    Number.isSafeInteger(r.actionAt)&&r.actionAt>=r.preparedAt&&r.actionAt-r.preparedAt<=30000&&sha(r.actionDigest));
  }else if(valid&&r.type==='deployCheckpoint'){
   const i=stagePhases.indexOf(r.phase),withVersion=i>=4;
   valid=i>=0&&revision===i+1&&keys(['type','rev','binding','phase','sourceSha','window','baseDigest','stageVersion'])&&
@@ -132,7 +138,44 @@ export async function openSnapshotOwnerJournals(directory){
    type:'deployCheckpoint',binding:k,rev:(prior?.rev??0)+1};
   return commit(root,prior?.rev??0,next);
  }
+ const challengeDir=({window,step,binding}={})=>{
+  if(!reopenSteps.has(step)||!sha(binding))throw Error('SNAPSHOT_PRIVATE_JOURNAL_CHALLENGE');
+  sessionDir(window);
+  return dirFor('unlock-challenge',window+':'+step+':'+binding);
+ };
+ async function currentChallenge(request){
+  const r=await current(challengeDir(request));
+  if(r&&(r.type!=='unlockChallenge'||r.window!==request.window||r.binding!==request.binding||r.step!==request.step))
+   throw Error('SNAPSHOT_PRIVATE_JOURNAL_CHALLENGE');
+  return r;
+ }
  return {
+  unlockChallenge:{
+   async prepare({window,step,binding,nonce,preparedAt}){
+    const input={window,step,binding};
+    const control=await current(sessionDir(window));
+    // Only the known paused/promotion path can register an unlock. This
+    // reads the state but never performs or acknowledges an unlock action.
+    if(!control||control.binding!==binding||control.done||control.pending||
+      control.stepIndex!==(step==='REOPEN'?3:1))
+     throw Error('SNAPSHOT_PRIVATE_JOURNAL_CHALLENGE_SESSION');
+    return commit(challengeDir(input),0,{type:'unlockChallenge',rev:1,...input,nonce,preparedAt,actionAt:null,actionDigest:null});
+   },
+   async observeAction({window,step,binding,nonce,actionAt,actionDigest}){
+    const input={window,step,binding};
+    const p=await currentChallenge(input);
+    if(!p||p.rev!==1||p.nonce!==nonce)return false;
+    const control=await current(sessionDir(window));
+    if(!control||control.binding!==binding||control.done||control.pending||
+      control.stepIndex!==(step==='REOPEN'?3:1))
+     throw Error('SNAPSHOT_PRIVATE_JOURNAL_CHALLENGE_SESSION');
+    return commit(challengeDir(input),1,{...p,rev:2,actionAt,actionDigest});
+   },
+   async read(input){
+    const p=await currentChallenge(input);
+    return p?.rev===2?{nonce:p.nonce,actionAt:p.actionAt,actionDigest:p.actionDigest}:null;
+   },
+  },
   deploymentJournal:{
    async read(k){return publicCheckpoint(await current(deploymentDir(k)));},
    async put(k,value){if(!await operateCheckpoint(k,value))throw Error('SNAPSHOT_PRIVATE_JOURNAL_DEPLOY_CONFLICT');},
