@@ -1,9 +1,8 @@
 import {pathToFileURL} from 'node:url';
-import {createHash} from 'node:crypto';
 import {exchangeClaspAccessToken} from './deploy-gas.mjs';
 import {assertCurrentMainRelease} from './gas-release-gate.mjs';
 import {composePortfolioMaintenanceStatus} from './compose-portfolio-maintenance-status-review.mjs';
-import {planSnapshotDualRuntimeReview} from './snapshot-storage-cutover-review.mjs';
+import {planSnapshotDualRuntimeReview,exactSnapshotOwnerOps} from './snapshot-storage-cutover-review.mjs';
 import {probePortfolioMaintenanceStatus} from './publish-portfolio-maintenance-status.mjs';
 
 const repo='cyyoung111-dev/portfolio';
@@ -72,17 +71,14 @@ export async function preflightSnapshotStageLive({
  requireResult(editor.scriptId===env.GAS_SCRIPT_ID&&published.scriptId===env.GAS_SCRIPT_ID,'SNAPSHOT_PREFLIGHT_PROJECT_DRIFT');
  // A single editor-only helper was installed and run unarmed. Treat it as
  // separately pinned evidence, not as main runtime or a publishable file.
- const helpers=(editor.files??[]).filter(f=>f.name==='SnapshotMaintenanceOps');
- requireResult(helpers.length<=1&&helpers.every(f=>f.type==='SERVER_JS'&&typeof f.source==='string'&&
-   createHash('sha256').update(f.source.replace(/\\r\\n/g,'\\n').trim()).digest('hex')===
-    'a1acbf1052fef92ddee1589144c38edf6b827c5785bdc5c04dee29db23ac555b'),
-   'SNAPSHOT_PREFLIGHT_OWNER_CONSOLE_DRIFT');
- const exactBaselineEditor=helpers.length===0?editor.files:editor.files.filter(f=>f!==helpers[0]);
+ let owner;
+ try {owner=exactSnapshotOwnerOps(editor.files);}
+ catch {throw Error('SNAPSHOT_PREFLIGHT_OWNER_CONSOLE_DRIFT');}
  const src=published.files?.find(f=>f.type==='SERVER_JS')?.source?.replace(/\r\n/g,'\n');
  let ready;
  try{
    const statusCandidate=composePortfolioMaintenanceStatus(src).source;
-   ready=plan({published:published.files,editor:exactBaselineEditor,version:376,statusCandidate});
+   ready=plan({published:published.files,editor:editor.files,version:376,statusCandidate});
  }catch{throw Error('SNAPSHOT_PREFLIGHT_EXACT_CANDIDATE_MISMATCH');}
  requireResult(/^[a-f0-9]{64}$/.test(ready.serverSha??''),'SNAPSHOT_PREFLIGHT_EXACT_CANDIDATE_MISMATCH');
  const gate=env.PORTFOLIO_STATUS_TOKEN?await probe({
@@ -94,7 +90,7 @@ export async function preflightSnapshotStageLive({
  await main();
  return {
    status:'SNAPSHOT_CANDIDATE_PREPARED_READ_ONLY',baselineVersion:376,candidateSha:ready.serverSha,
-   gateProbe:gate,processAccess,ownerEditorControl:helpers.length===1?'EXACT_UNPUBLISHED':'NOT_PRESENT',serverInstallStarted:false,storageChanged:false,writeResumed:false
+   gateProbe:gate,processAccess,ownerEditorControl:owner?'EXACT_UNPUBLISHED':'NOT_PRESENT',serverInstallStarted:false,storageChanged:false,writeResumed:false
  };
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
