@@ -4,7 +4,6 @@ on:
   # recovery, but only a dated claim can authorize a single Telegram send.
   schedule:
     - cron: '0 8 * * 1-5'  # 17:00 KST PRIMARY (GitHub start, not guaranteed arrival)
-    - cron: '5 8 * * 1-5'  # 17:05 KST missing-schedule/data recovery only
     - cron: '10 8 * * 1-5' # 17:10 KST missing-schedule/data recovery only
     - cron: '20 8 * * 1-5' # 17:20 KST recovery
     - cron: '40 8 * * 1-5' # 17:40 KST late recovery
