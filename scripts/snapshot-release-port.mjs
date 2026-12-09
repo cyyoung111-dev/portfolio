@@ -1,6 +1,7 @@
 import {stageSnapshotOperatingRelease} from './stage-snapshot-operating-release.mjs';
 import {advanceSnapshotSession} from './snapshot-maintenance-session.mjs';
 import {createHash} from 'node:crypto';
+import {openSnapshotOwnerJournals} from './snapshot-session-journal.mjs';
 
 const normalized=files=>files.map(({name,type,source})=>({name,type,source})).sort((a,b)=>a.name.localeCompare(b.name));
 const digest=files=>createHash('sha256').update(JSON.stringify(normalized(files))).digest('hex');
@@ -103,4 +104,16 @@ export function advanceSnapshotLiveSession({config,journal,release,runtime,statu
    throw Error('SNAPSHOT_RELEASE_PORT_SESSION_MISMATCH');
  return advanceSnapshotSession({config,journal,clock,abort,
    live:createSnapshotReleasePort({window:config.window,release,runtime,statusMarker})});
+}
+
+
+// No default runner or secret lookup. Call this only on a protected owner runner
+// with a private, durable shared filesystem and real owner-runtime adapters.
+export async function advanceSnapshotWithOwnerJournal({
+ directory,config,release,runtime,clock=Date.now,abort=false
+}={}){
+ const {journal,statusMarker,deploymentJournal}=await openSnapshotOwnerJournals(directory);
+ return advanceSnapshotLiveSession({
+  config,journal,statusMarker,runtime,clock,abort,release:{...release,journal:deploymentJournal},
+ });
 }
