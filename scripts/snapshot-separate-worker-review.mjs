@@ -53,6 +53,20 @@ function compose(source){
  // the legacy tab. Never add these backups to the original cleanup registry.
  inFunction('writeSnapshotRows','snapshotBackupRecord = _backupSnapshotBeforeWrite(ss, sh, scopedFundRead === true);',
    '__snapshotReviewBackup_(ss, sh, normDate);',1);
+ // The deployed v376 transport throws a bare admission error; the review
+ // maps only a blocked snapshot save to a structured response. It never
+ // bypasses the gate for writes or exposes permission proof to the browser.
+ inFunction('doPost',"return _issue507GateInvoke_('doPost', _dispatchPortfolioPost_, this, [params]);",[
+   "try { return _issue507GateInvoke_('doPost', _dispatchPortfolioPost_, this, [params]); }",
+   "    catch (error) {",
+   "      if (params.action !== 'saveSnapshot' || String(error.message) !== 'GATE_MAINTENANCE') throw error;",
+   "      _issue507GateInside_ = true;",
+   "      try {",
+   "        if (!String(PropertiesService.getScriptProperties().getProperty('access_token') || '').trim() || !_isAuthorizedRequest(params)) return jsonError('인증 실패');",
+   "        return jsonError('점검 중 · 저장과 전체 동기화를 잠시 멈췄습니다', {code:'GATE_MAINTENANCE'});",
+   "      } finally { _issue507GateInside_ = false; }",
+   "    }"
+ ].join('\n'),1);
  return [...edits.values()].sort((a,b)=>b.start-a.start)
    .reduce((out,e)=>out.slice(0,e.start)+e.body+out.slice(e.end),source);
 }
@@ -89,7 +103,7 @@ function startReview(source, cfg={}){
  const raw=[[...header],[...old]];
  const edits=[], legacyCalls=[], sourceRead=[], backupAttempts=[];
  const storage=cfg.storage??new Map();
- let lock=false;
+ let lock=false, now=Date.now(), sequence=0;
  const ids={original:'fixture-original',active:'fixture-snapshot',sheet:54};
  const sourceId=cfg.sourceId??ids.original;
  const original={getId:()=>sourceId,getSheetByName(name){
@@ -120,18 +134,18 @@ function startReview(source, cfg={}){
   };}};
  if(cfg.badHeader)raw[0][0]='wrong';
  const props={getProperty:k=>storage.get(k)??null,setProperty:(k,v)=>storage.set(k,v),
-  deleteProperty:k=>storage.delete(k)};
+  deleteProperty:k=>storage.delete(k),getProperties:()=>Object.fromEntries(storage)};
  const copies=new Map();
  const backupBook=cfg.backup?{getId:()=>cfg.backup==='same'?ids.active:'fixture-private-backup',
   getSheetById:i=>copies.get(i)}:null;
  const identity=()=>JSON.stringify([ids.active,ids.sheet]);
  let proved=false;
  const context=vm.createContext({
-   Logger:{log(){}},SpreadsheetApp:{flush(){},getActiveSpreadsheet:()=>original},
+   Date:class extends Date{static now(){return now;}},Logger:{log(){}},SpreadsheetApp:{flush(){},getActiveSpreadsheet:()=>original},
    PropertiesService:{getScriptProperties:()=>props},
    LockService:{getScriptLock:()=>({tryLock(){if(lock)return false;lock=true;return true;},
     hasLock:()=>lock,waitLock(){assert.equal(lock,false);lock=true;},releaseLock(){lock=false;}})},
-   Utilities:{getUuid:()=> 'fixture-run',DigestAlgorithm:{SHA_256:'SHA-256'},
+   Utilities:{getUuid:()=> 'fixture-run-'+(++sequence),DigestAlgorithm:{SHA_256:'SHA-256'},
     computeDigest:(_,s)=>Array.from(createHash('sha256').update(s).digest())},
    __snapshotReviewIdentity_:identity,
    __snapshotReviewBackup_:(book,sh,t)=>requireCopiedPreimage({
@@ -156,7 +170,7 @@ function startReview(source, cfg={}){
  context._issue507GateInside_=true;
  context._markSnapshotBackupStatus=()=>{};
  Object.assign(context,{
-  today:()=> '2026-12-09',jsonOk:x=>({status:'ok',...x}),jsonError:e=>({status:'error',message:e}),
+  today:()=> '2026-12-09',jsonOk:x=>({status:'ok',...x}),jsonError:(e,extra)=>({status:'error',message:e,...extra}),
   _tradeLedgerWriteUnverified_:()=>false,
   _detectExternalTradeLedgerChanges_:ss=>{assert.equal(ss,original);return {state:'STABLE'};},
   _readFundUnits:ss=>{assert.equal(ss,original);return [];},
@@ -175,7 +189,66 @@ function startReview(source, cfg={}){
     expectedRowCount:1,storedRowCount:scoped.length,duplicateKeys:[],sourceDataErrors:[]};
   }
  });
- return {context,day,oldDay,planned,raw,edits,legacyCalls,sourceRead,storage,original,sheet,backupAttempts};
+ return {context,day,oldDay,planned,raw,edits,legacyCalls,sourceRead,storage,original,sheet,backupAttempts,advance:ms=>{now+=ms;}};
+}
+function verifyManualSave(source){
+ const f=startReview(source,{backup:'valid'});
+ const c=f.context, props=f.storage;
+ const origLookup=f.original.getSheetByName;
+ const trade=[f.oldDay,'buy','fixture','Fixture','005930',1,1,'주식','','',''];
+ f.original.getSheetByName=name=>name===c.CONFIG.SHEET_TRADES?{
+   getLastRow:()=>2,getLastColumn:()=>11,getRange:()=>({getValues:()=>[[...trade]]})
+ }:origLookup(name);
+ c.getCodeItems=ss=>{assert.equal(ss,f.original);return [{name:'Fixture',code:'005930'}];};
+ props.set('access_token','fixture-token');
+ const invoke=(date=f.day,qty=1,token='fixture-token',price=10)=>{
+  // Same URL-encoded body accepted by the deployed saveSnapshot handler.
+  const data=encodeURIComponent(JSON.stringify([{code:'005930',name:'Fixture',qty,
+    costAmt:1,evalAmt:price,pnl:price-1,pct:(price-1)*100,source:'MANUAL'}]));
+  return c.doPost({postData:{contents:new URLSearchParams({action:'saveSnapshot',date,data,accessToken:token}).toString()}});
+ };
+ const status=()=>c.doGet({parameter:{action:'getWriterGateStatus',accessToken:'fixture-token'}});
+ // Real GAS admission, authentication, ledger validation, scoped writer and
+ // readback, not mocks of the handlers. Local-only gate rollout is synthetic.
+ c._issue507GateInside_=false;
+ assert.equal(invoke(f.day,1,'invalid').status,'error');
+ assert.equal(f.edits.length,0);
+ assert.match(invoke(f.day,2).message,/원장 수량/);
+ assert.equal(f.edits.length,0);
+ const saved=invoke(); assert.equal(saved.status,'ok',JSON.stringify(saved));
+ assert.equal(f.edits.length,1);
+ assert.equal(c.handleGetHistoryDetail(f.day).items[0].evalAmt,10);
+ const releaseId=vm.runInContext('ISSUE507_GATE_RELEASE_ID',c);
+ const gate='issue507_writer_gate_v1';
+ props.set('issue507_writer_gate_rollout_v1',JSON.stringify({
+  releaseId,oldDeploymentsDisabled:true,externalWritersBlocked:true,editorsBlocked:true,
+  verifiedAt:vm.runInContext('Date.now()',c),legacyDrainEvidence:{kind:'EXECUTIONS_UI',
+   scope:'ALL_PROJECT_ACTORS_AND_VERSIONS',terminalOnly:true,reference:'fixture only'}
+ }));
+ assert.equal(c.issue507BeginWriterDrain_().mode,'DRAINING');
+ assert.equal(status().writerGate.mode,'DRAINING');
+ assert.equal(invoke().code,'GATE_MAINTENANCE');
+ assert.equal(invoke(f.day,1,'invalid').code,undefined);
+ assert.throws(()=>c.runPendingTradeSnapshotRebuild(),/GATE_MAINTENANCE/);
+ props.delete('access_token');
+ assert.equal(invoke().code,undefined);
+ props.set('access_token','fixture-token');
+ assert.throws(()=>c.issue507ResumeWriters_(),/GATE_NOT_DRAINED/);
+ assert.equal(f.edits.length,1);
+ f.advance(420001);
+ assert.equal(c.issue507WriterDrainStatus_().activeCount,0);
+ assert.equal(invoke().code,'GATE_MAINTENANCE');
+ assert.equal(c.issue507ResumeWriters_().mode,'OPEN');
+ assert.equal(status().writerGate.mode,'OPEN');
+ // A same-value save after reopening must not duplicate the original row.
+ assert.equal(invoke().status,'ok');
+ assert.equal(f.edits.length,1);
+ const next='2026-10-02';
+ assert.equal(invoke(next).status,'ok');
+ assert.equal(f.edits.length,2);
+ assert.equal(c.handleGetHistoryDetail(next).items[0].evalAmt,10);
+ assert.equal(f.legacyCalls.length,0);
+ assert.equal(Object.keys(JSON.parse(props.get(gate)).active).length,0);
 }
 export function runSeparateSnapshotWorkerReview(source){
  const f=startReview(source);
@@ -250,6 +323,7 @@ export function runSeparateSnapshotWorkerReview(source){
  assert.equal(JSON.parse(resume.storage.get(key)).pass,0);
  assert.match(JSON.parse(resume.storage.get(key)).identity,/fixture-snapshot/);
  assert.throws(()=>startReview(source+'\n'),/SOURCE_DRIFT/);
- return {tests:'worker/history handoff, append and update, independent backup, lost ACK, mismatch, checkpoint invalidation',
+ verifyManualSave(source);
+ return {tests:'worker/history handoff, append and update, independent backup, lost ACK, mismatch, checkpoint invalidation, authenticated manual save, drain/resume',
   liveWrites:0,productionReady:false};
 }
