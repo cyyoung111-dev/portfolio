@@ -804,6 +804,7 @@ async function _readSnapshotPreparationNotice() {
   return until > Date.now();
 }
 let _portfolioMaintenanceStatus = null;
+let _portfolioPreparationScreen = null;
 function _renderPortfolioMaintenanceStatus(view, phase) {
   const message = {
     paused:'포트폴리오 점검 중 · 저장과 전체 동기화를 잠시 멈췄습니다. 재개 안내 전에는 Google 시트도 직접 수정하지 마세요.',
@@ -826,9 +827,21 @@ async function _readPortfolioMaintenanceStatus() {
   if (!target || !getGsheetAccessToken()) {
     clearTimeout(_portfolioMaintenanceStatus?.timer);
     _portfolioMaintenanceStatus = null;
-    _renderPortfolioMaintenanceStatus(view, '');
+    clearTimeout(_portfolioPreparationScreen?.timer);
+    // The same-origin preparation notice contains no account data or write permission.
+    const screen = _portfolioPreparationScreen = {};
+    const preparing = await _readSnapshotPreparationNotice();
+    if (_portfolioPreparationScreen !== screen
+        || getGsheetConnectionGeneration() !== generation
+        || ((typeof GSHEET_API_URL === 'string' && GSHEET_API_URL) && getGsheetAccessToken())) return false;
+    _renderPortfolioMaintenanceStatus(view, preparing ? 'preparing' : '');
+    if (preparing) screen.timer = setTimeout(() => {
+      if (_portfolioPreparationScreen === screen) _renderPortfolioMaintenanceStatus(view, '');
+    }, Math.max(1, _snapshotPreparationNotice.until - Date.now()));
     return false;
   }
+  clearTimeout(_portfolioPreparationScreen?.timer);
+  _portfolioPreparationScreen = null;
   let state = _portfolioMaintenanceStatus;
   if (!state || state.target !== target || state.generation !== generation) {
     clearTimeout(state?.timer);
@@ -846,17 +859,19 @@ async function _readPortfolioMaintenanceStatus() {
     const mode = payload?.status === 'ok' ? payload.writerGate?.mode : null;
     if (mode === 'DRAINING') {
       state.paused = true;
+      state.resumed = false;
       _renderPortfolioMaintenanceStatus(view, 'paused');
     } else if (mode === 'OPEN' && state.paused) {
       state.paused = false;
+      state.resumed = true;
       _renderPortfolioMaintenanceStatus(view, 'resumed');
     } else if (state.paused) {
       _renderPortfolioMaintenanceStatus(view, 'checking');
     } else {
-      // Only use preparation text while the old endpoint cannot report status.
-      state.preparing = mode !== 'OPEN' && await _readSnapshotPreparationNotice();
+      // OPEN permits normal saves, but does not erase a future maintenance notice.
+      state.preparing = await _readSnapshotPreparationNotice();
       if (!current()) return true;
-      _renderPortfolioMaintenanceStatus(view,state.preparing ? 'preparing' : '');
+      _renderPortfolioMaintenanceStatus(view,state.preparing && !state.resumed ? 'preparing' : '');
     }
     clearTimeout(state.timer);
     // Look for the next maintenance window even when the screen stays open.
