@@ -150,13 +150,13 @@ export function checkSnapshotStorageCutoverReview(source){
     getSheetByName(name){if(name==='스냅샷'){calls.legacy++;throw Error('LEGACY_SNAPSHOT_USED');}calls.ledger++;return null;}};
    const workbook={getId:()=>cfg.storeId,getSheetById:id=>id===0?sheet:null};
    const make=(book,grid,gid)=>({getParent:()=>book,getSheetId:()=>gid,getName:()=>book===archive?'Fixture Copy':'스냅샷',
-    getLastColumn:()=>12,getLastRow:()=>grid.length,getRange:(r,c,n,m)=>({
-      getValues:()=>grid.slice(r-1,r-1+n).map(row=>row.slice(c-1,c-1+m)),
+    getLastColumn:()=>12,getLastRow:()=>grid.length,getMaxRows:()=>1000,getRange:(r,c,n,m)=>({
+      getValues:()=>Array.from({length:n},(_,i)=>Array.from({length:m},(_,j)=>grid[r-1+i]?.[c-1+j]??'')),
       getFormulas:()=>Array.from({length:n},()=>Array(m).fill('')),
       setValues(data){
         assert.notEqual(book,archive,'archive must not be edited after copying');
         calls.writes.push([r,c,n,m]);
-        data.forEach((line,i)=>line.forEach((value,j)=>{grid[r-1+i][c-1+j]=value;}));
+        data.forEach((line,i)=>line.forEach((value,j)=>{grid[r-1+i]??=Array(12).fill('');grid[r-1+i][c-1+j]=value;}));
       }})});
    const sheet=make(workbook,badHeader?[[...schema.slice(1),'WRONG'],rows[1]]:rows,0);
    sheet.copyTo=b=>{
@@ -178,6 +178,8 @@ export function checkSnapshotStorageCutoverReview(source){
    c._issue507GateInside_=true;
    c._sheetContentSignature=sh=>JSON.stringify(sh.getRange(1,1,sh.getLastRow(),12).getValues());
    c._touchSnapshotIntegritySourceRevision=()=>{};
+   c._setCodeColumnText=sh=>{assert.equal(sh,sheet);};
+   c._markSnapshotBackupStatus=()=>{};
    c._readFundUnits=ss=>{assert.equal(ss,original);return [];};
    c._getSnapshotIntegritySourceRevision=()=>0;
    c._snapshotIntegrityDateRevisions=()=>({});
@@ -188,6 +190,20 @@ export function checkSnapshotStorageCutoverReview(source){
  const f=setup();
  assert.equal(f.c.handleGetHistoryDetail('2026-10-01').items[0].evalAmt,10);
  assert.equal(f.c._readRawSnapshotRowsByDate(f.original,'2026-10-01').length,1);
+ const save=setup();
+ const lookup=save.original.getSheetByName, c=save.c;
+ save.original.getSheetByName=name=>name===c.CONFIG.SHEET_TRADES?{
+   getLastRow:()=>2,getLastColumn:()=>11,
+   getRange:()=>({getValues:()=>[['2026-09-29','buy','fixture','Fixture','005930',1,1,'주식','','','']]})
+ }:lookup(name);
+ c.getCodeItems=ss=>{assert.equal(ss,save.original);return [{name:'Fixture',code:'005930'}];};
+ const put=(date,n)=>c.handleSaveSnapshot(date,encodeURIComponent(JSON.stringify([{code:'005930',name:'Fixture',qty:1,costAmt:1,evalAmt:n,pnl:n-1,pct:(n-1)*100,source:'KRX'}])));
+ const inserted=put('2026-10-02',12); assert.equal(inserted.status,'ok',JSON.stringify(inserted));
+ assert.equal(c.handleGetHistoryDetail('2026-10-02').items[0].evalAmt,12);
+ const changed=put('2026-10-01',15); assert.equal(changed.status,'ok',JSON.stringify(changed));
+ assert.equal(c.handleGetHistoryDetail('2026-10-01').items[0].evalAmt,15);
+ assert.equal(save.calls.copies,1);
+ assert.equal(save.calls.legacy,0);
  const ctx=f.c._buildSnapshotRangeReadContext(f.original,{});
  assert.equal(f.c._readRawSnapshotRowsByDate(ctx.ss,'2026-10-01').length,1);
  assert.equal(f.c._tradeSnapshotRebuildFromSheetEdit(f.original,{dates:['2026-10-01']}),'2026-10-01');
