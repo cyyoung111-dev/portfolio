@@ -34,7 +34,8 @@
 <style id="mobile-toolbar-safety">
 #portfolio-maintenance-status[hidden] {display:none}
 .action-bar.toolbar-stable .action-update-card > #portfolio-maintenance-status:not([hidden]) {
-  grid-column:1/-1;box-sizing:border-box;width:100%;max-width:100%;min-width:0;
+  display:block;grid-column:1/-1;box-sizing:border-box;width:100%;max-width:100%;min-width:0;
+  padding:5px 8px;border-radius:6px;font-size:.72rem;line-height:1.45;
   white-space:normal;overflow-wrap:anywhere;
 }
 
@@ -120,7 +121,7 @@
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
 <span>조회 상세</span>
 </button>
-<div id="portfolio-maintenance-status" class="action-status-label sl-warn" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+<div id="portfolio-maintenance-status" class="sl-warn" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 <div id="price-updated-label" class="action-status-label sl-idle">⏳ 조회 중...</div>
 <div id="parallel-price-status" class="d-none" role="status" aria-label="별도 서버 저장값 조회" hidden></div>
 </div>
