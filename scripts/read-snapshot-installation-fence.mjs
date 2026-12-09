@@ -40,9 +40,13 @@ export function createSnapshotInstallationFence({
      work.candidateSha!==candidateSha||work.legacyPointer!==true||
      work.activeFile!==activeFile||work.candidateFile!==candidateFile||
      work.activeLockAt!==activeAt||work.candidateLockAt!==candidateAt||
-     Math.min(activeAt,candidateAt)<gate.barrierAt||Math.max(activeAt,candidateAt)>now||
+     !Number.isSafeInteger(work.windowOpenedAt)||work.windowOpenedAt>gate.barrierAt||
+     // External writers may have to be blocked BEFORE the application gate
+     // can begin. The same provider lock must still be present, and neither
+     // lock may have been inherited from an earlier maintenance window.
+     Math.min(activeAt,candidateAt)<work.windowOpenedAt||Math.max(activeAt,candidateAt)>now||
      work.dataVerified!==true||!Number.isSafeInteger(work.checkedAt)||
-     work.checkedAt<Math.max(activeAt,candidateAt)||work.checkedAt>now)
+     work.checkedAt<Math.max(activeAt,candidateAt,gate.barrierAt)||work.checkedAt>now)
    throw Error('SNAPSHOT_LIVE_FENCE_UNVERIFIED');
   return {window,projectId,deploymentId,candidateSha,mode:'DRAINING',activeWriters:0,
    filesLocked:true,dataVerified:true,legacyPointer:true,checkedAt:now,validUntil};
@@ -52,22 +56,26 @@ export async function checkSnapshotInstallationFence(){
  const ids={projectId:'fixture-project-snapshot',deploymentId:'fixture-deploy-snapshot',window:'fixture-maintenance-window',
   activeFile:'fixture-old-snapshot',candidateFile:'fixture-new-snapshot',candidateSha:'a'.repeat(64)};
  const now=2e12,old=now-30000,locked=now-25000;
- function scenario({gate={},work={},unlocked=false,changedTime=false,permission=false}={}){
+ function scenario({gate={},work={},lockedAt=locked,unlocked=false,changedTime=false,permission=false}={}){
   return createSnapshotInstallationFence({...ids,validUntil:now+50000,clock:()=>now,driveToken:'fixture-secret',
    readLiveGate:()=>({...ids,mode:'DRAINING',activeWriters:0,checkedAt:now,barrierAt:old,...gate}),
    readWindowRecord:()=>({...ids,legacyPointer:true,dataVerified:true,checkedAt:now-200,
-    activeLockAt:locked,candidateLockAt:locked,...work}),
+    activeLockAt:lockedAt,candidateLockAt:lockedAt,windowOpenedAt:now-40000,...work}),
    fetchImpl:async(url,opts)=>{
     assert.equal(opts.method,'GET');
     const u=new URL(url), file=u.pathname.split('/').at(-1);
     assert.equal(u.hostname,'www.googleapis.com');
     assert.ok([ids.activeFile,ids.candidateFile].includes(file));
     return {ok:!permission,json:()=>({id:file,trashed:false,contentRestrictions:[{
-       readOnly:!unlocked,restrictionTime:new Date(locked+(changedTime?100:0)).toISOString()}]})};
+       readOnly:!unlocked,restrictionTime:new Date(lockedAt+(changedTime?100:0)).toISOString()}]})};
    }});
  }
  assert.equal((await scenario()()).filesLocked,true);
+ assert.equal((await scenario({lockedAt:now-35000})()).filesLocked,true,
+   'locks applied before admission closes are permitted within the same window');
  for(const p of [{unlocked:true},{permission:true},{changedTime:true},
+  {lockedAt:now-41000},{work:{windowOpenedAt:old+1}},{work:{windowOpenedAt:undefined}},
+  {work:{dataVerified:true,checkedAt:old-1},lockedAt:old-100},
   {gate:{activeWriters:1}},{gate:{checkedAt:now-30000}},{work:{dataVerified:false}},{work:{legacyPointer:false}}])
    await assert.rejects(scenario(p),/SNAPSHOT_/);
  return {staleDenied:true,unlockedDenied:true,providerWrites:0};
