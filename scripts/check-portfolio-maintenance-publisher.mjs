@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {createPortfolioPublisherFence} from './portfolio-publisher-fence.mjs';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {prepareCloseQueueRelease} from './prepare-gas9319-close-queue-release.mjs';
 import {publishPortfolioMaintenanceStatus as publish,probePortfolioMaintenanceStatus as probe} from './publish-portfolio-maintenance-status.mjs';
 
@@ -10,11 +11,18 @@ const scriptId='fixture-project-00001',dep='fixture-deployment-00001',
 const manifest={timeZone:'Asia/Seoul',dependencies:{},exceptionLogging:'STACKDRIVER',runtimeVersion:'V8',
   webapp:{executeAs:'USER_DEPLOYING',access:'ANYONE_ANONYMOUS'}};
 const files=m=>[{name:'appsscript',type:'JSON',source:JSON.stringify(m)},{name:'Code',type:'SERVER_JS',source}];
-const published=files(manifest),editor=files({...manifest,dependencies:{
+const published=files(manifest),editorBase=files({...manifest,dependencies:{
   enabledAdvancedServices:[{userSymbol:'Sheets',version:'v4',serviceId:'sheets'}]}});
+const fixtureOwner=process.env.SNAPSHOT_OWNER_EDITOR_FIXTURE;
+const exactOwner=fixtureOwner?{name:'SnapshotMaintenanceOps',type:'SERVER_JS',
+  source:readFileSync(fixtureOwner,'utf8')}:null;
+const editor=exactOwner?[...editorBase,exactOwner]:editorBase;
 const cfg={scriptId,versionNumber:376,manifestFileName:'appsscript',description:'fixture'};
 function fixture(fault){
   let version=376,head=structuredClone(editor),captured,guarded=false;
+  const drift={name:'SnapshotMaintenanceOps',type:'SERVER_JS',source:'// not the pinned editor helper'};
+  if(fault==='editor-owner-drift')head=[...structuredClone(editorBase),drift];
+  if(fault==='unexpected-extra-editor-file')head.push({...drift,name:'UnexpectedEditorFile'});
   const mutations=[],journal=[];
   let stored;
   const reply=x=>({ok:true,json:async()=>structuredClone(x)});
@@ -54,7 +62,8 @@ function fixture(fault){
     const p=url.split('/v1/projects/'+scriptId+'/')[1];
     if(method==='GET'){
       if(p==='content')return reply({scriptId,files:head});
-      if(p==='content?versionNumber=376')return reply({scriptId,files:published});
+      if(p==='content?versionNumber=376')return reply({scriptId,files:fault==='unexpected-published-helper'?
+        [...published,exactOwner??drift]:published});
       if(p==='content?versionNumber=377')return reply({scriptId,files:captured});
       assert.equal(p,'deployments/'+dep);
       return reply({deploymentId:dep,deploymentConfig:{...cfg,versionNumber:version},
@@ -72,6 +81,7 @@ function fixture(fault){
     }
     if(p==='versions'){
       assert.equal(method,'POST');assert.ok(data.description.endsWith(stored.attemptId));
+      assert.equal(head.some(f=>f.name==='SnapshotMaintenanceOps'),false);
       captured=structuredClone(fault==='wrong-capture'?published:head);
       return reply({scriptId,versionNumber:377});
     }
@@ -89,6 +99,9 @@ function fixture(fault){
 const named=['stage-editor','capture-version','restore-editor','activate'];
 for(const [fault,status,writes,version] of [
   [null,'PUBLISH_VERIFIED',named,377],
+  ['editor-owner-drift','NO_CHANGE',[],376],
+  ['unexpected-extra-editor-file','NO_CHANGE',[],376],
+  ['unexpected-published-helper','NO_CHANGE',[],376],
   ['unfenced','NO_CHANGE',[],376],
   ['dummy-fence','NO_CHANGE',[],376],
   ['stale-main','NO_CHANGE',[],376],
@@ -106,7 +119,8 @@ for(const [fault,status,writes,version] of [
   assert.equal(r.status,status,fault??'nominal');assert.equal(r.financialWrites,0);
   assert.deepEqual(f.mutations,writes);
   assert.equal(f.current().version,version);
-  if(!['expired','lost-stage'].includes(fault))assert.deepEqual(f.current().head,editor);
+  if(!['expired','lost-stage','editor-owner-drift','unexpected-extra-editor-file'].includes(fault))
+    assert.deepEqual(f.current().head,editor);
 }
 const secret='fixture-no-log-access-token';
 for(const [fault,expected] of [[null,'AUTHENTICATED_READ_ONLY_VERIFIED'],['alien','UNVERIFIED'],
@@ -127,4 +141,4 @@ for(const [fault,expected] of [[null,'AUTHENTICATED_READ_ONLY_VERIFIED'],['alien
   assert.equal(r,expected,fault??'nominal');
   assert.equal(get,fault==='alien'?0:fault==='bad-denial'?1:2);
 }
-console.log('Maintenance publisher: 17 fault and transport cases passed; isolated substitute only.');
+console.log('Maintenance publisher: 20 fault and transport cases passed; isolated substitute only.');
