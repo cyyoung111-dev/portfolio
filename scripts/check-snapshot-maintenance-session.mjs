@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import {advanceSnapshotSession as step,bindSnapshotSession as bind} from './snapshot-maintenance-session.mjs';
+const epoch=2e12;
+let assertions=0;
+function setup(window='snapshot-first-session',rows=283){
+ const c={window,rows,project:'fixture-script-project',deployment:'fixture-current-deployment',
+  oldStore:'fixture-original-sheet',newStore:'fixture-dedicated-sheet',backup:'fixture-archive-sheet',
+  source:'a'.repeat(64),scope:'b'.repeat(64),data:'c'.repeat(64),release:'d'.repeat(64),
+  generation:0,approvedAt:epoch-10,expiresAt:epoch+21000};
+ let state=null,now=epoch,pointer=false,paused=false,staged=false,verified=null,lost=null,hide=null,drift=null,saved=false,reopenOp=null;
+ const sent=[];
+ const fixture={
+  c,sent,save:()=>{now+=500;saved=true;},tick:()=>now+=22000,lose:x=>lost=x,hide:x=>hide=x,drift:x=>drift=x,
+  call:abort=>step({config:c,journal,live,clock:()=>now,abort}),journal:()=>state,
+ };
+ const journal={read:()=>structuredClone(state),compareAndSet:(_,r,next)=>{
+   if((state?.rev??0)!==r)return false;
+   state=structuredClone(next);return true;
+ }};
+ const live={
+   observe:({step,expectedOp})=>{
+      const observed={
+       at:now,binding:bind(c),window:c.window,project:c.project,deployment:c.deployment,
+       op:verified,receiptSettled:!!expectedOp&&verified===expectedOp&&hide!==step,
+       store:pointer?c.newStore:c.oldStore,generation:pointer?1:0,gate:paused?'DRAINING':'OPEN',
+       activeWriters:0,drainVerified:paused,pauseAccepted:paused,exclusiveLeaseHeld:true,approvalCurrent:true,
+       singleOperatingDeployment:true,pauseControlReady:true,recoveryControlReady:true,noticeControlReady:true,recoveryBackupReadback:true,
+       bothFilesLocked:true,sourceAndBackupMatched:true,storageReleaseReady:true,
+       sameReleaseOnEditAndWeb:staged,noticeShowsPaused:paused,sourceSha:c.release,dataSha:c.data,
+       immutableBackupMatched:true,correctedReadbackMatched:true,noticeShowsReopened:!paused,readbackMatches:true,
+       dataReadbackMatched:true,rollbackBackupPresent:true,targetUnlocked:true,oldFileRestoredExpected:true,promotionSealed:pointer,
+       recoveryLeaseHeld:true,exactPreimageTwice:true,noPromotionIntent:!pointer,noCapabilityIssued:!pointer,
+       bothLocksCanBeRestored:true,preimageSha:c.source,originalIntact:true,rollbackConfirmed:!pointer,
+       appReadMatches:pointer,automaticSaveMatched:saved,reopenedAt:epoch,saveAt:now,
+       reopenOp,savedStore:pointer?c.newStore:c.oldStore,
+      };
+      return {...observed,...drift};
+   },
+   execute:({step,op})=>{
+      sent.push(step);
+      if(step==='PAUSE')paused=true;
+      if(step==='STAGE')staged=true;
+      if(step==='PROMOTE')pointer=true;
+      if(step==='REOPEN'){paused=false;reopenOp=op;}
+      if(step==='RECOVER_LEGACY')paused=false;
+      verified=op;
+      if(lost===step)throw Error('reply lost');
+   }
+ };
+ return fixture;
+}
+function equal(a,b){assert.deepEqual(a,b);assertions++;}
+const f=setup();
+for(const expected of ['PAUSE','STAGE','PROMOTE','REOPEN'])equal(await f.call(),{status:'STEP_CONFIRMED',step:expected});
+equal((await f.call()).status,'AWAIT_AUTOMATIC_SAVE_EVIDENCE');
+f.save(); equal((await f.call()).status,'OPERATING_VERIFIED');
+equal((await f.call()).status,'OPERATING_VERIFIED');equal(f.sent,['PAUSE','STAGE','PROMOTE','REOPEN']);
+const lost=setup();
+lost.lose('PROMOTE');await lost.call();await lost.call();
+equal((await lost.call()).status,'HOLD_UNSETTLED');
+lost.hide('PROMOTE'); equal((await lost.call(true)).status,'HOLD_UNSETTLED');
+lost.hide(null); equal(await lost.call(),{status:'STEP_CONFIRMED',step:'PROMOTE'});
+equal((await lost.call(true)).status,'SAFE_LEGACY_RECOVERY_UNAVAILABLE');
+equal(lost.sent,['PAUSE','STAGE','PROMOTE']);
+const safe=setup();
+await safe.call();safe.tick();equal((await safe.call()).status,'WINDOW_NOT_AUTHORIZED');
+equal((await safe.call(true)).status,'ABORTED_LEGACY_RESUMED');equal(safe.sent,['PAUSE','RECOVER_LEGACY']);
+const refusal=setup();
+refusal.drift({recoveryControlReady:false});
+equal((await refusal.call()).status,'PRECONDITION_MISSING');equal(refusal.sent,[]);
+const stale=setup();
+stale.drift({at:epoch-16000});
+equal((await stale.call()).status,'LIVE_EVIDENCE_UNVERIFIED');equal(stale.sent,[]);
+const second=setup('snapshot-new-scope-window',12);
+assert.notEqual(bind(f.c),bind(second.c));
+equal((await second.call()).status,'STEP_CONFIRMED');
+const concurrent=setup();
+await Promise.all([concurrent.call(),concurrent.call()]);
+equal(concurrent.sent,['PAUSE']);
+console.log(JSON.stringify({assertions,providerWrites:0,scenarios:['normal','lost response','safe recovery','missing recovery','stale data','new scope','parallel starts']}));
