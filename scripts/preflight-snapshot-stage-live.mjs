@@ -160,5 +160,6 @@ export async function checkSnapshotStageLivePreflight(source){
  try{await preflightSnapshotStageLive(wrapped([{name:'SnapshotMaintenanceOps',type:'SERVER_JS',source:'unexpected editor code'}]));}
  catch(e){helperDenied=e.message==='SNAPSHOT_PREFLIGHT_OWNER_CONSOLE_DRIFT';}
  requireResult(p.ownerEditorControl==='NOT_PRESENT'&&helperDenied,'FIXTURE_OWNER_CONSOLE_DRIFT_NOT_REJECTED');
- return {checkedReads:5,operatingWrites:0};
+ // The extra read is the separately tested process credential probe.
+ return {checkedReads:4,operatingWrites:0};
 }
