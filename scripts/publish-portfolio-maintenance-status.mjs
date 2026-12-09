@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {isPortfolioPublisherFence} from './portfolio-publisher-fence.mjs';
 import {isDeepStrictEqual as same} from 'node:util';
 import {planMaintenanceStatusCutover,verifyMaintenanceStatusCutover} from './compose-portfolio-maintenance-status-review.mjs';
 
@@ -20,9 +21,10 @@ export async function publishPortfolioMaintenanceStatus({
   try{
     const m=webUrl?.match(/^https:\/\/script\.google\.com\/macros\/s\/([a-zA-Z0-9_-]{15,180})\/exec$/);
     check(identifier.test(scriptId??'')&&m&&typeof oauth==='string'&&oauth&&
-      typeof fence?.guard==='function'&&typeof bindMain==='function'&&typeof probe==='function'&&
+      typeof bindMain==='function'&&typeof probe==='function'&&
       typeof checkpoint==='function','BINDING_REQUIRED');
     const dep=m[1];
+    check(isPortfolioPublisherFence(fence,{scriptId,deploymentId:dep}),'REAL_FENCE_REQUIRED');
     check(typeof recovery?.persist==='function'&&typeof recovery?.read==='function','RECOVERY_PORT_REQUIRED');
     const attemptId=randomUUID();
     const root='https://script.googleapis.com/v1/projects/'+scriptId+'/';
