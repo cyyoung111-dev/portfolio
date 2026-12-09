@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import {advanceSnapshotSession as step,bindSnapshotSession as bind} from './snapshot-maintenance-session.mjs';
+import {createSnapshotUnlockReader} from './read-snapshot-installation-fence.mjs';
 const epoch=2e12;
 let assertions=0;
 function setup(window='snapshot-first-session',rows=283){
  const c={window,rows,project:'fixture-script-project',deployment:'fixture-current-deployment',
   oldStore:'fixture-original-sheet',newStore:'fixture-dedicated-sheet',backup:'fixture-archive-sheet',
   source:'a'.repeat(64),scope:'b'.repeat(64),data:'c'.repeat(64),release:'d'.repeat(64),
-  generation:0,approvedAt:epoch-10,expiresAt:epoch+21000};
+  generation:0,approvedAt:epoch-10000,expiresAt:epoch+21000};
  let state=null,now=epoch,pointer=false,paused=false,staged=false,verified=null,lost=null,hide=null,drift=null,saved=false,reopenOp=null;
  const sent=[];
  const fixture={
-  c,sent,save:()=>{now+=500;saved=true;},tick:()=>now+=22000,lose:x=>lost=x,hide:x=>hide=x,drift:x=>drift=x,
+  c,sent,observe:()=>live.observe({step:'REOPEN'}),save:()=>{now+=500;saved=true;},tick:()=>now+=22000,lose:x=>lost=x,hide:x=>hide=x,drift:x=>drift=x,
   call:abort=>step({config:c,journal,live,clock:()=>now,abort}),journal:()=>state,
  };
  const journal={read:()=>structuredClone(state),compareAndSet:(_,r,next)=>{
@@ -23,6 +24,8 @@ function setup(window='snapshot-first-session',rows=283){
        at:now,binding:bind(c),window:c.window,project:c.project,deployment:c.deployment,
        op:verified,receiptSettled:!!expectedOp&&verified===expectedOp&&hide!==step,
        store:pointer?c.newStore:c.oldStore,generation:pointer?1:0,gate:paused?'DRAINING':'OPEN',
+       barrierAt:now-9000,unlockReceipt:{source:'DRIVE_FILES_GET',window:c.window,actionAt:now-6000,
+         samples:[now-4500,now-3000].map(at=>({at,files:[c.oldStore,c.newStore].map(id=>({id,locked:false,lockedAt:null,canModifyContent:true}))}))},
        activeWriters:0,drainVerified:paused,pauseAccepted:paused,exclusiveLeaseHeld:true,approvalCurrent:true,
        singleOperatingDeployment:true,pauseControlReady:true,recoveryControlReady:true,noticeControlReady:true,recoveryBackupReadback:true,
        bothFilesLocked:true,sourceAndBackupMatched:true,storageReleaseReady:true,
@@ -97,6 +100,50 @@ equal(await uncertainStage.call(),{status:'STEP_CONFIRMED',step:'STAGE'});
 equal(await uncertainStage.call(),{status:'STEP_CONFIRMED',step:'ROLLBACK_STAGE'});
 equal(await uncertainStage.call(),{status:'ABORTED_LEGACY_RESUMED',step:'RECOVER_LEGACY'});
 equal(uncertainStage.sent,['PAUSE','STAGE','ROLLBACK_STAGE','RECOVER_LEGACY']);
+for(const stepName of ['REOPEN','RECOVER_LEGACY']){
+ const t=setup();
+ await t.call();
+ if(stepName==='REOPEN'){await t.call();await t.call();}
+ const observed=t.observe();
+ const receipt=observed.unlockReceipt,[first,last]=receipt.samples;
+ for(const patch of [
+  {unlockReceipt:undefined},
+  {unlockReceipt:{...receipt,source:'BROWSER_CLICK'}},
+  {unlockReceipt:{...receipt,window:'different-maintenance-window'}},
+  {unlockReceipt:{...receipt,actionAt:first.at}},
+  {unlockReceipt:{...receipt,samples:[first,{...last,at:first.at+1}]}},
+  {unlockReceipt:{...receipt,samples:[first,{...last,files:[last.files[0],last.files[0]]}]}},
+  {unlockReceipt:{...receipt,samples:[first,{...last,files:[last.files[0],{...last.files[1],locked:true,lockedAt:last.at}]}]}},
+  {unlockReceipt:{...receipt,samples:[first,{...last,files:[last.files[0],{...last.files[1],canModifyContent:false}]}]}},
+ ]){
+  t.drift(patch);
+  equal(await t.call(stepName==='RECOVER_LEGACY'),{status:'PRECONDITION_MISSING',step:stepName});
+  equal(t.sent.includes(stepName),false);
+ }
+ t.drift(null);
+ equal(await t.call(stepName==='RECOVER_LEGACY'),stepName==='REOPEN'?
+  {status:'STEP_CONFIRMED',step:stepName}:{status:'ABORTED_LEGACY_RESUMED',step:stepName});
+}
+{
+ const t=setup().c;
+ function reader(mode='ok'){
+  let time=epoch,calls=0;
+  const r=createSnapshotUnlockReader({activeFile:t.oldStore,candidateFile:t.newStore,window:t.window,driveToken:'fixture-only',
+   clock:()=>time,wait:async ms=>{time+=mode==='short'?100:ms;},fetchImpl:async(uri,opts)=>{
+    calls++; assert.equal(uri.origin,'https://www.googleapis.com'); assert.equal(opts.method,'GET');
+    const file=uri.pathname.split('/').at(-1);
+    assert.ok([t.oldStore,t.newStore].includes(file));
+    const rs=(mode==='lag'&&calls===4)?[{readOnly:true}]:[];
+    return {ok:mode!=='denied',json:async()=>({id:file,contentRestrictions:rs,capabilities:{canModifyContent:mode!=='modify-denied'}})};
+   }});
+  return {r,count:()=>calls};
+ }
+ const input={actionAt:epoch-2000,expectedWindow:t.window};
+ const good=reader(); equal((await good.r(input)).samples.length,2); equal(good.count(),4);
+ const wrong=reader(); await assert.rejects(wrong.r({...input,expectedWindow:'wrong'}),/WINDOW/); equal(wrong.count(),0);
+ for(const [mode,error] of [['lag',/NOT_SETTLED/],['denied',/PROVIDER_DENIED/],['short',/STALE/],['modify-denied',/NOT_SETTLED/]])
+  await assert.rejects(reader(mode).r(input),error);
+}
 const refusal=setup();
 refusal.drift({recoveryControlReady:false});
 equal((await refusal.call()).status,'PRECONDITION_MISSING');equal(refusal.sent,[]);
