@@ -57,3 +57,7 @@ console.log('Safe staged routing: both runtimes first, one shared switch, no sil
 
 assert.deepEqual(checkSnapshotPromotionConsoleReview(source),{pointerWritesFixtureOnly:1,productionWrites:0});
 console.log('Snapshot promotion: owner-only, backup parity, gate stays paused, no replay on lost response.');
+
+const {checkStageSnapshotOperatingRelease}=await import('./stage-snapshot-operating-release.mjs');
+assert.deepEqual(await checkStageSnapshotOperatingRelease(),{fixtureApiWrites:4,productionWrites:0});
+console.log('Snapshot operating staging: exact editor/published manifests and fenced mutations.');
