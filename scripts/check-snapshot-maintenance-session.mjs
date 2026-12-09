@@ -78,3 +78,8 @@ const concurrent=setup();
 await Promise.all([concurrent.call(),concurrent.call()]);
 equal(concurrent.sent,['PAUSE']);
 console.log(JSON.stringify({assertions,providerWrites:0,scenarios:['normal','lost response','safe recovery','missing recovery','stale data','new scope','parallel starts']}));
+
+// Test the exact pinned GAS candidate, not just the maintenance orchestrator.
+const {prepareCloseQueueRelease}=await import('./prepare-gas9319-close-queue-release.mjs');
+const {checkSnapshotPromotionConsoleReview}=await import('./snapshot-storage-cutover-review.mjs');
+equal(checkSnapshotPromotionConsoleReview(prepareCloseQueueRelease().candidate).resumeCallsFixtureOnly,1);
