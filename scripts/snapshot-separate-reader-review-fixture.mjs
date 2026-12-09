@@ -65,3 +65,7 @@ console.log('Snapshot operating staging: exact editor/published manifests and fe
 const {checkSnapshotInstallationFence}=await import('./read-snapshot-installation-fence.mjs');
 assert.deepEqual(await checkSnapshotInstallationFence(),{staleDenied:true,unlockedDenied:true,providerWrites:0});
 console.log('Installation fence: live Drive metadata, fresh paused state and exact data receipt only.');
+
+const {checkSnapshotStageLivePreflight}=await import('./preflight-snapshot-stage-live.mjs');
+assert.deepEqual(await checkSnapshotStageLivePreflight(source),{checkedReads:4,operatingWrites:0});
+console.log('Operational snapshot preflight: no project or spreadsheet writes.');
