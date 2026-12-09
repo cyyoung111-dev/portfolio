@@ -84,4 +84,42 @@ drift.advance(420000);
 drift.p.set(configKey,JSON.stringify({...config,accessProof:changeProof(1,{status:'UNKNOWN'})}));
 assert.throws(()=>drift.c.snapshot283VerifyPaused(),/WRITE_ACCESS_UNVERIFIED/);
 assert.equal(JSON.parse(drift.p.get(gateKey)).mode,'DRAINING');tested++;
+const expiredNow=start+650003, recoveryKey='snapshot283_fixture_recovery_proof';
+const preimageDigest='d'.repeat(64);
+const abortJournal={...row,phase:'ABORTED_NO_WRITE',writeIntentRecorded:false,preimageDigest};
+const recoveryProof={workbookId:'!SNAPSHOT_283_EDITOR_FIXTURE!',barrierAt:start,
+ scopeDigest:config.scopeDigest,sourceDigest:config.sourceDigest,backupDigest:config.backupDigest,
+ firstAt:expiredNow-2,secondAt:expiredNow-1,firstDigest:preimageDigest,secondDigest:preimageDigest,
+ accessProof:config.accessProof.map((r,i)=>({...r,observedAt:expiredNow,validThrough:expiredNow+90000,
+  receipt:`fixture:recovery-${i}`}))};
+function expiredFixture(journal=abortJournal,proof=recoveryProof){
+ const a=setup();a.c.snapshot283PauseForRepair();a.advance(expiredNow-start);
+ if(journal)a.p.set(journalKey,JSON.stringify(journal));
+ if(proof)a.p.set(recoveryKey,JSON.stringify(proof));
+ return a;
+}
+for(const [journal,proof,capability,reason] of [
+ [null,recoveryProof,false,/REPAIR_RESULT_UNVERIFIED/],
+ [{...abortJournal,phase:'VERIFIED'},recoveryProof,false,/EXPIRED_NO_WRITE_RECOVERY_UNVERIFIED/],
+ [{...abortJournal,writeIntentRecorded:true},recoveryProof,false,/EXPIRED_NO_WRITE_RECOVERY_UNVERIFIED/],
+ [abortJournal,recoveryProof,true,/EXPIRED_NO_WRITE_RECOVERY_UNVERIFIED/],
+ [abortJournal,{...recoveryProof,barrierAt:start-1},false,/EXPIRED_NO_WRITE_RECOVERY_UNVERIFIED/],
+ [abortJournal,{...recoveryProof,secondDigest:'e'.repeat(64)},false,/EXPIRED_NO_WRITE_RECOVERY_UNVERIFIED/],
+ [abortJournal,{...recoveryProof,firstAt:start},false,/EXPIRED_NO_WRITE_RECOVERY_UNVERIFIED/],
+ [abortJournal,{...recoveryProof,accessProof:config.accessProof},false,/EXPIRED_NO_WRITE_RECOVERY_UNVERIFIED/]
+]){
+ const a=expiredFixture(journal,proof);
+ if(capability)a.p.set('snapshot283_fixture_repair_capability','open');
+ assert.throws(()=>a.c.snapshot283RecoverExpiredNoWrite(),reason);
+ assert.equal(JSON.parse(a.p.get(gateKey)).mode,'DRAINING');tested++;
+}
+const early=setup();
+early.c.snapshot283PauseForRepair();
+assert.throws(()=>early.c.snapshot283RecoverExpiredNoWrite(),/WINDOW_UNVERIFIED/);tested++;
+const expired=expiredFixture();
+assert.throws(()=>expired.c.snapshot283VerifyPaused(),/WINDOW_UNVERIFIED/);
+assert.throws(()=>expired.c.snapshot283ResumeAfterRepair(),/WINDOW_UNVERIFIED/);
+assert.equal(expired.c.snapshot283RecoverExpiredNoWrite().phase,'OPEN');
+assert.throws(()=>expired.c.snapshot283RecoverExpiredNoWrite(),/GATE_NOT_BOUND/);
+assert.equal(JSON.parse(expired.p.get(gateKey)).mode,'OPEN');tested++;
 console.log(JSON.stringify({snapshot283OwnerConsoleChecks:tested,fixture:true,financialWrites:0,operatingMutations:0}));
