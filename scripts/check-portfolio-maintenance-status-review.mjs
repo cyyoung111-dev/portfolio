@@ -8,12 +8,14 @@ import {fingerprintCanonicalManifest} from './gas-manifest-settings-review.mjs';
 const web=readFileSync(new URL('../src/web/features/settings/settings_fetch.js',import.meta.url),'utf8');
 const html=readFileSync(new URL('../src/web/index.html',import.meta.url),'utf8');
 const sw=readFileSync(new URL('../src/web/sw.js',import.meta.url),'utf8');
-const start=web.indexOf('let _portfolioMaintenanceStatus');
+const start=web.indexOf('let _snapshotPreparationNotice');
 const end=web.indexOf('async function quickFetchByDate');
 assert.ok(start>0&&end>start);
 assert.match(html,/class="action-update-card"[\s\S]*?id="portfolio-maintenance-status"[^>]*role="status"/);
 assert.match(web,/if \(await _readPortfolioMaintenanceStatus\(\)\) \{[\s\S]*?return false;/);
-assert.ok(html.includes('settings_fetch.js?v=20261209-2')&&sw.includes('settings_fetch.js?v=20261209-2'));
+const settingsVersion=html.match(/settings_fetch\.js\?v=(\d{8}-\d+)/)?.[1];
+assert.ok(settingsVersion&&sw.includes('settings_fetch.js?v='+settingsVersion)&&sw.includes('portfolio-cache-'+settingsVersion),
+ 'settings script revision must match the service-worker precache and cache namespace');
 const raw=prepareCloseQueueRelease().candidate;
 const review=composePortfolioMaintenanceStatus(raw);
 const values=new Map([['access_token','secret-fixture']]);
@@ -43,6 +45,8 @@ assert.equal(send('action=getWriterGateStatus&accessToken=secret-fixture').write
 let now=0, generation=0, calls=0, response, timer=null;
 const view={textContent:'',hidden:true,classList:{toggle(){}}};
 const ctx=vm.createContext({GSHEET_API_URL:'fixture',Date:{now:()=>now},document:{hidden:false},
+  URL,AbortSignal,location:{href:'https://fixture.example/app/',origin:'https://fixture.example'},
+  fetch:async () => ({ok:true,json:async () => ({version:1,kind:'none'})}),
   getGsheetConnectionGeneration:()=>generation,isGsheetConnectionCurrent:(u,g)=>u==='fixture'&&g===generation,
   $el:id=>id==='portfolio-maintenance-status'?view:null,
   setTimeout:(fn,ms)=>(timer={fn,ms},1),clearTimeout(){timer=null;},

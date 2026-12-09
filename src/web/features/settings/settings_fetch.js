@@ -779,10 +779,35 @@ function _renderUnavailablePriceBadge() {
 let _fullPortfolioUpdateInProgress = false;
 
 // The update card reports the authenticated managed-writer status only.
+// A same-origin bulletin can announce preparation even before the GAS status
+// route is deployed. It never represents a lock, authorizes a save, or claims resume.
+let _snapshotPreparationNotice = { checkedAt:0, until:0 };
+function _snapshotPreparationUntil(payload, now) {
+  const max = 3 * 60 * 60 * 1000;
+  if (payload?.version !== 1 || payload.kind !== 'snapshot-preparation'
+      || !Number.isSafeInteger(payload.start) || !Number.isSafeInteger(payload.end)
+      || payload.end <= now || payload.start > now || payload.end <= payload.start
+      || payload.end - payload.start > max) return 0;
+  return payload.end;
+}
+async function _readSnapshotPreparationNotice() {
+  const now = Date.now(), prior = _snapshotPreparationNotice;
+  if (now - prior.checkedAt < 30000) return prior.until > now;
+  let until = 0;
+  try {
+    const url = new URL('./snapshot-maintenance-window.json', location.href);
+    if (url.origin !== location.origin) return false;
+    const response = await fetch(url.href,{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(2000)});
+    if (response.ok) until = _snapshotPreparationUntil(await response.json(),Date.now());
+  } catch (_) { /* do not infer a write lock from a failed bulletin */ }
+  _snapshotPreparationNotice = { checkedAt:now, until };
+  return until > Date.now();
+}
 let _portfolioMaintenanceStatus = null;
 function _renderPortfolioMaintenanceStatus(view, phase) {
   const message = {
     paused:'포트폴리오 점검 중 · 저장과 전체 동기화를 잠시 멈췄습니다. 재개 안내 전에는 Google 시트도 직접 수정하지 마세요.',
+    preparing:'스냅샷 점검 준비 중입니다. 저장이 실제로 중지된 상태는 아직 확인되지 않았습니다.',
     checking:'점검 재개 여부를 확인하지 못했습니다. 확인될 때까지 저장과 시트 직접 수정을 잠시 기다려 주세요.',
     resumed:'포트폴리오 저장과 전체 동기화가 재개됐습니다.'
   }[phase] || '';
@@ -815,7 +840,7 @@ async function _readPortfolioMaintenanceStatus() {
   const current = () => _portfolioMaintenanceStatus === state && isGsheetConnectionCurrent(target,generation);
   const pending = Promise.resolve().then(() => requestGsheetFormJson('getWriterGateStatus', {}, {
     targetUrl:target,timeoutMs:3500,retry:0,waitForBody:true
-  })).catch(() => null).then(payload => {
+  })).catch(() => null).then(async payload => {
     if (!current()) return true; // a stale response must not start a save on a changed connection
     state.checkedAt = Date.now();
     const mode = payload?.status === 'ok' ? payload.writerGate?.mode : null;
@@ -828,14 +853,16 @@ async function _readPortfolioMaintenanceStatus() {
     } else if (state.paused) {
       _renderPortfolioMaintenanceStatus(view, 'checking');
     } else {
-      // Clear a previous resume message on the next observation.
-      _renderPortfolioMaintenanceStatus(view, '');
+      // Only use preparation text while the old endpoint cannot report status.
+      state.preparing = mode !== 'OPEN' && await _readSnapshotPreparationNotice();
+      if (!current()) return true;
+      _renderPortfolioMaintenanceStatus(view,state.preparing ? 'preparing' : '');
     }
     clearTimeout(state.timer);
     // Look for the next maintenance window even when the screen stays open.
     // Do not poll a disconnected, hidden, or legacy endpoint that never answered.
     state.supported = state.supported || mode === 'OPEN' || mode === 'DRAINING';
-    state.timer = state.supported && typeof document !== 'undefined' && !document.hidden
+    state.timer = (state.supported || state.preparing) && typeof document !== 'undefined' && !document.hidden
       ? setTimeout(() => { if (current() && !document.hidden) void _readPortfolioMaintenanceStatus(); }, state.paused ? 31000 : 61000) : null;
     return state.paused;
   }).finally(() => { if (state.pending === pending) state.pending = null; });
