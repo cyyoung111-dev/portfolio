@@ -40,22 +40,26 @@ assert.throws(()=>send('action=getWriterGateStatus&accessToken=secret-fixture'),
 values.set('access_token','secret-fixture');
 state('OPEN');
 assert.equal(send('action=getWriterGateStatus&accessToken=secret-fixture').writerGate.mode,'OPEN');
-let now=0, generation=0, calls=0, response;
+let now=0, generation=0, calls=0, response, timer=null;
 const view={textContent:'',hidden:true,classList:{toggle(){}}};
 const ctx=vm.createContext({GSHEET_API_URL:'fixture',Date:{now:()=>now},document:{hidden:false},
   getGsheetConnectionGeneration:()=>generation,isGsheetConnectionCurrent:(u,g)=>u==='fixture'&&g===generation,
   $el:id=>id==='portfolio-maintenance-status'?view:null,
-  setTimeout:()=>1,clearTimeout(){},
+  setTimeout:(fn,ms)=>(timer={fn,ms},1),clearTimeout(){timer=null;},
   getGsheetAccessToken:()=> 'secret-fixture',
   requestGsheetFormJson:(action,params,opts)=>{assert.equal(action,'getWriterGateStatus');assert.equal(opts.retry,0);calls++;return response;}});
 vm.runInContext(web.slice(start,end),ctx);
 const read=()=>ctx._readPortfolioMaintenanceStatus();const later=()=>{now+=31000;};
 response={status:'ok',writerGate:{mode:'OPEN'}};assert.equal(await read(),false);assert.equal(view.hidden,true);
 assert.equal(await read(),false);assert.equal(calls,1);
-later(); response={status:'ok',writerGate:{mode:'DRAINING'}};assert.equal(await read(),true);assert.match(view.textContent,/점검 중/);
+assert.equal(timer.ms,61000);
+now+=timer.ms;response={status:'ok',writerGate:{mode:'DRAINING'}};timer.fn();
+assert.equal(await read(),true);assert.match(view.textContent,/점검 중/);assert.equal(timer.ms,31000);
 later(); response=null;assert.equal(await read(),true);assert.match(view.textContent,/확인하지 못했습니다/);
 later(); response={status:'ok',writerGate:{mode:'OPEN'}};assert.equal(await read(),false);assert.match(view.textContent,/재개됐습니다/);
-generation++; response={status:'error'};assert.equal(await read(),false);assert.equal(view.hidden,true);
+assert.equal(timer.ms,61000);now+=timer.ms;timer.fn();
+assert.equal(await read(),false);assert.equal(view.hidden,true);
+generation++; response={status:'error'};assert.equal(await read(),false);assert.equal(view.hidden,true);assert.equal(timer,null);
 later(); let resolve;response=new Promise(r=>{resolve=r;});const delayed=read();await Promise.resolve();generation++;
 resolve({status:'ok',writerGate:{mode:'DRAINING'}});assert.equal(await delayed,true);assert.equal(view.hidden,true);
 const pubManifest=JSON.stringify({timeZone:'Asia/Seoul',runtimeVersion:'V8'});
