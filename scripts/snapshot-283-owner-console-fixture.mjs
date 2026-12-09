@@ -122,4 +122,23 @@ assert.throws(()=>expired.c.snapshot283ResumeAfterRepair(),/WINDOW_UNVERIFIED/);
 assert.equal(expired.c.snapshot283RecoverExpiredNoWrite().phase,'OPEN');
 assert.throws(()=>expired.c.snapshot283RecoverExpiredNoWrite(),/GATE_NOT_BOUND/);
 assert.equal(JSON.parse(expired.p.get(gateKey)).mode,'OPEN');tested++;
+// Names copied from the owner Apps Script trigger inventory. This proves the
+// entrypoints of the pinned code, not that every live trigger uses this project
+// or release; a same-title project is not an identity check.
+const ownerSchedule20261209=[
+ 'runPortfolioHistoricalBackfill2240','runPortfolioMorningKrxBackfill0845','runDailyPortfolioClose1900',
+ 'runPendingTradeSnapshotRebuild','runPortfolioCloseBackfill2210','handleSnapshotIntegritySheetChange',
+ 'syncMortgageFromSchedule','runDeferredFundAfterPortfolioCloseFailure','handleSnapshotIntegritySheetEdit',
+ 'runPortfolioHistoricalBackfill0010','runPortfolioCloseWatchdog2030','runCodeNormalize1550'
+];
+assert.equal(new Set(ownerSchedule20261209).size,12);
+for(const name of ownerSchedule20261209){
+ const a=setup();
+ a.c.snapshot283PauseForRepair();
+ assert.equal(typeof a.c[name],'function',name);
+ const initial=a.p.get(gateKey);
+ assert.throws(()=>a.c[name]({}),{message:'GATE_MAINTENANCE'},name);
+ assert.equal(a.p.get(gateKey),initial,name);
+ tested++;
+}
 console.log(JSON.stringify({snapshot283OwnerConsoleChecks:tested,fixture:true,financialWrites:0,operatingMutations:0}));
