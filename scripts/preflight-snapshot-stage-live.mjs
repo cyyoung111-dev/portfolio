@@ -12,11 +12,14 @@ const sha=x=>/^[a-f0-9]{40}$/.test(x??'');
 function requireResult(value,reason){if(!value)throw Error(reason);}
 
 
-async function observedProcessAccess({scriptId, existingProcessCredential, exchange, fetchImpl}) {
- if (!existingProcessCredential) return 'PROCESS_CREDENTIAL_NOT_CONFIGURED';
+async function observedProcessAccess({scriptId, existingProcessCredential, deploymentToken, exchange, fetchImpl}) {
+ if (!existingProcessCredential && !deploymentToken) return 'PROCESS_CREDENTIAL_NOT_CONFIGURED';
  let token;
- try { token=await exchange(existingProcessCredential,fetchImpl); }
- catch { return 'PROCESS_CREDENTIAL_REFRESH_FAILED'; }
+ if (existingProcessCredential) {
+   try { token=await exchange(existingProcessCredential,fetchImpl); }
+   catch { /* A failed optional credential does not rule out the existing deployment identity. */ }
+ }
+ token=token||deploymentToken;
  if(typeof token!=='string'||!token)return 'PROCESS_CREDENTIAL_REFRESH_FAILED';
  const u=new URL('https://script.googleapis.com/v1/processes:listScriptProcesses');
  u.searchParams.set('scriptId',scriptId);
@@ -84,7 +87,7 @@ export async function preflightSnapshotStageLive({
  const gate=env.PORTFOLIO_STATUS_TOKEN?await probe({
    webUrl:env.GAS_WEB_APP_URL,accessToken:env.PORTFOLIO_STATUS_TOKEN,fetchImpl
  }):'NO_PROBE_CREDENTIAL';
- const processAccess=await observedProcessAccess({scriptId:env.GAS_SCRIPT_ID,existingProcessCredential:env.CLASPRC_PROCESS_JSON,exchange,fetchImpl});
+ const processAccess=await observedProcessAccess({scriptId:env.GAS_SCRIPT_ID,existingProcessCredential:env.CLASPRC_PROCESS_JSON,deploymentToken:token,exchange,fetchImpl});
  const last=await get(endpoint);
  requireResult(JSON.stringify(last.deploymentConfig)===JSON.stringify(active),'SNAPSHOT_PREFLIGHT_POINTER_MOVED');
  await main();
@@ -112,23 +115,23 @@ export async function checkSnapshotStageLivePreflight(source){
     return {serverSha:'a'.repeat(64)};},
    fetchImpl:async (u,{method})=>{
     count++;requireResult(method==='GET','FIXTURE_WRITE_FORBIDDEN');
-    const body=u.includes('/deployments/')?{deploymentId:deployment,deploymentConfig:config,
+    const body=u.includes('/processes:')?{processes:'malformed-fixture'}:u.includes('/deployments/')?{deploymentId:deployment,deploymentConfig:config,
      entryPoints:[{entryPointType:'WEB_APP',webApp:{url:web}}]}:
      {scriptId:script,files:[{type:'SERVER_JS',source}]};
     return {ok:true,json:()=>body};
    }};
  const p=await preflightSnapshotStageLive(args);
- requireResult(count===4&&p.gateProbe==='UNVERIFIED'&&p.storageChanged===false&&p.serverInstallStarted===false,'FIXTURE_PREFLIGHT_MISMATCH');
+ requireResult(count===5&&p.gateProbe==='UNVERIFIED'&&p.storageChanged===false&&p.serverInstallStarted===false,'FIXTURE_PREFLIGHT_MISMATCH');
  let rejected=false;
  try{await preflightSnapshotStageLive({...args,env:{...env,GITHUB_RUN_ATTEMPT:'2'}});}
  catch(e){rejected=e.message==='UNTRUSTED_SNAPSHOT_PREFLIGHT';}
- requireResult(rejected&&count===4,'FIXTURE_RERUN_NOT_REJECTED');
+ requireResult(rejected&&count===5,'FIXTURE_RERUN_NOT_REJECTED');
  const noExtraId=await preflightSnapshotStageLive({...args,env:{...env,GAS_DEPLOYMENT_ID:''}});
- requireResult(noExtraId.status===p.status&&count===8,'FIXTURE_DEPLOYMENT_URL_NOT_USED');
+ requireResult(noExtraId.status===p.status&&count===10,'FIXTURE_DEPLOYMENT_URL_NOT_USED');
  for(const bad of [{GAS_DEPLOYMENT_ID:'fixture-wrong-deployment'},{GAS_WEB_APP_URL:web+'?token=bad'}]){
   let safe=false;
   try{await preflightSnapshotStageLive({...args,env:{...env,...bad}});}catch(error){safe=error.message==='SNAPSHOT_PREFLIGHT_BINDING';}
-  requireResult(safe&&count===8,'FIXTURE_WRONG_DEPLOYMENT_NOT_REJECTED');
+  requireResult(safe&&count===10,'FIXTURE_WRONG_DEPLOYMENT_NOT_REJECTED');
  }
  let calls=0;
  const a={scriptId:script,existingProcessCredential:'fixture',exchange:()=> 'fixture-oauth',
@@ -140,9 +143,13 @@ export async function checkSnapshotStageLivePreflight(source){
         'FIXTURE_PROCESS_API_UNSAFE');
       return {ok:true,json:()=>({processes:[]})};
     }};
- requireResult(p.processAccess==='PROCESS_CREDENTIAL_NOT_CONFIGURED'&&
+ requireResult(p.processAccess==='PROCESS_RESPONSE_UNVERIFIED'&&
    await observedProcessAccess(a)==='PROCESS_READ_AVAILABLE'&&calls===1,'FIXTURE_PROCESS_VISIBILITY_MISMATCH');
  requireResult(await observedProcessAccess({...a,fetchImpl:()=>({ok:false,status:403})})==='PROCESS_ACCESS_DENIED','FIXTURE_PROCESS_DENIAL_MISMATCH');
+ requireResult(await observedProcessAccess({...a,exchange(){throw Error('FIXTURE_EXPIRED');},deploymentToken:'fixture-oauth',fetchImpl:(_u,o)=>{
+   requireResult(o.headers.authorization==='Bearer fixture-oauth','FIXTURE_OAUTH_FALLBACK_FAILED');
+   return {ok:true,json:()=>({processes:[]})};
+ }})==='PROCESS_READ_AVAILABLE','FIXTURE_OAUTH_FALLBACK_FAILED');
  const wrapped=(files)=>({...args,fetchImpl:async (u,o)=>{
    const response=await args.fetchImpl(u,o);
    if(!u.endsWith('/content'))return response;
@@ -153,5 +160,6 @@ export async function checkSnapshotStageLivePreflight(source){
  try{await preflightSnapshotStageLive(wrapped([{name:'SnapshotMaintenanceOps',type:'SERVER_JS',source:'unexpected editor code'}]));}
  catch(e){helperDenied=e.message==='SNAPSHOT_PREFLIGHT_OWNER_CONSOLE_DRIFT';}
  requireResult(p.ownerEditorControl==='NOT_PRESENT'&&helperDenied,'FIXTURE_OWNER_CONSOLE_DRIFT_NOT_REJECTED');
+ // The extra read is the separately tested process credential probe.
  return {checkedReads:4,operatingWrites:0};
 }

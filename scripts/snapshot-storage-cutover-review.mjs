@@ -501,9 +501,68 @@ function snapshotPromotePreparedStorage() {
 }
 `;
 
+const dedicatedResumeConsole=String.raw`
+// Editor only. No HTTP route and no financial data write.
+function snapshotResumePreparedStorage() {
+  var lock=LockService.getScriptLock(), own=lock.hasLock();
+  if(!own)lock.waitLock(30000);
+  var previous=_issue507GateInside_;
+  try{
+    var p=PropertiesService.getScriptProperties();
+    var hash=function(value){return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,value)
+      .map(function(a){return ('0'+(a&255).toString(16)).slice(-2);}).join('');};
+    var pointerKey='portfolio_active_snapshot_v1';
+    var receiptKey='portfolio_snapshot_resume_receipt_v1';
+    var journalKey='portfolio_snapshot_resume_intent_v1';
+    var raw=p.getProperty(pointerKey), rawReceipt=p.getProperty(receiptKey);
+    var current=JSON.parse(raw||'null');
+    var evidence=JSON.parse(rawReceipt||'null');
+    var intent=JSON.parse(p.getProperty('portfolio_snapshot_promotion_intent_v1')||'null');
+    var active=String(Session.getActiveUser().getEmail()||'').trim().toLowerCase();
+    var effective=String(Session.getEffectiveUser().getEmail()||'').trim().toLowerCase();
+    var now=Date.now();
+    if(!current||current.version!==1||current.mode!=='DEDICATED'||!Number.isSafeInteger(current.generation)||current.generation<1||
+       !evidence||!active||active!==effective||hash(active)!==evidence.owner||
+       evidence.project!==ScriptApp.getScriptId()||
+       !intent||intent.phase!=='POINTER_COMMITTED'||intent.run!==evidence.run||
+       intent.target!==hash(raw)||evidence.target!==intent.target||
+       !/^[a-f0-9]{64}$/.test(evidence.correctedSignature||'')||
+       evidence.webAndEditorVerified!==true||evidence.appShowsPaused!==true||
+       evidence.dedicatedFileWritable!==true||evidence.previousFileLockRestored!==true||
+       !Number.isSafeInteger(evidence.checkedAt)||evidence.checkedAt>now||now-evidence.checkedAt>60000)
+       throw Error('SNAPSHOT_REOPEN_RECEIPT_UNVERIFIED');
+    var d=_issue507AssertDrain_();
+    if(d.barrierAt!==evidence.barrierAt||d.activeCount!==0||evidence.checkedAt<d.barrierAt)
+       throw Error('SNAPSHOT_REOPEN_DRAIN_UNVERIFIED');
+    var existing=JSON.parse(p.getProperty(journalKey)||'null');
+    if(existing&&(existing.phase!=='OPEN_CONFIRMED'||existing.generation>=current.generation))
+       throw Error('SNAPSHOT_REOPEN_PRIOR_RESULT_UNSETTLED');
+    _issue507GateInside_=true;
+    var root=getss();
+    var destination=root&&_activeSnapshotSheet_(root,CONFIG.SHEET_SNAPSHOT);
+    if(!root||root.getId()!==current.ledgerId||!destination||destination.getParent().getId()!==current.storeId||
+       destination.getSheetId()!==current.gid||_sheetContentSignature(destination)!==evidence.correctedSignature)
+       throw Error('SNAPSHOT_REOPEN_DESTINATION_CHANGED');
+    if(p.getProperty(pointerKey)!==raw||p.getProperty(receiptKey)!==rawReceipt||
+       _issue507AssertDrain_().barrierAt!==d.barrierAt||Date.now()-evidence.checkedAt>60000)
+       throw Error('SNAPSHOT_REOPEN_PRECHECK_EXPIRED');
+    var record={run:evidence.run,target:evidence.target,generation:current.generation,phase:'OPEN_PENDING'};
+    p.setProperty(journalKey,JSON.stringify(record));
+    if(p.getProperty(journalKey)!==JSON.stringify(record))throw Error('SNAPSHOT_REOPEN_INTENT_UNVERIFIED');
+    issue507ResumeWriters_();
+    if(_issue507GateRead_(p).mode!=='OPEN'||p.getProperty(pointerKey)!==raw)
+       throw Error('SNAPSHOT_REOPEN_OUTCOME_UNVERIFIED');
+    record.phase='OPEN_CONFIRMED';
+    p.setProperty(journalKey,JSON.stringify(record));
+    if(p.getProperty(journalKey)!==JSON.stringify(record))throw Error('SNAPSHOT_REOPEN_RECEIPT_UNVERIFIED');
+    return {stage:'SNAPSHOT_OPEN_DEDICATED',generation:current.generation,financialWrites:0};
+  } finally{_issue507GateInside_=previous;if(!own)lock.releaseLock();}
+}
+`;
+
 export function composeSnapshotPromotionConsoleReview(source,statusCandidate){
  const cutover=composeSnapshotStorageCutoverReview(source,{statusCandidate});
- const code=cutover.source+'\n'+promotionConsole;
+ const code=cutover.source+'\n'+promotionConsole+'\n'+dedicatedResumeConsole;
  return {compiled:new vm.Script(code),source:code,productionWrites:0,deployAuthorized:false};
 }
 
@@ -567,5 +626,41 @@ export function checkSnapshotPromotionConsoleReview(source) {
  assert.throws(lost.run,/ACK_LOST/);
  assert.throws(lost.run,/UNAPPROVED|RESULT_UNSETTLED/);
  assert.equal(lost.writes.filter(k=>k===pointer).length,1);
+ const openKeys=['portfolio_snapshot_resume_receipt_v1','portfolio_snapshot_resume_intent_v1'];
+ function reopened({wrong=false,lostAck=false,stale=false}={}){
+  const entries=new Map([[pointer,next],['portfolio_snapshot_promotion_intent_v1',
+   JSON.stringify({run:approvalData.runId,target:digest(next),phase:'POINTER_COMMITTED'})]]);
+  const signature=approvalData.correctedSignature;
+  entries.set(openKeys[0],JSON.stringify({run:approvalData.runId,project,owner:digest(who),
+   target:digest(next),barrierAt:approvalData.drainAt,checkedAt:now-(stale?61000:500),
+   correctedSignature:signature,webAndEditorVerified:true,appShowsPaused:true,
+   dedicatedFileWritable:true,previousFileLockRestored:true}));
+  let open=false, calls=0;
+  const c=vm.createContext({Date:class extends Date{static now(){return now;}},
+    Utilities:{DigestAlgorithm:{SHA_256:'sha256'},computeDigest:(_,value)=>Array.from(createHash('sha256').update(value).digest())},
+    PropertiesService:{getScriptProperties:()=>({getProperty:k=>entries.get(k),setProperty:(k,v)=>entries.set(k,v)})},
+    LockService:{getScriptLock:()=>({hasLock:()=>false,waitLock(){},releaseLock(){}})},
+    Session:{getActiveUser:()=>({getEmail:()=>who}),getEffectiveUser:()=>({getEmail:()=>who})},
+    ScriptApp:{getScriptId:()=>project}});
+  compiled.runInContext(c);
+  c.getss=()=>({getId:()=>ledgerId});
+  c._activeSnapshotSheet_=()=>({getParent:()=>({getId:()=>wrong?ledgerId:storeId}),getSheetId:()=>21});
+  c._sheetContentSignature=()=>signature;
+  c._issue507AssertDrain_=()=>{if(open)throw Error('FIXTURE_NOT_DRAINED');
+    return {activeCount:0,barrierAt:approvalData.drainAt};};
+  c._issue507GateRead_=()=>({mode:open?'OPEN':'DRAINING'});
+  c.issue507ResumeWriters_=()=>{calls++;open=true;if(lostAck)throw Error('FIXTURE_REOPEN_ACK_LOST');};
+  return {invoke:()=>c.snapshotResumePreparedStorage(),count:()=>calls,entries};
+ }
+ const success=reopened();
+ assert.equal(success.invoke().stage,'SNAPSHOT_OPEN_DEDICATED');
+ assert.equal(success.count(),1);
+ assert.equal(JSON.parse(success.entries.get(openKeys[1])).phase,'OPEN_CONFIRMED');
+ for(const flags of [{wrong:true},{stale:true}]){
+  const rejected=reopened(flags);assert.throws(rejected.invoke,/SNAPSHOT_REOPEN_/);assert.equal(rejected.count(),0);
+ }
+ const unclear=reopened({lostAck:true});assert.throws(unclear.invoke,/ACK_LOST/);assert.throws(unclear.invoke);
+ assert.equal(unclear.count(),1);
+ assert.equal(JSON.parse(unclear.entries.get(openKeys[1])).phase,'OPEN_PENDING');
  return {pointerWritesFixtureOnly:1,productionWrites:0};
 }
