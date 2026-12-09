@@ -1,3 +1,4 @@
+import {navWriterBusyReasons,reportNavWriterBusy} from './nav-writer-busy-reasons.mjs';
 // F00001 Hanwha C-RPe: class-exact NAV import through v9.284
 import {supportsPublishedFundNavGasVersion} from './issue860-fund-nav-release-compat.mjs';
 // collectHanwhaFundNav (shared FUND/backfill atomic lease).
@@ -92,10 +93,11 @@ export async function run({url,token,now=new Date(),fetchImpl=fetch,apply=false,
  if(state.status!=='ok'||!supportsPublishedFundNavGasVersion('HANWHA',state.gasVersion))
    throw Error('HANWHA_VERSION_UNVERIFIED');
  const a=state.automation;
- if(!a||a.closeRun?.state==='RUNNING'||a.tradeSnapshotWorkerLastResult?.status==='RUNNING'
-   ||a.tradeLedgerWriteUnverified||a.pendingTradeSnapshotRebuildFrom
-   ||a.tradeSnapshotDeferredCount>0||['RUNNING','IN_PROGRESS'].includes(a.fundAttempt?.state))
-   throw Error('HANWHA_WRITER_BUSY');
+ const busy=navWriterBusyReasons(a);
+ if(busy.hard.length||busy.fund){
+  reportNavWriterBusy(CODE,busy,apply);
+  throw Error('HANWHA_WRITER_BUSY');
+ }
  const closeDate=a.closeRun?.runDate;
  if(!validDay(closeDate)||closeDate<from||closeDate>today)
    throw Error('HANWHA_CLOSE_DATE_UNVERIFIED');
