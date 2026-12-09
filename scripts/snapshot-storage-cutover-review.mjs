@@ -662,5 +662,5 @@ export function checkSnapshotPromotionConsoleReview(source) {
  const unclear=reopened({lostAck:true});assert.throws(unclear.invoke,/ACK_LOST/);assert.throws(unclear.invoke);
  assert.equal(unclear.count(),1);
  assert.equal(JSON.parse(unclear.entries.get(openKeys[1])).phase,'OPEN_PENDING');
- return {pointerWritesFixtureOnly:1,resumeCallsFixtureOnly:1,productionWrites:0};
+ return {pointerWritesFixtureOnly:1,productionWrites:0};
 }
