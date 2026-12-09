@@ -3,7 +3,7 @@
 // No Script Properties, Sheets, GAS source, triggers, or deployments are changed.
 // A process time/name match is NEVER a gate token's terminal receipt.
 import {pathToFileURL} from 'node:url';
-import {fetchGoogleAuditToken} from './audit-published-gas-gate-readonly.mjs';
+import {exchangeClaspAccessToken} from './deploy-gas.mjs';
 
 const ENDPOINT='https://script.googleapis.com/v1/processes:listScriptProcesses';
 const FROM='2026-11-04T15:00:00Z';
@@ -103,9 +103,27 @@ export async function inspectWriterProcesses({scriptId,token,fetchImpl=fetch,tar
  return {...result,processApiPaginationComplete:true,readOnlyGetRequests:true};
 }
 
+// Use the protected process credential only; never fall back to production
+// deploy credentials or expose the OAuth payload in a diagnostic.
+export async function openWriterAuditConnection({credential,exchange=exchangeClaspAccessToken}={}){
+ if(typeof credential!=='string'||!credential.trim())fail('PROCESS_CREDENTIAL_MISSING');
+ try{
+  const token=await exchange(credential);
+  if(typeof token!=='string'||token.length<20)fail('PROCESS_TOKEN_UNVERIFIED');
+  return token;
+ }catch(error){
+  const reason=typeof error?.message==='string'?error.message:'';
+  if(reason.startsWith('GAS_OAUTH_REAUTH_REQUIRED'))fail('PROCESS_CREDENTIAL_REAUTH_REQUIRED');
+  if(reason.startsWith('GAS_OAUTH_CLIENT_REJECTED'))fail('PROCESS_CREDENTIAL_CLIENT_REJECTED');
+  if(reason.startsWith('GAS_OAUTH_REFRESH_NETWORK_UNVERIFIED'))fail('PROCESS_CREDENTIAL_NETWORK_UNVERIFIED');
+  if(reason.startsWith('ISSUE734_WRITER_AUDIT_PROCESS_TOKEN_UNVERIFIED'))throw error;
+  fail('PROCESS_CREDENTIAL_UNVERIFIED');
+ }
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
  try{
-  const token=await fetchGoogleAuditToken({clasprc:process.env.CLASPRC_JSON});
+  const token=await openWriterAuditConnection({credential:process.env.CLASPRC_JSON});
   console.log(JSON.stringify(await inspectWriterProcesses({
    scriptId:process.env.GAS_SCRIPT_ID,token
   })));
