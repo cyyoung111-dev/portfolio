@@ -290,7 +290,7 @@ export function planSnapshotDualRuntimeReview({published,editor,version,statusCa
  const headManifest='f0b8e6f169658e55e134b38c4d7567cb58fb7a5e9835856427e18996be4e33ed';
  assert.equal(fingerprintCanonicalManifest(pub.manifest.source),pubManifest);
  assert.equal(fingerprintCanonicalManifest(head.manifest.source),headManifest);
- const source=composeSnapshotStorageCutoverReview(pub.server.source.replace(/\r\n/g,'\n'),{statusCandidate}).source;
+ const source=composeSnapshotPromotionConsoleReview(pub.server.source.replace(/\r\n/g,'\n'),statusCandidate).source;
  return Object.freeze({baseVersion:version,serverSha:digest(source),pubManifest,headManifest,
   forVersioned:published.map(f=>f.type==='SERVER_JS'?{...f,source}:{...f}),
   forEditor:editor.map(f=>f.type==='SERVER_JS'?{...f,source}:{...f}),
@@ -402,4 +402,153 @@ export async function checkStagedSnapshotPointerReview(){
  assert.equal((await apply()).stage,'STALE');
  assert.equal(calls,1);
  return {sharedPointerOnly:true,noAutomaticResume:true,productionWrites:0};
+}
+
+// Apps Script editor-only activation. No HTTP route, no Sheets writes, no
+// credential access. The caller must first install both versions in LEGACY
+// mode and independently enter the reviewed proof during the paused window.
+const promotionConsole=String.raw`
+function snapshotPromotePreparedStorage() {
+  var lock=LockService.getScriptLock(), own=lock.hasLock();
+  if(!own)lock.waitLock(30000);
+  var previous=_issue507GateInside_;
+  try {
+    var p=PropertiesService.getScriptProperties(), key='portfolio_active_snapshot_v1',
+        intentKey='portfolio_snapshot_promotion_intent_v1';
+    var hash=function(value){
+      return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,value)
+        .map(function(a){return ('0'+(a&255).toString(16)).slice(-2);}).join('');
+    };
+    var hex=function(v){return typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);};
+    var id=function(v){return typeof v==='string'&&/^[a-zA-Z0-9_-]{15,180}$/.test(v);};
+    var oldRaw=p.getProperty(key);
+    var a=JSON.parse(p.getProperty('portfolio_snapshot_promotion_approval_v1')||'null');
+    var active=String(Session.getActiveUser().getEmail()||'').trim().toLowerCase();
+    var effective=String(Session.getEffectiveUser().getEmail()||'').trim().toLowerCase();
+    if(!a||!active||active!==effective||hash(active)!==a.owner||
+       !id(a.projectId)||ScriptApp.getScriptId()!==a.projectId||
+       !hex(a.expectedSetting)||hash(oldRaw||'')!==a.expectedSetting||
+       !hex(a.correctedSignature)||!hex(a.legacySignature)||
+       a.rows!==283||!id(a.runId)||!Number.isSafeInteger(a.expiresAt)||
+       Date.now()>=a.expiresAt||a.expiresAt-Date.now()>900000)
+       throw Error('SNAPSHOT_PROMOTION_UNAPPROVED');
+    if(p.getProperty(intentKey))throw Error('SNAPSHOT_PROMOTION_RESULT_UNSETTLED');
+    var d=_issue507AssertDrain_(), expected=a.drainAt;
+    if(d.barrierAt!==expected||d.activeCount!==0)
+      throw Error('SNAPSHOT_PROMOTION_NOT_DRAINED');
+    var current=JSON.parse(oldRaw);
+    var target={version:1,mode:'DEDICATED',generation:current.generation+1,ledgerId:current.ledgerId,
+      storeId:a.storeId,archiveId:a.archiveId,gid:a.gid};
+    var next=JSON.stringify(target);
+    if(current.mode!=='LEGACY'||current.version!==1||
+       !Number.isSafeInteger(current.generation)||current.generation<0||
+       !Number.isSafeInteger(target.generation)||!Number.isSafeInteger(a.gid)||a.gid<0||
+       !Number.isSafeInteger(a.archiveGid)||a.archiveGid<0||
+       ![target.ledgerId,target.storeId,target.archiveId].every(id)||
+       new Set([target.ledgerId,target.storeId,target.archiveId]).size!==3||
+       a.stageReadHead!==a.stageReadPublished||a.stageReadHead!==a.candidateSource||
+       !hex(a.candidateSource)||a.targetSetting!==hash(next)||
+       a.writePauseVerified!==true||a.appNoticeVerified!==true)
+      throw Error('SNAPSHOT_PROMOTION_TARGET_UNVERIFIED');
+    _issue507GateInside_=true;
+    var currentBook=getss();
+    if(currentBook.getId()!==target.ledgerId)throw Error('SNAPSHOT_PROMOTION_SOURCE_MISMATCH');
+    var legacy=currentBook.getSheetByName(CONFIG.SHEET_SNAPSHOT);
+    function open(bookId,gid){
+      var book=SpreadsheetApp.openById(bookId);
+      var tab=book&&book.getSheetById(gid);
+      if(!book||book.getId()!==bookId||!tab||tab.getSheetId()!==gid||
+        tab.getName()!==CONFIG.SHEET_SNAPSHOT||tab.getLastColumn()!==12||
+        tab.getParent().getId()!==bookId)
+        throw Error('SNAPSHOT_PROMOTION_TABLE_MISMATCH');
+      return tab;
+    }
+    var corrected=open(target.storeId,a.gid), backup=open(target.archiveId,a.archiveGid);
+    if(!legacy||_sheetContentSignature(legacy)!==a.legacySignature||
+       _sheetContentSignature(corrected)!==a.correctedSignature||
+       _sheetContentSignature(backup)!==a.correctedSignature)
+      throw Error('SNAPSHOT_PROMOTION_DATA_MISMATCH');
+    if(Date.now()>=a.expiresAt||p.getProperty(key)!==oldRaw||_issue507AssertDrain_().barrierAt!==expected)
+       throw Error('SNAPSHOT_PROMOTION_PRECHECK_EXPIRED');
+    var intent=JSON.stringify({run:a.runId,target:a.targetSetting,phase:'INTENT'});
+    p.setProperty(intentKey,intent);
+    if(p.getProperty(intentKey)!==intent)throw Error('SNAPSHOT_PROMOTION_INTENT_UNVERIFIED');
+    p.setProperty(key,next);
+    if(p.getProperty(key)!==next)throw Error('SNAPSHOT_PROMOTION_READBACK_UNVERIFIED');
+    p.setProperty(intentKey,JSON.stringify({run:a.runId,target:a.targetSetting,phase:'POINTER_COMMITTED'}));
+    return {stage:'POINTER_COMMITTED',gateMode:'DRAINING',financialWrites:0,resumeAllowed:false};
+  } finally {
+    _issue507GateInside_=previous;
+    if(!own)lock.releaseLock();
+  }
+}
+`;
+
+export function composeSnapshotPromotionConsoleReview(source,statusCandidate){
+ const cutover=composeSnapshotStorageCutoverReview(source,{statusCandidate});
+ const code=cutover.source+'\n'+promotionConsole;
+ return {compiled:new vm.Script(code),source:code,productionWrites:0,deployAuthorized:false};
+}
+
+export function checkSnapshotPromotionConsoleReview(source) {
+ const {compiled}=composeSnapshotPromotionConsoleReview(source);
+ const project='fixture-project-verified', who='fixture-user@example.invalid', now=2e12;
+ const ledgerId='fixture-ledger-source',storeId='fixture-active-store',archiveId='fixture-archive-book';
+ const base=JSON.stringify({version:1,mode:'LEGACY',generation:0,ledgerId});
+ const next=JSON.stringify({version:1,mode:'DEDICATED',generation:1,ledgerId,storeId,archiveId,gid:21});
+ const pointer='portfolio_active_snapshot_v1',approval='portfolio_snapshot_promotion_approval_v1';
+ const approvalData={owner:digest(who),projectId:project,expectedSetting:digest(base),targetSetting:digest(next),
+   rows:283,runId:'fixture-promote-001',expiresAt:now+600000,drainAt:now-480000,
+   legacySignature:'c'.repeat(64),correctedSignature:'d'.repeat(64),
+   candidateSource:'e'.repeat(64),stageReadHead:'e'.repeat(64),stageReadPublished:'e'.repeat(64),
+   storeId,archiveId,gid:21,archiveGid:21,writePauseVerified:true,appNoticeVerified:true};
+ function fixture({patch={},user=who,wrongBackup=false,notDrained=false,lost=false}={}){
+  let writes=[],held=false;
+  const entries=new Map([[pointer,base],[approval,JSON.stringify({...approvalData,...patch})]]);
+  const original={getId:()=>ledgerId,getSheetByName:()=>({signature:approvalData.legacySignature})};
+  const make=(id,signature)=>{const book={getId:()=>id,getSheetById:gid=>gid===21?tab:null};
+    const tab={getName:()=> '스냅샷',getSheetId:()=>21,getLastColumn:()=>12,getParent:()=>book,signature};
+    return book;};
+  const target=make(storeId,approvalData.correctedSignature);
+  const backup=make(archiveId,wrongBackup?'f'.repeat(64):approvalData.correctedSignature);
+  const props={getProperty:k=>entries.get(k),setProperty(k,v){
+    entries.set(k,v);writes.push(k);
+    if(k===pointer&&lost)throw Error('FIXTURE_ACK_LOST');
+  }};
+  const c=vm.createContext({Date:class extends Date{static now(){return now;}},
+    Utilities:{DigestAlgorithm:{SHA_256:'sha256'},computeDigest:(_,value)=>Array.from(createHash('sha256').update(value).digest())},
+    PropertiesService:{getScriptProperties:()=>props},
+    LockService:{getScriptLock:()=>({hasLock:()=>held,waitLock(){held=true;},releaseLock(){held=false;}})},
+    Session:{getActiveUser:()=>({getEmail:()=>user}),getEffectiveUser:()=>({getEmail:()=>who})},
+    ScriptApp:{getScriptId:()=>project}, SpreadsheetApp:{openById:id=>id===storeId?target:id===archiveId?backup:null}});
+  compiled.runInContext(c);
+  c.getss=()=>original;
+  c._sheetContentSignature=sh=>sh.signature;
+  c._issue507AssertDrain_=()=>{
+    if(notDrained)throw Error('FIXTURE_NOT_DRAINED');
+    return {activeCount:0,barrierAt:approvalData.drainAt};
+  };
+  return {run:()=>c.snapshotPromotePreparedStorage(),entries,writes};
+ }
+ const normal=fixture();
+ const outcome=normal.run();
+ assert.equal(outcome.stage,'POINTER_COMMITTED');
+ assert.equal(outcome.gateMode,'DRAINING');
+ assert.equal(outcome.resumeAllowed,false);
+ assert.equal(normal.entries.get(pointer),next);
+ assert.equal(normal.writes.filter(k=>k===pointer).length,1);
+ assert.throws(normal.run,/SNAPSHOT_PROMOTION_UNAPPROVED|RESULT_UNSETTLED/);
+ for(const [scenario,reason] of [[{user:'someone@example.invalid'},/UNAPPROVED/],
+   [{patch:{stageReadHead:'a'.repeat(64)}},/TARGET_UNVERIFIED/],
+   [{patch:{expiresAt:now}},/UNAPPROVED/],[{wrongBackup:true},/DATA_MISMATCH/],[{notDrained:true},/NOT_DRAINED/]]){
+  const test=fixture(scenario);
+  assert.throws(test.run,reason);
+  assert.equal(test.writes.length,0);
+  assert.equal(test.entries.get(pointer),base);
+ }
+ const lost=fixture({lost:true});
+ assert.throws(lost.run,/ACK_LOST/);
+ assert.throws(lost.run,/UNAPPROVED|RESULT_UNSETTLED/);
+ assert.equal(lost.writes.filter(k=>k===pointer).length,1);
+ return {pointerWritesFixtureOnly:1,productionWrites:0};
 }
