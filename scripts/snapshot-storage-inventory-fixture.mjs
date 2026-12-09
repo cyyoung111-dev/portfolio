@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {prepareCloseQueueRelease} from './prepare-gas9319-close-queue-release.mjs';
+import {inventorySnapshotStorageRoots} from './snapshot-storage-inventory.mjs';
+const {candidate}=prepareCloseQueueRelease();
+const a=inventorySnapshotStorageRoots(candidate);
+assert.equal(a.roots.length,24);
+assert.equal(a.roots.filter(x=>x.kind==='POSSIBLE_WRITE').length,8);
+assert.ok(a.roots.some(x=>x.name==='runPendingTradeSnapshotRebuild'&&x.kind==='READ_OR_DELEGATED'));
+assert.ok(a.roots.some(x=>x.name==='writeSnapshotRows'&&x.lines.length===2&&x.kind==='POSSIBLE_WRITE'));
+assert.equal(a.includesExternalWriters,false);
+assert.equal(a.includesAllDelegates,false);
+assert.equal(a.writesPerformed,0);
+assert.throws(()=>inventorySnapshotStorageRoots(candidate+'\n'),/SNAPSHOT_PIN_CHANGED_REAUDIT_REQUIRED/);
+console.log('Snapshot storage inventory: 24 direct access roots, including 8 write candidates; operating source unchanged.');
