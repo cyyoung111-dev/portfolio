@@ -11,6 +11,31 @@ const id=x=>/^[a-zA-Z0-9_-]{15,180}$/.test(x??'');
 const sha=x=>/^[a-f0-9]{40}$/.test(x??'');
 function requireResult(value,reason){if(!value)throw Error(reason);}
 
+
+async function observedProcessAccess({scriptId, existingProcessCredential, exchange, fetchImpl}) {
+ if (!existingProcessCredential) return 'PROCESS_CREDENTIAL_NOT_CONFIGURED';
+ let token;
+ try { token=await exchange(existingProcessCredential,fetchImpl); }
+ catch { return 'PROCESS_CREDENTIAL_REFRESH_FAILED'; }
+ if(typeof token!=='string'||!token)return 'PROCESS_CREDENTIAL_REFRESH_FAILED';
+ const u=new URL('https://script.googleapis.com/v1/processes:listScriptProcesses');
+ u.searchParams.set('scriptId',scriptId);
+ u.searchParams.set('scriptProcessFilter.startTime',new Date(Date.now()-3600000).toISOString());
+ u.searchParams.set('pageSize','30');
+ try {
+   const response=await fetchImpl(u.href,{method:'GET',redirect:'error',signal:AbortSignal.timeout(7000),
+      headers:{authorization:'Bearer '+token,accept:'application/json'}});
+   if(response.status===401||response.status===403)return 'PROCESS_ACCESS_DENIED';
+   if(!response.ok)return 'PROCESS_PROVIDER_UNAVAILABLE';
+   const values=await response.json();
+   if(!values||!Array.isArray(values.processes??[])||(values.processes??[]).length>30)
+      return 'PROCESS_RESPONSE_UNVERIFIED';
+   // A process list confirms visibility only. It neither stops writes nor
+   // proves a gate generation is drained; these may be only visible actors.
+   return 'PROCESS_READ_AVAILABLE';
+ }catch{return 'PROCESS_PROVIDER_UNAVAILABLE';}
+}
+
 export async function preflightSnapshotStageLive({
  env, fetchImpl=fetch, exchange=exchangeClaspAccessToken, verifyMain=assertCurrentMainRelease,
  probe=probePortfolioMaintenanceStatus, plan=planSnapshotDualRuntimeReview
@@ -54,12 +79,13 @@ export async function preflightSnapshotStageLive({
  const gate=env.PORTFOLIO_STATUS_TOKEN?await probe({
    webUrl:env.GAS_WEB_APP_URL,accessToken:env.PORTFOLIO_STATUS_TOKEN,fetchImpl
  }):'NO_PROBE_CREDENTIAL';
+ const processAccess=await observedProcessAccess({scriptId:env.GAS_SCRIPT_ID,existingProcessCredential:env.CLASPRC_PROCESS_JSON,exchange,fetchImpl});
  const last=await get(endpoint);
  requireResult(JSON.stringify(last.deploymentConfig)===JSON.stringify(active),'SNAPSHOT_PREFLIGHT_POINTER_MOVED');
  await main();
  return {
    status:'SNAPSHOT_CANDIDATE_PREPARED_READ_ONLY',baselineVersion:376,candidateSha:ready.serverSha,
-   gateProbe:gate,serverInstallStarted:false,storageChanged:false,writeResumed:false
+   gateProbe:gate,processAccess,serverInstallStarted:false,storageChanged:false,writeResumed:false
  };
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
@@ -99,5 +125,18 @@ export async function checkSnapshotStageLivePreflight(source){
   try{await preflightSnapshotStageLive({...args,env:{...env,...bad}});}catch(error){safe=error.message==='SNAPSHOT_PREFLIGHT_BINDING';}
   requireResult(safe&&count===8,'FIXTURE_WRONG_DEPLOYMENT_NOT_REJECTED');
  }
+ let calls=0;
+ const a={scriptId:script,existingProcessCredential:'fixture',exchange:()=> 'fixture-oauth',
+    fetchImpl:async (url,o)=>{
+      calls++;
+      const p=new URL(url);
+      requireResult(p.pathname==='/v1/processes:listScriptProcesses'&&p.searchParams.get('scriptId')===script&&
+        !p.searchParams.has('access_token')&&o.method==='GET'&&o.headers.authorization==='Bearer fixture-oauth',
+        'FIXTURE_PROCESS_API_UNSAFE');
+      return {ok:true,json:()=>({processes:[]})};
+    }};
+ requireResult(p.processAccess==='PROCESS_CREDENTIAL_NOT_CONFIGURED'&&
+   await observedProcessAccess(a)==='PROCESS_READ_AVAILABLE'&&calls===1,'FIXTURE_PROCESS_VISIBILITY_MISMATCH');
+ requireResult(await observedProcessAccess({...a,fetchImpl:()=>({ok:false,status:403})})==='PROCESS_ACCESS_DENIED','FIXTURE_PROCESS_DENIAL_MISMATCH');
  return {checkedReads:4,operatingWrites:0};
 }
