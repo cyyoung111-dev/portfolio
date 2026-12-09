@@ -8,6 +8,7 @@ const addon=String.raw`
 function snapshot283PauseForRepair() { return _snapshot283OwnerConsole_('BEGIN'); }
 function snapshot283VerifyPaused() { return _snapshot283OwnerConsole_('VERIFY'); }
 function snapshot283ResumeAfterRepair() { return _snapshot283OwnerConsole_('RESUME'); }
+function snapshot283RecoverExpiredNoWrite() { return _snapshot283OwnerConsole_('RECOVER_NO_WRITE'); }
 
 // An owner-only Drive ACL does not control other sessions or grants owned by
 // that same account. This synthetic schema checks evidence shape only; it
@@ -47,10 +48,11 @@ function _snapshot283OwnerConsole_(phase) {
     var p=PropertiesService.getScriptProperties();
     var config=JSON.parse(p.getProperty('snapshot283_fixture_console_config')||'null');
     var hash=/^[0-9a-f]{64}$/;
+    var now=Date.now(), recovering=phase==="RECOVER_NO_WRITE";
     if (!config || !hash.test(config.scopeDigest)||!hash.test(config.sourceDigest)||!hash.test(config.backupDigest)||
         config.targetRows!==283||config.backupVerified!==true||
-        !Number.isSafeInteger(config.expiresAt)||config.expiresAt<=Date.now()) throw Error('WINDOW_UNVERIFIED');
-    if(!_snapshot283FixtureAccessProof_(config.accessProof,fixture.getId(),config.sourceDigest,
+        !Number.isSafeInteger(config.expiresAt)||(recovering?config.expiresAt>now:config.expiresAt<=now)) throw Error('WINDOW_UNVERIFIED');
+    if(!recovering&&!_snapshot283FixtureAccessProof_(config.accessProof,fixture.getId(),config.sourceDigest,
         config.expiresAt,Date.now(),phase))throw Error('WRITE_ACCESS_UNVERIFIED');
     var bound=p.getProperty('snapshot283_fixture_console_bound');
     var gate=_issue507GateRead_(p);
@@ -73,12 +75,29 @@ function _snapshot283OwnerConsole_(phase) {
     if(proof.activeCount!==0||proof.proof!=='ADMISSION_BARRIER_AND_COMPLETION_RECEIPTS')
       throw Error('DRAIN_UNVERIFIED');
     if(phase==='VERIFY')return {phase:'DRAIN_VERIFIED',writeAuthorized:false};
-    if(phase!=='RESUME')throw Error('PHASE_UNVERIFIED');
+    if(phase!=='RESUME'&&!recovering)throw Error('PHASE_UNVERIFIED');
     var j=JSON.parse(p.getProperty('snapshot283_fixture_repair_journal')||'null');
     if(!j||j.scopeDigest!==config.scopeDigest||j.sourceDigest!==config.sourceDigest||
       j.backupDigest!==config.backupDigest||!['VERIFIED','ROLLED_BACK','ABORTED_NO_WRITE'].includes(j.phase)||
       j.revisionConfirmed!==true||j.consumeOnceStillOpen!==false||j.exactReadbackCount!==2)
       throw Error('REPAIR_RESULT_UNVERIFIED');
+    // Expiry ends the right to edit, not the ability to recover availability.
+    // Only fresh proof of an untouched preimage and no issued write authority
+    // permits explicit recovery; unknown/partial writes are always held.
+    if(recovering) {
+      var r=JSON.parse(p.getProperty('snapshot283_fixture_recovery_proof')||'null');
+      if(j.phase!=='ABORTED_NO_WRITE'||j.writeIntentRecorded!==false||
+         p.getProperty('snapshot283_fixture_repair_capability')!==null||
+         !r||r.workbookId!==fixture.getId()||r.barrierAt!==proof.barrierAt||
+         r.scopeDigest!==config.scopeDigest||r.sourceDigest!==config.sourceDigest||
+         r.backupDigest!==config.backupDigest||!hash.test(j.preimageDigest)||
+         r.firstDigest!==j.preimageDigest||r.secondDigest!==j.preimageDigest||
+         !Number.isSafeInteger(r.firstAt)||!Number.isSafeInteger(r.secondAt)||
+         r.firstAt<config.expiresAt||r.firstAt<now-30000||r.secondAt<=r.firstAt||r.secondAt>now||
+         !_snapshot283FixtureAccessProof_(r.accessProof,fixture.getId(),config.sourceDigest,
+           now+70000,now,'BEGIN')||r.accessProof[0].observedAt<r.secondAt)
+        throw Error('EXPIRED_NO_WRITE_RECOVERY_UNVERIFIED');
+    }
     if(issue507ResumeWriters_().mode!=='OPEN'||_issue507GateRead_(p).mode!=='OPEN')throw Error('RESUME_UNVERIFIED');
     return {phase:'OPEN',writeAuthorized:false};
   } finally { lock.releaseLock(); }
