@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {advanceSnapshotLiveSession,createSnapshotReleasePort} from './snapshot-release-port.mjs';
+import {bindSnapshotSession} from './snapshot-maintenance-session.mjs';
+
+const win='fixture-window-staging', projectId='fixture-apps-script-project', deploymentId='fixture-deployment-id';
+const binding='a'.repeat(64), sourceSha=createHash('sha256').update('new').digest('hex'), now=2e12;
+const files=(source,manifest)=>[{name:'Code',type:'SERVER_JS',source},{name:'appsscript',type:'JSON',source:manifest}];
+const previous={version:376,editor:files('old','{"v4":true}'),published:files('old','{}')};
+const plan={baseVersion:376,serverSha:sourceSha,requiresMaintenance:true,forEditor:files('new','{"v4":true}'),forVersioned:files('new','{}')};
+const map=()=>{const m=new Map();return {read:k=>m.get(k),put:(k,v)=>m.set(k,v),
+ compareAndSet:(k,prev,next)=>{if(JSON.stringify(m.get(k))!==JSON.stringify(prev))return false;m.set(k,next);return true;}}};
+let active=376,editor=previous.editor,immutable={376:previous.published},financeOps=0,mutations=[];
+const release={projectId,deploymentId,plan,previous,token:'fixture-token',clock:()=>now,journal:map(),
+ readFence:()=>({window:win,projectId,deploymentId,candidateSha:sourceSha,mode:'DRAINING',activeWriters:0,
+ filesLocked:true,dataVerified:true,legacyPointer:true,checkedAt:now,validUntil:now+60000}),
+ fetchImpl:async(url,{method,body})=>{
+  const p=url.split('/'+projectId+'/')[1], payload=body?JSON.parse(body):null, dep='deployments/'+deploymentId;
+  const configuration=()=>({scriptId:projectId,versionNumber:active,manifestFileName:'appsscript',description:'pinned'});
+  const ok=x=>({ok:true,json:async()=>structuredClone(x)});
+  if(method==='GET'){
+   if(p===dep)return ok({deploymentId,deploymentConfig:configuration(),entryPoints:[{entryPointType:'WEB_APP'}]});
+   if(p==='content')return ok({scriptId:projectId,files:editor});
+   return ok({scriptId:projectId,files:immutable[Number(p.split('=')[1])]});
+  }
+  mutations.push(p);
+  if(p==='content'){editor=payload.files;return ok({scriptId:projectId});}
+  if(p==='versions'){immutable[377]=editor;return ok({versionNumber:377,scriptId:projectId});}
+  assert.equal(p,dep);active=payload.deploymentConfig.versionNumber;return ok({deploymentId});
+ }};
+const live={observe:()=>({project:projectId,deployment:deploymentId,window:win,binding,at:now}),
+ execute:()=>{financeOps++}};
+const port=createSnapshotReleasePort({window:win,release,runtime:live,statusMarker:map()});
+const cmd=(step,op='b'.repeat(64))=>({step,binding,window:win,op});
+assert.equal((await port.observe(cmd('RECOVER_LEGACY'))).legacyDeploymentAndEditorVerified,true);
+await port.execute(cmd('STAGE'));
+assert.equal(active,377);
+assert.equal((await port.observe({...cmd('STAGE'),expectedOp:'b'.repeat(64)})).sameReleaseOnEditAndWeb,true);
+assert.equal((await port.observe(cmd('RECOVER_LEGACY'))).legacyDeploymentAndEditorVerified,false);
+await assert.rejects(()=>port.execute(cmd('RECOVER_LEGACY')),/POINTER_DRIFT/);
+assert.equal((await port.observe(cmd('ROLLBACK_STAGE'))).releaseRollbackReady,true);
+await port.execute(cmd('ROLLBACK_STAGE','c'.repeat(64)));
+assert.equal(active,376);
+assert.equal((await port.observe({...cmd('ROLLBACK_STAGE'),expectedOp:'c'.repeat(64)})).legacyReleaseRestored,true);
+assert.equal((await port.observe({...cmd('ROLLBACK_STAGE'),expectedOp:'d'.repeat(64)})).receiptSettled,false);
+assert.equal((await port.observe(cmd('RECOVER_LEGACY'))).legacyDeploymentAndEditorVerified,true);
+await assert.rejects(()=>port.execute({...cmd('STAGE'),window:'wrong-window'}),/MISMATCH/);
+assert.equal(financeOps,0);
+assert.equal(mutations.length,6);
+console.log('paired live provider transport fixture passed: 6 code mutations simulated, 0 financial operations');
+
+// Exercise the session + real code transport together. The only simulated
+// services are Apps Script HTTP, durable records and the owner's storage port.
+const c={window:win,project:projectId,deployment:deploymentId,oldStore:'fixture-original-store',
+ newStore:'fixture-target-store',backup:'fixture-backup-store',generation:0,rows:283,source:'b'.repeat(64),
+ scope:'c'.repeat(64),data:'d'.repeat(64),release:sourceSha,approvedAt:now-1000,expiresAt:now+60000};
+let paused=false,lastOp=null,stableOriginal=true;
+const transitions=[];
+const owner={
+ observe:v=>({window:win,project:projectId,deployment:deploymentId,binding:bindSnapshotSession(c),at:now,
+  op:lastOp,receiptSettled:lastOp===v.expectedOp,store:c.oldStore,generation:0,gate:paused?'DRAINING':'OPEN',
+  activeWriters:0,pauseAccepted:paused,drainVerified:paused,approvalCurrent:true,exclusiveLeaseHeld:true,
+  singleOperatingDeployment:true,pauseControlReady:true,recoveryControlReady:true,noticeControlReady:true,
+  recoveryBackupReadback:true,bothFilesLocked:true,sourceAndBackupMatched:true,storageReleaseReady:true,
+  noticeShowsPaused:paused,noticeShowsReopened:!paused,recoveryLeaseHeld:true,exactPreimageTwice:stableOriginal,
+  noPromotionIntent:true,noCapabilityIssued:true,bothLocksCanBeRestored:true,preimageSha:c.source,
+  originalIntact:stableOriginal,rollbackConfirmed:!paused
+ }),
+ execute:v=>{transitions.push(v.step);lastOp=v.op;
+  if(v.step==='PAUSE')paused=true;
+  else if(v.step==='RECOVER_LEGACY'){assert.equal(active,376);assert.deepEqual(editor,previous.editor);paused=false;}
+  else throw Error('UNEXPECTED_FINANCE_ACTION');
+ }};
+let transaction;
+const sessionJournal={read:()=>structuredClone(transaction),compareAndSet:(_,revision,entry)=>{
+ if((transaction?.rev??0)!==revision)return false;
+ transaction=structuredClone(entry);return true;
+}};
+const args={config:c,journal:sessionJournal,statusMarker:map(),runtime:owner,release:{...release,journal:map()},clock:()=>now};
+assert.equal((await advanceSnapshotLiveSession(args)).step,'PAUSE');
+assert.equal((await advanceSnapshotLiveSession(args)).step,'STAGE');
+assert.equal(active,377);
+assert.equal((await advanceSnapshotLiveSession({...args,abort:true})).step,'ROLLBACK_STAGE');
+assert.equal(active,376);assert.equal(paused,true);
+stableOriginal=false;
+assert.deepEqual(await advanceSnapshotLiveSession(args),{status:'PRECONDITION_MISSING',step:'RECOVER_LEGACY'});
+stableOriginal=true;
+assert.deepEqual(await advanceSnapshotLiveSession(args),{status:'ABORTED_LEGACY_RESUMED',step:'RECOVER_LEGACY'});
+assert.equal(paused,false);assert.deepEqual(transitions,['PAUSE','RECOVER_LEGACY']);
+console.log('integrated stage → exact release rollback → legacy reopen verified in isolation');
