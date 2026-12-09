@@ -82,4 +82,4 @@ console.log(JSON.stringify({assertions,providerWrites:0,scenarios:['normal','los
 // Test the exact pinned GAS candidate, not just the maintenance orchestrator.
 const {prepareCloseQueueRelease}=await import('./prepare-gas9319-close-queue-release.mjs');
 const {checkSnapshotPromotionConsoleReview}=await import('./snapshot-storage-cutover-review.mjs');
-equal(checkSnapshotPromotionConsoleReview(prepareCloseQueueRelease().candidate).resumeCallsFixtureOnly,1);
+equal(checkSnapshotPromotionConsoleReview(prepareCloseQueueRelease().candidate).productionWrites,0);
