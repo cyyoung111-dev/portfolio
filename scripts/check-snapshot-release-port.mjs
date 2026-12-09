@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {createHash,generateKeyPairSync,sign} from 'node:crypto';
 import {advanceSnapshotLiveSession,advanceSnapshotWithOwnerJournal,createSnapshotReleasePort} from './snapshot-release-port.mjs';
 import {bindSnapshotSession} from './snapshot-maintenance-session.mjs';
+import {openSnapshotOwnerJournals} from './snapshot-session-journal.mjs';
 
 const win='fixture-window-staging', projectId='fixture-apps-script-project', deploymentId='fixture-deployment-id';
 const binding='a'.repeat(64), sourceSha=createHash('sha256').update('new').digest('hex'), now=2e12;
@@ -63,8 +64,7 @@ const signer='fixture-private-locked-metadata',nonce='e'.repeat(64);
 const keys=generateKeyPairSync('rsa',{modulusLength:2048});
 let supplyProof=true;
 const ownerProof={signer,publicKey:keys.publicKey.export({type:'spki',format:'pem'}),
- publicKeySha:createHash('sha256').update(keys.publicKey.export({type:'spki',format:'der'})).digest('hex'),
- readChallenge:()=>({nonce,actionAt:now-6000})};
+ publicKeySha:createHash('sha256').update(keys.publicKey.export({type:'spki',format:'der'})).digest('hex')};
 const owner={
  observe:v=>{
   const e={window:win,project:projectId,deployment:deploymentId,binding:bindSnapshotSession(c),at:now,
@@ -112,6 +112,13 @@ stableOriginal=false;
 assert.deepEqual(await run(),{status:'PRECONDITION_MISSING',step:'RECOVER_LEGACY'});
 stableOriginal=true;
 if(root){
+ const {unlockChallenge}=await openSnapshotOwnerJournals(root);
+ const input={step:'RECOVER_LEGACY',window:win,binding:bindSnapshotSession(c),nonce};
+ assert.deepEqual(await run(),{status:'PRECONDITION_MISSING',step:'RECOVER_LEGACY'});
+ assert.equal(await unlockChallenge.prepare({...input,preparedAt:now-7000}),true);
+ assert.deepEqual(await run(),{status:'PRECONDITION_MISSING',step:'RECOVER_LEGACY'});
+ assert.equal(await (await openSnapshotOwnerJournals(root)).unlockChallenge.observeAction({
+  ...input,actionAt:now-6000,actionDigest:'9'.repeat(64)}),true);
  supplyProof=false;
  assert.deepEqual(await run(),{status:'PRECONDITION_MISSING',step:'RECOVER_LEGACY'});
  supplyProof=true;
