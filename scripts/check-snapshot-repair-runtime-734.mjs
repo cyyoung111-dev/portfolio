@@ -178,3 +178,6 @@ test('corrupt count or orphan expiry marker cannot be accepted',()=>{
 });
 
 }
+
+// The existing registered CI entry also exercises the editor gate against exact v376.
+await import('./snapshot-283-owner-console-fixture.mjs');
