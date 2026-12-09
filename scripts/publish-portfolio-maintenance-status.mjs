@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as same} from 'node:util';
 import {planMaintenanceStatusCutover,verifyMaintenanceStatusCutover} from './compose-portfolio-maintenance-status-review.mjs';
 
@@ -13,7 +13,7 @@ const check=(ok,code)=>{if(!ok)throw Error(code);};
 // exclusion continuously, not merely supply a point-in-time status or approval.
 // Neither this publisher nor its fence operation may edit financial data.
 export async function publishPortfolioMaintenanceStatus({
-  scriptId,webUrl,oauth,fetchImpl=fetch,fence,bindMain,probe,checkpoint
+  scriptId,webUrl,oauth,fetchImpl=fetch,fence,bindMain,probe,checkpoint,recovery
 }={}) {
   let step='binding',sent=false,version=null;
   const result=(status)=>({status,step,version,financialWrites:0});
@@ -23,6 +23,8 @@ export async function publishPortfolioMaintenanceStatus({
       typeof fence?.guard==='function'&&typeof bindMain==='function'&&typeof probe==='function'&&
       typeof checkpoint==='function','BINDING_REQUIRED');
     const dep=m[1];
+    check(typeof recovery?.persist==='function'&&typeof recovery?.read==='function','RECOVERY_PORT_REQUIRED');
+    const attemptId=randomUUID();
     const root='https://script.googleapis.com/v1/projects/'+scriptId+'/';
     const pathname='deployments/'+dep;
     async function api(path,method='GET',body){
@@ -56,6 +58,7 @@ export async function publishPortfolioMaintenanceStatus({
     const plan=planMaintenanceStatusCutover({published:baseline,editor,previousVersion:prior});
     check(sha(plan.stage.find(f=>f.type==='SERVER_JS').source)===candidate,'CANDIDATE_CHANGED');
     const atEditor=async files=>check(same(pack(await content('')),pack(files)),'EDITOR_CHANGED');
+    let baselineSha=null;
     const set=async (name,expectedEditor,expectedPointer,path,method,body)=>{
       step=name;
       return fence.guard(async ()=>{
@@ -64,7 +67,7 @@ export async function publishPortfolioMaintenanceStatus({
         await atEditor(expectedEditor);
         // Durable checkpoint precedes every mutation. An ambiguous response is
         // never retried and never treated as proof that an operation settled.
-        check(await checkpoint({step,version,previousVersion:prior,sourceSha256:candidate})===true,'CHECKPOINT_UNVERIFIED');
+        check(await checkpoint({step,attemptId,baselineSha,version,previousVersion:prior,sourceSha256:candidate})===true,'CHECKPOINT_UNVERIFIED');
         sent=true;
         return api(path,method,body);
       },{operation:name,minimumRemainingMs:90000});
@@ -74,10 +77,21 @@ export async function publishPortfolioMaintenanceStatus({
       await pointer(prior);await atEditor(plan.restore);
       return true;
     },{operation:'initial',minimumRemainingMs:240000})===true,'FENCE_REQUIRED');
+    step='verify-recovery-copy';
+    const backup={attemptId,scriptId,deploymentId:dep,deploymentConfig:cfg,webApp:routing(initial)[0],
+      published:pack(baseline),editor:pack(plan.restore)};
+    baselineSha=sha(JSON.stringify(backup));
+    check(await fence.guard(async ()=>{
+      check(await bindMain()===true,'RELEASE_REF_CHANGED');
+      await pointer(prior);await atEditor(plan.restore);
+      await recovery.persist(structuredClone(backup));
+      const readback=await recovery.read(attemptId);
+      return same(readback,backup);
+    },{operation:'verify-recovery-copy',minimumRemainingMs:240000})===true,'RECOVERY_COPY_UNVERIFIED');
     await set('stage-editor',plan.restore,prior,'content','PUT',{files:plan.stage});
     // Return editor to its exact baseline even if immutable creation is
     // known to have returned unexpected metadata or verified unexpected bytes.
-    const created=await set('capture-version',plan.stage,prior,'versions','POST',{description:'Portfolio: authenticated read-only save status'});
+    const created=await set('capture-version',plan.stage,prior,'versions','POST',{description:'Portfolio save status '+attemptId});
     if(created.scriptId===scriptId&&Number.isSafeInteger(created.versionNumber)&&created.versionNumber>prior)
       version=created.versionNumber;
     step='verify-capture';
