@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import './check-snapshot-session-journal.mjs';
 import {createHash} from 'node:crypto';
 import {advanceSnapshotLiveSession,advanceSnapshotWithOwnerJournal,createSnapshotReleasePort} from './snapshot-release-port.mjs';
 import {bindSnapshotSession} from './snapshot-maintenance-session.mjs';
