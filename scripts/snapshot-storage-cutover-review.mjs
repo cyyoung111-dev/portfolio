@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import vm from 'node:vm';
+import {fingerprintCanonicalManifest} from './gas-manifest-settings-review.mjs';
 
 // Source and rewrite counts are intentional: a changed GAS release needs a new audit.
+const digest=s=>createHash('sha256').update(s).digest('hex');
 const pin='34534ecdb9a0a2568211cafb178ab98ef0280fe8e8cf103495c1c0d3b7d59ebe';
 const route='_activeSnapshotSheet_';
 const direct=[
@@ -94,7 +96,7 @@ function _copyActiveSnapshotBackup_(ss,sheet) {
 }
 `;
 
-export function composeSnapshotStorageCutoverReview(source){
+export function composeSnapshotStorageCutoverReview(source,{statusCandidate}={}){
  assert.equal(createHash('sha256').update(source).digest('hex'),pin,'SNAPSHOT_SOURCE_DRIFT');
  const edits=new Map();
  function edit(name,before,after,count=1){
@@ -134,8 +136,20 @@ export function composeSnapshotStorageCutoverReview(source){
  edit('_cleanupCurrentSystemBackup','if (!record) return null;', "if (!record) return null;\n  if (record.source===CONFIG.SHEET_SNAPSHOT) return {deleted:false,reason:'SNAPSHOT_ARCHIVE_RETAINED'};");
  const code=[...edits.values()].sort((a,b)=>b.start-a.start)
    .reduce((out,e)=>out.slice(0,e.start)+e.body+out.slice(e.end),source);
- const compiled=new vm.Script(code+'\n'+runtime);
- return {compiled,routedDirect:direct.length,blockedLegacy:retired.length,reviewOnly:true,deployAuthorized:false};
+ const head='function doPost(e) {\n';
+ let combined=code;
+ if(statusCandidate!==undefined){
+   assert.equal(digest(statusCandidate),'b2581890c30a6822c69aeab7cbd83136e24b9dc994ef4adff655c1a7caa74979','STATUS_CANDIDATE_DRIFT');
+   const at=source.indexOf(head)+head.length;
+   const added=statusCandidate.length-source.length;
+   assert.ok(at>=head.length&&added>0);
+   assert.equal(statusCandidate.slice(0,at)+statusCandidate.slice(at+added),source);
+   assert.equal(code.split(head).length,2);
+   combined=code.replace(head,()=>head+statusCandidate.slice(at,at+added));
+ }
+ const composed=combined+'\n'+runtime;
+ const compiled=new vm.Script(composed);
+ return {compiled,source:composed,routedDirect:direct.length,blockedLegacy:retired.length,reviewOnly:true,deployAuthorized:false};
 }
 
 export function checkSnapshotStorageCutoverReview(source){
@@ -234,4 +248,73 @@ export function checkSnapshotStorageCutoverReview(source){
  }
  assert.throws(()=>composeSnapshotStorageCutoverReview(source+'\n'),/SNAPSHOT_SOURCE_DRIFT/);
  return {direct:direct.length,computed:dynamic.length,blocked:retired.length,productionWrites:0,deployAuthorized:false};
+}
+
+// Snapshot changes are different from the UI-only publisher: reverting HEAD
+// after capture would leave the timer on the legacy workbook. Plan for both
+// immutable production and editor HEAD to keep the same reviewed server code.
+export function planSnapshotDualRuntimeReview({published,editor,version,statusCandidate}){
+ if(typeof statusCandidate!=='string'||version!==376)throw Error('SNAPSHOT_RELEASE_PREIMAGE_REQUIRED');
+ const files=a=>{
+   assert.equal(a?.length,2);
+   const manifest=a.find(f=>f.name==='appsscript'&&f.type==='JSON');
+   const server=a.find(f=>f.type==='SERVER_JS'&&f.name!=='appsscript');
+   assert.ok(manifest&&server);
+   return {manifest,server};
+ };
+ const pub=files(published), head=files(editor);
+ assert.equal(pub.server.name,head.server.name);
+ assert.equal(pub.server.source.replace(/\r\n/g,'\n'),head.server.source.replace(/\r\n/g,'\n'));
+ const pubManifest='d3e1a7ae563a44104a2ad3ee1c67495f50b82bebc5be1e2365bed5eb65241242';
+ const headManifest='f0b8e6f169658e55e134b38c4d7567cb58fb7a5e9835856427e18996be4e33ed';
+ assert.equal(fingerprintCanonicalManifest(pub.manifest.source),pubManifest);
+ assert.equal(fingerprintCanonicalManifest(head.manifest.source),headManifest);
+ const source=composeSnapshotStorageCutoverReview(pub.server.source.replace(/\r\n/g,'\n'),{statusCandidate}).source;
+ return Object.freeze({baseVersion:version,serverSha:digest(source),pubManifest,headManifest,
+  forVersioned:published.map(f=>f.type==='SERVER_JS'?{...f,source}:{...f}),
+  forEditor:editor.map(f=>f.type==='SERVER_JS'?{...f,source}:{...f}),
+  requiresMaintenance:true,deployAuthorized:false});
+}
+
+export function verifySnapshotDualRuntimeReview(plan,receipt,now){
+ try{
+  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+  const scope=receipt.bindingSha;
+  const check=(read,expected,kind)=>read.kind===kind&&read.sourceSha===plan.serverSha&&
+    read.manifestSha===expected&&read.bindingSha===scope&&read.targetSha===receipt.targetSha&&
+    read.projectSha===receipt.projectSha&&read.observedAt>=receipt.drainedAt&&
+    Number.isSafeInteger(read.observedAt)&&read.observedAt<=now&&
+    now-read.observedAt<=60000&&typeof read.evidence==='string'&&read.evidence.length>=8;
+  if(!plan.requiresMaintenance||!hex(plan.serverSha)||!Number.isSafeInteger(now)||
+     !hex(scope)||!hex(receipt.targetSha)||!hex(receipt.projectSha)||
+     !Number.isSafeInteger(receipt.version)||receipt.version<=plan.baseVersion||
+     receipt.activeVersion!==receipt.version||!Number.isSafeInteger(receipt.drainedAt)||
+     receipt.gateMode!=='DRAINING'||receipt.activeWriters!==0||
+     receipt.continuousFileLock!==true||receipt.backupVerified!==true||
+     receipt.appNoticePaused!==true||receipt.writeIntents!==0||
+     !check(receipt.editor,plan.headManifest,'EDITOR_HEAD')||
+     !check(receipt.published,plan.pubManifest,'PUBLISHED_VERSIONED')||
+     receipt.editor.evidence===receipt.published.evidence)return false;
+  return true;
+ }catch{return false;}
+}
+
+export function checkSnapshotDualRuntimeReview(){
+ const h=c=>c.repeat(64),now=2e12;
+ const plan={serverSha:h('a'),pubManifest:h('b'),headManifest:h('c'),baseVersion:376,requiresMaintenance:true};
+ const common={sourceSha:plan.serverSha,bindingSha:h('d'),targetSha:h('e'),projectSha:h('f'),observedAt:now};
+ const proof={bindingSha:common.bindingSha,targetSha:common.targetSha,projectSha:common.projectSha,
+   version:377,activeVersion:377,drainedAt:now-200,gateMode:'DRAINING',activeWriters:0,
+   continuousFileLock:true,backupVerified:true,appNoticePaused:true,writeIntents:0,
+   editor:{...common,kind:'EDITOR_HEAD',manifestSha:plan.headManifest,evidence:'fixture-editor'},
+   published:{...common,kind:'PUBLISHED_VERSIONED',manifestSha:plan.pubManifest,evidence:'fixture-web'}};
+ assert.equal(verifySnapshotDualRuntimeReview(plan,proof,now),true);
+ for(const patch of [{activeVersion:376},{gateMode:'OPEN'},{activeWriters:1},{continuousFileLock:false},
+   {backupVerified:false},{appNoticePaused:false},{writeIntents:1},
+   {editor:{...proof.editor,sourceSha:h('b')}},{editor:{...proof.editor,manifestSha:plan.pubManifest}},
+   {editor:{...proof.editor,observedAt:now-201}},{editor:{...proof.editor,evidence:proof.published.evidence}},
+   {published:{...proof.published,targetSha:h('a')}},{published:{...proof.published,projectSha:h('a')}},
+   {published:{...proof.published,bindingSha:h('a')}}])
+   assert.equal(verifySnapshotDualRuntimeReview(plan,{...proof,...patch},now),false);
+ return {negativeCases:14,productionWrites:0};
 }
