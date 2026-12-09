@@ -27,8 +27,10 @@ if(process.argv[2]==='claim'){
   const claims=await Promise.all(contenders);
   assert.equal(claims.filter(x=>x==='true').length,1);
   assert.equal(claims.filter(x=>x==='false').length,7);
-  const {journal,statusMarker,deploymentJournal}=await open(root);
+  const {journal,statusMarker,deploymentJournal,unlockChallenge}=await open(root);
   assert.deepEqual(await journal.read(window),record);
+  const challenge={window,binding,step:'RECOVER_LEGACY',nonce:'d'.repeat(64),preparedAt:1000};
+  await assert.rejects(unlockChallenge.prepare(challenge),/CHALLENGE_SESSION/);
   const next={...record,rev:2,stepIndex:1,pending:null,lastOp:op};
   assert.equal(await journal.compareAndSet(window,1,next),true);
   assert.deepEqual(await (await open(root)).journal.read(window),next);
@@ -36,6 +38,17 @@ if(process.argv[2]==='claim'){
   await assert.rejects(journal.compareAndSet(window,2,{...next,rev:3,binding:'f'.repeat(64)}),/BINDING/);
   await assert.rejects(journal.compareAndSet(window,2,{...next,rev:3,token:'must-not-persist'}),/SCHEMA/);
   await assert.rejects(journal.read('../escape'),/KEY/);
+  const same=await Promise.all([unlockChallenge.prepare(challenge),unlockChallenge.prepare(challenge)]);
+  assert.equal(same.filter(Boolean).length,1);
+  assert.equal(await unlockChallenge.read(challenge),null);
+  const receipt={...challenge,actionAt:2130,actionDigest:'e'.repeat(64)};
+  assert.equal(await unlockChallenge.observeAction({...receipt,nonce:'f'.repeat(64)}),false);
+  await assert.rejects(unlockChallenge.observeAction({...receipt,actionAt:999}),/SCHEMA/);
+  assert.equal(await unlockChallenge.observeAction(receipt),true);
+  assert.equal(await unlockChallenge.observeAction(receipt),false);
+  assert.deepEqual(await (await open(root)).unlockChallenge.read(challenge),
+   {nonce:challenge.nonce,actionAt:receipt.actionAt,actionDigest:receipt.actionDigest});
+  assert.equal(await unlockChallenge.read({...challenge,step:'REOPEN'}),null);
   const marker={op,version:377,sourceSha},markerKey=binding+':STAGE';
   await statusMarker.put(markerKey,marker);
   assert.deepEqual(await (await open(root)).statusMarker.read(markerKey),marker);
@@ -62,7 +75,10 @@ if(process.argv[2]==='claim'){
   assert.equal(await deploymentJournal.compareAndSet(dk,editor,restored),true);
   assert.deepEqual(await (await open(root)).deploymentJournal.read(dk),restored);
   const markers=await readdir(root);
-  const found=(await Promise.all(markers.map(async d=>[d,await readdir(join(root,d))]))).find(([,e])=>e.length===2&&e.includes('0002.json'));
+  const found=(await Promise.all(markers.map(async d=>{
+   const files=await readdir(join(root,d));
+   return files.includes('0002.json')?[d,JSON.parse(await readFile(join(root,d,'0002.json'),'utf8'))]:[d,null];
+  }))).find(([,v])=>v&&v.pending===null&&v.stepIndex===1);
   assert.ok(found);
   const sessionDir=join(root,found[0]);
   // Incomplete temporary revisions must not count as claims.
