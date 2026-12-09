@@ -18,6 +18,23 @@ export function bindSnapshotSession(c){
     c.source,c.scope,c.data,c.release,c.rows,c.generation,c.approvedAt,c.expiresAt]);
 }
 
+// A release of a file lock can be visible in Drive UI before API readback
+// converges. Never reopen writes from a click acknowledgement or cached state.
+function providerUnlockConfirmed(e,c,now){
+ const receipt=e?.unlockReceipt;
+ if(receipt?.source!=='DRIVE_FILES_GET'||receipt.window!==c.window||
+    !Number.isSafeInteger(receipt.actionAt)||!Number.isSafeInteger(e.barrierAt)||
+    e.barrierAt<c.approvedAt||receipt.actionAt<e.barrierAt||
+    !Array.isArray(receipt.samples)||receipt.samples.length!==2)return false;
+ const [first,last]=receipt.samples;
+ if(!Number.isSafeInteger(first?.at)||!Number.isSafeInteger(last?.at)||
+    first.at<=receipt.actionAt||last.at-first.at<1000||
+    last.at>e.at||last.at>now||now-last.at>10000)return false;
+ return [first,last].every(s=>Array.isArray(s.files)&&s.files.length===2&&
+   [c.oldStore,c.newStore].every(id=>s.files.filter(f=>f?.id===id&&f.locked===false&&
+    f.lockedAt===null&&f.canModifyContent===true).length===1));
+}
+
 // A protected caller supplies real runtime adapters and a durable CAS journal.
 // This module does not interpret browser text, grant approval, or call a service directly.
 export async function advanceSnapshotSession({config:c,journal,live,clock=Date.now,abort=false}={}){
@@ -111,11 +128,11 @@ export async function advanceSnapshotSession({config:c,journal,live,clock=Date.n
    PAUSE:priorFiles&&e.gate==='OPEN'&&all(e.singleOperatingDeployment,e.pauseControlReady,e.recoveryControlReady,e.noticeControlReady,e.recoveryBackupReadback),
    STAGE:priorFiles&&drained&&all(e.bothFilesLocked,e.sourceAndBackupMatched,e.storageReleaseReady),
    PROMOTE:priorFiles&&drained&&all(e.bothFilesLocked,e.sourceAndBackupMatched,e.sameReleaseOnEditAndWeb,e.noticeShowsPaused)&&e.sourceSha===c.release,
-   REOPEN:nextFiles&&drained&&all(e.dataReadbackMatched,e.rollbackBackupPresent,e.targetUnlocked,e.oldFileRestoredExpected,e.promotionSealed)&&e.dataSha===c.data,
+   REOPEN:nextFiles&&drained&&providerUnlockConfirmed(e,c,now)&&all(e.dataReadbackMatched,e.rollbackBackupPresent,e.targetUnlocked,e.oldFileRestoredExpected,e.promotionSealed)&&e.dataSha===c.data,
    ROLLBACK_STAGE:priorFiles&&drained&&
      all(e.recoveryLeaseHeld,e.releaseRollbackReady,e.sameReleaseOnEditAndWeb,e.bothFilesLocked,
        e.noPromotionIntent,e.noCapabilityIssued)&&e.sourceSha===c.release&&e.preimageSha===c.source,
-   RECOVER_LEGACY:priorFiles&&drained&&all(e.recoveryControlReady,e.recoveryLeaseHeld,e.exactPreimageTwice,
+   RECOVER_LEGACY:priorFiles&&drained&&providerUnlockConfirmed(e,c,now)&&all(e.recoveryControlReady,e.recoveryLeaseHeld,e.exactPreimageTwice,
      e.noPromotionIntent,e.noCapabilityIssued,e.bothLocksCanBeRestored,e.legacyDeploymentAndEditorVerified)&&e.preimageSha===c.source,
  }[stage];
  if(!ready)return ret('PRECONDITION_MISSING',stage);
@@ -125,7 +142,8 @@ export async function advanceSnapshotSession({config:c,journal,live,clock=Date.n
  if(await journal.compareAndSet(c.window,rev-1,pending)!==true)return ret('CLAIM_NOT_VERIFIED',stage);
  // A transport error after sending is intentionally not "failed" or replayable.
  const atDispatch=clock();
- if(!fresh(e.at,atDispatch)||(!isRecovery(stage)&&atDispatch>=c.expiresAt)){
+ if(!fresh(e.at,atDispatch)||(!isRecovery(stage)&&atDispatch>=c.expiresAt)||
+    (['REOPEN','RECOVER_LEGACY'].includes(stage)&&!providerUnlockConfirmed(e,c,atDispatch))){
    // No service request was sent. Safely release only this exact claim; a
    // conflicting update stays held for independent journal observation.
    const released={...pending,rev:pending.rev+1,pending:null};
