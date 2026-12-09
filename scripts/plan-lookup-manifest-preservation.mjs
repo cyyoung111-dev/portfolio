@@ -44,3 +44,32 @@ export function matchesReleaseReadback(plan,{capturedVersion,stagedFiles,restore
    return equal(stagedFiles,plan.stage)&&equal(restoredEditorFiles,plan.restore);
  } catch { return false; }
 }
+// Read-only quote-only policy review. Does not alter normal GAS deploy gates.
+const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+export function reviewFrozenQueue({before,after,window,now,filesMatched}={}){
+ const out=reason=>({reason,reviewOnly:true,deployAuthorized:false,writeAuthorized:false});
+ if(!Number.isSafeInteger(now)||filesMatched!==true) return out('RELEASE_FILES_UNVERIFIED');
+ const w=window;
+ if(typeof w?.id!=='string'||w.id.length===0||w.mode!=='DRAINING'||w?.proof!=='ADMISSION_BARRIER_AND_COMPLETION_RECEIPTS'||
+   !Number.isSafeInteger(w.since)||!Number.isSafeInteger(w.expires)||w.since>now-420000||
+   w.expires<now+70000||w.directOwnerWritersExcluded!==true||w.allTriggerOwnersVerified!==true)
+   return out('NO_EXCLUSIVE_WINDOW');
+ for(const x of [before,after]){
+   if(!x||x.barrier!==w.id||!Number.isSafeInteger(x.at)||x.at<w.since+420000||x.at>now||
+      now-x.at>30000||x.activeWriters!==0||x.ledgerWritePending!==false||x.pendingCount!==0||
+      x.deferredCount!==0||x.workerState!=='NOT_RUNNING'||!hash(x.queueRevision)||
+      !hash(x.ledgerRevision)||(x.rebuildFrom!==null&&!day(x.rebuildFrom)))
+     return out('UNVERIFIED_RUNTIME');
+ }
+ if(before.at>=after.at||before.rebuildFrom!==after.rebuildFrom||before.queueRevision!==after.queueRevision||
+   before.ledgerRevision!==after.ledgerRevision) return out('QUEUE_OR_LEDGER_MOVED');
+ return out('FROZEN_QUEUE_REVIEW_MATCH');
+}
+
+// Combine exact staged/restore read-back with one independently verified,
+// still-held maintenance window. No caller can promote using an idle count.
+export function reviewPlannedLookupPublication(plan,readback,evidence) {
+ const filesMatched=matchesReleaseReadback(plan,readback);
+ return reviewFrozenQueue({...evidence,filesMatched});
+}
