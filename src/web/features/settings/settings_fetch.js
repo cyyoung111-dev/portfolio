@@ -776,6 +776,8 @@ function _renderUnavailablePriceBadge() {
     ? normalized + (knownClose ? ' 기존 종가' : ' 기존 가격') : '가격 확인 불가';
 }
 
+let _fullPortfolioUpdateInProgress = false;
+
 // The update card reports the authenticated managed-writer status only.
 let _portfolioMaintenanceStatus = null;
 function _renderPortfolioMaintenanceStatus(view, phase) {
@@ -834,8 +836,6 @@ async function _readPortfolioMaintenanceStatus() {
   state.pending = pending;
   return pending;
 }
-
-let _fullPortfolioUpdateInProgress = false;
 
 async function quickFetchByDate() {
   // A price-only request must finish before an authoritative GAS restore starts.
