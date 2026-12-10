@@ -75,13 +75,14 @@ function runtimeFixture(){
  vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority',
   'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime','trigger-binding','confirmed-operating-entry'].map(load).join('\n'),context);
  let head=null,pending=null,locked=false,count=0;const objects=new Map();
+ let readHook=null;
  const port={hash,bytes:s=>Buffer.byteLength(s),
   lock(fn){assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
   getHead:()=>clone(head),getPending:()=>clone(pending),
   setHead(v){assert.equal(locked,true);head=clone(v);},
   setPending(v){assert.equal(locked,true);pending=clone(v);},
   createObject(name,text){assert.equal(locked,true);const id='confirmed_runtime_object_'+(++count);objects.set(id,{name,text});return {id,name};},
-  readObject(ref){assert.equal(locked,true);return objects.get(ref.id);}
+  readObject(ref){assert.equal(locked,true);if(readHook)readHook(ref);return objects.get(ref.id);}
  };
  const cfg={epoch:'confirmed-runtime-fixture',maxObjectBytes:1000000,
   credentialSha:hash('new-synthetic-credential-'.repeat(3)),legacyCredentialSha:hash('old-synthetic-credential-'.repeat(3))};
@@ -102,7 +103,7 @@ function runtimeFixture(){
   next.inputs.fx.data[0][2]=1500;next.inputs.fx.contentSha=hash(context._confirmedInputCanonical_(next.inputs.fx.data));
   return runtime.publishInputs(next,source);
  };
- return {runtime,auth,context,count:()=>count,reviseFx};
+ return {runtime,auth,context,count:()=>count,reviseFx,setReadHook:fn=>{readHook=fn;}};
 }
 test('composed runtime runs actual financial calculator once across seven calculation handlers and two device requests',()=>{
  const f=runtimeFixture(),r=f.runtime,auth=f.auth,initial=clone(r.readForDevice(auth));
@@ -223,4 +224,49 @@ test('server readiness cannot be reused after input changes during target resolu
  f.io.resolveTarget=(...args)=>{const proof=resolve(...args);f.reviseFx();return proof;};
  const result=f.save(start);assert.equal(result.ok,false);assert.equal(result.error,'CONFIRMED_JOB_SOURCE_NOT_READY');
  assert.equal(f.count(),3);assert.equal(f.read().result.checkpoint[1],1);
+});
+
+test('retry after input generation changes must not return another generation receipt',()=>{
+ const f=entryFixture(),first=f.read().result.checkpoint;
+ const original=f.save(first);assert.equal(original.ok,true);
+ const repeat=f.save(first);assert.equal(repeat.ok,true);
+ assert.deepEqual(repeat.result.job.receipt,original.result.job.receipt);
+ assert.equal(repeat.result.job.reused,true);assert.equal(f.count(),3);
+ f.reviseFx();
+ const newer=f.save(f.read().result.checkpoint);
+ assert.equal(newer.ok,true);assert.notEqual(newer.result.job.eventId,original.result.job.eventId);
+ assert.equal(f.count(),5);
+ const stale=f.save(first);
+ assert.equal(stale.ok,false);assert.equal(stale.error,'CONFIRMED_JOB_STALE_CHECKPOINT');
+ assert.equal(f.count(),5);
+});
+test('verified save receipt survives failure of subsequent view read without another write',()=>{
+ const f=entryFixture(),start=f.read().result.checkpoint;
+ // Count readObject calls for the normal same path, then fail the final
+ // view read in a fresh fixture. The preceding verified commit is intact.
+ const baseline=entryFixture(),baseStart=baseline.read().result.checkpoint;
+ let reads=0;baseline.setReadHook(()=>{reads++;});
+ const normal=baseline.save(baseStart);assert.equal(normal.ok,true);assert.equal(normal.result.viewStatus,'AVAILABLE');
+ assert.equal(normal.result.viewMatchesReceipt,true);
+ let n=0;f.setReadHook(()=>{n++;if(n===reads)throw Error('simulated view response loss');});
+ const done=f.save(start);assert.equal(done.ok,true);
+ assert.equal(done.result.viewStatus,'REFRESH_REQUIRED');assert.equal(done.result.view,null);
+ assert.equal(done.result.viewMatchesReceipt,false);assert.equal(done.result.job.receipt.generation,2);
+ assert.equal(f.count(),3);
+ f.setReadHook(null);
+ const replay=f.save(start);assert.equal(replay.ok,true);
+ assert.deepEqual(replay.result.job.receipt,done.result.job.receipt);
+ assert.equal(replay.result.job.reused,true);assert.equal(f.count(),3);
+});
+test('a historical receipt and a newer server view remain separate',()=>{
+ const f=runtimeFixture(),auth=f.auth,r=f.runtime;
+ const initial=r.readForDevice(auth);
+ const first=r.runForDevice({...auth,date,checkpoint:initial.checkpoint});
+ const other=r.runForDevice({...auth,date:prev,checkpoint:first.view.checkpoint});
+ assert.ok(other.job.receipt.generation>first.job.receipt.generation);
+ const replay=r.runForDevice({...auth,date,checkpoint:initial.checkpoint});
+ assert.deepEqual(clone(replay.job.receipt),clone(first.job.receipt));
+ assert.equal(replay.viewStatus,'AVAILABLE');assert.equal(replay.viewMatchesReceipt,false);
+ assert.equal(replay.view.checkpoint[1],other.job.receipt.generation);
+ assert.equal(f.count(),4);
 });
