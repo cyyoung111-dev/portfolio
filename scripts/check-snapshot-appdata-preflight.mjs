@@ -1,6 +1,6 @@
 import {spawnSync} from 'node:child_process';
 
-const tests=['cutover-driver','dormant-owner-port','independent-isolation-probe','independent-writer-trial','independent-http-trial','independent-http-appdata-trial','live-preflight','operating-health','owner-code-backup','owner-window-patch','production-stage-plan','protected-stage','stage-fence','runtime-wire','worker-discovery']
+const tests=['cutover-driver','dormant-owner-port','independent-isolation-probe','independent-writer-trial','independent-http-trial','independent-http-appdata-trial','owner-http-appdata-runner','live-preflight','operating-health','owner-code-backup','owner-window-patch','production-stage-plan','protected-stage','stage-fence','runtime-wire','worker-discovery']
   .map(name=>'scripts/snapshot-appdata/'+name+'.test.mjs');
 const outcome=spawnSync(process.execPath,['--test',...tests],{stdio:'inherit'});
 if(outcome.error)throw outcome.error;
