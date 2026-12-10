@@ -42,16 +42,16 @@ function _makeConfirmedInputAuthority_(port,cfg){
   if(bundle.generation!==h.input.seq)fail('INPUT_GENERATION');
   return {bundle,source:m.source};
  }
- function verifySnapshot(h){
-  const s=read(h.snapshot,'snapshot');
-  if(!s||s.epoch!==cfg.epoch||s.generation!==h.snapshot.seq||s.schema!==1||
+ function verifySnapshotValue(s,seq){
+  if(!s||s.epoch!==cfg.epoch||s.generation!==seq||s.schema!==1||
      !Array.isArray(s.rows)||!Array.isArray(s.journal)||s.journal.length!==s.generation-1||
-     port.hash(JSON.stringify(s.rows))!==s.digest||!s.source||!hex(s.source.manifestSha)||
+     port.hash(JSON.stringify(_verifyIndependentSnapshotRows_(s.rows)))!==s.digest||!s.source||!hex(s.source.manifestSha)||
      !hex(s.source.ledgerSha)||!hex(s.source.navSha)||
      !Number.isSafeInteger(s.source.sourceGeneration)||s.source.sourceGeneration<1)
     fail('SNAPSHOT_UNVERIFIED');
   return s;
  }
+ function verifySnapshot(h){return verifySnapshotValue(read(h.snapshot,'snapshot'),h.snapshot.seq);}
  function current(){const h=head();if(!h)fail('UNINITIALIZED');return h;}
  function planned(kind,seq,value){
   const text=JSON.stringify({epoch:cfg.epoch,kind,seq,value}),sha=port.hash(text);
@@ -103,6 +103,7 @@ function _makeConfirmedInputAuthority_(port,cfg){
    requireLock();const h=current();
    if(!same(verifySnapshot(h),previous)||!same(verifyInput(h).source,expected)||
       !same(next.source,expected)||next.generation!==previous.generation+1)fail('PRECOMMIT_DRIFT');
+   verifySnapshotValue(next,next.generation);
    publish(h,[planned('snapshot',next.generation,next)],candidate=>{
     if(!same(verifyInput(candidate).source,expected)||!same(verifySnapshot(candidate),next))fail('PRECOMMIT_DRIFT');
    });
@@ -113,7 +114,9 @@ function _makeConfirmedInputAuthority_(port,cfg){
   initialize(bundle,snapshot){return lock(()=>{
    if(head()!==null||port.getPending()!==null)fail('ALREADY_INITIALIZED');
    const input=_confirmedInputManifest_(bundle,port.hash);
-   if(bundle.generation!==1||snapshot.generation!==1||!same(snapshot.source,input.source))fail('SEED_MISMATCH');
+   // Reject invalid seed before durable intent or any immutable object creation.
+   verifySnapshotValue(snapshot,1);
+   if(bundle.generation!==1||!same(snapshot.source,input.source))fail('SEED_MISMATCH');
    return publish(null,[planned('input',1,bundle),planned('snapshot',1,snapshot)],h=>{
     if(!same(verifyInput(h).source,input.source)||!same(verifySnapshot(h),snapshot))fail('SEED_MISMATCH');
    });
