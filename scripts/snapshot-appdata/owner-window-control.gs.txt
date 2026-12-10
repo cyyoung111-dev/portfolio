@@ -1,0 +1,120 @@
+// Owner-editor-only source addition. No public dispatch or financial writer.
+// The private registration request is prepared by the existing trusted owner
+// operator, with independent lock/notice/code-pair evidence (not by CI).
+function snapshotOpsRegisterLegacyWindow() { return _snapshotOpsLegacyControl_("REGISTER"); }
+function snapshotOpsRegisterLegacyRecovery() { return _snapshotOpsLegacyControl_("REGISTER_RECOVERY"); }
+
+function _snapshotOpsWindowHash_(x) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(x))
+    .map(function(b){return ("0"+((b+256)%256).toString(16)).slice(-2);}).join("");
+}
+function _snapshotOpsWindowHex_(x) { return typeof x==="string" && /^[a-f0-9]{64}$/.test(x); }
+function _snapshotOpsWindowId_(x) { return typeof x==="string" && /^[A-Za-z0-9_-]{18,180}$/.test(x); }
+function _snapshotOpsWindowRequire_(ok, reason) { if (!ok) throw Error("SNAPSHOT_OPS_"+reason); }
+function _snapshotOpsWindowSet_(p,key,obj) {
+  var raw=JSON.stringify(obj);p.setProperty(key,raw);
+  _snapshotOpsWindowRequire_(p.getProperty(key)===raw,"WINDOW_READBACK");
+}
+function _snapshotOpsArchivedAudit_(p,gate,at) {
+  var all=p.getProperties(), prefix="issue507_writer_expired_unconfirmed_v1_";
+  var keys=Object.keys(all).filter(function(k){return k.indexOf(prefix)===0;}).sort();
+  var count=gate.expiredUnconfirmedCount===undefined?0:gate.expiredUnconfirmedCount;
+  _snapshotOpsWindowRequire_(Number.isSafeInteger(count)&&count===keys.length,"AUDIT_COUNT_UNVERIFIED");
+  var entries=keys.map(function(k){
+    var x=JSON.parse(all[k]), token=k.slice(prefix.length);
+    _snapshotOpsWindowRequire_(x&&x.token===token&&x.releaseId===gate.releaseId&&
+      typeof x.name==="string"&&x.name.length>0&&x.state==="EXPIRED_UNCONFIRMED"&&
+      x.producerReceipt===false&&Number.isSafeInteger(x.startedAt)&&Number.isSafeInteger(x.expiredAt)&&
+      x.expiredAt-x.startedAt>45*60000&&x.expiredAt<=at&&!Object.prototype.hasOwnProperty.call(gate.active,token),
+      "AUDIT_RECORD_UNVERIFIED");
+    return [k,all[k]];
+  });
+  return {count:count,sha:_snapshotOpsWindowHash_(entries)};
+}
+function _snapshotOpsWindowPair_(legacy,w) {
+  var previous=_issue507GateInside_;
+  try {
+    _issue507GateInside_=true;
+    var book=getss(), original=book&&book.getId()===legacy&&book.getSheetByName(CONFIG.SHEET_SNAPSHOT);
+    var backup=SpreadsheetApp.openById(w.rollbackFile);
+    var sheet=backup&&backup.getId()===w.rollbackFile&&backup.getSheetById(w.rollbackSheetId);
+    _snapshotOpsWindowRequire_(original&&sheet&&sheet.getName()===CONFIG.SHEET_SNAPSHOT&&
+      backup.getId()!==legacy&&original.getLastRow()===sheet.getLastRow()&&
+      original.getLastColumn()===sheet.getLastColumn(),"ROLLBACK_PAIR_TARGET");
+    var a=_sheetContentSignature(original),b=_sheetContentSignature(sheet);
+    _snapshotOpsWindowRequire_(_snapshotOpsWindowHex_(a)&&a===b&&a===w.preimage&&
+      _sheetContentSignature(original)===a&&_sheetContentSignature(sheet)===b,"ROLLBACK_PAIR_MISMATCH");
+    return _snapshotOpsWindowHash_([w.window,w.project,legacy,w.rollbackFile,w.rollbackSheetId,a]);
+  } finally {_issue507GateInside_=previous;}
+}
+function _snapshotOpsAssertArchivedWindow_(p,gate,w) {
+  var a=_snapshotOpsArchivedAudit_(p,gate,w.startedAt);
+  _snapshotOpsWindowRequire_(a.count===w.expiredAuditCount&&a.sha===w.expiredAuditSha,"AUDIT_CHANGED");
+  // Do not convert an expired historical lease into an ENDED producer receipt.
+  // Independent all-project terminal-run evidence is still required by the
+  // existing rollout and by the actual stage fence, not by the audit digest.
+  var rollout=_issue507GateRollout_(p);
+  _snapshotOpsWindowRequire_(rollout.verifiedAt>=w.startedAt&&
+    _snapshotOpsWindowHash_(rollout)===w.rolloutSha,"ROLLOUT_CHANGED");
+}
+function _snapshotOpsRegisterWindow_(p,gate,project,legacy,raw,windowRaw,now) {
+  var key="portfolio_snapshot_ops_window_v1";
+  var request=p.getProperty("portfolio_snapshot_ops_registration_v1"),q=JSON.parse(request||"null");
+  var checkpoint=JSON.parse(p.getProperty("portfolio_snapshot_ops_checkpoint_v1")||"null");
+  var rollout=_issue507GateRollout_(p);
+  _snapshotOpsWindowRequire_(q&&q.project===project&&q.sourceFile===legacy&&
+    _snapshotOpsWindowId_(q.window)&&q.window.length<=120&&_snapshotOpsWindowId_(q.rollbackFile)&&
+    q.rollbackFile!==legacy&&Number.isSafeInteger(q.rollbackSheetId)&&q.rollbackSheetId>=0&&
+    _snapshotOpsWindowHex_(q.preimage)&&_snapshotOpsWindowHex_(q.codePairReceipt)&&
+    _snapshotOpsWindowHex_(q.lockReceipt)&&_snapshotOpsWindowHex_(q.noticeReceipt)&&
+    q.rolloutSha===_snapshotOpsWindowHash_(rollout)&&Number.isSafeInteger(q.startedAt)&&
+    q.startedAt<=rollout.verifiedAt&&rollout.verifiedAt<=now&&now-rollout.verifiedAt<=120000&&
+    Number.isSafeInteger(q.expiresAt)&&q.expiresAt-q.startedAt<=1800000&&q.expiresAt-now>480000&&
+    gate.mode==="OPEN"&&Object.keys(gate.active).length===0&&
+    (!windowRaw||(checkpoint&&checkpoint.phase==="LEGACY_REOPENED"&&checkpoint.window===JSON.parse(windowRaw).window&&q.window!==checkpoint.window))&&
+    (!checkpoint||checkpoint.phase==="LEGACY_REOPENED")&&
+    (raw===null||(JSON.parse(raw).mode==="LEGACY"&&JSON.parse(raw).ledgerId===legacy))&&
+    !p.getProperty("portfolio_snapshot_promotion_intent_v1")&&!p.getProperty("portfolio_snapshot_promotion_approval_v1")&&
+    !p.getProperty("issue507_f00001_approval_v1")&&!p.getProperty("issue507_f00001_external_writers_excluded_v1"),
+    "REGISTER_NOT_READY");
+  var audit=_snapshotOpsArchivedAudit_(p,gate,q.startedAt);
+  var w={window:q.window,project:project,sourceFile:legacy,startedAt:q.startedAt,expiresAt:q.expiresAt,
+    rollbackFile:q.rollbackFile,rollbackSheetId:q.rollbackSheetId,preimage:q.preimage,
+    codePairReceipt:q.codePairReceipt,lockReceipt:q.lockReceipt,noticeReceipt:q.noticeReceipt,
+    rolloutSha:q.rolloutSha,expiredAuditCount:audit.count,expiredAuditSha:audit.sha};
+  w.backupReceipt=_snapshotOpsWindowPair_(legacy,w);
+  w.recoveryReceipt=_snapshotOpsWindowHash_([w.window,w.project,w.sourceFile,w.backupReceipt,w.codePairReceipt,w.expiredAuditSha]);
+  // These two fields record the existing independent operator rollout and
+  // notice/lock receipt. They do NOT attest to a provider lock by themselves.
+  w.noticeReady=true;w.filesLocked=true;
+  _snapshotOpsAssertArchivedWindow_(p,_issue507GateRead_(p),w);
+  _snapshotOpsWindowRequire_(Date.now()<w.expiresAt-480000&&p.getProperty(key)===windowRaw&&
+    p.getProperty("portfolio_snapshot_ops_registration_v1")===request,"REGISTER_DRIFT");
+  _snapshotOpsWindowSet_(p,key,w);
+  return {status:"WINDOW_REGISTERED",window:w.window,expiredAuditCount:w.expiredAuditCount,
+    expiredAuditSha:w.expiredAuditSha,backupReceipt:w.backupReceipt,recoveryReceipt:w.recoveryReceipt,
+    preimage:w.preimage,financialWrites:0,gateChanged:false};
+}
+function _snapshotOpsRegisterRecovery_(p,gate,w,op,legacy,windowRaw,now) {
+  var key="portfolio_snapshot_ops_window_v1";
+  var request=p.getProperty("portfolio_snapshot_ops_recovery_evidence_v1"),q=JSON.parse(request||"null");
+  // The owner runner supplies its independently verified code-pair restoration,
+  // lock-release and no-issued-capability evidence. No receipt is manufactured
+  // from time elapsed or activeCount=0. This registers evidence, not a restore.
+  _snapshotOpsWindowRequire_(q&&q.window===w.window&&q.recoveryReceipt===w.recoveryReceipt&&
+    q.codePairReceipt===w.codePairReceipt&&_snapshotOpsWindowHex_(q.unlockReceipt)&&
+    _snapshotOpsWindowHex_(q.noCapabilityReceipt)&&q.noWriteCapabilityIssued===true&&q.directLocksReleased===true&&
+    Number.isSafeInteger(q.checkedAt)&&q.checkedAt>=gate.barrierAt&&q.checkedAt<=now&&now-q.checkedAt<=30000&&
+    op&&op.window===w.window&&op.phase==="PAUSED"&&op.barrierAt===gate.barrierAt&&
+    gate.mode==="DRAINING"&&Object.keys(gate.active).length===0,"RECOVERY_EVIDENCE_NOT_READY");
+  _issue507AssertDrain_();
+  _snapshotOpsAssertArchivedWindow_(p,_issue507GateRead_(p),w);
+  _snapshotOpsWindowRequire_(_snapshotOpsWindowPair_(legacy,w)===w.backupReceipt&&
+    Date.now()-q.checkedAt<=30000&&p.getProperty(key)===windowRaw&&
+    p.getProperty("portfolio_snapshot_ops_recovery_evidence_v1")===request,"RECOVERY_EVIDENCE_DRIFT");
+  w.resumeReceipt=w.recoveryReceipt;w.resumeCheckedAt=q.checkedAt;
+  w.directLocksReleased=true;w.noWriteCapabilityIssued=true;
+  w.unlockReceipt=q.unlockReceipt;w.noCapabilityReceipt=q.noCapabilityReceipt;
+  _snapshotOpsWindowSet_(p,key,w);
+  return {status:"RECOVERY_EVIDENCE_REGISTERED",window:w.window,financialWrites:0,gateChanged:false};
+}
