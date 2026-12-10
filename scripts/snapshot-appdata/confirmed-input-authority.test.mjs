@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+import {createHash,randomUUID} from 'node:crypto';
+const sha=s=>createHash('sha256').update(s).digest('hex'),clone=x=>JSON.parse(JSON.stringify(x));
+const load=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
+const epoch='confirmed-authority-fixture',project='confirmed_authority_project_123456789',date='2026-12-10';
+const credential='synthetic-authority-new-credential-'.repeat(2);
+const cfg={epoch,projectId:project,maxObjectBytes:100000,credentialSha:sha(credential),legacyCredentialSha:sha('synthetic-old-credential-'.repeat(2))};
+const row=n=>[date,'SYNTHETIC','TRIAL',1,10,10,n,n,n-10,0,'TEST',''];
+function fixture(){
+ const props=new Map([['unrelated','keep']]),files=new Map();let locked=false,creates=0,loseCreate=false,loseHead=false;
+ const headKey='confirmed_input_v1_'+epoch+'_head',pendingKey='confirmed_input_v1_'+epoch+'_pending';
+ const ctx=vm.createContext({
+  ScriptApp:{getScriptId:()=>project,getOAuthToken:()=> 'mock-token'},
+  Utilities:{DigestAlgorithm:{SHA_256:'sha'},Charset:{UTF_8:'utf8'},computeDigest:(_a,s)=>Array.from(Buffer.from(sha(s),'hex')),
+    newBlob:s=>({getBytes:()=>Buffer.from(s)}),getUuid:randomUUID},
+  PropertiesService:{getScriptProperties:()=>({
+   getProperty:k=>props.get(k)??null,setProperty(k,v){assert.equal(locked,true);props.set(k,v);
+    if(k===headKey&&loseHead){loseHead=false;throw Error('lost head response');}},
+   deleteProperty(k){assert.equal(locked,true);props.delete(k);}
+  })},
+  LockService:{getScriptLock:()=>({tryLock(){assert.equal(locked,false);locked=true;return true;},releaseLock(){locked=false;}})},
+  UrlFetchApp:{fetch(url,opt){
+   assert.equal(locked,true);assert.equal(opt.followRedirects,false);assert.equal(opt.headers.Authorization,'Bearer mock-token');
+   const u=new URL(url);assert.equal(u.origin,'https://www.googleapis.com');let data;
+   const meta=f=>({id:f.id,name:f.name,spaces:['appDataFolder']});
+   if(opt.method==='post'){
+    assert.equal(u.pathname,'/upload/drive/v3/files');assert.ok(props.has(pendingKey));
+    const parts=opt.payload.split('\r\n'),m=JSON.parse(parts[3]);
+    assert.deepEqual(m.parents,['appDataFolder']);assert.match(m.name,/^portfolio-confirmed-/);
+    const id='confirmed_fixture_object_'+(++creates),f={id,name:m.name,text:parts[7]};files.set(id,f);
+    if(loseCreate){loseCreate=false;throw Error('unknown object result');}data=JSON.stringify(meta(f));
+   }else{
+    assert.equal(opt.method,'get');const f=files.get(u.pathname.split('/').at(-1));assert.ok(f);
+    data=u.searchParams.get('alt')==='media'?f.text:JSON.stringify(meta(f));
+   }
+   return {getResponseCode:()=>200,getContentText:()=>data};
+  }}
+ });
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority'].map(load).join('\n'),ctx);
+ const canonical=x=>ctx._confirmedInputCanonical_(x);
+ const manifest=x=>clone(ctx._confirmedInputManifest_(x,sha)).source;
+ const authority=ctx._makeConfirmedInputAuthority_(ctx._confirmedInputGasPort_(cfg),cfg);
+ const writer=ctx._makeConfirmedInputSnapshotWriter_(authority.io,cfg);
+ const inputs={};
+ for(const n of ['ledger','nav','fundUnits','closingPrices','fx','referenceData']){
+  const data=[{code:'SYNTHETIC',value:11,kind:n}];
+  inputs[n]={revision:'r1',schema:'v1',origin:'synthetic',asOf:date,
+   marketDates:{KRX:n==='closingPrices'?date:null,US:n==='closingPrices'?'2026-12-09':null,FX:n==='fx'?date:null},
+   confirmed:true,contentSha:sha(canonical(data)),data};
+ }
+ const bundle={generation:1,calculationVersion:'calc-v1',inputs};
+ const rows=[row(11)],snapshot={schema:1,epoch,generation:1,digest:sha(JSON.stringify(rows)),source:manifest(bundle),rows,journal:[]};
+ const initialize=()=>authority.initialize(bundle,snapshot);
+ const revise=(b,name)=>{const n=clone(b);n.generation++;n.inputs[name].revision='r'+n.generation;
+  n.inputs[name].data[0].value++;n.inputs[name].contentSha=sha(canonical(n.inputs[name].data));return n;};
+ const capture=()=>clone(writer.capture({action:'read',credential,epoch}));
+ const save=(head,eventId,n)=>({action:'save',credential,epoch,eventId,expectedGeneration:head.generation,
+  expectedDigest:head.digest,source:head.source,batch:[{date,confirmed:true,rows:[row(n)]}]});
+ return {authority,writer,initialize,bundle,snapshot,manifest,revise,capture,save,props,files,ctx,
+  head:()=>JSON.parse(props.get(headKey)||'null'),count:()=>creates,
+  loseCreate:()=>{loseCreate=true;},loseHead:()=>{loseHead=true;}};
+}
+test('one master pointer binds actual AppData input and snapshot objects; source change invalidates stale calculation',()=>{
+ const f=fixture();f.initialize();const initial=f.head(),start=f.capture();
+ assert.equal(f.count(),2);assert.equal(initial.revision,1);
+ const next=f.revise(f.bundle,'nav');f.authority.publishInputs(next,start.head.source);
+ const afterInput=f.head();assert.equal(afterInput.revision,2);assert.deepEqual(afterInput.snapshot,initial.snapshot);
+ assert.equal(f.count(),3);assert.equal(f.authority.publishInputs(next,start.head.source).outcome,'UNCHANGED');assert.equal(f.count(),3);
+ const stale=f.save(start.head,'stale',12);
+ assert.throws(()=>f.writer.dispatch(stale),/SOURCE_CHANGED/);assert.deepEqual(f.head(),afterInput);
+ const captured=f.capture(),req=f.save(captured.head,'job-current',12),receipt=clone(f.writer.dispatch(req));
+ assert.equal(receipt.generation,2);assert.deepEqual(f.head().input,afterInput.input);
+ assert.equal(f.head().revision,3);assert.equal(f.count(),4);
+ assert.deepEqual(clone(f.writer.dispatch(req)),receipt);assert.equal(f.count(),4);
+ assert.equal(f.authority.inspect().pending,false);assert.equal(f.files.size,4);assert.equal(f.props.get('unrelated'),'keep');
+});
+test('unknown create retains old combined pointer and stops both writers without duplicate create',()=>{
+ const f=fixture();f.initialize();const initial=f.head(),start=f.capture();
+ f.loseCreate();const req=f.save(start.head,'unknown',12);
+ assert.throws(()=>f.writer.dispatch(req),/unknown object result/);assert.deepEqual(f.head(),initial);
+ assert.equal(f.capture().head.generation,1);assert.equal(f.authority.inspect().pending,true);
+ assert.throws(()=>f.writer.dispatch(req),/PENDING_UNCERTAIN/);
+ assert.throws(()=>f.authority.publishInputs(f.revise(f.bundle,'fx'),start.head.source),/PENDING_UNCERTAIN/);
+ assert.equal(f.count(),3);assert.deepEqual(f.head(),initial);
+});
+test('lost master-pointer acknowledgement preserves committed receipt, next source update clears verified pending',()=>{
+ const f=fixture();f.initialize();const start=f.capture(),req=f.save(start.head,'lost',12);
+ f.loseHead();assert.throws(()=>f.writer.dispatch(req),/lost head response/);
+ assert.equal(f.capture().head.generation,2);assert.equal(f.authority.inspect().pending,true);
+ assert.equal(f.writer.dispatch(req).generation,2);assert.equal(f.count(),3);
+ const next=f.revise(f.bundle,'fundUnits');
+ f.authority.publishInputs(next,start.head.source);assert.equal(f.authority.inspect().pending,false);
+ assert.equal(f.count(),4);assert.equal(f.capture().head.generation,2);
+});
+test('wrong project and corrupted input bytes fail closed; no financial or unrelated data operations',()=>{
+ const f=fixture();assert.throws(()=>f.ctx._confirmedInputGasPort_({...cfg,projectId:'other_project_1234567890123'}),/WRONG_PROJECT/);
+ f.initialize();const start=f.capture(),h=f.head();f.files.get(h.input.id).text+=' ';
+ assert.throws(()=>f.capture(),/OBJECT_READBACK/);
+ assert.throws(()=>f.writer.dispatch(f.save(start.head,'corrupt',12)),/OBJECT_READBACK/);
+ assert.throws(()=>f.authority.publishInputs(f.revise(f.bundle,'ledger'),start.head.source),/OBJECT_READBACK/);
+ assert.deepEqual(f.head(),h);assert.equal(f.count(),2);assert.equal(f.props.get('unrelated'),'keep');
+});
