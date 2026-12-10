@@ -19,7 +19,12 @@ export async function stageProtectedAppData({project,deployment,token,source,app
   const r=await fetchImpl(root+path,{method,redirect:'error',signal:AbortSignal.timeout(15000),
     headers:{authorization:'Bearer '+token,accept:'application/json',...(body?{'content-type':'application/json'}:{})},
     ...(body?{body:JSON.stringify(body)}:{})});
-  ensure(r.ok,'APPDATA_STAGE_API_FAILED_'+r.status);
+  if(!r.ok){
+    const e=Error('APPDATA_STAGE_API_FAILED_'+r.status);
+    // A transport error, timeout, 429, or 5xx is never a terminal rejection.
+    if([400,403,404,412].includes(r.status))e.providerRejected=r.status;
+    throw e;
+  }
   return r.json();
  }
  const dep='deployments/'+deployment;
@@ -62,7 +67,11 @@ export async function stageProtectedAppData({project,deployment,token,source,app
  }
  async function mutate(phase,path,method,payload,v){
   await verifyFence();await record(phase+'_WAIT_ACK',v);await verifyFence();
-  return api(path,method,payload);
+  try{return await api(path,method,payload);}
+  catch(e){
+   if(e.providerRejected)await record(phase+'_REJECTED',v);
+   throw e;
+  }
  }
  await verifyFence();
  await deploymentAt(version);
@@ -159,5 +168,76 @@ export async function rollbackProtectedAppData({project,deployment,token,source,
  ensure(fhash(await contents())===fhash(previous.editor)&&fhash(await contents(v))===fhash(previous.published),
    'APPDATA_ROLLBACK_FINAL_PAIR_UNVERIFIED');
  await fence();await record('ROLLED_BACK_LEGACY_CONFIRMED',v);
+ return {restored:true,version:v,storageChanged:false,resumed:false,financialWrites:0};
+}
+
+
+// Editor may be changed while the published deployment is still the verified
+// baseline (e.g. Google explicitly rejected creation of the immutable version).
+// Only provider-rejected phases qualify. Do not infer terminality from a lost
+// response, an aged journal, a zero process count, or an unchanged pointer.
+export async function restoreUnpublishedAppDataEditor({project,deployment,token,source,
+ previous,approval,readFence,journal,fetchImpl=fetch,clock=Date.now,plan=planOperatingAppDataStage}={}){
+ ensure(id(project)&&id(deployment)&&typeof token==='string'&&token&&typeof source==='string'&&
+   typeof approval==='function'&&typeof readFence==='function'&&typeof journal?.read==='function'&&
+   typeof journal?.cas==='function'&&Number.isSafeInteger(previous?.version),'APPDATA_PARTIAL_RESTORE_UNBOUND');
+ const v=previous.version, initial=await readFence();
+ const release=plan({version:v,editor:previous.editor,published:previous.published,source,
+   activeAppDataPointer:initial?.activeAppDataPointer,activeLegacyMode:initial?.storage});
+ const key=hash([project,deployment,v,fhash(previous.editor),fhash(previous.published),release.exactSourceSha]);
+ const p=await approval(key),prior=await journal.read(key);
+ ensure(p?.key===key&&p.project===project&&p.deployment===deployment&&p.sourceSha===release.exactSourceSha&&
+   p.scope==='ROLLBACK_DORMANT_APPDATA_RELEASE'&&hex(p.id)&&Number.isSafeInteger(p.expiresAt)&&clock()<p.expiresAt,
+   'APPDATA_PARTIAL_RESTORE_APPROVAL');
+ const atBase=['WEB_CODE_REJECTED','VERSION_REJECTED'];
+ const afterVersion=['EDITOR_CODE_REJECTED','DEPLOYMENT_REJECTED'];
+ ensure(prior?.key===key&&prior.release===release.exactSourceSha&&hex(prior.permit)&&
+   ((atBase.includes(prior.phase)&&prior.v===v)||(afterVersion.includes(prior.phase)&&
+     Number.isSafeInteger(prior.v)&&prior.v>v)),'APPDATA_PARTIAL_RESTORE_REJECTION_UNVERIFIED');
+ const root='https://script.googleapis.com/v1/projects/'+project+'/';
+ const route='deployments/'+deployment;
+ async function req(path,method='GET',body){
+   const r=await fetchImpl(root+path,{method,redirect:'error',signal:AbortSignal.timeout(15000),
+     headers:{authorization:'Bearer '+token,accept:'application/json',...(body?{'content-type':'application/json'}:{})},
+     ...(body?{body:JSON.stringify(body)}:{})});
+   ensure(r.ok,'APPDATA_PARTIAL_RESTORE_HTTP_'+r.status);
+   return r.json();
+ }
+ async function src(path){
+   const a=await req(path);ensure(a?.scriptId===project&&Array.isArray(a.files),'APPDATA_PARTIAL_RESTORE_FILE_SCOPE');
+   return fhash(a.files);
+ }
+ async function fence(){
+   const f=await readFence(),now=clock();
+   ensure(f?.project===project&&f.deployment===deployment&&f.phase==='DRAINING'&&f.storage==='LEGACY'&&
+     f.activeAppDataPointer===false&&f.activeWriters===0&&f.externalWriterExclusion===true&&f.rollbackReady===true&&
+     f.sourceSha===release.exactSourceSha&&hex(f.witness)&&f.witness===initial.witness&&
+     Number.isSafeInteger(f.checkedAt)&&now>=f.checkedAt&&now-f.checkedAt<=12000&&now<f.validUntil&&now<p.expiresAt,
+     'APPDATA_PARTIAL_RESTORE_FENCE');
+ }
+ const orig=fhash(previous.editor), expected=prior.phase==='WEB_CODE_REJECTED'?orig:
+   fhash(prior.phase==='DEPLOYMENT_REJECTED'?release.forEditor:release.forVersioned);
+ async function verifyBase(){
+   const d=await req(route),c=d?.deploymentConfig;
+   ensure(d?.deploymentId===deployment&&c?.scriptId===project&&c.versionNumber===v&&
+     c.manifestFileName==='appsscript'&&d.entryPoints?.length===1&&d.entryPoints[0].entryPointType==='WEB_APP'&&
+     await src('content?versionNumber='+v)===fhash(previous.published),'APPDATA_PARTIAL_RESTORE_BASELINE_DRIFT');
+   if(afterVersion.includes(prior.phase))ensure(await src('content?versionNumber='+prior.v)===fhash(release.forVersioned),
+     'APPDATA_PARTIAL_RESTORE_STAGED_IMMUTABLE_DRIFT');
+ }
+ await fence();await verifyBase();
+ ensure(await src('content')===expected,'APPDATA_PARTIAL_RESTORE_EDITOR_DRIFT');
+ const pending={key,phase:'PARTIAL_EDITOR_RESTORE_WAIT_ACK',v,release:release.exactSourceSha,permit:p.id};
+ ensure(await journal.cas(key,prior,pending)===true,'APPDATA_PARTIAL_RESTORE_JOURNAL_RACE');
+ ensure(JSON.stringify(await journal.read(key))===JSON.stringify(pending),'APPDATA_PARTIAL_RESTORE_JOURNAL_UNVERIFIED');
+ await verifyBase();await fence();
+ ensure(await src('content')===expected,'APPDATA_PARTIAL_RESTORE_EDITOR_DRIFT');
+ if(orig!==expected)await req('content','PUT',{files:previous.editor});
+ await verifyBase();
+ ensure(await src('content')===orig,'APPDATA_PARTIAL_RESTORE_READBACK');
+ await fence();
+ const done={...pending,phase:'PARTIAL_EDITOR_RESTORED'};
+ ensure(await journal.cas(key,pending,done)===true&&JSON.stringify(await journal.read(key))===JSON.stringify(done),
+   'APPDATA_PARTIAL_RESTORE_JOURNAL_UNVERIFIED');
  return {restored:true,version:v,storageChanged:false,resumed:false,financialWrites:0};
 }
