@@ -1,0 +1,110 @@
+// Read-only legacy Sheets capture and independent input publication candidate.
+// No spreadsheet mutation, live API price lookup, secret export or route switch.
+// A trusted owner-side source fence and independently verified evidence must
+// be supplied by the installer; two identical scans alone cannot exclude all
+// legacy/external writers. Never accept evidence from a public/client request.
+const CONFIRMED_SOURCE_LAYOUT_=Object.freeze({
+ ledger:{sheet:'거래이력',schema:'trade-rows-v1',header:['날짜','매수/매도','계좌','종목명','종목코드','수량','단가','자산유형','메모','비율','단주정산'],dates:[0],codes:[4],numbers:[5,6,9,10]},
+ nav:{sheet:'펀드기준가격',schema:'fund-nav-rows-v1',header:['일자','종목코드','종목명','기준가격(1000좌)','가격공시일','좌수','평가금액','조회일시','클래스'],dates:[0,4],times:[7],codes:[1],numbers:[3,5,6]},
+ fundUnits:{sheet:'펀드좌수',schema:'fund-unit-rows-v1',header:['종목코드','종목명','클래스','적용시작일','좌수','등록일시'],dates:[3],times:[5],codes:[0],numbers:[4]},
+ closingPrices:{sheet:'가격이력',schema:'price-history-rows-v1',header:['날짜','종목코드','종목명','가격','입력일시','가격소스'],dates:[0],times:[4],codes:[1],numbers:[3]},
+ fx:{sheet:'환율이력',schema:'fx-history-rows-v1',header:['날짜','통화','환율'],dates:[0],codes:[],numbers:[2]},
+ referenceData:{sheet:'종목코드',schema:'code-settings-v1',header:['종목코드','종목명','유형','섹터','통화','시장'],dates:[],codes:[0],numbers:[]}
+});
+function _captureConfirmedLegacySheets_(ss,expectedSpreadsheetId,formatDate){
+ const fail=c=>{throw Error('CONFIRMED_SOURCE_'+c);};
+ if(!ss||typeof ss.getId!=='function'||typeof expectedSpreadsheetId!=='string'||!expectedSpreadsheetId||
+    ss.getId()!==expectedSpreadsheetId||typeof formatDate!=='function')fail('SOURCE_ID');
+ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
+  !isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ function normalize(value,i,spec){
+  if(value===null||value===undefined)value='';
+  if(Object.prototype.toString.call(value)==='[object Date]'){
+   if(!spec.dates.includes(i)&&!(spec.times||[]).includes(i))fail('UNEXPECTED_DATE');
+   value=formatDate(value,spec.dates.includes(i)?'yyyy-MM-dd':'yyyy-MM-dd HH:mm:ss');
+  }
+  if(spec.dates.includes(i)){if(!day(value))fail('DATE');return value;}
+  if((spec.times||[]).includes(i)){
+   if(value!==''&&(!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)||!day(value.slice(0,10))))fail('TIMESTAMP');
+   return value;
+  }
+  if(spec.codes.includes(i)){
+   let code=String(value).trim().toUpperCase();
+   if(/^\d+$/.test(code))code=code.padStart(6,'0');
+   if(!code||code==='000000'||!/^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$/.test(code))fail('CODE');
+   return code;
+  }
+  if(spec.numbers.includes(i)){
+   // Empty optional legacy fields remain empty. Never map missing quantities,
+   // prices, units, NAV or FX to zero.
+   if(value==='')return '';
+   if(typeof value!=='number'&&!(typeof value==='string'&&/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())))fail('NUMBER');
+   const n=Number(value);if(!Number.isFinite(n))fail('NUMBER');return n;
+  }
+  if(typeof value!=='string'&&typeof value!=='number'&&typeof value!=='boolean')fail('CELL');
+  return value;
+ }
+ const data={};
+ for(const [name,spec] of Object.entries(CONFIRMED_SOURCE_LAYOUT_)){
+  const sh=ss.getSheetByName(spec.sheet),width=spec.header.length;
+  if(!sh||sh.getLastRow()<1||sh.getLastColumn()<width)fail('MISSING_SHEET');
+  const count=sh.getLastRow(),raw=sh.getRange(1,1,count,width).getValues();
+  if(raw.length!==count||!Array.isArray(raw[0])||JSON.stringify(raw[0])!==JSON.stringify(spec.header))fail('HEADER');
+  if(raw.slice(1).some(r=>!Array.isArray(r)||r.length!==width))fail('ROWS');
+  data[name]=raw.slice(1).map(r=>r.map((v,i)=>normalize(v,i,spec)));
+ }
+ // This historical calculator uses code master, not application settings.
+ // Do not copy the settings sheet (may contain credentials); the explicitly
+ // empty settings object is valid only for the pinned calculator version.
+ data.referenceData={codeRows:data.referenceData,settings:{}};
+ return data;
+}
+function _prepareConfirmedSourcePublication_(data,evidence,priorBundle,hash){
+ const fail=c=>{throw Error('CONFIRMED_SOURCE_'+c);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const version='gas-history-source-954fd4ae';
+ if(!data||!evidence||typeof hash!=='function')fail('EVIDENCE');
+ const names=Object.keys(CONFIRMED_SOURCE_LAYOUT_);
+ if(!same(Object.keys(data).sort(),names.slice().sort())||
+    !same(Object.keys(evidence).sort(),names.slice().sort()))fail('EVIDENCE');
+ const inputs={};
+ for(const name of names){
+  const proof=evidence[name],contentSha=hash(_confirmedInputCanonical_(data[name]));
+  if(!proof||proof.confirmed!==true||proof.contentSha!==contentSha||
+     proof.schema!==CONFIRMED_SOURCE_LAYOUT_[name].schema)fail('EVIDENCE_MISMATCH');
+  // The evidence provider must verify market calendars, actual close/NAV/FX
+  // provenance and source coverage; never derive those facts from wall time.
+  inputs[name]={revision:proof.revision,schema:proof.schema,origin:proof.origin,asOf:proof.asOf,
+   marketDates:proof.marketDates,confirmed:true,contentSha,data:data[name]};
+ }
+ let generation=1,expected=null;
+ if(priorBundle!==null){
+  const prior=_confirmedInputManifest_(priorBundle,hash);
+  expected=prior.source;
+  if(priorBundle.calculationVersion===version&&same(priorBundle.inputs,inputs))generation=priorBundle.generation;
+  else generation=priorBundle.generation+1;
+ }
+ const bundle=JSON.parse(_confirmedInputCanonical_({generation,calculationVersion:version,inputs}));
+ const verified=_confirmedInputManifest_(bundle,hash);
+ // Run the same existing calculator validation on the target date separately
+ // before publication through the installer; do not infer empty valuation.
+ return {bundle,expected,source:verified.source};
+}
+function _publishConfirmedLegacyInputs_(runtime,ss,priorBundle,io){
+ const fail=c=>{throw Error('CONFIRMED_SOURCE_'+c);};
+ if(!runtime||typeof runtime.publishInputs!=='function'||!priorBundle||!io||
+    ['withVerifiedReadFence','readVerifiedEvidence','formatDate','hash'].some(k=>typeof io[k]!=='function'))fail('PORT');
+ // The installer must hold its source-exclusive fence across the capture,
+ // evidence verification and publication. Do not use the authority's same
+ // ScriptLock as this outer fence (the publisher acquires it internally).
+ return io.withVerifiedReadFence(()=>{
+  const first=_captureConfirmedLegacySheets_(ss,io.spreadsheetId,io.formatDate);
+  const evidence=io.readVerifiedEvidence(first);
+  const prepared=_prepareConfirmedSourcePublication_(first,evidence,priorBundle,io.hash);
+  const second=_captureConfirmedLegacySheets_(ss,io.spreadsheetId,io.formatDate);
+  if(_confirmedInputCanonical_(first)!==_confirmedInputCanonical_(second))fail('SOURCE_DRIFT');
+  // The authority checks expected prior input under its own lock. No-op is
+  // accepted only when the committed manifest is actually identical.
+  return runtime.publishInputs(prepared.bundle,prepared.expected);
+ });
+}
