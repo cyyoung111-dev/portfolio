@@ -72,6 +72,7 @@ function _snapshotOpsRegisterWindow_(p,gate,project,legacy,raw,windowRaw,now) {
     _snapshotOpsWindowId_(q.window)&&q.window.length<=120&&_snapshotOpsWindowId_(q.rollbackFile)&&
     q.rollbackFile!==legacy&&Number.isSafeInteger(q.rollbackSheetId)&&q.rollbackSheetId>=0&&
     _snapshotOpsWindowHex_(q.preimage)&&_snapshotOpsWindowHex_(q.codePairReceipt)&&
+    q.filesLocked===true&&q.noticeReady===true&&
     _snapshotOpsWindowHex_(q.lockReceipt)&&_snapshotOpsWindowHex_(q.noticeReceipt)&&
     q.rolloutSha===_snapshotOpsWindowHash_(rollout)&&Number.isSafeInteger(q.startedAt)&&
     q.startedAt<=rollout.verifiedAt&&rollout.verifiedAt<=now&&now-rollout.verifiedAt<=120000&&
@@ -95,14 +96,14 @@ function _snapshotOpsRegisterWindow_(p,gate,project,legacy,raw,windowRaw,now) {
   w.recoveryReceipt=_snapshotOpsWindowHash_([w.window,w.project,w.sourceFile,w.backupReceipt,w.codePairReceipt,w.expiredAuditSha]);
   // These two fields record the existing independent operator rollout and
   // notice/lock receipt. They do NOT attest to a provider lock by themselves.
-  w.noticeReady=true;w.filesLocked=true;
+  w.noticeReady=q.noticeReady;w.filesLocked=q.filesLocked;
   _snapshotOpsAssertArchivedWindow_(p,_issue507GateRead_(p),w);
   _snapshotOpsWindowRequire_(Date.now()<w.expiresAt-480000&&Date.now()-rollout.verifiedAt<=120000&&p.getProperty(key)===windowRaw&&
     p.getProperty("portfolio_snapshot_ops_registration_v1")===request,"REGISTER_DRIFT");
   _snapshotOpsWindowSet_(p,key,w);
   return {status:"WINDOW_REGISTERED",window:w.window,expiredAuditCount:w.expiredAuditCount,
     expiredAuditSha:w.expiredAuditSha,backupReceipt:w.backupReceipt,recoveryReceipt:w.recoveryReceipt,
-    preimage:w.preimage,financialWrites:0,gateChanged:false};
+    preimage:w.preimage,codePairReceipt:w.codePairReceipt,financialWrites:0,gateChanged:false};
 }
 function _snapshotOpsRegisterRecovery_(p,gate,w,op,legacy,windowRaw,now) {
   var key="portfolio_snapshot_ops_window_v1";
