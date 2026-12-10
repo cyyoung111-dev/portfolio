@@ -262,7 +262,7 @@ test('a historical receipt and a newer server view remain separate',()=>{
  const f=runtimeFixture(),auth=f.auth,r=f.runtime;
  const initial=r.readForDevice(auth);
  const first=r.runForDevice({...auth,date,checkpoint:initial.checkpoint});
- const other=r.runForDevice({...auth,date:prev,checkpoint:first.view.checkpoint});
+ const other=r.runForDevice({...auth,date:later,checkpoint:first.view.checkpoint});
  assert.ok(other.job.receipt.generation>first.job.receipt.generation);
  const replay=r.runForDevice({...auth,date,checkpoint:initial.checkpoint});
  assert.deepEqual(clone(replay.job.receipt),clone(first.job.receipt));
