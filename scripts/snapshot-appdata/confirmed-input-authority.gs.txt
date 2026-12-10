@@ -1,0 +1,184 @@
+// Independent input + snapshot publication authority. Candidate only.
+// One master pointer, one ScriptLock, two immutable object references.
+// Never install into production until source migration, old-writer exclusion,
+// capacity, actual readback and rollback have been verified.
+function _makeConfirmedInputAuthority_(port,cfg){
+ const fail=c=>{throw Error('INPUT_AUTHORITY_'+c);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const clone=v=>JSON.parse(JSON.stringify(v));
+ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(v);
+ if(!cfg||typeof cfg.epoch!=='string'||!/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch)||
+    !Number.isSafeInteger(cfg.maxObjectBytes)||cfg.maxObjectBytes<1000||
+    !port||['hash','bytes','lock','getHead','setHead','getPending','setPending','createObject','readObject']
+      .some(k=>typeof port[k]!=='function'))fail('CONFIG');
+ const nameFor=(kind,seq,sha)=>'portfolio-confirmed-'+cfg.epoch+'-'+kind+'-'+seq+'-'+sha+'.json';
+ let inside=false;
+ function lock(fn){
+  if(inside)fail('NESTED_LOCK');
+  return port.lock(()=>{inside=true;try{return fn();}finally{inside=false;}});
+ }
+ function requireLock(){if(!inside)fail('LOCK_REQUIRED');}
+ function ref(v,kind){
+  if(!v||!id(v.id)||!Number.isSafeInteger(v.seq)||v.seq<1||!hex(v.sha)||
+     v.name!==nameFor(kind,v.seq,v.sha))fail('REFERENCE');
+  return v;
+ }
+ function head(){
+  requireLock();const h=port.getHead();
+  if(h===null)return null;
+  if(!h||h.epoch!==cfg.epoch||!Number.isSafeInteger(h.revision)||h.revision<1)fail('HEAD');
+  ref(h.input,'input');ref(h.snapshot,'snapshot');return h;
+ }
+ function read(v,kind){
+  const r=ref(v,kind),f=port.readObject(r);
+  if(!f||f.name!==r.name||typeof f.text!=='string'||port.hash(f.text)!==r.sha)fail('OBJECT_READBACK');
+  const o=JSON.parse(f.text);
+  if(!o||o.epoch!==cfg.epoch||o.kind!==kind||o.seq!==r.seq)fail('OBJECT_IDENTITY');
+  return o.value;
+ }
+ function verifyInput(h){
+  const bundle=read(h.input,'input'),m=_confirmedInputManifest_(bundle,port.hash);
+  if(bundle.generation!==h.input.seq)fail('INPUT_GENERATION');
+  return {bundle,source:m.source};
+ }
+ function verifySnapshot(h){
+  const s=read(h.snapshot,'snapshot');
+  if(!s||s.epoch!==cfg.epoch||s.generation!==h.snapshot.seq||s.schema!==1||
+     !Array.isArray(s.rows)||!Array.isArray(s.journal)||s.journal.length!==s.generation-1||
+     port.hash(JSON.stringify(s.rows))!==s.digest||!s.source||!hex(s.source.manifestSha)||
+     !hex(s.source.ledgerSha)||!hex(s.source.navSha)||
+     !Number.isSafeInteger(s.source.sourceGeneration)||s.source.sourceGeneration<1)
+    fail('SNAPSHOT_UNVERIFIED');
+  return s;
+ }
+ function current(){const h=head();if(!h)fail('UNINITIALIZED');return h;}
+ function planned(kind,seq,value){
+  const text=JSON.stringify({epoch:cfg.epoch,kind,seq,value}),sha=port.hash(text);
+  if(!hex(sha)||port.bytes(text)>cfg.maxObjectBytes)fail('CAPACITY');
+  return {kind,seq,sha,name:nameFor(kind,seq,sha),text};
+ }
+ function finishPending(){
+  requireLock();const p=port.getPending();if(p===null)return;
+  const h=head();
+  if(!p||!h||p.epoch!==cfg.epoch||p.revision!==h.revision||
+     !Array.isArray(p.objects)||!p.objects.length||p.objects.some(o=>{
+       if(!o||!['input','snapshot'].includes(o.kind))return true;
+       const r=h[o.kind];return r.sha!==o.sha||r.name!==o.name||r.seq!==o.seq;
+     }))fail('PENDING_UNCERTAIN');
+  verifyInput(h);verifySnapshot(h);
+  port.setPending(null);if(port.getPending()!==null)fail('PENDING_UNCERTAIN');
+ }
+ function publish(before,plans,check){
+  requireLock();finishPending();
+  if(!same(head(),before))fail('HEAD_CHANGED');
+  const revision=before?before.revision+1:1;
+  if(!Number.isSafeInteger(revision))fail('CAPACITY');
+  const pending={epoch:cfg.epoch,revision,objects:plans.map(({kind,seq,sha,name})=>({kind,seq,sha,name}))};
+  port.setPending(pending);
+  if(!same(port.getPending(),pending))fail('PENDING_UNCERTAIN');
+  const next=before?clone(before):{epoch:cfg.epoch};next.revision=revision;
+  for(const p of plans){
+   const f=port.createObject(p.name,p.text);
+   if(!f||f.name!==p.name)fail('OBJECT_IDENTITY');
+   const r=ref({id:f.id,name:p.name,seq:p.seq,sha:p.sha},p.kind);
+   if(!same(read(r,p.kind),JSON.parse(p.text).value))fail('OBJECT_READBACK');
+   next[p.kind]=r;
+  }
+  // Check BOTH source and snapshot pointer in the same authority before publish.
+  if(!same(head(),before)||!same(port.getPending(),pending))fail('HEAD_CHANGED');
+  check(next);
+  port.setHead(next);
+  if(!same(head(),next))fail('COMMIT_READBACK');
+  verifyInput(next);verifySnapshot(next);
+  port.setPending(null);
+  if(port.getPending()!==null)fail('PENDING_UNCERTAIN');
+  return next;
+ }
+ const io=Object.freeze({
+  hash:port.hash,lock,
+  readCommittedInputs(){return verifyInput(current()).bundle;},
+  readState(){return verifySnapshot(current());},
+  publish(previous,next,expected){
+   requireLock();const h=current();
+   if(!same(verifySnapshot(h),previous)||!same(verifyInput(h).source,expected)||
+      !same(next.source,expected)||next.generation!==previous.generation+1)fail('PRECOMMIT_DRIFT');
+   publish(h,[planned('snapshot',next.generation,next)],candidate=>{
+    if(!same(verifyInput(candidate).source,expected)||!same(verifySnapshot(candidate),next))fail('PRECOMMIT_DRIFT');
+   });
+  }
+ });
+ return Object.freeze({
+  io,
+  initialize(bundle,snapshot){return lock(()=>{
+   if(head()!==null||port.getPending()!==null)fail('ALREADY_INITIALIZED');
+   const input=_confirmedInputManifest_(bundle,port.hash);
+   if(bundle.generation!==1||snapshot.generation!==1||!same(snapshot.source,input.source))fail('SEED_MISMATCH');
+   return publish(null,[planned('input',1,bundle),planned('snapshot',1,snapshot)],h=>{
+    if(!same(verifyInput(h).source,input.source)||!same(verifySnapshot(h),snapshot))fail('SEED_MISMATCH');
+   });
+  });},
+  // Internal trusted-source publication, not exposed as an HTTP/client action.
+  publishInputs(bundle,expected){return lock(()=>{
+   finishPending();const h=current(),prior=verifyInput(h).source,next=_confirmedInputManifest_(bundle,port.hash).source;
+   if(same(prior,next))return {outcome:'UNCHANGED',source:prior};
+   if(!same(prior,expected)||bundle.generation!==prior.sourceGeneration+1)fail('STALE_INPUT');
+   publish(h,[planned('input',bundle.generation,bundle)],candidate=>{
+    if(!same(verifyInput(candidate).source,next)||!same(candidate.snapshot,h.snapshot))fail('PRECOMMIT_DRIFT');
+    verifySnapshot(candidate);
+   });
+   return {outcome:'PERSISTED',source:next};
+  });},
+  inspect(){return lock(()=>{const h=current();return {head:clone(h),source:verifyInput(h).source,
+    snapshotGeneration:verifySnapshot(h).generation,pending:port.getPending()!==null};});}
+ });
+}
+
+// Google Drive AppData implementation. Project ID must be explicitly pinned in
+// the installing owner code; no public entrypoint, no deletion or mutation of
+// existing immutable files. No access to Sheets, legacy properties or tokens.
+function _confirmedInputGasPort_(cfg){
+ if(!cfg||typeof cfg.projectId!=='string'||!/^[A-Za-z0-9_-]{20,180}$/.test(cfg.projectId)||
+    ScriptApp.getScriptId()!==cfg.projectId||typeof cfg.epoch!=='string'||!/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch))
+  throw Error('INPUT_AUTHORITY_WRONG_PROJECT');
+ const props=PropertiesService.getScriptProperties(),prefix='confirmed_input_v1_'+cfg.epoch+'_';
+ const get=k=>JSON.parse(props.getProperty(prefix+k)||'null');
+ const set=(k,v)=>{if(v===null)props.deleteProperty(prefix+k);else props.setProperty(prefix+k,JSON.stringify(v));};
+ const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
+   .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+ function call(method,path,body,type){
+  const options={method,headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true};
+  if(body!==undefined){options.payload=body;options.contentType=type;}
+  const r=UrlFetchApp.fetch('https://www.googleapis.com'+path,options);
+  if(r.getResponseCode()<200||r.getResponseCode()>=300)throw Error('INPUT_AUTHORITY_PROVIDER_UNVERIFIED');
+  return r.getContentText();
+ }
+ function scoped(name){return typeof name==='string'&&name.startsWith('portfolio-confirmed-'+cfg.epoch+'-')&&
+   /-(input|snapshot)-\d+-[a-f0-9]{64}\.json$/.test(name);}
+ function metadata(f,name,id){
+  if(!f||!scoped(name)||f.name!==name||typeof f.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(f.id)||
+    (id&&f.id!==id)||!Array.isArray(f.spaces)||!f.spaces.includes('appDataFolder'))
+   throw Error('INPUT_AUTHORITY_OBJECT_IDENTITY');
+  return f;
+ }
+ return Object.freeze({hash,bytes:s=>Utilities.newBlob(s).getBytes().length,
+  lock(fn){const l=LockService.getScriptLock();if(!l.tryLock(5000))throw Error('INPUT_AUTHORITY_BUSY');try{return fn();}finally{l.releaseLock();}},
+  getHead:()=>get('head'),setHead:v=>set('head',v),getPending:()=>get('pending'),setPending:v=>set('pending',v),
+  createObject(name,text){
+   if(!scoped(name))throw Error('INPUT_AUTHORITY_OBJECT_IDENTITY');
+   const boundary='confirmed_'+Utilities.getUuid().replace(/-/g,'');
+   const body=['--'+boundary,'Content-Type: application/json; charset=UTF-8','',
+    JSON.stringify({name,parents:['appDataFolder'],mimeType:'application/json'}),
+    '--'+boundary,'Content-Type: application/json','',text,'--'+boundary+'--',''].join('\r\n');
+   return metadata(JSON.parse(call('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name,spaces',
+     body,'multipart/related; boundary='+boundary)),name);
+  },
+  readObject(ref){
+   if(!ref||typeof ref.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||!scoped(ref.name))
+    throw Error('INPUT_AUTHORITY_OBJECT_IDENTITY');
+   const path='/drive/v3/files/'+ref.id;
+   const f=metadata(JSON.parse(call('get',path+'?fields=id,name,spaces')),ref.name,ref.id);
+   return {name:f.name,text:call('get',path+'?alt=media')};
+  }
+ });
+}
