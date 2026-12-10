@@ -176,3 +176,34 @@ test('authorization and calculation boundaries fail closed; uncertain create is 
  assert.equal(calls,1);assert.equal(f.count(),3);assert.equal(f.authority.inspect().pending,true);
  assert.equal(f.capture().head.generation,1);
 });
+
+test('rollback witness verifies both seed and current references without modifying either',()=>{
+ const f=fixture();f.initialize();const seed=f.head(),n=f.count();
+ const evidence=clone(f.authority.inspectRollback(seed,seed));
+ assert.equal(evidence.decision,'ROUTE_ONLY_CANDIDATE');assert.equal(evidence.routeChanged,false);
+ assert.equal(evidence.ownerDrainRequired,true);assert.equal(evidence.pending,false);
+ assert.deepEqual(evidence.seed,evidence.current);assert.equal(f.count(),n);
+ const before=f.capture(),next=f.revise(f.bundle,'fx');
+ f.authority.publishInputs(next,before.head.source);
+ const now=f.head(),changed=clone(f.authority.inspectRollback(seed,now));
+ assert.equal(changed.decision,'RECONCILE_REQUIRED');assert.equal(changed.inputChanged,true);
+ assert.equal(changed.snapshotChanged,false);assert.equal(changed.current.journalCount,0);
+ assert.throws(()=>f.authority.inspectRollback(seed,seed),/ROLLBACK_HEAD_MISMATCH/);
+ const current=f.capture();f.writer.dispatch(f.save(current.head,'first-new-save',12));
+ const final=f.head(),saved=clone(f.authority.inspectRollback(seed,final));
+ assert.equal(saved.inputChanged,true);assert.equal(saved.snapshotChanged,true);
+ assert.equal(saved.current.journalCount,1);assert.equal(saved.current.snapshotDigest,f.capture().head.digest);
+ assert.equal(f.count(),4);assert.deepEqual(f.head(),final);assert.equal(f.authority.inspect().pending,false);
+});
+test('rollback witness blocks uncertain writes, corrupted predecessor and stale expected head',()=>{
+ const f=fixture();f.initialize();const seed=f.head(),cap=f.capture();
+ f.loseCreate();assert.throws(()=>f.writer.dispatch(f.save(cap.head,'unknown-rollback',12)),/unknown object result/);
+ assert.throws(()=>f.authority.inspectRollback(seed,seed),/ROLLBACK_PENDING/);
+ assert.equal(f.count(),3);assert.deepEqual(f.head(),seed);
+ const g=fixture();g.initialize();const old=g.head(),c=g.capture();
+ g.writer.dispatch(g.save(c.head,'new-save',12));const latest=g.head();
+ assert.throws(()=>g.authority.inspectRollback(old,old),/ROLLBACK_HEAD_MISMATCH/);
+ g.files.get(old.input.id).text+=' ';
+ assert.throws(()=>g.authority.inspectRollback(old,latest),/OBJECT_READBACK/);
+ assert.deepEqual(g.head(),latest);assert.equal(g.count(),3);
+});

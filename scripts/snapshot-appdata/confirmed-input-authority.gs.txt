@@ -132,6 +132,53 @@ function _makeConfirmedInputAuthority_(port,cfg){
    });
    return {outcome:'PERSISTED',source:next};
   });},
+  // Owner-side read-only recovery evidence. The seed is the exact recorded
+  // initial master pointer, not an arbitrary earlier snapshot. No route or
+  // pointer mutation occurs here, even when the candidate is unchanged.
+  inspectRollback(seed,expectedCurrent){return lock(()=>{
+   const h=current();
+   if(port.getPending()!==null)fail('ROLLBACK_PENDING');
+   if(!seed||seed.epoch!==cfg.epoch||seed.revision!==1||
+      !seed.input||seed.input.seq!==1||!seed.snapshot||seed.snapshot.seq!==1||
+      !expectedCurrent||!same(h,expectedCurrent))fail('ROLLBACK_HEAD_MISMATCH');
+   const initialInput=verifyInput(seed),initialSnapshot=verifySnapshot(seed);
+   const finalInput=verifyInput(h),finalSnapshot=verifySnapshot(h);
+   if(!same(initialSnapshot.source,initialInput.source)||initialSnapshot.journal.length!==0||
+      h.revision!==h.input.seq+h.snapshot.seq-1||
+      (h.input.seq===1&&!same(h.input,seed.input))||
+      (h.snapshot.seq===1&&!same(h.snapshot,seed.snapshot)))fail('ROLLBACK_LINEAGE');
+   let digest=initialSnapshot.digest,sourceGen=1;
+   const ids=new Set();
+   for(let i=0;i<finalSnapshot.journal.length;i++){
+    const e=finalSnapshot.journal[i];
+    if(!e||typeof e.eventId!=='string'||!e.eventId||ids.has(e.eventId)||
+       e.generation!==i+2||e.beforeDigest!==digest||!hex(e.afterDigest)||!hex(e.payloadSha)||
+       !['PERSISTED','UNCHANGED'].includes(e.outcome)||
+       (e.outcome==='UNCHANGED')!==(e.beforeDigest===e.afterDigest)||
+       !Array.isArray(e.dates)||!e.dates.length||
+       !e.source||!hex(e.source.manifestSha)||!hex(e.source.ledgerSha)||!hex(e.source.navSha)||
+       !Number.isSafeInteger(e.source.sourceGeneration)||e.source.sourceGeneration<sourceGen||
+       e.source.sourceGeneration>h.input.seq)fail('ROLLBACK_JOURNAL');
+    ids.add(e.eventId);digest=e.afterDigest;sourceGen=e.source.sourceGeneration;
+   }
+   if(digest!==finalSnapshot.digest||
+      !same(finalSnapshot.source,finalSnapshot.journal.length?
+       finalSnapshot.journal[finalSnapshot.journal.length-1].source:initialSnapshot.source)||
+      (finalSnapshot.source.sourceGeneration===h.input.seq&&!same(finalSnapshot.source,finalInput.source)))
+    fail('ROLLBACK_JOURNAL');
+   function evidence(pointer,input,snapshot){return {
+    head:clone(pointer),source:clone(input.source),snapshotSource:clone(snapshot.source),
+    snapshotDigest:snapshot.digest,rowCount:snapshot.rows.length,journalCount:snapshot.journal.length,
+    journalSha:port.hash(_confirmedInputCanonical_(snapshot.journal))
+   };}
+   return {decision:same(seed,h)?'ROUTE_ONLY_CANDIDATE':'RECONCILE_REQUIRED',
+    seed:evidence(seed,initialInput,initialSnapshot),current:evidence(h,finalInput,finalSnapshot),
+    inputChanged:!same(seed.input,h.input),snapshotChanged:!same(seed.snapshot,h.snapshot),
+    pending:false,routeChanged:false,
+    // Separate owner approval, verified drain of BOTH writer paths and
+    // source reconciliation are required for any real route change.
+    ownerDrainRequired:true};
+  });},
   inspect(){return lock(()=>{const h=current();return {head:clone(h),source:verifyInput(h).source,
     snapshotGeneration:verifySnapshot(h).generation,pending:port.getPending()!==null};});}
  });
