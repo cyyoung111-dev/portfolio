@@ -56,7 +56,19 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    // Neither caller-provided raw rows nor kind is used. The owner-authorized
    // request must be mapped to the complete daily reconstruction command.
    const job=calculate(req);
-   return {job,view:read(req)};
+   // Calculation receipt has already been verified by the coordinator.
+   // A failed subsequent view read must not turn it into an unknown save
+   // or encourage a second write. The device may perform a read only.
+   let view;
+   try{view=read(req);}catch(_){
+    return {job,view:null,viewStatus:'REFRESH_REQUIRED',viewMatchesReceipt:false};
+   }
+   const matches=view.checkpoint[0]===req.epoch&&
+    view.checkpoint[1]===job.receipt.generation&&
+    view.checkpoint[2]===job.receipt.afterDigest&&
+    same(view.currentInput,job.receipt.source)&&
+    same(view.lastCommitInput,job.receipt.source);
+   return {job,view,viewStatus:'AVAILABLE',viewMatchesReceipt:matches};
   },
   runForHandler(handler,req){
    if(!Object.prototype.hasOwnProperty.call(CONFIRMED_PORTFOLIO_HANDLER_ROLE_,handler))fail('HANDLER_UNKNOWN');
