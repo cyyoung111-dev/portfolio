@@ -8,6 +8,17 @@ const keyOk=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(v);
 const stageOk=v=>['PAUSE','STAGE','PROMOTE','REOPEN','ROLLBACK_STAGE','RECOVER_LEGACY'].includes(v);
 const stagePhases=['STAGE_PUBLISHED_WAIT_ACK','CAPTURE_WAIT_ACK','STAGE_EDITOR_WAIT_ACK','POINT_WEB_WAIT_ACK',
  'STAGED_LEGACY_CONFIRMED','ROLLBACK_WEB_WAIT_ACK','ROLLBACK_EDITOR_WAIT_ACK','ROLLBACK_LEGACY_CONFIRMED'];
+const dormantTransitions=new Map([
+ ['', ['WEB_CODE_WAIT_ACK']],
+ ['WEB_CODE_WAIT_ACK',['VERSION_WAIT_ACK']],
+ ['VERSION_WAIT_ACK',['EDITOR_CODE_WAIT_ACK']],
+ ['EDITOR_CODE_WAIT_ACK',['DEPLOYMENT_WAIT_ACK']],
+ ['DEPLOYMENT_WAIT_ACK',['STAGED_LEGACY_CONFIRMED','ROLLBACK_DEPLOYMENT_WAIT_ACK']],
+ ['STAGED_LEGACY_CONFIRMED',['ROLLBACK_DEPLOYMENT_WAIT_ACK']],
+ ['ROLLBACK_DEPLOYMENT_WAIT_ACK',['ROLLBACK_EDITOR_WAIT_ACK']],
+ ['ROLLBACK_EDITOR_WAIT_ACK',['ROLLED_BACK_LEGACY_CONFIRMED']],
+]);
+const dormantPhases=new Set([...dormantTransitions.values()].flat());
 const reopenSteps=new Set(['REOPEN','RECOVER_LEGACY']);
 const maxRevision=256;
 const maxSize=2048;
@@ -26,6 +37,9 @@ function parse(s,revision){
    keyOk(r.window)&&reopenSteps.has(r.step)&&sha(r.nonce)&&Number.isSafeInteger(r.preparedAt)&&
    (revision===1?(r.actionAt===null&&r.actionDigest===null):
     Number.isSafeInteger(r.actionAt)&&r.actionAt>=r.preparedAt&&r.actionAt-r.preparedAt<=30000&&sha(r.actionDigest));
+ }else if(valid&&r.type==='appDataCheckpoint'){
+  valid=keys(['type','rev','binding','phase','v','release','permit'])&&
+    dormantPhases.has(r.phase)&&Number.isSafeInteger(r.v)&&r.v>0&&sha(r.release)&&sha(r.permit);
  }else if(valid&&r.type==='deployCheckpoint'){
   const i=stagePhases.indexOf(r.phase),withVersion=i>=4;
   valid=i>=0&&revision===i+1&&keys(['type','rev','binding','phase','sourceSha','window','baseDigest','stageVersion'])&&
@@ -138,6 +152,42 @@ export async function openSnapshotOwnerJournals(directory){
    type:'deployCheckpoint',binding:k,rev:(prior?.rev??0)+1};
   return commit(root,prior?.rev??0,next);
  }
+ const appDataDir=k=>{
+  if(!sha(k))throw Error('SNAPSHOT_PRIVATE_JOURNAL_KEY');
+  return dirFor('appdata-code-checkpoint',k);
+ };
+ function appDataPublic(r){
+  if(!r)return null;
+  if(r.type!=='appDataCheckpoint')throw Error('SNAPSHOT_PRIVATE_JOURNAL_TYPE');
+  return {key:r.binding,phase:r.phase,v:r.v,release:r.release,permit:r.permit};
+ }
+ async function appDataCas(k,expected,next){
+  const root=appDataDir(k),prior=await current(root), old=appDataPublic(prior);
+  const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
+  if(!same(old,expected)||next?.key!==k||Object.keys(next).some(x=>!['key','phase','v','release','permit'].includes(x))||
+     !dormantTransitions.get(old?.phase??'')?.includes(next.phase))return false;
+  if(old){
+    if(next.release!==old.release)return false;
+    const changePermit=next.phase==='ROLLBACK_DEPLOYMENT_WAIT_ACK';
+    if(changePermit?(next.permit===old.permit):(next.permit!==old.permit))return false;
+    if(next.phase==='EDITOR_CODE_WAIT_ACK'?(next.v<=old.v):
+      next.phase==='ROLLED_BACK_LEGACY_CONFIRMED'?(next.v>=old.v):next.v!==old.v)return false;
+    if(next.phase==='ROLLED_BACK_LEGACY_CONFIRMED'){
+      // The restored version must equal the initial pinned baseline, not just
+      // any older version. Read the same verified local revision schema.
+      const fd=await open(join(root,filename(1)),fc.O_RDONLY|fc.O_NOFOLLOW|fc.O_NONBLOCK);
+      try{
+        const st=await fd.stat();
+        if(!st.isFile()||st.size>maxSize||st.uid!==process.getuid()||(st.mode&0o077)!==0)
+          throw Error('SNAPSHOT_PRIVATE_JOURNAL_PERMISSION');
+        const base=parse(await fd.readFile('utf8'),1);
+        if(base.type!=='appDataCheckpoint'||base.binding!==k||base.v!==next.v)return false;
+      }finally{await fd.close();}
+    }
+  }
+  return commit(root,prior?.rev??0,{type:'appDataCheckpoint',rev:(prior?.rev??0)+1,binding:k,
+    phase:next.phase,v:next.v,release:next.release,permit:next.permit});
+ }
  const challengeDir=({window,step,binding}={})=>{
   if(!reopenSteps.has(step)||!sha(binding))throw Error('SNAPSHOT_PRIVATE_JOURNAL_CHALLENGE');
   sessionDir(window);
@@ -150,6 +200,10 @@ export async function openSnapshotOwnerJournals(directory){
   return r;
  }
  return {
+  appDataStage:{
+   async read(k){return appDataPublic(await current(appDataDir(k)));},
+   cas:appDataCas,
+  },
   unlockChallenge:{
    async prepare({window,step,binding,nonce,preparedAt}){
     const input={window,step,binding};

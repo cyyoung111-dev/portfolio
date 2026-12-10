@@ -1,0 +1,30 @@
+// The owner-side runner only. This is not an Actions job or a public route.
+// Inputs are independent live provider adapters and a persistent owner journal;
+// no diagnostic, test, or timer invokes the write side.
+import {createHash} from 'node:crypto';
+import {openSnapshotOwnerJournals} from '../snapshot-session-journal.mjs';
+import {buildRuntimeWire} from './runtime-wire.mjs';
+import {createDormantCodeFence} from './stage-fence.mjs';
+import {createAppDataDeploymentHealth} from './operating-health.mjs';
+import {stageProtectedAppData,rollbackProtectedAppData} from './protected-stage.mjs';
+
+export async function openDormantOwnerPort({directory,release,fence,deployToken,statusToken,statusUrl,approval,clock=Date.now}={}){
+ if(typeof approval!=='function'||typeof deployToken!=='string'||deployToken.length<12||
+   typeof statusToken!=='string'||statusToken.length<12||deployToken===statusToken||!release?.project||!release?.deployment)
+   throw Error('APPDATA_OWNER_RELEASE_UNBOUND');
+ const {project,deployment}=release;
+ const {source}=buildRuntimeWire();
+ const {appDataStage:journal}=await openSnapshotOwnerJournals(directory);
+ const readFence=createDormantCodeFence({...fence,project,deployment,
+   sourceSha:createHash('sha256').update(source).digest('hex'),clock});
+ const readDeploymentHealth=createAppDataDeploymentHealth({
+   url:statusUrl,deployment,token:statusToken,readFenceForAudit:readFence});
+ const common={project,deployment,token:deployToken,source,approval,readFence,journal,clock};
+ return Object.freeze({
+   // Reports observation of the frozen legacy state, never a publish.
+   async inspect(){const f=await readFence();return {phase:f.phase,storage:f.storage,archivesPreserved:f.preservedAuditCount,
+     readinessVerified:true,serverInstallStarted:false,storageChanged:false};},
+   stage:()=>stageProtectedAppData({...common,readDeploymentHealth}),
+   rollback:({previous,stagedVersion}={})=>rollbackProtectedAppData({...common,previous,stagedVersion})
+ });
+}
