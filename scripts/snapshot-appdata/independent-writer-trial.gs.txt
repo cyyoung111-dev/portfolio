@@ -1,0 +1,142 @@
+// Owner-only, synthetic AppData trial. Do not install on the production app.
+// Replace the placeholder privately with the already approved B test script ID.
+const INDEPENDENT_WRITER_TRIAL_PROJECT_='@PRIVATE_TEST_SCRIPT_ID@';
+
+function runIndependentSnapshotWriterTrial1210(){
+ const check=(ok,reason)=>{if(!ok)throw Error('INDEPENDENT_TRIAL_'+reason);};
+ check(/^[A-Za-z0-9_-]{20,180}$/.test(INDEPENDENT_WRITER_TRIAL_PROJECT_)&&
+   ScriptApp.getScriptId()===INDEPENDENT_WRITER_TRIAL_PROJECT_,'WRONG_PROJECT');
+ const sha=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
+    .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+ const hash=x=>sha(JSON.stringify(x));
+ const nonce=Utilities.getUuid(),epoch='trial-'+nonce;
+ const oldCredential=sha('old:'+Utilities.getUuid()+Utilities.getUuid());
+ const newCredential=sha('new:'+Utilities.getUuid()+Utilities.getUuid());
+ const cfg={epoch,credentialSha:sha(newCredential),legacyCredentialSha:sha(oldCredential)};
+ const props=PropertiesService.getScriptProperties();
+ const pointerKey='independent_writer_trial_pointer_'+nonce,sourceKey='independent_writer_trial_source_'+nonce;
+ const created=[];
+ const sourceA={ledgerSha:sha('synthetic-ledger-a'),navSha:sha('synthetic-nav-a')};
+ const sourceB={ledgerSha:sourceA.ledgerSha,navSha:sha('synthetic-nav-b')};
+ const date='2026-12-09';
+ const row=value=>[date,'SYNTHETIC','TRIAL',1,10,10,value,value,value-10,0,'TRIAL',''];
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const lock=body=>{
+  const l=LockService.getScriptLock();check(l.tryLock(5000),'BUSY');
+  try{return body();}finally{l.releaseLock();}
+ };
+ function request(method,path,body,contentType){
+  // No credentials leave this execution except the direct Google API header.
+  const opts={method,headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},
+   followRedirects:false,muteHttpExceptions:true};
+  if(body!==undefined){opts.payload=body;opts.contentType=contentType;}
+  const response=UrlFetchApp.fetch('https://www.googleapis.com'+path,opts);
+  return {status:response.getResponseCode(),text:response.getContentText()};
+ }
+ function get(ref){
+  check(created.includes(ref.id),'UNSCOPED_ID');
+  const r=request('get','/drive/v3/files/'+ref.id+'?alt=media');
+  check(r.status===200&&sha(r.text)===ref.sha,'OBJECT_READBACK');
+  return JSON.parse(r.text);
+ }
+ function create(state){
+  const data=JSON.stringify(state),digest=sha(data);
+  const name='portfolio-independent-writer-trial-'+nonce+'-'+state.generation+'.json';
+  const boundary='writer_'+Utilities.getUuid().replace(/-/g,'');
+  const body=['--'+boundary,'Content-Type: application/json; charset=UTF-8','',
+   JSON.stringify({name,parents:['appDataFolder'],mimeType:'application/json'}),
+   '--'+boundary,'Content-Type: application/json','',data,'--'+boundary+'--',''].join('\r\n');
+  const r=request('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name,spaces',body,'multipart/related; boundary='+boundary);
+  check(r.status>=200&&r.status<300,'OBJECT_CREATE');
+  const f=JSON.parse(r.text);
+  check(typeof f.id==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(f.id)&&
+    f.name===name&&f.spaces&&f.spaces.includes('appDataFolder')&&!created.includes(f.id),'OBJECT_IDENTITY');
+  created.push(f.id);
+  const ref={id:f.id,sha:digest};
+  check(same(get(ref),state),'OBJECT_READBACK');
+  return ref;
+ }
+ const readPointer=()=>JSON.parse(props.getProperty(pointerKey)||'null');
+ const readSource=()=>JSON.parse(props.getProperty(sourceKey)||'null');
+ const readState=()=>{const ref=readPointer();check(ref,'POINTER_MISSING');return get(ref);};
+ let dropAck=false;
+ const io={hash:sha,lock,readSource,readState,publish(current,next,input){
+  const before=readPointer();
+  check(same(get(before),current)&&same(readSource(),input),'PRECOMMIT_DRIFT');
+  const ref=create(next);
+  check(same(readPointer(),before)&&same(readSource(),input),'PRECOMMIT_DRIFT');
+  props.setProperty(pointerKey,JSON.stringify(ref));
+  check(same(readPointer(),ref)&&same(readState(),next),'POINTER_READBACK');
+  if(dropAck){dropAck=false;throw Error('INDEPENDENT_TRIAL_SIMULATED_RESPONSE_LOSS');}
+ }};
+ let result=null,error=null,removed=0,cleanupOk=true;
+ try{
+  lock(()=>{
+   check(props.getProperty(pointerKey)===null&&props.getProperty(sourceKey)===null,'FIXTURE_EXISTS');
+   props.setProperty(sourceKey,JSON.stringify(sourceA));
+   const rows=[row(11)],state={schema:1,epoch,generation:1,digest:hash(rows),source:sourceA,rows,journal:[]};
+   props.setProperty(pointerKey,JSON.stringify(create(state)));
+   check(same(readState(),state),'SEED_READBACK');
+  });
+  const gateway=_makeIndependentSnapshotWriter_(io,cfg);
+  const read=()=>gateway.dispatch({action:'read',credential:newCredential,epoch});
+  const save=(head,eventId,value,source=head.source)=>({action:'save',credential:newCredential,epoch,
+    eventId,expectedGeneration:head.generation,expectedDigest:head.digest,source,
+    batch:[{date,rows:[row(value)],confirmed:true}]});
+  function rejects(req,reason){
+   const prior=readPointer(),count=created.length;
+   let caught='';try{gateway.dispatch(req);}catch(e){caught=e.message;}
+   check(caught==='INDEPENDENT_WRITER_'+reason,'EXPECTED_'+reason);
+   check(same(prior,readPointer())&&count===created.length,'DENIAL_MUTATED');
+  }
+  const start=read(),first=save(start,'trial-event-1',12);
+  rejects({...first,credential:oldCredential},'AUTH_DENIED');
+  rejects({action:'read',credential:oldCredential,epoch},'AUTH_DENIED');
+  rejects({...first,epoch:'old-epoch'},'EPOCH_MISMATCH');
+  const r1=gateway.dispatch(first),afterFirst=read();
+  check(r1.outcome==='PERSISTED'&&afterFirst.rows[0][6]===12&&afterFirst.generation===2,'FIRST_SAVE');
+  const second=save(afterFirst,'trial-event-2',13);
+  dropAck=true;let lost=false;
+  try{gateway.dispatch(second);}catch(e){lost=e.message==='INDEPENDENT_TRIAL_SIMULATED_RESPONSE_LOSS';}
+  check(lost,'RESPONSE_LOSS');
+  const savedPointer=readPointer(),afterSecond=read(),count=created.length;
+  const r2=gateway.dispatch(second);
+  check(r2.generation===3&&afterSecond.rows[0][6]===13&&same(savedPointer,readPointer())&&count===created.length,'REPLAY');
+  check(same(gateway.dispatch(first),r1)&&same(savedPointer,readPointer()),'HISTORICAL_REPLAY');
+  rejects({...first,expectedGeneration:3,expectedDigest:afterSecond.digest},'EVENT_REUSED');
+  rejects({...first,eventId:'trial-stale'},'STALE_HEAD');
+  lock(()=>props.setProperty(sourceKey,JSON.stringify(sourceB)));
+  rejects(save(afterSecond,'trial-stale-nav',14),'SOURCE_CHANGED');
+  const third=gateway.dispatch(save(read(),'trial-event-3',14));
+  const final=read(),finalState=readState();
+  check(third.generation===4&&final.rows[0][6]===14&&finalState.journal.length===3,'FINAL_JOURNAL');
+  check(finalState.journal[0].beforeDigest===start.digest&&
+    finalState.journal[1].beforeDigest===r1.afterDigest&&
+    finalState.journal[2].beforeDigest===r2.afterDigest&&
+    finalState.journal[2].afterDigest===final.digest,'JOURNAL_CHAIN');
+  result={status:'INDEPENDENT_SYNTHETIC_WRITER_TRIAL_PASS',legacySyntheticCredentialDenied:true,
+   epochMismatchDenied:true,staleHeadDenied:true,staleSyntheticNavDenied:true,
+   identicalRetryPreservedPointer:true,historicalReplayPreservedPointer:true,
+   committedEvents:3,finalGeneration:4,finalDigest:final.digest,
+   externalHttpProxyVerified:false,productionLedgerNavExclusionVerified:false,
+   productionCutoverAuthorized:false,financialWrites:0};
+ }catch(e){error=/^INDEPENDENT_[A-Z_]+$/.test(e.message||'')?e.message:'INDEPENDENT_TRIAL_UNVERIFIED';}
+ finally{
+  // Only the private test invocation's own properties and created IDs.
+  for(const id of created.slice().reverse()){
+   try{
+    const r=request('delete','/drive/v3/files/'+id);
+    if(r.status===204)removed++;else cleanupOk=false;
+   }catch(e){cleanupOk=false;}
+  }
+  try{
+   props.deleteProperty(pointerKey);props.deleteProperty(sourceKey);
+   cleanupOk=cleanupOk&&props.getProperty(pointerKey)===null&&props.getProperty(sourceKey)===null;
+  }catch(e){cleanupOk=false;}
+ }
+ if(!cleanupOk||removed!==created.length)throw Error('INDEPENDENT_TRIAL_CLEANUP_UNVERIFIED');
+ if(error)throw Error(error);
+ const output={...result,syntheticObjectsCreated:created.length,syntheticObjectsRemoved:removed};
+ console.log(JSON.stringify(output));
+ return output;
+}
