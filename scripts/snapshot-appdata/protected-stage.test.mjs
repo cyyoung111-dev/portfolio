@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {stageProtectedAppData,rollbackProtectedAppData} from './protected-stage.mjs';
+import {stageProtectedAppData,rollbackProtectedAppData,restoreUnpublishedAppDataEditor} from './protected-stage.mjs';
 const blank=()=>({name:'appsscript',type:'JSON',source:'{}'});
-function setup({busy=false,lose=false,inactive=false,loseRollback=false,publishNoAck=false,publishNotApplied=false}={}){
+function setup({busy=false,lose=false,inactive=false,loseRollback=false,publishNoAck=false,publishNotApplied=false,rejectAt='',rejectStatus=403,loseRecovery=false}={}){
  const project='fixture-project-id',deployment='fixture-deployment-id',token='auth-fixture';
  const s=source=>({name:'Code',type:'SERVER_JS',source});
  const base=[blank(),s('v376')], staging=[blank(),s('v377')];
  const edt=[...staging,{name:'SnapshotMaintenanceOps',type:'SERVER_JS',source:'untouched'}];
  const sourceSha='e'.repeat(64);
- let unsafe=false, drift=false;
+ let unsafe=false, drift=false, rejected=false;
  let head=base, versions={376:base}, published=376, j;
  const log=[],source='fixture';
  const cfg={scriptId:project,versionNumber:published,manifestFileName:'appsscript'};
@@ -27,6 +27,11 @@ function setup({busy=false,lose=false,inactive=false,loseRollback=false,publishN
     return json({scriptId:project,files:path==='content'?(drift?[s('other')]:head):versions[+path.split('=')[1]]});
    }
    log.push([method,path]);
+   const step=path===endpoint?'DEPLOYMENT':path==='versions'?'VERSION':
+     (head===base?'WEB_CODE':'EDITOR_CODE');
+   if(!rejected&&step===rejectAt){rejected=true;return {ok:false,status:rejectStatus};}
+   if(path==='content'&&loseRecovery&&j.phase==='PARTIAL_EDITOR_RESTORE_WAIT_ACK')throw Error('RESTORE_ACK_LOST');
+
    if(path==='content'){head=JSON.parse(body).files;return json({scriptId:project});}
    if(path==='versions'){versions[377]=head;if(lose)throw Error('TRANSPORT_LOST');return json({scriptId:project,versionNumber:377});}
    if(path===endpoint){const next=JSON.parse(body).deploymentConfig.versionNumber;if(next===377&&publishNotApplied)throw Error('PUBLISH_NOT_APPLIED');published=next;if(published===377&&publishNoAck)throw Error('PUBLISH_ACK_LOST');if(published===376&&loseRollback)throw Error('ROLLBACK_ACK_LOST');return json({deploymentId:deployment});}
@@ -34,6 +39,9 @@ function setup({busy=false,lose=false,inactive=false,loseRollback=false,publishN
   }};
  return {go:()=>stageProtectedAppData(args),log,checkpoint:()=>j,
    unsafe:()=>{unsafe=true;},drift:()=>{drift=true;},
+   head:()=>head, baseline:base,
+   recover:()=>restoreUnpublishedAppDataEditor({...args,previous:{version:376,editor:base,published:base},
+     approval:key=>({...args.approval(key),scope:'ROLLBACK_DORMANT_APPDATA_RELEASE'})}),
    rollback:()=>rollbackProtectedAppData({...args,previous:{version:376,editor:base,published:base},stagedVersion:377,
      approval:key=>({...args.approval(key),scope:'ROLLBACK_DORMANT_APPDATA_RELEASE'})})};
 }
@@ -79,4 +87,38 @@ test('uncertain publish is restored only after exact independent staged pair rea
  await assert.rejects(didNot.go(),/PUBLISH_NOT_APPLIED/);
  await assert.rejects(didNot.rollback(),/APPDATA_ROLLBACK_POINTER_DRIFT/);
  assert.equal(didNot.log.length,4);
+});
+
+
+test('restores and verifies untouched published v376 at all definitive prepublication rejection boundaries',async()=>{
+ for(const [index,step] of ['WEB_CODE','VERSION','EDITOR_CODE','DEPLOYMENT'].entries()){
+   const x=setup({rejectAt:step});
+   await assert.rejects(x.go,/API_FAILED_403/);
+   assert.equal(x.checkpoint().phase,step+'_REJECTED');
+   assert.deepEqual(await x.recover(),{restored:true,version:376,storageChanged:false,resumed:false,financialWrites:0});
+   assert.equal(x.checkpoint().phase,'PARTIAL_EDITOR_RESTORED');
+   assert.deepEqual(x.head(),x.baseline);
+   assert.equal(x.log.length,index+1+(index>0?1:0));
+   if(index>0)assert.deepEqual(x.log.at(-1),['PUT','content']);
+ }
+});
+test('provider timeout or 5xx does not become a terminal rejection even with an old published pointer',async()=>{
+ for(const spec of [{lose:true},{rejectAt:'VERSION',rejectStatus:503},{rejectAt:'VERSION',rejectStatus:429}]){
+   const x=setup(spec);await assert.rejects(x.go);
+   assert.equal(x.checkpoint().phase,'VERSION_WAIT_ACK');
+   await assert.rejects(x.recover(),/REJECTION_UNVERIFIED/);assert.equal(x.log.length,2);
+ }
+});
+test('unexpected editor or a newly active AppData pointer prevents all partial restore writes',async()=>{
+ for(const fn of ['drift','unsafe']){
+  const x=setup({rejectAt:'VERSION'});await assert.rejects(x.go);x[fn]();
+  await assert.rejects(x.recover(),/EDITOR_DRIFT|RESTORE_FENCE/);assert.equal(x.log.length,2);
+ }
+});
+test('lost editor restoration acknowledgment is not replayed',async()=>{
+ const x=setup({rejectAt:'VERSION',loseRecovery:true});await assert.rejects(x.go);
+ await assert.rejects(x.recover(),/RESTORE_ACK_LOST/);
+ assert.equal(x.checkpoint().phase,'PARTIAL_EDITOR_RESTORE_WAIT_ACK');
+ await assert.rejects(x.recover(),/REJECTION_UNVERIFIED/);
+ assert.equal(x.log.length,3);
 });
