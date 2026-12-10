@@ -1,0 +1,108 @@
+// Candidate confirmed-input binding for independent snapshot writer.
+// The authority port MUST return an already committed immutable input bundle,
+// and serialize source publication and snapshot publication under one authority.
+// This module cannot exclude old Sheets writers; do not wire into live runtime
+// until actual authority/exclusion and migration are proven.
+const CONFIRMED_INPUT_NAMES_=Object.freeze(['ledger','nav','fundUnits','closingPrices','fx','referenceData']);
+function _confirmedInputCanonical_(value){
+ function normalize(v){
+  if(v===null||typeof v==='string'||typeof v==='boolean')return v;
+  if(typeof v==='number'&&Number.isFinite(v))return v;
+  if(Array.isArray(v)){
+   if(Object.keys(v).length!==v.length)throw Error('CONFIRMED_INPUT_INVALID_DATA');
+   return v.map(normalize);
+  }
+  if(v&&Object.prototype.toString.call(v)==='[object Object]'){
+   const o=Object.create(null);
+   for(const k of Object.keys(v).sort()){
+    if(k==='__proto__'||k==='constructor'||k==='prototype')throw Error('CONFIRMED_INPUT_INVALID_DATA');
+    o[k]=normalize(v[k]);
+   }
+   return o;
+  }
+  throw Error('CONFIRMED_INPUT_INVALID_DATA');
+ }
+ return JSON.stringify(normalize(value));
+}
+function _confirmedInputManifest_(bundle,hash){
+ const fail=code=>{throw Error('CONFIRMED_INPUT_'+code);};
+ const ident=x=>typeof x==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(x);
+ const hex=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+   !isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const keys=(o,expected)=>!!o&&typeof o==='object'&&!Array.isArray(o)&&
+   Object.keys(o).sort().join(',')===expected.slice().sort().join(',');
+ if(!keys(bundle,['generation','calculationVersion','inputs'])||
+    !Number.isSafeInteger(bundle.generation)||bundle.generation<1||!ident(bundle.calculationVersion)||
+    !keys(bundle.inputs,CONFIRMED_INPUT_NAMES_))fail('BUNDLE_UNVERIFIED');
+ const components={};
+ for(const name of CONFIRMED_INPUT_NAMES_){
+  const input=bundle.inputs[name];
+  if(!keys(input,['revision','schema','origin','asOf','marketDates','confirmed','contentSha','data'])||
+     !ident(input.revision)||!ident(input.schema)||!ident(input.origin)||
+     !day(input.asOf)||input.confirmed!==true||!hex(input.contentSha)||
+     !keys(input.marketDates,['KRX','US','FX'])||
+     !Object.values(input.marketDates).every(d=>d===null||(day(d)&&d<=input.asOf))||
+     !(input.data&&typeof input.data==='object'))fail('COMPONENT_UNVERIFIED');
+  if(name==='closingPrices'&&(!input.marketDates.KRX||!input.marketDates.US))fail('MARKET_DATE_UNVERIFIED');
+  if(name==='fx'&&!input.marketDates.FX)fail('MARKET_DATE_UNVERIFIED');
+  const computed=hash(_confirmedInputCanonical_(input.data));
+  if(!hex(computed)||computed!==input.contentSha)fail('CONTENT_HASH_MISMATCH');
+  components[name]={revision:input.revision,schema:input.schema,origin:input.origin,
+   asOf:input.asOf,marketDates:{KRX:input.marketDates.KRX,US:input.marketDates.US,FX:input.marketDates.FX},
+   confirmed:true,contentSha:computed};
+ }
+ const manifest={schema:1,generation:bundle.generation,calculationVersion:bundle.calculationVersion,components};
+ const manifestSha=hash(_confirmedInputCanonical_(manifest));
+ if(!hex(manifestSha))fail('HASH_UNVERIFIED');
+ return {manifest,source:{ledgerSha:components.ledger.contentSha,navSha:components.nav.contentSha,
+   manifestSha,sourceGeneration:bundle.generation}};
+}
+function _makeConfirmedInputSnapshotWriter_(io,cfg){
+ if(!io||typeof io.readCommittedInputs!=='function'||typeof io.publish!=='function'||
+    typeof io.lock!=='function'||typeof io.readState!=='function'||typeof io.hash!=='function')
+    throw Error('CONFIRMED_INPUT_PORT_UNVERIFIED');
+ function request(req,capture){
+  let captured=null;
+  function readSource(){
+   // Capture data + provenance from ONE committed bundle under writer lock.
+   // Recheck actual bytes, not just a mutable revision string.
+   const bundle=JSON.parse(_confirmedInputCanonical_(io.readCommittedInputs()));
+   const verified=_confirmedInputManifest_(bundle,io.hash);
+   if(capture)captured={bundle,manifest:verified.manifest};
+   return verified.source;
+  }
+  const gateway=_makeIndependentSnapshotWriter_({
+   hash:io.hash,lock:io.lock,readState:io.readState,readSource,
+   publish(current,next,input){
+    if(JSON.stringify(readSource())!==JSON.stringify(input))throw Error('CONFIRMED_INPUT_PRECOMMIT_DRIFT');
+    // The underlying publisher must verify the same source pointer at commit.
+    // Repeated hashes alone do not prove inter-project write exclusion.
+    return io.publish(current,next,input);
+   }
+  },{...cfg,sourceMode:'CONFIRMED_INPUT_V1'});
+  const result=gateway.dispatch(req);
+  return capture?{head:result,...captured}:result;
+ }
+ return Object.freeze({
+  capture(req){
+   if(!req||req.action!=='read')throw Error('CONFIRMED_INPUT_READ_REQUIRED');
+   return request(req,true);
+  },
+  dispatch(req){return request(req,false);}
+ });
+}
+function _confirmedInputWorkKey_(epoch,kind,date,source,hash){
+ if(typeof epoch!=='string'||!/^[A-Za-z0-9_-]{1,120}$/.test(epoch)||
+    typeof kind!=='string'||!/^[A-Z][A-Z0-9_]{1,63}$/.test(kind)||
+    typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||
+    isNaN(Date.parse(date+'T00:00:00Z'))||new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date||
+    !source||typeof source.manifestSha!=='string'||!/^[0-9a-f]{64}$/.test(source.manifestSha)||
+    !Number.isSafeInteger(source.sourceGeneration)||source.sourceGeneration<1)
+    throw Error('CONFIRMED_INPUT_WORK_KEY_UNVERIFIED');
+ // Origin (manual/scheduled/device) deliberately excluded; same logical job
+ // against same confirmed input generation has one stable identity.
+ const digest=hash(_confirmedInputCanonical_([epoch,kind,date,source.sourceGeneration,source.manifestSha]));
+ if(typeof digest!=='string'||!/^[0-9a-f]{64}$/.test(digest))throw Error('CONFIRMED_INPUT_HASH_UNVERIFIED');
+ return 'job-'+digest;
+}
