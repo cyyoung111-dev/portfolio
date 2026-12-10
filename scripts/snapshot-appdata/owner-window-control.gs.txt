@@ -22,7 +22,7 @@ function _snapshotOpsArchivedAudit_(p,gate,at) {
   _snapshotOpsWindowRequire_(Number.isSafeInteger(count)&&count===keys.length,"AUDIT_COUNT_UNVERIFIED");
   var entries=keys.map(function(k){
     var x=JSON.parse(all[k]), token=k.slice(prefix.length);
-    _snapshotOpsWindowRequire_(x&&x.token===token&&x.releaseId===gate.releaseId&&
+    _snapshotOpsWindowRequire_(x&&x.token===token&&typeof x.releaseId==="string"&&x.releaseId.length>0&&
       typeof x.name==="string"&&x.name.length>0&&x.state==="EXPIRED_UNCONFIRMED"&&
       x.producerReceipt===false&&Number.isSafeInteger(x.startedAt)&&Number.isSafeInteger(x.expiredAt)&&
       x.expiredAt-x.startedAt>45*60000&&x.expiredAt<=at&&!Object.prototype.hasOwnProperty.call(gate.active,token),
@@ -48,6 +48,11 @@ function _snapshotOpsWindowPair_(legacy,w) {
   } finally {_issue507GateInside_=previous;}
 }
 function _snapshotOpsAssertArchivedWindow_(p,gate,w) {
+  _snapshotOpsWindowRequire_(_snapshotOpsWindowId_(w.rollbackFile)&&w.rollbackFile!==w.sourceFile&&
+    Number.isSafeInteger(w.rollbackSheetId)&&w.rollbackSheetId>=0&&_snapshotOpsWindowHex_(w.codePairReceipt)&&
+    _snapshotOpsWindowHex_(w.backupReceipt)&&_snapshotOpsWindowHex_(w.lockReceipt)&&_snapshotOpsWindowHex_(w.noticeReceipt)&&
+    w.backupReceipt===_snapshotOpsWindowHash_([w.window,w.project,w.sourceFile,w.rollbackFile,w.rollbackSheetId,w.preimage])&&
+    w.recoveryReceipt===_snapshotOpsWindowHash_([w.window,w.project,w.sourceFile,w.backupReceipt,w.codePairReceipt,w.expiredAuditSha]),"WINDOW_BINDING_CHANGED");
   var a=_snapshotOpsArchivedAudit_(p,gate,w.startedAt);
   _snapshotOpsWindowRequire_(a.count===w.expiredAuditCount&&a.sha===w.expiredAuditSha,"AUDIT_CHANGED");
   // Do not convert an expired historical lease into an ENDED producer receipt.
@@ -72,7 +77,7 @@ function _snapshotOpsRegisterWindow_(p,gate,project,legacy,raw,windowRaw,now) {
     Number.isSafeInteger(q.expiresAt)&&q.expiresAt-q.startedAt<=1800000&&q.expiresAt-now>480000&&
     gate.mode==="OPEN"&&Object.keys(gate.active).length===0&&
     (!windowRaw||(checkpoint&&checkpoint.phase==="LEGACY_REOPENED"&&checkpoint.window===JSON.parse(windowRaw).window&&q.window!==checkpoint.window))&&
-    (!checkpoint||checkpoint.phase==="LEGACY_REOPENED")&&
+    (!checkpoint||(checkpoint.phase==="LEGACY_REOPENED"&&q.window!==checkpoint.window))&&
     (raw===null||(JSON.parse(raw).mode==="LEGACY"&&JSON.parse(raw).ledgerId===legacy))&&
     !p.getProperty("portfolio_snapshot_promotion_intent_v1")&&!p.getProperty("portfolio_snapshot_promotion_approval_v1")&&
     !p.getProperty("issue507_f00001_approval_v1")&&!p.getProperty("issue507_f00001_external_writers_excluded_v1"),
@@ -88,7 +93,7 @@ function _snapshotOpsRegisterWindow_(p,gate,project,legacy,raw,windowRaw,now) {
   // notice/lock receipt. They do NOT attest to a provider lock by themselves.
   w.noticeReady=true;w.filesLocked=true;
   _snapshotOpsAssertArchivedWindow_(p,_issue507GateRead_(p),w);
-  _snapshotOpsWindowRequire_(Date.now()<w.expiresAt-480000&&p.getProperty(key)===windowRaw&&
+  _snapshotOpsWindowRequire_(Date.now()<w.expiresAt-480000&&Date.now()-rollout.verifiedAt<=120000&&p.getProperty(key)===windowRaw&&
     p.getProperty("portfolio_snapshot_ops_registration_v1")===request,"REGISTER_DRIFT");
   _snapshotOpsWindowSet_(p,key,w);
   return {status:"WINDOW_REGISTERED",window:w.window,expiredAuditCount:w.expiredAuditCount,
