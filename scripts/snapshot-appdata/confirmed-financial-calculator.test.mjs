@@ -73,7 +73,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 function runtimeFixture(){
  const context=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS');},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS');}});
  vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority',
-  'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime'].map(load).join('\n'),context);
+  'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime','trigger-binding','confirmed-operating-entry'].map(load).join('\n'),context);
  let head=null,pending=null,locked=false,count=0;const objects=new Map();
  const port={hash,bytes:s=>Buffer.byteLength(s),
   lock(fn){assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
@@ -160,4 +160,67 @@ test('FX source/method and full ledger metadata are mandatory for revised input 
  const f=fixture();f.inputs.fx[0][3]='';assert.throws(()=>run(f),/ROW_INVALID/);
  f.inputs.fx[0][3]='synthetic-official-fx';f.inputs.fx[0][4]='';assert.throws(()=>run(f),/ROW_INVALID/);
  f.inputs.fx[0][4]='MAR';f.inputs.ledger[0][13]='';assert.throws(()=>run(f),/ROW_INVALID/);
+});
+
+function entryFixture(){
+ const f=runtimeFixture(),r=f.runtime,auth=f.auth;
+ const handlers=['runPendingTradeSnapshotRebuild','runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845',
+  'runPortfolioCloseBackfill2210','runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010',
+  'runDeferredFundAfterPortfolioCloseFailure','runPortfolioCloseWatchdog2030','handleSnapshotIntegritySheetEdit','handleSnapshotIntegritySheetChange'];
+ const triggers=Object.fromEntries(handlers.map((h,i)=>[h,{uid:'synthetic-'+i,
+  eventType:i===8?'ON_EDIT':i===9?'ON_CHANGE':'CLOCK',source:i>=8?'synthetic-sheet':''}]));
+ const cfg={epoch:auth.epoch,release:hash('synthetic-release'),identity:'synthetic-owner',triggers};
+ const control={mode:'CONFIRMED',epoch:cfg.epoch,release:cfg.release,writesOpen:true,legacyWriteDisabled:true,activeLegacyWriters:0};
+ let leased=false,resolves=0,observations=0;
+ const io={withExecutionLease(fn){assert.equal(leased,false);leased=true;try{return fn();}finally{leased=false;}},
+  readControl(){assert.equal(leased,true);return clone(control);},
+  resolveTarget(route,requested,source){assert.equal(leased,true);resolves++;return {date:requested??date,source,
+   confirmed:true,readinessSha:hash('synthetic-verified-readiness')};},
+  readOwnerCredential(){assert.equal(leased,true);return auth.credential;},
+  listOwnerTriggers(){return Object.entries(triggers).map(([handler,t])=>({handler,...t}));},
+  now:()=>100000,hash,runNonce:()=> 'synthetic-run-nonce',
+  handleObservation(binding,role){assert.equal(leased,true);assert.ok(binding.runId);observations++;return {recorded:true,role};}
+ };
+ const entry=f.context._makeConfirmedOperatingEntry_(r,cfg,io);
+ const post=(req,overrides={})=>clone(entry.handleHttp({postData:{type:'application/json',contents:JSON.stringify(req)},...overrides}));
+ const read=()=>post({action:'read',...auth});
+ const save=(checkpoint,more={})=>post({action:'recalculateDate',...auth,date,checkpoint,...more});
+ const trigger=h=>clone(entry.handleTrigger(h,{triggerUid:triggers[h].uid}));
+ return {...f,entry,io,control,auth,read,save,post,trigger,resolves:()=>resolves,observations:()=>observations};
+}
+test('authenticated device and registered clock route share one real calculation receipt, including midnight target',()=>{
+ const f=entryFixture(),start=f.read();assert.equal(start.ok,true);
+ const h=f.trigger('runPortfolioHistoricalBackfill0010');assert.equal(h.calculationExecuted,true);
+ const device=f.save(start.result.checkpoint);assert.equal(device.ok,true);
+ assert.equal(device.result.job.reused,true);assert.deepEqual(device.result.job.receipt,h.job.receipt);
+ assert.equal(byCode(device.result.view.rows).NVDA[7],16800);assert.equal(f.count(),3);
+ assert.equal(h.job.receipt.dates[0],date);
+});
+test('operating adapter rejects legacy credential, arbitrary rows/actions, stale route and writer overlap',()=>{
+ const f=entryFixture(),start=f.read().result.checkpoint;
+ assert.equal(f.post({action:'read',...f.auth,credential:'old-synthetic-credential-'.repeat(3)}).ok,false);
+ assert.equal(f.save(start,{rows:[]}).error,'CONFIRMED_ENTRY_BAD_REQUEST');
+ assert.equal(f.post({action:'syncTrades',...f.auth}).error,'CONFIRMED_ENTRY_BAD_REQUEST');
+ assert.equal(f.post({action:'read',...f.auth},{queryString:'action=read'}).error,'CONFIRMED_ENTRY_BAD_REQUEST');
+ f.control.activeLegacyWriters=1;
+ assert.equal(f.save(start).error,'CONFIRMED_ENTRY_SAVES_PAUSED');
+ f.control.activeLegacyWriters=0;f.control.writesOpen=false;
+ assert.equal(f.save(start).error,'CONFIRMED_ENTRY_SAVES_PAUSED');assert.equal(f.read().ok,true);
+ f.control.mode='LEGACY';assert.equal(f.read().error,'CONFIRMED_ENTRY_ROUTE_UNAVAILABLE');
+ assert.equal(f.resolves(),0);assert.equal(f.count(),2);
+});
+test('owner trigger inventory must match; observation and edit events are not calculation saves',()=>{
+ const f=entryFixture();assert.throws(()=>f.entry.handleTrigger('runDailyPortfolioClose1900',{triggerUid:'fake'}),/NOT_REGISTERED/);
+ for(const h of ['runPortfolioCloseWatchdog2030','handleSnapshotIntegritySheetEdit','handleSnapshotIntegritySheetChange']){
+  const out=f.trigger(h);assert.equal(out.calculationExecuted,false);assert.equal(out.result.recorded,true);
+ }
+ assert.equal(f.observations(),3);assert.equal(f.count(),2);assert.equal(f.resolves(),0);
+ f.io.listOwnerTriggers=()=>[];
+ assert.throws(()=>f.trigger('runDailyPortfolioClose1900'),/OWNER_UNVERIFIED/);assert.equal(f.count(),2);
+});
+test('server readiness cannot be reused after input changes during target resolution',()=>{
+ const f=entryFixture(),start=f.read().result.checkpoint,resolve=f.io.resolveTarget;
+ f.io.resolveTarget=(...args)=>{const proof=resolve(...args);f.reviseFx();return proof;};
+ const result=f.save(start);assert.equal(result.ok,false);assert.equal(result.error,'CONFIRMED_JOB_SOURCE_NOT_READY');
+ assert.equal(f.count(),3);assert.equal(f.read().result.checkpoint[1],1);
 });

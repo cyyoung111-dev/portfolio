@@ -1,0 +1,92 @@
+// Candidate operating entry adapter, not installed into any production project.
+// The owner-side control port must actually fence both old and new execution
+// lanes; a process-local lock or client-provided assertion is not sufficient.
+// All methods are internal; only handleHttp's sanitized result may be served.
+function _makeConfirmedOperatingEntry_(runtime,cfg,io){
+ const fail=c=>{throw Error('CONFIRMED_ENTRY_'+c);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
+   !isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ const keys=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===k;
+ if(!cfg||typeof cfg.epoch!=='string'||!hex(cfg.release)||!cfg.identity||
+    !cfg.triggers||!runtime||!io||
+    ['readForDevice','runForDevice','runForHandler'].some(k=>typeof runtime[k]!=='function')||
+    ['withExecutionLease','readControl','resolveTarget','readOwnerCredential','listOwnerTriggers','now','hash','runNonce','handleObservation'].some(k=>typeof io[k]!=='function'))
+   fail('CONFIG');
+ function checkedControl(write){
+  const c=io.readControl();
+  if(!c||c.mode!=='CONFIRMED'||c.epoch!==cfg.epoch||c.release!==cfg.release)
+   fail('ROUTE_UNAVAILABLE');
+  if(write&&(c.writesOpen!==true||c.legacyWriteDisabled!==true||c.activeLegacyWriters!==0))
+   fail('SAVES_PAUSED');
+ }
+ function ready(route,requested,view){
+  const p=io.resolveTarget(route,requested,view.currentInput);
+  if(!p||!day(p.date)||(requested!==null&&p.date!==requested)||
+     !same(p.source,view.currentInput)||p.confirmed!==true||
+     !hex(p.readinessSha))fail('SOURCE_NOT_READY');
+  return p;
+ }
+ function parse(e){
+  if(!e||e.queryString||Object.keys(e.parameter||{}).length||Object.keys(e.parameters||{}).length||
+     !e.postData||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(e.postData.type||'')||
+     typeof e.postData.contents!=='string'||e.postData.contents.length>4096)fail('BAD_REQUEST');
+  const req=JSON.parse(e.postData.contents);
+  if(!req||!((req.action==='read'&&keys(req,'action,credential,epoch'))||
+    (req.action==='recalculateDate'&&keys(req,'action,checkpoint,credential,date,epoch'))))fail('BAD_REQUEST');
+  if(typeof req.credential!=='string'||req.epoch!==cfg.epoch)fail('BAD_REQUEST');
+  if(req.action==='recalculateDate'&&(!day(req.date)||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5))
+   fail('BAD_REQUEST');
+  return req;
+ }
+ function handleHttp(e){
+  try{
+   const req=parse(e),write=req.action==='recalculateDate';
+   return io.withExecutionLease(()=>{
+    checkedControl(write);
+    const auth={epoch:cfg.epoch,credential:req.credential};
+    // The runtime authenticates the independent credential; no access_token
+    // fallback, client-supplied rows, source publication or arbitrary action.
+    const view=runtime.readForDevice(auth);
+    if(!write)return {ok:true,result:view};
+    const proof=ready('DEVICE',req.date,view);
+    checkedControl(true);
+    const result=runtime.runForDevice({...auth,date:proof.date,checkpoint:req.checkpoint,expectedSource:proof.source});
+    return {ok:true,result};
+   });
+  }catch(e){
+   const codes=['CONFIRMED_ENTRY_BAD_REQUEST','CONFIRMED_ENTRY_ROUTE_UNAVAILABLE','CONFIRMED_ENTRY_SAVES_PAUSED',
+    'CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_JOB_SOURCE_NOT_READY','CONFIRMED_JOB_STALE_CHECKPOINT',
+    'CONFIRMED_JOB_STALE_CAPTURE','INDEPENDENT_WRITER_AUTH_DENIED','INDEPENDENT_WRITER_EPOCH_MISMATCH'];
+   return {ok:false,error:e instanceof SyntaxError?'CONFIRMED_ENTRY_BAD_REQUEST':
+    codes.includes(e?.message)?e.message:'CONFIRMED_ENTRY_UNVERIFIED'};
+  }
+ }
+ function handleTrigger(handler,event){
+  return io.withExecutionLease(()=>{
+   checkedControl(true);
+   if(!Object.prototype.hasOwnProperty.call(CONFIRMED_PORTFOLIO_HANDLER_ROLE_,handler))fail('HANDLER_UNKNOWN');
+   // Verify owner inventory, registered UID, actual handler and event source
+   // using the existing tested trigger binder, not a caller-provided flag.
+   const binding=_confirmExistingSnapshotTrigger_(cfg,event,handler,{
+    listOwnerTriggers:io.listOwnerTriggers,now:io.now,hash:io.hash,runNonce:io.runNonce});
+   const role=CONFIRMED_PORTFOLIO_HANDLER_ROLE_[handler];
+   if(role==='OBSERVE_OR_REQUEUE'||role==='REGISTER_IMPACT'){
+    // Existing observation/impact queue path only. Never advertise this as
+    // a successful calculation or silently discard a queue notification.
+    const result=io.handleObservation(binding,role,event);
+    return {role,calculationExecuted:false,result};
+   }
+   const auth={epoch:cfg.epoch,credential:io.readOwnerCredential()};
+   const view=runtime.readForDevice(auth);
+   // Resolver supplies the previously verified market/impact date rather
+   // than trigger wall time (particularly the midnight backfill).
+   const proof=ready(binding,null,view);
+   checkedControl(true);
+   return runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,
+     checkpoint:view.checkpoint,expectedSource:proof.source});
+  });
+ }
+ return Object.freeze({handleHttp,handleTrigger});
+}

@@ -41,6 +41,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   // raw financial changes or differently scoped calculations here.
   const args={...auth(req),kind:'DAILY_CLOSE',date:req.date};
   if(req.checkpoint!==undefined)args.checkpoint=req.checkpoint;
+  if(req.expectedSource!==undefined)args.expectedSource=req.expectedSource;
   return coordinator.run(args);
  }
  return Object.freeze({

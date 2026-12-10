@@ -31,6 +31,10 @@ function _makeConfirmedCalculationCoordinator_(writer,hash,calculateDay){
    if(head.epoch!==req.epoch)fail('EPOCH');
    const m=_confirmedInputManifest_(cap.bundle,hash);
    if(!same(m.source,head.source)||!same(m.manifest,cap.manifest))fail('INPUT_MISMATCH');
+   // Server-side source readiness must refer to exactly the captured input,
+   // including on the historical-receipt path. Do not adopt another source
+   // generation merely because a later job already has a receipt.
+   if(req.expectedSource!==undefined&&!same(req.expectedSource,head.source))fail('SOURCE_NOT_READY');
    const eventId=_confirmedInputWorkKey_(req.epoch,req.kind,req.date,head.source,hash);
    const query={...auth,kind:req.kind,date:req.date,eventId,source:head.source};
    const lookup=()=>writer.lookupConfirmedJob(query);
