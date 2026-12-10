@@ -103,3 +103,22 @@ test('wrong project and corrupted input bytes fail closed; no financial or unrel
  assert.throws(()=>f.authority.publishInputs(f.revise(f.bundle,'ledger'),start.head.source),/OBJECT_READBACK/);
  assert.deepEqual(f.head(),h);assert.equal(f.count(),2);assert.equal(f.props.get('unrelated'),'keep');
 });
+
+test('invalid seed is rejected before pending intent or object creation; valid initialization still works',()=>{
+ const cases=[
+  [s=>{s.rows.push(clone(s.rows[0]));},/DUPLICATE_ROW/],
+  [s=>{s.rows[0][0]='2026-02-30';},/ROWS/],
+  [s=>{delete s.rows[0][5];},/ROWS/],
+  [s=>{s.schema=2;},/SNAPSHOT_UNVERIFIED/],
+  [s=>{s.journal.push({eventId:'bad'});},/SNAPSHOT_UNVERIFIED/],
+  [s=>{s.epoch='wrong';},/SNAPSHOT_UNVERIFIED/],
+  [s=>{s.source.manifestSha='0'.repeat(64);},/SEED_MISMATCH/]
+ ];
+ for(const [mutate,error] of cases){
+  const f=fixture(),bad=clone(f.snapshot);mutate(bad);bad.digest=sha(JSON.stringify(bad.rows));
+  assert.throws(()=>f.authority.initialize(f.bundle,bad),error);
+  assert.equal(f.count(),0);assert.equal(f.files.size,0);assert.equal(f.head(),null);
+  assert.deepEqual([...f.props.entries()],[['unrelated','keep']]);
+  f.initialize();assert.equal(f.count(),2);assert.equal(f.capture().head.generation,1);
+ }
+});
