@@ -49,6 +49,28 @@ if(process.argv[2]==='claim'){
   assert.deepEqual(await (await open(root)).unlockChallenge.read(challenge),
    {nonce:challenge.nonce,actionAt:receipt.actionAt,actionDigest:receipt.actionDigest});
   assert.equal(await unlockChallenge.read({...challenge,step:'REOPEN'}),null);
+  const {appDataStage}=await open(root);
+  const aKey='e'.repeat(64), aPermit='8'.repeat(64), rPermit='9'.repeat(64);
+  const shape=(phase,v=376,permit=aPermit)=>({key:aKey,phase,v,release:sourceSha,permit});
+  assert.equal(await appDataStage.cas(aKey,null,shape('VERSION_WAIT_ACK')),false);
+  let a=shape('WEB_CODE_WAIT_ACK');
+  let appDataClaims=await Promise.all([appDataStage.cas(aKey,null,a),appDataStage.cas(aKey,null,a)]);
+  assert.equal(appDataClaims.filter(Boolean).length,1);
+  assert.deepEqual(await (await open(root)).appDataStage.read(aKey),a);
+  for(const y of [shape('VERSION_WAIT_ACK'),shape('EDITOR_CODE_WAIT_ACK',377),shape('DEPLOYMENT_WAIT_ACK',377)]){
+    assert.equal(await appDataStage.cas(aKey,a,y),true);a=y;
+  }
+  assert.equal(await appDataStage.cas(aKey,a,shape('ROLLBACK_DEPLOYMENT_WAIT_ACK',377)),false);
+  // The replay-free rollback can adopt an already-landed web pointer
+  // only after the protected stage runner independently reads it back.
+  for(const y of [shape('ROLLBACK_DEPLOYMENT_WAIT_ACK',377,rPermit),shape('ROLLBACK_EDITOR_WAIT_ACK',377,rPermit)]){
+    assert.equal(await appDataStage.cas(aKey,a,y),true);a=y;
+  }
+  assert.equal(await appDataStage.cas(aKey,a,shape('ROLLED_BACK_LEGACY_CONFIRMED',375,rPermit)),false);
+  const appDataDone=shape('ROLLED_BACK_LEGACY_CONFIRMED',376,rPermit);
+  assert.equal(await appDataStage.cas(aKey,a,appDataDone),true);
+  assert.deepEqual(await (await open(root)).appDataStage.read(aKey),appDataDone);
+  assert.equal(await appDataStage.cas(aKey,appDataDone,shape('WEB_CODE_WAIT_ACK')),false);
   const marker={op,version:377,sourceSha},markerKey=binding+':STAGE';
   await statusMarker.put(markerKey,marker);
   assert.deepEqual(await (await open(root)).statusMarker.read(markerKey),marker);
