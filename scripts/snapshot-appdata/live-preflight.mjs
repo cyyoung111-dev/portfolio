@@ -1,4 +1,7 @@
 import {pathToFileURL} from 'node:url';
+import {join} from 'node:path';
+import {writeFileSync} from 'node:fs';
+import {exactOwnerCodePair,exactOwnerPairSha,readOwnerRecipient,sealOwnerCodePair} from './owner-code-backup.mjs';
 import {exchangeClaspAccessToken} from '../deploy-gas.mjs';
 import {assertCurrentMainRelease} from '../gas-release-gate.mjs';
 import {inspectOperatingAppDataStage} from './production-stage-plan.mjs';
@@ -38,11 +41,12 @@ function summarizeGate(x){
 }
 export async function preflightOperatingAppData({
  env,fetchImpl=fetch,exchange=exchangeClaspAccessToken,verifyMain=assertCurrentMainRelease,
- build=buildRuntimeWire,inspect=inspectOperatingAppDataStage,stateOnly=false,readGate=readReleaseVersionGate
+ build=buildRuntimeWire,inspect=inspectOperatingAppDataStage,stateOnly=false,readGate=readReleaseVersionGate,capturePair
 }={}){
  require(env?.GITHUB_REPOSITORY===repository&&env.GITHUB_REF==='refs/heads/main'&&
    env.GITHUB_WORKFLOW_REF===trustedWorkflow&&env.GITHUB_EVENT_NAME==='workflow_dispatch'&&env.GITHUB_RUN_ATTEMPT==='1',
    'APPDATA_UNTRUSTED_WORKFLOW');
+ require(!capturePair||(typeof capturePair==='function'&&!stateOnly),'APPDATA_BACKUP_MODE_CONFLICT');
  const route=env.GAS_WEB_APP_URL?.match(/^https:\/\/script\.google\.com\/macros\/s\/([a-zA-Z0-9_-]{15,180})\/exec$/);
  require(route&&validId(env.GAS_SCRIPT_ID)&&(!env.GAS_DEPLOYMENT_ID||env.GAS_DEPLOYMENT_ID===route[1])&&
    /^[a-f0-9]{40}$/.test(env.GITHUB_SHA??''),'APPDATA_WRONG_TARGET');
@@ -86,12 +90,38 @@ export async function preflightOperatingAppData({
    require(JSON.stringify(shape(await read(dep)))===JSON.stringify(initial),'APPDATA_DEPLOYMENT_CHANGED');
  }
 
+ let backup;
+ if(capturePair){
+   const pair=exactOwnerCodePair({version:initial.versionNumber,editor:editor.files,published:published.files});
+   const [againEditor,againPublished]=await Promise.all([read('content'),read('content?versionNumber='+initial.versionNumber)]);
+   require(againEditor?.scriptId===env.GAS_SCRIPT_ID&&againPublished?.scriptId===env.GAS_SCRIPT_ID,'APPDATA_PROJECT_ID_DRIFT');
+   const again={version:initial.versionNumber,editor:againEditor.files,published:againPublished.files};
+   require(exactOwnerPairSha(pair)===exactOwnerPairSha(again),'APPDATA_BACKUP_PAIR_CHANGED');
+   require(JSON.stringify(shape(await read(dep)))===JSON.stringify(initial),'APPDATA_DEPLOYMENT_CHANGED');
+   await verify();
+   backup=await capturePair({project:env.GAS_SCRIPT_ID,deployment:route[1],pair});
+   require(backup?.pairSha===exactOwnerPairSha(pair)&&/^[a-f0-9]{64}$/.test(backup.recipientSha??''),'APPDATA_BACKUP_CAPTURE_UNVERIFIED');
+   backup={status:'SEALED_OWNER_CODE_PAIR',pairSha:backup.pairSha,recipientSha:backup.recipientSha,editorFiles:pair.editor.length,publishedFiles:pair.published.length};
+ }
  await verify();
  return {status:'APPDATA_RELEASE_PACKAGE_VALIDATED_READ_ONLY',baseVersion:initial.versionNumber,
    packageSha:plan.normalizedSourceSha,ownerHelperInWebVersion:false,liveWriterFenceVerified:false,
-   serverInstallStarted:false,storageChanged:false,...(ownerState?{ownerState}: {})};
+   serverInstallStarted:false,storageChanged:false,...(ownerState?{ownerState}: {}),...(backup?{backup}:{})};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- try{console.log(JSON.stringify(await preflightOperatingAppData({env:process.env,stateOnly:process.argv.includes('--state')})));}
+ try{
+  const env=process.env;
+  let capturePair;
+  if(process.argv.includes('--backup')){
+   const recipient=readOwnerRecipient(env.SNAPSHOT_OWNER_RECIPIENT_SPKI);
+   require(env.RUNNER_TEMP,'APPDATA_BACKUP_OUTPUT_UNAVAILABLE');
+   capturePair=({project,deployment,pair})=>{
+    const sealed=sealOwnerCodePair({project,deployment,pair,recipient});
+    writeFileSync(join(env.RUNNER_TEMP,'snapshot-owner-code-backup.json'),JSON.stringify(sealed),{flag:'wx',mode:0o600,flush:true});
+    return {pairSha:exactOwnerPairSha(pair),recipientSha:recipient.recipientSha};
+   };
+  }
+  console.log(JSON.stringify(await preflightOperatingAppData({env,stateOnly:process.argv.includes('--state'),capturePair})));
+ }
  catch(e){console.error(/^[A-Z_]+$/.test(e?.message??'')?e.message:'APPDATA_PREFLIGHT_UNVERIFIED');process.exitCode=1;}
 }
