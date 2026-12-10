@@ -1,0 +1,7 @@
+import {spawnSync} from 'node:child_process';
+
+const tests=['cutover-driver','live-preflight','production-stage-plan','runtime-wire']
+  .map(name=>'scripts/snapshot-appdata/'+name+'.test.mjs');
+const outcome=spawnSync(process.execPath,['--test',...tests],{stdio:'inherit'});
+if(outcome.error)throw outcome.error;
+if(outcome.status!==0||outcome.signal)process.exitCode=1;

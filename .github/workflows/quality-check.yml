@@ -49,5 +49,3 @@ jobs:
           npm_config_ignore_scripts: 'true'
           NODE_OPTIONS: ''
         run: test ! -e .npmrc && test ! -L .npmrc && test ! -e node_modules/.bin/npm && test ! -L node_modules/.bin/npm && test ! -e node_modules/.bin/node && test ! -L node_modules/.bin/node && npm run check:ci
-      - name: Test the dedicated snapshot release package
-        run: node --test scripts/snapshot-appdata/*.test.mjs
