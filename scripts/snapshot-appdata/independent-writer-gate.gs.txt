@@ -13,7 +13,14 @@ function _makeIndependentSnapshotWriter_(io,cfg) {
  const hash=x=>io.hash(JSON.stringify(x));
  function source(x){
   if(!x||!hex(x.ledgerSha)||!hex(x.navSha))fail('SOURCE_UNVERIFIED');
-  return {ledgerSha:x.ledgerSha,navSha:x.navSha};
+  const base={ledgerSha:x.ledgerSha,navSha:x.navSha};
+  if(cfg.sourceMode==='CONFIRMED_INPUT_V1'){
+   if(!hex(x.manifestSha)||!Number.isSafeInteger(x.sourceGeneration)||x.sourceGeneration<1)
+    fail('SOURCE_MANIFEST_UNVERIFIED');
+   return {...base,manifestSha:x.manifestSha,sourceGeneration:x.sourceGeneration};
+  }
+  if(x.manifestSha!==undefined||x.sourceGeneration!==undefined)fail('SOURCE_MODE_MISMATCH');
+  return base;
  }
  function equalHex(a,b){
   if(!hex(a)||!hex(b))return false;
@@ -35,6 +42,7 @@ function _makeIndependentSnapshotWriter_(io,cfg) {
  }
  if(!cfg||!id(cfg.epoch)||!hex(cfg.credentialSha)||!hex(cfg.legacyCredentialSha)||
     equalHex(cfg.credentialSha,cfg.legacyCredentialSha))fail('CREDENTIAL_SEPARATION');
+ if(cfg.sourceMode!==undefined&&cfg.sourceMode!=='CONFIRMED_INPUT_V1')fail('SOURCE_MODE_MISMATCH');
  function authorized(req){
   if(!req||typeof req.credential!=='string'||req.credential.length<32||
     req.credential.length>256||!equalHex(io.hash(req.credential),cfg.credentialSha))
