@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 const load=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
 const legacy=readFileSync(new URL('../../src/gas/apps_script.gs',import.meta.url),'utf8');
@@ -66,4 +67,83 @@ test('schema, provenance, reference and conflicting FX fail before calculation',
  f=fixture();f.inputs.referenceData.codeRows[1][4]='';assert.throws(()=>run(f),/ROW_INVALID/);
  f=fixture();f.inputs.fx.push([prev,'USD',1401]);assert.throws(()=>run(f),/FX_CONFLICT/);
  f=fixture();f.calculationVersion='unreviewed';assert.throws(()=>run(f),/VERSION_OR_DATE/);
+});
+
+const hash=s=>createHash('sha256').update(s).digest('hex');
+function runtimeFixture(){
+ const context=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS');},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS');}});
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority',
+  'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime'].map(load).join('\n'),context);
+ let head=null,pending=null,locked=false,count=0;const objects=new Map();
+ const port={hash,bytes:s=>Buffer.byteLength(s),
+  lock(fn){assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
+  getHead:()=>clone(head),getPending:()=>clone(pending),
+  setHead(v){assert.equal(locked,true);head=clone(v);},
+  setPending(v){assert.equal(locked,true);pending=clone(v);},
+  createObject(name,text){assert.equal(locked,true);const id='confirmed_runtime_object_'+(++count);objects.set(id,{name,text});return {id,name};},
+  readObject(ref){assert.equal(locked,true);return objects.get(ref.id);}
+ };
+ const cfg={epoch:'confirmed-runtime-fixture',maxObjectBytes:1000000,
+  credentialSha:hash('new-synthetic-credential-'.repeat(3)),legacyCredentialSha:hash('old-synthetic-credential-'.repeat(3))};
+ const auth={epoch:cfg.epoch,credential:'new-synthetic-credential-'.repeat(3)};
+ const f=fixture(),inputs={};
+ for(const [name,data] of Object.entries(f.inputs)){
+  inputs[name]={...f.manifest.components[name],revision:'r1',origin:'synthetic-confirmed',
+   marketDates:{KRX:name==='closingPrices'?later:null,US:name==='closingPrices'?later:null,FX:name==='fx'?later:null},
+   contentSha:hash(context._confirmedInputCanonical_(data)),data};
+ }
+ const bundle={generation:1,calculationVersion:f.calculationVersion,inputs};
+ const source=clone(context._confirmedInputManifest_(bundle,hash)).source;
+ const rows=run(f);
+ const runtime=context._makeConfirmedPortfolioRuntime_(port,cfg);
+ runtime.initialize(bundle,{schema:1,epoch:cfg.epoch,generation:1,digest:hash(JSON.stringify(rows)),source,rows,journal:[]});
+ const reviseFx=()=>{
+  const next=clone(bundle);next.generation=2;next.inputs.fx.revision='r2';
+  next.inputs.fx.data[0][2]=1500;next.inputs.fx.contentSha=hash(context._confirmedInputCanonical_(next.inputs.fx.data));
+  return runtime.publishInputs(next,source);
+ };
+ return {runtime,auth,context,count:()=>count,reviseFx};
+}
+test('composed runtime runs actual financial calculator once across seven calculation handlers and two device requests',()=>{
+ const f=runtimeFixture(),r=f.runtime,auth=f.auth,initial=clone(r.readForDevice(auth));
+ const handlers=['runPendingTradeSnapshotRebuild','runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845',
+  'runPortfolioCloseBackfill2210','runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010',
+  'runDeferredFundAfterPortfolioCloseFailure'];
+ const jobs=handlers.map(h=>clone(r.runForHandler(h,{...auth,date,targetVerified:true})).job);
+ assert.equal(jobs[0].reused,false);
+ assert.ok(jobs.slice(1).every(j=>j.reused));
+ assert.equal(new Set(jobs.map(j=>j.eventId)).size,1);
+ const pc=clone(r.runForDevice({...auth,date,checkpoint:initial.checkpoint}));
+ const android=clone(r.runForDevice({...auth,date,checkpoint:pc.view.checkpoint}));
+ assert.deepEqual(pc.job.receipt,jobs[0].receipt);
+ assert.deepEqual(android.job.receipt,pc.job.receipt);
+ assert.equal(f.count(),3);
+ assert.equal(byCode(android.view.rows).NVDA[7],16800);
+ assert.equal(android.view.lastCommitInputMatchesCurrent,true);
+});
+test('source update is distinguishable from calculation; stale device checkpoint fails and latest view reconciles',()=>{
+ const f=runtimeFixture(),r=f.runtime,auth=f.auth;
+ const before=clone(r.readForDevice(auth));r.runForDevice({...auth,date,checkpoint:before.checkpoint});
+ const old=clone(r.readForDevice(auth));f.reviseFx();
+ const newInput=clone(r.readForDevice(auth));
+ assert.equal(newInput.lastCommitInputMatchesCurrent,false);
+ assert.equal(newInput.checkpoint[1],old.checkpoint[1]);
+ assert.notEqual(newInput.checkpoint[4],old.checkpoint[4]);
+ assert.throws(()=>r.runForDevice({...auth,date,checkpoint:old.checkpoint}),/STALE_CHECKPOINT/);
+ const done=clone(r.runForDevice({...auth,date,checkpoint:newInput.checkpoint}));
+ assert.equal(byCode(done.view.rows).NVDA[7],18000);
+ assert.equal(done.view.lastCommitInputMatchesCurrent,true);
+ assert.equal(f.count(),5);
+});
+test('watchdog and edit notifications never become snapshot saves; handler requires verified target date',()=>{
+ const f=runtimeFixture(),r=f.runtime,auth=f.auth;
+ for(const h of ['runPortfolioCloseWatchdog2030','handleSnapshotIntegritySheetEdit','handleSnapshotIntegritySheetChange']){
+  const outcome=clone(r.runForHandler(h,{...auth,date,targetVerified:true}));
+  assert.equal(outcome.calculationExecuted,false);assert.equal(outcome.job,null);
+ }
+ assert.throws(()=>r.runForHandler('runPortfolioHistoricalBackfill0010',{...auth,date}),/TARGET_DATE_REQUIRED/);
+ assert.throws(()=>r.runForHandler('unknown',{...auth,date,targetVerified:true}),/HANDLER_UNKNOWN/);
+ assert.throws(()=>r.runForDevice({...auth,date}),/DEVICE_CHECKPOINT_REQUIRED/);
+ assert.throws(()=>r.readForDevice({...auth,credential:'old-synthetic-credential-'.repeat(3)}),/AUTH_DENIED/);
+ assert.equal(f.count(),2);
 });
