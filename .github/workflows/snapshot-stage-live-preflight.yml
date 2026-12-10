@@ -1,6 +1,13 @@
 name: Snapshot stage operational preflight (read only)
 on:
   workflow_dispatch:
+    inputs:
+      package:
+        description: 'Choose the existing snapshot review or the dedicated AppData package review'
+        type: choice
+        options: [legacy, appdata]
+        default: legacy
+        required: true
 permissions:
   contents: read
 jobs:
@@ -21,6 +28,7 @@ jobs:
         with:
           node-version: '24'
       - name: Inspect exact running project and prepare both candidates
+        if: inputs.package == 'legacy'
         env:
           GAS_SCRIPT_ID: ${{ vars.GAS_SCRIPT_ID }}
           GAS_DEPLOYMENT_ID: ${{ vars.GAS_DEPLOYMENT_ID }}
@@ -30,3 +38,12 @@ jobs:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/preflight-snapshot-stage-live.mjs
+      - name: Validate the dedicated AppData package against both live code surfaces
+        if: inputs.package == 'appdata'
+        env:
+          GAS_SCRIPT_ID: ${{ vars.GAS_SCRIPT_ID }}
+          GAS_DEPLOYMENT_ID: ${{ vars.GAS_DEPLOYMENT_ID }}
+          GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node --test scripts/snapshot-appdata/*.test.mjs && node scripts/snapshot-appdata/live-preflight.mjs

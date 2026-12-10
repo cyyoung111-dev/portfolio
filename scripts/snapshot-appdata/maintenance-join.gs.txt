@@ -1,0 +1,64 @@
+// Multi-day edits go through the versioned batch writer; destructive legacy
+// commands without an equivalent are blocked before any external write.
+function _requireLegacySnapshotMaintenance_(action) {
+ const binding=_readAppDataExecutionBinding_();
+ if(!binding||!['LEGACY','APP_DATA'].includes(binding.mode))throw Error('SNAPSHOT_MAINTENANCE_MODE_UNVERIFIED');
+ if(binding.mode==='APP_DATA')throw Error('SNAPSHOT_MAINTENANCE_USE_VERSIONED_RECOVERY:'+action);
+}
+function _cleanupVersionedSnapshot_(ss,storage) {
+ const sh=storage.readOnlySheet, total=sh.getLastRow()-1;
+ const out={removedRows:0,invalidDateRowsRemoved:0,zeroUnitFundRowsRemoved:0,duplicateRowsRemoved:0};
+ if(total<1)return out;
+ const configs=_readFundUnits(ss), rows=sh.getRange(2,1,total,12).getValues();
+ const grouped=new Map(), seen=new Set(), removed=new Set();
+ for(const r of rows){
+   if(r.every(v=>v===''||v===null))continue;
+   const date=_normalizeDate(r[0]), code=_snapshotIntegrityKey(r), key=JSON.stringify([date,code]);
+   if(!date||!code||seen.has(key))throw Error('SNAPSHOT_MAINTENANCE_INVALID_BASE_GENERATION');
+   seen.add(key);
+   const fund=_isFundCode(code)?_fundUnitsAtDate(configs,code,date):null;
+   if(!grouped.has(date))grouped.set(date,[]);
+   if(fund&&fund.units===0){
+     if(String(r[10]||'').toUpperCase()==='MANUAL')throw Error('SNAPSHOT_CLEANUP_ZERO_UNIT_MANUAL');
+     removed.add(date);out.zeroUnitFundRowsRemoved++;
+   }else{const copy=r.slice();copy[0]=date;grouped.get(date).push(copy);}
+ }
+ if(!removed.size)return out;
+ if(typeof storage.persistBatch!=='function')throw Error('SNAPSHOT_MAINTENANCE_BATCH_UNVERIFIED');
+ const batch=Array.from(removed).sort().map(date=>{
+   const rows=grouped.get(date);return {date,rows,confirmed:true,confirmedEmpty:!rows.length};
+ });
+ const receipt=storage.persistBatch(batch);
+ if(!receipt||receipt.outcome!=='PERSISTED')throw Error('SNAPSHOT_CLEANUP_COMMIT_UNVERIFIED');
+ out.removedRows=out.zeroUnitFundRowsRemoved;
+ _touchSnapshotIntegritySourceRevision({dates:Array.from(removed).sort()});
+ return out;
+}
+function _revertPinnedSnapshotGeneration_(request,io) {
+ const fail=m=>{throw Error(m);};
+ // A restore is granted for one current generation plus one exact predecessor,
+ // never for a generic pointer or from a web-supplied Boolean.
+ if(!request||!io.verifyOwnerRecoveryProof(request)||
+    !Number.isSafeInteger(request.currentGeneration)||typeof request.operation!=='string')
+  fail('SNAPSHOT_RESTORE_APPROVAL_MISSING');
+ const prior=io.independentReadPinnedPredecessor(request);
+ if(!prior||prior.digest!==request.priorDigest||prior.generation!==request.priorGeneration||
+    prior.immutable!==true||prior.pinned!==true||prior.readback!==true)fail('SNAPSHOT_RESTORE_PREDECESSOR_UNVERIFIED');
+ return io.lock(()=>{
+   const now=io.readCurrentHead();
+   if(now&&now.restoredBy===request.operation&&now.digest===prior.digest&&now.generation===request.currentGeneration+1)
+     return {status:'ALREADY_RESTORED',generation:now.generation};
+   if(!now||now.mode!=='APP_DATA'||now.maintenance!=='PAUSED'||now.inFlight!==0||
+      now.generation!==request.currentGeneration||now.digest!==request.currentDigest||
+      now.immediatePredecessorDigest!==prior.digest||now.lastOperation!==request.expectedCurrentOperation)
+     fail('SNAPSHOT_RESTORE_CURRENT_GENERATION_CHANGED');
+   const next={...now,generation:now.generation+1,digest:prior.digest,ref:prior.ref,
+     restoredBy:request.operation,maintenance:'PAUSED'};
+   io.publishRecoveryGeneration(next);
+   const verified=io.readCurrentHead();
+   if(!verified||verified.digest!==next.digest||verified.generation!==next.generation||
+     verified.restoredBy!==request.operation||verified.maintenance!=='PAUSED')
+     fail('SNAPSHOT_RESTORE_READBACK_REQUIRED');
+   return {status:'RESTORED_PENDING_VERIFIED_REOPEN',generation:verified.generation};
+ });
+}

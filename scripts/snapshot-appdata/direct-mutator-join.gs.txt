@@ -1,0 +1,47 @@
+function _readAppDataMutationDate_(storage,date) {
+ const sh=storage.readOnlySheet;
+ if(!date||!sh||sh.getLastRow()<2)throw Error('SNAPSHOT_MUTATOR_VIEW_UNVERIFIED');
+ const rows=sh.getRange(2,1,sh.getLastRow()-1,12).getValues()
+  .filter(r=>_normalizeDate(r[0])===date).map(r=>r.slice());
+ const keys={};
+ rows.forEach(r=>{
+  const k=_snapshotIntegrityKey(r);
+  if(!k||Object.prototype.hasOwnProperty.call(keys,k))throw Error('SNAPSHOT_MUTATOR_KEY_CONFLICT');
+  keys[k]=true;
+ });
+ return rows;
+}
+function _recordVerifiedSnapshotMutation_(storage,date,rows) {
+ const receipt=storage.persist({date:date,rows:rows.map(r=>{r[0]=date;return r;}),confirmed:true});
+ if(!receipt||!['PERSISTED','UNCHANGED'].includes(receipt.outcome))throw Error('SNAPSHOT_APP_DATA_SAVE_UNVERIFIED');
+ if(receipt.outcome==='PERSISTED')_touchSnapshotIntegritySourceRevision({date:date});
+ return receipt.outcome==='PERSISTED';
+}
+function _saveAppDataPriceSource_(storage,date,sourceByCode) {
+ let changes=0;
+ const rows=_readAppDataMutationDate_(storage,date);
+ rows.forEach(r=>{
+   const code=_cleanCode(r[1]), old=String(r[10]||'').trim();
+   if(!code||!Object.prototype.hasOwnProperty.call(sourceByCode,code))return;
+   const next=sourceByCode[code];
+   if(!next||old==='MANUAL'||old===next)return;
+   if(typeof next!=='string')throw Error('SNAPSHOT_BAD_NEW_SOURCE');
+   r[10]=next;r[11]='';changes++;
+ });
+ return changes&&_recordVerifiedSnapshotMutation_(storage,date,rows)?changes:0;
+}
+function _upsertAppDataFundImport_(storage,value,fundRow) {
+ const rows=_readAppDataMutationDate_(storage,value.date);
+ if(!/^F\d{5}$/.test(String(value.code||''))||!Array.isArray(fundRow)||fundRow.length!==12||
+   _cleanCode(fundRow[1])!==value.code||_normalizeDate(fundRow[0])!==value.date)
+   throw Error('FUND_SNAPSHOT_WRITE_UNVERIFIED');
+ const matches=rows.map((r,i)=>_cleanCode(r[1])===value.code||(!_cleanCode(r[1])&&String(r[2])===value.name)?i:-1)
+  .filter(i=>i!==-1);
+ if(matches.length>1)throw Error('FUND_SNAPSHOT_DUPLICATE_REPAIR_REQUIRED');
+ if(matches.length===1){
+   if(String(rows[matches[0]][10]||'').toUpperCase()==='MANUAL')return 0;
+   if(JSON.stringify(rows[matches[0]])===JSON.stringify(fundRow))return 0;
+   rows[matches[0]]=fundRow.slice();
+ }else rows.push(fundRow.slice());
+ return _recordVerifiedSnapshotMutation_(storage,value.date,rows)?1:0;
+}

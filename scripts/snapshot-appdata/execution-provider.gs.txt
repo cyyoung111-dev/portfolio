@@ -1,0 +1,62 @@
+// Create exactly one route context per execution. The runtime installer must
+// supply a verified release context and an explicit activation state.
+function _makeVerifiedSnapshotExecutionProvider_(io,cfg) {
+ if(!cfg||!Array.isArray(cfg.header)||cfg.header.length!==12||typeof io.readActivation!=='function')
+  throw Error('SNAPSHOT_EXECUTION_CONFIG_REQUIRED');
+ const init=io.readActivation();
+ const hex=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
+ if(!init||!['LEGACY','APP_DATA'].includes(init.mode)||!hex(init.release)||init.release!==cfg.executedRelease)
+   throw Error('SNAPSHOT_EXECUTION_ACTIVATION_UNVERIFIED');
+ let cached=null;
+ function readView(scope){
+   if(init.mode==='LEGACY')return null;
+   if(!cfg.readScopes.includes(scope))throw Error('SNAPSHOT_READER_NOT_BOUND');
+   const head=io.backend.status();
+   if(head.state!=='APP_DATA'||head.activation!==init.operation||!Number.isSafeInteger(head.generation))
+     throw Error('SNAPSHOT_EXECUTION_ROUTE_CHANGED');
+   if(cached&&cached.generation===head.generation)return cached;
+   const x=io.backend.readActive();
+   if(x.generation!==head.generation||!hex(x.digest)||!Array.isArray(x.rows)||!x.rows.length)
+     throw Error('SNAPSHOT_EXECUTION_VIEW_UNVERIFIED');
+   const index={};
+   cached={generation:x.generation,digest:x.digest,sheet:Object.freeze({
+     getLastRow:()=>x.rows.length+1,getLastColumn:()=>12,
+     getRange(r,c,h,w){
+       if(![r,c,h,w].every(Number.isSafeInteger)||r<1||c<1||h<1||w<1||
+         r+h>x.rows.length+2||c+w>13)throw Error('SNAPSHOT_VIEW_RANGE_INVALID');
+       const getValues=()=>{
+         const key=[r,c,h,w].join(':');
+         if(!index[key]) {
+           const rows=[];for(let i=r;i<r+h;i++)rows.push((i===1?cfg.header:x.rows[i-2]).slice(c-1,c-1+w));
+           if(h<=500)index[key]=rows;
+           return rows.map(y=>y.slice());
+         }
+         return index[key].map(y=>y.slice());
+       };
+       return Object.freeze({getValues,getDisplayValues:()=>getValues().map(r=>r.map(v=>v==null?'':String(v)))});
+     }
+   })};
+   return cached;
+ }
+ function writer(operation){
+   if(init.mode==='LEGACY')return {mode:'LEGACY'};
+   if(!cfg.writeScopes.includes(operation)||!io.executionIdentityVerified(cfg.event,operation))
+     throw Error('SNAPSHOT_WRITER_IDENTITY_UNVERIFIED');
+   const x=readView('WRITER');
+   function submit(batch){
+     // Derive one deterministic id for this mutation, not one for a whole
+     // trigger run that can save many dates and both rows and sources.
+     const id=io.hash(JSON.stringify([cfg.event.runId,operation,batch]));
+     if(!hex(id))throw Error('SNAPSHOT_OPERATION_ID_UNVERIFIED');
+     const e={...cfg.event,runId:id,parentRunId:cfg.event.runId};
+     const result=io.backend.saveDateBatch(e,{generation:x.generation,digest:x.digest},batch);
+     if(!result||!['PERSISTED','UNCHANGED'].includes(result.outcome))
+       throw Error('SNAPSHOT_COMMIT_NOT_VERIFIED');
+     if(result.outcome==='PERSISTED')cached=null;
+     return result;
+   }
+   return {mode:'APP_DATA',readOnlySheet:x.sheet,persist:b=>submit([b]),persistBatch:submit};
+ }
+ return {reader(ss,name,scope){return init.mode==='LEGACY'?ss.getSheetByName(name):readView(scope).sheet;},
+   checkpoint(){if(init.mode==='LEGACY')return {mode:'LEGACY'};const x=readView('CHECKPOINT');return {mode:'APP_DATA',generation:x.generation,digest:x.digest};},writer};
+}
