@@ -25,7 +25,16 @@ function _captureConfirmedLegacySheets_(ss,expectedSpreadsheetId,formatDate){
   }
   if(spec.dates.includes(i)){if(!day(value))fail('DATE');return value;}
   if((spec.times||[]).includes(i)){
-   if(value!==''&&(!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)||!day(value.slice(0,10))))fail('TIMESTAMP');
+   if(value==='')return '';
+   // Existing fund-unit Writer stores new Date().toISOString(). Accept that
+   // exact UTC form only, and normalize it to the same KST representation
+   // used for Date-valued sheet cells. Invalid/ambiguous timestamps fail.
+   if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)){
+    const instant=new Date(value);
+    if(!Number.isFinite(instant.getTime())||instant.toISOString()!==value)fail('TIMESTAMP');
+    value=formatDate(instant,'yyyy-MM-dd HH:mm:ss');
+   }
+   if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(value)||!day(value.slice(0,10)))fail('TIMESTAMP');
    return value;
   }
   if(spec.codes.includes(i)){
