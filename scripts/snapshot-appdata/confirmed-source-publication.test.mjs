@@ -68,3 +68,21 @@ test('mismatched evidence, wrong header, source drift and missing FX are stopped
   assert.throws(()=>f.publish(),expected);assert.deepEqual(f.head(),before);assert.equal(f.count(),2);assert.equal(f.writes(),0);
  }
 });
+
+test('legacy fund-unit ISO timestamp normalizes to KST across midnight without changing effective date',()=>{
+ const f=fixture();
+ const row=['F00001','Fund','HANWHA_2045_CRPE',date,1000,'2026-12-10T16:04:05.678Z'];
+ f.sheets['펀드좌수'].push(row);
+ f.io.formatDate=(d,pattern)=>{
+  assert.equal(pattern,'yyyy-MM-dd HH:mm:ss');
+  return new Date(d.getTime()+9*3600000).toISOString().slice(0,19).replace('T',' ');
+ };
+ const first=f.capture();
+ assert.equal(first.fundUnits[0][3],date);
+ assert.equal(first.fundUnits[0][5],'2026-12-11 01:04:05');
+ assert.equal(row[5],'2026-12-10T16:04:05.678Z');
+ row[5]='2026-12-11 01:04:05';assert.equal(hash(canonical(first)),hash(canonical(f.capture())));
+ for(const invalid of ['2026-02-30T16:04:05.678Z','2026-12-10T16:04:05','2026-12-10 24:00:00','2026-12-10 12:60:00']){
+  row[5]=invalid;assert.throws(()=>f.capture(),/TIMESTAMP/);
+ }
+});
