@@ -86,8 +86,6 @@ function _prepareConfirmedSourcePublication_(data,evidence,priorBundle,hash){
  }
  const bundle=JSON.parse(_confirmedInputCanonical_({generation,calculationVersion:version,inputs}));
  const verified=_confirmedInputManifest_(bundle,hash);
- // Run the same existing calculator validation on the target date separately
- // before publication through the installer; do not infer empty valuation.
  return {bundle,expected,source:verified.source};
 }
 function _publishConfirmedLegacyInputs_(runtime,ss,priorBundle,io){
@@ -101,6 +99,11 @@ function _publishConfirmedLegacyInputs_(runtime,ss,priorBundle,io){
   const first=_captureConfirmedLegacySheets_(ss,io.spreadsheetId,io.formatDate);
   const evidence=io.readVerifiedEvidence(first);
   const prepared=_prepareConfirmedSourcePublication_(first,evidence,priorBundle,io.hash);
+  // Validate actual source shape and strict valuation on the verified target
+  // date before creating immutable objects. Historical coverage is separate.
+  const manifest=_confirmedInputManifest_(prepared.bundle,io.hash).manifest;
+  _makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date:io.targetDate,
+   calculationVersion:prepared.bundle.calculationVersion,manifest,inputs:first});
   const second=_captureConfirmedLegacySheets_(ss,io.spreadsheetId,io.formatDate);
   if(_confirmedInputCanonical_(first)!==_confirmedInputCanonical_(second))fail('SOURCE_DRIFT');
   // The authority checks expected prior input under its own lock. No-op is
