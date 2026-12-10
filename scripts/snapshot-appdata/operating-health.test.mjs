@@ -5,9 +5,9 @@ const deployment='test-deployment-identifier', token='internal-fixture-token', e
 const url='https://script.google.com/macros/s/'+deployment+'/exec';
 const expected={status:'ok',writerGate:{mode:'DRAINING',activeCount:0,expiredUnconfirmedCount:0,approvalPresent:false},
  snapshotStorage:{mode:'LEGACY',phase:'SAVES_PAUSED',executedSource:expectedSource}};
-function scenario({payload=expected,anonymous=false,redirect='https://script.googleusercontent.com/macros/echo?user_content_key=test'}={}){
+function scenario({payload=expected,anonymous=false,readFenceForAudit,redirect='https://script.googleusercontent.com/macros/echo?user_content_key=test'}={}){
  const reads=[];
- const go=createAppDataDeploymentHealth({url,deployment,token,fetchImpl:async(u,opt)=>{
+ const go=createAppDataDeploymentHealth({url,deployment,token,readFenceForAudit,fetchImpl:async(u,opt)=>{
   const a=new URL(u);reads.push(a);
   assert.equal(opt.method,'GET');assert.equal(opt.redirect,'manual');
   if(a.origin==='https://script.googleusercontent.com')return {ok:true,json:()=>payload};
@@ -33,4 +33,14 @@ test('rejects a client-auth gap, stale marker, active writer and foreign redirec
    await assert.rejects(x.health,/APPDATA_LIVE_HEALTH_UNVERIFIED/);
    assert.equal(x.reads.some(v=>v.hostname==='example.org'),false);
  }
+});
+
+test('nonempty archive is never silently accepted or cleared',async()=>{
+ const payload={...expected,writerGate:{...expected.writerGate,expiredUnconfirmedCount:90}};
+ await assert.rejects(scenario({payload}).health,/UNVERIFIED/);
+ const exact=()=>({deployment,phase:'DRAINING',storage:'LEGACY',activeAppDataPointer:false,
+   storageActivationAuthorized:false,activeWriters:0,preservedAuditCount:90,witness:'1'.repeat(64)});
+ assert.deepEqual(await scenario({payload,readFenceForAudit:exact}).health(),{
+   route:'LEGACY',appdataActivated:false,executedSource:expectedSource});
+ await assert.rejects(scenario({payload,readFenceForAudit:()=>({...exact(),preservedAuditCount:89})}).health(),/UNVERIFIED/);
 });
