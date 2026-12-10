@@ -3,14 +3,42 @@ import {exchangeClaspAccessToken} from '../deploy-gas.mjs';
 import {assertCurrentMainRelease} from '../gas-release-gate.mjs';
 import {inspectOperatingAppDataStage} from './production-stage-plan.mjs';
 import {buildRuntimeWire} from './runtime-wire.mjs';
+import {readReleaseVersionGate} from '../gas9298-release-readonly.mjs';
 
 const repository='cyyoung111-dev/portfolio';
 const trustedWorkflow=repository+'/.github/workflows/snapshot-stage-live-preflight.yml@refs/heads/main';
 const validId=s=>typeof s==='string'&&/^[a-zA-Z0-9_-]{15,180}$/.test(s);
 const require=(ok,error)=>{if(!ok)throw Error(error);};
+// State-only observation after the exact v376 code pair has been checked.
+// A visible process list is not proof of all owners or writer exclusion.
+async function observeProcessVisibility({env,token,exchange,fetchImpl}){
+ let processToken=token;
+ if(env.CLASPRC_PROCESS_JSON){try{processToken=await exchange(env.CLASPRC_PROCESS_JSON,fetchImpl)||token;}catch{}}
+ const u=new URL('https://script.googleapis.com/v1/processes:listScriptProcesses');
+ u.searchParams.set('scriptId',env.GAS_SCRIPT_ID);
+ u.searchParams.set('scriptProcessFilter.startTime',new Date(Date.now()-24*3600000).toISOString());
+ u.searchParams.set('pageSize','30');
+ try{
+  const r=await fetchImpl(u.href,{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000),headers:{authorization:'Bearer '+processToken,accept:'application/json'}});
+  if(r.status===401||r.status===403)return {status:'PROCESS_ACCESS_DENIED'};
+  if(!r.ok)return {status:'PROCESS_READ_UNAVAILABLE'};
+  const x=await r.json(), rows=x?.processes??[];
+  if(!Array.isArray(rows)||rows.length>30)return {status:'PROCESS_RESPONSE_UNVERIFIED'};
+  return {status:'PROCESS_READ_AVAILABLE',visibleCount:rows.length,visibleRunning:rows.filter(p=>['RUNNING','PAUSED','DELAYED','UNKNOWN'].includes(p.processStatus)||!p.processStatus).length,morePages:!!x.nextPageToken,allOwnersVerified:false};
+ }catch{return {status:'PROCESS_READ_UNAVAILABLE'};}
+}
+function summarizeGate(x){
+ const g=x?.writerGate, count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
+ if(x?.status!=='ok'||x.gasVersion!=='9.319'||!['OPEN','DRAINING','UNINITIALIZED'].includes(g?.mode)||count(g.activeCount)===null)
+  return {status:'GATE_READ_UNVERIFIED'};
+ return {status:'GATE_METADATA_OBSERVED',gasVersion:x.gasVersion,mode:g.mode,activeCount:g.activeCount,
+  expiredUnconfirmedCount:count(g.expiredUnconfirmedCount),timeoutRetirementCandidates:count(g.timeoutRetirementCandidates),
+  approvalPresent:typeof g.approvalPresent==='boolean'?g.approvalPresent:null,
+  repairAuthorized:typeof g.repairAuthorized==='boolean'?g.repairAuthorized:null};
+}
 export async function preflightOperatingAppData({
  env,fetchImpl=fetch,exchange=exchangeClaspAccessToken,verifyMain=assertCurrentMainRelease,
- build=buildRuntimeWire,inspect=inspectOperatingAppDataStage
+ build=buildRuntimeWire,inspect=inspectOperatingAppDataStage,stateOnly=false,readGate=readReleaseVersionGate
 }={}){
  require(env?.GITHUB_REPOSITORY===repository&&env.GITHUB_REF==='refs/heads/main'&&
    env.GITHUB_WORKFLOW_REF===trustedWorkflow&&env.GITHUB_EVENT_NAME==='workflow_dispatch'&&env.GITHUB_RUN_ATTEMPT==='1',
@@ -45,12 +73,25 @@ export async function preflightOperatingAppData({
  require(editor?.scriptId===env.GAS_SCRIPT_ID&&published?.scriptId===env.GAS_SCRIPT_ID,'APPDATA_PROJECT_ID_DRIFT');
  const plan=inspect({source:build().source,editor:editor.files,published:published.files,version:initial.versionNumber});
  require(JSON.stringify(shape(await read(dep)))===JSON.stringify(initial),'APPDATA_DEPLOYMENT_CHANGED');
+ let ownerState;
+ if(stateOnly){
+   // No helper invocation, no Script Properties write, no finance read/write.
+   const helper=editor.files?.find(f=>f.name==='SnapshotMaintenanceOps'&&f.type==='SERVER_JS');
+   const helperSource=typeof helper?.source==='string'?helper.source:'';
+   const ownerEntrypoints=[...new Set([...helperSource.matchAll(/^\s*function\s+([A-Za-z][A-Za-z0-9_]{0,79})\s*\(/gm)].map(m=>m[1]).filter(n=>!n.endsWith('_')&&/snapshot|maintenance|cutover|rollback|writer/i.test(n)))].slice(0,40);
+   let gate={status:'GATE_CREDENTIAL_UNAVAILABLE'};
+   if(env.PORTFOLIO_STATUS_TOKEN){try{gate=summarizeGate(await readGate({url:env.GAS_WEB_APP_URL,token:env.PORTFOLIO_STATUS_TOKEN,fetchImpl}));}catch{gate={status:'GATE_READ_UNVERIFIED'};}}
+   const processes=await observeProcessVisibility({env,token,exchange,fetchImpl});
+   ownerState={gate,processes,ownerEntrypoints,helperContainsUnarmedNoChange:helperSource.includes('UNARMED_NO_CHANGE'),actualWriterExclusionVerified:false};
+   require(JSON.stringify(shape(await read(dep)))===JSON.stringify(initial),'APPDATA_DEPLOYMENT_CHANGED');
+ }
+
  await verify();
  return {status:'APPDATA_RELEASE_PACKAGE_VALIDATED_READ_ONLY',baseVersion:initial.versionNumber,
    packageSha:plan.normalizedSourceSha,ownerHelperInWebVersion:false,liveWriterFenceVerified:false,
-   serverInstallStarted:false,storageChanged:false};
+   serverInstallStarted:false,storageChanged:false,...(ownerState?{ownerState}: {})};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- try{console.log(JSON.stringify(await preflightOperatingAppData({env:process.env})));}
+ try{console.log(JSON.stringify(await preflightOperatingAppData({env:process.env,stateOnly:process.argv.includes('--state')})));}
  catch(e){console.error(/^[A-Z_]+$/.test(e?.message??'')?e.message:'APPDATA_PREFLIGHT_UNVERIFIED');process.exitCode=1;}
 }
