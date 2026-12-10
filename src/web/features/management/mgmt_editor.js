@@ -891,19 +891,31 @@ let _mgmtGsheetSyncTimer = null;
 function queueMgmtGsheetSync(immediate) {
   if (!GSHEET_API_URL) return;
   clearTimeout(_mgmtGsheetSyncTimer);
+  // Capture the route before the debounce starts, not when the callback runs.
+  // Existing senders also validate the pinned connection immediately before
+  // their own writes (including their internal awaits/recovery paths).
+  const connection = Object.freeze(_editorGsheetConnection());
+  const ready = () => _isEditorGsheetConnectionCurrent(connection)
+    && isGsheetPortfolioWriteReady(connection);
+  if (!ready()) return;
   const delay = immediate ? 0 : 1200;
   _mgmtGsheetSyncTimer = setTimeout(async () => {
+    if (!ready()) return;
     // Commit the server code-master BEFORE ordinary Settings projection:
     // saveSettings correctly excludes uncommitted C, otherwise targetWeight
     // and notes are lost before the first GAS code-row append. The append
     // itself writes these pinned user fields under the same GAS ScriptLock.
     let codesSaved = false;
-    try { codesSaved = !!(await syncCodesToGsheet()); } catch (e) { console.warn('syncCodesToGsheet 실패:', e); }
+    try { codesSaved = !!(await syncCodesToGsheet(connection)); } catch (e) { console.warn('syncCodesToGsheet 실패:', e); }
+    if (!ready()) return;
     // Save unrelated account/theme changes even when code sync failed; GAS
     // rejects a partial-code master mismatch before writing any Settings.
-    const settingsSaved = await saveSettings(true);
-    try { await syncHoldingsToGsheet(); } catch (e) { console.warn('syncHoldingsToGsheet 실패:', e); }
-    try { await syncTradesToGsheet(); } catch (e) { console.warn('syncTradesToGsheet 실패:', e); }
+    const settingsSaved = await saveSettings(true, connection);
+    if (!ready()) return;
+    try { await syncHoldingsToGsheet(connection); } catch (e) { console.warn('syncHoldingsToGsheet 실패:', e); }
+    if (!ready()) return;
+    try { await syncTradesToGsheet(connection); } catch (e) { console.warn('syncTradesToGsheet 실패:', e); }
+    if (!ready()) return;
     if (!settingsSaved || !codesSaved) {
       console.warn('[기초정보 GAS 저장 실패]', { settingsSaved, codesSaved });
       if (typeof showToast === 'function') {
