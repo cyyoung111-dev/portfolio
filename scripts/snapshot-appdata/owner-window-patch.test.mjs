@@ -30,7 +30,7 @@ function rig({count=91,corrected=false,active=false}={}){
  const originalSheet={getName:()=>'스냅샷',getLastRow:()=>17923,getLastColumn:()=>12};
  const backupSheet={...originalSheet};
  const request={window:'fixture-owner-window-0001',project,sourceFile:legacy,startedAt:now-2000,expiresAt:now+900000,
-   rollbackFile:rollback,rollbackSheetId:17,preimage,codePairReceipt,lockReceipt:'d'.repeat(64),noticeReceipt:'e'.repeat(64),rolloutSha:hash(rollout)};
+   rollbackFile:rollback,rollbackSheetId:17,preimage,codePairReceipt,filesLocked:true,noticeReady:true,lockReceipt:'d'.repeat(64),noticeReceipt:'e'.repeat(64),rolloutSha:hash(rollout)};
  properties.setProperty(requestKey,JSON.stringify(request));
  const ctx=vm.createContext({ScriptApp:{getScriptId:()=>project},CONFIG:{SHEET_SNAPSHOT:'스냅샷'},
    SpreadsheetApp:{openById:id=>({getId:()=>id,getSheetById:gid=>gid===17?backupSheet:null})},
