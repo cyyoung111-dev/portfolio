@@ -75,6 +75,28 @@ function _makeIndependentSnapshotWriter_(io,cfg) {
   return result;
  }
  return Object.freeze({
+  // Internal lookup for deterministic confirmed calculation jobs only. Never
+  // route this method through the synthetic B2/B3 HTTP dispatcher.
+  lookupConfirmedJob(req){
+   authorized(req);
+   if(cfg.sourceMode!=='CONFIRMED_INPUT_V1'||!day(req.date)||
+      typeof req.kind!=='string'||!/^job-[a-f0-9]{64}$/.test(req.eventId||''))
+    fail('JOB_LOOKUP_UNVERIFIED');
+   const expected=source(req.source);
+   if(_confirmedInputWorkKey_(cfg.epoch,req.kind,req.date,expected,io.hash)!==req.eventId)
+    fail('JOB_LOOKUP_UNVERIFIED');
+   return io.lock(()=>{
+    const current=checkedState(),observed=source(io.readSource());
+    const receipt=current.journal.find(r=>r.eventId===req.eventId);
+    if(receipt&&(!same(source(receipt.source),expected)||!same(receipt.dates,[req.date])||
+       !hex(receipt.batchSha)||!hex(receipt.payloadSha)||!hex(receipt.beforeDigest)||!hex(receipt.afterDigest)||
+       !Number.isSafeInteger(receipt.generation)||receipt.generation<2||receipt.generation>current.generation||
+       !['PERSISTED','UNCHANGED'].includes(receipt.outcome)))
+      fail('JOB_RECEIPT_UNVERIFIED');
+    return {receipt:receipt?clone(receipt):null,head:{epoch:cfg.epoch,generation:current.generation,
+      digest:current.digest,source:observed}};
+   });
+  },
   // Authentication precedes all store access; only the independent credential
   // is accepted. There is deliberately no legacy fallback or arbitrary proxy.
   dispatch(req){
@@ -102,6 +124,7 @@ function _makeIndependentSnapshotWriter_(io,cfg) {
     const receipt={eventId:req.eventId,payloadSha,generation,source:input,
       dates:[...dates],beforeDigest:current.digest,afterDigest:digest,
       outcome:digest===current.digest?'UNCHANGED':'PERSISTED'};
+    if(cfg.sourceMode==='CONFIRMED_INPUT_V1')receipt.batchSha=hash(batch);
     const next={schema:1,epoch:cfg.epoch,generation,digest,source:input,rows,
       journal:current.journal.concat(receipt)};
     if(!same(source(io.readSource()),input))fail('SOURCE_CHANGED');
