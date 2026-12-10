@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       package:
-        description: 'Choose the existing snapshot review or the dedicated AppData package review'
+        description: 'Choose legacy review, AppData package review, or current owner state (read only)'
         type: choice
-        options: [legacy, appdata]
+        options: [legacy, appdata, state]
         default: legacy
         required: true
 permissions:
@@ -47,3 +47,15 @@ jobs:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node --test scripts/snapshot-appdata/*.test.mjs && node scripts/snapshot-appdata/live-preflight.mjs
+
+      - name: Observe exact current owner state without changing production
+        if: inputs.package == 'state'
+        env:
+          GAS_SCRIPT_ID: ${{ vars.GAS_SCRIPT_ID }}
+          GAS_DEPLOYMENT_ID: ${{ vars.GAS_DEPLOYMENT_ID }}
+          GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
+          PORTFOLIO_STATUS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
+          CLASPRC_PROCESS_JSON: ${{ secrets.CLASPRC_PROCESS_JSON }}
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/snapshot-appdata/live-preflight.mjs --state
