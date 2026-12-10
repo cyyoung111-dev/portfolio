@@ -3,11 +3,15 @@ on:
   workflow_dispatch:
     inputs:
       package:
-        description: 'Choose legacy review, AppData package review, or current owner state (read only)'
+        description: 'Choose legacy review, AppData package, owner state, or sealed exact code backup (read only)'
         type: choice
-        options: [legacy, appdata, state]
+        options: [legacy, appdata, state, backup]
         default: legacy
         required: true
+      recipient_spki:
+        description: 'Backup only: owner-generated RSA PUBLIC key (DER SPKI base64url); never a private key'
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -59,3 +63,22 @@ jobs:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/snapshot-appdata/live-preflight.mjs --state
+
+      - name: Export exact original editor and immutable published pair to the authorized owner (read only)
+        if: inputs.package == 'backup'
+        env:
+          GAS_SCRIPT_ID: ${{ vars.GAS_SCRIPT_ID }}
+          GAS_DEPLOYMENT_ID: ${{ vars.GAS_DEPLOYMENT_ID }}
+          GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          GITHUB_TOKEN: ${{ github.token }}
+          SNAPSHOT_OWNER_RECIPIENT_SPKI: ${{ inputs.recipient_spki }}
+        run: node scripts/snapshot-appdata/live-preflight.mjs --backup
+      - name: Retain only the encrypted owner backup
+        if: inputs.package == 'backup'
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-owner-code-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/snapshot-owner-code-backup.json
+          retention-days: 1
+          if-no-files-found: error
