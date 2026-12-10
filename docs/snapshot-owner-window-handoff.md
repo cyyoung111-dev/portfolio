@@ -13,3 +13,20 @@ The source excerpt supplied in #734 (7579078067 / 7579082499) shows two separate
 7. Record actual completion and readback in #734. The operator's real observations remain required; passing the isolated CI suite is not proof of production execution. If the owner cannot provide a verified input or invoke the private runner, report the exact missing path rather than trying another diagnostic workflow.
 
 No credentials, live source identifiers, or financial values belong in the repository. This document does not authorize a deployment or any financial mutation.
+
+
+## If a Drive project copy omits manifest fields
+
+The existing protected main-only manual workflow snapshot-stage-live-preflight.yml offers the backup package option. This is an exact GET-only source export, not a deployment, writer pause, or finance operation. It compares the complete editor HEAD and immutable v376 published pair twice and checks the existing pinned baseline and deployment before sealing the result.
+
+1. Prefer an already authorized owner-local Apps Script API connection if it can save both exact GET responses privately. Otherwise, on the owner's durable private computer, generate a fresh RSA keypair (2048 bits or stronger). Keep the private key outside the repository and never send it to Actions. The following command is an example for a new empty private directory with Node available:
+   
+       node --input-type=module -e "import {generateKeyPairSync} from 'node:crypto'; import {writeFileSync} from 'node:fs'; const k=generateKeyPairSync('rsa',{modulusLength:2048}); writeFileSync('owner-private.pem',k.privateKey.export({type:'pkcs8',format:'pem'}),{flag:'wx',mode:0o600}); console.log(k.publicKey.export({type:'spki',format:'der'}).toString('base64url'));"
+
+2. The authorized repository operator manually dispatches the existing workflow on main with package=backup and recipient_spki set to that exact owner-generated **public** key. Do not use another party's key, publish the private key, or dispatch an unrelated workflow. The protected production environment and existing credential are unchanged. Only an encrypted artifact is uploaded, with one-day retention. Record the successful run and its pairSha and recipientSha. Download the artifact directly from that successful run into the same private owner environment.
+3. From the verified repository checkout, open the sealed artifact privately and retain the exact saved pair:
+   
+       node scripts/snapshot-appdata/owner-code-backup.mjs open /private/snapshot-owner-code-backup.json /private/owner-private.pem /private/exact-v376-pair.json PAIR_SHA_FROM_RUN
+
+   This verifies the recipient, authenticated ciphertext, full pair digest, pinned baseline and local file readback. Do not paste, upload or commit the decrypted pair. Use the actual project/deployment and pair receipt to connect the already-approved owner-window procedure. The backup before the helper patch is distinct from the code pair after the approved patch; if the editor changes, obtain a fresh exact pair before the dormant deployment as required by that procedure.
+4. This does not resolve the separate independent execution exclusion condition. The owner must still identify the actual unsettled executions and establish terminal or otherwise existing-policy-compliant exclusion evidence; do not downgrade UNKNOWN to success. No cutover or writer pause based solely on backup success.
