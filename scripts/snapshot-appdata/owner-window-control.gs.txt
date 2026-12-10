@@ -66,6 +66,7 @@ function _snapshotOpsRegisterWindow_(p,gate,project,legacy,raw,windowRaw,now) {
   var key="portfolio_snapshot_ops_window_v1";
   var request=p.getProperty("portfolio_snapshot_ops_registration_v1"),q=JSON.parse(request||"null");
   var checkpoint=JSON.parse(p.getProperty("portfolio_snapshot_ops_checkpoint_v1")||"null");
+  var previousWindow=JSON.parse(windowRaw||"null");
   var rollout=_issue507GateRollout_(p);
   _snapshotOpsWindowRequire_(q&&q.project===project&&q.sourceFile===legacy&&
     _snapshotOpsWindowId_(q.window)&&q.window.length<=120&&_snapshotOpsWindowId_(q.rollbackFile)&&
@@ -76,7 +77,10 @@ function _snapshotOpsRegisterWindow_(p,gate,project,legacy,raw,windowRaw,now) {
     q.startedAt<=rollout.verifiedAt&&rollout.verifiedAt<=now&&now-rollout.verifiedAt<=120000&&
     Number.isSafeInteger(q.expiresAt)&&q.expiresAt-q.startedAt<=1800000&&q.expiresAt-now>480000&&
     gate.mode==="OPEN"&&Object.keys(gate.active).length===0&&
-    (!windowRaw||(checkpoint&&checkpoint.phase==="LEGACY_REOPENED"&&checkpoint.window===JSON.parse(windowRaw).window&&q.window!==checkpoint.window))&&
+    (!windowRaw||(previousWindow&&q.window!==previousWindow.window&&
+      ((checkpoint&&checkpoint.phase==="LEGACY_REOPENED"&&checkpoint.window===previousWindow.window)||
+       (Number.isSafeInteger(previousWindow.expiresAt)&&previousWindow.expiresAt<=now&&
+        (!checkpoint||checkpoint.phase==="LEGACY_REOPENED")))))&&
     (!checkpoint||(checkpoint.phase==="LEGACY_REOPENED"&&q.window!==checkpoint.window))&&
     (raw===null||(JSON.parse(raw).mode==="LEGACY"&&JSON.parse(raw).ledgerId===legacy))&&
     !p.getProperty("portfolio_snapshot_promotion_intent_v1")&&!p.getProperty("portfolio_snapshot_promotion_approval_v1")&&
