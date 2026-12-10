@@ -487,10 +487,10 @@ function _historySourceRows(index, date) {
  const numeric=v=>typeof v==='number'&&Number.isFinite(v);
  const nonnegative=v=>numeric(v)&&v>=0;
  const positive=v=>numeric(v)&&v>0;
- const schemas=Object.freeze({ledger:'trade-rows-v1',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
-   closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v1',referenceData:'code-settings-v1'});
+ const schemas=Object.freeze({ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
+   closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'});
  return function calculateDay(args){
-  if(!args||args.calculationVersion!=='gas-history-source-954fd4ae'||!day(args.date)||
+  if(!args||args.calculationVersion!=='gas-history-source-954fd4ae-r2'||!day(args.date)||
      !args.manifest||!args.manifest.components||!args.inputs)fail('VERSION_OR_DATE');
   const date=args.date,inputs=args.inputs;
   for(const name of Object.keys(schemas)){
@@ -509,18 +509,29 @@ function _historySourceRows(index, date) {
    // A local copy prevents any legacy reducer mutation of the captured input.
    return value.map(r=>r.slice());
   }
+  // Preserve the actual legacy code master: blank currency is accepted
+  // only for known Korean-market local codes and KRW-valued fund codes.
+  // Existing _historySourceRows still rejects unknown foreign currency.
   const codes=rows(reference.codeRows,6,r=>validCode(r[0])&&validName(r[1])&&
-   typeof r[4]==='string'&&/^[A-Z]{3}$/.test(r[4]));
+   typeof r[4]==='string'&&(/^[A-Z]{3}$/.test(r[4])||
+     (r[4]===''&&(_isFundCode(r[0])||
+       (/^[0-9][0-9A-Z]{5}$/.test(r[0])&&/^(KR|KRX|KOSPI|KOSDAQ)$/.test(String(r[5]||'').trim().toUpperCase()))))));
   const codeSet=new Set(),nameSet=new Set();
   for(const r of codes){
    if(codeSet.has(r[0])||nameSet.has(r[1]))fail('REFERENCE_CONFLICT');
    codeSet.add(r[0]);nameSet.add(r[1]);
   }
   const dates=(r,a)=>day(r[0])&&r[0]<=a;
-  const ledger=rows(inputs.ledger,10,(r,a)=>dates(r,a)&&validName(r[3])&&validCode(r[4])&&
-   ['buy','sell','split','reverse_split'].includes(r[1])&&nonnegative(r[5])&&nonnegative(r[6])&&
-   ((r[1]==='split'||r[1]==='reverse_split')?positive(r[9]):positive(r[5])),
+  const ledger=rows(inputs.ledger,14,(r,a)=>dates(r,a)&&validName(r[3])&&validCode(r[4])&&
+   ['buy','sell','split','reverse_split'].includes(r[1])&&
+   ((r[1]==='split'||r[1]==='reverse_split')?
+     positive(r[9])&&(r[5]===''||nonnegative(r[5]))&&(r[6]===''||nonnegative(r[6])):
+     positive(r[5])&&nonnegative(r[6]))&&
+   (r[11]===''||positive(r[11]))&&(r[12]===''||positive(r[12]))&&
+   typeof r[13]==='string'&&!!r[13].trim(),
    args.manifest.components.ledger.asOf);
+  const tradeIds=new Set();
+  for(const r of ledger){if(tradeIds.has(r[13]))fail('TRADE_ID_CONFLICT');tradeIds.add(r[13]);}
   const nav=rows(inputs.nav,9,(r,a)=>dates(r,a)&&validCode(r[1])&&_isFundCode(r[1])&&
    positive(r[3])&&day(r[4])&&r[4]<=r[0]&&typeof r[8]==='string',args.manifest.components.nav.asOf);
   const units=rows(inputs.fundUnits,5,(r,a)=>validCode(r[0])&&_isFundCode(r[0])&&validName(r[1])&&
@@ -531,7 +542,8 @@ function _historySourceRows(index, date) {
   const prices=rows(inputs.closingPrices,6,(r,a)=>dates(r,a)&&validCode(r[1])&&positive(r[3])&&
    typeof r[4]==='string'&&(!r[4]||/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(r[4]))&&
    typeof r[5]==='string'&&!!r[5].trim(),args.manifest.components.closingPrices.asOf);
-  const fx=rows(inputs.fx,3,(r,a)=>dates(r,a)&&typeof r[1]==='string'&&/^[A-Z]{3}$/.test(r[1])&&positive(r[2]),
+  const fx=rows(inputs.fx,5,(r,a)=>dates(r,a)&&typeof r[1]==='string'&&/^[A-Z]{3}$/.test(r[1])&&positive(r[2])&&
+   typeof r[3]==='string'&&!!r[3].trim()&&typeof r[4]==='string'&&!!r[4].trim(),
    args.manifest.components.fx.asOf);
   const fxKeys=new Map();
   for(const r of fx){const k=r[0]+'|'+r[1];if(fxKeys.has(k)&&fxKeys.get(k)!==r[2])fail('FX_CONFLICT');fxKeys.set(k,r[2]);}
