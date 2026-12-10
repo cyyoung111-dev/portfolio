@@ -104,8 +104,14 @@ function _makeIndependentSnapshotWriter_(io,cfg) {
    if(req.action!=='read'&&req.action!=='save')fail('ACTION');
    return io.lock(()=>{
     const current=checkedState(), observed=source(io.readSource());
-    if(req.action==='read')return {epoch:cfg.epoch,generation:current.generation,
+    if(req.action==='read'){
+     const out={epoch:cfg.epoch,generation:current.generation,
       digest:current.digest,source:observed,rows:clone(current.rows)};
+     // Current input can advance without a new snapshot. Never label old rows
+     // as calculated from the newly published input.
+     if(cfg.sourceMode==='CONFIRMED_INPUT_V1')out.snapshotSource=source(current.source);
+     return out;
+    }
     if(!id(req.eventId)||!Number.isSafeInteger(req.expectedGeneration)||!hex(req.expectedDigest))fail('REQUEST');
     const input=source(req.source), batch=canonicalBatch(req.batch);
     const payloadSha=hash([cfg.epoch,req.eventId,req.expectedGeneration,req.expectedDigest,input,batch]);
