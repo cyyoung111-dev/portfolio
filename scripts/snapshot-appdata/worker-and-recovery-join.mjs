@@ -20,8 +20,17 @@ export function composeWorkerAndRecovery() {
  s=edit(s,'_collectTradeSnapshotWorkerDates_',x=>{
    x=replace(x,'ss.getSheetByName(spec[0])',use('spec[0]','TRADE_DISCOVERY'),2);
    x=replace(x,'ss.getSheetByName(meta[0])',use('meta[0]','TRADE_DISCOVERY'));
-   return replace(x,'var identity = JSON.stringify([from,to,day,revision,shape]);',
-      'var identity = JSON.stringify([from,to,day,revision,shape,_appDataSnapshotCheckpointIdentity_()]);');
+   x=replace(x,'var identity = JSON.stringify([from,to,day,revision,shape]);',`var binding = _appDataSnapshotCheckpointIdentity_();
+  var identity = JSON.stringify(binding===null ? [from,to,day,revision,shape] : [from,to,day,revision,shape,binding]);`);
+   x=replace(x,"identity:identity,pass:0,sheet:0,row:2,hash:'',expected:'',dates:[],settingsDates:[]",
+     "identity:identity,pass:0,sheet:0,row:2,hash:'',expected:'',dates:[],settingsDates:[],chunkPlan:'NARROW_2000_V2'");
+   x=replace(x,'  var save = function() {',
+     "  if (state.chunkPlan !== undefined && state.chunkPlan !== 'NARROW_2000_V2') throw new Error('TRADE_DATE_SCAN_PLAN_INVALID');\n  var save = function() {");
+   return replace(x,'    var count = Math.min(500,meta[1]-state.row+1);',`    // Keep old resumable scans on their original hash chunk boundaries.
+    // Only price and snapshot date columns can use the narrow read optimization.
+    var narrow = width === 1 && (spec[0] === CONFIG.SHEET_PH || spec[0] === CONFIG.SHEET_SNAPSHOT);
+    var limit = narrow && state.chunkPlan === 'NARROW_2000_V2' ? 2000 : 500;
+    var count = Math.min(limit,meta[1]-state.row+1);`);
  });
  for(const fn of ['runPendingTradeSnapshotRebuild','_tradeSnapshotRebuildFromSheetEdit']){
    s=edit(s,fn,x=>replace(x,'ss.getSheetByName(CONFIG.SHEET_SNAPSHOT)',use('CONFIG.SHEET_SNAPSHOT',fn)));

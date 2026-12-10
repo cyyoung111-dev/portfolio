@@ -10,7 +10,7 @@ export const observedBaseline=Object.freeze({
   owner:'d28e449339d3618bd826a6be863d76528810de6eab4b938b62e8f6d91b937ed5',
   publishedManifest:'d3e1a7ae563a44104a2ad3ee1c67495f50b82bebc5be1e2365bed5eb65241242',
   operatingManifest:'fbaf53100857a27028caee8886de160400992c0738fc6be77e3356e4bb18163d',
-  package:'57465dffd9276aeb47c30f04e29212bc2515d78de271442f4dfeb4c45a5d7f10',
+  package:'bf2109e18b01617ad98f6bf33494c80241c733d1de6053f46715b8bb3e4fef2d',
 });
 const require=(ok,code)=>{if(!ok)throw Error(code);};
 const knownScopes=['drive.appdata','script.container.ui','script.external_request','script.scriptapp','spreadsheets']
