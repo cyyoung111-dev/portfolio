@@ -14,7 +14,18 @@ export async function openDormantOwnerPort({directory,release,fence,deployToken,
    throw Error('APPDATA_OWNER_RELEASE_UNBOUND');
  const {project,deployment}=release;
  const {source}=buildRuntimeWire();
- const {appDataStage:journal}=await openSnapshotOwnerJournals(directory);
+ const {appDataStage:journal,appDataBackup:backup}=await openSnapshotOwnerJournals(directory);
+ const backupKey=createHash('sha256').update(JSON.stringify([project,deployment,createHash('sha256').update(source).digest('hex')])).digest('hex');
+ const savePrevious=previous=>backup.put(backupKey,previous);
+ const readPrevious=()=>backup.read(backupKey);
+ async function resolvePrevious(previous){
+  const saved=await readPrevious();
+  // Previously started operations may have an independently captured pair.
+  // The restoration runner still binds that pair to the original journal key.
+  if(!saved&&!previous)throw Error('APPDATA_OWNER_BACKUP_MISSING');
+  if(saved&&previous)await savePrevious(previous); // verifies equality; never overwrites
+  return saved??previous;
+ }
  const readFence=createDormantCodeFence({...fence,project,deployment,
    sourceSha:createHash('sha256').update(source).digest('hex'),clock});
  const readDeploymentHealth=createAppDataDeploymentHealth({
@@ -24,8 +35,8 @@ export async function openDormantOwnerPort({directory,release,fence,deployToken,
    // Reports observation of the frozen legacy state, never a publish.
    async inspect(){const f=await readFence();return {phase:f.phase,storage:f.storage,archivesPreserved:f.preservedAuditCount,
      readinessVerified:true,serverInstallStarted:false,storageChanged:false};},
-   stage:()=>stageProtectedAppData({...common,readDeploymentHealth}),
-   restoreUnpublished:({previous}={})=>restoreUnpublishedAppDataEditor({...common,previous}),
-   rollback:({previous,stagedVersion}={})=>rollbackProtectedAppData({...common,previous,stagedVersion})
+   stage:()=>stageProtectedAppData({...common,readDeploymentHealth,savePrevious}),
+   restoreUnpublished:async({previous}={})=>restoreUnpublishedAppDataEditor({...common,previous:await resolvePrevious(previous)}),
+   rollback:async({previous,stagedVersion}={})=>rollbackProtectedAppData({...common,previous:await resolvePrevious(previous),stagedVersion})
  });
 }

@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {stageProtectedAppData,rollbackProtectedAppData,restoreUnpublishedAppDataEditor} from './protected-stage.mjs';
 const blank=()=>({name:'appsscript',type:'JSON',source:'{}'});
-function setup({busy=false,lose=false,inactive=false,loseRollback=false,publishNoAck=false,publishNotApplied=false,rejectAt='',rejectStatus=403,loseRecovery=false}={}){
+function setup({busy=false,lose=false,inactive=false,loseRollback=false,publishNoAck=false,publishNotApplied=false,rejectAt='',rejectStatus=403,loseRecovery=false,backupFailure=false,backupDrift=false}={}){
  const project='fixture-project-id',deployment='fixture-deployment-id',token='auth-fixture';
  const s=source=>({name:'Code',type:'SERVER_JS',source});
  const base=[blank(),s('v376')], staging=[blank(),s('v377')];
  const edt=[...staging,{name:'SnapshotMaintenanceOps',type:'SERVER_JS',source:'untouched'}];
  const sourceSha='e'.repeat(64);
  let unsafe=false, drift=false, rejected=false;
- let head=base, versions={376:base}, published=376, j;
+ let head=base, versions={376:base}, published=376, j,saved;
  const log=[],source='fixture';
  const cfg={scriptId:project,versionNumber:published,manifestFileName:'appsscript'};
  const endpoint='deployments/'+deployment;
@@ -17,6 +17,11 @@ function setup({busy=false,lose=false,inactive=false,loseRollback=false,publishN
   readFence:()=>({project,deployment,phase:'DRAINING',storage:'LEGACY',activeAppDataPointer:unsafe,activeWriters:busy?1:0,
      externalWriterExclusion:true,rollbackReady:true,sourceSha,witness:'9'.repeat(64),checkedAt:199,validUntil:2000}),
   approval:key=>({key,project,deployment,sourceSha,id:'a'.repeat(64),scope:'PUBLISH_DORMANT_APPDATA_RELEASE',expiresAt:3000}),
+  savePrevious:previous=>{
+   assert.equal(log.length,0);assert.equal(j,undefined);
+   if(backupFailure)throw Error('BACKUP_FAILED');
+   saved=previous;return backupDrift?{...saved,version:375}:saved;
+  },
   readDeploymentHealth:()=>({route:'LEGACY',appdataActivated:false,executedSource:inactive?'old':'canonical'}),
   journal:{read:()=>j,cas:(_key,prev,next)=>{if(j!==prev)return false;j=next;return true;}},
   plan:()=>({exactSourceSha:sourceSha,normalizedSourceSha:'canonical',forVersioned:staging,forEditor:edt}),
@@ -39,7 +44,7 @@ function setup({busy=false,lose=false,inactive=false,loseRollback=false,publishN
   }};
  return {go:()=>stageProtectedAppData(args),log,checkpoint:()=>j,
    unsafe:()=>{unsafe=true;},drift:()=>{drift=true;},
-   head:()=>head, baseline:base,
+   head:()=>head, baseline:base,backup:()=>saved,
    recover:()=>restoreUnpublishedAppDataEditor({...args,previous:{version:376,editor:base,published:base},
      approval:key=>({...args.approval(key),scope:'ROLLBACK_DORMANT_APPDATA_RELEASE'})}),
    rollback:()=>rollbackProtectedAppData({...args,previous:{version:376,editor:base,published:base},stagedVersion:377,
@@ -48,6 +53,7 @@ function setup({busy=false,lose=false,inactive=false,loseRollback=false,publishN
 test('installs only the dormant release, keeping source and version cleanly separate',async()=>{
  const x=setup();assert.deepEqual(await x.go(),{published:true,version:377,storageChanged:false,financialWrites:0,automaticSaveVerified:false});
  assert.equal(x.log.length,4);assert.equal(x.checkpoint().phase,'STAGED_LEGACY_CONFIRMED');
+ assert.equal(x.backup().version,376);assert.deepEqual(x.backup().editor,x.baseline);
 });
 test('active writer blocks every publish step',async()=>{
  const x=setup({busy:true});await assert.rejects(x.go,/FENCE_UNVERIFIED/);assert.deepEqual(x.log,[]);
@@ -121,4 +127,11 @@ test('lost editor restoration acknowledgment is not replayed',async()=>{
  assert.equal(x.checkpoint().phase,'PARTIAL_EDITOR_RESTORE_WAIT_ACK');
  await assert.rejects(x.recover(),/REJECTION_UNVERIFIED/);
  assert.equal(x.log.length,3);
+});
+
+test('a failed or mismatched code backup blocks every provider mutation and checkpoint',async()=>{
+ for(const spec of [{backupFailure:true},{backupDrift:true}]){
+  const x=setup(spec);await assert.rejects(x.go(),/BACKUP_FAILED|BACKUP_UNVERIFIED/);
+  assert.deepEqual(x.log,[]);assert.equal(x.checkpoint(),undefined);
+ }
 });

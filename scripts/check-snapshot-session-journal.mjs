@@ -97,6 +97,14 @@ if(process.argv[2]==='claim'){
     assert.deepEqual(await (await open(root)).appDataStage.read(key),restored);
     assert.equal(await reopened.cas(key,restored,entry('WEB_CODE_WAIT_ACK',376)),false);
   }
+  const backupKey='6'.repeat(64),preimage={version:376,editor:[{name:'Code',type:'SERVER_JS',source:'old editor'}],published:[{name:'Code',type:'SERVER_JS',source:'old published'}]};
+  const backup=(await open(root)).appDataBackup;
+  assert.equal(await backup.read(backupKey),null);
+  assert.deepEqual(await backup.put(backupKey,preimage),preimage);
+  assert.deepEqual(await (await open(root)).appDataBackup.read(backupKey),preimage);
+  assert.deepEqual(await backup.put(backupKey,preimage),preimage);
+  await assert.rejects(backup.put(backupKey,{...preimage,version:377}),/BACKUP_DRIFT/);
+  assert.deepEqual(await backup.read(backupKey),preimage);
   const marker={op,version:377,sourceSha},markerKey=binding+':STAGE';
   await statusMarker.put(markerKey,marker);
   assert.deepEqual(await (await open(root)).statusMarker.read(markerKey),marker);

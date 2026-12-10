@@ -191,6 +191,58 @@ export async function openSnapshotOwnerJournals(directory){
   return commit(root,prior?.rev??0,{type:'appDataCheckpoint',rev:(prior?.rev??0)+1,binding:k,
     phase:next.phase,v:next.v,release:next.release,permit:next.permit});
  }
+ // Keep the exact code preimage beside the owner's persistent checkpoint,
+ // not in GitHub or a disposable checkout. Store only Apps Script file fields.
+ const backupLimit=32*1024*1024;
+ const backupDir=k=>{
+  if(!sha(k))throw Error('SNAPSHOT_PRIVATE_JOURNAL_KEY');
+  return dirFor('appdata-code-backup',k);
+ };
+ function backupShape(k,value){
+  if(!Number.isSafeInteger(value?.version)||value.version<=0)
+   throw Error('APPDATA_CODE_BACKUP_VERSION');
+  function files(list){
+   if(!Array.isArray(list)||!list.length||
+     list.some(f=>!f||typeof f.name!=='string'||!f.name||typeof f.type!=='string'||typeof f.source!=='string')||
+     new Set(list.map(f=>f.name)).size!==list.length)throw Error('APPDATA_CODE_BACKUP_FILES');
+   return list.map(({name,type,source})=>({name,type,source})).sort((a,b)=>a.name.localeCompare(b.name));
+  }
+  return {key:k,version:value.version,editor:files(value.editor),published:files(value.published)};
+ }
+ async function readBackup(k){
+  const dir=backupDir(k);
+  let fd;
+  try{
+   await privateDirectory(dir);
+   fd=await open(join(dir,'baseline.json'),fc.O_RDONLY|fc.O_NOFOLLOW|fc.O_NONBLOCK);
+  }catch(e){if(e.code==='ENOENT')return null;throw e;}
+  try{
+   const st=await fd.stat();
+   if(!st.isFile()||st.size>backupLimit||st.uid!==process.getuid()||(st.mode&0o077)!==0)
+    throw Error('APPDATA_CODE_BACKUP_PERMISSION');
+   const raw=JSON.parse(await fd.readFile('utf8')),record=backupShape(k,raw);
+   if(JSON.stringify(raw)!==JSON.stringify(record))throw Error('APPDATA_CODE_BACKUP_SCHEMA');
+   const {version,editor,published}=record;
+   return {version,editor,published};
+  }finally{await fd.close();}
+ }
+ async function putBackup(k,value){
+  const dir=backupDir(k),record=backupShape(k,value),serialized=JSON.stringify(record);
+  if(Buffer.byteLength(serialized)>backupLimit)throw Error('APPDATA_CODE_BACKUP_SIZE');
+  try{await mkdir(dir,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw e;}
+  await privateDirectory(dir);
+  const tmp=join(dir,'.pending-'+randomUUID());
+  try{
+   const f=await open(tmp,fc.O_CREAT|fc.O_EXCL|fc.O_WRONLY|fc.O_NOFOLLOW,0o600);
+   try{await f.writeFile(serialized,'utf8');await f.sync();}finally{await f.close();}
+   try{await link(tmp,join(dir,'baseline.json'));}
+   catch(e){if(e.code!=='EEXIST')throw e;}
+   await syncDir(dir);await syncDir(directory);
+   const actual=await readBackup(k);
+   if(!actual||JSON.stringify(backupShape(k,actual))!==serialized)throw Error('APPDATA_CODE_BACKUP_DRIFT');
+   return actual;
+  }finally{await unlink(tmp).catch(e=>{if(e.code!=='ENOENT')throw e;});}
+ }
  const challengeDir=({window,step,binding}={})=>{
   if(!reopenSteps.has(step)||!sha(binding))throw Error('SNAPSHOT_PRIVATE_JOURNAL_CHALLENGE');
   sessionDir(window);
@@ -207,6 +259,7 @@ export async function openSnapshotOwnerJournals(directory){
    async read(k){return appDataPublic(await current(appDataDir(k)));},
    cas:appDataCas,
   },
+  appDataBackup:{read:readBackup,put:putBackup},
   unlockChallenge:{
    async prepare({window,step,binding,nonce,preparedAt}){
     const input={window,step,binding};

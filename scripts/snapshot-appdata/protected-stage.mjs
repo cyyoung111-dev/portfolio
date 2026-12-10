@@ -10,9 +10,9 @@ const fhash=a=>hash(canonical(a));
 /** Publish only the inactive compatible release; no pointer or financial mutations.
  * The owner and rollout observers intentionally must be supplied by production. */
 export async function stageProtectedAppData({project,deployment,token,source,approval,
- readFence,readDeploymentHealth,journal,fetchImpl=fetch,clock=Date.now,plan=planOperatingAppDataStage}={}){
+ readFence,readDeploymentHealth,journal,savePrevious,fetchImpl=fetch,clock=Date.now,plan=planOperatingAppDataStage}={}){
  ensure(id(project)&&id(deployment)&&typeof token==='string'&&token&&typeof source==='string'&&
-   typeof readFence==='function'&&typeof approval==='function'&&typeof readDeploymentHealth==='function'&&
+   typeof readFence==='function'&&typeof approval==='function'&&typeof readDeploymentHealth==='function'&&typeof savePrevious==='function'&&
    typeof journal?.read==='function'&&typeof journal?.cas==='function','APPDATA_STAGE_PROVIDER_UNBOUND');
  const root='https://script.googleapis.com/v1/projects/'+project+'/';
  async function api(path,method='GET',body){
@@ -74,6 +74,11 @@ export async function stageProtectedAppData({project,deployment,token,source,app
   }
  }
  await verifyFence();
+ await deploymentAt(version);
+ ensure(fhash(await contents())===fhash(editor)&&fhash(await contents(version))===fhash(published),'APPDATA_STAGE_BASELINE_CHANGED');
+ const saved=await savePrevious({version,editor:canonical(editor),published:canonical(published)});
+ ensure(saved?.version===version&&Array.isArray(saved.editor)&&Array.isArray(saved.published)&&
+   fhash(saved.editor)===fhash(editor)&&fhash(saved.published)===fhash(published),'APPDATA_STAGE_BACKUP_UNVERIFIED');
  await deploymentAt(version);
  ensure(fhash(await contents())===fhash(editor)&&fhash(await contents(version))===fhash(published),'APPDATA_STAGE_BASELINE_CHANGED');
  await mutate('WEB_CODE','content','PUT',{files:release.forVersioned});
