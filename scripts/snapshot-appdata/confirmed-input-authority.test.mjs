@@ -39,7 +39,7 @@ function fixture(){
    return {getResponseCode:()=>200,getContentText:()=>data};
   }}
  });
- vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority'].map(load).join('\n'),ctx);
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority','confirmed-calculation-coordinator'].map(load).join('\n'),ctx);
  const canonical=x=>ctx._confirmedInputCanonical_(x);
  const manifest=x=>clone(ctx._confirmedInputManifest_(x,sha)).source;
  const authority=ctx._makeConfirmedInputAuthority_(ctx._confirmedInputGasPort_(cfg),cfg);
@@ -121,4 +121,58 @@ test('invalid seed is rejected before pending intent or object creation; valid i
   assert.deepEqual([...f.props.entries()],[['unrelated','keep']]);
   f.initialize();assert.equal(f.count(),2);assert.equal(f.capture().head.generation,1);
  }
+});
+
+const job=(origin='PC')=>({credential,epoch,kind:'DAILY_CLOSE',date,origin});
+function coordinator(f,calculator){
+ return f.ctx._makeConfirmedCalculationCoordinator_(f.writer,sha,calculator);
+}
+test('same confirmed daily job on PC, scheduler and mobile uses one calculation and one receipt',()=>{
+ const f=fixture();f.initialize();let calculations=0;
+ const c=coordinator(f,args=>{
+  calculations++;assert.equal(args.calculationVersion,'calc-v1');
+  assert.equal(Object.keys(args.inputs).length,6);assert.equal(Object.isFrozen(args.inputs.ledger),true);
+  assert.equal(args.inputs.nav[0].value,11);return {rows:[row(12)],confirmed:true};
+ });
+ const before=f.count(),first=clone(c.run(job('SCHEDULER'))),second=clone(c.run(job('PC'))),third=clone(c.run(job('ANDROID')));
+ assert.equal(first.reused,false);assert.equal(second.reused,true);assert.equal(third.reused,true);
+ assert.deepEqual(second.receipt,first.receipt);assert.deepEqual(third.receipt,first.receipt);
+ assert.equal(calculations,1);assert.equal(f.count(),before+1);assert.equal(first.receiptIsCurrent,true);
+ assert.equal(third.refreshRequired,true);
+ // Historical receipt does not imply the latest snapshot is the one it wrote.
+ const later=f.save(f.capture().head,'other-job',13);f.writer.dispatch(later);
+ const old=clone(c.run(job('PC')));assert.equal(old.reused,true);assert.equal(old.receiptIsCurrent,false);
+ assert.equal(old.checkpoint[1],3);assert.equal(calculations,1);
+});
+test('changed FX invalidates prior checkpoint and creates a different work key, without stale calculation',()=>{
+ const f=fixture();f.initialize();let calculations=0;
+ const c=coordinator(f,args=>{calculations++;return {rows:[row(args.inputs.fx[0].value+1)],confirmed:true};});
+ const first=clone(c.run(job())),head=f.capture().head;
+ f.authority.publishInputs(f.revise(f.bundle,'fx'),head.source);
+ const before=f.count();
+ assert.throws(()=>c.run({...job('ANDROID'),checkpoint:first.checkpoint}),/STALE_CHECKPOINT/);
+ assert.equal(calculations,1);assert.equal(f.count(),before);
+ const next=clone(c.run(job('ANDROID')));assert.notEqual(next.eventId,first.eventId);
+ assert.equal(next.checkpoint[3],2);assert.equal(calculations,2);assert.equal(f.count(),before+1);
+});
+test('concurrent same-job calculation accepts only identical batch; changed batch remains a conflict',()=>{
+ for(const identical of [true,false]){
+  const f=fixture();f.initialize();let calls=0;
+  const inner=coordinator(f,()=>({rows:[row(12)],confirmed:true}));
+  const outer=coordinator(f,()=>{calls++;inner.run(job('SCHEDULER'));return {rows:[row(identical?12:13)],confirmed:true};});
+  if(identical)assert.equal(outer.run(job('PC')).receipt.generation,2);
+  else assert.throws(()=>outer.run(job('PC')),/EVENT_REUSED/);
+  assert.equal(calls,1);assert.equal(f.count(),3);assert.equal(f.capture().head.rows[0][6],12);
+ }
+});
+test('authorization and calculation boundaries fail closed; uncertain create is not retried',()=>{
+ const f=fixture();f.initialize();let calls=0;
+ const c=coordinator(f,()=>{calls++;return {rows:[row(12)],confirmed:true};});
+ assert.throws(()=>c.run({...job(),credential:'synthetic-old-credential-'.repeat(2)}),/AUTH_DENIED/);
+ assert.equal(calls,0);assert.equal(f.count(),2);
+ const wrong=coordinator(f,()=>({rows:[['2026-12-09',...row(12).slice(1)]],confirmed:true}));
+ assert.throws(()=>wrong.run(job()),/OUTSIDE_DATE/);assert.equal(f.count(),2);
+ f.loseCreate();assert.throws(()=>c.run(job()),/unknown object result/);
+ assert.equal(calls,1);assert.equal(f.count(),3);assert.equal(f.authority.inspect().pending,true);
+ assert.equal(f.capture().head.generation,1);
 });

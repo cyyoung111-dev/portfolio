@@ -62,7 +62,7 @@ function _makeConfirmedInputSnapshotWriter_(io,cfg){
  if(!io||typeof io.readCommittedInputs!=='function'||typeof io.publish!=='function'||
     typeof io.lock!=='function'||typeof io.readState!=='function'||typeof io.hash!=='function')
     throw Error('CONFIRMED_INPUT_PORT_UNVERIFIED');
- function request(req,capture){
+ function request(req,capture,lookup=false){
   let captured=null;
   function readSource(){
    // Capture data + provenance from ONE committed bundle under writer lock.
@@ -81,7 +81,7 @@ function _makeConfirmedInputSnapshotWriter_(io,cfg){
     return io.publish(current,next,input);
    }
   },{...cfg,sourceMode:'CONFIRMED_INPUT_V1'});
-  const result=gateway.dispatch(req);
+  const result=lookup?gateway.lookupConfirmedJob(req):gateway.dispatch(req);
   return capture?{head:result,...captured}:result;
  }
  return Object.freeze({
@@ -89,7 +89,8 @@ function _makeConfirmedInputSnapshotWriter_(io,cfg){
    if(!req||req.action!=='read')throw Error('CONFIRMED_INPUT_READ_REQUIRED');
    return request(req,true);
   },
-  dispatch(req){return request(req,false);}
+  dispatch(req){return request(req,false);},
+  lookupConfirmedJob(req){return request(req,false,true);}
  });
 }
 function _confirmedInputWorkKey_(epoch,kind,date,source,hash){

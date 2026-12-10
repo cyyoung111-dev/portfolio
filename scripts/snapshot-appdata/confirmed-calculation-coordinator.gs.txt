@@ -1,0 +1,82 @@
+// Candidate server-side deterministic calculation coordinator.
+// The calculator must use only the supplied confirmed input data and version.
+// This module does not implement the legacy financial calculator or expose HTTP.
+function _confirmedJobCheckpoint_(head){
+ if(!head||typeof head.epoch!=='string'||!Number.isSafeInteger(head.generation)||head.generation<1||
+    typeof head.digest!=='string'||!/^[a-f0-9]{64}$/.test(head.digest)||
+    !head.source||!Number.isSafeInteger(head.source.sourceGeneration)||head.source.sourceGeneration<1||
+    typeof head.source.manifestSha!=='string'||!/^[a-f0-9]{64}$/.test(head.source.manifestSha))
+  throw Error('CONFIRMED_JOB_HEAD_UNVERIFIED');
+ return [head.epoch,head.generation,head.digest,head.source.sourceGeneration,head.source.manifestSha];
+}
+function _makeConfirmedCalculationCoordinator_(writer,hash,calculateDay){
+ const fail=c=>{throw Error('CONFIRMED_JOB_'+c);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const freeze=v=>{
+  if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v);}
+  return v;
+ };
+ if(!writer||['capture','lookupConfirmedJob','dispatch'].some(k=>typeof writer[k]!=='function')||
+    typeof hash!=='function'||typeof calculateDay!=='function')fail('CONFIG');
+ return Object.freeze({
+  run(req){
+   // Request type is a trusted logical calculation kind; all origins of the
+   // same job must map to the same kind/date before invoking this coordinator.
+   // Do not use for manual transaction edits or caller-supplied snapshot rows.
+   if(!req||typeof req.credential!=='string'||typeof req.epoch!=='string'||
+      typeof req.kind!=='string'||typeof req.date!=='string')fail('REQUEST');
+   const auth={credential:req.credential,epoch:req.epoch};
+   const cap=writer.capture({action:'read',...auth}),head=cap.head;
+   const checkpoint=_confirmedJobCheckpoint_(head);
+   if(head.epoch!==req.epoch)fail('EPOCH');
+   const m=_confirmedInputManifest_(cap.bundle,hash);
+   if(!same(m.source,head.source)||!same(m.manifest,cap.manifest))fail('INPUT_MISMATCH');
+   const eventId=_confirmedInputWorkKey_(req.epoch,req.kind,req.date,head.source,hash);
+   const query={...auth,kind:req.kind,date:req.date,eventId,source:head.source};
+   const lookup=()=>writer.lookupConfirmedJob(query);
+   function result(found,reused){
+    if(!found.receipt)fail('RECEIPT_MISSING');
+    const latest=_confirmedJobCheckpoint_(found.head);
+    // Receipt proves the historical job, not that the view is current.
+    return {eventId,receipt:found.receipt,reused,checkpoint:latest,
+     receiptIsCurrent:found.receipt.generation===found.head.generation&&
+       found.receipt.afterDigest===found.head.digest&&same(found.receipt.source,found.head.source),
+     refreshRequired:true};
+   }
+   const existing=lookup();
+   if(existing.receipt)return result(existing,true);
+   if(!same(_confirmedJobCheckpoint_(existing.head),checkpoint))fail('STALE_CAPTURE');
+   if(req.checkpoint!==undefined&&!same(req.checkpoint,checkpoint))fail('STALE_CHECKPOINT');
+   // A pure, version-pinned calculator gets six datasets only, no live sheet
+   // handle, credential or network port. Installer must bind the actual code
+   // and prove it has no ambient reads; a callback signature alone is no proof.
+   const data={};
+   for(const name of CONFIRMED_INPUT_NAMES_)data[name]=cap.bundle.inputs[name].data;
+   const args=freeze(JSON.parse(_confirmedInputCanonical_({kind:req.kind,date:req.date,
+     calculationVersion:cap.bundle.calculationVersion,manifest:cap.manifest,inputs:data})));
+   const calculated=calculateDay(args);
+   if(!calculated||!Array.isArray(calculated.rows)||calculated.confirmed!==true||
+      (!calculated.rows.length&&calculated.confirmedEmpty!==true))fail('CALCULATION_UNVERIFIED');
+   const rows=_verifyIndependentSnapshotRows_(calculated.rows);
+   if(!rows.every(r=>r[0]===req.date))fail('OUTSIDE_DATE');
+   const batch=[{date:req.date,rows:JSON.parse(JSON.stringify(rows)),confirmed:true,
+     confirmedEmpty:rows.length===0&&calculated.confirmedEmpty===true}];
+   const batchSha=hash(JSON.stringify(batch.map(b=>({date:b.date,rows:b.rows}))));
+   const save={action:'save',...auth,eventId,source:head.source,
+     expectedGeneration:head.generation,expectedDigest:head.digest,batch};
+   let receipt;
+   try{receipt=writer.dispatch(save);}
+   catch(e){
+    // A clearly rejected race may resolve to the same verified job receipt.
+    // Unknown provider failures, timeouts, pending uncertainty never retry.
+    if(!['INDEPENDENT_WRITER_STALE_HEAD','INDEPENDENT_WRITER_EVENT_REUSED'].includes(e?.message))throw e;
+    const found=lookup();
+    if(!found.receipt||found.receipt.batchSha!==batchSha)throw e;
+    return result(found,true);
+   }
+   const found=lookup();
+   if(!found.receipt||found.receipt.batchSha!==batchSha||!same(found.receipt,receipt))fail('COMMIT_READBACK');
+   return result(found,false);
+  }
+ });
+}
