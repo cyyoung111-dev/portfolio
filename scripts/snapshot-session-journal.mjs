@@ -10,10 +10,12 @@ const stagePhases=['STAGE_PUBLISHED_WAIT_ACK','CAPTURE_WAIT_ACK','STAGE_EDITOR_W
  'STAGED_LEGACY_CONFIRMED','ROLLBACK_WEB_WAIT_ACK','ROLLBACK_EDITOR_WAIT_ACK','ROLLBACK_LEGACY_CONFIRMED'];
 const dormantTransitions=new Map([
  ['', ['WEB_CODE_WAIT_ACK']],
- ['WEB_CODE_WAIT_ACK',['VERSION_WAIT_ACK']],
- ['VERSION_WAIT_ACK',['EDITOR_CODE_WAIT_ACK']],
- ['EDITOR_CODE_WAIT_ACK',['DEPLOYMENT_WAIT_ACK']],
- ['DEPLOYMENT_WAIT_ACK',['STAGED_LEGACY_CONFIRMED','ROLLBACK_DEPLOYMENT_WAIT_ACK']],
+ ['WEB_CODE_WAIT_ACK',['VERSION_WAIT_ACK','WEB_CODE_REJECTED']],
+ ['VERSION_WAIT_ACK',['EDITOR_CODE_WAIT_ACK','VERSION_REJECTED']],
+ ['EDITOR_CODE_WAIT_ACK',['DEPLOYMENT_WAIT_ACK','EDITOR_CODE_REJECTED']],
+ ['DEPLOYMENT_WAIT_ACK',['STAGED_LEGACY_CONFIRMED','ROLLBACK_DEPLOYMENT_WAIT_ACK','DEPLOYMENT_REJECTED']],
+ ...['WEB_CODE_REJECTED','VERSION_REJECTED','EDITOR_CODE_REJECTED','DEPLOYMENT_REJECTED'].map(phase=>[phase,['PARTIAL_EDITOR_RESTORE_WAIT_ACK']]),
+ ['PARTIAL_EDITOR_RESTORE_WAIT_ACK',['PARTIAL_EDITOR_RESTORED']],
  ['STAGED_LEGACY_CONFIRMED',['ROLLBACK_DEPLOYMENT_WAIT_ACK']],
  ['ROLLBACK_DEPLOYMENT_WAIT_ACK',['ROLLBACK_EDITOR_WAIT_ACK']],
  ['ROLLBACK_EDITOR_WAIT_ACK',['ROLLED_BACK_LEGACY_CONFIRMED']],
@@ -168,11 +170,12 @@ export async function openSnapshotOwnerJournals(directory){
      !dormantTransitions.get(old?.phase??'')?.includes(next.phase))return false;
   if(old){
     if(next.release!==old.release)return false;
-    const changePermit=next.phase==='ROLLBACK_DEPLOYMENT_WAIT_ACK';
+    const partialRestore=next.phase==='PARTIAL_EDITOR_RESTORE_WAIT_ACK';
+    const changePermit=next.phase==='ROLLBACK_DEPLOYMENT_WAIT_ACK'||partialRestore;
     if(changePermit?(next.permit===old.permit):(next.permit!==old.permit))return false;
     if(next.phase==='EDITOR_CODE_WAIT_ACK'?(next.v<=old.v):
-      next.phase==='ROLLED_BACK_LEGACY_CONFIRMED'?(next.v>=old.v):next.v!==old.v)return false;
-    if(next.phase==='ROLLED_BACK_LEGACY_CONFIRMED'){
+      next.phase==='ROLLED_BACK_LEGACY_CONFIRMED'?(next.v>=old.v):partialRestore?(next.v>old.v):next.v!==old.v)return false;
+    if(next.phase==='ROLLED_BACK_LEGACY_CONFIRMED'||partialRestore){
       // The restored version must equal the initial pinned baseline, not just
       // any older version. Read the same verified local revision schema.
       const fd=await open(join(root,filename(1)),fc.O_RDONLY|fc.O_NOFOLLOW|fc.O_NONBLOCK);
