@@ -1,0 +1,153 @@
+// B3 independent AppData adapter. Trial only; no legacy Sheets access.
+// One script lock must cover source version, immutable object and pointer.
+// Retain every predecessor. Never retry an uncertain create automatically.
+function _makeIndependentAppDataStore_(port,cfg){
+ const fail=code=>{throw Error(code);},same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!cfg||!/^http-trial-[A-Za-z0-9_-]{8,80}$/.test(cfg.epoch))fail('CONFIG_UNVERIFIED');
+ const prefix='portfolio-b3-'+cfg.epoch+'-';
+ const nameFor=(g,sha)=>prefix+g+'-'+sha+'.json';
+ function verifyRef(ref,withId){
+  if(!ref||!Number.isSafeInteger(ref.generation)||ref.generation<1||ref.generation>20||
+     !hex(ref.sha)||ref.name!==nameFor(ref.generation,ref.sha)||
+     (withId&&(typeof ref.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id))))
+    fail('APPDATA_REFERENCE_UNVERIFIED');
+  return ref;
+ }
+ function pointer(){const p=port.getPointer();return p===null?null:verifyRef(p,true);}
+ function pending(){const p=port.getPending();return p===null?null:verifyRef(p,false);}
+ function read(ref){
+  const f=port.readObject(verifyRef(ref,true));
+  if(!f||f.name!==ref.name||typeof f.text!=='string'||port.hash(f.text)!==ref.sha)
+   fail('APPDATA_OBJECT_UNVERIFIED');
+  const s=JSON.parse(f.text);
+  if(!s||s.epoch!==cfg.epoch||s.generation!==ref.generation)fail('APPDATA_OBJECT_UNVERIFIED');
+  return s;
+ }
+ function readState(){const p=pointer();if(!p)fail('APPDATA_POINTER_MISSING');return read(p);}
+ function clearCommittedPending(){
+  const p=pointer(),q=pending();if(!q)return;
+  if(!p||p.generation!==q.generation||p.sha!==q.sha||p.name!==q.name)
+    fail('APPDATA_PENDING_UNCERTAIN');
+  read(p);port.setPending(null);
+  if(pending()!==null)fail('APPDATA_PENDING_UNCERTAIN');
+ }
+ function commit(current,next,input){
+  clearCommittedPending();
+  const before=pointer();
+  if((current===null&&before!==null)||(current!==null&&(!before||!same(read(before),current)))||
+     !same(port.readSource(),input))fail('PRECOMMIT_DRIFT');
+  if(!next||next.epoch!==cfg.epoch||next.generation!==(before?before.generation+1:1)||
+     next.generation>20||!same(next.source,input))fail('TRIAL_CAPACITY');
+  const data=JSON.stringify(next);
+  if(data.length>200000)fail('TRIAL_CAPACITY');
+  const digest=port.hash(data),intent={generation:next.generation,sha:digest,name:nameFor(next.generation,digest)};
+  verifyRef(intent,false);
+  // A durable intent is set BEFORE create. Unknown provider results block future
+  // creation; the owner can inspect the exact scoped name without blind retry.
+  port.setPending(intent);
+  if(!same(pending(),intent))fail('APPDATA_PENDING_UNCERTAIN');
+  const f=port.createObject(intent.name,data);
+  if(!f||f.name!==intent.name)fail('APPDATA_OBJECT_UNVERIFIED');
+  const ref=verifyRef({...intent,id:f.id},true);
+  if(!same(read(ref),next)||!same(pointer(),before)||!same(port.readSource(),input))
+   fail('PRECOMMIT_DRIFT');
+  // The only publication: one small pointer containing the entire object hash.
+  port.setPointer(ref);
+  if(!same(pointer(),ref)||!same(read(ref),next))fail('COMMIT_READBACK');
+  port.setPending(null);
+  if(pending()!==null)fail('APPDATA_PENDING_UNCERTAIN');
+ }
+ return Object.freeze({readState,publish:commit,initialize(state){
+  if(pointer()!==null||pending()!==null||port.listObjects(prefix).length!==0)fail('FIXTURE_EXISTS');
+  commit(null,state,state.source);
+ },inspect(){
+  const p=pointer(),q=pending(),s=p?read(p):null;
+  return {generation:s?s.generation:0,digest:s?s.digest:null,journal:s?s.journal:[],
+    pending:!!q,objects:port.listObjects(prefix).length};
+ },cleanup(){
+  // Owner-only cleanup AFTER archiving B3 deployment. No automatic GC.
+  // Verify every candidate's name, exact bytes, epoch and generation BEFORE any delete.
+  const files=port.listObjects(prefix),refs=[];
+  if(files.length>20)fail('APPDATA_CLEANUP_UNVERIFIED');
+  const ids=new Set(),names=new Set();
+  for(const f of files){
+   if(!f||typeof f.name!=='string'||!f.name.startsWith(prefix))fail('APPDATA_CLEANUP_UNVERIFIED');
+   const m=/^(\d+)-([a-f0-9]{64})\.json$/.exec(f.name.slice(prefix.length));
+   if(!m||ids.has(f.id)||names.has(f.name))fail('APPDATA_CLEANUP_UNVERIFIED');
+   const ref=verifyRef({id:f.id,name:f.name,generation:Number(m[1]),sha:m[2]},true);
+   read(ref);ids.add(f.id);names.add(f.name);refs.push(ref);
+  }
+  const active=pointer();
+  if(active&&!ids.has(active.id))fail('APPDATA_CLEANUP_UNVERIFIED');
+  // Disable access first via cleared pointer; leave config until all deletes verified.
+  port.setPointer(null);
+  if(pointer()!==null)fail('APPDATA_CLEANUP_UNVERIFIED');
+  for(const ref of refs)port.deleteObject(ref);
+  if(port.listObjects(prefix).length!==0)fail('APPDATA_CLEANUP_UNVERIFIED');
+  port.setPending(null);
+  if(pending()!==null)fail('APPDATA_CLEANUP_UNVERIFIED');
+  return {cleaned:true,objectsRemoved:refs.length};
+ }});
+}
+
+// GAS implementation uses only fixed Google Drive REST origins and appDataFolder.
+// Credentials are not returned or logged. Pointer and intent are small properties.
+function _independentB3Port_(props){
+ const pointerKey='independent_http_b3_1210_pointer',pendingKey='independent_http_b3_1210_pending';
+ function get(key){return JSON.parse(props.getProperty(key)||'null');}
+ function set(key,v){if(v===null)props.deleteProperty(key);else props.setProperty(key,JSON.stringify(v));}
+ function request(method,path,body,contentType){
+  const opts={method,headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},
+    followRedirects:false,muteHttpExceptions:true};
+  if(body!==undefined){opts.payload=body;opts.contentType=contentType;}
+  const r=UrlFetchApp.fetch('https://www.googleapis.com'+path,opts);
+  const status=r.getResponseCode();
+  if(status<200||status>=300)throw Error('APPDATA_PROVIDER_UNVERIFIED');
+  return {status,text:r.getContentText()};
+ }
+ function identity(f,id,name){
+  if(!f||typeof f.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(f.id)||
+     (id&&f.id!==id)||(name&&f.name!==name)||!Array.isArray(f.spaces)||
+     !f.spaces.includes('appDataFolder'))throw Error('APPDATA_OBJECT_UNVERIFIED');
+  return f;
+ }
+ function metadata(id){
+  return identity(JSON.parse(request('get','/drive/v3/files/'+id+'?fields=id,name,spaces').text),id);
+ }
+ return {hash:_independentHttpHash_,readSource:_independentHttpSource_,
+  getPointer:()=>get(pointerKey),setPointer:v=>set(pointerKey,v),
+  getPending:()=>get(pendingKey),setPending:v=>set(pendingKey,v),
+  createObject(name,data){
+   const boundary='b3_'+Utilities.getUuid().replace(/-/g,'');
+   const body=['--'+boundary,'Content-Type: application/json; charset=UTF-8','',
+    JSON.stringify({name,parents:['appDataFolder'],mimeType:'application/json'}),
+    '--'+boundary,'Content-Type: application/json','',data,'--'+boundary+'--',''].join('\r\n');
+   return identity(JSON.parse(request('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name,spaces',
+      body,'multipart/related; boundary='+boundary).text),null,name);
+  },
+  readObject(ref){
+   const f=identity(metadata(ref.id),ref.id,ref.name);
+   return {name:f.name,text:request('get','/drive/v3/files/'+ref.id+'?alt=media').text};
+  },
+  listObjects(prefix){
+   if(!/^portfolio-b3-http-trial-[A-Za-z0-9_-]{8,80}-$/.test(prefix))throw Error('APPDATA_REFERENCE_UNVERIFIED');
+   const q="name contains '"+prefix+"' and trashed = false";
+   const result=[];let token=null,pages=0;
+   do{
+    if(++pages>5)throw Error('APPDATA_CLEANUP_UNVERIFIED');
+    const path='/drive/v3/files?spaces=appDataFolder&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name,spaces)&q='+
+     encodeURIComponent(q)+(token?'&pageToken='+encodeURIComponent(token):'');
+    const page=JSON.parse(request('get',path).text);
+    if(page.incompleteSearch||!Array.isArray(page.files))throw Error('APPDATA_CLEANUP_UNVERIFIED');
+    for(const f of page.files)result.push(identity(f));
+    token=page.nextPageToken||null;
+   }while(token);
+   return result;
+  },
+  deleteObject(ref){
+   identity(metadata(ref.id),ref.id,ref.name);
+   if(request('delete','/drive/v3/files/'+ref.id).status!==204)throw Error('APPDATA_CLEANUP_UNVERIFIED');
+  }
+ };
+}

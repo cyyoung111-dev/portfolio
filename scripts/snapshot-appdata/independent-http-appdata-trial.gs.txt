@@ -1,0 +1,113 @@
+// Stage B3: owner-only HTTP + immutable AppData integration trial.
+// Requires independent-writer-gate and independent-appdata-store; never install on production.
+const INDEPENDENT_HTTP_PROJECT_='@PRIVATE_TEST_SCRIPT_ID@';
+const INDEPENDENT_HTTP_CONFIG_='independent_http_b3_1210_config';
+const INDEPENDENT_HTTP_DATE_='2026-12-09';
+function _independentHttpProject_(){
+ if(!/^[A-Za-z0-9_-]{20,180}$/.test(INDEPENDENT_HTTP_PROJECT_)||
+    ScriptApp.getScriptId()!==INDEPENDENT_HTTP_PROJECT_)throw Error('WRONG_PROJECT');
+}
+function _independentHttpHash_(s){
+ return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
+   .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+}
+function _independentHttpLock_(fn){
+ const lock=LockService.getScriptLock();
+ if(!lock.tryLock(5000))throw Error('BUSY');
+ try{return fn();}finally{lock.releaseLock();}
+}
+function _independentHttpConfig_(props){
+ const cfg=JSON.parse(props.getProperty(INDEPENDENT_HTTP_CONFIG_)||'null');
+ const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ if(!cfg||Object.keys(cfg).sort().join(',')!=='credentialSha,epoch,legacyCredentialSha'||
+    typeof cfg.epoch!=='string'||!/^http-trial-[A-Za-z0-9_-]{8,80}$/.test(cfg.epoch)||
+    !hex(cfg.credentialSha)||!hex(cfg.legacyCredentialSha)||cfg.credentialSha===cfg.legacyCredentialSha)
+   throw Error('CONFIG_UNVERIFIED');
+ return cfg;
+}
+function _independentHttpSource_(){
+ return {ledgerSha:_independentHttpHash_('http-trial-ledger'),navSha:_independentHttpHash_('http-trial-nav')};
+}
+function _independentHttpRow_(n){
+ return [INDEPENDENT_HTTP_DATE_,'SYNTHETIC','HTTP_TRIAL',1,10,10,n,n,n-10,0,'TRIAL',''];
+}
+function _independentB3Store_(p,cfg){
+ return _makeIndependentAppDataStore_(_independentB3Port_(p),cfg);
+}
+function initializeIndependentHttpAppDataTrial1210(){
+ _independentHttpProject_();
+ const p=PropertiesService.getScriptProperties();
+ return _independentHttpLock_(()=>{
+   const cfg=_independentHttpConfig_(p);
+   const rows=[_independentHttpRow_(11)],state={schema:1,epoch:cfg.epoch,generation:1,
+     digest:_independentHttpHash_(JSON.stringify(rows)),source:_independentHttpSource_(),rows,journal:[]};
+   const store=_independentB3Store_(p,cfg);
+   store.initialize(state);
+   return {initialized:true,generation:1,digest:state.digest};
+ });
+}
+function inspectIndependentHttpAppDataTrial1210(){
+ _independentHttpProject_();
+ const p=PropertiesService.getScriptProperties();
+ return _independentHttpLock_(()=>_independentB3Store_(p,_independentHttpConfig_(p)).inspect());
+}
+function cleanupIndependentHttpAppDataTrial1210(){
+ _independentHttpProject_();
+ const p=PropertiesService.getScriptProperties();
+ return _independentHttpLock_(()=>{
+   const result=_independentB3Store_(p,_independentHttpConfig_(p)).cleanup();
+   p.deleteProperty(INDEPENDENT_HTTP_CONFIG_);
+   if(p.getProperty(INDEPENDENT_HTTP_CONFIG_)!==null)throw Error('APPDATA_CLEANUP_UNVERIFIED');
+   return result;
+ });
+}
+function _independentHttpJson_(obj){
+ return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+function doGet(){return _independentHttpJson_({ok:false,error:'POST_REQUIRED'});}
+function doPost(e){
+ try{
+  _independentHttpProject_();
+  // No URL parameters, form fallback, legacy access_token, or arbitrary proxy.
+  if(!e||e.queryString||Object.keys(e.parameter||{}).length||Object.keys(e.parameters||{}).length||
+     !e.postData||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(e.postData.type||'')||
+     typeof e.postData.contents!=='string'||e.postData.contents.length>12000)throw Error('BAD_REQUEST');
+  const req=JSON.parse(e.postData.contents);
+  if(!req||typeof req!=='object'||Array.isArray(req))throw Error('BAD_REQUEST');
+  const keys=Object.keys(req).sort().join(',');
+  const readKeys='action,credential,epoch';
+  const saveKeys='action,batch,credential,epoch,eventId,expectedDigest,expectedGeneration,source';
+  if(!((req.action==='read'&&keys===readKeys)||(req.action==='save'&&keys===saveKeys)))
+    throw Error('BAD_REQUEST');
+  if(req.action==='save'){
+    // The trial must never accept real financial rows or arbitrary strings.
+    const b=req.batch;
+    if(typeof req.eventId!=='string'||!/^http-trial-[A-Za-z0-9_-]{1,60}$/.test(req.eventId)||
+       !Array.isArray(b)||b.length!==1||!b[0]||
+       Object.keys(b[0]).sort().join(',')!=='confirmed,date,rows'||
+       b[0].date!==INDEPENDENT_HTTP_DATE_||b[0].confirmed!==true||
+       !Array.isArray(b[0].rows)||b[0].rows.length!==1||
+       !Array.isArray(b[0].rows[0]))throw Error('BAD_REQUEST');
+    const n=b[0].rows[0][6];
+    if(!Number.isSafeInteger(n)||n<1||n>1000||
+       JSON.stringify(b[0].rows[0])!==JSON.stringify(_independentHttpRow_(n)))
+       throw Error('BAD_REQUEST');
+  }
+  const p=PropertiesService.getScriptProperties(),cfg=_independentHttpConfig_(p);
+  const store=_independentB3Store_(p,cfg);
+  const io={hash:_independentHttpHash_,lock:_independentHttpLock_,
+    readState:store.readState,readSource:_independentHttpSource_,publish:store.publish};
+  return _independentHttpJson_({ok:true,result:_makeIndependentSnapshotWriter_(io,cfg).dispatch(req)});
+ }catch(e){
+  // GAS ContentService does not expose application-defined HTTP status codes.
+  // Use a strict JSON envelope; never echo raw exceptions, tokens or request bodies.
+  const allowed=['WRONG_PROJECT','BUSY','BAD_REQUEST','CONFIG_UNVERIFIED','PRECOMMIT_DRIFT','TRIAL_CAPACITY','COMMIT_READBACK',
+    'INDEPENDENT_WRITER_AUTH_DENIED','INDEPENDENT_WRITER_EPOCH_MISMATCH','INDEPENDENT_WRITER_STATE_UNVERIFIED',
+    'INDEPENDENT_WRITER_STALE_HEAD','INDEPENDENT_WRITER_SOURCE_CHANGED','INDEPENDENT_WRITER_EVENT_REUSED',
+    'INDEPENDENT_WRITER_REQUEST','INDEPENDENT_WRITER_SOURCE_UNVERIFIED','INDEPENDENT_WRITER_BATCH',
+    'APPDATA_POINTER_MISSING','APPDATA_REFERENCE_UNVERIFIED','APPDATA_OBJECT_UNVERIFIED',
+    'APPDATA_PENDING_UNCERTAIN','APPDATA_PROVIDER_UNVERIFIED'];
+  const code=e&&allowed.includes(e.message)?e.message:e instanceof SyntaxError?'BAD_REQUEST':'TRIAL_UNVERIFIED';
+  return _independentHttpJson_({ok:false,error:code});
+ }
+}
