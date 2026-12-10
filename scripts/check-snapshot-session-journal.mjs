@@ -71,6 +71,32 @@ if(process.argv[2]==='claim'){
   assert.equal(await appDataStage.cas(aKey,a,appDataDone),true);
   assert.deepEqual(await (await open(root)).appDataStage.read(aKey),appDataDone);
   assert.equal(await appDataStage.cas(aKey,appDataDone,shape('WEB_CODE_WAIT_ACK')),false);
+  // Exercise the real persistent journal, not the in-memory stage test double.
+  const rejectSteps=['WEB_CODE','VERSION','EDITOR_CODE','DEPLOYMENT'];
+  for(const [i,step] of rejectSteps.entries()){
+    const key=String(i+2).repeat(64);
+    const entry=(phase,v,permit=aPermit)=>({key,phase,v,release:sourceSha,permit});
+    let old=null;
+    for(let j=0;j<=i;j++){
+      const pending=entry(rejectSteps[j]+'_WAIT_ACK',j<2?376:377);
+      assert.equal(await appDataStage.cas(key,old,pending),true);old=pending;
+    }
+    const denied=entry(step+'_REJECTED',old.v);
+    assert.equal(await appDataStage.cas(key,old,{...denied,v:old.v+1}),false);
+    assert.equal(await appDataStage.cas(key,old,{...denied,permit:rPermit}),false);
+    assert.equal(await appDataStage.cas(key,old,denied),true);
+    const reopened=(await open(root)).appDataStage;
+    assert.deepEqual(await reopened.read(key),denied);
+    const restore=entry('PARTIAL_EDITOR_RESTORE_WAIT_ACK',376,rPermit);
+    assert.equal(await reopened.cas(key,denied,{...restore,permit:aPermit}),false);
+    assert.equal(await reopened.cas(key,denied,{...restore,v:375}),false);
+    assert.equal(await reopened.cas(key,denied,restore),true);
+    assert.equal(await reopened.cas(key,restore,{...restore,phase:'PARTIAL_EDITOR_RESTORED',v:375}),false);
+    const restored=entry('PARTIAL_EDITOR_RESTORED',376,rPermit);
+    assert.equal(await reopened.cas(key,restore,restored),true);
+    assert.deepEqual(await (await open(root)).appDataStage.read(key),restored);
+    assert.equal(await reopened.cas(key,restored,entry('WEB_CODE_WAIT_ACK',376)),false);
+  }
   const marker={op,version:377,sourceSha},markerKey=binding+':STAGE';
   await statusMarker.put(markerKey,marker);
   assert.deepEqual(await (await open(root)).statusMarker.read(markerKey),marker);
