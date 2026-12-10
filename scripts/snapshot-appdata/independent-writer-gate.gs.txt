@@ -1,3 +1,20 @@
+function _verifyIndependentSnapshotRows_(rows){
+ const fail=c=>{throw Error('INDEPENDENT_WRITER_'+c);};
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+   !isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+  if(!Array.isArray(rows))fail('ROWS');
+  const seen=new Set();
+  for(const r of rows){
+   if(!Array.isArray(r)||r.length!==12||!day(r[0])||
+      typeof r[1]!=='string'||typeof r[2]!=='string'||
+      Array.from({length:7},(_,i)=>r[i+3]).some(n=>typeof n!=='number'||!Number.isFinite(n))||
+      typeof r[10]!=='string'||typeof r[11]!=='string')fail('ROWS');
+   const code=r[1].trim().toUpperCase()||r[2].trim(),key=JSON.stringify([r[0],code]);
+   if(!code||seen.has(key))fail('DUPLICATE_ROW');seen.add(key);
+  }
+  return rows;
+ }
+
 // Candidate independent writer contract, not installed by runtime-wire.mjs.
 // The source port must serialize source changes under the same authority as
 // pointer publication. The synthetic owner trial satisfies this locally;
@@ -27,19 +44,7 @@ function _makeIndependentSnapshotWriter_(io,cfg) {
   let n=0;for(let i=0;i<64;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);
   return n===0;
  }
- function verifyRows(rows){
-  if(!Array.isArray(rows))fail('ROWS');
-  const seen=new Set();
-  for(const r of rows){
-   if(!Array.isArray(r)||r.length!==12||!day(r[0])||
-      typeof r[1]!=='string'||typeof r[2]!=='string'||
-      r.slice(3,10).some(n=>typeof n!=='number'||!Number.isFinite(n))||
-      typeof r[10]!=='string'||typeof r[11]!=='string')fail('ROWS');
-   const code=r[1].trim().toUpperCase()||r[2].trim(),key=JSON.stringify([r[0],code]);
-   if(!code||seen.has(key))fail('DUPLICATE_ROW');seen.add(key);
-  }
-  return rows;
- }
+ const verifyRows=_verifyIndependentSnapshotRows_;
  if(!cfg||!id(cfg.epoch)||!hex(cfg.credentialSha)||!hex(cfg.legacyCredentialSha)||
     equalHex(cfg.credentialSha,cfg.legacyCredentialSha))fail('CREDENTIAL_SEPARATION');
  if(cfg.sourceMode!==undefined&&cfg.sourceMode!=='CONFIRMED_INPUT_V1')fail('SOURCE_MODE_MISMATCH');
