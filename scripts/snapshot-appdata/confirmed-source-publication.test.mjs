@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+const hash=s=>createHash('sha256').update(s).digest('hex'),clone=v=>JSON.parse(JSON.stringify(v));
+const ctx=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET');},get UrlFetchApp(){throw Error('LIVE_NETWORK');}});
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority','confirmed-financial-calculator','confirmed-source-publication']
+ .map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+const canonical=v=>ctx._confirmedInputCanonical_(v),manifest=v=>clone(ctx._confirmedInputManifest_(v,hash));
+const date='2026-12-10',prev='2026-12-09';
+const layouts=vm.runInContext('CONFIRMED_SOURCE_LAYOUT_',ctx);
+function fixture(){
+ const sheets={};
+ const rows={
+  ledger:[[prev,'buy','','Domestic',5930,10,100,'주식','','',''],[date,'sell','','Domestic',5930,2,110,'주식','','',''],[prev,'buy','','US stock','NVDA',2,7000,'주식','','','']],
+  nav:[],fundUnits:[],
+  closingPrices:[[date,5930,'Domestic',120,'','KRX'],[prev,'NVDA','US stock',6,'','NH_CLOSE']],
+  fx:[[prev,'USD',1400]],
+  referenceData:[[5930,'Domestic','주식','','KRW','KRX'],['NVDA','US stock','주식','','USD','US']]
+ };
+ for(const [n,spec] of Object.entries(layouts))sheets[spec.sheet]=[Array.from(spec.header),...rows[n]];
+ let reads=0,writes=0,locked=false,sourceFence=false,head=null,pending=null,objects=new Map(),seq=0;
+ const ss={getId:()=>'synthetic-sheet',getSheetByName(name){
+  assert.ok(sourceFence,'source capture must hold verified fence');
+  assert.notEqual(name,'설정');reads++;
+  const v=sheets[name];if(!v)return null;
+  return {getLastRow:()=>v.length,getLastColumn:()=>v[0].length,getRange:(r,c,n,w)=>({getValues:()=>clone(v.slice(r-1,r-1+n).map(x=>x.slice(c-1,c-1+w)))})};
+ }};
+ const port={hash,bytes:s=>Buffer.byteLength(s),lock(fn){assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
+  getHead:()=>clone(head),setHead:v=>{head=clone(v);},getPending:()=>clone(pending),setPending:v=>{pending=clone(v);},
+  createObject(name,text){const id='source_fixture_object_'+(++seq);objects.set(id,{name,text});return {id,name};},readObject:r=>objects.get(r.id)};
+ const epoch='source-fixture-epoch',cfg={epoch,maxObjectBytes:1000000};
+ const authority=ctx._makeConfirmedInputAuthority_(port,cfg);
+ const runtime={publishInputs(bundle,expected){assert.equal(sourceFence,true);writes++;return authority.publishInputs(bundle,expected);}};
+ const io={spreadsheetId:'synthetic-sheet',targetDate:date,hash,formatDate(){throw Error('unexpected date');},
+  withVerifiedReadFence(fn){sourceFence=true;try{return fn();}finally{sourceFence=false;}},
+  readVerifiedEvidence(data){return Object.fromEntries(Object.entries(data).map(([n,v])=>[n,{
+   schema:layouts[n].schema,revision:'rev-'+hash(canonical(v)).slice(0,16),origin:'synthetic-provider',asOf:date,confirmed:true,
+   marketDates:{KRX:n==='closingPrices'?date:null,US:n==='closingPrices'?prev:null,FX:n==='fx'?prev:null},contentSha:hash(canonical(v))
+  }]));}};
+ const capture=()=>io.withVerifiedReadFence(()=>ctx._captureConfirmedLegacySheets_(ss,io.spreadsheetId,io.formatDate));
+ const data=capture(),initial=ctx._prepareConfirmedSourcePublication_(data,io.readVerifiedEvidence(data),null,hash).bundle;
+ const m=manifest(initial),rowsSeed=clone(ctx._makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date,manifest:m.manifest,inputs:data,calculationVersion:initial.calculationVersion})).rows;
+ authority.initialize(initial,{schema:1,epoch,generation:1,digest:hash(JSON.stringify(rowsSeed)),source:m.source,rows:rowsSeed,journal:[]});
+ const publish=(prior=initial)=>ctx._publishConfirmedLegacyInputs_(runtime,ss,prior,io);
+ return {sheets,ss,io,initial,authority,capture,publish,count:()=>seq,writes:()=>writes,reads:()=>reads,head:()=>clone(head)};
+}
+test('read-only actual source layout normalization and verified no-op preserve generation',()=>{
+ const f=fixture(),d=f.capture();assert.equal(d.ledger[0][4],'005930');assert.equal(d.referenceData.codeRows[0][0],'005930');
+ assert.deepEqual(clone(d.referenceData.settings),{});
+ const first=f.head();assert.equal(f.publish().outcome,'UNCHANGED');assert.deepEqual(f.head(),first);assert.equal(f.count(),2);
+});
+test('confirmed FX change publishes one input generation, preserving previous snapshot and rejecting stale publication',()=>{
+ const f=fixture(),initial=f.head();f.sheets['환율이력'][1][2]=1500;
+ const result=f.publish();assert.equal(result.outcome,'PERSISTED');assert.equal(result.source.sourceGeneration,2);assert.equal(f.count(),3);
+ assert.deepEqual(f.head().snapshot,initial.snapshot);
+ f.sheets['환율이력'][1][2]=1600;assert.throws(()=>f.publish(),/STALE_INPUT/);assert.equal(f.count(),3);
+});
+test('mismatched evidence, wrong header, source drift and missing FX are stopped before publishing',()=>{
+ for(const type of ['hash','header','drift','fx']){
+  const f=fixture(),before=f.head(),original=f.io.readVerifiedEvidence;
+  let expected;
+  if(type==='hash'){f.io.readVerifiedEvidence=d=>{const e=original(d);e.fx.contentSha='0'.repeat(64);return e;};expected=/EVIDENCE_MISMATCH/;}
+  if(type==='header'){f.sheets['거래이력'][0][0]='wrong';expected=/HEADER/;}
+  if(type==='drift'){f.io.readVerifiedEvidence=d=>{const e=original(d);f.sheets['환율이력'][1][2]=1500;return e;};expected=/SOURCE_DRIFT/;}
+  if(type==='fx'){f.sheets['환율이력'].splice(1);expected=/확정 환율 없음/;}
+  assert.throws(()=>f.publish(),expected);assert.deepEqual(f.head(),before);assert.equal(f.count(),2);assert.equal(f.writes(),0);
+ }
+});
