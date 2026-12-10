@@ -1,2 +1,2 @@
 kind=portfolio-nav-fallback-v1
-armed=2026-12-09T20:26:25+09:00
+armed=2026-12-10T10:20:48+09:00
