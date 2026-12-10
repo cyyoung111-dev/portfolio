@@ -1,0 +1,21 @@
+# Independent snapshot isolation: owner-local synthetic probe
+
+The two historical UNKNOWN records remain unresolved. This candidate does not remove the existing terminal-execution requirements in the rollout or stage fence. The production runtime, release hash, workflows and settings are unchanged.
+
+The currently reviewed AppData runtime uses the existing script project's Drive access and authenticates web writes with its existing access_token (runtime-wire.gs.txt). Moving a snapshot file or publishing a version in the same context is not an independent security boundary. In particular, an old caller could use the new service as a writer if the old credential remains accepted. The current PC/mobile contract uses GSHEET_API_URL and gsheet_access_token; the existing connection generation is invalidated when either changes.
+
+## Stage A: direct provider boundary
+
+Use independent old and new app/runtime identities, with actual Drive appData authorization representative of their runtime. Obtain temporary credentials only in their approved private environment; never export production tokens to a chat, repository, workflow input, or log. A pair of different bearer strings alone is not evidence that the app or user differs. If the exact runtime credentials cannot be tested, report the actual access limitation; do not substitute unrelated OAuth clients.
+
+After separate approval for synthetic resource creation, the owner can invoke independent-isolation-probe.mjs with --synthetic-only in a private Node environment whose ISOLATION_OLD_RUNTIME_TOKEN and ISOLATION_NEW_RUNTIME_TOKEN are populated securely from those authorized contexts. It creates two random tiny JSON fixtures in the respective appDataFolder namespaces. It confirms both identities can read and write their own fixtures, attempts the old identity's GET and PATCH on the exact known new file, requires explicit access denial rather than quota or credential failure, re-reads the unchanged new bytes, then repeats the positive controls. The only deletion targets are the two new IDs returned by the create requests. A timeout or uncertain creation is not retried; check the synthetic prefix privately if cleanup remains uncertain. No production object IDs are accepted, no ledger rows are read, no production trigger or deployment is changed. Output is redacted status/digests; passing proves only the directly tested provider access. Offline CI uses synthetic mock HTTP responses and is not provider evidence.
+
+## Stage B: additional requirements before any implementation can replace the production path
+
+- New writer endpoint must reject the legacy web credential, old generation, direct old runtime invocation and stale/replayed operations without changing the new snapshot digest. Require positive authorized writes and negative proxy tests; the current shared access_token is not the required independent credential. Do not allow a legacy fallback write.
+- Verify old and new authority over the shared ledger, NAV, settings and snapshot-related queue. A read-only source fingerprint checked before/after calculation can detect drift but cannot replace real serialization or exclusion at commit. Prefer an independently controlled single writer and version-bound reads; never claim atomicity merely from two reads.
+- Map all ten existing trigger handlers (runtime-wire.mjs), manual web save paths, history readers, fund reconciliation, trade rebuild, and recovery. Preserve confirmed dates/rows and source generation. Only one writer can be active, including any external authorized proxy.
+- PC and Android cold/warm read, trade save/rebuild, NAV and P&L history must identify the expected service and generation. Do not rotate live client credentials, repoint devices or activate triggers in this test.
+- Preserve the confirmed legacy financial/code preimages; rollback after any new save requires the durable change journal and reconciliation, not a simple route reset.
+
+Stage A is independent of the Google support case, but is not sufficient for deployment authorization. Stages B and production migration require separately reviewed implementation and owner-approved actual isolation verification. No provider test has been executed by this change.
