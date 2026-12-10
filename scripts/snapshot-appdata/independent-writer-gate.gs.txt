@@ -1,0 +1,104 @@
+// Candidate independent writer contract, not installed by runtime-wire.mjs.
+// The source port must serialize source changes under the same authority as
+// pointer publication. The synthetic owner trial satisfies this locally;
+// shared legacy Sheets writers have NOT yet been proven excluded.
+function _makeIndependentSnapshotWriter_(io,cfg) {
+ const fail=c=>{throw Error('INDEPENDENT_WRITER_'+c);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+   !isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const clone=x=>JSON.parse(JSON.stringify(x));
+ const hash=x=>io.hash(JSON.stringify(x));
+ function source(x){
+  if(!x||!hex(x.ledgerSha)||!hex(x.navSha))fail('SOURCE_UNVERIFIED');
+  return {ledgerSha:x.ledgerSha,navSha:x.navSha};
+ }
+ function equalHex(a,b){
+  if(!hex(a)||!hex(b))return false;
+  let n=0;for(let i=0;i<64;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);
+  return n===0;
+ }
+ function verifyRows(rows){
+  if(!Array.isArray(rows))fail('ROWS');
+  const seen=new Set();
+  for(const r of rows){
+   if(!Array.isArray(r)||r.length!==12||!day(r[0])||
+      typeof r[1]!=='string'||typeof r[2]!=='string'||
+      r.slice(3,10).some(n=>typeof n!=='number'||!Number.isFinite(n))||
+      typeof r[10]!=='string'||typeof r[11]!=='string')fail('ROWS');
+   const code=r[1].trim().toUpperCase()||r[2].trim(),key=JSON.stringify([r[0],code]);
+   if(!code||seen.has(key))fail('DUPLICATE_ROW');seen.add(key);
+  }
+  return rows;
+ }
+ if(!cfg||!id(cfg.epoch)||!hex(cfg.credentialSha)||!hex(cfg.legacyCredentialSha)||
+    equalHex(cfg.credentialSha,cfg.legacyCredentialSha))fail('CREDENTIAL_SEPARATION');
+ function authorized(req){
+  if(!req||typeof req.credential!=='string'||req.credential.length<32||
+    req.credential.length>256||!equalHex(io.hash(req.credential),cfg.credentialSha))
+   fail('AUTH_DENIED');
+  if(req.epoch!==cfg.epoch)fail('EPOCH_MISMATCH');
+ }
+ function checkedState(){
+  const s=io.readState();
+  if(!s||s.schema!==1||s.epoch!==cfg.epoch||!Number.isSafeInteger(s.generation)||s.generation<1||
+    !Array.isArray(s.journal)||s.journal.length!==s.generation-1||
+    !hex(s.digest)||hash(verifyRows(s.rows))!==s.digest)fail('STATE_UNVERIFIED');
+  source(s.source);
+  if(new Set(s.journal.map(r=>r.eventId)).size!==s.journal.length)fail('JOURNAL_UNVERIFIED');
+  return s;
+ }
+ function canonicalBatch(batch){
+  if(!Array.isArray(batch)||!batch.length)fail('BATCH');
+  const dates=new Set();
+  const result=batch.map(b=>{
+   if(!b||!day(b.date)||dates.has(b.date)||b.confirmed!==true||
+      !verifyRows(b.rows).every(r=>r[0]===b.date)||
+      (!b.rows.length&&b.confirmedEmpty!==true))fail('BATCH');
+   dates.add(b.date);return {date:b.date,rows:b.rows};
+  }).sort((a,b)=>a.date.localeCompare(b.date));
+  return result;
+ }
+ return Object.freeze({
+  // Authentication precedes all store access; only the independent credential
+  // is accepted. There is deliberately no legacy fallback or arbitrary proxy.
+  dispatch(req){
+   authorized(req);
+   if(req.action!=='read'&&req.action!=='save')fail('ACTION');
+   return io.lock(()=>{
+    const current=checkedState(), observed=source(io.readSource());
+    if(req.action==='read')return {epoch:cfg.epoch,generation:current.generation,
+      digest:current.digest,source:observed,rows:clone(current.rows)};
+    if(!id(req.eventId)||!Number.isSafeInteger(req.expectedGeneration)||!hex(req.expectedDigest))fail('REQUEST');
+    const input=source(req.source), batch=canonicalBatch(req.batch);
+    const payloadSha=hash([cfg.epoch,req.eventId,req.expectedGeneration,req.expectedDigest,input,batch]);
+    const old=current.journal.find(r=>r.eventId===req.eventId);
+    if(old){
+     if(old.payloadSha!==payloadSha)fail('EVENT_REUSED');
+     return clone(old);
+    }
+    if(current.generation!==req.expectedGeneration||current.digest!==req.expectedDigest)fail('STALE_HEAD');
+    if(!same(observed,input))fail('SOURCE_CHANGED');
+    const dates=new Set(batch.map(x=>x.date));
+    const rows=current.rows.filter(r=>!dates.has(r[0])).concat(...batch.map(b=>b.rows))
+      .sort((a,b)=>a[0].localeCompare(b[0]));
+    const digest=hash(verifyRows(rows)), generation=current.generation+1;
+    if(!Number.isSafeInteger(generation))fail('GENERATION_OVERFLOW');
+    const receipt={eventId:req.eventId,payloadSha,generation,source:input,
+      dates:[...dates],beforeDigest:current.digest,afterDigest:digest,
+      outcome:digest===current.digest?'UNCHANGED':'PERSISTED'};
+    const next={schema:1,epoch:cfg.epoch,generation,digest,source:input,rows,
+      journal:current.journal.concat(receipt)};
+    if(!same(source(io.readSource()),input))fail('SOURCE_CHANGED');
+    // State and receipt are published by ONE pointer commit, never separate
+    // financial and journal writes. A failed response is resolved by reading
+    // the persisted event, not repeating a successful mutation.
+    io.publish(current,next,input);
+    if(!same(checkedState(),next))fail('COMMIT_READBACK');
+    return clone(receipt);
+   });
+  }
+ });
+}
