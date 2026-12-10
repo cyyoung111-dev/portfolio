@@ -14,18 +14,18 @@ vm.runInContext(load('independent-writer-gate')+'\n'+generated,ctx);
 const calculate=ctx._makeConfirmedFinancialCalculator_();
 function fixture(){
  const inputs={
-  ledger:[[prev,'buy','','Domestic','005930',10,100,'주식','',0,''],[date,'sell','','Domestic','005930',2,110,'주식','',0,''],
-   [prev,'buy','','US stock','NVDA',2,7000,'주식','',0,''],[prev,'buy','','Fund','F00001',1,1000,'펀드','',0,'']],
+  ledger:[[prev,'buy','','Domestic','005930',10,100,'주식','',0,'','','','fixture-trade-1'],[date,'sell','','Domestic','005930',2,110,'주식','',0,'','','','fixture-trade-2'],
+   [prev,'buy','','US stock','NVDA',2,7000,'주식','',0,'','','','fixture-trade-3'],[prev,'buy','','Fund','F00001',1,1000,'펀드','',0,'','','','fixture-trade-4']],
   nav:[[prev,'F00001','Fund',1200,prev,1000,1200,'','HANWHA_2045_CRPE']],
   fundUnits:[['F00001','Fund','HANWHA_2045_CRPE',prev,1000,'']],
   closingPrices:[[date,'005930','Domestic',120,'','KRX'],[prev,'NVDA','US stock',6,'','NH_CLOSE'],[later,'NVDA','US stock',90,'','NH_CLOSE']],
-  fx:[[prev,'USD',1400],[later,'USD',3000]],
+  fx:[[prev,'USD',1400,'synthetic-official-fx','MAR'],[later,'USD',3000,'synthetic-official-fx','MAR']],
   referenceData:{codeRows:[['005930','Domestic','주식','','KRW','KRX'],['NVDA','US stock','주식','','USD','US'],['F00001','Fund','펀드','','KRW','KRX']],settings:{}}
  };
- const schema={ledger:'trade-rows-v1',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
-  closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v1',referenceData:'code-settings-v1'};
+ const schema={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
+  closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
  const components=Object.fromEntries(Object.entries(schema).map(([n,s])=>[n,{schema:s,asOf:later,confirmed:true}]));
- return {date,kind:'DAILY_CLOSE',calculationVersion:'gas-history-source-954fd4ae',manifest:{components},inputs};
+ return {date,kind:'DAILY_CLOSE',calculationVersion:'gas-history-source-954fd4ae-r2',manifest:{components},inputs};
 }
 const run=f=>clone(calculate(f)).rows;
 const byCode=rows=>Object.fromEntries(rows.map(r=>[r[1],r]));
@@ -48,7 +48,7 @@ test('existing history policy: verified auto outranks manual, future dates exclu
  const f=fixture();
  f.inputs.closingPrices.push([date,'005930','Domestic',500,date+' 10:00:00','MANUAL']);
  assert.equal(byCode(run(f))['005930'][7],960);
- f.inputs.ledger.push([date,'split','','US stock','NVDA',0,0,'주식','',2,'']);
+ f.inputs.ledger.push([date,'split','','US stock','NVDA','','','주식','',2,'','','','fixture-trade-split']);
  assert.throws(()=>run(f),/주식분할 이후 종가 미확정/);
  f.inputs.closingPrices.push([date,'NVDA','US stock',3,'','NH_CLOSE']);
  assert.equal(byCode(run(f)).NVDA[7],16800);
@@ -65,7 +65,7 @@ test('NAV conflict, missing FX, provisional price, zero units and empty position
 test('schema, provenance, reference and conflicting FX fail before calculation',()=>{
  let f=fixture();f.manifest.components.ledger.confirmed=false;assert.throws(()=>run(f),/INPUT_SCHEMA_OR_ASOF/);
  f=fixture();f.inputs.referenceData.codeRows[1][4]='';assert.throws(()=>run(f),/ROW_INVALID/);
- f=fixture();f.inputs.fx.push([prev,'USD',1401]);assert.throws(()=>run(f),/FX_CONFLICT/);
+ f=fixture();f.inputs.fx.push([prev,'USD',1401,'synthetic-official-fx','MAR']);assert.throws(()=>run(f),/FX_CONFLICT/);
  f=fixture();f.calculationVersion='unreviewed';assert.throws(()=>run(f),/VERSION_OR_DATE/);
 });
 
@@ -146,4 +146,18 @@ test('watchdog and edit notifications never become snapshot saves; handler requi
  assert.throws(()=>r.runForDevice({...auth,date}),/DEVICE_CHECKPOINT_REQUIRED/);
  assert.throws(()=>r.readForDevice({...auth,credential:'old-synthetic-credential-'.repeat(3)}),/AUTH_DENIED/);
  assert.equal(f.count(),2);
+});
+
+test('actual legacy blank domestic and fund currency is compatible; foreign ambiguity and duplicate trade IDs fail',()=>{
+ const f=fixture();f.inputs.referenceData.codeRows[0][4]='';f.inputs.referenceData.codeRows[0][5]='KR';
+ f.inputs.referenceData.codeRows[2][4]='';f.inputs.referenceData.codeRows[2][5]='OTHER';
+ const r=byCode(run(f));assert.equal(r['005930'][7],960);assert.equal(r.F00001[7],1200);assert.equal(r.NVDA[7],16800);
+ f.inputs.referenceData.codeRows[1][4]='';assert.throws(()=>run(f),/ROW_INVALID/);
+ f.inputs.referenceData.codeRows[1][4]='USD';
+ f.inputs.ledger[1][13]=f.inputs.ledger[0][13];assert.throws(()=>run(f),/TRADE_ID_CONFLICT/);
+});
+test('FX source/method and full ledger metadata are mandatory for revised input schema',()=>{
+ const f=fixture();f.inputs.fx[0][3]='';assert.throws(()=>run(f),/ROW_INVALID/);
+ f.inputs.fx[0][3]='synthetic-official-fx';f.inputs.fx[0][4]='';assert.throws(()=>run(f),/ROW_INVALID/);
+ f.inputs.fx[0][4]='MAR';f.inputs.ledger[0][13]='';assert.throws(()=>run(f),/ROW_INVALID/);
 });
