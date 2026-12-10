@@ -107,10 +107,28 @@ function _pinAppDataSnapshotRecoveryPredecessor_(expected){
  return ctx.backend.pinActive(expected);
 }
 
-function _snapshotOperationalStorageStatus_(){
+function _snapshotOperationalStorageStatus_(observedGate){
  const ctx=_snapshotRuntime_();
- if(ctx.legacy)return {mode:'LEGACY',phase:'LEGACY_OPEN'};
- const x=ctx.backend.status();
- return {mode:'APP_DATA',phase:x.firstScheduledSave?'SCHEDULED_RECEIPT_AVAILABLE':'FIRST_SCHEDULED_SAVE_PENDING',
-   generation:x.generation};
+ const props=PropertiesService.getScriptProperties();
+ const authenticated=(props.getProperty('access_token')||'').trim()!=='';
+ let gate=observedGate==='OPEN'||observedGate==='DRAINING'?observedGate:'UNKNOWN';
+ try {
+   if(gate==='UNKNOWN'){
+   const mode=_issue507GateRead_(props).mode;
+   if(mode==='OPEN'||mode==='DRAINING')gate=mode;
+   }
+ } catch (_) {}
+ const phase=gate==='DRAINING'?'SAVES_PAUSED':gate==='UNKNOWN'?'SAVING_STATE_UNVERIFIED':null;
+ const out=ctx.legacy
+   ?{mode:'LEGACY',phase:phase||'LEGACY_OPEN'}
+   :{mode:'APP_DATA',phase:phase||'FIRST_SCHEDULED_SAVE_PENDING'};
+ if(!ctx.legacy){
+   const status=ctx.backend.status();
+   out.generation=status.generation;
+   if(!phase&&status.firstScheduledSave)out.phase='SCHEDULED_RECEIPT_AVAILABLE';
+ }
+ // On the existing authenticated status route, identify code which actually ran.
+ // Never expose this proof from the legacy route when access_token is unset.
+ if(authenticated)out.executedSource=SNAPSHOT_BINDING_RELEASE_;
+ return out;
 }

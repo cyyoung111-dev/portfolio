@@ -25,6 +25,7 @@ function fixture(mode){
   Utilities:{getUuid:()=>String(++tick), DigestAlgorithm:{},Charset:{},computeDigest:(_alg,s)=>Array.from(Buffer.from(hash(s),'hex')),newBlob:s=>s},
   LockService:{getScriptLock:()=>({hasLock:()=>false,tryLock:()=>true,releaseLock(){}})},
   ScriptApp:{getProjectTriggers:()=>source.map(r=>({getUniqueId:()=>r.uid,getHandlerFunction:()=>r.handler,getEventType:()=>r.eventType,getTriggerSourceId:()=>r.source}))},
+  _issue507GateRead_:()=>JSON.parse(props.writerGate||'null'),
   _isAuthorizedRequest:p=>!props.access_token||p.accessToken===props.access_token,ss
  };
  const ctx=vm.createContext(api);
@@ -36,6 +37,7 @@ test('exact deployed base composes a pinned package with ten existing triggers a
  const {source,release}=buildRuntimeWire();
  assert.equal(hash(source.replace(release,'@SNAPSHOT_WIRED_RELEASE@')),release);
  for(const handler of triggerHandlers)assert.ok(source.includes('_enterBoundSnapshotTrigger_("'+handler+'",e);'));
+ assert.ok(source.includes("_snapshotOperationalStorageStatus_(s.mode)"));
  assert.equal((source.match(/if \(!_authorizeBoundSnapshotWeb_\(params\)\)/g)||[]).length,2);
 });
 test('dormant package preserves legacy behavior without scope or registry access',()=>{
@@ -72,4 +74,21 @@ test('foreign trigger is rejected, verified normal CLOCK records a separate rece
  assert.equal(f.run('_openAppDataSnapshotWriterForExecution_().persist('+batch+').trigger'),'TIME_DRIVEN_NORMAL_WRITER');
  assert.equal(JSON.parse(f.props.PRIVATE_SNAPSHOT_STORAGE_V1).firstScheduledSave.generation,2);
  assert.equal(f.run('_readBoundSnapshotSheetForExecution_(ss,"handleGetHistory").getRange(2,7,1,1).getValues()[0][0]'),4);
+});
+
+test('dormant runtime proves its own source while showing the real save gate',()=>{
+ const f=fixture('LEGACY');
+ const status=()=>JSON.parse(f.run('JSON.stringify(_snapshotOperationalStorageStatus_())'));
+ assert.deepEqual(status(),{mode:'LEGACY',phase:'SAVING_STATE_UNVERIFIED',executedSource:release});
+ f.props.writerGate='{"mode":"DRAINING"}';
+ assert.deepEqual(status(),{mode:'LEGACY',phase:'SAVES_PAUSED',executedSource:release});
+ delete f.props.access_token;
+ f.props.writerGate='{"mode":"OPEN"}';
+ assert.deepEqual(status(),{mode:'LEGACY',phase:'LEGACY_OPEN'});
+});
+test('paused saves take precedence over an old scheduled receipt',()=>{
+ const f=fixture('APP_DATA');
+ f.props.writerGate='{"mode":"DRAINING"}';
+ const status=JSON.parse(f.run('JSON.stringify(_snapshotOperationalStorageStatus_())'));
+ assert.deepEqual(status,{mode:'APP_DATA',phase:'SAVES_PAUSED',generation:1,executedSource:release});
 });

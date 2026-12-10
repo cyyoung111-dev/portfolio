@@ -41,6 +41,9 @@ export function buildRuntimeWire(){
    '  _requireLegacySnapshotMaintenance_("_appendFundImportSnapshotRows");\n  rows = _dedupeSnapshotRows(rows || []);');
  protect('_getAutomationStatusData',"    gasVersion: '9.319',",
    "    gasVersion: '9.319',\n    snapshotStorage: _snapshotOperationalStorageStatus_(),");
+ protect('_issue507GateStatusRequest_',
+   'return jsonOk({gasVersion:ISSUE507_GATE_API_VERSION,writerGate:{mode:s.mode,',
+   "return jsonOk({gasVersion:ISSUE507_GATE_API_VERSION,snapshotStorage: (props.getProperty('access_token')||'').trim() ? _snapshotOperationalStorageStatus_(s.mode) : null,writerGate:{mode:s.mode,");
  const files=['./adapter.gs.txt','./execution-provider.gs.txt','./trigger-binding.gs.txt','./runtime-wire.gs.txt','./cutover-driver.gs.txt'];
  source+='\n'+files.map(read).join('\n');
  const needle='@SNAPSHOT_WIRED_RELEASE@';

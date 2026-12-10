@@ -686,6 +686,13 @@ async function loadAutomationStatusFromGsheet() {
     const closeTrigger = a.trigger?.hasDuplicateCloseTriggers
       ? `중복 ${Number(a.trigger?.closeCount || 0)}개`
       : (a.trigger?.hasClose ? '정상' : '없음');
+    const snapshotStorageLabel = {
+      LEGACY_OPEN: '기존 저장 경로',
+      SAVES_PAUSED: '스냅샷 정정 중 · 저장 일시 중지',
+      SAVING_STATE_UNVERIFIED: '저장 상태 확인 중',
+      FIRST_SCHEDULED_SAVE_PENDING: '전용 저장소 사용 중 · 첫 자동 저장 미확인',
+      SCHEDULED_RECEIPT_AVAILABLE: '전용 저장소 사용 중 · 자동 저장 기록 있음'
+    }[a.snapshotStorage?.phase];
     const priceState = a.krxPublication?.waiting ? 'KRX 공시 대기' : incomplete ? '이번 실행 미확정' : (close.priceOk === true ? '성공' : (close.priceOk === false ? '실패' : '미실행'));
     const fundState = incomplete ? '이번 실행 미확정' : (close.fundOk === true ? '성공' : (close.fundOk === false ? '실패' : '미실행'));
     const errorText = a.portfolioCloseLastError || a.fundLastError || (Array.isArray(close.errors) && close.errors.length ? close.errors.join(' | ') : '');
@@ -712,6 +719,7 @@ async function loadAutomationStatusFromGsheet() {
         <div><span class="gsheet-metric-label">펀드</span><br><b>${fundState}${incomplete ? '' : (close.fundLastDate ? ' · ' + _escapeHtml(close.fundLastDate) : (a.fundLastDate ? ' · ' + _escapeHtml(a.fundLastDate) : ''))}</b></div>
         <div><span class="gsheet-metric-label">펀드 실행 진단</span><br><b style="color:${fundTimedOut ? 'var(--amber)' : 'var(--muted)'}">${fundAttemptWarning || _escapeHtml(fundAttempt.state || '최근 시도 없음')}</b></div>
         <div><span class="gsheet-metric-label">Snapshot 최근일</span><br><b>${_escapeHtml(a.snapshotLastDate || '-')}</b></div>
+        ${snapshotStorageLabel ? `<div><span class="gsheet-metric-label">스냅샷 저장 경로</span><br><b>${_escapeHtml(snapshotStorageLabel)}</b></div>` : ''}
         <div><span class="gsheet-metric-label">전체 가격이력 최근일 (NAV 포함)</span><br><b>${_escapeHtml(a.priceHistoryLastDate || '-')}</b></div>
         <div><span class="gsheet-metric-label">공식 KRX 종가 최근일</span><br><b>${_escapeHtml(a.officialKrxPriceHistoryLastDate || '확인되지 않음')}</b></div>
         <div><span class="gsheet-metric-label">조회 시각</span><br><b>${_escapeHtml(a.checkedAt || '-')}</b></div>
