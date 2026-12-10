@@ -4,11 +4,11 @@
 // be supplied by the installer; two identical scans alone cannot exclude all
 // legacy/external writers. Never accept evidence from a public/client request.
 const CONFIRMED_SOURCE_LAYOUT_=Object.freeze({
- ledger:{sheet:'거래이력',schema:'trade-rows-v1',header:['날짜','매수/매도','계좌','종목명','종목코드','수량','단가','자산유형','메모','비율','단주정산'],dates:[0],codes:[4],numbers:[5,6,9,10]},
+ ledger:{sheet:'거래이력',schema:'trade-rows-v2',header:['날짜','매수/매도','계좌','종목명','종목코드','수량','단가','자산유형','메모','비율','단주정산','외화단가','매입환율','거래ID'],dates:[0],codes:[4],numbers:[5,6,9,10,11,12]},
  nav:{sheet:'펀드기준가격',schema:'fund-nav-rows-v1',header:['일자','종목코드','종목명','기준가격(1000좌)','가격공시일','좌수','평가금액','조회일시','클래스'],dates:[0,4],times:[7],codes:[1],numbers:[3,5,6]},
  fundUnits:{sheet:'펀드좌수',schema:'fund-unit-rows-v1',header:['종목코드','종목명','클래스','적용시작일','좌수','등록일시'],dates:[3],times:[5],codes:[0],numbers:[4]},
  closingPrices:{sheet:'가격이력',schema:'price-history-rows-v1',header:['날짜','종목코드','종목명','가격','입력일시','가격소스'],dates:[0],times:[4],codes:[1],numbers:[3]},
- fx:{sheet:'환율이력',schema:'fx-history-rows-v1',header:['날짜','통화','환율'],dates:[0],codes:[],numbers:[2]},
+ fx:{sheet:'환율이력',schema:'fx-history-rows-v2',header:['날짜','통화','환율','출처','산출방식'],dates:[0],codes:[],numbers:[2]},
  referenceData:{sheet:'종목코드',schema:'code-settings-v1',header:['종목코드','종목명','유형','섹터','통화','시장'],dates:[],codes:[0],numbers:[]}
 });
 function _captureConfirmedLegacySheets_(ss,expectedSpreadsheetId,formatDate){
@@ -71,7 +71,7 @@ function _captureConfirmedLegacySheets_(ss,expectedSpreadsheetId,formatDate){
 function _prepareConfirmedSourcePublication_(data,evidence,priorBundle,hash){
  const fail=c=>{throw Error('CONFIRMED_SOURCE_'+c);};
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
- const version='gas-history-source-954fd4ae';
+ const version='gas-history-source-954fd4ae-r2';
  if(!data||!evidence||typeof hash!=='function')fail('EVIDENCE');
  const names=Object.keys(CONFIRMED_SOURCE_LAYOUT_);
  if(!same(Object.keys(data).sort(),names.slice().sort())||
