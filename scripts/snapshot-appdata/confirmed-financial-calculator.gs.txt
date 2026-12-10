@@ -1,0 +1,556 @@
+// Candidate: exact existing historical confirmed-price calculation functions,
+// isolated from SpreadsheetApp, UrlFetchApp and the legacy live dispatcher.
+// Extracted from src/gas/apps_script.gs blob 954fd4aeae767ddac0cb161d3a81003b5b699d1c.
+// Not an operating release or proof of parity with every existing write path.
+function _makeConfirmedFinancialCalculator_(){
+ const _issue507GateInside_=true;
+ const CONFIG=Object.freeze({SHEET_TRADES:'거래이력',SHEET_CODES:'종목코드',SHEET_PH:'가격이력',SHEET_SNAPSHOT:'스냅샷',TIMEZONE:'Asia/Seoul'});
+ const FUND_NAV_SHEET='펀드기준가격',FUND_UNITS_SHEET='펀드좌수';
+ const Logger={log(){}};
+ const Utilities={formatDate(){throw Error('CONFIRMED_CALC_CANONICAL_DATE_REQUIRED');}};
+var FUND_PROVIDERS = {
+  HANWHA_2045_CRPE: { id: '008942', classCode: 'C-RPe', name: '한화 LIFEPLUS 적격 TDF 2045 C-RPe', source: 'HANWHA' },
+  KB_VALUE_ST: { id: 'AQ018', standardCode: 'KR5223AQ0185', classCode: 'AQ018', name: 'KB 밸류포커스 소득공제 S-T', source: 'FUNETF' },
+  FIDELITY_BIG4_S: { id: 'AP399', standardCode: 'KR5235AP3996', classCode: 'AP399', fundCode: '69083', name: '피델리티 월드Big4 S', source: null }
+};
+var PRICE_HISTORY_UNVERIFIED_SOURCES = /REALTIME|INDICATIVE|DAILY_CANDLE|UNVERIFIED_CLOSE/i;
+function _cleanCode(raw) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_cleanCode', _cleanCode, this, arguments);
+  var s = (raw || '').toString().trim().toUpperCase();
+  if (!s) return '';
+
+  // 숫자 국내 코드는 6자리 0패딩을 유지합니다.
+  if (/^\d+$/.test(s)) {
+    while (s.length < 6) s = '0' + s;
+    return s;
+  }
+
+  // 영숫자 혼합 코드와 유효한 해외 ticker 구분자(. / -)를 보존합니다.
+  // 구분자를 제거해 BRK.B와 BRK-B를 같은 내부 키로 합치지 않습니다.
+  if (/^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$/.test(s) && s.length <= 30 && /[A-Z]/.test(s)) return s;
+  return '';
+}
+
+function _normalizeDate(raw) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_normalizeDate', _normalizeDate, this, arguments);
+  if (!raw) return '';
+  if (raw instanceof Date) return Utilities.formatDate(raw, CONFIG.TIMEZONE, 'yyyy-MM-dd');
+  var s = raw.toString().trim();
+  // 이미 YYYY-MM-DD 형식
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  // 'Fri Dec 26 2025 ...' 형식 → new Date() 파싱
+  try {
+    var d = new Date(s);
+    if (!isNaN(d.getTime())) return Utilities.formatDate(d, CONFIG.TIMEZONE, 'yyyy-MM-dd');
+  } catch(e) { Logger.log('UI 알림 실패: ' + e.message); }
+  return s.slice(0, 10); // 최후 fallback
+}
+
+function _normalizeDatetime(raw) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_normalizeDatetime', _normalizeDatetime, this, arguments);
+  if (!raw) return '';
+  if (raw instanceof Date) return Utilities.formatDate(raw, CONFIG.TIMEZONE, 'yyyy-MM-dd HH:mm:ss');
+  var s = raw.toString().trim();
+  // 이미 yyyy-MM-dd HH:mm:ss 형식
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)) return s;
+  // 'Thu Apr 02 2026 04:31:48 GMT+0900 ...' 형식 등 → new Date() 파싱
+  try {
+    var d = new Date(s);
+    if (!isNaN(d.getTime())) return Utilities.formatDate(d, CONFIG.TIMEZONE, 'yyyy-MM-dd HH:mm:ss');
+  } catch(e) {}
+  return s; // 최후 fallback — 원본 반환
+}
+
+function _isFundCode(code) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_isFundCode', _isFundCode, this, arguments);
+  return /^F\d{5}$/.test(String(code || '').trim().toUpperCase());
+}
+
+function _fundDate(value) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_fundDate', _fundDate, this, arguments);
+  var date = String(value || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('날짜는 YYYY-MM-DD 형식이어야 합니다.');
+  var parsed = new Date(date + 'T00:00:00Z');
+  if (!isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) throw new Error('유효하지 않은 날짜');
+  return date;
+}
+
+function getCodeItems(ss, throwOnError) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('getCodeItems', getCodeItems, this, arguments);
+  try {
+    var cs = ss.getSheetByName(CONFIG.SHEET_CODES);
+    if (!cs || cs.getLastRow() < 2) return [];
+    var numCols = Math.max(cs.getLastColumn(), 6);
+    return cs.getRange(2, 1, cs.getLastRow() - 1, numCols).getValues()
+      .map(function(row) {
+        return {
+          code: _cleanCode(row[0]),
+          name: (row[1]||'').toString().trim(),
+          type: (row[2]||'주식').toString().trim(),
+          // 빈 구버전 섹터를 '기타'로 강제하면 Settings의 정상 섹터를 덮을 수 있으므로 원문 유지
+          sector: (row[3]||'').toString().trim(),
+          currency: (row[4]||'KRW').toString().trim().toUpperCase() || 'KRW',
+          market: (row[5]||'').toString().trim().toUpperCase(),
+        };
+      })
+      .filter(function(item){ return item.code && item.code !== '000000'; });
+  } catch(err) {
+    Logger.log('❌ getCodeItems 실패: ' + err.message);
+    if (throwOnError) throw err;
+    return [];
+  }
+}
+
+function _readFundUnits(ss) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_readFundUnits', _readFundUnits, this, arguments);
+  var sh = ss.getSheetByName(FUND_UNITS_SHEET);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 6).getValues().map(function(row) {
+    var entry = { code: String(row[0]), name: String(row[1]), provider: String(row[2]), startDate: _normalizeDate(row[3]), units: Number(row[4]) };
+    if (!entry.code || !Object.prototype.hasOwnProperty.call(FUND_PROVIDERS, entry.provider) || !isFinite(entry.units) || entry.units < 0 || entry.units > Number.MAX_SAFE_INTEGER) throw new Error('펀드좌수 설정 오류');
+    _fundDate(entry.startDate);
+    return entry;
+  });
+}
+
+function _applyHoldingTrade(map, row, nameToCode, maxDate) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_applyHoldingTrade', _applyHoldingTrade, this, arguments);
+  var rawDate = row[0];
+  var date = (rawDate instanceof Date)
+    ? Utilities.formatDate(rawDate, CONFIG.TIMEZONE, 'yyyy-MM-dd')
+    : (rawDate || '').toString().trim().slice(0, 10);
+  var tradeType = (row[1] || '').toString().trim();
+  var name = (row[3] || '').toString().trim();
+  var rawCode = (row[4] || '').toString().trim() || ((nameToCode || {})[name] || '');
+  var code = _cleanCode(rawCode) || rawCode;
+  var qty = parseFloat(row[5]) || 0;
+  var price = parseFloat(row[6]) || 0;
+  var assetType = (row[7] || '주식').toString().trim();
+  if (!date || !name || !tradeType || (maxDate && date > maxDate)) return;
+
+  // 전체 보유·기간 진단·소급채우기·펀드 Snapshot은 이 동일 reducer를 사용합니다.
+  // 회사명 변경 전 매수 + 변경 후 전량매도를 코드로 합산해 유령 보유분을 차단합니다.
+  // 코드가 없는 거래만 기존 종목명 기준으로 취급합니다.
+  var identity = code || name;
+  var holding = map[identity];
+  if (!holding) {
+    holding = map[identity] = { name:name, code:code, qty:0, totalCost:0, assetType:assetType };
+  }
+  if (!holding.code && code) holding.code = code;
+  // 표시명은 사용 가능한 마지막 거래 종목명을 유지하되 수량 집계 기준과 분리합니다.
+  if (name) holding.name = name;
+
+  if (tradeType === 'buy') {
+    holding.qty += qty;
+    holding.totalCost += qty * price;
+  } else if (tradeType === 'sell') {
+    var avgCost = holding.qty > 0 ? holding.totalCost / holding.qty : 0;
+    var sellQty = Math.min(qty, holding.qty);
+    holding.qty -= sellQty;
+    holding.totalCost -= sellQty * avgCost;
+    if (holding.qty < 0.0001) { holding.qty = 0; holding.totalCost = 0; }
+  } else if (tradeType === 'split' || tradeType === 'reverse_split') {
+    var ratio = parseFloat(row[9]) || 0;
+    if (ratio > 0 && holding.qty > 0) {
+      holding.qty = tradeType === 'split' ? holding.qty * ratio : holding.qty / ratio;
+    }
+  }
+}
+
+function _snapshotHoldingState(map) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_snapshotHoldingState', _snapshotHoldingState, this, arguments);
+  var result = {};
+  Object.keys(map).forEach(function(name) {
+    var h = map[name];
+    if (h.qty > 0.0001) {
+      result[name] = { name: h.name, code: h.code,
+        qty:     Math.round(h.qty * 10000) / 10000,
+        costAmt: Math.round(h.totalCost), assetType: h.assetType };
+    }
+  });
+  return result;
+}
+
+function _buildHoldingsByRequestedDate(tradeData, dates, nameToCode) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_buildHoldingsByRequestedDate', _buildHoldingsByRequestedDate, this, arguments);
+  var sortedTrades = (tradeData || []).map(function(row, index) {
+    return { row: row, index: index, date: _normalizeDate(row[0]) };
+  }).filter(function(item) { return !!item.date; }).sort(function(a, b) {
+    return a.date === b.date ? a.index - b.index : a.date.localeCompare(b.date);
+  });
+  var state = {}, output = {}, tradeIndex = 0;
+  (dates || []).slice().sort().forEach(function(date) {
+    while (tradeIndex < sortedTrades.length && sortedTrades[tradeIndex].date <= date) {
+      _applyHoldingTrade(state, sortedTrades[tradeIndex].row, nameToCode || {}, null);
+      tradeIndex++;
+    }
+    output[date] = _snapshotHoldingState(state);
+  });
+  return output;
+}
+
+function _fundUnitsAtDate(configs, code, date) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_fundUnitsAtDate', _fundUnitsAtDate, this, arguments);
+  var found = null;
+  configs.forEach(function(config) {
+    if (config.code === code && config.startDate <= date && (!found || config.startDate > found.startDate)) found = config;
+  });
+  return found;
+}
+
+function _applyFundUnitLifecycleToSnapshotHoldings(holdings, configs, date) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_applyFundUnitLifecycleToSnapshotHoldings', _applyFundUnitLifecycleToSnapshotHoldings, this, arguments);
+  Object.keys(holdings || {}).forEach(function(key) {
+    var holding = holdings[key];
+    var code = _cleanCode(holding && holding.code) || String(holding && holding.code || '').trim().toUpperCase();
+    if (!_isFundCode(code)) return;
+    var config = _fundUnitsAtDate(configs || [], code, date);
+    if (config && config.units === 0) { delete holdings[key]; return; }
+    if (holding) holding.qty = 1;
+  });
+  return holdings;
+}
+
+function _indexedLatest(series, date) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_indexedLatest', _indexedLatest, this, arguments);
+  var low = 0, high = series.length - 1, found = null;
+  while (low <= high) {
+    var mid = (low + high) >> 1;
+    if (series[mid].date <= date) { found = series[mid]; low = mid + 1; } else high = mid - 1;
+  }
+  return found;
+}
+
+function _indexedFundEvaluation(context, code, date) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_indexedFundEvaluation', _indexedFundEvaluation, this, arguments);
+  context.metrics.fundNavLookupCount++;
+  var active = _fundUnitsAtDate(context.fundConfigs || [], code, date);
+  if (!active || !(Number(active.units) > 0)) return null;
+  // 같은 공시일의 상충 NAV는 정렬상 마지막 값을 선택하지 않고 조회를 실패시킵니다.
+  // 두 행의 입력일이 모두 평가일까지 도달했고 해당 기관에 적용되는 충돌만 검사합니다.
+  (context.fundNavConflictsByCode[code] || []).forEach(function(conflict) {
+    if (conflict.sourceDate > date || conflict.detectedAt > date) return;
+    if ((conflict.providerA && conflict.providerA !== active.provider) ||
+        (conflict.providerB && conflict.providerB !== active.provider)) return;
+    throw new Error('펀드 확정 NAV 충돌: ' + code + ' ' + conflict.sourceDate);
+  });
+  var series = context.fundNavSeriesByCode[code] || [], best = null;
+  var low = 0, high = series.length - 1, index = -1;
+  while (low <= high) {
+    var mid = (low + high) >> 1;
+    if (series[mid].sourceDate <= date) { index = mid; low = mid + 1; } else high = mid - 1;
+  }
+  while (index >= 0) {
+    var candidate = series[index--];
+    if (candidate.valueDate > date || (candidate.provider && candidate.provider !== active.provider)) continue;
+    best = candidate; break;
+  }
+  if (!best) return null;
+  var evalAmt = Math.round(best.nav * Number(active.units) / 1000);
+  if (!Number.isSafeInteger(evalAmt) || evalAmt < 0) throw new Error('펀드 평가금액 계산 범위 초과: ' + code);
+  return { evalAmt: evalAmt, nav: best.nav, units: Number(active.units),
+    sourceDate: best.sourceDate, carried: best.sourceDate < date };
+}
+
+function _dedupeSnapshotRows(rows) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_dedupeSnapshotRows', _dedupeSnapshotRows, this, arguments);
+  var seen = {};
+  var out = [];
+  (rows || []).forEach(function(r) {
+    if (!Array.isArray(r)) return;
+    var date = _normalizeDate(r[0]);
+    if (!date) return;
+    var code = _cleanCode(r[1]) || (r[2] || '').toString().trim();
+    var key = date + '|' + code;
+    if (seen[key]) return;
+    seen[key] = true;
+    // ★ [버그수정] 12컬럼 유지 — 기존 slice(0,11)은 savedAt(12번째)을 잘라버려
+    //   writeSnapshotRows의 colSize=12와 불일치 발생
+    var row = r.slice(0, 12);
+    // 12번째 컬럼(savedAt)이 없는 구형 데이터는 빈 문자열로 채움
+    while (row.length < 12) row.push('');
+    row[0] = date;
+    out.push(row);
+  });
+  return out;
+}
+
+function _buildSnapshotRangeIndexes(readContext, dates, options) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_buildSnapshotRangeIndexes', _buildSnapshotRangeIndexes, this, arguments);
+  var started = Date.now(), values = readContext.valuesByName, metrics = readContext.metrics;
+  var context = { snapshotRowsByDate: {}, priceSeriesByCode: {}, positivePriceSeriesByCode: {}, priceExactByDateCode: {}, manualPriceSeriesByCode: {}, fundNavSeriesByCode: {}, fxSeriesByCurrency: {},
+    priceIntegrityByDate: {}, codeItems: getCodeItems(readContext.ss, true), fundConfigs: _readFundUnits(readContext.ss), metrics: metrics };
+  context.codeByCode = {}; context.nameToCode = {}; context.currencyByCode = {};
+  context.codeItems.forEach(function(item) {
+    var code = _cleanCode(item.code) || String(item.code || '').trim();
+    if (!code) return;
+    context.codeByCode[code] = item;
+    if (item.name) context.nameToCode[item.name] = code;
+    context.currencyByCode[code] = String(item.currency || 'KRW').toUpperCase();
+  });
+  // getCodeItems()는 빈 통화 셀을 KRW로 기본 설정합니다. 손익 원자료 조회에서는
+  // 누락된 해외 종목 통화가 KRW로 오인되지 않도록 시트 원본 통화 셀을 직접 확인합니다.
+  context.historyCurrencyByCode = {};
+  (values[CONFIG.SHEET_CODES] || []).slice(1).forEach(function(row) {
+    var code = _cleanCode(row[0]) || String(row[0] || '').trim();
+    if (!code) return;
+    var currency = String(row[4] || '').trim().toUpperCase();
+    var market = String(row[5] || '').trim().toUpperCase();
+    var foreignCode = /^[A-Z]{1,5}(\.[A-Z])?$/.test(code);
+    var foreignMarket = /(^|[^A-Z])(NASDAQ|NYSE|AMEX|US|JP|TSE|HK|HKEX|TOKYO|JAPAN|HONGKONG)([^A-Z]|$)/.test(market);
+    if (currency === 'KRW' && (foreignCode || foreignMarket)) return;
+    if (/^[A-Z]{3}$/.test(currency)) context.historyCurrencyByCode[code] = currency;
+    else if (!currency && /^[0-9][0-9A-Z]{5}$/.test(code)) context.historyCurrencyByCode[code] = 'KRW';
+  });
+  (values[CONFIG.SHEET_TRADES] || []).slice(1).forEach(function(row) {
+    var name = String(row[3] || '').trim(), code = _cleanCode(row[4]) || String(row[4] || '').trim();
+    if (name && code && !context.nameToCode[name]) context.nameToCode[name] = code;
+  });
+  // 평가일 사이의 split/reverse_split 이력은 종가 carry 허용 여부를 판단하는 원자료입니다.
+  context.historyCorporateActionDatesByCode = {};
+  (values[CONFIG.SHEET_TRADES] || []).slice(1).forEach(function(row) {
+    var action = String(row[1] || '').trim().toLowerCase();
+    if (action !== 'split' && action !== 'reverse_split') return;
+    var actionDate = _normalizeDate(row[0]), name = String(row[3] || '').trim();
+    var code = _cleanCode(row[4]) || String(row[4] || '').trim() || context.nameToCode[name];
+    if (!actionDate || !code) return;
+    (context.historyCorporateActionDatesByCode[code] ||
+      (context.historyCorporateActionDatesByCode[code] = [])).push(actionDate);
+  });
+  Object.keys(context.historyCorporateActionDatesByCode).forEach(function(code) {
+    context.historyCorporateActionDatesByCode[code].sort();
+  });
+  (values[CONFIG.SHEET_SNAPSHOT] || []).slice(1).forEach(function(row) {
+    var date = _normalizeDate(row[0]); if (!date) return;
+    var copy = row.slice(0, 12); while (copy.length < 12) copy.push('');
+    copy[0] = date; copy[1] = _cleanCode(copy[1]) || String(copy[1] || '').trim();
+    [3,4,5,6,7,8,9].forEach(function(index) { copy[index] = Number(copy[index]) || 0; });
+    (context.snapshotRowsByDate[date] || (context.snapshotRowsByDate[date] = [])).push(copy);
+  });
+  (values[CONFIG.SHEET_PH] || []).slice(1).forEach(function(row, index) {
+    var date = _normalizeDate(row[0]), code = _cleanCode(row[1]) || String(row[1] || '').trim(), price = Number(row[3]);
+    if (!date || !code) return;
+    (context.priceSeriesByCode[code] || (context.priceSeriesByCode[code] = [])).push({ date: date, code: code,
+      name: String(row[2] || ''), price: price, savedAt: _normalizeDatetime(row[4]), source: String(row[5] || ''), rowNumber: index + 2 });
+  });
+  Object.keys(context.priceSeriesByCode).forEach(function(code) { context.priceSeriesByCode[code].sort(function(a,b) {
+    return a.date === b.date ? a.rowNumber - b.rowNumber : a.date.localeCompare(b.date);
+  }); context.priceSeriesByCode[code].forEach(function(entry) {
+    if (!(entry.price > 0)) return;
+    var key = entry.date + '|' + code, existing = context.priceExactByDateCode[key];
+    if (!existing || (!existing.savedAt && entry.savedAt)) context.priceExactByDateCode[key] = entry;
+    if (String(entry.source).toUpperCase() === 'MANUAL' && entry.savedAt) (context.manualPriceSeriesByCode[code] || (context.manualPriceSeriesByCode[code] = [])).push(entry);
+  }); });
+  Object.keys(context.priceSeriesByCode).forEach(function(code) {
+    var seenDates = {};
+    context.priceSeriesByCode[code].forEach(function(entry) { seenDates[entry.date] = true; });
+    context.positivePriceSeriesByCode[code] = Object.keys(seenDates).sort().map(function(date) { return context.priceExactByDateCode[date + '|' + code]; }).filter(Boolean);
+  });
+  // 손익 원자료 전용 가격 인덱스: 같은 날에는 검증된 자동 가격이 MANUAL보다 우선합니다.
+  // 실시간/미검증 Toss 가격과 GOOGLEFINANCE 값은 과거 확정 평가에 사용하지 않습니다.
+  context.historyPriceSeriesByCode = {};
+  Object.keys(context.priceSeriesByCode).forEach(function(code) {
+    var byDate = {};
+    context.priceSeriesByCode[code].forEach(function(entry) {
+      var src = String(entry.source || '').toUpperCase();
+      if (!(entry.price > 0) || !src || PRICE_HISTORY_UNVERIFIED_SOURCES.test(src) ||
+          src.indexOf('GOOGLEFINANCE') !== -1 || src === 'TOSS' ||
+          src === 'KRX_CARRY' || src === 'KRX_OTP_CARRY') return;
+      var previous = byDate[entry.date];
+      var rank = src === 'MANUAL' ? 1 : 2;
+      var prevRank = previous && String(previous.source || '').toUpperCase() === 'MANUAL' ? 1 : 2;
+      if (!previous || rank > prevRank || (rank === prevRank && entry.rowNumber > previous.rowNumber)) byDate[entry.date] = entry;
+    });
+    context.historyPriceSeriesByCode[code] = Object.keys(byDate).sort().map(function(date) { return byDate[date]; });
+  });
+  (values[FUND_NAV_SHEET] || []).slice(1).forEach(function(row) {
+    var code = _cleanCode(row[1]) || String(row[1] || '').trim();
+    var valueDate = _normalizeDate(row[0]), sourceDate = _normalizeDate(row[4]), nav = Number(row[3]);
+    if (!_isFundCode(code) || !valueDate || !sourceDate || sourceDate > valueDate || !(nav > 0)) return;
+    (context.fundNavSeriesByCode[code] || (context.fundNavSeriesByCode[code] = [])).push({
+      nav: nav, valueDate: valueDate, sourceDate: sourceDate, provider: String(row[8] || ''), date: sourceDate
+    });
+  });
+  // NAV 충돌을 인덱스 생성 시 한 번만 선계산하여 일별 조회마다 원본 행 전체를 스캔하지 않습니다.
+  // 공시기관 미기재 행은 기존 단건 평가 경로와 동일하게 어느 기관에도 적용됩니다.
+  context.fundNavConflictsByCode = {};
+  Object.keys(context.fundNavSeriesByCode).forEach(function(code) {
+    var series = context.fundNavSeriesByCode[code];
+    series.sort(function(a,b) {
+      return a.sourceDate === b.sourceDate ? a.valueDate.localeCompare(b.valueDate) : a.sourceDate.localeCompare(b.sourceDate);
+    });
+    var sameDay = [], lastSourceDate = '';
+    series.forEach(function(item) {
+      if (item.sourceDate !== lastSourceDate) { sameDay = []; lastSourceDate = item.sourceDate; }
+      sameDay.forEach(function(previous) {
+        if (previous.nav === item.nav || (previous.provider && item.provider && previous.provider !== item.provider)) return;
+        (context.fundNavConflictsByCode[code] || (context.fundNavConflictsByCode[code] = [])).push({
+          sourceDate: item.sourceDate,
+          detectedAt: previous.valueDate > item.valueDate ? previous.valueDate : item.valueDate,
+          providerA: previous.provider, providerB: item.provider
+        });
+      });
+      sameDay.push(item);
+    });
+  });
+  (values['환율이력'] || []).slice(1).forEach(function(row) {
+    var date = _normalizeDate(row[0]), currency = String(row[1] || '').toUpperCase(), rate = Number(row[2]);
+    if (date && currency && rate > 0) (context.fxSeriesByCurrency[currency] || (context.fxSeriesByCurrency[currency] = [])).push({ date: date, rate: rate });
+  });
+  Object.keys(context.fxSeriesByCurrency).forEach(function(currency) { context.fxSeriesByCurrency[currency].sort(function(a,b) { return a.date.localeCompare(b.date); }); });
+  context.holdingsByRequestedDate = _buildHoldingsByRequestedDate((values[CONFIG.SHEET_TRADES] || []).slice(1), dates, context.nameToCode);
+  var priceContext = { priceRows: (values[CONFIG.SHEET_PH] || []).slice(1), tradeRows: (values[CONFIG.SHEET_TRADES] || []).slice(1),
+    fxRows: (values['환율이력'] || []).slice(1), navRows: (values[FUND_NAV_SHEET] || []).slice(1), codeItems: context.codeItems, byCode: context.codeByCode };
+  if (!(options && options.historyOnly)) {
+    _priceIntegrityRows(priceContext, dates, []).forEach(function(row) {
+      (context.priceIntegrityByDate[row.date] || (context.priceIntegrityByDate[row.date] = [])).push(row);
+    });
+  }
+  metrics.holdingsBuildCount = 1; metrics.priceSeriesBuildCount = 1; metrics.priceIntegrityBuildCount = options && options.historyOnly ? 0 : 1;
+  metrics.snapshotDateLookupCount = 0; metrics.fundNavLookupCount = 0; metrics.fxLookupCount = 0;
+  context.indexBuildMs = Date.now() - started;
+  return context;
+}
+
+function _historySourceRows(index, date) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_historySourceRows', _historySourceRows, this, arguments);
+  var stored = index.holdingsByRequestedDate[date] || {}, holdings = {}, out = [];
+  Object.keys(stored).forEach(function(name) { holdings[name] = Object.assign({}, stored[name]); });
+  _applyFundUnitLifecycleToSnapshotHoldings(holdings, index.fundConfigs || [], date);
+  Object.keys(holdings).forEach(function(name) {
+    var h = holdings[name], code = _cleanCode(h.code) || String(h.code || '').trim();
+    if (!h || !(Number(h.qty) > 0)) return;
+    if (!code) throw new Error('종목코드 누락: ' + (h.name || name));
+    var price = 0, source = '', sourceDate = date, savedAt = '';
+    if (_isFundCode(code)) {
+      var fund = _indexedFundEvaluation(index, code, date);
+      if (fund) {
+        price = fund.evalAmt;
+        sourceDate = fund.sourceDate;
+        source = fund.carried ? 'FUND_NAV_CARRY@' + sourceDate : 'FUND_NAV';
+      } else {
+        // 확인 가능한 NAV가 전혀 없는 예외에만 평가일 당일 MANUAL을 허용합니다.
+        var fundManual = (index.historyPriceSeriesByCode[code] || []).filter(function(item) {
+          return item.date === date && String(item.source || '').toUpperCase() === 'MANUAL';
+        })[0];
+        if (fundManual) { price = fundManual.price; source = 'MANUAL'; savedAt = fundManual.savedAt || ''; }
+      }
+    } else {
+      var series = index.historyPriceSeriesByCode[code] || [];
+      var entry = _indexedLatest(series, date);
+      if (entry) {
+        var age = Math.round((Date.parse(date + 'T00:00:00Z') - Date.parse(entry.date + 'T00:00:00Z')) / 86400000);
+        // 확정 종가가 장기간 비어 있으면 과거 가격을 무기한 이월해 가짜 손익을 만들지 않습니다.
+        if (age > 10 || (age > 0 && String(entry.source || '').toUpperCase() === 'MANUAL')) {
+          throw new Error('확정 종가 원자료 없음: ' + code + ' ' + date + ' (최근 ' + entry.date + ')');
+        }
+        // 분할·역분할 이후에는 수량이 조정되므로 조정 전 종가 이월을 금지합니다.
+        // 해당일 또는 분할 이후 날짜의 확정 종가가 확보될 때만 다시 평가합니다.
+        if (age > 0) {
+          var actionDates = (index.historyCorporateActionDatesByCode || {})[code] || [];
+          if (actionDates.some(function(actionDate) { return actionDate > entry.date && actionDate <= date; })) {
+            throw new Error('주식분할 이후 종가 미확정: ' + code + ' ' + date + ' (최근 ' + entry.date + ')');
+          }
+        }
+        price = entry.price; sourceDate = entry.date; savedAt = entry.savedAt || '';
+        source = entry.date === date ? entry.source : (entry.source + '_CARRY@' + entry.date);
+      }
+    }
+    if (!(price > 0)) throw new Error('확정 평가가격 없음: ' + code + ' ' + date);
+    var currency = _isFundCode(code) ? 'KRW' : String((index.historyCurrencyByCode || {})[code] || '');
+    if (!currency) throw new Error('종목 통화 원자료 누락·확인 필요: ' + code + ' ' + date);
+    var fxRate = 1;
+    if (currency !== 'KRW') {
+      var fx = _indexedLatest(index.fxSeriesByCurrency[currency] || [], date);
+      if (!fx || !(fx.rate > 0)) throw new Error('확정 환율 없음: ' + code + ' ' + currency + ' ' + date);
+      var fxAge = Math.round((Date.parse(date + 'T00:00:00Z') - Date.parse(fx.date + 'T00:00:00Z')) / 86400000);
+      if (fxAge > 10) throw new Error('확정 환율 오래됨: ' + code + ' ' + currency + ' ' + date);
+      fxRate = fx.rate;
+    }
+    var priceKrw = Math.round(price * fxRate);
+    var evalAmt = Math.round(priceKrw * h.qty), costAmt = Number(h.costAmt) || 0, pnl = evalAmt - costAmt;
+    if (!Number.isSafeInteger(evalAmt) || evalAmt < 0) throw new Error('평가금액 계산 범위 초과: ' + code);
+    out.push([date, code, h.name, h.qty, h.qty > 0 ? Number((costAmt / h.qty).toFixed(2)) : 0,
+      costAmt, h.qty > 0 ? Number((evalAmt / h.qty).toFixed(2)) : 0, evalAmt, pnl,
+      costAmt > 0 ? Number(((pnl / costAmt) * 100).toFixed(2)) : 0, source, source === 'MANUAL' ? savedAt : '']);
+  });
+  return _dedupeSnapshotRows(out);
+}
+
+ // Strictly headerless canonical source arrays. No sheet object or external
+ // read is accepted from the caller. Legacy indexer sees only this local view.
+ const fail=c=>{throw Error('CONFIRMED_CALC_'+c);};
+ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
+   !isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ const validCode=v=>typeof v==='string'&&!!_cleanCode(v)&&_cleanCode(v)===v&&v!=='000000'&&v!=='CONSTRUCTOR'&&v!=='PROTOTYPE'&&v!=='__PROTO__';
+ const validName=v=>typeof v==='string'&&!!v.trim()&&!['__proto__','constructor','prototype'].includes(v);
+ const numeric=v=>typeof v==='number'&&Number.isFinite(v);
+ const nonnegative=v=>numeric(v)&&v>=0;
+ const positive=v=>numeric(v)&&v>0;
+ const schemas=Object.freeze({ledger:'trade-rows-v1',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
+   closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v1',referenceData:'code-settings-v1'});
+ return function calculateDay(args){
+  if(!args||args.calculationVersion!=='gas-history-source-954fd4ae'||!day(args.date)||
+     !args.manifest||!args.manifest.components||!args.inputs)fail('VERSION_OR_DATE');
+  const date=args.date,inputs=args.inputs;
+  for(const name of Object.keys(schemas)){
+   const m=args.manifest.components[name];
+   if(!m||m.schema!==schemas[name]||m.confirmed!==true||!day(m.asOf)||m.asOf<date)
+    fail('INPUT_SCHEMA_OR_ASOF');
+  }
+  const reference=inputs.referenceData;
+  if(!reference||!Array.isArray(reference.codeRows)||!reference.settings||
+     typeof reference.settings!=='object'||Array.isArray(reference.settings))fail('REFERENCE');
+  function rows(value,width,check,asOf){
+   if(!Array.isArray(value))fail('ROWS');
+   for(const row of value){
+    if(!Array.isArray(row)||row.length<width||!check(row,asOf))fail('ROW_INVALID');
+   }
+   // A local copy prevents any legacy reducer mutation of the captured input.
+   return value.map(r=>r.slice());
+  }
+  const codes=rows(reference.codeRows,6,r=>validCode(r[0])&&validName(r[1])&&
+   typeof r[4]==='string'&&/^[A-Z]{3}$/.test(r[4]));
+  const codeSet=new Set(),nameSet=new Set();
+  for(const r of codes){
+   if(codeSet.has(r[0])||nameSet.has(r[1]))fail('REFERENCE_CONFLICT');
+   codeSet.add(r[0]);nameSet.add(r[1]);
+  }
+  const dates=(r,a)=>day(r[0])&&r[0]<=a;
+  const ledger=rows(inputs.ledger,10,(r,a)=>dates(r,a)&&validName(r[3])&&validCode(r[4])&&
+   ['buy','sell','split','reverse_split'].includes(r[1])&&nonnegative(r[5])&&nonnegative(r[6])&&
+   ((r[1]==='split'||r[1]==='reverse_split')?positive(r[9]):positive(r[5])),
+   args.manifest.components.ledger.asOf);
+  const nav=rows(inputs.nav,9,(r,a)=>dates(r,a)&&validCode(r[1])&&_isFundCode(r[1])&&
+   positive(r[3])&&day(r[4])&&r[4]<=r[0]&&typeof r[8]==='string',args.manifest.components.nav.asOf);
+  const units=rows(inputs.fundUnits,5,(r,a)=>validCode(r[0])&&_isFundCode(r[0])&&validName(r[1])&&
+   Object.prototype.hasOwnProperty.call(FUND_PROVIDERS,r[2])&&day(r[3])&&r[3]<=a&&nonnegative(r[4])&&
+   r[4]<=Number.MAX_SAFE_INTEGER,args.manifest.components.fundUnits.asOf);
+  const unitKeys=new Set();
+  for(const r of units){const k=r[0]+'|'+r[3];if(unitKeys.has(k))fail('FUND_UNIT_CONFLICT');unitKeys.add(k);}
+  const prices=rows(inputs.closingPrices,6,(r,a)=>dates(r,a)&&validCode(r[1])&&positive(r[3])&&
+   typeof r[4]==='string'&&(!r[4]||/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(r[4]))&&
+   typeof r[5]==='string'&&!!r[5].trim(),args.manifest.components.closingPrices.asOf);
+  const fx=rows(inputs.fx,3,(r,a)=>dates(r,a)&&typeof r[1]==='string'&&/^[A-Z]{3}$/.test(r[1])&&positive(r[2]),
+   args.manifest.components.fx.asOf);
+  const fxKeys=new Map();
+  for(const r of fx){const k=r[0]+'|'+r[1];if(fxKeys.has(k)&&fxKeys.get(k)!==r[2])fail('FX_CONFLICT');fxKeys.set(k,r[2]);}
+  const values={};for(const [name,data] of [[CONFIG.SHEET_CODES,codes],[CONFIG.SHEET_TRADES,ledger],
+    [CONFIG.SHEET_PH,prices],[FUND_NAV_SHEET,nav],[FUND_UNITS_SHEET,units],['환율이력',fx]])values[name]=[[],...data];
+  // getCodeItems/_readFundUnits are the existing functions, but receive ONLY
+  // this immutable-in-effect in-memory sheet view. No real sheet can be opened.
+  const ss={getSheetByName(name){
+   if(!Object.prototype.hasOwnProperty.call(values,name))fail('UNBOUND_SHEET');
+   const v=values[name];return {getLastRow:()=>v.length,getLastColumn:()=>Math.max(0,...v.map(r=>r.length)),
+    getRange(row,col,n,w){return {getValues:()=>Array.from({length:n},(_,i)=>
+     Array.from({length:w},(_,j)=>v[row-1+i]?.[col-1+j]??''))};}};
+  }};
+  const index=_buildSnapshotRangeIndexes({ss,valuesByName:values,metrics:{}},[date],{historyOnly:true});
+  const result=_historySourceRows(index,date);
+  // Never infer a confirmed-empty deletion from an empty result; separate
+  // lifecycle evidence is required to authorize an empty financial snapshot.
+  if(!result.length)fail('EMPTY_NOT_CONFIRMED');
+  _verifyIndependentSnapshotRows_(result);
+  return {rows:result,confirmed:true};
+ };
+}
