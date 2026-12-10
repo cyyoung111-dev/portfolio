@@ -76,6 +76,7 @@ export async function probeAppDataIsolation({oldToken,newToken,syntheticOnly=fal
    cleanup.push({side:ref.side,removed:r.ok&&r.status===204});
   }catch{cleanup.push({side:ref.side,removed:false});}
  }
+ require(cleanup.every(x=>x.removed),'SYNTHETIC_CLEANUP_UNVERIFIED');
  if(failure)throw Error(/^APPDATA_ISOLATION_[A-Z_]+$/.test(failure?.message??'')?failure.message:'APPDATA_ISOLATION_UNVERIFIED');
  require(cleanup.length===2&&cleanup.every(x=>x.removed),'SYNTHETIC_CLEANUP_UNVERIFIED');
  return {...result,syntheticObjectsCreated:2,syntheticObjectsRemoved:2};
