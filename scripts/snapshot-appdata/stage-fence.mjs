@@ -48,6 +48,7 @@ export function createDormantCodeFence({
     pinned=witness;
     return {project,deployment,phase:'DRAINING',storage:'LEGACY',activeAppDataPointer:false,activeWriters:0,
      externalWriterExclusion:true,rollbackReady:true,sourceSha,witness,checkedAt:now,validUntil:v.validUntil,
-     preservedAuditCount:v.expiredAuditCount,storageActivationAuthorized:false};
+     preservedAuditCount:v.expiredAuditCount,expiredAuditSha:v.expiredAuditSha,
+     rollbackPairSha:v.rollbackPairSha,recoveryPreimageSha:v.legacyDataSha,storageActivationAuthorized:false};
   };
 }

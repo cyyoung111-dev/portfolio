@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import vm from 'node:vm';
+import {isReviewedOwnerWindowSource,ownerWindowBaseSha} from './owner-window-patch.mjs';
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const lf=s=>s.replace(/\r\n/g,'\n');
 const norm=x=>Array.isArray(x)?x.map(norm):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,norm(x[k])])):x;
@@ -41,7 +42,8 @@ export function inspectOperatingAppDataStage(input,baseline=observedBaseline){
  require(version===baseline.version,'DEPLOYED_VERSION_DRIFT');
  const e=readFiles(editor,baseline.serverName,true),p=readFiles(published,baseline.serverName,false);
  require(sha(lf(e.code.source))===baseline.server&&sha(lf(p.code.source))===baseline.server,'BASE_RUNTIME_DRIFT');
- require(sha(lf(e.owner.source).trim())===baseline.owner,'UNREVIEWED_OWNER_SOURCE');
+ require(sha(lf(e.owner.source).trim())===baseline.owner||
+   (baseline.owner===ownerWindowBaseSha&&isReviewedOwnerWindowSource(e.owner.source)), 'UNREVIEWED_OWNER_SOURCE');
  require(manifestDigest(e.manifest.source)===baseline.operatingManifest&&manifestDigest(p.manifest.source)===baseline.publishedManifest,'MANIFEST_DRIFT');
  validateScope(e.manifest.source);
  const o=JSON.parse(e.manifest.source), old=JSON.parse(p.manifest.source);

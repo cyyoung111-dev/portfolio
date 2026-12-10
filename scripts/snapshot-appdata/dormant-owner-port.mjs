@@ -8,6 +8,15 @@ import {createDormantCodeFence} from './stage-fence.mjs';
 import {createAppDataDeploymentHealth} from './operating-health.mjs';
 import {stageProtectedAppData,rollbackProtectedAppData,restoreUnpublishedAppDataEditor} from './protected-stage.mjs';
 
+// Same canonical code pair used for the operator's registered recovery receipt.
+export function ownerCodePairReceipt(previous){
+ const files=list=>list.map(({name,type,source})=>({name,type,source})).sort((a,b)=>a.name.localeCompare(b.name));
+ return createHash('sha256').update(JSON.stringify({version:previous.version,editor:files(previous.editor),published:files(previous.published)})).digest('hex');
+}
+export function assertOwnerCodePairReceipt(previous,fence){
+ if(!previous||ownerCodePairReceipt(previous)!==fence?.rollbackPairSha)throw Error('APPDATA_OWNER_CODE_PAIR_NOT_BOUND');
+ return previous;
+}
 export async function openDormantOwnerPort({directory,release,fence,deployToken,statusToken,statusUrl,approval,clock=Date.now}={}){
  if(typeof approval!=='function'||typeof deployToken!=='string'||deployToken.length<12||
    typeof statusToken!=='string'||statusToken.length<12||deployToken===statusToken||!release?.project||!release?.deployment)
@@ -16,7 +25,10 @@ export async function openDormantOwnerPort({directory,release,fence,deployToken,
  const {source}=buildRuntimeWire();
  const {appDataStage:journal,appDataBackup:backup}=await openSnapshotOwnerJournals(directory);
  const backupKey=createHash('sha256').update(JSON.stringify([project,deployment,createHash('sha256').update(source).digest('hex')])).digest('hex');
- const savePrevious=previous=>backup.put(backupKey,previous);
+ const savePrevious=async previous=>{
+   assertOwnerCodePairReceipt(previous,await readFence());
+   return backup.put(backupKey,previous);
+ };
  const readPrevious=()=>backup.read(backupKey);
  async function resolvePrevious(previous){
   const saved=await readPrevious();
@@ -24,7 +36,7 @@ export async function openDormantOwnerPort({directory,release,fence,deployToken,
   // The restoration runner still binds that pair to the original journal key.
   if(!saved&&!previous)throw Error('APPDATA_OWNER_BACKUP_MISSING');
   if(saved&&previous)await savePrevious(previous); // verifies equality; never overwrites
-  return saved??previous;
+  return assertOwnerCodePairReceipt(saved??previous,await readFence());
  }
  const readFence=createDormantCodeFence({...fence,project,deployment,
    sourceSha:createHash('sha256').update(source).digest('hex'),clock});
