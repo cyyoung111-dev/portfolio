@@ -69,10 +69,11 @@ function runIndependentSnapshotWriterTrial1210(){
   check(same(readPointer(),ref)&&same(readState(),next),'POINTER_READBACK');
   if(dropAck){dropAck=false;throw Error('INDEPENDENT_TRIAL_SIMULATED_RESPONSE_LOSS');}
  }};
- let result=null,error=null,removed=0,cleanupOk=true;
+ let result=null,error=null,removed=0,cleanupOk=true,ownsProperties=false;
  try{
   lock(()=>{
    check(props.getProperty(pointerKey)===null&&props.getProperty(sourceKey)===null,'FIXTURE_EXISTS');
+   ownsProperties=true;
    props.setProperty(sourceKey,JSON.stringify(sourceA));
    const rows=[row(11)],state={schema:1,epoch,generation:1,digest:hash(rows),source:sourceA,rows,journal:[]};
    props.setProperty(pointerKey,JSON.stringify(create(state)));
@@ -130,8 +131,10 @@ function runIndependentSnapshotWriterTrial1210(){
    }catch(e){cleanupOk=false;}
   }
   try{
+   if(ownsProperties){
    props.deleteProperty(pointerKey);props.deleteProperty(sourceKey);
    cleanupOk=cleanupOk&&props.getProperty(pointerKey)===null&&props.getProperty(sourceKey)===null;
+   }
   }catch(e){cleanupOk=false;}
  }
  if(!cleanupOk||removed!==created.length)throw Error('INDEPENDENT_TRIAL_CLEANUP_UNVERIFIED');
