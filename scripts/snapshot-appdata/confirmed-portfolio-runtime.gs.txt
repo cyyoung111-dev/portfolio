@@ -1,0 +1,74 @@
+// Independent server runtime candidate. Internal entrypoints only.
+// This composes the existing authority, confirmed-input writer and actual legacy
+// history calculator. It is NOT installed into the operating legacy runtime.
+// Caller must use its existing verified trigger identity / authenticated
+// application route and resolve the target trading date before invocation.
+const CONFIRMED_PORTFOLIO_HANDLER_ROLE_=Object.freeze({
+ runPendingTradeSnapshotRebuild:'CALCULATE_IMPACT_DATE',
+ runDailyPortfolioClose1900:'CALCULATE_AFTER_SOURCE_CONFIRMATION',
+ runPortfolioMorningKrxBackfill0845:'CALCULATE_PENDING_KRX_DATE',
+ runPortfolioCloseBackfill2210:'CALCULATE_PENDING_KRX_DATE',
+ runPortfolioHistoricalBackfill2240:'CALCULATE_PENDING_HISTORY_DATE',
+ runPortfolioHistoricalBackfill0010:'CALCULATE_PENDING_HISTORY_DATE',
+ runDeferredFundAfterPortfolioCloseFailure:'CALCULATE_AFTER_NAV_CONFIRMATION',
+ runPortfolioCloseWatchdog2030:'OBSERVE_OR_REQUEUE',
+ handleSnapshotIntegritySheetEdit:'REGISTER_IMPACT',
+ handleSnapshotIntegritySheetChange:'REGISTER_IMPACT'
+});
+function _makeConfirmedPortfolioRuntime_(port,cfg){
+ const fail=c=>{throw Error('CONFIRMED_RUNTIME_'+c);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
+  !isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ const authority=_makeConfirmedInputAuthority_(port,cfg);
+ const writer=_makeConfirmedInputSnapshotWriter_(authority.io,cfg);
+ const coordinator=_makeConfirmedCalculationCoordinator_(writer,port.hash,_makeConfirmedFinancialCalculator_());
+ function auth(req){
+  if(!req||typeof req.credential!=='string'||req.epoch!==cfg.epoch)fail('AUTH_INPUT');
+  return {credential:req.credential,epoch:req.epoch};
+ }
+ function read(req){
+  const h=writer.dispatch({action:'read',...auth(req)});
+  return {checkpoint:_confirmedJobCheckpoint_(h),rows:h.rows,
+   currentInput:h.source,lastCommitInput:h.snapshotSource,
+   // Last commit provenance is not evidence every historical date was rebuilt.
+   lastCommitInputMatchesCurrent:same(h.source,h.snapshotSource)};
+ }
+ function calculate(req){
+  if(!day(req.date))fail('TARGET_DATE_REQUIRED');
+  // Every route below performs a COMPLETE single-date reconstruction under
+  // the same calculator. Do not route partial fund edits, manual price writes,
+  // raw financial changes or differently scoped calculations here.
+  const args={...auth(req),kind:'DAILY_CLOSE',date:req.date};
+  if(req.checkpoint!==undefined)args.checkpoint=req.checkpoint;
+  return coordinator.run(args);
+ }
+ return Object.freeze({
+  // Trusted source publisher only: no public/HTTP access to these methods.
+  initialize:(bundle,snapshot)=>authority.initialize(bundle,snapshot),
+  publishInputs:(bundle,expected)=>authority.publishInputs(bundle,expected),
+  inspect:()=>authority.inspect(),
+  readForDevice:read,
+  runForDevice(req){
+   if(!req||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5)fail('DEVICE_CHECKPOINT_REQUIRED');
+   // Neither caller-provided raw rows nor kind is used. The owner-authorized
+   // request must be mapped to the complete daily reconstruction command.
+   const job=calculate(req);
+   return {job,view:read(req)};
+  },
+  runForHandler(handler,req){
+   if(!Object.prototype.hasOwnProperty.call(CONFIRMED_PORTFOLIO_HANDLER_ROLE_,handler))fail('HANDLER_UNKNOWN');
+   const role=CONFIRMED_PORTFOLIO_HANDLER_ROLE_[handler];
+   // Not a successful calculation. Existing source collection / queue logic
+   // must register impact or observe/requeue separately; no financial writes.
+   if(role==='OBSERVE_OR_REQUEUE'||role==='REGISTER_IMPACT')return {role,calculationExecuted:false,job:null};
+   // Never derive the evaluation date from trigger wall clock (especially
+   // 00:10); the caller passes a previously resolved target trading date.
+   if(!req||!day(req.date)||req.targetVerified!==true)fail('TARGET_DATE_REQUIRED');
+   return {role,calculationExecuted:true,job:calculate(req)};
+  }
+ });
+}
+function _openConfirmedPortfolioGasRuntime_(cfg){
+ return _makeConfirmedPortfolioRuntime_(_confirmedInputGasPort_(cfg),cfg);
+}
