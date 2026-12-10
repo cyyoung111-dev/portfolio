@@ -88,3 +88,76 @@ export async function stageProtectedAppData({project,deployment,token,source,app
  await record('STAGED_LEGACY_CONFIRMED',v);
  return {published:true,version:v,storageChanged:false,financialWrites:0,automaticSaveVerified:false};
 }
+
+// Restore code only, never the storage pointer or writer gate. The backup
+// pair is re-pinned to the release key and confirmed against the immutable
+// baseline. A lost publish response requires independent readback of the exact
+// staged pair. No uncertain mutation is replayed.
+export async function rollbackProtectedAppData({project,deployment,token,source,previous,stagedVersion,
+ approval,readFence,journal,fetchImpl=fetch,clock=Date.now,plan=planOperatingAppDataStage}={}){
+ ensure(id(project)&&id(deployment)&&typeof token==='string'&&token&&typeof source==='string'&&
+   typeof readFence==='function'&&typeof approval==='function'&&typeof journal?.read==='function'&&
+   typeof journal?.cas==='function'&&Number.isSafeInteger(previous?.version)&&
+   Number.isSafeInteger(stagedVersion)&&stagedVersion>previous.version,'APPDATA_ROLLBACK_UNBOUND');
+ const root='https://script.googleapis.com/v1/projects/'+project+'/';
+ const d='deployments/'+deployment,v=previous.version;
+ async function api(path,method='GET',body){
+   const r=await fetchImpl(root+path,{method,redirect:'error',signal:AbortSignal.timeout(15000),
+     headers:{authorization:'Bearer '+token,accept:'application/json',...(body?{'content-type':'application/json'}:{})},
+     ...(body?{body:JSON.stringify(body)}:{})});
+   ensure(r.ok,'APPDATA_ROLLBACK_API_FAILED');return r.json();
+ }
+ async function contents(version){
+   const x=await api('content'+(version===undefined?'':'?versionNumber='+version));
+   ensure(x?.scriptId===project&&Array.isArray(x.files),'APPDATA_ROLLBACK_CONTENT_UNVERIFIED');return x.files;
+ }
+ async function pointer(version){
+   const x=await api(d),c=x?.deploymentConfig;
+   ensure(x?.deploymentId===deployment&&c?.scriptId===project&&c.versionNumber===version&&
+     c.manifestFileName==='appsscript'&&x.entryPoints?.length===1&&x.entryPoints[0].entryPointType==='WEB_APP',
+     'APPDATA_ROLLBACK_POINTER_DRIFT');
+   return c;
+ }
+ const initial=await readFence();
+ const release=plan({version:v,editor:previous.editor,published:previous.published,source,
+   activeAppDataPointer:initial?.activeAppDataPointer,activeLegacyMode:initial?.storage});
+ const key=hash([project,deployment,v,fhash(previous.editor),fhash(previous.published),release.exactSourceSha]);
+ const p=await approval(key);
+ ensure(p?.key===key&&p?.project===project&&p?.deployment===deployment&&p?.sourceSha===release.exactSourceSha&&
+   p.scope==='ROLLBACK_DORMANT_APPDATA_RELEASE'&&hex(p.id)&&Number.isSafeInteger(p.expiresAt)&&p.expiresAt>clock(),
+   'APPDATA_ROLLBACK_APPROVAL_UNVERIFIED');
+ let prior=await journal.read(key);
+ ensure(prior?.key===key&&['STAGED_LEGACY_CONFIRMED','DEPLOYMENT_WAIT_ACK'].includes(prior?.phase)&&prior?.v===stagedVersion&&
+   prior?.release===release.exactSourceSha&&hex(prior.permit),'APPDATA_ROLLBACK_STAGE_UNSETTLED');
+ async function fence(){
+   const f=await readFence(),now=clock();
+   ensure(f?.project===project&&f?.deployment===deployment&&f?.phase==='DRAINING'&&f?.storage==='LEGACY'&&
+     f.activeAppDataPointer===false&&f.activeWriters===0&&f.externalWriterExclusion===true&&f.rollbackReady===true&&
+     f.sourceSha===release.exactSourceSha&&f.witness===initial?.witness&&hex(f.witness)&&
+     Number.isSafeInteger(f.checkedAt)&&now-f.checkedAt>=0&&now-f.checkedAt<=12000&&f.validUntil>now&&now<p.expiresAt,
+     'APPDATA_ROLLBACK_FENCE_UNVERIFIED');
+ }
+ async function record(phase,w){
+   const next={key,phase,v:w,release:release.exactSourceSha,permit:p.id};
+   ensure(await journal.cas(key,prior,next)===true,'APPDATA_ROLLBACK_JOURNAL_RACE');
+   ensure(JSON.stringify(await journal.read(key))===JSON.stringify(next),'APPDATA_ROLLBACK_JOURNAL_UNVERIFIED');
+   prior=next;
+ }
+ const current=await pointer(stagedVersion);
+ const [actual,immutable,base]=await Promise.all([contents(),contents(stagedVersion),contents(v)]);
+ ensure(fhash(actual)===fhash(release.forEditor)&&fhash(immutable)===fhash(release.forVersioned)&&
+   fhash(base)===fhash(previous.published),'APPDATA_ROLLBACK_BASELINE_DRIFT');
+ await fence();await record('ROLLBACK_DEPLOYMENT_WAIT_ACK',stagedVersion);await fence();
+ const restored=await api(d,'PUT',{deploymentConfig:{scriptId:project,manifestFileName:current.manifestFileName,
+   versionNumber:v,description:current.description??''}});
+ ensure(restored?.deploymentId===deployment,'APPDATA_ROLLBACK_DEPLOYMENT_ACK_UNVERIFIED');
+ await pointer(v);
+ ensure(fhash(await contents())===fhash(release.forEditor),'APPDATA_ROLLBACK_EDITOR_DRIFT');
+ await fence();await record('ROLLBACK_EDITOR_WAIT_ACK',stagedVersion);await fence();
+ await api('content','PUT',{files:previous.editor});
+ await pointer(v);
+ ensure(fhash(await contents())===fhash(previous.editor)&&fhash(await contents(v))===fhash(previous.published),
+   'APPDATA_ROLLBACK_FINAL_PAIR_UNVERIFIED');
+ await fence();await record('ROLLED_BACK_LEGACY_CONFIRMED',v);
+ return {restored:true,version:v,storageChanged:false,resumed:false,financialWrites:0};
+}

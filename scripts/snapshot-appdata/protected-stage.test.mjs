@@ -1,19 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {stageProtectedAppData} from './protected-stage.mjs';
+import {stageProtectedAppData,rollbackProtectedAppData} from './protected-stage.mjs';
 const blank=()=>({name:'appsscript',type:'JSON',source:'{}'});
-function setup({busy=false,lose=false,inactive=false}={}){
+function setup({busy=false,lose=false,inactive=false,loseRollback=false,publishNoAck=false,publishNotApplied=false}={}){
  const project='fixture-project-id',deployment='fixture-deployment-id',token='auth-fixture';
  const s=source=>({name:'Code',type:'SERVER_JS',source});
  const base=[blank(),s('v376')], staging=[blank(),s('v377')];
  const edt=[...staging,{name:'SnapshotMaintenanceOps',type:'SERVER_JS',source:'untouched'}];
  const sourceSha='e'.repeat(64);
+ let unsafe=false, drift=false;
  let head=base, versions={376:base}, published=376, j;
  const log=[],source='fixture';
  const cfg={scriptId:project,versionNumber:published,manifestFileName:'appsscript'};
  const endpoint='deployments/'+deployment;
  const args={project,deployment,token,source,clock:()=>200,
-  readFence:()=>({project,deployment,phase:'DRAINING',storage:'LEGACY',activeAppDataPointer:false,activeWriters:busy?1:0,
+  readFence:()=>({project,deployment,phase:'DRAINING',storage:'LEGACY',activeAppDataPointer:unsafe,activeWriters:busy?1:0,
      externalWriterExclusion:true,rollbackReady:true,sourceSha,witness:'9'.repeat(64),checkedAt:199,validUntil:2000}),
   approval:key=>({key,project,deployment,sourceSha,id:'a'.repeat(64),scope:'PUBLISH_DORMANT_APPDATA_RELEASE',expiresAt:3000}),
   readDeploymentHealth:()=>({route:'LEGACY',appdataActivated:false,executedSource:inactive?'old':'canonical'}),
@@ -23,15 +24,18 @@ function setup({busy=false,lose=false,inactive=false}={}){
    const path=url.split('/'+project+'/')[1];const json=obj=>({ok:true,json:()=>obj});
    if(method==='GET'){
     if(path===endpoint)return json({deploymentId:deployment,deploymentConfig:{...cfg,versionNumber:published},entryPoints:[{entryPointType:'WEB_APP'}]});
-    return json({scriptId:project,files:path==='content'?head:versions[+path.split('=')[1]]});
+    return json({scriptId:project,files:path==='content'?(drift?[s('other')]:head):versions[+path.split('=')[1]]});
    }
    log.push([method,path]);
    if(path==='content'){head=JSON.parse(body).files;return json({scriptId:project});}
    if(path==='versions'){versions[377]=head;if(lose)throw Error('TRANSPORT_LOST');return json({scriptId:project,versionNumber:377});}
-   if(path===endpoint){published=JSON.parse(body).deploymentConfig.versionNumber;return json({deploymentId:deployment});}
+   if(path===endpoint){const next=JSON.parse(body).deploymentConfig.versionNumber;if(next===377&&publishNotApplied)throw Error('PUBLISH_NOT_APPLIED');published=next;if(published===377&&publishNoAck)throw Error('PUBLISH_ACK_LOST');if(published===376&&loseRollback)throw Error('ROLLBACK_ACK_LOST');return json({deploymentId:deployment});}
    throw Error('unexpected');
   }};
- return {go:()=>stageProtectedAppData(args),log,checkpoint:()=>j};
+ return {go:()=>stageProtectedAppData(args),log,checkpoint:()=>j,
+   unsafe:()=>{unsafe=true;},drift:()=>{drift=true;},
+   rollback:()=>rollbackProtectedAppData({...args,previous:{version:376,editor:base,published:base},stagedVersion:377,
+     approval:key=>({...args.approval(key),scope:'ROLLBACK_DORMANT_APPDATA_RELEASE'})})};
 }
 test('installs only the dormant release, keeping source and version cleanly separate',async()=>{
  const x=setup();assert.deepEqual(await x.go(),{published:true,version:377,storageChanged:false,financialWrites:0,automaticSaveVerified:false});
@@ -46,4 +50,33 @@ test('lost version capture response never retries or reopens the gate',async()=>
 });
 test('execution of old code never becomes a successful publication receipt',async()=>{
  const x=setup({inactive:true});await assert.rejects(x.go,/RUNTIME_UNVERIFIED/);assert.equal(x.checkpoint().phase,'DEPLOYMENT_WAIT_ACK');
+});
+
+test('verified rollback restores the old editor and deployment, never the data pointer or save gate',async()=>{
+ const x=setup();await x.go();assert.deepEqual(await x.rollback(),{restored:true,version:376,storageChanged:false,resumed:false,financialWrites:0});
+ assert.equal(x.checkpoint().phase,'ROLLED_BACK_LEGACY_CONFIRMED');
+ assert.deepEqual(x.log.slice(4),[['PUT','deployments/fixture-deployment-id'],['PUT','content']]);
+});
+test('an active AppData pointer or unexpected editor blocks rollback without mutation',async()=>{
+ for(const flag of ['drift','unsafe']){
+   const x=setup();await x.go();x[flag]();
+   await assert.rejects(x.rollback,/APPDATA_ROLLBACK_/);assert.equal(x.log.length,4);
+ }
+});
+test('after loss of rollback acknowledgment, no replay or reopening is allowed',async()=>{
+ const x=setup({loseRollback:true});await x.go();
+ await assert.rejects(x.rollback,/ROLLBACK_ACK_LOST/);
+ assert.equal(x.checkpoint().phase,'ROLLBACK_DEPLOYMENT_WAIT_ACK');
+ await assert.rejects(x.rollback,/APPDATA_ROLLBACK_STAGE_UNSETTLED/);assert.equal(x.log.length,5);
+});
+
+test('uncertain publish is restored only after exact independent staged pair readback',async()=>{
+ const wrote=setup({publishNoAck:true});
+ await assert.rejects(wrote.go(),/PUBLISH_ACK_LOST/);
+ assert.equal(wrote.checkpoint().phase,'DEPLOYMENT_WAIT_ACK');
+ assert.equal((await wrote.rollback()).version,376);
+ const didNot=setup({publishNotApplied:true});
+ await assert.rejects(didNot.go(),/PUBLISH_NOT_APPLIED/);
+ await assert.rejects(didNot.rollback(),/APPDATA_ROLLBACK_POINTER_DRIFT/);
+ assert.equal(didNot.log.length,4);
 });
