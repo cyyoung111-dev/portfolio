@@ -13,11 +13,11 @@ const layouts=vm.runInContext('CONFIRMED_SOURCE_LAYOUT_',ctx);
 function fixture(){
  const sheets={};
  const rows={
-  ledger:[[prev,'buy','','Domestic',5930,10,100,'주식','','',''],[date,'sell','','Domestic',5930,2,110,'주식','','',''],[prev,'buy','','US stock','NVDA',2,7000,'주식','','','']],
+  ledger:[[prev,'buy','','Domestic',5930,10,100,'주식','','','','','','fixture-trade-1'],[date,'sell','','Domestic',5930,2,110,'주식','','','','','','fixture-trade-2'],[prev,'buy','','US stock','NVDA',2,7000,'주식','','','',5,1400,'fixture-trade-3']],
   nav:[],fundUnits:[],
   closingPrices:[[date,5930,'Domestic',120,'','KRX'],[prev,'NVDA','US stock',6,'','NH_CLOSE']],
-  fx:[[prev,'USD',1400]],
-  referenceData:[[5930,'Domestic','주식','','KRW','KRX'],['NVDA','US stock','주식','','USD','US']]
+  fx:[[prev,'USD',1400,'synthetic-official-fx','MAR']],
+  referenceData:[[5930,'Domestic','주식','','','KR'],['NVDA','US stock','주식','','USD','US']]
  };
  for(const [n,spec] of Object.entries(layouts))sheets[spec.sheet]=[Array.from(spec.header),...rows[n]];
  let reads=0,writes=0,locked=false,sourceFence=false,head=null,pending=null,objects=new Map(),seq=0;
@@ -85,4 +85,14 @@ test('legacy fund-unit ISO timestamp normalizes to KST across midnight without c
  for(const invalid of ['2026-02-30T16:04:05.678Z','2026-12-10T16:04:05','2026-12-10 24:00:00','2026-12-10 12:60:00']){
   row[5]=invalid;assert.throws(()=>f.capture(),/TIMESTAMP/);
  }
+});
+
+test('live-layout extra transaction and FX provenance columns survive capture and change the confirmed input hash',()=>{
+ const f=fixture(),d=f.capture();
+ assert.equal(d.ledger[2][11],5);assert.equal(d.ledger[2][12],1400);assert.equal(d.ledger[2][13],'fixture-trade-3');
+ assert.equal(d.fx[0][3],'synthetic-official-fx');assert.equal(d.fx[0][4],'MAR');
+ const initial=f.head();f.sheets['환율이력'][1][3]='synthetic-official-fx-corrected';
+ const result=f.publish();assert.equal(result.outcome,'PERSISTED');
+ assert.notEqual(result.source.manifestSha,manifest(f.initial).source.manifestSha);
+ assert.deepEqual(f.head().snapshot,initial.snapshot);
 });
