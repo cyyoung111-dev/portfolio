@@ -1,0 +1,116 @@
+// Bound to the full generated source, not the Apps Script deployment label.
+const SNAPSHOT_BINDING_RELEASE_='@SNAPSHOT_WIRED_RELEASE@';
+const SNAPSHOT_BOUND_HANDLERS_=Object.freeze({
+ runPendingTradeSnapshotRebuild:'CLOCK',runDailyPortfolioClose1900:'CLOCK',
+ runPortfolioMorningKrxBackfill0845:'CLOCK',runPortfolioCloseBackfill2210:'CLOCK',
+ runPortfolioHistoricalBackfill2240:'CLOCK',runPortfolioHistoricalBackfill0010:'CLOCK',
+ runDeferredFundAfterPortfolioCloseFailure:'CLOCK',runPortfolioCloseWatchdog2030:'CLOCK',
+ handleSnapshotIntegritySheetEdit:'ON_EDIT',handleSnapshotIntegritySheetChange:'ON_CHANGE'
+});
+const SNAPSHOT_READ_SCOPES_=Object.freeze([
+ 'handleGetHistory','handleGetHistoryDetail','_fundDerivedState','_inspectPriceHistoryRepair',
+ '_readRawSnapshotRowsByDate','_readSnapshotRowsByDate','_latestConfirmedSnapshotDate',
+ '_getLatestLifecycleValidSnapshotDate','_getAutomationStatusData','checkDailyAutomationStatus',
+ '_krxReadOnlyStoredCoverage_','_verifyCompletedKrxPendingDate_','_buildSnapshotRangeReadContext',
+ '_collectDailySnapshotDates','_fundUnitsImpactEnd','TRADE_DISCOVERY','runPendingTradeSnapshotRebuild',
+ '_tradeSnapshotRebuildFromSheetEdit','_backfillExecute','_seedRecentMissingKrxSnapshotDays_','WRITER','CHECKPOINT'
+]);
+// Only actions already authorized by the existing portfolio dispatcher.
+const SNAPSHOT_APP_WRITES_=Object.freeze([
+ 'saveSnapshot','saveManualPrice','batchSaveManualPrices','importFundNav','collectKbFundNav',
+ 'collectHanwhaFundNav','saveFundUnits','refreshFundValuations','startSnapshotRepair',
+ 'continueSnapshotRepair','repairSnapshots','rewriteSnapshotDate','rebuildDailySnapshots',
+ 'recoverPendingKrxClose','applyPriceHistoryRepair','reconcileTradeSnapshotBacklog'
+]);
+var _snapshotRuntimeContext_=null;
+function _snapshotRuntime_(){
+ if (_snapshotRuntimeContext_)return _snapshotRuntimeContext_;
+ const props=PropertiesService.getScriptProperties(), base=_makePrivateSnapshotGasIo_();
+ const m=base.readManifest(), release=SNAPSHOT_BINDING_RELEASE_;
+ if (!m||m.state==='LEGACY'){
+   if(m&&(m.release!==release||m.schema!==1))throw Error('SNAPSHOT_LEGACY_MANIFEST_MISMATCH');
+   return _snapshotRuntimeContext_={legacy:true,event:null};
+ }
+ if(m.state!=='APP_DATA'||m.release!==release)throw Error('SNAPSHOT_RELEASE_MISMATCH');
+ const cfg=JSON.parse(props.getProperty('SNAPSHOT_INSTALLED_BINDINGS_V1')||'null');
+ if(!cfg||cfg.release!==release||!cfg.source||!cfg.triggers||!cfg.identity)
+   throw Error('SNAPSHOT_INSTALLED_BINDINGS_REQUIRED');
+ if(Object.keys(cfg.triggers).length!==Object.keys(SNAPSHOT_BOUND_HANDLERS_).length)
+   throw Error('SNAPSHOT_INSTALLED_BINDINGS_INCOMPLETE');
+ const ids={};
+ Object.keys(SNAPSHOT_BOUND_HANDLERS_).forEach(h=>{
+   const row=cfg.triggers[h], expected=SNAPSHOT_BOUND_HANDLERS_[h];
+   if(!row||!row.uid||Object.prototype.hasOwnProperty.call(ids,row.uid)||
+     row.eventType!==expected||((expected==='CLOCK'?'':cfg.source)!==(row.source||'')))
+     throw Error('SNAPSHOT_INSTALLED_BINDINGS_INVALID');
+   ids[row.uid]=expected;
+ });
+ const ctx={legacy:false,event:null,base,backend:null,cfg,provider:null};
+ base.confirmAuthenticatedApp=e=>!!ctx.event&&ctx.event.triggerKind==='AUTHENTICATED_APP'&&
+   e.parentRunId===ctx.event.runId&&e.handler===ctx.event.handler;
+ ctx.backend=_makePrivateSnapshotBackend_(base,{release,identity:cfg.identity,triggers:ids,acceptAuthenticatedApp:true});
+ return _snapshotRuntimeContext_=ctx;
+}
+function _enterBoundSnapshotTrigger_(handler,event){
+ const ctx=_snapshotRuntime_();
+ if(ctx.legacy||!event||!event.triggerUid)return;
+ if(ctx.event){
+   if(ctx.event.triggerUid!==String(event.triggerUid))throw Error('SNAPSHOT_TRIGGER_CONTEXT_CONFLICT');
+   return;
+ }
+ ctx.event=_confirmExistingSnapshotTrigger_(ctx.cfg,event,handler,{now:ctx.base.now,
+   hash:ctx.base.hash,runNonce:()=>Utilities.getUuid(),listOwnerTriggers:_snapshotGasOwnerTriggerInventory_});
+ ctx.provider=null;
+}
+function _authorizeBoundSnapshotWeb_(params) {
+ const ctx=_snapshotRuntime_();
+ if(ctx.legacy)return true;
+ const secret=(PropertiesService.getScriptProperties().getProperty('access_token')||'').trim();
+ // Existing legacy auth deliberately accepts blank configuration. Never
+ // carry that behavior over to the newly authorized private storage.
+ if(!secret||!_isAuthorizedRequest(params))return false;
+ const action=String(params.action||'');
+ if(!ctx.event&&SNAPSHOT_APP_WRITES_.includes(action)){
+   const startedAt=Date.now();
+   ctx.event=Object.freeze({runId:ctx.base.hash(JSON.stringify([action,startedAt,Utilities.getUuid()])),
+     startedAt,triggerUid:null,identity:ctx.cfg.identity,handler:action,triggerKind:'AUTHENTICATED_APP'});
+   ctx.provider=null;
+ }
+ return true;
+}
+function _boundSnapshotProvider_(ctx){
+ if(ctx.provider)return ctx.provider;
+ const active=ctx.backend.status(), event=ctx.event;
+ return ctx.provider=_makeVerifiedSnapshotExecutionProvider_({
+   backend:ctx.backend, hash:ctx.base.hash,
+   readActivation:()=>({mode:active.state,operation:active.activation,release:SNAPSHOT_BINDING_RELEASE_}),
+   executionIdentityVerified:e=>!!event&&event===e
+ },{executedRelease:SNAPSHOT_BINDING_RELEASE_,event,
+   readScopes:SNAPSHOT_READ_SCOPES_,writeScopes:['NORMAL_SNAPSHOT'],
+   header:['날짜','종목코드','종목명','수량','매수단가','매수원금','평가단가','평가금액','손익','수익률(%)','평가단가소스','저장일시']});
+}
+function _openAppDataSnapshotWriterForExecution_(){
+ const ctx=_snapshotRuntime_();
+ return ctx.legacy?{mode:'LEGACY'}:_boundSnapshotProvider_(ctx).writer('NORMAL_SNAPSHOT');
+}
+function _readBoundSnapshotSheetForExecution_(ss,scope){
+ const ctx=_snapshotRuntime_();
+ return ctx.legacy?ss.getSheetByName(CONFIG.SHEET_SNAPSHOT):_boundSnapshotProvider_(ctx).reader(ss,CONFIG.SHEET_SNAPSHOT,scope);
+}
+function _readAppDataExecutionBinding_(){
+ const ctx=_snapshotRuntime_();
+ return ctx.legacy?{mode:'LEGACY'}:_boundSnapshotProvider_(ctx).checkpoint();
+}
+function _pinAppDataSnapshotRecoveryPredecessor_(expected){
+ const ctx=_snapshotRuntime_();
+ if(ctx.legacy||!ctx.event)throw Error('SNAPSHOT_RECOVERY_IDENTITY_UNVERIFIED');
+ return ctx.backend.pinActive(expected);
+}
+
+function _snapshotOperationalStorageStatus_(){
+ const ctx=_snapshotRuntime_();
+ if(ctx.legacy)return {mode:'LEGACY',phase:'LEGACY_OPEN'};
+ const x=ctx.backend.status();
+ return {mode:'APP_DATA',phase:x.firstScheduledSave?'SCHEDULED_RECEIPT_AVAILABLE':'FIRST_SCHEDULED_SAVE_PENDING',
+   generation:x.generation};
+}

@@ -1,0 +1,57 @@
+function _appDataSnapshotOrOriginalSheet_(ss,name,scope) {
+ if(name!==CONFIG.SHEET_SNAPSHOT)return ss.getSheetByName(name);
+ return _readBoundSnapshotSheetForExecution_(ss,scope);
+}
+function _appDataSnapshotCheckpointIdentity_() {
+ const m=_readAppDataExecutionBinding_();
+ if(!m || m.mode==='LEGACY')return null;
+ if(m.mode!=='APP_DATA'||!Number.isSafeInteger(m.generation)||m.generation<1||!(/^[0-9a-f]{64}$/).test(m.digest))
+   throw Error('SNAPSHOT_SCAN_GENERATION_UNVERIFIED');
+ return [m.generation,m.digest];
+}
+function _persistVerifiedFundReconcile_(storage,code,before,after,appends) {
+ if(!/^F\d{5}$/.test(code)||before.length!==after.length||typeof storage.persistBatch!=='function')
+   throw Error('FUND_SNAPSHOT_RECONCILE_UNVERIFIED');
+ const has=r=>Array.isArray(r)&&r.some(v=>v!==''&&v!==null);
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const dates=new Set();
+ for(let i=0;i<before.length;i++){
+   if(same(before[i],after[i]))continue;
+   const date=_normalizeDate(before[i][0]);
+   if(!date||_snapshotIntegrityKey(before[i])!==code||
+      (has(after[i])&&(_snapshotIntegrityKey(after[i])!==code||_normalizeDate(after[i][0])!==date)))
+      throw Error('FUND_RECONCILE_CHANGES_OUTSIDE_TARGET');
+   dates.add(date);
+ }
+ appends.forEach(r=>{
+   const date=_normalizeDate(r[0]);
+   if(!date||_snapshotIntegrityKey(r)!==code)throw Error('FUND_RECONCILE_APPENDS_OUTSIDE_TARGET');
+   dates.add(date);
+ });
+ if(!dates.size)return {outcome:'UNCHANGED'};
+ const batch=Array.from(dates).sort().map(date=>{
+   const rows=after.concat(appends).filter(r=>has(r)&&_normalizeDate(r[0])===date)
+      .map(r=>{const v=r.slice(0,12);v[0]=date;return v;});
+   const keys=new Set();
+   rows.forEach(r=>{const k=_snapshotIntegrityKey(r);if(!k||keys.has(k))throw Error('FUND_RECONCILE_DUPLICATE');keys.add(k);});
+   return {date,rows,confirmed:true,confirmedEmpty:rows.length===0};
+ });
+ const receipt=storage.persistBatch(batch);
+ if(!receipt||!['UNCHANGED','PERSISTED'].includes(receipt.outcome))throw Error('FUND_SNAPSHOT_SAVE_UNVERIFIED');
+ if(receipt.outcome==='PERSISTED') Array.from(dates).forEach(date=>_touchSnapshotIntegritySourceRevision({date}));
+ return receipt;
+}
+
+function _snapshotRecoveryPrewriteBackup_(ss,name) {
+ if(name!==CONFIG.SHEET_SNAPSHOT)return _backupSheetBeforeWrite(ss,ss.getSheetByName(name),name);
+ const r=_readAppDataExecutionBinding_();
+ if(r&&r.mode==='LEGACY')return _backupSheetBeforeWrite(ss,ss.getSheetByName(name),name);
+ if(!r||r.mode!=='APP_DATA'||!Number.isSafeInteger(r.generation)||!(/^[a-f0-9]{64}$/).test(r.digest))
+  throw Error('SNAPSHOT_RECOVERY_ROUTE_UNVERIFIED');
+ // Publishing a new AppData generation leaves this checked predecessor blob intact.
+ // The witness provider verifies the exact immutable object and pins retention.
+ const w=_pinAppDataSnapshotRecoveryPredecessor_(r);
+ if(!w||w.generation!==r.generation||w.digest!==r.digest||w.retentionPinned!==true||w.readback!==true)
+  throw Error('SNAPSHOT_RECOVERY_PREIMAGE_UNVERIFIED');
+ return {signature:r.digest,generation:r.generation,source:'IMMUTABLE_APP_DATA'};
+}

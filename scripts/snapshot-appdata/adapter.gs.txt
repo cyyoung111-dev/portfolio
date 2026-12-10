@@ -1,0 +1,189 @@
+// Non-deployed integration candidate. Properties contain only a small atomic
+// pointer, not portfolio data. No ambient legacy routing or HTTP entry point.
+function _makePrivateSnapshotBackend_(io, cfg) {
+  const fail = c => { throw Error(c); };
+  const hex = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
+  const id = s => typeof s === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(s);
+  const day = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) &&
+    !isNaN(Date.parse(s + 'T00:00:00Z')) && new Date(s + 'T00:00:00Z').toISOString().slice(0,10) === s;
+  const copy = x => JSON.parse(JSON.stringify(x));
+  if (!cfg || !hex(cfg.release) || !id(cfg.identity)) fail('CONFIG_REQUIRED');
+  const approvedTriggers = cfg.triggers || (id(cfg.writerTrigger) ? {[cfg.writerTrigger]:'CLOCK'} : null);
+  if (!approvedTriggers || !Object.keys(approvedTriggers).length ||
+      !Object.keys(approvedTriggers).every(k=>id(k)&&['CLOCK','ON_EDIT','ON_CHANGE'].includes(approvedTriggers[k])))
+    fail('CONFIG_REQUIRED');
+  const triggerKind = event => event && Object.prototype.hasOwnProperty.call(approvedTriggers,event.triggerUid)
+    ? approvedTriggers[event.triggerUid] : null;
+  function verifyRows(rows) {
+    if (!Array.isArray(rows)) fail('ROWS_REQUIRED');
+    const seen = new Set();
+    for (const r of rows) {
+      if (!Array.isArray(r) || r.length !== 12 || !day(r[0]) ||
+          typeof r[1] !== 'string' || typeof r[2] !== 'string' ||
+          r.slice(3,10).some(n => typeof n !== 'number' || !Number.isFinite(n)) ||
+          [r[10],r[11]].some(x => typeof x !== 'string')) fail('BAD_SNAPSHOT_ROW');
+      const k = JSON.stringify([r[0],r[1].trim().toUpperCase() || r[2].trim()]);
+      if ((!r[1].trim() && !r[2].trim()) || seen.has(k)) fail('MISSING_OR_DUPLICATE_SNAPSHOT_KEY');
+      seen.add(k);
+    }
+    return rows;
+  }
+  const encode = rows => JSON.stringify({schema:1,rows:verifyRows(rows)});
+  function read(ref) {
+    const raw = io.read(ref.id);
+    const doc = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!doc || doc.schema !== 1 || Object.keys(doc).sort().join(',') !== 'rows,schema') fail('BAD_BLOB_SHAPE');
+    const canonical = encode(doc.rows);
+    if (io.hash(canonical) !== ref.digest || doc.rows.length !== ref.rows) fail('CONTENT_MISMATCH');
+    return doc.rows;
+  }
+  function stage(rows) {
+    const data = encode(rows);
+    const digest = io.hash(data);
+    const ref = {id:io.create(data,digest),digest,rows:rows.length};
+    if (!id(ref.id)) fail('BAD_BLOB_ID');
+    read(ref);
+    return ref;
+  }
+  function state() {
+    const m = io.readManifest();
+    if (!m) return {state:'LEGACY',generation:0};
+    if (m.schema !== 1 || m.release !== cfg.release || !Number.isSafeInteger(m.generation) ||
+      m.generation < 1 || !['APP_DATA','LEGACY'].includes(m.state) ||
+      (m.state === 'APP_DATA' && (!m.active || !id(m.active.id) || !hex(m.active.digest) || !id(m.activation)))) fail('BAD_MANIFEST');
+    return m;
+  }
+  function publish(m) {
+    io.saveManifest(m);
+    if (JSON.stringify(state()) !== JSON.stringify(m)) fail('COMMIT_READBACK_REQUIRED');
+    return copy(m);
+  }
+  function status() {
+    const m = state();
+    return {state:m.state,generation:m.generation,backend:m.state,
+      activation:m.activation || null,firstScheduledSave:!!m.firstScheduledSave};
+  }
+  function activate({expectedGeneration,expectedLegacyDigest,expectedCandidateDigest,operation,ref}) {
+    if (!id(operation) || !hex(expectedLegacyDigest) || !hex(expectedCandidateDigest) || !ref || !ref.rows || ref.digest !== expectedCandidateDigest)
+      fail('IMPORT_PROOF_MISMATCH');
+    read(ref);
+    return io.lock(() => {
+      const m = state();
+      if (m.state === 'APP_DATA' && m.activation === operation && m.importDigest === ref.digest && m.legacyDigest === expectedLegacyDigest) return copy(m);
+      if (m.state !== 'LEGACY' || m.generation !== expectedGeneration) fail('STALE_GENERATION');
+      // Must read in the same writer exclusion boundary; callback is NOT an
+      // assertion that an independently editable sheet has been protected.
+      if (io.frozenLegacyDigest() !== expectedLegacyDigest) fail('LEGACY_CHANGED_OR_NOT_FROZEN');
+      return publish({schema:1,release:cfg.release,state:'APP_DATA',generation:m.generation+1,
+        active:ref,importDigest:ref.digest,legacyDigest:expectedLegacyDigest,activation:operation,openedAt:io.now(),firstSave:null,firstScheduledSave:null,lastSave:null});
+    });
+  }
+  function saveDateBatch(event, expected, batch) {
+    const kind=triggerKind(event) || (
+      cfg.acceptAuthenticatedApp === true && event && event.triggerKind === 'AUTHENTICATED_APP' &&
+      event.triggerUid == null && io.confirmAuthenticatedApp && io.confirmAuthenticatedApp(event)
+      ? 'AUTHENTICATED_APP' : null);
+    if (!kind || (event.triggerKind || 'CLOCK') !== kind || event.identity !== cfg.identity ||
+        !id(event.runId) || !Number.isSafeInteger(event.startedAt)) fail('NORMAL_WRITER_REQUIRED');
+    if (!expected || !Number.isSafeInteger(expected.generation) || !hex(expected.digest)) fail('EXPECTED_HEAD_REQUIRED');
+    if (!Array.isArray(batch) || !batch.length) fail('EMPTY_BATCH');
+    const dates = new Map();
+    for (const x of batch) {
+      if (!x || !day(x.date) || dates.has(x.date) || x.confirmed !== true ||
+        !verifyRows(x.rows).every(r => r[0] === x.date)) fail('UNCONFIRMED_OR_MISDATED_BATCH');
+      if (!x.rows.length && x.confirmedEmpty !== true) fail('UNPROVEN_EMPTY_DAY');
+      dates.set(x.date,x.rows);
+    }
+    const payload = io.hash(JSON.stringify(Array.from(dates).sort((a,b)=>a[0].localeCompare(b[0]))));
+    const replay = m => {
+      const r = m.lastSave && m.lastSave.runId === event.runId ? m.lastSave :
+        m.firstSave && m.firstSave.runId === event.runId ? m.firstSave :
+        m.firstScheduledSave && m.firstScheduledSave.runId === event.runId ? m.firstScheduledSave : null;
+      if (r && r.payload !== payload) fail('RUN_ID_REUSED');
+      return r;
+    };
+    const before = state();
+    if (before.state !== 'APP_DATA') fail('BACKEND_NOT_ACTIVE');
+    const previous = replay(before);
+    if (previous) return previous;
+    if (expected.generation !== before.generation || expected.digest !== before.active.digest) fail('STALE_GENERATION');
+    if (event.startedAt <= before.openedAt || event.startedAt > io.now()) fail('WRITER_TIME_MISMATCH');
+    const old = read(before.active);
+    const next = old.filter(r => !dates.has(r[0])).concat(...dates.values()).sort((a,b) => a[0].localeCompare(b[0]));
+    // Avoid a Drive write for an unchanged batch; a no-op is not a first save.
+    if (Array.from(dates).every(([d,rows]) =>
+      JSON.stringify(old.filter(r => r[0] === d)) === JSON.stringify(rows))) return io.lock(() => {
+        const m = state();
+        if (m.state !== 'APP_DATA' || m.generation !== expected.generation || m.active.digest !== expected.digest) fail('STALE_GENERATION');
+        return {outcome:'UNCHANGED',generation:m.generation};
+      });
+    const ref = stage(next);
+    return io.lock(() => {
+      const m = state();
+      if (m.state !== 'APP_DATA') fail('BACKEND_NOT_ACTIVE');
+      const r = replay(m);
+      if (r) return r;
+      if (m.generation !== expected.generation || m.active.digest !== expected.digest) fail('STALE_GENERATION');
+      const receipt = {runId:event.runId,trigger:kind==='CLOCK'?'TIME_DRIVEN_NORMAL_WRITER':kind,writerIdentity:cfg.identity,
+        release:cfg.release,releaseSource:'EXECUTED_CODE',activation:m.activation,outcome:'PERSISTED',
+        activationGeneration:m.generation-(m.lastSave ? m.lastSave.sequence : 0),
+        generation:m.generation+1,sequence:(m.lastSave ? m.lastSave.sequence : 0)+1,
+        target:ref.id,writeDigest:ref.digest,payload,startedAt:event.startedAt,savedAt:io.now()};
+      publish({...m,generation:m.generation+1,active:ref,firstSave:m.firstSave || receipt,firstScheduledSave:m.firstScheduledSave || (kind==='CLOCK'?receipt:null),lastSave:receipt});
+      return receipt;
+    });
+  }
+  function rollback(activation, expectedGeneration) {
+    return io.lock(() => {
+      const m = state();
+      if (m.state !== 'APP_DATA' || m.activation !== activation || m.generation !== expectedGeneration) fail('STALE_GENERATION');
+      if (m.firstSave || m.lastSave) fail('POST_SWITCH_WRITES_REQUIRE_RECONCILIATION');
+      if (io.frozenLegacyDigest() !== m.legacyDigest) fail('LEGACY_CHANGED_OR_NOT_FROZEN');
+      return publish({schema:1,release:cfg.release,state:'LEGACY',generation:m.generation+1});
+    });
+  }
+  return {stage,status,activate,saveDateBatch,rollback,pinActive(expected) {
+    // Every published object is immutable and no pruning endpoint exists. Read
+    // back the specific object before allowing a recovery run to proceed.
+    const m=state();
+    if (m.state!=='APP_DATA'||m.generation!==expected.generation||m.active.digest!==expected.digest)
+      fail('SNAPSHOT_RECOVERY_STALE');
+    read(m.active);
+    const latest=state();
+    if (latest.generation!==m.generation||latest.active.digest!==m.active.digest)
+      fail('SNAPSHOT_RECOVERY_STALE');
+    return {generation:m.generation,digest:m.active.digest,readback:true,retentionPinned:true};
+  },readActive() {
+    const m = state();
+    if (m.state !== 'APP_DATA') fail('BACKEND_NOT_ACTIVE');
+    return {generation:m.generation,digest:m.active.digest,rows:read(m.active),firstSave:m.firstSave,firstScheduledSave:m.firstScheduledSave};
+  }};
+}
+// Drive store factory: pass a confirmed legacy witness owned by the enclosing
+// maintenance transaction. No install/deployment or permission change here.
+function _makePrivateSnapshotGasIo_(frozenLegacyDigest) {
+  const props = PropertiesService.getScriptProperties();
+  const key = 'PRIVATE_SNAPSHOT_STORAGE_V1';
+  return {
+    now:Date.now,
+    hash(s) {
+      return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
+        .map(b => ('0' + ((b+256)%256).toString(16)).slice(-2)).join('');
+    },
+    read(id) {
+      return Drive.Files.get(id,{alt:'media'});
+    },
+    create(s,digest) {
+      const name='snapshot-'+digest+'.json';
+      return Drive.Files.create({name,parents:['appDataFolder']},Utilities.newBlob(s,'application/json',name),{fields:'id'}).id;
+    },
+    lock(body) {
+      const lock=LockService.getScriptLock(), owns=!lock.hasLock();
+      if (owns && !lock.tryLock(3000)) throw Error('WRITER_BUSY');
+      try { return body(); } finally { if (owns) lock.releaseLock(); }
+    },
+    readManifest() { return JSON.parse(props.getProperty(key) || 'null'); },
+    saveManifest(m) { props.setProperty(key,JSON.stringify(m)); },
+    frozenLegacyDigest:typeof frozenLegacyDigest === 'function' ? frozenLegacyDigest : () => null
+  };
+}

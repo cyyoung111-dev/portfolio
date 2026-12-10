@@ -1,0 +1,33 @@
+// Owner release controller only. No HTTP route and no implicit activation.
+// Observations are collected by adapters from published/installed executions,
+// never inferred from the version label or accepted from the client.
+function _commitBoundSnapshotRoute_(intent,io) {
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const valid=x=>x&&x.release===SNAPSHOT_BINDING_RELEASE_;
+ if(!valid(intent)||!hex(intent.legacyDigest)||!hex(intent.candidateDigest)||
+    !hex(intent.archiveDigest)||!hex(intent.evidenceDigest)||!Number.isSafeInteger(intent.expiresAt)||
+    intent.expiresAt<=io.now()||!io.verifyOperationApproval(intent))
+  throw Error('SNAPSHOT_CUTOVER_INTENT_UNVERIFIED');
+ const current=io.readReleaseEvidence(), names=Object.keys(SNAPSHOT_BOUND_HANDLERS_);
+ if(!valid(current)||current.digest!==intent.evidenceDigest||current.liveWebRelease!==intent.release||
+    current.headRelease!==intent.release||current.backendConfig?.release!==intent.release||current.webAuthConfigured!==true||
+    current.hasOpenRepair!==false||current.readParity!==true||
+    names.some(n=>current.executionReleaseByHandler?.[n]!==intent.release))
+  throw Error('SNAPSHOT_CUTOVER_RELEASE_UNVERIFIED');
+ const candidate=io.readVerifiedCandidate(intent.candidateDigest,intent.archiveDigest);
+ if(!candidate||candidate.ref?.digest!==intent.candidateDigest||candidate.archiveVerified!==true)
+  throw Error('SNAPSHOT_CUTOVER_CANDIDATE_UNVERIFIED');
+ // Backend takes its own shared script lock and verifies the current pause
+ // plus full exact legacy baseline again immediately before pointer write.
+ const gasIo=io.backendIo(() => {
+   const fence=io.readFencedLegacy();
+   return fence&&fence.inFlight===0&&fence.paused===true&&fence.editorExcluded===true&&
+     fence.reopenReady===true&&io.now()<intent.expiresAt ? fence.digest : null;
+ });
+ const backend=_makePrivateSnapshotBackend_(gasIo,current.backendConfig);
+ const m=backend.activate({operation:intent.operation,expectedGeneration:intent.expectedGeneration,
+   expectedLegacyDigest:intent.legacyDigest,expectedCandidateDigest:intent.candidateDigest,ref:candidate.ref});
+ if(!m||m.active?.digest!==intent.candidateDigest||backend.status().activation!==intent.operation)
+  throw Error('SNAPSHOT_CUTOVER_PUBLISH_UNVERIFIED');
+ return {state:'ACTIVATED_AWAITING_FIRST_SCHEDULED_SAVE',generation:m.generation};
+}
