@@ -6,7 +6,7 @@ import {openSnapshotOwnerJournals} from '../snapshot-session-journal.mjs';
 import {buildRuntimeWire} from './runtime-wire.mjs';
 import {createDormantCodeFence} from './stage-fence.mjs';
 import {createAppDataDeploymentHealth} from './operating-health.mjs';
-import {stageProtectedAppData,rollbackProtectedAppData} from './protected-stage.mjs';
+import {stageProtectedAppData,rollbackProtectedAppData,restoreUnpublishedAppDataEditor} from './protected-stage.mjs';
 
 export async function openDormantOwnerPort({directory,release,fence,deployToken,statusToken,statusUrl,approval,clock=Date.now}={}){
  if(typeof approval!=='function'||typeof deployToken!=='string'||deployToken.length<12||
@@ -25,6 +25,7 @@ export async function openDormantOwnerPort({directory,release,fence,deployToken,
    async inspect(){const f=await readFence();return {phase:f.phase,storage:f.storage,archivesPreserved:f.preservedAuditCount,
      readinessVerified:true,serverInstallStarted:false,storageChanged:false};},
    stage:()=>stageProtectedAppData({...common,readDeploymentHealth}),
+   restoreUnpublished:({previous}={})=>restoreUnpublishedAppDataEditor({...common,previous}),
    rollback:({previous,stagedVersion}={})=>rollbackProtectedAppData({...common,previous,stagedVersion})
  });
 }
