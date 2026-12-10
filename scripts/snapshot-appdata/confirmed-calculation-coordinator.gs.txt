@@ -35,6 +35,16 @@ function _makeConfirmedCalculationCoordinator_(writer,hash,calculateDay){
    // including on the historical-receipt path. Do not adopt another source
    // generation merely because a later job already has a receipt.
    if(req.expectedSource!==undefined&&!same(req.expectedSource,head.source))fail('SOURCE_NOT_READY');
+   // Replay identity includes the ORIGINAL confirmed input. A stale
+   // snapshot head can reuse its existing same-input receipt, but a
+   // different input generation must never be mistaken for that request.
+   if(req.checkpoint!==undefined){
+    const c=req.checkpoint;
+    if(!Array.isArray(c)||c.length!==5||c[0]!==head.epoch||
+       !Number.isSafeInteger(c[1])||c[1]<1||c[1]>head.generation||
+       typeof c[2]!=='string'||!/^[a-f0-9]{64}$/.test(c[2])||
+       c[3]!==checkpoint[3]||c[4]!==checkpoint[4])fail('STALE_CHECKPOINT');
+   }
    const eventId=_confirmedInputWorkKey_(req.epoch,req.kind,req.date,head.source,hash);
    const query={...auth,kind:req.kind,date:req.date,eventId,source:head.source};
    const lookup=()=>writer.lookupConfirmedJob(query);
