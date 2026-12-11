@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const ctx=vm.createContext({});
-vm.runInContext(['confirmed-input-manifest','confirmed-installed-owner-ports'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-installed-owner-ports'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
 function fixture(){
  const cfg={epoch:'synthetic-adapter-1211',projectId:'fixture_project_123456789',cloudAppId:'fixture_cloud_app_123456789',packageSha:hash('pkg'),release:hash('pkg'),identity:'fixture_cloud_app_123456789',credentialSha:hash('fixture-credential'),legacyCredentialSha:hash('old'),maxObjectBytes:5000000,triggers:{}};
  const prefix='confirmed_install_'+cfg.epoch+'_',props=new Map([['confirmed_install_config_v1',JSON.stringify(cfg)]]),files=new Map();
@@ -101,4 +101,22 @@ test('reviewed observation queue only accepts exact source and completion proof;
   assert.equal(done.completed,true);assert.equal(io.nextObservation(source),null);
   assert.equal(JSON.parse(f.props.get(key)).status,'COMPLETED');
  });
+});
+
+test('prepared baseline can be read without legacy control; mutation and drift fail closed',()=>{
+ const f=fixture(),rows=[['2026-12-10','005930','fixture',1,100,100,110,110,10,10,'TEST','']];
+ const text=JSON.stringify({rows}),ref={id:'fixture_prepared_123456789',name:'portfolio-prepared-fixture.json',sha:hash(text)};
+ f.files.set(ref.id,{name:ref.name,text});
+ const preview=f.put('preview',{ownerReviewed:true,mode:'PREPARED_NOT_ACTIVE',baselineSha:hash('baseline'),capturedAt:'2026-12-11T15:41:25+09:00',rowCount:1,quarantineCount:0,rowsRef:ref,rowsField:'rows'});
+ f.props.set(f.prefix+'preview_ref',JSON.stringify(preview));f.props.delete(f.prefix+'control_ref');
+ const req={epoch:f.cfg.epoch,credential:'fixture-credential',offset:0,limit:20,previewSha:null};
+ const before=JSON.stringify([...f.props]),size=f.files.size,result=f.p.ownerIo.readPreparedPreview(req);
+ assert.equal(result.mode,'PREPARED_NOT_ACTIVE');assert.equal(result.writesOpen,false);assert.equal(result.routeActive,false);
+ assert.equal(result.rows[0][1],'005930');assert.equal(result.total,1);
+ assert.equal(JSON.stringify([...f.props]),before);assert.equal(f.files.size,size);
+ assert.throws(()=>f.p.ownerIo.readPreparedPreview({...req,credential:'old'}),/PREVIEW_REQUEST/);
+ assert.throws(()=>f.p.ownerIo.readPreparedPreview({...req,action:'mutateSource'}),/PREVIEW_REQUEST/);
+ assert.throws(()=>f.p.ownerIo.readPreparedPreview({...req,previewSha:hash('changed')}),/PREVIEW_CHANGED/);
+ assert.throws(()=>f.p.ownerIo.withVerifiedReadFence(()=>f.p.ownerIo.readOwnerControl()),/MISSING_RECORD/);
+ f.files.get(ref.id).text+=' ';assert.throws(()=>f.p.ownerIo.readPreparedPreview(req),/PREVIEW_READBACK/);
 });

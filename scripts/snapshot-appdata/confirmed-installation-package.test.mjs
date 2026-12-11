@@ -85,3 +85,11 @@ test('uncertain device response retains the original event even if next request 
  const state=await run();assert.equal(state.pending.eventId,'fixture-event');assert.equal(state.pendingUncertain,true);
  assert.equal(cleared,0);assert.equal(attempts,2);
 });
+
+test('prepared view does not dispatch operating runtime',()=>{
+ const f=fixture(),page=f.ctx.doGet({queryString:'view=prepared',parameters:{view:['prepared']}});
+ assert.match(page,/읽기 전용/);assert.match(page,/운영 미전환/);assert.equal(f.opened(),0);
+ new vm.Script(page.split('<script>')[1].split('</script>')[0]);
+ assert.equal(JSON.parse(f.ctx.doGet({queryString:'view=prepared&extra=1',parameters:{view:['prepared'],extra:['1']}})).error,'POST_REQUIRED');
+ assert.equal(f.ctx.confirmedPreparedPreview('{}').ok,false);assert.equal(f.opened(),0);
+});
