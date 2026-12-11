@@ -717,3 +717,176 @@ function _confirmedOwnerCutoverEntry1680_(io){
    bindingSha:preview.bindingSha,manifestSha:preview.binding.manifestSha,snapshotDigest:preview.binding.snapshotDigest};
  }});
 }
+
+
+// Owner cutover local operations. No caller-facing RPC, no legacy operation.
+// External owner evidence must be supplied by the actual management/device
+// surfaces; these methods do not create or attest those observations.
+function _ownerInitialReadback1680_(authority,seed,hash){
+ const fail=()=>{throw Error('OWNER_INITIAL_READBACK');};
+ const before=authority.inspect();
+ if(!before||before.pending!==false||before.head.revision!==1||before.snapshotGeneration!==1||
+    before.source.sourceGeneration!==1||before.source.manifestSha!==seed.manifestSha)fail();
+ const v=authority.io.lock(()=>({bundle:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
+ const after=authority.inspect(),same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(!same(before,after)||v.bundle.generation!==1||v.snapshot.generation!==1||
+    v.snapshot.digest!==seed.snapshotDigest||hash(JSON.stringify(v.snapshot.rows))!==seed.snapshotDigest||
+    !same(v.snapshot.source,before.source)||v.snapshot.journal.length!==0)fail();
+ return {generation:1,pending:false,manifestSha:before.source.manifestSha,snapshotDigest:v.snapshot.digest,
+  head:before.head,source:before.source};
+}
+function _ownerInitialReadbackGas1680_(seed){
+ const p=_confirmedInstalledPorts_(),a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(p.cfg),p.cfg);
+ return _ownerInitialReadback1680_(a,seed,p.ownerIo.hash);
+}
+function _ownerInitializeAndReadbackGas1680_(seed,intent){
+ const b=_confirmedInstalledOwnerSeed_(),v=b.preview();
+ if(!seed||v.bindingSha!==seed.bindingSha||v.binding.manifestSha!==seed.manifestSha||
+    v.binding.snapshotDigest!==seed.snapshotDigest||!intent||intent.bindingSha!==seed.bindingSha)
+  throw Error('OWNER_INITIAL_BINDING');
+ // Existing bootstrap consumes the exact approved, single-use intent.
+ b.initialize(intent);
+ return {acknowledged:true,..._ownerInitialReadbackGas1680_(seed)};
+}
+function _ownerCheckScheduleInventory1680_(cfg,actual,expectedPlan){
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const names=expectedPlan.map(r=>r.handler).sort();
+ if(![7,8].includes(names.length)||!same(Object.keys(cfg.triggers).sort(),names)||
+    !Array.isArray(actual)||actual.length!==names.length||
+    names.some(h=>!cfg.triggers[h]||cfg.triggers[h].eventType!=='CLOCK'||cfg.triggers[h].source||
+      actual.filter(t=>t.handler===h&&t.uid===cfg.triggers[h].uid&&t.eventType==='CLOCK'&&!t.source).length!==1))
+  throw Error('OWNER_SCHEDULE_INVENTORY');
+ return {installed:names.length,triggers:cfg.triggers,active:false,uidReadback:true};
+}
+function _ownerArmSchedulesGas1680_(){
+ const p=_confirmedInstalledPorts_(),plan=p.ownerIo.withVerifiedReadFence(()=>p.ownerIo.readScheduleApproval()).plan;
+ const before=_snapshotGasOwnerTriggerInventory_();
+ if(before.length===0&&Object.keys(p.cfg.triggers).length===0)_confirmedInstalledRegisterSchedules_();
+ // No second creation when exact schedule is already present; partial or
+ // unknown inventory remains held rather than being blindly repaired.
+ return _ownerCheckScheduleInventory1680_(_confirmedInstalledPorts_().cfg,_snapshotGasOwnerTriggerInventory_(),plan);
+}
+function _ownerPromoteStaged1680_(env,expected,p,local){
+ const fail=x=>{throw Error('OWNER_ACTIVATE_'+x);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ const cfg=JSON.parse(env.get('confirmed_install_config_v1')),key='confirmed_install_'+cfg.epoch+'_control_ref';
+ const identity={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha};
+ function read(ref,kind){
+  if(!ref||!hex(ref.sha)||ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')fail('REF');
+  const raw=env.readAppData(ref);
+  if(!raw||raw.name!==ref.name||env.hash(raw.text)!==ref.sha)fail('DIGEST');
+  const v=JSON.parse(raw.text);
+  if(v.kind!==kind||Object.keys(identity).some(k=>v[k]!==identity[k]))fail('IDENTITY');
+  return v;
+ }
+ function issue(kind,value){
+  const body=JSON.stringify({...value,...identity,kind}),sha=env.hash(body),
+   name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+  let hits=env.find(name);
+  if(!Array.isArray(hits)||hits.length>1)fail('LOOKUP');
+  if(!hits.length){const r=env.create(name,body);hits=env.find(name);if(hits.length!==1||hits[0].id!==r.id)fail('CREATE');}
+  const ref={id:hits[0].id,name,sha};
+  if(env.readAppData(ref).text!==body||!same(read(ref,kind),JSON.parse(body)))fail('READBACK');
+  return ref;
+ }
+ if(!p||!local||['readInitial','inventory','verifyBackup'].some(k=>typeof local[k]!=='function'))fail('PORTS');
+ return env.withUserLock(()=>{
+  const current=()=>JSON.parse(env.get(key)||'null');
+  if(!expected||!same(current(),expected))fail('STALE_POINTER');
+  const old=read(expected,'control'),fence=read(old.fenceRef,'fence'),exclusion=read(old.exclusionRef,'exclusion');
+  const observed=_ownerBindLockObservation1680_(env,p.lockObservation,old.expiresAt);
+  const owner=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn()});
+  const check=owner.ownerIo.withVerifiedReadFence(()=>({control:owner.ownerIo.readOwnerControl(),schedule:owner.ownerIo.readScheduleApproval()}));
+  if(old.mode!=='STAGED'||old.writesOpen||old.routeActive||check.control.routeActive||
+     observed.sourceFileIdSha!==fence.sourceFileIdSha||observed.sourceVersion!==fence.sourceVersion||
+     observed.observedAt<fence.observedAt||!_confirmedLegacyExclusionValid_(exclusion,old.fenceReceiptSha))fail('FENCE');
+  const a=p.reviewedActivation;
+  if(!a||a.ownerReviewed!==true||a.approved!==true||a.controlSha!==expected.sha||
+     a.fenceReceiptSha!==old.fenceReceiptSha||a.exclusionReceiptSha!==old.exclusionReceiptSha||
+     a.lockEvidenceSha!==observed.sourceLockEvidenceSha||!Number.isSafeInteger(a.expiresAt)||a.expiresAt<=env.now()||
+     !hex(a.pcEvidenceSha)||!hex(a.mobileEvidenceSha)||!hex(a.sourceCollectionEvidenceSha)||!hex(a.leaseRefreshEvidenceSha)||
+     a.pcStagedTransportVerified!==true||a.mobileStagedTransportVerified!==true||
+     a.sourceCollectionReadback!==true||a.leaseRefreshReadback!==true)fail('OWNER_EVIDENCE');
+  const initial=local.readInitial({manifestSha:a.manifestSha,snapshotDigest:a.snapshotDigest});
+  if(!initial||initial.generation!==1||initial.pending!==false||initial.manifestSha!==a.manifestSha||
+     initial.snapshotDigest!==a.snapshotDigest||!same(initial.head,a.initialHead))fail('INITIAL');
+  const schedule=_ownerCheckScheduleInventory1680_(cfg,local.inventory(),check.schedule.plan);
+  const ready=read(old.readinessRef,'readiness');
+  if(ready.ownerReviewed!==true||ready.expiresAt<=env.now()||!Array.isArray(ready.entries)||
+     ready.entries.some(e=>e.confirmed!==true||!hex(e.readinessSha)||!same(e.source,initial.source)))fail('READINESS');
+  const routes=['DEVICE',...check.schedule.plan.filter(row=>row.handler!=='runConfirmedPortableBackup2230'&&row.handler!=='runPortfolioCloseWatchdog2030').map(row=>row.handler)];
+  if(routes.some(route=>!ready.entries.some(e=>e.route===route)))fail('READINESS_ROUTES');
+  const policy=read(old.backupPolicyRef,'backup-policy');
+  if(policy.ownerReviewed!==true||policy.approved!==true||policy.fenceReceiptSha!==old.fenceReceiptSha||
+     policy.expiresAt<=env.now()||policy.store!=='OWNER_PRIVATE_DRIVE_FILE'||policy.retention!=='KEEP_ALL_UNTIL_OWNER_REVIEW'||
+     !policy.seed||policy.seed.epoch!==cfg.epoch||policy.seed.revision!==1)fail('BACKUP_POLICY');
+  // Initial backup policy only knew epoch/revision before the first head
+  // existed. Bind the real two immutable object references now.
+  if((policy.seed.input||policy.seed.snapshot)&&!same(policy.seed,initial.head))fail('BACKUP_SEED');
+  const backup=local.verifyBackup({...policy,seed:initial.head},initial);
+  if(!backup||backup.backupReadback!==true||backup.restoreReadOnly!==true||
+     !same(backup.head,initial.head)||!hex(backup.archiveSha))fail('BACKUP_READBACK');
+  const next={...old,mode:'CONFIRMED',routeActive:true,writesOpen:true,
+    expiresAt:Math.min(old.expiresAt,a.expiresAt,policy.expiresAt,ready.expiresAt),
+    backupPolicyRef:issue('backup-policy',{...policy,seed:initial.head}),
+    activationEvidenceSha:env.hash(_confirmedInputCanonical_(a)),initialBackupSha:backup.archiveSha};
+  // Optional independently issued operational source/catalog references
+  // are only accepted when reviewed, current and tied to the same fence.
+  const kinds={publicationRef:'publication',navFileRef:'nav-file',navCatalogRef:'nav-catalog',
+   navMutationRef:'nav-mutation',observationCatalogRef:'observation-resolution'};
+  for(const [k,ref] of Object.entries(p.operatingRefs||{})){
+   if(!Object.prototype.hasOwnProperty.call(kinds,k))fail('OPERATING_REF');
+   const v=read(ref,kinds[k]);
+   if(v.ownerReviewed!==true||v.fenceReceiptSha!==old.fenceReceiptSha||
+      !Number.isSafeInteger(v.expiresAt)||v.expiresAt<=env.now())fail('OPERATING_EVIDENCE');
+   next[k]=ref;
+  }
+  const candidate=issue('control',next);
+  const preview=_makeConfirmedInstalledOwnerPorts_({...env,get:k=>k===key?JSON.stringify(candidate):env.get(k),withUserLock:fn=>fn()});
+  const verify=ports=>ports.ownerIo.withVerifiedReadFence(()=>{
+   const c=ports.ownerIo.readOwnerControl();
+   if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded||c.fenceReceiptSha!==old.fenceReceiptSha)fail('CONTROL');
+   return c;
+  });
+  verify(preview);
+  if(next.expiresAt<=env.now()||env.now()-observed.observedAt>300000||!same(current(),expected)||
+     !same(local.readInitial({manifestSha:a.manifestSha,snapshotDigest:a.snapshotDigest}),initial))fail('DRIFT');
+  _ownerCheckScheduleInventory1680_(cfg,local.inventory(),check.schedule.plan);
+  env.set(key,JSON.stringify(candidate));
+  if(!same(current(),candidate))fail('POINTER_UNCERTAIN');
+  verify(owner);
+  return {routeActive:true,writesOpen:true,controlSha:candidate.sha,expiresAt:next.expiresAt,
+   scheduleCount:schedule.installed,initialBackupSha:backup.archiveSha};
+ });
+}
+function _ownerPromoteStagedGas1680_(expected,p){
+ const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_(),
+   authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(owner.cfg),owner.cfg);
+ return _ownerPromoteStaged1680_(env,expected,p,{
+  readInitial:seed=>_ownerInitialReadback1680_(authority,seed,env.hash),
+  inventory:_snapshotGasOwnerTriggerInventory_,
+  verifyBackup:(policy,initial)=>_saveConfirmedPortableBackup_(authority,initial.head,initial.head,
+    owner.ownerIo.openExternalBackup(policy),env.hash)
+ });
+}
+// Close only the new project's write/read pointer, preserve immutable data
+// and the exact previous pointer for explicit reconciliation. No legacy
+// restore here. Scheduled functions fail closed once the pointer is absent.
+function _ownerCloseNewGas1680_(expected){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ const key='confirmed_install_'+cfg.epoch+'_control_ref',props=PropertiesService.getScriptProperties();
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ return env.withUserLock(()=>{
+  if(!expected||!same(JSON.parse(env.get(key)||'null'),expected))throw Error('OWNER_CLOSE_STALE_POINTER');
+  const archiveKey=key+'_closed_'+expected.sha;
+  env.set(archiveKey,JSON.stringify(expected));
+  if(!same(JSON.parse(env.get(archiveKey)),expected))throw Error('OWNER_CLOSE_PREIMAGE');
+  props.deleteProperty(key);
+  if(env.get(key)!==null)throw Error('OWNER_CLOSE_UNCERTAIN');
+  // Existing registered new triggers may be explicitly removed by the owner
+  // after closure; never claim they were removed if they still exist.
+  return {writesOpen:false,routeActive:false,schedulesInactive:_snapshotGasOwnerTriggerInventory_().length===0,
+   closedControlSha:expected.sha};
+ });
+}
