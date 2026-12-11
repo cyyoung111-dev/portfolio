@@ -1,0 +1,54 @@
+// Portable, read-only recovery independent of the original AppData provider.
+// Archive contains financial bytes: never publish to Git, logs or a public URL.
+function _openConfirmedPortableBackup_(archive,hash){
+ const fail=c=>{throw Error('CONFIRMED_BACKUP_'+c);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const clone=v=>JSON.parse(JSON.stringify(v));
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!archive||typeof hash!=='function'||!hex(archive.archiveSha)||!archive.payload||
+    hash(_confirmedInputCanonical_(archive.payload))!==archive.archiveSha)fail('ARCHIVE_HASH');
+ const p=clone(archive.payload);
+ if(p.schema!==1||!p.seed||!p.current||!Array.isArray(p.objects)||!p.evidence||
+    p.seed.epoch!==p.epoch||p.current.epoch!==p.epoch)fail('FORMAT');
+ const expected=new Map(),objects=new Map();
+ for(const h of [p.seed,p.current])for(const kind of ['input','snapshot']){
+  const r=h[kind];
+  if(!r||typeof r.id!=='string'||!hex(r.sha)||typeof r.name!=='string')fail('REFERENCE');
+  if(expected.has(r.id)&&!same(expected.get(r.id),r))fail('REFERENCE_COLLISION');
+  expected.set(r.id,r);
+ }
+ if(p.objects.length!==expected.size)fail('OBJECT_COUNT');
+ for(const o of p.objects){
+  if(!o||!o.ref||objects.has(o.ref.id)||!same(expected.get(o.ref.id),o.ref)||
+     typeof o.text!=='string'||hash(o.text)!==o.ref.sha)fail('OBJECT_HASH');
+  objects.set(o.ref.id,{name:o.ref.name,text:o.text});
+ }
+ let locked=false;
+ const deny=()=>fail('READ_ONLY');
+ const port={hash,bytes:s=>s.length,lock(fn){if(locked)fail('LOCK');locked=true;try{return fn();}finally{locked=false;}},
+  getHead:()=>clone(p.current),getPending:()=>null,setHead:deny,setPending:deny,createObject:deny,
+  readObject(r){if(!locked)fail('LOCK');return objects.get(r.id);}};
+ const authority=_makeConfirmedInputAuthority_(port,{epoch:p.epoch,maxObjectBytes:1000});
+ const restored=authority.inspectRollback(p.seed,p.current);
+ if(!same(restored,p.evidence))fail('LINEAGE');
+ const contents=authority.io.lock(()=>({bundle:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
+ return {archiveSha:archive.archiveSha,epoch:p.epoch,head:clone(p.current),evidence:restored,
+  bundle:clone(contents.bundle),snapshot:clone(contents.snapshot),readOnly:true,routeChanged:false};
+}
+// Explicit external backup port; it must be an independently controlled
+// destination, not the original AppData namespace. No implicit provider scope.
+// The caller owns durable storage/retention and supplies exact readback bytes.
+function _saveConfirmedPortableBackup_(authority,seed,expectedCurrent,backup,hash){
+ if(!backup||typeof backup.create!=='function'||typeof backup.read!=='function'||typeof hash!=='function')
+  throw Error('CONFIRMED_BACKUP_PORT');
+ const archive=authority.exportBackup(seed,expectedCurrent);
+ const text=JSON.stringify(archive),name='portfolio-backup-'+archive.payload.epoch+'-'+archive.archiveSha+'.json';
+ const ref=backup.create(name,text);
+ if(!ref||ref.name!==name||typeof ref.id!=='string'||!ref.id)throw Error('CONFIRMED_BACKUP_WRITE_UNCERTAIN');
+ const stored=backup.read(ref);
+ if(!stored||stored.name!==name||stored.text!==text)throw Error('CONFIRMED_BACKUP_EXTERNAL_READBACK');
+ const restored=_openConfirmedPortableBackup_(JSON.parse(stored.text),hash);
+ if(restored.archiveSha!==archive.archiveSha)throw Error('CONFIRMED_BACKUP_RESTORE');
+ return {ref,archiveSha:restored.archiveSha,head:restored.head,evidence:restored.evidence,
+  backupReadback:true,restoreReadOnly:true,routeChanged:false};
+}

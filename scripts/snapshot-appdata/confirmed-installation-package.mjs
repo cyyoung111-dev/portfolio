@@ -8,7 +8,7 @@ export const confirmedModules=Object.freeze([
  'independent-writer-gate','trigger-binding','confirmed-input-manifest',
  'confirmed-input-authority','confirmed-financial-calculator','confirmed-calculation-coordinator',
  'confirmed-portfolio-runtime','confirmed-operating-entry','confirmed-source-publication',
- 'confirmed-owner-bootstrap','confirmed-installation-entry'
+ 'confirmed-owner-bootstrap','confirmed-portable-backup','confirmed-installation-entry'
 ]);
 const load=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
 export function buildConfirmedInstallation({ownerAdapterSource}={}){

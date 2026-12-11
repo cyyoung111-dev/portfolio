@@ -189,7 +189,25 @@ function _makeConfirmedInputAuthority_(port,cfg){
   // Owner-side read-only recovery evidence. The seed is the exact recorded
   // initial master pointer, not an arbitrary earlier snapshot. No route or
   // pointer mutation occurs here, even when the candidate is unchanged.
-  inspectRollback(seed,expectedCurrent){return lock(()=>{
+  inspectRollback(seed,expectedCurrent){return lock(()=>inspectRollbackLocked(seed,expectedCurrent));},
+  // Read-only, byte-exact portable archive under the same authority lock.
+  exportBackup(seed,expectedCurrent){return lock(()=>{
+   const evidence=inspectRollbackLocked(seed,expectedCurrent),h=current(),objects=[];
+   const seen=new Set();
+   for(const pointer of [seed,h])for(const kind of ['input','snapshot']){
+    const r=pointer[kind];if(seen.has(r.id))continue;seen.add(r.id);
+    const f=port.readObject(r);
+    if(!f||f.name!==r.name||typeof f.text!=='string'||port.hash(f.text)!==r.sha)fail('BACKUP_READBACK');
+    objects.push({ref:clone(r),text:f.text});
+   }
+   if(!same(head(),h)||port.getPending()!==null)fail('BACKUP_DRIFT');
+   const payload={schema:1,epoch:cfg.epoch,seed:clone(seed),current:clone(h),objects,evidence};
+   return {payload,archiveSha:port.hash(_confirmedInputCanonical_(payload))};
+  });},
+  inspect(){return lock(()=>{const h=current();return {head:clone(h),source:verifyInput(h).source,
+    snapshotGeneration:verifySnapshot(h).generation,pending:port.getPending()!==null};});}
+ });
+ function inspectRollbackLocked(seed,expectedCurrent){
    const h=current();
    if(port.getPending()!==null)fail('ROLLBACK_PENDING');
    if(!seed||seed.epoch!==cfg.epoch||seed.revision!==1||
@@ -232,10 +250,7 @@ function _makeConfirmedInputAuthority_(port,cfg){
     // Separate owner approval, verified drain of BOTH writer paths and
     // source reconciliation are required for any real route change.
     ownerDrainRequired:true};
-  });},
-  inspect(){return lock(()=>{const h=current();return {head:clone(h),source:verifyInput(h).source,
-    snapshotGeneration:verifySnapshot(h).generation,pending:port.getPending()!==null};});}
- });
+ }
 }
 
 // Google Drive AppData implementation. Project ID must be explicitly pinned in

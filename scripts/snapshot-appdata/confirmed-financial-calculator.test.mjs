@@ -73,7 +73,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 function runtimeFixture(){
  const context=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS');},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS');}});
  vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority',
-  'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime','trigger-binding','confirmed-operating-entry','confirmed-source-publication'].map(load).join('\n'),context);
+  'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime','trigger-binding','confirmed-operating-entry','confirmed-source-publication','confirmed-portable-backup'].map(load).join('\n'),context);
  let head=null,pending=null,locked=false,count=0;const objects=new Map();
  let readHook=null;
  const port={hash,bytes:s=>Buffer.byteLength(s),
@@ -103,7 +103,7 @@ function runtimeFixture(){
   next.inputs.fx.data[0][2]=1500;next.inputs.fx.contentSha=hash(context._confirmedInputCanonical_(next.inputs.fx.data));
   return runtime.publishInputs(next,source);
  };
- return {runtime,auth,context,port,cfg,bundle,source,count:()=>count,reviseFx,setReadHook:fn=>{readHook=fn;}};
+ return {runtime,auth,context,port,cfg,bundle,source,seed:clone(head),count:()=>count,reviseFx,setReadHook:fn=>{readHook=fn;}};
 }
 test('composed runtime runs actual financial calculator once across seven calculation handlers and two device requests',()=>{
  const f=runtimeFixture(),r=f.runtime,auth=f.auth,initial=clone(r.readForDevice(auth));
@@ -296,4 +296,35 @@ test('reviewed source publication saves trade and NAV together; recalc sees new 
 test('publication rejects evidence drift and invalid content before durable write',()=>{
  let f=reviewedPublicationFixture();f.drift();assert.throws(()=>f.publish(),/EVIDENCE_CHANGED/);assert.equal(f.count(),2);
  f=reviewedPublicationFixture();f.receipt.data.nav[0][3]++;assert.throws(()=>f.publish(),/EVIDENCE_MISMATCH/);assert.equal(f.count(),2);
+});
+
+test('portable external backup preserves changed trade/NAV, latest snapshot and journal without original provider',()=>{
+ const f=reviewedPublicationFixture();f.publish();
+ const latest=f.runtime.readForDevice(f.auth);f.runtime.runForDevice({...f.auth,date,checkpoint:latest.checkpoint});
+ const a=f.context._makeConfirmedInputAuthority_(f.port,f.cfg),h=clone(a.inspect().head);
+ const store=new Map(),backup={create(name,text){const ref={id:'external_fixture',name};store.set(ref.id,{name,text});return ref;},read:r=>store.get(r.id)};
+ const b=clone(f.context._saveConfirmedPortableBackup_(a,f.seed,h,backup,hash));
+ assert.equal(b.backupReadback,true);assert.equal(b.evidence.current.journalCount,1);
+ f.setReadHook(()=>{throw Error('ORIGINAL_PROVIDER_UNAVAILABLE');});
+ const r=clone(f.context._openConfirmedPortableBackup_(JSON.parse(store.get(b.ref.id).text),hash));
+ assert.equal(r.bundle.generation,2);assert.equal(r.snapshot.generation,2);assert.equal(r.snapshot.journal.length,1);
+ assert.equal(r.bundle.inputs.ledger.data.length,f.bundle.inputs.ledger.data.length+1);
+ assert.equal(r.bundle.inputs.nav.data.length,f.bundle.inputs.nav.data.length+1);
+ assert.equal(byCode(r.snapshot.rows)['005930'][7],1080);assert.equal(byCode(r.snapshot.rows).F00001[7],1250);
+ assert.equal(r.evidence.current.journalSha,b.evidence.current.journalSha);assert.equal(r.readOnly,true);
+ assert.equal(f.count(),4);
+});
+test('portable archive detects tamper, missing object, stale head and failed external readback',()=>{
+ const f=reviewedPublicationFixture();f.publish();
+ const a=f.context._makeConfirmedInputAuthority_(f.port,f.cfg),h=clone(a.inspect().head);
+ const archive=clone(a.exportBackup(f.seed,h));
+ let bad=clone(archive);bad.payload.objects[0].text+=' ';
+ assert.throws(()=>f.context._openConfirmedPortableBackup_(bad,hash),/ARCHIVE_HASH/);
+ bad.archiveSha=hash(f.context._confirmedInputCanonical_(bad.payload));
+ assert.throws(()=>f.context._openConfirmedPortableBackup_(bad,hash),/OBJECT_HASH/);
+ bad=clone(archive);bad.payload.objects.pop();bad.archiveSha=hash(f.context._confirmedInputCanonical_(bad.payload));
+ assert.throws(()=>f.context._openConfirmedPortableBackup_(bad,hash),/OBJECT_COUNT/);
+ assert.throws(()=>a.exportBackup(f.seed,f.seed),/ROLLBACK_HEAD_MISMATCH/);
+ assert.throws(()=>f.context._saveConfirmedPortableBackup_(a,f.seed,h,{create:(name,text)=>({id:'bad',name}),read:()=>null},hash),/EXTERNAL_READBACK/);
+ assert.equal(f.count(),3);
 });
