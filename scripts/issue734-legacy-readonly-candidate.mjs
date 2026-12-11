@@ -49,7 +49,7 @@ function patchGas(source,helpers){
   }
   if(source.indexOf("issue734_legacy_read_only_v1")>=0)throw Error("ALREADY_PATCHED");
   var auth="if (!_isAuthorizedRequest(params)) return jsonError('인증 실패');";
-  ["doGet","doPost"].forEach(function(n){edit(n,auth,"\n  if (_issue734LegacyReadOnlyMode_()) return _issue734LegacyReadDispatch_(params);");});
+  ["doGet","_dispatchPortfolioPost_"].forEach(function(n){edit(n,auth,"\n  if (_issue734LegacyReadOnlyMode_()) return _issue734LegacyReadDispatch_(params);");});
   edit("_settlePendingCodeDeleteForRead_","if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_settlePendingCodeDeleteForRead_', _settlePendingCodeDeleteForRead_, this, arguments);","\n  if (_issue734LegacyReadOnlyMode_()) {\n    if (PropertiesService.getScriptProperties().getProperty(CODE_DELETE_TXN_KEY_)) throw Error('LEGACY_READ_ONLY_PENDING');\n    return;\n  }");
   edit("_issue507GateEnter_","var s=_issue507GateReconcile_(props,_issue507GateRead_(props));","\n    if (_issue734LegacyReadOnlyMode_(props) && name !== 'doGet' && name !== 'doPost') throw Error('LEGACY_READ_ONLY');");
   return source+"\n"+helpers+"\n";
@@ -77,6 +77,38 @@ function test(){
   let n=0;function check(ok,label){if(!ok)throw Error("TEST:"+label);n++;}
   for(const p of [{},{action:"saveManualPrice"},{action:"syncTrades"},{action:"getPrices",codes:"A",persist:"1"},{action:"getPrices",codes:"A",persist:true},{action:"getPrices",codes:"A",persist:"false"},{action:"constructor"},{action:"unreviewedAction"}])check(!_issue734LegacyReadPolicy_(p),JSON.stringify(p));
   for(const p of [{action:"getBootstrap"},{action:"getPrices",codes:"A",persist:"0"},{action:"getPrices",codes:"A"},{action:"getPriceHistory"},{action:"getHistorySource"},{action:"getHistorySourceDetail"},{action:"getTrades"}])check(_issue734LegacyReadPolicy_(p),JSON.stringify(p));
+
+  // v377 dispatch contract: POST parsing/admission stays unchanged; both HTTP
+  // routes are fenced only after the actual authentication statement.
+  const auth="if (!_isAuthorizedRequest(params)) return jsonError('인증 실패');";
+  const fixture=[
+    "function doGet(params) { "+auth+" return 'GET:'+params.action; }",
+    "function doPost(e) { return _dispatchPortfolioPost_(e.parameter); }",
+    "function _dispatchPortfolioPost_(params) { "+auth+" return 'POST:'+params.action; }",
+    "function _settlePendingCodeDeleteForRead_(ss) { if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_settlePendingCodeDeleteForRead_', _settlePendingCodeDeleteForRead_, this, arguments); }",
+    "function _issue507GateEnter_(props,name) { var s=_issue507GateReconcile_(props,_issue507GateRead_(props)); return s; }"
+  ].join("\n");
+  const patched=patchGas(fixture,"");
+  check(patched.includes("function doPost(e) { return _dispatchPortfolioPost_(e.parameter); }"),"POST wrapper unchanged");
+  const fence="if (_issue734LegacyReadOnlyMode_()) return _issue734LegacyReadDispatch_(params);";
+  check(patched.split(fence).length===3,"two exact authenticated fences");
+  check(patched.split(auth+"\n  "+fence).length===3,"fence after auth");
+  // Synthetic dispatcher, not actual GAS; tests normal-mode parity and denial.
+  const run=new Function("_isAuthorizedRequest","jsonError","_issue734LegacyReadOnlyMode_","_issue734LegacyReadDispatch_",patched+"\nreturn {doGet,doPost};");
+  let readonly=false;
+  const http=run(p=>p.token==="test",m=>m,()=>readonly,p=>_issue734LegacyReadPolicy_(p)?"READ":"DENIED");
+  check(http.doGet({token:"bad",action:"getBootstrap"})==="인증 실패","GET auth remains first");
+  check(http.doPost({parameter:{token:"bad",action:"getBootstrap"}})==="인증 실패","POST auth remains first");
+  check(http.doPost({parameter:{token:"test",action:"syncTrades"}})==="POST:syncTrades","normal POST unchanged");
+  readonly=true;
+  check(http.doGet({token:"test",action:"getBootstrap"})==="READ","GET read allowed");
+  check(http.doPost({parameter:{token:"test",action:"getBootstrap"}})==="READ","POST read allowed");
+  for(const action of ["getNhIndexProbe","getNhNightProbe","saveNhConfig","syncTrades","saveManualPrice","unknown",""]){
+    check(http.doPost({parameter:{token:"test",action}})==="DENIED","POST denied:"+action);
+  }
+  for(const broken of [fixture.replace("function _dispatchPortfolioPost_(", "function wrong("),fixture.replace("function _dispatchPortfolioPost_(params) { "+auth,"function _dispatchPortfolioPost_(params) {"),fixture.replace("function _dispatchPortfolioPost_(params) { "+auth,"function _dispatchPortfolioPost_(params) { "+auth+" "+auth)]){
+    let rejected=false;try{patchGas(broken,"");}catch(e){rejected=true;}check(rejected,"missing/duplicate dispatch anchor rejected");
+  }
   const entries={A:{date:"2026-12-11",price:12.34},B:{date:"2026-12-13",price:20},C:{date:"2026-12-11",price:7},D:{date:"2026-12-11",price:2}};
   const master=[{code:"A",currency:"USD"},{code:"B",currency:"KRW"},{code:"C",currency:"JPY"},{code:"D",currency:"EUR"}];
   const fx=[{date:"2026-12-11",currency:"USD",rate:1400},{date:"2026-12-13",currency:"USD",rate:1500},{date:"2026-12-11",currency:"JPY",rate:9},{date:"2026-12-11",currency:"JPY",rate:10}];
