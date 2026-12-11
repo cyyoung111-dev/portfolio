@@ -69,3 +69,15 @@ test('client code parses and immutable mutation request retains exact checkpoint
  checkpoint[1]=2;canonical[5]=99;assert.equal(req.checkpoint[1],1);assert.equal(req.row[5],2);assert.equal(req.eventId,'event-id');
  assert.doesNotMatch(client,/localStorage|sessionStorage|fetch\s*\(/);
 });
+
+test('uncertain device response retains the original event even if next request is paused',async()=>{
+ const html=fixture().ctx._confirmedDeviceHtml_(),client=html.split('<script>')[1].split('</script>')[0];
+ const fragment=client.slice(client.indexOf('async function transmit()'),client.indexOf("$(\'connect\').onclick"));
+ let attempts=0,cleared=0;
+ const ctx={pending:{eventId:'fixture-event'},pendingUncertain:false,busy:false,
+  rpc:async()=>{if(++attempts===1)throw Error('lost');return {ok:false,error:'CONFIRMED_ENTRY_SAVES_PAUSED'};},
+  message(){},controls(){},clearList(){cleared++;}};
+ const run=vm.runInNewContext(fragment+'\n(async()=>{await transmit();await transmit();return {pending,pendingUncertain,busy};})',ctx);
+ const state=await run();assert.equal(state.pending.eventId,'fixture-event');assert.equal(state.pendingUncertain,true);
+ assert.equal(cleared,0);assert.equal(attempts,2);
+});
