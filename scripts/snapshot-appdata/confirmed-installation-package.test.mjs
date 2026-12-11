@@ -8,6 +8,7 @@ function fixture({bound=true,project='fixture'}={}){
  let opened=0,owner=0,trigger=[];
  const cfg={projectId:'fixture'};
  const ctx=vm.createContext({
+  HtmlService:{createHtmlOutput:s=>({setTitle:()=>s})},
   ScriptApp:{getScriptId:()=>project},ContentService:{MimeType:{JSON:'JSON'},createTextOutput:s=>({setMimeType:()=>s})},
   _openConfirmedPortfolioGasRuntime_:()=>{opened++;return {}},
   _makeConfirmedOperatingEntry_:()=>({handleHttp:e=>({ok:true,result:e}),handleTrigger:(n,e)=>{trigger.push([n,e]);return n}}),
@@ -44,4 +45,27 @@ test('package requires explicit owner adapter and produces deterministic exact c
  assert.equal(a.installed,false);assert.equal(a.authorized,false);assert.equal(a.productionWrites,0);
  const m=JSON.parse(a.files[1].source);assert.equal(m.webapp.access,'MYSELF');
  assert.equal(m.oauthScopes.some(x=>x.includes('spreadsheets')),false);
+});
+
+test('explicit owner UI shell does not open runtime; RPC uses same JSON parser and fails closed',()=>{
+ const f=fixture(),page=f.ctx.doGet({queryString:'view=portfolio',parameters:{view:['portfolio']}});
+ assert.match(page,/독립 포트폴리오/);assert.equal(f.opened(),0);
+ assert.equal(JSON.parse(f.ctx.doGet({queryString:'view=portfolio&other=1',parameters:{view:['portfolio'],other:['1']}})).error,'POST_REQUIRED');
+ const body=JSON.stringify({action:'readSourcePage'});
+ const result=f.ctx.confirmedDeviceCommand(body);
+ assert.equal(result.ok,true);assert.equal(result.result.postData.contents,body);assert.equal(result.result.postData.type,'application/json');
+ assert.equal(f.ctx.confirmedDeviceCommand('x'.repeat(4097)).error,'CONFIRMED_ENTRY_BAD_REQUEST');
+ assert.equal(fixture({bound:false}).ctx.confirmedDeviceCommand(body).error,'CONFIRMED_ENTRY_UNVERIFIED');
+ assert.equal(f.owner(),0);
+});
+test('client code parses and immutable mutation request retains exact checkpoint, row and key',()=>{
+ const f=fixture(),html=f.ctx._confirmedDeviceHtml_(),client=html.split('<script>')[1].split('</script>')[0];
+ new vm.Script(client);
+ const core=client.slice(0,client.indexOf('let auth=null'))+'\n({canonicalRow,mutationCommand})';
+ const p=vm.runInNewContext(core,{}),row=['2026-12-10','buy','','Domestic','005930','2','100','주식','','0','','','','fixture-trade'];
+ const canonical=p.canonicalRow('ledger',row);assert.equal(canonical[5],2);assert.equal(canonical[4],'005930');
+ assert.equal(canonical[11],'');assert.throws(()=>p.canonicalRow('ledger',row.map((v,i)=>i===5?'bad':v)),/INVALID_NUMBER/);
+ const checkpoint=['epoch',1,'hash',1,'manifest'],req=p.mutationCommand({epoch:'epoch',credential:'fixture'},'ledger',checkpoint,'2026-12-10',canonical,null,'event-id');
+ checkpoint[1]=2;canonical[5]=99;assert.equal(req.checkpoint[1],1);assert.equal(req.row[5],2);assert.equal(req.eventId,'event-id');
+ assert.doesNotMatch(client,/localStorage|sessionStorage|fetch\s*\(/);
 });
