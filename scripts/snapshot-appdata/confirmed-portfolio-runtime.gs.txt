@@ -72,6 +72,35 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
     nextDate:pending[0]||null,scope:'EXISTING_SNAPSHOT_DATES_ONLY',allCalendarDatesVerified:false};
   });
  }
+ // Verify the actual immutable snapshot journal against the reviewed
+ // observation date list. A calculation on a different input is not proof.
+ function readObservationProgress(req,plan){
+  const cap=writer.capture({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  return authority.io.lock(()=>{
+   const bundle=authority.io.readCommittedInputs(),snapshot=authority.io.readState();
+   const source=_confirmedInputManifest_(bundle,port.hash).source;
+   const observed=_confirmedJobCheckpoint_({epoch:snapshot.epoch,generation:snapshot.generation,digest:snapshot.digest,source});
+   if(!same(checkpoint,observed)||!plan||!same(plan.source,source)||
+      !Array.isArray(plan.dates)||!plan.dates.length||plan.dates.length>400||
+      !plan.dates.every(day)||new Set(plan.dates).size!==plan.dates.length)fail('OBSERVATION_STALE');
+   const receipts=[],pending=[];
+   for(const date of plan.dates){
+    const key=_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,port.hash);
+    const matches=snapshot.journal.filter(r=>r.eventId===key);
+    if(matches.length===0){pending.push(date);continue;}
+    const r=matches[0];
+    if(matches.length!==1||!same(r.source,source)||!same(r.dates,[date])||
+       !['PERSISTED','UNCHANGED'].includes(r.outcome)||
+       !Number.isSafeInteger(r.generation)||r.generation<2||r.generation>snapshot.generation||
+       !/^[a-f0-9]{64}$/.test(r.batchSha||'')||!/^[a-f0-9]{64}$/.test(r.afterDigest||''))
+     fail('OBSERVATION_RECEIPT');
+    receipts.push(r);
+   }
+   return {checkpoint,source,dates:plan.dates,pendingCount:pending.length,
+    nextDate:pending[0]||null,verifiedCount:receipts.length,
+    receiptsSha:port.hash(_confirmedInputCanonical_(receipts))};
+  });
+ }
  function calculate(req){
   if(!day(req.date))fail('TARGET_DATE_REQUIRED');
   // Every route below performs a COMPLETE single-date reconstruction under
@@ -91,6 +120,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   readForDevice:read,
   readSourcePage,
   readMutationImpact,
+  readObservationProgress,
   mutateForDevice(req,verifyNav){
    // Authenticate against the independent writer before any mutation/readback.
    read(req);

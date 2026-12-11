@@ -80,3 +80,25 @@ test('NAV evidence mismatch, duplicate evidence, tampered official extract and p
  entries:[{row:f.row,sourceRef:f.sourceRef},{row:f.row,sourceRef:f.sourceRef}]});f.setControl();n=f.files.size;
  assert.throws(()=>f.verify(f.request),/NAV_MUTATION_EVIDENCE/);assert.equal(f.files.size,n);
 });
+
+test('reviewed observation queue only accepts exact source and completion proof; retains pending and terminal records',()=>{
+ const f=fixture(),io=f.p.operatingIo,source={manifestSha:hash('source'),sourceGeneration:2};
+ f.control.mode='CONFIRMED';f.control.writesOpen=true;f.control.routeActive=true;
+ const b={runId:hash('observe'),handler:'handleSnapshotIntegritySheetEdit',startedAt:1000};
+ const key=f.prefix+'observation_'+b.runId;
+ io.withExecutionLease(()=>io.handleObservation(b,'REGISTER_IMPACT',{}));
+ const item={runId:b.runId,observationSha:hash(ctx._confirmedInputCanonical_(JSON.parse(f.props.get(key)))),
+  resolutionSha:hash('reviewed-target'),source,dates:['2026-12-10','2026-12-09']};
+ f.control.observationCatalogRef=f.put('observation-resolution',{ownerReviewed:true,fenceReceiptSha:f.control.fenceReceiptSha,
+  expiresAt:2000,entries:[item]});f.setControl();
+ io.withExecutionLease(()=>{
+  assert.equal(io.nextObservation({...source,sourceGeneration:3}),null);
+  const p=io.nextObservation(source);assert.equal(p.dates[0],'2026-12-09');
+  const progress={source,dates:p.dates,pendingCount:1,verifiedCount:1,receiptsSha:hash('one')};
+  assert.throws(()=>io.completeObservation(p,progress),/OBSERVATION_COMPLETION/);
+  assert.equal(JSON.parse(f.props.get(key)).status,'PENDING_TARGET_RESOLUTION');
+  const done=io.completeObservation(p,{...progress,pendingCount:0,verifiedCount:2,receiptsSha:hash('both')});
+  assert.equal(done.completed,true);assert.equal(io.nextObservation(source),null);
+  assert.equal(JSON.parse(f.props.get(key)).status,'COMPLETED');
+ });
+});

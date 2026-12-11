@@ -168,6 +168,55 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   env.set(key,JSON.stringify(entry));if(!same(JSON.parse(prop(key)||'null'),entry))fail('OBSERVATION_READBACK');
   return {queued:true,replayed:false};
  }
+ // Only owner-reviewed resolutions of an existing persisted notification
+ // are eligible. An edit event alone cannot attest a confirmed source date.
+ function nextObservation(source){
+  const c=control();if(!c.observationCatalogRef)return null;
+  if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive)fail('OBSERVATION_PAUSED');
+  const catalog=record(c.observationCatalogRef,'observation-resolution');
+  if(catalog.ownerReviewed!==true||catalog.fenceReceiptSha!==c.fenceReceiptSha||
+     !Number.isSafeInteger(catalog.expiresAt)||catalog.expiresAt<=now()||
+     !Array.isArray(catalog.entries)||catalog.entries.length>100)fail('OBSERVATION_CATALOG');
+  const seen=new Set(),eligible=[];
+  for(const item of catalog.entries){
+   if(!item||!hex(item.runId)||seen.has(item.runId)||!hex(item.observationSha)||
+      !hex(item.resolutionSha)||!Array.isArray(item.dates)||!item.dates.length||item.dates.length>400||
+      new Set(item.dates).size!==item.dates.length||
+      item.dates.some(d=>typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d)||
+        isNaN(Date.parse(d+'T00:00:00Z'))||new Date(d+'T00:00:00Z').toISOString().slice(0,10)!==d))
+     fail('OBSERVATION_RESOLUTION');
+   seen.add(item.runId);
+   const entry=json(prefix+'observation_'+item.runId);
+   if(!entry.binding||entry.binding.runId!==item.runId||
+      hash(_confirmedInputCanonical_({binding:entry.binding,role:entry.role,status:'PENDING_TARGET_RESOLUTION'}))!==item.observationSha)
+     fail('OBSERVATION_CHANGED');
+   if(entry.status==='COMPLETED'){
+    if(!entry.completion||!hex(entry.completion.receiptsSha))fail('OBSERVATION_COMPLETION');
+    continue;
+   }
+   if(entry.status!=='PENDING_TARGET_RESOLUTION')fail('OBSERVATION_STATUS');
+   if(same(item.source,source))eligible.push({runId:item.runId,observationSha:item.observationSha,
+    resolutionSha:item.resolutionSha,dates:item.dates.slice().sort(),source,
+    catalogSha:c.observationCatalogRef.sha,startedAt:entry.binding.startedAt});
+  }
+  eligible.sort((a,b)=>(a.startedAt||0)-(b.startedAt||0)||a.runId.localeCompare(b.runId));
+  return eligible[0]||null;
+ }
+ function completeObservation(plan,progress){
+  // Caller is the internal verified calculator/journal reader, never HTTP.
+  const selected=nextObservation(plan.source);
+  if(!selected||!same(selected,plan)||!progress||!same(progress.source,plan.source)||
+     !same(progress.dates,plan.dates)||progress.pendingCount!==0||
+     !hex(progress.receiptsSha)||progress.verifiedCount!==plan.dates.length)
+   fail('OBSERVATION_COMPLETION');
+  const key=prefix+'observation_'+plan.runId,entry=json(key);
+  const done={...entry,status:'COMPLETED',completion:{source:plan.source,
+   dates:plan.dates,receiptsSha:progress.receiptsSha,resolutionSha:plan.resolutionSha,
+   catalogSha:plan.catalogSha,completedAt:now()}};
+  env.set(key,JSON.stringify(done));
+  if(!same(json(key),done))fail('OBSERVATION_READBACK');
+  return {completed:true,runId:plan.runId,verifiedCount:progress.verifiedCount};
+ }
  function readOwnerCredential(){
   requireLease();const v=prop(prefix+'credential');
   if(typeof v!=='string'||hash(v)!==cfg.credentialSha)fail('CREDENTIAL');return v;
@@ -175,7 +224,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
  const operatingIo={withExecutionLease:lease,readControl(){const c=control();return {
    mode:c.mode,epoch:cfg.epoch,release:cfg.release,writesOpen:c.writesOpen,
    legacyWriteDisabled:true,activeLegacyWriters:0};},
-  resolveTarget,verifyNavMutation,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation};
+  resolveTarget,verifyNavMutation,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation,nextObservation,completeObservation};
  const ownerIo={withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,verifyOwnerApproval,now,hash};
  return {cfg,operatingIo,ownerIo};
 }

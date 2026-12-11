@@ -396,3 +396,16 @@ test('durable mutation impact queue resumes only affected existing dates and use
  plan=r.readMutationImpact(f.auth);assert.equal(plan.pendingCount,0);assert.equal(plan.allCalendarDatesVerified,false);
  assert.equal(f.count(),6);
 });
+
+test('verified observation dates resume from actual journal, including a date not in the initial snapshot',()=>{
+ const f=entryFixture(),r=f.runtime,source=f.read().result.currentInput;
+ const plan={runId:hash('observation-1'),source,dates:[date,later]},done=[];
+ f.io.nextObservation=()=>done.length?null:plan;
+ f.io.completeObservation=(p,progress)=>{assert.equal(progress.pendingCount,0);assert.equal(progress.verifiedCount,2);done.push(progress);return {completed:true}};
+ let progress=r.readObservationProgress(f.auth,plan);assert.equal(progress.pendingCount,2);
+ const first=f.trigger('runPendingTradeSnapshotRebuild');assert.equal(first.observation.pendingCount,1);
+ progress=r.readObservationProgress(f.auth,plan);assert.equal(progress.pendingCount,1);assert.equal(progress.nextDate,later);
+ const second=f.trigger('runPendingTradeSnapshotRebuild');assert.equal(second.observation.completed,true);assert.equal(done.length,1);
+ assert.equal(f.count(),4);assert.equal(r.readObservationProgress(f.auth,plan).pendingCount,0);
+ f.reviseFx();assert.throws(()=>r.readObservationProgress(f.auth,plan),/OBSERVATION_STALE/);
+});

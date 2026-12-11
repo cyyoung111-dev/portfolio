@@ -107,10 +107,30 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     // No pending mutation date does not mean all calendar dates or other
     // queued source changes are complete. Keep the existing resolver path.
    }
+   let observation=null;
+   if(role==='CALCULATE_IMPACT_DATE'&&requested===null&&typeof io.nextObservation==='function'&&
+      typeof io.completeObservation==='function'&&typeof runtime.readObservationProgress==='function'){
+    observation=io.nextObservation(view.currentInput);
+    if(observation){
+     const progress=runtime.readObservationProgress(auth,observation);
+     if(!same(progress.checkpoint,view.checkpoint)||!same(progress.source,view.currentInput))fail('SOURCE_NOT_READY');
+     if(progress.pendingCount===0){
+      checkedControl(true);
+      return {role,calculationExecuted:false,observation:io.completeObservation(observation,progress)};
+     }
+     requested=progress.nextDate;
+    }
+   }
    const proof=ready(binding,requested,view);
    checkedControl(true);
-   return runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,
+   const result=runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,
      checkpoint:view.checkpoint,expectedSource:proof.source});
+   if(!observation)return result;
+   const progress=runtime.readObservationProgress(auth,observation);
+   checkedControl(true);
+   return {...result,observation:progress.pendingCount===0?io.completeObservation(observation,progress):
+     {completed:false,runId:observation.runId,pendingCount:progress.pendingCount}};
+
   });
  }
  return Object.freeze({handleHttp,handleTrigger});
