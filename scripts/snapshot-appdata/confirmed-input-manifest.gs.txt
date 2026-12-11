@@ -159,3 +159,18 @@ function _confirmedNoUsCoverageRequired_(inputs){
  }
  return true;
 }
+
+// Distinguish process termination from exclusion at the actual new authority.
+// A historical UNKNOWN is not an active destination writer count. The owner
+// must verify the independent app, ingress closure and source fence; hashes
+// bind reviewed evidence, not merely elapsed time or missing process records.
+function _confirmedLegacyExclusionValid_(p,fenceSha){
+ if(!p||p.legacyExcluded!==true)return false;
+ if(p.exclusionScope===undefined)return p.activeLegacyWriters===0;
+ if(p.exclusionScope!=='DESTINATION_AUTHORITY')return false;
+ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ return hex(fenceSha)&&p.sourceFenceSha===fenceSha&&p.activeDestinationLegacyWriters===0&&
+   p.destinationAppIsolated===true&&p.legacyCredentialRejected===true&&
+   p.legacyIngressClosed===true&&p.externalWritersBlocked===true&&
+   hex(p.isolationEvidenceSha)&&hex(p.ingressEvidenceSha);
+}

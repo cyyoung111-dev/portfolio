@@ -42,3 +42,15 @@ test('regular schedule uses actual legacy times, binds exact inventory, refuses 
  assert.throws(()=>ctx._installConfirmedRegularSchedules_(cfg,io,bad),/lost create/);
  assert.equal(saved,null);assert.throws(()=>ctx._installConfirmedRegularSchedules_(cfg,io,bad),/NOT_EMPTY_OR_APPROVED/);
 });
+
+test('destination authority evidence must bind actual fence and cannot rely on old process count alone',()=>{
+ const sha=hash('source-fence'),proof={legacyExcluded:true,exclusionScope:'DESTINATION_AUTHORITY',activeLegacyWriters:null,
+  activeDestinationLegacyWriters:0,destinationAppIsolated:true,legacyCredentialRejected:true,legacyIngressClosed:true,
+  externalWritersBlocked:true,sourceFenceSha:sha,isolationEvidenceSha:hash('isolation'),ingressEvidenceSha:hash('ingress')};
+ assert.equal(ctx._confirmedLegacyExclusionValid_(proof,sha),true);
+ assert.equal(ctx._confirmedLegacyExclusionValid_({...proof,activeDestinationLegacyWriters:1},sha),false);
+ assert.equal(ctx._confirmedLegacyExclusionValid_({...proof,legacyIngressClosed:false},sha),false);
+ assert.equal(ctx._confirmedLegacyExclusionValid_(proof,hash('other')),false);
+ assert.equal(ctx._confirmedLegacyExclusionValid_({legacyExcluded:true,activeLegacyWriters:null},sha),false);
+ assert.equal(ctx._confirmedLegacyExclusionValid_({legacyExcluded:true,activeLegacyWriters:0},sha),true);
+});

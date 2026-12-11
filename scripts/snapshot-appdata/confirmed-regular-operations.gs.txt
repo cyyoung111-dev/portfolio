@@ -132,7 +132,8 @@ function _runConfirmedOwnerCutover_(io){
  let stopped=null,seed=null,newMayBeWritable=false,stopAttempted=false;
  function checkFence(){
   const f=io.verifyFrozen(stopped);
-  if(!f||f.activeLegacyWriters!==0||f.legacyExcluded!==true||f.sourceFrozen!==true||
+  if(!f||!_confirmedLegacyExclusionValid_(f,stopped.fenceSha)||f.sourceFrozen!==true||
+     (f.exclusionScope==='DESTINATION_AUTHORITY'&&(f.sourceRestrictionVerified!==true||!hex(f.sourceLockEvidenceSha)))||
      f.exclusionSha!==stopped.exclusionSha||f.fenceSha!==stopped.fenceSha||
      !Number.isSafeInteger(f.expiresAt)||f.expiresAt<=io.now())fail('FENCE');
  }

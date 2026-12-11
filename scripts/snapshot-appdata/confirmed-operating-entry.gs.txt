@@ -14,11 +14,16 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     ['readForDevice','runForDevice','runForHandler'].some(k=>typeof runtime[k]!=='function')||
     ['withExecutionLease','readControl','resolveTarget','readOwnerCredential','listOwnerTriggers','now','hash','runNonce','handleObservation'].some(k=>typeof io[k]!=='function'))
    fail('CONFIG');
+ function excluded(c){
+  return c.legacyWriteDisabled===true&&(c.exclusionScope==='DESTINATION_AUTHORITY'?
+   c.activeDestinationLegacyWriters===0:
+   (c.exclusionScope===undefined||c.exclusionScope==='ALL_LEGACY_WRITERS')&&c.activeLegacyWriters===0);
+ }
  function checkedControl(write){
   const c=io.readControl();
   if(!c||c.mode!=='CONFIRMED'||c.epoch!==cfg.epoch||c.release!==cfg.release)
    fail('ROUTE_UNAVAILABLE');
-  if(write&&(c.writesOpen!==true||c.legacyWriteDisabled!==true||c.activeLegacyWriters!==0))
+  if(write&&(c.writesOpen!==true||!excluded(c)))
    fail('SAVES_PAUSED');
  }
  function ready(route,requested,view){
@@ -52,7 +57,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     if(req.action==='readActivationHealth'){
      const c=io.readControl();
      if(!c||c.epoch!==cfg.epoch||c.release!==cfg.release||
-        !['STAGED','CONFIRMED'].includes(c.mode)||c.legacyWriteDisabled!==true||c.activeLegacyWriters!==0||
+        !['STAGED','CONFIRMED'].includes(c.mode)||!excluded(c)||
         (c.mode==='STAGED'&&c.writesOpen!==false))fail('ROUTE_UNAVAILABLE');
      const v=runtime.readForDevice(auth);
      if(!v||v.lastCommitInputMatchesCurrent!==true||!v.currentInput||

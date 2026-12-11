@@ -120,3 +120,25 @@ test('prepared baseline can be read without legacy control; mutation and drift f
  assert.throws(()=>f.p.ownerIo.withVerifiedReadFence(()=>f.p.ownerIo.readOwnerControl()),/MISSING_RECORD/);
  f.files.get(ref.id).text+=' ';assert.throws(()=>f.p.ownerIo.readPreparedPreview(req),/PREVIEW_READBACK/);
 });
+
+test('destination authority exclusion preserves UNKNOWN history without claiming all legacy processes stopped',()=>{
+ const f=fixture(),hex=hash('evidence');
+ const fence=f.put('fence',{ownerReviewed:true,sourceFrozen:true,sourceRestrictionVerified:true,sourceLockEvidenceSha:hex,expiresAt:2000});
+ const proof={ownerReviewed:true,legacyExcluded:true,exclusionScope:'DESTINATION_AUTHORITY',activeLegacyWriters:null,
+  activeDestinationLegacyWriters:0,destinationAppIsolated:true,legacyCredentialRejected:true,legacyIngressClosed:true,
+  externalWritersBlocked:true,sourceFenceSha:fence.sha,isolationEvidenceSha:hex,ingressEvidenceSha:hex,expiresAt:2000};
+ f.control.fenceRef=fence;f.control.fenceReceiptSha=fence.sha;
+ function bind(overrides={}){const x=f.put('exclusion',{...proof,...overrides});f.control.exclusionRef=x;f.control.exclusionReceiptSha=x.sha;f.setControl();}
+ bind();
+ const read=()=>f.p.operatingIo.withExecutionLease(()=>f.p.operatingIo.readControl());
+ const c=read();assert.equal(c.exclusionScope,'DESTINATION_AUTHORITY');assert.equal(c.activeLegacyWriters,null);
+ assert.equal(c.activeDestinationLegacyWriters,0);assert.equal(c.legacyWriteDisabled,true);
+ for(const bad of [{activeDestinationLegacyWriters:1},{legacyIngressClosed:false},{externalWritersBlocked:false},
+   {legacyCredentialRejected:false},{destinationAppIsolated:false},{sourceFenceSha:hash('wrong')},{isolationEvidenceSha:''},
+   {ingressEvidenceSha:''},{expiresAt:1000},{exclusionScope:'UNKNOWN'}]){
+  bind(bad);assert.throws(read,/EXTERNAL_EVIDENCE/);
+ }
+ bind();const unlocked=f.put('fence',{ownerReviewed:true,sourceFrozen:true,sourceRestrictionVerified:false,sourceLockEvidenceSha:hex,expiresAt:2000});
+ f.control.fenceRef=unlocked;f.control.fenceReceiptSha=unlocked.sha;
+ bind({sourceFenceSha:unlocked.sha});assert.throws(read,/EXTERNAL_EVIDENCE/);
+});

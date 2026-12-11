@@ -47,12 +47,16 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   // cannot infer old-account access denial or legacy execution termination.
   const x=record(c.exclusionRef,'exclusion'),f=record(c.fenceRef,'fence');
   if(c.exclusionRef.sha!==c.exclusionReceiptSha||c.fenceRef.sha!==c.fenceReceiptSha||
-    x.ownerReviewed!==true||x.legacyExcluded!==true||x.activeLegacyWriters!==0||
+    x.ownerReviewed!==true||!_confirmedLegacyExclusionValid_(x,c.fenceReceiptSha)||
     !Number.isSafeInteger(x.expiresAt)||x.expiresAt<=now()||
-    f.ownerReviewed!==true||f.sourceFrozen!==true||!Number.isSafeInteger(f.expiresAt)||f.expiresAt<=now())
+    f.ownerReviewed!==true||f.sourceFrozen!==true||!Number.isSafeInteger(f.expiresAt)||f.expiresAt<=now()||
+    (x.exclusionScope==='DESTINATION_AUTHORITY'&&(f.sourceRestrictionVerified!==true||!hex(f.sourceLockEvidenceSha))))
    fail('EXTERNAL_EVIDENCE');
   if((c.mode==='STAGED'&&(c.writesOpen||c.routeActive))||(c.mode==='CONFIRMED'&&!c.routeActive))fail('ROUTE');
-  return c;
+  // Never report a zero global process count for a resource-scoped exclusion.
+  return {...c,verifiedExclusionScope:x.exclusionScope||'ALL_LEGACY_WRITERS',
+   verifiedLegacyWriterCount:x.exclusionScope==='DESTINATION_AUTHORITY'?null:x.activeLegacyWriters,
+   verifiedDestinationLegacyWriterCount:x.exclusionScope==='DESTINATION_AUTHORITY'?x.activeDestinationLegacyWriters:null};
  }
  function readOwnerControl(){
   const c=control();
@@ -254,7 +258,8 @@ function _makeConfirmedInstalledOwnerPorts_(env){
  }
  const operatingIo={withExecutionLease:lease,readControl(){const c=control();return {
    mode:c.mode,epoch:cfg.epoch,release:cfg.release,writesOpen:c.writesOpen,
-   legacyWriteDisabled:true,activeLegacyWriters:0};},
+   legacyWriteDisabled:true,exclusionScope:c.verifiedExclusionScope,
+   activeLegacyWriters:c.verifiedLegacyWriterCount,activeDestinationLegacyWriters:c.verifiedDestinationLegacyWriterCount};},
   resolveTarget,verifyNavMutation,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation,nextObservation,completeObservation};
  // An independently verified, immutable baseline is not a production seed.
  // No legacy fence, production control, runtime, write or activation call.
