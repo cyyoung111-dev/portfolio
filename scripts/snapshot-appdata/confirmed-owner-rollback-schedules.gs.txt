@@ -13,9 +13,6 @@ function _ownerCloseRegisteredSchedules1680_(io,expected){
   const registered=Object.entries(cfg.triggers);
   if(registered.some(([handler,r])=>!r||typeof r.uid!=="string"||!r.uid||r.eventType!=="CLOCK"||r.source))fail("CONFIG");
   if(new Set(registered.map(([,r])=>r.uid)).size!==registered.length)fail("DUPLICATE");
-  const actual=io.inventory();
-  if(!Array.isArray(actual)||new Set(actual.map(t=>t.uid)).size!==actual.length||
-     actual.some(t=>!registered.some(([handler,r])=>t.uid===r.uid&&t.handler===handler&&t.eventType==="CLOCK"&&!t.source)))fail("UNKNOWN_TRIGGER");
   // Preserve immutable control preimage, close new access, and verify before deletion.
   if(pointer!==null){
    io.archivePointer(pointer);
@@ -24,6 +21,9 @@ function _ownerCloseRegisteredSchedules1680_(io,expected){
    io.removePointer();
   }
   if(io.readPointer()!==null)fail("POINTER_NOT_CLOSED");
+  const actual=io.inventory();
+  if(!Array.isArray(actual)||new Set(actual.map(t=>t.uid)).size!==actual.length||
+     actual.some(t=>!registered.some(([handler,r])=>t.uid===r.uid&&t.handler===handler&&t.eventType==="CLOCK"&&!t.source)))fail("UNKNOWN_TRIGGER");
   for(const t of actual){
    if(io.readPointer()!==null)fail("POINTER_REOPENED");
    io.removeTrigger(t);
