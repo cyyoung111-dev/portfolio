@@ -1,0 +1,137 @@
+// Owner-only independent GAS adapter. No financial source write, legacy fallback,
+// installation, deployment or automatic activation. Config and reviewed evidence
+// are provisioned by the owner in this independent app, never by HTTP clients.
+// Receipt hashes establish integrity, not the truth of external exclusion.
+function _makeConfirmedInstalledOwnerPorts_(env){
+ const fail=c=>{throw Error('CONFIRMED_PORT_'+c);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const now=()=>env.now(),hash=s=>env.hash(s);
+ const prop=k=>env.get(k);
+ function json(k){const s=prop(k);if(typeof s!=='string'||!s)fail('MISSING_RECORD');try{return JSON.parse(s);}catch(_){fail('RECORD');}}
+ const cfg=json('confirmed_install_config_v1');
+ if(!id(cfg.projectId)||cfg.projectId!==env.projectId()||!id(cfg.cloudAppId)||
+    !/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch||'')||!hex(cfg.packageSha)||cfg.release!==cfg.packageSha||
+    !hex(cfg.credentialSha)||!hex(cfg.legacyCredentialSha)||cfg.credentialSha===cfg.legacyCredentialSha||
+    !Number.isSafeInteger(cfg.maxObjectBytes)||cfg.maxObjectBytes<1000||!cfg.triggers||
+    cfg.identity!==cfg.cloudAppId)fail('CONFIG');
+ const prefix='confirmed_install_'+cfg.epoch+'_';
+ let inside=false;
+ function lease(fn){
+  if(inside)fail('NESTED_LEASE');
+  // User lock is distinct from authority ScriptLock. Owner-only deployment and
+  // owner-installed triggers are required. This serializes NEW app lanes only.
+  return env.withUserLock(()=>{inside=true;try{return fn();}finally{inside=false;}});
+ }
+ function requireLease(){if(!inside)fail('LEASE');}
+ function record(ref,kind){
+  requireLease();
+  if(!ref||!id(ref.id)||!hex(ref.sha)||ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')
+   fail('RECEIPT_REFERENCE');
+  const f=env.readAppData(ref);
+  if(!f||f.name!==ref.name||typeof f.text!=='string'||hash(f.text)!==ref.sha)fail('RECEIPT_READBACK');
+  let v;try{v=JSON.parse(f.text);}catch(_){fail('RECEIPT_JSON');}
+  if(!v||v.epoch!==cfg.epoch||v.projectId!==cfg.projectId||v.cloudAppId!==cfg.cloudAppId||
+    v.packageSha!==cfg.packageSha||v.kind!==kind)fail('RECEIPT_IDENTITY');
+  return v;
+ }
+ function control(){
+  requireLease();
+  const c=record(json(prefix+'control_ref'),'control');
+  if(!Number.isSafeInteger(c.expiresAt)||c.expiresAt<=now()||c.ownerReviewed!==true||
+    !['STAGED','CONFIRMED'].includes(c.mode)||typeof c.writesOpen!=='boolean'||
+    typeof c.routeActive!=='boolean'||!hex(c.exclusionReceiptSha)||!hex(c.fenceReceiptSha))
+   fail('CONTROL');
+  // External evidence is explicitly reviewed by the owner; this project
+  // cannot infer old-account access denial or legacy execution termination.
+  const x=record(c.exclusionRef,'exclusion'),f=record(c.fenceRef,'fence');
+  if(c.exclusionRef.sha!==c.exclusionReceiptSha||c.fenceRef.sha!==c.fenceReceiptSha||
+    x.ownerReviewed!==true||x.legacyExcluded!==true||x.activeLegacyWriters!==0||
+    !Number.isSafeInteger(x.expiresAt)||x.expiresAt<=now()||
+    f.ownerReviewed!==true||f.sourceFrozen!==true||!Number.isSafeInteger(f.expiresAt)||f.expiresAt<=now())
+   fail('EXTERNAL_EVIDENCE');
+  if((c.mode==='STAGED'&&(c.writesOpen||c.routeActive))||(c.mode==='CONFIRMED'&&!c.routeActive))fail('ROUTE');
+  return c;
+ }
+ function readOwnerControl(){
+  const c=control();
+  return {ownerVerified:true,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,
+    epoch:cfg.epoch,purpose:'CONFIRMED_PRODUCTION',routeActive:c.routeActive,newWritersOpen:c.writesOpen,
+    legacyExcluded:true,exclusionReceiptSha:c.exclusionReceiptSha,fenceReceiptSha:c.fenceReceiptSha};
+ }
+ function readVerifiedSeed(){
+  const c=control(),s=record(c.seedRef,'seed');
+  if(s.ownerReviewed!==true||s.fenceReceiptSha!==c.fenceReceiptSha||
+     !hex(s.rawBaselineSha)||!hex(s.quarantineSha)||!hex(s.sourceReceiptSha)||
+     !hex(s.quarantineApprovalSha)||s.sourceEvidenceVerified!==true||s.quarantineApproved!==true)
+   fail('SEED');
+  return {data:s.data,evidence:s.evidence,rows:s.rows,rawBaselineSha:s.rawBaselineSha,
+    quarantineSha:s.quarantineSha,sourceReceiptSha:s.sourceReceiptSha,quarantineApprovalSha:s.quarantineApprovalSha,
+    sourceEvidenceVerified:true,quarantineApproved:true};
+ }
+ function verifyOwnerApproval(ref,binding,digest){
+  requireLease();control();
+  if(!id(ref)||!hex(digest)||hash(_confirmedInputCanonical_(binding))!==digest)fail('APPROVAL');
+  const key=prefix+'approval_'+ref,a=json(key);
+  if(a.bindingSha!==digest||a.approved!==true||a.epoch!==cfg.epoch||
+     a.packageSha!==cfg.packageSha||!Number.isSafeInteger(a.expiresAt)||a.expiresAt<=now()||
+     !['INITIAL_CONFIRMED_SEED','RECOVER_INITIAL_CONFIRMED_SEED'].includes(a.purpose))fail('APPROVAL');
+  // Single-use before any possible publication. On uncertainty inspect pending,
+  // never re-use the approval; a recovery needs a fresh owner authorization.
+  env.remove(key);if(prop(key)!==null)fail('APPROVAL_CONSUMPTION');
+  return {approved:true,purpose:a.purpose,bindingSha:digest,expiresAt:a.expiresAt};
+ }
+ function resolveTarget(route,requested,source){
+  const c=control(),catalog=record(c.readinessRef,'readiness');
+  if(catalog.ownerReviewed!==true||!Number.isSafeInteger(catalog.expiresAt)||catalog.expiresAt<=now()||
+     !Array.isArray(catalog.entries))fail('READINESS');
+  const name=route==='DEVICE'?'DEVICE':route?.handler;
+  const hits=catalog.entries.filter(r=>r.route===name&&(requested===null||r.date===requested)&&
+   same(r.source,source)&&r.confirmed===true&&hex(r.readinessSha));
+  if(hits.length!==1)fail('READINESS');
+  return hits[0];
+ }
+ function handleObservation(binding,role,event){
+  requireLease();control();
+  if(!hex(binding.runId)||!['OBSERVE_OR_REQUEUE','REGISTER_IMPACT'].includes(role))fail('OBSERVATION');
+  // Durable notification only: no fabricated impact date or success claim.
+  // Queue consumer/target evidence is a separate owner-controlled integration.
+  const key=prefix+'observation_'+binding.runId,entry={binding,role,status:'PENDING_TARGET_RESOLUTION'};
+  const prior=prop(key);
+  if(prior!==null){if(!same(JSON.parse(prior),entry))fail('OBSERVATION_CONFLICT');return {queued:true,replayed:true};}
+  env.set(key,JSON.stringify(entry));if(!same(JSON.parse(prop(key)||'null'),entry))fail('OBSERVATION_READBACK');
+  return {queued:true,replayed:false};
+ }
+ function readOwnerCredential(){
+  requireLease();const v=prop(prefix+'credential');
+  if(typeof v!=='string'||hash(v)!==cfg.credentialSha)fail('CREDENTIAL');return v;
+ }
+ const operatingIo={withExecutionLease:lease,readControl(){const c=control();return {
+   mode:c.mode,epoch:cfg.epoch,release:cfg.release,writesOpen:c.writesOpen,
+   legacyWriteDisabled:true,activeLegacyWriters:0};},
+  resolveTarget,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation};
+ const ownerIo={withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,verifyOwnerApproval,now,hash};
+ return {cfg,operatingIo,ownerIo};
+}
+function _confirmedInstalledOwnerPorts_(){
+ const props=PropertiesService.getScriptProperties();
+ const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
+  .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+ function get(path){
+  const r=UrlFetchApp.fetch('https://www.googleapis.com'+path,{method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true});
+  if(r.getResponseCode()!==200)throw Error('CONFIRMED_PORT_APPDATA_READ');
+  return r.getContentText();
+ }
+ return _makeConfirmedInstalledOwnerPorts_({
+  projectId:()=>ScriptApp.getScriptId(),hash,now:()=>Date.now(),nonce:()=>Utilities.getUuid(),
+  get:k=>props.getProperty(k),set:(k,v)=>props.setProperty(k,v),remove:k=>props.deleteProperty(k),
+  withUserLock(fn){const l=LockService.getUserLock();if(!l.tryLock(5000))throw Error('CONFIRMED_PORT_BUSY');try{return fn();}finally{l.releaseLock();}},
+  listOwnerTriggers:_snapshotGasOwnerTriggerInventory_,
+  readAppData(ref){
+   const path='/drive/v3/files/'+ref.id,m=JSON.parse(get(path+'?fields=id,name,spaces'));
+   if(m.id!==ref.id||m.name!==ref.name||!Array.isArray(m.spaces)||!m.spaces.includes('appDataFolder'))throw Error('CONFIRMED_PORT_APPDATA_IDENTITY');
+   return {name:m.name,text:get(path+'?alt=media')};
+  }
+ });
+}
