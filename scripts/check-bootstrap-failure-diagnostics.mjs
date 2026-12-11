@@ -33,10 +33,12 @@ function setup() {
     DIVDATA:{},LOAN:{},REAL_ESTATE:{},LOAN_SCHEDULE:[],RE_VALUE_HIST:[],SAVED_PRICES:{'005930':100},
     SAVED_PRICE_DATES:{'005930':'2026-10-07'},ACCT_TAX_TYPES:{},APP_FONT:'system',ACCOUNTS_MASTER:[]},
     codes:[],trades:[],holdings:[],portfolioReadStatus:{tradesOk:true,holdingsOk:true},codeMasterSourceId:'TEST_SOURCE',gasVersion:'9.195'};
+  // Preserve the already loaded classic-script transport for isolated read tests.
+  const realTransport={requestGsheetActionJson:ctx.requestGsheetActionJson,requestGsheetFormJson:ctx.requestGsheetFormJson};
   ctx.requestGsheetActionJson=async()=>{requests++;return response;};
   ctx.requestGsheetFormJson=async()=>{writes++;throw Error('mutation forbidden');};
   vm.runInContext("GSHEET_API_URL='https://script.google.com/macros/s/test/exec'",ctx);
-  return {ctx,response,storage,get requests(){return requests;},get writes(){return writes;}};
+  return {ctx,response,storage,realTransport,get requests(){return requests;},get writes(){return writes;}};
 }
 let h=setup();
 h.ctx.applyFont=()=>{throw new ReferenceError('private_token_value is not defined');};
@@ -308,8 +310,7 @@ h.ctx.fetch=async(url,options)=>{
   return {ok:true,json:async()=>h.response};
 };
 h.ctx.saveGsheetAccessToken('fixture-token');
-const net=fs.readFileSync('src/web/features/settings/settings_net.js','utf8');
-vm.runInContext(net,h.ctx);
+Object.assign(h.ctx,h.realTransport);
 assert.equal((await h.ctx.requestGsheetActionJson('getSettings',{},{})).status,'ok');
 assert.equal(h.writes,0);
 
@@ -322,7 +323,7 @@ assert.equal(h.writes,0);
   x.ctx.setTimeout=()=>0;
   // The default harness blocks all form calls; explicitly restore the
   // production read-only transport to exercise a candidate token probe.
-  vm.runInContext(net,x.ctx);
+  x.ctx.requestGsheetFormJson=x.realTransport.requestGsheetFormJson;
   // Probe uses the real form transport. Bootstrap uses a complete synthetic
   // server response; no production calls or mutation are permitted in CI.
   x.ctx.requestGsheetActionJson=async()=>x.response;
