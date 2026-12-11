@@ -33,7 +33,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      !e.postData||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(e.postData.type||'')||
      typeof e.postData.contents!=='string'||e.postData.contents.length>4096)fail('BAD_REQUEST');
   const req=JSON.parse(e.postData.contents);
-  if(!req||!((req.action==='read'&&keys(req,'action,credential,epoch'))||
+  if(!req||!((['read','readActivationHealth'].includes(req.action)&&keys(req,'action,credential,epoch'))||
     (req.action==='recalculateDate'&&keys(req,'action,checkpoint,credential,date,epoch'))||
     (req.action==='readSourcePage'&&keys(req,'action,checkpoint,credential,epoch,kind,limit,offset'))||
     (req.action==='mutateSource'&&keys(req,'action,checkpoint,credential,date,epoch,eventId,expectedRowSha,kind,row'))))fail('BAD_REQUEST');
@@ -46,8 +46,20 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
   try{
    const req=parse(e),write=['recalculateDate','mutateSource'].includes(req.action);
    return io.withExecutionLease(()=>{
-    checkedControl(write);
     const auth={epoch:cfg.epoch,credential:req.credential};
+    // Staged device probes prove transport/authentication without disclosing any
+    // financial rows or opening the normal reads/writes before final activation.
+    if(req.action==='readActivationHealth'){
+     const c=io.readControl();
+     if(!c||c.epoch!==cfg.epoch||c.release!==cfg.release||
+        !['STAGED','CONFIRMED'].includes(c.mode)||c.legacyWriteDisabled!==true||c.activeLegacyWriters!==0||
+        (c.mode==='STAGED'&&c.writesOpen!==false))fail('ROUTE_UNAVAILABLE');
+     const v=runtime.readForDevice(auth);
+     if(!v||v.lastCommitInputMatchesCurrent!==true||!v.currentInput||
+        !hex(v.currentInput.manifestSha)||!Number.isSafeInteger(v.currentInput.sourceGeneration))fail('SOURCE_NOT_READY');
+     return {ok:true,result:{mode:c.mode,sourceGeneration:v.currentInput.sourceGeneration,writesOpen:c.writesOpen===true}};
+    }
+    checkedControl(write);
     // The runtime authenticates the independent credential; no access_token
     // fallback, client-supplied rows, source publication or arbitrary action.
     if(req.action==='readSourcePage'){

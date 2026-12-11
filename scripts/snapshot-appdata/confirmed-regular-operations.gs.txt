@@ -158,7 +158,7 @@ function _runConfirmedOwnerCutover_(io){
   if(!schedules||schedules.installed!==base.expectedScheduleCount||![7,8].includes(schedules.installed)||
      schedules.active!==false||schedules.uidReadback!==true)fail('SCHEDULES');
   const devices=io.verifyDevices(seed,initial);
-  if(!devices||devices.pcReadback!==true||devices.mobileReadback!==true||
+  if(!devices||devices.pcStagedTransportVerified!==true||devices.mobileStagedTransportVerified!==true||
      devices.sourceCollectionReadback!==true||devices.leaseRefreshReadback!==true)fail('LINKS');
   checkFence();journal.push('LINKS_VERIFIED');
   // A transport failure after this line may have opened production writes.
@@ -166,7 +166,7 @@ function _runConfirmedOwnerCutover_(io){
   io.activate(seed,initial,schedules);
   const active=io.verifyActive(seed,initial,schedules);
   if(!active||active.routeActive!==true||active.writesOpen!==true||active.singleWriter!==true||
-     active.deviceAndSchedulerReadback!==true||!Number.isSafeInteger(active.expiresAt)||active.expiresAt<=io.now())fail('ACTIVE_READBACK');
+     active.pcReadback!==true||active.mobileReadback!==true||active.schedulerReadback!==true||!Number.isSafeInteger(active.expiresAt)||active.expiresAt<=io.now())fail('ACTIVE_READBACK');
   journal.push('ACTIVE_VERIFIED');
   return {ok:true,journal};
  }catch(e){
