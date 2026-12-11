@@ -73,7 +73,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 function runtimeFixture(){
  const context=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS');},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS');}});
  vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority',
-  'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime','trigger-binding','confirmed-operating-entry','confirmed-source-publication','confirmed-portable-backup'].map(load).join('\n'),context);
+  'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime','trigger-binding','confirmed-operating-entry','confirmed-source-publication','confirmed-portable-backup','confirmed-device-mutation'].map(load).join('\n'),context);
  let head=null,pending=null,locked=false,count=0;const objects=new Map();
  let readHook=null;
  const port={hash,bytes:s=>Buffer.byteLength(s),
@@ -327,4 +327,30 @@ test('portable archive detects tamper, missing object, stale head and failed ext
  assert.throws(()=>a.exportBackup(f.seed,f.seed),/ROLLBACK_HEAD_MISMATCH/);
  assert.throws(()=>f.context._saveConfirmedPortableBackup_(a,f.seed,h,{create:(name,text)=>({id:'bad',name}),read:()=>null},hash),/EXTERNAL_READBACK/);
  assert.equal(f.count(),3);
+});
+
+test('device mutation durable replay across source generation, stale checkpoint and reused key denial',()=>{
+ const f=runtimeFixture(),r=f.runtime,view=r.readForDevice(f.auth);
+ const req={...f.auth,kind:'ledger',eventId:'fixture_device_trade_001',date,checkpoint:view.checkpoint,expectedRowSha:null,row:[date,'buy','','Domestic','005930',1,100,'주식','',0,'','','','fixture-trade-5']};
+ const saved=clone(r.mutateForDevice(req));assert.equal(saved.receipt.generation,2);assert.equal(f.count(),3);
+ const again=clone(r.mutateForDevice(req));assert.equal(again.reused,true);assert.equal(f.count(),3);
+ assert.throws(()=>r.mutateForDevice({...req,row:req.row.map((v,i)=>i===5?2:v)}),/EVENT_REUSED/);
+ assert.throws(()=>r.mutateForDevice({...req,eventId:'fixture_device_trade_002'}),/STALE_CHECKPOINT/);
+ const nav={...f.auth,kind:'nav',eventId:'fixture_device_nav_0001',date,checkpoint:r.readForDevice(f.auth).checkpoint,expectedRowSha:null,row:[date,'F00001','Fund',1250,date,1000,1250,'','HANWHA_2045_CRPE']};
+ assert.throws(()=>r.mutateForDevice(nav),/NAV_EVIDENCE/);
+ const navSave=clone(r.mutateForDevice(nav,()=>({confirmed:true,receiptSha:hash('approved')})));
+ assert.equal(navSave.receipt.generation,3);assert.equal(f.count(),4);assert.equal(r.mutateForDevice(req).reused,true);
+ const after=clone(r.runForDevice({...f.auth,date,checkpoint:r.readForDevice(f.auth).checkpoint}));
+ assert.equal(byCode(after.view.rows)['005930'][7],1080);assert.equal(byCode(after.view.rows).F00001[7],1250);
+ const authority=f.context._makeConfirmedInputAuthority_(f.port,f.cfg);
+ const bundle=authority.io.lock(()=>authority.io.readCommittedInputs());assert.equal(bundle.mutationJournal.length,2);
+ const stale=clone(bundle);stale.generation++;stale.mutationJournal=[];
+ assert.throws(()=>authority.publishInputs(stale,navSave.currentSource),/MUTATION_JOURNAL_DRIFT/);
+});
+test('device correction binds old row hash and wrong credential cannot save',()=>{
+ const f=runtimeFixture(),r=f.runtime,view=r.readForDevice(f.auth),old=f.bundle.inputs.ledger.data[0],row=clone(old);row[5]=11;
+ const req={...f.auth,kind:'ledger',eventId:'fixture_device_edit_001',date,checkpoint:view.checkpoint,expectedRowSha:hash(f.context._confirmedInputCanonical_(old)),row};
+ assert.throws(()=>r.mutateForDevice({...req,credential:'old-synthetic-credential-'.repeat(3)}),/AUTH_DENIED/);
+ assert.throws(()=>r.mutateForDevice({...req,expectedRowSha:null}),/ROW_CHANGED/);assert.equal(f.count(),2);
+ assert.equal(r.mutateForDevice(req).receipt.impactFrom,prev);assert.equal(f.count(),3);
 });

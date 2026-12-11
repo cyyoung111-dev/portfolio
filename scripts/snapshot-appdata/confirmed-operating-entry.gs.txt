@@ -34,15 +34,16 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      typeof e.postData.contents!=='string'||e.postData.contents.length>4096)fail('BAD_REQUEST');
   const req=JSON.parse(e.postData.contents);
   if(!req||!((req.action==='read'&&keys(req,'action,credential,epoch'))||
-    (req.action==='recalculateDate'&&keys(req,'action,checkpoint,credential,date,epoch'))))fail('BAD_REQUEST');
+    (req.action==='recalculateDate'&&keys(req,'action,checkpoint,credential,date,epoch'))||
+    (req.action==='mutateSource'&&keys(req,'action,checkpoint,credential,date,epoch,eventId,expectedRowSha,kind,row'))))fail('BAD_REQUEST');
   if(typeof req.credential!=='string'||req.epoch!==cfg.epoch)fail('BAD_REQUEST');
-  if(req.action==='recalculateDate'&&(!day(req.date)||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5))
+  if(req.action!=='read'&&(!day(req.date)||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5))
    fail('BAD_REQUEST');
   return req;
  }
  function handleHttp(e){
   try{
-   const req=parse(e),write=req.action==='recalculateDate';
+   const req=parse(e),write=req.action!=='read';
    return io.withExecutionLease(()=>{
     checkedControl(write);
     const auth={epoch:cfg.epoch,credential:req.credential};
@@ -50,6 +51,13 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     // fallback, client-supplied rows, source publication or arbitrary action.
     const view=runtime.readForDevice(auth);
     if(!write)return {ok:true,result:view};
+    if(req.action==='mutateSource'){
+     if(typeof runtime.mutateForDevice!=='function')fail('MUTATION_UNBOUND');
+     // Historical retry is checked inside authority before readiness on a new source.
+     // New mutation must still be based on the current checkpoint and date.
+     checkedControl(true);
+     return {ok:true,result:runtime.mutateForDevice(req,io.verifyNavMutation)};
+    }
     const proof=ready('DEVICE',req.date,view);
     checkedControl(true);
     const result=runtime.runForDevice({...auth,date:proof.date,checkpoint:req.checkpoint,expectedSource:proof.source});
@@ -58,7 +66,9 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
   }catch(e){
    const codes=['CONFIRMED_ENTRY_BAD_REQUEST','CONFIRMED_ENTRY_ROUTE_UNAVAILABLE','CONFIRMED_ENTRY_SAVES_PAUSED',
     'CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_JOB_SOURCE_NOT_READY','CONFIRMED_JOB_STALE_CHECKPOINT',
-    'CONFIRMED_JOB_STALE_CAPTURE','INDEPENDENT_WRITER_AUTH_DENIED','INDEPENDENT_WRITER_EPOCH_MISMATCH'];
+    'CONFIRMED_JOB_STALE_CAPTURE','INDEPENDENT_WRITER_AUTH_DENIED','INDEPENDENT_WRITER_EPOCH_MISMATCH',
+    'CONFIRMED_MUTATION_STALE_CHECKPOINT','CONFIRMED_MUTATION_EVENT_REUSED','CONFIRMED_MUTATION_ROW_CHANGED',
+    'CONFIRMED_MUTATION_REQUEST','CONFIRMED_MUTATION_NAV_EVIDENCE','CONFIRMED_MUTATION_REFERENCE'];
    return {ok:false,error:e instanceof SyntaxError?'CONFIRMED_ENTRY_BAD_REQUEST':
     codes.includes(e?.message)?e.message:'CONFIRMED_ENTRY_UNVERIFIED'};
   }

@@ -103,6 +103,12 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   if(hits.length!==1)fail('READINESS');
   return hits[0];
  }
+ function verifyNavMutation(request){
+  const c=control(),proof=record(c.navMutationRef,'nav-mutation');
+  if(proof.ownerReviewed!==true||proof.confirmed!==true||!Number.isSafeInteger(proof.expiresAt)||proof.expiresAt<=now()||
+     proof.fenceReceiptSha!==c.fenceReceiptSha||!same(proof.request,request))fail('NAV_MUTATION_EVIDENCE');
+  return {confirmed:true,receiptSha:c.navMutationRef.sha};
+ }
  function handleObservation(binding,role,event){
   requireLease();control();
   if(!hex(binding.runId)||!['OBSERVE_OR_REQUEUE','REGISTER_IMPACT'].includes(role))fail('OBSERVATION');
@@ -121,7 +127,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
  const operatingIo={withExecutionLease:lease,readControl(){const c=control();return {
    mode:c.mode,epoch:cfg.epoch,release:cfg.release,writesOpen:c.writesOpen,
    legacyWriteDisabled:true,activeLegacyWriters:0};},
-  resolveTarget,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation};
+  resolveTarget,verifyNavMutation,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation};
  const ownerIo={withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,verifyOwnerApproval,now,hash};
  return {cfg,operatingIo,ownerIo};
 }

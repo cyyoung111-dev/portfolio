@@ -38,7 +38,7 @@ test('package requires explicit owner adapter and produces deterministic exact c
  assert.throws(()=>buildConfirmedInstallation({ownerAdapterSource:'function unrelated(){}'}),/OWNER_FACTORY_REQUIRED/);
  const adapter='function _confirmedInstalledOwnerPorts_(){throw Error("UNBOUND_FIXTURE");}';
  const a=buildConfirmedInstallation({ownerAdapterSource:adapter}),b=buildConfirmedInstallation({ownerAdapterSource:adapter+'\n'});
- assert.equal(confirmedModules.length,12);assert.equal(a.inventory.length,13);
+ assert.equal(confirmedModules.length,13);assert.equal(a.inventory.length,14);
  assert.equal(a.packageSha,buildConfirmedInstallation({ownerAdapterSource:adapter}).packageSha);
  assert.notEqual(a.packageSha,b.packageSha);
  assert.equal(a.installed,false);assert.equal(a.authorized,false);assert.equal(a.productionWrites,0);

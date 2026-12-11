@@ -93,7 +93,9 @@ function _prepareConfirmedSourcePublication_(data,evidence,priorBundle,hash){
   if(priorBundle.calculationVersion===version&&same(priorBundle.inputs,inputs))generation=priorBundle.generation;
   else generation=priorBundle.generation+1;
  }
- const bundle=JSON.parse(_confirmedInputCanonical_({generation,calculationVersion:version,inputs}));
+ const value={generation,calculationVersion:version,inputs};
+ if(priorBundle&&Object.prototype.hasOwnProperty.call(priorBundle,'mutationJournal'))value.mutationJournal=priorBundle.mutationJournal;
+ const bundle=JSON.parse(_confirmedInputCanonical_(value));
  const verified=_confirmedInputManifest_(bundle,hash);
  return {bundle,expected,source:verified.source};
 }

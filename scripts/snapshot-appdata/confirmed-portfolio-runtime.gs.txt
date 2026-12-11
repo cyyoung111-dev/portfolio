@@ -51,6 +51,11 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   inspect:()=>authority.inspect(),
   inspectRollback:(seed,expectedCurrent)=>authority.inspectRollback(seed,expectedCurrent),
   readForDevice:read,
+  mutateForDevice(req,verifyNav){
+   // Authenticate against the independent writer before any mutation/readback.
+   read(req);
+   return _applyConfirmedDeviceMutation_(authority,req,port.hash,verifyNav);
+  },
   runForDevice(req){
    if(!req||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5)fail('DEVICE_CHECKPOINT_REQUIRED');
    // Neither caller-provided raw rows nor kind is used. The owner-authorized

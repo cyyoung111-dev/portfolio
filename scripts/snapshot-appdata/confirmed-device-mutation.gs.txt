@@ -1,0 +1,59 @@
+// Single-row authenticated transaction/NAV command; never writes the legacy
+// sheets. Input journal travels with the immutable source and external backup.
+// NAV confirmation requires an exact independent owner-reviewed source receipt.
+function _applyConfirmedDeviceMutation_(authority,req,hash,verifyNav){
+ const fail=c=>{throw Error('CONFIRMED_MUTATION_'+c);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const clone=v=>JSON.parse(_confirmedInputCanonical_(v));
+ if(!req||!['ledger','nav'].includes(req.kind)||typeof req.eventId!=='string'||
+    !/^[A-Za-z0-9_-]{16,100}$/.test(req.eventId)||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5||
+    !Array.isArray(req.row)||req.row.length!==(req.kind==='ledger'?14:9)||
+    !(req.expectedRowSha===null||hex(req.expectedRowSha))||!day(req.date)||!day(req.row[0])||req.row[0]>req.date||
+    !req.row.every(v=>typeof v==='string'||(typeof v==='number'&&Number.isFinite(v))))fail('REQUEST');
+ const payloadSha=hash(_confirmedInputCanonical_([req.epoch,req.kind,req.eventId,req.checkpoint,req.date,req.row,req.expectedRowSha]));
+ const cap=authority.io.lock(()=>({bundle:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
+ const prior=cap.bundle,current=_confirmedInputManifest_(prior,hash).source,journal=prior.mutationJournal||[];
+ const previous=journal.find(e=>e.eventId===req.eventId);
+ if(previous){
+  if(previous.payloadSha!==payloadSha)fail('EVENT_REUSED');
+  return {receipt:previous,reused:true,currentSource:current,calculationRequired:cap.snapshot.source.manifestSha!==current.manifestSha};
+ }
+ const expected=[req.epoch,cap.snapshot.generation,cap.snapshot.digest,current.sourceGeneration,current.manifestSha];
+ if(req.epoch!==cap.snapshot.epoch||!same(req.checkpoint,expected))fail('STALE_CHECKPOINT');
+ const next=clone(prior),component=next.inputs[req.kind],rows=component.data,row=clone(req.row);
+ const codes=next.inputs.referenceData.data.codeRows;
+ const code=req.kind==='ledger'?row[4]:row[1],name=req.kind==='ledger'?row[3]:row[2];
+ if(!Array.isArray(codes)||!codes.some(r=>r[0]===code&&r[1]===name))fail('REFERENCE');
+ // Ledger trade ID is immutable across a correction; NAV key is date/code/
+ // public source date/provider. Changing that key is a separate reviewed operation.
+ const key=r=>req.kind==='ledger'?r[13]:_confirmedInputCanonical_([r[0],r[1],r[4],r[8]]);
+ const k=key(row);
+ if(typeof k!=='string'||!k.trim())fail('ROW_KEY');
+ const hits=rows.map((r,i)=>key(r)===k?i:-1).filter(i=>i>=0);
+ if(hits.length>1)fail('ROW_AMBIGUOUS');
+ const old=hits.length?rows[hits[0]]:null;
+ if((old?hash(_confirmedInputCanonical_(old)):null)!==req.expectedRowSha)fail('ROW_CHANGED');
+ if(old&&old[0]>req.date)fail('TARGET_DATE');
+ if(req.kind==='nav'){
+  if(typeof verifyNav!=='function')fail('NAV_EVIDENCE');
+  const proof=verifyNav({payloadSha,source:current,row,expectedRowSha:req.expectedRowSha,date:req.date});
+  if(!proof||proof.confirmed!==true||!hex(proof.receiptSha))fail('NAV_EVIDENCE');
+ }
+ if(old)rows[hits[0]]=row;else rows.push(row);
+ next.generation=prior.generation+1;
+ component.contentSha=hash(_confirmedInputCanonical_(rows));
+ // Do not extend market/provider as-of dates merely because a user edits.
+ component.revision='device-sha256:'+payloadSha;
+ const impactFrom=old&&old[0]<row[0]?old[0]:row[0];
+ const receipt={eventId:req.eventId,payloadSha,generation:next.generation,kind:req.kind,impactFrom,componentSha:component.contentSha};
+ next.mutationJournal=[...journal,receipt];
+ const verified=_confirmedInputManifest_(next,hash),inputs=Object.fromEntries(Object.entries(next.inputs).map(([n,v])=>[n,v.data]));
+ _makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date:req.date,calculationVersion:next.calculationVersion,manifest:verified.manifest,inputs});
+ const result=authority.publishInputs(next,current);
+ if(result.outcome!=='PERSISTED'||!same(result.source,verified.source))fail('PUBLICATION');
+ const readback=authority.io.lock(()=>authority.io.readCommittedInputs());
+ if(!same(readback,next))fail('READBACK');
+ return {receipt,reused:false,currentSource:result.source,calculationRequired:true};
+}
