@@ -113,3 +113,73 @@ function _runConfirmedScheduledBackup_(cfg,io,authority,event){
   return {archiveSha:result.archiveSha,headRevision:result.head.revision,backupReadback:result.backupReadback,restoreReadOnly:result.restoreReadOnly};
  });
 }
+
+
+// Owner-only orchestration. Never expose this coordinator or the injected ports
+// over doGet/doPost/google.script.run. These ports span separately authorized
+// provider surfaces; neither a caller assertion nor this function is evidence.
+function _runConfirmedOwnerCutover_(io){
+ const fail=x=>{throw Error('CONFIRMED_CUTOVER_'+x);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const methods=['now','preflight','stopLegacy','verifyFrozen','applyFinalDiff','stage','initialize','readInitial','armSchedules','verifyDevices','activate','verifyActive','closeNew','restoreLegacy','reconcileOrHold'];
+ if(!io||methods.some(k=>typeof io[k]!=='function'))fail('PORTS');
+ const base=io.preflight();
+ if(!base||!hex(base.planSha)||!hex(base.rollbackSha)||!hex(base.baselineSha)||
+    base.newWritesClosed!==true||base.rollbackVerified!==true||
+    base.routesAndOwnerAuthReady!==true||base.sourceCollectionReady!==true||
+    base.controlRefreshReady!==true)fail('PREFLIGHT');
+ const journal=['PREFLIGHT'];
+ let stopped=null,seed=null,newMayBeWritable=false,stopAttempted=false;
+ function checkFence(){
+  const f=io.verifyFrozen(stopped);
+  if(!f||f.activeLegacyWriters!==0||f.legacyExcluded!==true||f.sourceFrozen!==true||
+     f.exclusionSha!==stopped.exclusionSha||f.fenceSha!==stopped.fenceSha||
+     !Number.isSafeInteger(f.expiresAt)||f.expiresAt<=io.now())fail('FENCE');
+ }
+ try{
+  stopAttempted=true; stopped=io.stopLegacy(base);
+  if(!stopped||!hex(stopped.exclusionSha)||!hex(stopped.fenceSha)||stopped.rollbackSha!==base.rollbackSha)fail('STOP');
+  checkFence();journal.push('LEGACY_FROZEN');
+  const delta=io.applyFinalDiff(base,stopped);
+  if(!delta||delta.baselineSha!==base.baselineSha||delta.fenceSha!==stopped.fenceSha||
+     !hex(delta.finalSha)||delta.readbackVerified!==true)fail('FINAL_DIFF');
+  checkFence();journal.push('FINAL_DIFF_VERIFIED');
+  seed=io.stage(base,stopped,delta);
+  if(!seed||seed.mode!=='STAGED'||seed.writesOpen!==false||seed.routeActive!==false||
+     !hex(seed.bindingSha)||!hex(seed.manifestSha)||!hex(seed.snapshotDigest)||!hex(seed.controlSha))fail('STAGE');
+  checkFence();journal.push('STAGED');
+  const init=io.initialize(seed);
+  if(!init||init.acknowledged!==true)fail('INITIALIZE_UNCERTAIN');
+  const initial=io.readInitial(seed);
+  if(!initial||initial.generation!==1||initial.pending!==false||
+     initial.manifestSha!==seed.manifestSha||initial.snapshotDigest!==seed.snapshotDigest)fail('INITIAL_READBACK');
+  checkFence();journal.push('INITIAL_READBACK');
+  const schedules=io.armSchedules(seed,initial);
+  if(!schedules||schedules.installed!==base.expectedScheduleCount||![7,8].includes(schedules.installed)||
+     schedules.active!==false||schedules.uidReadback!==true)fail('SCHEDULES');
+  const devices=io.verifyDevices(seed,initial);
+  if(!devices||devices.pcReadback!==true||devices.mobileReadback!==true||
+     devices.sourceCollectionReadback!==true||devices.leaseRefreshReadback!==true)fail('LINKS');
+  checkFence();journal.push('LINKS_VERIFIED');
+  // A transport failure after this line may have opened production writes.
+  newMayBeWritable=true;
+  io.activate(seed,initial,schedules);
+  const active=io.verifyActive(seed,initial,schedules);
+  if(!active||active.routeActive!==true||active.writesOpen!==true||active.singleWriter!==true||
+     active.deviceAndSchedulerReadback!==true||!Number.isSafeInteger(active.expiresAt)||active.expiresAt<=io.now())fail('ACTIVE_READBACK');
+  journal.push('ACTIVE_VERIFIED');
+  return {ok:true,journal};
+ }catch(e){
+  if(!stopAttempted)throw e;
+  // Only restore the old writer after new writes are proved closed. If activation
+  // might have occurred, verify/merge its journal before reopening legacy writes.
+  const closed=io.closeNew(seed);
+  if(!closed||closed.writesOpen!==false||closed.routeActive!==false||
+     closed.schedulesInactive!==true)fail('HOLD_NEW_CLOSE_UNVERIFIED');
+  if(newMayBeWritable&&io.reconcileOrHold(seed,base)!==true)fail('HOLD_JOURNAL_UNVERIFIED');
+  const restored=io.restoreLegacy(base,stopped);
+  if(!restored||restored.open!==true||restored.rollbackSha!==base.rollbackSha)fail('HOLD_LEGACY_RESTORE_UNVERIFIED');
+  return {ok:false,journal:journal.concat('LEGACY_RESTORED'),
+   error:/^CONFIRMED_CUTOVER_[A-Z_]+$/.test(e?.message)?e.message:'CONFIRMED_CUTOVER_PROVIDER_FAILED'};
+ }
+}

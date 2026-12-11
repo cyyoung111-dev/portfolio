@@ -44,7 +44,7 @@ function _confirmedInputManifest_(bundle,hash){
      !keys(input.marketDates,['KRX','US','FX'])||
      !Object.values(input.marketDates).every(d=>d===null||(day(d)&&d<=input.asOf))||
      !(input.data&&typeof input.data==='object'))fail('COMPONENT_UNVERIFIED');
-  if(name==='closingPrices'&&(!input.marketDates.KRX||!input.marketDates.US))fail('MARKET_DATE_UNVERIFIED');
+  if(name==='closingPrices'&&(!input.marketDates.KRX||(!input.marketDates.US&&!_confirmedNoUsCoverageRequired_(bundle.inputs))))fail('MARKET_DATE_UNVERIFIED');
   if(name==='fx'&&!input.marketDates.FX)fail('MARKET_DATE_UNVERIFIED');
   const computed=hash(_confirmedInputCanonical_(input.data));
   if(!hex(computed)||computed!==input.contentSha)fail('CONTENT_HASH_MISMATCH');
@@ -131,4 +131,31 @@ function _confirmedInputWorkKey_(epoch,kind,date,source,hash){
  const digest=hash(_confirmedInputCanonical_([epoch,kind,date,source.sourceGeneration,source.manifestSha]));
  if(typeof digest!=='string'||!/^[0-9a-f]{64}$/.test(digest))throw Error('CONFIRMED_INPUT_HASH_UNVERIFIED');
  return 'job-'+digest;
+}
+
+// Null US is permitted only when the actual input data proves US does not apply.
+function _confirmedNoUsCoverageRequired_(inputs){
+ const master=inputs?.referenceData?.data?.codeRows,ledger=inputs?.ledger?.data,prices=inputs?.closingPrices?.data;
+ const nav=inputs?.nav?.data,units=inputs?.fundUnits?.data;
+ if(![master,ledger,prices,nav,units].every(Array.isArray)||!master.length||!prices.length)return false;
+ const known=new Map(),funds=new Set();
+ const validCode=v=>typeof v==='string'&&/^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$/.test(v);
+ for(const r of nav){if(!Array.isArray(r)||r.length!==9||!validCode(r[1]))return false;funds.add(r[1]);}
+ for(const r of units){if(!Array.isArray(r)||r.length!==6||!validCode(r[0]))return false;funds.add(r[0]);}
+ for(const r of master){
+  if(!Array.isArray(r)||r.length!==6||!validCode(r[0])||known.has(r[0])||!['','KRW'].includes(r[4]))return false;
+  if(r[5]==='KR')known.set(r[0],'KR');
+  else if(r[5]==='OTHER'&&funds.has(r[0]))known.set(r[0],'FUND');
+  else return false;
+ }
+ const noForeign=v=>v===''||v===0;
+ for(const r of ledger){
+  if(!Array.isArray(r)||r.length!==14||!validCode(r[4])||!noForeign(r[11])||!noForeign(r[12]))return false;
+  if(!known.has(r[4])&&!(funds.has(r[4])&&r[7]==='펀드'))return false;
+ }
+ for(const r of prices){
+  if(!Array.isArray(r)||r.length!==6||!validCode(r[1]))return false;
+  if(known.get(r[1])!=='KR'&&!(funds.has(r[1])&&['FUND_NAV','FUND_NAV_CARRY'].includes(r[5])))return false;
+ }
+ return true;
 }
