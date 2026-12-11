@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {makeTransport,validateEndpoint,newTrialCredentials,preflight,runTrial} from './owner-http-appdata-runner.mjs';
+import {makeTransport,validateEndpoint,newTrialCredentials,preflight,runTrial,parseTrialArgs,localStage,prepareOwnerLogin} from './owner-http-appdata-runner.mjs';
 const url='https://script.google.com/macros/s/synthetic_private_deployment_123456789/exec';
 const echo='https://script.googleusercontent.com/macros/echo?user_content_key=synthetic';
 function res(status,headers,value){
@@ -77,4 +77,31 @@ test('runner drives reviewed B3 HTTP contract without touching real data; prefli
  assert.equal(result.generation,3);assert.equal(writes,2);assert.equal(state.journal.length,2);
  assert.equal(result.status,'HTTP_SYNTHETIC_CONTRACT_PASS_PENDING_OWNER_INSPECTION');
  assert.equal(result.productionCutoverAuthorized,false);
+});
+
+test('manual login option is explicit and still requires synthetic-only',()=>{
+ assert.equal(parseTrialArgs(['--synthetic-only']).manualLogin,false);
+ assert.equal(parseTrialArgs(['--synthetic-only','--manual-login']).manualLogin,true);
+ for(const args of [[],['--manual-login'],['--synthetic-only','--manual-login','--production']])
+  assert.throws(()=>parseTrialArgs(args),/SYNTHETIC_ONLY_FLAG_REQUIRED/);
+});
+test('manual mode opens no URL automatically and asks owner to use the new browser',async()=>{
+ let navigation=0,prompts=0;
+ await prepareOwnerLogin({goto:async()=>{navigation++;throw Error('not expected');}},
+  async prompt=>{prompts++;assert.match(prompt,/new isolated browser/);},{manualLogin:true});
+ assert.equal(navigation,0);assert.equal(prompts,1);
+});
+test('default login navigation fails once with only a fixed code',async()=>{
+ let navigation=0,prompts=0;
+ await assert.rejects(prepareOwnerLogin({goto:async()=>{navigation++;throw Error('private URL/token');}},
+  async()=>{prompts++;},{manualLogin:false}),{message:'LOGIN_NAVIGATION'});
+ assert.equal(navigation,1);assert.equal(prompts,0);
+ await assert.rejects(localStage('LOCAL_BROWSER_CONTEXT',async()=>{throw Error('private details');}),{message:'LOCAL_BROWSER_CONTEXT'});
+});
+test('successful default navigation and manual confirmation failure remain distinct',async()=>{
+ let calls=0;
+ await prepareOwnerLogin({goto:async u=>{assert.equal(u,'https://accounts.google.com/');calls++;}},
+  async()=>{calls++;},{manualLogin:false});
+ assert.equal(calls,2);
+ await assert.rejects(prepareOwnerLogin({},async()=>{throw Error('private detail');},{manualLogin:true}),{message:'LOGIN_CONFIRMATION'});
 });

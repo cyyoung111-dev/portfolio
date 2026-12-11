@@ -95,6 +95,45 @@ function _makeConfirmedInputAuthority_(port,cfg){
   if(port.getPending()!==null)fail('PENDING_UNCERTAIN');
   return next;
  }
+ // Initial publication recovery is owner-only and never creates or deletes
+ // objects. Missing or ambiguous provider evidence remains unresolved.
+ function inspectInitial(){
+  requireLock();const h=head(),p=port.getPending();
+  if(!p||p.epoch!==cfg.epoch||p.revision!==1||
+     !Array.isArray(p.objects)||p.objects.length!==2||
+     new Set(p.objects.map(o=>o?.kind)).size!==2||
+     p.objects.some(o=>!o||!['input','snapshot'].includes(o.kind)||o.seq!==1||
+      !hex(o.sha)||o.name!==nameFor(o.kind,1,o.sha)))fail('INITIAL_PENDING_UNVERIFIED');
+  if(h&&(h.revision!==1||p.objects.some(o=>h[o.kind].sha!==o.sha||h[o.kind].name!==o.name||
+      h[o.kind].seq!==1)))fail('INITIAL_HEAD_MISMATCH');
+  if(typeof port.findObjects!=='function')fail('INITIAL_LOOKUP_UNBOUND');
+  const refs={},missing=[];
+  for(const o of p.objects){
+   const matches=port.findObjects(o.name);
+   if(!Array.isArray(matches)||matches.length>1)fail('INITIAL_OBJECT_AMBIGUOUS');
+   if(matches.length===0){missing.push(o.kind);continue;}
+   const r=ref({id:matches[0].id,name:matches[0].name,seq:1,sha:o.sha},o.kind);
+   if(r.name!==o.name)fail('INITIAL_OBJECT_MISMATCH');
+   const value=read(r,o.kind);
+   if(o.kind==='input'){
+    _confirmedInputManifest_(value,port.hash);
+    if(value.generation!==1)fail('INPUT_GENERATION');
+   }else verifySnapshotValue(value,1);
+   if(h&&!same(r,h[o.kind]))fail('INITIAL_HEAD_MISMATCH');
+   refs[o.kind]=r;
+  }
+  let candidate=null;
+  if(!missing.length){
+   candidate={epoch:cfg.epoch,revision:1,input:refs.input,snapshot:refs.snapshot};
+   if(!same(verifyInput(candidate).source,verifySnapshot(candidate).source))fail('SEED_MISMATCH');
+   if(h&&!same(candidate,h))fail('INITIAL_HEAD_MISMATCH');
+  }
+  if(h&&missing.length)fail('INITIAL_HEAD_MISMATCH');
+  if(!same(head(),h)||!same(port.getPending(),p))fail('HEAD_CHANGED');
+  const proof={epoch:cfg.epoch,head:h,pending:clone(p),candidate,found:refs,missing,
+   decision:missing.length?'HOLD_UNCERTAIN':h?'COMMITTED_PENDING':'RECONNECT_CANDIDATE'};
+  return {...proof,evidenceSha:port.hash(_confirmedInputCanonical_(proof))};
+ }
  const io=Object.freeze({
   hash:port.hash,lock,
   readCommittedInputs(){return verifyInput(current()).bundle;},
@@ -120,6 +159,21 @@ function _makeConfirmedInputAuthority_(port,cfg){
    return publish(null,[planned('input',1,bundle),planned('snapshot',1,snapshot)],h=>{
     if(!same(verifyInput(h).source,input.source)||!same(verifySnapshot(h),snapshot))fail('SEED_MISMATCH');
    });
+  });},
+  inspectInitializationRecovery(){return lock(inspectInitial);},
+  // Call only from a separately approved owner recovery procedure with verified
+  // external writer exclusion. The hash pins the inspected evidence, not approval.
+  // No public entrypoint; no create, deletion, new epoch, or route activation.
+  recoverInitialization(expectedEvidenceSha){return lock(()=>{
+   const proof=inspectInitial();
+   if(!hex(expectedEvidenceSha)||proof.evidenceSha!==expectedEvidenceSha)fail('INITIAL_EVIDENCE_CHANGED');
+   if(!proof.candidate||proof.decision==='HOLD_UNCERTAIN')fail('INITIAL_RECOVERY_BLOCKED');
+   if(proof.head===null)port.setHead(proof.candidate);
+   const h=head();
+   if(!same(h,proof.candidate)||!same(port.getPending(),proof.pending))fail('COMMIT_READBACK');
+   if(!same(verifyInput(h).source,verifySnapshot(h).source))fail('SEED_MISMATCH');
+   finishPending();
+   return {outcome:'INITIAL_RECOVERED',head:clone(h),pending:false,routeChanged:false};
   });},
   // Internal trusted-source publication, not exposed as an HTTP/client action.
   publishInputs(bundle,expected){return lock(()=>{
@@ -222,6 +276,19 @@ function _confirmedInputGasPort_(cfg){
     '--'+boundary,'Content-Type: application/json','',text,'--'+boundary+'--',''].join('\r\n');
    return metadata(JSON.parse(call('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name,spaces',
      body,'multipart/related; boundary='+boundary)),name);
+  },
+  findObjects(name){
+   if(!scoped(name))throw Error('INPUT_AUTHORITY_OBJECT_IDENTITY');
+   const q="name = '"+name+"' and trashed = false",out=[];let token=null,pages=0;
+   do{
+    if(++pages>5)throw Error('INPUT_AUTHORITY_INITIAL_LOOKUP_UNVERIFIED');
+    const page=JSON.parse(call('get','/drive/v3/files?spaces=appDataFolder&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name,spaces)&q='+
+     encodeURIComponent(q)+(token?'&pageToken='+encodeURIComponent(token):'')));
+    if(page.incompleteSearch||!Array.isArray(page.files))throw Error('INPUT_AUTHORITY_INITIAL_LOOKUP_UNVERIFIED');
+    for(const f of page.files)out.push(metadata(f,name));
+    token=page.nextPageToken||null;
+   }while(token);
+   return out;
   },
   readObject(ref){
    if(!ref||typeof ref.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||!scoped(ref.name))

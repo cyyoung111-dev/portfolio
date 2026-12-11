@@ -1,0 +1,46 @@
+// Candidate independent app entrypoints. No deployment, no fallback to legacy.
+// The installer must supply a private _confirmedInstalledOwnerPorts_ factory,
+// verified against the actual Cloud/OAuth app and deployment evidence.
+function _confirmedInstalledPorts_(){
+ if(typeof _confirmedInstalledOwnerPorts_!=='function')throw Error('CONFIRMED_INSTALLATION_UNBOUND');
+ const p=_confirmedInstalledOwnerPorts_();
+ if(!p||!p.cfg||!p.operatingIo||typeof p.cfg.projectId!=='string'||
+    ScriptApp.getScriptId()!==p.cfg.projectId)throw Error('CONFIRMED_INSTALLATION_UNBOUND');
+ return p;
+}
+function _confirmedInstalledEntry_(){
+ const p=_confirmedInstalledPorts_();
+ return _makeConfirmedOperatingEntry_(_openConfirmedPortfolioGasRuntime_(p.cfg),p.cfg,p.operatingIo);
+}
+function _confirmedInstalledJson_(v){
+ return ContentService.createTextOutput(JSON.stringify(v)).setMimeType(ContentService.MimeType.JSON);
+}
+function doGet(){
+ return _confirmedInstalledJson_({ok:false,error:'POST_REQUIRED'});
+}
+function doPost(e){
+ let result;
+ try{result=_confirmedInstalledEntry_().handleHttp(e);}
+ catch(_){result={ok:false,error:'CONFIRMED_ENTRY_UNVERIFIED'};}
+ return _confirmedInstalledJson_(result);
+}
+function _confirmedInstalledTrigger_(name,e){
+ // Fail closed; do not convert an uncertain write into a successful run.
+ return _confirmedInstalledEntry_().handleTrigger(name,e);
+}
+function runPendingTradeSnapshotRebuild(e){return _confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',e);}
+function runDailyPortfolioClose1900(e){return _confirmedInstalledTrigger_('runDailyPortfolioClose1900',e);}
+function runPortfolioMorningKrxBackfill0845(e){return _confirmedInstalledTrigger_('runPortfolioMorningKrxBackfill0845',e);}
+function runPortfolioCloseBackfill2210(e){return _confirmedInstalledTrigger_('runPortfolioCloseBackfill2210',e);}
+function runPortfolioHistoricalBackfill2240(e){return _confirmedInstalledTrigger_('runPortfolioHistoricalBackfill2240',e);}
+function runPortfolioHistoricalBackfill0010(e){return _confirmedInstalledTrigger_('runPortfolioHistoricalBackfill0010',e);}
+function runDeferredFundAfterPortfolioCloseFailure(e){return _confirmedInstalledTrigger_('runDeferredFundAfterPortfolioCloseFailure',e);}
+function runPortfolioCloseWatchdog2030(e){return _confirmedInstalledTrigger_('runPortfolioCloseWatchdog2030',e);}
+function handleSnapshotIntegritySheetEdit(e){return _confirmedInstalledTrigger_('handleSnapshotIntegritySheetEdit',e);}
+function handleSnapshotIntegritySheetChange(e){return _confirmedInstalledTrigger_('handleSnapshotIntegritySheetChange',e);}
+// Private owner-side entry only; never dispatched by doPost or by triggers.
+function _confirmedInstalledOwnerSeed_(){
+ const p=_confirmedInstalledPorts_();
+ if(!p.ownerIo)throw Error('CONFIRMED_INSTALLATION_OWNER_UNBOUND');
+ return _openConfirmedOwnerInstallationGas_(p.cfg,p.ownerIo);
+}
