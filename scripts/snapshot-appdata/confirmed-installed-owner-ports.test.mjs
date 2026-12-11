@@ -18,7 +18,9 @@ function fixture(){
  function setControl(){props.set(prefix+'control_ref',JSON.stringify(put('control',control)));}
  setControl();
  const env={projectId:()=>cfg.projectId,hash,now:()=>now,nonce:()=> 'nonce',get:k=>props.get(k)??null,set:(k,v)=>props.set(k,v),remove:k=>props.delete(k),
- withUserLock(fn){assert.equal(locked,false);locked=true;try{return fn()}finally{locked=false}},listOwnerTriggers:()=>[],readAppData:ref=>files.get(ref.id)};
+ withUserLock(fn){assert.equal(locked,false);locked=true;try{return fn()}finally{locked=false}},listOwnerTriggers:()=>[],readAppData:ref=>files.get(ref.id),
+ findAppData:name=>[...files.entries()].filter(([,v])=>v.name===name).map(([id,v])=>({id,name:v.name})),
+ createAppData(name,text){const id='fixture_issued_'+(++seq)+'_123456789';files.set(id,{name,text});return {id,name};}};
  const p=ctx._makeConfirmedInstalledOwnerPorts_(env);
  return {p,cfg,props,prefix,id,files,control,put,setControl,env,expire:()=>{now=2000}};
 }
@@ -44,4 +46,37 @@ test('readiness is pinned to exact source and unique target; observation stays d
  io.withExecutionLease(()=>{assert.equal(io.resolveTarget('DEVICE',date,source).date,date);assert.throws(()=>io.resolveTarget('DEVICE',date,{...source,sourceGeneration:2}),/READINESS/);
  const b={runId:hash('event'),handler:'handleSnapshotIntegritySheetEdit'};assert.equal(io.handleObservation(b,'REGISTER_IMPACT',{}).queued,true);assert.equal(io.handleObservation(b,'REGISTER_IMPACT',{}).replayed,true);
  assert.equal(JSON.parse(f.props.get(f.prefix+'observation_'+b.runId)).status,'PENDING_TARGET_RESOLUTION');});
+});
+
+function navFixture(){
+ const f=fixture(),row=['2026-12-10','F00001','Fund',1250,'2026-12-10',1000,1250,'','HANWHA_2045_CRPE'];
+ const sourceRef=f.put('nav-source',{ownerReviewed:true,confirmed:true,sourceType:'OFFICIAL_FILE',
+  rawSha:hash('fixture-original-official-file'),normalizedSha:hash(ctx._confirmedInputCanonical_([row])),
+  provider:'fixture-provider',instrumentId:'fixture-class',parserVersion:'fixture-parser-v1',collectedAt:900,rows:[row]});
+ f.control.mode='CONFIRMED';f.control.writesOpen=true;f.control.routeActive=true;
+ f.control.navCatalogRef=f.put('nav-catalog',{ownerReviewed:true,fenceReceiptSha:f.control.fenceReceiptSha,expiresAt:2000,entries:[{row,sourceRef}]});
+ f.setControl();
+ const request={payloadSha:hash('request-one'),source:{manifestSha:hash('manifest-one'),sourceGeneration:1},
+  row,expectedRowSha:null,date:'2026-12-10'};
+ const verify=r=>f.p.operatingIo.withExecutionLease(()=>f.p.operatingIo.verifyNavMutation(r));
+ return {...f,row,sourceRef,request,verify};
+}
+test('reviewed NAV extract issues distinct durable request receipts; same request reuses exact bytes',()=>{
+ const f=navFixture(),n=f.files.size;
+ const a=f.verify(f.request);assert.equal(a.confirmed,true);assert.equal(f.files.size,n+1);
+ assert.equal(f.verify(f.request).receiptSha,a.receiptSha);assert.equal(f.files.size,n+1);
+ const b=f.verify({...f.request,payloadSha:hash('request-two'),source:{manifestSha:hash('manifest-two'),sourceGeneration:2}});
+ assert.notEqual(b.receiptSha,a.receiptSha);assert.equal(f.files.size,n+2);
+ const issued=[...f.files.values()].filter(x=>x.name.includes('nav-mutation-issued'));
+ assert.equal(issued.length,2);assert.equal(JSON.parse(issued[0].text).sourceRef.sha,f.sourceRef.sha);
+});
+test('NAV evidence mismatch, duplicate evidence, tampered official extract and paused control fail without issuance',()=>{
+ let f=navFixture(),n=f.files.size;
+ assert.throws(()=>f.verify({...f.request,row:f.row.map((v,i)=>i===3?1300:v)}),/NAV_MUTATION_EVIDENCE/);assert.equal(f.files.size,n);
+ f.files.get(f.sourceRef.id).text+=' ';assert.throws(()=>f.verify(f.request),/RECEIPT_READBACK/);assert.equal(f.files.size,n);
+ f=navFixture();f.control.writesOpen=false;f.setControl();n=f.files.size;
+ assert.throws(()=>f.verify(f.request),/NAV_MUTATION_EVIDENCE/);assert.equal(f.files.size,n);
+ f=navFixture();f.control.navCatalogRef=f.put('nav-catalog',{ownerReviewed:true,fenceReceiptSha:f.control.fenceReceiptSha,expiresAt:2000,
+ entries:[{row:f.row,sourceRef:f.sourceRef},{row:f.row,sourceRef:f.sourceRef}]});f.setControl();n=f.files.size;
+ assert.throws(()=>f.verify(f.request),/NAV_MUTATION_EVIDENCE/);assert.equal(f.files.size,n);
 });

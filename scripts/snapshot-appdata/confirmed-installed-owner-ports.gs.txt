@@ -104,10 +104,58 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   return hits[0];
  }
  function verifyNavMutation(request){
-  const c=control(),proof=record(c.navMutationRef,'nav-mutation');
-  if(proof.ownerReviewed!==true||proof.confirmed!==true||!Number.isSafeInteger(proof.expiresAt)||proof.expiresAt<=now()||
-     proof.fenceReceiptSha!==c.fenceReceiptSha||!same(proof.request,request))fail('NAV_MUTATION_EVIDENCE');
-  return {confirmed:true,receiptSha:c.navMutationRef.sha};
+  const c=control();
+  if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive)fail('NAV_MUTATION_EVIDENCE');
+  // The catalog references independently reviewed official-file/provider
+  // extracts. It never treats a user-entered amount as official evidence.
+  // Existing one-request proof remains supported when no catalog is installed.
+  if(!c.navCatalogRef){
+   const proof=record(c.navMutationRef,'nav-mutation');
+   if(proof.ownerReviewed!==true||proof.confirmed!==true||!Number.isSafeInteger(proof.expiresAt)||proof.expiresAt<=now()||
+      proof.fenceReceiptSha!==c.fenceReceiptSha||!same(proof.request,request))fail('NAV_MUTATION_EVIDENCE');
+   return {confirmed:true,receiptSha:c.navMutationRef.sha};
+  }
+  const catalog=record(c.navCatalogRef,'nav-catalog');
+  if(catalog.ownerReviewed!==true||catalog.fenceReceiptSha!==c.fenceReceiptSha||
+     !Number.isSafeInteger(catalog.expiresAt)||catalog.expiresAt<=now()||
+     !Array.isArray(catalog.entries)||!request||!hex(request.payloadSha)||
+     !request.source||!hex(request.source.manifestSha)||
+     !Number.isSafeInteger(request.source.sourceGeneration)||request.source.sourceGeneration<1||
+     !(request.expectedRowSha===null||hex(request.expectedRowSha))||
+     !Array.isArray(request.row)||request.row.length!==9)fail('NAV_MUTATION_EVIDENCE');
+  const row=request.row,day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+     !isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+  if(!day(request.date)||!day(row[0])||!day(row[4])||row[4]>row[0]||row[0]>request.date||
+     typeof row[3]!=='number'||!Number.isFinite(row[3])||row[3]<=0)fail('NAV_MUTATION_EVIDENCE');
+  // Exact normalized nine-cell row required. Unit/valuation metadata is
+  // part of the reviewed row, not merely the officially reported NAV value.
+  const hits=catalog.entries.filter(x=>x&&same(x.row,row));
+  if(hits.length!==1)fail('NAV_MUTATION_EVIDENCE');
+  const selected=hits[0],source=record(selected.sourceRef,'nav-source');
+  if(source.ownerReviewed!==true||source.confirmed!==true||
+     !['OFFICIAL_FILE','APPROVED_PROVIDER'].includes(source.sourceType)||
+     !hex(source.rawSha)||!hex(source.normalizedSha)||typeof source.provider!=='string'||!source.provider||
+     typeof source.instrumentId!=='string'||!source.instrumentId||
+     typeof source.parserVersion!=='string'||!source.parserVersion||
+     !Number.isSafeInteger(source.collectedAt)||source.collectedAt<0||source.collectedAt>now()||
+     !Array.isArray(source.rows)||hash(_confirmedInputCanonical_(source.rows))!==source.normalizedSha||
+     source.rows.filter(r=>same(r,row)).length!==1)fail('NAV_MUTATION_EVIDENCE');
+  // Deterministic per-request evidence. Exact underlying official extract,
+  // source generation, row hash, request payload and fence are preserved.
+  const value={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,
+    kind:'nav-mutation-issued',catalogRef:c.navCatalogRef,sourceRef:selected.sourceRef,
+    rawSha:source.rawSha,normalizedSha:source.normalizedSha,fenceReceiptSha:c.fenceReceiptSha,
+    request,confirmed:true};
+  const text=_confirmedInputCanonical_(value),sha=hash(text);
+  const name='portfolio-owner-'+cfg.epoch+'-nav-mutation-issued-'+sha+'.json';
+  if(typeof env.findAppData!=='function'||typeof env.createAppData!=='function')fail('NAV_RECEIPT_PORT');
+  const existing=env.findAppData(name);
+  if(!Array.isArray(existing)||existing.length>1)fail('NAV_RECEIPT_AMBIGUOUS');
+  const ref=existing.length?existing[0]:env.createAppData(name,text);
+  if(!ref||!id(ref.id)||ref.name!==name)fail('NAV_RECEIPT_WRITE_UNCERTAIN');
+  const saved=record({id:ref.id,name,sha},'nav-mutation-issued');
+  if(!same(saved,value))fail('NAV_RECEIPT_READBACK');
+  return {confirmed:true,receiptSha:sha};
  }
  function handleObservation(binding,role,event){
   requireLease();control();
@@ -135,16 +183,44 @@ function _confirmedInstalledOwnerPorts_(){
  const props=PropertiesService.getScriptProperties();
  const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
   .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
- function get(path){
-  const r=UrlFetchApp.fetch('https://www.googleapis.com'+path,{method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true});
-  if(r.getResponseCode()!==200)throw Error('CONFIRMED_PORT_APPDATA_READ');
+ function call(method,path,body,contentType){
+  const opts={method,headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true};
+  if(body!==undefined){opts.payload=body;opts.contentType=contentType;}
+  const r=UrlFetchApp.fetch('https://www.googleapis.com'+path,opts);
+  if(r.getResponseCode()<200||r.getResponseCode()>=300)throw Error('CONFIRMED_PORT_APPDATA_UNVERIFIED');
   return r.getContentText();
  }
+ const get=path=>call('get',path);
+ const receiptName=name=>typeof name==='string'&&/^portfolio-owner-[A-Za-z0-9_-]{12,80}-nav-mutation-issued-[a-f0-9]{64}\.json$/.test(name);
  return _makeConfirmedInstalledOwnerPorts_({
   projectId:()=>ScriptApp.getScriptId(),hash,now:()=>Date.now(),nonce:()=>Utilities.getUuid(),
   get:k=>props.getProperty(k),set:(k,v)=>props.setProperty(k,v),remove:k=>props.deleteProperty(k),
   withUserLock(fn){const l=LockService.getUserLock();if(!l.tryLock(5000))throw Error('CONFIRMED_PORT_BUSY');try{return fn();}finally{l.releaseLock();}},
   listOwnerTriggers:_snapshotGasOwnerTriggerInventory_,
+  findAppData(name){
+   if(!receiptName(name))throw Error('CONFIRMED_PORT_RECEIPT_NAME');
+   let pageToken='',pages=0;const hits=[];
+   do{
+    if(++pages>5)throw Error('CONFIRMED_PORT_RECEIPT_LOOKUP');
+    const q="name = '"+name+"' and trashed = false";
+    const p=JSON.parse(get('/drive/v3/files?spaces=appDataFolder&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name,spaces)&q='+
+       encodeURIComponent(q)+(pageToken?'&pageToken='+encodeURIComponent(pageToken):'')));
+    if(p.incompleteSearch||!Array.isArray(p.files)||p.files.some(f=>f.name!==name||!Array.isArray(f.spaces)||!f.spaces.includes('appDataFolder')))throw Error('CONFIRMED_PORT_RECEIPT_LOOKUP');
+    hits.push(...p.files);pageToken=p.nextPageToken||'';
+   }while(pageToken);
+   return hits;
+  },
+  createAppData(name,text){
+   if(!receiptName(name)||hash(text)!==name.slice(-69,-5)||Utilities.newBlob(text).getBytes().length>100000)
+    throw Error('CONFIRMED_PORT_RECEIPT_NAME');
+   const boundary='nav_receipt_'+Utilities.getUuid().replace(/-/g,'');
+   const body=['--'+boundary,'Content-Type: application/json; charset=UTF-8','',
+    JSON.stringify({name,parents:['appDataFolder'],mimeType:'application/json'}),'--'+boundary,
+    'Content-Type: application/json','',text,'--'+boundary+'--',''].join('\r\n');
+   const f=JSON.parse(call('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name,spaces',body,'multipart/related; boundary='+boundary));
+   if(f.name!==name||!Array.isArray(f.spaces)||!f.spaces.includes('appDataFolder'))throw Error('CONFIRMED_PORT_RECEIPT_WRITE_UNCERTAIN');
+   return f;
+  },
   readAppData(ref){
    const path='/drive/v3/files/'+ref.id,m=JSON.parse(get(path+'?fields=id,name,spaces'));
    if(m.id!==ref.id||m.name!==ref.name||!Array.isArray(m.spaces)||!m.spaces.includes('appDataFolder'))throw Error('CONFIRMED_PORT_APPDATA_IDENTITY');
