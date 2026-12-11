@@ -73,7 +73,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 function runtimeFixture(){
  const context=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS');},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS');}});
  vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority',
-  'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime','trigger-binding','confirmed-operating-entry'].map(load).join('\n'),context);
+  'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime','trigger-binding','confirmed-operating-entry','confirmed-source-publication'].map(load).join('\n'),context);
  let head=null,pending=null,locked=false,count=0;const objects=new Map();
  let readHook=null;
  const port={hash,bytes:s=>Buffer.byteLength(s),
@@ -103,7 +103,7 @@ function runtimeFixture(){
   next.inputs.fx.data[0][2]=1500;next.inputs.fx.contentSha=hash(context._confirmedInputCanonical_(next.inputs.fx.data));
   return runtime.publishInputs(next,source);
  };
- return {runtime,auth,context,count:()=>count,reviseFx,setReadHook:fn=>{readHook=fn;}};
+ return {runtime,auth,context,port,cfg,bundle,source,count:()=>count,reviseFx,setReadHook:fn=>{readHook=fn;}};
 }
 test('composed runtime runs actual financial calculator once across seven calculation handlers and two device requests',()=>{
  const f=runtimeFixture(),r=f.runtime,auth=f.auth,initial=clone(r.readForDevice(auth));
@@ -269,4 +269,31 @@ test('a historical receipt and a newer server view remain separate',()=>{
  assert.equal(replay.viewStatus,'AVAILABLE');assert.equal(replay.viewMatchesReceipt,false);
  assert.equal(replay.view.checkpoint[1],other.job.receipt.generation);
  assert.equal(f.count(),4);
+});
+
+function reviewedPublicationFixture(){
+ const f=runtimeFixture(),prior=f.bundle,data=Object.fromEntries(Object.entries(prior.inputs).map(([n,v])=>[n,clone(v.data)]));
+ data.ledger.push([date,'buy','','Domestic','005930',1,100,'주식','',0,'','','','fixture-trade-5']);
+ data.nav.push([date,'F00001','Fund',1250,date,1000,1250,'','HANWHA_2045_CRPE']);
+ const evidence=Object.fromEntries(Object.entries(prior.inputs).map(([n,v])=>[n,{schema:v.schema,revision:['ledger','nav'].includes(n)?'r2':v.revision,origin:v.origin,asOf:v.asOf,marketDates:v.marketDates,confirmed:true,contentSha:hash(f.context._confirmedInputCanonical_(data[n]))}]));
+ const receipt={receiptSha:hash('reviewed-publication'),expectedSource:f.source,data,evidence,targetDates:[date]};
+ let held=false,reads=0,drift=false;
+ const io={hash,withVerifiedReadFence(fn){assert.equal(held,false);held=true;try{return fn()}finally{held=false}},
+  readVerifiedPublication(){assert.equal(held,true);reads++;const p=clone(receipt);if(drift&&reads===2)p.receiptSha=hash('drift');return p}};
+ const authority=f.context._makeConfirmedInputAuthority_(f.port,f.cfg);
+ return {...f,receipt,publish:()=>f.context._publishConfirmedReviewedInputs_(authority,io),drift:()=>{drift=true}};
+}
+test('reviewed source publication saves trade and NAV together; recalc sees new generation and old checkpoint fails',()=>{
+ const f=reviewedPublicationFixture(),before=clone(f.runtime.readForDevice(f.auth));
+ const result=clone(f.publish());assert.equal(result.outcome,'PERSISTED');assert.equal(result.source.sourceGeneration,2);assert.equal(f.count(),3);
+ const current=clone(f.runtime.readForDevice(f.auth));assert.equal(current.lastCommitInputMatchesCurrent,false);
+ assert.throws(()=>f.runtime.runForDevice({...f.auth,date,checkpoint:before.checkpoint}),/STALE_CHECKPOINT/);
+ const after=clone(f.runtime.runForDevice({...f.auth,date,checkpoint:current.checkpoint}));
+ assert.equal(byCode(after.view.rows)['005930'][7],1080);assert.equal(byCode(after.view.rows).F00001[7],1250);
+ assert.equal(after.view.lastCommitInputMatchesCurrent,true);assert.equal(f.count(),4);
+ assert.throws(()=>f.publish(),/STALE_SOURCE/);assert.equal(f.count(),4);
+});
+test('publication rejects evidence drift and invalid content before durable write',()=>{
+ let f=reviewedPublicationFixture();f.drift();assert.throws(()=>f.publish(),/EVIDENCE_CHANGED/);assert.equal(f.count(),2);
+ f=reviewedPublicationFixture();f.receipt.data.nav[0][3]++;assert.throws(()=>f.publish(),/EVIDENCE_MISMATCH/);assert.equal(f.count(),2);
 });

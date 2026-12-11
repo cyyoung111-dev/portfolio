@@ -44,3 +44,10 @@ function _confirmedInstalledOwnerSeed_(){
  if(!p.ownerIo)throw Error('CONFIRMED_INSTALLATION_OWNER_UNBOUND');
  return _openConfirmedOwnerInstallationGas_(p.cfg,p.ownerIo);
 }
+
+// Private scheduled/owner publication entry. Never a public HTTP action.
+function _confirmedInstalledPublishInputs_(){
+ const p=_confirmedInstalledPorts_();
+ if(!p.ownerIo)throw Error('CONFIRMED_INSTALLATION_OWNER_UNBOUND');
+ return _publishConfirmedReviewedInputs_(_makeConfirmedInputAuthority_(_confirmedInputGasPort_(p.cfg),p.cfg),p.ownerIo);
+}

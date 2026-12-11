@@ -120,3 +120,38 @@ function _publishConfirmedLegacyInputs_(runtime,ss,priorBundle,io){
   return runtime.publishInputs(prepared.bundle,prepared.expected);
  });
 }
+
+// Owner-reviewed independent publication. Uses the immutable confirmed source
+// receipt, not a live sheet, client body or legacy Writer. Input publication and
+// valuation are deliberately separate: a new source invalidates old checkpoints.
+function _publishConfirmedReviewedInputs_(authority,io){
+ const fail=c=>{throw Error('CONFIRMED_PUBLICATION_'+c);};
+ if(!authority||!authority.io||typeof authority.publishInputs!=='function'||!io||
+    ['withVerifiedReadFence','readVerifiedPublication','hash'].some(k=>typeof io[k]!=='function'))fail('PORT');
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ return io.withVerifiedReadFence(()=>{
+  const first=io.readVerifiedPublication();
+  if(!first||!hex(first.receiptSha)||!first.expectedSource||!first.data||!first.evidence||
+     !Array.isArray(first.targetDates)||!first.targetDates.length||
+     new Set(first.targetDates).size!==first.targetDates.length)fail('EVIDENCE');
+  const prior=authority.io.lock(()=>authority.io.readCommittedInputs());
+  const priorSource=_confirmedInputManifest_(prior,io.hash).source;
+  if(!same(priorSource,first.expectedSource))fail('STALE_SOURCE');
+  const prepared=_prepareConfirmedSourcePublication_(first.data,first.evidence,prior,io.hash);
+  const manifest=_confirmedInputManifest_(prepared.bundle,io.hash).manifest;
+  // Validate actual source shape and every explicitly confirmed target, using
+  // the pinned calculator. This is not a claim that all historic dates match.
+  const calculate=_makeConfirmedFinancialCalculator_();
+  for(const date of first.targetDates)calculate({kind:'DAILY_CLOSE',date,
+    calculationVersion:prepared.bundle.calculationVersion,manifest,inputs:first.data});
+  const second=io.readVerifiedPublication();
+  if(!same(first,second))fail('EVIDENCE_CHANGED');
+  const result=authority.publishInputs(prepared.bundle,priorSource);
+  const readback=authority.inspect();
+  if(readback.pending!==false||!same(readback.source,prepared.source)||!same(result.source,prepared.source))
+   fail('READBACK');
+  return {outcome:result.outcome,source:result.source,receiptSha:first.receiptSha,
+    targetDates:first.targetDates,calculationRequired:result.outcome==='PERSISTED'};
+ });
+}

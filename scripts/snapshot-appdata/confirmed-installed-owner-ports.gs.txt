@@ -70,6 +70,17 @@ function _makeConfirmedInstalledOwnerPorts_(env){
     quarantineSha:s.quarantineSha,sourceReceiptSha:s.sourceReceiptSha,quarantineApprovalSha:s.quarantineApprovalSha,
     sourceEvidenceVerified:true,quarantineApproved:true};
  }
+ function readVerifiedPublication(){
+  const c=control();
+  if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true)fail('PUBLICATION_PAUSED');
+  const p=record(c.publicationRef,'publication');
+  if(p.ownerReviewed!==true||p.sourceEvidenceVerified!==true||
+     p.fenceReceiptSha!==c.fenceReceiptSha||!Number.isSafeInteger(p.expiresAt)||p.expiresAt<=now()||
+     !p.expectedSource||!p.data||!p.evidence||!Array.isArray(p.targetDates)||!p.targetDates.length)
+   fail('PUBLICATION_EVIDENCE');
+  return {receiptSha:c.publicationRef.sha,expectedSource:p.expectedSource,data:p.data,
+    evidence:p.evidence,targetDates:p.targetDates};
+ }
  function verifyOwnerApproval(ref,binding,digest){
   requireLease();control();
   if(!id(ref)||!hex(digest)||hash(_confirmedInputCanonical_(binding))!==digest)fail('APPROVAL');
@@ -111,7 +122,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
    mode:c.mode,epoch:cfg.epoch,release:cfg.release,writesOpen:c.writesOpen,
    legacyWriteDisabled:true,activeLegacyWriters:0};},
   resolveTarget,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation};
- const ownerIo={withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,verifyOwnerApproval,now,hash};
+ const ownerIo={withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,verifyOwnerApproval,now,hash};
  return {cfg,operatingIo,ownerIo};
 }
 function _confirmedInstalledOwnerPorts_(){
