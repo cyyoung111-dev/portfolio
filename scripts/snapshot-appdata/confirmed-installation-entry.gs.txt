@@ -67,3 +67,32 @@ function _confirmedInstalledPublishInputs_(){
  if(!p.ownerIo)throw Error('CONFIRMED_INSTALLATION_OWNER_UNBOUND');
  return _publishConfirmedReviewedInputs_(_makeConfirmedInputAuthority_(_confirmedInputGasPort_(p.cfg),p.cfg),p.ownerIo);
 }
+
+// Private owner file supply, never exposed in the device RPC.
+function _confirmedInstalledImportNavFile_(){
+ const p=_confirmedInstalledPorts_();
+ return _publishConfirmedOfficialNavFile_(_makeConfirmedInputAuthority_(_confirmedInputGasPort_(p.cfg),p.cfg),p.ownerIo);
+}
+// Invoke only within the approved staged cutover; no automatic repair/deletion.
+function _confirmedInstalledRegisterSchedules_(){
+ const p=_confirmedInstalledPorts_(),props=PropertiesService.getScriptProperties();
+ return _installConfirmedRegularSchedules_(p.cfg,p.ownerIo,{
+  inventory:_snapshotGasOwnerTriggerInventory_,
+  create(row){
+   let b=ScriptApp.newTrigger(row.handler).timeBased();
+   if(row.everyHours)b=b.everyHours(row.everyHours);
+   else {b=b.everyDays(1).inTimezone('Asia/Seoul').atHour(row.hour);if(row.minute!==null)b=b.nearMinute(row.minute);}
+   const t=b.create();
+   return {uid:t.getUniqueId(),handler:t.getHandlerFunction(),eventType:String(t.getEventType()),source:t.getTriggerSourceId()||''};
+  },
+  persist(cfg){
+   props.setProperty('confirmed_install_config_v1',JSON.stringify(cfg));
+   if(_confirmedInputCanonical_(JSON.parse(props.getProperty('confirmed_install_config_v1')))!==_confirmedInputCanonical_(cfg))
+    throw Error('CONFIRMED_SCHEDULE_CONFIG_READBACK');
+  }
+ });
+}
+function runConfirmedPortableBackup2230(e){
+ const p=_confirmedInstalledPorts_();
+ return _runConfirmedScheduledBackup_(p.cfg,p.ownerIo,_makeConfirmedInputAuthority_(_confirmedInputGasPort_(p.cfg),p.cfg),e);
+}

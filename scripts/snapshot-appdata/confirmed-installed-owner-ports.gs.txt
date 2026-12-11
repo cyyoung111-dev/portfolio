@@ -81,6 +81,37 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   return {receiptSha:c.publicationRef.sha,expectedSource:p.expectedSource,data:p.data,
     evidence:p.evidence,targetDates:p.targetDates};
  }
+ function readVerifiedNavFile(){
+  const c=control();
+  if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive)fail('PUBLICATION_PAUSED');
+  const f=record(c.navFileRef,'nav-file'),raw=record(f.rawRef,'nav-file-raw');
+  if(f.ownerReviewed!==true||f.confirmed!==true||f.fenceReceiptSha!==c.fenceReceiptSha||
+     !Number.isSafeInteger(f.expiresAt)||f.expiresAt<=now()||
+     !['OFFICIAL_FILE','APPROVED_PROVIDER'].includes(f.sourceType)||
+     typeof f.parserVersion!=='string'||!f.parserVersion||!Number.isSafeInteger(f.collectedAt)||f.collectedAt>now()||
+     !hex(f.rawSha)||raw.rawSha!==f.rawSha||typeof raw.base64!=='string'||typeof env.hashBase64!=='function'||
+     env.hashBase64(raw.base64)!==f.rawSha||!hex(f.normalizedSha)||
+     hash(_confirmedInputCanonical_(f.rows))!==f.normalizedSha)fail('NAV_FILE_EVIDENCE');
+  return {code:f.code,provider:f.provider,classCode:f.classCode,instrumentId:f.instrumentId,rawSha:f.rawSha,
+    receiptSha:c.navFileRef.sha,normalizedSha:f.normalizedSha,rows:f.rows,expectedSource:f.expectedSource,
+    approvedCorrections:f.approvedCorrections};
+ }
+ function readScheduleApproval(){
+  const c=control(),a=record(c.scheduleApprovalRef,'schedule-approval');
+  if(c.mode!=='STAGED'||c.writesOpen||c.routeActive||a.ownerReviewed!==true||a.approved!==true||
+     a.fenceReceiptSha!==c.fenceReceiptSha||!Number.isSafeInteger(a.expiresAt)||a.expiresAt<=now()||
+     !Array.isArray(a.plan)||typeof a.backupEnabled!=='boolean')fail('SCHEDULE_APPROVAL');
+  return {plan:a.plan,backupEnabled:a.backupEnabled};
+ }
+ function readBackupPolicy(){
+  const c=control(),p=record(c.backupPolicyRef,'backup-policy');
+  if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive||p.ownerReviewed!==true||p.approved!==true||
+     p.fenceReceiptSha!==c.fenceReceiptSha||p.store!=='OWNER_PRIVATE_DRIVE_FILE'||
+     !id(p.folderId)||!p.seed||p.seed.epoch!==cfg.epoch||p.seed.revision!==1||
+     !Number.isSafeInteger(p.expiresAt)||p.expiresAt<=now()||
+     p.retention!=='KEEP_ALL_UNTIL_OWNER_REVIEW'||typeof env.openExternalBackup!=='function')fail('BACKUP_POLICY');
+  return {folderId:p.folderId,seed:p.seed,retention:p.retention};
+ }
  function verifyOwnerApproval(ref,binding,digest){
   requireLease();control();
   if(!id(ref)||!hex(digest)||hash(_confirmedInputCanonical_(binding))!==digest)fail('APPROVAL');
@@ -225,7 +256,9 @@ function _makeConfirmedInstalledOwnerPorts_(env){
    mode:c.mode,epoch:cfg.epoch,release:cfg.release,writesOpen:c.writesOpen,
    legacyWriteDisabled:true,activeLegacyWriters:0};},
   resolveTarget,verifyNavMutation,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation,nextObservation,completeObservation};
- const ownerIo={withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,verifyOwnerApproval,now,hash};
+ const ownerIo={withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,
+  openExternalBackup:env.openExternalBackup,listOwnerTriggers:env.listOwnerTriggers,runNonce:env.nonce,
+  verifyOwnerApproval,now,hash,today:env.today};
  return {cfg,operatingIo,ownerIo};
 }
 function _confirmedInstalledOwnerPorts_(){
@@ -240,9 +273,47 @@ function _confirmedInstalledOwnerPorts_(){
   return r.getContentText();
  }
  const get=path=>call('get',path);
+ const hashBase64=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,Utilities.base64Decode(s))
+  .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+ // Optional drive.file access only. No permission changes or broad Drive scope.
+ // Folder must already be approved, visible to this app and private.
+ function openExternalBackup(policy){
+  const id=policy.folderId,path='/drive/v3/files/'+id;
+  function verifyFolder(){
+   const f=JSON.parse(get(path+'?fields=id,mimeType,ownedByMe,shared,trashed,spaces'));
+   if(f.id!==id||f.mimeType!=='application/vnd.google-apps.folder'||f.ownedByMe!==true||
+      f.shared!==false||f.trashed!==false||!Array.isArray(f.spaces)||!f.spaces.includes('drive'))
+    throw Error('CONFIRMED_BACKUP_FOLDER_UNVERIFIED');
+  }
+  verifyFolder();
+  function verifyFile(ref){
+   if(!ref||typeof ref.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id))throw Error('CONFIRMED_BACKUP_REFERENCE');
+   const f=JSON.parse(get('/drive/v3/files/'+ref.id+'?fields=id,name,parents,ownedByMe,shared,trashed,spaces'));
+   if(f.id!==ref.id||f.name!==ref.name||f.ownedByMe!==true||f.shared!==false||f.trashed!==false||
+      !Array.isArray(f.parents)||f.parents.length!==1||f.parents[0]!==id||
+      !Array.isArray(f.spaces)||!f.spaces.includes('drive'))throw Error('CONFIRMED_BACKUP_FILE_UNVERIFIED');
+   return f;
+  }
+  function read(ref){verifyFolder();verifyFile(ref);return {name:ref.name,text:get('/drive/v3/files/'+ref.id+'?alt=media')};}
+  return {read,create(name,text){
+   verifyFolder();
+   if(!/^portfolio-backup-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name))throw Error('CONFIRMED_BACKUP_NAME');
+   const q="'"+id+"' in parents and name = '"+name+"' and trashed = false";
+   const page=JSON.parse(get('/drive/v3/files?spaces=drive&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name)&q='+encodeURIComponent(q)));
+   if(page.incompleteSearch||page.nextPageToken||!Array.isArray(page.files)||page.files.length>1)throw Error('CONFIRMED_BACKUP_AMBIGUOUS');
+   if(page.files.length===1){const old=page.files[0];if(read(old).text!==text)throw Error('CONFIRMED_BACKUP_CONFLICT');return old;}
+   const boundary='backup_'+Utilities.getUuid().replace(/-/g,'');
+   const body=['--'+boundary,'Content-Type: application/json; charset=UTF-8','',
+    JSON.stringify({name,parents:[id],mimeType:'application/json'}),'--'+boundary,
+    'Content-Type: application/json','',text,'--'+boundary+'--',''].join('\r\n');
+   const ref=JSON.parse(call('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name',body,'multipart/related; boundary='+boundary));
+   verifyFile(ref);return ref;
+  }};
+ }
  const receiptName=name=>typeof name==='string'&&/^portfolio-owner-[A-Za-z0-9_-]{12,80}-nav-mutation-issued-[a-f0-9]{64}\.json$/.test(name);
  return _makeConfirmedInstalledOwnerPorts_({
-  projectId:()=>ScriptApp.getScriptId(),hash,now:()=>Date.now(),nonce:()=>Utilities.getUuid(),
+  projectId:()=>ScriptApp.getScriptId(),hash,hashBase64,openExternalBackup,
+  today:()=>Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd'),now:()=>Date.now(),nonce:()=>Utilities.getUuid(),
   get:k=>props.getProperty(k),set:(k,v)=>props.setProperty(k,v),remove:k=>props.deleteProperty(k),
   withUserLock(fn){const l=LockService.getUserLock();if(!l.tryLock(5000))throw Error('CONFIRMED_PORT_BUSY');try{return fn();}finally{l.releaseLock();}},
   listOwnerTriggers:_snapshotGasOwnerTriggerInventory_,

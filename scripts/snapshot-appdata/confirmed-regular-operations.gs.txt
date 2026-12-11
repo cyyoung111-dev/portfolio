@@ -1,0 +1,115 @@
+const CONFIRMED_NAV_IMPORT_SPECS_ = {
+  F00001: { provider: 'HANWHA_2045_CRPE', classCode: 'C-RPe', standardCode: '', className: 'C-RPe', forbidden: ['AQ018','KR5223AQ0185','AP399','KR5235AP3996','2K04','2K09'] },
+  F00002: { provider: 'KB_VALUE_ST', classCode: 'AQ018', standardCode: 'KR5223AQ0185', className: 'S-T', forbidden: ['AP399','KR5235AP3996','2K04','2K09','피델리티 월드BIG4'] },
+  F00003: { provider: 'FIDELITY_BIG4_S', classCode: 'AP399', standardCode: 'KR5235AP3996', className: 'S', forbidden: ['AQ018','KR5223AQ0185','2K04','2K09','PRS-E','KB 밸류포커스 소득공제'] }
+};
+// File supply path: reviewed official raw file bytes remain private, and
+// existing immutable fund-unit history determines the complete NAV row.
+function _prepareConfirmedOfficialNavFile_(prior,file,hash,today){
+ const fail=c=>{throw Error('CONFIRMED_FILE_NAV_'+c);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+  !isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const spec=file&&Object.prototype.hasOwnProperty.call(CONFIRMED_NAV_IMPORT_SPECS_,file.code)?CONFIRMED_NAV_IMPORT_SPECS_[file.code]:null;
+ if(!spec||!day(today)||file.provider!==spec.provider||file.classCode!==spec.classCode||
+    file.instrumentId!==(file.code==='F00001'?'008942':spec.standardCode)||
+    !hex(file.rawSha)||!hex(file.receiptSha)||!hex(file.normalizedSha)||
+    !Array.isArray(file.rows)||!file.rows.length||file.rows.length>30||
+    hash(_confirmedInputCanonical_(file.rows))!==file.normalizedSha||
+    !Array.isArray(file.approvedCorrections))fail('EVIDENCE');
+ const current=_confirmedInputManifest_(prior,hash).source;
+ if(!same(current,file.expectedSource))fail('STALE_SOURCE');
+ const data=Object.fromEntries(Object.entries(prior.inputs).map(([n,v])=>[n,JSON.parse(JSON.stringify(v.data))]));
+ const evidence=Object.fromEntries(Object.entries(prior.inputs).map(([n,v])=>[n,{revision:v.revision,schema:v.schema,origin:v.origin,asOf:v.asOf,marketDates:v.marketDates,confirmed:true,contentSha:v.contentSha}]));
+ const seen=new Set(),changed=[],identical=[],zeroUnits=[];
+ for(const item of file.rows){
+  if(!item||!day(item.date)||item.date>today||typeof item.nav!=='number'||!Number.isFinite(item.nav)||item.nav<=0||seen.has(item.date))fail('ROW');
+  seen.add(item.date);
+  const configs=data.fundUnits.filter(r=>r[0]===file.code&&r[3]<=item.date).sort((a,b)=>b[3].localeCompare(a[3]));
+  const u=configs[0];
+  if(!u||u[2]!==spec.provider||typeof u[4]!=='number'||!Number.isFinite(u[4])||u[4]<0||u[4]>Number.MAX_SAFE_INTEGER||
+     (configs[1]&&configs[1][3]===u[3]))fail('UNIT_HISTORY');
+  const ref=data.referenceData.codeRows.filter(r=>r[0]===file.code);
+  if(ref.length!==1||ref[0][1]!==u[1])fail('REFERENCE');
+  if(u[4]===0){zeroUnits.push(item.date);continue;}
+  const evalAmt=Math.round(item.nav*u[4]/1000);
+  if(!Number.isSafeInteger(evalAmt)||evalAmt<0)fail('VALUATION');
+  const row=[item.date,file.code,u[1],item.nav,item.date,u[4],evalAmt,'',spec.provider];
+  // Match same economic date and class; never replace carry or other class.
+  const hits=data.nav.map((r,i)=>r[0]===item.date&&r[1]===file.code&&r[4]===item.date&&r[8]===spec.provider?i:-1).filter(i=>i>=0);
+  if(hits.length>1)fail('NAV_CONFLICT');
+  if(hits.length){
+   const old=data.nav[hits[0]];
+   if(same(old.slice(0,7),row.slice(0,7))){identical.push(item.date);continue;}
+   const oldSha=hash(_confirmedInputCanonical_(old));
+   const approvals=file.approvedCorrections.filter(a=>a&&a.date===item.date&&a.oldRowSha===oldSha&&a.newRowSha===hash(_confirmedInputCanonical_(row)));
+   if(approvals.length!==1)fail('CORRECTION_APPROVAL');
+   data.nav[hits[0]]=row;
+  }else data.nav.push(row);
+  changed.push(item.date);
+ }
+ if(!changed.length)return {outcome:'UNCHANGED',source:current,changed,identical,zeroUnits};
+ const asOf=changed.concat(evidence.nav.asOf).sort().pop();
+ evidence.nav={...evidence.nav,revision:'proof-sha256:'+file.receiptSha,origin:'OFFICIAL_NAV_FILE',asOf,
+  contentSha:hash(_confirmedInputCanonical_(data.nav))};
+ const prepared=_prepareConfirmedSourcePublication_(data,evidence,prior,hash);
+ return {outcome:'READY',prepared,data,evidence,changed:changed.sort(),identical,zeroUnits};
+}
+function _publishConfirmedOfficialNavFile_(authority,io){
+ return io.withVerifiedReadFence(()=>{
+  const file=io.readVerifiedNavFile(),prior=authority.io.lock(()=>authority.io.readCommittedInputs());
+  const plan=_prepareConfirmedOfficialNavFile_(prior,file,io.hash,io.today());
+  if(plan.outcome==='UNCHANGED')return plan;
+  // Reuse the existing exact calculator; do not advance other as-of dates.
+  const manifest=_confirmedInputManifest_(plan.prepared.bundle,io.hash).manifest;
+  const calc=_makeConfirmedFinancialCalculator_();
+  for(const date of plan.changed)calc({kind:'DAILY_CLOSE',date,calculationVersion:plan.prepared.bundle.calculationVersion,manifest,inputs:plan.data});
+  if(_confirmedInputCanonical_(io.readVerifiedNavFile())!==_confirmedInputCanonical_(file))throw Error('CONFIRMED_FILE_NAV_EVIDENCE_DRIFT');
+  const result=authority.publishInputs(plan.prepared.bundle,plan.prepared.expected),after=authority.inspect();
+  if(result.outcome!=='PERSISTED'||after.pending||_confirmedInputCanonical_(after.source)!==_confirmedInputCanonical_(plan.prepared.source))throw Error('CONFIRMED_FILE_NAV_READBACK');
+  return {outcome:'PERSISTED',source:result.source,changed:plan.changed,identical:plan.identical,zeroUnits:plan.zeroUnits,calculationRequired:true};
+ });
+}
+// Reuse the ACTUAL legacy scheduling configuration, not misleading names.
+// Sheet edit/change triggers are not registered against the old spreadsheet.
+const CONFIRMED_REGULAR_SCHEDULES_=Object.freeze([
+ {handler:'runPendingTradeSnapshotRebuild',everyHours:1},
+ {handler:'runDailyPortfolioClose1900',hour:19,minute:null},
+ {handler:'runPortfolioMorningKrxBackfill0845',hour:8,minute:45},
+ {handler:'runPortfolioCloseWatchdog2030',hour:20,minute:30},
+ {handler:'runPortfolioCloseBackfill2210',hour:22,minute:10},
+ {handler:'runPortfolioHistoricalBackfill2240',hour:23,minute:10},
+ {handler:'runPortfolioHistoricalBackfill0010',hour:0,minute:30}
+]);
+function _installConfirmedRegularSchedules_(cfg,io,clock){
+ return io.withVerifiedReadFence(()=>{
+  const approval=io.readScheduleApproval(),same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+  const plan=CONFIRMED_REGULAR_SCHEDULES_.concat(approval.backupEnabled?[{handler:'runConfirmedPortableBackup2230',hour:22,minute:30}]:[]);
+  if(!same(approval.plan,plan)||!same(cfg.triggers,{})||clock.inventory().length!==0)throw Error('CONFIRMED_SCHEDULE_NOT_EMPTY_OR_APPROVED');
+  const triggers={};
+  // On partial provider error stop; do not retry or delete unknown triggers.
+  for(const row of plan){
+   const t=clock.create(row);
+   if(!t||typeof t.uid!=='string'||!t.uid||t.handler!==row.handler||t.eventType!=='CLOCK'||t.source)throw Error('CONFIRMED_SCHEDULE_CREATE_UNVERIFIED');
+   triggers[row.handler]={uid:t.uid,eventType:'CLOCK',source:''};
+  }
+  const actual=clock.inventory();
+  if(actual.length!==plan.length||Object.entries(triggers).some(([handler,r])=>actual.filter(t=>t.handler===handler&&t.uid===r.uid&&t.eventType==='CLOCK'&&!t.source).length!==1))
+   throw Error('CONFIRMED_SCHEDULE_READBACK');
+  clock.persist({...cfg,triggers});
+  return {installed:actual.length,triggers,active:false};
+ });
+}
+function _runConfirmedScheduledBackup_(cfg,io,authority,event){
+ return io.withVerifiedReadFence(()=>{
+  const c=io.readOwnerControl();
+  if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)throw Error('CONFIRMED_BACKUP_PAUSED');
+  _confirmExistingSnapshotTrigger_(cfg,event,'runConfirmedPortableBackup2230',{
+   listOwnerTriggers:io.listOwnerTriggers,now:io.now,hash:io.hash,runNonce:io.runNonce});
+  const policy=io.readBackupPolicy(),head=authority.inspect();
+  if(head.pending)throw Error('CONFIRMED_BACKUP_PENDING');
+  const result=_saveConfirmedPortableBackup_(authority,policy.seed,head.head,io.openExternalBackup(policy),io.hash);
+  return {archiveSha:result.archiveSha,headRevision:result.head.revision,backupReadback:result.backupReadback,restoreReadOnly:result.restoreReadOnly};
+ });
+}

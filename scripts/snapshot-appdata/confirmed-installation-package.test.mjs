@@ -39,12 +39,16 @@ test('package requires explicit owner adapter and produces deterministic exact c
  assert.throws(()=>buildConfirmedInstallation({ownerAdapterSource:'function unrelated(){}'}),/OWNER_FACTORY_REQUIRED/);
  const adapter='function _confirmedInstalledOwnerPorts_(){throw Error("UNBOUND_FIXTURE");}';
  const a=buildConfirmedInstallation({ownerAdapterSource:adapter}),b=buildConfirmedInstallation({ownerAdapterSource:adapter+'\n'});
- assert.equal(confirmedModules.length,13);assert.equal(a.inventory.length,14);
+ assert.equal(confirmedModules.length,14);assert.equal(a.inventory.length,15);
  assert.equal(a.packageSha,buildConfirmedInstallation({ownerAdapterSource:adapter}).packageSha);
  assert.notEqual(a.packageSha,b.packageSha);
  assert.equal(a.installed,false);assert.equal(a.authorized,false);assert.equal(a.productionWrites,0);
  const m=JSON.parse(a.files[1].source);assert.equal(m.webapp.access,'MYSELF');
  assert.equal(m.oauthScopes.some(x=>x.includes('spreadsheets')),false);
+ assert.equal(m.oauthScopes.includes('https://www.googleapis.com/auth/drive.file'),false);
+ const optional=buildConfirmedInstallation({ownerAdapterSource:adapter,approvedPrivateDriveFileBackup:true});
+ assert.equal(JSON.parse(optional.files[1].source).oauthScopes.includes('https://www.googleapis.com/auth/drive.file'),true);
+ assert.equal(optional.authorized,false);
 });
 
 test('explicit owner UI shell does not open runtime; RPC uses same JSON parser and fails closed',()=>{
