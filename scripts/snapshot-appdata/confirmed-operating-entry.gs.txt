@@ -53,8 +53,9 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     if(!write)return {ok:true,result:view};
     if(req.action==='mutateSource'){
      if(typeof runtime.mutateForDevice!=='function')fail('MUTATION_UNBOUND');
-     // Historical retry is checked inside authority before readiness on a new source.
-     // New mutation must still be based on the current checkpoint and date.
+     // Historical retry is checked by the durable input journal.
+     // New mutation requires current checkpoint, strict calculator validation
+     // and, for NAV, an exact independently verified source receipt.
      checkedControl(true);
      return {ok:true,result:runtime.mutateForDevice(req,io.verifyNavMutation)};
     }

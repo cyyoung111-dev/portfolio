@@ -57,11 +57,24 @@ function _confirmedInputManifest_(bundle,hash){
   const journal=bundle.mutationJournal,ids=new Set();let last=1;
   if(!Array.isArray(journal))fail('MUTATION_JOURNAL');
   for(const e of journal){
-   if(!keys(e,['eventId','payloadSha','generation','kind','impactFrom','componentSha'])||
+   if(!keys(e,['eventId','payloadSha','generation','kind','impactFrom','componentSha','rowKey','rowSha','evidenceSha'])||
       !ident(e.eventId)||ids.has(e.eventId)||!hex(e.payloadSha)||!hex(e.componentSha)||
+      typeof e.rowKey!=='string'||!e.rowKey||e.rowKey.length>500||!hex(e.rowSha)||
+      !(e.kind==='nav'?hex(e.evidenceSha):e.evidenceSha===null)||
       !Number.isSafeInteger(e.generation)||e.generation<=last||e.generation>bundle.generation||
       !['ledger','nav'].includes(e.kind)||!day(e.impactFrom))fail('MUTATION_JOURNAL');
    ids.add(e.eventId);last=e.generation;
+  }
+  // Latest approved change for each row must survive any subsequent source
+  // publication. A conflicting provider/legacy refresh must be reconciled
+  // explicitly instead of silently undoing an accepted device save.
+  const latest=new Map();
+  for(const e of journal)latest.set(_confirmedInputCanonical_([e.kind,e.rowKey]),e);
+  for(const e of latest.values()){
+   const rows=bundle.inputs[e.kind].data;
+   if(!Array.isArray(rows))fail('MUTATION_ROW_DRIFT');
+   const hits=rows.filter(r=>Array.isArray(r)&&(e.kind==='ledger'?r[13]:_confirmedInputCanonical_([r[0],r[1],r[4],r[8]]))===e.rowKey);
+   if(hits.length!==1||hash(_confirmedInputCanonical_(hits[0]))!==e.rowSha)fail('MUTATION_ROW_DRIFT');
   }
   manifest.mutationJournalSha=hash(_confirmedInputCanonical_(journal));
  }

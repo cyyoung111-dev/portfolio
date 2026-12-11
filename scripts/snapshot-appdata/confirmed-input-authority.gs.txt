@@ -183,7 +183,8 @@ function _makeConfirmedInputAuthority_(port,cfg){
    const previousJournal=verifyInput(h).bundle.mutationJournal||[],nextJournal=bundle.mutationJournal||[];
    if(nextJournal.length<previousJournal.length||nextJournal.length>previousJournal.length+1||
       !same(nextJournal.slice(0,previousJournal.length),previousJournal)||
-      (nextJournal.length>previousJournal.length&&nextJournal.at(-1).generation!==bundle.generation))fail('MUTATION_JOURNAL_DRIFT');
+      (nextJournal.length>previousJournal.length&&(nextJournal.at(-1).generation!==bundle.generation||
+       nextJournal.at(-1).componentSha!==bundle.inputs[nextJournal.at(-1).kind].contentSha)))fail('MUTATION_JOURNAL_DRIFT');
    publish(h,[planned('input',bundle.generation,bundle)],candidate=>{
     if(!same(verifyInput(candidate).source,next)||!same(candidate.snapshot,h.snapshot))fail('PRECOMMIT_DRIFT');
     verifySnapshot(candidate);

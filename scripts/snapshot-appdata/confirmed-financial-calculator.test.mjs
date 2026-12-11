@@ -354,3 +354,14 @@ test('device correction binds old row hash and wrong credential cannot save',()=
  assert.throws(()=>r.mutateForDevice({...req,expectedRowSha:null}),/ROW_CHANGED/);assert.equal(f.count(),2);
  assert.equal(r.mutateForDevice(req).receipt.impactFrom,prev);assert.equal(f.count(),3);
 });
+
+test('HTTP device command replay and pause gates; future source refresh cannot erase accepted device rows',()=>{
+ const f=entryFixture(),req={action:'mutateSource',...f.auth,kind:'ledger',eventId:'fixture_http_trade_001',date,checkpoint:f.read().result.checkpoint,expectedRowSha:null,row:[date,'buy','','Domestic','005930',1,100,'주식','',0,'','','','fixture-http-trade']};
+ f.control.writesOpen=false;assert.equal(f.post(req).error,'CONFIRMED_ENTRY_SAVES_PAUSED');f.control.writesOpen=true;
+ const first=f.post(req);assert.equal(first.ok,true);assert.equal(first.result.receipt.generation,2);
+ assert.equal(f.post(req).result.reused,true);assert.equal(f.count(),3);
+ assert.equal(f.post({...req,eventId:'fixture_http_trade_002'}).error,'CONFIRMED_MUTATION_STALE_CHECKPOINT');
+ const authority=f.context._makeConfirmedInputAuthority_(f.port,f.cfg),bundle=authority.io.lock(()=>authority.io.readCommittedInputs()),bad=clone(bundle);
+ bad.generation++;bad.inputs.ledger.data.pop();bad.inputs.ledger.contentSha=hash(f.context._confirmedInputCanonical_(bad.inputs.ledger.data));
+ assert.throws(()=>authority.publishInputs(bad,first.result.currentSource),/MUTATION_ROW_DRIFT/);assert.equal(f.count(),3);
+});
