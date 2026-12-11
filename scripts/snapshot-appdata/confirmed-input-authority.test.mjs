@@ -10,7 +10,7 @@ const credential='synthetic-authority-new-credential-'.repeat(2);
 const cfg={epoch,projectId:project,maxObjectBytes:100000,credentialSha:sha(credential),legacyCredentialSha:sha('synthetic-old-credential-'.repeat(2))};
 const row=n=>[date,'SYNTHETIC','TRIAL',1,10,10,n,n,n-10,0,'TEST',''];
 function fixture(){
- const props=new Map([['unrelated','keep']]),files=new Map();let locked=false,creates=0,loseCreate=false,loseHead=false;
+ const props=new Map([['unrelated','keep']]),files=new Map();let locked=false,creates=0,loseCreate=false,loseHead=false,loseAt=0;
  const headKey='confirmed_input_v1_'+epoch+'_head',pendingKey='confirmed_input_v1_'+epoch+'_pending';
  const ctx=vm.createContext({
   ScriptApp:{getScriptId:()=>project,getOAuthToken:()=> 'mock-token'},
@@ -31,7 +31,11 @@ function fixture(){
     const parts=opt.payload.split('\r\n'),m=JSON.parse(parts[3]);
     assert.deepEqual(m.parents,['appDataFolder']);assert.match(m.name,/^portfolio-confirmed-/);
     const id='confirmed_fixture_object_'+(++creates),f={id,name:m.name,text:parts[7]};files.set(id,f);
-    if(loseCreate){loseCreate=false;throw Error('unknown object result');}data=JSON.stringify(meta(f));
+    if(loseCreate||creates===loseAt){loseCreate=false;loseAt=0;throw Error('unknown object result');}data=JSON.stringify(meta(f));
+   }else if(u.pathname==='/drive/v3/files'){
+    assert.equal(opt.method,'get');assert.equal(u.searchParams.get('spaces'),'appDataFolder');
+    const q=u.searchParams.get('q'),name=q.match(/^name = '([^']+)' and trashed = false$/)?.[1];assert.ok(name);
+    data=JSON.stringify({files:[...files.values()].filter(f=>f.name===name).map(meta),incompleteSearch:false});
    }else{
     assert.equal(opt.method,'get');const f=files.get(u.pathname.split('/').at(-1));assert.ok(f);
     data=u.searchParams.get('alt')==='media'?f.text:JSON.stringify(meta(f));
@@ -61,7 +65,7 @@ function fixture(){
   expectedDigest:head.digest,source:head.source,batch:[{date,confirmed:true,rows:[row(n)]}]});
  return {authority,writer,initialize,bundle,snapshot,manifest,revise,capture,save,props,files,ctx,
   head:()=>JSON.parse(props.get(headKey)||'null'),count:()=>creates,
-  loseCreate:()=>{loseCreate=true;},loseHead:()=>{loseHead=true;}};
+  loseCreate:()=>{loseCreate=true;},loseCreateAt:n=>{loseAt=n;},loseHead:()=>{loseHead=true;}};
 }
 test('one master pointer binds actual AppData input and snapshot objects; source change invalidates stale calculation',()=>{
  const f=fixture();f.initialize();const initial=f.head(),start=f.capture();
@@ -206,4 +210,43 @@ test('rollback witness blocks uncertain writes, corrupted predecessor and stale 
  g.files.get(old.input.id).text+=' ';
  assert.throws(()=>g.authority.inspectRollback(old,latest),/OBJECT_READBACK/);
  assert.deepEqual(g.head(),latest);assert.equal(g.count(),3);
+});
+
+test('first unknown create preserves pending and missing object; recovery cannot create or clear it',()=>{
+ const f=fixture();f.loseCreate();
+ assert.throws(()=>f.initialize(),/unknown object result/);
+ const proof=clone(f.authority.inspectInitializationRecovery());
+ assert.equal(proof.decision,'HOLD_UNCERTAIN');assert.deepEqual(proof.missing,['snapshot']);
+ assert.equal(f.head(),null);assert.equal(f.count(),1);
+ assert.throws(()=>f.authority.recoverInitialization(proof.evidenceSha),/INITIAL_RECOVERY_BLOCKED/);
+ assert.throws(()=>f.initialize(),/ALREADY_INITIALIZED/);assert.equal(f.count(),1);
+ assert.ok(f.props.has('confirmed_input_v1_'+epoch+'_pending'));
+});
+test('second unknown create reconnects verified exact pair only after pinned owner recovery request',()=>{
+ const f=fixture();f.loseCreateAt(2);
+ assert.throws(()=>f.initialize(),/unknown object result/);
+ const proof=clone(f.authority.inspectInitializationRecovery());
+ assert.equal(proof.decision,'RECONNECT_CANDIDATE');assert.equal(f.head(),null);assert.equal(f.count(),2);
+ assert.throws(()=>f.authority.recoverInitialization('0'.repeat(64)),/INITIAL_EVIDENCE_CHANGED/);
+ assert.equal(f.head(),null);assert.equal(f.count(),2);
+ const result=clone(f.authority.recoverInitialization(proof.evidenceSha));
+ assert.equal(result.outcome,'INITIAL_RECOVERED');assert.deepEqual(f.head(),proof.candidate);
+ assert.equal(f.count(),2);assert.equal(f.authority.inspect().pending,false);
+ assert.deepEqual(f.capture().bundle,f.bundle);
+});
+test('initial lost head acknowledgement recovers committed pair without a new object',()=>{
+ const f=fixture();f.loseHead();assert.throws(()=>f.initialize(),/lost head response/);
+ const h=f.head(),proof=clone(f.authority.inspectInitializationRecovery());
+ assert.equal(proof.decision,'COMMITTED_PENDING');assert.deepEqual(proof.candidate,h);
+ assert.equal(f.authority.recoverInitialization(proof.evidenceSha).pending,false);
+ assert.deepEqual(f.head(),h);assert.equal(f.count(),2);
+});
+test('duplicate initial object, corrupt bytes and pending drift stop recovery',()=>{
+ const f=fixture();f.loseCreateAt(2);assert.throws(()=>f.initialize(),/unknown object result/);
+ const proof=clone(f.authority.inspectInitializationRecovery()),original=f.files.get(proof.candidate.input.id);
+ const dup={...original,id:'confirmed_duplicate_object_1'};f.files.set(dup.id,dup);
+ assert.throws(()=>f.authority.inspectInitializationRecovery(),/INITIAL_OBJECT_AMBIGUOUS/);
+ f.files.delete(dup.id);original.text+=' ';
+ assert.throws(()=>f.authority.recoverInitialization(proof.evidenceSha),/OBJECT_READBACK/);
+ assert.equal(f.head(),null);assert.equal(f.count(),2);
 });

@@ -37,7 +37,49 @@ function _makeConfirmedOwnerBootstrap_(runtime,cfg,io) {
   return {binding,bindingSha,bundle:prepared.bundle,snapshot:{schema:1,epoch:cfg.epoch,
    generation:1,digest,source:prepared.source,rows,journal:[]}};
  }
+ // Recovery is separately approved, never a retry of initialize. Verify the
+ // exact serialized generation-one objects against the already approved seed.
+ function recoveryCapture(){
+  if(typeof runtime.inspectInitializationRecovery!=='function'||typeof runtime.recoverInitialization!=='function')
+   fail('RECOVERY_UNBOUND');
+  const p=capture(),r=runtime.inspectInitializationRecovery();
+  if(!r||!hex(r.evidenceSha)||!r.pending||r.pending.epoch!==cfg.epoch||
+     r.pending.revision!==1||!Array.isArray(r.pending.objects)||r.pending.objects.length!==2||
+     !['HOLD_UNCERTAIN','COMMITTED_PENDING','RECONNECT_CANDIDATE'].includes(r.decision))
+   fail('RECOVERY_EVIDENCE');
+  for(const [kind,value] of [['input',p.bundle],['snapshot',p.snapshot]]){
+   const hits=r.pending.objects.filter(o=>o.kind===kind);
+   const sha=io.hash(JSON.stringify({epoch:cfg.epoch,kind,seq:1,value}));
+   if(hits.length!==1||hits[0].seq!==1||hits[0].sha!==sha||
+      hits[0].name!=='portfolio-confirmed-'+cfg.epoch+'-'+kind+'-1-'+sha+'.json')
+    fail('RECOVERY_SEED_MISMATCH');
+  }
+  const binding={seedBindingSha:p.bindingSha,authorityEvidenceSha:r.evidenceSha,
+    decision:r.decision,epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,
+    packageSha:cfg.packageSha};
+  return {binding,bindingSha:io.hash(_confirmedInputCanonical_(binding)),proof:r};
+ }
  return Object.freeze({
+  previewRecovery(){return io.withVerifiedReadFence(()=>{
+   const p=recoveryCapture();return {binding:p.binding,bindingSha:p.bindingSha,
+    decision:p.proof.decision,recoveryStarted:false};
+  });},
+  recover(intent){return io.withVerifiedReadFence(()=>{
+   if(!keys(intent,'approvalRef,bindingSha')||!hex(intent.bindingSha)||
+      typeof intent.approvalRef!=='string'||!intent.approvalRef)fail('INTENT');
+   const p=recoveryCapture();
+   if(p.bindingSha!==intent.bindingSha)fail('RECOVERY_DRIFT');
+   if(p.proof.decision==='HOLD_UNCERTAIN')fail('RECOVERY_BLOCKED');
+   const a=io.verifyOwnerApproval(intent.approvalRef,p.binding,p.bindingSha);
+   if(!a||a.approved!==true||a.purpose!=='RECOVER_INITIAL_CONFIRMED_SEED'||
+      a.bindingSha!==p.bindingSha||!Number.isSafeInteger(a.expiresAt)||a.expiresAt<=io.now())
+    fail('RECOVERY_APPROVAL');
+   const q=recoveryCapture();
+   if(!same(p,q)||a.expiresAt<=io.now())fail('RECOVERY_DRIFT');
+   // Authority reacquires the project lock and rechecks the exact proof. It
+   // reconnects existing objects only, never creates or deletes them.
+   return runtime.recoverInitialization(q.proof.evidenceSha);
+  });},
   // No publication, object creation or approval consumed by preview.
   preview(){return io.withVerifiedReadFence(()=>{
    const p=capture();return {binding:p.binding,bindingSha:p.bindingSha,publicationStarted:false};
@@ -62,4 +104,13 @@ function _makeConfirmedOwnerBootstrap_(runtime,cfg,io) {
    return runtime.initialize(q.bundle,q.snapshot);
   });}
  });
+}
+
+// Separate owner installation surface, not a member of the device runtime.
+// The actual trusted control/fence/evidence/approval adapter is still required.
+function _makeConfirmedOwnerInstallation_(port,cfg,io){
+ return _makeConfirmedOwnerBootstrap_(_makeConfirmedInputAuthority_(port,cfg),cfg,io);
+}
+function _openConfirmedOwnerInstallationGas_(cfg,io){
+ return _makeConfirmedOwnerInstallation_(_confirmedInputGasPort_(cfg),cfg,io);
 }
