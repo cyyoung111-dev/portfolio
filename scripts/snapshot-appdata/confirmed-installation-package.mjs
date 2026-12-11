@@ -25,6 +25,9 @@ export function buildConfirmedInstallation({ownerAdapterSource}={}){
  if(!/\bfunction\s+_confirmedInstalledOwnerPorts_\s*\(/.test(ownerAdapterSource))
   throw Error('CONFIRMED_INSTALLATION_OWNER_FACTORY_REQUIRED');
  const manifest={timeZone:'Asia/Seoul',runtimeVersion:'V8',exceptionLogging:'STACKDRIVER',
+  // Default Apps Script Cloud projects enable Drive API via the advanced service.
+  // Standalone runtime uses the REST port; the dependency does not widen OAuth scopes.
+  dependencies:{enabledAdvancedServices:[{userSymbol:'Drive',serviceId:'drive',version:'v3'}]},
   oauthScopes:['https://www.googleapis.com/auth/drive.appdata','https://www.googleapis.com/auth/script.external_request',
     'https://www.googleapis.com/auth/script.scriptapp'],
   webapp:{executeAs:'USER_DEPLOYING',access:'MYSELF'}};
