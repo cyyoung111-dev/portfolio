@@ -14,7 +14,8 @@ assert.throws(()=>assertGasReleaseReady(candidate),/GAS_RELEASE_SOURCE_NOT_APPRO
 assert.equal(manifest.deployAuthorized,false);
 assert.equal(manifest.saveStateResolved,false);
 const net=fs.readFileSync('src/web/features/settings/settings_net.js','utf8');
-assert.equal(gitBlob(net),'a4ef2a36c15271953376604fe699ea0b7c301da3','reviewed transport source drift');
+// v378 browser guard: exact output of reviewed 5c7a5263 generator on a4ef2a36c15271953376604fe699ea0b7c301da3.
+assert.equal(gitBlob(net),'6494155ddf241f02b346f456b9c54d7c4da4723a','reviewed transport source drift');
 const fetch=webPrice;
 assert.equal(gitBlob(candidate),manifest.candidate);
 const client=net.slice(net.indexOf('function _recordLookupPerf'),net.indexOf('function saveGsheetUrl'))
