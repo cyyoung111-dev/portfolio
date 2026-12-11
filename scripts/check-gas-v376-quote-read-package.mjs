@@ -58,8 +58,20 @@ export function preparePublishedV376QuotePackage(published){
   const m=JSON.parse(manifest.source);
   assert(m&&typeof m==='object'&&!Array.isArray(m),'invalid published manifest');
   assert.equal(gitBlob(code.source),CANDIDATE_BLOB,'published Code must match exact reviewed 9.319 source');
-  const candidate=edit(code.source,HUNKS);
-  assert.equal(edit(candidate,[...HUNKS].reverse(),true),code.source,'only reviewed edits allowed');
+  // 9.295 already introduced per-request code-master reuse; v376 inherits it.
+  // Do not reapply those two historical 9.285 hunks or change read arguments.
+  const existingReuse=[HUNKS[1],HUNKS[3]];
+  const name='handleGetPricesCompat';
+  const start=code.source.indexOf('\nfunction '+name+'(');
+  const end=code.source.indexOf('\nfunction ',start+1);
+  assert(start>=0&&end>start,'existing master reuse function boundary');
+  const quote=code.source.slice(start,end);
+  for(const h of existingReuse){
+    assert.equal(quote.split(h.after).length,2,'exact existing 9.295 master reuse anchor');
+  }
+  const remaining=[HUNKS[0],HUNKS[2],HUNKS[4]];
+  const candidate=edit(code.source,remaining);
+  assert.equal(edit(candidate,[...remaining].reverse(),true),code.source,'only reviewed edits allowed');
   new vm.Script(candidate,{filename:'Code.v376.quote.candidate.gs'});
   const payload={files:files.map(f=>({name:f.name,type:f.type,source:f===code?candidate:f.source}))};
   assert.equal(payload.files.find(f=>f.name==='appsscript').source,manifest.source);
