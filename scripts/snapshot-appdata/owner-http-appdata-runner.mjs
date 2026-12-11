@@ -111,21 +111,39 @@ export async function runTrial(request,{credential,old,epoch}){
  return {status:'HTTP_SYNTHETIC_CONTRACT_PASS_PENDING_OWNER_INSPECTION',generation:3,digest:final.digest,
    expectedObjects:3,expectedJournal:2,financialWrites:0,productionCutoverAuthorized:false};
 }
+// The manual option avoids automatic navigation only; it does not reuse any
+// profile, waive Google authentication, or change the required HTTP preflight.
+export function parseTrialArgs(args){
+ const flags=args.join(' ');
+ if(flags==='--synthetic-only')return {manualLogin:false};
+ if(flags==='--synthetic-only --manual-login')return {manualLogin:true};
+ fail('SYNTHETIC_ONLY_FLAG_REQUIRED');
+}
+export async function localStage(code,fn){
+ try{return await fn();}catch{fail(code);}
+}
+export async function prepareOwnerLogin(page,question,{manualLogin}){
+ if(!manualLogin)await localStage('LOGIN_NAVIGATION',()=>page.goto('https://accounts.google.com/'));
+ // Manual mode leaves the newly created page blank. The owner navigates and
+ // signs in using that same isolated browser. No URL, cookie or token input.
+ const prompt=manualLogin
+  ? 'Owner: in the new isolated browser open https://accounts.google.com/ yourself and sign in. Then press Enter here. '
+  : 'Owner: sign in directly in the new browser, then press Enter here. ';
+ await localStage('LOGIN_CONFIRMATION',()=>question(prompt));
+}
 async function main(){
- if(process.argv.slice(2).join(' ')!=='--synthetic-only')fail('SYNTHETIC_ONLY_FLAG_REQUIRED');
+ const mode=parseTrialArgs(process.argv.slice(2));
  // No persistent profile, CDP connection, storageState, trace or cookie export.
  const rl=createInterface({input:stdin,output:stdout});let browser,context,anonymous;
  try{
   const url=validateEndpoint((await rl.question('Approved B3 owner-only temporary /exec URL: ')).trim());
   if((await rl.question('Confirm reviewed main CI, B3-only source and owner approval. Type B3-APPROVED: ')).trim()!=='B3-APPROVED')fail('APPROVAL_REQUIRED');
   const {chromium,request}=await import('playwright').catch(()=>fail('LOCAL_PLAYWRIGHT_REQUIRED'));
-  browser=await chromium.launch({headless:false});
-  context=await browser.newContext();
-  anonymous=await request.newContext();
-  const page=await context.newPage();
-  // Owner logs in interactively. No automated login or password handling.
-  await page.goto('https://accounts.google.com/').catch(()=>fail('BROWSER_LOGIN_UNVERIFIED'));
-  await rl.question('Owner: sign in directly in the new browser, then press Enter here. ');
+  browser=await localStage('LOCAL_BROWSER_LAUNCH',()=>chromium.launch({headless:false}));
+  context=await localStage('LOCAL_BROWSER_CONTEXT',()=>browser.newContext());
+  anonymous=await localStage('LOCAL_ANONYMOUS_CONTEXT',()=>request.newContext());
+  const page=await localStage('LOCAL_BROWSER_PAGE',()=>context.newPage());
+  await prepareOwnerLogin(page,prompt=>rl.question(prompt),mode);
   const send=makeTransport(context.request,anonymous,url);
   await preflight(send);
   console.log('HTTP_PREFLIGHT_PASS: POST/GET/query/form verified; no fixture initialized.');
