@@ -365,3 +365,34 @@ test('HTTP device command replay and pause gates; future source refresh cannot e
  bad.generation++;bad.inputs.ledger.data.pop();bad.inputs.ledger.contentSha=hash(f.context._confirmedInputCanonical_(bad.inputs.ledger.data));
  assert.throws(()=>authority.publishInputs(bad,first.result.currentSource),/MUTATION_ROW_DRIFT/);assert.equal(f.count(),3);
 });
+
+test('authenticated source paging provides exact row hash and rejects stale or unpinned pages',()=>{
+ const f=entryFixture(),req={action:'readSourcePage',...f.auth,kind:'ledger',checkpoint:null,offset:0,limit:2};
+ const page=f.post(req);assert.equal(page.ok,true);assert.equal(page.result.total,4);assert.equal(page.result.nextOffset,2);
+ assert.equal(page.result.rows[0].rowSha,hash(f.context._confirmedInputCanonical_(page.result.rows[0].row)));
+ assert.equal(f.post({...req,offset:2}).error,'CONFIRMED_RUNTIME_SOURCE_PAGE_REQUEST');
+ const next=f.post({...req,checkpoint:page.result.checkpoint,offset:2});
+ assert.equal(next.result.nextOffset,null);assert.equal(next.result.rows.length,2);
+ assert.equal(f.post({...req,kind:'referenceData'}).error,'CONFIRMED_RUNTIME_SOURCE_PAGE_REQUEST');
+ assert.equal(f.post({...req,credential:'old-synthetic-credential-'.repeat(3)}).ok,false);
+ f.control.writesOpen=false;assert.equal(f.post(req).ok,true);f.control.writesOpen=true;
+ f.reviseFx();assert.equal(f.post({...req,checkpoint:page.result.checkpoint,offset:2}).error,'CONFIRMED_RUNTIME_SOURCE_PAGE_STALE');
+ assert.equal(f.count(),3);
+});
+test('durable mutation impact queue resumes only affected existing dates and uses actual calculation receipts',()=>{
+ const f=entryFixture(),r=f.runtime;
+ // Add another existing snapshot date before editing the underlying trade.
+ const start=r.readForDevice(f.auth);
+ r.runForDevice({...f.auth,date:later,checkpoint:start.checkpoint});
+ const view=r.readForDevice(f.auth),old=f.bundle.inputs.ledger.data[0],row=clone(old);row[5]=11;
+ const mutation={action:'mutateSource',...f.auth,kind:'ledger',eventId:'fixture_impact_edit_001',date,
+  checkpoint:view.checkpoint,expectedRowSha:hash(f.context._confirmedInputCanonical_(old)),row};
+ assert.equal(f.post(mutation).ok,true);
+ let plan=r.readMutationImpact(f.auth);assert.equal(plan.pendingCount,2);assert.equal(plan.nextDate,date);
+ const first=f.trigger('runPendingTradeSnapshotRebuild');assert.equal(first.job.receipt.dates[0],date);
+ plan=r.readMutationImpact(f.auth);assert.equal(plan.pendingCount,1);assert.equal(plan.nextDate,later);
+ // A second invocation resumes from durable receipts, not a volatile cursor.
+ const second=f.trigger('runPendingTradeSnapshotRebuild');assert.equal(second.job.receipt.dates[0],later);
+ plan=r.readMutationImpact(f.auth);assert.equal(plan.pendingCount,0);assert.equal(plan.allCalendarDatesVerified,false);
+ assert.equal(f.count(),6);
+});

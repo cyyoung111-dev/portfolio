@@ -34,6 +34,44 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    // Last commit provenance is not evidence every historical date was rebuilt.
    lastCommitInputMatchesCurrent:same(h.source,h.snapshotSource)};
  }
+ function readSourcePage(req){
+  if(!['ledger','nav'].includes(req.kind)||!Number.isSafeInteger(req.offset)||req.offset<0||
+     !Number.isSafeInteger(req.limit)||req.limit<1||req.limit>100||
+     !(req.checkpoint===null||Array.isArray(req.checkpoint)&&req.checkpoint.length===5)||
+     (req.offset>0&&req.checkpoint===null))fail('SOURCE_PAGE_REQUEST');
+  const cap=writer.capture({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  if(req.checkpoint!==null&&!same(req.checkpoint,checkpoint))fail('SOURCE_PAGE_STALE');
+  const rows=cap.bundle.inputs[req.kind].data;
+  if(!Array.isArray(rows)||req.offset>rows.length)fail('SOURCE_PAGE_REQUEST');
+  const page=rows.slice(req.offset,req.offset+req.limit).map(row=>({
+   row,rowSha:port.hash(_confirmedInputCanonical_(row))
+  }));
+  return {kind:req.kind,checkpoint,total:rows.length,offset:req.offset,
+   nextOffset:req.offset+page.length<rows.length?req.offset+page.length:null,rows:page};
+ }
+ // The immutable input mutation journal is the durable impact queue.
+ // A date is complete only when its committed receipt covers the mutation
+ // generation. No separate optimistic flag or automatic retry after failure.
+ function readMutationImpact(req){
+  const cap=writer.capture({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  return authority.io.lock(()=>{
+   const bundle=authority.io.readCommittedInputs(),snapshot=authority.io.readState();
+   const source=_confirmedInputManifest_(bundle,port.hash).source;
+   const observed=_confirmedJobCheckpoint_({epoch:snapshot.epoch,generation:snapshot.generation,digest:snapshot.digest,source});
+   if(!same(checkpoint,observed))fail('IMPACT_STALE');
+   const mutations=bundle.mutationJournal||[],dates=[...new Set(snapshot.rows.map(r=>r[0]))].sort();
+   const completed=new Map();
+   for(const receipt of snapshot.journal){
+    for(const date of receipt.dates||[]){
+     if(!receipt.source||!Number.isSafeInteger(receipt.source.sourceGeneration))fail('IMPACT_RECEIPT');
+     completed.set(date,Math.max(completed.get(date)||0,receipt.source.sourceGeneration));
+    }
+   }
+   const pending=dates.filter(date=>mutations.some(e=>e.impactFrom<=date&&e.generation>(completed.get(date)||0)));
+   return {checkpoint,source,mutationCount:mutations.length,pendingCount:pending.length,
+    nextDate:pending[0]||null,scope:'EXISTING_SNAPSHOT_DATES_ONLY',allCalendarDatesVerified:false};
+  });
+ }
  function calculate(req){
   if(!day(req.date))fail('TARGET_DATE_REQUIRED');
   // Every route below performs a COMPLETE single-date reconstruction under
@@ -51,6 +89,8 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   inspect:()=>authority.inspect(),
   inspectRollback:(seed,expectedCurrent)=>authority.inspectRollback(seed,expectedCurrent),
   readForDevice:read,
+  readSourcePage,
+  readMutationImpact,
   mutateForDevice(req,verifyNav){
    // Authenticate against the independent writer before any mutation/readback.
    read(req);

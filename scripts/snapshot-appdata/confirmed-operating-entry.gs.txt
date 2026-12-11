@@ -35,20 +35,25 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
   const req=JSON.parse(e.postData.contents);
   if(!req||!((req.action==='read'&&keys(req,'action,credential,epoch'))||
     (req.action==='recalculateDate'&&keys(req,'action,checkpoint,credential,date,epoch'))||
+    (req.action==='readSourcePage'&&keys(req,'action,checkpoint,credential,epoch,kind,limit,offset'))||
     (req.action==='mutateSource'&&keys(req,'action,checkpoint,credential,date,epoch,eventId,expectedRowSha,kind,row'))))fail('BAD_REQUEST');
   if(typeof req.credential!=='string'||req.epoch!==cfg.epoch)fail('BAD_REQUEST');
-  if(req.action!=='read'&&(!day(req.date)||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5))
+  if(['recalculateDate','mutateSource'].includes(req.action)&&(!day(req.date)||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5))
    fail('BAD_REQUEST');
   return req;
  }
  function handleHttp(e){
   try{
-   const req=parse(e),write=req.action!=='read';
+   const req=parse(e),write=['recalculateDate','mutateSource'].includes(req.action);
    return io.withExecutionLease(()=>{
     checkedControl(write);
     const auth={epoch:cfg.epoch,credential:req.credential};
     // The runtime authenticates the independent credential; no access_token
     // fallback, client-supplied rows, source publication or arbitrary action.
+    if(req.action==='readSourcePage'){
+     if(typeof runtime.readSourcePage!=='function')fail('SOURCE_PAGE_UNBOUND');
+     return {ok:true,result:runtime.readSourcePage(req)};
+    }
     const view=runtime.readForDevice(auth);
     if(!write)return {ok:true,result:view};
     if(req.action==='mutateSource'){
@@ -69,7 +74,8 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     'CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_JOB_SOURCE_NOT_READY','CONFIRMED_JOB_STALE_CHECKPOINT',
     'CONFIRMED_JOB_STALE_CAPTURE','INDEPENDENT_WRITER_AUTH_DENIED','INDEPENDENT_WRITER_EPOCH_MISMATCH',
     'CONFIRMED_MUTATION_STALE_CHECKPOINT','CONFIRMED_MUTATION_EVENT_REUSED','CONFIRMED_MUTATION_ROW_CHANGED',
-    'CONFIRMED_MUTATION_REQUEST','CONFIRMED_MUTATION_NAV_EVIDENCE','CONFIRMED_MUTATION_REFERENCE'];
+    'CONFIRMED_MUTATION_REQUEST','CONFIRMED_MUTATION_NAV_EVIDENCE','CONFIRMED_MUTATION_REFERENCE',
+    'CONFIRMED_RUNTIME_SOURCE_PAGE_REQUEST','CONFIRMED_RUNTIME_SOURCE_PAGE_STALE'];
    return {ok:false,error:e instanceof SyntaxError?'CONFIRMED_ENTRY_BAD_REQUEST':
     codes.includes(e?.message)?e.message:'CONFIRMED_ENTRY_UNVERIFIED'};
   }
@@ -93,7 +99,15 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    const view=runtime.readForDevice(auth);
    // Resolver supplies the previously verified market/impact date rather
    // than trigger wall time (particularly the midnight backfill).
-   const proof=ready(binding,null,view);
+   let requested=null;
+   if(role==='CALCULATE_IMPACT_DATE'&&typeof runtime.readMutationImpact==='function'){
+    const impact=runtime.readMutationImpact(auth);
+    if(!same(impact.checkpoint,view.checkpoint)||!same(impact.source,view.currentInput))fail('SOURCE_NOT_READY');
+    requested=impact.nextDate;
+    // No pending mutation date does not mean all calendar dates or other
+    // queued source changes are complete. Keep the existing resolver path.
+   }
+   const proof=ready(binding,requested,view);
    checkedControl(true);
    return runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,
      checkpoint:view.checkpoint,expectedSource:proof.source});
