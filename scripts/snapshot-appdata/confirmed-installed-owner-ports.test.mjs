@@ -405,3 +405,14 @@ test('renewal readiness counts exact current source routes and multiple fixed DE
  assert.equal(ctx._ownerCheckCurrentReadiness734_({entries},b,cfg,2000).usableCount,0);
  assert.throws(()=>ctx._ownerCheckCurrentReadiness734_({entries:entries.concat(entries.at(-1))},b,cfg,1000),/CURRENT_READINESS/);
 });
+
+test('explicit absolute review expiry may exceed operating lease without extending control',()=>{
+ const f=reviewedIssueFixture();
+ f.review.expiresAt=5000;f.review.independentReviewExpiry=true;
+ const out=f.issue(),c=JSON.parse(f.files.get(f.pointer().id).text);
+ const pub=JSON.parse(f.files.get(c.publicationRef.id).text),ready=JSON.parse(f.files.get(c.readinessRef.id).text);
+ assert.equal(out.expiresAt,2000);assert.equal(pub.expiresAt,5000);
+ assert.equal(ready.expiresAt,2000);assert.equal(ready.entries[1].reviewExpiresAt,5000);
+ f.expire();
+ assert.throws(()=>f.p.ownerIo.withVerifiedReadFence(()=>f.p.ownerIo.readLinkedPublication()),/CONTROL/);
+});
