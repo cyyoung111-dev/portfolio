@@ -71,12 +71,12 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
    const proof={reviewReceiptSha:reviewRef.sha,reviewSha:t.reviewSha,route:t.route,date:t.date,
       source:next.source,rowsSha:checks.get(t.date)};
    entries.push({route:t.route,date:t.date,source:next.source,confirmed:true,
-      readinessSha:env.hash(_confirmedInputCanonical_(proof)),reviewSha:t.reviewSha});
+      readinessSha:env.hash(_confirmedInputCanonical_(proof)),reviewSha:t.reviewSha,reviewExpiresAt:expiry});
   }
   const publicationRef=issue('publication',{ownerReviewed:true,sourceEvidenceVerified:true,
    fenceReceiptSha:control.fenceReceiptSha,expiresAt:expiry,expectedSource:next.expected,
    data:review.data,evidence:review.evidence,targetDates:[...checks.keys()].sort(),sourceReviewRef:reviewRef});
-  const readinessRef=issue('readiness',{ownerReviewed:true,expiresAt:expiry,entries,sourceReviewRef:reviewRef});
+  const readinessRef=issue('readiness',{ownerReviewed:true,expiresAt:Math.min(old.expiresAt,control.expiresAt),entries,sourceReviewRef:reviewRef});
   if(env.now()>=expiry||!same(current(),expected)||!same(authority.inspect(),before))fail('DRIFT');
   return {publicationRef,readinessRef};
  });
