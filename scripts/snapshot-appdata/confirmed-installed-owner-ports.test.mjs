@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const ctx=vm.createContext({});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link','confirmed-owner-staged-readiness'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
 function fixture(){
  const cfg={epoch:'synthetic-adapter-1211',projectId:'fixture_project_123456789',cloudAppId:'fixture_cloud_app_123456789',packageSha:hash('pkg'),release:hash('pkg'),identity:'fixture_cloud_app_123456789',credentialSha:hash('fixture-credential'),legacyCredentialSha:hash('old'),maxObjectBytes:5000000,triggers:{}};
  const prefix='confirmed_install_'+cfg.epoch+'_',props=new Map([['confirmed_install_config_v1',JSON.stringify(cfg)]]),files=new Map();
@@ -236,4 +236,46 @@ test('review bridge never links unverified, stale, tampered, expired or failed c
  assert.throws(()=>f.issue(r),/DIGEST/);assert.deepEqual(f.pointer(),f.expected);
  f=reviewedIssueFixture();assert.throws(()=>f.issue(f.ref(),()=>{throw Error('MISSING_CONFIRMED_PRICE')}),/MISSING_CONFIRMED_PRICE/);
  assert.deepEqual(f.pointer(),f.expected);
+});
+
+function stagedReadinessFixture(){
+ const f=publicationLinkFixture(),date='2026-12-10';
+ const data=Object.fromEntries(Object.entries(f.prior.bundle.inputs).map(([k,v])=>[k,v.data]));
+ const evidence=Object.fromEntries(Object.entries(f.prior.bundle.inputs).map(([k,{data,...v}])=>[k,v]));
+ const plan=['runPendingTradeSnapshotRebuild','runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845',
+  'runPortfolioCloseWatchdog2030','runPortfolioCloseBackfill2210','runPortfolioHistoricalBackfill2240',
+  'runPortfolioHistoricalBackfill0010','runConfirmedPortableBackup2230'].map(handler=>({handler}));
+ f.control.mode='STAGED';f.control.writesOpen=false;f.control.routeActive=false;
+ f.control.seedRef=f.put('seed',{ownerReviewed:true,fenceReceiptSha:f.control.fenceReceiptSha,
+  rawBaselineSha:hash('raw'),quarantineSha:hash('q'),sourceReceiptSha:hash('src'),quarantineApprovalSha:hash('qa'),
+  sourceEvidenceVerified:true,quarantineApproved:true,data,evidence,rows:[]});
+ f.control.scheduleApprovalRef=f.put('schedule-approval',{ownerReviewed:true,approved:true,
+  fenceReceiptSha:f.control.fenceReceiptSha,expiresAt:2000,plan,backupEnabled:true});
+ f.setControl();const expected=f.pointer();
+ const authority={...f.authority,inspect:()=>({...f.authority.inspect(),head:{revision:1}})};
+ const reviewed={ownerReviewed:true,target:date,closed:[],expiresAt:3000};
+ const collect=(target,fx)=>{assert.equal(target,date);assert.equal(fx[0][2],1400);
+  return {target,status:'UNCHANGED_EXACT_MATCH',write:false,rawSha:hash('raw-xls'),responseBytes:512,
+   rows:[['일자','매매기준율'],['2026/12/10',1400]],observedAt:new Date(1000).toISOString()};};
+ const calculate=({date,manifest,inputs})=>{assert.equal(date,'2026-12-10');assert.equal(manifest.generation,1);
+  assert.equal(inputs.fx[0][2],1400);return {confirmed:true,rows:[[date,'005930','fixture',1,100,100,100,100,0,0,'KRX','']]};};
+ const prepare=(p=reviewed,c=collect,calc=calculate)=>ctx._ownerPrepareStagedReadiness734_(f.env,f.p,authority,expected,p,c,calc);
+ return {...f,expected,reviewed,collect,calculate,prepare};
+}
+test('STAGED approved seed and KMB overlap derive seven route proofs without publishing or changing pointer',()=>{
+ const f=stagedReadinessFixture(),size=f.files.size,props=JSON.stringify([...f.props]);
+ const result=f.prepare();
+ assert.equal(result.scope,'APPROVED_SEED_SIX_INPUTS_AND_LIVE_KMB_OVERLAP_ONLY');
+ assert.equal(result.readiness.entries.length,7);assert.equal(new Set(result.readiness.entries.map(e=>e.readinessSha)).size,7);
+ assert.ok(result.readiness.entries.every(e=>e.date==='2026-12-10'&&e.source.sourceGeneration===1));
+ assert.equal(result.writesOpen,false);assert.equal(result.routeActive,false);
+ assert.equal(f.files.size,size);assert.equal(JSON.stringify([...f.props]),props);
+});
+test('STAGED readiness refuses unreviewed date, KMB mismatch, failed calculation, pending or changed pointer',()=>{
+ const f=stagedReadinessFixture();
+ assert.throws(()=>f.prepare({...f.reviewed,target:'2026-12-11'}),/INPUT/);
+ assert.throws(()=>f.prepare(f.reviewed,()=>({status:'EXISTING_RATE_CONFLICT'})),/FX_READBACK/);
+ assert.throws(()=>f.prepare(f.reviewed,f.collect,()=>({confirmed:false})),/CALCULATION/);
+ f.setPending();assert.throws(()=>f.prepare(),/GENERATION/);
+ const g=stagedReadinessFixture();g.setControl();assert.throws(()=>g.prepare(),/INPUT/);
 });
