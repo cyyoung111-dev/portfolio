@@ -34,6 +34,23 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    // Last commit provenance is not evidence every historical date was rebuilt.
    lastCommitInputMatchesCurrent:same(h.source,h.snapshotSource)};
  }
+ function readDashboardAttribution(req,view){
+  // Reuse a verified capture; do not mutate any input or snapshot.
+  const cap=writer.capture({action:'read',...auth(req)});
+  if(!view||!same(view.checkpoint,_confirmedJobCheckpoint_(cap.head))||
+     !view.lastCommitInputMatchesCurrent)return null;
+  const date=cap.head.rows.map(r=>r[0]).sort().pop();
+  if(!date)return null;
+  const data={};for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
+  try{
+   const result=_makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date,
+    calculationVersion:cap.bundle.calculationVersion,manifest:cap.manifest,inputs:data,includeAttribution:true});
+   const sorted=rows=>rows.slice().sort((a,b)=>a[1].localeCompare(b[1]));
+   if(result.confirmed!==true||!result.attribution||
+      !same(sorted(result.rows),sorted(cap.head.rows.filter(r=>r[0]===date))))return null;
+   return result.attribution;
+  }catch(_){return null;} // Stored snapshot remains available if decomposition cannot be proven.
+ }
  function readSourcePage(req){
   if(!['ledger','nav'].includes(req.kind)||!Number.isSafeInteger(req.offset)||req.offset<0||
      !Number.isSafeInteger(req.limit)||req.limit<1||req.limit>100||
@@ -118,6 +135,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   inspect:()=>authority.inspect(),
   inspectRollback:(seed,expectedCurrent)=>authority.inspectRollback(seed,expectedCurrent),
   readForDevice:read,
+  readDashboardAttribution,
   readSourcePage,
   readMutationImpact,
   readObservationProgress,

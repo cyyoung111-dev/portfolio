@@ -89,7 +89,16 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      return {ok:true,result:runtime.readSourcePage(req)};
     }
     const view=runtime.readForDevice(auth);
-    if(req.action==='readDashboard')return {ok:true,result:_confirmedDashboardView_(view)};
+    if(req.action==='readDashboard'){
+     const dashboard=_confirmedDashboardView_(view);
+     if(typeof runtime.readDashboardAttribution==='function'){
+      let a=null;try{a=runtime.readDashboardAttribution(auth,view);}catch(_){}
+      if(a&&a.date===dashboard.latest?.date){
+       dashboard.fxAttribution=a;dashboard.fxAttributionAvailable=a.complete===true;
+      }
+     }
+     return {ok:true,result:dashboard};
+    }
     if(!write)return {ok:true,result:view};
     if(req.action==='mutateSource'){
      if(typeof runtime.mutateForDevice!=='function')fail('MUTATION_UNBOUND');

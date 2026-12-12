@@ -441,3 +441,34 @@ test('registered close trigger publishes linked generation before calculating, n
  f.trigger('runPortfolioCloseWatchdog2030');assert.equal(calls,1);
  f.trigger('runPortfolioHistoricalBackfill0010');assert.equal(calls,1);
 });
+
+test('optional FX attribution preserves stored valuation and distinguishes missing foreign acquisition metadata',()=>{
+ const f=fixture(),base=run(f);
+ f.includeAttribution=true;
+ let r=clone(calculate(f));assert.deepEqual(r.rows,base);
+ let a=r.attribution,p=Object.fromEntries(a.positions.map(x=>[x.code,x]));
+ assert.equal(a.complete,false);assert.equal(a.missingCount,1);assert.equal(a.fxPnl,null);
+ assert.equal(p.NVDA.fxPnl,null);assert.equal(p['005930'].pricePnl,160);assert.equal(p.F00001.fxPnl,0);
+ f.inputs.ledger[2][11]=5;f.inputs.ledger[2][12]=1400;
+ f.inputs.fx.push([date,'USD',1500,'synthetic-official-fx','MAR']);
+ r=clone(calculate(f));a=r.attribution;p=Object.fromEntries(a.positions.map(x=>[x.code,x]));
+ assert.equal(a.complete,true);assert.equal(p.NVDA.fxPnl,1000);
+ assert.equal(p.NVDA.pricePnl,3000);assert.equal(p.NVDA.totalPnl,4000);
+ assert.equal(a.pricePnl+a.fxPnl,r.rows.reduce((s,row)=>s+row[8],0));
+ f.inputs.ledger.push([date,'sell','','US stock','NVDA',1,9000,'주식','',0,'','','','fixture-fx-sell']);
+ r=clone(calculate(f));p=Object.fromEntries(r.attribution.positions.map(x=>[x.code,x]));
+ assert.equal(p.NVDA.fxPnl,500);assert.equal(p.NVDA.pricePnl,1500);
+ f.inputs.ledger.push([date,'split','','US stock','NVDA','','','주식','',2,'','','','fixture-fx-split']);
+ f.inputs.closingPrices.push([date,'NVDA','US stock',3,'','NH_CLOSE']);
+ r=clone(calculate(f));p=Object.fromEntries(r.attribution.positions.map(x=>[x.code,x]));
+ assert.equal(p.NVDA.fxPnl,500);assert.equal(p.NVDA.pricePnl,1500);
+ f.inputs.ledger[2][12]=1300;r=clone(calculate(f));assert.equal(r.attribution.complete,false);
+});
+test('dashboard FX attribution is read-only and rejects stale snapshot or mismatched captured checkpoint',()=>{
+ const f=runtimeFixture(),view=clone(f.runtime.readForDevice(f.auth)),count=f.count();
+ const a=clone(f.runtime.readDashboardAttribution(f.auth,view));
+ assert.equal(a.date,date);assert.equal(a.missingCount,1);assert.equal(f.count(),count);
+ f.reviseFx();
+ assert.equal(f.runtime.readDashboardAttribution(f.auth,view),null);
+ assert.equal(f.runtime.readDashboardAttribution(f.auth,clone(f.runtime.readForDevice(f.auth))),null);
+});
