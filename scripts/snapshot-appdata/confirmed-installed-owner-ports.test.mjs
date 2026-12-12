@@ -462,3 +462,19 @@ test('private SEIBRO distribution history never modifies financial control and n
  bind({...proof,rows:rows.concat(rows),rowsSha:hash(ctx._confirmedInputCanonical_(rows.concat(rows)))});assert.throws(read,/DIVIDEND_DUPLICATE/);
  bind(proof);f.control.mode='STAGED';f.control.routeActive=false;f.control.writesOpen=false;f.setControl();assert.throws(read,/DIVIDEND_ROUTE/);
 });
+
+test('scheduled user lock tolerates a slow renewal before entry and never repeats an entered body',()=>{
+ let attempts=0,ran=0,released=0;
+ const lock={tryLock(ms){assert.equal(ms,30000);return ++attempts===2;},releaseLock(){released++;}};
+ assert.equal(ctx._withConfirmedScheduledUserLock734_(lock,()=>{ran++;return 'ok';}),'ok');
+ assert.equal(attempts,2);assert.equal(ran,1);assert.equal(released,1);
+ attempts=0;assert.throws(()=>ctx._withConfirmedScheduledUserLock734_(lock,()=>{ran++;throw Error('WRITE_UNCERTAIN');}),/WRITE_UNCERTAIN/);
+ assert.equal(attempts,2);assert.equal(ran,2);assert.equal(released,2);
+ attempts=0;assert.throws(()=>ctx._withConfirmedScheduledUserLock734_({tryLock(){attempts++;return false;},releaseLock(){assert.fail('not acquired');}},()=>assert.fail('must not run')),/CONFIRMED_PORT_BUSY/);
+ assert.equal(attempts,3);
+ const f=fixture();let scheduled=0;
+ const p=ctx._makeConfirmedInstalledOwnerPorts_({...f.env,withScheduledUserLock(fn){scheduled++;return f.env.withUserLock(fn);}});
+ assert.equal(p.operatingIo.withScheduledExecutionLease(()=>p.operatingIo.readControl().mode),'STAGED');
+ assert.equal(scheduled,1);
+ p.operatingIo.withExecutionLease(()=>p.operatingIo.readControl());assert.equal(scheduled,1);
+});

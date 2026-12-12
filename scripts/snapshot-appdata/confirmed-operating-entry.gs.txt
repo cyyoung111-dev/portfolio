@@ -156,7 +156,10 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
   }
  }
  function handleTrigger(handler,event){
-  return io.withExecutionLease(()=>{
+  // Scheduled execution may wait for an overlapping owner renewal, without
+  // retrying the operation once its body has begun. Device requests unchanged.
+  const acquire=typeof io.withScheduledExecutionLease==='function'?io.withScheduledExecutionLease:io.withExecutionLease;
+  return acquire(()=>{
    checkedControl(true);
    if(!Object.prototype.hasOwnProperty.call(CONFIRMED_PORTFOLIO_HANDLER_ROLE_,handler))fail('HANDLER_UNKNOWN');
    // Verify owner inventory, registered UID, actual handler and event source

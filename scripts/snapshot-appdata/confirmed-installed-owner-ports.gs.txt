@@ -18,11 +18,12 @@ function _makeConfirmedInstalledOwnerPorts_(env){
     cfg.identity!==cfg.cloudAppId)fail('CONFIG');
  const prefix='confirmed_install_'+cfg.epoch+'_';
  let inside=false;
- function lease(fn){
+ function lease(fn,scheduled=false){
   if(inside)fail('NESTED_LEASE');
   // User lock is distinct from authority ScriptLock. Owner-only deployment and
   // owner-installed triggers are required. This serializes NEW app lanes only.
-  return env.withUserLock(()=>{inside=true;try{return fn();}finally{inside=false;}});
+  const acquire=scheduled&&typeof env.withScheduledUserLock==='function'?env.withScheduledUserLock:env.withUserLock;
+  return acquire(()=>{inside=true;try{return fn();}finally{inside=false;}});
  }
  function requireLease(){if(!inside)fail('LEASE');}
  function record(ref,kind){
@@ -329,7 +330,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   requireLease();const v=prop(prefix+'credential');
   if(typeof v!=='string'||hash(v)!==cfg.credentialSha)fail('CREDENTIAL');return v;
  }
- const operatingIo={withExecutionLease:lease,readControl(){const c=control();return {
+ const operatingIo={withExecutionLease:lease,withScheduledExecutionLease:fn=>lease(fn,true),readControl(){const c=control();return {
    mode:c.mode,epoch:cfg.epoch,release:cfg.release,writesOpen:c.writesOpen,
    legacyWriteDisabled:true,exclusionScope:c.verifiedExclusionScope,
    activeLegacyWriters:c.verifiedLegacyWriterCount,activeDestinationLegacyWriters:c.verifiedDestinationLegacyWriterCount};},
@@ -369,6 +370,15 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   openExternalBackup:env.openExternalBackup,listOwnerTriggers:env.listOwnerTriggers,runNonce:env.nonce,
   verifyOwnerApproval,now,hash,today:env.today};
  return {cfg,operatingIo,ownerIo};
+}
+// Wait only for the lock, never retry the body or an uncertain financial write.
+function _withConfirmedScheduledUserLock734_(lock,fn){
+ for(let i=0;i<3;i++){
+  if(lock.tryLock(30000)){
+   try{return fn();}finally{lock.releaseLock();}
+  }
+ }
+ throw Error('CONFIRMED_PORT_BUSY');
 }
 function _confirmedInstalledOwnerPorts_(){
  const props=PropertiesService.getScriptProperties();
@@ -425,6 +435,7 @@ function _confirmedInstalledOwnerPorts_(){
   today:()=>Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd'),now:()=>Date.now(),nonce:()=>Utilities.getUuid(),
   get:k=>props.getProperty(k),set:(k,v)=>props.setProperty(k,v),remove:k=>props.deleteProperty(k),
   withUserLock(fn){const l=LockService.getUserLock();if(!l.tryLock(5000))throw Error('CONFIRMED_PORT_BUSY');try{return fn();}finally{l.releaseLock();}},
+  withScheduledUserLock:fn=>_withConfirmedScheduledUserLock734_(LockService.getUserLock(),fn),
   listOwnerTriggers:_snapshotGasOwnerTriggerInventory_,
   findAppData(name){
    if(!receiptName(name))throw Error('CONFIRMED_PORT_RECEIPT_NAME');
