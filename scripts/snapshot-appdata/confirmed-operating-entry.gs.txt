@@ -112,6 +112,14 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     const result=io.handleObservation(binding,role,event);
     return {role,calculationExecuted:false,result};
    }
+   // Only registered regular calculation clocks may consume a reviewed
+   // publication. This does not contact a provider or invent a target date.
+   let publication=null;
+   if(binding.triggerKind==='CLOCK'&&['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845',
+     'runPortfolioCloseBackfill2210'].includes(handler)&&typeof io.publishLinkedInputs==='function'){
+    publication=io.publishLinkedInputs();
+    checkedControl(true);
+   }
    const auth={epoch:cfg.epoch,credential:io.readOwnerCredential()};
    const view=runtime.readForDevice(auth);
    // Resolver supplies the previously verified market/impact date rather
@@ -142,7 +150,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    checkedControl(true);
    const result=runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,
      checkpoint:view.checkpoint,expectedSource:proof.source});
-   if(!observation)return result;
+   if(!observation)return publication===null?result:{...result,publication};
    const progress=runtime.readObservationProgress(auth,observation);
    checkedControl(true);
    return {...result,observation:progress.pendingCount===0?io.completeObservation(observation,progress):
