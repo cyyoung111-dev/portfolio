@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
@@ -110,7 +111,7 @@ test('owner-only one-use challenge binds device, control and session; no operati
  let active='owner@example.invalid',effective=active,session='session-1',now=1000,mode='STAGED',writesOpen=false,controlSha='a'.repeat(64),reads=0,nonce=0;
  const p={cfg:{epoch:'test-epoch',release:'test-release'},operatingIo:{withExecutionLease:fn=>fn(),
   readControl:()=>({mode,writesOpen,epoch:'test-epoch',release:'test-release',legacyWriteDisabled:true,exclusionScope:'DESTINATION_AUTHORITY',activeDestinationLegacyWriters:0}),
-  hash:x=>Buffer.from(x).toString('hex').padEnd(64,'0').slice(0,64),now:()=>now,readOwnerCredential:()=>'test-private-only'}};
+  hash:x=>createHash('sha256').update(x).digest('hex'),now:()=>now,readOwnerCredential:()=>'test-private-only'}};
  const ports={activeEmail:()=>active,effectiveEmail:()=>effective,userKey:()=>session,controlRef:()=>({sha:controlSha}),
   nonce:()=>String(++nonce).padStart(32,'0'),cachePut:(k,v)=>cache.set(k,v),cacheGet:k=>cache.get(k)??null,cacheRemove:k=>cache.delete(k),
   runtime:()=>({readForDevice(auth){reads++;assert.equal(auth.credential,'test-private-only');return {lastCommitInputMatchesCurrent:true,currentInput:{manifestSha:'b'.repeat(64),sourceGeneration:1},rows:[['private']]};}})};
