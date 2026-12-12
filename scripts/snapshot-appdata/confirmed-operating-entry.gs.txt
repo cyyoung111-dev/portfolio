@@ -38,7 +38,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      !e.postData||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(e.postData.type||'')||
      typeof e.postData.contents!=='string'||e.postData.contents.length>4096)fail('BAD_REQUEST');
   const req=JSON.parse(e.postData.contents);
-  if(!req||!((['read','readActivationHealth','readDashboard'].includes(req.action)&&keys(req,'action,credential,epoch'))||
+  if(!req||!((['read','readActivationHealth','readDashboard','readDividendHistory'].includes(req.action)&&keys(req,'action,credential,epoch'))||
     (req.action==='recalculateDate'&&keys(req,'action,checkpoint,credential,date,epoch'))||
     (req.action==='readSourcePage'&&keys(req,'action,checkpoint,credential,epoch,kind,limit,offset'))||
     (req.action==='mutateSource'&&keys(req,'action,checkpoint,credential,date,epoch,eventId,expectedRowSha,kind,row'))))fail('BAD_REQUEST');
@@ -61,7 +61,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      checkedControl(false);
      if(!e||typeof e.postData?.contents!=='string'||e.postData.contents.length>3800)fail('BAD_REQUEST');
      const raw=JSON.parse(e.postData.contents);
-     const shapes={readDashboard:'action',readActivationHealth:'action',
+     const shapes={readDashboard:'action',readActivationHealth:'action',readDividendHistory:'action',
       readSourcePage:'action,checkpoint,kind,limit,offset',
       mutateSource:'action,checkpoint,date,eventId,expectedRowSha,kind,row'};
      if(!raw||!Object.prototype.hasOwnProperty.call(shapes,raw.action)||!keys(raw,shapes[raw.action]))fail('BAD_REQUEST');
@@ -89,6 +89,12 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      return {ok:true,result:runtime.readSourcePage(req)};
     }
     const view=runtime.readForDevice(auth);
+    if(req.action==='readDividendHistory'){
+     if(!session)fail('OWNER_SESSION_DENIED');
+     // Authentication has already been verified by runtime.readForDevice.
+     return {ok:true,result:typeof io.readDividendHistory==='function'?io.readDividendHistory():
+      {available:false,scope:'PER_SHARE_DISTRIBUTION_ONLY',actualCashAvailable:false}};
+    }
     if(req.action==='readDashboard'){
      const dashboard=_confirmedDashboardView_(view);
      if(typeof runtime.readDashboardAttribution==='function'){

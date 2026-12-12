@@ -447,3 +447,18 @@ test('independent actual operating approval separates six regular routes from fi
  assert.throws(()=>ctx._ownerCheckIndependentOperatingReview734_({...proof,expiresAt:1000},f.review,f.cfg,hash,1000,true),/INDEPENDENT_OPERATING_REVIEW/);
  assert.throws(()=>ctx._ownerCheckIndependentOperatingReview734_({...proof,source:f.prior.source},f.review,f.cfg,hash,1000,true),/INDEPENDENT_OPERATING_REVIEW/);
 });
+
+test('private SEIBRO distribution history never modifies financial control and never reports cash receipt',()=>{
+ const f=fixture();f.control.mode='CONFIRMED';f.control.routeActive=true;f.control.writesOpen=true;f.setControl();
+ const io=f.p.operatingIo,read=()=>io.withExecutionLease(()=>io.readDividendHistory());
+ const before=f.props.get(f.prefix+'control_ref');
+ assert.equal(read().available,false);
+ const rows=[['005930','KR7005930003','fixture','2026-11-30','2026-12-02',123,'2026-12-03 09:00:00','SEIBRO']];
+ const proof={ownerReviewed:true,sourceEvidenceVerified:true,scope:'SEIBRO_PER_SHARE_DISTRIBUTION_ONLY',sourceReceiptSha:hash('actual fixture receipt'),capturedAt:900,rows,rowsSha:hash(ctx._confirmedInputCanonical_(rows))};
+ const bind=p=>f.props.set(f.prefix+'dividend_history_ref',JSON.stringify(f.put('dividend-history',p)));
+ bind(proof);const d=read();assert.equal(d.available,true);assert.equal(d.rowCount,1);assert.equal(d.rows[0].perShareKrw,123);assert.equal(d.actualCashAvailable,false);assert.equal(f.props.get(f.prefix+'control_ref'),before);
+ assert.throws(()=>io.readDividendHistory(),/LEASE/);
+ bind({...proof,rowsSha:hash('wrong')});assert.throws(read,/DIVIDEND_EVIDENCE/);
+ bind({...proof,rows:rows.concat(rows),rowsSha:hash(ctx._confirmedInputCanonical_(rows.concat(rows)))});assert.throws(read,/DIVIDEND_DUPLICATE/);
+ bind(proof);f.control.mode='STAGED';f.control.routeActive=false;f.control.writesOpen=false;f.setControl();assert.throws(read,/DIVIDEND_ROUTE/);
+});

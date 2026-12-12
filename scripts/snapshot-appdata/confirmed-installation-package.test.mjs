@@ -192,6 +192,8 @@ test('owner production dispatch keeps existing control, exact action, auth and w
  const read={action:'readSourcePage',checkpoint:null,kind:'ledger',limit:20,offset:0};
  const mutation={action:'mutateSource',checkpoint:view.checkpoint,date:'2026-12-10',eventId:'id',expectedRowSha:null,kind:'ledger',row:[]};
  assert.equal(send(read).ok,true);assert.equal(send({action:'readDashboard'}).result.scope,'STORED_SNAPSHOT_ONLY');
+ assert.equal(send({action:'readDividendHistory'}).result.available,false);
+ assert.equal(send({action:'readDividendHistory',epoch:'e',credential:'server-only'},false).error,'CONFIRMED_ENTRY_OWNER_SESSION_DENIED');
  assert.equal(send(mutation).result.receipt.eventId,'id');assert.equal(writes,1);
  allow=false;assert.equal(send(read).error,'CONFIRMED_ENTRY_OWNER_SESSION_DENIED');allow=true;
  mode='STAGED';assert.equal(send(read).error,'CONFIRMED_ENTRY_ROUTE_UNAVAILABLE');mode='CONFIRMED';
