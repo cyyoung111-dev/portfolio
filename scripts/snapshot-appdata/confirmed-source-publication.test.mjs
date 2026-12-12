@@ -193,3 +193,25 @@ test('independent NH close retains provider byte hashes, exact dates and missing
  invalid=true;assert.throws(()=>ctx._collectIndependentNhClose734_(req,io),/IDENTITY/);
  assert.throws(()=>ctx._collectIndependentNhClose734_(req,{...io,session:()=>null}),/SESSION_EVIDENCE/);
 });
+
+
+test('domestic provider orchestration stops all NH batches after auth/rate limit and uses verified KRX raw readback for missing codes',()=>{
+ const codes=Array.from({length:37},(_,i)=>String(100000+i)),date='2026-12-11';
+ const stored=new Map();let nh=0,krx=0;
+ const body=(data)=>{const text=JSON.stringify(data);return {status:200,bytes:text,text,unadjustedVerified:true};};
+ const io={hash,hashBytes:hash,decodeRaw:x=>x,now:()=> '2026-12-14T02:00:00Z',
+  session:d=>({date:d,market:'KRX',verified:true,status:'OPEN',evidenceSha:hash('session')}),
+  post(path,p){nh++;if(nh===2)return {status:429};return body({Output_0:[{bsop_date:'20261211',iem_cd:p.iem_cd,stck_clpr:'120'}]});},
+  krxReleased:()=>true,getKrx(path,p){krx++;assert.equal(p.basDd,'20261211');
+   return body({OutBlock_1:krx===1?codes.slice(1).map(c=>({BAS_DD:'20261211',ISU_CD:c,TDD_CLSPRC:'1,200'})):[]});},
+  storePrivateRaw(meta,bytes){const ref=meta.provider+':'+meta.scope;stored.set(ref,bytes);return ref;},readPrivateRaw:ref=>stored.get(ref)};
+ const r=clone(ctx._collectIndependentDomesticClose734_({date,codes},io));
+ assert.equal(r.outcome,'SOURCE_ONLY');assert.equal(r.rows.length,37);assert.equal(r.missing.length,0);
+ assert.equal(r.blockedStatus,429);assert.equal(nh,2);assert.equal(krx,3);assert.equal(r.retained.length,4);
+ assert.equal(r.confirmed,false);assert.equal(r.extracts.length,2);assert.equal(r.extracts[1].provider,'KRX_OFFICIAL');
+ nh=0;krx=0;const partial=clone(ctx._collectIndependentDomesticClose734_({date,codes},{...io,krxReleased:()=>false}));
+ assert.equal(partial.missing.length,36);assert.equal(nh,2);assert.equal(krx,0);
+ nh=0;assert.throws(()=>ctx._collectIndependentDomesticClose734_({date,codes},{...io,readPrivateRaw:()=> 'tampered'}),/RAW_READBACK/);
+ nh=0;krx=0;assert.equal(ctx._collectIndependentDomesticClose734_({date:'2026-12-12',codes},io).outcome,'NON_COLLECTION_DAY');
+ assert.equal(nh,0);assert.equal(krx,0);
+});
