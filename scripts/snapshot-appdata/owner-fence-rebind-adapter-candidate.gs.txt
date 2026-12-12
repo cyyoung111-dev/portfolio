@@ -86,3 +86,22 @@ function _legacyRebuildRegistry734_(manifest,liveClockCount,safety){
  if(retired)return {handler,expected:false,mayInstall:false,status:liveClockCount===0?'RETIRED_EXPECTED':'RETIREMENT_STILL_REGISTERED'};
  return {handler,expected:true,mayInstall:liveClockCount===0,status:liveClockCount===1?'ACTIVE':'REQUIRED_MISSING_OR_DUPLICATE'};
 }
+
+// Shared legacy inventory translation, only for the isolated rebuild handler.
+// Do not pass the legacy manifest as request input; use trusted owner evidence.
+function _legacyRebuildStatusProjection734_(readSignedRetirement, readClockCount, safety) {
+ const handler='runPendingTradeSnapshotRebuild';
+ const registry=_legacyRebuildRegistry734_(readSignedRetirement(),readClockCount(handler),safety);
+ const missingRequired=registry.expected && registry.status!=='ACTIVE';
+ return {
+  handler,
+  // Consumed by _ensurePendingTradeSnapshotRebuildTrigger/_ensureDailyTriggers.
+  installAllowed:registry.mayInstall,
+  // Consumed by _getAutomationStatusData/snapshotOpsReadTriggerBindings.
+  required:registry.expected,
+  healthy:!missingRequired&&registry.status!=='RETIREMENT_STILL_REGISTERED',
+  missingRequired,
+  retirementPending:registry.status==='RETIREMENT_STILL_REGISTERED',
+  historicalManualRecoveryUnchanged:true
+ };
+}
