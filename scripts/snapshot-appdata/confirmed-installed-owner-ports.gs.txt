@@ -332,7 +332,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
    mode:c.mode,epoch:cfg.epoch,release:cfg.release,writesOpen:c.writesOpen,
    legacyWriteDisabled:true,exclusionScope:c.verifiedExclusionScope,
    activeLegacyWriters:c.verifiedLegacyWriterCount,activeDestinationLegacyWriters:c.verifiedDestinationLegacyWriterCount};},
-  resolveTarget,readPublishedImpact,verifyNavMutation,readDividendHistory,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation,nextObservation,completeObservation};
+  resolveTarget,readPublishedImpact,readLinkedPublication,verifyNavMutation,readDividendHistory,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation,nextObservation,completeObservation};
  // An independently verified, immutable baseline is not a production seed.
  // No legacy fence, production control, runtime, write or activation call.
  function readPreparedPreview(req){

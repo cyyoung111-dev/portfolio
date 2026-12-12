@@ -108,7 +108,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
  // generation. No separate optimistic flag or automatic retry after failure.
  function readMutationImpact(req){
   const cap=writer.capture({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
-  return authority.io.lock(()=>{
+  const impact=authority.io.lock(()=>{
    const bundle=authority.io.readCommittedInputs(),snapshot=authority.io.readState();
    const source=_confirmedInputManifest_(bundle,port.hash).source;
    const observed=_confirmedJobCheckpoint_({epoch:snapshot.epoch,generation:snapshot.generation,digest:snapshot.digest,source});
@@ -125,6 +125,21 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    return {checkpoint,source,mutationCount:mutations.length,pendingCount:pending.length,
     nextDate:pending[0]||null,scope:'EXISTING_SNAPSHOT_DATES_ONLY',allCalendarDatesVerified:false};
   });
+  if(req.verifyNext===true&&impact.nextDate){
+   // The authenticated, durably committed mutation authorizes rebuilding
+   // existing affected dates, not new market dates or provider inputs.
+   // Verify the exact current captured input and strict calculator first.
+   const data={};for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
+   const result=_makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date:impact.nextDate,
+    calculationVersion:cap.bundle.calculationVersion,manifest:cap.manifest,inputs:data});
+   if(result.confirmed!==true||!Array.isArray(result.rows)||!result.rows.length||
+      !result.rows.every(r=>r[0]===impact.nextDate))fail('IMPACT_CALCULATION');
+   const mutationJournalSha=cap.manifest.mutationJournalSha;
+   if(!/^[a-f0-9]{64}$/.test(mutationJournalSha||''))fail('IMPACT_RECEIPT');
+   impact.readiness={date:impact.nextDate,source:impact.source,confirmed:true,
+    readinessSha:port.hash(_confirmedInputCanonical_({scope:impact.scope,checkpoint,mutationJournalSha,date:impact.nextDate,rows:result.rows}))};
+  }
+  return impact;
  }
  // Verify the actual immutable snapshot journal against the reviewed
  // observation date list. A calculation on a different input is not proof.
@@ -177,10 +192,10 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   readSourcePage,
   readMutationImpact,
   readObservationProgress,
-  mutateForDevice(req,verifyNav){
+  mutateForDevice(req,verifyNav,admitNewMutation){
    // Authenticate against the independent writer before any mutation/readback.
    read(req);
-   return _applyConfirmedDeviceMutation_(authority,req,port.hash,verifyNav);
+   return _applyConfirmedDeviceMutation_(authority,req,port.hash,verifyNav,admitNewMutation);
   },
   runForDevice(req){
    if(!req||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5)fail('DEVICE_CHECKPOINT_REQUIRED');

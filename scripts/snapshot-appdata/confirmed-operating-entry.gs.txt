@@ -117,7 +117,22 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      // New mutation requires current checkpoint, strict calculator validation
      // and, for NAV, an exact independently verified source receipt.
      checkedControl(true);
-     return {ok:true,result:runtime.mutateForDevice(req,io.verifyNavMutation)};
+     const admit=source=>{
+      if(typeof io.readLinkedPublication!=='function')return;
+      const linked=io.readLinkedPublication();
+      if(!linked||linked.expired===true)return;
+      if(!linked.expectedSource||!Number.isSafeInteger(linked.expectedSource.sourceGeneration))fail('PUBLICATION_PENDING');
+      if(same(source,linked.expectedSource)||source.sourceGeneration<=linked.expectedSource.sourceGeneration)fail('PUBLICATION_PENDING');
+      // After the linked generation is published, protect its exact impact
+      // dates until committed receipts prove completion. Do not skip a gap.
+      if(source.sourceGeneration===linked.expectedSource.sourceGeneration+1){
+       const plan=typeof io.readPublishedImpact==='function'?io.readPublishedImpact(source):null;
+       if(!plan||typeof runtime.readObservationProgress!=='function')fail('PUBLICATION_PENDING');
+       const progress=runtime.readObservationProgress(auth,plan);
+       if(!same(progress.source,source)||progress.pendingCount!==0)fail('PUBLICATION_PENDING');
+      }
+     };
+     return {ok:true,result:runtime.mutateForDevice(req,io.verifyNavMutation,admit)};
     }
     const proof=ready('DEVICE',req.date,view);
     checkedControl(true);
@@ -126,7 +141,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    });
   }catch(e){
    const codes=['CONFIRMED_ENTRY_OWNER_SESSION_DENIED','CONFIRMED_ENTRY_BAD_REQUEST','CONFIRMED_ENTRY_ROUTE_UNAVAILABLE','CONFIRMED_ENTRY_SAVES_PAUSED',
-    'CONFIRMED_ENTRY_DASHBOARD_INVALID','CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_JOB_SOURCE_NOT_READY','CONFIRMED_JOB_STALE_CHECKPOINT',
+    'CONFIRMED_ENTRY_PUBLICATION_PENDING','CONFIRMED_ENTRY_DASHBOARD_INVALID','CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_JOB_SOURCE_NOT_READY','CONFIRMED_JOB_STALE_CHECKPOINT',
     'CONFIRMED_JOB_STALE_CAPTURE','INDEPENDENT_WRITER_AUTH_DENIED','INDEPENDENT_WRITER_EPOCH_MISMATCH',
     'CONFIRMED_MUTATION_STALE_CHECKPOINT','CONFIRMED_MUTATION_EVENT_REUSED','CONFIRMED_MUTATION_ROW_CHANGED',
     'CONFIRMED_MUTATION_REQUEST','CONFIRMED_MUTATION_NAV_EVIDENCE','CONFIRMED_MUTATION_REFERENCE',
@@ -163,11 +178,16 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    const view=runtime.readForDevice(auth);
    // Resolver supplies the previously verified market/impact date rather
    // than trigger wall time (particularly the midnight backfill).
-   let requested=null;
+   let requested=null,mutationReadiness=null;
    if(role==='CALCULATE_IMPACT_DATE'&&typeof runtime.readMutationImpact==='function'){
-    const impact=runtime.readMutationImpact(auth);
+    const impact=runtime.readMutationImpact({...auth,verifyNext:true});
     if(!same(impact.checkpoint,view.checkpoint)||!same(impact.source,view.currentInput))fail('SOURCE_NOT_READY');
     requested=impact.nextDate;
+    if(requested!==null){
+     const p=impact.readiness;
+     if(!p||p.date!==requested||!same(p.source,view.currentInput)||p.confirmed!==true||!hex(p.readinessSha))fail('SOURCE_NOT_READY');
+     mutationReadiness=p;
+    }
     // No pending mutation date does not mean all calendar dates or other
     // queued source changes are complete. Keep the existing resolver path.
    }
@@ -199,7 +219,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      requested=progress.nextDate;
     }
    }
-   const proof=ready(publishedImpact?'DEVICE':binding,requested,view);
+   const proof=mutationReadiness||ready(publishedImpact?'DEVICE':binding,requested,view);
    checkedControl(true);
    const result=runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,
      checkpoint:view.checkpoint,expectedSource:proof.source});

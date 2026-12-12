@@ -494,3 +494,32 @@ test('historical attribution paginates captured stored dates, refuses stale and 
  const newView=clone(r.readForDevice(f.auth));
  assert.equal(clone(r.readAttributionHistory({...req,checkpoint:newView.checkpoint})).history[0].status,'STORED_ROWS_NOT_REPRODUCED');
 });
+
+test('active publication protects exact approved source and impact dates from new ledger mutation',()=>{
+ const f=entryFixture(),source=f.read().result.currentInput;
+ const req={action:'mutateSource',...f.auth,kind:'ledger',eventId:'fixture_block_trade_001',date,checkpoint:f.read().result.checkpoint,expectedRowSha:null,row:[date,'buy','','Domestic','005930',1,100,'주식','',0,'','','','fixture-block-trade']};
+ f.io.readLinkedPublication=()=>({expectedSource:source});
+ assert.equal(f.post(req).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');assert.equal(f.count(),2);
+ f.reviseFx();
+ const laterReq={...req,checkpoint:f.read().result.checkpoint};
+ assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');assert.equal(f.count(),3);
+ const nextSource=f.read().result.currentInput;
+ f.io.readPublishedImpact=()=>({source:nextSource,dates:[date]});
+ assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');
+ f.runtime.runForDevice({...f.auth,date,checkpoint:laterReq.checkpoint});
+ const save={...laterReq,checkpoint:f.read().result.checkpoint};
+ assert.equal(f.post(save).ok,true);
+ assert.equal(f.post(save).result.reused,true);
+});
+test('verified committed mutation resolves exact impact date without reusing old regular readiness',()=>{
+ const f=entryFixture(),old=f.bundle.inputs.ledger.data[0],row=clone(old);row[5]=11;
+ const req={action:'mutateSource',...f.auth,kind:'ledger',eventId:'fixture_real_impact_001',date,checkpoint:f.read().result.checkpoint,
+  expectedRowSha:hash(f.context._confirmedInputCanonical_(old)),row};
+ assert.equal(f.post(req).ok,true);
+ f.io.resolveTarget=()=>{throw Error('OLD_SOURCE_READINESS');};
+ const proof=f.runtime.readMutationImpact({...f.auth,verifyNext:true});
+ assert.equal(proof.nextDate,date);assert.equal(proof.readiness.source.sourceGeneration,2);
+ assert.equal(f.trigger('runPendingTradeSnapshotRebuild').job.receipt.source.sourceGeneration,2);
+ assert.equal(f.runtime.readMutationImpact(f.auth).pendingCount,0);
+ assert.throws(()=>f.trigger('runDailyPortfolioClose1900'),/OLD_SOURCE_READINESS/);
+});
