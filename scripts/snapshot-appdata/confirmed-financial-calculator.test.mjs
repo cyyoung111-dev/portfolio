@@ -423,3 +423,21 @@ test('verified observation dates resume from actual journal, including a date no
  assert.equal(f.count(),4);assert.equal(r.readObservationProgress(f.auth,plan).pendingCount,0);
  f.reviseFx();assert.throws(()=>r.readObservationProgress(f.auth,plan),/OBSERVATION_STALE/);
 });
+
+test('registered close trigger publishes linked generation before calculating, never via device or unregistered clock',()=>{
+ const f=entryFixture();let calls=0;
+ f.io.publishLinkedInputs=()=>{calls++;return f.reviseFx();};
+ assert.equal(f.read().ok,true);assert.equal(calls,0);
+ assert.throws(()=>f.entry.handleTrigger('runDailyPortfolioClose1900',{triggerUid:'wrong'}),/SNAPSHOT_TRIGGER_NOT_REGISTERED/);
+ assert.equal(calls,0);
+ f.control.writesOpen=false;
+ assert.throws(()=>f.trigger('runDailyPortfolioClose1900'),/SAVES_PAUSED/);assert.equal(calls,0);
+ f.control.writesOpen=true;
+ const done=f.trigger('runDailyPortfolioClose1900');
+ assert.equal(calls,1);assert.equal(done.calculationExecuted,true);
+ assert.equal(done.publication.outcome,'PERSISTED');
+ assert.equal(byCode(f.read().result.rows).NVDA[7],18000);
+ assert.equal(f.read().result.lastCommitInputMatchesCurrent,true);
+ f.trigger('runPortfolioCloseWatchdog2030');assert.equal(calls,1);
+ f.trigger('runPortfolioHistoricalBackfill0010');assert.equal(calls,1);
+});
