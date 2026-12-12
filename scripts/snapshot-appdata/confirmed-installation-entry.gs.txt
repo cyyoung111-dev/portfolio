@@ -41,6 +41,9 @@ function doGet(e){
  if(e&&e.queryString==='view=prepared'&&e.parameters&&Object.keys(e.parameters).length===1&&
     Array.isArray(e.parameters.view)&&e.parameters.view.length===1&&e.parameters.view[0]==='prepared')
   return HtmlService.createHtmlOutput(_confirmedPreparedPreviewHtml_()).setTitle('독립 포트폴리오 · 이전본 조회');
+ if(e&&e.queryString==='view=connect'&&e.parameters&&Object.keys(e.parameters).length===1&&
+    Array.isArray(e.parameters.view)&&e.parameters.view.length===1&&e.parameters.view[0]==='connect')
+  return HtmlService.createHtmlOutput(_confirmedOwnerStagedHealthHtml734_()).setTitle('독립 포트폴리오 · 기기 연결 확인');
  return _confirmedInstalledJson_({ok:false,error:'POST_REQUIRED'});
 }
 // google.script.run bridge avoids browser cross-origin redirect/POST issues.
@@ -125,3 +128,63 @@ function runConfirmedPortableBackup2230(e){
  const p=_confirmedInstalledPorts_();
  return _runConfirmedScheduledBackup_(p.cfg,p.ownerIo,_makeConfirmedInputAuthority_(_confirmedInputGasPort_(p.cfg),p.cfg),e);
 }
+
+// Optional owner-session STAGED health only. Requires explicitly approved userinfo.email scope.
+function _confirmedOwnerStagedHealth734_(p,ports,req){
+ const fail=()=>{throw Error('OWNER_STAGED_HEALTH_UNAVAILABLE');};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const active=ports.activeEmail(),effective=ports.effectiveEmail(),userKey=ports.userKey();
+ if(typeof active!=='string'||!active||active!==effective||typeof userKey!=='string'||!userKey||
+    !p||!p.cfg||!p.operatingIo||!req||!['challenge','verify'].includes(req.action))fail();
+ const expectedKeys=req.action==='challenge'?'action,device':'action,challenge,device';
+ if(Object.keys(req).sort().join(',')!==expectedKeys||!['PC','ANDROID'].includes(req.device))fail();
+ const io=p.operatingIo;
+ return io.withExecutionLease(()=>{
+  const c=io.readControl(),ref=ports.controlRef(p.cfg.epoch);
+  const excluded=c&&(c.exclusionScope==='DESTINATION_AUTHORITY'?c.activeDestinationLegacyWriters===0:
+   (c.exclusionScope===undefined||c.exclusionScope==='ALL_LEGACY_WRITERS')&&c.activeLegacyWriters===0);
+  if(!c||c.mode!=='STAGED'||c.writesOpen!==false||c.legacyWriteDisabled!==true||!excluded||
+     c.epoch!==p.cfg.epoch||c.release!==p.cfg.release||!ref||!hex(ref.sha))fail();
+  const ownerBinding=io.hash(JSON.stringify([active,userKey])),now=io.now();
+  if(!hex(ownerBinding)||!Number.isSafeInteger(now))fail();
+  if(req.action==='challenge'){
+   const token=ports.nonce();
+   if(typeof token!=='string'||!/^[A-Za-z0-9_-]{32,128}$/.test(token))fail();
+   const key='staged-health-'+io.hash(token);
+   ports.cachePut(key,JSON.stringify({ownerBinding,controlSha:ref.sha,device:req.device,expiresAt:now+90000}),90);
+   return {challenge:token,expiresInSeconds:90};
+  }
+  if(typeof req.challenge!=='string'||!/^[A-Za-z0-9_-]{32,128}$/.test(req.challenge))fail();
+  const key='staged-health-'+io.hash(req.challenge),raw=ports.cacheGet(key);
+  if(typeof raw!=='string')fail();
+  const issued=JSON.parse(raw);
+  if(issued.ownerBinding!==ownerBinding||issued.controlSha!==ref.sha||issued.device!==req.device||
+     !Number.isSafeInteger(issued.expiresAt)||issued.expiresAt<=now)fail();
+  ports.cacheRemove(key);
+  if(ports.cacheGet(key)!==null)fail();
+  // Only the server uses the existing long-lived owner credential.
+  const v=ports.runtime(p.cfg).readForDevice({epoch:p.cfg.epoch,credential:io.readOwnerCredential()});
+  if(!v||v.lastCommitInputMatchesCurrent!==true||!v.currentInput||!hex(v.currentInput.manifestSha)||
+     v.currentInput.sourceGeneration!==1||ports.controlRef(p.cfg.epoch)?.sha!==ref.sha)fail();
+  const evidence={mode:'STAGED',sourceGeneration:1,writesOpen:false,controlSha:ref.sha,
+   deviceLabel:req.device,observedAt:now,challengeSha:io.hash(req.challenge)};
+  return {...evidence,evidenceSha:io.hash(JSON.stringify(evidence))};
+ });
+}
+function confirmedOwnerStagedHealth734(body){
+ try{
+  if(typeof body!=='string'||body.length>512)throw Error('BAD_REQUEST');
+  const p=_confirmedInstalledPorts_(),cache=CacheService.getUserCache();
+  const result=_confirmedOwnerStagedHealth734_(p,{
+   activeEmail:()=>Session.getActiveUser().getEmail().trim().toLowerCase(),
+   effectiveEmail:()=>Session.getEffectiveUser().getEmail().trim().toLowerCase(),
+   userKey:()=>Session.getTemporaryActiveUserKey(),
+   controlRef:epoch=>JSON.parse(PropertiesService.getScriptProperties().getProperty('confirmed_install_'+epoch+'_control_ref')||'null'),
+   nonce:()=>Utilities.getUuid().replace(/-/g,'')+Utilities.getUuid().replace(/-/g,''),
+   cachePut:(key,val,seconds)=>cache.put(key,val,seconds),cacheGet:key=>cache.get(key),cacheRemove:key=>cache.remove(key),
+   runtime:_openConfirmedPortfolioGasRuntime_
+  },JSON.parse(body));
+  return {ok:true,result};
+ }catch(_){return {ok:false,error:'OWNER_STAGED_HEALTH_UNAVAILABLE'};}
+}
+function _confirmedOwnerStagedHealthHtml734_(){return "<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>body{font:16px system-ui,sans-serif;margin:24px auto;padding:16px;max-width:560px}button{font:inherit;padding:12px;margin:8px 4px}#status{overflow-wrap:anywhere}</style></head><body><h1>독립 포트폴리오 · 기기 연결 확인</h1><p>소유자 Google 계정으로 로그인한 상태에서 실제 사용 기기의 버튼을 누르세요. 전환 중 연결 확인만 가능하며 운영 조회와 저장 권한은 열리지 않습니다.</p><button id=\"pc\">PC 연결 확인</button><button id=\"mobile\">Android 연결 확인</button><p id=\"status\" role=\"status\"></p><script>'use strict';const $=id=>document.getElementById(id);let busy=false;const rpc=req=>new Promise((resolve,reject)=>google.script.run.withSuccessHandler(resolve).withFailureHandler(()=>reject(Error('TRANSPORT_UNAVAILABLE'))).confirmedOwnerStagedHealth734(JSON.stringify(req)));async function check(device){if(busy)return;busy=true;$('pc').disabled=$('mobile').disabled=true;$('status').textContent='연결 확인 중';try{const a=await rpc({action:'challenge',device});if(!a?.ok||!a.result?.challenge)throw Error('OWNER_UNAVAILABLE');const b=await rpc({action:'verify',device,challenge:a.result.challenge});const v=b?.result;if(!b?.ok||v?.mode!=='STAGED'||v.sourceGeneration!==1||v.writesOpen!==false)throw Error('STAGED_UNAVAILABLE');$('status').textContent='기기 연결 확인 · 전환 중 · 운영 조회·저장 닫힘 · 증빙 '+v.evidenceSha;}catch(e){$('status').textContent='연결 확인 불가: 소유자 계정 및 전환 창을 확인하십시오.';}finally{busy=false;$('pc').disabled=$('mobile').disabled=false;}}$('pc').onclick=()=>check('PC');$('mobile').onclick=()=>check('ANDROID');</script></body></html>";}
