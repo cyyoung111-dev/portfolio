@@ -1,6 +1,64 @@
 // Owner editor only; install beside the existing OwnerCutover and KMB collector.
 // Reuse the approved 12/10 seed and generation 1, never publish financial inputs.
 // This is an activation preflight, not the post-activation collector or scheduler.
+// Known, bounded cutover gap only. Reapply the approved KMB planner for every
+// missing business day, never reinterpret REVIEW_PREVIOUS_GAP as a match.
+// Returns an unpublished candidate and actual before/after valuation deltas.
+function _ownerReviewCutoverFxGap734_(data,evidence,bundle,fx,closed,hash,calculate){
+ const fail=x=>{throw Error('OWNER_CUTOVER_FX_GAP_'+x);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const target='2026-12-10',dates=['2026-12-07','2026-12-08','2026-12-09',target];
+ if(!fx||fx.status!=='REVIEW_PREVIOUS_GAP'||fx.firstUnverified!==dates[0]||
+    fx.target!==target||fx.write!==false||!Array.isArray(fx.rows)||
+    !/^[a-f0-9]{64}$/.test(fx.rawSha||'')||!Number.isSafeInteger(fx.responseBytes)||fx.responseBytes<=0||
+    typeof fx.first!=='string'||!Array.isArray(closed)||!Array.isArray(data.fx))fail('INPUT');
+ const last=data.fx.filter(r=>r[1]==='USD').map(r=>r[0]).sort().pop();
+ if(last!=='2026-12-04')fail('BOUNDARY');
+ const before=_confirmedInputManifest_(bundle,hash);
+ const rows=data.fx.slice(),added=[];
+ for(const date of dates){
+  const source=fx.rows.filter((r,i)=>i===0||r[0]<=date.replace(/-/g,'/'));
+  const plan=_planKmbMar734_(date,rows,source,fx.first,closed,target);
+  if(plan.status!=='APPEND_CANDIDATE_ONLY'||plan.write!==false||
+     !Array.isArray(plan.candidate)||plan.candidate[0]!==date)fail('DAY_'+date);
+  added.push(plan.candidate);rows.push(plan.candidate);
+ }
+ const final=_planKmbMar734_(target,rows,fx.rows,fx.first,closed,target);
+ if(final.status!=='UNCHANGED_EXACT_MATCH')fail('FINAL_OVERLAP');
+ const nextData={...data,fx:rows};
+ const nextEvidence={...evidence,fx:{...evidence.fx,
+   revision:'kmb-cutover-'+hash(_confirmedInputCanonical_(added)).slice(0,24),
+   origin:'KMB_MAR_2026',asOf:evidence.fx.asOf>target?evidence.fx.asOf:target,
+   marketDates:{...evidence.fx.marketDates,FX:target},contentSha:hash(_confirmedInputCanonical_(rows))}};
+ const next=_prepareConfirmedSourcePublication_(nextData,nextEvidence,bundle,hash);
+ if(!same(next.expected,before.source)||next.source.sourceGeneration!==bundle.generation+1)fail('GENERATION');
+ const manifest=_confirmedInputManifest_(next.bundle,hash).manifest;
+ const impacts=[];
+ for(const date of dates){
+  const run=(m,inputs)=>calculate({kind:'DAILY_CLOSE',date,calculationVersion:bundle.calculationVersion,manifest:m,inputs});
+  const a=run(before.manifest,data),b=run(manifest,nextData);
+  if(!a||!b||a.confirmed!==true||b.confirmed!==true||!Array.isArray(a.rows)||!Array.isArray(b.rows)||
+     !a.rows.length||a.rows.length!==b.rows.length)fail('CALCULATION');
+  const index=new Map(a.rows.map(r=>[r[1],r]));
+  if(index.size!==a.rows.length||new Set(b.rows.map(r=>r[1])).size!==b.rows.length)fail('DUPLICATE');
+  let oldValue=0,newValue=0,oldPnl=0,newPnl=0,changed=0;
+  for(const r of b.rows){
+   const prior=index.get(r[1]);
+   if(!prior||r[0]!==date||prior[0]!==date||!same(prior.slice(0,6),r.slice(0,6))||
+      ![prior[7],prior[8],r[7],r[8]].every(Number.isFinite))fail('ROW_DRIFT');
+   oldValue+=prior[7];newValue+=r[7];oldPnl+=prior[8];newPnl+=r[8];
+   if(!same(prior,r))changed++;
+  }
+  impacts.push({date,rowCount:a.rows.length,changed,oldValue,newValue,oldPnl,newPnl,
+   valueDelta:newValue-oldValue,pnlDelta:newPnl-oldPnl,
+   beforeRowsSha:hash(_confirmedInputCanonical_(a.rows)),afterRowsSha:hash(_confirmedInputCanonical_(b.rows))});
+ }
+ const review={scope:'KMB_2026_12_07_TO_10_UNPUBLISHED_CANDIDATE',expectedSource:before.source,
+  nextSource:next.source,added,impacts};
+ return {review,reviewSha:hash(_confirmedInputCanonical_(review)),rawSha:fx.rawSha,
+  data:nextData,evidence:nextEvidence};
+}
+
 function _ownerPrepareStagedReadiness734_(env,owner,authority,expected,p,collect,calculate){
  const fail=x=>{throw Error('OWNER_STAGED_READINESS_'+x);};
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
@@ -25,10 +83,19 @@ function _ownerPrepareStagedReadiness734_(env,owner,authority,expected,p,collect
   // Only the approved seed date. Actual KMB download, parse and exact overlap.
   // No 12/11 query; no inferred fresh securities/NAV close.
   const fx=collect(p.target,seed.data.fx,p.closed);
-  if(!fx||fx.status!=='UNCHANGED_EXACT_MATCH'||fx.write!==false||
+  if(!fx||!['UNCHANGED_EXACT_MATCH','REVIEW_PREVIOUS_GAP'].includes(fx.status)||fx.write!==false||
      fx.target!==p.target||!hex(fx.rawSha)||!Number.isSafeInteger(fx.responseBytes)||
      fx.responseBytes<=0||!Array.isArray(fx.rows)||!fx.rows.some(r=>r[0]===p.target.replace(/-/g,'/')))
    fail('FX_READBACK');
+  let gap=null;
+  if(fx.status==='REVIEW_PREVIOUS_GAP'){
+   gap=_ownerReviewCutoverFxGap734_(seed.data,seed.evidence,bundle,fx,p.closed,env.hash,calculate);
+   // No readiness is issued on an unreviewed known gap. The owner can inspect
+   // the exact impact before authorizing deferral to post-activation publication.
+   if(p.deferFxGapSha!==gap.reviewSha)return {outcome:'FX_GAP_REVIEW_REQUIRED',
+    scope:gap.review.scope,fxGap:gap.review,fxGapReviewSha:gap.reviewSha,fxRawSha:gap.rawSha,
+    writesOpen:false,routeActive:false};
+  }
   const manifest=_confirmedInputManifest_(bundle,env.hash).manifest;
   const v=calculate({kind:'DAILY_CLOSE',date:p.target,calculationVersion:bundle.calculationVersion,
     manifest,inputs:seed.data});
@@ -36,10 +103,10 @@ function _ownerPrepareStagedReadiness734_(env,owner,authority,expected,p,collect
   const rowsSha=env.hash(_confirmedInputCanonical_(v.rows)),routes=['DEVICE',
     ...schedule.plan.filter(r=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(r.handler)).map(r=>r.handler)];
   if(routes.length!==7||new Set(routes).size!==routes.length)fail('ROUTES');
-  const sourceProof={scope:'APPROVED_SEED_SIX_INPUTS_AND_LIVE_KMB_OVERLAP_ONLY',
+  const sourceProof={scope:gap?'APPROVED_SEED_WITH_REVIEWED_DEFERRED_KMB_GAP':'APPROVED_SEED_SIX_INPUTS_AND_LIVE_KMB_OVERLAP_ONLY',
     controlSha:expected.sha,source:before.source,sourceReceiptSha:seed.sourceReceiptSha,
     fxRawSha:fx.rawSha,fxNormalizedSha:env.hash(_confirmedInputCanonical_(fx.rows)),target:p.target,
-    collectedAt:fx.observedAt,rowsSha};
+    collectedAt:fx.observedAt,rowsSha,...(gap?{fxGapReviewSha:gap.reviewSha,fxGap:gap.review}: {})};
   const sourceCollectionEvidenceSha=env.hash(_confirmedInputCanonical_(sourceProof));
   const entries=routes.map(route=>({route,date:p.target,source:before.source,confirmed:true,
    readinessSha:env.hash(_confirmedInputCanonical_({route,sourceCollectionEvidenceSha,rowsSha}))}));
@@ -63,6 +130,7 @@ function _ownerRefreshStagedReadinessGas734_(expected,p,reviewed){
     !p.records||!Object.prototype.hasOwnProperty.call(p.records,'readinessRef'))
   throw Error('OWNER_STAGED_READINESS_REFRESH_INPUT');
  const proof=_ownerPrepareStagedReadinessGas734_(expected,reviewed);
+ if(!proof.readiness)return proof;
  const result=_ownerRefreshFromManagementGas1680_(expected,{...p,
    records:{...p.records,readinessRef:proof.readiness}});
  if(!result||result.verified!==true||result.mode!=='STAGED'||result.writesOpen!==false||
