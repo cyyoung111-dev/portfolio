@@ -143,3 +143,24 @@ function _ownerRefreshStagedReadinessGas734_(expected,p,reviewed){
   leaseRefreshEvidenceSha:env.hash(_confirmedInputCanonical_({previous:expected.sha,result})),
   leaseRefreshReadback:true,writesOpen:false,routeActive:false,expiresAt:result.expiresAt};
 }
+
+// Read the already committed approved bundle while legacy stays live.
+// Private owner editor only; does not create or refresh control, or publish.
+function _ownerInspectCutoverFxGapGas734_(closed){
+ const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_();
+ const authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(owner.cfg),owner.cfg);
+ const before=authority.inspect();
+ if(!before||before.pending!==false||before.head.revision!==1||before.source.sourceGeneration!==1)
+  throw Error('OWNER_CUTOVER_FX_GAP_GENERATION');
+ const bundle=authority.io.lock(()=>authority.io.readCommittedInputs());
+ if(_confirmedInputCanonical_(_confirmedInputManifest_(bundle,env.hash).source)!==_confirmedInputCanonical_(before.source))
+  throw Error('OWNER_CUTOVER_FX_GAP_SOURCE');
+ const data={},evidence={};
+ for(const [k,v] of Object.entries(bundle.inputs)){const {data:rows,...proof}=v;data[k]=rows;evidence[k]=proof;}
+ const fx=_ownerCollectKmbMar734_('2026-12-10',data.fx,closed);
+ const gap=_ownerReviewCutoverFxGap734_(data,evidence,bundle,fx,closed,env.hash,_makeConfirmedFinancialCalculator_());
+ if(_confirmedInputCanonical_(authority.inspect())!==_confirmedInputCanonical_(before))
+  throw Error('OWNER_CUTOVER_FX_GAP_DRIFT');
+ return {outcome:'FX_GAP_REVIEW_REQUIRED',fxGap:gap.review,fxGapReviewSha:gap.reviewSha,fxRawSha:gap.rawSha,
+  published:false};
+}
