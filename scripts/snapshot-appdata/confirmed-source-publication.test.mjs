@@ -172,3 +172,24 @@ test('regular close extract requires exact open session, unadjusted quote and ve
  assert.throws(()=>ctx._normalizeIndependentCloseExtract734_(b,{...p,sessionStatus:'CLOSED'},hash),/EVIDENCE/);
  rows[0].unadjustedVerified=false;p.rowsSha=hash(canonical(rows));assert.throws(()=>ctx._normalizeIndependentCloseExtract734_(b,p,hash),/ROW/);
 });
+
+
+test('independent NH close retains provider byte hashes, exact dates and missing coverage without approving publication',()=>{
+ const req={date:'2026-12-11',codes:['005930','000660']};
+ let calls=0,invalid=false;
+ const io={hash,hashBytes:hash,now:()=> '2026-12-12T09:00:00Z',
+  session:d=>({date:d,market:'KRX',verified:true,status:'OPEN',evidenceSha:hash('official session fixture')}),
+  post(path,p){calls++;assert.equal(path,'/krstock/quote/v1/currentDaily');
+   assert.equal(p.market_cd,'KRX');if(p.iem_cd==='000660')return {status:429};
+   const body=JSON.stringify({Output_0:[{bsop_date:'20261210',stck_clpr:'99'},
+    {bsop_date:'20261211',iem_cd:invalid?'999999':p.iem_cd,stck_clpr:'120'}]});
+   return {status:200,bytes:body,text:body,unadjustedVerified:true};}};
+ const r=clone(ctx._collectIndependentNhClose734_(req,io));
+ assert.equal(r.outcome,'PARTIAL_SOURCE_ONLY');assert.equal(r.confirmed,false);assert.equal(r.sourceEvidenceVerified,false);
+ assert.deepEqual(r.missing,['000660']);assert.equal(r.rows[0].price,120);assert.equal(r.raw.length,1);
+ assert.equal(r.rawSha,hash(canonical(r.raw)));assert.equal(r.rowsSha,hash(canonical(r.rows)));assert.equal(calls,2);
+ assert.equal(ctx._collectIndependentNhClose734_({...req,date:'2026-12-12'},io).outcome,'NON_COLLECTION_DAY');assert.equal(calls,2);
+ assert.equal(ctx._collectIndependentNhClose734_({...req,date:'2026-12-14'},io).outcome,'SESSION_NOT_READY');assert.equal(calls,2);
+ invalid=true;assert.throws(()=>ctx._collectIndependentNhClose734_(req,io),/IDENTITY/);
+ assert.throws(()=>ctx._collectIndependentNhClose734_(req,{...io,session:()=>null}),/SESSION_EVIDENCE/);
+});
