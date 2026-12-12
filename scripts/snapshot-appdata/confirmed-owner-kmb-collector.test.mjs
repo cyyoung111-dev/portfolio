@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+const ctx=vm.createContext({});
+vm.runInContext(readFileSync(new URL('./confirmed-owner-kmb-collector.gs.txt',import.meta.url),'utf8'),ctx);
+const decode=ctx._decodeKmbXls734_,plan=ctx._planKmbMar734_;
+const plain=x=>JSON.parse(JSON.stringify(x));
+function fixture(mini=false){
+ const word=n=>{const b=Buffer.alloc(2);b.writeUInt16LE(n);return b;};
+ const dword=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n>>>0);return b;};
+ const rec=(id,body)=>Buffer.concat([word(id),word(body.length),body]);
+ const bof=type=>rec(0x809,Buffer.concat([word(0x600),word(type),Buffer.alloc(12)]));
+ const eof=rec(0xa,Buffer.alloc(0)),s=['일자','매매기준율','2026/12/10','2026/12/11'];
+ const sst=rec(0xfc,Buffer.concat([dword(4),dword(4),...s.map(x=>Buffer.concat([word(x.length),Buffer.from([1]),Buffer.from(x,'utf16le')]))]));
+ const name='외환환율 (일자별)',bound=o=>rec(0x85,Buffer.concat([dword(o),Buffer.from([0,0,name.length,1]),Buffer.from(name,'utf16le')]));
+ const label=(r,c,i)=>rec(0xfd,Buffer.concat([word(r),word(c),word(0),dword(i)]));
+ const number=(r,c,n)=>{const a=Buffer.alloc(8);a.writeDoubleLE(n);return rec(0x203,Buffer.concat([word(r),word(c),word(0),a]));};
+ const global=Buffer.concat([bof(5),bound(0),sst,eof]);
+ const book=Buffer.concat([bof(5),bound(global.length),sst,eof,bof(0x10),label(0,0,0),label(0,1,1),label(1,0,2),number(1,1,1400),label(2,0,3),number(2,1,1401),eof]);
+ const sectors=mini?4:10,b=Buffer.alloc((sectors+1)*512),E=0xfffffffe,F=0xffffffff;
+ Buffer.from('d0cf11e0a1b11ae1','hex').copy(b);b.writeUInt16LE(3,26);b.writeUInt16LE(0xfffe,28);b.writeUInt16LE(9,30);b.writeUInt16LE(6,32);b.writeUInt32LE(1,44);b.writeUInt32LE(1,48);b.writeUInt32LE(4096,56);b.writeUInt32LE(mini?2:E,60);b.writeUInt32LE(mini?1:0,64);b.writeUInt32LE(E,68);b.fill(255,76,512);b.writeUInt32LE(0,76);
+ const fat=b.subarray(512,1024);fat.fill(255);fat.writeUInt32LE(0xfffffffd,0);fat.writeUInt32LE(E,4);
+ function dir(off,n,t,start,size){const a=Buffer.from(n+'\0','utf16le');a.copy(b,off);b.writeUInt16LE(a.length,off+64);b[off+66]=t;b.writeUInt32LE(start,off+116);b.writeUInt32LE(size,off+120);}
+ if(mini){
+  const count=Math.ceil(book.length/64);fat.writeUInt32LE(E,8);fat.writeUInt32LE(E,12);dir(1024,'Root Entry',5,3,count*64);dir(1152,'Workbook',2,0,book.length);
+  const mf=b.subarray(1536,2048);mf.fill(255);for(let i=0;i<count;i++)mf.writeUInt32LE(i===count-1?E:i+1,i*4);book.copy(b,2048);
+ }else{
+  dir(1024,'Root Entry',5,E,0);dir(1152,'Workbook',2,2,4096);for(let i=2;i<10;i++)fat.writeUInt32LE(i===9?E:i+1,i*4);book.copy(b,1536);
+ }
+ return b;
+}
+const source=[['일자','매매기준율'],['2026/12/10',1400],['2026/12/11',1401]];
+const existing=[['2026-12-10','USD',1400,'KMB','MAR_2026']];
+test('BIFF8 regular and mini stream parse the two exact columns',()=>{
+ for(const mini of [false,true])assert.deepEqual(plain(decode(fixture(mini))),source);
+});
+test('corrupt OLE/sector chains fail closed',()=>{
+ const a=fixture();a[0]=0;assert.throws(()=>decode(a),/MAGIC/);
+ const b=fixture();b.writeUInt32LE(2,512+2*4);assert.throws(()=>decode(b),/CHAIN/);
+});
+test('candidate append never writes; weekends and unpublished rates do not create rows',()=>{
+ const p=(target,rows=source,known=existing,closed=[])=>plain(plan(target,known,rows,'2026-12-04',closed,'2026-12-12'));
+ const a=p('2026-12-11');assert.equal(a.status,'APPEND_CANDIDATE_ONLY');assert.equal(a.write,false);assert.deepEqual(a.candidate,['2026-12-11','USD',1401,'KMB','MAR_2026']);
+ assert.equal(p('2026-12-12').status,'FX_CLOSED_NO_ROW');
+ assert.equal(p('2026-12-11',source.slice(0,2)).status,'FX_SOURCE_ROW_UNVERIFIED');
+ assert.equal(p('2026-12-11',[source[0],['2026/12/10',1402],source[2]]).status,'EXISTING_RATE_CONFLICT');
+ assert.equal(p('2026-12-11',source,[['2026-12-09','USD',1400,'KMB','MAR_2026']]).status,'EXISTING_OVERLAP_UNVERIFIED');
+ assert.throws(()=>p('2026-12-11',[...source,source[2]]),/SOURCE_DATE/);
+});
