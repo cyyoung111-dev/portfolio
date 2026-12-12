@@ -144,7 +144,8 @@ function _makeConfirmedInstalledOwnerPorts_(env){
      !Array.isArray(catalog.entries))fail('READINESS');
   const name=route==='DEVICE'?'DEVICE':route?.handler;
   const hits=catalog.entries.filter(r=>r.route===name&&(requested===null||r.date===requested)&&
-   same(r.source,source)&&r.confirmed===true&&hex(r.readinessSha));
+   same(r.source,source)&&r.confirmed===true&&hex(r.readinessSha)&&
+   (r.reviewExpiresAt===undefined||Number.isSafeInteger(r.reviewExpiresAt)&&r.reviewExpiresAt>now()));
   if(hits.length!==1)fail('READINESS');
   return hits[0];
  }
@@ -162,6 +163,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
      source.sourceGeneration!==pub.expectedSource?.sourceGeneration+1||!pub.sourceReviewRef)return null;
   const review=record(pub.sourceReviewRef,'publication-review');
   if(review.ownerReviewed!==true||review.sourceEvidenceVerified!==true||
+     !Number.isSafeInteger(review.expiresAt)||review.expiresAt<=now()||pub.expiresAt>review.expiresAt||
      !same(review.expectedSource,pub.expectedSource)||!same(review.data,pub.data)||
      !same(review.evidence,pub.evidence)||!Array.isArray(review.targets))fail('PUBLICATION_IMPACT');
   const dates=pub.targetDates;
@@ -642,6 +644,57 @@ function _ownerStageFromManagement1680_(env,p){
 // CAS. No extension of prior evidence, no activation, no seed mutation.
 // The external owner provider must supply fresh dependency evidence; this
 // helper never calls the old spreadsheet, fabricates receipts or renews dates.
+// Fixed reviewed entries are not renewable permissions. Keep their exact
+// content and absolute deadline, even when the operating catalog is renewed.
+function _ownerCheckReviewedPublicationReadiness734_(prior,next,pub,review,cfg,now){
+ const fail=()=>{throw Error('OWNER_REFRESH_REVIEWED_READINESS_DRIFT');};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(!prior||!next||!pub||!review||!Array.isArray(prior.entries)||!Array.isArray(next.entries)||
+    !Array.isArray(review.targets)||!Number.isSafeInteger(pub.expiresAt)||
+    !Number.isSafeInteger(review.expiresAt)||pub.expiresAt>review.expiresAt||
+    review.ownerReviewed!==true||review.sourceEvidenceVerified!==true||
+    !same(pub.expectedSource,review.expectedSource)||!same(pub.data,review.data)||!same(pub.evidence,review.evidence)||
+    !same(prior.sourceReviewRef,pub.sourceReviewRef)||!same(next.sourceReviewRef,pub.sourceReviewRef))fail();
+ const fixed=prior.entries.filter(e=>e.reviewExpiresAt!==undefined);
+ if(!fixed.length||fixed.length!==review.targets.length||
+    !same(fixed,next.entries.filter(e=>e.reviewExpiresAt!==undefined)))fail();
+ const key=e=>_confirmedInputCanonical_([e.route,e.route==='DEVICE'?e.date:null,e.source]);
+ const keys=new Set();
+ for(const e of next.entries){
+  if(!e||keys.has(key(e)))fail();keys.add(key(e));
+ }
+ for(const e of fixed){
+  if(e.reviewExpiresAt!==pub.expiresAt||e.confirmed!==true||
+     !review.targets.some(t=>t.route===e.route&&t.date===e.date&&same(t.source,e.source)&&t.reviewSha===e.reviewSha))fail();
+ }
+ // A base entry must not impersonate a reviewed next-source route/date.
+ // Independent current-source readiness approval is a separate operation.
+ for(const e of next.entries.filter(e=>e.reviewExpiresAt===undefined))
+  if(!same(e.source,pub.expectedSource)||!prior.entries.some(p=>p.reviewExpiresAt===undefined&&same(e,p)))fail();
+ return {fixedCount:fixed.length,reviewExpired:pub.expiresAt<=now};
+}
+// Used by the owner renewal clock after it reads the ACTUAL current source.
+// Six regular routes and one or more independently reviewed DEVICE dates.
+function _ownerCheckCurrentReadiness734_(catalog,source,cfg,now){
+ const fail=()=>{throw Error('OWNER_REFRESH_CURRENT_READINESS');};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ if(!catalog||!Array.isArray(catalog.entries)||!source||!hex(source.manifestSha))fail();
+ const entries=catalog.entries.filter(e=>same(e.source,source));
+ const handlers=Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h));
+ if(handlers.length!==6||!entries.length)fail();
+ const devices=entries.filter(e=>e.route==='DEVICE'),keys=new Set();
+ for(const e of entries){
+  if(e.confirmed!==true||!hex(e.readinessSha)||typeof e.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.date)||
+     (e.reviewExpiresAt!==undefined&&!Number.isSafeInteger(e.reviewExpiresAt)))fail();
+  const k=e.route==='DEVICE'?e.route+'|'+e.date:e.route;
+  if(keys.has(k)||e.route!=='DEVICE'&&!handlers.includes(e.route))fail();keys.add(k);
+ }
+ if(!devices.length||handlers.some(h=>!keys.has(h))||entries.length!==handlers.length+devices.length||
+    (devices.length>1&&entries.some(e=>e.reviewExpiresAt===undefined)))fail();
+ return {currentCount:entries.length,deviceCount:devices.length,
+  usableCount:entries.filter(e=>e.reviewExpiresAt===undefined||e.reviewExpiresAt>now).length};
+}
 function _ownerRefreshFromManagement1680_(env,expected,p){
  const fail=x=>{throw Error('OWNER_REFRESH_'+x);};
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
@@ -702,11 +755,22 @@ function _ownerRefreshFromManagement1680_(env,expected,p){
   // must be supplied explicitly by the reviewed provider, not guessed.
   const v=k==='seedRef'?prior:p.records[k];
   if(!v||v.ownerReviewed!==true)fail('DEPENDENCY_REVIEW');
-  if(k!=='seedRef'&&(!Number.isSafeInteger(v.expiresAt)||v.expiresAt<=old.expiresAt))fail('DEPENDENCY_EXPIRY');
+  // Reviewed publication is an optional, independently expiring capability.
+  // Rebind only its fence; neither expiry nor contents can be renewed here.
+  const fixedPublication=k==='publicationRef'&&!!prior.sourceReviewRef;
+  if(fixedPublication&&(!same(v,prior)||!Number.isSafeInteger(prior.expiresAt)))fail('PUBLICATION_REVIEW_DRIFT');
+  if(k!=='seedRef'&&!fixedPublication&&(!Number.isSafeInteger(v.expiresAt)||v.expiresAt<=old.expiresAt))fail('DEPENDENCY_EXPIRY');
+  if(k==='readinessRef'&&old.publicationRef){
+   const pub=read(old.publicationRef,'publication');
+   if(pub.sourceReviewRef){
+    const review=read(pub.sourceReviewRef,'publication-review');
+    _ownerCheckReviewedPublicationReadiness734_(prior,v,pub,review,cfg,env.now());
+   }
+  }
   if(k==='scheduleApprovalRef'&&(!same(v.plan,prior.plan)||v.backupEnabled!==prior.backupEnabled||v.approved!==true))fail('SCHEDULE_DRIFT');
   if(k==='backupPolicyRef'&&(v.folderId!==prior.folderId||v.store!==prior.store||v.retention!==prior.retention||
     !same(v.seed,prior.seed)||v.approved!==true))fail('BACKUP_DRIFT');
-  if(Number.isSafeInteger(v.expiresAt))expiry=Math.min(expiry,v.expiresAt);
+  if(!fixedPublication&&Number.isSafeInteger(v.expiresAt))expiry=Math.min(expiry,v.expiresAt);
   const fields={...v};
   if(Object.prototype.hasOwnProperty.call(prior,'fenceReceiptSha'))fields.fenceReceiptSha=fp.sha;
   plans[k]=plan(kind,fields);
