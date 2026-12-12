@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+const ctx=vm.createContext({});
+vm.runInContext(readFileSync(new URL('./confirmed-portfolio-runtime.gs.txt',import.meta.url),'utf8'),ctx);
+function suite(run,eq,throws){
+ let n=0;const check=(a,b,l)=>{eq(JSON.stringify(a),JSON.stringify(b),l);n++;};
+ const dates=Array.from({length:400},(_,i)=>new Date(Date.UTC(2025,0,1+i)).toISOString().slice(0,10));
+ const old=(ds,ms,c)=>ds.filter(d=>ms.some(e=>e.impactFrom<=d&&e.generation>(c.get(d)||0)));
+ const m=[{impactFrom:dates[20],generation:9},{impactFrom:dates[4],generation:5},{impactFrom:dates[4],generation:8},{impactFrom:dates[350],generation:4}];
+ const c=new Map([[dates[4],8],[dates[5],7],[dates[20],9],[dates[21],10]]);
+ check(run(dates,m,c),old(dates,m,c),'out-of-order generations and same-date changes');
+ check(run(dates,[],c),[],'no mutations');check(run([],m,c),[],'no existing dates');
+ check(run(dates,[{impactFrom:'2027-01-01',generation:2}],c),[],'future only');
+ check(run(dates,m,new Map(dates.map(d=>[d,20]))),[],'all covered');
+ check(run(dates,m,new Map()),old(dates,m,new Map()),'none covered');
+ let seed=734;const rand=max=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%max;};
+ for(let trial=0;trial<80;trial++){
+  const ds=dates.filter(()=>rand(3)!==0);
+  const ms=Array.from({length:rand(90)},()=>({impactFrom:dates[rand(dates.length)],generation:1+rand(180)}));
+  const done=new Map(ds.filter(()=>rand(2)===0).map(d=>[d,rand(200)]));
+  const before=JSON.stringify(ms);
+  check(run(ds,ms,done),old(ds,ms,done),'differential '+trial);
+  if(JSON.stringify(ms)!==before)throw Error('journal mutated');
+ }
+ for(const [ds,ms,p] of [[[dates[1],dates[0]],m,/DATE_ORDER/],[[dates[0],dates[0]],m,/DATE_ORDER/],[['2026-02-30'],m,/DATE_ORDER/],[dates,[{impactFrom:dates[0],generation:0}],/MUTATION/],[dates,[{impactFrom:'bad',generation:2}],/MUTATION/]]){
+  throws(()=>run(ds,ms,c),p);n++;
+ }
+ return n;
+}
+test('mutation impact sweep preserves the original predicate for existing snapshot dates',()=>assert.equal(suite(ctx._confirmedPendingMutationDates734_,(a,b,l)=>assert.equal(a,b,l),(fn,p)=>assert.throws(fn,p)),91));

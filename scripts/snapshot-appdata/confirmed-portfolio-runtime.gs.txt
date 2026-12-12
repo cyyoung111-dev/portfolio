@@ -1,3 +1,21 @@
+function _confirmedPendingMutationDates734_(dates,mutations,completed){
+ // Inputs are authenticated snapshot dates and the manifest-validated mutation
+ // journal. Preserve the exact old predicate using a chronological prefix maximum.
+ if(!Array.isArray(dates)||!Array.isArray(mutations)||!completed||typeof completed.get!=='function')throw Error('CONFIRMED_IMPACT_INPUT');
+ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ let prev=null;
+ for(const d of dates){if(!day(d)||(prev!==null&&d<=prev))throw Error('CONFIRMED_IMPACT_DATE_ORDER');prev=d;}
+ for(const e of mutations)if(!e||!day(e.impactFrom)||!Number.isSafeInteger(e.generation)||e.generation<1)throw Error('CONFIRMED_IMPACT_MUTATION');
+ if(!dates.length||!mutations.length)return [];
+ const ordered=mutations.slice().sort((a,b)=>a.impactFrom<b.impactFrom?-1:a.impactFrom>b.impactFrom?1:0);
+ let i=0,max=0;const pending=[];
+ for(const date of dates){
+  while(i<ordered.length&&ordered[i].impactFrom<=date){max=Math.max(max,ordered[i].generation);i++;}
+  if(max>(completed.get(date)||0))pending.push(date);
+ }
+ return pending;
+}
+
 // Independent server runtime candidate. Internal entrypoints only.
 // This composes the existing authority, confirmed-input writer and actual legacy
 // history calculator. It is NOT installed into the operating legacy runtime.
@@ -121,7 +139,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
      completed.set(date,Math.max(completed.get(date)||0,receipt.source.sourceGeneration));
     }
    }
-   const pending=dates.filter(date=>mutations.some(e=>e.impactFrom<=date&&e.generation>(completed.get(date)||0)));
+   const pending=_confirmedPendingMutationDates734_(dates,mutations,completed);
    return {checkpoint,source,mutationCount:mutations.length,pendingCount:pending.length,
     nextDate:pending[0]||null,scope:'EXISTING_SNAPSHOT_DATES_ONLY',allCalendarDatesVerified:false};
   });
