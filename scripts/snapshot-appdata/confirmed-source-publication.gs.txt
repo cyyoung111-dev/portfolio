@@ -157,3 +157,82 @@ function _publishConfirmedReviewedInputs_(authority,io){
     targetDates:first.targetDates,calculationRequired:result.outcome==='PERSISTED'};
  });
 }
+
+// Build the NEXT independent market-input candidate from immutable verified
+// provider extracts. This is preparation only: no HTTP, trigger, publication
+// or approval issuance. The trusted owner adapter must actually verify raw
+// provider bytes, market coverage and component as-of evidence before calling.
+function _prepareConfirmedMarketDelta734_(prior,request,io){
+ const fail=x=>{throw Error('CONFIRMED_MARKET_DELTA_'+x);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+  !isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ if(!io||typeof io.hash!=='function'||typeof io.readVerifiedExtract!=='function'||
+    typeof io.verifyCoverage!=='function'||typeof io.calculate!=='function')fail('PORT');
+ const before=_confirmedInputManifest_(prior,io.hash).source;
+ if(!request||!same(request.expectedSource,before)||!Array.isArray(request.extractRefs)||
+    !request.extractRefs.length||request.extractRefs.length>30||
+    !Array.isArray(request.targetDates)||!request.targetDates.length||request.targetDates.length>30||
+    !request.targetDates.every(day)||new Set(request.targetDates).size!==request.targetDates.length)fail('REQUEST');
+ const data={},evidence={};
+ for(const [name,v] of Object.entries(prior.inputs)){
+  const {data:rows,...proof}=v;
+  data[name]=JSON.parse(_confirmedInputCanonical_(rows));evidence[name]=proof;
+ }
+ const proofs=[],seenRefs=new Set();
+ const key=(kind,r)=>_confirmedInputCanonical_(kind==='closingPrices'?[r[0],r[1]]:[r[0],r[1],r[4],r[8]]);
+ for(const ref of request.extractRefs){
+  if(!ref||!hex(ref.sha)||seenRefs.has(ref.sha))fail('REFERENCE');
+  seenRefs.add(ref.sha);
+  const p=io.readVerifiedExtract(ref);
+  if(!p||p.confirmed!==true||p.sourceEvidenceVerified!==true||p.receiptSha!==ref.sha||
+     !['closingPrices','nav'].includes(p.kind)||!hex(p.rawSha)||!hex(p.rowsSha)||
+     typeof p.provider!=='string'||!p.provider||!day(p.sourceDate)||
+     !Array.isArray(p.rows)||!p.rows.length||io.hash(_confirmedInputCanonical_(p.rows))!==p.rowsSha)fail('EXTRACT');
+  const rows=data[p.kind],existing=new Map();
+  for(const r of rows){
+   const k=key(p.kind,r);
+   if(!existing.has(k))existing.set(k,[]);
+   existing.get(k).push(r);
+  }
+  const seen=new Set();
+  for(const row of p.rows){
+   if(!Array.isArray(row)||row.length!==(p.kind==='closingPrices'?6:9)||
+      !day(row[0])||!request.targetDates.includes(row[0])||typeof row[1]!=='string'||
+      !data.referenceData.codeRows.some(r=>r[0]===row[1]&&r[1]===row[2])||
+      typeof row[3]!=='number'||!Number.isFinite(row[3])||row[3]<=0||
+      (p.kind==='closingPrices'?(row[0]!==p.sourceDate||!['KRX','NH_CLOSE'].includes(row[5])):
+       (row[4]!==p.sourceDate||row[4]>row[0]||row[8]!==p.provider)))fail('ROW');
+   const k=key(p.kind,row);
+   if(seen.has(k))fail('DUPLICATE');seen.add(k);
+   const hits=existing.get(k)||[];
+   // Never replace an existing close or NAV automatically. Conflicts go
+   // through the explicit reviewed correction path.
+   if(hits.length&&(hits.length!==1||!same(hits[0],row)))fail('CONFLICT');
+   if(!hits.length){rows.push(row.slice());existing.set(k,[row]);}
+  }
+  proofs.push({kind:p.kind,receiptSha:p.receiptSha,rawSha:p.rawSha,rowsSha:p.rowsSha,provider:p.provider,sourceDate:p.sourceDate});
+ }
+ // Coverage verifier receives actual candidate bytes and exact dates. It
+ // supplies all six current component proofs; unchanged content does not
+ // imply that a provider has confirmed a new market date.
+ const reviewed=io.verifyCoverage({expectedSource:before,targetDates:request.targetDates.slice(),data,extracts:proofs});
+ if(!reviewed||reviewed.confirmed!==true||!hex(reviewed.coverageSha)||
+    !reviewed.evidence||!same(Object.keys(reviewed.evidence).sort(),Object.keys(evidence).sort()))fail('COVERAGE');
+ for(const name of Object.keys(evidence)){
+  const p=reviewed.evidence[name],old=evidence[name];
+  if(!p||p.asOf<old.asOf||p.origin!==old.origin||Object.keys(old.marketDates).some(k=>old.marketDates[k]&&
+     (!p.marketDates?.[k]||p.marketDates[k]<old.marketDates[k])))fail('EVIDENCE_REGRESSION');
+ }
+ const next=_prepareConfirmedSourcePublication_(data,reviewed.evidence,prior,io.hash);
+ const manifest=_confirmedInputManifest_(next.bundle,io.hash).manifest;
+ const impacts=request.targetDates.slice().sort().map(date=>{
+  const result=io.calculate({kind:'DAILY_CLOSE',date,calculationVersion:next.bundle.calculationVersion,manifest,inputs:data});
+  if(!result||result.confirmed!==true||!Array.isArray(result.rows)||!result.rows.length||!result.rows.every(r=>r[0]===date))fail('CALCULATION');
+  return {date,rowsSha:io.hash(_confirmedInputCanonical_(result.rows))};
+ });
+ return {outcome:same(next.source,before)?'UNCHANGED':'PREPARED_NOT_LINKED',expectedSource:before,nextSource:next.source,
+  data,evidence:reviewed.evidence,extracts:proofs,coverageSha:reviewed.coverageSha,impacts,
+  reviewSha:io.hash(_confirmedInputCanonical_({expectedSource:before,nextSource:next.source,extracts:proofs,coverageSha:reviewed.coverageSha,impacts}))};
+}

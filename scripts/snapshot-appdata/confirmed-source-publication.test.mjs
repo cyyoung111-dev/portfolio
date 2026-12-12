@@ -96,3 +96,21 @@ test('live-layout extra transaction and FX provenance columns survive capture an
  assert.notEqual(result.source.manifestSha,manifest(f.initial).source.manifestSha);
  assert.deepEqual(f.head().snapshot,initial.snapshot);
 });
+
+test('market delta prepares verified append-only candidate without publishing or changing FX or ledger',()=>{
+ const f=fixture(),prior=clone(f.initial),expectedSource=manifest(prior).source;
+ const rows=[[date,'NVDA','US stock',7,'','NH_CLOSE']],ref={sha:hash('verified-extract')};
+ const p={confirmed:true,sourceEvidenceVerified:true,receiptSha:ref.sha,kind:'closingPrices',rawSha:hash('raw'),rowsSha:hash(canonical(rows)),provider:'NH',sourceDate:date,rows};
+ const req={expectedSource,extractRefs:[ref],targetDates:[date]};
+ const io={hash,readVerifiedExtract:()=>p,calculate:ctx._makeConfirmedFinancialCalculator_(),
+  verifyCoverage({data}){return {confirmed:true,coverageSha:hash('coverage'),evidence:f.io.readVerifiedEvidence(data)};}};
+ const result=clone(ctx._prepareConfirmedMarketDelta734_(prior,req,io));
+ assert.equal(result.outcome,'PREPARED_NOT_LINKED');assert.equal(result.nextSource.sourceGeneration,2);
+ assert.deepEqual(result.data.fx,prior.inputs.fx.data);assert.deepEqual(result.data.ledger,prior.inputs.ledger.data);
+ assert.equal(result.data.closingPrices.length,prior.inputs.closingPrices.data.length+1);
+ assert.equal(result.impacts.length,1);assert.equal(f.count(),2);
+ assert.throws(()=>ctx._prepareConfirmedMarketDelta734_(prior,{...req,expectedSource:{...expectedSource,sourceGeneration:2}},io),/REQUEST/);
+ assert.throws(()=>ctx._prepareConfirmedMarketDelta734_(prior,req,{...io,verifyCoverage:()=>null}),/COVERAGE/);
+ p.rows=[[date,'005930','Domestic',999,'','KRX']];p.rowsSha=hash(canonical(p.rows));
+ assert.throws(()=>ctx._prepareConfirmedMarketDelta734_(prior,req,io),/CONFLICT/);assert.equal(f.count(),2);
+});

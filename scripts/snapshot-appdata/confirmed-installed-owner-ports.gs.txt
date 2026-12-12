@@ -81,7 +81,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   const p=record(c.publicationRef,'publication');
   if(p.ownerReviewed!==true||p.fenceReceiptSha!==c.fenceReceiptSha||
      !Number.isSafeInteger(p.expiresAt))fail('PUBLICATION_EVIDENCE');
-  if(p.expiresAt<=now())return {expired:true,receiptSha:c.publicationRef.sha};
+  if(p.expiresAt<=now())return {expired:true,receiptSha:c.publicationRef.sha,expectedSource:p.expectedSource};
   return readVerifiedPublication();
  }
  function readVerifiedPublication(){
@@ -151,19 +151,19 @@ function _makeConfirmedInstalledOwnerPorts_(env){
  }
  // Read the exact dates of a still-linked, reviewed publication only AFTER
  // its next input generation is committed. No new source approval or writes.
- function readPublishedImpact(source){
+ function readPublishedImpact(source,auditOnly=false){
   const c=control();
   if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive)fail('PUBLICATION_PAUSED');
   if(!c.publicationRef)return null;
   const pub=record(c.publicationRef,'publication');
   if(pub.ownerReviewed!==true||pub.sourceEvidenceVerified!==true||
      pub.fenceReceiptSha!==c.fenceReceiptSha||!Number.isSafeInteger(pub.expiresAt)||
-     pub.expiresAt<=now())return null;
+     (!auditOnly&&pub.expiresAt<=now()))return null;
   if(!source||!Number.isSafeInteger(source.sourceGeneration)||
      source.sourceGeneration!==pub.expectedSource?.sourceGeneration+1||!pub.sourceReviewRef)return null;
   const review=record(pub.sourceReviewRef,'publication-review');
   if(review.ownerReviewed!==true||review.sourceEvidenceVerified!==true||
-     !Number.isSafeInteger(review.expiresAt)||review.expiresAt<=now()||pub.expiresAt>review.expiresAt||
+     !Number.isSafeInteger(review.expiresAt)||(!auditOnly&&review.expiresAt<=now())||pub.expiresAt>review.expiresAt||
      !same(review.expectedSource,pub.expectedSource)||!same(review.data,pub.data)||
      !same(review.evidence,pub.evidence)||!Array.isArray(review.targets))fail('PUBLICATION_IMPACT');
   const dates=pub.targetDates;
@@ -174,7 +174,8 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   // A publication without per-date DEVICE approval remains outside this
   // automatic path. Never derive new dates from the trigger time.
   if(dates.some(d=>targets.filter(t=>t.date===d).length!==1))return null;
-  for(const d of dates)resolveTarget('DEVICE',d,source);
+  // Audit of already committed journal receipts does not grant write rights.
+  if(!auditOnly)for(const d of dates)resolveTarget('DEVICE',d,source);
   return {source,dates:dates.slice().sort(),publicationSha:c.publicationRef.sha};
  }
  function verifyNavMutation(request){

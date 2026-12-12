@@ -120,13 +120,17 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      const admit=source=>{
       if(typeof io.readLinkedPublication!=='function')return;
       const linked=io.readLinkedPublication();
-      if(!linked||linked.expired===true)return;
+      if(!linked)return;
       if(!linked.expectedSource||!Number.isSafeInteger(linked.expectedSource.sourceGeneration))fail('PUBLICATION_PENDING');
-      if(same(source,linked.expectedSource)||source.sourceGeneration<=linked.expectedSource.sourceGeneration)fail('PUBLICATION_PENDING');
+      if(same(source,linked.expectedSource)){
+       if(linked.expired===true)return; // expired and never published
+       fail('PUBLICATION_PENDING');
+      }
+      if(source.sourceGeneration<=linked.expectedSource.sourceGeneration)fail('PUBLICATION_PENDING');
       // After the linked generation is published, protect its exact impact
       // dates until committed receipts prove completion. Do not skip a gap.
       if(source.sourceGeneration===linked.expectedSource.sourceGeneration+1){
-       const plan=typeof io.readPublishedImpact==='function'?io.readPublishedImpact(source):null;
+       const plan=typeof io.readPublishedImpact==='function'?io.readPublishedImpact(source,true):null;
        if(!plan||typeof runtime.readObservationProgress!=='function')fail('PUBLICATION_PENDING');
        const progress=runtime.readObservationProgress(auth,plan);
        if(!same(progress.source,source)||progress.pendingCount!==0)fail('PUBLICATION_PENDING');

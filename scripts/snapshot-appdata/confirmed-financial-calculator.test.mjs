@@ -504,7 +504,9 @@ test('active publication protects exact approved source and impact dates from ne
  const laterReq={...req,checkpoint:f.read().result.checkpoint};
  assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');assert.equal(f.count(),3);
  const nextSource=f.read().result.currentInput;
- f.io.readPublishedImpact=()=>({source:nextSource,dates:[date]});
+ f.io.readLinkedPublication=()=>({expectedSource:source,expired:true});
+ assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');
+ f.io.readPublishedImpact=(s,audit)=>{assert.equal(audit,true);return {source:nextSource,dates:[date]};};
  assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');
  f.runtime.runForDevice({...f.auth,date,checkpoint:laterReq.checkpoint});
  const save={...laterReq,checkpoint:f.read().result.checkpoint};
