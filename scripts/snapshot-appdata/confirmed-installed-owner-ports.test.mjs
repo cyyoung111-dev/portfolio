@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const ctx=vm.createContext({});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link','confirmed-owner-staged-readiness'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link','confirmed-owner-staged-readiness','confirmed-owner-kmb-collector'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
 function fixture(){
  const cfg={epoch:'synthetic-adapter-1211',projectId:'fixture_project_123456789',cloudAppId:'fixture_cloud_app_123456789',packageSha:hash('pkg'),release:hash('pkg'),identity:'fixture_cloud_app_123456789',credentialSha:hash('fixture-credential'),legacyCredentialSha:hash('old'),maxObjectBytes:5000000,triggers:{}};
  const prefix='confirmed_install_'+cfg.epoch+'_',props=new Map([['confirmed_install_config_v1',JSON.stringify(cfg)]]),files=new Map();
@@ -278,4 +278,32 @@ test('STAGED readiness refuses unreviewed date, KMB mismatch, failed calculation
  assert.throws(()=>f.prepare(f.reviewed,f.collect,()=>({confirmed:false})),/CALCULATION/);
  f.setPending();assert.throws(()=>f.prepare(),/GENERATION/);
  const g=stagedReadinessFixture();g.setControl();assert.throws(()=>g.prepare(),/INPUT/);
+});
+
+function fxGapFixture734(){
+ const f=publicationLinkFixture(),data=Object.fromEntries(Object.entries(f.prior.bundle.inputs).map(([k,v])=>[k,v.data]));
+ const evidence=Object.fromEntries(Object.entries(f.prior.bundle.inputs).map(([k,{data,...v}])=>[k,v]));
+ data.fx=[['2026-12-04','USD',1400,'KMB','MAR_2026']];
+ evidence.fx={...evidence.fx,marketDates:{...evidence.fx.marketDates,FX:'2026-12-04'},contentSha:hash(ctx._confirmedInputCanonical_(data.fx))};
+ const prior=ctx._prepareConfirmedSourcePublication_(data,evidence,null,hash);
+ const fx={target:'2026-12-10',first:'2026-11-27',status:'REVIEW_PREVIOUS_GAP',firstUnverified:'2026-12-07',write:false,
+  rawSha:hash('fixture XLS'),responseBytes:6144,rows:[['일자','매매기준율'],['2026/12/04',1400],['2026/12/07',1401],['2026/12/08',1402],['2026/12/09',1403],['2026/12/10',1404]]};
+ const calculate=({date,inputs})=>{const rate=inputs.fx.filter(r=>r[0]<=date).at(-1)[2],v=rate*2;
+  return {confirmed:true,rows:[[date,'VT','fixture',2,1000,2000,rate,v,v-2000,0,'TEST','']]};};
+ const review=()=>ctx._ownerReviewCutoverFxGap734_(data,evidence,prior.bundle,fx,[],hash,calculate);
+ return {data,evidence,prior,fx,calculate,review};
+}
+test('four-day KMB gap is sequentially proven and actual valuation impacts are bound to unpublished next manifest',()=>{
+ const f=fxGapFixture734(),before=JSON.stringify(f.data),r=f.review();
+ assert.equal(r.review.added.length,4);assert.deepEqual(Array.from(r.review.impacts,x=>x.valueDelta),[2,4,6,8]);
+ assert.deepEqual(Array.from(r.review.impacts,x=>x.pnlDelta),[2,4,6,8]);
+ assert.equal(r.review.expectedSource.sourceGeneration,1);assert.equal(r.review.nextSource.sourceGeneration,2);
+ assert.equal(r.reviewSha,hash(ctx._confirmedInputCanonical_(r.review)));
+ assert.equal(JSON.stringify(f.data),before);assert.equal(r.data.fx.length,5);
+});
+test('cutover FX gap fails closed on missing day, overlap conflict, wrong boundary or calculator error',()=>{
+ let f=fxGapFixture734();f.fx.rows.splice(3,1);assert.throws(f.review,/DAY_2026-12-08/);
+ f=fxGapFixture734();f.fx.rows[1][1]=1399;assert.throws(f.review,/DAY_2026-12-07/);
+ f=fxGapFixture734();f.data.fx[0][0]='2026-12-03';assert.throws(f.review,/BOUNDARY/);
+ f=fxGapFixture734();assert.throws(()=>ctx._ownerReviewCutoverFxGap734_(f.data,f.evidence,f.prior.bundle,f.fx,[],hash,()=>({confirmed:false})),/CALCULATION/);
 });
