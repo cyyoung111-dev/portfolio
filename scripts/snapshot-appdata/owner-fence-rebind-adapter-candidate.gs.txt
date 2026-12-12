@@ -40,7 +40,8 @@ function _ownerRunFenceRebindCandidate734_(env,ports){
   const proof=read(refs.proof,'fence-rebind-evidence'),policy=read(refs.policy,'fence-rebind-policy');
   if(policy.approved!==true||!sha(policy.ownerPrincipalSha)||policy.ownerPrincipalSha!==proof.ownerPrincipalSha||
      ports.verifyOwnerAuthorization({refs,proof,policy,initial})!==true)return stop('OWNER_AUTHORITY_UNVERIFIED');
-  const candidate=_ownerClassifyFenceRecovery734_(initial.prior,initial.live,proof,policy,at);
+  const v2=ports.hasIndependentRevisionBaseline===true&&typeof ports.commitGuard==='function';
+ const candidate=_ownerClassifyFenceRecovery734_(initial.prior,initial.live,proof,policy,at,v2);
   if(candidate.action!=='REBIND_CANDIDATE')return stop(candidate.reason);
   // Final timestamps are genuine; never replace a newer observation timestamp
   // with the initial one to satisfy the earlier proof's timing predicate.
@@ -49,7 +50,7 @@ function _ownerRunFenceRebindCandidate734_(env,ports){
    if(!currentRefs()||!same(JSON.parse(env.get(key)||'null'),initial.expected)||
       now>=candidate.notAfter||!_ownerFenceObservationMatches734_(initial,s,now)||
       s.live.observedAt<proof.observedAt||
-      !_ownerFenceCandidateStillCurrent734_(candidate,initial.prior,initial.live,proof,policy,now))return false;
+      !_ownerFenceCandidateStillCurrent734_(candidate,initial.prior,initial.live,proof,policy,now,v2))return false;
    const bound=_ownerBindLockObservation1680_(env,s.lockObservation,now+300000);
    return bound.sourceFileIdSha===s.prior.fileSha&&bound.sourceVersion===s.live.version&&bound.observedAt===s.live.observedAt;
   }
@@ -61,12 +62,15 @@ function _ownerRunFenceRebindCandidate734_(env,ports){
   let pointerWrites=0;
   const guarded={...env,withUserLock:fn=>fn(),set(k,v){
    if(k!==key||pointerWrites!==0)throw Error('OWNER_REBIND_UNEXPECTED_WRITE');
-   const last=ports.readSnapshot(),now=env.now();
-   if(!fresh(last,now)||last.live.observedAt<final.live.observedAt||
-      ports.verifyOwnerAuthorization({refs,proof,policy,initial})!==true||
-      !currentRefs()||!same(JSON.parse(env.get(key)||'null'),initial.expected))throw Error('OWNER_REBIND_PRE_CAS_DRIFT');
-   pointerWrites++;
-   return env.set(k,v);
+   const commit=()=>{
+    const last=ports.readSnapshot(),now=env.now();
+    if(!fresh(last,now)||last.live.observedAt<final.live.observedAt||
+       ports.verifyOwnerAuthorization({refs,proof,policy,initial})!==true||
+       !currentRefs()||!same(JSON.parse(env.get(key)||'null'),initial.expected))throw Error('OWNER_REBIND_PRE_CAS_DRIFT');
+    pointerWrites++;
+    return env.set(k,v);
+   };
+   return v2?ports.commitGuard(commit):commit();
   }};
   const result=_ownerRefreshFromManagement1680_(guarded,final.expected,{...next,lockObservation:final.lockObservation,reviewedSourceDeltaSha:proof.sha});
   const observed=ports.inspectCommit();

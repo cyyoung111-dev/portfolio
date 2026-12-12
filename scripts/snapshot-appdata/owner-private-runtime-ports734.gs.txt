@@ -1,0 +1,114 @@
+
+/** Private owner maintenance only. No route, trigger, or approval is issued here. */
+function _makeOwnerFenceRebindRenewalPorts734_(p, io) {
+ const fail=k=>{throw Error('OWNER_RENEW_PORT734_'+k)};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const env=p.env,cfg=p.cfg,key='confirmed_install_'+cfg.epoch+'_';
+ const prop=s=>JSON.parse(env.get(key+s)||'null');
+ const authKey='recovery_authority_v2';
+ const sourceId=env.get(key+'legacy_source_file_id');
+ if(env.projectId()!==cfg.projectId||!sourceId||!p.renewalUid)fail('PROJECT_OR_CLOCK');
+ const refs=()=>({proof:prop('recovery_evidence'),policy:prop('recovery_approval')});
+ function read(ref,kind){
+  if(!ref||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||!hex(ref.sha)||ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')fail('REFERENCE');
+  const f=env.readAppData(ref);
+  if(!f||f.name!==ref.name||env.hash(f.text)!==ref.sha)fail('DIGEST');
+  const v=JSON.parse(f.text);
+  if(v.kind!==kind||['projectId','cloudAppId','packageSha','epoch'].some(k=>v[k]!==cfg[k]))fail('IDENTITY');
+  return v;
+ }
+ const pin=prop(authKey), initialRefs=refs();
+ const readPrincipal=()=>{const s=io.effectiveEmail();return typeof s==='string'&&s.trim()?env.hash(s.trim().toLowerCase()):null;};
+ function active(receipt, records){
+  const livePin=prop(authKey);
+  return !!receipt && same(livePin,receipt)&&receipt.scope==='EXACT_OWNER_REBIND_V2'&&
+   receipt.ownerApproved===true&&receipt.revoked!==true&&receipt.projectId===cfg.projectId&&receipt.epoch===cfg.epoch&&receipt.cloudAppId===cfg.cloudAppId&&
+   receipt.packageSha===cfg.packageSha&&receipt.controlSha===p.ref.sha&&
+   hex(receipt.principalSha)&&readPrincipal()===receipt.principalSha&&
+   hex(receipt.evidenceSha)&&hex(receipt.policySha)&&
+   records.proof?.sha===receipt.evidenceSha&&records.policy?.sha===receipt.policySha&&same(refs(),records)&&
+   Number.isSafeInteger(receipt.expiresAt)&&env.now()<receipt.expiresAt;
+ }
+ if(!active(pin,initialRefs))return {
+   readSnapshot:()=>null,readAuthorizationRefs:refs,verifyOwnerAuthorization:()=>false,
+   buildExistingRefreshInput:()=>null,inspectCommit:()=>null
+ };
+ const baseline=read(pin.baselineRef,'fence-rebind-baseline');
+ if(baseline.fileSha!==env.hash(sourceId)||baseline.controlSha!==p.ref.sha||
+    baseline.version!==p.fence.sourceVersion||baseline.observedAt!==p.fence.observedAt||
+    baseline.ownerPrincipalSha!==pin.principalSha||baseline.lockSince>baseline.observedAt)fail('BASELINE');
+ const sortInv=inv=>[...inv].sort((a,b)=>a.handler.localeCompare(b.handler)||String(a.uid).localeCompare(String(b.uid)));
+ const stableInventory=sortInv(p.inventory), name='ownerRefreshSingleWriterClock734';
+ function state(){
+  const inv=sortInv(io.inventory()),clocks=inv.filter(t=>t.handler===name);
+  const registry=prop('renew_uid_734');
+  if(!same(stableInventory,inv)||clocks.length!==1||clocks[0].uid!==p.renewalUid||clocks[0].eventType!=='CLOCK'||clocks[0].source||
+   !registry||registry.uid!==p.renewalUid||['projectId','cloudAppId','epoch'].some(k=>registry[k]!==cfg[k]))fail('CLOCK_DRIFT');
+  const plan=p.input.records.scheduleApprovalRef.plan;
+  const checked=_ownerCheckScheduleInventory1680_(cfg,inv.filter(t=>t.handler!==name),plan);
+  const a=io.readAuthority();
+  if(checked.installed!==8||checked.uidReadback!==true||!a||a.pending!==false||
+     !hex(a.source?.manifestSha)||!Number.isSafeInteger(a.source?.sourceGeneration)||
+     !a.head||!same(p.baselineAuthority,a))fail('AUTHORITY_DRIFT');
+  return {a, sourceSha:a.source.manifestSha,headSha:env.hash(_confirmedInputCanonical_(a.head)),
+    scheduleSha:env.hash(_confirmedInputCanonical_({inv,plan})),generation:a.source.sourceGeneration};
+ }
+ function readSnapshot(){
+  if(!active(pin,initialRefs)||!same(prop('control_ref'),p.ref))fail('AUTHORIZATION_OR_POINTER_DRIFT');
+  const observed=io.observe(sourceId);
+  if(!_ownerRevisionMatchesBaseline734_(baseline,observed)||observed.fileSha!==p.fence.sourceFileIdSha)fail('FINANCIAL_REVISION_DRIFT');
+  const {sourceSha,headSha,scheduleSha,generation}=state();
+  if(baseline.sourceSha!==sourceSha||baseline.headSha!==headSha||baseline.generation!==generation||
+     baseline.scheduleSha!==scheduleSha||baseline.exclusionSha!==p.control.exclusionRef.sha||
+     p.exclusion.exclusionScope!=='DESTINATION_AUTHORITY'||
+     !_confirmedLegacyExclusionValid_(p.exclusion,p.control.fenceReceiptSha))fail('BASELINE_AUTHORITY');
+  const prior={mode:p.control.mode,writesOpen:p.control.writesOpen,routeActive:p.control.routeActive,
+   expiresAt:p.control.expiresAt,fileSha:observed.fileSha,packageSha:cfg.packageSha,controlSha:p.ref.sha,
+   lockSince:baseline.lockSince,version:baseline.version,observedAt:baseline.observedAt,
+   currentRevision:baseline.currentRevision,previousRevision:baseline.previousRevision,
+   sourceSha,headSha,scheduleSha,generation,exclusionSha:p.control.exclusionRef.sha};
+  const live={...prior,version:observed.lockObservation.metadata.version,observedAt:observed.observedAt,
+   readOnly:true,exclusionScope:'DESTINATION_AUTHORITY',exclusionVerified:true,pending:false,scheduleCount:8,triggerVerified:true};
+  return {prior,expected:p.ref,live,lockObservation:observed.lockObservation};
+ }
+ return {readSnapshot,readAuthorizationRefs:()=>initialRefs,
+  verifyOwnerAuthorization({refs,proof,policy}){
+   return active(pin,refs)&&proof.ownerPrincipalSha===pin.principalSha&&policy.ownerPrincipalSha===pin.principalSha&&
+    proof.baselineSha===pin.baselineRef.sha&&policy.baselineSha===pin.baselineRef.sha;
+  },
+  hasIndependentRevisionBaseline:true,
+  buildExistingRefreshInput(){
+   const policy=read(initialRefs.policy,'fence-rebind-policy');
+   const expiresAt=Math.min(p.input.expiresAt,policy.expiresAt,pin.expiresAt);
+   const records={...p.input.records};
+   for(const k of ['scheduleApprovalRef','backupPolicyRef','readinessRef'])records[k]={...records[k],expiresAt};
+   return {...p.input,records,exclusion:{...p.input.exclusion,expiresAt},expiresAt};
+  },
+  commitGuard:io.commitGuard,
+  inspectCommit(){
+   const ref=prop('control_ref'),control=read(ref,'control'),{sourceSha,headSha,scheduleSha,generation}=state();
+   return {controlSha:ref.sha,expiresAt:control.expiresAt,sourceSha,headSha,scheduleSha,generation};
+  }};
+}
+function _ownerFenceRebindRenewalPorts734_(p){
+ const port=_confirmedInputGasPort_(p.cfg);
+ let guarded=false;
+ return _makeOwnerFenceRebindRenewalPorts734_(p,{
+  effectiveEmail:()=>Session.getEffectiveUser().getEmail(),
+  inventory:_snapshotGasOwnerTriggerInventory_,
+  observe:_ownerReadLegacyContentRevisionGas734_,
+  readAuthority:()=>guarded
+   ?_makeConfirmedInputAuthority_({...port,lock:fn=>fn()},p.cfg).inspect()
+   :p.readAuthority(),
+  commitGuard(fn){
+   // At CAS, exclude an input/head write under its existing ScriptLock.
+   // Do not wait while holding UserLock if another writer has the ScriptLock.
+   const l=LockService.getScriptLock();
+   if(!l.tryLock(0))throw Error('OWNER_RENEW_PORT734_AUTHORITY_BUSY');
+   guarded=true;
+   try{return fn();}finally{guarded=false;l.releaseLock();}
+  }
+ });
+}
+
