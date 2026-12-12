@@ -51,6 +51,43 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    return result.attribution;
   }catch(_){return null;} // Stored snapshot remains available if decomposition cannot be proven.
  }
+ function readAttributionHistory(req){
+  if(!Number.isSafeInteger(req.offset)||req.offset<0||
+     !Number.isSafeInteger(req.limit)||req.limit<1||req.limit>30||
+     !Array.isArray(req.checkpoint)||req.checkpoint.length!==5)fail('ATTRIBUTION_REQUEST');
+  const cap=writer.capture({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  if(!same(req.checkpoint,checkpoint))fail('ATTRIBUTION_STALE');
+  const groups=new Map();
+  for(const r of cap.head.rows){
+   if(!groups.has(r[0]))groups.set(r[0],[]);
+   groups.get(r[0]).push(r);
+  }
+  const all=Array.from(groups.keys()).sort().reverse();
+  if(req.offset>all.length)fail('ATTRIBUTION_REQUEST');
+  const dates=all.slice(req.offset,req.offset+req.limit),data={};
+  for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
+  let byDate=new Map();
+  if(dates.length){
+   try{
+    const result=_makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date:dates[0],
+     calculationVersion:cap.bundle.calculationVersion,manifest:cap.manifest,inputs:data,
+     includeAttribution:true,attributionDates:dates});
+    byDate=new Map(result.history.map(x=>[x.date,x.result]));
+   }catch(_){}
+  }
+  const sorted=rows=>rows.slice().sort((a,b)=>a[1].localeCompare(b[1]));
+  const history=dates.map(date=>{
+   const stored=groups.get(date),totalPnl=stored.reduce((s,r)=>s+r[8],0);
+   const r=byDate.get(date),a=r?.attribution;
+   if(r?.confirmed!==true||!a||!same(sorted(r.rows),sorted(stored)))
+    return {date,totalPnl,pricePnl:null,fxPnl:null,status:'STORED_ROWS_NOT_REPRODUCED'};
+   if(a.complete!==true||!Number.isSafeInteger(a.pricePnl)||!Number.isSafeInteger(a.fxPnl)||a.pricePnl+a.fxPnl!==totalPnl)
+    return {date,totalPnl,pricePnl:null,fxPnl:null,status:'ACQUISITION_BASIS_UNVERIFIED'};
+   return {date,totalPnl,pricePnl:a.pricePnl,fxPnl:a.fxPnl,status:'REPRODUCED_CURRENT_INPUT'};
+  });
+  return {scope:'REPRODUCED_STORED_DATES_ONLY',checkpoint,total:all.length,offset:req.offset,
+   nextOffset:req.offset+history.length<all.length?req.offset+history.length:null,history};
+ }
  function readSourcePage(req){
   if(!['ledger','nav'].includes(req.kind)||!Number.isSafeInteger(req.offset)||req.offset<0||
      !Number.isSafeInteger(req.limit)||req.limit<1||req.limit>100||
@@ -136,6 +173,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   inspectRollback:(seed,expectedCurrent)=>authority.inspectRollback(seed,expectedCurrent),
   readForDevice:read,
   readDashboardAttribution,
+  readAttributionHistory,
   readSourcePage,
   readMutationImpact,
   readObservationProgress,

@@ -41,6 +41,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
   if(!req||!((['read','readActivationHealth','readDashboard','readDividendHistory'].includes(req.action)&&keys(req,'action,credential,epoch'))||
     (req.action==='recalculateDate'&&keys(req,'action,checkpoint,credential,date,epoch'))||
     (req.action==='readSourcePage'&&keys(req,'action,checkpoint,credential,epoch,kind,limit,offset'))||
+    (req.action==='readAttributionHistory'&&keys(req,'action,checkpoint,credential,epoch,limit,offset'))||
     (req.action==='mutateSource'&&keys(req,'action,checkpoint,credential,date,epoch,eventId,expectedRowSha,kind,row'))))fail('BAD_REQUEST');
   if(typeof req.credential!=='string'||req.epoch!==cfg.epoch)fail('BAD_REQUEST');
   if(['recalculateDate','mutateSource'].includes(req.action)&&(!day(req.date)||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5))
@@ -62,7 +63,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      if(!e||typeof e.postData?.contents!=='string'||e.postData.contents.length>3800)fail('BAD_REQUEST');
      const raw=JSON.parse(e.postData.contents);
      const shapes={readDashboard:'action',readActivationHealth:'action',readDividendHistory:'action',
-      readSourcePage:'action,checkpoint,kind,limit,offset',
+      readSourcePage:'action,checkpoint,kind,limit,offset',readAttributionHistory:'action,checkpoint,limit,offset',
       mutateSource:'action,checkpoint,date,eventId,expectedRowSha,kind,row'};
      if(!raw||!Object.prototype.hasOwnProperty.call(shapes,raw.action)||!keys(raw,shapes[raw.action]))fail('BAD_REQUEST');
      req=parse({postData:{type:'application/json',contents:JSON.stringify({...raw,epoch:cfg.epoch,credential:io.readOwnerCredential()})}});
@@ -87,6 +88,10 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     if(req.action==='readSourcePage'){
      if(typeof runtime.readSourcePage!=='function')fail('SOURCE_PAGE_UNBOUND');
      return {ok:true,result:runtime.readSourcePage(req)};
+    }
+    if(req.action==='readAttributionHistory'){
+     if(typeof runtime.readAttributionHistory!=='function')fail('SOURCE_PAGE_UNBOUND');
+     return {ok:true,result:runtime.readAttributionHistory(req)};
     }
     const view=runtime.readForDevice(auth);
     if(req.action==='readDividendHistory'){
@@ -125,7 +130,8 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     'CONFIRMED_JOB_STALE_CAPTURE','INDEPENDENT_WRITER_AUTH_DENIED','INDEPENDENT_WRITER_EPOCH_MISMATCH',
     'CONFIRMED_MUTATION_STALE_CHECKPOINT','CONFIRMED_MUTATION_EVENT_REUSED','CONFIRMED_MUTATION_ROW_CHANGED',
     'CONFIRMED_MUTATION_REQUEST','CONFIRMED_MUTATION_NAV_EVIDENCE','CONFIRMED_MUTATION_REFERENCE',
-    'CONFIRMED_RUNTIME_SOURCE_PAGE_REQUEST','CONFIRMED_RUNTIME_SOURCE_PAGE_STALE'];
+    'CONFIRMED_RUNTIME_SOURCE_PAGE_REQUEST','CONFIRMED_RUNTIME_SOURCE_PAGE_STALE',
+    'CONFIRMED_RUNTIME_ATTRIBUTION_REQUEST','CONFIRMED_RUNTIME_ATTRIBUTION_STALE'];
    return {ok:false,error:e instanceof SyntaxError?'CONFIRMED_ENTRY_BAD_REQUEST':
     codes.includes(e?.message)?e.message:'CONFIRMED_ENTRY_UNVERIFIED'};
   }

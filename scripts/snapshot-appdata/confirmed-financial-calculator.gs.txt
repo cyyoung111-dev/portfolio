@@ -492,7 +492,15 @@ function _historySourceRows(index, date) {
  return function calculateDay(args){
   if(!args||args.calculationVersion!=='gas-history-source-954fd4ae-r2'||!day(args.date)||
      !args.manifest||!args.manifest.components||!args.inputs)fail('VERSION_OR_DATE');
-  const date=args.date,inputs=args.inputs;
+  const inputs=args.inputs;
+  // Explicit internal read-only batch. Single-day persisted calculation API
+  // stays unchanged. Dates are existing snapshot dates, not inferred dates.
+  const batch=args.attributionDates!==undefined;
+  const dates=batch?args.attributionDates:[args.date];
+  if(!Array.isArray(dates)||!dates.length||dates.length>30||!dates.every(day)||
+     new Set(dates).size!==dates.length||dates.some(d=>d>args.date)||
+     (batch&&args.includeAttribution!==true))fail('ATTRIBUTION_DATES');
+  const date=args.date;
   for(const name of Object.keys(schemas)){
    const m=args.manifest.components[name];
    if(!m||m.schema!==schemas[name]||m.confirmed!==true||!day(m.asOf)||m.asOf<date)
@@ -557,7 +565,8 @@ function _historySourceRows(index, date) {
     getRange(row,col,n,w){return {getValues:()=>Array.from({length:n},(_,i)=>
      Array.from({length:w},(_,j)=>v[row-1+i]?.[col-1+j]??''))};}};
   }};
-  const index=_buildSnapshotRangeIndexes({ss,valuesByName:values,metrics:{}},[date],{historyOnly:true});
+  const index=_buildSnapshotRangeIndexes({ss,valuesByName:values,metrics:{}},dates,{historyOnly:true});
+  function calculateIndexedDate(date){
   const result=_historySourceRows(index,date);
   // Never infer a confirmed-empty deletion from an empty result; separate
   // lifecycle evidence is required to authorize an empty financial snapshot.
@@ -614,5 +623,11 @@ function _historySourceRows(index, date) {
     excludesUnderlyingFundFx:true};
   }
   return output;
+  }
+  if(!batch)return calculateIndexedDate(date);
+  return {history:dates.map(d=>{
+   try{return {date:d,result:calculateIndexedDate(d)};}
+   catch(_){return {date:d,result:null};}
+  })};
  };
 }

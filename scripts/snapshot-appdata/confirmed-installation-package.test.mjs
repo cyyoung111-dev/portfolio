@@ -152,6 +152,8 @@ test('dashboard uses same authenticated RPC and presents unknown dividend/FX exp
  assert.match(client,/action:'readDashboard',\.\.\.auth/);
  assert.match(html,/원천 미연결/);
  assert.match(client,/lastCommitInputMatchesCurrent/);
+ assert.match(client,/action:'readAttributionHistory'/);
+ assert.match(client,/미확인 구간 연결하지 않음/);
  assert.doesNotMatch(client,/localStorage|sessionStorage|fetch\s*\(/);
 });
 

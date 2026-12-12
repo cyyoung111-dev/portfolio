@@ -472,3 +472,25 @@ test('dashboard FX attribution is read-only and rejects stale snapshot or mismat
  assert.equal(f.runtime.readDashboardAttribution(f.auth,view),null);
  assert.equal(f.runtime.readDashboardAttribution(f.auth,clone(f.runtime.readForDevice(f.auth))),null);
 });
+
+test('bounded historical attribution uses the same indexed calculation and does not fill unknown days',()=>{
+ const f=fixture();f.includeAttribution=true;f.attributionDates=[date,prev];
+ const batch=clone(calculate(f)).history;
+ assert.equal(batch.length,2);assert.deepEqual(batch[0].result.rows,run({...f,attributionDates:undefined}));
+ assert.equal(batch[0].result.attribution.complete,false);
+ assert.equal(batch[1].result,null); // previous domestic closing price is absent
+ assert.throws(()=>calculate({...f,attributionDates:[date,date]}),/ATTRIBUTION_DATES/);
+ assert.throws(()=>calculate({...f,attributionDates:[later]}),/ATTRIBUTION_DATES/);
+});
+test('historical attribution paginates captured stored dates, refuses stale and never changes state',()=>{
+ const f=runtimeFixture(),r=f.runtime,view=clone(r.readForDevice(f.auth)),count=f.count();
+ const req={...f.auth,checkpoint:view.checkpoint,offset:0,limit:30};
+ const page=clone(r.readAttributionHistory(req));
+ assert.equal(page.total,1);assert.equal(page.nextOffset,null);assert.equal(page.history[0].status,'ACQUISITION_BASIS_UNVERIFIED');
+ assert.equal(page.history[0].fxPnl,null);assert.equal(f.count(),count);
+ assert.equal(clone(r.readAttributionHistory({...req,offset:1})).history.length,0);
+ assert.throws(()=>r.readAttributionHistory({...req,limit:31}),/ATTRIBUTION_REQUEST/);
+ f.reviseFx();assert.throws(()=>r.readAttributionHistory(req),/ATTRIBUTION_STALE/);
+ const newView=clone(r.readForDevice(f.auth));
+ assert.equal(clone(r.readAttributionHistory({...req,checkpoint:newView.checkpoint})).history[0].status,'STORED_ROWS_NOT_REPRODUCED');
+});
