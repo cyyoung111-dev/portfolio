@@ -10,7 +10,23 @@ function _confirmedInstalledPorts_(){
 }
 function _confirmedInstalledEntry_(){
  const p=_confirmedInstalledPorts_();
- return _makeConfirmedOperatingEntry_(_openConfirmedPortfolioGasRuntime_(p.cfg),p.cfg,p.operatingIo);
+ const io={...p.operatingIo};
+ if(p.ownerIo&&typeof p.ownerIo.readLinkedPublication==='function'){
+  // handleTrigger calls this only after authenticating the owner clock,
+  // within the SAME UserLock lease as the operating entry.
+  io.publishLinkedInputs=()=>{
+   const receipt=p.ownerIo.readLinkedPublication();
+   if(!receipt)return {outcome:'NO_LINKED_PUBLICATION'};
+   if(receipt.expired===true)return {outcome:'EXPIRED_PUBLICATION'};
+   const authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(p.cfg),p.cfg);
+   const current=authority.inspect();
+   if(current.pending!==false)throw Error('CONFIRMED_PUBLICATION_PENDING');
+   if(_confirmedInputCanonical_(receipt.expectedSource)!==_confirmedInputCanonical_(current.source))
+    return {outcome:'STALE_OR_PREVIOUSLY_APPLIED_PUBLICATION'};
+   return _publishConfirmedReviewedInputs_(authority,{...p.ownerIo,withVerifiedReadFence:fn=>fn()});
+  };
+ }
+ return _makeConfirmedOperatingEntry_(_openConfirmedPortfolioGasRuntime_(p.cfg),p.cfg,io);
 }
 function _confirmedInstalledJson_(v){
  return ContentService.createTextOutput(JSON.stringify(v)).setMimeType(ContentService.MimeType.JSON);
