@@ -150,7 +150,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     // No pending mutation date does not mean all calendar dates or other
     // queued source changes are complete. Keep the existing resolver path.
    }
-   let observation=null;
+   let observation=null,publishedImpact=null;
    if(role==='CALCULATE_IMPACT_DATE'&&requested===null&&typeof io.nextObservation==='function'&&
       typeof io.completeObservation==='function'&&typeof runtime.readObservationProgress==='function'){
     observation=io.nextObservation(view.currentInput);
@@ -164,10 +164,29 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      requested=progress.nextDate;
     }
    }
-   const proof=ready(binding,requested,view);
+   // Existing registered hourly clock drains the exact reviewed publication
+   // dates one by one; journal receipts prevent duplicate recalculation.
+   // Do not displace pending transaction or observation impact work.
+   if(role==='CALCULATE_IMPACT_DATE'&&requested===null&&!observation&&
+      typeof io.readPublishedImpact==='function'&&typeof runtime.readObservationProgress==='function'){
+    publishedImpact=io.readPublishedImpact(view.currentInput);
+    if(publishedImpact){
+     const progress=runtime.readObservationProgress(auth,publishedImpact);
+     if(!same(progress.checkpoint,view.checkpoint)||!same(progress.source,view.currentInput))fail('SOURCE_NOT_READY');
+     if(progress.pendingCount===0)return {role,calculationExecuted:false,
+      publicationImpact:{publicationSha:publishedImpact.publicationSha,completed:true,verifiedCount:progress.verifiedCount}};
+     requested=progress.nextDate;
+    }
+   }
+   const proof=ready(publishedImpact?'DEVICE':binding,requested,view);
    checkedControl(true);
    const result=runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,
      checkpoint:view.checkpoint,expectedSource:proof.source});
+   if(publishedImpact){
+    const progress=runtime.readObservationProgress(auth,publishedImpact);
+    return {...result,publicationImpact:{publicationSha:publishedImpact.publicationSha,
+      completed:progress.pendingCount===0,verifiedCount:progress.verifiedCount,pendingCount:progress.pendingCount}};
+   }
    if(!observation)return publication===null?result:{...result,publication};
    const progress=runtime.readObservationProgress(auth,observation);
    checkedControl(true);
