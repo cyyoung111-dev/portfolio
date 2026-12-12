@@ -93,3 +93,29 @@ test('prepared view does not dispatch operating runtime',()=>{
  assert.equal(JSON.parse(f.ctx.doGet({queryString:'view=prepared&extra=1',parameters:{view:['prepared'],extra:['1']}})).error,'POST_REQUIRED');
  assert.equal(f.ctx.confirmedPreparedPreview('{}').ok,false);assert.equal(f.opened(),0);
 });
+
+test('dashboard sums only stored snapshot rows by date; missing dividend/FX attribution never become zero',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-operating-entry.gs.txt',import.meta.url),'utf8'),ctx);
+ const row=(d,c,cost,value)=>[d,c,c,1,cost,cost,value,value,value-cost,0,'KRX',''];
+ const rows=[row('2026-12-10','A',100,130),row('2026-12-09','A',100,110),row('2026-12-10','B',100,80)];
+ const v={checkpoint:['e',1,'s',2,'m'],lastCommitInputMatchesCurrent:false,rows};
+ const d=ctx._confirmedDashboardView_(v);
+ assert.equal(d.latest.date,'2026-12-10');assert.equal(d.latest.cost,200);assert.equal(d.latest.value,210);
+ assert.equal(d.latest.pnl,10);assert.equal(d.positions.length,2);assert.equal(d.history.length,2);
+ assert.equal(d.history[0].pnl,10);assert.equal(d.dividendAvailable,false);assert.equal(d.fxAttributionAvailable,false);
+ assert.equal(d.lastCommitInputMatchesCurrent,false);assert.equal(d.scope,'STORED_SNAPSHOT_ONLY');
+ assert.throws(()=>ctx._confirmedDashboardView_({...v,rows:[...rows,rows[0]]}),/DASHBOARD_INVALID/);
+ const broken=rows[0].slice();broken[8]=999;
+ assert.throws(()=>ctx._confirmedDashboardView_({...v,rows:[broken]}),/DASHBOARD_INVALID/);
+ assert.equal(ctx._confirmedDashboardView_({...v,rows:[]}).latest,null);
+});
+test('dashboard uses same authenticated RPC and presents unknown dividend/FX explicitly',()=>{
+ const f=fixture(),html=f.ctx._confirmedDeviceHtml_();
+ const client=html.split('<script>')[1].split('</script>')[0];
+ new vm.Script(client);
+ assert.match(client,/action:'readDashboard',\.\.\.auth/);
+ assert.match(html,/원천 미연결/);
+ assert.match(client,/lastCommitInputMatchesCurrent/);
+ assert.doesNotMatch(client,/localStorage|sessionStorage|fetch\s*\(/);
+});
