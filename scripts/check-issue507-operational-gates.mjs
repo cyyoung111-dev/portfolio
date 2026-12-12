@@ -137,15 +137,16 @@ assert.ok(protectedWorkflowNames.includes('probe-standalone-performance-gas-2026
   'isolated GAS live probe must require protected Environment');
 const weeklyTelemetry=YAML.parse(fs.readFileSync(new URL(
   'probe-standalone-performance-gas-20261103.yml',dir),'utf8'));
-assert.deepEqual(weeklyTelemetry.on.schedule,[{cron:'5 0 * * 1'}],
-  'optional seven-day performance readback must not run every day');
+assert.deepEqual(Object.keys(weeklyTelemetry.on).sort(), ['pull_request','push','workflow_dispatch'],
+  'standalone performance probe must not have an automatic live schedule');
 assert.ok(Object.hasOwn(weeklyTelemetry.on,'workflow_dispatch'),
   'performance readback must retain direct manual access');
 assert.ok(Object.hasOwn(weeklyTelemetry.on,'pull_request'),
   'performance self-test must retain pull-request CI');
 assert.equal(weeklyTelemetry.jobs['live-readonly'].environment,productionEnvironment);
-assert.equal(weeklyTelemetry.jobs['live-readonly'].if.includes("github.event_name != 'pull_request'"),true,
-  'pull requests cannot read production performance credentials');
+assert.equal(weeklyTelemetry.jobs['live-readonly'].if,
+  "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'cyyoung111-dev/portfolio'",
+  'only a manual run on canonical main may use the protected environment');
 assert.ok(protectedWorkflowNames.includes('provision-standalone-performance-gas-20261103.yml'),
   'independent GAS provisioning must run only in protected production Environment');
 assert.ok(protectedWorkflowNames.includes('gas-deployment-usage-metrics-readonly.yml'),

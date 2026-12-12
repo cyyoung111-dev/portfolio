@@ -9,11 +9,7 @@ on:
     paths:
       - '.github/workflows/probe-standalone-performance-gas-20261103.yml'
   workflow_dispatch:
-  # Read-only seven-day performance sample is advisory, never a financial
-  # job dependency. Weekly cadence avoids seven near-identical probes/week;
-  # explicit manual diagnostics and PR contract checks remain available.
-  schedule:
-    - cron: '5 0 * * 1' # 09:05 KST Monday, best-effort only
+  # Live telemetry is manual-only. PR/main push retain the offline contract.
 
 permissions:
   contents: read
@@ -29,7 +25,7 @@ jobs:
         run: node scripts/probe-standalone-performance-gas.mjs --self-test
   live-readonly:
     needs: contract
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'cyyoung111-dev/portfolio'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'cyyoung111-dev/portfolio'
     runs-on: ubuntu-latest
     environment: portfolio-production-gas
     timeout-minutes: 3
@@ -38,7 +34,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - name: Weekly private-token readback; logs only anonymous 7-day device/step aggregates
+      - name: Manual private-token readback; logs only anonymous 7-day device/step aggregates
         env:
           GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
         run: node scripts/probe-standalone-performance-gas.mjs
