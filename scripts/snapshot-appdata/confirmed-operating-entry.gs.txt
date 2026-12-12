@@ -14,11 +14,16 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     ['readForDevice','runForDevice','runForHandler'].some(k=>typeof runtime[k]!=='function')||
     ['withExecutionLease','readControl','resolveTarget','readOwnerCredential','listOwnerTriggers','now','hash','runNonce','handleObservation'].some(k=>typeof io[k]!=='function'))
    fail('CONFIG');
+ function excluded(c){
+  return c.legacyWriteDisabled===true&&(c.exclusionScope==='DESTINATION_AUTHORITY'?
+   c.activeDestinationLegacyWriters===0:
+   (c.exclusionScope===undefined||c.exclusionScope==='ALL_LEGACY_WRITERS')&&c.activeLegacyWriters===0);
+ }
  function checkedControl(write){
   const c=io.readControl();
   if(!c||c.mode!=='CONFIRMED'||c.epoch!==cfg.epoch||c.release!==cfg.release)
    fail('ROUTE_UNAVAILABLE');
-  if(write&&(c.writesOpen!==true||c.legacyWriteDisabled!==true||c.activeLegacyWriters!==0))
+  if(write&&(c.writesOpen!==true||!excluded(c)))
    fail('SAVES_PAUSED');
  }
  function ready(route,requested,view){
@@ -33,23 +38,49 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      !e.postData||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(e.postData.type||'')||
      typeof e.postData.contents!=='string'||e.postData.contents.length>4096)fail('BAD_REQUEST');
   const req=JSON.parse(e.postData.contents);
-  if(!req||!((req.action==='read'&&keys(req,'action,credential,epoch'))||
-    (req.action==='recalculateDate'&&keys(req,'action,checkpoint,credential,date,epoch'))))fail('BAD_REQUEST');
+  if(!req||!((['read','readActivationHealth'].includes(req.action)&&keys(req,'action,credential,epoch'))||
+    (req.action==='recalculateDate'&&keys(req,'action,checkpoint,credential,date,epoch'))||
+    (req.action==='readSourcePage'&&keys(req,'action,checkpoint,credential,epoch,kind,limit,offset'))||
+    (req.action==='mutateSource'&&keys(req,'action,checkpoint,credential,date,epoch,eventId,expectedRowSha,kind,row'))))fail('BAD_REQUEST');
   if(typeof req.credential!=='string'||req.epoch!==cfg.epoch)fail('BAD_REQUEST');
-  if(req.action==='recalculateDate'&&(!day(req.date)||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5))
+  if(['recalculateDate','mutateSource'].includes(req.action)&&(!day(req.date)||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5))
    fail('BAD_REQUEST');
   return req;
  }
  function handleHttp(e){
   try{
-   const req=parse(e),write=req.action==='recalculateDate';
+   const req=parse(e),write=['recalculateDate','mutateSource'].includes(req.action);
    return io.withExecutionLease(()=>{
-    checkedControl(write);
     const auth={epoch:cfg.epoch,credential:req.credential};
+    // Staged device probes prove transport/authentication without disclosing any
+    // financial rows or opening the normal reads/writes before final activation.
+    if(req.action==='readActivationHealth'){
+     const c=io.readControl();
+     if(!c||c.epoch!==cfg.epoch||c.release!==cfg.release||
+        !['STAGED','CONFIRMED'].includes(c.mode)||!excluded(c)||
+        (c.mode==='STAGED'&&c.writesOpen!==false))fail('ROUTE_UNAVAILABLE');
+     const v=runtime.readForDevice(auth);
+     if(!v||v.lastCommitInputMatchesCurrent!==true||!v.currentInput||
+        !hex(v.currentInput.manifestSha)||!Number.isSafeInteger(v.currentInput.sourceGeneration))fail('SOURCE_NOT_READY');
+     return {ok:true,result:{mode:c.mode,sourceGeneration:v.currentInput.sourceGeneration,writesOpen:c.writesOpen===true}};
+    }
+    checkedControl(write);
     // The runtime authenticates the independent credential; no access_token
     // fallback, client-supplied rows, source publication or arbitrary action.
+    if(req.action==='readSourcePage'){
+     if(typeof runtime.readSourcePage!=='function')fail('SOURCE_PAGE_UNBOUND');
+     return {ok:true,result:runtime.readSourcePage(req)};
+    }
     const view=runtime.readForDevice(auth);
     if(!write)return {ok:true,result:view};
+    if(req.action==='mutateSource'){
+     if(typeof runtime.mutateForDevice!=='function')fail('MUTATION_UNBOUND');
+     // Historical retry is checked by the durable input journal.
+     // New mutation requires current checkpoint, strict calculator validation
+     // and, for NAV, an exact independently verified source receipt.
+     checkedControl(true);
+     return {ok:true,result:runtime.mutateForDevice(req,io.verifyNavMutation)};
+    }
     const proof=ready('DEVICE',req.date,view);
     checkedControl(true);
     const result=runtime.runForDevice({...auth,date:proof.date,checkpoint:req.checkpoint,expectedSource:proof.source});
@@ -58,7 +89,10 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
   }catch(e){
    const codes=['CONFIRMED_ENTRY_BAD_REQUEST','CONFIRMED_ENTRY_ROUTE_UNAVAILABLE','CONFIRMED_ENTRY_SAVES_PAUSED',
     'CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_JOB_SOURCE_NOT_READY','CONFIRMED_JOB_STALE_CHECKPOINT',
-    'CONFIRMED_JOB_STALE_CAPTURE','INDEPENDENT_WRITER_AUTH_DENIED','INDEPENDENT_WRITER_EPOCH_MISMATCH'];
+    'CONFIRMED_JOB_STALE_CAPTURE','INDEPENDENT_WRITER_AUTH_DENIED','INDEPENDENT_WRITER_EPOCH_MISMATCH',
+    'CONFIRMED_MUTATION_STALE_CHECKPOINT','CONFIRMED_MUTATION_EVENT_REUSED','CONFIRMED_MUTATION_ROW_CHANGED',
+    'CONFIRMED_MUTATION_REQUEST','CONFIRMED_MUTATION_NAV_EVIDENCE','CONFIRMED_MUTATION_REFERENCE',
+    'CONFIRMED_RUNTIME_SOURCE_PAGE_REQUEST','CONFIRMED_RUNTIME_SOURCE_PAGE_STALE'];
    return {ok:false,error:e instanceof SyntaxError?'CONFIRMED_ENTRY_BAD_REQUEST':
     codes.includes(e?.message)?e.message:'CONFIRMED_ENTRY_UNVERIFIED'};
   }
@@ -78,14 +112,50 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     const result=io.handleObservation(binding,role,event);
     return {role,calculationExecuted:false,result};
    }
+   // Only registered regular calculation clocks may consume a reviewed
+   // publication. This does not contact a provider or invent a target date.
+   let publication=null;
+   if(binding.triggerKind==='CLOCK'&&['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845',
+     'runPortfolioCloseBackfill2210'].includes(handler)&&typeof io.publishLinkedInputs==='function'){
+    publication=io.publishLinkedInputs();
+    checkedControl(true);
+   }
    const auth={epoch:cfg.epoch,credential:io.readOwnerCredential()};
    const view=runtime.readForDevice(auth);
    // Resolver supplies the previously verified market/impact date rather
    // than trigger wall time (particularly the midnight backfill).
-   const proof=ready(binding,null,view);
+   let requested=null;
+   if(role==='CALCULATE_IMPACT_DATE'&&typeof runtime.readMutationImpact==='function'){
+    const impact=runtime.readMutationImpact(auth);
+    if(!same(impact.checkpoint,view.checkpoint)||!same(impact.source,view.currentInput))fail('SOURCE_NOT_READY');
+    requested=impact.nextDate;
+    // No pending mutation date does not mean all calendar dates or other
+    // queued source changes are complete. Keep the existing resolver path.
+   }
+   let observation=null;
+   if(role==='CALCULATE_IMPACT_DATE'&&requested===null&&typeof io.nextObservation==='function'&&
+      typeof io.completeObservation==='function'&&typeof runtime.readObservationProgress==='function'){
+    observation=io.nextObservation(view.currentInput);
+    if(observation){
+     const progress=runtime.readObservationProgress(auth,observation);
+     if(!same(progress.checkpoint,view.checkpoint)||!same(progress.source,view.currentInput))fail('SOURCE_NOT_READY');
+     if(progress.pendingCount===0){
+      checkedControl(true);
+      return {role,calculationExecuted:false,observation:io.completeObservation(observation,progress)};
+     }
+     requested=progress.nextDate;
+    }
+   }
+   const proof=ready(binding,requested,view);
    checkedControl(true);
-   return runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,
+   const result=runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,
      checkpoint:view.checkpoint,expectedSource:proof.source});
+   if(!observation)return publication===null?result:{...result,publication};
+   const progress=runtime.readObservationProgress(auth,observation);
+   checkedControl(true);
+   return {...result,observation:progress.pendingCount===0?io.completeObservation(observation,progress):
+     {completed:false,runId:observation.runId,pendingCount:progress.pendingCount}};
+
   });
  }
  return Object.freeze({handleHttp,handleTrigger});

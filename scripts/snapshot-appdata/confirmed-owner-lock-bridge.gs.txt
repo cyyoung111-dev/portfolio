@@ -1,0 +1,79 @@
+// #734 owner-only metadata bridge; split the two sections into separate projects.
+
+// NOT a public web app. Only-myself deployment is mandatory. Do not add broader OAuth scopes.
+
+// Actual Google bearer acceptance is a prerequisite, not established by unit tests.
+
+// Manager: verify no existing doPost; use existing readPortfolioWorkbookLockEvidence().
+
+function _ownerLockBridgeRespond1680_(raw,read,now){
+ const fail=()=>({ok:false,code:"OWNER_LOCK_BRIDGE_REJECTED"});
+ try{
+  if(typeof raw!=="string"||raw.length>256)return fail();
+  const q=JSON.parse(raw);
+  if(!q||q.op!=="portfolio-lock-v1"||typeof q.nonce!=="string"||!/^[a-f0-9]{32}$/.test(q.nonce)||Object.keys(q).length!==2)return fail();
+  const o=read(),m=o&&o.metadata,t=o&&o.observedAt,n=now();
+  if(!m||typeof m.id!=="string"||m.ownedByMe!==true||m.trashed!==false||m.mimeType!=="application/vnd.google-apps.spreadsheet"||!/^[0-9]+$/.test(String(m.version))||!Number.isSafeInteger(t)||t>n||n-t>300000)return fail();
+  return {ok:true,op:q.op,nonce:q.nonce,observation:{metadata:{id:m.id,ownedByMe:m.ownedByMe,trashed:m.trashed,mimeType:m.mimeType,version:String(m.version),contentRestrictions:Array.isArray(m.contentRestrictions)?m.contentRestrictions.map(r=>({readOnly:r.readOnly===true})):[]},observedAt:t}};
+ }catch(_){return fail();}
+}
+
+function doPost(e){
+ // Deploy this file ONLY in the dedicated metadata-only manager, access Only myself.
+ // The provider reads the one pre-bound original; never a caller-selected Drive ID.
+ const r=_ownerLockBridgeRespond1680_(e&&e.postData&&e.postData.contents,()=>readPortfolioWorkbookLockEvidence(),()=>Date.now());
+ return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ---- END MANAGER / START INDEPENDENT APP PRIVATE FUNCTIONS ----
+
+// Set manager_exec_url as a private epoch-specific ScriptProperty only after private deployment.
+
+// Run a read-only preflight from independent app; HTTP 401/login means stop, never publish anonymously.
+
+function _ownerReadLockBridge1680_(env){
+ const fail=x=>{throw Error("OWNER_LOCK_BRIDGE_"+x);};
+ const url=env.url,nonce=env.nonce();
+ if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url||"")||!/^[a-f0-9]{32}$/.test(nonce||"")||!env.sourceId)fail("CONFIG");
+ let r=env.post(url,JSON.stringify({op:"portfolio-lock-v1",nonce}));
+ if(r.status===302||r.status===303){
+  // ContentService redirects to a one-time content URL. Do not forward OAuth.
+  if(!/^https:\/\/script\.googleusercontent\.com\/macros\/echo\?[^#\s]+$/.test(r.location||""))fail("AUTH_OR_REDIRECT");
+  r=env.getContent(r.location);
+ }
+ if(r.status!==200||typeof r.body!=="string"||r.body.length>32768)fail("HTTP");
+ let q;try{q=JSON.parse(r.body);}catch(_){fail("RESPONSE");}
+ if(!q||q.ok!==true||q.op!=="portfolio-lock-v1"||q.nonce!==nonce)fail("CHALLENGE");
+ const o=q.observation,m=o&&o.metadata,t=o&&o.observedAt,n=env.now();
+ if(!m||m.id!==env.sourceId||m.ownedByMe!==true||m.trashed!==false||m.mimeType!=="application/vnd.google-apps.spreadsheet"||!/^[0-9]+$/.test(String(m.version))||!Array.isArray(m.contentRestrictions))fail("SOURCE");
+ if(!Number.isSafeInteger(t)||t>n||n-t>300000)fail("STALE");
+ return o;
+}
+
+function _ownerReadLockBridgeGas1680_(){
+ const props=PropertiesService.getScriptProperties();
+ const cfg=JSON.parse(props.getProperty("confirmed_install_config_v1"));
+ const p="confirmed_install_"+cfg.epoch+"_";
+ function response(r){
+  const h=r.getAllHeaders();const key=Object.keys(h).find(k=>k.toLowerCase()==="location");
+  return {status:r.getResponseCode(),location:key?String(h[key]):"",body:r.getContentText()};
+ }
+ return _ownerReadLockBridge1680_({
+  url:props.getProperty(p+"manager_exec_url"),
+  sourceId:props.getProperty(p+"legacy_source_file_id"),
+  nonce:()=>Utilities.getUuid().replace(/-/g,"").toLowerCase(),now:()=>Date.now(),
+  post:(url,body)=>response(UrlFetchApp.fetch(url,{method:"post",contentType:"application/json",payload:body,headers:{Authorization:"Bearer "+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true})),
+  getContent:url=>response(UrlFetchApp.fetch(url,{method:"get",followRedirects:false,muteHttpExceptions:true}))
+ });
+}
+
+function _ownerStageViaManagerBridgeGas1680_(p){
+ return _ownerStageFromManagementGas1680_({...p,lockObservation:_ownerReadLockBridgeGas1680_()});
+}
+
+function _ownerRefreshViaManagerBridgeGas1680_(expected,p){
+ return _ownerRefreshFromManagementGas1680_(expected,{...p,lockObservation:_ownerReadLockBridgeGas1680_()});
+}
+
+// ---- END INDEPENDENT APP ----
+

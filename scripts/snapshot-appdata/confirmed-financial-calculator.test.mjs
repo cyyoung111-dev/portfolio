@@ -53,6 +53,20 @@ test('existing history policy: verified auto outranks manual, future dates exclu
  f.inputs.closingPrices.push([date,'NVDA','US stock',3,'','NH_CLOSE']);
  assert.equal(byCode(run(f)).NVDA[7],16800);
 });
+test('preserved fund pending marker is never a valuation; verified NAV outranks same-day manual',()=>{
+ let f=fixture();
+ // Stored historical rows have positive amounts; a pending marker is not a NAV.
+ f.inputs.closingPrices.push([date,'F00001','Fund',999,'','MANUAL'],[date,'F00001','Fund',777,'','FUND_NAV_CARRY_INPUT_REQUIRED']);
+ let row=byCode(run(f)).F00001;
+ assert.equal(row[7],1200);assert.equal(row[10],'FUND_NAV_CARRY@'+prev);
+ f.inputs.nav=[];
+ f.inputs.closingPrices=f.inputs.closingPrices.filter(r=>r[5]!=='MANUAL');
+ assert.throws(()=>run(f),/확정 평가가격 없음/);
+ f.inputs.closingPrices=f.inputs.closingPrices.filter(r=>r[5]!=='FUND_NAV_CARRY_INPUT_REQUIRED');
+ f.inputs.closingPrices.push([date,'F00001','Fund',999,'','MANUAL']);
+ row=byCode(run(f)).F00001;
+ assert.equal(row[7],999);assert.equal(row[10],'MANUAL');
+});
 test('NAV conflict, missing FX, provisional price, zero units and empty positions are handled fail closed',()=>{
  let f=fixture();f.inputs.nav.push([date,'F00001','Fund',1300,prev,1000,1300,'','HANWHA_2045_CRPE']);
  assert.throws(()=>run(f),/펀드 확정 NAV 충돌/);
@@ -73,7 +87,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 function runtimeFixture(){
  const context=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS');},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS');}});
  vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority',
-  'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime','trigger-binding','confirmed-operating-entry'].map(load).join('\n'),context);
+  'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime','trigger-binding','confirmed-operating-entry','confirmed-source-publication','confirmed-portable-backup','confirmed-device-mutation'].map(load).join('\n'),context);
  let head=null,pending=null,locked=false,count=0;const objects=new Map();
  let readHook=null;
  const port={hash,bytes:s=>Buffer.byteLength(s),
@@ -103,7 +117,7 @@ function runtimeFixture(){
   next.inputs.fx.data[0][2]=1500;next.inputs.fx.contentSha=hash(context._confirmedInputCanonical_(next.inputs.fx.data));
   return runtime.publishInputs(next,source);
  };
- return {runtime,auth,context,count:()=>count,reviseFx,setReadHook:fn=>{readHook=fn;}};
+ return {runtime,auth,context,port,cfg,bundle,source,seed:clone(head),count:()=>count,reviseFx,setReadHook:fn=>{readHook=fn;}};
 }
 test('composed runtime runs actual financial calculator once across seven calculation handlers and two device requests',()=>{
  const f=runtimeFixture(),r=f.runtime,auth=f.auth,initial=clone(r.readForDevice(auth));
@@ -269,4 +283,161 @@ test('a historical receipt and a newer server view remain separate',()=>{
  assert.equal(replay.viewStatus,'AVAILABLE');assert.equal(replay.viewMatchesReceipt,false);
  assert.equal(replay.view.checkpoint[1],other.job.receipt.generation);
  assert.equal(f.count(),4);
+});
+
+function reviewedPublicationFixture(){
+ const f=runtimeFixture(),prior=f.bundle,data=Object.fromEntries(Object.entries(prior.inputs).map(([n,v])=>[n,clone(v.data)]));
+ data.ledger.push([date,'buy','','Domestic','005930',1,100,'주식','',0,'','','','fixture-trade-5']);
+ data.nav.push([date,'F00001','Fund',1250,date,1000,1250,'','HANWHA_2045_CRPE']);
+ const evidence=Object.fromEntries(Object.entries(prior.inputs).map(([n,v])=>[n,{schema:v.schema,revision:['ledger','nav'].includes(n)?'r2':v.revision,origin:v.origin,asOf:v.asOf,marketDates:v.marketDates,confirmed:true,contentSha:hash(f.context._confirmedInputCanonical_(data[n]))}]));
+ const receipt={receiptSha:hash('reviewed-publication'),expectedSource:f.source,data,evidence,targetDates:[date]};
+ let held=false,reads=0,drift=false;
+ const io={hash,withVerifiedReadFence(fn){assert.equal(held,false);held=true;try{return fn()}finally{held=false}},
+  readVerifiedPublication(){assert.equal(held,true);reads++;const p=clone(receipt);if(drift&&reads===2)p.receiptSha=hash('drift');return p}};
+ const authority=f.context._makeConfirmedInputAuthority_(f.port,f.cfg);
+ return {...f,receipt,publish:()=>f.context._publishConfirmedReviewedInputs_(authority,io),drift:()=>{drift=true}};
+}
+test('reviewed source publication saves trade and NAV together; recalc sees new generation and old checkpoint fails',()=>{
+ const f=reviewedPublicationFixture(),before=clone(f.runtime.readForDevice(f.auth));
+ const result=clone(f.publish());assert.equal(result.outcome,'PERSISTED');assert.equal(result.source.sourceGeneration,2);assert.equal(f.count(),3);
+ const current=clone(f.runtime.readForDevice(f.auth));assert.equal(current.lastCommitInputMatchesCurrent,false);
+ assert.throws(()=>f.runtime.runForDevice({...f.auth,date,checkpoint:before.checkpoint}),/STALE_CHECKPOINT/);
+ const after=clone(f.runtime.runForDevice({...f.auth,date,checkpoint:current.checkpoint}));
+ assert.equal(byCode(after.view.rows)['005930'][7],1080);assert.equal(byCode(after.view.rows).F00001[7],1250);
+ assert.equal(after.view.lastCommitInputMatchesCurrent,true);assert.equal(f.count(),4);
+ assert.throws(()=>f.publish(),/STALE_SOURCE/);assert.equal(f.count(),4);
+});
+test('publication rejects evidence drift and invalid content before durable write',()=>{
+ let f=reviewedPublicationFixture();f.drift();assert.throws(()=>f.publish(),/EVIDENCE_CHANGED/);assert.equal(f.count(),2);
+ f=reviewedPublicationFixture();f.receipt.data.nav[0][3]++;assert.throws(()=>f.publish(),/EVIDENCE_MISMATCH/);assert.equal(f.count(),2);
+});
+
+test('portable external backup preserves changed trade/NAV, latest snapshot and journal without original provider',()=>{
+ const f=reviewedPublicationFixture();f.publish();
+ const latest=f.runtime.readForDevice(f.auth);f.runtime.runForDevice({...f.auth,date,checkpoint:latest.checkpoint});
+ const a=f.context._makeConfirmedInputAuthority_(f.port,f.cfg),h=clone(a.inspect().head);
+ const store=new Map(),backup={create(name,text){const ref={id:'external_fixture',name};store.set(ref.id,{name,text});return ref;},read:r=>store.get(r.id)};
+ const b=clone(f.context._saveConfirmedPortableBackup_(a,f.seed,h,backup,hash));
+ assert.equal(b.backupReadback,true);assert.equal(b.evidence.current.journalCount,1);
+ f.setReadHook(()=>{throw Error('ORIGINAL_PROVIDER_UNAVAILABLE');});
+ const r=clone(f.context._openConfirmedPortableBackup_(JSON.parse(store.get(b.ref.id).text),hash));
+ assert.equal(r.bundle.generation,2);assert.equal(r.snapshot.generation,2);assert.equal(r.snapshot.journal.length,1);
+ assert.equal(r.bundle.inputs.ledger.data.length,f.bundle.inputs.ledger.data.length+1);
+ assert.equal(r.bundle.inputs.nav.data.length,f.bundle.inputs.nav.data.length+1);
+ assert.equal(byCode(r.snapshot.rows)['005930'][7],1080);assert.equal(byCode(r.snapshot.rows).F00001[7],1250);
+ assert.equal(r.evidence.current.journalSha,b.evidence.current.journalSha);assert.equal(r.readOnly,true);
+ assert.equal(f.count(),4);
+});
+test('portable archive detects tamper, missing object, stale head and failed external readback',()=>{
+ const f=reviewedPublicationFixture();f.publish();
+ const a=f.context._makeConfirmedInputAuthority_(f.port,f.cfg),h=clone(a.inspect().head);
+ const archive=clone(a.exportBackup(f.seed,h));
+ let bad=clone(archive);bad.payload.objects[0].text+=' ';
+ assert.throws(()=>f.context._openConfirmedPortableBackup_(bad,hash),/ARCHIVE_HASH/);
+ bad.archiveSha=hash(f.context._confirmedInputCanonical_(bad.payload));
+ assert.throws(()=>f.context._openConfirmedPortableBackup_(bad,hash),/OBJECT_HASH/);
+ bad=clone(archive);bad.payload.objects.pop();bad.archiveSha=hash(f.context._confirmedInputCanonical_(bad.payload));
+ assert.throws(()=>f.context._openConfirmedPortableBackup_(bad,hash),/OBJECT_COUNT/);
+ assert.throws(()=>a.exportBackup(f.seed,f.seed),/ROLLBACK_HEAD_MISMATCH/);
+ assert.throws(()=>f.context._saveConfirmedPortableBackup_(a,f.seed,h,{create:(name,text)=>({id:'bad',name}),read:()=>null},hash),/EXTERNAL_READBACK/);
+ assert.equal(f.count(),3);
+});
+
+test('device mutation durable replay across source generation, stale checkpoint and reused key denial',()=>{
+ const f=runtimeFixture(),r=f.runtime,view=r.readForDevice(f.auth);
+ const req={...f.auth,kind:'ledger',eventId:'fixture_device_trade_001',date,checkpoint:view.checkpoint,expectedRowSha:null,row:[date,'buy','','Domestic','005930',1,100,'주식','',0,'','','','fixture-trade-5']};
+ const saved=clone(r.mutateForDevice(req));assert.equal(saved.receipt.generation,2);assert.equal(f.count(),3);
+ const again=clone(r.mutateForDevice(req));assert.equal(again.reused,true);assert.equal(f.count(),3);
+ assert.throws(()=>r.mutateForDevice({...req,row:req.row.map((v,i)=>i===5?2:v)}),/EVENT_REUSED/);
+ assert.throws(()=>r.mutateForDevice({...req,eventId:'fixture_device_trade_002'}),/STALE_CHECKPOINT/);
+ const nav={...f.auth,kind:'nav',eventId:'fixture_device_nav_0001',date,checkpoint:r.readForDevice(f.auth).checkpoint,expectedRowSha:null,row:[date,'F00001','Fund',1250,date,1000,1250,'','HANWHA_2045_CRPE']};
+ assert.throws(()=>r.mutateForDevice(nav),/NAV_EVIDENCE/);
+ const navSave=clone(r.mutateForDevice(nav,()=>({confirmed:true,receiptSha:hash('approved')})));
+ assert.equal(navSave.receipt.generation,3);assert.equal(f.count(),4);assert.equal(r.mutateForDevice(req).reused,true);
+ const after=clone(r.runForDevice({...f.auth,date,checkpoint:r.readForDevice(f.auth).checkpoint}));
+ assert.equal(byCode(after.view.rows)['005930'][7],1080);assert.equal(byCode(after.view.rows).F00001[7],1250);
+ const authority=f.context._makeConfirmedInputAuthority_(f.port,f.cfg);
+ const bundle=authority.io.lock(()=>authority.io.readCommittedInputs());assert.equal(bundle.mutationJournal.length,2);
+ const stale=clone(bundle);stale.generation++;stale.mutationJournal=[];
+ assert.throws(()=>authority.publishInputs(stale,navSave.currentSource),/MUTATION_JOURNAL_DRIFT/);
+});
+test('device correction binds old row hash and wrong credential cannot save',()=>{
+ const f=runtimeFixture(),r=f.runtime,view=r.readForDevice(f.auth),old=f.bundle.inputs.ledger.data[0],row=clone(old);row[5]=11;
+ const req={...f.auth,kind:'ledger',eventId:'fixture_device_edit_001',date,checkpoint:view.checkpoint,expectedRowSha:hash(f.context._confirmedInputCanonical_(old)),row};
+ assert.throws(()=>r.mutateForDevice({...req,credential:'old-synthetic-credential-'.repeat(3)}),/AUTH_DENIED/);
+ assert.throws(()=>r.mutateForDevice({...req,expectedRowSha:null}),/ROW_CHANGED/);assert.equal(f.count(),2);
+ assert.equal(r.mutateForDevice(req).receipt.impactFrom,prev);assert.equal(f.count(),3);
+});
+
+test('HTTP device command replay and pause gates; future source refresh cannot erase accepted device rows',()=>{
+ const f=entryFixture(),req={action:'mutateSource',...f.auth,kind:'ledger',eventId:'fixture_http_trade_001',date,checkpoint:f.read().result.checkpoint,expectedRowSha:null,row:[date,'buy','','Domestic','005930',1,100,'주식','',0,'','','','fixture-http-trade']};
+ f.control.writesOpen=false;assert.equal(f.post(req).error,'CONFIRMED_ENTRY_SAVES_PAUSED');f.control.writesOpen=true;
+ const first=f.post(req);assert.equal(first.ok,true);assert.equal(first.result.receipt.generation,2);
+ assert.equal(f.post(req).result.reused,true);assert.equal(f.count(),3);
+ assert.equal(f.post({...req,eventId:'fixture_http_trade_002'}).error,'CONFIRMED_MUTATION_STALE_CHECKPOINT');
+ const authority=f.context._makeConfirmedInputAuthority_(f.port,f.cfg),bundle=authority.io.lock(()=>authority.io.readCommittedInputs()),bad=clone(bundle);
+ bad.generation++;bad.inputs.ledger.data.pop();bad.inputs.ledger.contentSha=hash(f.context._confirmedInputCanonical_(bad.inputs.ledger.data));
+ assert.throws(()=>authority.publishInputs(bad,first.result.currentSource),/MUTATION_ROW_DRIFT/);assert.equal(f.count(),3);
+});
+
+test('authenticated source paging provides exact row hash and rejects stale or unpinned pages',()=>{
+ const f=entryFixture(),req={action:'readSourcePage',...f.auth,kind:'ledger',checkpoint:null,offset:0,limit:2};
+ const page=f.post(req);assert.equal(page.ok,true);assert.equal(page.result.total,4);assert.equal(page.result.nextOffset,2);
+ assert.equal(page.result.rows[0].rowSha,hash(f.context._confirmedInputCanonical_(page.result.rows[0].row)));
+ assert.equal(f.post({...req,offset:2}).error,'CONFIRMED_RUNTIME_SOURCE_PAGE_REQUEST');
+ const next=f.post({...req,checkpoint:page.result.checkpoint,offset:2});
+ assert.equal(next.result.nextOffset,null);assert.equal(next.result.rows.length,2);
+ assert.equal(f.post({...req,kind:'referenceData'}).error,'CONFIRMED_RUNTIME_SOURCE_PAGE_REQUEST');
+ assert.equal(f.post({...req,credential:'old-synthetic-credential-'.repeat(3)}).ok,false);
+ f.control.writesOpen=false;assert.equal(f.post(req).ok,true);f.control.writesOpen=true;
+ f.reviseFx();assert.equal(f.post({...req,checkpoint:page.result.checkpoint,offset:2}).error,'CONFIRMED_RUNTIME_SOURCE_PAGE_STALE');
+ assert.equal(f.count(),3);
+});
+test('durable mutation impact queue resumes only affected existing dates and uses actual calculation receipts',()=>{
+ const f=entryFixture(),r=f.runtime;
+ // Add another existing snapshot date before editing the underlying trade.
+ const start=r.readForDevice(f.auth);
+ r.runForDevice({...f.auth,date:later,checkpoint:start.checkpoint});
+ const view=r.readForDevice(f.auth),old=f.bundle.inputs.ledger.data[0],row=clone(old);row[5]=11;
+ const mutation={action:'mutateSource',...f.auth,kind:'ledger',eventId:'fixture_impact_edit_001',date,
+  checkpoint:view.checkpoint,expectedRowSha:hash(f.context._confirmedInputCanonical_(old)),row};
+ assert.equal(f.post(mutation).ok,true);
+ let plan=r.readMutationImpact(f.auth);assert.equal(plan.pendingCount,2);assert.equal(plan.nextDate,date);
+ const first=f.trigger('runPendingTradeSnapshotRebuild');assert.equal(first.job.receipt.dates[0],date);
+ plan=r.readMutationImpact(f.auth);assert.equal(plan.pendingCount,1);assert.equal(plan.nextDate,later);
+ // A second invocation resumes from durable receipts, not a volatile cursor.
+ const second=f.trigger('runPendingTradeSnapshotRebuild');assert.equal(second.job.receipt.dates[0],later);
+ plan=r.readMutationImpact(f.auth);assert.equal(plan.pendingCount,0);assert.equal(plan.allCalendarDatesVerified,false);
+ assert.equal(f.count(),6);
+});
+
+test('verified observation dates resume from actual journal, including a date not in the initial snapshot',()=>{
+ const f=entryFixture(),r=f.runtime,source=f.read().result.currentInput;
+ const plan={runId:hash('observation-1'),source,dates:[date,later]},done=[];
+ f.io.nextObservation=()=>done.length?null:plan;
+ f.io.completeObservation=(p,progress)=>{assert.equal(progress.pendingCount,0);assert.equal(progress.verifiedCount,2);done.push(progress);return {completed:true}};
+ let progress=r.readObservationProgress(f.auth,plan);assert.equal(progress.pendingCount,2);
+ const first=f.trigger('runPendingTradeSnapshotRebuild');assert.equal(first.observation.pendingCount,1);
+ progress=r.readObservationProgress(f.auth,plan);assert.equal(progress.pendingCount,1);assert.equal(progress.nextDate,later);
+ const second=f.trigger('runPendingTradeSnapshotRebuild');assert.equal(second.observation.completed,true);assert.equal(done.length,1);
+ assert.equal(f.count(),4);assert.equal(r.readObservationProgress(f.auth,plan).pendingCount,0);
+ f.reviseFx();assert.throws(()=>r.readObservationProgress(f.auth,plan),/OBSERVATION_STALE/);
+});
+
+test('registered close trigger publishes linked generation before calculating, never via device or unregistered clock',()=>{
+ const f=entryFixture();let calls=0;
+ f.io.publishLinkedInputs=()=>{calls++;return f.reviseFx();};
+ assert.equal(f.read().ok,true);assert.equal(calls,0);
+ assert.throws(()=>f.entry.handleTrigger('runDailyPortfolioClose1900',{triggerUid:'wrong'}),/SNAPSHOT_TRIGGER_NOT_REGISTERED/);
+ assert.equal(calls,0);
+ f.control.writesOpen=false;
+ assert.throws(()=>f.trigger('runDailyPortfolioClose1900'),/SAVES_PAUSED/);assert.equal(calls,0);
+ f.control.writesOpen=true;
+ const done=f.trigger('runDailyPortfolioClose1900');
+ assert.equal(calls,1);assert.equal(done.calculationExecuted,true);
+ assert.equal(done.publication.outcome,'PERSISTED');
+ assert.equal(byCode(f.read().result.rows).NVDA[7],18000);
+ assert.equal(f.read().result.lastCommitInputMatchesCurrent,true);
+ f.trigger('runPortfolioCloseWatchdog2030');assert.equal(calls,1);
+ f.trigger('runPortfolioHistoricalBackfill0010');assert.equal(calls,1);
 });

@@ -1,0 +1,976 @@
+// Owner-only independent GAS adapter. No financial source write, legacy fallback,
+// installation, deployment or automatic activation. Config and reviewed evidence
+// are provisioned by the owner in this independent app, never by HTTP clients.
+// Receipt hashes establish integrity, not the truth of external exclusion.
+function _makeConfirmedInstalledOwnerPorts_(env){
+ const fail=c=>{throw Error('CONFIRMED_PORT_'+c);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const now=()=>env.now(),hash=s=>env.hash(s);
+ const prop=k=>env.get(k);
+ function json(k){const s=prop(k);if(typeof s!=='string'||!s)fail('MISSING_RECORD');try{return JSON.parse(s);}catch(_){fail('RECORD');}}
+ const cfg=json('confirmed_install_config_v1');
+ if(!id(cfg.projectId)||cfg.projectId!==env.projectId()||!id(cfg.cloudAppId)||
+    !/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch||'')||!hex(cfg.packageSha)||cfg.release!==cfg.packageSha||
+    !hex(cfg.credentialSha)||!hex(cfg.legacyCredentialSha)||cfg.credentialSha===cfg.legacyCredentialSha||
+    !Number.isSafeInteger(cfg.maxObjectBytes)||cfg.maxObjectBytes<1000||!cfg.triggers||
+    cfg.identity!==cfg.cloudAppId)fail('CONFIG');
+ const prefix='confirmed_install_'+cfg.epoch+'_';
+ let inside=false;
+ function lease(fn){
+  if(inside)fail('NESTED_LEASE');
+  // User lock is distinct from authority ScriptLock. Owner-only deployment and
+  // owner-installed triggers are required. This serializes NEW app lanes only.
+  return env.withUserLock(()=>{inside=true;try{return fn();}finally{inside=false;}});
+ }
+ function requireLease(){if(!inside)fail('LEASE');}
+ function record(ref,kind){
+  requireLease();
+  if(!ref||!id(ref.id)||!hex(ref.sha)||ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')
+   fail('RECEIPT_REFERENCE');
+  const f=env.readAppData(ref);
+  if(!f||f.name!==ref.name||typeof f.text!=='string'||hash(f.text)!==ref.sha)fail('RECEIPT_READBACK');
+  let v;try{v=JSON.parse(f.text);}catch(_){fail('RECEIPT_JSON');}
+  if(!v||v.epoch!==cfg.epoch||v.projectId!==cfg.projectId||v.cloudAppId!==cfg.cloudAppId||
+    v.packageSha!==cfg.packageSha||v.kind!==kind)fail('RECEIPT_IDENTITY');
+  return v;
+ }
+ function control(){
+  requireLease();
+  const c=record(json(prefix+'control_ref'),'control');
+  if(!Number.isSafeInteger(c.expiresAt)||c.expiresAt<=now()||c.ownerReviewed!==true||
+    !['STAGED','CONFIRMED'].includes(c.mode)||typeof c.writesOpen!=='boolean'||
+    typeof c.routeActive!=='boolean'||!hex(c.exclusionReceiptSha)||!hex(c.fenceReceiptSha))
+   fail('CONTROL');
+  // External evidence is explicitly reviewed by the owner; this project
+  // cannot infer old-account access denial or legacy execution termination.
+  const x=record(c.exclusionRef,'exclusion'),f=record(c.fenceRef,'fence');
+  if(c.exclusionRef.sha!==c.exclusionReceiptSha||c.fenceRef.sha!==c.fenceReceiptSha||
+    x.ownerReviewed!==true||!_confirmedLegacyExclusionValid_(x,c.fenceReceiptSha)||
+    !Number.isSafeInteger(x.expiresAt)||x.expiresAt<=now()||
+    f.ownerReviewed!==true||f.sourceFrozen!==true||!Number.isSafeInteger(f.expiresAt)||f.expiresAt<=now()||
+    (x.exclusionScope==='DESTINATION_AUTHORITY'&&(f.sourceRestrictionVerified!==true||!hex(f.sourceLockEvidenceSha))))
+   fail('EXTERNAL_EVIDENCE');
+  if((c.mode==='STAGED'&&(c.writesOpen||c.routeActive))||(c.mode==='CONFIRMED'&&!c.routeActive))fail('ROUTE');
+  // Never report a zero global process count for a resource-scoped exclusion.
+  return {...c,verifiedExclusionScope:x.exclusionScope||'ALL_LEGACY_WRITERS',
+   verifiedLegacyWriterCount:x.exclusionScope==='DESTINATION_AUTHORITY'?null:x.activeLegacyWriters,
+   verifiedDestinationLegacyWriterCount:x.exclusionScope==='DESTINATION_AUTHORITY'?x.activeDestinationLegacyWriters:null};
+ }
+ function readOwnerControl(){
+  const c=control();
+  return {ownerVerified:true,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,
+    epoch:cfg.epoch,purpose:'CONFIRMED_PRODUCTION',routeActive:c.routeActive,newWritersOpen:c.writesOpen,
+    legacyExcluded:true,exclusionReceiptSha:c.exclusionReceiptSha,fenceReceiptSha:c.fenceReceiptSha};
+ }
+ function readVerifiedSeed(){
+  const c=control(),s=record(c.seedRef,'seed');
+  if(s.ownerReviewed!==true||s.fenceReceiptSha!==c.fenceReceiptSha||
+     !hex(s.rawBaselineSha)||!hex(s.quarantineSha)||!hex(s.sourceReceiptSha)||
+     !hex(s.quarantineApprovalSha)||s.sourceEvidenceVerified!==true||s.quarantineApproved!==true)
+   fail('SEED');
+  return {data:s.data,evidence:s.evidence,rows:s.rows,rawBaselineSha:s.rawBaselineSha,
+    quarantineSha:s.quarantineSha,sourceReceiptSha:s.sourceReceiptSha,quarantineApprovalSha:s.quarantineApprovalSha,
+    sourceEvidenceVerified:true,quarantineApproved:true};
+ }
+ function readLinkedPublication(){
+  const c=control();
+  if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true)fail('PUBLICATION_PAUSED');
+  if(!c.publicationRef)return null;
+  const p=record(c.publicationRef,'publication');
+  if(p.ownerReviewed!==true||p.fenceReceiptSha!==c.fenceReceiptSha||
+     !Number.isSafeInteger(p.expiresAt))fail('PUBLICATION_EVIDENCE');
+  if(p.expiresAt<=now())return {expired:true,receiptSha:c.publicationRef.sha};
+  return readVerifiedPublication();
+ }
+ function readVerifiedPublication(){
+  const c=control();
+  if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true)fail('PUBLICATION_PAUSED');
+  const p=record(c.publicationRef,'publication');
+  if(p.ownerReviewed!==true||p.sourceEvidenceVerified!==true||
+     p.fenceReceiptSha!==c.fenceReceiptSha||!Number.isSafeInteger(p.expiresAt)||p.expiresAt<=now()||
+     !p.expectedSource||!p.data||!p.evidence||!Array.isArray(p.targetDates)||!p.targetDates.length)
+   fail('PUBLICATION_EVIDENCE');
+  return {receiptSha:c.publicationRef.sha,expectedSource:p.expectedSource,data:p.data,
+    evidence:p.evidence,targetDates:p.targetDates};
+ }
+ function readVerifiedNavFile(){
+  const c=control();
+  if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive)fail('PUBLICATION_PAUSED');
+  const f=record(c.navFileRef,'nav-file'),raw=record(f.rawRef,'nav-file-raw');
+  if(f.ownerReviewed!==true||f.confirmed!==true||f.fenceReceiptSha!==c.fenceReceiptSha||
+     !Number.isSafeInteger(f.expiresAt)||f.expiresAt<=now()||
+     !['OFFICIAL_FILE','APPROVED_PROVIDER'].includes(f.sourceType)||
+     typeof f.parserVersion!=='string'||!f.parserVersion||!Number.isSafeInteger(f.collectedAt)||f.collectedAt>now()||
+     !hex(f.rawSha)||raw.rawSha!==f.rawSha||typeof raw.base64!=='string'||typeof env.hashBase64!=='function'||
+     env.hashBase64(raw.base64)!==f.rawSha||!hex(f.normalizedSha)||
+     hash(_confirmedInputCanonical_(f.rows))!==f.normalizedSha)fail('NAV_FILE_EVIDENCE');
+  return {code:f.code,provider:f.provider,classCode:f.classCode,instrumentId:f.instrumentId,rawSha:f.rawSha,
+    receiptSha:c.navFileRef.sha,normalizedSha:f.normalizedSha,rows:f.rows,expectedSource:f.expectedSource,
+    approvedCorrections:f.approvedCorrections};
+ }
+ function readScheduleApproval(){
+  const c=control(),a=record(c.scheduleApprovalRef,'schedule-approval');
+  if(c.mode!=='STAGED'||c.writesOpen||c.routeActive||a.ownerReviewed!==true||a.approved!==true||
+     a.fenceReceiptSha!==c.fenceReceiptSha||!Number.isSafeInteger(a.expiresAt)||a.expiresAt<=now()||
+     !Array.isArray(a.plan)||typeof a.backupEnabled!=='boolean')fail('SCHEDULE_APPROVAL');
+  return {plan:a.plan,backupEnabled:a.backupEnabled};
+ }
+ function readBackupPolicy(){
+  const c=control(),p=record(c.backupPolicyRef,'backup-policy');
+  if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive||p.ownerReviewed!==true||p.approved!==true||
+     p.fenceReceiptSha!==c.fenceReceiptSha||p.store!=='OWNER_PRIVATE_DRIVE_FILE'||
+     !id(p.folderId)||!p.seed||p.seed.epoch!==cfg.epoch||p.seed.revision!==1||
+     !Number.isSafeInteger(p.expiresAt)||p.expiresAt<=now()||
+     p.retention!=='KEEP_ALL_UNTIL_OWNER_REVIEW'||typeof env.openExternalBackup!=='function')fail('BACKUP_POLICY');
+  return {folderId:p.folderId,seed:p.seed,retention:p.retention};
+ }
+ function verifyOwnerApproval(ref,binding,digest){
+  requireLease();control();
+  if(!id(ref)||!hex(digest)||hash(_confirmedInputCanonical_(binding))!==digest)fail('APPROVAL');
+  const key=prefix+'approval_'+ref,a=json(key);
+  if(a.bindingSha!==digest||a.approved!==true||a.epoch!==cfg.epoch||
+     a.packageSha!==cfg.packageSha||!Number.isSafeInteger(a.expiresAt)||a.expiresAt<=now()||
+     !['INITIAL_CONFIRMED_SEED','RECOVER_INITIAL_CONFIRMED_SEED'].includes(a.purpose))fail('APPROVAL');
+  // Single-use before any possible publication. On uncertainty inspect pending,
+  // never re-use the approval; a recovery needs a fresh owner authorization.
+  env.remove(key);if(prop(key)!==null)fail('APPROVAL_CONSUMPTION');
+  return {approved:true,purpose:a.purpose,bindingSha:digest,expiresAt:a.expiresAt};
+ }
+ function resolveTarget(route,requested,source){
+  const c=control(),catalog=record(c.readinessRef,'readiness');
+  if(catalog.ownerReviewed!==true||!Number.isSafeInteger(catalog.expiresAt)||catalog.expiresAt<=now()||
+     !Array.isArray(catalog.entries))fail('READINESS');
+  const name=route==='DEVICE'?'DEVICE':route?.handler;
+  const hits=catalog.entries.filter(r=>r.route===name&&(requested===null||r.date===requested)&&
+   same(r.source,source)&&r.confirmed===true&&hex(r.readinessSha));
+  if(hits.length!==1)fail('READINESS');
+  return hits[0];
+ }
+ function verifyNavMutation(request){
+  const c=control();
+  if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive)fail('NAV_MUTATION_EVIDENCE');
+  // The catalog references independently reviewed official-file/provider
+  // extracts. It never treats a user-entered amount as official evidence.
+  // Existing one-request proof remains supported when no catalog is installed.
+  if(!c.navCatalogRef){
+   const proof=record(c.navMutationRef,'nav-mutation');
+   if(proof.ownerReviewed!==true||proof.confirmed!==true||!Number.isSafeInteger(proof.expiresAt)||proof.expiresAt<=now()||
+      proof.fenceReceiptSha!==c.fenceReceiptSha||!same(proof.request,request))fail('NAV_MUTATION_EVIDENCE');
+   return {confirmed:true,receiptSha:c.navMutationRef.sha};
+  }
+  const catalog=record(c.navCatalogRef,'nav-catalog');
+  if(catalog.ownerReviewed!==true||catalog.fenceReceiptSha!==c.fenceReceiptSha||
+     !Number.isSafeInteger(catalog.expiresAt)||catalog.expiresAt<=now()||
+     !Array.isArray(catalog.entries)||!request||!hex(request.payloadSha)||
+     !request.source||!hex(request.source.manifestSha)||
+     !Number.isSafeInteger(request.source.sourceGeneration)||request.source.sourceGeneration<1||
+     !(request.expectedRowSha===null||hex(request.expectedRowSha))||
+     !Array.isArray(request.row)||request.row.length!==9)fail('NAV_MUTATION_EVIDENCE');
+  const row=request.row,day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+     !isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+  if(!day(request.date)||!day(row[0])||!day(row[4])||row[4]>row[0]||row[0]>request.date||
+     typeof row[3]!=='number'||!Number.isFinite(row[3])||row[3]<=0)fail('NAV_MUTATION_EVIDENCE');
+  // Exact normalized nine-cell row required. Unit/valuation metadata is
+  // part of the reviewed row, not merely the officially reported NAV value.
+  const hits=catalog.entries.filter(x=>x&&same(x.row,row));
+  if(hits.length!==1)fail('NAV_MUTATION_EVIDENCE');
+  const selected=hits[0],source=record(selected.sourceRef,'nav-source');
+  if(source.ownerReviewed!==true||source.confirmed!==true||
+     !['OFFICIAL_FILE','APPROVED_PROVIDER'].includes(source.sourceType)||
+     !hex(source.rawSha)||!hex(source.normalizedSha)||typeof source.provider!=='string'||!source.provider||
+     typeof source.instrumentId!=='string'||!source.instrumentId||
+     typeof source.parserVersion!=='string'||!source.parserVersion||
+     !Number.isSafeInteger(source.collectedAt)||source.collectedAt<0||source.collectedAt>now()||
+     !Array.isArray(source.rows)||hash(_confirmedInputCanonical_(source.rows))!==source.normalizedSha||
+     source.rows.filter(r=>same(r,row)).length!==1)fail('NAV_MUTATION_EVIDENCE');
+  // Deterministic per-request evidence. Exact underlying official extract,
+  // source generation, row hash, request payload and fence are preserved.
+  const value={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,
+    kind:'nav-mutation-issued',catalogRef:c.navCatalogRef,sourceRef:selected.sourceRef,
+    rawSha:source.rawSha,normalizedSha:source.normalizedSha,fenceReceiptSha:c.fenceReceiptSha,
+    request,confirmed:true};
+  const text=_confirmedInputCanonical_(value),sha=hash(text);
+  const name='portfolio-owner-'+cfg.epoch+'-nav-mutation-issued-'+sha+'.json';
+  if(typeof env.findAppData!=='function'||typeof env.createAppData!=='function')fail('NAV_RECEIPT_PORT');
+  const existing=env.findAppData(name);
+  if(!Array.isArray(existing)||existing.length>1)fail('NAV_RECEIPT_AMBIGUOUS');
+  const ref=existing.length?existing[0]:env.createAppData(name,text);
+  if(!ref||!id(ref.id)||ref.name!==name)fail('NAV_RECEIPT_WRITE_UNCERTAIN');
+  const saved=record({id:ref.id,name,sha},'nav-mutation-issued');
+  if(!same(saved,value))fail('NAV_RECEIPT_READBACK');
+  return {confirmed:true,receiptSha:sha};
+ }
+ function handleObservation(binding,role,event){
+  requireLease();control();
+  if(!hex(binding.runId)||!['OBSERVE_OR_REQUEUE','REGISTER_IMPACT'].includes(role))fail('OBSERVATION');
+  // Durable notification only: no fabricated impact date or success claim.
+  // Queue consumer/target evidence is a separate owner-controlled integration.
+  const key=prefix+'observation_'+binding.runId,entry={binding,role,status:'PENDING_TARGET_RESOLUTION'};
+  const prior=prop(key);
+  if(prior!==null){if(!same(JSON.parse(prior),entry))fail('OBSERVATION_CONFLICT');return {queued:true,replayed:true};}
+  env.set(key,JSON.stringify(entry));if(!same(JSON.parse(prop(key)||'null'),entry))fail('OBSERVATION_READBACK');
+  return {queued:true,replayed:false};
+ }
+ // Only owner-reviewed resolutions of an existing persisted notification
+ // are eligible. An edit event alone cannot attest a confirmed source date.
+ function nextObservation(source){
+  const c=control();if(!c.observationCatalogRef)return null;
+  if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive)fail('OBSERVATION_PAUSED');
+  const catalog=record(c.observationCatalogRef,'observation-resolution');
+  if(catalog.ownerReviewed!==true||catalog.fenceReceiptSha!==c.fenceReceiptSha||
+     !Number.isSafeInteger(catalog.expiresAt)||catalog.expiresAt<=now()||
+     !Array.isArray(catalog.entries)||catalog.entries.length>100)fail('OBSERVATION_CATALOG');
+  const seen=new Set(),eligible=[];
+  for(const item of catalog.entries){
+   if(!item||!hex(item.runId)||seen.has(item.runId)||!hex(item.observationSha)||
+      !hex(item.resolutionSha)||!Array.isArray(item.dates)||!item.dates.length||item.dates.length>400||
+      new Set(item.dates).size!==item.dates.length||
+      item.dates.some(d=>typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d)||
+        isNaN(Date.parse(d+'T00:00:00Z'))||new Date(d+'T00:00:00Z').toISOString().slice(0,10)!==d))
+     fail('OBSERVATION_RESOLUTION');
+   seen.add(item.runId);
+   const entry=json(prefix+'observation_'+item.runId);
+   if(!entry.binding||entry.binding.runId!==item.runId||
+      hash(_confirmedInputCanonical_({binding:entry.binding,role:entry.role,status:'PENDING_TARGET_RESOLUTION'}))!==item.observationSha)
+     fail('OBSERVATION_CHANGED');
+   if(entry.status==='COMPLETED'){
+    if(!entry.completion||!hex(entry.completion.receiptsSha))fail('OBSERVATION_COMPLETION');
+    continue;
+   }
+   if(entry.status!=='PENDING_TARGET_RESOLUTION')fail('OBSERVATION_STATUS');
+   if(same(item.source,source))eligible.push({runId:item.runId,observationSha:item.observationSha,
+    resolutionSha:item.resolutionSha,dates:item.dates.slice().sort(),source,
+    catalogSha:c.observationCatalogRef.sha,startedAt:entry.binding.startedAt});
+  }
+  eligible.sort((a,b)=>(a.startedAt||0)-(b.startedAt||0)||a.runId.localeCompare(b.runId));
+  return eligible[0]||null;
+ }
+ function completeObservation(plan,progress){
+  // Caller is the internal verified calculator/journal reader, never HTTP.
+  const selected=nextObservation(plan.source);
+  if(!selected||!same(selected,plan)||!progress||!same(progress.source,plan.source)||
+     !same(progress.dates,plan.dates)||progress.pendingCount!==0||
+     !hex(progress.receiptsSha)||progress.verifiedCount!==plan.dates.length)
+   fail('OBSERVATION_COMPLETION');
+  const key=prefix+'observation_'+plan.runId,entry=json(key);
+  const done={...entry,status:'COMPLETED',completion:{source:plan.source,
+   dates:plan.dates,receiptsSha:progress.receiptsSha,resolutionSha:plan.resolutionSha,
+   catalogSha:plan.catalogSha,completedAt:now()}};
+  env.set(key,JSON.stringify(done));
+  if(!same(json(key),done))fail('OBSERVATION_READBACK');
+  return {completed:true,runId:plan.runId,verifiedCount:progress.verifiedCount};
+ }
+ function readOwnerCredential(){
+  requireLease();const v=prop(prefix+'credential');
+  if(typeof v!=='string'||hash(v)!==cfg.credentialSha)fail('CREDENTIAL');return v;
+ }
+ const operatingIo={withExecutionLease:lease,readControl(){const c=control();return {
+   mode:c.mode,epoch:cfg.epoch,release:cfg.release,writesOpen:c.writesOpen,
+   legacyWriteDisabled:true,exclusionScope:c.verifiedExclusionScope,
+   activeLegacyWriters:c.verifiedLegacyWriterCount,activeDestinationLegacyWriters:c.verifiedDestinationLegacyWriterCount};},
+  resolveTarget,verifyNavMutation,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation,nextObservation,completeObservation};
+ // An independently verified, immutable baseline is not a production seed.
+ // No legacy fence, production control, runtime, write or activation call.
+ function readPreparedPreview(req){
+  return lease(()=>{
+   const exact=req&&typeof req==='object'&&!Array.isArray(req)&&Object.keys(req).sort().join(',')==='credential,epoch,limit,offset,previewSha';
+   if(!exact||req.epoch!==cfg.epoch||typeof req.credential!=='string'||!req.credential||
+      req.credential.length>256||hash(req.credential)!==cfg.credentialSha||
+      !Number.isSafeInteger(req.offset)||req.offset<0||!Number.isSafeInteger(req.limit)||req.limit<1||req.limit>100||
+      !(req.previewSha===null||hex(req.previewSha))||(req.offset>0&&req.previewSha===null))fail('PREVIEW_REQUEST');
+   const ref=json(prefix+'preview_ref'),p=record(ref,'preview');
+   if(req.previewSha!==null&&req.previewSha!==ref.sha)fail('PREVIEW_CHANGED');
+   const r=p.rowsRef;
+   if(p.ownerReviewed!==true||p.mode!=='PREPARED_NOT_ACTIVE'||!hex(p.baselineSha)||
+      typeof p.capturedAt!=='string'||!Number.isFinite(Date.parse(p.capturedAt))||
+      !Number.isSafeInteger(p.rowCount)||p.rowCount<1||!Number.isSafeInteger(p.quarantineCount)||p.quarantineCount<0||
+      !r||!id(r.id)||!hex(r.sha)||typeof r.name!=='string'||
+      !/^portfolio-prepared-[A-Za-z0-9_.-]+[.]json$/.test(r.name)||
+      !['rows','data'].includes(p.rowsField))fail('PREVIEW_EVIDENCE');
+   const f=env.readAppData(r);
+   if(!f||f.name!==r.name||typeof f.text!=='string'||hash(f.text)!==r.sha)fail('PREVIEW_READBACK');
+   const raw=JSON.parse(f.text),rows=raw[p.rowsField];
+   if(!Array.isArray(rows)||rows.length!==p.rowCount||req.offset>rows.length)fail('PREVIEW_ROWS');
+   _verifyIndependentSnapshotRows_(rows);
+   const ordered=rows.slice().sort((a,b)=>b[0].localeCompare(a[0])||a[1].localeCompare(b[1]));
+   const page=ordered.slice(req.offset,req.offset+req.limit);
+   return {mode:'PREPARED_NOT_ACTIVE',readOnly:true,writesOpen:false,routeActive:false,
+    previewSha:ref.sha,capturedAt:p.capturedAt,baselineSha:p.baselineSha,latestDate:ordered[0][0],
+    total:rows.length,quarantineCount:p.quarantineCount,offset:req.offset,
+    nextOffset:req.offset+page.length<rows.length?req.offset+page.length:null,rows:page};
+  });
+ }
+ const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,
+  openExternalBackup:env.openExternalBackup,listOwnerTriggers:env.listOwnerTriggers,runNonce:env.nonce,
+  verifyOwnerApproval,now,hash,today:env.today};
+ return {cfg,operatingIo,ownerIo};
+}
+function _confirmedInstalledOwnerPorts_(){
+ const props=PropertiesService.getScriptProperties();
+ const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
+  .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+ function call(method,path,body,contentType){
+  const opts={method,headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true};
+  if(body!==undefined){opts.payload=body;opts.contentType=contentType;}
+  const r=UrlFetchApp.fetch('https://www.googleapis.com'+path,opts);
+  if(r.getResponseCode()<200||r.getResponseCode()>=300)throw Error('CONFIRMED_PORT_APPDATA_UNVERIFIED');
+  return r.getContentText();
+ }
+ const get=path=>call('get',path);
+ const hashBase64=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,Utilities.base64Decode(s))
+  .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+ // Optional drive.file access only. No permission changes or broad Drive scope.
+ // Folder must already be approved, visible to this app and private.
+ function openExternalBackup(policy){
+  const id=policy.folderId,path='/drive/v3/files/'+id;
+  function verifyFolder(){
+   const f=JSON.parse(get(path+'?fields=id,mimeType,ownedByMe,shared,trashed,spaces'));
+   if(f.id!==id||f.mimeType!=='application/vnd.google-apps.folder'||f.ownedByMe!==true||
+      f.shared!==false||f.trashed!==false||!Array.isArray(f.spaces)||!f.spaces.includes('drive'))
+    throw Error('CONFIRMED_BACKUP_FOLDER_UNVERIFIED');
+  }
+  verifyFolder();
+  function verifyFile(ref){
+   if(!ref||typeof ref.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id))throw Error('CONFIRMED_BACKUP_REFERENCE');
+   const f=JSON.parse(get('/drive/v3/files/'+ref.id+'?fields=id,name,parents,ownedByMe,shared,trashed,spaces'));
+   if(f.id!==ref.id||f.name!==ref.name||f.ownedByMe!==true||f.shared!==false||f.trashed!==false||
+      !Array.isArray(f.parents)||f.parents.length!==1||f.parents[0]!==id||
+      !Array.isArray(f.spaces)||!f.spaces.includes('drive'))throw Error('CONFIRMED_BACKUP_FILE_UNVERIFIED');
+   return f;
+  }
+  function read(ref){verifyFolder();verifyFile(ref);return {name:ref.name,text:get('/drive/v3/files/'+ref.id+'?alt=media')};}
+  return {read,create(name,text){
+   verifyFolder();
+   if(!/^portfolio-backup-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name))throw Error('CONFIRMED_BACKUP_NAME');
+   const q="'"+id+"' in parents and name = '"+name+"' and trashed = false";
+   const page=JSON.parse(get('/drive/v3/files?spaces=drive&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name)&q='+encodeURIComponent(q)));
+   if(page.incompleteSearch||page.nextPageToken||!Array.isArray(page.files)||page.files.length>1)throw Error('CONFIRMED_BACKUP_AMBIGUOUS');
+   if(page.files.length===1){const old=page.files[0];if(read(old).text!==text)throw Error('CONFIRMED_BACKUP_CONFLICT');return old;}
+   const boundary='backup_'+Utilities.getUuid().replace(/-/g,'');
+   const body=['--'+boundary,'Content-Type: application/json; charset=UTF-8','',
+    JSON.stringify({name,parents:[id],mimeType:'application/json'}),'--'+boundary,
+    'Content-Type: application/json','',text,'--'+boundary+'--',''].join('\r\n');
+   const ref=JSON.parse(call('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name',body,'multipart/related; boundary='+boundary));
+   verifyFile(ref);return ref;
+  }};
+ }
+ const receiptName=name=>typeof name==='string'&&/^portfolio-owner-[A-Za-z0-9_-]{12,80}-nav-mutation-issued-[a-f0-9]{64}\.json$/.test(name);
+ return _makeConfirmedInstalledOwnerPorts_({
+  projectId:()=>ScriptApp.getScriptId(),hash,hashBase64,openExternalBackup,
+  today:()=>Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd'),now:()=>Date.now(),nonce:()=>Utilities.getUuid(),
+  get:k=>props.getProperty(k),set:(k,v)=>props.setProperty(k,v),remove:k=>props.deleteProperty(k),
+  withUserLock(fn){const l=LockService.getUserLock();if(!l.tryLock(5000))throw Error('CONFIRMED_PORT_BUSY');try{return fn();}finally{l.releaseLock();}},
+  listOwnerTriggers:_snapshotGasOwnerTriggerInventory_,
+  findAppData(name){
+   if(!receiptName(name))throw Error('CONFIRMED_PORT_RECEIPT_NAME');
+   let pageToken='',pages=0;const hits=[];
+   do{
+    if(++pages>5)throw Error('CONFIRMED_PORT_RECEIPT_LOOKUP');
+    const q="name = '"+name+"' and trashed = false";
+    const p=JSON.parse(get('/drive/v3/files?spaces=appDataFolder&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name,spaces)&q='+
+       encodeURIComponent(q)+(pageToken?'&pageToken='+encodeURIComponent(pageToken):'')));
+    if(p.incompleteSearch||!Array.isArray(p.files)||p.files.some(f=>f.name!==name||!Array.isArray(f.spaces)||!f.spaces.includes('appDataFolder')))throw Error('CONFIRMED_PORT_RECEIPT_LOOKUP');
+    hits.push(...p.files);pageToken=p.nextPageToken||'';
+   }while(pageToken);
+   return hits;
+  },
+  createAppData(name,text){
+   if(!receiptName(name)||hash(text)!==name.slice(-69,-5)||Utilities.newBlob(text).getBytes().length>100000)
+    throw Error('CONFIRMED_PORT_RECEIPT_NAME');
+   const boundary='nav_receipt_'+Utilities.getUuid().replace(/-/g,'');
+   const body=['--'+boundary,'Content-Type: application/json; charset=UTF-8','',
+    JSON.stringify({name,parents:['appDataFolder'],mimeType:'application/json'}),'--'+boundary,
+    'Content-Type: application/json','',text,'--'+boundary+'--',''].join('\r\n');
+   const f=JSON.parse(call('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name,spaces',body,'multipart/related; boundary='+boundary));
+   if(f.name!==name||!Array.isArray(f.spaces)||!f.spaces.includes('appDataFolder'))throw Error('CONFIRMED_PORT_RECEIPT_WRITE_UNCERTAIN');
+   return f;
+  },
+  readAppData(ref){
+   const path='/drive/v3/files/'+ref.id,m=JSON.parse(get(path+'?fields=id,name,spaces'));
+   if(m.id!==ref.id||m.name!==ref.name||!Array.isArray(m.spaces)||!m.spaces.includes('appDataFolder'))throw Error('CONFIRMED_PORT_APPDATA_IDENTITY');
+   return {name:m.name,text:get(path+'?alt=media')};
+  }
+ });
+}
+
+
+// #734 owner control publication and renewal (owner-side, no public entry).
+// Owner-editor only. Does not stop legacy, certify external evidence, or activate.
+// 'p' must be populated from the actual frozen window and verified prepared data.
+function _issueInitialStagedControl1680_(env,p){
+ const fail=s=>{throw Error('OWNER_STAGE_'+s);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ const cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ const key='confirmed_install_'+cfg.epoch+'_control_ref';
+ const identity={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha};
+ const now=env.now();
+ if(!p||cfg.projectId!==env.projectId()||!p.fence||!p.exclusion||!p.seed||!p.readiness||!p.schedule||!p.backup)fail('INPUT');
+ if(p.fence.ownerReviewed!==true||p.fence.sourceFrozen!==true||
+    p.fence.sourceRestrictionVerified!==true||!hex(p.fence.sourceLockEvidenceSha)||
+    !Number.isSafeInteger(p.fence.expiresAt)||p.fence.expiresAt<=now||
+    p.exclusion.ownerReviewed!==true||!Number.isSafeInteger(p.exclusion.expiresAt)||p.exclusion.expiresAt<=now)fail('EXTERNAL_EVIDENCE');
+ if(p.seed.sourceEvidenceVerified!==true||p.seed.quarantineApproved!==true||p.seed.ownerReviewed!==true||
+    ['rawBaselineSha','quarantineSha','sourceReceiptSha','quarantineApprovalSha'].some(k=>!hex(p.seed[k])))fail('SEED_EVIDENCE');
+ const prepared=_prepareConfirmedSourcePublication_(p.seed.data,p.seed.evidence,null,env.hash);
+ const rows=_verifyIndependentSnapshotRows_(p.seed.rows);
+ if(!rows.length)fail('EMPTY_SEED');
+ const expectedPlan=CONFIRMED_REGULAR_SCHEDULES_.concat([{handler:'runConfirmedPortableBackup2230',hour:22,minute:30}]);
+ if(!p.schedule.ownerReviewed||p.schedule.approved!==true||p.schedule.backupEnabled!==true||!same(p.schedule.plan,expectedPlan))fail('SCHEDULE');
+ if(!p.readiness.ownerReviewed||!Array.isArray(p.readiness.entries)||!p.readiness.entries.length||
+    p.readiness.entries.some(e=>e.confirmed!==true||!hex(e.readinessSha)||!same(e.source,prepared.source)))fail('READINESS');
+ if(p.backup.ownerReviewed!==true||p.backup.approved!==true||p.backup.store!=='OWNER_PRIVATE_DRIVE_FILE'||
+    p.backup.retention!=='KEEP_ALL_UNTIL_OWNER_REVIEW'||!/^[A-Za-z0-9_-]{15,180}$/.test(p.backup.folderId||'')||
+    !p.backup.seed||p.backup.seed.epoch!==cfg.epoch||p.backup.seed.revision!==1)fail('BACKUP');
+ const expiresAt=Math.min(p.fence.expiresAt,p.exclusion.expiresAt,p.readiness.expiresAt,p.schedule.expiresAt,p.backup.expiresAt);
+ if(!Number.isSafeInteger(expiresAt)||expiresAt<=now)fail('EXPIRY');
+ function plan(kind,fields){
+  const body=JSON.stringify({...fields,...identity,kind});
+  const sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+  return {kind,body,sha,name};
+ }
+ const fence=plan('fence',p.fence);
+ const exclusionFields={...p.exclusion,sourceFenceSha:fence.sha};
+ if(!_confirmedLegacyExclusionValid_(exclusionFields,fence.sha))fail('EXCLUSION');
+ const exclusion=plan('exclusion',exclusionFields);
+ const seed=plan('seed',{...p.seed,fenceReceiptSha:fence.sha});
+ const schedule=plan('schedule-approval',{...p.schedule,fenceReceiptSha:fence.sha});
+ const readiness=plan('readiness',p.readiness);
+ const backup=plan('backup-policy',{...p.backup,fenceReceiptSha:fence.sha});
+ function issue(o){
+  if(env.now()>=expiresAt)fail('EXPIRED');
+  let hits=env.find(o.name);
+  if(!Array.isArray(hits)||hits.length>1)fail('AMBIGUOUS');
+  if(hits.length===0){
+   const ref=env.create(o.name,o.body);
+   hits=env.find(o.name);
+   if(hits.length!==1||hits[0].id!==ref.id)fail('CREATE_UNCERTAIN');
+  }
+  const r={id:hits[0].id,name:o.name,sha:o.sha};
+  const f=env.readAppData(r);
+  if(!f||f.name!==r.name||f.text!==o.body||env.hash(f.text)!==r.sha)fail('READBACK');
+  return r;
+ }
+ return env.withUserLock(()=>{
+  if(env.get(key)!==null)fail('EXISTING_CONTROL');
+  const fenceRef=issue(fence),exclusionRef=issue(exclusion),seedRef=issue(seed),
+    scheduleApprovalRef=issue(schedule),readinessRef=issue(readiness),backupPolicyRef=issue(backup);
+  const control=issue(plan('control',{ownerReviewed:true,mode:'STAGED',writesOpen:false,routeActive:false,
+    expiresAt,fenceRef,exclusionRef,fenceReceiptSha:fenceRef.sha,exclusionReceiptSha:exclusionRef.sha,
+    seedRef,scheduleApprovalRef,readinessRef,backupPolicyRef}));
+  // Validate the prospective pointer through the deployed owner reader before binding it.
+  const ports=_makeConfirmedInstalledOwnerPorts_({...env,get:k=>k===key?JSON.stringify(control):env.get(k),withUserLock:fn=>fn()});
+  ports.ownerIo.withVerifiedReadFence(()=>{
+   const c=ports.ownerIo.readOwnerControl();
+   if(c.routeActive||c.newWritersOpen)fail('STAGED_FLAGS');
+   ports.ownerIo.readVerifiedSeed();
+   ports.ownerIo.readScheduleApproval();
+  });
+  if(env.get(key)!==null||env.now()>=expiresAt)fail('POINTER_DRIFT');
+  env.set(key,JSON.stringify(control));
+  if(!same(JSON.parse(env.get(key)),control))fail('POINTER_UNCERTAIN');
+  return {outcome:'STAGED_CONTROL_BOUND',controlSha:control.sha,manifestSha:prepared.source.manifestSha,
+    rowCount:rows.length,writesOpen:false,routeActive:false};
+ });
+}
+
+function _ownerControlRecordGasEnv1680_(){
+ const props=PropertiesService.getScriptProperties();
+ const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
+  .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+ function call(method,path,body,type){
+  const options={method,headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},muteHttpExceptions:true,followRedirects:false};
+  if(body!==undefined){options.payload=body;options.contentType=type;}
+  const r=UrlFetchApp.fetch('https://www.googleapis.com'+path,options);
+  if(r.getResponseCode()<200||r.getResponseCode()>=300)throw Error('OWNER_STAGE_APPDATA');
+  return r.getContentText();
+ }
+ const get=path=>call('get',path);
+ return {
+  projectId:()=>ScriptApp.getScriptId(),hash,now:()=>Date.now(),
+  get:k=>props.getProperty(k),set:(k,v)=>props.setProperty(k,v),
+  withUserLock(fn){const l=LockService.getUserLock();if(!l.tryLock(5000))throw Error('OWNER_STAGE_BUSY');try{return fn();}finally{l.releaseLock();}},
+  find(name){
+   const q="name = '"+name+"' and trashed = false";
+   const r=JSON.parse(get('/drive/v3/files?spaces=appDataFolder&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name,spaces)&q='+encodeURIComponent(q)));
+   if(r.incompleteSearch||r.nextPageToken||!Array.isArray(r.files)||r.files.some(f=>f.name!==name||!f.spaces.includes('appDataFolder')))throw Error('OWNER_STAGE_LOOKUP');
+   return r.files;
+  },
+  create(name,body){
+   const b='stage_'+Utilities.getUuid().replace(/-/g,'');
+   const multipart=['--'+b,'Content-Type: application/json; charset=UTF-8','',JSON.stringify({name,parents:['appDataFolder'],mimeType:'application/json'}),
+    '--'+b,'Content-Type: application/json; charset=UTF-8','',body,'--'+b+'--',''].join('\r\n');
+   const r=JSON.parse(call('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name,spaces',multipart,'multipart/related; boundary='+b));
+   if(r.name!==name||!r.spaces.includes('appDataFolder'))throw Error('OWNER_STAGE_CREATE_UNCERTAIN');
+   return r;
+  },
+  readAppData(r){
+   const path='/drive/v3/files/'+r.id,m=JSON.parse(get(path+'?fields=id,name,spaces'));
+   if(m.id!==r.id||m.name!==r.name||!m.spaces.includes('appDataFolder'))throw Error('OWNER_STAGE_OBJECT');
+   return {name:m.name,text:get(path+'?alt=media')};
+  }
+ };
+}
+// Temporary owner-editor helper. Not a web action, not an activation function.
+// Candidate records MUST already be issued from actual independently reviewed evidence.
+function _ownerSwapControlCandidate1680_(env,expected,candidate){
+ const fail=c=>{throw Error('OWNER_CONTROL_SWAP_'+c);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ const cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ const key='confirmed_install_'+cfg.epoch+'_control_ref';
+ const current=()=>{const s=env.get(key);return s===null?null:JSON.parse(s);};
+ function read(ref,kind){
+  if(!ref||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||!hex(ref.sha)||
+     ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')fail('REFERENCE');
+  const f=env.readAppData(ref);
+  if(!f||f.name!==ref.name||env.hash(f.text)!==ref.sha)fail('DIGEST');
+  const v=JSON.parse(f.text);
+  if(v.kind!==kind||v.epoch!==cfg.epoch||v.projectId!==cfg.projectId||
+     v.cloudAppId!==cfg.cloudAppId||v.packageSha!==cfg.packageSha)fail('IDENTITY');
+  return v;
+ }
+ function check(ref){
+  const c=read(ref,'control');
+  // Outer real UserLock already held; prospective reference only overrides
+  // the single control pointer for existing read-only validation.
+  const p=_makeConfirmedInstalledOwnerPorts_({...env,
+   get:k=>k===key?JSON.stringify(ref):env.get(k),withUserLock:fn=>fn()});
+  p.ownerIo.withVerifiedReadFence(()=>{
+   p.ownerIo.readOwnerControl();
+   if(c.mode==='STAGED'){
+    p.ownerIo.readVerifiedSeed();
+    p.ownerIo.readScheduleApproval();
+   }
+  });
+  const f=read(c.fenceRef,'fence'),x=read(c.exclusionRef,'exclusion');
+  if(c.expiresAt>Math.min(f.expiresAt,x.expiresAt))fail('LEASE_BOUND');
+  const kinds={seedRef:'seed',scheduleApprovalRef:'schedule-approval',
+   readinessRef:'readiness',publicationRef:'publication',navFileRef:'nav-file',
+   backupPolicyRef:'backup-policy',navCatalogRef:'nav-catalog',
+   navMutationRef:'nav-mutation',observationCatalogRef:'observation-resolution'};
+  if(!c.readinessRef)fail('READINESS');
+  for(const [k,kind] of Object.entries(kinds)){
+   if(!c[k])continue;
+   const v=read(c[k],kind);
+   if(v.ownerReviewed!==true||
+      (Object.prototype.hasOwnProperty.call(v,'fenceReceiptSha')&&v.fenceReceiptSha!==c.fenceReceiptSha))
+    fail('DEPENDENCY');
+   if(k==='readinessRef'&&(!Number.isSafeInteger(v.expiresAt)||v.expiresAt<=env.now()||
+      !Array.isArray(v.entries)||v.entries.length===0))fail('READINESS');
+   if(k==='backupPolicyRef'&&(!Number.isSafeInteger(v.expiresAt)||v.expiresAt<=env.now()))fail('BACKUP_POLICY');
+  }
+  return c;
+ }
+ return env.withUserLock(()=>{
+  const old=current();
+  if(!same(old,expected))fail('STALE_POINTER');
+  const c=check(candidate);
+  if(old===null){
+   if(c.mode!=='STAGED'||c.writesOpen!==false||c.routeActive!==false)fail('INITIAL_STAGE_ONLY');
+  }else{
+   const prev=check(old);
+   if(c.mode!==prev.mode||c.writesOpen!==prev.writesOpen||c.routeActive!==prev.routeActive)
+    fail('NO_ACTIVATION');
+   if(c.expiresAt<=prev.expiresAt||c.fenceRef.sha===prev.fenceRef.sha||
+      c.exclusionRef.sha===prev.exclusionRef.sha)fail('FRESH_EVIDENCE_REQUIRED');
+   for(const k of ['seedRef','readinessRef','backupPolicyRef','navCatalogRef','observationCatalogRef'])
+    if(prev[k]&&!c[k])fail('DROPPED_DEPENDENCY');
+  }
+  if(!same(current(),expected))fail('STALE_POINTER');
+  env.set(key,JSON.stringify(candidate));
+  // Uncertain write: report, do NOT blindly retry or restore old authority.
+  if(!same(current(),candidate))fail('WRITE_UNCERTAIN');
+  const after=check(current());
+  return {verified:true,mode:after.mode,writesOpen:after.writesOpen,
+   routeActive:after.routeActive,expiresAt:after.expiresAt,controlSha:candidate.sha};
+ });
+}
+
+// Private owner editor only. Observe in the separate metadata-only management
+// project, then transfer its exact current provider response through owner code.
+// A digest proves integrity, not an autonomous provider call or user consent.
+function _ownerBindLockObservation1680_(env,observation,expiresAt){
+ const fail=x=>{throw Error('OWNER_LOCK_OBSERVATION_'+x);};
+ const cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ const expected=env.get('confirmed_install_'+cfg.epoch+'_legacy_source_file_id');
+ const m=observation&&observation.metadata,t=observation&&observation.observedAt,now=env.now();
+ if(!expected||!m||m.id!==expected||m.ownedByMe!==true||m.trashed!==false||
+    m.mimeType!=='application/vnd.google-apps.spreadsheet'||
+    !/^[0-9]+$/.test(String(m.version))||!Array.isArray(m.contentRestrictions)||
+    !m.contentRestrictions.some(r=>r&&r.readOnly===true))fail('FILE_NOT_FROZEN');
+ if(!Number.isSafeInteger(t)||t>now||now-t>300000||
+    !Number.isSafeInteger(expiresAt)||expiresAt<=now)fail('STALE');
+ return {ownerReviewed:true,sourceFrozen:true,sourceRestrictionVerified:true,
+  sourceFileIdSha:env.hash(expected),sourceVersion:String(m.version),observedAt:t,
+  sourceLockEvidenceSha:env.hash(_confirmedInputCanonical_(observation)),expiresAt};
+}
+function _ownerStageFromManagement1680_(env,p){
+ const fence=_ownerBindLockObservation1680_(env,p.lockObservation,p.expiresAt);
+ return _issueInitialStagedControl1680_(env,{...p,fence});
+}
+// Issue actual new fence/exclusion and ALL dependent reviewed records before
+// CAS. No extension of prior evidence, no activation, no seed mutation.
+// The external owner provider must supply fresh dependency evidence; this
+// helper never calls the old spreadsheet, fabricates receipts or renews dates.
+function _ownerRefreshFromManagement1680_(env,expected,p){
+ const fail=x=>{throw Error('OWNER_REFRESH_'+x);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ const key='confirmed_install_'+cfg.epoch+'_control_ref';
+ const raw=env.get(key);
+ if(!raw||!expected||!same(JSON.parse(raw),expected))fail('STALE_POINTER');
+ const identity={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha};
+ function read(r,kind){
+  if(!r||!r.id||r.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+r.sha+'.json')fail('REF');
+  const v=env.readAppData(r);
+  if(!v||v.name!==r.name||env.hash(v.text)!==r.sha)fail('DIGEST');
+  const obj=JSON.parse(v.text);
+  if(obj.kind!==kind||Object.keys(identity).some(k=>obj[k]!==identity[k]))fail('IDENTITY');
+  return obj;
+ }
+ function plan(kind,fields){
+  const body=JSON.stringify({...fields,...identity,kind}),sha=env.hash(body);
+  return {kind,body,sha,name:'portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json'};
+ }
+ function issue(o){
+  let a=env.find(o.name);
+  if(!Array.isArray(a)||a.length>1)fail('AMBIGUOUS');
+  if(!a.length){
+   const ref=env.create(o.name,o.body);a=env.find(o.name);
+   if(a.length!==1||a[0].id!==ref.id)fail('CREATE_UNCERTAIN');
+  }
+  const r={id:a[0].id,name:o.name,sha:o.sha},f=env.readAppData(r);
+  if(!f||f.name!==o.name||f.text!==o.body||env.hash(f.text)!==o.sha)fail('READBACK');
+  return r;
+ }
+ const old=read(expected,'control'),prevFence=read(old.fenceRef,'fence');
+ const fence=_ownerBindLockObservation1680_(env,p.lockObservation,p.expiresAt);
+ // Require a new observation of the same source. A changed Drive version must
+ // have independently reviewed delta evidence before this method is invoked.
+ if(old.expiresAt<=env.now()||fence.expiresAt<=old.expiresAt||
+    !prevFence.sourceFileIdSha||fence.sourceFileIdSha!==prevFence.sourceFileIdSha||
+    !Number.isSafeInteger(prevFence.observedAt)||fence.observedAt<=prevFence.observedAt||
+    (fence.sourceVersion!==prevFence.sourceVersion&&
+      !/^[a-f0-9]{64}$/.test(p.reviewedSourceDeltaSha||'')))fail('FRESH_FENCE_REQUIRED');
+ const fp=plan('fence',{...fence,...(p.reviewedSourceDeltaSha?{reviewedSourceDeltaSha:p.reviewedSourceDeltaSha}:{})});
+ const x={...p.exclusion,sourceFenceSha:fp.sha};
+ if(x.ownerReviewed!==true||!_confirmedLegacyExclusionValid_(x,fp.sha)||
+    !Number.isSafeInteger(x.expiresAt)||x.expiresAt<=old.expiresAt)fail('EXCLUSION');
+ const xp=plan('exclusion',x);
+ const kinds={seedRef:'seed',scheduleApprovalRef:'schedule-approval',readinessRef:'readiness',
+  publicationRef:'publication',navFileRef:'nav-file',backupPolicyRef:'backup-policy',
+  navCatalogRef:'nav-catalog',navMutationRef:'nav-mutation',observationCatalogRef:'observation-resolution'};
+ const wanted=Object.keys(kinds).filter(k=>old[k]&&k!=='seedRef').sort();
+ if(!p.records||!same(Object.keys(p.records).sort(),wanted))fail('DEPENDENCIES');
+ const next={...old};
+ let expiry=Math.min(fence.expiresAt,x.expiresAt);
+ const plans={};
+ for(const [k,kind] of Object.entries(kinds)){
+  if(!old[k])continue;
+  const prior=read(old[k],kind);
+  // Seed is immutable; rebind only its fence. All other existing records
+  // must be supplied explicitly by the reviewed provider, not guessed.
+  const v=k==='seedRef'?prior:p.records[k];
+  if(!v||v.ownerReviewed!==true)fail('DEPENDENCY_REVIEW');
+  if(k!=='seedRef'&&(!Number.isSafeInteger(v.expiresAt)||v.expiresAt<=old.expiresAt))fail('DEPENDENCY_EXPIRY');
+  if(k==='scheduleApprovalRef'&&(!same(v.plan,prior.plan)||v.backupEnabled!==prior.backupEnabled||v.approved!==true))fail('SCHEDULE_DRIFT');
+  if(k==='backupPolicyRef'&&(v.folderId!==prior.folderId||v.store!==prior.store||v.retention!==prior.retention||
+    !same(v.seed,prior.seed)||v.approved!==true))fail('BACKUP_DRIFT');
+  if(Number.isSafeInteger(v.expiresAt))expiry=Math.min(expiry,v.expiresAt);
+  const fields={...v};
+  if(Object.prototype.hasOwnProperty.call(prior,'fenceReceiptSha'))fields.fenceReceiptSha=fp.sha;
+  plans[k]=plan(kind,fields);
+ }
+ if(expiry<=old.expiresAt)fail('EXPIRY');
+ next.fenceRef=issue(fp);next.exclusionRef=issue(xp);
+ next.fenceReceiptSha=next.fenceRef.sha;next.exclusionReceiptSha=next.exclusionRef.sha;
+ next.expiresAt=expiry;
+ for(const [k,o] of Object.entries(plans))next[k]=issue(o);
+ const candidate=issue(plan('control',next));
+ // The existing CAS verifies identity, mode/flags, all references and the
+ // old pointer under the same UserLock. A failed CAS may leave immutable
+ // candidate objects, never an active new pointer.
+ return _ownerSwapControlCandidate1680_(env,expected,candidate);
+}
+function _issueInitialStagedControlGas1680_(p){
+ return _issueInitialStagedControl1680_(_ownerControlRecordGasEnv1680_(),p);
+}
+function _ownerStageFromManagementGas1680_(p){
+ return _ownerStageFromManagement1680_(_ownerControlRecordGasEnv1680_(),p);
+}
+function _ownerRefreshFromManagementGas1680_(expected,p){
+ return _ownerRefreshFromManagement1680_(_ownerControlRecordGasEnv1680_(),expected,p);
+}
+// Concrete local STAGED adapter for the existing coordinator. External
+// preflight, stop/fence/delta, reviewed approval, activation and rollback
+// remain owner-controlled ports. No web/RPC/trigger calls this entry.
+function _confirmedOwnerCutoverEntry1680_(io){
+ if(!io||typeof io.readStagingInput!=='function')throw Error('OWNER_CUTOVER_EXTERNAL_PORTS_UNBOUND');
+ const env=_ownerControlRecordGasEnv1680_();
+ const cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ const identity={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha};
+ return _runConfirmedOwnerCutover_({...io,stage(base,stopped,delta){
+  const p=io.readStagingInput(base,stopped,delta);
+  const fence=_ownerBindLockObservation1680_(env,p.lockObservation,p.expiresAt);
+  const fsha=env.hash(JSON.stringify({...fence,...identity,kind:'fence'}));
+  const xsha=env.hash(JSON.stringify({...p.exclusion,sourceFenceSha:fsha,...identity,kind:'exclusion'}));
+  if(fsha!==stopped.fenceSha||xsha!==stopped.exclusionSha)throw Error('OWNER_CUTOVER_FENCE_BINDING');
+  const issued=_ownerStageFromManagement1680_(env,p);
+  const preview=_confirmedInstalledOwnerSeed_().preview();
+  if(preview.binding.manifestSha!==issued.manifestSha||
+     preview.binding.fenceReceiptSha!==fsha||preview.binding.exclusionReceiptSha!==xsha)
+   throw Error('OWNER_CUTOVER_STAGE_READBACK');
+  return {mode:'STAGED',writesOpen:false,routeActive:false,controlSha:issued.controlSha,
+   bindingSha:preview.bindingSha,manifestSha:preview.binding.manifestSha,snapshotDigest:preview.binding.snapshotDigest};
+ }});
+}
+
+
+// Owner cutover local operations. No caller-facing RPC, no legacy operation.
+// External owner evidence must be supplied by the actual management/device
+// surfaces; these methods do not create or attest those observations.
+function _ownerInitialReadback1680_(authority,seed,hash){
+ const fail=()=>{throw Error('OWNER_INITIAL_READBACK');};
+ const before=authority.inspect();
+ if(!before||before.pending!==false||before.head.revision!==1||before.snapshotGeneration!==1||
+    before.source.sourceGeneration!==1||before.source.manifestSha!==seed.manifestSha)fail();
+ const v=authority.io.lock(()=>({bundle:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
+ const after=authority.inspect(),same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(!same(before,after)||v.bundle.generation!==1||v.snapshot.generation!==1||
+    v.snapshot.digest!==seed.snapshotDigest||hash(JSON.stringify(v.snapshot.rows))!==seed.snapshotDigest||
+    !same(v.snapshot.source,before.source)||v.snapshot.journal.length!==0)fail();
+ return {generation:1,pending:false,manifestSha:before.source.manifestSha,snapshotDigest:v.snapshot.digest,
+  head:before.head,source:before.source};
+}
+function _ownerInitialReadbackGas1680_(seed){
+ const p=_confirmedInstalledPorts_(),a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(p.cfg),p.cfg);
+ return _ownerInitialReadback1680_(a,seed,p.ownerIo.hash);
+}
+function _ownerInitializeAndReadbackGas1680_(seed,intent){
+ const b=_confirmedInstalledOwnerSeed_(),v=b.preview();
+ if(!seed||v.bindingSha!==seed.bindingSha||v.binding.manifestSha!==seed.manifestSha||
+    v.binding.snapshotDigest!==seed.snapshotDigest||!intent||intent.bindingSha!==seed.bindingSha)
+  throw Error('OWNER_INITIAL_BINDING');
+ // Existing bootstrap consumes the exact approved, single-use intent.
+ b.initialize(intent);
+ return {acknowledged:true,..._ownerInitialReadbackGas1680_(seed)};
+}
+function _ownerCheckScheduleInventory1680_(cfg,actual,expectedPlan){
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const names=expectedPlan.map(r=>r.handler).sort();
+ if(![7,8].includes(names.length)||!same(Object.keys(cfg.triggers).sort(),names)||
+    !Array.isArray(actual)||actual.length!==names.length||
+    names.some(h=>!cfg.triggers[h]||cfg.triggers[h].eventType!=='CLOCK'||cfg.triggers[h].source||
+      actual.filter(t=>t.handler===h&&t.uid===cfg.triggers[h].uid&&t.eventType==='CLOCK'&&!t.source).length!==1))
+  throw Error('OWNER_SCHEDULE_INVENTORY');
+ return {installed:names.length,triggers:cfg.triggers,active:false,uidReadback:true};
+}
+function _ownerArmSchedulesGas1680_(){
+ const p=_confirmedInstalledPorts_(),plan=p.ownerIo.withVerifiedReadFence(()=>p.ownerIo.readScheduleApproval()).plan;
+ const before=_snapshotGasOwnerTriggerInventory_();
+ if(before.length===0&&Object.keys(p.cfg.triggers).length===0)_confirmedInstalledRegisterSchedules_();
+ // No second creation when exact schedule is already present; partial or
+ // unknown inventory remains held rather than being blindly repaired.
+ return _ownerCheckScheduleInventory1680_(_confirmedInstalledPorts_().cfg,_snapshotGasOwnerTriggerInventory_(),plan);
+}
+function _ownerPromoteStaged1680_(env,expected,p,local){
+ const fail=x=>{throw Error('OWNER_ACTIVATE_'+x);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ const cfg=JSON.parse(env.get('confirmed_install_config_v1')),key='confirmed_install_'+cfg.epoch+'_control_ref';
+ const identity={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha};
+ function read(ref,kind){
+  if(!ref||!hex(ref.sha)||ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')fail('REF');
+  const raw=env.readAppData(ref);
+  if(!raw||raw.name!==ref.name||env.hash(raw.text)!==ref.sha)fail('DIGEST');
+  const v=JSON.parse(raw.text);
+  if(v.kind!==kind||Object.keys(identity).some(k=>v[k]!==identity[k]))fail('IDENTITY');
+  return v;
+ }
+ function issue(kind,value){
+  const body=JSON.stringify({...value,...identity,kind}),sha=env.hash(body),
+   name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+  let hits=env.find(name);
+  if(!Array.isArray(hits)||hits.length>1)fail('LOOKUP');
+  if(!hits.length){const r=env.create(name,body);hits=env.find(name);if(hits.length!==1||hits[0].id!==r.id)fail('CREATE');}
+  const ref={id:hits[0].id,name,sha};
+  if(env.readAppData(ref).text!==body||!same(read(ref,kind),JSON.parse(body)))fail('READBACK');
+  return ref;
+ }
+ if(!p||!local||['readInitial','inventory','verifyBackup'].some(k=>typeof local[k]!=='function'))fail('PORTS');
+ return env.withUserLock(()=>{
+  const current=()=>JSON.parse(env.get(key)||'null');
+  if(!expected||!same(current(),expected))fail('STALE_POINTER');
+  const old=read(expected,'control'),fence=read(old.fenceRef,'fence'),exclusion=read(old.exclusionRef,'exclusion');
+  const observed=_ownerBindLockObservation1680_(env,p.lockObservation,old.expiresAt);
+  const owner=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn()});
+  const check=owner.ownerIo.withVerifiedReadFence(()=>({control:owner.ownerIo.readOwnerControl(),schedule:owner.ownerIo.readScheduleApproval()}));
+  if(old.mode!=='STAGED'||old.writesOpen||old.routeActive||check.control.routeActive||
+     observed.sourceFileIdSha!==fence.sourceFileIdSha||observed.sourceVersion!==fence.sourceVersion||
+     observed.observedAt<fence.observedAt||!_confirmedLegacyExclusionValid_(exclusion,old.fenceReceiptSha))fail('FENCE');
+  const a=p.reviewedActivation;
+  if(!a||a.ownerReviewed!==true||a.approved!==true||a.controlSha!==expected.sha||
+     a.fenceReceiptSha!==old.fenceReceiptSha||a.exclusionReceiptSha!==old.exclusionReceiptSha||
+     a.lockEvidenceSha!==observed.sourceLockEvidenceSha||!Number.isSafeInteger(a.expiresAt)||a.expiresAt<=env.now()||
+     !hex(a.pcEvidenceSha)||!hex(a.mobileEvidenceSha)||!hex(a.sourceCollectionEvidenceSha)||!hex(a.leaseRefreshEvidenceSha)||
+     a.pcStagedTransportVerified!==true||a.mobileStagedTransportVerified!==true||
+     a.sourceCollectionReadback!==true||a.leaseRefreshReadback!==true)fail('OWNER_EVIDENCE');
+  const initial=local.readInitial({manifestSha:a.manifestSha,snapshotDigest:a.snapshotDigest});
+  if(!initial||initial.generation!==1||initial.pending!==false||initial.manifestSha!==a.manifestSha||
+     initial.snapshotDigest!==a.snapshotDigest||!same(initial.head,a.initialHead))fail('INITIAL');
+  const schedule=_ownerCheckScheduleInventory1680_(cfg,local.inventory(),check.schedule.plan);
+  const ready=read(old.readinessRef,'readiness');
+  if(ready.ownerReviewed!==true||ready.expiresAt<=env.now()||!Array.isArray(ready.entries)||
+     ready.entries.some(e=>e.confirmed!==true||!hex(e.readinessSha)||!same(e.source,initial.source)))fail('READINESS');
+  const routes=['DEVICE',...check.schedule.plan.filter(row=>row.handler!=='runConfirmedPortableBackup2230'&&row.handler!=='runPortfolioCloseWatchdog2030').map(row=>row.handler)];
+  if(routes.some(route=>!ready.entries.some(e=>e.route===route)))fail('READINESS_ROUTES');
+  const policy=read(old.backupPolicyRef,'backup-policy');
+  if(policy.ownerReviewed!==true||policy.approved!==true||policy.fenceReceiptSha!==old.fenceReceiptSha||
+     policy.expiresAt<=env.now()||policy.store!=='OWNER_PRIVATE_DRIVE_FILE'||policy.retention!=='KEEP_ALL_UNTIL_OWNER_REVIEW'||
+     !policy.seed||policy.seed.epoch!==cfg.epoch||policy.seed.revision!==1)fail('BACKUP_POLICY');
+  // Initial backup policy only knew epoch/revision before the first head
+  // existed. Bind the real two immutable object references now.
+  if((policy.seed.input||policy.seed.snapshot)&&!same(policy.seed,initial.head))fail('BACKUP_SEED');
+  const backup=local.verifyBackup({...policy,seed:initial.head},initial);
+  if(!backup||backup.backupReadback!==true||backup.restoreReadOnly!==true||
+     !same(backup.head,initial.head)||!hex(backup.archiveSha))fail('BACKUP_READBACK');
+  const next={...old,mode:'CONFIRMED',routeActive:true,writesOpen:true,
+    expiresAt:Math.min(old.expiresAt,a.expiresAt,policy.expiresAt,ready.expiresAt),
+    backupPolicyRef:issue('backup-policy',{...policy,seed:initial.head}),
+    activationEvidenceSha:env.hash(_confirmedInputCanonical_(a)),initialBackupSha:backup.archiveSha};
+  // Optional independently issued operational source/catalog references
+  // are only accepted when reviewed, current and tied to the same fence.
+  const kinds={publicationRef:'publication',navFileRef:'nav-file',navCatalogRef:'nav-catalog',
+   navMutationRef:'nav-mutation',observationCatalogRef:'observation-resolution'};
+  for(const [k,ref] of Object.entries(p.operatingRefs||{})){
+   if(!Object.prototype.hasOwnProperty.call(kinds,k))fail('OPERATING_REF');
+   const v=read(ref,kinds[k]);
+   if(v.ownerReviewed!==true||v.fenceReceiptSha!==old.fenceReceiptSha||
+      !Number.isSafeInteger(v.expiresAt)||v.expiresAt<=env.now())fail('OPERATING_EVIDENCE');
+   next[k]=ref;
+  }
+  const candidate=issue('control',next);
+  const preview=_makeConfirmedInstalledOwnerPorts_({...env,get:k=>k===key?JSON.stringify(candidate):env.get(k),withUserLock:fn=>fn()});
+  const verify=ports=>ports.ownerIo.withVerifiedReadFence(()=>{
+   const c=ports.ownerIo.readOwnerControl();
+   if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded||c.fenceReceiptSha!==old.fenceReceiptSha)fail('CONTROL');
+   return c;
+  });
+  verify(preview);
+  if(next.expiresAt<=env.now()||env.now()-observed.observedAt>300000||!same(current(),expected)||
+     !same(local.readInitial({manifestSha:a.manifestSha,snapshotDigest:a.snapshotDigest}),initial))fail('DRIFT');
+  _ownerCheckScheduleInventory1680_(cfg,local.inventory(),check.schedule.plan);
+  env.set(key,JSON.stringify(candidate));
+  if(!same(current(),candidate))fail('POINTER_UNCERTAIN');
+  verify(owner);
+  return {routeActive:true,writesOpen:true,controlSha:candidate.sha,expiresAt:next.expiresAt,
+   scheduleCount:schedule.installed,initialBackupSha:backup.archiveSha};
+ });
+}
+function _ownerPromoteStagedGas1680_(expected,p){
+ const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_(),
+   authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(owner.cfg),owner.cfg);
+ return _ownerPromoteStaged1680_(env,expected,p,{
+  readInitial:seed=>_ownerInitialReadback1680_(authority,seed,env.hash),
+  inventory:_snapshotGasOwnerTriggerInventory_,
+  verifyBackup:(policy,initial)=>_saveConfirmedPortableBackup_(authority,initial.head,initial.head,
+    owner.ownerIo.openExternalBackup(policy),env.hash)
+ });
+}
+// Close only the new project's write/read pointer, preserve immutable data
+// and the exact previous pointer for explicit reconciliation. No legacy
+// restore here. Scheduled functions fail closed once the pointer is absent.
+function _ownerCloseNewGas1680_(expected){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ const key='confirmed_install_'+cfg.epoch+'_control_ref',props=PropertiesService.getScriptProperties();
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ return env.withUserLock(()=>{
+  if(!expected||!same(JSON.parse(env.get(key)||'null'),expected))throw Error('OWNER_CLOSE_STALE_POINTER');
+  const archiveKey=key+'_closed_'+expected.sha;
+  env.set(archiveKey,JSON.stringify(expected));
+  if(!same(JSON.parse(env.get(archiveKey)),expected))throw Error('OWNER_CLOSE_PREIMAGE');
+  props.deleteProperty(key);
+  if(env.get(key)!==null)throw Error('OWNER_CLOSE_UNCERTAIN');
+  // Existing registered new triggers may be explicitly removed by the owner
+  // after closure; never claim they were removed if they still exist.
+  return {writesOpen:false,routeActive:false,schedulesInactive:_snapshotGasOwnerTriggerInventory_().length===0,
+   closedControlSha:expected.sha};
+ });
+}
+
+// Independent source-generation advance does not extend the external lease.
+// Bind already reviewed immutable publication/readiness refs before calling
+// the existing publisher. The old and next generation targets can coexist;
+// resolveTarget checks the actual committed source. No HTTP/client access.
+function _ownerAttachPublication1680_(env,authority,expected,refs){
+ const fail=x=>{throw Error('OWNER_PUBLICATION_LINK_'+x);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+  !isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const cfg=JSON.parse(env.get('confirmed_install_config_v1')),key='confirmed_install_'+cfg.epoch+'_control_ref';
+ const identity={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha};
+ function read(ref,kind){
+  if(!ref||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||!hex(ref.sha)||
+     ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')fail('REFERENCE');
+  const raw=env.readAppData(ref);
+  if(!raw||raw.name!==ref.name||env.hash(raw.text)!==ref.sha)fail('DIGEST');
+  const v=JSON.parse(raw.text);
+  if(v.kind!==kind||Object.keys(identity).some(k=>v[k]!==identity[k])||v.ownerReviewed!==true)fail('IDENTITY');
+  return v;
+ }
+ return env.withUserLock(()=>{
+  const current=()=>JSON.parse(env.get(key)||'null');
+  if(!expected||!same(current(),expected))fail('STALE_POINTER');
+  const old=read(expected,'control');
+  const ports=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn()});
+  const c=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.readOwnerControl());
+  if(old.mode!=='CONFIRMED'||!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)fail('PAUSED');
+  const pub=read(refs?.publicationRef,'publication'),ready=read(refs?.readinessRef,'readiness');
+  for(const v of [pub,ready]){
+   if(!Number.isSafeInteger(v.expiresAt)||v.expiresAt<=env.now()||
+      v.expiresAt>old.expiresAt||(v.fenceReceiptSha!==undefined&&v.fenceReceiptSha!==old.fenceReceiptSha))fail('LEASE');
+  }
+  if(pub.fenceReceiptSha!==old.fenceReceiptSha||pub.sourceEvidenceVerified!==true||
+     !Array.isArray(pub.targetDates)||!pub.targetDates.length||!pub.targetDates.every(day)||
+     new Set(pub.targetDates).size!==pub.targetDates.length)fail('PUBLICATION');
+  const before=authority.inspect();
+  if(!before||before.pending!==false)fail('PENDING');
+  const prior=authority.io.lock(()=>authority.io.readCommittedInputs());
+  const prepared=_prepareConfirmedSourcePublication_(pub.data,pub.evidence,prior,env.hash);
+  if(!same(before.source,prepared.expected)||!same(pub.expectedSource,prepared.expected))fail('STALE_SOURCE');
+  if(!Array.isArray(ready.entries)||!ready.entries.length)fail('READINESS');
+  const seen=new Set();
+  for(const e of ready.entries){
+   if(!e||typeof e.route!=='string'||(e.route!=='DEVICE'&&
+      (!Object.prototype.hasOwnProperty.call(cfg.triggers,e.route)||['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(e.route)))||
+      !day(e.date)||e.confirmed!==true||!hex(e.readinessSha)||
+      !(same(e.source,prepared.expected)||same(e.source,prepared.source)))fail('READINESS');
+   const k=_confirmedInputCanonical_([e.source,e.route,e.route==='DEVICE'?e.date:null]);
+   if(seen.has(k))fail('AMBIGUOUS_TARGET');
+   seen.add(k);
+  }
+  if(!ready.entries.some(e=>same(e.source,prepared.source)&&pub.targetDates.includes(e.date)))fail('NEXT_READINESS');
+  const next={...old,publicationRef:refs.publicationRef,readinessRef:refs.readinessRef};
+  const body=JSON.stringify(next),sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-control-'+sha+'.json';
+  let hits=env.find(name);
+  if(!Array.isArray(hits)||hits.length>1)fail('LOOKUP');
+  if(!hits.length){const r=env.create(name,body);hits=env.find(name);if(hits.length!==1||hits[0].id!==r.id)fail('CREATE');}
+  const candidate={id:hits[0].id,name,sha};
+  if(!same(read(candidate,'control'),next))fail('READBACK');
+  const preview=_makeConfirmedInstalledOwnerPorts_({...env,get:k=>k===key?JSON.stringify(candidate):env.get(k),withUserLock:fn=>fn()});
+  preview.ownerIo.withVerifiedReadFence(()=>{preview.ownerIo.readOwnerControl();preview.ownerIo.readVerifiedPublication();});
+  if(env.now()>=Math.min(old.expiresAt,pub.expiresAt,ready.expiresAt)||!same(current(),expected)||
+     !same(authority.inspect(),before))fail('DRIFT');
+  env.set(key,JSON.stringify(candidate));
+  if(!same(current(),candidate))fail('POINTER_UNCERTAIN');
+  return {linked:true,controlRef:candidate,expectedSource:prepared.expected,nextSource:prepared.source,expiresAt:old.expiresAt};
+ });
+}
+function _ownerAttachPublicationGas1680_(expected,refs){
+ const env=_ownerControlRecordGasEnv1680_(),p=_confirmedInstalledPorts_();
+ return _ownerAttachPublication1680_(env,_makeConfirmedInputAuthority_(_confirmedInputGasPort_(p.cfg),p.cfg),expected,refs);
+}

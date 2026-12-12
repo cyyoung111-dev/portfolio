@@ -1,0 +1,239 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+const hash=s=>createHash('sha256').update(s).digest('hex');
+const ctx=vm.createContext({});
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+function fixture(){
+ const cfg={epoch:'synthetic-adapter-1211',projectId:'fixture_project_123456789',cloudAppId:'fixture_cloud_app_123456789',packageSha:hash('pkg'),release:hash('pkg'),identity:'fixture_cloud_app_123456789',credentialSha:hash('fixture-credential'),legacyCredentialSha:hash('old'),maxObjectBytes:5000000,triggers:{}};
+ const prefix='confirmed_install_'+cfg.epoch+'_',props=new Map([['confirmed_install_config_v1',JSON.stringify(cfg)]]),files=new Map();
+ const id='fixture_approval_123456789';let now=1000,locked=false,seq=0;
+ const put=(kind,v)=>{const text=JSON.stringify({epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,kind,...v}),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json',id='fixture_object_'+(++seq)+'_123456789';files.set(id,{name,text});return {id,name,sha}};
+ const exclusion=put('exclusion',{ownerReviewed:true,legacyExcluded:true,activeLegacyWriters:0,expiresAt:2000});
+ const fence=put('fence',{ownerReviewed:true,sourceFrozen:true,expiresAt:2000});
+ const seed=put('seed',{ownerReviewed:true,fenceReceiptSha:fence.sha,rawBaselineSha:hash('raw'),quarantineSha:hash('q'),sourceReceiptSha:hash('src'),quarantineApprovalSha:hash('qa'),sourceEvidenceVerified:true,quarantineApproved:true,data:{},evidence:{},rows:[]});
+ const control={ownerReviewed:true,mode:'STAGED',routeActive:false,writesOpen:false,expiresAt:2000,exclusionRef:exclusion,fenceRef:fence,exclusionReceiptSha:exclusion.sha,fenceReceiptSha:fence.sha,seedRef:seed};
+ function setControl(){props.set(prefix+'control_ref',JSON.stringify(put('control',control)));}
+ setControl();
+ const env={projectId:()=>cfg.projectId,hash,now:()=>now,nonce:()=> 'nonce',get:k=>props.get(k)??null,set:(k,v)=>props.set(k,v),remove:k=>props.delete(k),
+ withUserLock(fn){assert.equal(locked,false);locked=true;try{return fn()}finally{locked=false}},listOwnerTriggers:()=>[],readAppData:ref=>files.get(ref.id),
+ findAppData:name=>[...files.entries()].filter(([,v])=>v.name===name).map(([id,v])=>({id,name:v.name})),
+ createAppData(name,text){const id='fixture_issued_'+(++seq)+'_123456789';files.set(id,{name,text});return {id,name};}};
+ const p=ctx._makeConfirmedInstalledOwnerPorts_(env);
+ return {p,cfg,props,prefix,id,files,control,put,setControl,env,expire:()=>{now=2000}};
+}
+test('owner adapter refuses wrong project, absent evidence, expired receipts, and tampered AppData',()=>{
+ let f=fixture();assert.throws(()=>ctx._makeConfirmedInstalledOwnerPorts_({...f.env,projectId:()=> 'wrong'}),/CONFIG/);
+ const read=()=>f.p.ownerIo.withVerifiedReadFence(()=>f.p.ownerIo.readOwnerControl());
+ assert.equal(read().routeActive,false);assert.throws(()=>f.p.ownerIo.readOwnerControl(),/LEASE/);
+ const ref=JSON.parse(f.props.get(f.prefix+'control_ref'));f.files.get(ref.id).text+=' ';assert.throws(read,/RECEIPT_READBACK/);
+ f=fixture();f.expire();assert.throws(read,/CONTROL/);
+ f=fixture();f.props.delete(f.prefix+'control_ref');assert.throws(read,/MISSING_RECORD/);
+});
+test('separate owner approval is bound and single use; invalid binding does not consume',()=>{
+ const f=fixture(),binding={a:1},digest=hash(ctx._confirmedInputCanonical_(binding)),key=f.prefix+'approval_'+f.id;
+ f.props.set(key,JSON.stringify({approved:true,epoch:f.cfg.epoch,packageSha:f.cfg.packageSha,bindingSha:digest,purpose:'INITIAL_CONFIRMED_SEED',expiresAt:2000}));
+ const verify=(b,d)=>f.p.ownerIo.withVerifiedReadFence(()=>f.p.ownerIo.verifyOwnerApproval(f.id,b,d));
+ assert.throws(()=>verify({a:2},digest),/APPROVAL/);assert.ok(f.props.has(key));
+ assert.equal(verify(binding,digest).approved,true);assert.equal(f.props.has(key),false);assert.throws(()=>verify(binding,digest),/MISSING_RECORD/);
+});
+test('readiness is pinned to exact source and unique target; observation stays durable and pending',()=>{
+ const f=fixture(),source={manifestSha:hash('source'),sourceGeneration:1},date='2026-12-10';
+ f.control.readinessRef=f.put('readiness',{ownerReviewed:true,expiresAt:2000,entries:[{route:'DEVICE',date,source,confirmed:true,readinessSha:hash('r')}]});
+ f.setControl();const io=f.p.operatingIo;
+ io.withExecutionLease(()=>{assert.equal(io.resolveTarget('DEVICE',date,source).date,date);assert.throws(()=>io.resolveTarget('DEVICE',date,{...source,sourceGeneration:2}),/READINESS/);
+ const b={runId:hash('event'),handler:'handleSnapshotIntegritySheetEdit'};assert.equal(io.handleObservation(b,'REGISTER_IMPACT',{}).queued,true);assert.equal(io.handleObservation(b,'REGISTER_IMPACT',{}).replayed,true);
+ assert.equal(JSON.parse(f.props.get(f.prefix+'observation_'+b.runId)).status,'PENDING_TARGET_RESOLUTION');});
+});
+
+function navFixture(){
+ const f=fixture(),row=['2026-12-10','F00001','Fund',1250,'2026-12-10',1000,1250,'','HANWHA_2045_CRPE'];
+ const sourceRef=f.put('nav-source',{ownerReviewed:true,confirmed:true,sourceType:'OFFICIAL_FILE',
+  rawSha:hash('fixture-original-official-file'),normalizedSha:hash(ctx._confirmedInputCanonical_([row])),
+  provider:'fixture-provider',instrumentId:'fixture-class',parserVersion:'fixture-parser-v1',collectedAt:900,rows:[row]});
+ f.control.mode='CONFIRMED';f.control.writesOpen=true;f.control.routeActive=true;
+ f.control.navCatalogRef=f.put('nav-catalog',{ownerReviewed:true,fenceReceiptSha:f.control.fenceReceiptSha,expiresAt:2000,entries:[{row,sourceRef}]});
+ f.setControl();
+ const request={payloadSha:hash('request-one'),source:{manifestSha:hash('manifest-one'),sourceGeneration:1},
+  row,expectedRowSha:null,date:'2026-12-10'};
+ const verify=r=>f.p.operatingIo.withExecutionLease(()=>f.p.operatingIo.verifyNavMutation(r));
+ return {...f,row,sourceRef,request,verify};
+}
+test('reviewed NAV extract issues distinct durable request receipts; same request reuses exact bytes',()=>{
+ const f=navFixture(),n=f.files.size;
+ const a=f.verify(f.request);assert.equal(a.confirmed,true);assert.equal(f.files.size,n+1);
+ assert.equal(f.verify(f.request).receiptSha,a.receiptSha);assert.equal(f.files.size,n+1);
+ const b=f.verify({...f.request,payloadSha:hash('request-two'),source:{manifestSha:hash('manifest-two'),sourceGeneration:2}});
+ assert.notEqual(b.receiptSha,a.receiptSha);assert.equal(f.files.size,n+2);
+ const issued=[...f.files.values()].filter(x=>x.name.includes('nav-mutation-issued'));
+ assert.equal(issued.length,2);assert.equal(JSON.parse(issued[0].text).sourceRef.sha,f.sourceRef.sha);
+});
+test('NAV evidence mismatch, duplicate evidence, tampered official extract and paused control fail without issuance',()=>{
+ let f=navFixture(),n=f.files.size;
+ assert.throws(()=>f.verify({...f.request,row:f.row.map((v,i)=>i===3?1300:v)}),/NAV_MUTATION_EVIDENCE/);assert.equal(f.files.size,n);
+ f.files.get(f.sourceRef.id).text+=' ';assert.throws(()=>f.verify(f.request),/RECEIPT_READBACK/);assert.equal(f.files.size,n);
+ f=navFixture();f.control.writesOpen=false;f.setControl();n=f.files.size;
+ assert.throws(()=>f.verify(f.request),/NAV_MUTATION_EVIDENCE/);assert.equal(f.files.size,n);
+ f=navFixture();f.control.navCatalogRef=f.put('nav-catalog',{ownerReviewed:true,fenceReceiptSha:f.control.fenceReceiptSha,expiresAt:2000,
+ entries:[{row:f.row,sourceRef:f.sourceRef},{row:f.row,sourceRef:f.sourceRef}]});f.setControl();n=f.files.size;
+ assert.throws(()=>f.verify(f.request),/NAV_MUTATION_EVIDENCE/);assert.equal(f.files.size,n);
+});
+
+test('reviewed observation queue only accepts exact source and completion proof; retains pending and terminal records',()=>{
+ const f=fixture(),io=f.p.operatingIo,source={manifestSha:hash('source'),sourceGeneration:2};
+ f.control.mode='CONFIRMED';f.control.writesOpen=true;f.control.routeActive=true;
+ const b={runId:hash('observe'),handler:'handleSnapshotIntegritySheetEdit',startedAt:1000};
+ const key=f.prefix+'observation_'+b.runId;
+ io.withExecutionLease(()=>io.handleObservation(b,'REGISTER_IMPACT',{}));
+ const item={runId:b.runId,observationSha:hash(ctx._confirmedInputCanonical_(JSON.parse(f.props.get(key)))),
+  resolutionSha:hash('reviewed-target'),source,dates:['2026-12-10','2026-12-09']};
+ f.control.observationCatalogRef=f.put('observation-resolution',{ownerReviewed:true,fenceReceiptSha:f.control.fenceReceiptSha,
+  expiresAt:2000,entries:[item]});f.setControl();
+ io.withExecutionLease(()=>{
+  assert.equal(io.nextObservation({...source,sourceGeneration:3}),null);
+  const p=io.nextObservation(source);assert.equal(p.dates[0],'2026-12-09');
+  const progress={source,dates:p.dates,pendingCount:1,verifiedCount:1,receiptsSha:hash('one')};
+  assert.throws(()=>io.completeObservation(p,progress),/OBSERVATION_COMPLETION/);
+  assert.equal(JSON.parse(f.props.get(key)).status,'PENDING_TARGET_RESOLUTION');
+  const done=io.completeObservation(p,{...progress,pendingCount:0,verifiedCount:2,receiptsSha:hash('both')});
+  assert.equal(done.completed,true);assert.equal(io.nextObservation(source),null);
+  assert.equal(JSON.parse(f.props.get(key)).status,'COMPLETED');
+ });
+});
+
+test('prepared baseline can be read without legacy control; mutation and drift fail closed',()=>{
+ const f=fixture(),rows=[['2026-12-10','005930','fixture',1,100,100,110,110,10,10,'TEST','']];
+ const text=JSON.stringify({rows}),ref={id:'fixture_prepared_123456789',name:'portfolio-prepared-fixture.json',sha:hash(text)};
+ f.files.set(ref.id,{name:ref.name,text});
+ const preview=f.put('preview',{ownerReviewed:true,mode:'PREPARED_NOT_ACTIVE',baselineSha:hash('baseline'),capturedAt:'2026-12-11T15:41:25+09:00',rowCount:1,quarantineCount:0,rowsRef:ref,rowsField:'rows'});
+ f.props.set(f.prefix+'preview_ref',JSON.stringify(preview));f.props.delete(f.prefix+'control_ref');
+ const req={epoch:f.cfg.epoch,credential:'fixture-credential',offset:0,limit:20,previewSha:null};
+ const before=JSON.stringify([...f.props]),size=f.files.size,result=f.p.ownerIo.readPreparedPreview(req);
+ assert.equal(result.mode,'PREPARED_NOT_ACTIVE');assert.equal(result.writesOpen,false);assert.equal(result.routeActive,false);
+ assert.equal(result.rows[0][1],'005930');assert.equal(result.total,1);
+ assert.equal(JSON.stringify([...f.props]),before);assert.equal(f.files.size,size);
+ assert.throws(()=>f.p.ownerIo.readPreparedPreview({...req,credential:'old'}),/PREVIEW_REQUEST/);
+ assert.throws(()=>f.p.ownerIo.readPreparedPreview({...req,action:'mutateSource'}),/PREVIEW_REQUEST/);
+ assert.throws(()=>f.p.ownerIo.readPreparedPreview({...req,previewSha:hash('changed')}),/PREVIEW_CHANGED/);
+ assert.throws(()=>f.p.ownerIo.withVerifiedReadFence(()=>f.p.ownerIo.readOwnerControl()),/MISSING_RECORD/);
+ f.files.get(ref.id).text+=' ';assert.throws(()=>f.p.ownerIo.readPreparedPreview(req),/PREVIEW_READBACK/);
+});
+
+test('destination authority exclusion preserves UNKNOWN history without claiming all legacy processes stopped',()=>{
+ const f=fixture(),hex=hash('evidence');
+ const fence=f.put('fence',{ownerReviewed:true,sourceFrozen:true,sourceRestrictionVerified:true,sourceLockEvidenceSha:hex,expiresAt:2000});
+ const proof={ownerReviewed:true,legacyExcluded:true,exclusionScope:'DESTINATION_AUTHORITY',activeLegacyWriters:null,
+  activeDestinationLegacyWriters:0,destinationAppIsolated:true,legacyCredentialRejected:true,legacyIngressClosed:true,
+  externalWritersBlocked:true,sourceFenceSha:fence.sha,isolationEvidenceSha:hex,ingressEvidenceSha:hex,expiresAt:2000};
+ f.control.fenceRef=fence;f.control.fenceReceiptSha=fence.sha;
+ function bind(overrides={}){const x=f.put('exclusion',{...proof,...overrides});f.control.exclusionRef=x;f.control.exclusionReceiptSha=x.sha;f.setControl();}
+ bind();
+ const read=()=>f.p.operatingIo.withExecutionLease(()=>f.p.operatingIo.readControl());
+ const c=read();assert.equal(c.exclusionScope,'DESTINATION_AUTHORITY');assert.equal(c.activeLegacyWriters,null);
+ assert.equal(c.activeDestinationLegacyWriters,0);assert.equal(c.legacyWriteDisabled,true);
+ for(const bad of [{activeDestinationLegacyWriters:1},{legacyIngressClosed:false},{externalWritersBlocked:false},
+   {legacyCredentialRejected:false},{destinationAppIsolated:false},{sourceFenceSha:hash('wrong')},{isolationEvidenceSha:''},
+   {ingressEvidenceSha:''},{expiresAt:1000},{exclusionScope:'UNKNOWN'}]){
+  bind(bad);assert.throws(read,/EXTERNAL_EVIDENCE/);
+ }
+ bind();const unlocked=f.put('fence',{ownerReviewed:true,sourceFrozen:true,sourceRestrictionVerified:false,sourceLockEvidenceSha:hex,expiresAt:2000});
+ f.control.fenceRef=unlocked;f.control.fenceReceiptSha=unlocked.sha;
+ bind({sourceFenceSha:unlocked.sha});assert.throws(read,/EXTERNAL_EVIDENCE/);
+});
+
+function publicationLinkFixture(){
+ const f=fixture(),date='2026-12-10',later='2026-12-11';
+ const schemas={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
+  closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
+ const data={ledger:[],nav:[],fundUnits:[],closingPrices:[[date,'005930','fixture',100,'','KRX']],fx:[[date,'USD',1400,'fixture','MAR']],referenceData:{codeRows:[['005930','fixture','주식','','KRW','KR']],settings:{}}};
+ const evidence=Object.fromEntries(Object.entries(data).map(([n,v])=>[n,{schema:schemas[n],revision:'r1',origin:'fixture',asOf:date,marketDates:{KRX:date,US:date,FX:date},confirmed:true,contentSha:hash(ctx._confirmedInputCanonical_(v))}]));
+ const prior=ctx._prepareConfirmedSourcePublication_(data,evidence,null,hash);
+ const nextData=JSON.parse(JSON.stringify(data)),nextEvidence=JSON.parse(JSON.stringify(evidence));
+ nextData.closingPrices.push([later,'005930','fixture',101,'','KRX']);
+ nextEvidence.closingPrices={...nextEvidence.closingPrices,revision:'r2',asOf:later,marketDates:{KRX:later,US:date,FX:date},contentSha:hash(ctx._confirmedInputCanonical_(nextData.closingPrices))};
+ const next=ctx._prepareConfirmedSourcePublication_(nextData,nextEvidence,prior.bundle,hash);
+ f.control.mode='CONFIRMED';f.control.writesOpen=true;f.control.routeActive=true;
+ const oldReady={route:'DEVICE',date,source:prior.source,confirmed:true,readinessSha:hash('old')};
+ f.control.readinessRef=f.put('readiness',{ownerReviewed:true,expiresAt:2000,entries:[oldReady]});f.setControl();
+ const pointer=()=>JSON.parse(f.props.get(f.prefix+'control_ref')),expected=pointer();
+ const pub={ownerReviewed:true,sourceEvidenceVerified:true,fenceReceiptSha:f.control.fenceReceiptSha,expiresAt:1900,
+  expectedSource:prior.source,data:nextData,evidence:nextEvidence,targetDates:[later]};
+ const ready={ownerReviewed:true,expiresAt:1900,entries:[oldReady,{route:'DEVICE',date:later,source:next.source,confirmed:true,readinessSha:hash('new')}]};
+ const refs=()=>({publicationRef:f.put('publication',pub),readinessRef:f.put('readiness',ready)});
+ const env={...f.env,find:f.env.findAppData,create:f.env.createAppData};
+ let pending=false;
+ const authority={inspect:()=>({source:prior.source,pending}),io:{lock:fn=>fn(),readCommittedInputs:()=>prior.bundle}};
+ return {...f,prior,next,pub,ready,refs,pointer,expected,env,authority,setPending:()=>{pending=true},
+  link:(r,e=expected)=>ctx._ownerAttachPublication1680_(env,authority,e,r)};
+}
+test('reviewed publication and generation readiness attach without changing fence, lease, or writer state',()=>{
+ const f=publicationLinkFixture(),refs=f.refs(),result=f.link(refs);
+ assert.equal(result.linked,true);assert.equal(result.expiresAt,2000);
+ assert.equal(result.nextSource.manifestSha,f.next.source.manifestSha);
+ const after=JSON.parse(f.files.get(f.pointer().id).text);
+ const before=JSON.parse(f.files.get(f.expected.id).text);
+ assert.deepEqual(after,{...before,...refs});
+ f.p.operatingIo.withExecutionLease(()=>{
+  assert.equal(f.p.operatingIo.resolveTarget('DEVICE','2026-12-10',f.prior.source).date,'2026-12-10');
+  assert.equal(f.p.operatingIo.resolveTarget('DEVICE','2026-12-11',f.next.source).date,'2026-12-11');
+ });
+ assert.throws(()=>f.link(refs),/STALE_POINTER/);
+});
+test('publication attach refuses stale source, pending authority, unreviewed or ambiguous targets, and expired/extended lease',()=>{
+ for(const [mutate,error] of [
+  [f=>{f.pub.expectedSource=f.next.source},/STALE_SOURCE/],
+  [f=>f.setPending(),/PENDING/],
+  [f=>{f.ready.entries[1].confirmed=false},/READINESS/],
+  [f=>{f.ready.entries.push(f.ready.entries[1])},/AMBIGUOUS_TARGET/],
+  [f=>{f.ready.entries.pop()},/NEXT_READINESS/],
+  [f=>{f.pub.expiresAt=2100},/LEASE/],
+  [f=>{f.ready.expiresAt=1000},/LEASE/],
+  [f=>{f.pub.fenceReceiptSha=hash('wrong')},/LEASE/]
+ ]){
+  const f=publicationLinkFixture();mutate(f);
+  assert.throws(()=>f.link(f.refs()),error);
+  assert.deepEqual(f.pointer(),f.expected);
+ }
+});
+
+function reviewedIssueFixture(){
+ const f=publicationLinkFixture();
+ const review={...f.pub,targets:[{route:'DEVICE',date:'2026-12-11',source:f.next.source,confirmed:true,reviewSha:hash('verified-target')}]};
+ let calls=0;
+ const calc=({date,manifest,inputs})=>{calls++;assert.equal(date,'2026-12-11');
+  assert.equal(manifest.generation,2);assert.equal(inputs.closingPrices[1][3],101);
+  return {confirmed:true,rows:[[date,'005930','fixture',1,100,100,101,101,1,1,'KRX','']]};};
+ const ref=()=>f.put('publication-review',review);
+ const issue=(r=ref(),calculate=calc)=>ctx._ownerIssueReviewedPublication1680_(f.env,f.authority,f.expected,r,calculate);
+ return {...f,review,ref,issue,calls:()=>calls};
+}
+test('one owner operation issues immutable verified publication and readiness then links through v5 without renewing lease',()=>{
+ const f=reviewedIssueFixture(),r=f.ref(),before=f.pointer(),out=f.issue(r);
+ assert.equal(out.outcome,'LINKED');assert.equal(out.linked,true);assert.equal(f.calls(),1);
+ assert.notDeepEqual(f.pointer(),before);assert.equal(out.expiresAt,2000);
+ const pub=JSON.parse(f.files.get(out.publicationRef.id).text),ready=JSON.parse(f.files.get(out.readinessRef.id).text);
+ assert.equal(pub.sourceReviewRef.sha,r.sha);assert.equal(ready.sourceReviewRef.sha,r.sha);
+ assert.equal(pub.expiresAt,1900);assert.deepEqual(pub.targetDates,['2026-12-11']);
+ assert.equal(ready.entries.length,2);assert.equal(ready.entries[1].source.manifestSha,f.next.source.manifestSha);
+ assert.equal(f.authority.inspect().source.manifestSha,f.prior.source.manifestSha);
+});
+test('review bridge never links unverified, stale, tampered, expired or failed calculation input',()=>{
+ for(const [mutate,error] of [
+  [f=>{f.review.sourceEvidenceVerified=false},/REVIEW/],
+  [f=>{f.review.expectedSource=f.next.source},/STALE_SOURCE/],
+  [f=>{f.review.targets[0].source=f.prior.source},/TARGET/],
+  [f=>{f.review.targets[0].reviewSha=''},/TARGET/],
+  [f=>{f.review.targets.push(f.review.targets[0])},/AMBIGUOUS_TARGET/],
+  [f=>{f.review.expiresAt=2100},/REVIEW/],
+  [f=>{f.review.data.closingPrices[1][3]++},/EVIDENCE_MISMATCH/]
+ ]){
+  const f=reviewedIssueFixture();mutate(f);assert.throws(()=>f.issue(),error);
+  assert.deepEqual(f.pointer(),f.expected);
+ }
+ let f=reviewedIssueFixture(),r=f.ref();f.files.get(r.id).text+=' ';
+ assert.throws(()=>f.issue(r),/DIGEST/);assert.deepEqual(f.pointer(),f.expected);
+ f=reviewedIssueFixture();assert.throws(()=>f.issue(f.ref(),()=>{throw Error('MISSING_CONFIRMED_PRICE')}),/MISSING_CONFIRMED_PRICE/);
+ assert.deepEqual(f.pointer(),f.expected);
+});
