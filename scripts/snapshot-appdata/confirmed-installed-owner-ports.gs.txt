@@ -74,6 +74,11 @@ function _makeConfirmedInstalledOwnerPorts_(env){
     quarantineSha:s.quarantineSha,sourceReceiptSha:s.sourceReceiptSha,quarantineApprovalSha:s.quarantineApprovalSha,
     sourceEvidenceVerified:true,quarantineApproved:true};
  }
+ function readLinkedPublication(){
+  const c=control();
+  if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true)fail('PUBLICATION_PAUSED');
+  return c.publicationRef?readVerifiedPublication():null;
+ }
  function readVerifiedPublication(){
   const c=control();
   if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true)fail('PUBLICATION_PAUSED');
@@ -292,7 +297,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
     nextOffset:req.offset+page.length<rows.length?req.offset+page.length:null,rows:page};
   });
  }
- const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,
+ const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,
   openExternalBackup:env.openExternalBackup,listOwnerTriggers:env.listOwnerTriggers,runNonce:env.nonce,
   verifyOwnerApproval,now,hash,today:env.today};
  return {cfg,operatingIo,ownerIo};
@@ -935,7 +940,9 @@ function _ownerAttachPublication1680_(env,authority,expected,refs){
   if(!Array.isArray(ready.entries)||!ready.entries.length)fail('READINESS');
   const seen=new Set();
   for(const e of ready.entries){
-   if(!e||typeof e.route!=='string'||!e.route||!day(e.date)||e.confirmed!==true||!hex(e.readinessSha)||
+   if(!e||typeof e.route!=='string'||(e.route!=='DEVICE'&&
+      (!Object.prototype.hasOwnProperty.call(cfg.triggers,e.route)||['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(e.route)))||
+      !day(e.date)||e.confirmed!==true||!hex(e.readinessSha)||
       !(same(e.source,prepared.expected)||same(e.source,prepared.source)))fail('READINESS');
    const k=_confirmedInputCanonical_([e.source,e.route,e.route==='DEVICE'?e.date:null]);
    if(seen.has(k))fail('AMBIGUOUS_TARGET');
