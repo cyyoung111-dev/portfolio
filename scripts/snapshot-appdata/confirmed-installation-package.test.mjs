@@ -77,7 +77,9 @@ test('client code parses and immutable mutation request retains exact checkpoint
 
 test('uncertain device response retains the original event even if next request is paused',async()=>{
  const html=fixture().ctx._confirmedDeviceHtml_(),client=html.split('<script>')[1].split('</script>')[0];
- const fragment=client.slice(client.indexOf('async function transmit()'),client.indexOf("$(\'connect\').onclick"));
+ const start=client.indexOf('async function transmit()'),end=client.indexOf("$('googleConnect').onclick",start);
+ assert.ok(start>=0&&end>start,'transmit fragment boundary');
+ const fragment=client.slice(start,end);
  let attempts=0,cleared=0;
  const ctx={pending:{eventId:'fixture-event'},pendingUncertain:false,busy:false,
   rpc:async()=>{if(++attempts===1)throw Error('lost');return {ok:false,error:'CONFIRMED_ENTRY_SAVES_PAUSED'};},
