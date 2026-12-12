@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const ctx=vm.createContext({});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link','confirmed-owner-staged-readiness','confirmed-owner-kmb-collector'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link','confirmed-owner-staged-readiness','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
 function fixture(){
  const cfg={epoch:'synthetic-adapter-1211',projectId:'fixture_project_123456789',cloudAppId:'fixture_cloud_app_123456789',packageSha:hash('pkg'),release:hash('pkg'),identity:'fixture_cloud_app_123456789',credentialSha:hash('fixture-credential'),legacyCredentialSha:hash('old'),maxObjectBytes:5000000,triggers:{}};
  const prefix='confirmed_install_'+cfg.epoch+'_',props=new Map([['confirmed_install_config_v1',JSON.stringify(cfg)]]),files=new Map();
@@ -306,4 +306,26 @@ test('cutover FX gap fails closed on missing day, overlap conflict, wrong bounda
  f=fxGapFixture734();f.fx.rows[1][1]=1399;assert.throws(f.review,/DAY_2026-12-07/);
  f=fxGapFixture734();f.data.fx[0][0]='2026-12-03';assert.throws(f.review,/BOUNDARY/);
  f=fxGapFixture734();assert.throws(()=>ctx._ownerReviewCutoverFxGap734_(f.data,f.evidence,f.prior.bundle,f.fx,[],hash,()=>({confirmed:false})),/CALCULATION/);
+});
+
+test('reviewed FX gap links immutable review for existing publisher without changing generation or control',()=>{
+ const g=fxGapFixture734(),f=publicationLinkFixture(),review=g.review(),source=g.prior.source;
+ const handlers=['runPendingTradeSnapshotRebuild','runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845',
+  'runPortfolioCloseBackfill2210','runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010'];
+ const cfg={...f.cfg,triggers:Object.fromEntries(handlers.concat(['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230']).map(h=>[h,{}]))};
+ f.control.readinessRef=f.put('readiness',{ownerReviewed:true,expiresAt:2000,entries:handlers.map(route=>({route,date:'2026-12-10',source,confirmed:true,readinessSha:hash(route)}))});
+ f.setControl();const expected=f.pointer(),before=JSON.stringify([...f.props]),size=f.files.size;
+ const authority={inspect:()=>({source,pending:false}),io:{lock:fn=>fn(),readCommittedInputs:()=>g.prior.bundle}};
+ const owner={cfg,ownerIo:f.p.ownerIo};
+ const approval={ownerReviewed:true,reviewSha:review.reviewSha,rawSha:g.fx.rawSha,closed:[],expiresAt:1900};
+ let called=0;
+ const link=(e,r)=>{called++;assert.deepEqual(JSON.parse(JSON.stringify(e)),expected);
+  const v=JSON.parse(f.files.get(r.id).text);assert.equal(v.fxGapReviewSha,review.reviewSha);
+  assert.equal(v.targets.length,10);assert.equal(v.data.fx.length,5);
+  assert.equal(v.expectedSource.sourceGeneration,1);assert.equal(v.targets[0].source.sourceGeneration,2);
+  return {linked:true};};
+ const run=a=>ctx._ownerLinkReviewedCutoverFx734_(f.env,owner,authority,expected,a,g.fx,g.calculate,link);
+ assert.throws(()=>run({...approval,reviewSha:hash('wrong')}),/REVIEW_CHANGED/);assert.equal(f.files.size,size);
+ assert.equal(run(approval).linked,true);assert.equal(called,1);assert.equal(f.files.size,size+1);
+ assert.equal(JSON.stringify([...f.props]),before);
 });
