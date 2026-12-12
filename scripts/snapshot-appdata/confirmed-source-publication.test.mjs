@@ -291,3 +291,23 @@ test('existing source schedule collects reviewed jobs, skips repeat and never co
  assert.throws(()=>ctx._runIndependentScheduledSource734_(req,{...io,readPlan:()=>({...plan,jobs:[job,job]})}),/AMBIGUOUS_JOB/);
  assert.equal(f.writes(),0);
 });
+
+test('scheduled NH replay validates retained bytes, all codes and prior official anchor without external reads',()=>{
+ const f=fixture(),prior=f.initial,target='2026-12-11',runDate='2026-12-14',observedAt=Date.parse('2026-12-14T10:00:00Z');
+ const code='005930',session={date:target,market:'KRX',status:'OPEN',verified:true,evidenceSha:hash('session')};
+ const job={kind:'CLOSE',runDate,runDayStatus:'OPEN',targetDate:target,calendarEvidenceSha:hash('calendar'),session,nhContractSha:hash('NH'),nhUnadjustedReviewed:true};
+ const spec={kind:'CLOSE',date:target,codes:[code],sessionSha:session.evidenceSha,nhContractSha:job.nhContractSha};
+ const bytes=JSON.stringify({Output_0:[{bsop_date:'26/12/10',iem_cd:code,stck_clpr:'120'},{bsop_date:'26/12/11',iem_cd:code,stck_clpr:'123'}]});
+ const row={date:target,code,price:123,priceType:'REGULAR_CLOSE',unadjustedVerified:true,source:'NH_REGULAR_CLOSE'};
+ const result={outcome:'SOURCE_ONLY',sourceDate:target,sessionEvidenceSha:session.evidenceSha,blockedStatus:null,rows:[row],missing:[],
+  rowsSha:hash(canonical([row])),retained:[{provider:'NH_REGULAR_CLOSE',scope:code,date:target,rawSha:hash(bytes),ref:'private'}],confirmed:false,sourceEvidenceVerified:false};
+ const record={scope:'SOURCE_COLLECTION_ONLY',source:manifest(prior).source,receiptSha:hash('receipt'),planSha:hash('plan'),job:spec,jobSha:hash(canonical(spec)),observedAt,outcome:'SOURCE_ONLY',result,confirmed:false,sourceEvidenceVerified:false};
+ const io={hash,hashBytes:hash,readPrivateRaw:()=>bytes,decodeRaw:x=>x};
+ const run=(r=record,j=job,ports=io)=>clone(ctx._replayScheduledMarketResult734_(prior,r,j,ports));
+ const out=run();assert.equal(out.publicationAuthorized,false);assert.deepEqual(out.extracts[0].rows,[[target,code,'Domestic',123,'','NH_CLOSE']]);assert.equal(f.writes(),0);
+ assert.throws(()=>run(record,job,{...io,readPrivateRaw:()=>bytes+' '}),/RAW_HASH/);
+ assert.throws(()=>run({...record,source:{...record.source,sourceGeneration:99}}),/RECEIPT/);
+ const bad=clone(record);bad.result.rows[0].price=999;bad.result.rowsSha=hash(canonical(bad.result.rows));assert.throws(()=>run(bad),/REPLAY_ROWS/);
+ const altered=bytes.replace('"120"','"121"'),anchor=clone(record);anchor.result.retained[0].rawSha=hash(altered);
+ assert.throws(()=>run(anchor,job,{...io,readPrivateRaw:()=>altered}),/ANCHOR/);
+});
