@@ -329,3 +329,36 @@ test('reviewed FX gap links immutable review for existing publisher without chan
  assert.equal(run(approval).linked,true);assert.equal(called,1);assert.equal(f.files.size,size+1);
  assert.equal(JSON.stringify([...f.props]),before);
 });
+
+test('published impact exposes only exact reviewed current generation DEVICE dates',()=>{
+ const f=reviewedIssueFixture(),ref=f.ref(),result=f.issue(ref),io=f.p.operatingIo;
+ assert.equal(io.withExecutionLease(()=>io.readPublishedImpact(f.prior.source)),null);
+ const p=io.withExecutionLease(()=>io.readPublishedImpact(f.next.source));
+ assert.equal(p.publicationSha,result.publicationRef.sha);
+ assert.deepEqual(Array.from(p.dates),['2026-12-11']);
+ assert.equal(io.withExecutionLease(()=>io.readPublishedImpact({...f.next.source,manifestSha:hash('wrong')})),null);
+ f.expire();assert.throws(()=>io.withExecutionLease(()=>io.readPublishedImpact(f.next.source)),/CONTROL/);
+});
+test('hourly handler drains reviewed publication dates and stops after journal completion',()=>{
+ const c=vm.createContext({});
+ vm.runInContext(['confirmed-input-manifest','trigger-binding','confirmed-operating-entry'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n')+
+  "\nconst CONFIRMED_PORTFOLIO_HANDLER_ROLE_={runPendingTradeSnapshotRebuild:'CALCULATE_IMPACT_DATE'};",c);
+ const handler='runPendingTradeSnapshotRebuild',dates=['2026-12-07','2026-12-08','2026-12-09','2026-12-10'];
+ const source={sourceGeneration:2,manifestSha:hash('source')},checkpoint=['epoch',1,hash('rows'),2,source.manifestSha];
+ const plan={source,dates,publicationSha:hash('publication')},done=[];
+ const runtime={readForDevice:()=>({currentInput:source,checkpoint}),runForDevice(){throw Error('unexpected device invocation')},
+  readMutationImpact:()=>({source,checkpoint,nextDate:null}),
+  readObservationProgress:()=>({source,checkpoint,pendingCount:dates.length-done.length,nextDate:dates[done.length]||null,verifiedCount:done.length}),
+  runForHandler:(h,req)=>{assert.equal(h,handler);assert.equal(req.date,dates[done.length]);done.push(req.date);return {calculationExecuted:true};}};
+ const cfg={epoch:'epoch',release:hash('release'),identity:'fixture',triggers:{[handler]:{uid:'123',eventType:'CLOCK'}}};
+ const io={withExecutionLease:fn=>fn(),readControl:()=>({mode:'CONFIRMED',epoch:cfg.epoch,release:cfg.release,writesOpen:true,legacyWriteDisabled:true,activeLegacyWriters:0}),
+  readOwnerCredential:()=> 'fixture',listOwnerTriggers:()=>[{uid:'123',handler,eventType:'CLOCK',source:''}],
+  now:()=>1000,hash,runNonce:()=> 'nonce',handleObservation(){},readPublishedImpact:()=>plan,
+  resolveTarget:(route,date,s)=>{assert.equal(route,'DEVICE');assert.equal(s,source);return {date,source,confirmed:true,readinessSha:hash(date)};}};
+ const entry=c._makeConfirmedOperatingEntry_(runtime,cfg,io);
+ for(let i=0;i<4;i++){const result=entry.handleTrigger(handler,{triggerUid:'123'});assert.equal(result.publicationImpact.pendingCount,3-i);}
+ const terminal=entry.handleTrigger(handler,{triggerUid:'123'});
+ assert.equal(terminal.calculationExecuted,false);assert.equal(terminal.publicationImpact.completed,true);
+ assert.deepEqual(done,dates);
+ assert.throws(()=>entry.handleTrigger(handler,{triggerUid:'wrong'}),/SNAPSHOT_TRIGGER_NOT_REGISTERED/);
+});
