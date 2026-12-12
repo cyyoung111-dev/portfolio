@@ -77,7 +77,12 @@ function _makeConfirmedInstalledOwnerPorts_(env){
  function readLinkedPublication(){
   const c=control();
   if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true)fail('PUBLICATION_PAUSED');
-  return c.publicationRef?readVerifiedPublication():null;
+  if(!c.publicationRef)return null;
+  const p=record(c.publicationRef,'publication');
+  if(p.ownerReviewed!==true||p.fenceReceiptSha!==c.fenceReceiptSha||
+     !Number.isSafeInteger(p.expiresAt))fail('PUBLICATION_EVIDENCE');
+  if(p.expiresAt<=now())return {expired:true,receiptSha:c.publicationRef.sha};
+  return readVerifiedPublication();
  }
  function readVerifiedPublication(){
   const c=control();
