@@ -1,0 +1,63 @@
+// Owner-only read-only provider. No deployment, policy issuance, or trigger registration.
+// Pass only a trusted preconfigured source ID. Baseline must be authenticated separately.
+function _ownerReadLegacyContentRevision734_(env){
+ const fail=k=>{throw Error('OWNER_REVISION734_'+k)};
+ if(!env||typeof env.get!=='function'||typeof env.now!=='function'||typeof env.hash!=='function'||!/^[A-Za-z0-9_-]{15,180}$/.test(env.sourceId||''))fail('CONFIG');
+ const id=env.sourceId,path='/drive/v3/files/'+id;
+ const fields='id,ownedByMe,trashed,mimeType,version,contentRestrictions(readOnly,restrictionTime)';
+ const number=x=>typeof x==='string'&&/^(0|[1-9][0-9]{0,29})$/.test(x);
+ function metadata(){
+  const m=env.get(path+'?fields='+encodeURIComponent(fields));
+  if(!m||m.id!==id||m.ownedByMe!==true||m.trashed!==false||m.mimeType!=='application/vnd.google-apps.spreadsheet'||!number(m.version)||!Array.isArray(m.contentRestrictions))fail('METADATA');
+  const locks=m.contentRestrictions.filter(r=>r?.readOnly===true);
+  const lockSince=locks.length===1?Date.parse(locks[0].restrictionTime):NaN;
+  if(!Number.isSafeInteger(lockSince)||lockSince<=0||lockSince>env.now())fail('LOCK');
+  return {metadata:{id,ownedByMe:true,trashed:false,mimeType:m.mimeType,version:m.version,contentRestrictions:[{readOnly:true,restrictionTime:new Date(lockSince).toISOString()}]},lockSince};
+ }
+ const started=env.now(),first=metadata(),seen=new Set(),rows=[];
+ let page='',pages=0;
+ do{
+  if(++pages>10)fail('PAGE_LIMIT');
+  const q=env.get(path+'/revisions?pageSize=100&fields='+encodeURIComponent('nextPageToken,revisions(id,modifiedTime)')+(page?'&pageToken='+encodeURIComponent(page):''));
+  if(!q||!Array.isArray(q.revisions))fail('REVISIONS');
+  for(const r of q.revisions){
+   const t=Date.parse(r?.modifiedTime);
+   if(!number(r?.id)||!Number.isSafeInteger(t)||t<=0||t>env.now()||seen.has(r.id))fail('REVISION_IDENTITY');
+   seen.add(r.id);rows.push({id:r.id,modifiedTime:new Date(t).toISOString()});
+  }
+  if(q.nextPageToken!==undefined&&typeof q.nextPageToken!=='string')fail('PAGE_TOKEN');
+  const next=q.nextPageToken||'';
+  if(next&&next===page)fail('PAGE_TOKEN');
+  page=next;
+ }while(page);
+ if(rows.length<2)fail('REVISION_PAIR');
+ // IDs are numeric for this Sheets source; require chronological consistency
+ // instead of trusting response order. Do not infer unchanged content from version alone.
+ rows.sort((a,b)=>BigInt(a.id)<BigInt(b.id)?-1:1);
+ for(let i=1;i<rows.length;i++)if(rows[i].modifiedTime<rows[i-1].modifiedTime)fail('REVISION_ORDER');
+ const current=rows[rows.length-1],previous=rows[rows.length-2],last=metadata(),observedAt=env.now();
+ if(first.metadata.version!==last.metadata.version||first.lockSince!==last.lockSince)fail('OBSERVATION_DRIFT');
+ if(!Number.isSafeInteger(started)||!Number.isSafeInteger(observedAt)||observedAt<started||observedAt-started>300000)fail('STALE');
+ return {lockObservation:{metadata:last.metadata,observedAt},fileSha:env.hash(id),lockSince:last.lockSince,currentRevision:current.id,previousRevision:previous.id,currentModifiedTime:current.modifiedTime,previousModifiedTime:previous.modifiedTime,revisionCount:rows.length,observedAt};
+}
+
+function _ownerReadLegacyContentRevisionGas734_(sourceId){
+ // Owner editor/private management only. Never expose a web/RPC input or
+ // request additional scope here. The caller must supply the pre-bound ID.
+ return _ownerReadLegacyContentRevision734_({sourceId,now:()=>Date.now(),
+  hash:s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8).map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join(''),
+  get:path=>{
+   if(!path.startsWith('/drive/v3/files/'+sourceId+'?')&&!path.startsWith('/drive/v3/files/'+sourceId+'/revisions?'))throw Error('OWNER_REVISION734_ROUTE');
+   const r=UrlFetchApp.fetch('https://www.googleapis.com'+path,{method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true});
+   if(r.getResponseCode()!==200)throw Error('OWNER_REVISION734_HTTP_'+r.getResponseCode());
+   return JSON.parse(r.getContentText());
+  }});
+}
+
+function _ownerRevisionMatchesBaseline734_(baseline,observed){
+ // Only a separately authenticated immutable baseline is admissible.
+ // This function does not issue proof, policy, or authority.
+ if(!baseline||!observed||!baseline.fileSha||baseline.fileSha!==observed.fileSha||
+  !Number.isSafeInteger(baseline.lockSince)||baseline.lockSince!==observed.lockSince)return false;
+ return ['currentRevision','previousRevision','currentModifiedTime','previousModifiedTime'].every(k=>typeof baseline[k]==='string'&&baseline[k]!==''&&baseline[k]===observed[k]);
+}
