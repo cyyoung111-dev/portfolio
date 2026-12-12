@@ -145,3 +145,30 @@ test('approved NAV normalization uses committed active fund units and checks act
  b.inputs.nav.data[0][3]=1200;b.inputs.nav.contentSha=hash(canonical(b.inputs.nav.data));
  assert.equal(ctx._normalizeIndependentNavExtract734_(b,proof,hash).rows.length,0);
 });
+
+test('independent KB fallback verifies exact class, three raw receipts and overlap; weekend never calls',()=>{
+ const req={today:'2026-12-14',from:'2026-12-04',to:'2026-12-11',closed:[],code:'F00002'};
+ const ds=['2026-12-09','2026-12-10','2026-12-11'],code='KR5223AQ0185';
+ const grid=ds.map((d,i)=>({TRD_DT:d.replace(/-/g,'.'),STD_PRC:String(1000+i)}));
+ const naver={fundCode:code,prices:ds.map((d,i)=>({tradeDate:d,basePrice:1000+i}))};
+ const info={Data:[[{FUND_CD:code,FUND_NM:'KB 밸류포커스 S-T',TRD_DT:'20261211',STD_PRC:'1002'}]]};
+ let calls=0;
+ const io={hash,hashBytes:hash,get(url){calls++;if(url.includes('funetf'))return {status:403};
+  const body=JSON.stringify(url.includes('GetFundInfo')?info:url.includes('GetFundRateGrid')?{Data:[grid]}:naver);
+  return {status:200,bytes:body,text:body};}};
+ assert.equal(ctx._collectIndependentNav734_({...req,today:'2026-12-12'},io).outcome,'NON_COLLECTION_DAY');assert.equal(calls,0);
+ const r=clone(ctx._collectIndependentNav734_(req,io));assert.equal(r.source,'NAVER_FUNDGUIDE_ST');assert.equal(r.raw.length,3);assert.equal(r.rows.length,3);assert.equal(calls,4);
+ naver.prices[0].basePrice=999;assert.throws(()=>ctx._collectIndependentNav734_(req,io),/PRICE_CONFLICT/);
+});
+test('regular close extract requires exact open session, unadjusted quote and verified receipt',()=>{
+ const f=fixture(),b=clone(f.initial);
+ const rows=[{date,code:'005930',price:120,priceType:'REGULAR_CLOSE',unadjustedVerified:true,source:'NH_REGULAR_CLOSE'}];
+ const p={confirmed:true,sourceEvidenceVerified:true,sourceDate:date,sessionStatus:'OPEN',provider:'NH_REGULAR_CLOSE',
+  rawSha:hash('raw'),receiptSha:hash('receipt'),sessionEvidenceSha:hash('session'),rows,rowsSha:hash(canonical(rows))};
+ const r=clone(ctx._normalizeIndependentCloseExtract734_(b,p,hash));assert.deepEqual(r.identical,['005930']);assert.equal(r.rows.length,0);
+ b.inputs.closingPrices.data=b.inputs.closingPrices.data.filter(x=>x[1]!=='005930');
+ b.inputs.closingPrices.contentSha=hash(canonical(b.inputs.closingPrices.data));
+ const next=clone(ctx._normalizeIndependentCloseExtract734_(b,p,hash));assert.deepEqual(next.rows,[[date,'005930','Domestic',120,'','NH_CLOSE']]);
+ assert.throws(()=>ctx._normalizeIndependentCloseExtract734_(b,{...p,sessionStatus:'CLOSED'},hash),/EVIDENCE/);
+ rows[0].unadjustedVerified=false;p.rowsSha=hash(canonical(rows));assert.throws(()=>ctx._normalizeIndependentCloseExtract734_(b,p,hash),/ROW/);
+});
