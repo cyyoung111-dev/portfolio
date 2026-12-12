@@ -242,3 +242,20 @@ test('owner transport binds independent project credentials and private immutabl
  assert.throws(()=>ctx._makeIndependentCloseOwnerIo734_({...env,projectId:()=> 'other'},calendar),/PROJECT/);
  props.NHPLUG_APP_KEY='';assert.equal(ctx._makeIndependentCloseOwnerIo734_(env,calendar).post('/krstock/quote/v1/currentDaily',input).status,401);
 });
+
+test('actual NH YY/MM/DD date representation matches only exact Gregorian year-first date',()=>{
+ const req={date:'2026-12-11',codes:['102970']};
+ const io={hash,hashBytes:hash,now:()=> '2026-12-12T11:05:00Z',
+  session:d=>({date:d,market:'KRX',verified:true,status:'OPEN',evidenceSha:hash('session')})};
+ const run=(dates)=>ctx._collectIndependentNhClose734_(req,{...io,post(){
+  const body=JSON.stringify({Output_0:dates.map(d=>({bsop_date:d,stck_clpr:'120'}))});
+  return {status:200,bytes:body,text:body,unadjustedVerified:true};}});
+ assert.equal(run(['26/12/10','26/12/11','25/12/11']).rows.length,1);
+ assert.equal(run(['26/12/10','25/12/11']).rows.length,0);
+ assert.equal(run(['20261211']).rows.length,1);
+ assert.equal(run(['2026-12-11']).rows.length,1);
+ assert.equal(run(['12/11/26']).rows.length,0); // no month-first guessing
+ assert.throws(()=>run(['26/12/11','20261211']),/DUPLICATE_DATE/);
+ for(const d of ['26/02/30','26/13/11','26/12/1','2026/12/11','2026--12-11','26-12-11','',null,20261211])
+  assert.throws(()=>run([d]),/DATE_FORMAT/);
+});

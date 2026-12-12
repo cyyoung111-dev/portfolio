@@ -489,7 +489,26 @@ function _collectIndependentNhClose734_(request,io){
   const rawSha=io.hashBytes(res.bytes);if(!/^[a-f0-9]{64}$/.test(rawSha))fail('RAW_HASH');
   let body;try{body=JSON.parse(res.text);}catch(e){fail('JSON');}
   if(!body||!Array.isArray(body.Output_0))fail('SCHEMA');
-  const hits=body.Output_0.filter(r=>r&&String(r.bsop_date||'').replace(/-/g,'')===date.replace(/-/g,''));
+  // Actual NH currentDaily payload observed 2026-12-12: YY/MM/DD,
+  // year first (never guess US month/day/year or use Date.parse on raw).
+  function providerDay(v){
+   if(typeof v!=='string')fail('DATE_FORMAT');
+   let normalized;
+   if(/^\d{8}$/.test(v))normalized=v.slice(0,4)+'-'+v.slice(4,6)+'-'+v.slice(6);
+   else if(/^\d{4}-\d{2}-\d{2}$/.test(v))normalized=v;
+   else if(/^\d{2}\/\d{2}\/\d{2}$/.test(v)){
+    // The reviewed two-digit provider format is only usable in 2000–2099.
+    // A different provider year cannot match the exact requested date.
+    if(date.slice(0,2)!=='20')fail('DATE_CENTURY');
+    normalized='20'+v.replace(/\//g,'-');
+   }else fail('DATE_FORMAT');
+   if(!day(normalized))fail('DATE_FORMAT');
+   return normalized;
+  }
+  const hits=body.Output_0.filter(r=>{
+   if(!r||typeof r!=='object')fail('SCHEMA');
+   return providerDay(r.bsop_date)===date;
+  });
   if(hits.length>1)fail('DUPLICATE_DATE');
   if(!hits.length){missing.push(code);continue;}
   const hit=hits[0],price=Number(hit.stck_clpr);
