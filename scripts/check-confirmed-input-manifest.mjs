@@ -99,3 +99,26 @@ test('old source mode cannot silently discard a new manifest; job identity binds
  assert.notEqual(k,key(head.source,'2026-12-09'));assert.notEqual(k,key(head.source,date,'NAV_REFRESH'));
  f.revise('fundUnits');assert.notEqual(k,key(f.capture().head.source));
 });
+
+test('US not applicable: preserve domestic fund manual and pending NAV rows without changing source data',()=>{
+ const f=fixtureBundle(),i=f.inputs;
+ const set=(n,data)=>{i[n].data=data;i[n].contentSha=sha(canonical(data));};
+ set('ledger',[[date,'buy','','Fund','F00001',1,1000,'펀드','',0,'','','','fixture-fund']]);
+ set('nav',[[date,'F00001','Fund',1200,date,1000,1200,'','HANWHA_2045_CRPE']]);
+ set('fundUnits',[['F00001','Fund','HANWHA_2045_CRPE',date,1000,'']]);
+ set('referenceData',{codeRows:[['005930','Domestic','주식','','KRW','KR'],['F00001','Fund','펀드','','KRW','OTHER']],settings:{}});
+ set('closingPrices',[[date,'005930','Domestic',120,'','NH_REGULAR_CLOSE'],[date,'F00001','Fund',999,'','MANUAL'],[date,'F00001','Fund',0,'','FUND_NAV_CARRY_INPUT_REQUIRED']]);
+ i.closingPrices.marketDates.US=null;
+ const before=clone(f),m=manifest(f);
+ assert.equal(m.manifest.components.closingPrices.marketDates.US,null);
+ assert.deepEqual(f,before);
+ assert.equal(m.manifest.components.closingPrices.contentSha,before.inputs.closingPrices.contentSha);
+ const reject=(n,change)=>{const x=clone(before);change(x.inputs[n].data);x.inputs[n].contentSha=sha(canonical(x.inputs[n].data));assert.throws(()=>manifest(x),/MARKET_DATE_UNVERIFIED/);};
+ reject('referenceData',d=>{d.codeRows[1][4]='USD';});
+ reject('ledger',d=>{d[0][11]=100;});
+ reject('closingPrices',d=>{d[1][1]='NVDA';});
+ reject('closingPrices',d=>{d[2][5]='UNVERIFIED_CLOSE';});
+ reject('referenceData',d=>{d.codeRows[1][5]='US';});
+ const bad=clone(before);bad.inputs.closingPrices.data[1][3]=123;
+ assert.throws(()=>manifest(bad),/CONTENT_HASH_MISMATCH/);
+});
