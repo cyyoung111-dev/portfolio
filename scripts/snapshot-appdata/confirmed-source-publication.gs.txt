@@ -597,3 +597,99 @@ function _collectIndependentDomesticClose734_(request,io){
   sessionEvidenceSha:session.evidenceSha,blockedStatus,rows,missing,extracts,retained,
   rowsSha:io.hash(_confirmedInputCanonical_(rows)),confirmed:false,sourceEvidenceVerified:false};
 }
+
+
+// Actual independent GAS transport binding, invoked from the owner editor only.
+// Uses credentials configured in this NEW project, never legacy writer calls.
+// The caller supplies independently reviewed session / archive-release ports.
+function _makeIndependentCloseOwnerIo734_(env,calendar){
+ const fail=x=>{throw Error('INDEPENDENT_CLOSE_OWNER_'+x);};
+ if(!env||['hash','hashBytes','now','get','fetch','sleep','encodeRaw','decodeRaw','decodeBase64','find','create','readAppData','withUserLock'].some(k=>typeof env[k]!=='function')||
+    !calendar||typeof calendar.session!=='function'||typeof calendar.krxReleased!=='function')fail('PORT');
+ const cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
+ if(!cfg||!/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch||'')||cfg.projectId!==env.projectId())fail('PROJECT');
+ const key=()=>String(env.get('NHPLUG_APP_KEY')||'');
+ const secret=()=>String(env.get('NHPLUG_APP_SECRET')||'');
+ let token=null,expiresAt=0;
+ function auth(){
+  if(token&&env.now()<expiresAt)return {status:200};
+  if(!key()||!secret())return {status:401};
+  const url='https://api.nhplug.com:8443/oauth2/token?appkey='+encodeURIComponent(key())+'&appsecretkey='+encodeURIComponent(secret())+'&grant_type=client_credentials&scope=oob';
+  let r;try{r=env.fetch(url,{method:'post',contentType:'application/x-www-form-urlencoded',followRedirects:false,muteHttpExceptions:true});}catch(e){return {status:503};}
+  if(r.status!==200)return {status:r.status};
+  let data;try{data=JSON.parse(r.text);}catch(e){return {status:403};}
+  const lifetime=Number(data.expires_in);
+  if(typeof data.access_token!=='string'||!data.access_token||!Number.isFinite(lifetime)||lifetime<=60)return {status:403};
+  token=data.access_token;expiresAt=env.now()+(Math.min(lifetime,86400)-60)*1000;
+  return {status:200};
+ }
+ function transport(url,options){
+  try{return env.fetch(url,{...options,followRedirects:false,muteHttpExceptions:true});}
+  catch(e){return {status:503};}
+ }
+ function post(path,input){
+  if(path!=='/krstock/quote/v1/currentDaily'||input.market_cd!=='KRX'||!/^[A-Z0-9]{6}$/.test(input.iem_cd||'')||
+     input.array_cnt!=='200'||input.view_main_yn!=='Y')fail('NH_REQUEST');
+  const ready=auth();if(ready.status!==200)return ready;
+  env.sleep(1000);
+  const r=transport('https://api.nhplug.com:8443'+path,{method:'post',contentType:'application/json; charset=UTF-8',
+   headers:{Authorization:'Bearer '+token,'x-client-id':key(),'x-client-secret':secret()},payload:JSON.stringify({Input_0:input})});
+  if(r.status===401){token=null;expiresAt=0;}
+  // Endpoint semantics must be explicitly reviewed by the owner, not inferred
+  // from a successful HTTP response or provider-reported price alone.
+  return {...r,unadjustedVerified:calendar.nhUnadjustedReviewed===true};
+ }
+ function getKrx(path,input){
+  if(!['/svc/apis/sto/stk_bydd_trd','/svc/apis/sto/ksq_bydd_trd','/svc/apis/etp/etf_bydd_trd'].includes(path)||
+     !/^\d{8}$/.test(input.basDd||''))fail('KRX_REQUEST');
+  const primary=String(env.get('krx_auth_key')||'').trim(),legacy=String(env.get('krx_api_key')||'').trim();
+  if(!primary&&!legacy)return {status:401};
+  const url='https://data-dbg.krx.co.kr'+path+'?basDd='+input.basDd;
+  const get=k=>transport(url,{method:'get',headers:{AUTH_KEY:k}});
+  let r=get(primary||legacy);
+  if([401,403].includes(r.status)&&primary&&legacy&&primary!==legacy)r=get(legacy);
+  return {...r,unadjustedVerified:calendar.krxUnadjustedReviewed===true};
+ }
+ function storePrivateRaw(meta,bytes){
+  if(!meta||!['NH_REGULAR_CLOSE','KRX_OFFICIAL'].includes(meta.provider)||
+     !/^[A-Z0-9]{3,12}$/.test(meta.scope||'')||!/^\d{4}-\d{2}-\d{2}$/.test(meta.date||'')||
+     env.hashBytes(bytes)!==meta.rawSha||bytes.length>8000000)fail('RAW');
+  const body=JSON.stringify({epoch:cfg.epoch,projectId:cfg.projectId,meta,base64:env.encodeRaw(bytes)});
+  const sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-market-raw-'+sha+'.json';
+  return env.withUserLock(()=>{
+   let hits=env.find(name);
+   if(!Array.isArray(hits)||hits.length>1)fail('RAW_LOOKUP');
+   if(!hits.length){const created=env.create(name,body);hits=env.find(name);
+    if(hits.length!==1||hits[0].id!==created.id)fail('RAW_CREATE');}
+   const ref={id:hits[0].id,name,sha};
+   const actual=env.readAppData(ref);
+   if(actual.name!==name||actual.text!==body||env.hash(actual.text)!==sha)fail('RAW_READBACK');
+   return JSON.stringify(ref);
+  });
+ }
+ function readPrivateRaw(value){
+  const r=JSON.parse(value);
+  if(!r||!/^[A-Za-z0-9_-]{15,180}$/.test(r.id||'')||!/^[a-f0-9]{64}$/.test(r.sha||'')||
+     r.name!=='portfolio-owner-'+cfg.epoch+'-market-raw-'+r.sha+'.json')fail('RAW_REF');
+  const f=env.readAppData(r);
+  if(f.name!==r.name||env.hash(f.text)!==r.sha)fail('RAW_READBACK');
+  const b=JSON.parse(f.text);
+  if(b.epoch!==cfg.epoch||b.projectId!==cfg.projectId)fail('RAW_PROJECT');
+  const bytes=env.decodeBase64(b.base64);
+  if(env.hashBytes(bytes)!==b.meta.rawSha)fail('RAW_DIGEST');
+  return bytes;
+ }
+ return {hash:env.hash,hashBytes:env.hashBytes,now:env.now,session:calendar.session,krxReleased:calendar.krxReleased,
+  post,getKrx,storePrivateRaw,readPrivateRaw,decodeRaw:env.decodeRaw};
+}
+function _ownerCollectIndependentDomesticCloseGas734_(request,calendar){
+ const env=_ownerControlRecordGasEnv1680_();
+ const hashBytes=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ const io=_makeIndependentCloseOwnerIo734_({...env,hashBytes,
+  encodeRaw:b=>Utilities.base64Encode(b),decodeBase64:s=>Utilities.base64Decode(s),
+  decodeRaw:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),sleep:n=>Utilities.sleep(n),
+  fetch(url,options){const r=UrlFetchApp.fetch(url,options);const status=r.getResponseCode();
+   return {status,bytes:r.getContent(),text:r.getContentText('UTF-8')};}
+ },calendar);
+ return _collectIndependentDomesticClose734_(request,io);
+}

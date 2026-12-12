@@ -215,3 +215,30 @@ test('domestic provider orchestration stops all NH batches after auth/rate limit
  nh=0;krx=0;assert.equal(ctx._collectIndependentDomesticClose734_({date:'2026-12-12',codes},io).outcome,'NON_COLLECTION_DAY');
  assert.equal(nh,0);assert.equal(krx,0);
 });
+
+
+test('owner transport binds independent project credentials and private immutable raw objects without granting publication',()=>{
+ const objects=new Map(),props={confirmed_install_config_v1:JSON.stringify({epoch:'new-project-epoch',projectId:'new-project'}),
+  NHPLUG_APP_KEY:'fixture-key',NHPLUG_APP_SECRET:'fixture-secret',krx_auth_key:'fixture-primary',krx_api_key:'fixture-alt'};
+ const calls=[];let tokenCalls=0,sleep=0;
+ const env={hash,hashBytes:hash,now:()=>Date.parse('2026-12-14T02:00:00Z'),projectId:()=> 'new-project',
+  get:k=>props[k],sleep:n=>sleep+=n,encodeRaw:s=>Buffer.from(s).toString('base64'),decodeBase64:s=>Buffer.from(s,'base64').toString(),
+  decodeRaw:s=>s,withUserLock:fn=>fn(),find:n=>[...objects.values()].filter(x=>x.name===n),
+  create(name,text){const v={id:'private_source_object_'+(objects.size+1),name,text};objects.set(v.id,v);return v;},
+  readAppData:r=>objects.get(r.id),fetch(url,opt){calls.push([url,opt]);if(url.includes('/oauth2/token')){tokenCalls++;return {status:200,text:JSON.stringify({access_token:'fixture-token',expires_in:3600})};}
+   if(url.includes('nhplug'))return {status:200,bytes:'{}',text:'{}'};
+   return {status:opt.headers.AUTH_KEY==='fixture-primary'?403:200,bytes:'{}',text:'{}'};}};
+ const calendar={session:()=>null,krxReleased:()=>false,nhUnadjustedReviewed:true,krxUnadjustedReviewed:true};
+ const io=ctx._makeIndependentCloseOwnerIo734_(env,calendar);
+ const input={market_cd:'KRX',iem_cd:'005930',array_cnt:'200',view_main_yn:'Y'};
+ assert.equal(io.post('/krstock/quote/v1/currentDaily',input).unadjustedVerified,true);
+ io.post('/krstock/quote/v1/currentDaily',input);assert.equal(tokenCalls,1);assert.equal(sleep,2000);
+ assert.equal(io.getKrx('/svc/apis/sto/stk_bydd_trd',{basDd:'20261211'}).status,200);
+ assert.equal(calls.length,5);
+ const bytes='{}',meta={provider:'NH_REGULAR_CLOSE',scope:'005930',date:'2026-12-11',rawSha:hash(bytes)};
+ const ref=io.storePrivateRaw(meta,bytes);assert.equal(io.readPrivateRaw(ref),bytes);
+ assert.equal(io.storePrivateRaw(meta,bytes),ref);assert.equal(objects.size,1);
+ assert.throws(()=>io.post('/unapproved',input),/NH_REQUEST/);
+ assert.throws(()=>ctx._makeIndependentCloseOwnerIo734_({...env,projectId:()=> 'other'},calendar),/PROJECT/);
+ props.NHPLUG_APP_KEY='';assert.equal(ctx._makeIndependentCloseOwnerIo734_(env,calendar).post('/krstock/quote/v1/currentDaily',input).status,401);
+});
