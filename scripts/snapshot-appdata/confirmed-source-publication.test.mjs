@@ -158,7 +158,19 @@ test('independent KB fallback verifies exact class, three raw receipts and overl
   return {status:200,bytes:body,text:body};}};
  assert.equal(ctx._collectIndependentNav734_({...req,today:'2026-12-12'},io).outcome,'NON_COLLECTION_DAY');assert.equal(calls,0);
  const r=clone(ctx._collectIndependentNav734_(req,io));assert.equal(r.source,'NAVER_FUNDGUIDE_ST');assert.equal(r.raw.length,3);assert.equal(r.rows.length,3);assert.equal(calls,4);
- naver.prices[0].basePrice=999;assert.throws(()=>ctx._collectIndependentNav734_(req,io),/PRICE_CONFLICT/);
+ const single={...req,from:'2026-12-11'};
+ assert.deepEqual(clone(ctx._collectIndependentNav734_(single,io)).rows,[{date:'2026-12-11',nav:1002}]);
+ // Three prior agreed anchors remain available even if Friday is absent
+ // from Naver. No candidate may be emitted for the single requested date.
+ grid.unshift({TRD_DT:'2026.12.08',STD_PRC:'999'});
+ naver.prices.unshift({tradeDate:'2026-12-08',basePrice:999});
+ const friday=naver.prices.pop();
+ const missing=clone(ctx._collectIndependentNav734_(single,io));
+ assert.equal(missing.outcome,'NO_PUBLISHED_ROWS');assert.equal(missing.raw.length,3);assert.deepEqual(missing.rows,[]);
+ naver.prices.push(friday);
+ naver.prices[0].basePrice=998;assert.throws(()=>ctx._collectIndependentNav734_(single,io),/PRICE_CONFLICT/);
+ naver.prices[0].basePrice=999;naver.prices.splice(0,2);
+ assert.throws(()=>ctx._collectIndependentNav734_(single,io),/OVERLAP/);
 });
 test('regular close extract requires exact open session, unadjusted quote and verified receipt',()=>{
  const f=fixture(),b=clone(f.initial);

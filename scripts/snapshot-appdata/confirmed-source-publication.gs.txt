@@ -380,13 +380,18 @@ function _collectIndependentNav734_(request,io,prior){
   if(a.size>10||b.size>10)fail('SCHEMA');
   const end=[...a.keys()].sort().pop();
   if(p.TRD_DT!==end.replace(/-/g,'')||Number(String(p.STD_PRC).replace(/,/g,''))!==a.get(end))fail('PRODUCT');
-  rows=[];for(const [date,nav] of [...b].sort((x,y)=>x[0].localeCompare(y[0]))){
-   if(date<request.from||date>request.to||!a.has(date))continue;
-   if(a.get(date)!==nav)fail('PRICE_CONFLICT');rows.push({date,nav});
+  // Provider agreement is a separate requirement from the requested
+  // publication window. A single-date retry still needs three common
+  // historical anchors; only requested dates may be returned as candidates.
+  const overlap=[];
+  for(const [date,nav] of [...b].sort((x,y)=>x[0].localeCompare(y[0]))){
+   if(date>request.to||!a.has(date))continue;
+   if(a.get(date)!==nav)fail('PRICE_CONFLICT');overlap.push({date,nav});
   }
   const latest=m=>[...m.keys()].filter(d=>d<=request.to).sort().pop();
   const common=[latest(a),latest(b)].sort()[0];
-  if(rows.length<3||rows[rows.length-1].date!==common)fail('OVERLAP');
+  if(overlap.length<3||overlap[overlap.length-1].date!==common)fail('OVERLAP');
+  rows=overlap.filter(r=>r.date>=request.from);
   source='NAVER_FUNDGUIDE_ST';provider='KB_VALUE_ST';classId=code;
  }else if(request.code==='F00001'){
   const code='K55213C50702',url='https://www.funetf.co.kr/api/public/product/view/fundnav?fundCd='+code+
@@ -413,7 +418,14 @@ function _collectIndependentNav734_(request,io,prior){
   if(matches.size<3)fail('OVERLAP');
   source='FUNETF_CRPE_SECONDARY';provider='HANWHA_2045_CRPE';classId='008942';
  }else fail('CODE');
- if(!rows.length)fail('OVERLAP');
+ if(!rows.length){
+  // Cross-checked anchors can establish the provider identity while the
+  // requested date remains unpublished by one or both providers.
+  if(request.code!=='F00002')fail('OVERLAP');
+  return {outcome:'NO_PUBLISHED_ROWS',sourceRequests:calls,code:request.code,source,provider,classId,
+   rawSha:io.hash(_confirmedInputCanonical_(raw.map(x=>({url:x.url,sha:x.sha})))),raw,
+   rows:[],rowsSha:io.hash(_confirmedInputCanonical_([]))};
+ }
  return {outcome:'SOURCE_ONLY',sourceRequests:calls,code:request.code,source,provider,classId,
   rawSha:io.hash(_confirmedInputCanonical_(raw.map(x=>({url:x.url,sha:x.sha})))),raw,
   rows,rowsSha:io.hash(_confirmedInputCanonical_(rows))};
