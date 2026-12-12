@@ -73,14 +73,26 @@ function doPost(e){
  return _confirmedInstalledJson_(result);
 }
 function _confirmedInstalledTrigger_(name,e){
- // Fail closed; do not convert an uncertain write into a successful run.
- const result=_confirmedInstalledEntry_().handleTrigger(name,e);
- // Source collection cannot retry or negate a committed calculation.
- if(typeof _ownerRunScheduledMarketSourceGas734_==='function'&&['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'].includes(name)){
-  try{return {...result,marketSource:_ownerRunScheduledMarketSourceGas734_(name,e)};}
-  catch(_){return {...result,marketSource:{outcome:'SOURCE_COLLECTION_UNVERIFIED'}};}
+ // Source collection must not depend on a ready calculation: the missing
+ // input may be exactly what this clock is meant to collect. Only the
+ // explicit pre-calculation readiness rejection is eligible; all other
+ // errors (including uncertain writes) remain fail-closed without collection.
+ const collect=typeof _ownerRunScheduledMarketSourceGas734_==='function'&&
+  ['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'].includes(name);
+ const source=()=>{
+  try{return _ownerRunScheduledMarketSourceGas734_(name,e);}
+  catch(_){return {outcome:'SOURCE_COLLECTION_UNVERIFIED'};}
+ };
+ let result;
+ try{result=_confirmedInstalledEntry_().handleTrigger(name,e);}
+ catch(err){
+  // The source hook independently checks the owner fence, registered
+  // trigger, reviewed plan, calendar and current source. Preserve the
+  // original failure: collection is not a successful calculation.
+  if(collect&&err?.message==='CONFIRMED_ENTRY_SOURCE_NOT_READY')source();
+  throw err;
  }
- return result;
+ return collect?{...result,marketSource:source()}:result;
 }
 function runPendingTradeSnapshotRebuild(e){return _confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',e);}
 function runDailyPortfolioClose1900(e){return _confirmedInstalledTrigger_('runDailyPortfolioClose1900',e);}

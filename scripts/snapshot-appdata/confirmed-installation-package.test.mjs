@@ -6,18 +6,18 @@ import {readFileSync} from 'node:fs';
 import {buildConfirmedInstallation,confirmedModules} from './confirmed-installation-package.mjs';
 const wrapper=readFileSync(new URL('./confirmed-installation-entry.gs.txt',import.meta.url),'utf8');
 function fixture({bound=true,project='fixture'}={}){
- let opened=0,owner=0,trigger=[];
+ let opened=0,owner=0,trigger=[],triggerError=null;
  const cfg={projectId:'fixture'};
  const ctx=vm.createContext({
   HtmlService:{createHtmlOutput:s=>({setTitle:()=>s})},
   ScriptApp:{getScriptId:()=>project},ContentService:{MimeType:{JSON:'JSON'},createTextOutput:s=>({setMimeType:()=>s})},
   _openConfirmedPortfolioGasRuntime_:()=>{opened++;return {}},
-  _makeConfirmedOperatingEntry_:()=>({handleHttp:e=>({ok:true,result:e}),handleTrigger:(n,e)=>{trigger.push([n,e]);return n}}),
+  _makeConfirmedOperatingEntry_:()=>({handleHttp:e=>({ok:true,result:e}),handleTrigger:(n,e)=>{trigger.push([n,e]);if(triggerError)throw triggerError;return n}}),
   _openConfirmedOwnerInstallationGas_:()=>{owner++;return {}}
  });
  if(bound)ctx._confirmedInstalledOwnerPorts_=()=>({cfg,operatingIo:{},ownerIo:{}});
  vm.runInContext(wrapper,ctx);
- return {ctx,opened:()=>opened,owner:()=>owner,trigger};
+ return {ctx,opened:()=>opened,owner:()=>owner,trigger,setTriggerError:e=>{triggerError=e;}};
 }
 test('GET is always no-write; missing or wrong project adapter fails closed',()=>{
  for(const opt of [{bound:false},{project:'wrong'}]){
@@ -205,4 +205,27 @@ test('owner production dispatch keeps existing control, exact action, auth and w
  assert.equal(send({action:'read'}).error,'CONFIRMED_ENTRY_BAD_REQUEST');
  assert.equal(send(read,false).error,'CONFIRMED_ENTRY_BAD_REQUEST');
  assert.equal(reads,1);assert.equal(writes,1);assert.ok(credentialReads>=3);
+});
+
+test('scheduled source collection survives only the explicit not-ready calculation rejection',()=>{
+ const f=fixture(),e={triggerUid:'fixture'},seen=[];
+ f.ctx._ownerRunScheduledMarketSourceGas734_=(n,event)=>{seen.push([n,event.triggerUid]);return {outcome:'SOURCE_COLLECTION_CHECKED'};};
+ const name='runDailyPortfolioClose1900';
+ assert.equal(f.ctx[name](e).marketSource.outcome,'SOURCE_COLLECTION_CHECKED');
+ const notReady=new Error('CONFIRMED_ENTRY_SOURCE_NOT_READY');
+ f.setTriggerError(notReady);
+ for(const n of [name,'runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210']){
+  assert.throws(()=>f.ctx[n](e),err=>err===notReady);
+ }
+ assert.equal(seen.length,4);
+ assert.throws(()=>f.ctx.runPendingTradeSnapshotRebuild(e),err=>err===notReady);
+ assert.equal(seen.length,4);
+ for(const message of ['CONFIRMED_ENTRY_SAVES_PAUSED','CONFIRMED_ENTRY_PUBLICATION_PENDING','UNVERIFIED_WRITE']){
+  const err=new Error(message);f.setTriggerError(err);
+  assert.throws(()=>f.ctx[name](e),x=>x===err);
+ }
+ assert.equal(seen.length,4);
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>{throw Error('provider failure');};
+ f.setTriggerError(notReady);assert.throws(()=>f.ctx[name](e),err=>err===notReady);
+ f.setTriggerError(null);assert.equal(f.ctx[name](e).marketSource.outcome,'SOURCE_COLLECTION_UNVERIFIED');
 });
