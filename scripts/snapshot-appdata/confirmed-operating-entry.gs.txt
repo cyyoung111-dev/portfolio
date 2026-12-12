@@ -38,7 +38,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      !e.postData||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(e.postData.type||'')||
      typeof e.postData.contents!=='string'||e.postData.contents.length>4096)fail('BAD_REQUEST');
   const req=JSON.parse(e.postData.contents);
-  if(!req||!((['read','readActivationHealth'].includes(req.action)&&keys(req,'action,credential,epoch'))||
+  if(!req||!((['read','readActivationHealth','readDashboard'].includes(req.action)&&keys(req,'action,credential,epoch'))||
     (req.action==='recalculateDate'&&keys(req,'action,checkpoint,credential,date,epoch'))||
     (req.action==='readSourcePage'&&keys(req,'action,checkpoint,credential,epoch,kind,limit,offset'))||
     (req.action==='mutateSource'&&keys(req,'action,checkpoint,credential,date,epoch,eventId,expectedRowSha,kind,row'))))fail('BAD_REQUEST');
@@ -72,6 +72,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      return {ok:true,result:runtime.readSourcePage(req)};
     }
     const view=runtime.readForDevice(auth);
+    if(req.action==='readDashboard')return {ok:true,result:_confirmedDashboardView_(view)};
     if(!write)return {ok:true,result:view};
     if(req.action==='mutateSource'){
      if(typeof runtime.mutateForDevice!=='function')fail('MUTATION_UNBOUND');
@@ -88,7 +89,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    });
   }catch(e){
    const codes=['CONFIRMED_ENTRY_BAD_REQUEST','CONFIRMED_ENTRY_ROUTE_UNAVAILABLE','CONFIRMED_ENTRY_SAVES_PAUSED',
-    'CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_JOB_SOURCE_NOT_READY','CONFIRMED_JOB_STALE_CHECKPOINT',
+    'CONFIRMED_ENTRY_DASHBOARD_INVALID','CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_JOB_SOURCE_NOT_READY','CONFIRMED_JOB_STALE_CHECKPOINT',
     'CONFIRMED_JOB_STALE_CAPTURE','INDEPENDENT_WRITER_AUTH_DENIED','INDEPENDENT_WRITER_EPOCH_MISMATCH',
     'CONFIRMED_MUTATION_STALE_CHECKPOINT','CONFIRMED_MUTATION_EVENT_REUSED','CONFIRMED_MUTATION_ROW_CHANGED',
     'CONFIRMED_MUTATION_REQUEST','CONFIRMED_MUTATION_NAV_EVIDENCE','CONFIRMED_MUTATION_REFERENCE',
@@ -159,4 +160,25 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
   });
  }
  return Object.freeze({handleHttp,handleTrigger});
+}
+
+function _confirmedDashboardView_(v){
+ if(!v||!Array.isArray(v.rows)||!Array.isArray(v.checkpoint)||v.checkpoint.length!==5)throw Error('CONFIRMED_ENTRY_DASHBOARD_INVALID');
+ const days=new Map(),seen=new Set();
+ for(const r of v.rows){
+  if(!Array.isArray(r)||r.length!==12||typeof r[0]!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(r[0])||
+     typeof r[1]!=='string'||typeof r[2]!=='string'||[3,5,7,8].some(i=>typeof r[i]!=='number'||!Number.isFinite(r[i])))throw Error('CONFIRMED_ENTRY_DASHBOARD_INVALID');
+  const key=JSON.stringify([r[0],r[1].trim().toUpperCase()||r[2].trim()]);
+  if(seen.has(key)||Math.abs(r[7]-r[5]-r[8])>0.01)throw Error('CONFIRMED_ENTRY_DASHBOARD_INVALID');
+  seen.add(key);
+  let d=days.get(r[0]);
+  if(!d){d={date:r[0],cost:0,value:0,pnl:0,count:0};days.set(r[0],d);}
+  d.cost+=r[5];d.value+=r[7];d.pnl+=r[8];d.count++;
+  if(![d.cost,d.value,d.pnl].every(Number.isFinite))throw Error('CONFIRMED_ENTRY_DASHBOARD_INVALID');
+ }
+ const history=Array.from(days.values()).sort((a,b)=>a.date.localeCompare(b.date));
+ const latest=history.length?history[history.length-1]:null;
+ return {checkpoint:v.checkpoint,latest,history,positions:latest?v.rows.filter(r=>r[0]===latest.date):[],
+  lastCommitInputMatchesCurrent:v.lastCommitInputMatchesCurrent===true,scope:'STORED_SNAPSHOT_ONLY',
+  dividendAvailable:false,fxAttributionAvailable:false};
 }
