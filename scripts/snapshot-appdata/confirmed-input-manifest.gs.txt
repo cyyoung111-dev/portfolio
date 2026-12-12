@@ -155,7 +155,16 @@ function _confirmedNoUsCoverageRequired_(inputs){
  }
  for(const r of prices){
   if(!Array.isArray(r)||r.length!==6||!validCode(r[1]))return false;
-  if(known.get(r[1])!=='KR'&&!(funds.has(r[1])&&['FUND_NAV','FUND_NAV_CARRY'].includes(r[5])))return false;
+  if(known.get(r[1])==='KR')continue;
+  if(!funds.has(r[1]))return false;
+  if(['FUND_NAV','FUND_NAV_CARRY'].includes(r[5]))continue;
+  // Market applicability only: preserve historical fund inputs without
+  // promoting a pending NAV marker or a manual price to verified NAV.
+  // The reviewed source receipt and the calculator's separate price
+  // selection policy still govern publication and valuation.
+  const domesticFund=/^F\d{5}$/.test(r[1])&&(known.get(r[1])==='FUND'||
+    (!known.has(r[1])&&ledger.some(t=>t[4]===r[1]&&t[7]==='펀드')));
+  if(!domesticFund||!['MANUAL','FUND_NAV_CARRY_INPUT_REQUIRED'].includes(r[5]))return false;
  }
  return true;
 }
