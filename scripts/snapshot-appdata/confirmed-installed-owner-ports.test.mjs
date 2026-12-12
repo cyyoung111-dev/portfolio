@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const ctx=vm.createContext({});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
 function fixture(){
  const cfg={epoch:'synthetic-adapter-1211',projectId:'fixture_project_123456789',cloudAppId:'fixture_cloud_app_123456789',packageSha:hash('pkg'),release:hash('pkg'),identity:'fixture_cloud_app_123456789',credentialSha:hash('fixture-credential'),legacyCredentialSha:hash('old'),maxObjectBytes:5000000,triggers:{}};
  const prefix='confirmed_install_'+cfg.epoch+'_',props=new Map([['confirmed_install_config_v1',JSON.stringify(cfg)]]),files=new Map();
@@ -196,4 +196,44 @@ test('publication attach refuses stale source, pending authority, unreviewed or 
   assert.throws(()=>f.link(f.refs()),error);
   assert.deepEqual(f.pointer(),f.expected);
  }
+});
+
+function reviewedIssueFixture(){
+ const f=publicationLinkFixture();
+ const review={...f.pub,targets:[{route:'DEVICE',date:'2026-12-11',source:f.next.source,confirmed:true,reviewSha:hash('verified-target')}]};
+ let calls=0;
+ const calc=({date,manifest,inputs})=>{calls++;assert.equal(date,'2026-12-11');
+  assert.equal(manifest.generation,2);assert.equal(inputs.closingPrices[1][3],101);
+  return {confirmed:true,rows:[[date,'005930','fixture',1,100,100,101,101,1,1,'KRX','']]};};
+ const ref=()=>f.put('publication-review',review);
+ const issue=(r=ref(),calculate=calc)=>ctx._ownerIssueReviewedPublication1680_(f.env,f.authority,f.expected,r,calculate);
+ return {...f,review,ref,issue,calls:()=>calls};
+}
+test('one owner operation issues immutable verified publication and readiness then links through v5 without renewing lease',()=>{
+ const f=reviewedIssueFixture(),r=f.ref(),before=f.pointer(),out=f.issue(r);
+ assert.equal(out.outcome,'LINKED');assert.equal(out.linked,true);assert.equal(f.calls(),1);
+ assert.notDeepEqual(f.pointer(),before);assert.equal(out.expiresAt,2000);
+ const pub=JSON.parse(f.files.get(out.publicationRef.id).text),ready=JSON.parse(f.files.get(out.readinessRef.id).text);
+ assert.equal(pub.sourceReviewRef.sha,r.sha);assert.equal(ready.sourceReviewRef.sha,r.sha);
+ assert.equal(pub.expiresAt,1900);assert.deepEqual(pub.targetDates,['2026-12-11']);
+ assert.equal(ready.entries.length,2);assert.equal(ready.entries[1].source.manifestSha,f.next.source.manifestSha);
+ assert.equal(f.authority.inspect().source.manifestSha,f.prior.source.manifestSha);
+});
+test('review bridge never links unverified, stale, tampered, expired or failed calculation input',()=>{
+ for(const [mutate,error] of [
+  [f=>{f.review.sourceEvidenceVerified=false},/REVIEW/],
+  [f=>{f.review.expectedSource=f.next.source},/STALE_SOURCE/],
+  [f=>{f.review.targets[0].source=f.prior.source},/TARGET/],
+  [f=>{f.review.targets[0].reviewSha=''},/TARGET/],
+  [f=>{f.review.targets.push(f.review.targets[0])},/AMBIGUOUS_TARGET/],
+  [f=>{f.review.expiresAt=2100},/REVIEW/],
+  [f=>{f.review.data.closingPrices[1][3]++},/EVIDENCE_MISMATCH/]
+ ]){
+  const f=reviewedIssueFixture();mutate(f);assert.throws(()=>f.issue(),error);
+  assert.deepEqual(f.pointer(),f.expected);
+ }
+ let f=reviewedIssueFixture(),r=f.ref();f.files.get(r.id).text+=' ';
+ assert.throws(()=>f.issue(r),/DIGEST/);assert.deepEqual(f.pointer(),f.expected);
+ f=reviewedIssueFixture();assert.throws(()=>f.issue(f.ref(),()=>{throw Error('MISSING_CONFIRMED_PRICE')}),/MISSING_CONFIRMED_PRICE/);
+ assert.deepEqual(f.pointer(),f.expected);
 });
