@@ -656,14 +656,15 @@ function _ownerCheckReviewedPublicationReadiness734_(prior,next,pub,review,cfg,n
     !same(pub.expectedSource,review.expectedSource)||!same(pub.data,review.data)||!same(pub.evidence,review.evidence)||
     !same(prior.sourceReviewRef,pub.sourceReviewRef)||!same(next.sourceReviewRef,pub.sourceReviewRef))fail();
  const fixed=prior.entries.filter(e=>e.reviewExpiresAt!==undefined);
- if(!fixed.length||fixed.length!==review.targets.length||
+ const fixedNext=fixed.filter(e=>!same(e.source,pub.expectedSource));
+ if(!fixedNext.length||fixedNext.length!==review.targets.length||
     !same(fixed,next.entries.filter(e=>e.reviewExpiresAt!==undefined)))fail();
  const key=e=>_confirmedInputCanonical_([e.route,e.route==='DEVICE'?e.date:null,e.source]);
  const keys=new Set();
  for(const e of next.entries){
   if(!e||keys.has(key(e)))fail();keys.add(key(e));
  }
- for(const e of fixed){
+ for(const e of fixedNext){
   if(e.reviewExpiresAt!==pub.expiresAt||e.confirmed!==true||
      !review.targets.some(t=>t.route===e.route&&t.date===e.date&&same(t.source,e.source)&&t.reviewSha===e.reviewSha))fail();
  }
@@ -1023,11 +1024,20 @@ function _ownerAttachPublication1680_(env,authority,expected,refs){
   const pub=read(refs?.publicationRef,'publication'),ready=read(refs?.readinessRef,'readiness');
   for(const v of [pub,ready]){
    if(!Number.isSafeInteger(v.expiresAt)||v.expiresAt<=env.now()||
-      v.expiresAt>old.expiresAt||(v.fenceReceiptSha!==undefined&&v.fenceReceiptSha!==old.fenceReceiptSha))fail('LEASE');
+      (v===ready&&v.expiresAt>old.expiresAt)||(v.fenceReceiptSha!==undefined&&v.fenceReceiptSha!==old.fenceReceiptSha))fail('LEASE');
   }
   if(pub.fenceReceiptSha!==old.fenceReceiptSha||pub.sourceEvidenceVerified!==true||
      !Array.isArray(pub.targetDates)||!pub.targetDates.length||!pub.targetDates.every(day)||
      new Set(pub.targetDates).size!==pub.targetDates.length)fail('PUBLICATION');
+  if(pub.sourceReviewRef){
+   const review=read(pub.sourceReviewRef,'publication-review');
+   if(review.sourceEvidenceVerified!==true||review.fenceReceiptSha!==old.fenceReceiptSha||
+      !Number.isSafeInteger(review.expiresAt)||pub.expiresAt>review.expiresAt||
+      !same(review.expectedSource,pub.expectedSource)||!same(review.data,pub.data)||!same(review.evidence,pub.evidence)||
+      !same(ready.sourceReviewRef,pub.sourceReviewRef))fail('PUBLICATION');
+   if(pub.expiresAt>old.expiresAt&&(review.independentReviewExpiry!==true||pub.expiresAt!==review.expiresAt))fail('LEASE');
+   _ownerCheckReviewedPublicationReadiness734_(ready,ready,pub,review,cfg,env.now());
+  }else if(pub.expiresAt>old.expiresAt)fail('LEASE');
   const before=authority.inspect();
   if(!before||before.pending!==false)fail('PENDING');
   const prior=authority.io.lock(()=>authority.io.readCommittedInputs());
