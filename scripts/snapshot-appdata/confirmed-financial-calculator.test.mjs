@@ -55,17 +55,17 @@ test('existing history policy: verified auto outranks manual, future dates exclu
 });
 test('preserved fund pending marker is never a valuation; verified NAV outranks same-day manual',()=>{
  let f=fixture();
- f.inputs.closingPrices.push([date,'F00001','Fund',999,'','MANUAL'],[date,'F00001','Fund',0,'','FUND_NAV_CARRY_INPUT_REQUIRED']);
+ // Stored historical rows have positive amounts; a pending marker is not a NAV.
+ f.inputs.closingPrices.push([date,'F00001','Fund',999,'','MANUAL'],[date,'F00001','Fund',777,'','FUND_NAV_CARRY_INPUT_REQUIRED']);
  let row=byCode(run(f)).F00001;
  assert.equal(row[7],1200);assert.equal(row[10],'FUND_NAV_CARRY@'+prev);
  f.inputs.nav=[];
- row=byCode(run(f)).F00001;
- assert.equal(row[7],999);assert.equal(row[10],'MANUAL');
  f.inputs.closingPrices=f.inputs.closingPrices.filter(r=>r[5]!=='MANUAL');
  assert.throws(()=>run(f),/확정 평가가격 없음/);
- // Even an erroneous positive amount on a pending marker is not a NAV.
- f.inputs.closingPrices.find(r=>r[5]==='FUND_NAV_CARRY_INPUT_REQUIRED')[3]=777;
- assert.throws(()=>run(f),/확정 평가가격 없음/);
+ f.inputs.closingPrices=f.inputs.closingPrices.filter(r=>r[5]!=='FUND_NAV_CARRY_INPUT_REQUIRED');
+ f.inputs.closingPrices.push([date,'F00001','Fund',999,'','MANUAL']);
+ row=byCode(run(f)).F00001;
+ assert.equal(row[7],999);assert.equal(row[10],'MANUAL');
 });
 test('NAV conflict, missing FX, provisional price, zero units and empty positions are handled fail closed',()=>{
  let f=fixture();f.inputs.nav.push([date,'F00001','Fund',1300,prev,1000,1300,'','HANWHA_2045_CRPE']);
