@@ -362,3 +362,46 @@ test('hourly handler drains reviewed publication dates and stops after journal c
  assert.deepEqual(done,dates);
  assert.throws(()=>entry.handleTrigger(handler,{triggerUid:'wrong'}),/SNAPSHOT_TRIGGER_NOT_REGISTERED/);
 });
+
+test('operating lease renewal preserves exact publication expiry and cannot revive expired reviewed dates',()=>{
+ const f=reviewedIssueFixture(),fileId='fixture_source_123456789';
+ f.props.set(f.prefix+'legacy_source_file_id',fileId);
+ const fence=f.put('fence',{ownerReviewed:true,sourceFrozen:true,expiresAt:2000,sourceFileIdSha:hash(fileId),sourceVersion:'1',observedAt:900});
+ f.control.fenceRef=fence;f.control.fenceReceiptSha=fence.sha;
+ const seed=JSON.parse(f.files.get(f.control.seedRef.id).text);
+ f.control.seedRef=f.put('seed',{...seed,fenceReceiptSha:fence.sha});f.setControl();
+ const review={...f.review,fenceReceiptSha:fence.sha};
+ const ref=f.put('publication-review',review);
+ const out=ctx._ownerIssueReviewedPublication1680_(f.env,f.authority,f.pointer(),ref,()=>({confirmed:true,rows:[['fixture']]}));
+ const old=f.pointer(),pub=JSON.parse(f.files.get(out.publicationRef.id).text),ready=JSON.parse(f.files.get(out.readinessRef.id).text);
+ assert.equal(ready.expiresAt,2000);assert.equal(ready.entries[1].reviewExpiresAt,1900);
+ const p={expiresAt:3000,lockObservation:{metadata:{id:fileId,ownedByMe:true,trashed:false,mimeType:'application/vnd.google-apps.spreadsheet',version:'1',contentRestrictions:[{readOnly:true}]},observedAt:1000},
+  exclusion:{ownerReviewed:true,legacyExcluded:true,activeLegacyWriters:0,expiresAt:3000},
+  records:{publicationRef:pub,readinessRef:{...ready,expiresAt:3000}}};
+ assert.throws(()=>ctx._ownerRefreshFromManagement1680_(f.env,old,{...p,records:{...p.records,publicationRef:{...pub,expiresAt:3000}}}),/PUBLICATION_REVIEW_DRIFT/);
+ assert.throws(()=>ctx._ownerRefreshFromManagement1680_(f.env,old,{...p,records:{...p.records,readinessRef:{...p.records.readinessRef,entries:ready.entries.map(e=>({...e,reviewExpiresAt:3000}))}}}),/REVIEWED_READINESS_DRIFT/);
+ assert.deepEqual(f.pointer(),old);
+ const renewed=ctx._ownerRefreshFromManagement1680_(f.env,old,p);
+ assert.equal(renewed.expiresAt,3000);assert.equal(renewed.writesOpen,true);
+ const c=JSON.parse(f.files.get(f.pointer().id).text),after=JSON.parse(f.files.get(c.publicationRef.id).text);
+ assert.equal(after.expiresAt,1900);assert.equal(after.sourceReviewRef.sha,ref.sha);assert.equal(after.fenceReceiptSha,c.fenceReceiptSha);
+ f.expire();
+ f.p.ownerIo.withVerifiedReadFence(()=>{
+  assert.equal(f.p.ownerIo.readOwnerControl().newWritersOpen,true);
+  assert.equal(f.p.ownerIo.readLinkedPublication().expired,true);
+  assert.equal(f.p.operatingIo.resolveTarget('DEVICE','2026-12-10',f.prior.source).date,'2026-12-10');
+  assert.throws(()=>f.p.operatingIo.resolveTarget('DEVICE','2026-12-11',f.next.source),/READINESS/);
+  assert.equal(f.p.operatingIo.readPublishedImpact(f.next.source),null);
+ });
+});
+test('renewal readiness counts exact current source routes and multiple fixed DEVICE dates, not pending next source',()=>{
+ const h=['runPendingTradeSnapshotRebuild','runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210','runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010'];
+ const cfg={triggers:Object.fromEntries(h.concat(['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230']).map(x=>[x,{}]))};
+ const a={sourceGeneration:1,manifestSha:hash('a')},b={sourceGeneration:2,manifestSha:hash('b')};
+ const build=(source,dates,expiry)=>h.map(route=>({route,date:dates.at(-1),source,confirmed:true,readinessSha:hash(route)})).concat(dates.map(date=>({route:'DEVICE',date,source,confirmed:true,readinessSha:hash(date)}))).map(e=>expiry?{...e,reviewExpiresAt:expiry}:e);
+ const entries=build(a,['2026-12-10']).concat(build(b,['2026-12-07','2026-12-08','2026-12-09','2026-12-10'],1900));
+ assert.equal(ctx._ownerCheckCurrentReadiness734_({entries},a,cfg,1000).currentCount,7);
+ assert.equal(ctx._ownerCheckCurrentReadiness734_({entries},b,cfg,1000).currentCount,10);
+ assert.equal(ctx._ownerCheckCurrentReadiness734_({entries},b,cfg,2000).usableCount,0);
+ assert.throws(()=>ctx._ownerCheckCurrentReadiness734_({entries:entries.concat(entries.at(-1))},b,cfg,1000),/CURRENT_READINESS/);
+});
