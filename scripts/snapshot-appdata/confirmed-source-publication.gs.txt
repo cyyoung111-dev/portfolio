@@ -920,6 +920,54 @@ function _replayScheduledMarketResult734_(prior,record,job,io){
   extracts,reviewSha:io.hash(canonical({source,receiptSha:record.receiptSha,extracts})),publicationAuthorized:false};
 }
 
+// Called inside the existing owner lock after raw replay, never grants publication.
+function _ownerIssueMarketDateExtracts734_(env,cfg,replayRef,expectedSource){
+ const fail=k=>{throw Error('MARKET_DATE_EXTRACT734_'+k)};
+ const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const identity={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha};
+ function read(ref,kind){
+  if(!ref||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id||'')||!hex(ref.sha)||ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')fail('REFERENCE');
+  const f=env.readAppData(ref);
+  if(!f||f.name!==ref.name||env.hash(f.text)!==ref.sha)fail('DIGEST');
+  const v=JSON.parse(f.text);
+  if(v.kind!==kind||Object.keys(identity).some(k=>v[k]!==identity[k]))fail('IDENTITY');
+  return v;
+ }
+ const replay=read(replayRef,'market-source-replay');
+ if(replay.scope!=='VERIFIED_RAW_REPLAY_ONLY'||replay.publicationAuthorized!==false||!same(replay.source,expectedSource)||!hex(replay.jobSha)||!hex(replay.receiptSha)||!Array.isArray(replay.extracts)||replay.extracts.length>31||
+ env.hash(canonical({source:replay.source,receiptSha:replay.receiptSha,extracts:replay.extracts}))!==replay.reviewSha)fail('REPLAY');
+ const seen=new Set(),planned=[];
+ for(const e of replay.extracts){
+  if(!e||!['nav','closingPrices'].includes(e.kind)||!day(e.sourceDate)||!hex(e.rawSha)||e.receiptSha!==replay.receiptSha||
+    typeof e.provider!=='string'||!e.provider||e.confirmed!==true||e.sourceEvidenceVerified!==true||!Array.isArray(e.rows)||env.hash(canonical(e.rows))!==e.rowsSha)fail('EXTRACT');
+  const k=canonical([e.kind,e.provider,e.sourceDate]);
+  if(seen.has(k))fail('DUPLICATE_DATE');seen.add(k);
+  if(!e.rows.length){if(e.kind!=='closingPrices'||!Array.isArray(e.identical)||!e.identical.length)fail('EMPTY');continue;}
+  const codes=new Set();
+  for(const r of e.rows){
+   if(!Array.isArray(r)||r.length!==(e.kind==='nav'?9:6)||r[0]!==e.sourceDate||
+    (e.kind==='nav'&&(r[4]!==e.sourceDate||r[8]!==e.provider))||
+    typeof r[1]!=='string'||!r[1]||codes.has(r[1])||typeof r[3]!=='number'||!Number.isFinite(r[3])||r[3]<=0)fail('ROW');
+   codes.add(r[1]);
+  }
+  const value={...identity,kind:'market-date-extract',scope:'VERIFIED_RAW_REPLAY_EXTRACT_ONLY',source:replay.source,
+   replayRef,sourceReceiptSha:replay.receiptSha,jobSha:replay.jobSha,extract:e,
+   publicationAuthorized:false};
+  const body=JSON.stringify(value),sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-market-date-extract-'+sha+'.json';
+  planned.push({value,body,sha,name});
+ }
+ // Validate the entire batch before creating any immutable records.
+ return planned.map(p=>{
+  let hits=env.find(p.name);
+  if(!Array.isArray(hits)||hits.length>1)fail('LOOKUP');
+  if(!hits.length){const created=env.create(p.name,p.body);hits=env.find(p.name);if(hits.length!==1||hits[0].id!==created.id)fail('CREATE');}
+  const ref={id:hits[0].id,name:p.name,sha:p.sha};
+  if(!same(read(ref,'market-date-extract'),p.value))fail('READBACK');
+  return {ref,kind:p.value.extract.kind,sourceDate:p.value.extract.sourceDate,rowsSha:p.value.extract.rowsSha};
+ });
+}
+
 function _ownerRunScheduledMarketSourceGas734_(handler,event){
  if(!INDEPENDENT_MARKET_SOURCE_ROUTES_734_.includes(handler))return null;
  const p=_confirmedInstalledPorts_(),env=_ownerControlRecordGasEnv1680_(),cfg=p.cfg,prefix='confirmed_install_'+cfg.epoch+'_';
@@ -994,11 +1042,14 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
     if(!Array.isArray(hits)||hits.length>1)throw Error('REPLAY_LOOKUP');
     if(!hits.length){const created=env.create(name,body);hits=env.find(name);if(hits.length!==1||hits[0].id!==created.id)throw Error('REPLAY_CREATE');}
     const ref={id:hits[0].id,name,sha};read(ref,'market-source-replay');
-    const key=prefix+'market_replay_'+item.jobSha;env.set(key,JSON.stringify(ref));
-    if(env.get(key)!==JSON.stringify(ref))throw Error('REPLAY_READBACK');
-    return ref;
+    const dateExtracts=_ownerIssueMarketDateExtracts734_(env,cfg,ref,replay.source);
+    if(_confirmedInputCanonical_(_confirmedInputManifest_(readPrior(),env.hash).source)!==_confirmedInputCanonical_(replay.source))throw Error('REPLAY_DRIFT');
+    const key=prefix+'market_replay_'+item.jobSha,rawRef=JSON.stringify(ref);
+    if(env.get(key)!==rawRef)env.set(key,rawRef);
+    if(env.get(key)!==rawRef)throw Error('REPLAY_READBACK');
+    return {ref,dateExtracts};
    });
-   replays.push({jobSha:item.jobSha,outcome:'VERIFIED_RAW_REPLAY_ONLY',receiptSha:ref.sha});
+   replays.push({jobSha:item.jobSha,outcome:'VERIFIED_RAW_REPLAY_ONLY',receiptSha:ref.ref.sha,dateExtracts:ref.dateExtracts});
   }catch(_){replays.push({jobSha:item.jobSha,outcome:'RAW_REPLAY_UNVERIFIED'});}
  }
  return {...collected,replays};

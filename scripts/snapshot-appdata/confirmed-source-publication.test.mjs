@@ -311,3 +311,34 @@ test('scheduled NH replay validates retained bytes, all codes and prior official
  const altered=bytes.replace('"120"','"121"'),anchor=clone(record);anchor.result.retained[0].rawSha=hash(altered);
  assert.throws(()=>run(anchor,job,{...io,readPrivateRaw:()=>altered}),/ANCHOR/);
 });
+
+function suite(issue,canonical,hash,eq,throws){
+ const cfg={epoch:'fixture-date-734',projectId:'fixture_project_123456789',cloudAppId:'fixture_cloud_123456789',packageSha:hash('pkg')},source={sourceGeneration:4,manifestSha:hash('source')},receipt=hash('receipt'),job=hash('job');
+ const make=(date,nav)=>{const rows=[[date,'F00002','Fund',nav,date,1000,nav,'','KB_VALUE_ST']];return {kind:'nav',provider:'KB_VALUE_ST',sourceDate:date,receiptSha:receipt,rawSha:hash('raw'),rows,rowsSha:hash(canonical(rows)),confirmed:true,sourceEvidenceVerified:true};};
+ function fixture(extracts,changes={}){
+  const record={...cfg,kind:'market-source-replay',scope:'VERIFIED_RAW_REPLAY_ONLY',source,receiptSha:receipt,jobSha:job,extracts,reviewSha:hash(canonical({source,receiptSha:receipt,extracts})),publicationAuthorized:false,...changes};
+  const text=JSON.stringify(record),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-market-source-replay-'+sha+'.json',ref={id:'fixture_replay_123456789',name,sha};
+  let creates=0;const files=new Map([[ref.id,{name,text}]]);
+  const env={hash,readAppData:r=>files.get(r.id),find:n=>[...files].filter(([id,v])=>v.name===n).map(([id,v])=>({id,name:v.name})),create(n,t){creates++;const id='fixture_date_'+creates+'_123456789';files.set(id,{name:n,text:t});return {id,name:n}}};
+  return {env,ref,files,creates:()=>creates,go:(s=source)=>issue(env,cfg,ref,s)};
+ }
+ let n=0;function check(a,b,label){eq(a,b,label);n++;}
+ const a=make('2026-12-10',1000),b=make('2026-12-11',1001);
+ let f=fixture([a,b]),out=f.go();check(out.length,2,'two dates');check(out[0].ref.sha===out[1].ref.sha,false,'separate immutable identities');check(f.creates(),2,'two objects');
+ check(canonical(f.go()),canonical(out),'idempotent');check(f.creates(),2,'no duplicate objects');
+ check(JSON.parse(f.files.get(out[0].ref.id).text).publicationAuthorized,false,'not publication permission');
+ check(JSON.parse(f.files.get(out[0].ref.id).text).sourceReceiptSha,receipt,'parent receipt preserved');
+ check(JSON.parse(f.files.get(out[0].ref.id).text).replayRef.sha,f.ref.sha,'parent replay bound');
+ throws(()=>f.go({...source,sourceGeneration:5}),/REPLAY/);n++;
+ for(const [e,p] of [[{...a,receiptSha:hash('other')},/EXTRACT/],[{...a,rowsSha:hash('wrong')},/EXTRACT/],[{...a,sourceDate:'2026-02-30'},/EXTRACT/],[{...a,sourceDate:'2026-12-09'},/ROW/],[{...a,confirmed:false},/EXTRACT/]]){
+  f=fixture([b,e]);throws(()=>f.go(),p);n++;check(f.creates(),0,'batch validation before writes');
+ }
+ f=fixture([a,a]);throws(()=>f.go(),/DUPLICATE_DATE/);n++;check(f.creates(),0,'no duplicate writes');
+ f=fixture([a],{publicationAuthorized:true});throws(()=>f.go(),/REPLAY/);n++;
+ f=fixture([a]);f.files.get(f.ref.id).text+=' ';throws(()=>f.go(),/DIGEST/);n++;
+ f=fixture([]);check(f.go().length,0,'already covered NAV');check(f.creates(),0,'zero objects');
+ const close={kind:'closingPrices',provider:'NH_REGULAR_CLOSE',sourceDate:'2026-12-11',receiptSha:receipt,rawSha:hash('close raw'),rows:[],rowsSha:hash(canonical([])),identical:['005930'],confirmed:true,sourceEvidenceVerified:true};
+ f=fixture([close]);check(f.go().length,0,'already covered close');check(f.creates(),0,'zero close objects');
+ return n;
+}
+test('scheduled date extract records: immutable, idempotent, no publication permission',()=>assert.equal(suite(ctx._ownerIssueMarketDateExtracts734_,canonical,hash,(a,b,label)=>assert.equal(a,b,label),(fn,p)=>assert.throws(fn,p)),27));
