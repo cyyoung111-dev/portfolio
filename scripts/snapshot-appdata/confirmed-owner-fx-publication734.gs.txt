@@ -1,0 +1,65 @@
+// Owner-side bridge for the exact previously reviewed four-day gap.
+// No direct publication, new market-date inference, trigger creation or lease renewal.
+function _ownerLinkReviewedCutoverFx734_(env,owner,authority,expected,approval,fx,calculate,link){
+ const fail=x=>{throw Error('OWNER_FX_LINK_'+x);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const cfg=owner.cfg,key='confirmed_install_'+cfg.epoch+'_control_ref';
+ const current=()=>JSON.parse(env.get(key)||'null');
+ const identity={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha};
+ function read(ref,kind){
+  if(!ref||!hex(ref.sha)||ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')fail('REF');
+  const raw=env.readAppData(ref);
+  if(!raw||raw.name!==ref.name||env.hash(raw.text)!==ref.sha)fail('DIGEST');
+  const v=JSON.parse(raw.text);
+  if(v.kind!==kind||Object.keys(identity).some(k=>v[k]!==identity[k])||v.ownerReviewed!==true)fail('IDENTITY');
+  return v;
+ }
+ if(!approval||approval.ownerReviewed!==true||!hex(approval.reviewSha)||!hex(approval.rawSha)||
+    !Array.isArray(approval.closed)||!Number.isSafeInteger(approval.expiresAt)||
+    approval.expiresAt<=env.now()||!fx||fx.rawSha!==approval.rawSha||
+    !expected||!same(current(),expected))fail('APPROVAL');
+ const ref=owner.ownerIo.withVerifiedReadFence(()=>{
+  const c=owner.ownerIo.readOwnerControl(),control=read(expected,'control');
+  if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded||control.mode!=='CONFIRMED'||
+     !same(current(),expected))fail('PAUSED');
+  const before=authority.inspect();
+  if(!before||before.pending!==false||before.source.sourceGeneration!==1)fail('GENERATION');
+  if(control.publicationRef){
+   const linked=read(control.publicationRef,'publication');
+   if(linked.expiresAt>env.now()&&same(linked.expectedSource,before.source))fail('PUBLICATION_ALREADY_LINKED');
+  }
+  const bundle=authority.io.lock(()=>authority.io.readCommittedInputs()),data={},evidence={};
+  for(const [k,v] of Object.entries(bundle.inputs)){const {data:rows,...proof}=v;data[k]=rows;evidence[k]=proof;}
+  const gap=_ownerReviewCutoverFxGap734_(data,evidence,bundle,fx,approval.closed,env.hash,calculate);
+  if(gap.reviewSha!==approval.reviewSha||!same(gap.review.expectedSource,before.source))fail('REVIEW_CHANGED');
+  const existing=read(control.readinessRef,'readiness');
+  const expiry=Math.min(approval.expiresAt,control.expiresAt,existing.expiresAt);
+  if(!Number.isSafeInteger(expiry)||expiry<=env.now()||!Array.isArray(existing.entries))fail('EXPIRY');
+  const dates=gap.review.impacts.map(x=>x.date),latest=dates[dates.length-1],source=gap.review.nextSource;
+  const handlers=Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h));
+  if(handlers.length!==6||handlers.some(h=>!existing.entries.some(e=>e.route===h&&e.confirmed===true&&same(e.source,before.source))))fail('ROUTES');
+  const targets=dates.map(date=>({route:'DEVICE',date,source,confirmed:true,reviewSha:gap.reviewSha}))
+   .concat(handlers.map(route=>({route,date:latest,source,confirmed:true,reviewSha:gap.reviewSha})));
+  const value={...identity,kind:'publication-review',ownerReviewed:true,sourceEvidenceVerified:true,
+   fenceReceiptSha:control.fenceReceiptSha,expiresAt:expiry,expectedSource:before.source,
+   data:gap.data,evidence:gap.evidence,targets,fxGapReviewSha:gap.reviewSha,fxRawSha:gap.rawSha};
+  const body=JSON.stringify(value),sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-publication-review-'+sha+'.json';
+  if(!same(current(),expected)||!same(authority.inspect(),before)||env.now()>=expiry)fail('DRIFT');
+  let hits=env.find(name);
+  if(!Array.isArray(hits)||hits.length>1)fail('LOOKUP');
+  if(!hits.length){const created=env.create(name,body);hits=env.find(name);if(hits.length!==1||hits[0].id!==created.id)fail('CREATE');}
+  const r={id:hits[0].id,name,sha};
+  if(!same(read(r,'publication-review'),value))fail('READBACK');
+  return r;
+ });
+ // Existing publisher bridge validates all inputs again and links by CAS.
+ // Only inert immutable records remain if the pointer changed.
+ return link(expected,ref);
+}
+function _ownerLinkReviewedCutoverFxGas734_(expected,approval,fx){
+ const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_(),
+  authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(owner.cfg),owner.cfg);
+ return _ownerLinkReviewedCutoverFx734_(env,owner,authority,expected,approval,fx,
+  _makeConfirmedFinancialCalculator_(),_ownerIssueReviewedPublicationGas1680_);
+}
