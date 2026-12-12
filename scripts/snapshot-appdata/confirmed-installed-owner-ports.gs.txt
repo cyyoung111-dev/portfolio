@@ -148,6 +148,33 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   if(hits.length!==1)fail('READINESS');
   return hits[0];
  }
+ // Read the exact dates of a still-linked, reviewed publication only AFTER
+ // its next input generation is committed. No new source approval or writes.
+ function readPublishedImpact(source){
+  const c=control();
+  if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive)fail('PUBLICATION_PAUSED');
+  if(!c.publicationRef)return null;
+  const pub=record(c.publicationRef,'publication');
+  if(pub.ownerReviewed!==true||pub.sourceEvidenceVerified!==true||
+     pub.fenceReceiptSha!==c.fenceReceiptSha||!Number.isSafeInteger(pub.expiresAt)||
+     pub.expiresAt<=now())return null;
+  if(!source||!Number.isSafeInteger(source.sourceGeneration)||
+     source.sourceGeneration!==pub.expectedSource?.sourceGeneration+1||!pub.sourceReviewRef)return null;
+  const review=record(pub.sourceReviewRef,'publication-review');
+  if(review.ownerReviewed!==true||review.sourceEvidenceVerified!==true||
+     !same(review.expectedSource,pub.expectedSource)||!same(review.data,pub.data)||
+     !same(review.evidence,pub.evidence)||!Array.isArray(review.targets))fail('PUBLICATION_IMPACT');
+  const dates=pub.targetDates;
+  if(!Array.isArray(dates)||!dates.length||dates.length>400||new Set(dates).size!==dates.length)
+   fail('PUBLICATION_IMPACT');
+  const targets=review.targets.filter(t=>t.route==='DEVICE'&&t.confirmed===true&&
+    hex(t.reviewSha)&&same(t.source,source));
+  // A publication without per-date DEVICE approval remains outside this
+  // automatic path. Never derive new dates from the trigger time.
+  if(dates.some(d=>targets.filter(t=>t.date===d).length!==1))return null;
+  for(const d of dates)resolveTarget('DEVICE',d,source);
+  return {source,dates:dates.slice().sort(),publicationSha:c.publicationRef.sha};
+ }
  function verifyNavMutation(request){
   const c=control();
   if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive)fail('NAV_MUTATION_EVIDENCE');
@@ -270,7 +297,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
    mode:c.mode,epoch:cfg.epoch,release:cfg.release,writesOpen:c.writesOpen,
    legacyWriteDisabled:true,exclusionScope:c.verifiedExclusionScope,
    activeLegacyWriters:c.verifiedLegacyWriterCount,activeDestinationLegacyWriters:c.verifiedDestinationLegacyWriterCount};},
-  resolveTarget,verifyNavMutation,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation,nextObservation,completeObservation};
+  resolveTarget,readPublishedImpact,verifyNavMutation,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation,nextObservation,completeObservation};
  // An independently verified, immutable baseline is not a production seed.
  // No legacy fence, production control, runtime, write or activation call.
  function readPreparedPreview(req){
