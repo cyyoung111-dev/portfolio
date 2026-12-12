@@ -496,9 +496,9 @@ function _historySourceRows(index, date) {
   // Explicit internal read-only batch. Single-day persisted calculation API
   // stays unchanged. Dates are existing snapshot dates, not inferred dates.
   const batch=args.attributionDates!==undefined;
-  const dates=batch?args.attributionDates:[args.date];
-  if(!Array.isArray(dates)||!dates.length||dates.length>30||!dates.every(day)||
-     new Set(dates).size!==dates.length||dates.some(d=>d>args.date)||
+  const requestedDates=batch?args.attributionDates:[args.date];
+  if(!Array.isArray(requestedDates)||!requestedDates.length||requestedDates.length>30||!requestedDates.every(day)||
+     new Set(requestedDates).size!==requestedDates.length||requestedDates.some(d=>d>args.date)||
      (batch&&args.includeAttribution!==true))fail('ATTRIBUTION_DATES');
   const date=args.date;
   for(const name of Object.keys(schemas)){
@@ -565,7 +565,7 @@ function _historySourceRows(index, date) {
     getRange(row,col,n,w){return {getValues:()=>Array.from({length:n},(_,i)=>
      Array.from({length:w},(_,j)=>v[row-1+i]?.[col-1+j]??''))};}};
   }};
-  const index=_buildSnapshotRangeIndexes({ss,valuesByName:values,metrics:{}},dates,{historyOnly:true});
+  const index=_buildSnapshotRangeIndexes({ss,valuesByName:values,metrics:{}},requestedDates,{historyOnly:true});
   function calculateIndexedDate(date){
   const result=_historySourceRows(index,date);
   // Never infer a confirmed-empty deletion from an empty result; separate
@@ -625,7 +625,7 @@ function _historySourceRows(index, date) {
   return output;
   }
   if(!batch)return calculateIndexedDate(date);
-  return {history:dates.map(d=>{
+  return {history:requestedDates.map(d=>{
    try{return {date:d,result:calculateIndexedDate(d)};}
    catch(_){return {date:d,result:null};}
   })};
