@@ -5,12 +5,12 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex'),clone=v=>JSON.parse(JSON.stringify(v));
 const ctx=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET');},get UrlFetchApp(){throw Error('LIVE_NETWORK');}});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority','confirmed-financial-calculator','confirmed-source-publication']
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority','confirmed-financial-calculator','confirmed-calculation-coordinator','confirmed-portfolio-runtime','confirmed-source-publication']
  .map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
 const canonical=v=>ctx._confirmedInputCanonical_(v),manifest=v=>clone(ctx._confirmedInputManifest_(v,hash));
 const date='2026-12-10',prev='2026-12-09';
 const layouts=vm.runInContext('CONFIRMED_SOURCE_LAYOUT_',ctx);
-function fixture(){
+function fixture(extraDomestic=false){
  const sheets={};
  const rows={
   ledger:[[prev,'buy','','Domestic',5930,10,100,'주식','','','','','','fixture-trade-1'],[date,'sell','','Domestic',5930,2,110,'주식','','','','','','fixture-trade-2'],[prev,'buy','','US stock','NVDA',2,7000,'주식','','','',5,1400,'fixture-trade-3']],
@@ -19,8 +19,9 @@ function fixture(){
   fx:[[prev,'USD',1400,'synthetic-official-fx','MAR']],
   referenceData:[[5930,'Domestic','주식','','','KR'],['NVDA','US stock','주식','','USD','US']]
  };
+ if(extraDomestic){rows.referenceData.push(['000660','Second Domestic','주식','','','KR']);rows.closingPrices.push([date,'000660','Second Domestic',150,'','KRX']);}
  for(const [n,spec] of Object.entries(layouts))sheets[spec.sheet]=[Array.from(spec.header),...rows[n]];
- let reads=0,writes=0,locked=false,sourceFence=false,head=null,pending=null,objects=new Map(),seq=0;
+ let reads=0,objectReads=0,writes=0,locked=false,sourceFence=false,head=null,pending=null,objects=new Map(),seq=0;
  const ss={getId:()=>'synthetic-sheet',getSheetByName(name){
   assert.ok(sourceFence,'source capture must hold verified fence');
   assert.notEqual(name,'설정');reads++;
@@ -29,7 +30,7 @@ function fixture(){
  }};
  const port={hash,bytes:s=>Buffer.byteLength(s),lock(fn){assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
   getHead:()=>clone(head),setHead:v=>{head=clone(v);},getPending:()=>clone(pending),setPending:v=>{pending=clone(v);},
-  createObject(name,text){const id='source_fixture_object_'+(++seq);objects.set(id,{name,text});return {id,name};},readObject:r=>objects.get(r.id)};
+  createObject(name,text){const id='source_fixture_object_'+(++seq);objects.set(id,{name,text});return {id,name};},readObject:r=>{objectReads++;return objects.get(r.id);}};
  const epoch='source-fixture-epoch',cfg={epoch,maxObjectBytes:1000000};
  const authority=ctx._makeConfirmedInputAuthority_(port,cfg);
  const runtime={publishInputs(bundle,expected){assert.equal(sourceFence,true);writes++;return authority.publishInputs(bundle,expected);}};
@@ -44,7 +45,7 @@ function fixture(){
  const m=manifest(initial),rowsSeed=clone(ctx._makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date,manifest:m.manifest,inputs:data,calculationVersion:initial.calculationVersion})).rows;
  authority.initialize(initial,{schema:1,epoch,generation:1,digest:hash(JSON.stringify(rowsSeed)),source:m.source,rows:rowsSeed,journal:[]});
  const publish=(prior=initial)=>ctx._publishConfirmedLegacyInputs_(runtime,ss,prior,io);
- return {sheets,ss,io,initial,authority,capture,publish,count:()=>seq,writes:()=>writes,reads:()=>reads,head:()=>clone(head)};
+ return {sheets,ss,io,initial,authority,capture,publish,port,epoch,objectReads:()=>objectReads,count:()=>seq,writes:()=>writes,reads:()=>reads,head:()=>clone(head)};
 }
 test('read-only actual source layout normalization and verified no-op preserve generation',()=>{
  const f=fixture(),d=f.capture();assert.equal(d.ledger[0][4],'005930');assert.equal(d.referenceData.codeRows[0][0],'005930');
@@ -448,4 +449,85 @@ test('short nonpublication cooldown is scoped to exact NAV plan, day, source and
  old={...previous,observedAt:now-1200000};assert.equal(run().jobs[0].reused,undefined);assert.equal(fetches,1);
  old={...previous,planSha:hash('other-plan')};run();assert.equal(fetches,2);
  old={...previous,outcome:'PROVIDER_UNAVAILABLE'};run();assert.equal(fetches,3);
+});
+
+
+function krxReplayFixture(mixed=false){
+ const f=fixture(mixed),prior=clone(f.initial),source=manifest(prior).source,codes=mixed?['005930','000660']:['005930'];
+ const target='2026-12-11',observedAt=Date.parse('2026-12-14T01:00:00Z');
+ const release=observedAt-3600000,sessionSha=hash('krx-day'),contract=hash('nh-reviewed');
+ const job={kind:'CLOSE',runDate:'2026-12-14',runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),
+  targetDate:target,session:{date:target,market:'KRX',status:'OPEN',verified:true,evidenceSha:sessionSha},
+  nhContractSha:contract,nhUnadjustedReviewed:true,krxUnadjustedReviewed:true,krxReleaseAt:release,krxReleaseEvidenceSha:hash('krx-release')};
+ const spec={kind:'CLOSE',date:target,codes,sessionSha,nhContractSha:contract},jobSha=hash(canonical(spec));
+ const rows=[{date:target,code:'005930',price:1234,priceType:'REGULAR_CLOSE',unadjustedVerified:true,source:'KRX_OFFICIAL'}];
+ const bytes=JSON.stringify({OutBlock_1:[{BAS_DD:'20261211',ISU_CD:'KR7005930003',ISU_SRT_CD:'005930',TDD_CLSPRC:'1,234'}]});
+ const retained=[{provider:'KRX_OFFICIAL',scope:'KOSPI',date:target,rawSha:hash(bytes),ref:'raw-krx'}];
+ const nhBytes=JSON.stringify({Output_0:[{bsop_date:'26/12/10',iem_cd:'000660',stck_clpr:'150'},{bsop_date:'26/12/11',iem_cd:'000660',stck_clpr:'155'}]});
+ if(mixed){rows.unshift({date:target,code:'000660',price:155,priceType:'REGULAR_CLOSE',unadjustedVerified:true,source:'NH_REGULAR_CLOSE'});
+  retained.unshift({provider:'NH_REGULAR_CLOSE',scope:'000660',date:target,rawSha:hash(nhBytes),ref:'raw-nh'});}
+ const receipt={scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,outcome:'SOURCE_ONLY',receiptSha:hash('receipt'),
+  planSha:hash('plan'),source,job:spec,jobSha,observedAt,result:{outcome:'SOURCE_ONLY',confirmed:false,sourceEvidenceVerified:false,
+    rows,rowsSha:hash(canonical(rows)),retained,missing:[],blockedStatus:429,sourceDate:target,sessionEvidenceSha:sessionSha}};
+ let reads=0;
+ const io={hash,hashBytes:hash,readPrivateRaw(id){reads++;if(mixed&&id==='raw-nh')return nhBytes;assert.equal(id,'raw-krx');return bytes;},decodeRaw:x=>x};
+ return {prior,receipt,job,io,reads:()=>reads};
+}
+test('official KRX fallback retained bytes connect to approved date-extract flow with no provider request',()=>{
+ const x=krxReplayFixture(),r=clone(ctx._replayScheduledMarketResult734_(x.prior,x.receipt,x.job,x.io));
+ assert.equal(r.publicationAuthorized,false);assert.equal(x.reads(),1);assert.equal(r.extracts.length,1);
+ assert.equal(r.extracts[0].releaseEvidenceSha,x.job.krxReleaseEvidenceSha);
+ assert.deepEqual(r.extracts[0].rows,[['2026-12-11','005930','Domestic',1234,'','KRX']]);
+});
+test('KRX replay stops unreleased, unapproved, stale and tampered observations',()=>{
+ for(const [kind,err] of [['release',/APPROVED_RELEASE/],['contract',/APPROVED_RELEASE/],['date',/RAW_DATE/],['tamper',/RAW_HASH/],['rows',/COVERAGE_OR_ROWS/],['duplicate',/RAW_SCOPE/]]){
+  const x=krxReplayFixture();
+  if(kind==='release')x.job.krxReleaseAt=x.receipt.observedAt+1;
+  if(kind==='contract')x.job.krxUnadjustedReviewed=false;
+  if(kind==='date')x.receipt.result.retained[0].date='2026-12-10';
+  if(kind==='tamper')x.io.readPrivateRaw=()=>'{tampered}';
+  if(kind==='rows'){x.receipt.result.rows[0].price++;x.receipt.result.rowsSha=hash(canonical(x.receipt.result.rows));}
+  if(kind==='duplicate')x.receipt.result.retained.push({...x.receipt.result.retained[0]});
+  assert.throws(()=>ctx._replayScheduledMarketResult734_(x.prior,x.receipt,x.job,x.io),err);
+ }
+});
+test('KRX row parser rejects contradictory short codes and cross-date archives',()=>{
+ const call=(x)=>ctx._readIndependentKrxOfficialRows734_(JSON.stringify({OutBlock_1:[x]}),'2026-12-11',new Set(['005930']));
+ assert.throws(()=>call({BAS_DD:'20261211',ISU_CD:'005930',ISU_SRT_CD:'000660',TDD_CLSPRC:'100'}),/KRX_CODE/);
+ assert.throws(()=>call({BAS_DD:'20261210',ISU_SRT_CD:'005930',TDD_CLSPRC:'100'}),/KRX_DATE/);
+});
+
+test('impact and publication-progress reads reuse one authenticated capture, not a second storage pass',()=>{
+ const f=fixture(),credential='synthetic-owner-credential-000000000000000',auth={epoch:f.epoch,credential};
+ const runtime=ctx._makeConfirmedPortfolioRuntime_(f.port,{epoch:f.epoch,maxObjectBytes:1000000,
+  credentialSha:hash(credential),legacyCredentialSha:hash('unrelated-legacy')});
+ const count=fn=>{const before=f.objectReads();const result=fn();return [f.objectReads()-before,result]};
+ const [normal,view]=count(()=>runtime.readForDevice(auth)),[mutation,impact]=count(()=>runtime.readMutationImpact(auth));
+ const [progress,queue]=count(()=>runtime.readObservationProgress(auth,{source:view.currentInput,dates:[date]}));
+ assert.ok(normal>0);assert.equal(mutation,normal);assert.equal(progress,normal);
+ assert.equal(impact.pendingCount,0);assert.equal(queue.nextDate,date);
+ assert.deepEqual(clone(impact.checkpoint),clone(view.checkpoint));assert.equal(f.count(),2);
+ assert.throws(()=>runtime.readObservationProgress(auth,{source:{...view.currentInput,sourceGeneration:2},dates:[date]}),/OBSERVATION_STALE/);
+ assert.throws(()=>runtime.readMutationImpact({...auth,credential:'not-authorized'}),/AUTH_DENIED/);
+});
+
+test('mixed NH and KRX replay preserves separate provenance and checks the NH historical anchor',()=>{
+ const x=krxReplayFixture(true);
+ const r=clone(ctx._replayScheduledMarketResult734_(x.prior,x.receipt,x.job,x.io));
+ assert.deepEqual(r.extracts.map(x=>x.provider),['NH_REGULAR_CLOSE','KRX_OFFICIAL']);
+ assert.deepEqual(r.extracts[0].rows,[['2026-12-11','000660','Second Domestic',155,'','NH_CLOSE']]);
+ assert.equal(x.reads(),2);
+ const get=x.io.readPrivateRaw,changed=get('raw-nh').replace('"150"','"149"');x.receipt.result.retained[0].rawSha=hash(changed);
+ assert.throws(()=>ctx._replayScheduledMarketResult734_(x.prior,x.receipt,x.job,{...x.io,readPrivateRaw:id=>id==='raw-nh'?changed:get(id)}),/ANCHOR/);
+});
+test('domestic batch cannot advance the approved foreign close or FX dates on its own',()=>{
+ const f=fixture(),prior=f.initial,x=krxReplayFixture(),target=x.job.targetDate;
+ const ref={sha:hash('domestic-foreign-guard')},rows=[[target,'005930','Domestic',1234,'','KRX']];
+ const extract={confirmed:true,sourceEvidenceVerified:true,receiptSha:ref.sha,kind:'closingPrices',rawSha:hash('raw'),rowsSha:hash(canonical(rows)),provider:'KRX_OFFICIAL',sourceDate:target,rows};
+ for(const name of ['fx','closingPrices']){
+  const io={hash,readVerifiedExtract:()=>extract,calculate:()=>{throw Error('should not calculate');},
+   verifyCoverage({data}){const e=f.io.readVerifiedEvidence(data);e[name].marketDates[name==='fx'?'FX':'US']=target;
+    return {confirmed:true,coverageSha:hash('coverage'),evidence:e};}};
+  assert.throws(()=>ctx._prepareConfirmedMarketDelta734_(prior,{expectedSource:manifest(prior).source,extractRefs:[ref],targetDates:[target]},io),/FOREIGN_COVERAGE_REQUIRES_SEPARATE_SOURCE/);
+ }
 });

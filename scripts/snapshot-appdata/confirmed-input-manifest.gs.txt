@@ -87,8 +87,8 @@ function _makeConfirmedInputSnapshotWriter_(io,cfg){
  if(!io||typeof io.readCommittedInputs!=='function'||typeof io.publish!=='function'||
     typeof io.lock!=='function'||typeof io.readState!=='function'||typeof io.hash!=='function')
     throw Error('CONFIRMED_INPUT_PORT_UNVERIFIED');
- function request(req,capture,lookup=false){
-  let captured=null;
+ function request(req,capture,lookup=false,withState=false){
+  let captured=null,snapshot=null;
   function readSource(){
    // Capture data + provenance from ONE committed bundle under writer lock.
    // Recheck actual bytes, not just a mutable revision string.
@@ -98,7 +98,7 @@ function _makeConfirmedInputSnapshotWriter_(io,cfg){
    return verified.source;
   }
   const gateway=_makeIndependentSnapshotWriter_({
-   hash:io.hash,lock:io.lock,readState:io.readState,readSource,
+   hash:io.hash,lock:io.lock,readState:withState?()=>{snapshot=io.readState();return snapshot;}:io.readState,readSource,
    publish(current,next,input){
     if(JSON.stringify(readSource())!==JSON.stringify(input))throw Error('CONFIRMED_INPUT_PRECOMMIT_DRIFT');
     // The underlying publisher must verify the same source pointer at commit.
@@ -107,12 +107,18 @@ function _makeConfirmedInputSnapshotWriter_(io,cfg){
    }
   },{...cfg,sourceMode:'CONFIRMED_INPUT_V1'});
   const result=lookup?gateway.lookupConfirmedJob(req):gateway.dispatch(req);
-  return capture?{head:result,...captured}:result;
+  return capture?{head:result,...captured,...(withState?{snapshot}:{})}:result;
  }
  return Object.freeze({
   capture(req){
    if(!req||req.action!=='read')throw Error('CONFIRMED_INPUT_READ_REQUIRED');
    return request(req,true);
+  },
+  // Internal only: the same authenticated, validated read captures the
+  // journal under the writer gate lock, without another storage read.
+  captureState(req){
+   if(!req||req.action!=='read')throw Error('CONFIRMED_INPUT_READ_REQUIRED');
+   return request(req,true,false,true);
   },
   dispatch(req){return request(req,false);},
   lookupConfirmedJob(req){return request(req,false,true);}

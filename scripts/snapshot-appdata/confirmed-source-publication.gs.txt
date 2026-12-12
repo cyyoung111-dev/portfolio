@@ -224,6 +224,10 @@ function _prepareConfirmedMarketDelta734_(prior,request,io){
     !reviewed.evidence||!same(Object.keys(reviewed.evidence).sort(),Object.keys(evidence).sort()))fail('COVERAGE');
  for(const name of Object.keys(evidence)){
   const p=reviewed.evidence[name],old=evidence[name];
+  // This delta only sources domestic closing-price and NAV rows. An
+  // approved domestic review cannot create a new FX or US trading date.
+  if((name==='fx'&&(p?.asOf!==old.asOf||p?.marketDates?.FX!==old.marketDates.FX))||
+     (name==='closingPrices'&&p?.marketDates?.US!==old.marketDates.US))fail('FOREIGN_COVERAGE_REQUIRES_SEPARATE_SOURCE');
   if(!p||p.asOf<old.asOf||p.origin!==old.origin||Object.keys(old.marketDates).some(k=>old.marketDates[k]&&
      (!p.marketDates?.[k]||p.marketDates[k]<old.marketDates[k])))fail('EVIDENCE_REGRESSION');
  }
@@ -545,6 +549,27 @@ function _collectIndependentNhClose734_(request,io){
 // Read-only multi-provider coordination. The owner binds private immutable
 // raw storage, authenticated transports, calendar and actual release eligibility.
 // A complete result is still a source-only candidate, never a publication grant.
+// Shared parser for live source-only collection and later offline byte replay.
+function _readIndependentKrxOfficialRows734_(text,date,wanted){
+ const fail=x=>{throw Error('INDEPENDENT_DOMESTIC_CLOSE_'+x);};
+ let body;try{body=JSON.parse(text);}catch(e){fail('KRX_JSON');}
+ if(!body||!Array.isArray(body.OutBlock_1))fail('KRX_SCHEMA');
+ const dateKey=date.replace(/-/g,''),out=[],seen=new Set();
+ for(const row of body.OutBlock_1){
+  if(!row||row.BAS_DD!==dateKey)fail('KRX_DATE');
+  const a=String(row.ISU_CD||'').trim(),b=String(row.ISU_SRT_CD||'').trim(),code=/^[A-Z0-9]{6}$/.test(b)?b:a;
+  if(a!==b&&/^[A-Z0-9]{6}$/.test(a)&&/^[A-Z0-9]{6}$/.test(b)&&(wanted.has(a)||wanted.has(b)))fail('KRX_CODE');
+  if(!wanted.has(code))continue;
+  if(seen.has(code))fail('KRX_DUPLICATE');seen.add(code);
+  const rawPrice=String(row.TDD_CLSPRC||'').trim();
+  if(!/^(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)$/.test(rawPrice))continue;
+  const price=Number(rawPrice.replace(/,/g,''));
+  if(!Number.isSafeInteger(price)||price<=0)continue;
+  out.push({date,code,price,priceType:'REGULAR_CLOSE',unadjustedVerified:true,source:'KRX_OFFICIAL'});
+ }
+ return out;
+}
+
 function _collectIndependentDomesticClose734_(request,io){
  const fail=x=>{throw Error('INDEPENDENT_DOMESTIC_CLOSE_'+x);};
  const day=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&
@@ -607,19 +632,8 @@ function _collectIndependentDomesticClose734_(request,io){
    const res=preserve(io.getKrx(paths[market],{basDd:date.replace(/-/g,'')}),'KRX_OFFICIAL',market);
    if(!res||res.status!==200)continue;
    if(res.unadjustedVerified!==true)fail('KRX_CONTRACT');
-   let body;try{body=JSON.parse(res.text);}catch(e){fail('KRX_JSON');}
-   if(!body||!Array.isArray(body.OutBlock_1))fail('KRX_SCHEMA');
-   const dateKey=date.replace(/-/g,'');
-   for(const row of body.OutBlock_1){
-    if(!row||row.BAS_DD!==dateKey)fail('KRX_DATE');
-    const code=String(row.ISU_CD||row.ISU_SRT_CD||'').trim();
-    if(!wanted.has(code))continue;
-    if(krxSeen.has(code))fail('KRX_DUPLICATE');krxSeen.add(code);
-    const rawPrice=String(row.TDD_CLSPRC||'').trim();
-    if(!/^(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)$/.test(rawPrice))continue;
-    const price=Number(rawPrice.replace(/,/g,''));
-    if(!Number.isSafeInteger(price)||price<=0)continue;
-    krxRows.push({date,code,price,priceType:'REGULAR_CLOSE',unadjustedVerified:true,source:'KRX_OFFICIAL'});
+   for(const row of _readIndependentKrxOfficialRows734_(res.text,date,wanted)){
+    if(krxSeen.has(row.code))fail('KRX_DUPLICATE');krxSeen.add(row.code);krxRows.push(row);
    }
    krxRaw.push({market,rawSha:io.hashBytes(res.bytes)});
   }
@@ -866,6 +880,8 @@ function _replayScheduledMarketResult734_(prior,record,job,io){
  }
  let extracts=[];
  if(spec.kind==='CLOSE'){
+  if(r.retained.some(x=>x.provider==='KRX_OFFICIAL'))
+   return _replayScheduledKrxFallback734_(prior,record,job,io,raw);
   if(job.targetDate!==spec.date||job.session?.date!==spec.date||job.session.market!=='KRX'||
      job.session.status!=='OPEN'||job.session.verified!==true||job.session.evidenceSha!==spec.sessionSha||
      !hex(spec.sessionSha)||!hex(spec.nhContractSha)||job.nhContractSha!==spec.nhContractSha||
@@ -1125,6 +1141,8 @@ function _makeVerifiedScheduledMarketExtractReader734_(env,cfg,expectedSource) {
   const matching=plan.jobs.filter(j=>j.kind===spec.kind&&j.runDate===runDay&&
    INDEPENDENT_MARKET_SOURCE_ROUTES_734_.includes(j.handler)&&j.runDayStatus==='OPEN'&&hex(j.calendarEvidenceSha)&&
    (spec.kind==='CLOSE'?j.targetDate===e.sourceDate&&spec.date===e.sourceDate&&
+     (e.provider==='NH_REGULAR_CLOSE'||(e.provider==='KRX_OFFICIAL'&&j.krxUnadjustedReviewed===true&&
+       hex(j.krxReleaseEvidenceSha)&&Number.isSafeInteger(j.krxReleaseAt)&&result.observedAt>=j.krxReleaseAt&&e.releaseEvidenceSha===j.krxReleaseEvidenceSha))&&
      j.session?.date===spec.date&&j.session.status==='OPEN'&&j.session.verified===true&&
      j.session.evidenceSha===spec.sessionSha&&j.nhContractSha===spec.nhContractSha:
      j.code===spec.code&&j.from===spec.from&&j.to===spec.to&&e.sourceDate>=spec.from&&e.sourceDate<=spec.to&&
@@ -1182,4 +1200,72 @@ function _ownerPrepareAndLinkScheduledMarketGas734_(expected,request){
  const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),calculate=_makeConfirmedFinancialCalculator_();
  return _ownerPrepareAndLinkScheduledMarket734_(env,cfg,a,expected,request,calculate,
   (ref,review)=>_ownerIssueReviewedPublication1680_(env,a,ref,review,calculate));
+}
+
+
+/** Retained KRX fallback came from the reviewed daily official archive.
+ * Never repeat the NH/KRX requests here. The active plan retains the exact
+ * release and unadjusted-close contract, and execution remains source-only. */
+function _replayScheduledKrxFallback734_(prior,record,job,io,raw) {
+ const fail=x=>{throw Error('INDEPENDENT_KRX_REPLAY_'+x);};
+ const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const s=record.job,r=record.result,d=s.date;
+ if(job.targetDate!==d||job.session?.date!==d||job.session.market!=='KRX'||
+  job.session.status!=='OPEN'||job.session.verified!==true||!hex(s.sessionSha)||
+  job.session.evidenceSha!==s.sessionSha||r.sessionEvidenceSha!==s.sessionSha||r.sourceDate!==d||
+  job.krxUnadjustedReviewed!==true||!hex(job.krxReleaseEvidenceSha)||
+  !Number.isSafeInteger(job.krxReleaseAt)||record.observedAt<job.krxReleaseAt||
+  !Array.isArray(r.missing)||r.missing.length||!Array.isArray(s.codes)||!s.codes.length||
+  s.codes.length>1000||r.retained.length>s.codes.length+3)fail('APPROVED_RELEASE');
+ const codes=prior.inputs.referenceData.data.codeRows.filter(x=>/^[A-Z0-9]{6}$/.test(x[0])&&!/^F\d{5}$/.test(x[0])&&
+  ['','KRW'].includes(x[4])&&['KR','KRX','KOSPI','KOSDAQ','ETF'].includes(x[5])).map(x=>x[0]).sort();
+ if(new Set(s.codes).size!==s.codes.length||!same(s.codes.slice().sort(),codes))fail('CODE_COVERAGE');
+ const nh=new Map(),krx=new Map(),markets=['KOSPI','KOSDAQ','ETF'];
+ for(const x of r.retained){
+  if(x.date!==d)fail('RAW_DATE');
+  if(x.provider==='NH_REGULAR_CLOSE'&&codes.includes(x.scope)&&!nh.has(x.scope))nh.set(x.scope,raw(x));
+  else if(x.provider==='KRX_OFFICIAL'&&markets.includes(x.scope)&&!krx.has(x.scope))krx.set(x.scope,{response:raw(x),rawSha:x.rawSha});
+  else fail('RAW_SCOPE');
+ }
+ if(!krx.size)fail('ARCHIVE_MISSING');
+ const current=new Map(),nhRows=[],nhRaw=[];
+ if(nh.size){
+  if(job.nhUnadjustedReviewed!==true||!hex(s.nhContractSha)||job.nhContractSha!==s.nhContractSha)fail('NH_CONTRACT');
+  const anchor=prior.inputs.closingPrices.marketDates.KRX;
+  if(!anchor||anchor>d)fail('ANCHOR');
+  for(const code of s.codes.filter(c=>nh.has(c))){
+   const parse=date=>_collectIndependentNhClose734_({date,codes:[code]},{
+    hash:io.hash,hashBytes:io.hashBytes,now:()=>record.observedAt,
+    session:x=>({date:x,market:'KRX',verified:true,status:'OPEN',evidenceSha:s.sessionSha}),
+    post:()=>nh.get(code)
+   });
+   const latest=parse(d);
+   if(latest.rows.length!==1)continue; // KRX may fill this missing code.
+   const earlier=parse(anchor),old=prior.inputs.closingPrices.data.filter(x=>x[0]===anchor&&x[1]===code);
+   if(earlier.rows.length!==1||old.length!==1||old[0][3]!==earlier.rows[0].price||!['NH_CLOSE','KRX'].includes(old[0][5]))fail('ANCHOR');
+   const row=latest.rows[0];current.set(code,row);nhRows.push(row);nhRaw.push(...latest.raw);
+  }
+ }
+ const missing=new Set(codes.filter(c=>!current.has(c))),krxRows=[],krxRaw=[];
+ for(const market of markets){
+  if(!krx.has(market))continue;
+  const item=krx.get(market);
+  for(const row of _readIndependentKrxOfficialRows734_(item.response.text,d,missing)){
+   if(current.has(row.code))fail('DUPLICATE');current.set(row.code,row);krxRows.push(row);
+  }
+  krxRaw.push({market,rawSha:item.rawSha});
+ }
+ const claimed=r.rows.slice().sort((a,b)=>String(a?.code).localeCompare(String(b?.code)));
+ if(current.size!==codes.length||!krxRows.length||!same(claimed,codes.map(c=>current.get(c))))fail('COVERAGE_OR_ROWS');
+ const normalize=(provider,rows,rawProof)=>_normalizeIndependentCloseExtract734_(prior,{
+  confirmed:true,sourceEvidenceVerified:true,sourceDate:d,sessionStatus:'OPEN',sessionEvidenceSha:s.sessionSha,
+  provider,receiptSha:record.receiptSha,rawSha:io.hash(canonical(rawProof)),rows,rowsSha:io.hash(canonical(rows))
+ },io.hash);
+ const extracts=[];
+ if(nhRows.length)extracts.push(normalize('NH_REGULAR_CLOSE',nhRows,nhRaw));
+ extracts.push({...normalize('KRX_OFFICIAL',krxRows,krxRaw),releaseEvidenceSha:job.krxReleaseEvidenceSha});
+ const source=record.source,receiptSha=record.receiptSha;
+ return {scope:'VERIFIED_RAW_REPLAY_ONLY',source,receiptSha,jobSha:record.jobSha,extracts,
+  reviewSha:io.hash(canonical({source,receiptSha,extracts})),publicationAuthorized:false};
 }

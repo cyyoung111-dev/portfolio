@@ -125,12 +125,9 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
  // A date is complete only when its committed receipt covers the mutation
  // generation. No separate optimistic flag or automatic retry after failure.
  function readMutationImpact(req){
-  const cap=writer.capture({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
-  const impact=authority.io.lock(()=>{
-   const bundle=authority.io.readCommittedInputs(),snapshot=authority.io.readState();
-   const source=_confirmedInputManifest_(bundle,port.hash).source;
-   const observed=_confirmedJobCheckpoint_({epoch:snapshot.epoch,generation:snapshot.generation,digest:snapshot.digest,source});
-   if(!same(checkpoint,observed))fail('IMPACT_STALE');
+  const cap=writer.captureState({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  const impact=(()=>{
+   const {bundle,snapshot}=cap,source=cap.head.source;
    const mutations=bundle.mutationJournal||[],dates=[...new Set(snapshot.rows.map(r=>r[0]))].sort();
    const completed=new Map();
    for(const receipt of snapshot.journal){
@@ -142,7 +139,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    const pending=_confirmedPendingMutationDates734_(dates,mutations,completed);
    return {checkpoint,source,mutationCount:mutations.length,pendingCount:pending.length,
     nextDate:pending[0]||null,scope:'EXISTING_SNAPSHOT_DATES_ONLY',allCalendarDatesVerified:false};
-  });
+  })();
   if(req.verifyNext===true&&impact.nextDate){
    // The authenticated, durably committed mutation authorizes rebuilding
    // existing affected dates, not new market dates or provider inputs.
@@ -162,21 +159,22 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
  // Verify the actual immutable snapshot journal against the reviewed
  // observation date list. A calculation on a different input is not proof.
  function readObservationProgress(req,plan){
-  const cap=writer.capture({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
-  return authority.io.lock(()=>{
-   const bundle=authority.io.readCommittedInputs(),snapshot=authority.io.readState();
-   const source=_confirmedInputManifest_(bundle,port.hash).source;
-   const observed=_confirmedJobCheckpoint_({epoch:snapshot.epoch,generation:snapshot.generation,digest:snapshot.digest,source});
-   if(!same(checkpoint,observed)||!plan||!same(plan.source,source)||
+  const cap=writer.captureState({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  const {snapshot}=cap,source=cap.head.source;
+  {
+   if(!plan||!same(plan.source,source)||
       !Array.isArray(plan.dates)||!plan.dates.length||plan.dates.length>400||
       !plan.dates.every(day)||new Set(plan.dates).size!==plan.dates.length)fail('OBSERVATION_STALE');
-   const receipts=[],pending=[];
+   const receipts=[],pending=[],byKey=new Map();
+   for(const row of snapshot.journal){
+    if(byKey.has(row.eventId))byKey.set(row.eventId,null);
+    else byKey.set(row.eventId,row);
+   }
    for(const date of plan.dates){
     const key=_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,port.hash);
-    const matches=snapshot.journal.filter(r=>r.eventId===key);
-    if(matches.length===0){pending.push(date);continue;}
-    const r=matches[0];
-    if(matches.length!==1||!same(r.source,source)||!same(r.dates,[date])||
+    if(!byKey.has(key)){pending.push(date);continue;}
+    const r=byKey.get(key);
+    if(!r||!same(r.source,source)||!same(r.dates,[date])||
        !['PERSISTED','UNCHANGED'].includes(r.outcome)||
        !Number.isSafeInteger(r.generation)||r.generation<2||r.generation>snapshot.generation||
        !/^[a-f0-9]{64}$/.test(r.batchSha||'')||!/^[a-f0-9]{64}$/.test(r.afterDigest||''))
@@ -186,7 +184,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    return {checkpoint,source,dates:plan.dates,pendingCount:pending.length,
     nextDate:pending[0]||null,verifiedCount:receipts.length,
     receiptsSha:port.hash(_confirmedInputCanonical_(receipts))};
-  });
+  }
  }
  function calculate(req){
   if(!day(req.date))fail('TARGET_DATE_REQUIRED');
