@@ -229,3 +229,12 @@ test('scheduled source collection survives only the explicit not-ready calculati
  f.setTriggerError(notReady);assert.throws(()=>f.ctx[name](e),err=>err===notReady);
  f.setTriggerError(null);assert.equal(f.ctx[name](e).marketSource.outcome,'SOURCE_COLLECTION_UNVERIFIED');
 });
+
+test('installed owner missing current-source target permits source collection but invalid review does not',()=>{
+ const f=fixture(),e={triggerUid:'fixture'},name='runPortfolioMorningKrxBackfill0845';let collected=0;
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>{collected++;return {outcome:'SOURCE_COLLECTION_CHECKED'};};
+ for(const message of ['CONFIRMED_PORT_READINESS_NO_TARGET','CONFIRMED_PORT_READINESS','CONFIRMED_PORT_RECEIPT_READBACK']){
+  const err=new Error(message);f.setTriggerError(err);assert.throws(()=>f.ctx[name](e),x=>x===err);
+ }
+ assert.equal(collected,1);
+});

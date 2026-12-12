@@ -144,11 +144,15 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   if(catalog.ownerReviewed!==true||!Number.isSafeInteger(catalog.expiresAt)||catalog.expiresAt<=now()||
      !Array.isArray(catalog.entries))fail('READINESS');
   const name=route==='DEVICE'?'DEVICE':route?.handler;
-  const hits=catalog.entries.filter(r=>r.route===name&&(requested===null||r.date===requested)&&
-   same(r.source,source)&&r.confirmed===true&&hex(r.readinessSha)&&
-   (r.reviewExpiresAt===undefined||Number.isSafeInteger(r.reviewExpiresAt)&&r.reviewExpiresAt>now()));
-  if(hits.length!==1)fail('READINESS');
-  return hits[0];
+  // Distinguish an absent current-source route from corrupted or
+  // ambiguous readiness. Only the former permits source-only collection.
+  const candidates=catalog.entries.filter(r=>r.route===name&&(requested===null||r.date===requested)&&same(r.source,source));
+  if(candidates.length===0)fail('READINESS_NO_TARGET');
+  if(candidates.length!==1)fail('READINESS');
+  const r=candidates[0];
+  if(r.confirmed!==true||!hex(r.readinessSha)||
+     !(r.reviewExpiresAt===undefined||Number.isSafeInteger(r.reviewExpiresAt)&&r.reviewExpiresAt>now()))fail('READINESS');
+  return r;
  }
  // Read the exact dates of a still-linked, reviewed publication only AFTER
  // its next input generation is committed. No new source approval or writes.

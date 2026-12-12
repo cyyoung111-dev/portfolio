@@ -504,3 +504,16 @@ test('release preparation rebinds completed publication and regular routes witho
  assert.equal(JSON.parse(f.files.get(plan.newControlRef.id).text).packageSha,request.newPackageSha);
  assert.throws(()=>ctx._ownerPrepareReleaseRebind734_(f.env,request,authority,{...runtime,readObservationProgress:()=>({source,checkpoint,pendingCount:1,verifiedCount:0})},calculate),/IMPACT_PENDING/);
 });
+
+test('owner resolver distinguishes absent current-source readiness from ambiguous or invalid review',()=>{
+ const f=fixture(),io=f.p.operatingIo,source={manifestSha:hash('current'),sourceGeneration:4},date='2026-12-11';
+ const entry={route:'runDailyPortfolioClose1900',date,source,confirmed:true,readinessSha:hash('review')};
+ const set=entries=>{f.control.readinessRef=f.put('readiness',{ownerReviewed:true,expiresAt:2000,entries});f.setControl();};
+ const read=()=>io.withExecutionLease(()=>io.resolveTarget({handler:entry.route},null,source));
+ set([{...entry,source:{...source,sourceGeneration:3}}]);
+ assert.throws(read,e=>e.message==='CONFIRMED_PORT_READINESS_NO_TARGET');
+ set([entry]);assert.equal(read().date,date);
+ for(const entries of [[entry,entry],[{...entry,confirmed:false}],[{...entry,reviewExpiresAt:999}]]){
+  set(entries);assert.throws(read,e=>e.message==='CONFIRMED_PORT_READINESS');
+ }
+});

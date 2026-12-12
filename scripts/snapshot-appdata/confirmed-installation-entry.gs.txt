@@ -89,7 +89,7 @@ function _confirmedInstalledTrigger_(name,e){
   // The source hook independently checks the owner fence, registered
   // trigger, reviewed plan, calendar and current source. Preserve the
   // original failure: collection is not a successful calculation.
-  if(collect&&err?.message==='CONFIRMED_ENTRY_SOURCE_NOT_READY')source();
+  if(collect&&['CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_PORT_READINESS_NO_TARGET'].includes(err?.message))source();
   throw err;
  }
  return collect?{...result,marketSource:source()}:result;
