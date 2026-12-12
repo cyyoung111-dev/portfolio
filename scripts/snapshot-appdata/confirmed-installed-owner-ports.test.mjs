@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const ctx=vm.createContext({});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link','confirmed-owner-staged-readiness','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link','confirmed-owner-staged-readiness','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-owner-release-rebind734'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
 function fixture(){
  const cfg={epoch:'synthetic-adapter-1211',projectId:'fixture_project_123456789',cloudAppId:'fixture_cloud_app_123456789',packageSha:hash('pkg'),release:hash('pkg'),identity:'fixture_cloud_app_123456789',credentialSha:hash('fixture-credential'),legacyCredentialSha:hash('old'),maxObjectBytes:5000000,triggers:{}};
  const prefix='confirmed_install_'+cfg.epoch+'_',props=new Map([['confirmed_install_config_v1',JSON.stringify(cfg)]]),files=new Map();
@@ -477,4 +477,30 @@ test('scheduled user lock tolerates a slow renewal before entry and never repeat
  assert.equal(p.operatingIo.withScheduledExecutionLease(()=>p.operatingIo.readControl().mode),'STAGED');
  assert.equal(scheduled,1);
  p.operatingIo.withExecutionLease(()=>p.operatingIo.readControl());assert.equal(scheduled,1);
+});
+
+test('release preparation rebinds completed publication and regular routes without changing live pointers or approvals',()=>{
+ const f=reviewedIssueFixture(),date='2026-12-11';
+ const handlers=['runPendingTradeSnapshotRebuild','runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210','runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010'].sort();
+ f.cfg.triggers=Object.fromEntries(handlers.concat(['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230']).map(h=>[h,{}]));
+ f.props.set('confirmed_install_config_v1',JSON.stringify(f.cfg));
+ f.props.set(f.prefix+'credential','fixture-credential');
+ f.control.scheduleApprovalRef=f.put('schedule-approval',{ownerReviewed:true,expiresAt:2000,plan:[],approved:true,backupEnabled:true,fenceReceiptSha:f.control.fenceReceiptSha});
+ f.control.backupPolicyRef=f.put('backup-policy',{ownerReviewed:true,expiresAt:2000,fenceReceiptSha:f.control.fenceReceiptSha});
+ f.setControl();
+ const rows=[[date,'005930','fixture',1,100,100,101,101,1,1,'KRX','']];
+ const calculate=()=>({confirmed:true,rows});
+ f.review.targets=f.review.targets.concat(handlers.map(route=>({route,date,source:f.next.source,confirmed:true,reviewSha:hash(route)})));
+ f.review.operatingReadinessRef=f.put('operating-readiness-review',{ownerReviewed:true,sourceEvidenceVerified:true,scope:'EXACT_SOURCE_DATE_REGULAR_ROUTE_LEASE_REBIND',expiresAt:1500,source:f.next.source,date,routes:handlers,rowsSha:hash(ctx._confirmedInputCanonical_(rows)),sourceEvidenceSha:hash(ctx._confirmedInputCanonical_(f.review.evidence)),collectionEvidenceSha:hash('collection')});
+ ctx._ownerIssueReviewedPublication1680_(f.env,f.authority,f.pointer(),f.ref(),calculate);
+ const expectedControl=f.pointer(),original=JSON.stringify([...f.props]),source=f.next.source,checkpoint=['a','b','c',2,'d'];
+ const authority={inspect:()=>({source,pending:false}),io:{lock:fn=>fn(),readCommittedInputs:()=>f.next.bundle}};
+ const runtime={readForDevice:()=>({currentInput:source,checkpoint}),readObservationProgress:()=>({source,checkpoint,pendingCount:0,verifiedCount:1})};
+ const request={oldPackageSha:f.cfg.packageSha,newPackageSha:hash('new-release'),expectedControl,expectedSource:source};
+ const plan=JSON.parse(JSON.stringify(ctx._ownerPrepareReleaseRebind734_(f.env,request,authority,runtime,calculate)));
+ assert.equal(plan.outcome,'PREPARED_NOT_ACTIVE');assert.equal(plan.activated,false);assert.equal(plan.expiresAt,2000);assert.equal(plan.publicationExpiresAt,1900);
+ assert.equal(JSON.stringify([...f.props]),original);
+ assert.equal(JSON.parse(plan.nextProperties.confirmed_install_config_v1).release,request.newPackageSha);
+ assert.equal(JSON.parse(f.files.get(plan.newControlRef.id).text).packageSha,request.newPackageSha);
+ assert.throws(()=>ctx._ownerPrepareReleaseRebind734_(f.env,request,authority,{...runtime,readObservationProgress:()=>({source,checkpoint,pendingCount:1,verifiedCount:0})},calculate),/IMPACT_PENDING/);
 });
