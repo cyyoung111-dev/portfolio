@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const ctx=vm.createContext({});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-installed-owner-ports'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
 function fixture(){
  const cfg={epoch:'synthetic-adapter-1211',projectId:'fixture_project_123456789',cloudAppId:'fixture_cloud_app_123456789',packageSha:hash('pkg'),release:hash('pkg'),identity:'fixture_cloud_app_123456789',credentialSha:hash('fixture-credential'),legacyCredentialSha:hash('old'),maxObjectBytes:5000000,triggers:{}};
  const prefix='confirmed_install_'+cfg.epoch+'_',props=new Map([['confirmed_install_config_v1',JSON.stringify(cfg)]]),files=new Map();
@@ -141,4 +141,59 @@ test('destination authority exclusion preserves UNKNOWN history without claiming
  bind();const unlocked=f.put('fence',{ownerReviewed:true,sourceFrozen:true,sourceRestrictionVerified:false,sourceLockEvidenceSha:hex,expiresAt:2000});
  f.control.fenceRef=unlocked;f.control.fenceReceiptSha=unlocked.sha;
  bind({sourceFenceSha:unlocked.sha});assert.throws(read,/EXTERNAL_EVIDENCE/);
+});
+
+function publicationLinkFixture(){
+ const f=fixture(),date='2026-12-10',later='2026-12-11';
+ const schemas={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
+  closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
+ const data={ledger:[],nav:[],fundUnits:[],closingPrices:[[date,'005930','fixture',100,'','KRX']],fx:[[date,'USD',1400,'fixture','MAR']],referenceData:{codeRows:[['005930','fixture','주식','','KRW','KR']],settings:{}}};
+ const evidence=Object.fromEntries(Object.entries(data).map(([n,v])=>[n,{schema:schemas[n],revision:'r1',origin:'fixture',asOf:date,marketDates:{KRX:date,US:date,FX:date},confirmed:true,contentSha:hash(ctx._confirmedInputCanonical_(v))}]));
+ const prior=ctx._prepareConfirmedSourcePublication_(data,evidence,null,hash);
+ const nextData=JSON.parse(JSON.stringify(data)),nextEvidence=JSON.parse(JSON.stringify(evidence));
+ nextData.closingPrices.push([later,'005930','fixture',101,'','KRX']);
+ nextEvidence.closingPrices={...nextEvidence.closingPrices,revision:'r2',asOf:later,marketDates:{KRX:later,US:date,FX:date},contentSha:hash(ctx._confirmedInputCanonical_(nextData.closingPrices))};
+ const next=ctx._prepareConfirmedSourcePublication_(nextData,nextEvidence,prior.bundle,hash);
+ f.control.mode='CONFIRMED';f.control.writesOpen=true;f.control.routeActive=true;
+ const oldReady={route:'DEVICE',date,source:prior.source,confirmed:true,readinessSha:hash('old')};
+ f.control.readinessRef=f.put('readiness',{ownerReviewed:true,expiresAt:2000,entries:[oldReady]});f.setControl();
+ const pointer=()=>JSON.parse(f.props.get(f.prefix+'control_ref')),expected=pointer();
+ const pub={ownerReviewed:true,sourceEvidenceVerified:true,fenceReceiptSha:f.control.fenceReceiptSha,expiresAt:1900,
+  expectedSource:prior.source,data:nextData,evidence:nextEvidence,targetDates:[later]};
+ const ready={ownerReviewed:true,expiresAt:1900,entries:[oldReady,{route:'DEVICE',date:later,source:next.source,confirmed:true,readinessSha:hash('new')}]};
+ const refs=()=>({publicationRef:f.put('publication',pub),readinessRef:f.put('readiness',ready)});
+ const env={...f.env,find:f.env.findAppData,create:f.env.createAppData};
+ let pending=false;
+ const authority={inspect:()=>({source:prior.source,pending}),io:{lock:fn=>fn(),readCommittedInputs:()=>prior.bundle}};
+ return {...f,prior,next,pub,ready,refs,pointer,expected,env,authority,setPending:()=>{pending=true},
+  link:(r,e=expected)=>ctx._ownerAttachPublication1680_(env,authority,e,r)};
+}
+test('reviewed publication and generation readiness attach without changing fence, lease, or writer state',()=>{
+ const f=publicationLinkFixture(),refs=f.refs(),result=f.link(refs);
+ assert.equal(result.linked,true);assert.equal(result.expiresAt,2000);
+ assert.equal(result.nextSource.manifestSha,f.next.source.manifestSha);
+ const after=JSON.parse(f.files.get(f.pointer().id).text);
+ const before=JSON.parse(f.files.get(f.expected.id).text);
+ assert.deepEqual(after,{...before,...refs});
+ f.p.operatingIo.withExecutionLease(()=>{
+  assert.equal(f.p.operatingIo.resolveTarget('DEVICE','2026-12-10',f.prior.source).date,'2026-12-10');
+  assert.equal(f.p.operatingIo.resolveTarget('DEVICE','2026-12-11',f.next.source).date,'2026-12-11');
+ });
+ assert.throws(()=>f.link(refs),/STALE_POINTER/);
+});
+test('publication attach refuses stale source, pending authority, unreviewed or ambiguous targets, and expired/extended lease',()=>{
+ for(const [mutate,error] of [
+  [f=>{f.pub.expectedSource=f.next.source},/STALE_SOURCE/],
+  [f=>f.setPending(),/PENDING/],
+  [f=>{f.ready.entries[1].confirmed=false},/READINESS/],
+  [f=>{f.ready.entries.push(f.ready.entries[1])},/AMBIGUOUS_TARGET/],
+  [f=>{f.ready.entries.pop()},/NEXT_READINESS/],
+  [f=>{f.pub.expiresAt=2100},/LEASE/],
+  [f=>{f.ready.expiresAt=1000},/LEASE/],
+  [f=>{f.pub.fenceReceiptSha=hash('wrong')},/LEASE/]
+ ]){
+  const f=publicationLinkFixture();mutate(f);
+  assert.throws(()=>f.link(f.refs()),error);
+  assert.deepEqual(f.pointer(),f.expected);
+ }
 });
