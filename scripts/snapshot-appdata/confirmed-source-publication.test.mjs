@@ -569,3 +569,30 @@ test('Monday owner collection retains existing plan path and unsupported routes 
  assert.deepEqual(x.calls,['fence','control','trigger','input-port','authority','plan']);
  const y=scheduledOwnerWeekendFixture();assert.equal(y.run('runPendingTradeSnapshotRebuild'),null);assert.deepEqual(y.calls,[]);
 });
+
+
+test('identical NAV job under a new plan or observation day gets a new immutable collection receipt',()=>{
+ const f=fixture(),prior=f.initial,handler='runPortfolioMorningKrxBackfill0845';
+ let today='2026-12-14',now=Date.parse(today+'T00:00:00Z'),calls=0;
+ const job={kind:'NAV',handler,runDate:today,runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),code:'F00002',from:'2026-12-11',to:'2026-12-11',closed:[]};
+ let plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',receiptSha:hash('plan-a'),expiresAt:now+3*86400000,jobs:[job]};
+ const ptr=new Map(),archive=new Map();
+ const io={hash,now:()=>now,readPlan:()=>plan,readPrior:()=>prior,readReceipt:k=>ptr.get(k)||null,
+  collectClose(){throw Error('unexpected close');},collectNav(req){calls++;assert.equal(req.code,'F00002');return {outcome:'SOURCE_ONLY',confirmed:false};},
+  saveReceipt(k,v){const receiptSha=hash(canonical(v)),r={...v,receiptSha};archive.set(receiptSha,r);ptr.set(k,r);return receiptSha;}};
+ const run=()=>ctx._runIndependentScheduledSource734_({handler,today},io).jobs[0];
+ const first=run();assert.equal(run().receiptSha,first.receiptSha);assert.equal(calls,1);
+ plan={...plan,receiptSha:hash('plan-b')};
+ const second=run();assert.notEqual(second.receiptSha,first.receiptSha);assert.equal(archive.get(first.receiptSha).planSha,hash('plan-a'));assert.equal(archive.get(second.receiptSha).planSha,plan.receiptSha);
+ assert.equal(run().outcome,'SOURCE_ALREADY_COLLECTED');assert.equal(calls,2);
+ today='2026-12-15';now+=86400000;plan={...plan,jobs:[{...job,runDate:today}]};
+ const third=run();assert.notEqual(third.receiptSha,second.receiptSha);assert.equal(calls,3);assert.equal(archive.size,3);assert.equal(f.writes(),0);
+});
+test('receipt reuse rejects another job, plan, source, observation day or unverified receipt identity',()=>{
+ const now=Date.parse('2026-12-14T00:00:00Z'),expected={jobSha:hash('job'),planSha:hash('plan'),source:{sourceGeneration:4},job:{kind:'NAV',code:'F00002'}};
+ const old={...expected,scope:'SOURCE_COLLECTION_ONLY',outcome:'SOURCE_ONLY',confirmed:false,sourceEvidenceVerified:false,receiptSha:hash('receipt'),observedAt:now-1000};
+ const reuse=(x)=>ctx._sameScheduledSourceReceipt734_(x,expected,now);
+ assert.equal(reuse(old),true);
+ for(const patch of [{jobSha:hash('other')},{planSha:hash('other')},{source:{sourceGeneration:5}},{job:{kind:'NAV',code:'F00001'}},{observedAt:now-86400000},{observedAt:now+1},{receiptSha:'bad'},{confirmed:true},{sourceEvidenceVerified:true},{outcome:'NO_PUBLISHED_ROWS'}])
+  assert.equal(reuse({...old,...patch}),false);
+});

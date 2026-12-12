@@ -749,6 +749,17 @@ function _ownerCollectIndependentDomesticCloseGas734_(request,calendar){
 // A private owner-reviewed plan provides exact market/publication dates.
 // No extra trigger, legacy writer, approval issuance or input mutation.
 const INDEPENDENT_MARKET_SOURCE_ROUTES_734_=Object.freeze(['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210']);
+// A source result is reusable only within the same reviewed plan, source,
+// exact job and KST observation day. The replay reader enforces these too.
+function _sameScheduledSourceReceipt734_(old,expected,now){
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ return !!old&&old.outcome==='SOURCE_ONLY'&&old.scope==='SOURCE_COLLECTION_ONLY'&&
+  old.confirmed===false&&old.sourceEvidenceVerified===false&&
+  /^[a-f0-9]{64}$/.test(old.receiptSha||'')&&old.jobSha===expected.jobSha&&
+  old.planSha===expected.planSha&&same(old.source,expected.source)&&same(old.job,expected.job)&&
+  Number.isSafeInteger(old.observedAt)&&Number.isSafeInteger(now)&&old.observedAt<=now&&
+  new Date(old.observedAt+9*3600000).toISOString().slice(0,10)===new Date(now+9*3600000).toISOString().slice(0,10);
+}
 function _runIndependentScheduledSource734_(request,io){
  const fail=x=>{throw Error('INDEPENDENT_SCHEDULED_SOURCE_'+x);};
  const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
@@ -794,7 +805,7 @@ function _runIndependentScheduledSource734_(request,io){
   const previous=io.readReceipt(jobSha);
   if(previous){
    if(previous.jobSha!==jobSha||previous.confirmed!==false||previous.sourceEvidenceVerified!==false||previous.scope!=='SOURCE_COLLECTION_ONLY')fail('RECEIPT');
-   if(previous.outcome==='SOURCE_ONLY'&&same(previous.source,source)){
+   if(_sameScheduledSourceReceipt734_(previous,{jobSha,planSha:plan.receiptSha,source,job:spec},now)){
     results.push({outcome:'SOURCE_ALREADY_COLLECTED',jobSha,receiptSha:previous.receiptSha});continue;
    }
    // An exact, same-plan official nonpublication may wait briefly. Do not
@@ -1045,15 +1056,23 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
   readReceipt,
   saveReceipt(key,value){
    return env.withUserLock(()=>{
+    const planStillCurrent=()=>{
+     const active=readPlan();
+     if(!active||active.receiptSha!==value.planSha||active.ownerReviewed!==true||
+       active.scope!=='SOURCE_COLLECTION_ONLY'||!Number.isSafeInteger(active.expiresAt)||env.now()>=active.expiresAt)
+      throw Error('INDEPENDENT_SOURCE_PLAN_DRIFT');
+    };
+    planStillCurrent();
     const prop=prefix+'market_source_'+key,previous=env.get(prop);
     if(previous!==null){const old=read(JSON.parse(previous),'market-source-result');
-     if(old.outcome==='SOURCE_ONLY'&&_confirmedInputCanonical_(old.source)===_confirmedInputCanonical_(value.source))return old.receiptSha;}
+     if(_sameScheduledSourceReceipt734_(old,value,env.now()))return old.receiptSha;}
     const body=JSON.stringify({...value,epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,kind:'market-source-result'}),
      sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-market-source-result-'+sha+'.json';
     let hits=env.find(name);
     if(!Array.isArray(hits)||hits.length>1)throw Error('INDEPENDENT_SOURCE_LOOKUP');
     if(!hits.length){const r=env.create(name,body);hits=env.find(name);if(hits.length!==1||hits[0].id!==r.id)throw Error('INDEPENDENT_SOURCE_CREATE');}
     const ref={id:hits[0].id,name,sha};read(ref,'market-source-result');
+    planStillCurrent();
     env.set(prop,JSON.stringify(ref));if(env.get(prop)!==JSON.stringify(ref))throw Error('INDEPENDENT_SOURCE_READBACK');
     return sha;
    });
