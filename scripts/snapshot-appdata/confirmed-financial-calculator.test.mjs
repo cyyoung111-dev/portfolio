@@ -441,3 +441,87 @@ test('registered close trigger publishes linked generation before calculating, n
  f.trigger('runPortfolioCloseWatchdog2030');assert.equal(calls,1);
  f.trigger('runPortfolioHistoricalBackfill0010');assert.equal(calls,1);
 });
+
+test('optional FX attribution preserves stored valuation and distinguishes missing foreign acquisition metadata',()=>{
+ const f=fixture(),base=run(f);
+ f.includeAttribution=true;
+ let r=clone(calculate(f));assert.deepEqual(r.rows,base);
+ let a=r.attribution,p=Object.fromEntries(a.positions.map(x=>[x.code,x]));
+ assert.equal(a.complete,false);assert.equal(a.missingCount,1);assert.equal(a.fxPnl,null);
+ assert.equal(p.NVDA.fxPnl,null);assert.equal(p['005930'].pricePnl,160);assert.equal(p.F00001.fxPnl,0);
+ f.inputs.ledger[2][11]=5;f.inputs.ledger[2][12]=1400;
+ f.inputs.fx.push([date,'USD',1500,'synthetic-official-fx','MAR']);
+ r=clone(calculate(f));a=r.attribution;p=Object.fromEntries(a.positions.map(x=>[x.code,x]));
+ assert.equal(a.complete,true);assert.equal(p.NVDA.fxPnl,1000);
+ assert.equal(p.NVDA.pricePnl,3000);assert.equal(p.NVDA.totalPnl,4000);
+ assert.equal(a.pricePnl+a.fxPnl,r.rows.reduce((s,row)=>s+row[8],0));
+ f.inputs.ledger.push([date,'sell','','US stock','NVDA',1,9000,'주식','',0,'','','','fixture-fx-sell']);
+ r=clone(calculate(f));p=Object.fromEntries(r.attribution.positions.map(x=>[x.code,x]));
+ assert.equal(p.NVDA.fxPnl,500);assert.equal(p.NVDA.pricePnl,1500);
+ f.inputs.ledger.push([date,'split','','US stock','NVDA','','','주식','',2,'','','','fixture-fx-split']);
+ f.inputs.closingPrices.push([date,'NVDA','US stock',3,'','NH_CLOSE']);
+ r=clone(calculate(f));p=Object.fromEntries(r.attribution.positions.map(x=>[x.code,x]));
+ assert.equal(p.NVDA.fxPnl,500);assert.equal(p.NVDA.pricePnl,1500);
+ f.inputs.ledger[2][12]=1300;r=clone(calculate(f));assert.equal(r.attribution.complete,false);
+});
+test('dashboard FX attribution is read-only and rejects stale snapshot or mismatched captured checkpoint',()=>{
+ const f=runtimeFixture(),view=clone(f.runtime.readForDevice(f.auth)),count=f.count();
+ const a=clone(f.runtime.readDashboardAttribution(f.auth,view));
+ assert.equal(a.date,date);assert.equal(a.missingCount,1);assert.equal(f.count(),count);
+ f.reviseFx();
+ assert.equal(f.runtime.readDashboardAttribution(f.auth,view),null);
+ assert.equal(f.runtime.readDashboardAttribution(f.auth,clone(f.runtime.readForDevice(f.auth))),null);
+});
+
+test('bounded historical attribution uses the same indexed calculation and does not fill unknown days',()=>{
+ const f=fixture();f.includeAttribution=true;f.attributionDates=[date,prev];
+ const batch=clone(calculate(f)).history;
+ assert.equal(batch.length,2);assert.deepEqual(batch[0].result.rows,run({...f,attributionDates:undefined}));
+ assert.equal(batch[0].result.attribution.complete,false);
+ assert.equal(batch[1].result,null); // previous domestic closing price is absent
+ assert.throws(()=>calculate({...f,attributionDates:[date,date]}),/ATTRIBUTION_DATES/);
+ assert.throws(()=>calculate({...f,attributionDates:[later]}),/ATTRIBUTION_DATES/);
+});
+test('historical attribution paginates captured stored dates, refuses stale and never changes state',()=>{
+ const f=runtimeFixture(),r=f.runtime,view=clone(r.readForDevice(f.auth)),count=f.count();
+ const req={...f.auth,checkpoint:view.checkpoint,offset:0,limit:30};
+ const page=clone(r.readAttributionHistory(req));
+ assert.equal(page.total,1);assert.equal(page.nextOffset,null);assert.equal(page.history[0].status,'ACQUISITION_BASIS_UNVERIFIED');
+ assert.equal(page.history[0].fxPnl,null);assert.equal(f.count(),count);
+ assert.equal(clone(r.readAttributionHistory({...req,offset:1})).history.length,0);
+ assert.throws(()=>r.readAttributionHistory({...req,limit:31}),/ATTRIBUTION_REQUEST/);
+ f.reviseFx();assert.throws(()=>r.readAttributionHistory(req),/ATTRIBUTION_STALE/);
+ const newView=clone(r.readForDevice(f.auth));
+ assert.equal(clone(r.readAttributionHistory({...req,checkpoint:newView.checkpoint})).history[0].status,'STORED_ROWS_NOT_REPRODUCED');
+});
+
+test('active publication protects exact approved source and impact dates from new ledger mutation',()=>{
+ const f=entryFixture(),source=f.read().result.currentInput;
+ const req={action:'mutateSource',...f.auth,kind:'ledger',eventId:'fixture_block_trade_001',date,checkpoint:f.read().result.checkpoint,expectedRowSha:null,row:[date,'buy','','Domestic','005930',1,100,'주식','',0,'','','','fixture-block-trade']};
+ f.io.readLinkedPublication=()=>({expectedSource:source});
+ assert.equal(f.post(req).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');assert.equal(f.count(),2);
+ f.reviseFx();
+ const laterReq={...req,checkpoint:f.read().result.checkpoint};
+ assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');assert.equal(f.count(),3);
+ const nextSource=f.read().result.currentInput;
+ f.io.readLinkedPublication=()=>({expectedSource:source,expired:true});
+ assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');
+ f.io.readPublishedImpact=(s,audit)=>{assert.equal(audit,true);return {source:nextSource,dates:[date]};};
+ assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');
+ f.runtime.runForDevice({...f.auth,date,checkpoint:laterReq.checkpoint});
+ const save={...laterReq,checkpoint:f.read().result.checkpoint};
+ assert.equal(f.post(save).ok,true);
+ assert.equal(f.post(save).result.reused,true);
+});
+test('verified committed mutation resolves exact impact date without reusing old regular readiness',()=>{
+ const f=entryFixture(),old=f.bundle.inputs.ledger.data[0],row=clone(old);row[5]=11;
+ const req={action:'mutateSource',...f.auth,kind:'ledger',eventId:'fixture_real_impact_001',date,checkpoint:f.read().result.checkpoint,
+  expectedRowSha:hash(f.context._confirmedInputCanonical_(old)),row};
+ assert.equal(f.post(req).ok,true);
+ f.io.resolveTarget=()=>{throw Error('OLD_SOURCE_READINESS');};
+ const proof=f.runtime.readMutationImpact({...f.auth,verifyNext:true});
+ assert.equal(proof.nextDate,date);assert.equal(proof.readiness.source.sourceGeneration,2);
+ assert.equal(f.trigger('runPendingTradeSnapshotRebuild').job.receipt.source.sourceGeneration,2);
+ assert.equal(f.runtime.readMutationImpact(f.auth).pendingCount,0);
+ assert.throws(()=>f.trigger('runDailyPortfolioClose1900'),/OLD_SOURCE_READINESS/);
+});

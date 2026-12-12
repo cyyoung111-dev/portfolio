@@ -96,3 +96,218 @@ test('live-layout extra transaction and FX provenance columns survive capture an
  assert.notEqual(result.source.manifestSha,manifest(f.initial).source.manifestSha);
  assert.deepEqual(f.head().snapshot,initial.snapshot);
 });
+
+test('market delta prepares verified append-only candidate without publishing or changing FX or ledger',()=>{
+ const f=fixture(),prior=clone(f.initial),expectedSource=manifest(prior).source;
+ const rows=[[date,'NVDA','US stock',7,'','NH_CLOSE']],ref={sha:hash('verified-extract')};
+ const p={confirmed:true,sourceEvidenceVerified:true,receiptSha:ref.sha,kind:'closingPrices',rawSha:hash('raw'),rowsSha:hash(canonical(rows)),provider:'NH',sourceDate:date,rows};
+ const req={expectedSource,extractRefs:[ref],targetDates:[date]};
+ const io={hash,readVerifiedExtract:()=>p,calculate:ctx._makeConfirmedFinancialCalculator_(),
+  verifyCoverage({data}){return {confirmed:true,coverageSha:hash('coverage'),evidence:f.io.readVerifiedEvidence(data)};}};
+ const result=clone(ctx._prepareConfirmedMarketDelta734_(prior,req,io));
+ assert.equal(result.outcome,'PREPARED_NOT_LINKED');assert.equal(result.nextSource.sourceGeneration,2);
+ assert.deepEqual(result.data.fx,prior.inputs.fx.data);assert.deepEqual(result.data.ledger,prior.inputs.ledger.data);
+ assert.equal(result.data.closingPrices.length,prior.inputs.closingPrices.data.length+1);
+ assert.equal(result.impacts.length,1);assert.equal(f.count(),2);
+ assert.throws(()=>ctx._prepareConfirmedMarketDelta734_(prior,{...req,expectedSource:{...expectedSource,sourceGeneration:2}},io),/REQUEST/);
+ assert.throws(()=>ctx._prepareConfirmedMarketDelta734_(prior,req,{...io,verifyCoverage:()=>null}),/COVERAGE/);
+ p.rows=[[date,'005930','Domestic',999,'','KRX']];p.rowsSha=hash(canonical(p.rows));
+ assert.throws(()=>ctx._prepareConfirmedMarketDelta734_(prior,req,io),/CONFLICT/);assert.equal(f.count(),2);
+});
+
+test('independent NAV primary uses exact class endpoints, excludes same day and skips weekend without fetching',()=>{
+ const req={today:'2026-12-14',from:'2026-12-04',to:'2026-12-11',closed:[],code:'F00001'};
+ let calls=0,body=JSON.stringify({list:[{wkdate:'20261210',price:'1,234.56'},{wkdate:'20261214',price:'9999'}]});
+ const io={hash,hashBytes:hash,get(url,referer){calls++;assert.match(url,/fundCd=008942/);assert.match(referer,/hanwhafund/);return {status:200,bytes:body,text:body};}};
+ assert.equal(ctx._collectIndependentNavPrimary734_({...req,today:'2026-12-12'},io).outcome,'NON_COLLECTION_DAY');
+ assert.equal(calls,0);
+ const r=clone(ctx._collectIndependentNavPrimary734_(req,io));assert.deepEqual(r.rows,[{date:'2026-12-10',nav:1234.56}]);
+ assert.equal(r.rawSha,hash(body));assert.equal(calls,1);
+ body=JSON.stringify([{gijunYmd:'20261210',gijunGa:2020.81}]);
+ const kb=clone(ctx._collectIndependentNavPrimary734_({...req,code:'F00002'},{...io,get(url){assert.match(url,/fundCd=KR5223AQ0185/);return {status:200,bytes:body,text:body};}}));
+ assert.equal(kb.rows[0].nav,2020.81);
+ assert.equal(ctx._collectIndependentNavPrimary734_(req,{...io,get:()=>({status:403})}).outcome,'PROVIDER_UNAVAILABLE');
+ assert.throws(()=>ctx._collectIndependentNavPrimary734_({...req,to:req.today},io),/REQUEST/);
+});
+test('approved NAV normalization uses committed active fund units and checks actual public-date conflicts',()=>{
+ const f=fixture(),b=clone(f.initial);
+ b.inputs.referenceData.data.codeRows.push(['F00001','Fund','펀드','','KRW','KR']);
+ b.inputs.fundUnits.data.push(['F00001','Fund','HANWHA_2045_CRPE',prev,2000,'']);
+ for(const n of ['referenceData','fundUnits'])b.inputs[n].contentSha=hash(canonical(b.inputs[n].data));
+ const rows=[{date,effectiveDate:date,nav:1200}];
+ const proof={code:'F00001',provider:'HANWHA_2045_CRPE',classId:'008942',confirmed:true,sourceEvidenceVerified:true,
+  receiptSha:hash('fixture receipt'),rawSha:hash('fixture raw'),rows,rowsSha:hash(canonical(rows))};
+ const r=clone(ctx._normalizeIndependentNavExtract734_(b,proof,hash));
+ assert.deepEqual(r.rows,[[date,'F00001','Fund',1200,date,2000,2400,'','HANWHA_2045_CRPE']]);
+ b.inputs.nav.data.push([date,'F00001','Fund',1199,date,2000,2398,'','HANWHA_2045_CRPE']);
+ b.inputs.nav.contentSha=hash(canonical(b.inputs.nav.data));
+ assert.throws(()=>ctx._normalizeIndependentNavExtract734_(b,proof,hash),/SOURCE_CONFLICT/);
+ b.inputs.nav.data[0][3]=1200;b.inputs.nav.contentSha=hash(canonical(b.inputs.nav.data));
+ assert.equal(ctx._normalizeIndependentNavExtract734_(b,proof,hash).rows.length,0);
+});
+
+test('independent KB fallback verifies exact class, three raw receipts and overlap; weekend never calls',()=>{
+ const req={today:'2026-12-14',from:'2026-12-04',to:'2026-12-11',closed:[],code:'F00002'};
+ const ds=['2026-12-09','2026-12-10','2026-12-11'],code='KR5223AQ0185';
+ const grid=ds.map((d,i)=>({TRD_DT:d.replace(/-/g,'.'),STD_PRC:String(1000+i)}));
+ const naver={fundCode:code,prices:ds.map((d,i)=>({tradeDate:d,basePrice:1000+i}))};
+ const info={Data:[[{FUND_CD:code,FUND_NM:'KB 밸류포커스 S-T',TRD_DT:'20261211',STD_PRC:'1002'}]]};
+ let calls=0;
+ const io={hash,hashBytes:hash,get(url){calls++;if(url.includes('funetf'))return {status:403};
+  const body=JSON.stringify(url.includes('GetFundInfo')?info:url.includes('GetFundRateGrid')?{Data:[grid]}:naver);
+  return {status:200,bytes:body,text:body};}};
+ assert.equal(ctx._collectIndependentNav734_({...req,today:'2026-12-12'},io).outcome,'NON_COLLECTION_DAY');assert.equal(calls,0);
+ const r=clone(ctx._collectIndependentNav734_(req,io));assert.equal(r.source,'NAVER_FUNDGUIDE_ST');assert.equal(r.raw.length,3);assert.equal(r.rows.length,3);assert.equal(calls,4);
+ const single={...req,from:'2026-12-11'};
+ assert.deepEqual(clone(ctx._collectIndependentNav734_(single,io)).rows,[{date:'2026-12-11',nav:1002}]);
+ // Three prior agreed anchors remain available even if Friday is absent
+ // from Naver. No candidate may be emitted for the single requested date.
+ grid.unshift({TRD_DT:'2026.12.08',STD_PRC:'999'});
+ naver.prices.unshift({tradeDate:'2026-12-08',basePrice:999});
+ const friday=naver.prices.pop();
+ const missing=clone(ctx._collectIndependentNav734_(single,io));
+ assert.equal(missing.outcome,'NO_PUBLISHED_ROWS');assert.equal(missing.raw.length,3);assert.deepEqual(missing.rows,[]);
+ naver.prices.push(friday);
+ naver.prices[0].basePrice=998;assert.throws(()=>ctx._collectIndependentNav734_(single,io),/PRICE_CONFLICT/);
+ naver.prices[0].basePrice=999;naver.prices.splice(0,2);
+ assert.throws(()=>ctx._collectIndependentNav734_(single,io),/OVERLAP/);
+});
+test('regular close extract requires exact open session, unadjusted quote and verified receipt',()=>{
+ const f=fixture(),b=clone(f.initial);
+ const rows=[{date,code:'005930',price:120,priceType:'REGULAR_CLOSE',unadjustedVerified:true,source:'NH_REGULAR_CLOSE'}];
+ const p={confirmed:true,sourceEvidenceVerified:true,sourceDate:date,sessionStatus:'OPEN',provider:'NH_REGULAR_CLOSE',
+  rawSha:hash('raw'),receiptSha:hash('receipt'),sessionEvidenceSha:hash('session'),rows,rowsSha:hash(canonical(rows))};
+ const r=clone(ctx._normalizeIndependentCloseExtract734_(b,p,hash));assert.deepEqual(r.identical,['005930']);assert.equal(r.rows.length,0);
+ b.inputs.closingPrices.data=b.inputs.closingPrices.data.filter(x=>x[1]!=='005930');
+ b.inputs.closingPrices.contentSha=hash(canonical(b.inputs.closingPrices.data));
+ const next=clone(ctx._normalizeIndependentCloseExtract734_(b,p,hash));assert.deepEqual(next.rows,[[date,'005930','Domestic',120,'','NH_CLOSE']]);
+ assert.throws(()=>ctx._normalizeIndependentCloseExtract734_(b,{...p,sessionStatus:'CLOSED'},hash),/EVIDENCE/);
+ rows[0].unadjustedVerified=false;p.rowsSha=hash(canonical(rows));assert.throws(()=>ctx._normalizeIndependentCloseExtract734_(b,p,hash),/ROW/);
+});
+
+
+test('independent NH close retains provider byte hashes, exact dates and missing coverage without approving publication',()=>{
+ const req={date:'2026-12-11',codes:['005930','000660']};
+ let calls=0,invalid=false;
+ const io={hash,hashBytes:hash,now:()=> '2026-12-12T09:00:00Z',
+  session:d=>({date:d,market:'KRX',verified:true,status:'OPEN',evidenceSha:hash('official session fixture')}),
+  post(path,p){calls++;assert.equal(path,'/krstock/quote/v1/currentDaily');
+   assert.equal(p.market_cd,'KRX');if(p.iem_cd==='000660')return {status:429};
+   const body=JSON.stringify({Output_0:[{bsop_date:'20261210',stck_clpr:'99'},
+    {bsop_date:'20261211',iem_cd:invalid?'999999':p.iem_cd,stck_clpr:'120'}]});
+   return {status:200,bytes:body,text:body,unadjustedVerified:true};}};
+ const r=clone(ctx._collectIndependentNhClose734_(req,io));
+ assert.equal(r.outcome,'PARTIAL_SOURCE_ONLY');assert.equal(r.confirmed,false);assert.equal(r.sourceEvidenceVerified,false);
+ assert.deepEqual(r.missing,['000660']);assert.equal(r.rows[0].price,120);assert.equal(r.raw.length,1);
+ assert.equal(r.rawSha,hash(canonical(r.raw)));assert.equal(r.rowsSha,hash(canonical(r.rows)));assert.equal(calls,2);
+ assert.equal(ctx._collectIndependentNhClose734_({...req,date:'2026-12-12'},io).outcome,'NON_COLLECTION_DAY');assert.equal(calls,2);
+ assert.equal(ctx._collectIndependentNhClose734_({...req,date:'2026-12-14'},io).outcome,'SESSION_NOT_READY');assert.equal(calls,2);
+ invalid=true;assert.throws(()=>ctx._collectIndependentNhClose734_(req,io),/IDENTITY/);
+ assert.throws(()=>ctx._collectIndependentNhClose734_(req,{...io,session:()=>null}),/SESSION_EVIDENCE/);
+});
+
+
+test('domestic provider orchestration stops all NH batches after auth/rate limit and uses verified KRX raw readback for missing codes',()=>{
+ const codes=Array.from({length:37},(_,i)=>String(100000+i)),date='2026-12-11';
+ const stored=new Map();let nh=0,krx=0;
+ const body=(data)=>{const text=JSON.stringify(data);return {status:200,bytes:text,text,unadjustedVerified:true};};
+ const io={hash,hashBytes:hash,decodeRaw:x=>x,now:()=> '2026-12-14T02:00:00Z',
+  session:d=>({date:d,market:'KRX',verified:true,status:'OPEN',evidenceSha:hash('session')}),
+  post(path,p){nh++;if(nh===2)return {status:429};return body({Output_0:[{bsop_date:'20261211',iem_cd:p.iem_cd,stck_clpr:'120'}]});},
+  krxReleased:()=>true,getKrx(path,p){krx++;assert.equal(p.basDd,'20261211');
+   return body({OutBlock_1:krx===1?codes.slice(1).map(c=>({BAS_DD:'20261211',ISU_CD:c,TDD_CLSPRC:'1,200'})):[]});},
+  storePrivateRaw(meta,bytes){const ref=meta.provider+':'+meta.scope;stored.set(ref,bytes);return ref;},readPrivateRaw:ref=>stored.get(ref)};
+ const r=clone(ctx._collectIndependentDomesticClose734_({date,codes},io));
+ assert.equal(r.outcome,'SOURCE_ONLY');assert.equal(r.rows.length,37);assert.equal(r.missing.length,0);
+ assert.equal(r.blockedStatus,429);assert.equal(nh,2);assert.equal(krx,3);assert.equal(r.retained.length,4);
+ assert.equal(r.confirmed,false);assert.equal(r.extracts.length,2);assert.equal(r.extracts[1].provider,'KRX_OFFICIAL');
+ nh=0;krx=0;const partial=clone(ctx._collectIndependentDomesticClose734_({date,codes},{...io,krxReleased:()=>false}));
+ assert.equal(partial.missing.length,36);assert.equal(nh,2);assert.equal(krx,0);
+ nh=0;assert.throws(()=>ctx._collectIndependentDomesticClose734_({date,codes},{...io,readPrivateRaw:()=> 'tampered'}),/RAW_READBACK/);
+ nh=0;krx=0;assert.equal(ctx._collectIndependentDomesticClose734_({date:'2026-12-12',codes},io).outcome,'NON_COLLECTION_DAY');
+ assert.equal(nh,0);assert.equal(krx,0);
+});
+
+
+test('owner transport binds independent project credentials and private immutable raw objects without granting publication',()=>{
+ const objects=new Map(),props={confirmed_install_config_v1:JSON.stringify({epoch:'new-project-epoch',projectId:'new-project'}),
+  NHPLUG_APP_KEY:'fixture-key',NHPLUG_APP_SECRET:'fixture-secret',krx_auth_key:'fixture-primary',krx_api_key:'fixture-alt'};
+ const calls=[];let tokenCalls=0,sleep=0;
+ const env={hash,hashBytes:hash,now:()=>Date.parse('2026-12-14T02:00:00Z'),projectId:()=> 'new-project',
+  get:k=>props[k],sleep:n=>sleep+=n,encodeRaw:s=>Buffer.from(s).toString('base64'),decodeBase64:s=>Buffer.from(s,'base64').toString(),
+  decodeRaw:s=>s,withUserLock:fn=>fn(),find:n=>[...objects.values()].filter(x=>x.name===n),
+  create(name,text){const v={id:'private_source_object_'+(objects.size+1),name,text};objects.set(v.id,v);return v;},
+  readAppData:r=>objects.get(r.id),fetch(url,opt){calls.push([url,opt]);if(url.includes('/oauth2/token')){tokenCalls++;return {status:200,text:JSON.stringify({access_token:'fixture-token',expires_in:3600})};}
+   if(url.includes('nhplug'))return {status:200,bytes:'{}',text:'{}'};
+   return {status:opt.headers.AUTH_KEY==='fixture-primary'?403:200,bytes:'{}',text:'{}'};}};
+ const calendar={session:()=>null,krxReleased:()=>false,nhUnadjustedReviewed:true,krxUnadjustedReviewed:true};
+ const io=ctx._makeIndependentCloseOwnerIo734_(env,calendar);
+ const input={market_cd:'KRX',iem_cd:'005930',array_cnt:'200',view_main_yn:'Y'};
+ assert.equal(io.post('/krstock/quote/v1/currentDaily',input).unadjustedVerified,true);
+ io.post('/krstock/quote/v1/currentDaily',input);assert.equal(tokenCalls,1);assert.equal(sleep,2000);
+ assert.equal(io.getKrx('/svc/apis/sto/stk_bydd_trd',{basDd:'20261211'}).status,200);
+ assert.equal(calls.length,5);
+ const bytes='{}',meta={provider:'NH_REGULAR_CLOSE',scope:'005930',date:'2026-12-11',rawSha:hash(bytes)};
+ const ref=io.storePrivateRaw(meta,bytes);assert.equal(io.readPrivateRaw(ref),bytes);
+ assert.equal(io.storePrivateRaw(meta,bytes),ref);assert.equal(objects.size,1);
+ assert.throws(()=>io.post('/unapproved',input),/NH_REQUEST/);
+ assert.throws(()=>ctx._makeIndependentCloseOwnerIo734_({...env,projectId:()=> 'other'},calendar),/PROJECT/);
+ props.NHPLUG_APP_KEY='';assert.equal(ctx._makeIndependentCloseOwnerIo734_(env,calendar).post('/krstock/quote/v1/currentDaily',input).status,401);
+});
+
+test('actual NH YY/MM/DD date representation matches only exact Gregorian year-first date',()=>{
+ const req={date:'2026-12-11',codes:['102970']};
+ const io={hash,hashBytes:hash,now:()=> '2026-12-12T11:05:00Z',
+  session:d=>({date:d,market:'KRX',verified:true,status:'OPEN',evidenceSha:hash('session')})};
+ const run=(dates)=>ctx._collectIndependentNhClose734_(req,{...io,post(){
+  const body=JSON.stringify({Output_0:dates.map(d=>({bsop_date:d,stck_clpr:'120'}))});
+  return {status:200,bytes:body,text:body,unadjustedVerified:true};}});
+ assert.equal(run(['26/12/10','26/12/11','25/12/11']).rows.length,1);
+ assert.equal(run(['26/12/10','25/12/11']).rows.length,0);
+ assert.equal(run(['20261211']).rows.length,1);
+ assert.equal(run(['2026-12-11']).rows.length,1);
+ assert.equal(run(['12/11/26']).rows.length,0); // no month-first guessing
+ assert.throws(()=>run(['26/12/11','20261211']),/DUPLICATE_DATE/);
+ for(const d of ['26/02/30','26/13/11','26/12/1','2026/12/11','2026--12-11','26-12-11','',null,20261211])
+  assert.throws(()=>run([d]),/DATE_FORMAT/);
+});
+
+test('existing source schedule collects reviewed jobs, skips repeat and never confirms publication',()=>{
+ const f=fixture(),prior=f.initial,date='2026-12-11',now=Date.parse('2026-12-14T10:00:00Z'),handler='runDailyPortfolioClose1900';
+ const job={runDate:'2026-12-14',handler,kind:'CLOSE',targetDate:date,runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),nhContractSha:hash('NH contract'),nhUnadjustedReviewed:true,session:{date,market:'KRX',status:'OPEN',verified:true,evidenceSha:hash('session')}};
+ const nav={runDate:job.runDate,handler,kind:'NAV',code:'F00001',from:'2026-12-04',to:date,closed:[],calendarEvidenceSha:job.calendarEvidenceSha,runDayStatus:'OPEN'};
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',expiresAt:now+3600000,receiptSha:hash('plan'),jobs:[job,nav]};
+ const receipts=new Map();let calls=0;
+ const io={hash,now:()=>now,readPlan:()=>plan,readPrior:()=>prior,readReceipt:k=>receipts.get(k)||null,
+  collectClose(req){calls++;assert.equal(req.date,date);assert.equal(req.codes[0],'005930');return {outcome:'SOURCE_ONLY',rows:[],confirmed:false};},
+  collectNav(req){calls++;assert.equal(req.code,'F00001');return {outcome:'SOURCE_ONLY',rows:[],confirmed:false};},
+  saveReceipt(k,v){const receiptSha=hash(canonical(v));receipts.set(k,{...v,receiptSha});return receiptSha;}};
+ const req={handler,today:'2026-12-14'};
+ const result=ctx._runIndependentScheduledSource734_(req,io);
+ assert.equal(result.outcome,'SOURCE_COLLECTION_CHECKED');assert.equal(result.confirmed,false);assert.equal(calls,2);
+ assert.equal(ctx._runIndependentScheduledSource734_(req,io).jobs[0].outcome,'SOURCE_ALREADY_COLLECTED');assert.equal(calls,2);
+ assert.equal(ctx._runIndependentScheduledSource734_(req,{...io,readPlan:()=>null}).outcome,'SOURCE_PLAN_NOT_CONFIGURED');
+ assert.equal(ctx._runIndependentScheduledSource734_({...req,today:'2026-12-12'},{...io,now:()=>Date.parse('2026-12-12T10:00:00Z')}).outcome,'NON_COLLECTION_DAY');
+ assert.throws(()=>ctx._runIndependentScheduledSource734_(req,{...io,readPlan:()=>({...plan,jobs:[job,job]})}),/AMBIGUOUS_JOB/);
+ assert.equal(f.writes(),0);
+});
+
+test('scheduled NH replay validates retained bytes, all codes and prior official anchor without external reads',()=>{
+ const f=fixture(),prior=f.initial,target='2026-12-11',runDate='2026-12-14',observedAt=Date.parse('2026-12-14T10:00:00Z');
+ const code='005930',session={date:target,market:'KRX',status:'OPEN',verified:true,evidenceSha:hash('session')};
+ const job={kind:'CLOSE',runDate,runDayStatus:'OPEN',targetDate:target,calendarEvidenceSha:hash('calendar'),session,nhContractSha:hash('NH'),nhUnadjustedReviewed:true};
+ const spec={kind:'CLOSE',date:target,codes:[code],sessionSha:session.evidenceSha,nhContractSha:job.nhContractSha};
+ const bytes=JSON.stringify({Output_0:[{bsop_date:'26/12/10',iem_cd:code,stck_clpr:'120'},{bsop_date:'26/12/11',iem_cd:code,stck_clpr:'123'}]});
+ const row={date:target,code,price:123,priceType:'REGULAR_CLOSE',unadjustedVerified:true,source:'NH_REGULAR_CLOSE'};
+ const result={outcome:'SOURCE_ONLY',sourceDate:target,sessionEvidenceSha:session.evidenceSha,blockedStatus:null,rows:[row],missing:[],
+  rowsSha:hash(canonical([row])),retained:[{provider:'NH_REGULAR_CLOSE',scope:code,date:target,rawSha:hash(bytes),ref:'private'}],confirmed:false,sourceEvidenceVerified:false};
+ const record={scope:'SOURCE_COLLECTION_ONLY',source:manifest(prior).source,receiptSha:hash('receipt'),planSha:hash('plan'),job:spec,jobSha:hash(canonical(spec)),observedAt,outcome:'SOURCE_ONLY',result,confirmed:false,sourceEvidenceVerified:false};
+ const io={hash,hashBytes:hash,readPrivateRaw:()=>bytes,decodeRaw:x=>x};
+ const run=(r=record,j=job,ports=io)=>clone(ctx._replayScheduledMarketResult734_(prior,r,j,ports));
+ const out=run();assert.equal(out.publicationAuthorized,false);assert.deepEqual(out.extracts[0].rows,[[target,code,'Domestic',123,'','NH_CLOSE']]);assert.equal(f.writes(),0);
+ assert.throws(()=>run(record,job,{...io,readPrivateRaw:()=>bytes+' '}),/RAW_HASH/);
+ assert.throws(()=>run({...record,source:{...record.source,sourceGeneration:99}}),/RECEIPT/);
+ const bad=clone(record);bad.result.rows[0].price=999;bad.result.rowsSha=hash(canonical(bad.result.rows));assert.throws(()=>run(bad),/REPLAY_ROWS/);
+ const altered=bytes.replace('"120"','"121"'),anchor=clone(record);anchor.result.retained[0].rawSha=hash(altered);
+ assert.throws(()=>run(anchor,job,{...io,readPrivateRaw:()=>altered}),/ANCHOR/);
+});

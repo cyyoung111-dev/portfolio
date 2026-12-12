@@ -42,7 +42,7 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
   const review=read(reviewRef,'publication-review');
   if(review.sourceEvidenceVerified!==true||review.fenceReceiptSha!==control.fenceReceiptSha||
      !Number.isSafeInteger(review.expiresAt)||review.expiresAt<=env.now()||
-     review.expiresAt>control.expiresAt||!Array.isArray(review.targets)||!review.targets.length)fail('REVIEW');
+     (review.independentReviewExpiry!==true&&review.expiresAt>control.expiresAt)||!Array.isArray(review.targets)||!review.targets.length)fail('REVIEW');
   const before=authority.inspect();
   if(!before||before.pending!==false)fail('PENDING');
   const prior=authority.io.lock(()=>authority.io.readCommittedInputs());
@@ -52,10 +52,13 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
   // Preserve only still-valid current-generation targets; never extend
   // their approval lifetime when attaching a new generation.
   const old=read(control.readinessRef,'readiness');
-  const expiry=Math.min(review.expiresAt,old.expiresAt,control.expiresAt);
-  if(!Number.isSafeInteger(expiry)||expiry<=env.now()||!Array.isArray(old.entries))fail('READINESS');
+  const expiry=review.independentReviewExpiry===true?review.expiresAt:Math.min(review.expiresAt,old.expiresAt,control.expiresAt);
+  if(!Number.isSafeInteger(expiry)||expiry<=env.now()||old.expiresAt<=env.now()||!Array.isArray(old.entries))fail('READINESS');
   const entries=old.entries.filter(e=>same(e.source,next.expected));
   const manifest=_confirmedInputManifest_(next.bundle,env.hash).manifest,seen=new Set(),checks=new Map();
+  const operating=review.operatingReadinessRef?read(review.operatingReadinessRef,'operating-readiness-review'):null;
+  const acceptedAt=env.now();
+  if(operating)_ownerCheckIndependentOperatingReview734_(operating,review,cfg,env.hash,acceptedAt,true);
   for(const t of review.targets){
    if(!t||!day(t.date)||t.confirmed!==true||!hex(t.reviewSha)||
       !same(t.source,next.source)||(t.route!=='DEVICE'&&
@@ -70,14 +73,20 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
    }
    const proof={reviewReceiptSha:reviewRef.sha,reviewSha:t.reviewSha,route:t.route,date:t.date,
       source:next.source,rowsSha:checks.get(t.date)};
-   entries.push({route:t.route,date:t.date,source:next.source,confirmed:true,
-      readinessSha:env.hash(_confirmedInputCanonical_(proof)),reviewSha:t.reviewSha});
+   if(operating&&t.route!=='DEVICE'){
+    if(checks.get(t.date)!==operating.rowsSha)fail('OPERATING_ROWS');
+    entries.push({route:t.route,date:t.date,source:next.source,confirmed:true,
+     readinessSha:env.hash(_confirmedInputCanonical_({operatingReviewSha:review.operatingReadinessRef.sha,route:t.route,date:t.date,source:t.source,rowsSha:operating.rowsSha})),
+     operatingReviewRef:review.operatingReadinessRef});
+   }else entries.push({route:t.route,date:t.date,source:next.source,confirmed:true,
+      readinessSha:env.hash(_confirmedInputCanonical_(proof)),reviewSha:t.reviewSha,reviewExpiresAt:expiry});
   }
   const publicationRef=issue('publication',{ownerReviewed:true,sourceEvidenceVerified:true,
    fenceReceiptSha:control.fenceReceiptSha,expiresAt:expiry,expectedSource:next.expected,
    data:review.data,evidence:review.evidence,targetDates:[...checks.keys()].sort(),sourceReviewRef:reviewRef});
-  const readinessRef=issue('readiness',{ownerReviewed:true,expiresAt:expiry,entries,sourceReviewRef:reviewRef});
-  if(env.now()>=expiry||!same(current(),expected)||!same(authority.inspect(),before))fail('DRIFT');
+  const readinessRef=issue('readiness',{ownerReviewed:true,expiresAt:Math.min(old.expiresAt,control.expiresAt),entries,sourceReviewRef:reviewRef,
+   ...(operating?{operatingReviewRef:review.operatingReadinessRef,operatingReviewAcceptedAt:acceptedAt}:{})});
+  if(env.now()>=expiry||(operating&&env.now()>=operating.expiresAt)||!same(current(),expected)||!same(authority.inspect(),before))fail('DRIFT');
   return {publicationRef,readinessRef};
  });
  if(refs===null)return {outcome:'UNCHANGED',linked:false};

@@ -6,18 +6,18 @@ import {readFileSync} from 'node:fs';
 import {buildConfirmedInstallation,confirmedModules} from './confirmed-installation-package.mjs';
 const wrapper=readFileSync(new URL('./confirmed-installation-entry.gs.txt',import.meta.url),'utf8');
 function fixture({bound=true,project='fixture'}={}){
- let opened=0,owner=0,trigger=[];
+ let opened=0,owner=0,trigger=[],triggerError=null;
  const cfg={projectId:'fixture'};
  const ctx=vm.createContext({
   HtmlService:{createHtmlOutput:s=>({setTitle:()=>s})},
   ScriptApp:{getScriptId:()=>project},ContentService:{MimeType:{JSON:'JSON'},createTextOutput:s=>({setMimeType:()=>s})},
   _openConfirmedPortfolioGasRuntime_:()=>{opened++;return {}},
-  _makeConfirmedOperatingEntry_:()=>({handleHttp:e=>({ok:true,result:e}),handleTrigger:(n,e)=>{trigger.push([n,e]);return n}}),
+  _makeConfirmedOperatingEntry_:()=>({handleHttp:e=>({ok:true,result:e}),handleTrigger:(n,e)=>{trigger.push([n,e]);if(triggerError)throw triggerError;return n}}),
   _openConfirmedOwnerInstallationGas_:()=>{owner++;return {}}
  });
  if(bound)ctx._confirmedInstalledOwnerPorts_=()=>({cfg,operatingIo:{},ownerIo:{}});
  vm.runInContext(wrapper,ctx);
- return {ctx,opened:()=>opened,owner:()=>owner,trigger};
+ return {ctx,opened:()=>opened,owner:()=>owner,trigger,setTriggerError:e=>{triggerError=e;}};
 }
 test('GET is always no-write; missing or wrong project adapter fails closed',()=>{
  for(const opt of [{bound:false},{project:'wrong'}]){
@@ -77,7 +77,9 @@ test('client code parses and immutable mutation request retains exact checkpoint
 
 test('uncertain device response retains the original event even if next request is paused',async()=>{
  const html=fixture().ctx._confirmedDeviceHtml_(),client=html.split('<script>')[1].split('</script>')[0];
- const fragment=client.slice(client.indexOf('async function transmit()'),client.indexOf("$(\'connect\').onclick"));
+ const start=client.indexOf('async function transmit()'),end=client.indexOf("$('googleConnect').onclick",start);
+ assert.ok(start>=0&&end>start,'transmit fragment boundary');
+ const fragment=client.slice(start,end);
  let attempts=0,cleared=0;
  const ctx={pending:{eventId:'fixture-event'},pendingUncertain:false,busy:false,
   rpc:async()=>{if(++attempts===1)throw Error('lost');return {ok:false,error:'CONFIRMED_ENTRY_SAVES_PAUSED'};},
@@ -125,4 +127,114 @@ test('owner-only one-use challenge binds device, control and session; no operati
  c=challenge();now+=91000;deny(()=>verify(c));c=challenge();session='session-2';deny(()=>verify(c));session='session-1';
  c=challenge();controlSha='c'.repeat(64);deny(()=>verify(c));mode='CONFIRMED';deny(challenge);mode='STAGED';writesOpen=true;deny(challenge);
  deny(()=>run(p,ports,{action:'mutateSource',device:'PC'}));assert.equal(reads,1);
+});
+
+test('dashboard sums only stored snapshot rows by date; missing dividend/FX attribution never become zero',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-operating-entry.gs.txt',import.meta.url),'utf8'),ctx);
+ const row=(d,c,cost,value)=>[d,c,c,1,cost,cost,value,value,value-cost,0,'KRX',''];
+ const rows=[row('2026-12-10','A',100,130),row('2026-12-09','A',100,110),row('2026-12-10','B',100,80)];
+ const v={checkpoint:['e',1,'s',2,'m'],lastCommitInputMatchesCurrent:false,rows};
+ const d=ctx._confirmedDashboardView_(v);
+ assert.equal(d.latest.date,'2026-12-10');assert.equal(d.latest.cost,200);assert.equal(d.latest.value,210);
+ assert.equal(d.latest.pnl,10);assert.equal(d.positions.length,2);assert.equal(d.history.length,2);
+ assert.equal(d.history[0].pnl,10);assert.equal(d.dividendAvailable,false);assert.equal(d.fxAttributionAvailable,false);
+ assert.equal(d.lastCommitInputMatchesCurrent,false);assert.equal(d.scope,'STORED_SNAPSHOT_ONLY');
+ assert.throws(()=>ctx._confirmedDashboardView_({...v,rows:[...rows,rows[0]]}),/DASHBOARD_INVALID/);
+ const broken=rows[0].slice();broken[8]=999;
+ assert.throws(()=>ctx._confirmedDashboardView_({...v,rows:[broken]}),/DASHBOARD_INVALID/);
+ assert.equal(ctx._confirmedDashboardView_({...v,rows:[]}).latest,null);
+});
+test('dashboard uses same authenticated RPC and presents unknown dividend/FX explicitly',()=>{
+ const f=fixture(),html=f.ctx._confirmedDeviceHtml_();
+ const client=html.split('<script>')[1].split('</script>')[0];
+ new vm.Script(client);
+ assert.match(client,/action:'readDashboard',\.\.\.auth/);
+ assert.match(html,/원천 미연결/);
+ assert.match(client,/lastCommitInputMatchesCurrent/);
+ assert.match(client,/action:'readAttributionHistory'/);
+ assert.match(client,/미확인 구간 연결하지 않음/);
+ assert.doesNotMatch(client,/localStorage|sessionStorage|fetch\s*\(/);
+});
+
+test('keyless production UI selects separate RPC and preserves mutation identity',()=>{
+ const f=fixture(),html=f.ctx._confirmedDeviceHtml_(),client=html.split('<script>')[1].split('</script>')[0];
+ new vm.Script(client);assert.match(html,/Google 계정으로 연결/);assert.match(client,/confirmedOwnerOperatingCommand734/);
+ const p=vm.runInNewContext(client.slice(0,client.indexOf('let auth=null'))+'\n({mutationCommand})',{});
+ const req=p.mutationCommand({ownerSession:true},'ledger',['e',1,'s',1,'m'],'2026-12-10',['row'],null,'event');
+ assert.equal(req.ownerSession,true);assert.equal(req.eventId,'event');assert.equal('credential' in req,false);assert.equal('epoch' in req,false);
+ assert.doesNotMatch(client,/localStorage|sessionStorage/);
+});
+test('private production identity requires exact approved owner and active/effective account match',()=>{
+ const f=fixture(),hash=x=>createHash('sha256').update(x).digest('hex');
+ let active='owner@example.invalid',effective=active,key='session',expected=hash(active);
+ const p={cfg:{epoch:'test'},operatingIo:{hash}};
+ const ports={activeEmail:()=>active,effectiveEmail:()=>effective,userKey:()=>key,binding:()=>expected};
+ const check=()=>f.ctx._confirmedOwnerOperatingIdentity734_(p,ports);
+ assert.equal(check(),true);expected=null;assert.equal(check(),false);expected=hash(active);
+ active='other@example.invalid';effective=active;assert.equal(check(),false);
+ active='owner@example.invalid';assert.equal(check(),false);effective=active;key='';assert.equal(check(),false);
+ assert.equal(f.ctx.confirmedOwnerOperatingCommand734('{}').ok,false);
+});
+test('owner production dispatch keeps existing control, exact action, auth and write gates',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-operating-entry.gs.txt',import.meta.url),'utf8'),ctx);
+ const cfg={epoch:'e',release:'a'.repeat(64),identity:'owner',triggers:{}};
+ let mode='CONFIRMED',open=true,allow=true,excluded=true,reads=0,writes=0,credentialReads=0,leased=false;
+ const source={sourceGeneration:1,manifestSha:'b'.repeat(64)};
+ const view={rows:[],checkpoint:['e',1,'s',1,'m'],currentInput:source,lastCommitInputMatchesCurrent:true};
+ const runtime={readForDevice(a){assert.equal(a.credential,'server-only');return view;},
+  readSourcePage(a){assert.equal(a.credential,'server-only');assert.equal(a.epoch,'e');reads++;return {rows:[]};},
+  mutateForDevice(a){assert.equal(a.credential,'server-only');writes++;return {receipt:{eventId:a.eventId}};},runForDevice(){},runForHandler(){}};
+ const io={withExecutionLease:fn=>{leased=true;try{return fn();}finally{leased=false;}},
+  readControl:()=>({mode,epoch:cfg.epoch,release:cfg.release,writesOpen:open,legacyWriteDisabled:excluded,activeLegacyWriters:0}),
+  readOwnerCredential:()=>{assert.equal(leased,true);credentialReads++;return 'server-only';},resolveTarget(){},listOwnerTriggers(){},now(){},hash(){},runNonce(){},handleObservation(){}};
+ const e=ctx._makeConfirmedOperatingEntry_(runtime,cfg,io);
+ const send=(command,session=true)=>e.handleHttp({postData:{type:'application/json',contents:JSON.stringify(command)}},session?()=>{assert.equal(leased,true);return allow;}:undefined);
+ const read={action:'readSourcePage',checkpoint:null,kind:'ledger',limit:20,offset:0};
+ const mutation={action:'mutateSource',checkpoint:view.checkpoint,date:'2026-12-10',eventId:'id',expectedRowSha:null,kind:'ledger',row:[]};
+ assert.equal(send(read).ok,true);assert.equal(send({action:'readDashboard'}).result.scope,'STORED_SNAPSHOT_ONLY');
+ assert.equal(send({action:'readDividendHistory'}).result.available,false);
+ assert.equal(send({action:'readDividendHistory',epoch:'e',credential:'server-only'},false).error,'CONFIRMED_ENTRY_OWNER_SESSION_DENIED');
+ assert.equal(send(mutation).result.receipt.eventId,'id');assert.equal(writes,1);
+ allow=false;assert.equal(send(read).error,'CONFIRMED_ENTRY_OWNER_SESSION_DENIED');allow=true;
+ mode='STAGED';assert.equal(send(read).error,'CONFIRMED_ENTRY_ROUTE_UNAVAILABLE');mode='CONFIRMED';
+ open=false;assert.equal(send(mutation).error,'CONFIRMED_ENTRY_SAVES_PAUSED');open=true;
+ excluded=false;assert.equal(send(mutation).error,'CONFIRMED_ENTRY_SAVES_PAUSED');excluded=true;
+ assert.equal(send({...read,credential:'injected'}).error,'CONFIRMED_ENTRY_BAD_REQUEST');
+ assert.equal(send({action:'read'}).error,'CONFIRMED_ENTRY_BAD_REQUEST');
+ assert.equal(send(read,false).error,'CONFIRMED_ENTRY_BAD_REQUEST');
+ assert.equal(reads,1);assert.equal(writes,1);assert.ok(credentialReads>=3);
+});
+
+test('scheduled source collection survives only the explicit not-ready calculation rejection',()=>{
+ const f=fixture(),e={triggerUid:'fixture'},seen=[];
+ f.ctx._ownerRunScheduledMarketSourceGas734_=(n,event)=>{seen.push([n,event.triggerUid]);return {outcome:'SOURCE_COLLECTION_CHECKED'};};
+ const name='runDailyPortfolioClose1900';
+ assert.equal(f.ctx[name](e).marketSource.outcome,'SOURCE_COLLECTION_CHECKED');
+ const notReady=new Error('CONFIRMED_ENTRY_SOURCE_NOT_READY');
+ f.setTriggerError(notReady);
+ for(const n of [name,'runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210']){
+  assert.throws(()=>f.ctx[n](e),err=>err===notReady);
+ }
+ assert.equal(seen.length,4);
+ assert.throws(()=>f.ctx.runPendingTradeSnapshotRebuild(e),err=>err===notReady);
+ assert.equal(seen.length,4);
+ for(const message of ['CONFIRMED_ENTRY_SAVES_PAUSED','CONFIRMED_ENTRY_PUBLICATION_PENDING','UNVERIFIED_WRITE']){
+  const err=new Error(message);f.setTriggerError(err);
+  assert.throws(()=>f.ctx[name](e),x=>x===err);
+ }
+ assert.equal(seen.length,4);
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>{throw Error('provider failure');};
+ f.setTriggerError(notReady);assert.throws(()=>f.ctx[name](e),err=>err===notReady);
+ f.setTriggerError(null);assert.equal(f.ctx[name](e).marketSource.outcome,'SOURCE_COLLECTION_UNVERIFIED');
+});
+
+test('installed owner missing current-source target permits source collection but invalid review does not',()=>{
+ const f=fixture(),e={triggerUid:'fixture'},name='runPortfolioMorningKrxBackfill0845';let collected=0;
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>{collected++;return {outcome:'SOURCE_COLLECTION_CHECKED'};};
+ for(const message of ['CONFIRMED_PORT_READINESS_NO_TARGET','CONFIRMED_PORT_READINESS','CONFIRMED_PORT_RECEIPT_READBACK']){
+  const err=new Error(message);f.setTriggerError(err);assert.throws(()=>f.ctx[name](e),x=>x===err);
+ }
+ assert.equal(collected,1);
 });

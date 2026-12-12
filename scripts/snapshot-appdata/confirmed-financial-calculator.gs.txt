@@ -492,7 +492,15 @@ function _historySourceRows(index, date) {
  return function calculateDay(args){
   if(!args||args.calculationVersion!=='gas-history-source-954fd4ae-r2'||!day(args.date)||
      !args.manifest||!args.manifest.components||!args.inputs)fail('VERSION_OR_DATE');
-  const date=args.date,inputs=args.inputs;
+  const inputs=args.inputs;
+  // Explicit internal read-only batch. Single-day persisted calculation API
+  // stays unchanged. Dates are existing snapshot dates, not inferred dates.
+  const batch=args.attributionDates!==undefined;
+  const requestedDates=batch?args.attributionDates:[args.date];
+  if(!Array.isArray(requestedDates)||!requestedDates.length||requestedDates.length>30||!requestedDates.every(day)||
+     new Set(requestedDates).size!==requestedDates.length||requestedDates.some(d=>d>args.date)||
+     (batch&&args.includeAttribution!==true))fail('ATTRIBUTION_DATES');
+  const date=args.date;
   for(const name of Object.keys(schemas)){
    const m=args.manifest.components[name];
    if(!m||m.schema!==schemas[name]||m.confirmed!==true||!day(m.asOf)||m.asOf<date)
@@ -557,12 +565,69 @@ function _historySourceRows(index, date) {
     getRange(row,col,n,w){return {getValues:()=>Array.from({length:n},(_,i)=>
      Array.from({length:w},(_,j)=>v[row-1+i]?.[col-1+j]??''))};}};
   }};
-  const index=_buildSnapshotRangeIndexes({ss,valuesByName:values,metrics:{}},[date],{historyOnly:true});
+  const index=_buildSnapshotRangeIndexes({ss,valuesByName:values,metrics:{}},requestedDates,{historyOnly:true});
+  function calculateIndexedDate(date){
   const result=_historySourceRows(index,date);
   // Never infer a confirmed-empty deletion from an empty result; separate
   // lifecycle evidence is required to authorize an empty financial snapshot.
   if(!result.length)fail('EMPTY_NOT_CONFIRMED');
   _verifyIndependentSnapshotRows_(result);
-  return {rows:result,confirmed:true};
+  const output={rows:result,confirmed:true};
+  if(args.includeAttribution===true){
+   // Keep valuation policy and twelve-column persisted snapshots unchanged.
+   // Moving-average foreign acquisition basis follows the same stable
+   // date/order, sell and split reducer as the KRW holding cost.
+   const state=new Map();
+   ledger.map((r,i)=>({r,i})).filter(x=>x.r[0]<=date)
+    .sort((a,b)=>a.r[0].localeCompare(b.r[0])||a.i-b.i).forEach(({r})=>{
+     const code=r[4],currency=index.historyCurrencyByCode[code];
+     if(_isFundCode(code)||!currency||currency==='KRW')return;
+     const h=state.get(code)||{qty:0,foreignCost:0,krwCost:0,known:true};
+     if(r[1]==='buy'){
+      // Never infer missing actual execution FX or price from daily MAR.
+      // A material mismatch may be a fee or a different cost convention.
+      const q=r[5],local=r[11],rate=r[12];
+      if(!positive(local)||!positive(rate)||Math.abs(local*rate-r[6])>1)h.known=false;
+      if(h.known)h.foreignCost+=q*local;
+      h.krwCost+=q*r[6];h.qty+=q;
+     }else if(r[1]==='sell'&&h.qty>0){
+      const sold=Math.min(r[5],h.qty),remain=(h.qty-sold)/h.qty;
+      h.foreignCost*=remain;h.krwCost*=remain;h.qty-=sold;
+      if(h.qty<0.0001){h.qty=0;h.foreignCost=0;h.krwCost=0;h.known=true;}
+     }else if(h.qty>0&&(r[1]==='split'||r[1]==='reverse_split')){
+      h.qty=r[1]==='split'?h.qty*r[9]:h.qty/r[9];
+     }
+     state.set(code,h);
+    });
+   const positions=result.map(r=>{
+    const code=r[1],currency=_isFundCode(code)?'KRW':index.historyCurrencyByCode[code];
+    const base={code,currency,totalPnl:r[8]};
+    if(currency==='KRW')return {...base,pricePnl:r[8],fxPnl:0,status:'KRW_DENOMINATED'};
+    const h=state.get(code),rate=_indexedLatest(index.fxSeriesByCurrency[currency]||[],date);
+    if(!h||!h.known||!rate||Math.round(h.qty*10000)/10000!==r[3]||
+       Math.round(h.krwCost)!==r[5]||!Number.isFinite(h.foreignCost)||h.foreignCost<=0)
+     return {...base,pricePnl:null,fxPnl:null,status:'ACQUISITION_BASIS_UNVERIFIED'};
+    // Cost-basis FX convention: FX on remaining acquisition currency amount;
+    // price component absorbs the interaction and legacy KRW rounding.
+    const fxPnl=Math.round(h.foreignCost*rate.rate)-r[5],pricePnl=r[8]-fxPnl;
+    if(!Number.isSafeInteger(fxPnl)||!Number.isSafeInteger(pricePnl))
+     return {...base,pricePnl:null,fxPnl:null,status:'ACQUISITION_BASIS_UNVERIFIED'};
+    return {...base,pricePnl,fxPnl,status:'VERIFIED',fxDate:rate.date};
+   });
+   const known=positions.filter(p=>p.fxPnl!==null),missing=positions.length-known.length;
+   output.attribution={date,method:'REMAINING_FOREIGN_ACQUISITION_COST',positions,
+    coveredCount:known.length,missingCount:missing,complete:missing===0,
+    pricePnl:missing?null:known.reduce((s,p)=>s+p.pricePnl,0),
+    fxPnl:missing?null:known.reduce((s,p)=>s+p.fxPnl,0),
+    // KRW funds/ETFs may contain underlying FX; it cannot be decomposed here.
+    excludesUnderlyingFundFx:true};
+  }
+  return output;
+  }
+  if(!batch)return calculateIndexedDate(date);
+  return {history:requestedDates.map(d=>{
+   try{return {date:d,result:calculateIndexedDate(d)};}
+   catch(_){return {date:d,result:null};}
+  })};
  };
 }

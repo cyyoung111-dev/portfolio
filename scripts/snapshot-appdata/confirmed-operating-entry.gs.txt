@@ -38,19 +38,37 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      !e.postData||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(e.postData.type||'')||
      typeof e.postData.contents!=='string'||e.postData.contents.length>4096)fail('BAD_REQUEST');
   const req=JSON.parse(e.postData.contents);
-  if(!req||!((['read','readActivationHealth'].includes(req.action)&&keys(req,'action,credential,epoch'))||
+  if(!req||!((['read','readActivationHealth','readDashboard','readDividendHistory'].includes(req.action)&&keys(req,'action,credential,epoch'))||
     (req.action==='recalculateDate'&&keys(req,'action,checkpoint,credential,date,epoch'))||
     (req.action==='readSourcePage'&&keys(req,'action,checkpoint,credential,epoch,kind,limit,offset'))||
+    (req.action==='readAttributionHistory'&&keys(req,'action,checkpoint,credential,epoch,limit,offset'))||
     (req.action==='mutateSource'&&keys(req,'action,checkpoint,credential,date,epoch,eventId,expectedRowSha,kind,row'))))fail('BAD_REQUEST');
   if(typeof req.credential!=='string'||req.epoch!==cfg.epoch)fail('BAD_REQUEST');
   if(['recalculateDate','mutateSource'].includes(req.action)&&(!day(req.date)||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5))
    fail('BAD_REQUEST');
   return req;
  }
- function handleHttp(e){
+ // Private bridge only: the installed wrapper verifies the Google owner account
+ // and explicit owner binding on every call. The normal HTTP entry never
+ // selects this path from request fields, URL parameters or a client flag.
+ function handleHttp(e,ownerSessionCheck){
   try{
-   const req=parse(e),write=['recalculateDate','mutateSource'].includes(req.action);
+   const session=typeof ownerSessionCheck==='function';
+   const direct=session?null:parse(e);
    return io.withExecutionLease(()=>{
+    let req=direct;
+    if(session){
+     if(ownerSessionCheck()!==true)fail('OWNER_SESSION_DENIED');
+     checkedControl(false);
+     if(!e||typeof e.postData?.contents!=='string'||e.postData.contents.length>3800)fail('BAD_REQUEST');
+     const raw=JSON.parse(e.postData.contents);
+     const shapes={readDashboard:'action',readActivationHealth:'action',readDividendHistory:'action',
+      readSourcePage:'action,checkpoint,kind,limit,offset',readAttributionHistory:'action,checkpoint,limit,offset',
+      mutateSource:'action,checkpoint,date,eventId,expectedRowSha,kind,row'};
+     if(!raw||!Object.prototype.hasOwnProperty.call(shapes,raw.action)||!keys(raw,shapes[raw.action]))fail('BAD_REQUEST');
+     req=parse({postData:{type:'application/json',contents:JSON.stringify({...raw,epoch:cfg.epoch,credential:io.readOwnerCredential()})}});
+    }
+    const write=['recalculateDate','mutateSource'].includes(req.action);
     const auth={epoch:cfg.epoch,credential:req.credential};
     // Staged device probes prove transport/authentication without disclosing any
     // financial rows or opening the normal reads/writes before final activation.
@@ -71,7 +89,27 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      if(typeof runtime.readSourcePage!=='function')fail('SOURCE_PAGE_UNBOUND');
      return {ok:true,result:runtime.readSourcePage(req)};
     }
+    if(req.action==='readAttributionHistory'){
+     if(typeof runtime.readAttributionHistory!=='function')fail('SOURCE_PAGE_UNBOUND');
+     return {ok:true,result:runtime.readAttributionHistory(req)};
+    }
     const view=runtime.readForDevice(auth);
+    if(req.action==='readDividendHistory'){
+     if(!session)fail('OWNER_SESSION_DENIED');
+     // Authentication has already been verified by runtime.readForDevice.
+     return {ok:true,result:typeof io.readDividendHistory==='function'?io.readDividendHistory():
+      {available:false,scope:'PER_SHARE_DISTRIBUTION_ONLY',actualCashAvailable:false}};
+    }
+    if(req.action==='readDashboard'){
+     const dashboard=_confirmedDashboardView_(view);
+     if(typeof runtime.readDashboardAttribution==='function'){
+      let a=null;try{a=runtime.readDashboardAttribution(auth,view);}catch(_){}
+      if(a&&a.date===dashboard.latest?.date){
+       dashboard.fxAttribution=a;dashboard.fxAttributionAvailable=a.complete===true;
+      }
+     }
+     return {ok:true,result:dashboard};
+    }
     if(!write)return {ok:true,result:view};
     if(req.action==='mutateSource'){
      if(typeof runtime.mutateForDevice!=='function')fail('MUTATION_UNBOUND');
@@ -79,7 +117,26 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      // New mutation requires current checkpoint, strict calculator validation
      // and, for NAV, an exact independently verified source receipt.
      checkedControl(true);
-     return {ok:true,result:runtime.mutateForDevice(req,io.verifyNavMutation)};
+     const admit=source=>{
+      if(typeof io.readLinkedPublication!=='function')return;
+      const linked=io.readLinkedPublication();
+      if(!linked)return;
+      if(!linked.expectedSource||!Number.isSafeInteger(linked.expectedSource.sourceGeneration))fail('PUBLICATION_PENDING');
+      if(same(source,linked.expectedSource)){
+       if(linked.expired===true)return; // expired and never published
+       fail('PUBLICATION_PENDING');
+      }
+      if(source.sourceGeneration<=linked.expectedSource.sourceGeneration)fail('PUBLICATION_PENDING');
+      // After the linked generation is published, protect its exact impact
+      // dates until committed receipts prove completion. Do not skip a gap.
+      if(source.sourceGeneration===linked.expectedSource.sourceGeneration+1){
+       const plan=typeof io.readPublishedImpact==='function'?io.readPublishedImpact(source,true):null;
+       if(!plan||typeof runtime.readObservationProgress!=='function')fail('PUBLICATION_PENDING');
+       const progress=runtime.readObservationProgress(auth,plan);
+       if(!same(progress.source,source)||progress.pendingCount!==0)fail('PUBLICATION_PENDING');
+      }
+     };
+     return {ok:true,result:runtime.mutateForDevice(req,io.verifyNavMutation,admit)};
     }
     const proof=ready('DEVICE',req.date,view);
     checkedControl(true);
@@ -87,18 +144,22 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     return {ok:true,result};
    });
   }catch(e){
-   const codes=['CONFIRMED_ENTRY_BAD_REQUEST','CONFIRMED_ENTRY_ROUTE_UNAVAILABLE','CONFIRMED_ENTRY_SAVES_PAUSED',
-    'CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_JOB_SOURCE_NOT_READY','CONFIRMED_JOB_STALE_CHECKPOINT',
+   const codes=['CONFIRMED_ENTRY_OWNER_SESSION_DENIED','CONFIRMED_ENTRY_BAD_REQUEST','CONFIRMED_ENTRY_ROUTE_UNAVAILABLE','CONFIRMED_ENTRY_SAVES_PAUSED',
+    'CONFIRMED_ENTRY_PUBLICATION_PENDING','CONFIRMED_ENTRY_DASHBOARD_INVALID','CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_JOB_SOURCE_NOT_READY','CONFIRMED_JOB_STALE_CHECKPOINT',
     'CONFIRMED_JOB_STALE_CAPTURE','INDEPENDENT_WRITER_AUTH_DENIED','INDEPENDENT_WRITER_EPOCH_MISMATCH',
     'CONFIRMED_MUTATION_STALE_CHECKPOINT','CONFIRMED_MUTATION_EVENT_REUSED','CONFIRMED_MUTATION_ROW_CHANGED',
     'CONFIRMED_MUTATION_REQUEST','CONFIRMED_MUTATION_NAV_EVIDENCE','CONFIRMED_MUTATION_REFERENCE',
-    'CONFIRMED_RUNTIME_SOURCE_PAGE_REQUEST','CONFIRMED_RUNTIME_SOURCE_PAGE_STALE'];
+    'CONFIRMED_RUNTIME_SOURCE_PAGE_REQUEST','CONFIRMED_RUNTIME_SOURCE_PAGE_STALE',
+    'CONFIRMED_RUNTIME_ATTRIBUTION_REQUEST','CONFIRMED_RUNTIME_ATTRIBUTION_STALE'];
    return {ok:false,error:e instanceof SyntaxError?'CONFIRMED_ENTRY_BAD_REQUEST':
     codes.includes(e?.message)?e.message:'CONFIRMED_ENTRY_UNVERIFIED'};
   }
  }
  function handleTrigger(handler,event){
-  return io.withExecutionLease(()=>{
+  // Scheduled execution may wait for an overlapping owner renewal, without
+  // retrying the operation once its body has begun. Device requests unchanged.
+  const acquire=typeof io.withScheduledExecutionLease==='function'?io.withScheduledExecutionLease:io.withExecutionLease;
+  return acquire(()=>{
    checkedControl(true);
    if(!Object.prototype.hasOwnProperty.call(CONFIRMED_PORTFOLIO_HANDLER_ROLE_,handler))fail('HANDLER_UNKNOWN');
    // Verify owner inventory, registered UID, actual handler and event source
@@ -124,15 +185,20 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    const view=runtime.readForDevice(auth);
    // Resolver supplies the previously verified market/impact date rather
    // than trigger wall time (particularly the midnight backfill).
-   let requested=null;
+   let requested=null,mutationReadiness=null;
    if(role==='CALCULATE_IMPACT_DATE'&&typeof runtime.readMutationImpact==='function'){
-    const impact=runtime.readMutationImpact(auth);
+    const impact=runtime.readMutationImpact({...auth,verifyNext:true});
     if(!same(impact.checkpoint,view.checkpoint)||!same(impact.source,view.currentInput))fail('SOURCE_NOT_READY');
     requested=impact.nextDate;
+    if(requested!==null){
+     const p=impact.readiness;
+     if(!p||p.date!==requested||!same(p.source,view.currentInput)||p.confirmed!==true||!hex(p.readinessSha))fail('SOURCE_NOT_READY');
+     mutationReadiness=p;
+    }
     // No pending mutation date does not mean all calendar dates or other
     // queued source changes are complete. Keep the existing resolver path.
    }
-   let observation=null;
+   let observation=null,publishedImpact=null;
    if(role==='CALCULATE_IMPACT_DATE'&&requested===null&&typeof io.nextObservation==='function'&&
       typeof io.completeObservation==='function'&&typeof runtime.readObservationProgress==='function'){
     observation=io.nextObservation(view.currentInput);
@@ -146,10 +212,29 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      requested=progress.nextDate;
     }
    }
-   const proof=ready(binding,requested,view);
+   // Existing registered hourly clock drains the exact reviewed publication
+   // dates one by one; journal receipts prevent duplicate recalculation.
+   // Do not displace pending transaction or observation impact work.
+   if(role==='CALCULATE_IMPACT_DATE'&&requested===null&&!observation&&
+      typeof io.readPublishedImpact==='function'&&typeof runtime.readObservationProgress==='function'){
+    publishedImpact=io.readPublishedImpact(view.currentInput);
+    if(publishedImpact){
+     const progress=runtime.readObservationProgress(auth,publishedImpact);
+     if(!same(progress.checkpoint,view.checkpoint)||!same(progress.source,view.currentInput))fail('SOURCE_NOT_READY');
+     if(progress.pendingCount===0)return {role,calculationExecuted:false,
+      publicationImpact:{publicationSha:publishedImpact.publicationSha,completed:true,verifiedCount:progress.verifiedCount}};
+     requested=progress.nextDate;
+    }
+   }
+   const proof=mutationReadiness||ready(publishedImpact?'DEVICE':binding,requested,view);
    checkedControl(true);
    const result=runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,
      checkpoint:view.checkpoint,expectedSource:proof.source});
+   if(publishedImpact){
+    const progress=runtime.readObservationProgress(auth,publishedImpact);
+    return {...result,publicationImpact:{publicationSha:publishedImpact.publicationSha,
+      completed:progress.pendingCount===0,verifiedCount:progress.verifiedCount,pendingCount:progress.pendingCount}};
+   }
    if(!observation)return publication===null?result:{...result,publication};
    const progress=runtime.readObservationProgress(auth,observation);
    checkedControl(true);
@@ -159,4 +244,25 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
   });
  }
  return Object.freeze({handleHttp,handleTrigger});
+}
+
+function _confirmedDashboardView_(v){
+ if(!v||!Array.isArray(v.rows)||!Array.isArray(v.checkpoint)||v.checkpoint.length!==5)throw Error('CONFIRMED_ENTRY_DASHBOARD_INVALID');
+ const days=new Map(),seen=new Set();
+ for(const r of v.rows){
+  if(!Array.isArray(r)||r.length!==12||typeof r[0]!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(r[0])||
+     typeof r[1]!=='string'||typeof r[2]!=='string'||[3,5,7,8].some(i=>typeof r[i]!=='number'||!Number.isFinite(r[i])))throw Error('CONFIRMED_ENTRY_DASHBOARD_INVALID');
+  const key=JSON.stringify([r[0],r[1].trim().toUpperCase()||r[2].trim()]);
+  if(seen.has(key)||Math.abs(r[7]-r[5]-r[8])>0.01)throw Error('CONFIRMED_ENTRY_DASHBOARD_INVALID');
+  seen.add(key);
+  let d=days.get(r[0]);
+  if(!d){d={date:r[0],cost:0,value:0,pnl:0,count:0};days.set(r[0],d);}
+  d.cost+=r[5];d.value+=r[7];d.pnl+=r[8];d.count++;
+  if(![d.cost,d.value,d.pnl].every(Number.isFinite))throw Error('CONFIRMED_ENTRY_DASHBOARD_INVALID');
+ }
+ const history=Array.from(days.values()).sort((a,b)=>a.date.localeCompare(b.date));
+ const latest=history.length?history[history.length-1]:null;
+ return {checkpoint:v.checkpoint,latest,history,positions:latest?v.rows.filter(r=>r[0]===latest.date):[],
+  lastCommitInputMatchesCurrent:v.lastCommitInputMatchesCurrent===true,scope:'STORED_SNAPSHOT_ONLY',
+  dividendAvailable:false,fxAttributionAvailable:false};
 }

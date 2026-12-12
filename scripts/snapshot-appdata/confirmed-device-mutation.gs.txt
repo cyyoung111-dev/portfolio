@@ -1,7 +1,7 @@
 // Single-row authenticated transaction/NAV command; never writes the legacy
 // sheets. Input journal travels with the immutable source and external backup.
 // NAV confirmation requires an exact independent owner-reviewed source receipt.
-function _applyConfirmedDeviceMutation_(authority,req,hash,verifyNav){
+function _applyConfirmedDeviceMutation_(authority,req,hash,verifyNav,admitNewMutation){
  const fail=c=>{throw Error('CONFIRMED_MUTATION_'+c);};
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -22,6 +22,9 @@ function _applyConfirmedDeviceMutation_(authority,req,hash,verifyNav){
  }
  const expected=[req.epoch,cap.snapshot.generation,cap.snapshot.digest,current.sourceGeneration,current.manifestSha];
  if(req.epoch!==cap.snapshot.epoch||!same(req.checkpoint,expected))fail('STALE_CHECKPOINT');
+ // Existing idempotent replay above is never blocked by a later publication.
+ // New changes must not displace an exact approved source publication.
+ if(typeof admitNewMutation==='function')admitNewMutation(current);
  const next=clone(prior),component=next.inputs[req.kind],rows=component.data,row=clone(req.row);
  const codes=next.inputs.referenceData.data.codeRows;
  const code=req.kind==='ledger'?row[4]:row[1],name=req.kind==='ledger'?row[3]:row[2];
