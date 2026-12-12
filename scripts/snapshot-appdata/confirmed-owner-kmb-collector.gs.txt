@@ -1,0 +1,173 @@
+// Read-only, owner-only KMB MAR candidate. No sheet/AppData writes, approval or source publication.
+// Supports bounded CFB/BIFF8 subset; unsupported workbook structures fail closed.
+function _decodeKmbXls734_(bytes){
+ const fail=c=>{throw Error('KMB_XLS_'+c);};
+ if(!bytes||bytes.length<512||bytes.length>2000000)fail('SIZE');
+ const b=Uint8Array.from(bytes,x=>x&255),v=new DataView(b.buffer);
+ const u16=(a,o)=>{if(o<0||o+2>a.byteLength)fail('TRUNCATED');return a.getUint16(o,true);};
+ const u32=(a,o)=>{if(o<0||o+4>a.byteLength)fail('TRUNCATED');return a.getUint32(o,true);};
+ const sub=(a,o,n)=>{if(o<0||n<0||o+n>a.length)fail('TRUNCATED');return a.subarray(o,o+n);};
+ const view=a=>new DataView(a.buffer,a.byteOffset,a.byteLength);
+ if([208,207,17,224,161,177,26,225].some((x,i)=>b[i]!==x)||u16(v,28)!==65534)fail('MAGIC');
+ const version=u16(v,26),shift=u16(v,30),miniShift=u16(v,32);
+ if(!((version===3&&shift===9)||(version===4&&shift===12))||miniShift!==6)fail('CFB_VERSION');
+ const sectorSize=2**shift,miniSize=2**miniShift,END=0xfffffffe,FREE=0xffffffff;
+ if(b.length%sectorSize)fail('SECTOR_ALIGNMENT');
+ const count=b.length/sectorSize-1;
+ const sector=id=>{if(!Number.isInteger(id)||id<0||id>=count)fail('SECTOR_ID');return sub(b,(id+1)*sectorSize,sectorSize);};
+ const fatCount=u32(v,44),difCount=u32(v,72),difIds=[],seenDif=new Set();
+ if(!fatCount||fatCount>count||difCount>count)fail('FAT_COUNT');
+ for(let i=0;i<109;i++){const n=u32(v,76+i*4);if(n!==FREE)difIds.push(n);}
+ let next=u32(v,68);
+ for(let i=0;i<difCount;i++){
+  if(seenDif.has(next))fail('DIF_CYCLE');seenDif.add(next);
+  const d=view(sector(next));for(let j=0;j<sectorSize/4-1;j++){const n=u32(d,j*4);if(n!==FREE)difIds.push(n);}
+  next=u32(d,sectorSize-4);
+ }
+ if(difIds.length!==fatCount||new Set(difIds).size!==fatCount||(difCount&&next!==END))fail('DIFAT');
+ const fat=[];for(const id of difIds){const f=view(sector(id));for(let j=0;j<sectorSize;j+=4)fat.push(u32(f,j));}
+ function chain(start,table,get,unit,limit,exact){
+  if(exact===0)return new Uint8Array(0);
+  const pieces=[],seen=new Set();let n=start;
+  while(n!==END){
+   if(n>=table.length||seen.has(n)||pieces.length>=limit)fail('CHAIN');
+   seen.add(n);pieces.push(get(n));n=table[n];
+  }
+  const length=pieces.length*unit;
+  if(exact!=null&&(length<exact||length-exact>=unit))fail('STREAM_LENGTH');
+  const out=new Uint8Array(length);pieces.forEach((p,i)=>out.set(p,i*unit));return exact==null?out:out.subarray(0,exact);
+ }
+ const dir=chain(u32(v,48),fat,sector,sectorSize,count,null),dv=view(dir);
+ function utf(a,off,n,wide){
+  const width=wide?2:1,x=sub(a,off,n*width);let s='';
+  for(let i=0;i<x.length;i+=width)s+=String.fromCharCode(x[i]+(wide?256*x[i+1]:0));return s;
+ }
+ let root=null,book=null;
+ for(let off=0;off+128<=dir.length;off+=128){
+  const type=dir[off+66];if(!type)continue;
+  const len=u16(dv,off+64);if(len<2||len>64||len%2)fail('DIR_NAME');
+  const name=utf(dir,off,len/2-1,true),size=u32(dv,off+120);
+  if(u32(dv,off+124)!==0||size>2000000)fail('STREAM_SIZE');
+  const d={start:u32(dv,off+116),size};
+  if(type===5){if(root)fail('ROOT');root=d;}
+  if(type===2&&['Workbook','Book'].includes(name)){if(book)fail('WORKBOOK_AMBIGUOUS');book=d;}
+ }
+ if(!root||!book||!book.size||u32(v,56)!==4096)fail('WORKBOOK');
+ let wb;
+ if(book.size>=4096)wb=chain(book.start,fat,sector,sectorSize,count,book.size);
+ else {
+  const mc=u32(v,64);if(!mc||mc>count||!root.size)fail('MINIFAT');
+  const m=view(chain(u32(v,60),fat,sector,sectorSize,count,mc*sectorSize)),mf=[];
+  for(let j=0;j<m.byteLength;j+=4)mf.push(u32(m,j));
+  const mini=chain(root.start,fat,sector,sectorSize,count,root.size);
+  wb=chain(book.start,mf,id=>sub(mini,id*miniSize,miniSize),miniSize,Math.ceil(mini.length/miniSize),book.size);
+ }
+ const w=view(wb);
+ function rec(o){const id=u16(w,o),len=u16(w,o+2);return {id,data:sub(wb,o+4,len),next:o+4+len};}
+ function str(a,o,n,flag){
+  if(flag&~1)fail('STRING_FLAGS');return utf(a,o,n,!!(flag&1));
+ }
+ let pos=0,tab=null,sst=[],first=true,done=false;
+ while(pos<wb.length){
+  const r=rec(pos),d=view(r.data);pos=r.next;
+  if(first){if(r.id!==0x0809||u16(d,0)!==0x0600||u16(d,2)!==5)fail('BIFF_VERSION');first=false;}
+  if(r.id===0x002f)fail('ENCRYPTED');
+  if(r.id===0x0085){
+   const name=str(r.data,8,r.data[6],r.data[7]);
+   if(name==='외환환율 (일자별)'){if(tab!==null||r.data[5]!==0)fail('SHEET');tab=u32(d,0);}
+  }
+  if(r.id===0x00fc){
+   if(sst.length)fail('SST_DUPLICATE');
+   const unique=u32(d,4);if(unique>10000||unique>u32(d,0))fail('SST_COUNT');
+   let off=8;
+   for(let j=0;j<unique;j++){
+    const n=u16(d,off),flag=r.data[off+2];off+=3;
+    if(flag===undefined||(flag&~13))fail('SST_FLAGS');
+    const rich=flag&8?u16(d,off):0;if(flag&8)off+=2;
+    const ext=flag&4?u32(d,off):0;if(flag&4)off+=4;
+    sst.push(utf(r.data,off,n,!!(flag&1)));off+=n*((flag&1)?2:1)+rich*4+ext;
+    if(off>r.data.length)fail('SST_CONTINUATION_UNSUPPORTED');
+   }
+   if(pos+4<=wb.length&&rec(pos).id===0x003c)fail('SST_CONTINUATION_UNSUPPORTED');
+  }
+  if(r.id===0x000a){done=true;break;}
+ }
+ if(!done||tab===null||tab<pos||tab>=wb.length)fail('SHEET_MISSING');
+ const cells=new Map();let maxRow=0;
+ function put(row,col,value){
+  if(col>1)return;if(row>1000)fail('ROW_LIMIT');
+  const k=row+':'+col;if(cells.has(k))fail('CELL_DUPLICATE');
+  cells.set(k,value);maxRow=Math.max(maxRow,row);
+ }
+ function rk(n){let x;if(n&2)x=n>>2;else{const z=new DataView(new ArrayBuffer(8));z.setUint32(4,n&0xfffffffc,true);x=z.getFloat64(0,true);}return n&1?x/100:x;}
+ pos=tab;first=true;done=false;
+ while(pos<wb.length){
+  const r=rec(pos),d=view(r.data);pos=r.next;
+  if(first){if(r.id!==0x0809||u16(d,0)!==0x0600||u16(d,2)!==0x10)fail('SHEET_BOF');first=false;}
+  if(r.id===0x000a){done=true;break;}
+  if([0x00fd,0x0203,0x027e,0x0204,0x0006,0x0205].includes(r.id)){
+   const row=u16(d,0),col=u16(d,2);if(col>1)continue;
+   if(r.id===0x00fd){const i=u32(d,6);if(i>=sst.length)fail('SST_INDEX');put(row,col,sst[i]);}
+   else if(r.id===0x0203){if(d.byteLength<14)fail('NUMBER');put(row,col,d.getFloat64(6,true));}
+   else if(r.id===0x027e)put(row,col,rk(u32(d,6)));
+   else if(r.id===0x0204)put(row,col,str(r.data,9,u16(d,6),r.data[8]));
+   else fail('UNSUPPORTED_VALUE');
+  }
+  if(r.id===0x00bd){
+   const row=u16(d,0),from=u16(d,2),to=u16(d,d.byteLength-2);
+   if(to<from||d.byteLength!==6+6*(to-from+1))fail('MULRK');
+   for(let col=from;col<=to;col++)put(row,col,rk(u32(d,6+6*(col-from))));
+  }
+ }
+ if(!done||cells.get('0:0')!=='일자'||cells.get('0:1')!=='매매기준율')fail('HEADER');
+ const out=[['일자','매매기준율']];
+ for(let i=1;i<=maxRow;i++){if(!cells.has(i+':0')||!cells.has(i+':1'))fail('MISSING_CELL');out.push([cells.get(i+':0'),cells.get(i+':1')]);}
+ return out;
+}
+
+function _planKmbMar734_(target,existing,sourceRows,first,closed,today){
+ const fail=c=>{throw Error('KMB_MAR_'+c);},day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+ const rate=n=>{if(!/^\d{1,5}(\.\d{1,2})?$/.test(String(n))||Number(n)<600||Number(n)>2500)fail('RATE');return Number(n);};
+ if(!day(target)||!day(first)||!day(today)||target<'2026-01-01'||target>'2026-12-31'||target>today||first>target||first<'2025-12-30'||!Array.isArray(closed)||closed.some(d=>!day(d))||!Array.isArray(existing))fail('DATE_OR_INPUT');
+ const isClosed=d=>[0,6].includes(new Date(d+'T00:00:00Z').getUTCDay())||['2025-12-31','2026-01-01'].includes(d)||closed.includes(d);
+ const result=(status,extra={})=>({status,target,write:false,...extra});
+ const known=new Map(),keys=new Set(),source=new Map();
+ for(const r of existing){
+  if(!Array.isArray(r)||r.length!==5||!day(r[0])||!/^[A-Z]{3}$/.test(r[1]))fail('EXISTING_ROW');
+  const key=r[0]+'|'+r[1];if(keys.has(key))fail('EXISTING_DUPLICATE');keys.add(key);
+  if(r[1]==='USD'){if(r[0]<'2025-12-30'||r[0]>target)fail('EXISTING_DATE');const n=rate(r[2]);if(r[0]==='2025-12-30'&&n!==1433.9)fail('BOUNDARY');known.set(r[0],n);}
+ }
+ if(!Array.isArray(sourceRows)||JSON.stringify(sourceRows[0])!==JSON.stringify(['일자','매매기준율']))fail('HEADER');
+ for(const r of sourceRows.slice(1)){
+  if(!Array.isArray(r)||r.length!==2||typeof r[0]!=='string'||!/^\d{4}\/\d{2}\/\d{2}$/.test(r[0]))fail('SOURCE_DATE');
+  const d=r[0].replace(/\//g,'-');if(!day(d)||d<first||d>target||[0,6].includes(new Date(d+'T00:00:00Z').getUTCDay())||source.has(d))fail('SOURCE_DATE');
+  source.set(d,rate(r[1]));
+ }
+ if([...known.keys(),...source.keys()].some(isClosed))return result('CALENDAR_CONFLICT');
+ for(const [d,n] of known)if(source.has(d)&&source.get(d)!==n)return result('EXISTING_RATE_CONFLICT');
+ if(isClosed(target))return result('FX_CLOSED_NO_ROW');
+ if(!source.has(target))return result('FX_SOURCE_ROW_UNVERIFIED');
+ if(known.has(target))return result('UNCHANGED_EXACT_MATCH');
+ if(!known.size)return result('SEED_NOT_VERIFIED');
+ const last=[...known.keys()].sort().pop();if(!source.has(last))return result('EXISTING_OVERLAP_UNVERIFIED');
+ let ms=Date.parse(last+'T00:00:00Z')+86400000;
+ for(;ms<Date.parse(target+'T00:00:00Z');ms+=86400000){const d=new Date(ms).toISOString().slice(0,10);if(!isClosed(d))return result('REVIEW_PREVIOUS_GAP',{firstUnverified:d});}
+ return result('APPEND_CANDIDATE_ONLY',{candidate:[target,'USD',source.get(target),'KMB','MAR_2026']});
+}
+
+function _ownerCollectKmbMar734_(target,existing,closed){
+ const today=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd');
+ const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+ if(!day(target)||target>today||target<'2026-01-01'||target>'2026-12-31'||!Array.isArray(existing)||!Array.isArray(closed)||closed.some(d=>!day(d)))throw Error('KMB_MAR_DATE_OR_INPUT');
+ const last=existing.filter(r=>Array.isArray(r)&&r[1]==='USD'&&day(r[0])).map(r=>r[0]).sort().pop()||target;
+ const first=[new Date(Date.parse(last+'T00:00:00Z')-7*86400000).toISOString().slice(0,10),'2025-12-30'].sort().pop();
+ // Closed day never opens a source request or publishes a row.
+ if([0,6].includes(new Date(target+'T00:00:00Z').getUTCDay())||target==='2026-01-01'||closed.includes(target))
+  return _planKmbMar734_(target,existing,[['일자','매매기준율']],first,closed,today);
+ const url='https://www.kmbco.com/kor/rate/exchange_rate_excel.do?dType=USD&sDate='+encodeURIComponent(first)+'&eDate='+encodeURIComponent(target);
+ const resp=UrlFetchApp.fetch(url,{followRedirects:false,muteHttpExceptions:true,headers:{Accept:'application/vnd.ms-excel','User-Agent':'Mozilla/5.0'}});
+ if(resp.getResponseCode()!==200)throw Error('KMB_MAR_TRANSPORT');
+ const raw=resp.getContent(),rows=_decodeKmbXls734_(raw);
+ const rawSha=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,raw).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ return {..._planKmbMar734_(target,existing,rows,first,closed,today),rawSha,responseBytes:raw.length,first,rows,observedAt:new Date().toISOString()};
+}
