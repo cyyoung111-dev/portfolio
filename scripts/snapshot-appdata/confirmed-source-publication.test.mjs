@@ -259,3 +259,23 @@ test('actual NH YY/MM/DD date representation matches only exact Gregorian year-f
  for(const d of ['26/02/30','26/13/11','26/12/1','2026/12/11','2026--12-11','26-12-11','',null,20261211])
   assert.throws(()=>run([d]),/DATE_FORMAT/);
 });
+
+test('existing source schedule collects reviewed jobs, skips repeat and never confirms publication',()=>{
+ const f=fixture(),prior=f.initial,date='2026-12-11',now=Date.parse('2026-12-14T10:00:00Z'),handler='runDailyPortfolioClose1900';
+ const job={runDate:'2026-12-14',handler,kind:'CLOSE',targetDate:date,runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),nhContractSha:hash('NH contract'),nhUnadjustedReviewed:true,session:{date,market:'KRX',status:'OPEN',verified:true,evidenceSha:hash('session')}};
+ const nav={runDate:job.runDate,handler,kind:'NAV',code:'F00001',from:'2026-12-04',to:date,closed:[],calendarEvidenceSha:job.calendarEvidenceSha,runDayStatus:'OPEN'};
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',expiresAt:now+3600000,receiptSha:hash('plan'),jobs:[job,nav]};
+ const receipts=new Map();let calls=0;
+ const io={hash,now:()=>now,readPlan:()=>plan,readPrior:()=>prior,readReceipt:k=>receipts.get(k)||null,
+  collectClose(req){calls++;assert.equal(req.date,date);assert.equal(req.codes[0],'005930');return {outcome:'SOURCE_ONLY',rows:[],confirmed:false};},
+  collectNav(req){calls++;assert.equal(req.code,'F00001');return {outcome:'SOURCE_ONLY',rows:[],confirmed:false};},
+  saveReceipt(k,v){const receiptSha=hash(canonical(v));receipts.set(k,{...v,receiptSha});return receiptSha;}};
+ const req={handler,today:'2026-12-14'};
+ const result=ctx._runIndependentScheduledSource734_(req,io);
+ assert.equal(result.outcome,'SOURCE_COLLECTION_CHECKED');assert.equal(result.confirmed,false);assert.equal(calls,2);
+ assert.equal(ctx._runIndependentScheduledSource734_(req,io).jobs[0].outcome,'SOURCE_ALREADY_COLLECTED');assert.equal(calls,2);
+ assert.equal(ctx._runIndependentScheduledSource734_(req,{...io,readPlan:()=>null}).outcome,'SOURCE_PLAN_NOT_CONFIGURED');
+ assert.equal(ctx._runIndependentScheduledSource734_({...req,today:'2026-12-12'},{...io,now:()=>Date.parse('2026-12-12T10:00:00Z')}).outcome,'NON_COLLECTION_DAY');
+ assert.throws(()=>ctx._runIndependentScheduledSource734_(req,{...io,readPlan:()=>({...plan,jobs:[job,job]})}),/AMBIGUOUS_JOB/);
+ assert.equal(f.writes(),0);
+});

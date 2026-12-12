@@ -74,7 +74,13 @@ function doPost(e){
 }
 function _confirmedInstalledTrigger_(name,e){
  // Fail closed; do not convert an uncertain write into a successful run.
- return _confirmedInstalledEntry_().handleTrigger(name,e);
+ const result=_confirmedInstalledEntry_().handleTrigger(name,e);
+ // Source collection cannot retry or negate a committed calculation.
+ if(typeof _ownerRunScheduledMarketSourceGas734_==='function'&&['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'].includes(name)){
+  try{return {...result,marketSource:_ownerRunScheduledMarketSourceGas734_(name,e)};}
+  catch(_){return {...result,marketSource:{outcome:'SOURCE_COLLECTION_UNVERIFIED'}};}
+ }
+ return result;
 }
 function runPendingTradeSnapshotRebuild(e){return _confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',e);}
 function runDailyPortfolioClose1900(e){return _confirmedInstalledTrigger_('runDailyPortfolioClose1900',e);}
