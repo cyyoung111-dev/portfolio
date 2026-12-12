@@ -1,0 +1,90 @@
+// Owner-side bridge for the already installed independent publication path.
+// A trusted collector/reviewer supplies an immutable publication-review record;
+// this module neither collects remote prices nor asserts provider verification.
+// No HTTP entry, no legacy sheet writes, no lease renewal, no new trigger.
+function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,calculate){
+ const fail=x=>{throw Error('OWNER_REVIEWED_PUBLICATION_'+x);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+  !isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const cfg=JSON.parse(env.get('confirmed_install_config_v1')),key='confirmed_install_'+cfg.epoch+'_control_ref';
+ const identity={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha};
+ function read(ref,kind){
+  if(!ref||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||!hex(ref.sha)||
+     ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')fail('REFERENCE');
+  const raw=env.readAppData(ref);
+  if(!raw||raw.name!==ref.name||env.hash(raw.text)!==ref.sha)fail('DIGEST');
+  const v=JSON.parse(raw.text);
+  if(v.kind!==kind||Object.keys(identity).some(k=>v[k]!==identity[k])||v.ownerReviewed!==true)fail('IDENTITY');
+  return v;
+ }
+ function issue(kind,fields){
+  const value={...fields,...identity,kind},body=JSON.stringify(value),sha=env.hash(body),
+    name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+  let hits=env.find(name);
+  if(!Array.isArray(hits)||hits.length>1)fail('LOOKUP');
+  if(!hits.length){const r=env.create(name,body);hits=env.find(name);if(hits.length!==1||hits[0].id!==r.id)fail('CREATE');}
+  const ref={id:hits[0].id,name,sha};
+  if(!same(read(ref,kind),value))fail('READBACK');
+  return ref;
+ }
+ // Build immutable references under the existing UserLock; the v5 link
+ // performs its own lock and CAS afterwards. A failed CAS leaves only
+ // inert immutable objects, not a changed source or an opened writer.
+ const refs=env.withUserLock(()=>{
+  const current=()=>JSON.parse(env.get(key)||'null');
+  if(!expected||!same(current(),expected))fail('STALE_POINTER');
+  const control=read(expected,'control');
+  const ports=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn()});
+  const c=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.readOwnerControl());
+  if(control.mode!=='CONFIRMED'||!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)fail('PAUSED');
+  const review=read(reviewRef,'publication-review');
+  if(review.sourceEvidenceVerified!==true||review.fenceReceiptSha!==control.fenceReceiptSha||
+     !Number.isSafeInteger(review.expiresAt)||review.expiresAt<=env.now()||
+     review.expiresAt>control.expiresAt||!Array.isArray(review.targets)||!review.targets.length)fail('REVIEW');
+  const before=authority.inspect();
+  if(!before||before.pending!==false)fail('PENDING');
+  const prior=authority.io.lock(()=>authority.io.readCommittedInputs());
+  const next=_prepareConfirmedSourcePublication_(review.data,review.evidence,prior,env.hash);
+  if(!same(next.expected,before.source)||!same(review.expectedSource,before.source))fail('STALE_SOURCE');
+  if(same(next.source,next.expected))return null;
+  // Preserve only still-valid current-generation targets; never extend
+  // their approval lifetime when attaching a new generation.
+  const old=read(control.readinessRef,'readiness');
+  const expiry=Math.min(review.expiresAt,old.expiresAt,control.expiresAt);
+  if(!Number.isSafeInteger(expiry)||expiry<=env.now()||!Array.isArray(old.entries))fail('READINESS');
+  const entries=old.entries.filter(e=>same(e.source,next.expected));
+  const manifest=_confirmedInputManifest_(next.bundle,env.hash).manifest,seen=new Set(),checks=new Map();
+  for(const t of review.targets){
+   if(!t||!day(t.date)||t.confirmed!==true||!hex(t.reviewSha)||
+      !same(t.source,next.source)||(t.route!=='DEVICE'&&
+       (!Object.prototype.hasOwnProperty.call(cfg.triggers,t.route)||['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(t.route))))fail('TARGET');
+   const k=_confirmedInputCanonical_([t.route,t.route==='DEVICE'?t.date:null]);
+   if(seen.has(k))fail('AMBIGUOUS_TARGET');seen.add(k);
+   if(!checks.has(t.date)){
+    const result=calculate({kind:'DAILY_CLOSE',date:t.date,calculationVersion:next.bundle.calculationVersion,
+       manifest,inputs:review.data});
+    if(!result||result.confirmed!==true||!Array.isArray(result.rows)||!result.rows.length)fail('CALCULATION');
+    checks.set(t.date,env.hash(_confirmedInputCanonical_(result.rows)));
+   }
+   const proof={reviewReceiptSha:reviewRef.sha,reviewSha:t.reviewSha,route:t.route,date:t.date,
+      source:next.source,rowsSha:checks.get(t.date)};
+   entries.push({route:t.route,date:t.date,source:next.source,confirmed:true,
+      readinessSha:env.hash(_confirmedInputCanonical_(proof)),reviewSha:t.reviewSha});
+  }
+  const publicationRef=issue('publication',{ownerReviewed:true,sourceEvidenceVerified:true,
+   fenceReceiptSha:control.fenceReceiptSha,expiresAt:expiry,expectedSource:next.expected,
+   data:review.data,evidence:review.evidence,targetDates:[...checks.keys()].sort(),sourceReviewRef:reviewRef});
+  const readinessRef=issue('readiness',{ownerReviewed:true,expiresAt:expiry,entries,sourceReviewRef:reviewRef});
+  if(env.now()>=expiry||!same(current(),expected)||!same(authority.inspect(),before))fail('DRIFT');
+  return {publicationRef,readinessRef};
+ });
+ if(refs===null)return {outcome:'UNCHANGED',linked:false};
+ return {outcome:'LINKED',..._ownerAttachPublication1680_(env,authority,expected,refs),...refs};
+}
+function _ownerIssueReviewedPublicationGas1680_(expected,reviewRef){
+ const env=_ownerControlRecordGasEnv1680_(),p=_confirmedInstalledPorts_();
+ return _ownerIssueReviewedPublication1680_(env,_makeConfirmedInputAuthority_(_confirmedInputGasPort_(p.cfg),p.cfg),
+   expected,reviewRef,_makeConfirmedFinancialCalculator_());
+}
