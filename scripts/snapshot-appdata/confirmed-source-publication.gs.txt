@@ -236,3 +236,103 @@ function _prepareConfirmedMarketDelta734_(prior,request,io){
   data,evidence:reviewed.evidence,extracts:proofs,coverageSha:reviewed.coverageSha,impacts,
   reviewSha:io.hash(_confirmedInputCanonical_({expectedSource:before,nextSource:next.source,extracts:proofs,coverageSha:reviewed.coverageSha,impacts}))};
 }
+
+// Primary read-only NAV adapters. Same provider/class endpoints as the
+// existing public-source-only collectors; no legacy GAS endpoint or writer.
+function _collectIndependentNavPrimary734_(request,io){
+ const fail=x=>{throw Error('INDEPENDENT_NAV_'+x);};
+ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
+  Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ if(!io||typeof io.get!=='function'||typeof io.hashBytes!=='function'||typeof io.hash!=='function'||
+    !request||!day(request.today)||!day(request.from)||!day(request.to)||request.from>request.to||
+    request.to>=request.today||Date.parse(request.to)-Date.parse(request.from)>31*86400000||
+    !Array.isArray(request.closed)||!request.closed.every(day))fail('REQUEST');
+ const weekday=new Date(request.today+'T00:00:00Z').getUTCDay();
+ if(weekday===0||weekday===6||request.closed.includes(request.today))
+  return {outcome:'NON_COLLECTION_DAY',sourceRequests:0};
+ const configs={
+  F00001:{provider:'HANWHA_2045_CRPE',classId:'008942',source:'HANWHA_PRIMARY',
+   url:'https://www.hanwhafund.co.kr/api/fund/dailyPrice?fundCd=008942&period=&startDate='+request.from+'&endDate='+request.to,
+   referer:'https://www.hanwhafund.co.kr/ko/fund/search/008942'},
+  F00002:{provider:'KB_VALUE_ST',classId:'KR5223AQ0185',source:'FUNETF',
+   url:'https://www.funetf.co.kr/api/public/product/view/fundnav?fundCd=KR5223AQ0185&gijunYmd='+request.to.replace(/-/g,'')+
+    '&schNavMode=&schNavStDt='+request.from.replace(/-/g,'')+'&schNavEdDt='+request.to.replace(/-/g,''),
+   referer:'https://www.funetf.co.kr/product/fund/view/KR5223AQ0185'}
+ };
+ const cfg=configs[request.code];if(!cfg)fail('CODE');
+ let response;try{response=io.get(cfg.url,cfg.referer);}catch(_){return {outcome:'PROVIDER_UNAVAILABLE',sourceRequests:1,code:request.code};}
+ if(!response||response.status!==200)return {outcome:'PROVIDER_UNAVAILABLE',sourceRequests:1,code:request.code,httpStatus:response?.status||null};
+ if(!response.bytes||!response.bytes.length||response.bytes.length>2000000||typeof response.text!=='string')fail('BYTES');
+ const rawSha=io.hashBytes(response.bytes);
+ let payload;try{payload=JSON.parse(response.text);}catch(_){fail('JSON');}
+ const items=request.code==='F00001'?payload?.list:payload;
+ if(!Array.isArray(items)||!items.length)fail('EMPTY');
+ const map=new Map();
+ for(const row of items){
+  if(!row||typeof row!=='object')fail('SCHEMA');
+  let d=String(request.code==='F00001'?row.wkdate:row.gijunYmd).trim(),v;
+  if(/^\d{8}$/.test(d))d=d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6);
+  else if(request.code==='F00001')d=d.replace(/[./]/g,'-');
+  else fail('DATE');
+  if(request.code==='F00001'){
+   const raw=String(row.price??'').replace(/,/g,'').trim();if(!/^\d+(?:\.\d+)?$/.test(raw))fail('SCHEMA');v=Number(raw);
+  }else v=row.gijunGa;
+  if(!day(d)||typeof v!=='number'||!Number.isFinite(v)||v<=0)fail('SCHEMA');
+  if(d<request.from||d>request.to)continue;
+  if(map.has(d)&&map.get(d)!==v)fail('CONFLICT');map.set(d,v);
+ }
+ const rows=[...map].sort((a,b)=>a[0].localeCompare(b[0])).map(([date,nav])=>({date,nav}));
+ if(!rows.length)return {outcome:'NO_PUBLISHED_ROWS',code:request.code,sourceRequests:1,rawSha};
+ return {outcome:'SOURCE_ONLY',sourceRequests:1,code:request.code,provider:cfg.provider,classId:cfg.classId,
+  source:cfg.source,sourceUrl:cfg.url,rawSha,rawText:response.text,rows,rowsSha:io.hash(_confirmedInputCanonical_(rows))};
+}
+function _collectIndependentNavPrimaryGas734_(request){
+ const hashBytes=bytes=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,bytes)
+  .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+ const hash=text=>hashBytes(Utilities.newBlob(text).getBytes());
+ // Today is checked independently, not taken from a queued historical request.
+ if(request?.today!==Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd'))throw Error('INDEPENDENT_NAV_TODAY');
+ return _collectIndependentNavPrimary734_(request,{hash,hashBytes,get(url,referer){
+  const r=UrlFetchApp.fetch(url,{method:'get',headers:{'User-Agent':'Mozilla/5.0','Accept':'application/json','Referer':referer},
+   followRedirects:false,muteHttpExceptions:true});
+  return {status:r.getResponseCode(),bytes:r.getContent(),text:r.getContentText('UTF-8')};
+ }});
+}
+// Convert an independently verified exact-class/date extract into canonical
+// nine-column rows using ONLY the currently committed independent fund units.
+// The adapter supplies the verified source receipt and approved effective date;
+// this helper does not grant approval or extend the source's date scope.
+function _normalizeIndependentNavExtract734_(prior,extract,hash){
+ const fail=x=>{throw Error('INDEPENDENT_NAV_NORMALIZE_'+x);};
+ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
+  Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ _confirmedInputManifest_(prior,hash);
+ const config={F00001:['HANWHA_2045_CRPE','008942'],F00002:['KB_VALUE_ST','KR5223AQ0185']}[extract?.code];
+ if(!config||extract.provider!==config[0]||extract.classId!==config[1]||
+    extract.confirmed!==true||extract.sourceEvidenceVerified!==true||!hex(extract.rawSha)||!hex(extract.receiptSha)||
+    !Array.isArray(extract.rows)||!extract.rows.length||extract.rows.length>31||
+    hash(_confirmedInputCanonical_(extract.rows))!==extract.rowsSha)fail('EVIDENCE');
+ const code=extract.code,provider=extract.provider;
+ const codes=prior.inputs.referenceData.data.codeRows.filter(r=>r[0]===code);
+ if(codes.length!==1)fail('REFERENCE');
+ const fund=prior.inputs.fundUnits.data.filter(r=>r[0]===code);
+ const seen=new Set(),rows=[],identical=[];
+ for(const p of extract.rows){
+  // Public-date and valuation-date equality is an explicitly reviewed
+  // historical import convention, not a claim about intraday availability.
+  if(!p||!day(p.date)||p.effectiveDate!==p.date||seen.has(p.date)||
+     typeof p.nav!=='number'||!Number.isFinite(p.nav)||p.nav<=0)fail('ROW');
+  seen.add(p.date);
+  const old=prior.inputs.nav.data.filter(r=>r[1]===code&&r[4]===p.date&&(!r[8]||r[8]===provider));
+  if(old.some(r=>r[3]!==p.nav))fail('SOURCE_CONFLICT');
+  if(old.some(r=>r[0]<=p.effectiveDate)){identical.push(p.date);continue;}
+  const eligible=fund.filter(r=>r[3]<=p.effectiveDate).sort((a,b)=>b[3].localeCompare(a[3]));
+  if(!eligible.length||eligible.filter(r=>r[3]===eligible[0][3]).length!==1||
+     eligible[0][2]!==provider||typeof eligible[0][4]!=='number'||!Number.isFinite(eligible[0][4])||eligible[0][4]<=0)fail('UNITS');
+  const units=eligible[0][4],value=Math.round(p.nav*units/1000);
+  if(!Number.isSafeInteger(value)||value<0)fail('VALUE');
+  rows.push([p.effectiveDate,code,codes[0][1],p.nav,p.date,units,value,'',provider]);
+ }
+ return {code,provider,rows,identical,rowsSha:hash(_confirmedInputCanonical_(rows)),receiptSha:extract.receiptSha,rawSha:extract.rawSha};
+}

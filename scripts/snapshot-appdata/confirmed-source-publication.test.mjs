@@ -114,3 +114,34 @@ test('market delta prepares verified append-only candidate without publishing or
  p.rows=[[date,'005930','Domestic',999,'','KRX']];p.rowsSha=hash(canonical(p.rows));
  assert.throws(()=>ctx._prepareConfirmedMarketDelta734_(prior,req,io),/CONFLICT/);assert.equal(f.count(),2);
 });
+
+test('independent NAV primary uses exact class endpoints, excludes same day and skips weekend without fetching',()=>{
+ const req={today:'2026-12-14',from:'2026-12-04',to:'2026-12-11',closed:[],code:'F00001'};
+ let calls=0,body=JSON.stringify({list:[{wkdate:'20261210',price:'1,234.56'},{wkdate:'20261214',price:'9999'}]});
+ const io={hash,hashBytes:hash,get(url,referer){calls++;assert.match(url,/fundCd=008942/);assert.match(referer,/hanwhafund/);return {status:200,bytes:body,text:body};}};
+ assert.equal(ctx._collectIndependentNavPrimary734_({...req,today:'2026-12-12'},io).outcome,'NON_COLLECTION_DAY');
+ assert.equal(calls,0);
+ const r=clone(ctx._collectIndependentNavPrimary734_(req,io));assert.deepEqual(r.rows,[{date:'2026-12-10',nav:1234.56}]);
+ assert.equal(r.rawSha,hash(body));assert.equal(calls,1);
+ body=JSON.stringify([{gijunYmd:'20261210',gijunGa:2020.81}]);
+ const kb=clone(ctx._collectIndependentNavPrimary734_({...req,code:'F00002'},{...io,get(url){assert.match(url,/fundCd=KR5223AQ0185/);return {status:200,bytes:body,text:body};}}));
+ assert.equal(kb.rows[0].nav,2020.81);
+ assert.equal(ctx._collectIndependentNavPrimary734_(req,{...io,get:()=>({status:403})}).outcome,'PROVIDER_UNAVAILABLE');
+ assert.throws(()=>ctx._collectIndependentNavPrimary734_({...req,to:req.today},io),/REQUEST/);
+});
+test('approved NAV normalization uses committed active fund units and checks actual public-date conflicts',()=>{
+ const f=fixture(),b=clone(f.initial);
+ b.inputs.referenceData.data.codeRows.push(['F00001','Fund','펀드','','KRW','KR']);
+ b.inputs.fundUnits.data.push(['F00001','Fund','HANWHA_2045_CRPE',prev,2000,'']);
+ for(const n of ['referenceData','fundUnits'])b.inputs[n].contentSha=hash(canonical(b.inputs[n].data));
+ const rows=[{date,effectiveDate:date,nav:1200}];
+ const proof={code:'F00001',provider:'HANWHA_2045_CRPE',classId:'008942',confirmed:true,sourceEvidenceVerified:true,
+  receiptSha:hash('fixture receipt'),rawSha:hash('fixture raw'),rows,rowsSha:hash(canonical(rows))};
+ const r=clone(ctx._normalizeIndependentNavExtract734_(b,proof,hash));
+ assert.deepEqual(r.rows,[[date,'F00001','Fund',1200,date,2000,2400,'','HANWHA_2045_CRPE']]);
+ b.inputs.nav.data.push([date,'F00001','Fund',1199,date,2000,2398,'','HANWHA_2045_CRPE']);
+ b.inputs.nav.contentSha=hash(canonical(b.inputs.nav.data));
+ assert.throws(()=>ctx._normalizeIndependentNavExtract734_(b,proof,hash),/SOURCE_CONFLICT/);
+ b.inputs.nav.data[0][3]=1200;b.inputs.nav.contentSha=hash(canonical(b.inputs.nav.data));
+ assert.equal(ctx._normalizeIndependentNavExtract734_(b,proof,hash).rows.length,0);
+});
