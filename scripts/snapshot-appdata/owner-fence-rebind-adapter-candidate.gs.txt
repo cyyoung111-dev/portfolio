@@ -1,0 +1,88 @@
+// Uninstalled owner-only candidate. No web command, automatic registration, or live provider bindings.
+// Ports must be trusted owner-side implementations operating inside the held UserLock.
+// Candidate records alone do not grant authority. No live approval is issued here.
+function _ownerFenceObservationMatches734_(initial,final,at){
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(!initial?.prior||!initial.live||!final?.live||!final.lockObservation||!same(initial.prior,final.prior)||!same(initial.expected,final.expected))return false;
+ const {observedAt:t,...state}=final.live,{observedAt:first,...oldState}=initial.live;
+ if(!Number.isSafeInteger(t)||t<first||t>at||at-t>300000||!same(state,oldState))return false;
+ const raw=final.lockObservation, m=raw.metadata;
+ const locks=m?.contentRestrictions;
+ return raw.observedAt===t&&String(m?.version)===final.live.version&&m?.ownedByMe===true&&m?.trashed===false&&
+  Array.isArray(locks)&&locks.filter(r=>r?.readOnly===true).length===1&&
+  Date.parse(locks.find(r=>r?.readOnly===true).restrictionTime)===final.live.lockSince;
+}
+
+function _ownerRunFenceRebindCandidate734_(env,ports){
+ const stop=reason=>({outcome:'BLOCKED',reason});
+ const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(!env||typeof env.withUserLock!=='function'||!ports||['readSnapshot','readAuthorizationRefs','verifyOwnerAuthorization','buildExistingRefreshInput','inspectCommit'].some(k=>typeof ports[k]!=='function'))return stop('OWNER_PORT_MISSING');
+ // Owner-only ports MUST use the existing lock context, not acquire it again.
+ return env.withUserLock(()=>{
+  const initial=ports.readSnapshot(),at=env.now();
+  if(!initial?.prior||!initial?.live||!initial?.expected||initial.expected.sha!==initial.prior.controlSha)return stop('SNAPSHOT_UNVERIFIED');
+  if(initial.prior.version===initial.live.version)return {outcome:'USE_EXISTING_NORMAL_CLOCK'};
+  const cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
+  if(!cfg||cfg.projectId!==env.projectId()||cfg.packageSha!==initial.prior.packageSha)return stop('OWNER_PROJECT_MISMATCH');
+  const prefix='confirmed_install_'+cfg.epoch+'_',key=prefix+'control_ref';
+  const refs=ports.readAuthorizationRefs(initial);
+  if(!refs?.proof||!refs?.policy)return stop('OWNER_REVIEW_REQUIRED');
+  const currentRefs=()=>same(JSON.parse(env.get(prefix+'recovery_approval')||'null'),refs.policy)&&same(JSON.parse(env.get(prefix+'recovery_evidence')||'null'),refs.proof);
+  function read(ref,kind){
+   if(!ref?.id||!sha(ref.sha)||ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')throw Error('OWNER_REBIND_RECORD_REF');
+   const f=env.readAppData(ref);
+   if(!f||f.name!==ref.name||env.hash(f.text)!==ref.sha)throw Error('OWNER_REBIND_RECORD_DIGEST');
+   const q=JSON.parse(f.text);
+   if(q.kind!==kind||q.epoch!==cfg.epoch||q.projectId!==cfg.projectId||q.cloudAppId!==cfg.cloudAppId||q.packageSha!==cfg.packageSha||q.ownerReviewed!==true||!currentRefs())throw Error('OWNER_REBIND_RECORD_NOT_CURRENT');
+   return {...q,sha:ref.sha,verified:true};
+  }
+  const proof=read(refs.proof,'fence-rebind-evidence'),policy=read(refs.policy,'fence-rebind-policy');
+  if(policy.approved!==true||!sha(policy.ownerPrincipalSha)||policy.ownerPrincipalSha!==proof.ownerPrincipalSha||
+     ports.verifyOwnerAuthorization({refs,proof,policy,initial})!==true)return stop('OWNER_AUTHORITY_UNVERIFIED');
+  const candidate=_ownerClassifyFenceRecovery734_(initial.prior,initial.live,proof,policy,at);
+  if(candidate.action!=='REBIND_CANDIDATE')return stop(candidate.reason);
+  // Final timestamps are genuine; never replace a newer observation timestamp
+  // with the initial one to satisfy the earlier proof's timing predicate.
+  const final=ports.readSnapshot(),acceptedAt=env.now();
+  function fresh(s,now){
+   if(!currentRefs()||!same(JSON.parse(env.get(key)||'null'),initial.expected)||
+      now>=candidate.notAfter||!_ownerFenceObservationMatches734_(initial,s,now)||
+      s.live.observedAt<proof.observedAt||
+      !_ownerFenceCandidateStillCurrent734_(candidate,initial.prior,initial.live,proof,policy,now))return false;
+   const bound=_ownerBindLockObservation1680_(env,s.lockObservation,now+300000);
+   return bound.sourceFileIdSha===s.prior.fileSha&&bound.sourceVersion===s.live.version&&bound.observedAt===s.live.observedAt;
+  }
+  if(!fresh(final,acceptedAt))return stop('FINAL_DRIFT');
+  const next=ports.buildExistingRefreshInput(final);
+  if(!next||!Number.isSafeInteger(next.expiresAt)||next.expiresAt<=final.prior.expiresAt||next.expiresAt>policy.expiresAt||next.expiresAt>acceptedAt+45*60000)return stop('LEASE_AUTHORIZATION_BOUND');
+  // Preserve original CAS validation; use the already-held real UserLock.
+  // Check again at its exact pointer write, after immutable candidate issuance.
+  let pointerWrites=0;
+  const guarded={...env,withUserLock:fn=>fn(),set(k,v){
+   if(k!==key||pointerWrites!==0)throw Error('OWNER_REBIND_UNEXPECTED_WRITE');
+   const last=ports.readSnapshot(),now=env.now();
+   if(!fresh(last,now)||last.live.observedAt<final.live.observedAt||
+      ports.verifyOwnerAuthorization({refs,proof,policy,initial})!==true||
+      !currentRefs()||!same(JSON.parse(env.get(key)||'null'),initial.expected))throw Error('OWNER_REBIND_PRE_CAS_DRIFT');
+   pointerWrites++;
+   return env.set(k,v);
+  }};
+  const result=_ownerRefreshFromManagement1680_(guarded,final.expected,{...next,lockObservation:final.lockObservation,reviewedSourceDeltaSha:proof.sha});
+  const observed=ports.inspectCommit();
+  if(pointerWrites!==1||result?.verified!==true||result.mode!=='CONFIRMED'||result.writesOpen!==true||result.routeActive!==true||
+    !sha(result.controlSha)||result.controlSha===final.expected.sha||result.expiresAt!==observed?.expiresAt||
+    result.expiresAt>next.expiresAt||result.expiresAt<=final.prior.expiresAt||result.controlSha!==observed?.controlSha||
+    observed.sourceSha!==final.live.sourceSha||observed.headSha!==final.live.headSha||
+    observed.scheduleSha!==final.live.scheduleSha||observed.generation!==final.live.generation)throw Error('OWNER_REBIND_POSTCHECK');
+  return {outcome:'RENEWED',controlSha:result.controlSha,expiresAt:result.expiresAt};
+ });
+}
+
+function _legacyRebuildRegistry734_(manifest,liveClockCount,safety){
+ const handler='runPendingTradeSnapshotRebuild';
+ const retired=manifest?.verified===true&&manifest.scope==='LEGACY_WRITER_ONLY'&&manifest.handler===handler&&_classifyLegacyRebuildRetirement734_(safety).action==='RETIRE_CANDIDATE';
+ if(!Number.isSafeInteger(liveClockCount)||liveClockCount<0)return {handler,expected:true,mayInstall:false,status:'UNVERIFIED'};
+ if(retired)return {handler,expected:false,mayInstall:false,status:liveClockCount===0?'RETIRED_EXPECTED':'RETIREMENT_STILL_REGISTERED'};
+ return {handler,expected:true,mayInstall:liveClockCount===0,status:liveClockCount===1?'ACTIVE':'REQUIRED_MISSING_OR_DUPLICATE'};
+}
