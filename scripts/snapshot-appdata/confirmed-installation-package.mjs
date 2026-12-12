@@ -11,7 +11,7 @@ export const confirmedModules=Object.freeze([
  'confirmed-owner-bootstrap','confirmed-device-mutation','confirmed-portable-backup','confirmed-regular-operations','confirmed-installation-entry'
 ]);
 const load=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
-export function buildConfirmedInstallation({ownerAdapterSource,approvedPrivateDriveFileBackup=false}={}){
+export function buildConfirmedInstallation({ownerAdapterSource,approvedPrivateDriveFileBackup=false,approvedOwnerSessionHealth=false}={}){
  if(typeof ownerAdapterSource!=='string'||!ownerAdapterSource.trim())throw Error('CONFIRMED_INSTALLATION_OWNER_ADAPTER_REQUIRED');
  // An explicit private owner factory is mandatory; no synthetic defaults.
  // Parsing and checking declarations is not an independent security review.
@@ -32,6 +32,7 @@ export function buildConfirmedInstallation({ownerAdapterSource,approvedPrivateDr
     'https://www.googleapis.com/auth/script.scriptapp'],
   webapp:{executeAs:'USER_DEPLOYING',access:'MYSELF'}};
  if(approvedPrivateDriveFileBackup===true)manifest.oauthScopes.push('https://www.googleapis.com/auth/drive.file');
+ if(approvedOwnerSessionHealth===true)manifest.oauthScopes.push('https://www.googleapis.com/auth/userinfo.email');
  const manifestText=JSON.stringify(manifest);
  const inventory=modules.map(([name,s])=>[name,hash(s)]).concat([['owner-adapter',hash(ownerAdapterSource)]]);
  const packageSha=hash(JSON.stringify([hash(source),hash(manifestText)]));
