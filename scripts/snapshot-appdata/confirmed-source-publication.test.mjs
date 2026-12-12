@@ -531,3 +531,41 @@ test('domestic batch cannot advance the approved foreign close or FX dates on it
   assert.throws(()=>ctx._prepareConfirmedMarketDelta734_(prior,{expectedSource:manifest(prior).source,extractRefs:[ref],targetDates:[target]},io),/FOREIGN_COVERAGE_REQUIRES_SEPARATE_SOURCE/);
  }
 });
+
+
+function scheduledOwnerWeekendFixture({today='2026-12-13',now=Date.parse(today+'T03:00:00Z'),paused=false,badTrigger=false}={}){
+ const calls=[];
+ const c=vm.createContext({
+  Utilities:{formatDate:()=>today},
+  _confirmedInstalledPorts_:()=>({cfg:{epoch:'fixture-epoch'},ownerIo:{
+   withVerifiedReadFence(fn){calls.push('fence');return fn();},
+   readOwnerControl(){calls.push('control');return {routeActive:true,newWritersOpen:!paused,legacyExcluded:true};}},
+   operatingIo:{}}),
+  _ownerControlRecordGasEnv1680_:()=>({now:()=>now,get(){calls.push('plan');return null;},hash}),
+  _confirmExistingSnapshotTrigger_(){calls.push('trigger');if(badTrigger)throw Error('FIXTURE_TRIGGER');},
+  _confirmedInputGasPort_(){calls.push('input-port');return {};},
+  _makeConfirmedInputAuthority_(){calls.push('authority');return {io:{lock(){throw Error('UNEXPECTED_INPUT_READ');}}};}
+ });
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),c);
+ return {calls,run:(handler='runPortfolioMorningKrxBackfill0845')=>clone(c._ownerRunScheduledMarketSourceGas734_(handler,{}))};
+}
+test('owner weekend collection verifies writer and trigger but skips input authority and plan',()=>{
+ for(const today of ['2026-12-12','2026-12-13']){
+  for(const handler of ['runPortfolioMorningKrxBackfill0845','runDailyPortfolioClose1900','runPortfolioCloseBackfill2210']){
+   const x=scheduledOwnerWeekendFixture({today});
+   assert.deepEqual(x.run(handler),{outcome:'NON_COLLECTION_DAY',jobs:[]});
+   assert.deepEqual(x.calls,['fence','control','trigger']);
+  }
+ }
+});
+test('owner weekend shortcut preserves paused writer, invalid trigger and KST rollover rejection',()=>{
+ const a=scheduledOwnerWeekendFixture({paused:true});assert.throws(()=>a.run(),/INDEPENDENT_SOURCE_PAUSED/);assert.deepEqual(a.calls,['fence','control']);
+ const b=scheduledOwnerWeekendFixture({badTrigger:true});assert.throws(()=>b.run(),/FIXTURE_TRIGGER/);assert.deepEqual(b.calls,['fence','control','trigger']);
+ const c=scheduledOwnerWeekendFixture({today:'2026-12-13',now:Date.parse('2026-12-13T15:00:00Z')});assert.throws(()=>c.run(),/INDEPENDENT_SCHEDULED_SOURCE_CLOCK/);assert.deepEqual(c.calls,['fence','control','trigger']);
+});
+test('Monday owner collection retains existing plan path and unsupported routes are ignored',()=>{
+ const x=scheduledOwnerWeekendFixture({today:'2026-12-14'});
+ assert.deepEqual(x.run(),{outcome:'SOURCE_PLAN_NOT_CONFIGURED',jobs:[]});
+ assert.deepEqual(x.calls,['fence','control','trigger','input-port','authority','plan']);
+ const y=scheduledOwnerWeekendFixture();assert.equal(y.run('runPendingTradeSnapshotRebuild'),null);assert.deepEqual(y.calls,[]);
+});

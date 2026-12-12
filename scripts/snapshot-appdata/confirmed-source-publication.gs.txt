@@ -1012,6 +1012,12 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
   _confirmExistingSnapshotTrigger_(cfg,event,handler,{listOwnerTriggers:p.operatingIo.listOwnerTriggers,
    now:p.operatingIo.now,hash:p.operatingIo.hash,runNonce:p.operatingIo.runNonce});
  });
+ // Weekend collection never needs an input authority, a plan or a provider.
+ // Keep the owner/trigger checks above and the same KST clock consistency gate.
+ if([0,6].includes(new Date(today+'T12:00:00Z').getUTCDay())){
+  if(new Date(env.now()+9*3600000).toISOString().slice(0,10)!==today)throw Error('INDEPENDENT_SCHEDULED_SOURCE_CLOCK');
+  return {outcome:'NON_COLLECTION_DAY',jobs:[]};
+ }
  function read(ref,kind){
   if(!ref||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id||'')||!/^[a-f0-9]{64}$/.test(ref.sha||'')||
     ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')throw Error('INDEPENDENT_SOURCE_REF');
