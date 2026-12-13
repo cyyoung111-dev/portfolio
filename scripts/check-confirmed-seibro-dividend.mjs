@@ -205,4 +205,18 @@ t('monthly read plan is not due on other dates and rejects invalid reviewed poli
   assert.throws(()=>monthly({...policy,...patch},due),/OWNER_DIVIDEND_MONTHLY_POLICY/);
  }
 });
+t('monthly slot is claimed once; stale dates, expiry, and marker drift fail closed',()=>{
+ const claim=ctx._ownerClaimSeibroMonthlySlot734_;
+ let marker=null,now=due,ignoreWrite=false,writes=0;
+ const io={now:()=>now,get:()=>marker,set:v=>{writes++;if(!ignoreWrite)marker=v;}};
+ assert.equal(claim('2027-01-05',due+5000,io),true);
+ assert.equal(claim('2027-01-05',due+5000,io),false);assert.equal(writes,1);
+ now=Date.parse('2027-01-10T09:30:00+09:00');
+ assert.throws(()=>claim('2027-01-05',now+5000,io),/OWNER_DIVIDEND_MONTHLY_SLOT/);
+ assert.throws(()=>claim('2027-01-10',now,io),/OWNER_DIVIDEND_MONTHLY_SLOT/);
+ marker='corrupt';
+ assert.throws(()=>claim('2027-01-10',now+5000,io),/OWNER_DIVIDEND_MONTHLY_SLOT/);
+ marker='2027-01-05';ignoreWrite=true;
+ assert.throws(()=>claim('2027-01-10',now+5000,io),/OWNER_DIVIDEND_MONTHLY_SLOT/);
+});
 console.log(passed+' isolated read-only SEIBro dividend checks passed');

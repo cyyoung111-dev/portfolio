@@ -237,6 +237,8 @@ function _ownerCollectReviewedSeibroBatch734_(plan,readSnapshot,ports){
  }
  if(seen.size!==registered.size)fail('COVERAGE');
  if(!seen.size)return {status:'NO_TARGETS',targetCount:0,addedCount:0,actualCashAvailable:false};
+ if(typeof ports.claimSlot==='function'&&!ports.claimSlot())
+  return {status:'ALREADY_ATTEMPTED',targetCount:seen.size,addedCount:0,storageWritten:false};
  const candidates=[];
  for(const instrument of plan.targets){
   if(ports.now()>=plan.expiresAt)fail('EXPIRED');
@@ -274,6 +276,22 @@ function _ownerSeibroMonthlyReadPlan734_(policy,at){
   from,to,expiresAt:Math.min(policy.expiresAt,at+15*60000)
  }};
 }
+// Claim one monthly read before the first external request. The caller holds
+// a script lock for this marker only; no financial record or approval is written.
+function _ownerClaimSeibroMonthlySlot734_(slot,expiresAt,io){
+ const fail=()=>{throw Error('OWNER_DIVIDEND_MONTHLY_SLOT');};
+ const valid=v=>typeof v==='string'&&/^\d{4}-\d{2}-(?:05|10)$/.test(v)&&
+  Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ const at=io.now();
+ if(!valid(slot)||!Number.isSafeInteger(at)||!Number.isSafeInteger(expiresAt)||at>=expiresAt||
+    new Date(at+9*3600000).toISOString().slice(0,10)!==slot)fail();
+ const previous=io.get();
+ if(previous!==null&&!valid(previous))fail();
+ if(previous!==null&&previous>=slot)return false;
+ io.set(slot);
+ if(io.get()!==slot)fail();
+ return true;
+}
 function _ownerCollectReviewedSeibroBatchGas734_(planRef,monthlyRead){
  const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_();
  const cfg=owner.cfg,key='confirmed_install_'+cfg.epoch+'_dividend_history_ref';
@@ -295,6 +313,14 @@ function _ownerCollectReviewedSeibroBatchGas734_(planRef,monthlyRead){
   .map(x=>(x&255).toString(16).padStart(2,'0')).join('');
  return _ownerCollectReviewedSeibroBatch734_(plan,snapshot,{
   now:env.now,sha256Bytes:hashBytes,
+  claimSlot:scheduled?()=>{
+   const lock=LockService.getScriptLock();
+   if(!lock.tryLock(5000))throw Error('OWNER_DIVIDEND_MONTHLY_BUSY');
+   const marker='confirmed_install_'+cfg.epoch+'_seibro_monthly_last_attempt';
+   try{return _ownerClaimSeibroMonthlySlot734_(scheduled.slot,scheduled.plan.expiresAt,{
+    now:env.now,get:()=>env.get(marker),set:v=>env.set(marker,v)
+   });}finally{lock.releaseLock();}
+  }:undefined,
   encodeUtf8:s=>Utilities.newBlob(s).getBytes(),
   decodeUtf8:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),
   fetch:request=>{
