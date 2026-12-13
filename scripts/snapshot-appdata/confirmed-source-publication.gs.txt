@@ -1145,7 +1145,7 @@ function _makeVerifiedScheduledMarketExtractReader734_(env,cfg,expectedSource) {
  const planRef=ptr('market_source_plan_ref'),plan=read(planRef,'market-source-plan');
  function stillCurrent(){return same(ptr('market_source_plan_ref'),planRef)&&Number.isSafeInteger(plan.expiresAt)&&env.now()<plan.expiresAt;}
  if(!stillCurrent()||plan.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY'||!Array.isArray(plan.jobs))fail('PLAN');
- function readVerifiedExtract(ref){
+ function readVerifiedExtract(ref,withBinding=false){
   if(!stillCurrent())fail('PLAN_DRIFT');
   const value=read(ref,'market-date-extract'), e=value.extract;
   const sameSource=v=>same(expectedSource,v);
@@ -1178,9 +1178,14 @@ function _makeVerifiedScheduledMarketExtractReader734_(env,cfg,expectedSource) {
      j.code===spec.code&&j.from===spec.from&&j.to===spec.to&&e.sourceDate>=spec.from&&e.sourceDate<=spec.to&&
      Array.isArray(j.closed)&&!j.closed.includes(e.sourceDate)&&e.rows.every(r=>r[1]===spec.code)));
   if(matching.length!==1)fail('PLAN_DATE');
-  return {...e,receiptSha:ref.sha};
+  const verified={...e,receiptSha:ref.sha};
+  if(!withBinding)return verified;
+  const job=matching[0];
+  return {extract:verified,runDate:runDay,handler:job.handler,calendarSha:job.calendarEvidenceSha,
+   planSha:planRef.sha,sourceReceiptSha:resultRef.sha,jobSha:value.jobSha,
+   providerClass:spec.kind==='NAV'?(result.result?.classId||null):null};
  }
- return {read,readVerifiedExtract,stillCurrent,planSha:planRef.sha};
+ return {read,readVerifiedExtract,readPilotBinding:ref=>readVerifiedExtract(ref,true),stillCurrent,planSha:planRef.sha};
 }
 
 /** Owner-reviewed link only; the existing control CAS and regular runtime
@@ -1467,4 +1472,87 @@ function _ownerStageDec18PolicyGas734_(expected,followup){
   const ports=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn()});
   return ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.readOwnerControl());
  });
+}
+
+// Prepare a scoped domestic pilot batch directly from the existing verified
+// extract reader and the committed input/snapshot pair. Both morning funds
+// share one source generation; prepare them together, not in two stale writes.
+// This produces evidence for policy admission, not an owner-reviewed receipt.
+function _prepareDec18ScheduledMarketBatch734_(env,cfg,authority,expected,refs,calculate){
+ const fail=k=>{throw Error('DEC18_MARKET_BATCH_'+k);};
+ const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const policy=_readDec18UnattendedPolicy734_(env,cfg);
+ if(!policy)return {outcome:'NO_POLICY',linked:false};
+ const root='confirmed_install_'+cfg.epoch+'_',ptr=()=>JSON.parse(env.get(root+'control_ref')||'null');
+ const before=authority.inspect();
+ if(!expected||!hex(expected.sha)||!same(ptr(),expected)||before.pending!==false||
+    !Array.isArray(refs)||refs.length<1||refs.length>2||typeof calculate!=='function')fail('STATE');
+ const cap=authority.io.lock(()=>({prior:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
+ const prior=cap.prior,source=_confirmedInputManifest_(prior,env.hash).source;
+ if(!same(source,before.source)||!Array.isArray(cap.snapshot?.rows)||!cap.snapshot.rows.every(r=>Array.isArray(r)&&day(r[0])))fail('SOURCE');
+ const reader=_makeVerifiedScheduledMarketExtractReader734_(env,cfg,source);
+ const today=new Date(env.now()+9*3600000).toISOString().slice(0,10);
+ const oldPlan='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655';
+ if(today==='2026-12-14'?reader.planSha!==oldPlan:
+    (!/^2026-12-1[5-8]$/.test(today)||reader.planSha!==policy.followupPlanSha))fail('PLAN_SCOPE');
+ const bound=refs.map(ref=>({ref,...reader.readPilotBinding(ref)}));
+ const first=bound[0],kind=first.extract.kind,route=first.handler,keys=new Set();
+ for(const b of bound){
+  const e=b.extract,d=e.sourceDate;
+  if(b.runDate!==today||b.handler!==route||e.kind!==kind||!hex(b.calendarSha)||!hex(b.sourceReceiptSha)||
+     !day(d)||e.rows.some(r=>r[0]!==d))fail('BINDING');
+  if(kind==='nav'){
+   const cls=e.provider==='KB_VALUE_ST'?'KR5223AQ0185':e.provider==='HANWHA_2045_CRPE'?'008942':null;
+   const code=e.provider==='KB_VALUE_ST'?'F00002':'F00001';
+   const date=today==='2026-12-14'?'2026-12-11':new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+   if(route!=='runPortfolioMorningKrxBackfill0845'||d!==date||!cls||b.providerClass!==cls||
+      (today==='2026-12-14'&&code!=='F00002')||e.rows.some(r=>r[1]!==code||r[4]!==d||r[8]!==e.provider))fail('NAV_SCOPE');
+  }else if(kind==='closingPrices'){
+   if(route!=='runDailyPortfolioClose1900'||d!==today||e.provider!=='NH_REGULAR_CLOSE'||e.rows.some(r=>r[5]!=='NH_CLOSE'))fail('CLOSE_SCOPE');
+  }else fail('KIND');
+  const key=canonical([e.provider,d]);
+  if(keys.has(key))fail('DUPLICATE');keys.add(key);
+ }
+ const changedFrom=bound.map(b=>b.extract.sourceDate).sort()[0];
+ // Include every persisted later snapshot and the new source date itself.
+ // The cap avoids silently truncating a long historical rebuild.
+ const dates=[...new Set([...cap.snapshot.rows.map(r=>r[0]).filter(d=>d>=changedFrom),
+  ...bound.map(b=>b.extract.sourceDate)])].sort();
+ if(!dates.length||dates.length>30)fail('IMPACT_RANGE');
+ const bySha=new Map(bound.map(b=>[b.ref.sha,b.extract]));
+ const prepared=_prepareConfirmedMarketDelta734_(prior,{expectedSource:source,extractRefs:refs,targetDates:dates},{
+  hash:env.hash,calculate,readVerifiedExtract:ref=>bySha.get(ref.sha),
+  verifyCoverage({data,extracts}){
+   const evidence={};
+   for(const [name,v] of Object.entries(prior.inputs)){
+    const {data:oldData,...old}=v;
+    if(same(data[name],oldData)){evidence[name]=old;continue;}
+    if(name!==kind)fail('UNAPPROVED_COMPONENT');
+    const relevant=extracts.filter(e=>e.kind===name),latest=relevant.map(e=>e.sourceDate).sort().pop();
+    if(!latest)fail('COVERAGE');
+    const marketDates={...old.marketDates};
+    if(name==='closingPrices'&&(!marketDates.KRX||marketDates.KRX<latest))marketDates.KRX=latest;
+    evidence[name]={...old,revision:'pilot-raw-replay:'+env.hash(canonical(relevant)),
+     asOf:old.asOf>latest?old.asOf:latest,marketDates,contentSha:env.hash(canonical(data[name]))};
+   }
+   return {confirmed:true,evidence,coverageSha:env.hash(canonical({policySha:policy.policySha,planSha:reader.planSha,source,extracts,evidence}))};
+  }});
+ if(!reader.stillCurrent()||_readDec18UnattendedPolicy734_(env,cfg)?.policySha!==policy.policySha||
+    !same(ptr(),expected)||!same(authority.inspect(),before))fail('DRIFT');
+ if(prepared.outcome==='UNCHANGED')return {outcome:'UNCHANGED',linked:false};
+ if(prepared.outcome!=='PREPARED_NOT_LINKED'||!prepared.impacts.length)fail('PREPARATION');
+ const impactSha=env.hash(canonical(prepared.impacts));
+ const proofs=bound.map(b=>{
+  const e=b.extract;
+  const common={source,planSha:b.planSha,outcome:'VERIFIED_CHANGED',provider:e.provider,rawSha:e.rawSha,
+   resultSha:b.ref.sha,calendarSha:b.calendarSha,coverageSha:prepared.coverageSha,impactSha,
+   providerReceiptSha:b.sourceReceiptSha,publishedDate:e.sourceDate,effectiveDate:e.sourceDate};
+  return {run:{runDate:today,targetDate:e.sourceDate,kind:kind==='nav'?'NAV':'CLOSE',route,planSha:b.planSha,
+    expectedSource:source,controlSha:expected.sha},
+   proof:kind==='nav'?{...common,classId:b.providerClass}:{...common,market:'KRX',session:'REGULAR_FINAL'}};
+ });
+ return {outcome:'PREPARED_NOT_LINKED',linked:false,policySha:policy.policySha,planSha:reader.planSha,
+  controlSha:expected.sha,prepared,proofs};
 }

@@ -751,3 +751,43 @@ test('staging pins the exact pilot policy but never replaces the live Monday pla
  const paused=fixture();assert.throws(()=>run(paused,()=>({...live(),legacyExcluded:false})),/DEC18_STAGE_WRITER_FENCE/);
  assert.deepEqual(paused.stats(),[0,0]);
 });
+
+test('pilot batch binds source replay, policy and exact later dates without issuing approval',()=>{
+ const x=scheduledLinkFixture(),runDate='2026-12-15',now=Date.parse(runDate+'T19:20:00+09:00'),end=Date.parse('2026-12-18T23:59:00+09:00');
+ const cfg=x.cfg,prior=x.f.initial,source=x.expectedSource,sessionSha=hash('pilot session'),nhContractSha=hash('pilot nh');
+ const spec={kind:'CLOSE',date:runDate,codes:['005930'],sessionSha,nhContractSha},jobSha=hash(canonical(spec));
+ const plan=x.put('market-source-plan',{ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',expiresAt:end,jobs:[{
+  kind:'CLOSE',handler:'runDailyPortfolioClose1900',runDate,runDayStatus:'OPEN',calendarEvidenceSha:hash('pilot calendar'),
+  targetDate:runDate,nhContractSha,session:{date:runDate,market:'KRX',status:'OPEN',verified:true,evidenceSha:sessionSha}}]});
+ x.set('market_source_plan_ref',plan);
+ const policy=x.put('unattended-policy-734',{ownerApproved:true,approvalReceipt:'issue734-comment-7666075047',state:'ACTIVE',
+  notBefore:Date.parse('2026-12-14T00:00:00+09:00'),expiresAt:end,followupPlanSha:plan.sha});
+ x.set('unattended_policy_ref',policy);
+ const receipt=x.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,outcome:'SOURCE_ONLY',
+  source,jobSha,planSha:plan.sha,job:spec,observedAt:now});
+ x.set('market_source_'+jobSha,receipt);
+ const rows=[[runDate,'005930','Domestic',130,'','NH_CLOSE']];
+ const e={kind:'closingPrices',provider:'NH_REGULAR_CLOSE',sourceDate:runDate,receiptSha:receipt.sha,
+  rows,rowsSha:hash(canonical(rows)),rawSha:hash('pilot raw'),confirmed:true,sourceEvidenceVerified:true};
+ const replay=x.put('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',publicationAuthorized:false,source,jobSha,
+  receiptSha:receipt.sha,extracts:[e],reviewSha:hash(canonical({source,receiptSha:receipt.sha,extracts:[e]}))});
+ x.set('market_replay_'+jobSha,replay);
+ const extract=x.put('market-date-extract',{scope:'VERIFIED_RAW_REPLAY_EXTRACT_ONLY',publicationAuthorized:false,
+  source,replayRef:replay,jobSha,sourceReceiptSha:receipt.sha,extract:e});
+ const env={...x.env,now:()=>now},later='2026-12-16',head=x.f.head();
+ const auth={inspect:()=>x.f.authority.inspect(),io:{lock:fn=>fn(),readCommittedInputs:()=>prior,
+  readState:()=>({rows:[[runDate],[later],[date]]})}};
+ const calc=args=>({confirmed:true,rows:[[args.date,'fixture']]});
+ const run=refs=>clone(ctx._prepareDec18ScheduledMarketBatch734_(env,cfg,auth,x.expected,refs,calc));
+ const out=run([extract]);assert.equal(out.outcome,'PREPARED_NOT_LINKED');assert.equal(out.linked,false);
+ assert.equal(out.policySha,policy.sha);assert.equal(out.proofs[0].proof.providerReceiptSha,receipt.sha);
+ assert.deepEqual(out.prepared.impacts.map(a=>a.date),[runDate,later]);
+ assert.deepEqual(out.prepared.data.ledger,prior.inputs.ledger.data);
+ assert.deepEqual(out.prepared.data.fx,prior.inputs.fx.data);
+ assert.deepEqual(out.prepared.evidence.fx,Object.fromEntries(Object.entries(prior.inputs.fx).filter(([k])=>k!=='data')));
+ assert.equal(out.prepared.evidence.closingPrices.marketDates.KRX,runDate);
+ assert.equal(out.prepared.evidence.closingPrices.marketDates.US,prior.inputs.closingPrices.marketDates.US);
+ assert.deepEqual(x.f.head(),head);assert.equal(x.links(),0);
+ assert.throws(()=>run([extract,extract]),/DUPLICATE/);
+ x.set('market_replay_'+jobSha,null);assert.throws(()=>run([extract]),/MARKET_EXTRACT_READ734/);
+});
