@@ -583,3 +583,37 @@ test('734 hybrid AppData read rejects parsed body and never retries',()=>{
  assert.throws(()=>ctx._ownerReadAppDataMetadata734_(ref,metadata,()=>{calls++;throw Error('QUOTA')},'BAD'),/QUOTA/);
  assert.equal(calls,2);
 });
+
+test('owner control AppData lookup and creation use Advanced Drive while raw readback stays REST',()=>{
+ const id='fixture_appdata_123456789',name='portfolio-owner-fixture-control-'+hash('fixture')+'.json';
+ const body='{"label":"한글","value":1}';
+ let creates=0,lists=0,reads=0,mode='ok',stored=null;
+ const context=vm.createContext({
+  PropertiesService:{getScriptProperties:()=>({})},
+  ScriptApp:{getOAuthToken:()=> 'mock'},
+  Utilities:{newBlob:(s,type,n)=>({s,type,n})},
+  Drive:{Files:{
+   list(o){lists++;assert.equal(o.spaces,'appDataFolder');assert.equal(o.q,"name = '"+name+"' and trashed = false");
+    if(mode==='partial')return {files:[],nextPageToken:'more'};
+    return {files:stored?[{id,name,spaces:['appDataFolder']}]:[]};},
+   create(m,b,o){creates++;assert.equal(m.name,name);assert.equal(m.parents[0],'appDataFolder');assert.equal(m.mimeType,'application/json');
+    assert.equal(b.s,body);assert.equal(b.type,'application/json');assert.equal(o.fields,'id,name,spaces');
+    if(mode==='uncertain')throw Error('provider uncertain');
+    stored=b.s;return {id,name,spaces:[mode==='wrong'?'drive':'appDataFolder']};},
+   get(i,o){assert.equal(i,id);assert.equal(o.fields,'id,name,spaces');return {id,name,spaces:['appDataFolder']};}
+  }},
+  UrlFetchApp:{fetch(url,opt){reads++;assert.equal(opt.method,'get');assert.equal(url,'https://www.googleapis.com/drive/v3/files/'+id+'?alt=media');
+    return {getResponseCode:()=>200,getContentText:()=>stored};}}
+ });
+ vm.runInContext(readFileSync(new URL('./confirmed-installed-owner-ports.gs.txt',import.meta.url),'utf8'),context);
+ const env=context._ownerControlRecordGasEnv1680_();
+ assert.equal(env.find(name).length,0);
+ assert.equal(env.create(name,body).id,id);
+ assert.equal(env.find(name).length,1);
+ assert.equal(env.readAppData({id,name,sha:hash(body)}).text,body);
+ assert.equal(lists,2);assert.equal(creates,1);assert.equal(reads,1);
+ mode='partial';assert.throws(()=>env.find(name),/OWNER_STAGE_LOOKUP/);
+ mode='wrong';assert.throws(()=>env.create(name,body),/OWNER_STAGE_CREATE_UNCERTAIN/);
+ mode='uncertain';assert.throws(()=>env.create(name,body),/provider uncertain/);
+ assert.equal(creates,3);assert.equal(reads,1);
+});

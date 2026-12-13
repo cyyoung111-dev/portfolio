@@ -586,17 +586,21 @@ function _ownerControlRecordGasEnv1680_(){
   get:k=>props.getProperty(k),set:(k,v)=>props.setProperty(k,v),
   withUserLock(fn){const l=LockService.getUserLock();if(!l.tryLock(5000))throw Error('OWNER_STAGE_BUSY');try{return fn();}finally{l.releaseLock();}},
   find(name){
+   if(typeof name!=='string'||!name||/['\\]/.test(name))throw Error('OWNER_STAGE_LOOKUP');
    const q="name = '"+name+"' and trashed = false";
-   const r=JSON.parse(get('/drive/v3/files?spaces=appDataFolder&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name,spaces)&q='+encodeURIComponent(q)));
-   if(r.incompleteSearch||r.nextPageToken||!Array.isArray(r.files)||r.files.some(f=>f.name!==name||!f.spaces.includes('appDataFolder')))throw Error('OWNER_STAGE_LOOKUP');
+   const r=Drive.Files.list({spaces:'appDataFolder',pageSize:100,fields:'nextPageToken,incompleteSearch,files(id,name,spaces)',q});
+   if(!r||r.incompleteSearch||r.nextPageToken||!Array.isArray(r.files)||r.files.some(f=>!f||f.name!==name||
+      !/^[A-Za-z0-9_-]{15,180}$/.test(f.id||'')||!Array.isArray(f.spaces)||!f.spaces.includes('appDataFolder')))throw Error('OWNER_STAGE_LOOKUP');
    return r.files;
   },
   create(name,body){
-   const b='stage_'+Utilities.getUuid().replace(/-/g,'');
-   const multipart=['--'+b,'Content-Type: application/json; charset=UTF-8','',JSON.stringify({name,parents:['appDataFolder'],mimeType:'application/json'}),
-    '--'+b,'Content-Type: application/json; charset=UTF-8','',body,'--'+b+'--',''].join('\r\n');
-   const r=JSON.parse(call('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name,spaces',multipart,'multipart/related; boundary='+b));
-   if(r.name!==name||!r.spaces.includes('appDataFolder'))throw Error('OWNER_STAGE_CREATE_UNCERTAIN');
+   // No retry or fallback after an uncertain create. The caller still verifies
+   // exact scoped lookup, raw UTF-8 media and SHA before pointer publication.
+   if(typeof name!=='string'||!name||typeof body!=='string')throw Error('OWNER_STAGE_CREATE_UNCERTAIN');
+   const r=Drive.Files.create({name,parents:['appDataFolder'],mimeType:'application/json'},
+    Utilities.newBlob(body,'application/json',name),{fields:'id,name,spaces'});
+   if(!r||r.name!==name||!/^[A-Za-z0-9_-]{15,180}$/.test(r.id||'')||
+      !Array.isArray(r.spaces)||!r.spaces.includes('appDataFolder'))throw Error('OWNER_STAGE_CREATE_UNCERTAIN');
    return r;
   },
   readAppData(r){
