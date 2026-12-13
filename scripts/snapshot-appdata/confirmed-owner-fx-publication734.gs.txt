@@ -338,7 +338,7 @@ function _prepareDec18KmbBatch734_(env,cfg,authority,expected,refs,calculate,cod
  if(!same(_confirmedInputManifest_(cap.prior,env.hash).source,before.source)||!Array.isArray(cap.snapshot?.rows))fail();
  const p=_prepareConfirmedKmbFxDelta734_(cap.prior,[...cap.snapshot.rows.map(r=>r[0]),today],
   {expectedSource:before.source,rawSha:v.rawSha,calendarEvidenceSha:proof.ref.sha,closed:v.closed,today,target:today,first:v.first,sourceMode:v.sourceMode},
-  {...io,hash:env.hash,calculate});
+  bytes,{...io,hash:env.hash,calculate});
  if(!same(authority.inspect(),before)||!same(ptr(),expected)||
     _readDec18UnattendedPolicy734_(env,cfg)?.policySha!==policy.policySha||
     _readDec18KmbDateProof734_(env,cfg,policy,today)?.ref.sha!==proof.ref.sha||
