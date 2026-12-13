@@ -690,3 +690,31 @@ test('linked publication rejects pointer drift and expired control without using
    mode==='drift'?/PUBLICATION_CONTROL_DRIFT/:/RECEIPT_READBACK/);
  }
 });
+
+test('renewal hint permits only a non-authorizing skip for an exact fully verified local binding before due time',()=>{
+ const ref={id:'fixture_control_123456789',name:'portfolio-owner-fixture-control.json',sha:hash('control')};
+ const live={controlRef:ref,eventVerified:true,pending:false,triggerUid:'123',localContextSha:hash('local')};
+ const hint={kind:'WRITER_FULL_CHECK_HINT_V1',verified:true,mode:'CONFIRMED',writesOpen:true,routeActive:true,
+  triggerVerified:true,pending:false,controlRef:{...ref},triggerUid:'123',localContextSha:live.localContextSha,
+  verifiedAt:1000,expiresAt:46000,dueLeadMs:26000};
+ const check=(l=live,h=hint,n=19999,d=26000)=>ctx._ownerWriterNotDueHint734_(l,h,n,d);
+ const skipped=check();
+ assert.equal(skipped.outcome,'SKIPPED_NOT_DUE');assert.equal(skipped.healthVerified,false);assert.equal(skipped.writeAuthorized,false);
+ for(const [l,h,n,d] of [
+  [live,hint,20000,26000],[live,hint,46000,26000],[live,hint,999,26000],
+  [live,hint,19999,25999],[live,null,19999,26000],
+  [{...live,eventVerified:false},hint,19999,26000],
+  [{...live,pending:true},hint,19999,26000],
+  [{...live,triggerUid:'124'},hint,19999,26000],
+  [{...live,localContextSha:hash('changed')},hint,19999,26000],
+  [{...live,controlRef:{...ref,id:'fixture_control_987654321'}},hint,19999,26000],
+  [{...live,controlRef:{...ref,name:'wrong'}},hint,19999,26000],
+  [{...live,controlRef:{...ref,sha:hash('different')}},hint,19999,26000],
+  [live,{...hint,verified:false},19999,26000],
+  [live,{...hint,mode:'STAGED'},19999,26000],
+  [live,{...hint,triggerVerified:false},19999,26000],
+  [live,{...hint,writesOpen:false},19999,26000],
+  [live,{...hint,routeActive:false},19999,26000],
+  [live,{...hint,pending:true},19999,26000]
+ ])assert.equal(check(l,h,n,d).outcome,'FULL_CHECK_REQUIRED');
+});

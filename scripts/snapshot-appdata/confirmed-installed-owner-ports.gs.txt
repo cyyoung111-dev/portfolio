@@ -1243,3 +1243,30 @@ function _ownerAttachPublicationGas1680_(expected,refs){
  const env=_ownerControlRecordGasEnv1680_(),p=_confirmedInstalledPorts_();
  return _ownerAttachPublication1680_(env,_makeConfirmedInputAuthority_(_confirmedInputGasPort_(p.cfg),p.cfg),expected,refs);
 }
+
+// Private decision-only candidate for the owner renewal clock. No invocation
+// or hint storage here. The real clock must authenticate its existing event
+// and inventory binding first, and construct localContextSha from current
+// config, registered UID, local authority head and pending state. Only an
+// independently completed full verification may produce the matching hint.
+// SKIPPED_NOT_DUE is not a health receipt or evidence permitting any write.
+function _ownerWriterNotDueHint734_(live,hint,now,dueLeadMs){
+ const hold={outcome:'FULL_CHECK_REQUIRED'};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const ref=r=>r&&typeof r.id==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(r.id)&&
+   typeof r.name==='string'&&r.name.length>0&&hex(r.sha);
+ if(!live||!hint||live.eventVerified!==true||live.pending!==false||
+    hint.kind!=='WRITER_FULL_CHECK_HINT_V1'||hint.verified!==true||
+    hint.mode!=='CONFIRMED'||hint.writesOpen!==true||hint.routeActive!==true||
+    hint.triggerVerified!==true||hint.pending!==false||
+    typeof live.triggerUid!=='string'||!live.triggerUid||live.triggerUid!==hint.triggerUid||
+    !hex(live.localContextSha)||live.localContextSha!==hint.localContextSha||
+    !ref(live.controlRef)||!ref(hint.controlRef)||
+    live.controlRef.id!==hint.controlRef.id||live.controlRef.name!==hint.controlRef.name||
+    live.controlRef.sha!==hint.controlRef.sha||
+    !Number.isSafeInteger(now)||!Number.isSafeInteger(dueLeadMs)||dueLeadMs<=0||
+    dueLeadMs!==hint.dueLeadMs||!Number.isSafeInteger(hint.verifiedAt)||
+    !Number.isSafeInteger(hint.expiresAt)||hint.verifiedAt>now||
+    hint.verifiedAt>=hint.expiresAt||hint.expiresAt-now<=dueLeadMs)return hold;
+ return {outcome:'SKIPPED_NOT_DUE',healthVerified:false,writeAuthorized:false};
+}
