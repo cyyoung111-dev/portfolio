@@ -2279,3 +2279,50 @@ function _prepareRollingScheduledMarketBatch734_(env,cfg,authority,expected,refs
   controlSha:expected.sha,prepared,proofs};
 }
 
+
+// Preserve rolling-policy provenance independently of the next mutable plan.
+// Historical reads verify the exact references valid at acceptance; live
+// linking additionally requires the current, unrevoked active plan.
+function _rollingPolicyRecordShape734_(v){
+ const h=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),a=v?.policyApproval;
+ const source=x=>x&&Number.isSafeInteger(x.sourceGeneration)&&x.sourceGeneration>0&&
+  [x.manifestSha,x.ledgerSha,x.navSha].every(h);
+ return !!(v&&v.ownerReviewed===false&&v.approvalOrigin==='ROLLING_DOMESTIC_OWNER_POLICY'&&
+  ['publication','publication-review','readiness','operating-readiness-review'].includes(v.kind)&&a&&
+  h(a.policyRef?.sha)&&h(a.planRef?.sha)&&a.planSha===a.planRef.sha&&h(a.activationRef?.sha)&&h(a.consumerSha)&&
+  ['NAV','CLOSE'].includes(a.sourceKind)&&Number.isSafeInteger(a.acceptedAt)&&
+  Number.isSafeInteger(a.expiresAt)&&a.expiresAt>a.acceptedAt&&
+  [a.controlSha,a.dataSha,a.evidenceSha,a.targetsSha,a.proofsSha].every(h)&&
+  source(a.expectedSource)&&source(a.nextSource)&&a.nextSource.sourceGeneration===a.expectedSource.sourceGeneration+1&&
+  Array.isArray(a.extractRefs)&&a.extractRefs.length===(a.sourceKind==='NAV'?2:1)&&
+  a.extractRefs.every(r=>h(r?.sha))&&new Set(a.extractRefs.map(r=>r.sha)).size===a.extractRefs.length);
+}
+function _verifyRollingPolicyRecord734_(env,cfg,v,active=false){
+ const fail=()=>{throw Error('ROLLING_POLICY_PUBLICATION_PROVENANCE');};
+ if(!_rollingPolicyRecordShape734_(v))fail();
+ const a=v.policyApproval,canonical=_confirmedInputCanonical_,same=(x,y)=>canonical(x)===canonical(y);
+ if(a.acceptedAt>env.now())fail();
+ const root='confirmed_install_'+cfg.epoch+'_',pins={
+  [root+'rolling_domestic_policy_ref']:JSON.stringify(a.policyRef),
+  [root+'market_source_plan_ref']:JSON.stringify(a.planRef),
+  [root+'rolling_domestic_activation_'+a.planSha]:JSON.stringify(a.activationRef)};
+ const archived=_readActiveRollingDomesticPlan734_({...env,now:()=>a.acceptedAt,
+  get:k=>Object.prototype.hasOwnProperty.call(pins,k)?pins[k]:env.get(k)},cfg,a.consumerSha);
+ if(!archived.eligible||!same(archived.planRef,a.planRef)||!same(archived.policyRef,a.policyRef)||
+    !same(archived.activationRef,a.activationRef)||a.expiresAt>archived.expiresAt)fail();
+ if(v.kind==='publication'||v.kind==='publication-review'){
+  if(!same(v.expectedSource,a.expectedSource)||env.hash(canonical(v.data))!==a.dataSha||
+     env.hash(canonical(v.evidence))!==a.evidenceSha||!Number.isSafeInteger(v.expiresAt)||
+     v.expiresAt>a.expiresAt||v.expiresAt<=a.acceptedAt)fail();
+  if(v.kind==='publication-review'&&env.hash(canonical(v.targets))!==a.targetsSha)fail();
+ }
+ if(v.kind==='operating-readiness-review'&&(!same(v.source,a.nextSource)||
+    v.sourceEvidenceSha!==a.evidenceSha||v.collectionEvidenceSha!==a.proofsSha||
+    !Number.isSafeInteger(v.expiresAt)||v.expiresAt>a.expiresAt||v.expiresAt<=a.acceptedAt))fail();
+ if(active){
+  const current=_readActiveRollingDomesticPlan734_(env,cfg,a.consumerSha);
+  if(!current.eligible||!same(current.planRef,a.planRef)||!same(current.policyRef,a.policyRef)||
+     !same(current.activationRef,a.activationRef)||env.now()>=a.expiresAt)fail();
+ }
+ return true;
+}

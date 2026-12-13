@@ -10,7 +10,7 @@ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed
 const canonical=v=>ctx._confirmedInputCanonical_(v),manifest=v=>clone(ctx._confirmedInputManifest_(v,hash));
 const date='2026-12-10',prev='2026-12-09';
 const layouts=vm.runInContext('CONFIRMED_SOURCE_LAYOUT_',ctx);
-function fixture(extraDomestic=false){
+function fixture(extraDomestic=false,extraFunds=false){
  const sheets={};
  const rows={
   ledger:[[prev,'buy','','Domestic',5930,10,100,'주식','','','','','','fixture-trade-1'],[date,'sell','','Domestic',5930,2,110,'주식','','','','','','fixture-trade-2'],[prev,'buy','','US stock','NVDA',2,7000,'주식','','','',5,1400,'fixture-trade-3']],
@@ -20,6 +20,7 @@ function fixture(extraDomestic=false){
   referenceData:[[5930,'Domestic','주식','','','KR'],['NVDA','US stock','주식','','USD','US']]
  };
  if(extraDomestic){rows.referenceData.push(['000660','Second Domestic','주식','','','KR']);rows.closingPrices.push([date,'000660','Second Domestic',150,'','KRX']);}
+ if(extraFunds)rows.referenceData.push(['F00001','Hanwha Fund','펀드','','KRW','KR'],['F00002','KB Fund','펀드','','KRW','KR']);
  for(const [n,spec] of Object.entries(layouts))sheets[spec.sheet]=[Array.from(spec.header),...rows[n]];
  let reads=0,objectReads=0,writes=0,locked=false,sourceFence=false,head=null,pending=null,objects=new Map(),seq=0;
  const ss={getId:()=>'synthetic-sheet',getSheetByName(name){
@@ -345,8 +346,8 @@ function suite(issue,canonical,hash,eq,throws){
 test('scheduled date extract records: immutable, idempotent, no publication permission',()=>assert.equal(suite(ctx._ownerIssueMarketDateExtracts734_,canonical,hash,(a,b,label)=>assert.equal(a,b,label),(fn,p)=>assert.throws(fn,p)),27));
 
 
-function scheduledLinkFixture({identical=false}={}){
- const f=fixture(),prior=clone(f.initial),expectedSource=manifest(prior).source;
+function scheduledLinkFixture({identical=false,extraFunds=false}={}){
+ const f=fixture(false,extraFunds),prior=clone(f.initial),expectedSource=manifest(prior).source;
  const when=Date.parse('2026-12-11T01:30:00Z'),runDate='2026-12-11',after=when+9*3600000;
  const cfg={epoch:'private-market-fixture',projectId:'fixture-project-market',cloudAppId:'fixture-cloud-market',packageSha:hash('package')};
  const prefix='confirmed_install_'+cfg.epoch+'_',props=new Map(),files=new Map();let seq=0,links=0,calculations=[];
@@ -1239,8 +1240,8 @@ test('rolling admission holds on policy, live state, receipt, dates, route or am
  }
 });
 
-function rollingBatchFixture(){
- const x=scheduledLinkFixture(),cfg=x.cfg,prior=x.f.initial,source=x.expectedSource;
+function rollingBatchFixture({nav=false}={}){
+ const x=scheduledLinkFixture({extraFunds:nav}),cfg=x.cfg,prior=x.f.initial,source=x.expectedSource;
  const runDate='2026-12-21',now=Date.parse(runDate+'T19:20:00+09:00'),begin=Date.parse('2026-12-19T00:00:00+09:00');
  const {window,days}=rollingDomesticFixture(),consumerSha=hash('consumer');
  const policyRef=x.put('rolling-domestic-policy-734',{scope:'DOMESTIC_NAV_CLOSE_ONLY',ownerApproved:true,
@@ -1260,24 +1261,33 @@ function rollingBatchFixture(){
   approvalReceipt:'issue734-comment-789',expectedActivePlanRef,nextPlanRef:plan,policyRef,calendarRef,consumerSha,
   approvedAt:begin-1000,expiresAt:end});
  x.set('rolling_domestic_activation_'+plan.sha,activation);
- const job=c.plan.jobs.find(j=>j.runDate===runDate&&j.kind==='CLOSE');
- const spec={kind:'CLOSE',date:runDate,codes:['005930'],sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha};
- const jobSha=hash(canonical(spec)),receipt=x.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',
-  confirmed:false,sourceEvidenceVerified:false,outcome:'SOURCE_ONLY',source,jobSha,planSha:plan.sha,job:spec,observedAt:now});
- x.set('market_source_'+jobSha,receipt);
- const rows=[[runDate,'005930','Domestic',130,'','NH_CLOSE']];
- const e={kind:'closingPrices',provider:'NH_REGULAR_CLOSE',sourceDate:runDate,receiptSha:receipt.sha,
-  rows,rowsSha:hash(canonical(rows)),rawSha:hash('rolling raw'),confirmed:true,sourceEvidenceVerified:true};
- const replay=x.put('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',publicationAuthorized:false,source,jobSha,
-  receiptSha:receipt.sha,extracts:[e],reviewSha:hash(canonical({source,receiptSha:receipt.sha,extracts:[e]}))});
- x.set('market_replay_'+jobSha,replay);
- const extract=x.put('market-date-extract',{scope:'VERIFIED_RAW_REPLAY_EXTRACT_ONLY',publicationAuthorized:false,
-  source,replayRef:replay,jobSha,sourceReceiptSha:receipt.sha,extract:e});
+ const jobs=c.plan.jobs.filter(j=>j.runDate===runDate&&j.kind===(nav?'NAV':'CLOSE'));
+ const objects=jobs.map(job=>{
+  const isNav=job.kind==='NAV',hanwha=job.code==='F00001',provider=isNav?(hanwha?'HANWHA_2045_CRPE':'KB_VALUE_ST'):'NH_REGULAR_CLOSE';
+  const target=isNav?job.from:runDate;
+  const spec=isNav?{kind:'NAV',code:job.code,from:job.from,to:job.to,closed:[]}:
+   {kind:'CLOSE',date:runDate,codes:['005930'],sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha};
+  const jobSha=hash(canonical(spec)),receipt=x.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',
+   confirmed:false,sourceEvidenceVerified:false,outcome:'SOURCE_ONLY',source,jobSha,planSha:plan.sha,job:spec,observedAt:now,
+   ...(isNav?{result:{classId:hanwha?'008942':'KR5223AQ0185'}}:{})});
+  x.set('market_source_'+jobSha,receipt);
+  const rows=isNav?[[target,job.code,hanwha?'Hanwha Fund':'KB Fund',1200,target,1000,1200,'',provider]]:
+   [[runDate,'005930','Domestic',130,'','NH_CLOSE']];
+  const e={kind:isNav?'nav':'closingPrices',provider,sourceDate:target,receiptSha:receipt.sha,
+   rows,rowsSha:hash(canonical(rows)),rawSha:hash('rolling raw '+provider),confirmed:true,sourceEvidenceVerified:true};
+  const replay=x.put('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',publicationAuthorized:false,source,jobSha,
+   receiptSha:receipt.sha,extracts:[e],reviewSha:hash(canonical({source,receiptSha:receipt.sha,extracts:[e]}))});
+  x.set('market_replay_'+jobSha,replay);
+  const extract=x.put('market-date-extract',{scope:'VERIFIED_RAW_REPLAY_EXTRACT_ONLY',publicationAuthorized:false,
+   source,replayRef:replay,jobSha,sourceReceiptSha:receipt.sha,extract:e});
+  return {job,receipt,extract,jobSha};
+ });
+ const {job,receipt,extract,jobSha}=objects[0];
  const env={...x.env,now:()=>now},later='2026-12-22';
  const authority={inspect:()=>x.f.authority.inspect(),io:{lock:fn=>fn(),readCommittedInputs:()=>prior,
   readState:()=>({rows:[[runDate],[later],[date]]})}};
  const calc=args=>({confirmed:true,rows:[[args.date,'fixture']]});
- return {x,job,receipt,activation,plan,run:(refs=[extract],sha=consumerSha)=>clone(ctx._prepareRollingScheduledMarketBatch734_(env,cfg,authority,x.expected,refs,calc,sha)),
+ return {x,job,receipt,activation,plan,policyRef,consumerSha,env,cfg,now,end,objects,run:(refs=objects.map(o=>o.extract),sha=consumerSha)=>clone(ctx._prepareRollingScheduledMarketBatch734_(env,cfg,authority,x.expected,refs,calc,sha)),
   extract,jobSha};
 }
 test('rolling batch prepares exact close evidence and all impacted dates, without linking or touching other inputs',()=>{
@@ -1295,4 +1305,32 @@ test('rolling batch fails closed on missing replay, duplicate receipt, or wrong 
  const a=rollingBatchFixture();assert.throws(()=>a.run([a.extract,a.extract]),/ROLLING_MARKET_BATCH_DUPLICATE/);
  const b=rollingBatchFixture();b.x.set('market_replay_'+b.jobSha,null);assert.throws(()=>b.run(),/MARKET_EXTRACT_READ734/);
  const c=rollingBatchFixture();assert.throws(()=>c.run([c.extract],hash('wrong')),/ROLLING_DOMESTIC_ACTIVE_ACTIVATION/);
+});
+
+test('rolling NAV batch requires both approved funds and independently reviewed valuation dates',()=>{
+ const f=rollingBatchFixture({nav:true}),head=f.x.f.head(),r=f.run();
+ assert.equal(r.outcome,'PREPARED_NOT_LINKED');
+ assert.deepEqual(r.proofs.map(p=>[p.proof.provider,p.run.targetDate,p.proof.navCalendarSha]),
+  f.objects.map(o=>[o.job.code==='F00001'?'HANWHA_2045_CRPE':'KB_VALUE_ST',o.job.from,o.job.navCalendarEvidenceSha]));
+ assert.equal(r.prepared.data.nav.length,2);
+ assert.deepEqual(r.prepared.data.closingPrices,clone(f.x.f.initial.inputs.closingPrices.data));
+ assert.deepEqual(r.prepared.impacts.map(x=>x.date),['2026-12-17','2026-12-18','2026-12-21','2026-12-22']);
+ assert.throws(()=>f.run([f.objects[0].extract]),/ROLLING_MARKET_BATCH_INCOMPLETE_BATCH/);
+ assert.deepEqual(f.x.f.head(),head);assert.equal(f.x.links(),0);
+});
+test('rolling policy provenance binds actual accepted records and distinguishes historic read from live approval',()=>{
+ const f=rollingBatchFixture(),b=f.run(),p=b.prepared,targets=p.impacts.map(x=>({route:'DEVICE',date:x.date}));
+ const a={policyRef:f.policyRef,planRef:f.plan,planSha:f.plan.sha,activationRef:f.activation,consumerSha:f.consumerSha,
+  sourceKind:'CLOSE',acceptedAt:f.now,expiresAt:f.end,controlSha:b.controlSha,expectedSource:p.expectedSource,nextSource:p.nextSource,
+  dataSha:hash(canonical(p.data)),evidenceSha:hash(canonical(p.evidence)),targetsSha:hash(canonical(targets)),
+  proofsSha:hash(canonical(b.proofs)),extractRefs:[f.extract]};
+ const v={kind:'publication-review',ownerReviewed:false,approvalOrigin:'ROLLING_DOMESTIC_OWNER_POLICY',policyApproval:a,
+  expiresAt:f.end,expectedSource:p.expectedSource,data:p.data,evidence:p.evidence,targets};
+ assert.equal(ctx._rollingPolicyRecordShape734_(v),true);
+ assert.equal(ctx._verifyRollingPolicyRecord734_(f.env,f.cfg,v,true),true);
+ assert.throws(()=>ctx._verifyRollingPolicyRecord734_(f.env,f.cfg,{...v,data:{nav:[]}},true),/PROVENANCE/);
+ assert.throws(()=>ctx._verifyRollingPolicyRecord734_(f.env,f.cfg,{...v,ownerReviewed:true},true),/PROVENANCE/);
+ const later={...f.env,now:()=>f.end+1,get:()=>null};
+ assert.equal(ctx._verifyRollingPolicyRecord734_(later,f.cfg,v,false),true);
+ assert.throws(()=>ctx._verifyRollingPolicyRecord734_(later,f.cfg,v,true),/PROVENANCE/);
 });
