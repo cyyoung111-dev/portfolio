@@ -852,9 +852,14 @@ function _ownerRefreshFromManagement1680_(env,expected,p){
  const next={...old};
  let expiry=Math.min(fence.expiresAt,x.expiresAt);
  const plans={};
+ // The existing publication is immutable and tied to the exact old control
+ // reference. Reuse only its verified preflight value in this renewal.
+ // issue() and the final CAS retain their independent provider readbacks.
+ let priorPublication=null;
+ const readPriorPublication=()=>priorPublication||(priorPublication=read(old.publicationRef,'publication'));
  for(const [k,kind] of Object.entries(kinds)){
   if(!old[k])continue;
-  const prior=read(old[k],kind);
+  const prior=k==='publicationRef'?readPriorPublication():read(old[k],kind);
   // Seed is immutable; rebind only its fence. All other existing records
   // must be supplied explicitly by the reviewed provider, not guessed.
   const v=k==='seedRef'?prior:p.records[k];
@@ -866,7 +871,7 @@ function _ownerRefreshFromManagement1680_(env,expected,p){
   if(fixedPublication&&(!same(v,prior)||!Number.isSafeInteger(prior.expiresAt)))fail('PUBLICATION_REVIEW_DRIFT');
   if(k!=='seedRef'&&!fixedPublication&&(!Number.isSafeInteger(v.expiresAt)||v.expiresAt<=old.expiresAt))fail('DEPENDENCY_EXPIRY');
   if(k==='readinessRef'&&old.publicationRef){
-   const pub=read(old.publicationRef,'publication');
+   const pub=readPriorPublication();
    if(pub.sourceReviewRef){
     const review=read(pub.sourceReviewRef,'publication-review');
     const operating=review.operatingReadinessRef?read(review.operatingReadinessRef,'operating-readiness-review'):null;

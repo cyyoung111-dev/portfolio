@@ -382,7 +382,15 @@ test('operating lease renewal preserves exact publication expiry and cannot revi
  assert.throws(()=>ctx._ownerRefreshFromManagement1680_(f.env,old,{...p,records:{...p.records,publicationRef:{...pub,expiresAt:3000}}}),/PUBLICATION_REVIEW_DRIFT/);
  assert.throws(()=>ctx._ownerRefreshFromManagement1680_(f.env,old,{...p,records:{...p.records,readinessRef:{...p.records.readinessRef,entries:ready.entries.map(e=>({...e,reviewExpiresAt:3000}))}}}),/REVIEWED_READINESS_DRIFT/);
  assert.deepEqual(f.pointer(),old);
- const renewed=ctx._ownerRefreshFromManagement1680_(f.env,old,p);
+ // Observe only preflight reads, not independent issue/CAS readbacks.
+ let priorReads=0,startedIssuing=false;
+ const originalRead=f.env.readAppData,originalFind=f.env.find;
+ const instrumented={...f.env,readAppData(r){
+  if(!startedIssuing&&r.id===out.publicationRef.id)priorReads++;
+  return originalRead(r);
+ },find(name){startedIssuing=true;return originalFind(name);}};
+ const renewed=ctx._ownerRefreshFromManagement1680_(instrumented,old,p);
+ assert.equal(priorReads,1);assert.equal(startedIssuing,true);
  assert.equal(renewed.expiresAt,3000);assert.equal(renewed.writesOpen,true);
  const c=JSON.parse(f.files.get(f.pointer().id).text),after=JSON.parse(f.files.get(c.publicationRef.id).text);
  assert.equal(after.expiresAt,1900);assert.equal(after.sourceReviewRef.sha,ref.sha);assert.equal(after.fenceReceiptSha,c.fenceReceiptSha);
