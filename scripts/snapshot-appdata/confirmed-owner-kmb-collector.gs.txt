@@ -209,8 +209,11 @@ function _ownerCollectKmbMar734_(target,existing,closed,retainRaw){
  if(resp.getResponseCode()!==200)throw Error('KMB_MAR_TRANSPORT');
  const raw=resp.getContent(),rows=_decodeKmbXls734_(raw);
  const rawSha=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,raw).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
- const plan=_planKmbMar734_(target,existing,rows,first,closed,today);
- const catchup=plan.status==='REVIEW_PREVIOUS_GAP'?_planKmbMarCatchup734_(target,existing,rows,first,closed,today):null;
+ // The catch-up planner already performs the single-day checks once.
+ // Surface its final decision, not the provisional gap status, so an
+ // entire verified batch can advance without another provider request.
+ const plan=_planKmbMarCatchup734_(target,existing,rows,first,closed,today);
+ const catchup=['APPEND_BATCH_CANDIDATE_ONLY','FX_CATCHUP_INCOMPLETE','FX_CATCHUP_RANGE_REVIEW_REQUIRED'].includes(plan.status)?plan:null;
  const observedAt=new Date().toISOString();
  if(typeof retainRaw==='function')retainRaw(raw,{target,first,rawSha,responseBytes:raw.length,observedAt});
  return {...plan,...(catchup?{catchup}:{}),rawSha,responseBytes:raw.length,first,rows,observedAt};

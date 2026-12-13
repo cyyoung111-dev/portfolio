@@ -7,18 +7,18 @@ const ctx=vm.createContext({});
 vm.runInContext(readFileSync(new URL('./confirmed-owner-kmb-collector.gs.txt',import.meta.url),'utf8'),ctx);
 const decode=ctx._decodeKmbXls734_,plan=ctx._planKmbMar734_;
 const plain=x=>JSON.parse(JSON.stringify(x));
-function fixture(mini=false,financial=false){
+function fixture(mini=false,financial=false,period=[['2026/12/10',1400],['2026/12/11',1401]]){
  const word=n=>{const b=Buffer.alloc(2);b.writeUInt16LE(n);return b;};
  const dword=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n>>>0);return b;};
  const rec=(id,body)=>Buffer.concat([word(id),word(body.length),body]);
  const bof=type=>rec(0x809,Buffer.concat([word(0x600),word(type),Buffer.alloc(12)]));
- const eof=rec(0xa,Buffer.alloc(0)),s=financial?['통화명','통화코드','대미환율','대원화환율','미국 달러','USD']:['일자','매매기준율','2026/12/10','2026/12/11'];
+ const eof=rec(0xa,Buffer.alloc(0)),s=financial?['통화명','통화코드','대미환율','대원화환율','미국 달러','USD']:['일자','매매기준율',...period.map(r=>r[0])];
  const sst=rec(0xfc,Buffer.concat([dword(s.length),dword(s.length),...s.map(x=>Buffer.concat([word(x.length),Buffer.from([1]),Buffer.from(x,'utf16le')]))]));
  const name=financial?'재정환율 (일자별)':'외환환율 (일자별)',bound=o=>rec(0x85,Buffer.concat([dword(o),Buffer.from([0,0,name.length,1]),Buffer.from(name,'utf16le')]));
  const label=(r,c,i)=>rec(0xfd,Buffer.concat([word(r),word(c),word(0),dword(i)]));
  const number=(r,c,n)=>{const a=Buffer.alloc(8);a.writeDoubleLE(n);return rec(0x203,Buffer.concat([word(r),word(c),word(0),a]));};
  const global=Buffer.concat([bof(5),bound(0),sst,eof]);
- const book=Buffer.concat([bof(5),bound(global.length),sst,eof,bof(0x10),...(financial?[label(0,0,0),label(0,1,1),label(0,2,2),label(0,3,3),label(1,0,4),label(1,1,5),number(1,2,1),number(1,3,1401)]:[label(0,0,0),label(0,1,1),label(1,0,2),number(1,1,1400),label(2,0,3),number(2,1,1401)]),eof]);
+ const book=Buffer.concat([bof(5),bound(global.length),sst,eof,bof(0x10),...(financial?[label(0,0,0),label(0,1,1),label(0,2,2),label(0,3,3),label(1,0,4),label(1,1,5),number(1,2,1),number(1,3,1401)]:[label(0,0,0),label(0,1,1),...period.flatMap((r,i)=>[label(i+1,0,i+2),number(i+1,1,r[1])])]),eof]);
  const sectors=mini?4:10,b=Buffer.alloc((sectors+1)*512),E=0xfffffffe,F=0xffffffff;
  Buffer.from('d0cf11e0a1b11ae1','hex').copy(b);b.writeUInt16LE(3,26);b.writeUInt16LE(0xfffe,28);b.writeUInt16LE(9,30);b.writeUInt16LE(6,32);b.writeUInt32LE(1,44);b.writeUInt32LE(1,48);b.writeUInt32LE(4096,56);b.writeUInt32LE(mini?2:E,60);b.writeUInt32LE(mini?1:0,64);b.writeUInt32LE(E,68);b.fill(255,76,512);b.writeUInt32LE(0,76);
  const fat=b.subarray(512,1024);fat.fill(255);fat.writeUInt32LE(0xfffffffd,0);fat.writeUInt32LE(E,4);
@@ -135,4 +135,28 @@ test('date-less financial XLS requires exact official HTML date, MAR and USD rat
  assert.throws(()=>run({...raw,html:pack(Buffer.from(html.replace('1,401.00','1,402.00')))}),/USD_MATCH/);
  assert.throws(()=>run({...raw,html:pack(Buffer.from(html.replace('1,401.00','1,402.00').replace('>1401<','>1402<')))}),/RATE_CONFLICT/);
  assert.throws(()=>run({...raw,financialXls:{...raw.financialXls,sha:'0'.repeat(64)}}),/HASH/);
+});
+
+test('actual KMB collector returns the final catch-up outcome from one retained official response',()=>{
+ const src=readFileSync(new URL('./confirmed-owner-kmb-collector.gs.txt',import.meta.url),'utf8');
+ const period=[['2026/12/10',1400],['2026/12/11',1401],['2026/12/14',1402],['2026/12/15',1403]];
+ function collect(rows){
+  const raw=fixture(false,false,rows);let requests=0,retained=0;
+  const sandbox=vm.createContext({Utilities:{formatDate:()=> '2026-12-15',DigestAlgorithm:{SHA_256:'sha256'},
+   computeDigest:(algorithm,b)=>Array.from(createHash(algorithm).update(b).digest())},
+   UrlFetchApp:{fetch(url){requests++;assert.ok(url.includes('dType=USD')&&url.includes('eDate=2026-12-15'));
+    return {getResponseCode:()=>200,getContent:()=>raw};}}});
+  vm.runInContext(src,sandbox);
+  const result=plain(sandbox._ownerCollectKmbMar734_('2026-12-15',existing,[],(bytes,meta)=>{
+   retained++;assert.equal(bytes,raw);assert.equal(meta.rawSha,createHash('sha256').update(raw).digest('hex'));
+  }));
+  assert.equal(requests,1);assert.equal(retained,1);assert.equal(result.write,false);
+  return result;
+ }
+ const ok=collect(period);
+ assert.equal(ok.status,'APPEND_BATCH_CANDIDATE_ONLY');assert.deepEqual(ok.candidates,[
+  ['2026-12-11','USD',1401,'KMB','MAR_2026'],['2026-12-14','USD',1402,'KMB','MAR_2026'],['2026-12-15','USD',1403,'KMB','MAR_2026']]);
+ assert.deepEqual(ok.catchup.candidates,ok.candidates);
+ const missing=collect(period.filter(r=>r[0]!=='2026/12/14'));
+ assert.equal(missing.status,'FX_CATCHUP_INCOMPLETE');assert.equal(missing.firstUnverified,'2026-12-14');assert.equal(missing.candidates,undefined);
 });
