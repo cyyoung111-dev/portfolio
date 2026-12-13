@@ -360,9 +360,11 @@ function _prepareDec18KmbBatch734_(env,cfg,authority,expected,refs,calculate,cod
 // domestic plan transition. Network collection never holds the UserLock.
 function _ownerRunScheduledKmbFxGas734_(handler,event){
  if(handler!=='runPortfolioCloseBackfill2210')return {outcome:'FX_NOT_APPLICABLE'};
- const owner=_confirmedInstalledPorts_(),cfg=owner.cfg,env=_ownerControlRecordGasEnv1680_();
- const today=new Date(env.now()+9*3600000).toISOString().slice(0,10),root='confirmed_install_'+cfg.epoch+'_';
+ // Reject non-pilot dates before opening owner ports or reading control records.
+ const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
  if(!/^2026-12-1[4-8]$/.test(today))return {outcome:'FX_NOT_APPLICABLE'};
+ const owner=_confirmedInstalledPorts_(),cfg=owner.cfg,env=_ownerControlRecordGasEnv1680_();
+ const root='confirmed_install_'+cfg.epoch+'_';
  const policy=_readDec18UnattendedPolicy734_(env,cfg);
  if(!policy)return {outcome:'FX_NO_POLICY'};
  const proof=_readDec18KmbDateProof734_(env,cfg,policy,today);

@@ -856,3 +856,18 @@ test('KMB clock requires separate reviewed FX date evidence; missing or stale pr
   {closed:[today]},{expiresAt:now}])assert.throws(()=>read(fixture(patch)),/DEC18_KMB_DATE_PROOF/);
  assert.equal(read(fixture({calendarStatus:'CLOSED',closed:[today]})).body.calendarStatus,'CLOSED');
 });
+
+test('KMB clock skips out-of-pilot KST dates and other handlers before opening owner ports',()=>{
+ const code=readFileSync(new URL('./confirmed-owner-fx-publication734.gs.txt',import.meta.url),'utf8');
+ let now=Date.parse('2026-12-13T23:59:59+09:00'),opens=0;
+ class Clock extends Date{static now(){return now;}}
+ const sandbox=vm.createContext({Date:Clock,_confirmedInstalledPorts_:()=>{opens++;throw Error('OWNER_PORT_OPENED');}});
+ vm.runInContext(code,sandbox);
+ const run=handler=>sandbox._ownerRunScheduledKmbFxGas734_(handler,{});
+ for(const date of ['2026-12-13T23:59:59+09:00','2026-12-19T00:00:00+09:00','2027-01-01T22:10:00+09:00']){
+  now=Date.parse(date);assert.equal(run('runPortfolioCloseBackfill2210').outcome,'FX_NOT_APPLICABLE');
+ }
+ now=Date.parse('2026-12-14T00:00:00+09:00');
+ assert.equal(run('runDailyPortfolioClose1900').outcome,'FX_NOT_APPLICABLE');assert.equal(opens,0);
+ assert.throws(()=>run('runPortfolioCloseBackfill2210'),/OWNER_PORT_OPENED/);assert.equal(opens,1);
+});
