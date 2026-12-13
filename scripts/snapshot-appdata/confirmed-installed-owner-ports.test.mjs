@@ -864,3 +864,23 @@ test('expired recovery requires authority commit lock and performs final observa
  assert.throws(()=>b.run(()=>b.evidence,{...b.env,commitGuard(){throw Error('AUTHORITY_BUSY');}}),/AUTHORITY_BUSY/);
  assert.equal(JSON.parse(b.props.get(b.k)).sha,b.old.sha);assert.ok(b.props.has(b.ak));
 });
+
+test('control transport preserves legacy reference names, distinguishes provider marker and never falls back after envelope error',()=>{
+ const raw='{"kind":"control","label":"한글"}',sha=hash(raw),ref={id:'fixture_appdata_123456789',name:'portfolio-owner-fixture-epoch-123-control-'+sha+'.json',sha};
+ const codec=ctx._ownerAppDataEnvelopeCodec734_({
+  utf8Encode:s=>Buffer.from(s),utf8Decode:b=>Buffer.from(b).toString('utf8'),hashBytes:b=>createHash('sha256').update(b).digest('hex'),
+  base64Encode:b=>Buffer.from(b).toString('base64'),base64Decode:s=>Buffer.from(s,'base64')},1024);
+ const value=codec.encode(raw,sha),meta={...ref,spaces:['appDataFolder']};
+ let rest=0,advanced=0,marker,body=value;
+ const read=(r=ref)=>ctx._ownerReadAppDataMetadata734_(r,(id,o)=>{
+  assert.equal(o.fields,'id,name,spaces,appProperties');
+  return {...meta,appProperties:marker===undefined?{}:{portfolioTransport:marker}};
+ },()=>{rest++;return raw;},'BAD',{codec:()=>codec,media:()=>{advanced++;return body;}});
+ assert.equal(read().text,raw);assert.equal(rest,1);assert.equal(advanced,0);
+ marker='BASE64_ENVELOPE_V1';assert.equal(read().text,raw);assert.equal(advanced,1);assert.equal(rest,1);
+ body={...value,payloadBytes:value.payloadBytes+1};
+ assert.throws(()=>read(),/ENVELOPE_UNVERIFIED/);assert.equal(rest,1);assert.equal(advanced,2);
+ marker='unknown';assert.throws(()=>read(),/BAD/);assert.equal(advanced,2);
+ marker='BASE64_ENVELOPE_V1';assert.throws(()=>read({...ref,sha:hash('different')}),/BAD/);assert.equal(rest,1);
+ assert.equal(ctx._ownerControlEnvelopeName734_('portfolio-owner-fixture-epoch-123-publication-'+sha+'.json'),null);
+});

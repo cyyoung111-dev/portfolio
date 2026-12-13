@@ -401,11 +401,19 @@ function _withConfirmedScheduledUserLock734_(lock,fn){
 // Metadata-only Advanced Drive transport. The actual media text remains REST:
 // Advanced Drive alt=media returned a parsed object in the owner probe (734).
 // Never reserialize it or retry an unsuccessful metadata call via UrlFetch.
-function _ownerReadAppDataMetadata734_(ref,metadata,media,errorCode){
+function _ownerReadAppDataMetadata734_(ref,metadata,media,errorCode,envelope){
+ const eligible=!!envelope&&!!_ownerControlEnvelopeName734_(ref?.name);
  if(!ref||typeof ref.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||
     typeof ref.name!=='string'||!ref.name)throw Error(errorCode);
- const m=metadata(ref.id,{fields:'id,name,spaces'});
+ const m=metadata(ref.id,{fields:eligible?'id,name,spaces,appProperties':'id,name,spaces'});
  if(!m||m.id!==ref.id||m.name!==ref.name||!Array.isArray(m.spaces)||!m.spaces.includes('appDataFolder'))throw Error(errorCode);
+ // The provider marker selects the exact transport, never an error fallback.
+ // Old references keep their existing id/name/payload SHA contract.
+ if(eligible&&m.appProperties?.portfolioTransport!==undefined){
+  const parsed=_ownerControlEnvelopeName734_(ref.name);
+  if(m.appProperties.portfolioTransport!=='BASE64_ENVELOPE_V1'||ref.sha!==parsed.sha)throw Error(errorCode);
+  return {name:m.name,text:envelope.codec().decode(envelope.media(ref.id,{alt:'media'}),ref.sha)};
+ }
  const text=media('/drive/v3/files/'+ref.id+'?alt=media');
  if(typeof text!=='string')throw Error(errorCode);
  return {name:m.name,text};
@@ -492,7 +500,7 @@ function _confirmedInstalledOwnerPorts_(){
    return f;
   },
   readAppData(ref){
-   return _ownerReadAppDataMetadata734_(ref,(id,opts)=>Drive.Files.get(id,opts),get,'CONFIRMED_PORT_APPDATA_IDENTITY');
+   return _ownerReadAppDataMetadata734_(ref,(id,opts)=>Drive.Files.get(id,opts),get,'CONFIRMED_PORT_APPDATA_IDENTITY',_ownerControlEnvelopeGasRead734_(props));
   }
  });
 }
@@ -606,14 +614,25 @@ function _ownerControlRecordGasEnv1680_(){
    // No retry or fallback after an uncertain create. The caller still verifies
    // exact scoped lookup, raw UTF-8 media and SHA before pointer publication.
    if(typeof name!=='string'||!name||typeof body!=='string')throw Error('OWNER_STAGE_CREATE_UNCERTAIN');
-   const r=Drive.Files.create({name,parents:['appDataFolder'],mimeType:'application/json'},
-    Utilities.newBlob(body,'application/json',name),{fields:'id,name,spaces'});
+   const parsed=_ownerControlEnvelopeName734_(name);
+   const marked=parsed&&props.getProperty('confirmed_owner_control_envelope_v1')==='enabled';
+   const meta={name,parents:['appDataFolder'],mimeType:'application/json'};
+   let payload=body;
+   if(marked){
+    const cfg=JSON.parse(props.getProperty('confirmed_install_config_v1')||'null');
+    if(!cfg||cfg.epoch!==parsed.epoch||cfg.projectId!==ScriptApp.getScriptId())throw Error('OWNER_STAGE_CREATE_UNCERTAIN');
+    meta.appProperties={portfolioTransport:'BASE64_ENVELOPE_V1'};
+    payload=JSON.stringify(_ownerControlEnvelopeGasRead734_(props).codec().encode(body,parsed.sha));
+   }
+   const r=Drive.Files.create(meta,Utilities.newBlob(payload,'application/json',name),
+    {fields:marked?'id,name,spaces,appProperties':'id,name,spaces'});
    if(!r||r.name!==name||!/^[A-Za-z0-9_-]{15,180}$/.test(r.id||'')||
-      !Array.isArray(r.spaces)||!r.spaces.includes('appDataFolder'))throw Error('OWNER_STAGE_CREATE_UNCERTAIN');
+      !Array.isArray(r.spaces)||!r.spaces.includes('appDataFolder')||
+      (marked&&r.appProperties?.portfolioTransport!=='BASE64_ENVELOPE_V1'))throw Error('OWNER_STAGE_CREATE_UNCERTAIN');
    return r;
   },
   readAppData(r){
-   return _ownerReadAppDataMetadata734_(r,(id,opts)=>Drive.Files.get(id,opts),get,'OWNER_STAGE_OBJECT');
+   return _ownerReadAppDataMetadata734_(r,(id,opts)=>Drive.Files.get(id,opts),get,'OWNER_STAGE_OBJECT',_ownerControlEnvelopeGasRead734_(props));
   }
  };
 }
@@ -1456,4 +1475,25 @@ function _ownerRecoverExpiredControl734_(env,expected,candidate,observe){
     sourceGeneration:first.source.sourceGeneration,naturalRenewalVerified:false};
   });
  });
+}
+
+// New control record names already contain the exact payload SHA. Reuse the
+// existing immutable naming/validation contract; old files are unmodified.
+// Envelope creation remains OFF until every deployed reader is compatible.
+function _ownerControlEnvelopeName734_(name){
+ const m=typeof name==='string'&&name.match(/^portfolio-owner-([A-Za-z0-9_-]{12,80})-(control|fence|exclusion|schedule-approval|backup-policy|readiness)-([a-f0-9]{64})\.json$/);
+ return m?{epoch:m[1],kind:m[2],sha:m[3]}:null;
+}
+function _ownerControlEnvelopeGasRead734_(props){
+ return {media:(id,opts)=>Drive.Files.get(id,opts),codec(){
+  const cfg=JSON.parse(props.getProperty('confirmed_install_config_v1')||'null');
+  if(!cfg||cfg.projectId!==ScriptApp.getScriptId()||!Number.isSafeInteger(cfg.maxObjectBytes)||cfg.maxObjectBytes<1000)
+   throw Error('OWNER_APPDATA_ENVELOPE_CONFIG');
+  return _ownerAppDataEnvelopeCodec734_({
+   utf8Encode:s=>Utilities.newBlob(s).getBytes(),
+   utf8Decode:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),
+   hashBytes:b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join(''),
+   base64Encode:b=>Utilities.base64Encode(b),base64Decode:s=>Utilities.base64Decode(s)
+  },cfg.maxObjectBytes);
+ }};
 }
