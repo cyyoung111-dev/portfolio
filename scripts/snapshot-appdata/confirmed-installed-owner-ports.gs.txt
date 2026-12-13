@@ -1311,3 +1311,66 @@ function _ownerReadAppDataEnvelopeCandidate734_(ref,metadata,media,codec){
     !m.spaces.includes('appDataFolder')||m.appProperties?.portfolioTransport!=='BASE64_ENVELOPE_V1')fail();
  return {name:m.name,text:codec.decode(media(ref.id,{alt:'media'}),ref.sha)};
 }
+
+// Private migration staging candidate. Preserve the old pointer and all raw
+// objects. Copies are NOT active control references. A separate reviewed
+// recovery must build a new control graph, validate live authority and CAS.
+function _ownerStageEnvelopeCopies734_(env,cfg,expected,records,codec){
+ const fail=c=>{throw Error('OWNER_ENVELOPE_STAGE_'+c);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const kinds=['control','fence','exclusion','schedule-approval','backup-policy',
+  'readiness','publication','publication-review','operating-readiness-review'];
+ const key='confirmed_install_'+cfg.epoch+'_control_ref';
+ const current=()=>JSON.parse(env.get(key)||'null');
+ return env.withUserLock(()=>{
+  if(!expected||!same(current(),expected)||!Array.isArray(records)||records.length!==kinds.length)fail('POINTER_OR_SCOPE');
+  const map=new Map(),ids=new Set(),prepared=[];
+  for(const r of records){
+   if(!r||!kinds.includes(r.kind)||map.has(r.kind)||!r.ref||!hex(r.ref.sha)||
+      !/^[A-Za-z0-9_-]{15,180}$/.test(r.ref.id||'')||ids.has(r.ref.id)||
+      r.ref.name!=='portfolio-owner-'+cfg.epoch+'-'+r.kind+'-'+r.ref.sha+'.json')fail('REFERENCE');
+   map.set(r.kind,r.ref);ids.add(r.ref.id);
+  }
+  if(!same(map.get('control'),expected))fail('ROOT');
+  // Read the exact old bytes and validate all nine objects before any create.
+  for(const [kind,ref] of map){
+   const raw=env.readRaw(ref);
+   if(!raw||raw.name!==ref.name||typeof raw.text!=='string'||env.hash(raw.text)!==ref.sha)fail('RAW_DIGEST');
+   const obj=JSON.parse(raw.text);
+   if(!obj||obj.kind!==kind||['epoch','projectId','cloudAppId','packageSha'].some(k=>obj[k]!==cfg[k]))fail('IDENTITY');
+   prepared.push({kind,ref,obj,envelope:codec.encode(raw.text,ref.sha)});
+  }
+  const root=prepared.find(p=>p.kind==='control').obj;
+  const pub=prepared.find(p=>p.kind==='publication').obj;
+  const review=prepared.find(p=>p.kind==='publication-review').obj;
+  for(const [field,kind] of Object.entries({fenceRef:'fence',exclusionRef:'exclusion',
+    scheduleApprovalRef:'schedule-approval',backupPolicyRef:'backup-policy',
+    readinessRef:'readiness',publicationRef:'publication'})){
+   if(!same(root[field],map.get(kind)))fail('GRAPH');
+  }
+  if(!same(pub.sourceReviewRef,map.get('publication-review'))||
+     !same(review.operatingReadinessRef,map.get('operating-readiness-review')))fail('GRAPH');
+  // Fail closed if this exact nine-record scope does not cover the root.
+  for(const field of ['seedRef','navFileRef','navCatalogRef','navMutationRef','observationCatalogRef'])
+   if(root[field])fail('UNSUPPORTED_GRAPH');
+  if(!same(current(),expected))fail('POINTER_DRIFT');
+  const copies=[];
+  for(const p of prepared){
+   const name='portfolio-owner-envelope-v1-'+cfg.epoch+'-'+p.kind+'-'+p.ref.sha+'.json';
+   let hits=env.findEnvelope(name);
+   if(!Array.isArray(hits)||hits.length>1)fail('AMBIGUOUS');
+   if(!hits.length){
+    const issued=env.createEnvelope(name,p.envelope);
+    hits=env.findEnvelope(name);
+    if(!issued||hits.length!==1||issued.id!==hits[0].id)fail('CREATE_UNCERTAIN');
+   }
+   const ref={id:hits[0].id,name,sha:p.ref.sha,transport:'BASE64_ENVELOPE_V1'};
+   const text=codec.decode(env.readEnvelope(ref),ref.sha);
+   if(env.hash(text)!==p.ref.sha)fail('COPY_DIGEST');
+   copies.push({kind:p.kind,original:p.ref,copy:ref});
+  }
+  if(!same(current(),expected))fail('POINTER_DRIFT');
+  return {outcome:'COPIES_STAGED_NOT_ACTIVE',count:copies.length,copies,writesAuthorized:false};
+ });
+}

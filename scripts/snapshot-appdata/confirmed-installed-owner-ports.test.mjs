@@ -748,3 +748,34 @@ test('isolated envelope codec preserves original UTF-8 bytes and rejects altered
  assert.throws(()=>read({...ref,transport:undefined}),/ENVELOPE_REFERENCE/);
  assert.equal(reads,1);
 });
+
+test('nine-record envelope staging retains original pointer and refuses invalid graph before creating copies',()=>{
+ const f=fixture();
+ const cfg=f.cfg,records=[];
+ const add=(kind,v)=>{const ref=f.put(kind,v);records.push({kind,ref});return ref;};
+ const fence=add('fence',{}),exclusion=add('exclusion',{}),scheduleApprovalRef=add('schedule-approval',{}),
+  backupPolicyRef=add('backup-policy',{}),readinessRef=add('readiness',{});
+ const operatingReadinessRef=add('operating-readiness-review',{});
+ const sourceReviewRef=add('publication-review',{operatingReadinessRef});
+ const publicationRef=add('publication',{sourceReviewRef});
+ const expected=add('control',{fenceRef:fence,exclusionRef:exclusion,scheduleApprovalRef,backupPolicyRef,readinessRef,publicationRef,expiresAt:1});
+ const key=f.prefix+'control_ref';
+ f.props.set(key,JSON.stringify(expected));
+ const codec=ctx._ownerAppDataEnvelopeCodec734_({
+  utf8Encode:s=>Buffer.from(s),utf8Decode:b=>Buffer.from(b).toString('utf8'),
+  hashBytes:b=>createHash('sha256').update(b).digest('hex'),base64Encode:b=>Buffer.from(b).toString('base64'),
+  base64Decode:s=>Buffer.from(s,'base64')},2000000);
+ const copies=new Map();let creates=0;
+ const env={...f.env,readRaw:r=>f.files.get(r.id),findEnvelope:n=>copies.has(n)?[copies.get(n)]:[],
+  createEnvelope(n,media){const r={id:'fixture_envelope_'+(++creates)+'_123456789',name:n,media};copies.set(n,r);return r;},
+  readEnvelope:r=>copies.get(r.name).media};
+ const before=f.props.get(key);
+ const bad=records.map(r=>r.kind==='fence'?{...r,ref:{...r.ref,sha:hash('wrong')}}:r);
+ assert.throws(()=>ctx._ownerStageEnvelopeCopies734_(env,cfg,expected,bad,codec),/REFERENCE/);
+ assert.equal(creates,0);
+ const result=ctx._ownerStageEnvelopeCopies734_(env,cfg,expected,records,codec);
+ assert.equal(result.outcome,'COPIES_STAGED_NOT_ACTIVE');assert.equal(result.count,9);assert.equal(result.writesAuthorized,false);
+ assert.equal(creates,9);assert.equal(f.props.get(key),before);
+ assert.equal(ctx._ownerStageEnvelopeCopies734_(env,cfg,expected,records,codec).count,9);
+ assert.equal(creates,9);assert.equal(f.props.get(key),before);
+});
