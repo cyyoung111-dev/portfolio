@@ -268,3 +268,23 @@ test('dashboard uses one verified capture, keeps stored rows on valuation drift,
  assert.equal(captures,3);assert.equal(calculates,2);
  auth=false;assert.equal(run().error,'INDEPENDENT_WRITER_AUTH_DENIED');assert.equal(captures,3);
 });
+
+test('mobile stored evaluation labels distinguish connection, loading and valuation dates; stale attribution is not rendered',()=>{
+ const html=fixture().ctx._confirmedDeviceHtml_(),client=html.split('<script>')[1].split('</script>')[0];
+ new vm.Script(client);
+ assert.doesNotMatch(html,/운영 전환 이후 조회 가능합니다/);
+ assert.match(html,/연결한 후 평가내역을 조회하십시오/);
+ assert.match(client,/운영 전환 중 · 평가 조회 보류/);
+ assert.match(client,/저장된 평가내역 조회 중/);
+ assert.match(client,/최근 저장 평가일/);
+ assert.match(client,/당일 실시간 시세 아님/);
+ const start=client.indexOf('function dashboardAttributionForDate('),end=client.indexOf('function showDashboard(',start);
+ assert.ok(start>=0&&end>start);
+ const select=vm.runInNewContext(client.slice(start,end)+'\ndashboardAttributionForDate',{});
+ const current={date:'2026-12-11',positions:[{code:'A',pricePnl:1}]};
+ assert.equal(select({fxAttribution:current},'2026-12-11'),current);
+ assert.equal(select({fxAttribution:current},'2026-12-10'),null);
+ assert.equal(select({},'2026-12-11'),null);
+ assert.match(client,/const attribution=dashboardAttributionForDate\(d,n.date\)/);
+ assert.match(client,/if\(!byCode.has\(p.code\)\)byCode.set\(p.code,p\)/);
+});
