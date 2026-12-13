@@ -610,7 +610,7 @@ function _ownerControlRecordGasEnv1680_(){
 }
 // Temporary owner-editor helper. Not a web action, not an activation function.
 // Candidate records MUST already be issued from actual independently reviewed evidence.
-function _ownerSwapControlCandidate1680_(env,expected,candidate){
+function _ownerControlCandidateVerifier1680_(env){
  const fail=c=>{throw Error('OWNER_CONTROL_SWAP_'+c);};
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
  const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
@@ -674,6 +674,24 @@ function _ownerSwapControlCandidate1680_(env,expected,candidate){
   }
   return c;
  }
+ return {fail,same,key,current,check};
+}
+// Private read-only reconciliation. This verifies an exact expected pointer,
+// not a renewal receipt, current input generation, or permission to write.
+// No automatic retry or pointer rollback follows an uncertain commit.
+function _ownerInspectCommittedControl1680_(env,expected){
+ const {fail,same,current,check}=_ownerControlCandidateVerifier1680_(env);
+ return env.withUserLock(()=>{
+  if(!expected||!same(current(),expected))fail('STALE_POINTER');
+  const c=check(expected);
+  if(!same(current(),expected))fail('STALE_POINTER');
+  if(c.expiresAt<=env.now())fail('EXPIRED_DURING_CHECK');
+  return {verified:true,mode:c.mode,writesOpen:c.writesOpen,
+   routeActive:c.routeActive,expiresAt:c.expiresAt,controlSha:expected.sha};
+ });
+}
+function _ownerSwapControlCandidate1680_(env,expected,candidate){
+ const {fail,same,key,current,check}=_ownerControlCandidateVerifier1680_(env);
  return env.withUserLock(()=>{
   const old=current();
   if(!same(old,expected))fail('STALE_POINTER');
@@ -690,10 +708,18 @@ function _ownerSwapControlCandidate1680_(env,expected,candidate){
     if(prev[k]&&!c[k])fail('DROPPED_DEPENDENCY');
   }
   if(!same(current(),expected))fail('STALE_POINTER');
-  env.set(key,JSON.stringify(candidate));
-  // Uncertain write: report, do NOT blindly retry or restore old authority.
-  if(!same(current(),candidate))fail('WRITE_UNCERTAIN');
-  const after=check(current());
+  let after;
+  try{
+   env.set(key,JSON.stringify(candidate));
+   // Uncertain write: report, do NOT blindly retry or restore old authority.
+   if(!same(current(),candidate))fail('WRITE_UNCERTAIN');
+   after=check(current());
+  }catch(err){
+   // The write may already have committed. Keep the original exception and
+   // identify this stage without emitting any financial data or identifiers.
+   try{console.warn('OWNER_CONTROL_SWAP_POST_WRITE_UNVERIFIED');}catch(_){}
+   throw err;
+  }
   return {verified:true,mode:after.mode,writesOpen:after.writesOpen,
    routeActive:after.routeActive,expiresAt:after.expiresAt,controlSha:candidate.sha};
  });

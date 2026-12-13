@@ -626,3 +626,33 @@ test('owner control AppData lookup and creation use Advanced Drive while raw rea
  mode='uncertain';assert.throws(()=>env.create(name,body),/provider uncertain/);
  assert.equal(creates,3);assert.equal(reads,1);
 });
+
+test('uncertain post-CAS control read is reconciled read-only, without restoring or rewriting the pointer',()=>{
+ const f=reviewedIssueFixture(),fileId='fixture_source_123456789';
+ f.props.set(f.prefix+'legacy_source_file_id',fileId);
+ const fence=f.put('fence',{ownerReviewed:true,sourceFrozen:true,expiresAt:2000,sourceFileIdSha:hash(fileId),sourceVersion:'1',observedAt:900});
+ f.control.fenceRef=fence;f.control.fenceReceiptSha=fence.sha;
+ const seed=JSON.parse(f.files.get(f.control.seedRef.id).text);
+ f.control.seedRef=f.put('seed',{...seed,fenceReceiptSha:fence.sha});f.setControl();
+ const review={...f.review,fenceReceiptSha:fence.sha};
+ const ref=f.put('publication-review',review);
+ const out=ctx._ownerIssueReviewedPublication1680_(f.env,f.authority,f.pointer(),ref,()=>({confirmed:true,rows:[['fixture']]}));
+ const old=f.pointer(),pub=JSON.parse(f.files.get(out.publicationRef.id).text),ready=JSON.parse(f.files.get(out.readinessRef.id).text);
+ const p={expiresAt:3000,lockObservation:{metadata:{id:fileId,ownedByMe:true,trashed:false,mimeType:'application/vnd.google-apps.spreadsheet',version:'1',contentRestrictions:[{readOnly:true}]},observedAt:1000},
+  exclusion:{ownerReviewed:true,legacyExcluded:true,activeLegacyWriters:0,expiresAt:3000},
+  records:{publicationRef:pub,readinessRef:{...ready,expiresAt:3000}}};
+ let writes=0,blocked=false;
+ const env={...f.env,set(k,v){f.env.set(k,v);if(k===f.prefix+'control_ref'){writes++;blocked=true;}},
+  readAppData(r){if(blocked)throw Error('synthetic quota');return f.env.readAppData(r);}};
+ assert.throws(()=>ctx._ownerRefreshFromManagement1680_(env,old,p),/synthetic quota/);
+ const committed=f.pointer();assert.notDeepEqual(committed,old);assert.equal(writes,1);
+ assert.throws(()=>ctx._ownerInspectCommittedControl1680_(env,committed),/synthetic quota/);
+ assert.throws(()=>ctx._ownerInspectCommittedControl1680_(env,old),/STALE_POINTER/);
+ blocked=false;
+ const verified=ctx._ownerInspectCommittedControl1680_(env,committed);
+ assert.equal(verified.verified,true);assert.equal(verified.expiresAt,3000);assert.equal(verified.controlSha,committed.sha);
+ assert.equal(writes,1);assert.deepEqual(f.pointer(),committed);
+ f.files.get(committed.id).text+=' ';
+ assert.throws(()=>ctx._ownerInspectCommittedControl1680_(env,committed),/DIGEST/);
+ assert.equal(writes,1);
+});
