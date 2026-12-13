@@ -40,7 +40,16 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   !isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
  const authority=_makeConfirmedInputAuthority_(port,cfg);
  const writer=_makeConfirmedInputSnapshotWriter_(authority.io,cfg);
- const coordinator=_makeConfirmedCalculationCoordinator_(writer,port.hash,_makeConfirmedFinancialCalculator_());
+ const calculator=_makeConfirmedFinancialCalculator_();
+ // One-shot, invocation-local reuse. Only a verified scheduled mutation
+ // impact may supply rows to the coordinator; its own fresh capture, input
+ // manifest, checkpoint, receipt lookup and commit checks remain mandatory.
+ let preparedImpact=null,activeImpact=null;
+ const calculationKey=args=>_confirmedInputCanonical_([args.kind,args.date,args.calculationVersion,args.manifest]);
+ const coordinator=_makeConfirmedCalculationCoordinator_(writer,port.hash,args=>{
+  const p=activeImpact;activeImpact=null;
+  return p&&p.key===calculationKey(args)?p.result:calculator(args);
+ });
  function auth(req){
   if(!req||typeof req.credential!=='string'||req.epoch!==cfg.epoch)fail('AUTH_INPUT');
   return {credential:req.credential,epoch:req.epoch};
@@ -125,6 +134,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
  // A date is complete only when its committed receipt covers the mutation
  // generation. No separate optimistic flag or automatic retry after failure.
  function readMutationImpact(req){
+  preparedImpact=null;
   const cap=writer.captureState({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
   const impact=(()=>{
    const {bundle,snapshot}=cap,source=cap.head.source;
@@ -145,14 +155,16 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    // existing affected dates, not new market dates or provider inputs.
    // Verify the exact current captured input and strict calculator first.
    const data={};for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
-   const result=_makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date:impact.nextDate,
-    calculationVersion:cap.bundle.calculationVersion,manifest:cap.manifest,inputs:data});
+   const args={kind:'DAILY_CLOSE',date:impact.nextDate,
+    calculationVersion:cap.bundle.calculationVersion,manifest:cap.manifest,inputs:data};
+   const result=calculator(args);
    if(result.confirmed!==true||!Array.isArray(result.rows)||!result.rows.length||
       !result.rows.every(r=>r[0]===impact.nextDate))fail('IMPACT_CALCULATION');
    const mutationJournalSha=cap.manifest.mutationJournalSha;
    if(!/^[a-f0-9]{64}$/.test(mutationJournalSha||''))fail('IMPACT_RECEIPT');
    impact.readiness={date:impact.nextDate,source:impact.source,confirmed:true,
     readinessSha:port.hash(_confirmedInputCanonical_({scope:impact.scope,checkpoint,mutationJournalSha,date:impact.nextDate,rows:result.rows}))};
+   preparedImpact={checkpoint,source:impact.source,date:impact.nextDate,key:calculationKey(args),result:JSON.parse(_confirmedInputCanonical_(result))};
   }
   return impact;
  }
@@ -241,7 +253,13 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    // Never derive the evaluation date from trigger wall clock (especially
    // 00:10); the caller passes a previously resolved target trading date.
    if(!req||!day(req.date)||req.targetVerified!==true)fail('TARGET_DATE_REQUIRED');
-   return {role,calculationExecuted:true,job:calculate(req)};
+   const p=preparedImpact;preparedImpact=null;
+   // The exact pending date, authenticated input and snapshot checkpoint
+   // must match. Do not cache across requests, device routes, or retries.
+   if(role==='CALCULATE_IMPACT_DATE'&&p&&req.checkpoint!==undefined&&req.expectedSource!==undefined&&
+      req.date===p.date&&same(req.checkpoint,p.checkpoint)&&same(req.expectedSource,p.source))activeImpact=p;
+   try{return {role,calculationExecuted:true,job:calculate(req)};}
+   finally{activeImpact=null;}
   }
  });
 }

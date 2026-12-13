@@ -30,3 +30,47 @@ function suite(run,eq,throws){
  return n;
 }
 test('mutation impact sweep preserves the original predicate for existing snapshot dates',()=>assert.equal(suite(ctx._confirmedPendingMutationDates734_,(a,b,l)=>assert.equal(a,b,l),(fn,p)=>assert.throws(fn,p)),91));
+
+
+function impactReuseFixture(){
+ const date='2026-12-10',source={sourceGeneration:4,manifestSha:'a'.repeat(64)},checkpoint=['fixture',2,'b'.repeat(64),4,source.manifestSha];
+ const manifest={mutationJournalSha:'c'.repeat(64),generation:4},bundle={calculationVersion:'fixture-v1',mutationJournal:[{impactFrom:date,generation:4}],
+  inputs:Object.fromEntries(['ledger','nav','fundUnits','closingPrices','fx','referenceData'].map(n=>[n,{data:[]}]))};
+ let calculations=0,skipCalc=false,drift=false,failCommit=false;
+ const clone=x=>JSON.parse(JSON.stringify(x));
+ const cap={bundle,manifest,head:{source},snapshot:{rows:[[date,'fixture']],journal:[]}};
+ const c=vm.createContext({
+  _confirmedInputCanonical_:JSON.stringify,CONFIRMED_INPUT_NAMES_:Object.keys(bundle.inputs),
+  _makeConfirmedInputAuthority_:()=>({io:{}}),_makeConfirmedInputSnapshotWriter_:()=>({captureState:()=>clone(cap)}),
+  _confirmedJobCheckpoint_:()=>checkpoint.slice(),
+  _makeConfirmedFinancialCalculator_:()=>args=>{calculations++;return {confirmed:true,rows:[[args.date,'fixture',calculations]]};},
+  _makeConfirmedCalculationCoordinator_:(_w,_h,calc)=>({run(req){
+   if(failCommit)throw Error('FIXTURE_COMMIT');
+   if(skipCalc)return {reused:true};
+   return {result:calc({kind:req.kind,date:req.date,calculationVersion:bundle.calculationVersion,
+    manifest:drift?{...manifest,generation:5}:clone(manifest),inputs:Object.fromEntries(Object.keys(bundle.inputs).map(n=>[n,[]]))})};
+  }})
+ });
+ vm.runInContext(readFileSync(new URL('./confirmed-portfolio-runtime.gs.txt',import.meta.url),'utf8'),c);
+ const runtime=c._makeConfirmedPortfolioRuntime_({hash:()=> 'd'.repeat(64)},{epoch:'fixture'}),auth={epoch:'fixture',credential:'fixture'};
+ const req={...auth,date,checkpoint,expectedSource:source,targetVerified:true};
+ return {runtime,req,prepare:()=>runtime.readMutationImpact({...auth,verifyNext:true}),
+  run:(patch={},handler='runPendingTradeSnapshotRebuild')=>runtime.runForHandler(handler,{...req,...patch}),
+  count:()=>calculations,skip:()=>{skipCalc=true;},drift:()=>{drift=true;},fail:()=>{failCommit=true;}};
+}
+test('scheduled mutation reuses exact prepared calculation once, not on device, mismatched or other routes',()=>{
+ const a=impactReuseFixture();assert.equal(a.prepare().nextDate,a.req.date);
+ assert.equal(a.run().job.result.rows[0][2],1);assert.equal(a.count(),1);
+ assert.equal(a.run().job.result.rows[0][2],2);assert.equal(a.count(),2);
+ for(const [patch,handler] of [[{date:'2026-12-11'},undefined],[{checkpoint:['fixture',3,'b'.repeat(64),4,'a'.repeat(64)]},undefined],
+  [{expectedSource:{sourceGeneration:5,manifestSha:'e'.repeat(64)}},undefined],[{},'runDailyPortfolioClose1900']]){
+  const b=impactReuseFixture();b.prepare();b.run(patch,handler);assert.equal(b.count(),2);
+ }
+ const d=impactReuseFixture();d.prepare();d.drift();d.run();assert.equal(d.count(),2);
+});
+test('skipped receipt and failed coordinator never retain prepared rows for a subsequent run',()=>{
+ const a=impactReuseFixture();a.prepare();a.skip();assert.equal(a.run().job.reused,true);assert.equal(a.count(),1);
+ const b=impactReuseFixture();b.prepare();b.fail();assert.throws(()=>b.run(),/FIXTURE_COMMIT/);assert.equal(b.count(),1);
+ // Each new impact verification discards the previous result.
+ const c=impactReuseFixture();c.prepare();c.prepare();assert.equal(c.run().job.result.rows[0][2],2);assert.equal(c.count(),2);
+});
