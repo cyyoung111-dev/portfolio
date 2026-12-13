@@ -1384,7 +1384,7 @@ function _ownerRecoverExpiredControl734_(env,expected,candidate,observe){
  const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
  const canon=_confirmedInputCanonical_,same=(a,b)=>canon(a)===canon(b);
  const {key,current,check,read}=_ownerControlCandidateVerifier1680_(env);
- if(typeof observe!=='function'||typeof env.remove!=='function')fail('PORTS');
+ if(typeof observe!=='function'||typeof env.remove!=='function'||typeof env.commitGuard!=='function')fail('PORTS');
  return env.withUserLock(()=>{
   if(!expected||!candidate||!same(current(),expected)||expected.sha===candidate.sha)fail('POINTER');
   const old=read(expected,'control'),now=env.now();
@@ -1433,18 +1433,27 @@ function _ownerRecoverExpiredControl734_(env,expected,candidate,observe){
   const ak=key+'_expired_recovery_approval_'+bindingSha,rawApproval=env.get(ak),a=JSON.parse(rawApproval||'null');
   if(!a||a.purpose!=='EXPIRED_OWNER_CONTROL_RECOVERY_V1'||a.approved!==true||a.bindingSha!==bindingSha||
      a.epoch!==cfg.epoch||a.packageSha!==cfg.packageSha||!Number.isSafeInteger(a.expiresAt)||a.expiresAt<=env.now())fail('APPROVAL');
-  const last=observe();
-  if(!verified(last)||!same(binding(first),binding(last))||!same(current(),expected)||
-     env.now()>=Math.min(a.expiresAt,next.expiresAt,fence.observedAt+300000)||env.get(ak)!==rawApproval)fail('PRECOMMIT_DRIFT');
-  // Consume first so interruption or uncertainty cannot reuse owner approval.
-  env.remove(ak);if(env.get(ak)!==null)fail('APPROVAL_CONSUMPTION');
-  try{
-   env.set(key,JSON.stringify(candidate));
-   if(!same(current(),candidate))fail('POINTER_READBACK');
-   check(candidate); // independent provider read, not a cached preflight
-   if(!same(current(),candidate))fail('POSTCOMMIT_DRIFT');
-  }catch(_){fail('COMMIT_UNCERTAIN_READ_ONLY_RECONCILIATION');}
-  return {outcome:'RECOVERED',verified:true,controlSha:candidate.sha,expiresAt:next.expiresAt,
-   sourceGeneration:first.source.sourceGeneration,naturalRenewalVerified:false};
+  // Existing owner UserLock is held. The adapter must additionally hold the
+  // real input authority ScriptLock without waiting, and read authority via
+  // its guarded inspection port (no recursive lock). No write on busy.
+  return env.commitGuard(()=>{
+   const last=observe(),at=env.now();
+   if(!verified(last)||!same(binding(first),binding(last))||!same(current(),expected)||
+      !same(JSON.parse(env.get('confirmed_install_config_v1')),cfg)||
+      at>=Math.min(a.expiresAt,next.expiresAt,fence.observedAt+300000)||env.get(ak)!==rawApproval)fail('PRECOMMIT_DRIFT');
+   const usableNow=new Set(ready.entries.filter(e=>same(e.source,last.source)&&
+     (e.reviewExpiresAt===undefined||e.reviewExpiresAt>at)).map(e=>e.route));
+   if(!usableNow.has('DEVICE')||regular.some(h=>!usableNow.has(h)))fail('READINESS_EXPIRED');
+   // Consume first so interruption or uncertainty cannot reuse owner approval.
+   env.remove(ak);if(env.get(ak)!==null)fail('APPROVAL_CONSUMPTION');
+   try{
+    env.set(key,JSON.stringify(candidate));
+    if(!same(current(),candidate))fail('POINTER_READBACK');
+    check(candidate); // independent provider read, not a cached preflight
+    if(!same(current(),candidate))fail('POSTCOMMIT_DRIFT');
+   }catch(_){fail('COMMIT_UNCERTAIN_READ_ONLY_RECONCILIATION');}
+   return {outcome:'RECOVERED',verified:true,controlSha:candidate.sha,expiresAt:next.expiresAt,
+    sourceGeneration:first.source.sourceGeneration,naturalRenewalVerified:false};
+  });
  });
 }

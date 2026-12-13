@@ -809,6 +809,7 @@ function expiredRecoveryFixture734(changeEntries=()=>{}){
   exclusionSha:x.sha,scheduleSha:schedule.sha,backupSha:backup.sha,readinessSha:ready.sha};
  const bindingSha=hash(ctx._confirmedInputCanonical_(binding)),ak=k+'_expired_recovery_approval_'+bindingSha;
  f.props.set(ak,JSON.stringify({purpose:'EXPIRED_OWNER_CONTROL_RECOVERY_V1',approved:true,bindingSha,epoch:f.cfg.epoch,packageSha:f.cfg.packageSha,expiresAt:2500}));
+ f.env.commitGuard=fn=>fn();
  return {...f,k,ak,old,next,evidence,run:(observe=()=>evidence,env=f.env)=>ctx._ownerRecoverExpiredControl734_(env,old,next,observe)};
 }
 test('expired control recovery binds fresh evidence and consumes approval, does not claim natural renewal',()=>{
@@ -850,4 +851,16 @@ test('extra current DEVICE dates cannot mask an expired regular route',()=>{
  });
  assert.throws(()=>f.run(),/READINESS_EXPIRED/);
  assert.ok(f.props.has(f.ak));assert.equal(JSON.parse(f.props.get(f.k)).sha,f.old.sha);
+});
+
+test('expired recovery requires authority commit lock and performs final observation and pointer write within it',()=>{
+ const f=expiredRecoveryFixture734();let guarded=false,observations=0,writes=0;
+ const env={...f.env,commitGuard(fn){guarded=true;try{return fn();}finally{guarded=false;}},
+  set(k,v){if(k===f.k){assert.equal(guarded,true);writes++;}f.env.set(k,v);}};
+ const out=f.run(()=>{assert.equal(guarded,++observations===2);return f.evidence;},env);
+ assert.equal(out.verified,true);assert.equal(writes,1);assert.equal(guarded,false);
+ const b=expiredRecoveryFixture734();
+ assert.throws(()=>b.run(()=>b.evidence,{...b.env,commitGuard:undefined}),/PORTS/);
+ assert.throws(()=>b.run(()=>b.evidence,{...b.env,commitGuard(){throw Error('AUTHORITY_BUSY');}}),/AUTHORITY_BUSY/);
+ assert.equal(JSON.parse(b.props.get(b.k)).sha,b.old.sha);assert.ok(b.props.has(b.ak));
 });
