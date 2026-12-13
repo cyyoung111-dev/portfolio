@@ -219,4 +219,31 @@ t('monthly slot is claimed once; stale dates, expiry, and marker drift fail clos
  marker='2027-01-05';ignoreWrite=true;
  assert.throws(()=>claim('2027-01-10',now+5000,io),/OWNER_DIVIDEND_MONTHLY_SLOT/);
 });
+t('monthly evidence retains exact raw sources once, without authorizing history writes',()=>{
+ const result=ownerRun().run(),files=new Map();
+ const cfg={epoch:'fixture',projectId:'fixture-project',cloudAppId:'fixture-cloud',packageSha:sha(bytes('package')),maxObjectBytes:2000000};
+ const bindingRef={sha:sha(bytes('binding'))},policyRef={sha:sha(bytes('policy'))};
+ const codec={encodeText:bytes,encodeRaw:b=>Buffer.from(b).toString('base64'),decodeRaw:s=>Buffer.from(s,'base64'),hashBytes:sha};
+ let creates=0;
+ const env={hash:s=>sha(bytes(s)),find:name=>files.has(name)?[{id:'fixture-id',name}]:[],
+  create:(name,body)=>{creates++;files.set(name,body);return {id:'fixture-id',name};}};
+ const read=(ref,kind)=>{assert.equal(kind,'dividend-monthly-source');const body=files.get(ref.name);
+  assert.equal(env.hash(body),ref.sha);return JSON.parse(body);};
+ const retain=(r=result,c=cfg)=>ctx._ownerRetainSeibroMonthlyEvidence734_(env,c,bindingRef,policyRef,r,codec,read);
+ const x=retain(),stored=JSON.parse(files.get(x.evidenceRef.name));
+ assert.equal(x.historyWritten,false);assert.equal(x.outcome,'PREPARED_NOT_STORED');
+ assert.equal(stored.ownerReviewed,undefined);assert.equal(stored.sources.length,2);
+ assert.equal(stored.sources[0].rawSha,sha(codec.decodeRaw(stored.sources[0].base64)));
+ assert.equal(retain().evidenceRef.sha,x.evidenceRef.sha);assert.equal(creates,1);
+ assert.throws(()=>retain({...result,candidates:result.candidates.slice(0,1)}),/OWNER_DIVIDEND_MONTHLY_EVIDENCE/);
+ const bad={...result,candidates:[{...result.candidates[0],rawSha:sha(bytes('wrong'))},result.candidates[1]]};
+ assert.throws(()=>retain(bad),/OWNER_DIVIDEND_MONTHLY_EVIDENCE/);
+ assert.throws(()=>retain(result,{...cfg,maxObjectBytes:1000}),/OWNER_DIVIDEND_MONTHLY_EVIDENCE/);
+ assert.equal(creates,1);
+});
+t('private monthly entry skips other days without opening GAS',()=>{
+ const f=vm.createContext({Date:class extends Date{static now(){return Date.parse('2027-01-06T09:30:00+09:00');}}});
+ vm.runInContext(src,f);
+ assert.equal(f._ownerRunSeibroMonthlyReadGas734_().outcome,'NOT_DUE');
+});
 console.log(passed+' isolated read-only SEIBro dividend checks passed');

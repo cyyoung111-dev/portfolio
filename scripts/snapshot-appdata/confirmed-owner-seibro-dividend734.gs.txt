@@ -330,3 +330,92 @@ function _ownerCollectReviewedSeibroBatchGas734_(planRef,monthlyRead){
   }
  });
 }
+
+
+// Source-only evidence, distinct from the reviewed dividend-history pointer.
+// Caller must have separately approved the invocation and private retention.
+function _ownerRetainSeibroMonthlyEvidence734_(env,cfg,bindingRef,policyRef,result,codec,read){
+ const fail=()=>{throw Error('OWNER_DIVIDEND_MONTHLY_EVIDENCE');};
+ const canon=_confirmedInputCanonical_,same=(a,b)=>canon(a)===canon(b);
+ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ if(!hex(bindingRef?.sha)||!hex(policyRef?.sha)||
+    !result||!['UNCHANGED','REVIEW_REQUIRED','PREPARED_NOT_STORED'].includes(result.status)||
+    result.storageWritten!==false||result.actualCashAvailable!==false||
+    !hex(result.source?.manifestSha)||!hex(result.historyRef?.sha)||!hex(result.registeredMasterSha)||
+    !Number.isSafeInteger(result.capturedAt)||!Number.isSafeInteger(result.targetCount)||result.targetCount<1||
+    !Array.isArray(result.candidates)||result.candidates.length!==result.targetCount||
+    !Array.isArray(result.results)||result.results.length!==result.targetCount)fail();
+ const checks=new Map(result.results.map(r=>[canon([r.code,r.isin]),r])),used=new Set(),sources=[];
+ for(const v of result.candidates){
+  const k=canon([v.identity.code,v.identity.isin]),check=checks.get(k);
+  if(used.has(k)||!check||!v.raw||!v.raw.length||v.raw.length>512000||
+     !hex(v.rawSha)||codec.hashBytes(v.raw)!==v.rawSha||check.rawSha!==v.rawSha||
+     check.candidateRowsSha!==v.rowsSha||!same([check.from,check.to],[v.from,v.to]))fail();
+  used.add(k);
+  const base64=codec.encodeRaw(v.raw),decoded=codec.decodeRaw(base64);
+  if(decoded.length!==v.raw.length||codec.hashBytes(decoded)!==v.rawSha)fail();
+  sources.push({identity:v.identity,from:v.from,to:v.to,rawSha:v.rawSha,rowsSha:v.rowsSha,
+   responseBytes:v.raw.length,base64});
+ }
+ const kind='dividend-monthly-source',body=JSON.stringify({
+  epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,kind,
+  scope:'SEIBRO_MONTHLY_SOURCE_ONLY',executionBindingSha:bindingRef.sha,policySha:policyRef.sha,
+  capturedAt:result.capturedAt,source:result.source,previousHistoryRef:result.historyRef,
+  registeredMasterSha:result.registeredMasterSha,status:result.status,targetCount:result.targetCount,
+  addedCount:result.addedCount,previousRowsSha:result.previousRowsSha,
+  ...(result.rowsSha?{candidateRowsSha:result.rowsSha}:{}),results:result.results,sources});
+ if(!Number.isSafeInteger(cfg.maxObjectBytes)||codec.encodeText(body).length>cfg.maxObjectBytes)fail();
+ const sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+ let hits=env.find(name);
+ if(!Array.isArray(hits)||hits.length>1)fail();
+ if(!hits.length){
+  const issued=env.create(name,body);hits=env.find(name);
+  if(!issued||!Array.isArray(hits)||hits.length!==1||hits[0].id!==issued.id)fail();
+ }
+ const ref={id:hits[0].id,name,sha};
+ if(!same(read(ref,kind),JSON.parse(body)))fail();
+ return {outcome:result.status,evidenceRef:ref,targetCount:result.targetCount,
+  addedCount:result.addedCount,historyWritten:false,actualCashAvailable:false};
+}
+
+// No-argument private owner entry, not registered as a trigger. The monthly
+// read policy alone is insufficient to authorize invocation or retention.
+function _ownerRunSeibroMonthlyReadGas734_(){
+ const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+ if(!/^\d{4}-\d{2}-(05|10)$/.test(today))return {outcome:'NOT_DUE'};
+ const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_(),cfg=owner.cfg;
+ const root='confirmed_install_'+cfg.epoch+'_',key=root+'seibro_monthly_execution_ref';
+ const raw=env.get(key);
+ if(raw===null)return {outcome:'NOT_ARMED'};
+ const ref=JSON.parse(raw),{read}=_ownerControlCandidateVerifier1680_(env);
+ const fail=()=>{throw Error('OWNER_DIVIDEND_MONTHLY_EXECUTION');};
+ const check=()=>owner.ownerIo.withVerifiedReadFence(()=>{
+  const c=owner.ownerIo.readOwnerControl(),b=read(ref,'dividend-monthly-execution');
+  if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded||env.get(key)!==raw||
+     b.scope!=='SEIBRO_MONTHLY_SOURCE_ONLY'||b.ownerReviewed!==true||
+     b.sourceRetentionApproved!==true||b.legacyEtfExcluded!==true||
+     !/^[a-f0-9]{64}$/.test(b.legacyEtfExclusionEvidenceSha||'')||
+     !Number.isSafeInteger(b.notBefore)||!Number.isSafeInteger(b.expiresAt)||
+     b.notBefore>env.now()||b.expiresAt<=env.now()||
+     !Array.isArray(b.dates)||!b.dates.includes(today)||!b.policyRef)fail();
+  return b;
+ });
+ const binding=check(),result=_ownerCollectReviewedSeibroBatchGas734_(binding.policyRef,true);
+ if(['ALREADY_ATTEMPTED','NO_TARGETS','NOT_DUE'].includes(result.status))
+  return {outcome:result.status,historyWritten:false};
+ const again=check(),canon=_confirmedInputCanonical_;
+ if(canon(binding)!==canon(again))fail();
+ const authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+ const codec={encodeText:s=>Utilities.newBlob(s).getBytes(),
+  encodeRaw:b=>Utilities.base64Encode(b),decodeRaw:s=>Utilities.base64Decode(s),
+  hashBytes:b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b)
+   .map(x=>(x&255).toString(16).padStart(2,'0')).join('')};
+ return owner.ownerIo.withVerifiedReadFence(()=>{
+  const c=owner.ownerIo.readOwnerControl(),before=authority.inspect();
+  if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded||env.get(key)!==raw||
+     env.now()>=binding.expiresAt||before.pending!==false||
+     canon(before.source)!==canon(result.source)||
+     canon(JSON.parse(env.get(root+'dividend_history_ref')||'null'))!==canon(result.historyRef))fail();
+  return _ownerRetainSeibroMonthlyEvidence734_(env,cfg,ref,binding.policyRef,result,codec,read);
+ });
+}
