@@ -1572,9 +1572,10 @@ function _dec18PolicyRecordShape734_(v){
   a.nextSource.sourceGeneration===a.expectedSource.sourceGeneration+1&&Array.isArray(a.extractRefs)&&a.extractRefs.length>0);
 }
 function _approvedPublicationRecord734_(v){
- return v?.ownerReviewed===true&&!v.policyApproval||_dec18PolicyRecordShape734_(v);
+ return v?.ownerReviewed===true&&!v.policyApproval||_dec18PolicyRecordShape734_(v)||_rollingPolicyRecordShape734_(v);
 }
 function _verifyDec18PolicyRecord734_(env,cfg,v,active=false){
+ if(v?.approvalOrigin==='ROLLING_DOMESTIC_OWNER_POLICY')return _verifyRollingPolicyRecord734_(env,cfg,v,active);
  if(v?.ownerReviewed===true&&!v.policyApproval)return true;
  const fail=()=>{throw Error('DEC18_POLICY_PUBLICATION_PROVENANCE');};
  if(!_dec18PolicyRecordShape734_(v))fail();
@@ -1603,7 +1604,7 @@ function _verifyDec18PolicyRecord734_(env,cfg,v,active=false){
  return true;
 }
 function _dec18PolicyFields734_(review){
- return review?.approvalOrigin==='DEC18_OWNER_POLICY'?
+ return ['DEC18_OWNER_POLICY','ROLLING_DOMESTIC_OWNER_POLICY'].includes(review?.approvalOrigin)?
   {ownerReviewed:false,approvalOrigin:review.approvalOrigin,policyApproval:review.policyApproval}:{ownerReviewed:true};
 }
 function _dec18JournalKey734_(cfg,day,handler){
@@ -2324,5 +2325,34 @@ function _verifyRollingPolicyRecord734_(env,cfg,v,active=false){
   if(!current.eligible||!same(current.planRef,a.planRef)||!same(current.policyRef,a.policyRef)||
      !same(current.activationRef,a.activationRef)||env.now()>=a.expiresAt)fail();
  }
+ return true;
+}
+
+// Derive exact device dates and regular-route targets from the replayed
+// impacts, not from caller-selected dates. Shared by issuer and linker.
+function _rollingPublicationTargets734_(cfg,batch){
+ const fail=()=>{throw Error('ROLLING_PUBLICATION_TARGETS');};
+ const p=batch?.prepared,hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+  Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ if(batch?.outcome!=='PREPARED_NOT_LINKED'||!p||!hex(p.reviewSha)||!p.nextSource||
+    !Array.isArray(p.impacts)||!p.impacts.length||p.impacts.length>30||
+    !p.impacts.every((x,i)=>day(x.date)&&hex(x.rowsSha)&&(i===0||x.date>p.impacts[i-1].date)))fail();
+ const routes=Object.keys(cfg.triggers||{}).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h)).sort();
+ if(routes.length!==6)fail();
+ const target=(route,date)=>({route,date,source:p.nextSource,confirmed:true,reviewSha:p.reviewSha});
+ return p.impacts.map(x=>target('DEVICE',x.date)).concat(routes.map(r=>target(r,p.impacts.at(-1).date)));
+}
+function _verifyRollingPublicationReplay734_(cfg,batch,review,hash){
+ const fail=()=>{throw Error('ROLLING_PUBLICATION_REPLAY');};
+ const a=review?.policyApproval,canonical=_confirmedInputCanonical_,same=(x,y)=>canonical(x)===canonical(y);
+ if(!_rollingPolicyRecordShape734_(review)||batch?.outcome!=='PREPARED_NOT_LINKED'||
+    batch.policySha!==a.policyRef.sha||batch.activationSha!==a.activationRef.sha||
+    batch.planSha!==a.planSha||batch.controlSha!==a.controlSha||
+    !Array.isArray(batch.proofs)||batch.proofs.length!==a.extractRefs.length||
+    !batch.proofs.every((p,i)=>p.run?.kind===a.sourceKind&&p.proof?.resultSha===a.extractRefs[i].sha)||
+    !same(batch.prepared.expectedSource,a.expectedSource)||!same(batch.prepared.nextSource,a.nextSource)||
+    !same(batch.prepared.data,review.data)||!same(batch.prepared.evidence,review.evidence)||
+    hash(canonical(batch.proofs))!==a.proofsSha||!same(review.targets,_rollingPublicationTargets734_(cfg,batch)))fail();
  return true;
 }

@@ -1311,7 +1311,7 @@ test('rolling NAV batch requires both approved funds and independently reviewed 
  const f=rollingBatchFixture({nav:true}),head=f.x.f.head(),r=f.run();
  assert.equal(r.outcome,'PREPARED_NOT_LINKED');
  assert.deepEqual(r.proofs.map(p=>[p.proof.provider,p.run.targetDate,p.proof.navCalendarSha]),
-  f.objects.map(o=>[o.job.code==='F00001'?'HANWHA_2045_CRPE':'KB_VALUE_ST',o.job.from,o.job.navCalendarEvidenceSha]));
+  clone(f.objects.map(o=>[o.job.code==='F00001'?'HANWHA_2045_CRPE':'KB_VALUE_ST',o.job.from,o.job.navCalendarEvidenceSha])));
  assert.equal(r.prepared.data.nav.length,2);
  assert.deepEqual(r.prepared.data.closingPrices,clone(f.x.f.initial.inputs.closingPrices.data));
  assert.deepEqual(r.prepared.impacts.map(x=>x.date),['2026-12-17','2026-12-18','2026-12-21','2026-12-22']);
@@ -1327,10 +1327,33 @@ test('rolling policy provenance binds actual accepted records and distinguishes 
  const v={kind:'publication-review',ownerReviewed:false,approvalOrigin:'ROLLING_DOMESTIC_OWNER_POLICY',policyApproval:a,
   expiresAt:f.end,expectedSource:p.expectedSource,data:p.data,evidence:p.evidence,targets};
  assert.equal(ctx._rollingPolicyRecordShape734_(v),true);
+ assert.equal(ctx._approvedPublicationRecord734_(v),true);
+ assert.deepEqual(clone(ctx._dec18PolicyFields734_(v)),{ownerReviewed:false,approvalOrigin:v.approvalOrigin,policyApproval:a});
+ assert.equal(ctx._verifyDec18PolicyRecord734_(f.env,f.cfg,v,true),true);
  assert.equal(ctx._verifyRollingPolicyRecord734_(f.env,f.cfg,v,true),true);
  assert.throws(()=>ctx._verifyRollingPolicyRecord734_(f.env,f.cfg,{...v,data:{nav:[]}},true),/PROVENANCE/);
  assert.throws(()=>ctx._verifyRollingPolicyRecord734_(f.env,f.cfg,{...v,ownerReviewed:true},true),/PROVENANCE/);
  const later={...f.env,now:()=>f.end+1,get:()=>null};
  assert.equal(ctx._verifyRollingPolicyRecord734_(later,f.cfg,v,false),true);
  assert.throws(()=>ctx._verifyRollingPolicyRecord734_(later,f.cfg,v,true),/PROVENANCE/);
+});
+
+test('rolling linker replay binds exact impacted dates and regular routes, never arbitrary target or proof',()=>{
+ const f=rollingBatchFixture(),b=f.run(),p=b.prepared;
+ const cfg={...f.cfg,triggers:Object.fromEntries(['a','b','c','d','e','f','runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].map(k=>[k,{}]))};
+ const targets=clone(ctx._rollingPublicationTargets734_(cfg,b));
+ assert.deepEqual(targets.filter(x=>x.route==='DEVICE').map(x=>x.date),p.impacts.map(x=>x.date));
+ assert.equal(targets.length,p.impacts.length+6);
+ const a={policyRef:f.policyRef,planRef:f.plan,planSha:f.plan.sha,activationRef:f.activation,consumerSha:f.consumerSha,
+  sourceKind:'CLOSE',acceptedAt:f.now,expiresAt:f.end,controlSha:b.controlSha,expectedSource:p.expectedSource,nextSource:p.nextSource,
+  dataSha:hash(canonical(p.data)),evidenceSha:hash(canonical(p.evidence)),targetsSha:hash(canonical(targets)),
+  proofsSha:hash(canonical(b.proofs)),extractRefs:[f.extract]};
+ const v={kind:'publication-review',ownerReviewed:false,approvalOrigin:'ROLLING_DOMESTIC_OWNER_POLICY',policyApproval:a,
+  expiresAt:f.end,expectedSource:p.expectedSource,data:p.data,evidence:p.evidence,targets};
+ assert.equal(ctx._verifyRollingPublicationReplay734_(cfg,b,v,hash),true);
+ for(const edit of [x=>x.targets.pop(),x=>x.targets[0].date='2026-12-01',x=>x.policyApproval.proofsSha=hash('changed'),
+  x=>x.policyApproval.activationRef.sha=hash('changed'),x=>x.policyApproval.sourceKind='NAV']){
+  const bad=clone(v);edit(bad);
+  assert.throws(()=>ctx._verifyRollingPublicationReplay734_(cfg,b,bad,hash),/ROLLING_PUBLICATION_REPLAY/);
+ }
 });
