@@ -780,15 +780,20 @@ test('nine-record envelope staging retains original pointer and refuses invalid 
  assert.equal(creates,9);assert.equal(f.props.get(key),before);
 });
 
-function expiredRecoveryFixture734(changeEntries=()=>{}){
+function expiredRecoveryFixture734(changeEntries=()=>{},seedOptions=null){
  const f=fixture(),k=f.prefix+'control_ref',now=2000;
  f.expire();
  for(let i=0;i<6;i++)f.cfg.triggers['fixtureRegular'+i]={};
  f.props.set('confirmed_install_config_v1',JSON.stringify(f.cfg));
  const source={manifestSha:hash('manifest'),sourceGeneration:5},version='55135',sourceFileIdSha=hash('legacy');
  const oldFence=f.put('fence',{sourceFileIdSha,sourceVersion:version,observedAt:800});
+ const seed=seedOptions?{ownerReviewed:true,approved:true,fenceReceiptSha:oldFence.sha,
+  sourceReceiptSha:hash('source'),rawBaselineSha:hash('baseline'),data:{ledger:[['immutable']]},
+  evidence:{ledger:{confirmed:true}},expiresAt:1800}:null;
+ const oldSeed=seed?f.put('seed',seed):null;
  const old=f.put('control',{mode:'CONFIRMED',routeActive:true,writesOpen:true,expiresAt:1900,
-  fenceRef:oldFence,exclusionRef:f.put('exclusion',{}),publicationRef:f.put('publication',{expiresAt:1800})});
+  fenceRef:oldFence,exclusionRef:f.put('exclusion',{}),publicationRef:f.put('publication',{expiresAt:1800}),
+  ...(oldSeed?{seedRef:oldSeed}:{})});
  const fence=f.put('fence',{ownerReviewed:true,sourceFrozen:true,sourceRestrictionVerified:true,sourceLockEvidenceSha:hash('new-lock'),
   sourceFileIdSha,sourceVersion:version,observedAt:1950,expiresAt:3000});
  const x=f.put('exclusion',{ownerReviewed:true,legacyExcluded:true,exclusionScope:'DESTINATION_AUTHORITY',activeLegacyWriters:null,
@@ -799,8 +804,10 @@ function expiredRecoveryFixture734(changeEntries=()=>{}){
  const entries=[...Object.keys(f.cfg.triggers),'DEVICE'].map(route=>({route,date:'2026-12-13',source,confirmed:true,readinessSha:hash(route)}));
  changeEntries(entries);
  const ready=f.put('readiness',{...permit,entries});
+ const nextSeed=seed&&!seedOptions.omit?f.put('seed',{...seed,fenceReceiptSha:fence.sha,...seedOptions.patch}):null;
  const next=f.put('control',{...permit,mode:'CONFIRMED',routeActive:true,writesOpen:true,
-  fenceRef:fence,exclusionRef:x,exclusionReceiptSha:x.sha,scheduleApprovalRef:schedule,backupPolicyRef:backup,readinessRef:ready});
+  fenceRef:fence,exclusionRef:x,exclusionReceiptSha:x.sha,scheduleApprovalRef:schedule,backupPolicyRef:backup,readinessRef:ready,
+  ...(nextSeed?{seedRef:nextSeed}:{})});
  f.props.set(k,JSON.stringify(old));
  const evidence={observedAt:now,pending:false,source,headSha:hash('head'),frozen:true,sourceFileIdSha,sourceVersion:version,
   fenceEvidenceSha:hash('new-lock'),exclusionVerified:true,exclusionSha:x.sha,scheduleSha:schedule.sha,operatingSchedules:8,
@@ -810,7 +817,7 @@ function expiredRecoveryFixture734(changeEntries=()=>{}){
  const bindingSha=hash(ctx._confirmedInputCanonical_(binding)),ak=k+'_expired_recovery_approval_'+bindingSha;
  f.props.set(ak,JSON.stringify({purpose:'EXPIRED_OWNER_CONTROL_RECOVERY_V1',approved:true,bindingSha,epoch:f.cfg.epoch,packageSha:f.cfg.packageSha,expiresAt:2500}));
  f.env.commitGuard=fn=>fn();
- return {...f,k,ak,old,next,evidence,run:(observe=()=>evidence,env=f.env)=>ctx._ownerRecoverExpiredControl734_(env,old,next,observe)};
+ return {...f,k,ak,old,next,oldSeed,nextSeed,evidence,run:(observe=()=>evidence,env=f.env)=>ctx._ownerRecoverExpiredControl734_(env,old,next,observe)};
 }
 test('expired control recovery binds fresh evidence and consumes approval, does not claim natural renewal',()=>{
  const f=expiredRecoveryFixture734();const out=f.run();
@@ -883,4 +890,25 @@ test('control transport preserves legacy reference names, distinguishes provider
  marker='unknown';assert.throws(()=>read(),/BAD/);assert.equal(advanced,2);
  marker='BASE64_ENVELOPE_V1';assert.throws(()=>read({...ref,sha:hash('different')}),/BAD/);assert.equal(rest,1);
  assert.equal(ctx._ownerControlEnvelopeName734_('portfolio-owner-fixture-epoch-123-publication-'+sha+'.json'),null);
+});
+
+test('expired production-shaped seed allows only the fresh fence binding to change',()=>{
+ const f=expiredRecoveryFixture734(()=>{},{});
+ const before=f.files.get(f.oldSeed.id).text;
+ assert.notEqual(f.oldSeed.sha,f.nextSeed.sha);
+ assert.equal(f.run().outcome,'RECOVERED');
+ assert.equal(f.files.get(f.oldSeed.id).text,before);
+ for(const patch of [{data:{ledger:[['changed']]}},{sourceReceiptSha:hash('other')},
+  {expiresAt:3000},{evidence:{ledger:{confirmed:false}}},{fenceReceiptSha:hash('wrong')}]) {
+  const a=expiredRecoveryFixture734(()=>{},{patch});
+  assert.throws(()=>a.run(),/SEED_REBIND|DEPENDENCY/);
+  assert.ok(a.props.has(a.ak));assert.equal(JSON.parse(a.props.get(a.k)).sha,a.old.sha);
+ }
+ const b=expiredRecoveryFixture734(()=>{},{omit:true});
+ assert.throws(()=>b.run(),/SEED_REBIND/);
+ assert.ok(b.props.has(b.ak));assert.equal(JSON.parse(b.props.get(b.k)).sha,b.old.sha);
+ const c=expiredRecoveryFixture734(()=>{},{});
+ c.files.get(c.oldSeed.id).text+=' ';
+ assert.throws(()=>c.run(),/DIGEST/);
+ assert.ok(c.props.has(c.ak));assert.equal(JSON.parse(c.props.get(c.k)).sha,c.old.sha);
 });

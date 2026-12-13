@@ -1417,7 +1417,18 @@ function _ownerRecoverExpiredControl734_(env,expected,candidate,observe){
    const historical=read(old.publicationRef,'publication');
    if(!Number.isSafeInteger(historical.expiresAt)||historical.expiresAt>now)fail('ACTIVE_PUBLICATION');
   }
-  for(const k of ['seedRef','navFileRef','navCatalogRef','navMutationRef','observationCatalogRef']){
+  // An immutable seed must retain its complete reviewed contents. Only the
+  // fence binding can change when issuing a fresh control, as in renewal.
+  // Read both original and candidate through the strict identity/SHA reader.
+  if(old.seedRef||next.seedRef){
+   if(!old.seedRef||!next.seedRef)fail('SEED_REBIND');
+   const priorSeed=read(old.seedRef,'seed'),nextSeed=read(next.seedRef,'seed');
+   if(priorSeed.fenceReceiptSha!==old.fenceRef.sha||
+      nextSeed.fenceReceiptSha!==next.fenceRef.sha||
+      !same({...priorSeed,fenceReceiptSha:next.fenceRef.sha},nextSeed))
+    fail('SEED_REBIND');
+  }
+  for(const k of ['navFileRef','navCatalogRef','navMutationRef','observationCatalogRef']){
    if(!same(old[k]||null,next[k]||null))fail('UNSUPPORTED_DEPENDENCY_CHANGE');
   }
   const fence=read(next.fenceRef,'fence'),x=read(next.exclusionRef,'exclusion'),
