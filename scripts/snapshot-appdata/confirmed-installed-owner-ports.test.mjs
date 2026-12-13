@@ -656,3 +656,37 @@ test('uncertain post-CAS control read is reconciled read-only, without restoring
  assert.throws(()=>ctx._ownerInspectCommittedControl1680_(env,committed),/DIGEST/);
  assert.equal(writes,1);
 });
+
+test('linked publication reads each exact immutable body once per call without sharing reads across operations',()=>{
+ const f=reviewedIssueFixture(),out=f.issue(),reads=[];
+ const ports=ctx._makeConfirmedInstalledOwnerPorts_({...f.env,readAppData(r){reads.push(r.id);return f.env.readAppData(r);}});
+ const c=JSON.parse(f.files.get(f.pointer().id).text);
+ const ids=[f.pointer().id,c.exclusionRef.id,c.fenceRef.id,out.publicationRef.id];
+ const result=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.readLinkedPublication());
+ assert.equal(result.receiptSha,out.publicationRef.sha);
+ assert.deepEqual(reads,ids);
+ const result2=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.readVerifiedPublication());
+ assert.deepEqual(JSON.parse(JSON.stringify(result2)),JSON.parse(JSON.stringify(result)));
+ assert.deepEqual(reads,ids.concat(ids));
+});
+test('linked publication rejects pointer drift and expired control without using stale verified bodies',()=>{
+ for(const mode of ['drift','expiry','tamper']){
+  const f=reviewedIssueFixture(),out=f.issue();
+  const ports=ctx._makeConfirmedInstalledOwnerPorts_({...f.env,readAppData(r){
+   const v=f.env.readAppData(r);
+   if(r.id===out.publicationRef.id){
+    if(mode==='drift')f.props.set(f.prefix+'control_ref',JSON.stringify(f.expected));
+    if(mode==='expiry')f.expire();
+    if(mode==='tamper')return {...v,text:v.text+' '};
+   }
+   return v;
+  }});
+  // For an already-expired publication the existing expired response remains
+  // non-authorizing. To exercise the control expiry guard while publication
+  // is still valid, use pointer drift and tamper below; expiry returns expired.
+  if(mode==='expiry'){
+   assert.equal(ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.readLinkedPublication()).expired,true);
+  }else assert.throws(()=>ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.readLinkedPublication()),
+   mode==='drift'?/PUBLICATION_CONTROL_DRIFT/:/RECEIPT_READBACK/);
+ }
+});

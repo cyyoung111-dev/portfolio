@@ -38,9 +38,9 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   if(v.policyApproval)_verifyDec18PolicyRecord734_(env,cfg,v,false);
   return v;
  }
- function control(){
+ function controlSnapshot(){
   requireLease();
-  const c=record(json(prefix+'control_ref'),'control');
+  const ref=json(prefix+'control_ref'),c=record(ref,'control');
   if(!Number.isSafeInteger(c.expiresAt)||c.expiresAt<=now()||c.ownerReviewed!==true||
     !['STAGED','CONFIRMED'].includes(c.mode)||typeof c.writesOpen!=='boolean'||
     typeof c.routeActive!=='boolean'||!hex(c.exclusionReceiptSha)||!hex(c.fenceReceiptSha))
@@ -56,10 +56,12 @@ function _makeConfirmedInstalledOwnerPorts_(env){
    fail('EXTERNAL_EVIDENCE');
   if((c.mode==='STAGED'&&(c.writesOpen||c.routeActive))||(c.mode==='CONFIRMED'&&!c.routeActive))fail('ROUTE');
   // Never report a zero global process count for a resource-scoped exclusion.
-  return {...c,verifiedExclusionScope:x.exclusionScope||'ALL_LEGACY_WRITERS',
+  return {ref,validUntil:Math.min(c.expiresAt,x.expiresAt,f.expiresAt),control:{...c,
+   verifiedExclusionScope:x.exclusionScope||'ALL_LEGACY_WRITERS',
    verifiedLegacyWriterCount:x.exclusionScope==='DESTINATION_AUTHORITY'?null:x.activeLegacyWriters,
-   verifiedDestinationLegacyWriterCount:x.exclusionScope==='DESTINATION_AUTHORITY'?x.activeDestinationLegacyWriters:null};
+   verifiedDestinationLegacyWriterCount:x.exclusionScope==='DESTINATION_AUTHORITY'?x.activeDestinationLegacyWriters:null}};
  }
+ function control(){return controlSnapshot().control;}
  function readOwnerControl(){
   const c=control();
   return {ownerVerified:true,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,
@@ -77,19 +79,26 @@ function _makeConfirmedInstalledOwnerPorts_(env){
     sourceEvidenceVerified:true,quarantineApproved:true};
  }
  function readLinkedPublication(){
-  const c=control();
+  const snapshot=controlSnapshot(),c=snapshot.control;
   if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true)fail('PUBLICATION_PAUSED');
   if(!c.publicationRef)return null;
   const p=record(c.publicationRef,'publication');
   if(!_approvedPublicationRecord734_(p)||p.fenceReceiptSha!==c.fenceReceiptSha||
      !Number.isSafeInteger(p.expiresAt))fail('PUBLICATION_EVIDENCE');
   if(p.expiresAt<=now())return {expired:true,receiptSha:c.publicationRef.sha,expectedSource:p.expectedSource};
-  return readVerifiedPublication();
+  // No mutation in this call. Reuse only the exact freshly verified bodies
+  // while the same pointer is pinned and every lease remains current.
+  // Separate operations and write authority checks still read independently.
+  if(!same(json(prefix+'control_ref'),snapshot.ref))fail('PUBLICATION_CONTROL_DRIFT');
+  if(snapshot.validUntil<=now())fail('CONTROL');
+  return verifiedPublication(c,p);
  }
  function readVerifiedPublication(){
   const c=control();
   if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true)fail('PUBLICATION_PAUSED');
-  const p=record(c.publicationRef,'publication');
+  return verifiedPublication(c,record(c.publicationRef,'publication'));
+ }
+ function verifiedPublication(c,p){
   if(!_approvedPublicationRecord734_(p)||p.sourceEvidenceVerified!==true||
      p.fenceReceiptSha!==c.fenceReceiptSha||!Number.isSafeInteger(p.expiresAt)||p.expiresAt<=now()||
      !p.expectedSource||!p.data||!p.evidence||!Array.isArray(p.targetDates)||!p.targetDates.length)
