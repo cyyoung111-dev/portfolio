@@ -1195,3 +1195,46 @@ test('active publication preflight denies missing activation evidence and expire
  x.clock('2026-12-22T00:00:00+09:00');
  assert.throws(()=>x.activeRead(),/ROLLING_DOMESTIC_ACTIVE_CALENDAR/);
 });
+
+function rollingAdmissionFixture(kind='NAV'){
+ const x=stagedRollingFixture();x.pin();x.run();x.pinActivation();
+ x.clock('2026-12-19T00:00:00+09:00');x.activate();x.clock('2026-12-21T19:00:00+09:00');
+ const active=x.activeRead(),now=Date.parse('2026-12-21T19:00:00+09:00'),today='2026-12-21';
+ const j=active.plan.jobs.find(j=>j.runDate===today&&j.kind===kind&&(kind!=='NAV'||j.code==='F00002'));
+ const source={manifestSha:hash('manifest'),ledgerSha:hash('ledger'),navSha:hash('nav'),sourceGeneration:7};
+ const targetDate=kind==='NAV'?j.from:j.targetDate;
+ const run={kind,route:j.handler,runDate:today,targetDate,planSha:active.planRef.sha,controlSha:hash('control'),expectedSource:source};
+ const proof={source,planSha:run.planSha,outcome:'VERIFIED_CHANGED',rawSha:hash('raw'),resultSha:hash('result'),
+  calendarSha:j.calendarEvidenceSha,coverageSha:hash('coverage'),impactSha:hash('impact'),providerReceiptSha:hash('receipt'),
+  publishedDate:targetDate,effectiveDate:targetDate,...(kind==='NAV'?{provider:'KB_VALUE_ST',classId:'KR5223AQ0185',
+   navCalendarSha:j.navCalendarEvidenceSha}:{provider:'NH_REGULAR_CLOSE',market:'KRX',session:'REGULAR_FINAL',
+   sessionSha:j.session.evidenceSha,nhContractSha:j.nhContractSha})};
+ const inspect={activePlanSha:run.planSha,activePolicySha:active.policyRef.sha,activationSha:active.activationRef.sha,
+  controlSha:run.controlSha,source,pending:false,mode:'CONFIRMED',singleWriter:true,priorOutcome:'NOT_STARTED',previousBatchReadback:true};
+ return {active,run,proof,inspect,now,admit(){return clone(ctx._rollingDomesticAdmission734_(this.active,this.run,this.proof,this.inspect,this.now));}};
+}
+test('rolling admission uses individually reviewed NAV dates and exact close session contract',()=>{
+ for(const kind of ['NAV','CLOSE']){
+  const f=rollingAdmissionFixture(kind);
+  assert.equal(f.admit().outcome,'ELIGIBLE_NOT_LINKED');
+  if(kind==='NAV')assert.equal(f.run.targetDate,'2026-12-18');
+  f.proof[kind==='NAV'?'navCalendarSha':'nhContractSha']=hash('wrong');
+  assert.equal(f.admit().reason,'JOB_BINDING');
+ }
+});
+test('rolling admission holds on policy, live state, receipt, dates, route or ambiguous jobs',()=>{
+ for(const [edit,reason] of [
+  [f=>{f.active.eligible=false;},'POLICY_WINDOW'],
+  [f=>{f.inspect.pending=true;},'LIVE_STATE'],
+  [f=>{f.inspect.previousBatchReadback=false;},'LIVE_STATE'],
+  [f=>{f.inspect.activationSha=hash('wrong');},'LIVE_STATE'],
+  [f=>{f.inspect.priorOutcome='STARTED';},'LIVE_STATE'],
+  [f=>{f.run.runDate='2026-12-20';},'RUN_DATE'],
+  [f=>{f.proof.rawSha='bad';},'SOURCE_PROOF'],
+  [f=>{f.proof.classId='bad';},'NAV_SCOPE'],
+  [f=>{f.run.route='runPortfolioCloseBackfill2210';},'ROUTE_SCOPE'],
+  [f=>{const j=f.active.plan.jobs.find(j=>j.runDate==='2026-12-21'&&j.code==='F00002');f.active.plan.jobs.push(j);},'JOB_BINDING']
+ ]){
+  const f=rollingAdmissionFixture();edit(f);assert.equal(f.admit().reason,reason);
+ }
+});

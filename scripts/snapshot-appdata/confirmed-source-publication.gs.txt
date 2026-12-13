@@ -2139,3 +2139,53 @@ function _readActiveRollingDomesticPlan734_(env,cfg,consumerSha){
  return {outcome:'ACTIVE_PLAN_VERIFIED',eligible:true,planRef:ref,policyRef:policy.ref,
   activationRef,plan,expiresAt:Math.min(plan.expiresAt,v.expiresAt,a.expiresAt,act.expiresAt)};
 }
+
+// Pure admission primitive for a private, freshly verified ACTIVE_PLAN_VERIFIED
+// context. Proof must come from the verified raw replay and delta preparation.
+// No provider call, review issuance, publication or financial write here.
+function _rollingDomesticAdmission734_(active,run,proof,inspect,now){
+ const hold=reason=>({outcome:'HOLD',reason});
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const source=x=>x&&hex(x.manifestSha)&&hex(x.ledgerSha)&&hex(x.navSha)&&Number.isSafeInteger(x.sourceGeneration)&&x.sourceGeneration>0;
+ if(!Number.isSafeInteger(now)||active?.outcome!=='ACTIVE_PLAN_VERIFIED'||active.eligible!==true||
+    !hex(active.planRef?.sha)||!hex(active.policyRef?.sha)||!hex(active.activationRef?.sha)||
+    !Number.isSafeInteger(active.expiresAt)||now>=active.expiresAt)return hold('POLICY_WINDOW');
+ const plan=active.plan;
+ if(plan?.kind!=='market-source-plan'||plan.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY'||
+    !Number.isSafeInteger(plan.notBefore)||!Number.isSafeInteger(plan.expiresAt)||
+    now<plan.notBefore||now>=plan.expiresAt||!Array.isArray(plan.jobs))return hold('PLAN_WINDOW');
+ if(!run||!inspect||run.planSha!==active.planRef.sha||inspect.activePlanSha!==run.planSha||
+    inspect.activePolicySha!==active.policyRef.sha||inspect.activationSha!==active.activationRef.sha||
+    !hex(run.controlSha)||run.controlSha!==inspect.controlSha||inspect.pending!==false||
+    inspect.mode!=='CONFIRMED'||inspect.singleWriter!==true||inspect.previousBatchReadback!==true||
+    !['NOT_STARTED','VERIFIED_RETRY_SAFE'].includes(inspect.priorOutcome)||
+    !source(run.expectedSource)||!source(inspect.source)||!same(run.expectedSource,inspect.source))return hold('LIVE_STATE');
+ const today=new Date(now+9*3600000).toISOString().slice(0,10);
+ if(run.runDate!==today||[0,6].includes(new Date(today+'T00:00:00Z').getUTCDay()))return hold('RUN_DATE');
+ if(!proof||!source(proof.source)||!same(proof.source,run.expectedSource)||
+    proof.planSha!==run.planSha||proof.outcome!=='VERIFIED_CHANGED'||
+    ![proof.rawSha,proof.resultSha,proof.calendarSha,proof.coverageSha,proof.impactSha,proof.providerReceiptSha].every(hex))return hold('SOURCE_PROOF');
+ const matching=plan.jobs.filter(j=>j.runDate===today&&j.runDayStatus==='OPEN'&&j.kind===run.kind&&
+    j.handler===run.route&&j.calendarEvidenceSha===proof.calendarSha);
+ let jobs;
+ if(run.kind==='NAV'&&run.route==='runPortfolioMorningKrxBackfill0845'){
+  const scope={KB_VALUE_ST:['F00002','KR5223AQ0185'],HANWHA_2045_CRPE:['F00001','008942']};
+  const v=Object.prototype.hasOwnProperty.call(scope,proof.provider)?scope[proof.provider]:null;
+  if(!v||proof.classId!==v[1]||proof.publishedDate!==run.targetDate||proof.effectiveDate!==run.targetDate||
+     !hex(proof.navCalendarSha)||run.targetDate>=today)return hold('NAV_SCOPE');
+  jobs=matching.filter(j=>j.code===v[0]&&j.from===run.targetDate&&j.to===run.targetDate&&
+     j.navCalendarEvidenceSha===proof.navCalendarSha&&Array.isArray(j.closed)&&!j.closed.includes(run.targetDate));
+ }else if(run.kind==='CLOSE'&&run.route==='runDailyPortfolioClose1900'){
+  if(proof.provider!=='NH_REGULAR_CLOSE'||proof.market!=='KRX'||proof.session!=='REGULAR_FINAL'||
+     run.targetDate!==today||proof.publishedDate!==today||proof.effectiveDate!==today)return hold('CLOSE_SCOPE');
+  jobs=matching.filter(j=>j.targetDate===today&&j.session?.date===today&&j.session.market==='KRX'&&
+     j.session.verified===true&&j.session.status==='OPEN'&&hex(proof.sessionSha)&&
+     j.session.evidenceSha===proof.sessionSha&&j.nhUnadjustedReviewed===true&&
+     hex(proof.nhContractSha)&&j.nhContractSha===proof.nhContractSha);
+ }else return hold('ROUTE_SCOPE');
+ if(jobs.length!==1)return hold('JOB_BINDING');
+ return {outcome:'ELIGIBLE_NOT_LINKED',policySha:active.policyRef.sha,activationSha:active.activationRef.sha,
+  planSha:active.planRef.sha,key:[run.kind,proof.provider,run.targetDate],source:{...run.expectedSource},
+  proofs:[proof.rawSha,proof.resultSha,proof.calendarSha,proof.coverageSha,proof.impactSha,proof.providerReceiptSha]};
+}
