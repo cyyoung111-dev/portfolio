@@ -10,7 +10,7 @@ const credential='synthetic-authority-new-credential-'.repeat(2);
 const cfg={epoch,projectId:project,maxObjectBytes:100000,credentialSha:sha(credential),legacyCredentialSha:sha('synthetic-old-credential-'.repeat(2))};
 const row=n=>[date,'SYNTHETIC','TRIAL',1,10,10,n,n,n-10,0,'TEST',''];
 function fixture(){
- const props=new Map([['unrelated','keep']]),files=new Map();let locked=false,creates=0,loseCreate=false,loseHead=false,loseAt=0,mediaReads=0;
+ const props=new Map([['unrelated','keep']]),files=new Map();let locked=false,creates=0,loseCreate=false,loseHead=false,loseAt=0,mediaReads=0;const mediaReadsById=new Map();
  const headKey='confirmed_input_v1_'+epoch+'_head',pendingKey='confirmed_input_v1_'+epoch+'_pending';
  const ctx=vm.createContext({
   ScriptApp:{getScriptId:()=>project,getOAuthToken:()=> 'mock-token'},
@@ -38,7 +38,7 @@ function fixture(){
     data=JSON.stringify({files:[...files.values()].filter(f=>f.name===name).map(meta),incompleteSearch:false});
    }else{
     assert.equal(opt.method,'get');const f=files.get(u.pathname.split('/').at(-1));assert.ok(f);
-    if(u.searchParams.get('alt')==='media')mediaReads++;
+    if(u.searchParams.get('alt')==='media'){mediaReads++;mediaReadsById.set(f.id,(mediaReadsById.get(f.id)||0)+1);}
     data=u.searchParams.get('alt')==='media'?f.text:JSON.stringify(meta(f));
    }
    return {getResponseCode:()=>200,getContentText:()=>data};
@@ -65,7 +65,7 @@ function fixture(){
  const save=(head,eventId,n)=>({action:'save',credential,epoch,eventId,expectedGeneration:head.generation,
   expectedDigest:head.digest,source:head.source,batch:[{date,confirmed:true,rows:[row(n)]}]});
  return {authority,writer,initialize,bundle,snapshot,manifest,revise,capture,save,props,files,ctx,
-  head:()=>JSON.parse(props.get(headKey)||'null'),count:()=>creates,mediaReads:()=>mediaReads,
+  head:()=>JSON.parse(props.get(headKey)||'null'),count:()=>creates,mediaReads:()=>mediaReads,readsOf:id=>mediaReadsById.get(id)||0,
   loseCreate:()=>{loseCreate=true;},loseCreateAt:n=>{loseAt=n;},loseHead:()=>{loseHead=true;}};
 }
 test('one master pointer binds actual AppData input and snapshot objects; source change invalidates stale calculation',()=>{
@@ -304,4 +304,26 @@ test('portable export reads each immutable object once, preserves exact schema a
  f.files.get(current.input.id).text+=' ';
  assert.throws(()=>f.authority.exportBackup(seed,current),/OBJECT_READBACK/);
  assert.deepEqual(f.head(),current);
+});
+
+test('input publication reuses one authenticated prior bundle but retains independent candidate and committed readback',()=>{
+ const f=fixture();f.initialize();const old=f.head(),source=f.manifest(f.bundle);
+ const next=f.revise(f.bundle,'fx'),oldReads=f.readsOf(old.input.id),snapshotReads=f.readsOf(old.snapshot.id);
+ const before=f.mediaReads(),creates=f.count();
+ const r=clone(f.authority.publishInputs(next,source)),current=f.head();
+ assert.equal(r.outcome,'PERSISTED');assert.deepEqual(r.source,f.manifest(next));
+ assert.equal(f.count(),creates+1);
+ assert.equal(f.readsOf(old.input.id)-oldReads,1);
+ assert.equal(f.readsOf(current.input.id),3); // created bytes, candidate, committed
+ assert.equal(f.readsOf(old.snapshot.id)-snapshotReads,2);
+ assert.equal(f.mediaReads()-before,6);
+ assert.deepEqual(current.snapshot,old.snapshot);
+ const n=f.mediaReads();
+ assert.equal(f.authority.publishInputs(next,source).outcome,'UNCHANGED');
+ assert.equal(f.mediaReads()-n,1);
+ assert.equal(f.count(),creates+1);
+ // No cross-publication cache; corrupt stored bytes fail on the next call.
+ const future=f.revise(next,'fx');f.files.get(current.input.id).text+=' ';
+ assert.throws(()=>f.authority.publishInputs(future,r.source),/OBJECT_READBACK/);
+ assert.deepEqual(f.head(),current);assert.equal(f.count(),creates+1);
 });

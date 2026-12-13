@@ -186,15 +186,18 @@ function _makeConfirmedInputAuthority_(port,cfg){
   });},
   // Internal trusted-source publication, not exposed as an HTTP/client action.
   publishInputs(bundle,expected){return lock(()=>{
-   finishPending();const h=current(),prior=verifyInput(h).source,next=_confirmedInputManifest_(bundle,port.hash).source;
+   finishPending();const h=current(),verifiedPrior=verifyInput(h),prior=verifiedPrior.source,next=_confirmedInputManifest_(bundle,port.hash).source;
+   // The old immutable input was authenticated once under this ScriptLock.
+   // Use that exact bundle for both journal comparisons. Candidate and
+   // post-commit readback remain independent provider reads below.
    if(same(prior,next))return {outcome:'UNCHANGED',source:prior};
    if(!same(prior,expected)||bundle.generation!==prior.sourceGeneration+1)fail('STALE_INPUT');
-   const previousJournal=verifyInput(h).bundle.mutationJournal||[],nextJournal=bundle.mutationJournal||[];
+   const previousJournal=verifiedPrior.bundle.mutationJournal||[],nextJournal=bundle.mutationJournal||[];
    if(nextJournal.length<previousJournal.length||nextJournal.length>previousJournal.length+1||
       !same(nextJournal.slice(0,previousJournal.length),previousJournal)||
       (nextJournal.length>previousJournal.length&&(nextJournal.at(-1).generation!==bundle.generation||
        nextJournal.at(-1).componentSha!==bundle.inputs[nextJournal.at(-1).kind].contentSha)))fail('MUTATION_JOURNAL_DRIFT');
-   const beforeInputs=verifyInput(h).bundle.inputs,beforeRef=beforeInputs.referenceData,afterRef=bundle.inputs.referenceData;
+   const beforeInputs=verifiedPrior.bundle.inputs,beforeRef=beforeInputs.referenceData,afterRef=bundle.inputs.referenceData;
    const past=beforeRef.data.registrationJournal734||[],future=afterRef.data.registrationJournal734||[];
    if(future.length<past.length||future.length>past.length+1||!same(future.slice(0,past.length),past)||
       (future.length>past.length&&future.at(-1).generation!==bundle.generation))fail('REGISTRATION_JOURNAL_DRIFT');
