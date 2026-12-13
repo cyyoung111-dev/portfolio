@@ -223,7 +223,7 @@ function _ownerCollectKmbMar734_(target,existing,closed,retainRaw){
 // The date-less arbitrated workbook is never a date source. A retained
 // official HTML response must independently carry the exact reference date,
 // MAR label and one USD row; the previous dated XLS establishes overlap.
-function _decodeKmbFinancialHtml734_(html,target){
+function _decodeKmbFinancialHtml734_(html,target,allowOlder){
  const fail=c=>{throw Error('KMB_FINANCIAL_HTML_'+c);};
  if(typeof html!=='string'||html.length>2000000||!/^\d{4}-\d{2}-\d{2}$/.test(target))fail('INPUT');
  const clean=s=>s.replace(/<!--[\s\S]*?-->/g,' ').replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ');
@@ -231,7 +231,10 @@ function _decodeKmbFinancialHtml734_(html,target){
  const body=clean(html),visible=flat(body),dates=[...visible.matchAll(/기준일자\s*(\d{4}-\d{2}-\d{2})\b/g)];
  const rates=[...visible.matchAll(/미화\s*매매기준율\s*\(M\.A\.R\)\s*([\d,.]+)(?=\s|$)/g)];
  const num=v=>{if(!/^(?:\d{1,5}|\d{1,2},\d{3})(?:\.\d{1,2})?$/.test(v))fail('RATE');const n=Number(v.replace(/,/g,''));if(n<600||n>2500)fail('RATE');return n;};
- if(dates.length!==1||dates[0][1]!==target||rates.length!==1)fail('DATE_OR_MAR');
+ if(dates.length!==1||rates.length!==1)fail('DATE_OR_MAR');
+ const reported=dates[0][1],stamp=Date.parse(reported+'T00:00:00Z');
+ if(reported!==target&&!(allowOlder===true&&reported<target&&Number.isFinite(stamp)&&
+    new Date(stamp).toISOString().slice(0,10)===reported))fail('DATE_OR_MAR');
  const matches=[];
  for(const row of body.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)){
   const cols=[...row[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]\s*>/gi)].map(x=>flat(x[1]));
@@ -240,7 +243,7 @@ function _decodeKmbFinancialHtml734_(html,target){
   }
  }
  const mar=num(rates[0][1]);if(matches.length!==1||matches[0]!==mar)fail('USD_MATCH');
- return mar;
+ return reported===target?mar:null;
 }
 function _decodeKmbFinancialEnvelope734_(bytes,target,io){
  const fail=c=>{throw Error('KMB_FINANCIAL_ENVELOPE_'+c);};
@@ -263,7 +266,7 @@ function _decodeKmbFinancialEnvelope734_(bytes,target,io){
 // Direct official dated HTML is a possible source for the last unpublished
 // period-workbook row. Keep this source mode distinct from the older
 // three-object financial XLS review. It grants no authority to publish.
-function _decodeKmbDatedEnvelope734_(bytes,target,io){
+function _decodeKmbDatedEnvelope734_(bytes,target,io,allowOlder){
  const fail=c=>{throw Error('KMB_DATED_ENVELOPE_'+c);};
  if(!io||typeof io.decodeText!=='function'||typeof io.decodeRaw!=='function'||typeof io.hashBytes!=='function')fail('PORT');
  const e=JSON.parse(io.decodeText(bytes));
@@ -280,7 +283,8 @@ function _decodeKmbDatedEnvelope734_(bytes,target,io){
   if(hit.length!==1)fail('TARGET_NOT_IN_PERIOD');
   return rows;
  }
- const mar=_decodeKmbFinancialHtml734_(io.decodeText(read('html')),target);
+ const mar=_decodeKmbFinancialHtml734_(io.decodeText(read('html')),target,allowOlder);
+ if(mar===null)return null;
  if(hit.length&&Number(hit[0][1])!==mar)fail('RATE_CONFLICT');
  return hit.length?rows:rows.concat([[key,mar]]);
 }
@@ -310,7 +314,10 @@ function _ownerCollectKmbDatedMar734_(target,existing,closed,retainRaw){
  }
  const body={schema:'KMB_DATED_MAR_2026_V1',target,htmlUrl,html,periodXls:period};
  const raw=Utilities.newBlob(JSON.stringify(body)).getBytes(),rawSha=hashBytes(raw);
- const rows=_decodeKmbDatedEnvelope734_(raw,target,io);
+ const rows=_decodeKmbDatedEnvelope734_(raw,target,io,true);
+ // A healthy provider may still show the previous business day before publication.
+ // Do not retain it as target evidence or allow the replay path to accept it.
+ if(rows===null)return {status:'FX_SOURCE_ROW_UNVERIFIED',target,write:false};
  const plan=_planKmbMarCatchup734_(target,existing,rows,collected.first,closed,today);
  // Replayed dated HTML may only fill the exact requested final date;
  // the original dated workbook must still prove every prior gap/overlap.

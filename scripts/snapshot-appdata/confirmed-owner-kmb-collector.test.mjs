@@ -188,7 +188,12 @@ test('direct dated KMB collector falls back to exact official HTML only when the
  assert.equal(fallback.retained.meta.sourceMode,'KMB_DATED_HTML_MAR_2026');
  const io={hashBytes,decodeRaw:s=>Buffer.from(s,'base64'),decodeText:b=>Buffer.from(b).toString('utf8')};
  assert.deepEqual(plain(ctx._decodeKmbDatedEnvelope734_(fallback.retained.bytes,'2026-12-11',io)),source);
- assert.throws(()=>run([['2026/12/10',1400]],html.replace('2026-12-11','2026-12-10')),/DATE_OR_MAR/);
+ const stale=run([['2026/12/10',1400]],html.replace('2026-12-11','2026-12-10'));
+ assert.equal(stale.result.status,'FX_SOURCE_ROW_UNVERIFIED');assert.equal(stale.retained,undefined);
+ assert.equal(stale.urls.length,2);
+ assert.throws(()=>ctx._decodeKmbFinancialHtml734_(html.replace('2026-12-11','2026-12-10'),'2026-12-11'),/DATE_OR_MAR/);
+ assert.throws(()=>run([['2026/12/10',1400]],html.replace('2026-12-11','2026-12-14')),/DATE_OR_MAR/);
+ assert.throws(()=>run([['2026/12/10',1400]],html.replace('2026-12-11','2026-11-31')),/DATE_OR_MAR/);
  assert.throws(()=>run([['2026/12/10',1400]],html.replace('>1401<','>1402<')),/USD_MATCH/);
  const missing=run([['2026/12/10',1400]],html,[['2026-12-09','USD',1400,'KMB','MAR_2026']]);
  assert.equal(missing.result.status,'EXISTING_OVERLAP_UNVERIFIED');assert.equal(missing.retained,undefined);
