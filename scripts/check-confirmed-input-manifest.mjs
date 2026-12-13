@@ -122,3 +122,68 @@ test('US not applicable: preserve domestic fund manual and pending NAV rows with
  const bad=clone(before);bad.inputs.closingPrices.data[1][3]=123;
  assert.throws(()=>manifest(bad),/CONTENT_HASH_MISMATCH/);
 });
+
+const tradeAcceptanceCtx=vm.createContext({});
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-device-mutation'].map(load).join('\n'),tradeAcceptanceCtx);
+function tradeAcceptanceFixture(){
+ const initial=fixtureBundle();
+ initial.calculationVersion='gas-history-source-954fd4ae-r2';
+ initial.inputs.nav.data=[];
+ initial.inputs.nav.contentSha=sha(canonical([]));
+ initial.inputs.ledger.schema='trade-rows-v2';
+ initial.inputs.ledger.data=[];
+ initial.inputs.ledger.contentSha=sha(canonical([]));
+ initial.inputs.referenceData.data={codeRows:[['005930','Fixture stock','','','KRW','KRX'],['F00001','Fixture fund','','','KRW','KRX']],settings:{}};
+ initial.inputs.referenceData.contentSha=sha(canonical(initial.inputs.referenceData.data));
+ let bundle=clone(initial),writes=0;
+ const snapshot={epoch,generation:2,digest:sha('snapshot proof')};
+ const authority={io:{lock:fn=>fn(),readCommittedInputs:()=>clone(bundle),readState:()=>clone(snapshot)},
+  publishInputs(next,expected){assert.deepEqual(clone(expected),manifest(bundle).source);
+   assert.equal(next.generation,bundle.generation+1);bundle=clone(next);writes++;
+   return {outcome:'PERSISTED',source:manifest(bundle).source};}};
+ const command=(d='2026-12-11',patch={})=>({kind:'ledger',epoch,date:d,eventId:'fixture-trade-save-1',
+  row:[d,'buy','Fixture account','Fixture stock','005930',2,100,'stock','',0,0,'','','fixture-trade-key'],
+  expectedRowSha:null,checkpoint:[epoch,snapshot.generation,snapshot.digest,bundle.generation,manifest(bundle).source.manifestSha],...patch});
+ const save=(req,verifyNav,admit)=>tradeAcceptanceCtx._applyConfirmedDeviceMutation_(authority,req,sha,verifyNav,admit);
+ return {initial,command,save,writes:()=>writes,bundle:()=>clone(bundle)};
+}
+test('registered ledger accepts a trade beyond market coverage without advancing price, FX, NAV, or fund evidence',()=>{
+ const f=tradeAcceptanceFixture(),a=f.command(),r=f.save(a);
+ assert.equal(r.receipt.impactFrom,a.date);assert.equal(r.calculationRequired,true);
+ assert.equal(f.writes(),1);assert.equal(f.bundle().inputs.ledger.asOf,a.date);
+ assert.deepEqual(f.bundle().inputs.ledger.marketDates,f.initial.inputs.ledger.marketDates);
+ for(const k of ['closingPrices','fx','nav','fundUnits','referenceData'])assert.deepEqual(f.bundle().inputs[k],f.initial.inputs[k]);
+ const stored=f.bundle();
+ const inputs=Object.fromEntries(Object.entries(stored.inputs).map(([k,v])=>[k,v.data]));
+ assert.throws(()=>tradeAcceptanceCtx._makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date:a.date,calculationVersion:stored.calculationVersion,manifest:manifest(stored).manifest,inputs}),/CONFIRMED_CALC_INPUT_SCHEMA_OR_ASOF/);
+});
+test('same trade request replays the receipt; stale save and altered event do not write',()=>{
+ const f=tradeAcceptanceFixture(),a=f.command(),r=f.save(a);
+ assert.deepEqual(clone(f.save(a,undefined,()=>{throw Error('active publication');}).receipt),clone(r.receipt));
+ const altered=clone(a);altered.row[5]=3;
+ assert.throws(()=>f.save(altered),/EVENT_REUSED/);
+ assert.throws(()=>f.save({...a,eventId:'fixture-trade-save-2'}),/STALE_CHECKPOINT/);
+ assert.equal(f.writes(),1);
+});
+test('registered trade validation, approved publication fence and NAV evidence fail before write',()=>{
+ const f=tradeAcceptanceFixture(),bad=f.command();
+ bad.row[5]=0;
+ assert.throws(()=>f.save(bad),/LEDGER_INVALID/);
+ bad.row[5]=2;bad.row[4]='NOTREGISTERED';
+ assert.throws(()=>f.save(bad),/REFERENCE/);
+ assert.throws(()=>f.save(f.command(),undefined,()=>{throw Error('PUBLICATION_PENDING');}),/PUBLICATION_PENDING/);
+ const d='2026-12-11',n=f.command(d,{kind:'nav',row:[d,'F00001','Fixture fund',100,d,10,1,'','X']});
+ assert.throws(()=>f.save(n),/NAV_EVIDENCE/);
+ assert.throws(()=>f.save(n,()=>({confirmed:true,receiptSha:sha('fixture evidence')})),/INPUT_SCHEMA_OR_ASOF/);
+ assert.equal(f.writes(),0);
+});
+test('correction is same-ID and queues from the earlier trade date without rolling back ledger coverage',()=>{
+ const f=tradeAcceptanceFixture(),r=f.save(f.command()),correction=f.command('2026-12-11',{
+  eventId:'fixture-trade-correction-2',expectedRowSha:r.receipt.rowSha});
+ correction.row[0]='2026-12-09';correction.row[5]=3;
+ const changed=f.save(correction);
+ assert.equal(changed.receipt.impactFrom,'2026-12-09');
+ assert.equal(f.bundle().inputs.ledger.asOf,'2026-12-11');
+ assert.equal(f.bundle().inputs.ledger.data.length,1);
+ assert.equal(f.bundle().inputs.ledger.data[0][13],correction.row[13]);assert.equal(f.writes(),2);
+});

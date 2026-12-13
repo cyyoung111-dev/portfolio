@@ -2,6 +2,45 @@
 // isolated from SpreadsheetApp, UrlFetchApp and the legacy live dispatcher.
 // Extracted from src/gas/apps_script.gs blob 954fd4aeae767ddac0cb161d3a81003b5b699d1c.
 // Not an operating release or proof of parity with every existing write path.
+function _confirmedCanonicalInstrumentCode_(raw){
+  var s = (raw || '').toString().trim().toUpperCase();
+  if (!s) return '';
+
+  // 숫자 국내 코드는 6자리 0패딩을 유지합니다.
+  if (/^\d+$/.test(s)) {
+    while (s.length < 6) s = '0' + s;
+    return s;
+  }
+
+  // 영숫자 혼합 코드와 유효한 해외 ticker 구분자(. / -)를 보존합니다.
+  // 구분자를 제거해 BRK.B와 BRK-B를 같은 내부 키로 합치지 않습니다.
+  if (/^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$/.test(s) && s.length <= 30 && /[A-Z]/.test(s)) return s;
+  return '';
+}
+
+// Shared pure ledger validation for owner acceptance and deferred valuation.
+function _validateConfirmedFinancialLedgerRows_(rows,asOf,fail){
+ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
+   !isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
+ const nonnegative=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
+ if(!Array.isArray(rows))fail('ROWS');
+ for(const r of rows){
+  if(!Array.isArray(r)||r.length<14||!day(r[0])||r[0]>asOf||
+     typeof r[3]!=='string'||!r[3].trim()||['__proto__','constructor','prototype'].includes(r[3])||
+     typeof r[4]!=='string'||!r[4]||_confirmedCanonicalInstrumentCode_(r[4])!==r[4]||
+     ['000000','CONSTRUCTOR','PROTOTYPE','__PROTO__'].includes(r[4])||
+     !['buy','sell','split','reverse_split'].includes(r[1])||
+     !((r[1]==='split'||r[1]==='reverse_split')?
+       positive(r[9])&&(r[5]===''||nonnegative(r[5]))&&(r[6]===''||nonnegative(r[6])):
+       positive(r[5])&&nonnegative(r[6]))||
+     !(r[11]===''||positive(r[11]))||!(r[12]===''||positive(r[12]))||
+     typeof r[13]!=='string'||!r[13].trim())fail('ROW_INVALID');
+ }
+ const tradeIds=new Set();
+ for(const r of rows){if(tradeIds.has(r[13]))fail('TRADE_ID_CONFLICT');tradeIds.add(r[13]);}
+}
+
 function _makeConfirmedFinancialCalculator_(){
  const _issue507GateInside_=true;
  const CONFIG=Object.freeze({SHEET_TRADES:'거래이력',SHEET_CODES:'종목코드',SHEET_PH:'가격이력',SHEET_SNAPSHOT:'스냅샷',TIMEZONE:'Asia/Seoul'});
@@ -16,19 +55,7 @@ var FUND_PROVIDERS = {
 var PRICE_HISTORY_UNVERIFIED_SOURCES = /REALTIME|INDICATIVE|DAILY_CANDLE|UNVERIFIED_CLOSE/i;
 function _cleanCode(raw) {
   if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_cleanCode', _cleanCode, this, arguments);
-  var s = (raw || '').toString().trim().toUpperCase();
-  if (!s) return '';
-
-  // 숫자 국내 코드는 6자리 0패딩을 유지합니다.
-  if (/^\d+$/.test(s)) {
-    while (s.length < 6) s = '0' + s;
-    return s;
-  }
-
-  // 영숫자 혼합 코드와 유효한 해외 ticker 구분자(. / -)를 보존합니다.
-  // 구분자를 제거해 BRK.B와 BRK-B를 같은 내부 키로 합치지 않습니다.
-  if (/^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$/.test(s) && s.length <= 30 && /[A-Z]/.test(s)) return s;
-  return '';
+  return _confirmedCanonicalInstrumentCode_(raw);
 }
 
 function _normalizeDate(raw) {
@@ -530,16 +557,8 @@ function _historySourceRows(index, date) {
    codeSet.add(r[0]);nameSet.add(r[1]);
   }
   const dates=(r,a)=>day(r[0])&&r[0]<=a;
-  const ledger=rows(inputs.ledger,14,(r,a)=>dates(r,a)&&validName(r[3])&&validCode(r[4])&&
-   ['buy','sell','split','reverse_split'].includes(r[1])&&
-   ((r[1]==='split'||r[1]==='reverse_split')?
-     positive(r[9])&&(r[5]===''||nonnegative(r[5]))&&(r[6]===''||nonnegative(r[6])):
-     positive(r[5])&&nonnegative(r[6]))&&
-   (r[11]===''||positive(r[11]))&&(r[12]===''||positive(r[12]))&&
-   typeof r[13]==='string'&&!!r[13].trim(),
-   args.manifest.components.ledger.asOf);
-  const tradeIds=new Set();
-  for(const r of ledger){if(tradeIds.has(r[13]))fail('TRADE_ID_CONFLICT');tradeIds.add(r[13]);}
+  _validateConfirmedFinancialLedgerRows_(inputs.ledger,args.manifest.components.ledger.asOf,fail);
+  const ledger=inputs.ledger.map(r=>r.slice());
   const nav=rows(inputs.nav,9,(r,a)=>dates(r,a)&&validCode(r[1])&&_isFundCode(r[1])&&
    positive(r[3])&&day(r[4])&&r[4]<=r[0]&&typeof r[8]==='string',args.manifest.components.nav.asOf);
   const units=rows(inputs.fundUnits,5,(r,a)=>validCode(r[0])&&_isFundCode(r[0])&&validName(r[1])&&

@@ -49,13 +49,22 @@ function _applyConfirmedDeviceMutation_(authority,req,hash,verifyNav,admitNewMut
  if(old)rows[hits[0]]=row;else rows.push(row);
  next.generation=prior.generation+1;
  component.contentSha=hash(_confirmedInputCanonical_(rows));
- // Do not extend market/provider as-of dates merely because a user edits.
+ // A ledger command establishes only the recorded trade date, not any market date.
+ if(req.kind==='ledger'){
+  if(row[0]>component.asOf)component.asOf=row[0];
+  _validateConfirmedFinancialLedgerRows_(rows,component.asOf,()=>fail('LEDGER_INVALID'));
+ }
  component.revision='device-sha256:'+payloadSha;
  const impactFrom=old&&old[0]<row[0]?old[0]:row[0];
  const receipt={eventId:req.eventId,payloadSha,generation:next.generation,kind:req.kind,impactFrom,componentSha:component.contentSha,rowKey:k,rowSha:hash(_confirmedInputCanonical_(row)),evidenceSha};
  next.mutationJournal=[...journal,receipt];
- const verified=_confirmedInputManifest_(next,hash),inputs=Object.fromEntries(Object.entries(next.inputs).map(([n,v])=>[n,v.data]));
- _makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date:req.date,calculationVersion:next.calculationVersion,manifest:verified.manifest,inputs});
+ const verified=_confirmedInputManifest_(next,hash);
+ // NAV retains its independent evidence and full preflight. Ledger acceptance
+ // validates only the ledger; the existing verified worker evaluates later.
+ if(req.kind==='nav'){
+  const inputs=Object.fromEntries(Object.entries(next.inputs).map(([n,v])=>[n,v.data]));
+  _makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date:req.date,calculationVersion:next.calculationVersion,manifest:verified.manifest,inputs});
+ }
  const result=authority.publishInputs(next,current);
  if(result.outcome!=='PERSISTED'||!same(result.source,verified.source))fail('PUBLICATION');
  const readback=authority.io.lock(()=>authority.io.readCommittedInputs());
