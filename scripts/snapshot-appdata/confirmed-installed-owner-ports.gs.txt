@@ -35,6 +35,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   let v;try{v=JSON.parse(f.text);}catch(_){fail('RECEIPT_JSON');}
   if(!v||v.epoch!==cfg.epoch||v.projectId!==cfg.projectId||v.cloudAppId!==cfg.cloudAppId||
     v.packageSha!==cfg.packageSha||v.kind!==kind)fail('RECEIPT_IDENTITY');
+  if(v.policyApproval)_verifyDec18PolicyRecord734_(env,cfg,v,false);
   return v;
  }
  function control(){
@@ -80,7 +81,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true)fail('PUBLICATION_PAUSED');
   if(!c.publicationRef)return null;
   const p=record(c.publicationRef,'publication');
-  if(p.ownerReviewed!==true||p.fenceReceiptSha!==c.fenceReceiptSha||
+  if(!_approvedPublicationRecord734_(p)||p.fenceReceiptSha!==c.fenceReceiptSha||
      !Number.isSafeInteger(p.expiresAt))fail('PUBLICATION_EVIDENCE');
   if(p.expiresAt<=now())return {expired:true,receiptSha:c.publicationRef.sha,expectedSource:p.expectedSource};
   return readVerifiedPublication();
@@ -89,12 +90,16 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   const c=control();
   if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true)fail('PUBLICATION_PAUSED');
   const p=record(c.publicationRef,'publication');
-  if(p.ownerReviewed!==true||p.sourceEvidenceVerified!==true||
+  if(!_approvedPublicationRecord734_(p)||p.sourceEvidenceVerified!==true||
      p.fenceReceiptSha!==c.fenceReceiptSha||!Number.isSafeInteger(p.expiresAt)||p.expiresAt<=now()||
      !p.expectedSource||!p.data||!p.evidence||!Array.isArray(p.targetDates)||!p.targetDates.length)
    fail('PUBLICATION_EVIDENCE');
   return {receiptSha:c.publicationRef.sha,expectedSource:p.expectedSource,data:p.data,
     evidence:p.evidence,targetDates:p.targetDates};
+ }
+ function verifyPublicationWriteAuthority(){
+  const c=control(),p=record(c.publicationRef,'publication');
+  if(p.policyApproval)_verifyDec18PolicyRecord734_(env,cfg,p,true);
  }
  function readVerifiedNavFile(){
   const c=control();
@@ -141,7 +146,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
  }
  function resolveTarget(route,requested,source){
   const c=control(),catalog=record(c.readinessRef,'readiness');
-  if(catalog.ownerReviewed!==true||!Number.isSafeInteger(catalog.expiresAt)||catalog.expiresAt<=now()||
+  if(!_approvedPublicationRecord734_(catalog)||!Number.isSafeInteger(catalog.expiresAt)||catalog.expiresAt<=now()||
      !Array.isArray(catalog.entries))fail('READINESS');
   const name=route==='DEVICE'?'DEVICE':route?.handler;
   // Distinguish an absent current-source route from corrupted or
@@ -161,13 +166,13 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive)fail('PUBLICATION_PAUSED');
   if(!c.publicationRef)return null;
   const pub=record(c.publicationRef,'publication');
-  if(pub.ownerReviewed!==true||pub.sourceEvidenceVerified!==true||
+  if(!_approvedPublicationRecord734_(pub)||pub.sourceEvidenceVerified!==true||
      pub.fenceReceiptSha!==c.fenceReceiptSha||!Number.isSafeInteger(pub.expiresAt)||
      (!auditOnly&&pub.expiresAt<=now()))return null;
   if(!source||!Number.isSafeInteger(source.sourceGeneration)||
      source.sourceGeneration!==pub.expectedSource?.sourceGeneration+1||!pub.sourceReviewRef)return null;
   const review=record(pub.sourceReviewRef,'publication-review');
-  if(review.ownerReviewed!==true||review.sourceEvidenceVerified!==true||
+  if(!_approvedPublicationRecord734_(review)||review.sourceEvidenceVerified!==true||
      !Number.isSafeInteger(review.expiresAt)||(!auditOnly&&review.expiresAt<=now())||pub.expiresAt>review.expiresAt||
      !same(review.expectedSource,pub.expectedSource)||!same(review.data,pub.data)||
      !same(review.evidence,pub.evidence)||!Array.isArray(review.targets))fail('PUBLICATION_IMPACT');
@@ -370,7 +375,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
     nextOffset:req.offset+page.length<rows.length?req.offset+page.length:null,rows:page};
   });
  }
- const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,
+ const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,verifyPublicationWriteAuthority,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,
   openExternalBackup:env.openExternalBackup,listOwnerTriggers:env.listOwnerTriggers,runNonce:env.nonce,
   verifyOwnerApproval,now,hash,today:env.today};
  return {cfg,operatingIo,ownerIo};
@@ -633,7 +638,7 @@ function _ownerSwapControlCandidate1680_(env,expected,candidate){
   for(const [k,kind] of Object.entries(kinds)){
    if(!c[k])continue;
    const v=read(c[k],kind);
-   if(v.ownerReviewed!==true||
+   if(!_approvedPublicationRecord734_(v)||
       (Object.prototype.hasOwnProperty.call(v,'fenceReceiptSha')&&v.fenceReceiptSha!==c.fenceReceiptSha))
     fail('DEPENDENCY');
    if(k==='readinessRef'&&(!Number.isSafeInteger(v.expiresAt)||v.expiresAt<=env.now()||
@@ -704,7 +709,7 @@ function _ownerCheckIndependentOperatingReview734_(operating,review,cfg,hash,acc
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const handlers=Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h)).sort();
  const targets=review.targets.filter(t=>t.route!=='DEVICE');
- if(!operating||operating.ownerReviewed!==true||operating.sourceEvidenceVerified!==true||
+ if(!operating||!_approvedPublicationRecord734_(operating)||operating.sourceEvidenceVerified!==true||
     operating.scope!=='EXACT_SOURCE_DATE_REGULAR_ROUTE_LEASE_REBIND'||
     !Number.isSafeInteger(operating.expiresAt)||!Number.isSafeInteger(acceptedAt)||acceptedAt>=operating.expiresAt||
     !hex(operating.collectionEvidenceSha)||!hex(operating.rowsSha)||
@@ -721,9 +726,10 @@ function _ownerCheckReviewedPublicationReadiness734_(prior,next,pub,review,cfg,n
  if(!prior||!next||!pub||!review||!Array.isArray(prior.entries)||!Array.isArray(next.entries)||
     !Array.isArray(review.targets)||!Number.isSafeInteger(pub.expiresAt)||
     !Number.isSafeInteger(review.expiresAt)||pub.expiresAt>review.expiresAt||
-    review.ownerReviewed!==true||review.sourceEvidenceVerified!==true||
+    !_approvedPublicationRecord734_(review)||review.sourceEvidenceVerified!==true||
     !same(pub.expectedSource,review.expectedSource)||!same(pub.data,review.data)||!same(pub.evidence,review.evidence)||
     !same(prior.sourceReviewRef,pub.sourceReviewRef)||!same(next.sourceReviewRef,pub.sourceReviewRef))fail();
+ if(review.policyApproval&&(!same(pub.policyApproval,review.policyApproval)||!same(prior.policyApproval,review.policyApproval)||!same(next.policyApproval,review.policyApproval)||!same(operating?.policyApproval,review.policyApproval)))fail();
  const separate=!!review.operatingReadinessRef;
  if(separate){
   if(!operating||!same(prior.operatingReviewRef,review.operatingReadinessRef)||
@@ -844,7 +850,8 @@ function _ownerRefreshFromManagement1680_(env,expected,p){
   // Seed is immutable; rebind only its fence. All other existing records
   // must be supplied explicitly by the reviewed provider, not guessed.
   const v=k==='seedRef'?prior:p.records[k];
-  if(!v||v.ownerReviewed!==true)fail('DEPENDENCY_REVIEW');
+  if(!v||!_approvedPublicationRecord734_(v))fail('DEPENDENCY_REVIEW');
+  if(v.policyApproval)_verifyDec18PolicyRecord734_(env,cfg,v,false);
   // Reviewed publication is an optional, independently expiring capability.
   // Rebind only its fence; neither expiry nor contents can be renewed here.
   const fixedPublication=k==='publicationRef'&&!!prior.sourceReviewRef;
@@ -1101,7 +1108,8 @@ function _ownerAttachPublication1680_(env,authority,expected,refs){
   const raw=env.readAppData(ref);
   if(!raw||raw.name!==ref.name||env.hash(raw.text)!==ref.sha)fail('DIGEST');
   const v=JSON.parse(raw.text);
-  if(v.kind!==kind||Object.keys(identity).some(k=>v[k]!==identity[k])||v.ownerReviewed!==true)fail('IDENTITY');
+  if(v.kind!==kind||Object.keys(identity).some(k=>v[k]!==identity[k])||!_approvedPublicationRecord734_(v))fail('IDENTITY');
+  if(v.policyApproval)_verifyDec18PolicyRecord734_(env,cfg,v,false);
   return v;
  }
  return env.withUserLock(()=>{
@@ -1125,6 +1133,7 @@ function _ownerAttachPublication1680_(env,authority,expected,refs){
       !Number.isSafeInteger(review.expiresAt)||pub.expiresAt>review.expiresAt||
       !same(review.expectedSource,pub.expectedSource)||!same(review.data,pub.data)||!same(review.evidence,pub.evidence)||
       !same(ready.sourceReviewRef,pub.sourceReviewRef))fail('PUBLICATION');
+   if(review.policyApproval)_verifyDec18PolicyRecord734_(env,cfg,review,true);
    if(pub.expiresAt>old.expiresAt&&(review.independentReviewExpiry!==true||pub.expiresAt!==review.expiresAt))fail('LEASE');
    const operating=review.operatingReadinessRef?read(review.operatingReadinessRef,'operating-readiness-review'):null;
    if(operating&&operating.expiresAt<=env.now())fail('OPERATING_REVIEW_EXPIRED');

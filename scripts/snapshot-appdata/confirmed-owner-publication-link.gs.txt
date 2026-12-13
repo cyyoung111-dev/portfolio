@@ -16,7 +16,8 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
   const raw=env.readAppData(ref);
   if(!raw||raw.name!==ref.name||env.hash(raw.text)!==ref.sha)fail('DIGEST');
   const v=JSON.parse(raw.text);
-  if(v.kind!==kind||Object.keys(identity).some(k=>v[k]!==identity[k])||v.ownerReviewed!==true)fail('IDENTITY');
+  if(v.kind!==kind||Object.keys(identity).some(k=>v[k]!==identity[k])||!_approvedPublicationRecord734_(v))fail('IDENTITY');
+  if(v.policyApproval)_verifyDec18PolicyRecord734_(env,cfg,v,false);
   return v;
  }
  function issue(kind,fields){
@@ -45,6 +46,15 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
      (review.independentReviewExpiry!==true&&review.expiresAt>control.expiresAt)||!Array.isArray(review.targets)||!review.targets.length)fail('REVIEW');
   const before=authority.inspect();
   if(!before||before.pending!==false)fail('PENDING');
+  if(review.policyApproval){
+   _verifyDec18PolicyRecord734_(env,cfg,review,true);
+   const approval=review.policyApproval;
+   if(approval.controlSha!==expected.sha)fail('POLICY_CONTROL');
+   const batch=_prepareDec18ScheduledMarketBatch734_(env,cfg,authority,expected,approval.extractRefs,calculate);
+   if(batch.outcome!=='PREPARED_NOT_LINKED'||!same(batch.prepared.data,review.data)||
+      !same(batch.prepared.evidence,review.evidence)||!same(batch.prepared.nextSource,approval.nextSource)||
+      env.hash(_confirmedInputCanonical_(batch.proofs))!==approval.proofsSha)fail('POLICY_REPLAY');
+  }
   const prior=authority.io.lock(()=>authority.io.readCommittedInputs());
   const next=_prepareConfirmedSourcePublication_(review.data,review.evidence,prior,env.hash);
   if(!same(next.expected,before.source)||!same(review.expectedSource,before.source))fail('STALE_SOURCE');
@@ -81,10 +91,10 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
    }else entries.push({route:t.route,date:t.date,source:next.source,confirmed:true,
       readinessSha:env.hash(_confirmedInputCanonical_(proof)),reviewSha:t.reviewSha,reviewExpiresAt:expiry});
   }
-  const publicationRef=issue('publication',{ownerReviewed:true,sourceEvidenceVerified:true,
+  const publicationRef=issue('publication',{..._dec18PolicyFields734_(review),sourceEvidenceVerified:true,
    fenceReceiptSha:control.fenceReceiptSha,expiresAt:expiry,expectedSource:next.expected,
    data:review.data,evidence:review.evidence,targetDates:[...checks.keys()].sort(),sourceReviewRef:reviewRef});
-  const readinessRef=issue('readiness',{ownerReviewed:true,expiresAt:Math.min(old.expiresAt,control.expiresAt),entries,sourceReviewRef:reviewRef,
+  const readinessRef=issue('readiness',{..._dec18PolicyFields734_(review),expiresAt:Math.min(old.expiresAt,control.expiresAt),entries,sourceReviewRef:reviewRef,
    ...(operating?{operatingReviewRef:review.operatingReadinessRef,operatingReviewAcceptedAt:acceptedAt}:{})});
   if(env.now()>=expiry||(operating&&env.now()>=operating.expiresAt)||!same(current(),expected)||!same(authority.inspect(),before))fail('DRIFT');
   return {publicationRef,readinessRef};

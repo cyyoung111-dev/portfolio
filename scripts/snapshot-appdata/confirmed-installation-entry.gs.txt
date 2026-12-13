@@ -80,8 +80,14 @@ function _confirmedInstalledTrigger_(name,e){
  const collect=typeof _ownerRunScheduledMarketSourceGas734_==='function'&&
   ['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'].includes(name);
  const source=()=>{
-  try{return _ownerRunScheduledMarketSourceGas734_(name,e);}
+  let collected;
+  try{collected=_ownerRunScheduledMarketSourceGas734_(name,e);}
   catch(_){return {outcome:'SOURCE_COLLECTION_UNVERIFIED'};}
+  if(typeof _ownerPublishDec18MarketGas734_==='function'){
+   try{return {...collected,pilotPublication:_ownerPublishDec18MarketGas734_(name,collected)};}
+   catch(err){return {...collected,pilotPublication:{outcome:'PILOT_PUBLICATION_HELD_OR_UNCERTAIN',reason:String(err?.message||'UNKNOWN')}};}
+  }
+  return collected;
  };
  let result;
  try{result=_confirmedInstalledEntry_().handleTrigger(name,e);}

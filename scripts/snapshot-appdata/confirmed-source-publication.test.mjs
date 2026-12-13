@@ -792,3 +792,29 @@ test('pilot batch binds source replay, policy and exact later dates without issu
  assert.throws(()=>run([extract,extract]),/DUPLICATE/);
  x.set('market_replay_'+jobSha,null);assert.throws(()=>run([extract]),/MARKET_EXTRACT_READ734/);
 });
+
+test('distinct pilot authority is never an individual owner review and pins exact data and policy',()=>{
+ const cfg={epoch:'pilot-test',projectId:'test-project',cloudAppId:'test-cloud',packageSha:hash('pkg')};
+ const now=Date.parse('2026-12-15T19:00:00+09:00'),planSha=hash('plan'),policy={...cfg,kind:'unattended-policy-734',
+  ownerApproved:true,approvalReceipt:'issue734-comment-7666075047',state:'ACTIVE',
+  notBefore:Date.parse('2026-12-14T00:00:00+09:00'),expiresAt:Date.parse('2026-12-18T23:59:00+09:00'),followupPlanSha:planSha};
+ const raw=JSON.stringify(policy),sha=hash(raw),policyRef={id:'synthetic_policy_record_123',sha,name:'portfolio-owner-'+cfg.epoch+'-unattended-policy-734-'+sha+'.json'};
+ const src={sourceGeneration:5,manifestSha:hash('prior')},next={sourceGeneration:6,manifestSha:hash('next')};
+ const data={nav:[]},evidence={nav:{}},targets=[{route:'DEVICE',date:'2026-12-15',source:next}];
+ const proof={policyRef,acceptedAt:now,planSha,controlSha:hash('control'),expectedSource:src,nextSource:next,
+  dataSha:hash(canonical(data)),evidenceSha:hash(canonical(evidence)),targetsSha:hash(canonical(targets)),
+  proofsSha:hash('proofs'),extractRefs:[{sha:hash('extract')}]};
+ const review={kind:'publication-review',ownerReviewed:false,approvalOrigin:'DEC18_OWNER_POLICY',policyApproval:proof,
+  expectedSource:src,data,evidence,targets,expiresAt:policy.expiresAt};
+ const env={hash,now:()=>now,projectId:()=>cfg.projectId,
+  get:k=>k.endsWith('unattended_policy_ref')?JSON.stringify(policyRef):JSON.stringify({sha:planSha}),
+  readAppData:()=>({name:policyRef.name,text:raw})};
+ assert.equal(ctx._approvedPublicationRecord734_(review),true);
+ assert.equal(ctx._verifyDec18PolicyRecord734_(env,cfg,review,true),true);
+ assert.equal(ctx._dec18PolicyFields734_(review).ownerReviewed,false);
+ assert.throws(()=>ctx._verifyDec18PolicyRecord734_(env,cfg,{...review,data:{nav:[1]}},true),/PROVENANCE/);
+ assert.throws(()=>ctx._verifyDec18PolicyRecord734_(env,cfg,{...review,ownerReviewed:true},true),/PROVENANCE/);
+ const expired={...env,now:()=>policy.expiresAt+1};
+ assert.equal(ctx._verifyDec18PolicyRecord734_(expired,cfg,review,false),true);
+ assert.throws(()=>ctx._verifyDec18PolicyRecord734_(expired,cfg,review,true),/WINDOW|PROVENANCE/);
+});
