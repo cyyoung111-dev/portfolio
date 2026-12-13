@@ -7,18 +7,18 @@ const ctx=vm.createContext({});
 vm.runInContext(readFileSync(new URL('./confirmed-owner-kmb-collector.gs.txt',import.meta.url),'utf8'),ctx);
 const decode=ctx._decodeKmbXls734_,plan=ctx._planKmbMar734_;
 const plain=x=>JSON.parse(JSON.stringify(x));
-function fixture(mini=false){
+function fixture(mini=false,financial=false){
  const word=n=>{const b=Buffer.alloc(2);b.writeUInt16LE(n);return b;};
  const dword=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n>>>0);return b;};
  const rec=(id,body)=>Buffer.concat([word(id),word(body.length),body]);
  const bof=type=>rec(0x809,Buffer.concat([word(0x600),word(type),Buffer.alloc(12)]));
- const eof=rec(0xa,Buffer.alloc(0)),s=['일자','매매기준율','2026/12/10','2026/12/11'];
- const sst=rec(0xfc,Buffer.concat([dword(4),dword(4),...s.map(x=>Buffer.concat([word(x.length),Buffer.from([1]),Buffer.from(x,'utf16le')]))]));
- const name='외환환율 (일자별)',bound=o=>rec(0x85,Buffer.concat([dword(o),Buffer.from([0,0,name.length,1]),Buffer.from(name,'utf16le')]));
+ const eof=rec(0xa,Buffer.alloc(0)),s=financial?['통화명','통화코드','대미환율','대원화환율','미국 달러','USD']:['일자','매매기준율','2026/12/10','2026/12/11'];
+ const sst=rec(0xfc,Buffer.concat([dword(s.length),dword(s.length),...s.map(x=>Buffer.concat([word(x.length),Buffer.from([1]),Buffer.from(x,'utf16le')]))]));
+ const name=financial?'재정환율 (일자별)':'외환환율 (일자별)',bound=o=>rec(0x85,Buffer.concat([dword(o),Buffer.from([0,0,name.length,1]),Buffer.from(name,'utf16le')]));
  const label=(r,c,i)=>rec(0xfd,Buffer.concat([word(r),word(c),word(0),dword(i)]));
  const number=(r,c,n)=>{const a=Buffer.alloc(8);a.writeDoubleLE(n);return rec(0x203,Buffer.concat([word(r),word(c),word(0),a]));};
  const global=Buffer.concat([bof(5),bound(0),sst,eof]);
- const book=Buffer.concat([bof(5),bound(global.length),sst,eof,bof(0x10),label(0,0,0),label(0,1,1),label(1,0,2),number(1,1,1400),label(2,0,3),number(2,1,1401),eof]);
+ const book=Buffer.concat([bof(5),bound(global.length),sst,eof,bof(0x10),...(financial?[label(0,0,0),label(0,1,1),label(0,2,2),label(0,3,3),label(1,0,4),label(1,1,5),number(1,2,1),number(1,3,1401)]:[label(0,0,0),label(0,1,1),label(1,0,2),number(1,1,1400),label(2,0,3),number(2,1,1401)]),eof]);
  const sectors=mini?4:10,b=Buffer.alloc((sectors+1)*512),E=0xfffffffe,F=0xffffffff;
  Buffer.from('d0cf11e0a1b11ae1','hex').copy(b);b.writeUInt16LE(3,26);b.writeUInt16LE(0xfffe,28);b.writeUInt16LE(9,30);b.writeUInt16LE(6,32);b.writeUInt32LE(1,44);b.writeUInt32LE(1,48);b.writeUInt32LE(4096,56);b.writeUInt32LE(mini?2:E,60);b.writeUInt32LE(mini?1:0,64);b.writeUInt32LE(E,68);b.fill(255,76,512);b.writeUInt32LE(0,76);
  const fat=b.subarray(512,1024);fat.fill(255);fat.writeUInt32LE(0xfffffffd,0);fat.writeUInt32LE(E,4);
@@ -120,4 +120,19 @@ test('indexed KMB catch-up matches sequential single-day decisions across a 29-d
   assert.equal(x.status,'FX_CATCHUP_INCOMPLETE');assert.equal(x.firstUnverified,missing.replace(/\//g,'-'));
   assert.equal(x.reason,'FX_SOURCE_ROW_UNVERIFIED');assert.equal(x.candidates,undefined);
  }
+});
+
+test('date-less financial XLS requires exact official HTML date, MAR and USD rate, plus dated period bytes',()=>{
+ const hashBytes=b=>createHash('sha256').update(b).digest('hex'),decodeRaw=s=>Buffer.from(s,'base64'),decodeText=b=>Buffer.from(b).toString('utf8');
+ const io={hashBytes,decodeRaw,decodeText},target='2026-12-11';
+ const html='<dl><dt>기준일자</dt><dd>2026-12-11</dd><dt>미화 매매기준율(M.A.R)</dt><dd>1,401.00</dd></dl><table><tr><td>미국 달러(USD)</td><td>1</td><td>1401</td></tr></table>';
+ const pack=b=>({base64:b.toString('base64'),sha:hashBytes(b)}),raw={schema:'KMB_FINANCIAL_MAR_2026_V1',target,htmlUrl:'https://www.kmbco.com/kor/rate/financial_rate.do',html:pack(Buffer.from(html)),financialXls:pack(fixture(false,true)),periodXls:pack(fixture())};
+ const run=v=>plain(ctx._decodeKmbFinancialEnvelope734_(Buffer.from(JSON.stringify(v)),target,io));
+ assert.equal(decode(fixture(false,true),true),1401);
+ assert.throws(()=>decode(fixture(false,true)),/SHEET_MISSING/);
+ assert.deepEqual(run(raw),source);
+ assert.throws(()=>run({...raw,html:pack(Buffer.from(html.replace('2026-12-11','2026-12-10')))}),/DATE_OR_MAR/);
+ assert.throws(()=>run({...raw,html:pack(Buffer.from(html.replace('1,401.00','1,402.00')))}),/USD_MATCH/);
+ assert.throws(()=>run({...raw,html:pack(Buffer.from(html.replace('1,401.00','1,402.00').replace('>1401<','>1402<')))}),/RATE_CONFLICT/);
+ assert.throws(()=>run({...raw,financialXls:{...raw.financialXls,sha:'0'.repeat(64)}}),/HASH/);
 });

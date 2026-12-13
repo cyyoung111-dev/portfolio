@@ -82,7 +82,7 @@ function _prepareConfirmedKmbFxDelta734_(prior,snapshotDates,request,bytes,io){
  if(!Array.isArray(snapshotDates)||!snapshotDates.every(day))fail('SNAPSHOT_DATES');
  const data={},evidence={};
  for(const [k,v] of Object.entries(prior.inputs)){const {data:rows,...proof}=v;data[k]=JSON.parse(canonical(rows));evidence[k]=proof;}
- const rows=_decodeKmbXls734_(bytes),old=evidence.fx;
+ const rows=request.sourceMode==='KMB_FINANCIAL_MAR_2026'?_decodeKmbFinancialEnvelope734_(bytes,request.target,io):_decodeKmbXls734_(bytes),old=evidence.fx;
  const last=data.fx.filter(r=>r[1]==='USD').map(r=>r[0]).sort().pop();
  if(last!==old.marketDates.FX)fail('FX_BASELINE');
  const plan=_planKmbMarCatchup734_(request.target,data.fx,rows,request.first,request.closed,request.today);
@@ -176,7 +176,7 @@ function _ownerPrepareAndLinkKmbFx734_(env,owner,authority,expected,request,rawR
  const prepared=owner.ownerIo.withVerifiedReadFence(()=>{
   const {before,control}=c.inspect(),raw=c.read(rawRef,'kmb-fx-source');
   if(raw.scope!=='KMB_MAR_SOURCE_ONLY'||raw.provider!=='KMB_MAR_2026'||!c.same(raw.expectedSource,before.source)||
-    raw.target!==request.target||!c.same(raw.closed,request.closed)||raw.calendarEvidenceSha!==request.calendarEvidenceSha||
+    raw.target!==request.target||(raw.sourceMode||'KMB_PERIOD_MAR_2026')!==(request.sourceMode||'KMB_PERIOD_MAR_2026')||!c.same(raw.closed,request.closed)||raw.calendarEvidenceSha!==request.calendarEvidenceSha||
     typeof raw.observedAt!=='string'||!Number.isFinite(Date.parse(raw.observedAt))||Date.parse(raw.observedAt)>env.now()||
     typeof raw.base64!=='string')throw Error('OWNER_KMB_FX_RAW_BINDING');
   const cap=authority.io.lock(()=>({prior:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
@@ -184,7 +184,7 @@ function _ownerPrepareAndLinkKmbFx734_(env,owner,authority,expected,request,rawR
   if(bytes.length!==raw.responseBytes)throw Error('OWNER_KMB_FX_RAW_LENGTH');
   const today=new Date(Date.parse(raw.observedAt)+9*3600000).toISOString().slice(0,10);
   const p=_prepareConfirmedKmbFxDelta734_(cap.prior,cap.snapshot.rows.map(r=>r[0]),
-   {...request,today,first:raw.first,rawSha:raw.rawSha},bytes,{hash:env.hash,hashBytes:io.hashBytes,calculate:io.calculate});
+   {...request,today,first:raw.first,rawSha:raw.rawSha},bytes,{hash:env.hash,hashBytes:io.hashBytes,calculate:io.calculate,decodeRaw:io.decodeRaw,decodeText:io.decodeText});
   if(p.outcome!=='PREPARED_NOT_LINKED'||!reviewRef)return {p};
   const review=c.read(reviewRef,'publication-review');
   if(review.ownerReviewed!==true||review.sourceEvidenceVerified!==true||review.fxReviewSha!==p.reviewSha||
@@ -216,6 +216,35 @@ function _ownerPrepareAndLinkKmbFxGas734_(expected,request,rawRef,reviewRef){
  const hashBytes=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
  const calculate=_makeConfirmedFinancialCalculator_();
  return _ownerPrepareAndLinkKmbFx734_(env,owner,authority,expected,request,rawRef,reviewRef,
-  {hashBytes,decodeRaw:s=>Utilities.base64Decode(s),calculate},
+  {hashBytes,decodeRaw:s=>Utilities.base64Decode(s),decodeText:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),calculate},
   (ref,review)=>_ownerIssueReviewedPublication1680_(env,authority,ref,review,calculate));
+}
+
+ 
+// Owner-only fallback for a dated official page and its date-less workbook.
+// Period workbook bytes are the retained dated overlap; no alternate writer.
+// Fetch the canonical HTML directly, never from a caller-supplied URL.
+function _ownerCollectReviewedKmbFinancialFxGas734_(expected,request,periodBase64,financialBase64){
+ const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_(),authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(owner.cfg),owner.cfg);
+ const hashBytes=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ const decodeRaw=s=>Utilities.base64Decode(s),decodeText=b=>Utilities.newBlob(b).getDataAsString('UTF-8'),encodeRaw=b=>Utilities.base64Encode(b);
+ if(request?.sourceMode!=='KMB_FINANCIAL_MAR_2026'||typeof periodBase64!=='string'||typeof financialBase64!=='string')throw Error('OWNER_KMB_FINANCIAL_REQUEST');
+ const collect=(target,existing,closed,retain)=>{
+  const today=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd');
+  const last=existing.filter(r=>Array.isArray(r)&&r[1]==='USD').map(r=>r[0]).sort().pop();
+  if(!last||target<=last||target>today||target<'2026-01-01'||target>'2026-12-31'||[0,6].includes(new Date(target+'T00:00:00Z').getUTCDay())||closed.includes(target))return {status:'FX_TARGET_NOT_REQUIRED'};
+  const htmlUrl='https://www.kmbco.com/kor/rate/financial_rate.do';
+  const res=UrlFetchApp.fetch(htmlUrl,{followRedirects:false,muteHttpExceptions:true});
+  if(res.getResponseCode()!==200)throw Error('KMB_FINANCIAL_TRANSPORT');
+  const pack=b=>({base64:encodeRaw(b),sha:hashBytes(b)});
+  const raw={schema:'KMB_FINANCIAL_MAR_2026_V1',target,htmlUrl,html:pack(res.getContent()),financialXls:pack(decodeRaw(financialBase64)),periodXls:pack(decodeRaw(periodBase64))};
+  const bytes=Utilities.newBlob(JSON.stringify(raw)).getBytes(),rawSha=hashBytes(bytes);
+  const rows=_decodeKmbFinancialEnvelope734_(bytes,target,{decodeRaw,decodeText,hashBytes});
+  const first=rows.slice(1).map(r=>String(r[0]).replace(/\//g,'-')).sort()[0];
+  const plan=_planKmbMarCatchup734_(target,existing,rows,first,closed,today);
+  if(!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY'].includes(plan.status))return plan;
+  const meta={target,first,rawSha,responseBytes:bytes.length,observedAt:new Date().toISOString(),sourceMode:request.sourceMode};
+  retain(bytes,meta);return {...plan,...meta};
+ };
+ return _ownerCollectReviewedKmbFx734_(env,owner,authority,expected,request,collect,encodeRaw,hashBytes);
 }

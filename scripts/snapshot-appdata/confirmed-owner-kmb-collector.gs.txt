@@ -1,6 +1,7 @@
 // Read-only, owner-only KMB MAR candidate. No sheet/AppData writes, approval or source publication.
 // Supports bounded CFB/BIFF8 subset; unsupported workbook structures fail closed.
-function _decodeKmbXls734_(bytes){
+function _decodeKmbXls734_(bytes,financial=false){
+ const maxCol=financial?3:1,sheet=financial?'재정환율 (일자별)':'외환환율 (일자별)';
  const fail=c=>{throw Error('KMB_XLS_'+c);};
  if(!bytes||bytes.length<512||bytes.length>2000000)fail('SIZE');
  const b=Uint8Array.from(bytes,x=>x&255),v=new DataView(b.buffer);
@@ -74,7 +75,7 @@ function _decodeKmbXls734_(bytes){
   if(r.id===0x002f)fail('ENCRYPTED');
   if(r.id===0x0085){
    const name=str(r.data,8,r.data[6],r.data[7]);
-   if(name==='외환환율 (일자별)'){if(tab!==null||r.data[5]!==0)fail('SHEET');tab=u32(d,0);}
+   if(name===sheet){if(tab!==null||r.data[5]!==0)fail('SHEET');tab=u32(d,0);}
   }
   if(r.id===0x00fc){
    if(sst.length)fail('SST_DUPLICATE');
@@ -95,7 +96,7 @@ function _decodeKmbXls734_(bytes){
  if(!done||tab===null||tab<pos||tab>=wb.length)fail('SHEET_MISSING');
  const cells=new Map();let maxRow=0;
  function put(row,col,value){
-  if(col>1)return;if(row>1000)fail('ROW_LIMIT');
+  if(col>maxCol)return;if(row>1000)fail('ROW_LIMIT');
   const k=row+':'+col;if(cells.has(k))fail('CELL_DUPLICATE');
   cells.set(k,value);maxRow=Math.max(maxRow,row);
  }
@@ -106,7 +107,7 @@ function _decodeKmbXls734_(bytes){
   if(first){if(r.id!==0x0809||u16(d,0)!==0x0600||u16(d,2)!==0x10)fail('SHEET_BOF');first=false;}
   if(r.id===0x000a){done=true;break;}
   if([0x00fd,0x0203,0x027e,0x0204,0x0006,0x0205].includes(r.id)){
-   const row=u16(d,0),col=u16(d,2);if(col>1)continue;
+   const row=u16(d,0),col=u16(d,2);if(col>maxCol)continue;
    if(r.id===0x00fd){const i=u32(d,6);if(i>=sst.length)fail('SST_INDEX');put(row,col,sst[i]);}
    else if(r.id===0x0203){if(d.byteLength<14)fail('NUMBER');put(row,col,d.getFloat64(6,true));}
    else if(r.id===0x027e)put(row,col,rk(u32(d,6)));
@@ -118,6 +119,17 @@ function _decodeKmbXls734_(bytes){
    if(to<from||d.byteLength!==6+6*(to-from+1))fail('MULRK');
    for(let col=from;col<=to;col++)put(row,col,rk(u32(d,6+6*(col-from))));
   }
+ }
+ if(financial){
+  const headers=['통화명','통화코드','대미환율','대원화환율'];
+  if(!done||headers.some((x,i)=>cells.get('0:'+i)!==x))fail('HEADER');
+  const hits=[];
+  for(let i=1;i<=maxRow;i++)if(cells.get(i+':1')==='USD'){
+   const a=cells.get(i+':2'),b=cells.get(i+':3');
+   if(String(a)!=='1'||!/^\d{1,5}(\.\d{1,2})?$/.test(String(b))||Number(b)<600||Number(b)>2500)fail('USD_RATE');
+   hits.push(Number(b));
+  }
+  if(hits.length!==1)fail('USD_ROW');return hits[0];
  }
  if(!done||cells.get('0:0')!=='일자'||cells.get('0:1')!=='매매기준율')fail('HEADER');
  const out=[['일자','매매기준율']];
@@ -202,4 +214,45 @@ function _ownerCollectKmbMar734_(target,existing,closed,retainRaw){
  const observedAt=new Date().toISOString();
  if(typeof retainRaw==='function')retainRaw(raw,{target,first,rawSha,responseBytes:raw.length,observedAt});
  return {...plan,...(catchup?{catchup}:{}),rawSha,responseBytes:raw.length,first,rows,observedAt};
+}
+
+ 
+// The date-less arbitrated workbook is never a date source. A retained
+// official HTML response must independently carry the exact reference date,
+// MAR label and one USD row; the previous dated XLS establishes overlap.
+function _decodeKmbFinancialHtml734_(html,target){
+ const fail=c=>{throw Error('KMB_FINANCIAL_HTML_'+c);};
+ if(typeof html!=='string'||html.length>2000000||!/^\d{4}-\d{2}-\d{2}$/.test(target))fail('INPUT');
+ const clean=s=>s.replace(/<!--[\s\S]*?-->/g,' ').replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ');
+ const flat=s=>clean(s).replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/\s+/g,' ').trim();
+ const body=clean(html),visible=flat(body),dates=[...visible.matchAll(/기준일자\s*(\d{4}-\d{2}-\d{2})\b/g)];
+ const rates=[...visible.matchAll(/미화\s*매매기준율\s*\(M\.A\.R\)\s*([\d,.]+)(?=\s|$)/g)];
+ const num=v=>{if(!/^(?:\d{1,5}|\d{1,2},\d{3})(?:\.\d{1,2})?$/.test(v))fail('RATE');const n=Number(v.replace(/,/g,''));if(n<600||n>2500)fail('RATE');return n;};
+ if(dates.length!==1||dates[0][1]!==target||rates.length!==1)fail('DATE_OR_MAR');
+ const matches=[];
+ for(const row of body.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)){
+  const cols=[...row[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]\s*>/gi)].map(x=>flat(x[1]));
+  if(cols[0]&&/^미국\s*달러\s*\(USD\)$/.test(cols[0])){
+   if(cols.length!==3||Number(cols[1])!==1)fail('USD_ROW');matches.push(num(cols[2]));
+  }
+ }
+ const mar=num(rates[0][1]);if(matches.length!==1||matches[0]!==mar)fail('USD_MATCH');
+ return mar;
+}
+function _decodeKmbFinancialEnvelope734_(bytes,target,io){
+ const fail=c=>{throw Error('KMB_FINANCIAL_ENVELOPE_'+c);};
+ if(!io||typeof io.decodeText!=='function'||typeof io.decodeRaw!=='function'||typeof io.hashBytes!=='function')fail('PORT');
+ const env=JSON.parse(io.decodeText(bytes));
+ if(!env||env.schema!=='KMB_FINANCIAL_MAR_2026_V1'||env.target!==target||
+  env.htmlUrl!=='https://www.kmbco.com/kor/rate/financial_rate.do')fail('SCOPE');
+ const read=k=>{
+  const v=env[k];if(!v||typeof v.base64!=='string'||! /^[a-f0-9]{64}$/.test(v.sha))fail('RAW');
+  const b=io.decodeRaw(v.base64);if(!b.length||b.length>2000000||io.hashBytes(b)!==v.sha)fail('HASH');return b;
+ };
+ const html=read('html'),financial=read('financialXls'),period=read('periodXls');
+ const mar=_decodeKmbFinancialHtml734_(io.decodeText(html),target);
+ if(_decodeKmbXls734_(financial,true)!==mar)fail('RATE_CONFLICT');
+ const rows=_decodeKmbXls734_(period),key=target.replace(/-/g,'/'),hit=rows.filter(r=>r[0]===key);
+ if(hit.length>1||(hit.length===1&&Number(hit[0][1])!==mar))fail('PERIOD_CONFLICT');
+ return hit.length?rows:rows.concat([[key,mar]]);
 }
