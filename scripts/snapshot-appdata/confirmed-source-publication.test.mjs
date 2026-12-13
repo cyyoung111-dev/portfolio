@@ -1088,7 +1088,7 @@ function stagedRollingFixture(){
   approvedAt:now,expiresAt:candidate.plan.expiresAt};
  const env={projectId:()=>cfg.projectId,now:()=>now,hash,get:k=>props.get(k)??null,
   withUserLock:fn=>{assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
-  set(k,v){assert.ok(locked);assert.ok([root+'rolling_domestic_staged_plan_ref',root+'market_source_plan_ref'].includes(k));writes++;props.set(k,v);},
+  set(k,v){assert.ok(locked);assert.ok([root+'rolling_domestic_staged_plan_ref',root+'market_source_plan_ref'].includes(k)||k.startsWith(root+'rolling_domestic_activation_'));writes++;props.set(k,v);},
   readAppData:r=>{reads++;return files.get(r.id);},
   find:name=>[...files].filter(([,f])=>f.name===name).map(([id])=>({id})),
   create(name,text){assert.ok(locked);creates++;const id='fixture-staged-object-'+(++seq);files.set(id,{name,text});
@@ -1100,6 +1100,10 @@ function stagedRollingFixture(){
   counts:()=>[creates,writes],reads:()=>reads,active:()=>JSON.parse(env.get(root+'market_source_plan_ref')),original:active,
   staged:()=>env.get(root+'rolling_domestic_staged_plan_ref'),read:r=>JSON.parse(files.get(r.id).text),drift:()=>{drift=true;},
   clock:v=>{now=Date.parse(v);},liveDrift:()=>{liveDrift=true;},
+  activeRead:(sha=consumerSha)=>clone(ctx._readActiveRollingDomesticPlan734_(env,cfg,sha)),
+  revoke:()=>pin('rolling_domestic_policy_ref',{...p,state:'REVOKED'}),
+  removeActivation:()=>props.delete(root+'rolling_domestic_activation_'+JSON.parse(env.get(root+'market_source_plan_ref')).sha),
+  removeNextPins:()=>{for(const k of ['rolling_domestic_calendar_ref','rolling_domestic_plan_approval_ref','rolling_domestic_activation_ref'])props.delete(root+k);},
   prepareSuccessor:(from='2026-12-22',to='2026-12-22')=>{
    const nextDays=[{...days[2],date:from,calendarEvidenceSha:hash(from),
     session:{...days[2].session,date:from,evidenceSha:hash('session-'+from)}}];
@@ -1140,8 +1144,8 @@ test('rolling activation does not select future plan, requires separate approval
  assert.throws(()=>x.activate(false),/ROLLING_DOMESTIC_ACTIVATE_LIVE_READINESS/);
  assert.deepEqual(x.counts(),[1,1]);assert.deepEqual(x.active(),x.original);
  const r=x.activate();assert.equal(r.outcome,'SELECTED_READBACK');assert.deepEqual(x.active(),s.planRef);
- assert.deepEqual(x.counts(),[1,2]);assert.equal(x.activate().outcome,'ALREADY_SELECTED');
- assert.deepEqual(x.counts(),[1,2]);
+ assert.deepEqual(x.counts(),[1,3]);assert.equal(x.activate().outcome,'ALREADY_SELECTED');
+ assert.deepEqual(x.counts(),[1,3]);
 });
 test('rolling activation refuses incorrect approval or changing live source before pointer write',()=>{
  for(const edit of [a=>a.scope='STAGE_DOMESTIC_COLLECTION_ONLY',a=>a.consumerSha=hash('wrong'),a=>a.nextPlanRef.sha=hash('wrong')]){
@@ -1159,8 +1163,8 @@ test('rolling stage rotates only consumed staging slot for contiguous next windo
  x.prepareSuccessor();const next=x.run();
  assert.equal(next.outcome,'SUCCESSOR_STAGED_NOT_LINKED');assert.notEqual(next.planRef.sha,first.planRef.sha);
  assert.deepEqual(x.active(),first.planRef);assert.deepEqual(x.read(first.planRef),old);
- assert.equal(x.read(next.planRef).notBefore,old.expiresAt);assert.deepEqual(x.counts(),[2,3]);
- assert.equal(x.run().outcome,'ALREADY_STAGED');assert.deepEqual(x.counts(),[2,3]);
+ assert.equal(x.read(next.planRef).notBefore,old.expiresAt);assert.deepEqual(x.counts(),[2,4]);
+ assert.equal(x.run().outcome,'ALREADY_STAGED');assert.deepEqual(x.counts(),[2,4]);
 });
 test('rolling stage refuses unconsumed slot, overlapping or gapped successor windows',()=>{
  const a=stagedRollingFixture();a.pin();const first=a.run();a.prepareSuccessor();
@@ -1171,6 +1175,23 @@ test('rolling stage refuses unconsumed slot, overlapping or gapped successor win
   x.clock('2026-12-19T00:00:00+09:00');x.activate();x.prepareSuccessor(day,day);
   assert.throws(x.run,/ROLLING_DOMESTIC_STAGE_SUCCESSOR_WINDOW/);
   assert.deepEqual(x.active(),old.planRef);assert.equal(JSON.parse(x.staged()).sha,old.planRef.sha);
-  assert.deepEqual(x.counts(),[1,2]);
+  assert.deepEqual(x.counts(),[1,3]);
  }
+});
+
+test('active publication preflight binds immutable evidence and survives successor staging or mutable pin removal',()=>{
+ const x=stagedRollingFixture();x.pin();const first=x.run();x.pinActivation();
+ x.clock('2026-12-19T00:00:00+09:00');x.activate();
+ const a=x.activeRead();assert.equal(a.outcome,'ACTIVE_PLAN_VERIFIED');assert.deepEqual(a.planRef,first.planRef);
+ x.prepareSuccessor();x.run();x.removeNextPins();
+ assert.deepEqual(x.activeRead(),a);
+ assert.throws(()=>x.activeRead(hash('different consumer')),/ROLLING_DOMESTIC_ACTIVE_ACTIVATION/);
+ x.revoke();assert.equal(x.activeRead().outcome,'POLICY_REVOKED');
+});
+test('active publication preflight denies missing activation evidence and expired policy window',()=>{
+ const x=stagedRollingFixture();x.pin();x.run();x.pinActivation();
+ x.clock('2026-12-19T00:00:00+09:00');x.activate();x.removeActivation();
+ assert.equal(x.activeRead().outcome,'ACTIVATION_EVIDENCE_MISSING');
+ x.clock('2026-12-22T00:00:00+09:00');
+ assert.throws(()=>x.activeRead(),/ROLLING_DOMESTIC_ACTIVE_CALENDAR/);
 });
