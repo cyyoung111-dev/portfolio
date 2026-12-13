@@ -1299,3 +1299,59 @@ function _replayScheduledKrxFallback734_(prior,record,job,io,raw) {
  return {scope:'VERIFIED_RAW_REPLAY_ONLY',source,receiptSha,jobSha:record.jobSha,extracts,
   reviewSha:io.hash(canonical({source,receiptSha,extracts})),publicationAuthorized:false};
 }
+
+// Phase-one gate for Issue #734's expiring unattended operation.
+// This does not grant approval. The caller must authenticate the pinned,
+// immutable owner policy and replay the raw provider response before entry.
+// No GAS trigger, provider request, approval issuance or Writer call here.
+function _dec18UnattendedAdmission734_(policy, run, proof, inspect, now) {
+ const hold=(reason)=>({outcome:'HOLD',reason});
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const until=Date.parse('2026-12-18T23:59:00+09:00');
+ const from=Date.parse('2026-12-14T00:00:00+09:00');
+ const oldPlan='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655';
+ const offset=9*3600000,dayMs=86400000;
+ const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const source=x=>x&&hex(x.manifestSha)&&hex(x.ledgerSha)&&hex(x.navSha)&&Number.isSafeInteger(x.sourceGeneration)&&x.sourceGeneration>0;
+ if(!Number.isSafeInteger(now)||!policy||policy.kind!=='unattended-policy-734'||!hex(policy.policySha)||
+    !Number.isSafeInteger(policy.notBefore)||policy.notBefore<from||
+    !Number.isSafeInteger(policy.expiresAt)||policy.expiresAt>until||
+    now<policy.notBefore||now>=policy.expiresAt||
+    !['ACTIVE','REVOKED'].includes(policy.state)||policy.state!=='ACTIVE')return hold('POLICY_WINDOW');
+ if(!run||!inspect||!hex(run.planSha)||!hex(inspect.activePlanSha)||
+    run.planSha!==inspect.activePlanSha||!hex(inspect.activePolicySha)||inspect.activePolicySha!==policy.policySha||
+    !hex(run.controlSha)||run.controlSha!==inspect.controlSha||
+    inspect.pending!==false||inspect.mode!=='CONFIRMED'||inspect.singleWriter!==true||
+    (inspect.priorOutcome!=='NOT_STARTED'&&inspect.priorOutcome!=='VERIFIED_RETRY_SAFE')||
+    !source(run.expectedSource)||!source(inspect.source)||!same(run.expectedSource,inspect.source))return hold('LIVE_STATE');
+ const today=new Date(now+offset).toISOString().slice(0,10);
+ if(run.runDate!==today)return hold('RUN_DATE');
+ const d13=today.slice(0,8)==='2026-12-'?Number(today.slice(8)):NaN;
+ if(d13<14||d13>18||!Number.isInteger(d13))return hold('RUN_DATE');
+ if(d13===14 ? run.planSha!==oldPlan :
+    (!hex(policy.followupPlanSha)||policy.followupPlanSha===oldPlan||run.planSha!==policy.followupPlanSha||
+     inspect.previousBatchReadback!==true))return hold('PLAN_TRANSITION');
+ if(!proof||!source(proof.source)||!hex(proof.rawSha)||!hex(proof.resultSha)||!hex(proof.calendarSha)||
+    !hex(proof.coverageSha)||!hex(proof.impactSha)||!hex(proof.providerReceiptSha)||
+    !same(proof.source,run.expectedSource)||proof.planSha!==run.planSha||
+    proof.outcome!=='VERIFIED_CHANGED')return hold('SOURCE_PROOF');
+ let scope;
+ if(run.kind==='NAV'&&run.route==='runPortfolioMorningKrxBackfill0845'){
+  scope=d13===14?{'KB_VALUE_ST':'KR5223AQ0185'}:{'KB_VALUE_ST':'KR5223AQ0185','HANWHA_2045_CRPE':'008942'};
+  const navDay=d13===14?'2026-12-11':new Date(now+offset-dayMs).toISOString().slice(0,10);
+  if(!Object.prototype.hasOwnProperty.call(scope,proof.provider)||proof.classId!==scope[proof.provider]||
+     run.targetDate!==navDay||proof.publishedDate!==navDay||proof.effectiveDate!==run.targetDate)return hold('NAV_SCOPE');
+ }else if(run.kind==='CLOSE'&&run.route==='runDailyPortfolioClose1900'){
+  if(proof.provider!=='NH_REGULAR_CLOSE'||proof.market!=='KRX'||proof.session!=='REGULAR_FINAL'||
+     run.targetDate!==today||proof.publishedDate!==today||proof.effectiveDate!==today)return hold('CLOSE_SCOPE');
+ }else if(run.kind==='FX'&&run.route==='runPortfolioCloseBackfill2210'){
+  if(proof.provider!=='KMB_MAR_2026'||proof.currency!=='USD'||proof.method!=='MAR'||
+     run.targetDate!==today||proof.effectiveDate!==today||
+     !date(proof.publishedDate)||!proof.publishedDate.startsWith('2026-12-')||proof.publishedDate>today||
+     !hex(proof.effectiveDateProofSha))return hold('FX_SCOPE');
+ }else return hold('ROUTE_SCOPE');
+ return {outcome:'ELIGIBLE_NOT_LINKED',policySha:policy.policySha,key:[run.kind,proof.provider,run.targetDate],
+  source:{...run.expectedSource},proofs:[proof.rawSha,proof.resultSha,proof.calendarSha,proof.coverageSha,
+   proof.impactSha,proof.providerReceiptSha]};
+}

@@ -649,3 +649,42 @@ test('owner receipt store never advances pointer when plan changes or expires be
   assert.equal(x.pointer(),x.oldSha);assert.equal(x.oldPreserved(),true);
  }
 });
+
+test('12/18 pilot admission is scoped, expires and never infers approval from collection',()=>{
+ const h=x=>x.repeat(64), t=x=>Date.parse(x+'+09:00'), old='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655';
+ const next=h('b'), policy={kind:'unattended-policy-734',policySha:h('a'),state:'ACTIVE',notBefore:t('2026-12-14T00:00:00'),expiresAt:t('2026-12-18T23:59:00'),followupPlanSha:next};
+ const src={ledgerSha:h('c'),navSha:h('d'),manifestSha:h('e'),sourceGeneration:5}, controlSha=h('1');
+ const run={runDate:'2026-12-14',targetDate:'2026-12-11',kind:'NAV',route:'runPortfolioMorningKrxBackfill0845',planSha:old,expectedSource:src,controlSha};
+ const proof={provider:'KB_VALUE_ST',classId:'KR5223AQ0185',publishedDate:'2026-12-11',effectiveDate:'2026-12-11',
+  outcome:'VERIFIED_CHANGED',rawSha:h('2'),resultSha:h('3'),calendarSha:h('4'),coverageSha:h('5'),impactSha:h('6'),providerReceiptSha:h('7'),source:src,planSha:old};
+ const state={activePolicySha:policy.policySha,activePlanSha:old,controlSha,source:src,pending:false,mode:'CONFIRMED',singleWriter:true,priorOutcome:'NOT_STARTED'};
+ const a=(p={},q={},r={},s={},at='2026-12-14T08:45:00')=>ctx._dec18UnattendedAdmission734_({...policy,...p},{...run,...q},{...proof,...r},{...state,...s},t(at));
+ assert.equal(a().outcome,'ELIGIBLE_NOT_LINKED');
+ assert.equal(a({}, {}, {provider:'HANWHA_2045_CRPE',classId:'008942'}).reason,'NAV_SCOPE');
+ assert.equal(a({}, {}, {classId:'WRONG'}).reason,'NAV_SCOPE');
+ assert.equal(a({}, {}, {outcome:'SOURCE_ONLY'}).reason,'SOURCE_PROOF');
+ assert.equal(a({}, {}, {outcome:'UNCHANGED'}).reason,'SOURCE_PROOF');
+ assert.equal(a({state:'REVOKED'}).reason,'POLICY_WINDOW');
+ assert.equal(a({expiresAt:t('2026-12-19T00:00:00')}).reason,'POLICY_WINDOW');
+ assert.equal(a({}, {}, {}, {},'2026-12-18T23:59:00').reason,'POLICY_WINDOW');
+ assert.equal(a({}, {}, {}, {activePolicySha:h('c')}).reason,'LIVE_STATE');
+ assert.equal(a({}, {}, {}, {source:{...src,sourceGeneration:6}}).reason,'LIVE_STATE');
+ assert.equal(a({}, {}, {}, {pending:true}).reason,'LIVE_STATE');
+ assert.equal(a({}, {}, {}, {priorOutcome:'RESULT_UNKNOWN'}).reason,'LIVE_STATE');
+ assert.equal(a({}, {}, {}, {priorOutcome:'PERSISTED'}).reason,'LIVE_STATE');
+ const q={runDate:'2026-12-15',targetDate:'2026-12-14',planSha:next};
+ const p={planSha:next,publishedDate:'2026-12-14',effectiveDate:'2026-12-14',provider:'HANWHA_2045_CRPE',classId:'008942'};
+ assert.equal(a({},q,p,{activePlanSha:next},'2026-12-15T08:45:00').reason,'PLAN_TRANSITION');
+ const live={activePlanSha:next,previousBatchReadback:true};
+ assert.equal(a({},q,p,live,'2026-12-15T08:45:00').outcome,'ELIGIBLE_NOT_LINKED');
+ const close={...q,kind:'CLOSE',route:'runDailyPortfolioClose1900',targetDate:'2026-12-15'};
+ const c={...p,provider:'NH_REGULAR_CLOSE',market:'KRX',session:'REGULAR_FINAL',publishedDate:'2026-12-15',effectiveDate:'2026-12-15'};
+ assert.equal(a({},close,c,live,'2026-12-15T19:20:00').outcome,'ELIGIBLE_NOT_LINKED');
+ assert.equal(a({},close,{...c,session:'INTRADAY'},live,'2026-12-15T19:20:00').reason,'CLOSE_SCOPE');
+ const fx={...close,kind:'FX',route:'runPortfolioCloseBackfill2210'};
+ const f={...c,provider:'KMB_MAR_2026',currency:'USD',method:'MAR',effectiveDateProofSha:h('8')};
+ assert.equal(a({},fx,f,live,'2026-12-15T22:10:00').outcome,'ELIGIBLE_NOT_LINKED');
+ assert.equal(a({},fx,{...f,method:'TWAP'},live,'2026-12-15T22:10:00').reason,'FX_SCOPE');
+ assert.equal(a({},fx,{...f,publishedDate:'2026-12-00'},live,'2026-12-15T22:10:00').reason,'FX_SCOPE');
+ assert.equal(a({},fx,{...f,effectiveDateProofSha:null},live,'2026-12-15T22:10:00').reason,'FX_SCOPE');
+});
