@@ -936,3 +936,21 @@ test('pilot publication checks durable attempt before opening financial runtime'
  const r=sandbox._ownerPublishDec18MarketGas734_('runPortfolioCloseBackfill2210',{outcome:'KMB_PILOT_SOURCE_CHECKED'});
  assert.equal(r.outcome,'PILOT_ALREADY_ATTEMPTED');assert.equal(r.state,'STARTED');
 });
+
+test('detached publication pilot audit still requires complete immutable journal and stable committed head',()=>{
+ const source={sourceGeneration:5,manifestSha:hash('source')},head={revision:13};
+ const plan={source,dates:['2026-12-11'],publicationSha:hash('historical'),sourceReviewSha:hash('review')};
+ const state={source,head,pending:false};
+ let pendingCount=0,drift=false,reads=0;
+ const authority={inspect:()=>++reads>1&&drift?{...state,head:{revision:14}}:state};
+ const ports={cfg:{epoch:'fixture'},operatingIo:{readOwnerCredential:()=> 'fixture',
+  readPublishedImpact:()=>null,hash,readRecoveredImpactAudit(s,h){
+   assert.deepEqual(s,source);assert.equal(h,hash(canonical(head)));return plan;
+  }}};
+ const runtime={readForDevice:()=>({currentInput:source,checkpoint:['stable']}),
+  readObservationProgress:()=>({source,checkpoint:['stable'],pendingCount,verifiedCount:1-pendingCount})};
+ const run=()=>{reads=0;return ctx._dec18VerifyCurrentImpact734_(ports,authority,runtime);};
+ assert.equal(run().publicationSha,plan.publicationSha);
+ pendingCount=1;assert.throws(run,/DEC18_PREVIOUS_IMPACT_PENDING/);
+ pendingCount=0;drift=true;assert.throws(run,/DEC18_RECOVERED_IMPACT_DRIFT/);
+});

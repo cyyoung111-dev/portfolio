@@ -1615,12 +1615,18 @@ function _dec18VerifyCurrentImpact734_(ports,authority,runtime){
  const before=authority.inspect();
  if(before.pending!==false)throw Error('DEC18_PREVIOUS_PENDING');
  const auth={epoch:ports.cfg.epoch,credential:ports.operatingIo.readOwnerCredential()};
- const view=runtime.readForDevice(auth),plan=ports.operatingIo.readPublishedImpact(before.source,true);
+ const view=runtime.readForDevice(auth);
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ let plan=ports.operatingIo.readPublishedImpact(before.source,true),historical=false;
+ if(!plan&&before.head&&typeof ports.operatingIo.readRecoveredImpactAudit==='function'){
+  plan=ports.operatingIo.readRecoveredImpactAudit(before.source,ports.operatingIo.hash(_confirmedInputCanonical_(before.head)));
+  historical=!!plan;
+ }
  if(!same(view.currentInput,before.source)||!plan)throw Error('DEC18_PREVIOUS_IMPACT_UNVERIFIED');
  const progress=runtime.readObservationProgress(auth,plan);
  if(!same(progress.source,before.source)||!same(progress.checkpoint,view.checkpoint)||
     progress.pendingCount!==0||progress.verifiedCount!==plan.dates.length)throw Error('DEC18_PREVIOUS_IMPACT_PENDING');
+ if(historical&&!same(authority.inspect(),before))throw Error('DEC18_RECOVERED_IMPACT_DRIFT');
  return {source:before.source,publicationSha:plan.publicationSha,sourceReviewSha:plan.sourceReviewSha,dates:plan.dates};
 }
 // A lease refresh reissues the publication envelope with a fresh fence,

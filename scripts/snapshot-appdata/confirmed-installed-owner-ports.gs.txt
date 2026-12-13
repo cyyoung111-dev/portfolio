@@ -173,6 +173,9 @@ function _makeConfirmedInstalledOwnerPorts_(env){
  function readPublishedImpact(source,auditOnly=false){
   const c=control();
   if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive)fail('PUBLICATION_PAUSED');
+  return publishedImpactForControl(c,source,auditOnly);
+ }
+ function publishedImpactForControl(c,source,auditOnly){
   if(!c.publicationRef)return null;
   const pub=record(c.publicationRef,'publication');
   if(!_approvedPublicationRecord734_(pub)||pub.sourceEvidenceVerified!==true||
@@ -196,6 +199,32 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   // Audit of already committed journal receipts does not grant write rights.
   if(!auditOnly)for(const d of dates)resolveTarget('DEVICE',d,source);
   return {source,dates:dates.slice().sort(),publicationSha:c.publicationRef.sha,sourceReviewSha:pub.sourceReviewRef.sha};
+ }
+ // A recovery may remove expired publication permission. Only a separate
+ // owner-reviewed immutable historical audit pin can recover its exact
+ // committed impact list. This never links or reactivates a publication.
+ function readRecoveredImpactAudit(source,headSha){
+  const live=controlSnapshot(),c=live.control;
+  if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive||c.publicationRef)return null;
+  const key=prefix+'pilot734_recovered_impact_ref',raw=prop(key);
+  if(raw===null)return null;
+  const pin=record(JSON.parse(raw),'recovered-impact-audit');
+  if(!hex(headSha)||pin.ownerReviewed!==true||pin.scope!=='COMMITTED_IMPACT_AUDIT_ONLY'||
+     pin.headSha!==headSha||!same(pin.source,source)||!Number.isSafeInteger(pin.expiresAt)||
+     pin.expiresAt<=now()||!pin.predecessorRef||same(pin.predecessorRef,live.ref))fail('RECOVERED_IMPACT_PIN');
+  const old=record(pin.predecessorRef,'control');
+  if(old.ownerReviewed!==true||old.mode!=='CONFIRMED'||old.writesOpen!==true||old.routeActive!==true||
+     !Number.isSafeInteger(old.expiresAt)||old.expiresAt>now()||!old.publicationRef||
+     !old.fenceRef||old.fenceReceiptSha!==old.fenceRef.sha||
+     old.publicationRef.sha!==pin.publicationSha)fail('RECOVERED_IMPACT_PREDECESSOR');
+  const historical=record(old.publicationRef,'publication');
+  if(!Number.isSafeInteger(historical.expiresAt)||historical.expiresAt>now())fail('RECOVERED_IMPACT_ACTIVE');
+  const plan=publishedImpactForControl(old,source,true);
+  if(!plan||plan.sourceReviewSha!==pin.sourceReviewSha||
+     !same(plan.dates,pin.dates)||prop(key)!==raw||
+     !same(json(prefix+'control_ref'),live.ref)||now()>=Math.min(live.validUntil,pin.expiresAt))
+   fail('RECOVERED_IMPACT_DRIFT');
+  return plan;
  }
  function verifyNavMutation(request){
   const c=control();
@@ -352,7 +381,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
    mode:c.mode,epoch:cfg.epoch,release:cfg.release,writesOpen:c.writesOpen,
    legacyWriteDisabled:true,exclusionScope:c.verifiedExclusionScope,
    activeLegacyWriters:c.verifiedLegacyWriterCount,activeDestinationLegacyWriters:c.verifiedDestinationLegacyWriterCount};},
-  resolveTarget,readPublishedImpact,readLinkedPublication,verifyNavMutation,readDividendHistory,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation,nextObservation,completeObservation};
+  resolveTarget,readPublishedImpact,readRecoveredImpactAudit,readLinkedPublication,verifyNavMutation,readDividendHistory,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation,nextObservation,completeObservation};
  // An independently verified, immutable baseline is not a production seed.
  // No legacy fence, production control, runtime, write or activation call.
  function readPreparedPreview(req){

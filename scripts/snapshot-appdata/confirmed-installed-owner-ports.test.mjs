@@ -912,3 +912,30 @@ test('expired production-shaped seed allows only the fresh fence binding to chan
  assert.throws(()=>c.run(),/DIGEST/);
  assert.ok(c.props.has(c.ak));assert.equal(JSON.parse(c.props.get(c.k)).sha,c.old.sha);
 });
+
+test('historical recovery audit preserves detached publication permission and requires exact owner pin',()=>{
+ const f=reviewedIssueFixture(),out=f.issue(),prior=JSON.parse(f.files.get(f.pointer().id).text);
+ const old=f.put('control',{...prior,expiresAt:1000});
+ // Historical publication is expired at the new live clock; keep both original objects.
+ const pub=JSON.parse(f.files.get(out.publicationRef.id).text);
+ const histPub=f.put('publication',{...pub,expiresAt:900});
+ const predecessor=f.put('control',{...prior,expiresAt:1000,publicationRef:histPub});
+ const live={...prior};delete live.publicationRef;
+ f.props.set(f.prefix+'control_ref',JSON.stringify(f.put('control',live)));
+ const headSha=hash('current-head'),pin={ownerReviewed:true,scope:'COMMITTED_IMPACT_AUDIT_ONLY',
+  predecessorRef:predecessor,headSha,source:f.next.source,publicationSha:histPub.sha,
+  sourceReviewSha:pub.sourceReviewRef.sha,dates:['2026-12-11'],expiresAt:1800};
+ const io=f.p.operatingIo,key=f.prefix+'pilot734_recovered_impact_ref';
+ const audit=(sha=headSha)=>io.withExecutionLease(()=>io.readRecoveredImpactAudit(f.next.source,sha));
+ assert.equal(audit(),null);
+ f.props.set(key,JSON.stringify(f.put('recovered-impact-audit',pin)));
+ const before=JSON.stringify([...f.props]);
+ assert.equal(audit().publicationSha,histPub.sha);
+ assert.equal(io.withExecutionLease(()=>io.readPublishedImpact(f.next.source,true)),null);
+ assert.equal(JSON.stringify([...f.props]),before);
+ assert.throws(()=>audit(hash('other-head')),/RECOVERED_IMPACT_PIN/);
+ for(const patch of [{ownerReviewed:false},{expiresAt:1000},{publicationSha:old.sha},{dates:['2026-12-10']}]) {
+  f.props.set(key,JSON.stringify(f.put('recovered-impact-audit',{...pin,...patch})));
+  assert.throws(()=>audit(),/RECOVERED_IMPACT_/);
+ }
+});
