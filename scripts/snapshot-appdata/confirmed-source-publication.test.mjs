@@ -710,3 +710,44 @@ test('pilot policy reader binds immutable owner record to actual application, ex
  assert.throws(()=>ctx._readDec18UnattendedPolicy734_({...a.env,readAppData:r=>({name:r.name,text:'{}'})},cfg),/DEC18_POLICY_DIGEST/);
  let count=0;assert.throws(()=>ctx._readDec18UnattendedPolicy734_({...a.env,get:()=>++count===1?a.ref:null},cfg),/DEC18_POLICY_POINTER_DRIFT/);
 });
+
+test('staging pins the exact pilot policy but never replaces the live Monday plan',()=>{
+ const h='a'.repeat(64), oldSha='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655';
+ const cfg={epoch:'pilot-test',projectId:'test-project',cloudAppId:'test-cloud',packageSha:h};
+ const start=Date.parse('2026-12-14T00:00:00+09:00'),end=Date.parse('2026-12-18T23:59:00+09:00');
+ const jobs=[15,16,17,18].flatMap(d=>{
+  const runDate='2026-12-'+d,prev='2026-12-'+(d-1),j={runDate,runDayStatus:'OPEN',calendarEvidenceSha:h};
+  return ['F00001','F00002'].map(code=>({...j,kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',code,from:prev,to:prev,closed:[]}))
+   .concat({...j,kind:'CLOSE',handler:'runDailyPortfolioClose1900',targetDate:runDate,nhUnadjustedReviewed:true,nhContractSha:h,
+    session:{market:'KRX',date:runDate,verified:true,status:'OPEN',evidenceSha:h}});
+ });
+ const live=()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true});
+ function fixture(jobs2=jobs){
+  const oldText='synthetic fixed Monday plan',digest=s=>s===oldText?oldSha:hash(s);
+  const build=(kind,id,text)=>{const sha=digest(text),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+   return {id,name,sha};};
+  const futureText=JSON.stringify({...cfg,kind:'market-source-plan',scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,expiresAt:end,jobs:jobs2});
+  const old=build('market-source-plan','synthetic_active_plan_01',oldText), future=build('market-source-plan','synthetic_future_plan_02',futureText);
+  const root='confirmed_install_'+cfg.epoch+'_',state=new Map([[root+'market_source_plan_ref',JSON.stringify(old)]]),
+   files=new Map([[old.id,{name:old.name,text:oldText}],[future.id,{name:future.name,text:futureText}]]);
+  let writes=0,creates=0,locked=false,now=start-1;
+  const env={projectId:()=>cfg.projectId,now:()=>now,hash:digest,get:k=>state.has(k)?state.get(k):null,
+   set(k,v){assert.ok(locked);assert.equal(k,root+'unattended_policy_ref');writes++;state.set(k,v);},
+   withUserLock(f){assert.equal(locked,false);locked=true;try{return f();}finally{locked=false;}},
+   readAppData:r=>files.get(r.id),
+   find:n=>[...files].filter(([,v])=>v.name===n).map(([id,v])=>({id,name:v.name})),
+   create(name,text){assert.ok(locked);creates++;const id='synthetic_policy_record_'+creates;files.set(id,{name,text});return {id};}};
+  return {env,root,old,future,stats:()=>[writes,creates],later:()=>{now=start;}};
+ }
+ const f=fixture(),run=(f,v=live)=>ctx._ownerStageDec18Policy734_(f.env,cfg,f.old,f.future,v);
+ const x=run(f);assert.equal(x.outcome,'PINNED');assert.equal(x.readback,true);assert.equal(x.followupPlanLinked,false);
+ assert.equal(x.policyCurrentlyEligible,false);assert.equal(f.env.get(f.root+'market_source_plan_ref'),JSON.stringify(f.old));
+ assert.equal(run(f).outcome,'ALREADY_PINNED');assert.deepEqual(f.stats(),[1,1]);
+ assert.throws(()=>ctx._readDec18UnattendedPolicy734_(f.env,cfg),/DEC18_POLICY_WINDOW/);
+ f.later();assert.equal(ctx._readDec18UnattendedPolicy734_(f.env,cfg).policySha,x.policySha);
+ const dup=fixture(jobs.slice(0,-1).concat(jobs[0]));
+ assert.throws(()=>run(dup),/DEC18_STAGE_PLAN_DUPLICATE/);assert.deepEqual(dup.stats(),[0,0]);
+ const drift=fixture();assert.throws(()=>ctx._ownerStageDec18Policy734_(drift.env,cfg,drift.future,drift.old,live),/DEC18_STAGE_PLAN_REF/);
+ const paused=fixture();assert.throws(()=>run(paused,()=>({...live(),legacyExcluded:false})),/DEC18_STAGE_WRITER_FENCE/);
+ assert.deepEqual(paused.stats(),[0,0]);
+});

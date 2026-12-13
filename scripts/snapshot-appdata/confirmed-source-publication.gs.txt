@@ -1388,3 +1388,83 @@ function _readDec18UnattendedPolicy734_(env,cfg){
  if(env.get(key)!==raw)fail('POINTER_DRIFT');
  return {...body,policySha:ref.sha};
 }
+
+// Pre-stage the approved pilot without selecting its collection plan. This is
+// owner-side only. No provider/financial Writer calls and no schedule change.
+function _ownerStageDec18Policy734_(env,cfg,expected,followup,readLive) {
+ const fail=k=>{throw Error('DEC18_STAGE_'+k);};
+ const now=env.now(),start=Date.parse('2026-12-14T00:00:00+09:00'),end=Date.parse('2026-12-18T23:59:00+09:00');
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const old='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655';
+ const keys=['epoch','projectId','cloudAppId','packageSha'];
+ if(!cfg||keys.some(k=>typeof cfg[k]!=='string'||!cfg[k])||env.projectId()!==cfg.projectId||
+    !Number.isSafeInteger(now)||now<Date.parse('2026-12-13T13:38:48+09:00')||now>=end||
+    typeof readLive!=='function')fail('IDENTITY_OR_CLOCK');
+ const prefix='confirmed_install_'+cfg.epoch+'_',p=prefix+'unattended_policy_ref',active=prefix+'market_source_plan_ref';
+ const refOk=(r,k)=>r&&sha(r.sha)&&/^[A-Za-z0-9_-]{15,180}$/.test(r.id||'')&&
+  r.name==='portfolio-owner-'+cfg.epoch+'-'+k+'-'+r.sha+'.json';
+ if(!refOk(expected,'market-source-plan')||expected.sha!==old||
+    !refOk(followup,'market-source-plan')||followup.sha===old)fail('PLAN_REF');
+ return env.withUserLock(()=>{
+  const activeRaw=env.get(active);
+  if(!activeRaw||!same(JSON.parse(activeRaw),expected))fail('ACTIVE_PLAN');
+  const original=env.readAppData(expected);
+  if(!original||original.name!==expected.name||env.hash(original.text)!==expected.sha)fail('ACTIVE_PLAN_BYTES');
+  const live=readLive();
+  if(!live||live.routeActive!==true||live.newWritersOpen!==true||live.legacyExcluded!==true)fail('WRITER_FENCE');
+  const f=env.readAppData(followup);
+  if(!f||f.name!==followup.name||env.hash(f.text)!==followup.sha)fail('PLAN_BYTES');
+  const plan=JSON.parse(f.text);
+  if(!plan||keys.some(k=>plan[k]!==cfg[k])||plan.kind!=='market-source-plan'||
+     plan.scope!=='SOURCE_COLLECTION_ONLY'||plan.ownerReviewed!==true||
+     plan.expiresAt!==end||!Array.isArray(plan.jobs)||plan.jobs.length!==12)fail('PLAN_CONTRACT');
+  const candidates=new Set();
+  for(const j of plan.jobs){
+   if(!j||!/^2026-12-1[5-8]$/.test(j.runDate||'')||j.runDayStatus!=='OPEN'||!sha(j.calendarEvidenceSha))fail('CALENDAR');
+   const prev='2026-12-'+(Number(j.runDate.slice(-2))-1);
+   let key;
+   if(j.kind==='NAV'&&j.handler==='runPortfolioMorningKrxBackfill0845'&&['F00001','F00002'].includes(j.code)&&
+      j.from===prev&&j.to===prev&&Array.isArray(j.closed)&&j.closed.length===0)key=j.runDate+'|'+j.code;
+   else if(j.kind==='CLOSE'&&j.handler==='runDailyPortfolioClose1900'&&j.targetDate===j.runDate&&
+      j.session?.market==='KRX'&&j.session.date===j.targetDate&&j.session.verified===true&&j.session.status==='OPEN'&&
+      sha(j.session.evidenceSha)&&j.nhUnadjustedReviewed===true&&sha(j.nhContractSha))key=j.runDate+'|KRX';
+   else fail('PLAN_SCOPE');
+   if(candidates.has(key))fail('PLAN_DUPLICATE');
+   candidates.add(key);
+  }
+  const identity=Object.fromEntries(keys.map(k=>[k,cfg[k]]));
+  const body=JSON.stringify({...identity,kind:'unattended-policy-734',ownerApproved:true,
+   approvalReceipt:'issue734-comment-7666075047',state:'ACTIVE',notBefore:start,expiresAt:end,followupPlanSha:followup.sha});
+  const digest=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-unattended-policy-734-'+digest+'.json';
+  const previous=env.get(p);
+  let ref;
+  if(previous!==null){
+   ref=JSON.parse(previous);
+   if(!refOk(ref,'unattended-policy-734')||ref.sha!==digest)fail('EXISTING_POLICY');
+  }else{
+   let rows=env.find(name);
+   if(!Array.isArray(rows)||rows.length>1)fail('POLICY_LOOKUP');
+   if(!rows.length){
+    const made=env.create(name,body);rows=env.find(name);
+    if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==made.id)fail('POLICY_WRITE_UNCERTAIN');
+   }
+   ref={id:rows[0].id,name,sha:digest};
+   if(!refOk(ref,'unattended-policy-734'))fail('POLICY_REF');
+  }
+  const check=env.readAppData(ref);
+  if(!check||check.name!==name||check.text!==body||env.hash(check.text)!==digest)fail('POLICY_READBACK');
+  if(env.get(active)!==activeRaw||env.get(p)!==previous||env.now()>=end)fail('POINTER_DRIFT');
+  if(previous===null)env.set(p,JSON.stringify(ref));
+  if(env.get(p)!==JSON.stringify(ref)||env.get(active)!==activeRaw)fail('PIN_UNCERTAIN');
+  return {outcome:previous===null?'PINNED':'ALREADY_PINNED',policySha:digest,notBefore:start,expiresAt:end,
+   followupPlanLinked:false,policyCurrentlyEligible:env.now()>=start,readback:true};
+ });
+}
+function _ownerStageDec18PolicyGas734_(expected,followup){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ return _ownerStageDec18Policy734_(env,cfg,expected,followup,()=>{
+  const ports=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn()});
+  return ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.readOwnerControl());
+ });
+}
