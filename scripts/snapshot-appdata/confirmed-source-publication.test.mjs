@@ -871,3 +871,33 @@ test('KMB clock skips out-of-pilot KST dates and other handlers before opening o
  assert.equal(run('runDailyPortfolioClose1900').outcome,'FX_NOT_APPLICABLE');assert.equal(opens,0);
  assert.throws(()=>run('runPortfolioCloseBackfill2210'),/OWNER_PORT_OPENED/);assert.equal(opens,1);
 });
+
+test('owner KMB proof pin validates exact retained evidence, is idempotent and refuses replacement',()=>{
+ vm.runInContext(readFileSync(new URL('./confirmed-owner-fx-publication734.gs.txt',import.meta.url),'utf8'),ctx);
+ const cfg={epoch:'pilot-fx',projectId:'test-project',cloudAppId:'test-cloud',packageSha:hash('pkg')};
+ const date='2026-12-14',expiresAt=Date.parse('2026-12-18T23:59:00+09:00');
+ const prefix='confirmed_install_'+cfg.epoch+'_',key=prefix+'kmb_fx_date_proof_'+date,policyKey=prefix+'unattended_policy_ref';
+ const props=new Map(),files=new Map();let now=Date.parse(date+'T17:00:00+09:00'),sets=0,locked=false;
+ function put(kind,fields){
+  const text=JSON.stringify({...cfg,kind,...fields}),sha=hash(text);
+  const ref={id:'synthetic_'+sha.slice(0,24),name:'portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json',sha};
+  files.set(ref.id,{name:ref.name,text});return ref;
+ }
+ const policy=put('unattended-policy-734',{ownerApproved:true,approvalReceipt:'issue734-comment-7666075047',notBefore:Date.parse(date+'T00:00:00+09:00'),expiresAt,state:'ACTIVE',followupPlanSha:hash('followup')});
+ props.set(policyKey,JSON.stringify(policy));
+ const good={ownerReviewed:true,sourceEvidenceVerified:true,policySha:policy.sha,scope:'EXACT_KMB_MAR_EVALUATION_DATE',provider:'KMB_MAR_2026',currency:'USD',method:'MAR',runDate:date,effectiveDate:date,referenceDate:date,publishedDate:date,calendarStatus:'OPEN',closed:[],calendarEvidenceSha:hash('calendar'),effectiveDateProofSha:hash('effective'),expiresAt};
+ const proof=patch=>put('kmb-fx-date-proof',{...good,...patch});
+ const env={projectId:()=>cfg.projectId,now:()=>now,hash,get:k=>props.get(k)??null,readAppData:r=>files.get(r.id),
+  set(k,v){assert.equal(locked,true);sets++;props.set(k,v);},withUserLock(fn){assert.equal(locked,false);locked=true;try{return fn()}finally{locked=false}}};
+ const pin=r=>ctx._ownerPinDec18KmbDateProof734_(env,cfg,r);
+ for(const patch of [{ownerReviewed:false},{sourceEvidenceVerified:false},{policySha:hash('wrong')},{effectiveDate:'2026-12-15'},{method:'TWAP'},{expiresAt:now}]){
+  assert.throws(()=>pin(proof(patch)),/DEC18_KMB_DATE_PROOF/);
+ }
+ const valid=proof({});assert.throws(()=>pin({...valid,sha:hash('tampered')}),/DEC18_KMB_DATE_PROOF/);
+ assert.equal(sets,0);assert.equal(props.has(key),false);
+ assert.equal(pin(valid).outcome,'PINNED');assert.equal(sets,1);
+ assert.equal(pin(valid).outcome,'ALREADY_PINNED');assert.equal(sets,1);
+ assert.throws(()=>pin(proof({calendarEvidenceSha:hash('replacement')})),/DEC18_KMB_PIN_EXISTING_PIN/);
+ assert.equal(sets,1);assert.equal(JSON.parse(props.get(key)).sha,valid.sha);
+ now=Date.parse('2026-12-19T00:00:00+09:00');assert.throws(()=>pin(valid),/DEC18_KMB_PIN_DATE/);assert.equal(sets,1);
+});

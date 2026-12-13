@@ -302,6 +302,43 @@ function _readDec18KmbDateProof734_(env,cfg,policy,today){
  if(env.get(key)!==raw)fail();
  return {ref,body:v};
 }
+// Owner editor only. Pin an already retained and independently reviewed date
+// proof, not a caller-supplied rate or an inferred calendar. No provider calls,
+// new approvals, financial publication, schedule changes, or replacement pin.
+function _ownerPinDec18KmbDateProof734_(env,cfg,ref){
+ const fail=k=>{throw Error('DEC18_KMB_PIN_'+k);};
+ if(!env||!cfg||env.projectId()!==cfg.projectId||!ref||typeof ref.id!=='string'||
+    typeof ref.name!=='string'||typeof ref.sha!=='string')fail('IDENTITY');
+ const today=()=>new Date(env.now()+9*3600000).toISOString().slice(0,10);
+ const date=today();
+ if(!/^2026-12-1[4-8]$/.test(date))fail('DATE');
+ const key='confirmed_install_'+cfg.epoch+'_kmb_fx_date_proof_'+date;
+ const raw=JSON.stringify({id:ref.id,name:ref.name,sha:ref.sha});
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ return env.withUserLock(()=>{
+  const policy=_readDec18UnattendedPolicy734_(env,cfg);
+  if(!policy)fail('POLICY');
+  const old=env.get(key);
+  if(old!==null&&!same(JSON.parse(old),JSON.parse(raw)))fail('EXISTING_PIN');
+  // Reuse the exact scheduled reader contract without changing properties.
+  const checked=_readDec18KmbDateProof734_({...env,get:k=>k===key?raw:env.get(k)},cfg,policy,date);
+  if(!checked||!same(checked.ref,JSON.parse(raw)))fail('PROOF');
+  if(today()!==date||env.now()>=checked.body.expiresAt||
+     _readDec18UnattendedPolicy734_(env,cfg)?.policySha!==policy.policySha||env.get(key)!==old)fail('DRIFT');
+  if(old!==null)return {outcome:'ALREADY_PINNED',date,proofSha:ref.sha};
+  env.set(key,raw);
+  if(env.get(key)!==raw)fail('PIN_UNCERTAIN');
+  const confirmed=_readDec18KmbDateProof734_(env,cfg,policy,date);
+  if(!confirmed||!same(confirmed.ref,checked.ref))fail('READBACK_UNCERTAIN');
+  return {outcome:'PINNED',date,proofSha:ref.sha};
+ });
+}
+// No public RPC or scheduled entry calls this helper. An owner must separately
+// approve the exact official evidence and its immutable reference.
+function _ownerPinDec18KmbDateProofGas734_(ref){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ return _ownerPinDec18KmbDateProof734_(env,cfg,ref);
+}
 function _dec18KmbGasCodec734_(){
  return {hashBytes:b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join(''),
   decodeRaw:s=>Utilities.base64Decode(s),decodeText:b=>Utilities.newBlob(b).getDataAsString('UTF-8')};
