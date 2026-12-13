@@ -548,3 +548,30 @@ test('KMB link checks the shared live publication before decoding; preview does 
  assert.equal(f.files.size,before);
  assert.equal(JSON.parse(f.props.get(f.prefix+'control_ref')).sha,expected.sha);
 });
+
+test('734 hybrid AppData read preserves original media bytes and uses one body transport',()=>{
+ const ref={id:'fixture_object_123456789',name:'control.json'};
+ const raw=' { "z": 1, "a": 2 }\n';
+ const calls=[];
+ const result=ctx._ownerReadAppDataMetadata734_(ref,(id,opts)=>{
+  calls.push('metadata');assert.equal(id,ref.id);assert.equal(opts.fields,'id,name,spaces');
+  return {...ref,spaces:['appDataFolder']};
+ },path=>{calls.push('body');assert.equal(path,'/drive/v3/files/'+ref.id+'?alt=media');return raw;},'BAD');
+ assert.equal(result.text,raw);assert.equal(hash(result.text),hash(raw));assert.deepEqual(calls,['metadata','body']);
+});
+test('734 hybrid AppData read fails closed before body on invalid metadata or service error',()=>{
+ const ref={id:'fixture_object_123456789',name:'control.json'};
+ let bodyCalls=0;
+ const body=()=>{bodyCalls++;return '{}'};
+ for(const metadata of [()=>null,()=>({...ref,id:'wrong',spaces:['appDataFolder']}),()=>({...ref,name:'wrong',spaces:['appDataFolder']}),()=>({...ref,spaces:['drive']}),()=>({...ref,spaces:null}),()=>{throw Error('QUOTA')}])
+  assert.throws(()=>ctx._ownerReadAppDataMetadata734_(ref,metadata,body,'BAD'),/BAD|QUOTA/);
+ assert.throws(()=>ctx._ownerReadAppDataMetadata734_({...ref,id:'../bad'},()=>{throw Error('unexpected')},body,'BAD'),/BAD/);
+ assert.equal(bodyCalls,0);
+});
+test('734 hybrid AppData read rejects parsed body and never retries',()=>{
+ const ref={id:'fixture_object_123456789',name:'control.json'};let calls=0;
+ const metadata=()=>({...ref,spaces:['appDataFolder']});
+ assert.throws(()=>ctx._ownerReadAppDataMetadata734_(ref,metadata,()=>{calls++;return {a:1}},'BAD'),/BAD/);
+ assert.throws(()=>ctx._ownerReadAppDataMetadata734_(ref,metadata,()=>{calls++;throw Error('QUOTA')},'BAD'),/QUOTA/);
+ assert.equal(calls,2);
+});

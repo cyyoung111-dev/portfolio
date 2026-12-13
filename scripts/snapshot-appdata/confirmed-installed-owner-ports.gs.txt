@@ -389,6 +389,18 @@ function _withConfirmedScheduledUserLock734_(lock,fn){
  }
  throw Error('CONFIRMED_PORT_BUSY');
 }
+// Metadata-only Advanced Drive transport. The actual media text remains REST:
+// Advanced Drive alt=media returned a parsed object in the owner probe (734).
+// Never reserialize it or retry an unsuccessful metadata call via UrlFetch.
+function _ownerReadAppDataMetadata734_(ref,metadata,media,errorCode){
+ if(!ref||typeof ref.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||
+    typeof ref.name!=='string'||!ref.name)throw Error(errorCode);
+ const m=metadata(ref.id,{fields:'id,name,spaces'});
+ if(!m||m.id!==ref.id||m.name!==ref.name||!Array.isArray(m.spaces)||!m.spaces.includes('appDataFolder'))throw Error(errorCode);
+ const text=media('/drive/v3/files/'+ref.id+'?alt=media');
+ if(typeof text!=='string')throw Error(errorCode);
+ return {name:m.name,text};
+}
 function _confirmedInstalledOwnerPorts_(){
  const props=PropertiesService.getScriptProperties();
  const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
@@ -471,9 +483,7 @@ function _confirmedInstalledOwnerPorts_(){
    return f;
   },
   readAppData(ref){
-   const path='/drive/v3/files/'+ref.id,m=JSON.parse(get(path+'?fields=id,name,spaces'));
-   if(m.id!==ref.id||m.name!==ref.name||!Array.isArray(m.spaces)||!m.spaces.includes('appDataFolder'))throw Error('CONFIRMED_PORT_APPDATA_IDENTITY');
-   return {name:m.name,text:get(path+'?alt=media')};
+   return _ownerReadAppDataMetadata734_(ref,(id,opts)=>Drive.Files.get(id,opts),get,'CONFIRMED_PORT_APPDATA_IDENTITY');
   }
  });
 }
@@ -590,9 +600,7 @@ function _ownerControlRecordGasEnv1680_(){
    return r;
   },
   readAppData(r){
-   const path='/drive/v3/files/'+r.id,m=JSON.parse(get(path+'?fields=id,name,spaces'));
-   if(m.id!==r.id||m.name!==r.name||!m.spaces.includes('appDataFolder'))throw Error('OWNER_STAGE_OBJECT');
-   return {name:m.name,text:get(path+'?alt=media')};
+   return _ownerReadAppDataMetadata734_(r,(id,opts)=>Drive.Files.get(id,opts),get,'OWNER_STAGE_OBJECT');
   }
  };
 }
