@@ -1070,7 +1070,7 @@ test('reviewed rolling calendar rejects changed policy, candidate, evidence, exp
 
 function stagedRollingFixture(){
  const {cfg,window,days}=rollingDomesticFixture(),root='confirmed_install_'+cfg.epoch+'_';
- let now=Date.parse('2026-12-14T12:00:00+09:00'),seq=0,creates=0,writes=0,locked=false,drift=false;
+ let now=Date.parse('2026-12-14T12:00:00+09:00'),seq=0,creates=0,writes=0,reads=0,locked=false,drift=false,liveDrift=false,liveReads=0;
  const props=new Map(),files=new Map();
  function store(body){const text=JSON.stringify(body),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+body.kind+'-'+sha+'.json',id='fixture-staged-object-'+(++seq);
   files.set(id,{name,text});return {id,name,sha};}
@@ -1082,23 +1082,32 @@ function stagedRollingFixture(){
  const calendarRef=pin('rolling_domestic_calendar_ref',{...cfg,kind:'rolling-domestic-calendar-review-734',
   ownerReviewed:true,policySha:policyRef.sha,reviewedAt:now,expiresAt:candidate.plan.expiresAt,window,days,
   candidateSha:candidate.candidateSha,evidenceSha:candidate.evidenceSha});
- const active=pin('market_source_plan_ref',{...cfg,kind:'market-source-plan',scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,jobs:[]});
+ const active=pin('market_source_plan_ref',{...cfg,kind:'market-source-plan',scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,expiresAt:Date.parse('2026-12-18T23:59:00+09:00'),jobs:[]});
  const approval={...cfg,kind:'rolling-domestic-plan-approval-734',ownerApproved:true,scope:'STAGE_DOMESTIC_COLLECTION_ONLY',
   approvalReceipt:'issue734-comment-456',policyRef,calendarRef,expectedActivePlanRef:active,candidateSha:candidate.candidateSha,
   approvedAt:now,expiresAt:candidate.plan.expiresAt};
  const env={projectId:()=>cfg.projectId,now:()=>now,hash,get:k=>props.get(k)??null,
   withUserLock:fn=>{assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
-  set(k,v){assert.ok(locked);assert.equal(k,root+'rolling_domestic_staged_plan_ref');writes++;props.set(k,v);},
-  readAppData:r=>files.get(r.id),
+  set(k,v){assert.ok(locked);assert.ok([root+'rolling_domestic_staged_plan_ref',root+'market_source_plan_ref'].includes(k));writes++;props.set(k,v);},
+  readAppData:r=>{reads++;return files.get(r.id);},
   find:name=>[...files].filter(([,f])=>f.name===name).map(([id])=>({id})),
   create(name,text){assert.ok(locked);creates++;const id='fixture-staged-object-'+(++seq);files.set(id,{name,text});
    if(drift)props.delete(root+'rolling_domestic_plan_approval_ref');return {id};}};
+ const consumerSha=hash('consumer'),readLive=()=>({publicationReady:true,singleWriter:true,pending:false,consumerSha,
+  controlSha:hash('control'),sourceSha:hash('source'),headSha:hash(liveDrift&&++liveReads>1?'changed':'head'),
+  activePlanRef:JSON.parse(env.get(root+'market_source_plan_ref')),nextPlanRef:JSON.parse(env.get(root+'rolling_domestic_staged_plan_ref'))});
  return {approval,pin:()=>pin('rolling_domestic_plan_approval_ref',approval),run:()=>clone(ctx._ownerStageRollingDomesticPlan734_(env,cfg)),
-  counts:()=>[creates,writes],active:()=>JSON.parse(env.get(root+'market_source_plan_ref')),original:active,
-  staged:()=>env.get(root+'rolling_domestic_staged_plan_ref'),read:r=>JSON.parse(files.get(r.id).text),drift:()=>{drift=true;}};
+  counts:()=>[creates,writes],reads:()=>reads,active:()=>JSON.parse(env.get(root+'market_source_plan_ref')),original:active,
+  staged:()=>env.get(root+'rolling_domestic_staged_plan_ref'),read:r=>JSON.parse(files.get(r.id).text),drift:()=>{drift=true;},
+  clock:v=>{now=Date.parse(v);},liveDrift:()=>{liveDrift=true;},
+  activate:(ready=true)=>clone(ctx._ownerActivateRollingDomesticPlan734_(env,cfg,()=>({...readLive(),publicationReady:ready}))),
+  pinActivation:edit=>{const a={...cfg,kind:'rolling-domestic-activation-734',ownerApproved:true,
+   scope:'ACTIVATE_DOMESTIC_COLLECTION_AND_PUBLICATION',approvalReceipt:'issue734-comment-789',expectedActivePlanRef:active,
+   nextPlanRef:JSON.parse(env.get(root+'rolling_domestic_staged_plan_ref')),policyRef,calendarRef,consumerSha,
+   approvedAt:now,expiresAt:candidate.plan.expiresAt};if(edit)edit(a);return pin('rolling_domestic_activation_ref',a);}};
 }
 test('approved rolling successor stages privately before start and preserves active plan, idempotently',()=>{
- const x=stagedRollingFixture();assert.equal(x.run().outcome,'PLAN_APPROVAL_NOT_CONFIGURED');assert.deepEqual(x.counts(),[0,0]);
+ const x=stagedRollingFixture();assert.equal(x.run().outcome,'PLAN_APPROVAL_NOT_CONFIGURED');assert.deepEqual(x.counts(),[0,0]);assert.equal(x.reads(),0);
  x.pin();const r=x.run();assert.equal(r.outcome,'STAGED_NOT_LINKED');assert.equal(r.linked,false);
  assert.equal(x.read(r.planRef).ownerReviewed,true);assert.deepEqual(x.active(),x.original);assert.deepEqual(x.counts(),[1,1]);
  assert.equal(x.run().outcome,'ALREADY_STAGED');assert.deepEqual(x.counts(),[1,1]);
@@ -1111,4 +1120,24 @@ test('rolling stage rejects unapproved or changed candidate, active binding and 
  }
  const x=stagedRollingFixture();x.pin();x.drift();assert.throws(x.run,/ROLLING_DOMESTIC_STAGE_DRIFT/);
  assert.deepEqual(x.counts(),[1,0]);assert.equal(x.staged(),null);assert.deepEqual(x.active(),x.original);
+});
+
+test('rolling activation does not select future plan, requires separate approval and live consumer, then single CAS',()=>{
+ const x=stagedRollingFixture();x.pin();const s=x.run();
+ assert.equal(x.activate().outcome,'ACTIVATION_NOT_CONFIGURED');x.pinActivation();
+ assert.equal(x.activate().outcome,'NOT_ELIGIBLE');assert.deepEqual(x.active(),x.original);
+ x.clock('2026-12-19T00:00:00+09:00');
+ assert.throws(()=>x.activate(false),/ROLLING_DOMESTIC_ACTIVATE_LIVE_READINESS/);
+ assert.deepEqual(x.counts(),[1,1]);assert.deepEqual(x.active(),x.original);
+ const r=x.activate();assert.equal(r.outcome,'SELECTED_READBACK');assert.deepEqual(x.active(),s.planRef);
+ assert.deepEqual(x.counts(),[1,2]);assert.equal(x.activate().outcome,'ALREADY_SELECTED');
+ assert.deepEqual(x.counts(),[1,2]);
+});
+test('rolling activation refuses incorrect approval or changing live source before pointer write',()=>{
+ for(const edit of [a=>a.scope='STAGE_DOMESTIC_COLLECTION_ONLY',a=>a.consumerSha=hash('wrong'),a=>a.nextPlanRef.sha=hash('wrong')]){
+  const x=stagedRollingFixture();x.pin();x.run();x.pinActivation(edit);x.clock('2026-12-19T00:00:00+09:00');
+  assert.throws(()=>x.activate(),/ROLLING_DOMESTIC_ACTIVATE_/);assert.deepEqual(x.active(),x.original);assert.deepEqual(x.counts(),[1,1]);
+ }
+ const x=stagedRollingFixture();x.pin();x.run();x.pinActivation();x.clock('2026-12-19T00:00:00+09:00');x.liveDrift();
+ assert.throws(()=>x.activate(),/ROLLING_DOMESTIC_ACTIVATE_DRIFT/);assert.deepEqual(x.active(),x.original);assert.deepEqual(x.counts(),[1,1]);
 });

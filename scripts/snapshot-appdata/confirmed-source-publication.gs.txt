@@ -1938,10 +1938,12 @@ function _ownerStageRollingDomesticPlan734_(env,cfg){
  const refOk=(r,k)=>r&&hex(r.sha)&&/^[A-Za-z0-9_-]{15,180}$/.test(r.id||'')&&
   r.name==='portfolio-owner-'+cfg.epoch+'-'+k+'-'+r.sha+'.json';
  return env.withUserLock(()=>{
+  const approvalRaw=env.get(approvalKey);
+  if(approvalRaw===null)return {outcome:'PLAN_APPROVAL_NOT_CONFIGURED',linked:false};
   const reviewed=_prepareReviewedRollingDomesticPlan734_(env,cfg);
   if(reviewed.outcome!=='REVIEW_VERIFIED_NOT_LINKED')return {outcome:reviewed.outcome,linked:false};
-  const activeRaw=env.get(activeKey),approvalRaw=env.get(approvalKey),previous=env.get(stageKey);
-  if(approvalRaw===null)return {outcome:'PLAN_APPROVAL_NOT_CONFIGURED',linked:false};
+  const activeRaw=env.get(activeKey),previous=env.get(stageKey);
+  if(env.get(approvalKey)!==approvalRaw)fail('DRIFT');
   const active=JSON.parse(activeRaw||'null'),approvalRef=JSON.parse(approvalRaw);
   const kind='rolling-domestic-plan-approval-734';
   if(!refOk(active,'market-source-plan')||!refOk(approvalRef,kind))fail('REFERENCE');
@@ -1988,5 +1990,74 @@ function _ownerStageRollingDomesticPlan734_(env,cfg){
   if(previous===null)env.set(stageKey,JSON.stringify(ref));
   if(env.get(stageKey)!==JSON.stringify(ref)||env.get(activeKey)!==activeRaw)fail('PIN_UNCERTAIN');
   return {outcome:previous===null?'STAGED_NOT_LINKED':'ALREADY_STAGED',linked:false,planRef:ref,readback:true};
+ });
+}
+
+// Private transition primitive. The owner-side adapter must supply a live,
+// read-only, independently verified publication-consumer and impact attestation.
+// This primitive does not install a consumer or issue activation approval.
+function _ownerActivateRollingDomesticPlan734_(env,cfg,readLive){
+ const fail=k=>{throw Error('ROLLING_DOMESTIC_ACTIVATE_'+k);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(!env||['withUserLock','get','set','readAppData','hash','now','projectId'].some(k=>typeof env[k]!=='function')||
+    !cfg||typeof cfg.epoch!=='string'||!cfg.epoch||typeof readLive!=='function')fail('PORT');
+ const root='confirmed_install_'+cfg.epoch+'_',activeKey=root+'market_source_plan_ref',
+  stageKey=root+'rolling_domestic_staged_plan_ref',approvalKey=root+'rolling_domestic_activation_ref',
+  stageApprovalKey=root+'rolling_domestic_plan_approval_ref';
+ const refOk=(r,k)=>r&&hex(r.sha)&&/^[A-Za-z0-9_-]{15,180}$/.test(r.id||'')&&
+  r.name==='portfolio-owner-'+cfg.epoch+'-'+k+'-'+r.sha+'.json';
+ const read=(r,k)=>{
+  if(!refOk(r,k))fail('REFERENCE');
+  const f=env.readAppData(r);
+  if(!f||f.name!==r.name||typeof f.text!=='string'||env.hash(f.text)!==r.sha)fail('DIGEST');
+  const v=JSON.parse(f.text);
+  if(!v||v.kind!==k||['epoch','projectId','cloudAppId','packageSha'].some(x=>v[x]!==cfg[x]))fail('IDENTITY');
+  return v;
+ };
+ return env.withUserLock(()=>{
+  const activeRaw=env.get(activeKey),stageRaw=env.get(stageKey),approvalRaw=env.get(approvalKey),stageApprovalRaw=env.get(stageApprovalKey);
+  if(stageRaw===null||approvalRaw===null)return {outcome:'ACTIVATION_NOT_CONFIGURED',linked:false};
+  const active=JSON.parse(activeRaw||'null'),next=JSON.parse(stageRaw),approvalRef=JSON.parse(approvalRaw);
+  if(same(active,next))return {outcome:'ALREADY_SELECTED',linked:false};
+  const reviewed=_prepareReviewedRollingDomesticPlan734_(env,cfg);
+  if(reviewed.outcome!=='REVIEW_VERIFIED_NOT_LINKED'||!reviewed.eligible)return {outcome:'NOT_ELIGIBLE',linked:false};
+  const old=read(active,'market-source-plan'),plan=read(next,'market-source-plan'),now=env.now();
+  if(old.ownerReviewed!==true||old.scope!=='SOURCE_COLLECTION_ONLY'||!Number.isSafeInteger(old.expiresAt))fail('OLD_PLAN');
+  if(now<old.expiresAt)return {outcome:'CURRENT_PLAN_NOT_EXPIRED',linked:false};
+  const c=reviewed.candidate,r=plan.rollingApproval;
+  if(!r||!same(r.expectedActivePlanRef,active)||!same(r.policyRef,reviewed.policyRef)||
+     !same(r.calendarRef,reviewed.calendarRef)||r.candidateSha!==c.candidateSha||r.evidenceSha!==c.evidenceSha||
+     !same(r.approvalRef,JSON.parse(stageApprovalRaw||'null'))||
+     !same(plan,{...c.plan,ownerReviewed:true,rollingApproval:r})||
+     old.expiresAt>plan.notBefore||now<plan.notBefore||now>=plan.expiresAt)fail('PLAN');
+  const stageApproval=read(r.approvalRef,'rolling-domestic-plan-approval-734');
+  if(stageApproval.ownerApproved!==true||stageApproval.scope!=='STAGE_DOMESTIC_COLLECTION_ONLY'||
+     !same(stageApproval.expectedActivePlanRef,active)||!same(stageApproval.policyRef,r.policyRef)||
+     !same(stageApproval.calendarRef,r.calendarRef)||stageApproval.candidateSha!==r.candidateSha||
+     !Number.isSafeInteger(stageApproval.expiresAt)||now>=stageApproval.expiresAt)fail('STAGE_APPROVAL');
+  const a=read(approvalRef,'rolling-domestic-activation-734');
+  if(a.ownerApproved!==true||a.scope!=='ACTIVATE_DOMESTIC_COLLECTION_AND_PUBLICATION'||
+     !/^issue734-comment-[1-9]\d*$/.test(a.approvalReceipt||'')||
+     !same(a.expectedActivePlanRef,active)||!same(a.nextPlanRef,next)||!same(a.policyRef,r.policyRef)||
+     !same(a.calendarRef,r.calendarRef)||!hex(a.consumerSha)||
+     !Number.isSafeInteger(a.approvedAt)||a.approvedAt>now||!Number.isSafeInteger(a.expiresAt)||
+     now>=a.expiresAt||a.expiresAt>plan.expiresAt)fail('APPROVAL');
+  const attest=()=>{
+   const v=readLive();
+   if(!v||v.publicationReady!==true||v.singleWriter!==true||v.pending!==false||
+      v.consumerSha!==a.consumerSha||!hex(v.controlSha)||!hex(v.sourceSha)||!hex(v.headSha)||
+      !same(v.activePlanRef,active)||!same(v.nextPlanRef,next))fail('LIVE_READINESS');
+   return v;
+  };
+  const before=attest(),again=_prepareReviewedRollingDomesticPlan734_(env,cfg);
+  if(again.outcome!=='REVIEW_VERIFIED_NOT_LINKED'||!again.eligible||
+     !same(again.policyRef,r.policyRef)||!same(again.calendarRef,r.calendarRef)||
+     again.candidate.candidateSha!==r.candidateSha||!same(attest(),before)||
+     env.get(activeKey)!==activeRaw||env.get(stageKey)!==stageRaw||env.get(approvalKey)!==approvalRaw||
+     env.get(stageApprovalKey)!==stageApprovalRaw||env.now()>=Math.min(plan.expiresAt,a.expiresAt,stageApproval.expiresAt))fail('DRIFT');
+  env.set(activeKey,stageRaw);
+  if(env.get(activeKey)!==stageRaw)fail('PIN_UNCERTAIN');
+  return {outcome:'SELECTED_READBACK',linked:true,planRef:next,previousPlanRef:active};
  });
 }
