@@ -1637,20 +1637,25 @@ function _dec18BatchImpactMatches734_(batch,impact){
 // Hold the existing UserLock through approval, link and source publication.
 // A durable STARTED marker precedes any possible write; never retry unknown.
 function _ownerPublishDec18MarketGas734_(handler,collected){
- const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
- const today=new Date(env.now()+9*3600000).toISOString().slice(0,10);
+ // Skip unrelated routes, unverified collection and dates before opening
+ // owner ports. The authoritative policy/time checks below remain mandatory.
  const isFx=handler==='runPortfolioCloseBackfill2210'&&collected?.outcome==='KMB_PILOT_SOURCE_CHECKED';
- if(!/^2026-12-1[4-8]$/.test(today)||(!isFx&&(!['runPortfolioMorningKrxBackfill0845','runDailyPortfolioClose1900'].includes(handler)||
-    collected?.outcome!=='SOURCE_COLLECTION_CHECKED')))return {outcome:'PILOT_NOT_APPLICABLE'};
+ const eligible=isFx||(['runPortfolioMorningKrxBackfill0845','runDailyPortfolioClose1900'].includes(handler)&&
+    collected?.outcome==='SOURCE_COLLECTION_CHECKED');
+ const dayAt=t=>new Date(t+9*3600000).toISOString().slice(0,10);
+ if(!eligible||!/^2026-12-1[4-8]$/.test(dayAt(Date.now())))return {outcome:'PILOT_NOT_APPLICABLE'};
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ const today=dayAt(env.now());
+ if(!/^2026-12-1[4-8]$/.test(today))return {outcome:'PILOT_NOT_APPLICABLE'};
  const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
  return env.withUserLock(()=>{
-  const locked={...env,withUserLock:fn=>fn()},ports=_makeConfirmedInstalledOwnerPorts_(locked);
-  const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),runtime=_openConfirmedPortfolioGasRuntime_(cfg);
   const prefix='confirmed_install_'+cfg.epoch+'_',key=_dec18JournalKey734_(cfg,today,handler);
   const priorRun=env.get(key);
   if(priorRun!==null)return {outcome:'PILOT_ALREADY_ATTEMPTED',state:JSON.parse(priorRun).state};
   const policy=_readDec18UnattendedPolicy734_(env,cfg);
   if(!policy)return {outcome:'PILOT_NO_POLICY'};
+  const locked={...env,withUserLock:fn=>fn()},ports=_makeConfirmedInstalledOwnerPorts_(locked);
+  const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),runtime=_openConfirmedPortfolioGasRuntime_(cfg);
   const expected=JSON.parse(env.get(prefix+'control_ref')),control=JSON.parse(env.readAppData(expected).text);
   const before=a.inspect(),live=ports.ownerIo.withVerifiedReadFence(()=>{
    const c=ports.ownerIo.readOwnerControl();
@@ -1748,8 +1753,10 @@ function _ownerPublishDec18MarketGas734_(handler,collected){
 // have verified outcomes and the final publication's journal is read back.
 // The original plan remains pinned on any failure or uncertain result.
 function _ownerAdvanceDec18PlanGas734_(){
+ const dayAt=t=>new Date(t+9*3600000).toISOString().slice(0,10);
+ if(dayAt(Date.now())!=='2026-12-14')return {outcome:'TRANSITION_NOT_DUE'};
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
- if(new Date(env.now()+9*3600000).toISOString().slice(0,10)!=='2026-12-14')return {outcome:'TRANSITION_NOT_DUE'};
+ if(dayAt(env.now())!=='2026-12-14')return {outcome:'TRANSITION_NOT_DUE'};
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
  const prefix='confirmed_install_'+cfg.epoch+'_',planKey=prefix+'market_source_plan_ref',markerKey=prefix+'pilot734_plan_transition';
  return env.withUserLock(()=>{

@@ -901,3 +901,38 @@ test('owner KMB proof pin validates exact retained evidence, is idempotent and r
  assert.equal(sets,1);assert.equal(JSON.parse(props.get(key)).sha,valid.sha);
  now=Date.parse('2026-12-19T00:00:00+09:00');assert.throws(()=>pin(valid),/DEC18_KMB_PIN_DATE/);assert.equal(sets,1);
 });
+
+test('pilot publication and transition skip irrelevant dates and results before owner initialization',()=>{
+ const code=readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8');
+ let now=Date.parse('2026-12-13T23:59:59+09:00'),opens=0;
+ class Clock extends Date{static now(){return now;}}
+ const sandbox=vm.createContext({Date:Clock,_ownerControlRecordGasEnv1680_:()=>{opens++;throw Error('OWNER_PORT_OPENED');}});
+ vm.runInContext(code,sandbox);
+ const publish=(h,o)=>sandbox._ownerPublishDec18MarketGas734_(h,{outcome:o});
+ for(const date of ['2026-12-13T23:59:59+09:00','2026-12-19T00:00:00+09:00','2027-01-01T22:10:00+09:00']){
+  now=Date.parse(date);assert.equal(publish('runDailyPortfolioClose1900','SOURCE_COLLECTION_CHECKED').outcome,'PILOT_NOT_APPLICABLE');
+  assert.equal(publish('runPortfolioCloseBackfill2210','KMB_PILOT_SOURCE_CHECKED').outcome,'PILOT_NOT_APPLICABLE');
+  assert.equal(sandbox._ownerAdvanceDec18PlanGas734_().outcome,'TRANSITION_NOT_DUE');
+ }
+ now=Date.parse('2026-12-14T00:00:00+09:00');
+ assert.equal(publish('runDailyPortfolioClose1900','SOURCE_COLLECTION_UNVERIFIED').outcome,'PILOT_NOT_APPLICABLE');
+ assert.equal(publish('runPendingTradeSnapshotRebuild','SOURCE_COLLECTION_CHECKED').outcome,'PILOT_NOT_APPLICABLE');
+ assert.equal(opens,0);
+ assert.throws(()=>publish('runPortfolioCloseBackfill2210','KMB_PILOT_SOURCE_CHECKED'),/OWNER_PORT_OPENED/);
+ assert.throws(()=>sandbox._ownerAdvanceDec18PlanGas734_(),/OWNER_PORT_OPENED/);
+ assert.equal(opens,2);
+});
+test('pilot publication checks durable attempt before opening financial runtime',()=>{
+ const code=readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8');
+ const now=Date.parse('2026-12-14T22:10:00+09:00');
+ class Clock extends Date{static now(){return now;}}
+ const cfg={epoch:'test-epoch'};
+ const env={now:()=>now,get:k=>k==='confirmed_install_config_v1'?JSON.stringify(cfg):
+  k==='confirmed_install_test-epoch_pilot734_2026-12-14_runPortfolioCloseBackfill2210'?JSON.stringify({state:'STARTED'}):null,
+  withUserLock:fn=>fn()};
+ const sandbox=vm.createContext({Date:Clock,_ownerControlRecordGasEnv1680_:()=>env,_confirmedInputCanonical_:JSON.stringify,
+  _makeConfirmedInstalledOwnerPorts_:()=>{throw Error('UNNECESSARY_RUNTIME');}});
+ vm.runInContext(code,sandbox);
+ const r=sandbox._ownerPublishDec18MarketGas734_('runPortfolioCloseBackfill2210',{outcome:'KMB_PILOT_SOURCE_CHECKED'});
+ assert.equal(r.outcome,'PILOT_ALREADY_ATTEMPTED');assert.equal(r.state,'STARTED');
+});
