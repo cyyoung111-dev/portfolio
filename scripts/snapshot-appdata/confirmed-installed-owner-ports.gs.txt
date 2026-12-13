@@ -1388,7 +1388,7 @@ function _ownerRecoverExpiredControl734_(env,expected,candidate,observe){
  return env.withUserLock(()=>{
   if(!expected||!candidate||!same(current(),expected)||expected.sha===candidate.sha)fail('POINTER');
   const old=read(expected,'control'),now=env.now();
-  if(old.mode!=='CONFIRMED'||!old.writesOpen||!old.routeActive||
+  if(old.mode!=='CONFIRMED'||old.writesOpen!==true||old.routeActive!==true||
      !Number.isSafeInteger(old.expiresAt)||old.expiresAt>now)fail('PREDECESSOR_NOT_EXPIRED');
   const oldFence=read(old.fenceRef,'fence'),next=check(candidate);
   if(next.mode!=='CONFIRMED'||!next.writesOpen||!next.routeActive||
@@ -1421,8 +1421,11 @@ function _ownerRecoverExpiredControl734_(env,expected,candidate,observe){
    v.backupVerified===true&&v.backupSha===next.backupPolicyRef.sha&&v.readinessSha===next.readinessRef.sha;
   if(!verified(first))fail('LIVE_EVIDENCE');
   const cfg=JSON.parse(env.get('confirmed_install_config_v1'));
-  const validReady=_ownerCheckCurrentReadiness734_(ready,first.source,cfg,now);
-  if(validReady.usableCount<7)fail('READINESS_EXPIRED');
+  _ownerCheckCurrentReadiness734_(ready,first.source,cfg,now);
+  const usable=new Set(ready.entries.filter(e=>same(e.source,first.source)&&
+    (e.reviewExpiresAt===undefined||e.reviewExpiresAt>now)).map(e=>e.route));
+  const regular=Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h));
+  if(!usable.has('DEVICE')||regular.some(h=>!usable.has(h)))fail('READINESS_EXPIRED');
   const binding=v=>({expected,candidate,source:v.source,headSha:v.headSha,triggerUid:v.triggerUid,
     fenceEvidenceSha:v.fenceEvidenceSha,exclusionSha:v.exclusionSha,scheduleSha:v.scheduleSha,
     backupSha:v.backupSha,readinessSha:v.readinessSha});

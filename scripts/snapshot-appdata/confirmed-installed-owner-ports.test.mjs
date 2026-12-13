@@ -780,7 +780,7 @@ test('nine-record envelope staging retains original pointer and refuses invalid 
  assert.equal(creates,9);assert.equal(f.props.get(key),before);
 });
 
-function expiredRecoveryFixture734(){
+function expiredRecoveryFixture734(changeEntries=()=>{}){
  const f=fixture(),k=f.prefix+'control_ref',now=2000;
  f.expire();
  for(let i=0;i<6;i++)f.cfg.triggers['fixtureRegular'+i]={};
@@ -797,6 +797,7 @@ function expiredRecoveryFixture734(){
  const permit={ownerReviewed:true,approved:true,fenceReceiptSha:fence.sha,expiresAt:3000};
  const schedule=f.put('schedule-approval',permit),backup=f.put('backup-policy',permit);
  const entries=[...Object.keys(f.cfg.triggers),'DEVICE'].map(route=>({route,date:'2026-12-13',source,confirmed:true,readinessSha:hash(route)}));
+ changeEntries(entries);
  const ready=f.put('readiness',{...permit,entries});
  const next=f.put('control',{...permit,mode:'CONFIRMED',routeActive:true,writesOpen:true,
   fenceRef:fence,exclusionRef:x,exclusionReceiptSha:x.sha,scheduleApprovalRef:schedule,backupPolicyRef:backup,readinessRef:ready});
@@ -839,4 +840,14 @@ test('post-CAS verification problems never restore or retry the pointer',()=>{
  }};
  assert.throws(()=>f.run(()=>f.evidence,env),/COMMIT_UNCERTAIN_READ_ONLY_RECONCILIATION/);
  assert.equal(writes,1);assert.equal(JSON.parse(f.props.get(f.k)).sha,f.next.sha);assert.equal(f.props.has(f.ak),false);
+});
+
+test('extra current DEVICE dates cannot mask an expired regular route',()=>{
+ const f=expiredRecoveryFixture734(entries=>{
+  for(const e of entries)e.reviewExpiresAt=2900;
+  entries[0].reviewExpiresAt=1999;
+  entries.push({...entries.at(-1),date:'2026-12-14'});
+ });
+ assert.throws(()=>f.run(),/READINESS_EXPIRED/);
+ assert.ok(f.props.has(f.ak));assert.equal(JSON.parse(f.props.get(f.k)).sha,f.old.sha);
 });
