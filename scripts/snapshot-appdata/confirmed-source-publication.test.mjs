@@ -1277,7 +1277,7 @@ function rollingBatchFixture(){
  const authority={inspect:()=>x.f.authority.inspect(),io:{lock:fn=>fn(),readCommittedInputs:()=>prior,
   readState:()=>({rows:[[runDate],[later],[date]]})}};
  const calc=args=>({confirmed:true,rows:[[args.date,'fixture']]});
- return {x,job,receipt,activation,plan,run:(refs=[extract],sha=consumerSha)=>clone(ctx._prepareRollingScheduledMarketBatch734_(env,cfg,authority,x.expected,refs,calc)),
+ return {x,job,receipt,activation,plan,run:(refs=[extract],sha=consumerSha)=>clone(ctx._prepareRollingScheduledMarketBatch734_(env,cfg,authority,x.expected,refs,calc,sha)),
   extract,jobSha};
 }
 test('rolling batch prepares exact close evidence and all impacted dates, without linking or touching other inputs',()=>{
