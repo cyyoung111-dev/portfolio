@@ -779,3 +779,64 @@ test('nine-record envelope staging retains original pointer and refuses invalid 
  assert.equal(ctx._ownerStageEnvelopeCopies734_(env,cfg,expected,records,codec).count,9);
  assert.equal(creates,9);assert.equal(f.props.get(key),before);
 });
+
+function expiredRecoveryFixture734(){
+ const f=fixture(),k=f.prefix+'control_ref',now=2000;
+ f.expire();
+ for(let i=0;i<6;i++)f.cfg.triggers['fixtureRegular'+i]={};
+ f.props.set('confirmed_install_config_v1',JSON.stringify(f.cfg));
+ const source={manifestSha:hash('manifest'),sourceGeneration:5},version='55135',sourceFileIdSha=hash('legacy');
+ const oldFence=f.put('fence',{sourceFileIdSha,sourceVersion:version,observedAt:800});
+ const old=f.put('control',{mode:'CONFIRMED',routeActive:true,writesOpen:true,expiresAt:1900,
+  fenceRef:oldFence,exclusionRef:f.put('exclusion',{}),publicationRef:f.put('publication',{expiresAt:1800})});
+ const fence=f.put('fence',{ownerReviewed:true,sourceFrozen:true,sourceRestrictionVerified:true,sourceLockEvidenceSha:hash('new-lock'),
+  sourceFileIdSha,sourceVersion:version,observedAt:1950,expiresAt:3000});
+ const x=f.put('exclusion',{ownerReviewed:true,legacyExcluded:true,exclusionScope:'DESTINATION_AUTHORITY',activeLegacyWriters:null,
+  activeDestinationLegacyWriters:0,destinationAppIsolated:true,legacyCredentialRejected:true,legacyIngressClosed:true,
+  externalWritersBlocked:true,sourceFenceSha:fence.sha,isolationEvidenceSha:hash('isolation'),ingressEvidenceSha:hash('ingress'),expiresAt:3000});
+ const permit={ownerReviewed:true,approved:true,fenceReceiptSha:fence.sha,expiresAt:3000};
+ const schedule=f.put('schedule-approval',permit),backup=f.put('backup-policy',permit);
+ const entries=[...Object.keys(f.cfg.triggers),'DEVICE'].map(route=>({route,date:'2026-12-13',source,confirmed:true,readinessSha:hash(route)}));
+ const ready=f.put('readiness',{...permit,entries});
+ const next=f.put('control',{...permit,mode:'CONFIRMED',routeActive:true,writesOpen:true,
+  fenceRef:fence,exclusionRef:x,exclusionReceiptSha:x.sha,scheduleApprovalRef:schedule,backupPolicyRef:backup,readinessRef:ready});
+ f.props.set(k,JSON.stringify(old));
+ const evidence={observedAt:now,pending:false,source,headSha:hash('head'),frozen:true,sourceFileIdSha,sourceVersion:version,
+  fenceEvidenceSha:hash('new-lock'),exclusionVerified:true,exclusionSha:x.sha,scheduleSha:schedule.sha,operatingSchedules:8,
+  writerCount:1,triggerVerified:true,triggerUid:'1234',backupVerified:true,backupSha:backup.sha,readinessSha:ready.sha};
+ const binding={expected:old,candidate:next,source,headSha:evidence.headSha,triggerUid:'1234',fenceEvidenceSha:evidence.fenceEvidenceSha,
+  exclusionSha:x.sha,scheduleSha:schedule.sha,backupSha:backup.sha,readinessSha:ready.sha};
+ const bindingSha=hash(ctx._confirmedInputCanonical_(binding)),ak=k+'_expired_recovery_approval_'+bindingSha;
+ f.props.set(ak,JSON.stringify({purpose:'EXPIRED_OWNER_CONTROL_RECOVERY_V1',approved:true,bindingSha,epoch:f.cfg.epoch,packageSha:f.cfg.packageSha,expiresAt:2500}));
+ return {...f,k,ak,old,next,evidence,run:(observe=()=>evidence,env=f.env)=>ctx._ownerRecoverExpiredControl734_(env,old,next,observe)};
+}
+test('expired control recovery binds fresh evidence and consumes approval, does not claim natural renewal',()=>{
+ const f=expiredRecoveryFixture734();const out=f.run();
+ assert.equal(out.outcome,'RECOVERED');assert.equal(out.verified,true);assert.equal(out.naturalRenewalVerified,false);
+ assert.equal(JSON.parse(f.props.get(f.k)).sha,f.next.sha);assert.equal(f.props.has(f.ak),false);
+ assert.throws(()=>f.run(),/POINTER/);
+});
+test('expired recovery refuses unverifiable evidence, tampered original, missing approval and source drift',()=>{
+ for(const patch of [{pending:true},{writerCount:2},{triggerVerified:false},{frozen:false},
+  {backupVerified:false},{observedAt:2001},{scheduleSha:hash('different')}]){
+  const f=expiredRecoveryFixture734();
+  assert.throws(()=>f.run(()=>({...f.evidence,...patch})),/LIVE_EVIDENCE/);
+  assert.equal(JSON.parse(f.props.get(f.k)).sha,f.old.sha);assert.ok(f.props.has(f.ak));
+ }
+ const a=expiredRecoveryFixture734();a.files.get(a.old.id).text+=' ';
+ assert.throws(()=>a.run(),/DIGEST/);assert.ok(a.props.has(a.ak));
+ const b=expiredRecoveryFixture734();b.props.delete(b.ak);
+ assert.throws(()=>b.run(),/APPROVAL/);assert.equal(JSON.parse(b.props.get(b.k)).sha,b.old.sha);
+ const c=expiredRecoveryFixture734();let n=0;
+ assert.throws(()=>c.run(()=>++n===1?c.evidence:{...c.evidence,headSha:hash('drift')}),/PRECOMMIT_DRIFT/);
+ assert.equal(JSON.parse(c.props.get(c.k)).sha,c.old.sha);assert.ok(c.props.has(c.ak));
+});
+test('post-CAS verification problems never restore or retry the pointer',()=>{
+ const f=expiredRecoveryFixture734();let committed=false,writes=0;
+ const env={...f.env,set(k,v){f.env.set(k,v);if(k===f.k){committed=true;writes++;}},readAppData(r){
+  if(committed&&r.id===f.next.id)throw Error('provider unavailable');
+  return f.env.readAppData(r);
+ }};
+ assert.throws(()=>f.run(()=>f.evidence,env),/COMMIT_UNCERTAIN_READ_ONLY_RECONCILIATION/);
+ assert.equal(writes,1);assert.equal(JSON.parse(f.props.get(f.k)).sha,f.next.sha);assert.equal(f.props.has(f.ak),false);
+});

@@ -683,7 +683,7 @@ function _ownerControlCandidateVerifier1680_(env){
   }
   return c;
  }
- return {fail,same,key,current,check};
+ return {fail,same,key,current,check,read};
 }
 // Private read-only reconciliation. This verifies an exact expected pointer,
 // not a renewal receipt, current input generation, or permission to write.
@@ -1372,5 +1372,76 @@ function _ownerStageEnvelopeCopies734_(env,cfg,expected,records,codec){
   }
   if(!same(current(),expected))fail('POINTER_DRIFT');
   return {outcome:'COPIES_STAGED_NOT_ACTIVE',count:copies.length,copies,writesAuthorized:false};
+ });
+}
+
+ 
+// Owner-only recovery core. Never reached by web, regular clock or publisher.
+// A trusted owner adapter must independently observe the live source/trigger/
+// backup state. This helper never issues approvals or manufactures evidence.
+function _ownerRecoverExpiredControl734_(env,expected,candidate,observe){
+ const fail=s=>{throw Error('OWNER_EXPIRED_RECOVERY_'+s);};
+ const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ const canon=_confirmedInputCanonical_,same=(a,b)=>canon(a)===canon(b);
+ const {key,current,check,read}=_ownerControlCandidateVerifier1680_(env);
+ if(typeof observe!=='function'||typeof env.remove!=='function')fail('PORTS');
+ return env.withUserLock(()=>{
+  if(!expected||!candidate||!same(current(),expected)||expected.sha===candidate.sha)fail('POINTER');
+  const old=read(expected,'control'),now=env.now();
+  if(old.mode!=='CONFIRMED'||!old.writesOpen||!old.routeActive||
+     !Number.isSafeInteger(old.expiresAt)||old.expiresAt>now)fail('PREDECESSOR_NOT_EXPIRED');
+  const oldFence=read(old.fenceRef,'fence'),next=check(candidate);
+  if(next.mode!=='CONFIRMED'||!next.writesOpen||!next.routeActive||
+     next.expiresAt<=now||next.expiresAt-now>45*60000||next.publicationRef||
+     next.fenceRef.sha===old.fenceRef.sha||next.exclusionRef.sha===old.exclusionRef.sha)fail('CANDIDATE');
+  if(old.publicationRef){
+   const historical=read(old.publicationRef,'publication');
+   if(!Number.isSafeInteger(historical.expiresAt)||historical.expiresAt>now)fail('ACTIVE_PUBLICATION');
+  }
+  for(const k of ['seedRef','navFileRef','navCatalogRef','navMutationRef','observationCatalogRef']){
+   if(!same(old[k]||null,next[k]||null))fail('UNSUPPORTED_DEPENDENCY_CHANGE');
+  }
+  const fence=read(next.fenceRef,'fence'),x=read(next.exclusionRef,'exclusion'),
+   schedule=read(next.scheduleApprovalRef,'schedule-approval'),backup=read(next.backupPolicyRef,'backup-policy'),
+   ready=read(next.readinessRef,'readiness');
+  if(!hex(oldFence.sourceFileIdSha)||fence.sourceFileIdSha!==oldFence.sourceFileIdSha||
+     fence.sourceVersion!==oldFence.sourceVersion||!Number.isSafeInteger(oldFence.observedAt)||
+     !Number.isSafeInteger(fence.observedAt)||fence.observedAt<=oldFence.observedAt||
+     fence.observedAt>now||now-fence.observedAt>300000||
+     !hex(fence.sourceLockEvidenceSha)||x.exclusionScope!=='DESTINATION_AUTHORITY'||
+     ![schedule,backup,ready].every(v=>Number.isSafeInteger(v.expiresAt)&&v.expiresAt>=next.expiresAt))
+   fail('FRESH_DEPENDENCIES');
+  const first=observe(),fresh=v=>v&&Number.isSafeInteger(v.observedAt)&&v.observedAt<=env.now()&&env.now()-v.observedAt<=300000;
+  const verified=v=>fresh(v)&&v.pending===false&&v.source&&hex(v.source.manifestSha)&&
+   Number.isSafeInteger(v.source.sourceGeneration)&&v.source.sourceGeneration>0&&hex(v.headSha)&&
+   v.frozen===true&&v.sourceFileIdSha===fence.sourceFileIdSha&&v.sourceVersion===fence.sourceVersion&&
+   v.fenceEvidenceSha===fence.sourceLockEvidenceSha&&v.exclusionVerified===true&&v.exclusionSha===next.exclusionRef.sha&&
+   v.scheduleSha===next.scheduleApprovalRef.sha&&v.operatingSchedules===8&&
+   v.writerCount===1&&v.triggerVerified===true&&typeof v.triggerUid==='string'&&!!v.triggerUid&&
+   v.backupVerified===true&&v.backupSha===next.backupPolicyRef.sha&&v.readinessSha===next.readinessRef.sha;
+  if(!verified(first))fail('LIVE_EVIDENCE');
+  const cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+  const validReady=_ownerCheckCurrentReadiness734_(ready,first.source,cfg,now);
+  if(validReady.usableCount<7)fail('READINESS_EXPIRED');
+  const binding=v=>({expected,candidate,source:v.source,headSha:v.headSha,triggerUid:v.triggerUid,
+    fenceEvidenceSha:v.fenceEvidenceSha,exclusionSha:v.exclusionSha,scheduleSha:v.scheduleSha,
+    backupSha:v.backupSha,readinessSha:v.readinessSha});
+  const bindingSha=env.hash(canon(binding(first)));
+  const ak=key+'_expired_recovery_approval_'+bindingSha,rawApproval=env.get(ak),a=JSON.parse(rawApproval||'null');
+  if(!a||a.purpose!=='EXPIRED_OWNER_CONTROL_RECOVERY_V1'||a.approved!==true||a.bindingSha!==bindingSha||
+     a.epoch!==cfg.epoch||a.packageSha!==cfg.packageSha||!Number.isSafeInteger(a.expiresAt)||a.expiresAt<=env.now())fail('APPROVAL');
+  const last=observe();
+  if(!verified(last)||!same(binding(first),binding(last))||!same(current(),expected)||
+     env.now()>=Math.min(a.expiresAt,next.expiresAt,fence.observedAt+300000)||env.get(ak)!==rawApproval)fail('PRECOMMIT_DRIFT');
+  // Consume first so interruption or uncertainty cannot reuse owner approval.
+  env.remove(ak);if(env.get(ak)!==null)fail('APPROVAL_CONSUMPTION');
+  try{
+   env.set(key,JSON.stringify(candidate));
+   if(!same(current(),candidate))fail('POINTER_READBACK');
+   check(candidate); // independent provider read, not a cached preflight
+   if(!same(current(),candidate))fail('POSTCOMMIT_DRIFT');
+  }catch(_){fail('COMMIT_UNCERTAIN_READ_ONLY_RECONCILIATION');}
+  return {outcome:'RECOVERED',verified:true,controlSha:candidate.sha,expiresAt:next.expiresAt,
+   sourceGeneration:first.source.sourceGeneration,naturalRenewalVerified:false};
  });
 }
