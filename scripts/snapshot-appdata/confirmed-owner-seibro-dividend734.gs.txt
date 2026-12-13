@@ -190,3 +190,92 @@ function _prepareConfirmedSeibroDividendBatch734_(prior,targets,candidates,captu
  return {...base,status:'PREPARED_NOT_STORED',rows:staged.rows,rowsSha:staged.rowsSha,
   addedCount:staged.rows.length-prior.rows.length};
 }
+
+
+// Private read-only entry: a reviewed exact ISIN mapping is required because
+// the committed six-column instrument master does not contain ISINs.
+// Read the current master/history before collecting, release the owner lock
+// during provider I/O, then verify the same source and history before returning
+// any candidate. No history object, receipt, approval, pointer or trigger write.
+function _ownerCollectReviewedSeibroBatch734_(plan,readSnapshot,ports){
+ const fail=k=>{throw Error('OWNER_DIVIDEND_COLLECT_'+k);};
+ const canon=_confirmedInputCanonical_,same=(a,b)=>canon(a)===canon(b);
+ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
+  Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ if(typeof readSnapshot!=='function'||!ports||
+    !['now','fetch','decodeUtf8','encodeUtf8','sha256Bytes'].every(k=>typeof ports[k]==='function'))fail('PORTS');
+ const at=ports.now(),asOf=new Date(at+9*3600000).toISOString().slice(0,10);
+ if(!plan||plan.ownerReviewed!==true||plan.sourceEvidenceVerified!==true||
+    plan.scope!=='SEIBRO_REGISTERED_ETF_READ_ONLY'||!hex(plan.registeredMasterSha)||
+    !Number.isSafeInteger(plan.expiresAt)||plan.expiresAt<=at||
+    !day(plan.from)||plan.to!==asOf||plan.from>plan.to||
+    Date.parse(plan.to)-Date.parse(plan.from)>366*86400000||
+    !Array.isArray(plan.targets)||plan.targets.length>100)fail('PLAN');
+ const before=readSnapshot(),digest=v=>ports.sha256Bytes(ports.encodeUtf8(canon(v)));
+ if(!before||!before.source||!hex(before.source.manifestSha)||!Number.isSafeInteger(before.source.sourceGeneration)||
+    before.source.sourceGeneration<1||!before.historyRef||!hex(before.historyRef.sha)||
+    !Array.isArray(before.master)||digest(before.master)!==plan.registeredMasterSha||
+    !before.prior||before.prior.ownerReviewed!==true||before.prior.sourceEvidenceVerified!==true||
+    before.prior.scope!=='SEIBRO_PER_SHARE_DISTRIBUTION_ONLY'||!hex(before.prior.sourceReceiptSha)||
+    !Number.isSafeInteger(before.prior.capturedAt)||before.prior.capturedAt>at||
+    !Array.isArray(before.prior.rows)||!before.prior.rows.length||
+    digest(before.prior.rows)!==before.prior.rowsSha)fail('BASELINE');
+ const registered=new Map(),codes=new Set();
+ for(const row of before.master){
+  if(!Array.isArray(row)||row.length!==6||typeof row[0]!=='string'||codes.has(row[0]))fail('MASTER');
+  codes.add(row[0]);
+  if(row[2]==='ETF'&&row[5]==='KR'&&['KRW',''].includes(row[4]))registered.set(row[0],row[1]);
+ }
+ const seen=new Set(),isins=new Set();
+ for(const t of plan.targets){
+  if(!t||t.market!=='KR'||t.currency!=='KRW'||t.assetType!=='ETF'||
+    !/^[0-9][0-9A-Z]{5}$/.test(t.code||'')||!/^KR[A-Z0-9]{9}\d$/.test(t.isin||'')||
+    !hex(t.identityEvidenceSha)||seen.has(t.code)||isins.has(t.isin)||
+    !registered.has(t.code)||registered.get(t.code)!==t.name||typeof t.name!=='string'||!t.name.trim())fail('TARGET');
+  seen.add(t.code);isins.add(t.isin);
+ }
+ if(seen.size!==registered.size)fail('COVERAGE');
+ if(!seen.size)return {status:'NO_TARGETS',targetCount:0,addedCount:0,actualCashAvailable:false};
+ const candidates=[];
+ for(const instrument of plan.targets){
+  if(ports.now()>=plan.expiresAt)fail('EXPIRED');
+  candidates.push(_collectConfirmedSeibroDividend734_({instrument,from:plan.from,to:plan.to,asOf},ports));
+ }
+ const result=_prepareConfirmedSeibroDividendBatch734_(before.prior,plan.targets,candidates,at,ports);
+ const after=readSnapshot();
+ if(!after||!same(after.source,before.source)||!same(after.historyRef,before.historyRef)||
+    digest(after.master)!==plan.registeredMasterSha||!same(after.prior,before.prior)||
+    ports.now()>=plan.expiresAt)fail('DRIFT');
+ // Raw source responses are available only to the owner for independent review.
+ // This result is not a reviewed storage receipt and cannot authorize writes.
+ return {...result,source:before.source,historyRef:before.historyRef,registeredMasterSha:plan.registeredMasterSha,
+  capturedAt:at,candidates,storageWritten:false};
+}
+function _ownerCollectReviewedSeibroBatchGas734_(planRef){
+ const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_();
+ const cfg=owner.cfg,key='confirmed_install_'+cfg.epoch+'_dividend_history_ref';
+ const authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+ const {read}=_ownerControlCandidateVerifier1680_(env);
+ const plan=owner.ownerIo.withVerifiedReadFence(()=>read(planRef,'dividend-target-review'));
+ const snapshot=()=>owner.ownerIo.withVerifiedReadFence(()=>{
+  const c=owner.ownerIo.readOwnerControl();
+  if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)throw Error('OWNER_DIVIDEND_COLLECT_CONTROL');
+  const ref=JSON.parse(env.get(key)||'null'),prior=read(ref,'dividend-history');
+  const bundle=authority.io.lock(()=>authority.io.readCommittedInputs());
+  return {source:_confirmedInputManifest_(bundle,env.hash).source,
+   master:bundle.inputs.referenceData.data.codeRows,historyRef:ref,prior};
+ });
+ const hashBytes=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b)
+  .map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ return _ownerCollectReviewedSeibroBatch734_(plan,snapshot,{
+  now:env.now,sha256Bytes:hashBytes,
+  encodeUtf8:s=>Utilities.newBlob(s).getBytes(),
+  decodeUtf8:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),
+  fetch:request=>{
+   const {url,...options}=request;
+   const r=UrlFetchApp.fetch(url,options);
+   return {status:r.getResponseCode(),bytes:r.getContent()};
+  }
+ });
+}

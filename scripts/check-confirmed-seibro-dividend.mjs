@@ -147,4 +147,40 @@ t('one correction holds the whole batch, even when another target has additions'
  const x=batchRun([inst,inst2],[corrected,candidate2]);
  assert.equal(x.status,'REVIEW_REQUIRED');assert.equal(x.rows,undefined);assert.equal(x.addedCount,0);
 });
+const ownerBatch=ctx._ownerCollectReviewedSeibroBatch734_;
+const registered=[[inst.code,inst.name,'ETF','','KRW','KR'],[inst2.code,inst2.name,'ETF','','KRW','KR'],
+ ['005930','other fixture','주식','','KRW','KR']];
+const reviewedTargets=[inst,inst2].map(i=>({...i,identityEvidenceSha:sha(bytes(i.isin))}));
+const plan={ownerReviewed:true,sourceEvidenceVerified:true,scope:'SEIBRO_REGISTERED_ETF_READ_ONLY',
+ registeredMasterSha:sha(bytes(canonical(registered))),from:args.from,to:args.asOf,expiresAt:at+60000,targets:reviewedTargets};
+const snapshot={source:{manifestSha:sha(bytes('source')),sourceGeneration:5},historyRef:{sha:sha(bytes('history'))},master:registered,
+ prior:{...prior,ownerReviewed:true,sourceEvidenceVerified:true,sourceReceiptSha:sha(bytes('proof'))}};
+function ownerRun(review=plan,initial=snapshot,final=initial,failSecond=false){
+ let requests=0,reads=0;
+ const ports={now:()=>at,decodeUtf8:utf,encodeUtf8:bytes,sha256Bytes:sha,fetch:req=>{
+  requests++;if(failSecond&&requests===2)return {status:503,bytes:bytes('error')};
+  return {status:200,bytes:bytes(req.payload.includes(inst2.isin)?xml2:xml)};
+ }};
+ return {run:()=>ownerBatch(review,()=>++reads===1?initial:final,ports),requests:()=>requests,reads:()=>reads};
+}
+t('owner read-only entry collects each exact registered ETF once, not stocks',()=>{
+ const f=ownerRun(),x=f.run();
+ assert.equal(f.requests(),2);assert.equal(f.reads(),2);assert.equal(x.status,'PREPARED_NOT_STORED');
+ assert.equal(x.addedCount,23);assert.equal(x.storageWritten,false);assert.equal(x.candidates.length,2);
+ assert.equal(x.actualCashAvailable,false);assert.equal(x.ownerReviewed,undefined);
+});
+t('owner entry rejects incomplete/unreviewed or stale master mapping before any provider request',()=>{
+ for(const patch of [{targets:[reviewedTargets[0]]},{ownerReviewed:false},{expiresAt:at},
+  {registeredMasterSha:sha(bytes('wrong'))},{targets:[{...reviewedTargets[0],name:'wrong'},reviewedTargets[1]]}]){
+  const f=ownerRun({...plan,...patch});assert.throws(f.run,/OWNER_DIVIDEND_COLLECT_/);assert.equal(f.requests(),0);
+ }
+});
+t('owner entry does not return candidates on source/history drift or partial provider failure',()=>{
+ for(const final of [{...snapshot,source:{...snapshot.source,sourceGeneration:6}},
+  {...snapshot,historyRef:{sha:sha(bytes('changed'))}}]){
+  const f=ownerRun(plan,snapshot,final);assert.throws(f.run,/OWNER_DIVIDEND_COLLECT_DRIFT/);assert.equal(f.requests(),2);
+ }
+ const bad=ownerRun(plan,snapshot,snapshot,true);
+ assert.throws(bad.run,/CONFIRMED_DIVIDEND_HTTP/);assert.equal(bad.requests(),2);
+});
 console.log(passed+' isolated read-only SEIBro dividend checks passed');
