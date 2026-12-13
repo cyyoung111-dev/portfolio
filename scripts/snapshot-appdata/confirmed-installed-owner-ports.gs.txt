@@ -186,7 +186,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   if(dates.some(d=>targets.filter(t=>t.date===d).length!==1))return null;
   // Audit of already committed journal receipts does not grant write rights.
   if(!auditOnly)for(const d of dates)resolveTarget('DEVICE',d,source);
-  return {source,dates:dates.slice().sort(),publicationSha:c.publicationRef.sha};
+  return {source,dates:dates.slice().sort(),publicationSha:c.publicationRef.sha,sourceReviewSha:pub.sourceReviewRef.sha};
  }
  function verifyNavMutation(request){
   const c=control();

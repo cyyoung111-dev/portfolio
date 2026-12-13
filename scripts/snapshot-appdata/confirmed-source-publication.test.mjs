@@ -818,3 +818,16 @@ test('distinct pilot authority is never an individual owner review and pins exac
  assert.equal(ctx._verifyDec18PolicyRecord734_(expired,cfg,review,false),true);
  assert.throws(()=>ctx._verifyDec18PolicyRecord734_(expired,cfg,review,true),/WINDOW|PROVENANCE/);
 });
+
+test('pilot batch impact identity survives fence renewal without accepting a different source review or date',()=>{
+ const source={sourceGeneration:6,manifestSha:hash('manifest'),ledgerSha:hash('ledger'),navSha:hash('nav')};
+ const batch={state:'PERSISTED',source,publicationSha:hash('before fence refresh'),
+  sourceReviewSha:hash('immutable review'),impactDates:['2026-12-11','2026-12-14']};
+ const impact={source,publicationSha:hash('after fence refresh'),sourceReviewSha:batch.sourceReviewSha,dates:batch.impactDates};
+ assert.equal(ctx._dec18BatchImpactMatches734_(batch,impact),true);
+ assert.equal(ctx._dec18BatchImpactMatches734_(batch,{...impact,sourceReviewSha:hash('different review')}),false);
+ assert.equal(ctx._dec18BatchImpactMatches734_(batch,{...impact,source:{...source,sourceGeneration:7}}),false);
+ assert.equal(ctx._dec18BatchImpactMatches734_(batch,{...impact,dates:['2026-12-14']}),false);
+ assert.equal(ctx._dec18BatchImpactMatches734_({...batch,sourceReviewSha:undefined},impact),false);
+ assert.equal(ctx._dec18BatchImpactMatches734_(batch,{...impact,dates:[]}),false);
+});

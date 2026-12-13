@@ -335,6 +335,7 @@ test('published impact exposes only exact reviewed current generation DEVICE dat
  assert.equal(io.withExecutionLease(()=>io.readPublishedImpact(f.prior.source)),null);
  const p=io.withExecutionLease(()=>io.readPublishedImpact(f.next.source));
  assert.equal(p.publicationSha,result.publicationRef.sha);
+ assert.equal(p.sourceReviewSha,ref.sha);
  assert.deepEqual(Array.from(p.dates),['2026-12-11']);
  assert.equal(io.withExecutionLease(()=>io.readPublishedImpact({...f.next.source,manifestSha:hash('wrong')})),null);
  f.expire();assert.throws(()=>io.withExecutionLease(()=>io.readPublishedImpact(f.next.source)),/CONTROL/);
