@@ -184,7 +184,7 @@ function _planKmbMarCatchup734_(target,existing,sourceRows,first,closed,today){
  return result('APPEND_BATCH_CANDIDATE_ONLY',{candidates,firstDate:candidates[0][0],lastDate:target});
 }
 
-function _ownerCollectKmbMar734_(target,existing,closed){
+function _ownerCollectKmbMar734_(target,existing,closed,retainRaw){
  const today=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd');
  const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
  if(!day(target)||target>today||target<'2026-01-01'||target>'2026-12-31'||!Array.isArray(existing)||!Array.isArray(closed)||closed.some(d=>!day(d)))throw Error('KMB_MAR_DATE_OR_INPUT');
@@ -200,5 +200,7 @@ function _ownerCollectKmbMar734_(target,existing,closed){
  const rawSha=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,raw).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
  const plan=_planKmbMar734_(target,existing,rows,first,closed,today);
  const catchup=plan.status==='REVIEW_PREVIOUS_GAP'?_planKmbMarCatchup734_(target,existing,rows,first,closed,today):null;
- return {...plan,...(catchup?{catchup}:{}),rawSha,responseBytes:raw.length,first,rows,observedAt:new Date().toISOString()};
+ const observedAt=new Date().toISOString();
+ if(typeof retainRaw==='function')retainRaw(raw,{target,first,rawSha,responseBytes:raw.length,observedAt});
+ return {...plan,...(catchup?{catchup}:{}),rawSha,responseBytes:raw.length,first,rows,observedAt};
 }

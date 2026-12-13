@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 const ctx=vm.createContext({});
 vm.runInContext(readFileSync(new URL('./confirmed-owner-kmb-collector.gs.txt',import.meta.url),'utf8'),ctx);
 const decode=ctx._decodeKmbXls734_,plan=ctx._planKmbMar734_;
@@ -66,4 +67,30 @@ test('multi-day KMB catch-up returns only contiguous reviewed business dates wit
  const exact=p(rows,a.candidates.concat(existing));assert.equal(exact.status,'UNCHANGED_EXACT_MATCH');
  assert.equal(ctx._planKmbMarCatchup734_('2026-12-15',[['2026-10-01','USD',1400,'KMB','MAR_2026']],
   [['일자','매매기준율'],['2026/10/01',1400],['2026/12/15',1403]],'2026-10-01',[],today).status,'FX_CATCHUP_RANGE_REVIEW_REQUIRED');
+});
+
+
+test('general KMB preparation replays exact XLS bytes for gen4, changes only FX, and refuses unverifiable impacts',()=>{
+ const names=['confirmed-input-manifest','confirmed-source-publication','confirmed-owner-fx-publication734'];
+ for(const n of names)vm.runInContext(readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8'),ctx);
+ const hash=s=>createHash('sha256').update(s).digest('hex'),canonical=ctx._confirmedInputCanonical_;
+ const layouts=vm.runInContext('CONFIRMED_SOURCE_LAYOUT_',ctx),target='2026-12-11',prev='2026-12-10';
+ const data={ledger:[],nav:[],fundUnits:[],closingPrices:[],fx:existing,referenceData:{codeRows:[],settings:{}}};
+ const evidence=Object.fromEntries(Object.entries(data).map(([n,v])=>[n,{schema:layouts[n].schema,revision:'test',origin:'test',asOf:target,confirmed:true,marketDates:{KRX:n==='closingPrices'?target:null,US:n==='closingPrices'?target:null,FX:n==='fx'?prev:null},contentSha:hash(canonical(v))}]));
+ const bundle=plain(ctx._prepareConfirmedSourcePublication_(data,evidence,null,hash).bundle);bundle.generation=4;
+ const expectedSource=ctx._confirmedInputManifest_(bundle,hash).source,raw=fixture(),before=canonical(bundle);
+ const req={expectedSource,rawSha:hash(raw),calendarEvidenceSha:hash('calendar'),target,first:'2026-12-04',closed:[],today:'2026-12-14'};
+ let calls=0;const io={hash,hashBytes:hash,calculate(a){calls++;return {confirmed:true,rows:[[a.date,'NVDA']]};}};
+ const run=(r=req,dates=[prev,target],bytes=raw)=>plain(ctx._prepareConfirmedKmbFxDelta734_(bundle,dates,r,bytes,io));
+ const p=run();assert.equal(p.outcome,'PREPARED_NOT_LINKED');assert.equal(p.nextSource.sourceGeneration,5);assert.equal(p.linked,false);
+ assert.deepEqual(p.impactDates,[target]);assert.equal(calls,1);assert.equal(p.data.fx.length,2);assert.equal(p.evidence.fx.marketDates.FX,target);
+ for(const n of Object.keys(data).filter(n=>n!=='fx')){assert.equal(canonical(p.data[n]),canonical(data[n]));assert.equal(canonical(p.evidence[n]),canonical(evidence[n]));}
+ assert.equal(canonical(bundle),before);
+ assert.throws(()=>run({...req,rawSha:hash('wrong')}),/RAW_EVIDENCE/);
+ assert.throws(()=>run({...req,expectedSource:{...expectedSource,sourceGeneration:3}}),/STALE_SOURCE/);
+ assert.equal(run(req,[prev]).outcome,'FX_IMPACT_REVIEW_REQUIRED');assert.equal(calls,1);
+ const next=ctx._prepareConfirmedSourcePublication_(p.data,p.evidence,bundle,hash).bundle;
+ const noChange=ctx._prepareConfirmedKmbFxDelta734_(next,[target],{...req,expectedSource:ctx._confirmedInputManifest_(next,hash).source},raw,io);
+ assert.equal(noChange.outcome,'UNCHANGED');assert.equal(calls,1);
+ assert.throws(()=>ctx._prepareConfirmedKmbFxDelta734_(bundle,[target],req,raw,{...io,calculate:()=>({confirmed:false,rows:[]})}),/CALCULATION/);
 });
