@@ -525,3 +525,27 @@ test('verified committed mutation resolves exact impact date without reusing old
  assert.equal(f.runtime.readMutationImpact(f.auth).pendingCount,0);
  assert.throws(()=>f.trigger('runDailyPortfolioClose1900'),/OLD_SOURCE_READINESS/);
 });
+
+test('historical FX attribution preserves single-date outcomes and same-day order for nonchronological requests',()=>{
+ const f=fixture();f.date=later;f.includeAttribution=true;
+ f.inputs.ledger[2][11]=5;f.inputs.ledger[2][12]=1400;
+ f.inputs.ledger.push([date,'sell','','US stock','NVDA',1,9000,'주식','',0,'','','','fixture-batch-sell']);
+ f.inputs.ledger.push([date,'split','','US stock','NVDA','','','주식','',2,'','','','fixture-batch-split']);
+ f.inputs.closingPrices.push([prev,'005930','Domestic',110,'','KRX'],[date,'NVDA','US stock',3,'','NH_CLOSE']);
+ f.inputs.fx.push([date,'USD',1500,'synthetic-official-fx','MAR']);
+ // Real source order can contain earlier dates after newer dates, but
+ // same-day trade order must not be changed.
+ f.inputs.ledger=[...f.inputs.ledger.slice(4),...f.inputs.ledger.slice(0,4)];
+ const original=clone(f);
+ const singles=new Map([prev,date,later].map(d=>[d,clone(calculate({...f,date:d}))]));
+ for(const dates of [[later,prev,date],[prev,date,later],[date,later,prev]]){
+  const actual=clone(calculate({...f,attributionDates:dates})).history;
+  assert.deepEqual(actual,dates.map(d=>({date:d,result:singles.get(d)})));
+  assert.deepEqual(f,original);
+ }
+ assert.equal(singles.get(date).attribution.positions.find(p=>p.code==='NVDA').fxPnl,500);
+ // Unknown acquisition metadata still propagates until the reducer resets it.
+ f.inputs.ledger.find(r=>r[13]==='fixture-trade-3')[12]='';
+ const unknown=clone(calculate({...f,attributionDates:[later,prev,date]})).history;
+ assert.ok(unknown.every(x=>x.result.attribution.complete===false));
+});

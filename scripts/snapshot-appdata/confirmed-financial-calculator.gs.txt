@@ -599,6 +599,13 @@ function _historySourceRows(index, date) {
      Array.from({length:w},(_,j)=>v[row-1+i]?.[col-1+j]??''))};}};
   }};
   const index=_buildSnapshotRangeIndexes({ss,valuesByName:values,metrics:{}},requestedDates,{historyOnly:true});
+  // Attribution is read-only. Sort the validated foreign acquisition ledger
+  // once per requested page, preserving original order within each day.
+  // Each date still runs its own exact reducer; no state survives a call.
+  const attributionLedger=args.includeAttribution===true?ledger.map((r,i)=>({r,i}))
+   .filter(({r})=>{const currency=index.historyCurrencyByCode[r[4]];
+    return r[0]<=date&&!_isFundCode(r[4])&&currency&&currency!=='KRW';})
+   .sort((a,b)=>a.r[0].localeCompare(b.r[0])||a.i-b.i).map(({r})=>r):[];
   function calculateIndexedDate(date){
   const result=_historySourceRows(index,date);
   // Never infer a confirmed-empty deletion from an empty result; separate
@@ -611,10 +618,9 @@ function _historySourceRows(index, date) {
    // Moving-average foreign acquisition basis follows the same stable
    // date/order, sell and split reducer as the KRW holding cost.
    const state=new Map();
-   ledger.map((r,i)=>({r,i})).filter(x=>x.r[0]<=date)
-    .sort((a,b)=>a.r[0].localeCompare(b.r[0])||a.i-b.i).forEach(({r})=>{
-     const code=r[4],currency=index.historyCurrencyByCode[code];
-     if(_isFundCode(code)||!currency||currency==='KRW')return;
+   for(const r of attributionLedger){
+     if(r[0]>date)break;
+     const code=r[4];
      const h=state.get(code)||{qty:0,foreignCost:0,krwCost:0,known:true};
      if(r[1]==='buy'){
       // Never infer missing actual execution FX or price from daily MAR.
@@ -631,7 +637,7 @@ function _historySourceRows(index, date) {
       h.qty=r[1]==='split'?h.qty*r[9]:h.qty/r[9];
      }
      state.set(code,h);
-    });
+    }
    const positions=result.map(r=>{
     const code=r[1],currency=_isFundCode(code)?'KRW':index.historyCurrencyByCode[code];
     const base={code,currency,totalPnl:r[8]};
