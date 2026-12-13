@@ -30,15 +30,24 @@ function _makeConfirmedInputAuthority_(port,cfg){
   if(!h||h.epoch!==cfg.epoch||!Number.isSafeInteger(h.revision)||h.revision<1)fail('HEAD');
   ref(h.input,'input');ref(h.snapshot,'snapshot');return h;
  }
- function read(v,kind){
-  const r=ref(v,kind),f=port.readObject(r);
+ function read(v,kind,captured){
+  const r=ref(v,kind);
+  // Only a single read-only backup export may provide this local map.
+  // Never reuse provider bytes between transactions or in a write path.
+  if(captured?.has(r.id)){
+   const item=captured.get(r.id);
+   if(!same(item.ref,r)||item.kind!==kind)fail('BACKUP_REFERENCE_COLLISION');
+   return item.value;
+  }
+  const f=port.readObject(r);
   if(!f||f.name!==r.name||typeof f.text!=='string'||port.hash(f.text)!==r.sha)fail('OBJECT_READBACK');
   const o=JSON.parse(f.text);
   if(!o||o.epoch!==cfg.epoch||o.kind!==kind||o.seq!==r.seq)fail('OBJECT_IDENTITY');
+  if(captured)captured.set(r.id,{ref:clone(r),kind,text:f.text,value:o.value});
   return o.value;
  }
- function verifyInput(h){
-  const bundle=read(h.input,'input'),m=_confirmedInputManifest_(bundle,port.hash);
+ function verifyInput(h,captured){
+  const bundle=read(h.input,'input',captured),m=_confirmedInputManifest_(bundle,port.hash);
   if(bundle.generation!==h.input.seq)fail('INPUT_GENERATION');
   return {bundle,source:m.source};
  }
@@ -51,7 +60,7 @@ function _makeConfirmedInputAuthority_(port,cfg){
     fail('SNAPSHOT_UNVERIFIED');
   return s;
  }
- function verifySnapshot(h){return verifySnapshotValue(read(h.snapshot,'snapshot'),h.snapshot.seq);}
+ function verifySnapshot(h,captured){return verifySnapshotValue(read(h.snapshot,'snapshot',captured),h.snapshot.seq);}
  function current(){const h=head();if(!h)fail('UNINITIALIZED');return h;}
  function planned(kind,seq,value){
   const text=JSON.stringify({epoch:cfg.epoch,kind,seq,value}),sha=port.hash(text);
@@ -211,29 +220,32 @@ function _makeConfirmedInputAuthority_(port,cfg){
   inspectRollback(seed,expectedCurrent){return lock(()=>inspectRollbackLocked(seed,expectedCurrent));},
   // Read-only, byte-exact portable archive under the same authority lock.
   exportBackup(seed,expectedCurrent){return lock(()=>{
-   const evidence=inspectRollbackLocked(seed,expectedCurrent),h=current(),objects=[];
+   const captured=new Map();
+   const evidence=inspectRollbackLocked(seed,expectedCurrent,captured),h=current(),objects=[];
+   // The very bytes whose digests and lineage were checked are archived.
+   // Preserve schema 1 and original seed/current object ordering.
    const seen=new Set();
    for(const pointer of [seed,h])for(const kind of ['input','snapshot']){
     const r=pointer[kind];if(seen.has(r.id))continue;seen.add(r.id);
-    const f=port.readObject(r);
-    if(!f||f.name!==r.name||typeof f.text!=='string'||port.hash(f.text)!==r.sha)fail('BACKUP_READBACK');
-    objects.push({ref:clone(r),text:f.text});
+    const item=captured.get(r.id);
+    if(!item||!same(item.ref,r)||item.kind!==kind)fail('BACKUP_READBACK');
+    objects.push({ref:clone(r),text:item.text});
    }
-   if(!same(head(),h)||port.getPending()!==null)fail('BACKUP_DRIFT');
+   if(!same(h,expectedCurrent)||!same(head(),h)||port.getPending()!==null)fail('BACKUP_DRIFT');
    const payload={schema:1,epoch:cfg.epoch,seed:clone(seed),current:clone(h),objects,evidence};
    return {payload,archiveSha:port.hash(_confirmedInputCanonical_(payload))};
   });},
   inspect(){return lock(()=>{const h=current();return {head:clone(h),source:verifyInput(h).source,
     snapshotGeneration:verifySnapshot(h).generation,pending:port.getPending()!==null};});}
  });
- function inspectRollbackLocked(seed,expectedCurrent){
+ function inspectRollbackLocked(seed,expectedCurrent,captured){
    const h=current();
    if(port.getPending()!==null)fail('ROLLBACK_PENDING');
    if(!seed||seed.epoch!==cfg.epoch||seed.revision!==1||
       !seed.input||seed.input.seq!==1||!seed.snapshot||seed.snapshot.seq!==1||
       !expectedCurrent||!same(h,expectedCurrent))fail('ROLLBACK_HEAD_MISMATCH');
-   const initialInput=verifyInput(seed),initialSnapshot=verifySnapshot(seed);
-   const finalInput=verifyInput(h),finalSnapshot=verifySnapshot(h);
+   const initialInput=verifyInput(seed,captured),initialSnapshot=verifySnapshot(seed,captured);
+   const finalInput=verifyInput(h,captured),finalSnapshot=verifySnapshot(h,captured);
    if(!same(initialSnapshot.source,initialInput.source)||initialSnapshot.journal.length!==0||
       h.revision!==h.input.seq+h.snapshot.seq-1||
       (h.input.seq===1&&!same(h.input,seed.input))||

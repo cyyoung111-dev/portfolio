@@ -10,7 +10,7 @@ const credential='synthetic-authority-new-credential-'.repeat(2);
 const cfg={epoch,projectId:project,maxObjectBytes:100000,credentialSha:sha(credential),legacyCredentialSha:sha('synthetic-old-credential-'.repeat(2))};
 const row=n=>[date,'SYNTHETIC','TRIAL',1,10,10,n,n,n-10,0,'TEST',''];
 function fixture(){
- const props=new Map([['unrelated','keep']]),files=new Map();let locked=false,creates=0,loseCreate=false,loseHead=false,loseAt=0;
+ const props=new Map([['unrelated','keep']]),files=new Map();let locked=false,creates=0,loseCreate=false,loseHead=false,loseAt=0,mediaReads=0;
  const headKey='confirmed_input_v1_'+epoch+'_head',pendingKey='confirmed_input_v1_'+epoch+'_pending';
  const ctx=vm.createContext({
   ScriptApp:{getScriptId:()=>project,getOAuthToken:()=> 'mock-token'},
@@ -38,6 +38,7 @@ function fixture(){
     data=JSON.stringify({files:[...files.values()].filter(f=>f.name===name).map(meta),incompleteSearch:false});
    }else{
     assert.equal(opt.method,'get');const f=files.get(u.pathname.split('/').at(-1));assert.ok(f);
+    if(u.searchParams.get('alt')==='media')mediaReads++;
     data=u.searchParams.get('alt')==='media'?f.text:JSON.stringify(meta(f));
    }
    return {getResponseCode:()=>200,getContentText:()=>data};
@@ -64,7 +65,7 @@ function fixture(){
  const save=(head,eventId,n)=>({action:'save',credential,epoch,eventId,expectedGeneration:head.generation,
   expectedDigest:head.digest,source:head.source,batch:[{date,confirmed:true,rows:[row(n)]}]});
  return {authority,writer,initialize,bundle,snapshot,manifest,revise,capture,save,props,files,ctx,
-  head:()=>JSON.parse(props.get(headKey)||'null'),count:()=>creates,
+  head:()=>JSON.parse(props.get(headKey)||'null'),count:()=>creates,mediaReads:()=>mediaReads,
   loseCreate:()=>{loseCreate=true;},loseCreateAt:n=>{loseAt=n;},loseHead:()=>{loseHead=true;}};
 }
 test('one master pointer binds actual AppData input and snapshot objects; source change invalidates stale calculation',()=>{
@@ -273,4 +274,34 @@ test('authority persists one domestic reference append and rejects scope changes
  stale.inputs.referenceData.contentSha=sha(canonical(stale.inputs.referenceData.data));
  assert.throws(()=>f.authority.publishInputs(stale,saved.source),/REGISTRATION_JOURNAL_DRIFT/);
  assert.equal(f.capture().bundle.inputs.referenceData.data.registrationJournal734.length,1);
+});
+
+test('portable export reads each immutable object once, preserves exact schema and restores read-only',()=>{
+ const f=fixture();f.initialize();const seed=f.head();
+ vm.runInContext(load('confirmed-portable-backup'),f.ctx);
+ function check(expected,distinct){
+  const before=f.mediaReads(),writes=f.count(),props=JSON.stringify([...f.props]);
+  const archive=clone(f.authority.exportBackup(seed,expected));
+  assert.equal(f.mediaReads()-before,distinct);
+  assert.equal(f.count(),writes);assert.equal(JSON.stringify([...f.props]),props);
+  assert.equal(archive.payload.schema,1);assert.equal(archive.payload.objects.length,distinct);
+  assert.deepEqual(archive.payload.evidence,clone(f.authority.inspectRollback(seed,expected)));
+  for(const item of archive.payload.objects){
+   assert.equal(item.text,f.files.get(item.ref.id).text);assert.equal(sha(item.text),item.ref.sha);
+  }
+  const restored=clone(f.ctx._openConfirmedPortableBackup_(archive,sha));
+  assert.deepEqual(restored.head,expected);assert.equal(restored.readOnly,true);
+  assert.equal(restored.archiveSha,archive.archiveSha);
+  return archive;
+ }
+ check(seed,2);
+ f.authority.publishInputs(f.revise(f.bundle,'fx'),f.manifest(f.bundle));
+ check(f.head(),3);
+ const cap=f.capture();f.writer.dispatch(f.save(cap.head,'backup-after-publication',12));
+ const current=f.head(),archive=check(current,4);
+ // Repeated exports are deterministic, not a persistent stale cache.
+ assert.deepEqual(check(current,4),archive);
+ f.files.get(current.input.id).text+=' ';
+ assert.throws(()=>f.authority.exportBackup(seed,current),/OBJECT_READBACK/);
+ assert.deepEqual(f.head(),current);
 });
