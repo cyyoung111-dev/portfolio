@@ -288,3 +288,27 @@ test('mobile stored evaluation labels distinguish connection, loading and valuat
  assert.match(client,/const attribution=dashboardAttributionForDate\(d,n.date\)/);
  assert.match(client,/if\(!byCode.has\(p.code\)\)byCode.set\(p.code,p\)/);
 });
+
+test('dashboard failure diagnostics are fixed-stage, preserve response and never expose raw errors',()=>{
+ const logs=[],secret='synthetic-secret-not-for-logs';
+ const ctx=vm.createContext({console:{warn:s=>logs.push(s)},_confirmedInputCanonical_:JSON.stringify});
+ vm.runInContext(readFileSync(new URL('./confirmed-operating-entry.gs.txt',import.meta.url),'utf8'),ctx);
+ const cfg={epoch:'e',release:'a'.repeat(64),identity:'owner',triggers:{}};
+ let fail='LEASE';
+ const runtime={readForDevice(){throw Error(secret);},runForDevice(){},runForHandler(){},
+  readDashboardForDevice(){if(fail==='CAPTURE')throw Error(secret);return {view:{rows:null},attribution:null};}};
+ const entry=ctx._makeConfirmedOperatingEntry_(runtime,cfg,{
+  withExecutionLease(fn){if(fail==='LEASE')throw Error(secret);return fn();},
+  readControl(){if(fail==='CONTROL')throw Error(secret);return {mode:'CONFIRMED',epoch:'e',release:cfg.release};},
+  readOwnerCredential(){return 'key';},resolveTarget(){},listOwnerTriggers(){},now(){},hash(){},runNonce(){},handleObservation(){}
+ });
+ const run=action=>entry.handleHttp({postData:{type:'application/json',contents:JSON.stringify({action,epoch:'e',credential:'key'})}});
+ for(const phase of ['LEASE','CONTROL','CAPTURE']){
+  fail=phase;assert.equal(run('readDashboard').error,'CONFIRMED_ENTRY_UNVERIFIED');
+ }
+ assert.deepEqual(logs,['CONFIRMED_DASHBOARD_UNVERIFIED:LEASE','CONFIRMED_DASHBOARD_UNVERIFIED:CONTROL','CONFIRMED_DASHBOARD_UNVERIFIED:CAPTURE']);
+ fail='LEASE';assert.equal(run('read').error,'CONFIRMED_ENTRY_UNVERIFIED');assert.equal(logs.length,3);
+ assert.ok(logs.every(s=>!s.includes(secret)));
+ ctx.console.warn=()=>{throw Error('logging failed')};
+ assert.equal(run('readDashboard').error,'CONFIRMED_ENTRY_UNVERIFIED');
+});

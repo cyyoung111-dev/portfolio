@@ -2,6 +2,12 @@
 // The owner-side control port must actually fence both old and new execution
 // lanes; a process-local lock or client-provided assertion is not sufficient.
 // All methods are internal; only handleHttp's sanitized result may be served.
+// Fixed-stage diagnostics only: never emit requests, credentials, rows,
+// raw exceptions, property values or financial amounts.
+function _confirmedDashboardDiagnostic734_(stage){
+ if(!['LEASE','CONTROL','CAPTURE','READ_VIEW','RESULT'].includes(stage))return;
+ try{console.warn('CONFIRMED_DASHBOARD_UNVERIFIED:'+stage);}catch(_){}
+}
 function _makeConfirmedOperatingEntry_(runtime,cfg,io){
  const fail=c=>{throw Error('CONFIRMED_ENTRY_'+c);};
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
@@ -59,10 +65,17 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
  // and explicit owner binding on every call. The normal HTTP entry never
  // selects this path from request fields, URL parameters or a client flag.
  function handleHttp(e,ownerSessionCheck){
+  let dashboard=false,phase='LEASE';
   try{
    const session=typeof ownerSessionCheck==='function';
    const direct=session?null:parse(e);
+   // Only recognize the exact read-only owner shape before lease acquisition.
+   // No authorization or dispatch decision is based on this diagnostic flag.
+   if(session&&typeof e?.postData?.contents==='string'&&e.postData.contents.length<=3800){
+    try{const d=JSON.parse(e.postData.contents);dashboard=keys(d,'action')&&d.action==='readDashboard';}catch(_){}
+   }else if(!session)dashboard=direct.action==='readDashboard';
    return io.withExecutionLease(()=>{
+    phase='CONTROL';
     let req=direct;
     if(session){
      if(ownerSessionCheck()!==true)fail('OWNER_SESSION_DENIED');
@@ -101,9 +114,12 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      return {ok:true,result:runtime.readAttributionHistory(req)};
     }
     if(req.action==='readDashboard'&&typeof runtime.readDashboardForDevice==='function'){
+     phase='CAPTURE';
      const {view,attribution}=runtime.readDashboardForDevice(auth);
+     phase='RESULT';
      return {ok:true,result:dashboardResult(view,attribution)};
     }
+    phase='READ_VIEW';
     const view=runtime.readForDevice(auth);
     if(req.action==='readDividendHistory'){
      if(!session)fail('OWNER_SESSION_DENIED');
@@ -116,6 +132,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      if(typeof runtime.readDashboardAttribution==='function'){
       try{a=runtime.readDashboardAttribution(auth,view);}catch(_){}
      }
+     phase='RESULT';
      return {ok:true,result:dashboardResult(view,a)};
     }
     if(!write)return {ok:true,result:view};
@@ -160,8 +177,10 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     'CONFIRMED_MUTATION_REQUEST','CONFIRMED_MUTATION_INSTRUMENT_REQUEST','CONFIRMED_MUTATION_INSTRUMENT_EXISTS','CONFIRMED_MUTATION_INSTRUMENT_LEGACY_HISTORY','CONFIRMED_MUTATION_LEDGER_INVALID','CONFIRMED_MUTATION_NAV_EVIDENCE','CONFIRMED_MUTATION_REFERENCE',
     'CONFIRMED_RUNTIME_SOURCE_PAGE_REQUEST','CONFIRMED_RUNTIME_SOURCE_PAGE_STALE',
     'CONFIRMED_RUNTIME_ATTRIBUTION_REQUEST','CONFIRMED_RUNTIME_ATTRIBUTION_STALE'];
-   return {ok:false,error:e instanceof SyntaxError?'CONFIRMED_ENTRY_BAD_REQUEST':
-    codes.includes(e?.message)?e.message:'CONFIRMED_ENTRY_UNVERIFIED'};
+   const error=e instanceof SyntaxError?'CONFIRMED_ENTRY_BAD_REQUEST':
+    codes.includes(e?.message)?e.message:'CONFIRMED_ENTRY_UNVERIFIED';
+   if(dashboard&&error==='CONFIRMED_ENTRY_UNVERIFIED')_confirmedDashboardDiagnostic734_(phase);
+   return {ok:false,error};
   }
  }
  function handleTrigger(handler,event){

@@ -69,7 +69,14 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
  function readDashboardForDevice(req){
   // Stored rows and optional attribution use one authenticated capture.
   // A reused capture never crosses an invocation or authorizes writes.
-  const cap=writer.capture({action:'read',...auth(req)}),view=readView(cap.head);
+  const cap=writer.capture({action:'read',...auth(req)});
+  let view;
+  try{view=readView(cap.head);}catch(err){
+   // A view failure can be distinguished from a capture failure in the
+   // installed operating entry's fixed-stage diagnostics. Preserve the error.
+   if(typeof _confirmedDashboardDiagnostic734_==='function')_confirmedDashboardDiagnostic734_('READ_VIEW');
+   throw err;
+  }
   let attribution=null;
   try{attribution=dashboardAttribution(cap,view);}catch(_){}
   return {view,attribution};
