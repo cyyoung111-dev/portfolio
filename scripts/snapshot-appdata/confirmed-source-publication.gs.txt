@@ -1969,11 +1969,27 @@ function _ownerStageRollingDomesticPlan734_(env,cfg){
       env.get(activeKey)!==activeRaw||env.get(approvalKey)!==approvalRaw||
       env.get(stageKey)!==previous||env.now()>=a.expiresAt)fail('DRIFT');
   };
-  let ref;
+  let ref,rotate=false;
   if(previous!==null){
    ref=JSON.parse(previous);
-   if(!refOk(ref,'market-source-plan')||ref.sha!==sha)fail('STAGE_OCCUPIED');
-  }else{
+   if(!refOk(ref,'market-source-plan'))fail('STAGE_OCCUPIED');
+   if(ref.sha!==sha){
+    // The staging slot can be reused only after its former candidate was
+    // selected. A different unconsumed candidate is never overwritten.
+    if(!same(ref,active))fail('STAGE_OCCUPIED');
+    const old=env.readAppData(active);
+    if(!old||old.name!==active.name||typeof old.text!=='string'||env.hash(old.text)!==active.sha)fail('ACTIVE_DIGEST');
+    const current=JSON.parse(old.text);
+    if(!current||current.kind!=='market-source-plan'||current.ownerReviewed!==true||
+       current.scope!=='SOURCE_COLLECTION_ONLY'||!current.rollingApproval||
+       ['epoch','projectId','cloudAppId','packageSha'].some(k=>current[k]!==cfg[k])||
+       !Number.isSafeInteger(current.notBefore)||!Number.isSafeInteger(current.expiresAt)||
+       current.notBefore>now||now>=current.expiresAt||
+       plan.notBefore!==current.expiresAt||plan.expiresAt<=plan.notBefore)fail('SUCCESSOR_WINDOW');
+    rotate=true;
+   }
+  }
+  if(previous===null||rotate){
    verifyCurrent();
    let hits=env.find(name);
    if(!Array.isArray(hits)||hits.length>1)fail('LOOKUP');
@@ -1987,9 +2003,10 @@ function _ownerStageRollingDomesticPlan734_(env,cfg){
   const check=env.readAppData(ref);
   if(!check||check.name!==name||check.text!==body||env.hash(check.text)!==sha)fail('READBACK');
   verifyCurrent();
-  if(previous===null)env.set(stageKey,JSON.stringify(ref));
+  if(previous===null||rotate)env.set(stageKey,JSON.stringify(ref));
   if(env.get(stageKey)!==JSON.stringify(ref)||env.get(activeKey)!==activeRaw)fail('PIN_UNCERTAIN');
-  return {outcome:previous===null?'STAGED_NOT_LINKED':'ALREADY_STAGED',linked:false,planRef:ref,readback:true};
+  return {outcome:rotate?'SUCCESSOR_STAGED_NOT_LINKED':previous===null?'STAGED_NOT_LINKED':'ALREADY_STAGED',
+   linked:false,planRef:ref,readback:true};
  });
 }
 

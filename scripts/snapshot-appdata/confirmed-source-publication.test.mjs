@@ -1100,6 +1100,16 @@ function stagedRollingFixture(){
   counts:()=>[creates,writes],reads:()=>reads,active:()=>JSON.parse(env.get(root+'market_source_plan_ref')),original:active,
   staged:()=>env.get(root+'rolling_domestic_staged_plan_ref'),read:r=>JSON.parse(files.get(r.id).text),drift:()=>{drift=true;},
   clock:v=>{now=Date.parse(v);},liveDrift:()=>{liveDrift=true;},
+  prepareSuccessor:(from='2026-12-22',to='2026-12-22')=>{
+   const nextDays=[{...days[2],date:from,calendarEvidenceSha:hash(from),
+    session:{...days[2].session,date:from,evidenceSha:hash('session-'+from)}}];
+   const w={from,to},next=ctx._prepareRollingDomesticPlan734_(cfg,w,nextDays,hash);
+   const nextCalendar=pin('rolling_domestic_calendar_ref',{...cfg,kind:'rolling-domestic-calendar-review-734',
+    ownerReviewed:true,policySha:policyRef.sha,reviewedAt:now,expiresAt:next.plan.expiresAt,window:w,days:nextDays,
+    candidateSha:next.candidateSha,evidenceSha:next.evidenceSha});
+   pin('rolling_domestic_plan_approval_ref',{...approval,calendarRef:nextCalendar,expectedActivePlanRef:JSON.parse(env.get(root+'market_source_plan_ref')),
+    candidateSha:next.candidateSha,approvedAt:now,expiresAt:next.plan.expiresAt});
+  },
   activate:(ready=true)=>clone(ctx._ownerActivateRollingDomesticPlan734_(env,cfg,()=>({...readLive(),publicationReady:ready}))),
   pinActivation:edit=>{const a={...cfg,kind:'rolling-domestic-activation-734',ownerApproved:true,
    scope:'ACTIVATE_DOMESTIC_COLLECTION_AND_PUBLICATION',approvalReceipt:'issue734-comment-789',expectedActivePlanRef:active,
@@ -1140,4 +1150,27 @@ test('rolling activation refuses incorrect approval or changing live source befo
  }
  const x=stagedRollingFixture();x.pin();x.run();x.pinActivation();x.clock('2026-12-19T00:00:00+09:00');x.liveDrift();
  assert.throws(()=>x.activate(),/ROLLING_DOMESTIC_ACTIVATE_DRIFT/);assert.deepEqual(x.active(),x.original);assert.deepEqual(x.counts(),[1,1]);
+});
+
+test('rolling stage rotates only consumed staging slot for contiguous next window, preserving active bytes',()=>{
+ const x=stagedRollingFixture();x.pin();const first=x.run();x.pinActivation();
+ x.clock('2026-12-19T00:00:00+09:00');x.activate();
+ const old=x.read(first.planRef);
+ x.prepareSuccessor();const next=x.run();
+ assert.equal(next.outcome,'SUCCESSOR_STAGED_NOT_LINKED');assert.notEqual(next.planRef.sha,first.planRef.sha);
+ assert.deepEqual(x.active(),first.planRef);assert.deepEqual(x.read(first.planRef),old);
+ assert.equal(x.read(next.planRef).notBefore,old.expiresAt);assert.deepEqual(x.counts(),[2,3]);
+ assert.equal(x.run().outcome,'ALREADY_STAGED');assert.deepEqual(x.counts(),[2,3]);
+});
+test('rolling stage refuses unconsumed slot, overlapping or gapped successor windows',()=>{
+ const a=stagedRollingFixture();a.pin();const first=a.run();a.prepareSuccessor();
+ assert.throws(a.run,/ROLLING_DOMESTIC_STAGE_STAGE_OCCUPIED/);
+ assert.equal(JSON.parse(a.staged()).sha,first.planRef.sha);assert.deepEqual(a.counts(),[1,1]);
+ for(const day of ['2026-12-21','2026-12-23']){
+  const x=stagedRollingFixture();x.pin();const old=x.run();x.pinActivation();
+  x.clock('2026-12-19T00:00:00+09:00');x.activate();x.prepareSuccessor(day,day);
+  assert.throws(x.run,/ROLLING_DOMESTIC_STAGE_SUCCESSOR_WINDOW/);
+  assert.deepEqual(x.active(),old.planRef);assert.equal(JSON.parse(x.staged()).sha,old.planRef.sha);
+  assert.deepEqual(x.counts(),[1,2]);
+ }
 });
