@@ -1335,7 +1335,7 @@ function _dec18UnattendedAdmission734_(policy, run, proof, inspect, now) {
  if(run.runDate!==today)return hold('RUN_DATE');
  const d13=today.slice(0,8)==='2026-12-'?Number(today.slice(8)):NaN;
  if(d13<14||d13>18||!Number.isInteger(d13))return hold('RUN_DATE');
- if(d13===14 ? run.planSha!==oldPlan :
+ if(d13===14&&run.kind!=='FX' ? run.planSha!==oldPlan :
     (!hex(policy.followupPlanSha)||policy.followupPlanSha===oldPlan||run.planSha!==policy.followupPlanSha||
      inspect.previousBatchReadback!==true))return hold('PLAN_TRANSITION');
  if(!proof||!source(proof.source)||!hex(proof.rawSha)||!hex(proof.resultSha)||!hex(proof.calendarSha)||
@@ -1582,7 +1582,8 @@ function _verifyDec18PolicyRecord734_(env,cfg,v,active=false){
  if(!policy||policy.policySha!==a.policyRef.sha||a.acceptedAt>env.now())fail();
  const day=new Date(a.acceptedAt+9*3600000).toISOString().slice(0,10);
  const old='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655';
- if(day==='2026-12-14'?a.planSha!==old:a.planSha!==policy.followupPlanSha)fail();
+ if(day==='2026-12-14'&&a.sourceKind!=='FX'?a.planSha!==old:a.planSha!==policy.followupPlanSha)fail();
+ if(a.sourceKind==='FX'&&(!a.fxDateProofRef||!hex(a.fxDateProofRef.sha)))fail();
  if(v.kind==='publication'||v.kind==='publication-review'){
   if(!same(v.expectedSource,a.expectedSource)||env.hash(canonical(v.data))!==a.dataSha||
      env.hash(canonical(v.evidence))!==a.evidenceSha||v.expiresAt>policy.expiresAt)fail();
@@ -1594,6 +1595,7 @@ function _verifyDec18PolicyRecord734_(env,cfg,v,active=false){
   const pinned=_readDec18UnattendedPolicy734_(env,cfg);
   const plan=JSON.parse(env.get('confirmed_install_'+cfg.epoch+'_market_source_plan_ref')||'null');
   if(!pinned||pinned.policySha!==a.policyRef.sha||plan?.sha!==a.planSha||env.now()>=policy.expiresAt)fail();
+  if(a.sourceKind==='FX'&&_readDec18KmbDateProof734_(env,cfg,pinned,day)?.ref.sha!==a.fxDateProofRef.sha)fail();
  }
  return true;
 }
@@ -1637,8 +1639,9 @@ function _dec18BatchImpactMatches734_(batch,impact){
 function _ownerPublishDec18MarketGas734_(handler,collected){
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
  const today=new Date(env.now()+9*3600000).toISOString().slice(0,10);
- if(!/^2026-12-1[4-8]$/.test(today)||!['runPortfolioMorningKrxBackfill0845','runDailyPortfolioClose1900'].includes(handler)||
-    collected?.outcome!=='SOURCE_COLLECTION_CHECKED')return {outcome:'PILOT_NOT_APPLICABLE'};
+ const isFx=handler==='runPortfolioCloseBackfill2210'&&collected?.outcome==='KMB_PILOT_SOURCE_CHECKED';
+ if(!/^2026-12-1[4-8]$/.test(today)||(!isFx&&(!['runPortfolioMorningKrxBackfill0845','runDailyPortfolioClose1900'].includes(handler)||
+    collected?.outcome!=='SOURCE_COLLECTION_CHECKED')))return {outcome:'PILOT_NOT_APPLICABLE'};
  const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
  return env.withUserLock(()=>{
   const locked={...env,withUserLock:fn=>fn()},ports=_makeConfirmedInstalledOwnerPorts_(locked);
@@ -1667,25 +1670,25 @@ function _ownerPublishDec18MarketGas734_(handler,collected){
     env.set(morningKey,verified);if(env.get(morningKey)!==verified)throw Error('DEC18_MORNING_READBACK_UNCERTAIN');
    }
   }
-  const priorBatchReadback=today==='2026-12-14'||(()=>{
+  const priorBatchReadback=(today==='2026-12-14'&&!isFx)||(()=>{
    const marker=JSON.parse(env.get(prefix+'pilot734_plan_transition')||'null');
    return marker?.state==='VERIFIED'&&marker.policySha===policy.policySha&&marker.planSha===policy.followupPlanSha;
   })();
   if(!priorBatchReadback)return {outcome:'PILOT_PRIOR_BATCH_UNVERIFIED'};
   const replays=Array.isArray(collected.replays)?collected.replays:[];
   const successful=replays.filter(r=>r.outcome==='VERIFIED_RAW_REPLAY_ONLY');
-  const complete=Array.isArray(collected.jobs)&&collected.jobs.length>0&&
+  const complete=isFx?!!collected.rawRef:Array.isArray(collected.jobs)&&collected.jobs.length>0&&
    collected.jobs.every(j=>['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(j.outcome)&&successful.filter(r=>r.jobSha===j.jobSha).length===1);
-  const refs=successful.flatMap(r=>(r.dateExtracts||[]).map(d=>d.ref));
+  const refs=isFx?(collected.rawRef?[collected.rawRef]:[]):successful.flatMap(r=>(r.dateExtracts||[]).map(d=>d.ref));
   const mark=v=>{const raw=JSON.stringify(v);env.set(key,raw);if(env.get(key)!==raw)throw Error('DEC18_BATCH_JOURNAL_UNCERTAIN');};
-  const receipts=successful.map(r=>({jobSha:r.jobSha,replaySha:r.receiptSha}));
+  const receipts=isFx?refs.map(r=>({rawRefSha:r.sha})):successful.map(r=>({jobSha:r.jobSha,replaySha:r.receiptSha}));
   if(!refs.length){
    if(complete)mark({state:'VERIFIED_UNCHANGED',policySha:policy.policySha,source:before.source,
     publicationSha:live.prior.publicationSha,sourceReviewSha:live.prior.sourceReviewSha,impactDates:live.prior.dates,receipts,complete:true});
    return {outcome:complete?'PILOT_VERIFIED_UNCHANGED':'PILOT_NO_VERIFIED_CHANGE'};
   }
   const calculate=_makeConfirmedFinancialCalculator_();
-  const batch=_prepareDec18ScheduledMarketBatch734_(env,cfg,a,expected,refs,calculate);
+  const batch=isFx?_prepareDec18KmbBatch734_(env,cfg,a,expected,refs,calculate):_prepareDec18ScheduledMarketBatch734_(env,cfg,a,expected,refs,calculate);
   if(batch.outcome==='UNCHANGED'){
    if(complete)mark({state:'VERIFIED_UNCHANGED',policySha:policy.policySha,source:before.source,
     publicationSha:live.prior.publicationSha,sourceReviewSha:live.prior.sourceReviewSha,impactDates:live.prior.dates,receipts,complete:true});
@@ -1708,7 +1711,7 @@ function _ownerPublishDec18MarketGas734_(handler,collected){
   const approval={policyRef,acceptedAt,planSha:batch.planSha,controlSha:expected.sha,
    expectedSource:p.expectedSource,nextSource:p.nextSource,dataSha:env.hash(canonical(p.data)),
    evidenceSha:env.hash(canonical(p.evidence)),targetsSha:env.hash(canonical(targets)),
-   proofsSha:env.hash(canonical(batch.proofs)),extractRefs:refs};
+   proofsSha:env.hash(canonical(batch.proofs)),extractRefs:refs,...(isFx?{sourceKind:'FX',fxDateProofRef:batch.fxDateProofRef}:{})};
   const fields={ownerReviewed:false,approvalOrigin:'DEC18_OWNER_POLICY',policyApproval:approval};
   function issue(kind,body){
    const value={...body,...fields,kind,epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha};

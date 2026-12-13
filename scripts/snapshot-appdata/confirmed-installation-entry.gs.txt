@@ -98,11 +98,15 @@ function _confirmedInstalledTrigger_(name,e){
   if(collect&&['CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_PORT_READINESS_NO_TARGET'].includes(err?.message))source();
   throw err;
  }
- const out=collect?{...result,marketSource:source()}:result;
+ let out=collect?{...result,marketSource:source()}:result;
  if(typeof _ownerAdvanceDec18PlanGas734_==='function'&&
     ['runDailyPortfolioClose1900','runPortfolioCloseBackfill2210','runPendingTradeSnapshotRebuild','runPortfolioHistoricalBackfill2240'].includes(name)){
-  try{return {...out,pilotPlanTransition:_ownerAdvanceDec18PlanGas734_()};}
-  catch(err){return {...out,pilotPlanTransition:{outcome:'TRANSITION_HELD',reason:String(err?.message||'UNKNOWN')}};}
+  try{out={...out,pilotPlanTransition:_ownerAdvanceDec18PlanGas734_()};}
+  catch(err){out={...out,pilotPlanTransition:{outcome:'TRANSITION_HELD',reason:String(err?.message||'UNKNOWN')}};}
+ }
+ if(name==='runPortfolioCloseBackfill2210'&&typeof _ownerRunScheduledKmbFxGas734_==='function'){
+  try{return {...out,kmbSource:_ownerRunScheduledKmbFxGas734_(name,e)};}
+  catch(err){return {...out,kmbSource:{outcome:'FX_HELD_OR_UNCERTAIN',reason:String(err?.message||'UNKNOWN')}};}
  }
  return out;
 }

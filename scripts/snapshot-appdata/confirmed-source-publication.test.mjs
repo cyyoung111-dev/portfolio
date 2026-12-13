@@ -687,6 +687,9 @@ test('12/18 pilot admission is scoped, expires and never infers approval from co
  assert.equal(a({},fx,{...f,method:'TWAP'},live,'2026-12-15T22:10:00').reason,'FX_SCOPE');
  assert.equal(a({},fx,{...f,publishedDate:'2026-12-00'},live,'2026-12-15T22:10:00').reason,'FX_SCOPE');
  assert.equal(a({},fx,{...f,effectiveDateProofSha:null},live,'2026-12-15T22:10:00').reason,'FX_SCOPE');
+ const mondayFx={...fx,runDate:'2026-12-14',targetDate:'2026-12-14'},mondayProof={...f,publishedDate:'2026-12-14',effectiveDate:'2026-12-14'};
+ assert.equal(a({},mondayFx,mondayProof,live,'2026-12-14T22:10:00').outcome,'ELIGIBLE_NOT_LINKED');
+ assert.equal(a({},mondayFx,mondayProof,{activePlanSha:next},'2026-12-14T22:10:00').reason,'PLAN_TRANSITION');
 });
 
 test('pilot policy reader binds immutable owner record to actual application, expiry and pointer',()=>{
@@ -830,4 +833,26 @@ test('pilot batch impact identity survives fence renewal without accepting a dif
  assert.equal(ctx._dec18BatchImpactMatches734_(batch,{...impact,dates:['2026-12-14']}),false);
  assert.equal(ctx._dec18BatchImpactMatches734_({...batch,sourceReviewSha:undefined},impact),false);
  assert.equal(ctx._dec18BatchImpactMatches734_(batch,{...impact,dates:[]}),false);
+});
+
+test('KMB clock requires separate reviewed FX date evidence; missing or stale proof does not authorize a rate',()=>{
+ vm.runInContext(readFileSync(new URL('./confirmed-owner-fx-publication734.gs.txt',import.meta.url),'utf8'),ctx);
+ const cfg={epoch:'pilot-fx',projectId:'test-project',cloudAppId:'test-cloud',packageSha:hash('pkg')},today='2026-12-14';
+ const now=Date.parse(today+'T22:10:00+09:00'),policy={policySha:hash('policy'),expiresAt:Date.parse('2026-12-18T23:59:00+09:00')};
+ const original={...cfg,kind:'kmb-fx-date-proof',ownerReviewed:true,sourceEvidenceVerified:true,policySha:policy.policySha,
+  scope:'EXACT_KMB_MAR_EVALUATION_DATE',provider:'KMB_MAR_2026',currency:'USD',method:'MAR',runDate:today,
+  effectiveDate:today,referenceDate:today,publishedDate:today,calendarStatus:'OPEN',closed:[],
+  calendarEvidenceSha:hash('fx calendar'),effectiveDateProofSha:hash('effective proof'),expiresAt:policy.expiresAt};
+ function fixture(patch={}){
+  const body=JSON.stringify({...original,...patch}),sha=hash(body),ref={id:'synthetic_fx_date_proof_123',sha,
+   name:'portfolio-owner-'+cfg.epoch+'-kmb-fx-date-proof-'+sha+'.json'};
+  return {now:()=>now,hash,get:()=>JSON.stringify(ref),readAppData:()=>({name:ref.name,text:body})};
+ }
+ const read=e=>ctx._readDec18KmbDateProof734_(e,cfg,policy,today);
+ assert.equal(read({...fixture(),get:()=>null}),null);
+ assert.equal(read(fixture()).body.effectiveDate,today);
+ for(const patch of [{ownerReviewed:false},{sourceEvidenceVerified:false},{policySha:hash('other')},{effectiveDate:'2026-12-15'},
+  {referenceDate:'2026-12-11'},{publishedDate:'2026-12-15'},{effectiveDateProofSha:null},{method:'TWAP'},
+  {closed:[today]},{expiresAt:now}])assert.throws(()=>read(fixture(patch)),/DEC18_KMB_DATE_PROOF/);
+ assert.equal(read(fixture({calendarStatus:'CLOSED',closed:[today]})).body.calendarStatus,'CLOSED');
 });

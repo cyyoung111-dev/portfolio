@@ -50,7 +50,9 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
    _verifyDec18PolicyRecord734_(env,cfg,review,true);
    const approval=review.policyApproval;
    if(approval.controlSha!==expected.sha)fail('POLICY_CONTROL');
-   const batch=_prepareDec18ScheduledMarketBatch734_(env,cfg,authority,expected,approval.extractRefs,calculate);
+   const batch=approval.sourceKind==='FX'?_prepareDec18KmbBatch734_(env,cfg,authority,expected,approval.extractRefs,calculate):
+    _prepareDec18ScheduledMarketBatch734_(env,cfg,authority,expected,approval.extractRefs,calculate);
+   if(approval.sourceKind==='FX'&&!same(batch.fxDateProofRef,approval.fxDateProofRef))fail('FX_DATE_PROOF');
    if(batch.outcome!=='PREPARED_NOT_LINKED'||!same(batch.prepared.data,review.data)||
       !same(batch.prepared.evidence,review.evidence)||!same(batch.prepared.nextSource,approval.nextSource)||
       env.hash(_confirmedInputCanonical_(batch.proofs))!==approval.proofsSha)fail('POLICY_REPLAY');
