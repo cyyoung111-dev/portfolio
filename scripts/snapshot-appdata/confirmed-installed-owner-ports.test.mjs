@@ -792,7 +792,8 @@ function expiredRecoveryFixture734(changeEntries=()=>{},seedOptions=null){
   evidence:{ledger:{confirmed:true}},expiresAt:1800}:null;
  const oldSeed=seed?f.put('seed',seed):null;
  const old=f.put('control',{mode:'CONFIRMED',routeActive:true,writesOpen:true,expiresAt:1900,
-  fenceRef:oldFence,exclusionRef:f.put('exclusion',{}),publicationRef:f.put('publication',{expiresAt:1800}),
+  fenceRef:oldFence,fenceReceiptSha:seedOptions?.oldFenceReceiptSha??oldFence.sha,
+  exclusionRef:f.put('exclusion',{}),publicationRef:f.put('publication',{expiresAt:1800}),
   ...(oldSeed?{seedRef:oldSeed}:{})});
  const fence=f.put('fence',{ownerReviewed:true,sourceFrozen:true,sourceRestrictionVerified:true,sourceLockEvidenceSha:hash('new-lock'),
   sourceFileIdSha,sourceVersion:version,observedAt:1950,expiresAt:3000});
@@ -904,6 +905,11 @@ test('expired production-shaped seed allows only the fresh fence binding to chan
   assert.throws(()=>a.run(),/SEED_REBIND|DEPENDENCY/);
   assert.ok(a.props.has(a.ak));assert.equal(JSON.parse(a.props.get(a.k)).sha,a.old.sha);
  }
+ const wrongFence=expiredRecoveryFixture734(()=>{},{oldFenceReceiptSha:hash('wrong old control fence')});
+ let observed=0;
+ assert.throws(()=>wrongFence.run(()=>{observed++;return wrongFence.evidence;}),/SEED_REBIND/);
+ assert.equal(observed,0);assert.ok(wrongFence.props.has(wrongFence.ak));
+ assert.equal(JSON.parse(wrongFence.props.get(wrongFence.k)).sha,wrongFence.old.sha);
  const b=expiredRecoveryFixture734(()=>{},{omit:true});
  assert.throws(()=>b.run(),/SEED_REBIND/);
  assert.ok(b.props.has(b.ak));assert.equal(JSON.parse(b.props.get(b.k)).sha,b.old.sha);

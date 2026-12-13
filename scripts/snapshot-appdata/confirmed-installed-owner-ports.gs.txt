@@ -1452,7 +1452,8 @@ function _ownerRecoverExpiredControl734_(env,expected,candidate,observe){
   if(old.seedRef||next.seedRef){
    if(!old.seedRef||!next.seedRef)fail('SEED_REBIND');
    const priorSeed=read(old.seedRef,'seed'),nextSeed=read(next.seedRef,'seed');
-   if(priorSeed.fenceReceiptSha!==old.fenceRef.sha||
+   if(old.fenceReceiptSha!==old.fenceRef.sha||next.fenceReceiptSha!==next.fenceRef.sha||
+      priorSeed.fenceReceiptSha!==old.fenceRef.sha||
       nextSeed.fenceReceiptSha!==next.fenceRef.sha||
       !same({...priorSeed,fenceReceiptSha:next.fenceRef.sha},nextSeed))
     fail('SEED_REBIND');
