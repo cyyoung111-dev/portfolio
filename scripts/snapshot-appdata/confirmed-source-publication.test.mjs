@@ -997,3 +997,34 @@ test('unapproved rolling plan cannot enter existing scheduled source collector',
   {readPlan:()=>r.plan,readPrior:forbidden,hash,now:()=>Date.parse('2026-12-21T19:00:00+09:00'),
    collectClose:forbidden,collectNav:forbidden,readReceipt:forbidden,saveReceipt:forbidden}),/INDEPENDENT_SCHEDULED_SOURCE_PLAN/);
 });
+
+function rollingPolicyFixture(){
+ const {cfg}=rollingDomesticFixture();
+ const key='confirmed_install_'+cfg.epoch+'_rolling_domestic_policy_ref';
+ const body={...cfg,kind:'rolling-domestic-policy-734',scope:'DOMESTIC_NAV_CLOSE_ONLY',
+  ownerApproved:true,approvalReceipt:'issue734-comment-123',state:'ACTIVE',maxPlanDays:31,
+  notBefore:Date.parse('2026-12-19T00:00:00+09:00'),expiresAt:Date.parse('2027-12-19T00:00:00+09:00')};
+ let now=Date.parse('2026-12-14T12:00:00+09:00'),raw=null,f=null,drift=false,reads=0;
+ function pin(){const text=JSON.stringify(body),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+body.kind+'-'+sha+'.json';
+  f={text,name};raw=JSON.stringify({id:'fixture-policy-0001',name,sha});}
+ const env={projectId:()=>cfg.projectId,now:()=>now,hash,get:k=>{assert.equal(k,key);return drift&&reads++>0?null:raw;},
+  readAppData:()=>f};
+ return {body,pin,run:()=>clone(ctx._readRollingDomesticPolicy734_(env,cfg)),clock:t=>{now=t;},
+  corrupt:()=>{f.text+=' ';},drift:()=>{drift=true;}};
+}
+test('standing domestic policy can be staged independently, is time bounded and supports revocation',()=>{
+ const x=rollingPolicyFixture();assert.equal(x.run().outcome,'NOT_CONFIGURED');
+ x.pin();assert.equal(x.run().outcome,'STAGED');assert.equal(x.run().eligible,false);
+ x.clock(x.body.notBefore);assert.equal(x.run().outcome,'ACTIVE');assert.equal(x.run().eligible,true);
+ x.clock(x.body.expiresAt);assert.equal(x.run().outcome,'EXPIRED');
+ x.body.state='REVOKED';x.pin();assert.equal(x.run().outcome,'REVOKED');
+});
+test('standing policy reader rejects unapproved scope, pilot overlap, tampered bytes and pointer drift',()=>{
+ for(const edit of [b=>b.ownerApproved=false,b=>b.scope='FX',b=>b.approvalReceipt='pilot',
+  b=>b.notBefore-=86400000,b=>b.maxPlanDays=32,b=>b.policySha=hash('self'),b=>b.projectId='wrong']){
+  const x=rollingPolicyFixture();edit(x.body);x.pin();
+  assert.throws(x.run,/ROLLING_DOMESTIC_POLICY_/);
+ }
+ const a=rollingPolicyFixture();a.pin();a.corrupt();assert.throws(a.run,/ROLLING_DOMESTIC_POLICY_DIGEST/);
+ const b=rollingPolicyFixture();b.pin();b.drift();assert.throws(b.run,/ROLLING_DOMESTIC_POLICY_POINTER_DRIFT/);
+});

@@ -1860,3 +1860,34 @@ function _prepareRollingDomesticPlan734_(cfg,window,days,hash){
  if(!hex(evidenceSha)||!hex(candidateSha))fail('DIGEST');
  return {outcome:'REVIEW_REQUIRED',plan,evidenceSha,candidateSha,publicationAuthorized:false};
 }
+
+// Separate standing authorization from rolling collection windows. This reader
+// can inspect a future policy now; it cannot issue approval or activate a plan.
+// The private owner-pinned reference is the trust boundary, not a caller body.
+function _readRollingDomesticPolicy734_(env,cfg){
+ const fail=k=>{throw Error('ROLLING_DOMESTIC_POLICY_'+k);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const keys=['epoch','projectId','cloudAppId','packageSha'];
+ if(!cfg||keys.some(k=>typeof cfg[k]!=='string'||!cfg[k])||!hex(cfg.packageSha)||
+    !env||['get','readAppData','hash','now','projectId'].some(k=>typeof env[k]!=='function')||
+    env.projectId()!==cfg.projectId)fail('IDENTITY');
+ const key='confirmed_install_'+cfg.epoch+'_rolling_domestic_policy_ref',raw=env.get(key);
+ if(raw===null)return {outcome:'NOT_CONFIGURED',eligible:false};
+ const ref=JSON.parse(raw),kind='rolling-domestic-policy-734';
+ if(!ref||!hex(ref.sha)||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id||'')||
+    ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')fail('REFERENCE');
+ const f=env.readAppData(ref);
+ if(!f||f.name!==ref.name||typeof f.text!=='string'||env.hash(f.text)!==ref.sha)fail('DIGEST');
+ const body=JSON.parse(f.text);
+ if(!body||keys.some(k=>body[k]!==cfg[k])||body.kind!==kind||
+    body.scope!=='DOMESTIC_NAV_CLOSE_ONLY'||body.ownerApproved!==true||
+    !/^issue734-comment-[1-9]\d*$/.test(body.approvalReceipt||'')||
+    Object.prototype.hasOwnProperty.call(body,'policySha')||
+    body.maxPlanDays!==31||!['ACTIVE','REVOKED'].includes(body.state))fail('CONTRACT');
+ const now=env.now(),start=Date.parse('2026-12-19T00:00:00+09:00');
+ if(!Number.isSafeInteger(now)||!Number.isSafeInteger(body.notBefore)||
+    !Number.isSafeInteger(body.expiresAt)||body.notBefore<start||body.expiresAt<=body.notBefore)fail('WINDOW');
+ if(env.get(key)!==raw)fail('POINTER_DRIFT');
+ const outcome=body.state==='REVOKED'?'REVOKED':now<body.notBefore?'STAGED':now>=body.expiresAt?'EXPIRED':'ACTIVE';
+ return {outcome,eligible:outcome==='ACTIVE',policy:{...body,policySha:ref.sha},ref};
+}
