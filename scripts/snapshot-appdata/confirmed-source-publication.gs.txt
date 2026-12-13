@@ -1805,3 +1805,58 @@ function _ownerAdvanceDec18PlanGas734_(){
   return {outcome:'TRANSITION_VERIFIED',planSha:next.sha,source:impact.source};
  });
 }
+
+// Build a bounded, review-only successor plan without extending the pilot.
+// The caller supplies independently reviewed calendar and provider evidence.
+// No approval, property update, provider request or Writer invocation here.
+function _prepareRollingDomesticPlan734_(cfg,window,days,hash){
+ const fail=k=>{throw Error('ROLLING_DOMESTIC_PLAN_'+k);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+  Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const stamp=x=>Date.parse(x+'T00:00:00+09:00'),ms=86400000;
+ const keys=['epoch','projectId','cloudAppId','packageSha'];
+ if(!cfg||keys.some(k=>typeof cfg[k]!=='string'||!cfg[k])||!hex(cfg.packageSha)||typeof hash!=='function')fail('IDENTITY');
+ if(!window||!day(window.from)||!day(window.to)||window.from<'2026-12-19'||window.to<window.from)fail('WINDOW');
+ const count=(stamp(window.to)-stamp(window.from))/ms+1;
+ if(!Number.isInteger(count)||count<1||count>31||!Array.isArray(days)||days.length!==count)fail('COVERAGE');
+ const jobs=[],evidence=[];
+ for(let i=0;i<count;i++){
+  const d=new Date(Date.parse(window.from+'T00:00:00Z')+i*ms).toISOString().slice(0,10),r=days[i];
+  if(!r||r.date!==d||!hex(r.calendarEvidenceSha)||!['OPEN','CLOSED'].includes(r.status))fail('CALENDAR');
+  const weekend=[0,6].includes(new Date(d+'T00:00:00Z').getUTCDay());
+  if(weekend&&r.status==='OPEN')fail('WEEKEND');
+  const common={runDate:d,runDayStatus:r.status,calendarEvidenceSha:r.calendarEvidenceSha};
+  if(r.status==='CLOSED'){
+   if(r.session!=null||r.nav!=null||r.nhContractSha!=null)fail('CLOSED_SCOPE');
+   jobs.push({...common,kind:'CLOSE',handler:'runDailyPortfolioClose1900'},
+    {...common,kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845'});
+   evidence.push({date:d,status:r.status,calendarEvidenceSha:r.calendarEvidenceSha});
+   continue;
+  }
+  if(!r.session||r.session.date!==d||r.session.market!=='KRX'||r.session.status!=='OPEN'||
+     r.session.verified!==true||!hex(r.session.evidenceSha)||r.nhUnadjustedReviewed!==true||!hex(r.nhContractSha))fail('CLOSE_EVIDENCE');
+  if(!Array.isArray(r.nav)||r.nav.length!==2)fail('NAV_COVERAGE');
+  const nav=r.nav.slice().sort((a,b)=>String(a?.code).localeCompare(String(b?.code)));
+  for(let n=0;n<2;n++){
+   const v=nav[n],code=['F00001','F00002'][n],cls=['008942','KR5223AQ0185'][n];
+   // Fund valuation/publication calendars are not inferred from KRX or weekdays.
+   if(!v||v.code!==code||v.classId!==cls||!day(v.targetDate)||v.targetDate>=d||
+      !hex(v.calendarEvidenceSha)||v.verified!==true)fail('NAV_EVIDENCE');
+   jobs.push({...common,kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',code,
+    from:v.targetDate,to:v.targetDate,closed:[],navCalendarEvidenceSha:v.calendarEvidenceSha});
+  }
+  const session={date:d,market:'KRX',status:'OPEN',verified:true,evidenceSha:r.session.evidenceSha};
+  jobs.push({...common,kind:'CLOSE',handler:'runDailyPortfolioClose1900',targetDate:d,session,
+   nhUnadjustedReviewed:true,nhContractSha:r.nhContractSha});
+  evidence.push({date:d,status:r.status,calendarEvidenceSha:r.calendarEvidenceSha,session,
+   nhContractSha:r.nhContractSha,nav:nav.map(v=>({code:v.code,classId:v.classId,targetDate:v.targetDate,calendarEvidenceSha:v.calendarEvidenceSha}))});
+ }
+ const identity=Object.fromEntries(keys.map(k=>[k,cfg[k]]));
+ const plan={...identity,kind:'market-source-plan',scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:false,
+  notBefore:stamp(window.from),expiresAt:stamp(window.to)+ms,jobs};
+ const evidenceSha=hash(_confirmedInputCanonical_(evidence));
+ const candidateSha=hash(_confirmedInputCanonical_({plan,evidenceSha}));
+ if(!hex(evidenceSha)||!hex(candidateSha))fail('DIGEST');
+ return {outcome:'REVIEW_REQUIRED',plan,evidenceSha,candidateSha,publicationAuthorized:false};
+}

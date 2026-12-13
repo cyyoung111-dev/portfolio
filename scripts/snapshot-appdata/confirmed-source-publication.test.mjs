@@ -954,3 +954,46 @@ test('detached publication pilot audit still requires complete immutable journal
  pendingCount=1;assert.throws(run,/DEC18_PREVIOUS_IMPACT_PENDING/);
  pendingCount=0;drift=true;assert.throws(run,/DEC18_RECOVERED_IMPACT_DRIFT/);
 });
+
+function rollingDomesticFixture(){
+ const cfg={epoch:'fixture',projectId:'project',cloudAppId:'app',packageSha:hash('package')};
+ const window={from:'2026-12-19',to:'2026-12-21'};
+ const days=['2026-12-19','2026-12-20'].map(date=>({date,status:'CLOSED',calendarEvidenceSha:hash(date)}));
+ const date='2026-12-21';
+ days.push({date,status:'OPEN',calendarEvidenceSha:hash(date),
+  session:{date,market:'KRX',status:'OPEN',verified:true,evidenceSha:hash('session')},
+  nhUnadjustedReviewed:true,nhContractSha:hash('nh'),nav:[
+   {code:'F00002',classId:'KR5223AQ0185',targetDate:'2026-12-18',calendarEvidenceSha:hash('kb'),verified:true},
+   {code:'F00001',classId:'008942',targetDate:'2026-12-17',calendarEvidenceSha:hash('hanwha'),verified:true}]});
+ return {cfg,window,days};
+}
+test('rolling successor is review only, preserves separately verified fund dates and closed days',()=>{
+ const {cfg,window,days}=rollingDomesticFixture();
+ const run=()=>clone(ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash));
+ const r=run();
+ assert.equal(r.outcome,'REVIEW_REQUIRED');assert.equal(r.publicationAuthorized,false);
+ assert.equal(r.plan.ownerReviewed,false);assert.equal(r.plan.jobs.length,7);
+ assert.equal(r.plan.jobs.filter(j=>j.runDayStatus==='CLOSED').length,4);
+ assert.deepEqual(r.plan.jobs.filter(j=>j.runDayStatus==='OPEN'&&j.kind==='NAV').map(j=>[j.code,j.from]),
+  [['F00001','2026-12-17'],['F00002','2026-12-18']]);
+ assert.equal(r.plan.expiresAt,Date.parse('2026-12-22T00:00:00+09:00'));
+ days[2].nav.reverse();assert.deepEqual(run(),r);
+});
+test('rolling successor rejects incomplete calendar, unverified NAV, holiday collection and missing contracts',()=>{
+ const edits=[
+  x=>x.days.pop(),x=>x.days[1].date=x.days[0].date,
+  x=>x.days[0].status='OPEN',x=>x.days[0].nav=[],
+  x=>x.days[2].nav[0].verified=false,x=>x.days[2].nav[0].targetDate='2026-12-21',
+  x=>x.days[2].nav[0].classId='wrong',x=>x.days[2].nav[0].code='F00001',
+  x=>x.days[2].nhContractSha='',x=>x.window.from='2026-12-18',
+  x=>x.days[2].session.verified=false];
+ for(const edit of edits){const x=rollingDomesticFixture();edit(x);
+  assert.throws(()=>ctx._prepareRollingDomesticPlan734_(x.cfg,x.window,x.days,hash),/ROLLING_DOMESTIC_PLAN_/);}
+});
+test('unapproved rolling plan cannot enter existing scheduled source collector',()=>{
+ const {cfg,window,days}=rollingDomesticFixture(),r=ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash);
+ const forbidden=()=>{throw Error('UNEXPECTED_PROVIDER_OR_WRITE');};
+ assert.throws(()=>ctx._runIndependentScheduledSource734_({handler:'runDailyPortfolioClose1900',today:'2026-12-21'},
+  {readPlan:()=>r.plan,readPrior:forbidden,hash,now:()=>Date.parse('2026-12-21T19:00:00+09:00'),
+   collectClose:forbidden,collectNav:forbidden,readReceipt:forbidden,saveReceipt:forbidden}),/INDEPENDENT_SCHEDULED_SOURCE_PLAN/);
+});
