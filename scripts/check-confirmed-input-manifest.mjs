@@ -250,9 +250,28 @@ test('US registration stage refuses ledger and NAV even if a same-day or stale p
   const q=clone(b);q.inputs.closingPrices.data=[[day,'NVDA','Fixture US',100,'','NH_CLOSE']];
   q.inputs.closingPrices.contentSha=sha(canonical(q.inputs.closingPrices.data));
   q.inputs.closingPrices.marketDates.US='2026-12-11';
+  q.inputs.closingPrices.asOf='2026-12-11';
   const g=tradeAcceptanceFixture(q);
   assert.throws(()=>g.save(g.command('2026-12-11',{eventId:'fixture-us-trade-002',row:trade})),/INSTRUMENT_US_SOURCE_REQUIRED/);
   assert.throws(()=>g.save(g.command('2026-12-11',{kind:'nav',eventId:'fixture-us-nav-0002',row:['2026-12-11','NVDA','Fixture US',100,'2026-12-11',1,1,'','X']})),/INSTRUMENT_US_SOURCE_REQUIRED/);
   assert.equal(g.writes(),0);
+ }
+});
+
+test('indexed mutation receipts retain exact latest-row hash and uniqueness checks',()=>{
+ const f=tradeAcceptanceFixture(),first=f.command(),r=f.save(first);
+ const correction=f.command('2026-12-11',{eventId:'fixture-indexed-correction',expectedRowSha:r.receipt.rowSha});
+ correction.row[5]=4;f.save(correction);
+ const next=f.command('2026-12-11',{eventId:'fixture-indexed-second-row'});
+ next.row[13]='fixture-second-trade-key';f.save(next);
+ const b=f.bundle(),expected=manifest(b);
+ assert.equal(manifest(clone(b)).source.manifestSha,expected.source.manifestSha);
+ for(const mode of ['duplicate','missing','modified']){
+  const q=clone(b),v=q.inputs.ledger;
+  if(mode==='duplicate')v.data.push(clone(v.data[0]));
+  if(mode==='missing')v.data.shift();
+  if(mode==='modified')v.data[0][5]++;
+  v.contentSha=sha(canonical(v.data));
+  assert.throws(()=>manifest(q),/MUTATION_ROW_DRIFT/);
  }
 });

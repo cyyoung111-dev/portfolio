@@ -70,11 +70,26 @@ function _confirmedInputManifest_(bundle,hash){
   // explicitly instead of silently undoing an accepted device save.
   const latest=new Map();
   for(const e of journal)latest.set(_confirmedInputCanonical_([e.kind,e.rowKey]),e);
+  // Index only journal-referenced keys once per component. Preserve exact
+  // uniqueness and row hash validation without scanning all rows per receipt.
+  const wanted=new Map();
   for(const e of latest.values()){
-   const rows=bundle.inputs[e.kind].data;
+   if(!wanted.has(e.kind))wanted.set(e.kind,new Map());
+   wanted.get(e.kind).set(e.rowKey,{count:0,row:null});
+  }
+  for(const [kind,index] of wanted){
+   const rows=bundle.inputs[kind].data;
    if(!Array.isArray(rows))fail('MUTATION_ROW_DRIFT');
-   const hits=rows.filter(r=>Array.isArray(r)&&(e.kind==='ledger'?r[13]:_confirmedInputCanonical_([r[0],r[1],r[4],r[8]]))===e.rowKey);
-   if(hits.length!==1||hash(_confirmedInputCanonical_(hits[0]))!==e.rowSha)fail('MUTATION_ROW_DRIFT');
+   for(const r of rows){
+    if(!Array.isArray(r))continue;
+    const key=kind==='ledger'?r[13]:_confirmedInputCanonical_([r[0],r[1],r[4],r[8]]);
+    const hit=index.get(key);
+    if(hit){hit.count++;hit.row=r;}
+   }
+  }
+  for(const e of latest.values()){
+   const hit=wanted.get(e.kind).get(e.rowKey);
+   if(hit.count!==1||hash(_confirmedInputCanonical_(hit.row))!==e.rowSha)fail('MUTATION_ROW_DRIFT');
   }
   manifest.mutationJournalSha=hash(_confirmedInputCanonical_(journal));
  }
