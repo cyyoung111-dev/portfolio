@@ -238,3 +238,33 @@ test('installed owner missing current-source target permits source collection bu
  }
  assert.equal(collected,1);
 });
+
+test('dashboard uses one verified capture, keeps stored rows on valuation drift, and still checks credentials',()=>{
+ const date='2026-12-14',src={sourceGeneration:5,manifestSha:'b'.repeat(64)},
+  row=[date,'005930','Fixture',1,100,100,120,120,20,0.2,'KRX',''];
+ const head={source:src,snapshotSource:src,rows:[row]};
+ const inputs=['ledger','nav','fundUnits','closingPrices','fx','referenceData'];
+ let captures=0,calculates=0,auth=true,exact=true;
+ const ctx=vm.createContext({CONFIRMED_INPUT_NAMES_:inputs,_confirmedInputCanonical_:JSON.stringify,
+  _confirmedJobCheckpoint_:()=>['e',1,'s',5,'m'],
+  _makeConfirmedInputAuthority_:()=>({io:{}}),_makeConfirmedCalculationCoordinator_:()=>({}),
+  _makeConfirmedFinancialCalculator_:()=>()=>{calculates++;return {confirmed:true,rows:exact?[row]:[],attribution:{date,complete:true}};},
+  _makeConfirmedInputSnapshotWriter_:()=>({
+   dispatch(){throw Error('DASHBOARD_DOUBLE_READ');},
+   capture(req){if(req.credential!=='key'||!auth)throw Error('INDEPENDENT_WRITER_AUTH_DENIED');captures++;
+    return {head,manifest:{},bundle:{calculationVersion:'v',inputs:Object.fromEntries(inputs.map(k=>[k,{data:[]}]))}};}
+  })});
+ vm.runInContext(['confirmed-portfolio-runtime','confirmed-operating-entry'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+ const cfg={epoch:'e',release:'a'.repeat(64),identity:'owner',triggers:{}},runtime=ctx._makeConfirmedPortfolioRuntime_({},cfg);
+ const e=ctx._makeConfirmedOperatingEntry_(runtime,cfg,{withExecutionLease:f=>f(),readControl:()=>({
+  epoch:'e',release:cfg.release,mode:'CONFIRMED',writesOpen:true,legacyWriteDisabled:true,activeLegacyWriters:0
+ }),readOwnerCredential(){return 'key';},resolveTarget(){},listOwnerTriggers(){},now(){},hash(){},runNonce(){},handleObservation(){}});
+ const run=()=>e.handleHttp({postData:{type:'application/json',contents:JSON.stringify({action:'readDashboard',epoch:'e',credential:'key'})}});
+ const first=run();assert.equal(first.result.latest.date,date);assert.equal(first.result.fxAttributionAvailable,true);
+ assert.equal(captures,1);assert.equal(calculates,1);
+ exact=false;const drift=run();assert.equal(drift.result.latest.date,date);assert.equal(drift.result.fxAttributionAvailable,false);
+ head.snapshotSource={...src,sourceGeneration:4};const stale=run();
+ assert.equal(stale.result.latest.date,date);assert.equal(stale.result.fxAttributionAvailable,false);
+ assert.equal(captures,3);assert.equal(calculates,2);
+ auth=false;assert.equal(run().error,'INDEPENDENT_WRITER_AUTH_DENIED');assert.equal(captures,3);
+});

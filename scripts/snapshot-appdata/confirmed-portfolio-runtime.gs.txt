@@ -54,19 +54,29 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   if(!req||typeof req.credential!=='string'||req.epoch!==cfg.epoch)fail('AUTH_INPUT');
   return {credential:req.credential,epoch:req.epoch};
  }
- function read(req){
-  const h=writer.dispatch({action:'read',...auth(req)});
+ function read(req){return readView(writer.dispatch({action:'read',...auth(req)}));}
+ function readView(h){
   return {checkpoint:_confirmedJobCheckpoint_(h),rows:h.rows,
    currentInput:h.source,lastCommitInput:h.snapshotSource,
    // Last commit provenance is not evidence every historical date was rebuilt.
    lastCommitInputMatchesCurrent:same(h.source,h.snapshotSource)};
  }
  function readDashboardAttribution(req,view){
-  // Reuse a verified capture; do not mutate any input or snapshot.
   const cap=writer.capture({action:'read',...auth(req)});
-  if(!view||!same(view.checkpoint,_confirmedJobCheckpoint_(cap.head))||
-     !view.lastCommitInputMatchesCurrent)return null;
-  const date=cap.head.rows.map(r=>r[0]).sort().pop();
+  if(!view||!same(view.checkpoint,_confirmedJobCheckpoint_(cap.head)))return null;
+  return dashboardAttribution(cap,view);
+ }
+ function readDashboardForDevice(req){
+  // Stored rows and optional attribution use one authenticated capture.
+  // A reused capture never crosses an invocation or authorizes writes.
+  const cap=writer.capture({action:'read',...auth(req)}),view=readView(cap.head);
+  let attribution=null;
+  try{attribution=dashboardAttribution(cap,view);}catch(_){}
+  return {view,attribution};
+ }
+ function dashboardAttribution(cap,view){
+  if(!view.lastCommitInputMatchesCurrent)return null;
+  const date=cap.head.rows.reduce((last,r)=>r[0]>last?r[0]:last,'');
   if(!date)return null;
   const data={};for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
   try{
@@ -215,6 +225,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   inspect:()=>authority.inspect(),
   inspectRollback:(seed,expectedCurrent)=>authority.inspectRollback(seed,expectedCurrent),
   readForDevice:read,
+  readDashboardForDevice,
   readDashboardAttribution,
   readAttributionHistory,
   readSourcePage,
