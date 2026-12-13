@@ -383,16 +383,25 @@ test('operating lease renewal preserves exact publication expiry and cannot revi
  assert.throws(()=>ctx._ownerRefreshFromManagement1680_(f.env,old,{...p,records:{...p.records,readinessRef:{...p.records.readinessRef,entries:ready.entries.map(e=>({...e,reviewExpiresAt:3000}))}}}),/REVIEWED_READINESS_DRIFT/);
  assert.deepEqual(f.pointer(),old);
  // Observe only preflight reads, not independent issue/CAS readbacks.
- let priorReads=0,startedIssuing=false;
- const originalRead=f.env.readAppData,originalFind=f.env.find;
+ let priorReads=0,startedIssuing=false,swapped=false;
+ const pre=new Map(),post=new Map();
+ const originalRead=f.env.readAppData,originalFind=f.env.find,originalSet=f.env.set;
  const instrumented={...f.env,readAppData(r){
   if(!startedIssuing&&r.id===out.publicationRef.id)priorReads++;
+  const counts=swapped?post:pre;counts.set(r.id,(counts.get(r.id)||0)+1);
   return originalRead(r);
- },find(name){startedIssuing=true;return originalFind(name);}};
+ },find(name){startedIssuing=true;return originalFind(name);},
+ set(k,v){const result=originalSet(k,v);if(k===f.prefix+'control_ref')swapped=true;return result;}};
  const renewed=ctx._ownerRefreshFromManagement1680_(instrumented,old,p);
  assert.equal(priorReads,1);assert.equal(startedIssuing,true);
  assert.equal(renewed.expiresAt,3000);assert.equal(renewed.writesOpen,true);
  const c=JSON.parse(f.files.get(f.pointer().id).text),after=JSON.parse(f.files.get(c.publicationRef.id).text);
+ // Each new immutable record is read on issue and once in candidate check;
+ // post-CAS must obtain a fresh provider body, not the pre-CAS cache.
+ assert.equal(swapped,true);
+ for(const r of [f.pointer(),c.fenceRef,c.exclusionRef]){
+  assert.equal(pre.get(r.id),2);assert.equal(post.get(r.id),1);
+ }
  assert.equal(after.expiresAt,1900);assert.equal(after.sourceReviewRef.sha,ref.sha);assert.equal(after.fenceReceiptSha,c.fenceReceiptSha);
  f.expire();
  f.p.ownerIo.withVerifiedReadFence(()=>{
