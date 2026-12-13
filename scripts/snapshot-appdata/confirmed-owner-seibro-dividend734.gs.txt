@@ -1,0 +1,97 @@
+function _confirmedSeibroDividendRequest734_(isin, fromParam, toParam) {
+  var body = '<reqParam action="exerInfoDtramtPayStatPlist" task="ksd.safe.bip.cnts.etf.process.EtfExerInfoPTask">' +
+    '<MENU_NO value="179"/><CMM_BTN_ABBR_NM value="total_search,openall,print,hwp,word,pdf,searchIcon,searchIcon,seach,searchIcon,seach,"/>' +
+    '<W2XPATH value="/IPORTAL/user/etf/BIP_CNTS06030V.xml"/><etf_sort_level_cd value="0"/><etf_big_sort_cd value=""/>' +
+    '<START_PAGE value="1"/><END_PAGE value="30"/><etf_sort_cd value=""/><isin value="' + isin + '"/>' +
+    '<mngco_custno value=""/><RGT_RSN_DTAIL_SORT_CD value=""/><fromRGT_STD_DT value="' + fromParam + '"/><toRGT_STD_DT value="' + toParam + '"/></reqParam>';
+  return {
+    url: 'https://seibro.or.kr/websquare/engine/proworks/callServletService.jsp',
+    method: 'post',
+    contentType: 'application/xml; charset=UTF-8',
+    headers: {
+      Origin: 'https://seibro.or.kr',
+      Referer: 'https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL/user/etf/BIP_CNTS06030V.xml&menuNo=179',
+      submissionid: 'submission_exerInfoDtramtPayStatPlist'
+    },
+    payload: body,
+    muteHttpExceptions: true
+  };
+}
+// Read-only candidate collection. No GAS web/RPC/clock entry, storage, credentials, or legacy writer.
+// Private owner wiring must supply only registered instrument identity and strict UTF-8/SHA-256 ports.
+// Request transport follows the existing SEIBro ETF payment lookup; do not follow redirects.
+function _collectConfirmedSeibroDividend734_(input, ports) {
+ const fail = code => { throw Error('CONFIRMED_DIVIDEND_' + code); };
+ const validDay = s => {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const x = new Date(s + 'T00:00:00Z');
+  return Number.isFinite(+x) && x.toISOString().slice(0,10) === s && s >= '1900-01-01';
+ };
+ const dayFromXml = s => /^\d{8}$/.test(s) ? s.slice(0,4)+'-'+s.slice(4,6)+'-'+s.slice(6) : '';
+ const {instrument,from,to,asOf,previous} = input || {};
+ if (!validDay(from)||!validDay(to)||!validDay(asOf)||from>to||to>asOf||
+     (Date.parse(to)-Date.parse(from))/86400000>366) fail('WINDOW');
+ if (!instrument || !['KR','US'].includes(instrument.market) || typeof instrument.code!=='string' ||
+     !/^[A-Z0-9.-]{1,12}$/.test(instrument.code)) fail('IDENTITY');
+ const {code,isin,market,currency,assetType} = instrument;
+ if (market!=='KR'||assetType!=='ETF'||currency!=='KRW') return {status:'UNSUPPORTED_SCOPE',code,market};
+ if (!/^[A-Z0-9]{6}$/.test(code)||typeof isin!=='string'||!/^KR[A-Z0-9]{9}\d$/.test(isin)) fail('IDENTITY');
+ if (!ports || !['fetch','decodeUtf8','encodeUtf8','sha256Bytes'].every(k=>typeof ports[k]==='function')) fail('PORTS');
+ const request = {..._confirmedSeibroDividendRequest734_(isin,from.replace(/-/g,''),to.replace(/-/g,'')),followRedirects:false};
+ let res;
+ try { res=ports.fetch(request); } catch (_) { fail('REQUEST'); }
+ if (!res || res.status!==200) fail('HTTP');
+ const raw = res.bytes;
+ if (!raw || !Number.isSafeInteger(raw.length)||raw.length===0||raw.length>512000) fail('SIZE');
+ let xml;
+ try { xml=ports.decodeUtf8(raw); } catch (_) { fail('UTF8'); }
+ if (typeof xml!=='string'||!xml.trim().startsWith('<?xml')||/<!|[\u0000\uFFFD]/.test(xml)) fail('XML');
+ const envelope = xml.trim().match(/^<\?xml[^?]*\?>\s*<vector\b([^>]*)>([\s\S]*)<\/vector>$/);
+ if (!envelope) fail('XML');
+ const counts = [...envelope[1].matchAll(/(?:^|\s)result="(\d+)"(?=\s|$)/g)];
+ if (counts.length!==1) fail('COUNT');
+ const count = Number(counts[0][1]);
+ // 30 is the known request boundary, not proof of full coverage. No automatic retries.
+ if (count>=30) fail('PAGE_LIMIT');
+ const rowPattern=/<data\b[^>]*>\s*<result>([\s\S]*?)<\/result>\s*<\/data>/g;
+ const blocks=[...envelope[2].matchAll(rowPattern)];
+ if (blocks.length!==count||envelope[2].replace(rowPattern,'').trim()) fail('COUNT');
+ const field=(block,tag)=>{
+  const tags=[...block.matchAll(new RegExp('<'+tag+'\\s+value="([^"]*)"\\s*\\/>','g'))];
+  if(tags.length!==1) fail('FIELD');
+  return tags[0][1];
+ };
+ const hash=bytes=>{const h=ports.sha256Bytes(bytes);if(typeof h!=='string'||!/^[a-f0-9]{64}$/.test(h))fail('SHA');return h;};
+ const key=x=>x.recordDate+'|'+x.payDate;
+ const byKey=new Map();
+ for (const [,block] of blocks) {
+  if (field(block,'ISIN')!==isin) fail('ISIN_MISMATCH');
+  const recordDate=dayFromXml(field(block,'RGT_STD_DT')),payDate=dayFromXml(field(block,'TH1_PAY_TERM_BEGIN_DT'));
+  const amount=field(block,'ESTM_STDPRC');
+  if (!validDay(recordDate)||!validDay(payDate)||recordDate<from||recordDate>to||payDate<recordDate) fail('EVENT_DATE');
+  if (!/^\d{1,12}(?:\.\d{1,8})?$/.test(amount)||Number(amount)<=0) fail('AMOUNT');
+  const row={code,isin,market,currency,recordDate,payDate,perShare:Number(amount)};
+  const prior=byKey.get(key(row));
+  if(prior && prior.perShare!==row.perShare) fail('CONFLICT');
+  byKey.set(key(row),row);
+ }
+ const rows=[...byKey.values()].sort((a,b)=>key(a)<key(b)?-1:key(a)>key(b)?1:0);
+ const rowsSha=hash(ports.encodeUtf8(JSON.stringify(rows)));
+ const previousRows=previous===undefined?null:previous;
+ if (previousRows!==null&&!Array.isArray(previousRows)) fail('PREVIOUS');
+ const old=new Map();
+ for(const row of previousRows||[]) {
+  if(!row||row.isin!==isin||row.code!==code||row.market!==market||row.currency!==currency||
+     !validDay(row.recordDate)||!validDay(row.payDate)||row.payDate<row.recordDate||
+     !Number.isFinite(row.perShare)||row.perShare<=0||old.has(key(row))) fail('PREVIOUS');
+  if(row.recordDate>=from&&row.recordDate<=to) old.set(key(row),row);
+ }
+ const missing=[...old.keys()].filter(k=>!byKey.has(k)).sort();
+ const corrected=rows.filter(row=>old.has(key(row))&&old.get(key(row)).perShare!==row.perShare).map(key);
+ const added=rows.filter(row=>!old.has(key(row))).map(key);
+ const status=missing.length||corrected.length?'REVIEW_REQUIRED':
+  !rows.length?'NO_EVENTS_IN_WINDOW':previousRows!==null&&!added.length?'UNCHANGED':'CANDIDATE_ONLY';
+ return {status,scope:'SEIBRO_PER_SHARE_DISTRIBUTION_ONLY',actualCashAvailable:false,
+  identity:{code,isin,market,currency},from,to,asOf,source:request.url,rawSha:hash(raw),rowsSha,
+  providerRowCount:count,rows,missing,corrected,added,raw};
+}
