@@ -94,3 +94,30 @@ test('general KMB preparation replays exact XLS bytes for gen4, changes only FX,
  assert.equal(noChange.outcome,'UNCHANGED');assert.equal(calls,1);
  assert.throws(()=>ctx._prepareConfirmedKmbFxDelta734_(bundle,[target],req,raw,{...io,calculate:()=>({confirmed:false,rows:[]})}),/CALCULATION/);
 });
+
+test('indexed KMB catch-up matches sequential single-day decisions across a 29-day interval',()=>{
+ const first='2026-11-16',target='2026-12-15',closed=['2026-11-23','2026-12-01'];
+ const baseline=[[first,'USD',1400,'KMB','MAR_2026']];
+ const rows=[['일자','매매기준율']];
+ for(let ms=Date.parse(first+'T00:00:00Z');ms<=Date.parse(target+'T00:00:00Z');ms+=86400000){
+  const d=new Date(ms).toISOString().slice(0,10);
+  if([0,6].includes(new Date(ms).getUTCDay())||closed.includes(d))continue;
+  rows.push([d.replace(/-/g,'/'),d===first?1400:1400+rows.length/10]);
+ }
+ // Use decimal strings with two digits exactly, as the official source may.
+ for(const r of rows.slice(1))r[1]=Number(r[1]).toFixed(2);
+ const before=JSON.stringify({baseline,rows,closed}),expected=[],known=baseline.map(r=>r.slice());
+ for(const [d] of rows.slice(2)){
+  const date=d.replace(/\//g,'-');
+  const step=plain(ctx._planKmbMar734_(date,known,[rows[0],...rows.slice(1).filter(r=>r[0]<=d)],first,closed,target));
+  assert.equal(step.status,'APPEND_CANDIDATE_ONLY');expected.push(step.candidate);known.push(step.candidate);
+ }
+ const a=plain(ctx._planKmbMarCatchup734_(target,baseline,rows,first,closed,target));
+ assert.equal(a.status,'APPEND_BATCH_CANDIDATE_ONLY');assert.deepEqual(a.candidates,expected);
+ assert.equal(JSON.stringify({baseline,rows,closed}),before);
+ for(const [missing] of rows.slice(2,-1)){
+  const x=plain(ctx._planKmbMarCatchup734_(target,baseline,rows.filter(r=>r[0]!==missing),first,closed,target));
+  assert.equal(x.status,'FX_CATCHUP_INCOMPLETE');assert.equal(x.firstUnverified,missing.replace(/\//g,'-'));
+  assert.equal(x.reason,'FX_SOURCE_ROW_UNVERIFIED');assert.equal(x.candidates,undefined);
+ }
+});

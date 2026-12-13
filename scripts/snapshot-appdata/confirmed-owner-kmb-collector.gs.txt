@@ -167,17 +167,16 @@ function _planKmbMarCatchup734_(target,existing,sourceRows,first,closed,today){
  const start=Date.parse(last+'T00:00:00Z')+86400000,end=Date.parse(target+'T00:00:00Z');
  if(!Number.isFinite(start)||!Number.isFinite(end)||end-start>=30*86400000)
   return result('FX_CATCHUP_RANGE_REVIEW_REQUIRED');
- const known=existing.map(r=>r.slice()),candidates=[];
+ // The initial planner already validated all rows, exact last stored
+ // overlap, duplicates, rates, date limits and calendar conflicts. Index
+ // that same official response once; each next date is the next overlap.
+ const source=new Map(sourceRows.slice(1).map(r=>[r[0].replace(/\//g,'-'),Number(r[1])]));
+ const closedDays=new Set(closed),candidates=[];
  for(let ms=start;ms<=end;ms+=86400000){
   const date=new Date(ms).toISOString().slice(0,10);
-  if([0,6].includes(new Date(ms).getUTCDay())||date==='2026-01-01'||closed.includes(date))continue;
-  // The first call validated every source row, including future-in-batch
-  // rows and duplicates. Each prefix retains the actual official overlap.
-  const prefix=[sourceRows[0],...sourceRows.slice(1).filter(r=>r[0].replace(/\//g,'-')<=date)];
-  const step=_planKmbMar734_(date,known,prefix,first,closed,today);
-  if(step.status!=='APPEND_CANDIDATE_ONLY')
-   return result('FX_CATCHUP_INCOMPLETE',{firstUnverified:date,reason:step.status});
-  candidates.push(step.candidate);known.push(step.candidate);
+  if([0,6].includes(new Date(ms).getUTCDay())||date==='2026-01-01'||closedDays.has(date))continue;
+  if(!source.has(date))return result('FX_CATCHUP_INCOMPLETE',{firstUnverified:date,reason:'FX_SOURCE_ROW_UNVERIFIED'});
+  candidates.push([date,'USD',source.get(date),'KMB','MAR_2026']);
  }
  if(!candidates.length||candidates[candidates.length-1][0]!==target)
   return result('FX_CATCHUP_INCOMPLETE',{firstUnverified:target});
