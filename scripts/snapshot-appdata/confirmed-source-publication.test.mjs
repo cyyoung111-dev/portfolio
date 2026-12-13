@@ -782,9 +782,10 @@ test('pilot batch binds source replay, policy and exact later dates without issu
  const out=run([extract]);assert.equal(out.outcome,'PREPARED_NOT_LINKED');assert.equal(out.linked,false);
  assert.equal(out.policySha,policy.sha);assert.equal(out.proofs[0].proof.providerReceiptSha,receipt.sha);
  assert.deepEqual(out.prepared.impacts.map(a=>a.date),[runDate,later]);
- assert.deepEqual(out.prepared.data.ledger,prior.inputs.ledger.data);
- assert.deepEqual(out.prepared.data.fx,prior.inputs.fx.data);
- assert.deepEqual(out.prepared.evidence.fx,Object.fromEntries(Object.entries(prior.inputs.fx).filter(([k])=>k!=='data')));
+ // The committed fixture originates in a separate vm realm. Compare values, not prototypes.
+ assert.deepEqual(out.prepared.data.ledger,clone(prior.inputs.ledger.data));
+ assert.deepEqual(out.prepared.data.fx,clone(prior.inputs.fx.data));
+ assert.deepEqual(out.prepared.evidence.fx,clone(Object.fromEntries(Object.entries(prior.inputs.fx).filter(([k])=>k!=='data'))));
  assert.equal(out.prepared.evidence.closingPrices.marketDates.KRX,runDate);
  assert.equal(out.prepared.evidence.closingPrices.marketDates.US,prior.inputs.closingPrices.marketDates.US);
  assert.deepEqual(x.f.head(),head);assert.equal(x.links(),0);
