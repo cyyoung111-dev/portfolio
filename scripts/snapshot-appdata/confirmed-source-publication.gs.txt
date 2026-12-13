@@ -1355,3 +1355,36 @@ function _dec18UnattendedAdmission734_(policy, run, proof, inspect, now) {
   source:{...run.expectedSource},proofs:[proof.rawSha,proof.resultSha,proof.calendarSha,proof.coverageSha,
    proof.impactSha,proof.providerReceiptSha]};
 }
+
+// Resolve the owner's pinned pilot policy from private immutable AppData.
+// Never accept an HTTP/scheduler-supplied policy body or a self-asserted hash.
+// Admission remains non-mutating; the publication bridge must recheck this
+// pointer under the existing lease immediately before linking.
+function _readDec18UnattendedPolicy734_(env,cfg){
+ const fail=k=>{throw Error('DEC18_POLICY_'+k);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!cfg||typeof cfg.epoch!=='string'||!cfg.epoch||!env||
+    ['get','readAppData','hash','now','projectId'].some(k=>typeof env[k]!=='function')||
+    env.projectId()!==cfg.projectId)fail('IDENTITY');
+ const key='confirmed_install_'+cfg.epoch+'_unattended_policy_ref';
+ const raw=env.get(key);
+ if(raw===null)return null;
+ const ref=JSON.parse(raw);
+ if(!ref||!hex(ref.sha)||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id||'')||
+    ref.name!=='portfolio-owner-'+cfg.epoch+'-unattended-policy-734-'+ref.sha+'.json')fail('REFERENCE');
+ const file=env.readAppData(ref);
+ if(!file||file.name!==ref.name||typeof file.text!=='string'||env.hash(file.text)!==ref.sha)fail('DIGEST');
+ const body=JSON.parse(file.text);
+ if(!body||body.kind!=='unattended-policy-734'||body.ownerApproved!==true||
+    body.approvalReceipt!=='issue734-comment-7666075047'||
+    Object.prototype.hasOwnProperty.call(body,'policySha')||
+    ['epoch','projectId','cloudAppId','packageSha'].some(k=>body[k]!==cfg[k]))fail('IDENTITY');
+ const now=env.now();
+ if(!Number.isSafeInteger(now)||!Number.isSafeInteger(body.notBefore)||
+    !Number.isSafeInteger(body.expiresAt)||body.notBefore<Date.parse('2026-12-14T00:00:00+09:00')||
+    body.expiresAt>Date.parse('2026-12-18T23:59:00+09:00')||
+    body.expiresAt<=body.notBefore||body.state!=='ACTIVE'||now<body.notBefore||now>=body.expiresAt||
+    !hex(body.followupPlanSha))fail('WINDOW');
+ if(env.get(key)!==raw)fail('POINTER_DRIFT');
+ return {...body,policySha:ref.sha};
+}

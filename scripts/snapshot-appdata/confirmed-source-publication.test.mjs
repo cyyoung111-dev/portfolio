@@ -688,3 +688,25 @@ test('12/18 pilot admission is scoped, expires and never infers approval from co
  assert.equal(a({},fx,{...f,publishedDate:'2026-12-00'},live,'2026-12-15T22:10:00').reason,'FX_SCOPE');
  assert.equal(a({},fx,{...f,effectiveDateProofSha:null},live,'2026-12-15T22:10:00').reason,'FX_SCOPE');
 });
+
+test('pilot policy reader binds immutable owner record to actual application, expiry and pointer',()=>{
+ const cfg={epoch:'pilot-test',projectId:'test-project',cloudAppId:'test-cloud',packageSha:'a'.repeat(64)};
+ const now=Date.parse('2026-12-14T08:45:00+09:00');
+ const body={...cfg,kind:'unattended-policy-734',ownerApproved:true,approvalReceipt:'issue734-comment-7666075047',
+  state:'ACTIVE',notBefore:Date.parse('2026-12-14T00:00:00+09:00'),expiresAt:Date.parse('2026-12-18T23:59:00+09:00'),followupPlanSha:'b'.repeat(64)};
+ function fixture(changes={},override={}){
+  const raw=JSON.stringify({...body,...changes}),sha=hash(raw),name='portfolio-owner-'+cfg.epoch+'-unattended-policy-734-'+sha+'.json';
+  const ref=JSON.stringify({id:'synthetic_policy_record_123',sha,name});
+  const env={get:k=>{assert.equal(k,'confirmed_install_pilot-test_unattended_policy_ref');return ref;},
+   readAppData:r=>({name,text:raw}),hash,now:()=>now,projectId:()=>cfg.projectId,...override};
+  return {env,sha,ref};
+ }
+ const a=fixture();assert.equal(ctx._readDec18UnattendedPolicy734_(a.env,cfg).policySha,a.sha);
+ assert.equal(ctx._readDec18UnattendedPolicy734_({...a.env,get:()=>null},cfg),null);
+ for(const changes of [{ownerApproved:false},{approvalReceipt:'unverified'},{policySha:'c'.repeat(64)},{epoch:'different'},{cloudAppId:'other'},{packageSha:'d'.repeat(64)}])
+  assert.throws(()=>ctx._readDec18UnattendedPolicy734_(fixture(changes).env,cfg),/DEC18_POLICY_IDENTITY/);
+ for(const changes of [{state:'REVOKED'},{expiresAt:now},{expiresAt:Date.parse('2026-12-19T00:00:00+09:00')},{followupPlanSha:null}])
+  assert.throws(()=>ctx._readDec18UnattendedPolicy734_(fixture(changes).env,cfg),/DEC18_POLICY_WINDOW/);
+ assert.throws(()=>ctx._readDec18UnattendedPolicy734_({...a.env,readAppData:r=>({name:r.name,text:'{}'})},cfg),/DEC18_POLICY_DIGEST/);
+ let count=0;assert.throws(()=>ctx._readDec18UnattendedPolicy734_({...a.env,get:()=>++count===1?a.ref:null},cfg),/DEC18_POLICY_POINTER_DRIFT/);
+});
