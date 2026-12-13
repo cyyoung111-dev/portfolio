@@ -8,3 +8,34 @@ const body="\nconst out=[];\nfunction check(name,fn){try{fn();out.push([name,tru
 const results=new Function('fixtureHash','LEGACY_CODE',sources+'\n'+body)(v=>createHash('sha256').update(v,'utf8').digest('hex'),read('legacy-retirement-owner-evidence734'));
 assert.equal(results.length,11);
 for(const [name,ok,detail] of results)test(name,()=>assert.equal(ok,true,detail));
+
+test('expired recovery GAS adapter uses real non-blocking authority lock and trusted source reads',()=>{
+ const build=new Function('_ownerControlRecordGasEnv1680_','PropertiesService','LockService','_confirmedInputGasPort_',
+  '_makeConfirmedInputAuthority_','_ownerRecoverExpiredControl734_','_confirmedInputCanonical_',
+  read('owner-private-runtime-ports734').slice(read('owner-private-runtime-ports734').indexOf('function _ownerRecoverExpiredControlGas734_'))+'\nreturn _ownerRecoverExpiredControlGas734_;');
+ for(const mode of ['pass','busy','throws']){
+  const events=[],cfg={projectId:'owner-project'},head={revision:5},source={sourceGeneration:5};
+  const base={projectId:()=>cfg.projectId,get:()=>JSON.stringify(cfg),
+   hash:s=>createHash('sha256').update(s).digest('hex')};
+  const port={lock(fn){events.push('authority-latch');return fn();}};
+  const adapter=build(()=>base,{getScriptProperties:()=>({deleteProperty:()=>events.push('consume')})},
+   {getScriptLock:()=>({tryLock(ms){assert.equal(ms,0);events.push('try');return mode!=='busy';},
+    releaseLock(){events.push('release');}})},()=>port,
+   p=>({inspect:()=>p.lock(()=>{events.push('inspect');return {source,head,pending:false};})}),
+   (env,old,next,observe)=>{
+    assert.equal(old,'old');assert.equal(next,'next');
+    assert.equal(observe().source,source);
+    return env.commitGuard(()=>{
+     const live=observe();assert.equal(live.source,source);assert.equal(live.pending,false);
+     assert.equal(live.headSha,base.hash(JSON.stringify(head)));
+     if(mode==='throws')throw Error('verification-failed');
+     env.remove('approval');return 'verified';
+    });
+   },JSON.stringify);
+  const run=()=>adapter('old','next',()=>({source:{sourceGeneration:999},pending:true,headSha:'untrusted'}));
+  if(mode==='pass')assert.equal(run(),'verified');
+  else assert.throws(run,mode==='busy'?/AUTHORITY_BUSY/:/verification-failed/);
+  assert.deepEqual(events,['authority-latch','inspect','try',
+   ...(mode==='busy'?[]:['inspect',...(mode==='pass'?['consume']:[]),'release'])]);
+ }
+});

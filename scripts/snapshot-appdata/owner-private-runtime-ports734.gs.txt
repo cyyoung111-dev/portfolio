@@ -112,3 +112,31 @@ function _ownerFenceRebindRenewalPorts734_(p){
  });
 }
 
+
+ 
+// Private GAS connector for the expired-control core. The owner evidence port
+// remains deliberately unbound here: it must read actual owner-reviewed
+// lock/exclusion, trigger inventory, backup and readiness evidence.
+function _ownerRecoverExpiredControlGas734_(expected,candidate,observeOwnerEvidence){
+ if(typeof observeOwnerEvidence!=='function')throw Error('OWNER_EXPIRED_GAS_EVIDENCE_UNBOUND');
+ const base=_ownerControlRecordGasEnv1680_(),props=PropertiesService.getScriptProperties();
+ const cfg=JSON.parse(base.get('confirmed_install_config_v1')||'null');
+ if(!cfg||cfg.projectId!==base.projectId())throw Error('OWNER_EXPIRED_GAS_PROJECT');
+ const port=_confirmedInputGasPort_(cfg),authority=_makeConfirmedInputAuthority_(port,cfg);
+ let guarded=false;
+ const env={...base,remove:k=>props.deleteProperty(k),commitGuard(fn){
+  if(guarded)throw Error('OWNER_EXPIRED_GAS_REENTRANT');
+  const lock=LockService.getScriptLock();
+  if(!lock.tryLock(0))throw Error('OWNER_EXPIRED_GAS_AUTHORITY_BUSY');
+  guarded=true;
+  try{return fn();}finally{guarded=false;lock.releaseLock();}
+ }};
+ return _ownerRecoverExpiredControl734_(env,expected,candidate,()=>{
+  const proof=observeOwnerEvidence();
+  const state=guarded
+   ?_makeConfirmedInputAuthority_({...port,lock:fn=>fn()},cfg).inspect()
+   :authority.inspect();
+  return {...proof,pending:state?.pending,source:state?.source,
+   headSha:state?.head?base.hash(_confirmedInputCanonical_(state.head)):null};
+ });
+}
