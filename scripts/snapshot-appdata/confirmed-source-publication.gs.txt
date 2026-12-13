@@ -787,7 +787,12 @@ function _runIndependentScheduledSource734_(request,io){
    const d=job.targetDate;
    if(!day(d)||d>today||!job.session||job.session.date!==d||job.session.market!=='KRX'||job.session.status!=='OPEN'||
      job.session.verified!==true||!hex(job.session.evidenceSha)||job.nhUnadjustedReviewed!==true||!hex(job.nhContractSha))fail('CLOSE_EVIDENCE');
-   const codes=prior.inputs.referenceData.data.codeRows.filter(r=>typeof r[0]==='string'&&/^[A-Z0-9]{6}$/.test(r[0])&&!/^F\d{5}$/.test(r[0])&&
+   const reference=prior.inputs.referenceData.data;
+   const ledger=prior.inputs.ledger?.data;
+   const newlyRegistered=new Set((reference.registrationJournal734||[]).map(r=>r.rowKey));
+   const activated=new Set(newlyRegistered.size&&Array.isArray(ledger)?ledger.filter(r=>r[0]<=d).map(r=>r[4]):[]);
+   const codes=reference.codeRows.filter(r=>
+    (!newlyRegistered.has(r[0])||activated.has(r[0]))&&typeof r[0]==='string'&&/^[A-Z0-9]{6}$/.test(r[0])&&!/^F\d{5}$/.test(r[0])&&
      ['','KRW'].includes(r[4])&&['KR','KRX','KOSPI','KOSDAQ','ETF'].includes(r[5])).map(r=>r[0]).sort();
    if(!codes.length||new Set(codes).size!==codes.length)fail('CODES');
    spec={kind:'CLOSE',date:d,codes,sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha};

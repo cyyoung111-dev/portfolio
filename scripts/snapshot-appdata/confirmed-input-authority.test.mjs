@@ -250,3 +250,27 @@ test('duplicate initial object, corrupt bytes and pending drift stop recovery',(
  assert.throws(()=>f.authority.recoverInitialization(proof.evidenceSha),/OBJECT_READBACK/);
  assert.equal(f.head(),null);assert.equal(f.count(),2);
 });
+
+test('authority persists one domestic reference append and rejects scope changes or erased registration metadata',()=>{
+ const f=fixture(),b=clone(f.bundle);
+ const baseline=['005930','Fixture original','주식','','KRW','KR'];
+ const r=['000001','Fixture new','ETF','','KRW','KR'];
+ const canonical=f.ctx._confirmedInputCanonical_;
+ b.inputs.referenceData.data={codeRows:[baseline],settings:{preserve:'fixture'}};
+ b.inputs.referenceData.contentSha=sha(canonical(b.inputs.referenceData.data));
+ const before=f.manifest(b);
+ f.authority.initialize(b,{...f.snapshot,source:before});
+ const next=clone(b);next.generation++;
+ const v=next.inputs.referenceData,payload=sha('instrument-payload');
+ v.data.codeRows.push(r);
+ v.data.registrationJournal734=[{eventId:'fixture-owner-register-event',payloadSha:payload,generation:2,kind:'referenceData',rowKey:r[0],rowSha:sha(canonical(r))}];
+ v.revision='owner-code-sha256:'+payload;v.contentSha=sha(canonical(v.data));
+ const over=clone(next);over.inputs.fx.revision='changed-elsewhere';
+ assert.throws(()=>f.authority.publishInputs(over,before),/REGISTRATION_SCOPE/);
+ const saved=f.authority.publishInputs(next,before);assert.equal(saved.outcome,'PERSISTED');
+ const stale=clone(next);stale.generation++;
+ stale.inputs.referenceData.data=clone(b.inputs.referenceData.data);
+ stale.inputs.referenceData.contentSha=sha(canonical(stale.inputs.referenceData.data));
+ assert.throws(()=>f.authority.publishInputs(stale,saved.source),/REGISTRATION_JOURNAL_DRIFT/);
+ assert.equal(f.capture().bundle.inputs.referenceData.data.registrationJournal734.length,1);
+});

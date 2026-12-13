@@ -187,3 +187,33 @@ test('correction is same-ID and queues from the earlier trade date without rolli
  assert.equal(f.bundle().inputs.ledger.data.length,1);
  assert.equal(f.bundle().inputs.ledger.data[0][13],correction.row[13]);assert.equal(f.writes(),2);
 });
+
+test('owner domestic master append preserves other inputs, can replay, and rejects duplicates and foreign registration',()=>{
+ const f=tradeAcceptanceFixture(),row=['000001','Fixture new','ETF','','KRW','KR'];
+ const req=f.command('2026-12-11',{kind:'referenceData',row,eventId:'fixture-instrument-001'});
+ const r=f.save(req);assert.equal(r.calculationRequired,false);assert.equal(r.receipt.rowKey,row[0]);
+ assert.equal(f.writes(),1);assert.equal(f.bundle().mutationJournal,undefined);
+ for(const k of ['ledger','closingPrices','fx','nav','fundUnits'])assert.deepEqual(f.bundle().inputs[k],f.initial.inputs[k]);
+ assert.deepEqual(f.bundle().inputs.referenceData.data.settings,f.initial.inputs.referenceData.data.settings);
+ assert.deepEqual(f.bundle().inputs.referenceData.marketDates,f.initial.inputs.referenceData.marketDates);
+ assert.deepEqual(clone(f.save(req,undefined,()=>{throw Error('active publication');}).receipt),clone(r.receipt));
+ const variant=clone(req);variant.row[1]='Changed payload';assert.throws(()=>f.save(variant),/EVENT_REUSED/);
+ const duplicate=f.command('2026-12-11',{kind:'referenceData',row:['000002',row[1],'주식','','KRW','KR'],eventId:'fixture-instrument-002'});
+ assert.throws(()=>f.save(duplicate),/INSTRUMENT_EXISTS/);
+ const us=f.command('2026-12-11',{kind:'referenceData',row:['AAPL','Fixture US','주식','','USD','US'],eventId:'fixture-instrument-003'});
+ assert.throws(()=>f.save(us),/INSTRUMENT_REQUEST/);
+ assert.throws(()=>f.save({...req,eventId:'fixture-instrument-004'}),/STALE_CHECKPOINT/);
+ const t=f.command('2026-12-11',{eventId:'fixture-trade-registration',row:['2026-12-11','buy','Fixture account',row[1],row[0],2,100,'ETF','',0,0,'','','fixture-new-code-trade']});
+ assert.equal(f.save(t).calculationRequired,true);assert.equal(f.writes(),2);
+ assert.equal(f.bundle().inputs.referenceData.data.registrationJournal734.length,1);
+});
+test('registered row hash and cross-journal request IDs fail closed',()=>{
+ const f=tradeAcceptanceFixture();
+ const req=f.command('2026-12-11',{kind:'referenceData',row:['000002','Fixture new','주식','','KRW','KR'],eventId:'fixture-instrument-005'});
+ f.save(req);
+ const withDifferentName=f.bundle(),v=withDifferentName.inputs.referenceData;
+ v.data.codeRows.at(-1)[1]='Tampered name';v.contentSha=sha(canonical(v.data));
+ assert.throws(()=>manifest(withDifferentName),/REGISTRATION_ROW_DRIFT/);
+ assert.throws(()=>f.save(f.command('2026-12-11',{eventId:req.eventId})),/EVENT_REUSED/);
+ assert.equal(f.writes(),1);
+});

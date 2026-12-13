@@ -78,6 +78,24 @@ function _confirmedInputManifest_(bundle,hash){
   }
   manifest.mutationJournalSha=hash(_confirmedInputCanonical_(journal));
  }
+ const ref=bundle.inputs.referenceData.data;
+ if(Object.prototype.hasOwnProperty.call(ref,'registrationJournal734')){
+  const journal=ref.registrationJournal734,rows=ref.codeRows,seen=new Set((bundle.mutationJournal||[]).map(e=>e.eventId));let last=1;
+  if(!Array.isArray(journal)||!Array.isArray(rows))fail('REGISTRATION_JOURNAL');
+  const byCode=new Map();
+  for(const r of rows){
+   if(!Array.isArray(r)||r.length!==6||byCode.has(r[0]))fail('REGISTRATION_ROW_DRIFT');
+   byCode.set(r[0],r);
+  }
+  const codes=new Set();
+  for(const e of journal){
+   if(!keys(e,['eventId','payloadSha','generation','kind','rowKey','rowSha'])||!ident(e.eventId)||seen.has(e.eventId)||
+      e.kind!=='referenceData'||!hex(e.payloadSha)||!hex(e.rowSha)||typeof e.rowKey!=='string'||codes.has(e.rowKey)||
+      !Number.isSafeInteger(e.generation)||e.generation<=last||e.generation>bundle.generation)fail('REGISTRATION_JOURNAL');
+   const r=byCode.get(e.rowKey);if(!r||hash(_confirmedInputCanonical_(r))!==e.rowSha)fail('REGISTRATION_ROW_DRIFT');
+   codes.add(e.rowKey);seen.add(e.eventId);last=e.generation;
+  }
+ }
  const manifestSha=hash(_confirmedInputCanonical_(manifest));
  if(!hex(manifestSha))fail('HASH_UNVERIFIED');
  return {manifest,source:{ledgerSha:components.ledger.contentSha,navSha:components.nav.contentSha,

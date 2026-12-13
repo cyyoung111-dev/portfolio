@@ -7,14 +7,16 @@ function _applyConfirmedDeviceMutation_(authority,req,hash,verifyNav,admitNewMut
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
  const clone=v=>JSON.parse(_confirmedInputCanonical_(v));
- if(!req||!['ledger','nav'].includes(req.kind)||typeof req.eventId!=='string'||
+ if(!req||!['ledger','nav','referenceData'].includes(req.kind)||typeof req.eventId!=='string'||
     !/^[A-Za-z0-9_-]{16,100}$/.test(req.eventId)||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5||
-    !Array.isArray(req.row)||req.row.length!==(req.kind==='ledger'?14:9)||
-    !(req.expectedRowSha===null||hex(req.expectedRowSha))||!day(req.date)||!day(req.row[0])||req.row[0]>req.date||
+    !Array.isArray(req.row)||req.row.length!==(req.kind==='ledger'?14:req.kind==='nav'?9:6)||
+    !(req.expectedRowSha===null||hex(req.expectedRowSha))||!day(req.date)||(req.kind!=='referenceData'&&(!day(req.row[0])||req.row[0]>req.date))||
     !req.row.every(v=>typeof v==='string'||(typeof v==='number'&&Number.isFinite(v))))fail('REQUEST');
+ if(req.kind==='referenceData')return _registerConfirmedDomesticInstrument_(authority,req,hash,admitNewMutation);
  const payloadSha=hash(_confirmedInputCanonical_([req.epoch,req.kind,req.eventId,req.checkpoint,req.date,req.row,req.expectedRowSha]));
  const cap=authority.io.lock(()=>({bundle:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
  const prior=cap.bundle,current=_confirmedInputManifest_(prior,hash).source,journal=prior.mutationJournal||[];
+ if((prior.inputs.referenceData.data.registrationJournal734||[]).some(e=>e.eventId===req.eventId))fail('EVENT_REUSED');
  const previous=journal.find(e=>e.eventId===req.eventId);
  if(previous){
   if(previous.payloadSha!==payloadSha)fail('EVENT_REUSED');
@@ -70,4 +72,42 @@ function _applyConfirmedDeviceMutation_(authority,req,hash,verifyNav,admitNewMut
  const readback=authority.io.lock(()=>authority.io.readCommittedInputs());
  if(!same(readback,next))fail('READBACK');
  return {receipt,reused:false,currentSource:result.source,calculationRequired:true};
+}
+
+// Independent domestic stock/ETF registration. The receiver must bind an
+// authenticated owner session; do not accept a generic device credential.
+function _registerConfirmedDomesticInstrument_(authority,req,hash,admit){
+ const fail=k=>{throw Error('CONFIRMED_MUTATION_'+k);};
+ const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
+ const row=req?.row;
+ if(!Array.isArray(row)||row.length!==6||typeof row[0]!=='string'||!/^\d[A-Z0-9]{5}$/.test(row[0])||
+    row[0]==='000000'||typeof row[1]!=='string'||row[1]!==row[1].trim()||!row[1]||row[1].length>120||
+    ['constructor','prototype','__proto__'].includes(row[1].toLowerCase())||/^[=+@-]/.test(row[1])||
+    !['주식','ETF'].includes(row[2])||row[3]!==''||row[4]!=='KRW'||row[5]!=='KR'||
+    req.expectedRowSha!==null)fail('INSTRUMENT_REQUEST');
+ const payloadSha=hash(canonical([req.epoch,req.kind,req.eventId,req.checkpoint,req.date,row]));
+ const cap=authority.io.lock(()=>({bundle:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
+ const prior=cap.bundle,current=_confirmedInputManifest_(prior,hash).source,ref=prior.inputs.referenceData.data;
+ const history=ref.registrationJournal734||[];
+ if((prior.mutationJournal||[]).some(e=>e.eventId===req.eventId))fail('EVENT_REUSED');
+ const prev=history.find(e=>e.eventId===req.eventId);
+ if(prev){
+  if(prev.payloadSha!==payloadSha)fail('EVENT_REUSED');
+  return {receipt:prev,reused:true,currentSource:current,calculationRequired:false};
+ }
+ if(req.epoch!==cap.snapshot.epoch||!same(req.checkpoint,[req.epoch,cap.snapshot.generation,cap.snapshot.digest,current.sourceGeneration,current.manifestSha]))fail('STALE_CHECKPOINT');
+ if(typeof admit==='function')admit(current);
+ if(!Array.isArray(ref.codeRows)||!ref.settings||typeof ref.settings!=='object'||Array.isArray(ref.settings))fail('REFERENCE');
+ if(ref.codeRows.some(r=>r[0]===row[0]||String(r[1]).trim()===row[1]))fail('INSTRUMENT_EXISTS');
+ if(prior.inputs.ledger.data.some(r=>r[4]===row[0])||prior.inputs.closingPrices.data.some(r=>r[1]===row[0]))fail('INSTRUMENT_LEGACY_HISTORY');
+ const next=JSON.parse(canonical(prior)),component=next.inputs.referenceData;
+ next.generation=prior.generation+1;
+ const receipt={eventId:req.eventId,payloadSha,generation:next.generation,kind:'referenceData',rowKey:row[0],rowSha:hash(canonical(row))};
+ component.data.codeRows.push(row.slice());component.data.registrationJournal734=[...history,receipt];
+ component.revision='owner-code-sha256:'+payloadSha;
+ component.contentSha=hash(canonical(component.data));
+ const verified=_confirmedInputManifest_(next,hash).source,result=authority.publishInputs(next,current);
+ if(result.outcome!=='PERSISTED'||!same(result.source,verified))fail('PUBLICATION');
+ if(!same(authority.io.lock(()=>authority.io.readCommittedInputs()),next))fail('READBACK');
+ return {receipt,reused:false,currentSource:result.source,calculationRequired:false};
 }
