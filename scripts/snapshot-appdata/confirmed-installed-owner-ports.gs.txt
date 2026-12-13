@@ -205,6 +205,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
  // committed impact list. This never links or reactivates a publication.
  function readRecoveredImpactAudit(source,headSha){
   const live=controlSnapshot(),c=live.control;
+  if(!same(json(prefix+'control_ref'),live.ref))fail('RECOVERED_IMPACT_DRIFT');
   if(c.mode!=='CONFIRMED'||!c.writesOpen||!c.routeActive||c.publicationRef)return null;
   const key=prefix+'pilot734_recovered_impact_ref',raw=prop(key);
   if(raw===null)return null;
