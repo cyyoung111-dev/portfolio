@@ -1537,3 +1537,69 @@ function _ownerControlEnvelopeGasRead734_(props){
   },cfg.maxObjectBytes);
  }};
 }
+
+// Bind a separately reviewed, already stored append-only distribution history.
+// No financial input, calculation, control, publication, schedule, or old
+// writer changes. The old immutable history remains available for audit.
+// The owner must retain raw provider evidence and review it independently.
+function _ownerBindReviewedDividendHistory734_(env,authority,expected,candidate,reviewRef){
+ const fail=k=>{throw Error('OWNER_DIVIDEND_BIND_'+k);};
+ const canon=_confirmedInputCanonical_,same=(a,b)=>canon(a)===canon(b);
+ const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ const config=env.get('confirmed_install_config_v1'),cfg=JSON.parse(config);
+ const prefix='confirmed_install_'+cfg.epoch+'_',key=prefix+'dividend_history_ref';
+ const {read,current}=_ownerControlCandidateVerifier1680_(env);
+ return env.withUserLock(()=>{
+  const raw=env.get(key),controlRef=current();
+  if(!raw||!expected||!candidate||!reviewRef||!same(JSON.parse(raw),expected)||same(expected,candidate))
+   fail('POINTER');
+  const prior=read(expected,'dividend-history'),next=read(candidate,'dividend-history'),
+   review=read(reviewRef,'dividend-refresh-review');
+  const before=authority.inspect();
+  if(!before||before.pending!==false||!before.source||!hex(before.source.manifestSha)||
+     !Number.isSafeInteger(before.source.sourceGeneration)||before.source.sourceGeneration<1||
+     review.ownerReviewed!==true||review.sourceEvidenceVerified!==true||
+     review.scope!=='SEIBRO_APPEND_ONLY'||!same(review.previousRef,expected)||
+     !same(review.source,before.source)||!hex(review.registeredMasterSha)||
+     !hex(review.collectionEvidenceSha)||!Number.isSafeInteger(review.expiresAt)||
+     review.expiresAt<=env.now()||next.sourceReceiptSha!==reviewRef.sha||
+     review.rowsSha!==next.rowsSha||review.capturedAt!==next.capturedAt||
+     !Number.isSafeInteger(prior.capturedAt)||!Number.isSafeInteger(next.capturedAt)||
+     next.capturedAt<prior.capturedAt||next.capturedAt>env.now()||
+     !Array.isArray(prior.rows)||!Array.isArray(next.rows)||next.rows.length<=prior.rows.length||
+     !same(next.rows.slice(0,prior.rows.length),prior.rows))fail('REVIEW_OR_APPEND');
+  // Use the deployed reader for both records, with a prospective pointer
+  // override only for candidate validation. Neither call mutates storage.
+  function verify(ref,override){
+   const ports=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn(),
+    get:k=>override&&k===key?JSON.stringify(ref):env.get(k)});
+   return ports.operatingIo.withExecutionLease(()=>{
+    const c=ports.ownerIo.readOwnerControl();
+    if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)fail('CONTROL');
+    const d=ports.operatingIo.readDividendHistory();
+    if(!d.available||d.receiptSha!==ref.sha)fail('READBACK');
+    return d;
+   });
+  }
+  const oldView=verify(expected,false),candidateView=verify(candidate,true);
+  if(candidateView.rowCount-oldView.rowCount!==next.rows.length-prior.rows.length||
+     !same(authority.inspect(),before)||env.get('confirmed_install_config_v1')!==config||
+     env.get(key)!==raw||!same(current(),controlRef)||env.now()>=review.expiresAt)fail('DRIFT');
+  // Only this dividend pointer changes; an uncertain acknowledgement must
+  // be reconciled read-only, never retried or rolled back automatically.
+  try{
+   env.set(key,JSON.stringify(candidate));
+   if(!same(JSON.parse(env.get(key)),candidate))fail('POINTER_UNCERTAIN');
+   const result=verify(candidate,false);
+   if(result.rowCount!==candidateView.rowCount||result.receiptSha!==candidate.sha||
+      !same(current(),controlRef))fail('READBACK');
+   return {outcome:'DIVIDEND_HISTORY_BOUND',receiptSha:candidate.sha,
+    addedCount:result.rowCount-oldView.rowCount,rowCount:result.rowCount,actualCashAvailable:false};
+  }catch(_){fail('COMMIT_UNCERTAIN_READ_ONLY_RECONCILIATION');}
+ });
+}
+function _ownerBindReviewedDividendHistoryGas734_(expected,candidate,reviewRef){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ const authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+ return _ownerBindReviewedDividendHistory734_(env,authority,expected,candidate,reviewRef);
+}

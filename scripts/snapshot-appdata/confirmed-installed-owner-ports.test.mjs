@@ -939,3 +939,51 @@ test('historical recovery audit preserves detached publication permission and re
   assert.throws(()=>audit(),/RECOVERED_IMPACT_/);
  }
 });
+
+function dividendBindFixture734(patch={}){
+ const f=fixture();f.control.mode='CONFIRMED';f.control.routeActive=true;f.control.writesOpen=true;f.setControl();
+ const scope='SEIBRO_PER_SHARE_DISTRIBUTION_ONLY',key=f.prefix+'dividend_history_ref';
+ const source={manifestSha:hash('current source'),sourceGeneration:5};
+ const priorRows=[['458730','KR7458730009','fixture','2026-10-30','2026-11-03',220,'2026-11-03 09:30:00','SEIBRO']];
+ const proof={ownerReviewed:true,sourceEvidenceVerified:true,scope,capturedAt:900,sourceReceiptSha:hash('prior evidence')};
+ const prior=f.put('dividend-history',{...proof,rows:priorRows,rowsSha:hash(ctx._confirmedInputCanonical_(priorRows))});
+ f.props.set(key,JSON.stringify(prior));
+ const rows=patch.rows||priorRows.concat([['458730','KR7458730009','fixture','2026-11-30','2026-12-03',230,'2026-12-03 09:30:00','SEIBRO']]);
+ const rowsSha=hash(ctx._confirmedInputCanonical_(rows));
+ const review=f.put('dividend-refresh-review',{ownerReviewed:true,sourceEvidenceVerified:true,scope:'SEIBRO_APPEND_ONLY',
+  previousRef:prior,source,registeredMasterSha:hash('master'),collectionEvidenceSha:hash('raw proofs'),
+  rowsSha,capturedAt:950,expiresAt:1800,...patch.review});
+ const next=f.put('dividend-history',{...proof,rows,rowsSha,capturedAt:950,sourceReceiptSha:review.sha,...patch.next});
+ const authority={inspect:()=>({source,pending:false,head:{generation:13}})};
+ const run=(env=f.env,a=authority)=>ctx._ownerBindReviewedDividendHistory734_(env,a,prior,next,review);
+ return {...f,prior,priorRows,next,review,key,run,authority};
+}
+test('reviewed dividend append changes only its independent pointer and keeps old immutable history',()=>{
+ const f=dividendBindFixture734(),before=new Map(f.props),size=f.files.size;
+ const out=f.run();
+ assert.equal(out.outcome,'DIVIDEND_HISTORY_BOUND');assert.equal(out.addedCount,1);assert.equal(out.rowCount,2);
+ assert.equal(out.actualCashAvailable,false);assert.equal(f.files.size,size);
+ assert.equal(JSON.parse(f.props.get(f.key)).sha,f.next.sha);
+ for(const [k,v] of before)if(k!==f.key)assert.equal(f.props.get(k),v);
+ assert.ok(f.files.has(f.prior.id));assert.throws(()=>f.run(),/POINTER/);
+});
+test('dividend bind rejects changed old rows, no additions, duplicate events and unreviewed proof',()=>{
+ const orig=dividendBindFixture734().priorRows;
+ for(const patch of [{rows:orig},{rows:[orig[0].map((v,i)=>i===5?221:v),orig[0]]},
+  {rows:orig.concat(orig)},{review:{ownerReviewed:false}},{review:{expiresAt:1000}},
+  {review:{source:{manifestSha:hash('wrong'),sourceGeneration:5}}},{next:{sourceReceiptSha:hash('wrong')}}]){
+  const f=dividendBindFixture734(patch);
+  assert.throws(()=>f.run(),/REVIEW_OR_APPEND|DIVIDEND_DUPLICATE/);
+  assert.equal(JSON.parse(f.props.get(f.key)).sha,f.prior.sha);
+ }
+});
+test('dividend bind detects source drift and uncertain post-write readback without rollback',()=>{
+ const f=dividendBindFixture734();let n=0;
+ assert.throws(()=>f.run(f.env,{inspect:()=>({...f.authority.inspect(),head:{generation:++n}})}),/DRIFT/);
+ assert.equal(JSON.parse(f.props.get(f.key)).sha,f.prior.sha);
+ const g=dividendBindFixture734();let writes=0,committed=false;
+ const env={...g.env,set(k,v){g.env.set(k,v);if(k===g.key){writes++;committed=true;}},
+  readAppData(r){if(committed&&r.id===g.next.id)throw Error('provider error');return g.env.readAppData(r);}};
+ assert.throws(()=>g.run(env),/COMMIT_UNCERTAIN_READ_ONLY_RECONCILIATION/);
+ assert.equal(writes,1);assert.equal(JSON.parse(g.props.get(g.key)).sha,g.next.sha);
+});
