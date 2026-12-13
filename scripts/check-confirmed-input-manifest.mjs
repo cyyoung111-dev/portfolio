@@ -188,7 +188,7 @@ test('correction is same-ID and queues from the earlier trade date without rolli
  assert.equal(f.bundle().inputs.ledger.data[0][13],correction.row[13]);assert.equal(f.writes(),2);
 });
 
-test('owner domestic master append preserves other inputs, can replay, and rejects duplicates and foreign registration',()=>{
+test('owner domestic master append preserves other inputs, can replay, and rejects duplicates and invalid foreign registration',()=>{
  const f=tradeAcceptanceFixture(),row=['000001','Fixture new','ETF','','KRW','KR'];
  const req=f.command('2026-12-11',{kind:'referenceData',row,eventId:'fixture-instrument-001'});
  const r=f.save(req);assert.equal(r.calculationRequired,false);assert.equal(r.receipt.rowKey,row[0]);
@@ -200,7 +200,7 @@ test('owner domestic master append preserves other inputs, can replay, and rejec
  const variant=clone(req);variant.row[1]='Changed payload';assert.throws(()=>f.save(variant),/EVENT_REUSED/);
  const duplicate=f.command('2026-12-11',{kind:'referenceData',row:['000002',row[1],'주식','','KRW','KR'],eventId:'fixture-instrument-002'});
  assert.throws(()=>f.save(duplicate),/INSTRUMENT_EXISTS/);
- const us=f.command('2026-12-11',{kind:'referenceData',row:['AAPL','Fixture US','주식','','USD','US'],eventId:'fixture-instrument-003'});
+ const us=f.command('2026-12-11',{kind:'referenceData',row:['AAPL','Fixture US','주식','','KRW','US'],eventId:'fixture-instrument-003'});
  assert.throws(()=>f.save(us),/INSTRUMENT_REQUEST/);
  assert.throws(()=>f.save({...req,eventId:'fixture-instrument-004'}),/STALE_CHECKPOINT/);
  const t=f.command('2026-12-11',{eventId:'fixture-trade-registration',row:['2026-12-11','buy','Fixture account',row[1],row[0],2,100,'ETF','',0,0,'','','fixture-new-code-trade']});
@@ -216,4 +216,27 @@ test('registered row hash and cross-journal request IDs fail closed',()=>{
  assert.throws(()=>manifest(withDifferentName),/REGISTRATION_ROW_DRIFT/);
  assert.throws(()=>f.save(f.command('2026-12-11',{eventId:req.eventId})),/EVENT_REUSED/);
  assert.equal(f.writes(),1);
+});
+
+test('dormant US registration preserves null US date and blocks trades until separately confirmed source',()=>{
+ const f=tradeAcceptanceFixture();
+ // Existing synthetic fixture has a US date for other sources; a newly
+ // registered ticker still cannot use that date as its own quote evidence.
+ const req=f.command('2026-12-11',{kind:'referenceData',row:['NVDA','Fixture US','주식','','USD','US'],eventId:'fixture-us-register-001'});
+ const r=f.save(req);assert.equal(r.calculationRequired,false);
+ assert.equal(f.writes(),1);
+ for(const k of ['ledger','closingPrices','fx','nav','fundUnits'])assert.deepEqual(f.bundle().inputs[k],f.initial.inputs[k]);
+ assert.deepEqual(clone(f.save(req).receipt),clone(r.receipt));
+ const trade=f.command('2026-12-11',{eventId:'fixture-us-trade-001',row:['2026-12-11','buy','','Fixture US','NVDA',1,140000,'주식','',0,0,100,1400,'fixture-us-trade-key']});
+ assert.throws(()=>f.save(trade),/INSTRUMENT_US_SOURCE_REQUIRED/);assert.equal(f.writes(),1);
+ const b=f.bundle(),set=(n,v)=>{b.inputs[n].data=v;b.inputs[n].contentSha=sha(canonical(v));};
+ set('closingPrices',[[date,'005930','Fixture stock',100,'','NH_CLOSE']]);
+ set('referenceData',{...b.inputs.referenceData.data,codeRows:[['005930','Fixture stock','주식','','KRW','KR'],req.row]});
+ set('fundUnits',[]);b.inputs.closingPrices.marketDates.US=null;
+ assert.equal(manifest(b).manifest.components.closingPrices.marketDates.US,null);
+ const q=clone(b);q.inputs.referenceData.data.registrationJournal734=[];q.inputs.referenceData.contentSha=sha(canonical(q.inputs.referenceData.data));
+ assert.throws(()=>manifest(q),/MARKET_DATE_UNVERIFIED/);
+ set('ledger',[trade.row]);assert.throws(()=>manifest(b),/MARKET_DATE_UNVERIFIED/);
+ set('ledger',[]);set('closingPrices',[[date,'005930','Fixture stock',100,'','NH_CLOSE'],[date,'NVDA','Fixture US',100,'','NH_CLOSE']]);
+ assert.throws(()=>manifest(b),/MARKET_DATE_UNVERIFIED/);
 });

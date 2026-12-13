@@ -12,7 +12,7 @@ function _applyConfirmedDeviceMutation_(authority,req,hash,verifyNav,admitNewMut
     !Array.isArray(req.row)||req.row.length!==(req.kind==='ledger'?14:req.kind==='nav'?9:6)||
     !(req.expectedRowSha===null||hex(req.expectedRowSha))||!day(req.date)||(req.kind!=='referenceData'&&(!day(req.row[0])||req.row[0]>req.date))||
     !req.row.every(v=>typeof v==='string'||(typeof v==='number'&&Number.isFinite(v))))fail('REQUEST');
- if(req.kind==='referenceData')return _registerConfirmedDomesticInstrument_(authority,req,hash,admitNewMutation);
+ if(req.kind==='referenceData')return _registerConfirmedInstrument_(authority,req,hash,admitNewMutation);
  const payloadSha=hash(_confirmedInputCanonical_([req.epoch,req.kind,req.eventId,req.checkpoint,req.date,req.row,req.expectedRowSha]));
  const cap=authority.io.lock(()=>({bundle:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
  const prior=cap.bundle,current=_confirmedInputManifest_(prior,hash).source,journal=prior.mutationJournal||[];
@@ -31,6 +31,13 @@ function _applyConfirmedDeviceMutation_(authority,req,hash,verifyNav,admitNewMut
  const codes=next.inputs.referenceData.data.codeRows;
  const code=req.kind==='ledger'?row[4]:row[1],name=req.kind==='ledger'?row[3]:row[2];
  if(!Array.isArray(codes)||!codes.some(r=>r[0]===code&&r[1]===name))fail('REFERENCE');
+ if(req.kind==='ledger'&&codes.some(r=>r[0]===code&&r[4]==='USD'&&r[5]==='US')&&
+    (prior.inputs.referenceData.data.registrationJournal734||[]).some(e=>e.rowKey===code)){
+  // First trade in a newly registered US instrument requires its own
+  // confirmed regular close, not merely another US symbol's market date.
+  const usDate=prior.inputs.closingPrices.marketDates.US;
+  if(!usDate||!prior.inputs.closingPrices.data.some(r=>r[1]===code&&r[0]<=usDate&&r[5]==='NH_CLOSE'&&typeof r[3]==='number'&&r[3]>0))fail('INSTRUMENT_US_SOURCE_REQUIRED');
+ }
  // Ledger trade ID is immutable across a correction; NAV key is date/code/
  // public source date/provider. Changing that key is a separate reviewed operation.
  const key=r=>req.kind==='ledger'?r[13]:_confirmedInputCanonical_([r[0],r[1],r[4],r[8]]);
@@ -74,16 +81,18 @@ function _applyConfirmedDeviceMutation_(authority,req,hash,verifyNav,admitNewMut
  return {receipt,reused:false,currentSource:result.source,calculationRequired:true};
 }
 
-// Independent domestic stock/ETF registration. The receiver must bind an
+// Independent stock/ETF registration, including dormant US instruments. The receiver must bind an
 // authenticated owner session; do not accept a generic device credential.
-function _registerConfirmedDomesticInstrument_(authority,req,hash,admit){
+function _registerConfirmedInstrument_(authority,req,hash,admit){
  const fail=k=>{throw Error('CONFIRMED_MUTATION_'+k);};
  const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
  const row=req?.row;
- if(!Array.isArray(row)||row.length!==6||typeof row[0]!=='string'||!/^\d[A-Z0-9]{5}$/.test(row[0])||
+ const domestic=Array.isArray(row)&&row[4]==='KRW'&&row[5]==='KR'&&/^\d[A-Z0-9]{5}$/.test(row[0]);
+ const us=Array.isArray(row)&&row[4]==='USD'&&row[5]==='US'&&/^[A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)*$/.test(row[0])&&row[0].length<=12&&!/^F\d{5}$/.test(row[0])&&!['CONSTRUCTOR','PROTOTYPE','__PROTO__'].includes(row[0]);
+ if(!Array.isArray(row)||row.length!==6||typeof row[0]!=='string'||(!domestic&&!us)||
     row[0]==='000000'||typeof row[1]!=='string'||row[1]!==row[1].trim()||!row[1]||row[1].length>120||
     ['constructor','prototype','__proto__'].includes(row[1].toLowerCase())||/^[=+@-]/.test(row[1])||
-    !['주식','ETF'].includes(row[2])||row[3]!==''||row[4]!=='KRW'||row[5]!=='KR'||
+    !['주식','ETF'].includes(row[2])||row[3]!==''||
     req.expectedRowSha!==null)fail('INSTRUMENT_REQUEST');
  const payloadSha=hash(canonical([req.epoch,req.kind,req.eventId,req.checkpoint,req.date,row]));
  const cap=authority.io.lock(()=>({bundle:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
@@ -99,7 +108,8 @@ function _registerConfirmedDomesticInstrument_(authority,req,hash,admit){
  if(typeof admit==='function')admit(current);
  if(!Array.isArray(ref.codeRows)||!ref.settings||typeof ref.settings!=='object'||Array.isArray(ref.settings))fail('REFERENCE');
  if(ref.codeRows.some(r=>r[0]===row[0]||String(r[1]).trim()===row[1]))fail('INSTRUMENT_EXISTS');
- if(prior.inputs.ledger.data.some(r=>r[4]===row[0])||prior.inputs.closingPrices.data.some(r=>r[1]===row[0]))fail('INSTRUMENT_LEGACY_HISTORY');
+ if(prior.inputs.ledger.data.some(r=>r[4]===row[0])||prior.inputs.closingPrices.data.some(r=>r[1]===row[0])||
+    prior.inputs.nav.data.some(r=>r[1]===row[0])||prior.inputs.fundUnits.data.some(r=>r[0]===row[0]))fail('INSTRUMENT_LEGACY_HISTORY');
  const next=JSON.parse(canonical(prior)),component=next.inputs.referenceData;
  next.generation=prior.generation+1;
  const receipt={eventId:req.eventId,payloadSha,generation:next.generation,kind:'referenceData',rowKey:row[0],rowSha:hash(canonical(row))};
