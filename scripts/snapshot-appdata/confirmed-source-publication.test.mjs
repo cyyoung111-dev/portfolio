@@ -1238,3 +1238,61 @@ test('rolling admission holds on policy, live state, receipt, dates, route or am
   const f=rollingAdmissionFixture();edit(f);assert.equal(f.admit().reason,reason);
  }
 });
+
+function rollingBatchFixture(){
+ const x=scheduledLinkFixture(),cfg=x.cfg,prior=x.f.initial,source=x.expectedSource;
+ const runDate='2026-12-21',now=Date.parse(runDate+'T19:20:00+09:00'),begin=Date.parse('2026-12-19T00:00:00+09:00');
+ const {window,days}=rollingDomesticFixture(),consumerSha=hash('consumer');
+ const policyRef=x.put('rolling-domestic-policy-734',{scope:'DOMESTIC_NAV_CLOSE_ONLY',ownerApproved:true,
+  approvalReceipt:'issue734-comment-123',state:'ACTIVE',maxPlanDays:31,notBefore:begin,expiresAt:begin+31*86400000});
+ x.set('rolling_domestic_policy_ref',policyRef);
+ const c=ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash),end=c.plan.expiresAt;
+ const calendarRef=x.put('rolling-domestic-calendar-review-734',{ownerReviewed:true,policySha:policyRef.sha,
+  reviewedAt:begin-1000,expiresAt:end,window,days,evidenceSha:c.evidenceSha,candidateSha:c.candidateSha});
+ const expectedActivePlanRef=x.plan;
+ const approvalRef=x.put('rolling-domestic-plan-approval-734',{ownerApproved:true,scope:'STAGE_DOMESTIC_COLLECTION_ONLY',
+  approvalReceipt:'issue734-comment-456',policyRef,calendarRef,expectedActivePlanRef,candidateSha:c.candidateSha,
+  approvedAt:begin-1000,expiresAt:end});
+ const plan=x.put('market-source-plan',{...c.plan,ownerReviewed:true,rollingApproval:{approvalRef,policyRef,calendarRef,
+  candidateSha:c.candidateSha,evidenceSha:c.evidenceSha,expectedActivePlanRef}});
+ x.set('market_source_plan_ref',plan);
+ const activation=x.put('rolling-domestic-activation-734',{ownerApproved:true,scope:'ACTIVATE_DOMESTIC_COLLECTION_AND_PUBLICATION',
+  approvalReceipt:'issue734-comment-789',expectedActivePlanRef,nextPlanRef:plan,policyRef,calendarRef,consumerSha,
+  approvedAt:begin-1000,expiresAt:end});
+ x.set('rolling_domestic_activation_'+plan.sha,activation);
+ const job=c.plan.jobs.find(j=>j.runDate===runDate&&j.kind==='CLOSE');
+ const spec={kind:'CLOSE',date:runDate,codes:['005930'],sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha};
+ const jobSha=hash(canonical(spec)),receipt=x.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',
+  confirmed:false,sourceEvidenceVerified:false,outcome:'SOURCE_ONLY',source,jobSha,planSha:plan.sha,job:spec,observedAt:now});
+ x.set('market_source_'+jobSha,receipt);
+ const rows=[[runDate,'005930','Domestic',130,'','NH_CLOSE']];
+ const e={kind:'closingPrices',provider:'NH_REGULAR_CLOSE',sourceDate:runDate,receiptSha:receipt.sha,
+  rows,rowsSha:hash(canonical(rows)),rawSha:hash('rolling raw'),confirmed:true,sourceEvidenceVerified:true};
+ const replay=x.put('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',publicationAuthorized:false,source,jobSha,
+  receiptSha:receipt.sha,extracts:[e],reviewSha:hash(canonical({source,receiptSha:receipt.sha,extracts:[e]}))});
+ x.set('market_replay_'+jobSha,replay);
+ const extract=x.put('market-date-extract',{scope:'VERIFIED_RAW_REPLAY_EXTRACT_ONLY',publicationAuthorized:false,
+  source,replayRef:replay,jobSha,sourceReceiptSha:receipt.sha,extract:e});
+ const env={...x.env,now:()=>now},later='2026-12-22';
+ const authority={inspect:()=>x.f.authority.inspect(),io:{lock:fn=>fn(),readCommittedInputs:()=>prior,
+  readState:()=>({rows:[[runDate],[later],[date]]})}};
+ const calc=args=>({confirmed:true,rows:[[args.date,'fixture']]});
+ return {x,job,receipt,activation,plan,run:(refs=[extract],sha=consumerSha)=>clone(ctx._prepareRollingScheduledMarketBatch734_(env,cfg,authority,x.expected,refs,calc)),
+  extract,jobSha};
+}
+test('rolling batch prepares exact close evidence and all impacted dates, without linking or touching other inputs',()=>{
+ const f=rollingBatchFixture(),head=f.x.f.head(),out=f.run();
+ assert.equal(out.outcome,'PREPARED_NOT_LINKED');assert.equal(out.linked,false);
+ assert.equal(out.activationSha,f.activation.sha);
+ assert.equal(out.proofs[0].proof.sessionSha,f.job.session.evidenceSha);
+ assert.equal(out.proofs[0].proof.nhContractSha,f.job.nhContractSha);
+ assert.equal(out.proofs[0].proof.providerReceiptSha,f.receipt.sha);
+ assert.deepEqual(out.prepared.impacts.map(a=>a.date),['2026-12-21','2026-12-22']);
+ assert.deepEqual(out.prepared.data.fx,clone(f.x.f.initial.inputs.fx.data));
+ assert.deepEqual(f.x.f.head(),head);assert.equal(f.x.links(),0);
+});
+test('rolling batch fails closed on missing replay, duplicate receipt, or wrong consumer',()=>{
+ const a=rollingBatchFixture();assert.throws(()=>a.run([a.extract,a.extract]),/ROLLING_MARKET_BATCH_DUPLICATE/);
+ const b=rollingBatchFixture();b.x.set('market_replay_'+b.jobSha,null);assert.throws(()=>b.run(),/MARKET_EXTRACT_READ734/);
+ const c=rollingBatchFixture();assert.throws(()=>c.run([c.extract],hash('wrong')),/ROLLING_DOMESTIC_ACTIVE_ACTIVATION/);
+});
