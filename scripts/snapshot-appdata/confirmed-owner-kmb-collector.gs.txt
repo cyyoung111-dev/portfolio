@@ -155,6 +155,35 @@ function _planKmbMar734_(target,existing,sourceRows,first,closed,today){
  return result('APPEND_CANDIDATE_ONLY',{candidate:[target,'USD',source.get(target),'KMB','MAR_2026']});
 }
 
+
+// Multi-day gap preparation from the SAME validated official response.
+// Preserve the existing single-day decision; never commit rows or invent
+// rates for closed/unpublished dates. An incomplete batch is not publishable.
+function _planKmbMarCatchup734_(target,existing,sourceRows,first,closed,today){
+ const initial=_planKmbMar734_(target,existing,sourceRows,first,closed,today);
+ if(initial.status!=='REVIEW_PREVIOUS_GAP')return initial;
+ const result=(status,extra={})=>({status,target,write:false,...extra});
+ const last=existing.filter(r=>r[1]==='USD').map(r=>r[0]).sort().pop();
+ const start=Date.parse(last+'T00:00:00Z')+86400000,end=Date.parse(target+'T00:00:00Z');
+ if(!Number.isFinite(start)||!Number.isFinite(end)||end-start>=30*86400000)
+  return result('FX_CATCHUP_RANGE_REVIEW_REQUIRED');
+ const known=existing.map(r=>r.slice()),candidates=[];
+ for(let ms=start;ms<=end;ms+=86400000){
+  const date=new Date(ms).toISOString().slice(0,10);
+  if([0,6].includes(new Date(ms).getUTCDay())||date==='2026-01-01'||closed.includes(date))continue;
+  // The first call validated every source row, including future-in-batch
+  // rows and duplicates. Each prefix retains the actual official overlap.
+  const prefix=[sourceRows[0],...sourceRows.slice(1).filter(r=>r[0].replace(/\//g,'-')<=date)];
+  const step=_planKmbMar734_(date,known,prefix,first,closed,today);
+  if(step.status!=='APPEND_CANDIDATE_ONLY')
+   return result('FX_CATCHUP_INCOMPLETE',{firstUnverified:date,reason:step.status});
+  candidates.push(step.candidate);known.push(step.candidate);
+ }
+ if(!candidates.length||candidates[candidates.length-1][0]!==target)
+  return result('FX_CATCHUP_INCOMPLETE',{firstUnverified:target});
+ return result('APPEND_BATCH_CANDIDATE_ONLY',{candidates,firstDate:candidates[0][0],lastDate:target});
+}
+
 function _ownerCollectKmbMar734_(target,existing,closed){
  const today=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd');
  const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
@@ -169,5 +198,7 @@ function _ownerCollectKmbMar734_(target,existing,closed){
  if(resp.getResponseCode()!==200)throw Error('KMB_MAR_TRANSPORT');
  const raw=resp.getContent(),rows=_decodeKmbXls734_(raw);
  const rawSha=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,raw).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
- return {..._planKmbMar734_(target,existing,rows,first,closed,today),rawSha,responseBytes:raw.length,first,rows,observedAt:new Date().toISOString()};
+ const plan=_planKmbMar734_(target,existing,rows,first,closed,today);
+ const catchup=plan.status==='REVIEW_PREVIOUS_GAP'?_planKmbMarCatchup734_(target,existing,rows,first,closed,today):null;
+ return {...plan,...(catchup?{catchup}:{}),rawSha,responseBytes:raw.length,first,rows,observedAt:new Date().toISOString()};
 }

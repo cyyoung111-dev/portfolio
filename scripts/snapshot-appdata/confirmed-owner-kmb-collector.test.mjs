@@ -48,3 +48,22 @@ test('candidate append never writes; weekends and unpublished rates do not creat
  assert.equal(p('2026-12-11',source,[['2026-12-09','USD',1400,'KMB','MAR_2026']]).status,'EXISTING_OVERLAP_UNVERIFIED');
  assert.throws(()=>p('2026-12-11',[...source,source[2]]),/SOURCE_DATE/);
 });
+
+
+test('multi-day KMB catch-up returns only contiguous reviewed business dates without mutating inputs',()=>{
+ const target='2026-12-15',first='2026-12-04',today='2026-12-15';
+ const rows=[...source,['2026/12/14',1402],['2026/12/15',1403]];
+ const before=JSON.stringify({rows,existing});
+ const p=(r=rows,e=existing,c=[])=>plain(ctx._planKmbMarCatchup734_(target,e,r,first,c,today));
+ const a=p();assert.equal(a.status,'APPEND_BATCH_CANDIDATE_ONLY');assert.equal(a.write,false);
+ assert.deepEqual(a.candidates,[['2026-12-11','USD',1401,'KMB','MAR_2026'],['2026-12-14','USD',1402,'KMB','MAR_2026'],['2026-12-15','USD',1403,'KMB','MAR_2026']]);
+ assert.equal(JSON.stringify({rows,existing}),before);
+ const missing=p(rows.filter(r=>r[0]!=='2026/12/14'));assert.equal(missing.status,'FX_CATCHUP_INCOMPLETE');assert.equal(missing.firstUnverified,'2026-12-14');assert.equal(missing.candidates,undefined);
+ const closed=p(rows.filter(r=>r[0]!=='2026/12/14'),existing,['2026-12-14']);assert.deepEqual(closed.candidates.map(r=>r[0]),['2026-12-11','2026-12-15']);
+ assert.equal(p(rows,existing,['2026-12-14']).status,'CALENDAR_CONFLICT');
+ assert.equal(p([rows[0],['2026/12/10',1405],...rows.slice(2)]).status,'EXISTING_RATE_CONFLICT');
+ assert.throws(()=>p([...rows,rows[3]]),/SOURCE_DATE/);
+ const exact=p(rows,a.candidates.concat(existing));assert.equal(exact.status,'UNCHANGED_EXACT_MATCH');
+ assert.equal(ctx._planKmbMarCatchup734_('2026-12-15',[['2026-10-01','USD',1400,'KMB','MAR_2026']],
+  [['일자','매매기준율'],['2026/10/01',1400],['2026/12/15',1403]],'2026-10-01',[],today).status,'FX_CATCHUP_RANGE_REVIEW_REQUIRED');
+});
