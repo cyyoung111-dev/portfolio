@@ -4,7 +4,12 @@ import {createHash} from 'node:crypto';
 import vm from 'node:vm';
 
 const src=fs.readFileSync('scripts/snapshot-appdata/confirmed-owner-seibro-dividend734.gs.txt','utf8');
-const run=vm.runInNewContext(src+'\n_confirmedSeibroDividendRequest734_;\n_collectConfirmedSeibroDividend734_;',{});
+const manifestSrc=fs.readFileSync('scripts/snapshot-appdata/confirmed-input-manifest.gs.txt','utf8');
+const ctx=vm.createContext({});
+vm.runInContext(manifestSrc+'\n'+src,ctx);
+const run=ctx._collectConfirmedSeibroDividend734_;
+const prepare=ctx._prepareConfirmedSeibroDividendRows734_;
+const canonical=ctx._confirmedInputCanonical_;
 
 const har=JSON.parse(fs.readFileSync('reference/seibro.or.kr.har.txt','utf8'));
 const fixture=har.log.entries.find(x=>x.request.postData?.text?.includes('action="exerInfoDtramtPayStatPlist"'));
@@ -74,4 +79,41 @@ t('exact duplicate event collapses without losing provider count',()=>{
  const x=collect(args,makeXml(2,first+first));assert.equal(x.providerRowCount,2);assert.equal(x.rows.length,1);
 });
 t('mismatched previous identity fails rather than comparing other holdings',()=>err('PREVIOUS',()=>collect({...args,previous:[{...base.rows[0],isin:'KR7458730008'}]})));
+const at=Date.parse('2026-08-18T09:30:00+09:00');
+const inst={...args.instrument,name:'reviewed fixture'};
+const old=base.rows[0];
+const oldRow=[old.code,old.isin,inst.name,old.recordDate,old.payDate,old.perShare,'2026-08-17 09:30:00','SEIBRO'];
+const other=['005930','KR7005930003','other fixture','2026-06-30','2026-07-03',123,'2026-08-17 09:30:00','SEIBRO'];
+const makePrior=rows=>({scope:'SEIBRO_PER_SHARE_DISTRIBUTION_ONLY',capturedAt:at-86400000,rows,rowsSha:sha(bytes(canonical(rows)))});
+const prior=makePrior([oldRow,other]);
+const pre=(p=prior,c=base,i=inst)=>prepare(p,i,c,at,{
+ decodeUtf8:utf,encodeUtf8:bytes,sha256Bytes:sha,fetch:()=>{throw Error('NO_NETWORK');}
+});
+t('prepare appends exact replay additions to old eight-column rows without modifying prior',()=>{
+ const before=JSON.stringify(prior),x=pre();
+ assert.equal(x.status,'PREPARED_NOT_STORED');assert.equal(x.addedCount,11);assert.equal(x.rows.length,13);
+ assert.equal(JSON.stringify(x.rows.slice(0,2)),JSON.stringify(prior.rows));
+ assert.equal(x.rowsSha,sha(bytes(canonical(x.rows))));assert.equal(JSON.stringify(prior),before);
+ assert.equal(x.actualCashAvailable,false);assert.equal(x.ownerReviewed,undefined);
+ const again=pre(makePrior(JSON.parse(JSON.stringify(x.rows))));
+ assert.equal(again.status,'UNCHANGED');assert.equal(again.addedCount,0);
+});
+t('prepare derives missing and corrections from existing history, not claimed collector status',()=>{
+ const changed=collect(args,edited);
+ const full=pre();const out=pre(makePrior(JSON.parse(JSON.stringify(full.rows))),changed);
+ assert.equal(out.status,'REVIEW_REQUIRED');assert.equal(out.addedCount,0);assert.equal(out.rows,undefined);
+ const missing=pre(prior,collect(args,makeXml(0)));assert.equal(missing.status,'REVIEW_REQUIRED');
+});
+t('prepare refuses tampered raw digest, claimed row digest and baseline hash',()=>{
+ assert.throws(()=>pre(prior,{...base,rawSha:sha(bytes('wrong'))}),/PREPARE_REPLAY/);
+ assert.throws(()=>pre(prior,{...base,rowsSha:sha(bytes('wrong'))}),/PREPARE_REPLAY/);
+ assert.throws(()=>pre({...prior,rowsSha:sha(bytes('wrong'))}),/PREPARE_BASELINE/);
+});
+t('prepare refuses conflicting historical identity, duplicate baseline and wrong capture date',()=>{
+ assert.throws(()=>pre(makePrior([{...other,length:8}])),/PREPARE_ROW/);
+ assert.throws(()=>pre(makePrior([oldRow,oldRow])),/PREPARE_ROW/);
+ const conflict=oldRow.slice();conflict[1]='KR7458730008';
+ assert.throws(()=>pre(makePrior([conflict])),/PREPARE_IDENTITY_CONFLICT/);
+ assert.throws(()=>pre(prior,{...base,asOf:'2026-08-19'}),/PREPARE_IDENTITY/);
+});
 console.log(passed+' isolated read-only SEIBro dividend checks passed');

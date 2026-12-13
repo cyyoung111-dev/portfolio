@@ -95,3 +95,56 @@ function _collectConfirmedSeibroDividend734_(input, ports) {
   identity:{code,isin,market,currency},from,to,asOf,source:request.url,rawSha:hash(raw),rowsSha,
   providerRowCount:count,rows,missing,corrected,added,raw};
 }
+
+// Pure read-only bridge to the existing eight-column private distribution
+// history. Replays the captured bytes locally, never calls a provider or
+// issues an owner approval, storage record, property, or scheduling action.
+// Caller must independently verify the prior immutable record and registered
+// instrument identity before supplying these inputs.
+function _prepareConfirmedSeibroDividendRows734_(prior,instrument,candidate,capturedAt,ports){
+ const fail=k=>{throw Error('CONFIRMED_DIVIDEND_PREPARE_'+k);};
+ const canon=_confirmedInputCanonical_,hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ if(!ports||!['decodeUtf8','encodeUtf8','sha256Bytes'].every(k=>typeof ports[k]==='function'))fail('PORTS');
+ const digest=s=>ports.sha256Bytes(ports.encodeUtf8(s));
+ const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&
+  Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+ if(!prior||prior.scope!=='SEIBRO_PER_SHARE_DISTRIBUTION_ONLY'||!Array.isArray(prior.rows)||
+    !prior.rows.length||!hex(prior.rowsSha)||digest(canon(prior.rows))!==prior.rowsSha||
+    !Number.isSafeInteger(prior.capturedAt)||!Number.isSafeInteger(capturedAt)||
+    capturedAt<prior.capturedAt||!candidate||!Number.isFinite(+new Date(capturedAt)))fail('BASELINE');
+ const stamp=new Date(capturedAt+9*3600000).toISOString().slice(0,19);
+ if(!instrument||instrument.market!=='KR'||instrument.currency!=='KRW'||instrument.assetType!=='ETF'||
+    typeof instrument.name!=='string'||!instrument.name.trim()||candidate.asOf!==stamp.slice(0,10))fail('IDENTITY');
+ const key=r=>canon([r[0],r[1],r[3],r[4]]),seen=new Set(),previous=[];
+ for(const r of prior.rows){
+  if(!Array.isArray(r)||r.length!==8||typeof r[0]!=='string'||!/^[0-9][0-9A-Z]{5}$/.test(r[0])||
+     typeof r[1]!=='string'||!/^KR[A-Z0-9]{10}$/.test(r[1])||typeof r[2]!=='string'||!r[2].trim()||
+     !day(r[3])||!day(r[4])||r[4]<r[3]||!Number.isFinite(r[5])||r[5]<=0||
+     typeof r[6]!=='string'||!r[6].trim()||r[7]!=='SEIBRO'||seen.has(key(r)))fail('ROW');
+  seen.add(key(r));
+  if(r[0]===instrument.code||r[1]===instrument.isin){
+   if(r[0]!==instrument.code||r[1]!==instrument.isin)fail('IDENTITY_CONFLICT');
+   previous.push({code:r[0],isin:r[1],market:'KR',currency:'KRW',recordDate:r[3],payDate:r[4],perShare:r[5]});
+  }
+ }
+ const replay=_collectConfirmedSeibroDividend734_({instrument,from:candidate.from,to:candidate.to,asOf:candidate.asOf,previous},{
+  ...ports,fetch:()=>({status:200,bytes:candidate.raw})
+ });
+ if(replay.rawSha!==candidate.rawSha||replay.rowsSha!==candidate.rowsSha||
+    canon(replay.rows)!==canon(candidate.rows)||canon(replay.identity)!==canon(candidate.identity))fail('REPLAY');
+ const base={scope:prior.scope,previousRowsSha:prior.rowsSha,rawSha:replay.rawSha,
+  candidateRowsSha:replay.rowsSha,actualCashAvailable:false,from:replay.from,to:replay.to,
+  identity:replay.identity,capturedAt};
+ if(replay.status==='REVIEW_REQUIRED')return {...base,status:'REVIEW_REQUIRED',missing:replay.missing,corrected:replay.corrected,addedCount:0};
+ if(replay.status==='NO_EVENTS_IN_WINDOW'||replay.status==='UNCHANGED')
+  return {...base,status:replay.status,rowsSha:prior.rowsSha,addedCount:0};
+ if(replay.status!=='CANDIDATE_ONLY')fail('SCOPE');
+ const additions=[];
+ for(const r of replay.rows){
+  const row=[r.code,r.isin,instrument.name,r.recordDate,r.payDate,r.perShare,stamp.replace('T',' '),'SEIBRO'];
+  if(!seen.has(key(row))){seen.add(key(row));additions.push(row);}
+ }
+ if(!additions.length)fail('EMPTY_ADDITION');
+ const rows=prior.rows.map(r=>r.slice()).concat(additions);
+ return {...base,status:'PREPARED_NOT_STORED',rows,rowsSha:digest(canon(rows)),addedCount:additions.length};
+}
