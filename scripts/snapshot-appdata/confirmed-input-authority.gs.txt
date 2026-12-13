@@ -343,7 +343,9 @@ function _confirmedInputGasPort_(cfg){
    if(!ref||typeof ref.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||!scoped(ref.name))
     throw Error('INPUT_AUTHORITY_OBJECT_IDENTITY');
    const path='/drive/v3/files/'+ref.id;
-   const f=metadata(JSON.parse(call('get',path+'?fields=id,name,spaces')),ref.name,ref.id);
+   // Advanced Drive metadata only. Keep the exact REST media bytes and
+   // all existing identity/hash checks; no fallback on service failure.
+   const f=metadata(Drive.Files.get(ref.id,{fields:'id,name,spaces'}),ref.name,ref.id);
    return {name:f.name,text:call('get',path+'?alt=media')};
   }
  });

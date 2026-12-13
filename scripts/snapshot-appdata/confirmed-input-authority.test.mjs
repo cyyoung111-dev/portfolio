@@ -22,6 +22,10 @@ function fixture(){
    deleteProperty(k){assert.equal(locked,true);props.delete(k);}
   })},
   LockService:{getScriptLock:()=>({tryLock(){assert.equal(locked,false);locked=true;return true;},releaseLock(){locked=false;}})},
+  Drive:{Files:{get(id,opt){
+   assert.equal(locked,true);assert.equal(opt.fields,'id,name,spaces');
+   const f=files.get(id);assert.ok(f);return {id:f.id,name:f.name,spaces:['appDataFolder']};
+  }}},
   UrlFetchApp:{fetch(url,opt){
    assert.equal(locked,true);assert.equal(opt.followRedirects,false);assert.equal(opt.headers.Authorization,'Bearer mock-token');
    const u=new URL(url);assert.equal(u.origin,'https://www.googleapis.com');let data;
@@ -38,8 +42,9 @@ function fixture(){
     data=JSON.stringify({files:[...files.values()].filter(f=>f.name===name).map(meta),incompleteSearch:false});
    }else{
     assert.equal(opt.method,'get');const f=files.get(u.pathname.split('/').at(-1));assert.ok(f);
-    if(u.searchParams.get('alt')==='media'){mediaReads++;mediaReadsById.set(f.id,(mediaReadsById.get(f.id)||0)+1);}
-    data=u.searchParams.get('alt')==='media'?f.text:JSON.stringify(meta(f));
+    assert.equal(u.searchParams.get('alt'),'media','metadata must not use UrlFetch');
+    mediaReads++;mediaReadsById.set(f.id,(mediaReadsById.get(f.id)||0)+1);
+    data=f.text;
    }
    return {getResponseCode:()=>200,getContentText:()=>data};
   }}
@@ -326,4 +331,16 @@ test('input publication reuses one authenticated prior bundle but retains indepe
  const future=f.revise(next,'fx');f.files.get(current.input.id).text+=' ';
  assert.throws(()=>f.authority.publishInputs(future,r.source),/OBJECT_READBACK/);
  assert.deepEqual(f.head(),current);assert.equal(f.count(),creates+1);
+});
+
+test('confirmed input metadata failure stops before REST media without fallback',()=>{
+ const f=fixture(),port=f.ctx._confirmedInputGasPort_(cfg);
+ const ref={id:'confirmed_fixture_object_123',name:'portfolio-confirmed-'+epoch+'-input-1-'+sha('fixture')+'.json'};
+ let bodyCalls=0;
+ f.ctx.UrlFetchApp.fetch=()=>{bodyCalls++;throw Error('unexpected REST');};
+ f.ctx.Drive.Files.get=()=>{throw Error('metadata unavailable');};
+ assert.throws(()=>port.lock(()=>port.readObject(ref)),/metadata unavailable/);
+ f.ctx.Drive.Files.get=()=>({id:ref.id,name:ref.name,spaces:['drive']});
+ assert.throws(()=>port.lock(()=>port.readObject(ref)),/INPUT_AUTHORITY_OBJECT_IDENTITY/);
+ assert.equal(bodyCalls,0);
 });
