@@ -183,4 +183,26 @@ t('owner entry does not return candidates on source/history drift or partial pro
  const bad=ownerRun(plan,snapshot,snapshot,true);
  assert.throws(bad.run,/CONFIRMED_DIVIDEND_HTTP/);assert.equal(bad.requests(),2);
 });
+const monthly=ctx._ownerSeibroMonthlyReadPlan734_;
+const due=Date.parse('2027-01-05T09:30:00+09:00');
+const policy={scope:'SEIBRO_MONTHLY_READ_ONLY',ownerReviewed:true,sourceEvidenceVerified:true,readOnly:true,
+ notBefore:due-86400000,expiresAt:due+6*86400000,lookbackDays:120,
+ registeredMasterSha:plan.registeredMasterSha,targets:reviewedTargets};
+t('monthly read plan derives KST dates and never extends reviewed permission',()=>{
+ const result=monthly(policy,due);
+ assert.equal(result.status,'READ_PLAN_ONLY');assert.equal(result.slot,'2027-01-05');
+ assert.equal(result.plan.to,'2027-01-05');assert.equal(result.plan.from,'2026-09-07');
+ assert.equal(result.plan.expiresAt,due+15*60000);
+ assert.equal(result.plan.scope,'SEIBRO_REGISTERED_ETF_READ_ONLY');
+ assert.equal(monthly({...policy,expiresAt:due+1000},due).plan.expiresAt,due+1000);
+ assert.equal(monthly(policy,Date.parse('2027-01-10T09:30:00+09:00')).slot,'2027-01-10');
+ assert.equal(monthly(policy,Date.parse('2027-01-04T15:00:00Z')).slot,'2027-01-05');
+});
+t('monthly read plan is not due on other dates and rejects invalid reviewed policy',()=>{
+ assert.equal(monthly(policy,Date.parse('2027-01-04T14:59:59Z')).status,'NOT_DUE');
+ for(const patch of [{readOnly:false},{ownerReviewed:false},{sourceEvidenceVerified:false},
+  {expiresAt:due},{notBefore:due+1},{lookbackDays:367},{registeredMasterSha:'wrong'}]){
+  assert.throws(()=>monthly({...policy,...patch},due),/OWNER_DIVIDEND_MONTHLY_POLICY/);
+ }
+});
 console.log(passed+' isolated read-only SEIBro dividend checks passed');

@@ -252,12 +252,37 @@ function _ownerCollectReviewedSeibroBatch734_(plan,readSnapshot,ports){
  return {...result,source:before.source,historyRef:before.historyRef,registeredMasterSha:plan.registeredMasterSha,
   capturedAt:at,candidates,storageWritten:false};
 }
-function _ownerCollectReviewedSeibroBatchGas734_(planRef){
+// Derive the execution-day read plan only from a separately reviewed,
+// immutable monthly policy. This does not register a clock, consume a
+// recurring slot, extend approval, or authorize any storage.
+function _ownerSeibroMonthlyReadPlan734_(policy,at){
+ const fail=()=>{throw Error('OWNER_DIVIDEND_MONTHLY_POLICY');};
+ if(!Number.isSafeInteger(at)||!Number.isFinite(+new Date(at)))fail();
+ const local=new Date(at+9*3600000),to=local.toISOString().slice(0,10);
+ if(![5,10].includes(local.getUTCDate()))return {status:'NOT_DUE',storageWritten:false};
+ if(!policy||policy.scope!=='SEIBRO_MONTHLY_READ_ONLY'||policy.ownerReviewed!==true||
+    policy.sourceEvidenceVerified!==true||policy.readOnly!==true||
+    !Number.isSafeInteger(policy.notBefore)||!Number.isSafeInteger(policy.expiresAt)||
+    policy.notBefore>at||policy.expiresAt<=at||
+    !Number.isSafeInteger(policy.lookbackDays)||policy.lookbackDays<1||policy.lookbackDays>366||
+    !/^[a-f0-9]{64}$/.test(policy.registeredMasterSha||'')||
+    !Array.isArray(policy.targets)||policy.targets.length>100)fail();
+ const from=new Date(Date.parse(to+'T00:00:00Z')-policy.lookbackDays*86400000).toISOString().slice(0,10);
+ return {status:'READ_PLAN_ONLY',slot:to,plan:{
+  scope:'SEIBRO_REGISTERED_ETF_READ_ONLY',ownerReviewed:true,sourceEvidenceVerified:true,
+  registeredMasterSha:policy.registeredMasterSha,targets:policy.targets,
+  from,to,expiresAt:Math.min(policy.expiresAt,at+15*60000)
+ }};
+}
+function _ownerCollectReviewedSeibroBatchGas734_(planRef,monthlyRead){
  const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_();
  const cfg=owner.cfg,key='confirmed_install_'+cfg.epoch+'_dividend_history_ref';
  const authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
  const {read}=_ownerControlCandidateVerifier1680_(env);
- const plan=owner.ownerIo.withVerifiedReadFence(()=>read(planRef,'dividend-target-review'));
+ const reviewed=owner.ownerIo.withVerifiedReadFence(()=>read(planRef,monthlyRead===true?'dividend-monthly-policy':'dividend-target-review'));
+ const scheduled=monthlyRead===true?_ownerSeibroMonthlyReadPlan734_(reviewed,env.now()):null;
+ if(scheduled&&scheduled.status==='NOT_DUE')return scheduled;
+ const plan=scheduled?scheduled.plan:reviewed;
  const snapshot=()=>owner.ownerIo.withVerifiedReadFence(()=>{
   const c=owner.ownerIo.readOwnerControl();
   if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)throw Error('OWNER_DIVIDEND_COLLECT_CONTROL');
