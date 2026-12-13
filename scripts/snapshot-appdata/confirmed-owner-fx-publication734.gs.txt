@@ -82,7 +82,10 @@ function _prepareConfirmedKmbFxDelta734_(prior,snapshotDates,request,bytes,io){
  if(!Array.isArray(snapshotDates)||!snapshotDates.every(day))fail('SNAPSHOT_DATES');
  const data={},evidence={};
  for(const [k,v] of Object.entries(prior.inputs)){const {data:rows,...proof}=v;data[k]=JSON.parse(canonical(rows));evidence[k]=proof;}
- const rows=request.sourceMode==='KMB_FINANCIAL_MAR_2026'?_decodeKmbFinancialEnvelope734_(bytes,request.target,io):_decodeKmbXls734_(bytes),old=evidence.fx;
+ const mode=request.sourceMode||'KMB_PERIOD_MAR_2026';
+ if(!['KMB_PERIOD_MAR_2026','KMB_FINANCIAL_MAR_2026','KMB_DATED_HTML_MAR_2026'].includes(mode))fail('SOURCE_MODE');
+ const rows=mode==='KMB_FINANCIAL_MAR_2026'?_decodeKmbFinancialEnvelope734_(bytes,request.target,io):
+  mode==='KMB_DATED_HTML_MAR_2026'?_decodeKmbDatedEnvelope734_(bytes,request.target,io):_decodeKmbXls734_(bytes),old=evidence.fx;
  const last=data.fx.filter(r=>r[1]==='USD').map(r=>r[0]).sort().pop();
  if(last!==old.marketDates.FX)fail('FX_BASELINE');
  const plan=_planKmbMarCatchup734_(request.target,data.fx,rows,request.first,request.closed,request.today);
@@ -227,7 +230,10 @@ function _ownerPrepareAndLinkKmbFx734_(env,owner,authority,expected,request,rawR
 function _ownerCollectReviewedKmbFxGas734_(expected,request){
  const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_(),authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(owner.cfg),owner.cfg);
  const hashBytes=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
- return _ownerCollectReviewedKmbFx734_(env,owner,authority,expected,request,_ownerCollectKmbMar734_,b=>Utilities.base64Encode(b),hashBytes);
+ const mode=request?.sourceMode||'KMB_PERIOD_MAR_2026';
+ if(!['KMB_PERIOD_MAR_2026','KMB_DATED_HTML_MAR_2026'].includes(mode))throw Error('OWNER_KMB_FX_SOURCE_MODE');
+ const collect=mode==='KMB_DATED_HTML_MAR_2026'?_ownerCollectKmbDatedMar734_:_ownerCollectKmbMar734_;
+ return _ownerCollectReviewedKmbFx734_(env,owner,authority,expected,request,collect,b=>Utilities.base64Encode(b),hashBytes);
 }
 function _ownerPrepareAndLinkKmbFxGas734_(expected,request,rawRef,reviewRef){
  const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_(),authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(owner.cfg),owner.cfg);

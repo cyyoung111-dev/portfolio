@@ -259,3 +259,64 @@ function _decodeKmbFinancialEnvelope734_(bytes,target,io){
  if(hit.length>1||(hit.length===1&&Number(hit[0][1])!==mar))fail('PERIOD_CONFLICT');
  return hit.length?rows:rows.concat([[key,mar]]);
 }
+
+// Direct official dated HTML is a possible source for the last unpublished
+// period-workbook row. Keep this source mode distinct from the older
+// three-object financial XLS review. It grants no authority to publish.
+function _decodeKmbDatedEnvelope734_(bytes,target,io){
+ const fail=c=>{throw Error('KMB_DATED_ENVELOPE_'+c);};
+ if(!io||typeof io.decodeText!=='function'||typeof io.decodeRaw!=='function'||typeof io.hashBytes!=='function')fail('PORT');
+ const e=JSON.parse(io.decodeText(bytes));
+ if(!e||e.schema!=='KMB_DATED_MAR_2026_V1'||e.target!==target||
+    e.htmlUrl!=='https://www.kmbco.com/kor/rate/financial_rate.do')fail('SCOPE');
+ const read=k=>{
+  const v=e[k];if(!v||typeof v.base64!=='string'||!/^[a-f0-9]{64}$/.test(v.sha||''))fail('RAW');
+  const b=io.decodeRaw(v.base64);if(!b.length||b.length>2000000||io.hashBytes(b)!==v.sha)fail('HASH');return b;
+ };
+ const rows=_decodeKmbXls734_(read('periodXls')),key=target.replace(/-/g,'/');
+ const hit=rows.slice(1).filter(r=>r[0]===key);
+ if(hit.length>1)fail('PERIOD_DUPLICATE');
+ if(e.html===null){
+  if(hit.length!==1)fail('TARGET_NOT_IN_PERIOD');
+  return rows;
+ }
+ const mar=_decodeKmbFinancialHtml734_(io.decodeText(read('html')),target);
+ if(hit.length&&Number(hit[0][1])!==mar)fail('RATE_CONFLICT');
+ return hit.length?rows:rows.concat([[key,mar]]);
+}
+
+// Source collection only. Query the existing official period endpoint once.
+// If the target is missing, fetch the fixed official dated page once, never
+// infer its date from the request/clock. Replay both exact response bodies.
+function _ownerCollectKmbDatedMar734_(target,existing,closed,retainRaw){
+ const today=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd');
+ const hashBytes=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ const io={hashBytes,decodeRaw:s=>Utilities.base64Decode(s),decodeText:b=>Utilities.newBlob(b).getDataAsString('UTF-8')};
+ const pack=b=>({base64:Utilities.base64Encode(b),sha:hashBytes(b)});
+ let period=null;
+ const collected=_ownerCollectKmbMar734_(target,existing,closed,(b,meta)=>{
+  if(period||hashBytes(b)!==meta.rawSha)throw Error('KMB_DATED_PERIOD');
+  period=pack(b);
+ });
+ if(!period)return collected;
+ const htmlUrl='https://www.kmbco.com/kor/rate/financial_rate.do';
+ let html=null;
+ if(collected.status==='FX_SOURCE_ROW_UNVERIFIED'){
+  const res=UrlFetchApp.fetch(htmlUrl,{followRedirects:false,muteHttpExceptions:true});
+  if(res.getResponseCode()!==200)throw Error('KMB_DATED_TRANSPORT');
+  html=pack(res.getContent());
+ }else if(!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(collected.status)){
+  return collected;
+ }
+ const body={schema:'KMB_DATED_MAR_2026_V1',target,htmlUrl,html,periodXls:period};
+ const raw=Utilities.newBlob(JSON.stringify(body)).getBytes(),rawSha=hashBytes(raw);
+ const rows=_decodeKmbDatedEnvelope734_(raw,target,io);
+ const plan=_planKmbMarCatchup734_(target,existing,rows,collected.first,closed,today);
+ // Replayed dated HTML may only fill the exact requested final date;
+ // the original dated workbook must still prove every prior gap/overlap.
+ if(!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(plan.status))return plan;
+ const meta={target,first:collected.first,rawSha,responseBytes:raw.length,observedAt:new Date().toISOString(),
+  sourceMode:'KMB_DATED_HTML_MAR_2026'};
+ if(typeof retainRaw==='function')retainRaw(raw,meta);
+ return {...plan,...meta};
+}

@@ -160,3 +160,40 @@ test('actual KMB collector returns the final catch-up outcome from one retained 
  const missing=collect(period.filter(r=>r[0]!=='2026/12/14'));
  assert.equal(missing.status,'FX_CATCHUP_INCOMPLETE');assert.equal(missing.firstUnverified,'2026-12-14');assert.equal(missing.candidates,undefined);
 });
+
+test('direct dated KMB collector falls back to exact official HTML only when the period target is missing',()=>{
+ const src=readFileSync(new URL('./confirmed-owner-kmb-collector.gs.txt',import.meta.url),'utf8');
+ const hashBytes=b=>createHash('sha256').update(b).digest('hex');
+ const html='<dl><dt>기준일자</dt><dd>2026-12-11</dd><dt>미화 매매기준율(M.A.R)</dt><dd>1,401.00</dd></dl><table><tr><td>미국 달러(USD)</td><td>1</td><td>1401</td></tr></table>';
+ function run(rows,body=html,known=existing,target='2026-12-11'){
+  const urls=[],raw=fixture(false,false,rows);let retained;
+  const sandbox=vm.createContext({Utilities:{formatDate:()=> '2026-12-15',DigestAlgorithm:{SHA_256:'sha256'},
+   computeDigest:(algorithm,b)=>Array.from(createHash(algorithm).update(b).digest()),
+   base64Encode:b=>Buffer.from(b).toString('base64'),base64Decode:s=>Buffer.from(s,'base64'),
+   newBlob:b=>({getBytes:()=>Buffer.from(b),getDataAsString:()=>Buffer.from(b).toString('utf8')})},
+   UrlFetchApp:{fetch(url){urls.push(url);const bytes=url.includes('exchange_rate_excel.do')?raw:Buffer.from(body);
+    return {getResponseCode:()=>200,getContent:()=>bytes};}}});
+  vm.runInContext(src,sandbox);
+  const result=plain(sandbox._ownerCollectKmbDatedMar734_(target,known,[],(bytes,meta)=>{
+   assert.equal(retained,undefined);assert.equal(hashBytes(bytes),meta.rawSha);retained={bytes,meta};
+  }));
+  return {result,urls,retained};
+ }
+ const complete=run([['2026/12/10',1400],['2026/12/11',1401]]);
+ assert.equal(complete.urls.length,1);assert.equal(complete.result.status,'APPEND_CANDIDATE_ONLY');
+ assert.equal(JSON.parse(complete.retained.bytes.toString()).html,null);
+ const fallback=run([['2026/12/10',1400]]);
+ assert.equal(fallback.urls.length,2);assert.equal(fallback.urls[1],'https://www.kmbco.com/kor/rate/financial_rate.do');
+ assert.deepEqual(fallback.result.candidate,['2026-12-11','USD',1401,'KMB','MAR_2026']);
+ assert.equal(fallback.retained.meta.sourceMode,'KMB_DATED_HTML_MAR_2026');
+ const io={hashBytes,decodeRaw:s=>Buffer.from(s,'base64'),decodeText:b=>Buffer.from(b).toString('utf8')};
+ assert.deepEqual(plain(ctx._decodeKmbDatedEnvelope734_(fallback.retained.bytes,'2026-12-11',io)),source);
+ assert.throws(()=>run([['2026/12/10',1400]],html.replace('2026-12-11','2026-12-10')),/DATE_OR_MAR/);
+ assert.throws(()=>run([['2026/12/10',1400]],html.replace('>1401<','>1402<')),/USD_MATCH/);
+ const missing=run([['2026/12/10',1400]],html,[['2026-12-09','USD',1400,'KMB','MAR_2026']]);
+ assert.equal(missing.result.status,'EXISTING_OVERLAP_UNVERIFIED');assert.equal(missing.retained,undefined);
+ const weekend=run([['2026/12/10',1400]],html,existing,'2026-12-12');
+ assert.equal(weekend.urls.length,0);assert.equal(weekend.result.status,'FX_CLOSED_NO_ROW');
+ const tampered=JSON.parse(fallback.retained.bytes.toString());tampered.periodXls.sha='0'.repeat(64);
+ assert.throws(()=>ctx._decodeKmbDatedEnvelope734_(Buffer.from(JSON.stringify(tampered)),'2026-12-11',io),/HASH/);
+});
