@@ -152,7 +152,7 @@ const registered=[[inst.code,inst.name,'ETF','','KRW','KR'],[inst2.code,inst2.na
  ['005930','other fixture','주식','','KRW','KR']];
 const reviewedTargets=[inst,inst2].map(i=>({...i,identityEvidenceSha:sha(bytes(i.isin))}));
 const plan={ownerReviewed:true,sourceEvidenceVerified:true,scope:'SEIBRO_REGISTERED_ETF_READ_ONLY',
- registeredMasterSha:sha(bytes(canonical(registered))),from:args.from,to:args.asOf,expiresAt:at+60000,targets:reviewedTargets};
+ registeredMasterSha:sha(bytes(canonical(registered))),from:'2025-08-18',to:args.asOf,expiresAt:at+60000,targets:reviewedTargets};
 const snapshot={source:{manifestSha:sha(bytes('source')),sourceGeneration:5},historyRef:{sha:sha(bytes('history'))},master:registered,
  prior:{...prior,ownerReviewed:true,sourceEvidenceVerified:true,sourceReceiptSha:sha(bytes('proof'))}};
 function ownerRun(review=plan,initial=snapshot,final=initial,failSecond=false){
