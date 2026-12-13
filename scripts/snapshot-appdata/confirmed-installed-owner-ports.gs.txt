@@ -1270,3 +1270,44 @@ function _ownerWriterNotDueHint734_(live,hint,now,dueLeadMs){
     hint.verifiedAt>=hint.expiresAt||hint.expiresAt-now<=dueLeadMs)return hold;
  return {outcome:'SKIPPED_NOT_DUE',healthVerified:false,writeAuthorized:false};
 }
+
+// Isolated transport candidate only: not wired to any production reader,
+// writer, reference, trigger or migration. Expected SHA is the original
+// payload SHA, never the enclosing JSON's physical file checksum.
+function _ownerAppDataEnvelopeCodec734_(io,maxPayloadBytes){
+ const fail=()=>{throw Error('OWNER_APPDATA_ENVELOPE_UNVERIFIED');};
+ const format='portfolio-appdata-envelope-v1';
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const validSize=n=>Number.isSafeInteger(n)&&n>0&&Number.isSafeInteger(maxPayloadBytes)&&n<=maxPayloadBytes;
+ function encode(text,expectedSha){
+  if(typeof text!=='string'||!hex(expectedSha))fail();
+  const bytes=io.utf8Encode(text);
+  if(!validSize(bytes.length)||io.utf8Decode(bytes)!==text||io.hashBytes(bytes)!==expectedSha)fail();
+  return {format,payloadBase64:io.base64Encode(bytes),payloadSha256:expectedSha,payloadBytes:bytes.length};
+ }
+ function decode(media,expectedSha){
+  if(!media||typeof media!=='object'||Array.isArray(media)||
+     Object.keys(media).sort().join(',')!=='format,payloadBase64,payloadBytes,payloadSha256'||
+     media.format!==format||!hex(expectedSha)||media.payloadSha256!==expectedSha||
+     !validSize(media.payloadBytes)||typeof media.payloadBase64!=='string'||
+     media.payloadBase64.length!==4*Math.ceil(media.payloadBytes/3)||
+     !/^[A-Za-z0-9+/]+={0,2}$/.test(media.payloadBase64))fail();
+  const bytes=io.base64Decode(media.payloadBase64);
+  if(bytes.length!==media.payloadBytes||io.base64Encode(bytes)!==media.payloadBase64||
+     io.hashBytes(bytes)!==expectedSha)fail();
+  const text=io.utf8Decode(bytes),roundtrip=io.utf8Encode(text);
+  if(roundtrip.length!==bytes.length||io.base64Encode(roundtrip)!==media.payloadBase64)fail();
+  return text;
+ }
+ return {encode,decode};
+}
+function _ownerReadAppDataEnvelopeCandidate734_(ref,metadata,media,codec){
+ const fail=()=>{throw Error('OWNER_APPDATA_ENVELOPE_REFERENCE');};
+ if(!ref||ref.transport!=='BASE64_ENVELOPE_V1'||typeof ref.id!=='string'||
+    !/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||typeof ref.name!=='string'||!ref.name||
+    typeof ref.sha!=='string'||!/^[a-f0-9]{64}$/.test(ref.sha))fail();
+ const m=metadata(ref.id,{fields:'id,name,spaces,appProperties'});
+ if(!m||m.id!==ref.id||m.name!==ref.name||!Array.isArray(m.spaces)||
+    !m.spaces.includes('appDataFolder')||m.appProperties?.portfolioTransport!=='BASE64_ENVELOPE_V1')fail();
+ return {name:m.name,text:codec.decode(media(ref.id,{alt:'media'}),ref.sha)};
+}

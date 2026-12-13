@@ -718,3 +718,33 @@ test('renewal hint permits only a non-authorizing skip for an exact fully verifi
   [live,{...hint,pending:true},19999,26000]
  ])assert.equal(check(l,h,n,d).outcome,'FULL_CHECK_REQUIRED');
 });
+
+test('isolated envelope codec preserves original UTF-8 bytes and rejects altered or ambiguous media',()=>{
+ const io={utf8Encode:s=>Buffer.from(s,'utf8'),utf8Decode:b=>Buffer.from(b).toString('utf8'),
+  hashBytes:b=>createHash('sha256').update(b).digest('hex'),
+  base64Encode:b=>Buffer.from(b).toString('base64'),base64Decode:s=>Buffer.from(s,'base64')};
+ const raw='{"kind":"issue734-transport-probe","label":"한글","n":1}'+ '\n',sha=hash(raw);
+ const codec=ctx._ownerAppDataEnvelopeCodec734_(io,1024),envelope=JSON.parse(JSON.stringify(codec.encode(raw,sha)));
+ assert.equal(envelope.payloadBytes,59);assert.equal(sha,'ee71bf9360651feac061a25c66826eae9e92e5b47fe60d31fd29624dac19c487');
+ assert.equal(codec.decode(envelope,sha),raw);
+ for(const m of [null,[],raw,{...envelope,extra:true},{...envelope,format:'other'},
+  {...envelope,payloadSha256:hash('other')},{...envelope,payloadBytes:60},
+  {...envelope,payloadBase64:envelope.payloadBase64.replace(/^./,'A')},
+  {...envelope,payloadBase64:envelope.payloadBase64+'='}])
+  assert.throws(()=>codec.decode(m,sha),/ENVELOPE_UNVERIFIED/);
+ assert.throws(()=>codec.decode(envelope,hash('other')),/ENVELOPE_UNVERIFIED/);
+ assert.throws(()=>ctx._ownerAppDataEnvelopeCodec734_(io,58).decode(envelope,sha),/ENVELOPE_UNVERIFIED/);
+ const invalid=Buffer.from([255]);
+ assert.throws(()=>codec.decode({format:envelope.format,payloadBytes:1,payloadBase64:invalid.toString('base64'),
+  payloadSha256:io.hashBytes(invalid)},io.hashBytes(invalid)),/ENVELOPE_UNVERIFIED/);
+ const ref={id:'fixture_envelope_123456789',name:'fixture-envelope.json',sha,transport:'BASE64_ENVELOPE_V1'};
+ const meta={id:ref.id,name:ref.name,spaces:['appDataFolder'],appProperties:{portfolioTransport:ref.transport}};
+ let reads=0;
+ const media=(id,opts)=>{assert.equal(id,ref.id);assert.equal(opts.alt,'media');reads++;return envelope;};
+ const read=(r,m=meta)=>ctx._ownerReadAppDataEnvelopeCandidate734_(r,()=>m,media,codec);
+ assert.equal(read(ref).text,raw);assert.equal(reads,1);
+ for(const m of [{...meta,name:'wrong'},{...meta,id:'wrong'},{...meta,spaces:['drive']},{...meta,appProperties:{}}])
+  assert.throws(()=>read(ref,m),/ENVELOPE_REFERENCE/);
+ assert.throws(()=>read({...ref,transport:undefined}),/ENVELOPE_REFERENCE/);
+ assert.equal(reads,1);
+});
