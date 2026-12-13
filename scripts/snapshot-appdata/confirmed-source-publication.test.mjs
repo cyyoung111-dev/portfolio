@@ -1028,3 +1028,42 @@ test('standing policy reader rejects unapproved scope, pilot overlap, tampered b
  const a=rollingPolicyFixture();a.pin();a.corrupt();assert.throws(a.run,/ROLLING_DOMESTIC_POLICY_DIGEST/);
  const b=rollingPolicyFixture();b.pin();b.drift();assert.throws(b.run,/ROLLING_DOMESTIC_POLICY_POINTER_DRIFT/);
 });
+
+function reviewedRollingFixture(){
+ const {cfg,window,days}=rollingDomesticFixture(),prefix='confirmed_install_'+cfg.epoch+'_';
+ const p={...cfg,kind:'rolling-domestic-policy-734',scope:'DOMESTIC_NAV_CLOSE_ONLY',
+  ownerApproved:true,approvalReceipt:'issue734-comment-123',state:'ACTIVE',maxPlanDays:31,
+  notBefore:Date.parse('2026-12-19T00:00:00+09:00'),expiresAt:Date.parse('2027-12-19T00:00:00+09:00')};
+ let now=Date.parse('2026-12-14T12:00:00+09:00'),drift=false,reads=0,seq=0;
+ const props=new Map(),files=new Map();
+ function pin(key,body){const text=JSON.stringify(body),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+body.kind+'-'+sha+'.json',id='fixture-review-object-'+(++seq);
+  const ref={id,name,sha};files.set(id,{name,text});props.set(prefix+key,JSON.stringify(ref));return ref;}
+ const pRef=pin('rolling_domestic_policy_ref',p),c=ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash);
+ const review={...cfg,kind:'rolling-domestic-calendar-review-734',ownerReviewed:true,policySha:pRef.sha,
+  reviewedAt:now,expiresAt:c.plan.expiresAt,window,days,evidenceSha:c.evidenceSha,candidateSha:c.candidateSha};
+ const env={projectId:()=>cfg.projectId,now:()=>now,hash,get:k=>{
+  if(k===prefix+'rolling_domestic_calendar_ref'&&drift&&reads++>0)return null;
+  return props.get(k)??null;},readAppData:r=>files.get(r.id)};
+ return {review,policy:p,pin:()=>pin('rolling_domestic_calendar_ref',review),
+  pinPolicy:()=>pin('rolling_domestic_policy_ref',p),run:()=>clone(ctx._prepareReviewedRollingDomesticPlan734_(env,cfg)),
+  clock:t=>{now=t;},drift:()=>{drift=true;}};
+}
+test('reviewed rolling calendar binds exact policy and regenerated plan without granting publication',()=>{
+ const x=reviewedRollingFixture();
+ assert.equal(x.run().outcome,'CALENDAR_NOT_CONFIGURED');x.pin();
+ let r=x.run();assert.equal(r.outcome,'REVIEW_VERIFIED_NOT_LINKED');assert.equal(r.eligible,false);
+ assert.equal(r.linked,false);assert.equal(r.candidate.plan.ownerReviewed,false);
+ x.clock(x.policy.notBefore);r=x.run();assert.equal(r.eligible,true);
+ assert.equal(r.candidate.publicationAuthorized,false);
+ x.policy.state='REVOKED';x.pinPolicy();assert.equal(x.run().outcome,'POLICY_REVOKED');
+});
+test('reviewed rolling calendar rejects changed policy, candidate, evidence, expiry and pointer drift',()=>{
+ for(const edit of [v=>v.policySha=hash('other'),v=>v.ownerReviewed=false,v=>v.candidateSha=hash('other'),
+  v=>v.evidenceSha=hash('other'),v=>v.days[2].nav[0].targetDate='2026-12-16',
+  v=>v.expiresAt=Date.parse('2026-12-20T00:00:00+09:00'),v=>v.reviewedAt+=86400000]){
+  const x=reviewedRollingFixture();edit(x.review);x.pin();assert.throws(x.run,/ROLLING_DOMESTIC_REVIEW_/);
+ }
+ const x=reviewedRollingFixture();x.pin();x.drift();assert.throws(x.run,/ROLLING_DOMESTIC_REVIEW_DRIFT/);
+ const y=reviewedRollingFixture();y.pin();y.policy.expiresAt+=86400000;y.pinPolicy();
+ assert.throws(y.run,/ROLLING_DOMESTIC_REVIEW_CONTRACT/);
+});
