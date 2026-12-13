@@ -174,7 +174,19 @@ function _ownerCollectReviewedKmbFx734_(env,owner,authority,expected,request,col
 function _ownerPrepareAndLinkKmbFx734_(env,owner,authority,expected,request,rawRef,reviewRef,io,link){
  const c=_ownerKmbFxReviewContext734_(env,owner,authority,expected,request);
  const prepared=owner.ownerIo.withVerifiedReadFence(()=>{
-  const {before,control}=c.inspect(),raw=c.read(rawRef,'kmb-fx-source');
+  const {before,control}=c.inspect();
+  // Only an attempted link needs serialization with the NAV/close publisher.
+  // Use the common authority reader: it authenticates both human and pilot
+  // publication receipts. A preview may still be built without linking.
+  if(reviewRef&&control.publicationRef){
+   if(typeof owner.ownerIo.readLinkedPublication!=='function')throw Error('OWNER_KMB_FX_PUBLICATION_STATE');
+   const linked=owner.ownerIo.readLinkedPublication();
+   if(!linked||linked.receiptSha!==control.publicationRef.sha||!linked.expectedSource)
+    throw Error('OWNER_KMB_FX_PUBLICATION_STATE');
+   if(linked.expired!==true&&c.same(linked.expectedSource,before.source))
+    throw Error('OWNER_KMB_FX_PUBLICATION_ALREADY_LINKED');
+  }
+  const raw=c.read(rawRef,'kmb-fx-source');
   if(raw.scope!=='KMB_MAR_SOURCE_ONLY'||raw.provider!=='KMB_MAR_2026'||!c.same(raw.expectedSource,before.source)||
     raw.target!==request.target||(raw.sourceMode||'KMB_PERIOD_MAR_2026')!==(request.sourceMode||'KMB_PERIOD_MAR_2026')||!c.same(raw.closed,request.closed)||raw.calendarEvidenceSha!==request.calendarEvidenceSha||
     typeof raw.observedAt!=='string'||!Number.isFinite(Date.parse(raw.observedAt))||Date.parse(raw.observedAt)>env.now()||
@@ -194,10 +206,6 @@ function _ownerPrepareAndLinkKmbFx734_(env,owner,authority,expected,request,rawR
     !c.same(review.targets.filter(t=>t.route==='DEVICE').map(t=>t.date).sort(),p.impactDates)||
     review.targets.some(t=>!c.same(t.source,p.nextSource)||!p.impactDates.includes(t.date)||t.confirmed!==true||t.reviewSha!==p.reviewSha))
    throw Error('OWNER_KMB_FX_PUBLICATION_REVIEW');
-  if(control.publicationRef){
-   const active=c.read(control.publicationRef,'publication');
-   if(active.expiresAt>env.now()&&c.same(active.expectedSource,before.source))throw Error('OWNER_KMB_FX_PUBLICATION_ALREADY_LINKED');
-  }
   if(!c.same(c.inspect().before,before))throw Error('OWNER_KMB_FX_DRIFT');
   return {p,approved:true};
  });

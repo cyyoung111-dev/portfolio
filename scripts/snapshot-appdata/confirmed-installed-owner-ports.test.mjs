@@ -517,3 +517,25 @@ test('owner resolver distinguishes absent current-source readiness from ambiguou
   set(entries);assert.throws(read,e=>e.message==='CONFIRMED_PORT_READINESS');
  }
 });
+
+test('KMB link checks the shared live publication before decoding; preview does not compete with NAV and close',()=>{
+ const f=fixture(),source={manifestSha:hash('current'),sourceGeneration:5};
+ f.control.mode='CONFIRMED';f.control.routeActive=true;f.control.writesOpen=true;
+ f.control.publicationRef=f.put('publication',{ownerReviewed:true,sourceEvidenceVerified:true,
+  fenceReceiptSha:f.control.fenceReceiptSha,expiresAt:1900,expectedSource:source,data:{},evidence:{},targetDates:['2026-12-11']});
+ f.setControl();
+ const expected=JSON.parse(f.props.get(f.prefix+'control_ref'));
+ const request={ownerReviewed:true,calendarEvidenceSha:hash('fx-calendar'),expiresAt:1850,closed:[],expectedSource:source};
+ const authority={inspect:()=>({pending:false,source})};
+ const link=()=>assert.fail('must not link');
+ const run=(owner,review)=>ctx._ownerPrepareAndLinkKmbFx734_(f.env,owner,authority,expected,request,null,review,{},link);
+ const before=f.files.size;
+ assert.throws(()=>run(f.p,{}),/OWNER_KMB_FX_PUBLICATION_ALREADY_LINKED/);
+ assert.throws(()=>run(f.p,null),/OWNER_KMB_FX_REFERENCE/);
+ const override=readLinkedPublication=>({...f.p,ownerIo:{...f.p.ownerIo,readLinkedPublication}});
+ assert.throws(()=>run(override(()=>null),{}),/OWNER_KMB_FX_PUBLICATION_STATE/);
+ assert.throws(()=>run(override(()=>({receiptSha:hash('other'),expectedSource:source})),{}),/OWNER_KMB_FX_PUBLICATION_STATE/);
+ assert.throws(()=>run(override(()=>({receiptSha:f.control.publicationRef.sha,expectedSource:source,expired:true})),{}),/OWNER_KMB_FX_REFERENCE/);
+ assert.equal(f.files.size,before);
+ assert.equal(JSON.parse(f.props.get(f.prefix+'control_ref')).sha,expected.sha);
+});
