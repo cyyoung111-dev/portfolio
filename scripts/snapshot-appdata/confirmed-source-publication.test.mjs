@@ -1067,3 +1067,48 @@ test('reviewed rolling calendar rejects changed policy, candidate, evidence, exp
  const y=reviewedRollingFixture();y.pin();y.policy.expiresAt+=86400000;y.pinPolicy();
  assert.throws(y.run,/ROLLING_DOMESTIC_REVIEW_CONTRACT/);
 });
+
+function stagedRollingFixture(){
+ const {cfg,window,days}=rollingDomesticFixture(),root='confirmed_install_'+cfg.epoch+'_';
+ let now=Date.parse('2026-12-14T12:00:00+09:00'),seq=0,creates=0,writes=0,locked=false,drift=false;
+ const props=new Map(),files=new Map();
+ function store(body){const text=JSON.stringify(body),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+body.kind+'-'+sha+'.json',id='fixture-staged-object-'+(++seq);
+  files.set(id,{name,text});return {id,name,sha};}
+ function pin(key,body){const ref=store(body);props.set(root+key,JSON.stringify(ref));return ref;}
+ const p={...cfg,kind:'rolling-domestic-policy-734',scope:'DOMESTIC_NAV_CLOSE_ONLY',ownerApproved:true,
+  approvalReceipt:'issue734-comment-123',state:'ACTIVE',maxPlanDays:31,
+  notBefore:Date.parse('2026-12-19T00:00:00+09:00'),expiresAt:Date.parse('2027-12-19T00:00:00+09:00')};
+ const policyRef=pin('rolling_domestic_policy_ref',p),candidate=ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash);
+ const calendarRef=pin('rolling_domestic_calendar_ref',{...cfg,kind:'rolling-domestic-calendar-review-734',
+  ownerReviewed:true,policySha:policyRef.sha,reviewedAt:now,expiresAt:candidate.plan.expiresAt,window,days,
+  candidateSha:candidate.candidateSha,evidenceSha:candidate.evidenceSha});
+ const active=pin('market_source_plan_ref',{...cfg,kind:'market-source-plan',scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,jobs:[]});
+ const approval={...cfg,kind:'rolling-domestic-plan-approval-734',ownerApproved:true,scope:'STAGE_DOMESTIC_COLLECTION_ONLY',
+  approvalReceipt:'issue734-comment-456',policyRef,calendarRef,expectedActivePlanRef:active,candidateSha:candidate.candidateSha,
+  approvedAt:now,expiresAt:candidate.plan.expiresAt};
+ const env={projectId:()=>cfg.projectId,now:()=>now,hash,get:k=>props.get(k)??null,
+  withUserLock:fn=>{assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
+  set(k,v){assert.ok(locked);assert.equal(k,root+'rolling_domestic_staged_plan_ref');writes++;props.set(k,v);},
+  readAppData:r=>files.get(r.id),
+  find:name=>[...files].filter(([,f])=>f.name===name).map(([id])=>({id})),
+  create(name,text){assert.ok(locked);creates++;const id='fixture-staged-object-'+(++seq);files.set(id,{name,text});
+   if(drift)props.delete(root+'rolling_domestic_plan_approval_ref');return {id};}};
+ return {approval,pin:()=>pin('rolling_domestic_plan_approval_ref',approval),run:()=>clone(ctx._ownerStageRollingDomesticPlan734_(env,cfg)),
+  counts:()=>[creates,writes],active:()=>JSON.parse(env.get(root+'market_source_plan_ref')),original:active,
+  staged:()=>env.get(root+'rolling_domestic_staged_plan_ref'),read:r=>JSON.parse(files.get(r.id).text),drift:()=>{drift=true;}};
+}
+test('approved rolling successor stages privately before start and preserves active plan, idempotently',()=>{
+ const x=stagedRollingFixture();assert.equal(x.run().outcome,'PLAN_APPROVAL_NOT_CONFIGURED');assert.deepEqual(x.counts(),[0,0]);
+ x.pin();const r=x.run();assert.equal(r.outcome,'STAGED_NOT_LINKED');assert.equal(r.linked,false);
+ assert.equal(x.read(r.planRef).ownerReviewed,true);assert.deepEqual(x.active(),x.original);assert.deepEqual(x.counts(),[1,1]);
+ assert.equal(x.run().outcome,'ALREADY_STAGED');assert.deepEqual(x.counts(),[1,1]);
+});
+test('rolling stage rejects unapproved or changed candidate, active binding and approval drift before pin',()=>{
+ for(const edit of [a=>a.ownerApproved=false,a=>a.candidateSha=hash('changed'),a=>a.expectedActivePlanRef.sha=hash('changed'),
+  a=>a.scope='PUBLICATION',a=>a.expiresAt=a.approvedAt]){
+  const x=stagedRollingFixture();edit(x.approval);x.pin();assert.throws(x.run,/ROLLING_DOMESTIC_STAGE_APPROVAL/);
+  assert.deepEqual(x.counts(),[0,0]);assert.equal(x.staged(),null);
+ }
+ const x=stagedRollingFixture();x.pin();x.drift();assert.throws(x.run,/ROLLING_DOMESTIC_STAGE_DRIFT/);
+ assert.deepEqual(x.counts(),[1,0]);assert.equal(x.staged(),null);assert.deepEqual(x.active(),x.original);
+});
