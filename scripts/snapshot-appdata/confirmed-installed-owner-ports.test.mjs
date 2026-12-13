@@ -529,7 +529,7 @@ test('KMB link checks the shared live publication before decoding; preview does 
  const request={ownerReviewed:true,calendarEvidenceSha:hash('fx-calendar'),expiresAt:1850,closed:[],expectedSource:source};
  const authority={inspect:()=>({pending:false,source})};
  const link=()=>assert.fail('must not link');
- const run=(owner,review)=>ctx._ownerPrepareAndLinkKmbFx734_(f.env,owner,authority,expected,request,null,review,{},link);
+ const run=(owner,review,io={})=>ctx._ownerPrepareAndLinkKmbFx734_(f.env,owner,authority,expected,request,null,review,io,link);
  const before=f.files.size;
  assert.throws(()=>run(f.p,{}),/OWNER_KMB_FX_PUBLICATION_ALREADY_LINKED/);
  assert.throws(()=>run(f.p,null),/OWNER_KMB_FX_REFERENCE/);
@@ -537,6 +537,14 @@ test('KMB link checks the shared live publication before decoding; preview does 
  assert.throws(()=>run(override(()=>null),{}),/OWNER_KMB_FX_PUBLICATION_STATE/);
  assert.throws(()=>run(override(()=>({receiptSha:hash('other'),expectedSource:source})),{}),/OWNER_KMB_FX_PUBLICATION_STATE/);
  assert.throws(()=>run(override(()=>({receiptSha:f.control.publicationRef.sha,expectedSource:source,expired:true})),{}),/OWNER_KMB_FX_REFERENCE/);
+ const previous={...source,sourceGeneration:4};
+ const committed=override(()=>({receiptSha:f.control.publicationRef.sha,expectedSource:previous}));
+ assert.throws(()=>run(committed,{}),/OWNER_KMB_FX_PRIOR_IMPACT_UNVERIFIED/);
+ assert.throws(()=>run(committed,{},{verifyPriorImpact:()=>{throw Error('DEC18_PREVIOUS_IMPACT_PENDING')}}),/DEC18_PREVIOUS_IMPACT_PENDING/);
+ assert.throws(()=>run(committed,{},{verifyPriorImpact:()=>({source:previous,publicationSha:f.control.publicationRef.sha,dates:['2026-12-11']})}),/OWNER_KMB_FX_PRIOR_IMPACT_UNVERIFIED/);
+ assert.throws(()=>run(committed,{},{verifyPriorImpact:()=>({source,publicationSha:hash('other'),dates:['2026-12-11']})}),/OWNER_KMB_FX_PRIOR_IMPACT_UNVERIFIED/);
+ assert.throws(()=>run(committed,{},{verifyPriorImpact:()=>({source,publicationSha:f.control.publicationRef.sha,dates:['2026-12-11']})}),/OWNER_KMB_FX_REFERENCE/);
+ assert.throws(()=>run(committed,null),/OWNER_KMB_FX_REFERENCE/);
  assert.equal(f.files.size,before);
  assert.equal(JSON.parse(f.props.get(f.prefix+'control_ref')).sha,expected.sha);
 });

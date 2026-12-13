@@ -185,6 +185,16 @@ function _ownerPrepareAndLinkKmbFx734_(env,owner,authority,expected,request,rawR
     throw Error('OWNER_KMB_FX_PUBLICATION_STATE');
    if(linked.expired!==true&&c.same(linked.expectedSource,before.source))
     throw Error('OWNER_KMB_FX_PUBLICATION_ALREADY_LINKED');
+   // A committed input generation is not proof that its valuation impact
+   // is complete. Reuse the actual immutable snapshot journal before the
+   // next source supersedes the currently linked publication.
+   if(!c.same(linked.expectedSource,before.source)){
+    if(typeof io.verifyPriorImpact!=='function')throw Error('OWNER_KMB_FX_PRIOR_IMPACT_UNVERIFIED');
+    const impact=io.verifyPriorImpact();
+    if(!impact||!c.same(impact.source,before.source)||impact.publicationSha!==linked.receiptSha||
+       !Array.isArray(impact.dates)||!impact.dates.length)
+     throw Error('OWNER_KMB_FX_PRIOR_IMPACT_UNVERIFIED');
+   }
   }
   const raw=c.read(rawRef,'kmb-fx-source');
   if(raw.scope!=='KMB_MAR_SOURCE_ONLY'||raw.provider!=='KMB_MAR_2026'||!c.same(raw.expectedSource,before.source)||
@@ -224,7 +234,8 @@ function _ownerPrepareAndLinkKmbFxGas734_(expected,request,rawRef,reviewRef){
  const hashBytes=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
  const calculate=_makeConfirmedFinancialCalculator_();
  return _ownerPrepareAndLinkKmbFx734_(env,owner,authority,expected,request,rawRef,reviewRef,
-  {hashBytes,decodeRaw:s=>Utilities.base64Decode(s),decodeText:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),calculate},
+  {hashBytes,decodeRaw:s=>Utilities.base64Decode(s),decodeText:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),calculate,
+   verifyPriorImpact:()=>_dec18VerifyCurrentImpact734_(owner,authority,_openConfirmedPortfolioGasRuntime_(owner.cfg))},
   (ref,review)=>_ownerIssueReviewedPublication1680_(env,authority,ref,review,calculate));
 }
 
