@@ -116,4 +116,35 @@ t('prepare refuses conflicting historical identity, duplicate baseline and wrong
  assert.throws(()=>pre(makePrior([conflict])),/PREPARE_IDENTITY_CONFLICT/);
  assert.throws(()=>pre(prior,{...base,asOf:'2026-08-19'}),/PREPARE_IDENTITY/);
 });
+const batch=ctx._prepareConfirmedSeibroDividendBatch734_;
+const inst2={...inst,code:'123456',isin:'KR7123456000',name:'second fixture'};
+const args2={...args,instrument:inst2};
+const xml2=xml.replaceAll(inst.isin,inst2.isin);
+const candidate2=collect(args2,xml2);
+const batchRun=(targets,candidates,p=prior)=>batch(p,targets,candidates,at,{
+ decodeUtf8:utf,encodeUtf8:bytes,sha256Bytes:sha,fetch:()=>{throw Error('NO_NETWORK');}
+});
+t('batch requires all exact targets and never exposes partial rows',()=>{
+ const x=batchRun([inst,inst2],[base]);
+ assert.equal(x.status,'INCOMPLETE');assert.equal(x.addedCount,0);assert.equal(x.rows,undefined);
+ assert.equal(JSON.stringify(x.missingTargets),JSON.stringify([inst2.code]));
+ assert.throws(()=>batchRun([inst,inst],[base]),/BATCH_IDENTITY/);
+ assert.throws(()=>batchRun([inst],[base,base]),/BATCH_CANDIDATE/);
+ assert.throws(()=>batchRun([inst],[candidate2]),/BATCH_CANDIDATE/);
+ assert.equal(batchRun([],[]).status,'NO_TARGETS');
+});
+t('batch merges all successful candidates once and is deterministic and idempotent',()=>{
+ const before=JSON.stringify(prior),x=batchRun([inst,inst2],[base,candidate2]);
+ assert.equal(x.status,'PREPARED_NOT_STORED');assert.equal(x.addedCount,23);assert.equal(x.rows.length,25);
+ assert.equal(JSON.stringify(x.rows.slice(0,2)),JSON.stringify(prior.rows));
+ assert.equal(JSON.stringify(prior),before);
+ const y=batchRun([inst2,inst],[candidate2,base]);
+ assert.equal(y.rowsSha,x.rowsSha);
+ assert.equal(batchRun([inst,inst2],[base,candidate2],makePrior(JSON.parse(JSON.stringify(x.rows)))).status,'UNCHANGED');
+});
+t('one correction holds the whole batch, even when another target has additions',()=>{
+ const corrected=collect(args,makeXml(0));
+ const x=batchRun([inst,inst2],[corrected,candidate2]);
+ assert.equal(x.status,'REVIEW_REQUIRED');assert.equal(x.rows,undefined);assert.equal(x.addedCount,0);
+});
 console.log(passed+' isolated read-only SEIBro dividend checks passed');

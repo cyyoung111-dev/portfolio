@@ -148,3 +148,45 @@ function _prepareConfirmedSeibroDividendRows734_(prior,instrument,candidate,capt
  const rows=prior.rows.map(r=>r.slice()).concat(additions);
  return {...base,status:'PREPARED_NOT_STORED',rows,rowsSha:digest(canon(rows)),addedCount:additions.length};
 }
+
+// Reconcile a complete owner-verified ETF target set against a single prior
+// history. All source responses must already have been captured. No network,
+// property, storage, approval or scheduling port is used by this batch bridge.
+function _prepareConfirmedSeibroDividendBatch734_(prior,targets,candidates,capturedAt,ports){
+ const fail=k=>{throw Error('CONFIRMED_DIVIDEND_BATCH_'+k);};
+ const canon=_confirmedInputCanonical_;
+ if(!Array.isArray(targets)||targets.length>100||!Array.isArray(candidates))fail('TARGETS');
+ const expected=new Map(),codes=new Set(),isins=new Set();
+ for(const t of targets){
+  if(!t||t.market!=='KR'||t.currency!=='KRW'||t.assetType!=='ETF'||
+     typeof t.code!=='string'||!/^[0-9][0-9A-Z]{5}$/.test(t.code)||
+     typeof t.isin!=='string'||!/^KR[A-Z0-9]{9}\d$/.test(t.isin)||
+     typeof t.name!=='string'||!t.name.trim()||codes.has(t.code)||isins.has(t.isin))fail('IDENTITY');
+  codes.add(t.code);isins.add(t.isin);expected.set(canon([t.code,t.isin]),t);
+ }
+ const actual=new Map();
+ for(const c of candidates){
+  if(!c||!c.identity)fail('CANDIDATE');
+  const k=canon([c.identity.code,c.identity.isin]);
+  if(!expected.has(k)||actual.has(k))fail('CANDIDATE');
+  actual.set(k,c);
+ }
+ if(!expected.size)return {status:'NO_TARGETS',targetCount:0,addedCount:0,actualCashAvailable:false};
+ if(actual.size!==expected.size)return {status:'INCOMPLETE',targetCount:expected.size,receivedCount:actual.size,
+  missingTargets:[...expected.keys()].filter(k=>!actual.has(k)).map(k=>expected.get(k).code),addedCount:0,actualCashAvailable:false};
+ let staged=prior;
+ const results=[];
+ for(const k of [...expected.keys()].sort()){
+  const t=expected.get(k),c=actual.get(k),r=_prepareConfirmedSeibroDividendRows734_(staged,t,c,capturedAt,ports);
+  results.push({code:t.code,isin:t.isin,status:r.status,from:r.from,to:r.to,
+   rawSha:r.rawSha,candidateRowsSha:r.candidateRowsSha,addedCount:r.addedCount});
+  if(r.status==='PREPARED_NOT_STORED')staged={...staged,rows:r.rows,rowsSha:r.rowsSha,capturedAt};
+ }
+ const base={scope:'SEIBRO_PER_SHARE_DISTRIBUTION_ONLY',targetCount:expected.size,results,
+  previousRowsSha:prior.rowsSha,actualCashAvailable:false};
+ // Do not expose any partial merged rows if even one target needs review.
+ if(results.some(r=>r.status==='REVIEW_REQUIRED'))return {...base,status:'REVIEW_REQUIRED',addedCount:0};
+ if(staged===prior)return {...base,status:'UNCHANGED',rowsSha:prior.rowsSha,addedCount:0};
+ return {...base,status:'PREPARED_NOT_STORED',rows:staged.rows,rowsSha:staged.rowsSha,
+  addedCount:staged.rows.length-prior.rows.length};
+}
