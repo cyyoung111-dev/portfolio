@@ -1357,3 +1357,18 @@ test('rolling linker replay binds exact impacted dates and regular routes, never
   assert.throws(()=>ctx._verifyRollingPublicationReplay734_(cfg,b,bad,hash),/ROLLING_PUBLICATION_REPLAY/);
  }
 });
+
+test('rolling scheduled entry requires every collected job and one unique replay extract per job',()=>{
+ const handler='runPortfolioMorningKrxBackfill0845',f=rollingBatchFixture({nav:true});
+ const collected={outcome:'SOURCE_COLLECTION_CHECKED',jobs:f.objects.map(o=>({outcome:'SOURCE_ONLY',jobSha:o.jobSha,receiptSha:o.receipt.sha})),
+  replays:f.objects.map(o=>({outcome:'VERIFIED_RAW_REPLAY_ONLY',jobSha:o.jobSha,receiptSha:hash(o.jobSha),dateExtracts:[{ref:o.extract}]}))};
+ const a=clone(ctx._rollingCollectedRefs734_(handler,collected));
+ assert.deepEqual(a.refs,clone(f.objects.map(o=>o.extract)));
+ assert.equal(a.receipts[0].sourceReceiptSha,f.objects[0].receipt.sha);
+ for(const edit of [x=>x.jobs.pop(),x=>x.replays.pop(),x=>x.jobs[0].outcome='NO_PUBLISHED_ROWS',
+  x=>x.replays[0].outcome='RAW_REPLAY_UNVERIFIED',x=>x.replays[0].dateExtracts=[],
+  x=>x.replays[1].dateExtracts=x.replays[0].dateExtracts,x=>x.jobs[1].jobSha=x.jobs[0].jobSha]){
+  const bad=clone(collected);edit(bad);assert.equal(ctx._rollingCollectedRefs734_(handler,bad),null);
+ }
+ assert.equal(ctx._rollingCollectedRefs734_('runPortfolioCloseBackfill2210',collected),null);
+});
