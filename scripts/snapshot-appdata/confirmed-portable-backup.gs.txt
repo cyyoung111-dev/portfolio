@@ -43,9 +43,10 @@ function _saveConfirmedPortableBackup_(authority,seed,expectedCurrent,backup,has
   throw Error('CONFIRMED_BACKUP_PORT');
  const archive=authority.exportBackup(seed,expectedCurrent);
  const text=JSON.stringify(archive),name='portfolio-backup-'+archive.payload.epoch+'-'+archive.archiveSha+'.json';
- const ref=backup.create(name,text);
+ const combined=typeof backup.createVerified==='function',pair=combined?backup.createVerified(name,text):null;
+ const ref=combined?pair?.ref:backup.create(name,text);
  if(!ref||ref.name!==name||typeof ref.id!=='string'||!ref.id)throw Error('CONFIRMED_BACKUP_WRITE_UNCERTAIN');
- const stored=backup.read(ref);
+ const stored=combined?pair.stored:backup.read(ref);
  if(!stored||stored.name!==name||stored.text!==text)throw Error('CONFIRMED_BACKUP_EXTERNAL_READBACK');
  const restored=_openConfirmedPortableBackup_(JSON.parse(stored.text),hash);
  if(restored.archiveSha!==archive.archiveSha)throw Error('CONFIRMED_BACKUP_RESTORE');
@@ -180,14 +181,15 @@ function _saveConfirmedPortableEvidence734_(cfg,archiveSha,head,backup,io){
  const {objects,missing}=_confirmedPortableEvidencePlan734_(cfg,io.roots,io);
  io.assertStable();
  function write(name,text){
-  const ref=backup.create(name,text),f=ref&&backup.read(ref);
+  const combined=typeof backup.createVerified==='function',pair=combined?backup.createVerified(name,text):null;
+  const ref=combined?pair?.ref:backup.create(name,text),f=combined?pair?.stored:ref&&backup.read(ref);
   if(!ref||typeof ref.id!=='string'||!ref.id||ref.name!==name||f?.name!==name||f.text!==text)throw Error('CONFIRMED_EVIDENCE_READBACK');
   return {id:ref.id,name};
  }
  const refs=objects.map(o=>{
   const name='portfolio-evidence-object-'+cfg.epoch+'-'+o.ref.sha+'.json';
   const archived=write(name,o.text);
-  _confirmedPortableEvidenceBody734_(cfg,o.ref,o.text,io);
+  // Plan already verified the source digest; write verified exact external bytes.
   return {original:o.ref,kind:o.kind,archived};
  });
  io.assertStable();

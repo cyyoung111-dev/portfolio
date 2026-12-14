@@ -514,7 +514,9 @@ function _confirmedInstalledOwnerPorts_(){
    return f;
   }
   function read(ref){verifyFolder();verifyFile(ref);return {name:ref.name,text:get('/drive/v3/files/'+ref.id+'?alt=media')};}
-  return {read,create(name,text){
+  // Return the actual independently read bytes together with the ref so callers
+  // need not download an existing immutable file a second time.
+  function put(name,text,readNew){
    verifyFolder();
    const primary=/^portfolio-backup-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name);
    const extra=/^portfolio-evidence-(?:object|manifest)-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name);
@@ -528,14 +530,18 @@ function _confirmedInstalledOwnerPorts_(){
    const q="'"+id+"' in parents and name = '"+name+"' and trashed = false";
    const page=JSON.parse(get('/drive/v3/files?spaces=drive&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name)&q='+encodeURIComponent(q)));
    if(page.incompleteSearch||page.nextPageToken||!Array.isArray(page.files)||page.files.length>1)throw Error('CONFIRMED_BACKUP_AMBIGUOUS');
-   if(page.files.length===1){const old=page.files[0];if(read(old).text!==text)throw Error('CONFIRMED_BACKUP_CONFLICT');return old;}
+   if(page.files.length===1){const ref=page.files[0],stored=read(ref);if(stored.text!==text)throw Error('CONFIRMED_BACKUP_CONFLICT');return {ref,stored};}
    const boundary='backup_'+Utilities.getUuid().replace(/-/g,'');
    const body=['--'+boundary,'Content-Type: application/json; charset=UTF-8','',
     JSON.stringify({name,parents:[id],mimeType:'application/json'}),'--'+boundary,
     'Content-Type: application/json','',text,'--'+boundary+'--',''].join('\r\n');
    const ref=JSON.parse(call('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name',body,'multipart/related; boundary='+boundary));
-   verifyFile(ref);return ref;
-  }};
+   if(!readNew){verifyFile(ref);return {ref};}
+   const stored=read(ref);
+   if(stored.text!==text)throw Error('CONFIRMED_BACKUP_EXTERNAL_READBACK');
+   return {ref,stored};
+  }
+  return {read,create:(name,text)=>put(name,text,false).ref,createVerified:(name,text)=>put(name,text,true)};
  }
  const receiptName=name=>typeof name==='string'&&/^portfolio-owner-[A-Za-z0-9_-]{12,80}-nav-mutation-issued-[a-f0-9]{64}\.json$/.test(name);
  return _makeConfirmedInstalledOwnerPorts_({

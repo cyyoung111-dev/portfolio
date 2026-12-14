@@ -245,3 +245,33 @@ test('offline evidence recovery rejects missing or mismatched receipt RAW edges 
  assert.throws(()=>ctx._openConfirmedPortableEvidence734_(f.cfg,missing,outside,f.io),/EVIDENCE_RESTORE/);
  assert.throws(()=>ctx._openConfirmedPortableEvidence734_(f.cfg,mismatched,outside,f.io),/EVIDENCE_RESTORE/);
 });
+
+test('external backup port reads new and reused media once and never overwrites a conflict',()=>{
+ const src=readFileSync(new URL('./confirmed-installed-owner-ports.gs.txt',import.meta.url),'utf8');
+ const start=src.indexOf(' function openExternalBackup(policy){'),end=src.indexOf(' const receiptName=',start);
+ assert.ok(start>=0&&end>start);
+ const folder='fixture-folder-123456',id='fixture-file-12345678',name='portfolio-backup-fixture-epoch-'+hash('x')+'.json';
+ let record=null,media=0,posts=0,shared=false;
+ const sc=vm.createContext({hash,Utilities:{getUuid:()=> 'uuid'},get(path){
+  if(path.startsWith('/drive/v3/files/'+folder+'?'))return JSON.stringify({id:folder,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,shared:false,trashed:false,spaces:['drive']});
+  if(path.startsWith('/drive/v3/files?'))return JSON.stringify({files:record?[{id,name}]:[],incompleteSearch:false});
+  if(path.endsWith('?alt=media')){media++;return record;}
+  if(path.startsWith('/drive/v3/files/'+id+'?'))return JSON.stringify({id,name,parents:[folder],ownedByMe:true,shared,trashed:false,spaces:['drive']});
+  throw Error('unexpected GET');
+ },call(method){assert.equal(method,'post');posts++;record='exact';return JSON.stringify({id,name});}});
+ const open=vm.runInContext(src.slice(start,end)+'\nopenExternalBackup',sc),store=open({folderId:folder});
+ assert.equal(store.createVerified(name,'exact').stored.text,'exact');assert.equal(posts,1);assert.equal(media,1);
+ assert.equal(store.createVerified(name,'exact').stored.text,'exact');assert.equal(posts,1);assert.equal(media,2);
+ assert.throws(()=>store.createVerified(name,'different'),/BACKUP_CONFLICT/);assert.equal(posts,1);assert.equal(media,3);
+ shared=true;assert.throws(()=>store.createVerified(name,'exact'),/BACKUP_FILE_UNVERIFIED/);assert.equal(media,3);
+});
+test('supplement uses combined actual readback without second download or fallback after uncertainty',()=>{
+ const f=evidenceFixture(),base=f.store;
+ let combined=0,reads=0;
+ const store={create(){throw Error('FALLBACK_FORBIDDEN');},read(){throw Error('DUPLICATE_READ');},
+  createVerified(name,text){combined++;const ref=base.create(name,text);reads++;return {ref,stored:base.read(ref)};}};
+ const a=ctx._saveConfirmedPortableEvidence734_(f.cfg,hash('finance'),{source:{sourceGeneration:6,manifestSha:hash('source')}},store,f.io);
+ assert.equal(a.objects,7);assert.equal(combined,8);assert.equal(reads,8);
+ store.createVerified=()=>null;
+ assert.throws(()=>ctx._saveConfirmedPortableEvidence734_(f.cfg,hash('finance'),{source:{sourceGeneration:6,manifestSha:hash('source')}},store,f.io),/EVIDENCE_READBACK/);
+});
