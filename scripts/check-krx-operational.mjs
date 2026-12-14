@@ -504,7 +504,7 @@ await assert.rejects(()=>runBackfillStatus({
 }),/NETWORK_FAILED/);
 console.log('KRX/GAS 트리거·큐·백필 체크포인트 읽기 전용 인증·안전 출력 회귀 통과');
 
-import {runTargetedRecovery} from './run-krx-targeted-recovery.mjs';
+import {runTargetedRecovery,classifyTargetedPreflight} from './run-krx-targeted-recovery.mjs';
 const targetedRequests=[];
 const targetedConfig={url:'https://script.google.com/macros/s/Abcd/exec',token:key,date:'2026-10-12',
   fetchImpl:async(_,options)=>{
@@ -1363,3 +1363,76 @@ console.log('Dedicated fund readonly status: no apply option, no scheduled fanou
  } finally {AbortSignal.timeout=original;}
 }
 console.log('ISSUE734_KB_STATUS_READ_BUDGET_PASS 120s_readonly_no_finance_writes');
+
+// Preserve the reusable safety cases from the retired fixed-date wrapper.
+// These synthetic requests never reach live GAS.
+{
+const url='https://script.google.com/macros/s/abc123/exec';
+const token='NEVER_LOG_THIS_TOKEN';
+const requested=[];
+function fake({canRecover=true,applyOk=true,reason='SOURCE_INCOMPLETE'}={}){
+  return async (_url,options)=>{
+    assert.equal(options.method,'POST');
+    const body=options.body;
+    assert.equal(body.get('action'),'recoverPendingKrxClose');
+    assert.equal(body.get('date'),'2026-10-16');
+    const mode=body.get('apply');
+    assert.ok(mode==='0'||mode==='1');
+    requested.push(mode);
+    if(body.get('accessToken')!==token)
+      return {ok:true,json:async()=>({status:'error',message:'인증 실패'})};
+    if(mode==='0')return {ok:true,json:async()=>({
+      status:'ok',mode:'DRY_RUN',date:'2026-10-16',ready:canRecover,expected:37,reason:canRecover?'':reason
+    })};
+    return {ok:true,json:async()=>({
+      status:'ok',mode:'APPLY',date:'2026-10-16',attempted:true,
+      ok:applyOk,remaining:3
+    })};
+  };
+}
+const preview=await runTargetedRecovery({url,token,date:'2026-10-16',fetchImpl:fake()});
+assert.equal(preview.mode,'DRY_RUN');
+assert.deepEqual(requested,['0','0'],'default cannot call GAS apply');
+requested.length=0;
+await assert.rejects(()=>runTargetedRecovery({url,token,date:'2026-10-16',apply:true,
+  fetchImpl:fake({canRecover:false})}),/TARGET_PREFLIGHT_SOURCE_INCOMPLETE/);
+assert.deepEqual(requested,['0','0'],'no data write when official exact-date source missing');
+
+assert.equal(classifyTargetedPreflight({
+  status:'ok',mode:'DRY_RUN',date:'2026-11-03',
+  ready:false,reason:'NOT_PENDING'
+},'2026-11-03'),'TARGET_PREFLIGHT_NOT_PENDING');
+assert.equal(classifyTargetedPreflight({
+  status:'ok',mode:'DRY_RUN',date:'2026-11-03',
+  ready:false,reason:'INVALID_HISTORICAL_DATE'
+},'2026-11-03'),'TARGET_PREFLIGHT_INVALID_HISTORICAL_DATE');
+assert.equal(classifyTargetedPreflight({
+  status:'ok',mode:'DRY_RUN',date:'2026-11-03',
+  ready:false,reason:'TOKEN_PRIVATE-ACCOUNT_12345'
+},'2026-11-03'),'TARGET_PREFLIGHT_UNVERIFIED',
+  'never print unknown raw source, identifiers or credential details');
+assert.equal(classifyTargetedPreflight({
+  status:'ok',mode:'DRY_RUN',date:'2026-11-03',
+  ready:true,expected:37
+},'2026-11-03'),null);
+assert.equal(classifyTargetedPreflight({
+  status:'ok',mode:'DRY_RUN',date:'2026-11-02',
+  ready:false,reason:'NOT_PENDING'
+},'2026-11-03'),'TARGET_PREFLIGHT_BLOCKED',
+  'wrong-day response must not be accepted');
+requested.length=0;
+await assert.rejects(()=>runTargetedRecovery({url,token,date:'2026-10-16',apply:true,
+  fetchImpl:fake({canRecover:false,reason:'NOT_PENDING'})}),/TARGET_PREFLIGHT_NOT_PENDING/);
+assert.deepEqual(requested,['0','0'],'failed preflight must never reach financial apply');
+
+requested.length=0;
+const applied=await runTargetedRecovery({url,token,date:'2026-10-16',apply:true,fetchImpl:fake()});
+assert.deepEqual(requested,['0','0','1']);
+assert.equal(applied.mode,'APPLY');
+assert.equal(applied.ok,true);
+requested.length=0;
+await assert.rejects(()=>runTargetedRecovery({url,token,date:'2026-10-16',apply:true,
+  fetchImpl:fake({applyOk:false})}),/TARGET_APPLY_INCOMPLETE_VERIFY_BEFORE_RETRY/);
+assert.doesNotMatch(JSON.stringify(applied),/NEVER_LOG_THIS_TOKEN/);
+console.log('KRX shared targeted recovery: preflight failure, exact-day safety PASS');
+}
