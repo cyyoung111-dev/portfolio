@@ -354,3 +354,12 @@ test('existing registered trigger maintains rolling plan before collection and o
  assert.equal(f.ctx.runPendingTradeSnapshotRebuild(e).rollingImpactReadback.outcome,'ROLLING_IMPACT_VERIFIED_READBACK');
  assert.equal(calls.at(-1),'readback');
 });
+
+test('unverified NAV calendar remains explicitly held without invoking publication',()=>{
+ const f=fixture(),e={triggerUid:'fixture'};
+ f.ctx.Date=class extends Date{static now(){return Date.parse('2026-12-21T08:45:00+09:00');}};
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>({outcome:'NAV_CALENDAR_UNVERIFIED',jobs:[]});
+ f.ctx._ownerPublishRollingMarketGas734_=()=>{throw Error('MUST_NOT_PUBLISH');};
+ assert.equal(f.ctx.runPortfolioMorningKrxBackfill0845(e).marketSource.outcome,'NAV_CALENDAR_UNVERIFIED');
+ assert.equal(f.ctx.runPortfolioMorningKrxBackfill0845(e).marketSource.rollingPublication,undefined);
+});

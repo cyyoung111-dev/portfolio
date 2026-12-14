@@ -87,6 +87,7 @@ function _confirmedInstalledTrigger_(name,e){
   // start a second trigger or retry a write when its outcome is uncertain.
   const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
   if(today>='2026-12-19'){
+   if(collected?.outcome==='NAV_CALENDAR_UNVERIFIED')return collected;
    if(!['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845'].includes(name))return collected;
    if(typeof _ownerPublishRollingMarketGas734_!=='function')return {...collected,rollingPublication:{outcome:'ROLLING_CONSUMER_UNBOUND'}};
    try{return {...collected,rollingPublication:_ownerPublishRollingMarketGas734_(name,collected)};}

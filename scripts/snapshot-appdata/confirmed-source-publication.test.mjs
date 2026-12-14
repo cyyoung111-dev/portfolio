@@ -1434,3 +1434,27 @@ test('rolling readback records only actual matching publication and recovers a c
  assert.equal(go(impact).outcome,'ROLLING_IMPACT_VERIFIED_READBACK');assert.equal(writes,1);
  assert.equal(go(impact).outcome,'ROLLING_IMPACT_ALREADY_VERIFIED');assert.equal(writes,1);
 });
+
+test('rolling plan can explicitly hold unverified NAV without blocking independently reviewed domestic close',()=>{
+ const {cfg,window,days}=rollingDomesticFixture();
+ delete days[2].nav;days[2].navStatus='UNVERIFIED';
+ const candidate=clone(ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash));
+ assert.equal(candidate.publicationAuthorized,false);assert.equal(candidate.plan.ownerReviewed,false);
+ const jobs=candidate.plan.jobs.filter(j=>j.runDate==='2026-12-21');
+ assert.equal(jobs.length,2);assert.equal(jobs.find(j=>j.kind==='NAV').runDayStatus,'UNVERIFIED');
+ assert.equal(jobs.find(j=>j.kind==='CLOSE').runDayStatus,'OPEN');
+ assert.equal(jobs.find(j=>j.kind==='NAV').from,undefined);
+ const f=fixture(),prior=f.initial,plan={...candidate.plan,ownerReviewed:true,receiptSha:hash('reviewed'),rollingApproval:{}};
+ let calls=0;const forbidden=()=>{throw Error('UNEXPECTED_PROVIDER_OR_WRITE');};
+ const io={hash,now:()=>Date.parse('2026-12-21T19:00:00+09:00'),readPlan:()=>plan,
+  readPrior:()=>prior,collectNav:forbidden,readReceipt:()=>null,
+  collectClose:()=>{calls++;return {outcome:'SOURCE_ONLY',confirmed:false};},saveReceipt:()=>hash('saved')};
+ const run=(handler,ports=io)=>clone(ctx._runIndependentScheduledSource734_({handler,today:'2026-12-21'},ports));
+ assert.deepEqual(run('runPortfolioMorningKrxBackfill0845',{...io,readPrior:forbidden,readReceipt:forbidden,saveReceipt:forbidden}),{outcome:'NAV_CALENDAR_UNVERIFIED',jobs:[]});
+ assert.equal(calls,0);
+ assert.equal(run('runDailyPortfolioClose1900').outcome,'SOURCE_COLLECTION_CHECKED');assert.equal(calls,1);
+ assert.equal(f.writes(),0);
+ for(const p of [{...plan,rollingApproval:null},{...plan,jobs:plan.jobs.map(j=>j.runDayStatus==='UNVERIFIED'?{...j,from:'2026-12-18'}:j)}])
+  assert.throws(()=>run('runPortfolioMorningKrxBackfill0845',{...io,readPlan:()=>p,readPrior:forbidden}),/CALENDAR/);
+ days[2].nav=[];assert.throws(()=>ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash),/NAV_UNVERIFIED_SCOPE/);
+});
