@@ -3,9 +3,9 @@
   "classification": "CANDIDATE_ONLY",
   "source": "https://kind.krx.co.kr/valueup/dividend.do?method=valueupHighDividendMain",
   "businessYear": 2025,
-  "retrievedAt": "2026-12-07T16:54:56.284889+09:00",
-  "sourceSha256": "b31a41713be60a188d3a972938205fcf5e035fcd3fd4a4994e03c1c3455d009d",
-  "masterSha256": "c700fa20eaafcecba60366c5acec0a9abf5096f55828d9204c31af6d040677aa",
+  "retrievedAt": "2026-12-14T22:55:17.218650+09:00",
+  "sourceSha256": "fe298f5f92aef22368ba2f63484df489c81f6cf99f52ae3f79382d9d2542bb00",
+  "masterSha256": "46bb8a6f2e3aa647a6b83b2824df01d364b1b4d5ffe34cdf654970f4224bf407",
   "total": 631,
   "rows": [
     {
@@ -5353,7 +5353,7 @@
       "market": "KOSPI",
       "listedCode": "139480",
       "businessYear": 2025,
-      "disclosureTitle": "기업가치 제고 계획(자율공시)(고배당기업 표시를 위한 재공시)",
+      "disclosureTitle": "[정정]기업가치 제고 계획(자율공시)",
       "fiscalMonth": "12",
       "payoutRatio": "49.2",
       "growthRatio": "25",
@@ -6553,7 +6553,7 @@
       "market": "KOSDAQ",
       "listedCode": "298540",
       "businessYear": 2025,
-      "disclosureTitle": "기업가치 제고 계획(자율공시)",
+      "disclosureTitle": "[정정]기업가치 제고 계획(자율공시)",
       "fiscalMonth": "12",
       "payoutRatio": "106.29",
       "growthRatio": ".57",
@@ -7580,11 +7580,16 @@
   "changes": {
     "added": [],
     "removed": [],
-    "changed": []
+    "changed": [
+      "139480",
+      "298540"
+    ]
   },
   "recheckCodes": [
     "016360",
     "039560",
-    "051910"
+    "051910",
+    "139480",
+    "298540"
   ]
 }
