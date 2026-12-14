@@ -95,7 +95,7 @@ function evidenceFixture(){
  };
  const blob=Buffer.from('official source bytes'),raw=put('market-raw',{meta:{rawSha:hash(blob)},base64:blob.toString('base64')});
  const job=hash('job');
- const result=put('market-source-result',{result:{retained:[{ref:JSON.stringify(raw)}]}});
+ const result=put('market-source-result',{result:{retained:[{ref:JSON.stringify(raw),rawSha:hash(blob)}]}});
  const replay=put('market-source-replay',{receiptSha:result.sha,jobSha:job});
  const extract=put('market-date-extract',{replayRef:replay});
  const policy=put('rolling-domestic-policy-734',{}),review=put('publication-review',{policyApproval:{policyRef:policy,extractRefs:[extract]}});
@@ -179,7 +179,7 @@ test('pending verified RAW is backed up without claiming financial publication',
  const f=evidenceFixture(),job={kind:'NAV',code:'fixture'},jobSha=hash(ctx._confirmedInputCanonical_(job));
  const raw=f.put('market-raw',{meta:{rawSha:hash('unpublished')},base64:Buffer.from('unpublished').toString('base64')});
  const result=f.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,confirmed:false,
-  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(raw)}]}});
+  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(raw),rawSha:hash('unpublished')}]}});
  f.io.pendingMarketReceipts=[{jobSha,ref:result}];
  const first=f.run();assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(first.objects,9);
  const m=[...f.outside.values()].find(x=>x.ref.name.endsWith(first.manifestSha+'.json'));
@@ -192,7 +192,7 @@ test('unpublished branch with corrupted RAW stays out and the published backup r
  const f=evidenceFixture(),job={kind:'CLOSE',date:'2026-12-14'},jobSha=hash(ctx._confirmedInputCanonical_(job));
  const raw=f.put('market-raw',{meta:{rawSha:hash('valid')},base64:Buffer.from('wrong').toString('base64')});
  const result=f.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,confirmed:false,
-  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(raw)}]}});
+  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(raw),rawSha:hash('valid')}]}});
  f.io.pendingMarketReceipts=[{jobSha,ref:result}];
  const a=f.run();assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(a.objects,7);assert.equal(a.missingSources,1);
  assert.ok(![...f.outside.keys()].some(n=>n.endsWith(result.sha+'.json')||n.endsWith(raw.sha+'.json')));
@@ -202,8 +202,23 @@ test('unpublished receipt cannot displace previously covered evidence at the cap
  const f=evidenceFixture(),job={kind:'NAV',code:'fixture'},jobSha=hash(ctx._confirmedInputCanonical_(job));
  f.io.roots=Array.from({length:87},(_,i)=>f.put('dividend-history',{rows:[[i]]}));
  const result=f.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,confirmed:false,
-  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(f.raw)}]}});
+  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(f.raw),rawSha:hash('official source bytes')}]}});
  f.io.pendingMarketReceipts=[{jobSha,ref:result}];
  const a=f.run();assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(a.objects,87);assert.equal(a.missingSources,1);
  assert.ok(![...f.outside.keys()].some(n=>n.endsWith(result.sha+'.json')||n.endsWith(f.raw.sha+'.json')));
+});
+
+test('receipt RAW hash must bind to exact stored bytes even for already visited objects',()=>{
+ const f=evidenceFixture(),job={kind:'NAV',code:'fixture'},jobSha=hash(ctx._confirmedInputCanonical_(job));
+ const raw=f.put('market-raw',{meta:{rawSha:hash('actual')},base64:Buffer.from('actual').toString('base64')});
+ const result=ref=>f.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,confirmed:false,
+  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(ref),rawSha:hash('different')}]}}); 
+ f.io.pendingMarketReceipts=[{jobSha,ref:result(raw)}];
+ const a=f.run();assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(a.objects,7);
+ assert.ok(![...f.outside.keys()].some(n=>n.endsWith(raw.sha+'.json')));
+ f.io.pendingMarketReceipts=[{jobSha,ref:result(f.raw)}];
+ const b=f.run();assert.equal(b.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(b.objects,7);
+ assert.equal(b.missingSources,1);
+ f.io.roots.push(result(raw));f.io.pendingMarketReceipts=[];
+ assert.throws(()=>ctx._confirmedPortableEvidencePlan734_(f.cfg,f.io.roots,f.io),/EVIDENCE_RAW_BINDING/);
 });

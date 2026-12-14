@@ -91,17 +91,23 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
  let visited=0,size=0;
  function walk(queue,pendingKey){
  const added=[];
- const add=r=>{if(r!=null)queue.push(r);};
+ const add=(r,expectedRawSha)=>{if(r!=null)queue.push({ref:r,expectedRawSha});};
  const startSize=size;
  try{for(let i=0;i<queue.length;i++){
   if(visited++>=350)throw Error('CONFIRMED_EVIDENCE_BOUND');
-  const ref=queue[i],kind=_confirmedPortableEvidenceKind734_(cfg,ref),prior=objects.get(ref.sha);
-  if(prior){if(prior.ref.name!==ref.name||prior.ref.id!==ref.id)throw Error('CONFIRMED_EVIDENCE_COLLISION');continue;}
+  const {ref,expectedRawSha}=queue[i],kind=_confirmedPortableEvidenceKind734_(cfg,ref),prior=objects.get(ref.sha);
+  if(prior){
+   if(prior.ref.name!==ref.name||prior.ref.id!==ref.id)throw Error('CONFIRMED_EVIDENCE_COLLISION');
+   if(expectedRawSha!==undefined&&prior.rawSha!==expectedRawSha)throw Error('CONFIRMED_EVIDENCE_RAW_BINDING');
+   continue;
+  }
   // The capacity applies to unique immutable objects, not repeated graph edges.
   if(objects.size>=88)throw Error('CONFIRMED_EVIDENCE_BOUND');
   const file=io.read(ref);
   if(file?.name!==ref.name)throw Error('CONFIRMED_EVIDENCE_READ');
   const {v}=_confirmedPortableEvidenceBody734_(cfg,ref,file.text,io);
+  const rawSha=kind==='market-raw'?v.meta.rawSha:undefined;
+  if(expectedRawSha!==undefined&&rawSha!==expectedRawSha)throw Error('CONFIRMED_EVIDENCE_RAW_BINDING');
   if(i===0&&pendingKey){
    if(kind!=='market-source-result'||v.scope!=='SOURCE_COLLECTION_ONLY'||v.jobSha!==pendingKey||
       v.confirmed!==false||v.sourceEvidenceVerified!==false||
@@ -111,14 +117,14 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
    if(v.result?.retained==null||Array.isArray(v.result.retained)&&!v.result.retained.length)return;
   }
   size+=file.text.length;if(size>24000000)throw Error('CONFIRMED_EVIDENCE_BOUND');
-  objects.set(ref.sha,{ref:{id:ref.id,name:ref.name,sha:ref.sha},kind,text:file.text});
+  objects.set(ref.sha,{ref:{id:ref.id,name:ref.name,sha:ref.sha},kind,text:file.text,...(rawSha!==undefined?{rawSha}:{})});
   added.push(ref.sha);
   if(kind==='publication')add(v.sourceReviewRef);
   if(kind==='publication-review'&&v.policyApproval){
    const a=v.policyApproval;
    for(const k of ['policyRef','planRef','activationRef','fxDateProofRef'])add(a[k]);
    if(!Array.isArray(a.extractRefs)||!a.extractRefs.length)throw Error('CONFIRMED_EVIDENCE_GRAPH');
-   a.extractRefs.forEach(add);
+   a.extractRefs.forEach(r=>add(r));
   }
   if(kind==='publication-review'&&v.fxRawRef)add(v.fxRawRef);
   if(kind==='market-source-plan'&&v.rollingApproval){
@@ -136,10 +142,10 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
    const raw=v.result?.retained;
    if(raw!=null&&!Array.isArray(raw))throw Error('CONFIRMED_EVIDENCE_GRAPH');
    for(const r of raw||[]){
-    if(typeof r?.ref!=='string')throw Error('CONFIRMED_EVIDENCE_GRAPH');
+    if(typeof r?.ref!=='string'||!/^[a-f0-9]{64}$/.test(r.rawSha||''))throw Error('CONFIRMED_EVIDENCE_GRAPH');
     const rawRef=JSON.parse(r.ref);
     if(_confirmedPortableEvidenceKind734_(cfg,rawRef)!=='market-raw')throw Error('CONFIRMED_EVIDENCE_RAW_REFERENCE');
-    add(rawRef);
+    add(rawRef,r.rawSha);
    }
   }
  }
@@ -150,7 +156,7 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
   throw e;
  }
  }
- walk(roots.slice());
+ walk(roots.map(ref=>({ref})));
  // Keep already-reachable evidence first. An optional collection receipt must
  // fit together with its RAW, or show up as missing without evicting that evidence.
  const pending=io.pendingMarketReceipts??[];
@@ -162,7 +168,7 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
   const known=objects.get(sha);
   if(known&&known.ref.id===p.ref.id&&known.ref.name===p.ref.name)continue;
   if(pendingReads++>=24){missing.add(sha);continue;}
-  try{walk([p.ref],p.jobSha);}catch(_){missing.add(sha);}
+  try{walk([{ref:p.ref}],p.jobSha);}catch(_){missing.add(sha);}
  }
  return {objects:[...objects.values()].sort((a,b)=>a.ref.sha.localeCompare(b.ref.sha)),missing:[...missing].sort()};
 }
