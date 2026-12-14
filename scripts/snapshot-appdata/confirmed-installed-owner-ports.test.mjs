@@ -993,3 +993,19 @@ test('dividend bind detects source drift and uncertain post-write readback witho
  assert.throws(()=>g.run(env),/COMMIT_UNCERTAIN_READ_ONLY_RECONCILIATION/);
  assert.equal(writes,1);assert.equal(JSON.parse(g.props.get(g.key)).sha,g.next.sha);
 });
+
+test('historical approval is private, exact, write-fenced, expires, and consumed only once',()=>{
+ const f=fixture(),p=f.p.ownerIo,plan={scope:'OWNER_REVIEWED_HISTORICAL_SNAPSHOT_ONLY',dates:['2026-12-10'],checkpoint:['fixture']},
+  digest=hash(ctx._confirmedInputCanonical_(plan)),key=f.prefix+'approval_'+f.id;
+ const make=purpose=>f.props.set(key,JSON.stringify({approved:true,epoch:f.cfg.epoch,packageSha:f.cfg.packageSha,bindingSha:digest,purpose,expiresAt:1900}));
+ const verify=(v=plan,d=digest)=>p.withVerifiedReadFence(()=>p.verifyHistoricalCorrectionApproval(f.id,v,d));
+ make('HISTORICAL_SNAPSHOT_ONLY');
+ assert.throws(()=>verify(),/CORRECTION_APPROVAL/);assert.ok(f.props.has(key));
+ f.control.mode='CONFIRMED';f.control.routeActive=true;f.control.writesOpen=true;f.setControl();
+ assert.throws(()=>p.verifyHistoricalCorrectionApproval(f.id,plan,digest),/LEASE/);
+ assert.throws(()=>verify({...plan,dates:['2026-12-11']}),/CORRECTION_APPROVAL/);
+ make('INITIAL_CONFIRMED_SEED');assert.throws(()=>verify(),/CORRECTION_APPROVAL/);assert.ok(f.props.has(key));
+ make('HISTORICAL_SNAPSHOT_ONLY');assert.equal(verify(),true);assert.equal(f.props.has(key),false);
+ assert.throws(()=>verify(),/MISSING_RECORD/);
+ make('HISTORICAL_SNAPSHOT_ONLY');f.expire();assert.throws(()=>verify(),/CONTROL/);assert.ok(f.props.has(key));
+});

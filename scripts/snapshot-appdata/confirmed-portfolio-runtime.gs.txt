@@ -257,6 +257,88 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
     receiptsSha:port.hash(_confirmedInputCanonical_(receipts))};
   }
  }
+ // Private owner-reviewed correction only. No HTTP action, input publication,
+ // arbitrary row import, new snapshot date or change of instrument identity.
+ function historicalCorrection(req,dates){
+  if(!Array.isArray(dates)||!dates.length||dates.length>100||!dates.every(day)||
+     new Set(dates).size!==dates.length)fail('CORRECTION_DATES');
+  const ordered=dates.slice().sort(),before=authority.inspect();
+  if(before.pending!==false)fail('CORRECTION_PENDING');
+  const cap=writer.captureState({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  if(!same(before.source,cap.head.source)||before.snapshotGeneration!==cap.head.generation||
+     !same(authority.inspect(),before))fail('CORRECTION_DRIFT');
+  const selected=new Set(ordered),groups=new Map(ordered.map(d=>[d,[]]));
+  for(const row of cap.snapshot.rows)if(selected.has(row[0]))groups.get(row[0]).push(row);
+  const data={};for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
+  const sorted=rows=>rows.slice().sort((a,b)=>a[1].localeCompare(b[1]));
+  const batch=[],proofs=[],fieldCounts=Array(12).fill(0);
+  let rowCount=0,financialRows=0,metadataOnlyRows=0,unchangedRows=0;
+  for(const date of ordered){
+   const old=sorted(groups.get(date));
+   if(!old.length)fail('CORRECTION_MISSING_DATE');
+   const result=calculator({kind:'DAILY_CLOSE',date,calculationVersion:cap.bundle.calculationVersion,
+     manifest:cap.manifest,inputs:data});
+   if(result?.confirmed!==true||!Array.isArray(result.rows)||!result.rows.length)fail('CORRECTION_CALCULATION');
+   const rows=_verifyIndependentSnapshotRows_(result.rows),next=sorted(rows);
+   if(!rows.every(r=>r[0]===date)||old.length!==next.length||
+      !same(old.map(r=>r.slice(0,3)),next.map(r=>r.slice(0,3))))fail('CORRECTION_POSITION_SET');
+   let changed=0;
+   for(let i=0;i<old.length;i++){
+    let financial=false,metadata=false;
+    for(let j=3;j<12;j++)if(old[i][j]!==next[i][j]){
+     fieldCounts[j]++;if(j<10)financial=true;else metadata=true;
+    }
+    if(financial){financialRows++;changed++;}
+    else if(metadata){metadataOnlyRows++;changed++;}
+    else unchangedRows++;
+   }
+   if(!changed)fail('CORRECTION_UNCHANGED_DATE');
+   rowCount+=rows.length;
+   proofs.push({date,beforeSha:port.hash(_confirmedInputCanonical_(old)),afterSha:port.hash(_confirmedInputCanonical_(next)),changed});
+   batch.push({date,rows,confirmed:true});
+  }
+  // Mirror the writer's date-order merge exactly; preserve every outside row.
+  const merged=cap.snapshot.rows.filter(r=>!selected.has(r[0])).concat(...batch.map(b=>b.rows))
+   .sort((a,b)=>a[0].localeCompare(b[0]));
+  const plan={scope:'OWNER_REVIEWED_HISTORICAL_SNAPSHOT_ONLY',checkpoint,source:cap.head.source,dates:ordered,
+   rowCount,financialRows,metadataOnlyRows,unchangedRows,fieldCounts,
+   proofsSha:port.hash(_confirmedInputCanonical_(proofs)),
+   batchSha:port.hash(JSON.stringify(batch.map(b=>({date:b.date,rows:b.rows})))),
+   afterDigest:port.hash(JSON.stringify(_verifyIndependentSnapshotRows_(merged)))};
+  const planSha=port.hash(_confirmedInputCanonical_(plan));
+  if(!same(authority.inspect(),before))fail('CORRECTION_DRIFT');
+  return {plan,planSha,batch,before};
+ }
+ function previewHistoricalCorrection(req,dates){
+  const {plan,planSha}=historicalCorrection(req,dates);
+  return {plan,planSha};
+ }
+ function applyHistoricalCorrection(req,dates,expectedPlanSha,authorize){
+  if(typeof expectedPlanSha!=='string'||!/^[a-f0-9]{64}$/.test(expectedPlanSha)||typeof authorize!=='function')
+   fail('CORRECTION_APPROVAL');
+  const {plan,planSha,batch,before}=historicalCorrection(req,dates);
+  if(planSha!==expectedPlanSha)fail('CORRECTION_STALE_PLAN');
+  // Consume the separately provisioned, single-use approval only after the
+  // complete current preview matches. No caller-supplied financial rows.
+  if(authorize(plan,planSha)!==true)fail('CORRECTION_APPROVAL');
+  if(!same(authority.inspect(),before))fail('CORRECTION_DRIFT');
+  const eventId='repair-'+planSha;
+  const receipt=writer.dispatch({action:'save',...auth(req),eventId,source:plan.source,
+   expectedGeneration:plan.checkpoint[1],expectedDigest:plan.checkpoint[2],batch});
+  const cap=writer.captureState({action:'read',...auth(req)}),after=authority.inspect();
+  const saved=cap.snapshot.journal.filter(r=>r.eventId===eventId);
+  if(saved.length!==1||!same(saved[0],receipt)||receipt.batchSha!==plan.batchSha||
+     receipt.beforeDigest!==plan.checkpoint[2]||receipt.afterDigest!==plan.afterDigest||
+     receipt.outcome!=='PERSISTED'||receipt.generation!==plan.checkpoint[1]+1||
+     !same(receipt.dates,plan.dates)||!same(receipt.source,plan.source)||
+     cap.head.digest!==plan.afterDigest||cap.head.generation!==receipt.generation||
+     !same(cap.head.source,plan.source)||!same(after.source,plan.source)||
+     !same(after.head.input,before.head.input)||after.head.revision!==before.head.revision+1||
+     after.snapshotGeneration!==receipt.generation||after.pending!==false)
+   fail('CORRECTION_READBACK');
+  return {planSha,eventId,receipt,checkpoint:_confirmedJobCheckpoint_(cap.head),
+   sourceUnchanged:true,readbackVerified:true};
+ }
  function calculate(req){
   if(!day(req.date))fail('TARGET_DATE_REQUIRED');
   // Every route below performs a COMPLETE single-date reconstruction under
@@ -280,6 +362,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   readSourcePage,
   readMutationImpact,
   readObservationProgress,
+  previewHistoricalCorrection,applyHistoricalCorrection,
   mutateForDevice(req,verifyNav,admitNewMutation){
    // Authenticate against the independent writer before any mutation/readback.
    read(req);

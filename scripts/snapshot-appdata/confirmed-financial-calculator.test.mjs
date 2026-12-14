@@ -639,3 +639,51 @@ test('field mismatch counts classify once, preserve priority, and count only exa
  for(const k of ['capture','prepare','calculate','compare'])assert.ok(Number.isSafeInteger(page.timingMs[k])&&page.timingMs[k]>=0);
  assert.ok(page.history.every(r=>r.status==='STORED_FINANCIAL_FIELDS_MISMATCH'||!r.fieldCounts));
 });
+
+test('reviewed multi-date correction uses one snapshot commit, exact approved diff, unchanged source and durable backup lineage',()=>{
+ const f=runtimeFixture(),r=f.runtime,auth=f.auth;
+ let v=clone(r.readForDevice(auth));r.runForDevice({...auth,date:later,checkpoint:v.checkpoint});
+ const next=clone(f.bundle);next.generation=2;next.inputs.fx.revision='r2';
+ next.inputs.fx.data[0][2]=1500;next.inputs.fx.data[1][2]=3100;
+ next.inputs.fx.contentSha=hash(f.context._confirmedInputCanonical_(next.inputs.fx.data));r.publishInputs(next,f.source);
+ const before=clone(r.readForDevice(auth)),count=f.count(),dates=[later,date];
+ const preview=clone(r.previewHistoricalCorrection(auth,dates));
+ assert.deepEqual(preview.plan.dates,[date,later]);
+ assert.equal(preview.plan.rowCount,6);assert.equal(preview.plan.financialRows,2);
+ assert.equal(preview.plan.metadataOnlyRows,0);assert.equal(preview.plan.unchangedRows,4);
+ assert.equal(f.count(),count);
+ assert.throws(()=>r.previewHistoricalCorrection(auth,[prev]),/CORRECTION_MISSING_DATE/);
+ assert.throws(()=>r.previewHistoricalCorrection(auth,[date,date]),/CORRECTION_DATES/);
+ assert.throws(()=>r.applyHistoricalCorrection(auth,dates,hash('wrong'),()=>{throw Error('not called')}),/CORRECTION_STALE_PLAN/);
+ assert.throws(()=>r.applyHistoricalCorrection(auth,dates,preview.planSha,()=>false),/CORRECTION_APPROVAL/);
+ assert.equal(f.count(),count);
+ let approvals=0;
+ const result=clone(r.applyHistoricalCorrection(auth,dates,preview.planSha,(plan,sha)=>{
+  approvals++;assert.deepEqual(clone(plan),preview.plan);assert.equal(sha,preview.planSha);return true;
+ }));
+ assert.equal(approvals,1);assert.equal(f.count(),count+1);
+ assert.equal(result.readbackVerified,true);assert.equal(result.sourceUnchanged,true);
+ assert.equal(result.receipt.generation,before.checkpoint[1]+1);
+ assert.deepEqual(result.receipt.dates,[date,later]);assert.equal(result.receipt.afterDigest,preview.plan.afterDigest);
+ const after=clone(r.readForDevice(auth));assert.deepEqual(after.currentInput,before.currentInput);
+ assert.equal(byCode(after.rows.filter(x=>x[0]===date)).NVDA[7],18000);
+ assert.equal(byCode(after.rows.filter(x=>x[0]===later)).NVDA[7],558000);
+ assert.throws(()=>r.applyHistoricalCorrection(auth,dates,preview.planSha,()=>{throw Error('not called')}),/CORRECTION_UNCHANGED_DATE/);
+ const authority=f.context._makeConfirmedInputAuthority_(f.port,f.cfg),head=authority.inspect().head;
+ const archive=authority.exportBackup(f.seed,head);
+ const restored=f.context._openConfirmedPortableBackup_(archive,hash);
+ assert.equal(restored.snapshot.digest,result.receipt.afterDigest);assert.equal(restored.readOnly,true);
+ assert.equal(f.count(),count+1);
+});
+test('historical correction preserves unrelated dates and rejects stale source, authentication and invalid selection',()=>{
+ const f=runtimeFixture(),r=f.runtime,auth=f.auth;
+ const v=clone(r.readForDevice(auth));r.runForDevice({...auth,date:later,checkpoint:v.checkpoint});f.reviseFx();
+ const before=clone(r.readForDevice(auth)),unchanged=before.rows.filter(x=>x[0]===later),preview=clone(r.previewHistoricalCorrection(auth,[date]));
+ assert.throws(()=>r.previewHistoricalCorrection({...auth,credential:'bad'},[date]),/AUTH_DENIED/);
+ const beforeCount=f.count();
+ assert.throws(()=>r.applyHistoricalCorrection(auth,[date,later],preview.planSha,()=>{throw Error('not called')}),/CORRECTION_UNCHANGED_DATE/);
+ assert.equal(f.count(),beforeCount);
+ r.applyHistoricalCorrection(auth,[date],preview.planSha,()=>true);
+ assert.deepEqual(clone(r.readForDevice(auth)).rows.filter(x=>x[0]===later),unchanged);
+ assert.equal(f.count(),beforeCount+1);
+});

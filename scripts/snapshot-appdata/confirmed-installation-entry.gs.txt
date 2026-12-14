@@ -28,6 +28,40 @@ function _confirmedInstalledEntry_(){
  }
  return _makeConfirmedOperatingEntry_(_openConfirmedPortfolioGasRuntime_(p.cfg),p.cfg,io);
 }
+// Editor-only functions (trailing underscore), never exposed through doPost,
+// google.script.run, or a trigger. The existing owner lock serializes the
+// correction with the same production lanes and protects the approval.
+function _previewConfirmedHistoricalCorrectionGas734_(dates){
+ const p=_confirmedInstalledPorts_();
+ return p.ownerIo.withVerifiedReadFence(()=>{
+  const c=p.ownerIo.readOwnerControl();
+  if(c.routeActive!==true||c.legacyExcluded!==true)throw Error('CONFIRMED_CORRECTION_PAUSED');
+  return _openConfirmedPortfolioGasRuntime_(p.cfg).previewHistoricalCorrection(
+   {epoch:p.cfg.epoch,credential:p.operatingIo.readOwnerCredential()},dates);
+ });
+}
+function _applyConfirmedHistoricalCorrectionGas734_(dates,expectedPlanSha,approvalRef){
+ const p=_confirmedInstalledPorts_();
+ return p.ownerIo.withVerifiedReadFence(()=>{
+  const c=p.ownerIo.readOwnerControl();
+  if(c.routeActive!==true||c.newWritersOpen!==true||c.legacyExcluded!==true)throw Error('CONFIRMED_CORRECTION_PAUSED');
+  const runtime=_openConfirmedPortfolioGasRuntime_(p.cfg);
+  const auth={epoch:p.cfg.epoch,credential:p.operatingIo.readOwnerCredential()};
+  return runtime.applyHistoricalCorrection(auth,dates,expectedPlanSha,(plan,sha)=>{
+   // Do not displace an admitted source publication or its incomplete
+   // calculation work. Read-only checks precede single-use authorization.
+   const linked=p.ownerIo.readLinkedPublication();
+   if(linked&&!linked.expired&&_confirmedInputCanonical_(linked.expectedSource)===_confirmedInputCanonical_(plan.source))
+    throw Error('CONFIRMED_CORRECTION_PUBLICATION_PENDING');
+   if(linked?.expectedSource&&plan.source.sourceGeneration===linked.expectedSource.sourceGeneration+1){
+    const impact=p.operatingIo.readPublishedImpact(plan.source,true);
+    if(!impact||runtime.readObservationProgress(auth,impact).pendingCount!==0)
+     throw Error('CONFIRMED_CORRECTION_PUBLICATION_PENDING');
+   }
+   return p.ownerIo.verifyHistoricalCorrectionApproval(approvalRef,plan,sha);
+  });
+ });
+}
 function _confirmedInstalledJson_(v){
  return ContentService.createTextOutput(JSON.stringify(v)).setMimeType(ContentService.MimeType.JSON);
 }

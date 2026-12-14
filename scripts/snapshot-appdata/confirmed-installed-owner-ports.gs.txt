@@ -153,6 +153,20 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   env.remove(key);if(prop(key)!==null)fail('APPROVAL_CONSUMPTION');
   return {approved:true,purpose:a.purpose,bindingSha:digest,expiresAt:a.expiresAt};
  }
+ // Private management approval, deliberately separate from initial-seed and
+ // recurring readiness. Bind the complete preview, current source and head.
+ function verifyHistoricalCorrectionApproval(ref,plan,digest){
+  requireLease();const c=control();
+  if(c.mode!=='CONFIRMED'||!c.routeActive||!c.writesOpen||!id(ref)||!hex(digest)||
+     plan?.scope!=='OWNER_REVIEWED_HISTORICAL_SNAPSHOT_ONLY'||
+     hash(_confirmedInputCanonical_(plan))!==digest)fail('CORRECTION_APPROVAL');
+  const key=prefix+'approval_'+ref,a=json(key);
+  if(a.approved!==true||a.epoch!==cfg.epoch||a.packageSha!==cfg.packageSha||
+     a.purpose!=='HISTORICAL_SNAPSHOT_ONLY'||a.bindingSha!==digest||
+     !Number.isSafeInteger(a.expiresAt)||a.expiresAt<=now())fail('CORRECTION_APPROVAL');
+  env.remove(key);if(prop(key)!==null)fail('APPROVAL_CONSUMPTION');
+  return true;
+ }
  function resolveTarget(route,requested,source){
   const c=control(),catalog=record(c.readinessRef,'readiness');
   if(!_approvedPublicationRecord734_(catalog)||!Number.isSafeInteger(catalog.expiresAt)||catalog.expiresAt<=now()||
@@ -416,7 +430,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
  }
  const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,verifyPublicationWriteAuthority,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,
   openExternalBackup:env.openExternalBackup,listOwnerTriggers:env.listOwnerTriggers,runNonce:env.nonce,
-  verifyOwnerApproval,now,hash,today:env.today};
+  verifyOwnerApproval,verifyHistoricalCorrectionApproval,now,hash,today:env.today};
  return {cfg,operatingIo,ownerIo};
 }
 // Wait only for the lock, never retry the body or an uncertain financial write.
