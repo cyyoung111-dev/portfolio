@@ -16,12 +16,10 @@ const workflows = [
   'issue-507-price-history-row-audit-readonly.yml',
   'issue-507-target-krx-confirmation-readonly.yml',
   'issue-507-three-day-code-lineage-readonly.yml',
-  'issue-507-june5-readonly.yml',
   'issue-507-supervised-repair-dryrun-readonly.yml',
   'issue-507-deferred-source-audit-readonly.yml',
   'issue-507-backup-registry-readonly.yml',
   'issue-507-complete-backup-candidates-readonly.yml',
-  'issue-507-23day-expected-signature-readonly.yml',
 ];
 
 function validate(name, source) {
@@ -146,8 +144,12 @@ assert.ok(Object.hasOwn(weeklyTelemetry.on,'pull_request'),
 assert.equal(weeklyTelemetry.jobs['live-readonly'].environment,productionEnvironment);
 assert.equal(weeklyTelemetry.jobs['live-readonly'].if.includes("github.event_name != 'pull_request'"),true,
   'pull requests cannot read production performance credentials');
-assert.ok(protectedWorkflowNames.includes('provision-standalone-performance-gas-20261103.yml'),
-  'independent GAS provisioning must run only in protected production Environment');
+for(const retired of ['issue-507-trigger-bootstrap.yml','krx-morning-trigger-activation.yml'])
+  assert.ok(!workflowFiles.includes(retired),'obsolete version-pinned trigger installer must not remain executable');
+assert.ok(!workflowFiles.includes('provision-standalone-performance-gas-20261103.yml'),
+  'completed one-time performance project provisioning must not remain executable');
+assert.ok(!fs.existsSync(new URL('../../scripts/provision-standalone-performance-gas.mjs',dir)),
+  'retired one-time provisioning script must not remain executable');
 assert.ok(protectedWorkflowNames.includes('gas-deployment-usage-metrics-readonly.yml'),
   'new read-only usage audit must use the protected production Environment');
 assert.ok(protectedWorkflowNames.includes('issue507-deployment-inventory-readonly.yml'),
