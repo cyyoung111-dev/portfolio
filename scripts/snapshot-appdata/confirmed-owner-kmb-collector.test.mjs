@@ -335,3 +335,19 @@ test('rolling KMB successor is selected at the calendar boundary and retains the
  assert.equal(scheduler([prior,next],Date.parse('2030-12-31T23:59:59+09:00')).policySha,'prior');
  assert.throws(()=>scheduler([prior,{...next,start:'2030-12-31'}],Date.parse('2031-01-01T00:00:00+09:00')),/OVERLAP/);
 });
+
+test('rolling KMB policy history stays bounded without erasing evidence or ignoring uncertain work',()=>{
+ const h=rollingFixture(),{sandbox:s,env,cfg}=h,handler=h.body.handler;
+ const make=(d,name)=>({start:d,end:d,expiresAt:Date.parse(d+'T00:00:00+09:00')+86400000,
+  handler,days:[{runDate:d}],policyRef:{id:name}});
+ const ds=['2026-12-19','2026-12-20','2026-12-21','2026-12-22','2026-12-23'];
+ const records=ds.map((d,i)=>make(d,'p'+i)),prior=records.slice(0,4),candidate=records[4];
+ const now=Date.parse('2026-12-23T00:00:00+09:00');let checks=0;
+ const key=s._dec18JournalKey734_(cfg,ds[0],handler),stage=(check=()=>{checks++;})=>s._stageRollingKmbRefs734_(env,cfg,prior,candidate,now,check);
+ env.set(key,JSON.stringify({state:'STARTED'}));
+ assert.throws(()=>stage(),/ARCHIVE_HELD/);assert.equal(checks,0);
+ env.set(key,JSON.stringify({state:'PERSISTED'}));
+ assert.throws(()=>stage(()=>{throw Error('impact not verified');}),/impact not verified/);
+ assert.deepEqual(plain(stage().map(p=>p.id)),['p1','p2','p3','p4']);assert.equal(checks,1);
+ assert.equal(JSON.parse(env.get(key)).state,'PERSISTED');
+});

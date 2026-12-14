@@ -403,6 +403,19 @@ function _rollingKmbDay734_(policy,today){
 // Editor-only: stage an independently reviewed successor without replacing
 // an active policy. Its first eligible clock selects it; no trigger rotation.
 // Keep every retained prior journal in scope when transitioning.
+function _stageRollingKmbRefs734_(env,cfg,prior,candidate,now,verifyCurrent){
+ if(candidate.expiresAt<=now||prior.some(p=>p.end>=candidate.start))throw Error('ROLLING_KMB_POLICY_SUCCESSOR_UNVERIFIED');
+ if(prior.length<4)return [...prior.map(v=>v.policyRef),candidate.policyRef];
+ // Keep at least the immediate prior window for contiguous FX catch-up.
+ // Archived immutable records remain available by the receipt's own ref.
+ const ordered=prior.slice().sort((a,b)=>a.start.localeCompare(b.start));
+ const old=ordered[0],today=_kmbPolicyDayAt734_(now);
+ if(old.expiresAt>now||ordered[1].expiresAt>now||
+    _rollingKmbPriorUncertain734_(env,cfg,{...ordered.at(-1),previous:ordered.slice(0,-1)},today))
+  throw Error('ROLLING_KMB_POLICY_ARCHIVE_HELD');
+ verifyCurrent();
+ return [...ordered.slice(1).map(v=>v.policyRef),candidate.policyRef];
+}
 function _ownerPinRollingKmbPolicyGas734_(ref){
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
  const key=_rollingKmbPolicyKey734_(cfg);
@@ -413,9 +426,12 @@ function _ownerPinRollingKmbPolicyGas734_(ref){
   const prior=refs.map(p=>_verifyRollingKmbPolicyRef734_(env,cfg,p));
   _selectRollingKmbPolicy734_(prior,env.now());
   if(prior.some(p=>p.policySha===candidate.policySha))return {outcome:'ALREADY_PINNED',policySha:candidate.policySha};
-  if(refs.length===4||candidate.expiresAt<=env.now()||prior.some(p=>p.end>=candidate.start))
-   throw Error('ROLLING_KMB_POLICY_SUCCESSOR_UNVERIFIED');
-  const raw=JSON.stringify([...refs,ref]);
+  const next=_stageRollingKmbRefs734_(env,cfg,prior,candidate,env.now(),()=>{
+   const ports=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn()});
+   const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+   ports.ownerIo.withVerifiedReadFence(()=>_dec18VerifyCurrentImpact734_(ports,a,_openConfirmedPortfolioGasRuntime_(cfg)));
+  });
+  const raw=JSON.stringify(next);
   if(env.get(key)!==current)throw Error('ROLLING_KMB_POLICY_DRIFT');
   env.set(key,raw);
   if(env.get(key)!==raw||_verifyRollingKmbPolicyRef734_(env,cfg,ref).policySha!==candidate.policySha)
