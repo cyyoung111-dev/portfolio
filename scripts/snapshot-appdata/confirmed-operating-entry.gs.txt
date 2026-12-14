@@ -76,7 +76,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    }else if(!session)dashboard=direct.action==='readDashboard';
    return io.withExecutionLease(()=>{
     phase='CONTROL';
-    let req=direct;
+    let req=direct,ownerReadControlVerified=false;
     if(session){
      if(ownerSessionCheck()!==true)fail('OWNER_SESSION_DENIED');
      checkedControl(false);
@@ -87,6 +87,10 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
       mutateSource:'action,checkpoint,date,eventId,expectedRowSha,kind,row'};
      if(!raw||!Object.prototype.hasOwnProperty.call(shapes,raw.action)||!keys(raw,shapes[raw.action]))fail('BAD_REQUEST');
      req=parse({postData:{type:'application/json',contents:JSON.stringify({...raw,epoch:cfg.epoch,credential:io.readOwnerCredential()})}});
+     // The owner read routes already passed checkedControl(false) under
+     // this same execution lease. Reuse that check only for these exact
+     // non-mutating requests; never cache between calls or skip write gates.
+     ownerReadControlVerified=['readDashboard','readSourcePage','readAttributionHistory'].includes(req.action);
     }
     const write=['recalculateDate','mutateSource'].includes(req.action);
     const auth={epoch:cfg.epoch,credential:req.credential};
@@ -102,7 +106,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
         !hex(v.currentInput.manifestSha)||!Number.isSafeInteger(v.currentInput.sourceGeneration))fail('SOURCE_NOT_READY');
      return {ok:true,result:{mode:c.mode,sourceGeneration:v.currentInput.sourceGeneration,writesOpen:c.writesOpen===true}};
     }
-    checkedControl(write);
+    if(!ownerReadControlVerified||write)checkedControl(write);
     // The runtime authenticates the independent credential; no access_token
     // fallback, client-supplied rows, source publication or arbitrary action.
     if(req.action==='readSourcePage'){

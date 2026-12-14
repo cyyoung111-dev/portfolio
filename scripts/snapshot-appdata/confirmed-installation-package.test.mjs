@@ -396,3 +396,39 @@ test('historical field summary counts dates and mismatching rows without double 
  const result=JSON.parse(JSON.stringify(summarize(rows)));assert.deepEqual(result.map(r=>[r.label,r.count,r.rows]),[['수량',1,1],['취득원가',2,5],['평가금액',1,2],['평가손익',1,1]]);assert.deepEqual(result[1].dates,['2026-12-05','2026-12-06']);
  assert.match(client,/최근 페이지 RPC/);assert.match(client,/drawAttributionHistory\(d.total,timing\)/);
 });
+
+test('exact owner read routes perform one control check per execution lease while writes and health keep their gates',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-operating-entry.gs.txt',import.meta.url),'utf8'),ctx);
+ const cfg={epoch:'e',release:'a'.repeat(64),identity:'owner',triggers:{}};
+ let leased=false,controlReads=0,credentialReads=0,reads=0,writes=0,allowed=true,mode='CONFIRMED',open=true,excluded=true;
+ const view={rows:[],checkpoint:['e',1,'s',1,'m'],currentInput:{sourceGeneration:1,manifestSha:'b'.repeat(64)},lastCommitInputMatchesCurrent:true};
+ const checkAuth=req=>{assert.equal(leased,true);assert.equal(req.epoch,cfg.epoch);assert.equal(req.credential,'server-only');};
+ const runtime={readForDevice(req){checkAuth(req);return view;},readDashboardForDevice(req){checkAuth(req);reads++;return {view,attribution:null};},
+  readSourcePage(req){checkAuth(req);reads++;return {rows:[]};},readAttributionHistory(req){checkAuth(req);reads++;return {history:[]};},
+  mutateForDevice(req){checkAuth(req);writes++;return {receipt:{eventId:req.eventId}};},runForDevice(){},runForHandler(){}};
+ const io={withExecutionLease(fn){assert.equal(leased,false);leased=true;try{return fn();}finally{leased=false;}},
+  readControl(){assert.equal(leased,true);controlReads++;return {mode,epoch:cfg.epoch,release:cfg.release,writesOpen:open,legacyWriteDisabled:excluded,activeLegacyWriters:0};},
+  readOwnerCredential(){assert.equal(leased,true);credentialReads++;return 'server-only';},resolveTarget(){},listOwnerTriggers(){},now(){},hash(){},runNonce(){},handleObservation(){}};
+ const entry=ctx._makeConfirmedOperatingEntry_(runtime,cfg,io);
+ const send=(command,owner=true)=>entry.handleHttp({postData:{type:'application/json',contents:JSON.stringify(command)}},owner?()=>{assert.equal(leased,true);return allowed;}:undefined);
+ const commands=[{action:'readDashboard'},{action:'readSourcePage',checkpoint:null,kind:'ledger',offset:0,limit:20},
+  {action:'readAttributionHistory',checkpoint:view.checkpoint,offset:0,limit:30}];
+ for(const command of commands){
+  const before=controlReads;assert.equal(send(command).ok,true);assert.equal(controlReads-before,1);
+  const direct=controlReads;assert.equal(send({...command,epoch:'e',credential:'server-only'},false).ok,true);assert.equal(controlReads-direct,1);
+ }
+ assert.equal(reads,6);assert.equal(credentialReads,3);
+ const health=controlReads;assert.equal(send({action:'readActivationHealth'}).ok,true);assert.equal(controlReads-health,2);
+ const dividend=controlReads;assert.equal(send({action:'readDividendHistory'}).ok,true);assert.equal(controlReads-dividend,2);
+ const mutation={action:'mutateSource',checkpoint:view.checkpoint,date:'2026-12-10',eventId:'fixture-write',expectedRowSha:null,kind:'ledger',row:[]};
+ const write=controlReads;assert.equal(send(mutation).ok,true);assert.equal(controlReads-write,3);assert.equal(writes,1);
+ open=false;assert.equal(send(mutation).error,'CONFIRMED_ENTRY_SAVES_PAUSED');open=true;
+ excluded=false;assert.equal(send(mutation).error,'CONFIRMED_ENTRY_SAVES_PAUSED');excluded=true;
+ const count=reads,credentials=credentialReads;
+ mode='STAGED';for(const command of commands)assert.equal(send(command).error,'CONFIRMED_ENTRY_ROUTE_UNAVAILABLE');
+ assert.equal(credentialReads,credentials);mode='CONFIRMED';
+ allowed=false;assert.equal(send(commands[0]).error,'CONFIRMED_ENTRY_OWNER_SESSION_DENIED');allowed=true;
+ assert.equal(send({...commands[1],credential:'injected'}).error,'CONFIRMED_ENTRY_BAD_REQUEST');
+ assert.equal(reads,count);assert.equal(writes,1);
+});
