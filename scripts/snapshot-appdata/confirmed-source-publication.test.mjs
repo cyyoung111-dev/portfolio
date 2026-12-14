@@ -1458,3 +1458,49 @@ test('rolling plan can explicitly hold unverified NAV without blocking independe
   assert.throws(()=>run('runPortfolioMorningKrxBackfill0845',{...io,readPlan:()=>p,readPrior:forbidden}),/CALENDAR/);
  days[2].nav=[];assert.throws(()=>ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash),/NAV_UNVERIFIED_SCOPE/);
 });
+
+function firstCloseSetupFixture(){
+ const {cfg}=rollingDomesticFixture(),root='confirmed_install_'+cfg.epoch+'_',now=Date.parse('2026-12-14T12:00:00+09:00');
+ const props=new Map(),files=new Map();let seq=0,writes=0,locked=false,creates=0;
+ const store=(name,text)=>{const id='fixture-first-close-object-'+(++seq);files.set(id,{name,text});return {id};};
+ const record=(kind,body)=>{const text=JSON.stringify({...cfg,kind,...body}),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';return {...store(name,text),sha,name};};
+ const contract=hash('prior-reviewed-contract'),expiresAt=Date.parse('2026-12-18T23:59:00+09:00');
+ const predecessor=record('market-source-plan',{scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,expiresAt,
+  jobs:[15,16,17,18].map(n=>({kind:'CLOSE',runDayStatus:'OPEN',runDate:'2026-12-'+n,targetDate:'2026-12-'+n,
+   nhUnadjustedReviewed:true,nhContractSha:contract,session:{market:'KRX',verified:true}}))});
+ const pilot=record('unattended-policy-734',{ownerApproved:true,approvalReceipt:'issue734-comment-7666075047',
+  state:'ACTIVE',notBefore:Date.parse('2026-12-14T00:00:00+09:00'),expiresAt,followupPlanSha:predecessor.sha});
+ props.set(root+'market_source_plan_ref',JSON.stringify(predecessor));props.set(root+'unattended_policy_ref',JSON.stringify(pilot));
+ const env={projectId:()=>cfg.projectId,now:()=>now,hash,get:k=>props.get(k)??null,
+  withUserLock:fn=>{assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
+  set(k,v){assert.equal(locked,true);assert.notEqual(k,root+'market_source_plan_ref');props.set(k,v);writes++;},
+  readAppData:r=>files.get(r.id),
+  find:name=>[...files].filter(([,f])=>f.name===name).map(([id])=>({id})),
+  create(name,text){assert.equal(locked,true);creates++;return store(name,text);}};
+ const review={ownerReviewed:true,approvalReceipt:'issue734-comment-7684260356',reviewedAt:now,
+  window:{from:'2026-12-19',to:'2026-12-21'},
+  krx:{ownerReviewed:true,url:'https://open.krx.co.kr/fixture',text:'synthetic reviewed calendar',sha:hash('synthetic reviewed calendar'),observedAt:now,
+   days:[{date:'2026-12-19',status:'CLOSED'},{date:'2026-12-20',status:'CLOSED'},{date:'2026-12-21',status:'OPEN'}]},
+  nh:{ownerReviewed:true,url:'https://www.nhplug.com/fixture',text:'synthetic reviewed contract',sha:hash('synthetic reviewed contract'),
+   observedAt:now,market:'KRX',session:'REGULAR_FINAL',contractSha:contract,unadjustedReviewed:true}};
+ const consumerSha=hash('installed-consumer'),live={ownerVerified:true,routeActive:true,newWritersOpen:true,legacyExcluded:true,pending:false,
+  consumerSha,controlSha:hash('control')};
+ const run=()=>clone(ctx._ownerPrepareFirstRollingClose734_(env,cfg,review,()=>live,consumerSha));
+ return {review,live,run,props,files,root,predecessor,counts:()=>[creates,writes]};
+}
+test('initial close setup prepares exact immutable approval bundle, stages without selecting, and is idempotent',()=>{
+ const f=firstCloseSetupFixture(),r=f.run();
+ assert.equal(r.outcome,'FIRST_CLOSE_STAGED_NOT_SELECTED');assert.equal(r.activeChanged,false);assert.equal(r.navStatus,'UNVERIFIED');
+ assert.equal(r.publicationAuthorized,false);assert.deepEqual(f.counts(),[5,5]);
+ assert.deepEqual(JSON.parse(f.props.get(f.root+'market_source_plan_ref')),f.predecessor);
+ const p=JSON.parse(f.files.get(r.planRef.id).text);
+ assert.equal(p.jobs.filter(j=>j.kind==='CLOSE'&&j.runDayStatus==='OPEN').length,1);
+ assert.equal(p.jobs.filter(j=>j.kind==='NAV'&&j.runDayStatus==='OPEN').length,0);
+ assert.equal(f.run().outcome,'FIRST_CLOSE_STAGED_NOT_SELECTED');assert.deepEqual(f.counts(),[5,5]);
+});
+test('initial close setup blocks bad evidence, scope, approval and live fence before registering anything',()=>{
+ for(const edit of [f=>f.review.krx.text+='!',f=>f.review.nh.contractSha=hash('wrong'),f=>f.review.approvalReceipt='issue734-comment-1',
+  f=>f.review.krx.days[2].status='CLOSED',f=>f.review.window.to='2027-01-18',f=>f.live.pending=true]){
+  const f=firstCloseSetupFixture();edit(f);assert.throws(f.run,/ROLLING_FIRST_CLOSE_/);assert.deepEqual(f.counts(),[0,0]);
+ }
+});
