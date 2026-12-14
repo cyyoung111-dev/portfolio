@@ -666,11 +666,23 @@ function _historySourceRows(index, date) {
   return output;
   }
   if(!batch)return calculateIndexedDate(date);
-  const computed=new Map();
+  const computed=new Map(),reasons=new Map();
+  // Only the existing internal read-only history route requests diagnostics.
+  // Convert known failure prefixes to fixed categories; never return raw text.
+  const diagnosticReason=e=>{
+   const m=typeof e?.message==='string'?e.message:'';
+   if(/^(확정 종가 원자료 없음|주식분할 이후 종가 미확정|확정 평가가격 없음)/.test(m))return 'PRICE_UNVERIFIED';
+   if(/^(확정 환율 없음|확정 환율 오래됨)/.test(m))return 'FX_UNVERIFIED';
+   if(/^(펀드 확정 NAV 충돌|펀드좌수 설정 오류)/.test(m))return 'FUND_NAV_UNVERIFIED';
+   if(/^(종목코드 누락|종목 통화 원자료 누락|CONFIRMED_CALC_REFERENCE)/.test(m))return 'REFERENCE_UNVERIFIED';
+   if(/^CONFIRMED_CALC_/.test(m))return 'INPUT_UNVERIFIED';
+   return 'CALCULATION_UNVERIFIED';
+  };
   for(const d of requestedDates.slice().sort()){
    try{computed.set(d,calculateIndexedDate(d));}
-   catch(_){computed.set(d,null);}
+   catch(e){computed.set(d,null);if(args.attributionDiagnostics===true)reasons.set(d,diagnosticReason(e));}
   }
-  return {history:requestedDates.map(d=>({date:d,result:computed.get(d)}))};
+  return {history:requestedDates.map(d=>({date:d,result:computed.get(d),
+   ...(args.attributionDiagnostics===true&&reasons.has(d)?{reason:reasons.get(d)}:{})}))};
  };
 }

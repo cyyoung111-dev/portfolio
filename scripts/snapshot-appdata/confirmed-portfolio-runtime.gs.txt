@@ -115,22 +115,40 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    try{
     const result=_makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date:dates[0],
      calculationVersion:cap.bundle.calculationVersion,manifest:cap.manifest,inputs:data,
-     includeAttribution:true,attributionDates:dates});
-    byDate=new Map(result.history.map(x=>[x.date,x.result]));
+     includeAttribution:true,attributionDates:dates,attributionDiagnostics:true});
+    byDate=new Map(result.history.map(x=>[x.date,x]));
    }catch(_){}
   }
   const sorted=rows=>rows.slice().sort((a,b)=>a[1].localeCompare(b[1]));
+  // Fixed read-only diagnostic categories: do not expose raw calculation
+  // errors, instrument codes or financial differences through diagnostics.
+  const allowedReasons=new Set(['PRICE_UNVERIFIED','FX_UNVERIFIED','FUND_NAV_UNVERIFIED',
+   'REFERENCE_UNVERIFIED','INPUT_UNVERIFIED','CALCULATION_UNVERIFIED']);
+  const counts={};
   const history=dates.map(date=>{
    const stored=groups.get(date),totalPnl=stored.reduce((s,r)=>s+r[8],0);
-   const r=byDate.get(date),a=r?.attribution;
-   if(r?.confirmed!==true||!a||!same(sorted(r.rows),sorted(stored)))
-    return {date,totalPnl,pricePnl:null,fxPnl:null,status:'STORED_ROWS_NOT_REPRODUCED'};
-   if(a.complete!==true||!Number.isSafeInteger(a.pricePnl)||!Number.isSafeInteger(a.fxPnl)||a.pricePnl+a.fxPnl!==totalPnl)
-    return {date,totalPnl,pricePnl:null,fxPnl:null,status:'ACQUISITION_BASIS_UNVERIFIED'};
-   return {date,totalPnl,pricePnl:a.pricePnl,fxPnl:a.fxPnl,status:'REPRODUCED_CURRENT_INPUT'};
+   const entry=byDate.get(date),r=entry?.result,a=r?.attribution;
+   let reason='VERIFIED',status='REPRODUCED_CURRENT_INPUT',pricePnl=null,fxPnl=null;
+   if(r?.confirmed!==true||!a){
+    status='STORED_ROWS_NOT_REPRODUCED';
+    reason=allowedReasons.has(entry?.reason)?entry.reason:'CALCULATION_UNVERIFIED';
+   }else{
+    const expected=sorted(stored),actual=sorted(r.rows);
+    if(!same(actual,expected)){
+     status='STORED_ROWS_NOT_REPRODUCED';
+     reason=!same(actual.map(x=>x[1]),expected.map(x=>x[1]))?'STORED_POSITION_SET_MISMATCH':
+      !same(actual.map(x=>x.slice(3,10)),expected.map(x=>x.slice(3,10)))?'STORED_FINANCIAL_FIELDS_MISMATCH':'STORED_METADATA_MISMATCH';
+    }else if(a.complete!==true){
+     status='ACQUISITION_BASIS_UNVERIFIED';reason='ACQUISITION_BASIS_UNVERIFIED';
+    }else if(!Number.isSafeInteger(a.pricePnl)||!Number.isSafeInteger(a.fxPnl)||a.pricePnl+a.fxPnl!==totalPnl){
+     status='ACQUISITION_BASIS_UNVERIFIED';reason='ATTRIBUTION_TOTAL_MISMATCH';
+    }else{pricePnl=a.pricePnl;fxPnl=a.fxPnl;}
+   }
+   counts[reason]=(counts[reason]||0)+1;
+   return {date,totalPnl,pricePnl,fxPnl,status,reason};
   });
   return {scope:'REPRODUCED_STORED_DATES_ONLY',checkpoint,total:all.length,offset:req.offset,
-   nextOffset:req.offset+history.length<all.length?req.offset+history.length:null,history};
+   nextOffset:req.offset+history.length<all.length?req.offset+history.length:null,history,reasonCounts:counts};
  }
  function readSourcePage(req){
   if(!['ledger','nav'].includes(req.kind)||!Number.isSafeInteger(req.offset)||req.offset<0||

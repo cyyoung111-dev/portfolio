@@ -591,3 +591,24 @@ test('historical FX sweep preserves failed early dates and acquisition reset aft
  }
  assert.deepEqual(f,original);
 });
+
+test('history diagnostics preserve failure results and report only fixed categories',()=>{
+ const f=fixture();f.includeAttribution=true;f.attributionDates=[date,prev];
+ const plain=clone(calculate(f)).history;
+ const diagnostic=clone(calculate({...f,attributionDiagnostics:true})).history;
+ assert.deepEqual(diagnostic.map(({date,result})=>({date,result})),plain);
+ assert.equal(diagnostic[1].reason,'PRICE_UNVERIFIED');
+ assert.equal(diagnostic[0].reason,undefined);
+ const f2=runtimeFixture(),r=f2.runtime,view=clone(r.readForDevice(f2.auth)),count=f2.count();
+ const req={...f2.auth,checkpoint:view.checkpoint,offset:0,limit:30};
+ const page=clone(r.readAttributionHistory(req));
+ assert.equal(page.history[0].reason,'ACQUISITION_BASIS_UNVERIFIED');
+ assert.deepEqual(page.reasonCounts,{ACQUISITION_BASIS_UNVERIFIED:1});
+ assert.equal(page.history[0].fxPnl,null);assert.equal(f2.count(),count);
+ f2.reviseFx();const current=clone(r.readForDevice(f2.auth));
+ const drift=clone(r.readAttributionHistory({...req,checkpoint:current.checkpoint}));
+ assert.equal(drift.history[0].status,'STORED_ROWS_NOT_REPRODUCED');
+ assert.equal(drift.history[0].reason,'STORED_FINANCIAL_FIELDS_MISMATCH');
+ assert.deepEqual(drift.reasonCounts,{STORED_FINANCIAL_FIELDS_MISMATCH:1});
+ assert.equal(drift.history[0].pricePnl,null);assert.equal(drift.history[0].fxPnl,null);
+});
