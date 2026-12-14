@@ -62,7 +62,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    lastCommitInputMatchesCurrent:same(h.source,h.snapshotSource)};
  }
  function readDashboardAttribution(req,view){
-  const cap=writer.capture({action:'read',...auth(req)});
+  const cap=writer.captureDashboard({action:'read',...auth(req)});
   if(!view||!same(view.checkpoint,_confirmedJobCheckpoint_(cap.head)))return null;
   return dashboardAttribution(cap,view);
  }
@@ -99,7 +99,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   if(!Number.isSafeInteger(req.offset)||req.offset<0||
      !Number.isSafeInteger(req.limit)||req.limit<1||req.limit>30||
      !Array.isArray(req.checkpoint)||req.checkpoint.length!==5)fail('ATTRIBUTION_REQUEST');
-  const cap=writer.capture({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  const cap=writer.captureDashboard({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
   if(!same(req.checkpoint,checkpoint))fail('ATTRIBUTION_STALE');
   const groups=new Map();
   for(const r of cap.head.rows){
@@ -137,7 +137,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
      !Number.isSafeInteger(req.limit)||req.limit<1||req.limit>100||
      !(req.checkpoint===null||Array.isArray(req.checkpoint)&&req.checkpoint.length===5)||
      (req.offset>0&&req.checkpoint===null))fail('SOURCE_PAGE_REQUEST');
-  const cap=writer.capture({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  const cap=writer.captureDashboard({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
   if(req.checkpoint!==null&&!same(req.checkpoint,checkpoint))fail('SOURCE_PAGE_STALE');
   const rows=cap.bundle.inputs[req.kind].data;
   if(!Array.isArray(rows)||req.offset>rows.length)fail('SOURCE_PAGE_REQUEST');

@@ -549,3 +549,45 @@ test('historical FX attribution preserves single-date outcomes and same-day orde
  const unknown=clone(calculate({...f,attributionDates:[later,prev,date]})).history;
  assert.ok(unknown.every(x=>x.result.attribution.complete===false));
 });
+
+test('read-only detail routes verify input manifest once, preserve checkpoint and never write',()=>{
+ const f=runtimeFixture(),r=f.runtime,view=clone(r.readForDevice(f.auth)),count=f.count();
+ const orig=f.context._confirmedInputManifest_;let manifests=0;
+ f.context._confirmedInputManifest_=(...args)=>{manifests++;return orig(...args);};
+ const req={...f.auth,checkpoint:view.checkpoint,offset:0,limit:30};
+ const a=clone(r.readAttributionHistory(req));
+ assert.equal(manifests,1);assert.deepEqual(a.checkpoint,view.checkpoint);
+ manifests=0;
+ const p=clone(r.readSourcePage({...req,kind:'ledger'}));
+ assert.equal(manifests,1);assert.deepEqual(p.checkpoint,view.checkpoint);
+ assert.equal(p.total,f.bundle.inputs.ledger.data.length);
+ for(const row of p.rows)assert.equal(row.rowSha,hash(f.context._confirmedInputCanonical_(row.row)));
+ manifests=0;
+ assert.ok(r.readDashboardAttribution(f.auth,view));assert.equal(manifests,1);
+ assert.equal(f.count(),count);
+ assert.throws(()=>r.readAttributionHistory({...req,credential:'invalid'}),/AUTH_DENIED/);
+ f.reviseFx();
+ assert.throws(()=>r.readAttributionHistory(req),/ATTRIBUTION_STALE/);
+ assert.throws(()=>r.readSourcePage({...req,kind:'ledger'}),/SOURCE_PAGE_STALE/);
+ assert.equal(r.readDashboardAttribution(f.auth,view),null);
+});
+test('historical FX sweep preserves failed early dates and acquisition reset after full sale and repurchase',()=>{
+ const f=fixture();f.date=later;f.includeAttribution=true;
+ // Earlier date cannot reproduce a domestic close. Unknown foreign basis is
+ // subsequently reset by full liquidation; same-day repurchase is ordered.
+ f.inputs.ledger.push([date,'sell','','US stock','NVDA',2,9000,'주식','',0,'','','','fixture-sweep-sale']);
+ f.inputs.ledger.push([date,'buy','','US stock','NVDA',1,7500,'주식','',0,'',5,1500,'fixture-sweep-rebuy']);
+ f.inputs.fx.push([date,'USD',1500,'synthetic-official-fx','MAR']);
+ const original=clone(f);
+ const expected=new Map([prev,date,later].map(d=>{
+  try{return [d,clone(calculate({...f,date:d}))];}catch(_){return [d,null];}
+ }));
+ assert.equal(expected.get(prev),null);
+ assert.equal(expected.get(date).attribution.complete,true);
+ assert.equal(expected.get(later).attribution.complete,true);
+ for(const dates of [[later,prev,date],[date,later,prev],[prev,date,later]]){
+  assert.deepEqual(clone(calculate({...f,attributionDates:dates})).history,
+   dates.map(d=>({date:d,result:expected.get(d)})));
+ }
+ assert.deepEqual(f,original);
+});

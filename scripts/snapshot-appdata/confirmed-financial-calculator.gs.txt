@@ -601,11 +601,13 @@ function _historySourceRows(index, date) {
   const index=_buildSnapshotRangeIndexes({ss,valuesByName:values,metrics:{}},requestedDates,{historyOnly:true});
   // Attribution is read-only. Sort the validated foreign acquisition ledger
   // once per requested page, preserving original order within each day.
-  // Each date still runs its own exact reducer; no state survives a call.
+  // Replay each foreign trade once in chronological order within this call.
+  // Each date retains the exact same reducer, rounding and failure checks.
   const attributionLedger=args.includeAttribution===true?ledger.map((r,i)=>({r,i}))
    .filter(({r})=>{const currency=index.historyCurrencyByCode[r[4]];
     return r[0]<=date&&!_isFundCode(r[4])&&currency&&currency!=='KRW';})
    .sort((a,b)=>a.r[0].localeCompare(b.r[0])||a.i-b.i).map(({r})=>r):[];
+  const attributionState=new Map();let attributionCursor=0;
   function calculateIndexedDate(date){
   const result=_historySourceRows(index,date);
   // Never infer a confirmed-empty deletion from an empty result; separate
@@ -617,9 +619,9 @@ function _historySourceRows(index, date) {
    // Keep valuation policy and twelve-column persisted snapshots unchanged.
    // Moving-average foreign acquisition basis follows the same stable
    // date/order, sell and split reducer as the KRW holding cost.
-   const state=new Map();
-   for(const r of attributionLedger){
-     if(r[0]>date)break;
+   const state=attributionState;
+   while(attributionCursor<attributionLedger.length&&attributionLedger[attributionCursor][0]<=date){
+     const r=attributionLedger[attributionCursor++];
      const code=r[4];
      const h=state.get(code)||{qty:0,foreignCost:0,krwCost:0,known:true};
      if(r[1]==='buy'){
@@ -664,9 +666,11 @@ function _historySourceRows(index, date) {
   return output;
   }
   if(!batch)return calculateIndexedDate(date);
-  return {history:requestedDates.map(d=>{
-   try{return {date:d,result:calculateIndexedDate(d)};}
-   catch(_){return {date:d,result:null};}
-  })};
+  const computed=new Map();
+  for(const d of requestedDates.slice().sort()){
+   try{computed.set(d,calculateIndexedDate(d));}
+   catch(_){computed.set(d,null);}
+  }
+  return {history:requestedDates.map(d=>({date:d,result:computed.get(d)}))};
  };
 }
