@@ -54,3 +54,31 @@ test('destination authority evidence must bind actual fence and cannot rely on o
  assert.equal(ctx._confirmedLegacyExclusionValid_({legacyExcluded:true,activeLegacyWriters:null},sha),false);
  assert.equal(ctx._confirmedLegacyExclusionValid_({legacyExcluded:true,activeLegacyWriters:0},sha),true);
 });
+
+test('scheduled backup reports only verified archive evidence, never private bytes or IDs',()=>{
+ const logs=[],ctx2=vm.createContext({console:{log:s=>logs.push(JSON.parse(s))}});
+ vm.runInContext(['confirmed-input-manifest','confirmed-regular-operations'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx2);
+ const head={head:{revision:9,id:'PRIVATE_FILE_ID'},source:{sourceGeneration:6,manifestSha:hash('source')},snapshotGeneration:4,pending:false};
+ const result={head:clone(head.head),archiveSha:hash('archive'),backupReadback:true,restoreReadOnly:true,privateData:'PRIVATE_BACKUP_BYTES'};
+ let calls=0,saveError=null;
+ ctx2._confirmExistingSnapshotTrigger_=()=>{};
+ ctx2._saveConfirmedPortableBackup_=(_authority,_seed,expected)=>{calls++;assert.deepEqual(clone(expected),head.head);if(saveError)throw saveError;return clone(result);};
+ const io={withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true}),
+  readBackupPolicy:()=>({seed:{}}),openExternalBackup:()=>({}),now:()=>Date.parse('2026-12-14T13:30:00Z'),hash};
+ const invoke=()=>ctx2._runConfirmedScheduledBackup_({},io,{inspect:()=>clone(head)},{});
+ const receipt=clone(invoke());
+ assert.deepEqual(receipt,{kind:'CONFIRMED_PORTABLE_BACKUP_VERIFIED',finishedAt:'2026-12-14T13:30:00.000Z',
+  archiveSha:result.archiveSha,headRevision:9,sourceGeneration:6,sourceManifestSha:head.source.manifestSha,
+  snapshotGeneration:4,backupReadback:true,restoreReadOnly:true});
+ assert.deepEqual(logs,[receipt]);assert.equal(calls,1);
+ assert.doesNotMatch(JSON.stringify(logs),/PRIVATE_FILE_ID|PRIVATE_BACKUP_BYTES/);
+ for(const k of ['backupReadback','restoreReadOnly']){
+  result[k]=false;
+  assert.throws(invoke,/BACKUP_RECEIPT_UNVERIFIED/);
+  result[k]=true;
+ }
+ result.head.revision=10;assert.throws(invoke,/BACKUP_RECEIPT_UNVERIFIED/);result.head.revision=9;
+ saveError=Error('CONFIRMED_BACKUP_EXTERNAL_READBACK');assert.throws(invoke,/BACKUP_EXTERNAL_READBACK/);
+ saveError=null;head.pending=true;const before=calls;assert.throws(invoke,/BACKUP_PENDING/);assert.equal(calls,before);
+ assert.equal(logs.length,1,'failed or uncertain backup must never emit success');
+});
