@@ -1686,7 +1686,7 @@ function _ownerPublishDec18MarketGas734_(handler,collected){
  // owner ports. The authoritative policy/time checks below remain mandatory.
  const rolling=handler==='runPortfolioCloseBackfill2210'&&collected?.outcome==='KMB_ROLLING_SOURCE_CHECKED';
  const isFx=rolling||(handler==='runPortfolioCloseBackfill2210'&&collected?.outcome==='KMB_PILOT_SOURCE_CHECKED');
- const allowed=t=>rolling?/^2026-12-(?:19|2[0-9]|3[01])$/.test(t):/^2026-12-1[4-8]$/.test(t);
+ const allowed=t=>rolling?t>='2026-12-19':/^2026-12-1[4-8]$/.test(t);
  const eligible=isFx||(['runPortfolioMorningKrxBackfill0845','runDailyPortfolioClose1900'].includes(handler)&&
     collected?.outcome==='SOURCE_COLLECTION_CHECKED');
  const dayAt=t=>new Date(t+9*3600000).toISOString().slice(0,10);

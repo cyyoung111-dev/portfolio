@@ -222,7 +222,8 @@ function rollingFixture(){
   expiresAt:Date.parse('2026-12-22T00:00:00+09:00'),calendarEvidenceSha:hash('calendar'),
   days:[closed('2026-12-19'),closed('2026-12-20'),{runDate:day,calendarStatus:'OPEN',calendarDayEvidenceSha:hash(day),
    effectiveDate:day,referenceDate:day,publishedDate:day,effectiveDateProofSha:hash('exact date contract')}]};
- const key=sandbox._rollingKmbPolicyKey734_(cfg),pin=(v=body)=>{const r=make('rolling-kmb-mar-policy',v);env.set(key,JSON.stringify(r));return r;};
+ env.set('confirmed_install_config_v1',JSON.stringify(cfg));
+ const key=sandbox._rollingKmbPolicyKey734_(cfg),pin=(v=body)=>{const r=make('rolling-kmb-policy',v);env.set(key,JSON.stringify([r]));return r;};
  return {sandbox,env,cfg,body,files,make,pin,hash,day,prop,key,setNow:n=>{now=Date.parse(n);}};
 }
 
@@ -312,4 +313,25 @@ test('rolling KMB catch-up admits exact reviewed open dates only, with no second
  assert.deepEqual(plain(run().proofs.map(x=>x.run.targetDate)),[d1,day]);
  adds=[[first],[day]];assert.equal(run().outcome,'FX_HISTORICAL_REVIEW_REQUIRED');
  adds=[['2026-12-20'],[day]];assert.equal(run().outcome,'FX_HISTORICAL_REVIEW_REQUIRED');
+});
+
+test('rolling KMB successor is selected at the calendar boundary and retains the previous uncertain journal',()=>{
+ const h=rollingFixture(),{sandbox:s,env,cfg}=h,previous=h.pin();
+ s._ownerControlRecordGasEnv1680_=()=>env;
+ const day='2026-12-22',d={...h.body.days[2],runDate:day,effectiveDate:day,referenceDate:day,publishedDate:day};
+ const ref=h.make('rolling-kmb-policy',{...h.body,start:day,end:day,days:[d],expiresAt:Date.parse('2026-12-23T00:00:00+09:00')});
+ assert.equal(s._ownerPinRollingKmbPolicyGas734_(ref).outcome,'PINNED');
+ assert.equal(s._readRollingKmbPolicy734_(env,cfg).policySha,previous.sha);
+ h.setNow('2026-12-22T00:00:00+09:00');const active=s._readRollingKmbPolicy734_(env,cfg);
+ assert.equal(active.policySha,ref.sha);assert.equal(active.previous[0].policySha,previous.sha);
+ env.set(s._dec18JournalKey734_(cfg,h.day,h.body.handler),JSON.stringify({state:'STARTED'}));
+ assert.equal(s._rollingKmbPriorUncertain734_(env,cfg,active,day),true);
+ const overlap=h.make('rolling-kmb-policy',{...h.body,approvalReceipt:'issue734-comment-12345679'});
+ assert.throws(()=>s._ownerPinRollingKmbPolicyGas734_(overlap),/SUCCESSOR_UNVERIFIED/);
+ const scheduler=s._selectRollingKmbPolicy734_;
+ const prior={start:'2030-12-31',end:'2030-12-31',expiresAt:Date.parse('2031-01-01T00:00:00+09:00'),policySha:'prior'};
+ const next={start:'2031-01-01',end:'2031-01-01',expiresAt:Date.parse('2031-01-02T00:00:00+09:00'),policySha:'next'};
+ assert.equal(scheduler([prior,next],Date.parse('2031-01-01T00:00:00+09:00')).policySha,'next');
+ assert.equal(scheduler([prior,next],Date.parse('2030-12-31T23:59:59+09:00')).policySha,'prior');
+ assert.throws(()=>scheduler([prior,{...next,start:'2030-12-31'}],Date.parse('2031-01-01T00:00:00+09:00')),/OVERLAP/);
 });

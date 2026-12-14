@@ -865,19 +865,30 @@ test('KMB clock requires separate reviewed FX date evidence; missing or stale pr
  assert.equal(read(fixture({calendarStatus:'CLOSED',closed:[today]})).body.calendarStatus,'CLOSED');
 });
 
-test('KMB clock skips out-of-pilot KST dates and other handlers before opening owner ports',()=>{
+test('KMB clock separates pilot, rolling policy lookup and not-yet-verified methodology',()=>{
  const code=readFileSync(new URL('./confirmed-owner-fx-publication734.gs.txt',import.meta.url),'utf8');
- let now=Date.parse('2026-12-13T23:59:59+09:00'),opens=0;
+ let now=Date.parse('2026-12-13T23:59:59+09:00'),opens=0,lookups=0;
  class Clock extends Date{static now(){return now;}}
- const sandbox=vm.createContext({Date:Clock,_confirmedInstalledPorts_:()=>{opens++;throw Error('OWNER_PORT_OPENED');}});
+ const cfg={epoch:'t',projectId:'fixture'};
+ const env={projectId:()=>cfg.projectId,now:()=>now,get:k=>{
+  if(k==='confirmed_install_config_v1')return JSON.stringify(cfg);
+  if(k==='confirmed_install_t_rolling_kmb_mar_policy_ref'){lookups++;return null;}
+  throw Error('WRONG_PROPERTY');
+ }};
+ const sandbox=vm.createContext({Date:Clock,_ownerControlRecordGasEnv1680_:()=>env,
+  _confirmedInstalledPorts_:()=>{opens++;throw Error('OWNER_PORT_OPENED');}});
  vm.runInContext(code,sandbox);
  const run=handler=>sandbox._ownerRunScheduledKmbFxGas734_(handler,{});
- for(const date of ['2026-12-13T23:59:59+09:00','2026-12-19T00:00:00+09:00','2027-01-01T22:10:00+09:00']){
-  now=Date.parse(date);assert.equal(run('runPortfolioCloseBackfill2210').outcome,'FX_NOT_APPLICABLE');
- }
- now=Date.parse('2026-12-14T00:00:00+09:00');
- assert.equal(run('runDailyPortfolioClose1900').outcome,'FX_NOT_APPLICABLE');assert.equal(opens,0);
- assert.throws(()=>run('runPortfolioCloseBackfill2210'),/OWNER_PORT_OPENED/);assert.equal(opens,1);
+ const clock='runPortfolioCloseBackfill2210';
+ assert.equal(run(clock).outcome,'FX_NOT_APPLICABLE');
+ assert.equal(run('runDailyPortfolioClose1900').outcome,'FX_NOT_APPLICABLE');
+ assert.equal(opens,0);assert.equal(lookups,0);
+ now=Date.parse('2026-12-19T22:10:00+09:00');
+ assert.equal(run(clock).outcome,'FX_NO_POLICY');assert.equal(opens,0);assert.equal(lookups,1);
+ now=Date.parse('2027-01-01T22:10:00+09:00');
+ assert.equal(run(clock).outcome,'FX_METHOD_UNVERIFIED');assert.equal(opens,0);assert.equal(lookups,2);
+ now=Date.parse('2026-12-14T22:10:00+09:00');
+ assert.throws(()=>run(clock),/OWNER_PORT_OPENED/);assert.equal(opens,1);assert.equal(lookups,2);
 });
 
 test('owner KMB proof pin validates exact retained evidence, is idempotent and refuses replacement',()=>{
