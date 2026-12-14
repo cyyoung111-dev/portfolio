@@ -687,3 +687,36 @@ test('historical correction preserves unrelated dates and rejects stale source, 
  assert.deepEqual(clone(r.readForDevice(auth)).rows.filter(x=>x[0]===later),unchanged);
  assert.equal(f.count(),beforeCount+1);
 });
+
+test('canonical source day validation is invocation-local and repeated source dates do not repeat parsing',()=>{
+ let parses=0;
+ class CountDate extends Date{static parse(v){parses++;return Date.parse(v);}}
+ const sc=vm.createContext({Date:CountDate,get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS');},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS');}});
+ vm.runInContext(load('independent-writer-gate')+'\n'+generated,sc);
+ const calc=sc._makeConfirmedFinancialCalculator_();
+ const f=fixture(),expected=clone(calc(f)),first=parses;
+ const repeated=clone(f);
+ repeated.inputs.closingPrices.push(...Array.from({length:1000},()=>f.inputs.closingPrices[0].slice()));
+ const unchanged=clone(repeated);
+ parses=0;
+ assert.deepEqual(clone(calc(repeated)),expected);
+ assert.deepEqual(repeated,unchanged);
+ assert.equal(parses,first,'each extra same-day quote has identical canonical date');
+ parses=0;assert.deepEqual(clone(calc(f)),expected);assert.equal(parses,first,'no cross-call date cache');
+ const validate=sc._makeConfirmedCanonicalDayValidator_();
+ parses=0;
+ assert.equal(validate('2024-02-29'),true);
+ for(let i=0;i<1000;i++)assert.equal(validate('2024-02-29'),true);
+ assert.equal(parses,1);
+ for(const v of ['2026-02-29','2026-02-30','2026-1-01','2026-13-01',null,123])assert.equal(validate(v),false);
+ const invalid=clone(f);invalid.inputs.closingPrices.push(['2026-02-30','005930','Domestic',120,'','KRX']);
+ assert.throws(()=>calc(invalid),/ROW_INVALID/);
+ const future=clone(f);future.inputs.closingPrices.push(['2026-12-12','005930','Domestic',120,'','KRX']);
+ assert.throws(()=>calc(future),/ROW_INVALID/);
+ const ledger=clone(f.inputs.ledger);
+ ledger.push(...Array.from({length:1000},(_,i)=>{const r=ledger[0].slice();r[13]='extra-'+i;return r;}));
+ parses=0;sc._validateConfirmedFinancialLedgerRows_(ledger,later,x=>{throw Error(x);});
+ assert.equal(parses,2);
+ const bad=ledger[0].slice();bad[13]='bad';bad[5]=-1;
+ assert.throws(()=>sc._validateConfirmedFinancialLedgerRows_(ledger.concat([bad]),later,x=>{throw Error(x);}),/ROW_INVALID/);
+});

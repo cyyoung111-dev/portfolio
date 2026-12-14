@@ -20,10 +20,21 @@ function _confirmedCanonicalInstrumentCode_(raw){
   return '';
 }
 
+// Cache only valid canonical days, and only within one validation invocation.
+function _makeConfirmedCanonicalDayValidator_(){
+ const verified=new Set();
+ return v=>{
+  if(typeof v!=='string')return false;
+  if(verified.has(v))return true;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(v)||isNaN(Date.parse(v+'T00:00:00Z'))||
+     new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v)return false;
+  verified.add(v);return true;
+ };
+}
+
 // Shared pure ledger validation for owner acceptance and deferred valuation.
 function _validateConfirmedFinancialLedgerRows_(rows,asOf,fail){
- const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
-   !isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ const day=_makeConfirmedCanonicalDayValidator_();
  const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
  const nonnegative=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
  if(!Array.isArray(rows))fail('ROWS');
@@ -521,8 +532,7 @@ function _historySourceRows(index, date) {
  // Strictly headerless canonical source arrays. No sheet object or external
  // read is accepted from the caller. Legacy indexer sees only this local view.
  const fail=c=>{throw Error('CONFIRMED_CALC_'+c);};
- const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
-   !isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+
  const validCode=v=>typeof v==='string'&&!!_cleanCode(v)&&_cleanCode(v)===v&&v!=='000000'&&v!=='CONSTRUCTOR'&&v!=='PROTOTYPE'&&v!=='__PROTO__';
  const validName=v=>typeof v==='string'&&!!v.trim()&&!['__proto__','constructor','prototype'].includes(v);
  const numeric=v=>typeof v==='number'&&Number.isFinite(v);
@@ -531,6 +541,7 @@ function _historySourceRows(index, date) {
  const schemas=Object.freeze({ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
    closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'});
  return function calculateDay(args){
+  const day=_makeConfirmedCanonicalDayValidator_();
   if(!args||args.calculationVersion!=='gas-history-source-954fd4ae-r2'||!day(args.date)||
      !args.manifest||!args.manifest.components||!args.inputs)fail('VERSION_OR_DATE');
   const inputs=args.inputs;
