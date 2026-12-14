@@ -74,3 +74,25 @@ test('skipped receipt and failed coordinator never retain prepared rows for a su
  // Each new impact verification discards the previous result.
  const c=impactReuseFixture();c.prepare();c.prepare();assert.equal(c.run().job.result.rows[0][2],2);assert.equal(c.count(),2);
 });
+
+test('attribution page retains only requested dates and preserves original row ordering, totals and empty boundary',()=>{
+ const rows=Array.from({length:1000},(_,i)=>new Date(Date.UTC(2023,0,1+i)).toISOString().slice(0,10))
+  .flatMap(date=>Array.from({length:39},(_,i)=>[date,String(i),i])).reverse();
+ const all=[...new Set(rows.map(r=>r[0]))].sort().reverse();
+ const run=(offset,limit)=>ctx._confirmedStoredAttributionPage734_(rows,offset,limit);
+ for(const [offset,limit] of [[0,30],[30,30],[999,30],[1000,30],[7,1]]){
+  const page=run(offset,limit),expected=all.slice(offset,offset+limit);
+  assert.equal(page.total,all.length);
+  assert.equal(JSON.stringify(page.dates),JSON.stringify(expected));
+  assert.equal(page.groups.size,expected.length);
+  for(const d of expected){
+   const group=page.groups.get(d),original=rows.filter(r=>r[0]===d);
+   assert.equal(group.length,original.length);
+   for(let i=0;i<original.length;i++)assert.equal(group[i],original[i]);
+  }
+ }
+ const page=run(0,30);
+ assert.equal([...page.groups.values()].reduce((n,r)=>n+r.length,0),1170);
+ assert.equal(rows.length,39000);
+ assert.throws(()=>run(1001,30),/ATTRIBUTION_REQUEST/);
+});

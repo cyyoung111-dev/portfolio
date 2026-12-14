@@ -35,6 +35,20 @@ function _confirmedPendingMutationDates734_(dates,mutations,completed){
  return pending;
 }
 
+// Build only the requested history page's groups. Snapshot rows have already
+// been verified by the authenticated capture; do not retain other row lists.
+function _confirmedStoredAttributionPage734_(rows,offset,limit){
+ const unique=new Set();
+ for(const r of rows)unique.add(r[0]);
+ const all=[...unique].sort().reverse();
+ if(offset>all.length)throw Error('CONFIRMED_RUNTIME_ATTRIBUTION_REQUEST');
+ const dates=all.slice(offset,offset+limit),groups=new Map(dates.map(d=>[d,[]]));
+ if(dates.length)for(const r of rows){
+  const group=groups.get(r[0]);if(group)group.push(r);
+ }
+ return {total:all.length,dates,groups};
+}
+
 // Independent server runtime candidate. Internal entrypoints only.
 // This composes the existing authority, confirmed-input writer and actual legacy
 // history calculator. It is NOT installed into the operating legacy runtime.
@@ -122,14 +136,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   const cap=writer.captureDashboard({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
   if(!same(req.checkpoint,checkpoint))fail('ATTRIBUTION_STALE');
   const capturedAt=Date.now();
-  const groups=new Map();
-  for(const r of cap.head.rows){
-   if(!groups.has(r[0]))groups.set(r[0],[]);
-   groups.get(r[0]).push(r);
-  }
-  const all=Array.from(groups.keys()).sort().reverse();
-  if(req.offset>all.length)fail('ATTRIBUTION_REQUEST');
-  const dates=all.slice(req.offset,req.offset+req.limit),data={};
+  const {total,dates,groups}=_confirmedStoredAttributionPage734_(cap.head.rows,req.offset,req.limit),data={};
   for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
   const preparedAt=Date.now();
   let byDate=new Map();
@@ -170,8 +177,8 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    counts[reason]=(counts[reason]||0)+1;
    return {date,totalPnl,pricePnl,fxPnl,status,reason,...(reason==='STORED_FINANCIAL_FIELDS_MISMATCH'?{fieldCounts:fields}:{})};
   });
-  return {scope:'REPRODUCED_STORED_DATES_ONLY',checkpoint,total:all.length,offset:req.offset,
-   nextOffset:req.offset+history.length<all.length?req.offset+history.length:null,history,reasonCounts:counts,
+  return {scope:'REPRODUCED_STORED_DATES_ONLY',checkpoint,total,offset:req.offset,
+   nextOffset:req.offset+history.length<total?req.offset+history.length:null,history,reasonCounts:counts,
    timingMs:{capture:Math.max(0,capturedAt-started),prepare:Math.max(0,preparedAt-capturedAt),calculate:Math.max(0,calculatedAt-preparedAt),compare:Math.max(0,Date.now()-calculatedAt)}};
  }
  function readSourcePage(req){
