@@ -3,12 +3,18 @@ function _verifyIndependentSnapshotRows_(rows){
  const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
    !isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
   if(!Array.isArray(rows))fail('ROWS');
-  const seen=new Set();
+  const seen=new Set(),validatedDates=new Set();
   for(const r of rows){
-   if(!Array.isArray(r)||r.length!==12||!day(r[0])||
-      typeof r[1]!=='string'||typeof r[2]!=='string'||
-      Array.from({length:7},(_,i)=>r[i+3]).some(n=>typeof n!=='number'||!Number.isFinite(n))||
+   if(!Array.isArray(r)||r.length!==12)fail('ROWS');
+   // A canonical date is identical for every instrument on that date. Cache
+   // only verified dates within this call; never cache row or digest results.
+   if(!validatedDates.has(r[0])){
+    if(!day(r[0]))fail('ROWS');
+    validatedDates.add(r[0]);
+   }
+   if(typeof r[1]!=='string'||typeof r[2]!=='string'||
       typeof r[10]!=='string'||typeof r[11]!=='string')fail('ROWS');
+   for(let j=3;j<10;j++)if(typeof r[j]!=='number'||!Number.isFinite(r[j]))fail('ROWS');
    const code=r[1].trim().toUpperCase()||r[2].trim(),key=JSON.stringify([r[0],code]);
    if(!code||seen.has(key))fail('DUPLICATE_ROW');seen.add(key);
   }
