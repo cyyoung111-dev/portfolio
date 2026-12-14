@@ -40,7 +40,21 @@ export function hasChangedVerifiedPublicDividendAmounts(previousEvents, nextEven
  return false;
 }
 
-export async function runDividendRefresh({url:rawUrl,token,fetchImpl=fetch,asOf=new Date()}) {
+// The stock-only path is an explicit transition option, not an activation.
+// Existing scheduled callers retain the combined scope unless separately changed.
+// Cutover dates are opt-in and bounded to the two approved read-policy slots.
+// An invalid setting stops before any provider or writer call.
+export function resolveScheduledDividendScope(dateList='', asOf=new Date()) {
+ const allowed=['2027-01-05','2027-01-10'];
+ const dates=dateList.trim()===''?[]:dateList.split(',').map(d=>d.trim());
+ if(new Set(dates).size!==dates.length||dates.some(d=>!allowed.includes(d)))
+  throw Error('DIVIDEND_CUTOVER_DATES');
+ const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(asOf);
+ return dates.includes(day)?'STOCK_ONLY':'COMBINED';
+}
+
+export async function runDividendRefresh({url:rawUrl,token,fetchImpl=fetch,asOf=new Date(),scope='COMBINED'}) {
+if(!['COMBINED','STOCK_ONLY'].includes(scope))throw Error('DIVIDEND_SCOPE');
 const url=validateWebAppUrl(rawUrl);
 const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(asOf);
 async function call(action,args={},access=token,stage=action) {
@@ -62,15 +76,25 @@ async function call(action,args={},access=token,stage=action) {
   const reason=['CODE_LIST_READ_ONLY_BUSY','CODE_LIST_READ_ONLY_PENDING','CODE_LIST_READ_ONLY_FAILED'].includes(catalog.message)?catalog.message:'READ_FAILED';
   throw Error('DIVIDEND_MASTER_'+reason);
  }
- const refreshed=await call('refreshEtfDividends',{force:'1'});
- if(refreshed.status!=='ok'||(!(refreshed.saved===true&&refreshed.refreshed===true)&&!(refreshed.skipped===true&&refreshed.reason==='NO_TARGETS')))throw Error('DIVIDEND_ETF_REFRESH_FAILED');
- const etfCodes=refreshed.targetCodes;
- if(!Array.isArray(etfCodes)||etfCodes.length!==refreshed.targetCount||new Set(etfCodes).size!==etfCodes.length||etfCodes.some(code=>! /^[A-Z0-9]{6}$/.test(String(code))))throw Error('DIVIDEND_ETF_TARGETS_INVALID');
- let cached=await call('getDividendSettings',{},token,'etfReadback');
- if(cached.status!=='ok'||!cached.divData)throw Error('DIVIDEND_READBACK_FAILED');
+ let cached,etfTargets=null,etfChecked=null,etfNoEventWindows=null,historyRows=null;
+ if(scope==='COMBINED'){
+  const refreshed=await call('refreshEtfDividends',{force:'1'});
+  if(refreshed.status!=='ok'||(!(refreshed.saved===true&&refreshed.refreshed===true)&&!(refreshed.skipped===true&&refreshed.reason==='NO_TARGETS')))throw Error('DIVIDEND_ETF_REFRESH_FAILED');
+  const etfCodes=refreshed.targetCodes;
+  if(!Array.isArray(etfCodes)||etfCodes.length!==refreshed.targetCount||new Set(etfCodes).size!==etfCodes.length||etfCodes.some(code=>! /^[A-Z0-9]{6}$/.test(String(code))))throw Error('DIVIDEND_ETF_TARGETS_INVALID');
+  cached=await call('getDividendSettings',{},token,'etfReadback');
+  if(cached.status!=='ok'||!cached.divData)throw Error('DIVIDEND_READBACK_FAILED');
 
- const checked=etfCodes.filter(code=>{const x=cached.divData[code];return x&&(String(x.updatedAt||'').slice(0,10)===date||String(x.providerCheckedAt||'').slice(0,10)===date);});
- if(checked.length!==etfCodes.length)throw Error('DIVIDEND_ETF_READBACK_INCOMPLETE');
+  const checked=etfCodes.filter(code=>{const x=cached.divData[code];return x&&(String(x.updatedAt||'').slice(0,10)===date||String(x.providerCheckedAt||'').slice(0,10)===date);});
+  if(checked.length!==etfCodes.length)throw Error('DIVIDEND_ETF_READBACK_INCOMPLETE');
+  etfTargets=etfCodes.length;etfChecked=checked.length;
+  etfNoEventWindows=Number(refreshed.noEventCount||0);historyRows=Number(refreshed.historyRows||0);
+ }else{
+  // Do not touch ETF history, even when its cached timestamp is stale.
+  cached=await call('getDividendSettings',{},token,'stockBaseline');
+  if(cached.status!=='ok'||!cached.divData||typeof cached.divData!=='object'||Array.isArray(cached.divData))
+   throw Error('DIVIDEND_READBACK_FAILED');
+ }
  const stocks=catalog.codes.filter(c=>/^\d{6}$/.test(String(c.code))&&!['ETF','TDF','펀드','FUND'].includes(String(c.type||c.assetType).toUpperCase()));
  let stockUpdated=0,stockNoEvents=0,stockManual=0,stockUnverified=stocks.length,stockKeyConfigured=catalog.publicDataApiKeyConfigured===true;
  if(stockKeyConfigured&&stocks.length){
@@ -106,6 +130,6 @@ async function call(action,args={},access=token,stage=action) {
    if(verified.status!=='ok'||Object.keys(patch).some(code=>verified.divData?.[code]?.source!=='PUBLIC_DATA'||Number(verified.divData[code].perShare)!==Number(patch[code].perShare)||JSON.stringify(verified.divData[code].events)!==JSON.stringify(patch[code].events)))throw uncertain||Error('DIVIDEND_STOCK_READBACK_FAILED');
   }
  }
- return {mode:'VERIFIED_DIVIDEND_REFRESH',etfTargets:etfCodes.length,etfChecked:checked.length,etfNoEventWindows:Number(refreshed.noEventCount||0),historyRows:Number(refreshed.historyRows||0),stockKeyConfigured,stockUpdated,stockNoEvents,stockManual,stockUnverified};
+ return {mode:scope==='COMBINED'?'VERIFIED_DIVIDEND_REFRESH':'STOCK_ONLY_DIVIDEND_REFRESH',etfTargets,etfChecked,etfNoEventWindows,historyRows,stockKeyConfigured,stockUpdated,stockNoEvents,stockManual,stockUnverified};
 }
-if(import.meta.url===pathToFileURL(process.argv[1]||'').href){try{const result=await runDividendRefresh({url:process.env.GAS_WEB_APP_URL,token:process.env.GAS_ACCESS_TOKEN});console.log(JSON.stringify(result));if(result.stockUnverified>0){console.error('DIVIDEND_STOCK_COVERAGE_UNVERIFIED');process.exitCode=2;}}catch(e){console.error(/^DIVIDEND_[A-Z_]+$/.test(e?.message||'')?e.message:'DIVIDEND_REFRESH_FAILED');if(['authProbe','getAutomationStatus','refreshEtfDividends','etfReadback','getCodeListReadOnly','dividendPublic','saveDividendSettings','stockReadback'].includes(e?.dividendStage))console.error('DIVIDEND_FAILED_STAGE='+e.dividendStage);process.exitCode=1;}}
+if(import.meta.url===pathToFileURL(process.argv[1]||'').href){try{const result=await runDividendRefresh({url:process.env.GAS_WEB_APP_URL,token:process.env.GAS_ACCESS_TOKEN,scope:process.env.DIVIDEND_REFRESH_SCOPE??resolveScheduledDividendScope(process.env.DIVIDEND_STOCK_ONLY_DATES)});console.log(JSON.stringify(result));if(result.stockUnverified>0){console.error('DIVIDEND_STOCK_COVERAGE_UNVERIFIED');process.exitCode=2;}}catch(e){console.error(/^DIVIDEND_[A-Z_]+$/.test(e?.message||'')?e.message:'DIVIDEND_REFRESH_FAILED');if(['authProbe','getAutomationStatus','refreshEtfDividends','etfReadback','stockBaseline','getCodeListReadOnly','dividendPublic','saveDividendSettings','stockReadback'].includes(e?.dividendStage))console.error('DIVIDEND_FAILED_STAGE='+e.dividendStage);process.exitCode=1;}}

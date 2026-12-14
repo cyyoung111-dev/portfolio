@@ -124,7 +124,7 @@ assert.equal(hasChangedVerifiedPublicDividendAmounts([skCommon],[{...skPreferred
  'a new declaration on a different record date is allowed');
 assert.equal(hasChangedVerifiedPublicDividendAmounts([skCommon],[{...skPreferred,payDate:'2026-04-25'}]),false,
  'a different payment date is not the same verified event');
-async function collectorFixture(mode='ok', {statusVersion, catalogVersion}={}) {
+async function collectorFixture(mode='ok', {statusVersion, catalogVersion, scope}={}) {
  const calls=[],cache={'111111':{source:'SEIBRO',updatedAt:'2026-10-25'},'333333':{source:'GOOGLEFINANCE',perShare:7},'444444':{source:'MANUAL',perShare:99}};
  let saved=false;
  if(mode==='single-preferred')cache['333333']={source:'PUBLIC_DATA',perShare:6500,events:[{date:'2026-04-01',payDate:'2026-04-24',amount:6500}]};
@@ -134,7 +134,7 @@ async function collectorFixture(mode='ok', {statusVersion, catalogVersion}={}) {
   let out={status:'ok'};
   if(action==='getAutomationStatus')out.gasVersion=mode==='version'?'9.265':mode==='future'?'9.299':mode==='compatible9320'?'9.320':mode==='current'?'9.296':'9.282';
   if(action==='refreshEtfDividends')Object.assign(out,mode==='no-targets'?{skipped:true,reason:'NO_TARGETS',targetCount:0,targetCodes:[]}:{saved:true,refreshed:true,targetCount:1,targetCodes:['111111'],noEventCount:0,historyRows:1});
-  if(action==='getDividendSettings')out.divData=mode==='readback-bad'&&saved?{}:structuredClone(cache);
+  if(action==='getDividendSettings')out.divData=mode==='baseline-bad'||(mode==='readback-bad'&&saved)?null:structuredClone(cache);
   if(action==='getCodeListReadOnly'){out.status=mode.startsWith('catalog-')?'error':'ok';out.message=mode==='catalog-private'?'PRIVATE_KEY':mode.replace('catalog-','');out.readOnly=true;out.gasVersion=mode==='compatible9320'?'9.320':mode==='current'?'9.296':mode==='catalogFutureVersion'?'9.299':'9.282';out.publicDataApiKeyConfigured=true;out.codes=[{code:'111111',type:'ETF',name:'A'},{code:'999999',type:'ETF',name:'inactive'},{code:'333333',type:'주식',name:'B'},{code:'444444',type:'주식',name:'C'}];}
   assert.ok(!['getCodeList','getSettings'].includes(action),'source refresh must not enter unrelated settlement writers');
   if(action==='dividendPublic') {assert.equal(p.get('names'),'B|C');out.dividends={'333333':{source:'PUBLIC_DATA',perShare:12,events:[{date:'2026-09-30',amount:12}]}};out.diagnostics={dividend:{'333333':{status:mode==='partial-page'?'PARTIAL_PAGE':mode==='no-events'?'NO_ROWS':'OK'}},retry:{}};}
@@ -155,7 +155,7 @@ async function collectorFixture(mode='ok', {statusVersion, catalogVersion}={}) {
   if(action==='getCodeListReadOnly'&&catalogVersion)out.gasVersion=catalogVersion;
   return{ok:true,json:async()=>out};
  };
- const run=()=>runDividendRefresh({url:'https://script.google.com/macros/s/TEST/exec',token:'TEST',fetchImpl,asOf:new Date('2026-10-25T12:00:00Z')});
+ const run=()=>runDividendRefresh({url:'https://script.google.com/macros/s/TEST/exec',token:'TEST',fetchImpl,asOf:new Date('2026-10-25T12:00:00Z'),scope});
  return{run,calls,cache};
 }
 {const f=await collectorFixture(),r=await f.run();assert.equal(r.etfChecked,1);assert.equal(r.stockUpdated,1);assert.equal(r.stockUnverified,0);assert.equal(f.cache['444444'].perShare,99);}
@@ -207,6 +207,36 @@ for(const reason of ['CODE_LIST_READ_ONLY_BUSY','CODE_LIST_READ_ONLY_PENDING','C
 }
 {const f=await collectorFixture('catalog-private');await assert.rejects(f.run(),/^Error: DIVIDEND_MASTER_READ_FAILED$/);}
 for(const mode of ['auth-bad','version','readback-bad']){const f=await collectorFixture(mode);await assert.rejects(f.run(),/DIVIDEND_/);if(mode!=='readback-bad')assert.ok(!f.calls.includes('refreshEtfDividends'));}
+// Stock-only scope deliberately does not report unqueried ETFs as zero.
+{
+ const f=await collectorFixture('ok',{scope:'STOCK_ONLY'});
+ f.cache['111111'].updatedAt='2026-01-01';
+ const stale=structuredClone(f.cache['111111']),r=await f.run();
+ assert.equal(r.mode,'STOCK_ONLY_DIVIDEND_REFRESH');
+ assert.equal(r.etfTargets,null);assert.equal(r.etfChecked,null);assert.equal(r.historyRows,null);
+ assert.equal(r.stockUpdated,1);assert.equal(r.stockManual,1);
+ assert.equal(r.stockUnverified,0);assert.equal(f.cache['444444'].perShare,99);
+ assert.deepEqual(f.cache['111111'],stale);
+ assert.ok(!f.calls.includes('refreshEtfDividends'));
+ assert.equal(f.calls.filter(x=>x==='saveDividendSettings').length,1);
+}
+for(const mode of ['collision','single-preferred','partial-page','baseline-bad','auth-bad']){
+ const f=await collectorFixture(mode,{scope:'STOCK_ONLY'});
+ if(['baseline-bad','auth-bad'].includes(mode))await assert.rejects(f.run(),/DIVIDEND_/);
+ else assert.equal((await f.run()).stockUnverified,1);
+ assert.ok(!f.calls.includes('refreshEtfDividends'));
+ assert.ok(!f.calls.includes('saveDividendSettings'));
+}
+{
+ const f=await collectorFixture('lost-stock-ack',{scope:'STOCK_ONLY'});
+ assert.equal((await f.run()).stockUpdated,1);
+ assert.equal(f.calls.filter(x=>x==='saveDividendSettings').length,1);
+ assert.ok(!f.calls.includes('refreshEtfDividends'));
+}
+{
+ const f=await collectorFixture('ok',{scope:'INVALID'});
+ await assert.rejects(f.run(),/DIVIDEND_SCOPE/);assert.equal(f.calls.length,0);
+}
 console.log('PASS: official-source collector auth/version/readback guards, exact patch, no manual/omitted-data overwrite');
 
 for(const manual of [false,true]) {
