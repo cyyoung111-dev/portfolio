@@ -1970,6 +1970,15 @@ function _prepareReviewedRollingDomesticPlan734_(env,cfg){
 // Stage one explicitly approved successor without selecting it for collection.
 // The approval, reviewed calendar, and standing policy are private pins.
 // No live plan change, publication, provider call or schedule change here.
+// One deterministic serializer for initial preparation and later staging.
+// Normalize reference key ordering without changing the reviewed values.
+function _rollingStagedPlanBody734_(candidate,approvalRef,policyRef,calendarRef,expectedActivePlanRef){
+ const ordered=r=>JSON.parse(_confirmedInputCanonical_(r));
+ return JSON.stringify({...candidate.plan,ownerReviewed:true,rollingApproval:{
+  approvalRef:ordered(approvalRef),policyRef:ordered(policyRef),calendarRef:ordered(calendarRef),
+  candidateSha:candidate.candidateSha,evidenceSha:candidate.evidenceSha,
+  expectedActivePlanRef:ordered(expectedActivePlanRef)}});
+}
 function _ownerStageRollingDomesticPlan734_(env,cfg){
  const fail=k=>{throw Error('ROLLING_DOMESTIC_STAGE_'+k);};
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -2000,10 +2009,8 @@ function _ownerStageRollingDomesticPlan734_(env,cfg){
      !same(a.expectedActivePlanRef,active)||a.candidateSha!==candidate.candidateSha||
      !Number.isSafeInteger(a.approvedAt)||a.approvedAt>now||
      !Number.isSafeInteger(a.expiresAt)||a.expiresAt<=now||a.expiresAt>candidate.plan.expiresAt)fail('APPROVAL');
-  const plan={...candidate.plan,ownerReviewed:true,rollingApproval:{approvalRef,policyRef:reviewed.policyRef,
-   calendarRef:reviewed.calendarRef,candidateSha:candidate.candidateSha,evidenceSha:candidate.evidenceSha,
-   expectedActivePlanRef:active}};
-  const body=JSON.stringify(plan),sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-market-source-plan-'+sha+'.json';
+  const body=_rollingStagedPlanBody734_(candidate,approvalRef,reviewed.policyRef,reviewed.calendarRef,active);
+  const plan=JSON.parse(body),sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-market-source-plan-'+sha+'.json';
   if(!hex(sha))fail('PLAN_DIGEST');
   const verifyCurrent=()=>{
    const r=_prepareReviewedRollingDomesticPlan734_(env,cfg);
@@ -2795,10 +2802,8 @@ function _ownerPrepareFirstRollingClose734_(env,cfg,review,readLive,consumerSha)
   const approvalRef=issue('rolling-domestic-plan-approval-734',{ownerApproved:true,scope:'STAGE_DOMESTIC_COLLECTION_ONLY',
    approvalReceipt,policyRef,calendarRef,expectedActivePlanRef:predecessor,candidateSha:candidate.candidateSha,
    approvedAt:review.reviewedAt,expiresAt});
-  // Match the existing stage helper's exact serialization, including field order.
-  const plan={...candidate.plan,ownerReviewed:true,rollingApproval:{approvalRef,policyRef,calendarRef,
-   candidateSha:candidate.candidateSha,evidenceSha:candidate.evidenceSha,expectedActivePlanRef:predecessor}};
-  const planBody=JSON.stringify(plan),planSha=env.hash(planBody),planName='portfolio-owner-'+cfg.epoch+'-market-source-plan-'+planSha+'.json';
+  const planBody=_rollingStagedPlanBody734_(candidate,approvalRef,policyRef,calendarRef,predecessor);
+  const plan=JSON.parse(planBody),planSha=env.hash(planBody),planName='portfolio-owner-'+cfg.epoch+'-market-source-plan-'+planSha+'.json';
   let rows=env.find(planName);
   if(!Array.isArray(rows)||rows.length>1)fail('PLAN_LOOKUP');
   if(!rows.length){const x=env.create(planName,planBody);rows=env.find(planName);if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==x.id)fail('PLAN_CREATE_UNCERTAIN');}

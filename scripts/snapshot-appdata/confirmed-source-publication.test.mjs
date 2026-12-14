@@ -1459,7 +1459,7 @@ test('rolling plan can explicitly hold unverified NAV without blocking independe
  days[2].nav=[];assert.throws(()=>ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash),/NAV_UNVERIFIED_SCOPE/);
 });
 
-function firstCloseSetupFixture(){
+function firstCloseSetupFixture({initialPilot=false}={}){
  const {cfg}=rollingDomesticFixture(),root='confirmed_install_'+cfg.epoch+'_',now=Date.parse('2026-12-14T12:00:00+09:00');
  const props=new Map(),files=new Map();let seq=0,writes=0,locked=false,creates=0;
  const store=(name,text)=>{const id='fixture-first-close-object-'+(++seq);files.set(id,{name,text});return {id};};
@@ -1470,8 +1470,15 @@ function firstCloseSetupFixture(){
    nhUnadjustedReviewed:true,nhContractSha:contract,session:{market:'KRX',verified:true}}))});
  const pilot=record('unattended-policy-734',{ownerApproved:true,approvalReceipt:'issue734-comment-7666075047',
   state:'ACTIVE',notBefore:Date.parse('2026-12-14T00:00:00+09:00'),expiresAt,followupPlanSha:predecessor.sha});
- props.set(root+'market_source_plan_ref',JSON.stringify(predecessor));props.set(root+'unattended_policy_ref',JSON.stringify(pilot));
- const env={projectId:()=>cfg.projectId,now:()=>now,hash,get:k=>props.get(k)??null,
+ // Mock only the known initial pilot's digest in this isolated fixture.
+ // All new records and all other object bytes retain real SHA-256 checks.
+ const initialText=JSON.stringify({...cfg,kind:'market-source-plan',scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,
+  expiresAt:Date.parse('2026-12-14T23:59:00+09:00'),jobs:[]});
+ const initialSha='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655';
+ const initialName='portfolio-owner-'+cfg.epoch+'-market-source-plan-'+initialSha+'.json';
+ const initial={...store(initialName,initialText),sha:initialSha,name:initialName};
+ props.set(root+'market_source_plan_ref',JSON.stringify(initialPilot?initial:predecessor));props.set(root+'unattended_policy_ref',JSON.stringify(pilot));
+ const env={projectId:()=>cfg.projectId,now:()=>now,hash:s=>s===initialText?initialSha:hash(s),get:k=>props.get(k)??null,
   withUserLock:fn=>{assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
   set(k,v){assert.equal(locked,true);assert.notEqual(k,root+'market_source_plan_ref');props.set(k,v);writes++;},
   readAppData:r=>files.get(r.id),
@@ -1486,7 +1493,9 @@ function firstCloseSetupFixture(){
  const consumerSha=hash('installed-consumer'),live={ownerVerified:true,routeActive:true,newWritersOpen:true,legacyExcluded:true,pending:false,
   consumerSha,controlSha:hash('control')};
  const run=()=>clone(ctx._ownerPrepareFirstRollingClose734_(env,cfg,review,()=>live,consumerSha));
- return {review,live,run,props,files,root,predecessor,counts:()=>[creates,writes]};
+ const selectPredecessor=()=>props.set(root+'market_source_plan_ref',JSON.stringify({sha:predecessor.sha,name:predecessor.name,id:predecessor.id}));
+ const maintain=()=>clone(ctx._maintainRollingDomesticPlan734_(env,cfg,()=>{},()=>{throw Error('UNEXPECTED_ACTIVATION');}));
+ return {review,live,run,props,files,root,predecessor,initial,selectPredecessor,maintain,counts:()=>[creates,writes]};
 }
 test('initial close setup prepares exact immutable approval bundle, stages without selecting, and is idempotent',()=>{
  const f=firstCloseSetupFixture(),r=f.run();
@@ -1496,7 +1505,22 @@ test('initial close setup prepares exact immutable approval bundle, stages witho
  const p=JSON.parse(f.files.get(r.planRef.id).text);
  assert.equal(p.jobs.filter(j=>j.kind==='CLOSE'&&j.runDayStatus==='OPEN').length,1);
  assert.equal(p.jobs.filter(j=>j.kind==='NAV'&&j.runDayStatus==='OPEN').length,0);
- assert.equal(f.run().outcome,'FIRST_CLOSE_STAGED_NOT_SELECTED');assert.deepEqual(f.counts(),[5,5]);
+ f.selectPredecessor(); // equivalent pointer with a different key order
+ const retry=f.run();assert.equal(retry.outcome,'FIRST_CLOSE_STAGED_NOT_SELECTED');assert.deepEqual(retry.planRef,r.planRef);
+ assert.deepEqual(f.counts(),[5,5]);
+ const activation=JSON.parse(f.files.get(r.activationRef.id).text);
+ assert.deepEqual(activation.nextPlanRef,r.planRef);
+});
+test('initial close preparation survives the existing pilot transition without creating another plan',()=>{
+ const f=firstCloseSetupFixture({initialPilot:true}),r=f.run();
+ assert.equal(r.outcome,'FIRST_CLOSE_PREPARED_AWAITING_PILOT_TRANSITION');assert.deepEqual(f.counts(),[5,4]);
+ assert.deepEqual(JSON.parse(f.props.get(f.root+'market_source_plan_ref')),f.initial);
+ assert.equal(f.maintain().outcome,'ROLLING_AWAITING_PILOT_TRANSITION');
+ f.selectPredecessor();
+ const m=f.maintain();assert.equal(m.outcome,'ROLLING_SUCCESSOR_STAGED');assert.deepEqual(m.staged.planRef,r.planRef);
+ assert.deepEqual(f.counts(),[5,5]);
+ const retry=f.run();assert.deepEqual(retry.planRef,r.planRef);assert.deepEqual(f.counts(),[5,5]);
+ assert.deepEqual(JSON.parse(f.files.get(r.activationRef.id).text).nextPlanRef,r.planRef);
 });
 test('initial close setup blocks bad evidence, scope, approval and live fence before registering anything',()=>{
  for(const edit of [f=>f.review.krx.text+='!',f=>f.review.nh.contractSha=hash('wrong'),f=>f.review.approvalReceipt='issue734-comment-1',
