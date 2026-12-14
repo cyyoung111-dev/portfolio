@@ -49,7 +49,7 @@ function _makeConfirmedInputAuthority_(port,cfg){
  function verifyInput(h,captured){
   const bundle=read(h.input,'input',captured),m=_confirmedInputManifest_(bundle,port.hash);
   if(bundle.generation!==h.input.seq)fail('INPUT_GENERATION');
-  return {bundle,source:m.source};
+  return {bundle,source:m.source,manifest:m.manifest};
  }
  function verifySnapshotValue(s,seq){
   if(!s||s.epoch!==cfg.epoch||s.generation!==seq||s.schema!==1||
@@ -146,6 +146,7 @@ function _makeConfirmedInputAuthority_(port,cfg){
  const io=Object.freeze({
   hash:port.hash,lock,
   readCommittedInputs(){return verifyInput(current()).bundle;},
+  readVerifiedInputForDashboard(){return verifyInput(current());},
   readState(){return verifySnapshot(current());},
   publish(previous,next,expected){
    requireLock();const h=current();

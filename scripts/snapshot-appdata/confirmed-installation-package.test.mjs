@@ -251,7 +251,8 @@ test('dashboard uses one verified capture, keeps stored rows on valuation drift,
   _makeConfirmedFinancialCalculator_:()=>()=>{calculates++;return {confirmed:true,rows:exact?[row]:[],attribution:{date,complete:true}};},
   _makeConfirmedInputSnapshotWriter_:()=>({
    dispatch(){throw Error('DASHBOARD_DOUBLE_READ');},
-   capture(req){if(req.credential!=='key'||!auth)throw Error('INDEPENDENT_WRITER_AUTH_DENIED');captures++;
+   capture(){throw Error('DASHBOARD_WRONG_CAPTURE');},
+   captureDashboard(req){if(req.credential!=='key'||!auth)throw Error('INDEPENDENT_WRITER_AUTH_DENIED');captures++;
     return {head,manifest:{},bundle:{calculationVersion:'v',inputs:Object.fromEntries(inputs.map(k=>[k,{data:[]}]))}};}
   })});
  vm.runInContext(['confirmed-portfolio-runtime','confirmed-operating-entry'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);

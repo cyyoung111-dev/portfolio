@@ -10,11 +10,11 @@ const credential='synthetic-authority-new-credential-'.repeat(2);
 const cfg={epoch,projectId:project,maxObjectBytes:100000,credentialSha:sha(credential),legacyCredentialSha:sha('synthetic-old-credential-'.repeat(2))};
 const row=n=>[date,'SYNTHETIC','TRIAL',1,10,10,n,n,n-10,0,'TEST',''];
 function fixture(){
- const props=new Map([['unrelated','keep']]),files=new Map();let locked=false,creates=0,loseCreate=false,loseHead=false,loseAt=0,mediaReads=0;const mediaReadsById=new Map();
+ const props=new Map([['unrelated','keep']]),files=new Map();let locked=false,creates=0,loseCreate=false,loseHead=false,loseAt=0,mediaReads=0,hashCalls=0;const mediaReadsById=new Map();
  const headKey='confirmed_input_v1_'+epoch+'_head',pendingKey='confirmed_input_v1_'+epoch+'_pending';
  const ctx=vm.createContext({
   ScriptApp:{getScriptId:()=>project,getOAuthToken:()=> 'mock-token'},
-  Utilities:{DigestAlgorithm:{SHA_256:'sha'},Charset:{UTF_8:'utf8'},computeDigest:(_a,s)=>Array.from(Buffer.from(sha(s),'hex')),
+  Utilities:{DigestAlgorithm:{SHA_256:'sha'},Charset:{UTF_8:'utf8'},computeDigest:(_a,s)=>{hashCalls++;return Array.from(Buffer.from(sha(s),'hex'));},
     newBlob:s=>({getBytes:()=>Buffer.from(s)}),getUuid:randomUUID},
   PropertiesService:{getScriptProperties:()=>({
    getProperty:k=>props.get(k)??null,setProperty(k,v){assert.equal(locked,true);props.set(k,v);
@@ -70,7 +70,7 @@ function fixture(){
  const save=(head,eventId,n)=>({action:'save',credential,epoch,eventId,expectedGeneration:head.generation,
   expectedDigest:head.digest,source:head.source,batch:[{date,confirmed:true,rows:[row(n)]}]});
  return {authority,writer,initialize,bundle,snapshot,manifest,revise,capture,save,props,files,ctx,
-  head:()=>JSON.parse(props.get(headKey)||'null'),count:()=>creates,mediaReads:()=>mediaReads,readsOf:id=>mediaReadsById.get(id)||0,
+  head:()=>JSON.parse(props.get(headKey)||'null'),count:()=>creates,mediaReads:()=>mediaReads,hashCalls:()=>hashCalls,readsOf:id=>mediaReadsById.get(id)||0,
   loseCreate:()=>{loseCreate=true;},loseCreateAt:n=>{loseAt=n;},loseHead:()=>{loseHead=true;}};
 }
 test('one master pointer binds actual AppData input and snapshot objects; source change invalidates stale calculation',()=>{
@@ -343,4 +343,47 @@ test('confirmed input metadata failure stops before REST media without fallback'
  f.ctx.Drive.Files.get=()=>({id:ref.id,name:ref.name,spaces:['drive']});
  assert.throws(()=>port.lock(()=>port.readObject(ref)),/INPUT_AUTHORITY_OBJECT_IDENTITY/);
  assert.equal(bodyCalls,0);
+});
+
+test('dashboard reuses only the same locked verified input; read equivalence, hash reduction and new generation',()=>{
+ const f=fixture();f.initialize();
+ const req={action:'read',credential,epoch},head=f.head();
+ const measure=fn=>{const h=f.hashCalls(),r=f.mediaReads(),result=clone(fn());return {result,hashes:f.hashCalls()-h,reads:f.mediaReads()-r};};
+ const normal=measure(()=>f.writer.capture(req)),fast=measure(()=>f.writer.captureDashboard(req));
+ assert.deepEqual(fast.result,normal.result);assert.equal(fast.reads,2);assert.equal(normal.reads,2);
+ assert.ok(fast.hashes<normal.hashes);
+ assert.deepEqual(f.head(),head);assert.equal(f.count(),2);
+ const {readVerifiedInputForDashboard,...oldIo}=f.authority.io;
+ const fallback=f.ctx._makeConfirmedInputSnapshotWriter_(oldIo,cfg);
+ assert.deepEqual(clone(fallback.captureDashboard(req)),normal.result);
+ assert.throws(()=>f.authority.io.readVerifiedInputForDashboard(),/LOCK_REQUIRED/);
+ assert.throws(()=>f.writer.captureDashboard({...req,action:'save'}),/READ_REQUIRED/);
+ assert.throws(()=>f.writer.captureDashboard({...req,credential:'invalid'}),/AUTH_DENIED/);
+ const next=f.revise(f.bundle,'nav');f.authority.publishInputs(next,normal.result.head.source);
+ const updated=measure(()=>f.writer.captureDashboard(req));
+ assert.equal(updated.result.bundle.generation,2);assert.deepEqual(updated.result,clone(f.writer.capture(req)));
+ assert.equal(updated.reads,2);
+ assert.deepEqual(clone(f.writer.captureState(req)).bundle,updated.result.bundle);
+});
+test('optimized dashboard rejects damaged input and snapshot objects identically to standard capture',()=>{
+ const req={action:'read',credential,epoch};
+ for(const kind of ['input','snapshot']){
+  const f=fixture();f.initialize();const head=f.head();
+  f.files.get(head[kind].id).text+=' ';
+  assert.throws(()=>f.writer.capture(req),/OBJECT_READBACK/);
+  assert.throws(()=>f.writer.captureDashboard(req),/OBJECT_READBACK/);
+  assert.deepEqual(f.head(),head);assert.equal(f.count(),2);
+ }
+});
+test('dashboard cannot bypass component digest even if outer input object is rehashed',()=>{
+ const f=fixture();f.initialize();const head=f.head(),old=head.input;
+ const file=f.files.get(old.id),obj=JSON.parse(file.text);
+ obj.value.inputs.nav.data[0].value+=1;
+ const text=JSON.stringify(obj),digest=sha(text),name='portfolio-confirmed-'+epoch+'-input-'+old.seq+'-'+digest+'.json';
+ file.text=text;file.name=name;head.input={...old,sha:digest,name};
+ f.props.set('confirmed_input_v1_'+epoch+'_head',JSON.stringify(head));
+ const req={action:'read',credential,epoch};
+ assert.throws(()=>f.writer.capture(req));
+ assert.throws(()=>f.writer.captureDashboard(req));
+ assert.deepEqual(f.head(),head);assert.equal(f.count(),2);
 });

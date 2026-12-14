@@ -120,11 +120,17 @@ function _makeConfirmedInputSnapshotWriter_(io,cfg){
  if(!io||typeof io.readCommittedInputs!=='function'||typeof io.publish!=='function'||
     typeof io.lock!=='function'||typeof io.readState!=='function'||typeof io.hash!=='function')
     throw Error('CONFIRMED_INPUT_PORT_UNVERIFIED');
- function request(req,capture,lookup=false,withState=false){
+ function request(req,capture,lookup=false,withState=false,dashboard=false){
   let captured=null,snapshot=null;
   function readSource(){
    // Capture data + provenance from ONE committed bundle under writer lock.
    // Recheck actual bytes, not just a mutable revision string.
+   if(dashboard&&typeof io.readVerifiedInputForDashboard==='function'){
+    const verified=io.readVerifiedInputForDashboard();
+    const bundle=JSON.parse(_confirmedInputCanonical_(verified.bundle));
+    if(capture)captured={bundle,manifest:verified.manifest};
+    return verified.source;
+   }
    const bundle=JSON.parse(_confirmedInputCanonical_(io.readCommittedInputs()));
    const verified=_confirmedInputManifest_(bundle,io.hash);
    if(capture)captured={bundle,manifest:verified.manifest};
@@ -146,6 +152,10 @@ function _makeConfirmedInputSnapshotWriter_(io,cfg){
   capture(req){
    if(!req||req.action!=='read')throw Error('CONFIRMED_INPUT_READ_REQUIRED');
    return request(req,true);
+  },
+  captureDashboard(req){
+   if(!req||req.action!=='read')throw Error('CONFIRMED_INPUT_READ_REQUIRED');
+   return request(req,true,false,false,true);
   },
   // Internal only: the same authenticated, validated read captures the
   // journal under the writer gate lock, without another storage read.
