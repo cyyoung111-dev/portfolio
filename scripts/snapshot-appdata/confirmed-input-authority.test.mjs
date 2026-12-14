@@ -387,3 +387,13 @@ test('dashboard cannot bypass component digest even if outer input object is reh
  assert.throws(()=>f.writer.captureDashboard(req));
  assert.deepEqual(f.head(),head);assert.equal(f.count(),2);
 });
+
+test('fresh verified read bundle is detached from provider and other captures; fallback stays defensive',()=>{
+ const f=fixture();f.initialize();const req={action:'read',credential,epoch};const first=f.writer.captureDashboard(req),expected=clone(first);
+ first.bundle.inputs.nav.data[0].value+=1;
+ assert.deepEqual(clone(f.writer.captureDashboard(req)),expected);
+ const old=f.authority.io.readVerifiedInputForDashboard;
+ let shared;const io={...f.authority.io,readVerifiedInputForDashboard(){if(!shared){shared=old();delete shared.freshBundle;}return shared;}};
+ const fallback=f.ctx._makeConfirmedInputSnapshotWriter_(io,cfg),v=fallback.captureDashboard(req);v.bundle.inputs.nav.data[0].value+=2;
+ assert.deepEqual(clone(fallback.captureDashboard(req)),expected);assert.equal(f.count(),2);
+});

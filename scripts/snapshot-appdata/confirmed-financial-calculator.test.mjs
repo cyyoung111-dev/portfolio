@@ -629,3 +629,13 @@ test('one-pass historical row comparison preserves canonical classification prio
  assert.equal(classify(rows.slice(1),rows),'STORED_POSITION_SET_MISMATCH');
  assert.equal(classify(rows,clone(rows)),null);
 });
+
+test('field mismatch counts classify once, preserve priority, and count only exact numeric fields',()=>{
+ const f=runtimeFixture(),classify=f.context._confirmedStoredAttributionMismatch734_,rows=clone(f.runtime.readForDevice(f.auth).rows).sort((a,b)=>a[1].localeCompare(b[1]));
+ const x=clone(rows),fields={};x[0][3]+=1;x[0][5]+=1;x[0][7]+=1;x[0][8]+=1;
+ assert.equal(classify(x,rows,fields),'STORED_FINANCIAL_FIELDS_MISMATCH');assert.deepEqual(fields,{0:1,2:1,4:1,5:1});
+ const pos={};x.at(-1)[1]+='X';assert.equal(classify(x,rows,pos),'STORED_POSITION_SET_MISMATCH');assert.deepEqual(pos,{});
+ const v=clone(f.runtime.readForDevice(f.auth)),page=clone(f.runtime.readAttributionHistory({...f.auth,checkpoint:v.checkpoint,offset:0,limit:30}));
+ for(const k of ['capture','prepare','calculate','compare'])assert.ok(Number.isSafeInteger(page.timingMs[k])&&page.timingMs[k]>=0);
+ assert.ok(page.history.every(r=>r.status==='STORED_FINANCIAL_FIELDS_MISMATCH'||!r.fieldCounts));
+});

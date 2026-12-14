@@ -387,3 +387,12 @@ test('history reason summary accumulates loaded dates, distinguishes all unknown
  assert.match(client,/summary.textContent='미확인 원인 '/);
  assert.match(client,/if\(!good.length\)return/);
 });
+
+test('historical field summary counts dates and mismatching rows without double counting unrelated fields',()=>{
+ const client=fixture().ctx._confirmedDeviceHtml_().split('<script>')[1].split('</script>')[0];new vm.Script(client);
+ const a=client.indexOf('function attributionFieldSummary('),b=client.indexOf('function drawAttributionHistory(',a);assert.ok(a>=0&&b>a);
+ const summarize=vm.runInNewContext(client.slice(a,b)+'\nattributionFieldSummary',{});
+ const rows=[{date:'2026-12-06',reason:'STORED_FINANCIAL_FIELDS_MISMATCH',fieldCounts:{0:1,2:3,4:2}},{date:'2026-12-05',reason:'STORED_FINANCIAL_FIELDS_MISMATCH',fieldCounts:{2:2,5:1}},{date:'2026-12-04',reason:'VERIFIED',fieldCounts:{2:99}}];
+ const result=JSON.parse(JSON.stringify(summarize(rows)));assert.deepEqual(result.map(r=>[r.label,r.count,r.rows]),[['수량',1,1],['취득원가',2,5],['평가금액',1,2],['평가손익',1,1]]);assert.deepEqual(result[1].dates,['2026-12-05','2026-12-06']);
+ assert.match(client,/최근 페이지 RPC/);assert.match(client,/drawAttributionHistory\(d.total,timing\)/);
+});

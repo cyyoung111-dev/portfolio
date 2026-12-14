@@ -127,7 +127,9 @@ function _makeConfirmedInputSnapshotWriter_(io,cfg){
    // Recheck actual bytes, not just a mutable revision string.
    if(dashboard&&typeof io.readVerifiedInputForDashboard==='function'){
     const verified=io.readVerifiedInputForDashboard();
-    const bundle=JSON.parse(_confirmedInputCanonical_(verified.bundle));
+    // Only the authority's explicitly detached, already validated bundle may
+    // bypass the redundant canonical deep copy. Older ports keep the copy.
+    const bundle=verified.freshBundle===true?verified.bundle:JSON.parse(_confirmedInputCanonical_(verified.bundle));
     if(capture)captured={bundle,manifest:verified.manifest};
     return verified.source;
    }

@@ -1,17 +1,19 @@
 // Rows have been validated as exactly twelve finite scalar fields. Compare
 // the same code-sorted sequences as the previous canonical array comparison,
 // but classify all field differences in a single pass with no extra arrays.
-function _confirmedStoredAttributionMismatch734_(actual,expected){
+function _confirmedStoredAttributionMismatch734_(actual,expected,fieldCounts){
  if(actual.length!==expected.length)return 'STORED_POSITION_SET_MISMATCH';
  let financial=false,metadata=false;
+ const counts=[0,0,0,0,0,0,0];
  for(let i=0;i<actual.length;i++){
   const a=actual[i],b=expected[i];
   if(a[1]!==b[1])return 'STORED_POSITION_SET_MISMATCH';
   for(let j=0;j<12;j++){
    if(a[j]===b[j])continue;
-   if(j>=3&&j<10)financial=true;else metadata=true;
+   if(j>=3&&j<10){financial=true;counts[j-3]++;}else metadata=true;
   }
  }
+ if(financial&&fieldCounts)for(let i=0;i<counts.length;i++)if(counts[i])fieldCounts[i]=counts[i];
  return financial?'STORED_FINANCIAL_FIELDS_MISMATCH':metadata?'STORED_METADATA_MISMATCH':null;
 }
 
@@ -116,8 +118,10 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   if(!Number.isSafeInteger(req.offset)||req.offset<0||
      !Number.isSafeInteger(req.limit)||req.limit<1||req.limit>30||
      !Array.isArray(req.checkpoint)||req.checkpoint.length!==5)fail('ATTRIBUTION_REQUEST');
+  const started=Date.now();
   const cap=writer.captureDashboard({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
   if(!same(req.checkpoint,checkpoint))fail('ATTRIBUTION_STALE');
+  const capturedAt=Date.now();
   const groups=new Map();
   for(const r of cap.head.rows){
    if(!groups.has(r[0]))groups.set(r[0],[]);
@@ -127,6 +131,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   if(req.offset>all.length)fail('ATTRIBUTION_REQUEST');
   const dates=all.slice(req.offset,req.offset+req.limit),data={};
   for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
+  const preparedAt=Date.now();
   let byDate=new Map();
   if(dates.length){
    try{
@@ -136,6 +141,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
     byDate=new Map(result.history.map(x=>[x.date,x]));
    }catch(_){}
   }
+  const calculatedAt=Date.now();
   const sorted=rows=>rows.slice().sort((a,b)=>a[1].localeCompare(b[1]));
   // Fixed read-only diagnostic categories: do not expose raw calculation
   // errors, instrument codes or financial differences through diagnostics.
@@ -146,12 +152,13 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    const stored=groups.get(date),totalPnl=stored.reduce((s,r)=>s+r[8],0);
    const entry=byDate.get(date),r=entry?.result,a=r?.attribution;
    let reason='VERIFIED',status='REPRODUCED_CURRENT_INPUT',pricePnl=null,fxPnl=null;
+   const fields={};
    if(r?.confirmed!==true||!a){
     status='STORED_ROWS_NOT_REPRODUCED';
     reason=allowedReasons.has(entry?.reason)?entry.reason:'CALCULATION_UNVERIFIED';
    }else{
     const expected=sorted(stored),actual=sorted(r.rows);
-    const mismatch=_confirmedStoredAttributionMismatch734_(actual,expected);
+    const mismatch=_confirmedStoredAttributionMismatch734_(actual,expected,fields);
     if(mismatch){
      status='STORED_ROWS_NOT_REPRODUCED';reason=mismatch;
     }else if(a.complete!==true){
@@ -161,10 +168,11 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
     }else{pricePnl=a.pricePnl;fxPnl=a.fxPnl;}
    }
    counts[reason]=(counts[reason]||0)+1;
-   return {date,totalPnl,pricePnl,fxPnl,status,reason};
+   return {date,totalPnl,pricePnl,fxPnl,status,reason,...(reason==='STORED_FINANCIAL_FIELDS_MISMATCH'?{fieldCounts:fields}:{})};
   });
   return {scope:'REPRODUCED_STORED_DATES_ONLY',checkpoint,total:all.length,offset:req.offset,
-   nextOffset:req.offset+history.length<all.length?req.offset+history.length:null,history,reasonCounts:counts};
+   nextOffset:req.offset+history.length<all.length?req.offset+history.length:null,history,reasonCounts:counts,
+   timingMs:{capture:Math.max(0,capturedAt-started),prepare:Math.max(0,preparedAt-capturedAt),calculate:Math.max(0,calculatedAt-preparedAt),compare:Math.max(0,Date.now()-calculatedAt)}};
  }
  function readSourcePage(req){
   if(!['ledger','nav'].includes(req.kind)||!Number.isSafeInteger(req.offset)||req.offset<0||

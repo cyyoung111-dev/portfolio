@@ -146,7 +146,8 @@ function _makeConfirmedInputAuthority_(port,cfg){
  const io=Object.freeze({
   hash:port.hash,lock,
   readCommittedInputs(){return verifyInput(current()).bundle;},
-  readVerifiedInputForDashboard(){return verifyInput(current());},
+  // verifyInput parses the provider bytes into a new, invocation-local object.
+  readVerifiedInputForDashboard(){return {...verifyInput(current()),freshBundle:true};},
   readState(){return verifySnapshot(current());},
   publish(previous,next,expected){
    requireLock();const h=current();
