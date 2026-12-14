@@ -321,3 +321,31 @@ test('supplement groups object lookups without caching financial archive or mani
  assert.ok(groups.flat().every(n=>n.startsWith('portfolio-evidence-object-')));
  assert.equal(f.created(),18);
 });
+
+test('bounded evidence set independently restores overflow groups and exact required receipts',()=>{
+ const f=evidenceFixture(),financial=hash('finance'),first=f.run(financial);
+ const job={kind:'CLOSE',date:'2026-12-15'},jobSha=hash(ctx._confirmedInputCanonical_(job));
+ const raw=f.put('market-raw',{meta:{rawSha:hash('overflow')},base64:Buffer.from('overflow').toString('base64')});
+ const receipt=f.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,confirmed:false,
+  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(raw),rawSha:hash('overflow')}]}}); 
+ f.io.roots=[receipt];f.io.pendingMarketReceipts=[];
+ const second=f.run(financial);
+ const member=sha=>({sha,ref:[...f.outside.values()].find(x=>x.ref.name.endsWith(sha+'.json')).ref});
+ const payload={schema:'portfolio-evidence-set-v1',epoch:f.cfg.epoch,source:{sourceGeneration:6,manifestSha:hash('source')},
+  financialArchiveSha:financial,members:[member(first.manifestSha),member(second.manifestSha)],
+  requiredReceipts:[{jobSha,ref:receipt}],readOnly:true};
+ const seal=p=>({payload:p,sha:hash(ctx._confirmedInputCanonical_(p))});
+ f.records.clear();f.io.read=()=>{throw Error('LIVE_READ_FORBIDDEN');};
+ const run=p=>ctx._openConfirmedPortableEvidenceSet734_(f.cfg,seal(p),f.store,f.io);
+ const ok=run(payload);assert.equal(ok.complete,true);assert.equal(ok.members,2);assert.equal(ok.objects,9);
+ assert.equal(ok.coveredReceipts,1);assert.equal(ok.readOnly,true);
+ const partial=run({...payload,members:[payload.members[0]]});assert.equal(partial.complete,false);
+ assert.deepEqual(clone(partial.missing),[receipt.sha]);
+ assert.throws(()=>run({...payload,financialArchiveSha:hash('other finance')}),/EVIDENCE_SET_RESTORE/);
+ assert.throws(()=>run({...payload,members:[payload.members[0],payload.members[0]]}),/EVIDENCE_SET_RESTORE/);
+ assert.throws(()=>run({...payload,requiredReceipts:[{jobSha:hash('wrong job'),ref:receipt}]}),/EVIDENCE_SET_RESTORE/);
+ const externalRaw=[...f.outside.values()].find(x=>x.ref.name.endsWith(raw.sha+'.json'));
+ f.outside.delete(externalRaw.ref.name);
+ const checked={read:r=>f.outside.has(r.name)?f.store.read(r):null};
+ assert.throws(()=>ctx._openConfirmedPortableEvidenceSet734_(f.cfg,seal(payload),checked,f.io),/EVIDENCE_RESTORE/);
+});

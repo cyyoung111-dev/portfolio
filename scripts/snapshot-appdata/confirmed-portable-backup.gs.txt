@@ -242,3 +242,65 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
  return {manifestSha:archive.sha,financialArchiveSha:a.financialArchiveSha,
   source:a.source,objects,missing:a.missing,complete:a.missing.length===0,readOnly:true,routeChanged:false};
 }
+
+// Bounded read-only verification of a group of independently stored v1
+// evidence manifests. This is a candidate recovery contract; it is not a
+// scheduler, storage policy or proof that a prior backup still exists.
+function _openConfirmedPortableEvidenceSet734_(cfg,set,backup,io){
+ const a=set?.payload,hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
+ const canonical=_confirmedInputCanonical_,same=(x,y)=>canonical(x)===canonical(y);
+ const fail=()=>{throw Error('CONFIRMED_EVIDENCE_SET_RESTORE');};
+ if(!a||!hex(set.sha)||io.hash(canonical(a))!==set.sha||
+    a.schema!=='portfolio-evidence-set-v1'||a.epoch!==cfg.epoch||a.readOnly!==true||
+    !hex(a.financialArchiveSha)||!hex(a.source?.manifestSha)||
+    !Number.isSafeInteger(a.source?.sourceGeneration)||a.source.sourceGeneration<1||
+    !Array.isArray(a.members)||!a.members.length||a.members.length>4||
+    !Array.isArray(a.requiredReceipts)||a.requiredReceipts.length>350||
+    typeof backup?.read!=='function')fail();
+ const memberShas=new Set(),memberIds=new Set(),required=new Map(),seen=new Map(),missing=new Set();
+ for(const r of a.requiredReceipts){
+  if(!hex(r?.jobSha)||_confirmedPortableEvidenceKind734_(cfg,r.ref)!=='market-source-result'||
+     required.has(r.ref.sha))fail();
+  required.set(r.ref.sha,r);
+ }
+ const covered=new Set();
+ for(const m of a.members){
+  if(!hex(m?.sha)||!id(m.ref?.id)||
+     m.ref.name!=='portfolio-evidence-manifest-'+cfg.epoch+'-'+m.sha+'.json'||
+     memberShas.has(m.sha)||memberIds.has(m.ref.id))fail();
+  memberShas.add(m.sha);memberIds.add(m.ref.id);
+  const f=backup.read(m.ref);
+  if(f?.name!==m.ref.name||typeof f.text!=='string')fail();
+  const manifest=JSON.parse(f.text);
+  if(manifest.sha!==m.sha||manifest.payload?.financialArchiveSha!==a.financialArchiveSha||
+     !same(manifest.payload.source,a.source))fail();
+  const group=_openConfirmedPortableEvidence734_(cfg,manifest,backup,io);
+  for(const sha of group.missing)missing.add(sha);
+  // Each member independently checks all of its receipt-to-RAW edges. Keep
+  // only refs across members, not another copy of their financial/raw bytes.
+  for(const {ref,text} of group.objects){
+   const prior=seen.get(ref.sha);
+   if(prior&&!same(prior,ref))fail();
+   seen.set(ref.sha,ref);
+   const r=required.get(ref.sha);
+   if(!r)continue;
+   const v=JSON.parse(text);
+   if(!same(ref,r.ref)||v.kind!=='market-source-result'||v.scope!=='SOURCE_COLLECTION_ONLY'||
+      v.jobSha!==r.jobSha||v.confirmed!==false||v.sourceEvidenceVerified!==false||
+      !['CLOSE','NAV'].includes(v.job?.kind)||io.hash(canonical(v.job))!==r.jobSha||
+      !Array.isArray(v.result?.retained)||!v.result.retained.length)fail();
+   covered.add(ref.sha);
+  }
+ }
+ // A member's missing receipt is resolved only by an actually verified
+ // receipt in another member, not by an arbitrary object of the same name.
+ for(const sha of [...missing]){
+  const r=seen.get(sha);
+  if(r&&_confirmedPortableEvidenceKind734_(cfg,r)==='market-source-result')missing.delete(sha);
+ }
+ for(const sha of required.keys())if(!covered.has(sha))missing.add(sha);
+ return {setSha:set.sha,financialArchiveSha:a.financialArchiveSha,source:a.source,
+  members:memberShas.size,objects:seen.size,coveredReceipts:covered.size,
+  missing:[...missing].sort(),complete:missing.size===0,readOnly:true,routeChanged:false};
+}
