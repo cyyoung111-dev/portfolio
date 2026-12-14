@@ -145,6 +145,8 @@ assert.equal(weeklyTelemetry.jobs['live-readonly'].environment,productionEnviron
 assert.equal(weeklyTelemetry.jobs['live-readonly'].if,
   "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'cyyoung111-dev/portfolio'",
   'only a manual run on canonical main may use the protected environment');
+for(const retired of ['issue-507-trigger-bootstrap.yml','krx-morning-trigger-activation.yml'])
+  assert.ok(!workflowFiles.includes(retired),'obsolete version-pinned trigger installer must not remain executable');
 assert.ok(!workflowFiles.includes('provision-standalone-performance-gas-20261103.yml'),
   'completed one-time performance project provisioning must not remain executable');
 assert.ok(!fs.existsSync(new URL('../../scripts/provision-standalone-performance-gas.mjs',dir)),
