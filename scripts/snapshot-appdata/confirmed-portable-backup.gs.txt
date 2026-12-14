@@ -320,7 +320,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const fail=()=>{throw Error('CONFIRMED_EVIDENCE_CYCLE');};
  const stem='portfolio-evidence-set-'+cfg.epoch+'-', mstem='portfolio-evidence-manifest-'+cfg.epoch+'-';
  const priorRef=io.checkpointRef??null,pending=io.pendingMarketReceipts??[];
- if(!Array.isArray(pending)||pending.length>350||typeof backup.createVerified!=='function'||
+ if(!Array.isArray(pending)||typeof backup.createVerified!=='function'||
     typeof backup.verifyEvidenceVersions!=='function'||typeof io.publishCheckpoint!=='function')fail();
  const bySha=new Map();
  for(const r of pending){
@@ -373,11 +373,18 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const queue=[...bySha.values()].filter(x=>!covered.has(x.ref.sha));
  queue.sort((a,b)=>Number(seen.has(a.ref.sha))-Number(seen.has(b.ref.sha))||
   Number(witnessed.has(a.ref.sha))-Number(witnessed.has(b.ref.sha))||Number(key(a)<=cursor)-Number(key(b)<=cursor)|| (key(a)<key(b)?-1:key(a)>key(b)?1:0));
- // Reserve part of the window for older deferred work even on a busy day.
+ // A property inventory may outgrow the bounded continuation history.
+ // Keep the same 24 admissions and reserve eight slots for a full-inventory
+ // rotation, independent of the bounded seen/witness history, in that case.
+ const longInventory=bySha.size>350;
  const fresh=queue.filter(x=>!seen.has(x.ref.sha)),older=queue.filter(x=>seen.has(x.ref.sha));
- const selected=fresh.slice(0,16).concat(older.slice(0,8));
+ const rotation=longInventory?[...queue].sort((a,b)=>Number(key(a)<=cursor)-Number(key(b)<=cursor)||
+  (key(a)<key(b)?-1:key(a)>key(b)?1:0)):null;
+ const fair=rotation?rotation.slice(0,8):older.slice(0,8);
+ const fairShas=new Set(fair.map(r=>r.ref.sha));
+ const selected=fresh.filter(r=>!fairShas.has(r.ref.sha)).slice(0,16).concat(fair);
  const chosen=new Set(selected.map(x=>x.ref.sha));
- for(const r of queue){if(selected.length>=24)break;if(!chosen.has(r.ref.sha)){selected.push(r);chosen.add(r.ref.sha);}}
+ for(const r of rotation||queue){if(selected.length>=24)break;if(!chosen.has(r.ref.sha)){selected.push(r);chosen.add(r.ref.sha);}}
  const currentVerified=new Set(),active=[];
  const captured=new Map();
  const primary=_confirmedPortableEvidencePlan734_(cfg,io.roots,{...io,pendingMarketReceipts:selected});
@@ -418,7 +425,12 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   if(receipts.length&&files.every(f=>typeof f.version==='string'&&/^[0-9]{1,32}$/.test(f.version)))
    witnesses.unshift({member:e.member,receipts,files});
  }
- const observed=[...bySha.keys()].sort(),tail=selected.at(-1);
+ // A long inventory is never copied wholesale into the bounded checkpoint.
+ // Retain the selected references before earlier history; the independent
+ // rotation cursor keeps advancing even if older history is evicted.
+ const observed=(longInventory?[...new Set([...selected.map(r=>r.ref.sha),
+  ...[...seen].filter(sha=>bySha.has(sha))])].slice(0,350):[...bySha.keys()]).sort();
+ const tail=longInventory?fair.at(-1):selected.at(-1);
  const checkpoint={cursor:tail?key(tail):cursor,witnessCursor,seen:observed,witnesses:witnesses.slice(0,16)};
  const set=pack({...initial,continuation:checkpoint}),name=stem+set.sha+'.json',text=JSON.stringify(set);
  if(text.length>2000000)fail();

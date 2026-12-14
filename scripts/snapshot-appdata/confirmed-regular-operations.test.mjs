@@ -467,3 +467,26 @@ test('continuous new arrivals keep eight older backlog slots available',()=>{
  assert.equal(set.payload.requiredReceipts.filter(x=>oldRemaining.has(x.ref.sha)).length,8);
  assert.equal(second.missingSources,10);
 });
+
+test('more than 350 pinned receipts keep mandatory evidence and bounded fair continuation instead of holding all backups',()=>{
+ const f=cycleFixture(),all=Array.from({length:351},(_,i)=>f.add(1000+i,1));
+ f.io.pendingMarketReceipts=all;
+ const first=f.run();
+ assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');
+ assert.equal(first.newVerifiedReceipts,24);assert.equal(first.missingSources,327);
+ const p1=JSON.parse(f.store.read(f.checkpoint()).text).payload;
+ assert.equal(p1.requiredReceipts.length,24);assert.ok(p1.continuation.seen.length<=350);
+ const order=all.slice().sort((a,b)=>(a.jobSha+':'+a.ref.sha).localeCompare(b.jobSha+':'+b.ref.sha));
+ const expected=order[7].jobSha+':'+order[7].ref.sha;
+ assert.equal(p1.continuation.cursor,expected);
+ const mandatory=p1.members[0].ref;
+ assert.ok(JSON.parse(f.store.read(mandatory).text).payload.refs.some(x=>x.kind==='dividend-history'));
+ const second=f.run({archive:'next large inventory'});
+ assert.equal(second.previouslyVerifiedReceipts,24);assert.equal(second.newVerifiedReceipts,24);
+ assert.equal(second.missingSources,303);
+ const p2=JSON.parse(f.store.read(f.checkpoint()).text).payload;
+ assert.ok(p2.continuation.seen.length<=350);assert.notEqual(p2.continuation.cursor,expected);
+ const old=new Set(p1.requiredReceipts.map(r=>r.ref.sha));
+ assert.ok(p2.requiredReceipts.every(r=>!old.has(r.ref.sha)));
+ assert.ok(p2.members.length<=2);
+});
