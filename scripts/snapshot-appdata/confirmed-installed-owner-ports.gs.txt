@@ -514,10 +514,29 @@ function _confirmedInstalledOwnerPorts_(){
    return f;
   }
   function read(ref){verifyFolder();verifyFile(ref);return {name:ref.name,text:get('/drive/v3/files/'+ref.id+'?alt=media')};}
+  // Batch only exact requested immutable object names. Never cache a miss or
+  // use this lookup for a new create, financial archive or manifest.
+  const existingEvidence=new Map();
+  function prepareExistingEvidence(names){
+   existingEvidence.clear();
+   if(!Array.isArray(names)||!names.length||names.length>8||new Set(names).size!==names.length||
+      names.some(n=>typeof n!=='string'||!/^portfolio-evidence-object-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(n)))
+    throw Error('CONFIRMED_BACKUP_EVIDENCE_LOOKUP');
+   verifyFolder();
+   const q="'"+id+"' in parents and trashed = false and ("+names.map(n=>"name = '"+n+"'").join(' or ')+")";
+   const page=JSON.parse(get('/drive/v3/files?spaces=drive&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name)&q='+encodeURIComponent(q)));
+   if(page.incompleteSearch||page.nextPageToken||!Array.isArray(page.files))throw Error('CONFIRMED_BACKUP_AMBIGUOUS');
+   const found=new Map();
+   for(const ref of page.files){
+    if(!ref||!names.includes(ref.name)||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id||'')||found.has(ref.name))
+     throw Error('CONFIRMED_BACKUP_AMBIGUOUS');
+    found.set(ref.name,{id:ref.id,name:ref.name});
+   }
+   for(const [name,ref] of found)existingEvidence.set(name,ref);
+  }
   // Return the actual independently read bytes together with the ref so callers
   // need not download an existing immutable file a second time.
   function put(name,text,readNew){
-   verifyFolder();
    const primary=/^portfolio-backup-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name);
    const extra=/^portfolio-evidence-(?:object|manifest)-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name);
    if(!primary&&!extra)throw Error('CONFIRMED_BACKUP_NAME');
@@ -527,6 +546,16 @@ function _confirmedInstalledOwnerPorts_(){
     if(payload?(payload.payload?.schema!=='portfolio-evidence-manifest-v1'||payload.sha!==fileSha||hash(_confirmedInputCanonical_(payload.payload))!==fileSha):hash(text)!==fileSha)
      throw Error('CONFIRMED_BACKUP_EVIDENCE_HASH');
    }
+   const cached=readNew?existingEvidence.get(name):null;
+   if(cached){
+    existingEvidence.delete(name);
+    const stored=read(cached);
+    if(stored.text!==text)throw Error('CONFIRMED_BACKUP_CONFLICT');
+    return {ref:cached,stored};
+   }
+   // Recheck exact name before every possible write. A batch miss is not
+   // evidence that a file is absent when creation is attempted.
+   verifyFolder();
    const q="'"+id+"' in parents and name = '"+name+"' and trashed = false";
    const page=JSON.parse(get('/drive/v3/files?spaces=drive&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name)&q='+encodeURIComponent(q)));
    if(page.incompleteSearch||page.nextPageToken||!Array.isArray(page.files)||page.files.length>1)throw Error('CONFIRMED_BACKUP_AMBIGUOUS');
@@ -541,7 +570,7 @@ function _confirmedInstalledOwnerPorts_(){
    if(stored.text!==text)throw Error('CONFIRMED_BACKUP_EXTERNAL_READBACK');
    return {ref,stored};
   }
-  return {read,create:(name,text)=>put(name,text,false).ref,createVerified:(name,text)=>put(name,text,true)};
+  return {read,create:(name,text)=>put(name,text,false).ref,createVerified:(name,text)=>put(name,text,true),prepareExistingEvidence};
  }
  const receiptName=name=>typeof name==='string'&&/^portfolio-owner-[A-Za-z0-9_-]{12,80}-nav-mutation-issued-[a-f0-9]{64}\.json$/.test(name);
  return _makeConfirmedInstalledOwnerPorts_({

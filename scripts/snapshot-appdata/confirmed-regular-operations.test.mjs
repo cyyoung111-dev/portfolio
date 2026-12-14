@@ -275,3 +275,49 @@ test('supplement uses combined actual readback without second download or fallba
  store.createVerified=()=>null;
  assert.throws(()=>ctx._saveConfirmedPortableEvidence734_(f.cfg,hash('finance'),{source:{sourceGeneration:6,manifestSha:hash('source')}},store,f.io),/EVIDENCE_READBACK/);
 });
+
+test('external evidence batches exact existing names, rechecks misses and rejects ambiguous or unsafe reuse',()=>{
+ const src=readFileSync(new URL('./confirmed-installed-owner-ports.gs.txt',import.meta.url),'utf8');
+ const start=src.indexOf(' function openExternalBackup(policy){'),end=src.indexOf(' const receiptName=',start);
+ const folder='fixture-folder-123456',epoch='fixture-evidence',files=new Map();
+ const name=x=>'portfolio-evidence-object-'+epoch+'-'+hash(x)+'.json';
+ const add=x=>{const ref={id:'fixture-file-'+hash(x).slice(0,18),name:name(x),text:x};files.set(ref.name,ref);return ref;};
+ const existing=Array.from({length:8},(_,i)=>add('evidence-'+i));
+ let lists=0,media=0,posts=0,ambiguous=false,shared=false;
+ const sc=vm.createContext({hash,Utilities:{getUuid:()=> 'uuid'},get(path){
+  if(path.startsWith('/drive/v3/files/'+folder+'?'))return JSON.stringify({id:folder,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,shared:false,trashed:false,spaces:['drive']});
+  if(path.startsWith('/drive/v3/files?')){
+   lists++;
+   const query=decodeURIComponent(path.split('&q=')[1]);
+   const refs=[...files.values()].filter(f=>query.includes("name = '"+f.name+"'")).map(({id,name})=>({id,name}));
+   if(ambiguous&&refs.length)refs.push(refs[0]);
+   return JSON.stringify({files:refs,incompleteSearch:false});
+  }
+  const f=[...files.values()].find(f=>path.startsWith('/drive/v3/files/'+f.id+'?'));
+  if(!f)throw Error('unexpected GET');
+  if(path.endsWith('?alt=media')){media++;return f.text;}
+  return JSON.stringify({id:f.id,name:f.name,parents:[folder],ownedByMe:true,shared,trashed:false,spaces:['drive']});
+ },call(){posts++;throw Error('WRITE_FORBIDDEN');}});
+ const open=vm.runInContext(src.slice(start,end)+'\nopenExternalBackup',sc),store=open({folderId:folder});
+ store.prepareExistingEvidence(existing.map(x=>x.name));
+ for(const f of existing)assert.equal(store.createVerified(f.name,f.text).stored.text,f.text);
+ assert.equal(lists,1);assert.equal(media,8);assert.equal(posts,0);
+ const missing=name('arrived-late');store.prepareExistingEvidence([missing]);add('arrived-late');
+ assert.equal(store.createVerified(missing,'arrived-late').stored.text,'arrived-late');
+ assert.equal(lists,3,'batch miss must query the exact name again');assert.equal(posts,0);
+ ambiguous=true;assert.throws(()=>store.prepareExistingEvidence([existing[0].name]),/BACKUP_AMBIGUOUS/);ambiguous=false;
+ store.prepareExistingEvidence([existing[0].name]);shared=true;
+ assert.throws(()=>store.createVerified(existing[0].name,existing[0].text),/BACKUP_FILE_UNVERIFIED/);assert.equal(posts,0);
+ assert.throws(()=>store.prepareExistingEvidence([existing[0].name,existing[0].name]),/EVIDENCE_LOOKUP/);
+});
+test('supplement groups object lookups without caching financial archive or manifest names',()=>{
+ const f=evidenceFixture(),base=f.store,groups=[];
+ f.io.roots.push(...Array.from({length:10},(_,i)=>f.put('dividend-history',{rows:[[i,1]]})));
+ const store={...base,prepareExistingEvidence(names){groups.push([...names]);}};
+ const r=ctx._saveConfirmedPortableEvidence734_(f.cfg,hash('finance'),{source:{sourceGeneration:6,manifestSha:hash('source')}},store,f.io);
+ assert.equal(r.objects,17);
+ assert.deepEqual(groups.map(g=>g.length),[8,8,1]);
+ assert.equal(new Set(groups.flat()).size,17);
+ assert.ok(groups.flat().every(n=>n.startsWith('portfolio-evidence-object-')));
+ assert.equal(f.created(),18);
+});

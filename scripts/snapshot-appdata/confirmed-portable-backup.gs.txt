@@ -186,12 +186,17 @@ function _saveConfirmedPortableEvidence734_(cfg,archiveSha,head,backup,io){
   if(!ref||typeof ref.id!=='string'||!ref.id||ref.name!==name||f?.name!==name||f.text!==text)throw Error('CONFIRMED_EVIDENCE_READBACK');
   return {id:ref.id,name};
  }
- const refs=objects.map(o=>{
-  const name='portfolio-evidence-object-'+cfg.epoch+'-'+o.ref.sha+'.json';
-  const archived=write(name,o.text);
-  // Plan already verified the source digest; write verified exact external bytes.
-  return {original:o.ref,kind:o.kind,archived};
- });
+ const refs=[];
+ for(let i=0;i<objects.length;i+=8){
+  const group=objects.slice(i,i+8),names=group.map(o=>'portfolio-evidence-object-'+cfg.epoch+'-'+o.ref.sha+'.json');
+  // Optional, bounded positive lookup only. Actual readback is still required
+  // for each existing object; misses use the normal exact create guard.
+  if(typeof backup.prepareExistingEvidence==='function')backup.prepareExistingEvidence(names);
+  for(let j=0;j<group.length;j++){
+   const o=group[j],archived=write(names[j],o.text);
+   refs.push({original:o.ref,kind:o.kind,archived});
+  }
+ }
  io.assertStable();
  // Manifest is published only after every referenced object reads back
  // independently. A failure leaves reusable immutable objects, no index.
