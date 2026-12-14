@@ -222,3 +222,26 @@ test('receipt RAW hash must bind to exact stored bytes even for already visited 
  f.io.roots.push(result(raw));f.io.pendingMarketReceipts=[];
  assert.throws(()=>ctx._confirmedPortableEvidencePlan734_(f.cfg,f.io.roots,f.io),/EVIDENCE_RAW_BINDING/);
 });
+
+test('offline evidence recovery rejects missing or mismatched receipt RAW edges without live reads',()=>{
+ const f=evidenceFixture(),first=f.run();
+ const saved=[...f.outside.values()].find(x=>x.ref.name.endsWith(first.manifestSha+'.json'));
+ const archive=JSON.parse(saved.text),rehash=p=>({payload:p,sha:hash(ctx._confirmedInputCanonical_(p))});
+ const rawEntry=archive.payload.refs.find(x=>x.kind==='market-raw');
+ const receiptEntry=archive.payload.refs.find(x=>x.kind==='market-source-result');
+ const receipt=JSON.parse(f.store.read(receiptEntry.archived).text);
+ // Simulate a legacy individually valid receipt with a different claimed RAW digest.
+ receipt.result.retained[0].rawSha=hash('wrong receipt digest');
+ const bad=f.put('market-source-result',receipt),badText=f.records.get(bad.id).text;
+ const name='portfolio-evidence-object-'+f.cfg.epoch+'-'+bad.sha+'.json';
+ const archived=f.store.create(name,badText);
+ const mismatched=rehash({...archive.payload,refs:archive.payload.refs.map(x=>x===receiptEntry?{original:bad,kind:x.kind,archived}:x)});
+ const missing=rehash({...archive.payload,refs:archive.payload.refs.filter(x=>x!==rawEntry)});
+ f.records.clear();
+ f.io.read=()=>{throw Error('LIVE_READ_FORBIDDEN');};
+ let reads=0;const outside={read:r=>{reads++;return f.store.read(r);}};
+ const good=ctx._openConfirmedPortableEvidence734_(f.cfg,archive,outside,f.io);
+ assert.equal(good.complete,true);assert.equal(reads,archive.payload.refs.length);
+ assert.throws(()=>ctx._openConfirmedPortableEvidence734_(f.cfg,missing,outside,f.io),/EVIDENCE_RESTORE/);
+ assert.throws(()=>ctx._openConfirmedPortableEvidence734_(f.cfg,mismatched,outside,f.io),/EVIDENCE_RESTORE/);
+});

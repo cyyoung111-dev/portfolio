@@ -209,14 +209,28 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
     !hex(a.financialArchiveSha)||!hex(a.source?.manifestSha)||!Number.isSafeInteger(a.source?.sourceGeneration)||
     a.source.sourceGeneration<=0||!Array.isArray(a.refs)||a.refs.length<1||a.refs.length>88||
     !Array.isArray(a.missing)||!a.missing.every(hex)||typeof backup?.read!=='function')fail();
- const seen=new Set(),objects=[];
+ const seen=new Map(),objects=[];
  for(const {original,kind,archived} of a.refs){
   if(_confirmedPortableEvidenceKind734_(cfg,original)!==kind||seen.has(original.sha)||
     archived?.name!=='portfolio-evidence-object-'+cfg.epoch+'-'+original.sha+'.json')fail();
   const external=backup.read(archived);
   if(external?.name!==archived.name)fail();
-  _confirmedPortableEvidenceBody734_(cfg,original,external.text,io);
-  seen.add(original.sha);objects.push({ref:original,text:external.text});
+  const {v}=_confirmedPortableEvidenceBody734_(cfg,original,external.text,io);
+  seen.set(original.sha,{original,kind,v});objects.push({ref:original,text:external.text});
+ }
+ // Restore verifies the receipt-to-RAW edge, not just each object's digest.
+ // Use only already verified external copies; never consult live AppData.
+ for(const {kind,v} of seen.values()){
+  if(kind!=='market-source-result')continue;
+  const retained=v.result?.retained;
+  if(retained!=null&&!Array.isArray(retained))fail();
+  for(const r of retained||[]){
+   if(typeof r?.ref!=='string'||!hex(r.rawSha))fail();
+   let rawRef;try{rawRef=JSON.parse(r.ref);}catch(_){fail();}
+   const raw=seen.get(rawRef?.sha);
+   if(!raw||raw.kind!=='market-raw'||raw.original.id!==rawRef.id||raw.original.name!==rawRef.name||
+      raw.v.meta.rawSha!==r.rawSha)fail();
+  }
  }
  return {manifestSha:archive.sha,financialArchiveSha:a.financialArchiveSha,
   source:a.source,objects,missing:a.missing,complete:a.missing.length===0,readOnly:true,routeChanged:false};
