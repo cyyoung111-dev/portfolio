@@ -174,3 +174,36 @@ test('evidence limit counts unique objects rather than duplicate graph edges',()
  f.io.roots=[...roots,{...roots[0],id:'fixture-collision-123456789'}];
  assert.throws(()=>ctx._confirmedPortableEvidencePlan734_(f.cfg,f.io.roots,f.io),/EVIDENCE_COLLISION/);
 });
+
+test('pending verified RAW is backed up without claiming financial publication',()=>{
+ const f=evidenceFixture(),job={kind:'NAV',code:'fixture'},jobSha=hash(ctx._confirmedInputCanonical_(job));
+ const raw=f.put('market-raw',{meta:{rawSha:hash('unpublished')},base64:Buffer.from('unpublished').toString('base64')});
+ const result=f.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,confirmed:false,
+  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(raw)}]}});
+ f.io.pendingMarketReceipts=[{jobSha,ref:result}];
+ const first=f.run();assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(first.objects,9);
+ const m=[...f.outside.values()].find(x=>x.ref.name.endsWith(first.manifestSha+'.json'));
+ f.records.clear();
+ const restore=ctx._openConfirmedPortableEvidence734_(f.cfg,JSON.parse(m.text),f.store,f.io);
+ assert.equal(hash(restore.objects.find(x=>x.ref.sha===raw.sha).text),raw.sha);
+ assert.equal(restore.routeChanged,false);
+});
+test('unpublished branch with corrupted RAW stays out and the published backup remains recoverable',()=>{
+ const f=evidenceFixture(),job={kind:'CLOSE',date:'2026-12-14'},jobSha=hash(ctx._confirmedInputCanonical_(job));
+ const raw=f.put('market-raw',{meta:{rawSha:hash('valid')},base64:Buffer.from('wrong').toString('base64')});
+ const result=f.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,confirmed:false,
+  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(raw)}]}});
+ f.io.pendingMarketReceipts=[{jobSha,ref:result}];
+ const a=f.run();assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(a.objects,7);assert.equal(a.missingSources,1);
+ assert.ok(![...f.outside.keys()].some(n=>n.endsWith(result.sha+'.json')||n.endsWith(raw.sha+'.json')));
+});
+
+test('unpublished receipt cannot displace previously covered evidence at the capacity boundary',()=>{
+ const f=evidenceFixture(),job={kind:'NAV',code:'fixture'},jobSha=hash(ctx._confirmedInputCanonical_(job));
+ f.io.roots=Array.from({length:87},(_,i)=>f.put('dividend-history',{rows:[[i]]}));
+ const result=f.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,confirmed:false,
+  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(f.raw)}]}});
+ f.io.pendingMarketReceipts=[{jobSha,ref:result}];
+ const a=f.run();assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(a.objects,87);assert.equal(a.missingSources,1);
+ assert.ok(![...f.outside.keys()].some(n=>n.endsWith(result.sha+'.json')||n.endsWith(f.raw.sha+'.json')));
+});

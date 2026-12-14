@@ -87,11 +87,14 @@ function _confirmedPortableEvidenceBody734_(cfg,ref,text,io){
 function _confirmedPortableEvidencePlan734_(cfg,roots,io){
  if(!Array.isArray(roots)||!roots.length||typeof io.read!=='function'||typeof io.hash!=='function'||
     typeof io.hashBase64!=='function'||typeof io.resolveMarketReceipt!=='function')throw Error('CONFIRMED_EVIDENCE_PORT');
- const objects=new Map(),queue=roots.slice(),missing=new Set();
+ const objects=new Map(),missing=new Set();
+ let visited=0,size=0;
+ function walk(queue,pendingKey){
+ const added=[];
  const add=r=>{if(r!=null)queue.push(r);};
- let size=0;
- for(let i=0;i<queue.length;i++){
-  if(i>=350)throw Error('CONFIRMED_EVIDENCE_BOUND');
+ const startSize=size;
+ try{for(let i=0;i<queue.length;i++){
+  if(visited++>=350)throw Error('CONFIRMED_EVIDENCE_BOUND');
   const ref=queue[i],kind=_confirmedPortableEvidenceKind734_(cfg,ref),prior=objects.get(ref.sha);
   if(prior){if(prior.ref.name!==ref.name||prior.ref.id!==ref.id)throw Error('CONFIRMED_EVIDENCE_COLLISION');continue;}
   // The capacity applies to unique immutable objects, not repeated graph edges.
@@ -99,8 +102,17 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
   const file=io.read(ref);
   if(file?.name!==ref.name)throw Error('CONFIRMED_EVIDENCE_READ');
   const {v}=_confirmedPortableEvidenceBody734_(cfg,ref,file.text,io);
+  if(i===0&&pendingKey){
+   if(kind!=='market-source-result'||v.scope!=='SOURCE_COLLECTION_ONLY'||v.jobSha!==pendingKey||
+      v.confirmed!==false||v.sourceEvidenceVerified!==false||
+      !['CLOSE','NAV'].includes(v.job?.kind)||
+      io.hash(_confirmedInputCanonical_(v.job))!==pendingKey)throw Error('CONFIRMED_EVIDENCE_COLLECTION_BINDING');
+   // Failed/empty attempts without retained bytes are not raw coverage.
+   if(v.result?.retained==null||Array.isArray(v.result.retained)&&!v.result.retained.length)return;
+  }
   size+=file.text.length;if(size>24000000)throw Error('CONFIRMED_EVIDENCE_BOUND');
   objects.set(ref.sha,{ref:{id:ref.id,name:ref.name,sha:ref.sha},kind,text:file.text});
+  added.push(ref.sha);
   if(kind==='publication')add(v.sourceReviewRef);
   if(kind==='publication-review'&&v.policyApproval){
    const a=v.policyApproval;
@@ -130,6 +142,27 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
     add(rawRef);
    }
   }
+ }
+ }catch(e){
+  if(!pendingKey)throw e;
+  for(const sha of added)objects.delete(sha);
+  size=startSize;
+  throw e;
+ }
+ }
+ walk(roots.slice());
+ // Keep already-reachable evidence first. An optional collection receipt must
+ // fit together with its RAW, or show up as missing without evicting that evidence.
+ const pending=io.pendingMarketReceipts??[];
+ if(!Array.isArray(pending))throw Error('CONFIRMED_EVIDENCE_COLLECTION_PORT');
+ let pendingReads=0;
+ for(const p of pending){
+  const sha=p?.ref?.sha;
+  if(!/^[a-f0-9]{64}$/.test(sha||'')||!/^[a-f0-9]{64}$/.test(p.jobSha||''))throw Error('CONFIRMED_EVIDENCE_COLLECTION_POINTER');
+  const known=objects.get(sha);
+  if(known&&known.ref.id===p.ref.id&&known.ref.name===p.ref.name)continue;
+  if(pendingReads++>=24){missing.add(sha);continue;}
+  try{walk([p.ref],p.jobSha);}catch(_){missing.add(sha);}
  }
  return {objects:[...objects.values()].sort((a,b)=>a.ref.sha.localeCompare(b.ref.sha)),missing:[...missing].sort()};
 }

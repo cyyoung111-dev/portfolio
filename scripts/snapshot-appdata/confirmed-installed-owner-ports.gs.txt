@@ -150,8 +150,11 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   const fx=readProp('rolling_kmb_mar_policy_ref');
   if(fx!==null&&!Array.isArray(fx))fail('BACKUP_EVIDENCE_POLICY');
   (fx||[]).forEach(add);
-  // Only exact owner-pinned source references. No namespace-wide listing.
-  return {roots,hash,hashBase64:env.hashBase64,read:ref=>env.readAppData(ref),resolveMarketReceipt(jobSha,receiptSha){
+  // Snapshot exact owner-pinned collection receipts, including ones not yet published.
+  // No AppData listing or provider requests; do not expose other properties.
+  const pendingMarketReceipts=typeof env.listBackupCollectionReceipts==='function'
+   ?env.listBackupCollectionReceipts(prefix):[];
+  return {roots,pendingMarketReceipts,hash,hashBase64:env.hashBase64,read:ref=>env.readAppData(ref),resolveMarketReceipt(jobSha,receiptSha){
    const r=readProp('market_source_'+jobSha);return r?.sha===receiptSha?r:
     typeof env.findBackupEvidence==='function'?env.findBackupEvidence('market-source-result',receiptSha,cfg.epoch):null;
   }};
@@ -537,6 +540,11 @@ function _confirmedInstalledOwnerPorts_(){
  const receiptName=name=>typeof name==='string'&&/^portfolio-owner-[A-Za-z0-9_-]{12,80}-nav-mutation-issued-[a-f0-9]{64}\.json$/.test(name);
  return _makeConfirmedInstalledOwnerPorts_({
   projectId:()=>ScriptApp.getScriptId(),hash,hashBase64,openExternalBackup,
+  listBackupCollectionReceipts(prefix){
+   const all=props.getProperties(),start=prefix+'market_source_';
+   return Object.keys(all).filter(k=>k.startsWith(start)&&/^[a-f0-9]{64}$/.test(k.slice(start.length)))
+    .sort().map(k=>({jobSha:k.slice(start.length),ref:JSON.parse(all[k])}));
+  },
   findBackupEvidence(kind,sha,epoch){
    if(kind!=='market-source-result'||!/^[a-f0-9]{64}$/.test(sha||'')||
       !/^[A-Za-z0-9_-]{12,80}$/.test(epoch||''))throw Error('CONFIRMED_EVIDENCE_LOOKUP');
