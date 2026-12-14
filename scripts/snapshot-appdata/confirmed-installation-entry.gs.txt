@@ -144,14 +144,23 @@ function _confirmedInstalledTrigger_(name,e){
  };
  const canCollect=m=>!(m?.outcome==='ROLLING_TRANSITION_HELD_OR_UNCERTAIN'&&
    new Date(Date.now()+9*3600000).toISOString().slice(0,10)>='2026-12-19'&&name!=='runPortfolioCloseBackfill2210');
+ const kmb=()=>{
+  if(name!=='runPortfolioCloseBackfill2210'||typeof _ownerRunScheduledKmbFxGas734_!=='function')return null;
+  try{return _ownerRunScheduledKmbFxGas734_(name,e);}
+  catch(err){return {outcome:'FX_HELD_OR_UNCERTAIN',reason:String(err?.message||'UNKNOWN')};}
+ };
  let result;
  try{result=_confirmedInstalledEntry_().handleTrigger(name,e);}
  catch(err){
   // The source hook independently checks the owner fence, registered
   // trigger, reviewed plan, calendar and current source. Preserve the
   // original failure: collection is not a successful calculation.
-  if(collect&&['CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_PORT_READINESS_NO_TARGET'].includes(err?.message)){
-   const m=maintain();if(canCollect(m))source();
+  if(['CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_PORT_READINESS_NO_TARGET'].includes(err?.message)){
+   if(collect){const m=maintain();if(canCollect(m))source();}
+   // The 22:10 FX lane must not depend on a prepared valuation target.
+   // It independently verifies its clock, policy, fence and prior impact.
+   // This does not retry a write or turn a failed evaluation into success.
+   kmb();
   }
   throw err;
  }
@@ -167,11 +176,8 @@ function _confirmedInstalledTrigger_(name,e){
   try{out={...out,pilotPlanTransition:_ownerAdvanceDec18PlanGas734_()};}
   catch(err){out={...out,pilotPlanTransition:{outcome:'TRANSITION_HELD',reason:String(err?.message||'UNKNOWN')}};}
  }
- if(name==='runPortfolioCloseBackfill2210'&&typeof _ownerRunScheduledKmbFxGas734_==='function'){
-  try{return {...out,kmbSource:_ownerRunScheduledKmbFxGas734_(name,e)};}
-  catch(err){return {...out,kmbSource:{outcome:'FX_HELD_OR_UNCERTAIN',reason:String(err?.message||'UNKNOWN')}};}
- }
- return out;
+ const fx=kmb();
+ return fx===null?out:{...out,kmbSource:fx};
 }
 function runPendingTradeSnapshotRebuild(e){return _confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',e);}
 function runDailyPortfolioClose1900(e){return _confirmedInstalledTrigger_('runDailyPortfolioClose1900',e);}

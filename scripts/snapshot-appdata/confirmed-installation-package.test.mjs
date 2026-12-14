@@ -467,3 +467,26 @@ function uiFixture(source=client){
  f=uiFixture();await f.click('googleConnect');f.answers.readSourcePage=new Error('fixture');await f.click('refresh');assert(f.get('save').disabled&&f.get('attributionMore').disabled&&!f.get('dashboard').disabled);ck();
  assert.equal(n,10);
 });
+
+test('22:10 FX admission is independent of the evaluation target but never retries an uncertain write',()=>{
+ const f=fixture(),event={triggerUid:'fixture'},fx='runPortfolioCloseBackfill2210',calls=[];
+ f.ctx._ownerRunScheduledKmbFxGas734_=(handler,e)=>{
+  assert.equal(handler,fx);assert.equal(e,event);calls.push(handler);return {outcome:'FX_DATE_PROOF_REQUIRED'};
+ };
+ assert.equal(f.ctx[fx](event).kmbSource.outcome,'FX_DATE_PROOF_REQUIRED');
+ assert.equal(calls.length,1);
+ for(const reason of ['CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_PORT_READINESS_NO_TARGET']){
+  const err=Error(reason);f.setTriggerError(err);
+  assert.throws(()=>f.ctx[fx](event),x=>x===err);
+ }
+ assert.equal(calls.length,3);
+ for(const reason of ['PUBLISH_UNCERTAIN','CONFIRMED_WRITER_AUTH_DENIED']){
+  const err=Error(reason);f.setTriggerError(err);
+  assert.throws(()=>f.ctx[fx](event),x=>x===err);
+ }
+ const err=Error('CONFIRMED_ENTRY_SOURCE_NOT_READY');f.setTriggerError(err);
+ assert.throws(()=>f.ctx.runDailyPortfolioClose1900(event),x=>x===err);
+ assert.equal(calls.length,3);
+ f.ctx._ownerRunScheduledKmbFxGas734_=()=>{throw Error('FX_UNCERTAIN');};
+ assert.throws(()=>f.ctx[fx](event),x=>x===err);
+});
