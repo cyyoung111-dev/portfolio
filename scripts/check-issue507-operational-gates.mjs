@@ -146,8 +146,10 @@ assert.equal(weeklyTelemetry.jobs['live-readonly'].environment,productionEnviron
 assert.equal(weeklyTelemetry.jobs['live-readonly'].if,
   "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'cyyoung111-dev/portfolio'",
   'only a manual run on canonical main may use the protected environment');
-assert.ok(protectedWorkflowNames.includes('provision-standalone-performance-gas-20261103.yml'),
-  'independent GAS provisioning must run only in protected production Environment');
+assert.ok(!workflowFiles.includes('provision-standalone-performance-gas-20261103.yml'),
+  'completed one-time performance project provisioning must not remain executable');
+assert.ok(!fs.existsSync(new URL('../../scripts/provision-standalone-performance-gas.mjs',dir)),
+  'retired one-time provisioning script must not remain executable');
 assert.ok(protectedWorkflowNames.includes('gas-deployment-usage-metrics-readonly.yml'),
   'new read-only usage audit must use the protected production Environment');
 assert.ok(protectedWorkflowNames.includes('issue507-deployment-inventory-readonly.yml'),
