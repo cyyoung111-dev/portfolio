@@ -401,10 +401,11 @@ test('exact owner read routes perform one control check per execution lease whil
  const ctx=vm.createContext({});
  vm.runInContext(readFileSync(new URL('./confirmed-operating-entry.gs.txt',import.meta.url),'utf8'),ctx);
  const cfg={epoch:'e',release:'a'.repeat(64),identity:'owner',triggers:{}};
- let leased=false,controlReads=0,credentialReads=0,reads=0,writes=0,allowed=true,mode='CONFIRMED',open=true,excluded=true;
+ let leased=false,controlReads=0,credentialReads=0,reads=0,writes=0,combinedReads=0,allowed=true,mode='CONFIRMED',open=true,excluded=true;
  const view={rows:[],checkpoint:['e',1,'s',1,'m'],currentInput:{sourceGeneration:1,manifestSha:'b'.repeat(64)},lastCommitInputMatchesCurrent:true};
  const checkAuth=req=>{assert.equal(leased,true);assert.equal(req.epoch,cfg.epoch);assert.equal(req.credential,'server-only');};
  const runtime={readForDevice(req){checkAuth(req);return view;},readDashboardForDevice(req){checkAuth(req);reads++;return {view,attribution:null};},
+  readDashboardWithHistoryForDevice(req){checkAuth(req);combinedReads++;return {view,attribution:null,firstHistory:{checkpoint:view.checkpoint,offset:0,history:[]}};},
   readSourcePage(req){checkAuth(req);reads++;return {rows:[]};},readAttributionHistory(req){checkAuth(req);reads++;return {history:[]};},
   mutateForDevice(req){checkAuth(req);writes++;return {receipt:{eventId:req.eventId}};},runForDevice(){},runForHandler(){}};
  const io={withExecutionLease(fn){assert.equal(leased,false);leased=true;try{return fn();}finally{leased=false;}},
@@ -419,6 +420,16 @@ test('exact owner read routes perform one control check per execution lease whil
   const direct=controlReads;assert.equal(send({...command,epoch:'e',credential:'server-only'},false).ok,true);assert.equal(controlReads-direct,1);
  }
  assert.equal(reads,6);assert.equal(credentialReads,3);
+ const combined={action:'readDashboardWithHistory'},controlBefore=controlReads;
+ const result=send(combined);
+ assert.equal(result.ok,true);assert.equal(result.result.firstHistory.offset,0);
+ assert.deepEqual([...result.result.firstHistory.checkpoint],view.checkpoint);
+ assert.equal(controlReads-controlBefore,1);assert.equal(combinedReads,1);
+ assert.equal(send({...combined,epoch:'e',credential:'server-only'},false).error,'CONFIRMED_ENTRY_OWNER_SESSION_DENIED');
+ assert.equal(send({...combined,checkpoint:view.checkpoint}).error,'CONFIRMED_ENTRY_BAD_REQUEST');
+ allowed=false;assert.equal(send(combined).error,'CONFIRMED_ENTRY_OWNER_SESSION_DENIED');allowed=true;
+ mode='STAGED';assert.equal(send(combined).error,'CONFIRMED_ENTRY_ROUTE_UNAVAILABLE');mode='CONFIRMED';
+ assert.equal(combinedReads,1);
  const health=controlReads;assert.equal(send({action:'readActivationHealth'}).ok,true);assert.equal(controlReads-health,2);
  const dividend=controlReads;assert.equal(send({action:'readDividendHistory'}).ok,true);assert.equal(controlReads-dividend,2);
  const mutation={action:'mutateSource',checkpoint:view.checkpoint,date:'2026-12-10',eventId:'fixture-write',expectedRowSha:null,kind:'ledger',row:[]};
@@ -466,6 +477,27 @@ function uiFixture(source=client){
  f=uiFixture();const g1=f.get('googleConnect').onclick(),g2=f.get('googleConnect').onclick();await Promise.all([g1,g2]);assert.deepEqual(f.actions(),['readDashboard']);await f.click('disconnect');assert(f.get('dashboard').disabled&&f.get('save').disabled&&f.get('attributionMore').disabled);ck();
  f=uiFixture();await f.click('googleConnect');f.answers.readSourcePage=new Error('fixture');await f.click('refresh');assert(f.get('save').disabled&&f.get('attributionMore').disabled&&!f.get('dashboard').disabled);ck();
  assert.equal(n,10);
+ f=uiFixture();await f.click('googleConnect');
+ assert(!f.get('dashboardWithHistory').disabled);
+ f.answers.readDashboardWithHistory={ok:true,result:{...ph(),firstHistory:f.answers.readAttributionHistory({offset:0}).result}};
+ await f.click('dashboardWithHistory');
+ assert.deepEqual(f.actions(),['readDashboard','readDashboardWithHistory']);
+ assert(f.get('attributionStatus').textContent.includes('분리 확인 1일'));
+ await f.click('attributionMore');
+ assert.equal(f.log.at(-1)[1].offset,1);
+ assert.deepEqual(f.log.at(-1)[1].checkpoint,cp);
+ assert(f.get('attributionStatus').textContent.includes('분리 확인 2일'));
+ f.answers.readDashboardWithHistory={ok:true,result:{...ph(),firstHistory:{...f.answers.readAttributionHistory({offset:0}).result,checkpoint:next}}};
+ await f.click('dashboardWithHistory');
+ assert(f.get('dashStatus').textContent.includes('1종목'));
+ assert(f.get('attributionStatus').textContent.includes('미확인'));
+ assert(!f.get('attributionMore').disabled);
+ f.answers.readDashboardWithHistory={ok:true,result:{...ph(),firstHistory:null}};
+ await f.click('dashboardWithHistory');
+ assert(f.get('dashStatus').textContent.includes('1종목'));
+ assert(f.get('attributionStatus').textContent.includes('미확인'));
+ f=uiFixture();f.get('epoch').value='ep';f.get('credential').value='key';await f.click('connect');
+ assert(f.get('dashboardWithHistory').disabled);
 });
 
 test('22:10 FX admission is independent of the evaluation target but never retries an uncertain write',()=>{

@@ -428,3 +428,29 @@ test('dashboard removes exactly one repeated snapshot digest while preserving lo
  assert.throws(()=>f.writer.dispatch(f.save(fast.v.head,'no-unverified-write',12)),/SNAPSHOT_UNVERIFIED/);
  assert.equal(f.count(),2);
 });
+
+test('combined dashboard uses one authenticated source/snapshot pair and the same history projection',()=>{
+ const f=fixture();f.initialize();
+ vm.runInContext(['confirmed-financial-calculator','confirmed-portfolio-runtime'].map(load).join('\n'),f.ctx);
+ const runtime=f.ctx._makeConfirmedPortfolioRuntime_(f.ctx._confirmedInputGasPort_(cfg),cfg);
+ const auth={credential,epoch};
+ const base=f.mediaReads(), view=runtime.readDashboardForDevice(auth);
+ const page=runtime.readAttributionHistory({...auth,checkpoint:view.view.checkpoint,offset:0,limit:30});
+ assert.equal(f.mediaReads()-base,4);
+ const before=f.mediaReads(), seq=f.head(), result=runtime.readDashboardWithHistoryForDevice(auth);
+ assert.equal(f.mediaReads()-before,2);
+ assert.deepEqual(clone(result.view),clone(view.view));
+ assert.deepEqual(clone(result.attribution),clone(view.attribution));
+ const stable=({timingMs,...rest})=>clone(rest);
+ assert.deepEqual(stable(result.firstHistory),stable(page));
+ assert.deepEqual(f.head(),seq);assert.equal(f.count(),2);
+ const guard=f.mediaReads();
+ assert.throws(()=>runtime.readDashboardWithHistoryForDevice({...auth,credential:'invalid'}),/AUTH_DENIED/);
+ assert.equal(f.mediaReads(),guard);
+ assert.throws(()=>runtime.readAttributionHistory({...auth,checkpoint:[epoch,7,'old',1,'old'],offset:1,limit:30}),/ATTRIBUTION_STALE/);
+ const object=f.files.get(seq.input.id),saved=object.text;
+ object.text=saved+' ';
+ assert.throws(()=>runtime.readDashboardWithHistoryForDevice(auth),/OBJECT_READBACK/);
+ object.text=saved;
+ assert.deepEqual(f.head(),seq);assert.equal(f.count(),2);
+});
