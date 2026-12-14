@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {parseShinhanIndexPage,fetchShinhanIndexEod,probeShinhanIndexEod} from './shinhan-korean-index-eod.mjs';
-import {verifyCrosscheckedYahooIndexes} from './yahoo-shinhan-crosschecked-close.mjs';
+import {verifyCrosscheckedYahooIndexes,selectDirectYahooIndex,readDirectYahooCrosscheckedIndexes} from './yahoo-shinhan-crosschecked-close.mjs';
 import {fetchDomesticCloseIndexes,verifiedDomesticCloseRows,formatClose} from './telegram-close-workflow.mjs';
 const date='2026-10-30',now=()=>new Date('2026-10-30T16:35:00+09:00');
 const html='<html><head><title>종합주가지수</title></head><body><div>종합지수 / 2026.10.30 15:44</div>'
@@ -84,3 +84,46 @@ const krx=await fetchDomesticCloseIndexes(date,{now,
   :{ok:true,text:async()=>rawCsv}});
 assert.equal(krx[0].source,'KRX_OFFICIAL','actual official wins over independent pair');
 console.log('Korean index EOD: Shinhan date/15:40/duplicate and exact Yahoo crosscheck PASS');
+
+const chartFor=(symbol,value)=>({meta:{symbol,instrumentType:'INDEX',currency:'KRW',exchangeTimezoneName:'Asia/Seoul',
+ regularMarketTime:Date.parse(date+'T15:30:00+09:00')/1000},
+ timestamp:[Date.parse(date+'T09:00:00+09:00')/1000],indicators:{quote:[{close:[value]}]}});
+const chart=chartFor('^KS11',5730.740234375);
+assert.equal(selectDirectYahooIndex(date,'KOSPI',chart,shinhan,{instant:now(),previousDate:'2026-10-29',seriesMap:prev}).value,5730.74);
+for(const bad of [
+ {...chart,meta:{...chart.meta,symbol:'^KQ11'}},
+ {...chart,meta:{...chart.meta,regularMarketTime:Date.parse(date+'T15:01:49+09:00')/1000}},
+ {...chart,meta:{...chart.meta,exchangeTimezoneName:'UTC'}},
+ {...chart,meta:{...chart.meta,instrumentType:'EQUITY'}},
+ {...chart,timestamp:[chart.timestamp[0],chart.timestamp[0]],indicators:{quote:[{close:[5730.74,null]}]}},
+ chartFor('^KS11',5668.26)
+])assert.equal(selectDirectYahooIndex(date,'KOSPI',bad,shinhan,{instant:now()}),null);
+assert.equal(selectDirectYahooIndex(date,'KOSPI',chart,{...shinhan,publishedAt:date+'T15:01:49+09:00'},{instant:now()}),null);
+assert.equal(selectDirectYahooIndex(date,'KOSPI',chart,{...shinhan,publishedAt:date+'T17:01:00+09:00'},{instant:now()}),null);
+assert.equal(selectDirectYahooIndex(date,'KOSPI',chart,shinhan,{instant:new Date(date+'T16:09:59+09:00')}),null);
+let directCalls=[];
+const directFetch=async url=>{
+ const u=new URL(url);
+ if(u.hostname==='api.github.com')return {ok:true,json:async()=>[{sha:'a'.repeat(40),commit:{committer:{date:date+'T06:01:49Z'}}}]};
+ if(u.hostname==='raw.githubusercontent.com')return {ok:true,text:async()=>rawCsv};
+ const symbol=decodeURIComponent(u.pathname.split('/').at(-1));directCalls.push(symbol);
+ assert.equal(u.searchParams.get('interval'),'1d');
+ if(symbol==='^KS11'&&u.hostname==='query1.finance.yahoo.com')return {ok:false,status:429};
+ if(symbol==='^KS200')return {ok:false,status:503};
+ const val=symbol==='^KS11'?5730.740234375:724.3800048828125;
+ return {ok:true,json:async()=>({chart:{error:null,result:[chartFor(symbol,val)]}})};
+};
+const backup=await fetchDomesticCloseIndexes(date,{now,fetchImpl:directFetch,
+ fetchOfficial:async()=>{throw Error('GAS offline');},fetchShinhan:async()=>shinhan});
+assert.deepEqual(backup.map(x=>x.type),['KOSPI','KOSDAQ']);
+assert.ok(backup.every(x=>x.source==='YAHOO_SHINHAN_CROSSCHECKED_EOD'&&x.priceType==='INDEPENDENT_CROSSCHECKED_EOD'));
+assert.deepEqual(directCalls.sort(),['^KQ11','^KS11','^KS11','^KS200','^KS200'].sort());
+directCalls=[];
+const partial=await fetchDomesticCloseIndexes(date,{now,fetchImpl:directFetch,
+ fetchOfficial:async()=>[{type:'KOSPI',label:'KOSPI',date,source:'KRX_OFFICIAL',role:'NON_NH_DAILY_INDEX',
+ priceType:'CONFIRMED_REGULAR_CLOSE',value:5730.74,changePercent:null}],fetchShinhan:async()=>shinhan});
+assert.deepEqual(partial.map(x=>x.source),['KRX_OFFICIAL','YAHOO_SHINHAN_CROSSCHECKED_EOD']);
+assert.ok(!directCalls.includes('^KS11'));
+assert.deepEqual(await readDirectYahooCrosscheckedIndexes(date,['KOSPI'],null,'2026-10-29',prev,
+ {now,fetchImpl:async()=>{throw Error('must not fetch')}}),[]);
+console.log('Direct public Yahoo index fallback: GAS isolation, preclose FDR rejection, partial source recovery, duplicate/date/time/mismatch rejection PASS');

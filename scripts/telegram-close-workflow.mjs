@@ -14,7 +14,7 @@ import {fetchSecondaryIndexes} from './closing-secondary-index-sources.mjs';
 import domesticIndexEod from '../src/web/domain/market/domestic_index_eod.js';
 import {fetchOfficialDailyIndexes} from './krx-official-daily-index.mjs';
 import {fetchShinhanIndexEod} from './shinhan-korean-index-eod.mjs';
-import {verifyCrosscheckedYahooIndexes} from './yahoo-shinhan-crosschecked-close.mjs';
+import {verifyCrosscheckedYahooIndexes,readDirectYahooCrosscheckedIndexes} from './yahoo-shinhan-crosschecked-close.mjs';
 import {deliveryTrigger} from './telegram-delivery-trigger.mjs';
 import {deliverAndRecordWeekday,confirmClaimedWeekdayDelivery} from './telegram-weekday-sent-proof.mjs';
 import {summarizeCloseCoverage,formatCloseCoverageSummary,closeQualityDecision} from './briefing-source-coverage.mjs';
@@ -131,7 +131,8 @@ function previousOpenDate(date){
 }
 export async function fetchDomesticCloseIndexes(date,{fetchImpl=fetch,now=()=>new Date(),
  gasUrl=process.env.GAS_WEB_APP_URL,gasToken=process.env.GAS_ACCESS_TOKEN,
- fetchOfficial=fetchOfficialDailyIndexes,fetchShinhan=fetchShinhanIndexEod}={}){
+ fetchOfficial=fetchOfficialDailyIndexes,fetchShinhan=fetchShinhanIndexEod,
+ fetchDirect=readDirectYahooCrosscheckedIndexes}={}){
  const previous=previousOpenDate(date);
  if(!previous||krxSessionStatus(date)!=='OPEN')return [];
  const from=new Date(Date.parse(previous+'T00:00:00Z')-2*86400000).toISOString().slice(0,10);
@@ -146,7 +147,7 @@ export async function fetchDomesticCloseIndexes(date,{fetchImpl=fetch,now=()=>ne
  ]);
  const crosschecked=verifyCrosscheckedYahooIndexes(date,gasPayload,shinhan,previous,out.seriesMap||{});
  const labels={KOSPI:'KOSPI',KOSDAQ:'KOSDAQ',KOSPI200:'KOSPI 200'};
- return Object.keys(labels).flatMap(type=>{
+ const existing=Object.keys(labels).flatMap(type=>{
   const verified=Array.isArray(official)?official.filter(r=>r?.type===type&&r.date===date
     &&r.source==='KRX_OFFICIAL'&&r.role==='NON_NH_DAILY_INDEX'
     &&r.priceType==='CONFIRMED_REGULAR_CLOSE'
@@ -165,6 +166,14 @@ export async function fetchDomesticCloseIndexes(date,{fetchImpl=fetch,now=()=>ne
     value:current[0].value,previousClose:prior.value,changePercent:(current[0].value/prior.value-1)*100,
     priceType:'PUBLISHED_EOD_REFERENCE'}];
  });
+ // A rejected or missing GAS response must not disable the independent
+ // post-close crosscheck. Only request the remaining types, never replace
+ // an already accepted official, crosschecked or published FDR row.
+ const missing=Object.keys(labels).filter(type=>!existing.some(r=>r.type===type));
+ if(!missing.length||!shinhan)return existing;
+ const fallback=await Promise.resolve().then(()=>fetchDirect(date,missing,shinhan,previous,out.seriesMap||{},{fetchImpl,now})).catch(()=>[]);
+ const verified=verifiedDomesticCloseRows(date,fallback).filter(r=>missing.includes(r.type)&&r.source==='YAHOO_SHINHAN_CROSSCHECKED_EOD');
+ return [...existing,...verified].sort((a,b)=>Object.keys(labels).indexOf(a.type)-Object.keys(labels).indexOf(b.type));
 }
 // The domestic KRX/FDR EOD reference can independently justify a closing
 // briefing. This does not promote it to an NH stock/ETF operating close.
