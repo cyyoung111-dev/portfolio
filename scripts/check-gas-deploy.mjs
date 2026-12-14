@@ -1262,16 +1262,15 @@ for(const [before,after] of [
 }
 
 
-// Once-only 2026-10 repairs must not enqueue jobs on every manual deploy or
-// dry-run after the protected v9.282 cutover. Keep manual recovery available.
+// Retained manual recovery must not enqueue jobs on every deploy or dry-run.
+// Completed fixed-date 2026-10 repair entrypoints are retired in Git history.
 const manualOnlyGasMaintenanceWorkflows=[
  'stock-dividend-diagnosis.yml',
  'issue-507-daily-finalize.yml',
  'issue-507-fund-close-resume.yml',
  'issue-507-backlog-reconcile.yml',
  'issue-507-approved-maintenance.yml',
- 'historical-checkpoint-reconcile.yml',
- 'krx-holiday-20261008-source-only-fix.yml'
+ 'historical-checkpoint-reconcile.yml'
 ];
 for(const name of manualOnlyGasMaintenanceWorkflows){
  const wf=YAML.parse(fs.readFileSync('.github/workflows/'+name,'utf8'));
