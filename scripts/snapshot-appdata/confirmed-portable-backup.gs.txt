@@ -52,3 +52,131 @@ function _saveConfirmedPortableBackup_(authority,seed,expectedCurrent,backup,has
  return {ref,archiveSha:restored.archiveSha,head:restored.head,evidence:restored.evidence,
   backupReadback:true,restoreReadOnly:true,routeChanged:false};
 }
+
+// Supplemental evidence uses the same private external folder, addressed by
+// exact original SHA. This does not change schema1 or authorize restoration.
+function _confirmedPortableEvidenceKind734_(cfg,ref){
+ if(!ref||!/^[A-Za-z0-9_-]{12,80}$/.test(cfg?.epoch||'')||!/^[a-f0-9]{64}$/.test(ref.sha||'')||
+    !/^[A-Za-z0-9_-]{15,180}$/.test(ref.id||''))throw Error('CONFIRMED_EVIDENCE_REFERENCE');
+ const start='portfolio-owner-'+cfg.epoch+'-',end='-'+ref.sha+'.json';
+ if(typeof ref.name!=='string'||!ref.name.startsWith(start)||!ref.name.endsWith(end))throw Error('CONFIRMED_EVIDENCE_REFERENCE');
+ const kind=ref.name.slice(start.length,-end.length);
+ if(!['market-source-plan','market-source-result','market-source-replay','market-date-extract','market-raw','kmb-fx-source',
+  'publication','publication-review','dividend-history','schedule-approval','kmb-fx-date-proof','rolling-kmb-policy',
+  'unattended-policy-734','rolling-domestic-policy-734','rolling-domestic-calendar-review-734',
+  'rolling-domestic-plan-approval-734','rolling-domestic-activation-734'].includes(kind))
+  throw Error('CONFIRMED_EVIDENCE_KIND');
+ return kind;
+}
+function _confirmedPortableEvidenceBody734_(cfg,ref,text,io){
+ const kind=_confirmedPortableEvidenceKind734_(cfg,ref);
+ if(typeof text!=='string'||text.length>11200000||io.hash(text)!==ref.sha)throw Error('CONFIRMED_EVIDENCE_HASH');
+ const v=JSON.parse(text),raw=kind==='market-raw';
+ if(!v||v.epoch!==cfg.epoch||v.projectId!==cfg.projectId||(!raw&&
+   (v.cloudAppId!==cfg.cloudAppId||v.packageSha!==cfg.packageSha||v.kind!==kind)))throw Error('CONFIRMED_EVIDENCE_IDENTITY');
+ // Never archive credential/config/control records, or structured secret fields.
+ if(/"(?:credential|password|authorization|access_token|refresh_token|client_secret|api_key|service_role|private_key)"\s*:/i.test(text))
+  throw Error('CONFIRMED_EVIDENCE_CREDENTIAL');
+ if(raw||kind==='kmb-fx-source'){
+  const expected=raw?v.meta?.rawSha:v.rawSha;
+  if(!/^[a-f0-9]{64}$/.test(expected||'')||typeof v.base64!=='string'||!v.base64||io.hashBase64(v.base64)!==expected)
+   throw Error('CONFIRMED_EVIDENCE_RAW_HASH');
+ }
+ return {kind,v};
+}
+function _confirmedPortableEvidencePlan734_(cfg,roots,io){
+ if(!Array.isArray(roots)||!roots.length||typeof io.read!=='function'||typeof io.hash!=='function'||
+    typeof io.hashBase64!=='function'||typeof io.resolveMarketReceipt!=='function')throw Error('CONFIRMED_EVIDENCE_PORT');
+ const objects=new Map(),queue=roots.slice(),missing=new Set();
+ const add=r=>{if(r!=null)queue.push(r);};
+ let size=0;
+ for(let i=0;i<queue.length;i++){
+  if(i>=350||objects.size>=88)throw Error('CONFIRMED_EVIDENCE_BOUND');
+  const ref=queue[i],kind=_confirmedPortableEvidenceKind734_(cfg,ref),prior=objects.get(ref.sha);
+  if(prior){if(prior.ref.name!==ref.name||prior.ref.id!==ref.id)throw Error('CONFIRMED_EVIDENCE_COLLISION');continue;}
+  const file=io.read(ref);
+  if(file?.name!==ref.name)throw Error('CONFIRMED_EVIDENCE_READ');
+  const {v}=_confirmedPortableEvidenceBody734_(cfg,ref,file.text,io);
+  size+=file.text.length;if(size>24000000)throw Error('CONFIRMED_EVIDENCE_BOUND');
+  objects.set(ref.sha,{ref:{id:ref.id,name:ref.name,sha:ref.sha},kind,text:file.text});
+  if(kind==='publication')add(v.sourceReviewRef);
+  if(kind==='publication-review'&&v.policyApproval){
+   const a=v.policyApproval;
+   for(const k of ['policyRef','planRef','activationRef','fxDateProofRef'])add(a[k]);
+   if(!Array.isArray(a.extractRefs)||!a.extractRefs.length)throw Error('CONFIRMED_EVIDENCE_GRAPH');
+   a.extractRefs.forEach(add);
+  }
+  if(kind==='publication-review'&&v.fxRawRef)add(v.fxRawRef);
+  if(kind==='market-source-plan'&&v.rollingApproval){
+   for(const k of ['policyRef','approvalRef','calendarRef'])add(v.rollingApproval[k]);
+  }
+  if(kind==='market-date-extract')add(v.replayRef);
+  if(kind==='market-source-replay'){
+   if(!/^[a-f0-9]{64}$/.test(v.jobSha||'')||!/^[a-f0-9]{64}$/.test(v.receiptSha||''))throw Error('CONFIRMED_EVIDENCE_GRAPH');
+   // A later collection can reuse the job key. Never substitute its bytes.
+   const r=io.resolveMarketReceipt(v.jobSha,v.receiptSha);
+   if(!r||r.sha!==v.receiptSha)missing.add(v.receiptSha);
+   else add(r);
+  }
+  if(kind==='market-source-result'){
+   const raw=v.result?.retained;
+   if(raw!=null&&!Array.isArray(raw))throw Error('CONFIRMED_EVIDENCE_GRAPH');
+   for(const r of raw||[]){
+    if(typeof r?.ref!=='string')throw Error('CONFIRMED_EVIDENCE_GRAPH');
+    const rawRef=JSON.parse(r.ref);
+    if(_confirmedPortableEvidenceKind734_(cfg,rawRef)!=='market-raw')throw Error('CONFIRMED_EVIDENCE_RAW_REFERENCE');
+    add(rawRef);
+   }
+  }
+ }
+ return {objects:[...objects.values()].sort((a,b)=>a.ref.sha.localeCompare(b.ref.sha)),missing:[...missing].sort()};
+}
+function _saveConfirmedPortableEvidence734_(cfg,archiveSha,head,backup,io){
+ const canonical=_confirmedInputCanonical_;
+ if(!/^[a-f0-9]{64}$/.test(archiveSha||'')||!head?.source||
+    typeof backup?.create!=='function'||typeof backup.read!=='function'||typeof io?.assertStable!=='function')
+  throw Error('CONFIRMED_EVIDENCE_PORT');
+ const {objects,missing}=_confirmedPortableEvidencePlan734_(cfg,io.roots,io);
+ io.assertStable();
+ function write(name,text){
+  const ref=backup.create(name,text),f=ref&&backup.read(ref);
+  if(!ref||typeof ref.id!=='string'||!ref.id||ref.name!==name||f?.name!==name||f.text!==text)throw Error('CONFIRMED_EVIDENCE_READBACK');
+  return {id:ref.id,name};
+ }
+ const refs=objects.map(o=>{
+  const name='portfolio-evidence-object-'+cfg.epoch+'-'+o.ref.sha+'.json';
+  const archived=write(name,o.text);
+  _confirmedPortableEvidenceBody734_(cfg,o.ref,o.text,io);
+  return {original:o.ref,kind:o.kind,archived};
+ });
+ io.assertStable();
+ // Manifest is published only after every referenced object reads back
+ // independently. A failure leaves reusable immutable objects, no index.
+ const payload={schema:'portfolio-evidence-manifest-v1',epoch:cfg.epoch,source:head.source,
+  financialArchiveSha:archiveSha,refs,missing,readOnly:true},sha=io.hash(canonical(payload));
+ const name='portfolio-evidence-manifest-'+cfg.epoch+'-'+sha+'.json';
+ write(name,JSON.stringify({payload,sha}));
+ return {kind:missing.length?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',manifestSha:sha,financialArchiveSha:archiveSha,
+  sourceGeneration:head.source.sourceGeneration,objects:refs.length,missingSources:missing.length,readOnly:true,externalReadback:true};
+}
+
+function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
+ const a=archive?.payload,hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const fail=()=>{throw Error('CONFIRMED_EVIDENCE_RESTORE');};
+ if(!a||!hex(archive.sha)||io.hash(_confirmedInputCanonical_(a))!==archive.sha||
+    a.schema!=='portfolio-evidence-manifest-v1'||a.epoch!==cfg.epoch||a.readOnly!==true||
+    !hex(a.financialArchiveSha)||!hex(a.source?.manifestSha)||!Number.isSafeInteger(a.source?.sourceGeneration)||
+    a.source.sourceGeneration<=0||!Array.isArray(a.refs)||a.refs.length<1||a.refs.length>88||
+    !Array.isArray(a.missing)||!a.missing.every(hex)||typeof backup?.read!=='function')fail();
+ const seen=new Set(),objects=[];
+ for(const {original,kind,archived} of a.refs){
+  if(_confirmedPortableEvidenceKind734_(cfg,original)!==kind||seen.has(original.sha)||
+    archived?.name!=='portfolio-evidence-object-'+cfg.epoch+'-'+original.sha+'.json')fail();
+  const external=backup.read(archived);
+  if(external?.name!==archived.name)fail();
+  _confirmedPortableEvidenceBody734_(cfg,original,external.text,io);
+  seen.add(original.sha);objects.push({ref:original,text:external.text});
+ }
+ return {manifestSha:archive.sha,financialArchiveSha:a.financialArchiveSha,
+  source:a.source,objects,missing:a.missing,complete:a.missing.length===0,readOnly:true,routeChanged:false};
+}

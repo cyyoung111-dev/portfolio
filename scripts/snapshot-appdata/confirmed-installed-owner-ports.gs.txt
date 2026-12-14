@@ -141,6 +141,21 @@ function _makeConfirmedInstalledOwnerPorts_(env){
      p.retention!=='KEEP_ALL_UNTIL_OWNER_REVIEW'||typeof env.openExternalBackup!=='function')fail('BACKUP_POLICY');
   return {folderId:p.folderId,seed:p.seed,retention:p.retention};
  }
+ function readBackupEvidenceCapture(){
+  const c=control(),readProp=k=>JSON.parse(prop(prefix+k)||'null'),roots=[];
+  const add=r=>{if(r)roots.push(r);};
+  add(c.publicationRef);add(c.scheduleApprovalRef);
+  for(const k of ['dividend_history_ref','market_source_plan_ref','unattended_policy_ref',
+    'rolling_domestic_policy_ref','rolling_domestic_calendar_ref'])add(readProp(k));
+  const fx=readProp('rolling_kmb_mar_policy_ref');
+  if(fx!==null&&!Array.isArray(fx))fail('BACKUP_EVIDENCE_POLICY');
+  (fx||[]).forEach(add);
+  // Only exact owner-pinned source references. No namespace-wide listing.
+  return {roots,hash,hashBase64:env.hashBase64,read:ref=>env.readAppData(ref),resolveMarketReceipt(jobSha,receiptSha){
+   const r=readProp('market_source_'+jobSha);return r?.sha===receiptSha?r:
+    typeof env.findBackupEvidence==='function'?env.findBackupEvidence('market-source-result',receiptSha,cfg.epoch):null;
+  }};
+ }
  function verifyOwnerApproval(ref,binding,digest){
   requireLease();control();
   if(!id(ref)||!hex(digest)||hash(_confirmedInputCanonical_(binding))!==digest)fail('APPROVAL');
@@ -428,7 +443,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
     nextOffset:req.offset+page.length<rows.length?req.offset+page.length:null,rows:page};
   });
  }
- const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,verifyPublicationWriteAuthority,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,
+ const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,verifyPublicationWriteAuthority,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,readBackupEvidenceCapture,
   openExternalBackup:env.openExternalBackup,listOwnerTriggers:env.listOwnerTriggers,runNonce:env.nonce,
   verifyOwnerApproval,verifyHistoricalCorrectionApproval,now,hash,today:env.today};
  return {cfg,operatingIo,ownerIo};
@@ -498,7 +513,15 @@ function _confirmedInstalledOwnerPorts_(){
   function read(ref){verifyFolder();verifyFile(ref);return {name:ref.name,text:get('/drive/v3/files/'+ref.id+'?alt=media')};}
   return {read,create(name,text){
    verifyFolder();
-   if(!/^portfolio-backup-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name))throw Error('CONFIRMED_BACKUP_NAME');
+   const primary=/^portfolio-backup-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name);
+   const extra=/^portfolio-evidence-(?:object|manifest)-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name);
+   if(!primary&&!extra)throw Error('CONFIRMED_BACKUP_NAME');
+   if(extra){
+    const fileSha=name.slice(-69,-5);
+    const payload=name.startsWith('portfolio-evidence-manifest-')?JSON.parse(text):null;
+    if(payload?(payload.payload?.schema!=='portfolio-evidence-manifest-v1'||payload.sha!==fileSha||hash(_confirmedInputCanonical_(payload.payload))!==fileSha):hash(text)!==fileSha)
+     throw Error('CONFIRMED_BACKUP_EVIDENCE_HASH');
+   }
    const q="'"+id+"' in parents and name = '"+name+"' and trashed = false";
    const page=JSON.parse(get('/drive/v3/files?spaces=drive&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name)&q='+encodeURIComponent(q)));
    if(page.incompleteSearch||page.nextPageToken||!Array.isArray(page.files)||page.files.length>1)throw Error('CONFIRMED_BACKUP_AMBIGUOUS');
@@ -514,6 +537,19 @@ function _confirmedInstalledOwnerPorts_(){
  const receiptName=name=>typeof name==='string'&&/^portfolio-owner-[A-Za-z0-9_-]{12,80}-nav-mutation-issued-[a-f0-9]{64}\.json$/.test(name);
  return _makeConfirmedInstalledOwnerPorts_({
   projectId:()=>ScriptApp.getScriptId(),hash,hashBase64,openExternalBackup,
+  findBackupEvidence(kind,sha,epoch){
+   if(kind!=='market-source-result'||!/^[a-f0-9]{64}$/.test(sha||'')||
+      !/^[A-Za-z0-9_-]{12,80}$/.test(epoch||''))throw Error('CONFIRMED_EVIDENCE_LOOKUP');
+   const name='portfolio-owner-'+epoch+'-'+kind+'-'+sha+'.json';
+   const page=Drive.Files.list({spaces:'appDataFolder',pageSize:10,fields:'files(id,name,spaces),nextPageToken,incompleteSearch',
+    q:"name = '"+name+"' and trashed = false"});
+   if(page.incompleteSearch||page.nextPageToken||!Array.isArray(page.files)||page.files.length>1)
+    throw Error('CONFIRMED_EVIDENCE_LOOKUP');
+   const ref=page.files[0];
+   if(!ref)return null;
+   if(ref.name!==name||!ref.spaces?.includes('appDataFolder'))throw Error('CONFIRMED_EVIDENCE_LOOKUP');
+   return {id:ref.id,name,sha};
+  },
   today:()=>Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd'),now:()=>Date.now(),nonce:()=>Utilities.getUuid(),
   get:k=>props.getProperty(k),set:(k,v)=>props.setProperty(k,v),remove:k=>props.deleteProperty(k),
   withUserLock(fn){const l=LockService.getUserLock();if(!l.tryLock(5000))throw Error('CONFIRMED_PORT_BUSY');try{return fn();}finally{l.releaseLock();}},

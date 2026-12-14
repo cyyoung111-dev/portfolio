@@ -82,3 +82,81 @@ test('scheduled backup reports only verified archive evidence, never private byt
  saveError=null;head.pending=true;const before=calls;assert.throws(invoke,/BACKUP_PENDING/);assert.equal(calls,before);
  assert.equal(logs.length,1,'failed or uncertain backup must never emit success');
 });
+
+function evidenceFixture(){
+ vm.runInContext(readFileSync(new URL('./confirmed-portable-backup.gs.txt',import.meta.url),'utf8'),ctx);
+ const cfg={epoch:'fixture-evidence',projectId:'fixture-project',cloudAppId:'fixture-cloud',packageSha:hash('package')};
+ const source={sourceGeneration:6,manifestSha:hash('source')},records=new Map(),outside=new Map();
+ let created=0,stable=true,resolve=true,tail=0;
+ const put=(kind,v)=>{
+  const a=kind==='market-raw'?{epoch:cfg.epoch,projectId:cfg.projectId,...v}:{...cfg,...v,kind};
+  const text=JSON.stringify(a),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+  const ref={id:'fixture-'+sha.slice(0,16),sha,name};records.set(ref.id,{name,text});return ref;
+ };
+ const blob=Buffer.from('official source bytes'),raw=put('market-raw',{meta:{rawSha:hash(blob)},base64:blob.toString('base64')});
+ const job=hash('job');
+ const result=put('market-source-result',{result:{retained:[{ref:JSON.stringify(raw)}]}});
+ const replay=put('market-source-replay',{receiptSha:result.sha,jobSha:job});
+ const extract=put('market-date-extract',{replayRef:replay});
+ const policy=put('rolling-domestic-policy-734',{}),review=put('publication-review',{policyApproval:{policyRef:policy,extractRefs:[extract]}});
+ const dividend=put('dividend-history',{rows:[[1,2]]});
+ const io={roots:[review,dividend],hash,hashBase64:b=>hash(Buffer.from(b,'base64')),read:r=>records.get(r.id),
+  resolveMarketReceipt:(k,d)=>resolve&&k===job&&d===result.sha?result:null,
+  assertStable:()=>{tail++;if(!stable)throw Error('DATA_DRIFT');}};
+ const store={create(name,text){const old=outside.get(name);
+  if(old){assert.equal(old.text,text);return old.ref;}
+  if(name.includes('-manifest-'))assert.ok(tail>=2);
+  const ref={id:'outside-'+hash(name).slice(0,14),name};outside.set(name,{text,ref});created++;return ref;
+ },read(r){const o=outside.get(r.name);return {name:r.name,text:o.text};}};
+ const run=(archive=hash('finance'))=>ctx._saveConfirmedPortableEvidence734_(cfg,archive,{source},store,io);
+ return {run,store,outside,records,created:()=>created,raw,put,io,cfg,change:()=>{stable=false;},unmap:()=>{resolve=false;}};
+}
+test('portable evidence preserves referenced RAW, policy and dividend files incrementally with exact readback',()=>{
+ const f=evidenceFixture(),a=f.run();
+ assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(a.objects,7);
+ assert.equal(f.created(),8);assert.equal(f.run().manifestSha,a.manifestSha);assert.equal(f.created(),8);
+ const m=f.run(hash('next core archive same covered source'));
+ assert.notEqual(m.manifestSha,a.manifestSha);assert.equal(f.created(),9);
+ const raw=[...f.outside.values()].find(v=>v.ref.name.endsWith(f.raw.sha+'.json'));
+ assert.equal(hash(raw.text),f.raw.sha);assert.equal(a.readOnly,true);
+ const saved=[...f.outside.values()].find(x=>x.ref.name.endsWith(a.manifestSha+'.json'));
+ f.records.clear(); // External read-only recovery does not contact AppData.
+ const restore=ctx._openConfirmedPortableEvidence734_(f.cfg,JSON.parse(saved.text),f.store,f.io);
+ assert.equal(restore.objects.length,7);assert.equal(restore.complete,true);assert.equal(restore.routeChanged,false);
+ assert.equal(hash(restore.objects.find(x=>x.ref.sha===f.raw.sha).text),f.raw.sha);
+ f.outside.delete(raw.ref.name);
+ assert.throws(()=>ctx._openConfirmedPortableEvidence734_(f.cfg,JSON.parse(saved.text),
+  {read:r=>f.outside.has(r.name)?f.store.read(r):null},f.io),/EVIDENCE_RESTORE/);
+});
+test('portable evidence never resolves changed receipts as originals, archives good branches as partial, and stops unsafe input before writing',()=>{
+ const f=evidenceFixture();f.unmap();const a=f.run();
+ assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(a.missingSources,1);
+ const bad=evidenceFixture();bad.records.get(bad.raw.id).text+=' ';
+ assert.throws(()=>bad.run(),/EVIDENCE_HASH/);assert.equal(bad.created(),0);
+ const secret=evidenceFixture();secret.io.roots.push(secret.put('market-source-plan',{password:'do not archive'}));
+ assert.throws(()=>secret.run(),/EVIDENCE_CREDENTIAL/);assert.equal(secret.created(),0);
+ const drift=evidenceFixture();drift.change();assert.throws(()=>drift.run(),/DATA_DRIFT/);assert.equal(drift.created(),0);
+ const mismatch=evidenceFixture(),old=mismatch.store.read;
+ mismatch.store.read=r=>({...old(r),text:'bad'});
+ assert.throws(()=>mismatch.run(),/EVIDENCE_READBACK/);
+ assert.equal([...mismatch.outside.keys()].some(k=>k.includes('-manifest-')),false);
+});
+
+test('portable evidence uncertainty does not replace the independently verified primary backup receipt',()=>{
+ const logs=[],src=readFileSync(new URL('./confirmed-regular-operations.gs.txt',import.meta.url),'utf8');
+ const sc=vm.createContext({_confirmedInputCanonical_:JSON.stringify,
+  _confirmExistingSnapshotTrigger_:(_cfg,event,handler)=>{assert.equal(event.triggerUid,'existing-clock');assert.equal(handler,'runConfirmedPortableBackup2230');},
+  _saveConfirmedPortableBackup_:(_authority,_seed,head)=>({head,archiveSha:hash('core'),backupReadback:true,restoreReadOnly:true}),
+  _saveConfirmedPortableEvidence734_:()=>{throw Error('fixture private evidence error');},
+  console:{log:s=>logs.push(JSON.parse(s))}});
+ vm.runInContext(src,sc);
+ const io={withVerifiedReadFence:f=>f(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true}),
+  readBackupPolicy:()=>({seed:{}}),openExternalBackup:()=>({}),readBackupEvidenceCapture:()=>({roots:[]}),
+  hash,now:()=>Date.parse('2026-12-14T22:30:00+09:00')};
+ const h={head:{revision:20},source:{sourceGeneration:6,manifestSha:hash('source')},snapshotGeneration:15,pending:false};
+ const r=sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{triggerUid:'existing-clock'});
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');assert.equal(r.restoreReadOnly,true);
+ assert.equal(logs[0].kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');
+ assert.deepEqual(logs[1],{kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:6});
+ assert.ok(!JSON.stringify(logs).includes('private evidence error'));
+});

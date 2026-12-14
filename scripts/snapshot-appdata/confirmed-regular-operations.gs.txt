@@ -109,7 +109,8 @@ function _runConfirmedScheduledBackup_(cfg,io,authority,event){
    listOwnerTriggers:io.listOwnerTriggers,now:io.now,hash:io.hash,runNonce:io.runNonce});
   const policy=io.readBackupPolicy(),head=authority.inspect();
   if(head.pending)throw Error('CONFIRMED_BACKUP_PENDING');
-  const result=_saveConfirmedPortableBackup_(authority,policy.seed,head.head,io.openExternalBackup(policy),io.hash);
+  const store=io.openExternalBackup(policy);
+  const result=_saveConfirmedPortableBackup_(authority,policy.seed,head.head,store,io.hash);
   // Time-driven invocations discard the returned value. Emit only the
   // verified archive receipt, never file IDs, data, credentials or raw errors.
   const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
@@ -125,6 +126,15 @@ function _runConfirmedScheduledBackup_(cfg,io,authority,event){
    sourceGeneration:head.source.sourceGeneration,sourceManifestSha:head.source.manifestSha,
    snapshotGeneration:head.snapshotGeneration,backupReadback:true,restoreReadOnly:true};
   console.log(JSON.stringify(receipt));
+  if(typeof io.readBackupEvidenceCapture==='function'){
+   try{
+    const captured=io.readBackupEvidenceCapture();
+    const supplement=_saveConfirmedPortableEvidence734_(cfg,result.archiveSha,head,store,{...captured,assertStable(){
+     const live=authority.inspect();if(live.pending!==false||!same(live.head,head.head)||!same(live.source,head.source))throw Error('CONFIRMED_EVIDENCE_DRIFT');
+    }});
+    console.log(JSON.stringify(supplement));
+   }catch(_){console.log(JSON.stringify({kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:head.source.sourceGeneration}));}
+  }
   return receipt;
  });
 }
