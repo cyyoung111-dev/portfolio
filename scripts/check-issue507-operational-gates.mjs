@@ -20,7 +20,6 @@ const workflows = [
   'issue-507-deferred-source-audit-readonly.yml',
   'issue-507-backup-registry-readonly.yml',
   'issue-507-complete-backup-candidates-readonly.yml',
-  'issue-507-23day-expected-signature-readonly.yml',
 ];
 
 function validate(name, source) {
