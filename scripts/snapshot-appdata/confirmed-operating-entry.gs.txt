@@ -64,7 +64,10 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
  // Private bridge only: the installed wrapper verifies the Google owner account
  // and explicit owner binding on every call. The normal HTTP entry never
  // selects this path from request fields, URL parameters or a client flag.
- function handleHttp(e,ownerSessionCheck){
+ function handleHttp(e,ownerSessionCheck,readTrace){
+  // Private instrumentation only. No request field enables it, no raw
+  // values are passed, and instrumentation cannot affect authorization.
+  const mark=stage=>{if(typeof readTrace==='function')try{readTrace(stage);}catch(_){}};
   let dashboard=false,phase='LEASE';
   try{
    const session=typeof ownerSessionCheck==='function';
@@ -74,12 +77,16 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    if(session&&typeof e?.postData?.contents==='string'&&e.postData.contents.length<=3800){
     try{const d=JSON.parse(e.postData.contents);dashboard=keys(d,'action')&&d.action==='readDashboard';}catch(_){}
    }else if(!session)dashboard=direct.action==='readDashboard';
+   mark('leaseRequested');
    return io.withExecutionLease(()=>{
+    mark('leaseAcquired');
     phase='CONTROL';
     let req=direct,ownerReadControlVerified=false;
     if(session){
      if(ownerSessionCheck()!==true)fail('OWNER_SESSION_DENIED');
+     mark('ownerAuthenticated');
      checkedControl(false);
+     mark('controlVerified');
      if(!e||typeof e.postData?.contents!=='string'||e.postData.contents.length>3800)fail('BAD_REQUEST');
      const raw=JSON.parse(e.postData.contents);
      const shapes={readDashboard:'action',readActivationHealth:'action',readDividendHistory:'action',
@@ -91,6 +98,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      // this same execution lease. Reuse that check only for these exact
      // non-mutating requests; never cache between calls or skip write gates.
      ownerReadControlVerified=['readDashboard','readSourcePage','readAttributionHistory'].includes(req.action);
+     mark('requestBound');
     }
     const write=['recalculateDate','mutateSource'].includes(req.action);
     const auth={epoch:cfg.epoch,credential:req.credential};
@@ -115,7 +123,10 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     }
     if(req.action==='readAttributionHistory'){
      if(typeof runtime.readAttributionHistory!=='function')fail('SOURCE_PAGE_UNBOUND');
-     return {ok:true,result:runtime.readAttributionHistory(req)};
+     mark('runtimeStarted');
+     const result=runtime.readAttributionHistory(req);
+     mark('runtimeFinished');
+     return {ok:true,result};
     }
     if(req.action==='readDashboard'&&typeof runtime.readDashboardForDevice==='function'){
      phase='CAPTURE';

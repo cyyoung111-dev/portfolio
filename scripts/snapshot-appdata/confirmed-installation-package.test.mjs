@@ -518,3 +518,36 @@ test('scheduled phase summary preserves outcomes and failures without leaking pr
  assert.equal(f.ctx[fx](e).kmbSource.outcome,'KMB_PILOT_SOURCE_CHECKED');
  assert.equal(collected,3);assert.equal(fxCalls,3);
 });
+
+test('owner attribution outer timings distinguish lease, control and runtime without extra reads or changing failures',()=>{
+ const src=readFileSync(new URL('./confirmed-installation-entry.gs.txt',import.meta.url),'utf8');
+ const i=src.indexOf('function _confirmedOwnerOperatingIdentity734_(');
+ assert.ok(i>=0);
+ let clock=1000,auth=0,controls=0,creds=0,reads=0,allowed=true,fail=false,leased=false;
+ const advance=n=>{clock+=n;};
+ class Clock extends Date{static now(){return clock;}}
+ const cfg={epoch:'fixture',identity:'owner',release:'a'.repeat(64),triggers:{}};
+ const runtime={readForDevice(){return {rows:[],checkpoint:[]};},runForDevice(){},runForHandler(){},
+  readAttributionHistory(){reads++;advance(2119);if(fail)throw Error('private body');return {scope:'REPRODUCED_STORED_DATES_ONLY',history:[]};}};
+ const io={withExecutionLease(fn){advance(700);leased=true;try{return fn();}finally{leased=false;advance(11);}},
+  readControl(){assert.equal(leased,true);controls++;advance(1700);return {mode:'CONFIRMED',epoch:cfg.epoch,release:cfg.release};},
+  readOwnerCredential(){assert.equal(leased,true);creds++;advance(5);return 'server-key';},resolveTarget(){},listOwnerTriggers(){},now(){},runNonce(){},handleObservation(){},
+  hash(){auth++;advance(7);return cfg.release;}};
+ const c=vm.createContext({Date:Clock,_confirmedInputCanonical_:JSON.stringify,
+  _confirmedInstalledPorts_:()=>{advance(13);return {cfg,operatingIo:io};},
+  _openConfirmedPortfolioGasRuntime_:()=>{advance(17);return runtime;},
+  PropertiesService:{getScriptProperties:()=>({getProperty:()=>cfg.release})},
+  Session:{getActiveUser:()=>({getEmail:()=>allowed?'owner@example.test':''}),getEffectiveUser:()=>({getEmail:()=> 'owner@example.test'}),getTemporaryActiveUserKey:()=> 'fixture'}});
+ vm.runInContext(readFileSync(new URL('./confirmed-operating-entry.gs.txt',import.meta.url),'utf8')+'\n'+src.slice(i),c);
+ const command=JSON.stringify({action:'readAttributionHistory',checkpoint:['fixture',1,'a',1,'b'],limit:30,offset:0});
+ const run=()=>c.confirmedOwnerOperatingCommand734(command);
+ const a=run();assert.equal(a.ok,true);const o=a.result.outerTimingMs;
+ assert.equal(o.ports,13);assert.equal(o.preAuth,7);assert.equal(o.bind,17);assert.equal(o.leaseWait,700);
+ assert.equal(o.ownerAuth,7);assert.equal(o.control,1700);assert.equal(o.request,5);assert.equal(o.runtime,2119);assert.equal(o.leaseReturn,11);
+ assert.equal(o.total,Object.entries(o).filter(([k])=>k!=='total').reduce((n,[,v])=>n+v,0));
+ assert.deepEqual([auth,controls,creds,reads],[2,1,1,1]);
+ fail=true;const b=run();assert.equal(b.ok,false);assert.equal(b.error,'CONFIRMED_ENTRY_UNVERIFIED');assert.equal(b.result,undefined);
+ allowed=false;assert.equal(run().error,'CONFIRMED_ENTRY_OWNER_SESSION_DENIED');assert.equal(reads,2);
+ const client=fixture().ctx._confirmedDeviceHtml_().split('<script>')[1].split('</script>')[0];
+ new vm.Script(client);assert.match(client,/outerTimingMs/);assert.match(client,/운영 제어/);
+});
