@@ -102,7 +102,8 @@ function _installConfirmedRegularSchedules_(cfg,io,clock){
  });
 }
 function _runConfirmedScheduledBackup_(cfg,io,authority,event){
- return io.withVerifiedReadFence(()=>{
+ let evidence=null;
+ const receipt=io.withVerifiedReadFence(()=>{
   const c=io.readOwnerControl();
   if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)throw Error('CONFIRMED_BACKUP_PAUSED');
   _confirmExistingSnapshotTrigger_(cfg,event,'runConfirmedPortableBackup2230',{
@@ -127,16 +128,24 @@ function _runConfirmedScheduledBackup_(cfg,io,authority,event){
    snapshotGeneration:head.snapshotGeneration,backupReadback:true,restoreReadOnly:true};
   console.log(JSON.stringify(receipt));
   if(typeof io.readBackupEvidenceCapture==='function'){
-   try{
-    const captured=io.readBackupEvidenceCapture();
-    const supplement=_saveConfirmedPortableEvidence734_(cfg,result.archiveSha,head,store,{...captured,assertStable(){
-     const live=authority.inspect();if(live.pending!==false||!same(live.head,head.head)||!same(live.source,head.source))throw Error('CONFIRMED_EVIDENCE_DRIFT');
-    }});
-    console.log(JSON.stringify(supplement));
-   }catch(_){console.log(JSON.stringify({kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:head.source.sourceGeneration}));}
+   try{evidence={captured:io.readBackupEvidenceCapture(),head,store};}
+   catch(_){console.log(JSON.stringify({kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:head.source.sourceGeneration}));}
   }
   return receipt;
  });
+ // Copy immutable bytes after releasing the Writer lock. A changed financial
+ // head holds the supplemental index; the primary receipt is unaffected.
+ if(evidence){
+  const {captured,head,store}=evidence;
+  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+  try{
+   const supplement=_saveConfirmedPortableEvidence734_(cfg,receipt.archiveSha,head,store,{...captured,assertStable(){
+    const live=authority.inspect();if(live.pending!==false||!same(live.head,head.head)||!same(live.source,head.source))throw Error('CONFIRMED_EVIDENCE_DRIFT');
+   }});
+   console.log(JSON.stringify(supplement));
+  }catch(_){console.log(JSON.stringify({kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:head.source.sourceGeneration}));}
+ }
+ return receipt;
 }
 
 

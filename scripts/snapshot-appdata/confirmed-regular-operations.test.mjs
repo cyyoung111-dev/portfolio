@@ -144,18 +144,19 @@ test('portable evidence never resolves changed receipts as originals, archives g
 
 test('portable evidence uncertainty does not replace the independently verified primary backup receipt',()=>{
  const logs=[],src=readFileSync(new URL('./confirmed-regular-operations.gs.txt',import.meta.url),'utf8');
+ let locked=false,supplementAttempted=false;
  const sc=vm.createContext({_confirmedInputCanonical_:JSON.stringify,
   _confirmExistingSnapshotTrigger_:(_cfg,event,handler)=>{assert.equal(event.triggerUid,'existing-clock');assert.equal(handler,'runConfirmedPortableBackup2230');},
   _saveConfirmedPortableBackup_:(_authority,_seed,head)=>({head,archiveSha:hash('core'),backupReadback:true,restoreReadOnly:true}),
-  _saveConfirmedPortableEvidence734_:()=>{throw Error('fixture private evidence error');},
+  _saveConfirmedPortableEvidence734_:()=>{assert.equal(locked,false);supplementAttempted=true;throw Error('fixture private evidence error');},
   console:{log:s=>logs.push(JSON.parse(s))}});
  vm.runInContext(src,sc);
- const io={withVerifiedReadFence:f=>f(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true}),
+ const io={withVerifiedReadFence:f=>{locked=true;try{return f();}finally{locked=false;}},readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true}),
   readBackupPolicy:()=>({seed:{}}),openExternalBackup:()=>({}),readBackupEvidenceCapture:()=>({roots:[]}),
   hash,now:()=>Date.parse('2026-12-14T22:30:00+09:00')};
  const h={head:{revision:20},source:{sourceGeneration:6,manifestSha:hash('source')},snapshotGeneration:15,pending:false};
  const r=sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{triggerUid:'existing-clock'});
- assert.equal(r.kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');assert.equal(r.restoreReadOnly,true);
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');assert.equal(r.restoreReadOnly,true);assert.equal(supplementAttempted,true);
  assert.equal(logs[0].kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');
  assert.deepEqual(logs[1],{kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:6});
  assert.ok(!JSON.stringify(logs).includes('private evidence error'));
