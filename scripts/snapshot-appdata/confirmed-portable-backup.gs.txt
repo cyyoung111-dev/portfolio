@@ -91,9 +91,11 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
  const add=r=>{if(r!=null)queue.push(r);};
  let size=0;
  for(let i=0;i<queue.length;i++){
-  if(i>=350||objects.size>=88)throw Error('CONFIRMED_EVIDENCE_BOUND');
+  if(i>=350)throw Error('CONFIRMED_EVIDENCE_BOUND');
   const ref=queue[i],kind=_confirmedPortableEvidenceKind734_(cfg,ref),prior=objects.get(ref.sha);
   if(prior){if(prior.ref.name!==ref.name||prior.ref.id!==ref.id)throw Error('CONFIRMED_EVIDENCE_COLLISION');continue;}
+  // The capacity applies to unique immutable objects, not repeated graph edges.
+  if(objects.size>=88)throw Error('CONFIRMED_EVIDENCE_BOUND');
   const file=io.read(ref);
   if(file?.name!==ref.name)throw Error('CONFIRMED_EVIDENCE_READ');
   const {v}=_confirmedPortableEvidenceBody734_(cfg,ref,file.text,io);

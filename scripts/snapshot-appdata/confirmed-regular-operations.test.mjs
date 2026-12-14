@@ -161,3 +161,16 @@ test('portable evidence uncertainty does not replace the independently verified 
  assert.deepEqual(logs[1],{kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:6});
  assert.ok(!JSON.stringify(logs).includes('private evidence error'));
 });
+
+test('evidence limit counts unique objects rather than duplicate graph edges',()=>{
+ const f=evidenceFixture(),roots=Array.from({length:88},(_,i)=>f.put('dividend-history',{rows:[[i]]}));
+ f.io.roots=[...roots,roots[0],roots[87]];
+ let reads=0;const read=f.io.read;f.io.read=r=>{reads++;return read(r);};
+ const plan=ctx._confirmedPortableEvidencePlan734_(f.cfg,f.io.roots,f.io);
+ assert.equal(plan.objects.length,88);assert.equal(reads,88);
+ f.io.roots.push(f.put('dividend-history',{rows:[[88]]}));
+ assert.throws(()=>ctx._confirmedPortableEvidencePlan734_(f.cfg,f.io.roots,f.io),/EVIDENCE_BOUND/);
+ assert.equal(reads,176);assert.equal(f.created(),0);
+ f.io.roots=[...roots,{...roots[0],id:'fixture-collision-123456789'}];
+ assert.throws(()=>ctx._confirmedPortableEvidencePlan734_(f.cfg,f.io.roots,f.io),/EVIDENCE_COLLISION/);
+});
