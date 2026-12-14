@@ -86,9 +86,11 @@ function _confirmedPortableEvidenceBody734_(cfg,ref,text,io){
  return {kind,v};
 }
 function _confirmedPortableEvidencePlan734_(cfg,roots,io){
- if(!Array.isArray(roots)||!roots.length||typeof io.read!=='function'||typeof io.hash!=='function'||
+ if(!Array.isArray(roots)||(!roots.length&&io.allowEmptyRootsForCycle!==true)||typeof io.read!=='function'||typeof io.hash!=='function'||
     typeof io.hashBase64!=='function'||typeof io.resolveMarketReceipt!=='function')throw Error('CONFIRMED_EVIDENCE_PORT');
  const objects=new Map(),missing=new Set();
+ const maxBytes=io.evidenceCycleMaxBytes??24000000;
+ if(!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>24000000)throw Error('CONFIRMED_EVIDENCE_BOUND');
  let visited=0,size=0;
  function walk(queue,pendingKey){
  const added=[];
@@ -117,7 +119,7 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
    // Failed/empty attempts without retained bytes are not raw coverage.
    if(v.result?.retained==null||Array.isArray(v.result.retained)&&!v.result.retained.length)return;
   }
-  size+=file.text.length;if(size>24000000)throw Error('CONFIRMED_EVIDENCE_BOUND');
+  size+=file.text.length;if(size>maxBytes)throw Error('CONFIRMED_EVIDENCE_BOUND');
   objects.set(ref.sha,{ref:{id:ref.id,name:ref.name,sha:ref.sha},kind,text:file.text,...(rawSha!==undefined?{rawSha}:{})});
   added.push(ref.sha);
   if(kind==='publication')add(v.sourceReviewRef);
@@ -174,17 +176,24 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
  return {objects:[...objects.values()].sort((a,b)=>a.ref.sha.localeCompare(b.ref.sha)),missing:[...missing].sort()};
 }
 function _saveConfirmedPortableEvidence734_(cfg,archiveSha,head,backup,io){
+ const plan=_confirmedPortableEvidencePlan734_(cfg,io.roots,io);
+ return _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,plan).result;
+}
+function _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,plan,onReadback){
  const canonical=_confirmedInputCanonical_;
  if(!/^[a-f0-9]{64}$/.test(archiveSha||'')||!head?.source||
     typeof backup?.create!=='function'||typeof backup.read!=='function'||typeof io?.assertStable!=='function')
   throw Error('CONFIRMED_EVIDENCE_PORT');
- const {objects,missing}=_confirmedPortableEvidencePlan734_(cfg,io.roots,io);
+ const {objects,missing}=plan;
  io.assertStable();
  function write(name,text){
-  const combined=typeof backup.createVerified==='function',pair=combined?backup.createVerified(name,text):null;
+  const combined=typeof backup.createVerified==='function',pair=combined?
+   (onReadback&&typeof backup.createVersionedEvidence==='function'?backup.createVersionedEvidence(name,text):backup.createVerified(name,text)):null;
   const ref=combined?pair?.ref:backup.create(name,text),f=combined?pair?.stored:ref&&backup.read(ref);
   if(!ref||typeof ref.id!=='string'||!ref.id||ref.name!==name||f?.name!==name||f.text!==text)throw Error('CONFIRMED_EVIDENCE_READBACK');
-  return {id:ref.id,name};
+  const normalized={id:ref.id,name};
+  if(onReadback)onReadback(normalized,f);
+  return normalized;
  }
  const refs=[];
  for(let i=0;i<objects.length;i+=8){
@@ -203,9 +212,9 @@ function _saveConfirmedPortableEvidence734_(cfg,archiveSha,head,backup,io){
  const payload={schema:'portfolio-evidence-manifest-v1',epoch:cfg.epoch,source:head.source,
   financialArchiveSha:archiveSha,refs,missing,readOnly:true},sha=io.hash(canonical(payload));
  const name='portfolio-evidence-manifest-'+cfg.epoch+'-'+sha+'.json';
- write(name,JSON.stringify({payload,sha}));
- return {kind:missing.length?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',manifestSha:sha,financialArchiveSha:archiveSha,
-  sourceGeneration:head.source.sourceGeneration,objects:refs.length,missingSources:missing.length,readOnly:true,externalReadback:true};
+ const ref=write(name,JSON.stringify({payload,sha}));
+ return {ref,refs,result:{kind:missing.length?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',manifestSha:sha,financialArchiveSha:archiveSha,
+  sourceGeneration:head.source.sourceGeneration,objects:refs.length,missingSources:missing.length,readOnly:true,externalReadback:true}};
 }
 
 function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
@@ -301,6 +310,126 @@ function _openConfirmedPortableEvidenceSet734_(cfg,set,backup,io){
  }
  for(const sha of required.keys())if(!covered.has(sha))missing.add(sha);
  return {setSha:set.sha,financialArchiveSha:a.financialArchiveSha,source:a.source,
-  members:memberShas.size,objects:seen.size,coveredReceipts:covered.size,
+  members:memberShas.size,objects:seen.size,coveredReceipts:covered.size,coveredReceiptShas:[...covered].sort(),
   missing:[...missing].sort(),complete:missing.size===0,readOnly:true,routeChanged:false};
+}
+
+function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
+ const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
+ const fail=()=>{throw Error('CONFIRMED_EVIDENCE_CYCLE');};
+ const stem='portfolio-evidence-set-'+cfg.epoch+'-', mstem='portfolio-evidence-manifest-'+cfg.epoch+'-';
+ const priorRef=io.checkpointRef??null,pending=io.pendingMarketReceipts??[];
+ if(!Array.isArray(pending)||pending.length>350||typeof backup.createVerified!=='function'||
+    typeof backup.verifyEvidenceVersions!=='function'||typeof io.publishCheckpoint!=='function')fail();
+ const bySha=new Map();
+ for(const r of pending){
+  if(!hex(r?.jobSha)||_confirmedPortableEvidenceKind734_(cfg,r.ref)!=='market-source-result')fail();
+  const previous=bySha.get(r.ref.sha);
+  if(previous&&!same(previous,r))fail();
+  bySha.set(r.ref.sha,r);
+ }
+ const key=r=>r.jobSha+':'+r.ref.sha;
+ const seen=new Set(),covered=new Set(),witnesses=[];
+ let cursor='',witnessCursor='';
+ if(priorRef!==null){
+  if(!id(priorRef.id)||!hex(priorRef.sha)||priorRef.name!==stem+priorRef.sha+'.json')fail();
+  const f=backup.read(priorRef);
+  if(f?.name!==priorRef.name||typeof f.text!=='string'||f.text.length>2000000)fail();
+  const priorSet=JSON.parse(f.text);
+  const p=priorSet?.payload,prev=p?.continuation;
+  if(priorSet.sha!==priorRef.sha||io.hash(canonical(p))!==priorSet.sha||
+     p.schema!=='portfolio-evidence-set-v1'||p.epoch!==cfg.epoch||p.readOnly!==true||
+     !prev||typeof prev.cursor!=='string'||(prev.cursor&&!/^[a-f0-9]{64}:[a-f0-9]{64}$/.test(prev.cursor))||
+     (prev.witnessCursor!==''&&!hex(prev.witnessCursor))||!Array.isArray(prev.seen)||prev.seen.length>350||prev.seen.some(x=>!hex(x))||
+     !Array.isArray(prev.witnesses)||prev.witnesses.length>16)fail();
+  cursor=prev.cursor;witnessCursor=prev.witnessCursor;
+  prev.seen.forEach(x=>seen.add(x));
+  // Check a bounded number of previously byte-verified groups. Any unchecked
+  // proof keeps its cursor entry but never suppresses a candidate.
+  let checked=0;const position=w=>typeof w?.member?.sha==='string'?w.member.sha:'';
+  const ordered=[...prev.witnesses].sort((i,j)=>Number(position(i)<=witnessCursor)-Number(position(j)<=witnessCursor)||position(i).localeCompare(position(j)));
+  for(const w of ordered){
+   if(!Array.isArray(w?.receipts)||!w.receipts.length||w.receipts.length>88||
+      !Array.isArray(w.files)||!w.files.length||w.files.length>89||
+      !hex(w.member?.sha)||!id(w.member.ref?.id)||w.member.ref.name!==mstem+w.member.sha+'.json'||
+      !w.files.some(f=>same(f.ref,w.member.ref)))fail();
+   const applicable=w.receipts.filter(r=>{
+    const item=bySha.get(r.ref?.sha);
+    return item&&same(item,r);
+   });
+   if(!applicable.length)continue;
+   if(checked++>=2){witnesses.push(w);continue;}
+   // The Drive version is monotonic for the exact file ID. Reuse an earlier
+   // content verification only if all immutable files are still private,
+   // in the same folder and on those exact versions. A mismatch requeues.
+   witnessCursor=w.member.sha;
+   if(!backup.verifyEvidenceVersions(w.files))continue;
+   witnesses.push(w);
+   applicable.forEach(x=>covered.add(x.ref.sha));
+  }
+ }
+ const witnessed=new Set(witnesses.flatMap(w=>w.receipts.map(r=>r.ref.sha)));
+ const queue=[...bySha.values()].filter(x=>!covered.has(x.ref.sha));
+ queue.sort((a,b)=>Number(seen.has(a.ref.sha))-Number(seen.has(b.ref.sha))||
+  Number(witnessed.has(a.ref.sha))-Number(witnessed.has(b.ref.sha))||Number(key(a)<=cursor)-Number(key(b)<=cursor)|| (key(a)<key(b)?-1:key(a)>key(b)?1:0));
+ // Reserve part of the window for older deferred work even on a busy day.
+ const fresh=queue.filter(x=>!seen.has(x.ref.sha)),older=queue.filter(x=>seen.has(x.ref.sha));
+ const selected=fresh.slice(0,16).concat(older.slice(0,8));
+ const chosen=new Set(selected.map(x=>x.ref.sha));
+ for(const r of queue){if(selected.length>=24)break;if(!chosen.has(r.ref.sha)){selected.push(r);chosen.add(r.ref.sha);}}
+ const currentVerified=new Set(),active=[];
+ const captured=new Map();
+ const primary=_confirmedPortableEvidencePlan734_(cfg,io.roots,{...io,pendingMarketReceipts:selected});
+ const bound=plan=>plan.objects.reduce((n,o)=>n+o.text.length,0);
+ const base=_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,primary,
+  (ref,f)=>captured.set(ref.id,f));
+ active.push({plan:primary,member:{sha:base.result.manifestSha,ref:base.ref},refs:base.refs});
+ const overflowCandidates=selected.filter(r=>primary.missing.includes(r.ref.sha));
+ const started=typeof io.startedAt==='number'?io.startedAt:null;
+ const mayStart=()=>started===null||typeof io.now!=='function'||io.now()-started<180000;
+ if(overflowCandidates.length&&bound(primary)<24000000&&mayStart()){
+  // Validate the receipt admission shape in the optional planner, rather
+  // than treating arbitrary pending references as new mandatory roots.
+  const selectedSet=new Set(overflowCandidates.map(r=>r.ref.sha));
+  const extra=_confirmedPortableEvidencePlan734_(cfg,[],{...io,allowEmptyRootsForCycle:true,
+   pendingMarketReceipts:overflowCandidates,evidenceCycleMaxBytes:24000000-bound(primary)});
+  if(extra.objects.some(x=>selectedSet.has(x.ref.sha))){
+   const next=_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,extra,
+    (ref,f)=>captured.set(ref.id,f));
+   active.push({plan:extra,member:{sha:next.result.manifestSha,ref:next.ref},refs:next.refs});
+  }
+ }
+ const currentReceipts=new Set();
+ for(const e of active)for(const o of e.plan.objects)if(o.kind==='market-source-result')currentReceipts.add(o.ref.sha);
+ const requiredReceipts=selected.filter(r=>currentReceipts.has(r.ref.sha)||primary.missing.includes(r.ref.sha));
+ const initial={schema:'portfolio-evidence-set-v1',epoch:cfg.epoch,source:head.source,financialArchiveSha:archiveSha,
+  members:active.map(x=>x.member),requiredReceipts,readOnly:true};
+ const pack=payload=>({payload,sha:io.hash(canonical(payload))});
+ // These are actual independent external readbacks obtained by createVerified,
+ // not the transient candidate bytes. Use them once instead of another media GET.
+ const verified=_openConfirmedPortableEvidenceSet734_(cfg,pack(initial),{read:ref=>{
+  const f=captured.get(ref.id);return f?.name===ref.name?f:null;
+ }},io);
+ for(const sha of verified.coveredReceiptShas)currentVerified.add(sha);
+ for(const e of active){
+  const receipts=requiredReceipts.filter(r=>currentVerified.has(r.ref.sha)&&e.plan.objects.some(o=>same(o.ref,r.ref)));
+  const files=[e.member.ref,...e.refs.map(r=>r.archived)].map(ref=>({ref,version:captured.get(ref.id)?.version??null}));
+  if(receipts.length&&files.every(f=>typeof f.version==='string'&&/^[0-9]{1,32}$/.test(f.version)))
+   witnesses.unshift({member:e.member,receipts,files});
+ }
+ const observed=[...bySha.keys()].sort(),tail=selected.at(-1);
+ const checkpoint={cursor:tail?key(tail):cursor,witnessCursor,seen:observed,witnesses:witnesses.slice(0,16)};
+ const set=pack({...initial,continuation:checkpoint}),name=stem+set.sha+'.json',text=JSON.stringify(set);
+ if(text.length>2000000)fail();
+ io.assertStable();
+ const saved=backup.createVerified(name,text);
+ if(!id(saved?.ref?.id)||saved.ref.name!==name||saved.stored?.name!==name||saved.stored.text!==text)fail();
+ io.assertStable();
+ io.publishCheckpoint({...saved.ref,sha:set.sha});
+ const unresolved=new Set([...queue.filter(r=>!chosen.has(r.ref.sha)).map(r=>r.ref.sha),...verified.missing]).size;
+ return {kind:unresolved?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',
+  setSha:set.sha,financialArchiveSha:archiveSha,manifestSha:base.result.manifestSha,sourceGeneration:head.source.sourceGeneration,
+  objects:verified.objects,members:verified.members,previouslyVerifiedReceipts:covered.size,newVerifiedReceipts:verified.coveredReceipts,
+  missingSources:unresolved,readOnly:true,externalReadback:true};
 }

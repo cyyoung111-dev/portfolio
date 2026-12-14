@@ -154,7 +154,15 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   // No AppData listing or provider requests; do not expose other properties.
   const pendingMarketReceipts=typeof env.listBackupCollectionReceipts==='function'
    ?env.listBackupCollectionReceipts(prefix):[];
-  return {roots,pendingMarketReceipts,hash,hashBase64:env.hashBase64,read:ref=>env.readAppData(ref),resolveMarketReceipt(jobSha,receiptSha){
+  const checkpointKey=prefix+'backup_evidence_checkpoint_v1',before=prop(checkpointKey)??null;
+  const checkpointRef=before===null?null:JSON.parse(before);
+  const publishCheckpoint=ref=>lease(()=>{
+   const current=control();
+   if((prop(checkpointKey)??null)!==before||!same(current,c))fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
+   const text=canonical(ref);env.set(checkpointKey,text);
+   if(prop(checkpointKey)!==text)fail('BACKUP_EVIDENCE_CHECKPOINT_READBACK');
+  });
+  return {roots,pendingMarketReceipts,checkpointRef,publishCheckpoint,hash,hashBase64:env.hashBase64,read:ref=>env.readAppData(ref),resolveMarketReceipt(jobSha,receiptSha){
    const r=readProp('market_source_'+jobSha);return r?.sha===receiptSha?r:
     typeof env.findBackupEvidence==='function'?env.findBackupEvidence('market-source-result',receiptSha,cfg.epoch):null;
   }};
@@ -507,13 +515,47 @@ function _confirmedInstalledOwnerPorts_(){
   verifyFolder();
   function verifyFile(ref){
    if(!ref||typeof ref.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id))throw Error('CONFIRMED_BACKUP_REFERENCE');
-   const f=JSON.parse(get('/drive/v3/files/'+ref.id+'?fields=id,name,parents,ownedByMe,shared,trashed,spaces'));
+   const f=JSON.parse(get('/drive/v3/files/'+ref.id+'?fields=id,name,parents,ownedByMe,shared,trashed,spaces,version'));
    if(f.id!==ref.id||f.name!==ref.name||f.ownedByMe!==true||f.shared!==false||f.trashed!==false||
       !Array.isArray(f.parents)||f.parents.length!==1||f.parents[0]!==id||
       !Array.isArray(f.spaces)||!f.spaces.includes('drive'))throw Error('CONFIRMED_BACKUP_FILE_UNVERIFIED');
    return f;
   }
-  function read(ref){verifyFolder();verifyFile(ref);return {name:ref.name,text:get('/drive/v3/files/'+ref.id+'?alt=media')};}
+  function read(ref,withVersion=false){
+   verifyFolder();
+   const f=verifyFile(ref),text=get('/drive/v3/files/'+ref.id+'?alt=media');
+   // Coverage certificates may use metadata only when the bytes were read
+   // between equal exact Drive versions. Ordinary exact readback is unchanged.
+   const version=withVersion&&typeof f.version==='string'&&/^[0-9]{1,32}$/.test(f.version)?f.version:null;
+   if(version!==null&&verifyFile(ref).version!==version)throw Error('CONFIRMED_BACKUP_VERSION_DRIFT');
+   return {name:ref.name,text,version};
+  }
+  function verifyEvidenceVersions(items){
+   if(!Array.isArray(items)||!items.length||items.length>89)return false;
+   const names=new Set(),ids=new Set();
+   for(const x of items){
+    const n=x?.ref?.name,i=x?.ref?.id;
+    if(typeof n!=='string'||!/^portfolio-evidence-(?:object|manifest)-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(n)||
+       typeof i!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(i)||typeof x.version!=='string'||!/^[0-9]{1,32}$/.test(x.version)||
+       names.has(n)||ids.has(i))return false;
+    names.add(n);ids.add(i);
+   }
+   verifyFolder();
+   for(let offset=0;offset<items.length;offset+=8){
+    const a=items.slice(offset,offset+8),map=new Map(a.map(x=>[x.ref.name,x]));
+    const q="'"+id+"' in parents and trashed = false and ("+a.map(x=>"name = '"+x.ref.name+"'").join(' or ')+")";
+    const data=JSON.parse(get('/drive/v3/files?spaces=drive&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name,parents,ownedByMe,shared,trashed,spaces,version)&q='+encodeURIComponent(q)));
+    if(data.nextPageToken||data.incompleteSearch||!Array.isArray(data.files)||data.files.length!==a.length)return false;
+    for(const f of data.files){
+     const x=map.get(f.name);
+     if(!x||f.id!==x.ref.id||f.version!==x.version||f.ownedByMe!==true||f.shared!==false||f.trashed!==false||
+        !Array.isArray(f.parents)||f.parents.length!==1||f.parents[0]!==id||!f.spaces?.includes('drive'))return false;
+     map.delete(f.name);
+    }
+    if(map.size)return false;
+   }
+   return true;
+  }
   // Batch only exact requested immutable object names. Never cache a miss or
   // use this lookup for a new create, financial archive or manifest.
   const existingEvidence=new Map();
@@ -536,20 +578,22 @@ function _confirmedInstalledOwnerPorts_(){
   }
   // Return the actual independently read bytes together with the ref so callers
   // need not download an existing immutable file a second time.
-  function put(name,text,readNew){
+  function put(name,text,readNew,withVersion=false){
    const primary=/^portfolio-backup-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name);
-   const extra=/^portfolio-evidence-(?:object|manifest)-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name);
+   const extra=/^portfolio-evidence-(?:object|manifest|set)-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name);
    if(!primary&&!extra)throw Error('CONFIRMED_BACKUP_NAME');
    if(extra){
     const fileSha=name.slice(-69,-5);
-    const payload=name.startsWith('portfolio-evidence-manifest-')?JSON.parse(text):null;
-    if(payload?(payload.payload?.schema!=='portfolio-evidence-manifest-v1'||payload.sha!==fileSha||hash(_confirmedInputCanonical_(payload.payload))!==fileSha):hash(text)!==fileSha)
+    const schema=name.startsWith('portfolio-evidence-manifest-')?'portfolio-evidence-manifest-v1':
+     name.startsWith('portfolio-evidence-set-')?'portfolio-evidence-set-v1':null;
+    const payload=schema?JSON.parse(text):null;
+    if(schema?(!payload||payload.payload?.schema!==schema||payload.sha!==fileSha||hash(_confirmedInputCanonical_(payload.payload))!==fileSha):hash(text)!==fileSha)
      throw Error('CONFIRMED_BACKUP_EVIDENCE_HASH');
    }
    const cached=readNew?existingEvidence.get(name):null;
    if(cached){
     existingEvidence.delete(name);
-    const stored=read(cached);
+    const stored=read(cached,withVersion);
     if(stored.text!==text)throw Error('CONFIRMED_BACKUP_CONFLICT');
     return {ref:cached,stored};
    }
@@ -559,18 +603,18 @@ function _confirmedInstalledOwnerPorts_(){
    const q="'"+id+"' in parents and name = '"+name+"' and trashed = false";
    const page=JSON.parse(get('/drive/v3/files?spaces=drive&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name)&q='+encodeURIComponent(q)));
    if(page.incompleteSearch||page.nextPageToken||!Array.isArray(page.files)||page.files.length>1)throw Error('CONFIRMED_BACKUP_AMBIGUOUS');
-   if(page.files.length===1){const ref=page.files[0],stored=read(ref);if(stored.text!==text)throw Error('CONFIRMED_BACKUP_CONFLICT');return {ref,stored};}
+   if(page.files.length===1){const ref=page.files[0],stored=read(ref,withVersion);if(stored.text!==text)throw Error('CONFIRMED_BACKUP_CONFLICT');return {ref,stored};}
    const boundary='backup_'+Utilities.getUuid().replace(/-/g,'');
    const body=['--'+boundary,'Content-Type: application/json; charset=UTF-8','',
     JSON.stringify({name,parents:[id],mimeType:'application/json'}),'--'+boundary,
     'Content-Type: application/json','',text,'--'+boundary+'--',''].join('\r\n');
    const ref=JSON.parse(call('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name',body,'multipart/related; boundary='+boundary));
    if(!readNew){verifyFile(ref);return {ref};}
-   const stored=read(ref);
+   const stored=read(ref,withVersion);
    if(stored.text!==text)throw Error('CONFIRMED_BACKUP_EXTERNAL_READBACK');
    return {ref,stored};
   }
-  return {read,create:(name,text)=>put(name,text,false).ref,createVerified:(name,text)=>put(name,text,true),prepareExistingEvidence};
+  return {read,create:(name,text)=>put(name,text,false).ref,createVerified:(name,text)=>put(name,text,true),createVersionedEvidence:(name,text)=>put(name,text,true,true),prepareExistingEvidence,verifyEvidenceVersions};
  }
  const receiptName=name=>typeof name==='string'&&/^portfolio-owner-[A-Za-z0-9_-]{12,80}-nav-mutation-issued-[a-f0-9]{64}\.json$/.test(name);
  return _makeConfirmedInstalledOwnerPorts_({

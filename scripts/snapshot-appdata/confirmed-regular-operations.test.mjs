@@ -349,3 +349,121 @@ test('bounded evidence set independently restores overflow groups and exact requ
  const checked={read:r=>f.outside.has(r.name)?f.store.read(r):null};
  assert.throws(()=>ctx._openConfirmedPortableEvidenceSet734_(f.cfg,seal(payload),checked,f.io),/EVIDENCE_RESTORE/);
 });
+
+
+function cycleFixture(){
+ const f=evidenceFixture(),versions=new Map(),outsideReads=[];
+ const versioned={
+  ...f.store,
+  createVerified(name,text){
+   const ref=f.store.create(name,text);
+   if(!versions.has(ref.id))versions.set(ref.id,'1');
+   return {ref,stored:{...f.store.read(ref),version:versions.get(ref.id)}};
+  },
+  read(ref){outsideReads.push(ref.name);return f.store.read(ref);},
+  verifyEvidenceVersions(items){return items.every(x=>f.outside.get(x.ref.name)?.ref.id===x.ref.id&&versions.get(x.ref.id)===x.version);}
+ };
+ let checkpoint=null,saveAllowed=true;
+ const source={sourceGeneration:6,manifestSha:hash('source')};
+ const run=(opts={})=>ctx._runConfirmedPortableEvidenceCycle734_(f.cfg,hash(opts.archive??'finance'),{source},versioned,
+  {...f.io,checkpointRef:checkpoint,now:()=>opts.now??0,startedAt:0,publishCheckpoint(ref){
+   if(!saveAllowed)throw Error('checkpoint interrupted');
+   const stored=f.store.read(ref);assert.ok(stored);assert.ok(ref.name.endsWith(ref.sha+'.json'));
+   checkpoint=ref;
+  }});
+ const add=(n,k)=>{
+  const job={kind:k===1?'NAV':'CLOSE',testSequence:n},jobSha=hash(ctx._confirmedInputCanonical_(job));
+  const retained=Array.from({length:k},(_,i)=>{
+   const b=Buffer.from('fixture-raw-'+n+'-'+i),rawSha=hash(b);
+   const raw=f.put('market-raw',{meta:{rawSha},base64:b.toString('base64')});
+   return {ref:JSON.stringify(raw),rawSha};
+  });
+  const ref=f.put('market-source-result',{job,jobSha,scope:'SOURCE_COLLECTION_ONLY',confirmed:false,
+   sourceEvidenceVerified:false,result:{retained}});
+  return {jobSha,ref};
+ };
+ return {...f,versioned,versions,run,add,outsideReads,checkpoint:()=>checkpoint,hold:()=>{saveAllowed=false;}};
+}
+test('verified split covers 52 current plus 38 new, is independently recoverable, and avoids rereading the previously backed-up receipt on the next archive',()=>{
+ const f=cycleFixture();
+ f.io.roots.push(...Array.from({length:45},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ const candidate=f.add(100,37);f.io.pendingMarketReceipts=[candidate];
+ const first=f.run();
+ assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ assert.equal(first.members,2);assert.equal(first.objects,90);assert.equal(first.newVerifiedReceipts,1);
+ const ref=f.checkpoint(),raw=f.store.read(ref),set=JSON.parse(raw.text);
+ assert.equal(set.payload.members.length,2);assert.equal(set.payload.continuation.witnesses.length,1);
+ const restored=ctx._openConfirmedPortableEvidenceSet734_(f.cfg,set,f.versioned,{...f.io,read(){throw Error('original forbidden');}});
+ assert.equal(restored.coveredReceipts,1);assert.equal(restored.objects,90);
+ const originalRead=f.io.read;let seen=0;
+ f.io.read=r=>{if(r.sha===candidate.ref.sha)seen++;return originalRead(r);};
+ const next=f.run({archive:'changed financial archive'});assert.equal(next.previouslyVerifiedReceipts,1);
+ assert.equal(next.newVerifiedReceipts,0);assert.equal(seen,0);assert.equal(next.members,1);
+ // A version mismatch must not be treated as verified backup.
+ const proof=set.payload.continuation.witnesses[0].files.find(x=>x.ref.name.includes('-object-'));
+ f.versions.set(proof.ref.id,'2');
+ const requeued=f.run();assert.equal(requeued.previouslyVerifiedReceipts,0);
+ assert.equal(requeued.newVerifiedReceipts,1);assert.equal(seen>=1,true);
+});
+test('bounded continuation prioritizes new exact receipts, reports remaining candidates and does not advance an interrupted checkpoint',()=>{
+ const f=cycleFixture(),r=Array.from({length:27},(_,i)=>f.add(i+1,1));
+ f.io.pendingMarketReceipts=r;
+ const first=f.run();assert.equal(first.newVerifiedReceipts,24);assert.equal(first.missingSources,3);
+ const ptr=f.checkpoint();const next=f.add(200,1);f.io.pendingMarketReceipts.push(next);
+ const second=f.run();assert.equal(second.previouslyVerifiedReceipts,24);
+ assert.equal(second.newVerifiedReceipts,4);assert.equal(second.missingSources,0);
+ const two=f.checkpoint();assert.notDeepEqual(two,ptr);
+ const manifest=JSON.parse(f.store.read(two).text);
+ assert.equal(manifest.payload.requiredReceipts.some(x=>x.ref.sha===next.ref.sha),true);
+ f.hold();
+ assert.throws(()=>f.run(),/interrupted/);assert.deepEqual(f.checkpoint(),two);
+});
+test('overflow deadlines leave the full branch pending; the intact checkpoint resumes it',()=>{
+ const f=cycleFixture();
+ f.io.roots.push(...Array.from({length:45},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ f.io.pendingMarketReceipts=[f.add(300,37)];
+ const first=f.run({now:190000});assert.equal(first.members,1);assert.equal(first.missingSources,1);
+ const second=f.run();assert.equal(second.members,2);assert.equal(second.missingSources,0);
+});
+
+test('real external backup adapter version-binds reuse while rejecting sharing, drift and duplicate names',()=>{
+ const src=readFileSync(new URL('./confirmed-installed-owner-ports.gs.txt',import.meta.url),'utf8');
+ const start=src.indexOf(' function openExternalBackup(policy){'),end=src.indexOf(' const receiptName=',start);
+ const folder='fixture-folder-123456',epoch='fixture-evidence',body='fixture original',
+  file={id:'fixture-file-12345678',name:'portfolio-evidence-object-'+epoch+'-'+hash(body)+'.json',
+   parents:[folder],ownedByMe:true,shared:false,trashed:false,spaces:['drive'],version:'71'};
+ let lists=0,media=0,ambiguous=false,drift=false;
+ const sc=vm.createContext({hash,Utilities:{getUuid:()=> 'uuid'},get(path){
+  if(path.startsWith('/drive/v3/files/'+folder+'?'))return JSON.stringify({id:folder,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,shared:false,trashed:false,spaces:['drive']});
+  if(path.startsWith('/drive/v3/files?')){
+   lists++;const q=decodeURIComponent(path.split('&q=')[1]);assert.ok(q.includes("name = '"+file.name+"'"));
+   return JSON.stringify({files:ambiguous?[file,file]:[file]});
+  }
+  assert.ok(path.startsWith('/drive/v3/files/'+file.id+'?'));
+  if(path.endsWith('?alt=media')){media++;if(drift)file.version='72';return body;}
+  return JSON.stringify(file);
+ },call(){throw Error('WRITE_FORBIDDEN');}});
+ const open=vm.runInContext(src.slice(start,end)+'\nopenExternalBackup',sc),port=open({folderId:folder});
+ const ref={id:file.id,name:file.name};
+ const witnessed=port.createVersionedEvidence(file.name,body);
+ let proof=[{ref,version:witnessed.stored.version}];
+ assert.equal(proof[0].version,'71');assert.equal(media,1);
+ assert.equal(port.verifyEvidenceVersions(proof),true);assert.equal(lists,2);assert.equal(media,1);
+ file.shared=true;assert.equal(port.verifyEvidenceVersions(proof),false);file.shared=false;
+ ambiguous=true;assert.equal(port.verifyEvidenceVersions(proof),false);ambiguous=false;
+ drift=true;assert.throws(()=>port.createVersionedEvidence(file.name,body),/VERSION_DRIFT/);
+ assert.equal(port.verifyEvidenceVersions(proof),false);
+});
+
+test('continuous new arrivals keep eight older backlog slots available',()=>{
+ const f=cycleFixture(),older=Array.from({length:34},(_,i)=>f.add(i+1,1));
+ f.io.pendingMarketReceipts=older;
+ f.run(); const previous=JSON.parse(f.store.read(f.checkpoint()).text);
+ const first=new Set(previous.payload.requiredReceipts.map(x=>x.ref.sha));
+ const next=Array.from({length:24},(_,i)=>f.add(400+i,1));
+ f.io.pendingMarketReceipts=older.concat(next);const second=f.run();
+ const set=JSON.parse(f.store.read(f.checkpoint()).text);
+ const oldRemaining=new Set(older.filter(x=>!first.has(x.ref.sha)).map(x=>x.ref.sha));
+ assert.equal(set.payload.requiredReceipts.filter(x=>oldRemaining.has(x.ref.sha)).length,8);
+ assert.equal(second.missingSources,10);
+});
