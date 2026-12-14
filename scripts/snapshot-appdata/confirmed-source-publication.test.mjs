@@ -10,7 +10,7 @@ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed
 const canonical=v=>ctx._confirmedInputCanonical_(v),manifest=v=>clone(ctx._confirmedInputManifest_(v,hash));
 const date='2026-12-10',prev='2026-12-09';
 const layouts=vm.runInContext('CONFIRMED_SOURCE_LAYOUT_',ctx);
-function fixture(extraDomestic=false,extraFunds=false){
+function fixture(extraDomestic=false,extraFunds=false,rollingExisting=[]){
  const sheets={};
  const rows={
   ledger:[[prev,'buy','','Domestic',5930,10,100,'주식','','','','','','fixture-trade-1'],[date,'sell','','Domestic',5930,2,110,'주식','','','','','','fixture-trade-2'],[prev,'buy','','US stock','NVDA',2,7000,'주식','','','',5,1400,'fixture-trade-3']],
@@ -21,6 +21,9 @@ function fixture(extraDomestic=false,extraFunds=false){
  };
  if(extraDomestic){rows.referenceData.push(['000660','Second Domestic','주식','','','KR']);rows.closingPrices.push([date,'000660','Second Domestic',150,'','KRX']);}
  if(extraFunds)rows.referenceData.push(['F00001','Hanwha Fund','펀드','','KRW','KR'],['F00002','KB Fund','펀드','','KRW','KR']);
+ if(rollingExisting.includes('F00001'))rows.nav.push(['2026-12-17','F00001','Hanwha Fund',1200,'2026-12-17',1000,1200,'','HANWHA_2045_CRPE']);
+ if(rollingExisting.includes('F00002'))rows.nav.push(['2026-12-18','F00002','KB Fund',1200,'2026-12-18',1000,1200,'','KB_VALUE_ST']);
+ if(rollingExisting.includes('CLOSE'))rows.closingPrices.push(['2026-12-21','005930','Domestic',130,'','NH_CLOSE']);
  for(const [n,spec] of Object.entries(layouts))sheets[spec.sheet]=[Array.from(spec.header),...rows[n]];
  let reads=0,objectReads=0,writes=0,locked=false,sourceFence=false,head=null,pending=null,objects=new Map(),seq=0;
  const ss={getId:()=>'synthetic-sheet',getSheetByName(name){
@@ -346,8 +349,8 @@ function suite(issue,canonical,hash,eq,throws){
 test('scheduled date extract records: immutable, idempotent, no publication permission',()=>assert.equal(suite(ctx._ownerIssueMarketDateExtracts734_,canonical,hash,(a,b,label)=>assert.equal(a,b,label),(fn,p)=>assert.throws(fn,p)),27));
 
 
-function scheduledLinkFixture({identical=false,extraFunds=false}={}){
- const f=fixture(false,extraFunds),prior=clone(f.initial),expectedSource=manifest(prior).source;
+function scheduledLinkFixture({identical=false,extraFunds=false,rollingExisting=[]}={}){
+ const f=fixture(false,extraFunds,rollingExisting),prior=clone(f.initial),expectedSource=manifest(prior).source;
  const when=Date.parse('2026-12-11T01:30:00Z'),runDate='2026-12-11',after=when+9*3600000;
  const cfg={epoch:'private-market-fixture',projectId:'fixture-project-market',cloudAppId:'fixture-cloud-market',packageSha:hash('package')};
  const prefix='confirmed_install_'+cfg.epoch+'_',props=new Map(),files=new Map();let seq=0,links=0,calculations=[];
@@ -1240,8 +1243,8 @@ test('rolling admission holds on policy, live state, receipt, dates, route or am
  }
 });
 
-function rollingBatchFixture({nav=false}={}){
- const x=scheduledLinkFixture({extraFunds:nav}),cfg=x.cfg,prior=x.f.initial,source=x.expectedSource;
+function rollingBatchFixture({nav=false,existing=[],unchanged=[]}={}){
+ const x=scheduledLinkFixture({extraFunds:nav,rollingExisting:existing}),cfg=x.cfg,prior=x.f.initial,source=x.expectedSource;
  const runDate='2026-12-21',now=Date.parse(runDate+'T19:20:00+09:00'),begin=Date.parse('2026-12-19T00:00:00+09:00');
  const {window,days}=rollingDomesticFixture(),consumerSha=hash('consumer');
  const policyRef=x.put('rolling-domestic-policy-734',{scope:'DOMESTIC_NAV_CLOSE_ONLY',ownerApproved:true,
@@ -1264,17 +1267,21 @@ function rollingBatchFixture({nav=false}={}){
  const jobs=c.plan.jobs.filter(j=>j.runDate===runDate&&j.kind===(nav?'NAV':'CLOSE'));
  const objects=jobs.map(job=>{
   const isNav=job.kind==='NAV',hanwha=job.code==='F00001',provider=isNav?(hanwha?'HANWHA_2045_CRPE':'KB_VALUE_ST'):'NH_REGULAR_CLOSE';
-  const target=isNav?job.from:runDate;
+  const target=isNav?job.from:runDate,marker=unchanged.includes(isNav?job.code:'CLOSE');
+  const rawSha=hash('rolling raw '+provider),rawRows=isNav?[{date:target,nav:1200}]:
+   [{date:target,code:'005930',price:130,priceType:'REGULAR_CLOSE',unadjustedVerified:true,source:'NH_REGULAR_CLOSE'}];
   const spec=isNav?{kind:'NAV',code:job.code,from:job.from,to:job.to,closed:[]}:
    {kind:'CLOSE',date:runDate,codes:['005930'],sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha};
   const jobSha=hash(canonical(spec)),receipt=x.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',
    confirmed:false,sourceEvidenceVerified:false,outcome:'SOURCE_ONLY',source,jobSha,planSha:plan.sha,job:spec,observedAt:now,
-   ...(isNav?{result:{classId:hanwha?'008942':'KR5223AQ0185'}}:{})});
+   result:{outcome:'SOURCE_ONLY',provider,rawSha,rows:rawRows,rowsSha:hash(canonical(rawRows)),
+    ...(isNav?{classId:hanwha?'008942':'KR5223AQ0185',code:job.code}:{})}});
   x.set('market_source_'+jobSha,receipt);
-  const rows=isNav?[[target,job.code,hanwha?'Hanwha Fund':'KB Fund',1200,target,1000,1200,'',provider]]:
+  const rows=marker?[]:isNav?[[target,job.code,hanwha?'Hanwha Fund':'KB Fund',1200,target,1000,1200,'',provider]]:
    [[runDate,'005930','Domestic',130,'','NH_CLOSE']];
   const e={kind:isNav?'nav':'closingPrices',provider,sourceDate:target,receiptSha:receipt.sha,
-   rows,rowsSha:hash(canonical(rows)),rawSha:hash('rolling raw '+provider),confirmed:true,sourceEvidenceVerified:true};
+   rows,rowsSha:hash(canonical(rows)),rawSha,confirmed:true,sourceEvidenceVerified:true,
+   ...(marker?{rollingUnchanged:true,identical:[isNav?target:'005930']}:{})};
   const replay=x.put('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',publicationAuthorized:false,source,jobSha,
    receiptSha:receipt.sha,extracts:[e],reviewSha:hash(canonical({source,receiptSha:receipt.sha,extracts:[e]}))});
   x.set('market_replay_'+jobSha,replay);
@@ -1371,4 +1378,19 @@ test('rolling scheduled entry requires every collected job and one unique replay
   const bad=clone(collected);edit(bad);assert.equal(ctx._rollingCollectedRefs734_(handler,bad),null);
  }
  assert.equal(ctx._rollingCollectedRefs734_('runPortfolioCloseBackfill2210',collected),null);
+});
+
+test('rolling complete no-change and mixed NAV batches retain evidence without inventing updates',()=>{
+ const all=rollingBatchFixture({nav:true,existing:['F00001','F00002'],unchanged:['F00001','F00002']});
+ const old=all.x.f.head();assert.equal(all.run().outcome,'UNCHANGED');assert.deepEqual(all.x.f.head(),old);
+ const mixed=rollingBatchFixture({nav:true,existing:['F00001'],unchanged:['F00001']});
+ const r=mixed.run();assert.equal(r.outcome,'PREPARED_NOT_LINKED');
+ assert.equal(r.prepared.data.nav.length,2);
+ assert.deepEqual(r.proofs.map(x=>x.proof.outcome),['VERIFIED_UNCHANGED','VERIFIED_CHANGED']);
+ assert.deepEqual(r.prepared.impacts.map(x=>x.date),['2026-12-18','2026-12-21','2026-12-22']);
+ assert.equal(mixed.x.links(),0);
+ const bad=rollingBatchFixture({nav:true,unchanged:['F00001']});
+ assert.throws(()=>bad.run(),/UNCHANGED_EVIDENCE|INDEPENDENT_NAV_NORMALIZE_UNITS/);
+ const close=rollingBatchFixture({existing:['CLOSE'],unchanged:['CLOSE']});
+ assert.equal(close.run().outcome,'UNCHANGED');assert.equal(close.x.links(),0);
 });

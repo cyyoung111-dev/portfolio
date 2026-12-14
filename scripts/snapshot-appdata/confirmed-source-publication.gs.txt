@@ -874,7 +874,7 @@ function _ownerIndependentMarketGasIo734_(env,calendar){
  // Reparse the exact retained response bytes, without any live provider
  // request. This is evidence for a publication review, not authority to
  // advance other components' as-of dates or to publish a new generation.
-function _replayScheduledMarketResult734_(prior,record,job,io){
+function _replayScheduledMarketResult734_(prior,record,job,io,rolling=false){
  const fail=x=>{throw Error('INDEPENDENT_MARKET_REPLAY_'+x);};
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
@@ -938,7 +938,7 @@ function _replayScheduledMarketResult734_(prior,record,job,io){
    sessionEvidenceSha:spec.sessionSha,provider:'NH_REGULAR_CLOSE',receiptSha:record.receiptSha,
    rawSha:io.hash(canonical(proofs)),rows,rowsSha:io.hash(canonical(rows))
   },io.hash);
-  extracts=[normalized];
+  extracts=[rolling&&normalized.rows.length===0?{...normalized,rollingUnchanged:true}:normalized];
  }else if(spec.kind==='NAV'){
   if(job.code!==spec.code||job.from!==spec.from||job.to!==spec.to||r.code!==spec.code||
      !Array.isArray(job.closed)||!['F00001','F00002'].includes(spec.code))fail('NAV_SCOPE');
@@ -965,6 +965,8 @@ function _replayScheduledMarketResult734_(prior,record,job,io){
   // Separate each public date for the existing market delta contract.
   extracts=normalized.rows.map(row=>({kind:'nav',provider,sourceDate:row[4],receiptSha:record.receiptSha,
    rawSha:r.rawSha,rows:[row],rowsSha:io.hash(canonical([row])),confirmed:true,sourceEvidenceVerified:true}));
+  if(rolling)for(const d of normalized.identical)extracts.push({kind:'nav',provider,sourceDate:d,receiptSha:record.receiptSha,
+   rawSha:r.rawSha,rows:[],rowsSha:io.hash(canonical([])),identical:[d],rollingUnchanged:true,confirmed:true,sourceEvidenceVerified:true});
  }else fail('KIND');
  return {scope:'VERIFIED_RAW_REPLAY_ONLY',source,receiptSha:record.receiptSha,jobSha:record.jobSha,
   extracts,reviewSha:io.hash(canonical({source,receiptSha:record.receiptSha,extracts})),publicationAuthorized:false};
@@ -993,7 +995,11 @@ function _ownerIssueMarketDateExtracts734_(env,cfg,replayRef,expectedSource){
     typeof e.provider!=='string'||!e.provider||e.confirmed!==true||e.sourceEvidenceVerified!==true||!Array.isArray(e.rows)||env.hash(canonical(e.rows))!==e.rowsSha)fail('EXTRACT');
   const k=canonical([e.kind,e.provider,e.sourceDate]);
   if(seen.has(k))fail('DUPLICATE_DATE');seen.add(k);
-  if(!e.rows.length){if(e.kind!=='closingPrices'||!Array.isArray(e.identical)||!e.identical.length)fail('EMPTY');continue;}
+  if(!e.rows.length){
+   if(!Array.isArray(e.identical)||!e.identical.length)fail('EMPTY');
+   if(e.rollingUnchanged!==true){if(e.kind!=='closingPrices')fail('EMPTY');continue;}
+   if(e.kind==='nav'&&(e.identical.length!==1||e.identical[0]!==e.sourceDate))fail('EMPTY');
+  }else if(e.rollingUnchanged===true)fail('EMPTY');
   const codes=new Set();
   for(const r of e.rows){
    if(!Array.isArray(r)||r.length!==(e.kind==='nav'?9:6)||r[0]!==e.sourceDate||
@@ -1095,7 +1101,7 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
     (j.kind==='CLOSE'?j.targetDate===record.job.date:j.code===record.job.code&&j.from===record.job.from&&j.to===record.job.to));
    if(jobs.length!==1)throw Error('REPLAY_JOB');
    const prior=readPrior(),rawIo=_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false});
-   const replay=_replayScheduledMarketResult734_(prior,record,jobs[0],rawIo);
+   const replay=_replayScheduledMarketResult734_(prior,record,jobs[0],rawIo,!!plan.rollingApproval);
    // Persist a private immutable replay proof for the existing publication
    // reviewer. Never replace the source-only receipt or issue approval.
    const ref=env.withUserLock(()=>{
@@ -1168,7 +1174,9 @@ function _makeVerifiedScheduledMarketExtractReader734_(env,cfg,expectedSource) {
   const expectedKind=spec.kind==='CLOSE'?'closingPrices':spec.kind==='NAV'?'nav':null;
   if(!expectedKind||expectedKind!==e.kind||e.receiptSha!==resultRef.sha||
      e.confirmed!==true||e.sourceEvidenceVerified!==true||!hex(e.rawSha)||!Array.isArray(e.rows)||
-     !e.rows.length||env.hash(canonical(e.rows))!==e.rowsSha)fail('EXTRACT');
+     env.hash(canonical(e.rows))!==e.rowsSha)fail('EXTRACT');
+  const unchanged=e.rows.length===0&&e.rollingUnchanged===true&&withBinding==='rolling'&&!!plan.rollingApproval;
+  if((!e.rows.length&&!unchanged)||(e.rows.length&&e.rollingUnchanged===true))fail('EXTRACT');
   const matching=plan.jobs.filter(j=>j.kind===spec.kind&&j.runDate===runDay&&
    INDEPENDENT_MARKET_SOURCE_ROUTES_734_.includes(j.handler)&&j.runDayStatus==='OPEN'&&hex(j.calendarEvidenceSha)&&
    (spec.kind==='CLOSE'?j.targetDate===e.sourceDate&&spec.date===e.sourceDate&&
@@ -1186,7 +1194,8 @@ function _makeVerifiedScheduledMarketExtractReader734_(env,cfg,expectedSource) {
    planSha:planRef.sha,sourceReceiptSha:resultRef.sha,jobSha:value.jobSha,
    providerClass:spec.kind==='NAV'?(result.result?.classId||null):null,
    ...(withBinding==='rolling'?{job,navCalendarSha:job.navCalendarEvidenceSha||null,
-    sessionSha:job.session?.evidenceSha||null,nhContractSha:job.nhContractSha||null}:{})};
+    sessionSha:job.session?.evidenceSha||null,nhContractSha:job.nhContractSha||null,
+    ...(unchanged?{unchangedResult:result.result,spec}:{})}:{})};
  }
  return {read,readVerifiedExtract,readPilotBinding:ref=>readVerifiedExtract(ref,true),
   readRollingBinding:ref=>readVerifiedExtract(ref,'rolling'),stillCurrent,planSha:planRef.sha};
@@ -2168,7 +2177,7 @@ function _rollingDomesticAdmission734_(active,run,proof,inspect,now){
  const today=new Date(now+9*3600000).toISOString().slice(0,10);
  if(run.runDate!==today||[0,6].includes(new Date(today+'T00:00:00Z').getUTCDay()))return hold('RUN_DATE');
  if(!proof||!source(proof.source)||!same(proof.source,run.expectedSource)||
-    proof.planSha!==run.planSha||proof.outcome!=='VERIFIED_CHANGED'||
+    proof.planSha!==run.planSha||!['VERIFIED_CHANGED','VERIFIED_UNCHANGED'].includes(proof.outcome)||
     ![proof.rawSha,proof.resultSha,proof.calendarSha,proof.coverageSha,proof.impactSha,proof.providerReceiptSha].every(hex))return hold('SOURCE_PROOF');
  const matching=plan.jobs.filter(j=>j.runDate===today&&j.runDayStatus==='OPEN'&&j.kind===run.kind&&
     j.handler===run.route&&j.calendarEvidenceSha===proof.calendarSha);
@@ -2196,6 +2205,35 @@ function _rollingDomesticAdmission734_(active,run,proof,inspect,now){
 
 // Prepare a complete rolling domestic batch from verified replay. Read only;
 // admission and the existing Writer are separate, and never invoked here.
+// A zero-row extract is not proof of nonpublication. Reconcile the exact
+// retained, already replay-verified values against the pinned committed input.
+function _verifyRollingUnchangedExtract734_(prior,b,hash){
+ const fail=()=>{throw Error('ROLLING_MARKET_BATCH_UNCHANGED_EVIDENCE');};
+ const e=b?.extract,r=b?.unchangedResult,s=b?.spec,canonical=_confirmedInputCanonical_;
+ if(e?.rollingUnchanged!==true||!Array.isArray(e.rows)||e.rows.length||!Array.isArray(e.identical)||
+    !r||r.outcome!=='SOURCE_ONLY'||!Array.isArray(r.rows)||!r.rows.length||
+    hash(canonical(r.rows))!==r.rowsSha||!s)fail();
+ if(e.kind==='nav'){
+  if(s.kind!=='NAV'||s.from!==e.sourceDate||s.to!==e.sourceDate||r.code!==s.code||r.provider!==e.provider||
+     r.rawSha!==e.rawSha||e.identical.length!==1||e.identical[0]!==e.sourceDate||
+     r.rows.length!==1||r.rows[0].date!==e.sourceDate)fail();
+  const normalized=_normalizeIndependentNavExtract734_(prior,{code:s.code,provider:r.provider,classId:r.classId,
+   confirmed:true,sourceEvidenceVerified:true,receiptSha:b.sourceReceiptSha,rawSha:e.rawSha,
+   rows:[{date:e.sourceDate,effectiveDate:e.sourceDate,nav:r.rows[0].nav}],
+   rowsSha:hash(canonical([{date:e.sourceDate,effectiveDate:e.sourceDate,nav:r.rows[0].nav}]))},hash);
+  if(normalized.rows.length||canonical(normalized.identical)!==canonical(e.identical))fail();
+ }else if(e.kind==='closingPrices'){
+  if(s.kind!=='CLOSE'||s.date!==e.sourceDate||e.provider!=='NH_REGULAR_CLOSE'||
+     !Array.isArray(s.codes)||!s.codes.length||r.rows.length!==s.codes.length||
+     canonical(e.identical.slice().sort())!==canonical(s.codes.slice().sort())||
+     canonical(r.rows.map(x=>x.code).sort())!==canonical(s.codes.slice().sort()))fail();
+  const normalized=_normalizeIndependentCloseExtract734_(prior,{confirmed:true,sourceEvidenceVerified:true,
+   sourceDate:e.sourceDate,sessionStatus:'OPEN',sessionEvidenceSha:s.sessionSha,provider:e.provider,
+   receiptSha:b.sourceReceiptSha,rawSha:e.rawSha,rows:r.rows,rowsSha:r.rowsSha},hash);
+  if(normalized.rows.length||canonical(normalized.identical.slice().sort())!==canonical(e.identical.slice().sort()))fail();
+ }else fail();
+ return true;
+}
 function _prepareRollingScheduledMarketBatch734_(env,cfg,authority,expected,refs,calculate,consumerSha){
  const fail=k=>{throw Error('ROLLING_MARKET_BATCH_'+k);};
  const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
@@ -2230,6 +2268,7 @@ function _prepareRollingScheduledMarketBatch734_(env,cfg,authority,expected,refs
       b.job.nhUnadjustedReviewed!==true||!hex(b.sessionSha)||!hex(b.nhContractSha)||
       e.rows.some(r=>r[5]!=='NH_CLOSE'))fail('CLOSE_SCOPE');
   }else fail('KIND');
+  if(e.rollingUnchanged===true)_verifyRollingUnchangedExtract734_(prior,b,env.hash);
   const key=canonical([e.provider,d]);
   if(keys.has(key))fail('DUPLICATE');keys.add(key);
  }
@@ -2241,8 +2280,9 @@ function _prepareRollingScheduledMarketBatch734_(env,cfg,authority,expected,refs
  const dates=[...new Set([...cap.snapshot.rows.map(r=>r[0]).filter(d=>d>=changedFrom),
   ...bound.map(b=>b.extract.sourceDate)])].sort();
  if(!dates.length||dates.length>30)fail('IMPACT_RANGE');
- const bySha=new Map(bound.map(b=>[b.ref.sha,b.extract]));
- const prepared=_prepareConfirmedMarketDelta734_(prior,{expectedSource:source,extractRefs:refs,targetDates:dates},{
+ const changed=bound.filter(b=>b.extract.rollingUnchanged!==true);
+ const bySha=new Map(changed.map(b=>[b.ref.sha,b.extract]));
+ const prepared=changed.length?_prepareConfirmedMarketDelta734_(prior,{expectedSource:source,extractRefs:changed.map(b=>b.ref),targetDates:dates},{
   hash:env.hash,calculate,readVerifiedExtract:ref=>bySha.get(ref.sha),
   verifyCoverage({data,extracts}){
    const evidence={};
@@ -2257,8 +2297,9 @@ function _prepareRollingScheduledMarketBatch734_(env,cfg,authority,expected,refs
     evidence[name]={...old,revision:'rolling-raw-replay:'+env.hash(canonical(relevant)),
      asOf:old.asOf>latest?old.asOf:latest,marketDates,contentSha:env.hash(canonical(data[name]))};
    }
-   return {confirmed:true,evidence,coverageSha:env.hash(canonical({policySha:active.policyRef.sha,activationSha:active.activationRef.sha,planSha:reader.planSha,source,extracts,evidence}))};
-  }});
+   return {confirmed:true,evidence,coverageSha:env.hash(canonical({policySha:active.policyRef.sha,activationSha:active.activationRef.sha,planSha:reader.planSha,source,extracts,
+     unchanged:bound.filter(b=>b.extract.rollingUnchanged===true).map(b=>b.ref.sha),evidence}))};
+  }}):{outcome:'UNCHANGED'};
  const again=_readActiveRollingDomesticPlan734_(env,cfg,consumerSha);
  if(!reader.stillCurrent()||!again.eligible||!same(again.planRef,active.planRef)||
     !same(again.policyRef,active.policyRef)||!same(again.activationRef,active.activationRef)||
@@ -2268,7 +2309,7 @@ function _prepareRollingScheduledMarketBatch734_(env,cfg,authority,expected,refs
  const impactSha=env.hash(canonical(prepared.impacts));
  const proofs=bound.map(b=>{
   const e=b.extract;
-  const common={source,planSha:b.planSha,outcome:'VERIFIED_CHANGED',provider:e.provider,rawSha:e.rawSha,
+  const common={source,planSha:b.planSha,outcome:e.rollingUnchanged===true?'VERIFIED_UNCHANGED':'VERIFIED_CHANGED',provider:e.provider,rawSha:e.rawSha,
    resultSha:b.ref.sha,calendarSha:b.calendarSha,coverageSha:prepared.coverageSha,impactSha,
    providerReceiptSha:b.sourceReceiptSha,publishedDate:e.sourceDate,effectiveDate:e.sourceDate};
   return {run:{runDate:today,targetDate:e.sourceDate,kind:kind==='nav'?'NAV':'CLOSE',route,planSha:b.planSha,
@@ -2357,9 +2398,8 @@ function _verifyRollingPublicationReplay734_(cfg,batch,review,hash){
  return true;
 }
 
-// Only exact complete, nonempty replays enter a changed batch. Empty or
-// partly unchanged replays need independent no-change proof; do not mark
-// them complete or suppress a later collection retry.
+// Every reviewed job needs its own immutable date extract, including
+// independently verified no-change evidence. Missing replay is not a no-op.
 function _rollingCollectedRefs734_(handler,collected){
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const count=handler==='runPortfolioMorningKrxBackfill0845'?2:handler==='runDailyPortfolioClose1900'?1:0;
@@ -2388,6 +2428,7 @@ function _rollingPublicationConsumerSha734_(hash){
  return hash(_confirmedInputCanonical_([
   _ownerPublishRollingMarketGas734_,_rollingCollectedRefs734_,_prepareRollingScheduledMarketBatch734_,
   _makeVerifiedScheduledMarketExtractReader734_,_readActiveRollingDomesticPlan734_,
+  _verifyRollingUnchangedExtract734_,_replayScheduledMarketResult734_,_ownerIssueMarketDateExtracts734_,
   _rollingDomesticAdmission734_,_verifyRollingPolicyRecord734_,_rollingPolicyRecordShape734_,
   _rollingPublicationTargets734_,_verifyRollingPublicationReplay734_,_ownerIssueReviewedPublication1680_,
   _publishConfirmedReviewedInputs_
