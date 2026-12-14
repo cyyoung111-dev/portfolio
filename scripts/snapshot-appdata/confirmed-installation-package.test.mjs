@@ -432,3 +432,38 @@ test('exact owner read routes perform one control check per execution lease whil
  assert.equal(send({...commands[1],credential:'injected'}).error,'CONFIRMED_ENTRY_BAD_REQUEST');
  assert.equal(reads,count);assert.equal(writes,1);
 });
+
+test('v36 owner landing uses one dashboard read, defers ledger, and keeps all existing guards',async()=>{
+ const html=fixture().ctx._confirmedDeviceHtml_();
+ const client=html.split('<script>')[1].split('</script>')[0];
+const cp=['ep',15,'old',6,'manifest'], next=['ep',16,'new',7,'manifest2'];
+const ph=()=>({scope:'STORED_SNAPSHOT_ONLY',history:[{date:'2026-12-11',pnl:5}],positions:[['2026-12-11','T','Test',1,10,10,15,15,5,.5,'fixture']],latest:{date:'2026-12-11',count:1,cost:10,value:15,pnl:5},checkpoint:cp,lastCommitInputMatchesCurrent:true});
+function uiFixture(source=client){
+ const log=[],nodes=new Map(),answers={};
+ class E{constructor(){this.children=[];this.disabled=false;this.value='';this.textContent=''}append(...v){this.children.push(...v)}replaceChildren(...v){this.children=v;this.textContent=''}setAttribute(){}querySelectorAll(){return []}}
+ const get=id=>{if(!nodes.has(id))nodes.set(id,new E());return nodes.get(id)};
+ get('kind').value='ledger';
+ const call=(lane,body,ok,fail)=>{const q=JSON.parse(body);log.push([lane,q]);queueMicrotask(()=>{const v=answers[q.action];if(v instanceof Error)fail(v);else if(typeof v==='function')ok(v(q));else ok(v);});};
+ const run={withSuccessHandler(ok){return{withFailureHandler(fail){return{confirmedOwnerOperatingCommand734(b){call('owner',b,ok,fail)},confirmedDeviceCommand(b){call('direct',b,ok,fail)}}}}}};
+ const ctx=vm.createContext({document:{getElementById:get,createElement:()=>new E(),createElementNS:()=>new E()},google:{script:{run}},crypto:{randomUUID:()=>'fixture-canonical-event'},Intl,confirm:()=>false});
+ vm.runInContext(source,ctx);
+ answers.readDashboard={ok:true,result:ph()};
+ answers.readSourcePage={ok:true,result:{checkpoint:cp,rows:[],total:0,nextOffset:null}};
+ answers.readAttributionHistory=q=>({ok:true,result:{scope:'REPRODUCED_STORED_DATES_ONLY',checkpoint:cp,total:2,offset:q.offset,nextOffset:q.offset===0?1:null,history:[{date:q.offset===0?'2026-12-11':'2026-12-10',status:'REPRODUCED_CURRENT_INPUT',pricePnl:3,fxPnl:2}]}});
+ const idle=()=>new Promise(r=>setImmediate(r)),click=async id=>{await get(id).onclick();await idle()},actions=()=>log.map(x=>x[1].action);
+ return {get,answers,click,idle,actions,log};
+}
+
+ let n=0,f=uiFixture();const ck=()=>n++;
+ assert(f.get('save').disabled&&f.get('attributionMore').disabled);await f.click('googleConnect');assert.deepEqual(f.actions(),['readDashboard']);assert(!f.get('attributionMore').disabled&&f.get('save').disabled&&f.get('registerInstrument').disabled);ck();
+ await f.click('attributionMore');assert.deepEqual(f.actions(),['readDashboard','readAttributionHistory']);assert(f.get('attributionStatus').textContent.includes('분리 확인 1일'));ck();
+ await f.click('refresh');assert.deepEqual(f.actions(),['readDashboard','readAttributionHistory','readSourcePage']);assert(!f.get('save').disabled&&!f.get('registerInstrument').disabled&&!f.get('attributionMore').disabled);ck();
+ await f.click('attributionMore');assert(f.get('attributionMore').disabled&&f.get('attributionStatus').textContent.includes('분리 확인 2일'));ck();
+ f=uiFixture();await f.click('googleConnect');f.answers.readSourcePage={ok:true,result:{checkpoint:next,rows:[],total:0,nextOffset:null}};await f.click('refresh');assert(f.get('attributionMore').disabled&&f.get('dashGraph').children.length===0);ck();
+ f=uiFixture();f.answers.readDashboard={ok:false,error:'CONFIRMED_ENTRY_ROUTE_UNAVAILABLE'};f.answers.readActivationHealth={ok:true,result:{mode:'STAGED',writesOpen:false}};await f.click('googleConnect');assert.deepEqual(f.actions(),['readDashboard','readActivationHealth']);assert(f.get('save').disabled&&f.get('dashboard').disabled&&f.get('attributionMore').disabled);ck();
+ f=uiFixture();f.answers.readDashboard={ok:false,error:'CONFIRMED_ENTRY_OWNER_SESSION_DENIED'};await f.click('googleConnect');assert(f.get('dashboard').disabled&&f.get('save').disabled&&f.get('status').textContent.includes('연결 실패'));ck();
+ f=uiFixture();f.get('epoch').value='ep';f.get('credential').value='key';await f.click('connect');assert.deepEqual(f.actions(),['readSourcePage']);assert.equal(f.log[0][0],'direct');assert(!f.get('save').disabled&&f.get('attributionMore').disabled);ck();
+ f=uiFixture();const g1=f.get('googleConnect').onclick(),g2=f.get('googleConnect').onclick();await Promise.all([g1,g2]);assert.deepEqual(f.actions(),['readDashboard']);await f.click('disconnect');assert(f.get('dashboard').disabled&&f.get('save').disabled&&f.get('attributionMore').disabled);ck();
+ f=uiFixture();await f.click('googleConnect');f.answers.readSourcePage=new Error('fixture');await f.click('refresh');assert(f.get('save').disabled&&f.get('attributionMore').disabled&&!f.get('dashboard').disabled);ck();
+ assert.equal(n,10);
+});
