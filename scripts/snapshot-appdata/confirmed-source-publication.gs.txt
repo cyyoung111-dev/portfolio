@@ -1060,6 +1060,15 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
   return {...v,receiptSha:ref.sha};
  }
  const authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+ if(/^2026-12-1[5-8]$/.test(today)&&['runPortfolioMorningKrxBackfill0845','runDailyPortfolioClose1900'].includes(handler)){
+  _ownerSelectDec18CollectionPlan734_(env,cfg,()=>{
+   const locked=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn()});
+   return locked.ownerIo.withVerifiedReadFence(()=>{
+    const c=locked.ownerIo.readOwnerControl();
+    return c.routeActive===true&&c.newWritersOpen===true&&c.legacyExcluded===true&&authority.inspect().pending===false;
+   });
+  });
+ }
  const readPlan=()=>{
   const raw=env.get(prefix+'market_source_plan_ref');
   if(raw===null)return null;
@@ -1808,54 +1817,119 @@ function _ownerPublishDec18MarketGas734_(handler,collected){
  });
 }
 
-// Complete the Monday plan transition only after both exact original jobs
-// have verified outcomes and the final publication's journal is read back.
-// The original plan remains pinned on any failure or uncertain result.
-function _ownerAdvanceDec18PlanGas734_(){
+// Select only the previously approved SOURCE_COLLECTION_ONLY successor.
+// This pointer is not a financial approval: only a VERIFIED transition
+// journal (created below after both 12/14 batches) can admit publication.
+function _readDec18FollowupPlan734_(env,cfg,policy){
+ const fail=()=>{throw Error('DEC18_TRANSITION_PLAN_UNVERIFIED');};
+ const h=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!h(policy?.followupPlanSha))fail();
+ const name='portfolio-owner-'+cfg.epoch+'-market-source-plan-'+policy.followupPlanSha+'.json',hits=env.find(name);
+ if(!Array.isArray(hits)||hits.length!==1||!/^[A-Za-z0-9_-]{15,180}$/.test(hits[0]?.id||''))fail();
+ const ref={id:hits[0].id,name,sha:policy.followupPlanSha},f=env.readAppData(ref);
+ if(!f||f.name!==name||env.hash(f.text)!==ref.sha)fail();
+ const plan=JSON.parse(f.text);
+ if(plan.kind!=='market-source-plan'||plan.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY'||plan.rollingApproval||
+    ['epoch','projectId','cloudAppId','packageSha'].some(k=>plan[k]!==cfg[k])||plan.expiresAt!==policy.expiresAt||
+    !Array.isArray(plan.jobs)||plan.jobs.length!==12)fail();
+ const seen=new Set();
+ for(const j of plan.jobs){
+  if(!j||!/^2026-12-1[5-8]$/.test(j.runDate||'')||j.runDayStatus!=='OPEN'||!h(j.calendarEvidenceSha))fail();
+  const prev='2026-12-'+(Number(j.runDate.slice(-2))-1);
+  let k;
+  if(j.kind==='NAV'&&j.handler==='runPortfolioMorningKrxBackfill0845'&&['F00001','F00002'].includes(j.code)&&
+     j.from===prev&&j.to===prev&&Array.isArray(j.closed)&&!j.closed.length)k=j.runDate+'|'+j.code;
+  else if(j.kind==='CLOSE'&&j.handler==='runDailyPortfolioClose1900'&&j.targetDate===j.runDate&&
+     j.session?.market==='KRX'&&j.session.date===j.targetDate&&j.session.verified===true&&j.session.status==='OPEN'&&
+     h(j.session.evidenceSha)&&j.nhUnadjustedReviewed===true&&h(j.nhContractSha))k=j.runDate+'|KRX';
+  else fail();
+  if(seen.has(k))fail();seen.add(k);
+ }
+ return ref;
+}
+function _dec18OriginalPlanRef734_(env,cfg,ref){
+ const sha='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655';
+ const name='portfolio-owner-'+cfg.epoch+'-market-source-plan-'+sha+'.json';
+ if(!ref||ref.sha!==sha||ref.name!==name||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id||''))
+  throw Error('DEC18_TRANSITION_OLD_PLAN');
+ const f=env.readAppData(ref);
+ if(!f||f.name!==name||env.hash(f.text)!==sha)throw Error('DEC18_TRANSITION_OLD_PLAN');
+ return ref;
+}
+// Called only after the existing source clock is authenticated. The change
+// below never writes the financial transition marker.
+function _ownerSelectDec18CollectionPlan734_(env,cfg,check){
  const dayAt=t=>new Date(t+9*3600000).toISOString().slice(0,10);
- if(dayAt(Date.now())!=='2026-12-14')return {outcome:'TRANSITION_NOT_DUE'};
- const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
- if(dayAt(env.now())!=='2026-12-14')return {outcome:'TRANSITION_NOT_DUE'};
- const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
- const prefix='confirmed_install_'+cfg.epoch+'_',planKey=prefix+'market_source_plan_ref',markerKey=prefix+'pilot734_plan_transition';
+ if(!/^2026-12-1[5-8]$/.test(dayAt(env.now())))return {outcome:'COLLECTION_TRANSITION_NOT_DUE'};
+ const prefix='confirmed_install_'+cfg.epoch+'_',key=prefix+'market_source_plan_ref',markerKey=prefix+'pilot734_plan_transition';
  return env.withUserLock(()=>{
-  const oldRaw=env.get(planKey),old=JSON.parse(oldRaw||'null');
+  const raw=env.get(key),current=JSON.parse(raw||'null');
   const policy=_readDec18UnattendedPolicy734_(env,cfg);
-  if(!policy||old?.sha!=='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655')return {outcome:'TRANSITION_NOT_REQUIRED'};
-  if(env.get(markerKey)!==null)return {outcome:'TRANSITION_MARKER_EXISTS'};
+  if(!policy||!current)return {outcome:'COLLECTION_TRANSITION_NOT_BOUND'};
+  if(current.sha===policy.followupPlanSha)return {outcome:'COLLECTION_PLAN_ALREADY_SELECTED'};
+  if(current.sha!=='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655')return {outcome:'COLLECTION_PLAN_UNCHANGED'};
+  // A marker-first interrupted write must be recovered through the
+  // financially verified transition below, not unlocked by this fallback.
+  if(env.get(markerKey)!==null)return {outcome:'COLLECTION_TRANSITION_MARKER_HELD'};
+  _dec18OriginalPlanRef734_(env,cfg,current);
+  const next=_readDec18FollowupPlan734_(env,cfg,policy);
+  if(typeof check!=='function'||check()!==true)return {outcome:'COLLECTION_TRANSITION_FENCE_HELD'};
+  if(env.get(key)!==raw||env.get(markerKey)!==null||env.now()>=policy.expiresAt||
+     _readDec18UnattendedPolicy734_(env,cfg)?.policySha!==policy.policySha)
+   throw Error('DEC18_COLLECTION_POINTER_DRIFT');
+  const body=JSON.stringify(next);
+  env.set(key,body);
+  if(env.get(key)!==body)throw Error('DEC18_COLLECTION_POINTER_UNCERTAIN');
+  return {outcome:'COLLECTION_PLAN_SELECTED_NO_PUBLICATION',planSha:next.sha};
+ });
+}
+
+// Reconcile the verified 12/14 evidence until the existing approval expires.
+// A collection-only switch can precede this, but cannot bypass the journals.
+function _ownerAdvanceDec18PlanGas734_(){
+ const dayAt=t=>new Date(t+9*3600000).toISOString().slice(0,10),due=t=>/^2026-12-1[4-8]$/.test(dayAt(t));
+ if(!due(Date.now()))return {outcome:'TRANSITION_NOT_DUE'};
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ if(!due(env.now()))return {outcome:'TRANSITION_NOT_DUE'};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const root='confirmed_install_'+cfg.epoch+'_',planKey=root+'market_source_plan_ref',markerKey=root+'pilot734_plan_transition';
+ const oldSha='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655';
+ const seenClose=_dec18ReadBatch734_(env,cfg,'2026-12-14','runDailyPortfolioClose1900');
+ if(env.get(markerKey)===null&&seenClose?.complete!==true)return {outcome:'TRANSITION_BATCHES_PENDING'};
+ return env.withUserLock(()=>{
+  const activeRaw=env.get(planKey),active=JSON.parse(activeRaw||'null'),markerRaw=env.get(markerKey),marker=JSON.parse(markerRaw||'null');
+  const policy=_readDec18UnattendedPolicy734_(env,cfg);
+  if(!policy||![oldSha,policy.followupPlanSha].includes(active?.sha))return {outcome:'TRANSITION_NOT_REQUIRED'};
+  const nextActive=active.sha===policy.followupPlanSha;
+  if(markerRaw!==null&&(!marker||marker.state!=='VERIFIED'||marker.oldPlanSha!==oldSha||
+    marker.policySha!==policy.policySha||marker.planSha!==policy.followupPlanSha))return {outcome:'TRANSITION_MARKER_HELD'};
+  if(marker&&nextActive)return {outcome:'TRANSITION_ALREADY_VERIFIED'};
   const morning=_dec18ReadBatch734_(env,cfg,'2026-12-14','runPortfolioMorningKrxBackfill0845');
   const close=_dec18ReadBatch734_(env,cfg,'2026-12-14','runDailyPortfolioClose1900');
   if(!morning||!close||morning.complete!==true||close.complete!==true||
     morning.policySha!==policy.policySha||close.policySha!==policy.policySha||
     !['VERIFIED_READBACK','VERIFIED_UNCHANGED'].includes(morning.state)||
     !['PERSISTED','VERIFIED_UNCHANGED'].includes(close.state))return {outcome:'TRANSITION_BATCHES_PENDING'};
-  const original=env.readAppData(old);
-  if(!original||original.name!==old.name||env.hash(original.text)!==old.sha)throw Error('DEC18_TRANSITION_OLD_PLAN');
-  const oldPlan=JSON.parse(original.text);
-  if(!Number.isSafeInteger(oldPlan.expiresAt)||env.now()>=oldPlan.expiresAt)throw Error('DEC18_TRANSITION_OLD_EXPIRED');
-  const name='portfolio-owner-'+cfg.epoch+'-market-source-plan-'+policy.followupPlanSha+'.json',hits=env.find(name);
-  if(!Array.isArray(hits)||hits.length!==1)throw Error('DEC18_TRANSITION_PLAN_LOOKUP');
-  const next={id:hits[0].id,name,sha:policy.followupPlanSha},raw=env.readAppData(next);
-  if(!raw||raw.name!==name||env.hash(raw.text)!==next.sha)throw Error('DEC18_TRANSITION_PLAN_DIGEST');
-  const plan=JSON.parse(raw.text);
-  if(plan.kind!=='market-source-plan'||plan.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY'||
-     ['epoch','projectId','cloudAppId','packageSha'].some(k=>plan[k]!==cfg[k])||plan.expiresAt!==policy.expiresAt)throw Error('DEC18_TRANSITION_PLAN_IDENTITY');
+  if(!nextActive)_dec18OriginalPlanRef734_(env,cfg,active);
+  const next=_readDec18FollowupPlan734_(env,cfg,policy);
+  if(nextActive&&!same(active,next))throw Error('DEC18_TRANSITION_POINTER_UNVERIFIED');
   const locked={...env,withUserLock:fn=>fn()},p=_makeConfirmedInstalledOwnerPorts_(locked),
    a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),runtime=_openConfirmedPortfolioGasRuntime_(cfg);
   const impact=p.ownerIo.withVerifiedReadFence(()=>{
    const c=p.ownerIo.readOwnerControl();if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)throw Error('DEC18_TRANSITION_FENCE');
    return _dec18VerifyCurrentImpact734_(p,a,runtime);
   });
-  if(!_dec18BatchImpactMatches734_(close,impact))return {outcome:'TRANSITION_IMPACT_UNVERIFIED'};
-  if(env.get(planKey)!==oldRaw||env.now()>=oldPlan.expiresAt||_readDec18UnattendedPolicy734_(env,cfg)?.policySha!==policy.policySha)
-   throw Error('DEC18_TRANSITION_DRIFT');
-  const marker=JSON.stringify({state:'VERIFIED',policySha:policy.policySha,planSha:next.sha,oldPlanSha:old.sha,
+  if(!_dec18BatchImpactMatches734_(close,impact)||marker&&
+     (!same(marker.source,impact.source)||marker.sourceReviewSha!==impact.sourceReviewSha))
+   return {outcome:'TRANSITION_IMPACT_UNVERIFIED'};
+  if(env.get(planKey)!==activeRaw||env.get(markerKey)!==markerRaw||env.now()>=policy.expiresAt||
+     _readDec18UnattendedPolicy734_(env,cfg)?.policySha!==policy.policySha)throw Error('DEC18_TRANSITION_DRIFT');
+  const body=markerRaw||JSON.stringify({state:'VERIFIED',policySha:policy.policySha,planSha:next.sha,oldPlanSha:oldSha,
    source:impact.source,publicationSha:impact.publicationSha,sourceReviewSha:impact.sourceReviewSha,verifiedAt:env.now()});
-  env.set(markerKey,marker);
-  if(env.get(markerKey)!==marker||env.get(planKey)!==oldRaw)throw Error('DEC18_TRANSITION_MARKER_UNCERTAIN');
-  env.set(planKey,JSON.stringify(next));
-  if(env.get(planKey)!==JSON.stringify(next))throw Error('DEC18_TRANSITION_POINTER_UNCERTAIN');
-  return {outcome:'TRANSITION_VERIFIED',planSha:next.sha,source:impact.source};
+  if(!marker)env.set(markerKey,body);
+  if(env.get(markerKey)!==body||env.get(planKey)!==activeRaw)throw Error('DEC18_TRANSITION_MARKER_UNCERTAIN');
+  if(!nextActive){env.set(planKey,JSON.stringify(next));if(env.get(planKey)!==JSON.stringify(next))throw Error('DEC18_TRANSITION_POINTER_UNCERTAIN');}
+  return {outcome:marker?'TRANSITION_POINTER_RECOVERED':'TRANSITION_VERIFIED',planSha:next.sha,source:impact.source};
  });
 }
 

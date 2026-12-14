@@ -1539,3 +1539,72 @@ test('initial close setup blocks bad evidence, scope, approval and live fence be
   const f=firstCloseSetupFixture();edit(f);assert.throws(f.run,/ROLLING_FIRST_CLOSE_/);assert.deepEqual(f.counts(),[0,0]);
  }
 });
+
+function dec18TransitionFixture(){
+ const codes=['F00001','F00002'],oldSha='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655';
+ const cfg={epoch:'test-collect-plan',projectId:'project',cloudAppId:'cloud',packageSha:hash('pkg')};
+ const props=new Map(),files=new Map(),writes=[],prefix='confirmed_install_'+cfg.epoch+'_';
+ const start=Date.parse('2026-12-14T00:00:00+09:00'),end=Date.parse('2026-12-18T23:59:00+09:00');
+ let now=Date.parse('2026-12-15T08:40:00+09:00'),source={sourceGeneration:6,manifestSha:hash('gen6')},refusePointer=false;
+ const sourceReviewSha=hash('recovered original proof'),publicationSha=hash('publication');
+ const name=(k,sha)=>'portfolio-owner-'+cfg.epoch+'-'+k+'-'+sha+'.json';
+ function put(kind,data,over){
+  const text=JSON.stringify({...cfg,...data,kind}),sha=over||hash(text),r={sha,id:'fixture-'+sha.slice(0,16),name:name(kind,sha)};
+  files.set(r.id,{text,name:r.name});return r;
+ }
+ const original=put('market-source-plan',{fixture:'original preapproved commitment'},oldSha),oldfile=files.get(original.id);
+ const jobs=[];
+ for(let d=15;d<=18;d++){
+  const date='2026-12-'+d,prev='2026-12-'+(d-1);
+  const shared={runDate:date,runDayStatus:'OPEN',calendarEvidenceSha:hash(date)};
+  for(const code of codes)jobs.push({...shared,code,kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',from:prev,to:prev,closed:[]});
+  jobs.push({...shared,kind:'CLOSE',handler:'runDailyPortfolioClose1900',targetDate:date,nhUnadjustedReviewed:true,nhContractSha:hash('NH'),
+   session:{market:'KRX',date,verified:true,status:'OPEN',evidenceSha:hash('session')}});
+ }
+ const follow=put('market-source-plan',{ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',expiresAt:end,jobs});
+ const policy=put('unattended-policy-734',{ownerApproved:true,approvalReceipt:'issue734-comment-7666075047',state:'ACTIVE',notBefore:start,expiresAt:end,followupPlanSha:follow.sha});
+ const pointer=prefix+'market_source_plan_ref',marker=prefix+'pilot734_plan_transition';
+ props.set(pointer,JSON.stringify(original));props.set(prefix+'unattended_policy_ref',JSON.stringify(policy));props.set('confirmed_install_config_v1',JSON.stringify(cfg));
+ const env={projectId:()=>cfg.projectId,now:()=>now,hash:s=>s===oldfile.text?oldSha:hash(s),withUserLock:f=>f(),get:k=>props.get(k)??null,
+  set(k,v){writes.push(k);if(refusePointer&&k===pointer)throw Error('FIXTURE_POINTER_WRITE');props.set(k,v);},
+  readAppData:r=>files.get(r.id),find:n=>n===follow.name?[follow]:[]};
+ const sandbox=vm.createContext({Date:class extends Date{static now(){return now;}},_ownerControlRecordGasEnv1680_:()=>env,
+  _confirmedInputCanonical_:JSON.stringify,_makeConfirmedInputAuthority_:()=>({}),_confirmedInputGasPort_:()=>({}),_openConfirmedPortfolioGasRuntime_:()=>({}),
+  _makeConfirmedInstalledOwnerPorts_:()=>({ownerIo:{withVerifiedReadFence:f=>f(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true})}})});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),sandbox);
+ sandbox._dec18VerifyCurrentImpact734_=()=>({source,sourceReviewSha,publicationSha,dates:['2026-12-14']});
+ const choose=(check=()=>true)=>sandbox._ownerSelectDec18CollectionPlan734_(env,cfg,check);
+ const advance=()=>sandbox._ownerAdvanceDec18PlanGas734_();
+ const receipts=()=>{
+  const base={policySha:policy.sha,source,sourceReviewSha,publicationSha,impactDates:['2026-12-14'],complete:true};
+  props.set(sandbox._dec18JournalKey734_(cfg,'2026-12-14','runPortfolioMorningKrxBackfill0845'),JSON.stringify({...base,state:'VERIFIED_READBACK'}));
+  props.set(sandbox._dec18JournalKey734_(cfg,'2026-12-14','runDailyPortfolioClose1900'),JSON.stringify({...base,state:'PERSISTED'}));
+ };
+ return {props,files,pointer,marker,follow,original,choose,advance,receipts,writes,
+  setNow:v=>{now=Date.parse(v);},drift:()=>{source={...source,sourceGeneration:7};},blockWrite:v=>{refusePointer=v;}};
+}
+test('Dec18 continuity selects only exact approved collection plan with no financial marker after midnight',()=>{
+ const h=dec18TransitionFixture();
+ h.setNow('2026-12-14T23:59:59+09:00');assert.equal(h.choose().outcome,'COLLECTION_TRANSITION_NOT_DUE');assert.equal(h.writes.length,0);
+ h.setNow('2026-12-15T08:40:00+09:00');
+ assert.equal(h.choose(()=>false).outcome,'COLLECTION_TRANSITION_FENCE_HELD');assert.equal(h.writes.length,0);
+ assert.equal(h.choose().outcome,'COLLECTION_PLAN_SELECTED_NO_PUBLICATION');
+ assert.deepEqual(JSON.parse(h.props.get(h.pointer)),h.follow);assert.equal(h.props.has(h.marker),false);
+ assert.equal(h.choose().outcome,'COLLECTION_PLAN_ALREADY_SELECTED');assert.deepEqual(h.writes,[h.pointer]);
+ assert.equal(h.advance().outcome,'TRANSITION_BATCHES_PENDING');assert.equal(h.props.has(h.marker),false);
+ h.receipts();assert.equal(h.advance().outcome,'TRANSITION_VERIFIED');assert.equal(JSON.parse(h.props.get(h.marker)).state,'VERIFIED');
+ assert.deepEqual(h.writes,[h.pointer,h.marker]);
+ h.setNow('2026-12-19T00:00:00+09:00');assert.equal(h.advance().outcome,'TRANSITION_NOT_DUE');
+});
+test('Dec18 continuity reconciles marker-first failure only after both journals and live impact agree',()=>{
+ const f=dec18TransitionFixture();f.receipts();f.blockWrite(true);
+ assert.throws(f.advance,/FIXTURE_POINTER_WRITE/);assert.deepEqual(JSON.parse(f.props.get(f.pointer)),f.original);
+ assert.equal(JSON.parse(f.props.get(f.marker)).state,'VERIFIED');
+ assert.equal(f.choose().outcome,'COLLECTION_TRANSITION_MARKER_HELD');
+ f.blockWrite(false);assert.equal(f.advance().outcome,'TRANSITION_POINTER_RECOVERED');
+ assert.equal(f.advance().outcome,'TRANSITION_ALREADY_VERIFIED');
+ const stale=dec18TransitionFixture();stale.receipts();stale.drift();
+ assert.equal(stale.advance().outcome,'TRANSITION_IMPACT_UNVERIFIED');assert.equal(stale.writes.length,0);
+ const bad=dec18TransitionFixture();bad.files.get(bad.follow.id).text+=' ';
+ assert.throws(()=>bad.choose(),/DEC18_TRANSITION_PLAN_UNVERIFIED/);assert.equal(bad.writes.length,0);
+});
