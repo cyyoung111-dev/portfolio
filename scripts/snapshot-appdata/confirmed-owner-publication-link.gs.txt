@@ -54,7 +54,8 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
     const batch=_prepareRollingScheduledMarketBatch734_(env,cfg,authority,expected,approval.extractRefs,calculate,approval.consumerSha);
     _verifyRollingPublicationReplay734_(cfg,batch,review,env.hash);
    }else{
-    const batch=approval.sourceKind==='FX'?_prepareDec18KmbBatch734_(env,cfg,authority,expected,approval.extractRefs,calculate):
+    const batch=approval.sourceKind==='FX'?_prepareDec18KmbBatch734_(env,cfg,authority,expected,approval.extractRefs,calculate,undefined,
+     review.approvalOrigin==='ROLLING_KMB_OWNER_POLICY'):
      _prepareDec18ScheduledMarketBatch734_(env,cfg,authority,expected,approval.extractRefs,calculate);
     if(approval.sourceKind==='FX'&&!same(batch.fxDateProofRef,approval.fxDateProofRef))fail('FX_DATE_PROOF');
     if(batch.outcome!=='PREPARED_NOT_LINKED'||!same(batch.prepared.data,review.data)||

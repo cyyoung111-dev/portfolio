@@ -339,24 +339,87 @@ function _ownerPinDec18KmbDateProofGas734_(ref){
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
  return _ownerPinDec18KmbDateProof734_(env,cfg,ref);
 }
+// The owner pins one immutable reviewed calendar/date contract for this lane.
+// Period HTML/XLS remains collected by the existing fenced KMB collector.
+function _rollingKmbPolicyKey734_(cfg){return 'confirmed_install_'+cfg.epoch+'_rolling_kmb_mar_policy_ref';}
+function _readRollingKmbPolicy734_(env,cfg,ref=null,at=env.now()){
+ const fail=()=>{throw Error('ROLLING_KMB_POLICY_UNVERIFIED');};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const date=x=>typeof x==='string'&&/^2026-12-(?:19|2[0-9]|3[01])$/.test(x);
+ const dayAt=t=>new Date(t+9*3600000).toISOString().slice(0,10);
+ const key=_rollingKmbPolicyKey734_(cfg),raw=ref?null:env.get(key);
+ if(!ref&&raw===null)return null;
+ if(env.projectId()!==cfg.projectId||(at!==null&&!Number.isSafeInteger(at)))fail();
+ const p=ref||JSON.parse(raw);
+ if(!p||!hex(p.sha)||!/^[A-Za-z0-9_-]{15,180}$/.test(p.id||'')||
+   p.name!=='portfolio-owner-'+cfg.epoch+'-rolling-kmb-mar-policy-'+p.sha+'.json')fail();
+ const file=env.readAppData(p);
+ if(!file||file.name!==p.name||env.hash(file.text)!==p.sha)fail();
+ const b=JSON.parse(file.text),from=Date.parse(b.start+'T00:00:00+09:00'),to=Date.parse(b.end+'T00:00:00+09:00')+86400000;
+ if(b.kind!=='rolling-kmb-mar-policy'||b.ownerApproved!==true||
+    !/^issue734-comment-[0-9]{8,}$/.test(b.approvalReceipt||'')||
+    ['epoch','projectId','cloudAppId','packageSha'].some(k=>b[k]!==cfg[k])||
+    b.provider!=='KMB_MAR_2026'||b.method!=='MAR'||b.currency!=='USD'||
+    b.handler!=='runPortfolioCloseBackfill2210'||!date(b.start)||!date(b.end)||from>=to||
+    !Number.isSafeInteger(b.expiresAt)||b.expiresAt>to||b.expiresAt<=from||
+    !hex(b.calendarEvidenceSha)||!Array.isArray(b.days)||b.days.length!==(to-from)/86400000)fail();
+ for(let i=0;i<b.days.length;i++){
+  const d=b.days[i],day=dayAt(from+i*86400000),weekday=new Date(day+'T00:00:00Z').getUTCDay();
+  if(!d||d.runDate!==day||!['OPEN','CLOSED'].includes(d.calendarStatus)||!hex(d.calendarDayEvidenceSha))fail();
+  if(d.calendarStatus==='OPEN'&&(weekday===0||weekday===6||d.effectiveDate!==day||d.referenceDate!==day||
+    typeof d.publishedDate!=='string'||!/^2026-12-(?:0[1-9]|[12][0-9]|3[01])$/.test(d.publishedDate)||
+    d.publishedDate>day||!hex(d.effectiveDateProofSha)))fail();
+ }
+ if(!ref&&env.get(key)!==raw)fail();
+ return (at===null?env.now()<b.expiresAt:at>=from&&at<b.expiresAt)?{...b,policySha:p.sha,policyRef:p}:null;
+}
+function _rollingKmbPriorUncertain734_(env,cfg,policy,today){
+ return policy.days.some(d=>d.runDate<today&&
+  _dec18ReadBatch734_(env,cfg,d.runDate,policy.handler)?.state==='STARTED');
+}
+function _rollingKmbDay734_(policy,today){
+ const d=policy?.days.find(x=>x.runDate===today);if(!d)return null;
+ return {ref:policy.policyRef,body:{...d,calendarEvidenceSha:policy.calendarEvidenceSha,
+  closed:policy.days.filter(x=>x.calendarStatus==='CLOSED').map(x=>x.runDate),expiresAt:policy.expiresAt}};
+}
+// Editor-only install of an already retained reviewed policy, never a payload
+// or a write authority supplied by a clock/HTTP caller.
+function _ownerPinRollingKmbPolicyGas734_(ref){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ const key=_rollingKmbPolicyKey734_(cfg),raw=JSON.stringify(ref);
+ return env.withUserLock(()=>{
+  const current=env.get(key);
+  if(current!==null&&_confirmedInputCanonical_(JSON.parse(current))!==_confirmedInputCanonical_(ref))
+   throw Error('ROLLING_KMB_POLICY_ALREADY_PINNED');
+  const candidate=_readRollingKmbPolicy734_(env,cfg,ref,null);
+  if(!candidate)throw Error('ROLLING_KMB_POLICY_INACTIVE');
+  if(current===null)env.set(key,raw);
+  if(env.get(key)!==(current??raw)||_readRollingKmbPolicy734_(env,cfg,null,null)?.policySha!==candidate.policySha)
+   throw Error('ROLLING_KMB_POLICY_PIN_UNCERTAIN');
+  return {outcome:current===null?'PINNED':'ALREADY_PINNED',policySha:candidate.policySha};
+ });
+}
+
 function _dec18KmbGasCodec734_(){
  return {hashBytes:b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join(''),
   decodeRaw:s=>Utilities.base64Decode(s),decodeText:b=>Utilities.newBlob(b).getDataAsString('UTF-8')};
 }
 // Replay only the exact retained official source and date proof, in the
 // existing authority, against the current committed inputs and snapshots.
-function _prepareDec18KmbBatch734_(env,cfg,authority,expected,refs,calculate,codec){
+function _prepareDec18KmbBatch734_(env,cfg,authority,expected,refs,calculate,codec,rolling=false){
  const fail=()=>{throw Error('DEC18_KMB_BATCH');};
  const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
  const h=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
- const policy=_readDec18UnattendedPolicy734_(env,cfg),today=new Date(env.now()+9*3600000).toISOString().slice(0,10);
+ const readPolicy=()=>rolling?_readRollingKmbPolicy734_(env,cfg):_readDec18UnattendedPolicy734_(env,cfg);
+ const readProof=(p,t)=>rolling?_rollingKmbDay734_(p,t):_readDec18KmbDateProof734_(env,cfg,p,t);
+ const policy=readPolicy(),today=new Date(env.now()+9*3600000).toISOString().slice(0,10);
  if(!policy)return {outcome:'NO_POLICY'};
- const proof=_readDec18KmbDateProof734_(env,cfg,policy,today);
+ const proof=readProof(policy,today);
  if(!proof||proof.body.calendarStatus!=='OPEN')return {outcome:'FX_DATE_PROOF_REQUIRED'};
  const root='confirmed_install_'+cfg.epoch+'_',ptr=()=>JSON.parse(env.get(root+'control_ref')||'null');
- const plan=JSON.parse(env.get(root+'market_source_plan_ref')||'null'),transition=JSON.parse(env.get(root+'pilot734_plan_transition')||'null');
- if(plan?.sha!==policy.followupPlanSha||transition?.state!=='VERIFIED'||
-    transition.policySha!==policy.policySha||transition.planSha!==plan.sha)return {outcome:'FX_WAIT_DOMESTIC_TRANSITION'};
+ const plan=rolling?{sha:policy.policySha}:JSON.parse(env.get(root+'market_source_plan_ref')||'null'),transition=JSON.parse(env.get(root+'pilot734_plan_transition')||'null');
+ if(!rolling&&(plan?.sha!==policy.followupPlanSha||transition?.state!=='VERIFIED'||
+    transition.policySha!==policy.policySha||transition.planSha!==plan.sha))return {outcome:'FX_WAIT_DOMESTIC_TRANSITION'};
  const before=authority.inspect();
  if(!expected||!same(ptr(),expected)||before.pending!==false||!Array.isArray(refs)||refs.length!==1)fail();
  const ref=refs[0];
@@ -377,34 +440,43 @@ function _prepareDec18KmbBatch734_(env,cfg,authority,expected,refs,calculate,cod
   {expectedSource:before.source,rawSha:v.rawSha,calendarEvidenceSha:proof.ref.sha,closed:v.closed,today,target:today,first:v.first,sourceMode:v.sourceMode},
   bytes,{...io,hash:env.hash,calculate});
  if(!same(authority.inspect(),before)||!same(ptr(),expected)||
-    _readDec18UnattendedPolicy734_(env,cfg)?.policySha!==policy.policySha||
-    _readDec18KmbDateProof734_(env,cfg,policy,today)?.ref.sha!==proof.ref.sha||
-    JSON.parse(env.get(root+'market_source_plan_ref')||'null')?.sha!==plan.sha)fail();
+    readPolicy()?.policySha!==policy.policySha||
+    readProof(policy,today)?.ref.sha!==proof.ref.sha||
+    (!rolling&&JSON.parse(env.get(root+'market_source_plan_ref')||'null')?.sha!==plan.sha))fail();
  if(p.outcome!=='PREPARED_NOT_LINKED')return p;
- // The limited unattended approval covers the exact run/evaluation date,
- // not an inferred historical catch-up or a new exchange-rate methodology.
- if(p.added.length!==1||p.added[0][0]!==today)return {outcome:'FX_HISTORICAL_REVIEW_REQUIRED'};
- const run={runDate:today,targetDate:today,kind:'FX',route:'runPortfolioCloseBackfill2210',planSha:plan.sha,
-  expectedSource:before.source,controlSha:expected.sha};
- const sourceProof={source:before.source,planSha:plan.sha,outcome:'VERIFIED_CHANGED',provider:'KMB_MAR_2026',
-  currency:'USD',method:'MAR',rawSha:v.rawSha,resultSha:ref.sha,calendarSha:proof.body.calendarEvidenceSha,
-  coverageSha:env.hash(canonical(p.evidence)),impactSha:env.hash(canonical(p.impacts)),providerReceiptSha:ref.sha,
-  publishedDate:proof.body.publishedDate,effectiveDate:today,effectiveDateProofSha:proof.body.effectiveDateProofSha};
+ // Pilot stays exact-day only. The rolling lane can catch up only dates
+ // covered by the SAME reviewed policy and exact retained source bytes.
+ if(!rolling&&(p.added.length!==1||p.added[0][0]!==today))return {outcome:'FX_HISTORICAL_REVIEW_REQUIRED'};
+ const days=p.added.map(row=>rolling?_rollingKmbDay734_(policy,row[0])?.body:proof.body);
+ if(days.some(d=>d?.calendarStatus!=='OPEN'))return {outcome:'FX_HISTORICAL_REVIEW_REQUIRED'};
+ const coverageSha=env.hash(canonical(p.evidence)),impactSha=env.hash(canonical(p.impacts));
+ const proofs=days.map((d,i)=>{
+  const targetDate=p.added[i][0];
+  const run={runDate:today,targetDate,kind:'FX',route:'runPortfolioCloseBackfill2210',planSha:plan.sha,
+   expectedSource:before.source,controlSha:expected.sha};
+  const dataProof={source:before.source,planSha:plan.sha,outcome:'VERIFIED_CHANGED',provider:'KMB_MAR_2026',
+   currency:'USD',method:'MAR',rawSha:v.rawSha,resultSha:ref.sha,calendarSha:d.calendarEvidenceSha,
+   coverageSha,impactSha,providerReceiptSha:ref.sha,publishedDate:d.publishedDate,effectiveDate:targetDate,
+   effectiveDateProofSha:d.effectiveDateProofSha};
+  return {run,proof:dataProof};
+ });
  return {outcome:'PREPARED_NOT_LINKED',linked:false,policySha:policy.policySha,planSha:plan.sha,
-  controlSha:expected.sha,prepared:p,proofs:[{run,proof:sourceProof}],fxDateProofRef:proof.ref};
+  controlSha:expected.sha,prepared:p,proofs,fxDateProofRef:proof.ref};
 }
-// Invoked only by the existing authenticated 22:10 clock, after the
-// domestic plan transition. Network collection never holds the UserLock.
+// Invoked only by the existing authenticated 22:10 clock. The pilot keeps
+// its domestic gate; rolling FX is independent. No UserLock over fetch.
 function _ownerRunScheduledKmbFxGas734_(handler,event){
  if(handler!=='runPortfolioCloseBackfill2210')return {outcome:'FX_NOT_APPLICABLE'};
- // Reject non-pilot dates before opening owner ports or reading control records.
+ // Reject unsupported methodology/date before opening owner ports.
  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
- if(!/^2026-12-1[4-8]$/.test(today))return {outcome:'FX_NOT_APPLICABLE'};
+ const rolling=/^2026-12-(?:19|2[0-9]|3[01])$/.test(today);
+ if(!rolling&&!/^2026-12-1[4-8]$/.test(today))return {outcome:today>='2027-01-01'?'FX_METHOD_UNVERIFIED':'FX_NOT_APPLICABLE'};
  const owner=_confirmedInstalledPorts_(),cfg=owner.cfg,env=_ownerControlRecordGasEnv1680_();
  const root='confirmed_install_'+cfg.epoch+'_';
- const policy=_readDec18UnattendedPolicy734_(env,cfg);
+ const policy=rolling?_readRollingKmbPolicy734_(env,cfg):_readDec18UnattendedPolicy734_(env,cfg);
  if(!policy)return {outcome:'FX_NO_POLICY'};
- const proof=_readDec18KmbDateProof734_(env,cfg,policy,today);
+ if(rolling&&_rollingKmbPriorUncertain734_(env,cfg,policy,today))return {outcome:'FX_RECOVERY_REQUIRED'};
+ const proof=rolling?_rollingKmbDay734_(policy,today):_readDec18KmbDateProof734_(env,cfg,policy,today);
  if(!proof||proof.body.calendarStatus!=='OPEN')return {outcome:proof?'FX_CLOSED':'FX_DATE_PROOF_REQUIRED'};
  const key=_dec18JournalKey734_(cfg,today,handler);
  const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
@@ -415,8 +487,8 @@ function _ownerRunScheduledKmbFxGas734_(handler,event){
    now:owner.operatingIo.now,hash:owner.operatingIo.hash,runNonce:owner.operatingIo.runNonce});
   if(env.get(key)!==null)return {outcome:'FX_ALREADY_ATTEMPTED'};
   const plan=JSON.parse(env.get(root+'market_source_plan_ref')||'null'),marker=JSON.parse(env.get(root+'pilot734_plan_transition')||'null');
-  if(plan?.sha!==policy.followupPlanSha||marker?.state!=='VERIFIED'||marker.policySha!==policy.policySha||
-     marker.planSha!==plan.sha)return {outcome:'FX_WAIT_DOMESTIC_TRANSITION'};
+  if(!rolling&&(plan?.sha!==policy.followupPlanSha||marker?.state!=='VERIFIED'||marker.policySha!==policy.policySha||
+     marker.planSha!==plan.sha))return {outcome:'FX_WAIT_DOMESTIC_TRANSITION'};
   const prior=_dec18VerifyCurrentImpact734_(owner,a,_openConfirmedPortfolioGasRuntime_(cfg));
   return {expected:JSON.parse(env.get(root+'control_ref')),source:prior.source};
  });
@@ -426,6 +498,7 @@ function _ownerRunScheduledKmbFxGas734_(handler,event){
  const codec=_dec18KmbGasCodec734_(),r=_ownerCollectReviewedKmbFx734_(env,owner,a,cap.expected,request,
   _ownerCollectKmbDatedMar734_,b=>Utilities.base64Encode(b),codec.hashBytes);
  if(!r.rawRef||!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(r.outcome))return r;
- return {outcome:'KMB_PILOT_SOURCE_CHECKED',rawRef:r.rawRef,
-  pilotPublication:_ownerPublishDec18MarketGas734_(handler,{outcome:'KMB_PILOT_SOURCE_CHECKED',rawRef:r.rawRef})};
+ const outcome=rolling?'KMB_ROLLING_SOURCE_CHECKED':'KMB_PILOT_SOURCE_CHECKED';
+ const publication=_ownerPublishDec18MarketGas734_(handler,{outcome,rawRef:r.rawRef,...(rolling?{policySha:policy.policySha}:{})});
+ return {outcome,rawRef:r.rawRef,[rolling?'rollingFxPublication':'pilotPublication']:publication};
 }

@@ -1590,7 +1590,7 @@ function _prepareDec18ScheduledMarketBatch734_(env,cfg,authority,expected,refs,c
 // Separate delegated approval from individual owner-reviewed data.
 function _dec18PolicyRecordShape734_(v){
  const h=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),a=v?.policyApproval;
- return !!(v&&v.ownerReviewed===false&&v.approvalOrigin==='DEC18_OWNER_POLICY'&&
+ return !!(v&&v.ownerReviewed===false&&['DEC18_OWNER_POLICY','ROLLING_KMB_OWNER_POLICY'].includes(v.approvalOrigin)&&
   ['publication','publication-review','readiness','operating-readiness-review'].includes(v.kind)&&
   a&&a.policyRef&&h(a.policyRef.sha)&&Number.isSafeInteger(a.acceptedAt)&&
   h(a.planSha)&&h(a.controlSha)&&h(a.dataSha)&&h(a.evidenceSha)&&h(a.targetsSha)&&
@@ -1606,14 +1606,20 @@ function _verifyDec18PolicyRecord734_(env,cfg,v,active=false){
  const fail=()=>{throw Error('DEC18_POLICY_PUBLICATION_PROVENANCE');};
  if(!_dec18PolicyRecordShape734_(v))fail();
  const a=v.policyApproval,canonical=_confirmedInputCanonical_,same=(x,y)=>canonical(x)===canonical(y);
+ const rolling=v.approvalOrigin==='ROLLING_KMB_OWNER_POLICY';
  const key='confirmed_install_'+cfg.epoch+'_unattended_policy_ref';
- const policy=_readDec18UnattendedPolicy734_({...env,now:()=>a.acceptedAt,
-  get:k=>k===key?JSON.stringify(a.policyRef):env.get(k)},cfg);
+ const policy=rolling?_readRollingKmbPolicy734_(env,cfg,a.policyRef,a.acceptedAt):
+  _readDec18UnattendedPolicy734_({...env,now:()=>a.acceptedAt,
+   get:k=>k===key?JSON.stringify(a.policyRef):env.get(k)},cfg);
  if(!policy||policy.policySha!==a.policyRef.sha||a.acceptedAt>env.now())fail();
  const day=new Date(a.acceptedAt+9*3600000).toISOString().slice(0,10);
  const old='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655';
- if(day==='2026-12-14'&&a.sourceKind!=='FX'?a.planSha!==old:a.planSha!==policy.followupPlanSha)fail();
- if(a.sourceKind==='FX'&&(!a.fxDateProofRef||!hex(a.fxDateProofRef.sha)))fail();
+ const proof=rolling?_rollingKmbDay734_(policy,day):null;
+ if(rolling){
+  if(a.sourceKind!=='FX'||a.planSha!==policy.policySha||a.extractRefs.length!==1||
+     proof?.body.calendarStatus!=='OPEN'||!same(a.fxDateProofRef,proof.ref))fail();
+ }else if(day==='2026-12-14'&&a.sourceKind!=='FX'?a.planSha!==old:a.planSha!==policy.followupPlanSha)fail();
+ if(a.sourceKind==='FX'&&!/^[a-f0-9]{64}$/.test(a.fxDateProofRef?.sha||''))fail();
  if(v.kind==='publication'||v.kind==='publication-review'){
   if(!same(v.expectedSource,a.expectedSource)||env.hash(canonical(v.data))!==a.dataSha||
      env.hash(canonical(v.evidence))!==a.evidenceSha||v.expiresAt>policy.expiresAt)fail();
@@ -1621,7 +1627,10 @@ function _verifyDec18PolicyRecord734_(env,cfg,v,active=false){
  }
  if(v.kind==='operating-readiness-review'&&(!same(v.source,a.nextSource)||
     v.sourceEvidenceSha!==a.evidenceSha||v.collectionEvidenceSha!==a.proofsSha))fail();
- if(active){
+ if(active&&rolling){
+  const pinned=_readRollingKmbPolicy734_(env,cfg);
+  if(!pinned||pinned.policySha!==policy.policySha)fail();
+ }else if(active){
   const pinned=_readDec18UnattendedPolicy734_(env,cfg);
   const plan=JSON.parse(env.get('confirmed_install_'+cfg.epoch+'_market_source_plan_ref')||'null');
   if(!pinned||pinned.policySha!==a.policyRef.sha||plan?.sha!==a.planSha||env.now()>=policy.expiresAt)fail();
@@ -1630,7 +1639,7 @@ function _verifyDec18PolicyRecord734_(env,cfg,v,active=false){
  return true;
 }
 function _dec18PolicyFields734_(review){
- return ['DEC18_OWNER_POLICY','ROLLING_DOMESTIC_OWNER_POLICY'].includes(review?.approvalOrigin)?
+ return ['DEC18_OWNER_POLICY','ROLLING_DOMESTIC_OWNER_POLICY','ROLLING_KMB_OWNER_POLICY'].includes(review?.approvalOrigin)?
   {ownerReviewed:false,approvalOrigin:review.approvalOrigin,policyApproval:review.policyApproval}:{ownerReviewed:true};
 }
 function _dec18JournalKey734_(cfg,day,handler){
@@ -1675,21 +1684,24 @@ function _dec18BatchImpactMatches734_(batch,impact){
 function _ownerPublishDec18MarketGas734_(handler,collected){
  // Skip unrelated routes, unverified collection and dates before opening
  // owner ports. The authoritative policy/time checks below remain mandatory.
- const isFx=handler==='runPortfolioCloseBackfill2210'&&collected?.outcome==='KMB_PILOT_SOURCE_CHECKED';
+ const rolling=handler==='runPortfolioCloseBackfill2210'&&collected?.outcome==='KMB_ROLLING_SOURCE_CHECKED';
+ const isFx=rolling||(handler==='runPortfolioCloseBackfill2210'&&collected?.outcome==='KMB_PILOT_SOURCE_CHECKED');
+ const allowed=t=>rolling?/^2026-12-(?:19|2[0-9]|3[01])$/.test(t):/^2026-12-1[4-8]$/.test(t);
  const eligible=isFx||(['runPortfolioMorningKrxBackfill0845','runDailyPortfolioClose1900'].includes(handler)&&
     collected?.outcome==='SOURCE_COLLECTION_CHECKED');
  const dayAt=t=>new Date(t+9*3600000).toISOString().slice(0,10);
- if(!eligible||!/^2026-12-1[4-8]$/.test(dayAt(Date.now())))return {outcome:'PILOT_NOT_APPLICABLE'};
+ if(!eligible||!allowed(dayAt(Date.now())))return {outcome:'PILOT_NOT_APPLICABLE'};
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
  const today=dayAt(env.now());
- if(!/^2026-12-1[4-8]$/.test(today))return {outcome:'PILOT_NOT_APPLICABLE'};
+ if(!allowed(today))return {outcome:'PILOT_NOT_APPLICABLE'};
  const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
  return env.withUserLock(()=>{
   const prefix='confirmed_install_'+cfg.epoch+'_',key=_dec18JournalKey734_(cfg,today,handler);
   const priorRun=env.get(key);
   if(priorRun!==null)return {outcome:'PILOT_ALREADY_ATTEMPTED',state:JSON.parse(priorRun).state};
-  const policy=_readDec18UnattendedPolicy734_(env,cfg);
-  if(!policy)return {outcome:'PILOT_NO_POLICY'};
+  const policy=rolling?_readRollingKmbPolicy734_(env,cfg):_readDec18UnattendedPolicy734_(env,cfg);
+  if(!policy||(rolling&&collected.policySha!==policy.policySha))return {outcome:rolling?'FX_POLICY_UNVERIFIED':'PILOT_NO_POLICY'};
+  if(rolling&&_rollingKmbPriorUncertain734_(env,cfg,policy,today))return {outcome:'FX_RECOVERY_REQUIRED'};
   const locked={...env,withUserLock:fn=>fn()},ports=_makeConfirmedInstalledOwnerPorts_(locked);
   const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),runtime=_openConfirmedPortfolioGasRuntime_(cfg);
   const expected=JSON.parse(env.get(prefix+'control_ref')),control=JSON.parse(env.readAppData(expected).text);
@@ -1711,7 +1723,7 @@ function _ownerPublishDec18MarketGas734_(handler,collected){
     env.set(morningKey,verified);if(env.get(morningKey)!==verified)throw Error('DEC18_MORNING_READBACK_UNCERTAIN');
    }
   }
-  const priorBatchReadback=(today==='2026-12-14'&&!isFx)||(()=>{
+  const priorBatchReadback=rolling||(today==='2026-12-14'&&!isFx)||(()=>{
    const marker=JSON.parse(env.get(prefix+'pilot734_plan_transition')||'null');
    return marker?.state==='VERIFIED'&&marker.policySha===policy.policySha&&marker.planSha===policy.followupPlanSha;
   })();
@@ -1729,7 +1741,7 @@ function _ownerPublishDec18MarketGas734_(handler,collected){
    return {outcome:complete?'PILOT_VERIFIED_UNCHANGED':'PILOT_NO_VERIFIED_CHANGE'};
   }
   const calculate=_makeConfirmedFinancialCalculator_();
-  const batch=isFx?_prepareDec18KmbBatch734_(env,cfg,a,expected,refs,calculate):_prepareDec18ScheduledMarketBatch734_(env,cfg,a,expected,refs,calculate);
+  const batch=isFx?_prepareDec18KmbBatch734_(env,cfg,a,expected,refs,calculate,undefined,rolling):_prepareDec18ScheduledMarketBatch734_(env,cfg,a,expected,refs,calculate);
   if(batch.outcome==='UNCHANGED'){
    if(complete)mark({state:'VERIFIED_UNCHANGED',policySha:policy.policySha,source:before.source,
     publicationSha:live.prior.publicationSha,sourceReviewSha:live.prior.sourceReviewSha,impactDates:live.prior.dates,receipts,complete:true});
@@ -1737,7 +1749,18 @@ function _ownerPublishDec18MarketGas734_(handler,collected){
   }
   if(batch.outcome!=='PREPARED_NOT_LINKED')return {outcome:'PILOT_BATCH_HELD'};
   const acceptedAt=env.now();
-  for(const p of batch.proofs){
+  if(rolling&&(_readRollingKmbPolicy734_(env,cfg)?.policySha!==policy.policySha||
+     batch.policySha!==policy.policySha||!same(batch.fxDateProofRef,policy.policyRef)||
+     !batch.proofs.length||batch.proofs.length!==batch.prepared.added.length||
+     batch.proofs.some(({run,proof},i)=>{
+      const targetDate=batch.prepared.added[i][0],d=_rollingKmbDay734_(policy,targetDate)?.body;
+      return d?.calendarStatus!=='OPEN'||!same(run,{runDate:today,targetDate,kind:'FX',
+       route:handler,planSha:policy.policySha,expectedSource:before.source,controlSha:expected.sha})||
+       proof.effectiveDate!==targetDate||proof.publishedDate!==d.publishedDate||
+       proof.effectiveDateProofSha!==d.effectiveDateProofSha;
+     })))
+   return {outcome:'FX_ADMISSION_HELD'};
+  if(!rolling)for(const p of batch.proofs){
    const admission=_dec18UnattendedAdmission734_(policy,p.run,p.proof,{activePlanSha:batch.planSha,
     activePolicySha:policy.policySha,controlSha:expected.sha,source:before.source,pending:false,
     mode:'CONFIRMED',singleWriter:true,priorOutcome:'NOT_STARTED',previousBatchReadback:priorBatchReadback},acceptedAt);
@@ -1748,12 +1771,12 @@ function _ownerPublishDec18MarketGas734_(handler,collected){
   if(routes.length!==6)throw Error('DEC18_REGULAR_ROUTES');
   const targets=p.impacts.map(x=>({route:'DEVICE',date:x.date,source:p.nextSource,confirmed:true,reviewSha:p.reviewSha}))
    .concat(routes.map(route=>({route,date:latest.date,source:p.nextSource,confirmed:true,reviewSha:p.reviewSha})));
-  const policyRef=JSON.parse(env.get(prefix+'unattended_policy_ref'));
+  const policyRef=rolling?policy.policyRef:JSON.parse(env.get(prefix+'unattended_policy_ref'));
   const approval={policyRef,acceptedAt,planSha:batch.planSha,controlSha:expected.sha,
    expectedSource:p.expectedSource,nextSource:p.nextSource,dataSha:env.hash(canonical(p.data)),
    evidenceSha:env.hash(canonical(p.evidence)),targetsSha:env.hash(canonical(targets)),
    proofsSha:env.hash(canonical(batch.proofs)),extractRefs:refs,...(isFx?{sourceKind:'FX',fxDateProofRef:batch.fxDateProofRef}:{})};
-  const fields={ownerReviewed:false,approvalOrigin:'DEC18_OWNER_POLICY',policyApproval:approval};
+  const fields={ownerReviewed:false,approvalOrigin:rolling?'ROLLING_KMB_OWNER_POLICY':'DEC18_OWNER_POLICY',policyApproval:approval};
   function issue(kind,body){
    const value={...body,...fields,kind,epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha};
    const raw=JSON.stringify(value),sha=env.hash(raw),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
@@ -1780,7 +1803,7 @@ function _ownerPublishDec18MarketGas734_(handler,collected){
     !same(a.inspect().source,p.nextSource)||a.inspect().pending!==false)throw Error('DEC18_PUBLISH_UNVERIFIED');
   mark({state:'PERSISTED',policySha:policy.policySha,source:p.nextSource,publicationSha:linked.publicationRef.sha,
    sourceReviewSha:reviewRef.sha,impactDates:p.impacts.map(x=>x.date),receipts,complete});
-  return {outcome:'PILOT_PERSISTED',source:p.nextSource,publicationSha:linked.publicationRef.sha,
+  return {outcome:rolling?'ROLLING_KMB_PERSISTED':'PILOT_PERSISTED',source:p.nextSource,publicationSha:linked.publicationRef.sha,
    impactDates:p.impacts.map(x=>x.date),calculationRequired:true};
  });
 }
