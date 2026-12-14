@@ -149,6 +149,10 @@ function _makeConfirmedInputAuthority_(port,cfg){
   // verifyInput parses the provider bytes into a new, invocation-local object.
   readVerifiedInputForDashboard(){return {...verifyInput(current()),freshBundle:true};},
   readState(){return verifySnapshot(current());},
+  // Internal read-only handoff: verify the actual immutable object, all
+  // snapshot rows and its digest under the same lock as the input capture.
+  // A fresh parsed object is never reused by another request.
+  readVerifiedStateForDashboard(){return {state:verifySnapshot(current()),freshState:true};},
   publish(previous,next,expected){
    requireLock();const h=current();
    if(!same(verifySnapshot(h),previous)||!same(verifyInput(h).source,expected)||

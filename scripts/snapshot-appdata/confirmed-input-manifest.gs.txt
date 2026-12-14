@@ -140,6 +140,9 @@ function _makeConfirmedInputSnapshotWriter_(io,cfg){
   }
   const gateway=_makeIndependentSnapshotWriter_({
    hash:io.hash,lock:io.lock,readState:withState?()=>{snapshot=io.readState();return snapshot;}:io.readState,readSource,
+   ...(dashboard&&typeof io.readVerifiedStateForDashboard==='function'?{
+    readVerifiedStateForDashboard:()=>io.readVerifiedStateForDashboard()
+   }:{}),
    publish(current,next,input){
     if(JSON.stringify(readSource())!==JSON.stringify(input))throw Error('CONFIRMED_INPUT_PRECOMMIT_DRIFT');
     // The underlying publisher must verify the same source pointer at commit.

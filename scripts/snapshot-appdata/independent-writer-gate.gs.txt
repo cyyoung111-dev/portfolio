@@ -60,11 +60,16 @@ function _makeIndependentSnapshotWriter_(io,cfg) {
    fail('AUTH_DENIED');
   if(req.epoch!==cfg.epoch)fail('EPOCH_MISMATCH');
  }
- function checkedState(){
-  const s=io.readState();
+ function checkedState(dashboard=false){
+  // The trusted authority's dedicated locked read has already checked
+  // the exact immutable object, rows and digest. Never accept a request
+  // field as proof and never apply this optimization to a write or lookup.
+  const verified=dashboard&&cfg.sourceMode==='CONFIRMED_INPUT_V1'&&typeof io.readVerifiedStateForDashboard==='function'
+   ?io.readVerifiedStateForDashboard():null;
+  const s=verified?verified.state:io.readState();
   if(!s||s.schema!==1||s.epoch!==cfg.epoch||!Number.isSafeInteger(s.generation)||s.generation<1||
-    !Array.isArray(s.journal)||s.journal.length!==s.generation-1||
-    !hex(s.digest)||hash(verifyRows(s.rows))!==s.digest)fail('STATE_UNVERIFIED');
+    !Array.isArray(s.rows)||!Array.isArray(s.journal)||s.journal.length!==s.generation-1||
+    !hex(s.digest)||(verified?.freshState!==true&&hash(verifyRows(s.rows))!==s.digest))fail('STATE_UNVERIFIED');
   source(s.source);
   if(new Set(s.journal.map(r=>r.eventId)).size!==s.journal.length)fail('JOURNAL_UNVERIFIED');
   return s;
@@ -109,7 +114,7 @@ function _makeIndependentSnapshotWriter_(io,cfg) {
    authorized(req);
    if(req.action!=='read'&&req.action!=='save')fail('ACTION');
    return io.lock(()=>{
-    const current=checkedState(), observed=source(io.readSource());
+    const current=checkedState(req.action==='read'), observed=source(io.readSource());
     if(req.action==='read'){
      const out={epoch:cfg.epoch,generation:current.generation,
       digest:current.digest,source:observed,rows:clone(current.rows)};

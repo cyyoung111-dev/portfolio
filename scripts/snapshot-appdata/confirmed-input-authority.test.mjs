@@ -397,3 +397,34 @@ test('fresh verified read bundle is detached from provider and other captures; f
  const fallback=f.ctx._makeConfirmedInputSnapshotWriter_(io,cfg),v=fallback.captureDashboard(req);v.bundle.inputs.nav.data[0].value+=2;
  assert.deepEqual(clone(fallback.captureDashboard(req)),expected);assert.equal(f.count(),2);
 });
+
+test('dashboard removes exactly one repeated snapshot digest while preserving locked read and write verification',()=>{
+ const f=fixture();f.initialize();
+ const req={action:'read',credential,epoch};
+ const {readVerifiedStateForDashboard,...older}=f.authority.io;
+ const fallback=f.ctx._makeConfirmedInputSnapshotWriter_(older,cfg);
+ const measure=fn=>{const h=f.hashCalls(),r=f.mediaReads(),v=clone(fn());return {v,hashes:f.hashCalls()-h,reads:f.mediaReads()-r};};
+ const old=measure(()=>fallback.captureDashboard(req)),fast=measure(()=>f.writer.captureDashboard(req));
+ assert.deepEqual(fast.v,old.v);assert.equal(old.hashes-fast.hashes,1);
+ assert.equal(old.reads,2);assert.equal(fast.reads,2);assert.equal(f.count(),2);
+ assert.throws(()=>f.authority.io.readVerifiedStateForDashboard(),/LOCK_REQUIRED/);
+ const v=f.writer.captureDashboard(req);v.head.rows[0][7]=999;
+ assert.deepEqual(clone(f.writer.captureDashboard(req)),fast.v);
+ const denied=()=>f.writer.captureDashboard({...req,credential:'invalid'});
+ const reads=f.mediaReads();assert.throws(denied,/AUTH_DENIED/);assert.equal(f.mediaReads(),reads);
+ // A markerless older adapter must still reject unverified snapshot rows.
+ const unsafe=f.ctx._makeConfirmedInputSnapshotWriter_({...f.authority.io,readVerifiedStateForDashboard(){
+  const x=readVerifiedStateForDashboard();delete x.freshState;x.state.rows[0][7]=999;return x;
+ }},cfg);
+ assert.throws(()=>unsafe.captureDashboard(req),/STATE_UNVERIFIED/);
+ // Even correctly sealed outer bytes cannot bypass the internal row digest.
+ const head=f.head(),oldRef=head.snapshot,file=f.files.get(oldRef.id),obj=JSON.parse(file.text);
+ obj.value.rows[0][7]=999;
+ const body=JSON.stringify(obj),digest=sha(body),name='portfolio-confirmed-'+epoch+'-snapshot-'+oldRef.seq+'-'+digest+'.json';
+ file.text=body;file.name=name;head.snapshot={...oldRef,sha:digest,name};
+ f.props.set('confirmed_input_v1_'+epoch+'_head',JSON.stringify(head));
+ assert.throws(()=>f.writer.captureDashboard(req),/SNAPSHOT_UNVERIFIED/);
+ assert.throws(()=>f.writer.capture(req),/SNAPSHOT_UNVERIFIED/);
+ assert.throws(()=>f.writer.dispatch(f.save(fast.v.head,'no-unverified-write',12)),/SNAPSHOT_UNVERIFIED/);
+ assert.equal(f.count(),2);
+});
