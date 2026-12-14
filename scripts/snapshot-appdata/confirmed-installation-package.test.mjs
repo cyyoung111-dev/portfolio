@@ -363,3 +363,27 @@ test('unverified NAV calendar remains explicitly held without invoking publicati
  assert.equal(f.ctx.runPortfolioMorningKrxBackfill0845(e).marketSource.outcome,'NAV_CALENDAR_UNVERIFIED');
  assert.equal(f.ctx.runPortfolioMorningKrxBackfill0845(e).marketSource.rollingPublication,undefined);
 });
+
+test('history reason summary accumulates loaded dates, distinguishes all unknowns and never renders raw reason strings',()=>{
+ const client=fixture().ctx._confirmedDeviceHtml_().split('<script>')[1].split('</script>')[0];
+ new vm.Script(client);
+ const a=client.indexOf('function attributionReasonSummary('),b=client.indexOf('function drawAttributionHistory(',a);
+ assert.ok(a>=0&&b>a);
+ const summarize=vm.runInNewContext(client.slice(a,b)+'\nattributionReasonSummary',{});
+ const rows=[
+  {date:'2026-12-12',status:'STORED_ROWS_NOT_REPRODUCED',reason:'PRICE_UNVERIFIED'},
+  {date:'2026-12-09',status:'STORED_ROWS_NOT_REPRODUCED',reason:'PRICE_UNVERIFIED'},
+  {date:'2026-12-10',status:'ACQUISITION_BASIS_UNVERIFIED',reason:'ACQUISITION_BASIS_UNVERIFIED'},
+  {date:'2026-12-08',status:'STORED_ROWS_NOT_REPRODUCED',reason:'PRIVATE_RAW_ERROR'},
+  {date:'2026-12-07',status:'STORED_ROWS_NOT_REPRODUCED'},
+  {date:'2026-12-06',status:'REPRODUCED_CURRENT_INPUT',reason:'VERIFIED'}
+ ];
+ const summary=JSON.parse(JSON.stringify(summarize(rows)));
+ assert.deepEqual(summary.map(r=>r.count),[2,1,2]);
+ assert.deepEqual(summary[0].dates,['2026-12-09','2026-12-12']);
+ assert.equal(summary.reduce((n,r)=>n+r.count,0),5);
+ assert.doesNotMatch(JSON.stringify(summary),/PRIVATE_RAW_ERROR/);
+ assert.match(client,/const reasons=attributionReasonSummary\(rows\)/);
+ assert.match(client,/summary.textContent='미확인 원인 '/);
+ assert.match(client,/if\(!good.length\)return/);
+});

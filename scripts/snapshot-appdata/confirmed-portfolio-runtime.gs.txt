@@ -1,3 +1,20 @@
+// Rows have been validated as exactly twelve finite scalar fields. Compare
+// the same code-sorted sequences as the previous canonical array comparison,
+// but classify all field differences in a single pass with no extra arrays.
+function _confirmedStoredAttributionMismatch734_(actual,expected){
+ if(actual.length!==expected.length)return 'STORED_POSITION_SET_MISMATCH';
+ let financial=false,metadata=false;
+ for(let i=0;i<actual.length;i++){
+  const a=actual[i],b=expected[i];
+  if(a[1]!==b[1])return 'STORED_POSITION_SET_MISMATCH';
+  for(let j=0;j<12;j++){
+   if(a[j]===b[j])continue;
+   if(j>=3&&j<10)financial=true;else metadata=true;
+  }
+ }
+ return financial?'STORED_FINANCIAL_FIELDS_MISMATCH':metadata?'STORED_METADATA_MISMATCH':null;
+}
+
 function _confirmedPendingMutationDates734_(dates,mutations,completed){
  // Inputs are authenticated snapshot dates and the manifest-validated mutation
  // journal. Preserve the exact old predicate using a chronological prefix maximum.
@@ -134,10 +151,9 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
     reason=allowedReasons.has(entry?.reason)?entry.reason:'CALCULATION_UNVERIFIED';
    }else{
     const expected=sorted(stored),actual=sorted(r.rows);
-    if(!same(actual,expected)){
-     status='STORED_ROWS_NOT_REPRODUCED';
-     reason=!same(actual.map(x=>x[1]),expected.map(x=>x[1]))?'STORED_POSITION_SET_MISMATCH':
-      !same(actual.map(x=>x.slice(3,10)),expected.map(x=>x.slice(3,10)))?'STORED_FINANCIAL_FIELDS_MISMATCH':'STORED_METADATA_MISMATCH';
+    const mismatch=_confirmedStoredAttributionMismatch734_(actual,expected);
+    if(mismatch){
+     status='STORED_ROWS_NOT_REPRODUCED';reason=mismatch;
     }else if(a.complete!==true){
      status='ACQUISITION_BASIS_UNVERIFIED';reason='ACQUISITION_BASIS_UNVERIFIED';
     }else if(!Number.isSafeInteger(a.pricePnl)||!Number.isSafeInteger(a.fxPnl)||a.pricePnl+a.fxPnl!==totalPnl){

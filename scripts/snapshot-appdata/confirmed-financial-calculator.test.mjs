@@ -612,3 +612,20 @@ test('history diagnostics preserve failure results and report only fixed categor
  assert.deepEqual(drift.reasonCounts,{STORED_FINANCIAL_FIELDS_MISMATCH:1});
  assert.equal(drift.history[0].pricePnl,null);assert.equal(drift.history[0].fxPnl,null);
 });
+
+test('one-pass historical row comparison preserves canonical classification priority and exact financial values',()=>{
+ const f=runtimeFixture(),classify=f.context._confirmedStoredAttributionMismatch734_,same=(a,b)=>f.context._confirmedInputCanonical_(a)===f.context._confirmedInputCanonical_(b);
+ const rows=clone(f.runtime.readForDevice(f.auth).rows).sort((a,b)=>a[1].localeCompare(b[1]));
+ const previous=(a,b)=>same(a,b)?null:!same(a.map(x=>x[1]),b.map(x=>x[1]))?'STORED_POSITION_SET_MISMATCH':!same(a.map(x=>x.slice(3,10)),b.map(x=>x.slice(3,10)))?'STORED_FINANCIAL_FIELDS_MISMATCH':'STORED_METADATA_MISMATCH';
+ assert.equal(classify(rows,clone(rows)),null);
+ for(let j=0;j<12;j++){
+  const changed=clone(rows);
+  changed[0][j]=typeof changed[0][j]==='number'?changed[0][j]+1:changed[0][j]+'X';
+  assert.equal(classify(changed,rows),previous(changed,rows),'field '+j);
+ }
+ const mixed=clone(rows);mixed[0][2]+='X';mixed.at(-1)[8]+=1;
+ assert.equal(classify(mixed,rows),'STORED_FINANCIAL_FIELDS_MISMATCH');
+ mixed.at(-1)[1]+='X';assert.equal(classify(mixed,rows),'STORED_POSITION_SET_MISMATCH');
+ assert.equal(classify(rows.slice(1),rows),'STORED_POSITION_SET_MISMATCH');
+ assert.equal(classify(rows,clone(rows)),null);
+});
