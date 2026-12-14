@@ -16,7 +16,6 @@ const workflows = [
   'issue-507-price-history-row-audit-readonly.yml',
   'issue-507-target-krx-confirmation-readonly.yml',
   'issue-507-three-day-code-lineage-readonly.yml',
-  'issue-507-june5-readonly.yml',
   'issue-507-supervised-repair-dryrun-readonly.yml',
   'issue-507-deferred-source-audit-readonly.yml',
   'issue-507-backup-registry-readonly.yml',
