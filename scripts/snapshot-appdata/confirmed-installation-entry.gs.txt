@@ -107,6 +107,33 @@ function doPost(e){
  return _confirmedInstalledJson_(result);
 }
 function _confirmedInstalledTrigger_(name,e){
+ // Time-driven GAS discards returned objects. Report bounded phase outcomes
+ // once, without publishing raw bytes, identifiers or arbitrary error messages.
+ const audit=(calculation,out)=>{
+  try{
+   const main=['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'].includes(name);
+   const transition=out?.pilotPlanTransition?.outcome;
+   if(!main&&!['TRANSITION_VERIFIED','TRANSITION_POINTER_RECOVERED'].includes(transition))return;
+   const permitted=new Set(('SOURCE_COLLECTION_CHECKED SOURCE_COLLECTION_UNVERIFIED SOURCE_PLAN_NOT_CONFIGURED NO_REVIEWED_SOURCE_JOB '+
+    'NON_COLLECTION_DAY NAV_CALENDAR_UNVERIFIED SOURCE_ONLY PARTIAL_SOURCE_ONLY PROVIDER_UNAVAILABLE NO_PUBLISHED_ROWS SESSION_NOT_READY SOURCE_ALREADY_COLLECTED '+
+    'PILOT_NOT_APPLICABLE PILOT_NO_POLICY PILOT_NOT_READY PILOT_PRIOR_BATCH_UNVERIFIED PILOT_ADMISSION_HELD PILOT_ALREADY_ATTEMPTED PILOT_BATCH_HELD PILOT_PERSISTED PILOT_VERIFIED_UNCHANGED PILOT_NO_VERIFIED_CHANGE PILOT_PUBLICATION_HELD_OR_UNCERTAIN '+
+    'ROLLING_NOT_APPLICABLE ROLLING_NOT_READY ROLLING_ADMISSION_HELD ROLLING_ALREADY_ATTEMPTED ROLLING_BATCH_HELD ROLLING_BATCH_INCOMPLETE ROLLING_PERSISTED ROLLING_VERIFIED_UNCHANGED ROLLING_RECEIPT_MISMATCH ROLLING_CONSUMER_UNBOUND ROLLING_PUBLICATION_HELD_OR_UNCERTAIN '+
+    'ROLLING_PLAN_NOT_CONFIGURED ROLLING_CURRENT_SELECTED ROLLING_SUCCESSOR_NOT_CONFIGURED ROLLING_SUCCESSOR_STAGED ROLLING_ACTIVATION_NOT_CONFIGURED ROLLING_AWAITING_PILOT_TRANSITION ROLLING_TRANSITION_HELD_OR_UNCERTAIN ROLLING_TRANSITION_UNCERTAIN SELECTED_READBACK '+
+    'TRANSITION_VERIFIED TRANSITION_POINTER_RECOVERED TRANSITION_ALREADY_VERIFIED TRANSITION_BATCHES_PENDING TRANSITION_IMPACT_UNVERIFIED TRANSITION_MARKER_HELD TRANSITION_NOT_DUE TRANSITION_NOT_REQUIRED TRANSITION_HELD '+
+    'ROLLING_IMPACT_VERIFIED_READBACK ROLLING_IMPACT_ALREADY_VERIFIED ROLLING_IMPACT_HELD ROLLING_IMPACT_NOT_APPLICABLE ROLLING_IMPACT_NOT_CURRENT_PUBLICATION ROLLING_IMPACT_JOURNAL_MISSING ROLLING_IMPACT_SUPERSEDED '+
+    'FX_NOT_APPLICABLE FX_NO_POLICY FX_METHOD_UNVERIFIED FX_POLICY_UNVERIFIED FX_CONFIG_UNVERIFIED FX_DATE_PROOF_REQUIRED FX_CLOSED FX_RECOVERY_REQUIRED FX_ALREADY_ATTEMPTED FX_WAIT_DOMESTIC_TRANSITION FX_ADMISSION_HELD FX_HISTORICAL_REVIEW_REQUIRED FX_IMPACT_REVIEW_REQUIRED FX_TARGET_NOT_REQUIRED FX_HELD_OR_UNCERTAIN '+
+    'KMB_ROLLING_SOURCE_CHECKED KMB_PILOT_SOURCE_CHECKED ROLLING_KMB_PERSISTED APPEND_CANDIDATE_ONLY APPEND_BATCH_CANDIDATE_ONLY UNCHANGED_EXACT_MATCH PREPARED_NOT_LINKED UNCHANGED NO_POLICY').split(' '));
+   const status=v=>v==null?'NOT_REPORTED':permitted.has(v.outcome)?v.outcome:'OTHER_OUTCOME';
+   const market=out?.marketSource,fx=out?.kmbSource;
+   const report={kind:'CONFIRMED_SCHEDULED_PHASE_SUMMARY',handler:name,finishedAt:new Date(Date.now()).toISOString(),calculation,
+    marketCollection:status(market),marketPublication:status(market?.rollingPublication??market?.pilotPublication),
+    marketJobs:Array.isArray(market?.jobs)?market.jobs.slice(0,3).map(status):[],
+    planMaintenance:status(out?.rollingPlanMaintenance),planTransition:status(out?.pilotPlanTransition),
+    impactReadback:status(out?.rollingImpactReadback),fxCollection:status(fx),
+    fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication)};
+   console.log(JSON.stringify(report));
+  }catch(_){/* Diagnostics must never affect the existing clock or writes. */}
+ };
  // Source collection must not depend on a ready calculation: the missing
  // input may be exactly what this clock is meant to collect. Only the
  // explicit pre-calculation readiness rejection is eligible; all other
@@ -155,13 +182,16 @@ function _confirmedInstalledTrigger_(name,e){
   // The source hook independently checks the owner fence, registered
   // trigger, reviewed plan, calendar and current source. Preserve the
   // original failure: collection is not a successful calculation.
-  if(['CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_PORT_READINESS_NO_TARGET'].includes(err?.message)){
-   if(collect){const m=maintain();if(canCollect(m))source();}
+  const notReady=['CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_PORT_READINESS_NO_TARGET'].includes(err?.message);
+  const diagnostic={};
+  if(notReady){
+   if(collect){const m=maintain();diagnostic.rollingPlanMaintenance=m;diagnostic.marketSource=canCollect(m)?source():{outcome:'ROLLING_TRANSITION_UNCERTAIN'};}
    // The 22:10 FX lane must not depend on a prepared valuation target.
    // It independently verifies its clock, policy, fence and prior impact.
    // This does not retry a write or turn a failed evaluation into success.
-   kmb();
+   diagnostic.kmbSource=kmb();
   }
+  audit(notReady?'NOT_READY':'FAILED',diagnostic);
   throw err;
  }
  const m=maintain();
@@ -177,7 +207,9 @@ function _confirmedInstalledTrigger_(name,e){
   catch(err){out={...out,pilotPlanTransition:{outcome:'TRANSITION_HELD',reason:String(err?.message||'UNKNOWN')}};}
  }
  const fx=kmb();
- return fx===null?out:{...out,kmbSource:fx};
+ const final=fx===null?out:{...out,kmbSource:fx};
+ audit('RETURNED',final);
+ return final;
 }
 function runPendingTradeSnapshotRebuild(e){return _confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',e);}
 function runDailyPortfolioClose1900(e){return _confirmedInstalledTrigger_('runDailyPortfolioClose1900',e);}

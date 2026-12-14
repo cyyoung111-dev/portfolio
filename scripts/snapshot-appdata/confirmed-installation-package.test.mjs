@@ -490,3 +490,31 @@ test('22:10 FX admission is independent of the evaluation target but never retri
  f.ctx._ownerRunScheduledKmbFxGas734_=()=>{throw Error('FX_UNCERTAIN');};
  assert.throws(()=>f.ctx[fx](event),x=>x===err);
 });
+
+test('scheduled phase summary preserves outcomes and failures without leaking private source data or adding calls',()=>{
+ const f=fixture(),logs=[],e={triggerUid:'private-trigger-id'},fx='runPortfolioCloseBackfill2210';
+ f.ctx.console={log:s=>logs.push(JSON.parse(s))};
+ let collected=0,fxCalls=0;
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>{collected++;return {outcome:'SOURCE_COLLECTION_CHECKED',jobs:[{outcome:'SOURCE_ONLY',receiptSha:'private-sha'},{outcome:'private-data'}],rows:['secret']};};
+ f.ctx._ownerPublishDec18MarketGas734_=()=>({outcome:'PILOT_NOT_READY',reason:'private-error'});
+ f.ctx._ownerRunScheduledKmbFxGas734_=()=>{fxCalls++;return {outcome:'KMB_PILOT_SOURCE_CHECKED',rawRef:{id:'private-file'},pilotPublication:{outcome:'PILOT_PERSISTED',rows:['private-rows']}};};
+ f.ctx.Date=class extends Date{static now(){return Date.parse('2026-12-14T22:10:00+09:00');}};
+ const result=f.ctx[fx](e);
+ assert.equal(result.kmbSource.rawRef.id,'private-file');
+ assert.equal(logs.length,1);assert.equal(logs[0].calculation,'RETURNED');
+ assert.equal(logs[0].marketCollection,'SOURCE_COLLECTION_CHECKED');
+ assert.deepEqual(logs[0].marketJobs,['SOURCE_ONLY','OTHER_OUTCOME']);
+ assert.equal(logs[0].marketPublication,'PILOT_NOT_READY');
+ assert.equal(logs[0].fxPublication,'PILOT_PERSISTED');
+ assert.equal(logs[0].finishedAt,'2026-12-14T13:10:00.000Z');
+ const notReady=Error('CONFIRMED_ENTRY_SOURCE_NOT_READY');f.setTriggerError(notReady);
+ assert.throws(()=>f.ctx[fx](e),x=>x===notReady);
+ assert.equal(logs[1].calculation,'NOT_READY');assert.equal(logs[1].fxPublication,'PILOT_PERSISTED');
+ const unknown=Error('private-error');f.setTriggerError(unknown);
+ assert.throws(()=>f.ctx[fx](e),x=>x===unknown);assert.equal(logs[2].calculation,'FAILED');
+ assert.equal(logs[2].fxCollection,'NOT_REPORTED');assert.equal(collected,2);assert.equal(fxCalls,2);
+ assert.doesNotMatch(JSON.stringify(logs),/private|secret/);
+ f.setTriggerError(null);f.ctx.console.log=()=>{throw Error('logger failed');};
+ assert.equal(f.ctx[fx](e).kmbSource.outcome,'KMB_PILOT_SOURCE_CHECKED');
+ assert.equal(collected,3);assert.equal(fxCalls,3);
+});
