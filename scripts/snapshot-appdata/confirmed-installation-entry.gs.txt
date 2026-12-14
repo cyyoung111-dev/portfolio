@@ -83,6 +83,15 @@ function _confirmedInstalledTrigger_(name,e){
   let collected;
   try{collected=_ownerRunScheduledMarketSourceGas734_(name,e);}
   catch(_){return {outcome:'SOURCE_COLLECTION_UNVERIFIED'};}
+  // Reuse the existing authenticated source collection and clock. Do not
+  // start a second trigger or retry a write when its outcome is uncertain.
+  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+  if(today>='2026-12-19'){
+   if(!['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845'].includes(name))return collected;
+   if(typeof _ownerPublishRollingMarketGas734_!=='function')return {...collected,rollingPublication:{outcome:'ROLLING_CONSUMER_UNBOUND'}};
+   try{return {...collected,rollingPublication:_ownerPublishRollingMarketGas734_(name,collected)};}
+   catch(err){return {...collected,rollingPublication:{outcome:'ROLLING_PUBLICATION_HELD_OR_UNCERTAIN',reason:String(err?.message||'UNKNOWN')}};}
+  }
   if(typeof _ownerPublishDec18MarketGas734_==='function'){
    try{return {...collected,pilotPublication:_ownerPublishDec18MarketGas734_(name,collected)};}
    catch(err){return {...collected,pilotPublication:{outcome:'PILOT_PUBLICATION_HELD_OR_UNCERTAIN',reason:String(err?.message||'UNKNOWN')}};}

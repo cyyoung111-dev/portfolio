@@ -40,10 +40,14 @@ function fixture(extraDomestic=false,extraFunds=false,rollingExisting=[]){
  const runtime={publishInputs(bundle,expected){assert.equal(sourceFence,true);writes++;return authority.publishInputs(bundle,expected);}};
  const io={spreadsheetId:'synthetic-sheet',targetDate:date,hash,formatDate(){throw Error('unexpected date');},
   withVerifiedReadFence(fn){sourceFence=true;try{return fn();}finally{sourceFence=false;}},
-  readVerifiedEvidence(data){return Object.fromEntries(Object.entries(data).map(([n,v])=>[n,{
-   schema:layouts[n].schema,revision:'rev-'+hash(canonical(v)).slice(0,16),origin:'synthetic-provider',asOf:date,confirmed:true,
-   marketDates:{KRX:n==='closingPrices'?date:null,US:n==='closingPrices'?prev:null,FX:n==='fx'?prev:null},contentSha:hash(canonical(v))
-  }]));}};
+  readVerifiedEvidence(data){return Object.fromEntries(Object.entries(data).map(([n,v])=>{
+   // Rolling regression fixtures include already committed rows beyond the
+   // initial valuation date. Evidence must cover those actual fixture rows.
+   const asOf=['nav','closingPrices'].includes(n)?[date,...v.map(r=>r[0])].sort().at(-1):date;
+   const krx=n==='closingPrices'?[date,...v.filter(r=>r[5]==='KRX'||(r[5]==='NH_CLOSE'&&/^[0-9][0-9A-Z]{5}$/.test(r[1]))).map(r=>r[0])].sort().at(-1):null;
+   return [n,{schema:layouts[n].schema,revision:'rev-'+hash(canonical(v)).slice(0,16),origin:'synthetic-provider',asOf,confirmed:true,
+    marketDates:{KRX:krx,US:n==='closingPrices'?prev:null,FX:n==='fx'?prev:null},contentSha:hash(canonical(v))}];
+  }));}};
  const capture=()=>io.withVerifiedReadFence(()=>ctx._captureConfirmedLegacySheets_(ss,io.spreadsheetId,io.formatDate));
  const data=capture(),initial=ctx._prepareConfirmedSourcePublication_(data,io.readVerifiedEvidence(data),null,hash).bundle;
  const m=manifest(initial),rowsSeed=clone(ctx._makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date,manifest:m.manifest,inputs:data,calculationVersion:initial.calculationVersion})).rows;

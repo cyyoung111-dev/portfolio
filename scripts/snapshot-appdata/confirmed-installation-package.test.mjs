@@ -312,3 +312,26 @@ test('dashboard failure diagnostics are fixed-stage, preserve response and never
  ctx.console.warn=()=>{throw Error('logging failed')};
  assert.equal(run('readDashboard').error,'CONFIRMED_ENTRY_UNVERIFIED');
 });
+
+test('existing owner clock selects pilot or rolling domestic consumer once, without retry or new trigger',()=>{
+ const f=fixture(),e={triggerUid:'fixture'},calls=[];
+ let now=Date.parse('2026-12-18T19:00:00+09:00'),fail=false;
+ f.ctx.Date=class extends Date{static now(){return now;}};
+ f.ctx._ownerRunScheduledMarketSourceGas734_=(n,event)=>{assert.equal(event.triggerUid,e.triggerUid);calls.push('collect:'+n);return {outcome:'SOURCE_COLLECTION_CHECKED'};};
+ f.ctx._ownerPublishDec18MarketGas734_=(n,c)=>{assert.equal(c.outcome,'SOURCE_COLLECTION_CHECKED');calls.push('pilot:'+n);return {outcome:'PILOT_PERSISTED'};};
+ f.ctx._ownerPublishRollingMarketGas734_=(n,c)=>{assert.equal(c.outcome,'SOURCE_COLLECTION_CHECKED');calls.push('rolling:'+n);if(fail)throw Error('uncertain');return {outcome:'ROLLING_PERSISTED',calculationRequired:true};};
+ const close='runDailyPortfolioClose1900',nav='runPortfolioMorningKrxBackfill0845',fx='runPortfolioCloseBackfill2210';
+ assert.equal(f.ctx[close](e).marketSource.pilotPublication.outcome,'PILOT_PERSISTED');
+ now=Date.parse('2026-12-21T08:45:00+09:00');
+ assert.equal(f.ctx[nav](e).marketSource.rollingPublication.outcome,'ROLLING_PERSISTED');
+ assert.equal(f.ctx[fx](e).marketSource.rollingPublication,undefined);
+ fail=true;
+ assert.equal(f.ctx[close](e).marketSource.rollingPublication.outcome,'ROLLING_PUBLICATION_HELD_OR_UNCERTAIN');
+ assert.deepEqual(calls,['collect:'+close,'pilot:'+close,'collect:'+nav,'rolling:'+nav,'collect:'+fx,'collect:'+close,'rolling:'+close]);
+ f.ctx._ownerPublishRollingMarketGas734_=undefined;
+ assert.equal(f.ctx[close](e).marketSource.rollingPublication.outcome,'ROLLING_CONSUMER_UNBOUND');
+ // Explicit not-ready calculation rejection may still collect, but it
+ // cannot become a successful evaluation receipt.
+ const err=Error('CONFIRMED_ENTRY_SOURCE_NOT_READY');f.setTriggerError(err);
+ assert.throws(()=>f.ctx[nav](e),x=>x===err);
+});
