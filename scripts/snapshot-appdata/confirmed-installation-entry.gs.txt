@@ -98,16 +98,35 @@ function _confirmedInstalledTrigger_(name,e){
   }
   return collected;
  };
+ // Existing registered clocks stage reviewed successors before expiry and
+ // select them before the next collection. No new clock or forced rerun.
+ const maintain=()=>{
+  if(typeof _ownerMaintainRollingDomesticPlanGas734_!=='function'||
+     !['runPendingTradeSnapshotRebuild','runPortfolioMorningKrxBackfill0845','runDailyPortfolioClose1900',
+       'runPortfolioCloseBackfill2210','runPortfolioHistoricalBackfill2240'].includes(name))return null;
+  try{return _ownerMaintainRollingDomesticPlanGas734_(name,e);}
+  catch(err){return {outcome:'ROLLING_TRANSITION_HELD_OR_UNCERTAIN',reason:String(err?.message||'UNKNOWN')};}
+ };
+ const canCollect=m=>!(m?.outcome==='ROLLING_TRANSITION_HELD_OR_UNCERTAIN'&&
+   new Date(Date.now()+9*3600000).toISOString().slice(0,10)>='2026-12-19'&&name!=='runPortfolioCloseBackfill2210');
  let result;
  try{result=_confirmedInstalledEntry_().handleTrigger(name,e);}
  catch(err){
   // The source hook independently checks the owner fence, registered
   // trigger, reviewed plan, calendar and current source. Preserve the
   // original failure: collection is not a successful calculation.
-  if(collect&&['CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_PORT_READINESS_NO_TARGET'].includes(err?.message))source();
+  if(collect&&['CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_PORT_READINESS_NO_TARGET'].includes(err?.message)){
+   const m=maintain();if(canCollect(m))source();
+  }
   throw err;
  }
- let out=collect?{...result,marketSource:source()}:result;
+ const m=maintain();
+ let out=collect?{...result,marketSource:canCollect(m)?source():{outcome:'ROLLING_TRANSITION_UNCERTAIN'}}:result;
+ if(m!==null)out={...out,rollingPlanMaintenance:m};
+ if(result?.publicationImpact?.completed===true&&typeof _ownerConfirmRollingImpactGas734_==='function'){
+  try{out={...out,rollingImpactReadback:_ownerConfirmRollingImpactGas734_(name,e,result)};}
+  catch(err){out={...out,rollingImpactReadback:{outcome:'ROLLING_IMPACT_HELD',reason:String(err?.message||'UNKNOWN')}};}
+ }
  if(typeof _ownerAdvanceDec18PlanGas734_==='function'&&
     ['runDailyPortfolioClose1900','runPortfolioCloseBackfill2210','runPendingTradeSnapshotRebuild','runPortfolioHistoricalBackfill2240'].includes(name)){
   try{out={...out,pilotPlanTransition:_ownerAdvanceDec18PlanGas734_()};}

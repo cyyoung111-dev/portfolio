@@ -335,3 +335,21 @@ test('existing owner clock selects pilot or rolling domestic consumer once, with
  const err=Error('CONFIRMED_ENTRY_SOURCE_NOT_READY');f.setTriggerError(err);
  assert.throws(()=>f.ctx[nav](e),x=>x===err);
 });
+
+test('existing registered trigger maintains rolling plan before collection and observes completed impact without rerunning',()=>{
+ const f=fixture(),e={triggerUid:'fixture'},calls=[];
+ f.ctx.Date=class extends Date{static now(){return Date.parse('2026-12-21T08:45:00+09:00');}};
+ f.ctx._ownerMaintainRollingDomesticPlanGas734_=(n,event)=>{calls.push('maintain:'+n);assert.equal(event.triggerUid,e.triggerUid);return {outcome:'SELECTED_READBACK'};};
+ f.ctx._ownerRunScheduledMarketSourceGas734_=n=>{calls.push('collect:'+n);return {outcome:'SOURCE_COLLECTION_CHECKED'};};
+ const nav='runPortfolioMorningKrxBackfill0845';
+ assert.equal(f.ctx[nav](e).rollingPlanMaintenance.outcome,'SELECTED_READBACK');
+ assert.deepEqual(calls,['maintain:'+nav,'collect:'+nav]);
+ f.ctx._ownerMaintainRollingDomesticPlanGas734_=()=>{throw Error('uncertain');};
+ assert.equal(f.ctx[nav](e).marketSource.outcome,'ROLLING_TRANSITION_UNCERTAIN');
+ assert.equal(calls.length,2);
+ f.ctx._ownerMaintainRollingDomesticPlanGas734_=undefined;
+ f.ctx._confirmedInstalledEntry_=()=>({handleTrigger:()=>({publicationImpact:{completed:true,publicationSha:'x'}})});
+ f.ctx._ownerConfirmRollingImpactGas734_=(n,event,r)=>{assert.equal(r.publicationImpact.publicationSha,'x');calls.push('readback');return {outcome:'ROLLING_IMPACT_VERIFIED_READBACK'};};
+ assert.equal(f.ctx.runPendingTradeSnapshotRebuild(e).rollingImpactReadback.outcome,'ROLLING_IMPACT_VERIFIED_READBACK');
+ assert.equal(calls.at(-1),'readback');
+});

@@ -1105,6 +1105,7 @@ function stagedRollingFixture(){
   controlSha:hash('control'),sourceSha:hash('source'),headSha:hash(liveDrift&&++liveReads>1?'changed':'head'),
   activePlanRef:JSON.parse(env.get(root+'market_source_plan_ref')),nextPlanRef:JSON.parse(env.get(root+'rolling_domestic_staged_plan_ref'))});
  return {approval,pin:()=>pin('rolling_domestic_plan_approval_ref',approval),run:()=>clone(ctx._ownerStageRollingDomesticPlan734_(env,cfg)),
+  maintain:(auth=()=>{},ready=true)=>clone(ctx._maintainRollingDomesticPlan734_(env,cfg,auth,()=>({...readLive(),publicationReady:ready}))),
   counts:()=>[creates,writes],reads:()=>reads,active:()=>JSON.parse(env.get(root+'market_source_plan_ref')),original:active,
   staged:()=>env.get(root+'rolling_domestic_staged_plan_ref'),read:r=>JSON.parse(files.get(r.id).text),drift:()=>{drift=true;},
   clock:v=>{now=Date.parse(v);},liveDrift:()=>{liveDrift=true;},
@@ -1397,4 +1398,39 @@ test('rolling complete no-change and mixed NAV batches retain evidence without i
  assert.throws(()=>bad.run(),/UNCHANGED_EVIDENCE|INDEPENDENT_NAV_NORMALIZE_UNITS/);
  const close=rollingBatchFixture({existing:['CLOSE'],unchanged:['CLOSE']});
  assert.equal(close.run().outcome,'UNCHANGED');assert.equal(close.x.links(),0);
+});
+
+test('scheduled rolling maintenance stages approved plans before expiry and selects only with live approval',()=>{
+ const x=stagedRollingFixture();let checks=0;const auth=()=>{checks++;};
+ assert.equal(x.maintain(auth).outcome,'ROLLING_PLAN_NOT_CONFIGURED');assert.equal(checks,0);
+ x.pin();assert.equal(x.maintain(auth).outcome,'ROLLING_SUCCESSOR_STAGED');assert.equal(checks,1);
+ assert.deepEqual(x.active(),x.original);assert.deepEqual(x.counts(),[1,1]);
+ assert.equal(x.maintain(auth).outcome,'ROLLING_SUCCESSOR_STAGED');assert.equal(checks,1);
+ x.clock('2026-12-19T00:00:00+09:00');assert.equal(x.maintain(auth).outcome,'ROLLING_ACTIVATION_NOT_CONFIGURED');
+ x.pinActivation();assert.throws(()=>x.maintain(auth,false),/LIVE_READINESS/);
+ assert.deepEqual(x.active(),x.original);assert.equal(x.maintain(auth).outcome,'SELECTED_READBACK');
+ assert.equal(x.maintain(auth).outcome,'ROLLING_CURRENT_SELECTED');assert.deepEqual(x.counts(),[1,3]);
+ x.prepareSuccessor();assert.equal(x.maintain(auth).outcome,'ROLLING_SUCCESSOR_STAGED');assert.deepEqual(x.counts(),[2,4]);
+});
+test('rolling readback records only actual matching publication and recovers a completed STARTED marker without replay',()=>{
+ const f=rollingBatchFixture(),b=f.run(),p=b.prepared,targets=p.impacts.map(x=>({route:'DEVICE',date:x.date}));
+ const a={policyRef:f.policyRef,planRef:f.plan,planSha:f.plan.sha,activationRef:f.activation,consumerSha:f.consumerSha,
+  sourceKind:'CLOSE',acceptedAt:f.now,expiresAt:f.end,controlSha:b.controlSha,expectedSource:p.expectedSource,nextSource:p.nextSource,
+  dataSha:hash(canonical(p.data)),evidenceSha:hash(canonical(p.evidence)),targetsSha:hash(canonical(targets)),
+  proofsSha:hash(canonical(b.proofs)),extractRefs:[f.extract]};
+ const fields={ownerReviewed:false,approvalOrigin:'ROLLING_DOMESTIC_OWNER_POLICY',policyApproval:a,
+  expiresAt:f.end,expectedSource:p.expectedSource,data:p.data,evidence:p.evidence};
+ const review=f.x.put('publication-review',{...fields,targets}),dates=p.impacts.map(x=>x.date);
+ const pub=f.x.put('publication',{...fields,sourceReviewRef:review,targetDates:dates});
+ const control=f.x.put('control',{publicationRef:pub});f.x.set('control_ref',control);
+ const key='rolling734_2026-12-21_runDailyPortfolioClose1900';
+ const j={state:'STARTED',planSha:f.plan.sha,policySha:f.policyRef.sha,source:p.expectedSource,nextSource:p.nextSource,
+  reviewSha:review.sha,receipts:[{extractSha:f.extract.sha}],complete:true};
+ f.x.set(key,j);let writes=0;
+ const env={...f.env,set:(k,v)=>{writes++;f.x.set(k.slice(('confirmed_install_'+f.cfg.epoch+'_').length),JSON.parse(v));}};
+ const impact={publicationSha:pub.sha,sourceReviewSha:review.sha,source:p.nextSource,dates};
+ const go=v=>clone(ctx._rollingConfirmCurrentPublication734_(env,f.cfg,control,v));
+ assert.throws(()=>go({...impact,sourceReviewSha:hash('wrong')}),/ROLLING_IMPACT_READBACK/);assert.equal(writes,0);
+ assert.equal(go(impact).outcome,'ROLLING_IMPACT_VERIFIED_READBACK');assert.equal(writes,1);
+ assert.equal(go(impact).outcome,'ROLLING_IMPACT_ALREADY_VERIFIED');assert.equal(writes,1);
 });
