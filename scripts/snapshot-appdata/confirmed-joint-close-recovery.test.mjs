@@ -169,3 +169,27 @@ test('historical staging rejects an unapproved scope before any port write',()=>
  assert.throws(()=>stage({targetDate:day,ownerReviewed:true,approvalEvidenceSha:hash('approval'),changeRows:{ledger:[]}}),/JOINT_STAGE734_REQUEST/);
  assert.equal(writes,0);
 });
+
+test('owner GAS recovery acquires the existing backup read fence in both wrappers and releases it before the core',()=>{
+ const v=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ let inside=false,checks=0;
+ const policy={folderId:'existing-owner-private-folder'},backup={read:()=>null};
+ v._ownerControlRecordGasEnv1680_=()=>({});
+ const ports={cfg,ownerIo:{
+  withVerifiedReadFence(fn){assert.equal(inside,false);inside=true;try{return fn();}finally{inside=false;}},
+  readBackupPolicy(){assert.equal(inside,true);checks++;return policy;},
+  openExternalBackup(p){assert.equal(inside,true);assert.equal(p,policy);return backup;}
+ }};
+ v._confirmedInstalledPorts_=()=>ports;
+ v._confirmedInputGasPort_=()=>({});
+ v._makeConfirmedInputAuthority_=()=>({});
+ v._makeConfirmedFinancialCalculator_=()=>({});
+ let called=0;
+ v._ownerStageJointCloseRecovery734_=(...args)=>{assert.equal(inside,false);assert.equal(args[7],backup);called++;return args[4];};
+ v._ownerCommitJointCloseRecovery734_=(...args)=>{assert.equal(inside,false);assert.equal(args[7],backup);called++;return args[4];};
+ const input={},reference={};
+ assert.equal(v._ownerStageJointCloseRecoveryGas734_({},input),input);
+ assert.equal(v._ownerCommitJointCloseRecoveryGas734_({},reference),reference);
+ assert.equal(called,2);assert.equal(checks,2);
+});

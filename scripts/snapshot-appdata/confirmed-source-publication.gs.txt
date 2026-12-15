@@ -3568,14 +3568,14 @@ function _ownerStageJointCloseRecovery734_(env,cfg,authority,expected,input,calc
 function _ownerStageJointCloseRecoveryGas734_(expected,input){
  const env=_ownerControlRecordGasEnv1680_(),ports=_confirmedInstalledPorts_(),cfg=ports.cfg;
  const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),
-  backup=ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy());
+  backup=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy()));
  return _ownerStageJointCloseRecovery734_(env,cfg,a,expected,input,_makeConfirmedFinancialCalculator_(),
   e=>_makeConfirmedInstalledOwnerPorts_(e),backup);
 }
 function _ownerCommitJointCloseRecoveryGas734_(expected,reviewRef){
  const env=_ownerControlRecordGasEnv1680_(),ports=_confirmedInstalledPorts_(),cfg=ports.cfg;
  const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),
-  backup=ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy());
+  backup=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy()));
  return _ownerCommitJointCloseRecovery734_(env,cfg,a,expected,reviewRef,_makeConfirmedFinancialCalculator_(),
   e=>_makeConfirmedInstalledOwnerPorts_(e),backup);
 }
