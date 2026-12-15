@@ -217,6 +217,7 @@ function verifyMonitor(source){
   const document=YAML.parseDocument(source,{uniqueKeys:true});
   assert.equal(document.errors.length,0);
   const config=document.toJS();
+  assert.deepEqual(Object.keys(config.on),['workflow_dispatch'],'legacy process audit is manual only');
   assert.equal(config.on.schedule,undefined, 'missing OAuth process scope disables failing 03:17 schedule');
   assert.equal(config.on.push,undefined, 'read-only process audit must not auto-run on every main push');
   assert.equal(config.on.workflow_dispatch,null, 'after OAuth reauthorization operator may run it manually');
@@ -238,7 +239,8 @@ verifyMonitor(auditWorkflow);
 for(const [before,after] of [
   ['--health-check',''],['portfolio-production-gas','unprotected'],
   ["github.ref == 'refs/heads/main' && ",''],["github.event_name == 'workflow_dispatch'","github.event_name == 'schedule'"],
-  ["  pull_request:\n","  schedule:\n    - cron: '17 18 * * *'\n  pull_request:\n"]
+  ["  workflow_dispatch:\n","  schedule:\n    - cron: '17 18 * * *'\n  workflow_dispatch:\n"],
+  ["  workflow_dispatch:\n","  pull_request:\n  workflow_dispatch:\n"]
 ]){
   const mutated=auditWorkflow.replace(before,after);
   assert.notEqual(mutated,auditWorkflow);

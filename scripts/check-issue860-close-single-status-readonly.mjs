@@ -258,7 +258,20 @@ for(const [name,reason] of [['TimeoutError','TIMEOUT'],['Error','NETWORK']]){
 }
 // The protected one-shot runs with Node only; no package installation.
 const current=fs.readFileSync('.github/workflows/issue860-once-close-status-readonly.yml','utf8');
-assert(current.includes("paths: ['.github/workflows/issue860-once-close-status-readonly.yml']"));
+function assertManualLegacyClose(source){
+ assert.match(source,/^on:\n  workflow_dispatch:\npermissions:/m);
+ assert.doesNotMatch(source,/^  (push|pull_request|schedule|workflow_run):/m);
+ assert.match(source,/^    if: github\.repository == 'cyyoung111-dev\/portfolio' && github\.ref == 'refs\/heads\/main' && github\.event_name == 'workflow_dispatch' && github\.run_attempt == 1$/m);
+}
+assertManualLegacyClose(current);
+for(const event of ['push','pull_request','schedule','workflow_run']){
+ const altered=current.replace('  workflow_dispatch:\n','  '+event+':\n  workflow_dispatch:\n');
+ assert.notEqual(altered,current);
+ assert.throws(()=>assertManualLegacyClose(altered),{name:'AssertionError'});
+}
+const autoClose=current.replace("github.event_name == 'workflow_dispatch' && ","");
+assert.notEqual(autoClose,current);
+assert.throws(()=>assertManualLegacyClose(autoClose),{name:'AssertionError'});
 assert.match(current,/environment: portfolio-production-gas/);
 assert.match(current,/run: node scripts\/issue860-close-single-status-readonly\.mjs/);
 assert.match(current,/run: node scripts\/issue734-gas9293-postdeploy-readonly\.mjs/);
