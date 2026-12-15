@@ -193,3 +193,54 @@ test('owner GAS recovery acquires the existing backup read fence in both wrapper
  assert.equal(v._ownerCommitJointCloseRecoveryGas734_({},reference),reference);
  assert.equal(called,2);assert.equal(checks,2);
 });
+
+test('regular joint domestic selection holds for the approved later NAV run and reuses prior-day close without collection',()=>{
+ const v=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ v._confirmedInputCanonical_=x=>JSON.stringify(x);
+ v._confirmedInputManifest_=()=>({source});
+ const date='2026-12-15',later='2026-12-16',root='confirmed_install_'+cfg.epoch+'_';
+ const planRef=ref('market-source-plan',hash('regular plan')),session={date,market:'KRX',verified:true,status:'OPEN',evidenceSha:hash('session')};
+ const plan={jobs:[{kind:'CLOSE',handler:'runDailyPortfolioClose1900',targetDate:date,runDate:date,runDayStatus:'OPEN',calendarEvidenceSha:hash('cal'),session,nhUnadjustedReviewed:true,nhContractSha:hash('contract')},
+  ...['F00001','F00002'].map(code=>({kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',code,from:date,to:date,runDate:later,runDayStatus:'OPEN',closed:[],calendarEvidenceSha:hash('navcal')}))]};
+ const prior={inputs:{referenceData:{data:{codeRows:[['005930','S','','','','KR']]}},ledger:{data:[]}}};
+ const ptrs=new Map([[root+'market_source_plan_ref',planRef]]),bodies=new Map(),bindings=new Map(),results=new Map();
+ let at=Date.parse(date+'T23:00:00+09:00'),writes=0;
+ const env={now:()=>at,projectId:()=>cfg.projectId,hash,get:k=>ptrs.has(k)?JSON.stringify(ptrs.get(k)):null,
+  create(){writes++;throw Error('WRITE');}};
+ v._readDec18UnattendedPolicy734_=()=>({followupPlanSha:planRef.sha});
+ v._makeVerifiedScheduledMarketExtractReader734_=()=>({planSha:planRef.sha,stillCurrent:()=>true,
+  read:(r,k)=>k==='market-source-plan'?plan:bodies.get(r.sha),readPilotBinding:r=>bindings.get(r.sha)});
+ v._ownerIssueMarketDateExtracts734_=(e,cfg,r)=>results.get(r.sha);
+ function put(kind,job,spec){
+  const jobSha=hash(JSON.stringify(spec)),receiptRef=ref('market-source-result',hash('receipt'+kind)),
+   replayRef=ref('market-source-replay',hash('replay'+kind)),extractRef=ref('market-date-extract',hash('extract'+kind));
+  const close=kind==='closingPrices',provider=close?'NH_REGULAR_CLOSE':kind==='F00001'?'HANWHA_2045_CRPE':'KB_VALUE_ST',
+   rows=close?[[date,'005930','S',500,'','NH_CLOSE']]:[[date,kind,'Fund',1000,date,1000,1000,'',provider]],
+   extract={kind:close?'closingPrices':'nav',provider,sourceDate:date,rows,rowsSha:hash(JSON.stringify(rows))};
+  const record={planSha:planRef.sha,source,jobSha,job:spec,scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,
+   observedAt:Date.parse(job.runDate+'T19:10:00+09:00'),outcome:'SOURCE_ONLY'};
+  if(!close)record.observedAt=Date.parse(later+'T08:45:00+09:00');
+  ptrs.set(root+'market_source_'+jobSha,receiptRef);ptrs.set(root+'market_replay_'+jobSha,replayRef);
+  bodies.set(receiptRef.sha,record);bodies.set(replayRef.sha,{jobSha,receiptSha:receiptRef.sha,source});
+  bindings.set(extractRef.sha,{planSha:planRef.sha,jobSha,sourceReceiptSha:receiptRef.sha,runDate:job.runDate,handler:job.handler,
+   providerClass:kind==='F00001'?'008942':'KR5223AQ0185',extract});
+  results.set(replayRef.sha,[{ref:extractRef,sourceDate:date,kind:extract.kind}]);
+  return record;
+ }
+ put('closingPrices',plan.jobs[0],{kind:'CLOSE',date,codes:['005930'],sessionSha:session.evidenceSha,nhContractSha:hash('contract')});
+ const go=()=>v._readJointScheduledDomesticCoverage734_(env,cfg,prior,date);
+ let r=go();assert.equal(r.outcome,'HELD');assert.equal(r.refs.length,1);
+ assert.equal(r.missing.length,2);assert.ok(r.missing.every(x=>x.reason==='WAITING_FOR_APPROVED_RUN_DATE'));
+ at=Date.parse(later+'T09:00:00+09:00');
+ const a=put('F00001',plan.jobs[1],{kind:'NAV',code:'F00001',from:date,to:date});
+ const b=put('F00002',plan.jobs[2],{kind:'NAV',code:'F00002',from:date,to:date});
+ r=go();assert.equal(r.outcome,'DOMESTIC_EVIDENCE_READY');assert.equal(r.refs.length,3);assert.equal(r.publicationAuthorized,false);
+ b.outcome='PROVIDER_UNAVAILABLE';b.result={outcome:b.outcome};
+ r=go();assert.equal(r.missing[0].reason,'PROVIDER_UNAVAILABLE');assert.equal(r.refs.length,2);
+ b.outcome='NO_PUBLISHED_ROWS';b.result={outcome:b.outcome};
+ assert.equal(go().missing[0].reason,'NO_PUBLISHED_ROWS');
+ b.outcome='SOURCE_ONLY';a.source={sourceGeneration:999};assert.equal(go().missing[0].reason,'SOURCE_OR_PLAN_REPLAY_REQUIRED');
+ a.source=source;a.job={kind:'NAV',code:'WRONG'};assert.throws(go,/RECEIPT/);
+ assert.equal(writes,0);
+});
