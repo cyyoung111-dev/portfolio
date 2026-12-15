@@ -293,7 +293,9 @@ test('scheduled joint recovery reconciles an uncertain Writer without a second p
  admit=true;assert.throws(run,/LOST_ACK/);assert.equal(s.state,'STARTED');assert.equal(writes,1);
  assert.equal(run().outcome,'WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION');assert.equal(writes,1);assert.equal(calcs,0);
  committed={verified:true,source:next,reviewSha:j.reviewSha,publicationSha:hash('pub'),dates:[date,day2]};
- liveSource=next;assert.equal(run().outcome,'IMPACT_PARTIAL');assert.equal(s.state,'PERSISTED');assert.equal(writes,1);assert.equal(calcs,1);
+ liveSource=next;ports.canEvaluate=()=>false;
+ assert.equal(run().outcome,'COMMITTED_IMPACT_APPROVAL_REQUIRED');assert.equal(s.state,'PERSISTED');assert.equal(writes,1);assert.equal(calcs,0);
+ ports.canEvaluate=()=>true;assert.equal(run().outcome,'IMPACT_PARTIAL');assert.equal(s.state,'PERSISTED');assert.equal(writes,1);assert.equal(calcs,1);
  assert.equal(run().outcome,'VERIFIED_READBACK');assert.equal(calcs,2);
  assert.equal(run().outcome,'ALREADY_VERIFIED');assert.equal(writes,1);assert.equal(calcs,2);
 });

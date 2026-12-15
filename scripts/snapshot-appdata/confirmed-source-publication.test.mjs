@@ -1951,3 +1951,54 @@ test('year-end six-input draft uses carryover reader, real candidate calculation
  assert.throws(()=>sandbox._stageJointCashScheduledReview734_(env,{},null,x,null,{sha:controlSha}),/JOINT_CASH_STAGE_SCOPE/);
  assert.equal(f.writes(),0);
 });
+
+test('successor admission requires a separately pinned exact policy and authentic source observation windows',()=>{
+ const v=vm.createContext({});
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication']
+  .map(x=>readFileSync(new URL('./'+x+'.gs.txt',import.meta.url),'utf8')).join('\n'),v);
+ const t=d=>Date.parse(d+'+09:00'),cfg={epoch:'synthetic-734',projectId:'isolated',cloudAppId:'test-app',packageSha:hash('package')},
+  props={},f={},key='confirmed_install_'+cfg.epoch+'_joint_year_end_policy_ref';
+ let now=t('2026-12-21T09:00:00');
+ const env={hash,now:()=>now,projectId:()=>cfg.projectId,get:k=>props[k]??null,readAppData:r=>f[r.id]};
+ const date='2026-12-18',planSha=hash('active plan'),oldPlan=hash('pilot plan'),fxPolicySha=hash('approved FX');
+ const suppliers=Object.fromEntries(['NH_REGULAR_CLOSE','HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026'].map((k,i)=>[k,{
+  firstObservationDate:i===1||i===2?'2026-12-21':date,lastObservationDate:i===1||i===2?'2026-12-22':date,calendarEvidenceSha:hash(k)}]));
+ const closeSessionSha=hash('KRX session');
+ const draft={scope:'JOINT_YEAR_END_CONTINUITY_DRAFT_734',calendarEvidenceSha:hash('calendar'),targets:[
+  {date,window:'DEC18_CARRYOVER',closeSessionSha,suppliers}
+ ]};
+ const body={...cfg,kind:'joint-year-end-policy-734',scope:'JOINT_YEAR_END_EXACT_SCHEDULED_734',
+  ownerApproved:true,approvalReceipt:'issue734-comment-7777777777',approvedAt:t('2026-12-18T15:00:00'),
+  notBefore:t('2026-12-19T00:00:00'),expiresAt:t('2027-01-01T00:00:00'),recoverThrough:t('2027-01-05T00:00:00'),
+  recoveryScope:'EXACT_COMMITTED_IMPACT_ONLY',fxPolicySha:hash('successor FX'),carryFxPolicySha:fxPolicySha,carryClosePlanSha:oldPlan,planShas:[planSha],draft,draftSha:hash(canonical(draft)),
+  routes:['runPortfolioMorningKrxBackfill0845','runPendingTradeSnapshotRebuild']};
+ const put=o=>{const text=JSON.stringify(o),sha=hash(text),ref={id:sha.slice(0,24),name:'portfolio-owner-'+cfg.epoch+'-joint-year-end-policy-734-'+sha+'.json',sha};f[ref.id]={name:ref.name,text};return ref;};
+ const ref=put(body);assert.equal(v._jointYearEndPolicy734_(env,cfg),null);
+ props[key]=JSON.stringify(ref);
+ const p=v._jointYearEndPolicy734_(env,cfg);
+ assert.equal(p.ref.sha,ref.sha);
+ assert.equal(v._jointYearEndPolicy734_(env,cfg,ref,t('2026-12-18T23:58:00'),false),null);
+ props[key]=JSON.stringify(put({...body,approvedAt:t('2026-12-22T00:00:00')}));
+ assert.throws(()=>v._jointYearEndPolicy734_(env,cfg),/SCOPE/);
+ props[key]=JSON.stringify(ref);
+ const input={sourceObservation:{domestic:[
+  {kind:'closingPrices',planSha:oldPlan,sessionSha:closeSessionSha,calendarSha:hash('NH_REGULAR_CLOSE'),rawSha:hash('nh'),observedAt:t('2026-12-18T19:00:00')},
+  {kind:'F00001',planSha,calendarSha:hash('HANWHA_2045_CRPE'),rawSha:hash('hanwha'),observedAt:t('2026-12-21T08:45:00')},
+  {kind:'F00002',planSha,calendarSha:hash('KB_VALUE_ST'),rawSha:hash('kb'),observedAt:t('2026-12-21T08:45:00')}
+ ],fx:{policySha:fxPolicySha,calendarSha:hash('KMB_MAR_2026'),rawSha:hash('fx'),observedAt:t('2026-12-18T22:10:00')}}};
+ assert.equal(v._jointYearEndObservation734_(env,p,input,date,planSha),true);
+ assert.equal(v._jointYearEndObservation734_(env,p,input,date,oldPlan),false);
+ input.sourceObservation.domestic[2].observedAt=t('2026-12-22T08:45:00');
+ assert.equal(v._jointYearEndObservation734_(env,p,input,date,planSha),false);
+ input.sourceObservation.domestic[2].observedAt=t('2026-12-21T08:45:00');
+ input.sourceObservation.fx.policySha=hash('other FX');
+ assert.equal(v._jointYearEndObservation734_(env,p,input,date,planSha),false);
+ assert.equal(v._jointYearEndTarget734_('2026-12-25'),false);
+ assert.equal(v._jointYearEndTarget734_('2026-12-26'),false);
+ assert.equal(v._jointYearEndTarget734_('2026-12-31'),false);
+ props['confirmed_install_'+cfg.epoch+'_joint_market734_'+date]=JSON.stringify({state:'STARTED'});
+ assert.deepEqual(clone(v._jointOutstandingCashDates734_(env,cfg,'2026-12-21')),[date]);
+ now=t('2027-01-02T09:00:00');
+ assert.equal(v._jointYearEndPolicy734_(env,cfg),null);
+ assert.equal(v._jointYearEndPolicy734_(env,cfg,ref,t('2026-12-21T08:50:00'),false).ref.sha,ref.sha);
+});

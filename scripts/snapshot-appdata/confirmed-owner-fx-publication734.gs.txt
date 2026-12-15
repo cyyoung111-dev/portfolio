@@ -562,7 +562,7 @@ function _ownerRunScheduledKmbFxGas734_(handler,event){
    }
   });
  if(!r.rawRef||!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(r.outcome))return r;
- if(!rolling&&typeof _jointCashScheduledLaneGas734_==='function'&&_jointCashScheduledLaneGas734_())
+ if(typeof _jointCashScheduledLaneGas734_==='function'&&_jointCashScheduledLaneGas734_())
   return {outcome:'KMB_JOINT_RAW_RETAINED',rawRef:r.rawRef,linked:false};
  if(!cap.publishEligible)return {outcome:'KMB_PILOT_RAW_RETAINED_PUBLICATION_HELD',rawRef:r.rawRef,
   linked:false,reason:'FX_WAIT_DOMESTIC_TRANSITION'};
