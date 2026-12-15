@@ -125,6 +125,28 @@ assert.ok(protectedWorkflowNames.includes('issue734-writer-terminal-evidence-rea
   'writer process evidence must require protected Environment');
 assert.ok(protectedWorkflowNames.includes('issue860-recent-snapshot-backup-readonly.yml'),
   'one-time recent backup owner inventory must use protected GAS Environment');
+// Historical production reads require explicit dispatch. The empty-backup
+// workflow still runs its uncredentialed validation on matching changes.
+for (const [file, jobName, events] of [
+  ['issue-507-fund-status-readonly.yml','diagnose',['workflow_dispatch']],
+  ['issue860-recent-snapshot-backup-readonly.yml','inventory',['workflow_dispatch']],
+  ['issue734-empty-backup-readonly.yml','inventory',['pull_request','push','workflow_dispatch']],
+]) {
+  const doc=YAML.parseDocument(fs.readFileSync(new URL(file,dir),'utf8'),{version:'1.2',uniqueKeys:true});
+  assert.equal(doc.errors.length,0,file);
+  const workflow=doc.toJS({maxAliasCount:0});
+  assert.deepEqual(Object.keys(workflow.on).sort(),events.sort(),file);
+  const live=workflow.jobs[jobName];
+  assert.equal(live.environment,productionEnvironment,file);
+  assert.equal(live.if,"github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && "+(file==='issue734-empty-backup-readonly.yml'
+    ?"github.run_attempt == 1 && github.event_name == 'workflow_dispatch'"
+    :"github.event_name == 'workflow_dispatch' && github.run_attempt == 1"),file);
+  if (file==='issue734-empty-backup-readonly.yml') {
+    assert.equal(live.needs,'validate');
+    assert.equal(workflow.jobs.validate.environment,undefined);
+    assert.ok(workflow.jobs.validate.steps.some(step=>step.run==='node scripts/empty-backup-9318-inventory.mjs --self-test'));
+  }
+}
 assert.ok(protectedWorkflowNames.includes('nh-master-registered-readonly.yml'),
   'new domestic registered NH sample workflow must require protected production Environment');
 assert.ok(!protectedWorkflowNames.includes('issue860-readonly-9282-dryrun.yml'),
