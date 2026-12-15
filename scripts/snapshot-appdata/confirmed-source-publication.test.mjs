@@ -1909,7 +1909,7 @@ test('regular joint candidate requires independent midnight continuity, then cal
  assert.equal(r.outcome,'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED');assert.equal(r.publicationAuthorized,false);
  assert.equal(r.nextSource.sourceGeneration,source.sourceGeneration+1);assert.equal(r.impacts.length,1);assert.equal(runs,1);
  assert.equal(Object.keys(r.proofs).length,6);assert.equal(r.evidence.closingPrices.marketDates.KRX,target);
- assert.equal(r.evidence.fx.marketDates.FX,target);assert.deepEqual(clone(r.data.ledger),prior.inputs.ledger.data);
+ assert.equal(r.evidence.fx.marketDates.FX,target);assert.deepEqual(clone(r.data.ledger),clone(prior.inputs.ledger.data));
  d.refs[0].rows[0][3]++;assert.throws(go,/EXTRACT/);d.refs[0].rows[0][3]--;
  p.missing=[{kind:'fx',reason:'PROVIDER_UNAVAILABLE'}];assert.equal(go().missing[0].reason,'PROVIDER_UNAVAILABLE');assert.equal(runs,1);
  p.missing=[];pending=true;assert.throws(go,/FENCE/);
