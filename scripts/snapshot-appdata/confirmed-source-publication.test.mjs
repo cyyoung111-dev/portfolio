@@ -1520,6 +1520,7 @@ function firstCloseSetupFixture({initialPilot=false}={}){
   window:{from:'2026-12-22',to:'2026-12-31'},krx:{...clone(review.krx),days:Array.from({length:10},(_,i)=>({
    date:'2026-12-'+(i+22),status:[25,26,27,31].includes(i+22)?'CLOSED':'OPEN'}))}});
  return {review,live,run,props,files,root,predecessor,initial,selectPredecessor,maintain,selectFirst,successorReview,
+  clock:t=>{now=Date.parse(t);},
   successor:r=>clone(ctx._ownerPrepareRollingCloseSuccessor734_(env,cfg,r,()=>live,consumerSha)),counts:()=>[creates,writes]};
 }
 test('initial close setup prepares exact immutable approval bundle, stages without selecting, and is idempotent',()=>{
@@ -2107,5 +2108,38 @@ test('successor rejects incomplete or invalid independent NAV evidence before cr
   const f=firstCloseSetupFixture(),first=f.run();f.selectFirst(first);
   const r=f.successorReview(first);r.nav=successorNavReviewFixture(r);edit(r);
   assert.throws(()=>f.successor(r),/ROLLING_CLOSE_SUCCESSOR_/);assert.deepEqual(f.counts(),[5,5]);
+ }
+});
+
+test('missed rolling successor preparation can recover under still-valid standing approval without selecting or publishing',()=>{
+ const f=firstCloseSetupFixture(),first=f.run();f.selectFirst(first);
+ f.clock('2026-12-22T07:00:00+09:00');
+ const r=f.successor(f.successorReview(first));
+ assert.equal(r.outcome,'CLOSE_SUCCESSOR_STAGED_NOT_SELECTED');
+ assert.equal(r.predecessorExpired,true);assert.equal(r.publicationAuthorized,false);
+ assert.equal(r.activeChanged,false);assert.deepEqual(f.counts(),[9,9]);
+ assert.deepEqual(JSON.parse(f.props.get(f.root+'market_source_plan_ref')),first.planRef);
+ assert.deepEqual(JSON.parse(f.props.get(f.root+'rolling_domestic_activation_'+first.planRef.sha)),first.activationRef);
+ const plan=JSON.parse(f.files.get(r.planRef.id).text);
+ assert.equal(plan.notBefore,Date.parse('2026-12-22T00:00:00+09:00'));
+ assert.equal(plan.expiresAt,Date.parse('2027-01-01T00:00:00+09:00'));
+});
+test('late successor preparation never extends standing approval, revives expired window or accepts stale review',()=>{
+ for(const t of ['2027-01-01T00:00:00+09:00','2026-12-22T07:00:00+09:00']){
+  const f=firstCloseSetupFixture(),first=f.run();f.selectFirst(first);const stale=f.successorReview(first);
+  f.clock(t);
+  assert.throws(()=>f.successor(t.startsWith('2027')?f.successorReview(first):stale),/ROLLING_CLOSE_SUCCESSOR_(WINDOW|REVIEW)/);
+  assert.deepEqual(f.counts(),[5,5]);
+ }
+ const f=firstCloseSetupFixture(),first=f.run();f.selectFirst(first);
+ f.clock('2027-01-19T00:00:00+09:00');
+ assert.equal(f.successor(f.successorReview(first)).outcome,'CURRENT_PLAN_NOT_ELIGIBLE');assert.deepEqual(f.counts(),[5,5]);
+});
+test('late successor preparation refuses altered predecessor or uncertain live control',()=>{
+ for(const edit of [(f,r)=>{f.files.get(r.planRef.id).text+=' ';},f=>{f.live.pending=true;} ]){
+  const f=firstCloseSetupFixture(),first=f.run();f.selectFirst(first);
+  f.clock('2026-12-22T07:00:00+09:00');edit(f,first);
+  assert.throws(()=>f.successor(f.successorReview(first)),/ROLLING_CLOSE_SUCCESSOR_(PREDECESSOR_DIGEST|FENCE)/);
+  assert.deepEqual(f.counts(),[5,5]);
  }
 });

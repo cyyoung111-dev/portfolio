@@ -2287,7 +2287,7 @@ function _ownerStageRollingDomesticPlan734_(env,cfg){
        current.scope!=='SOURCE_COLLECTION_ONLY'||!current.rollingApproval||
        ['epoch','projectId','cloudAppId','packageSha'].some(k=>current[k]!==cfg[k])||
        !Number.isSafeInteger(current.notBefore)||!Number.isSafeInteger(current.expiresAt)||
-       current.notBefore>now||now>=current.expiresAt||
+       current.notBefore>now||now>=plan.expiresAt||
        plan.notBefore!==current.expiresAt||plan.expiresAt<=plan.notBefore)fail('SUCCESSOR_WINDOW');
     rotate=true;
    }
@@ -3124,15 +3124,30 @@ function _ownerPrepareRollingCloseSuccessor734_(env,cfg,review,readLive,consumer
  if(!hex(consumerSha)||typeof readLive!=='function')fail('PORT');
  return env.withUserLock(()=>{
   const activeRaw=env.get(activeKey),stageRaw=env.get(stageKey),policyRaw=env.get(policyKey),prior=keys.map(k=>env.get(k));
-  const active=_readActiveRollingDomesticPlan734_(env,cfg,consumerSha);
+  const now=env.now(),policy=_readRollingDomesticPolicy734_(env,cfg);
+  if(!policy.eligible)return {outcome:'CURRENT_PLAN_NOT_ELIGIBLE',linked:false};
+  const activeRef=JSON.parse(activeRaw||'null');
+  if(!activeRef)return {outcome:'CURRENT_PLAN_NOT_ELIGIBLE',linked:false};
+  if(!hex(activeRef.sha)||activeRef.name!=='portfolio-owner-'+cfg.epoch+'-market-source-plan-'+activeRef.sha+'.json'||
+     !/^[A-Za-z0-9_-]{15,180}$/.test(activeRef.id||''))fail('PREDECESSOR_REF');
+  const predecessor=env.readAppData(activeRef);
+  if(!predecessor||predecessor.name!==activeRef.name||typeof predecessor.text!=='string'||
+     env.hash(predecessor.text)!==activeRef.sha)fail('PREDECESSOR_DIGEST');
+  const previousPlan=JSON.parse(predecessor.text);
+  const late=Number.isSafeInteger(previousPlan.expiresAt)&&now>=previousPlan.expiresAt;
+  // The historical clock proves only the predecessor's immutable approval.
+  // It grants no present collection or publication authority. The current
+  // standing policy must still be eligible and the consumer must match.
+  const active=_readActiveRollingDomesticPlan734_(late?{...env,now:()=>previousPlan.expiresAt-1}:env,cfg,consumerSha);
   if(!active.eligible)return {outcome:'CURRENT_PLAN_NOT_ELIGIBLE',linked:false};
   if(stageRaw===null||!same(JSON.parse(stageRaw),active.planRef))return {outcome:'STAGING_SLOT_NOT_CONSUMED',linked:false};
-  const policy=_readRollingDomesticPolicy734_(env,cfg),p=policy.policy,old=active.plan.rollingApproval,now=env.now();
+  const p=policy.policy,old=active.plan.rollingApproval;
   if(!policy.eligible||!same(policy.ref,active.policyRef)||
      !same(prior.map(v=>JSON.parse(v||'null')),[old.calendarRef,old.approvalRef,active.activationRef]))fail('EXISTING_SETTINGS');
   if(!review||review.ownerReviewed!==true||review.approvalReceipt!==p.approvalReceipt||
      !same(review.expectedActivePlanRef,active.planRef)||!Number.isSafeInteger(review.reviewedAt)||
-     review.reviewedAt>now||review.reviewedAt<p.notBefore)fail('REVIEW');
+     review.reviewedAt>now||review.reviewedAt<p.notBefore||
+     (late&&review.reviewedAt<active.plan.expiresAt))fail('REVIEW');
   const evidence=(v,host)=>{
    if(!v||v.ownerReviewed!==true||typeof v.url!=='string'||!host.test(v.url)||
       typeof v.text!=='string'||!v.text.trim()||v.text.length>500000||!hex(v.sha)||env.hash(v.text)!==v.sha||
@@ -3186,8 +3201,12 @@ function _ownerPrepareRollingCloseSuccessor734_(env,cfg,review,readLive,consumer
     session:{date:d.date,market:'KRX',status:'OPEN',verified:true,evidenceSha:env.hash(canon({day,sourceSha:krx.sha,session:'REGULAR_FINAL'}))}};
   });
   const candidate=_prepareRollingDomesticPlan734_(cfg,review.window,days,env.hash),expiresAt=candidate.plan.expiresAt;
-  if(candidate.plan.notBefore!==active.plan.expiresAt||expiresAt>p.expiresAt||
+  if(candidate.plan.notBefore!==active.plan.expiresAt||expiresAt>p.expiresAt||expiresAt<=now||
      expiresAt-candidate.plan.notBefore>p.maxPlanDays*86400000)fail('WINDOW');
+  const windowStillValid=()=>{
+   const t=env.now();
+   return t>=now&&t<expiresAt&&t<p.expiresAt&&(t>=active.plan.expiresAt)===late;
+  };
   const attest=()=>{
    const v=readLive();
    if(!v||v.ownerVerified!==true||v.routeActive!==true||v.newWritersOpen!==true||
@@ -3196,7 +3215,7 @@ function _ownerPrepareRollingCloseSuccessor734_(env,cfg,review,readLive,consumer
   };
   const live=attest(),stable=()=>{
    if(env.get(activeKey)!==activeRaw||env.get(stageKey)!==stageRaw||env.get(policyKey)!==policyRaw||
-      keys.some((k,i)=>env.get(k)!==prior[i])||env.now()>=active.plan.expiresAt||!same(attest(),live))fail('DRIFT');
+      keys.some((k,i)=>env.get(k)!==prior[i])||!windowStillValid()||!same(attest(),live))fail('DRIFT');
   };
   function issue(kind,body){
    const sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
@@ -3228,14 +3247,14 @@ function _ownerPrepareRollingCloseSuccessor734_(env,cfg,review,readLive,consumer
   const values=[calendarRef,approvalRef,activationRef].map(r=>JSON.stringify(r));
   for(let i=0;i<keys.length;i++){
    if(env.get(activeKey)!==activeRaw||env.get(stageKey)!==stageRaw||env.get(policyKey)!==policyRaw||
-      keys.some((k,j)=>env.get(k)!==(j<i?values[j]:prior[j]))||env.now()>=active.plan.expiresAt)fail('PIN_DRIFT');
+      keys.some((k,j)=>env.get(k)!==(j<i?values[j]:prior[j]))||!windowStillValid())fail('PIN_DRIFT');
    env.set(keys[i],values[i]);if(env.get(keys[i])!==values[i])fail('PIN_UNCERTAIN');
   }
   const staged=_ownerStageRollingDomesticPlan734_({...env,withUserLock:fn=>fn()},cfg);
   if(!same(staged.planRef,planRef)||env.get(activeKey)!==activeRaw||env.get(policyKey)!==policyRaw||
      keys.some((k,i)=>env.get(k)!==values[i]))fail('STAGE_READBACK');
   return {outcome:'CLOSE_SUCCESSOR_STAGED_NOT_SELECTED',planRef,calendarRef,approvalRef,activationRef,
-   expiresAt,navStatus,activeChanged:false,publicationAuthorized:false};
+   expiresAt,navStatus,...(late?{predecessorExpired:true}:{}),activeChanged:false,publicationAuthorized:false};
  });
 }
 function _ownerPrepareRollingCloseSuccessorGas734_(review){
