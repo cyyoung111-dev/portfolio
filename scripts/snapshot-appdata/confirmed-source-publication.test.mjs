@@ -2070,3 +2070,42 @@ test('rolling domestic planning crosses the calendar year without inventing NAV 
  assert.throws(()=>run(days.slice(1)),/COVERAGE/);
  assert.throws(()=>run(days.map(d=>d.date==='2027-01-04'?{...d,nav:d.nav.map(n=>({...n,targetDate:'2027-01-04'}))}:d)),/NAV_EVIDENCE/);
 });
+
+// Synthetic reviewed source bytes and dates. No real publication-calendar assertion.
+function successorNavReviewFixture(review){
+ return [['F00001','008942','https://www.hanwhafund.co.kr/ko/fund/search/008942','2026-12-21','2026-12-30'],
+  ['F00002','KR5223AQ0185','https://m.kbam.co.kr/fixture','2026-12-18','2026-12-29']].map(([code,classId,url,first,last])=>{
+  const text='synthetic independent official observation calendar '+code;
+  return {code,classId,url,text,sha:hash(text),observedAt:review.reviewedAt,ownerReviewed:true,
+   observations:[{runDate:'2026-12-22',targetDate:first},{runDate:'2026-12-31',targetDate:last}]};
+ });
+}
+test('successor stages reviewed NAV alongside close, preserving separate class dates and holiday observation',()=>{
+ const f=firstCloseSetupFixture(),first=f.run();f.selectFirst(first);
+ const review=f.successorReview(first);review.nav=successorNavReviewFixture(review);
+ const r=f.successor(review),p=JSON.parse(f.files.get(r.planRef.id).text),cal=JSON.parse(f.files.get(r.calendarRef.id).text);
+ assert.equal(r.navStatus,'INDEPENDENT_REVIEW');assert.equal(r.publicationAuthorized,false);
+ assert.equal(r.activeChanged,false);assert.deepEqual(f.counts(),[9,9]);
+ assert.deepEqual(JSON.parse(f.props.get(f.root+'market_source_plan_ref')),first.planRef);
+ assert.equal(p.jobs.filter(j=>j.kind==='CLOSE'&&j.runDayStatus==='OPEN').length,6);
+ const nav=p.jobs.filter(j=>j.kind==='NAV'&&j.runDayStatus==='OPEN');
+ assert.deepEqual(nav.map(j=>[j.runDate,j.code,j.from]),[
+  ['2026-12-22','F00001','2026-12-21'],['2026-12-22','F00002','2026-12-18'],
+  ['2026-12-31','F00001','2026-12-30'],['2026-12-31','F00002','2026-12-29']]);
+ assert.equal(new Set(nav.map(j=>j.navCalendarEvidenceSha)).size,4);
+ assert.equal(p.jobs.find(j=>j.runDate==='2026-12-31'&&j.kind==='CLOSE').runDayStatus,'CLOSED');
+ assert.equal(p.jobs.find(j=>j.runDate==='2026-12-23'&&j.kind==='NAV').runDayStatus,'UNVERIFIED');
+ assert.deepEqual(cal.sourceEvidence.nav.map(x=>x.sha),review.nav.map(x=>x.sha));
+});
+test('successor rejects incomplete or invalid independent NAV evidence before creating anything',()=>{
+ for(const edit of [r=>r.nav.pop(),r=>r.nav[0].classId='wrong',r=>r.nav[0].text+='!',
+  r=>r.nav[0].url='https://untrusted.example/fixture',r=>r.nav[0].observations.pop(),
+  r=>r.nav[0].observations.push({...r.nav[0].observations[0]}),
+  r=>r.nav[0].observations[0].targetDate='2026-12-22',
+  r=>r.nav.forEach(v=>v.observations[0].runDate='2026-12-26'),
+  r=>r.nav[0].observedAt=r.reviewedAt+1]){
+  const f=firstCloseSetupFixture(),first=f.run();f.selectFirst(first);
+  const r=f.successorReview(first);r.nav=successorNavReviewFixture(r);edit(r);
+  assert.throws(()=>f.successor(r),/ROLLING_CLOSE_SUCCESSOR_/);assert.deepEqual(f.counts(),[5,5]);
+ }
+});

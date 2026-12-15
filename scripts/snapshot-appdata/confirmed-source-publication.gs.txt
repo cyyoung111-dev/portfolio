@@ -3147,11 +3147,42 @@ function _ownerPrepareRollingCloseSuccessor734_(env,cfg,review,readLive,consumer
      closes.some(j=>j.nhContractSha!==review.nh.contractSha||j.nhUnadjustedReviewed!==true))fail('SOURCE_SCOPE');
   if(!Array.isArray(review.krx.days)||review.krx.days.length>31||
      review.krx.days.some(d=>!d||!['OPEN','CLOSED'].includes(d.status)))fail('CALENDAR');
+  // Optional, paired NAV observations must be independently reviewed against
+  // each exact class and its own official source, never inferred from KRX.
+  const navByDay=new Map(),navEvidence=[];
+  if(review.nav!==undefined){
+   const classes=[['F00001','008942',/^https:\/\/(?:www\.)?hanwhafund\.co\.kr\//],
+    ['F00002','KR5223AQ0185',/^https:\/\/(?:www\.|m\.)?kbam\.co\.kr\//]];
+   if(!Array.isArray(review.nav)||review.nav.length!==2)fail('NAV_SCOPE');
+   const validDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&
+    Number.isFinite(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
+   const runDays=new Set(review.krx.days.map(d=>d.date));
+   for(const [code,classId,host] of classes){
+    const matches=review.nav.filter(v=>v?.code===code&&v.classId===classId);
+    if(matches.length!==1)fail('NAV_CLASS');
+    const v=matches[0],proof=evidence(v,host),seen=new Set();
+    if(!Array.isArray(v.observations)||!v.observations.length||v.observations.length>31)fail('NAV_OBSERVATIONS');
+    const observations=v.observations.map(o=>{
+     if(!o||!validDay(o.runDate)||!validDay(o.targetDate)||!runDays.has(o.runDate)||
+        o.targetDate>=o.runDate||seen.has(o.runDate)||[0,6].includes(new Date(o.runDate+'T00:00:00Z').getUTCDay()))fail('NAV_DATE');
+     seen.add(o.runDate);
+     const item={code,classId,targetDate:o.targetDate,verified:true,
+      calendarEvidenceSha:env.hash(canon({code,classId,runDate:o.runDate,targetDate:o.targetDate,sourceSha:proof.sha,reviewedAt:review.reviewedAt}))};
+     if(!navByDay.has(o.runDate))navByDay.set(o.runDate,[]);
+     navByDay.get(o.runDate).push(item);
+     return {runDate:o.runDate,targetDate:o.targetDate};
+    });
+    navEvidence.push({...proof,code,classId,observations});
+   }
+   if([...navByDay.values()].some(v=>v.length!==2))fail('NAV_PAIR');
+  }
+  const navStatus=navEvidence.length?'INDEPENDENT_REVIEW':'UNVERIFIED';
   const days=review.krx.days.map(d=>{
    const day={date:d.date,status:d.status};
    const calendarEvidenceSha=env.hash(canon({day,sourceSha:krx.sha,reviewedAt:review.reviewedAt}));
-   return d.status==='CLOSED'?{...day,calendarEvidenceSha}:{...day,calendarEvidenceSha,
-    navStatus:'UNVERIFIED',nhContractSha:review.nh.contractSha,nhUnadjustedReviewed:true,
+   const nav=navByDay.get(d.date);
+   return d.status==='CLOSED'?{...day,calendarEvidenceSha,...(nav?{navStatus:'OPEN_INDEPENDENT',nav}:{})}:{...day,calendarEvidenceSha,
+    ...(nav?{nav}:{navStatus:'UNVERIFIED'}),nhContractSha:review.nh.contractSha,nhUnadjustedReviewed:true,
     session:{date:d.date,market:'KRX',status:'OPEN',verified:true,evidenceSha:env.hash(canon({day,sourceSha:krx.sha,session:'REGULAR_FINAL'}))}};
   });
   const candidate=_prepareRollingDomesticPlan734_(cfg,review.window,days,env.hash),expiresAt=candidate.plan.expiresAt;
@@ -3181,7 +3212,8 @@ function _ownerPrepareRollingCloseSuccessor734_(env,cfg,review,readLive,consumer
   const calendarRef=record('rolling-domestic-calendar-review-734',{ownerReviewed:true,policySha:policy.ref.sha,
    reviewedAt:review.reviewedAt,expiresAt,window:review.window,days,candidateSha:candidate.candidateSha,evidenceSha:candidate.evidenceSha,
    sourceEvidence:{krx:{...krx,days:review.krx.days.map(d=>({date:d.date,status:d.status}))},
-    nh:{...nh,market:'KRX',session:'REGULAR_FINAL',contractSha:review.nh.contractSha,unadjustedReviewed:true},navStatus:'UNVERIFIED'}});
+    nh:{...nh,market:'KRX',session:'REGULAR_FINAL',contractSha:review.nh.contractSha,unadjustedReviewed:true},navStatus,
+    ...(navEvidence.length?{nav:navEvidence}:{})}});
   const approvalRef=record('rolling-domestic-plan-approval-734',{ownerApproved:true,scope:'STAGE_DOMESTIC_COLLECTION_ONLY',
    approvalReceipt:p.approvalReceipt,policyRef:policy.ref,calendarRef,expectedActivePlanRef:active.planRef,
    candidateSha:candidate.candidateSha,approvedAt:review.reviewedAt,expiresAt});
@@ -3203,7 +3235,7 @@ function _ownerPrepareRollingCloseSuccessor734_(env,cfg,review,readLive,consumer
   if(!same(staged.planRef,planRef)||env.get(activeKey)!==activeRaw||env.get(policyKey)!==policyRaw||
      keys.some((k,i)=>env.get(k)!==values[i]))fail('STAGE_READBACK');
   return {outcome:'CLOSE_SUCCESSOR_STAGED_NOT_SELECTED',planRef,calendarRef,approvalRef,activationRef,
-   expiresAt,navStatus:'UNVERIFIED',activeChanged:false,publicationAuthorized:false};
+   expiresAt,navStatus,activeChanged:false,publicationAuthorized:false};
  });
 }
 function _ownerPrepareRollingCloseSuccessorGas734_(review){
