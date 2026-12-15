@@ -244,3 +244,33 @@ test('regular joint domestic selection holds for the approved later NAV run and 
  a.source=source;a.job={kind:'NAV',code:'WRONG'};assert.throws(go,/RECEIPT/);
  assert.equal(writes,0);
 });
+
+test('scheduled artifact handoff binds exact date and does not rotate the first record',()=>{
+ const v=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ v._confirmedInputCanonical_=JSON.stringify;
+ const env={now:()=>Date.parse('2026-12-15T13:35:00Z'),projectId:()=>cfg.projectId};
+ const store=new Map();
+ env.get=k=>store.get(k)??null;env.set=(k,x)=>store.set(k,x);
+ assert.throws(()=>v._pinJointScheduledArtifact734_(env,cfg,'closeout','2026-12-14',{a:1}),/SCOPE/);
+ assert.equal(v._pinJointScheduledArtifact734_(env,cfg,'closeout','2026-12-15',{a:1}).outcome,'PINNED');
+ assert.equal(v._pinJointScheduledArtifact734_(env,cfg,'closeout','2026-12-15',{a:1}).outcome,'ALREADY_PINNED');
+ assert.equal(v._pinJointScheduledArtifact734_(env,cfg,'closeout','2026-12-15',{a:2}).outcome,'EXISTING_CAPTURE_RETAINED');
+ assert.equal(store.size,1);assert.equal([...store.values()][0],'{"a":1}');
+});
+test('joint regular evidence requires both proof lanes and never creates publication authority',()=>{
+ const v=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ v._confirmedInputCanonical_=JSON.stringify;
+ const date='2026-12-15',e={hash}; let m=[{kind:'F00002',reason:'WAITING_FOR_APPROVED_RUN_DATE'}];
+ const receipts=['closingPrices','F00001','F00002'].map(kind=>({kind,ref:{sha:hash(kind)}}));
+ v._readJointScheduledDomesticCoverage734_=()=>({date,source,refs:receipts,missing:m});
+ const non={ledger:{},fundUnits:{},referenceData:{},fx:{proof:{retainedFxRef:{sha:hash('fx')}}}};
+ v._readJointScheduledArtifacts734_=()=>({date,source,components:non,missing:[],continuity:{anchor:'archive'}});
+ const fn=()=>v._inspectJointScheduledCashEvidence734_(e,cfg,{},date,{},{}),held=fn();
+ assert.equal(held.outcome,'HELD');assert.equal(held.evidenceSha,null);assert.equal(held.publicationAuthorized,false);
+ m=[];const ok=fn();assert.equal(ok.outcome,'JOINT_SCHEDULED_EVIDENCE_READY_NOT_LINKED');assert.equal(ok.evidenceSha.length,64);assert.equal(ok.publicationAuthorized,false);
+ delete non.ledger;assert.throws(fn,/COMPONENT_COUNT/);
+ v._readJointScheduledArtifacts734_=()=>({date,source:next,components:non,missing:[]});
+ assert.throws(fn,/SOURCE_DRIFT/);
+});

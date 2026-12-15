@@ -464,7 +464,18 @@ function _makeConfirmedInstalledOwnerPorts_(env){
     nextOffset:req.offset+page.length<rows.length?req.offset+page.length:null,rows:page};
   });
  }
- const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,verifyPublicationWriteAuthority,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,readBackupEvidenceCapture,
+ function pinJointBackupCloseout(result,head){
+  requireLease();
+  const capturedAt=now(),local=new Date(capturedAt+32400000).toISOString(),date=local.slice(0,10);
+  if(date<'2026-12-15'||local.slice(11,16)<'22:00')return {outcome:'NOT_CLOSEOUT_WINDOW'};
+  if(result?.backupReadback!==true||result.restoreReadOnly!==true||
+     result.ref?.name!=='portfolio-backup-'+cfg.epoch+'-'+result.archiveSha+'.json'||
+     !hex(result.archiveSha)||!id(result.ref?.id)||!hex(head?.head?.input?.sha)||
+     !same(head.head,result.head)||head.pending!==false||!hex(head?.source?.manifestSha))fail('JOINT_CLOSEOUT');
+  return _pinJointScheduledArtifact734_(env,cfg,'closeout',date,{date,capturedAt,source:head.source,
+   archiveRef:{...result.ref,sha:result.archiveSha},inputObjectSha:head.head.input.sha});
+ }
+ const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,pinJointBackupCloseout,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,verifyPublicationWriteAuthority,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,readBackupEvidenceCapture,
   openExternalBackup:env.openExternalBackup,listOwnerTriggers:env.listOwnerTriggers,runNonce:env.nonce,
   verifyOwnerApproval,verifyHistoricalCorrectionApproval,now,hash,today:env.today};
  return {cfg,operatingIo,ownerIo};

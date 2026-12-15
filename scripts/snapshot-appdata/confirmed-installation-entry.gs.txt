@@ -151,7 +151,7 @@ function _confirmedInstalledTrigger_(name,e){
      _confirmedScheduledSourceFailure734_({message:typeof market.failureCode==='string'?market.failureCode.split(':').at(-1):null}):'NOT_REPORTED',
     planMaintenance:status(out?.rollingPlanMaintenance),planTransition:status(out?.pilotPlanTransition),
     impactReadback:status(out?.rollingImpactReadback),fxCollection:status(fx),
-    fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication)};
+    fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),jointEvidence:out?.jointEvidence??null};
    console.log(JSON.stringify(report));
   }catch(_){/* Diagnostics must never affect the existing clock or writes. */}
  };
@@ -192,6 +192,11 @@ function _confirmedInstalledTrigger_(name,e){
  };
  const canCollect=m=>!(m?.outcome==='ROLLING_TRANSITION_HELD_OR_UNCERTAIN'&&
    new Date(Date.now()+9*3600000).toISOString().slice(0,10)>='2026-12-19'&&name!=='runPortfolioCloseBackfill2210');
+ const joint=()=>{
+  if(!collect||typeof _ownerInspectJointScheduledCashGas734_!=='function')return null;
+  try{return _ownerInspectJointScheduledCashGas734_(name,e);}
+  catch(err){return {outcome:'JOINT_EVIDENCE_HELD',days:[],failureCode:/^JOINT_[A-Z0-9_]+$/.test(err?.message||'')?err.message:'EVIDENCE_UNVERIFIED'};}
+ };
  const kmb=()=>{
   if(name!=='runPortfolioCloseBackfill2210'||typeof _ownerRunScheduledKmbFxGas734_!=='function')return null;
   try{return _ownerRunScheduledKmbFxGas734_(name,e);}
@@ -212,6 +217,7 @@ function _confirmedInstalledTrigger_(name,e){
    // This does not retry a write or turn a failed evaluation into success.
    diagnostic.kmbSource=kmb();
   }
+  if(notReady)diagnostic.jointEvidence=joint();
   audit(notReady?'NOT_READY':'FAILED',diagnostic);
   throw err;
  }
@@ -228,7 +234,8 @@ function _confirmedInstalledTrigger_(name,e){
   catch(err){out={...out,pilotPlanTransition:{outcome:'TRANSITION_HELD',reason:String(err?.message||'UNKNOWN')}};}
  }
  const fx=kmb();
- const final=fx===null?out:{...out,kmbSource:fx};
+ const final=fx===null?{...out}:{...out,kmbSource:fx};
+ const j=joint();if(j!==null)final.jointEvidence=j;
  audit('RETURNED',final);
  return final;
 }

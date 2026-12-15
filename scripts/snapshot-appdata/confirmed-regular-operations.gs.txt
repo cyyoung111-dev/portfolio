@@ -127,6 +127,11 @@ function _runConfirmedScheduledBackup_(cfg,io,authority,event){
    sourceGeneration:head.source.sourceGeneration,sourceManifestSha:head.source.manifestSha,
    snapshotGeneration:head.snapshotGeneration,backupReadback:true,restoreReadOnly:true};
   console.log(JSON.stringify(receipt));
+  // A failed optional pointer does not invalidate a verified finance backup.
+  if(typeof io.pinJointBackupCloseout==='function'){
+   try{io.pinJointBackupCloseout(result,head);}
+   catch(_){console.log(JSON.stringify({kind:'JOINT_CLOSEOUT_INDEX_HELD',sourceGeneration:head.source.sourceGeneration}));}
+  }
   if(typeof io.readBackupEvidenceCapture==='function'){
    try{evidence={captured:io.readBackupEvidenceCapture(),head,store};}
    catch(_){console.log(JSON.stringify({kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:head.source.sourceGeneration}));}

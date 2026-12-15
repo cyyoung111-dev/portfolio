@@ -220,13 +220,14 @@ function _confirmedBackupApprovalEdges734_(cfg,kind,v){
 // The three non-market attestations point to a small continuity record.
 // Resolve its immutable financial archive independently; never fold financial
 // archive bytes into a market RAW object or a second historical backup.
-function _verifyJointCloseoutArchive734_(cfg,v,backup,hash,prior){
+function _verifyJointCloseoutArchive734_(cfg,v,backup,hash,prior,scheduledDate=null,scheduled=false){
  const fail=k=>{throw Error('CONFIRMED_JOINT_CLOSEOUT734_'+k);};
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
- const names=['fundUnits','ledger','referenceData'],target='2026-12-14',r=v?.archiveRef;
+ const names=['fundUnits','ledger','referenceData'],target=scheduled===true?scheduledDate:'2026-12-14',r=v?.archiveRef;
+ if(scheduled===true&&(typeof target!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(target)||target<'2026-12-15'))fail('DATE');
  if(v?.kind!=='joint-closeout-evidence-734'||v.epoch!==cfg.epoch||v.projectId!==cfg.projectId||
-    v.cloudAppId!==cfg.cloudAppId||v.packageSha!==cfg.packageSha||v.scope!=='EXACT_INDEPENDENT_CLOSEOUT734'||
-    v.targetDate!==target||v.ownerReviewed!==true||v.closedThrough!==target||!hex(r?.sha)||
+    v.cloudAppId!==cfg.cloudAppId||v.packageSha!==cfg.packageSha||v.scope!==(scheduled===true?'EXACT_SCHEDULED_CLOSEOUT734':'EXACT_INDEPENDENT_CLOSEOUT734')||
+    v.targetDate!==target||(scheduled!==true&&v.ownerReviewed!==true)||v.closedThrough!==target||!hex(r?.sha)||
     !/^[A-Za-z0-9_-]{15,180}$/.test(r?.id||'')||r.name!=='portfolio-backup-'+cfg.epoch+'-'+r.sha+'.json'||
     !same(Object.keys(v.components||{}).sort(),names)||typeof backup?.read!=='function'||
     !hex(v.expectedSource?.manifestSha)||!hex(v.inputObjectSha))fail('REFERENCE');
