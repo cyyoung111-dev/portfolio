@@ -352,8 +352,9 @@ function _normalizeIndependentNavExtract734_(prior,extract,hash){
 // through to a different provider.
 function _collectIndependentNav734_(request,io,prior){
  const primary=_collectIndependentNavPrimary734_(request,io);
- if(primary.outcome!=='PROVIDER_UNAVAILABLE'||
-    (primary.httpStatus!=null&&![403,429,502,503,504].includes(primary.httpStatus)))return primary;
+ const primaryMissing=request.code==='F00001'&&primary.outcome==='NO_PUBLISHED_ROWS';
+ if(!primaryMissing&&(primary.outcome!=='PROVIDER_UNAVAILABLE'||
+    (primary.httpStatus!=null&&![403,429,502,503,504].includes(primary.httpStatus))))return primary;
  const fail=x=>{throw Error('INDEPENDENT_NAV_FALLBACK_'+x);};
  const day=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&
   Number.isFinite(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
@@ -404,39 +405,51 @@ function _collectIndependentNav734_(request,io,prior){
   rows=overlap.filter(r=>r.date>=request.from);
   source='NAVER_FUNDGUIDE_ST';provider='KB_VALUE_ST';classId=code;
  }else if(request.code==='F00001'){
-  const code='K55213C50702',url='https://www.funetf.co.kr/api/public/product/view/fundnav?fundCd='+code+
-   '&gijunYmd='+request.to.replace(/-/g,'')+'&schNavMode=&schNavStDt='+request.from.replace(/-/g,'')+
+  const code='K55213C50702';
+  _confirmedInputManifest_(prior,io.hash);
+  // Bind the lookback to three already committed exact-class NAV values.
+  // The lookback is for identity only; out-of-window rows never become candidates.
+  const min=new Date(Date.parse(request.to+'T00:00:00Z')-31*86400000).toISOString().slice(0,10);
+  const committed=new Map();
+  for(const r of prior.inputs.nav.data){
+   if(r[1]!=='F00001'||r[8]!=='HANWHA_2045_CRPE'||!day(r[4])||r[4]<min||r[4]>request.to)continue;
+   if(committed.has(r[4])&&committed.get(r[4])!==r[3])fail('COMMITTED_CONFLICT');
+   committed.set(r[4],r[3]);
+  }
+  const anchors=[...committed.keys()].filter(d=>d<request.to).sort().slice(-3);
+  if(anchors.length!==3)fail('OVERLAP');
+  const start=anchors[0]<request.from?anchors[0]:request.from;
+  const url='https://www.funetf.co.kr/api/public/product/view/fundnav?fundCd='+code+
+   '&gijunYmd='+request.to.replace(/-/g,'')+'&schNavMode=&schNavStDt='+start.replace(/-/g,'')+
    '&schNavEdDt='+request.to.replace(/-/g,'');
   const list=get(url,'https://www.funetf.co.kr/product/fund/view/'+code);
   if(!Array.isArray(list)||!list.length||list.length>1000)fail('SCHEMA');
   const m=new Map();
   for(const r of list){
    const d=String(r?.gijunYmd??''),v=r?.gijunGa;
+   if((r?.fundCd!==undefined&&r.fundCd!==code)||(r?.fundCode!==undefined&&r.fundCode!==code))fail('CLASS');
    if(!/^\d{8}$/.test(d)||typeof v!=='number'||!Number.isFinite(v)||v<=0)fail('SCHEMA');
    const date=d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6);
-   if(!day(date)||(m.has(date)&&m.get(date)!==v))fail('SCHEMA');m.set(date,v);
+   if(!day(date)||(m.has(date)&&m.get(date)!==v))fail('SCHEMA');
+   if(date>=start&&date<=request.to){
+    if(committed.has(date)&&committed.get(date)!==v)fail('PRICE_CONFLICT');
+    m.set(date,v);
+   }
   }
-  rows=[...m].filter(([d])=>d>=request.from&&d<=request.to).sort((a,b)=>a[0].localeCompare(b[0])).map(([date,nav])=>({date,nav}));
-  // Secondary class requires overlap with already committed official NAV.
-  _confirmedInputManifest_(prior,io.hash);
-  const matches=new Set();
-  for(const r of rows){
-   const existing=prior.inputs.nav.data.filter(x=>x[1]==='F00001'&&x[4]===r.date&&x[8]==='HANWHA_2045_CRPE');
-   if(existing.some(x=>x[3]!==r.nav))fail('PRICE_CONFLICT');
-   if(existing.length)matches.add(r.date);
-  }
-  if(matches.size<3)fail('OVERLAP');
+  if(anchors.some(date=>!m.has(date)||m.get(date)!==committed.get(date)))fail('OVERLAP');
+  rows=[...m].filter(([d])=>d>=request.from).sort((a,b)=>a[0].localeCompare(b[0])).map(([date,nav])=>({date,nav}));
   source='FUNETF_CRPE_SECONDARY';provider='HANWHA_2045_CRPE';classId='008942';
  }else fail('CODE');
  if(!rows.length){
   // Cross-checked anchors can establish the provider identity while the
   // requested date remains unpublished by one or both providers.
-  if(request.code!=='F00002')fail('OVERLAP');
   return {outcome:'NO_PUBLISHED_ROWS',sourceRequests:calls,code:request.code,source,provider,classId,
+   ...(request.code==='F00001'?{primaryOutcome:primary.outcome,primaryRawSha:primary.rawSha||null}:{}),
    rawSha:io.hash(_confirmedInputCanonical_(raw.map(x=>({url:x.url,sha:x.sha})))),raw,
    rows:[],rowsSha:io.hash(_confirmedInputCanonical_([]))};
  }
  return {outcome:'SOURCE_ONLY',sourceRequests:calls,code:request.code,source,provider,classId,
+  ...(request.code==='F00001'?{primaryOutcome:primary.outcome,primaryRawSha:primary.rawSha||null}:{}),
   rawSha:io.hash(_confirmedInputCanonical_(raw.map(x=>({url:x.url,sha:x.sha})))),raw,
   rows,rowsSha:io.hash(_confirmedInputCanonical_(rows))};
 }
@@ -863,7 +876,7 @@ function _ownerCollectIndependentNavRaw734_(request,prior,io){
  const retained=[];let serial=0,fault=null;
  const provider=request.code==='F00001'?'HANWHA_2045_CRPE':request.code==='F00002'?'KB_VALUE_ST':null;
  if(!provider||!io||['get','hash','hashBytes','storePrivateRaw','readPrivateRaw','decodeRaw'].some(k=>typeof io[k]!=='function'))fail('PORT');
- const result=_collectIndependentNav734_(request,{...io,get(url,referer){
+ let result;try{result=_collectIndependentNav734_(request,{...io,get(url,referer){
   if(fault)throw fault;
   const res=io.get(url,referer);if(!res||res.status!==200)return res;
   try{
@@ -874,6 +887,15 @@ function _ownerCollectIndependentNavRaw734_(request,prior,io){
    retained.push({...meta,ref,url});return res;
   }catch(e){fault=e;throw e;}
  }},prior);
+ }catch(e){
+  if(fault)throw fault;
+  const reason=String(e?.message||'');
+  if(!/^INDEPENDENT_NAV_FALLBACK_(UNAVAILABLE|BYTES|JSON|SCHEMA|CLASS|PRODUCT|PRICE_CONFLICT|COMMITTED_CONFLICT|OVERLAP)$/.test(reason))throw e;
+  // Preserve every already verified storage readback, even when another
+  // provider is inaccessible or its decoded data cannot be admitted.
+  return {outcome:reason.endsWith('_UNAVAILABLE')?'PROVIDER_UNAVAILABLE':'PARTIAL_SOURCE_ONLY',
+   code:request.code,reason,retained,confirmed:false,sourceEvidenceVerified:false};
+ }
  if(fault)throw fault;
  const {rawText,raw,...rest}=result;
  return {...rest,retained,confirmed:false,sourceEvidenceVerified:false};
@@ -962,18 +984,26 @@ function _replayScheduledMarketResult734_(prior,record,job,io,rolling=false){
   if(r.provider!==provider||queue.some((x,i)=>x.provider!==provider||x.date!==spec.to||
      x.scope!==spec.code+'R'+(i+1)||typeof x.url!=='string'))fail('RAW_SCOPE');
   const request={today,code:spec.code,from:spec.from,to:spec.to,closed:job.closed};
-  const isFallback=r.source==='NAVER_FUNDGUIDE_ST';
+  const secondaryHanwha=r.source==='FUNETF_CRPE_SECONDARY';
+  const isFallback=r.source==='NAVER_FUNDGUIDE_ST'||secondaryHanwha;
   if(!isFallback&&!['HANWHA_PRIMARY','FUNETF'].includes(r.source))fail('NAV_PROVIDER_UNSUPPORTED');
+  if(secondaryHanwha&&(spec.code!=='F00001'||
+     (r.primaryOutcome==='NO_PUBLISHED_ROWS'?(!hex(r.primaryRawSha)||queue.length!==2||queue[0].rawSha!==r.primaryRawSha):
+       (r.primaryOutcome!=='PROVIDER_UNAVAILABLE'||r.primaryRawSha!==null||queue.length!==1))))fail('PRIMARY_BINDING');
+  // Verify secondary RAW once before parsing; the primary adapter otherwise
+  // treats transport exceptions as unavailability and masks tampering.
+  const verifiedSecondaryRaw=secondaryHanwha?new Map(queue.map(x=>[x,raw(x)])):null;
   let primary=true;
   const verified=_collectIndependentNav734_(request,{hash:io.hash,hashBytes:io.hashBytes,get(url){
    // The unsuccessful primary response is not retained. Replay only the
    // successful dual-provider fallback evidence, not its HTTP status claim.
-   if(primary&&isFallback){primary=false;return {status:403};}
+   if(primary&&isFallback&&(!secondaryHanwha||r.primaryOutcome==='PROVIDER_UNAVAILABLE')){primary=false;return {status:403};}
    primary=false;const x=queue.shift();if(!x||x.url!==url)fail('RAW_URL');
-   return raw(x);
+   return verifiedSecondaryRaw?verifiedSecondaryRaw.get(x):raw(x);
   }},prior);
   if(queue.length||verified.outcome!=='SOURCE_ONLY'||verified.source!==r.source||
-     verified.classId!==r.classId||verified.rawSha!==r.rawSha||!same(verified.rows,r.rows))fail('REPLAY_ROWS');
+     verified.classId!==r.classId||verified.rawSha!==r.rawSha||!same(verified.rows,r.rows)||
+     (secondaryHanwha&&(verified.primaryOutcome!==r.primaryOutcome||verified.primaryRawSha!==r.primaryRawSha)))fail('REPLAY_ROWS');
   const rows=verified.rows.map(x=>({date:x.date,effectiveDate:x.date,nav:x.nav}));
   const normalized=_normalizeIndependentNavExtract734_(prior,{code:spec.code,provider,classId:r.classId,
    confirmed:true,sourceEvidenceVerified:true,receiptSha:record.receiptSha,rawSha:r.rawSha,

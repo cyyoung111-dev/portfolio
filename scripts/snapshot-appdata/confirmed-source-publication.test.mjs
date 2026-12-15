@@ -1817,3 +1817,63 @@ test('owner joint review reads exact immutable envelopes and rejects missing dat
  assert.throws(()=>go({...review,policyApproval:{}}),/SCOPE/);
  const ref=refs[0].ref;objects.get(ref.id).text+=' ';assert.throws(()=>go(review),/DIGEST/);
 });
+
+
+function exactHanwhaHistoricalFixture734(){
+ const initial=fixture(false,true).initial,bundle=clone(initial),nav=bundle.inputs.nav,units=bundle.inputs.fundUnits;
+ const dates=['2026-12-09','2026-12-10','2026-12-11'],target='2026-12-14',today='2026-12-15',code='F00001';
+ nav.data=dates.map((d,i)=>[d,code,'Hanwha Fund',1000+i,d,1000,1000+i,'','HANWHA_2045_CRPE']);
+ nav.asOf=dates.at(-1);nav.contentSha=hash(canonical(nav.data));
+ units.data=[[code,'Hanwha Fund','HANWHA_2045_CRPE',dates[0],1000,'2026-12-09 00:00:00']];
+ units.contentSha=hash(canonical(units.data));
+ const secondary=dates.concat(target).map((d,i)=>({fundCd:'K55213C50702',gijunYmd:d.replace(/-/g,''),gijunGa:1000+i}));
+ const spec={kind:'NAV',code,from:target,to:target},job={...spec,runDate:today,runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),closed:[]};
+ const req={today,code,from:target,to:target,closed:[]};
+ let primaryStatus=200,secondaryStatus=200;
+ const calls=[],raw=new Map();
+ const io={hash,hashBytes:hash,storePrivateRaw(_meta,bytes){const id='fixture-'+raw.size;raw.set(id,bytes);return id;},
+  readPrivateRaw:id=>raw.get(id),decodeRaw:v=>v,get(url){
+   calls.push(url);const isPrimary=url.startsWith('https://www.hanwhafund.co.kr/');
+   if(isPrimary&&primaryStatus!==200)return {status:primaryStatus};
+   if(!isPrimary&&secondaryStatus!==200)return {status:secondaryStatus};
+   const text=JSON.stringify(isPrimary?{list:[{wkdate:today,price:'1111.10'}]}:secondary);
+   return {status:200,bytes:text,text};
+  }};
+ const collect=()=>clone(ctx._ownerCollectIndependentNavRaw734_(req,bundle,io));
+ const receipt=result=>({scope:'SOURCE_COLLECTION_ONLY',outcome:result.outcome,
+  confirmed:false,sourceEvidenceVerified:false,receiptSha:hash('immutable-hanwha-nav-receipt'),
+  planSha:hash('archived-approved-plan'),source:manifest(bundle).source,job:spec,jobSha:hash(canonical(spec)),
+  observedAt:Date.parse(today+'T10:00:00+09:00'),result});
+ const replay=r=>clone(ctx._replayScheduledMarketResult734_(bundle,r,job,io,true));
+ return {target,secondary,calls,raw,collect,receipt,replay,setPrimary:n=>{primaryStatus=n;},setSecondary:n=>{secondaryStatus=n;}};
+}
+test('Hanwha exact date uses bounded three-day checked anchors and replays both actual byte objects without provider calls',()=>{
+ const f=exactHanwhaHistoricalFixture734(),r=f.collect();
+ assert.equal(r.source,'FUNETF_CRPE_SECONDARY');assert.equal(r.primaryOutcome,'NO_PUBLISHED_ROWS');
+ assert.deepEqual(r.rows,[{date:f.target,nav:1003}]);assert.equal(r.retained.length,2);assert.equal(f.calls.length,2);
+ assert.match(f.calls[1],/schNavStDt=20261209&schNavEdDt=20261214/);
+ const replay=f.replay(f.receipt(r));
+ assert.equal(replay.publicationAuthorized,false);assert.equal(replay.extracts[0].sourceDate,f.target);
+ assert.equal(replay.extracts[0].rows[0][3],1003);assert.equal(f.calls.length,2);
+ f.raw.set(r.retained[0].ref,f.raw.get(r.retained[0].ref)+' ');
+ assert.throws(()=>f.replay(f.receipt(r)),/RAW_HASH/);assert.equal(f.calls.length,2);
+});
+test('Hanwha preserves wrong-date RAW on provider failure or conflicts; does not call them nonpublication',()=>{
+ for(const c of ['transport','anchor','class']){
+  const f=exactHanwhaHistoricalFixture734();
+  if(c==='transport')f.setSecondary(503);
+  if(c==='anchor')f.secondary[0].gijunGa=9999;
+  if(c==='class')f.secondary[3].fundCd='WRONG';
+  const r=f.collect();
+  assert.equal(r.outcome,c==='transport'?'PROVIDER_UNAVAILABLE':'PARTIAL_SOURCE_ONLY');
+  assert.equal(r.retained.length,c==='transport'?1:2);assert.equal(r.confirmed,false);
+  assert.throws(()=>f.replay(f.receipt(r)),/RECEIPT/);
+ }
+});
+test('Hanwha exact-date absence remains nonpublication after three anchors and existing 403 fallback needs only secondary bytes',()=>{
+ let f=exactHanwhaHistoricalFixture734();f.secondary.pop();
+ let r=f.collect();assert.equal(r.outcome,'NO_PUBLISHED_ROWS');assert.deepEqual(r.rows,[]);assert.equal(r.retained.length,2);
+ f=exactHanwhaHistoricalFixture734();f.setPrimary(403);r=f.collect();
+ assert.equal(r.primaryOutcome,'PROVIDER_UNAVAILABLE');assert.equal(r.retained.length,1);
+ assert.equal(f.replay(f.receipt(r)).extracts[0].sourceDate,f.target);assert.equal(f.calls.length,2);
+});
