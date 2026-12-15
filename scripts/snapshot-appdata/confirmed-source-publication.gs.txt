@@ -4328,6 +4328,49 @@ function _jointMorningKmbTarget734_(plan,today,closed=[]){
  if(close.length!==1||closed.includes(day))return null;
  return {date:day,expectedObservationDate:today,calendarSha:close[0].calendarEvidenceSha};
 }
+// Inactive successor candidate: selects only from an explicit calendar-bound
+// plan. It cannot issue approvals, change the Dec 18 pilot, or call a provider.
+function _planJointYearEndContinuity734_(plan,target,asOf,proofs=[]){
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^2026-12-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
+ const weekday=x=>new Date(x+'T00:00:00Z').getUTCDay();
+ const supported=x=>day(x)&&(x==='2026-12-18'||(x>='2026-12-21'&&x<='2026-12-30'&&x!=='2026-12-25'&&weekday(x)>0&&weekday(x)<6));
+ const lanes=['NH_REGULAR_CLOSE','HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026'];
+ const held=outcome=>({outcome,publicationAuthorized:false});
+ if(plan?.scope!=='JOINT_YEAR_END_CONTINUITY_DRAFT_734'||!hex(plan.calendarEvidenceSha)||
+    !Array.isArray(plan.targets)||plan.targets.length<1||plan.targets.length>8||
+    !supported(target)||!day(asOf)||asOf<target||asOf>'2026-12-31'||!Array.isArray(proofs)||
+    proofs.length>lanes.length)return held('JOINT_YEAR_END_PLAN_INVALID');
+ const days=new Set();
+ for(const row of plan.targets){
+  if(!supported(row?.date)||days.has(row.date)||!hex(row.closeSessionSha)||
+     row.window!==(row.date==='2026-12-18'?'DEC18_CARRYOVER':'YEAR_END_SUCCESSOR')||
+     Object.keys(row.suppliers||{}).sort().join(',')!==lanes.slice().sort().join(','))return held('JOINT_YEAR_END_PLAN_INVALID');
+  days.add(row.date);
+  for(const lane of lanes){
+   const w=row.suppliers[lane];
+   if(!w||!day(w.firstObservationDate)||!day(w.lastObservationDate)||w.firstObservationDate<row.date||
+      w.lastObservationDate<w.firstObservationDate||w.lastObservationDate>'2026-12-31'||
+      !hex(w.calendarEvidenceSha)||Object.keys(w).length!==3)return held('JOINT_YEAR_END_PLAN_INVALID');
+  }
+ }
+ const row=plan.targets.find(x=>x.date===target);
+ if(!row)return held('JOINT_YEAR_END_TARGET_NOT_LISTED');
+ const byLane=new Map(),rawShas=new Set();
+ for(const proof of proofs){
+  const {supplier,valuationDate,publicationDate,observationDate,rawSha,calendarEvidenceSha}=proof||{};
+  const w=row.suppliers[supplier];
+  if(!lanes.includes(supplier)||byLane.has(supplier)||valuationDate!==target||!hex(rawSha)||rawShas.has(rawSha)||
+     calendarEvidenceSha!==w.calendarEvidenceSha||!day(observationDate)||observationDate<publicationDate||
+     observationDate>asOf||observationDate<w.firstObservationDate||observationDate>w.lastObservationDate||
+     !day(publicationDate)||publicationDate<target)return held('JOINT_YEAR_END_EVIDENCE_CONFLICT');
+  byLane.set(supplier,proof);rawShas.add(rawSha);
+ }
+ const missing=lanes.filter(x=>!byLane.has(x));
+ return {outcome:missing.length?'JOINT_YEAR_END_AWAITING_OFFICIAL_EVIDENCE':'JOINT_YEAR_END_CANDIDATE_NOT_APPROVED',
+  window:row.window,target,missing,late:missing.filter(x=>asOf>row.suppliers[x].lastObservationDate),
+  observed:lanes.filter(x=>byLane.has(x)).map(x=>byLane.get(x)),publicationAuthorized:false};
+}
 function _verifyJointMorningKmb734_(env,cfg,fx,raw,source,date){
  const fail=k=>{throw Error('JOINT_MORNING_KMB734_'+k);};
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);

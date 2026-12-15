@@ -400,3 +400,30 @@ test('joint cash restore reopens the exact independent financial archive and rej
  props.continuity.coveredThrough=mid+60000;props.proofs.ledger.proofSha=hash('wrong');
  assert.throws(()=>v._verifyJointCashBackupCloseout734_(cfg,props,backup,hash),/COMPONENT_DIGEST/);assert.equal(opened,2);
 });
+
+test('inactive year-end draft separates Dec 18 carryover from successor with source-specific dates',()=>{
+ const lanes=['NH_REGULAR_CLOSE','HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026'];
+ const term=(firstObservationDate,lastObservationDate,lane)=>({firstObservationDate,lastObservationDate,calendarEvidenceSha:hash(lane)});
+ const make=(date,window,next,late)=>({date,window,closeSessionSha:hash('synthetic close '+date),suppliers:{
+  NH_REGULAR_CLOSE:term(date,date,lanes[0]),HANWHA_2045_CRPE:term(next,late,lanes[1]),
+  KB_VALUE_ST:term(next,late,lanes[2]),KMB_MAR_2026:term(next,next,lanes[3])}});
+ const carry=make('2026-12-18','DEC18_CARRYOVER','2026-12-21','2026-12-22');
+ const successor=make('2026-12-24','YEAR_END_SUCCESSOR','2026-12-28','2026-12-29');
+ const plan={scope:'JOINT_YEAR_END_CONTINUITY_DRAFT_734',calendarEvidenceSha:hash('synthetic schedule'),targets:[carry,successor]};
+ const check=(r,now,proofs,p=plan)=>ctx._planJointYearEndContinuity734_(p,r.date,now,proofs);
+ const evidence=(r,dates)=>lanes.map((supplier,i)=>({supplier,valuationDate:r.date,publicationDate:dates[i],
+  observationDate:dates[i],rawSha:hash('synthetic '+supplier+r.date),calendarEvidenceSha:r.suppliers[supplier].calendarEvidenceSha}));
+ const proofs=evidence(carry,['2026-12-18','2026-12-21','2026-12-22','2026-12-21']);
+ const waiting=check(carry,'2026-12-21',proofs.filter(x=>x.supplier!=='KB_VALUE_ST'));
+ assert.equal(waiting.outcome,'JOINT_YEAR_END_AWAITING_OFFICIAL_EVIDENCE');
+ assert.deepEqual(Array.from(waiting.missing),['KB_VALUE_ST']);assert.equal(waiting.publicationAuthorized,false);
+ const ready=check(carry,'2026-12-22',proofs);
+ assert.equal(ready.outcome,'JOINT_YEAR_END_CANDIDATE_NOT_APPROVED');assert.equal(ready.window,'DEC18_CARRYOVER');
+ assert.equal(ready.publicationAuthorized,false);
+ assert.equal(check(carry,'2026-12-21',proofs).outcome,'JOINT_YEAR_END_EVIDENCE_CONFLICT');
+ assert.equal(check(carry,'2026-12-22',proofs.map((x,i)=>i===3?{...x,publicationDate:undefined}:x)).outcome,'JOINT_YEAR_END_EVIDENCE_CONFLICT');
+ assert.equal(check(successor,'2026-12-29',evidence(successor,['2026-12-24','2026-12-28','2026-12-29','2026-12-28'])).window,'YEAR_END_SUCCESSOR');
+ assert.equal(check(carry,'2026-12-22',proofs,{...plan,targets:[{...carry,window:'YEAR_END_SUCCESSOR'}]}).outcome,'JOINT_YEAR_END_PLAN_INVALID');
+ assert.equal(check({date:'2026-12-25'},'2026-12-28',[]).outcome,'JOINT_YEAR_END_PLAN_INVALID');
+ assert.equal(check(successor,'2027-01-04',[]).outcome,'JOINT_YEAR_END_PLAN_INVALID');
+});
