@@ -46,6 +46,7 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
      (review.independentReviewExpiry!==true&&review.expiresAt>control.expiresAt)||!Array.isArray(review.targets)||!review.targets.length)fail('REVIEW');
   const before=authority.inspect();
   if(!before||before.pending!==false)fail('PENDING');
+  const jointReplay=review.jointMarketReview734?_verifyOwnerJointMarketReview734_(env,cfg,authority,expected,review,calculate):null;
   if(review.policyApproval){
    _verifyDec18PolicyRecord734_(env,cfg,review,true);
    const approval=review.policyApproval;
@@ -73,7 +74,7 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
   const expiry=review.independentReviewExpiry===true?review.expiresAt:Math.min(review.expiresAt,old.expiresAt,control.expiresAt);
   if(!Number.isSafeInteger(expiry)||expiry<=env.now()||old.expiresAt<=env.now()||!Array.isArray(old.entries))fail('READINESS');
   const entries=old.entries.filter(e=>same(e.source,next.expected));
-  const manifest=_confirmedInputManifest_(next.bundle,env.hash).manifest,seen=new Set(),checks=new Map();
+  const manifest=_confirmedInputManifest_(next.bundle,env.hash).manifest,seen=new Set(),checks=new Map((jointReplay?.impacts||[]).map(v=>[v.date,v.rowsSha]));
   const operating=review.operatingReadinessRef?read(review.operatingReadinessRef,'operating-readiness-review'):null;
   const acceptedAt=env.now();
   if(operating)_ownerCheckIndependentOperatingReview734_(operating,review,cfg,env.hash,acceptedAt,true);

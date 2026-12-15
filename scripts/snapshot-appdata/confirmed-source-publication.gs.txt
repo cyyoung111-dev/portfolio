@@ -3122,3 +3122,124 @@ function _ownerPrepareRollingCloseSuccessorGas734_(review){
  };
  return _ownerPrepareRollingCloseSuccessor734_(env,cfg,review,readLive,consumerSha);
 }
+
+
+// Combine already retained, independently verified inputs for one exact-day
+// review. Verification adapters may read evidence, never write or fetch.
+// This function does not mint an approval or expose a Writer entry point.
+function _prepareConfirmedJointMarketDay734_(prior,request,io){
+ const fail=x=>{throw Error('JOINT_MARKET_DAY734_'+x);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+ const kinds=Object.keys(CONFIRMED_SOURCE_LAYOUT_).sort();
+ if(!io||['hash','inspect','verifyRetainedInput','calculate'].some(k=>typeof io[k]!=='function')||
+    !request||!day(request.date)||!hex(request.controlSha)||!Array.isArray(request.refs)||request.refs.length>kinds.length)fail('REQUEST');
+ const date=request.date,before=io.inspect(),source=_confirmedInputManifest_(prior,io.hash).source;
+ if(!same(source,request.expectedSource)||!same(source,before.source)||before.controlSha!==request.controlSha||
+    before.pending!==false||before.singleWriter!==true||before.priorAttempt!=='NOT_STARTED'||
+    !Array.isArray(before.snapshotDates)||!before.snapshotDates.every(day))fail('STATE');
+ const dates=[...new Set([date,...before.snapshotDates.filter(d=>d>=date)])].sort();
+ if(dates.length>30)fail('IMPACT_RANGE');
+ const latest=dates.at(-1),selected=new Map(),shaSet=new Set();
+ for(const input of request.refs){
+  if(!input||!kinds.includes(input.kind)||selected.has(input.kind)||!hex(input.ref?.sha)||shaSet.has(input.ref.sha))fail('DUPLICATE_OR_SCOPE');
+  selected.set(input.kind,input.ref);shaSet.add(input.ref.sha);
+ }
+ const data={},evidence={},proofs=[],missing=[];
+ for(const kind of kinds){
+  const old=prior.inputs[kind],ref=selected.get(kind);
+  if(!ref&&old.asOf>=latest){
+   const {data:rows,...existing}=old;data[kind]=rows;evidence[kind]=existing;continue;
+  }
+  if(!ref){missing.push({kind,reason:'MISSING_EXACT_COVERAGE'});continue;}
+  const p=io.verifyRetainedInput({kind,ref,date,coverageThrough:latest,source,controlSha:before.controlSha,priorInput:JSON.parse(c(old))});
+  if(!p||['UNPUBLISHED','PROVIDER_FAILED','CLOSED_UNVERIFIED','UNVERIFIED'].includes(p.status)){
+   missing.push({kind,reason:p?.status||'UNVERIFIED'});continue;
+  }
+  const e=p.evidence;
+  if(!['CHANGED_VERIFIED','UNCHANGED_VERIFIED','CARRY_VERIFIED'].includes(p.status)||p.kind!==kind||p.date!==date||
+     p.controlSha!==before.controlSha||!same(p.source,source)||p.receiptSha!==ref.sha||!hex(p.proofSha)||
+     !e||e.confirmed!==true||!day(e.asOf)||e.asOf!==latest||e.asOf<old.asOf||!e.marketDates||
+     !e.origin||e.schema!==old.schema||p.data===undefined||
+     e.contentSha!==io.hash(c(p.data))||Object.keys(old.marketDates).some(k=>old.marketDates[k]&&(!e.marketDates[k]||e.marketDates[k]<old.marketDates[k])))fail('EVIDENCE_'+kind);
+  const changed=!same(p.data,old.data);
+  if(e.origin!==old.origin&&(kind!=='fx'||!changed||p.status!=='CHANGED_VERIFIED'||
+     typeof io.verifyFxOriginChange!=='function'||io.verifyFxOriginChange({date,from:old.origin,to:e.origin,proof:p})!==true))fail('FX_ORIGIN');
+  if(changed!==(p.status==='CHANGED_VERIFIED')||
+     (!changed&&!same(e.marketDates,old.marketDates))||
+     (p.status==='CARRY_VERIFIED'&&(!day(p.valueDate)||p.valueDate>=date||!hex(p.carryApprovalSha))))fail('EVIDENCE_'+kind);
+  data[kind]=p.data;evidence[kind]=e;proofs.push({kind,status:p.status,receiptSha:ref.sha,proofSha:p.proofSha,
+   ...(p.status==='CARRY_VERIFIED'?{valueDate:p.valueDate,carryApprovalSha:p.carryApprovalSha}:{})});
+ }
+ if(!same(io.inspect(),before))fail('DRIFT');
+ if(missing.length)return {outcome:'WAITING_FOR_INPUT_EVIDENCE',date,missing,verified:proofs,publicationAuthorized:false};
+ const next=_prepareConfirmedSourcePublication_(data,evidence,prior,io.hash);
+ const manifest=_confirmedInputManifest_(next.bundle,io.hash).manifest;
+ const impacts=dates.map(d=>{
+  const rowset=io.calculate({kind:'DAILY_CLOSE',date:d,manifest,inputs:data,calculationVersion:next.bundle.calculationVersion});
+  if(!rowset||rowset.confirmed!==true||!Array.isArray(rowset.rows)||!rowset.rows.length||!rowset.rows.every(r=>r[0]===d))fail('CALCULATION');
+  return {date:d,rowsSha:io.hash(c(rowset.rows))};
+ });
+ if(!same(io.inspect(),before))fail('DRIFT');
+ const impactSha=io.hash(c(impacts)),reviewSha=io.hash(c({date,source,controlSha:before.controlSha,next:next.source,proofs,impactSha}));
+ return {outcome:'JOINT_PREPARED_NOT_LINKED',date,source,nextSource:next.source,bundle:next.bundle,
+  proofs,impacts,impactSha,reviewSha,publicationAuthorized:false};
+}
+
+// Replay a *separately owner attested* joint review under the existing Writer
+// lock before any object is issued or control is linked. This does not issue
+// component attestations; missing authenticated evidence is a hard hold.
+function _verifyOwnerJointMarketReview734_(env,cfg,authority,expected,review,calculate){
+ const fail=k=>{throw Error('OWNER_JOINT_MARKET734_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const j=review?.jointMarketReview734;
+ if(review?.ownerReviewed!==true||review.policyApproval||!j||j.scope!=='EXACT_JOINT_MARKET_DAY734'||
+    !hex(j.impactSha)||!hex(j.reviewSha)||j.controlSha!==expected?.sha||
+    !Array.isArray(j.refs)||!Array.isArray(review.targets)||env.projectId()!==cfg.projectId)fail('SCOPE');
+ const identity=['epoch','projectId','cloudAppId','packageSha'],root='confirmed_install_'+cfg.epoch+'_',key=root+'control_ref';
+ function get(ref,kind){
+  if(!hex(ref?.sha)||typeof ref.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||
+     ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')fail('REF');
+  const obj=env.readAppData(ref);
+  if(obj?.name!==ref.name||typeof obj.text!=='string'||env.hash(obj.text)!==ref.sha)fail('DIGEST');
+  const v=JSON.parse(obj.text);
+  if(v.kind!==kind||identity.some(k=>v[k]!==cfg[k]))fail('IDENTITY');
+  return v;
+ }
+ const captured=authority.inspect(), cap=authority.io.lock(()=>({prior:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
+ if(!Array.isArray(cap.snapshot?.rows))fail('SNAPSHOT');
+ const current=()=>JSON.parse(env.get(key)||'null');
+ function inspect(){
+  const x=authority.inspect();
+  if(!same(x.head,captured.head)||!same(x.source,captured.source)||!same(current(),expected))fail('DRIFT');
+  const seen=JSON.parse(env.get(root+'joint_market734_'+j.date)||'null');
+  return {source:x.source,controlSha:expected.sha,pending:x.pending,singleWriter:true,
+   priorAttempt:seen===null?'NOT_STARTED':'UNCERTAIN',snapshotDates:cap.snapshot.rows.map(r=>r[0])};
+ }
+ const result=_prepareConfirmedJointMarketDay734_(cap.prior,{date:j.date,expectedSource:review.expectedSource,controlSha:j.controlSha,refs:j.refs},{
+  hash:env.hash,inspect,calculate,
+  verifyRetainedInput({kind,ref,date,coverageThrough,source,controlSha,priorInput}){
+   const v=get(ref,'joint-input-evidence-734');
+   if(v.ownerReviewed!==true||v.component!==kind||v.targetDate!==date||v.coverageThrough!==coverageThrough||
+      v.controlSha!==controlSha||!same(v.expectedSource,source)||!Number.isSafeInteger(v.expiresAt)||
+      v.expiresAt<=env.now()||!hex(v.independentEvidenceSha))fail('ATTESTATION');
+   // The independently reviewed receipt pins exact evidence bytes and source
+   // origin; the batch never infers no-change from a missing source receipt.
+   if(kind==='fx'&&v.status==='CHANGED_VERIFIED')_verifyJointRetainedKmb734_(env,cfg,v,priorInput,get);
+   return {kind,date,source,controlSha,receiptSha:ref.sha,proofSha:v.independentEvidenceSha,status:v.status,
+    evidence:v.evidence,data:v.data,valueDate:v.valueDate,carryApprovalSha:v.carryApprovalSha,fxOriginApprovalRef:v.fxOriginApprovalRef};
+  },
+  verifyFxOriginChange({date,from,to,proof}){
+   const v=get(proof.fxOriginApprovalRef,'joint-fx-origin-approval-734');
+   return v.ownerReviewed===true&&v.fromOrigin===from&&v.toOrigin===to&&v.effectiveDate===date&&
+     v.approvedEvidenceSha===proof.proofSha&&v.controlSha===expected.sha&&same(v.expectedSource,review.expectedSource)&&
+     Number.isSafeInteger(v.expiresAt)&&v.expiresAt>env.now();
+  }});
+ if(result.outcome!=='JOINT_PREPARED_NOT_LINKED'||result.impactSha!==j.impactSha||result.reviewSha!==j.reviewSha)fail('REPLAY');
+ const data={},evidence={};for(const [k,v] of Object.entries(result.bundle.inputs)){const {data:rows,...proof}=v;data[k]=rows;evidence[k]=proof;}
+ if(!same(review.data,data)||!same(review.evidence,evidence))fail('PAYLOAD');
+ const dates=result.impacts.map(x=>x.date),latest=dates.at(-1),device=review.targets.filter(t=>t.route==='DEVICE');
+ if(!same(device.map(t=>t.date).sort(),dates)||review.targets.some(t=>t.reviewSha!==result.reviewSha||
+    !same(t.source,result.nextSource)||(t.route!=='DEVICE'&&t.date!==latest)))fail('TARGETS');
+ return result;
+}

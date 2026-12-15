@@ -281,7 +281,7 @@ test('rolling KMB clock uses a single authenticated call and does not silently r
  s.Date=class extends Date{static now(){return env.now();}};
  const calls=[];
  Object.assign(s,{_confirmedInstalledPorts_:()=>({cfg,ownerIo:{withVerifiedReadFence:f=>f(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true})},operatingIo:{}}),
-  _ownerControlRecordGasEnv1680_:()=>env,_makeConfirmedInputAuthority_:()=>({}),_confirmedInputGasPort_:()=>({}),
+  _ownerControlRecordGasEnv1680_:()=>env,_makeConfirmedInputAuthority_:()=>({inspect:()=>({source:{sourceGeneration:6},pending:false})}),_confirmedInputGasPort_:()=>({}),
   _confirmExistingSnapshotTrigger_:(_cfg,e,route)=>{assert.equal(e.triggerUid,'clock');assert.equal(route,h.body.handler);calls.push('clock');},
   _dec18VerifyCurrentImpact734_:()=>({source:{sourceGeneration:6}}),_openConfirmedPortfolioGasRuntime_:()=>({}),_dec18KmbGasCodec734_:()=>({hashBytes:hash}),
   _ownerCollectReviewedKmbFx734_:()=>{calls.push('collect');return {outcome:'APPEND_CANDIDATE_ONLY',rawRef:{sha:hash('raw')}};},
@@ -350,4 +350,26 @@ test('rolling KMB policy history stays bounded without erasing evidence or ignor
  assert.throws(()=>stage(()=>{throw Error('impact not verified');}),/impact not verified/);
  assert.deepEqual(plain(stage().map(p=>p.id)),['p1','p2','p3','p4']);assert.equal(checks,1);
  assert.equal(JSON.parse(env.get(key)).state,'PERSISTED');
+});
+
+test('next-day joint review verifies pinned historical KMB raw with real workbook and current baseline without refetch',()=>{
+ const h=rollingFixture(),{sandbox:s,hash,day,cfg,env}=h,policy=h.pin();
+ const prev='2026-12-18',existing=[[prev,'USD',1400,'KMB','MAR_2026']],current=[...existing,[day,'USD',1401,'KMB','MAR_2026']];
+ const period=fixture(false,false,[['2026/12/18',1400],['2026/12/21',1401]]),pack=x=>({base64:x.toString('base64'),sha:hash(x)});
+ const raw=Buffer.from(JSON.stringify({schema:'KMB_DATED_MAR_2026_V1',target:day,htmlUrl:'https://www.kmbco.com/kor/rate/financial_rate.do',html:null,periodXls:pack(period)}));
+ const source={sourceGeneration:6,manifestSha:hash('original')};
+ const ref=h.make('kmb-fx-source',{scope:'KMB_MAR_SOURCE_ONLY',provider:'KMB_MAR_2026',target:day,first:prev,
+  sourceMode:'KMB_DATED_HTML_MAR_2026',expectedSource:source,calendarEvidenceSha:policy.sha,closed:['2026-12-19','2026-12-20'],
+  rawSha:hash(raw),responseBytes:raw.length,observedAt:new Date(env.now()).toISOString(),base64:raw.toString('base64')});
+ const pin='confirmed_install_'+cfg.epoch+'_backup_standalone_'+ref.sha;
+ env.set(pin,JSON.stringify(ref));h.setNow('2026-12-22T14:00:00+09:00');
+ const v={targetDate:day,retainedFxRef:ref,historicalSource:source,historicalPolicyRef:policy,
+  data:current,evidence:{origin:'KMB_MAR_2026',marketDates:{FX:day}}};
+ const codec={hashBytes:hash,decodeRaw:x=>Buffer.from(x,'base64'),decodeText:x=>x.toString('utf8')};
+ const read=r=>JSON.parse(env.readAppData(r).text);
+ assert.equal(s._verifyJointRetainedKmb734_(env,cfg,v,{data:existing},read,codec),true);
+ assert.throws(()=>s._verifyJointRetainedKmb734_(env,cfg,{...v,historicalSource:{sourceGeneration:7}},{data:existing},read,codec),/OBSERVATION/);
+ assert.throws(()=>s._verifyJointRetainedKmb734_(env,cfg,v,{data:[[prev,'USD',1405,'KMB','MAR_2026']]},read,codec),/CURRENT_BASELINE/);
+ env.set(pin,JSON.stringify({sha:hash('other')}));
+ assert.throws(()=>s._verifyJointRetainedKmb734_(env,cfg,v,{data:existing},read,codec),/RAW_PIN/);
 });

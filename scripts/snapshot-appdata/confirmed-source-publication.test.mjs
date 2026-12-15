@@ -1697,3 +1697,119 @@ test('retained new RAW remains history-only when the reviewed plan drifts before
   assert.notEqual(f.histories()[0].ref.sha,f.oldSha);assert.equal(f.histories()[0].jobSha,f.jobSha);
  }
 });
+
+
+function jointMarketFixture734(){
+ const f=fixture(),prior=f.initial,target='2026-12-11',source=manifest(prior).source,controlSha=hash('joint-control'),refs=Object.keys(prior.inputs).map(kind=>({kind,ref:{sha:hash(kind)}}));
+ let inFlight=false,runs=0,attempt='NOT_STARTED',later=false;
+ const request={date:target,expectedSource:source,controlSha,refs};
+ const verifyRetainedInput=({kind,ref,date,coverageThrough,priorInput})=>{
+  const {data,...evidence}=priorInput;if(kind==='closingPrices'){data.push([date,'005930','Domestic',125,'','NH_CLOSE']);evidence.marketDates.KRX=date;}
+  return {kind,date,source,controlSha,receiptSha:ref.sha,proofSha:hash(kind+'-checked'),data,
+   status:kind==='closingPrices'?'CHANGED_VERIFIED':'UNCHANGED_VERIFIED',
+   evidence:{...evidence,asOf:coverageThrough,contentSha:hash(canonical(data))}};
+ };
+ const io={hash,verifyRetainedInput,inspect:()=>({source,controlSha,pending:inFlight,singleWriter:true,priorAttempt:attempt,snapshotDates:later?['2026-12-12']:[date]}),
+  calculate(p){runs++;return ctx._makeConfirmedFinancialCalculator_()(p);}};
+ return {request,io,prior,f,runs:()=>runs,flight:v=>{inFlight=v;},attempt:v=>{attempt=v;},later:v=>{later=v;},
+  run:(r=request,o=io)=>clone(ctx._prepareConfirmedJointMarketDay734_(prior,r,o))};
+}
+test('joint market day binds six independently verified inputs and evaluates once without a write',()=>{
+ const x=jointMarketFixture734(),before=x.f.head(),r=x.run();
+ assert.equal(r.outcome,'JOINT_PREPARED_NOT_LINKED');assert.equal(r.publicationAuthorized,false);
+ assert.equal(r.proofs.length,6);assert.equal(r.nextSource.sourceGeneration,2);
+ assert.match(r.impactSha,/^[a-f0-9]{64}$/);assert.equal(x.runs(),1);
+ assert.deepEqual(x.f.head(),before);assert.equal(x.f.writes(),0);
+});
+test('joint market day keeps known evidence when delayed NAV is missing; next read can fill only the missing input',()=>{
+ const x=jointMarketFixture734();
+ const partial=x.run(x.request,{...x.io,verifyRetainedInput:p=>p.kind==='nav'?{status:'UNPUBLISHED'}:x.io.verifyRetainedInput(p)});
+ assert.deepEqual(partial.missing,[{kind:'nav',reason:'UNPUBLISHED'}]);assert.equal(partial.verified.length,5);assert.equal(x.runs(),0);
+ const missing=x.run({...x.request,refs:x.request.refs.filter(r=>r.kind!=='nav')});
+ assert.deepEqual(missing.missing,[{kind:'nav',reason:'MISSING_EXACT_COVERAGE'}]);assert.equal(x.runs(),0);
+ assert.equal(x.run().outcome,'JOINT_PREPARED_NOT_LINKED');assert.equal(x.runs(),1);
+});
+test('joint market day rejects unapproved carry, inherited date inflation, and mismatching bytes',()=>{
+ const x=jointMarketFixture734();
+ const run=change=>x.run(x.request,{...x.io,verifyRetainedInput:p=>p.kind==='fx'?change(x.io.verifyRetainedInput(p)):x.io.verifyRetainedInput(p)});
+ assert.throws(()=>run(p=>({...p,status:'CARRY_VERIFIED',valueDate:'2026-12-09'})),/EVIDENCE_fx/);
+ assert.throws(()=>run(p=>({...p,evidence:{...p.evidence,marketDates:{...p.evidence.marketDates,FX:x.request.date}}})),/EVIDENCE_fx/);
+ assert.throws(()=>run(p=>({...p,data:[]})),/EVIDENCE_fx/);
+ const held=run(()=>({status:'CLOSED_UNVERIFIED'}));assert.equal(held.outcome,'WAITING_FOR_INPUT_EVIDENCE');assert.equal(x.runs(),0);
+});
+test('joint market day covers every later snapshot, blocks duplicates, changed fence, and uncertain prior publication',()=>{
+ const x=jointMarketFixture734();
+ assert.throws(()=>x.run({...x.request,refs:x.request.refs.concat(x.request.refs[0])}),/REQUEST|DUPLICATE/);
+ x.later(true);assert.deepEqual(x.run().impacts.map(p=>p.date),['2026-12-11','2026-12-12']);x.later(false);
+ x.attempt('STARTED');assert.throws(()=>x.run(),/STATE/);x.attempt('NOT_STARTED');
+ assert.throws(()=>x.run(x.request,{...x.io,calculate(p){x.flight(true);return x.io.calculate(p);}}),/DRIFT/);
+ assert.equal(x.f.writes(),0);
+});
+test('pilot KMB retains approved raw when domestic financial transition is pending and never calls the publisher until verified',()=>{
+ const kmb=readFileSync(new URL('./confirmed-owner-fx-publication734.gs.txt',import.meta.url),'utf8');
+ const d='2026-12-15',now=Date.parse(d+'T22:10:00+09:00');class Clock extends Date{static now(){return now;}}
+ const cfg={epoch:'pilot',projectId:'project'},policy={policySha:hash('policy'),followupPlanSha:hash('plan'),expiresAt:now+1000};
+ const props=new Map(),key=n=>'confirmed_install_pilot_'+n,ref={sha:hash('retained')};let collects=0,pins=0,publishes=0,triggerCalls=0,dateProof=true,priorImpactPending=false;
+ props.set(key('market_source_plan_ref'),JSON.stringify({sha:policy.followupPlanSha}));
+ props.set(key('control_ref'),JSON.stringify({sha:hash('control')}));
+ const env={projectId:()=>cfg.projectId,now:()=>now,get:k=>props.get(k)??null};
+ const sandbox=vm.createContext({Date:Clock,Utilities:{base64Encode:()=>''},
+  _confirmedInstalledPorts_:()=>({cfg,ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true})},operatingIo:{}}),
+  _ownerControlRecordGasEnv1680_:()=>env,_readDec18UnattendedPolicy734_:()=>policy,
+  _makeConfirmedInputAuthority_:()=>({inspect:()=>({pending:false,source:{head:1}})}),_confirmedInputGasPort_:()=>({}),_confirmExistingSnapshotTrigger_:()=>{triggerCalls++;},
+  _dec18VerifyCurrentImpact734_:()=>{throw Error('EVALUATION_REQUIRED_TOO_EARLY');},_openConfirmedPortfolioGasRuntime_:()=>({}),
+  _dec18JournalKey734_:()=>key('journal'),_ownerCollectKmbDatedMar734_:()=>{},_confirmedPinStandaloneEvidence734_:()=>{pins++;},
+  _ownerPublishDec18MarketGas734_:()=>{publishes++;if(priorImpactPending)throw Error('DEC18_PREVIOUS_IMPACT_PENDING');return {outcome:'HOLD_BY_EXISTING_FINANCIAL_GATE'};}});
+ vm.runInContext(kmb,sandbox);
+ sandbox._readDec18KmbDateProof734_=()=>dateProof?{body:{calendarStatus:'OPEN',closed:[],expiresAt:now+1000},ref:{sha:hash('exact date proof')}}:null;
+ sandbox._ownerCollectReviewedKmbFx734_=(_e,_o,_a,_x,req,_c,_b,_h,pin)=>{
+  collects++;assert.equal(req.target,d);pin(ref);return {outcome:'APPEND_CANDIDATE_ONLY',rawRef:ref};
+ };
+ const run=()=>sandbox._ownerRunScheduledKmbFxGas734_('runPortfolioCloseBackfill2210',{});
+ dateProof=false;assert.equal(run().outcome,'FX_DATE_PROOF_REQUIRED');assert.equal(collects,0);dateProof=true;
+ const held=run();assert.equal(held.outcome,'KMB_PILOT_RAW_RETAINED_PUBLICATION_HELD');assert.equal(held.rawRef.sha,ref.sha);
+ assert.equal(collects,1);assert.equal(pins,1);assert.equal(publishes,0);
+ props.set(key('pilot734_plan_transition'),JSON.stringify({state:'VERIFIED',policySha:policy.policySha,planSha:policy.followupPlanSha}));
+ assert.equal(run().pilotPublication.outcome,'HOLD_BY_EXISTING_FINANCIAL_GATE');assert.equal(publishes,1);assert.equal(triggerCalls,2);
+ priorImpactPending=true;assert.equal(run().pilotPublication.outcome,'FX_RAW_RETAINED_WAITING_FOR_PREVIOUS_IMPACT');
+ props.set(key('journal'),JSON.stringify({state:'STARTED'}));
+ assert.equal(run().outcome,'FX_ALREADY_ATTEMPTED');assert.equal(collects,3);
+});
+
+test('joint market cannot change an FX origin without an exact independently verified approval',()=>{
+ const x=jointMarketFixture734();
+ const verify=p=>{
+  const original=x.io.verifyRetainedInput(p);if(p.kind!=='fx')return original;
+  const data=original.data.concat([[p.date,'USD',1410,'KMB','MAR_2026']]);
+  return {...original,data,status:'CHANGED_VERIFIED',evidence:{...original.evidence,origin:'KMB_MAR_2026',
+   contentSha:hash(canonical(data)),marketDates:{...original.evidence.marketDates,FX:p.date}}};
+ };
+ assert.throws(()=>x.run(x.request,{...x.io,verifyRetainedInput:verify}),/FX_ORIGIN/);
+ const ok=x.run(x.request,{...x.io,verifyRetainedInput:verify,verifyFxOriginChange:p=>p.from==='synthetic-provider'&&p.to==='KMB_MAR_2026'});
+ assert.equal(ok.outcome,'JOINT_PREPARED_NOT_LINKED');assert.equal(x.f.writes(),0);
+});
+test('owner joint review reads exact immutable envelopes and rejects missing data/input review or incomplete impact routes',()=>{
+ const x=jointMarketFixture734(),base=x.run(),d=x.request.date,scope='EXACT_JOINT_MARKET_DAY734';
+ const cfg={epoch:'joint',projectId:'project',cloudAppId:'app',packageSha:hash('pkg')},control={sha:x.request.controlSha};
+ const expected=x.request.expectedSource,objects=new Map(),asOf=d;
+ const refs=Object.keys(x.prior.inputs).map(kind=>{
+  const p=x.io.verifyRetainedInput({kind,ref:{sha:hash(kind)},date:d,coverageThrough:asOf,priorInput:clone(x.prior.inputs[kind])});
+  const data={...cfg,kind:'joint-input-evidence-734',ownerReviewed:true,component:kind,targetDate:d,coverageThrough:asOf,
+   controlSha:control.sha,expectedSource:expected,expiresAt:5000,independentEvidenceSha:p.proofSha,
+   status:p.status,evidence:p.evidence,data:p.data};
+  const text=JSON.stringify(data),sha=hash(text),id='synthetic_joint_'+kind,name='portfolio-owner-joint-joint-input-evidence-734-'+sha+'.json';
+  objects.set(id,{name,text});return {kind,ref:{id,name,sha}};
+ });
+ const env={projectId:()=>cfg.projectId,now:()=>2000,hash,get:k=>k.endsWith('_control_ref')?JSON.stringify(control):null,readAppData:r=>objects.get(r.id)};
+ const a={inspect:()=>({source:expected,pending:false,head:{seq:1}}),io:{lock:fn=>fn(),readCommittedInputs:()=>x.prior,readState:()=>({rows:[[date]]})}};
+ const adapted=x.run({...x.request,refs}),data={},evidence={};
+ for(const [key,v] of Object.entries(base.bundle.inputs)){const {data:rows,...meta}=v;data[key]=rows;evidence[key]=meta;}
+ const review={ownerReviewed:true,expectedSource:expected,data,evidence,
+  targets:[{route:'DEVICE',date:d,source:adapted.nextSource,reviewSha:adapted.reviewSha}],
+  jointMarketReview734:{scope,date:d,refs,impactSha:adapted.impactSha,reviewSha:adapted.reviewSha,controlSha:control.sha}};
+ const go=r=>ctx._verifyOwnerJointMarketReview734_(env,cfg,a,control,r,x.io.calculate);
+ assert.equal(go(review).outcome,'JOINT_PREPARED_NOT_LINKED');
+ assert.throws(()=>go({...review,targets:[]}),/TARGETS/);
+ assert.throws(()=>go({...review,policyApproval:{}}),/SCOPE/);
+ const ref=refs[0].ref;objects.get(ref.id).text+=' ';assert.throws(()=>go(review),/DIGEST/);
+});

@@ -504,8 +504,9 @@ function _prepareDec18KmbBatch734_(env,cfg,authority,expected,refs,calculate,cod
  return {outcome:'PREPARED_NOT_LINKED',linked:false,policySha:policy.policySha,planSha:plan.sha,
   controlSha:expected.sha,prepared:p,proofs,fxDateProofRef:proof.ref};
 }
-// Invoked only by the existing authenticated 22:10 clock. The pilot keeps
-// its domestic gate; rolling FX is independent. No UserLock over fetch.
+// Existing authenticated 22:10 clock. The exact-day proof, owner fence and
+// selected plan gate collection; the domestic marker gates publication only.
+// No UserLock over fetch. Held results keep independently retained RAW.
 function _ownerRunScheduledKmbFxGas734_(handler,event){
  if(handler!=='runPortfolioCloseBackfill2210')return {outcome:'FX_NOT_APPLICABLE'};
  // Reject unsupported methodology/date before opening owner ports.
@@ -538,10 +539,11 @@ function _ownerRunScheduledKmbFxGas734_(handler,event){
    now:owner.operatingIo.now,hash:owner.operatingIo.hash,runNonce:owner.operatingIo.runNonce});
   if(env.get(key)!==null)return {outcome:'FX_ALREADY_ATTEMPTED'};
   const plan=JSON.parse(env.get(root+'market_source_plan_ref')||'null'),marker=JSON.parse(env.get(root+'pilot734_plan_transition')||'null');
-  if(!rolling&&(plan?.sha!==policy.followupPlanSha||marker?.state!=='VERIFIED'||marker.policySha!==policy.policySha||
-     marker.planSha!==plan.sha))return {outcome:'FX_WAIT_DOMESTIC_TRANSITION'};
-  const prior=_dec18VerifyCurrentImpact734_(owner,a,_openConfirmedPortfolioGasRuntime_(cfg));
-  return {expected:JSON.parse(env.get(root+'control_ref')),source:prior.source};
+  if(!rolling&&plan?.sha!==policy.followupPlanSha)return {outcome:'FX_COLLECTION_PLAN_UNVERIFIED'};
+  const publishEligible=rolling||(marker?.state==='VERIFIED'&&marker.policySha===policy.policySha&&marker.planSha===plan.sha);
+  const before=a.inspect();
+  if(before.pending!==false)return {outcome:'FX_INPUT_COMMIT_PENDING'};
+  return {expected:JSON.parse(env.get(root+'control_ref')),source:before.source,publishEligible};
  });
  if(cap.outcome)return cap;
  const request={ownerReviewed:true,target:today,expectedSource:cap.source,calendarEvidenceSha:proof.ref.sha,
@@ -550,7 +552,55 @@ function _ownerRunScheduledKmbFxGas734_(handler,event){
   _ownerCollectKmbDatedMar734_,b=>Utilities.base64Encode(b),codec.hashBytes,
   ref=>_confirmedPinStandaloneEvidence734_(env,cfg,ref));
  if(!r.rawRef||!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(r.outcome))return r;
+ if(!cap.publishEligible)return {outcome:'KMB_PILOT_RAW_RETAINED_PUBLICATION_HELD',rawRef:r.rawRef,
+  linked:false,reason:'FX_WAIT_DOMESTIC_TRANSITION'};
  const outcome=rolling?'KMB_ROLLING_SOURCE_CHECKED':'KMB_PILOT_SOURCE_CHECKED';
- const publication=_ownerPublishDec18MarketGas734_(handler,{outcome,rawRef:r.rawRef,...(rolling?{policySha:policy.policySha}:{})});
+ let publication;
+ try{publication=_ownerPublishDec18MarketGas734_(handler,{outcome,rawRef:r.rawRef,...(rolling?{policySha:policy.policySha}:{})});}
+ catch(err){
+  if(!['DEC18_PREVIOUS_PENDING','DEC18_PREVIOUS_IMPACT_PENDING','DEC18_PREVIOUS_IMPACT_UNVERIFIED'].includes(err?.message))throw err;
+  publication={outcome:'FX_RAW_RETAINED_WAITING_FOR_PREVIOUS_IMPACT'};
+ }
  return {outcome,rawRef:r.rawRef,[rolling?'rollingFxPublication':'pilotPublication']:publication};
+}
+
+// Reuse an immutable KMB receipt on a later day without issuing a request or
+// substituting today's source identity for the original observation identity.
+// The old policy is verified as of observation time; the current joint review
+// separately grants only consideration of these exact additive bytes.
+function _verifyJointRetainedKmb734_(env,cfg,v,priorInput,read,codec){
+ const fail=k=>{throw Error('JOINT_RETAINED_KMB734_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),ref=v.retainedFxRef,d=v.targetDate;
+ const raw=read(ref,'kmb-fx-source'),at=Date.parse(raw.observedAt);
+ if(!Number.isFinite(at)||at>env.now()||new Date(at+32400000).toISOString().slice(0,10)!==d||
+    raw.scope!=='KMB_MAR_SOURCE_ONLY'||raw.provider!=='KMB_MAR_2026'||raw.target!==d||
+    raw.sourceMode!=='KMB_DATED_HTML_MAR_2026'||v.evidence?.origin!=='KMB_MAR_2026'||!v.historicalSource||
+    !same(raw.expectedSource,v.historicalSource)||!Array.isArray(raw.closed))fail('OBSERVATION');
+ const root='confirmed_install_'+cfg.epoch+'_',policyKey=root+'unattended_policy_ref',proofKey=root+'kmb_fx_date_proof_'+d;
+ let proof;
+ if(d>='2026-12-19'){
+  if(!v.historicalPolicyRef)fail('POLICY');
+  const historic=_readRollingKmbPolicy734_(env,cfg,v.historicalPolicyRef,at);
+  proof=_rollingKmbDay734_(historic,d);
+ }else{
+  if(!v.historicalPolicyRef||!v.historicalDateProofRef)fail('POLICY');
+  const historical={...env,now:()=>at,get:k=>k===policyKey?JSON.stringify(v.historicalPolicyRef):
+   k===proofKey?JSON.stringify(v.historicalDateProofRef):env.get(k)};
+  const policy=_readDec18UnattendedPolicy734_(historical,cfg);
+  proof=policy?_readDec18KmbDateProof734_(historical,cfg,policy,d):null;
+ }
+ if(proof?.body.calendarStatus!=='OPEN'||proof.ref.sha!==raw.calendarEvidenceSha||!same(proof.body.closed,raw.closed))fail('DATE_PROOF');
+ const pin=JSON.parse(env.get(root+'backup_standalone_'+ref.sha)||'null');
+ if(!same(pin,ref))fail('RAW_PIN');
+ const io=codec||_dec18KmbGasCodec734_(),bytes=io.decodeRaw(raw.base64);
+ if(!bytes||bytes.length!==raw.responseBytes||io.hashBytes(bytes)!==raw.rawSha)fail('RAW_HASH');
+ const rows=_decodeKmbDatedEnvelope734_(bytes,d,io);
+ const plan=_planKmbMarCatchup734_(d,priorInput.data,rows,raw.first,raw.closed,d);
+ const added=plan.status==='APPEND_CANDIDATE_ONLY'?[plan.candidate]:
+  plan.status==='APPEND_BATCH_CANDIDATE_ONLY'?plan.candidates:
+  plan.status==='UNCHANGED_EXACT_MATCH'?[]:null;
+ // No silent multi-date or conflict handling. Each missing date owns proof.
+ if(!added||added.length>1||added.some(r=>r[0]!==d)||!same(priorInput.data.concat(added),v.data))fail('CURRENT_BASELINE');
+ if(added.length&&v.evidence?.marketDates?.FX!==d)fail('EFFECTIVE_DATE');
+ return true;
 }
