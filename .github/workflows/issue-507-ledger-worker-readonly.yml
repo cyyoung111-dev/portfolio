@@ -1,22 +1,9 @@
 name: issue-507-ledger-worker-readonly
 
-# Issue #507: the historical eight-date GAS proof is MANUAL only; routine
-# main pushes retain contract tests + a lightweight independent status probe.
+# Historical eight-date GAS proof and legacy status probe are manual only.
+# The mandatory Quality CI executes both offline contract tests.
 # No schedule, financial writer or POST mutating action.
 on:
-  pull_request:
-    paths:
-      - 'scripts/issue507-ledger-worker-readonly.mjs'
-      - 'scripts/check-issue507-worker-trigger-audit.mjs'
-      - 'scripts/diagnose-backfill-status.mjs'
-      - '.github/workflows/issue-507-ledger-worker-readonly.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/issue507-ledger-worker-readonly.mjs'
-      - 'scripts/check-issue507-worker-trigger-audit.mjs'
-      - 'scripts/diagnose-backfill-status.mjs'
-      - '.github/workflows/issue-507-ledger-worker-readonly.yml'
   workflow_dispatch:
 
 permissions:
@@ -70,7 +57,7 @@ jobs:
   # legitimately time out while GAS has a busy pending worker. Never let that
   # obscure the worker's already persisted heartbeat / deferred queue progress.
   status-only:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     environment: portfolio-production-gas
     needs: contract
     runs-on: ubuntu-latest
