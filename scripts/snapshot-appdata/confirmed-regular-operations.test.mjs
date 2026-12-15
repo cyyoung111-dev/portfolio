@@ -443,7 +443,7 @@ test('external historical receipt index follows immutable prior sets without liv
  f.records.clear();
  const lookup=(r,target,limit=4,store=f.versioned)=>ctx._findConfirmedHistoricalEvidence734_(f.cfg,r,target,store,io,limit);
  const page=lookup(third,old,1);
- assert.equal(page.kind,'HISTORY_MORE');assert.deepEqual(clone(page.nextRef),second);
+ assert.equal(page.kind,'HISTORY_MORE');assert.deepEqual(clone(page.nextRef),clone(second));
  const found=lookup(page.nextRef,old);
  assert.equal(found.kind,'HISTORICAL_EVIDENCE_VERIFIED');assert.equal(found.setRef.sha,first.sha);
  assert.equal(found.financialArchiveSha,hash('finance'));assert.equal(found.setsChecked,2);
