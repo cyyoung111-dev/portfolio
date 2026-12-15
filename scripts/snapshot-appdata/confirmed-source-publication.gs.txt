@@ -774,6 +774,34 @@ function _sameScheduledSourceReceipt734_(old,expected,now){
   Number.isSafeInteger(old.observedAt)&&Number.isSafeInteger(now)&&old.observedAt<=now&&
   new Date(old.observedAt+9*3600000).toISOString().slice(0,10)===new Date(now+9*3600000).toISOString().slice(0,10);
 }
+// One valuation-day population for collection, retained replay and joint review.
+// A newly registered code becomes eligible only after its first recorded trade.
+function _independentDomesticCloseCodes734_(prior,date){
+ const reference=prior.inputs.referenceData.data,ledger=prior.inputs.ledger?.data;
+ const registered=new Set((reference.registrationJournal734||[]).map(r=>r.rowKey));
+ const activated=new Set(registered.size&&Array.isArray(ledger)?ledger.filter(r=>r[0]<=date).map(r=>r[4]):[]);
+ return reference.codeRows.filter(r=>
+  (!registered.has(r[0])||activated.has(r[0]))&&typeof r[0]==='string'&&/^[A-Z0-9]{6}$/.test(r[0])&&!/^F\d{5}$/.test(r[0])&&
+  ['','KRW'].includes(r[4])&&['KR','KRX','KOSPI','KOSDAQ','ETF'].includes(r[5])).map(r=>r[0]).sort();
+}
+// The exact full population may include rows already present. The immutable
+// result and the prior rows must prove each unchanged code, not just its name.
+function _jointDomesticCloseCoverage734_(prior,date,codes,e,result){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),unchanged=e.identical??[];
+ if(!Array.isArray(e.rows)||!Array.isArray(unchanged)||!Array.isArray(codes)||!codes.length||
+    new Set(codes).size!==codes.length||e.rows.some(r=>r[0]!==date)||
+    !same(e.rows.map(r=>r[1]).concat(unchanged).sort(),codes))return false;
+ if(!unchanged.length)return true;
+ if(!Array.isArray(result?.rows)||result.rows.length!==codes.length||
+    !same(result.rows.map(r=>r.code).sort(),codes))return false;
+ return unchanged.every(code=>{
+  const a=prior.inputs.closingPrices.data.filter(r=>r[0]===date&&r[1]===code),
+   b=result.rows.filter(r=>r.code===code&&r.date===date);
+  return a.length===1&&b.length===1&&['NH_CLOSE','KRX'].includes(a[0][5])&&a[0][3]===b[0].price&&
+   Number.isSafeInteger(b[0].price)&&b[0].price>0&&b[0].unadjustedVerified===true&&b[0].priceType==='REGULAR_CLOSE';
+ });
+}
+
 function _runIndependentScheduledSource734_(request,io){
  const fail=x=>{throw Error('INDEPENDENT_SCHEDULED_SOURCE_'+x);};
  const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
@@ -809,13 +837,7 @@ function _runIndependentScheduledSource734_(request,io){
    const d=job.targetDate;
    if(!day(d)||d>today||!job.session||job.session.date!==d||job.session.market!=='KRX'||job.session.status!=='OPEN'||
      job.session.verified!==true||!hex(job.session.evidenceSha)||job.nhUnadjustedReviewed!==true||!hex(job.nhContractSha))fail('CLOSE_EVIDENCE');
-   const reference=prior.inputs.referenceData.data;
-   const ledger=prior.inputs.ledger?.data;
-   const newlyRegistered=new Set((reference.registrationJournal734||[]).map(r=>r.rowKey));
-   const activated=new Set(newlyRegistered.size&&Array.isArray(ledger)?ledger.filter(r=>r[0]<=d).map(r=>r[4]):[]);
-   const codes=reference.codeRows.filter(r=>
-    (!newlyRegistered.has(r[0])||activated.has(r[0]))&&typeof r[0]==='string'&&/^[A-Z0-9]{6}$/.test(r[0])&&!/^F\d{5}$/.test(r[0])&&
-     ['','KRW'].includes(r[4])&&['KR','KRX','KOSPI','KOSDAQ','ETF'].includes(r[5])).map(r=>r[0]).sort();
+   const codes=_independentDomesticCloseCodes734_(prior,d);
    if(!codes.length||new Set(codes).size!==codes.length)fail('CODES');
    spec={kind:'CLOSE',date:d,codes,sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha};
   }else{
@@ -944,8 +966,7 @@ function _replayScheduledMarketResult734_(prior,record,job,io,rolling=false){
      !Array.isArray(spec.codes)||!spec.codes.length||new Set(spec.codes).size!==spec.codes.length||
      !Array.isArray(r.missing)||r.missing.length||r.blockedStatus!==null||
      r.retained.length!==spec.codes.length)fail('CLOSE_SCOPE');
-  const expected=prior.inputs.referenceData.data.codeRows.filter(x=>/^[A-Z0-9]{6}$/.test(x[0])&&!/^F\d{5}$/.test(x[0])&&
-   ['','KRW'].includes(x[4])&&['KR','KRX','KOSPI','KOSDAQ','ETF'].includes(x[5])).map(x=>x[0]).sort();
+  const expected=_independentDomesticCloseCodes734_(prior,spec.date);
   if(!same(expected,spec.codes.slice().sort()))fail('CODE_COVERAGE');
   const retained=new Map();
   for(const x of r.retained){
@@ -1381,8 +1402,7 @@ function _replayScheduledKrxFallback734_(prior,record,job,io,raw) {
   !Number.isSafeInteger(job.krxReleaseAt)||record.observedAt<job.krxReleaseAt||
   !Array.isArray(r.missing)||r.missing.length||!Array.isArray(s.codes)||!s.codes.length||
   s.codes.length>1000||r.retained.length>s.codes.length+3)fail('APPROVED_RELEASE');
- const codes=prior.inputs.referenceData.data.codeRows.filter(x=>/^[A-Z0-9]{6}$/.test(x[0])&&!/^F\d{5}$/.test(x[0])&&
-  ['','KRW'].includes(x[4])&&['KR','KRX','KOSPI','KOSDAQ','ETF'].includes(x[5])).map(x=>x[0]).sort();
+ const codes=_independentDomesticCloseCodes734_(prior,d);
  if(new Set(s.codes).size!==s.codes.length||!same(s.codes.slice().sort(),codes))fail('CODE_COVERAGE');
  const nh=new Map(),krx=new Map(),markets=['KOSPI','KOSDAQ','ETF'];
  for(const x of r.retained){
@@ -2686,7 +2706,8 @@ function _rollingPublicationConsumerSha734_(hash){
   _rollingDomesticAdmission734_,_verifyRollingPolicyRecord734_,_rollingPolicyRecordShape734_,
   _rollingPublicationTargets734_,_verifyRollingPublicationReplay734_,_ownerIssueReviewedPublication1680_,
   _publishConfirmedReviewedInputs_,_rollingConfirmCurrentPublication734_,
-  _prepareRollingDomesticPlan734_,_runIndependentScheduledSource734_,_ownerRunScheduledMarketSourceGas734_
+  _prepareRollingDomesticPlan734_,_runIndependentScheduledSource734_,_ownerRunScheduledMarketSourceGas734_,
+  _independentDomesticCloseCodes734_
  ].map(fn=>String(fn))));
 }
 
@@ -3608,12 +3629,7 @@ function _readJointScheduledDomesticCoverage734_(env,cfg,prior,date,includeRows=
  }
  const missing=[],refs=[];
  function hold(kind,reason){missing.push({kind,reason});}
- const reference=prior.inputs.referenceData.data,ledger=prior.inputs.ledger?.data;
- const registered=new Set((reference.registrationJournal734||[]).map(r=>r.rowKey));
- const activated=new Set(registered.size&&Array.isArray(ledger)?ledger.filter(r=>r[0]<=date).map(r=>r[4]):[]);
- const codes=reference.codeRows.filter(r=>
-  (!registered.has(r[0])||activated.has(r[0]))&&typeof r[0]==='string'&&/^[A-Z0-9]{6}$/.test(r[0])&&!/^F\d{5}$/.test(r[0])&&
-  ['','KRW'].includes(r[4])&&['KR','KRX','KOSPI','KOSDAQ','ETF'].includes(r[5])).map(r=>r[0]).sort();
+ const codes=_independentDomesticCloseCodes734_(prior,date);
  if(!codes.length||new Set(codes).size!==codes.length)fail('CODES');
  for(const kind of ['closingPrices','F00001','F00002']){
   const close=kind==='closingPrices';
@@ -3667,7 +3683,7 @@ function _readJointScheduledDomesticCoverage734_(env,cfg,prior,date,includeRows=
      binding.runDate!==job.runDate||binding.handler!==job.handler||e.sourceDate!==date||
      e.kind!==(close?'closingPrices':'nav')||(!close&&(binding.providerClass!==(kind==='F00001'?'008942':'KR5223AQ0185')||
        e.provider!==(kind==='F00001'?'HANWHA_2045_CRPE':'KB_VALUE_ST')||e.rows.some(r=>r[1]!==kind))))fail('EXTRACT');
-  if(close&&e.rollingUnchanged!==true&&(!same(e.rows.map(r=>r[1]).sort(),codes)||e.rows.some(r=>r[0]!==date)))fail('CLOSE_COVERAGE');
+  if(close&&e.rollingUnchanged!==true&&!_jointDomesticCloseCoverage734_(prior,date,codes,e,record.result))fail('CLOSE_COVERAGE');
   if(e.rollingUnchanged===true)_verifyRollingUnchangedExtract734_(prior,binding,env.hash);
   refs.push({kind,ref,receiptRef,replayRef,planRef,jobSha,rowsSha:e.rowsSha,runDate:job.runDate,
    ...(includeRows===true?{rows:e.rows,unchanged:e.rollingUnchanged===true}:{})});
@@ -3922,7 +3938,7 @@ function _runJointScheduledOutcome734_(date,intent,io){
 // the source bytes. A trusted owner-side continuity verifier must prove the
 // same exclusive input authority through midnight, not just the backup time.
 // No approval or immutable review is issued; recheck at actual issuance.
-function _prepareJointScheduledCashCandidate734_(env,cfg,prior,date,backup,io){
+function _prepareJointScheduledCashCandidate734_(env,cfg,prior,date,backup,io,readDomestic=_readJointScheduledDomesticCoverage734_){
  const fail=k=>{throw Error('JOINT_SCHEDULED_CANDIDATE734_'+k);};
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
@@ -3935,7 +3951,7 @@ function _prepareJointScheduledCashCandidate734_(env,cfg,prior,date,backup,io){
  if(before.snapshotDates.some(x=>x>date))return held([{kind:'impact',reason:'LATER_DATES_REQUIRE_EXACT_COVERAGE'}]);
  const today=new Date(env.now()+32400000).toISOString().slice(0,10);
  if(date>=today)return held([{kind:'closeout',reason:'TARGET_DAY_NOT_ENDED'}]);
- const d=_readJointScheduledDomesticCoverage734_(env,cfg,prior,date,true),
+ const d=readDomestic(env,cfg,prior,date,true),
   p=_readJointScheduledArtifacts734_(env,cfg,prior,date,backup,io.codec);
  if(!same(source,d.source)||!same(source,p.source)||d.date!==date||p.date!==date)fail('SOURCE');
  const missing=[...d.missing,...p.missing];if(missing.length)return held(missing);
@@ -4461,8 +4477,7 @@ function _reviewJointYearEndCarryoverDomestic734_(env,cfg,prior,rawIo){
  const job=jobs[0];
  if(job.session?.date!==date||job.session?.status!=='OPEN'||job.session?.market!=='KRX'||job.session?.verified!==true||
     !hex(job.session.evidenceSha)||!hex(job.nhContractSha)||!hex(job.calendarEvidenceSha)||job.nhUnadjustedReviewed!==true)fail('ORIGINAL_CLOSE_CALENDAR');
- const codes=prior.inputs.referenceData.data.codeRows.filter(r=>typeof r[0]==='string'&&/^[A-Z0-9]{6}$/.test(r[0])&&!/^F\d{5}$/.test(r[0])&&
-  ['','KRW'].includes(r[4])&&['KR','KRX','KOSPI','KOSDAQ','ETF'].includes(r[5])).map(r=>r[0]).sort();
+ const codes=_independentDomesticCloseCodes734_(prior,date);
  if(!codes.length||new Set(codes).size!==codes.length)fail('CODES');
  const spec={kind:'CLOSE',date,codes,sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha};
  const jobSha=env.hash(c(spec)),receiptRef=ptr('market_source_'+jobSha),replayRef=ptr('market_replay_'+jobSha);
@@ -4488,11 +4503,36 @@ function _reviewJointYearEndCarryoverDomestic734_(env,cfg,prior,rawIo){
  const ext=_readJointCashRecord734_(env,cfg,exact[0].ref,'market-date-extract'),e=ext.extract;
  if(!same(ext.replayRef,replayRef)||ext.sourceReceiptSha!==receiptRef.sha||ext.jobSha!==jobSha||!same(ext.source,source)||
     ext.publicationAuthorized!==false||!e||e.provider!=='NH_REGULAR_CLOSE'||!Array.isArray(e.rows)||
-    !same(e.rows.map(r=>r[1]).sort(),codes)||e.rows.some(r=>r[0]!==date)||env.hash(c(e.rows))!==e.rowsSha)fail('ORIGINAL_EXTRACT');
+    !_jointDomesticCloseCoverage734_(prior,date,codes,e,record.result)||env.hash(c(e.rows))!==e.rowsSha)fail('ORIGINAL_EXTRACT');
  if(!same(ptr('market_source_plan_ref'),current.planRef)||!same(ptr('joint_cash_policy_ref'),policyRef)||
     !same(ptr('market_source_'+jobSha),receiptRef)||!same(ptr('market_replay_'+jobSha),replayRef))fail('DRIFT');
  const close={kind:'closingPrices',ref:exact[0].ref,receiptRef,replayRef,planRef:previousRef,policyRef,jobSha,
   rowsSha:e.rowsSha,runDate:date,observedAt:at,rows:e.rows,unchanged:false};
  const value={date,source,originalPlanRef:previousRef,successorPlanRef:current.planRef,refs:[close,...navRefs]};
  return {...value,outcome:'JOINT_YEAR_END_DOMESTIC_CANDIDATE_NOT_APPROVED',evidenceSha:env.hash(c(value)),publicationAuthorized:false};
+}
+
+// Review-only integration, never called by the current scheduled Writer.
+// All four observed-source proofs are verified by the existing immutable
+// readers; the draft calendar alone cannot issue a financial approval.
+function _prepareJointYearEndCashCandidate734_(env,cfg,prior,date,backup,io,draft){
+ const today=new Date(env.now()+32400000).toISOString().slice(0,10);
+ const plan=_planJointYearEndContinuity734_(draft,date,today,[]);
+ if(plan.outcome!=='JOINT_YEAR_END_AWAITING_OFFICIAL_EVIDENCE')
+  return {...plan,date,publicationAuthorized:false};
+ const reader=(e,c,p,d,includeRows)=>{
+  if(d!=='2026-12-18')return _readJointScheduledDomesticCoverage734_(e,c,p,d,includeRows);
+  const v=_reviewJointYearEndCarryoverDomestic734_(e,c,p,io.rawIo);
+  if(v.outcome!=='JOINT_YEAR_END_DOMESTIC_CANDIDATE_NOT_APPROVED')
+   return {date:d,source:_confirmedInputManifest_(p,e.hash).source,refs:[],
+    missing:v.missing?.length?v.missing:[{kind:'closingPrices',reason:v.reason||'CARRYOVER_UNVERIFIED'}]};
+  return {...v,missing:[]};
+ };
+ const candidate=_prepareJointScheduledCashCandidate734_(env,cfg,prior,date,backup,io,reader);
+ if(candidate.outcome!=='JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED')return candidate;
+ // Only a draft for review. The active pilot stage routine deliberately
+ // rejects this outcome. No future publication date is asserted.
+ const draftSha=env.hash(_confirmedInputCanonical_(draft));
+ return {...candidate,outcome:'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED',
+  draftSha,window:plan.window,publicationAuthorized:false};
 }

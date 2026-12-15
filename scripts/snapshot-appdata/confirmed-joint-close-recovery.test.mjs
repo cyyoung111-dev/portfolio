@@ -477,3 +477,23 @@ test('year-end carryover bridges original pilot CLOSE and successor NAV without 
  assert.equal(writes,0);
 
 });
+
+
+test('domestic close population and partial identical coverage use one exact valuation-day set',()=>{
+ const prior={inputs:{referenceData:{data:{codeRows:[
+  ['005930','S','주식','','KRW','KRX'],['000660','H','주식','','KRW','KRX'],
+  ['035420','N','주식','','KRW','KRX'],['035720','K','주식','','KRW','KRX'],
+  ['F00001','F','펀드','','KRW','KRX']],registrationJournal734:[{rowKey:'035420'},{rowKey:'035720'}]}},
+  ledger:{data:[['2026-12-18','buy','','N','035420'],['2026-12-21','buy','','K','035720']]},
+  closingPrices:{data:[['2026-12-18','000660','H',200,'','NH_CLOSE']]}}};
+ const d='2026-12-18',codes=ctx._independentDomesticCloseCodes734_(prior,d);
+ assert.deepEqual(Array.from(codes),['000660','005930','035420']);
+ const e={rows:[[d,'005930','S',100,'','NH_CLOSE'],[d,'035420','N',300,'','NH_CLOSE']],identical:['000660']};
+ const result={rows:codes.map((code,i)=>({code,date:d,price:[200,100,300][i],unadjustedVerified:true,priceType:'REGULAR_CLOSE'}))};
+ const go=(x=e,y=result)=>ctx._jointDomesticCloseCoverage734_(prior,d,codes,x,y);
+ assert.equal(go(),true);assert.equal(go({...e,identical:[]}),false);
+ assert.equal(go(e,{rows:result.rows.map(r=>r.code==='000660'?{...r,price:201}:r)}),false);
+ assert.equal(go({...e,identical:['000660','005930']}),false);
+ assert.equal(go(e,{rows:result.rows.slice(1)}),false);
+ assert.deepEqual(Array.from(ctx._independentDomesticCloseCodes734_(prior,'2026-12-21')),['000660','005930','035420','035720']);
+});

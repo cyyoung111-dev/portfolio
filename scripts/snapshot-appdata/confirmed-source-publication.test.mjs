@@ -1915,3 +1915,39 @@ test('regular joint candidate requires independent midnight continuity, then cal
  p.missing=[];pending=true;assert.throws(go,/FENCE/);
  assert.deepEqual(f.head(),before);assert.equal(f.writes(),0);
 });
+
+
+test('year-end six-input draft uses carryover reader, real candidate calculation and remains inactive',()=>{
+ const f=fixture(),prior=f.initial,date='2026-12-18',source=manifest(prior).source,controlSha=hash('candidate-control');
+ const sandbox=vm.createContext({});
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-source-publication']
+  .map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),sandbox);
+ const env={hash,now:()=>Date.parse('2026-12-21T09:00:00+09:00')};
+ const d={date,source,refs:[
+  {kind:'closingPrices',ref:{sha:hash('close')},rows:[[date,'005930','Domestic',125,'','NH_CLOSE']]},
+  {kind:'F00001',ref:{sha:hash('nav1')},rows:[],unchanged:true},{kind:'F00002',ref:{sha:hash('nav2')},rows:[],unchanged:true}]};
+ for(const r of d.refs)r.rowsSha=hash(canonical(r.rows));
+ const keys=['ledger','fundUnits','referenceData'],continuity={date,source,archiveRef:{sha:hash('archive')},
+  components:Object.fromEntries(keys.map(k=>[k,{sha:prior.inputs[k].contentSha}]))};
+ const fx=prior.inputs.fx.data.concat([[date,'USD',1410,'synthetic-official-fx','MAR']]);
+ const p={date,source,missing:[],continuity,components:{...Object.fromEntries(keys.map(k=>[k,{status:'UNCHANGED_VERIFIED',data:prior.inputs[k].data,contentSha:prior.inputs[k].contentSha}])),
+  fx:{status:'CHANGED_VERIFIED',data:fx,proof:{retainedFxRef:{sha:hash('fx')},data:fx,evidence:{origin:prior.inputs.fx.origin,marketDates:{FX:date}}}}}};
+ let waiting=true,runs=0;
+ sandbox._reviewJointYearEndCarryoverDomestic734_=()=>waiting?{outcome:'JOINT_YEAR_END_CARRYOVER_HELD',reason:'NAV_EVIDENCE_PENDING',missing:[{kind:'F00002',reason:'NO_PUBLISHED_ROWS'}]}:
+  {...d,outcome:'JOINT_YEAR_END_DOMESTIC_CANDIDATE_NOT_APPROVED'};
+ sandbox._readJointScheduledArtifacts734_=()=>p;
+ const suppliers=Object.fromEntries(['NH_REGULAR_CLOSE','HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026'].map(l=>[l,{
+  firstObservationDate:l==='NH_REGULAR_CLOSE'?date:'2026-12-21',lastObservationDate:l==='NH_REGULAR_CLOSE'?date:'2026-12-22',calendarEvidenceSha:hash(l)}]));
+ const draft={scope:'JOINT_YEAR_END_CONTINUITY_DRAFT_734',calendarEvidenceSha:hash('calendar'),targets:[{date,window:'DEC18_CARRYOVER',closeSessionSha:hash('close session'),suppliers}]};
+ const proof={verified:true,proofSha:hash('continuity'),date,archiveSha:continuity.archiveRef.sha,source,controlSha,
+  coveredThrough:Date.parse('2026-12-19T00:00:00+09:00')};
+ const io={inspect:()=>({source,controlSha,pending:false,singleWriter:true,priorAttempt:'NOT_STARTED',snapshotDates:['2026-12-10']}),
+  verifyCloseoutContinuity:()=>proof,calculate:q=>{runs++;return sandbox._makeConfirmedFinancialCalculator_()(q);}};
+ const go=()=>sandbox._prepareJointYearEndCashCandidate734_(env,{},prior,date,{},io,draft);
+ assert.equal(go().missing[0].reason,'NO_PUBLISHED_ROWS');assert.equal(runs,0);
+ waiting=false;const x=go();
+ assert.equal(x.outcome,'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED');assert.equal(x.publicationAuthorized,false);
+ assert.equal(Object.keys(x.proofs).length,6);assert.equal(x.impacts.length,1);assert.equal(runs,1);assert.equal(x.draftSha,hash(canonical(draft)));
+ assert.throws(()=>sandbox._stageJointCashScheduledReview734_(env,{},null,x,null,{sha:controlSha}),/JOINT_CASH_STAGE_SCOPE/);
+ assert.equal(f.writes(),0);
+});
