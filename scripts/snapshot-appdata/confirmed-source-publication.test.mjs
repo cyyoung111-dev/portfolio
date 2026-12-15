@@ -1721,7 +1721,7 @@ test('joint market day binds six independently verified inputs and evaluates onc
  assert.match(r.impactSha,/^[a-f0-9]{64}$/);assert.equal(x.runs(),1);
  assert.deepEqual(x.f.head(),before);assert.equal(x.f.writes(),0);
 });
-test('joint market day keeps known evidence when delayed NAV is missing; next read can fill only the missing input',()=>{
+test('joint market day keeps known evidence when delayed NAV is missing; later evidence completes the set',()=>{
  const x=jointMarketFixture734();
  const partial=x.run(x.request,{...x.io,verifyRetainedInput:p=>p.kind==='nav'?{status:'UNPUBLISHED'}:x.io.verifyRetainedInput(p)});
  assert.deepEqual(partial.missing,[{kind:'nav',reason:'UNPUBLISHED'}]);assert.equal(partial.verified.length,5);assert.equal(x.runs(),0);
@@ -1790,7 +1790,8 @@ test('joint market cannot change an FX origin without an exact independently ver
 });
 test('owner joint review reads exact immutable envelopes and rejects missing data/input review or incomplete impact routes',()=>{
  const x=jointMarketFixture734(),base=x.run(),d=x.request.date,scope='EXACT_JOINT_MARKET_DAY734';
- const cfg={epoch:'joint',projectId:'project',cloudAppId:'app',packageSha:hash('pkg')},control={sha:x.request.controlSha};
+ const triggers=Object.fromEntries(['route1','route2','route3','route4','route5','route6','runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].map(k=>[k,{}]));
+ const cfg={epoch:'joint',projectId:'project',cloudAppId:'app',packageSha:hash('pkg'),triggers},control={sha:x.request.controlSha};
  const expected=x.request.expectedSource,objects=new Map(),asOf=d;
  const refs=Object.keys(x.prior.inputs).map(kind=>{
   const p=x.io.verifyRetainedInput({kind,ref:{sha:hash(kind)},date:d,coverageThrough:asOf,priorInput:clone(x.prior.inputs[kind])});
@@ -1805,11 +1806,14 @@ test('owner joint review reads exact immutable envelopes and rejects missing dat
  const adapted=x.run({...x.request,refs}),data={},evidence={};
  for(const [key,v] of Object.entries(base.bundle.inputs)){const {data:rows,...meta}=v;data[key]=rows;evidence[key]=meta;}
  const review={ownerReviewed:true,expectedSource:expected,data,evidence,
-  targets:[{route:'DEVICE',date:d,source:adapted.nextSource,reviewSha:adapted.reviewSha}],
+  operatingReadinessRef:{sha:hash('readiness')},
+  targets:['DEVICE','route1','route2','route3','route4','route5','route6'].map(route=>({route,date:d,source:adapted.nextSource,reviewSha:adapted.reviewSha})),
   jointMarketReview734:{scope,date:d,refs,impactSha:adapted.impactSha,reviewSha:adapted.reviewSha,controlSha:control.sha}};
  const go=r=>ctx._verifyOwnerJointMarketReview734_(env,cfg,a,control,r,x.io.calculate);
  assert.equal(go(review).outcome,'JOINT_PREPARED_NOT_LINKED');
  assert.throws(()=>go({...review,targets:[]}),/TARGETS/);
+ assert.throws(()=>go({...review,targets:review.targets.slice(0,-1)}),/TARGETS/);
+ assert.throws(()=>go({...review,operatingReadinessRef:null}),/TARGETS/);
  assert.throws(()=>go({...review,policyApproval:{}}),/SCOPE/);
  const ref=refs[0].ref;objects.get(ref.id).text+=' ';assert.throws(()=>go(review),/DIGEST/);
 });

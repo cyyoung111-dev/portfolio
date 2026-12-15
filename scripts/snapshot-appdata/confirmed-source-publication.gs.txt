@@ -3239,7 +3239,10 @@ function _verifyOwnerJointMarketReview734_(env,cfg,authority,expected,review,cal
  const data={},evidence={};for(const [k,v] of Object.entries(result.bundle.inputs)){const {data:rows,...proof}=v;data[k]=rows;evidence[k]=proof;}
  if(!same(review.data,data)||!same(review.evidence,evidence))fail('PAYLOAD');
  const dates=result.impacts.map(x=>x.date),latest=dates.at(-1),device=review.targets.filter(t=>t.route==='DEVICE');
- if(!same(device.map(t=>t.date).sort(),dates)||review.targets.some(t=>t.reviewSha!==result.reviewSha||
+ const regular=Object.keys(cfg.triggers||{}).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h)).sort();
+ const actual=review.targets.filter(t=>t.route!=='DEVICE').map(t=>t.route).sort();
+ if(regular.length!==6||!same(actual,regular)||!hex(review.operatingReadinessRef?.sha)||
+    !same(device.map(t=>t.date).sort(),dates)||review.targets.some(t=>t.reviewSha!==result.reviewSha||
     !same(t.source,result.nextSource)||(t.route!=='DEVICE'&&t.date!==latest)))fail('TARGETS');
  return result;
 }
