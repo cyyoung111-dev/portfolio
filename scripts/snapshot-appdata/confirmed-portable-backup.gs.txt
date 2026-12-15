@@ -783,7 +783,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const base=_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,primary,
   (ref,f)=>captured.set(ref.id,f),reusableObjects);
  active.push({plan:primary,member:{sha:base.result.manifestSha,ref:base.ref},refs:base.refs});
- let reusedExternalObjects=base.reusedObjects;
+ let reusedExternalObjects=base.reusedObjects,sourceReadsReused=0;
  const overflowCandidates=selected.filter(r=>primary.missing.includes(r.ref.sha));
  const started=typeof io.startedAt==='number'?io.startedAt:null;
  const mayStart=()=>started===null||typeof io.now!=='function'||io.now()-started<180000;
@@ -791,8 +791,23 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   // Validate the receipt admission shape in the optional planner, rather
   // than treating arbitrary pending references as new mandatory roots.
   const selectedSet=new Set(overflowCandidates.map(r=>r.ref.sha));
+  // Only reuse exact immutable source bytes that survived the primary plan
+  // and its external readback in this cycle. The overflow planner still
+  // verifies every hash, RAW binding and graph edge. Never cache a miss,
+  // failed branch, mutable pointer, or source across backup cycles.
+  const primaryBySha=new Map(primary.objects.map(o=>[o.ref.sha,o]));
+  let reusedSourceObjects=0;
   const extra=_confirmedPortableEvidencePlan734_(cfg,[],{...io,allowEmptyRootsForCycle:true,
+   read:ref=>{
+    const prior=primaryBySha.get(ref.sha);
+    if(prior&&same(prior.ref,ref)){
+     reusedSourceObjects++;
+     return {name:prior.ref.name,text:prior.text};
+    }
+    return io.read(ref);
+   },
    pendingMarketReceipts:overflowCandidates,evidenceCycleMaxBytes:24000000-bound(primary)});
+  sourceReadsReused+=reusedSourceObjects;
   if(extra.objects.some(x=>selectedSet.has(x.ref.sha))){
    const next=_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,extra,
     (ref,f)=>captured.set(ref.id,f),reusableObjects);
@@ -838,7 +853,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  return {kind:unresolved?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',
   setSha:set.sha,financialArchiveSha:archiveSha,manifestSha:base.result.manifestSha,sourceGeneration:head.source.sourceGeneration,
   objects:verified.objects,members:verified.members,previouslyVerifiedReceipts:covered.size,newVerifiedReceipts:verified.coveredReceipts,
-  missingSources:unresolved,reusedExternalObjects,readOnly:true,externalReadback:true};
+  missingSources:unresolved,reusedExternalObjects,sourceReadsReused,readOnly:true,externalReadback:true};
 }
 
 function _verifyJointCashBackupCloseout734_(cfg,v,backup,hash){

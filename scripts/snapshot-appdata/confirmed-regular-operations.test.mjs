@@ -453,9 +453,12 @@ test('split backup reuses independently verified immutable objects across member
  const shared=JSON.parse(receipt.result.retained[0].ref);
  f.io.roots.push(shared);f.io.pendingMarketReceipts=[candidate];
  const name='portfolio-evidence-object-'+f.cfg.epoch+'-'+shared.sha+'.json';
+ const originalRead=f.io.read;let sharedReads=0;
+ f.io.read=r=>{if(r.sha===shared.sha)sharedReads++;return originalRead(r);};
  const first=f.run();
  assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
  assert.equal(first.members,2);assert.equal(first.reusedExternalObjects,1);
+ assert.equal(first.sourceReadsReused,1);assert.equal(sharedReads,1);
  assert.equal(writes.filter(n=>n===name).length,1);
  const saved=JSON.parse(f.store.read(f.checkpoint()).text);
  assert.equal(ctx._openConfirmedPortableEvidenceSet734_(f.cfg,saved,f.versioned,{...f.io,
@@ -464,6 +467,7 @@ test('split backup reuses independently verified immutable objects across member
  const next=f.run({archive:'new head'});
  assert.equal(next.previouslyVerifiedReceipts,1);
  assert.equal(next.reusedExternalObjects,1);
+ assert.equal(next.sourceReadsReused,0);assert.equal(sharedReads,2);
  assert.equal(writes.filter(n=>n===name).length,0);
  const sharedFile=f.outside.get(name);
  f.versions.set(sharedFile.ref.id,'2');
@@ -664,4 +668,22 @@ test('year-end policy and late observation preserve distinct original and succes
  bad.sha=hash(ctx._confirmedInputCanonical_(bad.payload));assert.throws(()=>restore(bad),/EVIDENCE_RESTORE/);
  delete bad.payload.approvalGraphVersion;bad.sha=hash(ctx._confirmedInputCanonical_(bad.payload));
  assert.throws(()=>restore(bad),/EVIDENCE_RESTORE/);
+});
+
+test('split backup never substitutes primary bytes for a different source object identity',()=>{
+ const f=cycleFixture();
+ f.io.roots.push(...Array.from({length:45},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ const candidate=f.add(406,37),receipt=JSON.parse(f.io.read(candidate.ref).text);
+ const shared=JSON.parse(receipt.result.retained[0].ref);
+ f.io.roots.push(shared);
+ receipt.result.retained[0].ref=JSON.stringify({...shared,id:'fixture-missing-source-id'});
+ const wrong=f.put('market-source-result',receipt);
+ f.io.pendingMarketReceipts=[{jobSha:candidate.jobSha,ref:wrong}];
+ const result=f.run();
+ assert.equal(result.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');
+ assert.equal(result.sourceReadsReused,0);
+ assert.equal(result.newVerifiedReceipts,0);
+ const saved=JSON.parse(f.store.read(f.checkpoint()).text);
+ const restored=ctx._openConfirmedPortableEvidenceSet734_(f.cfg,saved,f.versioned,f.io);
+ assert.ok(restored.missing.includes(wrong.sha));
 });
