@@ -6,18 +6,18 @@ import {readFileSync} from 'node:fs';
 import {buildConfirmedInstallation,confirmedModules} from './confirmed-installation-package.mjs';
 const wrapper=readFileSync(new URL('./confirmed-installation-entry.gs.txt',import.meta.url),'utf8');
 function fixture({bound=true,project='fixture'}={}){
- let opened=0,owner=0,trigger=[],triggerError=null;
+ let opened=0,owner=0,trigger=[],triggerError=null,triggerResult;
  const cfg={projectId:'fixture'};
  const ctx=vm.createContext({
   HtmlService:{createHtmlOutput:s=>({setTitle:()=>s})},
   ScriptApp:{getScriptId:()=>project},ContentService:{MimeType:{JSON:'JSON'},createTextOutput:s=>({setMimeType:()=>s})},
   _openConfirmedPortfolioGasRuntime_:()=>{opened++;return {}},
-  _makeConfirmedOperatingEntry_:()=>({handleHttp:e=>({ok:true,result:e}),handleTrigger:(n,e)=>{trigger.push([n,e]);if(triggerError)throw triggerError;return n}}),
+  _makeConfirmedOperatingEntry_:()=>({handleHttp:e=>({ok:true,result:e}),handleTrigger:(n,e)=>{trigger.push([n,e]);if(triggerError)throw triggerError;return triggerResult===undefined?n:triggerResult}}),
   _openConfirmedOwnerInstallationGas_:()=>{owner++;return {}}
  });
  if(bound)ctx._confirmedInstalledOwnerPorts_=()=>({cfg,operatingIo:{},ownerIo:{}});
  vm.runInContext(wrapper,ctx);
- return {ctx,opened:()=>opened,owner:()=>owner,trigger,setTriggerError:e=>{triggerError=e;}};
+ return {ctx,opened:()=>opened,owner:()=>owner,trigger,setTriggerError:e=>{triggerError=e;},setTriggerResult:r=>{triggerResult=r;}};
 }
 test('GET is always no-write; missing or wrong project adapter fails closed',()=>{
  for(const opt of [{bound:false},{project:'wrong'}]){
@@ -646,4 +646,67 @@ test('scheduled phase summary retains bounded plan continuity without authority 
  }
  assert.equal(calls,7);assert.equal(logs.length,7);
  assert.doesNotMatch(JSON.stringify(logs),/private/);
+});
+
+test('two historical recovery clocks expose only exact already-readback snapshot evidence',()=>{
+ const f=fixture(),logs=[],e={triggerUid:'private-trigger'};
+ f.ctx.console={log:s=>logs.push(JSON.parse(s))};
+ const names=['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'];
+ const sha=x=>createHash('sha256').update(x).digest('hex');
+ const id='job-'+sha('job'),source={sourceGeneration:6,manifestSha:sha('source')},date='2026-12-15';
+ const r={eventId:id,payloadSha:sha('payload'),generation:21,source,dates:[date],
+  beforeDigest:sha('before'),afterDigest:sha('after'),batchSha:sha('batch'),outcome:'PERSISTED'};
+ const j={eventId:id,receipt:r,reused:false,receiptIsCurrent:true,refreshRequired:true,
+  checkpoint:['private-epoch',21,r.afterDigest,6,source.manifestSha]};
+ const result={calculationExecuted:true,job:j,privateBody:'private-body'};
+ const expected={date,outcome:'PERSISTED',readbackVerified:true,reused:false,receiptIsCurrent:true,
+  sourceGeneration:6,sourceManifestSha:source.manifestSha,snapshotGeneration:21,snapshotDigest:r.afterDigest,
+  batchSha:r.batchSha,observedSnapshotGeneration:21,retirementAuthorized:false};
+ f.setTriggerResult(result);
+ for(const n of names){assert.equal(f.ctx[n](e).job,j);assert.equal(logs.at(-1).handler,n);assert.deepEqual(logs.at(-1).recoveryProof,expected);}
+ assert.equal(f.trigger.length,2);assert.equal(logs.length,2);
+ assert.doesNotMatch(JSON.stringify(logs),/private|secret/);
+ assert.doesNotMatch(JSON.stringify(logs),new RegExp(id));
+ // Current unchanged is a real readback, not a newly changed financial value.
+ const unchanged={...r,outcome:'UNCHANGED',beforeDigest:r.afterDigest};
+ f.setTriggerResult({calculationExecuted:true,job:{...j,receipt:unchanged,reused:true}});
+ f.ctx[names[0]](e);assert.deepEqual(logs.at(-1).recoveryProof,{...expected,outcome:'UNCHANGED',reused:true});
+ // Historical replay may prove an older receipt exists but is not current.
+ f.setTriggerResult({calculationExecuted:true,job:{...j,reused:true,receiptIsCurrent:false,
+  checkpoint:['private-epoch',22,sha('later'),6,source.manifestSha]}});
+ f.ctx[names[1]](e);assert.deepEqual(logs.at(-1).recoveryProof,{...expected,reused:true,receiptIsCurrent:false,observedSnapshotGeneration:22});
+ // No financial action is authorized by this evidence and no other clock
+ // emits historical recovery evidence, even if its result has a receipt.
+ f.setTriggerResult(result);f.ctx.runDailyPortfolioClose1900(e);
+ assert.equal(Object.hasOwn(logs.at(-1),'recoveryProof'),false);
+ assert.equal(f.trigger.length,5);
+});
+
+test('historical recovery evidence rejects malformed, stale or unverifiable results and logs failures without retry',()=>{
+ const f=fixture(),logs=[],e={triggerUid:'private-trigger'},n='runPortfolioHistoricalBackfill2240';
+ f.ctx.console={log:s=>logs.push(JSON.parse(s))};
+ const hex='a'.repeat(64),other='b'.repeat(64),id='job-'+hex;
+ const receipt={eventId:id,payloadSha:hex,generation:2,source:{sourceGeneration:1,manifestSha:hex},
+  dates:['2026-12-15'],beforeDigest:other,afterDigest:hex,batchSha:hex,outcome:'PERSISTED'};
+ const job={eventId:id,receipt,reused:false,receiptIsCurrent:true,refreshRequired:true,checkpoint:['private',2,hex,1,hex]};
+ const cases=[
+  {calculationExecuted:false,job},{calculationExecuted:true},{calculationExecuted:true,job:{...job,receipt:{...receipt,dates:['2026-02-30']}}},
+  {calculationExecuted:true,job:{...job,receipt:{...receipt,dates:['2026-12-15','2026-12-16']}}},
+  {calculationExecuted:true,job:{...job,receipt:{...receipt,batchSha:'private'}}},
+  {calculationExecuted:true,job:{...job,receipt:{...receipt,eventId:'job-'+other}}},
+  {calculationExecuted:true,job:{...job,receipt:{...receipt,outcome:'UNCHANGED'}}},
+  {calculationExecuted:true,job:{...job,checkpoint:['private',2,other,1,hex]}},
+  {calculationExecuted:true,job:{...job,checkpoint:['private',3,other,1,hex],receiptIsCurrent:false}},
+  {calculationExecuted:true,job:{...job,checkpoint:['private',2,hex,2,hex]}},
+  {calculationExecuted:true,job:{...job,checkpoint:['private',2,hex,1,other]}},
+  {calculationExecuted:true,job:{...job,receiptIsCurrent:false}},
+  {calculationExecuted:true,job:{...job,refreshRequired:false}}];
+ for(const v of cases){f.setTriggerResult(v);f.ctx[n](e);assert.equal(logs.at(-1).recoveryProof,null);}
+ for(const message of ['CONFIRMED_ENTRY_SOURCE_NOT_READY','UNKNOWN_PRIVATE_ERROR']){
+  const err=Error(message);f.setTriggerError(err);
+  assert.throws(()=>f.ctx[n](e),x=>x===err);assert.equal(logs.at(-1).recoveryProof,null);
+ }
+ assert.deepEqual(logs.slice(-2).map(x=>x.calculation),['NOT_READY','FAILED']);
+ assert.equal(f.trigger.length,cases.length+2);assert.equal(logs.length,cases.length+2);
+ assert.doesNotMatch(JSON.stringify(logs),/private/i);
 });

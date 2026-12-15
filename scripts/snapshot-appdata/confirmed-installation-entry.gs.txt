@@ -141,6 +141,34 @@ function _confirmedScheduledPlanContinuity734_(maintenance){
   policyExpiresAt:c.policyExpiresAt,policyStatus:c.policyStatus,successorStatus:c.successorStatus,
   publicationAuthorized:false,policyRenewalDue:c.policyRenewalDue,nextAction:c.nextAction};
 }
+// Backfill retirement requires an exact date and a verified snapshot receipt,
+// not merely a clock invocation or a successful return. The coordinator has
+// already independently looked up this receipt; do not read storage again.
+// This is evidence for owner review only, never authority to remove a clock.
+function _confirmedScheduledRecoveryProof734_(handler,result){
+ if(!['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(handler)||
+    result?.calculationExecuted!==true)return null;
+ const j=result.job,r=j?.receipt,c=j?.checkpoint,s=r?.source;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const count=x=>Number.isSafeInteger(x)&&x>0;
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+  Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ if(!r||!Array.isArray(r.dates)||r.dates.length!==1||!day(r.dates[0])||
+    !['PERSISTED','UNCHANGED'].includes(r.outcome)||!count(r.generation)||r.generation<2||
+    !hex(r.batchSha)||!hex(r.beforeDigest)||!hex(r.afterDigest)||!hex(r.payloadSha)||
+    (r.outcome==='UNCHANGED')!==(r.beforeDigest===r.afterDigest)||
+    !s||!count(s.sourceGeneration)||!hex(s.manifestSha)||
+    typeof j.eventId!=='string'||!/^job-[a-f0-9]{64}$/.test(j.eventId)||r.eventId!==j.eventId||
+    typeof j.reused!=='boolean'||typeof j.receiptIsCurrent!=='boolean'||j.refreshRequired!==true||
+    !Array.isArray(c)||c.length!==5||!count(c[1])||c[1]<r.generation||!hex(c[2])||
+    c[3]!==s.sourceGeneration||c[4]!==s.manifestSha)return null;
+ const current=c[1]===r.generation&&c[2]===r.afterDigest;
+ if(j.receiptIsCurrent!==current||(c[1]===r.generation&&!current)||(!j.reused&&!current))return null;
+ return {date:r.dates[0],outcome:r.outcome,readbackVerified:true,reused:j.reused,
+  receiptIsCurrent:current,sourceGeneration:s.sourceGeneration,sourceManifestSha:s.manifestSha,
+  snapshotGeneration:r.generation,snapshotDigest:r.afterDigest,batchSha:r.batchSha,
+  observedSnapshotGeneration:c[1],retirementAuthorized:false};
+}
 function _confirmedInstalledTrigger_(name,e){
  // Time-driven GAS discards returned objects. Report bounded phase outcomes
  // once, without publishing raw bytes, identifiers or arbitrary error messages.
@@ -148,7 +176,8 @@ function _confirmedInstalledTrigger_(name,e){
   try{
    const main=['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'].includes(name);
    const transition=out?.pilotPlanTransition?.outcome;
-   if(!main&&!out?.jointPublication&&!['TRANSITION_VERIFIED','TRANSITION_POINTER_RECOVERED'].includes(transition))return;
+   const recovery=['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(name);
+   if(!main&&!recovery&&!out?.jointPublication&&!['TRANSITION_VERIFIED','TRANSITION_POINTER_RECOVERED'].includes(transition))return;
    const permitted=new Set(('SOURCE_COLLECTION_CHECKED SOURCE_COLLECTION_UNVERIFIED SOURCE_PLAN_NOT_CONFIGURED NO_REVIEWED_SOURCE_JOB '+
     'NON_COLLECTION_DAY NAV_CALENDAR_UNVERIFIED SOURCE_ONLY PARTIAL_SOURCE_ONLY PROVIDER_UNAVAILABLE NO_PUBLISHED_ROWS SESSION_NOT_READY SOURCE_ALREADY_COLLECTED VERIFIED_RAW_REPLAY_ONLY RAW_REPLAY_UNVERIFIED '+
     'PILOT_NOT_APPLICABLE PILOT_NO_POLICY PILOT_NOT_READY PILOT_PRIOR_BATCH_UNVERIFIED PILOT_ADMISSION_HELD PILOT_ALREADY_ATTEMPTED PILOT_BATCH_HELD PILOT_PERSISTED PILOT_VERIFIED_UNCHANGED PILOT_NO_VERIFIED_CHANGE PILOT_PUBLICATION_HELD_OR_UNCERTAIN '+
@@ -174,6 +203,7 @@ function _confirmedInstalledTrigger_(name,e){
     planTransition:status(out?.pilotPlanTransition),
     impactReadback:status(out?.rollingImpactReadback),fxCollection:status(fx),
     fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication),jointMorningKmb:status(out?.jointPublication?.kmbMorning),jointProof};
+   if(recovery)report.recoveryProof=_confirmedScheduledRecoveryProof734_(name,out);
    console.log(JSON.stringify(report));
   }catch(_){/* Diagnostics must never affect the existing clock or writes. */}
  };
