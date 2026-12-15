@@ -1877,3 +1877,41 @@ test('Hanwha exact-date absence remains nonpublication after three anchors and e
  assert.equal(r.primaryOutcome,'PROVIDER_UNAVAILABLE');assert.equal(r.retained.length,1);
  assert.equal(f.replay(f.receipt(r)).extracts[0].sourceDate,f.target);assert.equal(f.calls.length,2);
 });
+
+test('regular joint candidate requires independent midnight continuity, then calculates six exact inputs without publication',()=>{
+ const f=fixture(),prior=f.initial,target='2026-12-15',source=manifest(prior).source,controlSha=hash('candidate-control');
+ const sandbox=vm.createContext({});
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-source-publication']
+  .map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),sandbox);
+ const env={hash,now:()=>Date.parse('2026-12-16T09:00:00+09:00')};
+ const d={date:target,source,missing:[],refs:[
+  {kind:'closingPrices',ref:{sha:hash('close')},rows:[[target,'005930','Domestic',125,'','NH_CLOSE']]},
+  {kind:'F00001',ref:{sha:hash('nav1')},rows:[],unchanged:true},
+  {kind:'F00002',ref:{sha:hash('nav2')},rows:[],unchanged:true}]};
+ for(const r of d.refs)r.rowsSha=hash(canonical(r.rows));
+ const keys=['ledger','fundUnits','referenceData'],continuity={date:target,source,archiveRef:{sha:hash('archive')},
+  components:Object.fromEntries(keys.map(k=>[k,{sha:prior.inputs[k].contentSha}]))};
+ const fx=prior.inputs.fx.data.concat([[target,'USD',1410,'synthetic-official-fx','MAR']]);
+ const p={date:target,source,missing:[],continuity,components:{...Object.fromEntries(keys.map(k=>[k,{status:'UNCHANGED_VERIFIED',data:prior.inputs[k].data,contentSha:prior.inputs[k].contentSha}])),
+  fx:{status:'CHANGED_VERIFIED',data:fx,proof:{retainedFxRef:{sha:hash('fx')},data:fx,evidence:{origin:prior.inputs.fx.origin,marketDates:{FX:target}}}}}};
+ sandbox._readJointScheduledDomesticCoverage734_=(_e,_c,_p,_d,includeRows)=>{assert.equal(includeRows,true);return d;};
+ sandbox._readJointScheduledArtifacts734_=()=>p;
+ let proof=null,runs=0,pending=false;
+ const io={inspect:()=>({source,controlSha,pending,singleWriter:true,priorAttempt:'NOT_STARTED',snapshotDates:[date]}),
+  verifyCloseoutContinuity:()=>proof,calculate:q=>{runs++;return sandbox._makeConfirmedFinancialCalculator_()(q);}};
+ const go=()=>sandbox._prepareJointScheduledCashCandidate734_(env,{},prior,target,{},io);
+ assert.equal(go().missing[0].reason,'END_OF_DAY_CONTINUITY_UNVERIFIED');assert.equal(runs,0);
+ proof={verified:true,proofSha:hash('continuity'),date:target,archiveSha:continuity.archiveRef.sha,source,controlSha,
+  coveredThrough:Date.parse('2026-12-16T00:00:00+09:00')-1};
+ assert.equal(go().missing[0].reason,'END_OF_DAY_CONTINUITY_UNVERIFIED');assert.equal(runs,0);
+ proof.coveredThrough++;
+ const before=f.head(),r=go();
+ assert.equal(r.outcome,'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED');assert.equal(r.publicationAuthorized,false);
+ assert.equal(r.nextSource.sourceGeneration,source.sourceGeneration+1);assert.equal(r.impacts.length,1);assert.equal(runs,1);
+ assert.equal(Object.keys(r.proofs).length,6);assert.equal(r.evidence.closingPrices.marketDates.KRX,target);
+ assert.equal(r.evidence.fx.marketDates.FX,target);assert.deepEqual(clone(r.data.ledger),prior.inputs.ledger.data);
+ d.refs[0].rows[0][3]++;assert.throws(go,/EXTRACT/);d.refs[0].rows[0][3]--;
+ p.missing=[{kind:'fx',reason:'PROVIDER_UNAVAILABLE'}];assert.equal(go().missing[0].reason,'PROVIDER_UNAVAILABLE');assert.equal(runs,1);
+ p.missing=[];pending=true;assert.throws(go,/FENCE/);
+ assert.deepEqual(f.head(),before);assert.equal(f.writes(),0);
+});
