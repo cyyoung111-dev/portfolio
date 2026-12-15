@@ -643,3 +643,25 @@ test('new monthly dividend provenance backs up original policy, execution and pr
  delete broken.payload.approvalGraphVersion;broken.sha=hash(ctx._confirmedInputCanonical_(broken.payload));
  assert.throws(()=>restore(broken),/EVIDENCE_RESTORE/);
 });
+
+test('year-end policy and late observation preserve distinct original and successor plans and source policies, even without graph marker',()=>{
+ const f=evidenceFixture(),old=f.put('market-source-plan',{fixture:'original'}),next=f.put('market-source-plan',{fixture:'successor'}),
+  pilot=f.put('unattended-policy-734',{}),original=f.put('joint-cash-policy-734',{pilotRef:pilot}),
+  fx=f.put('rolling-kmb-policy',{}),bytes=Buffer.from('exact retained official bytes'),
+  raw=f.put('kmb-fx-source',{scope:'KMB_MAR_SOURCE_ONLY',provider:'KMB_MAR_2026',base64:bytes.toString('base64'),rawSha:hash(bytes)});
+ const policy=f.put('joint-year-end-policy-734',{scope:'JOINT_YEAR_END_EXACT_SCHEDULED_734',ownerApproved:true,
+  planRefs:[next],planShas:[next.sha],fxPolicyRef:fx,fxPolicySha:fx.sha,
+  carryClosePlanRef:old,carryClosePlanSha:old.sha,carryFxPolicyRef:original,carryFxPolicySha:original.sha,
+  draft:{targets:[{date:'2026-12-18'}]}});
+ const witness=f.put('joint-cash-kmb-observation-734',{scope:'EXACT_KMB_MAR_YEAR_END_OBSERVATION',
+  jointPolicyRef:policy,policyRef:original,planRef:next,rawRef:raw});
+ f.io.roots=[witness,policy];const result=f.run(),manifest=JSON.parse([...f.outside.values()].find(x=>x.ref.name.endsWith(result.manifestSha+'.json')).text);
+ assert.equal(result.objects,8);assert.equal(manifest.payload.approvalGraphVersion,1);
+ const before=f.created();assert.equal(f.run().manifestSha,result.manifestSha);assert.equal(f.created(),before);
+ f.records.clear();const restore=x=>ctx._openConfirmedPortableEvidence734_(f.cfg,x,f.store,{...f.io,read(){throw Error('live forbidden');}});
+ assert.equal(restore(manifest).objects.length,8);
+ const bad=clone(manifest);bad.payload.refs=bad.payload.refs.filter(x=>x.original.sha!==old.sha);
+ bad.sha=hash(ctx._confirmedInputCanonical_(bad.payload));assert.throws(()=>restore(bad),/EVIDENCE_RESTORE/);
+ delete bad.payload.approvalGraphVersion;bad.sha=hash(ctx._confirmedInputCanonical_(bad.payload));
+ assert.throws(()=>restore(bad),/EVIDENCE_RESTORE/);
+});

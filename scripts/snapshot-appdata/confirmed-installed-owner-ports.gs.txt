@@ -147,7 +147,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   add(c.publicationRef);add(c.scheduleApprovalRef);
   const activePlan=readProp('market_source_plan_ref');
   add(activePlan);
-  for(const k of ['dividend_history_ref','unattended_policy_ref','joint_cash_policy_ref',
+  for(const k of ['dividend_history_ref','unattended_policy_ref','joint_cash_policy_ref','joint_year_end_policy_ref',
     'rolling_domestic_policy_ref','rolling_domestic_calendar_ref','rolling_domestic_plan_approval_ref',
     'rolling_domestic_activation_ref','rolling_domestic_staged_plan_ref'])add(readProp(k));
   // The mutable next-approval slot is not the immutable approval for the
@@ -159,6 +159,12 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   const fx=readProp('rolling_kmb_mar_policy_ref');
   if(fx!==null&&!Array.isArray(fx))fail('BACKUP_EVIDENCE_POLICY');
   (fx||[]).forEach(add);
+  if(readProp('joint_year_end_policy_ref')){
+   for(const d of ['18','21','22','23','24','28','29','30']){
+    const x=readProp('joint_auto_kmb_2026-12-'+d);
+    if(x?.yearEndObservation===true)add(x.morningObservationRef);
+   }
+  }
   // Snapshot exact owner-pinned collection receipts, including ones not yet published.
   // No AppData listing or provider requests; do not expose other properties.
   const pendingMarketReceipts=typeof env.listBackupCollectionReceipts==='function'

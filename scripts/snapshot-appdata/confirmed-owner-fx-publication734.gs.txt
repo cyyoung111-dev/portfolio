@@ -123,7 +123,17 @@ function _ownerKmbFxReviewContext734_(env,owner,authority,expected,request){
  const cfg=owner.cfg,key='confirmed_install_'+cfg.epoch+'_control_ref';
  const identity={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha};
  const current=()=>JSON.parse(env.get(key)||'null');
- const joint=request?.jointPolicyRef?_jointCashPolicy734_(env,cfg,request.jointPolicyRef):null;
+ const year=request?.yearEndJointPolicyRef;
+ const verifyYear=()=>{
+  if(!year)return null;
+  const policy=_jointYearEndPolicy734_(env,cfg,year),active=_readActiveRollingDomesticPlan734_(env,cfg,_rollingPublicationConsumerSha734_(env.hash));
+  const terms=_jointYearEndKmbTerms734_(env,cfg,policy,request.yearEndPlanRef,request.target,env.now());
+  if(!policy||!active.eligible||!same(active.planRef,request.yearEndPlanRef)||!terms||
+     terms.calendarSha!==request.calendarEvidenceSha||!same(terms.closed,request.closed)||request.expiresAt>policy.body.expiresAt)
+   fail('YEAR_END_TERMS');
+  return policy;
+ };
+ const joint=year?verifyYear():request?.jointPolicyRef?_jointCashPolicy734_(env,cfg,request.jointPolicyRef):null;
  if(!expected||!request||(request.ownerReviewed!==true&&!joint)||!hex(request.calendarEvidenceSha)||
   !Number.isSafeInteger(request.expiresAt)||request.expiresAt<=env.now()||!Array.isArray(request.closed)||
   env.projectId()!==cfg.projectId||!same(current(),expected))fail('REQUEST');
@@ -146,6 +156,7 @@ function _ownerKmbFxReviewContext734_(env,owner,authority,expected,request){
  }
  function inspect(){
   if(env.now()>=request.expiresAt||!same(current(),expected))fail('DRIFT');
+  if(year)verifyYear();
   const c=owner.ownerIo.readOwnerControl(),control=read(expected,'control'),before=authority.inspect();
   if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded||control.mode!=='CONFIRMED'||before.pending!==false||!same(before.source,request.expectedSource))fail('SOURCE');
   return {before,control};

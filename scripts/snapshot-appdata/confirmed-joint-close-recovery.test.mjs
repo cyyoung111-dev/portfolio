@@ -395,7 +395,16 @@ test('joint cash restore reopens the exact independent financial archive and rej
   proofs:Object.fromEntries(keys.map(k=>{const obj={kind:k,date,source,refs:[archiveRef],continuitySha:proofSha};
    return [k,{kind:k,date,status:'UNCHANGED_VERIFIED',refs:[archiveRef],proofSha:hash(canonical(obj))}];}))};
  assert.equal(v._verifyJointCashBackupCloseout734_(cfg,props,backup,hash).components,3);
- assert.equal(opened,1);copy=archive.replace('pending','changed');
+ assert.equal(opened,1);
+ const nextDate='2026-12-28',nextMid=Date.parse('2026-12-29T00:00:00+09:00');
+ const nextProps={...props,date:nextDate,draftSha:hash('year-end draft'),policyRef:ref('joint-year-end-policy-734',hash('year-end policy')),
+  continuity:{...c,date:nextDate,coveredThrough:nextMid+60000},
+  closeoutArchive:{...props.closeoutArchive,date:nextDate,capturedAt:nextMid-3600000},
+  proofs:Object.fromEntries(keys.map(k=>[k,{kind:k,date:nextDate,status:'UNCHANGED_VERIFIED',refs:[archiveRef],
+   proofSha:hash(canonical({kind:k,date:nextDate,source,refs:[archiveRef],continuitySha:proofSha}))}]))};
+ assert.equal(v._verifyJointCashBackupCloseout734_(cfg,nextProps,backup,hash).date,nextDate);
+ assert.throws(()=>v._verifyJointCashBackupCloseout734_(cfg,{...nextProps,date:'2026-12-25'},backup,hash),/MIDNIGHT/);
+ opened=1;copy=archive.replace('pending','changed');
  assert.throws(()=>v._verifyJointCashBackupCloseout734_(cfg,props,backup,hash),/ARCHIVE/);assert.equal(opened,2);
  copy=archive;props.continuity.coveredThrough=mid-1;
  assert.throws(()=>v._verifyJointCashBackupCloseout734_(cfg,props,backup,hash),/MIDNIGHT/);assert.equal(opened,2);

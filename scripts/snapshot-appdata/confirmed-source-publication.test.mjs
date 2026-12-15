@@ -1967,7 +1967,10 @@ test('successor admission requires a separately pinned exact policy and authenti
  const draft={scope:'JOINT_YEAR_END_CONTINUITY_DRAFT_734',calendarEvidenceSha:hash('calendar'),targets:[
   {date,window:'DEC18_CARRYOVER',closeSessionSha,suppliers}
  ]};
+ const sourceRef=(kind,sha)=>({id:'fixture-'+sha.slice(0,16),name:'portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json',sha});
  const body={...cfg,kind:'joint-year-end-policy-734',scope:'JOINT_YEAR_END_EXACT_SCHEDULED_734',
+  planRefs:[sourceRef('market-source-plan',planSha)],fxPolicyRef:sourceRef('rolling-kmb-policy',hash('successor FX')),
+  carryClosePlanRef:sourceRef('market-source-plan',oldPlan),carryFxPolicyRef:sourceRef('joint-cash-policy-734',fxPolicySha),
   ownerApproved:true,approvalReceipt:'issue734-comment-7777777777',approvedAt:t('2026-12-18T15:00:00'),
   notBefore:t('2026-12-19T00:00:00'),expiresAt:t('2027-01-01T00:00:00'),recoverThrough:t('2027-01-05T00:00:00'),
   recoveryScope:'EXACT_COMMITTED_IMPACT_ONLY',fxPolicySha:hash('successor FX'),carryFxPolicySha:fxPolicySha,carryClosePlanSha:oldPlan,planShas:[planSha],draft,draftSha:hash(canonical(draft)),
@@ -1980,6 +1983,8 @@ test('successor admission requires a separately pinned exact policy and authenti
  assert.equal(v._jointYearEndPolicy734_(env,cfg,ref,t('2026-12-18T23:58:00'),false),null);
  props[key]=JSON.stringify(put({...body,approvedAt:t('2026-12-22T00:00:00')}));
  assert.throws(()=>v._jointYearEndPolicy734_(env,cfg),/SCOPE/);
+ props[key]=JSON.stringify(put({...body,planRefs:[sourceRef('market-source-plan',oldPlan)]}));
+ assert.throws(()=>v._jointYearEndPolicy734_(env,cfg),/SOURCE_REFS/);
  props[key]=JSON.stringify(ref);
  const input={sourceObservation:{domestic:[
   {kind:'closingPrices',planSha:oldPlan,sessionSha:closeSessionSha,calendarSha:hash('NH_REGULAR_CLOSE'),rawSha:hash('nh'),observedAt:t('2026-12-18T19:00:00')},
@@ -2001,4 +2006,36 @@ test('successor admission requires a separately pinned exact policy and authenti
  now=t('2027-01-02T09:00:00');
  assert.equal(v._jointYearEndPolicy734_(env,cfg),null);
  assert.equal(v._jointYearEndPolicy734_(env,cfg,ref,t('2026-12-21T08:50:00'),false).ref.sha,ref.sha);
+});
+
+
+test('KRX closed day permits only independently reviewed exact NAV jobs',()=>{
+ const cfg={epoch:'fixture-year-end',projectId:'fixture',cloudAppId:'fixture',packageSha:hash('pkg')},date='2026-12-31';
+ const row={date,status:'CLOSED',calendarEvidenceSha:hash('closed'),navStatus:'OPEN_INDEPENDENT',
+  nav:[{code:'F00001',classId:'008942',targetDate:'2026-12-30',calendarEvidenceSha:hash('hanwha'),verified:true},
+       {code:'F00002',classId:'KR5223AQ0185',targetDate:'2026-12-30',calendarEvidenceSha:hash('kb'),verified:true}]};
+ const go=x=>ctx._prepareRollingDomesticPlan734_(cfg,{from:date,to:date},[x],hash);
+ const p=go(row);assert.equal(p.publicationAuthorized,false);
+ assert.equal(p.plan.jobs.filter(j=>j.kind==='NAV'&&j.runDayStatus==='OPEN').length,2);
+ assert.equal(p.plan.jobs.find(j=>j.kind==='CLOSE').runDayStatus,'CLOSED');
+ assert.throws(()=>go({...row,navStatus:undefined}),/CLOSED_SCOPE/);
+ assert.throws(()=>go({...row,nav:row.nav.map(x=>({...x,verified:false}))}),/NAV_EVIDENCE/);
+});
+test('late year-end MAR terms require exact plan, approved source window and actual source policy',()=>{
+ const v=vm.createContext({});
+ vm.runInContext(['confirmed-input-manifest','confirmed-source-publication','confirmed-owner-fx-publication734']
+  .map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),v);
+ const date='2026-12-18',at=Date.parse('2026-12-21T08:45:00+09:00'),plan={sha:hash('plan')},old={sha:hash('old')},fx={sha:hash('fx')};
+ const w={firstObservationDate:'2026-12-21',lastObservationDate:'2026-12-22',calendarEvidenceSha:hash('actual calendar')};
+ const policy={yearEnd:true,body:{notBefore:at-86400000,expiresAt:at+86400000*10,planRefs:[plan],carryFxPolicyRef:old,fxPolicyRef:fx,
+  draft:{targets:[{date,suppliers:{KMB_MAR_2026:w}},{date:'2026-12-24',suppliers:{KMB_MAR_2026:{firstObservationDate:'2026-12-28',lastObservationDate:'2026-12-28',calendarEvidenceSha:fx.sha}}}]}}};
+ let now=at;const env={now:()=>now};
+ v._jointYearEndCarryFxPolicy734_=()=>old;
+ v._verifyRollingKmbPolicyRef734_=()=>({days:[{runDate:'2026-12-24',calendarStatus:'OPEN'},{runDate:'2026-12-25',calendarStatus:'CLOSED'}]});
+ const go=(d=date,p=plan)=>v._jointYearEndKmbTerms734_(env,{},policy,p,d,now);
+ assert.equal(go().sourcePolicyRef.sha,old.sha);assert.equal(go().calendarSha,w.calendarEvidenceSha);
+ assert.equal(go(date,{sha:hash('wrong')}),null);
+ now=Date.parse('2026-12-23T08:45:00+09:00');assert.equal(go(),null);
+ now=Date.parse('2026-12-28T08:45:00+09:00');assert.deepEqual(Array.from(go('2026-12-24').closed),['2026-12-25']);
+ assert.equal(go('2026-12-25'),null);policy.body.expiresAt=now;assert.equal(go('2026-12-24'),null);
 });
