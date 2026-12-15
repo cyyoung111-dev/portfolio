@@ -2143,3 +2143,43 @@ test('late successor preparation refuses altered predecessor or uncertain live c
   assert.deepEqual(f.counts(),[5,5]);
  }
 });
+
+test('existing rolling maintenance reports upcoming plan expiry and missing successor without writing or authenticating',()=>{
+ const x=stagedRollingFixture();x.pin();x.run();x.pinActivation();
+ x.clock('2026-12-19T00:00:00+09:00');x.activate();
+ const before=x.counts(),auth=()=>{throw Error('UNEXPECTED_AUTH');};
+ const r=x.maintain(auth);
+ assert.equal(r.outcome,'ROLLING_CURRENT_SELECTED');
+ assert.equal(r.continuity.nextAction,'PREPARE_SUCCESSOR');
+ assert.equal(r.continuity.planExpiresAt,Date.parse('2026-12-22T00:00:00+09:00'));
+ assert.equal(r.continuity.policyStatus,'ACTIVE');assert.equal(r.continuity.policyRenewalDue,false);
+ assert.equal(r.continuity.publicationAuthorized,false);assert.deepEqual(x.counts(),before);
+ x.clock('2026-12-22T00:00:00+09:00');
+ const expired=x.maintain(auth);
+ assert.equal(expired.outcome,'ROLLING_SUCCESSOR_NOT_CONFIGURED');
+ assert.equal(expired.continuity.planExpired,true);assert.deepEqual(x.counts(),before);
+});
+test('rolling continuity distinguishes unverified activation from a staged plan and does not grant authority',()=>{
+ const x=stagedRollingFixture();x.pin();x.run();x.pinActivation();
+ x.clock('2026-12-19T00:00:00+09:00');x.activate();x.prepareSuccessor();
+ const r=x.maintain();
+ assert.equal(r.outcome,'ROLLING_SUCCESSOR_STAGED');
+ assert.equal(r.continuity.successorStatus,'ACTIVATION_REVIEW_REQUIRED');
+ assert.equal(r.continuity.nextAction,'REVIEW_SUCCESSOR_ACTIVATION');
+ assert.equal(r.continuity.publicationAuthorized,false);
+});
+test('continuity lead window reads no policy far from expiry and flags expiring policy using actual timestamps',()=>{
+ const f=firstCloseSetupFixture(),first=f.run();f.selectFirst(first);
+ const cfg=JSON.parse(f.files.get(first.planRef.id).text),root=f.root,env={
+  now:()=>Date.parse('2027-01-15T00:00:00+09:00'),hash,projectId:()=>cfg.projectId,
+  get:k=>f.props.get(k)??null,readAppData:r=>f.files.get(r.id)};
+ const a=ctx._rollingDomesticContinuity734_({...env,get:()=>{throw Error('UNEXPECTED_READ');}},
+  cfg,{expiresAt:Date.parse('2027-01-24T00:00:00+09:00')},first.planRef,null);
+ assert.deepEqual(clone(a),{});
+ const b=ctx._rollingDomesticContinuity734_(env,cfg,{expiresAt:Date.parse('2027-01-19T00:00:00+09:00')},first.planRef,null);
+ assert.equal(b.continuity.policyRenewalDue,true);
+ assert.equal(b.continuity.nextAction,'REVIEW_SUCCESSOR_POLICY');
+ assert.equal(b.continuity.policyExpiresAt,Date.parse('2027-01-19T00:00:00+09:00'));
+ const c=ctx._rollingDomesticContinuity734_({...env,get:()=>null},cfg,{expiresAt:Date.parse('2027-01-19T00:00:00+09:00')},first.planRef,null);
+ assert.equal(c.continuity.nextAction,'VERIFY_POLICY');
+});

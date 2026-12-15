@@ -2821,6 +2821,51 @@ function _ownerPublishRollingMarketGas734_(handler,collected){
  });
 }
 
+// Near-expiry diagnostics only. No authority, provider request, or write.
+// Use existing maintenance results rather than another scheduled trigger.
+// A staged pointer alone is not evidence that activation is ready.
+function _rollingDomesticContinuity734_(env,cfg,old,active,stageRaw){
+ const now=env.now(),ms=86400000,deadline=old.expiresAt;
+ if(deadline-now>7*ms)return {};
+ const out={checkedAt:now,planExpiresAt:deadline,planExpired:now>=deadline,
+  policyExpiresAt:null,policyStatus:'UNVERIFIED',successorStatus:'NOT_CONFIGURED',publicationAuthorized:false};
+ const root='confirmed_install_'+cfg.epoch+'_',same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ try{
+  const policy=_readRollingDomesticPolicy734_(env,cfg);
+  out.policyStatus=policy.outcome;
+  if(policy.policy)out.policyExpiresAt=policy.policy.expiresAt;
+  if(old.rollingApproval&&!same(old.rollingApproval.policyRef,policy.ref))out.policyStatus='REFERENCE_MISMATCH';
+  if(stageRaw!==null){
+   const next=JSON.parse(stageRaw);
+   if(!same(next,active)){
+    const raw=env.get(root+'rolling_domestic_activation_ref');
+    if(raw===null)out.successorStatus='ACTIVATION_REVIEW_REQUIRED';
+    else{
+     const ref=JSON.parse(raw),kind='rolling-domestic-activation-734';
+     const file=ref&&/^[a-f0-9]{64}$/.test(ref.sha||'')&&
+      ref.name==='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json'?env.readAppData(ref):null;
+     const a=file&&file.name===ref.name&&env.hash(file.text)===ref.sha?JSON.parse(file.text):null;
+     out.successorStatus=a&&a.kind===kind&&a.ownerApproved===true&&
+      ['epoch','projectId','cloudAppId','packageSha'].every(k=>a[k]===cfg[k])&&
+      a.scope==='ACTIVATE_DOMESTIC_COLLECTION_AND_PUBLICATION'&&
+      same(a.expectedActivePlanRef,active)&&same(a.nextPlanRef,next)&&same(a.policyRef,policy.ref)&&
+      Number.isSafeInteger(a.expiresAt)&&a.expiresAt>Math.max(now,deadline)?
+       'ACTIVATION_REFERENCE_PRESENT':'ACTIVATION_REVIEW_REQUIRED';
+    }
+   }
+  }
+ }catch{
+  out.policyStatus='UNVERIFIED';
+  if(stageRaw!==null)out.successorStatus='UNVERIFIED';
+ }
+ out.policyRenewalDue=out.policyExpiresAt!==null&&out.policyExpiresAt-now<=7*ms;
+ out.nextAction=out.policyStatus!=='ACTIVE'&&out.policyStatus!=='STAGED'?'VERIFY_POLICY':
+  out.policyRenewalDue?'REVIEW_SUCCESSOR_POLICY':
+  out.successorStatus==='NOT_CONFIGURED'?'PREPARE_SUCCESSOR':
+  out.successorStatus==='ACTIVATION_REFERENCE_PRESENT'?'VERIFY_SCHEDULED_ACTIVATION':'REVIEW_SUCCESSOR_ACTIVATION';
+ return {continuity:out};
+}
+
 // The existing scheduled clock may prepare or select only already reviewed
 // successors. It never creates a policy, calendar review or owner approval.
 function _maintainRollingDomesticPlan734_(env,cfg,authenticate,readLive){
@@ -2844,7 +2889,8 @@ function _maintainRollingDomesticPlan734_(env,cfg,authenticate,readLive){
   const locked={...env,withUserLock:fn=>fn()};
   const selected=stageRaw!==null&&same(JSON.parse(stageRaw),active);
   if(selected&&approvalRaw!==null&&same(old.rollingApproval?.approvalRef,JSON.parse(approvalRaw))){
-   return {outcome:env.now()<old.expiresAt?'ROLLING_CURRENT_SELECTED':'ROLLING_SUCCESSOR_NOT_CONFIGURED'};
+   return {outcome:env.now()<old.expiresAt?'ROLLING_CURRENT_SELECTED':'ROLLING_SUCCESSOR_NOT_CONFIGURED',
+    ..._rollingDomesticContinuity734_(env,cfg,old,active,stageRaw)};
   }
   if(stageRaw===null&&active.sha==='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655'&&
      env.now()<Date.parse('2026-12-19T00:00:00+09:00'))return {outcome:'ROLLING_AWAITING_PILOT_TRANSITION'};
@@ -2856,10 +2902,13 @@ function _maintainRollingDomesticPlan734_(env,cfg,authenticate,readLive){
    if(!['STAGED_NOT_LINKED','SUCCESSOR_STAGED_NOT_LINKED','ALREADY_STAGED'].includes(staged.outcome))
     return {outcome:staged.outcome,staged};
   }
-  if(stageRaw===null||same(JSON.parse(stageRaw),active))return {outcome:'ROLLING_SUCCESSOR_NOT_CONFIGURED'};
+  if(stageRaw===null||same(JSON.parse(stageRaw),active))return {outcome:'ROLLING_SUCCESSOR_NOT_CONFIGURED',
+   ..._rollingDomesticContinuity734_(env,cfg,old,active,stageRaw)};
   if(env.get(activeKey)!==activeRaw)throw Error('ROLLING_MAINTAIN_DRIFT');
-  if(env.now()<old.expiresAt)return {outcome:'ROLLING_SUCCESSOR_STAGED',staged};
-  if(env.get(root+'rolling_domestic_activation_ref')===null)return {outcome:'ROLLING_ACTIVATION_NOT_CONFIGURED',staged};
+  if(env.now()<old.expiresAt)return {outcome:'ROLLING_SUCCESSOR_STAGED',staged,
+   ..._rollingDomesticContinuity734_(env,cfg,old,active,stageRaw)};
+  if(env.get(root+'rolling_domestic_activation_ref')===null)return {outcome:'ROLLING_ACTIVATION_NOT_CONFIGURED',staged,
+   ..._rollingDomesticContinuity734_(env,cfg,old,active,stageRaw)};
   authenticate();
   const activated=_ownerActivateRollingDomesticPlan734_(locked,cfg,readLive);
   return {outcome:activated.outcome,staged,activated};
