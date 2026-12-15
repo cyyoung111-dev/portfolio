@@ -1024,3 +1024,26 @@ test('backup inventory retains superseded same-job receipts and standalone sourc
  all[prefix+'backup_market_receipt_'+oldSha]=JSON.stringify({jobSha,ref:next});
  assert.throws(()=>ctx._confirmedBackupCollectionPointers734_(all,prefix),/EVIDENCE_COLLECTION_POINTER/);
 });
+
+test('backup resolves exact superseded receipt from captured pins before expensive discovery',()=>{
+ const job=hash('job'),other=hash('other'),oldSha=hash('old'),newSha=hash('new'),missingSha=hash('missing');
+ const ref=(sha,id)=>({sha,id,name:'portfolio-owner-fixture-epoch-market-source-result-'+sha+'.json'});
+ const old=ref(oldSha,'old-file-identifier'),next=ref(newSha,'new-file-identifier'),found=ref(missingSha,'found-file-identifier');
+ let currentReads=0,searches=[];
+ const readCurrent=j=>{currentReads++;return j===job?next:null;};
+ const find=s=>{searches.push(s);return s===missingSha?found:null;};
+ const pending=[{jobSha:job,ref:next},{jobSha:job,ref:old},{jobSha:job,ref:old}];
+ const resolve=ctx._confirmedBackupMarketReceiptResolver734_(pending,readCurrent,find);
+ assert.equal(resolve(job,newSha),next);
+ assert.equal(resolve(job,oldSha),old);
+ assert.equal(resolve(job,oldSha),old);
+ assert.deepEqual(searches,[]);
+ assert.equal(resolve(other,oldSha),null);
+ assert.equal(resolve(job,missingSha),found);
+ assert.deepEqual(searches,[oldSha,missingSha]);
+ assert.equal(currentReads,5);
+ const conflicting=ctx._confirmedBackupMarketReceiptResolver734_([...pending,
+  {jobSha:job,ref:ref(oldSha,'different-file-identifier')}],readCurrent,find);
+ assert.throws(()=>conflicting(job,oldSha),/EVIDENCE_COLLECTION_POINTER/);
+ assert.deepEqual(searches,[oldSha,missingSha]);
+});

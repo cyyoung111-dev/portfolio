@@ -162,10 +162,11 @@ function _makeConfirmedInstalledOwnerPorts_(env){
    const text=canonical(ref);env.set(checkpointKey,text);
    if(prop(checkpointKey)!==text)fail('BACKUP_EVIDENCE_CHECKPOINT_READBACK');
   });
-  return {roots,pendingMarketReceipts,checkpointRef,publishCheckpoint,hash,hashBase64:env.hashBase64,read:ref=>env.readAppData(ref),resolveMarketReceipt(jobSha,receiptSha){
-   const r=readProp('market_source_'+jobSha);return r?.sha===receiptSha?r:
-    typeof env.findBackupEvidence==='function'?env.findBackupEvidence('market-source-result',receiptSha,cfg.epoch):null;
-  }};
+  const resolveMarketReceipt=_confirmedBackupMarketReceiptResolver734_(pendingMarketReceipts,
+   jobSha=>readProp('market_source_'+jobSha),receiptSha=>typeof env.findBackupEvidence==='function'
+    ?env.findBackupEvidence('market-source-result',receiptSha,cfg.epoch):null);
+  return {roots,pendingMarketReceipts,checkpointRef,publishCheckpoint,hash,hashBase64:env.hashBase64,
+   read:ref=>env.readAppData(ref),resolveMarketReceipt};
  }
  function verifyOwnerApproval(ref,binding,digest){
   requireLease();control();
@@ -487,6 +488,26 @@ function _ownerReadAppDataMetadata734_(ref,metadata,media,errorCode,envelope){
  const text=media('/drive/v3/files/'+ref.id+'?alt=media');
  if(typeof text!=='string')throw Error(errorCode);
  return {name:m.name,text};
+}
+function _confirmedBackupMarketReceiptResolver734_(pending,readCurrent,find){
+ // Only build the in-memory index on the first superseded receipt lookup.
+ // The captured inventory already includes exact, owner-pinned historical references.
+ let index;
+ return (jobSha,receiptSha)=>{
+  const current=readCurrent(jobSha);
+  if(current?.sha===receiptSha)return current;
+  if(!index){
+   index=new Map();
+   for(const p of pending){
+    const ref=p.ref;
+    if(!ref||typeof ref.name!=='string'||!ref.name.endsWith('-market-source-result-'+ref.sha+'.json'))continue;
+    const key=p.jobSha+':'+ref.sha,old=index.get(key);
+    if(old&&(old.id!==ref.id||old.name!==ref.name))throw Error('CONFIRMED_EVIDENCE_COLLECTION_POINTER');
+    index.set(key,ref);
+   }
+  }
+  return index.get(jobSha+':'+receiptSha)??find(receiptSha);
+ };
 }
 function _confirmedBackupCollectionPointers734_(all,prefix){
  const starts=[prefix+'market_source_',prefix+'backup_standalone_',prefix+'backup_market_receipt_'];
