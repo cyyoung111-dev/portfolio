@@ -1772,6 +1772,18 @@ function _ownerBindReviewedDividendHistory734_(env,authority,expected,candidate,
      next.capturedAt<prior.capturedAt||next.capturedAt>env.now()||
      !Array.isArray(prior.rows)||!Array.isArray(next.rows)||next.rows.length<=prior.rows.length||
      !same(next.rows.slice(0,prior.rows.length),prior.rows))fail('REVIEW_OR_APPEND');
+  // New monthly reviews carry an exact collection reference; enforce both
+  // sides before moving the existing pointer. Old non-monthly reviews are
+  // still understood without asserting that their provenance is recoverable.
+  const monthlyPin=JSON.parse(env.get(prefix+'backup_standalone_'+review.collectionEvidenceSha)||'null');
+  const pinnedMonthly=monthlyPin?.name==='portfolio-owner-'+cfg.epoch+'-dividend-monthly-source-'+review.collectionEvidenceSha+'.json';
+  if(pinnedMonthly||next.appendReviewRef!==undefined||review.monthlySourceRef!==undefined){
+   if(!next.appendReviewRef||!review.monthlySourceRef||review.monthlySourceRef.sha!==review.collectionEvidenceSha)
+    fail('MONTHLY_REFERENCES');
+   if(!same(monthlyPin,review.monthlySourceRef))fail('MONTHLY_EVIDENCE_UNPINNED');
+   const retained=read(review.monthlySourceRef,'dividend-monthly-source');
+   _assertConfirmedDividendAppendEvidence734_(cfg,next,reviewRef,review,retained,prior,env.hash);
+  }
   // Use the deployed reader for both records, with a prospective pointer
   // override only for candidate validation. Neither call mutates storage.
   function verify(ref,override){

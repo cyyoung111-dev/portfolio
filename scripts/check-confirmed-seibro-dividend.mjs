@@ -271,6 +271,9 @@ t('retained monthly evidence replays exact complete targets into an append candi
  const run=(v=record,s=snapshot,b=binding)=>ctx._prepareRetainedSeibroMonthlyReview734_(cfg,bindingRef,b,policyRef,pol,retained.evidenceRef,v,()=>s,ports);
  const x=run();assert.equal(x.outcome,'PREPARED_NOT_STORED');assert.equal(x.rowsSha,result.rowsSha);
  assert.equal(x.addedCount,2);assert.equal(x.storageWritten,false);assert.equal(x.publicationAuthorized,false);
+ assert.equal(JSON.stringify(x.monthlySourceRef),JSON.stringify(retained.evidenceRef));
+ const historical={...record};for(const k of ['dividendProvenanceVersion','executionBindingRef','policyRef'])delete historical[k];
+ assert.equal(run(historical).monthlySourceRef,undefined);
  assert.throws(()=>run({...record,sources:record.sources.slice(1)}),/MONTHLY_REPLAY_SCOPE/);
  assert.throws(()=>run({...record,sources:[{...record.sources[0],base64:Buffer.from('bad').toString('base64')},record.sources[1]]}),/MONTHLY_REPLAY_RAW_HASH/);
  assert.throws(()=>run(record,{...snapshot,historyRef:{sha:sha(bytes('drift'))}}),/MONTHLY_REPLAY_BASELINE/);

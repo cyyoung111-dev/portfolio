@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const ctx=vm.createContext({});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link','confirmed-owner-staged-readiness','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-owner-release-rebind734'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link','confirmed-owner-staged-readiness','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-owner-release-rebind734','confirmed-portable-backup'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
 function fixture(){
  const cfg={epoch:'synthetic-adapter-1211',projectId:'fixture_project_123456789',cloudAppId:'fixture_cloud_app_123456789',packageSha:hash('pkg'),release:hash('pkg'),identity:'fixture_cloud_app_123456789',credentialSha:hash('fixture-credential'),legacyCredentialSha:hash('old'),maxObjectBytes:5000000,triggers:{}};
  const prefix='confirmed_install_'+cfg.epoch+'_',props=new Map([['confirmed_install_config_v1',JSON.stringify(cfg)]]),files=new Map();
@@ -1004,6 +1004,69 @@ test('dividend bind detects source drift and uncertain post-write readback witho
   readAppData(r){if(committed&&r.id===g.next.id)throw Error('provider error');return g.env.readAppData(r);}};
  assert.throws(()=>g.run(env),/COMMIT_UNCERTAIN_READ_ONLY_RECONCILIATION/);
  assert.equal(writes,1);assert.equal(JSON.parse(g.props.get(g.key)).sha,g.next.sha);
+});
+
+test('monthly source, reviewed append and independent backup restore remain linked without walking old approvals',()=>{
+ const f=fixture(),canon=ctx._confirmedInputCanonical_, key=f.prefix+'dividend_history_ref';
+ f.control.mode='CONFIRMED';f.control.routeActive=true;f.control.writesOpen=true;f.setControl();
+ const source={manifestSha:hash('confirmed test source'),sourceGeneration:5},masterSha=hash('synthetic master');
+ const row=['458730','KR7458730009','fixture','2026-10-30','2026-11-03',220,'2026-11-03 09:30:00','SEIBRO'],
+  rows=[row,['458730','KR7458730009','fixture','2026-11-30','2026-12-03',230,'2026-12-03 09:30:00','SEIBRO']],
+  rowsSha=hash(canon(rows)),previousRowsSha=hash(canon([row]));
+ const proof={ownerReviewed:true,sourceEvidenceVerified:true,scope:'SEIBRO_PER_SHARE_DISTRIBUTION_ONLY'};
+ const oldReview=f.put('dividend-refresh-review',{fixtureOlderOnly:true});
+ const prior=f.put('dividend-history',{...proof,rows:[row],rowsSha:previousRowsSha,capturedAt:900,
+  sourceReceiptSha:oldReview.sha,appendReviewRef:oldReview});
+ f.props.set(key,JSON.stringify(prior));
+ const policy=f.put('dividend-monthly-policy',{scope:'SEIBRO_MONTHLY_READ_ONLY',ownerReviewed:true,sourceEvidenceVerified:true,
+  registeredMasterSha:masterSha,readOnly:true});
+ const execution=f.put('dividend-monthly-execution',{scope:'SEIBRO_MONTHLY_SOURCE_ONLY',ownerReviewed:true,sourceRetentionApproved:true,
+  legacyEtfExcluded:true,legacyEtfExclusionEvidenceSha:hash('legacy exclusion'),policyRef:policy});
+ const bytes=Buffer.from('synthetic retained response'),rawSha=hash(bytes),candidateRowsSha=hash('parsed month'),
+  identity={code:'458730',isin:'KR7458730009'},from='2026-11-01',to='2026-12-05';
+ const collection=f.put('dividend-monthly-source',{scope:'SEIBRO_MONTHLY_SOURCE_ONLY',dividendProvenanceVersion:1,
+  executionBindingRef:execution,policyRef:policy,executionBindingSha:execution.sha,policySha:policy.sha,source,previousHistoryRef:prior,
+  previousRowsSha,registeredMasterSha:masterSha,status:'PREPARED_NOT_STORED',capturedAt:950,targetCount:1,addedCount:1,
+  candidateRowsSha:rowsSha,results:[{...identity,from,to,rawSha,candidateRowsSha}],
+  sources:[{identity,from,to,rawSha,rowsSha:candidateRowsSha,responseBytes:bytes.length,base64:bytes.toString('base64')}]});
+ const reviewValue={ownerReviewed:true,sourceEvidenceVerified:true,scope:'SEIBRO_APPEND_ONLY',previousRef:prior,source,
+  registeredMasterSha:masterSha,collectionEvidenceSha:collection.sha,monthlySourceRef:collection,rowsSha,capturedAt:950,expiresAt:1800};
+ const review=f.put('dividend-refresh-review',reviewValue);
+ const history=r=>f.put('dividend-history',{...proof,rows,rowsSha,capturedAt:950,sourceReceiptSha:r.sha,appendReviewRef:r});
+ const next=history(review),pin=f.prefix+'backup_standalone_'+collection.sha,
+  authority={inspect:()=>({source,pending:false,head:{generation:13}})};
+ const bind=(r,h)=>ctx._ownerBindReviewedDividendHistory734_(f.env,authority,prior,h,r);
+ assert.throws(()=>bind(review,next),/MONTHLY_EVIDENCE_UNPINNED/);
+ f.props.set(pin,JSON.stringify(collection));
+ const casual={...reviewValue};delete casual.monthlySourceRef;
+ const withoutProvenance=f.put('dividend-refresh-review',casual);
+ const shaOnly=f.put('dividend-history',{...proof,rows,rowsSha,capturedAt:950,sourceReceiptSha:withoutProvenance.sha});
+ assert.throws(()=>bind(withoutProvenance,shaOnly),/MONTHLY_REFERENCES/);
+ const mismatch=f.put('dividend-refresh-review',{...reviewValue,registeredMasterSha:hash('wrong master')});
+ assert.throws(()=>bind(mismatch,history(mismatch)),/DIVIDEND_APPEND/);
+ assert.equal(JSON.parse(f.props.get(key)).sha,prior.sha);
+ assert.equal(bind(review,next).outcome,'DIVIDEND_HISTORY_BOUND');
+ const active=JSON.parse(f.props.get(key)),outside=new Map();
+ const liveRead=r=>{if(r.sha===oldReview.sha)throw Error('historical approval should not be read');return f.files.get(r.id);};
+ const io={roots:[active],hash,hashBase64:b=>hash(Buffer.from(b,'base64')),read:liveRead,resolveMarketReceipt:()=>null,assertStable(){}};
+ const store={create(name,text){const known=outside.get(name);if(known){assert.equal(known.text,text);return known.ref;}
+  const ref={id:'outside-'+hash(name).slice(0,20),name};outside.set(name,{ref,text});return ref;},
+  read:r=>{const file=outside.get(r.name);return file&&{name:r.name,text:file.text};}};
+ const archiveSha=hash('financial fixture'),save=()=>ctx._saveConfirmedPortableEvidence734_(f.cfg,archiveSha,{source},store,io);
+ assert.throws(()=>ctx._confirmedPortableEvidencePlan734_(f.cfg,[history(mismatch)],io),/DIVIDEND_APPEND/);
+ const saved=save();assert.equal(saved.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(saved.objects,6);
+ const copies=outside.size;assert.equal(save().manifestSha,saved.manifestSha);assert.equal(outside.size,copies);
+ const manifest=JSON.parse([...outside.values()].find(x=>x.ref.name.endsWith(saved.manifestSha+'.json')).text);
+ const restore=v=>ctx._openConfirmedPortableEvidence734_(f.cfg,v,store,{...io,read(){throw Error('live read forbidden');}});
+ assert.deepEqual(Array.from(restore(manifest).objects,x=>x.ref.sha).sort(),[next,review,collection,prior,policy,execution].map(x=>x.sha).sort());
+ for(const remove of [review,collection,policy,prior]){
+  const v=JSON.parse(JSON.stringify(manifest));delete v.payload.approvalGraphVersion;
+  v.payload.refs=v.payload.refs.filter(x=>x.original.sha!==remove.sha);
+  v.sha=hash(canon(v.payload));assert.throws(()=>restore(v),/CONFIRMED_EVIDENCE/);
+ }
+ const counterfeit=JSON.parse(JSON.stringify(manifest));
+ counterfeit.payload.refs.find(x=>x.original.sha===next.sha).previousDividendSnapshot=true;
+ counterfeit.sha=hash(canon(counterfeit.payload));assert.throws(()=>restore(counterfeit),/CONFIRMED_EVIDENCE_RESTORE/);
 });
 
 test('historical approval is private, exact, write-fenced, expires, and consumed only once',()=>{

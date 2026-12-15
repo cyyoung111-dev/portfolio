@@ -63,7 +63,7 @@ function _confirmedPortableEvidenceKind734_(cfg,ref){
  if(typeof ref.name!=='string'||!ref.name.startsWith(start)||!ref.name.endsWith(end))throw Error('CONFIRMED_EVIDENCE_REFERENCE');
  const kind=ref.name.slice(start.length,-end.length);
  if(!['market-source-plan','market-source-result','market-source-replay','market-date-extract','market-raw','kmb-fx-source',
-  'publication','publication-review','dividend-history','dividend-monthly-source','dividend-monthly-execution','dividend-monthly-policy','schedule-approval','kmb-fx-date-proof','rolling-kmb-policy',
+  'publication','publication-review','dividend-history','dividend-refresh-review','dividend-monthly-source','dividend-monthly-execution','dividend-monthly-policy','schedule-approval','kmb-fx-date-proof','rolling-kmb-policy',
   'unattended-policy-734','rolling-domestic-policy-734','rolling-domestic-calendar-review-734',
   'rolling-domestic-plan-approval-734','rolling-domestic-activation-734',
   'joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734','joint-closeout-evidence-734','joint-cash-policy-734','joint-cash-evidence-734','joint-cash-kmb-observation-734'].includes(kind))
@@ -158,6 +158,13 @@ function _confirmedBackupApprovalEdges734_(cfg,kind,v){
    seen.add(ref.sha);
   }
   return refs;
+ }
+ if(kind==='dividend-refresh-review'){
+  if(v.scope!=='SEIBRO_APPEND_ONLY'||v.ownerReviewed!==true||v.sourceEvidenceVerified!==true||
+     v.monthlySourceRef?.sha!==v.collectionEvidenceSha||
+     _confirmedPortableEvidenceKind734_(cfg,v.monthlySourceRef)!=='dividend-monthly-source'||
+     _confirmedPortableEvidenceKind734_(cfg,v.previousRef)!=='dividend-history')fail();
+  return checked([v.monthlySourceRef,v.previousRef],['dividend-monthly-source','dividend-history']);
  }
  if(kind==='dividend-monthly-source'&&(v.dividendProvenanceVersion!==undefined||v.executionBindingRef!==undefined||v.policyRef!==undefined)){
   if(v.dividendProvenanceVersion!==1||v.executionBindingRef?.sha!==v.executionBindingSha||v.policyRef?.sha!==v.policySha)fail();
@@ -269,6 +276,27 @@ function _verifyJointCloseoutArchive734_(cfg,v,backup,hash,prior,scheduledDate=n
  return {archiveSha:r.sha,source:v.expectedSource,components:v.components};
 }
 
+// Validate a monthly append as a unit at bind and during independent restore.
+function _assertConfirmedDividendAppendEvidence734_(cfg,history,ref,review,retained,prior,hash){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ const fail=()=>{throw Error('CONFIRMED_EVIDENCE_DIVIDEND_APPEND');};
+ if(!history||!review||!retained||!prior||!same(history.appendReviewRef,ref)||
+    _confirmedPortableEvidenceKind734_(cfg,ref)!=='dividend-refresh-review'||history.sourceReceiptSha!==ref.sha||
+    history.scope!=='SEIBRO_PER_SHARE_DISTRIBUTION_ONLY'||history.ownerReviewed!==true||history.sourceEvidenceVerified!==true||
+    _confirmedBackupApprovalEdges734_(cfg,'dividend-refresh-review',review).length!==2||
+    _confirmedBackupApprovalEdges734_(cfg,'dividend-monthly-source',retained).length!==3||
+    !same(review.previousRef,retained.previousHistoryRef)||!same(review.source,retained.source)||
+    !hex(review.source?.manifestSha)||!Number.isSafeInteger(review.source.sourceGeneration)||review.source.sourceGeneration<1||
+    !hex(review.registeredMasterSha)||review.registeredMasterSha!==retained.registeredMasterSha||
+    retained.scope!=='SEIBRO_MONTHLY_SOURCE_ONLY'||retained.status!=='PREPARED_NOT_STORED'||
+    !Number.isSafeInteger(history.capturedAt)||history.capturedAt!==review.capturedAt||history.capturedAt!==retained.capturedAt||
+    !Number.isSafeInteger(prior.capturedAt)||prior.capturedAt>history.capturedAt||
+    !Number.isSafeInteger(review.expiresAt)||review.expiresAt<=review.capturedAt||
+    !Array.isArray(history.rows)||!Array.isArray(prior.rows)||!Number.isSafeInteger(retained.addedCount)||retained.addedCount<1||
+    history.rows.length!==prior.rows.length+retained.addedCount||!same(history.rows.slice(0,prior.rows.length),prior.rows)||
+    hash(c(history.rows))!==history.rowsSha||history.rowsSha!==review.rowsSha||history.rowsSha!==retained.candidateRowsSha||
+    hash(c(prior.rows))!==prior.rowsSha||prior.rowsSha!==retained.previousRowsSha)fail();
+}
 function _confirmedPortableEvidencePlan734_(cfg,roots,io){
  if(!Array.isArray(roots)||(!roots.length&&io.allowEmptyRootsForCycle!==true)||typeof io.read!=='function'||typeof io.hash!=='function'||
     typeof io.hashBase64!=='function'||typeof io.resolveMarketReceipt!=='function')throw Error('CONFIRMED_EVIDENCE_PORT');
@@ -282,7 +310,7 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
  const startSize=size;
  try{for(let i=0;i<queue.length;i++){
   if(visited++>=350)throw Error('CONFIRMED_EVIDENCE_BOUND');
-  const {ref,expectedRawSha}=queue[i],kind=_confirmedPortableEvidenceKind734_(cfg,ref),prior=objects.get(ref.sha);
+  const {ref,expectedRawSha,root}=queue[i],kind=_confirmedPortableEvidenceKind734_(cfg,ref),prior=objects.get(ref.sha);
   if(prior){
    if(prior.ref.name!==ref.name||prior.ref.id!==ref.id)throw Error('CONFIRMED_EVIDENCE_COLLISION');
    if(expectedRawSha!==undefined&&prior.rawSha!==expectedRawSha)throw Error('CONFIRMED_EVIDENCE_RAW_BINDING');
@@ -299,7 +327,9 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
    if(!_confirmedEvidenceReceiptBinding734_(kind,v,ref,pendingKey,io))return;
   }
   size+=file.text.length;if(size>maxBytes)throw Error('CONFIRMED_EVIDENCE_BOUND');
-  objects.set(ref.sha,{ref:{id:ref.id,name:ref.name,sha:ref.sha},kind,text:file.text,...(rawSha!==undefined?{rawSha}:{})});
+  const previousDividendSnapshot=kind==='dividend-history'&&!root&&v.appendReviewRef!==undefined;
+  objects.set(ref.sha,{ref:{id:ref.id,name:ref.name,sha:ref.sha},kind,text:file.text,
+   ...(rawSha!==undefined?{rawSha}:{}),...(previousDividendSnapshot?{previousDividendSnapshot:true}:{})});
   added.push(ref.sha);
   if(kind==='publication')add(v.sourceReviewRef);
   if(kind==='publication-review'&&v.policyApproval){
@@ -309,6 +339,13 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
    a.extractRefs.forEach(r=>add(r));
   }
   if(kind==='publication-review'&&v.fxRawRef)add(v.fxRawRef);
+  // Previous history contains the full prior snapshot. Keep only this
+  // round's review proof, not the entire chain of historical approvals.
+  if(kind==='dividend-history'&&root&&v.appendReviewRef!==undefined){
+   if(_confirmedPortableEvidenceKind734_(cfg,v.appendReviewRef)!=='dividend-refresh-review'||v.sourceReceiptSha!==v.appendReviewRef.sha)
+    throw Error('CONFIRMED_EVIDENCE_DIVIDEND_APPEND');
+   add(v.appendReviewRef);
+  }
   _confirmedBackupApprovalEdges734_(cfg,kind,v).forEach(r=>add(r));
   if(kind==='market-source-plan'&&v.rollingApproval){
    for(const k of ['policyRef','approvalRef','calendarRef'])add(v.rollingApproval[k]);
@@ -339,7 +376,23 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
   throw e;
  }
  }
- walk(roots.map(ref=>({ref})));
+ walk(roots.map(ref=>({ref,root:true})));
+ // Never label or copy an incomplete reviewed append as a verified bundle.
+ // All exact object bytes are already in the graph: no extra source reads.
+ for(const o of objects.values()){
+  if(o.kind!=='dividend-history'||o.previousDividendSnapshot)continue;
+  const history=JSON.parse(o.text);
+  if(history.appendReviewRef===undefined)continue;
+  const linked=(ref,kind)=>{
+   const item=objects.get(ref?.sha);
+   if(!item||item.kind!==kind||_confirmedInputCanonical_(item.ref)!==_confirmedInputCanonical_(ref))
+    throw Error('CONFIRMED_EVIDENCE_DIVIDEND_APPEND');
+   return JSON.parse(item.text);
+  };
+  const review=linked(history.appendReviewRef,'dividend-refresh-review');
+  _assertConfirmedDividendAppendEvidence734_(cfg,history,history.appendReviewRef,review,
+   linked(review.monthlySourceRef,'dividend-monthly-source'),linked(review.previousRef,'dividend-history'),io.hash);
+ }
  // Keep already-reachable evidence first. An optional collection receipt must
  // fit together with its RAW, or show up as missing without evicting that evidence.
  const pending=io.pendingMarketReceipts??[];
@@ -401,7 +454,8 @@ function _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,p
   if(uncached.length&&typeof backup.prepareExistingEvidence==='function')backup.prepareExistingEvidence(uncached);
   for(let j=0;j<group.length;j++){
    const o=group[j],archived=write(names[j],o.text,true);
-   refs.push({original:o.ref,kind:o.kind,archived});
+   refs.push({original:o.ref,kind:o.kind,archived,
+    ...(o.previousDividendSnapshot?{previousDividendSnapshot:true}:{})});
   }
  }
  io.assertStable();
@@ -425,7 +479,7 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
     a.source.sourceGeneration<=0||!Array.isArray(a.refs)||a.refs.length<1||a.refs.length>88||
     !Array.isArray(a.missing)||!a.missing.every(hex)||typeof backup?.read!=='function')fail();
  const seen=new Map(),objects=[];
- for(const {original,kind,archived} of a.refs){
+ for(const {original,kind,archived,previousDividendSnapshot} of a.refs){
   if(_confirmedPortableEvidenceKind734_(cfg,original)!==kind||seen.has(original.sha)||
     archived?.name!=='portfolio-evidence-object-'+cfg.epoch+'-'+original.sha+'.json')fail();
   const external=backup.read(archived);
@@ -433,7 +487,8 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
   const {v}=_confirmedPortableEvidenceBody734_(cfg,original,external.text,io);
   if(kind==='joint-closeout-evidence-734')_verifyJointCloseoutArchive734_(cfg,v,backup,io.hash);
   if(kind==='joint-cash-evidence-734')_verifyJointCashBackupCloseout734_(cfg,v,backup,io.hash);
-  seen.set(original.sha,{original,kind,v});objects.push({ref:original,text:external.text});
+  if(previousDividendSnapshot!==undefined&&(previousDividendSnapshot!==true||kind!=='dividend-history'||v.appendReviewRef===undefined))fail();
+  seen.set(original.sha,{original,kind,v,previousDividendSnapshot});objects.push({ref:original,text:external.text});
  }
  // New manifests explicitly certify direct approval edges. Older manifests
  // retain their original restore contract; never infer complete new coverage.
@@ -442,7 +497,7 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
   const monthly=kind==='dividend-monthly-source'&&(v.dividendProvenanceVersion!==undefined||v.executionBindingRef!==undefined||v.policyRef!==undefined);
   // New monthly evidence must never downgrade to SHA-only RAW coverage by
   // omitting the manifest's optional legacy approval graph marker.
-  if(a.approvalGraphVersion===undefined&&!monthly)continue;
+  if(a.approvalGraphVersion===undefined&&!monthly&&kind!=='dividend-refresh-review')continue;
   for(const ref of _confirmedBackupApprovalEdges734_(cfg,kind,v)){
    const linked=seen.get(ref.sha);
    if(!linked||linked.original.id!==ref.id||linked.original.name!==ref.name)fail();
@@ -458,6 +513,30 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
       !Array.isArray(prior.rows)||io.hash(c(prior.rows))!==prior.rowsSha)fail();
   }
  }
+ // Check a reviewed append even in a manifest without the generic graph flag.
+ // A prior snapshot may omit its old review only if an exact retained monthly
+ // source in this manifest actually identifies it as that month's predecessor.
+ const c=_confirmedInputCanonical_;
+ function getLinked(ref,kind){
+  const item=seen.get(ref?.sha);
+  if(!item||item.kind!==kind||c(item.original)!==c(ref))fail();
+  return item.v;
+ }
+ const predecessors=new Map([...seen.values()].filter(x=>x.kind==='dividend-monthly-source'&&x.v.dividendProvenanceVersion===1)
+  .map(x=>[x.v.previousHistoryRef.sha,x.v.previousHistoryRef]));
+ const boundReviews=new Set();
+ for(const {original,kind,v,previousDividendSnapshot} of seen.values()){
+  if(kind!=='dividend-history'||v.appendReviewRef===undefined)continue;
+  if(previousDividendSnapshot){
+   if(c(predecessors.get(original.sha)||null)!==c(original))fail();
+   continue;
+  }
+  const review=getLinked(v.appendReviewRef,'dividend-refresh-review');
+  _assertConfirmedDividendAppendEvidence734_(cfg,v,v.appendReviewRef,review,getLinked(review.monthlySourceRef,'dividend-monthly-source'),
+   getLinked(review.previousRef,'dividend-history'),io.hash);
+  boundReviews.add(v.appendReviewRef.sha);
+ }
+ for(const {original,kind} of seen.values())if(kind==='dividend-refresh-review'&&!boundReviews.has(original.sha))fail();
  // Restore verifies the receipt-to-RAW edge, not just each object's digest.
  // Use only already verified external copies; never consult live AppData.
  for(const {kind,v} of seen.values()){

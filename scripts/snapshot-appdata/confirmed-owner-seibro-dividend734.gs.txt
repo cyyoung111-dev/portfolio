@@ -491,7 +491,10 @@ function _prepareRetainedSeibroMonthlyReview734_(cfg,bindingRef,binding,policyRe
   registeredMasterSha:stored.registeredMasterSha,capturedAt:stored.capturedAt,collectionEvidenceSha:sourceRef.sha,
   targetCount:replay.targetCount,addedCount:replay.addedCount,storageWritten:false,actualCashAvailable:false,publicationAuthorized:false};
  if(replay.status!=='PREPARED_NOT_STORED')return base;
- return {...base,rows:replay.rows,rowsSha:replay.rowsSha};
+ // Only a provenance-complete receipt can form a fully recoverable append.
+ // Still no approval or write: the owner supplies the reviewed receipt.
+ return {...base,rows:replay.rows,rowsSha:replay.rowsSha,
+  ...(stored.dividendProvenanceVersion===1?{monthlySourceRef:sourceRef}:{})};
 }
 
 // Private owner-side read-only replay of a retained monthly source. The
