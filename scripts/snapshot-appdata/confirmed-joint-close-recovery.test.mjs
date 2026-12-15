@@ -324,3 +324,30 @@ test('joint closeout requires overlapping authenticated natural Writer leases an
  assert.equal(v._readJointCloseoutContinuity734_(env,cfg,cap,{source,pending:false,singleWriter:true,controlSha:hash('current')}).coveredThrough,mid+60000);
  assert.equal(v._readJointCloseoutContinuity734_(env,cfg,{...cap,archiveRef:{sha:hash('bad')}},{source,pending:false,singleWriter:true,controlSha:hash('current')}),null);
 });
+
+test('joint scheduled policy only admits the approved pilot, excludes future and unpinned active claims',()=>{
+ const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ v._confirmedInputCanonical_=JSON.stringify;
+ const root='confirmed_install_'+cfg.epoch+'_',start=Date.parse('2026-12-15T17:47:41+09:00'),cut=Date.parse('2026-12-18T23:59:00+09:00');
+ const pilot={sha:hash('pilot')},planSha=hash('plan'),state={...cfg,kind:'joint-cash-policy-734',scope:'EXACT_SCHEDULED_KRX_NAV_KMB_JOINT_734',
+  approvalReceipt:'issue734-comment-7729054331',ownerApproved:true,approvedAt:start,expiresAt:cut,pilotRef:pilot,planSha,
+  sources:['HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026','NH_REGULAR_CLOSE'],routes:['runPortfolioMorningKrxBackfill0845']};
+ const body=JSON.stringify(state),refx=ref('joint-cash-policy-734',hash(body));
+ const props={joint_cash_policy_ref:JSON.stringify(refx),unattended_policy_ref:JSON.stringify(pilot),market_source_plan_ref:JSON.stringify({sha:planSha})};
+ let t=start+1000;
+ const env={now:()=>t,projectId:()=>cfg.projectId,hash,get:k=>props[k.slice(root.length)]??null,readAppData:()=>({name:refx.name,text:body})};
+ v._readDec18UnattendedPolicy734_=()=>({policySha:pilot.sha,followupPlanSha:planSha,expiresAt:cut});
+ assert.equal(v._jointCashPolicy734_(env,cfg).ref.sha,refx.sha);
+ t=cut;assert.equal(v._jointCashPolicy734_(env,cfg),null);
+ assert.equal(v._jointCashPolicy734_(env,cfg,refx,start+1000,false).ref.sha,refx.sha);
+ t=start+1000;props.market_source_plan_ref=JSON.stringify({sha:hash('other')});
+ assert.throws(()=>v._jointCashPolicy734_(env,cfg),/PIN_DRIFT/);
+ delete props.joint_cash_policy_ref;assert.equal(v._jointCashPolicy734_(env,cfg),null);
+});
+test('joint policy provenance preserves independent backup graph without masquerading as a historical review',()=>{
+ const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-portable-backup.gs.txt',import.meta.url),'utf8'),v);
+ const policyRef=ref('joint-cash-policy-734',hash('policy')),evidence=ref('joint-cash-evidence-734',hash('evidence'));
+ const p=v._confirmedBackupApprovalEdges734_(cfg,'publication-review',{approvalOrigin:'JOINT_CASH_SCHEDULED_OWNER_POLICY',policyApproval:{policyRef,jointEvidenceRef:evidence}});
+ assert.equal(p.length,2);assert.equal(p[0].sha,policyRef.sha);assert.equal(p[1].sha,evidence.sha);
+ assert.throws(()=>v._confirmedBackupApprovalEdges734_(cfg,'joint-cash-evidence-734',{extractRefs:[ref('joint-cash-policy-734',hash('wrong'))]}),/GRAPH/);
+});

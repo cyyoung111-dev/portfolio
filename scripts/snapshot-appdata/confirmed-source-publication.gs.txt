@@ -1696,9 +1696,10 @@ function _dec18PolicyRecordShape734_(v){
   a.nextSource.sourceGeneration===a.expectedSource.sourceGeneration+1&&Array.isArray(a.extractRefs)&&a.extractRefs.length>0);
 }
 function _approvedPublicationRecord734_(v){
- return v?.ownerReviewed===true&&!v.policyApproval||_dec18PolicyRecordShape734_(v)||_rollingPolicyRecordShape734_(v);
+ return v?.ownerReviewed===true&&!v.policyApproval||_dec18PolicyRecordShape734_(v)||_rollingPolicyRecordShape734_(v)||_jointCashRecordShape734_(v);
 }
 function _verifyDec18PolicyRecord734_(env,cfg,v,active=false){
+ if(v?.approvalOrigin==='JOINT_CASH_SCHEDULED_OWNER_POLICY')return _verifyJointCashRecord734_(env,cfg,v,active);
  if(v?.approvalOrigin==='ROLLING_DOMESTIC_OWNER_POLICY')return _verifyRollingPolicyRecord734_(env,cfg,v,active);
  if(v?.ownerReviewed===true&&!v.policyApproval)return true;
  const fail=()=>{throw Error('DEC18_POLICY_PUBLICATION_PROVENANCE');};
@@ -1737,7 +1738,7 @@ function _verifyDec18PolicyRecord734_(env,cfg,v,active=false){
  return true;
 }
 function _dec18PolicyFields734_(review){
- return ['DEC18_OWNER_POLICY','ROLLING_DOMESTIC_OWNER_POLICY','ROLLING_KMB_OWNER_POLICY'].includes(review?.approvalOrigin)?
+ return ['DEC18_OWNER_POLICY','ROLLING_DOMESTIC_OWNER_POLICY','ROLLING_KMB_OWNER_POLICY','JOINT_CASH_SCHEDULED_OWNER_POLICY'].includes(review?.approvalOrigin)?
   {ownerReviewed:false,approvalOrigin:review.approvalOrigin,policyApproval:review.policyApproval}:{ownerReviewed:true};
 }
 function _dec18JournalKey734_(cfg,day,handler){
@@ -4060,4 +4061,253 @@ function _readJointCloseoutContinuity734_(env,cfg,continuity,before){
     pin.observedThrough>env.now()||pin.observedThrough>=pin.coveredThrough||env.get(key)!==raw)return null;
  return {verified:true,proofSha:env.hash(c(pin)),date,archiveSha:pin.archiveSha,source:pin.source,
   controlSha:before.controlSha,coveredThrough:pin.observedThrough};
+}
+
+// This joint lane is a conditional reuse of the already approved December
+// pilot, not a new supplier/calendar/trigger policy or a recurring consent.
+function _jointCashPolicy734_(env,cfg,ref=null,at=env.now(),active=true){
+ const fail=x=>{throw Error('JOINT_CASH_POLICY734_'+x);};
+ const root='confirmed_install_'+cfg.epoch+'_',key=root+'joint_cash_policy_ref',hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const raw=active?env.get(key):null;
+ if(active&&raw===null)return null;
+ if(active&&!ref)ref=JSON.parse(raw);
+ if(!hex(ref?.sha)||ref.name!=='portfolio-owner-'+cfg.epoch+'-joint-cash-policy-734-'+ref.sha+'.json'||
+    !/^[A-Za-z0-9_-]{15,180}$/.test(ref.id||'')||env.projectId()!==cfg.projectId)fail('REF');
+ const f=env.readAppData(ref);
+ if(f?.name!==ref.name||typeof f.text!=='string'||env.hash(f.text)!==ref.sha)fail('READBACK');
+ const j=JSON.parse(f.text),cutoff=Date.parse('2026-12-18T23:59:00+09:00'),approved=Date.parse('2026-12-15T17:47:41+09:00');
+ const eq=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(j.kind!=='joint-cash-policy-734'||['epoch','projectId','cloudAppId','packageSha'].some(k=>j[k]!==cfg[k])||
+    j.scope!=='EXACT_SCHEDULED_KRX_NAV_KMB_JOINT_734'||j.approvalReceipt!=='issue734-comment-7729054331'||
+    j.ownerApproved!==true||j.approvedAt!==approved||!Number.isSafeInteger(j.expiresAt)||j.expiresAt!==cutoff||
+    !hex(j.pilotRef?.sha)||!hex(j.planSha)||
+    !eq(j.sources,['HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026','NH_REGULAR_CLOSE'])||
+    !eq(j.routes,['runPortfolioMorningKrxBackfill0845']))fail('SCOPE');
+ if(!Number.isSafeInteger(at)||at<approved||at>env.now()||at>=cutoff){
+  if(active)return null;fail('OUTSIDE_WINDOW');
+ }
+ const pinned=(k)=>k===root+'unattended_policy_ref'?JSON.stringify(j.pilotRef):env.get(k);
+ const pilot=_readDec18UnattendedPolicy734_({...env,now:()=>at,get:pinned},cfg);
+ if(!pilot||pilot.policySha!==j.pilotRef.sha||pilot.followupPlanSha!==j.planSha||pilot.expiresAt<j.expiresAt)fail('PILOT');
+ if(active&&(!eq(JSON.parse(raw),ref)||env.get(key)!==raw||
+   !eq(JSON.parse(env.get(root+'unattended_policy_ref')||'null'),j.pilotRef)||
+   JSON.parse(env.get(root+'market_source_plan_ref')||'null')?.sha!==j.planSha))fail('PIN_DRIFT');
+ return {ref,body:j};
+}
+function _jointCashRecordShape734_(v){
+ const a=v?.policyApproval,hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ return v?.ownerReviewed===false&&v.approvalOrigin==='JOINT_CASH_SCHEDULED_OWNER_POLICY'&&a?.sourceKind==='JOINT_CASH'&&
+  /^2026-12-1[5-8]$/.test(a.date||'')&&Number.isSafeInteger(a.acceptedAt)&&
+  ['controlSha','candidateSha','dataSha','evidenceSha','targetsSha','impactSha','planSha'].every(k=>hex(a[k]))&&
+  hex(a.policyRef?.sha)&&hex(a.jointEvidenceRef?.sha)&&Array.isArray(a.extractRefs)&&
+  hex(a.expectedSource?.manifestSha)&&hex(a.nextSource?.manifestSha)&&
+  Number.isSafeInteger(a.expectedSource?.sourceGeneration)&&a.nextSource.sourceGeneration===a.expectedSource.sourceGeneration+1;
+}
+function _readJointCashRecord734_(env,cfg,ref,kind){
+ if(!/^[a-f0-9]{64}$/.test(ref?.sha||'')||!/^[A-Za-z0-9_-]{15,180}$/.test(ref?.id||'')||
+    ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')throw Error('JOINT_CASH_EVIDENCE_REF');
+ const f=env.readAppData(ref);
+ if(f?.name!==ref.name||typeof f.text!=='string'||env.hash(f.text)!==ref.sha)throw Error('JOINT_CASH_EVIDENCE_DIGEST');
+ const v=JSON.parse(f.text);
+ if(v.kind!==kind||['epoch','projectId','cloudAppId','packageSha'].some(k=>v[k]!==cfg[k]))throw Error('JOINT_CASH_EVIDENCE_IDENTITY');
+ return v;
+}
+function _verifyJointCashRecord734_(env,cfg,v,active){
+ const fail=()=>{throw Error('JOINT_CASH_PUBLICATION_PROVENANCE');};
+ const c=_confirmedInputCanonical_,same=(x,y)=>c(x)===c(y),a=v?.policyApproval;
+ if(!_jointCashRecordShape734_(v))fail();
+ const policy=_jointCashPolicy734_(env,cfg,a.policyRef,a.acceptedAt,active);
+ if(!policy||a.planSha!==policy.body.planSha||a.date>=new Date(a.acceptedAt+32400000).toISOString().slice(0,10))fail();
+ const e=_readJointCashRecord734_(env,cfg,a.jointEvidenceRef,'joint-cash-evidence-734');
+ if(e.date!==a.date||e.candidateSha!==a.candidateSha||e.impactSha!==a.impactSha||
+    e.controlSha!==a.controlSha||!same(e.policyRef,a.policyRef)||!same(e.source,a.expectedSource)||
+    !same(e.nextSource,a.nextSource)||!same(e.extractRefs,a.extractRefs)||Object.keys(e.proofs||{}).length!==6||
+    e.dataSha!==a.dataSha||e.evidenceSha!==a.evidenceSha)fail();
+ if(v.kind==='publication'||v.kind==='publication-review'){
+  if(!same(v.expectedSource,a.expectedSource)||env.hash(c(v.data))!==a.dataSha||env.hash(c(v.evidence))!==a.evidenceSha||
+     !Number.isSafeInteger(v.expiresAt)||v.expiresAt>policy.body.expiresAt)fail();
+  if(v.kind==='publication-review'&&env.hash(c(v.targets))!==a.targetsSha)fail();
+ }
+ if(v.kind==='operating-readiness-review'&&(!same(v.source,a.nextSource)||v.sourceEvidenceSha!==a.evidenceSha||
+    v.collectionEvidenceSha!==a.jointEvidenceRef.sha))fail();
+ if(active&&env.now()>=policy.body.expiresAt)fail();
+ return true;
+}
+function _issueJointCashRecord734_(env,cfg,kind,fields){
+ const body={...fields,...Object.fromEntries(['epoch','projectId','cloudAppId','packageSha'].map(k=>[k,cfg[k]])),kind};
+ const s=JSON.stringify(body),sha=env.hash(s),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+ let hits=env.find(name);if(!Array.isArray(hits)||hits.length>1)throw Error('JOINT_CASH_ISSUE_LOOKUP');
+ if(!hits.length){const made=env.create(name,s);hits=env.find(name);if(hits.length!==1||hits[0].id!==made.id)throw Error('JOINT_CASH_ISSUE_CREATE');}
+ const ref={id:hits[0].id,name,sha};
+ if(_confirmedInputCanonical_(_readJointCashRecord734_(env,cfg,ref,kind))!==_confirmedInputCanonical_(body))
+  throw Error('JOINT_CASH_ISSUE_READBACK');
+ return ref;
+}
+function _ownerPinJointCashPolicyGas734_(){
+ // Explicit owner editor only. This must not be a scheduled/public route.
+ const env=_ownerControlRecordGasEnv1680_(),p=_confirmedInstalledPorts_(),cfg=p.cfg,root='confirmed_install_'+cfg.epoch+'_',k=root+'joint_cash_policy_ref';
+ return env.withUserLock(()=>{
+  const locked={...env,withUserLock:fn=>fn()},ports=_makeConfirmedInstalledOwnerPorts_(locked);
+  const c=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.readOwnerControl());
+  if(c.ownerVerified!==true||!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)throw Error('JOINT_CASH_PIN_FENCE');
+  const existing=env.get(k);if(existing!==null){const same=_jointCashPolicy734_(env,cfg);if(!same)throw Error('JOINT_CASH_EXISTING_EXPIRED');return {outcome:'ALREADY_PINNED',policySha:same.ref.sha};}
+  const pilot=_readDec18UnattendedPolicy734_(env,cfg),pilotRef=JSON.parse(env.get(root+'unattended_policy_ref')||'null');
+  const planRaw=env.get(root+'market_source_plan_ref'),plan=JSON.parse(planRaw||'null');
+  if(!pilot||pilot.policySha!==pilotRef?.sha||pilot.followupPlanSha!==plan?.sha)throw Error('JOINT_CASH_PIN_PLAN');
+  const expiresAt=Date.parse('2026-12-18T23:59:00+09:00'),approvedAt=Date.parse('2026-12-15T17:47:41+09:00');
+  if(env.now()<approvedAt||env.now()>=expiresAt||pilot.expiresAt<expiresAt)throw Error('JOINT_CASH_PIN_WINDOW');
+  const ref=_issueJointCashRecord734_(env,cfg,'joint-cash-policy-734',{scope:'EXACT_SCHEDULED_KRX_NAV_KMB_JOINT_734',
+   approvalReceipt:'issue734-comment-7729054331',ownerApproved:true,approvedAt,expiresAt,pilotRef,planSha:plan.sha,
+   sources:['HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026','NH_REGULAR_CLOSE'],routes:['runPortfolioMorningKrxBackfill0845']});
+  if(env.get(k)!==null||env.get(root+'market_source_plan_ref')!==planRaw)throw Error('JOINT_CASH_PIN_DRIFT');
+  env.set(k,JSON.stringify(ref));const got=_jointCashPolicy734_(env,cfg);
+  if(got?.ref.sha!==ref.sha)throw Error('JOINT_CASH_PIN_READBACK');
+  return {outcome:'JOINT_POLICY_PINNED_NOT_EXECUTED',policySha:ref.sha};
+ });
+}
+function _stageJointCashScheduledReview734_(env,cfg,policy,candidate,control,expected){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hash=env.hash;
+ if(candidate?.outcome!=='JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED'||candidate.publicationAuthorized!==false||
+    candidate.controlSha!==expected.sha||candidate.impacts?.length!==1||Object.keys(candidate.proofs||{}).length!==6||
+    !same(candidate.impacts.map(x=>x.date),[candidate.date]))throw Error('JOINT_CASH_STAGE_SCOPE');
+ const acceptedAt=env.now(),expiresAt=Math.min(policy.body.expiresAt,acceptedAt+3*3600000),date=candidate.date;
+ if(!Number.isSafeInteger(expiresAt)||Math.min(control.expiresAt,expiresAt)-acceptedAt<120000)throw Error('JOINT_CASH_STAGE_LEASE');
+ const routes=Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h)).sort();
+ if(routes.length!==6)throw Error('JOINT_CASH_STAGE_ROUTES');
+ const actualRefs=Object.values(candidate.proofs).flatMap(v=>v.kind==='ledger'||v.kind==='fundUnits'||v.kind==='referenceData'?[]:v.refs);
+ const extractRefs=[...new Map(actualRefs.map(r=>[r.sha,r])).values()];
+ const dataSha=hash(c(candidate.data)),evidenceSha=hash(c(candidate.evidence));
+ const jointEvidenceRef=_issueJointCashRecord734_(env,cfg,'joint-cash-evidence-734',{date,policyRef:policy.ref,
+  controlSha:expected.sha,source:candidate.source,nextSource:candidate.nextSource,candidateSha:candidate.evidenceSha,impactSha:candidate.impactSha,
+  proofs:candidate.proofs,continuity:candidate.continuity,extractRefs,dataSha,evidenceSha});
+ const targets=['DEVICE',...routes].map(route=>({route,date,source:candidate.nextSource,confirmed:true,reviewSha:jointEvidenceRef.sha}));
+ const approval={sourceKind:'JOINT_CASH',date,policyRef:policy.ref,jointEvidenceRef,controlSha:expected.sha,planSha:policy.body.planSha,
+  expectedSource:candidate.source,nextSource:candidate.nextSource,candidateSha:candidate.evidenceSha,
+  dataSha,evidenceSha,impactSha:candidate.impactSha,acceptedAt,extractRefs,targetsSha:hash(c(targets))};
+ const provenance={ownerReviewed:false,approvalOrigin:'JOINT_CASH_SCHEDULED_OWNER_POLICY',policyApproval:approval};
+ const opRef=_issueJointCashRecord734_(env,cfg,'operating-readiness-review',{...provenance,
+  sourceEvidenceVerified:true,scope:'EXACT_SOURCE_DATE_REGULAR_ROUTE_LEASE_REBIND',expiresAt,source:candidate.nextSource,date,routes,
+  rowsSha:candidate.impacts[0].rowsSha,sourceEvidenceSha:evidenceSha,collectionEvidenceSha:jointEvidenceRef.sha});
+ const reviewRef=_issueJointCashRecord734_(env,cfg,'publication-review',{...provenance,
+  sourceEvidenceVerified:true,independentReviewExpiry:true,expiresAt,expectedSource:candidate.source,fenceReceiptSha:control.fenceReceiptSha,
+  data:candidate.data,evidence:candidate.evidence,targets,operatingReadinessRef:opRef});
+ _verifyJointCashRecord734_(env,cfg,_readJointCashRecord734_(env,cfg,reviewRef,'publication-review'),true);
+ return {reviewRef,intent:{date,reviewSha:reviewRef.sha,reviewRef,policySha:policy.ref.sha,evidenceSha:jointEvidenceRef.sha,
+   controlSha:expected.sha,expectedSource:candidate.source,nextSource:candidate.nextSource,impacts:candidate.impacts}};
+}
+
+function _prepareJointScheduledLiveCandidate734_(env,cfg,a,expected,date,backup,reviewSha=null){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),root='confirmed_install_'+cfg.epoch+'_';
+ const key=root+'joint_market734_'+date;
+ const captured=a.io.lock(()=>({prior:a.io.readCommittedInputs(),dates:[...new Set(a.io.readState().rows.map(r=>r[0]))].sort()}));
+ return _prepareJointScheduledCashCandidate734_(env,cfg,captured.prior,date,backup,{
+  inspect(){
+   const v=a.inspect(),pointer=JSON.parse(env.get(root+'control_ref')||'null'),p=JSON.parse(env.get(key)||'null');
+   const start=p===null||p.state==='STARTED'&&!!reviewSha&&p.intent?.reviewSha===reviewSha&&
+       same(p.intent?.expectedSource,v.source)&&p.intent?.controlSha===expected.sha;
+   return {source:v.source,pending:v.pending,singleWriter:same(pointer,expected),controlSha:pointer?.sha,
+    snapshotDates:captured.dates,priorAttempt:start?'NOT_STARTED':'UNCERTAIN'};
+  },
+  verifyCloseoutContinuity:(p,v)=>_readJointCloseoutContinuity734_(env,cfg,p,v),
+  calculate:_makeConfirmedFinancialCalculator_()
+ });
+}
+function _verifyJointCashActiveReplay734_(env,cfg,authority,expected,review,reviewRef,ports){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),a=review.policyApproval;
+ const backup=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy()));
+ const p=_prepareJointScheduledLiveCandidate734_(env,cfg,authority,expected,a.date,backup,reviewRef.sha);
+ if(p.outcome!=='JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED'||p.evidenceSha!==a.candidateSha||
+    p.impactSha!==a.impactSha||!same(p.nextSource,a.nextSource)||!same(p.data,review.data)||!same(p.evidence,review.evidence))
+  throw Error('JOINT_CASH_ACTIVE_REPLAY');
+ return p;
+}
+function _jointCashScheduledLaneGas734_(){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
+ if(!cfg||env.projectId()!==cfg.projectId)return false;
+ return !!_jointCashPolicy734_(env,cfg);
+}
+function _ownerExecuteJointScheduledCashGas734_(handler,event){
+ const recovery=handler==='runPendingTradeSnapshotRebuild';
+ if(!recovery&&handler!=='runPortfolioMorningKrxBackfill0845')return null;
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
+ if(!cfg||!_jointCashPolicy734_(env,cfg))return null;
+ const root='confirmed_install_'+cfg.epoch+'_',c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
+ return env.withUserLock(()=>{
+  const locked={...env,withUserLock:fn=>fn()},ports=_makeConfirmedInstalledOwnerPorts_(locked),runtime=_openConfirmedPortfolioGasRuntime_(cfg),
+   a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),policy=_jointCashPolicy734_(env,cfg);
+  if(!policy)return null;
+  const today=new Date(env.now()+32400000).toISOString().slice(0,10),expected=JSON.parse(env.get(root+'control_ref')||'null');
+  if(!expected)return {outcome:'JOINT_CASH_HELD_NO_CONTROL'};
+  const state=a.inspect();
+  if(state.pending!==false)return {outcome:'JOINT_CASH_HELD_PENDING'};
+  const withFence=fn=>ports.ownerIo.withVerifiedReadFence(()=>{
+   const ctl=ports.ownerIo.readOwnerControl();
+   if(ctl.ownerVerified!==true||!ctl.routeActive||!ctl.newWritersOpen||!ctl.legacyExcluded)throw Error('JOINT_CASH_CLOCK_FENCE');
+   return fn();
+  });
+  const owned=withFence(()=>{
+   _confirmExistingSnapshotTrigger_(cfg,event,handler,{listOwnerTriggers:ports.operatingIo.listOwnerTriggers,
+    now:ports.operatingIo.now,hash:ports.operatingIo.hash,runNonce:ports.operatingIo.runNonce});
+   return {auth:{epoch:cfg.epoch,credential:ports.operatingIo.readOwnerCredential()},
+     backup:ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy())};
+  });
+  const {auth,backup}=owned;
+  const plan=_readJointCashRecord734_(env,cfg,JSON.parse(env.get(root+'market_source_plan_ref')||'null'),'market-source-plan');
+  const dates=[...new Set(plan.jobs.filter(j=>j.kind==='NAV'&&j.handler===handler&&j.runDayStatus==='OPEN'&&
+    j.runDate===today&&j.from===j.to&&/^2026-12-1[5-8]$/.test(j.to||'')&&j.to<today).map(j=>j.to))].sort();
+  // A later approved morning can reconcile a previously attempted date
+  // inside the existing window, but may not invent a historical NAV job.
+  const attempted=['2026-12-15','2026-12-16','2026-12-17','2026-12-18'].filter(d=>d<today&&
+   ['STARTED','PERSISTED'].includes(JSON.parse(env.get(root+'joint_market734_'+d)||'null')?.state));
+  const target=[...new Set([...attempted,...(recovery?[]:dates)])].sort()[0];
+  if(recovery&&!target)return null;
+  if(!target)return {outcome:'JOINT_CASH_AWAITING_APPROVED_NAV_DATE'};
+  const key=root+'joint_market734_'+target,journal=()=>JSON.parse(env.get(key)||'null');
+  let intent=null;
+  if(journal()===null){
+   if(recovery)return null;
+   try{withFence(()=>_dec18VerifyCurrentImpact734_(ports,a,runtime));}
+   catch(err){
+    if(/^DEC18_PREVIOUS_/.test(err?.message||''))return {outcome:'JOINT_CASH_WAIT_PREVIOUS_IMPACT'};
+    throw err;
+   }
+   const candidate=_prepareJointScheduledLiveCandidate734_(env,cfg,a,expected,target,backup);
+   if(candidate.outcome!=='JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED')return {...candidate,outcome:'JOINT_CASH_EVIDENCE_HELD'};
+   const control=_readJointCashRecord734_(env,cfg,expected,'control');
+   intent=_stageJointCashScheduledReview734_(env,cfg,policy,candidate,control,expected).intent;
+  }
+  const findImpact=j=>withFence(()=>{
+   const impact=ports.operatingIo.readPublishedImpact(j.nextSource,true);
+   return impact?.sourceReviewSha===j.reviewSha?{...impact,reviewSha:impact.sourceReviewSha,verified:true}:null;
+  });
+  const result=_runJointScheduledOutcome734_(target,intent,{
+   readJournal:journal,writeJournal:v=>{const raw=JSON.stringify(v);env.set(key,raw);if(env.get(key)!==raw)throw Error('JOINT_CASH_JOURNAL');},
+   inspect(){const v=a.inspect();return {source:v.source,pending:v.pending,singleWriter:true,controlSha:JSON.parse(env.get(root+'control_ref')||'null')?.sha};},
+   inspectCommit:findImpact,
+   verifyAdmission:j=>_verifyJointCashRecord734_(env,cfg,_readJointCashRecord734_(env,cfg,j.reviewRef,'publication-review'),true)===true,
+   publish(j){
+    const linked=_ownerIssueReviewedPublication1680_(locked,a,expected,j.reviewRef,_makeConfirmedFinancialCalculator_());
+    if(linked.outcome!=='LINKED'||linked.linked!==true)throw Error('JOINT_CASH_LINK');
+    const result=_publishConfirmedReviewedInputs_(a,_makeConfirmedInstalledOwnerPorts_(locked).ownerIo);
+    if(result.outcome!=='PERSISTED'||!same(result.source,j.nextSource))throw Error('JOINT_CASH_COMMIT');
+   },
+   readImpact(j,impact){
+    const q=runtime.readObservationProgress(auth,impact);
+    if(!same(q.source,j.nextSource)||j.impacts.length!==1||
+       !((q.pendingCount===1&&q.verifiedCount===0)||(q.pendingCount===0&&q.verifiedCount===1)))throw Error('JOINT_CASH_IMPACT');
+    const rows=q.pendingCount===0?a.io.lock(()=>a.io.readState().rows.filter(r=>r[0]===j.date)):null;
+    return {verified:true,source:q.source,publicationSha:impact.publicationSha,
+     checks:[{date:j.date,state:rows?'VERIFIED':'PENDING',...(rows?{rowsSha:env.hash(c(rows))}:{})}]};
+   },
+   evaluate(date,j,impact){
+    return withFence(()=>{
+     const view=runtime.readForDevice(auth),r=ports.operatingIo.resolveTarget('DEVICE',date,j.nextSource);
+     if(impact.sourceReviewSha!==j.reviewSha||date!==j.date||!same(view.currentInput,j.nextSource)||
+       r?.confirmed!==true||r.date!==date||!same(r.source,j.nextSource))throw Error('JOINT_CASH_EVALUATION_TARGET');
+     return runtime.runForDevice({...auth,date,checkpoint:view.checkpoint,expectedSource:j.nextSource});
+    });
+   },now:env.now
+  });
+  return result;
+ });
 }
