@@ -434,6 +434,36 @@ test('split backup reuses independently verified immutable objects across member
  assert.equal(fallback.newVerifiedReceipts,1);
  assert.equal(writes.filter(n=>n===name).length,1);
 });
+test('external historical receipt index follows immutable prior sets without live pins or source reads',()=>{
+ const f=cycleFixture(),old=f.add(901,1),newer=f.add(902,1);
+ f.io.pendingMarketReceipts=[old];f.run();const first=f.checkpoint();
+ f.io.pendingMarketReceipts=[newer];f.run({archive:'second'});const second=f.checkpoint();
+ f.io.pendingMarketReceipts=[];f.run({archive:'third'});const third=f.checkpoint();
+ const io={...f.io,read(){throw Error('live source forbidden');}};
+ f.records.clear();
+ const lookup=(r,target,limit=4,store=f.versioned)=>ctx._findConfirmedHistoricalEvidence734_(f.cfg,r,target,store,io,limit);
+ const page=lookup(third,old,1);
+ assert.equal(page.kind,'HISTORY_MORE');assert.deepEqual(clone(page.nextRef),second);
+ const found=lookup(page.nextRef,old);
+ assert.equal(found.kind,'HISTORICAL_EVIDENCE_VERIFIED');assert.equal(found.setRef.sha,first.sha);
+ assert.equal(found.financialArchiveSha,hash('finance'));assert.equal(found.setsChecked,2);
+ assert.equal(lookup(third,newer).setRef.sha,second.sha);
+ const absent={jobSha:hash('missing job'),ref:{...old.ref,sha:hash('missing'),name:'portfolio-owner-'+f.cfg.epoch+'-market-source-result-'+hash('missing')+'.json'}};
+ assert.equal(lookup(third,absent).kind,'HISTORY_EXHAUSTED_NOT_FOUND');
+ assert.throws(()=>lookup(first,{...old,jobSha:hash('wrong job')}),/EVIDENCE_HISTORY/);
+ assert.throws(()=>lookup(third,old,9),/EVIDENCE_HISTORY/);
+ const legacy=JSON.parse(f.store.read(first).text);delete legacy.payload.continuation.previousSetRef;
+ legacy.sha=hash(ctx._confirmedInputCanonical_(legacy.payload));
+ const legacyRef={...f.store.create('portfolio-evidence-set-'+f.cfg.epoch+'-'+legacy.sha+'.json',JSON.stringify(legacy)),sha:legacy.sha};
+ assert.equal(lookup(legacyRef,absent).kind,'HISTORY_BOUNDARY_UNVERIFIED');
+ assert.equal(lookup(legacyRef,old).kind,'HISTORICAL_EVIDENCE_VERIFIED');
+ const tampered={read(r){const v=f.store.read(r);return r.id===second.id?{...v,text:v.text.replace('second','modified').replace(second.sha,hash('bad'))}:v;}};
+ assert.throws(()=>lookup(third,old,4,tampered),/EVIDENCE_HISTORY/);
+ const rawFile=[...f.outside.values()].find(x=>x.ref.name.includes('-object-')&&x.text.includes('fixture-raw-901')===false&&x.text.includes('market-source-result')&&x.text.includes(old.jobSha));
+ assert.ok(rawFile);
+ const broken={read(r){return r.id===rawFile.ref.id?null:f.store.read(r);}};
+ assert.throws(()=>lookup(third,old,4,broken),/EVIDENCE_RESTORE/);
+});
 test('bounded continuation prioritizes new exact receipts, reports remaining candidates and does not advance an interrupted checkpoint',()=>{
  const f=cycleFixture(),r=Array.from({length:27},(_,i)=>f.add(i+1,1));
  f.io.pendingMarketReceipts=r;

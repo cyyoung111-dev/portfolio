@@ -383,6 +383,48 @@ function _openConfirmedPortableEvidenceSet734_(cfg,set,backup,io){
   missing:[...missing].sort(),complete:missing.size===0,readOnly:true,routeChanged:false};
 }
 
+// Read-only recovery index. Start from a trusted external set reference;
+// each new set binds its predecessor by exact immutable SHA. A legacy set
+// without that link is an explicit history boundary, not proof of absence.
+function _findConfirmedHistoricalEvidence734_(cfg,startRef,target,backup,io,maxSets=4){
+ const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const fail=()=>{throw Error('CONFIRMED_EVIDENCE_HISTORY');};
+ const stem='portfolio-evidence-set-'+cfg.epoch+'-';
+ const validRef=r=>r&&hex(r.sha)&&typeof r.id==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(r.id)&&r.name===stem+r.sha+'.json';
+ if(!validRef(startRef)||!hex(target?.jobSha)||!Number.isSafeInteger(maxSets)||maxSets<1||maxSets>8||
+    typeof backup?.read!=='function'||typeof io?.hash!=='function')fail();
+ const kind=_confirmedPortableEvidenceKind734_(cfg,target.ref);
+ if(!_confirmedEvidenceReceiptKind734_(kind)||(_confirmedStandaloneEvidenceKind734_(kind)&&target.jobSha!==target.ref.sha))fail();
+ const visited=new Set();
+ let ref=startRef;
+ while(visited.size<maxSets){
+  if(!validRef(ref)||visited.has(ref.sha))fail();
+  visited.add(ref.sha);
+  const f=backup.read(ref);
+  if(f?.name!==ref.name||typeof f.text!=='string'||f.text.length>2000000)fail();
+  const set=JSON.parse(f.text),p=set?.payload;
+  if(!p||set.sha!==ref.sha||io.hash(canonical(p))!==ref.sha||
+     p.schema!=='portfolio-evidence-set-v1'||p.epoch!==cfg.epoch||p.readOnly!==true||
+     !Array.isArray(p.requiredReceipts)||p.requiredReceipts.length>350||
+     !Array.isArray(p.members)||!p.members.length||p.members.length>4)fail();
+  const previous=p.continuation?.previousSetRef;
+  if(previous!==undefined&&previous!==null&&(!validRef(previous)||visited.has(previous.sha)))fail();
+  const matches=p.requiredReceipts.filter(r=>r?.ref?.sha===target.ref.sha);
+  if(matches.length>1||matches.length===1&&!same(matches[0],target))fail();
+  if(matches.length){
+   const proof=_openConfirmedPortableEvidenceSet734_(cfg,set,backup,io);
+   if(proof.coveredReceiptShas.includes(target.ref.sha))
+    return {kind:'HISTORICAL_EVIDENCE_VERIFIED',setRef:ref,financialArchiveSha:proof.financialArchiveSha,
+     source:proof.source,receiptSha:target.ref.sha,setsChecked:visited.size,readOnly:true,routeChanged:false};
+  }
+  if(previous===undefined)return {kind:'HISTORY_BOUNDARY_UNVERIFIED',setsChecked:visited.size,nextRef:null,readOnly:true};
+  if(previous===null)return {kind:'HISTORY_EXHAUSTED_NOT_FOUND',setsChecked:visited.size,nextRef:null,readOnly:true};
+  ref=previous;
+ }
+ return {kind:'HISTORY_MORE',setsChecked:visited.size,nextRef:ref,readOnly:true};
+}
+
 function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
@@ -513,7 +555,8 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const observed=(longInventory?[...new Set([...selected.map(r=>r.ref.sha),
   ...[...seen].filter(sha=>bySha.has(sha))])].slice(0,350):[...bySha.keys()]).sort();
  const tail=longInventory?fair.at(-1):selected.at(-1);
- const checkpoint={cursor:tail?key(tail):cursor,witnessCursor,seen:observed,witnesses:witnesses.slice(0,16)};
+ const checkpoint={cursor:tail?key(tail):cursor,witnessCursor,seen:observed,witnesses:witnesses.slice(0,16),
+  previousSetRef:priorRef===null?null:{id:priorRef.id,name:priorRef.name,sha:priorRef.sha}};
  const set=pack({...initial,continuation:checkpoint}),name=stem+set.sha+'.json',text=JSON.stringify(set);
  if(text.length>2000000)fail();
  io.assertStable();
