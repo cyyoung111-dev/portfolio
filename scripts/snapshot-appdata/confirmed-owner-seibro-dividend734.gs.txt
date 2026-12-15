@@ -338,8 +338,10 @@ function _ownerRetainSeibroMonthlyEvidence734_(env,cfg,bindingRef,policyRef,resu
  const fail=()=>{throw Error('OWNER_DIVIDEND_MONTHLY_EVIDENCE');};
  const canon=_confirmedInputCanonical_,same=(a,b)=>canon(a)===canon(b);
  const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
- if(!hex(bindingRef?.sha)||!hex(policyRef?.sha)||
-    !result||!['UNCHANGED','REVIEW_REQUIRED','PREPARED_NOT_STORED'].includes(result.status)||
+ const exactRef=(ref,kind)=>hex(ref?.sha)&&typeof ref.id==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)&&
+  ref.name==='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json';
+ if(!exactRef(bindingRef,'dividend-monthly-execution')||!exactRef(policyRef,'dividend-monthly-policy')||
+    !result||!exactRef(result.historyRef,'dividend-history')||!['UNCHANGED','REVIEW_REQUIRED','PREPARED_NOT_STORED'].includes(result.status)||
     result.storageWritten!==false||result.actualCashAvailable!==false||
     !hex(result.source?.manifestSha)||!hex(result.historyRef?.sha)||!hex(result.registeredMasterSha)||
     !Number.isSafeInteger(result.capturedAt)||!Number.isSafeInteger(result.targetCount)||result.targetCount<1||
@@ -360,6 +362,7 @@ function _ownerRetainSeibroMonthlyEvidence734_(env,cfg,bindingRef,policyRef,resu
  const kind='dividend-monthly-source',body=JSON.stringify({
   epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,kind,
   scope:'SEIBRO_MONTHLY_SOURCE_ONLY',executionBindingSha:bindingRef.sha,policySha:policyRef.sha,
+  dividendProvenanceVersion:1,executionBindingRef:bindingRef,policyRef,
   capturedAt:result.capturedAt,source:result.source,previousHistoryRef:result.historyRef,
   registeredMasterSha:result.registeredMasterSha,status:result.status,targetCount:result.targetCount,
   addedCount:result.addedCount,previousRowsSha:result.previousRowsSha,
@@ -442,6 +445,11 @@ function _prepareRetainedSeibroMonthlyReview734_(cfg,bindingRef,binding,policyRe
     stored.scope!=='SEIBRO_MONTHLY_SOURCE_ONLY'||!Number.isSafeInteger(stored.capturedAt)||
     stored.capturedAt>ports.now()||!Number.isSafeInteger(binding.notBefore)||!Number.isSafeInteger(binding.expiresAt)||
     stored.capturedAt<binding.notBefore||stored.capturedAt>=binding.expiresAt)fail('BINDING');
+ // Legacy SHA-only receipts can still be replayed with independently supplied
+ // original references. Newly retained receipts bind those references directly.
+ if(stored.dividendProvenanceVersion!==undefined||stored.executionBindingRef!==undefined||stored.policyRef!==undefined){
+  if(stored.dividendProvenanceVersion!==1||!same(stored.executionBindingRef,bindingRef)||!same(stored.policyRef,policyRef))fail('BINDING');
+ }
  const original=_ownerSeibroMonthlyReadPlan734_(policy,stored.capturedAt);
  if(original.status!=='READ_PLAN_ONLY'||!Array.isArray(binding.dates)||!binding.dates.includes(original.slot)||
     stored.registeredMasterSha!==policy.registeredMasterSha||!Array.isArray(stored.sources)||

@@ -617,3 +617,29 @@ test('unpublished standalone FX and monthly dividend RAW join bounded evidence c
  const key=[...props.keys()].find(k=>k.endsWith(fx.sha));props.set(key,JSON.stringify({...fx,id:'different-fixture-id'}));
  assert.throws(()=>ctx._confirmedPinStandaloneEvidence734_(env,f.cfg,fx),/EVIDENCE_PIN_CONFLICT/);
 });
+
+test('new monthly dividend provenance backs up original policy, execution and prior history once, independently restores and rejects missing graph',()=>{
+ const f=evidenceFixture(),raw=Buffer.from('exact monthly bytes'),rawSha=hash(raw),rowsSha=hash('rows'),
+  masterSha=hash('master'),priorRows=[['123456','KR123','fixture','2026-01-01','2026-01-03',12,'2026-01-04','SEIBRO']],
+  previousRowsSha=hash(ctx._confirmedInputCanonical_(priorRows));
+ const prior=f.put('dividend-history',{rows:priorRows,rowsSha:previousRowsSha});
+ const policy=f.put('dividend-monthly-policy',{scope:'SEIBRO_MONTHLY_READ_ONLY',ownerReviewed:true,sourceEvidenceVerified:true,readOnly:true,registeredMasterSha:masterSha});
+ const execution=f.put('dividend-monthly-execution',{scope:'SEIBRO_MONTHLY_SOURCE_ONLY',ownerReviewed:true,sourceRetentionApproved:true,legacyEtfExcluded:true,legacyEtfExclusionEvidenceSha:hash('excluded'),policyRef:policy});
+ const source=f.put('dividend-monthly-source',{scope:'SEIBRO_MONTHLY_SOURCE_ONLY',dividendProvenanceVersion:1,executionBindingRef:execution,policyRef:policy,
+  executionBindingSha:execution.sha,policySha:policy.sha,source:{manifestSha:hash('source')},previousHistoryRef:prior,previousRowsSha,
+  registeredMasterSha:masterSha,status:'PREPARED_NOT_STORED',capturedAt:1,targetCount:1,
+  results:[{code:'123456',isin:'KR123',from:'2026-01-01',to:'2026-12-10',rawSha,candidateRowsSha:rowsSha}],
+  sources:[{identity:{code:'123456',isin:'KR123'},from:'2026-01-01',to:'2026-12-10',rawSha,rowsSha,responseBytes:raw.length,base64:raw.toString('base64')}]});
+ f.io.roots=[source];const a=f.run();
+ assert.equal(a.objects,4);assert.equal(f.created(),5);assert.equal(f.run().manifestSha,a.manifestSha);assert.equal(f.created(),5);
+ const manifest=JSON.parse([...f.outside.values()].find(x=>x.ref.name.endsWith(a.manifestSha+'.json')).text);
+ assert.equal(manifest.payload.approvalGraphVersion,1);
+ f.records.clear();
+ const restore=m=>ctx._openConfirmedPortableEvidence734_(f.cfg,m,f.store,{...f.io,read(){throw Error('live forbidden');}});
+ assert.deepEqual(Array.from(restore(manifest).objects,x=>x.ref.sha).sort(),[source,execution,policy,prior].map(x=>x.sha).sort());
+ const broken=clone(manifest);broken.payload.refs=broken.payload.refs.filter(x=>x.original.sha!==policy.sha);
+ broken.sha=hash(ctx._confirmedInputCanonical_(broken.payload));
+ assert.throws(()=>restore(broken),/EVIDENCE_RESTORE/);
+ delete broken.payload.approvalGraphVersion;broken.sha=hash(ctx._confirmedInputCanonical_(broken.payload));
+ assert.throws(()=>restore(broken),/EVIDENCE_RESTORE/);
+});

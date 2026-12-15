@@ -153,7 +153,8 @@ const registered=[[inst.code,inst.name,'ETF','','KRW','KR'],[inst2.code,inst2.na
 const reviewedTargets=[inst,inst2].map(i=>({...i,identityEvidenceSha:sha(bytes(i.isin))}));
 const plan={ownerReviewed:true,sourceEvidenceVerified:true,scope:'SEIBRO_REGISTERED_ETF_READ_ONLY',
  registeredMasterSha:sha(bytes(canonical(registered))),from:'2025-08-18',to:args.asOf,expiresAt:at+60000,targets:reviewedTargets};
-const snapshot={source:{manifestSha:sha(bytes('source')),sourceGeneration:5},historyRef:{sha:sha(bytes('history'))},master:registered,
+const refFor=(epoch,kind,label)=>{const digest=sha(bytes(label));return {id:'fixture-'+digest.slice(0,16),sha:digest,name:'portfolio-owner-'+epoch+'-'+kind+'-'+digest+'.json'};};
+const snapshot={source:{manifestSha:sha(bytes('source')),sourceGeneration:5},historyRef:refFor('fixture','dividend-history','history'),master:registered,
  prior:{...prior,ownerReviewed:true,sourceEvidenceVerified:true,sourceReceiptSha:sha(bytes('proof'))}};
 function ownerRun(review=plan,initial=snapshot,final=initial,failSecond=false){
  let requests=0,reads=0;
@@ -222,7 +223,7 @@ t('monthly slot is claimed once; stale dates, expiry, and marker drift fail clos
 t('monthly evidence retains exact raw sources once, without authorizing history writes',()=>{
  const result=ownerRun().run(),files=new Map();
  const cfg={epoch:'fixture',projectId:'fixture-project',cloudAppId:'fixture-cloud',packageSha:sha(bytes('package')),maxObjectBytes:2000000};
- const bindingRef={sha:sha(bytes('binding'))},policyRef={sha:sha(bytes('policy'))};
+ const bindingRef=refFor(cfg.epoch,'dividend-monthly-execution','binding'),policyRef=refFor(cfg.epoch,'dividend-monthly-policy','policy');
  const codec={encodeText:bytes,encodeRaw:b=>Buffer.from(b).toString('base64'),decodeRaw:s=>Buffer.from(s,'base64'),hashBytes:sha};
  let creates=0;
  const env={hash:s=>sha(bytes(s)),find:name=>files.has(name)?[{id:'fixture-id',name}]:[],
@@ -233,6 +234,9 @@ t('monthly evidence retains exact raw sources once, without authorizing history 
  const x=retain(),stored=JSON.parse(files.get(x.evidenceRef.name));
  assert.equal(x.historyWritten,false);assert.equal(x.outcome,'PREPARED_NOT_STORED');
  assert.equal(stored.ownerReviewed,undefined);assert.equal(stored.sources.length,2);
+ assert.equal(stored.dividendProvenanceVersion,1);
+ assert.deepEqual(stored.executionBindingRef,bindingRef);assert.deepEqual(stored.policyRef,policyRef);
+ assert.deepEqual(stored.previousHistoryRef,snapshot.historyRef);
  assert.equal(stored.sources[0].rawSha,sha(codec.decodeRaw(stored.sources[0].base64)));
  assert.equal(retain().evidenceRef.sha,x.evidenceRef.sha);assert.equal(creates,1);
  assert.throws(()=>retain({...result,candidates:result.candidates.slice(0,1)}),/OWNER_DIVIDEND_MONTHLY_EVIDENCE/);
@@ -249,7 +253,7 @@ t('private monthly entry skips other days without opening GAS',()=>{
 
 t('retained monthly evidence replays exact complete targets into an append candidate without network or writes',()=>{
  const cfg={epoch:'fixture',projectId:'fixture-project',cloudAppId:'fixture-cloud',packageSha:sha(bytes('package')),maxObjectBytes:2000000};
- const bindingRef={sha:sha(bytes('binding'))},policyRef={sha:sha(bytes('policy'))};
+ const bindingRef=refFor(cfg.epoch,'dividend-monthly-execution','binding'),policyRef=refFor(cfg.epoch,'dividend-monthly-policy','policy');
  const pol={...cfg,...policy,kind:'dividend-monthly-policy'};
  const binding={...cfg,kind:'dividend-monthly-execution',scope:'SEIBRO_MONTHLY_SOURCE_ONLY',ownerReviewed:true,
   sourceRetentionApproved:true,legacyEtfExcluded:true,legacyEtfExclusionEvidenceSha:sha(bytes('excluded')),
@@ -271,6 +275,7 @@ t('retained monthly evidence replays exact complete targets into an append candi
  assert.throws(()=>run({...record,sources:[{...record.sources[0],base64:Buffer.from('bad').toString('base64')},record.sources[1]]}),/MONTHLY_REPLAY_RAW_HASH/);
  assert.throws(()=>run(record,{...snapshot,historyRef:{sha:sha(bytes('drift'))}}),/MONTHLY_REPLAY_BASELINE/);
  assert.throws(()=>run(record,snapshot,{...binding,legacyEtfExcluded:false}),/MONTHLY_REPLAY_BINDING/);
+ assert.throws(()=>run({...record,policyRef:{...policyRef,id:'different-fixture-id'}}),/MONTHLY_REPLAY_BINDING/);
  assert.equal(files.size,1);
 });
 

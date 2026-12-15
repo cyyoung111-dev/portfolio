@@ -63,7 +63,7 @@ function _confirmedPortableEvidenceKind734_(cfg,ref){
  if(typeof ref.name!=='string'||!ref.name.startsWith(start)||!ref.name.endsWith(end))throw Error('CONFIRMED_EVIDENCE_REFERENCE');
  const kind=ref.name.slice(start.length,-end.length);
  if(!['market-source-plan','market-source-result','market-source-replay','market-date-extract','market-raw','kmb-fx-source',
-  'publication','publication-review','dividend-history','dividend-monthly-source','schedule-approval','kmb-fx-date-proof','rolling-kmb-policy',
+  'publication','publication-review','dividend-history','dividend-monthly-source','dividend-monthly-execution','dividend-monthly-policy','schedule-approval','kmb-fx-date-proof','rolling-kmb-policy',
   'unattended-policy-734','rolling-domestic-policy-734','rolling-domestic-calendar-review-734',
   'rolling-domestic-plan-approval-734','rolling-domestic-activation-734',
   'joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734','joint-closeout-evidence-734','joint-cash-policy-734','joint-cash-evidence-734','joint-cash-kmb-observation-734'].includes(kind))
@@ -158,6 +158,22 @@ function _confirmedBackupApprovalEdges734_(cfg,kind,v){
    seen.add(ref.sha);
   }
   return refs;
+ }
+ if(kind==='dividend-monthly-source'&&(v.dividendProvenanceVersion!==undefined||v.executionBindingRef!==undefined||v.policyRef!==undefined)){
+  if(v.dividendProvenanceVersion!==1||v.executionBindingRef?.sha!==v.executionBindingSha||v.policyRef?.sha!==v.policySha)fail();
+  const refs=[v.executionBindingRef,v.policyRef,v.previousHistoryRef],kinds=['dividend-monthly-execution','dividend-monthly-policy','dividend-history'];
+  if(refs.some((ref,i)=>_confirmedPortableEvidenceKind734_(cfg,ref)!==kinds[i]))fail();
+  return checked(refs,kinds);
+ }
+ if(kind==='dividend-monthly-execution'){
+  if(v.scope!=='SEIBRO_MONTHLY_SOURCE_ONLY'||v.ownerReviewed!==true||v.sourceRetentionApproved!==true||
+     v.legacyEtfExcluded!==true||!/^[a-f0-9]{64}$/.test(v.legacyEtfExclusionEvidenceSha||''))fail();
+  return checked([v.policyRef],['dividend-monthly-policy']);
+ }
+ if(kind==='dividend-monthly-policy'){
+  if(v.scope!=='SEIBRO_MONTHLY_READ_ONLY'||v.ownerReviewed!==true||v.sourceEvidenceVerified!==true||v.readOnly!==true||
+     !/^[a-f0-9]{64}$/.test(v.registeredMasterSha||''))fail();
+  return [];
  }
  const components=['closingPrices','fundUnits','fx','ledger','nav','referenceData'];
  if(kind==='publication-review'&&v.approvalOrigin==='JOINT_CASH_SCHEDULED_OWNER_POLICY')return checked([v.policyApproval?.policyRef,v.policyApproval?.jointEvidenceRef],['joint-cash-policy-734','joint-cash-evidence-734']);
@@ -393,7 +409,7 @@ function _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,p
  // independently. A failure leaves reusable immutable objects, no index.
  const payload={schema:'portfolio-evidence-manifest-v1',epoch:cfg.epoch,source:head.source,
   financialArchiveSha:archiveSha,refs,missing,readOnly:true,
-  ...(objects.some(o=>(['rolling-domestic-activation-734','rolling-domestic-plan-approval-734','joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734','joint-closeout-evidence-734'].includes(o.kind)||o.kind==='publication-review'&&JSON.parse(o.text).jointMarketReview734!==undefined))?{approvalGraphVersion:1}:{})},sha=io.hash(canonical(payload));
+  ...(objects.some(o=>(['rolling-domestic-activation-734','rolling-domestic-plan-approval-734','joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734','joint-closeout-evidence-734','dividend-monthly-execution','dividend-monthly-policy'].includes(o.kind)||o.kind==='publication-review'&&JSON.parse(o.text).jointMarketReview734!==undefined))?{approvalGraphVersion:1}:{})},sha=io.hash(canonical(payload));
  const name='portfolio-evidence-manifest-'+cfg.epoch+'-'+sha+'.json';
  const ref=write(name,JSON.stringify({payload,sha}));
  return {ref,refs,reusedObjects,result:{kind:missing.length?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',manifestSha:sha,financialArchiveSha:archiveSha,
@@ -421,13 +437,25 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
  }
  // New manifests explicitly certify direct approval edges. Older manifests
  // retain their original restore contract; never infer complete new coverage.
- if(a.approvalGraphVersion!==undefined){
-  if(a.approvalGraphVersion!==1)fail();
-  for(const {kind,v} of seen.values()){
-   for(const ref of _confirmedBackupApprovalEdges734_(cfg,kind,v)){
-    const linked=seen.get(ref.sha);
-    if(!linked||linked.original.id!==ref.id||linked.original.name!==ref.name)fail();
-   }
+ if(a.approvalGraphVersion!==undefined&&a.approvalGraphVersion!==1)fail();
+ for(const {kind,v} of seen.values()){
+  const monthly=kind==='dividend-monthly-source'&&(v.dividendProvenanceVersion!==undefined||v.executionBindingRef!==undefined||v.policyRef!==undefined);
+  // New monthly evidence must never downgrade to SHA-only RAW coverage by
+  // omitting the manifest's optional legacy approval graph marker.
+  if(a.approvalGraphVersion===undefined&&!monthly)continue;
+  for(const ref of _confirmedBackupApprovalEdges734_(cfg,kind,v)){
+   const linked=seen.get(ref.sha);
+   if(!linked||linked.original.id!==ref.id||linked.original.name!==ref.name)fail();
+  }
+  if(monthly){
+   const execution=seen.get(v.executionBindingSha)?.v,policy=seen.get(v.policySha)?.v,prior=seen.get(v.previousHistoryRef.sha)?.v;
+   const c=_confirmedInputCanonical_;
+   if(!execution||!policy||!prior||c(execution.policyRef)!==c(v.policyRef)||
+      execution.scope!=='SEIBRO_MONTHLY_SOURCE_ONLY'||execution.ownerReviewed!==true||execution.sourceRetentionApproved!==true||
+      execution.legacyEtfExcluded!==true||!/^[a-f0-9]{64}$/.test(execution.legacyEtfExclusionEvidenceSha||'')||
+      policy.scope!=='SEIBRO_MONTHLY_READ_ONLY'||policy.ownerReviewed!==true||policy.sourceEvidenceVerified!==true||policy.readOnly!==true||
+      policy.registeredMasterSha!==v.registeredMasterSha||prior.rowsSha!==v.previousRowsSha||
+      !Array.isArray(prior.rows)||io.hash(c(prior.rows))!==prior.rowsSha)fail();
   }
  }
  // Restore verifies the receipt-to-RAW edge, not just each object's digest.
