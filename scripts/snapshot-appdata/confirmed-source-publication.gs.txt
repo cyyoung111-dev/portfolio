@@ -841,9 +841,17 @@ function _runIndependentScheduledSource734_(request,io){
   else result=io.collectNav({today,code:job.code,from:job.from,to:job.to,closed:job.closed},prior);
   if(!result||!['SOURCE_ONLY','PARTIAL_SOURCE_ONLY','PROVIDER_UNAVAILABLE','NO_PUBLISHED_ROWS','SESSION_NOT_READY','NON_COLLECTION_DAY'].includes(result.outcome)||
      result.confirmed===true||result.sourceEvidenceVerified===true)fail('RESULT');
-  if(!same(_confirmedInputManifest_(io.readPrior(),io.hash).source,source))fail('SOURCE_DRIFT');
   const record={scope:'SOURCE_COLLECTION_ONLY',jobSha,planSha:plan.receiptSha,source,job:spec,observedAt:io.now(),
    outcome:result.outcome,result,confirmed:false,sourceEvidenceVerified:false};
+  try{
+   if(!same(_confirmedInputManifest_(io.readPrior(),io.hash).source,source))fail('SOURCE_DRIFT');
+  }catch(err){
+   // The already captured bytes belong to the original source generation.
+   // Preserve evidence without installing a current receipt or retrying collection.
+   if(Array.isArray(result.retained)&&result.retained.length&&typeof io.retainUnlinkedReceipt==='function')
+    io.retainUnlinkedReceipt(jobSha,record);
+   throw err;
+  }
   const receiptSha=io.saveReceipt(jobSha,record);
   if(!hex(receiptSha))fail('RECEIPT_WRITE');
   results.push({outcome:result.outcome,jobSha,receiptSha});
@@ -1103,6 +1111,23 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
  };
  const readReceipt=key=>{const raw=env.get(prefix+'market_source_'+key);return raw===null?null:read(JSON.parse(raw),'market-source-result');};
  const readPrior=()=>authority.io.lock(()=>authority.io.readCommittedInputs());
+ // Called under the same owner lock as the current-receipt store. Immutable
+ // evidence has no publication authority and may outlive its reviewed plan.
+ function persistReceipt(value){
+  const body=JSON.stringify({...value,epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,kind:'market-source-result'}),
+   sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-market-source-result-'+sha+'.json';
+  let hits=env.find(name);
+  if(!Array.isArray(hits)||hits.length>1)throw Error('INDEPENDENT_SOURCE_LOOKUP');
+  if(!hits.length){const r=env.create(name,body);hits=env.find(name);if(hits.length!==1||hits[0].id!==r.id)throw Error('INDEPENDENT_SOURCE_CREATE');}
+  const ref={id:hits[0].id,name,sha},stored=read(ref,'market-source-result');
+  return {ref,stored};
+ }
+ const hasRetained=value=>Array.isArray(value?.result?.retained)&&value.result.retained.length>0;
+ function retainOnly(key,value,verified){
+  if(!hasRetained(value))return;
+  const {ref,stored}=verified||persistReceipt(value);
+  _ownerPinSupersededMarketReceipt734_(env,cfg,key,ref,stored);
+ }
  const collected=_runIndependentScheduledSource734_({handler,today},{
   hash:env.hash,now:env.now,readPrior,readPlan,
   collectClose(request,job){
@@ -1114,6 +1139,7 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
   },
   collectNav(request,prior){return _ownerCollectIndependentNavRaw734_(request,prior,_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false}));},
   readReceipt,
+  retainUnlinkedReceipt(key,value){return env.withUserLock(()=>retainOnly(key,value));},
   saveReceipt(key,value){
    return env.withUserLock(()=>{
     const planStillCurrent=()=>{
@@ -1122,25 +1148,30 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
        active.scope!=='SOURCE_COLLECTION_ONLY'||!Number.isSafeInteger(active.expiresAt)||env.now()>=active.expiresAt)
       throw Error('INDEPENDENT_SOURCE_PLAN_DRIFT');
     };
-    planStillCurrent();
+    try{planStillCurrent();}catch(err){
+     if(err?.message==='INDEPENDENT_SOURCE_PLAN_DRIFT')retainOnly(key,value);
+     throw err;
+    }
     const prop=prefix+'market_source_'+key,previous=env.get(prop);
     const previousRef=previous===null?null:JSON.parse(previous);
     const old=previousRef===null?null:read(previousRef,'market-source-result');
     if(old&&_sameScheduledSourceReceipt734_(old,value,env.now()))return old.receiptSha;
-    const body=JSON.stringify({...value,epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,kind:'market-source-result'}),
-     sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-market-source-result-'+sha+'.json';
-    let hits=env.find(name);
-    if(!Array.isArray(hits)||hits.length>1)throw Error('INDEPENDENT_SOURCE_LOOKUP');
-    if(!hits.length){const r=env.create(name,body);hits=env.find(name);if(hits.length!==1||hits[0].id!==r.id)throw Error('INDEPENDENT_SOURCE_CREATE');}
-    const ref={id:hits[0].id,name,sha};read(ref,'market-source-result');
-    planStillCurrent();
-    if(env.get(prop)!==previous)throw Error('INDEPENDENT_SOURCE_PLAN_DRIFT');
-    if(old&&old.receiptSha!==ref.sha)_ownerPinSupersededMarketReceipt734_(env,cfg,key,previousRef,old);
-    // Recheck the publication fence after preserving the old pointer.
-    planStillCurrent();
-    if(env.get(prop)!==previous)throw Error('INDEPENDENT_SOURCE_PLAN_DRIFT');
-    env.set(prop,JSON.stringify(ref));if(env.get(prop)!==JSON.stringify(ref))throw Error('INDEPENDENT_SOURCE_READBACK');
-    return sha;
+    const verified=persistReceipt(value),{ref}=verified;
+    try{
+     planStillCurrent();
+     if(env.get(prop)!==previous)throw Error('INDEPENDENT_SOURCE_PLAN_DRIFT');
+     if(old&&old.receiptSha!==ref.sha)_ownerPinSupersededMarketReceipt734_(env,cfg,key,previousRef,old);
+     // Recheck the publication fence after preserving the old pointer.
+     planStillCurrent();
+     if(env.get(prop)!==previous)throw Error('INDEPENDENT_SOURCE_PLAN_DRIFT');
+     env.set(prop,JSON.stringify(ref));if(env.get(prop)!==JSON.stringify(ref))throw Error('INDEPENDENT_SOURCE_READBACK');
+    }catch(err){
+     // A failed current-pointer advance must not orphan newly verified RAW.
+     // Never retry the pointer write or promote this history-only receipt.
+     retainOnly(key,value,verified);
+     throw err;
+    }
+    return ref.sha;
    });
   }
  });

@@ -606,7 +606,7 @@ test('receipt reuse rejects another job, plan, source, observation day or unveri
 });
 
 
-function ownerScheduledReceiptStoreFixture({samePlan=false,driftBefore=false,driftAfterCreate=false,expiredBefore=false,expiredAfterCreate=false,retainedOld=false,failPin=false}={}){
+function ownerScheduledReceiptStoreFixture({samePlan=false,driftBefore=false,driftAfterCreate=false,expiredBefore=false,expiredAfterCreate=false,retainedOld=false,retainedNew=false,retainOnly=false,failPin=false}={}){
  const cfg={epoch:'fixture-epoch',projectId:'fixture-project',cloudAppId:'fixture-app',packageSha:hash('package')};
  const prefix='confirmed_install_'+cfg.epoch+'_',start=Date.parse('2026-12-14T00:00:00Z');
  let now=start,creates=0,writes=0,seq=0;const files=new Map(),props=new Map();
@@ -620,6 +620,7 @@ function ownerScheduledReceiptStoreFixture({samePlan=false,driftBefore=false,dri
  const value={scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,outcome:'SOURCE_ONLY',jobSha,job,source,planSha:b.sha,observedAt:start,result:{outcome:'SOURCE_ONLY'}};
  if(retainedOld)value.result.retained=[{ref:'fixture-raw-reference',rawSha:hash('raw')}];
  const old=store('market-source-result',{...value,planSha:samePlan?b.sha:a.sha,observedAt:start-1});
+ if(retainedNew)value.result.retained=[{ref:'fixture-new-raw-reference',rawSha:hash('new raw')}];
  const key=prefix+'market_source_'+jobSha,planKey=prefix+'market_source_plan_ref';
  props.set(key,JSON.stringify(old));props.set(planKey,JSON.stringify(driftBefore?a:b));
  if(expiredBefore)now=start+2000;
@@ -633,14 +634,16 @@ function ownerScheduledReceiptStoreFixture({samePlan=false,driftBefore=false,dri
   _confirmedInstalledPorts_:()=>({cfg,ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true})},operatingIo:{}}),
   _ownerControlRecordGasEnv1680_:()=>env,_confirmExistingSnapshotTrigger_:()=>{},
   _confirmedInputGasPort_:()=>({}),_makeConfirmedInputAuthority_:()=>({io:{}}),
-  fixtureCore:(req,io)=>({outcome:'FIXTURE',receiptSha:io.saveReceipt(jobSha,value)})
+  fixtureCore:(req,io)=>retainOnly?(io.retainUnlinkedReceipt(jobSha,value),{outcome:'FIXTURE'}):
+   ({outcome:'FIXTURE',receiptSha:io.saveReceipt(jobSha,value)})
  });
  vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8')+'\n_runIndependentScheduledSource734_=fixtureCore;',c);
  const oldBytes=files.get(old.id).text;
  return {run:()=>clone(c._ownerRunScheduledMarketSourceGas734_('runPortfolioMorningKrxBackfill0845',{})),
   counts:()=>[creates,writes],pointer:()=>JSON.parse(props.get(key)).sha,oldSha:old.sha,
   oldPreserved:()=>files.get(old.id)?.text===oldBytes,
-  history:()=>JSON.parse(props.get(prefix+'backup_market_receipt_'+old.sha)||'null'),jobSha};
+  history:()=>JSON.parse(props.get(prefix+'backup_market_receipt_'+old.sha)||'null'),jobSha,
+  histories:()=>[...props].filter(([k])=>k.startsWith(prefix+'backup_market_receipt_')).map(([,v])=>JSON.parse(v))};
 }
 test('owner receipt store preserves old immutable receipt and reuses only same-plan result',()=>{
  const a=ownerScheduledReceiptStoreFixture({samePlan:true});
@@ -1625,4 +1628,38 @@ test('superseded receipt with retained RAW stays reachable before pointer replac
  assert.equal(failed.pointer(),failed.oldSha);assert.equal(failed.oldPreserved(),true);
  const empty=ownerScheduledReceiptStoreFixture();
  empty.run();assert.equal(empty.history(),null);assert.deepEqual(empty.counts(),[1,1]);
+});
+
+test('a post-collection source drift or read failure retains evidence without publishing or recollecting',()=>{
+ const f=fixture(),prior=f.initial,changed={...prior,generation:prior.generation+1},
+  handler='runPortfolioMorningKrxBackfill0845',today='2026-12-14',now=Date.parse(today+'T00:00:00Z');
+ const job={kind:'NAV',handler,runDate:today,runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),
+  code:'F00002',from:'2026-12-11',to:'2026-12-11',closed:[]};
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',receiptSha:hash('plan'),expiresAt:now+3600000,jobs:[job]};
+ for(const mode of ['drift','busy','empty']){
+  let collected=0,published=0,retained=[];
+  const raw={ref:'fixture-exact-raw',rawSha:hash('raw')};
+  const io={hash,now:()=>now,readPlan:()=>plan,readPrior:()=>{
+   if(!collected)return prior;
+   if(mode==='busy')throw Error('INPUT_AUTHORITY_BUSY');
+   return changed;
+  },readReceipt:()=>null,collectClose(){throw Error('unexpected close');},
+   collectNav(){collected++;return {outcome:'SOURCE_ONLY',confirmed:false,retained:mode==='empty'?[]:[raw]};},
+   saveReceipt(){published++;throw Error('unexpected publish');},
+   retainUnlinkedReceipt(k,v){retained.push(clone({k,v}));}};
+  assert.throws(()=>ctx._runIndependentScheduledSource734_({handler,today},io),mode==='busy'?/INPUT_AUTHORITY_BUSY/:/SOURCE_DRIFT/);
+  assert.equal(collected,1);assert.equal(published,0);assert.equal(retained.length,mode==='empty'?0:1);
+  if(retained.length){assert.deepEqual(retained[0].v.source,manifest(prior).source);assert.equal(retained[0].v.jobSha,retained[0].k);
+   assert.deepEqual(retained[0].v.result.retained,[raw]);assert.equal(retained[0].v.confirmed,false);}
+ }
+});
+test('retained new RAW remains history-only when the reviewed plan drifts before or after receipt creation',()=>{
+ for(const options of [{driftBefore:true},{expiredBefore:true},{driftAfterCreate:true},{expiredAfterCreate:true},{retainOnly:true}]){
+  const f=ownerScheduledReceiptStoreFixture({...options,retainedNew:true});
+  if(options.retainOnly)assert.equal(f.run().outcome,'FIXTURE');
+  else assert.throws(()=>f.run(),/INDEPENDENT_SOURCE_PLAN_DRIFT/);
+  assert.equal(f.pointer(),f.oldSha);assert.equal(f.oldPreserved(),true);
+  assert.deepEqual(f.counts(),[1,1]);assert.equal(f.histories().length,1);
+  assert.notEqual(f.histories()[0].ref.sha,f.oldSha);assert.equal(f.histories()[0].jobSha,f.jobSha);
+ }
 });
