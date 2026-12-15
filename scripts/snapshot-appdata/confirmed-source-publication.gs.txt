@@ -3973,3 +3973,70 @@ function _prepareJointScheduledCashCandidate734_(env,cfg,prior,date,backup,io){
  return {outcome:'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED',date,source,nextSource:next.source,controlSha:before.controlSha,
   data,evidence,proofs,continuity,impacts,evidenceSha,impactSha:env.hash(c(impacts)),publicationAuthorized:false};
 }
+
+// Evidence only: extend an anchored verified nightly backup across midnight
+// using the existing authenticated writer refreshes. No new schedule, no
+// credential, price, input, approval or financial head is written here.
+function _advanceJointCloseoutContinuity734_(env,cfg,checkpoint,next){
+ const c=_confirmedInputCanonical_,eq=(a,b)=>c(a)===c(b),hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ const fail=k=>{throw Error('JOINT_CLOSEOUT_CONTINUITY734_'+k);};
+ const now=env.now(),valid=(w)=>!!w&&['epoch','projectId','cloudAppId','packageSha'].every(k=>w[k]===cfg[k]);
+ if(env.projectId()!==cfg.projectId||!valid(checkpoint)||!valid(next)||
+    !hex(checkpoint.archiveSha)||!hex(checkpoint.inputObjectSha)||!hex(checkpoint.source?.manifestSha)||
+    !hex(next.previousControlSha)||!hex(next.controlSha)||next.triggerVerified!==true||
+    !['RENEWED','UNCHANGED_NOT_DUE'].includes(next.outcome)||next.mode!=='CONFIRMED'||
+    !Number.isSafeInteger(next.at)||next.at>now||!Number.isSafeInteger(next.expiresAt)||next.expiresAt<=next.at||
+    !eq(next.source,checkpoint.source)||next.inputObjectSha!==checkpoint.inputObjectSha)fail('ANCHOR');
+ if(checkpoint.state==='MIDNIGHT_VERIFIED')return checkpoint;
+ if(checkpoint.state!=='TRACKING'||!Number.isSafeInteger(checkpoint.coveredThrough)||!Number.isSafeInteger(checkpoint.lastAt)||
+    next.at<checkpoint.lastAt||next.at>=checkpoint.coveredThrough||
+    (next.previousControlSha!==checkpoint.lastControlSha&&next.controlSha!==checkpoint.lastControlSha)||
+    (next.outcome==='UNCHANGED_NOT_DUE'&&next.previousControlSha!==next.controlSha)||
+    next.expiresAt<checkpoint.coveredThrough)fail('CONTINUITY_GAP');
+ const midnight=Date.parse(checkpoint.date+'T00:00:00+09:00')+86400000;
+ if(!Number.isSafeInteger(midnight)||checkpoint.startedAt>=midnight||checkpoint.startedAt>checkpoint.lastAt)fail('MIDNIGHT');
+ const sealed=next.at>=midnight;
+ const witnessSha=env.hash(c({previous:checkpoint.witnessSha,next:{at:next.at,expiresAt:next.expiresAt,
+  from:next.previousControlSha,to:next.controlSha,outcome:next.outcome}}));
+ return {...checkpoint,state:sealed?'MIDNIGHT_VERIFIED':'TRACKING',lastAt:next.at,
+  lastControlSha:next.controlSha,coveredThrough:next.expiresAt,witnessSha,...(sealed?{observedThrough:next.at}:{})};
+}
+function _recordJointNaturalLeaseGas734_(env,cfg,before,priorControlRef,receipt,readVerifiedLease){
+ // This is not a public app function or an alternate refresh trigger.
+ // It is called after provider readback by the existing natural refresh.
+ if(receipt?.triggerVerified!==true||receipt.mode!=='CONFIRMED'||before?.pending!==false)return;
+ const at=Date.parse(receipt.at),now=env.now(),local=new Date(now+32400000).toISOString(),hh=local.slice(11,13);
+ if(hh!=='22'&&hh!=='23'&&hh!=='00')return;
+ if(!Number.isFinite(at)||at>now||receipt.sourceGeneration!==before.source?.sourceGeneration)return;
+ const date=hh==='00'?new Date(now+32400000-86400000).toISOString().slice(0,10):local.slice(0,10);
+ if(date<'2026-12-15'||typeof readVerifiedLease!=='function')return;
+ const root='confirmed_install_'+cfg.epoch+'_',key=root+'joint_auto_closeout_'+date+'_continuity';
+ return env.withUserLock(()=>{
+  const raw=env.get(key),pin=JSON.parse(raw||'null');
+  if(!pin||pin.state==='MIDNIGHT_VERIFIED')return;
+  if(JSON.parse(env.get(root+'control_ref')||'null')?.sha!==receipt.controlSha)return;
+  const verifiedUntil=readVerifiedLease();
+  if(!Number.isSafeInteger(verifiedUntil)||verifiedUntil<=at||verifiedUntil>receipt.expiresAt)return;
+  const witness={...Object.fromEntries(['epoch','projectId','cloudAppId','packageSha'].map(k=>[k,cfg[k]])),
+   at,expiresAt:verifiedUntil,outcome:receipt.outcome,mode:receipt.mode,triggerVerified:receipt.triggerVerified,
+   source:before.source,inputObjectSha:before.head?.input?.sha,controlSha:receipt.controlSha,previousControlSha:priorControlRef.sha};
+  const next=_advanceJointCloseoutContinuity734_(env,cfg,pin,witness),body=JSON.stringify(next);
+  if(env.get(key)!==raw||JSON.parse(env.get(root+'control_ref')||'null')?.sha!==receipt.controlSha)throw Error('JOINT_CLOSEOUT_CONTINUITY734_DRIFT');
+  env.set(key,body);if(env.get(key)!==body)throw Error('JOINT_CLOSEOUT_CONTINUITY734_READBACK');
+ });
+}
+function _readJointCloseoutContinuity734_(env,cfg,continuity,before){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ const date=continuity?.date,midnight=Date.parse(date+'T00:00:00+09:00')+86400000;
+ if(!Number.isSafeInteger(midnight)||before?.pending!==false||before?.singleWriter!==true||!hex(before?.controlSha))return null;
+ const root='confirmed_install_'+cfg.epoch+'_',key=root+'joint_auto_closeout_'+date+'_continuity';
+ const raw=env.get(key),pin=JSON.parse(raw||'null'),active=JSON.parse(env.get(root+'control_ref')||'null');
+ if(!pin||pin.state!=='MIDNIGHT_VERIFIED'||!['epoch','projectId','cloudAppId','packageSha'].every(k=>pin[k]===cfg[k])||
+    env.projectId()!==cfg.projectId||pin.date!==date||pin.archiveSha!==continuity.archiveRef?.sha||
+    pin.inputObjectSha!==continuity.inputObjectSha||pin.startedAt!==continuity.capturedAt||
+    !same(pin.source,continuity.source)||!same(pin.source,before.source)||active?.sha!==before.controlSha||
+    !hex(pin.witnessSha)||!hex(pin.lastControlSha)||!Number.isSafeInteger(pin.observedThrough)||pin.observedThrough<midnight||
+    pin.observedThrough>env.now()||pin.observedThrough>=pin.coveredThrough||env.get(key)!==raw)return null;
+ return {verified:true,proofSha:env.hash(c(pin)),date,archiveSha:pin.archiveSha,source:pin.source,
+  controlSha:before.controlSha,coveredThrough:pin.observedThrough};
+}

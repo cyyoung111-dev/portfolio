@@ -297,3 +297,30 @@ test('scheduled joint recovery reconciles an uncertain Writer without a second p
  assert.equal(run().outcome,'VERIFIED_READBACK');assert.equal(calcs,2);
  assert.equal(run().outcome,'ALREADY_VERIFIED');assert.equal(writes,1);assert.equal(calcs,2);
 });
+
+test('joint closeout requires overlapping authenticated natural Writer leases and a real observation after midnight',()=>{
+ const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ v._confirmedInputCanonical_=JSON.stringify;
+ const start=Date.parse('2026-12-15T22:30:00+09:00'),mid=Date.parse('2026-12-16T00:00:00+09:00');
+ const date='2026-12-15',inputObjectSha=hash('input');let now=mid+60*60000;const env={projectId:()=>cfg.projectId,hash,now:()=>now};
+ const p={...cfg,date,state:'TRACKING',startedAt:start,lastAt:start,lastControlSha:hash('c0'),coveredThrough:start+35*60000,
+  archiveSha:hash('archive'),inputObjectSha,source,witnessSha:hash('anchor')};
+ const w=(at,expiresAt,a,b,more={})=>({...cfg,at,expiresAt,previousControlSha:hash(a),controlSha:hash(b),
+   source,inputObjectSha,mode:'CONFIRMED',triggerVerified:true,outcome:'RENEWED',...more});
+ const f=(x,y)=>v._advanceJointCloseoutContinuity734_(env,cfg,x,y);
+ assert.throws(()=>f(p,w(start+35*60000,mid+60000,'c0','c1')),/CONTINUITY_GAP/);
+ assert.throws(()=>f(p,w(start+30*60000,mid+60000,'bad','c1')),/CONTINUITY_GAP/);
+ assert.throws(()=>f(p,w(start+30*60000,mid+60000,'c0','c1',{source:next})),/ANCHOR/);
+ assert.throws(()=>f(p,w(start+30*60000,mid+60000,'c0','c1',{triggerVerified:false})),/ANCHOR/);
+ let t=f(p,w(start+30*60000,start+70*60000,'c0','c1'));
+ t=f(t,w(start+60*60000,mid+15*60000,'c1','c2'));
+ assert.equal(t.state,'TRACKING');
+ t=f(t,w(mid+60000,mid+15*60000,'c2','c2',{outcome:'UNCHANGED_NOT_DUE'}));
+ assert.equal(t.state,'MIDNIGHT_VERIFIED');assert.equal(t.observedThrough,mid+60000);
+ const props={['confirmed_install_'+cfg.epoch+'_control_ref']:JSON.stringify({sha:hash('current')}),
+  ['confirmed_install_'+cfg.epoch+'_joint_auto_closeout_'+date+'_continuity']:JSON.stringify(t)};
+ env.get=k=>props[k]??null;
+ const cap={date,capturedAt:start,archiveRef:{sha:p.archiveSha},inputObjectSha,source};
+ assert.equal(v._readJointCloseoutContinuity734_(env,cfg,cap,{source,pending:false,singleWriter:true,controlSha:hash('current')}).coveredThrough,mid+60000);
+ assert.equal(v._readJointCloseoutContinuity734_(env,cfg,{...cap,archiveRef:{sha:hash('bad')}},{source,pending:false,singleWriter:true,controlSha:hash('current')}),null);
+});

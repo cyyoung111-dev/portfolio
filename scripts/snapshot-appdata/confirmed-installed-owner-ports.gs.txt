@@ -472,8 +472,23 @@ function _makeConfirmedInstalledOwnerPorts_(env){
      result.ref?.name!=='portfolio-backup-'+cfg.epoch+'-'+result.archiveSha+'.json'||
      !hex(result.archiveSha)||!id(result.ref?.id)||!hex(head?.head?.input?.sha)||
      !same(head.head,result.head)||head.pending!==false||!hex(head?.source?.manifestSha))fail('JOINT_CLOSEOUT');
-  return _pinJointScheduledArtifact734_(env,cfg,'closeout',date,{date,capturedAt,source:head.source,
+  const before=control(),current=json(prefix+'control_ref'),
+   validUntil=Math.min(before.expiresAt,record(before.fenceRef,'fence').expiresAt,record(before.exclusionRef,'exclusion').expiresAt);
+  if(!hex(current?.sha)||before.mode!=='CONFIRMED'||!before.routeActive||!before.writesOpen||validUntil<=capturedAt)
+   fail('JOINT_CLOSEOUT_CONTROL');
+  const pinned=_pinJointScheduledArtifact734_(env,cfg,'closeout',date,{date,capturedAt,source:head.source,
    archiveRef:{...result.ref,sha:result.archiveSha},inputObjectSha:head.head.input.sha});
+  const key=prefix+'joint_auto_closeout_'+date+'_continuity';
+  if(pinned.outcome==='PINNED'&&prop(key)===null){
+   const anchor={...Object.fromEntries(['epoch','projectId','cloudAppId','packageSha'].map(k=>[k,cfg[k]])),
+    date,state:'TRACKING',startedAt:capturedAt,lastAt:capturedAt,lastControlSha:current.sha,
+    coveredThrough:validUntil,archiveSha:result.archiveSha,inputObjectSha:head.head.input.sha,source:head.source};
+   const body=JSON.stringify({...anchor,witnessSha:hash(_confirmedInputCanonical_(anchor))});
+   if(json(prefix+'control_ref').sha!==current.sha)fail('JOINT_CLOSEOUT_CONTROL_DRIFT');
+   env.set(key,body);
+   if(prop(key)!==body)fail('JOINT_CLOSEOUT_ANCHOR_READBACK');
+  }
+  return pinned;
  }
  const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,pinJointBackupCloseout,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,verifyPublicationWriteAuthority,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,readBackupEvidenceCapture,
   openExternalBackup:env.openExternalBackup,listOwnerTriggers:env.listOwnerTriggers,runNonce:env.nonce,
