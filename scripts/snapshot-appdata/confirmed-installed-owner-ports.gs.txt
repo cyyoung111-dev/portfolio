@@ -620,9 +620,9 @@ function _confirmedInstalledOwnerPorts_(){
  return _makeConfirmedInstalledOwnerPorts_({
   projectId:()=>ScriptApp.getScriptId(),hash,hashBase64,openExternalBackup,
   listBackupCollectionReceipts(prefix){
-   const all=props.getProperties(),start=prefix+'market_source_';
-   return Object.keys(all).filter(k=>k.startsWith(start)&&/^[a-f0-9]{64}$/.test(k.slice(start.length)))
-    .sort().map(k=>({jobSha:k.slice(start.length),ref:JSON.parse(all[k])}));
+   const all=props.getProperties(),starts=[prefix+'market_source_',prefix+'backup_standalone_'];
+   return starts.flatMap(start=>Object.keys(all).filter(k=>k.startsWith(start)&&/^[a-f0-9]{64}$/.test(k.slice(start.length)))
+    .sort().map(k=>({jobSha:k.slice(start.length),ref:JSON.parse(all[k])})));
   },
   findBackupEvidence(kind,sha,epoch){
    if(kind!=='market-source-result'||!/^[a-f0-9]{64}$/.test(sha||'')||

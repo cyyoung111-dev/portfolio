@@ -151,7 +151,7 @@ function _ownerKmbFxReviewContext734_(env,owner,authority,expected,request){
  }
  return {read,issue,inspect,same,current};
 }
-function _ownerCollectReviewedKmbFx734_(env,owner,authority,expected,request,collect,encodeRaw,hashBytes){
+function _ownerCollectReviewedKmbFx734_(env,owner,authority,expected,request,collect,encodeRaw,hashBytes,pinRaw){
  const c=_ownerKmbFxReviewContext734_(env,owner,authority,expected,request);
  const cap=owner.ownerIo.withVerifiedReadFence(()=>{
   const {before}=c.inspect(),prior=authority.io.lock(()=>authority.io.readCommittedInputs());
@@ -169,6 +169,7 @@ function _ownerCollectReviewedKmbFx734_(env,owner,authority,expected,request,col
   if(!c.same(c.inspect().before,cap.before))throw Error('OWNER_KMB_FX_DRIFT');
   const rawRef=c.issue('kmb-fx-source',{scope:'KMB_MAR_SOURCE_ONLY',provider:'KMB_MAR_2026',expectedSource:request.expectedSource,
    closed:request.closed,calendarEvidenceSha:request.calendarEvidenceSha,...retained.meta,base64:retained.base64});
+  if(typeof pinRaw==='function')pinRaw(rawRef);
   return {outcome:result.status,rawRef,linked:false};
  });
 }
@@ -546,7 +547,8 @@ function _ownerRunScheduledKmbFxGas734_(handler,event){
  const request={ownerReviewed:true,target:today,expectedSource:cap.source,calendarEvidenceSha:proof.ref.sha,
   closed:proof.body.closed,expiresAt:Math.min(policy.expiresAt,proof.body.expiresAt),sourceMode:'KMB_DATED_HTML_MAR_2026'};
  const codec=_dec18KmbGasCodec734_(),r=_ownerCollectReviewedKmbFx734_(env,owner,a,cap.expected,request,
-  _ownerCollectKmbDatedMar734_,b=>Utilities.base64Encode(b),codec.hashBytes);
+  _ownerCollectKmbDatedMar734_,b=>Utilities.base64Encode(b),codec.hashBytes,
+  ref=>_confirmedPinStandaloneEvidence734_(env,cfg,ref));
  if(!r.rawRef||!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(r.outcome))return r;
  const outcome=rolling?'KMB_ROLLING_SOURCE_CHECKED':'KMB_PILOT_SOURCE_CHECKED';
  const publication=_ownerPublishDec18MarketGas734_(handler,{outcome,rawRef:r.rawRef,...(rolling?{policySha:policy.policySha}:{})});

@@ -416,6 +416,8 @@ function _ownerRunSeibroMonthlyReadGas734_(){
      env.now()>=binding.expiresAt||before.pending!==false||
      canon(before.source)!==canon(result.source)||
      canon(JSON.parse(env.get(root+'dividend_history_ref')||'null'))!==canon(result.historyRef))fail();
-  return _ownerRetainSeibroMonthlyEvidence734_(env,cfg,ref,binding.policyRef,result,codec,read);
+  const retained=_ownerRetainSeibroMonthlyEvidence734_(env,cfg,ref,binding.policyRef,result,codec,read);
+  _confirmedPinStandaloneEvidence734_(env,cfg,retained.evidenceRef);
+  return retained;
  });
 }

@@ -490,3 +490,32 @@ test('more than 350 pinned receipts keep mandatory evidence and bounded fair con
  assert.ok(p2.requiredReceipts.every(r=>!old.has(r.ref.sha)));
  assert.ok(p2.members.length<=2);
 });
+
+test('unpublished standalone FX and monthly dividend RAW join bounded evidence cycles without financial publication',()=>{
+ const f=cycleFixture(),raw=Buffer.from('exact monthly source'),rawSha=hash(raw),rowsSha=hash('rows');
+ const fx=f.put('kmb-fx-source',{scope:'KMB_MAR_SOURCE_ONLY',provider:'KMB_MAR_2026',rawSha,base64:raw.toString('base64')});
+ const dividend=f.put('dividend-monthly-source',{scope:'SEIBRO_MONTHLY_SOURCE_ONLY',executionBindingSha:hash('bind'),
+  policySha:hash('policy'),source:{manifestSha:hash('source')},previousHistoryRef:{sha:hash('prior')},
+  registeredMasterSha:hash('master'),status:'PREPARED_NOT_STORED',capturedAt:1,targetCount:1,
+  results:[{code:'123456',isin:'KR123',from:'2026-01-01',to:'2026-12-10',rawSha,candidateRowsSha:rowsSha}],
+  sources:[{identity:{code:'123456',isin:'KR123'},from:'2026-01-01',to:'2026-12-10',rawSha,rowsSha,responseBytes:raw.length,base64:raw.toString('base64')}]});
+ const props=new Map(),env={get:k=>props.get(k)??null,set:(k,v)=>props.set(k,v)};
+ for(const ref of [fx,dividend,fx])ctx._confirmedPinStandaloneEvidence734_(env,f.cfg,ref);
+ assert.equal(props.size,2);
+ f.io.pendingMarketReceipts=[...props.values()].map(s=>{const ref=JSON.parse(s);return {ref,jobSha:ref.sha};});
+ const first=f.run();assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ assert.equal(first.newVerifiedReceipts,2);
+ const set=JSON.parse(f.store.read(f.checkpoint()).text);
+ const restored=ctx._openConfirmedPortableEvidenceSet734_(f.cfg,set,f.versioned,{...f.io,read(){throw Error('live forbidden');}});
+ assert.equal(restored.coveredReceipts,2);assert.equal(restored.complete,true);
+ const next=f.run({archive:'next finance'});assert.equal(next.previouslyVerifiedReceipts,2);assert.equal(next.newVerifiedReceipts,0);
+ const invalid=JSON.parse(f.records.get(dividend.id).text);
+ invalid.sources[0].base64=Buffer.from('corrupt source').toString('base64');
+ const corrupted=f.put('dividend-monthly-source',invalid);
+ f.io.pendingMarketReceipts=[{ref:corrupted,jobSha:corrupted.sha}];
+ const partial=f.run({archive:'bad raw'});assert.equal(partial.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');
+ assert.equal(partial.newVerifiedReceipts,0);assert.equal(partial.missingSources,1);
+ assert.throws(()=>ctx._confirmedPinStandaloneEvidence734_(env,f.cfg,f.raw),/EVIDENCE_PIN_KIND/);
+ const key=[...props.keys()].find(k=>k.endsWith(fx.sha));props.set(key,JSON.stringify({...fx,id:'different-fixture-id'}));
+ assert.throws(()=>ctx._confirmedPinStandaloneEvidence734_(env,f.cfg,fx),/EVIDENCE_PIN_CONFLICT/);
+});
