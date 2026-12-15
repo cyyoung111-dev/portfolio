@@ -232,20 +232,33 @@ function _saveConfirmedPortableEvidence734_(cfg,archiveSha,head,backup,io){
  const plan=_confirmedPortableEvidencePlan734_(cfg,io.roots,io);
  return _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,plan).result;
 }
-function _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,plan,onReadback){
+function _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,plan,onReadback,reuse){
  const canonical=_confirmedInputCanonical_;
  if(!/^[a-f0-9]{64}$/.test(archiveSha||'')||!head?.source||
     typeof backup?.create!=='function'||typeof backup.read!=='function'||typeof io?.assertStable!=='function')
   throw Error('CONFIRMED_EVIDENCE_PORT');
  const {objects,missing}=plan;
  io.assertStable();
- function write(name,text){
+ let reusedObjects=0;
+ function write(name,text,object=false){
+  // A previously byte-verified immutable object can be reused after its
+  // exact external file/version was checked in this cycle, or after a fresh
+  // readback in an earlier member of this same cycle. Manifests are excluded.
+  const cached=object&&reuse?.get(name);
+  if(cached){
+   if(io.hash(text)!==name.slice(-69,-5))throw Error('CONFIRMED_EVIDENCE_HASH');
+   const f={name,text,version:cached.version};
+   if(onReadback)onReadback(cached.ref,f);
+   reusedObjects++;
+   return cached.ref;
+  }
   const combined=typeof backup.createVerified==='function',pair=combined?
    (onReadback&&typeof backup.createVersionedEvidence==='function'?backup.createVersionedEvidence(name,text):backup.createVerified(name,text)):null;
   const ref=combined?pair?.ref:backup.create(name,text),f=combined?pair?.stored:ref&&backup.read(ref);
   if(!ref||typeof ref.id!=='string'||!ref.id||ref.name!==name||f?.name!==name||f.text!==text)throw Error('CONFIRMED_EVIDENCE_READBACK');
   const normalized={id:ref.id,name};
   if(onReadback)onReadback(normalized,f);
+  if(object&&reuse)reuse.set(name,{ref:normalized,version:f.version??null});
   return normalized;
  }
  const refs=[];
@@ -253,9 +266,10 @@ function _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,p
   const group=objects.slice(i,i+8),names=group.map(o=>'portfolio-evidence-object-'+cfg.epoch+'-'+o.ref.sha+'.json');
   // Optional, bounded positive lookup only. Actual readback is still required
   // for each existing object; misses use the normal exact create guard.
-  if(typeof backup.prepareExistingEvidence==='function')backup.prepareExistingEvidence(names);
+  const uncached=names.filter(n=>!reuse?.has(n));
+  if(uncached.length&&typeof backup.prepareExistingEvidence==='function')backup.prepareExistingEvidence(uncached);
   for(let j=0;j<group.length;j++){
-   const o=group[j],archived=write(names[j],o.text);
+   const o=group[j],archived=write(names[j],o.text,true);
    refs.push({original:o.ref,kind:o.kind,archived});
   }
  }
@@ -266,7 +280,7 @@ function _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,p
   financialArchiveSha:archiveSha,refs,missing,readOnly:true},sha=io.hash(canonical(payload));
  const name='portfolio-evidence-manifest-'+cfg.epoch+'-'+sha+'.json';
  const ref=write(name,JSON.stringify({payload,sha}));
- return {ref,refs,result:{kind:missing.length?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',manifestSha:sha,financialArchiveSha:archiveSha,
+ return {ref,refs,reusedObjects,result:{kind:missing.length?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',manifestSha:sha,financialArchiveSha:archiveSha,
   sourceGeneration:head.source.sourceGeneration,objects:refs.length,missingSources:missing.length,readOnly:true,externalReadback:true}};
 }
 
@@ -387,7 +401,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   bySha.set(r.ref.sha,r);
  }
  const key=r=>r.jobSha+':'+r.ref.sha;
- const seen=new Set(),covered=new Set(),witnesses=[];
+ const seen=new Set(),covered=new Set(),witnesses=[],reusableObjects=new Map();
  let cursor='',witnessCursor='';
  if(priorRef!==null){
   if(!id(priorRef.id)||!hex(priorRef.sha)||priorRef.name!==stem+priorRef.sha+'.json')fail();
@@ -423,6 +437,14 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
    witnessCursor=w.member.sha;
    if(!backup.verifyEvidenceVersions(w.files))continue;
    witnesses.push(w);
+   // The same version verification also covers immutable object bytes used
+   // by a new manifest, even if that manifest has a different financial head.
+   for(const f of w.files){
+    if(!f.ref.name.startsWith('portfolio-evidence-object-'+cfg.epoch+'-'))continue;
+    const previous=reusableObjects.get(f.ref.name);
+    if(previous&&(!same(previous.ref,f.ref)||previous.version!==f.version))fail();
+    reusableObjects.set(f.ref.name,{ref:f.ref,version:f.version});
+   }
    applicable.forEach(x=>covered.add(x.ref.sha));
   }
  }
@@ -447,8 +469,9 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const primary=_confirmedPortableEvidencePlan734_(cfg,io.roots,{...io,pendingMarketReceipts:selected});
  const bound=plan=>plan.objects.reduce((n,o)=>n+o.text.length,0);
  const base=_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,primary,
-  (ref,f)=>captured.set(ref.id,f));
+  (ref,f)=>captured.set(ref.id,f),reusableObjects);
  active.push({plan:primary,member:{sha:base.result.manifestSha,ref:base.ref},refs:base.refs});
+ let reusedExternalObjects=base.reusedObjects;
  const overflowCandidates=selected.filter(r=>primary.missing.includes(r.ref.sha));
  const started=typeof io.startedAt==='number'?io.startedAt:null;
  const mayStart=()=>started===null||typeof io.now!=='function'||io.now()-started<180000;
@@ -460,8 +483,9 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
    pendingMarketReceipts:overflowCandidates,evidenceCycleMaxBytes:24000000-bound(primary)});
   if(extra.objects.some(x=>selectedSet.has(x.ref.sha))){
    const next=_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,extra,
-    (ref,f)=>captured.set(ref.id,f));
+    (ref,f)=>captured.set(ref.id,f),reusableObjects);
    active.push({plan:extra,member:{sha:next.result.manifestSha,ref:next.ref},refs:next.refs});
+   reusedExternalObjects+=next.reusedObjects;
   }
  }
  const currentReceipts=new Set();
@@ -470,8 +494,9 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const initial={schema:'portfolio-evidence-set-v1',epoch:cfg.epoch,source:head.source,financialArchiveSha:archiveSha,
   members:active.map(x=>x.member),requiredReceipts,readOnly:true};
  const pack=payload=>({payload,sha:io.hash(canonical(payload))});
- // These are actual independent external readbacks obtained by createVerified,
- // not the transient candidate bytes. Use them once instead of another media GET.
+ // Each object is backed by an independent external readback, either fresh
+ // or exact-version verified this cycle and matched to the current source SHA.
+ // Manifests always use fresh external readback. No additional media GET.
  const verified=_openConfirmedPortableEvidenceSet734_(cfg,pack(initial),{read:ref=>{
   const f=captured.get(ref.id);return f?.name===ref.name?f:null;
  }},io);
@@ -500,5 +525,5 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  return {kind:unresolved?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',
   setSha:set.sha,financialArchiveSha:archiveSha,manifestSha:base.result.manifestSha,sourceGeneration:head.source.sourceGeneration,
   objects:verified.objects,members:verified.members,previouslyVerifiedReceipts:covered.size,newVerifiedReceipts:verified.coveredReceipts,
-  missingSources:unresolved,readOnly:true,externalReadback:true};
+  missingSources:unresolved,reusedExternalObjects,readOnly:true,externalReadback:true};
 }

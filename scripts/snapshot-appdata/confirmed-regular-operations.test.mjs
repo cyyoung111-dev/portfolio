@@ -405,6 +405,35 @@ test('verified split covers 52 current plus 38 new, is independently recoverable
  const requeued=f.run();assert.equal(requeued.previouslyVerifiedReceipts,0);
  assert.equal(requeued.newVerifiedReceipts,1);assert.equal(seen>=1,true);
 });
+test('split backup reuses independently verified immutable objects across members and exact versions',()=>{
+ const f=cycleFixture(),writes=[];
+ const create=f.versioned.createVerified;
+ f.versioned.createVerified=(name,text)=>{writes.push(name);return create(name,text);};
+ f.io.roots.push(...Array.from({length:45},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ const candidate=f.add(405,37),receipt=JSON.parse(f.io.read(candidate.ref).text);
+ const shared=JSON.parse(receipt.result.retained[0].ref);
+ f.io.roots.push(shared);f.io.pendingMarketReceipts=[candidate];
+ const name='portfolio-evidence-object-'+f.cfg.epoch+'-'+shared.sha+'.json';
+ const first=f.run();
+ assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ assert.equal(first.members,2);assert.equal(first.reusedExternalObjects,1);
+ assert.equal(writes.filter(n=>n===name).length,1);
+ const saved=JSON.parse(f.store.read(f.checkpoint()).text);
+ assert.equal(ctx._openConfirmedPortableEvidenceSet734_(f.cfg,saved,f.versioned,{...f.io,
+  read(){throw Error('live source forbidden');}}).complete,true);
+ writes.length=0;
+ const next=f.run({archive:'new head'});
+ assert.equal(next.previouslyVerifiedReceipts,1);
+ assert.equal(next.reusedExternalObjects,1);
+ assert.equal(writes.filter(n=>n===name).length,0);
+ const sharedFile=f.outside.get(name);
+ f.versions.set(sharedFile.ref.id,'2');
+ writes.length=0;
+ const fallback=f.run({archive:'newer head'});
+ assert.equal(fallback.previouslyVerifiedReceipts,0);
+ assert.equal(fallback.newVerifiedReceipts,1);
+ assert.equal(writes.filter(n=>n===name).length,1);
+});
 test('bounded continuation prioritizes new exact receipts, reports remaining candidates and does not advance an interrupted checkpoint',()=>{
  const f=cycleFixture(),r=Array.from({length:27},(_,i)=>f.add(i+1,1));
  f.io.pendingMarketReceipts=r;
