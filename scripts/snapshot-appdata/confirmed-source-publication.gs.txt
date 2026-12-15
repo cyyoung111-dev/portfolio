@@ -3811,8 +3811,29 @@ function _ownerInspectJointScheduledCashGas734_(handler,event){
   (plan.jobs.some(j=>j.kind==='CLOSE'&&j.targetDate===today&&j.runDayStatus==='OPEN')?[today]:[]);
  const days=[];
  for(const date of dates.slice(0,2)){
-  const p=_inspectJointScheduledCashEvidence734_(env,cfg,prior,date,initial.backup);
-  days.push({date,outcome:p.outcome,evidenceSha:p.evidenceSha,missing:p.missing});
+  if(date>=today){
+   const p=_inspectJointScheduledCashEvidence734_(env,cfg,prior,date,initial.backup);
+   days.push({date,outcome:p.outcome,evidenceSha:p.evidenceSha,missing:p.missing});
+   continue;
+  }
+  const pointer=JSON.parse(initial.control||'null');
+  if(!pointer?.sha)return {outcome:'JOINT_INSPECTION_CONTROL_MISSING',days:[]};
+  const snapshotDates=a.io.lock(()=>[...new Set(a.io.readState().rows.map(r=>r[0]))].sort());
+  const key=root+'joint_market734_'+date;
+  if(env.get(key)!==null){days.push({date,outcome:'JOINT_ALREADY_ATTEMPTED',missing:[]});continue;}
+  const candidate=_prepareJointScheduledCashCandidate734_(env,cfg,prior,date,initial.backup,{
+   inspect(){
+    const live=a.inspect();
+    return {source:live.source,pending:live.pending,singleWriter:env.get(root+'control_ref')===initial.control&&
+     env.get(root+'market_source_plan_ref')===initial.plan&&same(live.head,initial.before.head),
+     controlSha:JSON.parse(env.get(root+'control_ref')||'null')?.sha,snapshotDates,
+     priorAttempt:env.get(key)===null?'NOT_STARTED':'UNCERTAIN'};
+   },
+   calculate:_makeConfirmedFinancialCalculator_(),
+   verifyCloseoutContinuity:(continuity,before)=>_readJointCloseoutContinuity734_(env,cfg,continuity,before)
+  });
+  days.push({date,outcome:candidate.outcome,missing:candidate.missing||[],
+   evidenceSha:candidate.evidenceSha||null,impactSha:candidate.impactSha||null});
  }
  if(env.get(root+'control_ref')!==initial.control||env.get(root+'market_source_plan_ref')!==initial.plan||!same(a.inspect(),initial.before))
   return {outcome:'JOINT_INSPECTION_SOURCE_MOVED',days:[]};
