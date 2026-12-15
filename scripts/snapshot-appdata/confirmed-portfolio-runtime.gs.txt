@@ -105,7 +105,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   const cap=writer.captureDashboard({action:'read',...auth(req)});
   return dashboardFromCapture(cap);
  }
- function dashboardFromCapture(cap){
+ function dashboardFromCapture(cap,historyStarted){
   let view;
   try{view=readView(cap.head);}catch(err){
    // A view failure can be distinguished from a capture failure in the
@@ -113,22 +113,33 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    if(typeof _confirmedDashboardDiagnostic734_==='function')_confirmedDashboardDiagnostic734_('READ_VIEW');
    throw err;
   }
+  // Share the verified latest-date calculation only within this invocation.
+  const combined=historyStarted!==undefined,reuse={latest:null};
+  let firstHistory=null;
+  if(combined){
+   try{firstHistory=attributionPageFromCapture(cap,view.checkpoint,{offset:0,limit:30},historyStarted,reuse);}catch(_){}
+  }
   let attribution=null;
-  try{attribution=dashboardAttribution(cap,view);}catch(_){}
-  return {view,attribution};
+  try{attribution=dashboardAttribution(cap,view,reuse.latest);}catch(_){}
+  return {view,attribution,...(combined?{firstHistory}:{})};
  }
- function dashboardAttribution(cap,view){
+ function dashboardAttribution(cap,view,prepared){
   if(!view.lastCommitInputMatchesCurrent)return null;
   const date=cap.head.rows.reduce((last,r)=>r[0]>last?r[0]:last,'');
   if(!date)return null;
+  const sorted=rows=>rows.slice().sort((a,b)=>a[1].localeCompare(b[1]));
+  const stored=sorted(cap.head.rows.filter(r=>r[0]===date));
+  const verified=result=>result?.confirmed===true&&result.attribution?.date===date&&
+   Array.isArray(result.rows)&&same(sorted(result.rows),stored)?result.attribution:null;
+  // Preserve the independent latest-day fallback when batch proof fails.
+  if(prepared){
+   try{const value=verified(prepared);if(value)return value;}catch(_){}
+  }
   const data={};for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
   try{
    const result=_makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date,
     calculationVersion:cap.bundle.calculationVersion,manifest:cap.manifest,inputs:data,includeAttribution:true});
-   const sorted=rows=>rows.slice().sort((a,b)=>a[1].localeCompare(b[1]));
-   if(result.confirmed!==true||!result.attribution||
-      !same(sorted(result.rows),sorted(cap.head.rows.filter(r=>r[0]===date))))return null;
-   return result.attribution;
+   return verified(result);
   }catch(_){return null;} // Stored snapshot remains available if decomposition cannot be proven.
  }
  function readAttributionHistory(req){
@@ -144,13 +155,9 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   // One authenticated capture, never shared between requests. Existing
   // SHA, checkpoint and lock checks are delegated to the same writer gate.
   const started=Date.now(),cap=writer.captureDashboard({action:'read',...auth(req)});
-  const dashboard=dashboardFromCapture(cap);
-  // An unavailable history must not hide the separately verified dashboard.
-  let firstHistory=null;
-  try{firstHistory=attributionPageFromCapture(cap,dashboard.view.checkpoint,{offset:0,limit:30},started);}catch(_){}
-  return {...dashboard,firstHistory};
+  return dashboardFromCapture(cap,started);
  }
- function attributionPageFromCapture(cap,checkpoint,req,started){
+ function attributionPageFromCapture(cap,checkpoint,req,started,reuse){
   const capturedAt=Date.now();
   const {total,dates,groups}=_confirmedStoredAttributionPage734_(cap.head.rows,req.offset,req.limit),data={};
   for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
@@ -193,6 +200,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    counts[reason]=(counts[reason]||0)+1;
    return {date,totalPnl,pricePnl,fxPnl,status,reason,...(reason==='STORED_FINANCIAL_FIELDS_MISMATCH'?{fieldCounts:fields}:{})};
   });
+  if(reuse&&req.offset===0&&dates.length)reuse.latest=byDate.get(dates[0])?.result||null;
   return {scope:'REPRODUCED_STORED_DATES_ONLY',checkpoint,total,offset:req.offset,
    nextOffset:req.offset+history.length<total?req.offset+history.length:null,history,reasonCounts:counts,
    timingMs:{capture:Math.max(0,capturedAt-started),prepare:Math.max(0,preparedAt-capturedAt),calculate:Math.max(0,calculatedAt-preparedAt),compare:Math.max(0,Date.now()-calculatedAt)}};

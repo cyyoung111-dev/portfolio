@@ -720,3 +720,35 @@ test('canonical source day validation is invocation-local and repeated source da
  const bad=ledger[0].slice();bad[13]='bad';bad[5]=-1;
  assert.throws(()=>sc._validateConfirmedFinancialLedgerRows_(ledger.concat([bad]),later,x=>{throw Error(x);}),/ROW_INVALID/);
 });
+
+test('combined dashboard reuses verified latest-date batch result, with independent fallback and no writes',()=>{
+ const f=runtimeFixture(),r=f.runtime,base=clone(r.readDashboardForDevice(f.auth)),count=f.count();
+ const orig=f.context._makeConfirmedFinancialCalculator_;
+ const calls=[];let mode='normal';
+ f.context._makeConfirmedFinancialCalculator_=()=>{
+  const calc=orig();
+  return q=>{
+   const batch=Array.isArray(q.attributionDates);calls.push(batch?'batch':'single');
+   if(batch&&mode==='throw')throw Error('fixture batch failure');
+   const result=calc(q);
+   if(batch&&mode==='mismatch')result.history[0].result.rows[0][7]++;
+   return result;
+  };
+ };
+ const read=()=>clone(r.readDashboardWithHistoryForDevice(f.auth));
+ let x=read();
+ assert.deepEqual(calls,['batch']);
+ assert.deepEqual(x.view,base.view);assert.deepEqual(x.attribution,base.attribution);
+ assert.ok(!Object.hasOwn(x.firstHistory,'latest'));
+ calls.length=0;mode='throw';x=read();
+ assert.deepEqual(calls,['batch','single']);assert.deepEqual(x.attribution,base.attribution);
+ assert.deepEqual(x.view,base.view);assert.equal(x.firstHistory.history[0].reason,'CALCULATION_UNVERIFIED');
+ calls.length=0;mode='mismatch';x=read();
+ assert.deepEqual(calls,['batch','single']);assert.deepEqual(x.attribution,base.attribution);
+ assert.equal(x.firstHistory.history[0].reason,'STORED_FINANCIAL_FIELDS_MISMATCH');
+ calls.length=0;mode='normal';assert.throws(()=>r.readDashboardWithHistoryForDevice({...f.auth,credential:'invalid'}),/AUTH_DENIED/);
+ assert.deepEqual(calls,[]);assert.equal(f.count(),count);
+ f.reviseFx();calls.length=0;x=read();
+ assert.deepEqual(calls,['batch']);assert.equal(x.attribution,null);
+ assert.equal(x.firstHistory.history[0].status,'STORED_ROWS_NOT_REPRODUCED');
+});
