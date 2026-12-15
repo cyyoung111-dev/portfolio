@@ -1975,6 +1975,33 @@ function _ownerSelectDec18CollectionPlan734_(env,cfg,check){
 
 // Reconcile the verified 12/14 evidence until the existing approval expires.
 // A collection-only switch can precede this, but cannot bypass the journals.
+// A joint historical recovery does not synthesize a scheduled close journal.
+// Only the exact committed source review, policy and fully read-back impact
+// can supply equivalent close proof for the already approved plan.
+function _dec18JointCloseProof734_(env,cfg,policy,journal,impact){
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ const date='2026-12-14',ref=journal?.reviewRef;
+ if(journal?.state!=='PERSISTED'||journal.targetDate!==date||journal.policySha!==policy.policySha||
+    journal.followupPlanSha!==policy.followupPlanSha||ref?.sha!==impact?.sourceReviewSha||
+    !hex(ref?.sha)||!/^[-A-Za-z0-9_]{15,180}$/.test(ref?.id||'')||
+    ref.name!=='portfolio-owner-'+cfg.epoch+'-publication-review-'+ref.sha+'.json'||
+    !same(journal.source,impact.source)||!Array.isArray(impact.dates)||!impact.dates.includes(date)||
+    !same(journal.impactDates,impact.dates))return null;
+ const raw=env.readAppData(ref);
+ if(raw?.name!==ref.name||typeof raw.text!=='string'||env.hash(raw.text)!==ref.sha)return null;
+ const review=JSON.parse(raw.text),joint=review.jointMarketReview734;
+ if(review.kind!=='publication-review'||['epoch','projectId','cloudAppId','packageSha'].some(k=>review[k]!==cfg[k])||
+    review.ownerReviewed!==true||review.sourceEvidenceVerified!==true||review.policyApproval||
+    joint?.scope!=='EXACT_JOINT_MARKET_DAY734'||joint.date!==date||
+    !hex(joint.reviewSha)||!hex(joint.impactSha)||!hex(joint.controlSha)||!Array.isArray(joint.refs)||
+    !same(joint.refs.map(r=>r.kind).slice().sort(),Object.keys(CONFIRMED_SOURCE_LAYOUT_).sort())||
+    !Array.isArray(review.targets))return null;
+ const device=review.targets.filter(t=>t.route==='DEVICE');
+ if(!same(device.map(t=>t.date).sort(),impact.dates.slice().sort())||
+    device.some(t=>t.confirmed!==true||t.reviewSha!==joint.reviewSha||!same(t.source,impact.source)))return null;
+ return {source:impact.source,sourceReviewSha:ref.sha,impactDates:impact.dates};
+}
 function _ownerAdvanceDec18PlanGas734_(){
  const dayAt=t=>new Date(t+9*3600000).toISOString().slice(0,10),due=t=>/^2026-12-1[4-8]$/.test(dayAt(t));
  if(!due(Date.now()))return {outcome:'TRANSITION_NOT_DUE'};
@@ -1984,7 +2011,8 @@ function _ownerAdvanceDec18PlanGas734_(){
  const root='confirmed_install_'+cfg.epoch+'_',planKey=root+'market_source_plan_ref',markerKey=root+'pilot734_plan_transition';
  const oldSha='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655';
  const seenClose=_dec18ReadBatch734_(env,cfg,'2026-12-14','runDailyPortfolioClose1900');
- if(env.get(markerKey)===null&&seenClose?.complete!==true)return {outcome:'TRANSITION_BATCHES_PENDING'};
+ const jointKey=root+'joint_market734_'+'2026-12-14', jointRaw=env.get(jointKey);
+ if(env.get(markerKey)===null&&seenClose?.complete!==true&&JSON.parse(jointRaw||'null')?.state!=='PERSISTED')return {outcome:'TRANSITION_BATCHES_PENDING'};
  return env.withUserLock(()=>{
   const activeRaw=env.get(planKey),active=JSON.parse(activeRaw||'null'),markerRaw=env.get(markerKey),marker=JSON.parse(markerRaw||'null');
   const policy=_readDec18UnattendedPolicy734_(env,cfg);
@@ -1995,10 +2023,11 @@ function _ownerAdvanceDec18PlanGas734_(){
   if(marker&&nextActive)return {outcome:'TRANSITION_ALREADY_VERIFIED'};
   const morning=_dec18ReadBatch734_(env,cfg,'2026-12-14','runPortfolioMorningKrxBackfill0845');
   const close=_dec18ReadBatch734_(env,cfg,'2026-12-14','runDailyPortfolioClose1900');
-  if(!morning||!close||morning.complete!==true||close.complete!==true||
-    morning.policySha!==policy.policySha||close.policySha!==policy.policySha||
+  const normalClose=close?.complete===true&&close.policySha===policy.policySha&&['PERSISTED','VERIFIED_UNCHANGED'].includes(close.state);
+  const joint=JSON.parse(jointRaw||'null');
+  if(!morning||morning.complete!==true||morning.policySha!==policy.policySha||
     !['VERIFIED_READBACK','VERIFIED_UNCHANGED'].includes(morning.state)||
-    !['PERSISTED','VERIFIED_UNCHANGED'].includes(close.state))return {outcome:'TRANSITION_BATCHES_PENDING'};
+    (!normalClose&&(close!==null||joint?.state!=='PERSISTED')))return {outcome:'TRANSITION_BATCHES_PENDING'};
   if(!nextActive)_dec18OriginalPlanRef734_(env,cfg,active);
   const next=_readDec18FollowupPlan734_(env,cfg,policy);
   if(nextActive&&!same(active,next))throw Error('DEC18_TRANSITION_POINTER_UNVERIFIED');
@@ -2008,10 +2037,11 @@ function _ownerAdvanceDec18PlanGas734_(){
    const c=p.ownerIo.readOwnerControl();if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)throw Error('DEC18_TRANSITION_FENCE');
    return _dec18VerifyCurrentImpact734_(p,a,runtime);
   });
-  if(!_dec18BatchImpactMatches734_(close,impact)||marker&&
+  const closeProof=normalClose?close:_dec18JointCloseProof734_(env,cfg,policy,joint,impact);
+  if(!_dec18BatchImpactMatches734_(closeProof,impact)||marker&&
      (!same(marker.source,impact.source)||marker.sourceReviewSha!==impact.sourceReviewSha))
    return {outcome:'TRANSITION_IMPACT_UNVERIFIED'};
-  if(env.get(planKey)!==activeRaw||env.get(markerKey)!==markerRaw||env.now()>=policy.expiresAt||
+  if(env.get(planKey)!==activeRaw||env.get(markerKey)!==markerRaw||env.get(jointKey)!==jointRaw||env.now()>=policy.expiresAt||
      _readDec18UnattendedPolicy734_(env,cfg)?.policySha!==policy.policySha)throw Error('DEC18_TRANSITION_DRIFT');
   const body=markerRaw||JSON.stringify({state:'VERIFIED',policySha:policy.policySha,planSha:next.sha,oldPlanSha:oldSha,
    source:impact.source,publicationSha:impact.publicationSha,sourceReviewSha:impact.sourceReviewSha,verifiedAt:env.now()});
@@ -3219,7 +3249,41 @@ function _prepareConfirmedJointMarketDay734_(prior,request,io){
 // Replay a *separately owner attested* joint review under the existing Writer
 // lock before any object is issued or control is linked. This does not issue
 // component attestations; missing authenticated evidence is a hard hold.
-function _verifyOwnerJointMarketReview734_(env,cfg,authority,expected,review,calculate){
+// KOFIA display evidence is bound as historical evidence, never as a
+// substitute for the provider API used by the scheduled NAV collector.
+function _verifyJointHistoricalNav734_(env,cfg,v,prior,read){
+ const fail=k=>{throw Error('JOINT_HISTORICAL_NAV734_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ const target=v.targetDate,ref=v.historicalNavApprovalRef,ap=read(ref,'joint-nav-application-734');
+ const sr=ap.displayRef,raw=read(sr,'joint-nav-display-734'),now=env.now();
+ if(v.status!=='CHANGED_VERIFIED'||ap.ownerReviewed!==true||ap.scope!=='HISTORICAL_KOFIA_NAV_EXACT_DATE_734'||
+    ap.targetDate!==target||ap.effectiveDate!==target||ap.controlSha!==v.controlSha||
+    !same(ap.expectedSource,v.expectedSource)||!Number.isSafeInteger(ap.expiresAt)||ap.expiresAt<=now||
+    v.independentEvidenceSha!==ref.sha||!hex(ap.closeoutEvidenceSha))fail('APPROVAL');
+ if(raw.scope!=='KOFIA_OFFICIAL_DISPLAY_ONLY_734'||raw.targetDate!==target||
+    !raw.display||raw.displaySha!==env.hash(c(raw.display))||ap.displaySha!==raw.displaySha||
+    !same(raw.expectedSource,v.expectedSource)||!Array.isArray(raw.display.rows)||raw.display.rows.length!==2)fail('EVIDENCE');
+ const specs={
+  F00001:{provider:'HANWHA_2045_CRPE',classId:'008942',isin:'K55213C50702',kofiaCode:'C5070'},
+  F00002:{provider:'KB_VALUE_ST',classId:'KR5223AQ0185',isin:'KR5223AQ0185',kofiaCode:'AQ018'}
+ };
+ const added=[];
+ for(const [code,spec] of Object.entries(specs)){
+  const matches=raw.display.rows.filter(r=>r.isin===spec.isin&&r.kofiaCode===spec.kofiaCode);
+  if(matches.length!==1)fail('CLASS');
+  const rawRow=matches[0],at=Date.parse(rawRow.observedAt);
+  if(rawRow.date!==target||!Number.isFinite(at)||at>now||new Date(at+32400000).toISOString().slice(0,10)<target||
+     typeof rawRow.standardNav!=='number'||!Number.isFinite(rawRow.standardNav)||rawRow.standardNav<=0)fail('ROW');
+  const rows=[{date:target,effectiveDate:target,nav:rawRow.standardNav}];
+  const normalized=_normalizeIndependentNavExtract734_(prior,{code,provider:spec.provider,classId:spec.classId,
+   confirmed:true,sourceEvidenceVerified:true,rawSha:raw.displaySha,receiptSha:sr.sha,rows,rowsSha:env.hash(c(rows))},env.hash);
+  added.push(...normalized.rows);
+ }
+ if(!added.length||!same(prior.inputs.nav.data.concat(added),v.data)||v.evidence?.origin!==prior.inputs.nav.origin)fail('BASELINE');
+ return true;
+}
+
+function _verifyOwnerJointMarketReview734_(env,cfg,authority,expected,review,calculate,reviewRef,previewOnly=false){
  const fail=k=>{throw Error('OWNER_JOINT_MARKET734_'+k);};
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const j=review?.jointMarketReview734;
@@ -3239,12 +3303,15 @@ function _verifyOwnerJointMarketReview734_(env,cfg,authority,expected,review,cal
  const captured=authority.inspect(), cap=authority.io.lock(()=>({prior:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
  if(!Array.isArray(cap.snapshot?.rows))fail('SNAPSHOT');
  const current=()=>JSON.parse(env.get(key)||'null');
+ const getAttempt=()=>JSON.parse(env.get(root+'joint_market734_'+j.date)||'null');
+ const sameClaim=(attempt,source)=>attempt?.state==='STARTED'&&hex(reviewRef?.sha)&&attempt.reviewRef?.sha===reviewRef.sha&&
+    same(attempt.expectedSource,source)&&attempt.controlSha===expected.sha;
  function inspect(){
   const x=authority.inspect();
   if(!same(x.head,captured.head)||!same(x.source,captured.source)||!same(current(),expected))fail('DRIFT');
-  const seen=JSON.parse(env.get(root+'joint_market734_'+j.date)||'null');
+  const seen=getAttempt();
   return {source:x.source,controlSha:expected.sha,pending:x.pending,singleWriter:true,
-   priorAttempt:seen===null?'NOT_STARTED':'UNCERTAIN',snapshotDates:cap.snapshot.rows.map(r=>r[0])};
+   priorAttempt:seen===null||sameClaim(seen,x.source)?'NOT_STARTED':'UNCERTAIN',snapshotDates:cap.snapshot.rows.map(r=>r[0])};
  }
  const result=_prepareConfirmedJointMarketDay734_(cap.prior,{date:j.date,expectedSource:review.expectedSource,controlSha:j.controlSha,refs:j.refs},{
   hash:env.hash,inspect,calculate,
@@ -3255,7 +3322,15 @@ function _verifyOwnerJointMarketReview734_(env,cfg,authority,expected,review,cal
       v.expiresAt<=env.now()||!hex(v.independentEvidenceSha))fail('ATTESTATION');
    // The independently reviewed receipt pins exact evidence bytes and source
    // origin; the batch never infers no-change from a missing source receipt.
-   if(kind==='fx'&&v.status==='CHANGED_VERIFIED')_verifyJointRetainedKmb734_(env,cfg,v,priorInput,get);
+   if((v.historicalNavApprovalRef||v.historicalFxApplicationRef)&&!previewOnly&&!sameClaim(getAttempt(),source))fail('HISTORICAL_CLAIM');
+   if(v.historicalNavApprovalRef){
+    if(kind!=='nav')fail('HISTORICAL_NAV_SCOPE');
+    _verifyJointHistoricalNav734_(env,cfg,v,cap.prior,get);
+   }
+   if(kind==='fx'&&v.status==='CHANGED_VERIFIED'){
+    if(v.historicalFxApplicationRef)_verifyJointHistoricalKmb734_(env,cfg,v,priorInput,get);
+    else _verifyJointRetainedKmb734_(env,cfg,v,priorInput,get);
+   }
    return {kind,date,source,controlSha,receiptSha:ref.sha,proofSha:v.independentEvidenceSha,status:v.status,
     evidence:v.evidence,data:v.data,valueDate:v.valueDate,carryApprovalSha:v.carryApprovalSha,fxOriginApprovalRef:v.fxOriginApprovalRef};
   },
@@ -3275,4 +3350,51 @@ function _verifyOwnerJointMarketReview734_(env,cfg,authority,expected,review,cal
     !same(device.map(t=>t.date).sort(),dates)||review.targets.some(t=>t.reviewSha!==result.reviewSha||
     !same(t.source,result.nextSource)||(t.route!=='DEVICE'&&t.date!==latest)))fail('TARGETS');
  return result;
+}
+
+ // Called by the owner-only recovery path with an immutable review already
+ // staged. No retry is inferred from an incomplete claim. The existing
+ // Writer remains the only component that can commit a financial generation.
+function _ownerCommitJointCloseRecovery734_(env,cfg,authority,expected,reviewRef,calculate,openPorts){
+ const fail=k=>{throw Error('JOINT_CLOSE_RECOVERY734_'+k);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s), day='2026-12-14';
+ const root='confirmed_install_'+cfg.epoch+'_', key=root+'joint_market734_'+day;
+ if(!hex(reviewRef?.sha)||!/^[-A-Za-z0-9_]{15,180}$/.test(reviewRef?.id||'')||
+    reviewRef.name!=='portfolio-owner-'+cfg.epoch+'-publication-review-'+reviewRef.sha+'.json')fail('REFERENCE');
+ return env.withUserLock(()=>{
+  if(env.get(key)!==null)return {outcome:'JOINT_RECOVERY_ALREADY_ATTEMPTED',linked:false};
+  const policy=_readDec18UnattendedPolicy734_(env,cfg),plan=JSON.parse(env.get(root+'market_source_plan_ref')||'null');
+  if(!policy||env.now()>=policy.expiresAt||plan?.sha!==policy.followupPlanSha)fail('ACTIVE_POLICY');
+  const raw=env.readAppData(reviewRef);
+  if(raw?.name!==reviewRef.name||typeof raw.text!=='string'||env.hash(raw.text)!==reviewRef.sha)fail('REVIEW_DIGEST');
+  const r=JSON.parse(raw.text),j=r.jointMarketReview734;
+  if(r.kind!=='publication-review'||r.ownerReviewed!==true||r.sourceEvidenceVerified!==true||r.policyApproval||
+     ['epoch','projectId','cloudAppId','packageSha'].some(k=>r[k]!==cfg[k])||
+     j?.date!==day||j.controlSha!==expected?.sha||!Array.isArray(j.refs)||
+     !same(j.refs.map(v=>v.kind).sort(),Object.keys(CONFIRMED_SOURCE_LAYOUT_).sort()))fail('REVIEW_SCOPE');
+  const before=authority.inspect(),locked={...env,withUserLock:fn=>fn()};
+  const capture=()=>JSON.parse(env.get(root+'control_ref')||'null');
+  const ports=openPorts(locked);
+  const c=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.readOwnerControl());
+  if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded||before.pending!==false||
+    !same(r.expectedSource,before.source)||!same(capture(),expected))fail('CONTROL');
+  // Full replay before claiming the one attempt. Retry read-only proof
+  // preparation freely; never retry a possibly committed write.
+  const replay=_verifyOwnerJointMarketReview734_(env,cfg,authority,expected,r,calculate,reviewRef,true);
+  if(!same(authority.inspect(),before)||!same(capture(),expected)||env.get(key)!==null||
+    _readDec18UnattendedPolicy734_(env,cfg)?.policySha!==policy.policySha)fail('DRIFT');
+  const base={targetDate:day,policySha:policy.policySha,followupPlanSha:policy.followupPlanSha,
+   controlSha:expected.sha,expectedSource:before.source,reviewRef};
+  const store=v=>{const raw=JSON.stringify(v);env.set(key,raw);if(env.get(key)!==raw)fail('JOURNAL');};
+  store({...base,state:'STARTED'});
+  const result=_ownerIssueReviewedPublication1680_(locked,authority,expected,reviewRef,calculate);
+  if(result.outcome!=='LINKED'||result.linked!==true)fail('LINK');
+  const pub=_publishConfirmedReviewedInputs_(authority,openPorts(locked).ownerIo),after=authority.inspect();
+  if(pub.outcome!=='PERSISTED'||!same(pub.source,replay.nextSource)||
+    !same(after.source,replay.nextSource)||after.pending!==false)fail('PERSIST');
+  const impactDates=replay.impacts.map(x=>x.date);
+  store({...base,state:'PERSISTED',source:after.source,impactDates});
+  return {outcome:'JOINT_RECOVERY_PERSISTED',source:after.source,impactDates,calculationRequired:true};
+ });
 }

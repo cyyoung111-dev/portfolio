@@ -46,7 +46,7 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
      (review.independentReviewExpiry!==true&&review.expiresAt>control.expiresAt)||!Array.isArray(review.targets)||!review.targets.length)fail('REVIEW');
   const before=authority.inspect();
   if(!before||before.pending!==false)fail('PENDING');
-  const jointReplay=review.jointMarketReview734?_verifyOwnerJointMarketReview734_(env,cfg,authority,expected,review,calculate):null;
+  const jointReplay=review.jointMarketReview734?_verifyOwnerJointMarketReview734_(env,cfg,authority,expected,review,calculate,reviewRef):null;
   if(review.policyApproval){
    _verifyDec18PolicyRecord734_(env,cfg,review,true);
    const approval=review.policyApproval;

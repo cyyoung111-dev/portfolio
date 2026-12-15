@@ -604,3 +604,37 @@ function _verifyJointRetainedKmb734_(env,cfg,v,priorInput,read,codec){
  if(added.length&&v.evidence?.marketDates?.FX!==d)fail('EFFECTIVE_DATE');
  return true;
 }
+
+// Period XLS observed after the target date is never a same-day receipt.
+// The immutable owner approval binds exact source bytes and the closed-day
+// calendar evidence to precisely one historical valuation date.
+function _verifyJointHistoricalKmb734_(env,cfg,v,priorInput,read,codec){
+ const fail=k=>{throw Error('JOINT_HISTORICAL_KMB734_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ const ref=v.retainedFxRef, d=v.targetDate, approvalRef=v.historicalFxApplicationRef;
+ const raw=read(ref,'kmb-fx-source'),ap=read(approvalRef,'joint-fx-application-734');
+ const at=Date.parse(raw.observedAt),day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+ if(!day(d)||d.slice(0,4)!=='2026'||!Number.isFinite(at)||at>env.now()||
+    new Date(at+32400000).toISOString().slice(0,10)<=d||raw.target!==d||!day(raw.first)||raw.first>=d||
+    raw.scope!=='KMB_MAR_SOURCE_ONLY'||raw.provider!=='KMB_MAR_2026'||raw.sourceMode!=='KMB_PERIOD_MAR_2026'||
+    raw.sourceUrl!=='https://www.kmbco.com/kor/rate/exchange_rate_excel.do?dType=USD&sDate='+raw.first+'&eDate='+d||
+    raw.httpStatus!==200||!hex(raw.rawSha)||!hex(raw.calendarEvidenceSha)||
+    !Array.isArray(raw.closed)||raw.closed.some(x=>!day(x))||
+    v.evidence?.origin!=='KMB_MAR_2026'||v.evidence?.marketDates?.FX!==d||
+    v.status!=='CHANGED_VERIFIED'||!same(raw.expectedSource,v.expectedSource))fail('OBSERVATION');
+ if(ap.ownerReviewed!==true||ap.scope!=='HISTORICAL_KMB_EXACT_DATE_734'||ap.effectiveDate!==d||
+    ap.sourceDate!==d||ap.observedAt!==raw.observedAt||ap.rawSha!==raw.rawSha||
+    !same(ap.rawRef,ref)||ap.controlSha!==v.controlSha||!same(ap.expectedSource,v.expectedSource)||
+    !hex(ap.closeoutEvidenceSha)||ap.calendarEvidenceSha!==raw.calendarEvidenceSha||
+    ap.calendarStatus!=='OPEN'||!Number.isSafeInteger(ap.expiresAt)||ap.expiresAt<=env.now()||
+    v.independentEvidenceSha!==approvalRef.sha)fail('APPROVAL');
+ const pin=JSON.parse(env.get('confirmed_install_'+cfg.epoch+'_backup_standalone_'+ref.sha)||'null');
+ if(!same(pin,ref))fail('RAW_PIN');
+ const io=codec||_dec18KmbGasCodec734_(), bytes=io.decodeRaw(raw.base64);
+ if(!bytes||!bytes.length||bytes.length>8000000||bytes.length!==raw.responseBytes||io.hashBytes(bytes)!==raw.rawSha)fail('RAW_HASH');
+ const rows=_decodeKmbXls734_(bytes);
+ const plan=_planKmbMarCatchup734_(d,priorInput.data,rows,raw.first,raw.closed,d);
+ const added=plan.status==='APPEND_CANDIDATE_ONLY'?[plan.candidate]:plan.status==='APPEND_BATCH_CANDIDATE_ONLY'?plan.candidates:null;
+ if(!added||added.length!==1||added[0][0]!==d||!same(priorInput.data.concat(added),v.data))fail('CURRENT_BASELINE');
+ return true;
+}

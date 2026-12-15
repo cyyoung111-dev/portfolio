@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import vm from 'node:vm';
+const ctx=vm.createContext({});
+const hash=s=>createHash('sha256').update(s).digest('hex');
+for(const n of ['confirmed-input-manifest','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-source-publication','confirmed-portable-backup']){
+ vm.runInContext(readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8'),ctx);
+}
+const kinds=['ledger','nav','fundUnits','closingPrices','fx','referenceData'];
+const cfg={epoch:'fixture-historical-734',projectId:'fixture',cloudAppId:'fixture',packageSha:hash('package')};
+const day='2026-12-14',now=Date.parse('2026-12-15T08:10:00Z'),source={sourceGeneration:2,manifestSha:hash('prior')};
+const next={sourceGeneration:3,manifestSha:hash('next')};
+const ref=(kind,h)=>({id:'fixture-id-'+kind,name:'portfolio-owner-'+cfg.epoch+'-'+kind+'-'+h+'.json',sha:h});
+function fx(){
+ // The REPLAY tests stub byte decoding, not the existing period/overlap planner.
+ // The live path uses the real XLS decoder and always hashes original bytes.
+ const rows=[['일자','매매기준율'],['2026/12/11',1451],['2026/12/14',1452]];
+ ctx._decodeKmbXls734_=()=>rows;
+ const bytes=Buffer.from('synthetic XLS fixture'),aRef=ref('joint-fx-application-734',hash('approval')),rawRef=ref('kmb-fx-source',hash('rawref'));
+ const raw={scope:'KMB_MAR_SOURCE_ONLY',sourceMode:'KMB_PERIOD_MAR_2026',provider:'KMB_MAR_2026',target:day,first:'2026-12-11',
+  sourceUrl:'https://www.kmbco.com/kor/rate/exchange_rate_excel.do?dType=USD&sDate=2026-12-11&eDate='+day,httpStatus:200,
+  observedAt:'2026-12-15T06:00:00.000Z',rawSha:hash(bytes),calendarEvidenceSha:hash('calendar'),expectedSource:source,
+  closed:[],responseBytes:bytes.length,base64:bytes.toString('base64')};
+ const v={historicalFxApplicationRef:aRef,retainedFxRef:rawRef,targetDate:day,status:'CHANGED_VERIFIED',
+  evidence:{origin:'KMB_MAR_2026',marketDates:{FX:day}},expectedSource:source,controlSha:hash('control'),independentEvidenceSha:aRef.sha};
+ const ap={ownerReviewed:true,scope:'HISTORICAL_KMB_EXACT_DATE_734',sourceDate:day,effectiveDate:day,
+  observedAt:raw.observedAt,rawSha:raw.rawSha,rawRef,expectedSource:source,controlSha:v.controlSha,
+  closeoutEvidenceSha:hash('independent closeout'),calendarEvidenceSha:raw.calendarEvidenceSha,calendarStatus:'OPEN',expiresAt:now+1000};
+ const prior={data:[['2026-12-11','USD',1451,'KMB','MAR_2026']]};
+ v.data=prior.data.concat([[day,'USD',1452,'KMB','MAR_2026']]);
+ const env={now:()=>now,get:k=>k.endsWith(rawRef.sha)?JSON.stringify(rawRef):null};
+ const verify=()=>ctx._verifyJointHistoricalKmb734_(env,cfg,v,prior,(r,k)=>k==='kmb-fx-source'?raw:ap,
+  {decodeRaw:b=>Buffer.from(b,'base64'),hashBytes:hash});
+ return {verify,raw,ap,v,prior,env,rows,rawRef};
+}
+test('historical KMB pins period bytes and preserves actual later observation',()=>assert.equal(fx().verify(),true));
+test('same-day, future observation and replaced bytes are rejected',()=>{
+ for(const observedAt of ['2026-12-14T06:00:00.000Z','2026-12-15T09:00:00.000Z']){
+  const f=fx();f.raw.observedAt=f.ap.observedAt=observedAt;assert.throws(f.verify,/OBSERVATION/);
+ }
+ const f=fx();f.raw.base64=Buffer.from('bad original').toString('base64');assert.throws(f.verify,/RAW_HASH/);
+});
+test('not authorized for different effective date, calendar, control or stored data',()=>{
+ for(const mutate of [f=>f.ap.effectiveDate='2026-12-15',f=>f.ap.calendarStatus='CLOSED',f=>f.ap.controlSha=hash('other'),f=>f.ap.expiresAt=now]){
+  const f=fx();mutate(f);assert.throws(f.verify,/APPROVAL/);
+ }
+ const f=fx();f.data=f.v.data.at(-1);f.data[2]++;assert.throws(f.verify,/CURRENT_BASELINE/);
+ const g=fx();g.prior.data[0][2]++;assert.throws(g.verify,/CURRENT_BASELINE/);
+});
+function close(){
+ const review={...cfg,kind:'publication-review',ownerReviewed:true,sourceEvidenceVerified:true,jointMarketReview734:{
+  scope:'EXACT_JOINT_MARKET_DAY734',date:day,controlSha:hash('control'),reviewSha:hash('r'),impactSha:hash('impact'),
+  refs:kinds.map(kind=>({kind}))},targets:[{route:'DEVICE',date:day,confirmed:true,reviewSha:hash('r'),source:next}]};
+ const raw=JSON.stringify(review),r=ref('publication-review',hash(raw));
+ const policy={policySha:hash('policy'),followupPlanSha:hash('plan')};
+ const journal={state:'PERSISTED',targetDate:day,...policy,source:next,reviewRef:r,impactDates:[day]};
+ const impact={source:next,sourceReviewSha:r.sha,dates:[day]};
+ const env={hash,readAppData:()=>({name:r.name,text:raw})};
+ return {verify:()=>ctx._dec18JointCloseProof734_(env,cfg,policy,journal,impact),journal,impact,env};
+}
+test('only independent actual impact for exact joint close can support the transition',()=>{
+ const q=close();assert.equal(q.verify().sourceReviewSha,q.impact.sourceReviewSha);
+ for(const change of [f=>f.journal.state='STARTED',f=>f.impact.dates=[],f=>f.journal.policySha=hash('other'),
+  f=>f.impact.sourceReviewSha=hash('other'),f=>f.impact.source=source,f=>f.env.readAppData=()=>({text:'{}'})]){
+  const f=close();change(f);assert.equal(f.verify(),null);
+ }
+});
+test('historical approval backup requires original retained RAW reference',()=>{
+ const f=fx();const a={ownerReviewed:true,scope:'HISTORICAL_KMB_EXACT_DATE_734',rawRef:f.rawRef};
+ assert.equal(ctx._confirmedBackupApprovalEdges734_(cfg,'joint-fx-application-734',a)[0].sha,f.rawRef.sha);
+ assert.throws(()=>ctx._confirmedBackupApprovalEdges734_(cfg,'joint-fx-application-734',{...a,rawRef:null}),/APPROVAL_GRAPH|EVIDENCE_REFERENCE/);
+});
+
+test('historical NAV replays the two exact classes and never treats tax NAV as standard NAV',()=>{
+ const prior={inputs:{nav:{data:[],origin:'approved-nav'},fundUnits:{data:[['F00001','A','HANWHA_2045_CRPE',day,1000],['F00002','B','KB_VALUE_ST',day,1000]]},
+  referenceData:{data:{codeRows:[['F00001','A'],['F00002','B']]}}}};
+ // The existing normalization contract is independently tested; use a
+ // synthetic manifest here, preserving its real row/units calculation.
+ ctx._confirmedInputManifest_=()=>({source});
+ const display={rows:[
+  {isin:'K55213C50702',kofiaCode:'C5070',date:day,standardNav:1234,taxNav:500,observedAt:'2026-12-15T06:00:00Z'},
+  {isin:'KR5223AQ0185',kofiaCode:'AQ018',date:day,standardNav:1400,taxNav:600,observedAt:'2026-12-15T06:00:00Z'}]};
+ const sr=ref('joint-nav-display-734',hash('display')), ar=ref('joint-nav-application-734',hash('nav approval')),controlSha=hash('control');
+ const raw={scope:'KOFIA_OFFICIAL_DISPLAY_ONLY_734',targetDate:day,display,displaySha:hash(ctx._confirmedInputCanonical_(display)),expectedSource:source};
+ const ap={ownerReviewed:true,scope:'HISTORICAL_KOFIA_NAV_EXACT_DATE_734',targetDate:day,effectiveDate:day,controlSha,expectedSource:source,
+  expiresAt:now+1000,closeoutEvidenceSha:hash('closeout'),displaySha:raw.displaySha,displayRef:sr};
+ const data=[[day,'F00001','A',1234,day,1000,1234,'','HANWHA_2045_CRPE'],[day,'F00002','B',1400,day,1000,1400,'','KB_VALUE_ST']];
+ const v={targetDate:day,status:'CHANGED_VERIFIED',historicalNavApprovalRef:ar,expectedSource:source,controlSha,
+  independentEvidenceSha:ar.sha,data,evidence:{origin:'approved-nav'}};
+ const verify=()=>ctx._verifyJointHistoricalNav734_({now:()=>now,hash},cfg,v,prior,(r,k)=>k==='joint-nav-display-734'?raw:ap);
+ assert.equal(verify(),true);
+ data[0][3]=500;assert.throws(verify,/BASELINE/);data[0][3]=1234;
+ raw.display.rows[0].kofiaCode='AQ018';
+ assert.throws(verify,/EVIDENCE/);
+ raw.displaySha=ap.displaySha=hash(ctx._confirmedInputCanonical_(display));
+ assert.throws(verify,/CLASS/);
+});
+test('joint financial commit is claimed before link and an ambiguous result cannot be replayed',()=>{
+ const policy={policySha:hash('policy'),followupPlanSha:hash('plan'),expiresAt:now+2000}, control={sha:hash('control')};
+ const storage=new Map(),root='confirmed_install_'+cfg.epoch+'_',key=root+'joint_market734_'+day;
+ const review={...cfg,kind:'publication-review',ownerReviewed:true,sourceEvidenceVerified:true,expectedSource:source,jointMarketReview734:{
+  date:day,controlSha:control.sha,refs:kinds.map(kind=>({kind}))}};
+ const raw=JSON.stringify(review), r=ref('publication-review',hash(raw));
+ storage.set(root+'control_ref',JSON.stringify(control));storage.set(root+'market_source_plan_ref',JSON.stringify({sha:policy.followupPlanSha}));
+ const env={now:()=>now,get:k=>storage.get(k)??null,set:(k,v)=>storage.set(k,v),hash,
+  withUserLock:fn=>fn(),readAppData:()=>({name:r.name,text:raw})};
+ const open=()=>({ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true})}});
+ let state=source,links=0,writes=0,fail=true;
+ const a={inspect:()=>({source:state,pending:false})};
+ ctx._readDec18UnattendedPolicy734_=()=>policy;
+ ctx._verifyOwnerJointMarketReview734_=()=>({nextSource:next,impacts:[{date:day}]});
+ ctx._ownerIssueReviewedPublication1680_=()=>{
+  links++;assert.equal(JSON.parse(storage.get(key)).state,'STARTED');return {outcome:'LINKED',linked:true};};
+ ctx._publishConfirmedReviewedInputs_=()=>{
+  writes++;if(fail)throw Error('uncertain');state=next;return {outcome:'PERSISTED',source:next};};
+ const go=()=>ctx._ownerCommitJointCloseRecovery734_(env,cfg,a,control,r,()=>{},open);
+ assert.throws(go,/uncertain/);assert.equal(JSON.parse(storage.get(key)).state,'STARTED');
+ assert.equal(go().outcome,'JOINT_RECOVERY_ALREADY_ATTEMPTED');assert.equal(links,1);assert.equal(writes,1);
+ // A separate isolated fixture: normal path records persisted source, never
+ // certifies that evaluation has already completed.
+ storage.delete(key);fail=false;const result=go();assert.equal(result.outcome,'JOINT_RECOVERY_PERSISTED');
+ assert.equal(result.calculationRequired,true);assert.deepEqual(JSON.parse(storage.get(key)).source,next);
+});
