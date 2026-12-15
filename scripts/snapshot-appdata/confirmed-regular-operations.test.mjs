@@ -111,6 +111,25 @@ function evidenceFixture(){
  const run=(archive=hash('finance'))=>ctx._saveConfirmedPortableEvidence734_(cfg,archive,{source},store,io);
  return {run,store,outside,records,created:()=>created,raw,put,io,cfg,change:()=>{stable=false;},unmap:()=>{resolve=false;}};
 }
+test('unselected domestic activation independently preserves its policy, calendar and both plans',()=>{
+ const f=evidenceFixture(),policy=f.put('rolling-domestic-policy-734',{}),
+  calendar=f.put('rolling-domestic-calendar-review-734',{}),old=f.put('market-source-plan',{}),
+  approval=f.put('rolling-domestic-plan-approval-734',{policyRef:policy,calendarRef:calendar,expectedActivePlanRef:old}),
+  next=f.put('market-source-plan',{rollingApproval:{policyRef:policy,calendarRef:calendar,approvalRef:approval}}),
+  activation=f.put('rolling-domestic-activation-734',{policyRef:policy,calendarRef:calendar,expectedActivePlanRef:old,nextPlanRef:next});
+ f.io.roots=[activation];
+ const result=f.run(),manifest=JSON.parse([...f.outside.values()].find(x=>x.ref.name.endsWith(result.manifestSha+'.json')).text);
+ assert.equal(result.objects,6);assert.equal(manifest.payload.approvalGraphVersion,1);
+ f.records.clear();
+ const restored=ctx._openConfirmedPortableEvidence734_(f.cfg,manifest,f.store,{...f.io,read(){throw Error('live source forbidden');}});
+ assert.deepEqual(Array.from(restored.objects,r=>r.ref.sha).sort(),[activation,old,next,policy,calendar,approval].map(r=>r.sha).sort());
+ const broken=clone(manifest);broken.payload.refs=broken.payload.refs.filter(r=>r.original.sha!==next.sha);
+ broken.sha=hash(ctx._confirmedInputCanonical_(broken.payload));
+ assert.throws(()=>ctx._openConfirmedPortableEvidence734_(f.cfg,broken,f.store,f.io),/EVIDENCE_RESTORE/);
+ // Old manifests remain readable under their original contract.
+ delete broken.payload.approvalGraphVersion;broken.sha=hash(ctx._confirmedInputCanonical_(broken.payload));
+ assert.equal(ctx._openConfirmedPortableEvidence734_(f.cfg,broken,f.store,f.io).objects.length,5);
+});
 test('portable evidence preserves referenced RAW, policy and dividend files incrementally with exact readback',()=>{
  const f=evidenceFixture(),a=f.run();
  assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(a.objects,7);
@@ -162,6 +181,26 @@ test('portable evidence uncertainty does not replace the independently verified 
  assert.ok(!JSON.stringify(logs).includes('private evidence error'));
 });
 
+test('scheduled backup retains existing evidence history even when the live pending inventory is empty',()=>{
+ const logs=[],src=readFileSync(new URL('./confirmed-regular-operations.gs.txt',import.meta.url),'utf8');
+ let cycles=0,legacy=0;
+ const sc=vm.createContext({_confirmedInputCanonical_:JSON.stringify,
+  _confirmExistingSnapshotTrigger_:()=>{},
+  _saveConfirmedPortableBackup_:(_authority,_seed,head)=>({head,archiveSha:hash('core'),backupReadback:true,restoreReadOnly:true}),
+  _runConfirmedPortableEvidenceCycle734_:(_cfg,_sha,_head,_store,io)=>{cycles++;assert.equal(io.pendingMarketReceipts.length,0);assert.ok(io.checkpointRef);return {kind:'cycle'};},
+  _saveConfirmedPortableEvidence734_:()=>{legacy++;return {kind:'legacy'};},
+  console:{log:s=>logs.push(JSON.parse(s))}});
+ vm.runInContext(src,sc);
+ let checkpointRef={id:'external-ref',name:'checkpoint',sha:hash('checkpoint')};
+ const io={withVerifiedReadFence:f=>f(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true}),
+  readBackupPolicy:()=>({seed:{}}),openExternalBackup:()=>({verifyEvidenceVersions:()=>true}),
+  readBackupEvidenceCapture:()=>({roots:[],pendingMarketReceipts:[],checkpointRef,publishCheckpoint:()=>{}}),
+  hash,now:()=>Date.parse('2026-12-15T22:30:00+09:00')};
+ const h={head:{revision:20},source:{sourceGeneration:6,manifestSha:hash('source')},snapshotGeneration:15,pending:false};
+ const run=()=>sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{});
+ assert.equal(run().kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');assert.equal(cycles,1);assert.equal(legacy,0);
+ checkpointRef=null;run();assert.equal(cycles,1);assert.equal(legacy,1);
+});
 test('evidence limit counts unique objects rather than duplicate graph edges',()=>{
  const f=evidenceFixture(),roots=Array.from({length:88},(_,i)=>f.put('dividend-history',{rows:[[i]]}));
  f.io.roots=[...roots,roots[0],roots[87]];

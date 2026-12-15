@@ -140,7 +140,7 @@ function _runConfirmedScheduledBackup_(cfg,io,authority,event){
   const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
   try{
    const cycle=typeof captured.publishCheckpoint==='function'&&typeof store.verifyEvidenceVersions==='function'&&
-     captured.pendingMarketReceipts?.length
+     (captured.pendingMarketReceipts?.length||captured.checkpointRef)
     ?_runConfirmedPortableEvidenceCycle734_:_saveConfirmedPortableEvidence734_;
    const supplement=cycle(cfg,receipt.archiveSha,head,store,{...captured,now:io.now,startedAt:Date.parse(receipt.finishedAt),assertStable(){
     const live=authority.inspect();if(live.pending!==false||!same(live.head,head.head)||!same(live.source,head.source))throw Error('CONFIRMED_EVIDENCE_DRIFT');

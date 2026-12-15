@@ -143,6 +143,18 @@ function _confirmedPortableEvidenceBody734_(cfg,ref,text,io){
  }
  return {kind,v};
 }
+// Direct dependencies of a domestic approval. Do not recursively chase
+// the predecessor of every staging approval: that would grow without bound.
+// An activation carries its own predecessor and next plan, and each plan
+// already links its policy, calendar and staging approval.
+function _confirmedBackupApprovalEdges734_(cfg,kind,v){
+ if(!['rolling-domestic-activation-734','rolling-domestic-plan-approval-734'].includes(kind))return [];
+ const edges=[[v.policyRef,'rolling-domestic-policy-734'],[v.calendarRef,'rolling-domestic-calendar-review-734']];
+ if(kind==='rolling-domestic-activation-734')edges.push([v.expectedActivePlanRef,'market-source-plan'],[v.nextPlanRef,'market-source-plan']);
+ for(const [ref,expected] of edges)if(_confirmedPortableEvidenceKind734_(cfg,ref)!==expected)
+  throw Error('CONFIRMED_EVIDENCE_APPROVAL_GRAPH');
+ return edges.map(([ref])=>ref);
+}
 function _confirmedPortableEvidencePlan734_(cfg,roots,io){
  if(!Array.isArray(roots)||(!roots.length&&io.allowEmptyRootsForCycle!==true)||typeof io.read!=='function'||typeof io.hash!=='function'||
     typeof io.hashBase64!=='function'||typeof io.resolveMarketReceipt!=='function')throw Error('CONFIRMED_EVIDENCE_PORT');
@@ -183,6 +195,7 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
    a.extractRefs.forEach(r=>add(r));
   }
   if(kind==='publication-review'&&v.fxRawRef)add(v.fxRawRef);
+  _confirmedBackupApprovalEdges734_(cfg,kind,v).forEach(r=>add(r));
   if(kind==='market-source-plan'&&v.rollingApproval){
    for(const k of ['policyRef','approvalRef','calendarRef'])add(v.rollingApproval[k]);
   }
@@ -277,7 +290,8 @@ function _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,p
  // Manifest is published only after every referenced object reads back
  // independently. A failure leaves reusable immutable objects, no index.
  const payload={schema:'portfolio-evidence-manifest-v1',epoch:cfg.epoch,source:head.source,
-  financialArchiveSha:archiveSha,refs,missing,readOnly:true},sha=io.hash(canonical(payload));
+  financialArchiveSha:archiveSha,refs,missing,readOnly:true,
+  ...(objects.some(o=>['rolling-domestic-activation-734','rolling-domestic-plan-approval-734'].includes(o.kind))?{approvalGraphVersion:1}:{})},sha=io.hash(canonical(payload));
  const name='portfolio-evidence-manifest-'+cfg.epoch+'-'+sha+'.json';
  const ref=write(name,JSON.stringify({payload,sha}));
  return {ref,refs,reusedObjects,result:{kind:missing.length?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',manifestSha:sha,financialArchiveSha:archiveSha,
@@ -300,6 +314,17 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
   if(external?.name!==archived.name)fail();
   const {v}=_confirmedPortableEvidenceBody734_(cfg,original,external.text,io);
   seen.set(original.sha,{original,kind,v});objects.push({ref:original,text:external.text});
+ }
+ // New manifests explicitly certify direct approval edges. Older manifests
+ // retain their original restore contract; never infer complete new coverage.
+ if(a.approvalGraphVersion!==undefined){
+  if(a.approvalGraphVersion!==1)fail();
+  for(const {kind,v} of seen.values()){
+   for(const ref of _confirmedBackupApprovalEdges734_(cfg,kind,v)){
+    const linked=seen.get(ref.sha);
+    if(!linked||linked.original.id!==ref.id||linked.original.name!==ref.name)fail();
+   }
+  }
  }
  // Restore verifies the receipt-to-RAW edge, not just each object's digest.
  // Use only already verified external copies; never consult live AppData.

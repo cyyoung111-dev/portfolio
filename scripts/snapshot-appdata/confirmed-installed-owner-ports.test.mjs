@@ -24,6 +24,18 @@ function fixture(){
  const p=ctx._makeConfirmedInstalledOwnerPorts_(env);
  return {p,cfg,props,prefix,id,files,control,put,setControl,env,expire:()=>{now=2000}};
 }
+test('backup capture preserves current and next activation approvals and stage references without writes',()=>{
+ const f=fixture(),active=f.put('market-source-plan',{}),next=f.put('market-source-plan',{}),
+  stage=f.put('rolling-domestic-plan-approval-734',{}),currentApproval=f.put('rolling-domestic-activation-734',{}),
+  nextApproval=f.put('rolling-domestic-activation-734',{nextPlanRef:next});
+ for(const [key,ref] of Object.entries({market_source_plan_ref:active,rolling_domestic_staged_plan_ref:next,
+  rolling_domestic_plan_approval_ref:stage,rolling_domestic_activation_ref:nextApproval,
+  ['rolling_domestic_activation_'+active.sha]:currentApproval}))f.props.set(f.prefix+key,JSON.stringify(ref));
+ const before=JSON.stringify([...f.props]),count=f.files.size;
+ const capture=f.p.ownerIo.withVerifiedReadFence(()=>f.p.ownerIo.readBackupEvidenceCapture());
+ assert.deepEqual(Array.from(capture.roots,r=>r.sha).sort(),[active,next,stage,currentApproval,nextApproval].map(r=>r.sha).sort());
+ assert.equal(JSON.stringify([...f.props]),before);assert.equal(f.files.size,count);
+});
 test('owner adapter refuses wrong project, absent evidence, expired receipts, and tampered AppData',()=>{
  let f=fixture();assert.throws(()=>ctx._makeConfirmedInstalledOwnerPorts_({...f.env,projectId:()=> 'wrong'}),/CONFIG/);
  const read=()=>f.p.ownerIo.withVerifiedReadFence(()=>f.p.ownerIo.readOwnerControl());

@@ -145,8 +145,17 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   const c=control(),readProp=k=>JSON.parse(prop(prefix+k)||'null'),roots=[];
   const add=r=>{if(r)roots.push(r);};
   add(c.publicationRef);add(c.scheduleApprovalRef);
-  for(const k of ['dividend_history_ref','market_source_plan_ref','unattended_policy_ref',
-    'rolling_domestic_policy_ref','rolling_domestic_calendar_ref'])add(readProp(k));
+  const activePlan=readProp('market_source_plan_ref');
+  add(activePlan);
+  for(const k of ['dividend_history_ref','unattended_policy_ref',
+    'rolling_domestic_policy_ref','rolling_domestic_calendar_ref','rolling_domestic_plan_approval_ref',
+    'rolling_domestic_activation_ref','rolling_domestic_staged_plan_ref'])add(readProp(k));
+  // The mutable next-approval slot is not the immutable approval for the
+  // currently selected plan. Capture both, without activating either.
+  if(activePlan){
+   if(!hex(activePlan.sha))fail('BACKUP_EVIDENCE_POLICY');
+   add(readProp('rolling_domestic_activation_'+activePlan.sha));
+  }
   const fx=readProp('rolling_kmb_mar_policy_ref');
   if(fx!==null&&!Array.isArray(fx))fail('BACKUP_EVIDENCE_POLICY');
   (fx||[]).forEach(add);
