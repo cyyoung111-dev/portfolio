@@ -1279,9 +1279,17 @@ for(const name of manualOnlyGasMaintenanceWorkflows){
   name+' must remain available for manual diagnostics/recovery');
  assert.ok(!Object.hasOwn(wf.on||{},'workflow_run'),
   name+' may not run merely because routine gas-deploy completed');
- assert.deepEqual(Object.keys(wf.on||{}),['workflow_dispatch'],
-  name+' must have no automatic trigger');
- if(name!=='stock-dividend-diagnosis.yml'){
+ if(name==='stock-dividend-diagnosis.yml'){
+  // The separately reviewed, source-specific read-only diagnostic retains
+  // its limited main push contract. Do not expand or activate it here.
+  assert.deepEqual(Object.keys(wf.on||{}).sort(),['push','workflow_dispatch']);
+  assert.deepEqual(wf.on.push,{branches:['main'],paths:[
+   'scripts/run-stock-dividend-diagnosis.mjs','.github/workflows/stock-dividend-diagnosis.yml']});
+  assert.equal(wf.jobs.diagnose.environment,'portfolio-production-gas');
+  assert.match(wf.jobs.diagnose.if,/github\.ref == 'refs\/heads\/main'/);
+ }else{
+  assert.deepEqual(Object.keys(wf.on||{}),['workflow_dispatch'],
+   name+' must have no automatic trigger');
   const job=Object.values(wf.jobs)[0];
   assert.equal(job.if,"github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'",name+' requires explicit main dispatch');
   assert.equal(job.environment,'portfolio-production-gas');
