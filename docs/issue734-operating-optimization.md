@@ -52,3 +52,10 @@ Git 트리 전체 1,342개 파일(잘림 없음), scripts 976개/9,652,551바이
 ## 구 복구 실행 경로 정리
 
 기존 3개 자동 읽기 제거 묶음에 이어 수동 전용 복구 5종(펀드 재개·backlog·승인 정비·일별 finalize·historical checkpoint)에서 도달 불가능한 최초 설치/자동 배포 분기를 제거하고, 2026-10-12~14 KRX 완료 marker 정리의 최초 설치 push 트리거도 수동 전용으로 통합한다. 운영 수동 진단·기본 dry-run·명시적 APPLY·고정 날짜·보호 환경·기존 복구 runner 및 회귀는 유지. 구 복구 원문 삭제나 실제 금융 호출 없음. main 반영 전 해당 YAML과 계약 시험만 정확히 대조 및 승인한다.
+
+## 구 Worker 진단의 자동 호출 정리 (2026-12-16)
+
+- 기준 트리 `6fd0c6c`: 전체 필수 CI 명령 재귀 전개 결과 423회/423개 고유, 추가 중복 없음. 기존 검사 삭제·축소 없음.
+- `issue-507-ledger-worker-readonly.yml`: 과거 8일 Snapshot/Worker 진단의 PR·main push 기동과 push 시 실서버 status-only 호출을 제거하고 보호된 main 수동 전용으로 변경. 수동 contract 및 두 실조회 job, 증빙·원문 유지.
+- `issue-507-worker-execution-audit.yml`: 이미 예약 및 push가 없는 OAuth 진단에서 중복 PR parser job 기동만 제거. 수동 보호 진단 및 contract 유지. 필수 `check:ci`의 기존 Worker 검사에서 두 실제 selfTest를 직접 호출하고 수동 전용 이벤트·job 조건 회귀를 보강.
+- 활성 워크플로 목록 API 접근 제한으로 실제 실행 건수 절감은 산정하지 않는다. PR 반영 후 main 병합부터 효력. 신규 예약/운영 금융 호출/Writer/RAW 변경 없음.
