@@ -421,3 +421,95 @@ function _ownerRunSeibroMonthlyReadGas734_(){
   return retained;
  });
 }
+
+
+// Reconstruct the exact monthly collection from independently read immutable
+// source bytes and the original approved plan. No external fetch, slot claim,
+// history write, or approval issuance. The reviewed append binder remains the
+// sole history-pointer writer. A changed history/master/source requires a
+// new verified baseline review rather than overwriting or relabelling it.
+function _prepareRetainedSeibroMonthlyReview734_(cfg,bindingRef,binding,policyRef,policy,sourceRef,stored,readSnapshot,ports){
+ const fail=k=>{throw Error('OWNER_DIVIDEND_MONTHLY_REPLAY_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ if(!ports||!['now','decodeRaw','decodeUtf8','encodeUtf8','sha256Bytes'].every(k=>typeof ports[k]==='function')||
+    typeof readSnapshot!=='function'||![bindingRef,policyRef,sourceRef].every(r=>hex(r?.sha)))fail('PORT');
+ const digest=s=>ports.sha256Bytes(ports.encodeUtf8(s)),identity=['epoch','projectId','cloudAppId','packageSha'];
+ if(!stored||!binding||!policy||identity.some(k=>[stored,binding,policy].some(v=>v[k]!==cfg[k]))||
+    binding.kind!=='dividend-monthly-execution'||policy.kind!=='dividend-monthly-policy'||stored.kind!=='dividend-monthly-source'||
+    binding.scope!=='SEIBRO_MONTHLY_SOURCE_ONLY'||binding.ownerReviewed!==true||binding.sourceRetentionApproved!==true||
+    binding.legacyEtfExcluded!==true||!hex(binding.legacyEtfExclusionEvidenceSha)||
+    !same(binding.policyRef,policyRef)||stored.executionBindingSha!==bindingRef.sha||stored.policySha!==policyRef.sha||
+    stored.scope!=='SEIBRO_MONTHLY_SOURCE_ONLY'||!Number.isSafeInteger(stored.capturedAt)||
+    stored.capturedAt>ports.now()||!Number.isSafeInteger(binding.notBefore)||!Number.isSafeInteger(binding.expiresAt)||
+    stored.capturedAt<binding.notBefore||stored.capturedAt>=binding.expiresAt)fail('BINDING');
+ const original=_ownerSeibroMonthlyReadPlan734_(policy,stored.capturedAt);
+ if(original.status!=='READ_PLAN_ONLY'||!Array.isArray(binding.dates)||!binding.dates.includes(original.slot)||
+    stored.registeredMasterSha!==policy.registeredMasterSha||!Array.isArray(stored.sources)||
+    stored.sources.length!==stored.targetCount||stored.targetCount!==policy.targets.length||
+    !Array.isArray(stored.results)||stored.results.length!==stored.targetCount||
+    !['UNCHANGED','REVIEW_REQUIRED','PREPARED_NOT_STORED'].includes(stored.status))fail('SCOPE');
+ const snapshot=readSnapshot();
+ if(!snapshot||!same(snapshot.source,stored.source)||!same(snapshot.historyRef,stored.previousHistoryRef)||
+    !snapshot.prior||snapshot.prior.rowsSha!==stored.previousRowsSha||
+    !Array.isArray(snapshot.master)||digest(c(snapshot.master))!==stored.registeredMasterSha)fail('BASELINE');
+ const map=new Map();
+ for(const target of policy.targets){
+  const key=c([target.code,target.isin]),matches=stored.sources.filter(v=>c([v.identity?.code,v.identity?.isin])===key);
+  if(matches.length!==1||map.has(key))fail('TARGET');
+  const v=matches[0];
+  if(!same(v.identity,{code:target.code,isin:target.isin,market:target.market,currency:target.currency})||
+     v.from!==original.plan.from||v.to!==original.plan.to||!hex(v.rawSha)||!hex(v.rowsSha)||
+     typeof v.base64!=='string'||v.base64.length>700000)fail('RAW_SCOPE');
+  const bytes=ports.decodeRaw(v.base64);
+  if(!bytes||bytes.length!==v.responseBytes||bytes.length<1||bytes.length>512000||ports.sha256Bytes(bytes)!==v.rawSha)fail('RAW_HASH');
+  const request={..._confirmedSeibroDividendRequest734_(target.isin,v.from.replace(/-/g,''),v.to.replace(/-/g,'')),followRedirects:false};
+  map.set(key,{v,bytes,request});
+ }
+ const consumed=new Set();
+ const replay=_ownerCollectReviewedSeibroBatch734_(original.plan,()=>snapshot,{
+  now:()=>stored.capturedAt,decodeUtf8:ports.decodeUtf8,encodeUtf8:ports.encodeUtf8,sha256Bytes:ports.sha256Bytes,
+  fetch:req=>{
+   const hits=[...map].filter(([,x])=>same(req,x.request));
+   if(hits.length!==1||consumed.has(hits[0][0]))fail('REQUEST_REPLAY');
+   consumed.add(hits[0][0]);return {status:200,bytes:hits[0][1].bytes};
+  }
+ });
+ if(consumed.size!==map.size||replay.status!==stored.status||replay.targetCount!==stored.targetCount||
+    replay.addedCount!==stored.addedCount||replay.previousRowsSha!==stored.previousRowsSha||
+    replay.rowsSha!==stored.candidateRowsSha||!same(replay.results,stored.results)||
+    replay.candidates.some(v=>{const x=map.get(c([v.identity.code,v.identity.isin]));return !x||v.rowsSha!==x.v.rowsSha||v.rawSha!==x.v.rawSha;})||
+    !same(readSnapshot(),snapshot))fail('REPLAY');
+ const base={outcome:replay.status,source:stored.source,sourceEvidenceRef:sourceRef,previousRef:stored.previousHistoryRef,
+  registeredMasterSha:stored.registeredMasterSha,capturedAt:stored.capturedAt,collectionEvidenceSha:sourceRef.sha,
+  targetCount:replay.targetCount,addedCount:replay.addedCount,storageWritten:false,actualCashAvailable:false,publicationAuthorized:false};
+ if(replay.status!=='PREPARED_NOT_STORED')return base;
+ return {...base,rows:replay.rows,rowsSha:replay.rowsSha};
+}
+
+// Private owner-side read-only replay of a retained monthly source. The
+// underlying candidate verifier authenticates each AppData reference. No
+// approval is created here, and an expired collection policy is not renewed.
+function _ownerPrepareRetainedSeibroMonthlyReviewGas734_(sourceRef,bindingRef,policyRef){
+ const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_(),cfg=owner.cfg;
+ const root='confirmed_install_'+cfg.epoch+'_',authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+ const {read}=_ownerControlCandidateVerifier1680_(env),c=_confirmedInputCanonical_;
+ return owner.ownerIo.withVerifiedReadFence(()=>{
+  const auth=owner.ownerIo.readOwnerControl(),before=authority.inspect();
+  if(!auth.routeActive||!auth.newWritersOpen||!auth.legacyExcluded||before.pending!==false)throw Error('OWNER_DIVIDEND_MONTHLY_REPLAY_CONTROL');
+  if(c(JSON.parse(env.get(root+'backup_standalone_'+sourceRef.sha)||'null'))!==c(sourceRef))throw Error('OWNER_DIVIDEND_MONTHLY_REPLAY_UNPINNED');
+  const snapshot=()=>{
+   const historyRef=JSON.parse(env.get(root+'dividend_history_ref')||'null');
+   const bundle=authority.io.lock(()=>authority.io.readCommittedInputs());
+   return {source:_confirmedInputManifest_(bundle,env.hash).source,historyRef,
+    prior:read(historyRef,'dividend-history'),master:bundle.inputs.referenceData.data.codeRows};
+  };
+  const result=_prepareRetainedSeibroMonthlyReview734_(cfg,bindingRef,read(bindingRef,'dividend-monthly-execution'),
+   policyRef,read(policyRef,'dividend-monthly-policy'),sourceRef,read(sourceRef,'dividend-monthly-source'),snapshot,{
+   now:env.now,decodeRaw:s=>Utilities.base64Decode(s),decodeUtf8:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),
+   encodeUtf8:s=>Utilities.newBlob(s).getBytes(),sha256Bytes:b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b)
+    .map(x=>(x&255).toString(16).padStart(2,'0')).join('')
+  });
+  if(c(authority.inspect())!==c(before))throw Error('OWNER_DIVIDEND_MONTHLY_REPLAY_DRIFT');
+  return result;
+ });
+}

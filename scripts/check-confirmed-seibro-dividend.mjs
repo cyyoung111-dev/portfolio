@@ -246,4 +246,32 @@ t('private monthly entry skips other days without opening GAS',()=>{
  vm.runInContext(src,f);
  assert.equal(f._ownerRunSeibroMonthlyReadGas734_().outcome,'NOT_DUE');
 });
+
+t('retained monthly evidence replays exact complete targets into an append candidate without network or writes',()=>{
+ const cfg={epoch:'fixture',projectId:'fixture-project',cloudAppId:'fixture-cloud',packageSha:sha(bytes('package')),maxObjectBytes:2000000};
+ const bindingRef={sha:sha(bytes('binding'))},policyRef={sha:sha(bytes('policy'))};
+ const pol={...cfg,...policy,kind:'dividend-monthly-policy'};
+ const binding={...cfg,kind:'dividend-monthly-execution',scope:'SEIBRO_MONTHLY_SOURCE_ONLY',ownerReviewed:true,
+  sourceRetentionApproved:true,legacyEtfExcluded:true,legacyEtfExclusionEvidenceSha:sha(bytes('excluded')),
+  policyRef,dates:['2027-01-05'],notBefore:due-1000,expiresAt:due+60000};
+ const dayPlan=monthly(pol,due).plan;
+ const fixtureXml=isin=>makeXml(1,'<data><result><ISIN value="'+isin+'"/><RGT_STD_DT value="20270104"/><TH1_PAY_TERM_BEGIN_DT value="20270108"/><ESTM_STDPRC value="37"/></result></data>');
+ const result=ownerBatch(dayPlan,()=>snapshot,{now:()=>due,decodeUtf8:utf,encodeUtf8:bytes,sha256Bytes:sha,
+  fetch:req=>({status:200,bytes:bytes(fixtureXml(req.payload.includes(inst2.isin)?inst2.isin:inst.isin))})});
+ const files=new Map(),codec={encodeText:bytes,encodeRaw:b=>Buffer.from(b).toString('base64'),decodeRaw:s=>Buffer.from(s,'base64'),hashBytes:sha};
+ const env={hash:s=>sha(bytes(s)),find:name=>files.has(name)?[{id:'fixture-id',name}]:[],
+  create:(name,body)=>{files.set(name,body);return {id:'fixture-id',name};}};
+ const read=r=>JSON.parse(files.get(r.name));
+ const retained=ctx._ownerRetainSeibroMonthlyEvidence734_(env,cfg,bindingRef,policyRef,result,codec,read),record=read(retained.evidenceRef);
+ const ports={now:()=>due+86400000,decodeRaw:codec.decodeRaw,decodeUtf8:utf,encodeUtf8:bytes,sha256Bytes:sha};
+ const run=(v=record,s=snapshot,b=binding)=>ctx._prepareRetainedSeibroMonthlyReview734_(cfg,bindingRef,b,policyRef,pol,retained.evidenceRef,v,()=>s,ports);
+ const x=run();assert.equal(x.outcome,'PREPARED_NOT_STORED');assert.equal(x.rowsSha,result.rowsSha);
+ assert.equal(x.addedCount,2);assert.equal(x.storageWritten,false);assert.equal(x.publicationAuthorized,false);
+ assert.throws(()=>run({...record,sources:record.sources.slice(1)}),/MONTHLY_REPLAY_SCOPE/);
+ assert.throws(()=>run({...record,sources:[{...record.sources[0],base64:Buffer.from('bad').toString('base64')},record.sources[1]]}),/MONTHLY_REPLAY_RAW_HASH/);
+ assert.throws(()=>run(record,{...snapshot,historyRef:{sha:sha(bytes('drift'))}}),/MONTHLY_REPLAY_BASELINE/);
+ assert.throws(()=>run(record,snapshot,{...binding,legacyEtfExcluded:false}),/MONTHLY_REPLAY_BINDING/);
+ assert.equal(files.size,1);
+});
+
 console.log(passed+' isolated read-only SEIBro dividend checks passed');
