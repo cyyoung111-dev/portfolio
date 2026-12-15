@@ -274,3 +274,26 @@ test('joint regular evidence requires both proof lanes and never creates publica
  v._readJointScheduledArtifacts734_=()=>({date,source:next,components:non,missing:[]});
  assert.throws(fn,/SOURCE_DRIFT/);
 });
+
+test('scheduled joint recovery reconciles an uncertain Writer without a second publication and drains pending evaluation',()=>{
+ const v=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ v._confirmedInputCanonical_=JSON.stringify;
+ const date='2026-12-15',day2='2026-12-16',impacts=[{date,rowsSha:hash('rows 1')},{date:day2,rowsSha:hash('rows 2')}];
+ const j={date,policySha:hash('policy'),reviewSha:hash('review'),evidenceSha:hash('evidence'),controlSha:hash('control'),
+  expectedSource:source,nextSource:next,impacts};
+ let s=null,writes=0,liveSource=source,committed=null,checks=impacts.map(x=>({...x,state:'PENDING'})),admit=false,calcs=0;
+ const ports={readJournal:()=>s,writeJournal:x=>{s=JSON.parse(JSON.stringify(x));},now:()=>now,
+  inspect:()=>({singleWriter:true,pending:false,controlSha:j.controlSha,source:liveSource}),verifyAdmission:()=>admit,
+  publish(){writes++;throw Error('LOST_ACK');},inspectCommit:()=>committed,
+  readImpact:()=>({verified:true,source:next,publicationSha:hash('pub'),checks:checks.slice()}),
+  evaluate(d){calcs++;checks=checks.map(x=>x.date===d?({...x,state:'VERIFIED'}):x);}};
+ const run=()=>v._runJointScheduledOutcome734_(date,j,ports);
+ assert.equal(run().outcome,'ADMISSION_HELD_NO_WRITE');assert.equal(s,null);assert.equal(writes,0);
+ admit=true;assert.throws(run,/LOST_ACK/);assert.equal(s.state,'STARTED');assert.equal(writes,1);
+ assert.equal(run().outcome,'WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION');assert.equal(writes,1);assert.equal(calcs,0);
+ committed={verified:true,source:next,reviewSha:j.reviewSha,publicationSha:hash('pub'),dates:[date,day2]};
+ liveSource=next;assert.equal(run().outcome,'IMPACT_PARTIAL');assert.equal(s.state,'PERSISTED');assert.equal(writes,1);assert.equal(calcs,1);
+ assert.equal(run().outcome,'VERIFIED_READBACK');assert.equal(calcs,2);
+ assert.equal(run().outcome,'ALREADY_VERIFIED');assert.equal(writes,1);assert.equal(calcs,2);
+});

@@ -234,8 +234,8 @@ function _confirmedInstalledTrigger_(name,e){
   catch(err){out={...out,pilotPlanTransition:{outcome:'TRANSITION_HELD',reason:String(err?.message||'UNKNOWN')}};}
  }
  const fx=kmb();
- const final=fx===null?{...out}:{...out,kmbSource:fx};
- const j=joint();if(j!==null)final.jointEvidence=j;
+ const withFx=fx===null?out:{...out,kmbSource:fx};
+ const j=joint(),final=j===null?withFx:{...withFx,jointEvidence:j};
  audit('RETURNED',final);
  return final;
 }

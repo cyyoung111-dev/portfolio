@@ -3817,3 +3817,78 @@ function _ownerInspectJointScheduledCashGas734_(handler,event){
   return {outcome:'JOINT_INSPECTION_SOURCE_MOVED',days:[]};
  return {outcome:'JOINT_INSPECTION_CHECKED',days};
 }
+
+/** One durable consumption record per evaluation day. Caller must hold the
+ * existing owner UserLock, supply independently verified source/impact, and
+ * use only the existing checked writer port. An uncertain commit can be
+ * reconciled by exact immutable receipts, never executed twice. */
+function _runJointScheduledOutcome734_(date,intent,io){
+ const fail=x=>{throw Error('JOINT_SCHEDULED_OUTCOME734_'+x);};
+ const c=_confirmedInputCanonical_,eq=(a,b)=>c(a)===c(b);
+ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v),day=v=>typeof v==='string'&&
+   /^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(Date.parse(v)).toISOString().slice(0,10)===v;
+ const validSource=s=>!!s&&hex(s.manifestSha)&&Number.isSafeInteger(s.sourceGeneration)&&s.sourceGeneration>0;
+ const stablePlan=j=>j?.date===date&&hex(j.policySha)&&hex(j.reviewSha)&&hex(j.evidenceSha)&&hex(j.controlSha)&&
+   validSource(j.expectedSource)&&validSource(j.nextSource)&&j.nextSource.sourceGeneration===j.expectedSource.sourceGeneration+1&&
+   Array.isArray(j.impacts)&&j.impacts.length>0&&j.impacts.length<=30&&j.impacts[0].date===date&&
+   j.impacts.every((x,i)=>day(x.date)&&hex(x.rowsSha)&&(!i||x.date>j.impacts[i-1].date));
+ if(!day(date)||date<'2026-12-15'||!io||['readJournal','writeJournal','inspect','inspectCommit','readImpact','evaluate','publish','verifyAdmission','now'].some(k=>typeof io[k]!=='function'))fail('CONFIG');
+ const state=io.readJournal();
+ const write=(old,next)=>{
+  if(!eq(io.readJournal(),old))fail('JOURNAL_DRIFT');
+  io.writeJournal(next);
+  if(!eq(io.readJournal(),next))fail('JOURNAL_UNCERTAIN');
+ };
+ const live=()=>{const s=io.inspect();if(!s||s.singleWriter!==true||s.pending!==false||!validSource(s.source))fail('FENCE');return s;};
+ const matches=(x,j)=>x?.verified===true&&eq(x.source,j.nextSource)&&x.reviewSha===j.reviewSha&&
+  hex(x.publicationSha)&&eq(x.dates,j.impacts.map(v=>v.date));
+ const finish=(state,j)=>{
+  const c=io.inspectCommit(j);
+  if(!matches(c,j)||c.publicationSha!==state.publicationSha||!eq(live().source,j.nextSource))fail('COMMIT_READBACK');
+  const q=io.readImpact(j,c);
+  if(q?.verified!==true||!eq(q.source,j.nextSource)||q.publicationSha!==c.publicationSha||!Array.isArray(q.checks)||
+     q.checks.length!==j.impacts.length||q.checks.some((x,i)=>x.date!==j.impacts[i].date||
+        !['PENDING','VERIFIED'].includes(x.state)||(x.state==='VERIFIED'&&x.rowsSha!==j.impacts[i].rowsSha)))fail('IMPACT_READBACK');
+  const p=q.checks.find(x=>x.state==='PENDING');
+  if(p){
+   // The existing valuation path commits idempotently, and readback (not
+   // a return code) determines completion. One pending date per wake.
+   io.evaluate(p.date,j,c);
+   const v=io.readImpact(j,c);
+   if(v?.verified!==true||!eq(v.source,j.nextSource)||v.publicationSha!==c.publicationSha||
+      !Array.isArray(v.checks)||v.checks.length!==j.impacts.length||
+      v.checks.some((x,i)=>x.date!==j.impacts[i].date||!['PENDING','VERIFIED'].includes(x.state)||
+        (x.state==='VERIFIED'&&x.rowsSha!==j.impacts[i].rowsSha))||
+      !v.checks.some(x=>x.date===p.date&&x.state==='VERIFIED'))fail('EVALUATION_READBACK');
+   if(v.checks.some(x=>x.state==='PENDING'))return {outcome:'IMPACT_PARTIAL',date};
+  }
+  const next={...state,state:'VERIFIED_READBACK',verifiedAt:io.now()};
+  write(state,next);
+  return {outcome:'VERIFIED_READBACK',date,publicationSha:c.publicationSha,dates:c.dates};
+ };
+ if(state!==null){
+  if(!stablePlan(state.intent)||!['STARTED','PERSISTED','VERIFIED_READBACK'].includes(state.state))fail('JOURNAL_SHAPE');
+  const j=state.intent;
+  if(state.state==='VERIFIED_READBACK')return {outcome:'ALREADY_VERIFIED',date};
+  if(state.state==='PERSISTED')return finish(state,j);
+  const observed=io.inspectCommit(j);
+  if(!matches(observed,j)||!eq(live().source,j.nextSource))
+   return {outcome:'WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION',date};
+  const next={...state,state:'PERSISTED',publicationSha:observed.publicationSha,recoveredAt:io.now()};
+  write(state,next);return finish(next,j);
+ }
+ if(!intent)return {outcome:'AWAITING_EXACT_EVIDENCE_AND_APPROVAL',date};
+ if(!stablePlan(intent))fail('INTENT_SCOPE');
+ const a=live();
+ if(!eq(a.source,intent.expectedSource)||a.controlSha!==intent.controlSha||io.verifyAdmission(intent)!==true||
+    !eq(live(),a))return {outcome:'ADMISSION_HELD_NO_WRITE',date};
+ const claim={state:'STARTED',intent,claimedAt:io.now()};
+ write(null,claim);
+ // No catch/reset of STARTED. It survives process death, quota failures,
+ // intermittent transport timeouts and acknowledgements lost after commit.
+ io.publish(intent);
+ const published=io.inspectCommit(intent);
+ if(!matches(published,intent)||!eq(live().source,intent.nextSource))fail('WRITE_UNCERTAIN');
+ const next={...claim,state:'PERSISTED',publicationSha:published.publicationSha,persistedAt:io.now()};
+ write(claim,next);return finish(next,intent);
+}
