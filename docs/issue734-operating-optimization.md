@@ -59,3 +59,9 @@ Git 트리 전체 1,342개 파일(잘림 없음), scripts 976개/9,652,551바이
 - `issue-507-ledger-worker-readonly.yml`: 과거 8일 Snapshot/Worker 진단의 PR·main push 기동과 push 시 실서버 status-only 호출을 제거하고 보호된 main 수동 전용으로 변경. 수동 contract 및 두 실조회 job, 증빙·원문 유지.
 - `issue-507-worker-execution-audit.yml`: 이미 예약 및 push가 없는 OAuth 진단에서 중복 PR parser job 기동만 제거. 수동 보호 진단 및 contract 유지. 필수 `check:ci`의 기존 Worker 검사에서 두 실제 selfTest를 직접 호출하고 수동 전용 이벤트·job 조건 회귀를 보강.
 - 활성 워크플로 목록 API 접근 제한으로 실제 실행 건수 절감은 산정하지 않는다. PR 반영 후 main 병합부터 효력. 신규 예약/운영 금융 호출/Writer/RAW 변경 없음.
+
+## 구 일회성 마감·브리핑 진단 수동화 (2026-12-16)
+
+- `issue860-once-close-status-readonly.yml`: 11/12 및 9.293~9.294에 고정된 과거 마감 읽기 진단. YAML 변경 push에 따른 보호된 실서버 조회를 제거. 기존 명시적 main 수동 조회 및 실행 1회 제한, 원문과 증빙 유지.
+- `nh-close-20261102-diagnostic-readonly.yml`: 파일 변경에 따른 NH·KRX·GAS·FRED 등 선택 원천 실조회 제거. 기존 main 수동 진단 및 보호 환경, 정규 브리핑과 별개인 읽기 기능 유지.
+- 두 기존 필수 CI 검사에 수동 전용 이벤트 및 job 조건 회귀 추가. 자동 이벤트·약한 실행 조건의 재추가 방지. 정규 발송, 원천 수집, Writer, 금융/RAW, 복구·백업 변경 없음. 버전 고정 배포 파일 및 수동 복구 경로는 운영 의존성 확인 전 보존. 실제 실행 절감은 main 반영 후 확인.
