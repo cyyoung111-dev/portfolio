@@ -1476,7 +1476,7 @@ test('rolling plan can explicitly hold unverified NAV without blocking independe
 });
 
 function firstCloseSetupFixture({initialPilot=false}={}){
- const {cfg}=rollingDomesticFixture(),root='confirmed_install_'+cfg.epoch+'_',now=Date.parse('2026-12-14T12:00:00+09:00');
+ const {cfg}=rollingDomesticFixture(),root='confirmed_install_'+cfg.epoch+'_';let now=Date.parse('2026-12-14T12:00:00+09:00');
  const props=new Map(),files=new Map();let seq=0,writes=0,locked=false,creates=0;
  const store=(name,text)=>{const id='fixture-first-close-object-'+(++seq);files.set(id,{name,text});return {id};};
  const record=(kind,body)=>{const text=JSON.stringify({...cfg,kind,...body}),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';return {...store(name,text),sha,name};};
@@ -1511,7 +1511,16 @@ function firstCloseSetupFixture({initialPilot=false}={}){
  const run=()=>clone(ctx._ownerPrepareFirstRollingClose734_(env,cfg,review,()=>live,consumerSha));
  const selectPredecessor=()=>props.set(root+'market_source_plan_ref',JSON.stringify({sha:predecessor.sha,name:predecessor.name,id:predecessor.id}));
  const maintain=()=>clone(ctx._maintainRollingDomesticPlan734_(env,cfg,()=>{},()=>{throw Error('UNEXPECTED_ACTIVATION');}));
- return {review,live,run,props,files,root,predecessor,initial,selectPredecessor,maintain,counts:()=>[creates,writes]};
+ const selectFirst=r=>{
+  now=Date.parse('2026-12-21T20:00:00+09:00');
+  props.set(root+'market_source_plan_ref',JSON.stringify(r.planRef));
+  props.set(root+'rolling_domestic_activation_'+r.planRef.sha,JSON.stringify(r.activationRef));
+ };
+ const successorReview=r=>({...clone(review),reviewedAt:now,expectedActivePlanRef:r.planRef,
+  window:{from:'2026-12-22',to:'2026-12-31'},krx:{...clone(review.krx),days:Array.from({length:10},(_,i)=>({
+   date:'2026-12-'+(i+22),status:[25,26,27,31].includes(i+22)?'CLOSED':'OPEN'}))}});
+ return {review,live,run,props,files,root,predecessor,initial,selectPredecessor,maintain,selectFirst,successorReview,
+  successor:r=>clone(ctx._ownerPrepareRollingCloseSuccessor734_(env,cfg,r,()=>live,consumerSha)),counts:()=>[creates,writes]};
 }
 test('initial close setup prepares exact immutable approval bundle, stages without selecting, and is idempotent',()=>{
  const f=firstCloseSetupFixture(),r=f.run();
@@ -1545,6 +1554,31 @@ test('initial close setup blocks bad evidence, scope, approval and live fence be
  }
 });
 
+test('close successor stages a contiguous reviewed window only after first selection, without changing active approval or policy',()=>{
+ const f=firstCloseSetupFixture(),first=f.run();
+ assert.equal(f.successor(f.successorReview(first)).outcome,'CURRENT_PLAN_NOT_ELIGIBLE');
+ assert.deepEqual(f.counts(),[5,5]);
+ f.selectFirst(first);const review=f.successorReview(first),policy=f.props.get(f.root+'rolling_domestic_policy_ref');
+ const r=f.successor(review);
+ assert.equal(r.outcome,'CLOSE_SUCCESSOR_STAGED_NOT_SELECTED');assert.equal(r.publicationAuthorized,false);
+ assert.deepEqual(JSON.parse(f.props.get(f.root+'market_source_plan_ref')),first.planRef);
+ assert.deepEqual(JSON.parse(f.props.get(f.root+'rolling_domestic_activation_'+first.planRef.sha)),first.activationRef);
+ assert.equal(f.props.get(f.root+'rolling_domestic_policy_ref'),policy);
+ assert.deepEqual(JSON.parse(f.props.get(f.root+'rolling_domestic_staged_plan_ref')),r.planRef);
+ const p=JSON.parse(f.files.get(r.planRef.id).text);
+ assert.equal(p.jobs.filter(j=>j.kind==='CLOSE'&&j.runDayStatus==='OPEN').length,6);
+ assert.equal(p.jobs.filter(j=>j.kind==='NAV'&&j.runDayStatus==='UNVERIFIED').length,6);
+ assert.equal(p.expiresAt,Date.parse('2027-01-01T00:00:00+09:00'));
+ assert.deepEqual(f.counts(),[9,9]);
+ assert.equal(f.successor(review).outcome,'STAGING_SLOT_NOT_CONSUMED');assert.deepEqual(f.counts(),[9,9]);
+});
+test('close successor rejects changed contract, evidence, policy scope and noncontiguous windows before writing',()=>{
+ for(const edit of [r=>r.nh.contractSha=hash('wrong'),r=>r.krx.text+='!',r=>r.approvalReceipt='issue734-comment-1',
+   r=>{r.window.from='2026-12-23';r.krx.days.shift();},r=>r.expectedActivePlanRef.sha=hash('wrong')]){
+  const f=firstCloseSetupFixture(),first=f.run();f.selectFirst(first);const r=f.successorReview(first);edit(r);
+  assert.throws(()=>f.successor(r),/ROLLING_CLOSE_SUCCESSOR_|ROLLING_DOMESTIC_PLAN_/);assert.deepEqual(f.counts(),[5,5]);
+ }
+});
 function dec18TransitionFixture(){
  const codes=['F00001','F00002'],oldSha='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655';
  const cfg={epoch:'test-collect-plan',projectId:'project',cloudAppId:'cloud',packageSha:hash('pkg')};
