@@ -2039,3 +2039,34 @@ test('late year-end MAR terms require exact plan, approved source window and act
  now=Date.parse('2026-12-28T08:45:00+09:00');assert.deepEqual(Array.from(go('2026-12-24').closed),['2026-12-25']);
  assert.equal(go('2026-12-25'),null);policy.body.expiresAt=now;assert.equal(go('2026-12-24'),null);
 });
+
+test('rolling domestic planning crosses the calendar year without inventing NAV dates or authorizing publication',()=>{
+ const cfg={epoch:'fixture-cross-year',projectId:'fixture',cloudAppId:'fixture',packageSha:hash('pkg')};
+ const window={from:'2026-12-31',to:'2027-01-05'};
+ // Synthetic reviewed calendar: not a statement of actual exchange/fund opening dates.
+ const closed=date=>({date,status:'CLOSED',calendarEvidenceSha:hash('calendar:'+date)});
+ const open=date=>({date,status:'OPEN',calendarEvidenceSha:hash('calendar:'+date),
+  session:{date,market:'KRX',status:'OPEN',verified:true,evidenceSha:hash('session:'+date)},
+  nhUnadjustedReviewed:true,nhContractSha:hash('NH contract')});
+ const nav=(targetDate,code,classId)=>({code,classId,targetDate,calendarEvidenceSha:hash('NAV:'+code+':'+targetDate),verified:true});
+ const days=[closed('2026-12-31'),closed('2027-01-01'),closed('2027-01-02'),closed('2027-01-03'),
+  {...open('2027-01-04'),nav:[nav('2026-12-30','F00001','008942'),nav('2026-12-29','F00002','KR5223AQ0185')]},
+  {...open('2027-01-05'),navStatus:'UNVERIFIED'}];
+ const run=d=>ctx._prepareRollingDomesticPlan734_(cfg,window,d,hash);
+ const before=JSON.stringify(days),result=run(days),jobs=result.plan.jobs;
+ assert.equal(result.outcome,'REVIEW_REQUIRED');assert.equal(result.publicationAuthorized,false);
+ assert.equal(result.plan.ownerReviewed,false);
+ assert.equal(result.plan.notBefore,Date.parse('2026-12-31T00:00:00+09:00'));
+ assert.equal(result.plan.expiresAt,Date.parse('2027-01-06T00:00:00+09:00'));
+ assert.deepEqual(JSON.parse(JSON.stringify(jobs.filter(j=>j.kind==='CLOSE'&&j.runDayStatus==='OPEN').map(j=>j.targetDate))),['2027-01-04','2027-01-05']);
+ const navJobs=jobs.filter(j=>j.kind==='NAV'&&j.runDayStatus==='OPEN');
+ assert.deepEqual(JSON.parse(JSON.stringify(navJobs.map(j=>[j.code,j.from,j.to,j.navCalendarEvidenceSha]))),[
+  ['F00001','2026-12-30','2026-12-30',hash('NAV:F00001:2026-12-30')],
+  ['F00002','2026-12-29','2026-12-29',hash('NAV:F00002:2026-12-29')]]);
+ const pending=jobs.find(j=>j.kind==='NAV'&&j.runDate==='2027-01-05');
+ assert.equal(pending.runDayStatus,'UNVERIFIED');assert.equal(pending.from,undefined);
+ assert.equal(jobs.filter(j=>j.runDayStatus==='CLOSED').length,8);
+ assert.equal(JSON.stringify(days),before);assert.equal(run(days).candidateSha,result.candidateSha);
+ assert.throws(()=>run(days.slice(1)),/COVERAGE/);
+ assert.throws(()=>run(days.map(d=>d.date==='2027-01-04'?{...d,nav:d.nav.map(n=>({...n,targetDate:'2027-01-04'}))}:d)),/NAV_EVIDENCE/);
+});
