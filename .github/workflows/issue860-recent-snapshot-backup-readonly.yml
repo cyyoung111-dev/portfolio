@@ -1,12 +1,7 @@
 name: issue860-recent-snapshot-backup-readonly
 on:
+  # Historical one-off push removed; retain the protected manual recovery inventory.
   workflow_dispatch:
-  # A single protected read-only inventory when this diagnostic is introduced.
-  # No scheduled retries or file-changes outside this workflow can re-trigger.
-  # 2026-11-09: one current-v9.287 POST read-only backup-owner classification after fixing stale 9.284 guard.
-  push:
-    branches: [main]
-    paths: ['.github/workflows/issue860-recent-snapshot-backup-readonly.yml']
 permissions:
   contents: read
 concurrency:
@@ -14,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   inventory:
-    if: github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    if: github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
     environment: portfolio-production-gas
     runs-on: ubuntu-latest
     timeout-minutes: 12

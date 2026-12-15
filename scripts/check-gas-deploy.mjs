@@ -1270,7 +1270,8 @@ const manualOnlyGasMaintenanceWorkflows=[
  'issue-507-fund-close-resume.yml',
  'issue-507-backlog-reconcile.yml',
  'issue-507-approved-maintenance.yml',
- 'historical-checkpoint-reconcile.yml'
+ 'historical-checkpoint-reconcile.yml',
+ 'krx-verified-pending-finalize.yml'
 ];
 for(const name of manualOnlyGasMaintenanceWorkflows){
  const wf=YAML.parse(fs.readFileSync('.github/workflows/'+name,'utf8'));
@@ -1278,8 +1279,22 @@ for(const name of manualOnlyGasMaintenanceWorkflows){
   name+' must remain available for manual diagnostics/recovery');
  assert.ok(!Object.hasOwn(wf.on||{},'workflow_run'),
   name+' may not run merely because routine gas-deploy completed');
- assert.ok(!Object.hasOwn(wf.on||{},'schedule'),
-  name+' may not silently recur on a schedule');
+ if(name==='stock-dividend-diagnosis.yml'){
+  // The separately reviewed, source-specific read-only diagnostic retains
+  // its limited main push contract. Do not expand or activate it here.
+  assert.deepEqual(Object.keys(wf.on||{}).sort(),['push','workflow_dispatch']);
+  assert.deepEqual(wf.on.push,{branches:['main'],paths:[
+   'scripts/run-stock-dividend-diagnosis.mjs','.github/workflows/stock-dividend-diagnosis.yml']});
+  assert.equal(wf.jobs.diagnose.environment,'portfolio-production-gas');
+  assert.match(wf.jobs.diagnose.if,/github\.ref == 'refs\/heads\/main'/);
+ }else{
+  assert.deepEqual(Object.keys(wf.on||{}),['workflow_dispatch'],
+   name+' must have no automatic trigger');
+  const job=Object.values(wf.jobs)[0];
+  assert.equal(job.if,"github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'",name+' requires explicit main dispatch');
+  assert.equal(job.environment,'portfolio-production-gas');
+  assert.doesNotMatch(JSON.stringify(job),/github\\.event\\.workflow_run|APPROVED_PARENT|REVIEWED_PARENT_SHA|steps\\.first/);
+ }
  assert.equal(wf.permissions.contents,'read',
   name+' must not gain new repository write permissions');
 }

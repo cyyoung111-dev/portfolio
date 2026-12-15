@@ -15,43 +15,20 @@ concurrency:
   cancel-in-progress: false
 jobs:
   maintenance:
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        (github.event.workflow_run.event == 'workflow_run' || github.event.workflow_run.event == 'workflow_dispatch') &&
-        github.event.workflow_run.head_branch == 'main' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     environment: portfolio-production-gas
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
-          fetch-depth: 2
-      - name: Prove approved one-shot maintenance revision
-        id: first
-        if: github.event_name == 'workflow_run'
-        env:
-          DEPLOYED_SHA: ${{ github.event.workflow_run.head_sha }}
-          APPROVED_PARENT: 04acdc28181d170f2f2800b22d165db914d6d884
-        run: |
-          set -euo pipefail
-          echo 'apply=false' >> "$GITHUB_OUTPUT"
-          [ "$(git rev-parse HEAD)" = "$DEPLOYED_SHA" ] || exit 1
-          [ "$(git rev-parse HEAD^)" = "$APPROVED_PARENT" ] || exit 0
-          echo 'apply=true' >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
       - name: Apply approved maintenance or preview only
-        if: github.event_name == 'workflow_dispatch' || steps.first.outputs.apply == 'true'
         env:
           GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
           GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}
-          APPLY: ${{ ((github.event_name == 'workflow_dispatch' && inputs.apply) || (github.event_name == 'workflow_run' && steps.first.outputs.apply == 'true')) && '1' || '0' }}
+          APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply && '1' || '0' }}
         run: |
           if [ "$APPLY" = '1' ]; then
             node scripts/run-issue507-maintenance.mjs --apply
