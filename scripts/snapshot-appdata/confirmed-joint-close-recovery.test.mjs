@@ -427,3 +427,53 @@ test('inactive year-end draft separates Dec 18 carryover from successor with sou
  assert.equal(check({date:'2026-12-25'},'2026-12-28',[]).outcome,'JOINT_YEAR_END_PLAN_INVALID');
  assert.equal(check(successor,'2027-01-04',[]).outcome,'JOINT_YEAR_END_PLAN_INVALID');
 });
+
+test('year-end carryover bridges original pilot CLOSE and successor NAV without creating receipts or publication approval',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(['confirmed-input-manifest','confirmed-source-publication'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+
+ const canonical=ctx._confirmedInputCanonical_,cfg={epoch:'fixture-carryover734',projectId:'fixture',cloudAppId:'fixture',packageSha:hash('pkg')};
+ const date='2026-12-18',now=Date.parse('2026-12-21T09:30:00+09:00'),at=Date.parse(date+'T19:20:00+09:00');
+ const source={sourceGeneration:7,manifestSha:hash('source')},records=new Map(),props=new Map();
+ const put=(kind,v)=>{const text=JSON.stringify({...cfg,kind,...v}),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json',
+  ref={id:'fixture-'+sha.slice(0,16),name,sha};records.set(ref.id,{name,text,ref});return ref;};
+ const root='confirmed_install_'+cfg.epoch+'_',pin=(k,r)=>props.set(root+k,JSON.stringify(r));
+ const job={kind:'CLOSE',handler:'runDailyPortfolioClose1900',runDate:date,targetDate:date,runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),
+  session:{date,market:'KRX',status:'OPEN',verified:true,evidenceSha:hash('session')},nhUnadjustedReviewed:true,nhContractSha:hash('NH')};
+ const old=put('market-source-plan',{scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,notBefore:at-60000,expiresAt:at+60000,jobs:[job]});
+ const successor=put('market-source-plan',{rollingApproval:{expectedActivePlanRef:old}}),policy=put('joint-cash-policy-734',{fixture:true});
+ pin('market_source_plan_ref',successor);pin('joint_cash_policy_ref',policy);
+ const spec={kind:'CLOSE',date,codes:['005930'],sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha},jobSha=hash(canonical(spec));
+ const prior={inputs:{referenceData:{data:{codeRows:[['005930','S','주식','','KRW','KRX']]}}}};
+ const receipt=put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',source,job:spec,jobSha,planSha:old.sha,observedAt:at});
+ const rows=[[date,'005930','S',100,'','NH_CLOSE']],e={kind:'closingPrices',provider:'NH_REGULAR_CLOSE',sourceDate:date,
+  receiptSha:receipt.sha,rawSha:hash('raw'),confirmed:true,sourceEvidenceVerified:true,rows,rowsSha:hash(canonical(rows))};
+ const replay={scope:'VERIFIED_RAW_REPLAY_ONLY',publicationAuthorized:false,source,jobSha,receiptSha:receipt.sha,extracts:[e],
+  reviewSha:hash(canonical({source,receiptSha:receipt.sha,extracts:[e]}))};
+ const replayRef=put('market-source-replay',replay);pin('market_source_'+jobSha,receipt);pin('market_replay_'+jobSha,replayRef);
+ const identity=Object.fromEntries(['epoch','projectId','cloudAppId','packageSha'].map(k=>[k,cfg[k]]));
+ const exact={...identity,kind:'market-date-extract',scope:'VERIFIED_RAW_REPLAY_EXTRACT_ONLY',source,replayRef,sourceReceiptSha:receipt.sha,jobSha,extract:e,publicationAuthorized:false};
+ const text=JSON.stringify(exact),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-market-date-extract-'+sha+'.json',ref={id:'fixture-'+sha.slice(0,16),name,sha};
+ records.set(ref.id,{name,text,ref});
+ const nav=['F00001','F00002'].map(kind=>({kind,planRef:successor,rows:[],unchanged:true}));
+ let pending=false,drift=false,replays=0,writes=0;
+ ctx._rollingPublicationConsumerSha734_=()=>hash('consumer');
+ ctx._readActiveRollingDomesticPlan734_=()=>({eligible:true,planRef:successor,plan:{rollingApproval:{expectedActivePlanRef:old}}});
+ ctx._confirmedInputManifest_=()=>({source});
+ ctx._readJointScheduledDomesticCoverage734_=()=>({date,source,refs:pending?[nav[0]]:nav,
+  missing:[{kind:'closingPrices',reason:'NO_EXACT_REVIEWED_JOB'},...(pending?[{kind:'F00002',reason:'NO_PUBLISHED_ROWS'}]:[])]});
+ ctx._jointCashPolicy734_=(_env,_cfg,r,observed,active)=>{assert.equal(r.sha,policy.sha);assert.equal(observed,at);assert.equal(active,false);return {body:{planSha:old.sha}};};
+ ctx._replayScheduledMarketResult734_=()=>{replays++;return drift?{...replay,reviewSha:hash('tamper')}:replay;};
+ const env={now:()=>now,projectId:()=>cfg.projectId,hash,get:k=>props.get(k)??null,readAppData:r=>records.get(r.id),
+  find:n=>[...records.values()].filter(x=>x.name===n).map(x=>x.ref),create(){writes++;throw Error('WRITE');}};
+ const run=()=>ctx._reviewJointYearEndCarryoverDomestic734_(env,cfg,prior,{});
+ pending=true;assert.equal(run().reason,'NAV_EVIDENCE_PENDING');assert.equal(replays,0);
+ pending=false;const x=run();assert.equal(x.outcome,'JOINT_YEAR_END_DOMESTIC_CANDIDATE_NOT_APPROVED');
+ assert.equal(x.refs.length,3);assert.equal(x.refs[0].planRef.sha,old.sha);assert.equal(x.refs[0].observedAt,at);
+ assert.equal(x.refs[1].planRef.sha,successor.sha);assert.equal(x.publicationAuthorized,false);
+ drift=true;assert.throws(run,/ORIGINAL_REPLAY/);drift=false;
+ const saved=props.get(root+'market_source_'+jobSha);props.delete(root+'market_source_'+jobSha);
+ assert.equal(run().reason,'ORIGINAL_CLOSE_RECEIPT_MISSING');props.set(root+'market_source_'+jobSha,saved);
+ assert.equal(writes,0);
+
+});

@@ -4428,3 +4428,71 @@ function _ownerCollectJointMorningKmbGas734_(handler,event){
  return {outcome:r.rawRef?'KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED':
   r.outcome==='FX_SOURCE_ROW_UNVERIFIED'?'KMB_AWAITING_OFFICIAL_PUBLICATION':r.outcome,targetDate:cap.target.date,linked:false};
 }
+
+// Review-only bridge for Dec 18 CLOSE evidence across the first rolling
+// domestic plan transition. Keep the original pilot plan/receipt/observation
+// and use the active successor for NAV. No policy renewal, collection, new
+// extract, property change or financial publication is permitted.
+function _reviewJointYearEndCarryoverDomestic734_(env,cfg,prior,rawIo){
+ const fail=k=>{throw Error('JOINT_YEAR_END_CARRYOVER_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const date='2026-12-18',today=new Date(env.now()+32400000).toISOString().slice(0,10);
+ const root='confirmed_install_'+cfg.epoch+'_',ptr=k=>JSON.parse(env.get(root+k)||'null');
+ const hold=(reason,missing=[])=>({outcome:'JOINT_YEAR_END_CARRYOVER_HELD',date,reason,missing,publicationAuthorized:false});
+ if(today<'2026-12-21'||today>'2026-12-31'||env.projectId()!==cfg.projectId)return hold('OUTSIDE_REVIEW_WINDOW');
+ const current=_readActiveRollingDomesticPlan734_(env,cfg,_rollingPublicationConsumerSha734_(env.hash));
+ if(!current.eligible)return hold('SUCCESSOR_NOT_ACTIVE');
+ const previousRef=current.plan?.rollingApproval?.expectedActivePlanRef,policyRef=ptr('joint_cash_policy_ref');
+ if(!hex(previousRef?.sha)||!hex(policyRef?.sha))return hold('ORIGINAL_PILOT_NOT_REFERENCED');
+ const source=_confirmedInputManifest_(prior,env.hash).source;
+ const nav=_readJointScheduledDomesticCoverage734_(env,cfg,prior,date,true);
+ if(!same(nav.source,source)||nav.date!==date)fail('SOURCE');
+ if(nav.refs.some(x=>x.kind==='closingPrices'))fail('AMBIGUOUS_CLOSE_PLAN');
+ const navRefs=nav.refs.filter(x=>['F00001','F00002'].includes(x.kind));
+ const waiting=nav.missing.filter(x=>x.kind!=='closingPrices');
+ if(waiting.length||navRefs.length!==2)return hold('NAV_EVIDENCE_PENDING',waiting);
+ if(new Set(navRefs.map(x=>x.kind)).size!==2||navRefs.some(x=>!same(x.planRef,current.planRef)))fail('NAV_PLAN');
+ const original=_readJointCashRecord734_(env,cfg,previousRef,'market-source-plan');
+ if(original.ownerReviewed!==true||original.scope!=='SOURCE_COLLECTION_ONLY'||original.rollingApproval||
+    !Array.isArray(original.jobs))fail('ORIGINAL_PLAN');
+ const jobs=original.jobs.filter(j=>j.kind==='CLOSE'&&j.handler==='runDailyPortfolioClose1900'&&
+  j.runDate===date&&j.targetDate===date&&j.runDayStatus==='OPEN');
+ if(jobs.length!==1)fail('ORIGINAL_CLOSE_JOB');
+ const job=jobs[0];
+ if(job.session?.date!==date||job.session?.status!=='OPEN'||job.session?.market!=='KRX'||job.session?.verified!==true||
+    !hex(job.session.evidenceSha)||!hex(job.nhContractSha)||!hex(job.calendarEvidenceSha)||job.nhUnadjustedReviewed!==true)fail('ORIGINAL_CLOSE_CALENDAR');
+ const codes=prior.inputs.referenceData.data.codeRows.filter(r=>typeof r[0]==='string'&&/^[A-Z0-9]{6}$/.test(r[0])&&!/^F\d{5}$/.test(r[0])&&
+  ['','KRW'].includes(r[4])&&['KR','KRX','KOSPI','KOSDAQ','ETF'].includes(r[5])).map(r=>r[0]).sort();
+ if(!codes.length||new Set(codes).size!==codes.length)fail('CODES');
+ const spec={kind:'CLOSE',date,codes,sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha};
+ const jobSha=env.hash(c(spec)),receiptRef=ptr('market_source_'+jobSha),replayRef=ptr('market_replay_'+jobSha);
+ if(!receiptRef||!replayRef)return hold('ORIGINAL_CLOSE_RECEIPT_MISSING');
+ const record=_readJointCashRecord734_(env,cfg,receiptRef,'market-source-result'),at=record.observedAt;
+ if(record.planSha!==previousRef.sha||!same(record.source,source))return hold('ORIGINAL_CLOSE_SOURCE_REPLAY_REQUIRED');
+ if(!Number.isSafeInteger(at)||at>env.now()||new Date(at+32400000).toISOString().slice(0,10)!==date||
+    !Number.isSafeInteger(original.notBefore)||!Number.isSafeInteger(original.expiresAt)||at<original.notBefore||at>=original.expiresAt||
+    record.jobSha!==jobSha||!same(record.job,spec))fail('ORIGINAL_RECEIPT');
+ // Historical verification is against the true original observation instant;
+ // this policy is never evaluated as current publication authorization.
+ const historical=_jointCashPolicy734_(env,cfg,policyRef,at,false);
+ if(!historical||historical.body.planSha!==previousRef.sha)fail('ORIGINAL_POLICY');
+ const replay=_readJointCashRecord734_(env,cfg,replayRef,'market-source-replay');
+ const actual=_replayScheduledMarketResult734_(prior,{...record,receiptSha:receiptRef.sha},job,rawIo,false);
+ for(const k of ['source','receiptSha','jobSha','scope','publicationAuthorized','extracts','reviewSha'])
+  if(!same(replay[k],actual[k]))fail('ORIGINAL_REPLAY');
+ if(!same(actual.source,source)||actual.receiptSha!==receiptRef.sha||actual.jobSha!==jobSha||
+    actual.scope!=='VERIFIED_RAW_REPLAY_ONLY'||actual.publicationAuthorized!==false)fail('REPLAY_SCOPE');
+ const exact=_ownerIssueMarketDateExtracts734_({...env,create(){fail('EXTRACT_MISSING');}},cfg,replayRef,source)
+  .filter(x=>x.kind==='closingPrices'&&x.sourceDate===date);
+ if(exact.length!==1)return hold('ORIGINAL_CLOSE_EXTRACT_MISSING');
+ const ext=_readJointCashRecord734_(env,cfg,exact[0].ref,'market-date-extract'),e=ext.extract;
+ if(!same(ext.replayRef,replayRef)||ext.sourceReceiptSha!==receiptRef.sha||ext.jobSha!==jobSha||!same(ext.source,source)||
+    ext.publicationAuthorized!==false||!e||e.provider!=='NH_REGULAR_CLOSE'||!Array.isArray(e.rows)||
+    !same(e.rows.map(r=>r[1]).sort(),codes)||e.rows.some(r=>r[0]!==date)||env.hash(c(e.rows))!==e.rowsSha)fail('ORIGINAL_EXTRACT');
+ if(!same(ptr('market_source_plan_ref'),current.planRef)||!same(ptr('joint_cash_policy_ref'),policyRef)||
+    !same(ptr('market_source_'+jobSha),receiptRef)||!same(ptr('market_replay_'+jobSha),replayRef))fail('DRIFT');
+ const close={kind:'closingPrices',ref:exact[0].ref,receiptRef,replayRef,planRef:previousRef,policyRef,jobSha,
+  rowsSha:e.rowsSha,runDate:date,observedAt:at,rows:e.rows,unchanged:false};
+ const value={date,source,originalPlanRef:previousRef,successorPlanRef:current.planRef,refs:[close,...navRefs]};
+ return {...value,outcome:'JOINT_YEAR_END_DOMESTIC_CANDIDATE_NOT_APPROVED',evidenceSha:env.hash(c(value)),publicationAuthorized:false};
+}
