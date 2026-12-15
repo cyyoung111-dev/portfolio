@@ -131,7 +131,7 @@ function _confirmedInstalledTrigger_(name,e){
   try{
    const main=['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'].includes(name);
    const transition=out?.pilotPlanTransition?.outcome;
-   if(!main&&!['TRANSITION_VERIFIED','TRANSITION_POINTER_RECOVERED'].includes(transition))return;
+   if(!main&&!out?.jointPublication&&!['TRANSITION_VERIFIED','TRANSITION_POINTER_RECOVERED'].includes(transition))return;
    const permitted=new Set(('SOURCE_COLLECTION_CHECKED SOURCE_COLLECTION_UNVERIFIED SOURCE_PLAN_NOT_CONFIGURED NO_REVIEWED_SOURCE_JOB '+
     'NON_COLLECTION_DAY NAV_CALENDAR_UNVERIFIED SOURCE_ONLY PARTIAL_SOURCE_ONLY PROVIDER_UNAVAILABLE NO_PUBLISHED_ROWS SESSION_NOT_READY SOURCE_ALREADY_COLLECTED VERIFIED_RAW_REPLAY_ONLY RAW_REPLAY_UNVERIFIED '+
     'PILOT_NOT_APPLICABLE PILOT_NO_POLICY PILOT_NOT_READY PILOT_PRIOR_BATCH_UNVERIFIED PILOT_ADMISSION_HELD PILOT_ALREADY_ATTEMPTED PILOT_BATCH_HELD PILOT_PERSISTED PILOT_VERIFIED_UNCHANGED PILOT_NO_VERIFIED_CHANGE PILOT_PUBLICATION_HELD_OR_UNCERTAIN '+
@@ -140,9 +140,13 @@ function _confirmedInstalledTrigger_(name,e){
     'TRANSITION_VERIFIED TRANSITION_POINTER_RECOVERED TRANSITION_ALREADY_VERIFIED TRANSITION_BATCHES_PENDING TRANSITION_IMPACT_UNVERIFIED TRANSITION_MARKER_HELD TRANSITION_NOT_DUE TRANSITION_NOT_REQUIRED TRANSITION_HELD '+
     'ROLLING_IMPACT_VERIFIED_READBACK ROLLING_IMPACT_ALREADY_VERIFIED ROLLING_IMPACT_HELD ROLLING_IMPACT_NOT_APPLICABLE ROLLING_IMPACT_NOT_CURRENT_PUBLICATION ROLLING_IMPACT_JOURNAL_MISSING ROLLING_IMPACT_SUPERSEDED '+
     'FX_NOT_APPLICABLE FX_NO_POLICY FX_METHOD_UNVERIFIED FX_POLICY_UNVERIFIED FX_CONFIG_UNVERIFIED FX_DATE_PROOF_REQUIRED FX_CLOSED FX_RECOVERY_REQUIRED FX_ALREADY_ATTEMPTED FX_WAIT_DOMESTIC_TRANSITION FX_ADMISSION_HELD FX_HISTORICAL_REVIEW_REQUIRED FX_IMPACT_REVIEW_REQUIRED FX_TARGET_NOT_REQUIRED FX_HELD_OR_UNCERTAIN '+
-    'KMB_ROLLING_SOURCE_CHECKED KMB_PILOT_SOURCE_CHECKED ROLLING_KMB_PERSISTED APPEND_CANDIDATE_ONLY APPEND_BATCH_CANDIDATE_ONLY UNCHANGED_EXACT_MATCH PREPARED_NOT_LINKED UNCHANGED NO_POLICY').split(' '));
+    'KMB_ROLLING_SOURCE_CHECKED KMB_PILOT_SOURCE_CHECKED ROLLING_KMB_PERSISTED APPEND_CANDIDATE_ONLY APPEND_BATCH_CANDIDATE_ONLY UNCHANGED_EXACT_MATCH PREPARED_NOT_LINKED UNCHANGED NO_POLICY '+
+    'JOINT_CASH_EXCLUSIVE JOINT_CASH_EVIDENCE_HELD JOINT_CASH_AWAITING_APPROVED_NAV_DATE JOINT_CASH_WAIT_PREVIOUS_IMPACT JOINT_CASH_HELD_OR_UNCERTAIN WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION IMPACT_PARTIAL VERIFIED_READBACK ALREADY_VERIFIED KMB_ALREADY_RETAINED KMB_AWAITING_OFFICIAL_PUBLICATION KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED KMB_JOINT_RAW_RETAINED').split(' '));
    const status=v=>v==null?'NOT_REPORTED':permitted.has(v.outcome)?v.outcome:'OTHER_OUTCOME';
-   const market=out?.marketSource,fx=out?.kmbSource;
+   const market=out?.marketSource,fx=out?.kmbSource,joint=out?.jointPublication;
+   const jointProof=joint?.outcome==='VERIFIED_READBACK'&&/^[a-f0-9]{64}$/.test(joint.publicationSha||'')&&
+    Array.isArray(joint.dates)&&joint.dates.length<=30&&joint.dates.every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d))?
+    {publicationSha:joint.publicationSha,dates:joint.dates}:null;
    const report={kind:'CONFIRMED_SCHEDULED_PHASE_SUMMARY',handler:name,finishedAt:new Date(Date.now()).toISOString(),calculation,
     marketCollection:status(market),marketPublication:status(market?.rollingPublication??market?.pilotPublication),
     marketJobs:Array.isArray(market?.jobs)?market.jobs.slice(0,3).map(status):[],
@@ -151,7 +155,7 @@ function _confirmedInstalledTrigger_(name,e){
      _confirmedScheduledSourceFailure734_({message:typeof market.failureCode==='string'?market.failureCode.split(':').at(-1):null}):'NOT_REPORTED',
     planMaintenance:status(out?.rollingPlanMaintenance),planTransition:status(out?.pilotPlanTransition),
     impactReadback:status(out?.rollingImpactReadback),fxCollection:status(fx),
-    fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication),jointMorningKmb:status(out?.jointPublication?.kmbMorning)};
+    fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication),jointMorningKmb:status(out?.jointPublication?.kmbMorning),jointProof};
    console.log(JSON.stringify(report));
   }catch(_){/* Diagnostics must never affect the existing clock or writes. */}
  };
