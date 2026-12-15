@@ -349,7 +349,10 @@ function _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,p
     typeof backup?.create!=='function'||typeof backup.read!=='function'||typeof io?.assertStable!=='function')
   throw Error('CONFIRMED_EVIDENCE_PORT');
  const {objects,missing}=plan;
- for(const o of objects)if(o.kind==='joint-closeout-evidence-734')_verifyJointCloseoutArchive734_(cfg,JSON.parse(o.text),backup,io.hash);
+ for(const o of objects){
+  if(o.kind==='joint-closeout-evidence-734')_verifyJointCloseoutArchive734_(cfg,JSON.parse(o.text),backup,io.hash);
+  if(o.kind==='joint-cash-evidence-734')_verifyJointCashBackupCloseout734_(cfg,JSON.parse(o.text),backup,io.hash);
+ }
  io.assertStable();
  let reusedObjects=0;
  function write(name,text,object=false){
@@ -413,6 +416,7 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
   if(external?.name!==archived.name)fail();
   const {v}=_confirmedPortableEvidenceBody734_(cfg,original,external.text,io);
   if(kind==='joint-closeout-evidence-734')_verifyJointCloseoutArchive734_(cfg,v,backup,io.hash);
+  if(kind==='joint-cash-evidence-734')_verifyJointCashBackupCloseout734_(cfg,v,backup,io.hash);
   seen.set(original.sha,{original,kind,v});objects.push({ref:original,text:external.text});
  }
  // New manifests explicitly certify direct approval edges. Older manifests
@@ -694,4 +698,29 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   setSha:set.sha,financialArchiveSha:archiveSha,manifestSha:base.result.manifestSha,sourceGeneration:head.source.sourceGeneration,
   objects:verified.objects,members:verified.members,previouslyVerifiedReceipts:covered.size,newVerifiedReceipts:verified.coveredReceipts,
   missingSources:unresolved,reusedExternalObjects,readOnly:true,externalReadback:true};
+}
+
+function _verifyJointCashBackupCloseout734_(cfg,v,backup,hash){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const fail=x=>{throw Error('JOINT_CASH_BACKUP734_'+x);};
+ const a=v?.closeoutArchive,p=v?.continuity,keys=['fundUnits','ledger','referenceData'];
+ const date=v?.date,midnight=Date.parse(date+'T00:00:00+09:00')+86400000;
+ if(v?.kind!=='joint-cash-evidence-734'||!a||!p||!/^2026-12-1[5-8]$/.test(date||'')||
+    !Number.isSafeInteger(midnight)||a.date!==date||p.date!==date||p.verified!==true||
+    !hex(p.proofSha)||p.archiveSha!==a.archiveRef?.sha||p.controlSha!==v.controlSha||!same(a.source,p.source)||!same(p.source,v.source)||
+    !Number.isSafeInteger(a.capturedAt)||a.capturedAt>=midnight||!Number.isSafeInteger(p.coveredThrough)||p.coveredThrough<midnight||
+    !same(Object.keys(a.components||{}).sort(),keys))fail('MIDNIGHT_OR_SOURCE_BINDING');
+ for(const k of keys){
+  const q=v.proofs?.[k];
+  if(q?.status!=='UNCHANGED_VERIFIED'||q.kind!==k||q.date!==date||!hex(q.proofSha)||
+     !Array.isArray(q.refs)||q.refs.length!==1||!same(q.refs[0],a.archiveRef))fail('COMPONENT_BINDING');
+  const expected=hash(c({kind:k,date,source:v.source,refs:q.refs,continuitySha:p.proofSha}));
+  if(q.proofSha!==expected)fail('COMPONENT_DIGEST');
+ }
+ const restored=_verifyJointCloseoutArchive734_(cfg,{epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,
+  packageSha:cfg.packageSha,kind:'joint-closeout-evidence-734',scope:'EXACT_SCHEDULED_CLOSEOUT734',
+  targetDate:date,closedThrough:date,archiveRef:a.archiveRef,inputObjectSha:a.inputObjectSha,
+  expectedSource:v.source,components:a.components},backup,hash,null,date,true);
+ if(restored.archiveSha!==a.archiveRef.sha||!same(restored.source,v.source))fail('EXTERNAL_ARCHIVE');
+ return {archiveSha:restored.archiveSha,date,components:keys.length,readOnly:true};
 }

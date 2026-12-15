@@ -3995,7 +3995,7 @@ function _prepareJointScheduledCashCandidate734_(env,cfg,prior,date,backup,io){
  const impacts=[{date,rowsSha:env.hash(c(calculation.rows))}],evidenceSha=env.hash(c({date,source,controlSha:before.controlSha,proofs,continuitySha:continuity.proofSha}));
  if(!same(io.inspect(),before))fail('DRIFT');
  return {outcome:'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED',date,source,nextSource:next.source,controlSha:before.controlSha,
-  data,evidence,proofs,continuity,impacts,evidenceSha,impactSha:env.hash(c(impacts)),publicationAuthorized:false};
+  data,evidence,proofs,continuity,closeoutArchive:p.continuity,impacts,evidenceSha,impactSha:env.hash(c(impacts)),publicationAuthorized:false};
 }
 
 // Evidence only: extend an anchored verified nightly backup across midnight
@@ -4181,7 +4181,7 @@ function _stageJointCashScheduledReview734_(env,cfg,policy,candidate,control,exp
  const dataSha=hash(c(candidate.data)),evidenceSha=hash(c(candidate.evidence));
  const jointEvidenceRef=_issueJointCashRecord734_(env,cfg,'joint-cash-evidence-734',{date,policyRef:policy.ref,
   controlSha:expected.sha,source:candidate.source,nextSource:candidate.nextSource,candidateSha:candidate.evidenceSha,impactSha:candidate.impactSha,
-  proofs:candidate.proofs,continuity:candidate.continuity,extractRefs,dataSha,evidenceSha});
+  proofs:candidate.proofs,continuity:candidate.continuity,closeoutArchive:candidate.closeoutArchive,extractRefs,dataSha,evidenceSha});
  const targets=['DEVICE',...routes].map(route=>({route,date,source:candidate.nextSource,confirmed:true,reviewSha:jointEvidenceRef.sha}));
  const approval={sourceKind:'JOINT_CASH',date,policyRef:policy.ref,jointEvidenceRef,controlSha:expected.sha,planSha:policy.body.planSha,
   expectedSource:candidate.source,nextSource:candidate.nextSource,candidateSha:candidate.evidenceSha,

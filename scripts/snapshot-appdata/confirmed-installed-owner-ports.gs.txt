@@ -147,7 +147,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   add(c.publicationRef);add(c.scheduleApprovalRef);
   const activePlan=readProp('market_source_plan_ref');
   add(activePlan);
-  for(const k of ['dividend_history_ref','unattended_policy_ref',
+  for(const k of ['dividend_history_ref','unattended_policy_ref','joint_cash_policy_ref',
     'rolling_domestic_policy_ref','rolling_domestic_calendar_ref','rolling_domestic_plan_approval_ref',
     'rolling_domestic_activation_ref','rolling_domestic_staged_plan_ref'])add(readProp(k));
   // The mutable next-approval slot is not the immutable approval for the

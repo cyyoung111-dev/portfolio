@@ -373,3 +373,30 @@ test('KMB next-morning archive retains the original RAW and the scoped policy an
  assert.equal(v._confirmedBackupApprovalEdges734_(cfg,'joint-cash-kmb-observation-734',a).length,3);
  assert.throws(()=>v._confirmedBackupApprovalEdges734_(cfg,'joint-cash-kmb-observation-734',{...a,rawRef:a.policyRef}),/GRAPH/);
 });
+
+test('joint cash restore reopens the exact independent financial archive and rejects misplaced or tampered evidence',()=>{
+ const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-portable-backup.gs.txt',import.meta.url),'utf8'),v);
+ const canonical=JSON.stringify;v._confirmedInputCanonical_=canonical;v._confirmedInputManifest_=()=>({source});
+ const date='2026-12-15',mid=Date.parse('2026-12-16T00:00:00+09:00'),controlSha=hash('verified current control');
+ const keys=['fundUnits','ledger','referenceData'];
+ const inputs=Object.fromEntries(keys.map(k=>[k,{data:[k],contentSha:hash(canonical([k])),asOf:'2026-12-14'}]));
+ const inputText=canonical({kind:'input',epoch:cfg.epoch,value:{inputs}});
+ const input={id:'fixture-input-object',name:'portable-input',sha:hash(inputText)};
+ const payload={schema:1,epoch:cfg.epoch,current:{input,epoch:cfg.epoch},evidence:{pending:false},objects:[{ref:input,text:inputText}]};
+ const sha=hash(canonical(payload)),archiveRef={id:'fixture-backup-object',name:'portfolio-backup-'+cfg.epoch+'-'+sha+'.json',sha};
+ const archive=canonical({archiveSha:sha,payload});let opened=0,copy=archive;
+ const backup={read(r){opened++;assert.equal(r.id,archiveRef.id);return {name:r.name,text:copy};}};
+ const proofSha=hash('verified midnight lease'),c={date,archiveSha:sha,controlSha,source,verified:true,proofSha,coveredThrough:mid+60000};
+ const props={kind:'joint-cash-evidence-734',date,controlSha,source,continuity:c,
+  closeoutArchive:{date,capturedAt:mid-3600000,archiveRef,inputObjectSha:input.sha,source,
+   components:Object.fromEntries(keys.map(k=>[k,{sha:inputs[k].contentSha,asOf:inputs[k].asOf}]))},
+  proofs:Object.fromEntries(keys.map(k=>{const obj={kind:k,date,source,refs:[archiveRef],continuitySha:proofSha};
+   return [k,{kind:k,date,status:'UNCHANGED_VERIFIED',refs:[archiveRef],proofSha:hash(canonical(obj))}];}))};
+ assert.equal(v._verifyJointCashBackupCloseout734_(cfg,props,backup,hash).components,3);
+ assert.equal(opened,1);copy=archive.replace('pending','changed');
+ assert.throws(()=>v._verifyJointCashBackupCloseout734_(cfg,props,backup,hash),/ARCHIVE/);assert.equal(opened,2);
+ copy=archive;props.continuity.coveredThrough=mid-1;
+ assert.throws(()=>v._verifyJointCashBackupCloseout734_(cfg,props,backup,hash),/MIDNIGHT/);assert.equal(opened,2);
+ props.continuity.coveredThrough=mid+60000;props.proofs.ledger.proofSha=hash('wrong');
+ assert.throws(()=>v._verifyJointCashBackupCloseout734_(cfg,props,backup,hash),/COMPONENT_DIGEST/);assert.equal(opened,2);
+});
