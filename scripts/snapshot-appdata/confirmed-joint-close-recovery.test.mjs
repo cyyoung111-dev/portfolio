@@ -159,3 +159,13 @@ test('historical close validates only the original plan, observed session and 37
  result.planSha=hash('other plan');assert.throws(verify,/RESULT/);result.planSha=plan.sha;
  rows[0]=rows[1];assert.throws(verify,/EXTRACT/);
 });
+
+test('historical staging rejects an unapproved scope before any port write',()=>{
+ let writes=0;
+ const env={projectId:()=>cfg.projectId,withUserLock:()=>{writes++;throw Error('unexpected lock');},create:()=>{writes++;}};
+ const stage=mat=>ctx._ownerStageJointCloseRecovery734_(env,cfg,{}, {sha:hash('control')},mat,null,null,null);
+ assert.throws(()=>stage({targetDate:day,ownerReviewed:false}),/JOINT_STAGE734_REQUEST/);
+ assert.throws(()=>stage({targetDate:'2026-12-15',ownerReviewed:true,approvalEvidenceSha:hash('approval')}),/JOINT_STAGE734_REQUEST/);
+ assert.throws(()=>stage({targetDate:day,ownerReviewed:true,approvalEvidenceSha:hash('approval'),changeRows:{ledger:[]}}),/JOINT_STAGE734_REQUEST/);
+ assert.equal(writes,0);
+});
