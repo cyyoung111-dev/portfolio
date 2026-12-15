@@ -177,7 +177,22 @@ test('portable evidence uncertainty does not replace the independently verified 
  const r=sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{triggerUid:'existing-clock'});
  assert.equal(r.kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');assert.equal(r.restoreReadOnly,true);assert.equal(supplementAttempted,true);
  assert.equal(logs[0].kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');
- assert.deepEqual(logs[1],{kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:6});
+ assert.deepEqual(logs[1],{kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:6,phase:'SUPPLEMENT',failureCode:'UNCLASSIFIED'});
+ io.readBackupEvidenceCapture=()=>{throw Error('CONFIRMED_PORT_BACKUP_EVIDENCE_POLICY');};
+ supplementAttempted=false;
+ assert.equal(sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{triggerUid:'existing-clock'}).kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');
+ assert.equal(supplementAttempted,false);
+ assert.deepEqual(logs[3],{kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:6,phase:'CAPTURE',failureCode:'CONFIRMED_PORT_BACKUP_EVIDENCE_POLICY'});
+ io.readBackupEvidenceCapture=()=>({roots:[]});
+ sc._saveConfirmedPortableEvidence734_=()=>{throw Error('CONFIRMED_EVIDENCE_RAW_HASH');};
+ sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{triggerUid:'existing-clock'});
+ assert.equal(logs[5].failureCode,'CONFIRMED_EVIDENCE_RAW_HASH');
+ assert.equal(logs[5].phase,'SUPPLEMENT');
+ sc._saveConfirmedPortableEvidence734_=()=>{throw Error('CONFIRMED_EVIDENCE_RAW_HASH:private-file');};
+ sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{triggerUid:'existing-clock'});
+ assert.equal(logs[7].failureCode,'UNCLASSIFIED');
+ assert.equal(logs.filter(v=>v.kind==='CONFIRMED_PORTABLE_BACKUP_VERIFIED').length,4);
+ assert.doesNotMatch(JSON.stringify(logs),/private-file/);
  assert.ok(!JSON.stringify(logs).includes('private evidence error'));
 });
 

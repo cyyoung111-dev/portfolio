@@ -101,6 +101,22 @@ function _installConfirmedRegularSchedules_(cfg,io,clock){
   return {installed:actual.length,triggers,active:false};
  });
 }
+// Preserve the existing HELD kind and primary financial receipt. Only exact
+// internal codes may be logged; provider exceptions and identifiers stay private.
+function _confirmedBackupEvidenceHeld734_(phase,sourceGeneration,error){
+ const permitted=['CONFIRMED_EVIDENCE_REFERENCE','CONFIRMED_EVIDENCE_KIND','CONFIRMED_EVIDENCE_HASH',
+  'CONFIRMED_EVIDENCE_IDENTITY','CONFIRMED_EVIDENCE_CREDENTIAL','CONFIRMED_EVIDENCE_RAW_HASH',
+  'CONFIRMED_EVIDENCE_RAW_BINDING','CONFIRMED_EVIDENCE_RAW_REFERENCE','CONFIRMED_EVIDENCE_DIVIDEND_RAW',
+  'CONFIRMED_EVIDENCE_DIVIDEND_APPEND','CONFIRMED_EVIDENCE_APPROVAL_GRAPH','CONFIRMED_EVIDENCE_GRAPH',
+  'CONFIRMED_EVIDENCE_PORT','CONFIRMED_EVIDENCE_BOUND','CONFIRMED_EVIDENCE_COLLISION','CONFIRMED_EVIDENCE_READ',
+  'CONFIRMED_EVIDENCE_READBACK','CONFIRMED_EVIDENCE_COLLECTION_PORT','CONFIRMED_EVIDENCE_COLLECTION_POINTER',
+  'CONFIRMED_EVIDENCE_COLLECTION_BINDING','CONFIRMED_EVIDENCE_RESTORE','CONFIRMED_EVIDENCE_SET_RESTORE',
+  'CONFIRMED_EVIDENCE_HISTORY','CONFIRMED_EVIDENCE_CYCLE','CONFIRMED_EVIDENCE_DRIFT','CONFIRMED_EVIDENCE_LOOKUP',
+  'CONFIRMED_PORT_BACKUP_EVIDENCE_POLICY','CONFIRMED_PORT_BACKUP_EVIDENCE_CHECKPOINT_DRIFT',
+  'CONFIRMED_PORT_BACKUP_EVIDENCE_CHECKPOINT_READBACK'];
+ const code=permitted.includes(error?.message)?error.message:'UNCLASSIFIED';
+ return {kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration,phase,failureCode:code};
+}
 function _runConfirmedScheduledBackup_(cfg,io,authority,event){
  let evidence=null;
  const receipt=io.withVerifiedReadFence(()=>{
@@ -134,7 +150,7 @@ function _runConfirmedScheduledBackup_(cfg,io,authority,event){
   }
   if(typeof io.readBackupEvidenceCapture==='function'){
    try{evidence={captured:io.readBackupEvidenceCapture(),head,store};}
-   catch(_){console.log(JSON.stringify({kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:head.source.sourceGeneration}));}
+   catch(err){console.log(JSON.stringify(_confirmedBackupEvidenceHeld734_('CAPTURE',head.source.sourceGeneration,err)));}
   }
   return receipt;
  });
@@ -151,7 +167,7 @@ function _runConfirmedScheduledBackup_(cfg,io,authority,event){
     const live=authority.inspect();if(live.pending!==false||!same(live.head,head.head)||!same(live.source,head.source))throw Error('CONFIRMED_EVIDENCE_DRIFT');
    }});
    console.log(JSON.stringify(supplement));
-  }catch(_){console.log(JSON.stringify({kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:head.source.sourceGeneration}));}
+  }catch(err){console.log(JSON.stringify(_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err)));}
  }
  return receipt;
 }
