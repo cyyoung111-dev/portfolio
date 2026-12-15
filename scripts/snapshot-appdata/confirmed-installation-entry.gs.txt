@@ -124,6 +124,23 @@ function _confirmedScheduledSourceFailure734_(error){
  for(const [category,allowed] of Object.entries(codes))if(allowed.includes(message))return category+':'+message;
  return 'UNCLASSIFIED';
 }
+// Bounded, read-only continuity summary from the existing maintenance result.
+// Never copy arbitrary objects, approval references, provider data or errors.
+function _confirmedScheduledPlanContinuity734_(maintenance){
+ const c=maintenance?.continuity;
+ if(!c||typeof c!=='object'||Array.isArray(c))return null;
+ const time=v=>Number.isSafeInteger(v)&&v>=0&&v<=8640000000000000;
+ if(!time(c.checkedAt)||!time(c.planExpiresAt)||
+    (c.policyExpiresAt!==null&&!time(c.policyExpiresAt))||
+    typeof c.planExpired!=='boolean'||c.planExpired!==(c.checkedAt>=c.planExpiresAt)||
+    typeof c.policyRenewalDue!=='boolean'||c.publicationAuthorized!==false||
+    !['UNVERIFIED','NOT_CONFIGURED','STAGED','ACTIVE','EXPIRED','REVOKED','REFERENCE_MISMATCH'].includes(c.policyStatus)||
+    !['NOT_CONFIGURED','UNVERIFIED','ACTIVATION_REVIEW_REQUIRED','ACTIVATION_REFERENCE_PRESENT'].includes(c.successorStatus)||
+    !['VERIFY_POLICY','REVIEW_SUCCESSOR_POLICY','PREPARE_SUCCESSOR','VERIFY_SCHEDULED_ACTIVATION','REVIEW_SUCCESSOR_ACTIVATION'].includes(c.nextAction))return null;
+ return {checkedAt:c.checkedAt,planExpiresAt:c.planExpiresAt,planExpired:c.planExpired,
+  policyExpiresAt:c.policyExpiresAt,policyStatus:c.policyStatus,successorStatus:c.successorStatus,
+  publicationAuthorized:false,policyRenewalDue:c.policyRenewalDue,nextAction:c.nextAction};
+}
 function _confirmedInstalledTrigger_(name,e){
  // Time-driven GAS discards returned objects. Report bounded phase outcomes
  // once, without publishing raw bytes, identifiers or arbitrary error messages.
@@ -153,7 +170,8 @@ function _confirmedInstalledTrigger_(name,e){
     marketReplays:Array.isArray(market?.replays)?market.replays.slice(0,3).map(status):[],
     marketCollectionFailure:market?.outcome==='SOURCE_COLLECTION_UNVERIFIED'?
      _confirmedScheduledSourceFailure734_({message:typeof market.failureCode==='string'?market.failureCode.split(':').at(-1):null}):'NOT_REPORTED',
-    planMaintenance:status(out?.rollingPlanMaintenance),planTransition:status(out?.pilotPlanTransition),
+    planMaintenance:status(out?.rollingPlanMaintenance),planContinuity:_confirmedScheduledPlanContinuity734_(out?.rollingPlanMaintenance),
+    planTransition:status(out?.pilotPlanTransition),
     impactReadback:status(out?.rollingImpactReadback),fxCollection:status(fx),
     fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication),jointMorningKmb:status(out?.jointPublication?.kmbMorning),jointProof};
    console.log(JSON.stringify(report));

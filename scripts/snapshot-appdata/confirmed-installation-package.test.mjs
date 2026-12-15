@@ -619,3 +619,31 @@ test('scheduled collection distinguishes safe failure codes and replay status wi
  assert.equal(logs.at(-1).marketCollectionFailure,'NOT_REPORTED');
  assert.doesNotMatch(JSON.stringify(logs),/secret/);
 });
+
+test('scheduled phase summary retains bounded plan continuity without authority or another call',()=>{
+ const f=fixture(),logs=[],name='runPortfolioMorningKrxBackfill0845',e={triggerUid:'private-trigger'};
+ f.ctx.console={log:s=>logs.push(JSON.parse(s))};
+ const now=Date.parse('2026-12-16T08:45:00+09:00');
+ f.ctx.Date=class extends Date{static now(){return now;}};
+ const c={checkedAt:now,planExpiresAt:now+86400000,planExpired:false,policyExpiresAt:now+86400000*2,
+  policyStatus:'ACTIVE',successorStatus:'ACTIVATION_REVIEW_REQUIRED',publicationAuthorized:false,
+  policyRenewalDue:true,nextAction:'REVIEW_SUCCESSOR_POLICY'};
+ let maintenance={outcome:'ROLLING_SUCCESSOR_STAGED',continuity:{...c,approvalRef:'private-ref'}},calls=0;
+ f.ctx._ownerMaintainRollingDomesticPlanGas734_=()=>{calls++;return maintenance;};
+ f.ctx[name](e);
+ assert.equal(logs.at(-1).planMaintenance,'ROLLING_SUCCESSOR_STAGED');
+ assert.deepEqual(logs.at(-1).planContinuity,c);
+ assert.doesNotMatch(JSON.stringify(logs),/private/);
+ maintenance={outcome:'ROLLING_CURRENT_SELECTED'};f.ctx[name](e);
+ assert.equal(logs.at(-1).planContinuity,null);
+ maintenance={outcome:'ROLLING_SUCCESSOR_NOT_CONFIGURED',continuity:{...c,planExpiresAt:now,planExpired:true,
+  policyExpiresAt:null,policyStatus:'UNVERIFIED',successorStatus:'NOT_CONFIGURED',policyRenewalDue:false,nextAction:'VERIFY_POLICY'}};
+ f.ctx[name](e);assert.equal(logs.at(-1).planContinuity.planExpired,true);
+ assert.equal(logs.at(-1).planContinuity.publicationAuthorized,false);
+ for(const patch of [{nextAction:'private-data'},{publicationAuthorized:true},{checkedAt:'private-time'},{planExpired:true}]){
+  maintenance={outcome:'ROLLING_SUCCESSOR_STAGED',continuity:{...c,...patch}};
+  f.ctx[name](e);assert.equal(logs.at(-1).planContinuity,null);
+ }
+ assert.equal(calls,7);assert.equal(logs.length,7);
+ assert.doesNotMatch(JSON.stringify(logs),/private/);
+});
