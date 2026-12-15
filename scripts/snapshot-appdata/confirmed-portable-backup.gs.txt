@@ -66,7 +66,7 @@ function _confirmedPortableEvidenceKind734_(cfg,ref){
   'publication','publication-review','dividend-history','dividend-monthly-source','schedule-approval','kmb-fx-date-proof','rolling-kmb-policy',
   'unattended-policy-734','rolling-domestic-policy-734','rolling-domestic-calendar-review-734',
   'rolling-domestic-plan-approval-734','rolling-domestic-activation-734',
-  'joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734'].includes(kind))
+  'joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734','joint-closeout-evidence-734'].includes(kind))
   throw Error('CONFIRMED_EVIDENCE_KIND');
  return kind;
 }
@@ -169,9 +169,19 @@ function _confirmedBackupApprovalEdges734_(cfg,kind,v){
  }
  if(kind==='joint-input-evidence-734'){
   if(v.ownerReviewed!==true||!components.includes(v.component)||!/^[a-f0-9]{64}$/.test(v.independentEvidenceSha||''))fail();
+  if(['fundUnits','ledger','referenceData'].includes(v.component)){
+   const refs=checked(v.evidenceRefs,['joint-closeout-evidence-734']);
+   if(refs.length!==1||refs[0].sha!==v.independentEvidenceSha||v.status!=='UNCHANGED_VERIFIED')fail();
+   return refs;
+  }
   const list=checked(v.evidenceRefs,['market-source-result','market-date-extract','market-raw','kmb-fx-source',
    'market-source-plan','kmb-fx-date-proof','rolling-kmb-policy','unattended-policy-734']);
   const links=[...list];
+  if(v.historicalCloseExtractRef!=null){
+   if(v.component!=='closingPrices'||v.independentEvidenceSha!==v.historicalCloseExtractRef.sha)fail();
+   links.push(...checked([v.historicalCloseExtractRef],['market-date-extract']),
+    ...checked([v.historicalClosePlanRef],['market-source-plan']),...checked([v.historicalCloseResultRef],['market-source-result']));
+  }
   if(v.historicalNavApprovalRef!=null){
    if(v.component!=='nav')fail();
    links.push(...checked([v.historicalNavApprovalRef],['joint-nav-application-734']));
@@ -207,6 +217,37 @@ function _confirmedBackupApprovalEdges734_(cfg,kind,v){
   throw Error('CONFIRMED_EVIDENCE_APPROVAL_GRAPH');
  return edges.map(([ref])=>ref);
 }
+// The three non-market attestations point to a small continuity record.
+// Resolve its immutable financial archive independently; never fold financial
+// archive bytes into a market RAW object or a second historical backup.
+function _verifyJointCloseoutArchive734_(cfg,v,backup,hash,prior){
+ const fail=k=>{throw Error('CONFIRMED_JOINT_CLOSEOUT734_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+ const names=['fundUnits','ledger','referenceData'],target='2026-12-14',r=v?.archiveRef;
+ if(v?.kind!=='joint-closeout-evidence-734'||v.epoch!==cfg.epoch||v.projectId!==cfg.projectId||
+    v.cloudAppId!==cfg.cloudAppId||v.packageSha!==cfg.packageSha||v.scope!=='EXACT_INDEPENDENT_CLOSEOUT734'||
+    v.targetDate!==target||v.ownerReviewed!==true||v.closedThrough!==target||!hex(r?.sha)||
+    !/^[A-Za-z0-9_-]{15,180}$/.test(r?.id||'')||r.name!=='portfolio-backup-'+cfg.epoch+'-'+r.sha+'.json'||
+    !same(Object.keys(v.components||{}).sort(),names)||typeof backup?.read!=='function'||
+    !hex(v.expectedSource?.manifestSha)||!hex(v.inputObjectSha))fail('REFERENCE');
+ const raw=backup.read({id:r.id,name:r.name});
+ if(raw?.name!==r.name||typeof raw.text!=='string'||raw.text.length>24000000)fail('ARCHIVE_READ');
+ const archive=JSON.parse(raw.text),p=archive?.payload,h=p?.current;
+ if(archive?.archiveSha!==r.sha||!p||hash(c(p))!==r.sha||p.schema!==1||p.epoch!==cfg.epoch||
+    h?.epoch!==cfg.epoch||h.input?.sha!==v.inputObjectSha||p.evidence?.pending!==false)fail('ARCHIVE');
+ const matches=(p.objects||[]).filter(x=>same(x.ref,h.input));
+ if(matches.length!==1||typeof matches[0].text!=='string'||hash(matches[0].text)!==v.inputObjectSha)fail('ARCHIVE_INPUT');
+ const wrapped=JSON.parse(matches[0].text),bundle=wrapped?.value;
+ if(wrapped.kind!=='input'||wrapped.epoch!==cfg.epoch||!bundle||!same(_confirmedInputManifest_(bundle,hash).source,v.expectedSource)||
+    prior&&!same(_confirmedInputManifest_(prior,hash).source,v.expectedSource))fail('SOURCE');
+ for(const kind of names){
+  const x=bundle.inputs[kind],p=v.components[kind];
+  if(!p||p.sha!==x.contentSha||p.asOf!==x.asOf||hash(c(x.data))!==p.sha||
+     prior&&!same(prior.inputs[kind],x))fail('COMPONENT');
+ }
+ return {archiveSha:r.sha,source:v.expectedSource,components:v.components};
+}
+
 function _confirmedPortableEvidencePlan734_(cfg,roots,io){
  if(!Array.isArray(roots)||(!roots.length&&io.allowEmptyRootsForCycle!==true)||typeof io.read!=='function'||typeof io.hash!=='function'||
     typeof io.hashBase64!=='function'||typeof io.resolveMarketReceipt!=='function')throw Error('CONFIRMED_EVIDENCE_PORT');
@@ -303,6 +344,7 @@ function _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,p
     typeof backup?.create!=='function'||typeof backup.read!=='function'||typeof io?.assertStable!=='function')
   throw Error('CONFIRMED_EVIDENCE_PORT');
  const {objects,missing}=plan;
+ for(const o of objects)if(o.kind==='joint-closeout-evidence-734')_verifyJointCloseoutArchive734_(cfg,JSON.parse(o.text),backup,io.hash);
  io.assertStable();
  let reusedObjects=0;
  function write(name,text,object=false){
@@ -343,7 +385,7 @@ function _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,p
  // independently. A failure leaves reusable immutable objects, no index.
  const payload={schema:'portfolio-evidence-manifest-v1',epoch:cfg.epoch,source:head.source,
   financialArchiveSha:archiveSha,refs,missing,readOnly:true,
-  ...(objects.some(o=>(['rolling-domestic-activation-734','rolling-domestic-plan-approval-734','joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734'].includes(o.kind)||o.kind==='publication-review'&&JSON.parse(o.text).jointMarketReview734!==undefined))?{approvalGraphVersion:1}:{})},sha=io.hash(canonical(payload));
+  ...(objects.some(o=>(['rolling-domestic-activation-734','rolling-domestic-plan-approval-734','joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734','joint-closeout-evidence-734'].includes(o.kind)||o.kind==='publication-review'&&JSON.parse(o.text).jointMarketReview734!==undefined))?{approvalGraphVersion:1}:{})},sha=io.hash(canonical(payload));
  const name='portfolio-evidence-manifest-'+cfg.epoch+'-'+sha+'.json';
  const ref=write(name,JSON.stringify({payload,sha}));
  return {ref,refs,reusedObjects,result:{kind:missing.length?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',manifestSha:sha,financialArchiveSha:archiveSha,
@@ -365,6 +407,7 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
   const external=backup.read(archived);
   if(external?.name!==archived.name)fail();
   const {v}=_confirmedPortableEvidenceBody734_(cfg,original,external.text,io);
+  if(kind==='joint-closeout-evidence-734')_verifyJointCloseoutArchive734_(cfg,v,backup,io.hash);
   seen.set(original.sha,{original,kind,v});objects.push({ref:original,text:external.text});
  }
  // New manifests explicitly certify direct approval edges. Older manifests

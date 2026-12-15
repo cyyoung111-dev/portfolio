@@ -101,14 +101,18 @@ test('joint financial commit is claimed before link and an ambiguous result cann
  const policy={policySha:hash('policy'),followupPlanSha:hash('plan'),expiresAt:now+2000}, control={sha:hash('control')};
  const storage=new Map(),root='confirmed_install_'+cfg.epoch+'_',key=root+'joint_market734_'+day;
  const review={...cfg,kind:'publication-review',ownerReviewed:true,sourceEvidenceVerified:true,expectedSource:source,jointMarketReview734:{
-  date:day,controlSha:control.sha,refs:kinds.map(kind=>({kind}))}};
+  date:day,controlSha:control.sha,refs:[]}};
+ const evidenceDoc=JSON.stringify({scope:'closeout fixture'}),proofRef=ref('joint-closeout-evidence-734',hash(evidenceDoc));
+ const linkDoc=JSON.stringify({evidenceRefs:[proofRef]}),linkRef=ref('joint-input-evidence-734',hash(linkDoc));
+ review.jointMarketReview734.refs=kinds.map(kind=>({kind,ref:linkRef}));
  const raw=JSON.stringify(review), r=ref('publication-review',hash(raw));
  storage.set(root+'control_ref',JSON.stringify(control));storage.set(root+'market_source_plan_ref',JSON.stringify({sha:policy.followupPlanSha}));
  const env={now:()=>now,get:k=>storage.get(k)??null,set:(k,v)=>storage.set(k,v),hash,
-  withUserLock:fn=>fn(),readAppData:()=>({name:r.name,text:raw})};
+  withUserLock:fn=>fn(),readAppData:q=>({name:q.name,text:q.sha===r.sha?raw:q.sha===proofRef.sha?evidenceDoc:linkDoc})};
  const open=()=>({ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true})}});
  let state=source,links=0,writes=0,fail=true;
- const a={inspect:()=>({source:state,pending:false})};
+ const a={inspect:()=>({source:state,pending:false}),io:{lock:fn=>fn(),readCommittedInputs:()=>({source})}};
+ ctx._verifyJointCloseoutArchive734_=()=>({archiveSha:hash('archive')});
  ctx._readDec18UnattendedPolicy734_=()=>policy;
  ctx._verifyOwnerJointMarketReview734_=()=>({nextSource:next,impacts:[{date:day}]});
  ctx._ownerIssueReviewedPublication1680_=()=>{
@@ -122,4 +126,36 @@ test('joint financial commit is claimed before link and an ambiguous result cann
  // certifies that evaluation has already completed.
  storage.delete(key);fail=false;const result=go();assert.equal(result.outcome,'JOINT_RECOVERY_PERSISTED');
  assert.equal(result.calculationRequired,true);assert.deepEqual(JSON.parse(storage.get(key)).source,next);
+});
+
+test('unchanged internal components bind exactly one independent archive proof, not a market receipt',()=>{
+ const proof=ref('joint-closeout-evidence-734',hash('financial archive link'));
+ const value={ownerReviewed:true,component:'ledger',status:'UNCHANGED_VERIFIED',independentEvidenceSha:proof.sha,evidenceRefs:[proof]};
+ assert.equal(ctx._confirmedBackupApprovalEdges734_(cfg,'joint-input-evidence-734',value)[0].sha,proof.sha);
+ for(const patch of [{status:'CHANGED_VERIFIED'},{independentEvidenceSha:hash('other')},{evidenceRefs:[]},
+  {evidenceRefs:[ref('market-raw',proof.sha)]}]){
+  assert.throws(()=>ctx._confirmedBackupApprovalEdges734_(cfg,'joint-input-evidence-734',{...value,...patch}),/APPROVAL_GRAPH/);
+ }
+});
+
+test('historical close validates only the original plan, observed session and 37 exact rows',()=>{
+ const plan=ref('market-source-plan','254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655');
+ const extract=ref('market-date-extract',hash('extract')), receipt=ref('market-source-result',hash('result'));
+ const result={observedAt:Date.parse('2026-12-14T10:40:00Z'),planSha:plan.sha,job:{kind:'CLOSE',date:day},source};
+ const rows=Array.from({length:37},(_,i)=>[day,String(i+10).padStart(6,'0'),'Fixture',500+i,'','NH_CLOSE']);
+ const prior={inputs:{closingPrices:{data:[]}}};
+ const v={targetDate:day,status:'CHANGED_VERIFIED',historicalCloseExtractRef:extract,historicalClosePlanRef:plan,historicalCloseResultRef:receipt,
+  independentEvidenceSha:extract.sha,expectedSource:source,data:rows.slice(),evidence:{marketDates:{KRX:day}}};
+ const env={now:()=>now,get:()=>null};
+ ctx._makeVerifiedScheduledMarketExtractReader734_=h=>{
+  assert.equal(h.now(),result.observedAt);
+  assert.equal(JSON.parse(h.get('confirmed_install_'+cfg.epoch+'_market_source_plan_ref')).sha,plan.sha);
+  assert.equal(env.now(),now);
+  return {readPilotBinding:()=>({handler:'runDailyPortfolioClose1900',runDate:day,sourceReceiptSha:receipt.sha,planSha:plan.sha,
+   extract:{kind:'closingPrices',provider:'NH_REGULAR_CLOSE',sourceDate:day,rows}})};
+ };
+ const verify=()=>ctx._verifyJointHistoricalClose734_(env,cfg,v,prior,()=>result);
+ assert.equal(verify(),true);
+ result.planSha=hash('other plan');assert.throws(verify,/RESULT/);result.planSha=plan.sha;
+ rows[0]=rows[1];assert.throws(verify,/EXTRACT/);
 });

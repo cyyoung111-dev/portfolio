@@ -3249,6 +3249,31 @@ function _prepareConfirmedJointMarketDay734_(prior,request,io){
 // Replay a *separately owner attested* joint review under the existing Writer
 // lock before any object is issued or control is linked. This does not issue
 // component attestations; missing authenticated evidence is a hard hold.
+// Validate the historical job under its own immutable plan, never by
+// changing the live plan pointer or replacing the original observation time.
+function _verifyJointHistoricalClose734_(env,cfg,v,prior,read){
+ const fail=k=>{throw Error('JOINT_HISTORICAL_CLOSE734_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
+ const date=v.targetDate,ref=v.historicalCloseExtractRef,planRef=v.historicalClosePlanRef;
+ const resultRef=v.historicalCloseResultRef;
+ if(date!=='2026-12-14'||planRef?.sha!=='254c96ae0f40ca8d221de4629191157e00e68ee981d57ab6947bd7c195ef2655'||
+    ref?.sha!==v.independentEvidenceSha||v.status!=='CHANGED_VERIFIED')fail('SCOPE');
+ const result=read(resultRef,'market-source-result'),stamp=result.observedAt;
+ if(!Number.isSafeInteger(stamp)||stamp>env.now()||new Date(stamp+32400000).toISOString().slice(0,10)!==date||
+    result.planSha!==planRef.sha||result.job?.kind!=='CLOSE'||result.job.date!==date||
+    !same(result.source,v.expectedSource))fail('RESULT');
+ const root='confirmed_install_'+cfg.epoch+'_', historical={...env,now:()=>stamp,
+    get:k=>k===root+'market_source_plan_ref'?JSON.stringify(planRef):env.get(k)};
+ const binding=_makeVerifiedScheduledMarketExtractReader734_(historical,cfg,v.expectedSource).readPilotBinding(ref);
+ const e=binding.extract,rows=e.rows;
+ if(binding.handler!=='runDailyPortfolioClose1900'||binding.runDate!==date||binding.sourceReceiptSha!==resultRef.sha||
+    binding.planSha!==planRef.sha||e.kind!=='closingPrices'||e.provider!=='NH_REGULAR_CLOSE'||e.sourceDate!==date||
+    !Array.isArray(rows)||rows.length!==37||new Set(rows.map(r=>r[1])).size!==37||
+    rows.some(r=>r[0]!==date||r[5]!=='NH_CLOSE')||
+    !same(prior.inputs.closingPrices.data.concat(rows),v.data)||v.evidence?.marketDates?.KRX!==date)fail('EXTRACT');
+ return true;
+}
+
 // KOFIA display evidence is bound as historical evidence, never as a
 // substitute for the provider API used by the scheduled NAV collector.
 function _verifyJointHistoricalNav734_(env,cfg,v,prior,read){
@@ -3323,6 +3348,21 @@ function _verifyOwnerJointMarketReview734_(env,cfg,authority,expected,review,cal
    // The independently reviewed receipt pins exact evidence bytes and source
    // origin; the batch never infers no-change from a missing source receipt.
    if((v.historicalNavApprovalRef||v.historicalFxApplicationRef)&&!previewOnly&&!sameClaim(getAttempt(),source))fail('HISTORICAL_CLAIM');
+   if(date==='2026-12-14'&&((kind==='nav'&&!v.historicalNavApprovalRef)||
+      (kind==='fx'&&!v.historicalFxApplicationRef)||(kind==='closingPrices'&&!v.historicalCloseExtractRef)))fail('HISTORICAL_MARKET_REF');
+   if(date==='2026-12-14'&&['ledger','fundUnits','referenceData'].includes(kind)){
+    if(!Array.isArray(v.evidenceRefs)||v.evidenceRefs.length!==1||v.independentEvidenceSha!==v.evidenceRefs[0]?.sha)fail('CLOSEOUT_REF');
+    const record=get(v.evidenceRefs[0],'joint-closeout-evidence-734');
+    const base=record.components?.[kind];
+    if(record.scope!=='EXACT_INDEPENDENT_CLOSEOUT734'||record.ownerReviewed!==true||record.targetDate!==date||
+       !same(record.expectedSource,source)||base?.sha!==priorInput.contentSha||base?.asOf!==priorInput.asOf||
+       v.status!=='UNCHANGED_VERIFIED'||!same(v.data,priorInput.data)||
+       !previewOnly&&(!sameClaim(getAttempt(),source)||getAttempt().closeoutRefSha!==v.evidenceRefs[0].sha))fail('CLOSEOUT_BINDING');
+   }
+   if(v.historicalCloseExtractRef){
+    if(kind!=='closingPrices')fail('HISTORICAL_CLOSE_SCOPE');
+    _verifyJointHistoricalClose734_(env,cfg,v,cap.prior,get);
+   }
    if(v.historicalNavApprovalRef){
     if(kind!=='nav')fail('HISTORICAL_NAV_SCOPE');
     _verifyJointHistoricalNav734_(env,cfg,v,cap.prior,get);
@@ -3355,7 +3395,7 @@ function _verifyOwnerJointMarketReview734_(env,cfg,authority,expected,review,cal
  // Called by the owner-only recovery path with an immutable review already
  // staged. No retry is inferred from an incomplete claim. The existing
  // Writer remains the only component that can commit a financial generation.
-function _ownerCommitJointCloseRecovery734_(env,cfg,authority,expected,reviewRef,calculate,openPorts){
+function _ownerCommitJointCloseRecovery734_(env,cfg,authority,expected,reviewRef,calculate,openPorts,backup){
  const fail=k=>{throw Error('JOINT_CLOSE_RECOVERY734_'+k);};
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
  const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s), day='2026-12-14';
@@ -3382,10 +3422,24 @@ function _ownerCommitJointCloseRecovery734_(env,cfg,authority,expected,reviewRef
   // Full replay before claiming the one attempt. Retry read-only proof
   // preparation freely; never retry a possibly committed write.
   const replay=_verifyOwnerJointMarketReview734_(env,cfg,authority,expected,r,calculate,reviewRef,true);
+  // Bind the same independently readable archive across all three unchanged
+  // inputs before making the single durable attempt. No fallback to a digest
+  // that cannot be independently resolved in the existing backup folder.
+  const read=v=>{
+   if(!hex(v?.sha)||!/^[-A-Za-z0-9_]{15,180}$/.test(v?.id||''))fail('CLOSEOUT_REF');
+   const f=env.readAppData(v);
+   if(f?.name!==v.name||typeof f.text!=='string'||env.hash(f.text)!==v.sha)fail('CLOSEOUT_REF');
+   return JSON.parse(f.text);
+  };
+  const nonMarket=j.refs.filter(x=>['ledger','fundUnits','referenceData'].includes(x.kind));
+  const refs=nonMarket.map(x=>read(x.ref).evidenceRefs[0]),closeoutRef=refs[0];
+  if(refs.length!==3||!refs.every(x=>same(x,closeoutRef)))fail('CLOSEOUT_BINDING');
+  const prior=authority.io.lock(()=>authority.io.readCommittedInputs());
+  _verifyJointCloseoutArchive734_(cfg,read(closeoutRef),backup,env.hash,prior);
   if(!same(authority.inspect(),before)||!same(capture(),expected)||env.get(key)!==null||
     _readDec18UnattendedPolicy734_(env,cfg)?.policySha!==policy.policySha)fail('DRIFT');
   const base={targetDate:day,policySha:policy.policySha,followupPlanSha:policy.followupPlanSha,
-   controlSha:expected.sha,expectedSource:before.source,reviewRef};
+   controlSha:expected.sha,expectedSource:before.source,reviewRef,closeoutRefSha:closeoutRef.sha};
   const store=v=>{const raw=JSON.stringify(v);env.set(key,raw);if(env.get(key)!==raw)fail('JOURNAL');};
   store({...base,state:'STARTED'});
   const result=_ownerIssueReviewedPublication1680_(locked,authority,expected,reviewRef,calculate);
