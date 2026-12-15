@@ -1032,6 +1032,28 @@ function _ownerIssueMarketDateExtracts734_(env,cfg,replayRef,expectedSource){
  });
 }
 
+// Preserve the exact old receipt before replacing a job's current pointer.
+ // No provider call, financial publication or extra immutable object creation.
+function _ownerPinSupersededMarketReceipt734_(env,cfg,jobSha,ref,old){
+ const retained=old?.result?.retained;
+ if(retained==null||Array.isArray(retained)&&!retained.length)return;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const fail=()=>{throw Error('INDEPENDENT_SOURCE_HISTORY_PIN');};
+ if(!Array.isArray(retained)||!hex(jobSha)||!hex(ref?.sha)||
+    !/^[A-Za-z0-9_-]{15,180}$/.test(ref.id||'')||
+    ref.name!=='portfolio-owner-'+cfg.epoch+'-market-source-result-'+ref.sha+'.json'||
+    old.jobSha!==jobSha||old.receiptSha!==ref.sha||old.scope!=='SOURCE_COLLECTION_ONLY'||
+    old.confirmed!==false||old.sourceEvidenceVerified!==false||
+    !['CLOSE','NAV'].includes(old.job?.kind)||env.hash(_confirmedInputCanonical_(old.job))!==jobSha)fail();
+ const key='confirmed_install_'+cfg.epoch+'_backup_market_receipt_'+ref.sha;
+ const value={jobSha,ref:{id:ref.id,name:ref.name,sha:ref.sha}},prior=env.get(key);
+ if(prior!==null){
+  if(_confirmedInputCanonical_(JSON.parse(prior))!==_confirmedInputCanonical_(value))fail();
+  return;
+ }
+ const body=JSON.stringify(value);
+ env.set(key,body);if(env.get(key)!==body)fail();
+}
 function _ownerRunScheduledMarketSourceGas734_(handler,event){
  if(!INDEPENDENT_MARKET_SOURCE_ROUTES_734_.includes(handler))return null;
  const p=_confirmedInstalledPorts_(),env=_ownerControlRecordGasEnv1680_(),cfg=p.cfg,prefix='confirmed_install_'+cfg.epoch+'_';
@@ -1102,8 +1124,9 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
     };
     planStillCurrent();
     const prop=prefix+'market_source_'+key,previous=env.get(prop);
-    if(previous!==null){const old=read(JSON.parse(previous),'market-source-result');
-     if(_sameScheduledSourceReceipt734_(old,value,env.now()))return old.receiptSha;}
+    const previousRef=previous===null?null:JSON.parse(previous);
+    const old=previousRef===null?null:read(previousRef,'market-source-result');
+    if(old&&_sameScheduledSourceReceipt734_(old,value,env.now()))return old.receiptSha;
     const body=JSON.stringify({...value,epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,kind:'market-source-result'}),
      sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-market-source-result-'+sha+'.json';
     let hits=env.find(name);
@@ -1111,6 +1134,11 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
     if(!hits.length){const r=env.create(name,body);hits=env.find(name);if(hits.length!==1||hits[0].id!==r.id)throw Error('INDEPENDENT_SOURCE_CREATE');}
     const ref={id:hits[0].id,name,sha};read(ref,'market-source-result');
     planStillCurrent();
+    if(env.get(prop)!==previous)throw Error('INDEPENDENT_SOURCE_PLAN_DRIFT');
+    if(old&&old.receiptSha!==ref.sha)_ownerPinSupersededMarketReceipt734_(env,cfg,key,previousRef,old);
+    // Recheck the publication fence after preserving the old pointer.
+    planStillCurrent();
+    if(env.get(prop)!==previous)throw Error('INDEPENDENT_SOURCE_PLAN_DRIFT');
     env.set(prop,JSON.stringify(ref));if(env.get(prop)!==JSON.stringify(ref))throw Error('INDEPENDENT_SOURCE_READBACK');
     return sha;
    });

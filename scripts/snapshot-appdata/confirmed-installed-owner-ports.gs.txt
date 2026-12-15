@@ -488,6 +488,17 @@ function _ownerReadAppDataMetadata734_(ref,metadata,media,errorCode,envelope){
  if(typeof text!=='string')throw Error(errorCode);
  return {name:m.name,text};
 }
+function _confirmedBackupCollectionPointers734_(all,prefix){
+ const starts=[prefix+'market_source_',prefix+'backup_standalone_',prefix+'backup_market_receipt_'];
+ return starts.flatMap((start,index)=>Object.keys(all)
+  .filter(k=>k.startsWith(start)&&/^[a-f0-9]{64}$/.test(k.slice(start.length))).sort().map(k=>{
+   const sha=k.slice(start.length),v=JSON.parse(all[k]);
+   if(index!==2)return {jobSha:sha,ref:v};
+   if(!v||v.ref?.sha!==sha||!/^[a-f0-9]{64}$/.test(v.jobSha||''))
+    throw Error('CONFIRMED_EVIDENCE_COLLECTION_POINTER');
+   return {jobSha:v.jobSha,ref:v.ref};
+  }));
+}
 function _confirmedInstalledOwnerPorts_(){
  const props=PropertiesService.getScriptProperties();
  const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
@@ -620,9 +631,7 @@ function _confirmedInstalledOwnerPorts_(){
  return _makeConfirmedInstalledOwnerPorts_({
   projectId:()=>ScriptApp.getScriptId(),hash,hashBase64,openExternalBackup,
   listBackupCollectionReceipts(prefix){
-   const all=props.getProperties(),starts=[prefix+'market_source_',prefix+'backup_standalone_'];
-   return starts.flatMap(start=>Object.keys(all).filter(k=>k.startsWith(start)&&/^[a-f0-9]{64}$/.test(k.slice(start.length)))
-    .sort().map(k=>({jobSha:k.slice(start.length),ref:JSON.parse(all[k])})));
+   return _confirmedBackupCollectionPointers734_(props.getProperties(),prefix);
   },
   findBackupEvidence(kind,sha,epoch){
    if(kind!=='market-source-result'||!/^[a-f0-9]{64}$/.test(sha||'')||

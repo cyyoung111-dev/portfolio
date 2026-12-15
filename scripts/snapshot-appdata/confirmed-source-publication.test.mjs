@@ -606,7 +606,7 @@ test('receipt reuse rejects another job, plan, source, observation day or unveri
 });
 
 
-function ownerScheduledReceiptStoreFixture({samePlan=false,driftBefore=false,driftAfterCreate=false,expiredBefore=false,expiredAfterCreate=false}={}){
+function ownerScheduledReceiptStoreFixture({samePlan=false,driftBefore=false,driftAfterCreate=false,expiredBefore=false,expiredAfterCreate=false,retainedOld=false,failPin=false}={}){
  const cfg={epoch:'fixture-epoch',projectId:'fixture-project',cloudAppId:'fixture-app',packageSha:hash('package')};
  const prefix='confirmed_install_'+cfg.epoch+'_',start=Date.parse('2026-12-14T00:00:00Z');
  let now=start,creates=0,writes=0,seq=0;const files=new Map(),props=new Map();
@@ -618,6 +618,7 @@ function ownerScheduledReceiptStoreFixture({samePlan=false,driftBefore=false,dri
  const a=store('market-source-plan',plan),b=store('market-source-plan',{...plan,expiresAt:start+2000});
  const job={kind:'NAV',code:'F00002',from:'2026-12-11',to:'2026-12-11'},jobSha=hash(canonical(job)),source={sourceGeneration:4};
  const value={scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,outcome:'SOURCE_ONLY',jobSha,job,source,planSha:b.sha,observedAt:start,result:{outcome:'SOURCE_ONLY'}};
+ if(retainedOld)value.result.retained=[{ref:'fixture-raw-reference',rawSha:hash('raw')}];
  const old=store('market-source-result',{...value,planSha:samePlan?b.sha:a.sha,observedAt:start-1});
  const key=prefix+'market_source_'+jobSha,planKey=prefix+'market_source_plan_ref';
  props.set(key,JSON.stringify(old));props.set(planKey,JSON.stringify(driftBefore?a:b));
@@ -626,7 +627,7 @@ function ownerScheduledReceiptStoreFixture({samePlan=false,driftBefore=false,dri
   find:name=>[...files].filter(([id,v])=>v.name===name).map(([id])=>({id})),
   create(name,text){creates++;const id='fixture-created-'+(++seq);files.set(id,{name,text});
    if(driftAfterCreate)props.set(planKey,JSON.stringify(a));if(expiredAfterCreate)now=start+2000;return {id};},
-  set(k,v){writes++;props.set(k,v);}};
+  set(k,v){writes++;if(failPin&&k.startsWith(prefix+'backup_market_receipt_'))return;props.set(k,v);}};
  const c=vm.createContext({
   _confirmedInputCanonical_:canonical,Utilities:{formatDate:()=>'2026-12-14'},
   _confirmedInstalledPorts_:()=>({cfg,ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true})},operatingIo:{}}),
@@ -638,7 +639,8 @@ function ownerScheduledReceiptStoreFixture({samePlan=false,driftBefore=false,dri
  const oldBytes=files.get(old.id).text;
  return {run:()=>clone(c._ownerRunScheduledMarketSourceGas734_('runPortfolioMorningKrxBackfill0845',{})),
   counts:()=>[creates,writes],pointer:()=>JSON.parse(props.get(key)).sha,oldSha:old.sha,
-  oldPreserved:()=>files.get(old.id)?.text===oldBytes};
+  oldPreserved:()=>files.get(old.id)?.text===oldBytes,
+  history:()=>JSON.parse(props.get(prefix+'backup_market_receipt_'+old.sha)||'null'),jobSha};
 }
 test('owner receipt store preserves old immutable receipt and reuses only same-plan result',()=>{
  const a=ownerScheduledReceiptStoreFixture({samePlan:true});
@@ -1607,4 +1609,20 @@ test('Dec18 continuity reconciles marker-first failure only after both journals 
  assert.equal(stale.advance().outcome,'TRANSITION_IMPACT_UNVERIFIED');assert.equal(stale.writes.length,0);
  const bad=dec18TransitionFixture();bad.files.get(bad.follow.id).text+=' ';
  assert.throws(()=>bad.choose(),/DEC18_TRANSITION_PLAN_UNVERIFIED/);assert.equal(bad.writes.length,0);
+});
+
+test('superseded receipt with retained RAW stays reachable before pointer replacement',()=>{
+ const f=ownerScheduledReceiptStoreFixture({retainedOld:true});
+ const result=f.run();assert.notEqual(result.receiptSha,f.oldSha);
+ assert.equal(f.pointer(),result.receiptSha);assert.deepEqual(f.counts(),[1,2]);
+ assert.equal(f.history().jobSha,f.jobSha);assert.equal(f.history().ref.sha,f.oldSha);
+ assert.equal(f.oldPreserved(),true);
+ const unchanged=ownerScheduledReceiptStoreFixture({retainedOld:true,samePlan:true});
+ assert.equal(unchanged.run().receiptSha,unchanged.oldSha);
+ assert.equal(unchanged.history(),null);assert.deepEqual(unchanged.counts(),[0,0]);
+ const failed=ownerScheduledReceiptStoreFixture({retainedOld:true,failPin:true});
+ assert.throws(()=>failed.run(),/INDEPENDENT_SOURCE_HISTORY_PIN/);
+ assert.equal(failed.pointer(),failed.oldSha);assert.equal(failed.oldPreserved(),true);
+ const empty=ownerScheduledReceiptStoreFixture();
+ empty.run();assert.equal(empty.history(),null);assert.deepEqual(empty.counts(),[1,1]);
 });

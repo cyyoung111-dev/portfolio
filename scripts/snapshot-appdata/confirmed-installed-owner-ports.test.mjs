@@ -1009,3 +1009,18 @@ test('historical approval is private, exact, write-fenced, expires, and consumed
  assert.throws(()=>verify(),/MISSING_RECORD/);
  make('HISTORICAL_SNAPSHOT_ONLY');f.expire();assert.throws(()=>verify(),/CONTROL/);assert.ok(f.props.has(key));
 });
+
+test('backup inventory retains superseded same-job receipts and standalone source receipts',()=>{
+ const prefix='confirmed_install_fixture_',jobSha=hash('job'),oldSha=hash('old'),newSha=hash('new'),fxSha=hash('fx');
+ const old={sha:oldSha},next={sha:newSha},fx={sha:fxSha};
+ const all={
+  [prefix+'market_source_'+jobSha]:JSON.stringify(next),
+  [prefix+'backup_market_receipt_'+oldSha]:JSON.stringify({jobSha,ref:old}),
+  [prefix+'backup_standalone_'+fxSha]:JSON.stringify(fx),
+  [prefix+'unrelated']:'not json'
+ };
+ const got=JSON.parse(JSON.stringify(ctx._confirmedBackupCollectionPointers734_(all,prefix)));
+ assert.deepEqual(got,[{jobSha,ref:next},{jobSha:fxSha,ref:fx},{jobSha,ref:old}]);
+ all[prefix+'backup_market_receipt_'+oldSha]=JSON.stringify({jobSha,ref:next});
+ assert.throws(()=>ctx._confirmedBackupCollectionPointers734_(all,prefix),/EVIDENCE_COLLECTION_POINTER/);
+});
