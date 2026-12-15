@@ -151,7 +151,7 @@ function _confirmedInstalledTrigger_(name,e){
      _confirmedScheduledSourceFailure734_({message:typeof market.failureCode==='string'?market.failureCode.split(':').at(-1):null}):'NOT_REPORTED',
     planMaintenance:status(out?.rollingPlanMaintenance),planTransition:status(out?.pilotPlanTransition),
     impactReadback:status(out?.rollingImpactReadback),fxCollection:status(fx),
-    fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication)};
+    fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication),jointMorningKmb:status(out?.jointPublication?.kmbMorning)};
    console.log(JSON.stringify(report));
   }catch(_){/* Diagnostics must never affect the existing clock or writes. */}
  };
@@ -203,7 +203,11 @@ function _confirmedInstalledTrigger_(name,e){
  };
  const jointPublication=()=>{
   if(!['runPortfolioMorningKrxBackfill0845','runPendingTradeSnapshotRebuild'].includes(name)||typeof _ownerExecuteJointScheduledCashGas734_!=='function')return null;
-  try{return _ownerExecuteJointScheduledCashGas734_(name,e);}
+  try{
+   const kmbMorning=typeof _ownerCollectJointMorningKmbGas734_==='function'?_ownerCollectJointMorningKmbGas734_(name,e):null;
+   const result=_ownerExecuteJointScheduledCashGas734_(name,e);
+   return kmbMorning===null?result:{...result,kmbMorning};
+  }
   catch(err){return {outcome:'JOINT_CASH_HELD_OR_UNCERTAIN',failureCode:/^JOINT_[A-Z0-9_]+$/.test(err?.message||'')?err.message:'JOINT_UNVERIFIED'};}
  };
  const kmb=()=>{

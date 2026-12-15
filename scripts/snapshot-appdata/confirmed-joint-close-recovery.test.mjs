@@ -351,3 +351,25 @@ test('joint policy provenance preserves independent backup graph without masquer
  assert.equal(p.length,2);assert.equal(p[0].sha,policyRef.sha);assert.equal(p[1].sha,evidence.sha);
  assert.throws(()=>v._confirmedBackupApprovalEdges734_(cfg,'joint-cash-evidence-734',{extractRefs:[ref('joint-cash-policy-734',hash('wrong'))]}),/GRAPH/);
 });
+
+test('KMB fallback only reads the exact prior weekday paired with two approved NAV jobs',()=>{
+ const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ const target='2026-12-15',today='2026-12-16',cal=hash('existing close calendar'),close={kind:'CLOSE',handler:'runDailyPortfolioClose1900',
+  targetDate:target,runDate:target,runDayStatus:'OPEN',calendarEvidenceSha:cal,session:{date:target,verified:true}},
+  nav=code=>({kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',runDate:today,runDayStatus:'OPEN',from:target,to:target,code});
+ const plan={jobs:[close,nav('F00001'),nav('F00002')]};
+ const read=(d=today)=>v._jointMorningKmbTarget734_(plan,d);
+ assert.equal(read().date,target);assert.equal(read().expectedObservationDate,today);assert.equal(read().calendarSha,cal);
+ assert.equal(read(target),null);
+ assert.equal(v._jointMorningKmbTarget734_(plan,today,[target]),null);
+ plan.jobs[2].code='F00001';assert.equal(read(),null);
+ plan.jobs[2].code='F00002';close.session.verified=false;assert.equal(read(),null);
+ close.session.verified=true;plan.jobs[1].runDate='2026-12-17';plan.jobs[2].runDate='2026-12-17';assert.equal(read('2026-12-17'),null);
+});
+test('KMB next-morning archive retains the original RAW and the scoped policy and plan',()=>{
+ const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-portable-backup.gs.txt',import.meta.url),'utf8'),v);
+ const a={policyRef:ref('joint-cash-policy-734',hash('approved policy')),planRef:ref('market-source-plan',hash('active plan')),
+  rawRef:ref('kmb-fx-source',hash('actual official RAW'))};
+ assert.equal(v._confirmedBackupApprovalEdges734_(cfg,'joint-cash-kmb-observation-734',a).length,3);
+ assert.throws(()=>v._confirmedBackupApprovalEdges734_(cfg,'joint-cash-kmb-observation-734',{...a,rawRef:a.policyRef}),/GRAPH/);
+});
