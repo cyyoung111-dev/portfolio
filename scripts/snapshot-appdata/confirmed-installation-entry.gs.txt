@@ -106,6 +106,24 @@ function doPost(e){
  catch(_){result={ok:false,error:'CONFIRMED_ENTRY_UNVERIFIED'};}
  return _confirmedInstalledJson_(result);
 }
+// Fixed source failure codes only. Never log provider responses, arbitrary
+// exception messages, identifiers or inputs. These are diagnostic labels,
+// not evidence that a collection or a financial publication completed.
+function _confirmedScheduledSourceFailure734_(error){
+ const codes={
+  CONTROL:['INDEPENDENT_SOURCE_PAUSED','CONFIRMED_PORT_CONTROL','CONFIRMED_PORT_EXTERNAL_EVIDENCE','CONFIRMED_PORT_ROUTE','CONFIRMED_PORT_CONFIG','CONFIRMED_INSTALLATION_UNBOUND'],
+  LOCK:['CONFIRMED_PORT_BUSY','INPUT_AUTHORITY_BUSY'],
+  PLAN:['INDEPENDENT_SCHEDULED_SOURCE_PLAN','INDEPENDENT_SCHEDULED_SOURCE_JOB_LIMIT','INDEPENDENT_SCHEDULED_SOURCE_AMBIGUOUS_JOB','INDEPENDENT_SCHEDULED_SOURCE_EXPIRED','INDEPENDENT_SOURCE_PLAN_DRIFT','ROLLING_COLLECTION_NOT_AUTHORIZED','DEC18_TRANSITION_PLAN_UNVERIFIED','DEC18_TRANSITION_OLD_PLAN','DEC18_COLLECTION_POINTER_DRIFT','DEC18_COLLECTION_POINTER_UNCERTAIN'],
+  CALENDAR:['INDEPENDENT_SCHEDULED_SOURCE_CLOCK','INDEPENDENT_SCHEDULED_SOURCE_CALENDAR','INDEPENDENT_SCHEDULED_SOURCE_CLOSE_EVIDENCE','INDEPENDENT_SCHEDULED_SOURCE_NAV_REQUEST','INDEPENDENT_SCHEDULED_SOURCE_CODES'],
+  INPUT:['INDEPENDENT_SCHEDULED_SOURCE_SOURCE_DRIFT','INPUT_AUTHORITY_PROVIDER_UNVERIFIED','INPUT_AUTHORITY_OBJECT_IDENTITY'],
+  EVIDENCE:['INDEPENDENT_SOURCE_REF','INDEPENDENT_SOURCE_DIGEST','INDEPENDENT_SOURCE_IDENTITY','INDEPENDENT_SCHEDULED_SOURCE_RECEIPT','INDEPENDENT_NAV_RAW_DECODE','INDEPENDENT_NAV_RAW_READBACK','CONFIRMED_PORT_RECEIPT_READBACK','CONFIRMED_PORT_APPDATA_IDENTITY','CONFIRMED_PORT_APPDATA_UNVERIFIED'],
+  STORAGE:['INDEPENDENT_SOURCE_LOOKUP','INDEPENDENT_SOURCE_CREATE','INDEPENDENT_SOURCE_READBACK','INDEPENDENT_SCHEDULED_SOURCE_RECEIPT_WRITE'],
+  COLLECTOR:['INDEPENDENT_SCHEDULED_SOURCE_PORT','INDEPENDENT_SCHEDULED_SOURCE_RESULT','INDEPENDENT_NAV_RAW_PORT']
+ };
+ const message=error?.message;
+ for(const [category,allowed] of Object.entries(codes))if(allowed.includes(message))return category+':'+message;
+ return 'UNCLASSIFIED';
+}
 function _confirmedInstalledTrigger_(name,e){
  // Time-driven GAS discards returned objects. Report bounded phase outcomes
  // once, without publishing raw bytes, identifiers or arbitrary error messages.
@@ -115,7 +133,7 @@ function _confirmedInstalledTrigger_(name,e){
    const transition=out?.pilotPlanTransition?.outcome;
    if(!main&&!['TRANSITION_VERIFIED','TRANSITION_POINTER_RECOVERED'].includes(transition))return;
    const permitted=new Set(('SOURCE_COLLECTION_CHECKED SOURCE_COLLECTION_UNVERIFIED SOURCE_PLAN_NOT_CONFIGURED NO_REVIEWED_SOURCE_JOB '+
-    'NON_COLLECTION_DAY NAV_CALENDAR_UNVERIFIED SOURCE_ONLY PARTIAL_SOURCE_ONLY PROVIDER_UNAVAILABLE NO_PUBLISHED_ROWS SESSION_NOT_READY SOURCE_ALREADY_COLLECTED '+
+    'NON_COLLECTION_DAY NAV_CALENDAR_UNVERIFIED SOURCE_ONLY PARTIAL_SOURCE_ONLY PROVIDER_UNAVAILABLE NO_PUBLISHED_ROWS SESSION_NOT_READY SOURCE_ALREADY_COLLECTED VERIFIED_RAW_REPLAY_ONLY RAW_REPLAY_UNVERIFIED '+
     'PILOT_NOT_APPLICABLE PILOT_NO_POLICY PILOT_NOT_READY PILOT_PRIOR_BATCH_UNVERIFIED PILOT_ADMISSION_HELD PILOT_ALREADY_ATTEMPTED PILOT_BATCH_HELD PILOT_PERSISTED PILOT_VERIFIED_UNCHANGED PILOT_NO_VERIFIED_CHANGE PILOT_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_NOT_APPLICABLE ROLLING_NOT_READY ROLLING_ADMISSION_HELD ROLLING_ALREADY_ATTEMPTED ROLLING_BATCH_HELD ROLLING_BATCH_INCOMPLETE ROLLING_PERSISTED ROLLING_VERIFIED_UNCHANGED ROLLING_RECEIPT_MISMATCH ROLLING_CONSUMER_UNBOUND ROLLING_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_PLAN_NOT_CONFIGURED ROLLING_CURRENT_SELECTED ROLLING_SUCCESSOR_NOT_CONFIGURED ROLLING_SUCCESSOR_STAGED ROLLING_ACTIVATION_NOT_CONFIGURED ROLLING_AWAITING_PILOT_TRANSITION ROLLING_TRANSITION_HELD_OR_UNCERTAIN ROLLING_TRANSITION_UNCERTAIN SELECTED_READBACK '+
@@ -128,6 +146,9 @@ function _confirmedInstalledTrigger_(name,e){
    const report={kind:'CONFIRMED_SCHEDULED_PHASE_SUMMARY',handler:name,finishedAt:new Date(Date.now()).toISOString(),calculation,
     marketCollection:status(market),marketPublication:status(market?.rollingPublication??market?.pilotPublication),
     marketJobs:Array.isArray(market?.jobs)?market.jobs.slice(0,3).map(status):[],
+    marketReplays:Array.isArray(market?.replays)?market.replays.slice(0,3).map(status):[],
+    marketCollectionFailure:market?.outcome==='SOURCE_COLLECTION_UNVERIFIED'?
+     _confirmedScheduledSourceFailure734_({message:typeof market.failureCode==='string'?market.failureCode.split(':').at(-1):null}):'NOT_REPORTED',
     planMaintenance:status(out?.rollingPlanMaintenance),planTransition:status(out?.pilotPlanTransition),
     impactReadback:status(out?.rollingImpactReadback),fxCollection:status(fx),
     fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication)};
@@ -143,7 +164,7 @@ function _confirmedInstalledTrigger_(name,e){
  const source=()=>{
   let collected;
   try{collected=_ownerRunScheduledMarketSourceGas734_(name,e);}
-  catch(_){return {outcome:'SOURCE_COLLECTION_UNVERIFIED'};}
+  catch(err){return {outcome:'SOURCE_COLLECTION_UNVERIFIED',failureCode:_confirmedScheduledSourceFailure734_(err)};}
   // Reuse the existing authenticated source collection and clock. Do not
   // start a second trigger or retry a write when its outcome is uncertain.
   const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);

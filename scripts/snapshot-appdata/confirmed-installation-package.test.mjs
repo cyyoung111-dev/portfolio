@@ -583,3 +583,39 @@ test('owner attribution outer timings distinguish lease, control and runtime wit
  const client=fixture().ctx._confirmedDeviceHtml_().split('<script>')[1].split('</script>')[0];
  new vm.Script(client);assert.match(client,/outerTimingMs/);assert.match(client,/운영 제어/);
 });
+
+test('scheduled collection distinguishes safe failure codes and replay status without retry or private error leakage',()=>{
+ const f=fixture(),logs=[],e={triggerUid:'secret-trigger'};
+ const name='runPortfolioMorningKrxBackfill0845';
+ f.ctx.console={log:s=>logs.push(JSON.parse(s))};
+ f.ctx.Date=class extends Date{static now(){return Date.parse('2026-12-15T08:45:00+09:00');}};
+ let calls=0,pubs=0,error='CONFIRMED_PORT_BUSY';
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>{calls++;if(error)throw Error(error);
+  return {outcome:'SOURCE_COLLECTION_CHECKED',jobs:[{outcome:'SOURCE_ONLY',receiptSha:'secret-ref'}],
+   replays:[{outcome:'VERIFIED_RAW_REPLAY_ONLY',receiptSha:'secret-ref'},{outcome:'RAW_REPLAY_UNVERIFIED'},{outcome:'secret-status'}]};};
+ f.ctx._ownerPublishDec18MarketGas734_=()=>{pubs++;return {outcome:'PILOT_NOT_READY'};};
+ for(const [message,code] of [
+  ['CONFIRMED_PORT_BUSY','LOCK:CONFIRMED_PORT_BUSY'],
+  ['INPUT_AUTHORITY_BUSY','LOCK:INPUT_AUTHORITY_BUSY'],
+  ['INDEPENDENT_SCHEDULED_SOURCE_SOURCE_DRIFT','INPUT:INDEPENDENT_SCHEDULED_SOURCE_SOURCE_DRIFT'],
+  ['INDEPENDENT_SOURCE_PLAN_DRIFT','PLAN:INDEPENDENT_SOURCE_PLAN_DRIFT'],
+  ['INDEPENDENT_NAV_RAW_READBACK','EVIDENCE:INDEPENDENT_NAV_RAW_READBACK'],
+  ['INDEPENDENT_SOURCE_CREATE','STORAGE:INDEPENDENT_SOURCE_CREATE'],
+  ['INDEPENDENT_SCHEDULED_SOURCE_CALENDAR','CALENDAR:INDEPENDENT_SCHEDULED_SOURCE_CALENDAR'],
+  ['INDEPENDENT_SOURCE_PAUSED','CONTROL:INDEPENDENT_SOURCE_PAUSED'],
+  ['secret-provider-body','UNCLASSIFIED'],
+  ['CONFIRMED_PORT_BUSY:secret-data','UNCLASSIFIED']
+ ]){
+  error=message;
+  const result=f.ctx[name](e);
+  assert.equal(result.marketSource.outcome,'SOURCE_COLLECTION_UNVERIFIED');
+  assert.equal(logs.at(-1).marketCollectionFailure,code);
+  assert.equal(logs.at(-1).marketPublication,'NOT_REPORTED');
+ }
+ assert.equal(calls,10);assert.equal(pubs,0);
+ error=null;f.ctx[name](e);
+ assert.equal(calls,11);assert.equal(pubs,1);
+ assert.deepEqual(logs.at(-1).marketReplays,['VERIFIED_RAW_REPLAY_ONLY','RAW_REPLAY_UNVERIFIED','OTHER_OUTCOME']);
+ assert.equal(logs.at(-1).marketCollectionFailure,'NOT_REPORTED');
+ assert.doesNotMatch(JSON.stringify(logs),/secret/);
+});
