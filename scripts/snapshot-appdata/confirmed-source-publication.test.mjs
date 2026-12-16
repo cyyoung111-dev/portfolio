@@ -2183,3 +2183,20 @@ test('continuity lead window reads no policy far from expiry and flags expiring 
  const c=ctx._rollingDomesticContinuity734_({...env,get:()=>null},cfg,{expiresAt:Date.parse('2027-01-19T00:00:00+09:00')},first.planRef,null);
  assert.equal(c.continuity.nextAction,'VERIFY_POLICY');
 });
+
+test('pilot joint publication reconsiders exact earlier reviewed dates without recollection or extending policy',()=>{
+ const make=date=>{
+  const runDate='2026-12-'+(Number(date.slice(-2))+1);
+  return [{kind:'CLOSE',handler:'runDailyPortfolioClose1900',targetDate:date,runDate:date,runDayStatus:'OPEN',
+   session:{date,verified:true},calendarEvidenceSha:hash(date)},
+   ...['F00001','F00002'].map(code=>({kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',runDayStatus:'OPEN',runDate,from:date,to:date,code}))];
+ };
+ const d15=make('2026-12-15'),d16=make('2026-12-16'),d17=make('2026-12-17');
+ const due=(jobs,today)=>clone(ctx._jointDuePilotCashDates734_({jobs},today));
+ assert.deepEqual(due([...d17,...d16,...d15],'2026-12-17'),['2026-12-15','2026-12-16']);
+ assert.deepEqual(due([...d16,...d15],'2026-12-16'),['2026-12-15']);
+ assert.deepEqual(due([...d16,...d15.slice(0,2)],'2026-12-17'),['2026-12-16']);
+ assert.deepEqual(due([...d15,d15[2],...d16],'2026-12-17'),['2026-12-16']);
+ assert.deepEqual(due([...d15,...d16],'2026-12-19'),[]);
+ assert.deepEqual(due([...d15,...d16],'2026-12-15'),[]);
+});

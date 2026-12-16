@@ -4544,6 +4544,16 @@ function _jointCashScheduledLaneGas734_(){
  if(!cfg||env.projectId()!==cfg.projectId)return false;
  return !!(_jointCashPolicy734_(env,cfg)||_jointYearEndPolicy734_(env,cfg));
 }
+// Reconsider an unstarted, previously reviewed date on a later natural morning
+// clock within the same active pilot policy. This never runs a collector for
+// an old date: exact receipts, current source, and midnight continuity must
+// still pass the existing candidate checks. Resolve an existing journal first.
+function _jointDuePilotCashDates734_(plan,today){
+ if(!/^2026-12-1[5-8]$/.test(today||'')||!Array.isArray(plan?.jobs))return [];
+ const runDates=[...new Set(plan.jobs.filter(j=>j.kind==='NAV'&&j.handler==='runPortfolioMorningKrxBackfill0845'&&
+   j.runDayStatus==='OPEN'&&j.runDate<=today&&/^2026-12-1[5-8]$/.test(j.runDate||'')).map(j=>j.runDate))];
+ return [...new Set(runDates.map(d=>_jointMorningKmbTarget734_(plan,d)?.date).filter(d=>d&&d<today))].sort();
+}
 function _ownerExecuteJointScheduledCashGas734_(handler,event){
  const recovery=handler==='runPendingTradeSnapshotRebuild';
  if(!recovery&&handler!=='runPortfolioMorningKrxBackfill0845')return null;
@@ -4576,11 +4586,10 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event){
    const plan=_readJointCashRecord734_(env,cfg,planRef,'market-source-plan');
    dates=policy.yearEnd?(policy.body.planShas.includes(planRef.sha)?policy.body.draft.targets
     .filter(x=>x.date<today&&x.suppliers.HANWHA_2045_CRPE.firstObservationDate<=today&&x.suppliers.KB_VALUE_ST.firstObservationDate<=today)
-    .map(x=>x.date):[]):plan.jobs.filter(j=>j.kind==='NAV'&&j.handler===handler&&j.runDayStatus==='OPEN'&&
-      j.runDate===today&&j.from===j.to&&/^2026-12-1[5-8]$/.test(j.to||'')&&j.to<today).map(j=>j.to);
+    .map(x=>x.date):[]):_jointDuePilotCashDates734_(plan,today);
    dates=dates.filter(d=>env.get(root+'joint_market734_'+d)===null);
   }
-  const target=[...new Set([...attempted,...dates])].sort()[0];
+  const target=attempted.slice().sort()[0]||dates.slice().sort()[0];
   if(!target)return recovery?null:{outcome:'JOINT_CASH_AWAITING_APPROVED_NAV_DATE'};
   const key=root+'joint_market734_'+target,journal=()=>JSON.parse(env.get(key)||'null');
   let intent=null;

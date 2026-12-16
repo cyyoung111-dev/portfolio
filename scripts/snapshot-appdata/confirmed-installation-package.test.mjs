@@ -763,6 +763,31 @@ test('scheduled joint failures identify stage, preserve existing KMB result and 
 });
 
 
+test('joint publication held evidence and exact new failure codes are visible without exposing raw provider details',()=>{
+ const f=fixture(),logs=[],name='runPortfolioMorningKrxBackfill0845',event={triggerUid:'private-trigger'};
+ f.ctx.console={log:s=>logs.push(JSON.parse(s))};
+ let error=null;
+ f.ctx._ownerExecuteJointScheduledCashGas734_=()=>{
+  if(error)throw Error(error);
+  return {outcome:'JOINT_CASH_EVIDENCE_HELD',date:'2026-12-15',missing:[
+   {kind:'fx',reason:'NO_RETAINED_FX_RECEIPT',raw:'SECRET'},
+   {kind:'F00001',reason:'SOURCE_RECEIPT_MISSING'},
+   {kind:'private-kind',reason:'private-reason'}]};
+ };
+ f.ctx[name](event);
+ const hold=logs.at(-1).jointHold;
+ assert.deepEqual(hold,{date:'2026-12-15',missing:[{kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'},
+  {kind:'F00001',reason:'SOURCE_RECEIPT_MISSING'},{kind:'UNKNOWN',reason:'UNCLASSIFIED'}],reason:null});
+ for(const code of ['JOINT_CASH_POLICY734_PIN_DRIFT','JOINT_CASH_STAGE_LEASE','JOINT_SCHEDULED_ARTIFACT734_BACKUP_INDEX',
+  'JOINT_SCHEDULED_CANDIDATE734_FENCE','JOINT_SCHEDULED_OUTCOME734_COMMIT_READBACK','JOINT_DOMESTIC_COVERAGE734_EXTRACT']){
+  error=code;f.ctx[name](event);assert.equal(logs.at(-1).jointFailureCode,code);
+  assert.equal(logs.at(-1).jointHold,null);
+ }
+ error='JOINT_CASH_POLICY734_SECRET';f.ctx[name](event);
+ assert.equal(logs.at(-1).jointFailureCode,'UNCLASSIFIED');
+ assert.doesNotMatch(JSON.stringify(logs),/private|SECRET/);
+});
+
 test('rolling plan diagnostics distinguish policy, review, activation and uncertain outcomes without changing collection or FX gates',()=>{
  const f=fixture(),logs=[],event={triggerUid:'private-trigger'},name='runPortfolioMorningKrxBackfill0845';
  let now=Date.parse('2026-12-16T08:45:00+09:00'),calls=0,collect=0,fx=0,err=null,outcome='POLICY_EXPIRED';
