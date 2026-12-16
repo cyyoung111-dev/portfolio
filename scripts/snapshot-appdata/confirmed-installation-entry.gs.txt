@@ -183,6 +183,21 @@ function _confirmedScheduledRecoveryProof734_(handler,result){
   snapshotGeneration:r.generation,snapshotDigest:r.afterDigest,batchSha:r.batchSha,
   observedSnapshotGeneration:c[1],retirementAuthorized:false};
 }
+// Keep maintenance-specific diagnostics separate from collection and publication.
+// Only exact codes actually emitted by the reviewed plan/policy implementation.
+function _confirmedScheduledPlanFailure734_(maintenance){
+ if(maintenance?.outcome!=='ROLLING_TRANSITION_HELD_OR_UNCERTAIN')return 'NOT_REPORTED';
+ const codes=[
+  'ROLLING_MAINTAIN_ACTIVE_REF','ROLLING_MAINTAIN_ACTIVE_DIGEST','ROLLING_MAINTAIN_ACTIVE_IDENTITY',
+  'ROLLING_MAINTAIN_DRIFT','ROLLING_MAINTAIN_FENCE','ROLLING_MAINTAIN_LIVE_DRIFT',
+  ...['IDENTITY','REFERENCE','DIGEST','CONTRACT','WINDOW','POINTER_DRIFT'].map(x=>'ROLLING_DOMESTIC_POLICY_'+x),
+  ...['REFERENCE','DIGEST','CONTRACT','CANDIDATE','WINDOW','DRIFT'].map(x=>'ROLLING_DOMESTIC_REVIEW_'+x),
+  ...['PORT','DRIFT','REFERENCE','DIGEST','APPROVAL','PLAN_DIGEST','STAGE_OCCUPIED','ACTIVE_DIGEST','SUCCESSOR_WINDOW','LOOKUP','CREATE_UNCERTAIN','PLAN_REF','READBACK','PIN_UNCERTAIN'].map(x=>'ROLLING_DOMESTIC_STAGE_'+x),
+  ...['PORT','REFERENCE','DIGEST','IDENTITY','OLD_PLAN','PLAN','STAGE_APPROVAL','APPROVAL','LIVE_READINESS','DRIFT','ACTIVATION_EVIDENCE_OCCUPIED','ACTIVATION_EVIDENCE_UNCERTAIN','PIN_UNCERTAIN'].map(x=>'ROLLING_DOMESTIC_ACTIVATE_'+x)
+ ];
+ const reason=maintenance.reason;
+ return codes.includes(reason)?reason:'UNCLASSIFIED';
+}
 function _confirmedInstalledTrigger_(name,e){
  // Time-driven GAS discards returned objects. Report bounded phase outcomes
  // once, without publishing raw bytes, identifiers or arbitrary error messages.
@@ -197,6 +212,7 @@ function _confirmedInstalledTrigger_(name,e){
     'PILOT_NOT_APPLICABLE PILOT_NO_POLICY PILOT_NOT_READY PILOT_PRIOR_BATCH_UNVERIFIED PILOT_ADMISSION_HELD PILOT_ALREADY_ATTEMPTED PILOT_BATCH_HELD PILOT_PERSISTED PILOT_VERIFIED_UNCHANGED PILOT_NO_VERIFIED_CHANGE PILOT_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_NOT_APPLICABLE ROLLING_NOT_READY ROLLING_ADMISSION_HELD ROLLING_ALREADY_ATTEMPTED ROLLING_BATCH_HELD ROLLING_BATCH_INCOMPLETE ROLLING_PERSISTED ROLLING_VERIFIED_UNCHANGED ROLLING_RECEIPT_MISMATCH ROLLING_CONSUMER_UNBOUND ROLLING_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_PLAN_NOT_CONFIGURED ROLLING_CURRENT_SELECTED ROLLING_SUCCESSOR_NOT_CONFIGURED ROLLING_SUCCESSOR_STAGED ROLLING_ACTIVATION_NOT_CONFIGURED ROLLING_AWAITING_PILOT_TRANSITION ROLLING_TRANSITION_HELD_OR_UNCERTAIN ROLLING_TRANSITION_UNCERTAIN SELECTED_READBACK '+
+    'PLAN_APPROVAL_NOT_CONFIGURED POLICY_NOT_CONFIGURED POLICY_EXPIRED POLICY_REVOKED CALENDAR_NOT_CONFIGURED ACTIVATION_NOT_CONFIGURED ALREADY_SELECTED NOT_ELIGIBLE CURRENT_PLAN_NOT_EXPIRED '+
     'TRANSITION_VERIFIED TRANSITION_POINTER_RECOVERED TRANSITION_ALREADY_VERIFIED TRANSITION_BATCHES_PENDING TRANSITION_IMPACT_UNVERIFIED TRANSITION_MARKER_HELD TRANSITION_NOT_DUE TRANSITION_NOT_REQUIRED TRANSITION_HELD '+
     'ROLLING_IMPACT_VERIFIED_READBACK ROLLING_IMPACT_ALREADY_VERIFIED ROLLING_IMPACT_HELD ROLLING_IMPACT_NOT_APPLICABLE ROLLING_IMPACT_NOT_CURRENT_PUBLICATION ROLLING_IMPACT_JOURNAL_MISSING ROLLING_IMPACT_SUPERSEDED '+
     'FX_NOT_APPLICABLE FX_NO_POLICY FX_METHOD_UNVERIFIED FX_POLICY_UNVERIFIED FX_CONFIG_UNVERIFIED FX_DATE_PROOF_REQUIRED FX_CLOSED FX_RECOVERY_REQUIRED FX_ALREADY_ATTEMPTED FX_WAIT_DOMESTIC_TRANSITION FX_ADMISSION_HELD FX_HISTORICAL_REVIEW_REQUIRED FX_IMPACT_REVIEW_REQUIRED FX_TARGET_NOT_REQUIRED FX_HELD_OR_UNCERTAIN '+
@@ -213,7 +229,9 @@ function _confirmedInstalledTrigger_(name,e){
     marketReplays:Array.isArray(market?.replays)?market.replays.slice(0,3).map(status):[],
     marketCollectionFailure:market?.outcome==='SOURCE_COLLECTION_UNVERIFIED'?
      _confirmedScheduledSourceFailure734_({message:typeof market.failureCode==='string'?market.failureCode.split(':').at(-1):null}):'NOT_REPORTED',
-    planMaintenance:status(out?.rollingPlanMaintenance),planContinuity:_confirmedScheduledPlanContinuity734_(out?.rollingPlanMaintenance),
+    planMaintenance:status(out?.rollingPlanMaintenance),
+    planMaintenanceFailure:_confirmedScheduledPlanFailure734_(out?.rollingPlanMaintenance),
+    planContinuity:_confirmedScheduledPlanContinuity734_(out?.rollingPlanMaintenance),
     planTransition:status(out?.pilotPlanTransition),
     impactReadback:status(out?.rollingImpactReadback),fxCollection:status(fx),
     fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication),jointMorningKmb:status(joint?.kmbMorning),

@@ -739,3 +739,28 @@ test('scheduled joint failures identify stage, preserve existing KMB result and 
  assert.equal(log.jointFailureCode,'JOINT_CASH_IMPACT');assert.equal(log.jointProof,null);
  assert.equal(kmbCalls,8);assert.equal(publishCalls,7);
 });
+
+
+test('rolling plan diagnostics distinguish policy, review, activation and uncertain outcomes without changing collection or FX gates',()=>{
+ const f=fixture(),logs=[],event={triggerUid:'private-trigger'},name='runPortfolioMorningKrxBackfill0845';
+ let now=Date.parse('2026-12-16T08:45:00+09:00'),calls=0,collect=0,fx=0,err=null,outcome='POLICY_EXPIRED';
+ f.ctx.Date=class extends Date{static now(){return now;}};
+ f.ctx.console={log:s=>logs.push(JSON.parse(s))};
+ f.ctx._ownerMaintainRollingDomesticPlanGas734_=()=>{calls++;if(err)throw Error(err);return {outcome};};
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>{collect++;return {outcome:'SOURCE_COLLECTION_CHECKED'};};
+ f.ctx._ownerRunScheduledKmbFxGas734_=()=>{fx++;return {outcome:'KMB_ROLLING_SOURCE_CHECKED'};};
+ const run=(handler=name)=>{f.ctx[handler](event);return logs.at(-1);};
+ for(const state of ['POLICY_EXPIRED','POLICY_REVOKED','POLICY_NOT_CONFIGURED','CALENDAR_NOT_CONFIGURED','PLAN_APPROVAL_NOT_CONFIGURED','ACTIVATION_NOT_CONFIGURED','NOT_ELIGIBLE','CURRENT_PLAN_NOT_EXPIRED','ALREADY_SELECTED']){
+  outcome=state;let log=run();assert.equal(log.planMaintenance,state);assert.equal(log.planMaintenanceFailure,'NOT_REPORTED');
+ }
+ outcome='private-state';assert.equal(run().planMaintenance,'OTHER_OUTCOME');
+ for(const code of ['ROLLING_MAINTAIN_LIVE_DRIFT','ROLLING_DOMESTIC_POLICY_POINTER_DRIFT','ROLLING_DOMESTIC_REVIEW_WINDOW','ROLLING_DOMESTIC_STAGE_APPROVAL','ROLLING_DOMESTIC_ACTIVATE_LIVE_READINESS']){
+  err=code;let log=run();assert.equal(log.planMaintenance,'ROLLING_TRANSITION_HELD_OR_UNCERTAIN');assert.equal(log.planMaintenanceFailure,code);
+  assert.equal(log.marketCollection,'SOURCE_COLLECTION_CHECKED');assert.equal(log.planContinuity,null);
+ }
+ assert.equal(calls,15);assert.equal(collect,15);
+ now=Date.parse('2026-12-19T08:45:00+09:00');err='ROLLING_DOMESTIC_STAGE_APPROVAL:private';
+ let log=run();assert.equal(log.planMaintenanceFailure,'UNCLASSIFIED');assert.equal(log.marketCollection,'ROLLING_TRANSITION_UNCERTAIN');assert.equal(collect,15);
+ log=run('runPortfolioCloseBackfill2210');assert.equal(log.marketCollection,'SOURCE_COLLECTION_CHECKED');assert.equal(log.fxCollection,'KMB_ROLLING_SOURCE_CHECKED');
+ assert.equal(collect,16);assert.equal(fx,1);assert.equal(calls,17);assert.doesNotMatch(JSON.stringify(logs),/private/);
+});
