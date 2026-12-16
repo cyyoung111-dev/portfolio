@@ -496,6 +496,32 @@ function uiFixture(source=client){
  await f.click('dashboardWithHistory');
  assert(f.get('dashStatus').textContent.includes('1종목'));
  assert(f.get('attributionStatus').textContent.includes('미확인'));
+ // Mixed-version deployment: explicit unsupported read uses one basic read,
+ // keeps manual history reachable, and does not repeat unsupported calls.
+ for(const error of ['CONFIRMED_ENTRY_BAD_REQUEST','CONFIRMED_ENTRY_SOURCE_PAGE_UNBOUND']){
+  f=uiFixture();await f.click('googleConnect');f.answers.readDashboardWithHistory={ok:false,error};
+  await f.click('dashboardWithHistory');
+  assert.deepEqual(f.actions(),['readDashboard','readDashboardWithHistory','readDashboard']);
+  assert(f.get('dashboardWithHistory').disabled&&!f.get('attributionMore').disabled);
+  assert(f.get('dashStatus').textContent.includes('1종목')&&f.get('attributionStatus').textContent.includes('통합 조회 미지원'));
+  await f.click('dashboardWithHistory');assert.equal(f.actions().length,3);
+  await f.click('attributionMore');assert.equal(f.actions().at(-1),'readAttributionHistory');
+  assert(f.get('attributionStatus').textContent.includes('분리 확인 1일'));
+  await f.click('disconnect');await f.click('googleConnect');assert(!f.get('dashboardWithHistory').disabled);
+ }
+ for(const error of ['CONFIRMED_ENTRY_OWNER_SESSION_DENIED','CONFIRMED_ENTRY_ROUTE_UNAVAILABLE','CONFIRMED_ENTRY_UNVERIFIED']){
+  f=uiFixture();await f.click('googleConnect');f.answers.readDashboardWithHistory={ok:false,error};
+  await f.click('dashboardWithHistory');assert.deepEqual(f.actions(),['readDashboard','readDashboardWithHistory']);
+  assert.equal(f.get('dashGraph').children.length,0);
+ }
+ f=uiFixture();await f.click('googleConnect');f.answers.readDashboardWithHistory=new Error('offline');await f.click('dashboardWithHistory');
+ assert.deepEqual(f.actions(),['readDashboard','readDashboardWithHistory']);assert(f.get('dashStatus').textContent.includes('이번 조회 미확인'));
+ f=uiFixture();await f.click('googleConnect');f.answers.readDashboardWithHistory=()=>undefined;
+ const combinedWaiting=f.get('dashboardWithHistory').onclick();await f.idle();f.expire();await combinedWaiting;
+ assert.deepEqual(f.actions(),['readDashboard','readDashboardWithHistory']);assert(f.get('dashStatus').textContent.includes('시간 초과'));
+ f=uiFixture();await f.click('googleConnect');f.answers.readDashboardWithHistory={ok:false,error:'CONFIRMED_ENTRY_BAD_REQUEST'};
+ f.answers.readDashboard={ok:false,error:'CONFIRMED_ENTRY_OWNER_SESSION_DENIED'};await f.click('dashboardWithHistory');
+ assert.equal(f.get('dashGraph').children.length,0);assert(f.get('attributionMore').disabled);
  // Preserve only a previously verified snapshot on a refresh transport failure.
  f=uiFixture();await f.click('googleConnect');const previous=f.get('dashSummary').textContent;
  f.answers.readDashboard=new Error('offline');await f.click('dashboard');
