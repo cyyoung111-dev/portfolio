@@ -113,16 +113,30 @@ function _confirmedScheduledSourceFailure734_(error){
  const codes={
   CONTROL:['INDEPENDENT_SOURCE_PAUSED','CONFIRMED_PORT_CONTROL','CONFIRMED_PORT_EXTERNAL_EVIDENCE','CONFIRMED_PORT_ROUTE','CONFIRMED_PORT_CONFIG','CONFIRMED_INSTALLATION_UNBOUND'],
   LOCK:['CONFIRMED_PORT_BUSY','INPUT_AUTHORITY_BUSY'],
-  PLAN:['INDEPENDENT_SCHEDULED_SOURCE_PLAN','INDEPENDENT_SCHEDULED_SOURCE_JOB_LIMIT','INDEPENDENT_SCHEDULED_SOURCE_AMBIGUOUS_JOB','INDEPENDENT_SCHEDULED_SOURCE_EXPIRED','INDEPENDENT_SOURCE_PLAN_DRIFT','ROLLING_COLLECTION_NOT_AUTHORIZED','DEC18_TRANSITION_PLAN_UNVERIFIED','DEC18_TRANSITION_OLD_PLAN','DEC18_COLLECTION_POINTER_DRIFT','DEC18_COLLECTION_POINTER_UNCERTAIN'],
+  PLAN:['INDEPENDENT_SCHEDULED_SOURCE_PLAN','INDEPENDENT_SCHEDULED_SOURCE_JOB_LIMIT','INDEPENDENT_SCHEDULED_SOURCE_AMBIGUOUS_JOB','INDEPENDENT_SCHEDULED_SOURCE_EXPIRED','INDEPENDENT_SOURCE_PLAN_DRIFT','REPLAY_PLAN','ROLLING_COLLECTION_NOT_AUTHORIZED','DEC18_TRANSITION_PLAN_UNVERIFIED','DEC18_TRANSITION_OLD_PLAN','DEC18_COLLECTION_POINTER_DRIFT','DEC18_COLLECTION_POINTER_UNCERTAIN'],
   CALENDAR:['INDEPENDENT_SCHEDULED_SOURCE_CLOCK','INDEPENDENT_SCHEDULED_SOURCE_CALENDAR','INDEPENDENT_SCHEDULED_SOURCE_CLOSE_EVIDENCE','INDEPENDENT_SCHEDULED_SOURCE_NAV_REQUEST','INDEPENDENT_SCHEDULED_SOURCE_CODES'],
   INPUT:['INDEPENDENT_SCHEDULED_SOURCE_SOURCE_DRIFT','INPUT_AUTHORITY_PROVIDER_UNVERIFIED','INPUT_AUTHORITY_OBJECT_IDENTITY'],
-  EVIDENCE:['INDEPENDENT_SOURCE_REF','INDEPENDENT_SOURCE_DIGEST','INDEPENDENT_SOURCE_IDENTITY','INDEPENDENT_SCHEDULED_SOURCE_RECEIPT','INDEPENDENT_NAV_RAW_DECODE','INDEPENDENT_NAV_RAW_READBACK','CONFIRMED_PORT_RECEIPT_READBACK','CONFIRMED_PORT_APPDATA_IDENTITY','CONFIRMED_PORT_APPDATA_UNVERIFIED'],
+  EVIDENCE:['INDEPENDENT_SOURCE_REF','INDEPENDENT_SOURCE_DIGEST','INDEPENDENT_SOURCE_IDENTITY','INDEPENDENT_SOURCE_HISTORY_PIN','INDEPENDENT_SCHEDULED_SOURCE_RECEIPT','INDEPENDENT_NAV_RAW_DECODE','INDEPENDENT_NAV_RAW_READBACK','CONFIRMED_PORT_RECEIPT_READBACK','CONFIRMED_PORT_APPDATA_IDENTITY','CONFIRMED_PORT_APPDATA_UNVERIFIED'],
   STORAGE:['INDEPENDENT_SOURCE_LOOKUP','INDEPENDENT_SOURCE_CREATE','INDEPENDENT_SOURCE_READBACK','INDEPENDENT_SCHEDULED_SOURCE_RECEIPT_WRITE'],
   COLLECTOR:['INDEPENDENT_SCHEDULED_SOURCE_PORT','INDEPENDENT_SCHEDULED_SOURCE_RESULT','INDEPENDENT_NAV_RAW_PORT']
  };
  const message=error?.message;
  for(const [category,allowed] of Object.entries(codes))if(allowed.includes(message))return category+':'+message;
  return 'UNCLASSIFIED';
+}
+// Exact known diagnostics only; suppress arbitrary joint/provider errors.
+function _confirmedScheduledJointFailure734_(error){
+ const allowed=[
+  'JOINT_MORNING_KMB734_FENCE','JOINT_MORNING_KMB734_DRIFT','JOINT_MORNING_KMB734_OBSERVATION',
+  'JOINT_CASH_CLOCK_FENCE','JOINT_CASH_RECOVERY_INTENT','JOINT_CASH_JOURNAL','JOINT_CASH_LINK',
+  'JOINT_CASH_COMMIT','JOINT_CASH_IMPACT','JOINT_CASH_EVALUATION_TARGET','JOINT_SCHEDULED_SOURCE_DRIFT',
+  'JOINT_SCHEDULED_COMPONENT_COUNT','JOINT_CASH_PIN_PLAN','JOINT_YEAR_END_POLICY734_SOURCE_REFS','JOINT_YEAR_END_PLAN_COVERAGE',
+  'JOINT_SCHEDULED_OUTCOME734_CONFIG','JOINT_SCHEDULED_OUTCOME734_JOURNAL_DRIFT','JOINT_SCHEDULED_OUTCOME734_JOURNAL_UNCERTAIN'
+ ];
+ const message=error?.message;
+ if(allowed.includes(message))return message;
+ const source=_confirmedScheduledSourceFailure734_({message:typeof message==='string'?message.split(':').at(-1):null});
+ return source===message||source.endsWith(':'+message)?source:'UNCLASSIFIED';
 }
 // Bounded, read-only continuity summary from the existing maintenance result.
 // Never copy arbitrary objects, approval references, provider data or errors.
@@ -187,7 +201,7 @@ function _confirmedInstalledTrigger_(name,e){
     'ROLLING_IMPACT_VERIFIED_READBACK ROLLING_IMPACT_ALREADY_VERIFIED ROLLING_IMPACT_HELD ROLLING_IMPACT_NOT_APPLICABLE ROLLING_IMPACT_NOT_CURRENT_PUBLICATION ROLLING_IMPACT_JOURNAL_MISSING ROLLING_IMPACT_SUPERSEDED '+
     'FX_NOT_APPLICABLE FX_NO_POLICY FX_METHOD_UNVERIFIED FX_POLICY_UNVERIFIED FX_CONFIG_UNVERIFIED FX_DATE_PROOF_REQUIRED FX_CLOSED FX_RECOVERY_REQUIRED FX_ALREADY_ATTEMPTED FX_WAIT_DOMESTIC_TRANSITION FX_ADMISSION_HELD FX_HISTORICAL_REVIEW_REQUIRED FX_IMPACT_REVIEW_REQUIRED FX_TARGET_NOT_REQUIRED FX_HELD_OR_UNCERTAIN '+
     'KMB_ROLLING_SOURCE_CHECKED KMB_PILOT_SOURCE_CHECKED ROLLING_KMB_PERSISTED APPEND_CANDIDATE_ONLY APPEND_BATCH_CANDIDATE_ONLY UNCHANGED_EXACT_MATCH PREPARED_NOT_LINKED UNCHANGED NO_POLICY '+
-    'JOINT_CASH_EXCLUSIVE JOINT_CASH_EVIDENCE_HELD JOINT_CASH_AWAITING_APPROVED_NAV_DATE JOINT_CASH_WAIT_PREVIOUS_IMPACT JOINT_CASH_HELD_OR_UNCERTAIN WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION IMPACT_PARTIAL VERIFIED_READBACK ALREADY_VERIFIED KMB_ALREADY_RETAINED KMB_AWAITING_OFFICIAL_PUBLICATION KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED KMB_JOINT_RAW_RETAINED').split(' '));
+    'JOINT_CASH_EXCLUSIVE JOINT_CASH_EVIDENCE_HELD JOINT_CASH_AWAITING_APPROVED_NAV_DATE JOINT_CASH_WAIT_PREVIOUS_IMPACT JOINT_CASH_HELD_OR_UNCERTAIN JOINT_CASH_HELD_NO_CONTROL JOINT_CASH_HELD_PENDING JOINT_CASH_HELD_INDEPENDENT_WRITE_UNCERTAIN WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION IMPACT_PARTIAL VERIFIED_READBACK ALREADY_VERIFIED KMB_ALREADY_RETAINED KMB_WAIT_PENDING_SOURCE KMB_AWAITING_OFFICIAL_PUBLICATION KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED KMB_JOINT_RAW_RETAINED').split(' '));
    const status=v=>v==null?'NOT_REPORTED':permitted.has(v.outcome)?v.outcome:'OTHER_OUTCOME';
    const market=out?.marketSource,fx=out?.kmbSource,joint=out?.jointPublication;
    const jointProof=joint?.outcome==='VERIFIED_READBACK'&&/^[a-f0-9]{64}$/.test(joint.publicationSha||'')&&
@@ -202,7 +216,10 @@ function _confirmedInstalledTrigger_(name,e){
     planMaintenance:status(out?.rollingPlanMaintenance),planContinuity:_confirmedScheduledPlanContinuity734_(out?.rollingPlanMaintenance),
     planTransition:status(out?.pilotPlanTransition),
     impactReadback:status(out?.rollingImpactReadback),fxCollection:status(fx),
-    fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication),jointMorningKmb:status(out?.jointPublication?.kmbMorning),jointProof};
+    fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication),jointMorningKmb:status(joint?.kmbMorning),
+    jointFailureStage:['KMB_COLLECTION','PUBLICATION'].includes(joint?.failureStage)?joint.failureStage:'NOT_REPORTED',
+    jointFailureCode:['KMB_COLLECTION','PUBLICATION'].includes(joint?.failureStage)?
+     _confirmedScheduledJointFailure734_({message:joint.failureCode}):'NOT_REPORTED',jointProof};
    if(recovery)report.recoveryProof=_confirmedScheduledRecoveryProof734_(name,out);
    console.log(JSON.stringify(report));
   }catch(_){/* Diagnostics must never affect the existing clock or writes. */}
@@ -255,12 +272,20 @@ function _confirmedInstalledTrigger_(name,e){
  };
  const jointPublication=()=>{
   if(!['runPortfolioMorningKrxBackfill0845','runPendingTradeSnapshotRebuild'].includes(name)||typeof _ownerExecuteJointScheduledCashGas734_!=='function')return null;
+  let kmbMorning=null;
   try{
-   const kmbMorning=typeof _ownerCollectJointMorningKmbGas734_==='function'?_ownerCollectJointMorningKmbGas734_(name,e):null;
+   kmbMorning=typeof _ownerCollectJointMorningKmbGas734_==='function'?_ownerCollectJointMorningKmbGas734_(name,e):null;
+  }catch(err){
+   return {outcome:'JOINT_CASH_HELD_OR_UNCERTAIN',failureStage:'KMB_COLLECTION',failureCode:_confirmedScheduledJointFailure734_(err)};
+  }
+  try{
    const result=_ownerExecuteJointScheduledCashGas734_(name,e);
    return kmbMorning===null?result:{...result,kmbMorning};
+  }catch(err){
+   // Keep the already returned KMB outcome, not a new collection or assumed publication.
+   return {outcome:'JOINT_CASH_HELD_OR_UNCERTAIN',failureStage:'PUBLICATION',
+    failureCode:_confirmedScheduledJointFailure734_(err),...(kmbMorning===null?{}:{kmbMorning})};
   }
-  catch(err){return {outcome:'JOINT_CASH_HELD_OR_UNCERTAIN',failureCode:/^JOINT_[A-Z0-9_]+$/.test(err?.message||'')?err.message:'JOINT_UNVERIFIED'};}
  };
  const kmb=()=>{
   if(name!=='runPortfolioCloseBackfill2210'||typeof _ownerRunScheduledKmbFxGas734_!=='function')return null;

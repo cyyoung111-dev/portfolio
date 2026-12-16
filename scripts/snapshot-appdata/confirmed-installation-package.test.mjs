@@ -710,3 +710,32 @@ test('historical recovery evidence rejects malformed, stale or unverifiable resu
  assert.equal(f.trigger.length,cases.length+2);assert.equal(logs.length,cases.length+2);
  assert.doesNotMatch(JSON.stringify(logs),/private/i);
 });
+
+test('scheduled joint failures identify stage, preserve existing KMB result and never retry or disclose exceptions',()=>{
+ const f=fixture(),logs=[],name='runPortfolioMorningKrxBackfill0845',event={triggerUid:'private-trigger'};
+ f.ctx.console={log:s=>logs.push(JSON.parse(s))};
+ f.ctx.Date=class extends Date{static now(){return Date.parse('2026-12-16T08:45:00+09:00');}};
+ let kmbCalls=0,publishCalls=0,kmbError=null,pubError=null,pubOutcome='JOINT_CASH_HELD_PENDING';
+ f.ctx._ownerCollectJointMorningKmbGas734_=()=>{kmbCalls++;if(kmbError)throw Error(kmbError);return {outcome:'KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED',rawRef:'private-ref'};};
+ f.ctx._ownerExecuteJointScheduledCashGas734_=()=>{publishCalls++;if(pubError)throw Error(pubError);return {outcome:pubOutcome};};
+ const run=()=>{f.ctx[name](event);return logs.at(-1);};
+ kmbError='JOINT_MORNING_KMB734_FENCE';
+ let log=run();assert.equal(log.jointFailureStage,'KMB_COLLECTION');assert.equal(log.jointFailureCode,kmbError);
+ assert.equal(log.jointMorningKmb,'NOT_REPORTED');assert.equal(publishCalls,0);
+ kmbError=null;pubError='JOINT_CASH_RECOVERY_INTENT';
+ log=run();assert.equal(log.jointFailureStage,'PUBLICATION');assert.equal(log.jointFailureCode,pubError);
+ assert.equal(log.jointMorningKmb,'KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED');assert.equal(log.jointProof,null);
+ for(const err of ['JOINT_PRIVATE_SECRET','JOINT_CASH_COMMIT:private','private:CONFIRMED_PORT_BUSY']){
+  pubError=err;log=run();assert.equal(log.jointFailureCode,'UNCLASSIFIED');
+ }
+ pubError='CONFIRMED_PORT_BUSY';log=run();assert.equal(log.jointFailureCode,'LOCK:CONFIRMED_PORT_BUSY');
+ pubError=null;log=run();assert.equal(log.jointPublication,'JOINT_CASH_HELD_PENDING');
+ assert.equal(log.jointFailureStage,'NOT_REPORTED');assert.equal(log.jointFailureCode,'NOT_REPORTED');
+ assert.equal(kmbCalls,7);assert.equal(publishCalls,6);
+ assert.doesNotMatch(JSON.stringify(logs),/private|SECRET/);
+ f.setTriggerError(Error('CONFIRMED_ENTRY_SOURCE_NOT_READY'));pubError='JOINT_CASH_IMPACT';
+ assert.throws(()=>f.ctx[name](event),/CONFIRMED_ENTRY_SOURCE_NOT_READY/);
+ log=logs.at(-1);assert.equal(log.calculation,'NOT_READY');assert.equal(log.jointMorningKmb,'KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED');
+ assert.equal(log.jointFailureCode,'JOINT_CASH_IMPACT');assert.equal(log.jointProof,null);
+ assert.equal(kmbCalls,8);assert.equal(publishCalls,7);
+});
