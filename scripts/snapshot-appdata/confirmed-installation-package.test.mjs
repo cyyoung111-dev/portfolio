@@ -450,19 +450,19 @@ test('v36 owner landing uses one dashboard read, defers ledger, and keeps all ex
 const cp=['ep',15,'old',6,'manifest'], next=['ep',16,'new',7,'manifest2'];
 const ph=()=>({scope:'STORED_SNAPSHOT_ONLY',history:[{date:'2026-12-11',pnl:5}],positions:[['2026-12-11','T','Test',1,10,10,15,15,5,.5,'fixture']],latest:{date:'2026-12-11',count:1,cost:10,value:15,pnl:5},checkpoint:cp,lastCommitInputMatchesCurrent:true});
 function uiFixture(source=client){
- const log=[],nodes=new Map(),answers={};
+ const log=[],nodes=new Map(),answers={},timers=new Map();let seq=0;
  class E{constructor(){this.children=[];this.disabled=false;this.value='';this.textContent=''}append(...v){this.children.push(...v)}replaceChildren(...v){this.children=v;this.textContent=''}setAttribute(){}querySelectorAll(){return []}}
  const get=id=>{if(!nodes.has(id))nodes.set(id,new E());return nodes.get(id)};
  get('kind').value='ledger';
- const call=(lane,body,ok,fail)=>{const q=JSON.parse(body);log.push([lane,q]);queueMicrotask(()=>{const v=answers[q.action];if(v instanceof Error)fail(v);else if(typeof v==='function')ok(v(q));else ok(v);});};
+ const call=(lane,body,ok,fail)=>{const q=JSON.parse(body);log.push([lane,q]);queueMicrotask(()=>{const v=answers[q.action];if(v instanceof Error)fail(v);else if(typeof v==='function'){const result=v(q,ok);if(result!==undefined)ok(result);}else ok(v);});};
  const run={withSuccessHandler(ok){return{withFailureHandler(fail){return{confirmedOwnerOperatingCommand734(b){call('owner',b,ok,fail)},confirmedDeviceCommand(b){call('direct',b,ok,fail)}}}}}};
- const ctx=vm.createContext({document:{getElementById:get,createElement:()=>new E(),createElementNS:()=>new E()},google:{script:{run}},crypto:{randomUUID:()=>'fixture-canonical-event'},Intl,confirm:()=>false});
+ const ctx=vm.createContext({document:{getElementById:get,createElement:()=>new E(),createElementNS:()=>new E()},google:{script:{run}},crypto:{randomUUID:()=>'fixture-canonical-event'},Intl,confirm:()=>false,setTimeout:(fn,ms)=>{assert.equal(ms,90000);const id=++seq;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id)});
  vm.runInContext(source,ctx);
  answers.readDashboard={ok:true,result:ph()};
  answers.readSourcePage={ok:true,result:{checkpoint:cp,rows:[],total:0,nextOffset:null}};
  answers.readAttributionHistory=q=>({ok:true,result:{scope:'REPRODUCED_STORED_DATES_ONLY',checkpoint:cp,total:2,offset:q.offset,nextOffset:q.offset===0?1:null,history:[{date:q.offset===0?'2026-12-11':'2026-12-10',status:'REPRODUCED_CURRENT_INPUT',pricePnl:3,fxPnl:2}]}});
  const idle=()=>new Promise(r=>setImmediate(r)),click=async id=>{await get(id).onclick();await idle()},actions=()=>log.map(x=>x[1].action);
- return {get,answers,click,idle,actions,log};
+ return {get,answers,click,idle,actions,log,expire:()=>{for(const [id,fn] of timers){timers.delete(id);fn();}},timerCount:()=>timers.size};
 }
 
  let n=0,f=uiFixture();const ck=()=>n++;
@@ -496,6 +496,28 @@ function uiFixture(source=client){
  await f.click('dashboardWithHistory');
  assert(f.get('dashStatus').textContent.includes('1종목'));
  assert(f.get('attributionStatus').textContent.includes('미확인'));
+ // Preserve only a previously verified snapshot on a refresh transport failure.
+ f=uiFixture();await f.click('googleConnect');const previous=f.get('dashSummary').textContent;
+ f.answers.readDashboard=new Error('offline');await f.click('dashboard');
+ assert.equal(f.get('dashSummary').textContent,previous);assert(f.get('dashStatus').textContent.includes('2026-12-11')&&f.get('dashStatus').textContent.includes('이번 조회 미확인'));
+ assert(f.get('attributionMore').disabled&&!f.get('dashboard').disabled);
+ let late;f.answers.readDashboard=(_q,ok)=>{late=ok;};const waiting=f.get('dashboard').onclick();await f.idle();
+ assert(f.get('dashGraph').children.length>0&&f.get('dashboard').disabled);f.expire();await waiting;
+ assert(f.get('dashStatus').textContent.includes('시간 초과'));assert.equal(f.timerCount(),0);
+ late({ok:true,result:{...ph(),latest:{...ph().latest,date:'2026-12-12'}}});await f.idle();
+ assert(f.get('dashStatus').textContent.includes('2026-12-11'));
+ f.answers.readDashboard={ok:true,result:ph()};await f.click('dashboard');assert(!f.get('attributionMore').disabled&&f.get('dashStatus').textContent.includes('1종목'));
+ f.answers.readDashboard=new Error('offline');await f.click('dashboard');
+ f.answers.readSourcePage={ok:true,result:{checkpoint:next,rows:[],total:0,nextOffset:null}};await f.click('refresh');assert.equal(f.get('dashGraph').children.length,0);
+ f.answers.readDashboard={ok:true,result:ph()};await f.click('dashboard');
+ f.answers.readDashboard={ok:false,error:'CONFIRMED_ENTRY_OWNER_SESSION_DENIED'};await f.click('dashboard');assert.equal(f.get('dashGraph').children.length,0);
+ f.answers.readDashboard=new Error('offline');await f.click('dashboard');assert.equal(f.get('dashGraph').children.length,0);
+ await f.click('disconnect');assert.equal(f.get('dashSummary').textContent,'');
+ f=uiFixture();f.answers.readDashboard=()=>undefined;const connecting=f.get('googleConnect').onclick();await f.idle();f.expire();await connecting;
+ assert(f.get('dashboard').disabled&&f.get('dashStatus').textContent.includes('DASHBOARD_READ_TIMEOUT'));
+ f=uiFixture();await f.click('googleConnect');f.answers.readAttributionHistory=()=>undefined;
+ const historyWaiting=f.get('attributionMore').onclick();await f.idle();f.expire();await historyWaiting;
+ assert(f.get('attributionMore').disabled&&!f.get('dashboard').disabled&&f.get('dashGraph').children.length>0);
  f=uiFixture();f.get('epoch').value='ep';f.get('credential').value='key';await f.click('connect');
  assert(f.get('dashboardWithHistory').disabled);
 });
