@@ -2297,3 +2297,52 @@ test('primary NAV parse rejection preserves verified RAW and does not suppress t
  assert.throws(()=>ctx._ownerCollectIndependentNavRaw734_({today,code:'BAD',from:date,to:date,closed:[]},prior,rawIo),/INDEPENDENT_NAV_RAW_PORT/);
  assert.equal(f.writes(),0);
 });
+
+test('owner immediate NAV retry admits only the two exact reviewed current-day jobs and source',()=>{
+ const today='2026-12-17',targetDate='2026-12-16',now=Date.parse(today+'T05:00:00Z'),handler='runPortfolioMorningKrxBackfill0845';
+ const source=manifest(fixture().initial).source,planSha=hash('followup'),request={scope:'EXACT_REVIEWED_NAV_SOURCE_ONLY_734',today,targetDate,planSha,expectedSource:source};
+ const jobs=['F00001','F00002'].map(code=>({kind:'NAV',code,handler,runDate:today,runDayStatus:'OPEN',from:targetDate,to:targetDate,closed:[],calendarEvidenceSha:hash('calendar')}));
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',expiresAt:now+3600000,receiptSha:planSha,jobs};
+ const policy={followupPlanSha:planSha,expiresAt:now+3600000};
+ const run=(r=request,p=plan,s=source,a=policy,h=handler,n=now)=>ctx._assertOwnerNavSourceRetry734_(r,h,today,n,p,s,a);
+ assert.equal(run(),true);
+ for(const patch of [{scope:'ANY'},{today:'2026-12-16'},{targetDate:today},{planSha:'invalid'}])assert.throws(()=>run({...request,...patch}),/REQUEST/);
+ assert.throws(()=>run({...request,targetDate:'2026-12-15'}),/EXACT_JOBS/);
+ assert.throws(()=>run(request,{...plan,jobs:jobs.slice(0,1)}),/EXACT_JOBS/);
+ assert.throws(()=>run(request,{...plan,jobs:[...jobs,{...jobs[0]}]}),/EXACT_JOBS/);
+ assert.throws(()=>run(request,{...plan,jobs:[jobs[0],{...jobs[1],closed:[targetDate]}]}),/EXACT_JOBS/);
+ assert.throws(()=>run(request,{...plan,expiresAt:now}),/PLAN/);
+ assert.throws(()=>run(request,{...plan,rollingApproval:{}}),/PLAN/);
+ assert.throws(()=>run(request,plan,{...source,sourceGeneration:99}),/SOURCE/);
+ assert.throws(()=>run(request,plan,source,{...policy,followupPlanSha:hash('foreign')}),/PLAN/);
+ assert.throws(()=>run(request,plan,source,{...policy,expiresAt:now}),/PLAN/);
+ assert.throws(()=>run(request,plan,source,policy,'runDailyPortfolioClose1900'),/REQUEST/);
+ assert.throws(()=>run(request,plan,source,policy,handler,now+86400000),/REQUEST/);
+});
+
+test('owner NAV retry bypasses only the clock identity, not plan, owner or source fences',()=>{
+ const today='2026-12-17',target='2026-12-16',now=Date.parse(today+'T05:00:00Z'),handler='runPortfolioMorningKrxBackfill0845';
+ const cfg={epoch:'fixture-epoch',projectId:'project',cloudAppId:'app',packageSha:hash('package')};
+ const source=manifest(fixture().initial).source,base={...cfg,kind:'market-source-plan',ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',expiresAt:now+3600000,
+  jobs:['F00001','F00002'].map(code=>({kind:'NAV',code,handler,runDate:today,runDayStatus:'OPEN',from:target,to:target,closed:[],calendarEvidenceSha:hash('calendar')}))};
+ const body=JSON.stringify(base),sha=hash(body),ref={id:'fixture-object-0001',name:'portfolio-owner-'+cfg.epoch+'-market-source-plan-'+sha+'.json',sha};
+ const request={scope:'EXACT_REVIEWED_NAV_SOURCE_ONLY_734',today,targetDate:target,planSha:sha,expectedSource:source};
+ let verified=true,pending=false,actual=source,core=0,triggers=0,transitions=0;
+ const c=vm.createContext({_confirmedInputCanonical_:canonical,Utilities:{formatDate:()=>today},
+  _confirmedInstalledPorts_:()=>({cfg,ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({ownerVerified:verified,routeActive:true,newWritersOpen:true,legacyExcluded:true})}}),
+  _ownerControlRecordGasEnv1680_:()=>({now:()=>now,hash,get:k=>JSON.stringify(ref),readAppData:()=>({name:ref.name,text:body})}),
+  _confirmedInputGasPort_:()=>({}),_makeConfirmedInputAuthority_:()=>({inspect:()=>({pending,source:actual}),io:{}}),
+  _confirmExistingSnapshotTrigger_:()=>{triggers++;throw Error('CLOCK');},
+  fixtureTransition:()=>{transitions++;throw Error('TRANSITION');},
+  fixturePolicy:()=>({followupPlanSha:sha,expiresAt:now+3600000}),
+  fixtureCore:(req,io)=>{const p=io.readPlan();assert.equal(p.receiptSha,sha);assert.equal(req.handler,handler);core++;return {outcome:'FIXTURE_SOURCE_ONLY'};}});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8')+
+  '\n_runIndependentScheduledSource734_=fixtureCore;_readDec18UnattendedPolicy734_=fixturePolicy;_ownerSelectDec18CollectionPlan734_=fixtureTransition;',c);
+ const run=(r=request)=>c._ownerRetryReviewedNavSourceGas734_(r);
+ assert.equal(run().outcome,'FIXTURE_SOURCE_ONLY');assert.equal(core,1);assert.equal(triggers,0);assert.equal(transitions,0);
+ verified=false;assert.throws(()=>run(),/OWNER_NAV_SOURCE_RETRY734_OWNER/);verified=true;
+ pending=true;assert.throws(()=>run(),/OWNER_NAV_SOURCE_RETRY734_PENDING/);pending=false;
+ actual={...source,sourceGeneration:99};assert.throws(()=>run(),/OWNER_NAV_SOURCE_RETRY734_SOURCE/);actual=source;
+ assert.throws(()=>run({...request,targetDate:'2026-12-15'}),/EXACT_JOBS/);
+ assert.equal(core,1);assert.equal(triggers,0);assert.equal(transitions,0);
+});

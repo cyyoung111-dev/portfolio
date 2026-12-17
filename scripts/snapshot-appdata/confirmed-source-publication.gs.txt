@@ -1131,7 +1131,34 @@ function _ownerPinSupersededMarketReceipt734_(env,cfg,jobSha,ref,old){
  const body=JSON.stringify(value);
  env.set(key,body);if(env.get(key)!==body)fail();
 }
-function _ownerRunScheduledMarketSourceGas734_(handler,event){
+// Owner editor only: recover a missed *current-day* reviewed NAV source job.
+// Keep the real observation date, existing plan and financial source unchanged.
+// This entry point cannot publish, evaluate, activate a plan or emulate a clock.
+function _assertOwnerNavSourceRetry734_(request,handler,today,now,plan,source,policy){
+ const fail=k=>{throw Error('OWNER_NAV_SOURCE_RETRY734_'+k);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=s=>/^[a-f0-9]{64}$/.test(s||'');
+ if(!request||handler!=='runPortfolioMorningKrxBackfill0845'||
+    request.scope!=='EXACT_REVIEWED_NAV_SOURCE_ONLY_734'||request.today!==today||
+    new Date(now+32400000).toISOString().slice(0,10)!==today||
+    !/^2026-12-1[5-8]$/.test(today)||!/^2026-12-1[5-7]$/.test(request.targetDate||'')||
+    request.targetDate>=today||!hex(request.planSha)||!request.expectedSource)fail('REQUEST');
+ if(!plan||plan.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY'||plan.rollingApproval||
+    request.planSha!==plan.receiptSha||!Number.isSafeInteger(plan.expiresAt)||plan.expiresAt<=now||
+    !policy||policy.followupPlanSha!==plan.receiptSha||!Number.isSafeInteger(policy.expiresAt)||policy.expiresAt<=now||!Array.isArray(plan.jobs))fail('PLAN');
+ if(!same(source,request.expectedSource))fail('SOURCE');
+ const jobs=plan.jobs.filter(j=>j.handler===handler&&j.runDate===today);
+ if(jobs.length!==2||!['F00001','F00002'].every(code=>jobs.filter(j=>j.kind==='NAV'&&
+    j.code===code&&j.runDayStatus==='OPEN'&&j.from===request.targetDate&&j.to===request.targetDate&&
+    hex(j.calendarEvidenceSha)&&Array.isArray(j.closed)&&!j.closed.includes(request.targetDate)).length===1))
+  fail('EXACT_JOBS');
+ return true;
+}
+function _ownerRetryReviewedNavSourceGas734_(request){
+ if(!request)throw Error('OWNER_NAV_SOURCE_RETRY734_REQUEST');
+ return _ownerRunScheduledMarketSourceGas734_('runPortfolioMorningKrxBackfill0845',null,request);
+}
+function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry){
  if(!INDEPENDENT_MARKET_SOURCE_ROUTES_734_.includes(handler))return null;
  const p=_confirmedInstalledPorts_(),env=_ownerControlRecordGasEnv1680_(),cfg=p.cfg,prefix='confirmed_install_'+cfg.epoch+'_';
  const today=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd');
@@ -1139,7 +1166,10 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
  p.ownerIo.withVerifiedReadFence(()=>{
   const c=p.ownerIo.readOwnerControl();
   if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)throw Error('INDEPENDENT_SOURCE_PAUSED');
-  _confirmExistingSnapshotTrigger_(cfg,event,handler,{listOwnerTriggers:p.operatingIo.listOwnerTriggers,
+  if(ownerRetry){
+   if(c.ownerVerified!==true||event!==null||handler!=='runPortfolioMorningKrxBackfill0845')
+    throw Error('OWNER_NAV_SOURCE_RETRY734_OWNER');
+  }else _confirmExistingSnapshotTrigger_(cfg,event,handler,{listOwnerTriggers:p.operatingIo.listOwnerTriggers,
    now:p.operatingIo.now,hash:p.operatingIo.hash,runNonce:p.operatingIo.runNonce});
  });
  // Weekend collection never needs an input authority, a plan or a provider.
@@ -1159,7 +1189,7 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
   return {...v,receiptSha:ref.sha};
  }
  const authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
- if(/^2026-12-1[5-8]$/.test(today)&&['runPortfolioMorningKrxBackfill0845','runDailyPortfolioClose1900'].includes(handler)){
+ if(!ownerRetry&&/^2026-12-1[5-8]$/.test(today)&&['runPortfolioMorningKrxBackfill0845','runDailyPortfolioClose1900'].includes(handler)){
   _ownerSelectDec18CollectionPlan734_(env,cfg,()=>{
    const locked=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn()});
    return locked.ownerIo.withVerifiedReadFence(()=>{
@@ -1170,8 +1200,16 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
  }
  const readPlan=()=>{
   const raw=env.get(prefix+'market_source_plan_ref');
-  if(raw===null)return null;
+  if(raw===null){
+   if(ownerRetry)throw Error('OWNER_NAV_SOURCE_RETRY734_PLAN');
+   return null;
+  }
   const ref=JSON.parse(raw),plan=read(ref,'market-source-plan');
+  if(ownerRetry){
+   const state=authority.inspect();
+   if(state.pending!==false)throw Error('OWNER_NAV_SOURCE_RETRY734_PENDING');
+   _assertOwnerNavSourceRetry734_(ownerRetry,handler,today,env.now(),plan,state.source,_readDec18UnattendedPolicy734_(env,cfg));
+  }
   if(!plan.rollingApproval)return plan;
   const checked=_readActiveRollingDomesticPlan734_(env,cfg,_rollingPublicationConsumerSha734_(env.hash));
   if(!checked.eligible||_confirmedInputCanonical_(checked.planRef)!==_confirmedInputCanonical_(ref)||
@@ -1179,7 +1217,12 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
   return plan;
  };
  const readReceipt=key=>{const raw=env.get(prefix+'market_source_'+key);return raw===null?null:read(JSON.parse(raw),'market-source-result');};
- const readPrior=()=>authority.io.lock(()=>authority.io.readCommittedInputs());
+ const readPrior=()=>authority.io.lock(()=>{
+  const prior=authority.io.readCommittedInputs();
+  if(ownerRetry&&_confirmedInputCanonical_(_confirmedInputManifest_(prior,env.hash).source)!==_confirmedInputCanonical_(ownerRetry.expectedSource))
+   throw Error('OWNER_NAV_SOURCE_RETRY734_SOURCE');
+  return prior;
+ });
  // Called under the same owner lock as the current-receipt store. Immutable
  // evidence has no publication authority and may outlive its reviewed plan.
  function persistReceipt(value){
@@ -1218,7 +1261,7 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
       throw Error('INDEPENDENT_SOURCE_PLAN_DRIFT');
     };
     try{planStillCurrent();}catch(err){
-     if(err?.message==='INDEPENDENT_SOURCE_PLAN_DRIFT')retainOnly(key,value);
+     if(err?.message==='INDEPENDENT_SOURCE_PLAN_DRIFT'||(ownerRetry&&/^OWNER_NAV_SOURCE_RETRY734_/.test(err?.message||'')))retainOnly(key,value);
      throw err;
     }
     const prop=prefix+'market_source_'+key,previous=env.get(prop);
