@@ -2347,7 +2347,7 @@ test('owner NAV retry bypasses only the clock identity, not plan, owner or sourc
  assert.equal(core,1);assert.equal(triggers,0);assert.equal(transitions,0);
 });
 
-test('manual exact recovery authenticates owner, never skips the prior day and never repeats an attempt',()=>{
+for(const pilot of [false,true])test('manual exact recovery authenticates owner, never skips the prior day and never repeats an attempt ('+(pilot?'installed pilot':'prototype')+')',()=>{
  const now=Date.parse('2026-12-17T17:00:00+09:00');
  const d1='2026-12-15',d2='2026-12-16',scope='OWNER_EXACT_DEC1516_JOINT_RECOVERY_734';
  const controlSha=hash('control'),policySha=hash('policy'),evidenceSha=hash('evidence'),impactSha=hash('impact');
@@ -2372,7 +2372,12 @@ test('manual exact recovery authenticates owner, never skips the prior day and n
   fixtureDue:()=>[d1,d2],
   fixtureCandidate:(_e,_c,_a,_ctl,date)=>({outcome,date,controlSha,source,evidenceSha,impactSha,missing:[{kind:'nav',reason:'MISSING'}]}),
   fixtureStage:()=>{stages++;return {intent:{}};},fixtureOutcome:()=>{writes++;return {outcome:'FIXTURE_WRITER_HANDOFF'};}});
- vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8')+
+ const overlay=pilot?readFileSync(new URL('./confirmed-joint-recovery-pilot.gs.txt',import.meta.url),'utf8'):'';
+ if(pilot){
+  assert.equal(hash(overlay),'d1a2126f25772d265e3b70dd01d366209f35afb85703bfc143e96d93043209c8');
+  assert.doesNotMatch(overlay,/_jointYearEndPolicy734_|_jointOutstandingCashDates734_/);
+ }
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8')+'\n'+overlay+
   '\n_dec18VerifyCurrentImpact734_=fixtureVerifyImpact;_jointCashPolicy734_=fixtureCashPolicy;_jointOutstandingCashDates734_=fixtureOutstanding;_readJointCashRecord734_=fixtureRecord;'+
   '_jointDuePilotCashDates734_=fixtureDue;_prepareJointScheduledLiveCandidate734_=fixtureCandidate;'+
   '_stageJointCashScheduledReview734_=fixtureStage;_runJointScheduledOutcome734_=fixtureOutcome;',c);
@@ -2387,10 +2392,11 @@ test('manual exact recovery authenticates owner, never skips the prior day and n
  assert.throws(()=>execute({expectedSource:source2}),/OWNER_SCOPE/);
  outcome='HELD';assert.equal(execute().outcome,'JOINT_CASH_EVIDENCE_HELD');
  outcome='JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED';
- attempted=[d1];assert.equal(execute().outcome,'JOINT_DEC1516_SEQUENCE_HELD');attempted=[];
+ if(pilot) first={state:'STARTED'};else attempted=[d1];
+ assert.equal(execute().outcome,'JOINT_DEC1516_SEQUENCE_HELD');attempted=[];first=null;
  assert.equal(stages,0);assert.equal(writes,0);
  assert.equal(execute().outcome,'FIXTURE_WRITER_HANDOFF');assert.equal(stages,1);assert.equal(writes,1);
- first={state:'PERSISTED'};source=source2;assert.equal(inspect(d2).outcome,'JOINT_DEC1516_PREDECESSOR_HELD');
+ first={state:'PERSISTED'};source=source2;assert.equal(inspect(d2).outcome,pilot?'JOINT_DEC1516_SEQUENCE_HELD':'JOINT_DEC1516_PREDECESSOR_HELD');
  first=verified;assert.equal(inspect(d2).outcome,'JOINT_DEC1516_VERIFIED_CANDIDATE_NO_WRITE');
  rows[0][1]='changed';assert.equal(inspect(d2).outcome,'JOINT_DEC1516_PREDECESSOR_HELD');
  assert.equal(stages,1);assert.equal(writes,1);
