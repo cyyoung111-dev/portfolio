@@ -260,9 +260,12 @@ function _collectIndependentNavPrimary734_(request,io){
  const weekday=new Date(request.today+'T00:00:00Z').getUTCDay();
  if(weekday===0||weekday===6||request.closed.includes(request.today))
   return {outcome:'NON_COLLECTION_DAY',sourceRequests:0};
+ // The Hanwha transport date is exclusive at the lower edge.
+ // Read one preceding calendar day at the transport only; keep the approved row range below.
+ const hanwhaTransportStart=request.code==='F00001'?new Date(Date.parse(request.from+'T00:00:00Z')-86400000).toISOString().slice(0,10):null;
  const configs={
   F00001:{provider:'HANWHA_2045_CRPE',classId:'008942',source:'HANWHA_PRIMARY',
-   url:'https://www.hanwhafund.co.kr/api/fund/dailyPrice?fundCd=008942&period=&startDate='+request.from+'&endDate='+request.to,
+   url:'https://www.hanwhafund.co.kr/api/fund/dailyPrice?fundCd=008942&period=&startDate='+hanwhaTransportStart+'&endDate='+request.to,
    referer:'https://www.hanwhafund.co.kr/ko/fund/search/008942'},
   F00002:{provider:'KB_VALUE_ST',classId:'KR5223AQ0185',source:'FUNETF',
    url:'https://www.funetf.co.kr/api/public/product/view/fundnav?fundCd=KR5223AQ0185&gijunYmd='+request.to.replace(/-/g,'')+

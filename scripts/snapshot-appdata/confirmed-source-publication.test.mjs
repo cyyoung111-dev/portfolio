@@ -138,6 +138,22 @@ test('independent NAV primary uses exact class endpoints, excludes same day and 
  assert.equal(ctx._collectIndependentNavPrimary734_(req,{...io,get:()=>({status:403})}).outcome,'PROVIDER_UNAVAILABLE');
  assert.throws(()=>ctx._collectIndependentNavPrimary734_({...req,to:req.today},io),/REQUEST/);
 });
+test('Hanwha exclusive transport start keeps the exact approved NAV date and does not broaden accepted rows',()=>{
+ const req={today:'2026-12-17',from:'2026-12-15',to:'2026-12-15',closed:[],code:'F00001'};
+ let requests=0;
+ const io={hash,hashBytes:hash,get(url){
+  requests++;const q=new URL(url);
+  assert.equal(q.searchParams.get('fundCd'),'008942');
+  assert.equal(q.searchParams.get('startDate'),'2026-12-14');
+  assert.equal(q.searchParams.get('endDate'),req.to);
+  const body=JSON.stringify({list:[{wkdate:'2026-12-14',price:'1001.00'},{wkdate:'2026-12-15',price:'1002.34'},{wkdate:'2026-12-16',price:'1003.00'}]});
+  return {status:200,bytes:body,text:body};
+ }};
+ const result=clone(ctx._collectIndependentNavPrimary734_(req,io));
+ assert.equal(result.outcome,'SOURCE_ONLY');
+ assert.deepEqual(result.rows,[{date:req.to,nav:1002.34}]);
+ assert.equal(requests,1);
+});
 test('approved NAV normalization uses committed active fund units and checks actual public-date conflicts',()=>{
  const f=fixture(),b=clone(f.initial);
  b.inputs.referenceData.data.codeRows.push(['F00001','Fund','펀드','','KRW','KR']);
