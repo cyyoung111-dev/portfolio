@@ -2265,3 +2265,35 @@ test('KOFIA exact KB class/date evidence is read-only and never clears missing o
  let passes=0;
  assert.equal(run(p,{...make(),inspect:()=>({...state,head:++passes})}).outcome,'HELD_SOURCE_MOVED');
 });
+
+test('primary NAV parse rejection preserves verified RAW and does not suppress the other reviewed fund',()=>{
+ const f=fixture(),prior=f.initial,today='2026-12-17',date='2026-12-16',now=Date.parse(today+'T10:00:00+09:00'),handler='runPortfolioMorningKrxBackfill0845';
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',receiptSha:hash('plan'),expiresAt:now+60000,
+  jobs:['F00001','F00002'].map(code=>({kind:'NAV',handler,runDate:today,runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),code,from:date,to:date,closed:[]}))};
+ const captures=new Map(),receipts=new Map(),calls=[];let fault=false,bad='not-json';
+ const rawIo={hash,hashBytes:hash,decodeRaw:x=>x,storePrivateRaw(meta,bytes){
+   if(fault)throw Error('RAW_STORAGE_UNCERTAIN');const ref=meta.rawSha;captures.set(ref,bytes);return ref;},
+  readPrivateRaw:ref=>captures.get(ref),get(url){
+   calls.push(url);const text=url.includes('hanwhafund.co.kr')?bad:JSON.stringify([{gijunYmd:'20261216',gijunGa:1931.12}]);
+   return {status:200,bytes:text,text};}};
+ const io={hash,now:()=>now,readPlan:()=>plan,readPrior:()=>prior,collectClose(){throw Error('unexpected close');},
+  collectNav:(req,base)=>ctx._ownerCollectIndependentNavRaw734_(req,base,rawIo),
+  readReceipt:()=>null,saveReceipt(k,v){receipts.set(v.job.code,clone(v));return hash(canonical(v));}};
+ const run=()=>clone(ctx._runIndependentScheduledSource734_({handler,today},io));
+ for(const input of ['not-json',JSON.stringify({list:[]}),JSON.stringify({list:[{wkdate:date,price:'invalid'}]})]){
+  bad=input;receipts.clear();calls.length=0;
+  const r=run();assert.equal(r.outcome,'SOURCE_COLLECTION_CHECKED');assert.equal(r.confirmed,false);
+  assert.deepEqual(r.jobs.map(x=>x.outcome),['PARTIAL_SOURCE_ONLY','SOURCE_ONLY']);
+  assert.equal(receipts.size,2);assert.equal(calls.length,2);
+  const rejected=receipts.get('F00001').result;
+  assert.equal(rejected.sourceEvidenceVerified,false);assert.equal(rejected.confirmed,false);
+  assert.equal(rejected.retained.length,1);assert.equal(captures.get(rejected.retained[0].ref),bad);
+  assert.equal(receipts.get('F00002').result.rows[0].nav,1931.12);
+ }
+ // An uncertain RAW write or invalid source configuration still blocks the
+ // batch rather than starting a second provider or inventing a receipt.
+ fault=true;receipts.clear();calls.length=0;assert.throws(run,/RAW_STORAGE_UNCERTAIN/);
+ assert.equal(receipts.size,0);assert.equal(calls.length,1);
+ assert.throws(()=>ctx._ownerCollectIndependentNavRaw734_({today,code:'BAD',from:date,to:date,closed:[]},prior,rawIo),/INDEPENDENT_NAV_RAW_PORT/);
+ assert.equal(f.writes(),0);
+});

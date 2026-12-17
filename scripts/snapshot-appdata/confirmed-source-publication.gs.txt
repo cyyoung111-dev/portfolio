@@ -926,7 +926,11 @@ function _ownerCollectIndependentNavRaw734_(request,prior,io){
  }catch(e){
   if(fault)throw fault;
   const reason=String(e?.message||'');
-  if(!/^INDEPENDENT_NAV_FALLBACK_(UNAVAILABLE|BYTES|JSON|SCHEMA|CLASS|PRODUCT|PRICE_CONFLICT|COMMITTED_CONFLICT|OVERLAP)$/.test(reason))throw e;
+  // A malformed primary provider response is an isolated data rejection,
+  // just like a malformed fallback. Preserve verified RAW and continue the
+  // other reviewed jobs; configuration and uncertain storage still fail closed.
+  if(!/^INDEPENDENT_NAV_(BYTES|JSON|EMPTY|SCHEMA|DATE|CONFLICT)$/.test(reason)&&
+     !/^INDEPENDENT_NAV_FALLBACK_(UNAVAILABLE|BYTES|JSON|SCHEMA|CLASS|PRODUCT|PRICE_CONFLICT|COMMITTED_CONFLICT|OVERLAP)$/.test(reason))throw e;
   // Preserve every already verified storage readback, even when another
   // provider is inaccessible or its decoded data cannot be admitted.
   return {outcome:reason.endsWith('_UNAVAILABLE')?'PROVIDER_UNAVAILABLE':'PARTIAL_SOURCE_ONLY',
