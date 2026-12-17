@@ -301,6 +301,31 @@ test('existing source schedule collects reviewed jobs, skips repeat and never co
  assert.equal(f.writes(),0);
 });
 
+test('a later collection failure preserves the first independently stored receipt and stops without publication or retry',()=>{
+ const f=fixture(),prior=f.initial,today='2026-12-14',now=Date.parse(today+'T00:00:00Z'),handler='runPortfolioMorningKrxBackfill0845';
+ const jobs=['F00001','F00002'].map(code=>({runDate:today,handler,kind:'NAV',code,from:'2026-12-11',to:'2026-12-11',closed:[],calendarEvidenceSha:hash('calendar'),runDayStatus:'OPEN'}));
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',expiresAt:now+3600000,receiptSha:hash('plan'),jobs};
+ let calls=[],saved=[],receipts=new Map(),failAt='PROVIDER_COLLECTION';
+ const io={hash,now:()=>now,readPlan:()=>plan,readPrior:()=>prior,readReceipt:k=>receipts.get(k)||null,
+  collectClose(){throw Error('unexpected CLOSE');},collectNav(req){calls.push(req.code);
+   if(req.code==='F00002'&&failAt==='PROVIDER_COLLECTION')throw Error('private transport error');
+   return {outcome:'SOURCE_ONLY',confirmed:false};},
+  saveReceipt(k,v){saved.push(v.job.code);if(v.job.code==='F00002'&&failAt==='RECEIPT_WRITE')throw Error('uncertain storage');
+   const receiptSha=hash(canonical(v));receipts.set(k,{...v,receiptSha});return receiptSha;}};
+ const req={handler,today};
+ for(const stage of ['PROVIDER_COLLECTION','RECEIPT_WRITE']){
+  calls=[];saved=[];receipts=new Map();failAt=stage;const r=ctx._runIndependentScheduledSource734_(req,io);
+  assert.equal(r.outcome,'SOURCE_COLLECTION_PARTIAL_UNVERIFIED');assert.equal(r.failureStage,stage);
+  assert.equal(r.jobs.length,1);assert.equal(r.jobs[0].outcome,'SOURCE_ONLY');
+  assert.equal(receipts.size,1);assert.deepEqual(calls,['F00001','F00002']);
+  assert.deepEqual(saved,stage==='RECEIPT_WRITE'?['F00001','F00002']:['F00001']);
+  assert.equal(r.confirmed,false);assert.equal(r.sourceEvidenceVerified,false);
+  assert.doesNotMatch(JSON.stringify(r),/private|uncertain storage/);
+ }
+ assert.throws(()=>ctx._runIndependentScheduledSource734_(req,{...io,readReceipt:()=>null,collectNav:()=>{throw Error('first job failed')}}),/first job failed/);
+ assert.equal(f.writes(),0);
+});
+
 test('scheduled NH replay validates retained bytes, all codes and prior official anchor without external reads',()=>{
  const f=fixture(),prior=f.initial,target='2026-12-11',runDate='2026-12-14',observedAt=Date.parse('2026-12-14T10:00:00Z');
  const code='005930',session={date:target,market:'KRX',status:'OPEN',verified:true,evidenceSha:hash('session')};

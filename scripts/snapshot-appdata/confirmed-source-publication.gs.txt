@@ -848,9 +848,11 @@ function _runIndependentScheduledSource734_(request,io){
   const jobSha=io.hash(_confirmedInputCanonical_(spec));
   if(seen.has(jobSha))fail('AMBIGUOUS_JOB');seen.add(jobSha);prepared.push({job,spec,jobSha});
  }
- const results=[];
- for(const {job,spec,jobSha} of prepared){
+ const results=[];let failureStage='PLAN_EXPIRY';
+ try{for(const {job,spec,jobSha} of prepared){
+  failureStage='PLAN_EXPIRY';
   if(io.now()>=plan.expiresAt)fail('EXPIRED');
+  failureStage='RECEIPT_READ';
   const previous=io.readReceipt(jobSha);
   if(previous){
    if(previous.jobSha!==jobSha||previous.confirmed!==false||previous.sourceEvidenceVerified!==false||previous.scope!=='SOURCE_COLLECTION_ONLY')fail('RECEIPT');
@@ -870,7 +872,9 @@ function _runIndependentScheduledSource734_(request,io){
   }
   // Stop if another run advanced the source. Never label the new generation
   // as covered by an extract obtained from the old one.
+  failureStage='SOURCE_READ';
   if(!same(_confirmedInputManifest_(io.readPrior(),io.hash).source,source))fail('SOURCE_DRIFT');
+  failureStage='PROVIDER_COLLECTION';
   let result;
   if(job.kind==='CLOSE')result=io.collectClose({date:spec.date,codes:spec.codes},job);
   else result=io.collectNav({today,code:job.code,from:job.from,to:job.to,closed:job.closed},prior);
@@ -878,6 +882,7 @@ function _runIndependentScheduledSource734_(request,io){
      result.confirmed===true||result.sourceEvidenceVerified===true)fail('RESULT');
   const record={scope:'SOURCE_COLLECTION_ONLY',jobSha,planSha:plan.receiptSha,source,job:spec,observedAt:io.now(),
    outcome:result.outcome,result,confirmed:false,sourceEvidenceVerified:false};
+  failureStage='SOURCE_READBACK';
   try{
    if(!same(_confirmedInputManifest_(io.readPrior(),io.hash).source,source))fail('SOURCE_DRIFT');
   }catch(err){
@@ -887,9 +892,15 @@ function _runIndependentScheduledSource734_(request,io){
     io.retainUnlinkedReceipt(jobSha,record);
    throw err;
   }
+  failureStage='RECEIPT_WRITE';
   const receiptSha=io.saveReceipt(jobSha,record);
   if(!hex(receiptSha))fail('RECEIPT_WRITE');
   results.push({outcome:result.outcome,jobSha,receiptSha});
+ }}catch(err){
+  // A later failed job must not erase an earlier verified source receipt.
+  // Do not attempt any further collection or uncertain receipt write.
+  if(!results.some(r=>['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(r.outcome)))throw err;
+  return {outcome:'SOURCE_COLLECTION_PARTIAL_UNVERIFIED',jobs:results,failureStage,confirmed:false,sourceEvidenceVerified:false};
  }
  return {outcome:'SOURCE_COLLECTION_CHECKED',jobs:results,confirmed:false,sourceEvidenceVerified:false};
 }
@@ -1226,8 +1237,11 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
    });
   }
  });
- if(collected.outcome!=='SOURCE_COLLECTION_CHECKED')return collected;
- const plan=readPlan(),replays=[];
+ if(!['SOURCE_COLLECTION_CHECKED','SOURCE_COLLECTION_PARTIAL_UNVERIFIED'].includes(collected.outcome))return collected;
+ let plan;const replays=[];
+ try{plan=readPlan();}catch(err){if(collected.outcome==='SOURCE_COLLECTION_PARTIAL_UNVERIFIED')return {...collected,replays};throw err;}
+ // A partial collection may preserve completed receipt/replay evidence, but
+ // never admits the batch to the automatic publication path.
  for(const item of collected.jobs){
   if(!['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(item.outcome))continue;
   try{
@@ -1241,7 +1255,11 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
    // Persist a private immutable replay proof for the existing publication
    // reviewer. Never replace the source-only receipt or issue approval.
    const ref=env.withUserLock(()=>{
-    if(!(_confirmedInputCanonical_(_confirmedInputManifest_(readPrior(),env.hash).source)===_confirmedInputCanonical_(replay.source)))throw Error('REPLAY_DRIFT');
+    const current=()=>{
+     const active=JSON.parse(env.get(prefix+'market_source_plan_ref')||'null'),receipt=JSON.parse(env.get(prefix+'market_source_'+item.jobSha)||'null');
+     return active?.sha===plan.receiptSha&&env.now()<plan.expiresAt&&receipt?.sha===item.receiptSha&&
+      _confirmedInputCanonical_(_confirmedInputManifest_(readPrior(),env.hash).source)===_confirmedInputCanonical_(replay.source);};
+    if(!current())throw Error('REPLAY_DRIFT');
     const value={...replay,epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,kind:'market-source-replay'};
     const body=JSON.stringify(value),sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-market-source-replay-'+sha+'.json';
     let hits=env.find(name);
@@ -1249,7 +1267,7 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event){
     if(!hits.length){const created=env.create(name,body);hits=env.find(name);if(hits.length!==1||hits[0].id!==created.id)throw Error('REPLAY_CREATE');}
     const ref={id:hits[0].id,name,sha};read(ref,'market-source-replay');
     const dateExtracts=_ownerIssueMarketDateExtracts734_(env,cfg,ref,replay.source);
-    if(_confirmedInputCanonical_(_confirmedInputManifest_(readPrior(),env.hash).source)!==_confirmedInputCanonical_(replay.source))throw Error('REPLAY_DRIFT');
+    if(!current())throw Error('REPLAY_DRIFT');
     const key=prefix+'market_replay_'+item.jobSha,rawRef=JSON.stringify(ref);
     if(env.get(key)!==rawRef)env.set(key,rawRef);
     if(env.get(key)!==rawRef)throw Error('REPLAY_READBACK');

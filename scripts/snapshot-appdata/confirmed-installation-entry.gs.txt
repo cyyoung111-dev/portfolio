@@ -243,7 +243,7 @@ function _confirmedInstalledTrigger_(name,e){
    const transition=out?.pilotPlanTransition?.outcome;
    const recovery=['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(name);
    if(!main&&!recovery&&!out?.jointPublication&&!['TRANSITION_VERIFIED','TRANSITION_POINTER_RECOVERED'].includes(transition))return;
-   const permitted=new Set(('SOURCE_COLLECTION_CHECKED SOURCE_COLLECTION_UNVERIFIED SOURCE_PLAN_NOT_CONFIGURED NO_REVIEWED_SOURCE_JOB '+
+   const permitted=new Set(('SOURCE_COLLECTION_CHECKED SOURCE_COLLECTION_UNVERIFIED SOURCE_COLLECTION_PARTIAL_UNVERIFIED SOURCE_PLAN_NOT_CONFIGURED NO_REVIEWED_SOURCE_JOB '+
     'NON_COLLECTION_DAY NAV_CALENDAR_UNVERIFIED SOURCE_ONLY PARTIAL_SOURCE_ONLY PROVIDER_UNAVAILABLE NO_PUBLISHED_ROWS SESSION_NOT_READY SOURCE_ALREADY_COLLECTED VERIFIED_RAW_REPLAY_ONLY RAW_REPLAY_UNVERIFIED '+
     'PILOT_NOT_APPLICABLE PILOT_NO_POLICY PILOT_NOT_READY PILOT_PRIOR_BATCH_UNVERIFIED PILOT_ADMISSION_HELD PILOT_ALREADY_ATTEMPTED PILOT_BATCH_HELD PILOT_PERSISTED PILOT_VERIFIED_UNCHANGED PILOT_NO_VERIFIED_CHANGE PILOT_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_NOT_APPLICABLE ROLLING_NOT_READY ROLLING_ADMISSION_HELD ROLLING_ALREADY_ATTEMPTED ROLLING_BATCH_HELD ROLLING_BATCH_INCOMPLETE ROLLING_PERSISTED ROLLING_VERIFIED_UNCHANGED ROLLING_RECEIPT_MISMATCH ROLLING_CONSUMER_UNBOUND ROLLING_PUBLICATION_HELD_OR_UNCERTAIN '+
@@ -265,6 +265,8 @@ function _confirmedInstalledTrigger_(name,e){
     marketReplays:Array.isArray(market?.replays)?market.replays.slice(0,3).map(status):[],
     marketCollectionFailure:market?.outcome==='SOURCE_COLLECTION_UNVERIFIED'?
      _confirmedScheduledSourceFailure734_({message:typeof market.failureCode==='string'?market.failureCode.split(':').at(-1):null}):'NOT_REPORTED',
+    marketCollectionFailureStage:market?.outcome==='SOURCE_COLLECTION_PARTIAL_UNVERIFIED'&&
+     ['PLAN_EXPIRY','RECEIPT_READ','SOURCE_READ','PROVIDER_COLLECTION','SOURCE_READBACK','RECEIPT_WRITE'].includes(market.failureStage)?market.failureStage:'NOT_REPORTED',
     planMaintenance:status(out?.rollingPlanMaintenance),
     planMaintenanceFailure:_confirmedScheduledPlanFailure734_(out?.rollingPlanMaintenance),
     planContinuity:_confirmedScheduledPlanContinuity734_(out?.rollingPlanMaintenance),
@@ -289,6 +291,8 @@ function _confirmedInstalledTrigger_(name,e){
   let collected;
   try{collected=_ownerRunScheduledMarketSourceGas734_(name,e);}
   catch(err){return {outcome:'SOURCE_COLLECTION_UNVERIFIED',failureCode:_confirmedScheduledSourceFailure734_(err)};}
+  // Incomplete job batches retain evidence only, never invoke publication.
+  if(collected?.outcome==='SOURCE_COLLECTION_PARTIAL_UNVERIFIED')return collected;
   // Reuse the existing authenticated source collection and clock. Do not
   // start a second trigger or retry a write when its outcome is uncertain.
   const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);

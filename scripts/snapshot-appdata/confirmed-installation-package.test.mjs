@@ -668,6 +668,23 @@ test('scheduled collection distinguishes safe failure codes and replay status wi
  assert.doesNotMatch(JSON.stringify(logs),/secret/);
 });
 
+test('partially collected source jobs retain evidence and never call independent publication',()=>{
+ const f=fixture(),logs=[],name='runPortfolioMorningKrxBackfill0845',e={triggerUid:'private-trigger'};
+ f.ctx.console={log:s=>logs.push(JSON.parse(s))};
+ f.ctx.Date=class extends Date{static now(){return Date.parse('2026-12-17T08:45:00+09:00');}};
+ let calls=0,pubs=0,stage='RECEIPT_WRITE';
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>{calls++;return {outcome:'SOURCE_COLLECTION_PARTIAL_UNVERIFIED',
+  jobs:[{outcome:'SOURCE_ONLY',receiptSha:'private-ref'}],replays:[{outcome:'VERIFIED_RAW_REPLAY_ONLY'}],failureStage:stage};};
+ f.ctx._ownerPublishDec18MarketGas734_=()=>{pubs++;throw Error('unexpected publication');};
+ f.ctx[name](e);assert.equal(calls,1);assert.equal(pubs,0);
+ const l=logs.at(-1);assert.equal(l.marketCollection,'SOURCE_COLLECTION_PARTIAL_UNVERIFIED');
+ assert.equal(l.marketCollectionFailureStage,'RECEIPT_WRITE');
+ assert.deepEqual(l.marketJobs,['SOURCE_ONLY']);assert.deepEqual(l.marketReplays,['VERIFIED_RAW_REPLAY_ONLY']);
+ assert.equal(l.marketPublication,'NOT_REPORTED');assert.doesNotMatch(JSON.stringify(logs),/private/);
+ stage='private-body';f.ctx[name](e);assert.equal(logs.at(-1).marketCollectionFailureStage,'NOT_REPORTED');
+ assert.equal(pubs,0);
+});
+
 test('scheduled phase summary retains bounded plan continuity without authority or another call',()=>{
  const f=fixture(),logs=[],name='runPortfolioMorningKrxBackfill0845',e={triggerUid:'private-trigger'};
  f.ctx.console={log:s=>logs.push(JSON.parse(s))};
