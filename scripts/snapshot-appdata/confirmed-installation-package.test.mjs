@@ -475,7 +475,7 @@ function uiFixture(source=client){
  f=uiFixture();f.answers.readDashboard={ok:false,error:'CONFIRMED_ENTRY_OWNER_SESSION_DENIED'};await f.click('googleConnect');assert(f.get('dashboard').disabled&&f.get('save').disabled&&f.get('status').textContent.includes('연결 실패'));ck();
  f=uiFixture();f.get('epoch').value='ep';f.get('credential').value='key';await f.click('connect');assert.deepEqual(f.actions(),['readSourcePage']);assert.equal(f.log[0][0],'direct');assert(!f.get('save').disabled&&f.get('attributionMore').disabled);ck();
  f=uiFixture();const g1=f.get('googleConnect').onclick(),g2=f.get('googleConnect').onclick();await Promise.all([g1,g2]);assert.deepEqual(f.actions(),['readDashboard']);await f.click('disconnect');assert(f.get('dashboard').disabled&&f.get('save').disabled&&f.get('attributionMore').disabled);ck();
- f=uiFixture();await f.click('googleConnect');f.answers.readSourcePage=new Error('fixture');await f.click('refresh');assert(f.get('save').disabled&&f.get('attributionMore').disabled&&!f.get('dashboard').disabled);ck();
+ f=uiFixture();await f.click('googleConnect');f.answers.readSourcePage=new Error('fixture');await f.click('refresh');assert(f.get('save').disabled&&f.get('attributionMore').disabled&&!f.get('dashboard').disabled);assert(f.get('dashGraph').children.length>0&&f.get('dashStatus').textContent.includes('원천 조회 미확인'));ck();
  assert.equal(n,10);
  f=uiFixture();await f.click('googleConnect');
  assert(!f.get('dashboardWithHistory').disabled);
@@ -544,6 +544,27 @@ function uiFixture(source=client){
  f=uiFixture();await f.click('googleConnect');f.answers.readAttributionHistory=()=>undefined;
  const historyWaiting=f.get('attributionMore').onclick();await f.idle();f.expire();await historyWaiting;
  assert(f.get('attributionMore').disabled&&!f.get('dashboard').disabled&&f.get('dashGraph').children.length>0);
+
+ // A hanging source page or dividend read must not lock every view forever.
+ // A previous evaluation is not cleared by an unrelated transport failure,
+ // and late responses never restore a stale write checkpoint.
+ f=uiFixture();await f.click('googleConnect');let lateSource;
+ f.answers.readSourcePage=(_q,ok)=>{lateSource=ok;};
+ const sourceWaiting=f.get('refresh').onclick();await f.idle();assert(f.get('dashboard').disabled);
+ f.expire();await sourceWaiting;
+ assert(f.get('dashboard').disabled===false&&f.get('save').disabled&&f.get('attributionMore').disabled);
+ assert(f.get('dashGraph').children.length>0&&f.get('status').textContent.includes('시간 초과'));
+ lateSource({ok:true,result:{checkpoint:next,rows:[],total:0,nextOffset:null}});await f.idle();
+ assert(f.get('save').disabled&&f.get('dashGraph').children.length>0);
+ f.answers.readSourcePage={ok:false,error:'CONFIRMED_ENTRY_OWNER_SESSION_DENIED'};
+ await f.click('refresh');assert(f.get('dashGraph').children.length===0&&f.get('save').disabled);
+ f=uiFixture();await f.click('googleConnect');let lateDividend;
+ f.answers.readDividendHistory=(_q,ok)=>{lateDividend=ok;};
+ const dividendWaiting=f.get('dividendHistory').onclick();await f.idle();f.expire();await dividendWaiting;
+ assert(!f.get('dashboard').disabled&&!f.get('dividendHistory').disabled);
+ assert(f.get('dividendStatus').textContent.includes('시간 초과')&&f.get('dashGraph').children.length>0);
+ lateDividend({ok:true,result:{scope:'PER_SHARE_DISTRIBUTION_ONLY',actualCashAvailable:false,available:false}});await f.idle();
+ assert(f.get('dividendStatus').textContent.includes('시간 초과'));
  f=uiFixture();f.get('epoch').value='ep';f.get('credential').value='key';await f.click('connect');
  assert(f.get('dashboardWithHistory').disabled);
 });
