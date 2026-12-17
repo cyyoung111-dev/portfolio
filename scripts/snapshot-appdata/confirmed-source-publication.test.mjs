@@ -2416,3 +2416,39 @@ test('manual recovery exact window and scope fail closed without relaxing existi
  assert.throws(()=>f(request,now,{...state,pending:true}),/OWNER_SCOPE/);
  assert.throws(()=>f(request,now,state,{...policy,yearEnd:true}),/OWNER_SCOPE/);
 });
+
+test('rebinds an immutable exact close through the real retained-byte parser without a derivative receipt or any write',()=>{
+ const f=fixture(),old=f.initial,next=clone(old),previousDate='2026-12-15',target='2026-12-16',code='005930';
+ next.inputs.closingPrices.marketDates.KRX=previousDate;
+ next.inputs.closingPrices.data.push([previousDate,code,'Domestic',124,'','NH_CLOSE']);
+ next.inputs.closingPrices.asOf=previousDate;
+ next.inputs.closingPrices.contentSha=hash(canonical(next.inputs.closingPrices.data));
+ const source=manifest(old).source, observedAt=Date.parse(target+'T19:43:00+09:00');
+ const cfg={epoch:'real-rebind',projectId:'fixture_project',cloudAppId:'fixture_cloud',packageSha:hash('package')};
+ const session={date:target,market:'KRX',status:'OPEN',verified:true,evidenceSha:hash('session')};
+ const job={kind:'CLOSE',runDate:target,targetDate:target,runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),session,nhContractSha:hash('NH'),nhUnadjustedReviewed:true};
+ const spec={kind:'CLOSE',date:target,codes:[code],sessionSha:session.evidenceSha,nhContractSha:job.nhContractSha};
+ const bytes=JSON.stringify({Output_0:['10:120','15:124','16:123'].map(pair=>{
+   const [dd,price]=pair.split(':');return {bsop_date:'26/12/'+dd,iem_cd:code,stck_clpr:price};
+ })});
+ const row={date:target,code,price:123,priceType:'REGULAR_CLOSE',unadjustedVerified:true,source:'NH_REGULAR_CLOSE'};
+ const result={outcome:'SOURCE_ONLY',sourceDate:target,sessionEvidenceSha:session.evidenceSha,blockedStatus:null,rows:[row],missing:[],
+  rowsSha:hash(canonical([row])),retained:[{provider:'NH_REGULAR_CLOSE',scope:code,date:target,rawSha:hash(bytes),ref:'private'}],confirmed:false,sourceEvidenceVerified:false};
+ const jobSha=hash(canonical(spec)),planSha=hash('plan');
+ const record={...cfg,kind:'market-source-result',scope:'SOURCE_COLLECTION_ONLY',source,planSha,job:spec,jobSha,observedAt,outcome:'SOURCE_ONLY',result,confirmed:false,sourceEvidenceVerified:false};
+ const text=JSON.stringify(record),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-market-source-result-'+sha+'.json';
+ const ref={id:'immutable_original_fixture',name,sha}, pin=JSON.stringify(ref);
+ let stable=true,mutation=false,rawReads=0;
+ const env={hash,now:()=>observedAt+86400000,get:k=>k.endsWith('market_source_'+jobSha)?pin:null,readAppData:()=>({name,text:mutation?text+' ':text})};
+ const routing={job,archivePrior:old,anchor:{oldSource:source,previousDate,planSha},planRef:{sha:planSha},stable:()=>stable};
+ const raw={hash,hashBytes:hash,readPrivateRaw:()=>{rawReads++;return bytes;},decodeRaw:x=>x};
+ const run=(p=next,r=raw)=>ctx._readCrossGenerationCloseForJoint734_(env,cfg,p,target,routing,r);
+ const r=run();assert.deepEqual(clone(r.rows),[[target,code,'Domestic',123,'','NH_CLOSE']]);
+ assert.equal(r.ref.sha,sha);assert.equal(r.sourceRebinding.originalReceiptSha,sha);assert.equal(rawReads,2);
+ assert.equal(r.sourceRebinding.originalReplaySha,r.sourceRebinding.replaySha);assert.equal(f.writes(),0);
+ const bad=clone(next);bad.inputs.closingPrices.data.at(-1)[3]=125;assert.throws(()=>run(bad),/ANCHOR/);
+ assert.throws(()=>run(next,{...raw,readPrivateRaw:()=>bytes+' '}),/RAW_HASH/);
+ stable=false;assert.equal(run(),null);stable=true;
+ mutation=true;assert.throws(()=>run(),/EVIDENCE_DIGEST/);
+ assert.equal(f.writes(),0);
+});

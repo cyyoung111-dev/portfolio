@@ -107,12 +107,17 @@ function _ownerRegisterHistoricalDec1516Nav734_(input){
    return {outcome:'HISTORICAL_NAV_RECEIPTS_REUSED',date,receiptCount:2,financialWrite:false};
   }
   const backup=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy()));
-  const d=_readJointScheduledDomesticCoverage734_(env,cfg,cap.prior,date,true);
+  const readFence={
+   inspect:()=>{stable();return {source,pending:false,singleWriter:true,controlSha:expected.sha,priorAttempt:'NOT_STARTED'};},
+   verifyCloseoutContinuity:(x,y)=>_readJointCloseoutContinuity734_(env,cfg,x,y)};
+  const dates=[...new Set(cap.rows.map(r=>r[0]))].sort();
+  const readers=_jointRebindReadPorts734_(env,cfg,a,expected,{prior:cap.prior,dates},date,backup,readFence);
+  const d=(readers?.domestic||_readJointScheduledDomesticCoverage734_)(env,cfg,cap.prior,date,true);
   if(d.outcome!=='HELD'||d.missing.length!==2||!Object.keys(jobs).every(code=>d.missing.some(m=>m.kind===code&&m.reason==='SOURCE_RECEIPT_MISSING'))||
      d.refs.length!==1||d.refs[0].kind!=='closingPrices')fail('DOMESTIC_UNVERIFIED');
-  const artifacts=_readJointScheduledArtifacts734_(env,cfg,cap.prior,date,backup);
+  const artifacts=(readers?.artifacts||_readJointScheduledArtifacts734_)(env,cfg,cap.prior,date,backup);
   if(artifacts.missing.length||!artifacts.continuity||
-     !_readJointCloseoutContinuity734_(env,cfg,artifacts.continuity,{source,pending:false,singleWriter:true,controlSha:expected.sha})?.verified)
+     !(readers?.continuity||readFence.verifyCloseoutContinuity)(artifacts.continuity,readFence.inspect())?.verified)
    return {outcome:'HISTORICAL_NAV_HOLD_OTHER_EVIDENCE',date,missing:artifacts.missing,financialWrite:false};
   stable();
   const recordedAt=env.now(),anchors={date,source,planSha:planRef.sha,policySha:policy.ref.sha,recordedAt,registeredControlSha:expected.sha};

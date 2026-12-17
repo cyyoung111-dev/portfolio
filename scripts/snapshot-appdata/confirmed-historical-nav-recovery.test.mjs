@@ -40,7 +40,7 @@ test('historical registration under owner fence creates two separately identifie
  const plan={jobs:[date,later].flatMap(d=>[f1,f2].map(code=>({kind:'NAV',code,handler:'runPortfolioMorningKrxBackfill0845',
   runDayStatus:'OPEN',from:d,to:d,runDate:d===date?later:'2026-12-17',calendarEvidenceSha:hash('calendar'+d+code),closed:[]})))};
  const prior={inputs:{}};const authority={inspect:state,io:{lock:fn=>fn(),readCommittedInputs:()=>prior,readState:()=>({rows:[]})}};
- const c=vm.createContext({_confirmedInputCanonical_:JSON.stringify,_ownerControlRecordGasEnv1680_:()=>env,
+ const mocks={_confirmedInputCanonical_:JSON.stringify,_ownerControlRecordGasEnv1680_:()=>env,
   _jointCashPolicy734_:()=>policy,_makeConfirmedInstalledOwnerPorts_:()=>({ownerIo:{
    withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({ownerVerified:owner,routeActive:true,newWritersOpen:true,legacyExcluded:true}),
    openExternalBackup:()=>({}),readBackupPolicy:()=>({})}}),
@@ -55,8 +55,10 @@ test('historical registration under owner fence creates two separately identifie
    rowsSha:hash(JSON.stringify([q.rows[0].date,q.code,q.provider,q.rows[0].nav]))}),
   _ownerIssueReviewedPublication1680_(){attempts++;throw Error('no financial write');},
   _publishConfirmedReviewedInputs_(){attempts++;throw Error('no financial write');}
- });
- vm.runInContext(code,c);
+ };
+ const c=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8')+'\n'+code,c);
+ Object.assign(c,mocks);
  const run=(d=date)=>c._ownerRegisterHistoricalDec1516Nav734_({scope:'OWNER_REVIEWED_DEC1516_NAV_RECOVERY_734',targetDate:d,payload:p(d)});
  owner=false;assert.throws(()=>run(),/REGISTER734_FENCE/);owner=true;
  pending=true;assert.throws(()=>run(),/REGISTER734_FENCE/);pending=false;
