@@ -1,11 +1,12 @@
 import test from 'node:test';
+import './confirmed-historical-nav-recovery.test.mjs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex'),clone=v=>JSON.parse(JSON.stringify(v));
 const ctx=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET');},get UrlFetchApp(){throw Error('LIVE_NETWORK');}});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority','confirmed-financial-calculator','confirmed-calculation-coordinator','confirmed-portfolio-runtime','confirmed-source-publication']
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority','confirmed-financial-calculator','confirmed-calculation-coordinator','confirmed-portfolio-runtime','confirmed-source-publication','confirmed-historical-nav-recovery']
  .map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
 const canonical=v=>ctx._confirmedInputCanonical_(v),manifest=v=>clone(ctx._confirmedInputManifest_(v,hash));
 const date='2026-12-10',prev='2026-12-09';

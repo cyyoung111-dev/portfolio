@@ -3832,7 +3832,11 @@ function _readJointScheduledDomesticCoverage734_(env,cfg,prior,date,includeRows=
   const spec=close?{kind:'CLOSE',date,codes,sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha}:
    {kind:'NAV',code:kind,from:date,to:date};
   const jobSha=env.hash(c(spec)),receiptRef=ptr('market_source_'+jobSha);
-  if(!receiptRef){hold(kind,'SOURCE_RECEIPT_MISSING');continue;}
+  if(!receiptRef){
+   const retained=!close&&!plan.rollingApproval&&ptr('joint_historical_nav_recovery_'+date)?_readHistoricalDec1516Nav734_(env,cfg,prior,date,source,planRef,job,jobSha,kind,includeRows):null;
+   if(retained)refs.push(retained);else hold(kind,'SOURCE_RECEIPT_MISSING');
+   continue;
+  }
   const record=reader.read(receiptRef,'market-source-result');
   if(record.planSha!==planRef.sha||!same(record.source,source)){hold(kind,'SOURCE_OR_PLAN_REPLAY_REQUIRED');continue;}
   if(record.jobSha!==jobSha||!same(record.job,spec)||record.scope!=='SOURCE_COLLECTION_ONLY'||
