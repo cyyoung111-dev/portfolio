@@ -639,6 +639,54 @@ test('owner control AppData lookup and creation use Advanced Drive while raw rea
  assert.equal(creates,3);assert.equal(reads,1);
 });
 
+test('stage owner environment supplies real trigger and backup ports without reacquiring the held user lock',()=>{
+ const f=fixture(),folderId='fixture_backup_folder_123456789',uid='fixture-clock',handler='runPortfolioMorningKrxBackfill0845';
+ f.cfg.triggers[handler]={uid,eventType:'CLOCK'};
+ f.props.set('confirmed_install_config_v1',JSON.stringify(f.cfg));
+ f.control.mode='CONFIRMED';f.control.routeActive=true;f.control.writesOpen=true;
+ f.control.backupPolicyRef=f.put('backup-policy',{ownerReviewed:true,approved:true,fenceReceiptSha:f.control.fenceReceiptSha,
+  store:'OWNER_PRIVATE_DRIVE_FILE',folderId,seed:{epoch:f.cfg.epoch,revision:1},expiresAt:2000,retention:'KEEP_ALL_UNTIL_OWNER_REVIEW'});
+ f.setControl();
+ let lock=false,locks=0,unlocks=0,inventory=0,network=0,mutations=0;
+ const props={getProperty:k=>f.props.get(k)??null,getProperties:()=>Object.fromEntries(f.props),
+  setProperty(){mutations++;throw Error('unexpected write');},deleteProperty(){mutations++;throw Error('unexpected delete');}};
+ const context=vm.createContext({
+  Date:class extends Date{static now(){return 1000;}},
+  PropertiesService:{getScriptProperties:()=>props},
+  ScriptApp:{getScriptId:()=>f.cfg.projectId,getOAuthToken:()=> 'fixture-token',getProjectTriggers(){inventory++;
+   return [{getUniqueId:()=>uid,getHandlerFunction:()=>handler,getEventType:()=> 'CLOCK',getTriggerSourceId:()=>null}];}},
+  Utilities:{DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'UTF8'},
+   computeDigest:(_alg,s)=>[...createHash('sha256').update(s).digest()],getUuid:()=> 'fixture-nonce',formatDate:()=> '2026-12-17'},
+  LockService:{getUserLock:()=>({tryLock(ms){assert.equal(ms,5000);assert.equal(lock,false);lock=true;locks++;return true;},
+   releaseLock(){assert.equal(lock,true);lock=false;unlocks++;}})},
+  UrlFetchApp:{fetch(url,opt){network++;assert.equal(opt.method,'get');
+   assert(url.startsWith('https://www.googleapis.com/drive/v3/files/'+folderId+'?fields='));
+   return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({id:folderId,mimeType:'application/vnd.google-apps.folder',
+    ownedByMe:true,shared:false,trashed:false,spaces:['drive']})};}}
+ });
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','trigger-binding','confirmed-installed-owner-ports']
+  .map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),context);
+ const env=context._ownerControlRecordGasEnv1680_();
+ assert.equal(network,0);assert.equal(inventory,0);assert.equal(locks,0);
+ for(const k of ['listOwnerTriggers','nonce','today','openExternalBackup','hashBase64','readAppData','find','create'])
+  assert.equal(typeof env[k],'function',k);
+ assert.equal(typeof env.withScheduledUserLock,'undefined');
+ env.withUserLock(()=>{
+  // The publication/maintenance path passes the same already-held lock through.
+  const ports=context._makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn(),readAppData:f.env.readAppData});
+  ports.ownerIo.withVerifiedReadFence(()=>{
+   assert.equal(ports.ownerIo.readOwnerControl().routeActive,true);
+   const io=ports.operatingIo;
+   const proof=context._confirmExistingSnapshotTrigger_(f.cfg,{triggerUid:uid},handler,{listOwnerTriggers:io.listOwnerTriggers,now:io.now,hash:io.hash,runNonce:io.runNonce});
+   assert.equal(proof.handler,handler);
+   assert.throws(()=>context._confirmExistingSnapshotTrigger_(f.cfg,{triggerUid:'wrong'},handler,{listOwnerTriggers:io.listOwnerTriggers,now:io.now,hash:io.hash,runNonce:io.runNonce}),/SNAPSHOT_TRIGGER_NOT_REGISTERED/);
+   const backup=ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy());
+   assert.equal(typeof backup.read,'function');
+  });
+ });
+ assert.equal(locks,1);assert.equal(unlocks,1);assert.equal(inventory,1);assert.equal(network,1);assert.equal(mutations,0);
+});
+
 test('uncertain post-CAS control read is reconciled read-only, without restoring or rewriting the pointer',()=>{
  const f=reviewedIssueFixture(),fileId='fixture_source_123456789';
  f.props.set(f.prefix+'legacy_source_file_id',fileId);

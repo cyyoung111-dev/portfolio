@@ -561,7 +561,9 @@ function _confirmedBackupCollectionPointers734_(all,prefix){
    return {jobSha:v.jobSha,ref:v.ref};
   }));
 }
-function _confirmedInstalledOwnerPorts_(){
+// Shared GAS transport capabilities. Constructing the environment performs no
+// trigger lookup, network request, financial read or write.
+function _confirmedInstalledOwnerGasEnv734_(){
  const props=PropertiesService.getScriptProperties();
  const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
   .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
@@ -690,7 +692,7 @@ function _confirmedInstalledOwnerPorts_(){
   return {read,create:(name,text)=>put(name,text,false).ref,createVerified:(name,text)=>put(name,text,true),createVersionedEvidence:(name,text)=>put(name,text,true,true),prepareExistingEvidence,verifyEvidenceVersions};
  }
  const receiptName=name=>typeof name==='string'&&/^portfolio-owner-[A-Za-z0-9_-]{12,80}-nav-mutation-issued-[a-f0-9]{64}\.json$/.test(name);
- return _makeConfirmedInstalledOwnerPorts_({
+ return {
   projectId:()=>ScriptApp.getScriptId(),hash,hashBase64,openExternalBackup,
   listBackupCollectionReceipts(prefix){
    return _confirmedBackupCollectionPointers734_(props.getProperties(),prefix);
@@ -712,7 +714,7 @@ function _confirmedInstalledOwnerPorts_(){
   get:k=>props.getProperty(k),set:(k,v)=>props.setProperty(k,v),remove:k=>props.deleteProperty(k),
   withUserLock(fn){const l=LockService.getUserLock();if(!l.tryLock(5000))throw Error('CONFIRMED_PORT_BUSY');try{return fn();}finally{l.releaseLock();}},
   withScheduledUserLock:fn=>_withConfirmedScheduledUserLock734_(LockService.getUserLock(),fn),
-  listOwnerTriggers:_snapshotGasOwnerTriggerInventory_,
+  listOwnerTriggers:()=>_snapshotGasOwnerTriggerInventory_(),
   findAppData(name){
    if(!receiptName(name))throw Error('CONFIRMED_PORT_RECEIPT_NAME');
    let pageToken='',pages=0;const hits=[];
@@ -740,8 +742,9 @@ function _confirmedInstalledOwnerPorts_(){
   readAppData(ref){
    return _ownerReadAppDataMetadata734_(ref,(id,opts)=>Drive.Files.get(id,opts),get,'CONFIRMED_PORT_APPDATA_IDENTITY',_ownerControlEnvelopeGasRead734_(props));
   }
- });
+ };
 }
+function _confirmedInstalledOwnerPorts_(){return _makeConfirmedInstalledOwnerPorts_(_confirmedInstalledOwnerGasEnv734_());}
 
 
 // #734 owner control publication and renewal (owner-side, no public entry).
@@ -825,6 +828,12 @@ function _issueInitialStagedControl1680_(env,p){
 }
 
 function _ownerControlRecordGasEnv1680_(){
+ // Scheduled publication and plan maintenance compose the installed owner
+ // adapter while holding the stage UserLock. Reuse its actual GAS ports
+ // (clock inventory, nonce, verified backup, etc.), not stubs. In particular
+ // do not inherit the scheduled lock: callers already holding the stage lock
+ // may explicitly substitute only withUserLock, so reacquiring would deadlock.
+ const {withScheduledUserLock:unusedScheduledLock,...installed}=_confirmedInstalledOwnerGasEnv734_();
  const props=PropertiesService.getScriptProperties();
  const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
   .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
@@ -837,6 +846,7 @@ function _ownerControlRecordGasEnv1680_(){
  }
  const get=path=>call('get',path);
  return {
+  ...installed,
   projectId:()=>ScriptApp.getScriptId(),hash,now:()=>Date.now(),
   get:k=>props.getProperty(k),set:(k,v)=>props.setProperty(k,v),
   withUserLock(fn){const l=LockService.getUserLock();if(!l.tryLock(5000))throw Error('OWNER_STAGE_BUSY');try{return fn();}finally{l.releaseLock();}},
