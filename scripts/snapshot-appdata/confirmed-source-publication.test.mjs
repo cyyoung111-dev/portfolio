@@ -2346,3 +2346,66 @@ test('owner NAV retry bypasses only the clock identity, not plan, owner or sourc
  assert.throws(()=>run({...request,targetDate:'2026-12-15'}),/EXACT_JOBS/);
  assert.equal(core,1);assert.equal(triggers,0);assert.equal(transitions,0);
 });
+
+test('manual exact recovery authenticates owner, never skips the prior day and never repeats an attempt',()=>{
+ const now=Date.parse('2026-12-17T17:00:00+09:00');
+ const d1='2026-12-15',d2='2026-12-16',scope='OWNER_EXACT_DEC1516_JOINT_RECOVERY_734';
+ const controlSha=hash('control'),policySha=hash('policy'),evidenceSha=hash('evidence'),impactSha=hash('impact');
+ const source1={sourceGeneration:7,manifestSha:hash('s7')},source2={sourceGeneration:8,manifestSha:hash('s8')};
+ const rows=[[d1,'fixture-row']],verified={state:'VERIFIED_READBACK',publicationSha:hash('published'),verifiedAt:now,
+  intent:{date:d1,nextSource:source2,impacts:[{date:d1,rowsSha:hash(canonical(rows))}]}};
+ let source=source1,first=null,owner=true,attempted=[],outcome='JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED',pending=false,stages=0,writes=0;
+ const cfg={epoch:'fixture-epoch',projectId:'project'};
+ const get=k=>k==='confirmed_install_config_v1'?JSON.stringify(cfg):
+  k.endsWith('control_ref')?JSON.stringify({sha:controlSha}):
+  k.endsWith('market_source_plan_ref')?'{}':
+  k.endsWith('joint_market734_'+d1)?(first?JSON.stringify(first):null):null;
+ const authority={inspect:()=>({source,pending}),io:{lock:fn=>fn(),readState:()=>({rows})}};
+ const c=vm.createContext({_confirmedInputCanonical_:canonical,
+  _ownerControlRecordGasEnv1680_:()=>({projectId:()=>cfg.projectId,now:()=>now,withUserLock:fn=>fn(),get,hash}),
+  _makeConfirmedInstalledOwnerPorts_:()=>({ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({
+   ownerVerified:owner,routeActive:true,newWritersOpen:true,legacyExcluded:true}),openExternalBackup:()=>({}),readBackupPolicy:()=>({})},
+   operatingIo:{readOwnerCredential:()=>({})}}),
+  _openConfirmedPortfolioGasRuntime_:()=>({}),_makeConfirmedInputAuthority_:()=>authority,_confirmedInputGasPort_:()=>({}),
+  _confirmExistingSnapshotTrigger_:()=>{throw Error('NATURAL_CLOCK_REQUIRED');},fixtureVerifyImpact:()=>true,
+  fixtureCashPolicy:()=>({ref:{sha:policySha}}), fixtureOutstanding:()=>attempted, fixtureRecord:()=>({}),
+  fixtureDue:()=>[d1,d2],
+  fixtureCandidate:(_e,_c,_a,_ctl,date)=>({outcome,date,controlSha,source,evidenceSha,impactSha,missing:[{kind:'nav',reason:'MISSING'}]}),
+  fixtureStage:()=>{stages++;return {intent:{}};},fixtureOutcome:()=>{writes++;return {outcome:'FIXTURE_WRITER_HANDOFF'};}});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8')+
+  '\n_dec18VerifyCurrentImpact734_=fixtureVerifyImpact;_jointCashPolicy734_=fixtureCashPolicy;_jointOutstandingCashDates734_=fixtureOutstanding;_readJointCashRecord734_=fixtureRecord;'+
+  '_jointDuePilotCashDates734_=fixtureDue;_prepareJointScheduledLiveCandidate734_=fixtureCandidate;'+
+  '_stageJointCashScheduledReview734_=fixtureStage;_runJointScheduledOutcome734_=fixtureOutcome;',c);
+ const inspect=(date=d1)=>c._ownerResumeExactDec1516JointGas734_({scope,date,mode:'INSPECT'});
+ const execute=(over={})=>c._ownerResumeExactDec1516JointGas734_({scope,date:d1,mode:'EXECUTE',expectedSource:source,
+  controlSha,policySha,evidenceSha,impactSha,...over});
+ owner=false;assert.throws(()=>inspect(),/JOINT_CASH_CLOCK_FENCE/);owner=true;
+ assert.throws(()=>c._ownerExecuteJointScheduledCashGas734_('runPortfolioMorningKrxBackfill0845',{}),/NATURAL_CLOCK_REQUIRED/);
+ assert.equal(inspect(d2).outcome,'JOINT_DEC1516_SEQUENCE_HELD');
+ assert.equal(inspect().outcome,'JOINT_DEC1516_VERIFIED_CANDIDATE_NO_WRITE');
+ assert.equal(execute({evidenceSha:hash('different')}).outcome,'JOINT_DEC1516_EVIDENCE_CHANGED_NO_WRITE');
+ assert.throws(()=>execute({expectedSource:source2}),/OWNER_SCOPE/);
+ outcome='HELD';assert.equal(execute().outcome,'JOINT_CASH_EVIDENCE_HELD');
+ outcome='JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED';
+ attempted=[d1];assert.equal(execute().outcome,'JOINT_DEC1516_SEQUENCE_HELD');attempted=[];
+ assert.equal(stages,0);assert.equal(writes,0);
+ assert.equal(execute().outcome,'FIXTURE_WRITER_HANDOFF');assert.equal(stages,1);assert.equal(writes,1);
+ first={state:'PERSISTED'};source=source2;assert.equal(inspect(d2).outcome,'JOINT_DEC1516_PREDECESSOR_HELD');
+ first=verified;assert.equal(inspect(d2).outcome,'JOINT_DEC1516_VERIFIED_CANDIDATE_NO_WRITE');
+ rows[0][1]='changed';assert.equal(inspect(d2).outcome,'JOINT_DEC1516_PREDECESSOR_HELD');
+ assert.equal(stages,1);assert.equal(writes,1);
+});
+
+test('manual recovery exact window and scope fail closed without relaxing existing policy',()=>{
+ const now=Date.parse('2026-12-17T16:30:18+09:00'),state={pending:false,source:{sourceGeneration:7,manifestSha:hash('source')}};
+ const ctl={sha:hash('ctl')},policy={ref:{sha:hash('policy')}};
+ const request={scope:'OWNER_EXACT_DEC1516_JOINT_RECOVERY_734',date:'2026-12-15',mode:'INSPECT'};
+ const f=(r=request,n=now,s=state,p=policy)=>ctx._assertManualJointDec1516Request734_(r,n,s,ctl,p);
+ assert.doesNotThrow(()=>f());
+ for (const date of ['2026-12-14','2026-12-17','2027-01-01'])assert.throws(()=>f({...request,date}),/OWNER_SCOPE/);
+ assert.throws(()=>f(request,now-1),/OWNER_SCOPE/);
+ assert.throws(()=>f(request,Date.parse('2026-12-17T23:59:00+09:00')),/OWNER_SCOPE/);
+ assert.throws(()=>f({...request,mode:'EXECUTE'}),/OWNER_SCOPE/);
+ assert.throws(()=>f(request,now,{...state,pending:true}),/OWNER_SCOPE/);
+ assert.throws(()=>f(request,now,state,{...policy,yearEnd:true}),/OWNER_SCOPE/);
+});
