@@ -4025,7 +4025,10 @@ function _runJointScheduledOutcome734_(date,intent,io){
   hex(x.publicationSha)&&eq(x.dates,j.impacts.map(v=>v.date));
  const finish=(state,j)=>{
   const c=io.inspectCommit(j);
-  if(!matches(c,j)||c.publicationSha!==state.publicationSha||!eq(live().source,j.nextSource))fail('COMMIT_READBACK');
+  // A scheduled lease renewal can reissue the envelope without changing the
+  // independently verified immutable review, committed source or impact dates.
+  // Keep the original persisted hash as history; never republish to reconcile.
+  if(!matches(c,j)||!hex(state.publicationSha)||!eq(live().source,j.nextSource))fail('COMMIT_READBACK');
   const q=io.readImpact(j,c);
   if(q?.verified!==true||!eq(q.source,j.nextSource)||q.publicationSha!==c.publicationSha||!Array.isArray(q.checks)||
      q.checks.length!==j.impacts.length||q.checks.some((x,i)=>x.date!==j.impacts[i].date||
@@ -4045,7 +4048,8 @@ function _runJointScheduledOutcome734_(date,intent,io){
       !v.checks.some(x=>x.date===p.date&&x.state==='VERIFIED'))fail('EVALUATION_READBACK');
    if(v.checks.some(x=>x.state==='PENDING'))return {outcome:'IMPACT_PARTIAL',date};
   }
-  const next={...state,state:'VERIFIED_READBACK',verifiedAt:io.now()};
+  const next={...state,state:'VERIFIED_READBACK',verifiedAt:io.now(),
+   ...(c.publicationSha!==state.publicationSha?{originalPublicationSha:state.publicationSha,publicationSha:c.publicationSha}:{})};
   write(state,next);
   return {outcome:'VERIFIED_READBACK',date,publicationSha:c.publicationSha,dates:c.dates};
  };

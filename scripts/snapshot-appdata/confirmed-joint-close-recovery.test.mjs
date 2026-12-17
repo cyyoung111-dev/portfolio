@@ -508,3 +508,32 @@ test('domestic close population and partial identical coverage use one exact val
  assert.equal(go(e,{rows:result.rows.slice(1)}),false);
  assert.deepEqual(Array.from(ctx._independentDomesticCloseCodes734_(prior,'2026-12-21')),['000660','005930','035420','035720']);
 });
+
+test('persisted joint close drains evaluation after an exact reviewed envelope renewal',()=>{
+ const v=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ v._confirmedInputCanonical_=JSON.stringify;
+ const date='2026-12-15',impacts=[{date,rowsSha:hash('rows')}];
+ const j={date,policySha:hash('policy'),reviewSha:hash('review'),evidenceSha:hash('evidence'),controlSha:hash('control'),
+  expectedSource:source,nextSource:next,impacts};
+ const oldSha=hash('before renewal'),newSha=hash('after renewal');
+ const persisted={state:'PERSISTED',intent:j,publicationSha:oldSha};
+ const matching={verified:true,source:next,reviewSha:j.reviewSha,publicationSha:newSha,dates:[date]};
+ let s=persisted,committed=matching,calcs=0,writes=0,approved=false,liveSource=next,rowsSha=impacts[0].rowsSha;
+ const ports={readJournal:()=>s,writeJournal:x=>{s=JSON.parse(JSON.stringify(x));},now:()=>now,
+  inspect:()=>({singleWriter:true,pending:false,source:liveSource}),verifyAdmission:()=>false,
+  publish(){writes++;throw Error('REPUBLICATION');},inspectCommit:()=>committed,
+  readImpact:()=>({verified:true,source:next,publicationSha:newSha,checks:[{date,state:calcs?'VERIFIED':'PENDING',rowsSha}]}),
+  canEvaluate:()=>approved,evaluate(){calcs++;}};
+ const run=()=>v._runJointScheduledOutcome734_(date,null,ports);
+ for(const bad of [{verified:false},{source},{reviewSha:hash('other')},{dates:['2026-12-16']},{publicationSha:'invalid'}]){
+  committed={...matching,...bad};assert.throws(run,/COMMIT_READBACK/);assert.equal(s,persisted);
+ }
+ committed=matching;liveSource=source;assert.throws(run,/COMMIT_READBACK/);liveSource=next;
+ s={...persisted,publicationSha:'invalid'};assert.throws(run,/COMMIT_READBACK/);s=persisted;
+ assert.equal(run().outcome,'COMMITTED_IMPACT_APPROVAL_REQUIRED');assert.equal(s,persisted);assert.equal(calcs,0);
+ approved=true;assert.equal(run().outcome,'VERIFIED_READBACK');assert.equal(calcs,1);
+ assert.equal(s.originalPublicationSha,oldSha);assert.equal(s.publicationSha,newSha);
+ assert.equal(run().outcome,'ALREADY_VERIFIED');assert.equal(writes,0);assert.equal(calcs,1);
+ s=persisted;rowsSha=hash('incorrect rows');assert.throws(run,/IMPACT_READBACK/);assert.equal(s,persisted);
+});
