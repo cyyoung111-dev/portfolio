@@ -2241,3 +2241,27 @@ test('pilot joint publication reconsiders exact earlier reviewed dates without r
  assert.deepEqual(due([...d15,...d16],'2026-12-19'),[]);
  assert.deepEqual(due([...d15,...d16],'2026-12-15'),[]);
 });
+
+test('KOFIA exact KB class/date evidence is read-only and never clears missing operations receipts',()=>{
+ const url='https://dis.kofia.or.kr/websquare/index.jsp?w2xPath=/wq/fundann/DISFundStdPrice.xml&divisionId=MDIS01004001000000&serviceId=SDIS01004001000';
+ const q=(day,price)=>({date:'2026-12-'+day,url,observedAt:'2026-12-17T03:06:00Z',
+  line:'케이비자산운용 KB밸류포커스소득공제증권전환형자투자신탁(주식)S-T 주식형 2014/04/23 740 '+price+' 1,016.72 0 0 0 KR5223AQ0185 A01031 202612'+day});
+ const p=[q('15','1,973.36'),q('16','1,931.12')], state={pending:false,singleWriter:true,head:'before'};
+ const make=(existing=()=>({journal:'NO_RECORD',snapshotRows:0,missing:[{kind:'fx',reason:'OLDER_DATES_REQUIRE_OWN_PROOF'},{kind:'F00002',reason:'SOURCE_RECEIPT_MISSING'}]}))=>({now:()=>Date.parse('2026-12-17T03:07:00Z'),hash,inspect:()=>state,existing});
+ const run=(v,io)=>clone(ctx._previewKofiaDec1516Recovery734_(v,io));
+ const v=run(p,make());
+ assert.equal(v.publicationAuthorized,false);
+ assert.equal(JSON.stringify(v.days.map(x=>[x.date,x.publicKbNav.standardNav,x.outcome])),JSON.stringify([['2026-12-15',1973.36,'HELD_UNVERIFIED_INPUTS'],['2026-12-16',1931.12,'HELD_UNVERIFIED_INPUTS']]));
+ assert.equal(v.days[1].missing[0].reason,'OLDER_DATES_REQUIRE_OWN_PROOF');
+ assert.equal(v.days[0].missing[1].reason,'SOURCE_RECEIPT_MISSING');
+ assert.throws(()=>run([p[0],{...p[1],line:p[0].line}],make()),/CLASS_DATE_OR_VALUE/);
+ assert.throws(()=>run([{...p[0],line:p[0].line.replace('AQ0185','AQ0177')},p[1]],make()),/CLASS_DATE_OR_VALUE/);
+ assert.throws(()=>run([{...p[0],url:'https://example.com/'},p[1]],make()),/ROW/);
+ assert.throws(()=>run([p[0],p[0]],make()),/ROW/);
+ assert.throws(()=>run([{...p[0],observedAt:'2026-12-18T00:00:00Z'},p[1]],make()),/ROW/);
+ assert.equal(run(p,make(()=>({journal:'PRESENT',snapshotRows:0,missing:[]}))).days[0].outcome,'JOURNAL_RECONCILIATION_REQUIRED');
+ assert.equal(run(p,make(()=>({journal:'NO_RECORD',snapshotRows:20,missing:[]}))).days[0].outcome,'EXISTING_SNAPSHOT_VERIFY_ONLY');
+ assert.equal(run(p,{...make(),inspect:()=>({...state,pending:true})}).outcome,'HELD_FENCE');
+ let passes=0;
+ assert.equal(run(p,{...make(),inspect:()=>({...state,head:++passes})}).outcome,'HELD_SOURCE_MOVED');
+});

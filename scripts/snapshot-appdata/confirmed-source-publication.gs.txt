@@ -4926,3 +4926,67 @@ function _prepareJointYearEndCashCandidate734_(env,cfg,prior,date,backup,io,draf
  return {...candidate,outcome:'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED',
   draftSha,window:plan.window,publicationAuthorized:false};
 }
+
+// Read-only evidence triage for the two reviewed missing valuations. Public
+// display observations are never promoted to scheduled receipts or approvals.
+function _previewKofiaDec1516Recovery734_(input,io){
+ const reject=msg=>{throw Error('KOFIA_RECOVERY_PREVIEW734_'+msg);};
+ const days=['2026-12-15','2026-12-16'];
+ const sourceUrl='https://dis.kofia.or.kr/websquare/index.jsp?w2xPath=/wq/fundann/DISFundStdPrice.xml&divisionId=MDIS01004001000000&serviceId=SDIS01004001000';
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
+ if(!Array.isArray(input)||input.length!==2||!io||['now','hash','inspect','existing'].some(k=>typeof io[k]!=='function'))reject('REQUEST');
+ const now=io.now(), rows=new Map();
+ for(const q of input){
+  const at=Date.parse(q?.observedAt),d=q?.date;
+  if(!days.includes(d)||rows.has(d)||q.url!==sourceUrl||
+     !Number.isFinite(at)||at>now||new Date(at+32400000).toISOString().slice(0,10)<d||
+     typeof q.line!=='string'||q.line.length>250)reject('ROW');
+  const match=q.line.match(/^케이비자산운용 KB밸류포커스소득공제증권전환형자투자신탁\(주식\)S-T 주식형 \d{4}\/\d{2}\/\d{2} [\d,]+ ([\d,]+\.\d{2}) [\d,]+\.\d{2} [\d,]+ [\d,]+ [\d,]+ KR5223AQ0185 A01031 (\d{8})$/u);
+  const nav=Number(match?.[1]?.replace(/,/g,''));
+  if(!match||match[2]!==d.replace(/-/g,'')||!Number.isFinite(nav)||nav<=0)reject('CLASS_DATE_OR_VALUE');
+  rows.set(d,{date:d,isin:'KR5223AQ0185',kofiaCode:'AQ018',standardNav:nav,observedAt:q.observedAt,displaySha:io.hash(c({url:sourceUrl,line:q.line,date:d,observedAt:q.observedAt}))});
+ }
+ const state=io.inspect();
+ if(state?.pending!==false||state.singleWriter!==true)return {outcome:'HELD_FENCE',days:[],publicationAuthorized:false};
+ const out=days.map(d=>{
+  const e=io.existing(d);
+  if(!e||!Array.isArray(e.missing)||!['NO_RECORD','PRESENT'].includes(e.journal)||!Number.isSafeInteger(e.snapshotRows)||e.snapshotRows<0)reject('EVIDENCE');
+  const missing=e.missing.map(x=>({kind:x.kind,reason:x.reason}));
+  return {date:d,publicKbNav:rows.get(d),journal:e.journal,snapshotRows:e.snapshotRows,missing,
+   outcome:e.journal==='PRESENT'?'JOURNAL_RECONCILIATION_REQUIRED':e.snapshotRows>0?'EXISTING_SNAPSHOT_VERIFY_ONLY':
+     missing.length?'HELD_UNVERIFIED_INPUTS':'READ_ONLY_EVIDENCE_AVAILABLE_NOT_APPROVED'};
+ });
+ if(!same(state,io.inspect()))return {outcome:'HELD_SOURCE_MOVED',days:[],publicationAuthorized:false};
+ return {outcome:'KOFIA_RECOVERY_PREVIEW_ONLY',days:out,publicationAuthorized:false};
+}
+
+function _ownerPreviewKofiaDec1516RecoveryGas734_(input){
+ const env=_ownerControlRecordGasEnv1680_(),ports=_confirmedInstalledPorts_(),cfg=ports.cfg;
+ const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),root='confirmed_install_'+cfg.epoch+'_';
+ function fence(){
+  return ports.ownerIo.withVerifiedReadFence(()=>{
+   const owner=ports.ownerIo.readOwnerControl(),value=a.inspect();
+   return {pending:value.pending,source:value.source,head:value.head,control:env.get(root+'control_ref'),
+    plan:env.get(root+'market_source_plan_ref'),journals:['2026-12-15','2026-12-16'].map(d=>env.get(root+'joint_market734_'+d)),
+    singleWriter:owner.ownerVerified===true&&env.projectId()===cfg.projectId&&owner.routeActive===true&&owner.newWritersOpen===true&&owner.legacyExcluded===true};
+  });
+ }
+ const pre=fence();
+ if(pre.pending!==false||pre.singleWriter!==true)return {outcome:'HELD_FENCE',days:[],publicationAuthorized:false};
+ const snapshot=a.io.lock(()=>({prior:a.io.readCommittedInputs(),rows:a.io.readState().rows}));
+ const backup=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy()));
+ if(_confirmedInputCanonical_(_confirmedInputManifest_(snapshot.prior,env.hash).source)!==_confirmedInputCanonical_(pre.source))
+   return {outcome:'HELD_SOURCE_MOVED',days:[],publicationAuthorized:false};
+ let initial=true;
+ return _previewKofiaDec1516Recovery734_(input,{
+  now:()=>env.now(),hash:s=>env.hash(s),
+  inspect(){if(initial){initial=false;return pre;}return fence();},
+  existing(date){
+   const present=env.get(root+'joint_market734_'+date)!==null;
+   const snapshotRows=snapshot.rows.filter(r=>r[0]===date).length;
+   if(present||snapshotRows>0)return {journal:present?'PRESENT':'NO_RECORD',snapshotRows,missing:[]};
+   const r=_inspectJointScheduledCashEvidence734_(env,cfg,snapshot.prior,date,backup);
+   return {journal:'NO_RECORD',snapshotRows,missing:r.missing};
+  }
+ });
+}
