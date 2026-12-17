@@ -953,11 +953,14 @@ function _ownerIndependentMarketGasIo734_(env,calendar){
  // request. This is evidence for a publication review, not authority to
  // advance other components' as-of dates or to publish a new generation.
 function _replayScheduledMarketResult734_(prior,record,job,io,rolling=false){
+ return _replayScheduledMarketResultAgainstAnchor734_(prior,record,job,io,rolling,prior);
+}
+function _replayScheduledMarketResultAgainstAnchor734_(prior,record,job,io,rolling,originalPrior){
  const fail=x=>{throw Error('INDEPENDENT_MARKET_REPLAY_'+x);};
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
  if(!io||['hash','hashBytes','readPrivateRaw','decodeRaw'].some(k=>typeof io[k]!=='function'))fail('PORT');
- const source=_confirmedInputManifest_(prior,io.hash).source;
+ const source=_confirmedInputManifest_(originalPrior,io.hash).source;
  if(!record||record.scope!=='SOURCE_COLLECTION_ONLY'||record.confirmed!==false||
     record.sourceEvidenceVerified!==false||record.outcome!=='SOURCE_ONLY'||!hex(record.receiptSha)||
     !hex(record.planSha)||!same(record.source,source)||!record.job||

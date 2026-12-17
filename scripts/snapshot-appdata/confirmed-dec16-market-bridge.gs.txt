@@ -1,0 +1,189 @@
+// Draft. Caller authenticates immutable plan and source-result bindings
+// and an independently verified 12/16 closeout lineage while fenced.
+function _previewRetainedDec16CloseOnVerifiedAnchor734_(old,current,first,snapshotRows,record,job,io){
+ const date='2026-12-16',c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
+ const source=_confirmedInputManifest_(current,io.hash).source,originalSource=_confirmedInputManifest_(old,io.hash).source;
+ if(!_verifiedFirstManualJointDay734_(first,source,snapshotRows,io.hash)||
+    !same(first.intent.expectedSource,originalSource)||source.sourceGeneration!==originalSource.sourceGeneration+1||
+    record?.job?.kind!=='CLOSE'||record.job.date!==date||job.targetDate!==date||
+    current.inputs.closingPrices.marketDates.KRX!=='2026-12-15'||
+    !['ledger','fundUnits','referenceData'].every(k=>old.inputs[k].contentSha===current.inputs[k].contentSha)||
+    !same(_independentDomesticCloseCodes734_(old,date),_independentDomesticCloseCodes734_(current,date)))
+  return {outcome:'CLOSE_BRIDGE_BASELINE_OR_SCOPE',publicationAuthorized:false};
+ // Do not relabel old source. Actual retained bytes and historical job must
+ // meet the unchanged provider contract; prices are normalized against the
+ // independently verified new anchor. This never issues approval.
+ const r=_replayScheduledMarketResultAgainstAnchor734_(current,record,job,io,false,old);
+ return {outcome:'CLOSE_EXACT_DAY_REPLAY_CANDIDATE',source,originalSource,replay:r,publicationAuthorized:false};
+}
+
+// Read-only holder for exact 12/16 receipt recovery. The active approved
+// job locates the pointer; the receipt's immutable original plan authorizes
+// only its actual old observation. No plan/pointer is rewritten.
+function _resolveDec16OriginalDomestic734_(env,cfg,old,current,first,rows,rawIo){
+ const date='2026-12-16',c=_confirmedInputCanonical_,same=(a,b)=>a!=null&&b!=null&&c(a)===c(b);
+ const hex=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
+ const hold=reason=>({date,outcome:reason,publicationAuthorized:false});
+ if(env.projectId()!==cfg.projectId)return hold('CLOSE_PROJECT');
+ const source=_confirmedInputManifest_(old,env.hash).source;
+ const currentSource=_confirmedInputManifest_(current,env.hash).source;
+ if(!_verifiedFirstManualJointDay734_(first,currentSource,rows,env.hash)||
+    !same(source,first.intent.expectedSource)||old.generation+1!==current.generation)return hold('CLOSE_PREDECESSOR');
+ const root='confirmed_install_'+cfg.epoch+'_',activeRaw=env.get(root+'market_source_plan_ref'),
+  policyRaw=env.get(root+'joint_cash_policy_ref');
+ const active=JSON.parse(activeRaw||'null'),policyRef=JSON.parse(policyRaw||'null');
+ const policy=_jointCashPolicy734_(env,cfg);
+ if(!hex(active?.sha)||!hex(policyRef?.sha)||policy?.body?.planSha!==active.sha||
+    !same(policy.ref,policyRef))return hold('CLOSE_CURRENT_PLAN_NOT_AUTHORIZED');
+ const currentPlan=_readJointCashRecord734_(env,cfg,active,'market-source-plan');
+ const jobs=plan=>Array.isArray(plan?.jobs)?plan.jobs.filter(j=>
+  j.kind==='CLOSE'&&j.handler==='runDailyPortfolioClose1900'&&j.runDate===date&&j.targetDate===date&&
+  j.runDayStatus==='OPEN'&&j.session?.date===date&&j.session?.market==='KRX'&&j.session?.status==='OPEN'&&
+  j.session?.verified===true&&j.nhUnadjustedReviewed===true&&hex(j.session?.evidenceSha)&&
+  hex(j.nhContractSha)&&hex(j.calendarEvidenceSha)):[];
+ const choices=jobs(currentPlan);
+ if(choices.length!==1||currentPlan.ownerReviewed!==true||currentPlan.scope!=='SOURCE_COLLECTION_ONLY')
+  return hold('CLOSE_CURRENT_JOB_MISSING');
+ const currentJob=choices[0],codes=_independentDomesticCloseCodes734_(old,date);
+ if(!codes.length||new Set(codes).size!==codes.length||!same(codes,_independentDomesticCloseCodes734_(current,date)))
+  return hold('CLOSE_ROSTER_CHANGED');
+ const spec={kind:'CLOSE',date,codes,sessionSha:currentJob.session.evidenceSha,nhContractSha:currentJob.nhContractSha};
+ const jobSha=env.hash(c(spec)),receiptKey=root+'market_source_'+jobSha,receiptRaw=env.get(receiptKey);
+ const ref=JSON.parse(receiptRaw||'null');
+ if(!hex(ref?.sha))return hold('CLOSE_ORIGINAL_RECEIPT_MISSING');
+ const r=_readJointCashRecord734_(env,cfg,ref,'market-source-result'),at=r.observedAt;
+ if(!hex(r.planSha)||r.jobSha!==jobSha||!same(r.job,spec)||!same(r.source,source)||
+    r.outcome!=='SOURCE_ONLY'||r.scope!=='SOURCE_COLLECTION_ONLY'||r.confirmed!==false||r.sourceEvidenceVerified!==false||
+    !Number.isSafeInteger(at)||at>env.now()||new Date(at+32400000).toISOString().slice(0,10)!==date||
+    at>=first.verifiedAt)return hold('CLOSE_ORIGINAL_RECEIPT_SCOPE');
+ // The current pilot preserves exactly one approved plan reference. The
+ // same signed owner policy must cover this original observation. If an
+ // old receipt names another plan, do not pick a file with a similar name.
+ const asOf=_jointCashPolicy734_(env,cfg,policyRef,at,false);
+ if(!asOf||asOf.body?.planSha!==r.planSha||r.planSha!==active.sha||!same(asOf.ref,policyRef))
+  return hold('CLOSE_ORIGINAL_POLICY_NOT_BOUND');
+ const originalJobs=choices.filter(j=>j.session.evidenceSha===spec.sessionSha&&j.nhContractSha===spec.nhContractSha);
+ if(originalJobs.length!==1||!Number.isSafeInteger(currentPlan.expiresAt)||at>=currentPlan.expiresAt||
+    (currentPlan.notBefore!=null&&(!Number.isSafeInteger(currentPlan.notBefore)||at<currentPlan.notBefore)))
+  return hold('CLOSE_ORIGINAL_JOB_NOT_BOUND');
+ const originalRef=active;
+ const result=_previewRetainedDec16CloseOnVerifiedAnchor734_(old,current,first,rows,{...r,receiptSha:ref.sha},originalJobs[0],rawIo);
+ if(env.get(root+'market_source_plan_ref')!==activeRaw||env.get(root+'joint_cash_policy_ref')!==policyRaw||
+    env.get(receiptKey)!==receiptRaw)return hold('CLOSE_EVIDENCE_MOVED');
+ if(result.outcome!=='CLOSE_EXACT_DAY_REPLAY_CANDIDATE')return result;
+ return {date,outcome:'CLOSE_ORIGINAL_AND_CURRENT_ANCHOR_VERIFIED',source:currentSource,originalSource:source,
+  originalRef,receiptRef:ref,sessionSha:spec.sessionSha,jobSha,observedAt:at,replay:result.replay,publicationAuthorized:false};
+}
+
+// 12/16 exact-date release candidate only. It produces a replay check, never
+// changes the collected receipt, previous date, control journal, or policy.
+function _previewRetainedDec16FxOnVerifiedAnchor734_(env,cfg,old,current,first,rows,fx,read,io){
+ const date='2026-12-16',anchor='2026-12-15',c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
+ const fail=k=>({date,outcome:k,publicationAuthorized:false});
+ const source=_confirmedInputManifest_(current,env.hash).source;
+ if(!_verifiedFirstManualJointDay734_(first,source,rows,env.hash)||
+    !same(_confirmedInputManifest_(old,env.hash).source,first.intent.expectedSource)||
+    source.sourceGeneration!==old.generation+1)return fail('FX_PREDECESSOR_NOT_VERIFIED');
+ if(fx?.date!==date||!fx.rawRef||!fx.policyRef||(!fx.dateProofRef&&!fx.morningObservationRef)||
+    !fx.observedSource||!same(fx.observedSource,first.intent.expectedSource))return fail('FX_CAPTURE_NOT_BOUND');
+ const prior=current.inputs.fx,origin='KMB_MAR_2026';
+ if(prior.origin!==origin||prior.marketDates.FX!==anchor||!Array.isArray(prior.data)||
+    prior.data.filter(r=>r[0]===anchor&&r[1]==='USD').length!==1||prior.data.some(r=>r[0]>anchor))
+  return fail('FX_CURRENT_ANCHOR_NOT_EXACT');
+ const raw=read(fx.rawRef,'kmb-fx-source');
+ if(raw.target!==date||raw.sourceMode!=='KMB_DATED_HTML_MAR_2026'||raw.provider!==origin||
+    !raw.expectedSource||!same(raw.expectedSource,fx.observedSource)||!Array.isArray(raw.closed))
+  return fail('FX_ORIGINAL_CONTRACT');
+ const bytes=io.decodeRaw(raw.base64);
+ if(!bytes?.length||bytes.length!==raw.responseBytes||bytes.length>8000000||io.hashBytes(bytes)!==raw.rawSha)
+  return fail('FX_ORIGINAL_BYTES');
+ const plan=_planKmbMarCatchup734_(date,prior.data,_decodeKmbDatedEnvelope734_(bytes,date,io),raw.first,raw.closed,date);
+ if(plan.status!=='APPEND_CANDIDATE_ONLY'||plan.candidate?.[0]!==date||plan.candidate?.[1]!=='USD')
+  return fail('FX_EXACT_DAY_APPEND_NOT_PROVEN');
+ const proof={targetDate:date,retainedFxRef:fx.rawRef,historicalPolicyRef:fx.policyRef,historicalDateProofRef:fx.dateProofRef,
+  historicalSource:fx.observedSource,data:prior.data.concat([plan.candidate]),
+  evidence:{origin,marketDates:{...prior.marketDates,FX:date}}};
+ if(fx.morningObservationRef){
+  _verifyJointMorningKmb734_(env,cfg,fx,raw,fx.observedSource,date);
+  proof.morningObservationRef=fx.morningObservationRef;
+ }else{
+  _verifyJointRetainedKmb734_(env,cfg,proof,prior,(ref,k)=>k==='kmb-fx-source'&&same(ref,fx.rawRef)?raw:read(ref,k),io);
+ }
+ return {date,outcome:'FX_EXACT_DAY_REPLAY_CANDIDATE',source,originalSource:fx.observedSource,proof,publicationAuthorized:false};
+}
+
+// Recover the archived INPUT, not a second nonmarket closeout audit.
+// Its exact source must be the baseline recorded in the verified 12/15 journal.
+function _readDec16ArchivedReplayInput734_(env,cfg,backup,archiveIndex,expectedSource){
+ const fail=k=>{throw Error('DEC16_MARKET_ARCHIVE_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>a!=null&&b!=null&&c(a)===c(b);
+ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v),r=archiveIndex?.archiveRef;
+ if(archiveIndex?.date!=='2026-12-16'||!same(archiveIndex.source,expectedSource)||!hex(r?.sha)||
+    !hex(archiveIndex.inputObjectSha)||r.name!=='portfolio-backup-'+cfg.epoch+'-'+r.sha+'.json')fail('REF');
+ const f=backup.read({id:r.id,name:r.name});
+ if(f?.name!==r.name||typeof f.text!=='string'||f.text.length>24000000)fail('FILE');
+ const b=JSON.parse(f.text),p=b?.payload,i=p?.current?.input;
+ if(b.archiveSha!==r.sha||p?.epoch!==cfg.epoch||env.hash(c(p))!==r.sha||i?.sha!==archiveIndex.inputObjectSha||
+    !Array.isArray(p.objects))fail('HASH');
+ const hits=p.objects.filter(x=>same(x.ref,i));
+ if(hits.length!==1||typeof hits[0].text!=='string'||env.hash(hits[0].text)!==i.sha)fail('INPUT_HASH');
+ const decoded=JSON.parse(hits[0].text);
+ if(decoded?.kind!=='input'||decoded.epoch!==cfg.epoch||
+    !same(_confirmedInputManifest_(decoded.value,env.hash).source,expectedSource))fail('INPUT_SOURCE');
+ return decoded.value;
+}
+
+// Existing owner route only; no source collection, register calls, Writer
+// calls, property changes or approval changes in this diagnostic.
+function _ownerPrepareDec16MarketBridgeGas734_(){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
+ if(!cfg||env.projectId()!==cfg.projectId)throw Error('DEC16_MARKET_BRIDGE_PROJECT');
+ const root='confirmed_install_'+cfg.epoch+'_',read=(r,k)=>_readJointCashRecord734_(env,cfg,r,k);
+ const date='2026-12-16',previous='2026-12-15',c=_confirmedInputCanonical_;
+ return env.withUserLock(()=>{
+  const locked={...env,withUserLock:f=>f()},ports=_makeConfirmedInstalledOwnerPorts_(locked);
+  const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+  return ports.ownerIo.withVerifiedReadFence(()=>{
+   const owner=ports.ownerIo.readOwnerControl(),before=a.inspect(),ctlRaw=env.get(root+'control_ref');
+   const existing=env.get(root+'joint_market734_'+date);
+   if(!owner.ownerVerified||!owner.routeActive||!owner.newWritersOpen||!owner.legacyExcluded||
+      before.pending!==false||!ctlRaw||existing!==null)return {outcome:'DEC16_MARKET_BRIDGE_HELD_FENCE',publicationAuthorized:false};
+   const firstRaw=env.get(root+'joint_market734_'+previous),first=JSON.parse(firstRaw||'null');
+   const q=a.io.lock(()=>({prior:a.io.readCommittedInputs(),rows:a.io.readState().rows}));
+   const manifest=_confirmedInputManifest_(q.prior,env.hash).source;
+   const prevRows=q.rows.filter(r=>r[0]===previous);
+   if(q.rows.some(r=>r[0]>=date)||c(manifest)!==c(before.source)||
+      !_verifiedFirstManualJointDay734_(first,manifest,prevRows,env.hash))return {outcome:'DEC16_MARKET_BRIDGE_HELD_PREDECESSOR',publicationAuthorized:false};
+   const backup=ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy());
+   const archiveRaw=env.get(root+'joint_auto_closeout_'+date);
+   const old=_readDec16ArchivedReplayInput734_(env,cfg,backup,JSON.parse(archiveRaw||'null'),first.intent.expectedSource),current=q.prior;
+   const fb=env.get(root+'joint_auto_kmb_'+date),fx=JSON.parse(fb||'null');
+   const summary=(()=>{
+    const result={};
+    const capture=(label,cb)=>{
+     try{
+      const d=cb(); result[label]={status:d.outcome,
+       ...(Number.isSafeInteger(d.observedAt)?{originalObservedAt:d.observedAt}:{}),
+       ...(d.originalRef?.sha?{originalPlanSha:d.originalRef.sha}:{}),
+       ...(d.receiptRef?.sha?{originalReceiptSha:d.receiptRef.sha}:{}),
+       ...(d.replay?.reviewSha?{rawReplaySha:d.replay.reviewSha}:{}),
+       ...(d.proof?{rawReceiptSha:d.proof.retainedFxRef.sha}:{}),
+       ...(d.replay?.extracts?.length?{rowCount:d.replay.extracts.reduce((n,x)=>n+(x.rows?.length||0),0)}:{})};
+     }catch(e){
+      const m=String(e?.message||'');
+      result[label]={status:/^[A-Z0-9_]{1,100}$/.test(m)?m:(e?.name==='TypeError'?'PROVIDER_SHAPE_ERROR':'EVIDENCE_READ_ERROR')};
+     }
+    };
+    capture('close',()=>_resolveDec16OriginalDomestic734_(env,cfg,old,current,first,prevRows,
+     _ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false})));
+    capture('fx',()=>_previewRetainedDec16FxOnVerifiedAnchor734_(env,cfg,old,current,first,prevRows,fx,read,_dec18KmbGasCodec734_()));
+    return {outcome:'DEC16_MARKET_BRIDGE_PREVIEW_ONLY',date,market:result,publicationAuthorized:false};
+   })();
+   const after=a.inspect();
+   if(after.pending!==false||c(after.source)!==c(before.source)||env.get(root+'control_ref')!==ctlRaw||
+      env.get(root+'joint_market734_'+previous)!==firstRaw||env.get(root+'joint_market734_'+date)!==null||
+      env.get(root+'joint_auto_closeout_'+date)!==archiveRaw||env.get(root+'joint_auto_kmb_'+date)!==fb)return {outcome:'DEC16_MARKET_BRIDGE_HELD_SOURCE_RACE',publicationAuthorized:false};
+   return summary;
+  });
+ });
+}
