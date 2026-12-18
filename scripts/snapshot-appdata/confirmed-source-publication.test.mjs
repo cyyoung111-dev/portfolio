@@ -2375,7 +2375,7 @@ for(const pilot of [false,true])test('manual exact recovery authenticates owner,
   fixtureStage:()=>{stages++;return {intent:{}};},fixtureOutcome:()=>{writes++;return {outcome:'FIXTURE_WRITER_HANDOFF'};}});
  const overlay=pilot?readFileSync(new URL('./confirmed-joint-recovery-pilot.gs.txt',import.meta.url),'utf8'):'';
  if(pilot){
-  assert.equal(hash(overlay),'d1a2126f25772d265e3b70dd01d366209f35afb85703bfc143e96d93043209c8');
+  assert.equal(hash(overlay),'9d4c01ceed73076b468d7507427ba2482aa4034dfc27bb1707a73b6ff77d3eb7');
   assert.doesNotMatch(overlay,/_jointYearEndPolicy734_|_jointOutstandingCashDates734_/);
  }
  vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8')+'\n'+overlay+
@@ -2511,3 +2511,148 @@ for(const [label,mut,reason] of [
  ['now cannot precede witnessed time',x=>x.now=t('2026-12-18T00:03:00'),'TIME_GAP'],
 ])test(label,()=>{const x=p();mut(x);const o=check(x);assert.equal(o.verified,false);assert.equal(o.reason,reason);});
 }
+
+test('exact Dec17 anchor uses the archived original and actual predecessor journal, not a fabricated midnight flag',()=>{
+ const read=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8'), local=vm.createContext({});
+ vm.runInContext(read('independent-writer-gate')+'\n'+read('confirmed-input-manifest')+'\n'+read('confirmed-source-publication'),local);
+ const target='2026-12-17',previous='2026-12-16',cfg={epoch:'synthetic',projectId:'test-project',cloudAppId:'test-app',packageSha:hash('package')};
+ const old=fixture().initial, current=clone(old);current.generation++;
+ const from=manifest(old).source,to=manifest(current).source,controlSha=hash('control'),previousRows=[[previous,'verified row']];
+ const journal={state:'VERIFIED_READBACK',publicationSha:hash('verified publication'),verifiedAt:Date.parse('2026-12-17T23:32:14+09:00'),
+  intent:{date:previous,expectedSource:from,nextSource:to,impacts:[{date:previous,rowsSha:hash(canonical(previousRows))}]}};
+ const oldInput=canonical({epoch:cfg.epoch,kind:'input',value:old}),inputRef={sha:hash(oldInput)};
+ const payload={epoch:cfg.epoch,current:{input:inputRef},objects:[{ref:inputRef,text:oldInput}]};
+ const archiveSha=hash(canonical(payload)),archiveRef={sha:archiveSha,id:'test backup',name:'immutable-backup'};
+ const archive={source:from,date:target,capturedAt:Date.parse('2026-12-17T22:27:00+09:00'),inputObjectSha:inputRef.sha,archiveRef};
+ const root='confirmed_install_'+cfg.epoch+'_',p={},now=Date.parse('2026-12-18T18:25:00+09:00');
+ const plan={...cfg,kind:'market-source-plan',jobs:[{kind:'CLOSE',handler:'runDailyPortfolioClose1900',runDayStatus:'OPEN',targetDate:target,runDate:target}]};
+ const planText=JSON.stringify(plan),planSha=hash(planText),planRef={id:'plan-record-123456789',name:'portfolio-owner-'+cfg.epoch+'-market-source-plan-'+planSha+'.json',sha:planSha};
+ p[root+'control_ref']=JSON.stringify({sha:controlSha});p[root+'market_source_plan_ref']=JSON.stringify(planRef);
+ p[root+'joint_market734_'+previous]=JSON.stringify(journal);p[root+'joint_auto_closeout_'+target]=JSON.stringify(archive);
+ const env={get:k=>p[k]??null,hash,now:()=>now,projectId:()=>cfg.projectId,readAppData:()=>({name:planRef.name,text:planText})};
+ const a={io:{lock:fn=>fn(),readState:()=>({rows:previousRows})}};
+ const verified=()=>local._verifiedJointRecoveryPredecessor734_(env,cfg,a,{sha:controlSha},{prior:current,dates:[previous]},target);
+ const authority={pending:false,singleWriter:true,priorAttempt:'NOT_STARTED',controlSha};
+ let backupText=JSON.stringify({archiveSha,payload});
+ const backup={read:()=>({name:archiveRef.name,text:backupText})};
+ const open=(direct,v=verified(),state=authority)=>local._openJointGenerationRebind734_(env,cfg,current,target,backup,state,to,v,direct);
+ assert.equal(open(false),null,'normal scheduler still needs midnight witness');
+ const good=open(true);
+ assert.equal(good.anchor.mode,'EXACT_DEC17_ARCHIVE_REPLAY_734');
+ assert.equal(good.anchor.previousDate,previous);
+ assert.equal(good.seal,null);
+ assert.equal(good.anchor.witnessSha,undefined);
+ assert.equal(good.stable(),true);
+ assert.equal(open(true,null),null);
+ assert.equal(open(true,verified(),{...authority,priorAttempt:'UNCERTAIN'}),null);
+ p[root+'joint_market734_'+previous]=JSON.stringify({...journal,state:'STARTED'});
+ assert.equal(good.stable(),false);
+ assert.equal(open(true),null);
+ p[root+'joint_market734_'+previous]=JSON.stringify(journal);
+ previousRows[0][1]='unexpected changed stored row';assert.equal(open(true),null);
+ previousRows[0][1]='verified row';
+ backupText=JSON.stringify({archiveSha,payload:{...payload,corrupted:true}});assert.equal(open(true),null);
+ assert.equal(Object.hasOwn(p,root+'joint_auto_closeout_'+target+'_continuity'),false);
+});
+
+test('direct evidence permits only an exact-date six-input preview and fails closed on drift',()=>{
+ const f=fixture(),prior=clone(f.initial),target='2026-12-17',controlSha=hash('active control');
+ const prices=prior.inputs.closingPrices;prices.asOf='2026-12-16';prices.marketDates.US='2026-12-16';
+ prices.data.push(['2026-12-16','NVDA','US stock',6,'','NH_CLOSE']);prices.contentSha=hash(canonical(prices.data));
+ const source=manifest(prior).source;
+ const mode='EXACT_DEC17_ARCHIVE_REPLAY_734',basis=hash('verified archive inputs');
+ const anchor={mode,previousDate:'2026-12-16',currentSource:source,oldSource:{sourceGeneration:source.sourceGeneration-1,manifestSha:hash('old')},
+  archiveBasisSha:basis,publicationSha:hash('pub'),predecessorRowsSha:hash('stored rows')};
+ const proof={verified:true,mode,date:target,proofSha:hash(canonical(anchor)),archiveSha:hash('archive'),source,controlSha};
+ const d={date:target,source,missing:[],refs:[
+  {kind:'closingPrices',ref:{sha:hash('close')},rows:[[target,'005930','Domestic',125,'','NH_CLOSE']],sourceRebinding:anchor},
+  {kind:'F00001',ref:{sha:hash('nav1')},rows:[],unchanged:true},
+  {kind:'F00002',ref:{sha:hash('nav2')},rows:[],unchanged:true}]};
+ for(const r of d.refs)r.rowsSha=hash(canonical(r.rows));
+ const keys=['ledger','fundUnits','referenceData'],continuity={date:target,source,archiveRef:{sha:proof.archiveSha},
+  sourceRebinding:anchor,originalSource:anchor.oldSource,components:Object.fromEntries(keys.map(k=>[k,{sha:prior.inputs[k].contentSha}]))};
+ const fx=prior.inputs.fx.data.concat([[target,'USD',1410,'synthetic-official-fx','MAR']]);
+ const p={date:target,source,missing:[],continuity,components:{...Object.fromEntries(keys.map(k=>[k,{status:'UNCHANGED_VERIFIED',data:prior.inputs[k].data,contentSha:prior.inputs[k].contentSha,sourceRebinding:anchor}])),
+  fx:{status:'CHANGED_VERIFIED',data:fx,sourceRebinding:anchor,proof:{retainedFxRef:{sha:hash('fx')},data:fx,evidence:{origin:prior.inputs.fx.origin,marketDates:{FX:target}}}}}};
+ let authority={source,controlSha,pending:false,singleWriter:true,priorAttempt:'NOT_STARTED',snapshotDates:['2026-12-16']};
+ const env={hash,now:()=>Date.parse('2026-12-18T18:50:00+09:00')};
+ const io={inspect:()=>authority,exactDec17ArchiveReplay:true,verifyCloseoutContinuity:()=>proof,calculate:ctx._makeConfirmedFinancialCalculator_()};
+ const go=(extra={})=>ctx._prepareJointScheduledCashCandidate734_(env,{},prior,target,{}, {...io,...extra},()=>d,()=>p);
+ const result=go();
+ assert.equal(result.outcome,'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED');assert.equal(result.publicationAuthorized,false);
+ assert.equal(result.continuity.coveredThrough,undefined);assert.equal(Object.keys(result.proofs).length,6);
+ assert.equal(go({exactDec17ArchiveReplay:false}).missing[0].reason,'EXACT_ARCHIVE_REPLAY_UNVERIFIED');
+ assert.equal(go({verifyCloseoutContinuity:()=>({...proof,coveredThrough:env.now()})}).missing[0].reason,'EXACT_ARCHIVE_REPLAY_UNVERIFIED');
+ p.components.fundUnits.sourceRebinding={...anchor,archiveBasisSha:hash('unrelated')};
+ assert.equal(go().missing[0].reason,'EXACT_ARCHIVE_REPLAY_UNVERIFIED');
+ p.components.fundUnits.sourceRebinding=anchor;
+ d.missing=[{kind:'F00001',reason:'SOURCE_RECEIPT_MISSING'}];assert.equal(go().missing[0].reason,'SOURCE_RECEIPT_MISSING');d.missing=[];
+ authority={...authority,priorAttempt:'UNCERTAIN'};assert.throws(go,/FENCE/);
+ assert.equal(f.writes(),0);
+});
+
+test('the old scheduled policy cannot substitute for separate owner approval of an exact Dec17 write',()=>{
+ const cfg={epoch:'synthetic',projectId:'isolated',cloudAppId:'test-app',packageSha:hash('package')};
+ const now=Date.parse('2026-12-18T18:40:00+09:00');
+ const proposal={date:'2026-12-17',policySha:hash('policy'),controlSha:hash('control'),candidateSha:hash('candidate'),impactSha:hash('impact'),expectedSource:{sourceGeneration:9,manifestSha:hash('active')}};
+ const policy={ref:{sha:proposal.policySha},body:{expiresAt:now+300000}};
+ const kind='joint-dec17-execution-approval-734',body={...cfg,...proposal,kind,scope:'OWNER_EXACT_DEC17_ARCHIVE_REPLAY_WRITE_734',ownerApproved:true,
+  approvalReceipt:'issue734-comment-1234567890',approvedAt:now-10,expiresAt:now+100000};
+ const invoke=(v=body,expected=proposal,at=now,active=true)=>{
+  const text=JSON.stringify(v),sha=hash(text),ref={sha,id:'signed-owner-approval-test',name:'portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json'};
+  const env={hash,now:()=>now,readAppData:()=>({name:ref.name,text})};
+  return ctx._verifyExactDec17ExecutionApproval734_(env,cfg,ref,expected,at,policy,active);
+ };
+ assert.equal(invoke(),true);
+ for(const bad of [{ownerApproved:false},{approvalReceipt:'old policy'},{date:'2026-12-18'},{expiresAt:now-1},
+  {controlSha:hash('another')},{approvedAt:now+1},{expectedSource:{...proposal.expectedSource,sourceGeneration:10}}])
+  assert.throws(()=>invoke({...body,...bad}),/JOINT_DEC17_EXECUTION_APPROVAL/);
+ const request={scope:'OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734',mode:'EXECUTE',date:proposal.date,expectedSource:proposal.expectedSource,
+  policySha:proposal.policySha,controlSha:proposal.controlSha,evidenceSha:proposal.candidateSha,impactSha:proposal.impactSha};
+ const state={pending:false,source:proposal.expectedSource},ctl={sha:proposal.controlSha};
+ assert.throws(()=>ctx._assertManualJointDec17Request734_(request,now,state,ctl,policy),/OWNER_SCOPE/);
+ assert.doesNotThrow(()=>ctx._assertManualJointDec17Request734_({...request,mode:'INSPECT'},now,state,ctl,policy));
+});
+
+for(const deployedPilot of [false,true])test('exact Dec17 preview and execute share the existing guarded Writer handoff ('+(deployedPilot?'pilot':'prototype')+')',()=>{
+ const day='2026-12-17',scope='OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734',mode='EXACT_DEC17_ARCHIVE_REPLAY_734';
+ const now=Date.parse('2026-12-18T18:45:00+09:00'),cfg={epoch:'synthetic',projectId:'project'};
+ const controlSha=hash('active control'),policySha=hash('existing policy'),evidenceSha=hash('exact data proof'),impactSha=hash('exact impact');
+ const source={sourceGeneration:9,manifestSha:hash('verified current')},approval={sha:hash('separate owner approval')};
+ const policy={ref:{sha:policySha},body:{expiresAt:now+3600000}};
+ let state=null,stages=0,handoffs=0,asOwner=true,ready=true,natural=false;
+ const props=k=>k==='confirmed_install_config_v1'?JSON.stringify(cfg):k.endsWith('control_ref')?JSON.stringify({sha:controlSha}):
+   k.endsWith('market_source_plan_ref')?'{}':k.endsWith('joint_market734_'+day)&&state!==null?JSON.stringify(state):null;
+ const local=vm.createContext({_confirmedInputCanonical_:canonical,
+  _ownerControlRecordGasEnv1680_:()=>({projectId:()=>cfg.projectId,now:()=>now,withUserLock:fn=>fn(),get:props,hash}),
+  _makeConfirmedInstalledOwnerPorts_:()=>({ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({
+   ownerVerified:asOwner,routeActive:true,newWritersOpen:true,legacyExcluded:true}),openExternalBackup:()=>({}),readBackupPolicy:()=>({})},
+   operatingIo:{readOwnerCredential:()=>({})}}),
+  _openConfirmedPortfolioGasRuntime_:()=>({}),_makeConfirmedInputAuthority_:()=>({inspect:()=>({source,pending:false}),io:{}}),_confirmedInputGasPort_:()=>({}),
+  _confirmExistingSnapshotTrigger_:()=>{natural=true;},fixtureImpact:()=>true,
+  fixturePolicy:()=>policy,fixtureOutstanding:()=>state?[day]:[],fixtureRecord:()=>({}),fixtureDue:()=>[day],
+  fixtureCandidate:(_e,_c,_a,_ctl,date,_backup,_review,v)=>{
+   if(natural){assert.ok(!v?.exactDec17ArchiveReplay);return {outcome:'HELD',missing:[]};}
+   assert.equal(v.exactDec17ArchiveReplay,true);
+   return ready?{outcome:'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED',date,controlSha,source,evidenceSha,impactSha,continuity:{mode}}:{outcome:'HELD',missing:[{kind:'F00001',reason:'SOURCE_RECEIPT_MISSING'}]};
+  },
+  fixtureStage:(_e,_c,p,candidate)=>{assert.equal(p.executionApprovalRef.sha,approval.sha);assert.equal(candidate.date,day);stages++;return {intent:{date:day}};},
+  fixtureOutcome:(d,intent)=>{assert.equal(d,day);assert.equal(intent.date,day);handoffs++;return {outcome:'SYNTHETIC_EXISTING_WRITER_HANDOFF'};}});
+ const get=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
+ vm.runInContext(get('confirmed-source-publication')+(deployedPilot?'\n'+get('confirmed-joint-recovery-pilot'):'')+
+  '\n_dec18VerifyCurrentImpact734_=fixtureImpact;_jointCashPolicy734_=fixturePolicy;_jointOutstandingCashDates734_=fixtureOutstanding;'+
+  '_readJointCashRecord734_=fixtureRecord;_jointDuePilotCashDates734_=fixtureDue;_prepareJointScheduledLiveCandidate734_=fixtureCandidate;'+
+  '_stageJointCashScheduledReview734_=fixtureStage;_runJointScheduledOutcome734_=fixtureOutcome;',local);
+ const inspect=()=>local._ownerResumeExactDec17JointGas734_({scope,date:day,mode:'INSPECT'});
+ const execute=(patch={})=>local._ownerResumeExactDec17JointGas734_({scope,date:day,mode:'EXECUTE',expectedSource:source,
+  controlSha,policySha,evidenceSha,impactSha,executionApprovalRef:approval,...patch});
+ asOwner=false;assert.throws(inspect,/CLOCK_FENCE/);asOwner=true;
+ assert.equal(inspect().outcome,'JOINT_DEC17_VERIFIED_CANDIDATE_NO_WRITE');
+ assert.equal(execute({impactSha:hash('changed')}).outcome,'JOINT_DEC17_EVIDENCE_CHANGED_NO_WRITE');
+ assert.throws(()=>execute({executionApprovalRef:null}),/OWNER_SCOPE/);
+ ready=false;assert.equal(execute().outcome,'JOINT_CASH_EVIDENCE_HELD');ready=true;
+ state={state:'STARTED'};assert.equal(execute().outcome,'JOINT_DEC17_SEQUENCE_HELD');state=null;
+ assert.equal(local._ownerExecuteJointScheduledCashGas734_('runPortfolioMorningKrxBackfill0845',{}).outcome,'JOINT_CASH_EVIDENCE_HELD');natural=false;
+ assert.equal(stages,0);assert.equal(handoffs,0);
+ assert.equal(execute().outcome,'SYNTHETIC_EXISTING_WRITER_HANDOFF');assert.equal(stages,1);assert.equal(handoffs,1);
+});
