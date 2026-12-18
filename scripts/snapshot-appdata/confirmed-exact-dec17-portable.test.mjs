@@ -86,7 +86,8 @@ function fixture(edit={}){
  const archivedPayload={schema:1,epoch,current:{epoch,input:inputRef},evidence:{pending:false},objects:[{ref:inputRef,text}]};
  const archiveSha=h(archivedPayload),archiveRef={id:'offline-private-archive-8',sha:archiveSha,name:'portfolio-backup-'+epoch+'-'+archiveSha+'.json'};
  archiveFiles.set(archiveRef.id,{name:archiveRef.name,text:JSON.stringify({archiveSha,payload:archivedPayload})});
- const predecessor={date:previous,expectedSource:oldSource,nextSource:source,publicationSha:hash('prior publication'),rowsSha:hash('prior rows')};
+ const predecessorRows=[[previous,'synthetic precedent']];
+ const predecessor={date:previous,expectedSource:oldSource,nextSource:source,publicationSha:hash('prior publication'),rowsSha:h(predecessorRows)};
  const archiveBasis={date,archiveRef,inputRef:edit.inputRef?{...inputRef,...edit.inputRef}:inputRef,planRef:plan,predecessor,
   inputs:nonMarket.map(k=>[k,parts[k].sha,parts[k].sha])};
  const controlSha=hash('control');
@@ -114,23 +115,29 @@ function fixture(edit={}){
   date,scope:'OWNER_EXACT_DEC17_ARCHIVE_REPLAY_WRITE_734',ownerApproved:true,approvalReceipt:'issue734-comment-1234567',
   approvedAt:acceptedAt-1e4,expiresAt,policySha:policy.sha,controlSha,candidateSha,impactSha,expectedSource:source,...edit.approval});
  const extractRefs=Object.values(references).flat(),dataSha=h(data),evidenceSha=h(evidence);
- const evidenceRef=record('joint-cash-evidence-734',{date,policyRef:policy,controlSha,source,nextSource,acceptedAt,
-  candidateSha,impactSha,proofs,continuity,closeoutArchive,extractRefs,dataSha,evidenceSha,executionApprovalRef:approval});
+ const evidenceRef=record('joint-cash-evidence-734',{date,policyRef:policy,controlSha,source,nextSource,...(edit.preAdmission?{reviewOnlyPreview:true}:{acceptedAt,executionApprovalRef:approval}),
+  candidateSha,impactSha,proofs,continuity,closeoutArchive,extractRefs,dataSha,evidenceSha});
  const targets=[{date,route:'DEVICE',source:nextSource,confirmed:true,reviewSha:evidenceRef.sha}];
- const review=record('publication-review',{ownerReviewed:false,sourceEvidenceVerified:true,approvalOrigin:'JOINT_CASH_SCHEDULED_OWNER_POLICY',
-  data,evidence,targets,expectedSource:source,expiresAt,
-  policyApproval:{lane,sourceKind:'JOINT_CASH',date,archiveProofSha:continuity.proofSha,expectedSource:source,nextSource,acceptedAt,
-   planSha:plan.sha,policyRef:policy,executionApprovalRef:approval,jointEvidenceRef:evidenceRef,controlSha,candidateSha,impactSha,
-   extractRefs,dataSha,evidenceSha,targetsSha:h(targets)}});
+ const binding={lane,sourceKind:'JOINT_CASH',date,archiveProofSha:continuity.proofSha,expectedSource:source,nextSource,
+  planSha:plan.sha,policyRef:policy,jointEvidenceRef:evidenceRef,controlSha,candidateSha,impactSha,
+  extractRefs,dataSha,evidenceSha,...(edit.preAdmission?{}:{targetsSha:h(targets)})};
+ const review=record(edit.preAdmission?'joint-dec17-review-only-seal-734':'publication-review',{
+  data,evidence,expectedSource:source,expiresAt,
+  ...(edit.preAdmission?{scope:'EXACT_DEC17_INDEPENDENT_BACKUP_ONLY_734',publicationAuthorized:false,sealedAt:acceptedAt,previewBinding:binding}:
+   {targets,ownerReviewed:false,sourceEvidenceVerified:true,approvalOrigin:'JOINT_CASH_SCHEDULED_OWNER_POLICY',policyApproval:{...binding,acceptedAt,executionApprovalRef:approval}})});
  const io={hash:ioHash,hashBase64:x=>hash(Buffer.from(x,'base64')),assertStable(){},
   roots:[review],read:r=>objects.get(r.id),resolveMarketReceipt:(jobSha,sha)=>jobSha===hash('kb job')&&sha===kbResult.sha?kbResult:jobSha===hash('close job')&&sha===closeResult.sha?closeResult:null};
  const backup={create(name,text){const id='offline-backup-object-'+(++writes);
   archiveFiles.set(id,{name,text});return {id,name};},read:r=>archiveFiles.get(r.id)};
- const write=()=>ctx._writeConfirmedPortableEvidencePlan734_(cfg,hash('damaged-day future archive'),{source:nextSource},backup,io,
+ const currentArchivePayload={synthetic:true,source,rows:predecessorRows},currentArchiveSha=h(currentArchivePayload);
+ const financial={id:'offline-current-financial-9',name:'portfolio-backup-'+epoch+'-'+currentArchiveSha+'.json',sha:currentArchiveSha};
+ archiveFiles.set(financial.id,{name:financial.name,text:JSON.stringify({archiveSha:currentArchiveSha,payload:currentArchivePayload})});
+ const write=()=>ctx._writeConfirmedPortableEvidencePlan734_(cfg,edit.preAdmission?financial.sha:hash('damaged-day future archive'),
+  {source:edit.preAdmission?source:nextSource},backup,io,
   ctx._confirmedPortableEvidencePlan734_(cfg,io.roots,io));
  const read=manifest=>ctx._openConfirmedPortableEvidence734_(cfg,manifest,backup,io);
  return {ctx,io,backup,write,read,archiveFiles,failed,approval,hanwha,review,evidenceRef,
-  writes:()=>writes,manifest:()=>JSON.parse(backup.read(write().ref).text),archiveRef};
+  financial,currentArchivePayload,predecessorRows,record,writes:()=>writes,manifest:()=>JSON.parse(backup.read(write().ref).text),archiveRef};
 }
 
 test('offline exact Dec17 graph round-trip keeps all evidence without midnight or financial writes',()=>{
@@ -176,4 +183,182 @@ test('restore cannot downgrade verification by omitting the optional old manifes
 test('exact route may preserve the verified older close receipt instead of inventing a current extract',()=>{
  const f=fixture({oldClose:true});
  assert.equal(f.read(f.manifest()).complete,true);
+});
+
+function preAdmission(){
+ const fixtureState=fixture({preAdmission:true});
+ const f=fixtureState,view=f.write(),manifestRef={...view.ref,sha:view.result.manifestSha};
+ vm.runInContext(readFileSync(new URL('./confirmed-exact-dec17-admission-preview.gs.txt',import.meta.url),'utf8'),f.ctx);
+ // Exercise the real portable evidence re-reader, including independent old
+ // archive bytes. The pre-existing financial restore materialization is injected
+ // here to keep all synthetic private ledger fields out of the fixture.
+ f.ctx._openConfirmedPortableBackup_=(a,hash)=>{
+  assert.equal(hash(f.ctx._confirmedInputCanonical_(a.payload)),a.archiveSha);
+  return {archiveSha:a.archiveSha,readOnly:true,head:{revision:20},evidence:{current:{source:a.payload.source}},
+   snapshot:{source:a.payload.source,rows:a.payload.rows}};
+ };
+ const review=JSON.parse(f.io.read(f.review).text),e=JSON.parse(f.io.read(f.evidenceRef).text);
+ const candidate={archiveSupplementPreviewOnly:true,publicationAuthorized:false,date,source:e.source,nextSource:e.nextSource,
+  proofs:e.proofs,continuity:e.continuity,closeoutArchive:e.closeoutArchive,controlSha:e.controlSha,
+  evidenceSha:e.candidateSha,impactSha:e.impactSha,data:review.data,evidence:review.evidence};
+ const policySha=review.previewBinding.policyRef.sha;
+ assert.ok(!f.read(JSON.parse(f.backup.read(manifestRef).text)).objects.some(o=>o.ref.sha===f.approval.sha));
+ const approvedRef=f.record('joint-dec17-execution-approval-734',{scope:'OWNER_EXACT_DEC17_ARCHIVE_REPLAY_WRITE_734',ownerApproved:true,
+  approvalReceipt:'issue734-comment-12345678',date,expectedSource:source,controlSha:candidate.controlSha,candidateSha:candidate.evidenceSha,
+  impactSha:candidate.impactSha,policySha,backupSealRef:f.review,backupManifestRef:manifestRef,approvedAt:acceptedAt+100,expiresAt:acceptedAt+500000});
+ const req={scope:'OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734',date,mode:'EXECUTE',expectedSource:candidate.source,
+  controlSha:candidate.controlSha,evidenceSha:candidate.evidenceSha,impactSha:candidate.impactSha,policySha,executionApprovalRef:approvedRef};
+ const refs={manifest:manifestRef,financial:f.financial};
+ const io={...f.io,readOwnerApproval:f.io.read,inspect:()=>({head:{revision:20},pending:false,singleWriter:true,priorAttempt:'NOT_STARTED',source,controlSha:req.controlSha}),
+  now:()=>acceptedAt+1000};
+ const run=()=>f.ctx._inspectExactDec17ArchivedAdmission734_(cfg,req,candidate,refs,f.backup,io);
+ return {f,req,candidate,refs,io,run};
+}
+
+test('sealed review-only proof matches exact separate approval and current pre-publication archive without writes',()=>{
+ const p=preAdmission(),writes=p.f.writes(),r=p.run();
+ assert.equal(r.outcome,'JOINT_DEC17_ARCHIVED_PRECHECK_VERIFIED_NO_WRITE');
+ assert.equal(r.executionApprovalSha,p.req.executionApprovalRef.sha);
+ assert.equal(r.writerInvoked,false);assert.equal(r.financialWrite,false);
+ assert.equal(p.f.writes(),writes);
+});
+
+test('pre-admission rejects expiry, intervening Writer, remapped candidate and missing reviewed archive',()=>{
+ for(const modify of [
+  p=>p.io.now=()=>acceptedAt+9e5,
+  p=>{let n=0;const original=p.io.inspect;p.io.inspect=()=>({...original(),priorAttempt:n++?'UNCERTAIN':'NOT_STARTED'});},
+  p=>p.candidate.nextSource={sourceGeneration:11,manifestSha:digest('wrong generation')},
+  p=>p.f.archiveFiles.delete(p.refs.financial.id),
+  p=>p.req.executionApprovalRef={...p.req.executionApprovalRef,id:'wrong-owner-opaque-id'},
+  p=>p.f.ctx._openConfirmedPortableBackup_=()=>({archiveSha:p.refs.financial.sha,readOnly:true,head:{revision:20},evidence:{current:{source}},snapshot:{source,rows:[[previous,'not actually read back']]}}),
+  p=>p.req.mode='INSPECT'
+ ]){
+  const p=preAdmission();const writes=p.f.writes();modify(p);
+  const r=p.run();assert.equal(r.outcome,'JOINT_DEC17_BACKUP_NOT_ADMITTED_NO_WRITE');assert.equal(r.writerInvoked,false);
+  assert.equal(p.f.writes(),writes);
+ }
+});
+
+test('separate immutable approval cannot precede seal or bind a substituted seal/manifest',()=>{
+ for(const mutation of [
+  {approvedAt:acceptedAt-1},
+  {backupSealRef:{id:'different-immutable-seal',sha:digest('different seal')}},
+  {backupManifestRef:{id:'different-independent-manifest',sha:digest('different manifest')}}
+ ]){
+  const p=preAdmission(),original=JSON.parse(p.f.io.read(p.req.executionApprovalRef).text);
+  p.req.executionApprovalRef=p.f.record('joint-dec17-execution-approval-734',{...original,...mutation});
+  const r=p.run();
+  assert.equal(r.reason,'SEPARATE_OWNER_APPROVAL_BINDING');assert.equal(r.writerInvoked,false);
+ }
+});
+
+function sealRuntime(){
+ const p=preAdmission(),{f,candidate,refs}=p;
+ vm.runInContext(readFileSync(new URL('./confirmed-exact-dec17-seal-runtime.gs.txt',import.meta.url),'utf8'),f.ctx);
+ // Reuse the actual source evidence collector, portable serializer and restore
+ // against synthetic private storage. The human authorization is synthetic only.
+ const props=new Map(),hash=f.io.hash,h=f.ctx._confirmedInputCanonical_;
+ const env={hash,now:()=>acceptedAt,projectId:()=>cfg.projectId,get:k=>props.get(k)??null,set:(k,v)=>props.set(k,v)};
+ const policy={ref:JSON.parse(f.io.read(f.review).text).previewBinding.policyRef,body:{expiresAt:acceptedAt+3e6}};
+ policy.body.planSha=candidate.closeoutArchive.archiveBasis.planRef.sha;
+ const req={scope:'OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734',mode:'PREPARE_SEAL',date,expectedSource:source,
+  controlSha:candidate.controlSha,policySha:policy.ref.sha,evidenceSha:candidate.evidenceSha,impactSha:candidate.impactSha,backupOnlyReceipt:'issue734-comment-7654321'};
+ const head={revision:20};
+ const inspect=()=>({head,source,ownerVerified:true,pending:false,singleWriter:true,priorAttempt:'NOT_STARTED',controlSha:candidate.controlSha});
+ const ports={inspect,readPredecessorRows:()=>f.predecessorRows,issue:f.record,
+  backupCurrent:actual=>{assert.deepEqual(actual,head);return {archiveSha:f.financial.sha,ref:f.financial,
+   head,evidence:{current:{source}},backupReadback:true,restoreReadOnly:true};},
+  backupEvidence:(sealRef,sha,head,assertStable)=>{
+   const io={...f.io,assertStable};
+   return f.ctx._writeConfirmedPortableEvidencePlan734_(cfg,sha,head,f.backup,io,
+    f.ctx._confirmedPortableEvidencePlan734_(cfg,[sealRef],io));
+  },
+  readSealed(refs){
+   const m=JSON.parse(f.backup.read(refs.manifest).text),restored=f.read(m);
+   assert.equal(restored.readOnly,true);assert.equal(restored.financialArchiveSha,refs.financial.sha);
+   const financial=JSON.parse(f.backup.read(refs.financial).text);
+   assert.equal(financial.archiveSha,refs.financial.sha);
+   const seal=restored.objects.map(x=>({ref:x.ref,v:JSON.parse(x.text)})).find(x=>x.v.kind==='joint-dec17-review-only-seal-734');
+   return {verified:true,sealRef:seal.ref,candidateSha:seal.v.previewBinding.candidateSha,impactSha:seal.v.previewBinding.impactSha,
+    expectedSource:seal.v.previewBinding.expectedSource};
+  }};
+ return {p,f,candidate,env,policy,req,ports,props,run:()=>f.ctx._prepareExactDec17SealBackup734_(env,cfg,req,candidate,policy,ports)};
+}
+
+test('explicit owner-only prepare writes one verified backup seal, with no targets, approval, or financial Writer',()=>{
+ const s=sealRuntime(),initial=s.f.writes(),r=s.run(),after=s.f.writes();
+ assert.equal(r.outcome,'JOINT_DEC17_BACKUP_SEAL_VERIFIED_NO_FINANCIAL_WRITE');assert.equal(r.financialWrite,false);
+ assert.equal(r.writerInvoked,false);assert.ok(after>initial);
+ const seal=JSON.parse(s.f.io.read(r.sealRef).text);
+ assert.equal(seal.publicationAuthorized,false);assert.equal(seal.targets,undefined);assert.equal(seal.previewBinding.executionApprovalRef,undefined);
+ assert.equal(s.run().reused,true);assert.equal(s.f.writes(),after);
+ const active=[...s.props.keys()];assert.equal(active.length,1);assert.match(active[0],/joint_dec17_backup_only_/);
+});
+
+test('owner prepare refuses wrong project, mismatching predecessor and existing Writer before backup writes',()=>{
+ for(const change of [
+  s=>s.env.projectId=()=> 'wrong',
+  s=>s.ports.readPredecessorRows=()=>[[previous,'wrong actual rows']],
+  s=>{const o=s.ports.inspect;s.ports.inspect=()=>({...o(),priorAttempt:'UNCERTAIN'});},
+  s=>s.req.mode='EXECUTE',
+  s=>s.req.backupOnlyReceipt='none'
+ ]){
+  const s=sealRuntime(),writes=s.f.writes();change(s);
+  assert.throws(s.run,/SEAL_(SCOPE|PREDECESSOR|OWNER_FENCE)/);assert.equal(s.props.size,0);assert.equal(s.f.writes(),writes);
+ }
+});
+
+test('backup-only ambiguous or revoked readback cannot be repeated or admitted',()=>{
+ const s=sealRuntime(),backupEvidence=s.ports.backupEvidence;s.ports.backupEvidence=(...args)=>{backupEvidence(...args);throw Error('UNCERTAIN_EXTERNAL_CREATE');};
+ assert.throws(s.run,/UNCERTAIN_EXTERNAL_CREATE/);
+ const after=s.f.writes();
+ assert.equal(s.run().reason,'BACKUP_ATTEMPT_ALREADY_PRESENT');assert.equal(s.f.writes(),after);
+ const t=sealRuntime(),r=t.run();
+ t.f.archiveFiles.delete(r.refs.manifest.id);
+ assert.throws(t.run);assert.equal(t.props.size,1);
+});
+
+test('unmodified global exact request guard continues to reject PREPARE_SEAL on the old operating pilot',()=>{
+ const sourceText=readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8');
+ const guard=sourceText.slice(sourceText.indexOf('function _assertManualJointDec17Request734_'),sourceText.indexOf('function _ownerResumeExactDec17JointGas734_'));
+ const s=sealRuntime();vm.runInContext(guard,s.f.ctx);
+ assert.throws(()=>s.f.ctx._assertManualJointDec17Request734_(s.req,acceptedAt,{pending:false,source},{sha:s.req.controlSha},s.policy),/OWNER_SCOPE/);
+});
+
+test('installed adapter exports through the owner backup policy revision-one seed, never the current head as seed',()=>{
+ const s=sealRuntime(),seed={epoch,revision:1},head={epoch,revision:20},expected={sha:s.req.controlSha};
+ let invoked=0,policyReads=0;
+ s.f.ctx._saveConfirmedPortableBackup_=(authority,actualSeed,actualHead,store,hash)=>{
+  assert.equal(authority,source);assert.equal(actualSeed,seed);assert.equal(actualHead,head);
+  assert.equal(store,s.f.backup);assert.equal(hash,s.env.hash);
+  invoked++;
+  return {backupReadback:true,restoreReadOnly:true};
+ };
+ const adapter=s.f.ctx._makeExactDec17SealBackupPorts734_(s.env,cfg,source,expected,s.f.backup,fn=>fn(),{
+  readBackupPolicy(){policyReads++;return {folderId:'previously-approved-private',seed};}
+ });
+ assert.equal(adapter.backupCurrent(head).backupReadback,true);
+ assert.equal(invoked,1);assert.equal(policyReads,2);
+});
+
+test('runtime authenticates the established EXECUTE transport scope and independently requires WRITE scope in the archived approval',()=>{
+ const p=preAdmission(),expected={sha:p.req.controlSha},head={revision:20};
+ vm.runInContext(readFileSync(new URL('./confirmed-exact-dec17-seal-runtime.gs.txt',import.meta.url),'utf8'),p.f.ctx);
+ let phase='PRECLAIM';
+ const env={hash:p.io.hash,hashBase64:p.io.hashBase64,now:p.io.now,readAppData:p.f.io.read,
+  get:k=>k.endsWith('control_ref')?JSON.stringify(expected):phase==='MATCHED'?JSON.stringify({state:'STARTED',
+   intent:{reviewSha:digest('exact existing claim'),expectedSource:source,controlSha:expected.sha}}):null};
+ const authority={inspect:()=>({source,head,pending:false})};
+ const ports={ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({ownerVerified:true,routeActive:true,newWritersOpen:true,legacyExcluded:true})}};
+ const verify=(req=p.req,review=null)=>p.f.ctx._verifyExactDec17ExternalSealGas734_(env,cfg,authority,expected,ports,p.f.backup,req,p.candidate,p.refs,review);
+ assert.equal(verify().outcome,'JOINT_DEC17_ARCHIVED_PRECHECK_VERIFIED_NO_WRITE');
+ assert.equal(verify().candidateSha,p.candidate.evidenceSha);assert.equal(verify().impactSha,p.candidate.impactSha);
+ assert.equal(verify({...p.req,scope:'OWNER_EXACT_DEC17_ARCHIVE_REPLAY_WRITE_734'}),null);
+ phase='MATCHED';
+ assert.equal(verify(p.req,{sha:digest('wrong previously claimed review')}),null);
+ assert.equal(verify(p.req,{sha:digest('exact existing claim')}).writerInvoked,false);
+ phase='PRECLAIM';
+ const original=JSON.parse(p.f.io.read(p.req.executionApprovalRef).text);
+ const bad=p.f.record('joint-dec17-execution-approval-734',{...original,scope:p.req.scope});
+ assert.equal(verify({...p.req,executionApprovalRef:bad}),null);
 });

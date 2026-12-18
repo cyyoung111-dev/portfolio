@@ -2661,6 +2661,31 @@ for(const surface of ['prototype','pilot','operating-pilot'])test('exact Dec17 p
  }
  assert.equal(stages,0);assert.equal(handoffs,0);
  assert.equal(execute().outcome,'SYNTHETIC_EXISTING_WRITER_HANDOFF');assert.equal(stages,1);assert.equal(handoffs,1);
+ if(surface==='pilot')return; // Frozen pilot cannot interpret PREPARE_SEAL.
+ const refs={manifest:{sha:hash('verified manifest')},financial:{sha:hash('actual current archive')}};
+ let prepares=0,verified=0;
+ local._makeExactDec17SealBackupPorts734_=()=>({verifiedOwnerTransport:true});
+ local._prepareExactDec17SealBackup734_=(_env,_cfg,req,p,_currentPolicy,ports)=>{
+  assert.equal(req.mode,'PREPARE_SEAL');assert.equal(req.executionApprovalRef,undefined);
+  assert.equal(p.archiveSupplementPreviewOnly,true);assert.equal(ports.verifiedOwnerTransport,true);
+  prepares++;return {outcome:'JOINT_DEC17_BACKUP_SEAL_VERIFIED_NO_FINANCIAL_WRITE'};
+ };
+ local._verifyExactDec17ExternalSealGas734_=(_env,_cfg,_auth,_expected,_ports,_backup,req,p,given)=>{
+  assert.equal(req.mode,'EXECUTE');assert.equal(req.executionApprovalRef.sha,approval.sha);
+  assert.equal(p.archiveSupplementPreviewOnly,true);verified++;
+  return given.manifest?.sha===refs.manifest.sha&&given.financial?.sha===refs.financial.sha?
+   {outcome:'JOINT_DEC17_ARCHIVED_PRECHECK_VERIFIED_NO_WRITE',source,controlSha,executionApprovalSha:approval.sha,
+    manifestSha:refs.manifest.sha,financialArchiveSha:refs.financial.sha,candidateSha:evidenceSha,impactSha}:null;
+ };
+ supplement=true;
+ assert.equal(execute({mode:'PREPARE_SEAL',executionApprovalRef:undefined,backupOnlyReceipt:'issue734-comment-12345678'}).outcome,
+  'JOINT_DEC17_BACKUP_SEAL_VERIFIED_NO_FINANCIAL_WRITE');
+ assert.equal(prepares,1);assert.equal(stages,1);assert.equal(handoffs,1);
+ assert.equal(execute({sealRefs:{manifest:{sha:hash('wrong external manifest')},financial:refs.financial}}).outcome,
+  'JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE');
+ assert.equal(verified,1);assert.equal(handoffs,1);
+ assert.equal(execute({sealRefs:refs}).outcome,'SYNTHETIC_EXISTING_WRITER_HANDOFF');
+ assert.equal(verified,2);assert.equal(stages,2);assert.equal(handoffs,2);
 });
 
 test('operating pilot overlay explicitly retains the existing bounded pre-admission retry and does not load year-end dependencies',()=>{

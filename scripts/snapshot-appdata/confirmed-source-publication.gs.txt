@@ -4639,7 +4639,13 @@ function _ownerPinJointCashPolicyGas734_(){
 function _stageJointCashScheduledReview734_(env,cfg,policy,candidate,control,expected){
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hash=env.hash;
  const year=policy?.yearEnd===true,direct=candidate?.continuity?.mode==='EXACT_DEC17_ARCHIVE_REPLAY_734',planSha=year?JSON.parse(env.get('confirmed_install_'+cfg.epoch+'_market_source_plan_ref')||'null')?.sha:policy?.body.planSha;
- if(candidate?.archiveSupplementPreviewOnly||candidate?.outcome!==(year?'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED':'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED')||candidate.publicationAuthorized!==false||
+ const archived=policy?.archiveAdmission;
+ const archiveAdmitted=direct&&archived?.outcome==='JOINT_DEC17_ARCHIVED_PRECHECK_VERIFIED_NO_WRITE'&&
+  archived.controlSha===expected.sha&&same(archived.source,candidate.source)&&
+  archived.candidateSha===candidate.evidenceSha&&archived.impactSha===candidate.impactSha&&
+  archived.executionApprovalSha===policy.executionApprovalRef?.sha&&archived.manifestSha===policy.archiveSealRefs?.manifest?.sha&&
+  archived.financialArchiveSha===policy.archiveSealRefs?.financial?.sha;
+ if((candidate?.archiveSupplementPreviewOnly&&!archiveAdmitted)||candidate?.outcome!==(year?'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED':'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED')||candidate.publicationAuthorized!==false||
     (direct&&(year||candidate.date!=='2026-12-17'||policy?.exactDec17ArchiveReplay!==true))||
     (year&&(candidate.draftSha!==policy.body.draftSha||!_jointYearEndObservation734_(env,policy,candidate,candidate.date,planSha)))||
     candidate.controlSha!==expected.sha||candidate.impacts?.length!==1||Object.keys(candidate.proofs||{}).length!==6||
@@ -4665,7 +4671,8 @@ function _stageJointCashScheduledReview734_(env,cfg,policy,candidate,control,exp
   ...(year?{draftSha:candidate.draftSha,sourceObservation:candidate.sourceObservation}:{})});
  const targets=['DEVICE',...routes].map(route=>({route,date,source:candidate.nextSource,confirmed:true,reviewSha:jointEvidenceRef.sha}));
  const approval={sourceKind:'JOINT_CASH',date,policyRef:policy.ref,jointEvidenceRef,  controlSha:expected.sha,planSha,...(year?{lane:'YEAR_END_734',draftSha:candidate.draftSha}:direct?
-   {lane:'EXACT_DEC17_ARCHIVE_REPLAY_734',archiveProofSha:candidate.continuity.proofSha,executionApprovalRef:policy.executionApprovalRef}:{}),
+   {lane:'EXACT_DEC17_ARCHIVE_REPLAY_734',archiveProofSha:candidate.continuity.proofSha,executionApprovalRef:policy.executionApprovalRef,
+    ...(candidate.archiveSupplementPreviewOnly?{archiveSealRefs:policy.archiveSealRefs}:{})}:{}),
   expectedSource:candidate.source,nextSource:candidate.nextSource,candidateSha:candidate.evidenceSha,
   dataSha,evidenceSha,impactSha:candidate.impactSha,acceptedAt,extractRefs,targetsSha:hash(c(targets))};
  const provenance={ownerReviewed:false,approvalOrigin:'JOINT_CASH_SCHEDULED_OWNER_POLICY',policyApproval:approval};
@@ -4712,11 +4719,18 @@ function _verifyJointCashActiveReplay734_(env,cfg,authority,expected,review,revi
  const year=a.lane==='YEAR_END_734',direct=a.lane==='EXACT_DEC17_ARCHIVE_REPLAY_734';
  const policy=year?_jointYearEndPolicy734_(env,cfg,a.policyRef,a.acceptedAt,true):direct?{exactDec17ArchiveReplay:true}:null;
  const p=_prepareJointScheduledLiveCandidate734_(env,cfg,authority,expected,a.date,backup,reviewRef.sha,policy);
- if(p.archiveSupplementPreviewOnly||p.outcome!==(year?'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED':'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED')||
+ if(p.outcome!==(year?'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED':'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED')||
     year&&(!policy||p.draftSha!==a.draftSha||!_jointYearEndObservation734_(env,policy,p,a.date,a.planSha))||p.evidenceSha!==a.candidateSha||
     p.impactSha!==a.impactSha||!same(p.nextSource,a.nextSource)||!same(p.data,review.data)||!same(p.evidence,review.evidence)||
     (direct&&(p.continuity?.mode!==a.lane||p.continuity?.proofSha!==a.archiveProofSha)))
   throw Error('JOINT_CASH_ACTIVE_REPLAY');
+ if(p.archiveSupplementPreviewOnly){
+  const req={scope:'OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734',mode:'EXECUTE',date:a.date,expectedSource:a.expectedSource,
+   controlSha:a.controlSha,policySha:a.policyRef.sha,evidenceSha:a.candidateSha,impactSha:a.impactSha,executionApprovalRef:a.executionApprovalRef};
+  if(!direct||!a.archiveSealRefs||typeof _verifyExactDec17ExternalSealGas734_!=='function'||
+    !_verifyExactDec17ExternalSealGas734_(env,cfg,authority,expected,ports,backup,req,p,a.archiveSealRefs,reviewRef))
+   throw Error('JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE');
+ }
  return p;
 }
 function _jointCashScheduledLaneGas734_(){
@@ -4824,7 +4838,7 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
   const owned=withFence(()=>{
    if(manual){
     if(event!==null||recovery)throw Error('JOINT_DEC1516_OWNER_ROUTE');
-    if(direct)_assertManualJointDec17Request734_(manual,env.now(),state,expected,policy);
+    if(direct)_assertManualJointDec17Request734_(manual.mode==='PREPARE_SEAL'?{...manual,mode:'INSPECT'}:manual,env.now(),state,expected,policy);
     else _assertManualJointDec1516Request734_(manual,env.now(),state,expected,policy);
    }else _confirmExistingSnapshotTrigger_(cfg,event,handler,{listOwnerTriggers:ports.operatingIo.listOwnerTriggers,
     now:ports.operatingIo.now,hash:ports.operatingIo.hash,runNonce:ports.operatingIo.runNonce});
@@ -4883,7 +4897,21 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
     if(direct&&candidate.continuity?.mode!=='EXACT_DEC17_ARCHIVE_REPLAY_734')throw Error('JOINT_DEC17_CANDIDATE');
     if(manual.mode==='INSPECT')return {outcome:direct?'JOINT_DEC17_VERIFIED_CANDIDATE_NO_WRITE':'JOINT_DEC1516_VERIFIED_CANDIDATE_NO_WRITE',...bound,
      ...(candidate.archiveSupplementPreviewOnly?{archiveSupplementPreviewOnly:true}:{})};
-    if(candidate.archiveSupplementPreviewOnly)return {outcome:'JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE',date:target};
+    if(manual.mode==='PREPARE_SEAL'){
+     if(!direct||!candidate.archiveSupplementPreviewOnly||typeof _prepareExactDec17SealBackup734_!=='function')
+      return {outcome:'JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE',date:target};
+     if(manual.evidenceSha!==bound.evidenceSha||manual.impactSha!==bound.impactSha)
+      return {outcome:'JOINT_DEC17_EVIDENCE_CHANGED_NO_WRITE',date:target};
+     return _prepareExactDec17SealBackup734_(env,cfg,manual,candidate,candidatePolicy,
+      _makeExactDec17SealBackupPorts734_(env,cfg,a,expected,backup,withFence,ports.ownerIo));
+    }
+    if(candidate.archiveSupplementPreviewOnly){
+     const admission=direct&&manual.mode==='EXECUTE'&&manual.sealRefs&&typeof _verifyExactDec17ExternalSealGas734_==='function'&&
+      readBeforeAnyWrite(()=>_verifyExactDec17ExternalSealGas734_(env,cfg,a,expected,ports,backup,manual,candidate,manual.sealRefs));
+     if(!admission)return {outcome:'JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE',date:target};
+     candidatePolicy.archiveAdmission=admission;
+     candidatePolicy.archiveSealRefs=manual.sealRefs;
+    }
     if(manual.evidenceSha!==bound.evidenceSha||manual.impactSha!==bound.impactSha)
      return {outcome:direct?'JOINT_DEC17_EVIDENCE_CHANGED_NO_WRITE':'JOINT_DEC1516_EVIDENCE_CHANGED_NO_WRITE',date:target};
    }
