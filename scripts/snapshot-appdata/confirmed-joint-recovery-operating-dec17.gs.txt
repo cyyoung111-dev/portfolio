@@ -49,7 +49,7 @@ function _verifyJointCashRecord734_(env,cfg,v,active){
 function _stageJointCashScheduledReview734_(env,cfg,policy,candidate,control,expected){
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hash=env.hash;
  const direct=candidate?.continuity?.mode==='EXACT_DEC17_ARCHIVE_REPLAY_734';
- if(candidate?.outcome!=='JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED'||candidate.publicationAuthorized!==false||
+ if(candidate?.archiveSupplementPreviewOnly||candidate?.outcome!=='JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED'||candidate.publicationAuthorized!==false||
     (direct&&(candidate.date!=='2026-12-17'||policy?.exactDec17ArchiveReplay!==true))||
     candidate.controlSha!==expected.sha||candidate.impacts?.length!==1||Object.keys(candidate.proofs||{}).length!==6||
     !same(candidate.impacts.map(x=>x.date),[candidate.date]))throw Error('JOINT_CASH_STAGE_SCOPE');
@@ -115,7 +115,7 @@ function _verifyJointCashActiveReplay734_(env,cfg,authority,expected,review,revi
  const backup=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy()));
  const direct=a.lane==='EXACT_DEC17_ARCHIVE_REPLAY_734';
  const p=_prepareJointScheduledLiveCandidate734_(env,cfg,authority,expected,a.date,backup,reviewRef.sha,direct?{exactDec17ArchiveReplay:true}:null);
- if(p.outcome!=='JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED'||p.evidenceSha!==a.candidateSha||
+ if(p.archiveSupplementPreviewOnly||p.outcome!=='JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED'||p.evidenceSha!==a.candidateSha||
     p.impactSha!==a.impactSha||!same(p.nextSource,a.nextSource)||!same(p.data,review.data)||!same(p.evidence,review.evidence)||
     (direct&&(p.continuity?.mode!==a.lane||p.continuity?.proofSha!==a.archiveProofSha)))
   throw Error('JOINT_CASH_ACTIVE_REPLAY');
@@ -196,7 +196,9 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
     const bound={date:target,expectedSource:state.source,controlSha:expected.sha,policySha:policy.ref.sha,
      evidenceSha:candidate.evidenceSha,impactSha:candidate.impactSha};
     if(direct&&candidate.continuity?.mode!=='EXACT_DEC17_ARCHIVE_REPLAY_734')throw Error('JOINT_DEC17_CANDIDATE');
-    if(manual.mode==='INSPECT')return {outcome:direct?'JOINT_DEC17_VERIFIED_CANDIDATE_NO_WRITE':'JOINT_DEC1516_VERIFIED_CANDIDATE_NO_WRITE',...bound};
+    if(manual.mode==='INSPECT')return {outcome:direct?'JOINT_DEC17_VERIFIED_CANDIDATE_NO_WRITE':'JOINT_DEC1516_VERIFIED_CANDIDATE_NO_WRITE',...bound,
+     ...(candidate.archiveSupplementPreviewOnly?{archiveSupplementPreviewOnly:true}:{})};
+    if(candidate.archiveSupplementPreviewOnly)return {outcome:'JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE',date:target};
     if(manual.evidenceSha!==bound.evidenceSha||manual.impactSha!==bound.impactSha)
      return {outcome:direct?'JOINT_DEC17_EVIDENCE_CHANGED_NO_WRITE':'JOINT_DEC1516_EVIDENCE_CHANGED_NO_WRITE',date:target};
    }

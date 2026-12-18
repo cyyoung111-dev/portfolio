@@ -2620,7 +2620,7 @@ for(const surface of ['prototype','pilot','operating-pilot'])test('exact Dec17 p
  const controlSha=hash('active control'),policySha=hash('existing policy'),evidenceSha=hash('exact data proof'),impactSha=hash('exact impact');
  const source={sourceGeneration:9,manifestSha:hash('verified current')},approval={sha:hash('separate owner approval')};
  const policy={ref:{sha:policySha},body:{expiresAt:now+3600000}};
- let state=null,stages=0,handoffs=0,asOwner=true,ready=true,natural=false;
+ let state=null,stages=0,handoffs=0,asOwner=true,ready=true,natural=false,supplement=false;
  const props=k=>k==='confirmed_install_config_v1'?JSON.stringify(cfg):k.endsWith('control_ref')?JSON.stringify({sha:controlSha}):
    k.endsWith('market_source_plan_ref')?'{}':k.endsWith('joint_market734_'+day)&&state!==null?JSON.stringify(state):null;
  const local=vm.createContext({_confirmedInputCanonical_:canonical,
@@ -2634,7 +2634,7 @@ for(const surface of ['prototype','pilot','operating-pilot'])test('exact Dec17 p
   fixtureCandidate:(_e,_c,_a,_ctl,date,_backup,_review,v)=>{
    if(natural){assert.ok(!v?.exactDec17ArchiveReplay);return {outcome:'HELD',missing:[]};}
    assert.equal(v.exactDec17ArchiveReplay,true);
-   return ready?{outcome:'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED',date,controlSha,source,evidenceSha,impactSha,continuity:{mode}}:{outcome:'HELD',missing:[{kind:'F00001',reason:'SOURCE_RECEIPT_MISSING'}]};
+   return ready?{outcome:'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED',date,controlSha,source,evidenceSha,impactSha,continuity:{mode},archiveSupplementPreviewOnly:supplement}:{outcome:'HELD',missing:[{kind:'F00001',reason:'SOURCE_RECEIPT_MISSING'}]};
   },
   fixtureStage:(_e,_c,p,candidate)=>{assert.equal(p.executionApprovalRef.sha,approval.sha);assert.equal(candidate.date,day);stages++;return {intent:{date:day}};},
   fixtureOutcome:(d,intent)=>{assert.equal(d,day);assert.equal(intent.date,day);handoffs++;return {outcome:'SYNTHETIC_EXISTING_WRITER_HANDOFF'};}});
@@ -2655,6 +2655,10 @@ for(const surface of ['prototype','pilot','operating-pilot'])test('exact Dec17 p
  ready=false;assert.equal(execute().outcome,'JOINT_CASH_EVIDENCE_HELD');ready=true;
  state={state:'STARTED'};assert.equal(execute().outcome,'JOINT_DEC17_SEQUENCE_HELD');state=null;
  assert.equal(local._ownerExecuteJointScheduledCashGas734_('runPortfolioMorningKrxBackfill0845',{}).outcome,'JOINT_CASH_EVIDENCE_HELD');natural=false;
+ if(surface!=='pilot'){
+  supplement=true;assert.equal(inspect().archiveSupplementPreviewOnly,true);
+  assert.equal(execute().outcome,'JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE');supplement=false;
+ }
  assert.equal(stages,0);assert.equal(handoffs,0);
  assert.equal(execute().outcome,'SYNTHETIC_EXISTING_WRITER_HANDOFF');assert.equal(stages,1);assert.equal(handoffs,1);
 });
@@ -2665,4 +2669,82 @@ test('operating pilot overlay explicitly retains the existing bounded pre-admiss
  assert.match(text,/readBeforeAnyWrite\(\(\)=>a\.inspect\(\)\)/);
  assert.match(text,/return manual \? preflight\(fn=>fn\(\)\) : _retryJointInitialAuthority734_\(preflight/);
  assert.doesNotMatch(text,/ScriptApp\.newTrigger|deleteTrigger/);
+});
+
+test('exact Dec17 retained Hanwha is read from its immutable archive without replacing the failed observation',()=>{
+ const day='2026-12-17',mode='EXACT_DEC17_ARCHIVE_REPLAY_734',cfg={epoch:'test-epoch-734',projectId:'test-project'};
+ const source={sourceGeneration:9,manifestSha:hash('current')},planRef={sha:hash('plan')},failureRef={sha:hash('failed')};
+ const job={kind:'NAV',code:'F00001',from:day,to:day,handler:'runPortfolioMorningKrxBackfill0845',runDate:'2026-12-18',
+  runDayStatus:'OPEN',closed:[],calendarEvidenceSha:hash('calendar')};
+ const spec={kind:'NAV',code:'F00001',from:day,to:day};
+ const rawSha='80c909f12349e91ccb1494afe05e0251a078e867cddbe7c64c72c2110cf609ec';
+ const body=JSON.parse(readFileSync(new URL('./owner-retained-hanwha-dec17.gs.txt',import.meta.url),'utf8')
+   .match(/^ const raw=(".*");$/m)[1]);
+ assert.equal(hash(body),rawSha);
+ const raw={scope:'RETAINED_PUBLIC_RAW_ONLY_NO_PUBLICATION_734',targetDate:day,provider:'HANWHA_2045_CRPE',classId:'008942',
+  sourceUrl:'https://www.hanwhafund.co.kr/api/fund/dailyPrice',rawSha,raw:body,publicationAuthorized:false,sourceEvidenceVerified:false};
+ const failRecord={outcome:'PROVIDER_UNAVAILABLE',result:{outcome:'PROVIDER_UNAVAILABLE'},scope:'SOURCE_COLLECTION_ONLY',
+  confirmed:false,sourceEvidenceVerified:false,source,job:spec,jobSha:hash(canonical(spec)),planSha:planRef.sha,
+  observedAt:Date.parse('2026-12-18T08:45:00+09:00')};
+ const core=vm.createContext({_confirmedInputCanonical_:canonical,_confirmedInputManifest_:()=>({source}),
+   _readJointCashRecord734_(_env,_cfg,ref,kind){
+    if(kind==='market-source-plan'){assert.equal(ref.sha,planRef.sha);return {jobs:[job]};}
+    if(kind==='market-source-result'){assert.equal(ref.sha,failureRef.sha);return failRecord;}
+    assert.equal(kind,'retained-hanwha-dec17-original-raw-734');assert.equal(ref.sha,'759d274072027226cf17dd2a7c945b38b5e11d9f30e16f55de3685136021d283');
+    assert.equal(ref.id,'test-retained-nav-receipt');return raw;
+   },
+   _normalizeIndependentNavExtract734_(_prior,r){
+    assert.deepEqual(clone(r.rows),[{date:day,effectiveDate:day,nav:1793.31}]);
+    return {rows:[[day,'F00001','Fund',1793.31,day,100,179,'','HANWHA_2045_CRPE']],identical:[],rowsSha:hash('rows')};
+   }});
+ const script=readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8');
+ const get=n=>script.match(new RegExp('^function '+n+'\\([^\\n]*\\)\\{\\n[\\s\\S]*?^\\}','m'))[0];
+ vm.runInContext(get('_readRetainedDec17HanwhaJoint734_'),core);
+ let founds=1,stable=true,drift=false,reads=0;
+ const env={hash,projectId:()=>cfg.projectId,now:()=>Date.parse('2026-12-18T18:00:00+09:00'),
+  get(k){assert.equal(k,'confirmed_install_test-epoch-734_market_source_'+hash(canonical(spec)));return drift&&reads++%2===1?null:JSON.stringify(failureRef);},
+  find(n){assert.match(n,/retained-hanwha-dec17-original-raw-734-759d274072027226/);return Array.from({length:founds},()=>({id:'test-retained-nav-receipt'}));},
+  create(){throw Error('MUST_NOT_WRITE');},set(){throw Error('MUST_NOT_WRITE');}};
+ const args=()=>core._readRetainedDec17HanwhaJoint734_(env,cfg,{},day,{planRef,anchor:{date:day,mode,planSha:planRef.sha,currentSource:source},stable:()=>stable},true);
+ const cooked=args();
+ assert.equal(cooked.archiveSupplementPreviewOnly,true);
+ assert.equal(cooked.observedAt,null);
+ assert.equal(cooked.sourceRebinding.rejectedScheduledReceiptSha,failureRef.sha);
+ for(const mutate of [()=>{founds=2;},()=>{founds=0;},()=>{raw.classId='wrong';},()=>{failRecord.outcome='NO_PUBLISHED_ROWS';},
+  ()=>{failRecord.planSha=hash('other');},()=>{stable=false;},()=>{drift=true;} ]){
+  founds=1;stable=true;drift=false;raw.classId='008942';failRecord.outcome='PROVIDER_UNAVAILABLE';failRecord.planSha=planRef.sha;
+  mutate();assert.equal(args(),null);
+ }
+});
+
+test('exact Dec17 rebinds only unchanged closeout objects and preserves independently verified current FX',()=>{
+ const day='2026-12-17',kinds=['ledger','fundUnits','referenceData'],mode='EXACT_DEC17_ARCHIVE_REPLAY_734';
+ const cfg={epoch:'test',projectId:'test-project'},now={sourceGeneration:9,manifestSha:hash('now')},
+   old={sourceGeneration:8,manifestSha:hash('old')},fxRef={sha:hash('current exact FX')};
+ const archive={archiveRef:{sha:hash('archive')},inputObjectSha:hash('input'),capturedAt:Date.parse(day+'T23:00:00+09:00')};
+ const a={currentSource:now,oldSource:old,date:day,mode,archiveSha:archive.archiveRef.sha,archiveBasisSha:hash('archive proof')};
+ const rows=Object.fromEntries(kinds.map(k=>[k,{data:[k],contentSha:hash(canonical([k])),asOf:day}]));
+ const live={date:day,source:now,continuity:null,missing:kinds.map(kind=>({kind,reason:'CLOSEOUT_BASELINE_CHANGED'})),
+   components:{fx:{status:'CHANGED_VERIFIED',data:[[day,'USD',1400]],proof:{targetDate:day,retainedFxRef:fxRef,
+    historicalSource:now,evidence:{marketDates:{FX:day}}}}}};
+ let pin={date:day,rawRef:fxRef,observedSource:now},drift=false,readCount=0,verifications=0;
+ const core=vm.createContext({_confirmedInputCanonical_:canonical,_verifyJointCloseoutArchive734_(_cfg,g,_backup,_hash,prior,date,scheduled){
+  assert.equal(g.expectedSource.manifestSha,old.manifestSha);assert.equal(prior.inputs.ledger.contentSha,rows.ledger.contentSha);
+  assert.equal(date,day);assert.equal(scheduled,true);verifications++;return {source:old,archiveSha:a.archiveSha,components:g.components};
+ }});
+ const script=readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8');
+ vm.runInContext(script.match(/^function _readExactDec17CloseoutWithCurrentFx734_\([^\n]*\)\{\n[\s\S]*?^\}/m)[0],core);
+ const env={hash,get(k){assert.equal(k,'confirmed_install_test_joint_auto_kmb_'+day);return drift&&++readCount%2===0?null:JSON.stringify(pin);},
+  set(){throw Error('MUST_NOT_WRITE');}};
+ const go=(v=live,cur=rows,stable=true)=>core._readExactDec17CloseoutWithCurrentFx734_(env,cfg,{inputs:cur},day,
+  {anchor:a,archive,archivePrior:{inputs:rows},stable:()=>stable},{},v);
+ const r=go();
+ assert.equal(r.archiveSupplementPreviewOnly,true);assert.equal(r.missing.length,0);assert.equal(verifications,1);
+ assert.equal(r.components.fx.proof,live.components.fx.proof);assert.equal(r.components.fx.sourceRebinding.basis,'EXISTING_CURRENT_GENERATION_EXACT_RECEIPT');
+ assert.equal(r.continuity.originalSource.manifestSha,old.manifestSha);
+ assert.equal(go({...live,missing:[...live.missing,{kind:'fx',reason:'SOURCE_REPLAY_REQUIRED'}]}),null);
+ assert.equal(go(live,{...rows,ledger:{...rows.ledger,data:['different']}}),null);
+ assert.equal(go(live,rows,false),null);
+ pin={...pin,observedSource:old};assert.equal(go(),null);
+ pin={...pin,observedSource:now};drift=true;assert.equal(go(),null);
 });
