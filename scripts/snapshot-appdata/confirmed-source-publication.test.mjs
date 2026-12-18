@@ -2452,3 +2452,62 @@ test('rebinds an immutable exact close through the real retained-byte parser wit
  mutation=true;assert.throws(()=>run(),/EVIDENCE_DIGEST/);
  assert.equal(f.writes(),0);
 });
+
+
+// Preflight collision and cross-generation test fixtures, no live Apps Script APIs.
+{
+const run=(...args)=>clone(ctx._retryJointInitialAuthority734_(...args));
+const busy=()=>{throw Error('INPUT_AUTHORITY_BUSY')};
+test('releases and reacquires outer lock, then executes one writer',()=>{
+ let n=0,held=false,writes=0;const delays=[];
+ const result=run(read=>{
+  assert.equal(held,false);held=true;
+  try { const source=read(()=>++n<3?busy():9);writes++;return source; }
+  finally {held=false;}
+ },delay=>{assert.equal(held,false);delays.push(delay)});
+ assert.deepEqual(delays,[500,1500]);assert.equal(result,9);assert.equal(writes,1);
+});
+test('persistent preflight contention defers; no writer',()=>{
+ let count=0;
+ const out=run(read=>{count++;return read(busy)},()=>{});
+ assert.equal(count,3);assert.deepEqual(out,{outcome:'JOINT_CASH_DEFERRED_INPUT_AUTHORITY_BUSY',writerAttempted:false});
+});
+test('exact same error after writer admission does not retry',()=>{
+ let n=0;
+ assert.throws(()=>run(read=>{read(()=>true);n++;busy();},()=>assert.fail()),/INPUT_AUTHORITY_BUSY/);
+ assert.equal(n,1);
+});
+test('source drift before writer is not silently retried',()=>{
+ let n=0;
+ assert.throws(()=>run(read=>read(()=>{n++;throw Error('SOURCE_DRIFT')}),()=>assert.fail()),/SOURCE_DRIFT/);
+ assert.equal(n,1);
+});
+test('pending status remains unchanged without retry',()=>{
+ const expected={outcome:'JOINT_CASH_HELD_PENDING'};
+ assert.deepEqual(run(read=>read(()=>expected),()=>assert.fail()),expected);
+});
+}
+{
+const check=value=>clone(ctx._checkJointBoundary734_(value));
+const h=c=>c.repeat(64), d='2026-12-17',g8={generation:8,sha:h('8')},g9={generation:9,sha:h('9')};
+const t=s=>Date.parse(s+'+09:00'), v=()=>({ledger:h('a'),fundUnits:h('b'),referenceData:h('c')});
+const p=()=>({date:d,now:t('2026-12-18T10:20:00'),
+ oldClose:{verified:true,date:d,source:g8,archiveSha:h('1'),witnessSha:h('2'),components:v(),capturedAt:t('2026-12-17T22:29:00'),lastAt:t('2026-12-17T23:30:00'),coveredThrough:t('2026-12-17T23:48:00')},
+ previousPublication:{date:'2026-12-16',state:'VERIFIED_READBACK',from:g8,to:g9,publicationSha:h('3'),rowsSha:h('4'),
+ committedAt:t('2026-12-17T23:31:00'),verifiedAt:t('2026-12-17T23:32:14'),before:v(),after:v()},
+ newBoundary:{verified:true,date:d,source:g9,triggerVerified:true,mode:'CONFIRMED',witnessSha:h('5'),components:v(),
+ startAt:t('2026-12-17T23:34:00'),observedAt:t('2026-12-18T00:04:00'),coveredThrough:t('2026-12-18T00:20:00')}});
+test('independently witnessed bridge produces evidence only',()=>{const out=check(p());assert.equal(out.verified,true);assert.equal(out.publicationAuthorized,false);});
+for(const [label,mut,reason] of [
+ ['no midnight witness',x=>x.newBoundary.verified=false,'UNVERIFIED_EVIDENCE'],
+ ['coverage gap',x=>x.oldClose.coveredThrough=t('2026-12-17T23:33:30'),'TIME_GAP'],
+ ['publication uncertain',x=>x.previousPublication.state='STARTED','UNVERIFIED_EVIDENCE'],
+ ['late first verified lease',x=>x.newBoundary.startAt=t('2026-12-18T00:02:00'),'TIME_GAP'],
+ ['archive digest mismatch',x=>x.oldClose.components.ledger=h('f'),'NONMARKET_CHANGED'],
+ ['reference table changed',x=>x.previousPublication.after.referenceData=h('d'),'NONMARKET_CHANGED'],
+ ['skip one generation',x=>{x.previousPublication.to={generation:10,sha:h('d')};x.newBoundary.source=x.previousPublication.to;},'SOURCE_CHAIN'],
+ ['wrong provider project classed unverified',x=>x.newBoundary.triggerVerified=false,'UNVERIFIED_EVIDENCE'],
+ ['wrong publication day',x=>x.previousPublication.date=d,'DATE'],
+ ['now cannot precede witnessed time',x=>x.now=t('2026-12-18T00:03:00'),'TIME_GAP'],
+])test(label,()=>{const x=p();mut(x);const o=check(x);assert.equal(o.verified,false);assert.equal(o.reason,reason);});
+}

@@ -4224,6 +4224,42 @@ function _prepareJointScheduledCashCandidate734_(env,cfg,prior,date,backup,io,re
 // Evidence only: extend an anchored verified nightly backup across midnight
 // using the existing authenticated writer refreshes. No new schedule, no
 // credential, price, input, approval or financial head is written here.
+// Evidence validator, not a producer or operational midnight flag. All arguments must come from independently
+// authenticated readers; there are no journal or lease writers here.
+function _checkJointBoundary734_({date,oldClose,previousPublication,newBoundary,now}){
+ const kinds=['ledger','fundUnits','referenceData'];
+ const hex=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
+ const timestamp=t=>Number.isSafeInteger(t)&&t>0&&t<=now;
+ const eq=(a,b)=>a?.generation===b?.generation&&hex(a?.sha)&&a.sha===b?.sha;
+ const midnight=Date.parse(date+'T00:00:00+09:00')+86400000;
+ const previous=Date.parse(previousPublication?.date+'T00:00:00+09:00');
+ const anchor=(s)=>s&&Number.isSafeInteger(s.generation)&&s.generation>=1&&hex(s.sha);
+ const deny=reason=>({verified:false,reason,publicationAuthorized:false});
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isSafeInteger(midnight)||!(previous<midnight-86400000))
+   return deny('DATE');
+ const old=oldClose, edge=previousPublication, post=newBoundary;
+ if(old?.verified!==true||edge?.state!=='VERIFIED_READBACK'||post?.verified!==true||
+    old.date!==date||post.date!==date||post.mode!=='CONFIRMED'||post.triggerVerified!==true||
+    !hex(old.archiveSha)||!hex(old.witnessSha)||!hex(edge.publicationSha)||!hex(edge.rowsSha)||
+    !hex(post.witnessSha)||![old.source,edge.from,edge.to,post.source].every(anchor))
+   return deny('UNVERIFIED_EVIDENCE');
+ if(!eq(old.source,edge.from)||!eq(edge.to,post.source)||edge.to.generation!==edge.from.generation+1)
+   return deny('SOURCE_CHAIN');
+ if(![old.capturedAt,old.lastAt,edge.committedAt,edge.verifiedAt,post.startAt,post.observedAt].every(timestamp)||
+    !Number.isSafeInteger(old.coveredThrough)||!Number.isSafeInteger(post.coveredThrough)||
+    !(old.capturedAt<=old.lastAt&&old.lastAt<=edge.committedAt&&edge.committedAt<old.coveredThrough&&
+      edge.committedAt<=post.startAt&&post.startAt<old.coveredThrough&&
+      edge.committedAt<=edge.verifiedAt&&edge.verifiedAt<=post.observedAt&&
+      post.startAt<=midnight&&midnight<=post.observedAt&&post.observedAt<post.coveredThrough))
+   return deny('TIME_GAP');
+ if(!kinds.every(k=>hex(old.components?.[k])&&old.components[k]===edge.before?.[k]&&
+    edge.before[k]===edge.after?.[k]&&edge.after[k]===post.components?.[k]))
+   return deny('NONMARKET_CHANGED');
+ return {verified:true,scope:'CROSS_GENERATION_BOUNDARY_EVIDENCE_ONLY',date,
+  archiveSha:old.archiveSha,publicationSha:edge.publicationSha,previousRowsSha:edge.rowsSha,
+  witnesses:[old.witnessSha,post.witnessSha],publicationAuthorized:false};
+}
+
 function _advanceJointCloseoutContinuity734_(env,cfg,checkpoint,next){
  const c=_confirmedInputCanonical_,eq=(a,b)=>c(a)===c(b),hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
  const fail=k=>{throw Error('JOINT_CLOSEOUT_CONTINUITY734_'+k);};
@@ -4672,20 +4708,38 @@ function _ownerResumeExactDec1516JointGas734_(request){
  if(!request)throw Error('JOINT_DEC1516_OWNER_REQUEST');
  return _ownerExecuteJointScheduledCashGas734_('runPortfolioMorningKrxBackfill0845',null,request);
 }
+// Candidate only: retry only selected side-effect-free preflight checks before a joint journal is written.
+// The callback owns the outer per-user lock and releases it on every attempt.
+function _retryJointInitialAuthority734_(attempt, sleep) {
+  const PREFLIGHT_BUSY = Object.freeze({});
+  const readBeforeAnyWrite = (read) => {
+    try { return read(); }
+    catch (err) {
+      if (err?.message === 'INPUT_AUTHORITY_BUSY') throw PREFLIGHT_BUSY;
+      throw err;
+    }
+  };
+  for (const delay of [0, 500, 1500]) {
+    if (delay) sleep(delay);
+    try { return attempt(readBeforeAnyWrite); }
+    catch (err) { if (err !== PREFLIGHT_BUSY) throw err; }
+  }
+  return {outcome:'JOINT_CASH_DEFERRED_INPUT_AUTHORITY_BUSY', writerAttempted:false};
+}
 function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
  const recovery=handler==='runPendingTradeSnapshotRebuild';
  if(!recovery&&handler!=='runPortfolioMorningKrxBackfill0845')return null;
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
  if(!cfg||env.projectId()!==cfg.projectId)return null;
  const root='confirmed_install_'+cfg.epoch+'_',c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
- return env.withUserLock(()=>{
+ const preflight=readBeforeAnyWrite=>env.withUserLock(()=>{
   const today=new Date(env.now()+32400000).toISOString().slice(0,10),policy=_jointCashPolicy734_(env,cfg)||_jointYearEndPolicy734_(env,cfg);
   const attempted=_jointOutstandingCashDates734_(env,cfg,today);
   if((!policy||recovery)&&!attempted.length)return null;
   const locked={...env,withUserLock:fn=>fn()},ports=_makeConfirmedInstalledOwnerPorts_(locked),runtime=_openConfirmedPortfolioGasRuntime_(cfg),
    a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),expected=JSON.parse(env.get(root+'control_ref')||'null');
   if(!expected)return {outcome:'JOINT_CASH_HELD_NO_CONTROL'};
-  const state=a.inspect();
+  const state=readBeforeAnyWrite(()=>a.inspect());
   if(state.pending!==false)return {outcome:'JOINT_CASH_HELD_PENDING'};
   const withFence=fn=>ports.ownerIo.withVerifiedReadFence(()=>{
    const ctl=ports.ownerIo.readOwnerControl();
@@ -4732,13 +4786,13 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
     env.get(_dec18JournalKey734_(cfg,d,'runPortfolioCloseBackfill2210'))
    ].some(raw=>JSON.parse(raw||'null')?.state==='STARTED')))return {outcome:'JOINT_CASH_HELD_INDEPENDENT_WRITE_UNCERTAIN'};
 
-   try{withFence(()=>_dec18VerifyCurrentImpact734_(ports,a,runtime));}
+   try{readBeforeAnyWrite(()=>withFence(()=>_dec18VerifyCurrentImpact734_(ports,a,runtime)));}
    catch(err){
     if(/^DEC18_PREVIOUS_/.test(err?.message||''))return {outcome:'JOINT_CASH_WAIT_PREVIOUS_IMPACT'};
     throw err;
    }
    const backup=withFence(()=>ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy()));
-   const candidate=_prepareJointScheduledLiveCandidate734_(env,cfg,a,expected,target,backup,null,policy);
+   const candidate=readBeforeAnyWrite(()=>_prepareJointScheduledLiveCandidate734_(env,cfg,a,expected,target,backup,null,policy));
    if(candidate.outcome!==(policy.yearEnd?'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED':'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED'))
     return {outcome:'JOINT_CASH_EVIDENCE_HELD',date:target,missing:candidate.missing||[]};
    if(policy.yearEnd&&!_jointYearEndObservation734_(env,policy,candidate,target,planRef?.sha))
@@ -4811,6 +4865,7 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
   });
   return result;
  });
+ return manual ? preflight(fn=>fn()) : _retryJointInitialAuthority734_(preflight,delay=>Utilities.sleep(delay));
 }
 
 function _jointMorningKmbTarget734_(plan,today,closed=[]){
