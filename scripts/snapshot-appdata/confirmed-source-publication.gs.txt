@@ -5298,7 +5298,23 @@ function _jointRebindReadPorts734_(env,cfg,authority,expected,captured,date,back
  const archive=JSON.parse(env.get(root+'joint_auto_closeout_'+date)||'null'),c=_confirmedInputCanonical_;
  if(!archive?.source||c(archive.source)===c(source))return null;
  const prev=_verifiedJointRecoveryPredecessor734_(env,cfg,authority,expected,captured,date);
- const ctx=_openJointGenerationRebind734_(env,cfg,prior,date,backup,before,source,prev);
+ // Same-generation proof and active replay keep their existing independent reads.
+ // Within this candidate only, reuse the exact immutable archive bytes across
+ // both cross-generation consumers. Their digest, identity, scope and live
+ // pointer checks still run independently; unavailable/failed reads are not cached.
+ const originalRef=archive.archiveRef;
+ let verifiedCandidateRead=null;
+ const candidateBackup=Object.create(backup);
+ Object.defineProperty(candidateBackup,'read',{value(ref){
+  if(!originalRef||ref?.id!==originalRef.id||ref.name!==originalRef.name)
+   return backup.read(ref);
+  if(verifiedCandidateRead!==null)return verifiedCandidateRead;
+  const file=backup.read(ref);
+  if(file?.name===ref.name&&typeof file.text==='string'&&file.text.length<=24000000)
+   verifiedCandidateRead=Object.freeze({name:file.name,text:file.text});
+  return file;
+ }});
+ const ctx=_openJointGenerationRebind734_(env,cfg,prior,date,candidateBackup,before,source,prev);
  if(!ctx)return null;
  const raw=()=>_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false});
  function domestic(e,cfg,p,d,withRows){
@@ -5313,7 +5329,7 @@ function _jointRebindReadPorts734_(env,cfg,authority,expected,captured,date,back
  function artifacts(e,cfg,p,d,b,codec){
   const held=_readJointScheduledArtifacts734_(e,cfg,p,d,b,codec);
   if(!held.missing.some(x=>x.reason==='CLOSEOUT_BASELINE_CHANGED'))return held;
-  const verified=_readCrossGenerationArtifactsForJoint734_(e,cfg,p,d,ctx,b,codec);
+  const verified=_readCrossGenerationArtifactsForJoint734_(e,cfg,p,d,ctx,candidateBackup,codec);
   return verified||held;
  }
  function continuity(v,live){
