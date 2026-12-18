@@ -21,6 +21,15 @@ function fixture(edit={}){
  for(const file of ['confirmed-input-manifest','confirmed-portable-backup']){
   vm.runInContext(readFileSync(new URL('./'+file+'.gs.txt',import.meta.url),'utf8'),ctx);
  }
+ if(new URL(import.meta.url).searchParams.has('operatingPortable')) {
+  const overlay=readFileSync(new URL('./confirmed-portable-backup-operating-dec17.gs.txt',import.meta.url),'utf8');
+  assert.doesNotMatch(overlay,/joint-year-end|YEAR_END|yearEndGraph/);
+  const bytes=Array.from(overlay.matchAll(/^function (\w+)\([^\n]*\)\{\n[\s\S]*?^\}/gm),x=>x[0]);
+  assert.equal(bytes.length,5);
+  const fnv=s=>{let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return (h>>>0).toString(16).padStart(8,'0');};
+  assert.deepEqual(bytes.map(fnv),['3b7ee32e','f9469b77','d7f49e1e','7bfb5b5f','262ebc5a']);
+  vm.runInContext(overlay,ctx);
+ }
  const c=ctx._confirmedInputCanonical_, hash=x=>x===fakeRaw?rawSha:digest(x), h=x=>hash(c(x));
  const objects=new Map(), archiveFiles=new Map();
  let ids=0, writes=0;
