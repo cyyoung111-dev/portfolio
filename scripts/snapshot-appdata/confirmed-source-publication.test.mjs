@@ -2614,7 +2614,7 @@ test('the old scheduled policy cannot substitute for separate owner approval of 
  assert.doesNotThrow(()=>ctx._assertManualJointDec17Request734_({...request,mode:'INSPECT'},now,state,ctl,policy));
 });
 
-for(const deployedPilot of [false,true])test('exact Dec17 preview and execute share the existing guarded Writer handoff ('+(deployedPilot?'pilot':'prototype')+')',()=>{
+for(const surface of ['prototype','pilot','operating-pilot'])test('exact Dec17 preview and execute share the existing guarded Writer handoff ('+surface+')',()=>{
  const day='2026-12-17',scope='OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734',mode='EXACT_DEC17_ARCHIVE_REPLAY_734';
  const now=Date.parse('2026-12-18T18:45:00+09:00'),cfg={epoch:'synthetic',projectId:'project'};
  const controlSha=hash('active control'),policySha=hash('existing policy'),evidenceSha=hash('exact data proof'),impactSha=hash('exact impact');
@@ -2639,7 +2639,9 @@ for(const deployedPilot of [false,true])test('exact Dec17 preview and execute sh
   fixtureStage:(_e,_c,p,candidate)=>{assert.equal(p.executionApprovalRef.sha,approval.sha);assert.equal(candidate.date,day);stages++;return {intent:{date:day}};},
   fixtureOutcome:(d,intent)=>{assert.equal(d,day);assert.equal(intent.date,day);handoffs++;return {outcome:'SYNTHETIC_EXISTING_WRITER_HANDOFF'};}});
  const get=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
- vm.runInContext(get('confirmed-source-publication')+(deployedPilot?'\n'+get('confirmed-joint-recovery-pilot'):'')+
+ const overlay=surface==='operating-pilot'?get('confirmed-joint-recovery-operating-dec17'):
+  surface==='pilot'?get('confirmed-joint-recovery-pilot'):'';
+ vm.runInContext(get('confirmed-source-publication')+'\n'+overlay+
   '\n_dec18VerifyCurrentImpact734_=fixtureImpact;_jointCashPolicy734_=fixturePolicy;_jointOutstandingCashDates734_=fixtureOutstanding;'+
   '_readJointCashRecord734_=fixtureRecord;_jointDuePilotCashDates734_=fixtureDue;_prepareJointScheduledLiveCandidate734_=fixtureCandidate;'+
   '_stageJointCashScheduledReview734_=fixtureStage;_runJointScheduledOutcome734_=fixtureOutcome;',local);
@@ -2655,4 +2657,12 @@ for(const deployedPilot of [false,true])test('exact Dec17 preview and execute sh
  assert.equal(local._ownerExecuteJointScheduledCashGas734_('runPortfolioMorningKrxBackfill0845',{}).outcome,'JOINT_CASH_EVIDENCE_HELD');natural=false;
  assert.equal(stages,0);assert.equal(handoffs,0);
  assert.equal(execute().outcome,'SYNTHETIC_EXISTING_WRITER_HANDOFF');assert.equal(stages,1);assert.equal(handoffs,1);
+});
+
+test('operating pilot overlay explicitly retains the existing bounded pre-admission retry and does not load year-end dependencies',()=>{
+ const text=readFileSync(new URL('./confirmed-joint-recovery-operating-dec17.gs.txt',import.meta.url),'utf8');
+ assert.doesNotMatch(text,/_jointYearEnd|_prepareJointYearEnd|_jointOutstandingCashDates/);
+ assert.match(text,/readBeforeAnyWrite\(\(\)=>a\.inspect\(\)\)/);
+ assert.match(text,/return manual \? preflight\(fn=>fn\(\)\) : _retryJointInitialAuthority734_\(preflight/);
+ assert.doesNotMatch(text,/ScriptApp\.newTrigger|deleteTrigger/);
 });
