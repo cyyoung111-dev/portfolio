@@ -300,12 +300,15 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
 function _confirmedDashboardView_(v){
  if(!v||!Array.isArray(v.rows)||!Array.isArray(v.checkpoint)||v.checkpoint.length!==5)throw Error('CONFIRMED_ENTRY_DASHBOARD_INVALID');
  const days=new Map(),seen=new Set();
+ let latestDate=null,positions=[];
  for(const r of v.rows){
   if(!Array.isArray(r)||r.length!==12||typeof r[0]!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(r[0])||
      typeof r[1]!=='string'||typeof r[2]!=='string'||[3,5,7,8].some(i=>typeof r[i]!=='number'||!Number.isFinite(r[i])))throw Error('CONFIRMED_ENTRY_DASHBOARD_INVALID');
   const key=JSON.stringify([r[0],r[1].trim().toUpperCase()||r[2].trim()]);
   if(seen.has(key)||Math.abs(r[7]-r[5]-r[8])>0.01)throw Error('CONFIRMED_ENTRY_DASHBOARD_INVALID');
   seen.add(key);
+  if(latestDate===null||r[0]>latestDate){latestDate=r[0];positions=[];}
+  if(r[0]===latestDate)positions.push(r);
   let d=days.get(r[0]);
   if(!d){d={date:r[0],cost:0,value:0,pnl:0,count:0};days.set(r[0],d);}
   d.cost+=r[5];d.value+=r[7];d.pnl+=r[8];d.count++;
@@ -313,7 +316,7 @@ function _confirmedDashboardView_(v){
  }
  const history=Array.from(days.values()).sort((a,b)=>a.date.localeCompare(b.date));
  const latest=history.length?history[history.length-1]:null;
- return {checkpoint:v.checkpoint,latest,history,positions:latest?v.rows.filter(r=>r[0]===latest.date):[],
+ return {checkpoint:v.checkpoint,latest,history,positions,
   lastCommitInputMatchesCurrent:v.lastCommitInputMatchesCurrent===true,scope:'STORED_SNAPSHOT_ONLY',
   dividendAvailable:false,fxAttributionAvailable:false};
 }

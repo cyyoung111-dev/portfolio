@@ -144,6 +144,13 @@ test('dashboard sums only stored snapshot rows by date; missing dividend/FX attr
  const broken=rows[0].slice();broken[8]=999;
  assert.throws(()=>ctx._confirmedDashboardView_({...v,rows:[broken]}),/DASHBOARD_INVALID/);
  assert.equal(ctx._confirmedDashboardView_({...v,rows:[]}).latest,null);
+ const shuffled=[rows.at(-1),...rows.slice(0,-1)];
+ const latest=ctx._confirmedDashboardView_({...v,rows:shuffled});
+ assert.deepEqual(JSON.parse(JSON.stringify(latest.positions)),shuffled.filter(r=>r[0]===latest.latest.date));
+ const runtime=readFileSync(new URL('./confirmed-portfolio-runtime.gs.txt',import.meta.url),'utf8');
+ const reduced=vm.runInNewContext(runtime+'\n_confirmedLatestStoredRows734_',{})(shuffled);
+ assert.deepEqual(JSON.parse(JSON.stringify(reduced)),{date:latest.latest.date,rows:shuffled.filter(r=>r[0]===latest.latest.date)});
+ 
 });
 test('dashboard uses same authenticated RPC and presents unknown dividend/FX explicitly',()=>{
  const f=fixture(),html=f.ctx._confirmedDeviceHtml_();

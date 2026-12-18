@@ -35,6 +35,16 @@ function _confirmedPendingMutationDates734_(dates,mutations,completed){
  return pending;
 }
 
+// Capture only rows from the actual latest stored day, in input order.
+function _confirmedLatestStoredRows734_(rows){
+ let date='',latest=[];
+ for(const row of rows){
+  if(row[0]>date){date=row[0];latest=[];}
+  if(row[0]===date)latest.push(row);
+ }
+ return {date,rows:latest};
+}
+
 // Build only the requested history page's groups. Snapshot rows have already
 // been verified by the authenticated capture; do not retain other row lists.
 function _confirmedStoredAttributionPage734_(rows,offset,limit){
@@ -120,15 +130,15 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    try{firstHistory=attributionPageFromCapture(cap,view.checkpoint,{offset:0,limit:30},historyStarted,reuse);}catch(_){}
   }
   let attribution=null;
-  try{attribution=dashboardAttribution(cap,view,reuse.latest);}catch(_){}
+  try{attribution=dashboardAttribution(cap,view,reuse.latest,reuse.storedLatest);}catch(_){}
   return {view,attribution,...(combined?{firstHistory}:{})};
  }
- function dashboardAttribution(cap,view,prepared){
+ function dashboardAttribution(cap,view,prepared,storedLatest){
   if(!view.lastCommitInputMatchesCurrent)return null;
-  const date=cap.head.rows.reduce((last,r)=>r[0]>last?r[0]:last,'');
+  const {date,rows}=storedLatest||_confirmedLatestStoredRows734_(cap.head.rows);
   if(!date)return null;
   const sorted=rows=>rows.slice().sort((a,b)=>a[1].localeCompare(b[1]));
-  const stored=sorted(cap.head.rows.filter(r=>r[0]===date));
+  const stored=sorted(rows);
   const verified=result=>result?.confirmed===true&&result.attribution?.date===date&&
    Array.isArray(result.rows)&&same(sorted(result.rows),stored)?result.attribution:null;
   // Preserve the independent latest-day fallback when batch proof fails.
@@ -160,6 +170,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
  function attributionPageFromCapture(cap,checkpoint,req,started,reuse){
   const capturedAt=Date.now();
   const {total,dates,groups}=_confirmedStoredAttributionPage734_(cap.head.rows,req.offset,req.limit),data={};
+  if(reuse&&req.offset===0&&dates.length)reuse.storedLatest={date:dates[0],rows:groups.get(dates[0])};
   for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
   const preparedAt=Date.now();
   let byDate=new Map();
