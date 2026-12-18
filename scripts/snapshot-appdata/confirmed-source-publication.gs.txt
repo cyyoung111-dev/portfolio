@@ -4661,6 +4661,7 @@ function _stageJointCashScheduledReview734_(env,cfg,policy,candidate,control,exp
  const jointEvidenceRef=_issueJointCashRecord734_(env,cfg,'joint-cash-evidence-734',{date,policyRef:policy.ref,
   controlSha:expected.sha,source:candidate.source,nextSource:candidate.nextSource,candidateSha:candidate.evidenceSha,impactSha:candidate.impactSha,
   proofs:candidate.proofs,continuity:candidate.continuity,closeoutArchive:candidate.closeoutArchive,extractRefs,dataSha,evidenceSha,
+  ...(direct?{executionApprovalRef:policy.executionApprovalRef,acceptedAt}:{} ),
   ...(year?{draftSha:candidate.draftSha,sourceObservation:candidate.sourceObservation}:{})});
  const targets=['DEVICE',...routes].map(route=>({route,date,source:candidate.nextSource,confirmed:true,reviewSha:jointEvidenceRef.sha}));
  const approval={sourceKind:'JOINT_CASH',date,policyRef:policy.ref,jointEvidenceRef,  controlSha:expected.sha,planSha,...(year?{lane:'YEAR_END_734',draftSha:candidate.draftSha}:direct?
@@ -5298,13 +5299,12 @@ function _openJointGenerationRebind734_(env,cfg,prior,date,backup,before,source,
    get('market_source_plan_ref')===planPin&&read('control_ref')?.sha===before.controlSha&&
    (!direct||get('joint_market734_2026-12-16')===priorJournalPin);
  if(!stable())return null;
+ const archiveBasis=direct?{date,archiveRef:old.archiveRef,inputRef:i,planRef,predecessor:prev,
+  inputs:['ledger','fundUnits','referenceData'].map(k=>[k,archivePrior.inputs[k].contentSha,prior.inputs[k].contentSha])}:null;
  const anchor={date,previousDate:prev.date,oldSource:old.source,currentSource:source,controlSha:before.controlSha,
    publicationSha:prev.publicationSha,predecessorRowsSha:prev.rowsSha,archiveSha:old.archiveRef.sha,
-   ...(direct?{mode:'EXACT_DEC17_ARCHIVE_REPLAY_734',archiveBasisSha:env.hash(c({
-    date,archiveRef:old.archiveRef,inputRef:i,planRef,predecessor:prev,
-    inputs:['ledger','fundUnits','referenceData'].map(k=>[k,archivePrior.inputs[k].contentSha,prior.inputs[k].contentSha])
-   }))}:{witnessSha:env.hash(c(w))}),planSha:planRef.sha};
- return {anchor,archivePrior,archive:old,seal:w,planRef,job:closeJobs[0],stable};
+   ...(direct?{mode:'EXACT_DEC17_ARCHIVE_REPLAY_734',archiveBasisSha:env.hash(c(archiveBasis))}:{witnessSha:env.hash(c(w))}),planSha:planRef.sha};
+ return {anchor,archivePrior,archiveBasis,archive:old,seal:w,planRef,job:closeJobs[0],stable};
 }
 function _readCrossGenerationCloseForJoint734_(env,cfg,prior,date,ctx,io){
  const c=_confirmedInputCanonical_,same=(a,b)=>a!=null&&b!=null&&c(a)===c(b),a=ctx.anchor;
@@ -5372,7 +5372,7 @@ function _readCrossGenerationArtifactsForJoint734_(env,cfg,prior,date,ctx,backup
  for(const k of ['ledger','fundUnits','referenceData'])components[k]={...p.components[k],data:prior.inputs[k].data,
    sourceRebinding:{...a,kind:k,originalReceiptSha:ctx.archive.archiveRef.sha,replaySha:env.hash(c([a.archiveBasisSha||ctx.seal.witnessSha,prior.inputs[k].contentSha]))}};
  return {...p,outcome:'RETAINED_EVIDENCE_READY',missing:[],source:a.currentSource,components,continuity:{...p.continuity,source:a.currentSource,originalSource:a.oldSource,
-  sourceRebinding:a}};
+  sourceRebinding:a,...(ctx.archiveBasis?{archiveBasis:ctx.archiveBasis}:{})}};
 }
 
 function _verifiedJointRecoveryPredecessor734_(env,cfg,a,expected,captured,date){
@@ -5430,7 +5430,7 @@ function _readRetainedDec17HanwhaJoint734_(env,cfg,prior,date,ctx,includeRows){
  if(n.rows.length!==1||n.identical.length!==0||!ctx.stable()||env.get(failureKey)!==failureRaw)return null;
  return {kind:code,ref,planRef:ctx.planRef,jobSha,rowsSha:n.rowsSha,rawSha,calendarSha:j.calendarEvidenceSha,
   observationBasis:'RETAINED_OFFICIAL_RESPONSE_NOT_SCHEDULED_OBSERVATION',observedAt:null,sessionSha:null,archiveSupplementPreviewOnly:true,
-  sourceRebinding:{...a,kind:code,originalReceiptSha:ref.sha,rejectedScheduledReceiptSha:failureRef.sha,replaySha:n.rowsSha},
+  sourceRebinding:{...a,kind:code,originalReceiptSha:ref.sha,rejectedScheduledReceiptSha:failureRef.sha,rejectedScheduledReceiptRef:failureRef,replaySha:n.rowsSha},
   ...(includeRows===true?{rows:n.rows,unchanged:false}:{})};
 }
 
@@ -5461,7 +5461,7 @@ function _readExactDec17CloseoutWithCurrentFx734_(env,cfg,prior,date,ctx,backup,
   ...a,kind:k,originalReceiptSha:old.archiveRef.sha,replaySha:env.hash(c([a.archiveBasisSha,data[k].sha]))}};
  return {...live,outcome:'RETAINED_EVIDENCE_READY',missing:[],components,archiveSupplementPreviewOnly:true,
   continuity:{date,capturedAt:old.capturedAt,archiveRef:old.archiveRef,inputObjectSha:old.inputObjectSha,components:verified.components,
-   source:a.currentSource,originalSource:a.oldSource,sourceRebinding:a}};
+   source:a.currentSource,originalSource:a.oldSource,sourceRebinding:a,...(ctx.archiveBasis?{archiveBasis:ctx.archiveBasis}:{})}};
 }
 
 function _jointRebindReadPorts734_(env,cfg,authority,expected,captured,date,backup,io,direct=false){

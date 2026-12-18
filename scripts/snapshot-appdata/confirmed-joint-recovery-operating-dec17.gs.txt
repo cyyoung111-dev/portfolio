@@ -69,7 +69,8 @@ function _stageJointCashScheduledReview734_(env,cfg,policy,candidate,control,exp
  const dataSha=hash(c(candidate.data)),evidenceSha=hash(c(candidate.evidence));
  const jointEvidenceRef=_issueJointCashRecord734_(env,cfg,'joint-cash-evidence-734',{date,policyRef:policy.ref,
   controlSha:expected.sha,source:candidate.source,nextSource:candidate.nextSource,candidateSha:candidate.evidenceSha,impactSha:candidate.impactSha,
-  proofs:candidate.proofs,continuity:candidate.continuity,closeoutArchive:candidate.closeoutArchive,extractRefs,dataSha,evidenceSha});
+  proofs:candidate.proofs,continuity:candidate.continuity,closeoutArchive:candidate.closeoutArchive,extractRefs,dataSha,evidenceSha,
+  ...(direct?{executionApprovalRef:policy.executionApprovalRef,acceptedAt}:{} )});
  const targets=['DEVICE',...routes].map(route=>({route,date,source:candidate.nextSource,confirmed:true,reviewSha:jointEvidenceRef.sha}));
  const approval={sourceKind:'JOINT_CASH',date,policyRef:policy.ref,jointEvidenceRef,controlSha:expected.sha,planSha:policy.body.planSha,...(direct?
    {lane:'EXACT_DEC17_ARCHIVE_REPLAY_734',archiveProofSha:candidate.continuity.proofSha,executionApprovalRef:policy.executionApprovalRef}:{}),
