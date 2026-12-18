@@ -1,0 +1,48 @@
+// #734: private original RAW capture, not a collector or a review receipt.
+function _retainExactHanwhaDec17Raw734_(env,cfg,fence,raw){
+ const fail=k=>{throw new Error("HANWHA_DEC17_RAW_"+k);};
+ const date="2026-12-17",scope="RETAINED_PUBLIC_RAW_ONLY_NO_PUBLICATION_734";
+ const rawSha="80c909f12349e91ccb1494afe05e0251a078e867cddbe7c64c72c2110cf609ec";
+ const sourceUrl="https://www.hanwhafund.co.kr/api/fund/dailyPrice";
+ if(!cfg||env.projectId()!==cfg.projectId||typeof raw!=="string"||raw.length!==1084||env.hash(raw)!==rawSha)fail("ORIGINAL");
+ const data=JSON.parse(raw),rows=data?.list?.filter(q=>q.wkdate===date);
+ if(!Array.isArray(rows)||rows.length!==1||rows[0].price!=="1793.31")fail("DATE_CLASS_VALUE");
+ const state=fence();
+ if(!state||state.pending!==false||!Number.isSafeInteger(state.source?.sourceGeneration)||
+    !/^[a-f0-9]{64}$/.test(state.source?.manifestSha||"")||!/^2026-12-16$/.test(state.lastSavedDate))fail("SOURCE_FENCE");
+ // No synthetic scheduler observation, no review, no plan pointer.
+ // Content-addressed and independent of the current Writer generation.
+ const body={scope,targetDate:date,provider:"HANWHA_2045_CRPE",classId:"008942",sourceUrl,rawSha,raw,
+  publicationAuthorized:false,sourceEvidenceVerified:false};
+ const kind="retained-hanwha-dec17-original-raw-734";
+ const ref=_issueJointCashRecord734_(env,cfg,kind,body);
+ const check=_readJointCashRecord734_(env,cfg,ref,kind);
+ if(env.hash(check.raw)!==rawSha||check.scope!==scope||check.publicationAuthorized!==false||
+    _confirmedInputCanonical_(fence())!==_confirmedInputCanonical_(state))fail("READBACK");
+ return {outcome:"RETAINED_RAW_ONLY_VERIFIED",targetDate:date,provider:body.provider,rawSha,archiveRecordSha:ref.sha,
+  sourceGeneration:state.source.sourceGeneration,recordedAt:new Date(env.now()).toISOString(),financialWrite:false,publicationAuthorized:false};
+}
+function ownerRetainExactHanwhaDec17Raw734(){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get("confirmed_install_config_v1")||"null");
+ if(!cfg||env.projectId()!==cfg.projectId)throw Error("HANWHA_DEC17_RAW_PROJECT");
+ const raw="{\"list\":[{\"wkdate\":\"2026-12-17\",\"price\":\"1793.31\",\"comparePrice\":null,\"fnPeriod\":\"-5.37\",\"fnPeriodSign\":\"down\",\"mprice\":\"1857.26\",\"tprice\":\"1710.09\",\"fn1w\":null,\"fn1m\":null,\"fn3m\":null,\"fn6m\":null,\"fn12m\":null,\"fn3y\":null,\"fn5y\":null,\"fnYa\":null,\"fnCa\":null,\"bm1w\":null,\"bm1m\":null,\"bm3m\":null,\"bm6m\":null,\"bm12m\":null,\"bm3y\":null,\"bm5y\":null,\"bmYa\":null,\"bmCa\":null},{\"wkdate\":\"2026-12-16\",\"price\":\"1798.68\",\"comparePrice\":null,\"fnPeriod\":\"-2.08\",\"fnPeriodSign\":\"down\",\"mprice\":\"1862.82\",\"tprice\":\"1720.05\",\"fn1w\":null,\"fn1m\":null,\"fn3m\":null,\"fn6m\":null,\"fn12m\":null,\"fn3y\":null,\"fn5y\":null,\"fnYa\":null,\"fnCa\":null,\"bm1w\":null,\"bm1m\":null,\"bm3m\":null,\"bm6m\":null,\"bm12m\":null,\"bm3y\":null,\"bm5y\":null,\"bmYa\":null,\"bmCa\":null},{\"wkdate\":\"2026-12-15\",\"price\":\"1800.76\",\"comparePrice\":null,\"fnPeriod\":\"1.59\",\"fnPeriodSign\":\"up\",\"mprice\":\"1864.98\",\"tprice\":\"1713.97\",\"fn1w\":null,\"fn1m\":null,\"fn3m\":null,\"fn6m\":null,\"fn12m\":null,\"fn3y\":null,\"fn5y\":null,\"fnYa\":null,\"fnCa\":null,\"bm1w\":null,\"bm1m\":null,\"bm3m\":null,\"bm6m\":null,\"bm12m\":null,\"bm3y\":null,\"bm5y\":null,\"bmYa\":null,\"bmCa\":null}]}";
+ return env.withUserLock(()=>{
+  const privateEnv={...env,withUserLock:run=>run()};
+  const ports=_makeConfirmedInstalledOwnerPorts_(privateEnv);
+  const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+  return ports.ownerIo.withVerifiedReadFence(()=>{
+   const fence=()=>{
+    const o=ports.ownerIo.readOwnerControl();
+    if(o.ownerVerified!==true||o.routeActive!==true||o.newWritersOpen!==true||o.legacyExcluded!==true)
+     throw Error("HANWHA_DEC17_RAW_OWNER_FENCE");
+    const view=a.inspect(),root="confirmed_install_"+cfg.epoch+"_";
+    if(env.get(root+"joint_market734_2026-12-17")!==null)throw Error("HANWHA_DEC17_RAW_JOURNAL_PRESENT");
+    const lastSavedDate=a.io.lock(()=>a.io.readState().rows.reduce((last,row)=>row[0]>last?row[0]:last,""));
+    return {pending:view.pending,source:view.source,lastSavedDate};
+   };
+   const result=_retainExactHanwhaDec17Raw734_(privateEnv,cfg,fence,raw);
+   console.log(JSON.stringify(result));
+   return result;
+  });
+ });
+}
