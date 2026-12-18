@@ -514,6 +514,14 @@ function uiFixture(source=client){
   await f.click('dashboardWithHistory');assert.deepEqual(f.actions(),['readDashboard','readDashboardWithHistory']);
   assert.equal(f.get('dashGraph').children.length,0);
  }
+ f=uiFixture();await f.click('googleConnect');const verifiedBeforeMalformed=f.get('dashSummary').textContent;
+ f.answers.readDashboard={ok:true,result:{...ph(),history:[{date:'2026-12-11',pnl:'malformed'}]}};await f.click('dashboard');
+ assert.equal(f.get('dashSummary').textContent,verifiedBeforeMalformed);
+ assert(f.get('dashStatus').textContent.includes('응답 형식 불일치')&&f.get('attributionMore').disabled);
+ assert.deepEqual(f.actions(),['readDashboard','readDashboard']);
+ f.answers.readDashboard={ok:true,result:{...ph(),history:[]}};await f.click('dashboard');
+ assert(f.get('dashGraph').textContent.includes('표시할 저장 손익 이력')&&f.get('dashSummary').textContent.includes('15원')&&!f.get('attributionMore').disabled);
+ assert.match(html,/min-height:44px/);
  f=uiFixture();await f.click('googleConnect');f.answers.readDashboardWithHistory=new Error('offline');await f.click('dashboardWithHistory');
  assert.deepEqual(f.actions(),['readDashboard','readDashboardWithHistory']);assert(f.get('dashStatus').textContent.includes('이번 조회 미확인'));
  f=uiFixture();await f.click('googleConnect');f.answers.readDashboardWithHistory=()=>undefined;
