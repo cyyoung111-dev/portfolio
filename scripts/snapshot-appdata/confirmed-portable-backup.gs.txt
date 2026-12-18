@@ -989,9 +989,15 @@ function _assertExactDec17PortableGraph734_(cfg,objects,hash){
       q.proofSha!==hash(c({kind,date:day,source:e.source,refs:q.refs,...(q.rebinding?.length?{rebinding:q.rebinding}:{}),
        ...(nonMarket.includes(kind)?{continuitySha:e.continuity.proofSha}:{})})))fail('PROOF');
    for(const r of q.rebinding||[]){
-    const {kind:component,basis,originalReceiptSha,replaySha,rejectedScheduledReceiptSha,rejectedScheduledReceiptRef,...rest}=r;
+    const {kind:component,basis,originalReceiptSha,originalReplaySha,replaySha,rejectedScheduledReceiptSha,rejectedScheduledReceiptRef,...rest}=r;
     if(!same(rest,anchor)||!hex(originalReceiptSha)||!hex(replaySha)||
        (kind==='nav'?!['F00001','F00002'].includes(component):component!==kind))fail('REBINDING');
+    // Both verified replays use the same original source and exact-equal extracts.
+    // Only the older CLOSE receipt lane emits the extra digest; it is not part of the source anchor.
+    if(Object.prototype.hasOwnProperty.call(r,'originalReplaySha')&&
+       (kind!=='closingPrices'||basis!==undefined||q.rebinding.length!==1||q.refs.length!==1||
+        _confirmedPortableEvidenceKind734_(cfg,q.refs[0])!=='market-source-result'||
+        !hex(originalReplaySha)||originalReplaySha!==replaySha))fail('OLD_CLOSE_REPLAY_BINDING');
     if(kind==='fx'&&basis==='EXISTING_CURRENT_GENERATION_EXACT_RECEIPT'&&replaySha!==hash(c(rows)))fail('FX_ROWS');
    }
    if(nonMarket.includes(kind)){
@@ -1024,7 +1030,8 @@ function _assertExactDec17PortableGraph734_(cfg,objects,hash){
    }else if(kind==='market-source-result'){
     const rb=e.proofs.closingPrices.rebinding?.[0];
     if(rec.planSha!==a.planSha||rec.job?.kind!=='CLOSE'||rec.job.date!==day||
-       rb?.originalReceiptSha!==r.sha||!same(rec.source,anchor.oldSource)||
+       rb?.originalReceiptSha!==r.sha||rb.basis!==undefined||!hex(rb.originalReplaySha)||
+       rb.originalReplaySha!==rb.replaySha||!same(rec.source,anchor.oldSource)||
        !e.proofs.closingPrices.refs.some(x=>same(x,r)))fail('MARKET_RECEIPT');
    }else if(kind==='kmb-fx-source'){
     const rb=e.proofs.fx.rebinding?.[0];

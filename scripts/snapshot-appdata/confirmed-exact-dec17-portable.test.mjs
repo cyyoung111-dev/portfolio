@@ -106,10 +106,15 @@ function fixture(edit={}){
  const closeoutArchive={date,capturedAt:Date.parse(date+'T00:02:00+09:00'),archiveRef,inputObjectSha:inputRef.sha,
   source,originalSource:oldSource,sourceRebinding:anchor,archiveBasis,components:parts};
  const references={closingPrices:[closeRef],fx:[fx,fxObservation],nav:[hanwha,kbExtract]};
- const bindings={closingPrices:[{...anchor,kind:'closingPrices',...(edit.oldClose?{}:{basis:'EXISTING_CURRENT_GENERATION_EXACT_EXTRACT'}),originalReceiptSha:closeResult.sha,replaySha:h(data.closingPrices)}],
+ // The production older receipt path hashes the same original source, receipt
+ // and extracts for both verified replays. No derivative extract is invented.
+ const oldReplaySha=h({source:oldSource,receiptSha:closeResult.sha,extracts:[{kind:'closingPrices',provider:'NH_REGULAR_CLOSE',sourceDate:date,receiptSha:closeResult.sha,rows:closeRows,rowsSha:h(closeRows),identical:[]}]});
+ const bindings={closingPrices:[{...anchor,kind:'closingPrices',
+  ...(edit.oldClose?(edit.omitOriginalReplay?{}:{originalReplaySha:oldReplaySha}):{basis:'EXISTING_CURRENT_GENERATION_EXACT_EXTRACT'}),
+  originalReceiptSha:closeResult.sha,replaySha:edit.oldClose?oldReplaySha:h(data.closingPrices),...edit.closeBinding}],
   fx:[{...anchor,kind:'fx',basis:'EXISTING_CURRENT_GENERATION_EXACT_RECEIPT',originalReceiptSha:fx.sha,replaySha:h(data.fx)}],
   nav:[{...anchor,kind:'F00001',originalReceiptSha:hanwha.sha,rejectedScheduledReceiptSha:failed.sha,rejectedScheduledReceiptRef:failed,
-   replaySha:h(data.nav.slice(0,1))}]};
+   replaySha:h(data.nav.slice(0,1)),...edit.navBinding}]};
  const proofs={}, evidence={};
  for(const kind of Object.keys(data)){
   const unchanged=nonMarket.includes(kind),refs=references[kind]||[archiveRef];
@@ -190,8 +195,26 @@ test('restore cannot downgrade verification by omitting the optional old manifes
 });
 
 test('exact route may preserve the verified older close receipt instead of inventing a current extract',()=>{
- const f=fixture({oldClose:true});
- assert.equal(f.read(f.manifest()).complete,true);
+ for(const options of [{oldClose:true},{oldClose:true,preAdmission:true}]){
+  const f=fixture(options);
+  assert.equal(f.read(f.manifest()).complete,true);
+ }
+});
+
+test('older close dual replay binding rejects a missing, malformed, or mismatched digest',()=>{
+ for(const edit of [{omitOriginalReplay:true},{closeBinding:{originalReplaySha:'invalid'}},
+  {closeBinding:{originalReplaySha:digest('changed original replay')}},{closeBinding:{replaySha:digest('changed second replay')}}]){
+  const f=fixture({oldClose:true,preAdmission:true,...edit});
+  assert.throws(()=>f.manifest(),/GRAPH_(OLD_CLOSE_REPLAY_BINDING|MARKET_RECEIPT)/);
+ }
+});
+
+test('old replay metadata is prohibited on the current close extract and on other kinds',()=>{
+ for(const edit of [{closeBinding:{originalReplaySha:digest('current must not bind old replay')}},
+  {oldClose:true,navBinding:{originalReplaySha:digest('wrong component')}}]){
+  const f=fixture({preAdmission:true,...edit});
+  assert.throws(()=>f.manifest(),/GRAPH_OLD_CLOSE_REPLAY_BINDING/);
+ }
 });
 
 function preAdmission(){
@@ -325,6 +348,147 @@ test('backup-only ambiguous or revoked readback cannot be repeated or admitted',
  const t=sealRuntime(),r=t.run();
  t.f.archiveFiles.delete(r.refs.manifest.id);
  assert.throws(t.run);assert.equal(t.props.size,1);
+});
+
+function strandedOldGraph(){
+ const s=sealRuntime(),invoke=s.ports.backupEvidence;
+ let oldSeal=null,currentBackupCalls=0;
+ const backupCurrent=s.ports.backupCurrent;
+ s.ports.backupCurrent=h=>{currentBackupCalls++;return backupCurrent(h);};
+ s.ports.backupEvidence=(seal)=>{oldSeal=seal;throw Error('JOINT_DEC17_BACKUP_GRAPH_REBINDING');};
+ assert.throws(s.run,/GRAPH_REBINDING/);
+ const [key]=s.props.keys(),prior=s.props.get(key),receipt=s.req.backupOnlyReceipt;
+ s.ports.backupEvidence=invoke;
+ s.ports.readRecord=(ref,kind)=>{
+  const body=JSON.parse(s.f.io.read(ref).text);
+  assert.equal(body.kind,kind);
+  return body;
+ };
+ s.ports.readArchivedCurrent=(ref,head)=>{
+  assert.deepEqual(ref,s.f.financial);
+  assert.equal(ref.sha,JSON.parse(s.f.backup.read(ref).text).archiveSha);
+  return backupCurrent(head);
+ };
+ s.ports.verifyResumeClosure=ref=>{
+  const plan=s.f.ctx._confirmedPortableEvidencePlan734_(cfg,[ref],s.f.io);
+  assert.equal(plan.missing.length,0);
+  s.f.ctx._assertExactDec17PortableGraph734_(cfg,plan.objects.map(o=>({ref:o.ref,kind:o.kind,v:JSON.parse(o.text)})),s.env.hash);
+ };
+ s.req.backupOnlyReceipt='issue734-comment-8765432';
+ s.req.resume={failure:'JOINT_DEC17_BACKUP_GRAPH_REBINDING',failureReceipt:'issue734-comment-7837798244',
+  previousBackupOnlyReceipt:receipt,startedSha:s.env.hash(prior),originalSealRef:oldSeal,financialRef:s.f.financial,inspectOnly:false};
+ return {s,key,prior,backupCalls:()=>currentBackupCalls};
+}
+
+test('read-only reconciliation and one distinct resume reuse exact previous current archive and immutable old evidence',()=>{
+ const {s,key,prior,backupCalls}=strandedOldGraph(),before=s.f.writes(),issued=s.ports.issue;
+ const start=JSON.parse(prior);
+ const expectedOld=JSON.parse(s.f.io.read(s.req.resume.originalSealRef).text).previewBinding.jointEvidenceRef;
+ s.ports.issue=(kind,v)=>{assert.equal(kind,'joint-dec17-review-only-seal-734');return issued(kind,v);};
+ s.req.resume.inspectOnly=true;
+ assert.equal(s.run().outcome,'JOINT_DEC17_BACKUP_RESUME_INPUTS_VERIFIED_NO_WRITE');
+ assert.equal(s.props.size,1);assert.equal(s.f.writes(),before);
+ s.req.resume.inspectOnly=false;
+ const result=s.run();assert.equal(result.outcome,'JOINT_DEC17_BACKUP_SEAL_VERIFIED_NO_FINANCIAL_WRITE');
+ assert.equal(result.sealedAt,start.sealedAt);assert.equal(result.expiresAt,start.expiresAt);
+ assert.equal(s.props.get(key),prior);assert.equal(s.props.size,2);assert.equal(backupCalls(),1);
+ assert.deepEqual(JSON.parse(s.f.io.read(result.sealRef).text).previewBinding.jointEvidenceRef,expectedOld);
+ assert.deepEqual(JSON.parse(s.f.io.read(result.sealRef).text).resume,clone(result.resume));
+ const after=s.f.writes();assert.equal(s.run().reused,true);assert.equal(s.f.writes(),after);
+});
+
+test('recovery rejects wrong owner link, journal digest, archive, closure, or current Writer before writing',()=>{
+ for(const change of [
+  s=>s.req.resume.failureReceipt='issue734-comment-1234567',
+  s=>s.req.backupOnlyReceipt=s.req.resume.previousBackupOnlyReceipt,
+  s=>s.req.resume.startedSha=digest('tamper'),
+  s=>s.req.resume.financialRef={},
+  s=>s.req.resume.originalSealRef={},
+  s=>s.ports.verifyResumeClosure=()=>{throw Error('broken closure');}
+ ]){
+  const {s}=strandedOldGraph(),n=s.f.writes();change(s);
+  assert.match(s.run().reason,/RESUME/);assert.equal(s.f.writes(),n);assert.equal(s.props.size,1);
+ }
+ const {s}=strandedOldGraph(),n=s.f.writes(),inspect=s.ports.inspect;
+ s.ports.inspect=()=>({...inspect(),priorAttempt:'UNCERTAIN'});
+ assert.throws(s.run,/OWNER_FENCE/);assert.equal(s.f.writes(),n);assert.equal(s.props.size,1);
+});
+
+test('expired prior lease cannot be reused without explicit renewal; ambiguous successor cannot be run again',()=>{
+ const {s,key,prior}=strandedOldGraph(),start=JSON.parse(prior),end=start.expiresAt+1;
+ s.env.now=()=>end;
+ s.policy.body.expiresAt=end+600000;
+ assert.equal(s.run().reason,'RESUME_ORIGINAL_LEASE_EXPIRED');assert.equal(s.props.size,1);
+ s.req.resume.allowNewLease=true;
+ const backup=s.ports.backupEvidence;
+ s.ports.backupEvidence=(...a)=>{backup(...a);throw Error('uncertain new manifest');};
+ assert.throws(s.run,/uncertain new manifest/);
+ const after=s.f.writes(),marker=JSON.parse(s.props.get(key+'_resume'));
+ assert.equal(s.props.get(key),prior);assert.equal(marker.resume.renewed,true);assert.equal(marker.sealedAt,end);
+ assert.equal(s.run().reason,'BACKUP_ATTEMPT_ALREADY_PRESENT');assert.equal(s.f.writes(),after);
+ s.req.backupOnlyReceipt='issue734-comment-9898989';
+ assert.equal(s.run().reason,'BACKUP_ATTEMPT_ALREADY_PRESENT');assert.equal(s.f.writes(),after);
+});
+
+test('authorized one-pass discovery uses only the original receipt, immutable body, and current archive',()=>{
+ const {s,key,prior}=strandedOldGraph(),originalSealRef=s.req.resume.originalSealRef,financialRef=s.req.resume.financialRef;
+ const original=JSON.parse(s.f.io.read(originalSealRef).text),joint=original.previewBinding.jointEvidenceRef;
+ const expected=[['joint-cash-evidence-734',joint],['joint-dec17-review-only-seal-734',originalSealRef]];
+ let calls=0;
+ s.ports.findIssued=(kind,fields)=>{
+  const [k,ref]=expected[calls++%2],real=JSON.parse(s.f.io.read(ref).text);
+  assert.equal(kind,k);
+  assert.deepEqual(Object.keys(fields),Object.keys(real).filter(x=>![...Object.keys(cfg),'kind'].includes(x)));
+  for(const [x,v] of Object.entries(fields))assert.deepEqual(clone(v),real[x]);
+  return ref;
+ };
+ const actualRead=s.ports.readArchivedCurrent;
+ s.ports.readArchivedCurrent=(ref,head)=>{assert.equal(ref,undefined);return actualRead(financialRef,head);};
+ delete s.req.resume.originalSealRef;delete s.req.resume.financialRef;delete s.req.resume.startedSha;
+ s.req.resume.inspectOnly=true;
+ const before=s.f.writes();
+ const read=s.run();
+ assert.equal(read.outcome,'JOINT_DEC17_BACKUP_RESUME_INPUTS_VERIFIED_NO_WRITE');
+ assert.equal(read.startedSha,s.env.hash(prior));assert.equal(s.f.writes(),before);assert.equal(s.props.size,1);
+ s.req.resume.inspectOnly=false;
+ assert.equal(s.run().resume.originalSealRef.sha,originalSealRef.sha);
+ assert.equal(s.props.get(key),prior);assert.equal(calls,4);
+});
+
+test('installed lookup of immutable older AppData and private archive rejects no match, duplicates and claimed alternate IDs/bytes',()=>{
+ const s=sealRuntime(),hash=s.env.hash,folderId='verified-offline-policy-folder',seed={revision:1},head={revision:20};
+ const scope='joint-dec17-review-only-seal-734',fields={data:{source},publicationAuthorized:false};
+ const text=readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8');
+ const at=text.indexOf('function _readJointCashRecord734_'),end=text.indexOf('// Approval is a separate immutable owner record',at);
+ vm.runInContext(text.slice(at,end),s.f.ctx);
+ const expected={...fields,...cfg,kind:scope};
+ const body=JSON.stringify(expected),sha=hash(body),name='portfolio-owner-'+epoch+'-'+scope+'-'+sha+'.json';
+ const record={id:'offline-appdata-exact-id',name};
+ const backupText=s.f.backup.read(s.f.financial).text,archive=JSON.parse(backupText),financial={...s.f.financial};
+ const drive={id:financial.id,name:financial.name};let appMatches=[record],files=[drive],archiveReads=0,bytes=backupText;
+ s.env.find=n=>{assert.equal(n,name);return appMatches;};
+ s.env.readAppData=r=>{assert.equal(r.id,record.id);return {name,text:body};};
+ s.f.ctx.Drive={Files:{list(opts){assert.equal(opts.spaces,'drive');
+  assert.equal(opts.q,"'"+folderId+"' in parents and name = '"+financial.name+"' and trashed = false");
+  return {files};
+ }}};
+ const backup={read:r=>{assert.equal(r.id,financial.id);archiveReads++;return {name:r.name,text:bytes};}};
+ const authority={exportBackup(actualSeed,actualHead){assert.equal(actualSeed,seed);assert.equal(actualHead,head);return archive;}};
+ const ports=s.f.ctx._makeExactDec17SealBackupPorts734_(s.env,cfg,authority,{sha:s.req.controlSha},backup,fn=>fn(),{
+  readBackupPolicy:()=>({folderId,seed})
+ });
+ assert.equal(ports.findIssued(scope,fields).sha,sha);
+ for(const bad of [[],[record,record]]){
+  appMatches=bad;assert.throws(()=>ports.findIssued(scope,fields),/APPDATA_LOOKUP/);
+ }
+ assert.equal(ports.readArchivedCurrent(undefined,head).ref.id,financial.id);
+ for(const bad of [[],[drive,drive]]){
+  files=bad;assert.throws(()=>ports.readArchivedCurrent(undefined,head),/ARCHIVE_AMBIGUOUS/);
+ }
+ assert.equal(archiveReads,1);
+ files=[drive];bytes+=' ';
+ assert.throws(()=>ports.readArchivedCurrent(undefined,head),/ARCHIVE_MISMATCH/);
+ assert.throws(()=>ports.readArchivedCurrent({...financial,id:'substitute'},head));
 });
 
 test('unmodified global exact request guard continues to reject PREPARE_SEAL on the old operating pilot',()=>{
