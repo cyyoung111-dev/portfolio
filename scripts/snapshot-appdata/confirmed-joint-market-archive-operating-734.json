@@ -1,0 +1,61 @@
+{
+  "baseCommit": "01ef5e34baed3d3859a8fe50904a30ddbbaca685",
+  "baselineReadback": "issue734-comment-7875852070",
+  "hashFormat": "SHA-256 UTF-8 function declaration through closing brace inclusive, LF, no trailing newline",
+  "functions": [
+    {
+      "name": "_makeVerifiedScheduledMarketExtractReader734_",
+      "originalSha256": "c44b6d3da8029314d4fd99cd6db524e99baab548d025f55a4492634b11e56f53",
+      "candidateSha256": "94b24f5d8d0c256aac6ec6b9a88de65fc6705c4a2a8f0475662395c9932ea084",
+      "candidateFile": "confirmed-source-publication.gs.txt"
+    },
+    {
+      "name": "_readJointScheduledDomesticCoverage734_",
+      "originalSha256": "0e3efb5e6cd4f4c9e6e8574af8e65982eb38ea962cca68546014d2e22e2d7cf0",
+      "candidateSha256": "51dcbcad11c7ac4e4e4cbe97f638fb473a84c46152eb0a3d18120317d2d953ad",
+      "candidateFile": "confirmed-joint-market-archive-operating-734.gs.txt"
+    },
+    {
+      "name": "_prepareJointScheduledLiveCandidate734_",
+      "originalSha256": "791a89a16c71e43c9e1d3b30062bd4446d75fcbc7236f0eb71bbf838c9bdf8d3",
+      "candidateSha256": "59b80088d554750a682250bd0715b19500004e6508710a6dbad072dabdf4c36b",
+      "candidateFile": "confirmed-joint-market-archive-operating-734.gs.txt"
+    },
+    {
+      "name": "_openJointGenerationRebind734_",
+      "originalSha256": "a90812dca4a1704d7e8c6d263762bed876f9be2c80af48c66a86cad7fcb4cc91",
+      "candidateSha256": "46e6ff21f5af881ed73a9b218332146ec789d30ff45ec4eb7762e9b377d99a43",
+      "candidateFile": "confirmed-source-publication.gs.txt"
+    },
+    {
+      "name": "_readCrossGenerationCloseForJoint734_",
+      "originalSha256": "1d7e297bb8f3da39533450e36ad630ff32c8e7dbc4792c9cce417b9dc6897467",
+      "candidateSha256": "65444c1ba4869ea10cdd4db1fe7cd62d92b42927a637ed41daaafbf7730c7b9a",
+      "candidateFile": "confirmed-source-publication.gs.txt"
+    },
+    {
+      "name": "_readRetainedDec17HanwhaJoint734_",
+      "originalSha256": "47e5761f8ccbab724c5caa279f0ad139094333f158cf8c7f7e2486d8f89e4b9c",
+      "candidateSha256": "219d6fc21b8eeb6c300d9794c1060436bcd6d1c9e3c603fc5396fdf5b4d38633",
+      "candidateFile": "confirmed-source-publication.gs.txt"
+    },
+    {
+      "name": "_jointRebindReadPorts734_",
+      "originalSha256": "27127dfd6e7e477d6b58482d84c0e16100e2b5b093dff85868ba8bff61cdd1ef",
+      "candidateSha256": "bc7b659c2ce22e6ece8eafad197381dbcd08fff94c8f15919eca03f21b64ad36",
+      "candidateFile": "confirmed-source-publication.gs.txt"
+    },
+    {
+      "name": "_archivedMarketObservationInPlan734_",
+      "originalSha256": null,
+      "candidateSha256": "2084c5d6c727262f2fd968703bdb4c0be169dbd19bcce40f420e0cead6a44da5",
+      "candidateFile": "confirmed-source-publication.gs.txt"
+    },
+    {
+      "name": "_archivedMarketRecoveryStillApproved734_",
+      "originalSha256": null,
+      "candidateSha256": "9ae9407086c88ce50a79ea8a9881038d57ee1f4384941e0ffb2478d0d2033ea1",
+      "candidateFile": "confirmed-source-publication.gs.txt"
+    }
+  ]
+}
