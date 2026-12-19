@@ -2,6 +2,58 @@
 // isolated from SpreadsheetApp, UrlFetchApp and the legacy live dispatcher.
 // Extracted from src/gas/apps_script.gs blob 954fd4aeae767ddac0cb161d3a81003b5b699d1c.
 // Not an operating release or proof of parity with every existing write path.
+// Equivalent code normalization for the intake path; keep the pinned
+// legacy calculator's _cleanCode body byte-exact below.
+function _confirmedCanonicalInstrumentCode_(raw){
+  var s = (raw || '').toString().trim().toUpperCase();
+  if (!s) return '';
+
+  // 숫자 국내 코드는 6자리 0패딩을 유지합니다.
+  if (/^\d+$/.test(s)) {
+    while (s.length < 6) s = '0' + s;
+    return s;
+  }
+
+  // 영숫자 혼합 코드와 유효한 해외 ticker 구분자(. / -)를 보존합니다.
+  // 구분자를 제거해 BRK.B와 BRK-B를 같은 내부 키로 합치지 않습니다.
+  if (/^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$/.test(s) && s.length <= 30 && /[A-Z]/.test(s)) return s;
+  return '';
+}
+
+// Cache only valid canonical days, and only within one validation invocation.
+function _makeConfirmedCanonicalDayValidator_(){
+ const verified=new Set();
+ return v=>{
+  if(typeof v!=='string')return false;
+  if(verified.has(v))return true;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(v)||isNaN(Date.parse(v+'T00:00:00Z'))||
+     new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v)return false;
+  verified.add(v);return true;
+ };
+}
+
+// Shared pure ledger validation for owner acceptance and deferred valuation.
+function _validateConfirmedFinancialLedgerRows_(rows,asOf,fail){
+ const day=_makeConfirmedCanonicalDayValidator_();
+ const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
+ const nonnegative=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
+ if(!Array.isArray(rows))fail('ROWS');
+ for(const r of rows){
+  if(!Array.isArray(r)||r.length<14||!day(r[0])||r[0]>asOf||
+     typeof r[3]!=='string'||!r[3].trim()||['__proto__','constructor','prototype'].includes(r[3])||
+     typeof r[4]!=='string'||!r[4]||_confirmedCanonicalInstrumentCode_(r[4])!==r[4]||
+     ['000000','CONSTRUCTOR','PROTOTYPE','__PROTO__'].includes(r[4])||
+     !['buy','sell','split','reverse_split'].includes(r[1])||
+     !((r[1]==='split'||r[1]==='reverse_split')?
+       positive(r[9])&&(r[5]===''||nonnegative(r[5]))&&(r[6]===''||nonnegative(r[6])):
+       positive(r[5])&&nonnegative(r[6]))||
+     !(r[11]===''||positive(r[11]))||!(r[12]===''||positive(r[12]))||
+     typeof r[13]!=='string'||!r[13].trim())fail('ROW_INVALID');
+ }
+ const tradeIds=new Set();
+ for(const r of rows){if(tradeIds.has(r[13]))fail('TRADE_ID_CONFLICT');tradeIds.add(r[13]);}
+}
+
 function _makeConfirmedFinancialCalculator_(){
  const _issue507GateInside_=true;
  const CONFIG=Object.freeze({SHEET_TRADES:'거래이력',SHEET_CODES:'종목코드',SHEET_PH:'가격이력',SHEET_SNAPSHOT:'스냅샷',TIMEZONE:'Asia/Seoul'});
@@ -480,8 +532,7 @@ function _historySourceRows(index, date) {
  // Strictly headerless canonical source arrays. No sheet object or external
  // read is accepted from the caller. Legacy indexer sees only this local view.
  const fail=c=>{throw Error('CONFIRMED_CALC_'+c);};
- const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
-   !isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+
  const validCode=v=>typeof v==='string'&&!!_cleanCode(v)&&_cleanCode(v)===v&&v!=='000000'&&v!=='CONSTRUCTOR'&&v!=='PROTOTYPE'&&v!=='__PROTO__';
  const validName=v=>typeof v==='string'&&!!v.trim()&&!['__proto__','constructor','prototype'].includes(v);
  const numeric=v=>typeof v==='number'&&Number.isFinite(v);
@@ -490,9 +541,18 @@ function _historySourceRows(index, date) {
  const schemas=Object.freeze({ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
    closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'});
  return function calculateDay(args){
+  const day=_makeConfirmedCanonicalDayValidator_();
   if(!args||args.calculationVersion!=='gas-history-source-954fd4ae-r2'||!day(args.date)||
      !args.manifest||!args.manifest.components||!args.inputs)fail('VERSION_OR_DATE');
-  const date=args.date,inputs=args.inputs;
+  const inputs=args.inputs;
+  // Explicit internal read-only batch. Single-day persisted calculation API
+  // stays unchanged. Dates are existing snapshot dates, not inferred dates.
+  const batch=args.attributionDates!==undefined;
+  const requestedDates=batch?args.attributionDates:[args.date];
+  if(!Array.isArray(requestedDates)||!requestedDates.length||requestedDates.length>30||!requestedDates.every(day)||
+     new Set(requestedDates).size!==requestedDates.length||requestedDates.some(d=>d>args.date)||
+     (batch&&args.includeAttribution!==true))fail('ATTRIBUTION_DATES');
+  const date=args.date;
   for(const name of Object.keys(schemas)){
    const m=args.manifest.components[name];
    if(!m||m.schema!==schemas[name]||m.confirmed!==true||!day(m.asOf)||m.asOf<date)
@@ -522,16 +582,8 @@ function _historySourceRows(index, date) {
    codeSet.add(r[0]);nameSet.add(r[1]);
   }
   const dates=(r,a)=>day(r[0])&&r[0]<=a;
-  const ledger=rows(inputs.ledger,14,(r,a)=>dates(r,a)&&validName(r[3])&&validCode(r[4])&&
-   ['buy','sell','split','reverse_split'].includes(r[1])&&
-   ((r[1]==='split'||r[1]==='reverse_split')?
-     positive(r[9])&&(r[5]===''||nonnegative(r[5]))&&(r[6]===''||nonnegative(r[6])):
-     positive(r[5])&&nonnegative(r[6]))&&
-   (r[11]===''||positive(r[11]))&&(r[12]===''||positive(r[12]))&&
-   typeof r[13]==='string'&&!!r[13].trim(),
-   args.manifest.components.ledger.asOf);
-  const tradeIds=new Set();
-  for(const r of ledger){if(tradeIds.has(r[13]))fail('TRADE_ID_CONFLICT');tradeIds.add(r[13]);}
+  _validateConfirmedFinancialLedgerRows_(inputs.ledger,args.manifest.components.ledger.asOf,fail);
+  const ledger=inputs.ledger.map(r=>r.slice());
   const nav=rows(inputs.nav,9,(r,a)=>dates(r,a)&&validCode(r[1])&&_isFundCode(r[1])&&
    positive(r[3])&&day(r[4])&&r[4]<=r[0]&&typeof r[8]==='string',args.manifest.components.nav.asOf);
   const units=rows(inputs.fundUnits,5,(r,a)=>validCode(r[0])&&_isFundCode(r[0])&&validName(r[1])&&
@@ -557,12 +609,91 @@ function _historySourceRows(index, date) {
     getRange(row,col,n,w){return {getValues:()=>Array.from({length:n},(_,i)=>
      Array.from({length:w},(_,j)=>v[row-1+i]?.[col-1+j]??''))};}};
   }};
-  const index=_buildSnapshotRangeIndexes({ss,valuesByName:values,metrics:{}},[date],{historyOnly:true});
+  const index=_buildSnapshotRangeIndexes({ss,valuesByName:values,metrics:{}},requestedDates,{historyOnly:true});
+  // Attribution is read-only. Sort the validated foreign acquisition ledger
+  // once per requested page, preserving original order within each day.
+  // Replay each foreign trade once in chronological order within this call.
+  // Each date retains the exact same reducer, rounding and failure checks.
+  const attributionLedger=args.includeAttribution===true?ledger.map((r,i)=>({r,i}))
+   .filter(({r})=>{const currency=index.historyCurrencyByCode[r[4]];
+    return r[0]<=date&&!_isFundCode(r[4])&&currency&&currency!=='KRW';})
+   .sort((a,b)=>a.r[0].localeCompare(b.r[0])||a.i-b.i).map(({r})=>r):[];
+  const attributionState=new Map();let attributionCursor=0;
+  function calculateIndexedDate(date){
   const result=_historySourceRows(index,date);
   // Never infer a confirmed-empty deletion from an empty result; separate
   // lifecycle evidence is required to authorize an empty financial snapshot.
   if(!result.length)fail('EMPTY_NOT_CONFIRMED');
   _verifyIndependentSnapshotRows_(result);
-  return {rows:result,confirmed:true};
+  const output={rows:result,confirmed:true};
+  if(args.includeAttribution===true){
+   // Keep valuation policy and twelve-column persisted snapshots unchanged.
+   // Moving-average foreign acquisition basis follows the same stable
+   // date/order, sell and split reducer as the KRW holding cost.
+   const state=attributionState;
+   while(attributionCursor<attributionLedger.length&&attributionLedger[attributionCursor][0]<=date){
+     const r=attributionLedger[attributionCursor++];
+     const code=r[4];
+     const h=state.get(code)||{qty:0,foreignCost:0,krwCost:0,known:true};
+     if(r[1]==='buy'){
+      // Never infer missing actual execution FX or price from daily MAR.
+      // A material mismatch may be a fee or a different cost convention.
+      const q=r[5],local=r[11],rate=r[12];
+      if(!positive(local)||!positive(rate)||Math.abs(local*rate-r[6])>1)h.known=false;
+      if(h.known)h.foreignCost+=q*local;
+      h.krwCost+=q*r[6];h.qty+=q;
+     }else if(r[1]==='sell'&&h.qty>0){
+      const sold=Math.min(r[5],h.qty),remain=(h.qty-sold)/h.qty;
+      h.foreignCost*=remain;h.krwCost*=remain;h.qty-=sold;
+      if(h.qty<0.0001){h.qty=0;h.foreignCost=0;h.krwCost=0;h.known=true;}
+     }else if(h.qty>0&&(r[1]==='split'||r[1]==='reverse_split')){
+      h.qty=r[1]==='split'?h.qty*r[9]:h.qty/r[9];
+     }
+     state.set(code,h);
+    }
+   const positions=result.map(r=>{
+    const code=r[1],currency=_isFundCode(code)?'KRW':index.historyCurrencyByCode[code];
+    const base={code,currency,totalPnl:r[8]};
+    if(currency==='KRW')return {...base,pricePnl:r[8],fxPnl:0,status:'KRW_DENOMINATED'};
+    const h=state.get(code),rate=_indexedLatest(index.fxSeriesByCurrency[currency]||[],date);
+    if(!h||!h.known||!rate||Math.round(h.qty*10000)/10000!==r[3]||
+       Math.round(h.krwCost)!==r[5]||!Number.isFinite(h.foreignCost)||h.foreignCost<=0)
+     return {...base,pricePnl:null,fxPnl:null,status:'ACQUISITION_BASIS_UNVERIFIED'};
+    // Cost-basis FX convention: FX on remaining acquisition currency amount;
+    // price component absorbs the interaction and legacy KRW rounding.
+    const fxPnl=Math.round(h.foreignCost*rate.rate)-r[5],pricePnl=r[8]-fxPnl;
+    if(!Number.isSafeInteger(fxPnl)||!Number.isSafeInteger(pricePnl))
+     return {...base,pricePnl:null,fxPnl:null,status:'ACQUISITION_BASIS_UNVERIFIED'};
+    return {...base,pricePnl,fxPnl,status:'VERIFIED',fxDate:rate.date};
+   });
+   const known=positions.filter(p=>p.fxPnl!==null),missing=positions.length-known.length;
+   output.attribution={date,method:'REMAINING_FOREIGN_ACQUISITION_COST',positions,
+    coveredCount:known.length,missingCount:missing,complete:missing===0,
+    pricePnl:missing?null:known.reduce((s,p)=>s+p.pricePnl,0),
+    fxPnl:missing?null:known.reduce((s,p)=>s+p.fxPnl,0),
+    // KRW funds/ETFs may contain underlying FX; it cannot be decomposed here.
+    excludesUnderlyingFundFx:true};
+  }
+  return output;
+  }
+  if(!batch)return calculateIndexedDate(date);
+  const computed=new Map(),reasons=new Map();
+  // Only the existing internal read-only history route requests diagnostics.
+  // Convert known failure prefixes to fixed categories; never return raw text.
+  const diagnosticReason=e=>{
+   const m=typeof e?.message==='string'?e.message:'';
+   if(/^(확정 종가 원자료 없음|주식분할 이후 종가 미확정|확정 평가가격 없음)/.test(m))return 'PRICE_UNVERIFIED';
+   if(/^(확정 환율 없음|확정 환율 오래됨)/.test(m))return 'FX_UNVERIFIED';
+   if(/^(펀드 확정 NAV 충돌|펀드좌수 설정 오류)/.test(m))return 'FUND_NAV_UNVERIFIED';
+   if(/^(종목코드 누락|종목 통화 원자료 누락|CONFIRMED_CALC_REFERENCE)/.test(m))return 'REFERENCE_UNVERIFIED';
+   if(/^CONFIRMED_CALC_/.test(m))return 'INPUT_UNVERIFIED';
+   return 'CALCULATION_UNVERIFIED';
+  };
+  for(const d of requestedDates.slice().sort()){
+   try{computed.set(d,calculateIndexedDate(d));}
+   catch(e){computed.set(d,null);if(args.attributionDiagnostics===true)reasons.set(d,diagnosticReason(e));}
+  }
+  return {history:requestedDates.map(d=>({date:d,result:computed.get(d),
+   ...(args.attributionDiagnostics===true&&reasons.has(d)?{reason:reasons.get(d)}:{})}))};
  };
 }

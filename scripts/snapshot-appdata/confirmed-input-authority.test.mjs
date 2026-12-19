@@ -10,11 +10,11 @@ const credential='synthetic-authority-new-credential-'.repeat(2);
 const cfg={epoch,projectId:project,maxObjectBytes:100000,credentialSha:sha(credential),legacyCredentialSha:sha('synthetic-old-credential-'.repeat(2))};
 const row=n=>[date,'SYNTHETIC','TRIAL',1,10,10,n,n,n-10,0,'TEST',''];
 function fixture(){
- const props=new Map([['unrelated','keep']]),files=new Map();let locked=false,creates=0,loseCreate=false,loseHead=false,loseAt=0;
+ const props=new Map([['unrelated','keep']]),files=new Map();let locked=false,creates=0,loseCreate=false,loseHead=false,loseAt=0,mediaReads=0,hashCalls=0;const mediaReadsById=new Map();
  const headKey='confirmed_input_v1_'+epoch+'_head',pendingKey='confirmed_input_v1_'+epoch+'_pending';
  const ctx=vm.createContext({
   ScriptApp:{getScriptId:()=>project,getOAuthToken:()=> 'mock-token'},
-  Utilities:{DigestAlgorithm:{SHA_256:'sha'},Charset:{UTF_8:'utf8'},computeDigest:(_a,s)=>Array.from(Buffer.from(sha(s),'hex')),
+  Utilities:{DigestAlgorithm:{SHA_256:'sha'},Charset:{UTF_8:'utf8'},computeDigest:(_a,s)=>{hashCalls++;return Array.from(Buffer.from(sha(s),'hex'));},
     newBlob:s=>({getBytes:()=>Buffer.from(s)}),getUuid:randomUUID},
   PropertiesService:{getScriptProperties:()=>({
    getProperty:k=>props.get(k)??null,setProperty(k,v){assert.equal(locked,true);props.set(k,v);
@@ -22,6 +22,10 @@ function fixture(){
    deleteProperty(k){assert.equal(locked,true);props.delete(k);}
   })},
   LockService:{getScriptLock:()=>({tryLock(){assert.equal(locked,false);locked=true;return true;},releaseLock(){locked=false;}})},
+  Drive:{Files:{get(id,opt){
+   assert.equal(locked,true);assert.equal(opt.fields,'id,name,spaces');
+   const f=files.get(id);assert.ok(f);return {id:f.id,name:f.name,spaces:['appDataFolder']};
+  }}},
   UrlFetchApp:{fetch(url,opt){
    assert.equal(locked,true);assert.equal(opt.followRedirects,false);assert.equal(opt.headers.Authorization,'Bearer mock-token');
    const u=new URL(url);assert.equal(u.origin,'https://www.googleapis.com');let data;
@@ -38,7 +42,9 @@ function fixture(){
     data=JSON.stringify({files:[...files.values()].filter(f=>f.name===name).map(meta),incompleteSearch:false});
    }else{
     assert.equal(opt.method,'get');const f=files.get(u.pathname.split('/').at(-1));assert.ok(f);
-    data=u.searchParams.get('alt')==='media'?f.text:JSON.stringify(meta(f));
+    assert.equal(u.searchParams.get('alt'),'media','metadata must not use UrlFetch');
+    mediaReads++;mediaReadsById.set(f.id,(mediaReadsById.get(f.id)||0)+1);
+    data=f.text;
    }
    return {getResponseCode:()=>200,getContentText:()=>data};
   }}
@@ -64,7 +70,7 @@ function fixture(){
  const save=(head,eventId,n)=>({action:'save',credential,epoch,eventId,expectedGeneration:head.generation,
   expectedDigest:head.digest,source:head.source,batch:[{date,confirmed:true,rows:[row(n)]}]});
  return {authority,writer,initialize,bundle,snapshot,manifest,revise,capture,save,props,files,ctx,
-  head:()=>JSON.parse(props.get(headKey)||'null'),count:()=>creates,
+  head:()=>JSON.parse(props.get(headKey)||'null'),count:()=>creates,mediaReads:()=>mediaReads,hashCalls:()=>hashCalls,readsOf:id=>mediaReadsById.get(id)||0,
   loseCreate:()=>{loseCreate=true;},loseCreateAt:n=>{loseAt=n;},loseHead:()=>{loseHead=true;}};
 }
 test('one master pointer binds actual AppData input and snapshot objects; source change invalidates stale calculation',()=>{
@@ -249,4 +255,202 @@ test('duplicate initial object, corrupt bytes and pending drift stop recovery',(
  f.files.delete(dup.id);original.text+=' ';
  assert.throws(()=>f.authority.recoverInitialization(proof.evidenceSha),/OBJECT_READBACK/);
  assert.equal(f.head(),null);assert.equal(f.count(),2);
+});
+
+test('authority persists one domestic reference append and rejects scope changes or erased registration metadata',()=>{
+ const f=fixture(),b=clone(f.bundle);
+ const baseline=['005930','Fixture original','주식','','KRW','KR'];
+ const r=['000001','Fixture new','ETF','','KRW','KR'];
+ const canonical=f.ctx._confirmedInputCanonical_;
+ b.inputs.referenceData.data={codeRows:[baseline],settings:{preserve:'fixture'}};
+ b.inputs.referenceData.contentSha=sha(canonical(b.inputs.referenceData.data));
+ const before=f.manifest(b);
+ f.authority.initialize(b,{...f.snapshot,source:before});
+ const next=clone(b);next.generation++;
+ const v=next.inputs.referenceData,payload=sha('instrument-payload');
+ v.data.codeRows.push(r);
+ v.data.registrationJournal734=[{eventId:'fixture-owner-register-event',payloadSha:payload,generation:2,kind:'referenceData',rowKey:r[0],rowSha:sha(canonical(r))}];
+ v.revision='owner-code-sha256:'+payload;v.contentSha=sha(canonical(v.data));
+ const over=clone(next);over.inputs.fx.revision='changed-elsewhere';
+ assert.throws(()=>f.authority.publishInputs(over,before),/REGISTRATION_SCOPE/);
+ const saved=f.authority.publishInputs(next,before);assert.equal(saved.outcome,'PERSISTED');
+ const stale=clone(next);stale.generation++;
+ stale.inputs.referenceData.data=clone(b.inputs.referenceData.data);
+ stale.inputs.referenceData.contentSha=sha(canonical(stale.inputs.referenceData.data));
+ assert.throws(()=>f.authority.publishInputs(stale,saved.source),/REGISTRATION_JOURNAL_DRIFT/);
+ assert.equal(f.capture().bundle.inputs.referenceData.data.registrationJournal734.length,1);
+});
+
+test('portable export reads each immutable object once, preserves exact schema and restores read-only',()=>{
+ const f=fixture();f.initialize();const seed=f.head();
+ vm.runInContext(load('confirmed-portable-backup'),f.ctx);
+ function check(expected,distinct){
+  const before=f.mediaReads(),writes=f.count(),props=JSON.stringify([...f.props]);
+  const archive=clone(f.authority.exportBackup(seed,expected));
+  assert.equal(f.mediaReads()-before,distinct);
+  assert.equal(f.count(),writes);assert.equal(JSON.stringify([...f.props]),props);
+  assert.equal(archive.payload.schema,1);assert.equal(archive.payload.objects.length,distinct);
+  assert.deepEqual(archive.payload.evidence,clone(f.authority.inspectRollback(seed,expected)));
+  for(const item of archive.payload.objects){
+   assert.equal(item.text,f.files.get(item.ref.id).text);assert.equal(sha(item.text),item.ref.sha);
+  }
+  const restored=clone(f.ctx._openConfirmedPortableBackup_(archive,sha));
+  assert.deepEqual(restored.head,expected);assert.equal(restored.readOnly,true);
+  assert.equal(restored.archiveSha,archive.archiveSha);
+  return archive;
+ }
+ check(seed,2);
+ f.authority.publishInputs(f.revise(f.bundle,'fx'),f.manifest(f.bundle));
+ check(f.head(),3);
+ const cap=f.capture();f.writer.dispatch(f.save(cap.head,'backup-after-publication',12));
+ const current=f.head(),archive=check(current,4);
+ // Repeated exports are deterministic, not a persistent stale cache.
+ assert.deepEqual(check(current,4),archive);
+ f.files.get(current.input.id).text+=' ';
+ assert.throws(()=>f.authority.exportBackup(seed,current),/OBJECT_READBACK/);
+ assert.deepEqual(f.head(),current);
+});
+
+test('input publication reuses one authenticated prior bundle but retains independent candidate and committed readback',()=>{
+ const f=fixture();f.initialize();const old=f.head(),source=f.manifest(f.bundle);
+ const next=f.revise(f.bundle,'fx'),oldReads=f.readsOf(old.input.id),snapshotReads=f.readsOf(old.snapshot.id);
+ const before=f.mediaReads(),creates=f.count();
+ const r=clone(f.authority.publishInputs(next,source)),current=f.head();
+ assert.equal(r.outcome,'PERSISTED');assert.deepEqual(r.source,f.manifest(next));
+ assert.equal(f.count(),creates+1);
+ assert.equal(f.readsOf(old.input.id)-oldReads,1);
+ assert.equal(f.readsOf(current.input.id),3); // created bytes, candidate, committed
+ assert.equal(f.readsOf(old.snapshot.id)-snapshotReads,2);
+ assert.equal(f.mediaReads()-before,6);
+ assert.deepEqual(current.snapshot,old.snapshot);
+ const n=f.mediaReads();
+ assert.equal(f.authority.publishInputs(next,source).outcome,'UNCHANGED');
+ assert.equal(f.mediaReads()-n,1);
+ assert.equal(f.count(),creates+1);
+ // No cross-publication cache; corrupt stored bytes fail on the next call.
+ const future=f.revise(next,'fx');f.files.get(current.input.id).text+=' ';
+ assert.throws(()=>f.authority.publishInputs(future,r.source),/OBJECT_READBACK/);
+ assert.deepEqual(f.head(),current);assert.equal(f.count(),creates+1);
+});
+
+test('confirmed input metadata failure stops before REST media without fallback',()=>{
+ const f=fixture(),port=f.ctx._confirmedInputGasPort_(cfg);
+ const ref={id:'confirmed_fixture_object_123',name:'portfolio-confirmed-'+epoch+'-input-1-'+sha('fixture')+'.json'};
+ let bodyCalls=0;
+ f.ctx.UrlFetchApp.fetch=()=>{bodyCalls++;throw Error('unexpected REST');};
+ f.ctx.Drive.Files.get=()=>{throw Error('metadata unavailable');};
+ assert.throws(()=>port.lock(()=>port.readObject(ref)),/metadata unavailable/);
+ f.ctx.Drive.Files.get=()=>({id:ref.id,name:ref.name,spaces:['drive']});
+ assert.throws(()=>port.lock(()=>port.readObject(ref)),/INPUT_AUTHORITY_OBJECT_IDENTITY/);
+ assert.equal(bodyCalls,0);
+});
+
+test('dashboard reuses only the same locked verified input; read equivalence, hash reduction and new generation',()=>{
+ const f=fixture();f.initialize();
+ const req={action:'read',credential,epoch},head=f.head();
+ const measure=fn=>{const h=f.hashCalls(),r=f.mediaReads(),result=clone(fn());return {result,hashes:f.hashCalls()-h,reads:f.mediaReads()-r};};
+ const normal=measure(()=>f.writer.capture(req)),fast=measure(()=>f.writer.captureDashboard(req));
+ assert.deepEqual(fast.result,normal.result);assert.equal(fast.reads,2);assert.equal(normal.reads,2);
+ assert.ok(fast.hashes<normal.hashes);
+ assert.deepEqual(f.head(),head);assert.equal(f.count(),2);
+ const {readVerifiedInputForDashboard,...oldIo}=f.authority.io;
+ const fallback=f.ctx._makeConfirmedInputSnapshotWriter_(oldIo,cfg);
+ assert.deepEqual(clone(fallback.captureDashboard(req)),normal.result);
+ assert.throws(()=>f.authority.io.readVerifiedInputForDashboard(),/LOCK_REQUIRED/);
+ assert.throws(()=>f.writer.captureDashboard({...req,action:'save'}),/READ_REQUIRED/);
+ assert.throws(()=>f.writer.captureDashboard({...req,credential:'invalid'}),/AUTH_DENIED/);
+ const next=f.revise(f.bundle,'nav');f.authority.publishInputs(next,normal.result.head.source);
+ const updated=measure(()=>f.writer.captureDashboard(req));
+ assert.equal(updated.result.bundle.generation,2);assert.deepEqual(updated.result,clone(f.writer.capture(req)));
+ assert.equal(updated.reads,2);
+ assert.deepEqual(clone(f.writer.captureState(req)).bundle,updated.result.bundle);
+});
+test('optimized dashboard rejects damaged input and snapshot objects identically to standard capture',()=>{
+ const req={action:'read',credential,epoch};
+ for(const kind of ['input','snapshot']){
+  const f=fixture();f.initialize();const head=f.head();
+  f.files.get(head[kind].id).text+=' ';
+  assert.throws(()=>f.writer.capture(req),/OBJECT_READBACK/);
+  assert.throws(()=>f.writer.captureDashboard(req),/OBJECT_READBACK/);
+  assert.deepEqual(f.head(),head);assert.equal(f.count(),2);
+ }
+});
+test('dashboard cannot bypass component digest even if outer input object is rehashed',()=>{
+ const f=fixture();f.initialize();const head=f.head(),old=head.input;
+ const file=f.files.get(old.id),obj=JSON.parse(file.text);
+ obj.value.inputs.nav.data[0].value+=1;
+ const text=JSON.stringify(obj),digest=sha(text),name='portfolio-confirmed-'+epoch+'-input-'+old.seq+'-'+digest+'.json';
+ file.text=text;file.name=name;head.input={...old,sha:digest,name};
+ f.props.set('confirmed_input_v1_'+epoch+'_head',JSON.stringify(head));
+ const req={action:'read',credential,epoch};
+ assert.throws(()=>f.writer.capture(req));
+ assert.throws(()=>f.writer.captureDashboard(req));
+ assert.deepEqual(f.head(),head);assert.equal(f.count(),2);
+});
+
+test('fresh verified read bundle is detached from provider and other captures; fallback stays defensive',()=>{
+ const f=fixture();f.initialize();const req={action:'read',credential,epoch};const first=f.writer.captureDashboard(req),expected=clone(first);
+ first.bundle.inputs.nav.data[0].value+=1;
+ assert.deepEqual(clone(f.writer.captureDashboard(req)),expected);
+ const old=f.authority.io.readVerifiedInputForDashboard;
+ let shared;const io={...f.authority.io,readVerifiedInputForDashboard(){if(!shared){shared=old();delete shared.freshBundle;}return shared;}};
+ const fallback=f.ctx._makeConfirmedInputSnapshotWriter_(io,cfg),v=fallback.captureDashboard(req);v.bundle.inputs.nav.data[0].value+=2;
+ assert.deepEqual(clone(fallback.captureDashboard(req)),expected);assert.equal(f.count(),2);
+});
+
+test('dashboard removes exactly one repeated snapshot digest while preserving locked read and write verification',()=>{
+ const f=fixture();f.initialize();
+ const req={action:'read',credential,epoch};
+ const {readVerifiedStateForDashboard,...older}=f.authority.io;
+ const fallback=f.ctx._makeConfirmedInputSnapshotWriter_(older,cfg);
+ const measure=fn=>{const h=f.hashCalls(),r=f.mediaReads(),v=clone(fn());return {v,hashes:f.hashCalls()-h,reads:f.mediaReads()-r};};
+ const old=measure(()=>fallback.captureDashboard(req)),fast=measure(()=>f.writer.captureDashboard(req));
+ assert.deepEqual(fast.v,old.v);assert.equal(old.hashes-fast.hashes,1);
+ assert.equal(old.reads,2);assert.equal(fast.reads,2);assert.equal(f.count(),2);
+ assert.throws(()=>f.authority.io.readVerifiedStateForDashboard(),/LOCK_REQUIRED/);
+ const v=f.writer.captureDashboard(req);v.head.rows[0][7]=999;
+ assert.deepEqual(clone(f.writer.captureDashboard(req)),fast.v);
+ const denied=()=>f.writer.captureDashboard({...req,credential:'invalid'});
+ const reads=f.mediaReads();assert.throws(denied,/AUTH_DENIED/);assert.equal(f.mediaReads(),reads);
+ // A markerless older adapter must still reject unverified snapshot rows.
+ const unsafe=f.ctx._makeConfirmedInputSnapshotWriter_({...f.authority.io,readVerifiedStateForDashboard(){
+  const x=readVerifiedStateForDashboard();delete x.freshState;x.state.rows[0][7]=999;return x;
+ }},cfg);
+ assert.throws(()=>unsafe.captureDashboard(req),/STATE_UNVERIFIED/);
+ // Even correctly sealed outer bytes cannot bypass the internal row digest.
+ const head=f.head(),oldRef=head.snapshot,file=f.files.get(oldRef.id),obj=JSON.parse(file.text);
+ obj.value.rows[0][7]=999;
+ const body=JSON.stringify(obj),digest=sha(body),name='portfolio-confirmed-'+epoch+'-snapshot-'+oldRef.seq+'-'+digest+'.json';
+ file.text=body;file.name=name;head.snapshot={...oldRef,sha:digest,name};
+ f.props.set('confirmed_input_v1_'+epoch+'_head',JSON.stringify(head));
+ assert.throws(()=>f.writer.captureDashboard(req),/SNAPSHOT_UNVERIFIED/);
+ assert.throws(()=>f.writer.capture(req),/SNAPSHOT_UNVERIFIED/);
+ assert.throws(()=>f.writer.dispatch(f.save(fast.v.head,'no-unverified-write',12)),/SNAPSHOT_UNVERIFIED/);
+ assert.equal(f.count(),2);
+});
+
+test('combined dashboard uses one authenticated source/snapshot pair and the same history projection',()=>{
+ const f=fixture();f.initialize();
+ vm.runInContext(['confirmed-financial-calculator','confirmed-portfolio-runtime'].map(load).join('\n'),f.ctx);
+ const runtime=f.ctx._makeConfirmedPortfolioRuntime_(f.ctx._confirmedInputGasPort_(cfg),cfg);
+ const auth={credential,epoch};
+ const base=f.mediaReads(), view=runtime.readDashboardForDevice(auth);
+ const page=runtime.readAttributionHistory({...auth,checkpoint:view.view.checkpoint,offset:0,limit:30});
+ assert.equal(f.mediaReads()-base,4);
+ const before=f.mediaReads(), seq=f.head(), result=runtime.readDashboardWithHistoryForDevice(auth);
+ assert.equal(f.mediaReads()-before,2);
+ assert.deepEqual(clone(result.view),clone(view.view));
+ assert.deepEqual(clone(result.attribution),clone(view.attribution));
+ const stable=({timingMs,...rest})=>clone(rest);
+ assert.deepEqual(stable(result.firstHistory),stable(page));
+ assert.deepEqual(f.head(),seq);assert.equal(f.count(),2);
+ const guard=f.mediaReads();
+ assert.throws(()=>runtime.readDashboardWithHistoryForDevice({...auth,credential:'invalid'}),/AUTH_DENIED/);
+ assert.equal(f.mediaReads(),guard);
+ assert.throws(()=>runtime.readAttributionHistory({...auth,checkpoint:[epoch,7,'old',1,'old'],offset:1,limit:30}),/ATTRIBUTION_STALE/);
+ const object=f.files.get(seq.input.id),saved=object.text;
+ object.text=saved+' ';
+ assert.throws(()=>runtime.readDashboardWithHistoryForDevice(auth),/OBJECT_READBACK/);
+ object.text=saved;
+ assert.deepEqual(f.head(),seq);assert.equal(f.count(),2);
 });

@@ -1,0 +1,141 @@
+// Temporary owner-only migration helper for a completed reviewed publication.
+// It creates INACTIVE immutable records and returns an exact release/rollback
+// plan. It NEVER sets live properties, publishes inputs, edits triggers or
+// installs code. Keep it outside the fixed package; owner must verify the
+// exact deployed package and use a fresh plan under the same writer exclusion.
+function _ownerPrepareReleaseRebind734_(env,request,authority,runtime,calculate){
+ const fail=x=>{throw Error('OWNER_RELEASE_REBIND_'+x);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!env||!request||!hex(request.oldPackageSha)||!hex(request.newPackageSha)||
+    request.oldPackageSha===request.newPackageSha||!request.expectedControl||!request.expectedSource||
+    !authority||!runtime||typeof calculate!=='function')fail('INPUT');
+ return env.withUserLock(()=>{
+  const configKey='confirmed_install_config_v1',rawCfg=env.get(configKey),cfg=JSON.parse(rawCfg);
+  if(cfg.packageSha!==request.oldPackageSha||cfg.release!==cfg.packageSha||cfg.projectId!==env.projectId())fail('CONFIG');
+  const prefix='confirmed_install_'+cfg.epoch+'_',controlKey=prefix+'control_ref',dividendKey=prefix+'dividend_history_ref';
+  const rawControl=env.get(controlKey),oldRef=JSON.parse(rawControl),oldDividend=env.get(dividendKey);
+  if(!same(oldRef,request.expectedControl))fail('STALE_CONTROL');
+  const nextCfg={...cfg,packageSha:request.newPackageSha,release:request.newPackageSha};
+  const identity=c=>({epoch:c.epoch,projectId:c.projectId,cloudAppId:c.cloudAppId,packageSha:c.packageSha});
+  function read(ref,kind,c=cfg){
+   if(!ref||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id||'')||!hex(ref.sha)||
+      ref.name!=='portfolio-owner-'+c.epoch+'-'+kind+'-'+ref.sha+'.json')fail('REFERENCE');
+   const raw=env.readAppData(ref);
+   if(!raw||raw.name!==ref.name||env.hash(raw.text)!==ref.sha)fail('DIGEST');
+   const v=JSON.parse(raw.text),id=identity(c);
+   if(v.kind!==kind||v.ownerReviewed!==true||Object.keys(id).some(k=>id[k]!==v[k]))fail('IDENTITY');
+   return v;
+  }
+  function issue(kind,value){
+   const body=JSON.stringify({...value,...identity(nextCfg),kind}),sha=env.hash(body),
+    name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+   let hits=env.find(name);
+   if(!Array.isArray(hits)||hits.length>1)fail('LOOKUP');
+   if(!hits.length){const r=env.create(name,body);hits=env.find(name);
+    if(hits.length!==1||hits[0].id!==r.id)fail('CREATE_UNCERTAIN');}
+   const ref={id:hits[0].id,name,sha},f=env.readAppData(ref);
+   if(!f||f.name!==name||f.text!==body||env.hash(f.text)!==sha)fail('READBACK');
+   read(ref,kind,nextCfg);return ref;
+  }
+  const old=read(oldRef,'control'),known=['fenceRef','exclusionRef','seedRef','scheduleApprovalRef','readinessRef','publicationRef','backupPolicyRef'];
+  // Narrow to the observed reviewed-publication topology. Do not silently
+  // drop an active NAV, observation or other capability requiring migration.
+  if(known.some(k=>!old[k])||Object.keys(old).some(k=>/Ref$/.test(k)&&old[k]&&!known.includes(k)))fail('CONTROL_TOPOLOGY');
+  if(old.mode!=='CONFIRMED'||old.writesOpen!==true||old.routeActive!==true||old.expiresAt<=env.now())fail('CONTROL');
+  const p=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn()});
+  const before=authority.inspect();
+  if(before.pending!==false||!same(before.source,request.expectedSource))fail('SOURCE');
+  let checkpoint,dates;
+  p.ownerIo.withVerifiedReadFence(()=>{
+   const c=p.ownerIo.readOwnerControl();
+   if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)fail('PAUSED');
+   const auth={epoch:cfg.epoch,credential:p.operatingIo.readOwnerCredential()};
+   const plan=p.operatingIo.readPublishedImpact(before.source,true);
+   if(!plan)fail('IMPACT_PLAN');
+   const v=runtime.readForDevice(auth),progress=runtime.readObservationProgress(auth,plan);
+   if(!same(v.currentInput,before.source)||!same(progress.source,before.source)||
+      !same(progress.checkpoint,v.checkpoint)||progress.pendingCount!==0||progress.verifiedCount!==plan.dates.length)fail('IMPACT_PENDING');
+   checkpoint=v.checkpoint;dates=plan.dates.slice();
+  });
+  const fence=read(old.fenceRef,'fence'),exclusion=read(old.exclusionRef,'exclusion'),
+   seed=read(old.seedRef,'seed'),schedule=read(old.scheduleApprovalRef,'schedule-approval'),
+   backup=read(old.backupPolicyRef,'backup-policy'),ready=read(old.readinessRef,'readiness'),
+   pub=read(old.publicationRef,'publication'),review=read(pub.sourceReviewRef,'publication-review'),
+   operating=read(review.operatingReadinessRef,'operating-readiness-review');
+  if(old.fenceReceiptSha!==old.fenceRef.sha||old.exclusionReceiptSha!==old.exclusionRef.sha||
+     pub.fenceReceiptSha!==old.fenceReceiptSha||pub.expiresAt<=env.now()||
+     !same(pub.targetDates.slice().sort(),dates)||!same(operating.source,before.source)||
+     before.source.sourceGeneration!==pub.expectedSource.sourceGeneration+1)fail('REVIEW_SOURCE');
+  _ownerCheckReviewedPublicationReadiness734_(ready,ready,pub,review,cfg,env.now(),operating,env.hash);
+  _ownerCheckCurrentReadiness734_(ready,before.source,cfg,env.now());
+  const bundle=authority.io.lock(()=>authority.io.readCommittedInputs()),manifest=_confirmedInputManifest_(bundle,env.hash);
+  if(!same(manifest.source,before.source)||
+     !same(_prepareConfirmedSourcePublication_(pub.data,pub.evidence,bundle,env.hash).source,before.source))fail('COMMITTED_INPUT');
+  const rowShas={};
+  for(const d of dates){
+   const result=calculate({kind:'DAILY_CLOSE',date:d,calculationVersion:bundle.calculationVersion,manifest:manifest.manifest,inputs:pub.data});
+   if(!result||result.confirmed!==true||!Array.isArray(result.rows)||!result.rows.length)fail('CALCULATION');
+   rowShas[d]=env.hash(_confirmedInputCanonical_(result.rows));
+  }
+  if(rowShas[operating.date]!==operating.rowsSha)fail('OPERATING_ROWS');
+  function finiteDigest(ref,e){
+   return env.hash(_confirmedInputCanonical_({reviewReceiptSha:ref.sha,reviewSha:e.reviewSha,
+    route:e.route,date:e.date,source:e.source,rowsSha:rowShas[e.date]}));
+  }
+  for(const e of ready.entries.filter(e=>same(e.source,before.source)&&e.reviewExpiresAt!==undefined))
+   if(e.readinessSha!==finiteDigest(pub.sourceReviewRef,e))fail('FINITE_PROOF');
+  const nextFence=issue('fence',fence);
+  const reFence=v=>({...v,...(Object.prototype.hasOwnProperty.call(v,'fenceReceiptSha')?{fenceReceiptSha:nextFence.sha}:{})});
+  const nextExclusion=issue('exclusion',{...exclusion,...(Object.prototype.hasOwnProperty.call(exclusion,'sourceFenceSha')?{sourceFenceSha:nextFence.sha}:{})});
+  const nextOperating=issue('operating-readiness-review',operating);
+  // Historical review keeps the exact collection-time fence hash; active
+  // publication gets the fresh bound fence record, not a renewed approval.
+  const nextReview=issue('publication-review',{...review,operatingReadinessRef:nextOperating});
+  const nextPub=issue('publication',{...reFence(pub),sourceReviewRef:nextReview});
+  const entries=ready.entries.map(e=>{
+   if(!same(e.source,before.source))return e; // inactive prior-generation proof
+   if(e.reviewExpiresAt!==undefined)return {...e,readinessSha:finiteDigest(nextReview,e)};
+   return {...e,operatingReviewRef:nextOperating,readinessSha:env.hash(_confirmedInputCanonical_({
+    operatingReviewSha:nextOperating.sha,route:e.route,date:e.date,source:e.source,rowsSha:operating.rowsSha}))};
+  });
+  const nextReady=issue('readiness',{...reFence(ready),entries,sourceReviewRef:nextReview,operatingReviewRef:nextOperating});
+  const readyRead=read(nextReady,'readiness',nextCfg),pubRead=read(nextPub,'publication',nextCfg),
+   reviewRead=read(nextReview,'publication-review',nextCfg),operatingRead=read(nextOperating,'operating-readiness-review',nextCfg);
+  _ownerCheckReviewedPublicationReadiness734_(readyRead,readyRead,pubRead,reviewRead,nextCfg,env.now(),operatingRead,env.hash);
+  _ownerCheckCurrentReadiness734_(readyRead,before.source,nextCfg,env.now());
+  const nextRef=issue('control',{...old,fenceRef:nextFence,exclusionRef:nextExclusion,
+   fenceReceiptSha:nextFence.sha,exclusionReceiptSha:nextExclusion.sha,
+   seedRef:issue('seed',reFence(seed)),scheduleApprovalRef:issue('schedule-approval',reFence(schedule)),
+   backupPolicyRef:issue('backup-policy',reFence(backup)),readinessRef:nextReady,publicationRef:nextPub});
+  let nextDividend=null;
+  if(oldDividend!==null&&!request.dividendRecord)fail('DIVIDEND_MIGRATION_REQUIRED');
+  if(request.dividendRecord)nextDividend=issue('dividend-history',request.dividendRecord);
+  const nextProperties={[configKey]:JSON.stringify(nextCfg),[controlKey]:JSON.stringify(nextRef),[dividendKey]:nextDividend?JSON.stringify(nextDividend):null};
+  const preview=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn(),
+   get:k=>Object.prototype.hasOwnProperty.call(nextProperties,k)?nextProperties[k]:env.get(k)});
+  preview.ownerIo.withVerifiedReadFence(()=>{
+   const c=preview.ownerIo.readOwnerControl();
+   if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded||c.packageSha!==request.newPackageSha)fail('PREVIEW_CONTROL');
+   preview.ownerIo.readVerifiedSeed();
+   const q=preview.ownerIo.readVerifiedPublication();
+   if(!same(q.data,pub.data)||!same(q.evidence,pub.evidence)||!same(q.targetDates,pub.targetDates))fail('PREVIEW_PUBLICATION');
+   const impact=preview.operatingIo.readPublishedImpact(before.source);
+   if(!impact||!same(impact.dates,dates))fail('PREVIEW_IMPACT');
+   if(nextDividend){
+    const d=preview.operatingIo.readDividendHistory();
+    if(!d.available||d.rowCount!==request.expectedDividendRows||d.instrumentCount!==request.expectedDividendCodes)fail('PREVIEW_DIVIDEND');
+   }
+  });
+  if(env.get(configKey)!==rawCfg||env.get(controlKey)!==rawControl||env.get(dividendKey)!==oldDividend||
+     !same(authority.inspect(),before)||old.expiresAt<=env.now())fail('DRIFT');
+  // Private owner-side plan only. Rollback is valid only with old package
+  // restored, unchanged source/checkpoint, unexpired previous control and no
+  // intervening renewal/mutation; otherwise obtain fresh reviewed evidence.
+  return {outcome:'PREPARED_NOT_ACTIVE',source:before.source,checkpoint,impactDates:dates,
+   expiresAt:old.expiresAt,publicationExpiresAt:pub.expiresAt,oldPackageSha:cfg.packageSha,newPackageSha:nextCfg.packageSha,
+   expectedProperties:{[configKey]:rawCfg,[controlKey]:rawControl,[dividendKey]:oldDividend},
+   nextProperties,oldControlRef:oldRef,newControlRef:nextRef,publicationRef:nextPub,
+   readinessRef:nextReady,dividendRef:nextDividend,activated:false};
+ });
+}

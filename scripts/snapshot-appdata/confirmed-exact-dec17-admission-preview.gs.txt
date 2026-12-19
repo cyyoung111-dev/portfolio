@@ -1,0 +1,68 @@
+// Proposed pure pre-admission contract. Not included in any operating package,
+// worker, trigger or Writer. It cannot issue approval or write financial data.
+function _inspectExactDec17ArchivedAdmission734_(cfg,req,candidate,refs,backup,io){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const mode='EXACT_DEC17_ARCHIVE_REPLAY_734',date='2026-12-17',previous='2026-12-16';
+ const hold=reason=>({outcome:'JOINT_DEC17_BACKUP_NOT_ADMITTED_NO_WRITE',reason,financialWrite:false,writerInvoked:false});
+ try{
+  if(typeof io?.inspect!=='function'||typeof io.now!=='function'||typeof io.hash!=='function'||typeof io.hashBase64!=='function'||typeof io.readOwnerApproval!=='function'||
+     typeof backup?.read!=='function'||!hex(refs?.manifest?.sha)||!hex(refs?.financial?.sha)||
+     refs.manifest.name!=='portfolio-evidence-manifest-'+cfg.epoch+'-'+refs.manifest.sha+'.json'||
+     refs.financial.name!=='portfolio-backup-'+cfg.epoch+'-'+refs.financial.sha+'.json'||
+     ![refs.manifest,refs.financial].every(x=>/^[A-Za-z0-9_-]{15,180}$/.test(x.id||'')))return hold('REFERENCE');
+  if(candidate?.archiveSupplementPreviewOnly!==true||candidate.publicationAuthorized!==false||candidate.date!==date||
+     candidate.continuity?.mode!==mode||candidate.continuity.coveredThrough!==undefined||
+     req?.mode!=='EXECUTE'||req.scope!=='OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734'||req.date!==date||
+     !same(req.expectedSource,candidate.source)||req.controlSha!==candidate.controlSha||
+     req.evidenceSha!==candidate.evidenceSha||req.impactSha!==candidate.impactSha||
+     !hex(req.policySha)||!hex(req.executionApprovalRef?.sha))return hold('EXACT_REQUEST');
+  const before=io.inspect(),checkLive=v=>v?.pending===false&&v.singleWriter===true&&v.priorAttempt==='NOT_STARTED'&&
+   same(v.source,candidate.source)&&v.controlSha===candidate.controlSha;
+  if(!checkLive(before))return hold('CURRENT_OWNER_STATE');
+  const sf=backup.read(refs.manifest),af=backup.read(refs.financial);
+  if(sf?.name!==refs.manifest.name||typeof sf.text!=='string'||sf.text.length>24000000||
+     af?.name!==refs.financial.name||typeof af.text!=='string'||af.text.length>24000000)return hold('INDEPENDENT_READBACK');
+  const sm=JSON.parse(sf.text),archive=JSON.parse(af.text);
+  if(sm.sha!==refs.manifest.sha||archive.archiveSha!==refs.financial.sha)return hold('EXTERNAL_DIGEST');
+  const archived=_openConfirmedPortableEvidence734_(cfg,sm,backup,io);
+  const beforeArchive=_openConfirmedPortableBackup_(archive,io.hash);
+  if(archived.complete!==true||archived.readOnly!==true||archived.financialArchiveSha!==refs.financial.sha||
+     beforeArchive.archiveSha!==refs.financial.sha||beforeArchive.readOnly!==true||
+     !same(archived.source,candidate.source)||!same(beforeArchive.evidence?.current?.source,candidate.source)||
+     !before.head||!same(beforeArchive.head,before.head)||
+     !same(beforeArchive.snapshot?.source,candidate.source)||!Array.isArray(beforeArchive.snapshot?.rows))
+   return hold('ARCHIVED_CURRENT_SOURCE');
+  const oldRows=beforeArchive.snapshot.rows.filter(r=>r[0]===previous);
+  if(!oldRows.length||beforeArchive.snapshot.rows.some(r=>r[0]>=date)||
+     io.hash(c(oldRows))!==candidate.closeoutArchive?.sourceRebinding?.predecessorRowsSha)
+   return hold('ARCHIVED_PREDECESSOR_READBACK');
+  const records=archived.objects.map(x=>({ref:x.ref,v:JSON.parse(x.text)}));
+  const reviewed=records.filter(({v})=>v.kind==='joint-dec17-review-only-seal-734'&&v.previewBinding?.lane===mode);
+  if(reviewed.length!==1)return hold('AMBIGUOUS_REVIEW_ONLY_PACKET');
+  const {v:review,ref:sealRef}=reviewed[0],a=review.previewBinding;
+  const linked=records.find(x=>same(x.ref,a.jointEvidenceRef))?.v;
+  const approvalBytes=io.readOwnerApproval(req.executionApprovalRef);
+  if(approvalBytes?.name!==req.executionApprovalRef.name)return hold('SEPARATE_OWNER_APPROVAL_READ');
+  const {kind,v:approval}=_confirmedPortableEvidenceBody734_(cfg,req.executionApprovalRef,approvalBytes.text,io);
+  if(!linked||kind!=='joint-dec17-execution-approval-734'||approval.scope!=='OWNER_EXACT_DEC17_ARCHIVE_REPLAY_WRITE_734'||
+     approval.ownerApproved!==true||approval.date!==date||!/^issue734-comment-[0-9]{6,15}$/.test(approval.approvalReceipt||'')||
+     !same(approval.backupSealRef,sealRef)||!same(approval.backupManifestRef,refs.manifest)||
+     !same(approval.expectedSource,candidate.source)||approval.policySha!==req.policySha||approval.controlSha!==req.controlSha||
+     approval.candidateSha!==req.evidenceSha||approval.impactSha!==req.impactSha||
+     !Number.isSafeInteger(approval.approvedAt)||approval.approvedAt<review.sealedAt||
+     !Number.isSafeInteger(approval.expiresAt)||approval.expiresAt<=approval.approvedAt||approval.expiresAt>review.expiresAt)
+    return hold('SEPARATE_OWNER_APPROVAL_BINDING');
+  if(a.policyRef?.sha!==req.policySha||
+     linked.date!==date||linked.controlSha!==req.controlSha||linked.candidateSha!==req.evidenceSha||linked.impactSha!==req.impactSha||
+     !same(linked.source,candidate.source)||!same(linked.nextSource,candidate.nextSource)||!same(linked.proofs,candidate.proofs)||
+     !same(linked.continuity,candidate.continuity)||!same(linked.closeoutArchive,candidate.closeoutArchive)||
+     a.archiveProofSha!==candidate.continuity.proofSha||!same(review.data,candidate.data)||!same(review.evidence,candidate.evidence))
+   return hold('REVIEW_CANDIDATE_MISMATCH');
+  const now=io.now(),after=io.inspect();
+  if(!Number.isSafeInteger(now)||now<approval.approvedAt||now>=review.expiresAt||now>=approval.expiresAt||
+     !checkLive(after)||!same(before,after))return hold('STALE_OR_DRIFT');
+  return {outcome:'JOINT_DEC17_ARCHIVED_PRECHECK_VERIFIED_NO_WRITE',date,manifestSha:archived.manifestSha,
+   financialArchiveSha:refs.financial.sha,reviewSha:reviewed[0].ref.sha,executionApprovalSha:req.executionApprovalRef.sha,
+   source:candidate.source,controlSha:candidate.controlSha,candidateSha:candidate.evidenceSha,impactSha:candidate.impactSha,financialWrite:false,writerInvoked:false};
+ }catch(e){return hold('VERIFICATION_FAILED');}
+}

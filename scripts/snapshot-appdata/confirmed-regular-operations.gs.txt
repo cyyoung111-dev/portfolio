@@ -101,17 +101,75 @@ function _installConfirmedRegularSchedules_(cfg,io,clock){
   return {installed:actual.length,triggers,active:false};
  });
 }
+// Preserve the existing HELD kind and primary financial receipt. Only exact
+// internal codes may be logged; provider exceptions and identifiers stay private.
+function _confirmedBackupEvidenceHeld734_(phase,sourceGeneration,error){
+ const permitted=['CONFIRMED_EVIDENCE_REFERENCE','CONFIRMED_EVIDENCE_KIND','CONFIRMED_EVIDENCE_HASH',
+  'CONFIRMED_EVIDENCE_IDENTITY','CONFIRMED_EVIDENCE_CREDENTIAL','CONFIRMED_EVIDENCE_RAW_HASH',
+  'CONFIRMED_EVIDENCE_RAW_BINDING','CONFIRMED_EVIDENCE_RAW_REFERENCE','CONFIRMED_EVIDENCE_DIVIDEND_RAW',
+  'CONFIRMED_EVIDENCE_DIVIDEND_APPEND','CONFIRMED_EVIDENCE_APPROVAL_GRAPH','CONFIRMED_EVIDENCE_GRAPH',
+  'CONFIRMED_EVIDENCE_PORT','CONFIRMED_EVIDENCE_BOUND','CONFIRMED_EVIDENCE_COLLISION','CONFIRMED_EVIDENCE_READ',
+  'CONFIRMED_EVIDENCE_READBACK','CONFIRMED_EVIDENCE_COLLECTION_PORT','CONFIRMED_EVIDENCE_COLLECTION_POINTER',
+  'CONFIRMED_EVIDENCE_COLLECTION_BINDING','CONFIRMED_EVIDENCE_RESTORE','CONFIRMED_EVIDENCE_SET_RESTORE',
+  'CONFIRMED_EVIDENCE_HISTORY','CONFIRMED_EVIDENCE_CYCLE','CONFIRMED_EVIDENCE_DRIFT','CONFIRMED_EVIDENCE_LOOKUP',
+  'CONFIRMED_PORT_BACKUP_EVIDENCE_POLICY','CONFIRMED_PORT_BACKUP_EVIDENCE_CHECKPOINT_DRIFT',
+  'CONFIRMED_PORT_BACKUP_EVIDENCE_CHECKPOINT_READBACK'];
+ const code=permitted.includes(error?.message)?error.message:'UNCLASSIFIED';
+ return {kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration,phase,failureCode:code};
+}
 function _runConfirmedScheduledBackup_(cfg,io,authority,event){
- return io.withVerifiedReadFence(()=>{
+ let evidence=null;
+ const receipt=io.withVerifiedReadFence(()=>{
   const c=io.readOwnerControl();
   if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)throw Error('CONFIRMED_BACKUP_PAUSED');
   _confirmExistingSnapshotTrigger_(cfg,event,'runConfirmedPortableBackup2230',{
    listOwnerTriggers:io.listOwnerTriggers,now:io.now,hash:io.hash,runNonce:io.runNonce});
   const policy=io.readBackupPolicy(),head=authority.inspect();
   if(head.pending)throw Error('CONFIRMED_BACKUP_PENDING');
-  const result=_saveConfirmedPortableBackup_(authority,policy.seed,head.head,io.openExternalBackup(policy),io.hash);
-  return {archiveSha:result.archiveSha,headRevision:result.head.revision,backupReadback:result.backupReadback,restoreReadOnly:result.restoreReadOnly};
+  const store=io.openExternalBackup(policy);
+  const result=_saveConfirmedPortableBackup_(authority,policy.seed,head.head,store,io.hash);
+  // Time-driven invocations discard the returned value. Emit only the
+  // verified archive receipt, never file IDs, data, credentials or raw errors.
+  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+  const positive=x=>Number.isSafeInteger(x)&&x>0;
+  if(!result||!same(result.head,head.head)||result.backupReadback!==true||
+     result.restoreReadOnly!==true||!hex(result.archiveSha)||
+     !positive(head.head.revision)||!positive(head.source?.sourceGeneration)||
+     !hex(head.source?.manifestSha)||!positive(head.snapshotGeneration))
+   throw Error('CONFIRMED_BACKUP_RECEIPT_UNVERIFIED');
+  const receipt={kind:'CONFIRMED_PORTABLE_BACKUP_VERIFIED',finishedAt:new Date(io.now()).toISOString(),
+   archiveSha:result.archiveSha,headRevision:result.head.revision,
+   sourceGeneration:head.source.sourceGeneration,sourceManifestSha:head.source.manifestSha,
+   snapshotGeneration:head.snapshotGeneration,backupReadback:true,restoreReadOnly:true};
+  console.log(JSON.stringify(receipt));
+  // A failed optional pointer does not invalidate a verified finance backup.
+  if(typeof io.pinJointBackupCloseout==='function'){
+   try{io.pinJointBackupCloseout(result,head);}
+   catch(_){console.log(JSON.stringify({kind:'JOINT_CLOSEOUT_INDEX_HELD',sourceGeneration:head.source.sourceGeneration}));}
+  }
+  if(typeof io.readBackupEvidenceCapture==='function'){
+   try{evidence={captured:io.readBackupEvidenceCapture(),head,store};}
+   catch(err){console.log(JSON.stringify(_confirmedBackupEvidenceHeld734_('CAPTURE',head.source.sourceGeneration,err)));}
+  }
+  return receipt;
  });
+ // Copy immutable bytes after releasing the Writer lock. A changed financial
+ // head holds the supplemental index; the primary receipt is unaffected.
+ if(evidence){
+  const {captured,head,store}=evidence;
+  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+  try{
+   const cycle=typeof captured.publishCheckpoint==='function'&&typeof store.verifyEvidenceVersions==='function'&&
+     (captured.pendingMarketReceipts?.length||captured.checkpointRef)
+    ?_runConfirmedPortableEvidenceCycle734_:_saveConfirmedPortableEvidence734_;
+   const supplement=cycle(cfg,receipt.archiveSha,head,store,{...captured,now:io.now,startedAt:Date.parse(receipt.finishedAt),assertStable(){
+    const live=authority.inspect();if(live.pending!==false||!same(live.head,head.head)||!same(live.source,head.source))throw Error('CONFIRMED_EVIDENCE_DRIFT');
+   }});
+   console.log(JSON.stringify(supplement));
+  }catch(err){console.log(JSON.stringify(_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err)));}
+ }
+ return receipt;
 }
 
 

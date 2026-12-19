@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {prepareNavEffectiveDate9321Review} from './prepare-gas9321-nav-effective-date-review.mjs';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {existsSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
 import {inspectManifestPair} from './gas-manifest-pair-readonly.mjs';
 import {assertReadOnlyDispatch,inspect1551Project,prepare1551ReadOnlyEvidence} from './gas-1551-release-preflight-readonly.mjs';
 import {fingerprintCanonicalManifest} from './gas-manifest-settings-review.mjs';
@@ -65,10 +66,10 @@ for(const [mode,reason] of Object.entries({wrongWebApp:'PUBLISHED_WEBAPP_UNVERIF
 }
 const wrong=await inspect1551Project({scriptId,deploymentId,fetchImpl:()=>assert.fail('no project GET for the wrong identity')});
 assert.equal(wrong.reason,'PROJECT_IDENTITY_UNVERIFIED');assert.equal(wrong.publishAuthorized,false);tests++;
-const wf=readFileSync('.github/workflows/gas-1551-release-preflight-readonly.yml','utf8');
-assert.match(wf,/contents: read/);
-assert.doesNotMatch(wf,/approved-publish|deploy-gas\.mjs|ScriptApp|\.gs\s*\|/);
-assert.equal((wf.match(/--read-project/g)||[]).length,1);tests++;
+assert.equal(existsSync('.github/workflows/gas-1551-release-preflight-readonly.yml'),false);
+const retired=spawnSync(process.execPath,['scripts/gas-1551-release-preflight-readonly.mjs','--read-project'],{encoding:'utf8'});
+assert.equal(retired.status,2);
+assert.equal(retired.stderr.trim(),'RETIRED_LEGACY_RELEASE_PREFLIGHT');tests++;
 console.log(JSON.stringify({offlineCases:tests,navContracts:report.navContractsChecked,liveCalls:0,publishAuthorized:false}));
 
 // Verify the offline-only NAV provenance delta on the same pinned observer.

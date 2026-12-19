@@ -1,3 +1,64 @@
+// Rows have been validated as exactly twelve finite scalar fields. Compare
+// the same code-sorted sequences as the previous canonical array comparison,
+// but classify all field differences in a single pass with no extra arrays.
+function _confirmedStoredAttributionMismatch734_(actual,expected,fieldCounts){
+ if(actual.length!==expected.length)return 'STORED_POSITION_SET_MISMATCH';
+ let financial=false,metadata=false;
+ const counts=[0,0,0,0,0,0,0];
+ for(let i=0;i<actual.length;i++){
+  const a=actual[i],b=expected[i];
+  if(a[1]!==b[1])return 'STORED_POSITION_SET_MISMATCH';
+  for(let j=0;j<12;j++){
+   if(a[j]===b[j])continue;
+   if(j>=3&&j<10){financial=true;counts[j-3]++;}else metadata=true;
+  }
+ }
+ if(financial&&fieldCounts)for(let i=0;i<counts.length;i++)if(counts[i])fieldCounts[i]=counts[i];
+ return financial?'STORED_FINANCIAL_FIELDS_MISMATCH':metadata?'STORED_METADATA_MISMATCH':null;
+}
+
+function _confirmedPendingMutationDates734_(dates,mutations,completed){
+ // Inputs are authenticated snapshot dates and the manifest-validated mutation
+ // journal. Preserve the exact old predicate using a chronological prefix maximum.
+ if(!Array.isArray(dates)||!Array.isArray(mutations)||!completed||typeof completed.get!=='function')throw Error('CONFIRMED_IMPACT_INPUT');
+ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ let prev=null;
+ for(const d of dates){if(!day(d)||(prev!==null&&d<=prev))throw Error('CONFIRMED_IMPACT_DATE_ORDER');prev=d;}
+ for(const e of mutations)if(!e||!day(e.impactFrom)||!Number.isSafeInteger(e.generation)||e.generation<1)throw Error('CONFIRMED_IMPACT_MUTATION');
+ if(!dates.length||!mutations.length)return [];
+ const ordered=mutations.slice().sort((a,b)=>a.impactFrom<b.impactFrom?-1:a.impactFrom>b.impactFrom?1:0);
+ let i=0,max=0;const pending=[];
+ for(const date of dates){
+  while(i<ordered.length&&ordered[i].impactFrom<=date){max=Math.max(max,ordered[i].generation);i++;}
+  if(max>(completed.get(date)||0))pending.push(date);
+ }
+ return pending;
+}
+
+// Capture only rows from the actual latest stored day, in input order.
+function _confirmedLatestStoredRows734_(rows){
+ let date='',latest=[];
+ for(const row of rows){
+  if(row[0]>date){date=row[0];latest=[];}
+  if(row[0]===date)latest.push(row);
+ }
+ return {date,rows:latest};
+}
+
+// Build only the requested history page's groups. Snapshot rows have already
+// been verified by the authenticated capture; do not retain other row lists.
+function _confirmedStoredAttributionPage734_(rows,offset,limit){
+ const unique=new Set();
+ for(const r of rows)unique.add(r[0]);
+ const all=[...unique].sort().reverse();
+ if(offset>all.length)throw Error('CONFIRMED_RUNTIME_ATTRIBUTION_REQUEST');
+ const dates=all.slice(offset,offset+limit),groups=new Map(dates.map(d=>[d,[]]));
+ if(dates.length)for(const r of rows){
+  const group=groups.get(r[0]);if(group)group.push(r);
+ }
+ return {total:all.length,dates,groups};
+}
+
 // Independent server runtime candidate. Internal entrypoints only.
 // This composes the existing authority, confirmed-input writer and actual legacy
 // history calculator. It is NOT installed into the operating legacy runtime.
@@ -22,24 +83,145 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   !isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
  const authority=_makeConfirmedInputAuthority_(port,cfg);
  const writer=_makeConfirmedInputSnapshotWriter_(authority.io,cfg);
- const coordinator=_makeConfirmedCalculationCoordinator_(writer,port.hash,_makeConfirmedFinancialCalculator_());
+ const calculator=_makeConfirmedFinancialCalculator_();
+ // One-shot, invocation-local reuse. Only a verified scheduled mutation
+ // impact may supply rows to the coordinator; its own fresh capture, input
+ // manifest, checkpoint, receipt lookup and commit checks remain mandatory.
+ let preparedImpact=null,activeImpact=null;
+ const calculationKey=args=>_confirmedInputCanonical_([args.kind,args.date,args.calculationVersion,args.manifest]);
+ const coordinator=_makeConfirmedCalculationCoordinator_(writer,port.hash,args=>{
+  const p=activeImpact;activeImpact=null;
+  return p&&p.key===calculationKey(args)?p.result:calculator(args);
+ });
  function auth(req){
   if(!req||typeof req.credential!=='string'||req.epoch!==cfg.epoch)fail('AUTH_INPUT');
   return {credential:req.credential,epoch:req.epoch};
  }
- function read(req){
-  const h=writer.dispatch({action:'read',...auth(req)});
+ function read(req){return readView(writer.dispatch({action:'read',...auth(req)}));}
+ function readView(h){
   return {checkpoint:_confirmedJobCheckpoint_(h),rows:h.rows,
    currentInput:h.source,lastCommitInput:h.snapshotSource,
    // Last commit provenance is not evidence every historical date was rebuilt.
    lastCommitInputMatchesCurrent:same(h.source,h.snapshotSource)};
+ }
+ function readDashboardAttribution(req,view){
+  const cap=writer.captureDashboard({action:'read',...auth(req)});
+  if(!view||!same(view.checkpoint,_confirmedJobCheckpoint_(cap.head)))return null;
+  return dashboardAttribution(cap,view);
+ }
+ function readDashboardForDevice(req){
+  // Stored rows and optional attribution use one authenticated capture.
+  // A reused capture never crosses an invocation or authorizes writes.
+  const cap=writer.captureDashboard({action:'read',...auth(req)});
+  return dashboardFromCapture(cap);
+ }
+ function dashboardFromCapture(cap,historyStarted){
+  let view;
+  try{view=readView(cap.head);}catch(err){
+   // A view failure can be distinguished from a capture failure in the
+   // installed operating entry's fixed-stage diagnostics. Preserve the error.
+   if(typeof _confirmedDashboardDiagnostic734_==='function')_confirmedDashboardDiagnostic734_('READ_VIEW');
+   throw err;
+  }
+  // Share the verified latest-date calculation only within this invocation.
+  const combined=historyStarted!==undefined,reuse={latest:null};
+  let firstHistory=null;
+  if(combined){
+   try{firstHistory=attributionPageFromCapture(cap,view.checkpoint,{offset:0,limit:30},historyStarted,reuse);}catch(_){}
+  }
+  let attribution=null;
+  try{attribution=dashboardAttribution(cap,view,reuse.latest,reuse.storedLatest);}catch(_){}
+  return {view,attribution,...(combined?{firstHistory}:{})};
+ }
+ function dashboardAttribution(cap,view,prepared,storedLatest){
+  if(!view.lastCommitInputMatchesCurrent)return null;
+  const {date,rows}=storedLatest||_confirmedLatestStoredRows734_(cap.head.rows);
+  if(!date)return null;
+  const sorted=rows=>rows.slice().sort((a,b)=>a[1].localeCompare(b[1]));
+  const stored=sorted(rows);
+  const verified=result=>result?.confirmed===true&&result.attribution?.date===date&&
+   Array.isArray(result.rows)&&same(sorted(result.rows),stored)?result.attribution:null;
+  // Preserve the independent latest-day fallback when batch proof fails.
+  if(prepared){
+   try{const value=verified(prepared);if(value)return value;}catch(_){}
+  }
+  const data={};for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
+  try{
+   const result=_makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date,
+    calculationVersion:cap.bundle.calculationVersion,manifest:cap.manifest,inputs:data,includeAttribution:true});
+   return verified(result);
+  }catch(_){return null;} // Stored snapshot remains available if decomposition cannot be proven.
+ }
+ function readAttributionHistory(req){
+  if(!Number.isSafeInteger(req.offset)||req.offset<0||
+     !Number.isSafeInteger(req.limit)||req.limit<1||req.limit>30||
+     !Array.isArray(req.checkpoint)||req.checkpoint.length!==5)fail('ATTRIBUTION_REQUEST');
+  const started=Date.now();
+  const cap=writer.captureDashboard({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  if(!same(req.checkpoint,checkpoint))fail('ATTRIBUTION_STALE');
+  return attributionPageFromCapture(cap,checkpoint,req,started);
+ }
+ function readDashboardWithHistoryForDevice(req){
+  // One authenticated capture, never shared between requests. Existing
+  // SHA, checkpoint and lock checks are delegated to the same writer gate.
+  const started=Date.now(),cap=writer.captureDashboard({action:'read',...auth(req)});
+  return dashboardFromCapture(cap,started);
+ }
+ function attributionPageFromCapture(cap,checkpoint,req,started,reuse){
+  const capturedAt=Date.now();
+  const {total,dates,groups}=_confirmedStoredAttributionPage734_(cap.head.rows,req.offset,req.limit),data={};
+  if(reuse&&req.offset===0&&dates.length)reuse.storedLatest={date:dates[0],rows:groups.get(dates[0])};
+  for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
+  const preparedAt=Date.now();
+  let byDate=new Map();
+  if(dates.length){
+   try{
+    const result=_makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date:dates[0],
+     calculationVersion:cap.bundle.calculationVersion,manifest:cap.manifest,inputs:data,
+     includeAttribution:true,attributionDates:dates,attributionDiagnostics:true});
+    byDate=new Map(result.history.map(x=>[x.date,x]));
+   }catch(_){}
+  }
+  const calculatedAt=Date.now();
+  const sorted=rows=>rows.slice().sort((a,b)=>a[1].localeCompare(b[1]));
+  // Fixed read-only diagnostic categories: do not expose raw calculation
+  // errors, instrument codes or financial differences through diagnostics.
+  const allowedReasons=new Set(['PRICE_UNVERIFIED','FX_UNVERIFIED','FUND_NAV_UNVERIFIED',
+   'REFERENCE_UNVERIFIED','INPUT_UNVERIFIED','CALCULATION_UNVERIFIED']);
+  const counts={};
+  const history=dates.map(date=>{
+   const stored=groups.get(date),totalPnl=stored.reduce((s,r)=>s+r[8],0);
+   const entry=byDate.get(date),r=entry?.result,a=r?.attribution;
+   let reason='VERIFIED',status='REPRODUCED_CURRENT_INPUT',pricePnl=null,fxPnl=null;
+   const fields={};
+   if(r?.confirmed!==true||!a){
+    status='STORED_ROWS_NOT_REPRODUCED';
+    reason=allowedReasons.has(entry?.reason)?entry.reason:'CALCULATION_UNVERIFIED';
+   }else{
+    const expected=sorted(stored),actual=sorted(r.rows);
+    const mismatch=_confirmedStoredAttributionMismatch734_(actual,expected,fields);
+    if(mismatch){
+     status='STORED_ROWS_NOT_REPRODUCED';reason=mismatch;
+    }else if(a.complete!==true){
+     status='ACQUISITION_BASIS_UNVERIFIED';reason='ACQUISITION_BASIS_UNVERIFIED';
+    }else if(!Number.isSafeInteger(a.pricePnl)||!Number.isSafeInteger(a.fxPnl)||a.pricePnl+a.fxPnl!==totalPnl){
+     status='ACQUISITION_BASIS_UNVERIFIED';reason='ATTRIBUTION_TOTAL_MISMATCH';
+    }else{pricePnl=a.pricePnl;fxPnl=a.fxPnl;}
+   }
+   counts[reason]=(counts[reason]||0)+1;
+   return {date,totalPnl,pricePnl,fxPnl,status,reason,...(reason==='STORED_FINANCIAL_FIELDS_MISMATCH'?{fieldCounts:fields}:{})};
+  });
+  if(reuse&&req.offset===0&&dates.length)reuse.latest=byDate.get(dates[0])?.result||null;
+  return {scope:'REPRODUCED_STORED_DATES_ONLY',checkpoint,total,offset:req.offset,
+   nextOffset:req.offset+history.length<total?req.offset+history.length:null,history,reasonCounts:counts,
+   timingMs:{capture:Math.max(0,capturedAt-started),prepare:Math.max(0,preparedAt-capturedAt),calculate:Math.max(0,calculatedAt-preparedAt),compare:Math.max(0,Date.now()-calculatedAt)}};
  }
  function readSourcePage(req){
   if(!['ledger','nav'].includes(req.kind)||!Number.isSafeInteger(req.offset)||req.offset<0||
      !Number.isSafeInteger(req.limit)||req.limit<1||req.limit>100||
      !(req.checkpoint===null||Array.isArray(req.checkpoint)&&req.checkpoint.length===5)||
      (req.offset>0&&req.checkpoint===null))fail('SOURCE_PAGE_REQUEST');
-  const cap=writer.capture({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  const cap=writer.captureDashboard({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
   if(req.checkpoint!==null&&!same(req.checkpoint,checkpoint))fail('SOURCE_PAGE_STALE');
   const rows=cap.bundle.inputs[req.kind].data;
   if(!Array.isArray(rows)||req.offset>rows.length)fail('SOURCE_PAGE_REQUEST');
@@ -53,12 +235,10 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
  // A date is complete only when its committed receipt covers the mutation
  // generation. No separate optimistic flag or automatic retry after failure.
  function readMutationImpact(req){
-  const cap=writer.capture({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
-  return authority.io.lock(()=>{
-   const bundle=authority.io.readCommittedInputs(),snapshot=authority.io.readState();
-   const source=_confirmedInputManifest_(bundle,port.hash).source;
-   const observed=_confirmedJobCheckpoint_({epoch:snapshot.epoch,generation:snapshot.generation,digest:snapshot.digest,source});
-   if(!same(checkpoint,observed))fail('IMPACT_STALE');
+  preparedImpact=null;
+  const cap=writer.captureState({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  const impact=(()=>{
+   const {bundle,snapshot}=cap,source=cap.head.source;
    const mutations=bundle.mutationJournal||[],dates=[...new Set(snapshot.rows.map(r=>r[0]))].sort();
    const completed=new Map();
    for(const receipt of snapshot.journal){
@@ -67,29 +247,47 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
      completed.set(date,Math.max(completed.get(date)||0,receipt.source.sourceGeneration));
     }
    }
-   const pending=dates.filter(date=>mutations.some(e=>e.impactFrom<=date&&e.generation>(completed.get(date)||0)));
+   const pending=_confirmedPendingMutationDates734_(dates,mutations,completed);
    return {checkpoint,source,mutationCount:mutations.length,pendingCount:pending.length,
     nextDate:pending[0]||null,scope:'EXISTING_SNAPSHOT_DATES_ONLY',allCalendarDatesVerified:false};
-  });
+  })();
+  if(req.verifyNext===true&&impact.nextDate){
+   // The authenticated, durably committed mutation authorizes rebuilding
+   // existing affected dates, not new market dates or provider inputs.
+   // Verify the exact current captured input and strict calculator first.
+   const data={};for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
+   const args={kind:'DAILY_CLOSE',date:impact.nextDate,
+    calculationVersion:cap.bundle.calculationVersion,manifest:cap.manifest,inputs:data};
+   const result=calculator(args);
+   if(result.confirmed!==true||!Array.isArray(result.rows)||!result.rows.length||
+      !result.rows.every(r=>r[0]===impact.nextDate))fail('IMPACT_CALCULATION');
+   const mutationJournalSha=cap.manifest.mutationJournalSha;
+   if(!/^[a-f0-9]{64}$/.test(mutationJournalSha||''))fail('IMPACT_RECEIPT');
+   impact.readiness={date:impact.nextDate,source:impact.source,confirmed:true,
+    readinessSha:port.hash(_confirmedInputCanonical_({scope:impact.scope,checkpoint,mutationJournalSha,date:impact.nextDate,rows:result.rows}))};
+   preparedImpact={checkpoint,source:impact.source,date:impact.nextDate,key:calculationKey(args),result:JSON.parse(_confirmedInputCanonical_(result))};
+  }
+  return impact;
  }
  // Verify the actual immutable snapshot journal against the reviewed
  // observation date list. A calculation on a different input is not proof.
  function readObservationProgress(req,plan){
-  const cap=writer.capture({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
-  return authority.io.lock(()=>{
-   const bundle=authority.io.readCommittedInputs(),snapshot=authority.io.readState();
-   const source=_confirmedInputManifest_(bundle,port.hash).source;
-   const observed=_confirmedJobCheckpoint_({epoch:snapshot.epoch,generation:snapshot.generation,digest:snapshot.digest,source});
-   if(!same(checkpoint,observed)||!plan||!same(plan.source,source)||
+  const cap=writer.captureState({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  const {snapshot}=cap,source=cap.head.source;
+  {
+   if(!plan||!same(plan.source,source)||
       !Array.isArray(plan.dates)||!plan.dates.length||plan.dates.length>400||
       !plan.dates.every(day)||new Set(plan.dates).size!==plan.dates.length)fail('OBSERVATION_STALE');
-   const receipts=[],pending=[];
+   const receipts=[],pending=[],byKey=new Map();
+   for(const row of snapshot.journal){
+    if(byKey.has(row.eventId))byKey.set(row.eventId,null);
+    else byKey.set(row.eventId,row);
+   }
    for(const date of plan.dates){
     const key=_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,port.hash);
-    const matches=snapshot.journal.filter(r=>r.eventId===key);
-    if(matches.length===0){pending.push(date);continue;}
-    const r=matches[0];
-    if(matches.length!==1||!same(r.source,source)||!same(r.dates,[date])||
+    if(!byKey.has(key)){pending.push(date);continue;}
+    const r=byKey.get(key);
+    if(!r||!same(r.source,source)||!same(r.dates,[date])||
        !['PERSISTED','UNCHANGED'].includes(r.outcome)||
        !Number.isSafeInteger(r.generation)||r.generation<2||r.generation>snapshot.generation||
        !/^[a-f0-9]{64}$/.test(r.batchSha||'')||!/^[a-f0-9]{64}$/.test(r.afterDigest||''))
@@ -99,7 +297,89 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    return {checkpoint,source,dates:plan.dates,pendingCount:pending.length,
     nextDate:pending[0]||null,verifiedCount:receipts.length,
     receiptsSha:port.hash(_confirmedInputCanonical_(receipts))};
-  });
+  }
+ }
+ // Private owner-reviewed correction only. No HTTP action, input publication,
+ // arbitrary row import, new snapshot date or change of instrument identity.
+ function historicalCorrection(req,dates){
+  if(!Array.isArray(dates)||!dates.length||dates.length>100||!dates.every(day)||
+     new Set(dates).size!==dates.length)fail('CORRECTION_DATES');
+  const ordered=dates.slice().sort(),before=authority.inspect();
+  if(before.pending!==false)fail('CORRECTION_PENDING');
+  const cap=writer.captureState({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
+  if(!same(before.source,cap.head.source)||before.snapshotGeneration!==cap.head.generation||
+     !same(authority.inspect(),before))fail('CORRECTION_DRIFT');
+  const selected=new Set(ordered),groups=new Map(ordered.map(d=>[d,[]]));
+  for(const row of cap.snapshot.rows)if(selected.has(row[0]))groups.get(row[0]).push(row);
+  const data={};for(const n of CONFIRMED_INPUT_NAMES_)data[n]=cap.bundle.inputs[n].data;
+  const sorted=rows=>rows.slice().sort((a,b)=>a[1].localeCompare(b[1]));
+  const batch=[],proofs=[],fieldCounts=Array(12).fill(0);
+  let rowCount=0,financialRows=0,metadataOnlyRows=0,unchangedRows=0;
+  for(const date of ordered){
+   const old=sorted(groups.get(date));
+   if(!old.length)fail('CORRECTION_MISSING_DATE');
+   const result=calculator({kind:'DAILY_CLOSE',date,calculationVersion:cap.bundle.calculationVersion,
+     manifest:cap.manifest,inputs:data});
+   if(result?.confirmed!==true||!Array.isArray(result.rows)||!result.rows.length)fail('CORRECTION_CALCULATION');
+   const rows=_verifyIndependentSnapshotRows_(result.rows),next=sorted(rows);
+   if(!rows.every(r=>r[0]===date)||old.length!==next.length||
+      !same(old.map(r=>r.slice(0,3)),next.map(r=>r.slice(0,3))))fail('CORRECTION_POSITION_SET');
+   let changed=0;
+   for(let i=0;i<old.length;i++){
+    let financial=false,metadata=false;
+    for(let j=3;j<12;j++)if(old[i][j]!==next[i][j]){
+     fieldCounts[j]++;if(j<10)financial=true;else metadata=true;
+    }
+    if(financial){financialRows++;changed++;}
+    else if(metadata){metadataOnlyRows++;changed++;}
+    else unchangedRows++;
+   }
+   if(!changed)fail('CORRECTION_UNCHANGED_DATE');
+   rowCount+=rows.length;
+   proofs.push({date,beforeSha:port.hash(_confirmedInputCanonical_(old)),afterSha:port.hash(_confirmedInputCanonical_(next)),changed});
+   batch.push({date,rows,confirmed:true});
+  }
+  // Mirror the writer's date-order merge exactly; preserve every outside row.
+  const merged=cap.snapshot.rows.filter(r=>!selected.has(r[0])).concat(...batch.map(b=>b.rows))
+   .sort((a,b)=>a[0].localeCompare(b[0]));
+  const plan={scope:'OWNER_REVIEWED_HISTORICAL_SNAPSHOT_ONLY',checkpoint,source:cap.head.source,dates:ordered,
+   rowCount,financialRows,metadataOnlyRows,unchangedRows,fieldCounts,
+   proofsSha:port.hash(_confirmedInputCanonical_(proofs)),
+   batchSha:port.hash(JSON.stringify(batch.map(b=>({date:b.date,rows:b.rows})))),
+   afterDigest:port.hash(JSON.stringify(_verifyIndependentSnapshotRows_(merged)))};
+  const planSha=port.hash(_confirmedInputCanonical_(plan));
+  if(!same(authority.inspect(),before))fail('CORRECTION_DRIFT');
+  return {plan,planSha,batch,before};
+ }
+ function previewHistoricalCorrection(req,dates){
+  const {plan,planSha}=historicalCorrection(req,dates);
+  return {plan,planSha};
+ }
+ function applyHistoricalCorrection(req,dates,expectedPlanSha,authorize){
+  if(typeof expectedPlanSha!=='string'||!/^[a-f0-9]{64}$/.test(expectedPlanSha)||typeof authorize!=='function')
+   fail('CORRECTION_APPROVAL');
+  const {plan,planSha,batch,before}=historicalCorrection(req,dates);
+  if(planSha!==expectedPlanSha)fail('CORRECTION_STALE_PLAN');
+  // Consume the separately provisioned, single-use approval only after the
+  // complete current preview matches. No caller-supplied financial rows.
+  if(authorize(plan,planSha)!==true)fail('CORRECTION_APPROVAL');
+  if(!same(authority.inspect(),before))fail('CORRECTION_DRIFT');
+  const eventId='repair-'+planSha;
+  const receipt=writer.dispatch({action:'save',...auth(req),eventId,source:plan.source,
+   expectedGeneration:plan.checkpoint[1],expectedDigest:plan.checkpoint[2],batch});
+  const cap=writer.captureState({action:'read',...auth(req)}),after=authority.inspect();
+  const saved=cap.snapshot.journal.filter(r=>r.eventId===eventId);
+  if(saved.length!==1||!same(saved[0],receipt)||receipt.batchSha!==plan.batchSha||
+     receipt.beforeDigest!==plan.checkpoint[2]||receipt.afterDigest!==plan.afterDigest||
+     receipt.outcome!=='PERSISTED'||receipt.generation!==plan.checkpoint[1]+1||
+     !same(receipt.dates,plan.dates)||!same(receipt.source,plan.source)||
+     cap.head.digest!==plan.afterDigest||cap.head.generation!==receipt.generation||
+     !same(cap.head.source,plan.source)||!same(after.source,plan.source)||
+     !same(after.head.input,before.head.input)||after.head.revision!==before.head.revision+1||
+     after.snapshotGeneration!==receipt.generation||after.pending!==false)
+   fail('CORRECTION_READBACK');
+  return {planSha,eventId,receipt,checkpoint:_confirmedJobCheckpoint_(cap.head),
+   sourceUnchanged:true,readbackVerified:true};
  }
  function calculate(req){
   if(!day(req.date))fail('TARGET_DATE_REQUIRED');
@@ -118,13 +398,18 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   inspect:()=>authority.inspect(),
   inspectRollback:(seed,expectedCurrent)=>authority.inspectRollback(seed,expectedCurrent),
   readForDevice:read,
+  readDashboardForDevice,
+  readDashboardWithHistoryForDevice,
+  readDashboardAttribution,
+  readAttributionHistory,
   readSourcePage,
   readMutationImpact,
   readObservationProgress,
-  mutateForDevice(req,verifyNav){
+  previewHistoricalCorrection,applyHistoricalCorrection,
+  mutateForDevice(req,verifyNav,admitNewMutation){
    // Authenticate against the independent writer before any mutation/readback.
    read(req);
-   return _applyConfirmedDeviceMutation_(authority,req,port.hash,verifyNav);
+   return _applyConfirmedDeviceMutation_(authority,req,port.hash,verifyNav,admitNewMutation);
   },
   runForDevice(req){
    if(!req||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5)fail('DEVICE_CHECKPOINT_REQUIRED');
@@ -154,7 +439,13 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    // Never derive the evaluation date from trigger wall clock (especially
    // 00:10); the caller passes a previously resolved target trading date.
    if(!req||!day(req.date)||req.targetVerified!==true)fail('TARGET_DATE_REQUIRED');
-   return {role,calculationExecuted:true,job:calculate(req)};
+   const p=preparedImpact;preparedImpact=null;
+   // The exact pending date, authenticated input and snapshot checkpoint
+   // must match. Do not cache across requests, device routes, or retries.
+   if(role==='CALCULATE_IMPACT_DATE'&&p&&req.checkpoint!==undefined&&req.expectedSource!==undefined&&
+      req.date===p.date&&same(req.checkpoint,p.checkpoint)&&same(req.expectedSource,p.source))activeImpact=p;
+   try{return {role,calculationExecuted:true,job:calculate(req)};}
+   finally{activeImpact=null;}
   }
  });
 }

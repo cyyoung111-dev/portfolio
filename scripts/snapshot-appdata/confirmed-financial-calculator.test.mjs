@@ -441,3 +441,314 @@ test('registered close trigger publishes linked generation before calculating, n
  f.trigger('runPortfolioCloseWatchdog2030');assert.equal(calls,1);
  f.trigger('runPortfolioHistoricalBackfill0010');assert.equal(calls,1);
 });
+
+test('optional FX attribution preserves stored valuation and distinguishes missing foreign acquisition metadata',()=>{
+ const f=fixture(),base=run(f);
+ f.includeAttribution=true;
+ let r=clone(calculate(f));assert.deepEqual(r.rows,base);
+ let a=r.attribution,p=Object.fromEntries(a.positions.map(x=>[x.code,x]));
+ assert.equal(a.complete,false);assert.equal(a.missingCount,1);assert.equal(a.fxPnl,null);
+ assert.equal(p.NVDA.fxPnl,null);assert.equal(p['005930'].pricePnl,160);assert.equal(p.F00001.fxPnl,0);
+ f.inputs.ledger[2][11]=5;f.inputs.ledger[2][12]=1400;
+ f.inputs.fx.push([date,'USD',1500,'synthetic-official-fx','MAR']);
+ r=clone(calculate(f));a=r.attribution;p=Object.fromEntries(a.positions.map(x=>[x.code,x]));
+ assert.equal(a.complete,true);assert.equal(p.NVDA.fxPnl,1000);
+ assert.equal(p.NVDA.pricePnl,3000);assert.equal(p.NVDA.totalPnl,4000);
+ assert.equal(a.pricePnl+a.fxPnl,r.rows.reduce((s,row)=>s+row[8],0));
+ f.inputs.ledger.push([date,'sell','','US stock','NVDA',1,9000,'주식','',0,'','','','fixture-fx-sell']);
+ r=clone(calculate(f));p=Object.fromEntries(r.attribution.positions.map(x=>[x.code,x]));
+ assert.equal(p.NVDA.fxPnl,500);assert.equal(p.NVDA.pricePnl,1500);
+ f.inputs.ledger.push([date,'split','','US stock','NVDA','','','주식','',2,'','','','fixture-fx-split']);
+ f.inputs.closingPrices.push([date,'NVDA','US stock',3,'','NH_CLOSE']);
+ r=clone(calculate(f));p=Object.fromEntries(r.attribution.positions.map(x=>[x.code,x]));
+ assert.equal(p.NVDA.fxPnl,500);assert.equal(p.NVDA.pricePnl,1500);
+ f.inputs.ledger[2][12]=1300;r=clone(calculate(f));assert.equal(r.attribution.complete,false);
+});
+test('dashboard FX attribution is read-only and rejects stale snapshot or mismatched captured checkpoint',()=>{
+ const f=runtimeFixture(),view=clone(f.runtime.readForDevice(f.auth)),count=f.count();
+ const a=clone(f.runtime.readDashboardAttribution(f.auth,view));
+ assert.equal(a.date,date);assert.equal(a.missingCount,1);assert.equal(f.count(),count);
+ f.reviseFx();
+ assert.equal(f.runtime.readDashboardAttribution(f.auth,view),null);
+ assert.equal(f.runtime.readDashboardAttribution(f.auth,clone(f.runtime.readForDevice(f.auth))),null);
+});
+
+test('bounded historical attribution uses the same indexed calculation and does not fill unknown days',()=>{
+ const f=fixture();f.includeAttribution=true;f.attributionDates=[date,prev];
+ const batch=clone(calculate(f)).history;
+ assert.equal(batch.length,2);assert.deepEqual(batch[0].result.rows,run({...f,attributionDates:undefined}));
+ assert.equal(batch[0].result.attribution.complete,false);
+ assert.equal(batch[1].result,null); // previous domestic closing price is absent
+ assert.throws(()=>calculate({...f,attributionDates:[date,date]}),/ATTRIBUTION_DATES/);
+ assert.throws(()=>calculate({...f,attributionDates:[later]}),/ATTRIBUTION_DATES/);
+});
+test('historical attribution paginates captured stored dates, refuses stale and never changes state',()=>{
+ const f=runtimeFixture(),r=f.runtime,view=clone(r.readForDevice(f.auth)),count=f.count();
+ const req={...f.auth,checkpoint:view.checkpoint,offset:0,limit:30};
+ const page=clone(r.readAttributionHistory(req));
+ assert.equal(page.total,1);assert.equal(page.nextOffset,null);assert.equal(page.history[0].status,'ACQUISITION_BASIS_UNVERIFIED');
+ assert.equal(page.history[0].fxPnl,null);assert.equal(f.count(),count);
+ assert.equal(clone(r.readAttributionHistory({...req,offset:1})).history.length,0);
+ assert.throws(()=>r.readAttributionHistory({...req,limit:31}),/ATTRIBUTION_REQUEST/);
+ f.reviseFx();assert.throws(()=>r.readAttributionHistory(req),/ATTRIBUTION_STALE/);
+ const newView=clone(r.readForDevice(f.auth));
+ assert.equal(clone(r.readAttributionHistory({...req,checkpoint:newView.checkpoint})).history[0].status,'STORED_ROWS_NOT_REPRODUCED');
+});
+
+test('active publication protects exact approved source and impact dates from new ledger mutation',()=>{
+ const f=entryFixture(),source=f.read().result.currentInput;
+ const req={action:'mutateSource',...f.auth,kind:'ledger',eventId:'fixture_block_trade_001',date,checkpoint:f.read().result.checkpoint,expectedRowSha:null,row:[date,'buy','','Domestic','005930',1,100,'주식','',0,'','','','fixture-block-trade']};
+ f.io.readLinkedPublication=()=>({expectedSource:source});
+ assert.equal(f.post(req).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');assert.equal(f.count(),2);
+ f.reviseFx();
+ const laterReq={...req,checkpoint:f.read().result.checkpoint};
+ assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');assert.equal(f.count(),3);
+ const nextSource=f.read().result.currentInput;
+ f.io.readLinkedPublication=()=>({expectedSource:source,expired:true});
+ assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');
+ f.io.readPublishedImpact=(s,audit)=>{assert.equal(audit,true);return {source:nextSource,dates:[date]};};
+ assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');
+ f.runtime.runForDevice({...f.auth,date,checkpoint:laterReq.checkpoint});
+ const save={...laterReq,checkpoint:f.read().result.checkpoint};
+ assert.equal(f.post(save).ok,true);
+ assert.equal(f.post(save).result.reused,true);
+});
+test('verified committed mutation resolves exact impact date without reusing old regular readiness',()=>{
+ const f=entryFixture(),old=f.bundle.inputs.ledger.data[0],row=clone(old);row[5]=11;
+ const req={action:'mutateSource',...f.auth,kind:'ledger',eventId:'fixture_real_impact_001',date,checkpoint:f.read().result.checkpoint,
+  expectedRowSha:hash(f.context._confirmedInputCanonical_(old)),row};
+ assert.equal(f.post(req).ok,true);
+ f.io.resolveTarget=()=>{throw Error('OLD_SOURCE_READINESS');};
+ const proof=f.runtime.readMutationImpact({...f.auth,verifyNext:true});
+ assert.equal(proof.nextDate,date);assert.equal(proof.readiness.source.sourceGeneration,2);
+ assert.equal(f.trigger('runPendingTradeSnapshotRebuild').job.receipt.source.sourceGeneration,2);
+ assert.equal(f.runtime.readMutationImpact(f.auth).pendingCount,0);
+ assert.throws(()=>f.trigger('runDailyPortfolioClose1900'),/OLD_SOURCE_READINESS/);
+});
+
+test('historical FX attribution preserves single-date outcomes and same-day order for nonchronological requests',()=>{
+ const f=fixture();f.date=later;f.includeAttribution=true;
+ f.inputs.ledger[2][11]=5;f.inputs.ledger[2][12]=1400;
+ f.inputs.ledger.push([date,'sell','','US stock','NVDA',1,9000,'주식','',0,'','','','fixture-batch-sell']);
+ f.inputs.ledger.push([date,'split','','US stock','NVDA','','','주식','',2,'','','','fixture-batch-split']);
+ f.inputs.closingPrices.push([prev,'005930','Domestic',110,'','KRX'],[date,'NVDA','US stock',3,'','NH_CLOSE']);
+ f.inputs.fx.push([date,'USD',1500,'synthetic-official-fx','MAR']);
+ // Real source order can contain earlier dates after newer dates, but
+ // same-day trade order must not be changed.
+ f.inputs.ledger=[...f.inputs.ledger.slice(4),...f.inputs.ledger.slice(0,4)];
+ const original=clone(f);
+ const singles=new Map([prev,date,later].map(d=>[d,clone(calculate({...f,date:d}))]));
+ for(const dates of [[later,prev,date],[prev,date,later],[date,later,prev]]){
+  const actual=clone(calculate({...f,attributionDates:dates})).history;
+  assert.deepEqual(actual,dates.map(d=>({date:d,result:singles.get(d)})));
+  assert.deepEqual(f,original);
+ }
+ assert.equal(singles.get(date).attribution.positions.find(p=>p.code==='NVDA').fxPnl,500);
+ // Unknown acquisition metadata still propagates until the reducer resets it.
+ f.inputs.ledger.find(r=>r[13]==='fixture-trade-3')[12]='';
+ const unknown=clone(calculate({...f,attributionDates:[later,prev,date]})).history;
+ assert.ok(unknown.every(x=>x.result.attribution.complete===false));
+});
+
+test('read-only detail routes verify input manifest once, preserve checkpoint and never write',()=>{
+ const f=runtimeFixture(),r=f.runtime,view=clone(r.readForDevice(f.auth)),count=f.count();
+ const orig=f.context._confirmedInputManifest_;let manifests=0;
+ f.context._confirmedInputManifest_=(...args)=>{manifests++;return orig(...args);};
+ const req={...f.auth,checkpoint:view.checkpoint,offset:0,limit:30};
+ const a=clone(r.readAttributionHistory(req));
+ assert.equal(manifests,1);assert.deepEqual(a.checkpoint,view.checkpoint);
+ manifests=0;
+ const p=clone(r.readSourcePage({...req,kind:'ledger'}));
+ assert.equal(manifests,1);assert.deepEqual(p.checkpoint,view.checkpoint);
+ assert.equal(p.total,f.bundle.inputs.ledger.data.length);
+ for(const row of p.rows)assert.equal(row.rowSha,hash(f.context._confirmedInputCanonical_(row.row)));
+ manifests=0;
+ assert.ok(r.readDashboardAttribution(f.auth,view));assert.equal(manifests,1);
+ assert.equal(f.count(),count);
+ assert.throws(()=>r.readAttributionHistory({...req,credential:'invalid'}),/AUTH_DENIED/);
+ f.reviseFx();
+ assert.throws(()=>r.readAttributionHistory(req),/ATTRIBUTION_STALE/);
+ assert.throws(()=>r.readSourcePage({...req,kind:'ledger'}),/SOURCE_PAGE_STALE/);
+ assert.equal(r.readDashboardAttribution(f.auth,view),null);
+});
+test('historical FX sweep preserves failed early dates and acquisition reset after full sale and repurchase',()=>{
+ const f=fixture();f.date=later;f.includeAttribution=true;
+ // Earlier date cannot reproduce a domestic close. Unknown foreign basis is
+ // subsequently reset by full liquidation; same-day repurchase is ordered.
+ f.inputs.ledger.push([date,'sell','','US stock','NVDA',2,9000,'주식','',0,'','','','fixture-sweep-sale']);
+ f.inputs.ledger.push([date,'buy','','US stock','NVDA',1,7500,'주식','',0,'',5,1500,'fixture-sweep-rebuy']);
+ f.inputs.fx.push([date,'USD',1500,'synthetic-official-fx','MAR']);
+ const original=clone(f);
+ const expected=new Map([prev,date,later].map(d=>{
+  try{return [d,clone(calculate({...f,date:d}))];}catch(_){return [d,null];}
+ }));
+ assert.equal(expected.get(prev),null);
+ assert.equal(expected.get(date).attribution.complete,true);
+ assert.equal(expected.get(later).attribution.complete,true);
+ for(const dates of [[later,prev,date],[date,later,prev],[prev,date,later]]){
+  assert.deepEqual(clone(calculate({...f,attributionDates:dates})).history,
+   dates.map(d=>({date:d,result:expected.get(d)})));
+ }
+ assert.deepEqual(f,original);
+});
+
+test('history diagnostics preserve failure results and report only fixed categories',()=>{
+ const f=fixture();f.includeAttribution=true;f.attributionDates=[date,prev];
+ const plain=clone(calculate(f)).history;
+ const diagnostic=clone(calculate({...f,attributionDiagnostics:true})).history;
+ assert.deepEqual(diagnostic.map(({date,result})=>({date,result})),plain);
+ assert.equal(diagnostic[1].reason,'PRICE_UNVERIFIED');
+ assert.equal(diagnostic[0].reason,undefined);
+ const f2=runtimeFixture(),r=f2.runtime,view=clone(r.readForDevice(f2.auth)),count=f2.count();
+ const req={...f2.auth,checkpoint:view.checkpoint,offset:0,limit:30};
+ const page=clone(r.readAttributionHistory(req));
+ assert.equal(page.history[0].reason,'ACQUISITION_BASIS_UNVERIFIED');
+ assert.deepEqual(page.reasonCounts,{ACQUISITION_BASIS_UNVERIFIED:1});
+ assert.equal(page.history[0].fxPnl,null);assert.equal(f2.count(),count);
+ f2.reviseFx();const current=clone(r.readForDevice(f2.auth));
+ const drift=clone(r.readAttributionHistory({...req,checkpoint:current.checkpoint}));
+ assert.equal(drift.history[0].status,'STORED_ROWS_NOT_REPRODUCED');
+ assert.equal(drift.history[0].reason,'STORED_FINANCIAL_FIELDS_MISMATCH');
+ assert.deepEqual(drift.reasonCounts,{STORED_FINANCIAL_FIELDS_MISMATCH:1});
+ assert.equal(drift.history[0].pricePnl,null);assert.equal(drift.history[0].fxPnl,null);
+});
+
+test('one-pass historical row comparison preserves canonical classification priority and exact financial values',()=>{
+ const f=runtimeFixture(),classify=f.context._confirmedStoredAttributionMismatch734_,same=(a,b)=>f.context._confirmedInputCanonical_(a)===f.context._confirmedInputCanonical_(b);
+ const rows=clone(f.runtime.readForDevice(f.auth).rows).sort((a,b)=>a[1].localeCompare(b[1]));
+ const previous=(a,b)=>same(a,b)?null:!same(a.map(x=>x[1]),b.map(x=>x[1]))?'STORED_POSITION_SET_MISMATCH':!same(a.map(x=>x.slice(3,10)),b.map(x=>x.slice(3,10)))?'STORED_FINANCIAL_FIELDS_MISMATCH':'STORED_METADATA_MISMATCH';
+ assert.equal(classify(rows,clone(rows)),null);
+ for(let j=0;j<12;j++){
+  const changed=clone(rows);
+  changed[0][j]=typeof changed[0][j]==='number'?changed[0][j]+1:changed[0][j]+'X';
+  assert.equal(classify(changed,rows),previous(changed,rows),'field '+j);
+ }
+ const mixed=clone(rows);mixed[0][2]+='X';mixed.at(-1)[8]+=1;
+ assert.equal(classify(mixed,rows),'STORED_FINANCIAL_FIELDS_MISMATCH');
+ mixed.at(-1)[1]+='X';assert.equal(classify(mixed,rows),'STORED_POSITION_SET_MISMATCH');
+ assert.equal(classify(rows.slice(1),rows),'STORED_POSITION_SET_MISMATCH');
+ assert.equal(classify(rows,clone(rows)),null);
+});
+
+test('field mismatch counts classify once, preserve priority, and count only exact numeric fields',()=>{
+ const f=runtimeFixture(),classify=f.context._confirmedStoredAttributionMismatch734_,rows=clone(f.runtime.readForDevice(f.auth).rows).sort((a,b)=>a[1].localeCompare(b[1]));
+ const x=clone(rows),fields={};x[0][3]+=1;x[0][5]+=1;x[0][7]+=1;x[0][8]+=1;
+ assert.equal(classify(x,rows,fields),'STORED_FINANCIAL_FIELDS_MISMATCH');assert.deepEqual(fields,{0:1,2:1,4:1,5:1});
+ const pos={};x.at(-1)[1]+='X';assert.equal(classify(x,rows,pos),'STORED_POSITION_SET_MISMATCH');assert.deepEqual(pos,{});
+ const v=clone(f.runtime.readForDevice(f.auth)),page=clone(f.runtime.readAttributionHistory({...f.auth,checkpoint:v.checkpoint,offset:0,limit:30}));
+ for(const k of ['capture','prepare','calculate','compare'])assert.ok(Number.isSafeInteger(page.timingMs[k])&&page.timingMs[k]>=0);
+ assert.ok(page.history.every(r=>r.status==='STORED_FINANCIAL_FIELDS_MISMATCH'||!r.fieldCounts));
+});
+
+test('reviewed multi-date correction uses one snapshot commit, exact approved diff, unchanged source and durable backup lineage',()=>{
+ const f=runtimeFixture(),r=f.runtime,auth=f.auth;
+ let v=clone(r.readForDevice(auth));r.runForDevice({...auth,date:later,checkpoint:v.checkpoint});
+ const next=clone(f.bundle);next.generation=2;next.inputs.fx.revision='r2';
+ next.inputs.fx.data[0][2]=1500;next.inputs.fx.data[1][2]=3100;
+ next.inputs.fx.contentSha=hash(f.context._confirmedInputCanonical_(next.inputs.fx.data));r.publishInputs(next,f.source);
+ const before=clone(r.readForDevice(auth)),count=f.count(),dates=[later,date];
+ const preview=clone(r.previewHistoricalCorrection(auth,dates));
+ assert.deepEqual(preview.plan.dates,[date,later]);
+ assert.equal(preview.plan.rowCount,6);assert.equal(preview.plan.financialRows,2);
+ assert.equal(preview.plan.metadataOnlyRows,0);assert.equal(preview.plan.unchangedRows,4);
+ assert.equal(f.count(),count);
+ assert.throws(()=>r.previewHistoricalCorrection(auth,[prev]),/CORRECTION_MISSING_DATE/);
+ assert.throws(()=>r.previewHistoricalCorrection(auth,[date,date]),/CORRECTION_DATES/);
+ assert.throws(()=>r.applyHistoricalCorrection(auth,dates,hash('wrong'),()=>{throw Error('not called')}),/CORRECTION_STALE_PLAN/);
+ assert.throws(()=>r.applyHistoricalCorrection(auth,dates,preview.planSha,()=>false),/CORRECTION_APPROVAL/);
+ assert.equal(f.count(),count);
+ let approvals=0;
+ const result=clone(r.applyHistoricalCorrection(auth,dates,preview.planSha,(plan,sha)=>{
+  approvals++;assert.deepEqual(clone(plan),preview.plan);assert.equal(sha,preview.planSha);return true;
+ }));
+ assert.equal(approvals,1);assert.equal(f.count(),count+1);
+ assert.equal(result.readbackVerified,true);assert.equal(result.sourceUnchanged,true);
+ assert.equal(result.receipt.generation,before.checkpoint[1]+1);
+ assert.deepEqual(result.receipt.dates,[date,later]);assert.equal(result.receipt.afterDigest,preview.plan.afterDigest);
+ const after=clone(r.readForDevice(auth));assert.deepEqual(after.currentInput,before.currentInput);
+ assert.equal(byCode(after.rows.filter(x=>x[0]===date)).NVDA[7],18000);
+ assert.equal(byCode(after.rows.filter(x=>x[0]===later)).NVDA[7],558000);
+ assert.throws(()=>r.applyHistoricalCorrection(auth,dates,preview.planSha,()=>{throw Error('not called')}),/CORRECTION_UNCHANGED_DATE/);
+ const authority=f.context._makeConfirmedInputAuthority_(f.port,f.cfg),head=authority.inspect().head;
+ const archive=authority.exportBackup(f.seed,head);
+ const restored=f.context._openConfirmedPortableBackup_(archive,hash);
+ assert.equal(restored.snapshot.digest,result.receipt.afterDigest);assert.equal(restored.readOnly,true);
+ assert.equal(f.count(),count+1);
+});
+test('historical correction preserves unrelated dates and rejects stale source, authentication and invalid selection',()=>{
+ const f=runtimeFixture(),r=f.runtime,auth=f.auth;
+ const v=clone(r.readForDevice(auth));r.runForDevice({...auth,date:later,checkpoint:v.checkpoint});f.reviseFx();
+ const before=clone(r.readForDevice(auth)),unchanged=before.rows.filter(x=>x[0]===later),preview=clone(r.previewHistoricalCorrection(auth,[date]));
+ assert.throws(()=>r.previewHistoricalCorrection({...auth,credential:'bad'},[date]),/AUTH_DENIED/);
+ const beforeCount=f.count();
+ assert.throws(()=>r.applyHistoricalCorrection(auth,[date,later],preview.planSha,()=>{throw Error('not called')}),/CORRECTION_UNCHANGED_DATE/);
+ assert.equal(f.count(),beforeCount);
+ r.applyHistoricalCorrection(auth,[date],preview.planSha,()=>true);
+ assert.deepEqual(clone(r.readForDevice(auth)).rows.filter(x=>x[0]===later),unchanged);
+ assert.equal(f.count(),beforeCount+1);
+});
+
+test('canonical source day validation is invocation-local and repeated source dates do not repeat parsing',()=>{
+ let parses=0;
+ class CountDate extends Date{static parse(v){parses++;return Date.parse(v);}}
+ const sc=vm.createContext({Date:CountDate,get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS');},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS');}});
+ vm.runInContext(load('independent-writer-gate')+'\n'+generated,sc);
+ const calc=sc._makeConfirmedFinancialCalculator_();
+ const f=fixture(),expected=clone(calc(f)),first=parses;
+ const repeated=clone(f);
+ repeated.inputs.closingPrices.push(...Array.from({length:1000},()=>f.inputs.closingPrices[0].slice()));
+ const unchanged=clone(repeated);
+ parses=0;
+ assert.deepEqual(clone(calc(repeated)),expected);
+ assert.deepEqual(repeated,unchanged);
+ assert.equal(parses,first,'each extra same-day quote has identical canonical date');
+ parses=0;assert.deepEqual(clone(calc(f)),expected);assert.equal(parses,first,'no cross-call date cache');
+ const validate=sc._makeConfirmedCanonicalDayValidator_();
+ parses=0;
+ assert.equal(validate('2024-02-29'),true);
+ for(let i=0;i<1000;i++)assert.equal(validate('2024-02-29'),true);
+ assert.equal(parses,1);
+ for(const v of ['2026-02-29','2026-02-30','2026-1-01','2026-13-01',null,123])assert.equal(validate(v),false);
+ const invalid=clone(f);invalid.inputs.closingPrices.push(['2026-02-30','005930','Domestic',120,'','KRX']);
+ assert.throws(()=>calc(invalid),/ROW_INVALID/);
+ const future=clone(f);future.inputs.closingPrices.push(['2026-12-12','005930','Domestic',120,'','KRX']);
+ assert.throws(()=>calc(future),/ROW_INVALID/);
+ const ledger=clone(f.inputs.ledger);
+ ledger.push(...Array.from({length:1000},(_,i)=>{const r=ledger[0].slice();r[13]='extra-'+i;return r;}));
+ parses=0;sc._validateConfirmedFinancialLedgerRows_(ledger,later,x=>{throw Error(x);});
+ assert.equal(parses,2);
+ const bad=ledger[0].slice();bad[13]='bad';bad[5]=-1;
+ assert.throws(()=>sc._validateConfirmedFinancialLedgerRows_(ledger.concat([bad]),later,x=>{throw Error(x);}),/ROW_INVALID/);
+});
+
+test('combined dashboard reuses verified latest-date batch result, with independent fallback and no writes',()=>{
+ const f=runtimeFixture(),r=f.runtime,base=clone(r.readDashboardForDevice(f.auth)),count=f.count();
+ const orig=f.context._makeConfirmedFinancialCalculator_;
+ const calls=[];let mode='normal';
+ f.context._makeConfirmedFinancialCalculator_=()=>{
+  const calc=orig();
+  return q=>{
+   const batch=Array.isArray(q.attributionDates);calls.push(batch?'batch':'single');
+   if(batch&&mode==='throw')throw Error('fixture batch failure');
+   const result=calc(q);
+   if(batch&&mode==='mismatch')result.history[0].result.rows[0][7]++;
+   return result;
+  };
+ };
+ const read=()=>clone(r.readDashboardWithHistoryForDevice(f.auth));
+ let x=read();
+ assert.deepEqual(calls,['batch']);
+ assert.deepEqual(x.view,base.view);assert.deepEqual(x.attribution,base.attribution);
+ assert.ok(!Object.hasOwn(x.firstHistory,'latest'));
+ calls.length=0;mode='throw';x=read();
+ assert.deepEqual(calls,['batch','single']);assert.deepEqual(x.attribution,base.attribution);
+ assert.deepEqual(x.view,base.view);assert.equal(x.firstHistory.history[0].reason,'CALCULATION_UNVERIFIED');
+ calls.length=0;mode='mismatch';x=read();
+ assert.deepEqual(calls,['batch','single']);assert.deepEqual(x.attribution,base.attribution);
+ assert.equal(x.firstHistory.history[0].reason,'STORED_FINANCIAL_FIELDS_MISMATCH');
+ calls.length=0;mode='normal';assert.throws(()=>r.readDashboardWithHistoryForDevice({...f.auth,credential:'invalid'}),/AUTH_DENIED/);
+ assert.deepEqual(calls,[]);assert.equal(f.count(),count);
+ f.reviseFx();calls.length=0;x=read();
+ assert.deepEqual(calls,['batch']);assert.equal(x.attribution,null);
+ assert.equal(x.firstHistory.history[0].status,'STORED_ROWS_NOT_REPRODUCED');
+});

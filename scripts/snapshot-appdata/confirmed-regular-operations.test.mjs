@@ -54,3 +54,651 @@ test('destination authority evidence must bind actual fence and cannot rely on o
  assert.equal(ctx._confirmedLegacyExclusionValid_({legacyExcluded:true,activeLegacyWriters:null},sha),false);
  assert.equal(ctx._confirmedLegacyExclusionValid_({legacyExcluded:true,activeLegacyWriters:0},sha),true);
 });
+
+test('scheduled backup reports only verified archive evidence, never private bytes or IDs',()=>{
+ const logs=[],ctx2=vm.createContext({console:{log:s=>logs.push(JSON.parse(s))}});
+ vm.runInContext(['confirmed-input-manifest','confirmed-regular-operations'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx2);
+ const head={head:{revision:9,id:'PRIVATE_FILE_ID'},source:{sourceGeneration:6,manifestSha:hash('source')},snapshotGeneration:4,pending:false};
+ const result={head:clone(head.head),archiveSha:hash('archive'),backupReadback:true,restoreReadOnly:true,privateData:'PRIVATE_BACKUP_BYTES'};
+ let calls=0,saveError=null;
+ ctx2._confirmExistingSnapshotTrigger_=()=>{};
+ ctx2._saveConfirmedPortableBackup_=(_authority,_seed,expected)=>{calls++;assert.deepEqual(clone(expected),head.head);if(saveError)throw saveError;return clone(result);};
+ const io={withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true}),
+  readBackupPolicy:()=>({seed:{}}),openExternalBackup:()=>({}),now:()=>Date.parse('2026-12-14T13:30:00Z'),hash};
+ const invoke=()=>ctx2._runConfirmedScheduledBackup_({},io,{inspect:()=>clone(head)},{});
+ const receipt=clone(invoke());
+ assert.deepEqual(receipt,{kind:'CONFIRMED_PORTABLE_BACKUP_VERIFIED',finishedAt:'2026-12-14T13:30:00.000Z',
+  archiveSha:result.archiveSha,headRevision:9,sourceGeneration:6,sourceManifestSha:head.source.manifestSha,
+  snapshotGeneration:4,backupReadback:true,restoreReadOnly:true});
+ assert.deepEqual(logs,[receipt]);assert.equal(calls,1);
+ assert.doesNotMatch(JSON.stringify(logs),/PRIVATE_FILE_ID|PRIVATE_BACKUP_BYTES/);
+ for(const k of ['backupReadback','restoreReadOnly']){
+  result[k]=false;
+  assert.throws(invoke,/BACKUP_RECEIPT_UNVERIFIED/);
+  result[k]=true;
+ }
+ result.head.revision=10;assert.throws(invoke,/BACKUP_RECEIPT_UNVERIFIED/);result.head.revision=9;
+ saveError=Error('CONFIRMED_BACKUP_EXTERNAL_READBACK');assert.throws(invoke,/BACKUP_EXTERNAL_READBACK/);
+ saveError=null;head.pending=true;const before=calls;assert.throws(invoke,/BACKUP_PENDING/);assert.equal(calls,before);
+ assert.equal(logs.length,1,'failed or uncertain backup must never emit success');
+});
+
+function evidenceFixture(){
+ vm.runInContext(readFileSync(new URL('./confirmed-portable-backup.gs.txt',import.meta.url),'utf8'),ctx);
+ const cfg={epoch:'fixture-evidence',projectId:'fixture-project',cloudAppId:'fixture-cloud',packageSha:hash('package')};
+ const source={sourceGeneration:6,manifestSha:hash('source')},records=new Map(),outside=new Map();
+ let created=0,stable=true,resolve=true,tail=0;
+ const put=(kind,v)=>{
+  const a=kind==='market-raw'?{epoch:cfg.epoch,projectId:cfg.projectId,...v}:{...cfg,...v,kind};
+  const text=JSON.stringify(a),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+  const ref={id:'fixture-'+sha.slice(0,16),sha,name};records.set(ref.id,{name,text});return ref;
+ };
+ const blob=Buffer.from('official source bytes'),raw=put('market-raw',{meta:{rawSha:hash(blob)},base64:blob.toString('base64')});
+ const job=hash('job');
+ const result=put('market-source-result',{result:{retained:[{ref:JSON.stringify(raw),rawSha:hash(blob)}]}});
+ const replay=put('market-source-replay',{receiptSha:result.sha,jobSha:job});
+ const extract=put('market-date-extract',{replayRef:replay});
+ const policy=put('rolling-domestic-policy-734',{}),review=put('publication-review',{policyApproval:{policyRef:policy,extractRefs:[extract]}});
+ const dividend=put('dividend-history',{rows:[[1,2]]});
+ const io={roots:[review,dividend],hash,hashBase64:b=>hash(Buffer.from(b,'base64')),read:r=>records.get(r.id),
+  resolveMarketReceipt:(k,d)=>resolve&&k===job&&d===result.sha?result:null,
+  assertStable:()=>{tail++;if(!stable)throw Error('DATA_DRIFT');}};
+ const store={create(name,text){const old=outside.get(name);
+  if(old){assert.equal(old.text,text);return old.ref;}
+  if(name.includes('-manifest-'))assert.ok(tail>=2);
+  const ref={id:'outside-'+hash(name).slice(0,14),name};outside.set(name,{text,ref});created++;return ref;
+ },read(r){const o=outside.get(r.name);return {name:r.name,text:o.text};}};
+ const run=(archive=hash('finance'))=>ctx._saveConfirmedPortableEvidence734_(cfg,archive,{source},store,io);
+ return {run,store,outside,records,created:()=>created,raw,put,io,cfg,change:()=>{stable=false;},unmap:()=>{resolve=false;}};
+}
+test('unselected domestic activation independently preserves its policy, calendar and both plans',()=>{
+ const f=evidenceFixture(),policy=f.put('rolling-domestic-policy-734',{}),
+  calendar=f.put('rolling-domestic-calendar-review-734',{}),old=f.put('market-source-plan',{}),
+  approval=f.put('rolling-domestic-plan-approval-734',{policyRef:policy,calendarRef:calendar,expectedActivePlanRef:old}),
+  next=f.put('market-source-plan',{rollingApproval:{policyRef:policy,calendarRef:calendar,approvalRef:approval}}),
+  activation=f.put('rolling-domestic-activation-734',{policyRef:policy,calendarRef:calendar,expectedActivePlanRef:old,nextPlanRef:next});
+ f.io.roots=[activation];
+ const result=f.run(),manifest=JSON.parse([...f.outside.values()].find(x=>x.ref.name.endsWith(result.manifestSha+'.json')).text);
+ assert.equal(result.objects,6);assert.equal(manifest.payload.approvalGraphVersion,1);
+ f.records.clear();
+ const restored=ctx._openConfirmedPortableEvidence734_(f.cfg,manifest,f.store,{...f.io,read(){throw Error('live source forbidden');}});
+ assert.deepEqual(Array.from(restored.objects,r=>r.ref.sha).sort(),[activation,old,next,policy,calendar,approval].map(r=>r.sha).sort());
+ const broken=clone(manifest);broken.payload.refs=broken.payload.refs.filter(r=>r.original.sha!==next.sha);
+ broken.sha=hash(ctx._confirmedInputCanonical_(broken.payload));
+ assert.throws(()=>ctx._openConfirmedPortableEvidence734_(f.cfg,broken,f.store,f.io),/EVIDENCE_RESTORE/);
+ // Old manifests remain readable under their original contract.
+ delete broken.payload.approvalGraphVersion;broken.sha=hash(ctx._confirmedInputCanonical_(broken.payload));
+ assert.equal(ctx._openConfirmedPortableEvidence734_(f.cfg,broken,f.store,f.io).objects.length,5);
+});
+test('portable evidence preserves referenced RAW, policy and dividend files incrementally with exact readback',()=>{
+ const f=evidenceFixture(),a=f.run();
+ assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(a.objects,7);
+ assert.equal(f.created(),8);assert.equal(f.run().manifestSha,a.manifestSha);assert.equal(f.created(),8);
+ const m=f.run(hash('next core archive same covered source'));
+ assert.notEqual(m.manifestSha,a.manifestSha);assert.equal(f.created(),9);
+ const raw=[...f.outside.values()].find(v=>v.ref.name.endsWith(f.raw.sha+'.json'));
+ assert.equal(hash(raw.text),f.raw.sha);assert.equal(a.readOnly,true);
+ const saved=[...f.outside.values()].find(x=>x.ref.name.endsWith(a.manifestSha+'.json'));
+ f.records.clear(); // External read-only recovery does not contact AppData.
+ const restore=ctx._openConfirmedPortableEvidence734_(f.cfg,JSON.parse(saved.text),f.store,f.io);
+ assert.equal(restore.objects.length,7);assert.equal(restore.complete,true);assert.equal(restore.routeChanged,false);
+ assert.equal(hash(restore.objects.find(x=>x.ref.sha===f.raw.sha).text),f.raw.sha);
+ f.outside.delete(raw.ref.name);
+ assert.throws(()=>ctx._openConfirmedPortableEvidence734_(f.cfg,JSON.parse(saved.text),
+  {read:r=>f.outside.has(r.name)?f.store.read(r):null},f.io),/EVIDENCE_RESTORE/);
+});
+test('portable evidence never resolves changed receipts as originals, archives good branches as partial, and stops unsafe input before writing',()=>{
+ const f=evidenceFixture();f.unmap();const a=f.run();
+ assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(a.missingSources,1);
+ const bad=evidenceFixture();bad.records.get(bad.raw.id).text+=' ';
+ assert.throws(()=>bad.run(),/EVIDENCE_HASH/);assert.equal(bad.created(),0);
+ const secret=evidenceFixture();secret.io.roots.push(secret.put('market-source-plan',{password:'do not archive'}));
+ assert.throws(()=>secret.run(),/EVIDENCE_CREDENTIAL/);assert.equal(secret.created(),0);
+ const drift=evidenceFixture();drift.change();assert.throws(()=>drift.run(),/DATA_DRIFT/);assert.equal(drift.created(),0);
+ const mismatch=evidenceFixture(),old=mismatch.store.read;
+ mismatch.store.read=r=>({...old(r),text:'bad'});
+ assert.throws(()=>mismatch.run(),/EVIDENCE_READBACK/);
+ assert.equal([...mismatch.outside.keys()].some(k=>k.includes('-manifest-')),false);
+});
+
+test('portable evidence uncertainty does not replace the independently verified primary backup receipt',()=>{
+ const logs=[],src=readFileSync(new URL('./confirmed-regular-operations.gs.txt',import.meta.url),'utf8');
+ let locked=false,supplementAttempted=false;
+ const sc=vm.createContext({_confirmedInputCanonical_:JSON.stringify,
+  _confirmExistingSnapshotTrigger_:(_cfg,event,handler)=>{assert.equal(event.triggerUid,'existing-clock');assert.equal(handler,'runConfirmedPortableBackup2230');},
+  _saveConfirmedPortableBackup_:(_authority,_seed,head)=>({head,archiveSha:hash('core'),backupReadback:true,restoreReadOnly:true}),
+  _saveConfirmedPortableEvidence734_:()=>{assert.equal(locked,false);supplementAttempted=true;throw Error('fixture private evidence error');},
+  console:{log:s=>logs.push(JSON.parse(s))}});
+ vm.runInContext(src,sc);
+ const io={withVerifiedReadFence:f=>{locked=true;try{return f();}finally{locked=false;}},readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true}),
+  readBackupPolicy:()=>({seed:{}}),openExternalBackup:()=>({}),readBackupEvidenceCapture:()=>({roots:[]}),
+  hash,now:()=>Date.parse('2026-12-14T22:30:00+09:00')};
+ const h={head:{revision:20},source:{sourceGeneration:6,manifestSha:hash('source')},snapshotGeneration:15,pending:false};
+ const r=sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{triggerUid:'existing-clock'});
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');assert.equal(r.restoreReadOnly,true);assert.equal(supplementAttempted,true);
+ assert.equal(logs[0].kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');
+ assert.deepEqual(logs[1],{kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:6,phase:'SUPPLEMENT',failureCode:'UNCLASSIFIED'});
+ io.readBackupEvidenceCapture=()=>{throw Error('CONFIRMED_PORT_BACKUP_EVIDENCE_POLICY');};
+ supplementAttempted=false;
+ assert.equal(sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{triggerUid:'existing-clock'}).kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');
+ assert.equal(supplementAttempted,false);
+ assert.deepEqual(logs[3],{kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:6,phase:'CAPTURE',failureCode:'CONFIRMED_PORT_BACKUP_EVIDENCE_POLICY'});
+ io.readBackupEvidenceCapture=()=>({roots:[]});
+ sc._saveConfirmedPortableEvidence734_=()=>{throw Error('CONFIRMED_EVIDENCE_RAW_HASH');};
+ sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{triggerUid:'existing-clock'});
+ assert.equal(logs[5].failureCode,'CONFIRMED_EVIDENCE_RAW_HASH');
+ assert.equal(logs[5].phase,'SUPPLEMENT');
+ sc._saveConfirmedPortableEvidence734_=()=>{throw Error('CONFIRMED_EVIDENCE_RAW_HASH:private-file');};
+ sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{triggerUid:'existing-clock'});
+ assert.equal(logs[7].failureCode,'UNCLASSIFIED');
+ assert.equal(logs.filter(v=>v.kind==='CONFIRMED_PORTABLE_BACKUP_VERIFIED').length,4);
+ assert.doesNotMatch(JSON.stringify(logs),/private-file/);
+ assert.ok(!JSON.stringify(logs).includes('private evidence error'));
+});
+
+test('scheduled backup retains existing evidence history even when the live pending inventory is empty',()=>{
+ const logs=[],src=readFileSync(new URL('./confirmed-regular-operations.gs.txt',import.meta.url),'utf8');
+ let cycles=0,legacy=0;
+ const sc=vm.createContext({_confirmedInputCanonical_:JSON.stringify,
+  _confirmExistingSnapshotTrigger_:()=>{},
+  _saveConfirmedPortableBackup_:(_authority,_seed,head)=>({head,archiveSha:hash('core'),backupReadback:true,restoreReadOnly:true}),
+  _runConfirmedPortableEvidenceCycle734_:(_cfg,_sha,_head,_store,io)=>{cycles++;assert.equal(io.pendingMarketReceipts.length,0);assert.ok(io.checkpointRef);return {kind:'cycle'};},
+  _saveConfirmedPortableEvidence734_:()=>{legacy++;return {kind:'legacy'};},
+  console:{log:s=>logs.push(JSON.parse(s))}});
+ vm.runInContext(src,sc);
+ let checkpointRef={id:'external-ref',name:'checkpoint',sha:hash('checkpoint')};
+ const io={withVerifiedReadFence:f=>f(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true}),
+  readBackupPolicy:()=>({seed:{}}),openExternalBackup:()=>({verifyEvidenceVersions:()=>true}),
+  readBackupEvidenceCapture:()=>({roots:[],pendingMarketReceipts:[],checkpointRef,publishCheckpoint:()=>{}}),
+  hash,now:()=>Date.parse('2026-12-15T22:30:00+09:00')};
+ const h={head:{revision:20},source:{sourceGeneration:6,manifestSha:hash('source')},snapshotGeneration:15,pending:false};
+ const run=()=>sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{});
+ assert.equal(run().kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');assert.equal(cycles,1);assert.equal(legacy,0);
+ checkpointRef=null;run();assert.equal(cycles,1);assert.equal(legacy,1);
+});
+test('evidence limit counts unique objects rather than duplicate graph edges',()=>{
+ const f=evidenceFixture(),roots=Array.from({length:88},(_,i)=>f.put('dividend-history',{rows:[[i]]}));
+ f.io.roots=[...roots,roots[0],roots[87]];
+ let reads=0;const read=f.io.read;f.io.read=r=>{reads++;return read(r);};
+ const plan=ctx._confirmedPortableEvidencePlan734_(f.cfg,f.io.roots,f.io);
+ assert.equal(plan.objects.length,88);assert.equal(reads,88);
+ f.io.roots.push(f.put('dividend-history',{rows:[[88]]}));
+ assert.throws(()=>ctx._confirmedPortableEvidencePlan734_(f.cfg,f.io.roots,f.io),/EVIDENCE_BOUND/);
+ assert.equal(reads,176);assert.equal(f.created(),0);
+ f.io.roots=[...roots,{...roots[0],id:'fixture-collision-123456789'}];
+ assert.throws(()=>ctx._confirmedPortableEvidencePlan734_(f.cfg,f.io.roots,f.io),/EVIDENCE_COLLISION/);
+});
+
+test('pending verified RAW is backed up without claiming financial publication',()=>{
+ const f=evidenceFixture(),job={kind:'NAV',code:'fixture'},jobSha=hash(ctx._confirmedInputCanonical_(job));
+ const raw=f.put('market-raw',{meta:{rawSha:hash('unpublished')},base64:Buffer.from('unpublished').toString('base64')});
+ const result=f.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,confirmed:false,
+  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(raw),rawSha:hash('unpublished')}]}});
+ f.io.pendingMarketReceipts=[{jobSha,ref:result}];
+ const first=f.run();assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(first.objects,9);
+ const m=[...f.outside.values()].find(x=>x.ref.name.endsWith(first.manifestSha+'.json'));
+ f.records.clear();
+ const restore=ctx._openConfirmedPortableEvidence734_(f.cfg,JSON.parse(m.text),f.store,f.io);
+ assert.equal(hash(restore.objects.find(x=>x.ref.sha===raw.sha).text),raw.sha);
+ assert.equal(restore.routeChanged,false);
+});
+test('unpublished branch with corrupted RAW stays out and the published backup remains recoverable',()=>{
+ const f=evidenceFixture(),job={kind:'CLOSE',date:'2026-12-14'},jobSha=hash(ctx._confirmedInputCanonical_(job));
+ const raw=f.put('market-raw',{meta:{rawSha:hash('valid')},base64:Buffer.from('wrong').toString('base64')});
+ const result=f.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,confirmed:false,
+  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(raw),rawSha:hash('valid')}]}});
+ f.io.pendingMarketReceipts=[{jobSha,ref:result}];
+ const a=f.run();assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(a.objects,7);assert.equal(a.missingSources,1);
+ assert.ok(![...f.outside.keys()].some(n=>n.endsWith(result.sha+'.json')||n.endsWith(raw.sha+'.json')));
+});
+
+test('unpublished receipt cannot displace previously covered evidence at the capacity boundary',()=>{
+ const f=evidenceFixture(),job={kind:'NAV',code:'fixture'},jobSha=hash(ctx._confirmedInputCanonical_(job));
+ f.io.roots=Array.from({length:87},(_,i)=>f.put('dividend-history',{rows:[[i]]}));
+ const result=f.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,confirmed:false,
+  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(f.raw),rawSha:hash('official source bytes')}]}});
+ f.io.pendingMarketReceipts=[{jobSha,ref:result}];
+ const a=f.run();assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(a.objects,87);assert.equal(a.missingSources,1);
+ assert.ok(![...f.outside.keys()].some(n=>n.endsWith(result.sha+'.json')||n.endsWith(f.raw.sha+'.json')));
+});
+
+test('receipt RAW hash must bind to exact stored bytes even for already visited objects',()=>{
+ const f=evidenceFixture(),job={kind:'NAV',code:'fixture'},jobSha=hash(ctx._confirmedInputCanonical_(job));
+ const raw=f.put('market-raw',{meta:{rawSha:hash('actual')},base64:Buffer.from('actual').toString('base64')});
+ const result=ref=>f.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,confirmed:false,
+  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(ref),rawSha:hash('different')}]}}); 
+ f.io.pendingMarketReceipts=[{jobSha,ref:result(raw)}];
+ const a=f.run();assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(a.objects,7);
+ assert.ok(![...f.outside.keys()].some(n=>n.endsWith(raw.sha+'.json')));
+ f.io.pendingMarketReceipts=[{jobSha,ref:result(f.raw)}];
+ const b=f.run();assert.equal(b.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(b.objects,7);
+ assert.equal(b.missingSources,1);
+ f.io.roots.push(result(raw));f.io.pendingMarketReceipts=[];
+ assert.throws(()=>ctx._confirmedPortableEvidencePlan734_(f.cfg,f.io.roots,f.io),/EVIDENCE_RAW_BINDING/);
+});
+
+test('offline evidence recovery rejects missing or mismatched receipt RAW edges without live reads',()=>{
+ const f=evidenceFixture(),first=f.run();
+ const saved=[...f.outside.values()].find(x=>x.ref.name.endsWith(first.manifestSha+'.json'));
+ const archive=JSON.parse(saved.text),rehash=p=>({payload:p,sha:hash(ctx._confirmedInputCanonical_(p))});
+ const rawEntry=archive.payload.refs.find(x=>x.kind==='market-raw');
+ const receiptEntry=archive.payload.refs.find(x=>x.kind==='market-source-result');
+ const receipt=JSON.parse(f.store.read(receiptEntry.archived).text);
+ // Simulate a legacy individually valid receipt with a different claimed RAW digest.
+ receipt.result.retained[0].rawSha=hash('wrong receipt digest');
+ const bad=f.put('market-source-result',receipt),badText=f.records.get(bad.id).text;
+ const name='portfolio-evidence-object-'+f.cfg.epoch+'-'+bad.sha+'.json';
+ const archived=f.store.create(name,badText);
+ const mismatched=rehash({...archive.payload,refs:archive.payload.refs.map(x=>x===receiptEntry?{original:bad,kind:x.kind,archived}:x)});
+ const missing=rehash({...archive.payload,refs:archive.payload.refs.filter(x=>x!==rawEntry)});
+ f.records.clear();
+ f.io.read=()=>{throw Error('LIVE_READ_FORBIDDEN');};
+ let reads=0;const outside={read:r=>{reads++;return f.store.read(r);}};
+ const good=ctx._openConfirmedPortableEvidence734_(f.cfg,archive,outside,f.io);
+ assert.equal(good.complete,true);assert.equal(reads,archive.payload.refs.length);
+ assert.throws(()=>ctx._openConfirmedPortableEvidence734_(f.cfg,missing,outside,f.io),/EVIDENCE_RESTORE/);
+ assert.throws(()=>ctx._openConfirmedPortableEvidence734_(f.cfg,mismatched,outside,f.io),/EVIDENCE_RESTORE/);
+});
+
+test('external backup port reads new and reused media once and never overwrites a conflict',()=>{
+ const src=readFileSync(new URL('./confirmed-installed-owner-ports.gs.txt',import.meta.url),'utf8');
+ const start=src.indexOf(' function openExternalBackup(policy){'),end=src.indexOf(' const receiptName=',start);
+ assert.ok(start>=0&&end>start);
+ const folder='fixture-folder-123456',id='fixture-file-12345678',name='portfolio-backup-fixture-epoch-'+hash('x')+'.json';
+ let record=null,media=0,posts=0,shared=false;
+ const sc=vm.createContext({hash,Utilities:{getUuid:()=> 'uuid'},get(path){
+  if(path.startsWith('/drive/v3/files/'+folder+'?'))return JSON.stringify({id:folder,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,shared:false,trashed:false,spaces:['drive']});
+  if(path.startsWith('/drive/v3/files?'))return JSON.stringify({files:record?[{id,name}]:[],incompleteSearch:false});
+  if(path.endsWith('?alt=media')){media++;return record;}
+  if(path.startsWith('/drive/v3/files/'+id+'?'))return JSON.stringify({id,name,parents:[folder],ownedByMe:true,shared,trashed:false,spaces:['drive']});
+  throw Error('unexpected GET');
+ },call(method){assert.equal(method,'post');posts++;record='exact';return JSON.stringify({id,name});}});
+ const open=vm.runInContext(src.slice(start,end)+'\nopenExternalBackup',sc),store=open({folderId:folder});
+ assert.equal(store.createVerified(name,'exact').stored.text,'exact');assert.equal(posts,1);assert.equal(media,1);
+ assert.equal(store.createVerified(name,'exact').stored.text,'exact');assert.equal(posts,1);assert.equal(media,2);
+ assert.throws(()=>store.createVerified(name,'different'),/BACKUP_CONFLICT/);assert.equal(posts,1);assert.equal(media,3);
+ shared=true;assert.throws(()=>store.createVerified(name,'exact'),/BACKUP_FILE_UNVERIFIED/);assert.equal(media,3);
+});
+test('supplement uses combined actual readback without second download or fallback after uncertainty',()=>{
+ const f=evidenceFixture(),base=f.store;
+ let combined=0,reads=0;
+ const store={create(){throw Error('FALLBACK_FORBIDDEN');},read(){throw Error('DUPLICATE_READ');},
+  createVerified(name,text){combined++;const ref=base.create(name,text);reads++;return {ref,stored:base.read(ref)};}};
+ const a=ctx._saveConfirmedPortableEvidence734_(f.cfg,hash('finance'),{source:{sourceGeneration:6,manifestSha:hash('source')}},store,f.io);
+ assert.equal(a.objects,7);assert.equal(combined,8);assert.equal(reads,8);
+ store.createVerified=()=>null;
+ assert.throws(()=>ctx._saveConfirmedPortableEvidence734_(f.cfg,hash('finance'),{source:{sourceGeneration:6,manifestSha:hash('source')}},store,f.io),/EVIDENCE_READBACK/);
+});
+
+test('external evidence batches exact existing names, rechecks misses and rejects ambiguous or unsafe reuse',()=>{
+ const src=readFileSync(new URL('./confirmed-installed-owner-ports.gs.txt',import.meta.url),'utf8');
+ const start=src.indexOf(' function openExternalBackup(policy){'),end=src.indexOf(' const receiptName=',start);
+ const folder='fixture-folder-123456',epoch='fixture-evidence',files=new Map();
+ const name=x=>'portfolio-evidence-object-'+epoch+'-'+hash(x)+'.json';
+ const add=x=>{const ref={id:'fixture-file-'+hash(x).slice(0,18),name:name(x),text:x};files.set(ref.name,ref);return ref;};
+ const existing=Array.from({length:8},(_,i)=>add('evidence-'+i));
+ let lists=0,media=0,posts=0,ambiguous=false,shared=false;
+ const sc=vm.createContext({hash,Utilities:{getUuid:()=> 'uuid'},get(path){
+  if(path.startsWith('/drive/v3/files/'+folder+'?'))return JSON.stringify({id:folder,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,shared:false,trashed:false,spaces:['drive']});
+  if(path.startsWith('/drive/v3/files?')){
+   lists++;
+   const query=decodeURIComponent(path.split('&q=')[1]);
+   const refs=[...files.values()].filter(f=>query.includes("name = '"+f.name+"'")).map(({id,name})=>({id,name}));
+   if(ambiguous&&refs.length)refs.push(refs[0]);
+   return JSON.stringify({files:refs,incompleteSearch:false});
+  }
+  const f=[...files.values()].find(f=>path.startsWith('/drive/v3/files/'+f.id+'?'));
+  if(!f)throw Error('unexpected GET');
+  if(path.endsWith('?alt=media')){media++;return f.text;}
+  return JSON.stringify({id:f.id,name:f.name,parents:[folder],ownedByMe:true,shared,trashed:false,spaces:['drive']});
+ },call(){posts++;throw Error('WRITE_FORBIDDEN');}});
+ const open=vm.runInContext(src.slice(start,end)+'\nopenExternalBackup',sc),store=open({folderId:folder});
+ store.prepareExistingEvidence(existing.map(x=>x.name));
+ for(const f of existing)assert.equal(store.createVerified(f.name,f.text).stored.text,f.text);
+ assert.equal(lists,1);assert.equal(media,8);assert.equal(posts,0);
+ const missing=name('arrived-late');store.prepareExistingEvidence([missing]);add('arrived-late');
+ assert.equal(store.createVerified(missing,'arrived-late').stored.text,'arrived-late');
+ assert.equal(lists,3,'batch miss must query the exact name again');assert.equal(posts,0);
+ ambiguous=true;assert.throws(()=>store.prepareExistingEvidence([existing[0].name]),/BACKUP_AMBIGUOUS/);ambiguous=false;
+ store.prepareExistingEvidence([existing[0].name]);shared=true;
+ assert.throws(()=>store.createVerified(existing[0].name,existing[0].text),/BACKUP_FILE_UNVERIFIED/);assert.equal(posts,0);
+ assert.throws(()=>store.prepareExistingEvidence([existing[0].name,existing[0].name]),/EVIDENCE_LOOKUP/);
+});
+test('supplement groups object lookups without caching financial archive or manifest names',()=>{
+ const f=evidenceFixture(),base=f.store,groups=[];
+ f.io.roots.push(...Array.from({length:10},(_,i)=>f.put('dividend-history',{rows:[[i,1]]})));
+ const store={...base,prepareExistingEvidence(names){groups.push([...names]);}};
+ const r=ctx._saveConfirmedPortableEvidence734_(f.cfg,hash('finance'),{source:{sourceGeneration:6,manifestSha:hash('source')}},store,f.io);
+ assert.equal(r.objects,17);
+ assert.deepEqual(groups.map(g=>g.length),[8,8,1]);
+ assert.equal(new Set(groups.flat()).size,17);
+ assert.ok(groups.flat().every(n=>n.startsWith('portfolio-evidence-object-')));
+ assert.equal(f.created(),18);
+});
+
+test('bounded evidence set independently restores overflow groups and exact required receipts',()=>{
+ const f=evidenceFixture(),financial=hash('finance'),first=f.run(financial);
+ const job={kind:'CLOSE',date:'2026-12-15'},jobSha=hash(ctx._confirmedInputCanonical_(job));
+ const raw=f.put('market-raw',{meta:{rawSha:hash('overflow')},base64:Buffer.from('overflow').toString('base64')});
+ const receipt=f.put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,confirmed:false,
+  sourceEvidenceVerified:false,result:{retained:[{ref:JSON.stringify(raw),rawSha:hash('overflow')}]}}); 
+ f.io.roots=[receipt];f.io.pendingMarketReceipts=[];
+ const second=f.run(financial);
+ const member=sha=>({sha,ref:[...f.outside.values()].find(x=>x.ref.name.endsWith(sha+'.json')).ref});
+ const payload={schema:'portfolio-evidence-set-v1',epoch:f.cfg.epoch,source:{sourceGeneration:6,manifestSha:hash('source')},
+  financialArchiveSha:financial,members:[member(first.manifestSha),member(second.manifestSha)],
+  requiredReceipts:[{jobSha,ref:receipt}],readOnly:true};
+ const seal=p=>({payload:p,sha:hash(ctx._confirmedInputCanonical_(p))});
+ f.records.clear();f.io.read=()=>{throw Error('LIVE_READ_FORBIDDEN');};
+ const run=p=>ctx._openConfirmedPortableEvidenceSet734_(f.cfg,seal(p),f.store,f.io);
+ const ok=run(payload);assert.equal(ok.complete,true);assert.equal(ok.members,2);assert.equal(ok.objects,9);
+ assert.equal(ok.coveredReceipts,1);assert.equal(ok.readOnly,true);
+ const partial=run({...payload,members:[payload.members[0]]});assert.equal(partial.complete,false);
+ assert.deepEqual(clone(partial.missing),[receipt.sha]);
+ assert.throws(()=>run({...payload,financialArchiveSha:hash('other finance')}),/EVIDENCE_SET_RESTORE/);
+ assert.throws(()=>run({...payload,members:[payload.members[0],payload.members[0]]}),/EVIDENCE_SET_RESTORE/);
+ assert.throws(()=>run({...payload,requiredReceipts:[{jobSha:hash('wrong job'),ref:receipt}]}),/EVIDENCE_SET_RESTORE/);
+ const externalRaw=[...f.outside.values()].find(x=>x.ref.name.endsWith(raw.sha+'.json'));
+ f.outside.delete(externalRaw.ref.name);
+ const checked={read:r=>f.outside.has(r.name)?f.store.read(r):null};
+ assert.throws(()=>ctx._openConfirmedPortableEvidenceSet734_(f.cfg,seal(payload),checked,f.io),/EVIDENCE_RESTORE/);
+});
+
+
+function cycleFixture(){
+ const f=evidenceFixture(),versions=new Map(),outsideReads=[];
+ const versioned={
+  ...f.store,
+  createVerified(name,text){
+   const ref=f.store.create(name,text);
+   if(!versions.has(ref.id))versions.set(ref.id,'1');
+   return {ref,stored:{...f.store.read(ref),version:versions.get(ref.id)}};
+  },
+  read(ref){outsideReads.push(ref.name);return f.store.read(ref);},
+  verifyEvidenceVersions(items){return items.every(x=>f.outside.get(x.ref.name)?.ref.id===x.ref.id&&versions.get(x.ref.id)===x.version);}
+ };
+ let checkpoint=null,saveAllowed=true;
+ const source={sourceGeneration:6,manifestSha:hash('source')};
+ const run=(opts={})=>ctx._runConfirmedPortableEvidenceCycle734_(f.cfg,hash(opts.archive??'finance'),{source},versioned,
+  {...f.io,checkpointRef:checkpoint,now:()=>opts.now??0,startedAt:0,publishCheckpoint(ref){
+   if(!saveAllowed)throw Error('checkpoint interrupted');
+   const stored=f.store.read(ref);assert.ok(stored);assert.ok(ref.name.endsWith(ref.sha+'.json'));
+   checkpoint=ref;
+  }});
+ const add=(n,k)=>{
+  const job={kind:k===1?'NAV':'CLOSE',testSequence:n},jobSha=hash(ctx._confirmedInputCanonical_(job));
+  const retained=Array.from({length:k},(_,i)=>{
+   const b=Buffer.from('fixture-raw-'+n+'-'+i),rawSha=hash(b);
+   const raw=f.put('market-raw',{meta:{rawSha},base64:b.toString('base64')});
+   return {ref:JSON.stringify(raw),rawSha};
+  });
+  const ref=f.put('market-source-result',{job,jobSha,scope:'SOURCE_COLLECTION_ONLY',confirmed:false,
+   sourceEvidenceVerified:false,result:{retained}});
+  return {jobSha,ref};
+ };
+ return {...f,versioned,versions,run,add,outsideReads,checkpoint:()=>checkpoint,hold:()=>{saveAllowed=false;}};
+}
+test('verified split covers 52 current plus 38 new, is independently recoverable, and avoids rereading the previously backed-up receipt on the next archive',()=>{
+ const f=cycleFixture();
+ f.io.roots.push(...Array.from({length:45},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ const candidate=f.add(100,37);f.io.pendingMarketReceipts=[candidate];
+ const first=f.run();
+ assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ assert.equal(first.members,2);assert.equal(first.objects,90);assert.equal(first.newVerifiedReceipts,1);
+ const ref=f.checkpoint(),raw=f.store.read(ref),set=JSON.parse(raw.text);
+ assert.equal(set.payload.members.length,2);assert.equal(set.payload.continuation.witnesses.length,1);
+ const restored=ctx._openConfirmedPortableEvidenceSet734_(f.cfg,set,f.versioned,{...f.io,read(){throw Error('original forbidden');}});
+ assert.equal(restored.coveredReceipts,1);assert.equal(restored.objects,90);
+ const originalRead=f.io.read;let seen=0;
+ f.io.read=r=>{if(r.sha===candidate.ref.sha)seen++;return originalRead(r);};
+ const next=f.run({archive:'changed financial archive'});assert.equal(next.previouslyVerifiedReceipts,1);
+ assert.equal(next.newVerifiedReceipts,0);assert.equal(seen,0);assert.equal(next.members,1);
+ // A version mismatch must not be treated as verified backup.
+ const proof=set.payload.continuation.witnesses[0].files.find(x=>x.ref.name.includes('-object-'));
+ f.versions.set(proof.ref.id,'2');
+ const requeued=f.run();assert.equal(requeued.previouslyVerifiedReceipts,0);
+ assert.equal(requeued.newVerifiedReceipts,1);assert.equal(seen>=1,true);
+});
+test('split backup reuses independently verified immutable objects across members and exact versions',()=>{
+ const f=cycleFixture(),writes=[];
+ const create=f.versioned.createVerified;
+ f.versioned.createVerified=(name,text)=>{writes.push(name);return create(name,text);};
+ f.io.roots.push(...Array.from({length:45},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ const candidate=f.add(405,37),receipt=JSON.parse(f.io.read(candidate.ref).text);
+ const shared=JSON.parse(receipt.result.retained[0].ref);
+ f.io.roots.push(shared);f.io.pendingMarketReceipts=[candidate];
+ const name='portfolio-evidence-object-'+f.cfg.epoch+'-'+shared.sha+'.json';
+ const originalRead=f.io.read;let sharedReads=0;
+ f.io.read=r=>{if(r.sha===shared.sha)sharedReads++;return originalRead(r);};
+ const first=f.run();
+ assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ assert.equal(first.members,2);assert.equal(first.reusedExternalObjects,1);
+ assert.equal(first.sourceReadsReused,1);assert.equal(sharedReads,1);
+ assert.equal(writes.filter(n=>n===name).length,1);
+ const saved=JSON.parse(f.store.read(f.checkpoint()).text);
+ assert.equal(ctx._openConfirmedPortableEvidenceSet734_(f.cfg,saved,f.versioned,{...f.io,
+  read(){throw Error('live source forbidden');}}).complete,true);
+ writes.length=0;
+ const next=f.run({archive:'new head'});
+ assert.equal(next.previouslyVerifiedReceipts,1);
+ assert.equal(next.reusedExternalObjects,1);
+ assert.equal(next.sourceReadsReused,0);assert.equal(sharedReads,2);
+ assert.equal(writes.filter(n=>n===name).length,0);
+ const sharedFile=f.outside.get(name);
+ f.versions.set(sharedFile.ref.id,'2');
+ writes.length=0;
+ const fallback=f.run({archive:'newer head'});
+ assert.equal(fallback.previouslyVerifiedReceipts,0);
+ assert.equal(fallback.newVerifiedReceipts,1);
+ assert.equal(writes.filter(n=>n===name).length,1);
+});
+test('external historical receipt index follows immutable prior sets without live pins or source reads',()=>{
+ const f=cycleFixture(),old=f.add(901,1),newer=f.add(902,1);
+ f.io.pendingMarketReceipts=[old];f.run();const first=f.checkpoint();
+ f.io.pendingMarketReceipts=[newer];f.run({archive:'second'});const second=f.checkpoint();
+ f.io.pendingMarketReceipts=[];f.run({archive:'third'});const third=f.checkpoint();
+ const io={...f.io,read(){throw Error('live source forbidden');}};
+ f.records.clear();
+ const lookup=(r,target,limit=4,store=f.versioned)=>ctx._findConfirmedHistoricalEvidence734_(f.cfg,r,target,store,io,limit);
+ const page=lookup(third,old,1);
+ assert.equal(page.kind,'HISTORY_MORE');assert.deepEqual(clone(page.nextRef),clone(second));
+ const found=lookup(page.nextRef,old);
+ assert.equal(found.kind,'HISTORICAL_EVIDENCE_VERIFIED');assert.equal(found.setRef.sha,first.sha);
+ assert.equal(found.financialArchiveSha,hash('finance'));assert.equal(found.setsChecked,2);
+ assert.equal(lookup(third,newer).setRef.sha,second.sha);
+ const absent={jobSha:hash('missing job'),ref:{...old.ref,sha:hash('missing'),name:'portfolio-owner-'+f.cfg.epoch+'-market-source-result-'+hash('missing')+'.json'}};
+ assert.equal(lookup(third,absent).kind,'HISTORY_EXHAUSTED_NOT_FOUND');
+ assert.throws(()=>lookup(first,{...old,jobSha:hash('wrong job')}),/EVIDENCE_HISTORY/);
+ assert.throws(()=>lookup(third,old,9),/EVIDENCE_HISTORY/);
+ const legacy=JSON.parse(f.store.read(first).text);delete legacy.payload.continuation.previousSetRef;
+ legacy.sha=hash(ctx._confirmedInputCanonical_(legacy.payload));
+ const legacyRef={...f.store.create('portfolio-evidence-set-'+f.cfg.epoch+'-'+legacy.sha+'.json',JSON.stringify(legacy)),sha:legacy.sha};
+ assert.equal(lookup(legacyRef,absent).kind,'HISTORY_BOUNDARY_UNVERIFIED');
+ assert.equal(lookup(legacyRef,old).kind,'HISTORICAL_EVIDENCE_VERIFIED');
+ const tampered={read(r){const v=f.store.read(r);return r.id===second.id?{...v,text:v.text.replace('second','modified').replace(second.sha,hash('bad'))}:v;}};
+ assert.throws(()=>lookup(third,old,4,tampered),/EVIDENCE_HISTORY/);
+ const rawFile=[...f.outside.values()].find(x=>x.ref.name.includes('-object-')&&x.text.includes('fixture-raw-901')===false&&x.text.includes('market-source-result')&&x.text.includes(old.jobSha));
+ assert.ok(rawFile);
+ const broken={read(r){return r.id===rawFile.ref.id?null:f.store.read(r);}};
+ assert.throws(()=>lookup(third,old,4,broken),/EVIDENCE_RESTORE/);
+});
+test('bounded continuation prioritizes new exact receipts, reports remaining candidates and does not advance an interrupted checkpoint',()=>{
+ const f=cycleFixture(),r=Array.from({length:27},(_,i)=>f.add(i+1,1));
+ f.io.pendingMarketReceipts=r;
+ const first=f.run();assert.equal(first.newVerifiedReceipts,24);assert.equal(first.missingSources,3);
+ const ptr=f.checkpoint();const next=f.add(200,1);f.io.pendingMarketReceipts.push(next);
+ const second=f.run();assert.equal(second.previouslyVerifiedReceipts,24);
+ assert.equal(second.newVerifiedReceipts,4);assert.equal(second.missingSources,0);
+ const two=f.checkpoint();assert.notDeepEqual(two,ptr);
+ const manifest=JSON.parse(f.store.read(two).text);
+ assert.equal(manifest.payload.requiredReceipts.some(x=>x.ref.sha===next.ref.sha),true);
+ f.hold();
+ assert.throws(()=>f.run(),/interrupted/);assert.deepEqual(f.checkpoint(),two);
+});
+test('overflow deadlines leave the full branch pending; the intact checkpoint resumes it',()=>{
+ const f=cycleFixture();
+ f.io.roots.push(...Array.from({length:45},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ f.io.pendingMarketReceipts=[f.add(300,37)];
+ const first=f.run({now:190000});assert.equal(first.members,1);assert.equal(first.missingSources,1);
+ const second=f.run();assert.equal(second.members,2);assert.equal(second.missingSources,0);
+});
+
+test('real external backup adapter version-binds reuse while rejecting sharing, drift and duplicate names',()=>{
+ const src=readFileSync(new URL('./confirmed-installed-owner-ports.gs.txt',import.meta.url),'utf8');
+ const start=src.indexOf(' function openExternalBackup(policy){'),end=src.indexOf(' const receiptName=',start);
+ const folder='fixture-folder-123456',epoch='fixture-evidence',body='fixture original',
+  file={id:'fixture-file-12345678',name:'portfolio-evidence-object-'+epoch+'-'+hash(body)+'.json',
+   parents:[folder],ownedByMe:true,shared:false,trashed:false,spaces:['drive'],version:'71'};
+ let lists=0,media=0,ambiguous=false,drift=false;
+ const sc=vm.createContext({hash,Utilities:{getUuid:()=> 'uuid'},get(path){
+  if(path.startsWith('/drive/v3/files/'+folder+'?'))return JSON.stringify({id:folder,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,shared:false,trashed:false,spaces:['drive']});
+  if(path.startsWith('/drive/v3/files?')){
+   lists++;const q=decodeURIComponent(path.split('&q=')[1]);assert.ok(q.includes("name = '"+file.name+"'"));
+   return JSON.stringify({files:ambiguous?[file,file]:[file]});
+  }
+  assert.ok(path.startsWith('/drive/v3/files/'+file.id+'?'));
+  if(path.endsWith('?alt=media')){media++;if(drift)file.version='72';return body;}
+  return JSON.stringify(file);
+ },call(){throw Error('WRITE_FORBIDDEN');}});
+ const open=vm.runInContext(src.slice(start,end)+'\nopenExternalBackup',sc),port=open({folderId:folder});
+ const ref={id:file.id,name:file.name};
+ const witnessed=port.createVersionedEvidence(file.name,body);
+ let proof=[{ref,version:witnessed.stored.version}];
+ assert.equal(proof[0].version,'71');assert.equal(media,1);
+ assert.equal(port.verifyEvidenceVersions(proof),true);assert.equal(lists,2);assert.equal(media,1);
+ file.shared=true;assert.equal(port.verifyEvidenceVersions(proof),false);file.shared=false;
+ ambiguous=true;assert.equal(port.verifyEvidenceVersions(proof),false);ambiguous=false;
+ drift=true;assert.throws(()=>port.createVersionedEvidence(file.name,body),/VERSION_DRIFT/);
+ assert.equal(port.verifyEvidenceVersions(proof),false);
+});
+
+test('continuous new arrivals keep eight older backlog slots available',()=>{
+ const f=cycleFixture(),older=Array.from({length:34},(_,i)=>f.add(i+1,1));
+ f.io.pendingMarketReceipts=older;
+ f.run(); const previous=JSON.parse(f.store.read(f.checkpoint()).text);
+ const first=new Set(previous.payload.requiredReceipts.map(x=>x.ref.sha));
+ const next=Array.from({length:24},(_,i)=>f.add(400+i,1));
+ f.io.pendingMarketReceipts=older.concat(next);const second=f.run();
+ const set=JSON.parse(f.store.read(f.checkpoint()).text);
+ const oldRemaining=new Set(older.filter(x=>!first.has(x.ref.sha)).map(x=>x.ref.sha));
+ assert.equal(set.payload.requiredReceipts.filter(x=>oldRemaining.has(x.ref.sha)).length,8);
+ assert.equal(second.missingSources,10);
+});
+
+test('more than 350 pinned receipts keep mandatory evidence and bounded fair continuation instead of holding all backups',()=>{
+ const f=cycleFixture(),all=Array.from({length:351},(_,i)=>f.add(1000+i,1));
+ f.io.pendingMarketReceipts=all;
+ const first=f.run();
+ assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');
+ assert.equal(first.newVerifiedReceipts,24);assert.equal(first.missingSources,327);
+ const p1=JSON.parse(f.store.read(f.checkpoint()).text).payload;
+ assert.equal(p1.requiredReceipts.length,24);assert.ok(p1.continuation.seen.length<=350);
+ const order=all.slice().sort((a,b)=>(a.jobSha+':'+a.ref.sha).localeCompare(b.jobSha+':'+b.ref.sha));
+ const expected=order[7].jobSha+':'+order[7].ref.sha;
+ assert.equal(p1.continuation.cursor,expected);
+ const mandatory=p1.members[0].ref;
+ assert.ok(JSON.parse(f.store.read(mandatory).text).payload.refs.some(x=>x.kind==='dividend-history'));
+ const second=f.run({archive:'next large inventory'});
+ assert.equal(second.previouslyVerifiedReceipts,24);assert.equal(second.newVerifiedReceipts,24);
+ assert.equal(second.missingSources,303);
+ const p2=JSON.parse(f.store.read(f.checkpoint()).text).payload;
+ assert.ok(p2.continuation.seen.length<=350);assert.notEqual(p2.continuation.cursor,expected);
+ const old=new Set(p1.requiredReceipts.map(r=>r.ref.sha));
+ assert.ok(p2.requiredReceipts.every(r=>!old.has(r.ref.sha)));
+ assert.ok(p2.members.length<=2);
+});
+
+test('unpublished standalone FX and monthly dividend RAW join bounded evidence cycles without financial publication',()=>{
+ const f=cycleFixture(),raw=Buffer.from('exact monthly source'),rawSha=hash(raw),rowsSha=hash('rows');
+ const fx=f.put('kmb-fx-source',{scope:'KMB_MAR_SOURCE_ONLY',provider:'KMB_MAR_2026',rawSha,base64:raw.toString('base64')});
+ const dividend=f.put('dividend-monthly-source',{scope:'SEIBRO_MONTHLY_SOURCE_ONLY',executionBindingSha:hash('bind'),
+  policySha:hash('policy'),source:{manifestSha:hash('source')},previousHistoryRef:{sha:hash('prior')},
+  registeredMasterSha:hash('master'),status:'PREPARED_NOT_STORED',capturedAt:1,targetCount:1,
+  results:[{code:'123456',isin:'KR123',from:'2026-01-01',to:'2026-12-10',rawSha,candidateRowsSha:rowsSha}],
+  sources:[{identity:{code:'123456',isin:'KR123'},from:'2026-01-01',to:'2026-12-10',rawSha,rowsSha,responseBytes:raw.length,base64:raw.toString('base64')}]});
+ const props=new Map(),env={get:k=>props.get(k)??null,set:(k,v)=>props.set(k,v)};
+ for(const ref of [fx,dividend,fx])ctx._confirmedPinStandaloneEvidence734_(env,f.cfg,ref);
+ assert.equal(props.size,2);
+ f.io.pendingMarketReceipts=[...props.values()].map(s=>{const ref=JSON.parse(s);return {ref,jobSha:ref.sha};});
+ const first=f.run();assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ assert.equal(first.newVerifiedReceipts,2);
+ const set=JSON.parse(f.store.read(f.checkpoint()).text);
+ const restored=ctx._openConfirmedPortableEvidenceSet734_(f.cfg,set,f.versioned,{...f.io,read(){throw Error('live forbidden');}});
+ assert.equal(restored.coveredReceipts,2);assert.equal(restored.complete,true);
+ const next=f.run({archive:'next finance'});assert.equal(next.previouslyVerifiedReceipts,2);assert.equal(next.newVerifiedReceipts,0);
+ const invalid=JSON.parse(f.records.get(dividend.id).text);
+ invalid.sources[0].base64=Buffer.from('corrupt source').toString('base64');
+ const corrupted=f.put('dividend-monthly-source',invalid);
+ f.io.pendingMarketReceipts=[{ref:corrupted,jobSha:corrupted.sha}];
+ const partial=f.run({archive:'bad raw'});assert.equal(partial.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');
+ assert.equal(partial.newVerifiedReceipts,0);assert.equal(partial.missingSources,1);
+ assert.throws(()=>ctx._confirmedPinStandaloneEvidence734_(env,f.cfg,f.raw),/EVIDENCE_PIN_KIND/);
+ const key=[...props.keys()].find(k=>k.endsWith(fx.sha));props.set(key,JSON.stringify({...fx,id:'different-fixture-id'}));
+ assert.throws(()=>ctx._confirmedPinStandaloneEvidence734_(env,f.cfg,fx),/EVIDENCE_PIN_CONFLICT/);
+});
+
+test('new monthly dividend provenance backs up original policy, execution and prior history once, independently restores and rejects missing graph',()=>{
+ const f=evidenceFixture(),raw=Buffer.from('exact monthly bytes'),rawSha=hash(raw),rowsSha=hash('rows'),
+  masterSha=hash('master'),priorRows=[['123456','KR123','fixture','2026-01-01','2026-01-03',12,'2026-01-04','SEIBRO']],
+  previousRowsSha=hash(ctx._confirmedInputCanonical_(priorRows));
+ const prior=f.put('dividend-history',{rows:priorRows,rowsSha:previousRowsSha});
+ const policy=f.put('dividend-monthly-policy',{scope:'SEIBRO_MONTHLY_READ_ONLY',ownerReviewed:true,sourceEvidenceVerified:true,readOnly:true,registeredMasterSha:masterSha});
+ const execution=f.put('dividend-monthly-execution',{scope:'SEIBRO_MONTHLY_SOURCE_ONLY',ownerReviewed:true,sourceRetentionApproved:true,legacyEtfExcluded:true,legacyEtfExclusionEvidenceSha:hash('excluded'),policyRef:policy});
+ const source=f.put('dividend-monthly-source',{scope:'SEIBRO_MONTHLY_SOURCE_ONLY',dividendProvenanceVersion:1,executionBindingRef:execution,policyRef:policy,
+  executionBindingSha:execution.sha,policySha:policy.sha,source:{manifestSha:hash('source')},previousHistoryRef:prior,previousRowsSha,
+  registeredMasterSha:masterSha,status:'PREPARED_NOT_STORED',capturedAt:1,targetCount:1,
+  results:[{code:'123456',isin:'KR123',from:'2026-01-01',to:'2026-12-10',rawSha,candidateRowsSha:rowsSha}],
+  sources:[{identity:{code:'123456',isin:'KR123'},from:'2026-01-01',to:'2026-12-10',rawSha,rowsSha,responseBytes:raw.length,base64:raw.toString('base64')}]});
+ f.io.roots=[source];const a=f.run();
+ assert.equal(a.objects,4);assert.equal(f.created(),5);assert.equal(f.run().manifestSha,a.manifestSha);assert.equal(f.created(),5);
+ const manifest=JSON.parse([...f.outside.values()].find(x=>x.ref.name.endsWith(a.manifestSha+'.json')).text);
+ assert.equal(manifest.payload.approvalGraphVersion,1);
+ f.records.clear();
+ const restore=m=>ctx._openConfirmedPortableEvidence734_(f.cfg,m,f.store,{...f.io,read(){throw Error('live forbidden');}});
+ assert.deepEqual(Array.from(restore(manifest).objects,x=>x.ref.sha).sort(),[source,execution,policy,prior].map(x=>x.sha).sort());
+ const broken=clone(manifest);broken.payload.refs=broken.payload.refs.filter(x=>x.original.sha!==policy.sha);
+ broken.sha=hash(ctx._confirmedInputCanonical_(broken.payload));
+ assert.throws(()=>restore(broken),/EVIDENCE_RESTORE/);
+ delete broken.payload.approvalGraphVersion;broken.sha=hash(ctx._confirmedInputCanonical_(broken.payload));
+ assert.throws(()=>restore(broken),/EVIDENCE_RESTORE/);
+});
+
+test('year-end policy and late observation preserve distinct original and successor plans and source policies, even without graph marker',()=>{
+ const f=evidenceFixture(),old=f.put('market-source-plan',{fixture:'original'}),next=f.put('market-source-plan',{fixture:'successor'}),
+  pilot=f.put('unattended-policy-734',{}),original=f.put('joint-cash-policy-734',{pilotRef:pilot}),
+  fx=f.put('rolling-kmb-policy',{}),bytes=Buffer.from('exact retained official bytes'),
+  raw=f.put('kmb-fx-source',{scope:'KMB_MAR_SOURCE_ONLY',provider:'KMB_MAR_2026',base64:bytes.toString('base64'),rawSha:hash(bytes)});
+ const policy=f.put('joint-year-end-policy-734',{scope:'JOINT_YEAR_END_EXACT_SCHEDULED_734',ownerApproved:true,
+  planRefs:[next],planShas:[next.sha],fxPolicyRef:fx,fxPolicySha:fx.sha,
+  carryClosePlanRef:old,carryClosePlanSha:old.sha,carryFxPolicyRef:original,carryFxPolicySha:original.sha,
+  draft:{targets:[{date:'2026-12-18'}]}});
+ const witness=f.put('joint-cash-kmb-observation-734',{scope:'EXACT_KMB_MAR_YEAR_END_OBSERVATION',
+  jointPolicyRef:policy,policyRef:original,planRef:next,rawRef:raw});
+ f.io.roots=[witness,policy];const result=f.run(),manifest=JSON.parse([...f.outside.values()].find(x=>x.ref.name.endsWith(result.manifestSha+'.json')).text);
+ assert.equal(result.objects,8);assert.equal(manifest.payload.approvalGraphVersion,1);
+ const before=f.created();assert.equal(f.run().manifestSha,result.manifestSha);assert.equal(f.created(),before);
+ f.records.clear();const restore=x=>ctx._openConfirmedPortableEvidence734_(f.cfg,x,f.store,{...f.io,read(){throw Error('live forbidden');}});
+ assert.equal(restore(manifest).objects.length,8);
+ const bad=clone(manifest);bad.payload.refs=bad.payload.refs.filter(x=>x.original.sha!==old.sha);
+ bad.sha=hash(ctx._confirmedInputCanonical_(bad.payload));assert.throws(()=>restore(bad),/EVIDENCE_RESTORE/);
+ delete bad.payload.approvalGraphVersion;bad.sha=hash(ctx._confirmedInputCanonical_(bad.payload));
+ assert.throws(()=>restore(bad),/EVIDENCE_RESTORE/);
+});
+
+test('split backup never substitutes primary bytes for a different source object identity',()=>{
+ const f=cycleFixture();
+ f.io.roots.push(...Array.from({length:45},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ const candidate=f.add(406,37),receipt=JSON.parse(f.io.read(candidate.ref).text);
+ const shared=JSON.parse(receipt.result.retained[0].ref);
+ f.io.roots.push(shared);
+ receipt.result.retained[0].ref=JSON.stringify({...shared,id:'fixture-missing-source-id'});
+ const wrong=f.put('market-source-result',receipt);
+ f.io.pendingMarketReceipts=[{jobSha:candidate.jobSha,ref:wrong}];
+ const result=f.run();
+ assert.equal(result.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');
+ assert.equal(result.sourceReadsReused,0);
+ assert.equal(result.newVerifiedReceipts,0);
+ const saved=JSON.parse(f.store.read(f.checkpoint()).text);
+ const restored=ctx._openConfirmedPortableEvidenceSet734_(f.cfg,saved,f.versioned,f.io);
+ assert.ok(restored.missing.includes(wrong.sha));
+});
