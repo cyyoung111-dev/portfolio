@@ -2681,6 +2681,17 @@ for(const surface of ['prototype','pilot','operating-pilot'])test('exact Dec17 p
  assert.equal(execute({mode:'PREPARE_SEAL',executionApprovalRef:undefined,backupOnlyReceipt:'issue734-comment-12345678'}).outcome,
   'JOINT_DEC17_BACKUP_SEAL_VERIFIED_NO_FINANCIAL_WRITE');
  assert.equal(prepares,1);assert.equal(stages,1);assert.equal(handoffs,1);
+ const financialBasisSha=hash('stable financial basis');
+ const prepareBasis={mode:'PREPARE_SEAL',executionApprovalRef:undefined,backupOnlyReceipt:'issue734-comment-12345678',
+  financialBasisSha,evidenceSha:hash('prior control candidate'),controlSha:hash('prior control')};
+ assert.equal(execute(prepareBasis).outcome,'JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE');
+ assert.equal(prepares,1);
+ local._exactDec17FinancialBasis734_=()=>financialBasisSha;
+ local._bindExactDec17BackupRequest734_=()=>{throw Error('The adapter, not the route, validates the basis');};
+ assert.equal(inspect().financialBasisSha,financialBasisSha);
+ assert.equal(execute(prepareBasis).outcome,'JOINT_DEC17_BACKUP_SEAL_VERIFIED_NO_FINANCIAL_WRITE');
+ assert.equal(prepares,2);assert.equal(stages,1);assert.equal(handoffs,1);
+ assert.throws(()=>execute({financialBasisSha,controlSha:prepareBasis.controlSha}),/OWNER_SCOPE/);
  assert.equal(execute({sealRefs:{manifest:{sha:hash('wrong external manifest')},financial:refs.financial}}).outcome,
   'JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE');
  assert.equal(verified,1);assert.equal(handoffs,1);

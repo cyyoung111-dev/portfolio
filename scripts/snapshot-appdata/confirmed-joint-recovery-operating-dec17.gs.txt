@@ -211,12 +211,20 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
     const bound={date:target,expectedSource:state.source,controlSha:expected.sha,policySha:policy.ref.sha,
      evidenceSha:candidate.evidenceSha,impactSha:candidate.impactSha};
     if(direct&&candidate.continuity?.mode!=='EXACT_DEC17_ARCHIVE_REPLAY_734')throw Error('JOINT_DEC17_CANDIDATE');
-    if(manual.mode==='INSPECT')return {outcome:direct?'JOINT_DEC17_VERIFIED_CANDIDATE_NO_WRITE':'JOINT_DEC1516_VERIFIED_CANDIDATE_NO_WRITE',...bound,
-     ...(candidate.archiveSupplementPreviewOnly?{archiveSupplementPreviewOnly:true}:{})};
+    if(manual.mode==='INSPECT'){
+     const basis=direct&&typeof _exactDec17FinancialBasis734_==='function'?_exactDec17FinancialBasis734_(candidate,env.hash):null;
+     return {outcome:direct?'JOINT_DEC17_VERIFIED_CANDIDATE_NO_WRITE':'JOINT_DEC1516_VERIFIED_CANDIDATE_NO_WRITE',...bound,
+      ...(candidate.archiveSupplementPreviewOnly?{archiveSupplementPreviewOnly:true}:{}),...(basis?{financialBasisSha:basis}:{})};
+    }
     if(manual.mode==='PREPARE_SEAL'){
      if(!direct||!candidate.archiveSupplementPreviewOnly||typeof _prepareExactDec17SealBackup734_!=='function')
       return {outcome:'JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE',date:target};
-     if(manual.evidenceSha!==bound.evidenceSha||manual.impactSha!==bound.impactSha)
+     // The backup-only adapter itself verifies the separately approved basis.
+     // A partial installation must not dispatch new requests to the old adapter.
+     if(manual.financialBasisSha!==undefined&&typeof _bindExactDec17BackupRequest734_!=='function')
+      return {outcome:'JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE',date:target};
+     // Keep the older exact candidate check for legacy requests.
+     if(manual.financialBasisSha===undefined&&(manual.evidenceSha!==bound.evidenceSha||manual.impactSha!==bound.impactSha))
       return {outcome:'JOINT_DEC17_EVIDENCE_CHANGED_NO_WRITE',date:target};
      return _prepareExactDec17SealBackup734_(env,cfg,manual,candidate,candidatePolicy,
       _makeExactDec17SealBackupPorts734_(env,cfg,a,expected,backup,withFence,ports.ownerIo));

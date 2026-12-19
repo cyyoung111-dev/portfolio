@@ -535,3 +535,91 @@ test('runtime authenticates the established EXECUTE transport scope and independ
  const bad=p.f.record('joint-dec17-execution-approval-734',{...original,scope:p.req.scope});
  assert.equal(verify({...p.req,executionApprovalRef:bad}),null);
 });
+
+function rebindLeaseFixture(s,ctl) {
+ const x=s.candidate,h=v=>s.env.hash(s.f.ctx._confirmedInputCanonical_(v));
+ x.controlSha=ctl;
+ const a=x.closeoutArchive.sourceRebinding;
+ a.controlSha=ctl;
+ x.continuity.controlSha=ctl;
+ x.continuity.proofSha=h(a);
+ for(const [kind,p] of Object.entries(x.proofs)){
+  for(const w of p.rebinding||[])w.controlSha=ctl;
+  p.proofSha=h({kind,date,source:x.source,refs:p.refs,...(p.rebinding?.length?{rebinding:p.rebinding}:{}),
+   ...(['ledger','fundUnits','referenceData'].includes(kind)?{continuitySha:x.continuity.proofSha}:{})});
+  x.evidence[kind].revision='joint-scheduled:'+p.proofSha;
+  x.evidence[kind].contentSha=h(x.data[kind]);
+ }
+ x.impacts=[{date,rowsSha:h([[date,'synthetic calculation']])}];
+ x.impactSha=h(x.impacts);
+ x.evidenceSha=h({date,source:x.source,controlSha:ctl,proofs:x.proofs,continuitySha:x.continuity.proofSha});
+}
+function stableBasisFixture(){
+ const s=sealRuntime(),old=s.req.controlSha;
+ rebindLeaseFixture(s,old);
+ s.req.financialBasisSha=s.f.ctx._exactDec17FinancialBasis734_(s.candidate,s.env.hash);
+ assert.match(s.req.financialBasisSha,/^[a-f0-9]{64}$/);
+ s.req.evidenceSha=s.candidate.evidenceSha;
+ s.req.impactSha=s.candidate.impactSha;
+ const make=s.ports.backupCurrent;
+ s.ports.backupCurrent=()=>{throw Error('DUPLICATE_FINANCIAL_ARCHIVE');};
+ s.ports.readArchivedCurrent=(ref,head)=>{assert.equal(ref,undefined);return make(head);};
+ return s;
+}
+
+test('an approved backup-only financial basis survives a lease refresh and reuses the exact existing financial archive',()=>{
+ const s=stableBasisFixture(),prev=s.req.evidenceSha;
+ const renewed=digest('normal Writer lease refresh');
+ rebindLeaseFixture(s,renewed);
+ assert.notEqual(s.candidate.evidenceSha,prev);
+ assert.notEqual(s.candidate.controlSha,s.req.controlSha);
+ assert.equal(s.f.ctx._exactDec17FinancialBasis734_(s.candidate,s.env.hash),s.req.financialBasisSha);
+ const result=s.run();
+ assert.equal(result.outcome,'JOINT_DEC17_BACKUP_SEAL_VERIFIED_NO_FINANCIAL_WRITE');
+ assert.equal(result.financialWrite,false);
+ assert.equal(result.writerInvoked,false);
+ assert.equal(result.controlSha,renewed);
+ assert.equal(result.candidateSha,s.candidate.evidenceSha);
+ assert.equal(result.refs.financial.id,s.f.financial.id);
+ assert.equal(result.reusedFinancialArchive,true);
+ assert.match([...s.props.keys()][0],/joint_dec17_backup_basis_/);
+ const writes=s.f.writes();
+ assert.equal(s.run().reused,true);
+ rebindLeaseFixture(s,digest('another renewal'));
+ assert.equal(s.run().reason,'VERIFIED_BACKUP_RETAINED_CURRENT_WRITER_ADMISSION_REQUIRED');
+ assert.equal(s.f.writes(),writes);
+});
+
+test('changed economic content, receipt, predecessor, impact, or expired policy cannot use a prior financial basis',()=>{
+ for(const change of [
+  s=>{s.candidate.data.referenceData.synthetic=false; rebindLeaseFixture(s,s.req.controlSha);},
+  s=>{s.candidate.proofs.nav.refs[0].sha=digest('different approved receipt');rebindLeaseFixture(s,s.req.controlSha);},
+  s=>{s.candidate.closeoutArchive.sourceRebinding.predecessorRowsSha=digest('different restored rows');rebindLeaseFixture(s,s.req.controlSha);},
+  s=>{s.req.impactSha=digest('different impacts');},
+  s=>{s.req.mode='EXECUTE';},
+  s=>{s.req.resume={inspectOnly:true};}
+ ]){
+  const s=stableBasisFixture(),writes=s.f.writes();change(s);
+  assert.equal(s.run().reason,'FINANCIAL_BASIS_OR_ARCHIVE_REUSE_UNVERIFIED');
+  assert.equal(s.props.size,0);assert.equal(s.f.writes(),writes);
+ }
+ const s=stableBasisFixture(),writes=s.f.writes();s.env.now=()=>s.policy.body.expiresAt;
+ assert.throws(s.run,/SEAL_LEASE/);assert.equal(s.f.writes(),writes);
+});
+
+test('separated path holds before any mutation on an unavailable archive, live drift, or a legacy attempt',()=>{
+ for(const [change,reason] of [
+  [s=>{s.ports.readArchivedCurrent=()=>{throw Error('missing or ambiguous');};},'EXACT_EXISTING_FINANCIAL_ARCHIVE_UNVERIFIED'],
+  [s=>{const read=s.ports.readArchivedCurrent;s.ports.readArchivedCurrent=(...args)=>({...read(...args),head:{revision:19}});},'EXACT_EXISTING_FINANCIAL_ARCHIVE_UNVERIFIED'],
+  [s=>{s.props.set('confirmed_install_'+cfg.epoch+'_joint_dec17_backup_only_'+s.candidate.evidenceSha,JSON.stringify({status:'BACKUP_ONLY_STARTED'}));},'LEGACY_BACKUP_ATTEMPT_REQUIRES_RECONCILIATION']
+ ]){
+  const s=stableBasisFixture(),writes=s.f.writes();change(s);
+  const previous=[...s.props.entries()];
+  assert.equal(s.run().reason,reason);assert.equal(s.f.writes(),writes);assert.deepEqual([...s.props.entries()],previous);
+ }
+ const s=stableBasisFixture(),inspect=s.ports.inspect,archive=s.ports.readArchivedCurrent;
+ let shifted=false;
+ s.ports.inspect=()=>({...inspect(),...(shifted?{controlSha:digest('pointer changed during readback')}: {})});
+ s.ports.readArchivedCurrent=(...args)=>{shifted=true;return archive(...args);};
+ assert.throws(s.run,/SEAL_OWNER_FENCE/);assert.equal(s.props.size,0);
+});
