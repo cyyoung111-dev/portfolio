@@ -443,6 +443,39 @@ function scheduledLinkFixture({identical=false,extraFunds=false,rollingExisting=
   (got,approval)=>{assert.equal(got.sha,expected.sha);assert.ok(approval.sha);links++;return {outcome:'LINKED',linked:true}}));
  return {f,env,expected,cfg,expectedSource,jobSha,extract,files,set,put,setReview,call,links:()=>links,calc:()=>calculations.slice(),request,replay,plan,receipt};
 }
+test('archived original market evidence uses the observation window, not the current plan lease',()=>{
+ const x=scheduledLinkFixture(),date=JSON.parse(x.files.get(x.extract.id).text).extract.sourceDate;
+ const observed=Date.parse('2026-12-11T01:30:00Z'),later=Date.parse('2026-12-20T07:00:00+09:00');
+ let now=later,writes=0;
+ const env={...x.env,now:()=>now,set(){writes++;},create(){writes++;}};
+ const archive={planRef:x.plan,date,expectedSource:x.expectedSource,expiresAt:later+60000};
+ const reader=(proof=archive)=>ctx._makeVerifiedScheduledMarketExtractReader734_(env,x.cfg,x.expectedSource,proof);
+ assert.throws(()=>reader(null),/MARKET_EXTRACT_READ734_PLAN$/);
+ const wrongPlan=x.put('market-source-plan',{ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',jobs:[],expiresAt:later+600000});
+ x.set('market_source_plan_ref',wrongPlan);
+ const original=clone(reader().readPilotBinding(x.extract));
+ assert.equal(original.planSha,x.plan.sha);
+ assert.equal(original.extract.sourceDate,date);
+ assert.equal(original.sourceReceiptSha,x.receipt.sha);
+ assert.throws(()=>reader({ ...archive,planRef:wrongPlan }).readPilotBinding(x.extract),/SOURCE_RESULT/);
+ assert.throws(()=>reader({...archive,date:'2026-12-12'}).readPilotBinding(x.extract),/BINDING/);
+ assert.throws(()=>reader({...archive,expectedSource:{...x.expectedSource,sourceGeneration:999}}),/PLAN$/);
+ assert.throws(()=>reader({...archive,expiresAt:now}),/PLAN$/);
+ const cachedReader=reader();
+ now=archive.expiresAt;
+ assert.throws(()=>cachedReader.readPilotBinding(x.extract),/PLAN_DRIFT/);
+ now=later;
+ const untouched=x.files.get(x.extract.id);
+ x.files.set(x.extract.id,{...untouched,text:untouched.text+' '});
+ assert.throws(()=>reader().readPilotBinding(x.extract),/DIGEST/);
+ x.files.set(x.extract.id,untouched);
+ assert.equal(ctx._archivedMarketObservationInPlan734_({notBefore:observed,expiresAt:observed+10},observed,later),true);
+ assert.equal(ctx._archivedMarketObservationInPlan734_({notBefore:observed+1,expiresAt:observed+10},observed,later),false);
+ assert.equal(ctx._archivedMarketObservationInPlan734_({expiresAt:observed},observed,later),false);
+ assert.equal(ctx._archivedMarketObservationInPlan734_({expiresAt:later+100},later+1,later),false);
+ assert.equal(writes,0);assert.equal(x.links(),0);
+});
+
 test('private reader verifies immutable replay, published plan and real exact-six link entry; keeps possible carry-forward dates',()=>{
  const x=scheduledLinkFixture(),head=x.f.head();const r=x.call();
  assert.equal(r.outcome,'LINKED');assert.equal(x.links(),1);assert.deepEqual(r.impactDates,[prev,date]);
@@ -2524,8 +2557,9 @@ test('exact Dec17 anchor uses the archived original and actual predecessor journ
  const payload={epoch:cfg.epoch,current:{input:inputRef},objects:[{ref:inputRef,text:oldInput}]};
  const archiveSha=hash(canonical(payload)),archiveRef={sha:archiveSha,id:'test backup',name:'immutable-backup'};
  const archive={source:from,date:target,capturedAt:Date.parse('2026-12-17T22:27:00+09:00'),inputObjectSha:inputRef.sha,archiveRef};
- const root='confirmed_install_'+cfg.epoch+'_',p={},now=Date.parse('2026-12-18T18:25:00+09:00');
- const plan={...cfg,kind:'market-source-plan',jobs:[{kind:'CLOSE',handler:'runDailyPortfolioClose1900',runDayStatus:'OPEN',targetDate:target,runDate:target}]};
+ const root='confirmed_install_'+cfg.epoch+'_',p={};let now=Date.parse('2026-12-18T18:25:00+09:00');
+ const plan={...cfg,kind:'market-source-plan',scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,
+  expiresAt:Date.parse('2026-12-18T23:59:00+09:00'),jobs:[{kind:'CLOSE',handler:'runDailyPortfolioClose1900',runDayStatus:'OPEN',targetDate:target,runDate:target}]};
  const planText=JSON.stringify(plan),planSha=hash(planText),planRef={id:'plan-record-123456789',name:'portfolio-owner-'+cfg.epoch+'-market-source-plan-'+planSha+'.json',sha:planSha};
  p[root+'control_ref']=JSON.stringify({sha:controlSha});p[root+'market_source_plan_ref']=JSON.stringify(planRef);
  p[root+'joint_market734_'+previous]=JSON.stringify(journal);p[root+'joint_auto_closeout_'+target]=JSON.stringify(archive);
@@ -2543,6 +2577,20 @@ test('exact Dec17 anchor uses the archived original and actual predecessor journ
  assert.equal(good.seal,null);
  assert.equal(good.anchor.witnessSha,undefined);
  assert.equal(good.stable(),true);
+ now=Date.parse('2026-12-20T07:00:00+09:00');
+ const permit={scope:'OWNER_EXACT_DEC17_BACKUP_RECOVERY_734',mode:'INSPECT',ownerApproved:true,date:target,expectedSource:to,planRef,expiresAt:now+30000};
+ delete p[root+'market_source_plan_ref'];
+ const openArchived=(approval,direct=true)=>local._openJointGenerationRebind734_(env,cfg,current,target,backup,authority,to,verified(),direct,approval);
+ assert.equal(open(true),null,'the default path does not substitute a historical plan');
+ const recovered=openArchived(permit);
+ assert.equal(recovered.planRef.sha,planRef.sha);
+ assert.equal(recovered.archivedPlan.expiresAt,plan.expiresAt);
+ assert.equal(recovered.stable(),true);
+ assert.equal(openArchived(permit,false),null);
+ assert.equal(openArchived({...permit,mode:'EXECUTE'}),null);
+ assert.equal(openArchived({...permit,expiresAt:now}),null);
+ now=permit.expiresAt;assert.equal(recovered.stable(),false);
+ now=Date.parse('2026-12-18T18:25:00+09:00');p[root+'market_source_plan_ref']=JSON.stringify(planRef);
  assert.equal(open(true,null),null);
  assert.equal(open(true,verified(),{...authority,priorAttempt:'UNCERTAIN'}),null);
  p[root+'joint_market734_'+previous]=JSON.stringify({...journal,state:'STARTED'});
