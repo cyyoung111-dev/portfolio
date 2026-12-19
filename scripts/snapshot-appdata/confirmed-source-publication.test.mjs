@@ -2784,3 +2784,82 @@ test('exact Dec17 rebinds only unchanged closeout objects and preserves independ
  pin={...pin,observedSource:old};assert.equal(go(),null);
  pin={...pin,observedSource:now};drift=true;assert.equal(go(),null);
 });
+
+for(const surface of ['prototype','operating-pilot'])test('fresh Dec17 permits cannot activate scheduled or financial execution ('+surface+')',()=>{
+ const date='2026-12-17',scope='OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734',kind='joint-dec17-backup-recovery-policy-734';
+ const begin=Date.parse('2026-12-19T18:00:00+09:00'),until=begin+120000;
+ const cfg={epoch:'policy-test',projectId:'project-exact',cloudAppId:'test-app',packageSha:hash('package')};
+ const expectedSource={sourceGeneration:9,manifestSha:hash('original source')},controlSha=hash('live lease');
+ const financialBasisSha=hash('current exact economic result'),impactSha=hash('calculated impact');
+ const approvalReceipt='issue734-comment-1234567890';
+ const planRef={id:'fictional-plan-734',sha:hash('plan')};
+ const items=new Map();let now=begin,source=expectedSource,owner=true,pending=false,journal=null,uncertain=false;
+ let prep=0,newPolicies=0,financialCalls=0,fences=0,candidateCalls=0,policyReads=0,allowDate=true,advanceAtCandidate=false,recordTitleOverride=null;
+ const itemRef=(name,text)=>{const sha=hash(text),id='abcdefghijklmnop'+items.size;items.set(id,{name,text});return {id,name,sha};};
+ const record=(body)=>{
+  const text=JSON.stringify({...body,...cfg,kind}), sha=hash(text);
+  return itemRef('portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json',text);
+ };
+ const base={scope:'OWNER_EXACT_DEC17_BACKUP_RECOVERY_734',date,mode:'INSPECT',ownerApproved:true,approvalReceipt,
+  approvedAt:begin,expiresAt:until,planRef,expectedSource};
+ const find=name=>[...items].filter(([,f])=>f.name===name).map(([id])=>({id}));
+ const env={hash,now:()=>now,projectId:()=>cfg.projectId,withUserLock:fn=>fn(),find,
+  readAppData:ref=>{policyReads++;assert.ok(items.has(ref.id));const f=items.get(ref.id);return recordTitleOverride?{...f,name:recordTitleOverride}:f;},
+  create:(name,text)=>{newPolicies++;return itemRef(name,text);},
+  get:key=>key==='confirmed_install_config_v1'?JSON.stringify(cfg):key.endsWith('control_ref')?JSON.stringify({sha:controlSha}):
+   key.endsWith('joint_market734_'+date)?journal:key.includes('rolling734_')&&uncertain?JSON.stringify({state:'STARTED'}):null,
+  set(){financialCalls++;throw Error('unexpected operational property write');}};
+ const ctx=vm.createContext({_confirmedInputCanonical_:canonical,_ownerControlRecordGasEnv1680_:()=>env,
+  _makeConfirmedInstalledOwnerPorts_:()=>({ownerIo:{withVerifiedReadFence:fn=>{fences++;return fn();},
+   readOwnerControl:()=>({ownerVerified:owner,routeActive:true,newWritersOpen:true,legacyExcluded:true}),
+   openExternalBackup:()=>({}),readBackupPolicy:()=>({})},operatingIo:{readOwnerCredential:()=>({})}}),
+  _openConfirmedPortfolioGasRuntime_:()=>({}),_makeConfirmedInputAuthority_:()=>({inspect:()=>({source,pending})}),_confirmedInputGasPort_:()=>({}),
+  _makeExactDec17SealBackupPorts734_:()=>({}),_exactDec17FinancialBasis734_:()=>financialBasisSha,_bindExactDec17BackupRequest734_:()=>null,
+  fixtureOld:()=>null,fixtureOutstanding:()=>[],fixtureEnd:()=>null,fixtureDue:(_p,d)=>{
+   assert.equal(d,'2026-12-18');return allowDate?[date]:[];},fixturePlan(){return {};},fixtureCalculate:(_e,_cfg,_a,_expected,d)=>{
+   candidateCalls++;assert.equal(d,date);if(advanceAtCandidate)now=until;
+   return {outcome:'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED',date,source,controlSha,impactSha,evidenceSha:hash('live evidence'),
+    archiveSupplementPreviewOnly:true,continuity:{mode:'EXACT_DEC17_ARCHIVE_REPLAY_734'}};},
+  fixtureFail(){financialCalls++;throw Error('financial path touched');},fixtureImpact:()=>true,
+  _prepareExactDec17SealBackup734_:(_e,_cfg,v,_cand,p)=>{
+   prep++;assert.equal(v.mode,'PREPARE_SEAL');assert.equal(v.financialBasisSha,financialBasisSha);
+   assert.equal(p.exactDec17BackupRecovery,true);assert.equal(v.policySha,p.ref.sha);
+   return {outcome:'JOINT_DEC17_BACKUP_SEAL_VERIFIED_NO_FINANCIAL_WRITE'};}});
+ const read=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
+ vm.runInContext(read('confirmed-source-publication')+'\n'+(surface==='operating-pilot'?read('confirmed-joint-recovery-operating-dec17'):'')+
+  '\nconst readRecordOriginal=_readJointCashRecord734_;'+
+  '_readJointCashRecord734_=(e,c,r,k)=>k==="market-source-plan"?fixturePlan():readRecordOriginal(e,c,r,k);'+
+  '_jointCashPolicy734_=fixtureOld;_jointYearEndPolicy734_=fixtureEnd;_jointOutstandingCashDates734_=fixtureOutstanding;'+
+  '_jointDuePilotCashDates734_=fixtureDue;_prepareJointScheduledLiveCandidate734_=fixtureCalculate;'+
+  '_stageJointCashScheduledReview734_=fixtureFail;_runJointScheduledOutcome734_=fixtureFail;_dec18VerifyCurrentImpact734_=fixtureImpact;',ctx);
+ const inspectPolicy=ctx._ownerIssueExactDec17RecoveryPolicyGas734_(base);
+ assert.equal(inspectPolicy.outcome,'JOINT_DEC17_RECOVERY_POLICY_ISSUED_NOT_EXECUTED');
+ assert.equal(newPolicies,1);
+ assert.equal(ctx._ownerIssueExactDec17RecoveryPolicyGas734_(base).ref.sha,inspectPolicy.ref.sha);
+ assert.equal(newPolicies,1);
+ const inspect={scope,date,mode:'INSPECT',recoveryPolicyRef:inspectPolicy.ref};
+ const run=req=>ctx._ownerResumeExactDec17JointGas734_(req);
+ assert.equal(run(inspect).financialBasisSha,financialBasisSha);
+ const backupPolicy=ctx._ownerIssueExactDec17RecoveryPolicyGas734_({...base,mode:'PREPARE_SEAL',financialBasisSha,impactSha}).ref;
+ const request={scope,date,mode:'PREPARE_SEAL',recoveryPolicyRef:backupPolicy,policySha:backupPolicy.sha,backupOnlyReceipt:approvalReceipt,
+  financialBasisSha,impactSha};
+ for(const claim of [{mode:'EXECUTE'},{executionApprovalRef:{sha:hash('approve')}},{sealRefs:{}},{resume:{}},{date:'2026-12-18'},
+  {recoveryPolicyRef:inspectPolicy.ref},{financialBasisSha:hash('changed')},{impactSha:hash('wrong')},{backupOnlyReceipt:'issue734-comment-1234567891'}])
+  assert.throws(()=>run({...request,...claim}),/RECOVERY_(ROUTE|REQUEST_SCOPE)/);
+ assert.throws(()=>ctx._ownerExecuteJointScheduledCashGas734_('runPortfolioMorningKrxBackfill0845',{},inspect),/RECOVERY_ROUTE/);
+ assert.equal(ctx._ownerExecuteJointScheduledCashGas734_('runPortfolioMorningKrxBackfill0845',{}),null);
+ owner=false;assert.throws(()=>run(inspect),/CLOCK_FENCE/);assert.throws(()=>ctx._ownerIssueExactDec17RecoveryPolicyGas734_(base),/POLICY_FENCE/);owner=true;
+ pending=true;assert.equal(run(inspect).outcome,'JOINT_CASH_HELD_PENDING');pending=false;
+ source={...expectedSource,sourceGeneration:10};assert.throws(()=>run(inspect),/SOURCE_OR_WINDOW/);source=expectedSource;
+ journal=JSON.stringify({state:'PERSISTED'});assert.equal(run(request).outcome,'JOINT_DEC17_SEQUENCE_HELD');journal=null;
+ uncertain=true;assert.equal(run(request).outcome,'JOINT_CASH_HELD_INDEPENDENT_WRITE_UNCERTAIN');uncertain=false;
+ allowDate=false;assert.throws(()=>run(inspect),/POLICY_SCOPE/);allowDate=true;
+ recordTitleOverride='changed-title';assert.throws(()=>run(inspect),/EVIDENCE_DIGEST/);recordTitleOverride=null;
+ for(const bad of [{ownerApproved:false},{expiresAt:begin+7*3600000},{approvedAt:begin-86400000},{date:'2026-12-18'},{mode:'EXECUTE'}])
+  assert.throws(()=>run({...inspect,recoveryPolicyRef:record({...base,...bad})}),/POLICY_SCOPE/);
+ now=until;assert.throws(()=>run(inspect),/POLICY_SCOPE/);now=begin;
+ advanceAtCandidate=true;assert.equal(run(request).outcome,'JOINT_DEC17_RECOVERY_CANDIDATE_HELD_NO_WRITE');
+ assert.equal(prep,0);advanceAtCandidate=false;now=begin;
+ assert.equal(run(request).outcome,'JOINT_DEC17_BACKUP_SEAL_VERIFIED_NO_FINANCIAL_WRITE');
+ assert.equal(prep,1);assert.equal(financialCalls,0);assert.ok(fences>0&&policyReads>0&&candidateCalls>0);
+});
