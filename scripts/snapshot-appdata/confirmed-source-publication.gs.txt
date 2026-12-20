@@ -3410,6 +3410,91 @@ function _ownerPrepareRollingCloseSuccessorGas734_(review){
 }
 
 
+// Owner-only renewal of a staged, unselected activation after a consumer code
+// change. Keeps the old evidence, all plan pins and the normal activation
+// fence. This operation neither activates the plan nor publishes any inputs.
+function _ownerRebindStagedDomesticActivation734_(env,cfg,review,readLive){
+ const die=x=>{throw Error('ROLLING_REBIND_'+x);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(!review||review.ownerApproved!==true||!/^issue734-comment-[1-9]\d*$/.test(review.approvalReceipt||'')||
+    !['previousApprovalSha','activePlanSha','nextPlanSha','consumerSha'].every(k=>hex(review[k]))||
+    !Number.isSafeInteger(review.approvedAt)||!Number.isSafeInteger(review.expiresAt)||typeof readLive!=='function')die('APPROVAL');
+ const root='confirmed_install_'+cfg.epoch+'_',kind='rolling-domestic-activation-734',
+  fields=['market_source_plan_ref','rolling_domestic_staged_plan_ref','rolling_domestic_activation_ref',
+   'rolling_domestic_plan_approval_ref','rolling_domestic_calendar_ref','rolling_domestic_policy_ref','control_ref'],
+  keys=fields.map(k=>root+k);
+ return env.withUserLock(()=>{
+  const raw=keys.map(k=>env.get(k)),[activeRef,nextRef,activationRef,stageRef,calendarRef,policyRef]=raw.map(v=>JSON.parse(v||'null'));
+  if(!activeRef||!nextRef||!activationRef||same(activeRef,nextRef)||activeRef.sha!==review.activePlanSha||
+     nextRef.sha!==review.nextPlanSha)die('STAGE');
+  const oldPlan=_readJointCashRecord734_(env,cfg,activeRef,'market-source-plan');
+  const next=_readJointCashRecord734_(env,cfg,nextRef,'market-source-plan');
+  const old=_readJointCashRecord734_(env,cfg,activationRef,kind);
+  const stage=_readJointCashRecord734_(env,cfg,stageRef,'rolling-domestic-plan-approval-734');
+  const reviewed=_prepareReviewedRollingDomesticPlan734_(env,cfg),clock=env.now();
+  if(next.scope!=='SOURCE_COLLECTION_ONLY'||next.ownerReviewed!==true||oldPlan.scope!=='SOURCE_COLLECTION_ONLY'||
+     oldPlan.ownerReviewed!==true||reviewed.outcome!=='REVIEW_VERIFIED_NOT_LINKED'||!reviewed.eligible||
+     next.notBefore<oldPlan.expiresAt||clock<next.notBefore||!same(policyRef,reviewed.policyRef)||
+     !same(calendarRef,reviewed.calendarRef)||!same(next.rollingApproval?.policyRef,policyRef)||
+     !same(next.rollingApproval?.calendarRef,calendarRef)||!same(next.rollingApproval?.approvalRef,stageRef)||
+     !same(next.rollingApproval?.expectedActivePlanRef,activeRef)||
+     !same(next,{...reviewed.candidate.plan,ownerReviewed:true,rollingApproval:next.rollingApproval}))die('PLAN');
+  if(old.ownerApproved!==true||old.scope!=='ACTIVATE_DOMESTIC_COLLECTION_AND_PUBLICATION'||!hex(old.consumerSha)||
+     !same(old.expectedActivePlanRef,activeRef)||!same(old.nextPlanRef,nextRef)||
+     !same(old.policyRef,policyRef)||!same(old.calendarRef,calendarRef)||
+     stage.ownerApproved!==true||stage.scope!=='STAGE_DOMESTIC_COLLECTION_ONLY'||
+     !same(stage.expectedActivePlanRef,activeRef)||!same(stage.policyRef,policyRef)||!same(stage.calendarRef,calendarRef)||
+     stage.candidateSha!==reviewed.candidate.candidateSha||!Number.isSafeInteger(old.approvedAt)||
+     !Number.isSafeInteger(old.expiresAt)||!Number.isSafeInteger(stage.expiresAt)||
+     clock>=Math.min(old.expiresAt,stage.expiresAt,next.expiresAt)||review.approvedAt>clock||
+     review.approvedAt<old.approvedAt||review.expiresAt<=clock||
+     review.expiresAt>Math.min(old.expiresAt,stage.expiresAt,next.expiresAt,review.approvedAt+6*3600000))die('TIME_OR_BINDING');
+  const attest=()=>{
+   const live=readLive();
+   if(!live||live.publicationReady!==true||live.singleWriter!==true||live.pending!==false||
+      live.consumerSha!==review.consumerSha||!hex(live.controlSha)||!hex(live.sourceSha)||!hex(live.headSha)||
+      !same(live.activePlanRef,activeRef)||!same(live.nextPlanRef,nextRef))die('LIVE');
+   return live;
+  };
+  const live=attest();
+  if(old.consumerSha===review.consumerSha&&old.approvalReceipt===review.approvalReceipt&&
+     old.approvedAt===review.approvedAt&&old.expiresAt===review.expiresAt)
+   return {outcome:'ALREADY_REBOUND_NOT_SELECTED',activationRef,activeChanged:false};
+  if(activationRef.sha!==review.previousApprovalSha||old.approvalReceipt===review.approvalReceipt||
+     old.consumerSha===review.consumerSha)die('FRESH_APPROVAL');
+  const stable=()=>{if(!same(live,attest())||keys.some((k,i)=>env.get(k)!==raw[i])||env.now()>=review.expiresAt)die('DRIFT');};
+  stable();
+  const renewed=_issueJointCashRecord734_(env,cfg,kind,{ownerApproved:true,scope:old.scope,
+   approvalReceipt:review.approvalReceipt,expectedActivePlanRef:activeRef,nextPlanRef:nextRef,policyRef,calendarRef,
+   consumerSha:review.consumerSha,approvedAt:review.approvedAt,expiresAt:review.expiresAt});
+  stable();
+  const packed=JSON.stringify(renewed);
+  env.set(keys[2],packed);
+  if(env.get(keys[2])!==packed||keys.some((k,i)=>i!==2&&env.get(k)!==raw[i]))die('READBACK');
+  return {outcome:'REBOUND_NOT_SELECTED',activationRef:renewed,activeChanged:false};
+ });
+}
+function _ownerRebindStagedDomesticActivationGas734_(review){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ const root='confirmed_install_'+cfg.epoch+'_',same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const locked={...env,withUserLock:fn=>fn()};
+ const readLive=()=>{
+  const p=_makeConfirmedInstalledOwnerPorts_(locked),a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+  const controlRaw=env.get(root+'control_ref'),control=JSON.parse(controlRaw||'null'),before=a.inspect();
+  return p.ownerIo.withVerifiedReadFence(()=>{
+   const c=p.ownerIo.readOwnerControl();
+   if(!control||!c.ownerVerified||!c.routeActive||!c.newWritersOpen||!c.legacyExcluded||
+      !before.head||before.pending!==false||!same(a.inspect(),before)||env.get(root+'control_ref')!==controlRaw)
+    throw Error('ROLLING_REBIND_LIVE_DRIFT');
+   return {publicationReady:true,singleWriter:true,pending:false,consumerSha:_rollingPublicationConsumerSha734_(env.hash),
+    controlSha:control.sha,sourceSha:env.hash(_confirmedInputCanonical_(before.source)),headSha:env.hash(_confirmedInputCanonical_(before.head)),
+    activePlanRef:JSON.parse(env.get(root+'market_source_plan_ref')),nextPlanRef:JSON.parse(env.get(root+'rolling_domestic_staged_plan_ref'))};
+  });
+ };
+ return _ownerRebindStagedDomesticActivation734_(env,cfg,review,readLive);
+}
+
 // Combine already retained, independently verified inputs for one exact-day
 // review. Verification adapters may read evidence, never write or fetch.
 // This function does not mint an approval or expose a Writer entry point.

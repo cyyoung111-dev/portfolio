@@ -1214,12 +1214,48 @@ function stagedRollingFixture(){
    pin('rolling_domestic_plan_approval_ref',{...approval,calendarRef:nextCalendar,expectedActivePlanRef:JSON.parse(env.get(root+'market_source_plan_ref')),
     candidateSha:next.candidateSha,approvedAt:now,expiresAt:next.plan.expiresAt});
   },
+  rebind:review=>clone(ctx._ownerRebindStagedDomesticActivation734_(env,cfg,review,readLive)),
   activate:(ready=true)=>clone(ctx._ownerActivateRollingDomesticPlan734_(env,cfg,()=>({...readLive(),publicationReady:ready}))),
   pinActivation:edit=>{const a={...cfg,kind:'rolling-domestic-activation-734',ownerApproved:true,
    scope:'ACTIVATE_DOMESTIC_COLLECTION_AND_PUBLICATION',approvalReceipt:'issue734-comment-789',expectedActivePlanRef:active,
    nextPlanRef:JSON.parse(env.get(root+'rolling_domestic_staged_plan_ref')),policyRef,calendarRef,consumerSha,
    approvedAt:now,expiresAt:candidate.plan.expiresAt};if(edit)edit(a);return pin('rolling_domestic_activation_ref',a);}};
 }
+function rebindFixture(){
+ const x=stagedRollingFixture();
+ x.pin();x.run();const prior=x.pinActivation(a=>a.consumerSha=hash('pre-deploy-consumer'));
+ x.clock('2026-12-21T04:00:00+09:00');
+ return {x,request:{ownerApproved:true,approvalReceipt:'issue734-comment-790',
+  previousApprovalSha:prior.sha,activePlanSha:x.original.sha,nextPlanSha:JSON.parse(x.staged()).sha,
+  consumerSha:hash('consumer'),approvedAt:Date.parse('2026-12-21T04:00:00+09:00'),
+  expiresAt:Date.parse('2026-12-21T10:00:00+09:00')}};
+}
+test('rebind exact eligible plan after live consumer drift; no activation or overwrite, normal clock still selects',()=>{
+ const {x,request}=rebindFixture();
+ assert.throws(()=>x.activate(),/LIVE_READINESS/);
+ const before=x.counts(), staged=x.staged();
+ const result=x.rebind(request);assert.equal(result.outcome,'REBOUND_NOT_SELECTED');
+ assert.deepEqual(x.active(),x.original);assert.equal(x.staged(),staged);
+ assert.equal(x.read(result.activationRef).consumerSha,request.consumerSha);
+ assert.deepEqual(x.counts(),[before[0]+1,before[1]+1]);
+ assert.equal(x.rebind(request).outcome,'ALREADY_REBOUND_NOT_SELECTED');
+ assert.deepEqual(x.counts(),[before[0]+1,before[1]+1]);
+ assert.equal(x.activate().outcome,'SELECTED_READBACK');
+});
+test('rebind rejects stale, reused, inexact or drifting authority before any new pointer',()=>{
+ for(const [edit,code] of [
+  [q=>q.ownerApproved=false,'APPROVAL'],[q=>q.approvalReceipt='issue734-comment-789','FRESH_APPROVAL'],
+  [q=>q.previousApprovalSha=hash('unknown'),'FRESH_APPROVAL'],[q=>q.consumerSha=hash('not live'),'LIVE'],
+  [q=>q.nextPlanSha=hash('not staged'),'STAGE'],[q=>q.expiresAt+=1,'TIME_OR_BINDING'],
+  [q=>q.approvedAt=q.expiresAt,'TIME_OR_BINDING']]){
+  const {x,request}=rebindFixture();edit(request);const c=x.counts();
+  assert.throws(()=>x.rebind(request),new RegExp('ROLLING_REBIND_'+code));
+  assert.deepEqual(x.counts(),c);assert.deepEqual(x.active(),x.original);
+ }
+ const {x,request}=rebindFixture(), c=x.counts();x.liveDrift();
+ assert.throws(()=>x.rebind(request),/ROLLING_REBIND_DRIFT/);
+ assert.deepEqual(x.counts(),c);assert.deepEqual(x.active(),x.original);
+});
 test('approved rolling successor stages privately before start and preserves active plan, idempotently',()=>{
  const x=stagedRollingFixture();assert.equal(x.run().outcome,'PLAN_APPROVAL_NOT_CONFIGURED');assert.deepEqual(x.counts(),[0,0]);assert.equal(x.reads(),0);
  x.pin();const r=x.run();assert.equal(r.outcome,'STAGED_NOT_LINKED');assert.equal(r.linked,false);
