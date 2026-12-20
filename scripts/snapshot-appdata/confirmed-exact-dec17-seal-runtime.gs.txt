@@ -93,6 +93,71 @@ function _prepareExactDec17SealBackup734_(env,cfg,request,candidate,policy,ports
  const key=separated?'confirmed_install_'+cfg.epoch+'_joint_dec17_backup_basis_'+request.financialBasisSha:legacyKey;
  if(separated&&(env.get(legacyKey)!==null||env.get(legacyKey+'_resume')!==null))return hold('LEGACY_BACKUP_ATTEMPT_REQUIRES_RECONCILIATION');
  const previous=env.get(key),resume=request.resume;
+ if(policy.body.partialSealRef!==undefined){
+  if(!separated||resume!==undefined||typeof ports.readRecord!=='function'||typeof ports.verifyResumeClosure!=='function')
+   return hold('PARTIAL_RECOVERY_SCOPE');
+  const old=JSON.parse(previous||'null'),sealRef=policy.body.partialSealRef;
+  if(!previous||old?.status!=='BACKUP_ONLY_STARTED'||hash(previous)!==policy.body.partialStartedSha||
+     old.date!==date||old.financialBasisSha!==request.financialBasisSha||old.impactSha!==candidate.impactSha||
+     !same(old.expectedSource,candidate.source)||old.backupOnlyReceipt===request.backupOnlyReceipt||
+     !/^issue734-comment-[0-9]{6,15}$/.test(old.backupOnlyReceipt||'')||!hex(sealRef?.sha))
+   return hold('PARTIAL_START_WITNESS_UNVERIFIED');
+  const key2=key+'_archived_completion',prior=env.get(key2);
+  const restored=()=>{
+   const archive=ports.readArchivedCurrent(undefined,before.head);
+   if(archive?.backupReadback!==true||archive.restoreReadOnly!==true||!same(archive.head,before.head)||
+      !same(archive.evidence?.current?.source,candidate.source)||!hex(archive.archiveSha)||!archive.ref)
+    error('PARTIAL_FINANCIAL_ARCHIVE');
+   return archive;
+  };
+  const readback=(refs,archive)=>{
+   const got=ports.readSealed(refs,true);
+   if(refs.financial.sha!==archive.archiveSha||got?.verified!==true||!same(got.sealRef,sealRef)||
+      got.candidateSha!==old.candidateSha||got.impactSha!==old.impactSha||!same(got.expectedSource,candidate.source))
+    error('PARTIAL_RESTORE');
+  };
+  const priorSeal=ports.readRecord(sealRef,'joint-dec17-review-only-seal-734'),a=priorSeal?.previewBinding;
+  if(!a||priorSeal.scope!=='EXACT_DEC17_INDEPENDENT_BACKUP_ONLY_734'||priorSeal.publicationAuthorized!==false||
+     priorSeal.backupOnlyReceipt!==old.backupOnlyReceipt||priorSeal.sealedAt!==old.sealedAt||priorSeal.expiresAt!==old.expiresAt||
+     a.policyRef?.sha!==old.policySha||a.controlSha!==old.controlSha||a.candidateSha!==old.candidateSha||
+     a.impactSha!==old.impactSha||!same(priorSeal.expectedSource,candidate.source))
+   return hold('PARTIAL_ORIGINAL_SEAL_UNVERIFIED');
+  const evidence=ports.readRecord(a.jointEvidenceRef,'joint-cash-evidence-734');
+  const oldCandidate={...candidate,controlSha:a.controlSha,evidenceSha:a.candidateSha,source:evidence.source,
+   nextSource:evidence.nextSource,proofs:evidence.proofs,continuity:evidence.continuity,closeoutArchive:evidence.closeoutArchive,
+   data:priorSeal.data,evidence:priorSeal.evidence,impactSha:a.impactSha};
+  if(_exactDec17FinancialBasis734_(oldCandidate,hash)!==request.financialBasisSha)
+   return hold('PARTIAL_FINANCIAL_BASIS_CHANGED');
+  ports.verifyResumeClosure(sealRef);
+  const archive=restored();
+  stable();
+  const verifiedResult={outcome:'JOINT_DEC17_ARCHIVED_BACKUP_COMPLETED_NO_FINANCIAL_WRITE',
+   date,financialWrite:false,writerInvoked:false,reusedFinancialArchive:true,requiresFreshPublicationAdmission:true};
+  if(prior!==null){
+   const done=JSON.parse(prior);
+   if(done?.policySha!==policy.ref.sha||done.startedSha!==policy.body.partialStartedSha||
+      done.status!=='VERIFIED_ARCHIVAL_BACKUP_ONLY'||!same(done.sealRef,sealRef))
+    return hold('PARTIAL_COMPLETION_ALREADY_PRESENT');
+   readback(done.refs,archive);
+   stable();
+   return {...done,...verifiedResult,reused:true};
+  }
+  // The original seal is never issued again. The existing immutable external
+  // writer verifies content-addressed files on reuse. A historic seal verifies
+  // archival restoration only, never permission for financial publication.
+  const m=ports.backupEvidence(sealRef,archive.archiveSha,{...before.head,source:before.source},stable);
+  if(!m?.ref||!hex(m.result?.manifestSha)||m.result.missingSources!==0||m.result.externalReadback!==true)error('PARTIAL_EVIDENCE');
+  const refs={manifest:{...m.ref,sha:m.result.manifestSha},financial:{...archive.ref,sha:archive.archiveSha}};
+  readback(refs,archive);
+  stable();
+  if(env.get(key)!==previous||env.get(key2)!==null)error('PARTIAL_POINTER_DRIFT');
+  const done={status:'VERIFIED_ARCHIVAL_BACKUP_ONLY',policySha:policy.ref.sha,startedSha:policy.body.partialStartedSha,refs,sealRef};
+  const raw=JSON.stringify(done);
+  env.set(key2,raw);
+  if(env.get(key2)!==raw)error('PARTIAL_POINTER_READBACK');
+  return {...done,...verifiedResult};
+ }
+
  const attemptKey=resume===undefined?key:key+'_resume';
  const previousResume=env.get(attemptKey);
  const validReceipt=x=>/^issue734-comment-[0-9]{6,15}$/.test(x||'');
@@ -297,7 +362,7 @@ function _makeExactDec17SealBackupPorts734_(env,cfg,authority,expected,backup,wi
    if(plan.missing.length)throw Error('JOINT_DEC17_SEAL_SOURCE_INCOMPLETE');
    return _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,inIo,plan);
   },
-  readSealed(refs){
+  readSealed(refs,historicalOnly=false){
    const mf=backup.read(refs.manifest),ff=backup.read(refs.financial);
    if(mf?.name!==refs.manifest.name||ff?.name!==refs.financial.name||typeof mf.text!=='string'||typeof ff.text!=='string'||
       mf.text.length>24000000||ff.text.length>24000000)throw Error('JOINT_DEC17_SEAL_READBACK');
@@ -308,7 +373,7 @@ function _makeExactDec17SealBackupPorts734_(env,cfg,authority,expected,backup,wi
    if(!evidence.complete||!evidence.readOnly||!financial.readOnly||evidence.financialArchiveSha!==financial.archiveSha||
       !same(evidence.source,financial.evidence?.current?.source)||seals.length!==1)throw Error('JOINT_DEC17_SEAL_DEPENDENCY');
    const {v,ref}=seals[0],p=v.previewBinding;
-   if(!same(p.expectedSource,financial.evidence?.current?.source)||env.now()>=v.expiresAt)throw Error('JOINT_DEC17_SEAL_CURRENT_BINDING');
+   if(!same(p.expectedSource,financial.evidence?.current?.source)||(!historicalOnly&&env.now()>=v.expiresAt))throw Error('JOINT_DEC17_SEAL_CURRENT_BINDING');
    return {verified:true,sealRef:ref,candidateSha:p.candidateSha,impactSha:p.impactSha,expectedSource:p.expectedSource};
   }
  };
@@ -336,4 +401,51 @@ function _verifyExactDec17ExternalSealGas734_(env,cfg,authority,expected,ports,b
  });
  if(verified.outcome!=='JOINT_DEC17_ARCHIVED_PRECHECK_VERIFIED_NO_WRITE')return null;
  return verified;
+}
+
+// Owner-only, read-only reconciliation. Return exact immutable references for
+// later review; never claim the attempt, issue a permit, or write a backup.
+function _locatePartialDec17SealRef734_(env,cfg,basis,receipt,list){
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const no=(reason)=>({outcome:'JOINT_DEC17_PARTIAL_SEAL_NOT_VERIFIED',reason});
+ if(!hex(basis)||!/^issue734-comment-[0-9]{6,15}$/.test(receipt||'')||
+    !/^[A-Za-z0-9_-]{12,80}$/.test(cfg?.epoch||''))return no('SCOPE');
+ const key='confirmed_install_'+cfg.epoch+'_joint_dec17_backup_basis_'+basis,raw=env.get(key),j=JSON.parse(raw||'null');
+ if(j?.status!=='BACKUP_ONLY_STARTED'||j.date!=='2026-12-17'||j.financialBasisSha!==basis||
+    j.backupOnlyReceipt!==receipt||!Number.isSafeInteger(j.sealedAt)||!Number.isSafeInteger(j.expiresAt)||
+    j.expiresAt<=j.sealedAt||j.expiresAt-j.sealedAt>30*60000||
+    ![j.policySha,j.controlSha,j.candidateSha,j.impactSha,j.expectedSource?.manifestSha].every(hex))
+  return no('START_WITNESS');
+ const kind='joint-dec17-review-only-seal-734',prefix='portfolio-owner-'+cfg.epoch+'-'+kind+'-';
+ const page=list(prefix,new Date(j.sealedAt-1000).toISOString(),new Date(j.expiresAt+1000).toISOString());
+ if(page?.incompleteSearch||page?.nextPageToken||!Array.isArray(page?.files)||page.files.length>24)return no('LIST_INCOMPLETE');
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const matches=[];
+ for(const f of page.files){
+  const sha=f?.name?.slice(prefix.length,-5);
+  if(!hex(sha)||f.name!==prefix+sha+'.json'||!f.spaces?.includes('appDataFolder'))return no('LIST_IDENTITY');
+  const ref={id:f.id,name:f.name,sha};
+  const v=_readJointCashRecord734_(env,cfg,ref,kind),a=v.previewBinding;
+  if(v.scope==='EXACT_DEC17_INDEPENDENT_BACKUP_ONLY_734'&&v.publicationAuthorized===false&&
+     v.backupOnlyReceipt===receipt&&v.sealedAt===j.sealedAt&&v.expiresAt===j.expiresAt&&
+     a?.policyRef?.sha===j.policySha&&a.controlSha===j.controlSha&&a.candidateSha===j.candidateSha&&
+     a.impactSha===j.impactSha&&same(v.expectedSource,j.expectedSource))matches.push(ref);
+ }
+ if(matches.length!==1||env.get(key)!==raw)return no('UNIQUE_SEAL_REQUIRED');
+ return {outcome:'JOINT_DEC17_PARTIAL_SEAL_REF_VERIFIED_NO_WRITE',partialSealRef:matches[0],partialStartedSha:env.hash(raw)};
+}
+
+function _ownerLocatePartialDec17SealGas734_(basis,receipt){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
+ if(!cfg||env.projectId()!==cfg.projectId)throw Error('PARTIAL_BACKUP_OWNER_CONFIGURATION');
+ return env.withUserLock(()=>{
+  const p=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn()});
+  return p.ownerIo.withVerifiedReadFence(()=>{
+   const c=p.ownerIo.readOwnerControl();
+   if(!c.ownerVerified||!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)throw Error('PARTIAL_BACKUP_OWNER_FENCE');
+   return _locatePartialDec17SealRef734_(env,cfg,basis,receipt,(prefix,from,to)=>
+    Drive.Files.list({spaces:'appDataFolder',pageSize:24,fields:'files(id,name,spaces),nextPageToken,incompleteSearch',
+     q:"trashed = false and name contains '"+prefix+"' and createdTime >= '"+from+"' and createdTime <= '"+to+"'"}));
+  });
+ });
 }

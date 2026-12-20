@@ -9,7 +9,7 @@ function _confirmedPortableEvidenceKind734_(cfg,ref){
   'unattended-policy-734','rolling-domestic-policy-734','rolling-domestic-calendar-review-734',
   'rolling-domestic-plan-approval-734','rolling-domestic-activation-734',
   'joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734','joint-closeout-evidence-734','joint-cash-policy-734','joint-cash-evidence-734','joint-cash-kmb-observation-734',
-  'joint-dec17-execution-approval-734','retained-hanwha-dec17-original-raw-734','joint-dec17-review-only-seal-734'].includes(kind))
+  'joint-dec17-execution-approval-734','retained-hanwha-dec17-original-raw-734','joint-dec17-review-only-seal-734','joint-dec17-backup-recovery-policy-734'].includes(kind))
   throw Error('CONFIRMED_EVIDENCE_KIND');
  return kind;
 }
@@ -60,18 +60,25 @@ function _confirmedBackupApprovalEdges734_(cfg,kind,v){
  if(kind==='publication-review'&&v.approvalOrigin==='JOINT_CASH_SCHEDULED_OWNER_POLICY')return checked([v.policyApproval?.policyRef,v.policyApproval?.jointEvidenceRef],['joint-cash-policy-734','joint-cash-evidence-734']);
  if(kind==='joint-dec17-review-only-seal-734'){
   const a=v.previewBinding;
+  const backupPolicyKinds=['joint-cash-policy-734','joint-dec17-backup-recovery-policy-734'];
   if(!a||a.lane!=='EXACT_DEC17_ARCHIVE_REPLAY_734'||a.date!=='2026-12-17'||v.publicationAuthorized!==false||
      v.scope!=='EXACT_DEC17_INDEPENDENT_BACKUP_ONLY_734'||v.policyApproval!==undefined||a.executionApprovalRef!==undefined||
-     _confirmedPortableEvidenceKind734_(cfg,a.policyRef)!=='joint-cash-policy-734'||
+     !backupPolicyKinds.includes(_confirmedPortableEvidenceKind734_(cfg,a.policyRef))||
      _confirmedPortableEvidenceKind734_(cfg,a.jointEvidenceRef)!=='joint-cash-evidence-734')fail();
-  return checked([a.policyRef,a.jointEvidenceRef],['joint-cash-policy-734','joint-cash-evidence-734']);
+  return checked([a.policyRef,a.jointEvidenceRef],[...backupPolicyKinds,'joint-cash-evidence-734']);
+ }
+ if(kind==='joint-dec17-backup-recovery-policy-734'){
+  if(v.scope!=='OWNER_EXACT_DEC17_BACKUP_RECOVERY_734'||v.mode!=='PREPARE_SEAL'||v.date!=='2026-12-17'||
+     v.ownerApproved!==true||v.executionApprovalRef!==undefined||v.publicationAuthorized!==undefined||
+     _confirmedPortableEvidenceKind734_(cfg,v.planRef)!=='market-source-plan')fail();
+  return checked([v.planRef,...(v.partialSealRef?[v.partialSealRef]:[])],['market-source-plan','joint-dec17-review-only-seal-734']);
  }
  if(kind==='joint-cash-policy-734')return checked([v.pilotRef],['unattended-policy-734']);
  if(kind==='joint-cash-evidence-734'){
   if(v.continuity?.mode==='EXACT_DEC17_ARCHIVE_REPLAY_734'){
    const sealed=v.reviewOnlyPreview===true;
    if(v.date!=='2026-12-17'||v.draftSha!==undefined||
-     _confirmedPortableEvidenceKind734_(cfg,v.policyRef)!=='joint-cash-policy-734'||
+     !((sealed?['joint-cash-policy-734','joint-dec17-backup-recovery-policy-734']:['joint-cash-policy-734']).includes(_confirmedPortableEvidenceKind734_(cfg,v.policyRef)))||
      (sealed?v.executionApprovalRef!==undefined||v.acceptedAt!==undefined:
       _confirmedPortableEvidenceKind734_(cfg,v.executionApprovalRef)!=='joint-dec17-execution-approval-734'))fail();
    const refs=checked(v.extractRefs,['market-date-extract','market-source-result','kmb-fx-source',
@@ -82,7 +89,7 @@ function _confirmedBackupApprovalEdges734_(cfg,kind,v){
    if(rejected&&_confirmedPortableEvidenceKind734_(cfg,rejected)!=='market-source-result')fail();
    return checked([...refs,v.policyRef,...(sealed?[]:[v.executionApprovalRef]),basis.planRef,...(rejected?[rejected]:[])],
     ['market-date-extract','market-source-result','kmb-fx-source','joint-cash-kmb-observation-734',
-     'retained-hanwha-dec17-original-raw-734','joint-cash-policy-734','joint-dec17-execution-approval-734','market-source-plan']);
+     'retained-hanwha-dec17-original-raw-734','joint-cash-policy-734','joint-dec17-backup-recovery-policy-734','joint-dec17-execution-approval-734','market-source-plan']);
   }
   const refs=checked(v.extractRefs,['market-date-extract','kmb-fx-source','joint-cash-kmb-observation-734']);
   return refs;

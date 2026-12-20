@@ -142,7 +142,7 @@ function _verifyJointCashActiveReplay734_(env,cfg,authority,expected,review,revi
 function _validateExactDec17RecoveryPolicy734_(env,cfg,p){
  const fail=()=>{throw Error('JOINT_DEC17_RECOVERY_POLICY_SCOPE');};
  const now=env.now(),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
- const allowed=['scope','date','mode','ownerApproved','approvalReceipt','approvedAt','expiresAt','planRef','expectedSource','financialBasisSha','impactSha','epoch','projectId','cloudAppId','packageSha','kind'];
+ const allowed=['scope','date','mode','ownerApproved','approvalReceipt','approvedAt','expiresAt','planRef','expectedSource','financialBasisSha','impactSha','epoch','projectId','cloudAppId','packageSha','kind','partialSealRef','partialStartedSha'];
  if(!p||Object.keys(p).some(k=>!allowed.includes(k))||env.projectId()!==cfg.projectId||
     p.scope!=='OWNER_EXACT_DEC17_BACKUP_RECOVERY_734'||p.date!=='2026-12-17'||
     !['INSPECT','PREPARE_SEAL'].includes(p.mode)||p.ownerApproved!==true||
@@ -152,6 +152,8 @@ function _validateExactDec17RecoveryPolicy734_(env,cfg,p){
     p.expiresAt-p.approvedAt>6*3600000||!hex(p.planRef?.sha)||!hex(p.expectedSource?.manifestSha)||
     !Number.isSafeInteger(p.expectedSource?.sourceGeneration)||p.expectedSource.sourceGeneration<2||
     (p.mode==='PREPARE_SEAL'?(!hex(p.financialBasisSha)||!hex(p.impactSha)):(p.financialBasisSha!==undefined||p.impactSha!==undefined)))fail();
+ if((p.partialSealRef!==undefined||p.partialStartedSha!==undefined)&&
+    (p.mode!=='PREPARE_SEAL'||!hex(p.partialSealRef?.sha)||!hex(p.partialStartedSha)))fail();
  const plan=_readJointCashRecord734_(env,cfg,p.planRef,'market-source-plan');
  if(!_jointDuePilotCashDates734_(plan,'2026-12-18').includes(p.date))fail();
  return p;
@@ -288,7 +290,12 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
      // Keep the older exact candidate check for legacy requests.
      if(manual.financialBasisSha===undefined&&(manual.evidenceSha!==bound.evidenceSha||manual.impactSha!==bound.impactSha))
       return {outcome:'JOINT_DEC17_EVIDENCE_CHANGED_NO_WRITE',date:target};
-     return _prepareExactDec17SealBackup734_(env,cfg,manual,candidate,candidatePolicy,
+     // Exact recovery already verified this immutable source against live
+     // authority above. A caller may omit it, but may not override the permit.
+     if(exactBackup&&manual.expectedSource!==undefined&&!same(manual.expectedSource,policy.body.expectedSource))
+      return {outcome:'JOINT_DEC17_RECOVERY_SOURCE_CONFLICT_NO_WRITE',date:target};
+     const backupRequest=exactBackup?{...manual,expectedSource:policy.body.expectedSource}:manual;
+     return _prepareExactDec17SealBackup734_(env,cfg,backupRequest,candidate,candidatePolicy,
       _makeExactDec17SealBackupPorts734_(env,cfg,a,expected,backup,withFence,ports.ownerIo));
     }
     if(candidate.archiveSupplementPreviewOnly){

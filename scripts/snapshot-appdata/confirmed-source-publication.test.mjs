@@ -2872,6 +2872,7 @@ for(const surface of ['prototype','operating-pilot'])test('fresh Dec17 permits c
   _prepareExactDec17SealBackup734_:(_e,_cfg,v,_cand,p)=>{
    prep++;assert.equal(v.mode,'PREPARE_SEAL');assert.equal(v.financialBasisSha,financialBasisSha);
    assert.equal(p.exactDec17BackupRecovery,true);assert.equal(v.policySha,p.ref.sha);
+   assert.equal(canonical(v.expectedSource),canonical(expectedSource));
    return {outcome:'JOINT_DEC17_BACKUP_SEAL_VERIFIED_NO_FINANCIAL_WRITE'};}});
  const read=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
  vm.runInContext(read('confirmed-source-publication')+'\n'+(surface==='operating-pilot'?read('confirmed-joint-recovery-operating-dec17'):'')+
@@ -2908,6 +2909,8 @@ for(const surface of ['prototype','operating-pilot'])test('fresh Dec17 permits c
  now=until;assert.throws(()=>run(inspect),/POLICY_SCOPE/);now=begin;
  advanceAtCandidate=true;assert.equal(run(request).outcome,'JOINT_DEC17_RECOVERY_CANDIDATE_HELD_NO_WRITE');
  assert.equal(prep,0);advanceAtCandidate=false;now=begin;
+ assert.equal(run({...request,expectedSource:{...expectedSource,sourceGeneration:8}}).outcome,'JOINT_DEC17_RECOVERY_SOURCE_CONFLICT_NO_WRITE');
+ assert.equal(prep,0);
  assert.equal(run(request).outcome,'JOINT_DEC17_BACKUP_SEAL_VERIFIED_NO_FINANCIAL_WRITE');
  assert.equal(prep,1);assert.equal(financialCalls,0);assert.ok(fences>0&&policyReads>0&&candidateCalls>0);
 });

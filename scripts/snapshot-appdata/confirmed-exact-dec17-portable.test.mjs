@@ -27,7 +27,7 @@ function fixture(edit={}){
   const bytes=Array.from(overlay.matchAll(/^function (\w+)\([^\n]*\)\{\n[\s\S]*?^\}/gm),x=>x[0]);
   assert.equal(bytes.length,5);
   const fnv=s=>{let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return (h>>>0).toString(16).padStart(8,'0');};
-  assert.deepEqual(bytes.map(fnv),['3b7ee32e','f9469b77','d7f49e1e','7bfb5b5f','262ebc5a']);
+  assert.deepEqual(bytes.map(fnv),['bc2a3604','820ee3e1','d7f49e1e','7bfb5b5f','262ebc5a']);
   vm.runInContext(overlay,ctx);
  }
  const c=ctx._confirmedInputCanonical_, hash=x=>x===fakeRaw?rawSha:digest(x), h=x=>hash(c(x));
@@ -622,4 +622,74 @@ test('separated path holds before any mutation on an unavailable archive, live d
  s.ports.inspect=()=>({...inspect(),...(shifted?{controlSha:digest('pointer changed during readback')}: {})});
  s.ports.readArchivedCurrent=(...args)=>{shifted=true;return archive(...args);};
  assert.throws(s.run,/SEAL_OWNER_FENCE/);assert.equal(s.props.size,0);
+});
+
+test('recovery-only policy archives and restores the already-issued partial seal after control renewal without duplicates',()=>{
+ const s=stableBasisFixture(),h=s.f.ctx._confirmedInputCanonical_,actualWrite=s.ports.backupEvidence;
+ const kind='joint-dec17-backup-recovery-policy-734',oldReceipt=s.req.backupOnlyReceipt;
+ const planRef=s.candidate.closeoutArchive.archiveBasis.planRef;
+ const permit={scope:'OWNER_EXACT_DEC17_BACKUP_RECOVERY_734',date,mode:'PREPARE_SEAL',ownerApproved:true,
+  approvalReceipt:oldReceipt,approvedAt:acceptedAt-1000,expiresAt:acceptedAt+300000,planRef,expectedSource:source,
+  financialBasisSha:s.req.financialBasisSha,impactSha:s.req.impactSha};
+ s.policy.ref=s.f.record(kind,permit);s.policy.body={...permit,planSha:planRef.sha};s.req.policySha=s.policy.ref.sha;
+ let oldSeal=null;
+ s.ports.backupEvidence=(ref)=>{oldSeal=ref;throw Error('CONFIRMED_EVIDENCE_KIND');};
+ assert.throws(s.run,/CONFIRMED_EVIDENCE_KIND/);
+ const [key]=s.props.keys(),started=s.props.get(key);
+ s.f.ctx._readJointCashRecord734_=(env,config,ref,kind)=>{
+  const f=s.f.io.read(ref),v=JSON.parse(f.text);
+  assert.equal(v.kind,kind);assert.equal(s.env.hash(f.text),ref.sha);return v;
+ };
+ const beforeLocator=s.f.writes(),listed={...oldSeal,spaces:['appDataFolder']};
+ const scan=(prefix,from,to)=>{
+  assert.ok(listed.name.startsWith(prefix));assert.ok(from<to);return {files:[listed]};
+ };
+ const found=s.f.ctx._locatePartialDec17SealRef734_(s.env,cfg,s.req.financialBasisSha,oldReceipt,scan);
+ assert.equal(found.outcome,'JOINT_DEC17_PARTIAL_SEAL_REF_VERIFIED_NO_WRITE');
+ assert.equal(found.partialSealRef.sha,oldSeal.sha);
+ assert.equal(found.partialStartedSha,digest(started));
+ assert.equal(s.f.ctx._locatePartialDec17SealRef734_(s.env,cfg,s.req.financialBasisSha,oldReceipt,
+  ()=>({files:[listed,listed]})).reason,'UNIQUE_SEAL_REQUIRED');
+ assert.equal(s.f.writes(),beforeLocator);
+ s.ports.backupEvidence=actualWrite;
+ s.ports.readRecord=(ref,k)=>{const v=JSON.parse(s.f.io.read(ref).text);assert.equal(v.kind,k);return v;};
+ s.ports.verifyResumeClosure=ref=>{
+  const plan=s.f.ctx._confirmedPortableEvidencePlan734_(cfg,[ref],s.f.io);
+  assert.equal(plan.missing.length,0);
+  s.f.ctx._assertExactDec17PortableGraph734_(cfg,plan.objects.map(o=>({ref:o.ref,kind:o.kind,v:JSON.parse(o.text)})),s.env.hash);
+ };
+ const archive=s.ports.readArchivedCurrent,read=s.ports.readSealed;
+ s.ports.readArchivedCurrent=(...args)=>archive(...args);
+ s.ports.readSealed=(refs,historicalOnly)=>{assert.equal(historicalOnly,true);return read(refs);};
+ s.ports.issue=()=>{throw Error('DUPLICATE_IMMUTABLE_SOURCE');};
+ s.env.now=()=>acceptedAt+600000;
+ const renew=digest('renewed Writer control binds the current read only');
+ rebindLeaseFixture(s,renew);
+ const newReceipt='issue734-comment-7877444448',fresh={...permit,approvalReceipt:newReceipt,approvedAt:acceptedAt+599000,
+  expiresAt:acceptedAt+900000,partialSealRef:oldSeal,partialStartedSha:digest(started)};
+ s.policy.ref=s.f.record(kind,fresh);s.policy.body={...fresh,planSha:planRef.sha};
+ s.req.policySha=s.policy.ref.sha;s.req.backupOnlyReceipt=newReceipt;
+ // Runtime read fence follows the current authority, not the archived clock.
+ const previousInspect=s.ports.inspect;
+ s.ports.inspect=()=>({...previousInspect(),controlSha:renew});
+ const writes=s.f.writes();
+ s.policy.body.partialStartedSha=digest('not the same attempt');
+ assert.equal(s.run().reason,'PARTIAL_START_WITNESS_UNVERIFIED');
+ assert.equal(s.f.writes(),writes);assert.equal(s.props.get(key),started);
+ s.policy.body.partialStartedSha=digest(started);
+ const result=s.run();
+ assert.equal(result.outcome,'JOINT_DEC17_ARCHIVED_BACKUP_COMPLETED_NO_FINANCIAL_WRITE');
+ assert.equal(result.requiresFreshPublicationAdmission,true);
+ assert.equal(result.financialWrite,false);assert.equal(result.writerInvoked,false);
+ assert.equal(result.sealRef.sha,oldSeal.sha);
+ assert.equal(result.refs.financial.sha,s.f.financial.sha);
+ assert.equal(s.props.get(key),started);
+ const after=s.f.writes();
+ assert.equal(s.run().reused,true);
+ assert.equal(s.f.writes(),after);
+ const archived=s.ports.readRecord(oldSeal,'joint-dec17-review-only-seal-734');
+ assert.equal(archived.publicationAuthorized,false);
+ assert.throws(()=>s.f.ctx._confirmedBackupApprovalEdges734_(cfg,'publication-review',{
+   approvalOrigin:'JOINT_CASH_SCHEDULED_OWNER_POLICY',policyApproval:{...archived.previewBinding,lane}}));
+ assert.notEqual(h(s.candidate.source),h(s.candidate.nextSource));
 });
