@@ -1,0 +1,41 @@
+{
+  "scope": "ISSUE734_DEC17_COMMITTED_GENERATION_10_EVALUATION_ONLY_CANDIDATE",
+  "base": "0bb847ba9e0fce839465c0a9045bb3ac7657dfdb",
+  "installed": false,
+  "newOwnerApprovalRequired": true,
+  "sourcePublicationAllowed": false,
+  "verifiedCurrentOperatingCodeSha256": "989adb59bde7d2277e2e29cd0ef48d7882c873cad64f7e6d80e3b82feff4b737",
+  "candidateFile": "confirmed-exact-dec17-evaluation-only.gs.txt",
+  "functions": [
+    {
+      "name": "_dec17EvaluationOnlyEvidence734_",
+      "expectedPreviousCandidateSha256": null,
+      "candidateSha256": "6b51474072a52fecbec4527b2b5c019b341e4a91e9c770e4176c293a6b8b575f"
+    },
+    {
+      "name": "_dec17EvaluationOnlyPermit734_",
+      "expectedPreviousCandidateSha256": null,
+      "candidateSha256": "34b8ca4016de9c7a2a49dfc5602e44aad93acf14aadb1e2f5d7231c02b32779b"
+    },
+    {
+      "name": "_runDec17EvaluationOnly734_",
+      "expectedPreviousCandidateSha256": null,
+      "candidateSha256": "93b319c141a43976c1f969c924c08ff74b0f1cfe7c9e7026cdaf891aa2026114"
+    },
+    {
+      "name": "_withOwnerDec17EvaluationOnly734_",
+      "expectedPreviousCandidateSha256": null,
+      "candidateSha256": "a8ecc53c221e1c4022f928cf7f4ec21133e8661871a3392a424d4c788e52e540"
+    },
+    {
+      "name": "_ownerIssueExactDec17EvaluationOnlyGas734_",
+      "expectedPreviousCandidateSha256": null,
+      "candidateSha256": "291e5da81fb796621086ebb1f0016d2c8de03c1c62faeef78e6e89848523879b"
+    },
+    {
+      "name": "_ownerRunExactDec17EvaluationOnlyGas734_",
+      "expectedPreviousCandidateSha256": null,
+      "candidateSha256": "4eb442d2e950a94254d2d0e08886207fee8e4c5dd7027f088df5343523bb7e02"
+    }
+  ]
+}

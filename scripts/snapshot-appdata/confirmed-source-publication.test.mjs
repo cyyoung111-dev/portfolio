@@ -3158,3 +3158,77 @@ test('the staged owner adapter refuses the old one-shot call and cross-route pha
  assert.throws(()=>run({...old,publicationPhase:'VERIFY',preparedReviewRef:{sha:'c'}}),/PHASE_SCOPE/);
  assert.throws(()=>run({publicationPhase:'EVALUATE'}),/PHASE_SCOPE/);
 });
+
+test('already published generation 10 admits evaluation only when the archived exact receipt rehydrates',()=>{
+ const date='2026-12-17',from={sourceGeneration:9,manifestSha:hash('from')},to={sourceGeneration:10,manifestSha:hash('to')};
+ const ref={sha:hash('prior review')},readyRef={sha:hash('prior readiness')};
+ const rowsSha=hash('rows'),impacts=[{date,rowsSha}],publicationSha=hash('stored publication receipt');
+ const approval={lane:'EXACT_DEC17_ARCHIVE_REPLAY_734',date,policyRef:{sha:hash('past permit')},jointEvidenceRef:{sha:hash('evidence')},controlSha:hash('past control'),
+  expectedSource:from,nextSource:to,impactSha:hash(canonical(impacts))};
+ const review={policyApproval:approval,sourceEvidenceVerified:true,data:{one:'data'},evidence:{one:'proof'},
+  targets:[{route:'DEVICE',date,source:to,confirmed:true,reviewSha:hash('target')}],operatingReadinessRef:readyRef};
+ const pub={policyApproval:approval,sourceEvidenceVerified:true,data:review.data,evidence:review.evidence,
+  targetDates:[date],expectedSource:from,sourceReviewRef:ref};
+ const readiness={sourceEvidenceVerified:true,date,rowsSha,policyApproval:approval,source:to};
+ const journal={state:'PERSISTED',publicationSha,intent:{date,reviewSha:ref.sha,reviewRef:ref,policySha:approval.policyRef.sha,
+  controlSha:approval.controlSha,evidenceSha:approval.jointEvidenceRef.sha,expectedSource:from,nextSource:to,impacts}};
+ const cfg={epoch:'test-epoch'},state={pending:false,source:to};let seen=[],found=1,r=pub,allowProvenance=true,ready=readiness;
+ const env={hash,find:name=>{assert.equal(name,'portfolio-owner-test-epoch-publication-'+publicationSha+'.json');
+  return Array.from({length:found},()=>({id:'verifiedAppDataObjectId',name}));}};
+ const local=vm.createContext({_confirmedInputCanonical_:canonical,
+  _readJointCashRecord734_:(_e,_c,_r,k)=>k==='publication'?r:k==='publication-review'?review:ready,
+  _verifyJointCashRecord734_:(_e,_c,obj,active)=>{seen.push(active);return allowProvenance;}});
+ vm.runInContext(readFileSync(new URL('./confirmed-exact-dec17-evaluation-only.gs.txt',import.meta.url),'utf8'),local);
+ const read=(s=state,j=journal)=>local._dec17EvaluationOnlyEvidence734_(env,cfg,JSON.stringify(j),s);
+ assert.equal(read().rowsSha,rowsSha);
+ assert.deepEqual(seen,[false,false,false]); // Old authorization is audit evidence only.
+ assert.throws(()=>read({pending:true,source:to}),/COMMIT_NOT_VERIFIED/);
+ assert.throws(()=>read({pending:false,source:{...to,sourceGeneration:11}}),/COMMIT_NOT_VERIFIED/);
+ assert.throws(()=>read(state,{...journal,state:'STARTED'}),/COMMIT_NOT_VERIFIED/);
+ found=2;assert.throws(()=>read(),/COMMIT_NOT_VERIFIED/);found=1;
+ r={...pub,targetDates:[date,'2026-12-18']};assert.throws(()=>read(),/COMMIT_NOT_VERIFIED/);
+ r={...pub,sourceReviewRef:{sha:hash('not the original review')}};assert.throws(()=>read(),/COMMIT_NOT_VERIFIED/);
+ r=pub;ready={...readiness,rowsSha:hash('not the reviewed rows')};assert.throws(()=>read(),/COMMIT_NOT_VERIFIED/);
+ ready=readiness;allowProvenance=false;assert.throws(()=>read(),/COMMIT_NOT_VERIFIED/);
+});
+
+test('evaluation-only permit is fresh, narrow, single-use and blocks mismatching rows before snapshot write',()=>{
+ const date='2026-12-17',source={sourceGeneration:10,manifestSha:hash('current source')},rows=[[date,'A','X',1,2,3,4,5,6,7,'KRW','']];
+ const owner={fenceReceiptSha:hash('verified fence'),exclusionReceiptSha:hash('exclusive writer')};
+ const b={date,source,publicationSha:hash('publication'),reviewSha:hash('review'),rowsSha:hash(canonical(rows)),
+  intentSha:hash('journal intent'),journal:{state:'PERSISTED'}};
+ const permit={scope:'DEC17_EVALUATION_ONLY_734',ownerApproved:true,date,expectedSource:source,approvalReceipt:'issue734-comment-7887945034',
+  approvedAt:100,expiresAt:1200100,publicationSha:b.publicationSha,reviewSha:b.reviewSha,rowsSha:b.rowsSha,intentSha:b.intentSha,...owner};
+ const local=vm.createContext({_confirmedInputCanonical_:canonical,_verifyIndependentSnapshotRows_:r=>r});
+ vm.runInContext(readFileSync(new URL('./confirmed-exact-dec17-evaluation-only.gs.txt',import.meta.url),'utf8'),local);
+ let now=101,claim=null,validOwner=owner,liveSource=source,rowCount=0,verifiedCount=0,savedSha=b.rowsSha,actualRows=rows,attempts=0,financialWrites=0,closure=0,losesFence=false;
+ const io={now:()=>now,hash,guard:()=>validOwner,
+  inspect:()=>({pending:false,source:liveSource,checkpoint:['epoch',18,hash('old snapshot'),10,source.manifestSha],
+   rows:rowCount,verifiedCount,rowsSha:savedSha}),
+  readClaim:()=>claim,writeClaim:x=>{claim=x;},
+  valuation:()=>{if(losesFence)validOwner={...owner,fenceReceiptSha:hash('changed')};
+   return {confirmed:true,rows:actualRows};},
+  calculate:(_c,calculator)=>{attempts++;calculator({kind:'DAILY_CLOSE',date});financialWrites++;},
+  closeJournal:()=>{closure++;}};
+ const go=(mode,p=permit)=>local._runDec17EvaluationOnly734_(mode,p,hash('new permit'),b,io);
+ assert.equal(go('VERIFY').outcome,'EVALUATION_NOT_SAVED_NO_WRITE');assert.equal(attempts,0);
+ now=permit.expiresAt;assert.throws(()=>go('EVALUATE'),/PERMIT/);now=101;
+ assert.throws(()=>go('EVALUATE',{...permit,expiresAt:permit.expiresAt+1}),/PERMIT/);
+ assert.throws(()=>go('EVALUATE',{...permit,publicationSha:hash('wrong publication')}),/PERMIT/);
+ liveSource={...source,manifestSha:hash('changed')};assert.throws(()=>go('EVALUATE'),/STATE_DRIFT/);liveSource=source;
+ rowCount=1;assert.throws(()=>go('EVALUATE'),/PARTIAL_SNAPSHOT/);rowCount=0;
+ actualRows=[[date,'wrong']];assert.throws(()=>go('EVALUATE'),/ROWS_DRIFT/);
+ assert.equal(financialWrites,0);assert.equal(go('EVALUATE').outcome,'EVALUATION_ALREADY_ATTEMPTED_NO_RETRY');
+ // Independent fixture lane: a fresh unclaimed run loses the writer fence after calculation.
+ claim=null;actualRows=rows;losesFence=true;
+ assert.throws(()=>go('EVALUATE'),/PERMIT/);assert.equal(financialWrites,0);
+ claim=null;validOwner=owner;losesFence=false;
+ assert.equal(go('EVALUATE').outcome,'EVALUATION_INVOKED_VERIFY_SEPARATELY');assert.equal(financialWrites,1);
+ assert.equal(go('VERIFY').outcome,'EVALUATION_NOT_SAVED_NO_WRITE');assert.equal(closure,0);
+ rowCount=1;verifiedCount=1;savedSha=hash('wrong saved rows');
+ assert.throws(()=>go('VERIFY'),/PARTIAL_SNAPSHOT/);
+ savedSha=b.rowsSha;
+ assert.equal(go('EVALUATE').outcome,'EVALUATION_ALREADY_PRESENT_NO_WRITE');assert.equal(financialWrites,1);
+ assert.equal(go('VERIFY').outcome,'EVALUATION_VERIFIED_READBACK');assert.equal(closure,1);
+ assert.equal(attempts,3);
+});
