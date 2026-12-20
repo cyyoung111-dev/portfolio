@@ -27,7 +27,7 @@ function fixture(edit={}){
   const bytes=Array.from(overlay.matchAll(/^function (\w+)\([^\n]*\)\{\n[\s\S]*?^\}/gm),x=>x[0]);
   assert.equal(bytes.length,5);
   const fnv=s=>{let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return (h>>>0).toString(16).padStart(8,'0');};
-  assert.deepEqual(bytes.map(fnv),['bc2a3604','820ee3e1','d7f49e1e','7bfb5b5f','262ebc5a']);
+  assert.deepEqual(bytes.map(fnv),["76cb091d","f5e1c22b","d7f49e1e","7bfb5b5f","262ebc5a"]);
   vm.runInContext(overlay,ctx);
  }
  const c=ctx._confirmedInputCanonical_, hash=x=>x===fakeRaw?rawSha:digest(x), h=x=>hash(c(x));
@@ -124,21 +124,29 @@ function fixture(edit={}){
   evidence[kind]={asOf:date,revision:'joint-scheduled:'+proofSha,contentSha:h(data[kind])};
  }
  const candidateSha=h({date,source,controlSha,proofs,continuitySha:continuity.proofSha});
- const impactSha=hash('synthetic impact'),expiresAt=acceptedAt+8e5;
+ const impactSha=hash('synthetic impact'),at=edit.freshManual?Date.parse('2026-12-20T14:02:00+09:00'):acceptedAt,expiresAt=at+8e5;
+ const archiveBinding=edit.freshManual?{financialBasisSha:hash('synthetic basis'),
+  backupSealRef:{id:'offline-seal-record-01',name:'synthetic historical seal',sha:hash('old seal')},
+  backupManifestRef:{id:'external-manifest-record-01',name:'synthetic manifest',sha:hash('old manifest')},
+  financialArchiveRef:{id:'external-archive-record-01',name:'synthetic financial archive',sha:hash('old archive')}}:{};
+ const newPolicy=edit.freshManual?record('joint-dec17-manual-publication-policy-734',{
+  scope:'OWNER_EXACT_DEC17_MANUAL_PUBLICATION_734',manualOnly:true,ownerApproved:true,approvalReceipt:'issue734-comment-1234567',
+  date,approvedAt:at-1e4,expiresAt,planRef:plan,planSha:plan.sha,expectedSource:source,controlSha,candidateSha,impactSha,
+  ...archiveBinding,...edit.freshPolicy}):policy;
  const approval=record('joint-dec17-execution-approval-734',{
   date,scope:'OWNER_EXACT_DEC17_ARCHIVE_REPLAY_WRITE_734',ownerApproved:true,approvalReceipt:'issue734-comment-1234567',
-  approvedAt:acceptedAt-1e4,expiresAt,policySha:policy.sha,controlSha,candidateSha,impactSha,expectedSource:source,...edit.approval});
+  approvedAt:at-1e4,expiresAt,policySha:newPolicy.sha,controlSha,candidateSha,impactSha,expectedSource:source,...archiveBinding,...edit.approval});
  const extractRefs=Object.values(references).flat(),dataSha=h(data),evidenceSha=h(evidence);
- const evidenceRef=record('joint-cash-evidence-734',{date,policyRef:policy,controlSha,source,nextSource,...(edit.preAdmission?{reviewOnlyPreview:true}:{acceptedAt,executionApprovalRef:approval}),
+ const evidenceRef=record('joint-cash-evidence-734',{date,policyRef:newPolicy,controlSha,source,nextSource,...(edit.preAdmission?{reviewOnlyPreview:true}:{acceptedAt:at,executionApprovalRef:approval}),
   candidateSha,impactSha,proofs,continuity,closeoutArchive,extractRefs,dataSha,evidenceSha});
  const targets=[{date,route:'DEVICE',source:nextSource,confirmed:true,reviewSha:evidenceRef.sha}];
  const binding={lane,sourceKind:'JOINT_CASH',date,archiveProofSha:continuity.proofSha,expectedSource:source,nextSource,
-  planSha:plan.sha,policyRef:policy,jointEvidenceRef:evidenceRef,controlSha,candidateSha,impactSha,
+  planSha:plan.sha,policyRef:newPolicy,jointEvidenceRef:evidenceRef,controlSha,candidateSha,impactSha,
   extractRefs,dataSha,evidenceSha,...(edit.preAdmission?{}:{targetsSha:h(targets)})};
  const review=record(edit.preAdmission?'joint-dec17-review-only-seal-734':'publication-review',{
   data,evidence,expectedSource:source,expiresAt,
   ...(edit.preAdmission?{scope:'EXACT_DEC17_INDEPENDENT_BACKUP_ONLY_734',publicationAuthorized:false,sealedAt:acceptedAt,previewBinding:binding}:
-   {targets,ownerReviewed:false,sourceEvidenceVerified:true,approvalOrigin:'JOINT_CASH_SCHEDULED_OWNER_POLICY',policyApproval:{...binding,acceptedAt,executionApprovalRef:approval}})});
+   {targets,ownerReviewed:false,sourceEvidenceVerified:true,approvalOrigin:'JOINT_CASH_SCHEDULED_OWNER_POLICY',policyApproval:{...binding,acceptedAt:at,executionApprovalRef:approval,...(edit.freshManual?{archiveSealRefs:{manifest:archiveBinding.backupManifestRef,financial:archiveBinding.financialArchiveRef}}:{})}})});
  const io={hash:ioHash,hashBase64:x=>hash(Buffer.from(x,'base64')),assertStable(){},
   roots:[review],read:r=>objects.get(r.id),resolveMarketReceipt:(jobSha,sha)=>jobSha===hash('kb job')&&sha===kbResult.sha?kbResult:jobSha===hash('close job')&&sha===closeResult.sha?closeResult:null};
  const backup={create(name,text){const id='offline-backup-object-'+(++writes);
@@ -163,6 +171,18 @@ test('offline exact Dec17 graph round-trip keeps all evidence without midnight o
  assert.match(get(f.hanwha).text,/RETAINED_PUBLIC_RAW_ONLY_NO_PUBLICATION/);
  assert.match(get(f.approval).text,/OWNER_EXACT_DEC17_ARCHIVE_REPLAY_WRITE_734/);
  assert.ok(!get(f.evidenceRef).text.includes('coveredThrough'));
+});
+
+test('fresh manual publication graph restores against immutable historical market evidence, not the expired pilot',()=>{
+ const f=fixture({freshManual:true}),opened=f.read(f.manifest());
+ assert.equal(opened.complete,true);
+ assert.equal(opened.readOnly,true);
+ for(const edits of [{freshPolicy:{manualOnly:false}},{freshPolicy:{impactSha:digest('different impact')}},
+  {approval:{backupManifestRef:{sha:digest('substitute')}}}]){
+  const bad=fixture({freshManual:true,...edits});
+  assert.throws(bad.write,/MANUAL_PUBLICATION_POLICY|APPROVAL_GRAPH/);
+  assert.equal(bad.writes(),0);
+ }
 });
 
 test('unverified scope, expiry, failed observation, wrong archive ref, and fabricated midnight are rejected before writing',()=>{
@@ -739,6 +759,17 @@ test('recovery-only policy archives and restores the already-issued partial seal
  assert.equal(bound.approval.controlSha,renew);
  assert.equal(bound.financialWrite,false);
  assert.equal(bound.writerInvoked,false);
+ const policyBody=s.f.ctx._makeDec17FreshManualPolicy734_(bound.approval,planRef);
+ const intact=(p=policyBody,ap=bound.approval,at=approval.approvedAt+500)=>s.f.ctx._checkDec17FreshManualPolicy734_(p,ap,at);
+ assert.equal(intact(),true);
+ assert.equal(intact({...policyBody,manualOnly:false}),false);
+ assert.equal(intact({...policyBody,expectedSource:oldSource}),false);
+ assert.equal(intact(policyBody,bound.approval,approval.expiresAt),false);
+ assert.equal(intact(policyBody,{...bound.approval,impactSha:digest('different impact')}),false);
+ const manualPolicyRef=s.f.record('joint-dec17-manual-publication-policy-734',policyBody);
+ assert.equal(s.f.ctx._confirmedPortableEvidenceKind734_(cfg,manualPolicyRef),'joint-dec17-manual-publication-policy-734');
+ assert.equal(s.f.ctx._confirmedBackupApprovalEdges734_(cfg,'joint-dec17-manual-publication-policy-734',policyBody)[0].sha,planRef.sha);
+
  const verify=(record)=>s.f.ctx._matchExactDec17FreshPublicationApproval734_(s.env,cfg,s.candidate,approval,record,s.ports);
  assert.equal(verify(bound.approval),true);
  assert.equal(verify({...bound.approval,candidateSha:digest('stale')}),false);
@@ -748,6 +779,32 @@ test('recovery-only policy archives and restores the already-issued partial seal
  assert.equal(bind({...approval,expiresAt:approval.expiresAt+1}).reason,'FRESH_PUBLICATION_REQUEST');
  assert.equal(bind({...approval,manifestSha:digest('different archive')}).reason,'COMPLETED_BACKUP_BINDING');
  assert.equal(bind({...approval,expectedSource:oldSource}).reason,'FRESH_PUBLICATION_REQUEST');
+ // The editor issuer wires the tested binder to immutable records, while
+ // keeping execution separate. Run against an isolated in-memory owner port.
+ const issued=[];
+ const ctx=s.f.ctx,root='confirmed_install_'+cfg.epoch+'_',expected={sha:renew};
+ const liveEnv={...s.env,get:k=>k==='confirmed_install_config_v1'?JSON.stringify(cfg):
+  k===root+'control_ref'?JSON.stringify(expected):s.env.get(k),withUserLock:fn=>fn()};
+ ctx._ownerControlRecordGasEnv1680_=()=>liveEnv;
+ ctx._makeConfirmedInstalledOwnerPorts_=()=>({ownerIo:{withVerifiedReadFence:fn=>fn(),
+  readOwnerControl:()=>({ownerVerified:true,routeActive:true,newWritersOpen:true,legacyExcluded:true}),
+  openExternalBackup:()=>s.f.backup,readBackupPolicy:()=>({})}});
+ ctx._makeConfirmedInputAuthority_=()=>({});ctx._confirmedInputGasPort_=()=>({});
+ ctx._prepareJointScheduledLiveCandidate734_=(_e,_cfg,_a,x,d)=>{
+  assert.equal(x.sha,expected.sha);assert.equal(d,date);return s.candidate;
+ };
+ ctx._jointDuePilotCashDates734_=(p,d)=>{assert.equal(d,'2026-12-18');return p.jobs.length?[date]:[];};
+ ctx._makeDec17FreshPublicationPorts734_=()=>s.ports;
+ ctx._issueJointCashRecord734_=(_e,_cfg,kind,fields)=>{issued.push(kind);return s.f.record(kind,fields);};
+ const actualIssued=ctx._ownerIssueDec17FreshPublicationGas734_(approval);
+ assert.equal(actualIssued.outcome,'JOINT_DEC17_MANUAL_PUBLICATION_APPROVAL_ISSUED_NOT_EXECUTED',actualIssued.reason);
+ assert.equal(actualIssued.writerInvoked,false);
+ assert.deepEqual(issued,['joint-dec17-manual-publication-policy-734','joint-dec17-execution-approval-734']);
+ assert.equal(actualIssued.executionRequest.mode,'EXECUTE');
+ assert.equal(actualIssued.executionRequest.sealRefs.manifest.sha,result.refs.manifest.sha);
+ assert.equal(ctx._ownerIssueDec17FreshPublicationGas734_({...approval,approvalReceipt:newReceipt}).reason,'SEPARATE_PUBLICATION_APPROVAL_REQUIRED');
+ assert.equal(issued.length,2);
+
  s.env.now=()=>approval.expiresAt;
  assert.equal(verify(bound.approval),false);
 

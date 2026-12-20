@@ -67,7 +67,7 @@ function _confirmedPortableEvidenceKind734_(cfg,ref){
   'unattended-policy-734','rolling-domestic-policy-734','rolling-domestic-calendar-review-734',
   'rolling-domestic-plan-approval-734','rolling-domestic-activation-734',
   'joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734','joint-closeout-evidence-734','joint-cash-policy-734','joint-year-end-policy-734','joint-cash-evidence-734','joint-cash-kmb-observation-734',
-  'joint-dec17-execution-approval-734','retained-hanwha-dec17-original-raw-734','joint-dec17-review-only-seal-734','joint-dec17-backup-recovery-policy-734'].includes(kind))
+  'joint-dec17-execution-approval-734','retained-hanwha-dec17-original-raw-734','joint-dec17-review-only-seal-734','joint-dec17-backup-recovery-policy-734','joint-dec17-manual-publication-policy-734'].includes(kind))
   throw Error('CONFIRMED_EVIDENCE_KIND');
  return kind;
 }
@@ -197,11 +197,12 @@ function _confirmedBackupApprovalEdges734_(cfg,kind,v){
  const components=['closingPrices','fundUnits','fx','ledger','nav','referenceData'];
  if(kind==='publication-review'&&v.approvalOrigin==='JOINT_CASH_SCHEDULED_OWNER_POLICY'){
   const a=v.policyApproval,expected=a?.lane==='YEAR_END_734'?'joint-year-end-policy-734':'joint-cash-policy-734';
-  if(_confirmedPortableEvidenceKind734_(cfg,a?.policyRef)!==expected||_confirmedPortableEvidenceKind734_(cfg,a?.jointEvidenceRef)!=='joint-cash-evidence-734')fail();
-  const direct=a.lane==='EXACT_DEC17_ARCHIVE_REPLAY_734';
+  const direct=a?.lane==='EXACT_DEC17_ARCHIVE_REPLAY_734';
+  if(!(direct?[expected,'joint-dec17-manual-publication-policy-734']:[expected]).includes(_confirmedPortableEvidenceKind734_(cfg,a?.policyRef))||
+     _confirmedPortableEvidenceKind734_(cfg,a?.jointEvidenceRef)!=='joint-cash-evidence-734')fail();
   if(direct&&(a.date!=='2026-12-17'||_confirmedPortableEvidenceKind734_(cfg,a.executionApprovalRef)!=='joint-dec17-execution-approval-734'))fail();
   return checked([a.policyRef,a.jointEvidenceRef,...(direct?[a.executionApprovalRef]:[])],
-   [expected,'joint-cash-evidence-734','joint-dec17-execution-approval-734']);
+   [expected,'joint-dec17-manual-publication-policy-734','joint-cash-evidence-734','joint-dec17-execution-approval-734']);
  }
  if(kind==='joint-dec17-review-only-seal-734'){
   const a=v.previewBinding;
@@ -217,6 +218,11 @@ function _confirmedBackupApprovalEdges734_(cfg,kind,v){
      v.ownerApproved!==true||v.executionApprovalRef!==undefined||v.publicationAuthorized!==undefined||
      _confirmedPortableEvidenceKind734_(cfg,v.planRef)!=='market-source-plan')fail();
   return checked([v.planRef,...(v.partialSealRef?[v.partialSealRef]:[])],['market-source-plan','joint-dec17-review-only-seal-734']);
+ }
+ if(kind==='joint-dec17-manual-publication-policy-734'){
+  if(v.scope!=='OWNER_EXACT_DEC17_MANUAL_PUBLICATION_734'||v.date!=='2026-12-17'||v.manualOnly!==true||
+     v.ownerApproved!==true||v.planRef?.sha!==v.planSha)fail();
+  return checked([v.planRef],['market-source-plan']);
  }
  if(kind==='joint-cash-policy-734')return checked([v.pilotRef],['unattended-policy-734']);
  if(kind==='joint-year-end-policy-734'){
@@ -235,7 +241,7 @@ function _confirmedBackupApprovalEdges734_(cfg,kind,v){
   if(v.continuity?.mode==='EXACT_DEC17_ARCHIVE_REPLAY_734'){
    const sealed=v.reviewOnlyPreview===true;
    if(v.date!=='2026-12-17'||v.draftSha!==undefined||
-     !((sealed?['joint-cash-policy-734','joint-dec17-backup-recovery-policy-734']:['joint-cash-policy-734']).includes(_confirmedPortableEvidenceKind734_(cfg,v.policyRef)))||
+     !((sealed?['joint-cash-policy-734','joint-dec17-backup-recovery-policy-734']:['joint-cash-policy-734','joint-dec17-manual-publication-policy-734']).includes(_confirmedPortableEvidenceKind734_(cfg,v.policyRef)))||
      (sealed?v.executionApprovalRef!==undefined||v.acceptedAt!==undefined:
       _confirmedPortableEvidenceKind734_(cfg,v.executionApprovalRef)!=='joint-dec17-execution-approval-734'))fail();
    const refs=checked(v.extractRefs,['market-date-extract','market-source-result','kmb-fx-source',
@@ -246,7 +252,7 @@ function _confirmedBackupApprovalEdges734_(cfg,kind,v){
    if(rejected&&_confirmedPortableEvidenceKind734_(cfg,rejected)!=='market-source-result')fail();
    return checked([...refs,v.policyRef,...(sealed?[]:[v.executionApprovalRef]),basis.planRef,...(rejected?[rejected]:[])],
     ['market-date-extract','market-source-result','kmb-fx-source','joint-cash-kmb-observation-734',
-     'retained-hanwha-dec17-original-raw-734','joint-cash-policy-734','joint-dec17-backup-recovery-policy-734','joint-dec17-execution-approval-734','market-source-plan']);
+     'retained-hanwha-dec17-original-raw-734','joint-cash-policy-734','joint-dec17-backup-recovery-policy-734','joint-dec17-manual-publication-policy-734','joint-dec17-execution-approval-734','market-source-plan']);
   }
   const refs=checked(v.extractRefs,['market-date-extract','kmb-fx-source','joint-cash-kmb-observation-734']);
   if(v.draftSha!==undefined){
@@ -964,7 +970,8 @@ function _assertExactDec17PortableGraph734_(cfg,objects,hash){
   const review=item.v,sealed=item.kind==='joint-dec17-review-only-seal-734',a=sealed?review.previewBinding:review.policyApproval;
   const policyKind=_confirmedPortableEvidenceKind734_(cfg,a.policyRef);
   const recovery=sealed&&policyKind==='joint-dec17-backup-recovery-policy-734';
-  const e=get(a.jointEvidenceRef,'joint-cash-evidence-734'),policy=get(a.policyRef,recovery?policyKind:'joint-cash-policy-734');
+  const fresh=!sealed&&policyKind==='joint-dec17-manual-publication-policy-734';
+  const e=get(a.jointEvidenceRef,'joint-cash-evidence-734'),policy=get(a.policyRef,(fresh||recovery)?policyKind:'joint-cash-policy-734');
   const approval=sealed?null:get(a.executionApprovalRef,'joint-dec17-execution-approval-734');
   const acceptedAt=sealed?review.sealedAt:a.acceptedAt;
   const anchor=e.closeoutArchive?.sourceRebinding,b=e.closeoutArchive?.archiveBasis;
@@ -995,6 +1002,16 @@ function _assertExactDec17PortableGraph734_(cfg,objects,hash){
       !Number.isSafeInteger(policy.approvedAt)||policy.approvedAt>acceptedAt||acceptedAt>=policy.expiresAt||
       policy.expiresAt-policy.approvedAt>6*3600000||!hex(policy.financialBasisSha)||policy.impactSha!==a.impactSha||
       !same(policy.planRef,b.planRef)||!same(policy.expectedSource,a.expectedSource))fail('BACKUP_ONLY_POLICY');
+  }else if(fresh){
+   if(policy.scope!=='OWNER_EXACT_DEC17_MANUAL_PUBLICATION_734'||policy.date!==day||policy.manualOnly!==true||
+      policy.approvalReceipt!==approval.approvalReceipt||policy.approvedAt!==approval.approvedAt||policy.expiresAt!==approval.expiresAt||
+      policy.expiresAt-policy.approvedAt>20*60000||!hex(approval.financialBasisSha)||policy.financialBasisSha!==approval.financialBasisSha||
+      policy.impactSha!==a.impactSha||policy.controlSha!==a.controlSha||policy.candidateSha!==a.candidateSha||
+      !same(policy.expectedSource,a.expectedSource)||!same(policy.planRef,b.planRef)||policy.planSha!==a.planSha||
+      !hex(approval.backupSealRef?.sha)||!hex(approval.backupManifestRef?.sha)||!hex(approval.financialArchiveRef?.sha)||
+      !same(policy.backupSealRef,approval.backupSealRef)||!same(policy.backupManifestRef,approval.backupManifestRef)||
+      !same(policy.financialArchiveRef,approval.financialArchiveRef)||
+      !same(a.archiveSealRefs,{manifest:approval.backupManifestRef,financial:approval.financialArchiveRef}))fail('MANUAL_PUBLICATION_POLICY');
   }else if(policy.scope!=='EXACT_SCHEDULED_KRX_NAV_KMB_JOINT_734'||policy.planSha!==a.planSha)fail('POLICY');
   const plan=get(b.planRef,'market-source-plan'),marketRefs=[];
   for(const kind of kinds){
@@ -1057,8 +1074,8 @@ function _assertExactDec17PortableGraph734_(cfg,objects,hash){
     const raw=get(rec.rawRef,'kmb-fx-source'),observed=Date.parse(rec.observedAt);
     // The backup receipt did not collect FX. Keep the original authorized
     // observation's immutable plan and enforce its original date window.
-    const observedPolicy=recovery?get(rec.policyRef,'joint-cash-policy-734'):policy;
-    const fxPolicyMatches=recovery?
+    const observedPolicy=(fresh||recovery)?get(rec.policyRef,'joint-cash-policy-734'):policy;
+    const fxPolicyMatches=(fresh||recovery)?
      observedPolicy.scope==='EXACT_SCHEDULED_KRX_NAV_KMB_JOINT_734'&&observedPolicy.ownerApproved===true&&
      observedPolicy.planSha===a.planSha&&Number.isSafeInteger(observedPolicy.expiresAt)&&observed<observedPolicy.expiresAt:
      same(rec.policyRef,a.policyRef);

@@ -2745,6 +2745,27 @@ for(const surface of ['prototype','pilot','operating-pilot'])test('exact Dec17 p
  assert.equal(verified,1);assert.equal(handoffs,1);
  assert.equal(execute({sealRefs:refs}).outcome,'SYNTHETIC_EXISTING_WRITER_HANDOFF');
  assert.equal(verified,2);assert.equal(stages,2);assert.equal(handoffs,2);
+
+ if(surface==='operating-pilot'){
+  const freshRef={sha:hash('separate fresh policy')},fresh={...policy,ref:freshRef,body:{...policy.body,planRef:{sha:hash('retained plan')}}};
+  const patch={freshDec17PublicationRef:freshRef,policySha:freshRef.sha,sealRefs:refs};
+  local._jointCashPolicy734_=()=>{throw Error('EXPIRED_PILOT_MUST_NOT_RUN');};
+  let admitted=false,calls=0;
+  local._readDec17FreshManualPolicy734_=(_env,_cfg,ref,approvalRef,_at,active)=>{
+   assert.equal(ref.sha,freshRef.sha);assert.equal(approvalRef.sha,approval.sha);assert.equal(active,true);return fresh;
+  };
+  local._verifyDec17FreshPublicationAdmission734_=(_env,_cfg,_a,_ctl,_b,_f,_p,request)=>{
+   assert.equal(request.freshDec17PublicationRef.sha,freshRef.sha);calls++;return admitted?{verified:true}:null;
+  };
+  assert.throws(()=>execute({...patch,mode:'INSPECT'}),/MANUAL_PUBLICATION_ROUTE/);
+  assert.throws(()=>execute({...patch,date:'2026-12-18'}),/MANUAL_PUBLICATION_ROUTE/);
+  assert.throws(()=>local._ownerExecuteJointScheduledCashGas734_('runPortfolioMorningKrxBackfill0845',{},{
+   ...patch,scope,date:day,mode:'EXECUTE',executionApprovalRef:approval}),/MANUAL_PUBLICATION_ROUTE/);
+  assert.equal(execute(patch).outcome,'JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE');
+  assert.equal(calls,1);assert.equal(stages,2);assert.equal(handoffs,2);
+  admitted=true;assert.equal(execute(patch).outcome,'SYNTHETIC_EXISTING_WRITER_HANDOFF');
+  assert.equal(calls,2);assert.equal(stages,3);assert.equal(handoffs,3);
+ }
 });
 
 test('operating pilot overlay explicitly retains the existing bounded pre-admission retry and does not load year-end dependencies',()=>{
