@@ -3067,3 +3067,94 @@ test('archived plan accepts exact dated jobs without changing the 12/18 schedule
  assert.equal(c._dec17PublicationArchivedPlanMatches734_({...plan,jobs:[close,...nav,nav[0]]},date),false);
  assert.equal(c._dec17PublicationArchivedPlanMatches734_(plan,next),false);
 });
+
+test('staged joint writer publishes once, evaluates once, and verifies independently',()=>{
+ const date='2026-12-17',from={sourceGeneration:9,manifestSha:hash('from')},to={sourceGeneration:10,manifestSha:hash('to')};
+ const reviewSha=hash('review'),rowsSha=hash('rows'),controlSha=hash('control');
+ const intent={date,expectedSource:from,nextSource:to,reviewSha,reviewRef:{sha:reviewSha},policySha:hash('permit'),
+  controlSha,evidenceSha:hash('proof'),impacts:[{date,rowsSha}]};
+ const receipt={verified:true,source:to,reviewSha,publicationSha:hash('publication'),dates:[date]};
+ let journal=null,source=from,snapshot=false,allowed=true,pretendMissing=false,writes=0,valuations=0,reads=0;
+ const local=vm.createContext({_confirmedInputCanonical_:canonical});
+ vm.runInContext(readFileSync(new URL('./confirmed-dec17-staged-publication-runtime.gs.txt',import.meta.url),'utf8'),local);
+ const io={readJournal:()=>journal,writeJournal:v=>{journal=v;},
+  inspect:()=>({source,pending:false,singleWriter:true,controlSha}),
+  inspectCommit:()=>source===to&&!pretendMissing?receipt:null,
+  verifyAdmission:()=>allowed,canEvaluate:()=>allowed,
+  publish:()=>{writes++;source=to;},
+  readImpact:()=>{reads++;return {verified:true,source,publicationSha:receipt.publicationSha,
+   checks:[{date,state:snapshot?'VERIFIED':'PENDING',...(snapshot?{rowsSha}:{})}]};},
+  evaluate:()=>{valuations++;snapshot=true;},now:()=>1234};
+ const run=(phase,plan=intent)=>local._runJointScheduledOutcome734_(date,plan,{...io,phase}).outcome;
+ assert.equal(run('VERIFY'),'NO_EXISTING_PUBLICATION_NO_WRITE');
+ assert.equal(run('EVALUATE'),'NO_EXISTING_PUBLICATION_NO_WRITE');
+ allowed=false;
+ assert.equal(run('PUBLISH'),'ADMISSION_HELD_NO_WRITE');
+ allowed=true;
+ assert.equal(run('PUBLISH'),'PERSISTED_EVALUATION_REQUIRED');
+ assert.equal(writes,1);assert.equal(valuations,0);assert.equal(reads,0);
+ assert.equal(run('PUBLISH'),'PERSISTED_EVALUATION_REQUIRED');
+ assert.equal(writes,1);
+ assert.equal(run('VERIFY'),'IMPACT_PENDING_NO_WRITE');assert.equal(valuations,0);
+ allowed=false;
+ assert.equal(run('EVALUATE'),'COMMITTED_IMPACT_APPROVAL_REQUIRED');
+ allowed=true;
+ assert.equal(run('EVALUATE'),'EVALUATION_INVOKED_VERIFY_REQUIRED');
+ assert.equal(journal.state,'PERSISTED');assert.equal(valuations,1);
+ assert.equal(run('EVALUATE'),'EVALUATION_ALREADY_PRESENT_VERIFY_REQUIRED');
+ assert.equal(valuations,1);
+ assert.equal(run('VERIFY'),'VERIFIED_READBACK');
+ assert.equal(run('VERIFY'),'ALREADY_VERIFIED');
+ // A crash after the claim cannot be turned into a second write by PUBLISH.
+ journal={state:'STARTED',intent,claimedAt:1234};pretendMissing=true;
+ assert.equal(run('PUBLISH'),'WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION');
+ assert.equal(writes,1);
+ pretendMissing=false;
+ assert.equal(run('VERIFY'),'COMMIT_OBSERVED_JOURNAL_RECOVERY_REQUIRED_NO_WRITE');
+ assert.equal(journal.state,'STARTED');
+ assert.equal(run('EVALUATE'),'EVALUATION_ALREADY_PRESENT_VERIFY_REQUIRED');
+ assert.equal(writes,1);assert.equal(valuations,1);
+ assert.throws(()=>run('UNBOUND'),/PHASE/);
+});
+
+test('prepared publication handoff binds immutable review/readiness and exact dated rows',()=>{
+ const date='2026-12-17',from={sourceGeneration:9,manifestSha:hash('bound source')},to={sourceGeneration:10,manifestSha:hash('next source')};
+ const ref={sha:hash('review')},readiness={sha:hash('readiness')},policyRef={sha:hash('policy')},approval={sha:hash('approval')};
+ const seals={manifest:{sha:hash('manifest')},financial:{sha:hash('archive')}};
+ const rowsSha=hash('rows bytes'),impacts=[{date,rowsSha}],controlSha=hash('control'),candidateSha=hash('candidate'),impactSha=hash(canonical(impacts));
+ const binding={date,lane:'EXACT_DEC17_ARCHIVE_REPLAY_734',controlSha,candidateSha,impactSha,policyRef,
+  jointEvidenceRef:{sha:hash('evidence')},expectedSource:from,nextSource:to,executionApprovalRef:approval,archiveSealRefs:seals};
+ const review={policyApproval:binding,expiresAt:10000,operatingReadinessRef:readiness},ready={policyApproval:binding,date,source:to,expiresAt:10000,rowsSha};
+ const req={mode:'EXECUTE',publicationPhase:'PUBLISH',preparedReviewRef:ref,date,controlSha,policySha:policyRef.sha,
+  expectedSource:from,evidenceSha:candidateSha,impactSha,executionApprovalRef:approval,sealRefs:seals};
+ const policy={ref:policyRef,body:{date,expiresAt:10000,controlSha,candidateSha,impactSha,expectedSource:from,
+  backupManifestRef:seals.manifest,financialArchiveRef:seals.financial}};
+ let now=1,readyOverride=ready,reviewOverride=review;
+ const env={now:()=>now,hash};
+ const local=vm.createContext({_confirmedInputCanonical_:canonical,
+  fixtureRead:(_e,_c,r,k)=>{assert.equal(r.sha,k==='publication-review'?ref.sha:readiness.sha);return k==='publication-review'?reviewOverride:readyOverride;},
+  fixtureVerify:()=>true});
+ vm.runInContext(readFileSync(new URL('./confirmed-joint-recovery-operating-dec17.gs.txt',import.meta.url),'utf8')+'\n'+
+  readFileSync(new URL('./confirmed-dec17-staged-publication-runtime.gs.txt',import.meta.url),'utf8')+
+  '\n_readJointCashRecord734_=fixtureRead;_verifyJointCashRecord734_=fixtureVerify;',local);
+ const read=(r=req,s={pending:false,source:from})=>local._loadPreparedDec17PublicationIntent734_(env,{},r,policy,{sha:controlSha},s);
+ assert.equal(canonical(read().impacts),canonical(impacts));
+ assert.throws(()=>read({...req,publicationPhase:'EVALUATE'}),/PREPARED_REVIEW_SCOPE/);
+ assert.throws(()=>read(req,{pending:true,source:from}),/PREPARED_REVIEW_BINDING/);
+ readyOverride={...ready,rowsSha:hash('substitution')};
+ assert.throws(()=>read(),/PREPARED_ROWS_BINDING/);
+ readyOverride=ready;
+ reviewOverride={...review,expiresAt:0};assert.throws(()=>read(),/PREPARED_REVIEW_BINDING/);
+ reviewOverride=review;now=10000;assert.throws(()=>read(),/PREPARED_REVIEW_BINDING/);
+});
+
+test('the staged owner adapter refuses the old one-shot call and cross-route phase flags before any GAS access',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-dec17-staged-publication-runtime.gs.txt',import.meta.url),'utf8'),ctx);
+ const run=(req)=>ctx._ownerExecuteJointScheduledCashGas734_('runPortfolioMorningKrxBackfill0845',null,req);
+ const old={scope:'OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734',mode:'EXECUTE',date:'2026-12-17',freshDec17PublicationRef:{sha:'a'},policySha:'a',executionApprovalRef:{sha:'b'}};
+ assert.throws(()=>run(old),/PHASE_SCOPE/);
+ assert.throws(()=>run({...old,publicationPhase:'PUBLISH'}),/PHASE_SCOPE/);
+ assert.throws(()=>run({...old,publicationPhase:'VERIFY',preparedReviewRef:{sha:'c'}}),/PHASE_SCOPE/);
+ assert.throws(()=>run({publicationPhase:'EVALUATE'}),/PHASE_SCOPE/);
+});
