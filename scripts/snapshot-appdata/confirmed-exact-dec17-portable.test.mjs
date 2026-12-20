@@ -45,7 +45,7 @@ function fixture(edit={}){
  const policy=record('joint-cash-policy-734',{scope:'EXACT_SCHEDULED_KRX_NAV_KMB_JOINT_734',ownerApproved:true,
   expiresAt:acceptedAt+3e6,pilotRef:record('unattended-policy-734',{})});
  const job={kind:'NAV',code:'F00001',from:date,to:date};
- const plan=record('market-source-plan',{jobs:[{...job,handler:'runPortfolioMorningKrxBackfill0845',runDate:'2026-12-18',runDayStatus:'OPEN'}]});
+ const plan=record('market-source-plan',{ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',expiresAt:acceptedAt+90000,jobs:[{...job,handler:'runPortfolioMorningKrxBackfill0845',runDate:'2026-12-18',runDayStatus:'OPEN'}]});
  // Use the exact byte-addressed immutable shape, but no actual portfolio records.
  const replace=(r,v)=>{
   const object=objects.get(r.id);
@@ -783,15 +783,22 @@ test('recovery-only policy archives and restores the already-issued partial seal
  // keeping execution separate. Run against an isolated in-memory owner port.
  const issued=[];
  const ctx=s.f.ctx,root='confirmed_install_'+cfg.epoch+'_',expected={sha:renew};
- const liveEnv={...s.env,get:k=>k==='confirmed_install_config_v1'?JSON.stringify(cfg):
-  k===root+'control_ref'?JSON.stringify(expected):s.env.get(k),withUserLock:fn=>fn()};
+ const liveEnv={...s.env,now:()=>s.env.now(),get:k=>k==='confirmed_install_config_v1'?JSON.stringify(cfg):
+  k===root+'control_ref'?JSON.stringify(expected):
+  k===root+'market_source_plan_ref'?assert.fail('must not read the scheduled plan'):s.env.get(k),withUserLock:fn=>fn()};
  ctx._ownerControlRecordGasEnv1680_=()=>liveEnv;
  ctx._makeConfirmedInstalledOwnerPorts_=()=>({ownerIo:{withVerifiedReadFence:fn=>fn(),
   readOwnerControl:()=>({ownerVerified:true,routeActive:true,newWritersOpen:true,legacyExcluded:true}),
   openExternalBackup:()=>s.f.backup,readBackupPolicy:()=>({})}});
  ctx._makeConfirmedInputAuthority_=()=>({});ctx._confirmedInputGasPort_=()=>({});
- ctx._prepareJointScheduledLiveCandidate734_=(_e,_cfg,_a,x,d)=>{
-  assert.equal(x.sha,expected.sha);assert.equal(d,date);return s.candidate;
+ let builds=0;
+ ctx._prepareJointScheduledLiveCandidate734_=(_e,_cfg,_a,x,d,_backup,_review,policy)=>{
+  builds++;
+  assert.equal(x.sha,expected.sha);assert.equal(d,date);
+  assert.equal(policy.exactDec17ArchiveReplay,true);
+  assert.deepEqual(clone(policy.dec17PublicationArchiveRead),{date,planRef,expectedSource:source,expiresAt:approval.expiresAt});
+  assert.ok(s.env.now()>acceptedAt+90000);
+  return s.candidate;
  };
  ctx._jointDuePilotCashDates734_=(p,d)=>{assert.equal(d,'2026-12-18');return p.jobs.length?[date]:[];};
  ctx._makeDec17FreshPublicationPorts734_=()=>s.ports;
@@ -803,9 +810,19 @@ test('recovery-only policy archives and restores the already-issued partial seal
  assert.equal(actualIssued.executionRequest.mode,'EXECUTE');
  assert.equal(actualIssued.executionRequest.sealRefs.manifest.sha,result.refs.manifest.sha);
  assert.equal(ctx._ownerIssueDec17FreshPublicationGas734_({...approval,approvalReceipt:newReceipt}).reason,'SEPARATE_PUBLICATION_APPROVAL_REQUIRED');
- assert.equal(issued.length,2);
-
+ assert.equal(ctx._ownerIssueDec17FreshPublicationGas734_({...approval,planRef}).reason,'FRESH_PUBLICATION_REQUEST');
+ assert.equal(ctx._ownerIssueDec17FreshPublicationGas734_({...approval,manifestSha:digest('other archive')}).reason,'COMPLETED_BACKUP_BINDING');
+ const readOriginal=s.ports.readRecord;
+ s.ports.readRecord=(ref,kind)=>{
+  const v=readOriginal(ref,kind);
+  return kind==='joint-cash-evidence-734'?{...v,closeoutArchive:{archiveBasis:{planRef:{...planRef,sha:digest('wrong historical plan')}}}}:v;
+ };
+ assert.equal(ctx._ownerIssueDec17FreshPublicationGas734_(approval).reason,'ARCHIVED_MARKET_PLAN_BINDING');
+ s.ports.readRecord=readOriginal;
  s.env.now=()=>approval.expiresAt;
+ assert.equal(ctx._ownerIssueDec17FreshPublicationGas734_(approval).reason,'FRESH_PUBLICATION_REQUEST');
+ assert.equal(builds,1);
+ assert.equal(issued.length,2);
  assert.equal(verify(bound.approval),false);
 
  assert.deepEqual([...s.props.entries()],snapshot);

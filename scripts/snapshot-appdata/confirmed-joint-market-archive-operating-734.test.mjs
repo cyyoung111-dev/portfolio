@@ -28,7 +28,7 @@ test('operating archive manifest pins exactly nine functions without introducing
  const amendedDispatcher=decl(operating,'_prepareJointScheduledLiveCandidate734_')[0];
  assert.equal(hash(originalDispatcher),two[1].originalSha256);
  assert.equal(amendedDispatcher.replace(
-  " // Only the authenticated backup recovery permit may select a historical plan.\n const archive=direct&&policy?.exactDec17BackupRecovery===true?policy.body:null;\n",""
+  / \/\/ Backup permits[\s\S]*?const archive=direct[^\n]*;\n/,''
  ).replace('backup,io,direct,archive);','backup,io,direct);'),originalDispatcher);
  assert.ok(!amendedDispatcher.includes('_prepareJointYearEndCashCandidate734_'));
  assert.ok(market.includes('_prepareJointYearEndCashCandidate734_(env,cfg,captured.prior,date,backup,io,policy.body.draft)'));
@@ -81,18 +81,27 @@ test('operating domestic reader keeps held-code and row checks while reading the
  assert.throws(()=>read(),/RECEIPT/);
 });
 
-test('operating candidate threads historical access only from the authorized backup lane',()=>{
+test('operating candidate threads historical access only from distinct backup or manual publication lanes',()=>{
  const held={outcome:'HELD',publicationAuthorized:false},seen=[];
+ const source={sourceGeneration:9,manifestSha:hash('archived source')},now=20;
  const context=vm.createContext({_confirmedInputCanonical_:canonical,
-  stubRebind:(...args)=>{seen.push([args[8],args[9]]);return null;}, stubFinance:()=>null,
+  stubManifest:()=>({source}),stubRebind:(...args)=>{seen.push([args[8],args[9]]);return null;}, stubFinance:()=>null,
   stubPlain:()=>held});
  vm.runInContext(market+'\n'+operating+'\n_jointRebindReadPorts734_=stubRebind;'+
-  '_makeConfirmedFinancialCalculator_=stubFinance;_prepareJointScheduledCashCandidate734_=stubPlain;',context);
+  '_confirmedInputManifest_=stubManifest;_makeConfirmedFinancialCalculator_=stubFinance;_prepareJointScheduledCashCandidate734_=stubPlain;',context);
  const authority={io:{lock:f=>f(),readCommittedInputs:()=>({}),readState:()=>({rows:[]})}};
- const run=p=>context._prepareJointScheduledLiveCandidate734_({}, {epoch:'fixture'},authority,{},'2026-12-17',{},null,p);
+ const run=(p,date='2026-12-17')=>context._prepareJointScheduledLiveCandidate734_({now:()=>now}, {epoch:'fixture'},authority,{},date,{},null,p);
  const permit={scope:'OWNER_EXACT_DEC17_BACKUP_RECOVERY_734',date:'2026-12-17'};
  assert.deepEqual(plain(run(null)),held);
  assert.equal(run({exactDec17ArchiveReplay:true}).outcome,'HELD');
  assert.equal(run({exactDec17ArchiveReplay:true,exactDec17BackupRecovery:true,body:permit}).outcome,'HELD');
- assert.deepEqual(seen,[[false,null],[true,null],[true,permit]]);
+ const archive={date:'2026-12-17',expectedSource:source,planRef:{sha:hash('archived plan')},expiresAt:now+10};
+ const policy={exactDec17ArchiveReplay:true,dec17PublicationArchiveRead:archive};
+ assert.equal(run(policy).outcome,'HELD');
+ for(const p of [{...policy,exactDec17ArchiveReplay:false},{...policy,exactDec17BackupRecovery:true},
+  {...policy,dec17PublicationArchiveRead:{...archive,expiresAt:now}},
+  {...policy,dec17PublicationArchiveRead:{...archive,expectedSource:{...source,sourceGeneration:8}}}])
+  assert.throws(()=>run(p),/MANUAL_PUBLICATION_ARCHIVE_READ/);
+ assert.throws(()=>run(policy,'2026-12-18'),/MANUAL_PUBLICATION_ARCHIVE_READ/);
+ assert.deepEqual(seen,[[false,null],[true,null],[true,permit],[true,archive]]);
 });

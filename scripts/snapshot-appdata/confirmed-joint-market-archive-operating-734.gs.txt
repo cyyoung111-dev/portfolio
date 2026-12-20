@@ -115,8 +115,13 @@ function _prepareJointScheduledLiveCandidate734_(env,cfg,a,expected,date,backup,
   calculate:_makeConfirmedFinancialCalculator_()
  };
  const direct=policy?.exactDec17ArchiveReplay===true;
- // Only the authenticated backup recovery permit may select a historical plan.
- const archive=direct&&policy?.exactDec17BackupRecovery===true?policy.body:null;
+ // Backup permits and fresh manual publication use separate authority.
+ // The publication caller supplies only an already verified read context.
+ const publication=policy?.dec17PublicationArchiveRead;
+ if(publication!==undefined&&(!direct||policy.exactDec17BackupRecovery===true||date!=='2026-12-17'||
+    !_archivedMarketRecoveryStillApproved734_(env,_confirmedInputManifest_(captured.prior,env.hash).source,date,publication)))
+  throw Error('JOINT_DEC17_MANUAL_PUBLICATION_ARCHIVE_READ');
+ const archive=direct?(policy?.exactDec17BackupRecovery===true?policy.body:publication??null):null;
  const fallback=_jointRebindReadPorts734_(env,cfg,a,expected,captured,date,backup,io,direct,archive);
  if(fallback)return _prepareJointScheduledCashCandidate734_(env,cfg,captured.prior,date,backup,
   {...io,exactDec17ArchiveReplay:direct,verifyCloseoutContinuity:fallback.continuity},fallback.domestic,fallback.artifacts);

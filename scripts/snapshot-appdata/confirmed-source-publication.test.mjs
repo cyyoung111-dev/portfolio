@@ -2668,7 +2668,7 @@ for(const surface of ['prototype','pilot','operating-pilot'])test('exact Dec17 p
  const controlSha=hash('active control'),policySha=hash('existing policy'),evidenceSha=hash('exact data proof'),impactSha=hash('exact impact');
  const source={sourceGeneration:9,manifestSha:hash('verified current')},approval={sha:hash('separate owner approval')};
  const policy={ref:{sha:policySha},body:{expiresAt:now+3600000}};
- let state=null,stages=0,handoffs=0,asOwner=true,ready=true,natural=false,supplement=false;
+ let state=null,stages=0,handoffs=0,asOwner=true,ready=true,natural=false,supplement=false,expectedArchive=null;
  const props=k=>k==='confirmed_install_config_v1'?JSON.stringify(cfg):k.endsWith('control_ref')?JSON.stringify({sha:controlSha}):
    k.endsWith('market_source_plan_ref')?'{}':k.endsWith('joint_market734_'+day)&&state!==null?JSON.stringify(state):null;
  const local=vm.createContext({_confirmedInputCanonical_:canonical,
@@ -2682,6 +2682,8 @@ for(const surface of ['prototype','pilot','operating-pilot'])test('exact Dec17 p
   fixtureCandidate:(_e,_c,_a,_ctl,date,_backup,_review,v)=>{
    if(natural){assert.ok(!v?.exactDec17ArchiveReplay);return {outcome:'HELD',missing:[]};}
    assert.equal(v.exactDec17ArchiveReplay,true);
+   if(expectedArchive)assert.equal(v.dec17PublicationArchiveRead,expectedArchive);
+   else assert.equal(v.dec17PublicationArchiveRead,undefined);
    return ready?{outcome:'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED',date,controlSha,source,evidenceSha,impactSha,continuity:{mode},archiveSupplementPreviewOnly:supplement}:{outcome:'HELD',missing:[{kind:'F00001',reason:'SOURCE_RECEIPT_MISSING'}]};
   },
   fixtureStage:(_e,_c,p,candidate)=>{assert.equal(p.executionApprovalRef.sha,approval.sha);assert.equal(candidate.date,day);stages++;return {intent:{date:day}};},
@@ -2747,7 +2749,9 @@ for(const surface of ['prototype','pilot','operating-pilot'])test('exact Dec17 p
  assert.equal(verified,2);assert.equal(stages,2);assert.equal(handoffs,2);
 
  if(surface==='operating-pilot'){
-  const freshRef={sha:hash('separate fresh policy')},fresh={...policy,ref:freshRef,body:{...policy.body,planRef:{sha:hash('retained plan')}}};
+  const freshRef={sha:hash('separate fresh policy'),name:'portfolio-owner-'+cfg.epoch+'-joint-dec17-manual-publication-policy-734-fixture'},
+   fresh={...policy,ref:freshRef,body:{...policy.body,planRef:{sha:hash('retained plan')}}};
+  expectedArchive=fresh.body;
   const patch={freshDec17PublicationRef:freshRef,policySha:freshRef.sha,sealRefs:refs};
   local._jointCashPolicy734_=()=>{throw Error('EXPIRED_PILOT_MUST_NOT_RUN');};
   let admitted=false,calls=0;
@@ -2765,6 +2769,23 @@ for(const surface of ['prototype','pilot','operating-pilot'])test('exact Dec17 p
   assert.equal(calls,1);assert.equal(stages,2);assert.equal(handoffs,2);
   admitted=true;assert.equal(execute(patch).outcome,'SYNTHETIC_EXISTING_WRITER_HANDOFF');
   assert.equal(calls,2);assert.equal(stages,3);assert.equal(handoffs,3);
+  const replayPorts=local._makeConfirmedInstalledOwnerPorts_();
+  const review={data:{},evidence:{},policyApproval:{date:day,lane:mode,policyRef:freshRef,executionApprovalRef:approval,
+   candidateSha:evidenceSha,impactSha,expectedSource:source,nextSource:source,controlSha,archiveSealRefs:refs,archiveProofSha:hash('archive proof')}};
+  local._prepareJointScheduledLiveCandidate734_=(_e,_c,_a,_ctl,d,_backup,reviewSha,p)=>{
+   assert.equal(d,day);assert.equal(reviewSha,'replay fixture');assert.equal(p.dec17PublicationArchiveRead,expectedArchive);
+   return {outcome:'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED',evidenceSha,impactSha,nextSource:source,data:{},evidence:{},
+    archiveSupplementPreviewOnly:supplement,continuity:{mode,proofSha:review.policyApproval.archiveProofSha}};
+  };
+  local._verifyDec17FreshPublicationAdmission734_=(_env,_cfg,_a,_ctl,_b,fence,_ports,request,_p,p,ref)=>{
+   assert.equal(p,fresh);assert.equal(ref.sha,'replay fixture');assert.equal(request.executionApprovalRef,approval);
+   return fence(()=>admitted);
+  };
+  const replay=()=>local._verifyJointCashActiveReplay734_({now:()=>now},cfg,{}, {sha:controlSha},review,{sha:'replay fixture'},replayPorts);
+  assert.equal(replay().evidenceSha,evidenceSha);
+  admitted=false;assert.throws(replay,/ARCHIVE_BACKUP_ADMISSION_REQUIRED/);
+  supplement=false;assert.throws(replay,/MANUAL_ARCHIVE_REQUIRED/);
+  assert.equal(stages,3);assert.equal(handoffs,3);
  }
 });
 
