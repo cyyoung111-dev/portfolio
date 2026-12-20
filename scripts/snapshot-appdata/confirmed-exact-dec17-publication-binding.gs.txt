@@ -4,6 +4,50 @@
 // Select the immutable market plan from the completed backup's evidence, not
 // the mutable scheduled pointer or a caller-selected plan. The old seal is
 // provenance only; the read window belongs to the new publication request.
+// Archive proof is never an execution grant. Manual proof is issued only
+// after immutable backup binding; execution callers load their own policy.
+function _qualifyDec17PublicationArchiveRead734_(env,cfg,archive){
+ const c=_confirmedInputCanonical_,same=(a,b)=>a!=null&&b!=null&&c(a)===c(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const at=env.now();
+ if(!archive||!['OWNER_EXACT_DEC17_PUBLICATION_ARCHIVE_READ_734','OWNER_EXACT_DEC17_MANUAL_PUBLICATION_734'].includes(archive.scope)||
+    archive.date!=='2026-12-17'||archive.manualOnly!==true||archive.ownerApproved!==true||env.projectId()!==cfg.projectId||
+    ![at,archive.approvedAt,archive.expiresAt].every(Number.isSafeInteger)||archive.approvedAt>at||
+    archive.approvedAt<Date.parse('2026-12-20T00:00:00+09:00')||archive.expiresAt<=at||
+    archive.expiresAt-archive.approvedAt>20*60000||
+    !/^issue734-comment-[0-9]{6,15}$/.test(archive.approvalReceipt||'')||
+    ![archive.financialBasisSha,archive.impactSha,archive.planRef?.sha,archive.backupManifestRef?.sha,
+      archive.backupSealRef?.sha,archive.financialArchiveRef?.sha].every(hex)||archive.planSha!==archive.planRef.sha)
+  return false;
+ const key='confirmed_install_'+cfg.epoch+'_joint_dec17_backup_basis_'+archive.financialBasisSha;
+ const raw=env.get(key),saved=JSON.parse(raw||'null'),done=JSON.parse(env.get(key+'_archived_completion')||'null');
+ return saved?.status==='BACKUP_ONLY_STARTED'&&saved.date===archive.date&&saved.financialBasisSha===archive.financialBasisSha&&
+  saved.impactSha===archive.impactSha&&same(saved.expectedSource,archive.expectedSource)&&
+  saved.backupOnlyReceipt!==archive.approvalReceipt&&done?.status==='VERIFIED_ARCHIVAL_BACKUP_ONLY'&&
+  done.startedSha===env.hash(raw)&&same(done.sealRef,archive.backupSealRef)&&
+  same(done.refs?.manifest,archive.backupManifestRef)&&same(done.refs?.financial,archive.financialArchiveRef);
+}
+
+// Historical eligibility uses the exact archived jobs, not the regular
+// schedule's consecutive-next-morning selector. Provider/RAW evidence and
+// observed-at checks still run in the independent exact-date readers.
+function _dec17PublicationArchivedPlanMatches734_(plan,date){
+ const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&
+  Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(date!=='2026-12-17'||plan?.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY'||
+    !Number.isSafeInteger(plan.expiresAt)||!Array.isArray(plan.jobs))return false;
+ const close=plan.jobs.filter(j=>j?.kind==='CLOSE'&&j.handler==='runDailyPortfolioClose1900'&&
+  j.runDayStatus==='OPEN'&&j.runDate===date&&j.targetDate===date);
+ if(close.length!==1||close[0].session?.date!==date||close[0].session?.verified!==true||
+    !hex(close[0].calendarEvidenceSha))return false;
+ return ['F00001','F00002'].every(code=>{
+  const hits=plan.jobs.filter(j=>j?.kind==='NAV'&&j.handler==='runPortfolioMorningKrxBackfill0845'&&
+   j.runDayStatus==='OPEN'&&j.code===code&&j.from===date&&j.to===date);
+  return hits.length===1&&day(hits[0].runDate)&&hits[0].runDate>date&&
+   Array.isArray(hits[0].closed)&&!hits[0].closed.includes(date)&&hex(hits[0].calendarEvidenceSha);
+ });
+}
 function _resolveDec17PublicationArchiveRead734_(env,cfg,request,ports){
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const date='2026-12-17',scope='OWNER_EXACT_DEC17_ARCHIVE_REPLAY_WRITE_734',now=env.now();
@@ -44,11 +88,14 @@ function _resolveDec17PublicationArchiveRead734_(env,cfg,request,ports){
  if(!hex(planRef?.sha)||!same(planRef,permit.planRef)||!same(planRef,completed.planRef)||
     !same(evidence.source,request.expectedSource))return {reason:'ARCHIVED_MARKET_PLAN_BINDING'};
  const plan=ports.readRecord(planRef,'market-source-plan');
- if(plan?.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY'||!Number.isSafeInteger(plan.expiresAt)||
-    !_jointDuePilotCashDates734_(plan,'2026-12-18').includes(date))return {reason:'ARCHIVED_MARKET_PLAN_BINDING'};
+ if(!_dec17PublicationArchivedPlanMatches734_(plan,date))return {reason:'ARCHIVED_MARKET_PLAN_SCOPE'};
  if(env.now()>=request.expiresAt||env.get(key)!==startedRaw||env.get(key+'_archived_completion')!==doneRaw)
   return {reason:'BINDING_DRIFT'};
- return {archive:{date,planRef,expectedSource:request.expectedSource,expiresAt:request.expiresAt}};
+ const archive={scope:'OWNER_EXACT_DEC17_PUBLICATION_ARCHIVE_READ_734',manualOnly:true,ownerApproved:true,date,planRef,
+  planSha:planRef.sha,expectedSource:request.expectedSource,approvedAt:request.approvedAt,expiresAt:request.expiresAt,
+  approvalReceipt:request.approvalReceipt,financialBasisSha:request.financialBasisSha,impactSha:request.impactSha,
+  backupSealRef:done.sealRef,backupManifestRef:done.refs.manifest,financialArchiveRef:done.refs.financial};
+ return _qualifyDec17PublicationArchiveRead734_(env,cfg,archive)?{archive}:{reason:'ARCHIVED_PUBLICATION_SCOPE'};
 }
 function _bindExactDec17FreshPublicationApproval734_(env,cfg,candidate,request,ports){
  const hold=reason=>({outcome:'JOINT_DEC17_PUBLICATION_BINDING_HELD_NO_WRITE',reason,
@@ -142,7 +189,7 @@ function _readDec17FreshManualPolicy734_(env,cfg,ref,approvalRef,at,active){
  if(policySha!==ref.sha||!_checkDec17FreshManualPolicy734_(policy,approval,at)||
     at>env.now()||active&&env.now()>=policy.expiresAt)throw Error('JOINT_DEC17_MANUAL_PUBLICATION_POLICY');
  const plan=_readJointCashRecord734_(env,cfg,policy.planRef,'market-source-plan');
- if(!_jointDuePilotCashDates734_(plan,'2026-12-18').includes(policy.date))throw Error('JOINT_DEC17_MANUAL_PUBLICATION_PLAN');
+ if(!_dec17PublicationArchivedPlanMatches734_(plan,policy.date))throw Error('JOINT_DEC17_MANUAL_PUBLICATION_PLAN');
  return {ref,body:policy,approval};
 }
 function _makeDec17FreshPublicationPorts734_(env,cfg,a,expected,backup,withFence,ownerIo,reviewRef=null){
@@ -204,14 +251,17 @@ function _ownerIssueDec17FreshPublicationGas734_(request){
    financialWrite:false,writerInvoked:false};
   const candidate=_prepareJointScheduledLiveCandidate734_(env,cfg,a,expected,'2026-12-17',backup,null,
    {exactDec17ArchiveReplay:true,dec17PublicationArchiveRead:selected.archive});
+  if(candidate?.outcome&&candidate.outcome!=='JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED')
+   return {outcome:'JOINT_DEC17_PUBLICATION_BINDING_HELD_NO_WRITE',reason:'ARCHIVED_CANDIDATE_HELD',
+    missingKinds:(candidate.missing||[]).map(v=>({kind:v.kind,reason:v.reason})),financialWrite:false,writerInvoked:false};
   if(_confirmedInputCanonical_(candidate?.closeoutArchive?.archiveBasis?.planRef??null)!==
      _confirmedInputCanonical_(selected.archive.planRef))return {outcome:'JOINT_DEC17_PUBLICATION_BINDING_HELD_NO_WRITE',
-    reason:'ARCHIVED_MARKET_PLAN_BINDING',financialWrite:false,writerInvoked:false};
+    reason:'ARCHIVED_CANDIDATE_PLAN_BINDING',financialWrite:false,writerInvoked:false};
   const bound=_bindExactDec17FreshPublicationApproval734_(env,cfg,candidate,request,archivePorts);
   if(bound.outcome!=='JOINT_DEC17_FRESH_PUBLICATION_APPROVAL_BOUND_NOT_ISSUED')return bound;
   const planRef=candidate.closeoutArchive.archiveBasis.planRef,policy=_makeDec17FreshManualPolicy734_(bound.approval,planRef);
   if(!_checkDec17FreshManualPolicy734_(policy,bound.approval,env.now())||
-     !_jointDuePilotCashDates734_(_readJointCashRecord734_(env,cfg,planRef,'market-source-plan'),'2026-12-18').includes('2026-12-17'))
+     !_dec17PublicationArchivedPlanMatches734_(_readJointCashRecord734_(env,cfg,planRef,'market-source-plan'),policy.date))
    throw Error('JOINT_DEC17_MANUAL_PUBLICATION_SCOPE');
   const refs=withFence(()=>{
    if(env.now()>=policy.expiresAt||_confirmedInputCanonical_(JSON.parse(env.get(root+'control_ref')||'null'))!==

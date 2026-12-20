@@ -208,6 +208,27 @@ function _ownerIssueExactDec17RecoveryPolicyGas734_(approval){
  });
 }
 
+// A fresh approved owner call can reconcile its own exact earlier attempt,
+// never create a second intent or republish an uncertain write.
+function _matchDec17PublicationJournal734_(env,cfg,request,policy,expected,state,saved){
+ const c=_confirmedInputCanonical_,same=(a,b)=>a!=null&&b!=null&&c(a)===c(b),j=saved?.intent,h=policy?.body;
+ if(!j||!h||!['STARTED','PERSISTED','VERIFIED_READBACK'].includes(saved.state)||request.mode!=='EXECUTE'||
+    request.date!=='2026-12-17'||j.date!==request.date||h.date!==request.date||env.now()>=h.expiresAt||
+    expected?.sha!==h.controlSha||request.controlSha!==h.controlSha||j.controlSha!==h.controlSha||
+    j.policySha!==policy.ref.sha||request.policySha!==policy.ref.sha||j.reviewSha!==j.reviewRef?.sha||
+    request.evidenceSha!==h.candidateSha||request.impactSha!==h.impactSha||
+    !same(request.expectedSource,h.expectedSource)||!same(j.expectedSource,h.expectedSource)||
+    !same(request.sealRefs,{manifest:h.backupManifestRef,financial:h.financialArchiveRef})||
+    state.pending!==false||(!same(state.source,j.expectedSource)&&!same(state.source,j.nextSource))||
+    (saved.state!=='STARTED'&&!same(state.source,j.nextSource)))return false;
+ const review=_readJointCashRecord734_(env,cfg,j.reviewRef,'publication-review'),a=review?.policyApproval;
+ return a?.date===j.date&&a.controlSha===h.controlSha&&a.candidateSha===h.candidateSha&&a.impactSha===h.impactSha&&
+  a.jointEvidenceRef?.sha===j.evidenceSha&&same(a.policyRef,policy.ref)&&
+  same(a.executionApprovalRef,request.executionApprovalRef)&&same(a.archiveSealRefs,request.sealRefs)&&
+  same(a.expectedSource,j.expectedSource)&&same(a.nextSource,j.nextSource)&&
+  _verifyJointCashRecord734_(env,cfg,review,true)===true;
+}
+
 function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
  const recovery=handler==='runPendingTradeSnapshotRebuild',direct=manual?.scope==='OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734';
  if(!recovery&&handler!=='runPortfolioMorningKrxBackfill0845')return null;
@@ -234,6 +255,9 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
   if(!expected)return {outcome:'JOINT_CASH_HELD_NO_CONTROL'};
   const state=readBeforeAnyWrite(()=>a.inspect());
   if(state.pending!==false)return {outcome:'JOINT_CASH_HELD_PENDING'};
+  const freshKey=root+'joint_market734_2026-12-17';
+  const freshJournalRaw=fresh?env.get(freshKey):null;
+  let freshReadback=false,readbackIntent=null;
   const withFence=fn=>ports.ownerIo.withVerifiedReadFence(()=>{
    const ctl=ports.ownerIo.readOwnerControl();
    if(ctl.ownerVerified!==true||!ctl.routeActive||!ctl.newWritersOpen||!ctl.legacyExcluded)throw Error('JOINT_CASH_CLOCK_FENCE');
@@ -245,6 +269,11 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
     if(exactBackup){
      if(!same(state.source,policy.body.expectedSource)||env.now()>=policy.body.expiresAt)
       throw Error('JOINT_DEC17_RECOVERY_SOURCE_OR_WINDOW');
+    }
+    else if(fresh&&freshJournalRaw!==null){
+     const saved=JSON.parse(freshJournalRaw);
+     freshReadback=_matchDec17PublicationJournal734_(env,cfg,manual,policy,expected,state,saved);
+     if(freshReadback)readbackIntent=saved.intent;
     }
     else if(direct)_assertManualJointDec17Request734_(manual.mode==='PREPARE_SEAL'?{...manual,mode:'INSPECT'}:manual,env.now(),state,expected,policy);
     else _assertManualJointDec1516Request734_(manual,env.now(),state,expected,policy);
@@ -265,7 +294,9 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
   if(!target)return {outcome:'JOINT_CASH_AWAITING_APPROVED_NAV_DATE'};
   const key=root+'joint_market734_'+target,journal=()=>JSON.parse(env.get(key)||'null');
   if(manual){
-   if(attempted.length||journal()!==null||target!==manual.date)
+   const resumeOnly=freshReadback&&target===manual.date&&env.get(freshKey)===freshJournalRaw&&
+    attempted.every(d=>d===target);
+   if(!resumeOnly&&(attempted.length||journal()!==null||target!==manual.date||freshJournalRaw!==null))
     return {outcome:direct?'JOINT_DEC17_SEQUENCE_HELD':'JOINT_DEC1516_SEQUENCE_HELD',date:manual.date};
    if(manual.date==='2026-12-16'){
     const first=JSON.parse(env.get(root+'joint_market734_2026-12-15')||'null');
@@ -276,6 +307,7 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
   }
   let intent=null;
   if(journal()===null){
+   if(freshReadback)return {outcome:'JOINT_DEC17_SEQUENCE_HELD',date:target};
    if(recovery)return null;
    if(manual&&[target,today].some(d=>[
     env.get(root+'rolling734_'+d+'_runDailyPortfolioClose1900'),
@@ -353,7 +385,8 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
    return impact?.sourceReviewSha===j.reviewSha?{...impact,reviewSha:impact.sourceReviewSha,verified:true}:null;
   });
   const result=_runJointScheduledOutcome734_(target,intent,{
-   readJournal:journal,writeJournal:v=>{const raw=JSON.stringify(v);env.set(key,raw);if(env.get(key)!==raw)throw Error('JOINT_CASH_JOURNAL');},
+   readJournal(){const v=journal();if(freshReadback&&(!v||!same(v.intent,readbackIntent)))throw Error('JOINT_DEC17_MANUAL_READBACK_JOURNAL_DRIFT');return v;},
+   writeJournal:v=>{const raw=JSON.stringify(v);env.set(key,raw);if(env.get(key)!==raw)throw Error('JOINT_CASH_JOURNAL');},
    inspect(){const v=a.inspect();return {source:v.source,pending:v.pending,singleWriter:true,controlSha:JSON.parse(env.get(root+'control_ref')||'null')?.sha};},
    inspectCommit:findImpact,
    verifyAdmission:j=>{
@@ -367,6 +400,7 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
     return !fresh||(env.now()<policy.body.expiresAt&&j.policySha===policy.ref.sha);
    },
    publish(j){
+    if(freshReadback)throw Error('JOINT_DEC17_MANUAL_READBACK_CANNOT_PUBLISH');
     const linked=_ownerIssueReviewedPublication1680_(locked,a,expected,j.reviewRef,_makeConfirmedFinancialCalculator_());
     if(linked.outcome!=='LINKED'||linked.linked!==true)throw Error('JOINT_CASH_LINK');
     const result=_publishConfirmedReviewedInputs_(a,_makeConfirmedInstalledOwnerPorts_(locked).ownerIo);

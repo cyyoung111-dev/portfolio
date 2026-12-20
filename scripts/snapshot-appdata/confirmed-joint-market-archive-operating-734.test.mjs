@@ -105,3 +105,20 @@ test('operating candidate threads historical access only from distinct backup or
  assert.throws(()=>run(policy,'2026-12-18'),/MANUAL_PUBLICATION_ARCHIVE_READ/);
  assert.deepEqual(seen,[[false,null],[true,null],[true,permit],[true,archive]]);
 });
+
+test('integrated Dec17 selective patch pins only the eight changed operational functions',()=>{
+ const plan=JSON.parse(read('confirmed-dec17-publication-integrated-selective-734.json'));
+ assert.equal(plan.installed,false);
+ assert.equal(plan.liveSourceMustMatch,true);
+ assert.equal(plan.readbackCannotRepublish,true);
+ assert.equal(plan.functions.length,8);
+ assert.equal(new Set(plan.functions.map(x=>x.name)).size,8);
+ assert.deepEqual(plan.functions.filter(x=>x.expectedPreviousCandidateSha256===null).map(x=>x.name),
+  ['_qualifyDec17PublicationArchiveRead734_','_dec17PublicationArchivedPlanMatches734_','_matchDec17PublicationJournal734_']);
+ for(const x of plan.functions){
+  const functions=decl(read(x.candidateFile),x.name);
+  assert.equal(functions.length,1);
+  assert.equal(hash(functions[0]),x.candidateSha256);
+  if(x.expectedPreviousCandidateSha256!==null)assert.match(x.expectedPreviousCandidateSha256,/^[0-9a-f]{64}$/);
+ }
+});

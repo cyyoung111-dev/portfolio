@@ -2547,7 +2547,7 @@ for(const [label,mut,reason] of [
 
 test('exact Dec17 anchor uses the archived original and actual predecessor journal, not a fabricated midnight flag',()=>{
  const read=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8'), local=vm.createContext({});
- vm.runInContext(read('independent-writer-gate')+'\n'+read('confirmed-input-manifest')+'\n'+read('confirmed-source-publication'),local);
+ vm.runInContext(read('independent-writer-gate')+'\n'+read('confirmed-input-manifest')+'\n'+read('confirmed-source-publication')+'\n'+read('confirmed-exact-dec17-publication-binding'),local);
  const target='2026-12-17',previous='2026-12-16',cfg={epoch:'synthetic',projectId:'test-project',cloudAppId:'test-app',packageSha:hash('package')};
  const old=fixture().initial, current=clone(old);current.generation++;
  const from=manifest(old).source,to=manifest(current).source,controlSha=hash('control'),previousRows=[[previous,'verified row']];
@@ -2589,6 +2589,31 @@ test('exact Dec17 anchor uses the archived original and actual predecessor journ
  assert.equal(openArchived(permit,false),null);
  assert.equal(openArchived({...permit,mode:'EXECUTE'}),null);
  assert.equal(openArchived({...permit,expiresAt:now}),null);
+ const basis=hash('sealed basis'),impact=hash('sealed rows'),seal={sha:hash('sealed review')},
+  manifestRef={sha:hash('verified manifest')},financialRef={sha:hash('verified financial')};
+ const historical={status:'BACKUP_ONLY_STARTED',date:target,expectedSource:to,financialBasisSha:basis,
+  impactSha:impact,backupOnlyReceipt:'issue734-comment-7000111'};
+ const key=root+'joint_dec17_backup_basis_'+basis;
+ p[key]=JSON.stringify(historical);
+ const completed={status:'VERIFIED_ARCHIVAL_BACKUP_ONLY',startedSha:hash(p[key]),sealRef:seal,
+  refs:{manifest:manifestRef,financial:financialRef}};
+ p[key+'_archived_completion']=JSON.stringify(completed);
+ const typed={scope:'OWNER_EXACT_DEC17_PUBLICATION_ARCHIVE_READ_734',manualOnly:true,ownerApproved:true,date:target,
+  approvalReceipt:'issue734-comment-7000222',approvedAt:now,expiresAt:now+30000,expectedSource:to,planRef,planSha:planRef.sha,
+  financialBasisSha:basis,impactSha:impact,backupSealRef:seal,backupManifestRef:manifestRef,financialArchiveRef:financialRef};
+ for(const ctx of [typed,{...typed,scope:'OWNER_EXACT_DEC17_MANUAL_PUBLICATION_734'}]){
+  const recovered=openArchived(ctx);
+  assert.equal(recovered?.anchor.mode,'EXACT_DEC17_ARCHIVE_REPLAY_734');
+  assert.equal(recovered?.stable(),true);
+  for(const invalid of [{scope:'WRONG'},{ownerApproved:false},{approvalReceipt:historical.backupOnlyReceipt},
+   {backupManifestRef:{sha:hash('other manifest')}},{planSha:hash('other plan')},{expectedSource:from},{expiresAt:now}]){
+   assert.equal(openArchived({...ctx,...invalid}),null);
+  }
+  p[key+'_archived_completion']=JSON.stringify({...completed,status:'UNVERIFIED'});
+  assert.equal(recovered.stable(),false);
+  assert.equal(openArchived(ctx),null);
+  p[key+'_archived_completion']=JSON.stringify(completed);
+ }
  now=permit.expiresAt;assert.equal(recovered.stable(),false);
  now=Date.parse('2026-12-18T18:25:00+09:00');p[root+'market_source_plan_ref']=JSON.stringify(planRef);
  assert.equal(open(true,null),null);
@@ -2970,4 +2995,75 @@ for(const surface of ['prototype','operating-pilot'])test('fresh Dec17 permits c
  assert.equal(prep,0);
  assert.equal(run(request).outcome,'JOINT_DEC17_BACKUP_SEAL_VERIFIED_NO_FINANCIAL_WRITE');
  assert.equal(prep,1);assert.equal(financialCalls,0);assert.ok(fences>0&&policyReads>0&&candidateCalls>0);
+});
+
+test('verified Dec17 claim resumes evaluation/readback without another publication, with exact immutable review',()=>{
+ const read=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
+ const date='2026-12-17',now=Date.parse('2026-12-20T22:00:00+09:00');
+ const from={sourceGeneration:9,manifestSha:hash('confirmed preceding financial input')};
+ const to={sourceGeneration:10,manifestSha:hash('published confirmed input')};
+ const policyRef={sha:hash('owner approved immutable manual policy')};
+ const executionApprovalRef={sha:hash('owner approved execution binding')};
+ const manifest={sha:hash('completed backup manifest')},financial={sha:hash('completed financial backup')};
+ const bound={date,expiresAt:now+60000,controlSha:hash('active control'),candidateSha:hash('candidate evidence'),
+  impactSha:hash('exact valuation rows'),expectedSource:from,backupManifestRef:manifest,financialArchiveRef:financial};
+ const request={mode:'EXECUTE',date,controlSha:bound.controlSha,policySha:policyRef.sha,expectedSource:from,
+  evidenceSha:bound.candidateSha,impactSha:bound.impactSha,executionApprovalRef,sealRefs:{manifest,financial}};
+ const intent={date,policySha:policyRef.sha,reviewRef:{sha:hash('published review')},reviewSha:hash('published review'),
+  evidenceSha:hash('joint evidence'),controlSha:bound.controlSha,expectedSource:from,nextSource:to,impacts:[{date,rowsSha:bound.impactSha}]};
+ const proof={policyApproval:{date,policyRef,controlSha:bound.controlSha,candidateSha:bound.candidateSha,impactSha:bound.impactSha,
+  expectedSource:from,nextSource:to,jointEvidenceRef:{sha:intent.evidenceSha},executionApprovalRef,archiveSealRefs:request.sealRefs}};
+ let verify=0,publicationWrites=0,evaluations=0,tick=now,rowState='PENDING';
+ const env={now:()=>tick};
+ const local=vm.createContext({_confirmedInputCanonical_:canonical,readFixture:()=>proof,verifyFixture:()=>{verify++;return true;}});
+ vm.runInContext(read('confirmed-source-publication')+'\n'+read('confirmed-joint-recovery-operating-dec17')+
+  '\n_readJointCashRecord734_=readFixture;_verifyJointCashRecord734_=verifyFixture;',local);
+ const ctl={sha:bound.controlSha},policy={ref:policyRef,body:bound},status={pending:false,singleWriter:true,source:to,controlSha:ctl.sha};
+ let journal={state:'STARTED',intent,claimedAt:now-1000};
+ const match=(r=request,p=policy,s=status,j=journal)=>local._matchDec17PublicationJournal734_(env,{},r,p,ctl,s,j);
+ assert.equal(match(),true);
+ assert.equal(match({...request,controlSha:hash('stale')}),false);
+ assert.equal(match({...request,sealRefs:{manifest,financial:{sha:hash('different')}}}),false);
+ assert.equal(match(request,policy,{...status,pending:true}),false);
+ tick=bound.expiresAt;assert.equal(match(),false);tick=now;
+ const published={verified:true,source:to,reviewSha:intent.reviewSha,publicationSha:hash('committed manifest'),dates:[date]};
+ let committed=false;
+ const ports={readJournal:()=>journal,writeJournal:x=>{journal=x;},inspect:()=>status,
+  inspectCommit:()=>committed?published:null,verifyAdmission:()=>assert.fail('no new admission on readback'),
+  readImpact:()=>({verified:true,source:to,publicationSha:published.publicationSha,
+   checks:[{date,state:rowState,...(rowState==='VERIFIED'?{rowsSha:bound.impactSha}:{})}]}),
+  publish:()=>{publicationWrites++;assert.fail('must not republish');},
+  canEvaluate:()=>tick<bound.expiresAt,evaluate:()=>{evaluations++;rowState='VERIFIED';},now:env.now};
+ assert.equal(local._runJointScheduledOutcome734_(date,null,ports).outcome,'WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION');
+ committed=true;
+ tick=bound.expiresAt;
+ assert.equal(local._runJointScheduledOutcome734_(date,null,ports).outcome,'COMMITTED_IMPACT_APPROVAL_REQUIRED');
+ assert.equal(journal.state,'PERSISTED');
+ assert.equal(evaluations,0);
+ tick=now;
+ assert.equal(match(),true);
+ assert.equal(local._runJointScheduledOutcome734_(date,null,ports).outcome,'VERIFIED_READBACK');
+ assert.equal(local._runJointScheduledOutcome734_(date,null,ports).outcome,'ALREADY_VERIFIED');
+ assert.equal(publicationWrites,0);
+ assert.equal(evaluations,1);
+ assert.equal(verify,2);
+});
+
+test('archived plan accepts exact dated jobs without changing the 12/18 scheduler eligibility',()=>{
+ const read=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
+ const c=vm.createContext({});
+ vm.runInContext(read('confirmed-source-publication')+'\n'+read('confirmed-exact-dec17-publication-binding'),c);
+ const date='2026-12-17',next='2026-12-18';
+ const close={kind:'CLOSE',handler:'runDailyPortfolioClose1900',runDayStatus:'OPEN',targetDate:date,runDate:date,
+  session:{date,verified:true},calendarEvidenceSha:hash('verified session')};
+ const nav=['F00001','F00002'].map(code=>({kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',code,from:date,to:date,
+  runDayStatus:'OPEN',runDate:next,closed:[],calendarEvidenceSha:hash('verified publication calendar '+code)}));
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',expiresAt:Date.parse(next+'T23:59:00+09:00'),jobs:[close,...nav]};
+ assert.equal(c._dec17PublicationArchivedPlanMatches734_(plan,date),true);
+ assert.deepEqual(clone(c._jointDuePilotCashDates734_(plan,next)),[date]);
+ assert.equal(c._dec17PublicationArchivedPlanMatches734_({...plan,jobs:[close,nav[0],{...nav[1],runDate:'2026-12-21'}]},date),true);
+ assert.deepEqual(clone(c._jointDuePilotCashDates734_({...plan,jobs:[close,nav[0],{...nav[1],runDate:'2026-12-21'}]},next)),[]);
+ assert.equal(c._dec17PublicationArchivedPlanMatches734_({...plan,jobs:[close,nav[0],{...nav[1],closed:[date]}]},date),false);
+ assert.equal(c._dec17PublicationArchivedPlanMatches734_({...plan,jobs:[close,...nav,nav[0]]},date),false);
+ assert.equal(c._dec17PublicationArchivedPlanMatches734_(plan,next),false);
 });

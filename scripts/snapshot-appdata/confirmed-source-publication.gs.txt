@@ -5387,9 +5387,11 @@ function _openJointGenerationRebind734_(env,cfg,prior,date,backup,before,source,
  if(!old||same(old.source,source))return null;
  const continuityPin=get('joint_auto_closeout_'+date+'_continuity'),w=JSON.parse(continuityPin||'null');
  const planPin=get('market_source_plan_ref'),planRef=archive?archive.planRef:JSON.parse(planPin||'null');
- if(archive&&(!direct||archive.scope!=='OWNER_EXACT_DEC17_BACKUP_RECOVERY_734'||archive.ownerApproved!==true||
-    !['INSPECT','PREPARE_SEAL'].includes(archive.mode)||
-    !_archivedMarketRecoveryStillApproved734_(env,source,date,archive)))return null;
+ const authorizedArchive=()=>!archive||(direct&&_archivedMarketRecoveryStillApproved734_(env,source,date,archive)&&
+  ((archive.scope==='OWNER_EXACT_DEC17_BACKUP_RECOVERY_734'&&archive.ownerApproved===true&&
+    ['INSPECT','PREPARE_SEAL'].includes(archive.mode))||
+   (typeof _qualifyDec17PublicationArchiveRead734_==='function'&&_qualifyDec17PublicationArchiveRead734_(env,cfg,archive))));
+ if(!authorizedArchive())return null;
  const prev=verifiedPredecessor;
  const priorJournalPin=direct?get('joint_market734_2026-12-16'):null;
  if(before.pending!==false||before.singleWriter!==true||before.priorAttempt!=='NOT_STARTED'||
@@ -5430,7 +5432,7 @@ function _openJointGenerationRebind734_(env,cfg,prior,date,backup,before,source,
     !same(_confirmedInputManifest_(archivePrior,env.hash).source,old.source)||
     !['ledger','fundUnits','referenceData'].every(k=>prior.inputs[k].contentSha===archivePrior.inputs[k].contentSha))return null;
  const stable=()=>get('joint_auto_closeout_'+date)===oldPin&&get('joint_auto_closeout_'+date+'_continuity')===continuityPin&&
-   (archive?_archivedMarketRecoveryStillApproved734_(env,source,date,archive):get('market_source_plan_ref')===planPin)&&
+   (archive?authorizedArchive():get('market_source_plan_ref')===planPin)&&
    read('control_ref')?.sha===before.controlSha&&(!direct||get('joint_market734_2026-12-16')===priorJournalPin);
  if(!stable())return null;
  const archiveBasis=direct?{date,archiveRef:old.archiveRef,inputRef:i,planRef,predecessor:prev,

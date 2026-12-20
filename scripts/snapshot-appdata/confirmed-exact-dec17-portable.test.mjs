@@ -45,7 +45,11 @@ function fixture(edit={}){
  const policy=record('joint-cash-policy-734',{scope:'EXACT_SCHEDULED_KRX_NAV_KMB_JOINT_734',ownerApproved:true,
   expiresAt:acceptedAt+3e6,pilotRef:record('unattended-policy-734',{})});
  const job={kind:'NAV',code:'F00001',from:date,to:date};
- const plan=record('market-source-plan',{ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',expiresAt:acceptedAt+90000,jobs:[{...job,handler:'runPortfolioMorningKrxBackfill0845',runDate:'2026-12-18',runDayStatus:'OPEN'}]});
+ const marketJobs=[{kind:'CLOSE',handler:'runDailyPortfolioClose1900',runDate:date,targetDate:date,runDayStatus:'OPEN',
+  session:{date,verified:true},calendarEvidenceSha:hash('decision calendar')},
+  ...['F00001','F00002'].map(code=>({...job,code,handler:'runPortfolioMorningKrxBackfill0845',runDate:'2026-12-18',
+   runDayStatus:'OPEN',closed:[],calendarEvidenceSha:hash('nav calendar '+code)}))];
+ const plan=record('market-source-plan',{ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',expiresAt:acceptedAt+90000,jobs:marketJobs});
  // Use the exact byte-addressed immutable shape, but no actual portfolio records.
  const replace=(r,v)=>{
   const object=objects.get(r.id);
@@ -796,11 +800,17 @@ test('recovery-only policy archives and restores the already-issued partial seal
   builds++;
   assert.equal(x.sha,expected.sha);assert.equal(d,date);
   assert.equal(policy.exactDec17ArchiveReplay,true);
-  assert.deepEqual(clone(policy.dec17PublicationArchiveRead),{date,planRef,expectedSource:source,expiresAt:approval.expiresAt});
+  const scope=policy.dec17PublicationArchiveRead;
+  assert.equal(scope.scope,'OWNER_EXACT_DEC17_PUBLICATION_ARCHIVE_READ_734');
+  assert.deepEqual(clone(scope.planRef),clone(planRef));
+  assert.deepEqual(clone(scope.expectedSource),clone(source));
+  assert.equal(scope.expiresAt,approval.expiresAt);
+  assert.equal(ctx._qualifyDec17PublicationArchiveRead734_(liveEnv,cfg,scope),true);
+  assert.equal(ctx._qualifyDec17PublicationArchiveRead734_(liveEnv,cfg,{...scope,financialBasisSha:digest('altered basis')}),false);
   assert.ok(s.env.now()>acceptedAt+90000);
   return s.candidate;
  };
- ctx._jointDuePilotCashDates734_=(p,d)=>{assert.equal(d,'2026-12-18');return p.jobs.length?[date]:[];};
+ ctx._jointDuePilotCashDates734_=()=>assert.fail('archived issuance must not use the scheduled pilot selector');
  ctx._makeDec17FreshPublicationPorts734_=()=>s.ports;
  ctx._issueJointCashRecord734_=(_e,_cfg,kind,fields)=>{issued.push(kind);return s.f.record(kind,fields);};
  const actualIssued=ctx._ownerIssueDec17FreshPublicationGas734_(approval);
