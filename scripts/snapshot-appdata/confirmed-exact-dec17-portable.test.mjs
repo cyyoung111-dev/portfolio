@@ -720,6 +720,37 @@ test('recovery-only policy archives and restores the already-issued partial seal
  s.ports.readPredecessorRows=()=>[[previous,'altered row']];
  assert.equal(preflight().reason,'PREDECESSOR_ROWS');
  s.ports.readPredecessorRows=liveRows;
+ vm.runInContext(readFileSync(new URL('./confirmed-exact-dec17-publication-binding.gs.txt',import.meta.url),'utf8'),s.f.ctx);
+ s.env.projectId=()=>cfg.projectId;
+ s.ports.readRecordBySha=(sha,key)=>{
+  assert.equal(sha,s.policy.ref.sha);
+  return s.ports.readRecord(s.policy.ref,key);
+ };
+ const approval={scope:'OWNER_EXACT_DEC17_ARCHIVE_REPLAY_WRITE_734',date,ownerApproved:true,
+  approvalReceipt:'issue734-comment-7880009999',approvedAt:Date.parse('2026-12-20T13:38:00+09:00'),
+  expiresAt:Date.parse('2026-12-20T13:58:00+09:00'),manifestSha:result.refs.manifest.sha,
+  financialBasisSha:s.req.financialBasisSha,impactSha:s.req.impactSha,expectedSource:source};
+ s.env.now=()=>approval.approvedAt+500;
+ const bind=(r=approval)=>s.f.ctx._bindExactDec17FreshPublicationApproval734_(s.env,cfg,s.candidate,r,s.ports);
+ const bound=bind();
+ assert.equal(bound.outcome,'JOINT_DEC17_FRESH_PUBLICATION_APPROVAL_BOUND_NOT_ISSUED',bound.reason);
+ assert.equal(bound.approval.backupSealRef.sha,oldSeal.sha);
+ assert.equal(bound.approval.backupManifestRef.sha,result.refs.manifest.sha);
+ assert.equal(bound.approval.controlSha,renew);
+ assert.equal(bound.financialWrite,false);
+ assert.equal(bound.writerInvoked,false);
+ const verify=(record)=>s.f.ctx._matchExactDec17FreshPublicationApproval734_(s.env,cfg,s.candidate,approval,record,s.ports);
+ assert.equal(verify(bound.approval),true);
+ assert.equal(verify({...bound.approval,candidateSha:digest('stale')}),false);
+ assert.equal(bind({...approval,approvalReceipt:oldReceipt}).reason,'SEPARATE_PUBLICATION_APPROVAL_REQUIRED');
+ assert.equal(bind({...approval,approvalReceipt:newReceipt}).reason,'SEPARATE_PUBLICATION_APPROVAL_REQUIRED');
+ assert.equal(bind({...approval,scope:permit.scope}).reason,'FRESH_PUBLICATION_REQUEST');
+ assert.equal(bind({...approval,expiresAt:approval.expiresAt+1}).reason,'FRESH_PUBLICATION_REQUEST');
+ assert.equal(bind({...approval,manifestSha:digest('different archive')}).reason,'COMPLETED_BACKUP_BINDING');
+ assert.equal(bind({...approval,expectedSource:oldSource}).reason,'FRESH_PUBLICATION_REQUEST');
+ s.env.now=()=>approval.expiresAt;
+ assert.equal(verify(bound.approval),false);
+
  assert.deepEqual([...s.props.entries()],snapshot);
  assert.equal(s.f.writes(),after);
 

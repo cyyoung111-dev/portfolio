@@ -1,0 +1,60 @@
+// Manual December 17 publication authorization binding, separate from both
+// the expired scheduled pilot and the read-only backup/preflight permits.
+// This fragment has no scheduled handler, pointer updates, Writer or deploy.
+function _bindExactDec17FreshPublicationApproval734_(env,cfg,candidate,request,ports){
+ const hold=reason=>({outcome:'JOINT_DEC17_PUBLICATION_BINDING_HELD_NO_WRITE',reason,
+  financialWrite:false,writerInvoked:false});
+ try{
+  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+  const date='2026-12-17',scope='OWNER_EXACT_DEC17_ARCHIVE_REPLAY_WRITE_734';
+  const keys=['scope','date','ownerApproved','approvalReceipt','approvedAt','expiresAt','manifestSha',
+   'financialBasisSha','impactSha','expectedSource'];
+  const now=env.now();
+  if(!request||Object.keys(request).some(x=>!keys.includes(x))||request.scope!==scope||request.date!==date||
+     env.projectId()!==cfg.projectId||request.ownerApproved!==true||
+     !/^issue734-comment-[0-9]{6,15}$/.test(request.approvalReceipt||'')||
+     ![now,request.approvedAt,request.expiresAt].every(Number.isSafeInteger)||
+     request.approvedAt<Date.parse('2026-12-20T00:00:00+09:00')||request.approvedAt>now||
+     request.expiresAt<=now||request.expiresAt-request.approvedAt>20*60000||
+     ![request.manifestSha,request.financialBasisSha,request.impactSha].every(hex)||
+     !same(request.expectedSource,candidate?.source)||request.impactSha!==candidate?.impactSha)
+   return hold('FRESH_PUBLICATION_REQUEST');
+  const key='confirmed_install_'+cfg.epoch+'_joint_dec17_backup_basis_'+request.financialBasisSha;
+  const raw=env.get(key),completeRaw=env.get(key+'_archived_completion');
+  const original=JSON.parse(raw||'null'),complete=JSON.parse(completeRaw||'null');
+  if(!original||!complete||complete.startedSha!==env.hash(raw))return hold('ARCHIVED_BACKUP_NOT_COMPLETED');
+  const historical=ports.readRecord(complete.sealRef,'joint-dec17-review-only-seal-734');
+  const archivePermit=ports.readRecord(historical.previewBinding.policyRef,'joint-dec17-backup-recovery-policy-734');
+  const completedPermit=ports.readRecordBySha(complete.policySha,'joint-dec17-backup-recovery-policy-734');
+  if([archivePermit,completedPermit].some(p=>p.scope!=='OWNER_EXACT_DEC17_BACKUP_RECOVERY_734'||
+     p.mode!=='PREPARE_SEAL'||p.date!==date||p.ownerApproved!==true||!Number.isSafeInteger(p.approvedAt))||
+     completedPermit.partialStartedSha!==complete.startedSha||!same(completedPermit.partialSealRef,complete.sealRef)||
+     completedPermit.financialBasisSha!==request.financialBasisSha||completedPermit.impactSha!==request.impactSha||
+     !same(completedPermit.expectedSource,request.expectedSource)||
+     historical.publicationAuthorized!==false||request.approvedAt<=completedPermit.approvedAt||
+     [original.backupOnlyReceipt,archivePermit.approvalReceipt,completedPermit.approvalReceipt].includes(request.approvalReceipt))
+   return hold('SEPARATE_PUBLICATION_APPROVAL_REQUIRED');
+  const verified=_inspectExactDec17CompletedArchive734_(env,cfg,candidate,request.manifestSha,request.expiresAt,ports);
+  if(verified?.outcome!=='JOINT_DEC17_ARCHIVED_PUBLICATION_PREFLIGHT_VERIFIED_NO_WRITE')
+   return hold(verified?.reason||'FRESH_PREFLIGHT_REQUIRED');
+  if(verified.financialBasisSha!==request.financialBasisSha||verified.impactSha!==request.impactSha||
+     !same(verified.expectedSource,request.expectedSource)||env.get(key)!==raw||env.get(key+'_archived_completion')!==completeRaw||
+     env.now()>=request.expiresAt)return hold('BINDING_DRIFT');
+  const body={scope,date,ownerApproved:true,approvalReceipt:request.approvalReceipt,approvedAt:request.approvedAt,
+   expiresAt:request.expiresAt,expectedSource:verified.expectedSource,controlSha:verified.controlSha,
+   candidateSha:verified.evidenceSha,impactSha:verified.impactSha,financialBasisSha:verified.financialBasisSha,
+   backupSealRef:complete.sealRef,backupManifestRef:complete.refs.manifest,financialArchiveRef:complete.refs.financial};
+  return {outcome:'JOINT_DEC17_FRESH_PUBLICATION_APPROVAL_BOUND_NOT_ISSUED',approval:body,
+   financialWrite:false,writerInvoked:false};
+ }catch(e){return hold('PUBLICATION_BINDING_VERIFICATION');}
+}
+
+// A future installation can use this equivalence check before admitting a
+// separately issued immutable approval. It never substitutes for owner
+// authorization or the current single-Writer fence.
+function _matchExactDec17FreshPublicationApproval734_(env,cfg,candidate,request,record,ports){
+ const bound=_bindExactDec17FreshPublicationApproval734_(env,cfg,candidate,request,ports);
+ const c=_confirmedInputCanonical_;
+ return bound.outcome==='JOINT_DEC17_FRESH_PUBLICATION_APPROVAL_BOUND_NOT_ISSUED'&&
+  c(bound.approval)===c(record);
+}
