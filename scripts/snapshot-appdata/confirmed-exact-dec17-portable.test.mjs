@@ -692,4 +692,35 @@ test('recovery-only policy archives and restores the already-issued partial seal
  assert.throws(()=>s.f.ctx._confirmedBackupApprovalEdges734_(cfg,'publication-review',{
    approvalOrigin:'JOINT_CASH_SCHEDULED_OWNER_POLICY',policyApproval:{...archived.previewBinding,lane}}));
  assert.notEqual(h(s.candidate.source),h(s.candidate.nextSource));
+ // The execution seal is expired; its archive is still readable with a live
+ // INSPECT window. Success never grants publication.
+ const preflight=(manifest=result.refs.manifest.sha,expiry=acceptedAt+900000)=>s.f.ctx._inspectExactDec17CompletedArchive734_(
+  s.env,cfg,s.candidate,manifest,expiry,s.ports);
+ const snapshot=[...s.props.entries()];
+ s.ports.readArchivedCurrent=(ref,head)=>{assert.equal(ref.sha,result.refs.financial.sha);return archive(undefined,head);};
+ s.env.set=()=>{throw Error('PREFLIGHT_WRITE');};
+ s.ports.backupEvidence=()=>{throw Error('PREFLIGHT_BACKUP_WRITE');};
+ s.ports.backupCurrent=s.ports.backupEvidence;
+ const checked=preflight();
+ assert.equal(checked.outcome,'JOINT_DEC17_ARCHIVED_PUBLICATION_PREFLIGHT_VERIFIED_NO_WRITE',checked.reason);
+ assert.equal(checked.publicationAuthorized,false);
+ assert.equal(checked.financialWrite,false);
+ assert.equal(checked.writerInvoked,false);
+ assert.equal(checked.controlSha,renew);
+ assert.equal(preflight(digest('other manifest')).reason,'COMPLETED_BACKUP_BINDING');
+ assert.equal(preflight(undefined,acceptedAt+600000).reason,'PREVIEW_SCOPE');
+ const inspect=s.ports.inspect;
+ s.ports.inspect=()=>({...inspect(),pending:true});
+ assert.equal(preflight().reason,'CURRENT_CANDIDATE_OR_WRITER');
+ let reads=0;
+ s.ports.inspect=()=>({...inspect(),controlSha:++reads===1?renew:digest('changed mid-check')});
+ assert.equal(preflight().reason,'LIVE_STATE_CHANGED');
+ s.ports.inspect=inspect;
+ const liveRows=s.ports.readPredecessorRows;
+ s.ports.readPredecessorRows=()=>[[previous,'altered row']];
+ assert.equal(preflight().reason,'PREDECESSOR_ROWS');
+ s.ports.readPredecessorRows=liveRows;
+ assert.deepEqual([...s.props.entries()],snapshot);
+ assert.equal(s.f.writes(),after);
+
 });

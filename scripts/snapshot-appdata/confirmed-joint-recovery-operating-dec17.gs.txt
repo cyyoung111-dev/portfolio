@@ -196,6 +196,10 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
  const recovery=handler==='runPendingTradeSnapshotRebuild',direct=manual?.scope==='OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734';
  if(!recovery&&handler!=='runPortfolioMorningKrxBackfill0845')return null;
  const exactBackup=manual?.recoveryPolicyRef!==undefined;
+ const archivePreflight=manual?.archivedManifestSha!==undefined;
+ if(archivePreflight&&(!exactBackup||!direct||manual.mode!=='INSPECT'||event!==null||recovery||
+    !/^[a-f0-9]{64}$/.test(manual.archivedManifestSha||'')))
+  throw Error('JOINT_DEC17_ARCHIVED_PREFLIGHT_ROUTE');
  if(exactBackup&&(!direct||event!==null||recovery||!['INSPECT','PREPARE_SEAL'].includes(manual.mode)))
   throw Error('JOINT_DEC17_RECOVERY_ROUTE');
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
@@ -276,6 +280,13 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
     if(exactBackup&&(env.now()>=policy.body.expiresAt||!candidate.archiveSupplementPreviewOnly))
      return {outcome:'JOINT_DEC17_RECOVERY_CANDIDATE_HELD_NO_WRITE',date:target};
     if(manual.mode==='INSPECT'){
+     if(archivePreflight){
+      if(typeof _inspectExactDec17CompletedArchive734_!=='function')
+       return {outcome:'JOINT_DEC17_ARCHIVED_PREFLIGHT_NOT_INSTALLED_NO_WRITE',date:target};
+      return readBeforeAnyWrite(()=>_inspectExactDec17CompletedArchive734_(env,cfg,candidate,
+       manual.archivedManifestSha,policy.body.expiresAt,
+       _makeExactDec17SealBackupPorts734_(env,cfg,a,expected,backup,withFence,ports.ownerIo)));
+     }
      const basis=direct&&typeof _exactDec17FinancialBasis734_==='function'?_exactDec17FinancialBasis734_(candidate,env.hash):null;
      return {outcome:direct?'JOINT_DEC17_VERIFIED_CANDIDATE_NO_WRITE':'JOINT_DEC1516_VERIFIED_CANDIDATE_NO_WRITE',...bound,
       ...(candidate.archiveSupplementPreviewOnly?{archiveSupplementPreviewOnly:true}:{}),...(basis?{financialBasisSha:basis}:{})};

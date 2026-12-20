@@ -2889,6 +2889,21 @@ for(const surface of ['prototype','operating-pilot'])test('fresh Dec17 permits c
  const inspect={scope,date,mode:'INSPECT',recoveryPolicyRef:inspectPolicy.ref};
  const run=req=>ctx._ownerResumeExactDec17JointGas734_(req);
  assert.equal(run(inspect).financialBasisSha,financialBasisSha);
+ if(surface==='operating-pilot'){
+  const archivedManifestSha=hash('externally restored manifest');
+  assert.throws(()=>run({...inspect,archivedManifestSha,recoveryPolicyRef:undefined}),/ARCHIVED_PREFLIGHT_ROUTE/);
+  assert.throws(()=>run({...inspect,archivedManifestSha,mode:'EXECUTE'}),/ARCHIVED_PREFLIGHT_ROUTE/);
+  assert.throws(()=>run({...inspect,archivedManifestSha,mode:'PREPARE_SEAL'}),/ARCHIVED_PREFLIGHT_ROUTE/);
+  assert.equal(run({...inspect,archivedManifestSha}).outcome,'JOINT_DEC17_ARCHIVED_PREFLIGHT_NOT_INSTALLED_NO_WRITE');
+  let checked=0;
+  ctx._inspectExactDec17CompletedArchive734_=(_env,_cfg,candidate,manifest,expiresAt)=>{
+   assert.equal(candidate.date,date);assert.equal(manifest,archivedManifestSha);assert.equal(expiresAt,until);
+   checked++;return {outcome:'TEST_ARCHIVE_PREFLIGHT_NO_WRITE'};
+  };
+  assert.equal(run({...inspect,archivedManifestSha}).outcome,'TEST_ARCHIVE_PREFLIGHT_NO_WRITE');
+  assert.equal(checked,1);assert.equal(financialCalls,0);assert.equal(prep,0);
+ }
+
  const backupPolicy=ctx._ownerIssueExactDec17RecoveryPolicyGas734_({...base,mode:'PREPARE_SEAL',financialBasisSha,impactSha}).ref;
  const request={scope,date,mode:'PREPARE_SEAL',recoveryPolicyRef:backupPolicy,policySha:backupPolicy.sha,backupOnlyReceipt:approvalReceipt,
   financialBasisSha,impactSha};
