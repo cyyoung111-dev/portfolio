@@ -150,3 +150,56 @@ function _resumeArchiveDay734_(env,cfg,date,stage,io){
     !same(end.head.source,b.source)||!same(io.readJoint(date),b))fail('READBACK');
  return {status:'PERSISTED',date,readbackVerified:true};
 }
+
+// Read-only owner adapter. Pins must be maintained by the trusted owner
+// authority under its existing lock. No pin creation or approval issuance.
+// Native input refs use the authority object format, not owner record names.
+function _archiveDayEvidencePorts734_(env,cfg,date){
+ const fail=k=>{throw Error('ARCHIVE_EVIDENCE_'+k);};
+ const prefix='confirmed_install_'+cfg.epoch+'_archive_day_'+date+'_';
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(env.projectId()!==cfg.projectId||typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||
+    new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date)fail('SCOPE');
+ function pinned(key,read){
+  const before=env.get(prefix+key);
+  if(!before)fail('MISSING');
+  const value=read(JSON.parse(before));
+  if(env.get(prefix+key)!==before)fail('DRIFT');
+  return value;
+ }
+ function record(day,action){
+  if(day!==date||!['restore','publish','save'].includes(action))fail('ACTION');
+  return pinned(action,ref=>{
+   const v=_readJointCashRecord734_(env,cfg,ref,'archive-day-'+action+'-734');
+   if(v.scope!=='EXACT_ARCHIVE_DAY_734'||v.ownerReviewed!==true||v.action!==action||
+      v.date!==date||v.proof?.date!==date||!Number.isSafeInteger(v.reviewedAt)||
+      !Number.isSafeInteger(env.now())||v.reviewedAt>env.now())fail('REVIEW');
+   if(action==='restore'){
+    if(v.readbackVerified!==true||!same(v.restored,v.proof))fail('RESTORE');
+   }else if(!Number.isSafeInteger(v.notBefore)||v.notBefore<v.reviewedAt||
+            !Number.isSafeInteger(v.expiresAt)||v.notBefore>env.now()||env.now()>=v.expiresAt)fail('WINDOW');
+   return v;
+  });
+ }
+ return Object.freeze({
+  readBase(source){
+   const seq=source.sourceGeneration;
+   if(!Number.isSafeInteger(seq)||seq<1||!/^[a-f0-9]{64}$/.test(source.manifestSha))fail('SOURCE');
+   return pinned('input_'+source.manifestSha,ref=>{
+    if(ref.seq!==seq||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||!/^[a-f0-9]{64}$/.test(ref.sha)||
+       ref.name!=='portfolio-confirmed-'+cfg.epoch+'-input-'+seq+'-'+ref.sha+'.json')fail('REF');
+    const f=env.readAppData(ref);
+    if(f?.name!==ref.name||typeof f.text!=='string'||env.hash(f.text)!==ref.sha)fail('DIGEST');
+    const o=JSON.parse(f.text);
+    if(o.kind!=='input'||o.epoch!==cfg.epoch||o.seq!==seq||
+       !same(_confirmedInputManifest_(o.value,env.hash).source,source))fail('INPUT');
+    return o.value;
+   });
+  },
+  readVerifiedRestore:day=>record(day,'restore'),
+  readVerifiedApproval(day,action){
+   if(action!=='publish'&&action!=='save')fail('ACTION');
+   return record(day,action);
+  }
+ });
+}

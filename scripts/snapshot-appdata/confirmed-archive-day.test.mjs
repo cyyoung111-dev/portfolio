@@ -94,7 +94,7 @@ function setup(edit=()=>{}){
    lock(fn){assert.ok(!locked);locked=true;try{return fn();}finally{locked=false;}},
    publish(before,next){assert.ok(locked);assert.equal(before,state);state=next;}}};
  const run=(stage,d=date)=>ctx._resumeArchiveDay734_(env,cfg,d,stage,io);
- return {io,env,raw,pins,run,state:()=>state,prepare(){backup();io.proof=run('preview').proof;return run('preflight');}};
+ return {io,env,raw,pins,run,put,files,state:()=>state,prepare(){backup();io.proof=run('preview').proof;return run('preflight');}};
 }
 test('expired collection plan, two input generations, 37 NH, exact NAV and BIFF8 KMB through real calculator and Writer',()=>{
  const f=setup();
@@ -184,5 +184,51 @@ test('portable archive corruption and missing durable joint evidence both block 
  f.io.backup.read=read;
  f.run('publish');f.io.readJoint=()=>null;
  assert.throws(()=>f.run('save'),/DRIFT/);
+ assert.equal(f.state().generation,1);
+});
+function attachRecords(f){
+ const key='archive_day_'+date+'_';
+ const {env,io,files,pins,put}=f;
+ for(const sourceGeneration of [9,10]){
+  const value=io.readBase({sourceGeneration}),seq=value.generation;
+  const source=ctx._confirmedInputManifest_(value,hash).source;
+  const text=JSON.stringify({epoch:cfg.epoch,kind:'input',seq,value}),sha=hash(text);
+  const name='portfolio-confirmed-'+cfg.epoch+'-input-'+seq+'-'+sha+'.json';
+  files[sha]={name,text};pins[key+'input_'+source.manifestSha]={id:sha,name,seq,sha};
+ }
+ const proof=io.proof;
+ function pin(action,extra={}){
+  pins[key+action]=put('archive-day-'+action+'-734',{date,action,scope:'EXACT_ARCHIVE_DAY_734',
+   ownerReviewed:true,reviewedAt:now,proof,...(action==='restore'?{...io.readVerifiedRestore(date),readbackVerified:true}:
+    {controlSha:hash(action==='save'?'next':'control'),archiveSha:io.archiveRef.sha,notBefore:now,expiresAt:now+5000}),...extra});
+ }
+ for(const action of ['restore','publish','save'])pin(action);
+ Object.assign(io,ctx._archiveDayEvidencePorts734_(env,cfg,date));
+ return {pin,key};
+}
+test('immutable native input and separate pinned owner records drive both guarded stages',()=>{
+ const f=setup();f.prepare();const {key}=attachRecords(f);
+ assert.equal(f.run('preflight').status,'READY');
+ assert.throws(()=>f.io.readVerifiedApproval(prev,'save'),/ACTION/);
+ const save=f.pins[key+'save'];
+ f.pins[key+'save']=f.pins[key+'publish'];
+ f.run('publish');
+ assert.throws(()=>f.run('save'),/EVIDENCE_REF/);
+ f.pins[key+'save']=save;
+ assert.equal(f.run('save').readbackVerified,true);
+});
+test('missing base, changed input bytes, stale and revoked pins fail closed',()=>{
+ const f=setup();f.prepare();const {key,pin}=attachRecords(f);
+ const k=key+'input_'+f.io.proof.base.manifestSha,ref=f.pins[k];
+ delete f.pins[k];assert.throws(()=>f.run('preview'),/MISSING/);
+ f.pins[k]=ref;
+ const file=f.files[ref.id];file.text+=' ';assert.throws(()=>f.run('preview'),/DIGEST/);
+ file.text=file.text.trimEnd();
+ pin('publish',{expiresAt:now});assert.throws(()=>f.run('publish'),/WINDOW/);
+ pin('publish',{ownerReviewed:false});assert.throws(()=>f.run('publish'),/REVIEW/);
+ pin('publish');
+ const read=f.env.readAppData;
+ f.env.readAppData=r=>{if(r.id===ref.id)delete f.pins[k];return read(r);};
+ assert.throws(()=>f.run('publish'),/DRIFT/);
  assert.equal(f.state().generation,1);
 });
