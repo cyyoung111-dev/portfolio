@@ -1632,7 +1632,15 @@ function firstCloseSetupFixture({initialPilot=false}={}){
    date:'2026-12-'+(i+22),status:[25,26,27,31].includes(i+22)?'CLOSED':'OPEN'}))}});
  return {review,live,run,props,files,root,predecessor,initial,selectPredecessor,maintain,selectFirst,successorReview,
   clock:t=>{now=Date.parse(t);},
-  successor:r=>clone(ctx._ownerPrepareRollingCloseSuccessor734_(env,cfg,r,()=>live,consumerSha)),counts:()=>[creates,writes]};
+  successor:r=>clone(ctx._ownerPrepareRollingCloseSuccessor734_(env,cfg,r,()=>live,consumerSha)),counts:()=>[creates,writes],
+  activeRead:()=>clone(ctx._readActiveRollingDomesticPlan734_(env,cfg,consumerSha)),
+  expireSelected(r){
+   const body=JSON.parse(files.get(r.activationRef.id).text);
+   const ref=record('rolling-domestic-activation-734',{...body,expiresAt:Date.parse('2026-12-21T11:50:00+09:00')});
+   props.set(root+'rolling_domestic_activation_'+r.planRef.sha,JSON.stringify(ref));
+   props.set(root+'rolling_domestic_activation_ref',JSON.stringify(ref));return ref;
+  },
+  renew:r=>clone(ctx._ownerRenewSelectedDomesticClose734_(env,cfg,r,()=>live,consumerSha))};
 }
 test('initial close setup prepares exact immutable approval bundle, stages without selecting, and is idempotent',()=>{
  const f=firstCloseSetupFixture(),r=f.run();
@@ -3267,4 +3275,41 @@ test('evaluation-only permit is fresh, narrow, single-use and blocks mismatching
  assert.equal(go('EVALUATE').outcome,'EVALUATION_ALREADY_PRESENT_NO_WRITE');assert.equal(financialWrites,1);
  assert.equal(go('VERIFY').outcome,'EVALUATION_VERIFIED_READBACK');assert.equal(closure,1);
  assert.equal(attempts,3);
+});
+
+test('selected close requires a fresh owner receipt and preserves past evidence and the staged slot',()=>{
+ const f=firstCloseSetupFixture(),first=f.run();f.selectFirst(first);
+ const old=f.expireSelected(first),index=f.root+'rolling_domestic_activation_'+first.planRef.sha;
+ const ts=t=>Date.parse('2026-12-21T'+t+'+09:00');
+ const review={ownerApproved:true,approvalReceipt:'issue734-comment-7000000000',activePlanSha:first.planRef.sha,
+  previousApprovalSha:old.sha,consumerSha:f.live.consumerSha,controlSha:f.live.controlSha,
+  approvedAt:ts('09:45:00'),startsAt:ts('16:30:00'),expiresAt:ts('22:00:00')};
+ f.clock('2026-12-21T11:50:00+09:00');
+ assert.throws(f.activeRead,/ROLLING_DOMESTIC_ACTIVE_ACTIVATION/);
+ assert.throws(()=>f.renew(review),/ROLLING_CLOSE_RENEW_WINDOW/);
+ f.clock('2026-12-21T16:30:00+09:00');
+ for(const [edit,error] of [[{approvalReceipt:'issue734-comment-7684260356'},'FRESH_APPROVAL'],
+  [{previousApprovalSha:hash('unrelated')},'FRESH_APPROVAL'],[{expiresAt:ts('19:00:00')},'WINDOW'],
+  [{expiresAt:ts('23:00:00')},'WINDOW'],[{consumerSha:hash('wrong')},'APPROVAL'],[{controlSha:hash('wrong')},'LIVE']]){
+  assert.throws(()=>f.renew({...review,...edit}),new RegExp('ROLLING_CLOSE_RENEW_'+error));
+ }
+ assert.deepEqual(f.counts(),[5,5]);
+ f.live.pending=true;assert.throws(()=>f.renew(review),/ROLLING_CLOSE_RENEW_LIVE/);f.live.pending=false;
+ const result=f.renew(review);assert.equal(result.outcome,'SELECTED_APPROVAL_RENEWED');assert.equal(result.published,false);
+ assert.deepEqual(f.counts(),[6,6]);assert.equal(f.renew(review).outcome,'ALREADY_RENEWED');assert.deepEqual(f.counts(),[6,6]);
+ assert.equal(JSON.parse(f.props.get(index)).sha,result.activationRef.sha);
+ assert.deepEqual(JSON.parse(f.props.get(f.root+'rolling_domestic_activation_ref')),old);
+ assert.equal(JSON.parse(f.files.get(old.id).text).expiresAt,ts('11:50:00'));
+ f.clock('2026-12-21T19:00:00+09:00');assert.equal(f.activeRead().eligible,true);
+ const next=f.successor(f.successorReview(first));
+ assert.equal(next.outcome,'CLOSE_SUCCESSOR_STAGED_NOT_SELECTED');assert.notEqual(next.planRef.sha,first.planRef.sha);
+ assert.equal(f.activeRead().activationRef.sha,result.activationRef.sha);
+ f.clock('2026-12-21T22:00:00+09:00');assert.throws(f.activeRead,/ROLLING_DOMESTIC_ACTIVE_ACTIVATION/);
+});
+test('successor preparation can follow a lapsed intraday approval without authorizing publication',()=>{
+ const f=firstCloseSetupFixture(),first=f.run();f.selectFirst(first);f.expireSelected(first);
+ f.clock('2026-12-21T12:30:00+09:00');
+ assert.throws(f.activeRead,/ROLLING_DOMESTIC_ACTIVE_ACTIVATION/);
+ const r=f.successor(f.successorReview(first));assert.equal(r.outcome,'CLOSE_SUCCESSOR_STAGED_NOT_SELECTED');
+ assert.equal(r.publicationAuthorized,false);assert.throws(f.activeRead,/ROLLING_DOMESTIC_ACTIVE_ACTIVATION/);
 });
