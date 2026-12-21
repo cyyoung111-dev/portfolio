@@ -909,6 +909,9 @@ test('editor archive entry is fixed to 12/18 preflight and logs no proof payload
  assert.equal(f.ctx._ownerPreflightConfirmedArchiveDec18Gas734_('save').status,'READY');
  assert.deepEqual(seen,['preflight']);
  assert.deepEqual(logs,[{kind:'CONFIRMED_ARCHIVE_PREFLIGHT',date:'2026-12-18',status:'READY'}]);
+ f.ctx._ownerRunConfirmedArchiveDec18Gas734_=stage=>{assert.equal(stage,'preflight');return {status:'ALREADY_SAVED'};};
+ f.ctx._ownerPreflightConfirmedArchiveDec18Gas734_();
+ assert.equal(logs.at(-1).status,'ALREADY_SAVED');
 });
 
 test('a slow close defers after the completed phase without retrying, inventing a receipt, or running market publication',()=>{

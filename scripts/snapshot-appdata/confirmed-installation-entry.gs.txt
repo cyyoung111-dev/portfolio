@@ -77,7 +77,7 @@ function _ownerRunConfirmedArchiveDec18Gas734_(stage){
 function _ownerPreflightConfirmedArchiveDec18Gas734_(){
  const result=_ownerRunConfirmedArchiveDec18Gas734_('preflight');
  // The editor does not render returned objects. Expose only bounded status.
- if(['READY','INPUT_COMMITTED','ALREADY_VERIFIED','HELD'].includes(result?.status)){
+ if(['READY','INPUT_COMMITTED','ALREADY_SAVED'].includes(result?.status)){
   try{console.info(JSON.stringify({kind:'CONFIRMED_ARCHIVE_PREFLIGHT',date:'2026-12-18',status:result.status}));}catch(_){}
  }
  return result;
