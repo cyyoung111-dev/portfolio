@@ -87,6 +87,7 @@ function _resumeArchiveDay734_(env,cfg,date,stage,io){
      r.batchSha!==env.hash(JSON.stringify([{date,rows}]))||!same(r.dates,[date]))fail('PARTIAL_SNAPSHOT');
   return true;
  }
+ if(io.assertSettled)io.assertSettled();
  const start=capture();
  if(complete(start))return {status:'ALREADY_SAVED',date};
  // Later saved days require a separate impact review. Do not silently
@@ -121,6 +122,7 @@ function _resumeArchiveDay734_(env,cfg,date,stage,io){
   if(!Number.isSafeInteger(at)||!a||a.action!==action||!same(a.proof,proof)||!Number.isSafeInteger(a.notBefore)||
      !Number.isSafeInteger(a.expiresAt)||at<a.notBefore||at>=a.expiresAt||
      a.archiveSha!==ref.sha||a.controlSha!==authority.controlSha)fail('AUTHORITY');
+  return a;
  }
  const published=same(start.head.source,b.source);
  check(start,published,'preflight');
@@ -130,17 +132,24 @@ function _resumeArchiveDay734_(env,cfg,date,stage,io){
   if(!same(fresh.binding,b)||!same(fresh.rows,rows))fail('REPLAY_DRIFT');
   // Already under the same lock. Never acquire a nested GAS lock.
   const locked=_makeConfirmedInputSnapshotWriter_({...io.store,lock:fn=>fn()},cfg);
-  check(locked.captureState(req),action==='save',action);
-  if(env.now()>=fresh.expiresAt)fail('PIN_EXPIRED');
+  const approval=check(locked.captureState(req),action==='save',action);
+  const guard=()=>{
+   const current=io.readVerifiedApproval(date,action),at=env.now();
+   if(!same(current,approval)||!Number.isSafeInteger(at)||at<approval.notBefore||
+      at>=Math.min(fresh.expiresAt,approval.expiresAt))fail('PIN_EXPIRED');
+  };
+  guard();
+  return guard;
  }
  if(stage==='publish'){
-  if(!published)io.store.lock(()=>{recheck('publish');io.publishJointLocked(bundle,b);});
+  if(!published)io.store.lock(()=>{const guard=recheck('publish');io.publishJointLocked(bundle,b,guard);});
   check(capture(),true,'preflight');
   return {status:'INPUT_COMMITTED',proof};
  }
  if(stage!=='save'||!published)fail('STAGE');
  const guarded=_makeConfirmedInputSnapshotWriter_({...io.store,publish(...args){
-  recheck('save');
+  const guard=recheck('save');
+  if(io.publishSnapshotLocked)return io.publishSnapshotLocked(guard,...args);
   return io.store.publish(...args);
  }},cfg);
  guarded.dispatch({...req,action:'save',eventId:key(b.source),source:b.source,
@@ -202,4 +211,72 @@ function _archiveDayEvidencePorts734_(env,cfg,date){
    return record(day,action);
   }
  });
+}
+
+// Private adapter for the existing input authority. One master pointer
+// publishes both the new object reference and its recovery receipt. No
+// secondary property write, scheduler journal mutation or pending cleanup.
+// inspect must read owner controls without reacquiring the authority lock.
+function _archiveDayJointPorts734_(env,cfg,date,port,inspect){
+ const fail=k=>{throw Error('ARCHIVE_JOINT_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
+ if(env.projectId()!==cfg.projectId||typeof inspect!=='function'||!/^\d{4}-\d\d-\d\d$/.test(date))fail('SCOPE');
+ let locked=false,snapshotGuard=null;
+ const authority=_makeConfirmedInputAuthority_({...port,setHead:next=>{
+  if(!locked||!snapshotGuard||env.get(key)!=null)fail('SNAPSHOT_GUARD');
+  snapshotGuard();
+  port.setHead(next);
+ },lock:fn=>port.lock(()=>{
+  if(locked)fail('NESTED');
+  locked=true;
+  try{return fn();}finally{locked=false;}
+ })},cfg);
+ const key='confirmed_install_'+cfg.epoch+'_joint_market734_'+date;
+ function clear(){
+  if(port.getPending()!==null||env.get(key)!=null)fail('UNRESOLVED');
+ }
+ function readJoint(day){
+  if(date!==day)fail('DATE');
+  clear();
+  const h=port.getHead(),r=h.archiveDay734;
+  if(r===undefined)return null;
+  if(h.epoch!==cfg.epoch||r.sha!==env.hash(c(r.binding))||r.inputSha!==h.input.sha||
+     r.binding.source.sourceGeneration!==h.input.seq)fail('RECEIPT');
+  if(r.binding.date!==date)fail('OTHER_DAY');
+  return r.binding;
+ }
+ function publishSnapshotLocked(guard,...args){
+  if(!locked||snapshotGuard)fail('SNAPSHOT_LOCK');
+  snapshotGuard=guard;
+  try{return authority.io.publish(...args);}finally{snapshotGuard=null;}
+ }
+ function publishJointLocked(bundle,binding,guard){
+  if(!locked||binding.date!==date||readJoint(date)!==null||
+     !same(_confirmedInputManifest_(bundle,env.hash).source,binding.source))fail('LOCK_OR_BINDING');
+  const before=port.getHead();
+  let committed=null;
+  // The inner authority compares its own planned head shape. Strip only
+  // our extension after verifying the entire raw pointer on every read.
+  const inner=_makeConfirmedInputAuthority_({...port,lock:fn=>fn(),
+   getHead(){
+    const h=port.getHead();
+    if(!committed)return h;
+    if(!same(h,committed))fail('READBACK');
+    const {archiveDay734,...head}=h;
+    return head;
+   },
+   setHead(next){
+    const a=inspect(date);
+    if(committed||a.singleWriter!==true||a.controlSha!==binding.controlSha||
+       a.pending!==false||env.get(key)!=null||!same(port.getHead(),before)||
+       !same(next.snapshot,before.snapshot)||next.input.seq!==binding.source.sourceGeneration)fail('DRIFT');
+    committed={...next,archiveDay734:{binding,sha:env.hash(c(binding)),inputSha:next.input.sha}};
+    guard();
+    port.setHead(JSON.parse(JSON.stringify(committed)));
+   }
+  },cfg);
+  const result=inner.publishInputs(bundle,binding.base);
+  if(result.outcome!=='PERSISTED'||!same(readJoint(date),binding))fail('COMMIT');
+ }
+ return Object.freeze({store:authority.io,readJoint,publishJointLocked,publishSnapshotLocked,assertSettled:()=>{if(port.getPending()!==null)fail('UNRESOLVED');},inspectAuthority:inspect});
 }

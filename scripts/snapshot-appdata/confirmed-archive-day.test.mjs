@@ -83,6 +83,7 @@ function setup(edit=()=>{}){
   const authority=ctx._makeConfirmedInputAuthority_({hash,bytes:s=>s.length,lock:fn=>fn(),getPending:()=>null,
    getHead:()=>current,readObject:r=>objects[r.id],createObject:deny,setPending:deny,setHead:deny},{epoch,maxObjectBytes:1000000});
   const archive=authority.exportBackup(seed,current),sha=archive.archiveSha;
+  io.fixtureStore={objects,current};
   io.archiveRef={id:sha,sha,name:'portfolio-backup-'+epoch+'-'+sha+'.json'};
   io.backup={read:()=>({name:io.archiveRef.name,text:JSON.stringify(archive)})};
  }
@@ -231,4 +232,65 @@ test('missing base, changed input bytes, stale and revoked pins fail closed',()=
  f.env.readAppData=r=>{if(r.id===ref.id)delete f.pins[k];return read(r);};
  assert.throws(()=>f.run('publish'),/DRIFT/);
  assert.equal(f.state().generation,1);
+});
+function jointFixture(){
+ const f=setup();f.prepare();attachRecords(f);
+ const {io,env}=f,{objects,current}=io.fixtureStore;
+ let head=current,pending=null,locked=false;
+ const events=[];
+ const port={hash,bytes:s=>s.length,lock:fn=>{
+  assert.equal(locked,false);locked=true;
+  try{return fn();}finally{locked=false;}
+ },getHead:()=>structuredClone(head),getPending:()=>pending,
+ setPending:v=>{assert.ok(locked);pending=v;},
+ readObject:r=>objects[r.id],createObject(name,text){
+  assert.ok(locked);
+  const id=hash(text);objects[id]={name,text};return {name,id};
+ },setHead:v=>{
+  assert.ok(locked);head=v;events.push(v);
+  if(f.lost)throw Error('LOST_HEAD_RESPONSE');
+ }};
+ const inspect=()=>({pending:false,singleWriter:true,controlSha:hash(head.archiveDay734?'next':'control'),verifiedJointControlSha:hash('next')});
+ Object.assign(io,ctx._archiveDayJointPorts734_(env,{...cfg,maxObjectBytes:1000000},date,port,inspect));
+ return {...f,port,events,lose:()=>{f.lost=true;}};
+}
+test('actual input authority publishes one head with receipt and preserves it across snapshot CAS',()=>{
+ const f=jointFixture();
+ assert.throws(()=>f.io.publishJointLocked({},{}),/LOCK_OR_BINDING/);
+ assert.equal(f.run('publish').status,'INPUT_COMMITTED');
+ assert.equal(f.events.length,1);
+ assert.equal(f.events[0].archiveDay734.inputSha,f.events[0].input.sha);
+ assert.equal(f.run('publish').status,'INPUT_COMMITTED');
+ assert.equal(f.run('save').readbackVerified,true);
+ assert.equal(f.events.length,2);
+ assert.equal(f.events[1].archiveDay734.sha,f.events[0].archiveDay734.sha);
+ assert.equal(f.run('save').status,'ALREADY_SAVED');
+});
+test('timeout after pointer write holds pending without retry or cleanup',()=>{
+ const f=jointFixture();f.lose();
+ assert.throws(()=>f.run('publish'),/LOST_HEAD_RESPONSE/);
+ assert.ok(f.port.getHead().archiveDay734);
+ assert.throws(()=>f.run('publish'),/UNRESOLVED/);
+ assert.throws(()=>f.run('save'),/UNRESOLVED/);
+ assert.ok(f.port.getPending());
+ assert.equal(f.events.length,1);
+});
+test('existing scheduled journal blocks archive publication',()=>{
+ const f=jointFixture();f.pins['joint_market734_'+date]={pending:true};
+ assert.throws(()=>f.run('publish'),/UNRESOLVED/);
+ assert.equal(f.events.length,0);
+});
+test('expiry during object creation blocks both head changes and leaves pending for reconciliation',()=>{
+ for(const stage of ['publish','save']){
+  const f=jointFixture();
+  if(stage==='save')f.run('publish');
+  const before=f.events.length,read=f.io.readVerifiedApproval;
+  f.io.readVerifiedApproval=(...args)=>{
+   if(f.port.getPending())f.env.now=()=>now+5001;
+   return read(...args);
+  };
+  assert.throws(()=>f.run(stage),/WINDOW/);
+  assert.equal(f.events.length,before);
+  assert.ok(f.port.getPending());
+ }
 });
