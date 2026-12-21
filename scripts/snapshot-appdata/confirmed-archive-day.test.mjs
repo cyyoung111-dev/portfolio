@@ -318,7 +318,7 @@ function installedArchiveFixture(){
  };
  const ports={cfg:settings,ownerIo,operatingIo:{readOwnerCredential(){assertLease();return credential;}}};
  const run=stage=>ctx._runConfirmedArchivedDecember18_734_(f.env,ports,f.port,f.io.raw,f.io.codec,stage);
- return {...f,run,reads:()=>backupReads,block:()=>{legacyExcluded=false;},
+ return {...f,ports,run,reads:()=>backupReads,block:()=>{legacyExcluded=false;},
   renew:()=>{controlSha=hash('renewed-control');f.pins.control_ref={sha:controlSha};},
   link:()=>{link={expectedSource:{sourceGeneration:f.port.getHead().input.seq}};},
   pause:()=>{writesOpen=false;}};
@@ -354,4 +354,42 @@ test('installed path blocks paused, unfenced, linked, or changed owner control b
  assert.throws(()=>f.run('save'),/ARCHIVE_DAY_CONTROL/);
  assert.equal(f.events.length,1);
  assert.throws(()=>f.run('anything'),/ARCHIVE_OWNER_SCOPE/);
+});
+
+import {build as buildReadOnly} from './build-archive-preflight-734.mjs';
+test('one private editor declaration reads without replacing production or admitting writes',()=>{
+ const source=buildReadOnly(),outputs=[];
+ assert.equal(hash(source),'82da736bfdd58acae81a7172b214b89555d9bf7479bd4f8484340b705740c830');
+ const isolated=vm.createContext({console:{info:s=>outputs.push(JSON.parse(s))},Utilities:{base64Decode:s=>Buffer.from(s,'base64')}});
+ for(const name of ['confirmed-input-manifest','confirmed-input-authority','confirmed-portable-backup',
+  'independent-writer-gate','confirmed-financial-calculator','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-source-publication'])
+  vm.runInContext(readFileSync(new URL('./'+name+'.gs.txt',import.meta.url),'utf8'),isolated);
+ const before=new Set(Object.keys(isolated));
+ vm.runInContext(source,isolated);
+ assert.deepEqual(Object.keys(isolated).filter(k=>!before.has(k)),['_ownerInspectArchivedClose734_']);
+ const run=isolated._ownerInspectArchivedClose734_;
+ assert.throws(()=>run('save'),/ARGUMENTS/);
+ for(const mode of ['ready','publish','save','pause','link','missing','pending']){
+  const f=installedArchiveFixture();
+  if(mode==='publish'||mode==='save')f.run('publish');
+  if(mode==='save')f.run('save');
+  if(mode==='pause'||mode==='link')f[mode]();
+  if(mode==='missing')delete f.pins['archive_day_'+date];
+  const deny=()=>assert.fail('unexpected mutation or outbound request');
+  Object.assign(isolated,{_confirmedInstalledPorts_:()=>f.ports,_ownerControlRecordGasEnv1680_:()=>f.env,
+   _confirmedInputGasPort_:()=>({...f.port,createObject:deny,setPending:deny,setHead:deny,
+    ...(mode==='pending'?{getPending:()=>({})}:{})}),
+   _ownerIndependentMarketGasIo734_:()=>({...f.io.raw,get:deny,post:deny})});
+  const count=f.events.length,logs=outputs.length;
+  const status={ready:'READY',publish:'INPUT_COMMITTED',save:'ALREADY_SAVED'}[mode];
+  if(status){
+   const expected={kind:'CONFIRMED_ARCHIVE_PREFLIGHT',date,status};
+   assert.deepEqual(JSON.parse(JSON.stringify(run())),expected);
+   assert.deepEqual(outputs.at(-1),expected);
+  }else{
+   assert.throws(run,{pause:/ARCHIVE_OWNER_CONTROL/,link:/LINKED_PUBLICATION/,missing:/EVIDENCE_REF/,pending:/PENDING/}[mode]);
+   assert.equal(outputs.length,logs);
+  }
+  assert.equal(f.events.length,count);
+ }
 });
