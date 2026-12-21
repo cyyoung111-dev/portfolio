@@ -3,10 +3,10 @@
   "classification": "CANDIDATE_ONLY",
   "source": "https://kind.krx.co.kr/valueup/dividend.do?method=valueupHighDividendMain",
   "businessYear": 2025,
-  "retrievedAt": "2026-12-14T22:55:17.218650+09:00",
-  "sourceSha256": "fe298f5f92aef22368ba2f63484df489c81f6cf99f52ae3f79382d9d2542bb00",
-  "masterSha256": "46bb8a6f2e3aa647a6b83b2824df01d364b1b4d5ffe34cdf654970f4224bf407",
-  "total": 631,
+  "retrievedAt": "2026-12-21T14:22:40.880792+09:00",
+  "sourceSha256": "456bcc9ab501fa33121761c1cf440cfc6e24397693e88e9ed9d2df8b7fc185fc",
+  "masterSha256": "12e083358ef916590f9849d855a2357f7940c8d6bf01a9cf50e700867c747a24",
+  "total": 632,
   "rows": [
     {
       "issuerName": "하이트진로",
@@ -641,6 +641,18 @@
       "fiscalMonth": "12",
       "payoutRatio": "67.07",
       "growthRatio": "41.86",
+      "identityState": "EXACT_LISTED_ISSUER",
+      "taxEligibility": "UNVERIFIED"
+    },
+    {
+      "issuerName": "방림",
+      "market": "KOSPI",
+      "listedCode": "003610",
+      "businessYear": 2025,
+      "disclosureTitle": "기업가치 제고 계획(자율공시)",
+      "fiscalMonth": "09",
+      "payoutRatio": "34.57",
+      "growthRatio": "14.47",
       "identityState": "EXACT_LISTED_ISSUER",
       "taxEligibility": "UNVERIFIED"
     },
@@ -2329,10 +2341,10 @@
       "market": "KOSPI",
       "listedCode": "031430",
       "businessYear": 2025,
-      "disclosureTitle": "기업가치 제고 계획(자율공시)",
+      "disclosureTitle": "기업가치 제고 계획(자율공시)((2026년 이행현황))",
       "fiscalMonth": "12",
       "payoutRatio": "323.76",
-      "growthRatio": ".1",
+      "growthRatio": "-.1",
       "identityState": "EXACT_LISTED_ISSUER",
       "taxEligibility": "UNVERIFIED"
     },
@@ -7578,15 +7590,17 @@
   ],
   "reviewChanges": [],
   "changes": {
-    "added": [],
+    "added": [
+      "003610"
+    ],
     "removed": [],
     "changed": [
-      "139480",
-      "298540"
+      "031430"
     ]
   },
   "recheckCodes": [
     "016360",
+    "031430",
     "039560",
     "051910",
     "139480",
