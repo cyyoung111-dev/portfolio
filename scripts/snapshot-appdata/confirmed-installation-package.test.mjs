@@ -901,3 +901,48 @@ test('12/18 archived recovery dependencies and private editor entry are packaged
  assert.throws(()=>ctx._ownerRunConfirmedArchiveDec18Gas734_('invalid'),/ARCHIVE_OWNER_SCOPE/);
  assert.equal(p.productionWrites,0);
 });
+
+test('editor archive entry is fixed to 12/18 preflight and logs no proof payload',()=>{
+ const f=fixture(),logs=[],seen=[];
+ f.ctx.console={info:s=>logs.push(JSON.parse(s))};
+ f.ctx._ownerRunConfirmedArchiveDec18Gas734_=stage=>{seen.push(stage);return {status:'READY',proof:'private'};};
+ assert.equal(f.ctx._ownerPreflightConfirmedArchiveDec18Gas734_('save').status,'READY');
+ assert.deepEqual(seen,['preflight']);
+ assert.deepEqual(logs,[{kind:'CONFIRMED_ARCHIVE_PREFLIGHT',date:'2026-12-18',status:'READY'}]);
+});
+
+test('a slow close defers after the completed phase without retrying, inventing a receipt, or running market publication',()=>{
+ const f=fixture(),logs=[],calls=[];
+ let now=Date.parse('2026-12-21T19:39:58+09:00');
+ f.ctx.Date=class extends Date{static now(){return now;}};
+ f.ctx.console={info:s=>logs.push(JSON.parse(s)),log:s=>logs.push(JSON.parse(s))};
+ f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(){calls.push('entry');now+=295000;return {calculationExecuted:true};}});
+ f.ctx._ownerMaintainRollingDomesticPlanGas734_=()=>{calls.push('plan');};
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>{calls.push('source');};
+ f.ctx._ownerPublishRollingMarketGas734_=()=>{calls.push('publish');};
+ const report=f.ctx.runDailyPortfolioClose1900({triggerUid:'do-not-log'});
+ assert.deepEqual(calls,['entry']);
+ assert.equal(report.marketSource.outcome,'SCHEDULED_BUDGET_DEFERRED');
+ assert.equal(logs.at(-1).marketCollection,'SCHEDULED_BUDGET_DEFERRED');
+ assert.equal(logs.at(-1).jointProof,null);
+ assert.equal(logs.some(x=>x.phase==='CLOCK_ENTRY'&&x.status==='STARTED'&&x.runDay==='2026-12-21'),true);
+ assert.equal(logs.some(x=>x.phase==='CLOCK_ENTRY'&&x.status==='RETURNED'&&x.elapsedMs===295000),true);
+ assert.doesNotMatch(JSON.stringify(logs),/do-not-log/);
+});
+
+test('retained source completes before a deferral; unknown rolling publication never re-enters the writer',()=>{
+ const f=fixture(),logs=[],calls=[];
+ let now=Date.parse('2026-12-21T19:39:58+09:00');
+ f.ctx.Date=class extends Date{static now(){return now;}};
+ f.ctx.console={info:s=>logs.push(JSON.parse(s)),log:s=>logs.push(JSON.parse(s))};
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>{calls.push('source');now+=215000;return {outcome:'SOURCE_COLLECTION_CHECKED',jobs:[{outcome:'SOURCE_ONLY'}]};};
+ f.ctx._ownerPublishRollingMarketGas734_=()=>{calls.push('publish');throw Error('private-write-outcome');};
+ const e={triggerUid:'fixture'},n='runDailyPortfolioClose1900';
+ const out=f.ctx[n](e);
+ assert.equal(out.marketSource.rollingPublication.outcome,'SCHEDULED_BUDGET_DEFERRED');
+ assert.deepEqual(calls,['source']);
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>{calls.push('source');return {outcome:'SOURCE_COLLECTION_CHECKED'};};
+ assert.equal(f.ctx[n](e).marketSource.rollingPublication.outcome,'ROLLING_PUBLICATION_HELD_OR_UNCERTAIN');
+ assert.deepEqual(calls,['source','source','publish']);
+ assert.doesNotMatch(JSON.stringify(logs),/private-write-outcome/);
+});

@@ -875,6 +875,9 @@ function _runIndependentScheduledSource734_(request,io){
   }
   // Stop if another run advanced the source. Never label the new generation
   // as covered by an extract obtained from the old one.
+  if(typeof io.mayStartProvider==='function'&&!io.mayStartProvider(spec.kind))
+   return {outcome:results.length?'SOURCE_COLLECTION_PARTIAL_UNVERIFIED':'SCHEDULED_BUDGET_DEFERRED',
+    jobs:results,failureStage:'EXECUTION_BUDGET',confirmed:false,sourceEvidenceVerified:false};
   failureStage='SOURCE_READ';
   if(!same(_confirmedInputManifest_(io.readPrior(),io.hash).source,source))fail('SOURCE_DRIFT');
   failureStage='PROVIDER_COLLECTION';
@@ -1161,7 +1164,7 @@ function _ownerRetryReviewedNavSourceGas734_(request){
  if(!request)throw Error('OWNER_NAV_SOURCE_RETRY734_REQUEST');
  return _ownerRunScheduledMarketSourceGas734_('runPortfolioMorningKrxBackfill0845',null,request);
 }
-function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry){
+function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=null){
  if(!INDEPENDENT_MARKET_SOURCE_ROUTES_734_.includes(handler))return null;
  const p=_confirmedInstalledPorts_(),env=_ownerControlRecordGasEnv1680_(),cfg=p.cfg,prefix='confirmed_install_'+cfg.epoch+'_';
  const today=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd');
@@ -1245,6 +1248,7 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry){
  }
  const collected=_runIndependentScheduledSource734_({handler,today},{
   hash:env.hash,now:env.now,readPrior,readPlan,
+  mayStartProvider:kind=>typeof budget?.mayStart!=='function'||budget.mayStart(kind==='CLOSE'?105000:75000),
   collectClose(request,job){
    const cal={session:d=>d===job.session.date?job.session:null,nhUnadjustedReviewed:job.nhUnadjustedReviewed===true,
     krxUnadjustedReviewed:job.krxUnadjustedReviewed===true,
@@ -1297,6 +1301,10 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry){
  // never admits the batch to the automatic publication path.
  for(const item of collected.jobs){
   if(!['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(item.outcome))continue;
+  if(typeof budget?.mayStart==='function'&&!budget.mayStart(60000)){
+   budget.trace?.('SOURCE_RAW_REPLAY','DEFERRED');
+   return {...collected,outcome:'SOURCE_COLLECTION_PARTIAL_UNVERIFIED',failureStage:'EXECUTION_BUDGET',replays};
+  }
   try{
    const record=readReceipt(item.jobSha);
    if(!plan||!record||record.planSha!==plan.receiptSha||record.receiptSha!==item.receiptSha)throw Error('REPLAY_PLAN');

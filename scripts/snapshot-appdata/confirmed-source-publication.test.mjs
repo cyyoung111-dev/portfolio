@@ -341,6 +341,17 @@ test('a later collection failure preserves the first independently stored receip
  }
  assert.throws(()=>ctx._runIndependentScheduledSource734_(req,{...io,readReceipt:()=>null,collectNav:()=>{throw Error('first job failed')}}),/first job failed/);
  assert.equal(f.writes(),0);
+ calls=[];saved=[];receipts=new Map();failAt=null;let admitted=0;
+ const lowBudget=ctx._runIndependentScheduledSource734_(req,{...io,mayStartProvider:()=>++admitted===1});
+ assert.equal(lowBudget.outcome,'SOURCE_COLLECTION_PARTIAL_UNVERIFIED');
+ assert.equal(lowBudget.failureStage,'EXECUTION_BUDGET');
+ assert.deepEqual(calls,['F00001']);
+ const resumed=ctx._runIndependentScheduledSource734_(req,io);
+ assert.equal(resumed.outcome,'SOURCE_COLLECTION_CHECKED');
+ assert.equal(resumed.jobs[0].outcome,'SOURCE_ALREADY_COLLECTED');
+ assert.deepEqual(calls,['F00001','F00002']);
+ assert.deepEqual(saved,calls);
+ assert.equal(f.writes(),0);
 });
 
 test('scheduled NH replay validates retained bytes, all codes and prior official anchor without external reads',()=>{

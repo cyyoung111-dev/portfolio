@@ -72,6 +72,16 @@ function _ownerRunConfirmedArchiveDec18Gas734_(stage){
  return _runConfirmedArchivedDecember18_734_(env,ports,_confirmedInputGasPort_(cfg),
   retained,{hashBytes:io.hashBytes,decodeRaw:s=>Utilities.base64Decode(s)},stage);
 }
+// Run from the Apps Script editor without parameters. A separate explicit
+// entry is needed for each authorized write; this entry can only read.
+function _ownerPreflightConfirmedArchiveDec18Gas734_(){
+ const result=_ownerRunConfirmedArchiveDec18Gas734_('preflight');
+ // The editor does not render returned objects. Expose only bounded status.
+ if(['READY','INPUT_COMMITTED','ALREADY_VERIFIED','HELD'].includes(result?.status)){
+  try{console.info(JSON.stringify({kind:'CONFIRMED_ARCHIVE_PREFLIGHT',date:'2026-12-18',status:result.status}));}catch(_){}
+ }
+ return result;
+}
 function _confirmedInstalledJson_(v){
  return ContentService.createTextOutput(JSON.stringify(v)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -245,6 +255,26 @@ function _confirmedScheduledPlanFailure734_(maintenance){
  return codes.includes(reason)?reason:'UNCLASSIFIED';
 }
 function _confirmedInstalledTrigger_(name,e){
+ // GAS has a six-minute ceiling. Keep 30s out of the usable budget and
+ // check the remaining time before beginning another indivisible phase.
+ // This never interrupts an in-flight write or turns uncertainty into retry.
+ const monitored=['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845',
+  'runPortfolioCloseBackfill2210','runPendingTradeSnapshotRebuild'].includes(name);
+ const started=Date.now(),deadline=started+330000,runDay=new Date(started+32400000).toISOString().slice(0,10);
+ const mayStart=ms=>{const now=Date.now();return !monitored||now>=started&&now+ms<=deadline;};
+ const trace=(phase,status)=>{
+  if(!monitored)return;
+  try{console.info(JSON.stringify({kind:'CONFIRMED_CLOCK_PHASE',handler:name,runDay,phase,status,elapsedMs:Date.now()-started}));}
+  catch(_){/* Diagnostics do not affect authorization or state. */}
+ };
+ const budget={mayStart,trace};
+ const held=phase=>({outcome:'SCHEDULED_BUDGET_DEFERRED',phase});
+ const phase=(label,minimum,fn)=>{
+  if(!mayStart(minimum)){trace(label,'DEFERRED');return held(label);}
+  trace(label,'STARTED');
+  try{const result=fn();trace(label,'RETURNED');return result;}
+  catch(err){trace(label,'FAILED');throw err;}
+ };
  // Time-driven GAS discards returned objects. Report bounded phase outcomes
  // once, without publishing raw bytes, identifiers or arbitrary error messages.
  const audit=(calculation,out)=>{
@@ -258,7 +288,7 @@ function _confirmedInstalledTrigger_(name,e){
     'PILOT_NOT_APPLICABLE PILOT_NO_POLICY PILOT_NOT_READY PILOT_PRIOR_BATCH_UNVERIFIED PILOT_ADMISSION_HELD PILOT_ALREADY_ATTEMPTED PILOT_BATCH_HELD PILOT_PERSISTED PILOT_VERIFIED_UNCHANGED PILOT_NO_VERIFIED_CHANGE PILOT_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_NOT_APPLICABLE ROLLING_NOT_READY ROLLING_ADMISSION_HELD ROLLING_ALREADY_ATTEMPTED ROLLING_BATCH_HELD ROLLING_BATCH_INCOMPLETE ROLLING_PERSISTED ROLLING_VERIFIED_UNCHANGED ROLLING_RECEIPT_MISMATCH ROLLING_CONSUMER_UNBOUND ROLLING_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_PLAN_NOT_CONFIGURED ROLLING_CURRENT_SELECTED ROLLING_SUCCESSOR_NOT_CONFIGURED ROLLING_SUCCESSOR_STAGED ROLLING_ACTIVATION_NOT_CONFIGURED ROLLING_AWAITING_PILOT_TRANSITION ROLLING_TRANSITION_HELD_OR_UNCERTAIN ROLLING_TRANSITION_UNCERTAIN SELECTED_READBACK '+
-    'PLAN_APPROVAL_NOT_CONFIGURED POLICY_NOT_CONFIGURED POLICY_EXPIRED POLICY_REVOKED CALENDAR_NOT_CONFIGURED ACTIVATION_NOT_CONFIGURED ALREADY_SELECTED NOT_ELIGIBLE CURRENT_PLAN_NOT_EXPIRED '+
+    'SCHEDULED_BUDGET_DEFERRED PLAN_APPROVAL_NOT_CONFIGURED POLICY_NOT_CONFIGURED POLICY_EXPIRED POLICY_REVOKED CALENDAR_NOT_CONFIGURED ACTIVATION_NOT_CONFIGURED ALREADY_SELECTED NOT_ELIGIBLE CURRENT_PLAN_NOT_EXPIRED '+
     'TRANSITION_VERIFIED TRANSITION_POINTER_RECOVERED TRANSITION_ALREADY_VERIFIED TRANSITION_BATCHES_PENDING TRANSITION_IMPACT_UNVERIFIED TRANSITION_MARKER_HELD TRANSITION_NOT_DUE TRANSITION_NOT_REQUIRED TRANSITION_HELD '+
     'ROLLING_IMPACT_VERIFIED_READBACK ROLLING_IMPACT_ALREADY_VERIFIED ROLLING_IMPACT_HELD ROLLING_IMPACT_NOT_APPLICABLE ROLLING_IMPACT_NOT_CURRENT_PUBLICATION ROLLING_IMPACT_JOURNAL_MISSING ROLLING_IMPACT_SUPERSEDED '+
     'FX_NOT_APPLICABLE FX_NO_POLICY FX_METHOD_UNVERIFIED FX_POLICY_UNVERIFIED FX_CONFIG_UNVERIFIED FX_DATE_PROOF_REQUIRED FX_CLOSED FX_RECOVERY_REQUIRED FX_ALREADY_ATTEMPTED FX_WAIT_DOMESTIC_TRANSITION FX_ADMISSION_HELD FX_HISTORICAL_REVIEW_REQUIRED FX_IMPACT_REVIEW_REQUIRED FX_TARGET_NOT_REQUIRED FX_HELD_OR_UNCERTAIN '+
@@ -276,7 +306,7 @@ function _confirmedInstalledTrigger_(name,e){
     marketCollectionFailure:market?.outcome==='SOURCE_COLLECTION_UNVERIFIED'?
      _confirmedScheduledSourceFailure734_({message:typeof market.failureCode==='string'?market.failureCode.split(':').at(-1):null}):'NOT_REPORTED',
     marketCollectionFailureStage:market?.outcome==='SOURCE_COLLECTION_PARTIAL_UNVERIFIED'&&
-     ['PLAN_EXPIRY','RECEIPT_READ','SOURCE_READ','PROVIDER_COLLECTION','SOURCE_READBACK','RECEIPT_WRITE'].includes(market.failureStage)?market.failureStage:'NOT_REPORTED',
+     ['EXECUTION_BUDGET','PLAN_EXPIRY','RECEIPT_READ','SOURCE_READ','PROVIDER_COLLECTION','SOURCE_READBACK','RECEIPT_WRITE'].includes(market.failureStage)?market.failureStage:'NOT_REPORTED',
     planMaintenance:status(out?.rollingPlanMaintenance),
     planMaintenanceFailure:_confirmedScheduledPlanFailure734_(out?.rollingPlanMaintenance),
     planContinuity:_confirmedScheduledPlanContinuity734_(out?.rollingPlanMaintenance),
@@ -299,10 +329,10 @@ function _confirmedInstalledTrigger_(name,e){
   ['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'].includes(name);
  const source=()=>{
   let collected;
-  try{collected=_ownerRunScheduledMarketSourceGas734_(name,e);}
+  try{collected=phase('MARKET_SOURCE',120000,()=>_ownerRunScheduledMarketSourceGas734_(name,e,undefined,budget));}
   catch(err){return {outcome:'SOURCE_COLLECTION_UNVERIFIED',failureCode:_confirmedScheduledSourceFailure734_(err)};}
   // Incomplete job batches retain evidence only, never invoke publication.
-  if(collected?.outcome==='SOURCE_COLLECTION_PARTIAL_UNVERIFIED')return collected;
+  if(['SOURCE_COLLECTION_PARTIAL_UNVERIFIED','SCHEDULED_BUDGET_DEFERRED'].includes(collected?.outcome))return collected;
   // Reuse the existing authenticated source collection and clock. Do not
   // start a second trigger or retry a write when its outcome is uncertain.
   const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
@@ -310,7 +340,7 @@ function _confirmedInstalledTrigger_(name,e){
    if(collected?.outcome==='NAV_CALENDAR_UNVERIFIED')return collected;
    if(!['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845'].includes(name))return collected;
    if(typeof _ownerPublishRollingMarketGas734_!=='function')return {...collected,rollingPublication:{outcome:'ROLLING_CONSUMER_UNBOUND'}};
-   try{return {...collected,rollingPublication:_ownerPublishRollingMarketGas734_(name,collected)};}
+   try{return {...collected,rollingPublication:phase('ROLLING_PUBLICATION',120000,()=>_ownerPublishRollingMarketGas734_(name,collected))};}
    catch(err){return {...collected,rollingPublication:{outcome:'ROLLING_PUBLICATION_HELD_OR_UNCERTAIN',reason:String(err?.message||'UNKNOWN')}};}
   }
   if(typeof _jointCashScheduledLaneGas734_==='function'){
@@ -329,26 +359,28 @@ function _confirmedInstalledTrigger_(name,e){
   if(typeof _ownerMaintainRollingDomesticPlanGas734_!=='function'||
      !['runPendingTradeSnapshotRebuild','runPortfolioMorningKrxBackfill0845','runDailyPortfolioClose1900',
        'runPortfolioCloseBackfill2210','runPortfolioHistoricalBackfill2240'].includes(name))return null;
-  try{return _ownerMaintainRollingDomesticPlanGas734_(name,e);}
+  try{return phase('PLAN_TRANSITION',45000,()=>_ownerMaintainRollingDomesticPlanGas734_(name,e));}
   catch(err){return {outcome:'ROLLING_TRANSITION_HELD_OR_UNCERTAIN',reason:String(err?.message||'UNKNOWN')};}
  };
- const canCollect=m=>!(m?.outcome==='ROLLING_TRANSITION_HELD_OR_UNCERTAIN'&&
+ const canCollect=m=>m?.outcome!=='SCHEDULED_BUDGET_DEFERRED'&&!(m?.outcome==='ROLLING_TRANSITION_HELD_OR_UNCERTAIN'&&
    new Date(Date.now()+9*3600000).toISOString().slice(0,10)>='2026-12-19'&&name!=='runPortfolioCloseBackfill2210');
+ const blockedSource=m=>m?.outcome==='SCHEDULED_BUDGET_DEFERRED'?held('MARKET_SOURCE'):{outcome:'ROLLING_TRANSITION_UNCERTAIN'};
  const joint=()=>{
   if(!collect||typeof _ownerInspectJointScheduledCashGas734_!=='function')return null;
-  try{return _ownerInspectJointScheduledCashGas734_(name,e);}
+  try{return phase('JOINT_EVIDENCE',60000,()=>_ownerInspectJointScheduledCashGas734_(name,e));}
   catch(err){return {outcome:'JOINT_EVIDENCE_HELD',days:[],failureCode:/^JOINT_[A-Z0-9_]+$/.test(err?.message||'')?err.message:'EVIDENCE_UNVERIFIED'};}
  };
  const jointPublication=()=>{
   if(!['runPortfolioMorningKrxBackfill0845','runPendingTradeSnapshotRebuild'].includes(name)||typeof _ownerExecuteJointScheduledCashGas734_!=='function')return null;
   let kmbMorning=null;
   try{
-   kmbMorning=typeof _ownerCollectJointMorningKmbGas734_==='function'?_ownerCollectJointMorningKmbGas734_(name,e):null;
+   kmbMorning=typeof _ownerCollectJointMorningKmbGas734_==='function'?phase('JOINT_KMB',75000,()=>_ownerCollectJointMorningKmbGas734_(name,e)):null;
+   if(kmbMorning?.outcome==='SCHEDULED_BUDGET_DEFERRED')return kmbMorning;
   }catch(err){
    return {outcome:'JOINT_CASH_HELD_OR_UNCERTAIN',failureStage:'KMB_COLLECTION',failureCode:_confirmedScheduledJointFailure734_(err)};
   }
   try{
-   const result=_ownerExecuteJointScheduledCashGas734_(name,e);
+   const result=phase('JOINT_PUBLICATION_OR_RECOVERY',120000,()=>_ownerExecuteJointScheduledCashGas734_(name,e));
    return kmbMorning===null?result:{...result,kmbMorning};
   }catch(err){
    // Keep the already returned KMB outcome, not a new collection or assumed publication.
@@ -358,11 +390,11 @@ function _confirmedInstalledTrigger_(name,e){
  };
  const kmb=()=>{
   if(name!=='runPortfolioCloseBackfill2210'||typeof _ownerRunScheduledKmbFxGas734_!=='function')return null;
-  try{return _ownerRunScheduledKmbFxGas734_(name,e);}
+  try{return phase('FX',90000,()=>_ownerRunScheduledKmbFxGas734_(name,e));}
   catch(err){return {outcome:'FX_HELD_OR_UNCERTAIN',reason:String(err?.message||'UNKNOWN')};}
  };
  let result;
- try{result=_confirmedInstalledEntry_().handleTrigger(name,e);}
+ try{result=phase('CLOCK_ENTRY',75000,()=>_confirmedInstalledEntry_().handleTrigger(name,e,monitored?budget:null));}
  catch(err){
   // The source hook independently checks the owner fence, registered
   // trigger, reviewed plan, calendar and current source. Preserve the
@@ -370,7 +402,7 @@ function _confirmedInstalledTrigger_(name,e){
   const notReady=['CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_PORT_READINESS_NO_TARGET'].includes(err?.message);
   const diagnostic={};
   if(notReady){
-   if(collect){const m=maintain();diagnostic.rollingPlanMaintenance=m;diagnostic.marketSource=canCollect(m)?source():{outcome:'ROLLING_TRANSITION_UNCERTAIN'};}
+   if(collect){const m=maintain();diagnostic.rollingPlanMaintenance=m;diagnostic.marketSource=canCollect(m)?source():blockedSource(m);}
    // The 22:10 FX lane must not depend on a prepared valuation target.
    // It independently verifies its clock, policy, fence and prior impact.
    // This does not retry a write or turn a failed evaluation into success.
@@ -386,16 +418,22 @@ function _confirmedInstalledTrigger_(name,e){
   audit(notReady?'NOT_READY':'FAILED',diagnostic);
   throw err;
  }
+ // An unstarted/queued calculation may continue through the existing
+ // receipts and hourly clock. Do not start downstream work after this
+ // invocation ran out of budget; there is no replacement writer or trigger.
+ if(result?.outcome==='SCHEDULED_BUDGET_DEFERRED'){
+  audit('DEFERRED',null);return result;
+ }
  const m=maintain();
- let out=collect?{...result,marketSource:canCollect(m)?source():{outcome:'ROLLING_TRANSITION_UNCERTAIN'}}:result;
+ let out=collect?{...result,marketSource:canCollect(m)?source():blockedSource(m)}:result;
  if(m!==null)out={...out,rollingPlanMaintenance:m};
  if(result?.publicationImpact?.completed===true&&typeof _ownerConfirmRollingImpactGas734_==='function'){
-  try{out={...out,rollingImpactReadback:_ownerConfirmRollingImpactGas734_(name,e,result)};}
+  try{out={...out,rollingImpactReadback:phase('STORED_IMPACT_READBACK',60000,()=>_ownerConfirmRollingImpactGas734_(name,e,result))};}
   catch(err){out={...out,rollingImpactReadback:{outcome:'ROLLING_IMPACT_HELD',reason:String(err?.message||'UNKNOWN')}};}
  }
  if(typeof _ownerAdvanceDec18PlanGas734_==='function'&&
     ['runDailyPortfolioClose1900','runPortfolioCloseBackfill2210','runPendingTradeSnapshotRebuild','runPortfolioHistoricalBackfill2240'].includes(name)){
-  try{out={...out,pilotPlanTransition:_ownerAdvanceDec18PlanGas734_()};}
+  try{out={...out,pilotPlanTransition:phase('PILOT_TRANSITION',45000,()=>_ownerAdvanceDec18PlanGas734_())};}
   catch(err){out={...out,pilotPlanTransition:{outcome:'TRANSITION_HELD',reason:String(err?.message||'UNKNOWN')}};}
  }
  const fx=kmb();

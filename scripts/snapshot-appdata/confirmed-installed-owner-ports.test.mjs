@@ -369,7 +369,17 @@ test('hourly handler drains reviewed publication dates and stops after journal c
   now:()=>1000,hash,runNonce:()=> 'nonce',handleObservation(){},readPublishedImpact:()=>plan,
   resolveTarget:(route,date,s)=>{assert.equal(route,'DEVICE');assert.equal(s,source);return {date,source,confirmed:true,readinessSha:hash(date)};}};
  const entry=c._makeConfirmedOperatingEntry_(runtime,cfg,io);
- for(let i=0;i<4;i++){const result=entry.handleTrigger(handler,{triggerUid:'123'});assert.equal(result.publicationImpact.pendingCount,3-i);}
+ const marks=[],budget=(limit)=>({mayStart:ms=>ms<=limit,trace:(...m)=>marks.push(m)});
+ const deferred=entry.handleTrigger(handler,{triggerUid:'123'},budget(50000));
+ assert.equal(deferred.outcome,'SCHEDULED_BUDGET_DEFERRED');assert.equal(deferred.phase,'EVALUATION_INPUT');
+ assert.equal(done.length,0);
+ let budgetCalls=0;
+ const saved=entry.handleTrigger(handler,{triggerUid:'123'},{mayStart:()=>++budgetCalls<=2,trace:(...m)=>marks.push(m)});
+ assert.equal(saved.readbackDeferred,true);assert.equal(saved.publicationImpact,undefined);
+ assert.deepEqual(done,[dates[0]]);
+ for(let i=1;i<4;i++){const result=entry.handleTrigger(handler,{triggerUid:'123'});assert.equal(result.publicationImpact.pendingCount,3-i);}
+ assert.deepEqual(marks,[['EVALUATION_INPUT','DEFERRED'],['EVALUATION_INPUT','STARTED'],['EVALUATION_INPUT','RETURNED'],
+  ['EVALUATION_SAVE','STARTED'],['EVALUATION_SAVE','RETURNED'],['EVALUATION_READBACK','DEFERRED']]);
  const terminal=entry.handleTrigger(handler,{triggerUid:'123'});
  assert.equal(terminal.calculationExecuted,false);assert.equal(terminal.publicationImpact.completed,true);
  assert.deepEqual(done,dates);
