@@ -137,6 +137,8 @@ function _resumeArchiveDay734_(env,cfg,date,stage,io){
    const current=io.readVerifiedApproval(date,action),at=env.now();
    if(!same(current,approval)||!Number.isSafeInteger(at)||at<approval.notBefore||
       at>=Math.min(fresh.expiresAt,approval.expiresAt))fail('PIN_EXPIRED');
+   const currentAuthority=io.inspectAuthority(date);
+   if(currentAuthority.singleWriter!==true||currentAuthority.controlSha!==approval.controlSha)fail('CONTROL_DRIFT');
   };
   guard();
   return guard;
@@ -267,8 +269,13 @@ function _archiveDayJointPorts734_(env,cfg,date,port,inspect){
    },
    setHead(next){
     const a=inspect(date);
+    // The inner authority has staged exactly one immutable input under
+    // this lock. Reject any other pending record instead of mistaking
+    // our own expected pending marker for an unrelated write.
+    const pending=port.getPending(),expected={epoch:cfg.epoch,revision:next.revision,
+     objects:[{kind:'input',seq:next.input.seq,sha:next.input.sha,name:next.input.name}]};
     if(committed||a.singleWriter!==true||a.controlSha!==binding.controlSha||
-       a.pending!==false||env.get(key)!=null||!same(port.getHead(),before)||
+       !same(pending,expected)||env.get(key)!=null||!same(port.getHead(),before)||
        !same(next.snapshot,before.snapshot)||next.input.seq!==binding.source.sourceGeneration)fail('DRIFT');
     committed={...next,archiveDay734:{binding,sha:env.hash(c(binding)),inputSha:next.input.sha}};
     guard();
@@ -279,4 +286,45 @@ function _archiveDayJointPorts734_(env,cfg,date,port,inspect){
   if(result.outcome!=='PERSISTED'||!same(readJoint(date),binding))fail('COMMIT');
  }
  return Object.freeze({store:authority.io,readJoint,publishJointLocked,publishSnapshotLocked,assertSettled:()=>{if(port.getPending()!==null)fail('UNRESOLVED');},inspectAuthority:inspect});
+}
+
+// Compose only existing owner and authority ports, never an HTTP request or
+// a scheduler. The owner lease is acquired before the authority ScriptLock.
+function _runConfirmedArchivedDecember18_734_(env,ports,port,raw,codec,stage){
+ const date='2026-12-18',cfg=ports?.cfg,owner=ports?.ownerIo;
+ const fail=k=>{throw Error('ARCHIVE_OWNER_'+k);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!cfg||env.projectId()!==cfg.projectId||!['preview','preflight','publish','save'].includes(stage))fail('SCOPE');
+ return owner.withVerifiedReadFence(()=>{
+  const refKey='confirmed_install_'+cfg.epoch+'_control_ref';
+  function inspect(day){
+   if(day!==date)fail('DATE');
+   const before=env.get(refKey),ctl=owner.readOwnerControl(),ref=JSON.parse(before||'null');
+   if(!hex(ref?.sha)||!Number.isSafeInteger(env.now())||
+      ctl.ownerVerified!==true||ctl.epoch!==cfg.epoch||ctl.projectId!==cfg.projectId||
+      ctl.packageSha!==cfg.packageSha||ctl.purpose!=='CONFIRMED_PRODUCTION'||
+      ctl.routeActive!==true||ctl.newWritersOpen!==true||ctl.legacyExcluded!==true)fail('CONTROL');
+   const head=port.getHead(),pending=port.getPending();
+   const linked=owner.readLinkedPublication();
+   if(linked&&!linked.expired&&linked.expectedSource?.sourceGeneration===head?.input?.seq)fail('LINKED_PUBLICATION');
+   if(env.get(refKey)!==before)fail('CONTROL_DRIFT');
+   const joint=head?.archiveDay734;
+   // A resumed stage uses the original verified joint binding. A changed
+   // owner control cannot be silently accepted as the same approval.
+   return {controlSha:ref.sha,verifiedJointControlSha:joint?.binding?.controlSha,
+    pending:pending!==null,singleWriter:true};
+  }
+  const admitted=inspect(date);
+  if(admitted.pending)fail('PENDING');
+  const evidence=_archiveDayEvidencePorts734_(env,cfg,date);
+  const joint=_archiveDayJointPorts734_(env,cfg,date,port,inspect);
+  const io={...evidence,...joint,raw,codec,credential:ports.operatingIo.readOwnerCredential(),
+   backup:{read(ref){
+    const b=owner.openExternalBackup(owner.readBackupPolicy()).read(ref,true);
+    const current=inspect(date);
+    if(!b||b.name!==ref.name||current.controlSha!==admitted.controlSha)fail('BACKUP_CONTROL_DRIFT');
+    return b;
+   }}};
+  return _resumeArchiveDay734_(env,cfg,date,stage,io);
+ });
 }

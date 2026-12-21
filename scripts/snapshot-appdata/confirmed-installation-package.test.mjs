@@ -40,7 +40,7 @@ test('package requires explicit owner adapter and produces deterministic exact c
  assert.throws(()=>buildConfirmedInstallation({ownerAdapterSource:'function unrelated(){}'}),/OWNER_FACTORY_REQUIRED/);
  const adapter='function _confirmedInstalledOwnerPorts_(){throw Error("UNBOUND_FIXTURE");}';
  const a=buildConfirmedInstallation({ownerAdapterSource:adapter}),b=buildConfirmedInstallation({ownerAdapterSource:adapter+'\n'});
- assert.equal(confirmedModules.length,14);assert.equal(a.inventory.length,15);
+ assert.equal(confirmedModules.length,17);assert.equal(a.inventory.length,18);
  assert.equal(a.packageSha,buildConfirmedInstallation({ownerAdapterSource:adapter}).packageSha);
  assert.notEqual(a.packageSha,b.packageSha);
  assert.equal(a.installed,false);assert.equal(a.authorized,false);assert.equal(a.productionWrites,0);
@@ -889,4 +889,15 @@ test('rolling plan diagnostics distinguish policy, review, activation and uncert
  let log=run();assert.equal(log.planMaintenanceFailure,'UNCLASSIFIED');assert.equal(log.marketCollection,'ROLLING_TRANSITION_UNCERTAIN');assert.equal(collect,15);
  log=run('runPortfolioCloseBackfill2210');assert.equal(log.marketCollection,'SOURCE_COLLECTION_CHECKED');assert.equal(log.fxCollection,'KMB_ROLLING_SOURCE_CHECKED');
  assert.equal(collect,16);assert.equal(fx,1);assert.equal(calls,17);assert.doesNotMatch(JSON.stringify(logs),/private/);
+});
+
+test('12/18 archived recovery dependencies and private editor entry are packaged without adding OAuth scopes or routes',()=>{
+ const p=buildConfirmedInstallation({ownerAdapterSource:'function _confirmedInstalledOwnerPorts_(){throw Error("UNBOUND_FIXTURE");}'});
+ const ctx=vm.createContext({});vm.runInContext(p.files[0].source,ctx);
+ for(const name of ['_ownerRunConfirmedArchiveDec18Gas734_','_runConfirmedArchivedDecember18_734_','_archiveDayCandidate734_',
+  '_archiveDayEvidencePorts734_','_archiveDayJointPorts734_','_decodeKmbXls734_','_verifyJointHistoricalKmb734_'])
+  assert.equal(typeof ctx[name],'function',name);
+ assert.doesNotMatch(ctx.doGet.toString()+ctx.doPost.toString()+ctx.confirmedDeviceCommand.toString(),/ArchiveDec18|ArchivedDecember18/);
+ assert.throws(()=>ctx._ownerRunConfirmedArchiveDec18Gas734_('invalid'),/ARCHIVE_OWNER_SCOPE/);
+ assert.equal(p.productionWrites,0);
 });

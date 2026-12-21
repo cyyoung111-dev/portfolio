@@ -62,6 +62,16 @@ function _applyConfirmedHistoricalCorrectionGas734_(dates,expectedPlanSha,approv
   });
  });
 }
+// Private 12/18 owner editor entry; never routed through RPC or a trigger.
+function _ownerRunConfirmedArchiveDec18Gas734_(stage){
+ if(!['preview','preflight','publish','save'].includes(stage))throw Error('ARCHIVE_OWNER_SCOPE');
+ const ports=_confirmedInstalledPorts_(),cfg=ports.cfg,env=_ownerControlRecordGasEnv1680_();
+ const unavailable=()=>{throw Error('ARCHIVE_OWNER_NO_LIVE_PROVIDER');};
+ const io=_ownerIndependentMarketGasIo734_(env,{session:unavailable,krxReleased:unavailable});
+ const retained={readPrivateRaw:io.readPrivateRaw,hashBytes:io.hashBytes,decodeRaw:io.decodeRaw};
+ return _runConfirmedArchivedDecember18_734_(env,ports,_confirmedInputGasPort_(cfg),
+  retained,{hashBytes:io.hashBytes,decodeRaw:s=>Utilities.base64Decode(s)},stage);
+}
 function _confirmedInstalledJson_(v){
  return ContentService.createTextOutput(JSON.stringify(v)).setMimeType(ContentService.MimeType.JSON);
 }

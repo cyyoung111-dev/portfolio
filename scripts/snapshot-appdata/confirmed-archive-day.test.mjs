@@ -294,3 +294,64 @@ test('expiry during object creation blocks both head changes and leaves pending 
   assert.ok(f.port.getPending());
  }
 });
+
+function installedArchiveFixture(){
+ const f=jointFixture();
+ const key='archive_day_'+date+'_save';
+ const ref=f.pins[key];
+ f.pins[key]=f.put('archive-day-save-734',{...JSON.parse(f.files[ref.id].text),controlSha:hash('control')});
+ const settings={...cfg,maxObjectBytes:1000000};
+ let lease=false,legacyExcluded=true,link=null,controlSha=hash('control'),backupReads=0,writesOpen=true;
+ f.pins.control_ref={sha:controlSha};
+ const assertLease=()=>assert.equal(lease,true);
+ const ownerIo={
+  withVerifiedReadFence(fn){assert.equal(lease,false);lease=true;try{return fn();}finally{lease=false;}},
+  readOwnerControl(){assertLease();return {ownerVerified:true,epoch:cfg.epoch,projectId:cfg.projectId,
+   packageSha:cfg.packageSha,purpose:'CONFIRMED_PRODUCTION',routeActive:true,newWritersOpen:writesOpen,legacyExcluded};},
+  readLinkedPublication(){assertLease();return link;},
+  readBackupPolicy(){assertLease();return {folderId:'verified-owner-folder'};},
+  openExternalBackup(policy){
+   assertLease();assert.equal(policy.folderId,'verified-owner-folder');
+   return {read(ref,verifyVersion){assertLease();assert.equal(verifyVersion,true);assert.equal(ref.sha,f.io.archiveRef.sha);
+    backupReads++;return f.io.backup.read(ref);},create(){assert.fail('No create on backup port');}};
+  }
+ };
+ const ports={cfg:settings,ownerIo,operatingIo:{readOwnerCredential(){assertLease();return credential;}}};
+ const run=stage=>ctx._runConfirmedArchivedDecember18_734_(f.env,ports,f.port,f.io.raw,f.io.codec,stage);
+ return {...f,run,reads:()=>backupReads,block:()=>{legacyExcluded=false;},
+  renew:()=>{controlSha=hash('renewed-control');f.pins.control_ref={sha:controlSha};},
+  link:()=>{link={expectedSource:{sourceGeneration:f.port.getHead().input.seq}};},
+  pause:()=>{writesOpen=false;}};
+}
+
+test('installed owner path goes from no-write preview to one atomically verified 12/18 save',()=>{
+ const f=installedArchiveFixture();
+ assert.equal(f.run('preview').status,'CANDIDATE');
+ assert.equal(f.events.length,0);
+ assert.equal(f.reads(),0);
+ assert.equal(f.run('preflight').status,'READY');
+ assert.equal(f.events.length,0);
+ assert.equal(f.run('publish').status,'INPUT_COMMITTED');
+ assert.equal(f.events.length,1);
+ assert.equal(f.port.getPending(),null);
+ assert.equal(f.run('save').readbackVerified,true);
+ assert.equal(f.events.length,2);
+ assert.equal(f.run('save').status,'ALREADY_SAVED');
+ assert.equal(f.events.length,2);
+ assert.ok(f.reads()>=3);
+});
+
+test('installed path blocks paused, unfenced, linked, or changed owner control before writing',()=>{
+ for(const [which,error] of [['block',/ARCHIVE_OWNER_CONTROL/],['pause',/ARCHIVE_OWNER_CONTROL/],
+  ['link',/ARCHIVE_OWNER_LINKED_PUBLICATION/],['renew',/ARCHIVE_DAY_CONTROL/]]){
+  const f=installedArchiveFixture();f[which]();
+  assert.throws(()=>f.run('publish'),error);
+  assert.equal(f.events.length,0);
+  assert.equal(f.port.getPending(),null);
+ }
+ const f=installedArchiveFixture();
+ f.run('publish');f.renew();
+ assert.throws(()=>f.run('save'),/ARCHIVE_DAY_CONTROL/);
+ assert.equal(f.events.length,1);
+ assert.throws(()=>f.run('anything'),/ARCHIVE_OWNER_SCOPE/);
+});
