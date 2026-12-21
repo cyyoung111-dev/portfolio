@@ -3313,3 +3313,32 @@ test('successor preparation can follow a lapsed intraday approval without author
  const r=f.successor(f.successorReview(first));assert.equal(r.outcome,'CLOSE_SUCCESSOR_STAGED_NOT_SELECTED');
  assert.equal(r.publicationAuthorized,false);assert.throws(f.activeRead,/ROLLING_DOMESTIC_ACTIVE_ACTIVATION/);
 });
+
+test('operating close-only overlay renews the selected approval, keeps NAV out of scope, and stages after intraday expiry',()=>{
+ const names=['_ownerPrepareRollingCloseSuccessor734_','_ownerRenewSelectedDomesticClose734_','_ownerRenewSelectedDomesticCloseGas734_'];
+ const prev=Object.fromEntries(names.map(n=>[n,ctx[n]]));
+ const fingerprint=String(ctx._rollingPublicationConsumerSha734_);
+ try{
+  vm.runInContext(readFileSync(new URL('./confirmed-rolling-close-operating.review.gs.txt',import.meta.url),'utf8'),ctx);
+  assert.equal(String(ctx._rollingPublicationConsumerSha734_),fingerprint);
+  const f=firstCloseSetupFixture(),first=f.run();f.selectFirst(first);
+  const old=f.expireSelected(first);
+  f.clock('2026-12-21T12:30:00+09:00');
+  assert.throws(f.activeRead,/ROLLING_DOMESTIC_ACTIVE_ACTIVATION/);
+  assert.throws(()=>f.successor({...f.successorReview(first),nav:[]}),/ROLLING_CLOSE_SUCCESSOR_NAV_SCOPE/);
+  assert.deepEqual(f.counts(),[5,5]);
+  f.clock('2026-12-21T16:30:00+09:00');
+  const review={ownerApproved:true,approvalReceipt:'issue734-comment-7000000001',activePlanSha:first.planRef.sha,
+    previousApprovalSha:old.sha,consumerSha:f.live.consumerSha,controlSha:f.live.controlSha,
+    approvedAt:Date.parse('2026-12-21T10:00:00+09:00'),startsAt:Date.parse('2026-12-21T16:30:00+09:00'),
+    expiresAt:Date.parse('2026-12-21T22:00:00+09:00')};
+  const permit=f.renew(review);assert.equal(permit.outcome,'SELECTED_APPROVAL_RENEWED');assert.equal(permit.published,false);
+  f.clock('2026-12-21T19:00:00+09:00');
+  assert.equal(f.activeRead().activationRef.sha,permit.activationRef.sha);
+  const next=f.successor(f.successorReview(first));
+  assert.equal(next.navStatus,'UNVERIFIED');assert.equal(next.activeChanged,false);assert.equal(next.publicationAuthorized,false);
+  const plan=JSON.parse(f.files.get(next.planRef.id).text);
+  assert.equal(plan.jobs.filter(j=>j.kind==='NAV'&&j.runDayStatus==='OPEN').length,0);
+  assert.equal(f.activeRead().activationRef.sha,permit.activationRef.sha);
+ }finally{Object.assign(ctx,prev);}
+});
