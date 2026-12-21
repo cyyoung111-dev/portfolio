@@ -7,7 +7,7 @@ const ctx=vm.createContext({});
 vm.runInContext(readFileSync(new URL('./confirmed-owner-kmb-collector.gs.txt',import.meta.url),'utf8'),ctx);
 const decode=ctx._decodeKmbXls734_,plan=ctx._planKmbMar734_;
 const plain=x=>JSON.parse(JSON.stringify(x));
-function fixture(mini=false,financial=false,period=[['2026/12/10',1400],['2026/12/11',1401]]){
+export function fixture(mini=false,financial=false,period=[['2026/12/10',1400],['2026/12/11',1401]]){
  const word=n=>{const b=Buffer.alloc(2);b.writeUInt16LE(n);return b;};
  const dword=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n>>>0);return b;};
  const rec=(id,body)=>Buffer.concat([word(id),word(body.length),body]);

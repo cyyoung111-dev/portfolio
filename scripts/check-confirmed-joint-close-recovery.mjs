@@ -7,3 +7,4 @@ import './snapshot-appdata/confirmed-exact-dec17-portable.test.mjs?operatingPort
 
 // Verify the operating-only differences and exact selected install manifest.
 import './snapshot-appdata/confirmed-joint-market-archive-operating-734.test.mjs';
+import './snapshot-appdata/confirmed-archive-day.test.mjs';

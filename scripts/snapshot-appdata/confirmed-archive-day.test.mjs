@@ -1,0 +1,188 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {fixture as xls} from './confirmed-owner-kmb-collector.test.mjs';
+const ctx=vm.createContext({});
+for(const file of ['confirmed-input-manifest','confirmed-input-authority','confirmed-portable-backup','independent-writer-gate','confirmed-financial-calculator',
+ 'confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-source-publication','confirmed-archive-day'])
+ vm.runInContext(readFileSync(new URL('./'+file+'.gs.txt',import.meta.url),'utf8'),ctx);
+const hash=s=>createHash('sha256').update(s).digest('hex'),sha=x=>hash(ctx._confirmedInputCanonical_(x));
+const date='2026-12-18',prev='2026-12-17',now=Date.parse('2026-12-21T06:00Z');
+const credential=hash('fixture'),identity={epoch:'fixture-archive',projectId:'test',cloudAppId:'test',packageSha:hash('package')};
+const cfg={...identity,credentialSha:hash(credential),legacyCredentialSha:hash('legacy')};
+function setup(edit=()=>{}){
+ const codes=Array.from({length:37},(_,i)=>String(100000+i));
+ const funds=['F00001','F00002'],providers=['HANWHA_2045_CRPE','KB_VALUE_ST'];
+ const schemas={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
+  closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
+ const data={
+  referenceData:{settings:{},codeRows:[...codes,...funds,'NVDA'].map(k=>[k,k,funds.includes(k)?'펀드':'주식','',...(k==='NVDA'?['USD','US']:['KRW','KRX'])])},
+  ledger:[codes[0],...funds,'NVDA'].map(k=>[prev,'buy','',k,k,1,1000,funds.includes(k)?'펀드':'주식','',0,'','','','trade-'+k]),
+  closingPrices:[...codes.map(k=>[prev,k,k,120,'','NH_CLOSE']),[prev,'NVDA','NVDA',2,'','NH_CLOSE']],
+  fundUnits:funds.map((k,i)=>[k,k,providers[i],prev,1000,'']),
+  nav:funds.map((k,i)=>[prev,k,k,1000,prev,1000,1000,'',providers[i]]),fx:[[prev,'USD',1400,'KMB','MAR_2026']]};
+ const base={generation:10,calculationVersion:'gas-history-source-954fd4ae-r2',inputs:{}};
+ for(const [k,v] of Object.entries(data))base.inputs[k]={schema:schemas[k],confirmed:true,data:v,contentSha:sha(v),
+  revision:'test',origin:'test',asOf:date,marketDates:{KRX:prev,US:prev,FX:prev}};
+ const source=b=>ctx._confirmedInputManifest_(b,hash).source,expectedSource=source(base);
+ const original={...base,generation:9},files={},pins={},raw={};
+ function put(kind,obj){
+  const text=JSON.stringify({...identity,kind,...obj}),sha=hash(text),id='fixture-'+sha,name='portfolio-owner-fixture-archive-'+kind+'-'+sha+'.json';
+  files[id]={text,name};return {id,name,sha};
+ }
+ const sessionSha=hash('session'),nhContractSha=hash('nh'),calendarEvidenceSha=hash('calendar'),controlSha=hash('control');
+ const job={kind:'CLOSE',date,codes,sessionSha,nhContractSha},jobSha=sha(job);
+ const observedAt=Date.parse(date+'T10:00Z'),expiresAt=now+60000;
+ const planRef=put('market-source-plan',{scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,expiresAt:observedAt+1000,
+  jobs:[{kind:'CLOSE',targetDate:date,runDate:date,runDayStatus:'OPEN',handler:'runDailyPortfolioClose1900',
+   calendarEvidenceSha,nhContractSha,nhUnadjustedReviewed:true,session:{date,status:'OPEN',market:'KRX',verified:true,evidenceSha:sessionSha}}]});
+ const rows=codes.map(code=>({date,code,price:123,priceType:'REGULAR_CLOSE',unadjustedVerified:true,source:'NH_REGULAR_CLOSE'}));
+ const retained=codes.map(scope=>{
+  raw[scope]=JSON.stringify({Output_0:['17','18'].map((d,i)=>({bsop_date:'26/12/'+d,iem_cd:scope,stck_clpr:String(120+i*3)}))});
+  return {provider:'NH_REGULAR_CLOSE',scope,date,rawSha:hash(raw[scope]),ref:scope};
+ });
+ const receiptRef=pins['market_source_'+jobSha]=put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',source:source(original),
+  planSha:planRef.sha,job,jobSha,observedAt,outcome:'SOURCE_ONLY',confirmed:false,sourceEvidenceVerified:false,
+  result:{outcome:'SOURCE_ONLY',sourceDate:date,sessionEvidenceSha:sessionSha,blockedStatus:null,rows,missing:[],rowsSha:sha(rows),retained}});
+ const nav={};
+ raw.F00001=JSON.stringify({list:[{wkdate:date,price:'1200',adjustedPrice:'9999'}]});
+ raw.F00002=JSON.stringify([{gijunYmd:'20261218',gijunGa:1300}]);
+ for(const code of funds){
+  const v=ctx._collectIndependentNavPrimary734_({code,from:date,to:date,today:'2026-12-21',closed:[]},
+   {hash,hashBytes:hash,get:()=>({bytes:raw[code],text:raw[code],status:200})});
+  nav[code]={ref:code,date,status:200,observedAt:now,url:v.sourceUrl,provider:v.provider,classId:v.classId,rawSha:v.rawSha};
+ }
+ const bytes=xls(false,false,[['2026/12/17',1400],['2026/12/18',1410]]);
+ const common={expectedSource,calendarEvidenceSha,observedAt:new Date(now).toISOString(),rawSha:hash(bytes)};
+ const fxRef=put('kmb-fx-source',{...common,scope:'KMB_MAR_SOURCE_ONLY',provider:'KMB_MAR_2026',sourceMode:'KMB_PERIOD_MAR_2026',
+  sourceUrl:'https://www.kmbco.com/kor/rate/exchange_rate_excel.do?dType=USD&sDate='+prev+'&eDate='+date,
+  target:date,first:prev,httpStatus:200,closed:[],base64:bytes.toString('base64'),responseBytes:bytes.length});
+ pins['backup_standalone_'+fxRef.sha]=fxRef;
+ const fxApprovalRef=put('joint-fx-application-734',{...common,ownerReviewed:true,scope:'HISTORICAL_KMB_EXACT_DATE_734',
+  effectiveDate:date,sourceDate:date,rawRef:fxRef,controlSha,closeoutEvidenceSha:hash('closeout'),calendarStatus:'OPEN',expiresAt});
+ const p={date,scope:'ARCHIVE_REPLAY_ONLY',ownerReviewed:true,expiresAt,controlSha,codeCount:37,expectedSource,planRef,receiptRef,nav,fxRef,fxApprovalRef};
+ edit(p,raw);
+ pins['archive_day_'+date]=put('archive-day-734',p);
+ const env={hash,now:()=>now,projectId:()=>cfg.projectId,readAppData:r=>files[r.id],get:k=>JSON.stringify(pins[k.replace('confirmed_install_fixture-archive_','')])};
+ let bundle=base,joint=null,locked=false,state={epoch:cfg.epoch,schema:1,generation:1,digest:hash('[]'),source:expectedSource,rows:[],journal:[]};
+ const seedBundle={...base,generation:1},epoch=cfg.epoch;
+ state.source=source(seedBundle);
+ const seedState=structuredClone(state);
+ function backup(){
+  const objects={};
+  function wrap(kind,value){
+   const seq=value.generation,text=JSON.stringify({epoch,kind,seq,value}),sha=hash(text);
+   const name='portfolio-confirmed-'+epoch+'-'+kind+'-'+seq+'-'+sha+'.json';
+   objects[sha]={name,text};return {id:sha,name,sha,seq};
+  }
+  const seed={epoch,revision:1,input:wrap('input',seedBundle),snapshot:wrap('snapshot',seedState)};
+  const current={epoch,revision:base.generation+state.generation-1,input:wrap('input',base),snapshot:wrap('snapshot',state)};
+  const deny=()=>assert.fail('read-only backup');
+  const authority=ctx._makeConfirmedInputAuthority_({hash,bytes:s=>s.length,lock:fn=>fn(),getPending:()=>null,
+   getHead:()=>current,readObject:r=>objects[r.id],createObject:deny,setPending:deny,setHead:deny},{epoch,maxObjectBytes:1000000});
+  const archive=authority.exportBackup(seed,current),sha=archive.archiveSha;
+  io.archiveRef={id:sha,sha,name:'portfolio-backup-'+epoch+'-'+sha+'.json'};
+  io.backup={read:()=>({name:io.archiveRef.name,text:JSON.stringify(archive)})};
+ }
+ const io={credential,raw:{hash,hashBytes:hash,readPrivateRaw:k=>raw[k],decodeRaw:x=>x},codec:{hashBytes:hash,decodeRaw:s=>Buffer.from(s,'base64')},
+  readBase:s=>s.sourceGeneration===9?original:base,readJoint:()=>joint,inspectAuthority:()=>({pending:false,singleWriter:true,controlSha:joint?hash('next'):controlSha,verifiedJointControlSha:hash('next')}),
+  readVerifiedRestore:()=>({archiveRef:io.archiveRef,proof:io.proof,restored:io.proof}),readVerifiedApproval:(d,action)=>({action,archiveSha:io.archiveRef.sha,controlSha:io.inspectAuthority().controlSha,proof:io.proof,notBefore:now,expiresAt}),
+  publishJointLocked(b,binding){assert.ok(locked);assert.equal(joint,null);bundle=b;joint=binding;},
+  store:{hash,readState:()=>state,readCommittedInputs:()=>bundle,
+   lock(fn){assert.ok(!locked);locked=true;try{return fn();}finally{locked=false;}},
+   publish(before,next){assert.ok(locked);assert.equal(before,state);state=next;}}};
+ const run=(stage,d=date)=>ctx._resumeArchiveDay734_(env,cfg,d,stage,io);
+ return {io,env,raw,pins,run,state:()=>state,prepare(){backup();io.proof=run('preview').proof;return run('preflight');}};
+}
+test('expired collection plan, two input generations, 37 NH, exact NAV and BIFF8 KMB through real calculator and Writer',()=>{
+ const f=setup();
+ assert.equal(f.prepare().status,'READY');
+ assert.equal(f.run('publish').status,'INPUT_COMMITTED');
+ assert.equal(f.run('preflight').status,'INPUT_COMMITTED');
+ assert.equal(f.run('save').readbackVerified,true);
+ const data=Object.fromEntries(f.state().rows.map(r=>[r[1],Array.from(r.slice(7,10))]));
+ assert.deepEqual(data,{'100000':[123,-877,-87.7],F00001:[1200,200,20],F00002:[1300,300,30],NVDA:[2820,1820,182]});
+ assert.equal(f.run('save').status,'ALREADY_SAVED');
+ assert.equal(f.state().generation,2);
+});
+test('no fallback for missing, altered, wrong class, wrong date or unpinned evidence',()=>{
+ for(const [edit,reason] of [
+  [(_,r)=>delete r.F00002,/NAV_RAW/],
+  [(_,r)=>r.F00001+=' ',/NAV_RAW/],
+  [(_,r)=>r['100036']+=' ',/RAW_HASH/],
+  [p=>p.nav.F00001.classId='other',/NAV_PROVIDER/],
+  [p=>p.nav.F00002.date=prev,/NAV_RAW/],
+  [p=>p.fxRef.sha=hash('wrong'),/EVIDENCE_REF/],
+  [p=>p.expiresAt=now,/PIN/],
+  [p=>p.codeCount=36,/NH/]
+ ]){
+  const f=setup(edit);assert.throws(()=>f.prepare(),reason);assert.equal(f.state().generation,1);
+ }
+ const f=setup();delete f.pins[Object.keys(f.pins).find(k=>k.startsWith('backup_standalone'))];
+ assert.throws(()=>f.prepare(),/RAW_PIN/);
+});
+test('reject old backup, mismatched restore date, concurrent writer and expired consent',()=>{
+ const f=setup();f.prepare();
+ const restore=f.io.readVerifiedRestore;
+ f.io.readVerifiedRestore=()=>({...restore(),proof:{...f.io.proof,base:{...f.io.proof.base,sourceGeneration:9}}});
+ assert.throws(()=>f.run('publish'),/RESTORE/);
+ f.io.readVerifiedRestore=()=>({...restore(),restored:{...f.io.proof,date:prev}});
+ assert.throws(()=>f.run('publish'),/RESTORE/);
+ f.io.readVerifiedRestore=restore;
+ const inspect=f.io.inspectAuthority;
+ f.io.inspectAuthority=()=>({...inspect(),singleWriter:false});
+ assert.throws(()=>f.run('publish'),/CONTROL/);
+ f.io.inspectAuthority=inspect;
+ f.run('publish');
+ const approval=f.io.readVerifiedApproval;
+ f.io.readVerifiedApproval=(...args)=>({...approval(...args),expiresAt:now});
+ assert.throws(()=>f.run('save'),/AUTHORITY/);
+ assert.equal(f.state().generation,1);
+});
+test('locked final replay detects a changed NAV after initial preflight',()=>{
+ const f=setup();f.prepare();f.run('publish');
+ const check=f.io.readVerifiedRestore;
+ f.io.readVerifiedRestore=()=>{f.raw.F00002+=' ';return check();};
+ assert.throws(()=>f.run('save'),/NAV_RAW/);
+ assert.equal(f.state().generation,1);
+});
+test('resume lost publication and snapshot acknowledgements without a second commit',()=>{
+ const f=setup();f.prepare();
+ const publish=f.io.publishJointLocked,save=f.io.store.publish;
+ f.io.publishJointLocked=(...a)=>{publish(...a);throw Error('lost joint');};
+ assert.throws(()=>f.run('publish'),/lost joint/);
+ assert.equal(f.run('publish').status,'INPUT_COMMITTED');
+ f.io.store.publish=(...a)=>{save(...a);throw Error('lost snapshot');};
+ assert.throws(()=>f.run('save'),/lost snapshot/);
+ delete f.pins['archive_day_'+date];
+ assert.equal(f.run('save').status,'ALREADY_SAVED');
+ assert.equal(f.state().generation,2);
+});
+test('12/17 authenticated receipt and rows skip before archive access, incomplete evidence holds',()=>{
+ const f=setup(),s=f.state(),source=ctx._confirmedInputManifest_(f.io.readBase({sourceGeneration:10}),hash).source;
+ const rows=[[prev,'100000','Domestic',1,100,100,120,120,20,20,'NH_CLOSE','']];
+ ctx._makeConfirmedInputSnapshotWriter_(f.io.store,cfg).dispatch({epoch:cfg.epoch,credential,source,action:'save',
+  expectedGeneration:s.generation,expectedDigest:s.digest,eventId:ctx._confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',prev,source,hash),
+  batch:[{date:prev,confirmed:true,rows}]});
+ assert.equal(f.run('save',prev).status,'ALREADY_SAVED');
+ const digest=f.state().digest;
+ f.prepare();f.run('publish');f.run('save');
+ assert.equal(hash(JSON.stringify(f.state().rows.filter(r=>r[0]===prev))),digest);
+ f.state().journal[0].batchSha=hash('mismatch');
+ assert.throws(()=>f.run('save',prev),/PARTIAL_SNAPSHOT/);
+});
+test('portable archive corruption and missing durable joint evidence both block the Writer',()=>{
+ const f=setup();f.prepare();
+ const read=f.io.backup.read;
+ f.io.backup.read=()=>{
+  const file=read(),archive=JSON.parse(file.text);archive.payload.objects[0].text+=' ';
+  return {...file,text:JSON.stringify(archive)};
+ };
+ assert.throws(()=>f.run('publish'),/ARCHIVE_HASH/);
+ f.io.backup.read=read;
+ f.run('publish');f.io.readJoint=()=>null;
+ assert.throws(()=>f.run('save'),/DRIFT/);
+ assert.equal(f.state().generation,1);
+});
