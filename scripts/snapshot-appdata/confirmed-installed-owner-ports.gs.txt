@@ -165,6 +165,20 @@ function _makeConfirmedInstalledOwnerPorts_(env){
     if(x?.yearEndObservation===true)add(x.morningObservationRef);
    }
   }
+  const rollingJoint=readProp('joint_rolling_policy_refs');
+  if(rollingJoint!==null){
+   if(!Array.isArray(rollingJoint)||!rollingJoint.length||rollingJoint.length>24||new Set(rollingJoint.map(r=>r?.sha)).size!==rollingJoint.length)
+    fail('BACKUP_EVIDENCE_POLICY');
+   for(const ref of rollingJoint){
+    const v=record(ref,'joint-year-end-policy-734');
+    if(v.scope!=='JOINT_ROLLING_EXACT_SCHEDULED_734'||typeof _jointRollingCalendar734_!=='function')fail('BACKUP_EVIDENCE_POLICY');
+    add(ref);
+    for(const date of _jointRollingCalendar734_(v.draft).open){
+     const x=readProp('joint_auto_kmb_'+date);
+     if(x?.yearEndObservation===true)add(x.morningObservationRef);
+    }
+   }
+  }
   // Snapshot exact owner-pinned collection receipts, including ones not yet published.
   // No AppData listing or provider requests; do not expose other properties.
   const pendingMarketReceipts=typeof env.listBackupCollectionReceipts==='function'
@@ -849,6 +863,11 @@ function _ownerControlRecordGasEnv1680_(){
   ...installed,
   projectId:()=>ScriptApp.getScriptId(),hash,now:()=>Date.now(),
   get:k=>props.getProperty(k),set:(k,v)=>props.setProperty(k,v),
+  // List names only; disclose no unrelated property values.
+  listJointJournalDates(prefix){
+   if(typeof prefix!=='string'||!/^confirmed_install_[A-Za-z0-9_-]+_joint_market734_$/.test(prefix))throw Error('JOINT_ROLLING_JOURNAL_PREFIX');
+   return props.getKeys().filter(k=>k.startsWith(prefix)&&/^\d{4}-\d{2}-\d{2}$/.test(k.slice(prefix.length))).map(k=>k.slice(prefix.length));
+  },
   withUserLock(fn){const l=LockService.getUserLock();if(!l.tryLock(5000))throw Error('OWNER_STAGE_BUSY');try{return fn();}finally{l.releaseLock();}},
   find(name){
    if(typeof name!=='string'||!name||/['\\]/.test(name))throw Error('OWNER_STAGE_LOOKUP');

@@ -226,11 +226,13 @@ function _confirmedBackupApprovalEdges734_(cfg,kind,v){
  }
  if(kind==='joint-cash-policy-734')return checked([v.pilotRef],['unattended-policy-734']);
  if(kind==='joint-year-end-policy-734'){
-  if(v.scope!=='JOINT_YEAR_END_EXACT_SCHEDULED_734'||v.ownerApproved!==true||!Array.isArray(v.planRefs)||
+  if(!['JOINT_YEAR_END_EXACT_SCHEDULED_734','JOINT_ROLLING_EXACT_SCHEDULED_734'].includes(v.scope)||v.ownerApproved!==true||!Array.isArray(v.planRefs)||
      !Array.isArray(v.planShas)||v.planRefs.length!==v.planShas.length||!v.planRefs.length||
      v.planRefs.some((r,i)=>r.sha!==v.planShas[i]||_confirmedPortableEvidenceKind734_(cfg,r)!=='market-source-plan')||
      v.fxPolicyRef?.sha!==v.fxPolicySha||_confirmedPortableEvidenceKind734_(cfg,v.fxPolicyRef)!=='rolling-kmb-policy')fail();
   const carry=v.draft?.targets?.some(x=>x.date==='2026-12-18');
+  if(v.scope==='JOINT_ROLLING_EXACT_SCHEDULED_734'&&(carry||typeof _jointRollingCalendar734_!=='function'))fail();
+  if(v.scope==='JOINT_ROLLING_EXACT_SCHEDULED_734')_jointRollingCalendar734_(v.draft);
   if(carry&&(v.carryClosePlanRef?.sha!==v.carryClosePlanSha||v.carryFxPolicyRef?.sha!==v.carryFxPolicySha||
     _confirmedPortableEvidenceKind734_(cfg,v.carryClosePlanRef)!=='market-source-plan'||
     !['joint-cash-policy-734','unattended-policy-734'].includes(_confirmedPortableEvidenceKind734_(cfg,v.carryFxPolicyRef))))fail();
@@ -593,6 +595,21 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
   for(const ref of _confirmedBackupApprovalEdges734_(cfg,kind,v)){
    const linked=seen.get(ref.sha);
    if(!linked||linked.original.id!==ref.id||linked.original.name!==ref.name)fail();
+  }
+  if(kind==='publication-review'&&v.approvalOrigin==='JOINT_CASH_SCHEDULED_OWNER_POLICY'&&v.policyApproval?.lane==='YEAR_END_734'){
+   const a=v.policyApproval,e=seen.get(a.jointEvidenceRef?.sha)?.v,policy=seen.get(a.policyRef?.sha)?.v;
+   if(a.rollingPolicy===true||policy?.scope==='JOINT_ROLLING_EXACT_SCHEDULED_734'||e?.rollingPolicy===true){
+    if(a.rollingPolicy!==true||e?.rollingPolicy!==true||policy?.scope!=='JOINT_ROLLING_EXACT_SCHEDULED_734'||
+       e.date!==a.date||e.draftSha!==a.draftSha||policy.draftSha!==a.draftSha)fail();
+   }
+  }
+  if(kind==='joint-cash-evidence-734'&&v.draftSha!==undefined){
+   const policy=seen.get(v.policyRef?.sha)?.v;
+   if(v.rollingPolicy===true){
+    if(policy?.scope!=='JOINT_ROLLING_EXACT_SCHEDULED_734'||policy.draftSha!==v.draftSha||
+       io.hash(_confirmedInputCanonical_(policy.draft))!==v.draftSha||typeof _jointRollingCalendar734_!=='function'||
+       !_jointRollingCalendar734_(policy.draft).open.includes(v.date))fail();
+   }else if(policy?.scope==='JOINT_ROLLING_EXACT_SCHEDULED_734')fail();
   }
   if(monthly){
    const execution=seen.get(v.executionBindingSha)?.v,policy=seen.get(v.policySha)?.v,prior=seen.get(v.previousHistoryRef.sha)?.v;
@@ -1113,7 +1130,9 @@ function _verifyJointCashBackupCloseout734_(cfg,v,backup,hash){
  const a=v?.closeoutArchive,p=v?.continuity,keys=['fundUnits','ledger','referenceData'];
  if(p?.mode==='EXACT_DEC17_ARCHIVE_REPLAY_734')return _verifyExactDec17BackupArchive734_(cfg,v,backup,hash);
  const date=v?.date,midnight=Date.parse(date+'T00:00:00+09:00')+86400000;
- const year=v?.draftSha!==undefined,validDate=year?hex(v.draftSha)&&/^2026-12-(18|21|22|23|24|28|29|30)$/.test(date||'')&&
+ const year=v?.draftSha!==undefined,validDate=year?hex(v.draftSha)&&(v.rollingPolicy===true?
+  /^\d{4}-\d{2}-\d{2}$/.test(date||'')&&Number.isFinite(Date.parse(date))&&new Date(Date.parse(date)).toISOString().slice(0,10)===date:
+  /^2026-12-(18|21|22|23|24|28|29|30)$/.test(date||''))&&
   _confirmedPortableEvidenceKind734_(cfg,v.policyRef)==='joint-year-end-policy-734':/^2026-12-1[5-8]$/.test(date||'');
  if(v?.kind!=='joint-cash-evidence-734'||!a||!p||!validDate||
     !Number.isSafeInteger(midnight)||a.date!==date||p.date!==date||p.verified!==true||

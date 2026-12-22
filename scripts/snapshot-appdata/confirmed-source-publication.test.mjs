@@ -3353,3 +3353,110 @@ test('operating close-only overlay renews the selected approval, keeps NAV out o
   assert.equal(f.activeRead().activationRef.sha,permit.activationRef.sha);
  }finally{Object.assign(ctx,prev);}
 });
+
+test('rolling joint calendar admits only explicitly reviewed open dates and authentic observation windows',()=>{
+ const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ const lanes=['NH_REGULAR_CLOSE','HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026'],start='2027-01-04',closed='2027-01-05',end='2027-01-06';
+ const calendarDays=[start,closed,end].map(date=>({date,status:date===closed?'CLOSED':'OPEN',evidenceSha:hash('calendar '+date)}));
+ const targets=[start,end].map(date=>({date,window:'ROLLING_SUCCESSOR',closeSessionSha:hash('session '+date),
+  suppliers:Object.fromEntries(lanes.map(l=>[l,{firstObservationDate:date,lastObservationDate:'2027-01-07',calendarEvidenceSha:l===lanes[0]?hash('calendar '+date):hash(l)}]))}));
+ const draft={scope:'JOINT_ROLLING_CONTINUITY_DRAFT_734',periodStart:start,periodEnd:end,calendarEvidenceSha:hash('month calendar'),calendarDays,targets};
+ assert.deepEqual(clone(v._jointRollingCalendar734_(draft).open),[start,end]);
+ assert.equal(v._planJointRollingContinuity734_(draft,closed,closed).outcome,'JOINT_YEAR_END_TARGET_NOT_LISTED');
+ assert.equal(v._planJointRollingContinuity734_(draft,start,start).publicationAuthorized,false);
+ for(const mutate of [d=>d.calendarDays.pop(),d=>d.targets.pop(),d=>d.calendarDays[1].status='OPEN',d=>d.targets[0].suppliers.KB_VALUE_ST.lastObservationDate='2027-02-01']){
+  const bad=clone(draft);mutate(bad);assert.throws(()=>v._jointRollingCalendar734_(bad),/JOINT_ROLLING_CALENDAR/);
+ }
+ const proofs=lanes.map(l=>({supplier:l,valuationDate:start,publicationDate:start,observationDate:'2027-01-06',calendarEvidenceSha:targets[0].suppliers[l].calendarEvidenceSha,rawSha:hash('raw '+l)}));
+ assert.equal(v._planJointRollingContinuity734_(draft,start,end,proofs).outcome,'JOINT_YEAR_END_CANDIDATE_NOT_APPROVED');
+ assert.equal(v._planJointRollingContinuity734_(draft,start,end,proofs).publicationAuthorized,false);
+ proofs[1].valuationDate=end;
+ assert.equal(v._planJointRollingContinuity734_(draft,start,end,proofs).outcome,'JOINT_YEAR_END_EVIDENCE_CONFLICT');
+});
+
+test('reviewed rolling joint queue selects by calendar across years, refuses expiration, drift and unverified FX',()=>{
+ const cfg={epoch:'rolling-fixture',projectId:'fixture',cloudAppId:'fixture-cloud',packageSha:hash('pkg')},root='confirmed_install_'+cfg.epoch+'_';
+ const props=new Map(),files=new Map(),v=vm.createContext({});let now=Date.parse('2027-01-04T09:00:00+09:00');
+ vm.runInContext(['confirmed-input-manifest','confirmed-source-publication','confirmed-owner-fx-publication734'].map(x=>readFileSync(new URL('./'+x+'.gs.txt',import.meta.url),'utf8')).join('\n'),v);
+ const env={hash,projectId:()=>cfg.projectId,now:()=>now,get:k=>props.get(k)??null,readAppData:r=>files.get(r.id),listJointJournalDates:()=>['2027-01-04','2027-01-05','2027-01-06']};
+ const ref=(kind,s)=>({id:'fixture-'+s.slice(0,20),sha:s,name:'portfolio-owner-'+cfg.epoch+'-'+kind+'-'+s+'.json'});
+ function put(kind,b){const text=JSON.stringify({...cfg,kind,...b}),r=ref(kind,hash(text));files.set(r.id,{name:r.name,text});return r;}
+ const t=d=>Date.parse(d+'T00:00:00+09:00'),lanes=['NH_REGULAR_CLOSE','HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026'];
+ function make(date){
+  const last=new Date(Date.parse(date)+86400000).toISOString().slice(0,10),dayRef=hash('calendar '+date);
+  const draft={scope:'JOINT_ROLLING_CONTINUITY_DRAFT_734',periodStart:date,periodEnd:date,calendarEvidenceSha:hash('calendar'),calendarDays:[{date,status:'OPEN',evidenceSha:dayRef}],targets:[{date,window:'ROLLING_SUCCESSOR',closeSessionSha:hash('session'),suppliers:Object.fromEntries(lanes.map(l=>[l,{firstObservationDate:date,lastObservationDate:last,calendarEvidenceSha:l===lanes[0]?dayRef:hash(l)}]))}]};
+  const planSha=hash('plan '+date),fxPolicySha=hash('fx '+date);
+  return {scope:'JOINT_ROLLING_EXACT_SCHEDULED_734',ownerApproved:true,approvalReceipt:'issue734-comment-7777777799',
+   approvedAt:t('2027-01-03'),notBefore:t(date),expiresAt:t(last)+86400000,recoverThrough:t(last)+2*86400000,
+   recoveryScope:'EXACT_COMMITTED_IMPACT_ONLY',planShas:[planSha],planRefs:[ref('market-source-plan',planSha)],
+   fxPolicySha,fxPolicyRef:ref('rolling-kmb-policy',fxPolicySha),routes:['runPortfolioMorningKrxBackfill0845','runPendingTradeSnapshotRebuild'],draft,draftSha:hash(canonical(draft))};
+ }
+ const a=make('2027-01-04'),b=make('2027-01-06'),ra=put('joint-year-end-policy-734',a),rb=put('joint-year-end-policy-734',b);
+ props.set(root+'joint_rolling_policy_refs',JSON.stringify([ra,rb]));
+ // Production has no verified TWAP adapter. Neither this fixture nor the
+ // calendar can turn a missing provider contract into a publication permit.
+ assert.equal(v._kmbSourceContract734_('KMB_TWAP_2027'),null);
+ assert.throws(()=>v._jointYearEndPolicy734_(env,cfg),/ROLLING_KMB_POLICY_UNVERIFIED|JOINT_ROLLING_POLICY_SCOPE/);
+ // Isolated seam only: pretend future provider contract is independently
+ // verified to check scheduler/date logic; no live source or approval is issued.
+ v._verifyRollingKmbPolicyRef734_=()=>({start:'2027-01-01',end:'2027-01-31'});
+ assert.equal(v._jointYearEndPolicy734_(env,cfg).ref.sha,ra.sha);
+ now=t('2027-01-06')+60000;
+ assert.equal(v._jointYearEndPolicy734_(env,cfg).ref.sha,rb.sha);
+ assert.equal(v._jointYearEndPolicy734_(env,cfg,ra,t('2027-01-05'),true),null);
+ assert.equal(v._jointYearEndPolicy734_(env,cfg,ra,t('2027-01-05'),false).ref.sha,ra.sha);
+ props.set(root+'joint_market734_2027-01-04',JSON.stringify({state:'PERSISTED'}));
+ props.set(root+'joint_market734_2027-01-05',JSON.stringify({state:'VERIFIED_READBACK'}));
+ props.set(root+'joint_market734_2027-01-06',JSON.stringify({state:'STARTED'}));
+ assert.deepEqual(clone(v._jointOutstandingCashDates734_(env,cfg,'2027-01-06')),['2027-01-04']);
+ assert.throws(()=>v._jointOutstandingCashDates734_({...env,listJointJournalDates:undefined},cfg,'2027-01-06'),/UNBOUND/);
+ now=t('2027-01-08');
+ assert.equal(v._jointYearEndPolicy734_(env,cfg),null);
+ assert.deepEqual(clone(v._jointOutstandingCashDates734_(env,cfg,'2027-01-08')),['2027-01-04','2027-01-06']);
+ const overlap=put('joint-year-end-policy-734',{...a,approvalReceipt:'issue734-comment-7777777798'});
+ props.set(root+'joint_rolling_policy_refs',JSON.stringify([ra,overlap]));
+ assert.throws(()=>v._jointYearEndPolicy734_(env,cfg),/OVERLAP/);
+});
+
+test('rolling joint policy refuses close-only or mismatched NAV plan and closed-market source jobs',()=>{
+ const v=vm.createContext({});vm.runInContext(['confirmed-input-manifest','confirmed-source-publication'].map(x=>readFileSync(new URL('./'+x+'.gs.txt',import.meta.url),'utf8')).join('\n'),v);
+ const date='2026-12-23',closed='2026-12-24',next='2026-12-24',lanes=['NH_REGULAR_CLOSE','HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026'];
+ const fxSha=hash('fx'),calendarSha=hash('calendar open'),sessionSha=hash('session'),navA=hash('navA'),navB=hash('navB');
+ const draft={scope:'JOINT_ROLLING_CONTINUITY_DRAFT_734',periodStart:date,periodEnd:closed,calendarEvidenceSha:hash('calendar period'),
+  calendarDays:[{date,status:'OPEN',evidenceSha:calendarSha},{date:closed,status:'CLOSED',evidenceSha:hash('closed')}],targets:[{date,window:'ROLLING_SUCCESSOR',closeSessionSha:sessionSha,
+   suppliers:Object.fromEntries(lanes.map((l,i)=>[l,{firstObservationDate:date,lastObservationDate:next,calendarEvidenceSha:[calendarSha,navA,navB,fxSha][i]}]))}]};
+ const close={kind:'CLOSE',handler:'runDailyPortfolioClose1900',targetDate:date,runDate:date,runDayStatus:'OPEN',session:{evidenceSha:sessionSha},calendarEvidenceSha:calendarSha};
+ const nav=['F00001','F00002'].map((code,i)=>({kind:'NAV',code,from:date,to:date,runDate:next,handler:'runPortfolioMorningKrxBackfill0845',runDayStatus:'OPEN',navCalendarEvidenceSha:[navA,navB][i]}));
+ let jobs=[close,...nav],fxDays=[{runDate:date,calendarStatus:'OPEN'}];
+ v._readJointCashRecord734_=()=>({ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',rollingApproval:{},jobs});
+ v._verifyRollingKmbPolicyRef734_=()=>({days:fxDays});
+ const policy={rolling:true,body:{draft,planRefs:[{sha:hash('plan')}],fxPolicyRef:{sha:fxSha}}};
+ const verify=()=>v._verifyJointYearEndPlanCoverage734_({}, {},policy);
+ assert.equal(verify(),true);
+ jobs=[close];assert.throws(verify,/PLAN_COVERAGE/);
+ jobs=[close,nav[0],{...nav[1],navCalendarEvidenceSha:hash('wrong')}];assert.throws(verify,/PLAN_COVERAGE/);
+ jobs=[close,...nav,{...close,runDate:closed,targetDate:closed}];assert.throws(verify,/PLAN_COVERAGE/);
+ jobs=[close,...nav];fxDays=[];assert.throws(verify,/PLAN_COVERAGE/);
+});
+
+test('actual retiring MAR adapter refuses a synthetic post-2026 policy even with exact envelope hash',()=>{
+ const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-owner-fx-publication734.gs.txt',import.meta.url),'utf8'),v);
+ const cfg={epoch:'fx-fixture',projectId:'fixture',cloudAppId:'cloud',packageSha:hash('pkg')},date='2027-01-04';
+ const b={...cfg,kind:'rolling-kmb-policy',ownerApproved:true,approvalReceipt:'issue734-comment-7777777777',provider:'KMB_MAR_2026',method:'MAR',currency:'USD',handler:'runPortfolioCloseBackfill2210',
+  start:date,end:date,expiresAt:Date.parse(date+'T00:00:00+09:00')+86400000,calendarEvidenceSha:hash('calendar'),
+  days:[{runDate:date,calendarStatus:'OPEN',calendarDayEvidenceSha:hash('day'),effectiveDate:date,referenceDate:date,publishedDate:date,effectiveDateProofSha:hash('proof')}]};
+ const make=()=>{const text=JSON.stringify(b),sha=hash(text),ref={id:'fixture-'+sha.slice(0,20),sha,name:'portfolio-owner-'+cfg.epoch+'-rolling-kmb-policy-'+sha+'.json'};
+  return ()=>v._verifyRollingKmbPolicyRef734_({projectId:()=>cfg.projectId,readAppData:()=>({name:ref.name,text}),hash},cfg,ref);};
+ assert.throws(make(),/ROLLING_KMB_POLICY_UNVERIFIED/);
+ b.provider='KMB_TWAP_2027';b.method='TWAP';assert.throws(make(),/ROLLING_KMB_POLICY_UNVERIFIED/);
+});
+
+test('expired joint configuration keeps financial publication exclusive, without inventing a new approval',()=>{
+ const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ const cfg={epoch:'fixture'},root='confirmed_install_'+cfg.epoch+'_',p=new Map(),env={get:k=>p.get(k)??null};
+ assert.equal(v._jointPolicyLaneReserved734_(env,cfg),false);
+ p.set(root+'joint_year_end_policy_ref','historical');
+ assert.equal(v._jointPolicyLaneReserved734_(env,cfg),true);
+ p.delete(root+'joint_year_end_policy_ref');p.set(root+'joint_rolling_policy_refs','reviewed windows');
+ assert.equal(v._jointPolicyLaneReserved734_(env,cfg),true);
+});

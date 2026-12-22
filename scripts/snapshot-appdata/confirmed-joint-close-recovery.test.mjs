@@ -558,3 +558,12 @@ test('regular joint clock commits once and resumes evaluation and readback on la
  left=130000;assert.equal(run(null).outcome,'VERIFIED_READBACK');assert.equal(writes,1);assert.equal(calcs,1);
  assert.equal(run(null).outcome,'ALREADY_VERIFIED');assert.equal(writes,1);assert.equal(calcs,1);assert.equal(marks.length,4);
 });
+
+test('rolling successor backup traverses exact reviewed plan and FX policy references',()=>{
+ const date='2026-12-23',lanes=['NH_REGULAR_CLOSE','HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026'],h=hash('calendar day'),fxSha=hash('fx policy');
+ const draft={scope:'JOINT_ROLLING_CONTINUITY_DRAFT_734',periodStart:date,periodEnd:date,calendarEvidenceSha:hash('calendar'),calendarDays:[{date,status:'OPEN',evidenceSha:h}],targets:[{date,window:'ROLLING_SUCCESSOR',closeSessionSha:hash('session'),suppliers:Object.fromEntries(lanes.map((l,i)=>[l,{firstObservationDate:date,lastObservationDate:date,calendarEvidenceSha:i===0?h:hash(l)}]))}]};
+ const plan=ref('market-source-plan',hash('plan')),fx=ref('rolling-kmb-policy',fxSha),policy={scope:'JOINT_ROLLING_EXACT_SCHEDULED_734',ownerApproved:true,draft,planRefs:[plan],planShas:[plan.sha],fxPolicyRef:fx,fxPolicySha:fx.sha};
+ assert.equal(ctx._confirmedBackupApprovalEdges734_(cfg,'joint-year-end-policy-734',policy).length,2);
+ assert.throws(()=>ctx._confirmedBackupApprovalEdges734_(cfg,'joint-year-end-policy-734',{...policy,planShas:[hash('bad')]}),/APPROVAL_GRAPH|EVIDENCE_REFERENCE/);
+ assert.throws(()=>ctx._confirmedBackupApprovalEdges734_(cfg,'joint-year-end-policy-734',{...policy,draft:{...draft,calendarDays:[]}}),/JOINT_ROLLING_CALENDAR/);
+});
