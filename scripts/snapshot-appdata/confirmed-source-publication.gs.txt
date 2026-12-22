@@ -5180,7 +5180,8 @@ function _prepareJointScheduledLiveCandidate734_(env,cfg,a,expected,date,backup,
   return _prepareJointScheduledCashCandidate734_(env,cfg,captured.prior,date,backup,io);
  }
  io.rawIo=_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false});
- return _prepareJointYearEndCashCandidate734_(env,cfg,captured.prior,date,backup,io,policy.body.draft,policy);
+ if(policy.rolling)return _prepareJointYearEndCashCandidate734_(env,cfg,captured.prior,date,backup,io,policy.body.draft,policy);
+ return _prepareJointYearEndCashCandidate734_(env,cfg,captured.prior,date,backup,io,policy.body.draft);
 }
 function _verifyJointCashActiveReplay734_(env,cfg,authority,expected,review,reviewRef,ports){
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),a=review.policyApproval;
