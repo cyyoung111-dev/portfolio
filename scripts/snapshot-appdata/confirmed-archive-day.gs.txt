@@ -464,3 +464,97 @@ function _ownerLinkReviewedArchiveDay734_(env,ports,port,raw,codec,review){
   });
  });
 }
+
+// Common exact-date evidence intake. An archived observation is NOT a
+// historical scheduler receipt, a new financial input or a Writer permit.
+// Capture the actual acquisition time and official endpoint; never backdate
+// the observation to fit a now-expired operating calendar.
+function _prepareArchiveOriginal734_(date,record,now,codec){
+ const fail=k=>{throw Error('ARCHIVE_ORIGINAL_'+k);};
+ const day=x=>typeof x==='string'&&/^\d{4}-\d\d-\d\d$/.test(x)&&!Number.isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ if(!day(date)||[0,6].includes(new Date(date+'T00:00:00Z').getUTCDay())||
+    !Number.isSafeInteger(now)||!record||!Number.isSafeInteger(record.observedAt)||record.observedAt>now||
+    record.httpStatus!==200||record.date!==date||new Date(record.observedAt+32400000).toISOString().slice(0,10)<=date||
+    !/^[a-f0-9]{64}$/.test(record.rawSha||'')||typeof record.base64!=='string'||record.base64.length>11000000)fail('SCOPE');
+ const bytes=codec.decodeBase64(record.base64);
+ if(!bytes?.length||bytes.length>8000000||codec.hashBytes(bytes)!==record.rawSha)fail('DIGEST');
+ const common={date,observedAt:record.observedAt,status:200,url:record.url,rawSha:record.rawSha};
+ if(['F00001','F00002'].includes(record.code)){
+  const parsed=_collectIndependentNavPrimary734_({code:record.code,from:date,to:date,today:new Date(record.observedAt+32400000).toISOString().slice(0,10),closed:[]},
+   {hash:codec.hash,hashBytes:codec.hashBytes,get:u=>u===record.url?{status:200,bytes,text:codec.decodeText(bytes)}:null});
+  if(parsed.outcome!=='SOURCE_ONLY'||parsed.rows.length!==1||parsed.rows[0].date!==date||parsed.classId!==record.classId||parsed.provider!==record.provider)fail('NAV_IDENTITY');
+  return {...common,code:record.code,provider:parsed.provider,classId:parsed.classId,rowsSha:parsed.rowsSha,bytes};
+ }
+ if(record.code!=='USD'||record.provider!=='KMB_MAR_2026'||date.slice(0,4)!=='2026'||!day(record.first)||record.first>=date||
+    record.url!=='https://www.kmbco.com/kor/rate/exchange_rate_excel.do?dType=USD&sDate='+record.first+'&eDate='+date||
+    !Array.isArray(record.closed)||record.closed.some(d=>!day(d))||record.closed.includes(date)||
+    !/^[a-f0-9]{64}$/.test(record.calendarEvidenceSha||''))fail('FX_IDENTITY');
+ const rows=_decodeKmbXls734_(bytes);
+ const target=date.replace(/-/g,'/'),matches=rows.slice(1).filter(r=>r[0]===target);
+ const dates=rows.slice(1).map(r=>String(r[0]).replace(/\//g,'-'));
+ if(matches.length!==1||dates.some(d=>!day(d)||d<record.first||d>date||record.closed.includes(d)||[0,6].includes(new Date(d+'T00:00:00Z').getUTCDay()))||
+    new Set(dates).size!==dates.length||!Number.isFinite(Number(matches[0][1]))||Number(matches[0][1])<600||Number(matches[0][1])>2500)fail('FX_DATE');
+ return {...common,code:'USD',provider:record.provider,first:record.first,closed:record.closed.slice(),calendarEvidenceSha:record.calendarEvidenceSha,bytes};
+}
+
+// Inspect the immutable retained closeout; matching stable components are
+// necessary but not sufficient for binding a different generation.
+function _reviewArchiveBackupLineage734_(env,cfg,date,old,current,backup,predecessor){
+ const fail=k=>{throw Error('ARCHIVE_LINEAGE_'+k);},c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),r=old?.archiveRef;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(env.projectId()!==cfg.projectId||old?.date!==date||!hex(r?.sha)||!hex(old.inputObjectSha)||r.name!=='portfolio-backup-'+cfg.epoch+'-'+r.sha+'.json')fail('INDEX');
+ const f=backup.read({id:r.id,name:r.name});
+ if(f?.name!==r.name||typeof f.text!=='string'||f.text.length>24000000)fail('FILE');
+ const b=JSON.parse(f.text),v=b.payload,i=v?.current?.input;
+ if(b.archiveSha!==r.sha||v?.epoch!==cfg.epoch||env.hash(c(v))!==r.sha||i?.sha!==old.inputObjectSha||!Array.isArray(v.objects))fail('HASH');
+ const hits=v.objects.filter(x=>same(x.ref,i));
+ if(hits.length!==1||typeof hits[0].text!=='string'||env.hash(hits[0].text)!==i.sha)fail('INPUT_HASH');
+ const decoded=JSON.parse(hits[0].text),oldSource=_confirmedInputManifest_(decoded.value,env.hash).source,source=_confirmedInputManifest_(current,env.hash).source;
+ if(decoded.kind!=='input'||decoded.epoch!==cfg.epoch||!same(oldSource,old.source))fail('INPUT_SOURCE');
+ const components=Object.fromEntries(['ledger','fundUnits','referenceData'].map(k=>[k,decoded.value.inputs[k].contentSha===current.inputs[k].contentSha]));
+ const matching=Object.values(components).every(Boolean),identical=same(oldSource,source);
+ // The predecessor is produced by the existing verified joint journal
+ // reader, not by a user-supplied date or by component hash equality alone.
+ const continuous=matching&&source.sourceGeneration===oldSource.sourceGeneration+1&&predecessor&&predecessor.date<date&&
+  hex(predecessor.publicationSha)&&hex(predecessor.rowsSha)&&same(predecessor.expectedSource,oldSource)&&same(predecessor.nextSource,source);
+ return {outcome:!matching?'COMPONENTS_CHANGED':identical?'EXACT_ARCHIVE_VERIFIED':continuous?'PREDECESSOR_LINEAGE_VERIFIED':'COMPONENTS_MATCH_NEEDS_PREDECESSOR',
+  date,components,oldSource,source,archiveSha:r.sha,publicationAuthorized:false};
+}
+
+// Owner-only intake, isolated from market_source_* and all publication
+// pointers. Safe to rerun after an acknowledgement loss: content-addressed
+// retained objects are checked against their original bytes. FX approval,
+// complete archive binding, publication and restore remain separate.
+function _retainReviewedArchiveOriginals734_(env,cfg,review,io){
+ const fail=k=>{throw Error('ARCHIVE_INTAKE_'+k);},c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),now=env.now();
+ if(env.projectId()!==cfg.projectId||review?.scope!=='ARCHIVE_ORIGINAL_INTAKE_ONLY_734'||review.ownerReviewed!==true||
+    !Number.isSafeInteger(review.reviewedAt)||review.reviewedAt>now||!Number.isSafeInteger(review.expiresAt)||review.expiresAt<=now||
+    !Array.isArray(review.records)||review.records.length<1||review.records.length>3||new Set(review.records.map(r=>r.code)).size!==review.records.length)fail('REVIEW');
+ const before=io.inspect();
+ if(before.pending!==false||before.singleWriter!==true||!same(before.source,review.expectedSource)||before.controlSha!==review.controlSha)fail('FENCE');
+ const prepared=review.records.map(r=>_prepareArchiveOriginal734_(review.date,r,now,io.codec));
+ const stable=()=>{if(env.now()>=review.expiresAt||!same(before,io.inspect()))fail('DRIFT');};
+ stable();
+ const retained={};
+ for(const r of prepared){
+  stable();
+  if(r.code==='USD'){
+   const ref=_issueJointCashRecord734_(env,cfg,'kmb-fx-source',{expectedSource:before.source,scope:'KMB_MAR_SOURCE_ONLY',provider:r.provider,sourceMode:'KMB_PERIOD_MAR_2026',
+    sourceUrl:r.url,target:r.date,first:r.first,closed:r.closed,calendarEvidenceSha:r.calendarEvidenceSha,
+    observedAt:new Date(r.observedAt).toISOString(),httpStatus:200,rawSha:r.rawSha,base64:io.codec.encodeBase64(r.bytes),responseBytes:r.bytes.length});
+   // Pin only this immutable retained RAW as required by the historical FX
+   // verifier. No FX application permit is issued here.
+   const key='confirmed_install_'+cfg.epoch+'_backup_standalone_'+ref.sha,prior=env.get(key);
+   if(prior!==null&&!same(JSON.parse(prior),ref))fail('RAW_PIN_CONFLICT');
+   stable();
+   if(prior===null){env.set(key,JSON.stringify(ref));if(!same(JSON.parse(env.get(key)),ref))fail('RAW_PIN_READBACK');}
+   retained.USD={fxRef:ref,rawSha:r.rawSha,needsApplicationApproval:true};
+  }else{
+   const ref=io.raw.storePrivateRaw({provider:r.provider,scope:r.code,date:r.date,rawSha:r.rawSha},r.bytes);
+   if(io.codec.hashBytes(io.raw.readPrivateRaw(ref))!==r.rawSha)fail('NAV_READBACK');
+   retained[r.code]={ref,date:r.date,status:200,observedAt:r.observedAt,url:r.url,provider:r.provider,classId:r.classId,rawSha:r.rawSha};
+  }
+ }
+ stable();
+ return {outcome:'ARCHIVE_ORIGINALS_RETAINED',date:review.date,retained,missing:['F00001','F00002','USD'].filter(k=>!retained[k]),publicationAuthorized:false};
+}

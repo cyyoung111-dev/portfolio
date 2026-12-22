@@ -610,3 +610,42 @@ function confirmedOwnerOperatingCommand734(body){
   return response;
  }catch(_){return {ok:false,error:'CONFIRMED_ENTRY_UNVERIFIED'};}
 }
+
+// Owner-only, separately approved archived original intake. The outer owner
+// lock covers all RAW operations; no nested lock/regular trigger occurs.
+function _ownerRetainReviewedArchiveOriginalsGas734_(review){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=_confirmedInstalledPorts_().cfg,root='confirmed_install_'+cfg.epoch+'_';
+ return env.withUserLock(()=>{
+  const locked={...env,withUserLock:fn=>fn()},ports=_makeConfirmedInstalledOwnerPorts_(locked),a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+  return ports.ownerIo.withVerifiedReadFence(()=>{
+   const no=()=>{throw Error('ARCHIVE_INTAKE_NO_LIVE_REQUEST');};
+   const raw=_ownerIndependentMarketGasIo734_(locked,{session:no,krxReleased:no});
+   const inspect=()=>{
+    const state=a.inspect(),o=ports.ownerIo.readOwnerControl(),linked=ports.ownerIo.readLinkedPublication(),control=JSON.parse(env.get(root+'control_ref')||'null');
+    return {source:state.source,head:state.head,pending:state.pending,controlSha:control?.sha,
+     singleWriter:o.ownerVerified===true&&o.routeActive===true&&o.newWritersOpen===true&&o.legacyExcluded===true&&!(!linked?.expired&&linked?.expectedSource?.sourceGeneration===state.source.sourceGeneration)};
+   };
+   return _retainReviewedArchiveOriginals734_(locked,cfg,review,{inspect,raw,codec:{hash:env.hash,hashBytes:raw.hashBytes,decodeText:raw.decodeRaw,
+    decodeBase64:s=>Utilities.base64Decode(s),encodeBase64:b=>Utilities.base64Encode(b)}});
+  });
+ });
+}
+
+// Read-only general closeout lineage review. A matching archive is not an
+// approval, nor does a verified predecessor permit historical publication.
+function _ownerReviewArchiveBackupLineageGas734_(date){
+ const env=_ownerControlRecordGasEnv1680_(),ports=_confirmedInstalledPorts_(),cfg=ports.cfg,root='confirmed_install_'+cfg.epoch+'_',c=_confirmedInputCanonical_;
+ if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||date>=new Date(env.now()+32400000).toISOString().slice(0,10))throw Error('ARCHIVE_LINEAGE_DATE');
+ return ports.ownerIo.withVerifiedReadFence(()=>{
+  const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),before=a.inspect(),o=ports.ownerIo.readOwnerControl(),controlRaw=env.get(root+'control_ref'),p=env.get(root+'joint_auto_closeout_'+date);
+  if(before.pending!==false||!o.ownerVerified||!o.routeActive||!o.legacyExcluded||!controlRaw)throw Error('ARCHIVE_LINEAGE_FENCE');
+  if(p===null)return {outcome:'NO_CLOSEOUT',date,publicationAuthorized:false};
+  const captured=a.io.lock(()=>({prior:a.io.readCommittedInputs(),dates:[...new Set(a.io.readState().rows.map(r=>r[0]))].sort()}));
+  if(captured.dates.some(d=>d>=date))return {outcome:'LATER_OR_EXISTING_SNAPSHOT',date,publicationAuthorized:false};
+  const predecessor=_verifiedJointRecoveryPredecessor734_(env,cfg,a,JSON.parse(controlRaw),captured,date);
+  const backup=ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy());
+  const out=_reviewArchiveBackupLineage734_(env,cfg,date,JSON.parse(p),captured.prior,backup,predecessor);
+  if(c(a.inspect())!==c(before)||env.get(root+'control_ref')!==controlRaw||env.get(root+'joint_auto_closeout_'+date)!==p)throw Error('ARCHIVE_LINEAGE_DRIFT');
+  return out;
+ });
+}

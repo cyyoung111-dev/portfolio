@@ -458,3 +458,47 @@ test('resumes a lost metadata acknowledgement and never replaces a conflicting a
  assert.equal(f.seen.set,1);
  assert.equal(f.events.length,0);
 });
+
+test('original intake accepts exact captured Hanwha and KMB bytes, not a scheduler receipt or approval',()=>{
+ const f=setup(),p=JSON.parse(f.files[f.pins['archive_day_'+date].id].text);
+ const raw=Buffer.from(f.raw.F00001),fx=JSON.parse(f.files[p.fxRef.id].text);
+ const nav={code:'F00001',provider:p.nav.F00001.provider,classId:p.nav.F00001.classId,date,observedAt:now,httpStatus:200,
+  url:p.nav.F00001.url,rawSha:hash(raw),base64:raw.toString('base64')};
+ const usd={code:'USD',provider:fx.provider,date,observedAt:now,httpStatus:200,url:fx.sourceUrl,rawSha:fx.rawSha,base64:fx.base64,
+  first:fx.first,closed:fx.closed,calendarEvidenceSha:fx.calendarEvidenceSha};
+ const capture={source:p.expectedSource,controlSha:p.controlSha,pending:false,singleWriter:true};
+ const pins={},stored={};let creations=0,sets=0;
+ const env={...f.env,get:k=>pins[k]??null,set(k,v){assert.match(k,/backup_standalone_/);pins[k]=v;sets++;},
+  find:name=>Object.entries(f.files).filter(([,x])=>x.name===name).map(([id])=>({id,name})),
+  create(name,text){const id='fixture-'+hash(text);f.files[id]={text,name};creations++;return {id};}};
+ const codec={hash,hashBytes:hash,decodeBase64:s=>Buffer.from(s,'base64'),encodeBase64:b=>b.toString('base64'),decodeText:b=>b.toString('utf8')};
+ const io={inspect:()=>capture,codec,raw:{storePrivateRaw(meta,bytes){const k=meta.rawSha;stored[k]=bytes;return k;},readPrivateRaw:k=>stored[k]}};
+ const review={scope:'ARCHIVE_ORIGINAL_INTAKE_ONLY_734',ownerReviewed:true,date,reviewedAt:now,expiresAt:now+1000,
+   expectedSource:p.expectedSource,controlSha:p.controlSha,records:[nav,usd]};
+ assert.throws(()=>ctx._retainReviewedArchiveOriginals734_(env,cfg,{...review,records:[{...nav,rawSha:hash('tampered')},usd]},io),/DIGEST/);
+ assert.throws(()=>ctx._retainReviewedArchiveOriginals734_(env,cfg,{...review,records:[{...nav,url:'https://example.invalid'},usd]},io),/NAV_IDENTITY/);
+ assert.throws(()=>ctx._retainReviewedArchiveOriginals734_(env,cfg,{...review,expiresAt:now},io),/REVIEW/);
+ assert.equal(creations+sets,0);assert.equal(Object.keys(stored).length,0);
+ const first=ctx._retainReviewedArchiveOriginals734_(env,cfg,review,io);
+ assert.deepEqual(Array.from(first.missing),['F00002']);assert.equal(first.publicationAuthorized,false);
+ assert.equal(first.retained.USD.needsApplicationApproval,true);
+ assert.equal(first.retained.F00001.rawSha,nav.rawSha);
+ assert.deepEqual(ctx._retainReviewedArchiveOriginals734_(env,cfg,review,io),first);
+ assert.equal(creations,1);assert.equal(sets,1);
+});
+test('old closeout digest and stable components are insufficient without an independently verified predecessor',()=>{
+ const f=setup(),p=JSON.parse(f.files[f.pins['archive_day_'+date].id].text),current=f.io.readBase(p.expectedSource);
+ const old={...current,generation:current.generation-1},oldSource=ctx._confirmedInputManifest_(old,hash).source;
+ const inputText=JSON.stringify({epoch:cfg.epoch,kind:'input',seq:old.generation,value:old});
+ const i={sha:hash(inputText),name:'fixture-input',id:'fixture-input'};
+ const payload={epoch:cfg.epoch,current:{input:i},objects:[{ref:i,text:inputText}]};
+ const archiveSha=sha(payload),archiveRef={id:'fixture-archive',name:'portfolio-backup-'+cfg.epoch+'-'+archiveSha+'.json',sha:archiveSha};
+ const index={date,source:oldSource,archiveRef,inputObjectSha:i.sha},backup={read:()=>({name:archiveRef.name,text:JSON.stringify({payload,archiveSha})})};
+ const result=ctx._reviewArchiveBackupLineage734_(f.env,cfg,date,index,current,backup,null);
+ assert.equal(result.outcome,'COMPONENTS_MATCH_NEEDS_PREDECESSOR');assert.equal(result.publicationAuthorized,false);
+ assert.equal(Object.values(result.components).every(Boolean),true);
+ const prevProof={date:prev,publicationSha:hash('pub'),rowsSha:hash('rows'),expectedSource:oldSource,nextSource:p.expectedSource};
+ assert.equal(ctx._reviewArchiveBackupLineage734_(f.env,cfg,date,index,current,backup,prevProof).outcome,'PREDECESSOR_LINEAGE_VERIFIED');
+ assert.equal(ctx._reviewArchiveBackupLineage734_(f.env,cfg,date,index,current,backup,{...prevProof,nextSource:oldSource}).outcome,'COMPONENTS_MATCH_NEEDS_PREDECESSOR');
+ assert.throws(()=>ctx._reviewArchiveBackupLineage734_(f.env,cfg,date,index,current,{read:()=>({name:archiveRef.name,text:JSON.stringify({payload:{...payload,epoch:'other'},archiveSha})})},prevProof),/HASH/);
+});
