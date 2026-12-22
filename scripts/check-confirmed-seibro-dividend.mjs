@@ -282,4 +282,39 @@ t('retained monthly evidence replays exact complete targets into an append candi
  assert.equal(files.size,1);
 });
 
+t('scheduled monthly source requires exact existing clock, separately reviewed opt-in, valid window and no duplicate slot',()=>{
+ let now=Date.parse('2027-01-05T10:30:00+09:00'),calls=0,clock=0,marker=null,pending=false;
+ const handler='runPendingTradeSnapshotRebuild',event={triggerUid:'reviewed-clock'},cfg={epoch:'fixture',projectId:'fixture-project'};
+ const bindingRef=refFor(cfg.epoch,'dividend-monthly-execution','scheduled'),policyRef=refFor(cfg.epoch,'dividend-monthly-policy','policy');
+ let binding={scope:'SEIBRO_MONTHLY_SOURCE_ONLY',ownerReviewed:true,sourceRetentionApproved:true,legacyEtfExcluded:true,
+  legacyEtfExclusionEvidenceSha:sha(bytes('legacy-excluded')),policyRef,dates:['2027-01-05'],notBefore:now-1000,expiresAt:now+60000};
+ const env={now:()=>now,get:k=>k.endsWith('monthly_execution_ref')?JSON.stringify(bindingRef):k.endsWith('monthly_last_attempt')?marker:null};
+ const f=vm.createContext({Date:class extends Date{static now(){return now;}},_ownerControlRecordGasEnv1680_:()=>env,
+  _confirmedInstalledPorts_:()=>({cfg,ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({ownerVerified:true,routeActive:true,newWritersOpen:true,legacyExcluded:true})},operatingIo:{}}),
+  _ownerControlCandidateVerifier1680_:()=>({read:()=>binding}),_makeConfirmedInputAuthority_:()=>({inspect:()=>({pending})}),_confirmedInputGasPort_:()=>({}),
+  _confirmExistingSnapshotTrigger_:(_cfg,e,h)=>{clock++;assert.equal(h,handler);if(e!==event)throw Error('BAD_CLOCK');}});
+ vm.runInContext(src,f);
+ f._ownerCollectReviewedSeibroBatchGas734_=(ref,monthly,budget)=>{calls++;assert.equal(ref.sha,policyRef.sha);assert.equal(monthly,true);assert.ok(budget.mayStart(120000));return {status:'NO_TARGETS'};};
+ const run=(h=handler,e=event,b={mayStart:()=>true})=>f._ownerRunScheduledSeibroMonthlyGas734_(h,e,b);
+ assert.equal(run('runDailyPortfolioClose1900'),null);
+ assert.equal(run(handler,event,{mayStart:()=>false}).outcome,'DIVIDEND_BUDGET_DEFERRED');
+ assert.equal(run().outcome,'DIVIDEND_SCHEDULE_NOT_APPROVED');assert.equal(calls,0);
+ binding={...binding,scheduledScope:'EXISTING_HOURLY_SOURCE_ONLY_734',scheduledHandler:handler};
+ assert.throws(()=>run(handler,{}),/BAD_CLOCK/);assert.equal(calls,0);
+ pending=true;assert.throws(()=>run(),/MONTHLY_EXECUTION/);pending=false;
+ marker='2027-01-05';assert.equal(run().outcome,'ALREADY_ATTEMPTED');assert.equal(calls,0);
+ marker=null;assert.equal(run().outcome,'NO_TARGETS');assert.equal(calls,1);assert.equal(clock,3);
+ now=Date.parse('2027-01-06T10:30:00+09:00');assert.equal(run(),null);assert.equal(calls,1);
+});
+t('scheduled batch defers before claiming a slot and never reports incomplete bytes as retained',()=>{
+ let claims=0,requests=0;
+ const ports={now:()=>at,decodeUtf8:utf,encodeUtf8:bytes,sha256Bytes:sha,
+  claimSlot:()=>{claims++;return true;},fetch:req=>{requests++;return {status:200,bytes:bytes(req.payload.includes(inst2.isin)?xml2:xml)};},
+  ensureBudget:()=>false};
+ assert.equal(ownerBatch(plan,()=>snapshot,ports).status,'DIVIDEND_BUDGET_DEFERRED');assert.equal(claims,0);assert.equal(requests,0);
+ ports.ensureBudget=()=>requests===0;
+ assert.throws(()=>ownerBatch(plan,()=>snapshot,ports),/BUDGET_AFTER_CLAIM/);
+ assert.equal(claims,1);assert.equal(requests,1);
+});
+
 console.log(passed+' isolated read-only SEIBro dividend checks passed');

@@ -40,7 +40,7 @@ test('package requires explicit owner adapter and produces deterministic exact c
  assert.throws(()=>buildConfirmedInstallation({ownerAdapterSource:'function unrelated(){}'}),/OWNER_FACTORY_REQUIRED/);
  const adapter='function _confirmedInstalledOwnerPorts_(){throw Error("UNBOUND_FIXTURE");}';
  const a=buildConfirmedInstallation({ownerAdapterSource:adapter}),b=buildConfirmedInstallation({ownerAdapterSource:adapter+'\n'});
- assert.equal(confirmedModules.length,17);assert.equal(a.inventory.length,18);
+ assert.equal(confirmedModules.length,18);assert.equal(a.inventory.length,19);assert.ok(confirmedModules.includes('confirmed-owner-seibro-dividend734'));
  assert.equal(a.packageSha,buildConfirmedInstallation({ownerAdapterSource:adapter}).packageSha);
  assert.notEqual(a.packageSha,b.packageSha);
  assert.equal(a.installed,false);assert.equal(a.authorized,false);assert.equal(a.productionWrites,0);
@@ -1021,4 +1021,17 @@ test('dependency budget, verified joint receipt and uncertain write never enter 
  events=[];f.ctx._ownerRunScheduledKmbFxGas734_=()=>{events.push('fx');throw Error('uncertain');};out=f.ctx[fx](ev);assert.deepEqual(events,['auth','fx']);assert.equal(out.kmbSource.outcome,'FX_HELD_OR_UNCERTAIN');
  events=[];f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(){events.push('invalid');throw Error('CONFIRMED_ENTRY_SAVES_PAUSED');}});
  assert.throws(()=>f.ctx[nav](ev),/SAVES_PAUSED/);assert.deepEqual(events,['invalid']);
+});
+
+test('hourly dividend source is after financial work, skips unsafe journal and other dates, and logs only bounded status',()=>{
+ const f=fixture(),ev={triggerUid:'fixture'},hour='runPendingTradeSnapshotRebuild';
+ let now=Date.parse('2027-01-05T10:30:00+09:00'),events=[],joint=null,slow=0;
+ f.ctx.Date=class extends Date{static now(){return now;}};
+ f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(n,e,b){events.push(b.preferDependency?'auth':'evaluate');now+=b.preferDependency?0:slow;return b.preferDependency?{outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:b.preferDependency,calculationExecuted:false}:{calculationExecuted:true};}});
+ f.ctx._ownerExecuteJointScheduledCashGas734_=()=>{events.push('joint');return joint&&{outcome:joint};};
+ f.ctx._ownerRunScheduledSeibroMonthlyGas734_=(h,e,b)=>{events.push('dividend');assert.equal(h,hour);assert.equal(e,ev);return {outcome:'PREPARED_NOT_STORED',historyWritten:false};};
+ let out=f.ctx[hour](ev);assert.deepEqual(events,['auth','joint','evaluate','dividend']);assert.equal(out.dividendSource.historyWritten,false);
+ events=[];joint='WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION';out=f.ctx[hour](ev);assert.deepEqual(events,['auth','joint']);assert.equal(out.dividendSource,undefined);
+ events=[];joint=null;slow=230000;out=f.ctx[hour](ev);assert.deepEqual(events,['auth','joint','evaluate']);assert.equal(out.dividendSource.outcome,'DIVIDEND_BUDGET_DEFERRED');
+ events=[];slow=0;now=Date.parse('2027-01-06T10:30:00+09:00');out=f.ctx[hour](ev);assert.deepEqual(events,['auth','joint','evaluate']);assert.equal(out.dividendSource,undefined);
 });

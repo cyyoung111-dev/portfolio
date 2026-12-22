@@ -326,7 +326,7 @@ function _confirmedInstalledTrigger_(name,e){
    const main=['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'].includes(name);
    const transition=out?.pilotPlanTransition?.outcome;
    const recovery=['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(name);
-   if(!main&&!recovery&&!out?.jointPublication&&!['TRANSITION_VERIFIED','TRANSITION_POINTER_RECOVERED'].includes(transition))return;
+   if(!main&&!recovery&&!out?.jointPublication&&!out?.dividendSource&&!['TRANSITION_VERIFIED','TRANSITION_POINTER_RECOVERED'].includes(transition))return;
    const permitted=new Set(('SOURCE_COLLECTION_CHECKED SOURCE_COLLECTION_UNVERIFIED SOURCE_COLLECTION_PARTIAL_UNVERIFIED SOURCE_PLAN_NOT_CONFIGURED NO_REVIEWED_SOURCE_JOB '+
     'NON_COLLECTION_DAY NAV_CALENDAR_UNVERIFIED SOURCE_ONLY PARTIAL_SOURCE_ONLY PROVIDER_UNAVAILABLE NO_PUBLISHED_ROWS SESSION_NOT_READY SOURCE_ALREADY_COLLECTED SOURCE_RETAINED_REPLAY_REQUIRED VERIFIED_RAW_REPLAY_ONLY RAW_REPLAY_UNVERIFIED '+
     'PILOT_NOT_APPLICABLE PILOT_NO_POLICY PILOT_NOT_READY PILOT_PRIOR_BATCH_UNVERIFIED PILOT_ADMISSION_HELD PILOT_ALREADY_ATTEMPTED PILOT_BATCH_HELD PILOT_PERSISTED PILOT_VERIFIED_UNCHANGED PILOT_NO_VERIFIED_CHANGE PILOT_PUBLICATION_HELD_OR_UNCERTAIN '+
@@ -357,6 +357,7 @@ function _confirmedInstalledTrigger_(name,e){
     planTransition:status(out?.pilotPlanTransition),
     impactReadback:status(out?.rollingImpactReadback),fxCollection:status(fx),
     fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication),jointMorningKmb:status(joint?.kmbMorning),
+    dividendSource:['UNCHANGED','REVIEW_REQUIRED','PREPARED_NOT_STORED','ALREADY_ATTEMPTED','NO_TARGETS','NOT_DUE','NOT_ARMED','DIVIDEND_SCHEDULE_NOT_APPROVED','DIVIDEND_BUDGET_DEFERRED','DIVIDEND_SOURCE_HELD'].includes(out?.dividendSource?.outcome)?out.dividendSource.outcome:'NOT_REPORTED',
     jointHold:_confirmedScheduledJointHold734_(joint),
     jointFailureStage:['KMB_COLLECTION','PUBLICATION'].includes(joint?.failureStage)?joint.failureStage:'NOT_REPORTED',
     jointFailureCode:['KMB_COLLECTION','PUBLICATION'].includes(joint?.failureStage)?
@@ -437,6 +438,18 @@ function _confirmedInstalledTrigger_(name,e){
   try{return phase('FX',90000,()=>_ownerRunScheduledKmbFxGas734_(name,e));}
   catch(err){return {outcome:'FX_HELD_OR_UNCERTAIN',reason:String(err?.message||'UNKNOWN')};}
  };
+ const dividend=jointResult=>{
+  if(name!=='runPendingTradeSnapshotRebuild'||typeof _ownerRunScheduledSeibroMonthlyGas734_!=='function')return null;
+  // Never pursue optional reads after a committed-but-unverified/uncertain
+  // finance operation. A missing approved target is safe for source-only.
+  if(jointResult!=null&&!['ALREADY_VERIFIED','JOINT_CASH_SUCCESSOR_REQUIRED','JOINT_CASH_AWAITING_APPROVED_NAV_DATE',
+   'JOINT_CASH_EVIDENCE_HELD','JOINT_CASH_WAIT_PREVIOUS_IMPACT','JOINT_CASH_PREDECESSOR_POLICY_EXPIRED'].includes(jointResult.outcome))return null;
+  const local=new Date(Date.now()+32400000);
+  if(![5,10].includes(local.getUTCDate())||local.getUTCHours()<10||local.getUTCHours()>=16)return null;
+  if(!mayStart(120000))return {outcome:'DIVIDEND_BUDGET_DEFERRED',historyWritten:false};
+  try{return phase('DIVIDEND_SOURCE_ONLY',120000,()=>_ownerRunScheduledSeibroMonthlyGas734_(name,e,budget));}
+  catch(_){return {outcome:'DIVIDEND_SOURCE_HELD',historyWritten:false};}
+ };
  let result;
  try{result=phase('CLOCK_ENTRY',75000,()=>_confirmedInstalledEntry_().handleTrigger(name,e,monitored?budget:null));}
  catch(err){
@@ -459,6 +472,7 @@ function _confirmedInstalledTrigger_(name,e){
     const verified={...diagnostic,calculationExecuted:true};audit('RETURNED',verified);return verified;
    }
   }
+  if(notReady){const d=dividend(diagnostic.jointPublication);if(d!==null)diagnostic.dividendSource=d;}
   audit(notReady?'NOT_READY':'FAILED',diagnostic);
   throw err;
  }
@@ -548,8 +562,9 @@ function _confirmedInstalledTrigger_(name,e){
  const fx=first&&Object.prototype.hasOwnProperty.call(first,'kmbSource')?null:kmb();
  const withFx=fx===null?out:{...out,kmbSource:fx};
  const pub=first&&Object.prototype.hasOwnProperty.call(first,'jointPublication')?first.jointPublication:jointPublication(),j=pub===null?joint():null,final=pub!==null?{...withFx,jointPublication:pub}:j===null?withFx:{...withFx,jointEvidence:j};
- audit('RETURNED',final);
- return final;
+ const d=result?.publicationImpact&&result.publicationImpact.completed!==true?null:dividend(pub),complete=d===null?final:{...final,dividendSource:d};
+ audit('RETURNED',complete);
+ return complete;
 }
 function runPendingTradeSnapshotRebuild(e){return _confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',e);}
 function runDailyPortfolioClose1900(e){return _confirmedInstalledTrigger_('runDailyPortfolioClose1900',e);}

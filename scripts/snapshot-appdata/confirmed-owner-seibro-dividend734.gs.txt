@@ -237,13 +237,16 @@ function _ownerCollectReviewedSeibroBatch734_(plan,readSnapshot,ports){
  }
  if(seen.size!==registered.size)fail('COVERAGE');
  if(!seen.size)return {status:'NO_TARGETS',targetCount:0,addedCount:0,actualCashAvailable:false};
+ if(typeof ports.ensureBudget==='function'&&!ports.ensureBudget(60000+seen.size*6000))return {status:'DIVIDEND_BUDGET_DEFERRED',storageWritten:false};
  if(typeof ports.claimSlot==='function'&&!ports.claimSlot())
   return {status:'ALREADY_ATTEMPTED',targetCount:seen.size,addedCount:0,storageWritten:false};
  const candidates=[];
  for(const instrument of plan.targets){
   if(ports.now()>=plan.expiresAt)fail('EXPIRED');
+  if(typeof ports.ensureBudget==='function'&&!ports.ensureBudget(30000))fail('BUDGET_AFTER_CLAIM');
   candidates.push(_collectConfirmedSeibroDividend734_({instrument,from:plan.from,to:plan.to,asOf},ports));
  }
+ if(typeof ports.ensureBudget==='function'&&!ports.ensureBudget(30000))fail('BUDGET_AFTER_CLAIM');
  const result=_prepareConfirmedSeibroDividendBatch734_(before.prior,plan.targets,candidates,at,ports);
  const after=readSnapshot();
  if(!after||!same(after.source,before.source)||!same(after.historyRef,before.historyRef)||
@@ -292,7 +295,7 @@ function _ownerClaimSeibroMonthlySlot734_(slot,expiresAt,io){
  if(io.get()!==slot)fail();
  return true;
 }
-function _ownerCollectReviewedSeibroBatchGas734_(planRef,monthlyRead){
+function _ownerCollectReviewedSeibroBatchGas734_(planRef,monthlyRead,budget=null){
  const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_();
  const cfg=owner.cfg,key='confirmed_install_'+cfg.epoch+'_dividend_history_ref';
  const authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
@@ -313,11 +316,14 @@ function _ownerCollectReviewedSeibroBatchGas734_(planRef,monthlyRead){
   .map(x=>(x&255).toString(16).padStart(2,'0')).join('');
  return _ownerCollectReviewedSeibroBatch734_(plan,snapshot,{
   now:env.now,sha256Bytes:hashBytes,
+  ...(typeof budget?.mayStart==='function'?{ensureBudget:budget.mayStart}:{}),
   claimSlot:scheduled?()=>{
    const lock=LockService.getScriptLock();
    if(!lock.tryLock(5000))throw Error('OWNER_DIVIDEND_MONTHLY_BUSY');
    const marker='confirmed_install_'+cfg.epoch+'_seibro_monthly_last_attempt';
-   try{return _ownerClaimSeibroMonthlySlot734_(scheduled.slot,scheduled.plan.expiresAt,{
+   try{
+    if(typeof budget?.mayStart==='function'&&!budget.mayStart(60000+plan.targets.length*6000))throw Error('OWNER_DIVIDEND_COLLECT_BUDGET_BEFORE_CLAIM');
+    return _ownerClaimSeibroMonthlySlot734_(scheduled.slot,scheduled.plan.expiresAt,{
     now:env.now,get:()=>env.get(marker),set:v=>env.set(marker,v)
    });}finally{lock.releaseLock();}
   }:undefined,
@@ -381,9 +387,21 @@ function _ownerRetainSeibroMonthlyEvidence734_(env,cfg,bindingRef,policyRef,resu
   addedCount:result.addedCount,historyWritten:false,actualCashAvailable:false};
 }
 
-// No-argument private owner entry, not registered as a trigger. The monthly
-// read policy alone is insufficient to authorize invocation or retention.
-function _ownerRunSeibroMonthlyReadGas734_(){
+// The existing hourly CLOCK is the only scheduled path, and only after the
+// original owner separately reviews source-only retention and explicitly links
+// that clock. Do not register a new trigger or call the legacy ETF writer.
+function _ownerRunScheduledSeibroMonthlyGas734_(handler,event,budget){
+ if(handler!=='runPendingTradeSnapshotRebuild')return null;
+ const local=new Date(Date.now()+32400000),day=local.getUTCDate(),hour=local.getUTCHours();
+ // Follow the established 5th/10th cadence; start after 09:30 KST and
+ // leave the evening quote/publication window free.
+ if(![5,10].includes(day)||hour<10||hour>=16)return null;
+ if(typeof budget?.mayStart!=='function'||!budget.mayStart(120000))return {outcome:'DIVIDEND_BUDGET_DEFERRED',historyWritten:false};
+ return _ownerRunSeibroMonthlyReadGas734_({handler,event,budget});
+}
+// Private owner entry, not itself a registered trigger. An old manual
+// approval does not implicitly authorize this new scheduled execution.
+function _ownerRunSeibroMonthlyReadGas734_(scheduled=null){
  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
  if(!/^\d{4}-\d{2}-(05|10)$/.test(today))return {outcome:'NOT_DUE'};
  const env=_ownerControlRecordGasEnv1680_(),owner=_confirmedInstalledPorts_(),cfg=owner.cfg;
@@ -403,9 +421,26 @@ function _ownerRunSeibroMonthlyReadGas734_(){
      !Array.isArray(b.dates)||!b.dates.includes(today)||!b.policyRef)fail();
   return b;
  });
- const binding=check(),result=_ownerCollectReviewedSeibroBatchGas734_(binding.policyRef,true);
- if(['ALREADY_ATTEMPTED','NO_TARGETS','NOT_DUE'].includes(result.status))
+ const binding=check();
+ if(scheduled!==null){
+  const handler='runPendingTradeSnapshotRebuild';
+  if(scheduled.handler!==handler||binding.scheduledScope!=='EXISTING_HOURLY_SOURCE_ONLY_734'||
+     binding.scheduledHandler!==handler)return {outcome:'DIVIDEND_SCHEDULE_NOT_APPROVED',historyWritten:false};
+  const ready=owner.ownerIo.withVerifiedReadFence(()=>{
+   const c=owner.ownerIo.readOwnerControl(),a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+   if(c.ownerVerified!==true||!c.routeActive||!c.newWritersOpen||!c.legacyExcluded||a.inspect().pending!==false||env.get(key)!==raw)fail();
+   _confirmExistingSnapshotTrigger_(cfg,scheduled.event,handler,{listOwnerTriggers:owner.operatingIo.listOwnerTriggers,
+    now:owner.operatingIo.now,hash:owner.operatingIo.hash,runNonce:owner.operatingIo.runNonce});
+   const marker=env.get(root+'seibro_monthly_last_attempt');
+   if(marker===today)return false; // same calendar slot is not recollected
+   return true;
+  });
+  if(!ready)return {outcome:'ALREADY_ATTEMPTED',historyWritten:false};
+ }
+ const result=_ownerCollectReviewedSeibroBatchGas734_(binding.policyRef,true,scheduled?.budget||null);
+ if(['ALREADY_ATTEMPTED','NO_TARGETS','NOT_DUE','DIVIDEND_BUDGET_DEFERRED'].includes(result.status))
   return {outcome:result.status,historyWritten:false};
+ if(scheduled!==null&&!scheduled.budget.mayStart(30000))throw Error('OWNER_DIVIDEND_COLLECT_BUDGET_AFTER_CLAIM');
  const again=check(),canon=_confirmedInputCanonical_;
  if(canon(binding)!==canon(again))fail();
  const authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);

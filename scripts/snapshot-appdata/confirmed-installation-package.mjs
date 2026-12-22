@@ -9,7 +9,7 @@ export const confirmedModules=Object.freeze([
  'confirmed-input-authority','confirmed-financial-calculator','confirmed-calculation-coordinator',
  'confirmed-portfolio-runtime','confirmed-operating-entry','confirmed-source-publication',
  'confirmed-owner-bootstrap','confirmed-device-mutation','confirmed-portable-backup','confirmed-regular-operations',
- 'confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-archive-day','confirmed-installation-entry'
+ 'confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-archive-day','confirmed-owner-seibro-dividend734','confirmed-installation-entry'
 ]);
 const load=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
 export function buildConfirmedInstallation({ownerAdapterSource,approvedPrivateDriveFileBackup=false,approvedOwnerSessionHealth=false}={}){
