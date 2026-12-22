@@ -82,6 +82,16 @@ function _ownerPreflightConfirmedArchiveDec18Gas734_(){
  }
  return result;
 }
+// Private owner route for explicit archive evidence review. Does not execute
+// either financial stage and is not wired to any automatic caller.
+function _ownerLinkReviewedArchiveDayGas734_(review){
+ const ports=_confirmedInstalledPorts_(),cfg=ports.cfg,env=_ownerControlRecordGasEnv1680_();
+ const unavailable=()=>{throw Error('ARCHIVE_OWNER_NO_LIVE_PROVIDER');};
+ const io=_ownerIndependentMarketGasIo734_(env,{session:unavailable,krxReleased:unavailable});
+ return _ownerLinkReviewedArchiveDay734_(env,ports,_confirmedInputGasPort_(cfg),
+  {readPrivateRaw:io.readPrivateRaw,hashBytes:io.hashBytes,decodeRaw:io.decodeRaw},
+  {hashBytes:io.hashBytes,decodeRaw:s=>Utilities.base64Decode(s)},review);
+}
 function _confirmedInstalledJson_(v){
  return ContentService.createTextOutput(JSON.stringify(v)).setMimeType(ContentService.MimeType.JSON);
 }

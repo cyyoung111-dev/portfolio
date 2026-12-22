@@ -6,10 +6,12 @@ function _archiveDayCandidate734_(env,cfg,date,io){
  const read=(ref,kind)=>_readJointCashRecord734_(env,cfg,ref,kind);
  const pin=k=>JSON.parse(env.get('confirmed_install_'+cfg.epoch+'_'+k)||'null');
  const kst=t=>new Date(t+32400000).toISOString().slice(0,10);
- const ref=pin('archive_day_'+date),p=read(ref,'archive-day-734');
+ const ref=pin('archive_day_'+date);
+ if(!ref)fail('EVIDENCE_LINK_MISSING');
+ const p=read(ref,'archive-day-734');
  if(p.scope!=='ARCHIVE_REPLAY_ONLY'||p.ownerReviewed!==true||p.date!==date||
     !Number.isSafeInteger(p.expiresAt)||p.expiresAt<=env.now()||!(/^[a-f0-9]{64}$/).test(p.controlSha))fail('PIN');
- const prior=io.readBase(p.expectedSource),base=_confirmedInputManifest_(prior,env.hash).source;
+ const prior=io.readBase(p.expectedSource,p.inputRefs?.[p.expectedSource.manifestSha]),base=_confirmedInputManifest_(prior,env.hash).source;
  if(!same(base,p.expectedSource))fail('BASE');
  const plan=read(p.planRef,'market-source-plan'),r=read(p.receiptRef,'market-source-result');
  const jobs=plan.jobs.filter(j=>j.kind==='CLOSE'&&j.targetDate===date&&j.runDate===date&&j.handler==='runDailyPortfolioClose1900');
@@ -18,7 +20,7 @@ function _archiveDayCandidate734_(env,cfg,date,io){
     !_archivedMarketObservationInPlan734_(plan,r.observedAt,env.now())||
     r.job.kind!=='CLOSE'||r.job.date!==date||r.job.codes.length!==p.codeCount||
     r.result.retained.some(x=>x.provider!=='NH_REGULAR_CLOSE'))fail('NH');
- const original=io.readBase(r.source);
+ const original=io.readBase(r.source,p.inputRefs?.[r.source.manifestSha]);
  const replay=b=>_replayScheduledMarketResultAgainstAnchor734_(b,{...r,receiptSha:p.receiptRef.sha},jobs[0],{...io.raw,hash:env.hash},false,original).extracts;
  const close=replay(prior);
  if(!same(close,replay(original))||close.length!==1||close[0].rows.length!==p.codeCount)fail('COVERAGE');
@@ -193,11 +195,12 @@ function _archiveDayEvidencePorts734_(env,cfg,date){
   });
  }
  return Object.freeze({
-  readBase(source){
+  readBase(source,embedded){
    const seq=source.sourceGeneration;
    if(!Number.isSafeInteger(seq)||seq<1||!/^[a-f0-9]{64}$/.test(source.manifestSha))fail('SOURCE');
-   return pinned('input_'+source.manifestSha,ref=>{
-    if(ref.seq!==seq||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||!/^[a-f0-9]{64}$/.test(ref.sha)||
+   const key='input_'+source.manifestSha;
+   const read=ref=>{
+    if(!ref||ref.seq!==seq||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||!/^[a-f0-9]{64}$/.test(ref.sha)||
        ref.name!=='portfolio-confirmed-'+cfg.epoch+'-input-'+seq+'-'+ref.sha+'.json')fail('REF');
     const f=env.readAppData(ref);
     if(f?.name!==ref.name||typeof f.text!=='string'||env.hash(f.text)!==ref.sha)fail('DIGEST');
@@ -205,7 +208,13 @@ function _archiveDayEvidencePorts734_(env,cfg,date){
     if(o.kind!=='input'||o.epoch!==cfg.epoch||o.seq!==seq||
        !same(_confirmedInputManifest_(o.value,env.hash).source,source))fail('INPUT');
     return o.value;
-   });
+   };
+   if(embedded===undefined)return pinned(key,read);
+   const prior=env.get(prefix+key);
+   if(prior!=null&&!same(JSON.parse(prior),embedded))fail('INPUT_REF_CONFLICT');
+   const value=read(embedded);
+   if(env.get(prefix+key)!==prior)fail('DRIFT');
+   return value;
   },
   readVerifiedRestore:day=>record(day,'restore'),
   readVerifiedApproval(day,action){
@@ -326,5 +335,132 @@ function _runConfirmedArchivedDecember18_734_(env,ports,port,raw,codec,stage){
     return b;
    }}};
   return _resumeArchiveDay734_(env,cfg,date,stage,io);
+ });
+}
+
+// Link only a reviewed evidence manifest, never a Writer permit or financial
+// value. Deterministic bytes recover a lost object acknowledgement without a
+// second create; an occupied or ambiguous pointer is never replaced.
+function _linkReviewedArchiveDayEvidence734_(env,cfg,date,review,io){
+ const fail=k=>{throw Error('ARCHIVE_LINK_'+k);};
+ const canon=_confirmedInputCanonical_,same=(a,b)=>canon(a)===canon(b);
+ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(v);
+ const now=env.now(),parsed=new Date(date+'T00:00:00Z');
+ if(env.projectId()!==cfg.projectId||typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||
+    !Number.isSafeInteger(now)||Number.isNaN(parsed.getTime())||parsed.toISOString().slice(0,10)!==date||
+    [0,6].includes(parsed.getUTCDay())||date>=new Date(now+32400000).toISOString().slice(0,10))fail('DATE');
+ if(!review||review.scope!=='LINK_ARCHIVE_EVIDENCE_ONLY'||review.ownerReviewed!==true||review.date!==date||
+    !Number.isSafeInteger(review.reviewedAt)||review.reviewedAt>now||
+    !Number.isSafeInteger(review.expiresAt)||now>=review.expiresAt||!hex(review.controlSha))fail('REVIEW');
+ const missing=[];
+ for(const [k,label] of [['expectedSource','BASE'],['planRef','NH_PLAN'],['receiptRef','NH_RECEIPT'],
+    ['fxRef','FX_RAW'],['fxApprovalRef','FX_APPROVAL']])if(!review[k])missing.push(label);
+ for(const [k,label] of [['F00001','HANWHA_NAV'],['F00002','KB_NAV']])if(!review.nav?.[k]?.ref)missing.push(label);
+ if(missing.length)return {outcome:'ARCHIVE_EVIDENCE_REQUIRED',date,missing,publicationAuthorized:false};
+ if(!Number.isSafeInteger(review.codeCount)||review.codeCount<1)fail('COVERAGE');
+ // Validate both immutable input anchors from the market receipt. Embed
+ // them in the one manifest; do not manufacture per-generation pointers.
+ const retained=_readJointCashRecord734_(env,cfg,review.receiptRef,'market-source-result');
+ const anchors=[...new Set([review.expectedSource?.manifestSha,retained.source?.manifestSha])];
+ if(anchors.some(k=>!hex(k)))fail('INPUT_ANCHOR');
+ for(const k of anchors)if(!review.inputRefs?.[k])missing.push(k===review.expectedSource.manifestSha?'BASE_INPUT_REF':'NH_INPUT_REF');
+ if(missing.length)return {outcome:'ARCHIVE_EVIDENCE_REQUIRED',date,missing,publicationAuthorized:false};
+ const inputRefs=Object.fromEntries(anchors.map(k=>{
+  const r=review.inputRefs[k];return [k,{id:r.id,name:r.name,sha:r.sha,seq:r.seq}];
+ }));
+ const key='confirmed_install_'+cfg.epoch+'_archive_day_'+date, before=env.get(key);
+ const kind='archive-day-734';
+ const manifest={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,kind,
+  date,scope:'ARCHIVE_REPLAY_ONLY',ownerReviewed:true,expiresAt:review.expiresAt,controlSha:review.controlSha,
+  expectedSource:review.expectedSource,inputRefs,codeCount:review.codeCount,planRef:review.planRef,receiptRef:review.receiptRef,
+  nav:Object.fromEntries(['F00001','F00002'].map(k=>{
+   const n=review.nav[k];return [k,{ref:n.ref,date:n.date,status:n.status,observedAt:n.observedAt,
+    url:n.url,provider:n.provider,classId:n.classId,rawSha:n.rawSha}];
+  })),fxRef:review.fxRef,fxApprovalRef:review.fxApprovalRef};
+ const body=canon(manifest),sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+ const live=io.inspect();
+ if(live.pending!==false||live.singleWriter!==true||live.controlSha!==review.controlSha||
+    !same(live.source,review.expectedSource))fail('CONTROL');
+ let validUntil=review.expiresAt;
+ const validate=e=>{
+  const expiry=io.validate(e)?.expiresAt;
+  if(!Number.isSafeInteger(expiry))fail('PROOF_WINDOW');
+  validUntil=Math.min(validUntil,expiry);
+ };
+ const stable=()=>{
+  if(env.get(key)!==before||!same(io.inspect(),live)||env.now()>=validUntil)fail('DRIFT');
+ };
+ if(before!==null){
+  let ref;try{ref=JSON.parse(before);}catch(_){fail('EXISTING_REF');}
+  const current=_readJointCashRecord734_(env,cfg,ref,kind);
+  if(!same(current.inputRefs===undefined?{...current,inputRefs}:current,manifest))fail('EXISTING_CONFLICT');
+  validate(env);
+  stable();
+  return {outcome:'ARCHIVE_EVIDENCE_REUSED',date,publicationAuthorized:false};
+ }
+ let ref;
+ if(review.archiveRef!==undefined){
+  ref=review.archiveRef;
+  const current=_readJointCashRecord734_(env,cfg,ref,kind);
+  if(!same(current.inputRefs===undefined?{...current,inputRefs}:current,manifest))fail('RETAINED_CONFLICT');
+  validate({...env,get:k=>k===key?JSON.stringify(ref):env.get(k)});
+ }else{
+  // Give the verifier candidate metadata in memory; all original files
+  // and source receipts still pass their real immutable readers.
+  const localRef={id:'archive-review-local',name,sha};
+  validate({...env,get:k=>k===key?JSON.stringify(localRef):env.get(k),
+   readAppData:r=>same(r,localRef)?{name,text:body}:env.readAppData(r)});
+  stable();
+  let rows=env.find(name);
+  if(!Array.isArray(rows)||rows.length>1)fail('LOOKUP');
+  if(!rows.length){
+   const created=env.create(name,body);
+   rows=env.find(name);
+   if(!Array.isArray(rows)||rows.length!==1||!id(created?.id)||rows[0]?.id!==created.id)fail('CREATE_UNCERTAIN');
+  }
+  ref={id:rows[0]?.id,name,sha};
+  const verified=_readJointCashRecord734_(env,cfg,ref,kind);
+  if(!same(verified,manifest))fail('READBACK');
+ }
+ return io.commit(()=>{
+  const current=_readJointCashRecord734_(env,cfg,ref,kind);
+  if(!same(current.inputRefs===undefined?{...current,inputRefs}:current,manifest))fail('READBACK');
+  stable();
+  env.set(key,JSON.stringify(ref));
+  if(env.get(key)!==JSON.stringify(ref))fail('PIN_UNCERTAIN');
+  return {outcome:'ARCHIVE_EVIDENCE_LINKED',date,retainedManifest:review.archiveRef!==undefined,publicationAuthorized:false};
+ });
+}
+
+// Owner-only common entry, not a trigger or web action. The owner fence
+// precedes the ScriptLock; final commit changes one evidence pointer only.
+function _ownerLinkReviewedArchiveDay734_(env,ports,port,raw,codec,review){
+ const owner=ports.ownerIo,cfg=ports.cfg,date=review?.date;
+ return owner.withVerifiedReadFence(()=>{
+  const controlKey='confirmed_install_'+cfg.epoch+'_control_ref';
+  const authority=_makeConfirmedInputAuthority_(port,cfg);
+  const capture=_makeConfirmedInputSnapshotWriter_(authority.io,cfg).captureState({
+   epoch:cfg.epoch,credential:ports.operatingIo.readOwnerCredential(),action:'read'});
+  if(capture.head.rows.some(r=>r[0]>=date)||capture.snapshot.journal.some(r=>r.dates.includes(date)))
+   throw Error('ARCHIVE_LINK_SNAPSHOT_EXISTS_OR_LATER');
+  const baseline=_confirmedInputCanonical_(port.getHead()),controlRaw=env.get(controlKey);
+  const capSource=capture.head.source;
+  const inspect=()=>{
+   const h=port.getHead(),c=owner.readOwnerControl(),control=JSON.parse(controlRaw||'null'),linked=owner.readLinkedPublication();
+   if(_confirmedInputCanonical_(h)!==baseline||env.get(controlKey)!==controlRaw||
+      c.ownerVerified!==true||c.epoch!==cfg.epoch||c.projectId!==cfg.projectId||
+      c.packageSha!==cfg.packageSha||c.purpose!=='CONFIRMED_PRODUCTION'||
+      c.routeActive!==true||c.newWritersOpen!==true||c.legacyExcluded!==true||
+      h?.input?.seq!==capSource?.sourceGeneration||
+      (linked&&!linked.expired&&linked.expectedSource?.sourceGeneration===h.input.seq))
+    throw Error('ARCHIVE_LINK_FENCE');
+   return {controlSha:control?.sha,source:capSource,pending:port.getPending()!==null,singleWriter:true};
+  };
+  const evidence=_archiveDayEvidencePorts734_(env,cfg,date);
+  return _linkReviewedArchiveDayEvidence734_(env,cfg,date,review,{
+   inspect,validate:e=>_archiveDayCandidate734_(e,cfg,date,{...evidence,raw,codec}),
+   commit:fn=>port.lock(fn)
+  });
  });
 }

@@ -25,7 +25,7 @@ export function build(){
   section(joint,' const key=', ' function publishSnapshotLocked')+
   ' return {store:authority.io,readJoint,assertSettled:()=>{if(port.getPending()!==null)fail("UNRESOLVED");},inspectAuthority:inspect};\n}';
  const owner=fn('_runConfirmedArchivedDecember18_734_').replace("!['preview','preflight','publish','save'].includes(stage)","stage!=='preflight'");
- const source=`function _ownerInspectArchivedClose734_(){
+ const source=`function ownerInspectArchivedClose734ReadOnly(){
  if(arguments.length)throw Error('ARCHIVE_ARGUMENTS');
  ${fn('_archiveDayCandidate734_')}
  ${preflight}

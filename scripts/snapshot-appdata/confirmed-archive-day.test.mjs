@@ -359,15 +359,15 @@ test('installed path blocks paused, unfenced, linked, or changed owner control b
 import {build as buildReadOnly} from './build-archive-preflight-734.mjs';
 test('one private editor declaration reads without replacing production or admitting writes',()=>{
  const source=buildReadOnly(),outputs=[];
- assert.equal(hash(source),'82da736bfdd58acae81a7172b214b89555d9bf7479bd4f8484340b705740c830');
+ assert.equal(hash(source),'4ccac41e0d24d6c84b895ed22988079cc028da945a71cf8063d5f40623e9300e');
  const isolated=vm.createContext({console:{info:s=>outputs.push(JSON.parse(s))},Utilities:{base64Decode:s=>Buffer.from(s,'base64')}});
  for(const name of ['confirmed-input-manifest','confirmed-input-authority','confirmed-portable-backup',
   'independent-writer-gate','confirmed-financial-calculator','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-source-publication'])
   vm.runInContext(readFileSync(new URL('./'+name+'.gs.txt',import.meta.url),'utf8'),isolated);
  const before=new Set(Object.keys(isolated));
  vm.runInContext(source,isolated);
- assert.deepEqual(Object.keys(isolated).filter(k=>!before.has(k)),['_ownerInspectArchivedClose734_']);
- const run=isolated._ownerInspectArchivedClose734_;
+ assert.deepEqual(Object.keys(isolated).filter(k=>!before.has(k)),['ownerInspectArchivedClose734ReadOnly']);
+ const run=isolated.ownerInspectArchivedClose734ReadOnly;
  assert.throws(()=>run('save'),/ARGUMENTS/);
  for(const mode of ['ready','publish','save','pause','link','missing','pending']){
   const f=installedArchiveFixture();
@@ -387,9 +387,74 @@ test('one private editor declaration reads without replacing production or admit
    assert.deepEqual(JSON.parse(JSON.stringify(run())),expected);
    assert.deepEqual(outputs.at(-1),expected);
   }else{
-   assert.throws(run,{pause:/ARCHIVE_OWNER_CONTROL/,link:/LINKED_PUBLICATION/,missing:/EVIDENCE_REF/,pending:/PENDING/}[mode]);
+   assert.throws(run,{pause:/ARCHIVE_OWNER_CONTROL/,link:/LINKED_PUBLICATION/,missing:/EVIDENCE_LINK_MISSING/,pending:/PENDING/}[mode]);
    assert.equal(outputs.length,logs);
   }
   assert.equal(f.events.length,count);
  }
+});
+
+function archiveLinkFixture(){
+ const f=installedArchiveFixture(),key='archive_day_'+date,original=f.pins[key];
+ const existing=JSON.parse(f.files[original.id].text),inputRefs={};
+ for(const k of Object.keys(f.pins).filter(k=>k.startsWith(key+'_input_')))inputRefs[k.slice((key+'_input_').length)]=f.pins[k];
+ const review={...existing,scope:'LINK_ARCHIVE_EVIDENCE_ONLY',reviewedAt:now,inputRefs};
+ const seen={create:0,set:0},baseGet=f.env.get;
+ const env={...f.env,get:k=>baseGet(k)??null,
+  find(name){return Object.entries(f.files).filter(([,f])=>f.name===name).map(([id,f])=>({id,name:f.name}));},
+  create(name,text){seen.create++;const id='fixture-'+hash(text);f.files[id]={name,text};if(seen.lost)throw Error('lost create');return {id,name};},
+  set(k,value){assert.equal(k,'confirmed_install_'+cfg.epoch+'_'+key);seen.set++;f.pins[key]=JSON.parse(value);}
+ };
+ function link(draft=review){return ctx._ownerLinkReviewedArchiveDay734_(env,f.ports,f.port,f.io.raw,f.io.codec,draft);}
+ return {...f,key,review,original,seen,link};
+}
+test('owner linkage reuses the original verified manifest without rebuilding financial or backup data',()=>{
+ const f=archiveLinkFixture();
+ f.link({...f.review,archiveRef:f.original});
+ assert.deepEqual(f.seen,{create:0,set:0});
+ delete f.pins[f.key];
+ const result=f.link({...f.review,archiveRef:f.original});
+ assert.equal(result.retainedManifest,true);
+ assert.equal(result.publicationAuthorized,false);
+ assert.deepEqual(f.pins[f.key],f.original);
+ assert.deepEqual(f.seen,{create:0,set:1});
+ assert.equal(f.run('preflight').status,'READY');
+ assert.equal(f.events.length,0);
+});
+test('links one verified manifest even when generation-specific archive pins are absent',()=>{
+ const f=archiveLinkFixture();
+ delete f.pins[f.key];
+ for(const k of Object.keys(f.pins).filter(k=>k.startsWith(f.key+'_input_')))delete f.pins[k];
+ assert.equal(f.link().outcome,'ARCHIVE_EVIDENCE_LINKED');
+ assert.equal(f.link().outcome,'ARCHIVE_EVIDENCE_REUSED');
+ assert.deepEqual(f.seen,{create:1,set:1});
+ assert.equal(f.run('preview').status,'CANDIDATE');
+ // An old restore proof names the old manifest; linking must not grant
+ // authorization or silently accept that proof for the new digest.
+ assert.throws(()=>f.run('preflight'),/RESTORE/);
+ assert.equal(f.events.length,0);
+});
+test('reports missing proofs, rejects bad raw and expired review before metadata writes',()=>{
+ const f=archiveLinkFixture();delete f.pins[f.key];
+ const incomplete={...f.review,nav:{F00001:f.review.nav.F00001},fxRef:null};
+ assert.deepEqual(Array.from(f.link(incomplete).missing),['FX_RAW','KB_NAV']);
+ assert.deepEqual(Array.from(f.link({...f.review,inputRefs:{}}).missing),['BASE_INPUT_REF','NH_INPUT_REF']);
+ assert.throws(()=>f.link({...f.review,expiresAt:now}),/ARCHIVE_LINK_REVIEW/);
+ f.raw.F00001+=' ';
+ assert.throws(()=>f.link(),/NAV_RAW/);
+ assert.deepEqual(f.seen,{create:0,set:0});
+ assert.equal(f.events.length,0);
+});
+test('resumes a lost metadata acknowledgement and never replaces a conflicting archive pin',()=>{
+ const f=archiveLinkFixture();delete f.pins[f.key];f.seen.lost=true;
+ assert.throws(()=>f.link(),/lost create/);
+ assert.equal(f.pins[f.key],undefined);
+ f.seen.lost=false;
+ assert.equal(f.link().outcome,'ARCHIVE_EVIDENCE_LINKED');
+ const existing=JSON.stringify(f.pins[f.key]);
+ assert.throws(()=>f.link({...f.review,expiresAt:f.review.expiresAt+1}),/EXISTING_CONFLICT/);
+ assert.equal(JSON.stringify(f.pins[f.key]),existing);
+ assert.equal(f.seen.create,1);
+ assert.equal(f.seen.set,1);
+ assert.equal(f.events.length,0);
 });
