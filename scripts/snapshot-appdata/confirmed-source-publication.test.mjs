@@ -3525,6 +3525,14 @@ test('contiguous joint target periods can overlap only in observation time; prio
  assert.equal(v._selectJointRollingDueDate734_(env,cfg,'2027-01-06').date,'2027-01-05');
  props.delete(root+'joint_market734_2027-01-04');now=t('2027-01-07')+60000;
  assert.equal(v._selectJointRollingDueDate734_(env,cfg,'2027-01-07').outcome,'JOINT_CASH_PREDECESSOR_POLICY_EXPIRED');
+ assert.equal(v._selectJointRollingDueDate734_(env,cfg,'2027-01-07',false,(d,sha)=>d==='2027-01-04'&&sha===first.ref.sha).date,'2027-01-05');
+ const retired=put('joint-rolling-retirement-734',{scope:'VERIFIED_ROLLING_RETIREMENT_734',through:first.body.draft.periodEnd,verifiedAt:now,windows:[{policyRef:first.ref,through:first.body.draft.periodEnd,proofs:[{date:'2027-01-04',rowsSha:hash('rows'),eventId:'job-'+hash('saved'),publicationSha:hash('publication')}]}]});
+ props.set(root+'joint_rolling_policy_refs',JSON.stringify({schema:2,refs:[second.ref],retired}));
+ assert.equal(v._jointRollingQueue734_(env,cfg).windows.length,1);
+ assert.equal(v._jointRollingQueue734_(env,cfg).retired.through,first.body.draft.periodEnd);
+ props.set(root+'joint_rolling_policy_refs',JSON.stringify({schema:2,refs:[first.ref,second.ref],retired}));
+ assert.throws(()=>v._jointRollingQueue734_(env,cfg),/OVERLAP/);
+ props.set(root+'joint_rolling_policy_refs',JSON.stringify([first.ref,second.ref]));
  // Source-only collection can proceed for the later eligible observation;
  // it does not confer permission to bypass the expired finance predecessor.
  assert.equal(v._selectJointRollingKmbTarget734_(env,cfg,'2027-01-07',second.close).target.date,'2027-01-05');
@@ -3652,4 +3660,30 @@ test('owner 22:10 retry reuses exact immutable replay and reads back extracts wi
  vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8')+'\n_confirmedInputManifest_=()=>({source:fixtureSource()});_readActiveRollingDomesticPlan734_=fixtureActive;_rollingPublicationConsumerSha734_=fixtureConsumer;_ownerIssueMarketDateExtracts734_=fixtureExtract;_ownerIndependentMarketGasIo734_=forbidden;_replayScheduledMarketResult734_=forbidden;',c);
  const run=()=>clone(c._ownerRunScheduledMarketSourceGas734_(handler,{triggerUid:'existing'}));
  const out=run();assert.equal(auth,1);assert.equal(out.jobs[0].outcome,'SOURCE_ALREADY_COLLECTED');assert.equal(out.replays[0].reused,true);assert.equal(out.replays[0].receiptSha,replay.sha);assert.equal(extracts,1);
+});
+
+test('completed rolling policy can retire only with exact snapshot receipt and rows; an expired archived day is historical evidence only',()=>{
+ const cfg={epoch:'rolling-proof-fixture',projectId:'test',cloudAppId:'test',packageSha:hash('pkg')};
+ const props=new Map(),files=new Map(),root='confirmed_install_'+cfg.epoch+'_',date='2027-01-04',now=Date.parse('2027-01-20');
+ const env={get:k=>props.get(k)??null,hash,now:()=>now,readAppData:r=>files.get(r.id),projectId:()=>cfg.projectId};
+ const source={manifestSha:hash('source'),sourceGeneration:12},policySha=hash('policy'),rows=[[date,100,200]],rowsSha=hash(canonical(rows));
+ const j={dates:[date],outcome:'PERSISTED',source,eventId:ctx._confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,hash),batchSha:hash(JSON.stringify([{date,rows}]))};
+ const snapshot={rows,journal:[j]},key=root+'joint_market734_'+date;
+ const terminal={state:'VERIFIED_READBACK',publicationSha:hash('publication'),verifiedAt:now-1,intent:{date,policySha,nextSource:source,impacts:[{date,rowsSha}]}};
+ props.set(key,JSON.stringify(terminal));
+ const window={ref:{sha:policySha},body:{recoverThrough:now-1,draft:{periodEnd:'2027-01-05',targets:[{date}]}}};
+ assert.equal(ctx._jointRollingRetirablePrefix734_(env,cfg,[window],snapshot).length,1);
+ for(const state of ['STARTED','PERSISTED']){props.set(key,JSON.stringify({...terminal,state}));assert.equal(ctx._jointRollingRetirablePrefix734_(env,cfg,[window],snapshot).length,0);}
+ props.set(key,JSON.stringify(terminal));
+ assert.equal(ctx._jointRollingRetirablePrefix734_(env,cfg,[window],{...snapshot,rows:[[date,101,200]]}).length,0);
+ assert.equal(ctx._jointRollingRetirablePrefix734_(env,cfg,[{...window,body:{...window.body,recoverThrough:now+1}}],snapshot).length,0);
+ props.delete(key);
+ assert.equal(ctx._jointRollingSavedProof734_(env,cfg,date,snapshot,policySha),null);
+ const a={...cfg,kind:'archive-day-save-734',scope:'EXACT_ARCHIVE_DAY_734',ownerReviewed:true,action:'save',date,reviewedAt:now-1000,notBefore:now-900,expiresAt:now-1,archiveSha:hash('backup'),proof:{date,rowsSha,source}};
+ const text=JSON.stringify(a),sha=hash(text),ref={id:'fixture-record-'+sha.slice(0,20),sha,name:'portfolio-owner-'+cfg.epoch+'-archive-day-save-734-'+sha+'.json'};
+ files.set(ref.id,{name:ref.name,text});props.set(root+'archive_day_'+date+'_save',JSON.stringify(ref));
+ assert.equal(ctx._jointRollingSavedProof734_(env,cfg,date,snapshot,policySha).archiveApprovalSha,sha);
+ assert.equal(ctx._jointRollingSavedProof734_(env,cfg,date,{...snapshot,journal:[]},policySha),null);
+ props.set(key,JSON.stringify({...terminal,state:'STARTED'}));
+ assert.equal(ctx._jointRollingSavedProof734_(env,cfg,date,snapshot,policySha),null);
 });

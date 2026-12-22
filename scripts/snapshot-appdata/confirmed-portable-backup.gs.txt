@@ -66,7 +66,7 @@ function _confirmedPortableEvidenceKind734_(cfg,ref){
   'publication','publication-review','dividend-history','dividend-refresh-review','dividend-monthly-source','dividend-monthly-execution','dividend-monthly-policy','schedule-approval','kmb-fx-date-proof','rolling-kmb-policy',
   'unattended-policy-734','rolling-domestic-policy-734','rolling-domestic-calendar-review-734',
   'rolling-domestic-plan-approval-734','rolling-domestic-activation-734',
-  'joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734','joint-closeout-evidence-734','joint-cash-policy-734','joint-year-end-policy-734','joint-cash-evidence-734','joint-cash-kmb-observation-734',
+  'joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734','joint-closeout-evidence-734','joint-cash-policy-734','joint-year-end-policy-734','joint-rolling-retirement-734','joint-cash-evidence-734','joint-cash-kmb-observation-734',
   'joint-dec17-execution-approval-734','retained-hanwha-dec17-original-raw-734','joint-dec17-review-only-seal-734','joint-dec17-backup-recovery-policy-734','joint-dec17-manual-publication-policy-734'].includes(kind))
   throw Error('CONFIRMED_EVIDENCE_KIND');
  return kind;
@@ -246,6 +246,18 @@ function _confirmedBackupApprovalEdges734_(cfg,kind,v){
   return checked([v.planRef],['market-source-plan']);
  }
  if(kind==='joint-cash-policy-734')return checked([v.pilotRef],['unattended-policy-734']);
+ if(kind==='joint-rolling-retirement-734'){
+  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+  if(v.scope!=='VERIFIED_ROLLING_RETIREMENT_734'||!Number.isSafeInteger(v.verifiedAt)||
+     typeof _jointCalendarDay734_!=='function'||!_jointCalendarDay734_(v.through)||
+     !Array.isArray(v.windows)||!v.windows.length||v.windows.length>11||
+     v.windows.at(-1).through!==v.through||v.windows.some((w,i)=>!_jointCalendarDay734_(w.through)||
+       i>0&&v.windows[i-1].through>=w.through||!Array.isArray(w.proofs)||!w.proofs.length||
+       w.proofs.some(p=>!_jointCalendarDay734_(p.date)||p.date>w.through||!hex(p.rowsSha)||
+        !/^job-[a-f0-9]{64}$/.test(p.eventId||'')||!hex(p.publicationSha||p.archiveApprovalSha))))fail();
+  return checked([...v.windows.map(w=>w.policyRef),...(v.priorRef?[v.priorRef]:[])],
+   ['joint-year-end-policy-734','joint-rolling-retirement-734']);
+ }
  if(kind==='joint-year-end-policy-734'){
   if(!['JOINT_YEAR_END_EXACT_SCHEDULED_734','JOINT_ROLLING_EXACT_SCHEDULED_734'].includes(v.scope)||v.ownerApproved!==true||!Array.isArray(v.planRefs)||
      !Array.isArray(v.planShas)||v.planRefs.length!==v.planShas.length||!v.planRefs.length||

@@ -72,6 +72,30 @@ function _ownerRunConfirmedArchiveDayGas734_(date,stage){
  return _runConfirmedArchivedDay734_(env,ports,_confirmedInputGasPort_(cfg),
   retained,{hashBytes:io.hashBytes,decodeRaw:s=>Utilities.base64Decode(s)},date,stage);
 }
+// An existing registered recovery clock may resume ONE exact archived day
+// only if the independent owner approval explicitly admits scheduled recovery.
+// This is not an editor invocation of a daily financial Writer.
+function _ownerRunScheduledExpiredArchive734_(date,handler,event,budget){
+ if(handler!=='runPendingTradeSnapshotRebuild'||date==='2026-12-17'||!_jointCalendarDay734_(date)||
+    typeof budget?.mayStart!=='function'||!budget.mayStart(150000))return null;
+ const ports=_confirmedInstalledPorts_(),cfg=ports.cfg,env=_ownerControlRecordGasEnv1680_(),root='confirmed_install_'+cfg.epoch+'_';
+ if(env.get(root+'joint_market734_'+date)!==null)return null;
+ const port=_confirmedInputGasPort_(cfg),head=port.getHead();
+ const stage=head?.archiveDay734?.binding?.date===date?'save':'publish';
+ const pin=env.get(root+'archive_day_'+date+'_'+stage);
+ if(pin===null)return null;
+ const ref=JSON.parse(pin),approval=_readJointCashRecord734_(env,cfg,ref,'archive-day-'+stage+'-734');
+ if(approval.scheduledRecoveryScope!=='EXACT_REVIEWED_EXPIRED_TARGET_734'||approval.scheduledHandler!==handler||
+    approval.date!==date||approval.action!==stage||env.now()<approval.notBefore||env.now()>=approval.expiresAt)return null;
+ const unavailable=()=>{throw Error('ARCHIVE_OWNER_NO_LIVE_PROVIDER');};
+ const io=_ownerIndependentMarketGasIo734_(env,{session:unavailable,krxReleased:unavailable});
+ const retained={readPrivateRaw:io.readPrivateRaw,hashBytes:io.hashBytes,decodeRaw:io.decodeRaw};
+ const result=_runConfirmedArchivedDay734_(env,ports,port,retained,
+  {hashBytes:io.hashBytes,decodeRaw:s=>Utilities.base64Decode(s)},date,stage,{handler,event,pin,approval,budget});
+ return {outcome:result.status==='PERSISTED'?'ARCHIVE_DAY_RECOVERED_READBACK':result.status==='INPUT_COMMITTED'?
+  'ARCHIVE_DAY_INPUT_COMMITTED':result.status==='ALREADY_SAVED'?'ARCHIVE_DAY_ALREADY_SAVED':'ARCHIVE_DAY_HELD',
+  date,readbackVerified:result.readbackVerified===true};
+}
 // Existing editor entry stays backward compatible; no new trigger.
 function _ownerRunConfirmedArchiveDec18Gas734_(stage){
  return _ownerRunConfirmedArchiveDayGas734_('2026-12-18',stage);
@@ -313,7 +337,7 @@ function _confirmedInstalledTrigger_(name,e){
     'ROLLING_IMPACT_VERIFIED_READBACK ROLLING_IMPACT_ALREADY_VERIFIED ROLLING_IMPACT_HELD ROLLING_IMPACT_NOT_APPLICABLE ROLLING_IMPACT_NOT_CURRENT_PUBLICATION ROLLING_IMPACT_JOURNAL_MISSING ROLLING_IMPACT_SUPERSEDED '+
     'FX_NOT_APPLICABLE FX_NO_POLICY FX_METHOD_UNVERIFIED FX_POLICY_UNVERIFIED FX_CONFIG_UNVERIFIED FX_DATE_PROOF_REQUIRED FX_CLOSED FX_RECOVERY_REQUIRED FX_ALREADY_ATTEMPTED FX_WAIT_DOMESTIC_TRANSITION FX_ADMISSION_HELD FX_HISTORICAL_REVIEW_REQUIRED FX_IMPACT_REVIEW_REQUIRED FX_TARGET_NOT_REQUIRED FX_HELD_OR_UNCERTAIN '+
     'KMB_ROLLING_SOURCE_CHECKED KMB_PILOT_SOURCE_CHECKED ROLLING_KMB_PERSISTED APPEND_CANDIDATE_ONLY APPEND_BATCH_CANDIDATE_ONLY UNCHANGED_EXACT_MATCH PREPARED_NOT_LINKED UNCHANGED NO_POLICY '+
-    'JOINT_CASH_EXCLUSIVE JOINT_CASH_SUCCESSOR_REQUIRED JOINT_CASH_PREDECESSOR_POLICY_EXPIRED JOINT_CASH_EVIDENCE_HELD JOINT_CASH_AWAITING_APPROVED_NAV_DATE JOINT_CASH_WAIT_PREVIOUS_IMPACT JOINT_CASH_HELD_OR_UNCERTAIN JOINT_CASH_HELD_NO_CONTROL JOINT_CASH_HELD_PENDING JOINT_CASH_HELD_INDEPENDENT_WRITE_UNCERTAIN WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION IMPACT_PARTIAL VERIFIED_READBACK ALREADY_VERIFIED KMB_ALREADY_RETAINED KMB_WAIT_PENDING_SOURCE KMB_AWAITING_OFFICIAL_PUBLICATION KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED KMB_JOINT_RAW_RETAINED').split(' '));
+    'JOINT_CASH_EXCLUSIVE JOINT_CASH_SUCCESSOR_REQUIRED JOINT_CASH_PREDECESSOR_POLICY_EXPIRED ARCHIVE_DAY_RECOVERED_READBACK ARCHIVE_DAY_INPUT_COMMITTED ARCHIVE_DAY_ALREADY_SAVED ARCHIVE_DAY_HELD JOINT_CASH_EVIDENCE_HELD JOINT_CASH_AWAITING_APPROVED_NAV_DATE JOINT_CASH_WAIT_PREVIOUS_IMPACT JOINT_CASH_HELD_OR_UNCERTAIN JOINT_CASH_HELD_NO_CONTROL JOINT_CASH_HELD_PENDING JOINT_CASH_HELD_INDEPENDENT_WRITE_UNCERTAIN WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION IMPACT_PARTIAL VERIFIED_READBACK ALREADY_VERIFIED KMB_ALREADY_RETAINED KMB_WAIT_PENDING_SOURCE KMB_AWAITING_OFFICIAL_PUBLICATION KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED KMB_JOINT_RAW_RETAINED').split(' '));
    const status=v=>v==null?'NOT_REPORTED':permitted.has(v.outcome)?v.outcome:'OTHER_OUTCOME';
    const market=out?.marketSource,fx=out?.kmbSource,joint=out?.jointPublication;
    const jointProof=joint?.outcome==='VERIFIED_READBACK'&&/^[a-f0-9]{64}$/.test(joint.publicationSha||'')&&
@@ -491,8 +515,8 @@ function _confirmedInstalledTrigger_(name,e){
    // nonterminal or uncertain journal must be reconciled by its own lane,
    // never by a generic evaluation or second financial Writer.
    const outcome=first.jointPublication?.outcome;
-   if(outcome==='VERIFIED_READBACK'){
-    const out={...result,...first,outcome:'VERIFIED_READBACK',calculationExecuted:true};audit('RETURNED',out);return out;
+   if(outcome==='VERIFIED_READBACK'||outcome==='ARCHIVE_DAY_RECOVERED_READBACK'&&first.jointPublication.readbackVerified===true){
+    const out={...result,...first,outcome,calculationExecuted:true};audit('RETURNED',out);return out;
    }
    if(outcome&&!['ALREADY_VERIFIED','JOINT_CASH_SUCCESSOR_REQUIRED','JOINT_CASH_AWAITING_APPROVED_NAV_DATE',
     'JOINT_CASH_EVIDENCE_HELD','JOINT_CASH_WAIT_PREVIOUS_IMPACT','JOINT_CASH_PREDECESSOR_POLICY_EXPIRED'].includes(outcome))return stop('DEPENDENCY_HELD');

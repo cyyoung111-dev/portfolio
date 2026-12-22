@@ -4846,14 +4846,68 @@ function _jointTargetWindowsOverlap734_(a,b){
   return a.draft.periodStart<=b.draft.periodEnd&&b.draft.periodStart<=a.draft.periodEnd;
  return ad.some(x=>bd.some(y=>x.date===y.date));
 }
+// Terminal finance proof is read from the verified snapshot object, not from
+// a mutable policy pointer or a returned execution code. Never re-admit a
+// previously saved date; a partial/uncertain journal is explicitly excluded.
+function _jointRollingSavedProof734_(env,cfg,date,snapshot,policySha){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const root='confirmed_install_'+cfg.epoch+'_',key=root+'joint_market734_'+date,raw=env.get(key);
+ if(!snapshot||!Array.isArray(snapshot.rows)||!Array.isArray(snapshot.journal))return null;
+ const rows=snapshot.rows.filter(r=>r[0]===date),j=snapshot.journal.filter(x=>Array.isArray(x.dates)&&x.dates.includes(date)).at(-1);
+ if(!rows.length||!j||j.outcome!=='PERSISTED'||!same(j.dates,[date])||!hex(j.source?.manifestSha)||
+    !Number.isSafeInteger(j.source?.sourceGeneration)||j.eventId!==_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,j.source,env.hash)||
+    j.batchSha!==env.hash(JSON.stringify([{date,rows}])))return null;
+ const rowsSha=env.hash(c(rows));
+ if(raw!==null){
+  const v=JSON.parse(raw),i=v?.intent;
+  if(v?.state!=='VERIFIED_READBACK'||!hex(v.publicationSha)||!Number.isSafeInteger(v.verifiedAt)||v.verifiedAt>env.now()||
+     i?.date!==date||i.policySha!==policySha||!same(i.nextSource,j.source)||i.impacts?.length!==1||
+     i.impacts[0].date!==date||i.impacts[0].rowsSha!==rowsSha||env.get(key)!==raw)return null;
+  return {date,rowsSha,eventId:j.eventId,publicationSha:v.publicationSha};
+ }
+ // The exact archive route has its own independent approved save and
+ // immutable snapshot receipt. Historical approval is evidence ONLY, never a
+ // current Writer grant. Existing archives are not re-published.
+ const pin=root+'archive_day_'+date+'_save',save=env.get(pin);
+ if(save===null)return null;
+ const ref=JSON.parse(save),a=_readJointCashRecord734_(env,cfg,ref,'archive-day-save-734'),b=a?.proof;
+ if(a.scope!=='EXACT_ARCHIVE_DAY_734'||a.ownerReviewed!==true||a.action!=='save'||a.date!==date||
+    !Number.isSafeInteger(a.reviewedAt)||!Number.isSafeInteger(a.notBefore)||!Number.isSafeInteger(a.expiresAt)||
+    a.reviewedAt>a.notBefore||a.notBefore>=a.expiresAt||a.reviewedAt>env.now()||
+    b?.date!==date||b.rowsSha!==rowsSha||!same(b.source,j.source)||!hex(a.archiveSha)||
+    env.get(pin)!==save||env.get(key)!==null)return null;
+ return {date,rowsSha,eventId:j.eventId,archiveApprovalSha:ref.sha};
+}
 function _jointRollingQueue734_(env,cfg){
  const raw=env.get('confirmed_install_'+cfg.epoch+'_joint_rolling_policy_refs');
- if(raw==null)return {raw,windows:[]};
- const refs=JSON.parse(raw);
+ if(raw==null)return {raw,windows:[],retired:null};
+ const value=JSON.parse(raw),refs=Array.isArray(value)?value:value?.refs;
+ let retired=null;
+ if(!Array.isArray(value)){
+  if(value?.schema!==2||!value.retired)throw Error('JOINT_ROLLING_POLICY_QUEUE');
+  const v=_readJointCashRecord734_(env,cfg,value.retired,'joint-rolling-retirement-734');
+  if(v.scope!=='VERIFIED_ROLLING_RETIREMENT_734'||!_jointCalendarDay734_(v.through)||!Array.isArray(v.windows)||!v.windows.length||
+     !Number.isSafeInteger(v.verifiedAt)||v.verifiedAt>env.now())throw Error('JOINT_ROLLING_POLICY_QUEUE');
+  retired={ref:value.retired,through:v.through};
+ }
  if(!Array.isArray(refs)||!refs.length||refs.length>24||new Set(refs.map(r=>r?.sha)).size!==refs.length)throw Error('JOINT_ROLLING_POLICY_QUEUE');
  const windows=refs.map(r=>_readJointRollingWindow734_(env,cfg,r,false)).sort((a,b)=>a.body.notBefore-b.body.notBefore);
+ if(retired&&windows.some(w=>w.body.draft.periodStart<=retired.through))throw Error('JOINT_ROLLING_POLICY_OVERLAP');
  for(let i=0;i<windows.length;i++)for(let j=i+1;j<windows.length;j++)if(_jointTargetWindowsOverlap734_(windows[i].body,windows[j].body))throw Error('JOINT_ROLLING_POLICY_OVERLAP');
- return {raw,windows};
+ return {raw,windows,retired};
+}
+// Only a completed chronological prefix can leave the active window queue.
+// Retire once while staging a successor, never delete a source or journal.
+function _jointRollingRetirablePrefix734_(env,cfg,windows,snapshot){
+ const result=[];
+ for(const w of windows){
+  if(env.now()<w.body.recoverThrough)break;
+  const proofs=w.body.draft.targets.map(t=>_jointRollingSavedProof734_(env,cfg,t.date,snapshot,w.ref.sha));
+  if(!proofs.length||proofs.some(p=>!p))break;
+  result.push({policyRef:w.ref,through:w.body.draft.periodEnd,proofs});
+  if(result.length===11)break;
+ }
+ return result;
 }
 function _selectJointRollingPolicy734_(env,cfg,ref,at,active,stageOnly){
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
@@ -4944,19 +4998,30 @@ function _ownerStageJointRollingPolicyGas734_(ref){
  return env.withUserLock(()=>{
   const ports=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn()});
   return ports.ownerIo.withVerifiedReadFence(()=>{
-   const ctl=ports.ownerIo.readOwnerControl(),a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
-   if(ctl.ownerVerified!==true||!ctl.routeActive||!ctl.newWritersOpen||!ctl.legacyExcluded||a.inspect().pending!==false)throw Error('JOINT_ROLLING_STAGE_FENCE');
+   const ctl=ports.ownerIo.readOwnerControl(),a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),before=a.inspect();
+   if(ctl.ownerVerified!==true||!ctl.routeActive||!ctl.newWritersOpen||!ctl.legacyExcluded||before.pending!==false)throw Error('JOINT_ROLLING_STAGE_FENCE');
    const q=_readJointRollingWindow734_(env,cfg,ref),queue=_jointRollingQueue734_(env,cfg),root='confirmed_install_'+cfg.epoch+'_',key=root+'joint_rolling_policy_refs';
    if(queue.windows.some(w=>w.ref.sha===ref.sha))return {outcome:'ALREADY_STAGED',policySha:ref.sha};
-   if(q.body.expiresAt<=env.now()||queue.windows.length>=24||queue.windows.some(w=>_jointTargetWindowsOverlap734_(w.body,q.body)))throw Error('JOINT_ROLLING_POLICY_OVERLAP');
+   if(q.body.expiresAt<=env.now()||queue.retired&&q.body.draft.periodStart<=queue.retired.through||queue.windows.some(w=>_jointTargetWindowsOverlap734_(w.body,q.body)))throw Error('JOINT_ROLLING_POLICY_OVERLAP');
    const legacy=JSON.parse(env.get(root+'joint_year_end_policy_ref')||'null');
    if(legacy){const b=_readJointCashRecord734_(env,cfg,legacy,'joint-year-end-policy-734');
     if(_jointTargetWindowsOverlap734_(b,q.body))throw Error('JOINT_ROLLING_POLICY_OVERLAP');}
    _verifyJointYearEndPlanCoverage734_(env,cfg,q);
    if(env.get(key)!==queue.raw)throw Error('JOINT_ROLLING_POLICY_DRIFT');
-   const next=JSON.stringify([...queue.windows.map(w=>w.ref),ref]);env.set(key,next);
+   const eligible=queue.windows[0]?.body.recoverThrough<=env.now();
+   const plan=eligible?a.io.lock(()=>_jointRollingRetirablePrefix734_(env,cfg,queue.windows,a.io.readState())):[];
+   const active=queue.windows.slice(plan.length).map(w=>w.ref);
+   if(active.length>=24)throw Error('JOINT_ROLLING_POLICY_QUEUE');
+   // Write the immutable history first, then swap one property. An uncertain
+   // acknowledgement cannot erase the active refs or manufacture completion.
+   let retired=queue.retired?.ref||null;
+   if(plan.length)retired=_issueJointCashRecord734_(env,cfg,'joint-rolling-retirement-734',{
+    scope:'VERIFIED_ROLLING_RETIREMENT_734',priorRef:retired,through:plan.at(-1).through,
+    verifiedAt:env.now(),windows:plan});
+   if(env.get(key)!==queue.raw||_confirmedInputCanonical_(a.inspect())!==_confirmedInputCanonical_(before))throw Error('JOINT_ROLLING_POLICY_DRIFT');
+   const refs=[...active,ref],next=JSON.stringify(retired?{schema:2,refs,retired}:refs);env.set(key,next);
    if(env.get(key)!==next)throw Error('JOINT_ROLLING_STAGE_UNCERTAIN');
-   return {outcome:'JOINT_ROLLING_POLICY_STAGED_NOT_EXECUTED',policySha:ref.sha,notBefore:q.body.notBefore};
+   return {outcome:'JOINT_ROLLING_POLICY_STAGED_NOT_EXECUTED',policySha:ref.sha,notBefore:q.body.notBefore,retiredCount:plan.length};
   });
  });
 }
@@ -4997,21 +5062,21 @@ function _jointRollingAdmittedPolicies734_(env,cfg){
 }
 // Financial issuance is chronological over all reviewed target dates, even
 // when a later admission window begins while the earlier NAV is pending.
-function _selectJointRollingDueDate734_(env,cfg,today,unstartedRetryOnly=false){
+function _selectJointRollingDueDate734_(env,cfg,today,unstartedRetryOnly=false,archiveVerified=null){
  const root='confirmed_install_'+cfg.epoch+'_',now=env.now(),windows=_jointRollingAdmittedPolicies734_(env,cfg);
  const unresolved=windows.flatMap(p=>p.body.draft.targets.map(row=>({p,row})))
-  .filter(({row})=>{
+  .filter(({row,p})=>{
    if(row.date>=today)return false;
    const raw=env.get(root+'joint_market734_'+row.date);
-   if(raw===null)return true;
+   if(raw===null)return typeof archiveVerified!=='function'||archiveVerified(row.date,p.ref.sha)!==true;
    if(!['STARTED','PERSISTED','VERIFIED_READBACK'].includes(JSON.parse(raw)?.state))throw Error('JOINT_ROLLING_JOURNAL_DATES');
    return false;
   }).sort((a,b)=>a.row.date.localeCompare(b.row.date));
  if(!unresolved.length)return null;
  const {p,row}=unresolved[0];
  // Never skip a prior date whose existing policy lacks the new admission.
- if(unstartedRetryOnly&&!_jointUnstartedRetryAllowed734_(p))return null;
  if(now>=p.body.expiresAt)return {outcome:'JOINT_CASH_PREDECESSOR_POLICY_EXPIRED',date:row.date};
+ if(unstartedRetryOnly&&!_jointUnstartedRetryAllowed734_(p))return null;
  if(now<p.body.notBefore||row.suppliers.HANWHA_2045_CRPE.firstObservationDate>today||row.suppliers.KB_VALUE_ST.firstObservationDate>today)
   return {outcome:'JOINT_CASH_AWAITING_APPROVED_NAV_DATE',date:row.date};
  const policy=_jointYearEndPolicy734_(env,cfg,p.ref,now,true);
@@ -5418,7 +5483,21 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
   const today=new Date(env.now()+32400000).toISOString().slice(0,10),attempted=_jointOutstandingCashDates734_(env,cfg,today);
   let policy=exactBackup?_readExactDec17RecoveryPolicy734_(env,cfg,manual):_jointCashPolicy734_(env,cfg);
   const rollingConfigured=env.get(root+'joint_rolling_policy_refs')!=null;
-  const selected=!manual&&!attempted.length&&!policy&&rollingConfigured?_selectJointRollingDueDate734_(env,cfg,today,recovery):null;
+  let archiveSnapshot=null;
+  const archiveVerified=(date,policySha)=>{
+   if(env.get(root+'archive_day_'+date+'_save')===null)return false;
+   if(archiveSnapshot===null){
+    const ports=_makeConfirmedInstalledOwnerPorts_({...env,withUserLock:fn=>fn()}),a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+    archiveSnapshot=ports.ownerIo.withVerifiedReadFence(()=>{
+     const ctl=ports.ownerIo.readOwnerControl();
+     if(ctl.ownerVerified!==true||!ctl.routeActive||!ctl.newWritersOpen||!ctl.legacyExcluded||a.inspect().pending!==false)throw Error('JOINT_CASH_CLOCK_FENCE');
+     _confirmExistingSnapshotTrigger_(cfg,event,handler,{listOwnerTriggers:ports.operatingIo.listOwnerTriggers,now:ports.operatingIo.now,hash:ports.operatingIo.hash,runNonce:ports.operatingIo.runNonce});
+     return a.io.lock(()=>a.io.readState());
+    });
+   }
+   return !!_jointRollingSavedProof734_(env,cfg,date,archiveSnapshot,policySha);
+  };
+  const selected=!manual&&!attempted.length&&!policy&&rollingConfigured?_selectJointRollingDueDate734_(env,cfg,today,recovery,archiveVerified):null;
   if(selected?.outcome)return selected;
   const unstartedRetry=recovery&&selected?.date&&_jointUnstartedRetryAllowed734_(selected.policy);
   policy=policy||selected?.policy||_jointYearEndPolicy734_(env,cfg);
@@ -5609,7 +5688,15 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
   });
   return result;
  });
- return manual ? preflight(fn=>fn()) : _retryJointInitialAuthority734_(preflight,delay=>Utilities.sleep(delay));
+ const result=manual?preflight(fn=>fn()):_retryJointInitialAuthority734_(preflight,delay=>Utilities.sleep(delay));
+ // This does not extend the expired policy. Only a NEW exact archive
+ // approval explicitly naming the existing recovery CLOCK can admit one
+ // bounded stage. Never resume an uncertain scheduled journal as an archive.
+ if(!manual&&recovery&&result?.outcome==='JOINT_CASH_PREDECESSOR_POLICY_EXPIRED'&&
+    typeof _ownerRunScheduledExpiredArchive734_==='function'&&
+    typeof budget?.mayStart==='function'&&budget.mayStart(150000))
+  return _ownerRunScheduledExpiredArchive734_(result.date,handler,event,budget)||result;
+ return result;
 }
 
 function _jointMorningKmbTarget734_(plan,today,closed=[]){

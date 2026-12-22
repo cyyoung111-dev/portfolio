@@ -356,7 +356,7 @@ function _archiveDayJointPorts734_(env,cfg,date,port,inspect){
 
 // Compose only existing owner and authority ports, never an HTTP request or
 // a scheduler. The owner lease is acquired before the authority ScriptLock.
-function _runConfirmedArchivedDay734_(env,ports,port,raw,codec,date,stage){
+function _runConfirmedArchivedDay734_(env,ports,port,raw,codec,date,stage,scheduled=null){
  const cfg=ports?.cfg,owner=ports?.ownerIo;
  const fail=k=>{throw Error('ARCHIVE_OWNER_'+k);};
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -388,6 +388,22 @@ function _runConfirmedArchivedDay734_(env,ports,port,raw,codec,date,stage){
   const admitted=inspect(date);
   if(admitted.pending)fail('PENDING');
   const evidence=_archiveDayEvidencePorts734_(env,cfg,date);
+  if(scheduled!==null){
+   const handler='runPendingTradeSnapshotRebuild',auth=scheduled.approval,c=_confirmedInputCanonical_,
+    key='confirmed_install_'+cfg.epoch+'_archive_day_'+date+'_'+stage;
+   if(!['publish','save'].includes(stage)||scheduled.handler!==handler||!scheduled.budget?.mayStart(150000)||
+      env.get(key)!==scheduled.pin||auth?.scheduledRecoveryScope!=='EXACT_REVIEWED_EXPIRED_TARGET_734'||
+      auth.scheduledHandler!==handler||c(evidence.readVerifiedApproval(date,stage))!==c(auth))fail('SCHEDULED_APPROVAL');
+   _confirmExistingSnapshotTrigger_(cfg,scheduled.event,handler,{listOwnerTriggers:ports.operatingIo.listOwnerTriggers,
+    now:ports.operatingIo.now,hash:ports.operatingIo.hash,runNonce:ports.operatingIo.runNonce});
+   const today=new Date(env.now()+32400000).toISOString().slice(0,10);
+   if(_jointOutstandingCashDates734_(env,cfg,today).length)fail('SCHEDULED_JOURNAL');
+   const a=_makeConfirmedInputAuthority_(port,cfg),snapshot=a.io.lock(()=>a.io.readState());
+   const due=_selectJointRollingDueDate734_(env,cfg,today,false,(d,sha)=>
+    env.get('confirmed_install_'+cfg.epoch+'_archive_day_'+d+'_save')!==null&&!!_jointRollingSavedProof734_(env,cfg,d,snapshot,sha));
+   if(due?.outcome!=='JOINT_CASH_PREDECESSOR_POLICY_EXPIRED'||due.date!==date||env.get(key)!==scheduled.pin)
+    fail('SCHEDULED_PREDECESSOR');
+  }
   const joint=_archiveDayJointPorts734_(env,cfg,date,port,inspect);
   const io={...evidence,...joint,raw,codec,credential:ports.operatingIo.readOwnerCredential(),
    matchExistingBackup(day,proof){

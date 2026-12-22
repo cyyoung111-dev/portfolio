@@ -749,3 +749,34 @@ test('next date can atomically replace only the completed earlier archive receip
  assert.deepEqual(authority.io.lock(()=>authority.io.readState()),oldSnapshot);
  assert.equal(f.port.getPending(),null);assert.equal(f.events.length,3);
 });
+
+test('scheduled archive requires new explicit exact clock approval, earliest expired target and no uncertain journal',()=>{
+ const f=installedArchiveFixture(),handler='runPendingTradeSnapshotRebuild',event={triggerUid:'approved-clock'};
+ // The real archive authority, candidate, private backup and input/snapshot
+ // write guards remain active. Stub only the reviewed rolling calendar and
+ // existing clock validator; this fixture predates the general calendar.
+ const saved=[ctx._confirmExistingSnapshotTrigger_,ctx._jointOutstandingCashDates734_,ctx._selectJointRollingDueDate734_];
+ let clock=true,pending=false,due=date;
+ ctx._confirmExistingSnapshotTrigger_=(_cfg,e,h)=>{assert.equal(h,handler);if(!clock||e!==event)throw Error('BAD_CLOCK');};
+ ctx._jointOutstandingCashDates734_=()=>pending?[date]:[];
+ ctx._selectJointRollingDueDate734_=()=>({outcome:'JOINT_CASH_PREDECESSOR_POLICY_EXPIRED',date:due});
+ const run=(stage,scheduled)=>ctx._runConfirmedArchivedDay734_(f.env,f.ports,f.port,f.io.raw,f.io.codec,date,stage,scheduled);
+ const make=stage=>{
+  const key='archive_day_'+date+'_'+stage,old=f.pins[key],approval={...JSON.parse(f.files[old.id].text),scheduledRecoveryScope:'EXACT_REVIEWED_EXPIRED_TARGET_734',scheduledHandler:handler};
+  f.pins[key]=f.put('archive-day-'+stage+'-734',approval);
+  return {handler,event,pin:JSON.stringify(f.pins[key]),approval,budget:{mayStart:()=>true}};
+ };
+ try{
+  const originalRef=f.pins['archive_day_'+date+'_publish'];
+  const original=JSON.parse(f.files[originalRef.id].text);
+  assert.throws(()=>run('publish',{handler,event,pin:JSON.stringify(originalRef),approval:original,budget:{mayStart:()=>true}}),/SCHEDULED_APPROVAL/);
+  const reviewed=make('publish');
+  clock=false;assert.throws(()=>run('publish',reviewed),/BAD_CLOCK/);clock=true;
+  pending=true;assert.throws(()=>run('publish',reviewed),/SCHEDULED_JOURNAL/);pending=false;
+  due='2026-12-16';assert.throws(()=>run('publish',reviewed),/SCHEDULED_PREDECESSOR/);due=date;
+  assert.equal(f.events.length,0);
+  assert.equal(run('publish',reviewed).status,'INPUT_COMMITTED');assert.equal(f.events.length,1);
+  const write=make('save');assert.equal(run('save',write).readbackVerified,true);
+  assert.equal(f.events.length,2);
+ }finally{[ctx._confirmExistingSnapshotTrigger_,ctx._jointOutstandingCashDates734_,ctx._selectJointRollingDueDate734_]=saved;}
+});

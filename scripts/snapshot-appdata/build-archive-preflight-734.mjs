@@ -24,7 +24,11 @@ export function build(){
   ' const locked=false,authority=_makeConfirmedInputAuthority_(port,cfg);\n'+
   section(joint,' const key=', ' function publishSnapshotLocked')+
   ' return {store:authority.io,readJoint,assertSettled:()=>{if(port.getPending()!==null)fail("UNRESOLVED");},inspectAuthority:inspect};\n}';
- const owner=fn('_runConfirmedArchivedDay734_').replace("!['preview','preflight','backup-review','publish','save'].includes(stage)","stage!=='preflight'");
+ const runtimeOwner=fn('_runConfirmedArchivedDay734_');
+ // The standalone diagnostic has no scheduled entry or admission path.
+ const owner=runtimeOwner.replace(section(runtimeOwner,'  if(scheduled!==null){','  const joint=_archiveDayJointPorts734_'),'')
+  .replace(',stage,scheduled=null){',',stage){')
+  .replace("!['preview','preflight','backup-review','publish','save'].includes(stage)","stage!=='preflight'");
  const source=`function ownerInspectArchivedClose734ReadOnly(){
  if(arguments.length)throw Error('ARCHIVE_ARGUMENTS');
  ${fn('_archiveDayCandidate734_')}

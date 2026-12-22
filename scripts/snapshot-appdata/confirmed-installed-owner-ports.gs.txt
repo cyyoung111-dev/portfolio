@@ -167,9 +167,16 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   }
   const rollingJoint=readProp('joint_rolling_policy_refs');
   if(rollingJoint!==null){
-   if(!Array.isArray(rollingJoint)||!rollingJoint.length||rollingJoint.length>24||new Set(rollingJoint.map(r=>r?.sha)).size!==rollingJoint.length)
+   const refs=Array.isArray(rollingJoint)?rollingJoint:rollingJoint?.refs;
+   if(!Array.isArray(rollingJoint)){
+    if(rollingJoint?.schema!==2||!rollingJoint.retired)fail('BACKUP_EVIDENCE_POLICY');
+    const retirement=record(rollingJoint.retired,'joint-rolling-retirement-734');
+    if(retirement.scope!=='VERIFIED_ROLLING_RETIREMENT_734')fail('BACKUP_EVIDENCE_POLICY');
+    add(rollingJoint.retired);
+   }
+   if(!Array.isArray(refs)||!refs.length||refs.length>24||new Set(refs.map(r=>r?.sha)).size!==refs.length)
     fail('BACKUP_EVIDENCE_POLICY');
-   for(const ref of rollingJoint){
+   for(const ref of refs){
     const v=record(ref,'joint-year-end-policy-734');
     if(v.scope!=='JOINT_ROLLING_EXACT_SCHEDULED_734'||typeof _jointRollingCalendar734_!=='function')fail('BACKUP_EVIDENCE_POLICY');
     add(ref);
