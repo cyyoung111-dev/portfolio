@@ -502,3 +502,130 @@ test('old closeout digest and stable components are insufficient without an inde
  assert.equal(ctx._reviewArchiveBackupLineage734_(f.env,cfg,date,index,current,backup,{...prevProof,nextSource:oldSource}).outcome,'COMPONENTS_MATCH_NEEDS_PREDECESSOR');
  assert.throws(()=>ctx._reviewArchiveBackupLineage734_(f.env,cfg,date,index,current,{read:()=>({name:archiveRef.name,text:JSON.stringify({payload:{...payload,epoch:'other'},archiveSha})})},prevProof),/HASH/);
 });
+
+// Public historical revision f7adbcd supplies the exact three installed
+// control read methods. Other non-intake backup/audit paths are not exercised.
+const legacyOwnerReadMethods={"control": " function control(){\n  requireLease();\n  const c=record(json(prefix+'control_ref'),'control');\n  if(!Number.isSafeInteger(c.expiresAt)||c.expiresAt<=now()||c.ownerReviewed!==true||\n    !['STAGED','CONFIRMED'].includes(c.mode)||typeof c.writesOpen!=='boolean'||\n    typeof c.routeActive!=='boolean'||!hex(c.exclusionReceiptSha)||!hex(c.fenceReceiptSha))\n   fail('CONTROL');\n  // External evidence is explicitly reviewed by the owner; this project\n  // cannot infer old-account access denial or legacy execution termination.\n  const x=record(c.exclusionRef,'exclusion'),f=record(c.fenceRef,'fence');\n  if(c.exclusionRef.sha!==c.exclusionReceiptSha||c.fenceRef.sha!==c.fenceReceiptSha||\n    x.ownerReviewed!==true||!_confirmedLegacyExclusionValid_(x,c.fenceReceiptSha)||\n    !Number.isSafeInteger(x.expiresAt)||x.expiresAt<=now()||\n    f.ownerReviewed!==true||f.sourceFrozen!==true||!Number.isSafeInteger(f.expiresAt)||f.expiresAt<=now()||\n    (x.exclusionScope==='DESTINATION_AUTHORITY'&&(f.sourceRestrictionVerified!==true||!hex(f.sourceLockEvidenceSha))))\n   fail('EXTERNAL_EVIDENCE');\n  if((c.mode==='STAGED'&&(c.writesOpen||c.routeActive))||(c.mode==='CONFIRMED'&&!c.routeActive))fail('ROUTE');\n  // Never report a zero global process count for a resource-scoped exclusion.\n  return {...c,verifiedExclusionScope:x.exclusionScope||'ALL_LEGACY_WRITERS',\n   verifiedLegacyWriterCount:x.exclusionScope==='DESTINATION_AUTHORITY'?null:x.activeLegacyWriters,\n   verifiedDestinationLegacyWriterCount:x.exclusionScope==='DESTINATION_AUTHORITY'?x.activeDestinationLegacyWriters:null};\n }", "readLinkedPublication": " function readLinkedPublication(){\n  const c=control();\n  if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true)fail('PUBLICATION_PAUSED');\n  if(!c.publicationRef)return null;\n  const p=record(c.publicationRef,'publication');\n  if(!_approvedPublicationRecord734_(p)||p.fenceReceiptSha!==c.fenceReceiptSha||\n     !Number.isSafeInteger(p.expiresAt))fail('PUBLICATION_EVIDENCE');\n  if(p.expiresAt<=now())return {expired:true,receiptSha:c.publicationRef.sha,expectedSource:p.expectedSource};\n  return readVerifiedPublication();\n }", "readVerifiedPublication": " function readVerifiedPublication(){\n  const c=control();\n  if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true)fail('PUBLICATION_PAUSED');\n  const p=record(c.publicationRef,'publication');\n  if(!_approvedPublicationRecord734_(p)||p.sourceEvidenceVerified!==true||\n     p.fenceReceiptSha!==c.fenceReceiptSha||!Number.isSafeInteger(p.expiresAt)||p.expiresAt<=now()||\n     !p.expectedSource||!p.data||!p.evidence||!Array.isArray(p.targetDates)||!p.targetDates.length)\n   fail('PUBLICATION_EVIDENCE');\n  return {receiptSha:c.publicationRef.sha,expectedSource:p.expectedSource,data:p.data,\n    evidence:p.evidence,targetDates:p.targetDates};\n }"};
+function operatingFnv(s){
+ let n=2166136261;for(let i=0;i<s.length;i++)n=Math.imul(n^s.charCodeAt(i),16777619)>>>0;return [s.length,n];
+}
+function archiveCompatibilitySource(){
+ const read=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
+ const top=(source,n)=>source.match(new RegExp('^function '+n+'\\([\\s\\S]*?^}','m'))?.[0];
+ const inner=(source,n)=>source.match(new RegExp('^ function '+n+'\\([\\s\\S]*?^ }','m'))?.[0];
+ // Reverse only the public cbd5715 dashboard-state optimization and
+ // ed8c798 metadata transport difference, verified against observed
+ // installed function fingerprints. Production source is not changed.
+ let authority=read('confirmed-input-authority').replace(
+  '  // Internal read-only handoff: verify the actual immutable object, all\n  // snapshot rows and its digest under the same lock as the input capture.\n  // A fresh parsed object is never reused by another request.\n  readVerifiedStateForDashboard(){return {state:verifySnapshot(current()),freshState:true};},\n','')
+ .replace("   // Advanced Drive metadata only. Keep the exact REST media bytes and\n   // all existing identity/hash checks; no fallback on service failure.\n   const f=metadata(Drive.Files.get(ref.id,{fields:'id,name,spaces'}),ref.name,ref.id);",
+  "   const f=metadata(JSON.parse(call('get',path+'?fields=id,name,spaces')),ref.name,ref.id);");
+ assert.deepEqual(operatingFnv(top(authority,'_makeConfirmedInputAuthority_')),[16594,974622076]);
+ assert.deepEqual(operatingFnv(top(authority,'_confirmedInputGasPort_')),[3686,3922138900]);
+ let owner=read('confirmed-installed-owner-ports');
+ for(const k of ['controlSnapshot','verifiedPublication'])owner=owner.replace(inner(owner,k)+'\n','');
+ owner=owner.replace(' function control(){return controlSnapshot().control;}',()=>legacyOwnerReadMethods.control);
+ for(const k of ['readLinkedPublication','readVerifiedPublication'])owner=owner.replace(inner(owner,k),()=>legacyOwnerReadMethods[k]);
+ assert.deepEqual(operatingFnv(inner(owner,'control')),[1579,106924227]);
+ assert.deepEqual(operatingFnv(inner(owner,'readLinkedPublication')),[539,3927394331]);
+ assert.deepEqual(operatingFnv(inner(owner,'readVerifiedPublication')),[655,3469817939]);
+ assert.deepEqual(operatingFnv(inner(owner,'readOwnerControl')),[367,3707765040]);
+ assert.deepEqual(operatingFnv(inner(owner,'readBackupPolicy')),[605,2087919813]);
+ assert.deepEqual(operatingFnv(inner(owner,'lease')),[427,722872054]);
+ return {authority,owner,entry:read('confirmed-installation-entry')};
+}
+function legacyArchiveIntakeFixture(){
+ const f=setup(),archive=JSON.parse(f.files[f.pins['archive_day_'+date].id].text);
+ const config={...cfg,projectId:'fixture_project_123456789',cloudAppId:'fixture_cloud_app_123456789',
+  identity:'fixture_cloud_app_123456789',release:cfg.packageSha,maxObjectBytes:5000000,triggers:{}};
+ const prefix='confirmed_install_'+cfg.epoch+'_',inputPrefix='confirmed_input_v1_'+cfg.epoch+'_';
+ const props=new Map([['confirmed_install_config_v1',JSON.stringify(config)]]);
+ const files=new Map(),calls={raw:0,pins:0,metadata:0,media:0},raw=Buffer.from(f.raw.F00001);
+ let userLocked=false,scriptLocked=false,time=now,link=null,drift=false;
+ const put=(kind,fields)=>{const text=JSON.stringify({...fields,...Object.fromEntries(['epoch','projectId','cloudAppId','packageSha'].map(k=>[k,config[k]])),kind});
+  const sha=hash(text),name='portfolio-owner-'+config.epoch+'-'+kind+'-'+sha+'.json',id='fixture-'+sha;files.set(id,{name,text});return {id,name,sha};};
+ const exclusion=put('exclusion',{ownerReviewed:true,legacyExcluded:true,activeLegacyWriters:0,expiresAt:now+600000});
+ const fence=put('fence',{ownerReviewed:true,sourceFrozen:true,expiresAt:now+600000});
+ const input=f.io.readBase({sourceGeneration:10}),old=f.io.readBase({sourceGeneration:9});
+ const source=ctx._confirmedInputManifest_(input,hash).source,oldSource=ctx._confirmedInputManifest_(old,hash).source;
+ const row=[prev,'100000','Fixture',1,100,100,100,0,0,0,'TEST',''];
+ const state={schema:1,epoch:config.epoch,generation:1,rows:[row],digest:hash(JSON.stringify([row])),source,journal:[]};
+ function inputObject(kind,value){
+  const seq=value.generation,text=JSON.stringify({epoch:config.epoch,kind,seq,value}),sha=hash(text),id='fixture-'+sha;
+  const name='portfolio-confirmed-'+config.epoch+'-'+kind+'-'+seq+'-'+sha+'.json';files.set(id,{name,text});return {id,name,seq,sha};
+ }
+ const head={epoch:config.epoch,revision:10,input:inputObject('input',input),snapshot:inputObject('snapshot',state)};
+ props.set(inputPrefix+'head',JSON.stringify(head));
+ const oldInput=inputObject('input',old);
+ const payload={epoch:config.epoch,current:{input:oldInput},objects:[{ref:oldInput,text:files.get(oldInput.id).text}]};
+ const archiveSha=sha(payload),archiveRef={id:'fixture-backup-123456789',name:'portfolio-backup-'+config.epoch+'-'+archiveSha+'.json',sha:archiveSha};
+ const index={date,source:oldSource,archiveRef,inputObjectSha:oldInput.sha};
+ props.set(prefix+'joint_auto_closeout_'+date,JSON.stringify(index));
+ const backupPolicy=put('backup-policy',{ownerReviewed:true,approved:true,fenceReceiptSha:fence.sha,store:'OWNER_PRIVATE_DRIVE_FILE',
+  folderId:'fixture-folder-123456789',seed:{epoch:cfg.epoch,revision:1},expiresAt:now+600000,retention:'KEEP_ALL_UNTIL_OWNER_REVIEW'});
+ const control={ownerReviewed:true,mode:'CONFIRMED',routeActive:true,writesOpen:true,expiresAt:now+600000,
+  exclusionRef:exclusion,fenceRef:fence,exclusionReceiptSha:exclusion.sha,fenceReceiptSha:fence.sha,backupPolicyRef:backupPolicy};
+ function updateControl(){props.set(prefix+'control_ref',JSON.stringify(put('control',control)));}
+ updateControl();props.set(prefix+'joint_market734_'+prev,JSON.stringify({state:'VERIFIED_READBACK',publicationSha:hash('publication'),
+  verifiedAt:now-100, intent:{date:prev,nextSource:source,expectedSource:oldSource,impacts:[{date:prev,rowsSha:sha([row])}]}}));
+ const env={projectId:()=>config.projectId,now:()=>time,hash,get:k=>props.get(k)??null,
+  set(k,v){assert.match(k,/backup_standalone_/);props.set(k,v);calls.pins++;},withUserLock(fn){assert.equal(userLocked,false);userLocked=true;try{return fn()}finally{userLocked=false}},
+  readAppData(ref){const value=files.get(ref.id);if(drift&&value?.name.includes('-control-')){drift=false;control.expiresAt+=100;updateControl();}return value;},
+  find:name=>[...files.entries()].filter(([,x])=>x.name===name).map(([id,x])=>({id,name:x.name})),
+  create(name,text){assert.ok(userLocked);assert.match(name,/market-raw|kmb-fx-source/);let id='fixture-'+hash(text);files.set(id,{name,text});calls.raw++;return {id,name};},
+  nonce:()=> 'fixture-nonce',listOwnerTriggers:()=>[],openExternalBackup:()=>({read(ref){assert.equal(ref.id,archiveRef.id);assert.equal(ref.name,archiveRef.name);return {name:archiveRef.name,text:JSON.stringify({payload,archiveSha})};}})};
+ const reply=value=>({getResponseCode:()=>200,getContentText:()=>value});
+ const transport={fetch(url,options){
+  assert.equal(options.method,'get');assert.ok(scriptLocked);const u=new URL(url),id=u.pathname.split('/').at(-1),obj=files.get(id);
+  assert.equal(u.host,'www.googleapis.com');assert.ok(obj);
+  if(u.searchParams.get('alt')==='media'){calls.media++;return reply(obj.text);}
+  assert.equal(u.searchParams.get('fields'),'id,name,spaces');calls.metadata++;return reply(JSON.stringify({id,name:obj.name,spaces:['appDataFolder']}));
+ }};
+ const utilities={DigestAlgorithm:{SHA_256:'sha'},Charset:{UTF_8:'utf8'},computeDigest:(_,v)=>[...Buffer.from(hash(Buffer.from(v)),'hex')],
+  newBlob:v=>({getBytes:()=>Buffer.from(v),getDataAsString:()=>Buffer.from(v).toString('utf8')}),sleep:()=>assert.fail('No live provider retry'),
+  base64Encode:v=>Buffer.from(v).toString('base64'),base64Decode:v=>Buffer.from(v,'base64')};
+ const oldCtx=vm.createContext({ScriptApp:{getScriptId:()=>config.projectId,getOAuthToken:()=> 'synthetic-token'},
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)??null,setProperty:()=>assert.fail('NO_FINANCIAL_POINTER_WRITE'),deleteProperty:()=>assert.fail('NO_FINANCIAL_POINTER_REMOVE')})},
+  LockService:{getScriptLock:()=>({tryLock(){assert.equal(scriptLocked,false);scriptLocked=true;return true;},releaseLock(){assert.equal(scriptLocked,true);scriptLocked=false;}})},
+  Utilities:utilities,UrlFetchApp:transport,console:{info:()=>{}}});
+ for(const n of ['confirmed-input-manifest','independent-writer-gate','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-source-publication','confirmed-archive-day'])
+  vm.runInContext(readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8'),oldCtx);
+ const compat=archiveCompatibilitySource();
+ vm.runInContext(compat.authority+'\n'+compat.owner+'\n'+compat.entry,oldCtx);
+ oldCtx._ownerControlRecordGasEnv1680_=()=>env;
+ oldCtx._confirmedInstalledOwnerPorts_=()=>oldCtx._makeConfirmedInstalledOwnerPorts_(env);
+ const nav={code:'F00001',provider:archive.nav.F00001.provider,classId:archive.nav.F00001.classId,date,observedAt:now,httpStatus:200,
+  url:archive.nav.F00001.url,rawSha:hash(raw),base64:raw.toString('base64')};
+ const fx=JSON.parse(f.files[archive.fxRef.id].text),usd={code:'USD',provider:fx.provider,date,observedAt:now,httpStatus:200,url:fx.sourceUrl,
+  rawSha:fx.rawSha,base64:fx.base64,first:fx.first,closed:fx.closed,calendarEvidenceSha:fx.calendarEvidenceSha};
+ const review=()=>({scope:'ARCHIVE_ORIGINAL_INTAKE_ONLY_734',ownerReviewed:true,date,reviewedAt:now,expiresAt:now+60000,
+  expectedSource:source,controlSha:JSON.parse(props.get(prefix+'control_ref')).sha,records:[nav,usd]});
+ function setLink(expiresAt){control.publicationRef=put('publication',{ownerReviewed:true,sourceEvidenceVerified:true,fenceReceiptSha:fence.sha,expiresAt,expectedSource:source,data:{},evidence:{},targetDates:[prev]});updateControl();}
+ return {oldCtx,review,props,head,source,oldSource,config,prefix,inputPrefix,calls,setLink,
+  drift:()=>{drift=true;},pause:()=>{control.writesOpen=false;updateControl();},expire:()=>{time=now+600001;}};
+}
+test('legacy operating reader fingerprints: archive lineage and original intake use actual old authority and REST-read contract without financial changes',()=>{
+ const f=legacyArchiveIntakeFixture(),head=f.props.get(f.inputPrefix+'head');
+ const lineage=f.oldCtx._ownerReviewArchiveBackupLineageGas734_(date);
+ assert.equal(lineage.outcome,'PREDECESSOR_LINEAGE_VERIFIED');
+ assert.equal(lineage.publicationAuthorized,false);
+ assert.equal(f.calls.raw+f.calls.pins,0);
+ const first=f.oldCtx._ownerRetainReviewedArchiveOriginalsGas734_(f.review());
+ assert.equal(first.outcome,'ARCHIVE_ORIGINALS_RETAINED');assert.equal(first.publicationAuthorized,false);
+ assert.deepEqual(Array.from(first.missing),['F00002']);assert.equal(f.calls.raw,2);assert.equal(f.calls.pins,1);
+ assert.equal(f.props.get(f.inputPrefix+'head'),head);assert.equal(f.props.get(f.inputPrefix+'pending'),undefined);
+ assert.deepEqual(f.oldCtx._ownerRetainReviewedArchiveOriginalsGas734_(f.review()),first);
+ assert.equal(f.calls.raw,2);assert.equal(f.calls.pins,1);assert.ok(f.calls.metadata>0&&f.calls.media>0);
+});
+test('legacy independent control re-read: stale link allowed only as expired, active link, drift and pause stop before any evidence writes',()=>{
+ let f=legacyArchiveIntakeFixture();f.setLink(now+10000);
+ assert.throws(()=>f.oldCtx._ownerRetainReviewedArchiveOriginalsGas734_(f.review()),/ARCHIVE_INTAKE_FENCE/);
+ assert.equal(f.calls.raw+f.calls.pins,0);
+ f=legacyArchiveIntakeFixture();f.setLink(now-100);assert.equal(f.oldCtx._ownerRetainReviewedArchiveOriginalsGas734_(f.review()).outcome,'ARCHIVE_ORIGINALS_RETAINED');
+ f=legacyArchiveIntakeFixture();const review=f.review();f.drift();
+ assert.throws(()=>f.oldCtx._ownerRetainReviewedArchiveOriginalsGas734_(review),/ARCHIVE_INTAKE_CONTROL_DRIFT/);
+ assert.equal(f.calls.raw+f.calls.pins,0);
+ f=legacyArchiveIntakeFixture();f.pause();assert.throws(()=>f.oldCtx._ownerReviewArchiveBackupLineageGas734_(date),/ARCHIVE_LINEAGE_FENCE/);
+ assert.throws(()=>f.oldCtx._ownerRetainReviewedArchiveOriginalsGas734_(f.review()),/PUBLICATION_PAUSED|ARCHIVE_INTAKE_FENCE/);
+ assert.equal(f.calls.raw+f.calls.pins,0);
+});
