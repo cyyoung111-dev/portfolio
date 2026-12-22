@@ -359,7 +359,7 @@ test('installed path blocks paused, unfenced, linked, or changed owner control b
 import {build as buildReadOnly} from './build-archive-preflight-734.mjs';
 test('one private editor declaration reads without replacing production or admitting writes',()=>{
  const source=buildReadOnly(),outputs=[];
- assert.equal(hash(source),'4ccac41e0d24d6c84b895ed22988079cc028da945a71cf8063d5f40623e9300e');
+ assert.equal(hash(source),'ab02a648da7262433bb349bd7a4c2bc9b2da0b65ce6fbd33d5e1336c1bb22d0b');
  const isolated=vm.createContext({console:{info:s=>outputs.push(JSON.parse(s))},Utilities:{base64Decode:s=>Buffer.from(s,'base64')}});
  for(const name of ['confirmed-input-manifest','confirmed-input-authority','confirmed-portable-backup',
   'independent-writer-gate','confirmed-financial-calculator','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-source-publication'])
@@ -628,4 +628,74 @@ test('legacy independent control re-read: stale link allowed only as expired, ac
  f=legacyArchiveIntakeFixture();f.pause();assert.throws(()=>f.oldCtx._ownerReviewArchiveBackupLineageGas734_(date),/ARCHIVE_LINEAGE_FENCE/);
  assert.throws(()=>f.oldCtx._ownerRetainReviewedArchiveOriginalsGas734_(f.review()),/PUBLICATION_PAUSED|ARCHIVE_INTAKE_FENCE/);
  assert.equal(f.calls.raw+f.calls.pins,0);
+});
+
+function kbDualOriginal(){
+ const code='KR5223AQ0185',base='https://www.fundguide.net/Api/Fund/';
+ const dates=['2026-12-16',prev,date],values=[1000,1001,1985.36];
+ const urls=[base+'GetFundInfo?fund_cd='+code,base+'GetFundRateGrid?fund_cd='+code+'&term_gb=01&time_gb=3&page_no=1&row_cnt=10',
+  'https://stock.naver.com/api/fund/funds/'+code+'/prices/daily?date=2026-12-21&size=10'];
+ const data=[{Data:[[{FUND_CD:code,FUND_NM:'KB밸류포커스 S-T',TRD_DT:'20261218',STD_PRC:'1985.36'}]]},
+  {Data:[dates.map((d,i)=>({TRD_DT:d.replace(/-/g,'.'),STD_PRC:String(values[i])}))]},
+  {fundCode:code,prices:dates.map((d,i)=>({tradeDate:d,basePrice:String(values[i])}))}];
+ const originals=data.map((v,i)=>{const b=Buffer.from(JSON.stringify(v));return {url:urls[i],httpStatus:200,rawSha:hash(b),base64:b.toString('base64')};});
+ const record={scope:'ARCHIVE_KB_DUAL_SOURCE_ONLY_734',publicationAuthorized:false,code:'F00002',provider:'KB_VALUE_ST',classId:code,
+  source:'NAVER_FUNDGUIDE_ST',date,observedAt:now,httpStatus:200,url:urls[0],originals};
+ const rehash=r=>{r.rawSha=sha(r.originals.map(x=>({url:x.url,sha:x.rawSha})));return r;};
+ return {record:rehash(record),rehash};
+}
+test('dual KB originals are retained idempotently, independently backed up and replayed through the actual archive candidate',()=>{
+ const f=setup(),p=JSON.parse(f.files[f.pins['archive_day_'+date].id].text),{record}=kbDualOriginal();
+ const capture={source:p.expectedSource,controlSha:p.controlSha,pending:false,singleWriter:true};
+ const codec={hash,hashBytes:hash,decodeBase64:s=>Buffer.from(s,'base64'),decodeText:b=>Buffer.from(b).toString('utf8')};
+ const env={...f.env,get:k=>f.env.get(k)??null,set(k,v){assert.match(k,/backup_standalone_/);f.pins[k.replace('confirmed_install_fixture-archive_','')]=JSON.parse(v);},
+  find:name=>Object.entries(f.files).filter(([,x])=>x.name===name).map(([id])=>({id,name})),create(name,text){const id='fixture-'+hash(text);f.files[id]={name,text};return {id};}};
+ const review={scope:'ARCHIVE_ORIGINAL_INTAKE_ONLY_734',ownerReviewed:true,date,reviewedAt:now,expiresAt:now+60000,
+  expectedSource:p.expectedSource,controlSha:p.controlSha,records:[record]};
+ const io={inspect:()=>capture,codec,raw:{storePrivateRaw:()=>assert.fail('no substitute object')}};
+ const first=ctx._retainReviewedArchiveOriginals734_(env,cfg,review,io);
+ assert.equal(first.publicationAuthorized,false);assert.deepEqual(ctx._retainReviewedArchiveOriginals734_(env,cfg,review,io),first);
+ p.nav.F00002=first.retained.F00002;f.pins['archive_day_'+date]=f.put('archive-day-734',p);
+ const ref=p.nav.F00002.ref,stored=JSON.parse(f.files[ref.id].text);
+ assert.deepEqual(stored.originals,record.originals);assert.equal(stored.rawSha,record.rawSha);
+ const hashBase64=s=>hash(Buffer.from(s,'base64'));
+ const backupFiles={};const backup={create(name,text){const id='external-'+hash(text);backupFiles[id]={name,text};return {id,name};},read:r=>backupFiles[r.id]};
+ const backupIo={hash,hashBase64,read:r=>f.files[r.id],roots:[],allowEmptyRootsForCycle:true,resolveMarketReceipt:()=>null,pendingMarketReceipts:[{jobSha:ref.sha,ref}],assertStable:()=>{}};
+ const saved=ctx._writeConfirmedPortableEvidencePlan734_(cfg,hash('financial fixture'),{source:p.expectedSource},backup,backupIo,
+  ctx._confirmedPortableEvidencePlan734_(cfg,[],backupIo));
+ assert.equal(saved.result.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ const restored=ctx._openConfirmedPortableEvidence734_(cfg,JSON.parse(backup.read(saved.ref).text),backup,backupIo);
+ assert.equal(restored.complete,true);assert.equal(restored.objects.length,1);
+ assert.deepEqual(JSON.parse(restored.objects[0].text).originals,record.originals);
+ f.io.raw.decodeRaw=b=>Buffer.from(b).toString('utf8');
+ const candidate=ctx._archiveDayCandidate734_(env,cfg,date,f.io);
+ assert.equal(candidate.bundle.inputs.nav.data.find(r=>r[0]===date&&r[1]==='F00002')[3],1985.36);
+ assert.equal(f.state().rows.length,0);
+ delete f.pins['backup_standalone_'+ref.sha];
+ assert.throws(()=>ctx._archiveDayCandidate734_(env,cfg,date,f.io),/NAV_RAW/);
+});
+test('dual KB intake refuses changed bytes, endpoint, class, date, price conflicts and missing originals before retention',()=>{
+ const {record,rehash}=kbDualOriginal(),codec={hash,hashBytes:hash,decodeBase64:s=>Buffer.from(s,'base64'),decodeText:b=>b.toString('utf8')};
+ const prepare=r=>ctx._prepareArchiveOriginal734_(date,r,now,codec);
+ assert.equal(prepare(record).rowsSha,sha([{date,nav:1985.36}]));
+ for(const bad of [r=>r.originals.pop(),r=>r.originals[1].base64=Buffer.from('tampered').toString('base64'),
+  r=>r.originals[1].url='https://example.invalid',r=>r.classId='wrong',r=>r.date=prev,r=>r.observedAt=now+1,
+  r=>{const v=JSON.parse(Buffer.from(r.originals[2].base64,'base64'));v.prices[2].basePrice='9999';const b=Buffer.from(JSON.stringify(v));r.originals[2].base64=b.toString('base64');r.originals[2].rawSha=hash(b);}]){
+  const r=structuredClone(record);bad(r);rehash(r);assert.throws(()=>prepare(r),/ARCHIVE_|PRICE_CONFLICT/);
+ }
+});
+test('archive linkage binds the dual KB original reference without authorizing a financial mutation',()=>{
+ const f=archiveLinkFixture(),{record}=kbDualOriginal();
+ const {httpStatus,...fields}=record,ref=f.put('archive-kb-nav-original-734',fields);
+ f.pins['backup_standalone_'+ref.sha]=ref;
+ f.io.raw.decodeRaw=b=>Buffer.from(b).toString('utf8');
+ delete f.pins[f.key];
+ const nav={...f.review.nav,F00002:{ref,date,status:200,observedAt:record.observedAt,url:record.url,
+  provider:record.provider,classId:record.classId,rawSha:record.rawSha,source:record.source}};
+ const draft={...f.review,nav};
+ assert.equal(f.link(draft).outcome,'ARCHIVE_EVIDENCE_LINKED');
+ assert.equal(f.link(draft).outcome,'ARCHIVE_EVIDENCE_REUSED');
+ assert.equal(f.run('preview').status,'CANDIDATE');
+ assert.throws(()=>f.run('preflight'),/RESTORE/);
+ assert.equal(f.events.length,0);
 });

@@ -28,6 +28,8 @@ export function build(){
  const source=`function ownerInspectArchivedClose734ReadOnly(){
  if(arguments.length)throw Error('ARCHIVE_ARGUMENTS');
  ${fn('_archiveDayCandidate734_')}
+ ${fn('_replayArchiveKbOriginal734_')}
+ ${fn('_archiveKbOriginalBinding734_',read('portable-backup'))}
  ${preflight}
  ${fn('_archiveDayEvidencePorts734_')}
  ${ports}

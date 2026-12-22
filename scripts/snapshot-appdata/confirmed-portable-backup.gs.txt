@@ -62,7 +62,7 @@ function _confirmedPortableEvidenceKind734_(cfg,ref){
  const start='portfolio-owner-'+cfg.epoch+'-',end='-'+ref.sha+'.json';
  if(typeof ref.name!=='string'||!ref.name.startsWith(start)||!ref.name.endsWith(end))throw Error('CONFIRMED_EVIDENCE_REFERENCE');
  const kind=ref.name.slice(start.length,-end.length);
- if(!['market-source-plan','market-source-result','market-source-replay','market-date-extract','market-raw','kmb-fx-source',
+ if(!['market-source-plan','market-source-result','market-source-replay','market-date-extract','market-raw','kmb-fx-source','archive-kb-nav-original-734',
   'publication','publication-review','dividend-history','dividend-refresh-review','dividend-monthly-source','dividend-monthly-execution','dividend-monthly-policy','schedule-approval','kmb-fx-date-proof','rolling-kmb-policy',
   'unattended-policy-734','rolling-domestic-policy-734','rolling-domestic-calendar-review-734',
   'rolling-domestic-plan-approval-734','rolling-domestic-activation-734',
@@ -74,7 +74,7 @@ function _confirmedPortableEvidenceKind734_(cfg,ref){
 // Standalone source receipts are admitted by their exact immutable SHA,
 // not by a fabricated CLOSE/NAV job or by a later financial publication.
 function _confirmedStandaloneEvidenceKind734_(kind){
- return kind==='kmb-fx-source'||kind==='dividend-monthly-source';
+ return kind==='kmb-fx-source'||kind==='dividend-monthly-source'||kind==='archive-kb-nav-original-734';
 }
 function _confirmedEvidenceReceiptKind734_(kind){
  return kind==='market-source-result'||_confirmedStandaloneEvidenceKind734_(kind);
@@ -98,7 +98,8 @@ function _confirmedEvidenceReceiptBinding734_(kind,v,ref,jobSha,io){
  if(_confirmedStandaloneEvidenceKind734_(kind)){
   if(jobSha!==ref.sha||
      (kind==='kmb-fx-source'&&(v.scope!=='KMB_MAR_SOURCE_ONLY'||v.provider!=='KMB_MAR_2026'))||
-     (kind==='dividend-monthly-source'&&v.scope!=='SEIBRO_MONTHLY_SOURCE_ONLY'))
+     (kind==='dividend-monthly-source'&&v.scope!=='SEIBRO_MONTHLY_SOURCE_ONLY')||
+     (kind==='archive-kb-nav-original-734'&&(v.scope!=='ARCHIVE_KB_DUAL_SOURCE_ONLY_734'||v.publicationAuthorized!==false)))
    throw Error('CONFIRMED_EVIDENCE_COLLECTION_BINDING');
   return true;
  }
@@ -107,6 +108,25 @@ function _confirmedEvidenceReceiptBinding734_(kind,v,ref,jobSha,io){
     io.hash(_confirmedInputCanonical_(v.job))!==jobSha)
   throw Error('CONFIRMED_EVIDENCE_COLLECTION_BINDING');
  return !(v.result?.retained==null||Array.isArray(v.result.retained)&&!v.result.retained.length);
+}
+// Verify the exact approved class and all original response digests both at
+// archive intake and on independent backup restore. No live provider call.
+function _archiveKbOriginalBinding734_(v,hash,hashBase64){
+ const fail=()=>{throw Error('ARCHIVE_KB_ORIGINAL_BINDING');};
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(v?.scope!=='ARCHIVE_KB_DUAL_SOURCE_ONLY_734'||v.publicationAuthorized!==false||v.code!=='F00002'||
+    v.provider!=='KB_VALUE_ST'||v.classId!=='KR5223AQ0185'||v.source!=='NAVER_FUNDGUIDE_ST'||!day(v.date)||
+    !Number.isSafeInteger(v.observedAt)||!Array.isArray(v.originals)||v.originals.length!==3||!hex(v.rawSha))fail();
+ const today=new Date(v.observedAt+32400000).toISOString().slice(0,10);
+ if(today<=v.date)fail();
+ const base='https://www.fundguide.net/Api/Fund/',code=v.classId;
+ const urls=[base+'GetFundInfo?fund_cd='+code,base+'GetFundRateGrid?fund_cd='+code+'&term_gb=01&time_gb=3&page_no=1&row_cnt=10',
+ 'https://stock.naver.com/api/fund/funds/'+code+'/prices/daily?date='+today+'&size=10'];
+ if(v.url!==urls[0]||v.originals.some((x,i)=>x?.url!==urls[i]||x.httpStatus!==200||!hex(x.rawSha)||
+    typeof x.base64!=='string'||!x.base64.length||x.base64.length>2700000||hashBase64(x.base64)!==x.rawSha)||
+    hash(_confirmedInputCanonical_(v.originals.map(x=>({url:x.url,sha:x.rawSha}))))!==v.rawSha)fail();
+ return true;
 }
 function _confirmedPortableEvidenceBody734_(cfg,ref,text,io){
  const kind=_confirmedPortableEvidenceKind734_(cfg,ref);
@@ -122,6 +142,7 @@ function _confirmedPortableEvidenceBody734_(cfg,ref,text,io){
   if(!/^[a-f0-9]{64}$/.test(expected||'')||typeof v.base64!=='string'||!v.base64||io.hashBase64(v.base64)!==expected)
    throw Error('CONFIRMED_EVIDENCE_RAW_HASH');
  }
+ if(kind==='archive-kb-nav-original-734')_archiveKbOriginalBinding734_(v,io.hash,io.hashBase64);
  if(kind==='retained-hanwha-dec17-original-raw-734'){
   const fail=()=>{throw Error('CONFIRMED_EVIDENCE_HANWHA_DEC17_RAW');};
   if(ref.sha!=='759d274072027226cf17dd2a7c945b38b5e11d9f30e16f55de3685136021d283'||

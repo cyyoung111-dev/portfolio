@@ -25,13 +25,24 @@ function _archiveDayCandidate734_(env,cfg,date,io){
  const close=replay(prior);
  if(!same(close,replay(original))||close.length!==1||close[0].rows.length!==p.codeCount)fail('COVERAGE');
  const nav=['F00001','F00002'].map(code=>{
-  const a=p.nav[code],bytes=io.raw.readPrivateRaw(a.ref);
-  if(!bytes||!a.ref||io.raw.hashBytes(bytes)!==a.rawSha||!Number.isSafeInteger(a.observedAt)||
-     a.observedAt>env.now()||a.date!==date||a.status!==200)fail('NAV_RAW');
-  // The primary parser receives retained bytes only. Its exact request URL
-  // binds the class and range, and it selects unadjusted price / gijunGa.
-  const v=_collectIndependentNavPrimary734_({code,today:kst(a.observedAt),from:date,to:date,closed:[]},
-   {hash:env.hash,hashBytes:io.raw.hashBytes,get:url=>url===a.url?{status:200,bytes,text:io.raw.decodeRaw(bytes)}:null});
+  const a=p.nav[code];
+  let v;
+  if(a?.source==='NAVER_FUNDGUIDE_ST'){
+   if(code!=='F00002'||a.status!==200||a.date!==date||!Number.isSafeInteger(a.observedAt)||a.observedAt>env.now())fail('NAV_RAW');
+   const retained=read(a.ref,'archive-kb-nav-original-734');
+   if(retained.date!==date||retained.observedAt!==a.observedAt||retained.rawSha!==a.rawSha||
+      retained.provider!==a.provider||retained.classId!==a.classId||retained.url!==a.url||
+      !same(pin('backup_standalone_'+a.ref.sha),a.ref))fail('NAV_RAW');
+   v=_replayArchiveKbOriginal734_(retained,{hash:env.hash,hashBytes:io.raw.hashBytes,
+    decodeBase64:io.codec.decodeRaw,decodeText:io.raw.decodeRaw});
+  }else{
+   const bytes=io.raw.readPrivateRaw(a.ref);
+   if(!bytes||!a.ref||io.raw.hashBytes(bytes)!==a.rawSha||!Number.isSafeInteger(a.observedAt)||
+      a.observedAt>env.now()||a.date!==date||a.status!==200)fail('NAV_RAW');
+   // The primary parser receives retained bytes only; URL binds class/range.
+   v=_collectIndependentNavPrimary734_({code,today:kst(a.observedAt),from:date,to:date,closed:[]},
+    {hash:env.hash,hashBytes:io.raw.hashBytes,get:url=>url===a.url?{status:200,bytes,text:io.raw.decodeRaw(bytes)}:null});
+  }
   if(v.outcome!=='SOURCE_ONLY'||v.provider!==a.provider||v.classId!==a.classId||
      v.rawSha!==a.rawSha||v.rows.length!==1||v.rows[0].date!==date)fail('NAV_PROVIDER');
   const rows=[{...v.rows[0],effectiveDate:date}];
@@ -376,7 +387,8 @@ function _linkReviewedArchiveDayEvidence734_(env,cfg,date,review,io){
   expectedSource:review.expectedSource,inputRefs,codeCount:review.codeCount,planRef:review.planRef,receiptRef:review.receiptRef,
   nav:Object.fromEntries(['F00001','F00002'].map(k=>{
    const n=review.nav[k];return [k,{ref:n.ref,date:n.date,status:n.status,observedAt:n.observedAt,
-    url:n.url,provider:n.provider,classId:n.classId,rawSha:n.rawSha}];
+    url:n.url,provider:n.provider,classId:n.classId,rawSha:n.rawSha,
+    ...(n.source===undefined?{}:{source:n.source})}];
   })),fxRef:review.fxRef,fxApprovalRef:review.fxApprovalRef};
  const body=canon(manifest),sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
  const live=io.inspect();
@@ -475,7 +487,14 @@ function _prepareArchiveOriginal734_(date,record,now,codec){
  if(!day(date)||[0,6].includes(new Date(date+'T00:00:00Z').getUTCDay())||
     !Number.isSafeInteger(now)||!record||!Number.isSafeInteger(record.observedAt)||record.observedAt>now||
     record.httpStatus!==200||record.date!==date||new Date(record.observedAt+32400000).toISOString().slice(0,10)<=date||
-    !/^[a-f0-9]{64}$/.test(record.rawSha||'')||typeof record.base64!=='string'||record.base64.length>11000000)fail('SCOPE');
+    !/^[a-f0-9]{64}$/.test(record.rawSha||''))fail('SCOPE');
+ if(record.source==='NAVER_FUNDGUIDE_ST'){
+  const v=_replayArchiveKbOriginal734_(record,codec);
+  return {date,observedAt:record.observedAt,status:200,url:record.url,rawSha:v.rawSha,code:record.code,provider:v.provider,
+   classId:v.classId,source:v.source,rowsSha:v.rowsSha,originals:record.originals.map(x=>({url:x.url,httpStatus:x.httpStatus,rawSha:x.rawSha,base64:x.base64})),
+   scope:record.scope,publicationAuthorized:false};
+ }
+ if(typeof record.base64!=='string'||record.base64.length>11000000)fail('SCOPE');
  const bytes=codec.decodeBase64(record.base64);
  if(!bytes?.length||bytes.length>8000000||codec.hashBytes(bytes)!==record.rawSha)fail('DIGEST');
  const common={date,observedAt:record.observedAt,status:200,url:record.url,rawSha:record.rawSha};
@@ -495,6 +514,33 @@ function _prepareArchiveOriginal734_(date,record,now,codec){
  if(matches.length!==1||dates.some(d=>!day(d)||d<record.first||d>date||record.closed.includes(d)||[0,6].includes(new Date(d+'T00:00:00Z').getUTCDay()))||
     new Set(dates).size!==dates.length||!Number.isFinite(Number(matches[0][1]))||Number(matches[0][1])<600||Number(matches[0][1])>2500)fail('FX_DATE');
  return {...common,code:'USD',provider:record.provider,first:record.first,closed:record.closed.slice(),calendarEvidenceSha:record.calendarEvidenceSha,bytes};
+}
+
+// Replay the same dual-provider parser against the immutable original bytes.
+// Its first call is a replay-only unavailable marker, never a claimed HTTP
+// observation. There is no live request or scheduler receipt here.
+function _replayArchiveKbOriginal734_(record,codec){
+ const fail=()=>{throw Error('ARCHIVE_KB_REPLAY');};
+ if(!Array.isArray(record?.originals)||record.originals.length!==3)fail();
+ const decoded=record.originals.map(x=>{
+  if(typeof x?.base64!=='string'||x.base64.length>2700000)fail();
+  const bytes=codec.decodeBase64(x.base64);
+  if(!bytes?.length||bytes.length>2000000)fail();
+  return {bytes,sha:codec.hashBytes(bytes)};
+ });
+ const hashes=new Map();record.originals.forEach((x,i)=>hashes.set(x.base64,decoded[i].sha));
+ _archiveKbOriginalBinding734_(record,codec.hash,b=>hashes.get(b));
+ let cursor=0,primary=true;
+ const v=_collectIndependentNav734_({code:'F00002',today:new Date(record.observedAt+32400000).toISOString().slice(0,10),
+  from:record.date,to:record.date,closed:[]},{hash:codec.hash,hashBytes:codec.hashBytes,get(url){
+   if(primary){primary=false;return {status:403};}
+   const x=record.originals[cursor],b=decoded[cursor++];
+   if(!x||x.url!==url)fail();
+   return {status:200,bytes:b.bytes,text:codec.decodeText(b.bytes)};
+  }});
+ if(cursor!==3||v.outcome!=='SOURCE_ONLY'||v.source!==record.source||v.rawSha!==record.rawSha||
+    v.provider!==record.provider||v.classId!==record.classId||v.rows.length!==1||v.rows[0].date!==record.date)fail();
+ return v;
 }
 
 // Inspect the immutable retained closeout; matching stable components are
@@ -549,6 +595,15 @@ function _retainReviewedArchiveOriginals734_(env,cfg,review,io){
    stable();
    if(prior===null){env.set(key,JSON.stringify(ref));if(!same(JSON.parse(env.get(key)),ref))fail('RAW_PIN_READBACK');}
    retained.USD={fxRef:ref,rawSha:r.rawSha,needsApplicationApproval:true};
+  }else if(r.source==='NAVER_FUNDGUIDE_ST'){
+   // One immutable standalone RAW container preserves all three original
+   // responses byte-for-byte; it is independently backed up as one receipt.
+   const ref=_issueJointCashRecord734_(env,cfg,'archive-kb-nav-original-734',{scope:r.scope,publicationAuthorized:false,
+    code:r.code,provider:r.provider,classId:r.classId,source:r.source,date:r.date,observedAt:r.observedAt,
+    url:r.url,rawSha:r.rawSha,originals:r.originals});
+   stable();
+   _confirmedPinStandaloneEvidence734_(env,cfg,ref);
+   retained[r.code]={ref,date:r.date,status:200,observedAt:r.observedAt,url:r.url,provider:r.provider,classId:r.classId,rawSha:r.rawSha,source:r.source};
   }else{
    const ref=io.raw.storePrivateRaw({provider:r.provider,scope:r.code,date:r.date,rawSha:r.rawSha},r.bytes);
    if(io.codec.hashBytes(io.raw.readPrivateRaw(ref))!==r.rawSha)fail('NAV_READBACK');
