@@ -3339,17 +3339,23 @@ function _ownerPrepareRollingCloseSuccessor734_(env,cfg,review,readLive,consumer
   const calendar=_readJointCashRecord734_(env,cfg,old?.calendarRef,'rolling-domestic-calendar-review-734');
   const at=Math.max(previousPlan.notBefore,p.notBefore,selectedApproval.approvedAt,stage.approvedAt,calendar.reviewedAt);
   if(!Number.isSafeInteger(at)||at>now)fail('PREDECESSOR_TIME');
+  // The consumed selection receipt is historical, not a new-consumer permission.
   const active=_readActiveRollingDomesticPlan734_({...env,now:()=>at,
-   get:k=>k===indexKey?prior[2]:env.get(k)},cfg,consumerSha);
+   get:k=>k===indexKey?prior[2]:env.get(k)},cfg,selectedApproval.consumerSha);
   if(!active.eligible||!same(active.planRef,activeRef)||!same(policy.ref,active.policyRef)||
      !same(prior.map(v=>JSON.parse(v||'null')),[old.calendarRef,old.approvalRef,active.activationRef]))fail('EXISTING_SETTINGS');
-  // The active pointer may have been freshly renewed; it is never rotated here.
+  // A different live consumer requires a separately verified plan-index receipt.
+  // Verify the indexed receipt at its own historical valid time, never as a live publication.
   if(indexRaw!==prior[2]){
-   const renewed=_readJointCashRecord734_(env,cfg,JSON.parse(indexRaw),'rolling-domestic-activation-734');
-   if(renewed.ownerApproved!==true||renewed.scope!==selectedApproval.scope||
-      renewed.consumerSha!==consumerSha||!same(renewed.policyRef,old.policyRef)||!same(renewed.calendarRef,old.calendarRef)||
+   const indexedRef=JSON.parse(indexRaw),renewed=_readJointCashRecord734_(env,cfg,indexedRef,'rolling-domestic-activation-734');
+   const renewedAt=Math.max(previousPlan.notBefore,p.notBefore,renewed.approvedAt,stage.approvedAt,calendar.reviewedAt);
+   if(!Number.isSafeInteger(renewedAt)||renewedAt>now||renewed.ownerApproved!==true||
+      renewed.scope!==selectedApproval.scope||renewed.consumerSha!==consumerSha||
+      !same(renewed.policyRef,old.policyRef)||!same(renewed.calendarRef,old.calendarRef)||
       !same(renewed.expectedActivePlanRef,old.expectedActivePlanRef)||!same(renewed.nextPlanRef,activeRef))fail('RENEWED_BINDING');
-  }
+   const verified=_readActiveRollingDomesticPlan734_({...env,now:()=>renewedAt},cfg,consumerSha);
+   if(!verified.eligible||!same(verified.planRef,activeRef)||!same(verified.activationRef,indexedRef))fail('RENEWED_BINDING');
+  }else if(selectedApproval.consumerSha!==consumerSha)fail('SELECTED_CONSUMER_REBIND_REQUIRED');
   if(!review||review.ownerReviewed!==true||review.approvalReceipt!==p.approvalReceipt||
      !same(review.expectedActivePlanRef,active.planRef)||!Number.isSafeInteger(review.reviewedAt)||
      review.reviewedAt>now||review.reviewedAt<p.notBefore||
@@ -3490,9 +3496,14 @@ function _ownerRenewSelectedDomesticClose734_(env,cfg,review,readLive,consumerSh
     ![review.activePlanSha,review.previousApprovalSha,review.consumerSha,review.controlSha].every(hex)||
     review.consumerSha!==consumerSha||!Number.isSafeInteger(review.approvedAt)||!Number.isSafeInteger(review.startsAt)||
     !Number.isSafeInteger(review.expiresAt)||typeof readLive!=='function')fail('APPROVAL');
+ // An explicit changed-consumer renewal preserves the immutable prior receipt.
+ const rebind=review.previousConsumerSha!==undefined;
+ if(rebind&&(!hex(review.previousConsumerSha)||review.previousConsumerSha===consumerSha))fail('APPROVAL');
  const root='confirmed_install_'+cfg.epoch+'_',activeKey=root+'market_source_plan_ref',
   indexKey=root+'rolling_domestic_activation_'+review.activePlanSha,
-  keys=[activeKey,indexKey,root+'rolling_domestic_policy_ref',root+'control_ref'];
+  keys=[activeKey,indexKey,root+'rolling_domestic_policy_ref',root+'control_ref',
+   root+'rolling_domestic_staged_plan_ref',root+'rolling_domestic_activation_ref',
+   root+'rolling_domestic_plan_approval_ref',root+'rolling_domestic_calendar_ref'];
  return env.withUserLock(()=>{
   const raw=keys.map(k=>env.get(k)),[activeRef,previousRef]=raw.map(v=>JSON.parse(v||'null'));
   if(activeRef?.sha!==review.activePlanSha||!previousRef)fail('ACTIVE_REF');
@@ -3503,17 +3514,31 @@ function _ownerRenewSelectedDomesticClose734_(env,cfg,review,readLive,consumerSh
   const old=_readJointCashRecord734_(env,cfg,previousRef,kind);
   const stage=_readJointCashRecord734_(env,cfg,r.approvalRef,'rolling-domestic-plan-approval-734');
   const calendar=_readJointCashRecord734_(env,cfg,r.calendarRef,'rolling-domestic-calendar-review-734');
+  const alreadyRebound=rebind&&old.bindingKind==='SELECTED_CONSUMER_REBIND'&&old.consumerSha===consumerSha&&
+   old.previousConsumerSha===review.previousConsumerSha&&old.replacesSha===review.previousApprovalSha&&
+   old.approvalReceipt===review.approvalReceipt&&old.ownerApprovedAt===review.approvedAt&&
+   old.requestedStartsAt===review.startsAt&&old.expiresAt===review.expiresAt&&old.controlSha===review.controlSha;
+  if(rebind&&!alreadyRebound&&(old.consumerSha!==review.previousConsumerSha||previousRef.sha!==review.previousApprovalSha))fail('PREVIOUS_CONSUMER');
   const at=Math.max(plan.notBefore,policy.policy.notBefore,old.approvedAt,stage.approvedAt,calendar.reviewedAt);
   if(!Number.isSafeInteger(at)||at>now)fail('PREVIOUS_TIME');
-  const historical=_readActiveRollingDomesticPlan734_({...env,now:()=>at},cfg,consumerSha);
+  const historical=_readActiveRollingDomesticPlan734_({...env,now:()=>at},cfg,rebind?old.consumerSha:consumerSha);
   if(!historical.eligible||!same(historical.planRef,activeRef)||!same(historical.activationRef,previousRef))fail('PREVIOUS');
-  const date=new Date(review.startsAt+9*3600000).toISOString().slice(0,10);
-  const close=Date.parse(date+'T19:00:00+09:00');
-  if(review.approvedAt>review.startsAt||review.startsAt>now||now>=review.expiresAt||
-     review.startsAt>close||close>=review.expiresAt||review.expiresAt>review.startsAt+6*3600000||
-     review.expiresAt>Math.min(stage.expiresAt,calendar.expiresAt,plan.expiresAt,policy.policy.expiresAt)||
-     !plan.jobs.some(j=>j.kind==='CLOSE'&&j.handler==='runDailyPortfolioClose1900'&&
+  const bound=Math.min(stage.expiresAt,calendar.expiresAt,plan.expiresAt,policy.policy.expiresAt);
+  if(review.approvedAt>review.startsAt||review.startsAt>now||now>=review.expiresAt||review.expiresAt>bound)fail('WINDOW');
+  if(rebind){
+   // Effective permission begins at the actual new issuance, not an earlier
+   // close time. Existing policy/calendar/plan bounds are not enlarged.
+   if(review.approvedAt!==review.startsAt||(!alreadyRebound&&review.approvedAt<=old.approvedAt)||
+      !plan.jobs.some(j=>j.kind==='CLOSE'&&j.handler==='runDailyPortfolioClose1900'&&j.runDayStatus==='OPEN'&&
+       j.runDate===j.targetDate&&Date.parse(j.runDate+'T19:00:00+09:00')>=(alreadyRebound?old.approvedAt:now)&&
+       Date.parse(j.runDate+'T19:00:00+09:00')<review.expiresAt))fail('WINDOW');
+  }else{
+   const date=new Date(review.startsAt+9*3600000).toISOString().slice(0,10);
+   const close=Date.parse(date+'T19:00:00+09:00');
+   if(review.startsAt>close||close>=review.expiresAt||review.expiresAt>review.startsAt+6*3600000||
+      !plan.jobs.some(j=>j.kind==='CLOSE'&&j.handler==='runDailyPortfolioClose1900'&&
        j.runDate===date&&j.targetDate===date&&j.runDayStatus==='OPEN'))fail('WINDOW');
+  }
   const attest=()=>{
    const live=readLive();
    if(!live||live.ownerVerified!==true||live.routeActive!==true||live.newWritersOpen!==true||
@@ -3522,24 +3547,27 @@ function _ownerRenewSelectedDomesticClose734_(env,cfg,review,readLive,consumerSh
    return live;
   };
   const fence=attest();
-  if(old.approvalReceipt===review.approvalReceipt&&old.replacesSha===review.previousApprovalSha&&
+  if(alreadyRebound)return {outcome:'ALREADY_REBOUND_SELECTED',activationRef:previousRef,published:false};
+  if(!rebind&&old.approvalReceipt===review.approvalReceipt&&old.replacesSha===review.previousApprovalSha&&
      old.approvedAt===review.approvedAt&&old.startsAt===review.startsAt&&old.expiresAt===review.expiresAt&&
      old.controlSha===review.controlSha)return {outcome:'ALREADY_RENEWED',activationRef:previousRef,published:false};
   if(previousRef.sha!==review.previousApprovalSha||old.approvalReceipt===review.approvalReceipt||
-     review.expiresAt<=old.expiresAt)fail('FRESH_APPROVAL');
+     (!rebind&&review.expiresAt<=old.expiresAt))fail('FRESH_APPROVAL');
   const stable=()=>{if(!same(attest(),fence)||keys.some((k,i)=>env.get(k)!==raw[i])||env.now()>=review.expiresAt)fail('DRIFT');};
   stable();
   const renewed=_issueJointCashRecord734_(env,cfg,kind,{ownerApproved:true,scope:old.scope,
    approvalReceipt:review.approvalReceipt,expectedActivePlanRef:r.expectedActivePlanRef,nextPlanRef:activeRef,
-   policyRef:r.policyRef,calendarRef:r.calendarRef,consumerSha,approvedAt:review.approvedAt,
-   startsAt:review.startsAt,expiresAt:review.expiresAt,controlSha:review.controlSha,replacesSha:previousRef.sha});
+   policyRef:r.policyRef,calendarRef:r.calendarRef,consumerSha,approvedAt:rebind?now:review.approvedAt,
+   startsAt:rebind?now:review.startsAt,expiresAt:review.expiresAt,controlSha:review.controlSha,replacesSha:previousRef.sha,
+   ...(rebind?{bindingKind:'SELECTED_CONSUMER_REBIND',previousConsumerSha:old.consumerSha,
+    previousActivationRef:previousRef,ownerApprovedAt:review.approvedAt,requestedStartsAt:review.startsAt}:{})});
   stable();
   const packed=JSON.stringify(renewed);
   env.set(indexKey,packed);
   if(env.get(indexKey)!==packed||keys.some((k,i)=>k!==indexKey&&env.get(k)!==raw[i]))fail('PIN_UNCERTAIN');
   const verified=_readActiveRollingDomesticPlan734_(env,cfg,consumerSha);
   if(!verified.eligible||!same(verified.activationRef,renewed))fail('READBACK');
-  return {outcome:'SELECTED_APPROVAL_RENEWED',activationRef:renewed,published:false};
+  return {outcome:rebind?'SELECTED_CONSUMER_REBOUND':'SELECTED_APPROVAL_RENEWED',activationRef:renewed,published:false};
  });
 }
 function _ownerRenewSelectedDomesticCloseGas734_(review){

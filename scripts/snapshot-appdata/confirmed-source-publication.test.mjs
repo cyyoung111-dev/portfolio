@@ -1643,15 +1643,15 @@ function firstCloseSetupFixture({initialPilot=false}={}){
    date:'2026-12-'+(i+22),status:[25,26,27,31].includes(i+22)?'CLOSED':'OPEN'}))}});
  return {review,live,run,props,files,root,predecessor,initial,selectPredecessor,maintain,selectFirst,successorReview,
   clock:t=>{now=Date.parse(t);},
-  successor:r=>clone(ctx._ownerPrepareRollingCloseSuccessor734_(env,cfg,r,()=>live,consumerSha)),counts:()=>[creates,writes],
-  activeRead:()=>clone(ctx._readActiveRollingDomesticPlan734_(env,cfg,consumerSha)),
-  expireSelected(r){
+  successor:r=>clone(ctx._ownerPrepareRollingCloseSuccessor734_(env,cfg,r,()=>live,live.consumerSha)),counts:()=>[creates,writes],
+  activeRead:(sha=live.consumerSha)=>clone(ctx._readActiveRollingDomesticPlan734_(env,cfg,sha)),
+  expireSelected(r,at='2026-12-21T11:50:00+09:00'){
    const body=JSON.parse(files.get(r.activationRef.id).text);
-   const ref=record('rolling-domestic-activation-734',{...body,expiresAt:Date.parse('2026-12-21T11:50:00+09:00')});
+   const ref=record('rolling-domestic-activation-734',{...body,expiresAt:Date.parse(at)});
    props.set(root+'rolling_domestic_activation_'+r.planRef.sha,JSON.stringify(ref));
    props.set(root+'rolling_domestic_activation_ref',JSON.stringify(ref));return ref;
   },
-  renew:r=>clone(ctx._ownerRenewSelectedDomesticClose734_(env,cfg,r,()=>live,consumerSha))};
+  renew:r=>clone(ctx._ownerRenewSelectedDomesticClose734_(env,cfg,r,()=>live,live.consumerSha))};
 }
 test('initial close setup prepares exact immutable approval bundle, stages without selecting, and is idempotent',()=>{
  const f=firstCloseSetupFixture(),r=f.run();
@@ -3354,6 +3354,62 @@ test('operating close-only overlay renews the selected approval, keeps NAV out o
  }finally{Object.assign(ctx,prev);}
 });
 
+test('selected plan rebind keeps immutable old proof and applies new fingerprint only prospectively',()=>{
+ const variants=['canonical','close-only operating overlay'];
+ const names=['_ownerPrepareRollingCloseSuccessor734_','_ownerRenewSelectedDomesticClose734_','_ownerRenewSelectedDomesticCloseGas734_'];
+ const originals=Object.fromEntries(names.map(n=>[n,ctx[n]]));
+ for(const variant of variants){
+  try{
+   if(variant!=='canonical')vm.runInContext(readFileSync(new URL('./confirmed-rolling-close-operating.review.gs.txt',import.meta.url),'utf8'),ctx);
+   const f=firstCloseSetupFixture(),first=f.run();f.selectFirst(first);
+   const oldConsumer=f.live.consumerSha,newConsumer=hash('post-install reviewed consumer');
+   const now=Date.parse('2026-12-22T20:05:00+09:00'),future=Date.parse('2026-12-31T22:00:00+09:00');
+   const next=f.successor(f.successorReview(first));f.selectFirst(next);
+   f.clock('2026-12-22T20:05:00+09:00');
+   const previous=variant==='canonical'?next.activationRef:f.expireSelected(next,'2026-12-22T18:00:00+09:00');
+   const previousText=f.files.get(previous.id).text,index=f.root+'rolling_domestic_activation_'+next.planRef.sha;
+   const pinnedBefore=Object.fromEntries(f.props),countsBefore=f.counts(),fingerprint=String(ctx._rollingPublicationConsumerSha734_);
+   f.live.consumerSha=newConsumer;
+   const review={ownerApproved:true,approvalReceipt:'issue734-comment-7949000000',activePlanSha:next.planRef.sha,
+    previousApprovalSha:previous.sha,previousConsumerSha:oldConsumer,consumerSha:newConsumer,controlSha:f.live.controlSha,
+    approvedAt:now,startsAt:now,expiresAt:future};
+   assert.throws(()=>f.activeRead(),/ROLLING_DOMESTIC_ACTIVE_ACTIVATION/);
+   if(variant==='canonical')assert.equal(f.activeRead(oldConsumer).eligible,true);
+   else assert.throws(()=>f.activeRead(oldConsumer),/ROLLING_DOMESTIC_ACTIVE_ACTIVATION/);
+   for(const [edit,error] of [
+    [{previousConsumerSha:hash('wrong prior')},'PREVIOUS_CONSUMER'],
+    [{previousApprovalSha:hash('wrong approval')},'PREVIOUS_CONSUMER'],
+    [{consumerSha:oldConsumer},'APPROVAL'],[{startsAt:now-1},'WINDOW'],
+    [{approvedAt:now-1000,startsAt:now-2000},'WINDOW'],
+    [{expiresAt:Date.parse('2027-01-01T01:00:00+09:00')},'WINDOW'],
+    [{expiresAt:Date.parse('2026-12-22T23:00:00+09:00')},'WINDOW'],
+    [{approvalReceipt:'issue734-comment-7684260356'},'FRESH_APPROVAL'],
+    [{controlSha:hash('wrong control')},'LIVE']
+   ])assert.throws(()=>f.renew({...review,...edit}),new RegExp('ROLLING_CLOSE_RENEW_'+error),variant+error);
+   f.live.pending=true;assert.throws(()=>f.renew(review),/ROLLING_CLOSE_RENEW_LIVE/);f.live.pending=false;
+   assert.deepEqual(f.counts(),countsBefore);assert.deepEqual(Object.fromEntries(f.props),pinnedBefore);
+   const result=f.renew(review);assert.equal(result.outcome,'SELECTED_CONSUMER_REBOUND');assert.equal(result.published,false);
+   assert.equal(String(ctx._rollingPublicationConsumerSha734_),fingerprint);
+   const ref=result.activationRef,record=JSON.parse(f.files.get(ref.id).text);
+   assert.equal(record.approvedAt,now);assert.equal(record.startsAt,now);
+   assert.equal(record.previousConsumerSha,oldConsumer);assert.deepEqual(record.previousActivationRef,previous);
+   assert.equal(record.replacesSha,previous.sha);assert.equal(f.files.get(previous.id).text,previousText);
+   for(const [key,value] of Object.entries(pinnedBefore))if(key!==index)assert.equal(f.props.get(key),value);
+   assert.equal(f.activeRead().activationRef.sha,ref.sha);assert.throws(()=>f.activeRead(oldConsumer),/ROLLING_DOMESTIC_ACTIVE_ACTIVATION/);
+   const countsAfter=f.counts();assert.equal(f.renew(review).outcome,'ALREADY_REBOUND_SELECTED');assert.deepEqual(f.counts(),countsAfter);
+   // Prior activation must not be used to authorize already elapsed 19:00 close.
+   f.clock('2026-12-22T19:59:59+09:00');assert.throws(()=>f.activeRead(),/ROLLING_DOMESTIC_ACTIVE_ACTIVATION/);
+   f.clock('2026-12-22T20:05:01+09:00');
+   const nextReview={...f.successorReview(next),reviewedAt:now,window:{from:'2027-01-01',to:'2027-01-04'},
+    krx:{...f.review.krx,days:[{date:'2027-01-01',status:'CLOSED'},{date:'2027-01-02',status:'CLOSED'},
+     {date:'2027-01-03',status:'CLOSED'},{date:'2027-01-04',status:'OPEN'}]}};
+   const staged=f.successor(nextReview);assert.equal(staged.outcome,'CLOSE_SUCCESSOR_STAGED_NOT_SELECTED');
+   assert.equal(staged.publicationAuthorized,false);assert.equal(f.activeRead().activationRef.sha,ref.sha);
+   const stagedActivation=JSON.parse(f.files.get(staged.activationRef.id).text);
+   assert.equal(stagedActivation.consumerSha,newConsumer);
+  }finally{Object.assign(ctx,originals);}
+ }
+});
 test('rolling joint calendar admits only explicitly reviewed open dates and authentic observation windows',()=>{
  const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
  const lanes=['NH_REGULAR_CLOSE','HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026'],start='2027-01-04',closed='2027-01-05',end='2027-01-06';
