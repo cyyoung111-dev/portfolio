@@ -3428,7 +3428,7 @@ test('rolling joint policy refuses close-only or mismatched NAV plan and closed-
  const close={kind:'CLOSE',handler:'runDailyPortfolioClose1900',targetDate:date,runDate:date,runDayStatus:'OPEN',session:{evidenceSha:sessionSha},calendarEvidenceSha:calendarSha};
  const nav=['F00001','F00002'].map((code,i)=>({kind:'NAV',code,from:date,to:date,runDate:next,handler:'runPortfolioMorningKrxBackfill0845',runDayStatus:'OPEN',navCalendarEvidenceSha:[navA,navB][i]}));
  let jobs=[close,...nav],fxDays=[{runDate:date,calendarStatus:'OPEN'}];
- v._readJointCashRecord734_=()=>({ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',rollingApproval:{},jobs});
+ v._readJointCashRecord734_=()=>({ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',rollingApproval:{},notBefore:Date.parse(date+'T00:00:00+09:00'),expiresAt:Date.parse(next+'T00:00:00+09:00')+86400000,jobs});
  v._verifyRollingKmbPolicyRef734_=()=>({days:fxDays});
  const policy={rolling:true,body:{draft,planRefs:[{sha:hash('plan')}],fxPolicyRef:{sha:fxSha}}};
  const verify=()=>v._verifyJointYearEndPlanCoverage734_({}, {},policy);
@@ -3459,4 +3459,99 @@ test('expired joint configuration keeps financial publication exclusive, without
  assert.equal(v._jointPolicyLaneReserved734_(env,cfg),true);
  p.delete(root+'joint_year_end_policy_ref');p.set(root+'joint_rolling_policy_refs','reviewed windows');
  assert.equal(v._jointPolicyLaneReserved734_(env,cfg),true);
+});
+
+test('contiguous joint target periods can overlap only in observation time; prior exact NAV wins and archived lane plans stay bound',()=>{
+ const v=vm.createContext({});
+ vm.runInContext(['confirmed-input-manifest','confirmed-source-publication','confirmed-owner-fx-publication734'].map(x=>readFileSync(new URL('./'+x+'.gs.txt',import.meta.url),'utf8')).join('\n'),v);
+ const cfg={epoch:'fixture-joint-boundary',projectId:'project',cloudAppId:'app',packageSha:hash('pkg')},root='confirmed_install_'+cfg.epoch+'_';
+ const props=new Map(),files=new Map(),fxBodies=new Map(),t=d=>Date.parse(d+'T00:00:00+09:00');
+ let now=t('2027-01-05')+60000;
+ const env={hash,projectId:()=>cfg.projectId,now:()=>now,get:k=>props.get(k)??null,readAppData:r=>files.get(r.id),listJointJournalDates:()=>[],
+  set(){throw Error('NO_WRITES');},create(){throw Error('NO_WRITES');}};
+ const ref=(kind,s)=>({id:'fixture-'+s.slice(0,20),sha:s,name:'portfolio-owner-'+cfg.epoch+'-'+kind+'-'+s+'.json'});
+ function put(kind,b){const text=JSON.stringify({...cfg,kind,...b}),r=ref(kind,hash(text));files.set(r.id,{name:r.name,text});return r;}
+ function make(date,last){
+  const dayRef=hash('calendar '+date),session=hash('session '+date),navA=hash('hanwha '+date),navB=hash('kb '+date),fxRef=ref('rolling-kmb-policy',hash('fx '+date));
+  const close=put('market-source-plan',{scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,rollingApproval:{fixture:true},notBefore:t(date),expiresAt:t(last)+86400000,jobs:[
+   {kind:'CLOSE',handler:'runDailyPortfolioClose1900',runDayStatus:'OPEN',runDate:date,targetDate:date,calendarEvidenceSha:dayRef,session:{evidenceSha:session}}]});
+  const nav=put('market-source-plan',{scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,rollingApproval:{fixture:true},notBefore:t(last),expiresAt:t(last)+86400000,jobs:[
+   ...[['F00001',navA],['F00002',navB]].map(([code,calendar])=>({kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',runDayStatus:'OPEN',runDate:last,code,from:date,to:date,navCalendarEvidenceSha:calendar}))]});
+  const suppliers=Object.fromEntries([['NH_REGULAR_CLOSE',dayRef],['HANWHA_2045_CRPE',navA],['KB_VALUE_ST',navB],['KMB_MAR_2026',fxRef.sha]].map(([k,h])=>[k,{firstObservationDate:date,lastObservationDate:last,calendarEvidenceSha:h}]));
+  const draft={scope:'JOINT_ROLLING_CONTINUITY_DRAFT_734',periodStart:date,periodEnd:date,calendarEvidenceSha:hash('calendar '+date),calendarDays:[{date,status:'OPEN',evidenceSha:dayRef}],targets:[{date,window:'ROLLING_SUCCESSOR',closeSessionSha:session,suppliers}]};
+  const body={scope:'JOINT_ROLLING_EXACT_SCHEDULED_734',ownerApproved:true,approvalReceipt:'issue734-comment-7777777799',approvedAt:t('2027-01-03'),notBefore:t(date),expiresAt:t(last)+86400000,recoverThrough:t(last)+2*86400000,recoveryScope:'EXACT_COMMITTED_IMPACT_ONLY',planShas:[close.sha,nav.sha],planRefs:[close,nav],fxPolicySha:fxRef.sha,fxPolicyRef:fxRef,routes:['runPortfolioMorningKrxBackfill0845','runPendingTradeSnapshotRebuild'],draft,draftSha:hash(canonical(draft))};
+  fxBodies.set(fxRef.sha,{start:date,end:date,days:[{runDate:date,calendarStatus:'OPEN'}]});
+  return {ref:put('joint-year-end-policy-734',body),body,close,nav,dayRef,session,navA,navB,fxRef};
+ }
+ const first=make('2027-01-04','2027-01-06'),second=make('2027-01-05','2027-01-07');
+ props.set(root+'joint_rolling_policy_refs',JSON.stringify([first.ref,second.ref]));
+ props.set(root+'market_source_plan_ref',JSON.stringify(second.close));
+ // 2027 date examples are synthetic scheduling fixtures only. No live TWAP
+ // contract or publication authorization is manufactured by this test.
+ assert.throws(()=>v._jointYearEndPolicy734_(env,cfg),/ROLLING_KMB_POLICY_UNVERIFIED/);
+ v._verifyRollingKmbPolicyRef734_=(_env,_cfg,r)=>fxBodies.get(r.sha);
+ assert.equal(v._jointRollingQueue734_(env,cfg).windows.length,2);
+ assert.equal(v._jointYearEndPolicy734_(env,cfg).ref.sha,second.ref.sha);
+ let pick=v._selectJointRollingDueDate734_(env,cfg,'2027-01-05');
+ assert.equal(pick.policy.ref.sha,first.ref.sha);assert.equal(pick.planRef.sha,first.close.sha);
+ const p=pick.policy, bindings=v._jointRollingTargetPlans734_(env,cfg,p,pick.date);
+ assert.deepEqual(clone(bindings),{closingPrices:first.close,F00001:first.nav,F00002:first.nav});
+ // Observations match original plan per lane, NOT the current pointer or a
+ // single plan for both collection dates.
+ const observation={sourceObservation:{domestic:[
+  {kind:'closingPrices',planSha:first.close.sha,sessionSha:first.session,calendarSha:first.dayRef,rawSha:hash('close raw'),observedAt:t('2027-01-04')+20*3600000},
+  {kind:'F00001',planSha:first.nav.sha,calendarSha:first.navA,rawSha:hash('nav A raw'),observedAt:now},
+  {kind:'F00002',planSha:first.nav.sha,calendarSha:first.navB,rawSha:hash('nav B raw'),observedAt:now}],
+  fx:{calendarSha:first.fxRef.sha,rawSha:hash('FX raw'),observedAt:now,policySha:first.fxRef.sha}}};
+ assert.equal(v._jointYearEndObservation734_(env,p,observation,pick.date,first.close.sha,cfg),true);
+ const wrong=clone(observation);wrong.sourceObservation.domestic[1].planSha=second.nav.sha;
+ assert.equal(v._jointYearEndObservation734_(env,p,wrong,pick.date,first.close.sha,cfg),false);
+ assert.equal(v._jointYearEndObservation734_(env,p,observation,pick.date,second.close.sha,cfg),false);
+ const fxPick=v._selectJointRollingKmbTarget734_(env,cfg,'2027-01-05',second.close);
+ assert.equal(fxPick.policy.ref.sha,first.ref.sha);assert.equal(fxPick.planRef.sha,first.close.sha);
+ // The reviewed archived reader receives exact separate lane refs; any live
+ // authority/plan drift is still checked by its existing reader.
+ const source={manifestSha:hash('manifest'),sourceGeneration:10};let reads=[];
+ v._confirmedInputManifest_=()=>({source});
+ v._readJointScheduledDomesticCoverage734_=(e,c,prior,d,include,archive,kinds)=>{
+  assert.equal(d,'2027-01-04');assert.deepEqual(clone(archive.expectedSource),source);assert.equal(archive.expiresAt,first.body.expiresAt);
+  reads.push([kinds[0],archive.planRef.sha]);return {date:d,source,refs:[{kind:kinds[0]}],missing:[]};
+ };
+ const read=v._readJointRollingDomesticCoverage734_(env,cfg,{},pick.date,true,p);
+ assert.equal(read.refs.length,3);assert.deepEqual(reads,[['closingPrices',first.close.sha],['F00001',first.nav.sha],['F00002',first.nav.sha]]);
+ now=t('2027-01-06')+60000;
+ assert.equal(v._selectJointRollingDueDate734_(env,cfg,'2027-01-06').date,'2027-01-04');
+ props.set(root+'joint_market734_2027-01-04',JSON.stringify({state:'VERIFIED_READBACK'}));
+ assert.equal(v._selectJointRollingDueDate734_(env,cfg,'2027-01-06').date,'2027-01-05');
+ props.delete(root+'joint_market734_2027-01-04');now=t('2027-01-07')+60000;
+ assert.equal(v._selectJointRollingDueDate734_(env,cfg,'2027-01-07').outcome,'JOINT_CASH_PREDECESSOR_POLICY_EXPIRED');
+ // Source-only collection can proceed for the later eligible observation;
+ // it does not confer permission to bypass the expired finance predecessor.
+ assert.equal(v._selectJointRollingKmbTarget734_(env,cfg,'2027-01-07',second.close).target.date,'2027-01-05');
+ const dup=put('joint-year-end-policy-734',{...first.body,approvalReceipt:'issue734-comment-7777777798'});
+ props.set(root+'joint_rolling_policy_refs',JSON.stringify([first.ref,dup,second.ref]));
+ assert.throws(()=>v._jointRollingQueue734_(env,cfg),/JOINT_ROLLING_POLICY_OVERLAP/);
+});
+
+test('rolling historical lane reads original immutable replay after mutable source plan switches, without a write',()=>{
+ const f=rollingBatchFixture(),x=f.x,d=f.job.targetDate,prior=x.f.initial;
+ const nextPlan=x.put('market-source-plan',{ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',expiresAt:f.end+86400000,jobs:[]});
+ x.set('market_source_plan_ref',nextPlan);
+ let now=f.end+1000;
+ const env={...f.env,now:()=>now,find:name=>[...x.files].filter(([,r])=>r.name===name).map(([id])=>({id})),create(){throw Error('NO_WRITES');},set(){throw Error('NO_WRITES');}};
+ const archive={date:d,expectedSource:x.expectedSource,planRef:f.plan,expiresAt:now+60000};
+ // Build the fixture extract with the real immutable issuer's byte order.
+ const replayRef=JSON.parse(env.get('confirmed_install_'+f.cfg.epoch+'_market_replay_'+f.jobSha));
+ ctx._ownerIssueMarketDateExtracts734_({...env,create:(name,text)=>{
+  const id='fixture-exact-extract-'+hash(text).slice(0,20);x.files.set(id,{name,text});return {id};
+ }},f.cfg,replayRef,x.expectedSource);
+ const r=ctx._readJointScheduledDomesticCoverage734_(env,f.cfg,prior,d,true,archive,['closingPrices']);
+ assert.equal(r.outcome,'DOMESTIC_EVIDENCE_READY',JSON.stringify(r.missing));assert.equal(r.refs.length,1);assert.equal(r.refs[0].planRef.sha,f.plan.sha);
+ assert.equal(r.refs[0].rows[0][0],d);assert.equal(r.publicationAuthorized,false);
+ assert.throws(()=>ctx._readJointScheduledDomesticCoverage734_(env,f.cfg,prior,d,true,archive,['FX']),/LANE_SCOPE/);
+ assert.throws(()=>ctx._readJointScheduledDomesticCoverage734_(env,f.cfg,prior,d,true,null,['closingPrices']),/PLAN|LANE_SCOPE/);
+ const saved=x.files.get(f.receipt.id).text;x.files.get(f.receipt.id).text=saved+' ';
+ assert.throws(()=>ctx._readJointScheduledDomesticCoverage734_(env,f.cfg,prior,d,true,archive,['closingPrices']),/DIGEST/);
+ x.files.get(f.receipt.id).text=saved;now=archive.expiresAt;
+ assert.throws(()=>ctx._readJointScheduledDomesticCoverage734_(env,f.cfg,prior,d,true,archive,['closingPrices']),/ARCHIVE_APPROVAL/);
 });

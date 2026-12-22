@@ -128,7 +128,7 @@ function _ownerKmbFxReviewContext734_(env,owner,authority,expected,request){
   if(!year)return null;
   const policy=_jointYearEndPolicy734_(env,cfg,year),active=_readActiveRollingDomesticPlan734_(env,cfg,_rollingPublicationConsumerSha734_(env.hash));
   const terms=_jointYearEndKmbTerms734_(env,cfg,policy,request.yearEndPlanRef,request.target,env.now());
-  if(!policy||!active.eligible||!same(active.planRef,request.yearEndPlanRef)||!terms||
+  if(!policy||!active.eligible||(!policy.rolling&&!same(active.planRef,request.yearEndPlanRef))||!terms||
      terms.calendarSha!==request.calendarEvidenceSha||!same(terms.closed,request.closed)||request.expiresAt>policy.body.expiresAt)
    fail('YEAR_END_TERMS');
   return policy;
