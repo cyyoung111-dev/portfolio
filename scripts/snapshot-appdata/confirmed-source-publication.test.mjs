@@ -3597,3 +3597,59 @@ test('rolling historical lane reads original immutable replay after mutable sour
  x.files.get(f.receipt.id).text=saved;now=archive.expiresAt;
  assert.throws(()=>ctx._readJointScheduledDomesticCoverage734_(env,f.cfg,prior,d,true,archive,['closingPrices']),/ARCHIVE_APPROVAL/);
 });
+
+test('new reviewed same-day NAV retry is bound into plan digest, excludes archived dates and cannot opt in on an unverified or closed day',()=>{
+ const {cfg,window,days}=rollingDomesticFixture(),old=ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash);
+ const day=days[2];day.date='2026-12-22';day.session.date=day.date;day.nav[0].targetDate='2026-12-21';day.nav[1].targetDate='2026-12-18';day.navRetryOnCloseBackfill=true;
+ const retryWindow={from:day.date,to:day.date};const next=ctx._prepareRollingDomesticPlan734_(cfg,retryWindow,[day],hash);
+ assert.notEqual(next.candidateSha,old.candidateSha);assert.notEqual(next.evidenceSha,old.evidenceSha);
+ assert.deepEqual(clone(next.plan.jobs.filter(j=>j.navRetryOnCloseBackfill).map(j=>[j.code,j.from,j.handler])),[['F00002','2026-12-21','runPortfolioMorningKrxBackfill0845']]);
+ assert.equal(next.publicationAuthorized,false);assert.equal(next.plan.ownerReviewed,false);
+ day.navStatus='UNVERIFIED';delete day.nav;assert.throws(()=>ctx._prepareRollingDomesticPlan734_(cfg,retryWindow,[day],hash),/NAV_RETRY_SCOPE/);
+ const closed=rollingDomesticFixture();closed.days[0].navRetryOnCloseBackfill=true;assert.throws(()=>ctx._prepareRollingDomesticPlan734_(closed.cfg,closed.window,closed.days,hash),/NAV_RETRY_SCOPE/);
+});
+
+test('22:10 exact reviewed morning NAV retry collects missing source only, with actual observation time and no success re-fetch',()=>{
+ const f=fixture(),prior=f.initial,handler='runPortfolioCloseBackfill2210',morning='runPortfolioMorningKrxBackfill0845',today='2026-12-22';
+ let now=Date.parse(today+'T22:10:00+09:00'),calls=[],source=manifest(prior).source;
+ const open=code=>({kind:'NAV',handler:morning,runDate:today,runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),navCalendarEvidenceSha:hash(code),navRetryOnCloseBackfill:true,code,from:'2026-12-21',to:'2026-12-21',closed:[]});
+ const jobs=[open('F00001'),open('F00002'),{...open('F00001'),from:'2026-12-17',to:'2026-12-17'}];
+ let plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',rollingApproval:{},receiptSha:hash('reviewed plan'),expiresAt:now+3600000,jobs};
+ const receipts=new Map(),writes=[];
+ const io={hash,now:()=>now,readPlan:()=>plan,readPrior:()=>prior,readReceipt:k=>receipts.get(k)||null,
+  collectClose(){throw Error('UNEXPECTED_CLOSE');},collectNav(req){calls.push(req);return {outcome:'SOURCE_ONLY'};},
+  saveReceipt(k,v){assert.equal(v.observedAt,now);assert.equal(v.confirmed,false);const receiptSha=hash(canonical(v));receipts.set(k,{...v,receiptSha});writes.push(k);return receiptSha;}};
+ const run=()=>ctx._runIndependentScheduledSource734_({handler,today},io);
+ const spec={kind:'NAV',code:'F00001',from:'2026-12-21',to:'2026-12-21'},key=hash(canonical(spec));
+ const kept={scope:'SOURCE_COLLECTION_ONLY',jobSha:key,job:spec,planSha:plan.receiptSha,source,observedAt:Date.parse(today+'T08:45:00+09:00'),outcome:'SOURCE_ONLY',result:{outcome:'SOURCE_ONLY'},confirmed:false,sourceEvidenceVerified:false,receiptSha:hash('kept')};
+ receipts.set(key,kept);let out=run();assert.deepEqual(clone(out.jobs.map(j=>j.outcome)),['SOURCE_ALREADY_COLLECTED','SOURCE_ONLY']);
+ assert.equal(calls.length,1);assert.equal(calls[0].code,'F00002');assert.equal(calls[0].today,today);assert.equal(writes.length,1);
+ calls=[];out=run();assert.deepEqual(clone(out.jobs.map(j=>j.outcome)),['SOURCE_ALREADY_COLLECTED','SOURCE_ALREADY_COLLECTED']);assert.equal(calls.length,0);assert.equal(writes.length,1);
+ receipts.set(key,{...kept,source:{sourceGeneration:123}});out=run();assert.equal(out.jobs[0].outcome,'SOURCE_RETAINED_REPLAY_REQUIRED');assert.equal(calls.length,0);assert.equal(writes.length,1);
+ plan={...plan,rollingApproval:null};assert.equal(run().outcome,'NO_REVIEWED_SOURCE_JOB');assert.equal(calls.length,0);
+ plan={...plan,rollingApproval:{},jobs:jobs.map(j=>({...j,navRetryOnCloseBackfill:undefined}))};assert.equal(run().outcome,'NO_REVIEWED_SOURCE_JOB');
+ plan={...plan,jobs,expiresAt:now};assert.throws(run,/INDEPENDENT_SCHEDULED_SOURCE_PLAN/);assert.equal(calls.length,0);
+});
+
+test('owner 22:10 retry reuses exact immutable replay and reads back extracts without invoking provider or RAW parser',()=>{
+ const f=fixture(),prior=f.initial,source=manifest(prior).source,cfg={epoch:'fixture-nav-retry',projectId:'project',cloudAppId:'app',packageSha:hash('pkg')};
+ const root='confirmed_install_'+cfg.epoch+'_',today='2026-12-22',now=Date.parse(today+'T22:10:00+09:00'),handler='runPortfolioCloseBackfill2210';
+ const props=new Map(),files=new Map();let seq=0,extracts=0,auth=0;
+ function put(kind,b){const body=JSON.stringify({...cfg,kind,...b}),sha=hash(body),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json',id='fixture-retry-'+String(++seq).padStart(12,'0');files.set(id,{name,text:body});return {id,sha,name};}
+ const job={kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',runDate:today,runDayStatus:'OPEN',navRetryOnCloseBackfill:true,code:'F00002',from:'2026-12-21',to:'2026-12-21',closed:[],calendarEvidenceSha:hash('calendar')};
+ const plan=put('market-source-plan',{scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,rollingApproval:{},expiresAt:now+3600000,jobs:[job]});props.set(root+'market_source_plan_ref',JSON.stringify(plan));
+ const spec={kind:'NAV',code:job.code,from:job.from,to:job.to},jobSha=hash(canonical(spec));
+ const receipt=put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',jobSha,job:spec,planSha:plan.sha,source,observedAt:now-3600000,outcome:'SOURCE_ONLY',result:{outcome:'SOURCE_ONLY'},confirmed:false,sourceEvidenceVerified:false});props.set(root+'market_source_'+jobSha,JSON.stringify(receipt));
+ const replay=put('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',jobSha,source,receiptSha:receipt.sha,publicationAuthorized:false,extracts:[]});props.set(root+'market_replay_'+jobSha,JSON.stringify(replay));
+ const env={now:()=>now,hash,get:k=>props.get(k)??null,withUserLock:fn=>fn(),readAppData:r=>files.get(r.id),find(){throw Error('NO_NEW_RECORD');},create(){throw Error('NO_NEW_RECORD');},set(){throw Error('NO_POINTER_WRITE');}};
+ const c=vm.createContext({_confirmedInputCanonical_:canonical,Utilities:{formatDate:()=>today},
+  _confirmedInstalledPorts_:()=>({cfg,ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true})},operatingIo:{}}),
+  _ownerControlRecordGasEnv1680_:()=>env,_confirmExistingSnapshotTrigger_:(_cfg,e,n)=>{assert.equal(e.triggerUid,'existing');assert.equal(n,handler);auth++;},
+  _confirmedInputGasPort_:()=>({}),_makeConfirmedInputAuthority_:()=>({io:{lock:fn=>fn(),readCommittedInputs:()=>prior}}),
+  fixtureSource:()=>source,fixtureActive:()=>({eligible:true,planRef:plan}),fixtureConsumer:()=>hash('consumer'),
+  fixtureExtract:(_env,_cfg,r,s)=>{assert.equal(r.sha,replay.sha);assert.deepEqual(clone(s),source);extracts++;return [{sourceDate:job.to}]},
+  forbidden:()=>{throw Error('NO_PROVIDER_OR_RAW_REPARSE');}});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8')+'\n_confirmedInputManifest_=()=>({source:fixtureSource()});_readActiveRollingDomesticPlan734_=fixtureActive;_rollingPublicationConsumerSha734_=fixtureConsumer;_ownerIssueMarketDateExtracts734_=fixtureExtract;_ownerIndependentMarketGasIo734_=forbidden;_replayScheduledMarketResult734_=forbidden;',c);
+ const run=()=>clone(c._ownerRunScheduledMarketSourceGas734_(handler,{triggerUid:'existing'}));
+ const out=run();assert.equal(auth,1);assert.equal(out.jobs[0].outcome,'SOURCE_ALREADY_COLLECTED');assert.equal(out.replays[0].reused,true);assert.equal(out.replays[0].receiptSha,replay.sha);assert.equal(extracts,1);
+});
