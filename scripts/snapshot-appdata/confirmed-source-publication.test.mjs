@@ -3531,6 +3531,48 @@ test('contiguous joint target periods can overlap only in observation time; prio
  const dup=put('joint-year-end-policy-734',{...first.body,approvalReceipt:'issue734-comment-7777777798'});
  props.set(root+'joint_rolling_policy_refs',JSON.stringify([first.ref,dup,second.ref]));
  assert.throws(()=>v._jointRollingQueue734_(env,cfg),/JOINT_ROLLING_POLICY_OVERLAP/);
+ // Only a new immutable reviewed policy opts into first admission on the
+ // existing hourly CLOCK. An old predecessor cannot be skipped or extended.
+ const retry=body=>put('joint-year-end-policy-734',{...body,unstartedRetryScope:'EXACT_REVIEWED_UNSTARTED_TARGET_ONLY'});
+ const r1=retry(first.body),r2=retry(second.body),queue=root+'joint_rolling_policy_refs';
+ const bad=put('joint-year-end-policy-734',{...first.body,unstartedRetryScope:'UNBOUNDED'});
+ now=t('2027-01-05')+60000;
+ assert.throws(()=>v._readJointRollingWindow734_(env,cfg,bad,true),/JOINT_ROLLING_POLICY_SCOPE/);
+ props.set(queue,JSON.stringify([first.ref,r2]));
+ assert.equal(v._selectJointRollingDueDate734_(env,cfg,'2027-01-05',true),null);
+ props.set(queue,JSON.stringify([r1,r2]));
+ assert.equal(v._selectJointRollingDueDate734_(env,cfg,'2027-01-05',true).date,'2027-01-04');
+ now=t('2027-01-07')+60000;
+ assert.equal(v._selectJointRollingDueDate734_(env,cfg,'2027-01-07',true).outcome,'JOINT_CASH_PREDECESSOR_POLICY_EXPIRED');
+ // Actual owner entry: source, review and writer are isolation seams. Keep
+ // real window selection and journal checks; never touch live data.
+ now=t('2027-01-05')+60000;
+ props.set('confirmed_install_config_v1',JSON.stringify(cfg));
+ props.set(root+'control_ref',JSON.stringify(put('control',{})));
+ env.withUserLock=fn=>fn();env.listJointJournalDates=()=>['2027-01-04','2027-01-05'];
+ let events=[],ready=true,paused=false,badTrigger=false,stage=0,handOff=0;
+ v.Utilities={sleep(){}};
+ v._ownerControlRecordGasEnv1680_=()=>env;
+ v._makeConfirmedInstalledOwnerPorts_=()=>({ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({ownerVerified:true,routeActive:true,newWritersOpen:!paused,legacyExcluded:true}),openExternalBackup:()=>({}),readBackupPolicy:()=>({})},operatingIo:{readOwnerCredential:()=>({})}});
+ v._openConfirmedPortfolioGasRuntime_=()=>({});v._makeConfirmedInputAuthority_=()=>({inspect:()=>({source,pending:false}),io:{}});v._confirmedInputGasPort_=()=>({});
+ v._confirmExistingSnapshotTrigger_=(_cfg,e,route)=>{events.push('auth');assert.equal(route,'runPendingTradeSnapshotRebuild');assert.equal(e.triggerUid,'existing');if(badTrigger)throw Error('BAD_CLOCK');};
+ v._dec18VerifyCurrentImpact734_=()=>true;
+ v._prepareJointScheduledLiveCandidate734_=(_e,_c,_a,_ctl,d,_backup,_unused,policy)=>{events.push('candidate');assert.equal(d,'2027-01-04');assert.equal(policy.ref.sha,r1.sha);return ready?{...observation,outcome:'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED',date:d}:{outcome:'HELD',missing:['NAV']};};
+ v._stageJointCashScheduledReview734_=(_e,_c,policy,candidate)=>{stage++;assert.equal(policy.ref.sha,r1.sha);assert.equal(candidate.date,'2027-01-04');return {intent:{date:candidate.date}};};
+ v._runJointScheduledOutcome734_=(d,intent)=>{handOff++;assert.equal(d,'2027-01-04');return {outcome:intent?'SYNTHETIC_FIRST_WRITER_HANDOFF':'SYNTHETIC_EXACT_RECOVERY_HANDOFF'};};
+ const run=(mayStart=()=>true)=>v._ownerExecuteJointScheduledCashGas734_('runPendingTradeSnapshotRebuild',{triggerUid:'existing'},undefined,{mayStart});
+ props.set(queue,JSON.stringify([first.ref,r2]));assert.equal(run(),null);assert.deepEqual(events,[]);assert.equal(stage,0);
+ props.set(queue,JSON.stringify([r1,r2]));
+ paused=true;assert.throws(run,/JOINT_CASH_CLOCK_FENCE/);paused=false;
+ badTrigger=true;assert.throws(run,/BAD_CLOCK/);badTrigger=false;
+ events=[];assert.equal(run(()=>false).phase,'JOINT_CANDIDATE');assert.deepEqual(events,['auth']);assert.equal(stage,0);
+ ready=false;assert.equal(run().outcome,'JOINT_CASH_EVIDENCE_HELD');assert.equal(stage,0);ready=true;
+ assert.equal(run(ms=>ms>=150000).phase,'JOINT_REVIEW');assert.equal(stage,0);assert.equal(handOff,0);
+ assert.equal(run().outcome,'SYNTHETIC_FIRST_WRITER_HANDOFF');assert.equal(stage,1);assert.equal(handOff,1);
+ props.set(root+'joint_market734_2027-01-04',JSON.stringify({state:'STARTED'}));
+ assert.equal(run().outcome,'SYNTHETIC_EXACT_RECOVERY_HANDOFF');assert.equal(stage,1);assert.equal(handOff,2);
+ props.delete(root+'joint_market734_2027-01-04');now=t('2027-01-07')+60000;
+ assert.equal(run().outcome,'JOINT_CASH_PREDECESSOR_POLICY_EXPIRED');assert.equal(stage,1);assert.equal(handOff,2);
 });
 
 test('rolling historical lane reads original immutable replay after mutable source plan switches, without a write',()=>{

@@ -4761,6 +4761,13 @@ function _planJointRollingContinuity734_(draft,target,asOf,proofs=[]){
  return {outcome:missing.length?'JOINT_YEAR_END_AWAITING_OFFICIAL_EVIDENCE':'JOINT_YEAR_END_CANDIDATE_NOT_APPROVED',
   window:'ROLLING_SUCCESSOR',target,missing,late:missing.filter(x=>asOf>row.suppliers[x].lastObservationDate),publicationAuthorized:false};
 }
+// An old reviewed policy authorizes morning admission and exact committed
+// recovery only. The new optional field must be in a separately reviewed,
+// immutable rolling policy; it does not extend that policy's time window.
+function _jointUnstartedRetryAllowed734_(policy){
+ return policy?.rolling===true&&policy.body?.scope==='JOINT_ROLLING_EXACT_SCHEDULED_734'&&
+  policy.body.unstartedRetryScope==='EXACT_REVIEWED_UNSTARTED_TARGET_ONLY';
+}
 function _readJointRollingWindow734_(env,cfg,ref,verifyProvider=true){
  const fail=()=>{throw Error('JOINT_ROLLING_POLICY_SCOPE');},v=_readJointCashRecord734_(env,cfg,ref,'joint-year-end-policy-734');
  const c=_jointRollingCalendar734_(v.draft),day=d=>Date.parse(d+'T00:00:00+09:00'),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -4769,7 +4776,8 @@ function _readJointRollingWindow734_(env,cfg,ref,verifyProvider=true){
     !['approvedAt','notBefore','expiresAt','recoverThrough'].every(k=>Number.isSafeInteger(v[k]))||
     v.approvedAt>env.now()||v.approvedAt>v.notBefore||v.notBefore!==day(c.start)||
     v.expiresAt<=day(c.last)||v.expiresAt>day(c.last)+86400000||v.recoverThrough<v.expiresAt||v.recoverThrough>v.expiresAt+7*86400000||
-    v.recoveryScope!=='EXACT_COMMITTED_IMPACT_ONLY'||!hex(v.draftSha)||env.hash(_confirmedInputCanonical_(v.draft))!==v.draftSha||
+    v.recoveryScope!=='EXACT_COMMITTED_IMPACT_ONLY'||
+    (Object.prototype.hasOwnProperty.call(v,'unstartedRetryScope')&&v.unstartedRetryScope!=='EXACT_REVIEWED_UNSTARTED_TARGET_ONLY')||!hex(v.draftSha)||env.hash(_confirmedInputCanonical_(v.draft))!==v.draftSha||
     !Array.isArray(v.planShas)||v.planShas.length<1||v.planShas.length>2||!v.planShas.every(hex)||
     !hex(v.fxPolicySha)||_confirmedInputCanonical_(v.routes)!==_confirmedInputCanonical_(['runPortfolioMorningKrxBackfill0845','runPendingTradeSnapshotRebuild']))fail();
  _jointYearEndPolicySourceRefs734_(cfg,v);
@@ -4941,7 +4949,7 @@ function _jointRollingAdmittedPolicies734_(env,cfg){
 }
 // Financial issuance is chronological over all reviewed target dates, even
 // when a later admission window begins while the earlier NAV is pending.
-function _selectJointRollingDueDate734_(env,cfg,today){
+function _selectJointRollingDueDate734_(env,cfg,today,unstartedRetryOnly=false){
  const root='confirmed_install_'+cfg.epoch+'_',now=env.now(),windows=_jointRollingAdmittedPolicies734_(env,cfg);
  const unresolved=windows.flatMap(p=>p.body.draft.targets.map(row=>({p,row})))
   .filter(({row})=>{
@@ -4953,6 +4961,8 @@ function _selectJointRollingDueDate734_(env,cfg,today){
   }).sort((a,b)=>a.row.date.localeCompare(b.row.date));
  if(!unresolved.length)return null;
  const {p,row}=unresolved[0];
+ // Never skip a prior date whose existing policy lacks the new admission.
+ if(unstartedRetryOnly&&!_jointUnstartedRetryAllowed734_(p))return null;
  if(now>=p.body.expiresAt)return {outcome:'JOINT_CASH_PREDECESSOR_POLICY_EXPIRED',date:row.date};
  if(now<p.body.notBefore||row.suppliers.HANWHA_2045_CRPE.firstObservationDate>today||row.suppliers.KB_VALUE_ST.firstObservationDate>today)
   return {outcome:'JOINT_CASH_AWAITING_APPROVED_NAV_DATE',date:row.date};
@@ -5360,10 +5370,11 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
   const today=new Date(env.now()+32400000).toISOString().slice(0,10),attempted=_jointOutstandingCashDates734_(env,cfg,today);
   let policy=exactBackup?_readExactDec17RecoveryPolicy734_(env,cfg,manual):_jointCashPolicy734_(env,cfg);
   const rollingConfigured=env.get(root+'joint_rolling_policy_refs')!=null;
-  const selected=!manual&&!recovery&&!attempted.length&&!policy&&rollingConfigured?_selectJointRollingDueDate734_(env,cfg,today):null;
+  const selected=!manual&&!attempted.length&&!policy&&rollingConfigured?_selectJointRollingDueDate734_(env,cfg,today,recovery):null;
   if(selected?.outcome)return selected;
+  const unstartedRetry=recovery&&selected?.date&&_jointUnstartedRetryAllowed734_(selected.policy);
   policy=policy||selected?.policy||_jointYearEndPolicy734_(env,cfg);
-  if((!policy||recovery)&&!attempted.length)return !policy&&_jointPolicyLaneReserved734_(env,cfg)?{outcome:'JOINT_CASH_SUCCESSOR_REQUIRED'}:null;
+  if((!policy||(recovery&&!unstartedRetry))&&!attempted.length)return !policy&&_jointPolicyLaneReserved734_(env,cfg)?{outcome:'JOINT_CASH_SUCCESSOR_REQUIRED'}:null;
   const locked={...env,withUserLock:fn=>fn()},ports=_makeConfirmedInstalledOwnerPorts_(locked),runtime=_openConfirmedPortfolioGasRuntime_(cfg),
    a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),expected=JSON.parse(env.get(root+'control_ref')||'null');
   if(!expected)return {outcome:'JOINT_CASH_HELD_NO_CONTROL'};
@@ -5412,7 +5423,9 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
   }
   let intent=null;
   if(journal()===null){
-   if(recovery||!policy)return null;
+   if(recovery&&!unstartedRetry||!policy)return null;
+   // The preflight may be deferred before a new journal is written. The
+   // registered hourly lane may only originate under its immutable opt-in.
    if(!manual&&typeof budget?.mayStart==='function'&&!budget.mayStart(150000))
     return {outcome:'SCHEDULED_BUDGET_DEFERRED',date:target,phase:'JOINT_CANDIDATE'};
    if((policy.yearEnd||manual)&&[target,today].some(d=>[
@@ -5477,6 +5490,15 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
    }
    // A backup recovery permit is not publication provenance.
    if(exactBackup)throw Error('JOINT_DEC17_RECOVERY_CANNOT_PUBLISH');
+   // Re-check the immutable admission after source verification and before
+   // creating a new review. Expiry, drift or a new attempt cannot be retried.
+   if(unstartedRetry){
+    const checked=_jointYearEndPolicy734_(env,cfg,policy.ref,env.now(),true);
+    if(!_jointUnstartedRetryAllowed734_(checked)||!same(checked,policy)||journal()!==null)
+     throw Error('JOINT_ROLLING_UNSTARTED_RETRY_DRIFT');
+   }
+   if(!manual&&typeof budget?.mayStart==='function'&&!budget.mayStart(120000))
+    return {outcome:'SCHEDULED_BUDGET_DEFERRED',date:target,phase:'JOINT_REVIEW'};
    const control=_readJointCashRecord734_(env,cfg,expected,'control');
    intent=_stageJointCashScheduledReview734_(env,cfg,candidatePolicy,candidate,control,expected).intent;
   }

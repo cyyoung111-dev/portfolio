@@ -463,8 +463,8 @@ function _confirmedInstalledTrigger_(name,e){
  }
  // These are only preflight signals from the authenticated registered clock.
  // Keep every original handler/event and policy. In particular the hourly
- // joint entry still recovers only its existing journal; it cannot originate
- // a new publication under an exact-committed-impact recovery policy.
+ // joint entry recovers existing journals and may originate only when a
+ // separately reviewed immutable rolling policy explicitly admits it.
  let first=null;
  if(result?.outcome==='SCHEDULED_DEPENDENCY_FIRST'&&priority&&result.dependency===priority){
   first={};
@@ -495,7 +495,7 @@ function _confirmedInstalledTrigger_(name,e){
     const out={...result,...first,outcome:'VERIFIED_READBACK',calculationExecuted:true};audit('RETURNED',out);return out;
    }
    if(outcome&&!['ALREADY_VERIFIED','JOINT_CASH_SUCCESSOR_REQUIRED','JOINT_CASH_AWAITING_APPROVED_NAV_DATE',
-    'JOINT_CASH_EVIDENCE_HELD','JOINT_CASH_WAIT_PREVIOUS_IMPACT'].includes(outcome))return stop('DEPENDENCY_HELD');
+    'JOINT_CASH_EVIDENCE_HELD','JOINT_CASH_WAIT_PREVIOUS_IMPACT','JOINT_CASH_PREDECESSOR_POLICY_EXPIRED'].includes(outcome))return stop('DEPENDENCY_HELD');
   }
   budget.preferDependency=null;
   if(!mayStart(90000)){trace('EVALUATION_AFTER_DEPENDENCY','DEFERRED');return stop();}
