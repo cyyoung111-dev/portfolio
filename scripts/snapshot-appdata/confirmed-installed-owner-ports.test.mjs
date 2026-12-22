@@ -1180,3 +1180,23 @@ test('backup resolves exact superseded receipt from captured pins before expensi
  assert.throws(()=>conflicting(job,oldSha),/EVIDENCE_COLLECTION_POINTER/);
  assert.deepEqual(searches,[oldSha,missingSha]);
 });
+
+test('source-first signal requires the real evening clock and verified operating control',()=>{
+ const c=vm.createContext({});
+ const name='runDailyPortfolioClose1900',other='runPendingTradeSnapshotRebuild';
+ vm.runInContext(['confirmed-input-manifest','trigger-binding','confirmed-operating-entry'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n')+
+  '\nconst CONFIRMED_PORTFOLIO_HANDLER_ROLE_={runDailyPortfolioClose1900:"CALCULATE_TARGET",runPendingTradeSnapshotRebuild:"CALCULATE_IMPACT_DATE"};',c);
+ let reads=0,writes=0,open=true;
+ const cfg={epoch:'epoch',release:hash('release'),identity:'fixture',triggers:{[name]:{uid:'123',eventType:'CLOCK'},[other]:{uid:'456',eventType:'CLOCK'}}};
+ const runtime={readForDevice:()=>{reads++;throw Error('READ_NOT_EXPECTED');},runForDevice(){writes++;},runForHandler(){writes++;}};
+ const io={withExecutionLease:fn=>fn(),readControl:()=>({mode:'CONFIRMED',epoch:cfg.epoch,release:cfg.release,writesOpen:open,legacyWriteDisabled:true,activeLegacyWriters:0}),
+  readOwnerCredential:()=> 'fixture',listOwnerTriggers:()=>[{uid:'123',handler:name,eventType:'CLOCK',source:''},{uid:'456',handler:other,eventType:'CLOCK',source:''}],
+  now:()=>1000,hash,runNonce:()=> 'nonce',handleObservation(){},resolveTarget(){throw Error('NO_TARGET');}};
+ const entry=c._makeConfirmedOperatingEntry_(runtime,cfg,io),budget={preferCloseSource:true,mayStart:()=>true};
+ assert.equal(entry.handleTrigger(name,{triggerUid:'123'},budget).outcome,'SCHEDULED_SOURCE_FIRST');
+ assert.equal(reads,0);assert.equal(writes,0);
+ assert.throws(()=>entry.handleTrigger(name,{triggerUid:'456'},budget),/SNAPSHOT_TRIGGER_NOT_REGISTERED/);
+ open=false;assert.throws(()=>entry.handleTrigger(name,{triggerUid:'123'},budget),/SAVES_PAUSED/);open=true;
+ assert.throws(()=>entry.handleTrigger(other,{triggerUid:'456'},budget),/READ_NOT_EXPECTED/);
+ assert.equal(reads,1);assert.equal(writes,0);
+});

@@ -232,6 +232,12 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     const result=io.handleObservation(binding,role,event);
     return {role,calculationExecuted:false,result};
    }
+   // The regular evening clock first admits its independently authenticated
+   // source stage. Do not spend its entire execution window on evaluation
+   // before exact-day close evidence has been retained. The wrapper may
+   // resume this entry with the same real event and remaining time.
+   if(budget?.preferCloseSource===true&&handler==='runDailyPortfolioClose1900'&&binding.triggerKind==='CLOCK')
+    return {outcome:'SCHEDULED_SOURCE_FIRST',role,calculationExecuted:false};
    // Only registered regular calculation clocks may consume a reviewed
    // publication. This does not contact a provider or invent a target date.
    let publication=null;

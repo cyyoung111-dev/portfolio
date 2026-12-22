@@ -4277,6 +4277,8 @@ function _runJointScheduledOutcome734_(date,intent,io){
    j.impacts.every((x,i)=>day(x.date)&&hex(x.rowsSha)&&(!i||x.date>j.impacts[i-1].date));
  if(!day(date)||date<'2026-12-15'||!io||['readJournal','writeJournal','inspect','inspectCommit','readImpact','evaluate','publish','verifyAdmission','now'].some(k=>typeof io[k]!=='function'))fail('CONFIG');
  const state=io.readJournal();
+ const mayStart=ms=>typeof io.budget?.mayStart!=='function'||io.budget.mayStart(ms);
+ const defer=(phase,publicationSha)=>{io.budget?.trace?.(phase,'DEFERRED');return {outcome:'SCHEDULED_BUDGET_DEFERRED',date,phase,...(publicationSha?{publicationSha}:{})};};
  const write=(old,next)=>{
   if(!eq(io.readJournal(),old))fail('JOURNAL_DRIFT');
   io.writeJournal(next);
@@ -4286,6 +4288,7 @@ function _runJointScheduledOutcome734_(date,intent,io){
  const matches=(x,j)=>x?.verified===true&&eq(x.source,j.nextSource)&&x.reviewSha===j.reviewSha&&
   hex(x.publicationSha)&&eq(x.dates,j.impacts.map(v=>v.date));
  const finish=(state,j)=>{
+  if(!mayStart(60000))return defer('JOINT_COMMIT_READBACK',state.publicationSha);
   const c=io.inspectCommit(j);
   // A scheduled lease renewal can reissue the envelope without changing the
   // independently verified immutable review, committed source or impact dates.
@@ -4301,7 +4304,9 @@ function _runJointScheduledOutcome734_(date,intent,io){
     return {outcome:'COMMITTED_IMPACT_APPROVAL_REQUIRED',date,publicationSha:c.publicationSha};
    // The existing valuation path commits idempotently, and readback (not
    // a return code) determines completion. One pending date per wake.
+   if(!mayStart(90000))return defer('JOINT_EVALUATION',c.publicationSha);
    io.evaluate(p.date,j,c);
+   if(!mayStart(45000))return defer('JOINT_EVALUATION_READBACK',c.publicationSha);
    const v=io.readImpact(j,c);
    if(v?.verified!==true||!eq(v.source,j.nextSource)||v.publicationSha!==c.publicationSha||
       !Array.isArray(v.checks)||v.checks.length!==j.impacts.length||
@@ -4320,6 +4325,7 @@ function _runJointScheduledOutcome734_(date,intent,io){
   const j=state.intent;
   if(state.state==='VERIFIED_READBACK')return {outcome:'ALREADY_VERIFIED',date};
   if(state.state==='PERSISTED')return finish(state,j);
+  if(!mayStart(60000))return defer('JOINT_COMMIT_READBACK');
   const observed=io.inspectCommit(j);
   if(!matches(observed,j)||!eq(live().source,j.nextSource))
    return {outcome:'WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION',date};
@@ -4331,6 +4337,10 @@ function _runJointScheduledOutcome734_(date,intent,io){
  const a=live();
  if(!eq(a.source,intent.expectedSource)||a.controlSha!==intent.controlSha||io.verifyAdmission(intent)!==true||
     !eq(live(),a))return {outcome:'ADMISSION_HELD_NO_WRITE',date};
+ // Do not leave a STARTED journal unless the irreversible publication
+ // phase has been admitted and has time to start. An uncertain STARTED
+ // remains read-only reconciliation, never a second publication.
+ if(!mayStart(120000))return defer('JOINT_PUBLICATION');
  const claim={state:'STARTED',intent,claimedAt:io.now()};
  write(null,claim);
  // No catch/reset of STARTED. It survives process death, quota failures,
@@ -4339,7 +4349,12 @@ function _runJointScheduledOutcome734_(date,intent,io){
  const published=io.inspectCommit(intent);
  if(!matches(published,intent)||!eq(live().source,intent.nextSource))fail('WRITE_UNCERTAIN');
  const next={...claim,state:'PERSISTED',publicationSha:published.publicationSha,persistedAt:io.now()};
- write(claim,next);return finish(next,intent);
+ write(claim,next);
+ // A scheduled publication is independently read back and journaled before
+ // returning. The existing hourly calculation clock owns the next phase.
+ // Manual recovery preserves its existing semantics.
+ if(io.budget?.scheduled===true)return {outcome:'PERSISTED_EVALUATION_REQUIRED',date,publicationSha:published.publicationSha,dates:intent.impacts.map(x=>x.date)};
+ return finish(next,intent);
 }
  
 // Read-only regular valuation candidate. Existing proof readers authenticate
@@ -5078,7 +5093,7 @@ function _ownerIssueExactDec17RecoveryPolicyGas734_(approval){
  });
 }
 
-function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
+function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null){
  const recovery=handler==='runPendingTradeSnapshotRebuild',direct=manual?.scope==='OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734';
  if(!recovery&&handler!=='runPortfolioMorningKrxBackfill0845')return null;
  const exactBackup=manual?.recoveryPolicyRef!==undefined;
@@ -5140,6 +5155,8 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
   let intent=null;
   if(journal()===null){
    if(recovery||!policy)return null;
+   if(!manual&&typeof budget?.mayStart==='function'&&!budget.mayStart(150000))
+    return {outcome:'SCHEDULED_BUDGET_DEFERRED',date:target,phase:'JOINT_CANDIDATE'};
    if((policy.yearEnd||manual)&&[target,today].some(d=>[
     env.get(root+'rolling734_'+d+'_runDailyPortfolioClose1900'),
     env.get(root+'rolling734_'+d+'_runPortfolioMorningKrxBackfill0845'),
@@ -5215,6 +5232,7 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual){
    return impact?.sourceReviewSha===j.reviewSha?{...impact,reviewSha:impact.sourceReviewSha,verified:true}:null;
   });
   const result=_runJointScheduledOutcome734_(target,intent,{
+   ...(!manual&&budget?{budget:{...budget,scheduled:true}}:{}),
    readJournal:journal,writeJournal:v=>{const raw=JSON.stringify(v);env.set(key,raw);if(env.get(key)!==raw)throw Error('JOINT_CASH_JOURNAL');},
    inspect(){const v=a.inspect();return {source:v.source,pending:v.pending,singleWriter:true,controlSha:JSON.parse(env.get(root+'control_ref')||'null')?.sha};},
    inspectCommit:findImpact,

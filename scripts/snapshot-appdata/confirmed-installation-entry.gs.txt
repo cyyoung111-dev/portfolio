@@ -277,7 +277,7 @@ function _confirmedInstalledTrigger_(name,e){
   try{console.info(JSON.stringify({kind:'CONFIRMED_CLOCK_PHASE',handler:name,runDay,phase,status,elapsedMs:Date.now()-started}));}
   catch(_){/* Diagnostics do not affect authorization or state. */}
  };
- const budget={mayStart,trace};
+ const budget={mayStart,trace,preferCloseSource:name==='runDailyPortfolioClose1900'&&runDay>='2026-12-19'&&typeof _ownerRunScheduledMarketSourceGas734_==='function'};
  const held=phase=>({outcome:'SCHEDULED_BUDGET_DEFERRED',phase});
  const phase=(label,minimum,fn)=>{
   if(!mayStart(minimum)){trace(label,'DEFERRED');return held(label);}
@@ -298,7 +298,7 @@ function _confirmedInstalledTrigger_(name,e){
     'PILOT_NOT_APPLICABLE PILOT_NO_POLICY PILOT_NOT_READY PILOT_PRIOR_BATCH_UNVERIFIED PILOT_ADMISSION_HELD PILOT_ALREADY_ATTEMPTED PILOT_BATCH_HELD PILOT_PERSISTED PILOT_VERIFIED_UNCHANGED PILOT_NO_VERIFIED_CHANGE PILOT_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_NOT_APPLICABLE ROLLING_NOT_READY ROLLING_ADMISSION_HELD ROLLING_ALREADY_ATTEMPTED ROLLING_BATCH_HELD ROLLING_BATCH_INCOMPLETE ROLLING_PERSISTED ROLLING_VERIFIED_UNCHANGED ROLLING_RECEIPT_MISMATCH ROLLING_CONSUMER_UNBOUND ROLLING_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_PLAN_NOT_CONFIGURED ROLLING_CURRENT_SELECTED ROLLING_SUCCESSOR_NOT_CONFIGURED ROLLING_SUCCESSOR_STAGED ROLLING_ACTIVATION_NOT_CONFIGURED ROLLING_AWAITING_PILOT_TRANSITION ROLLING_TRANSITION_HELD_OR_UNCERTAIN ROLLING_TRANSITION_UNCERTAIN SELECTED_READBACK '+
-    'SCHEDULED_BUDGET_DEFERRED PLAN_APPROVAL_NOT_CONFIGURED POLICY_NOT_CONFIGURED POLICY_EXPIRED POLICY_REVOKED CALENDAR_NOT_CONFIGURED ACTIVATION_NOT_CONFIGURED ALREADY_SELECTED NOT_ELIGIBLE CURRENT_PLAN_NOT_EXPIRED '+
+    'SCHEDULED_BUDGET_DEFERRED SCHEDULED_SOURCE_FIRST PERSISTED_EVALUATION_REQUIRED EVALUATION_INVOKED_VERIFY_REQUIRED COMMITTED_IMPACT_APPROVAL_REQUIRED PLAN_APPROVAL_NOT_CONFIGURED POLICY_NOT_CONFIGURED POLICY_EXPIRED POLICY_REVOKED CALENDAR_NOT_CONFIGURED ACTIVATION_NOT_CONFIGURED ALREADY_SELECTED NOT_ELIGIBLE CURRENT_PLAN_NOT_EXPIRED '+
     'TRANSITION_VERIFIED TRANSITION_POINTER_RECOVERED TRANSITION_ALREADY_VERIFIED TRANSITION_BATCHES_PENDING TRANSITION_IMPACT_UNVERIFIED TRANSITION_MARKER_HELD TRANSITION_NOT_DUE TRANSITION_NOT_REQUIRED TRANSITION_HELD '+
     'ROLLING_IMPACT_VERIFIED_READBACK ROLLING_IMPACT_ALREADY_VERIFIED ROLLING_IMPACT_HELD ROLLING_IMPACT_NOT_APPLICABLE ROLLING_IMPACT_NOT_CURRENT_PUBLICATION ROLLING_IMPACT_JOURNAL_MISSING ROLLING_IMPACT_SUPERSEDED '+
     'FX_NOT_APPLICABLE FX_NO_POLICY FX_METHOD_UNVERIFIED FX_POLICY_UNVERIFIED FX_CONFIG_UNVERIFIED FX_DATE_PROOF_REQUIRED FX_CLOSED FX_RECOVERY_REQUIRED FX_ALREADY_ATTEMPTED FX_WAIT_DOMESTIC_TRANSITION FX_ADMISSION_HELD FX_HISTORICAL_REVIEW_REQUIRED FX_IMPACT_REVIEW_REQUIRED FX_TARGET_NOT_REQUIRED FX_HELD_OR_UNCERTAIN '+
@@ -390,7 +390,7 @@ function _confirmedInstalledTrigger_(name,e){
    return {outcome:'JOINT_CASH_HELD_OR_UNCERTAIN',failureStage:'KMB_COLLECTION',failureCode:_confirmedScheduledJointFailure734_(err)};
   }
   try{
-   const result=phase('JOINT_PUBLICATION_OR_RECOVERY',120000,()=>_ownerExecuteJointScheduledCashGas734_(name,e));
+   const result=phase('JOINT_PUBLICATION_OR_RECOVERY',120000,()=>_ownerExecuteJointScheduledCashGas734_(name,e,undefined,budget));
    return kmbMorning===null?result:{...result,kmbMorning};
   }catch(err){
    // Keep the already returned KMB outcome, not a new collection or assumed publication.
@@ -427,6 +427,29 @@ function _confirmedInstalledTrigger_(name,e){
   }
   audit(notReady?'NOT_READY':'FAILED',diagnostic);
   throw err;
+ }
+ // This result is emitted only after the existing registered clock and
+ // confirmed Writer control were checked in handleTrigger. Collect with its
+ // original handler/event and reviewed current plan, never a substitute
+ // trigger. The source adapter independently rechecks the fence and retains
+ // idempotent receipts. No second collection after the next entry call.
+ if(result?.outcome==='SCHEDULED_SOURCE_FIRST'&&budget.preferCloseSource&&collect){
+  const m=maintain(),market=canCollect(m)?source():blockedSource(m);
+  const out={...result,rollingPlanMaintenance:m,marketSource:market};
+  const uncertain=market?.outcome==='SOURCE_COLLECTION_UNVERIFIED'||market?.outcome==='SOURCE_COLLECTION_PARTIAL_UNVERIFIED'||
+   market?.outcome==='SCHEDULED_BUDGET_DEFERRED'||market?.outcome==='ROLLING_TRANSITION_UNCERTAIN'||
+   ['SCHEDULED_BUDGET_DEFERRED','ROLLING_PUBLICATION_HELD_OR_UNCERTAIN','ROLLING_BATCH_INCOMPLETE','ROLLING_RECEIPT_MISMATCH','ROLLING_BATCH_HELD'].includes(market?.rollingPublication?.outcome);
+  // Incomplete evidence or ambiguous writes are not permission to continue.
+  // The registered later clocks reconcile their durable receipts; no retry
+  // of an uncertain publication inside this invocation.
+  if(uncertain){audit('SOURCE_FIRST_HELD',out);return out;}
+  budget.preferCloseSource=false;
+  if(!mayStart(90000)){trace('EVALUATION_AFTER_SOURCE','DEFERRED');audit('DEFERRED',out);return out;}
+  try{
+   const follow=phase('EVALUATION_AFTER_SOURCE',90000,()=>_confirmedInstalledEntry_().handleTrigger(name,e,budget));
+   const final={...follow,rollingPlanMaintenance:m,marketSource:market};
+   audit(follow?.outcome==='SCHEDULED_BUDGET_DEFERRED'?'DEFERRED':'RETURNED',final);return final;
+  }catch(err){audit('FAILED',out);throw err;}
  }
  // An unstarted/queued calculation may continue through the existing
  // receipts and hourly clock. Do not start downstream work after this

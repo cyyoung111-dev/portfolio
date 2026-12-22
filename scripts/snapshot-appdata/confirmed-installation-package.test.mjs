@@ -949,3 +949,29 @@ test('retained source completes before a deferral; unknown rolling publication n
  assert.deepEqual(calls,['source','source','publish']);
  assert.doesNotMatch(JSON.stringify(logs),/private-write-outcome/);
 });
+
+test('authenticated regular close prioritizes exact source once, then evaluates only with remaining budget',()=>{
+ const f=fixture(),events=[],logs=[],ev={triggerUid:'fixture'},route='runDailyPortfolioClose1900';
+ let now=Date.parse('2026-12-22T19:10:00+09:00'),collectionMs=20_000,publication='JOINT_CASH_EXCLUSIVE';
+ f.ctx.Date=class extends Date{static now(){return now;}};
+ f.ctx.console={info:s=>logs.push(JSON.parse(s)),log:s=>logs.push(JSON.parse(s))};
+ f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(name,e,b){
+  assert.equal(name,route);assert.equal(e,ev);events.push(b.preferCloseSource?'auth':'evaluate');
+  return b.preferCloseSource?{outcome:'SCHEDULED_SOURCE_FIRST',calculationExecuted:false}:{calculationExecuted:true};
+ }});
+ f.ctx._ownerMaintainRollingDomesticPlanGas734_=()=>{events.push('maintain');return {outcome:'ROLLING_CURRENT_SELECTED'};};
+ f.ctx._ownerRunScheduledMarketSourceGas734_=(name,e,manual)=>{assert.equal(name,route);assert.equal(e,ev);assert.equal(manual,undefined);events.push('collect');now+=collectionMs;return {outcome:'SOURCE_COLLECTION_CHECKED',jobs:[{outcome:'SOURCE_ONLY'}]};};
+ f.ctx._ownerPublishRollingMarketGas734_=()=>{events.push('publish');if(publication==='THROW')throw Error('uncertain');return {outcome:publication};};
+ let result=f.ctx[route](ev);
+ assert.deepEqual(events,['auth','maintain','collect','publish','evaluate']);assert.equal(result.calculationExecuted,true);
+ events.length=0;collectionMs=255_000;result=f.ctx[route](ev);
+ assert.deepEqual(events,['auth','maintain','collect']);assert.equal(result.calculationExecuted,false);
+ assert.equal(result.marketSource.rollingPublication.outcome,'SCHEDULED_BUDGET_DEFERRED');
+ events.length=0;collectionMs=20_000;publication='THROW';result=f.ctx[route](ev);
+ assert.deepEqual(events,['auth','maintain','collect','publish']);assert.equal(result.calculationExecuted,false);
+ assert.equal(result.marketSource.rollingPublication.outcome,'ROLLING_PUBLICATION_HELD_OR_UNCERTAIN');
+ events.length=0;
+ f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(){events.push('auth-rejected');throw Error('CONFIRMED_ENTRY_SAVES_PAUSED');}});
+ assert.throws(()=>f.ctx[route](ev),/SAVES_PAUSED/);assert.deepEqual(events,['auth-rejected']);
+ assert.doesNotMatch(JSON.stringify(logs),/uncertain|fixture/);
+});

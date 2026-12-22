@@ -537,3 +537,24 @@ test('persisted joint close drains evaluation after an exact reviewed envelope r
  assert.equal(run().outcome,'ALREADY_VERIFIED');assert.equal(writes,0);assert.equal(calcs,1);
  s=persisted;rowsSha=hash('incorrect rows');assert.throws(run,/IMPACT_READBACK/);assert.equal(s,persisted);
 });
+
+test('regular joint clock commits once and resumes evaluation and readback on later eligible wakes',()=>{
+ const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ v._confirmedInputCanonical_=JSON.stringify;
+ const date='2026-12-21',rowsSha=hash('rows'),j={date,policySha:hash('policy'),reviewSha:hash('review'),evidenceSha:hash('evidence'),controlSha:hash('control'),expectedSource:source,nextSource:next,impacts:[{date,rowsSha}]};
+ let journal=null,liveSource=source,writes=0,calcs=0,left=100000,allow=true,observed=null;
+ const marks=[],io={readJournal:()=>journal,writeJournal:v=>{journal=JSON.parse(JSON.stringify(v));},now:()=>now,
+  inspect:()=>({source:liveSource,singleWriter:true,pending:false,controlSha:j.controlSha}),verifyAdmission:()=>allow,
+  publish:()=>{writes++;liveSource=next;observed={verified:true,source:next,reviewSha:j.reviewSha,publicationSha:hash('pub'),dates:[date]};},
+  inspectCommit:()=>observed,canEvaluate:()=>allow,readImpact:()=>({verified:true,source:next,publicationSha:hash('pub'),checks:[{date,state:calcs?'VERIFIED':'PENDING',...(calcs?{rowsSha}:{})}]}),
+  evaluate:()=>{calcs++;left=0;},budget:{scheduled:true,mayStart:ms=>left>=ms,trace:(a,b)=>marks.push([a,b])}};
+ const run=(intent=j)=>v._runJointScheduledOutcome734_(date,intent,io);
+ assert.equal(run().phase,'JOINT_PUBLICATION');assert.equal(journal,null);assert.equal(writes,0);
+ left=130000;assert.equal(run().outcome,'PERSISTED_EVALUATION_REQUIRED');assert.equal(journal.state,'PERSISTED');assert.equal(writes,1);assert.equal(calcs,0);
+ left=50000;assert.equal(run(null).phase,'JOINT_COMMIT_READBACK');
+ left=80000;assert.equal(run(null).phase,'JOINT_EVALUATION');assert.equal(calcs,0);
+ allow=false;left=130000;assert.equal(run(null).outcome,'COMMITTED_IMPACT_APPROVAL_REQUIRED');allow=true;
+ assert.equal(run(null).phase,'JOINT_EVALUATION_READBACK');assert.equal(calcs,1);assert.equal(journal.state,'PERSISTED');
+ left=130000;assert.equal(run(null).outcome,'VERIFIED_READBACK');assert.equal(writes,1);assert.equal(calcs,1);
+ assert.equal(run(null).outcome,'ALREADY_VERIFIED');assert.equal(writes,1);assert.equal(calcs,1);assert.equal(marks.length,4);
+});
