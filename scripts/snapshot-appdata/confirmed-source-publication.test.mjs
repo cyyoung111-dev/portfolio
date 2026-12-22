@@ -3687,3 +3687,84 @@ test('completed rolling policy can retire only with exact snapshot receipt and r
  props.set(key,JSON.stringify({...terminal,state:'STARTED'}));
  assert.equal(ctx._jointRollingSavedProof734_(env,cfg,date,snapshot,policySha),null);
 });
+
+// The deployed Dec17 overlay and the new rolling module must coexist.
+// Strictly isolated: no provider read, Writer, or real owner records.
+test('integrated dispatcher preserves the separate historical permit contexts and rolling routes',()=>{
+ const held={outcome:'HELD',publicationAuthorized:false},seen=[];
+ const source={sourceGeneration:9,manifestSha:hash('archived source')},now=20;
+ const local=vm.createContext({_confirmedInputCanonical_:canonical,
+  stubManifest:()=>({source}),stubRebind:(...args)=>{seen.push(['legacy',args[8],args[9]]);return null;},
+  stubFinance:()=>null,stubPlain:()=>held,stubRaw:()=>({}),
+  stubYear:(...args)=>{seen.push(['rolling',args[7]?.rolling??false]);return held;}});
+ const text=readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8');
+ vm.runInContext(text+'\n_jointRebindReadPorts734_=stubRebind;_confirmedInputManifest_=stubManifest;'+
+  '_makeConfirmedFinancialCalculator_=stubFinance;_prepareJointScheduledCashCandidate734_=stubPlain;'+
+  '_ownerIndependentMarketGasIo734_=stubRaw;_prepareJointYearEndCashCandidate734_=stubYear;',local);
+ const authority={io:{lock:f=>f(),readCommittedInputs:()=>({}),readState:()=>({rows:[]})}};
+ const run=(p,date='2026-12-17')=>local._prepareJointScheduledLiveCandidate734_({now:()=>now}, {epoch:'fixture'},authority,{},date,{},null,p);
+ const permit={scope:'OWNER_EXACT_DEC17_BACKUP_RECOVERY_734',date:'2026-12-17'};
+ const archive={date:'2026-12-17',expectedSource:source,planRef:{sha:hash('archived plan')},expiresAt:now+10};
+ const manual={exactDec17ArchiveReplay:true,dec17PublicationArchiveRead:archive};
+ assert.equal(run(null).outcome,'HELD');
+ assert.equal(run({exactDec17ArchiveReplay:true,exactDec17BackupRecovery:true,body:permit}).outcome,'HELD');
+ assert.equal(run(manual).outcome,'HELD');
+ assert.equal(run({yearEnd:true,rolling:true,body:{draft:{}}},'2027-01-04').outcome,'HELD');
+ assert.throws(()=>run({...manual,yearEnd:true}),/MANUAL_PUBLICATION_ARCHIVE_READ/);
+ assert.throws(()=>run({...manual,exactDec17BackupRecovery:true}),/MANUAL_PUBLICATION_ARCHIVE_READ/);
+ assert.throws(()=>run({...manual,dec17PublicationArchiveRead:{...archive,expiresAt:now}}),/MANUAL_PUBLICATION_ARCHIVE_READ/);
+ assert.throws(()=>run(manual,'2026-12-18'),/MANUAL_PUBLICATION_ARCHIVE_READ/);
+ assert.deepEqual(seen,[['legacy',false,null],['legacy',true,permit],['legacy',true,archive],['rolling',true]]);
+});
+
+test('integrated joint receipt validation selects exact fresh historical reader and never falls back',()=>{
+ const called=[],cfg={epoch:'fixture'},policyRef={name:'portfolio-owner-fixture-joint-dec17-manual-publication-policy-734-'+hash('p')+'.json',sha:hash('p')};
+ const body={planSha:hash('plan'),backupManifestRef:{sha:hash('backup')},financialArchiveRef:{sha:hash('archive')},expiresAt:1000};
+ const local=vm.createContext({_confirmedInputCanonical_:canonical,stubShape:()=>true,
+  stubOrd:()=>{called.push('ordinary');throw Error('ORDINARY')},stubYear:()=>{called.push('year');throw Error('YEAR')},
+  stubFresh:()=>{called.push('fresh');return {body}},stubEvidence:()=>{throw Error('EVIDENCE_BOUNDARY')}});
+ const text=readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8');
+ vm.runInContext(text+'\n_jointCashRecordShape734_=stubShape;_jointCashPolicy734_=stubOrd;_jointYearEndPolicy734_=stubYear;_readJointCashRecord734_=stubEvidence;',local);
+ const a={lane:'EXACT_DEC17_ARCHIVE_REPLAY_734',date:'2026-12-17',acceptedAt:Date.parse('2026-12-20T01:00:00Z'),policyRef,executionApprovalRef:{sha:hash('approval')},archiveSealRefs:{manifest:body.backupManifestRef,financial:body.financialArchiveRef},planSha:body.planSha};
+ const run=row=>local._verifyJointCashRecord734_({},cfg,{policyApproval:row},false);
+ assert.throws(()=>run(a),/JOINT_CASH_PUBLICATION_PROVENANCE/);
+ local._readDec17FreshManualPolicy734_=local.stubFresh;
+ assert.throws(()=>run({...a,lane:'YEAR_END_734'}),/JOINT_CASH_PUBLICATION_PROVENANCE/);
+ assert.throws(()=>run({...a,archiveSealRefs:{}}),/JOINT_CASH_PUBLICATION_PROVENANCE/);
+ assert.throws(()=>run(a),/EVIDENCE_BOUNDARY/);
+ assert.deepEqual(called,['fresh','fresh']);
+});
+
+test('integrated active replay requires fresh admission and never invokes ordinary or rolling fallback',()=>{
+ const cfg={epoch:'fixture'},policyRef={name:'portfolio-owner-fixture-joint-dec17-manual-publication-policy-734-'+hash('p')+'.json',sha:hash('p')};
+ const approval={lane:'EXACT_DEC17_ARCHIVE_REPLAY_734',date:'2026-12-17',policyRef,executionApprovalRef:{sha:hash('approval')}};
+ const calls=[];
+ const local=vm.createContext({_confirmedInputCanonical_:canonical,stubFresh:()=>{calls.push('fresh');return {body:{archive:'bound'}}},
+  stubVerify:()=>{throw Error('VERIFY_BOUNDARY')},stubCandidate:(...args)=>{calls.push(args[7]);throw Error('CANDIDATE_BOUNDARY')}});
+ const text=readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8');
+ vm.runInContext(text+'\n_prepareJointScheduledLiveCandidate734_=stubCandidate;',local);
+ const ports={ownerIo:{withVerifiedReadFence:f=>f(),openExternalBackup:()=>({}),readBackupPolicy:()=>null}};
+ const run=a=>local._verifyJointCashActiveReplay734_({now:()=>1234},cfg,{}, {},{policyApproval:a},{sha:hash('review')},ports);
+ assert.throws(()=>run(approval),/MANUAL_ARCHIVE_REQUIRED/);
+ local._readDec17FreshManualPolicy734_=local.stubFresh;
+ local._verifyDec17FreshPublicationAdmission734_=local.stubVerify;
+ assert.throws(()=>run({...approval,lane:'YEAR_END_734'}),/MANUAL_ARCHIVE_REQUIRED/);
+ assert.throws(()=>run(approval),/CANDIDATE_BOUNDARY/);
+ assert.deepEqual(JSON.parse(JSON.stringify(calls)),['fresh',{exactDec17ArchiveReplay:true,dec17PublicationArchiveRead:{archive:'bound'}}]);
+});
+
+test('installed owner journal inventory exposes only scoped date keys, never values or writes',()=>{
+ const text=readFileSync(new URL('./confirmed-installed-owner-ports.gs.txt',import.meta.url),'utf8');
+ const fn=text.match(/^function _ownerControlRecordGasEnv1680_\(\)\{[\s\S]*?^}/m)[0];
+ const root='confirmed_install_fixture_joint_market734_',keys=[root+'2026-12-18',root+'2026-12-21',root+'note',root+'2026-12-21-extra','confirmed_install_other_joint_market734_2026-12-22'];
+ let reads=0;
+ const local=vm.createContext({_confirmedInstalledOwnerGasEnv734_:()=>({withScheduledUserLock:()=>{throw Error('NO_LOCK')}}),
+  PropertiesService:{getScriptProperties:()=>({getKeys:()=>{reads++;return keys.slice()},
+   getProperty:()=>{throw Error('NO_VALUES')},setProperty:()=>{throw Error('NO_WRITES')}})},
+  Utilities:{},ScriptApp:{},LockService:{},Drive:{},UrlFetchApp:{}});
+ vm.runInContext(fn,local);
+ const env=local._ownerControlRecordGasEnv1680_();
+ assert.deepEqual(Array.from(env.listJointJournalDates(root)),['2026-12-18','2026-12-21']);
+ assert.throws(()=>env.listJointJournalDates('other'),/JOINT_ROLLING_JOURNAL_PREFIX/);
+ assert.equal(reads,1);
+});

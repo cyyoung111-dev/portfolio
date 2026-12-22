@@ -5163,8 +5163,14 @@ function _verifyJointCashRecord734_(env,cfg,v,active){
  const fail=()=>{throw Error('JOINT_CASH_PUBLICATION_PROVENANCE');};
  const c=_confirmedInputCanonical_,same=(x,y)=>c(x)===c(y),a=v?.policyApproval;
  if(!_jointCashRecordShape734_(v))fail();
- const year=a.lane==='YEAR_END_734',policy=year?_jointYearEndPolicy734_(env,cfg,a.policyRef,a.acceptedAt,active):
+ const year=a.lane==='YEAR_END_734',fresh=a.policyRef?.name?.startsWith('portfolio-owner-'+cfg.epoch+'-joint-dec17-manual-publication-policy-734-')===true;
+ // Preserve exact historical manual-publication provenance in the rolling runtime.
+ // An absent installed manual reader must hold rather than fall back to a generic policy.
+ if(fresh&&(a.lane!=='EXACT_DEC17_ARCHIVE_REPLAY_734'||typeof _readDec17FreshManualPolicy734_!=='function'))fail();
+ const policy=year?_jointYearEndPolicy734_(env,cfg,a.policyRef,a.acceptedAt,active):
+  fresh?_readDec17FreshManualPolicy734_(env,cfg,a.policyRef,a.executionApprovalRef,a.acceptedAt,active):
   _jointCashPolicy734_(env,cfg,a.policyRef,a.acceptedAt,active);
+ if(fresh&&(!policy||!same(a.archiveSealRefs,{manifest:policy.body.backupManifestRef,financial:policy.body.financialArchiveRef})))fail();
  if(!policy||(year?!policy.body.planShas.includes(a.planSha)||a.draftSha!==policy.body.draftSha||
     (a.rollingPolicy===true)!==(policy.rolling===true)||!policy.body.draft.targets.some(t=>t.date===a.date):a.planSha!==policy.body.planSha)||a.date>=new Date(a.acceptedAt+32400000).toISOString().slice(0,10))fail();
  const e=_readJointCashRecord734_(env,cfg,a.jointEvidenceRef,'joint-cash-evidence-734');
@@ -5291,11 +5297,16 @@ function _prepareJointScheduledLiveCandidate734_(env,cfg,a,expected,date,backup,
   verifyCloseoutContinuity:(p,v)=>_readJointCloseoutContinuity734_(env,cfg,p,v),
   calculate:_makeConfirmedFinancialCalculator_()
  };
+ const publication=policy?.dec17PublicationArchiveRead;
+ if(publication!==undefined&&(policy?.yearEnd||policy?.exactDec17ArchiveReplay!==true||
+    policy.exactDec17BackupRecovery===true||date!=='2026-12-17'||
+    !_archivedMarketRecoveryStillApproved734_(env,_confirmedInputManifest_(captured.prior,env.hash).source,date,publication)))
+  throw Error('JOINT_DEC17_MANUAL_PUBLICATION_ARCHIVE_READ');
  if(!policy?.yearEnd){
   const direct=policy?.exactDec17ArchiveReplay===true;
-  // Only the already-validated backup permit can select archived collection evidence.
-  // Legacy exact execution, scheduled and year-end consumers retain the current-plan gate.
-  const archive=direct&&policy?.exactDec17BackupRecovery===true?policy.body:null;
+  // Separate the already-verified backup and fresh manual read contexts.
+  // Neither is inferred from a rolling scheduled policy.
+  const archive=direct?(policy?.exactDec17BackupRecovery===true?policy.body:publication??null):null;
   const fallback=_jointRebindReadPorts734_(env,cfg,a,expected,captured,date,backup,io,direct,archive);
   if(fallback)return _prepareJointScheduledCashCandidate734_(env,cfg,captured.prior,date,backup,
    {...io,exactDec17ArchiveReplay:direct,verifyCloseoutContinuity:fallback.continuity},fallback.domestic,fallback.artifacts);
@@ -5310,19 +5321,33 @@ function _verifyJointCashActiveReplay734_(env,cfg,authority,expected,review,revi
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),a=review.policyApproval;
  const backup=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy()));
  const year=a.lane==='YEAR_END_734',direct=a.lane==='EXACT_DEC17_ARCHIVE_REPLAY_734';
- const policy=year?_jointYearEndPolicy734_(env,cfg,a.policyRef,a.acceptedAt,true):direct?{exactDec17ArchiveReplay:true}:null;
+ const fresh=a.policyRef?.name?.startsWith('portfolio-owner-'+cfg.epoch+'-joint-dec17-manual-publication-policy-734-')===true;
+ if(fresh&&(!direct||typeof _readDec17FreshManualPolicy734_!=='function'||
+    typeof _verifyDec17FreshPublicationAdmission734_!=='function'))throw Error('JOINT_DEC17_MANUAL_ARCHIVE_REQUIRED');
+ const admissionPolicy=fresh?_readDec17FreshManualPolicy734_(env,cfg,a.policyRef,a.executionApprovalRef,env.now(),true):null;
+ const policy=year?_jointYearEndPolicy734_(env,cfg,a.policyRef,a.acceptedAt,true):
+  direct?{exactDec17ArchiveReplay:true,...(fresh?{dec17PublicationArchiveRead:admissionPolicy.body}:{})}:null;
  const p=_prepareJointScheduledLiveCandidate734_(env,cfg,authority,expected,a.date,backup,reviewRef.sha,policy);
  if(p.outcome!==(year?'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED':'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED')||
     year&&(!policy||p.draftSha!==a.draftSha||!_jointYearEndObservation734_(env,policy,p,a.date,a.planSha,cfg))||p.evidenceSha!==a.candidateSha||
     p.impactSha!==a.impactSha||!same(p.nextSource,a.nextSource)||!same(p.data,review.data)||!same(p.evidence,review.evidence)||
     (direct&&(p.continuity?.mode!==a.lane||p.continuity?.proofSha!==a.archiveProofSha)))
   throw Error('JOINT_CASH_ACTIVE_REPLAY');
+ if(fresh&&!p.archiveSupplementPreviewOnly)throw Error('JOINT_DEC17_MANUAL_ARCHIVE_REQUIRED');
  if(p.archiveSupplementPreviewOnly){
   const req={scope:'OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734',mode:'EXECUTE',date:a.date,expectedSource:a.expectedSource,
    controlSha:a.controlSha,policySha:a.policyRef.sha,evidenceSha:a.candidateSha,impactSha:a.impactSha,executionApprovalRef:a.executionApprovalRef};
-  if(!direct||!a.archiveSealRefs||typeof _verifyExactDec17ExternalSealGas734_!=='function'||
-    !_verifyExactDec17ExternalSealGas734_(env,cfg,authority,expected,ports,backup,req,p,a.archiveSealRefs,reviewRef))
-   throw Error('JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE');
+  if(!direct||!a.archiveSealRefs)throw Error('JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE');
+  const freshFence=fn=>ports.ownerIo.withVerifiedReadFence(()=>{
+   const ctl=ports.ownerIo.readOwnerControl();
+   if(ctl.ownerVerified!==true||!ctl.routeActive||!ctl.newWritersOpen||!ctl.legacyExcluded)throw Error('JOINT_DEC17_MANUAL_FENCE');
+   return fn();
+  });
+  const admission=fresh?_verifyDec17FreshPublicationAdmission734_(env,cfg,authority,expected,backup,freshFence,ports.ownerIo,
+   {...req,sealRefs:a.archiveSealRefs},p,admissionPolicy,reviewRef):
+   typeof _verifyExactDec17ExternalSealGas734_==='function'&&
+   _verifyExactDec17ExternalSealGas734_(env,cfg,authority,expected,ports,backup,req,p,a.archiveSealRefs,reviewRef);
+  if(!admission)throw Error('JOINT_DEC17_ARCHIVE_BACKUP_ADMISSION_REQUIRED_NO_WRITE');
  }
  return p;
 }
