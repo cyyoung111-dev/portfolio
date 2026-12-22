@@ -21,13 +21,14 @@ export function build(){
   "  fail('READ_ONLY');\n }\n"+section(resume,' const published=same(start.head.source',' function recheck(action)')+
   " fail('READ_ONLY');\n}";
  const ports=section(joint,'function _archiveDayJointPorts734_', ' let locked=false')+
-  ' const authority=_makeConfirmedInputAuthority_(port,cfg);\n'+
+  ' const locked=false,authority=_makeConfirmedInputAuthority_(port,cfg);\n'+
   section(joint,' const key=', ' function publishSnapshotLocked')+
   ' return {store:authority.io,readJoint,assertSettled:()=>{if(port.getPending()!==null)fail("UNRESOLVED");},inspectAuthority:inspect};\n}';
- const owner=fn('_runConfirmedArchivedDecember18_734_').replace("!['preview','preflight','publish','save'].includes(stage)","stage!=='preflight'");
+ const owner=fn('_runConfirmedArchivedDay734_').replace("!['preview','preflight','backup-review','publish','save'].includes(stage)","stage!=='preflight'");
  const source=`function ownerInspectArchivedClose734ReadOnly(){
  if(arguments.length)throw Error('ARCHIVE_ARGUMENTS');
  ${fn('_archiveDayCandidate734_')}
+ ${fn('_verifyArchiveBackup734_')}
  ${fn('_replayArchiveKbOriginal734_')}
  ${fn('_archiveKbOriginalBinding734_',read('portable-backup'))}
  ${preflight}
@@ -41,8 +42,8 @@ export function build(){
   getPending:original.getPending,readObject:original.readObject,setHead:deny,setPending:deny,createObject:deny};
  const raw=_ownerIndependentMarketGasIo734_(env,{session:deny,krxReleased:deny});
  const retained={readPrivateRaw:raw.readPrivateRaw,hashBytes:raw.hashBytes,decodeRaw:raw.decodeRaw};
- const result=_runConfirmedArchivedDecember18_734_(env,ports,port,retained,
-  {hashBytes:raw.hashBytes,decodeRaw:s=>Utilities.base64Decode(s)},'preflight');
+ const result=_runConfirmedArchivedDay734_(env,ports,port,retained,
+  {hashBytes:raw.hashBytes,decodeRaw:s=>Utilities.base64Decode(s)},'2026-12-18','preflight');
  if(!['READY','INPUT_COMMITTED','ALREADY_SAVED'].includes(result?.status))deny();
  const summary={kind:'CONFIRMED_ARCHIVE_PREFLIGHT',date:'2026-12-18',status:result.status};
  console.info(JSON.stringify(summary));

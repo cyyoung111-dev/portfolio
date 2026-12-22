@@ -83,7 +83,7 @@ function setup(edit=()=>{}){
   const authority=ctx._makeConfirmedInputAuthority_({hash,bytes:s=>s.length,lock:fn=>fn(),getPending:()=>null,
    getHead:()=>current,readObject:r=>objects[r.id],createObject:deny,setPending:deny,setHead:deny},{epoch,maxObjectBytes:1000000});
   const archive=authority.exportBackup(seed,current),sha=archive.archiveSha;
-  io.fixtureStore={objects,current};
+  io.fixtureStore={objects,current,seed};
   io.archiveRef={id:sha,sha,name:'portfolio-backup-'+epoch+'-'+sha+'.json'};
   io.backup={read:()=>({name:io.archiveRef.name,text:JSON.stringify(archive)})};
  }
@@ -301,7 +301,7 @@ function installedArchiveFixture(){
  const ref=f.pins[key];
  f.pins[key]=f.put('archive-day-save-734',{...JSON.parse(f.files[ref.id].text),controlSha:hash('control')});
  const settings={...cfg,maxObjectBytes:1000000};
- let lease=false,legacyExcluded=true,link=null,controlSha=hash('control'),backupReads=0,writesOpen=true;
+ let lease=false,legacyExcluded=true,link=null,controlSha=hash('control'),backupReads=0,backupLookups=0,backupFound=true,writesOpen=true;
  f.pins.control_ref={sha:controlSha};
  const assertLease=()=>assert.equal(lease,true);
  const ownerIo={
@@ -309,16 +309,16 @@ function installedArchiveFixture(){
   readOwnerControl(){assertLease();return {ownerVerified:true,epoch:cfg.epoch,projectId:cfg.projectId,
    packageSha:cfg.packageSha,purpose:'CONFIRMED_PRODUCTION',routeActive:true,newWritersOpen:writesOpen,legacyExcluded};},
   readLinkedPublication(){assertLease();return link;},
-  readBackupPolicy(){assertLease();return {folderId:'verified-owner-folder'};},
+  readBackupPolicy(){assertLease();return {folderId:'verified-owner-folder',seed:f.io.fixtureStore.seed};},
   openExternalBackup(policy){
    assertLease();assert.equal(policy.folderId,'verified-owner-folder');
-   return {read(ref,verifyVersion){assertLease();assert.equal(verifyVersion,true);assert.equal(ref.sha,f.io.archiveRef.sha);
+   return {findFinancialArchive(epoch,sha){assertLease();assert.equal(epoch,cfg.epoch);assert.equal(sha,f.io.archiveRef.sha);backupLookups++;return backupFound?f.io.archiveRef:null;},read(ref,verifyVersion){assertLease();assert.equal(verifyVersion,true);assert.equal(ref.sha,f.io.archiveRef.sha);
     backupReads++;return f.io.backup.read(ref);},create(){assert.fail('No create on backup port');}};
   }
  };
  const ports={cfg:settings,ownerIo,operatingIo:{readOwnerCredential(){assertLease();return credential;}}};
  const run=stage=>ctx._runConfirmedArchivedDecember18_734_(f.env,ports,f.port,f.io.raw,f.io.codec,stage);
- return {...f,ports,run,reads:()=>backupReads,block:()=>{legacyExcluded=false;},
+ return {...f,ports,run,reads:()=>backupReads,lookups:()=>backupLookups,missingBackup:()=>{backupFound=false;},block:()=>{legacyExcluded=false;},
   renew:()=>{controlSha=hash('renewed-control');f.pins.control_ref={sha:controlSha};},
   link:()=>{link={expectedSource:{sourceGeneration:f.port.getHead().input.seq}};},
   pause:()=>{writesOpen=false;}};
@@ -359,7 +359,7 @@ test('installed path blocks paused, unfenced, linked, or changed owner control b
 import {build as buildReadOnly} from './build-archive-preflight-734.mjs';
 test('one private editor declaration reads without replacing production or admitting writes',()=>{
  const source=buildReadOnly(),outputs=[];
- assert.equal(hash(source),'ab02a648da7262433bb349bd7a4c2bc9b2da0b65ce6fbd33d5e1336c1bb22d0b');
+ assert.equal(hash(source),'524c289bf3c18dc80353067a7a94726ca612dd2a7513f8261be2491ee708c181');
  const isolated=vm.createContext({console:{info:s=>outputs.push(JSON.parse(s))},Utilities:{base64Decode:s=>Buffer.from(s,'base64')}});
  for(const name of ['confirmed-input-manifest','confirmed-input-authority','confirmed-portable-backup',
   'independent-writer-gate','confirmed-financial-calculator','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-source-publication'])
@@ -698,4 +698,54 @@ test('archive linkage binds the dual KB original reference without authorizing a
  assert.equal(f.run('preview').status,'CANDIDATE');
  assert.throws(()=>f.run('preflight'),/RESTORE/);
  assert.equal(f.events.length,0);
+});
+
+test('common dated archive entry matches exact independently retained financial backup without writing or issuing an approval',()=>{
+ const f=installedArchiveFixture(),before=structuredClone(f.pins);
+ const run=(d,stage)=>ctx._runConfirmedArchivedDay734_(f.env,f.ports,f.port,f.io.raw,f.io.codec,d,stage);
+ delete f.pins['archive_day_'+date+'_restore'];
+ const prior=structuredClone(f.pins),matched=run(date,'backup-review');
+ assert.equal(matched.status,'BACKUP_MATCHED');assert.equal(matched.publicationAuthorized,false);
+ assert.equal(matched.archiveRef.sha,f.io.archiveRef.sha);assert.equal(matched.readbackVerified,true);
+ assert.deepEqual(matched.proof,matched.restored);assert.equal(f.lookups(),1);assert.equal(f.reads(),1);
+ assert.deepEqual(f.pins,prior);assert.equal(f.events.length,0);assert.equal(f.port.getPending(),null);
+ assert.throws(()=>run(date,'publish'),/MISSING/);assert.equal(f.events.length,0);
+ assert.throws(()=>run('2026-12-16','backup-review'),/EVIDENCE_LINK_MISSING/);
+ assert.throws(()=>run('2026-12-17','publish'),/DEC17_COMPLETED/);assert.throws(()=>run('2026-12-17','save'),/DEC17_COMPLETED/);
+ for(const bad of ['2026-12-19','2026-12-21','2026-02-30','lol'])assert.throws(()=>run(bad,'backup-review'),/ARCHIVE_OWNER_DATE/);
+ f.missingBackup();const missing=run(date,'backup-review');assert.equal(missing.status,'BACKUP_REQUIRED');
+ assert.equal(missing.expectedArchiveSha,f.io.archiveRef.sha);assert.equal(missing.publicationAuthorized,false);
+ assert.equal(f.reads(),1);assert.equal(f.events.length,0);assert.deepEqual(f.pins,prior);
+});
+test('matching backup review rejects a damaged independent file and never creates an alternative',()=>{
+ const f=installedArchiveFixture();const read=f.io.backup.read;
+ f.io.backup.read=ref=>({name:ref.name,text:read(ref).text.replace('"schema":1','"schema":9')});
+ assert.throws(()=>f.run('backup-review'),/ARCHIVE_HASH/);assert.equal(f.events.length,0);assert.equal(f.port.getPending(),null);
+});
+test('an older archive receipt only permits another date after its exact snapshot and journal are verified',()=>{
+ const f=installedArchiveFixture();const next='2026-12-21';
+ const later=()=>ctx._archiveDayJointPorts734_(f.env,f.ports.cfg,next,f.port,()=>({singleWriter:true,controlSha:hash('control')}));
+ assert.equal(f.run('publish').status,'INPUT_COMMITTED');
+ assert.throws(()=>later().readJoint(next),/OTHER_DAY/);
+ assert.equal(f.run('save').status,'PERSISTED');
+ assert.equal(later().readJoint(next),null);
+ assert.equal(f.run('save').status,'ALREADY_SAVED');
+ assert.equal(f.events.length,2);
+});
+test('next date can atomically replace only the completed earlier archive receipt, keeping its snapshot journal',()=>{
+ const f=installedArchiveFixture();f.run('publish');f.run('save');const previous=f.port.getHead(),next='2026-12-21';
+ const authority=ctx._makeConfirmedInputAuthority_(f.port,f.ports.cfg);
+ const prior=authority.io.lock(()=>authority.io.readCommittedInputs()),oldSnapshot=authority.io.lock(()=>authority.io.readState());
+ const evidence=structuredClone(prior.inputs);const r=evidence.closingPrices.data[0];
+ evidence.closingPrices.data.push([next,r[1],r[2],124,'','NH_CLOSE']);
+ evidence.closingPrices.contentSha=sha(evidence.closingPrices.data);evidence.closingPrices.asOf=next;
+ evidence.closingPrices.marketDates.KRX=next;evidence.closingPrices.revision='next-fixture';
+ const nextBundle=ctx._prepareConfirmedSourcePublication_(Object.fromEntries(Object.entries(evidence).map(([k,v])=>[k,v.data])),evidence,prior,hash);
+ const binding={date:next,base:nextBundle.expected,source:nextBundle.source,controlSha:hash('control'),archiveSha:hash('next fixture'),rowsSha:hash('not yet saved')};
+ const ports=ctx._archiveDayJointPorts734_(f.env,f.ports.cfg,next,f.port,()=>({singleWriter:true,controlSha:hash('control')}));
+ assert.equal(ports.readJoint(next),null);
+ ports.store.lock(()=>ports.publishJointLocked(nextBundle.bundle,binding,()=>{}));
+ assert.equal(sha(ports.readJoint(next)),sha(binding));assert.notEqual(f.port.getHead().input.sha,previous.input.sha);
+ assert.deepEqual(authority.io.lock(()=>authority.io.readState()),oldSnapshot);
+ assert.equal(f.port.getPending(),null);assert.equal(f.events.length,3);
 });

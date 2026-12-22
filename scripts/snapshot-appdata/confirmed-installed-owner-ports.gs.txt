@@ -619,6 +619,21 @@ function _confirmedInstalledOwnerGasEnv734_(){
    if(version!==null&&verifyFile(ref).version!==version)throw Error('CONFIRMED_BACKUP_VERSION_DRIFT');
    return {name:ref.name,text,version};
   }
+  // Pure exact-name lookup in the verified private backup folder. This can
+  // never create a missing archive or enumerate unrelated financial files.
+  function findFinancialArchive(epoch,sha){
+   if(!/^[A-Za-z0-9_-]{12,80}$/.test(epoch||'')||!/^[a-f0-9]{64}$/.test(sha||''))throw Error('CONFIRMED_BACKUP_NAME');
+   const name='portfolio-backup-'+epoch+'-'+sha+'.json';
+   verifyFolder();
+   const q="'"+id+"' in parents and name = '"+name+"' and trashed = false";
+   const page=JSON.parse(get('/drive/v3/files?spaces=drive&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name)&q='+encodeURIComponent(q)));
+   if(page.incompleteSearch||page.nextPageToken||!Array.isArray(page.files)||page.files.length>1)throw Error('CONFIRMED_BACKUP_AMBIGUOUS');
+   if(!page.files.length)return null;
+   const ref={id:page.files[0].id,name,sha};
+   if(page.files[0].name!==name)throw Error('CONFIRMED_BACKUP_REFERENCE');
+   verifyFile(ref);
+   return ref;
+  }
   function verifyEvidenceVersions(items){
    if(!Array.isArray(items)||!items.length||items.length>89)return false;
    const names=new Set(),ids=new Set();
@@ -703,7 +718,7 @@ function _confirmedInstalledOwnerGasEnv734_(){
    if(stored.text!==text)throw Error('CONFIRMED_BACKUP_EXTERNAL_READBACK');
    return {ref,stored};
   }
-  return {read,create:(name,text)=>put(name,text,false).ref,createVerified:(name,text)=>put(name,text,true),createVersionedEvidence:(name,text)=>put(name,text,true,true),prepareExistingEvidence,verifyEvidenceVersions};
+  return {read,findFinancialArchive,create:(name,text)=>put(name,text,false).ref,createVerified:(name,text)=>put(name,text,true),createVersionedEvidence:(name,text)=>put(name,text,true,true),prepareExistingEvidence,verifyEvidenceVersions};
  }
  const receiptName=name=>typeof name==='string'&&/^portfolio-owner-[A-Za-z0-9_-]{12,80}-nav-mutation-issued-[a-f0-9]{64}\.json$/.test(name);
  return {

@@ -314,10 +314,12 @@ test('external backup port reads new and reused media once and never overwrites 
   throw Error('unexpected GET');
  },call(method){assert.equal(method,'post');posts++;record='exact';return JSON.stringify({id,name});}});
  const open=vm.runInContext(src.slice(start,end)+'\nopenExternalBackup',sc),store=open({folderId:folder});
+ assert.equal(store.findFinancialArchive('fixture-epoch',hash('x')),null);assert.equal(posts,0);assert.equal(media,0);
  assert.equal(store.createVerified(name,'exact').stored.text,'exact');assert.equal(posts,1);assert.equal(media,1);
+ const found=store.findFinancialArchive('fixture-epoch',hash('x'));assert.equal(found.id,id);assert.equal(found.name,name);assert.equal(found.sha,hash('x'));assert.equal(media,1);assert.equal(posts,1);
  assert.equal(store.createVerified(name,'exact').stored.text,'exact');assert.equal(posts,1);assert.equal(media,2);
  assert.throws(()=>store.createVerified(name,'different'),/BACKUP_CONFLICT/);assert.equal(posts,1);assert.equal(media,3);
- shared=true;assert.throws(()=>store.createVerified(name,'exact'),/BACKUP_FILE_UNVERIFIED/);assert.equal(media,3);
+ shared=true;assert.throws(()=>store.findFinancialArchive('fixture-epoch',hash('x')),/BACKUP_FILE_UNVERIFIED/);assert.throws(()=>store.createVerified(name,'exact'),/BACKUP_FILE_UNVERIFIED/);assert.equal(media,3);
 });
 test('supplement uses combined actual readback without second download or fallback after uncertainty',()=>{
  const f=evidenceFixture(),base=f.store;
