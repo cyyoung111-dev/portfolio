@@ -1183,14 +1183,14 @@ test('backup resolves exact superseded receipt from captured pins before expensi
 
 test('source-first signal requires the real evening clock and verified operating control',()=>{
  const c=vm.createContext({});
- const name='runDailyPortfolioClose1900',other='runPendingTradeSnapshotRebuild';
+ const name='runDailyPortfolioClose1900',other='runPendingTradeSnapshotRebuild',nav='runPortfolioMorningKrxBackfill0845',fx='runPortfolioCloseBackfill2210';
  vm.runInContext(['confirmed-input-manifest','trigger-binding','confirmed-operating-entry'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n')+
-  '\nconst CONFIRMED_PORTFOLIO_HANDLER_ROLE_={runDailyPortfolioClose1900:"CALCULATE_TARGET",runPendingTradeSnapshotRebuild:"CALCULATE_IMPACT_DATE"};',c);
+  '\nconst CONFIRMED_PORTFOLIO_HANDLER_ROLE_={runDailyPortfolioClose1900:"CALCULATE_TARGET",runPendingTradeSnapshotRebuild:"CALCULATE_IMPACT_DATE",runPortfolioMorningKrxBackfill0845:"CALCULATE_PENDING_KRX_DATE",runPortfolioCloseBackfill2210:"CALCULATE_PENDING_KRX_DATE"};',c);
  let reads=0,writes=0,open=true;
- const cfg={epoch:'epoch',release:hash('release'),identity:'fixture',triggers:{[name]:{uid:'123',eventType:'CLOCK'},[other]:{uid:'456',eventType:'CLOCK'}}};
+ const cfg={epoch:'epoch',release:hash('release'),identity:'fixture',triggers:{[name]:{uid:'123',eventType:'CLOCK'},[other]:{uid:'456',eventType:'CLOCK'},[nav]:{uid:'789',eventType:'CLOCK'},[fx]:{uid:'012',eventType:'CLOCK'}}};
  const runtime={readForDevice:()=>{reads++;throw Error('READ_NOT_EXPECTED');},runForDevice(){writes++;},runForHandler(){writes++;}};
  const io={withExecutionLease:fn=>fn(),readControl:()=>({mode:'CONFIRMED',epoch:cfg.epoch,release:cfg.release,writesOpen:open,legacyWriteDisabled:true,activeLegacyWriters:0}),
-  readOwnerCredential:()=> 'fixture',listOwnerTriggers:()=>[{uid:'123',handler:name,eventType:'CLOCK',source:''},{uid:'456',handler:other,eventType:'CLOCK',source:''}],
+  readOwnerCredential:()=> 'fixture',listOwnerTriggers:()=>[{uid:'123',handler:name,eventType:'CLOCK',source:''},{uid:'456',handler:other,eventType:'CLOCK',source:''},{uid:'789',handler:nav,eventType:'CLOCK',source:''},{uid:'012',handler:fx,eventType:'CLOCK',source:''}],
   now:()=>1000,hash,runNonce:()=> 'nonce',handleObservation(){},resolveTarget(){throw Error('NO_TARGET');}};
  const entry=c._makeConfirmedOperatingEntry_(runtime,cfg,io),budget={preferCloseSource:true,mayStart:()=>true};
  assert.equal(entry.handleTrigger(name,{triggerUid:'123'},budget).outcome,'SCHEDULED_SOURCE_FIRST');
@@ -1199,4 +1199,16 @@ test('source-first signal requires the real evening clock and verified operating
  open=false;assert.throws(()=>entry.handleTrigger(name,{triggerUid:'123'},budget),/SAVES_PAUSED/);open=true;
  assert.throws(()=>entry.handleTrigger(other,{triggerUid:'456'},budget),/READ_NOT_EXPECTED/);
  assert.equal(reads,1);assert.equal(writes,0);
+ const recoveryBudget={preferDependency:'JOINT_RECOVERY',mayStart:()=>true};
+ assert.equal(entry.handleTrigger(other,{triggerUid:'456'},recoveryBudget).outcome,'SCHEDULED_DEPENDENCY_FIRST');
+ for(const [route,uid,priority] of [[nav,'789','NAV'],[fx,'012','FX']]){
+  const b={preferDependency:priority,mayStart:()=>true};
+  assert.equal(entry.handleTrigger(route,{triggerUid:uid},b).dependency,priority);
+  assert.throws(()=>entry.handleTrigger(route,{triggerUid:'456'},b),/SNAPSHOT_TRIGGER_NOT_REGISTERED/);
+ }
+ assert.equal(reads,1);assert.equal(writes,0);
+ assert.throws(()=>entry.handleTrigger(other,{triggerUid:'123'},recoveryBudget),/SNAPSHOT_TRIGGER_NOT_REGISTERED/);
+ open=false;assert.throws(()=>entry.handleTrigger(other,{triggerUid:'456'},recoveryBudget),/SAVES_PAUSED/);open=true;
+ assert.throws(()=>entry.handleTrigger(name,{triggerUid:'123'},recoveryBudget),/READ_NOT_EXPECTED/);
+ assert.equal(reads,2);assert.equal(writes,0);
 });

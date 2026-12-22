@@ -290,6 +290,11 @@ test('rolling KMB clock uses a single authenticated call and does not silently r
  assert.equal(run().outcome,'FX_NO_POLICY');h.pin();
  h.setNow('2026-12-20T22:10:00+09:00');assert.equal(run().outcome,'FX_CLOSED');assert.deepEqual(calls,[]);
  h.setNow('2026-12-21T22:10:00+09:00');assert.equal(run().rollingFxPublication.outcome,'ROLLING_KMB_PERSISTED');assert.deepEqual(calls,['clock','collect','publish']);
+ const journal=s._dec18JournalKey734_(cfg,'2026-12-21',h.body.handler);
+ env.set(journal,JSON.stringify({state:'STARTED'}));calls.length=0;
+ assert.equal(run().outcome,'FX_RECOVERY_REQUIRED');assert.deepEqual(calls,['clock']);
+ env.set(journal,JSON.stringify({state:'PERSISTED'}));calls.length=0;
+ assert.equal(run().outcome,'FX_ALREADY_ATTEMPTED');assert.deepEqual(calls,['clock']);
  calls.length=0;h.setNow('2027-01-04T22:10:00+09:00');assert.equal(run().outcome,'FX_METHOD_UNVERIFIED');assert.deepEqual(calls,[]);
 });
 

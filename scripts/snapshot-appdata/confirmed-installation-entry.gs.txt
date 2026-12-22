@@ -282,7 +282,12 @@ function _confirmedInstalledTrigger_(name,e){
   try{console.info(JSON.stringify({kind:'CONFIRMED_CLOCK_PHASE',handler:name,runDay,phase,status,elapsedMs:Date.now()-started}));}
   catch(_){/* Diagnostics do not affect authorization or state. */}
  };
- const budget={mayStart,trace,preferCloseSource:name==='runDailyPortfolioClose1900'&&runDay>='2026-12-19'&&typeof _ownerRunScheduledMarketSourceGas734_==='function'};
+ const priority=runDay>='2026-12-19'?({
+  runPortfolioMorningKrxBackfill0845:typeof _ownerRunScheduledMarketSourceGas734_==='function'?'NAV':null,
+  runPortfolioCloseBackfill2210:typeof _ownerRunScheduledKmbFxGas734_==='function'?'FX':null,
+  runPendingTradeSnapshotRebuild:typeof _ownerExecuteJointScheduledCashGas734_==='function'?'JOINT_RECOVERY':null
+ })[name]||null:null;
+ const budget={mayStart,trace,preferDependency:priority,preferCloseSource:name==='runDailyPortfolioClose1900'&&runDay>='2026-12-19'&&typeof _ownerRunScheduledMarketSourceGas734_==='function'};
  const held=phase=>({outcome:'SCHEDULED_BUDGET_DEFERRED',phase});
  const phase=(label,minimum,fn)=>{
   if(!mayStart(minimum)){trace(label,'DEFERRED');return held(label);}
@@ -303,7 +308,7 @@ function _confirmedInstalledTrigger_(name,e){
     'PILOT_NOT_APPLICABLE PILOT_NO_POLICY PILOT_NOT_READY PILOT_PRIOR_BATCH_UNVERIFIED PILOT_ADMISSION_HELD PILOT_ALREADY_ATTEMPTED PILOT_BATCH_HELD PILOT_PERSISTED PILOT_VERIFIED_UNCHANGED PILOT_NO_VERIFIED_CHANGE PILOT_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_NOT_APPLICABLE ROLLING_NOT_READY ROLLING_ADMISSION_HELD ROLLING_ALREADY_ATTEMPTED ROLLING_BATCH_HELD ROLLING_BATCH_INCOMPLETE ROLLING_PERSISTED ROLLING_VERIFIED_UNCHANGED ROLLING_RECEIPT_MISMATCH ROLLING_CONSUMER_UNBOUND ROLLING_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_PLAN_NOT_CONFIGURED ROLLING_CURRENT_SELECTED ROLLING_SUCCESSOR_NOT_CONFIGURED ROLLING_SUCCESSOR_STAGED ROLLING_ACTIVATION_NOT_CONFIGURED ROLLING_AWAITING_PILOT_TRANSITION ROLLING_TRANSITION_HELD_OR_UNCERTAIN ROLLING_TRANSITION_UNCERTAIN SELECTED_READBACK '+
-    'SCHEDULED_BUDGET_DEFERRED SCHEDULED_SOURCE_FIRST PERSISTED_EVALUATION_REQUIRED EVALUATION_INVOKED_VERIFY_REQUIRED COMMITTED_IMPACT_APPROVAL_REQUIRED PLAN_APPROVAL_NOT_CONFIGURED POLICY_NOT_CONFIGURED POLICY_EXPIRED POLICY_REVOKED CALENDAR_NOT_CONFIGURED ACTIVATION_NOT_CONFIGURED ALREADY_SELECTED NOT_ELIGIBLE CURRENT_PLAN_NOT_EXPIRED '+
+    'SCHEDULED_BUDGET_DEFERRED SCHEDULED_SOURCE_FIRST SCHEDULED_DEPENDENCY_FIRST SCHEDULED_DEPENDENCY_HELD PERSISTED_EVALUATION_REQUIRED EVALUATION_INVOKED_VERIFY_REQUIRED COMMITTED_IMPACT_APPROVAL_REQUIRED PLAN_APPROVAL_NOT_CONFIGURED POLICY_NOT_CONFIGURED POLICY_EXPIRED POLICY_REVOKED CALENDAR_NOT_CONFIGURED ACTIVATION_NOT_CONFIGURED ALREADY_SELECTED NOT_ELIGIBLE CURRENT_PLAN_NOT_EXPIRED '+
     'TRANSITION_VERIFIED TRANSITION_POINTER_RECOVERED TRANSITION_ALREADY_VERIFIED TRANSITION_BATCHES_PENDING TRANSITION_IMPACT_UNVERIFIED TRANSITION_MARKER_HELD TRANSITION_NOT_DUE TRANSITION_NOT_REQUIRED TRANSITION_HELD '+
     'ROLLING_IMPACT_VERIFIED_READBACK ROLLING_IMPACT_ALREADY_VERIFIED ROLLING_IMPACT_HELD ROLLING_IMPACT_NOT_APPLICABLE ROLLING_IMPACT_NOT_CURRENT_PUBLICATION ROLLING_IMPACT_JOURNAL_MISSING ROLLING_IMPACT_SUPERSEDED '+
     'FX_NOT_APPLICABLE FX_NO_POLICY FX_METHOD_UNVERIFIED FX_POLICY_UNVERIFIED FX_CONFIG_UNVERIFIED FX_DATE_PROOF_REQUIRED FX_CLOSED FX_RECOVERY_REQUIRED FX_ALREADY_ATTEMPTED FX_WAIT_DOMESTIC_TRANSITION FX_ADMISSION_HELD FX_HISTORICAL_REVIEW_REQUIRED FX_IMPACT_REVIEW_REQUIRED FX_TARGET_NOT_REQUIRED FX_HELD_OR_UNCERTAIN '+
@@ -389,7 +394,7 @@ function _confirmedInstalledTrigger_(name,e){
   if(!['runPortfolioMorningKrxBackfill0845','runPendingTradeSnapshotRebuild'].includes(name)||typeof _ownerExecuteJointScheduledCashGas734_!=='function')return null;
   let kmbMorning=null;
   try{
-   kmbMorning=typeof _ownerCollectJointMorningKmbGas734_==='function'?phase('JOINT_KMB',75000,()=>_ownerCollectJointMorningKmbGas734_(name,e)):null;
+   kmbMorning=name==='runPortfolioMorningKrxBackfill0845'&&typeof _ownerCollectJointMorningKmbGas734_==='function'?phase('JOINT_KMB',75000,()=>_ownerCollectJointMorningKmbGas734_(name,e)):null;
    if(kmbMorning?.outcome==='SCHEDULED_BUDGET_DEFERRED')return kmbMorning;
   }catch(err){
    return {outcome:'JOINT_CASH_HELD_OR_UNCERTAIN',failureStage:'KMB_COLLECTION',failureCode:_confirmedScheduledJointFailure734_(err)};
@@ -456,14 +461,56 @@ function _confirmedInstalledTrigger_(name,e){
    audit(follow?.outcome==='SCHEDULED_BUDGET_DEFERRED'?'DEFERRED':'RETURNED',final);return final;
   }catch(err){audit('FAILED',out);throw err;}
  }
+ // These are only preflight signals from the authenticated registered clock.
+ // Keep every original handler/event and policy. In particular the hourly
+ // joint entry still recovers only its existing journal; it cannot originate
+ // a new publication under an exact-committed-impact recovery policy.
+ let first=null;
+ if(result?.outcome==='SCHEDULED_DEPENDENCY_FIRST'&&priority&&result.dependency===priority){
+  first={};
+  const stop=(status='DEFERRED')=>{const out={...result,...first,outcome:status==='DEFERRED'?'SCHEDULED_BUDGET_DEFERRED':'SCHEDULED_DEPENDENCY_HELD'};audit(status,out);return out;};
+  const marketUncertain=market=>['SOURCE_COLLECTION_UNVERIFIED','SOURCE_COLLECTION_PARTIAL_UNVERIFIED',
+   'SCHEDULED_BUDGET_DEFERRED','ROLLING_TRANSITION_UNCERTAIN'].includes(market?.outcome)||
+   ['SCHEDULED_BUDGET_DEFERRED','ROLLING_PUBLICATION_HELD_OR_UNCERTAIN','ROLLING_BATCH_INCOMPLETE',
+    'ROLLING_RECEIPT_MISMATCH','ROLLING_BATCH_HELD'].includes(market?.rollingPublication?.outcome);
+  if(priority==='FX'){
+   first.kmbSource=kmb();
+   const fxPublication=first.kmbSource?.rollingFxPublication??first.kmbSource?.pilotPublication;
+   if(['SCHEDULED_BUDGET_DEFERRED','FX_HELD_OR_UNCERTAIN','FX_RECOVERY_REQUIRED'].includes(first.kmbSource?.outcome)||
+      ['FX_RECOVERY_REQUIRED','FX_HELD_OR_UNCERTAIN','PILOT_PUBLICATION_HELD_OR_UNCERTAIN'].includes(fxPublication?.outcome)||
+      fxPublication?.state==='STARTED')return stop('DEPENDENCY_HELD');
+  }
+  if(priority==='NAV'||priority==='FX'){
+   first.rollingPlanMaintenance=maintain();
+   if(collect){first.marketSource=canCollect(first.rollingPlanMaintenance)?source():blockedSource(first.rollingPlanMaintenance);
+    if(marketUncertain(first.marketSource))return stop('DEPENDENCY_HELD');}
+  }
+  if(priority==='NAV'||priority==='JOINT_RECOVERY'){
+   first.jointPublication=jointPublication();
+   // A verified stored joint receipt already covers the calculation. A
+   // nonterminal or uncertain journal must be reconciled by its own lane,
+   // never by a generic evaluation or second financial Writer.
+   const outcome=first.jointPublication?.outcome;
+   if(outcome==='VERIFIED_READBACK'){
+    const out={...result,...first,outcome:'VERIFIED_READBACK',calculationExecuted:true};audit('RETURNED',out);return out;
+   }
+   if(outcome&&!['ALREADY_VERIFIED','JOINT_CASH_SUCCESSOR_REQUIRED','JOINT_CASH_AWAITING_APPROVED_NAV_DATE',
+    'JOINT_CASH_EVIDENCE_HELD','JOINT_CASH_WAIT_PREVIOUS_IMPACT'].includes(outcome))return stop('DEPENDENCY_HELD');
+  }
+  budget.preferDependency=null;
+  if(!mayStart(90000)){trace('EVALUATION_AFTER_DEPENDENCY','DEFERRED');return stop();}
+  try{result=phase('EVALUATION_AFTER_DEPENDENCY',90000,()=>_confirmedInstalledEntry_().handleTrigger(name,e,budget));}
+  catch(err){audit('FAILED',first);throw err;}
+ }
  // An unstarted/queued calculation may continue through the existing
  // receipts and hourly clock. Do not start downstream work after this
  // invocation ran out of budget; there is no replacement writer or trigger.
  if(result?.outcome==='SCHEDULED_BUDGET_DEFERRED'){
-  audit('DEFERRED',null);return result;
+  const deferred=first?{...result,...first}:result;audit('DEFERRED',first);return deferred;
  }
- const m=maintain();
- let out=collect?{...result,marketSource:canCollect(m)?source():blockedSource(m)}:result;
+ const m=first&&Object.prototype.hasOwnProperty.call(first,'rollingPlanMaintenance')?first.rollingPlanMaintenance:maintain();
+ let out=first?{...result,...first}:result;
+ if(collect&&!(first&&Object.prototype.hasOwnProperty.call(first,'marketSource')))out={...out,marketSource:canCollect(m)?source():blockedSource(m)};
  if(m!==null)out={...out,rollingPlanMaintenance:m};
  if(result?.publicationImpact?.completed===true&&typeof _ownerConfirmRollingImpactGas734_==='function'){
   try{out={...out,rollingImpactReadback:phase('STORED_IMPACT_READBACK',60000,()=>_ownerConfirmRollingImpactGas734_(name,e,result))};}
@@ -474,9 +521,9 @@ function _confirmedInstalledTrigger_(name,e){
   try{out={...out,pilotPlanTransition:phase('PILOT_TRANSITION',45000,()=>_ownerAdvanceDec18PlanGas734_())};}
   catch(err){out={...out,pilotPlanTransition:{outcome:'TRANSITION_HELD',reason:String(err?.message||'UNKNOWN')}};}
  }
- const fx=kmb();
+ const fx=first&&Object.prototype.hasOwnProperty.call(first,'kmbSource')?null:kmb();
  const withFx=fx===null?out:{...out,kmbSource:fx};
- const pub=jointPublication(),j=pub===null?joint():null,final=pub!==null?{...withFx,jointPublication:pub}:j===null?withFx:{...withFx,jointEvidence:j};
+ const pub=first&&Object.prototype.hasOwnProperty.call(first,'jointPublication')?first.jointPublication:jointPublication(),j=pub===null?joint():null,final=pub!==null?{...withFx,jointPublication:pub}:j===null?withFx:{...withFx,jointEvidence:j};
  audit('RETURNED',final);
  return final;
 }

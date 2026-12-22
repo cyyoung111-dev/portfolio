@@ -549,7 +549,13 @@ function _ownerRunScheduledKmbFxGas734_(handler,event){
   if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)throw Error('DEC18_KMB_PAUSED');
   _confirmExistingSnapshotTrigger_(cfg,event,handler,{listOwnerTriggers:owner.operatingIo.listOwnerTriggers,
    now:owner.operatingIo.now,hash:owner.operatingIo.hash,runNonce:owner.operatingIo.runNonce});
-  if(env.get(key)!==null)return {outcome:'FX_ALREADY_ATTEMPTED'};
+  const priorAttempt=env.get(key);
+  if(priorAttempt!==null){
+   // During rolling operation, an uncertain same-day publication is just as
+   // unsafe as an earlier STARTED journal. Never fall through to evaluation.
+   if(rolling&&JSON.parse(priorAttempt)?.state==='STARTED')return {outcome:'FX_RECOVERY_REQUIRED'};
+   return {outcome:'FX_ALREADY_ATTEMPTED'};
+  }
   const plan=JSON.parse(env.get(root+'market_source_plan_ref')||'null'),marker=JSON.parse(env.get(root+'pilot734_plan_transition')||'null');
   if(!rolling&&plan?.sha!==policy.followupPlanSha)return {outcome:'FX_COLLECTION_PLAN_UNVERIFIED'};
   const publishEligible=rolling||(marker?.state==='VERIFIED'&&marker.policySha===policy.policySha&&marker.planSha===plan.sha);

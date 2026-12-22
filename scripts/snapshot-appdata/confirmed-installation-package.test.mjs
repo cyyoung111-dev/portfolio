@@ -975,3 +975,50 @@ test('authenticated regular close prioritizes exact source once, then evaluates 
  assert.throws(()=>f.ctx[route](ev),/SAVES_PAUSED/);assert.deepEqual(events,['auth-rejected']);
  assert.doesNotMatch(JSON.stringify(logs),/uncertain|fixture/);
 });
+
+test('authenticated NAV, FX and hourly dependencies run before generic evaluation, once per actual event',()=>{
+ const routes={runPortfolioMorningKrxBackfill0845:'NAV',runPortfolioCloseBackfill2210:'FX',runPendingTradeSnapshotRebuild:'JOINT_RECOVERY'};
+ for(const [route,kind] of Object.entries(routes)){
+  const f=fixture(),events=[],logs=[],ev={triggerUid:'private-id'};let now=Date.parse('2026-12-22T09:00:00+09:00');
+  f.ctx.Date=class extends Date{static now(){return now;}};
+  f.ctx.console={info:s=>logs.push(JSON.parse(s)),log:s=>logs.push(JSON.parse(s))};
+  f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(n,e,b){assert.equal(n,route);assert.equal(e,ev);
+   events.push(b.preferDependency?'auth':'evaluate');return b.preferDependency?{outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:kind,calculationExecuted:false}:{calculationExecuted:true};}});
+  f.ctx._ownerMaintainRollingDomesticPlanGas734_=()=>{events.push('plan');return {outcome:'ROLLING_CURRENT_SELECTED'};};
+  f.ctx._ownerRunScheduledMarketSourceGas734_=(n,e,manual)=>{assert.equal(n,route);assert.equal(e,ev);assert.equal(manual,undefined);events.push('source');now+=10000;return {outcome:'SOURCE_COLLECTION_CHECKED'};};
+  f.ctx._ownerPublishRollingMarketGas734_=()=>{events.push('rolling');return {outcome:'JOINT_CASH_EXCLUSIVE'};};
+  f.ctx._ownerRunScheduledKmbFxGas734_=(n,e)=>{assert.equal(n,route);assert.equal(e,ev);events.push('fx');return {outcome:'KMB_JOINT_RAW_RETAINED'};};
+  f.ctx._ownerCollectJointMorningKmbGas734_=(n,e)=>{assert.equal(n,'runPortfolioMorningKrxBackfill0845');assert.equal(e,ev);events.push('morning-kmb');return {outcome:'KMB_ALREADY_RETAINED'};};
+  f.ctx._ownerExecuteJointScheduledCashGas734_=(n,e,manual,b)=>{assert.equal(n,route);assert.equal(e,ev);assert.equal(manual,undefined);assert.equal(typeof b.mayStart,'function');events.push('joint');return null;};
+  const out=f.ctx[route](ev);
+  assert.equal(out.calculationExecuted,true);
+  assert.deepEqual(events,kind==='NAV'?['auth','plan','source','rolling','morning-kmb','joint','evaluate']:
+   kind==='FX'?['auth','fx','plan','source','evaluate']:['auth','joint','evaluate','plan']);
+  assert.doesNotMatch(JSON.stringify(logs),/private-id/);
+ }
+});
+
+test('dependency budget, verified joint receipt and uncertain write never enter a second generic Writer',()=>{
+ const f=fixture(),ev={triggerUid:'fixture'},nav='runPortfolioMorningKrxBackfill0845',hour='runPendingTradeSnapshotRebuild',fx='runPortfolioCloseBackfill2210';
+ let now=Date.parse('2026-12-22T09:00:00+09:00'),events=[],jointOutcome=null,advanceSource=0,fxOutcome='KMB_JOINT_RAW_RETAINED';
+ f.ctx.Date=class extends Date{static now(){return now;}};
+ f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(n,e,b){events.push(b.preferDependency?'auth':'evaluate');return b.preferDependency?{outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:b.preferDependency,calculationExecuted:false}:{calculationExecuted:true};}});
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>{events.push('source');now+=advanceSource;return {outcome:'SOURCE_COLLECTION_CHECKED'};};
+ f.ctx._ownerPublishRollingMarketGas734_=()=>{events.push('rolling');return {outcome:'JOINT_CASH_EXCLUSIVE'};};
+ f.ctx._ownerRunScheduledKmbFxGas734_=()=>{events.push('fx');return {outcome:fxOutcome};};
+ f.ctx._ownerCollectJointMorningKmbGas734_=()=>{events.push('morning-kmb');return null;};
+ f.ctx._ownerExecuteJointScheduledCashGas734_=()=>{events.push('joint');return jointOutcome&&{outcome:jointOutcome,publicationSha:'a'.repeat(64),dates:['2026-12-21']};};
+ advanceSource=230000;
+ let out=f.ctx[nav](ev);assert.deepEqual(events,['auth','source']);assert.equal(out.marketSource.rollingPublication.outcome,'SCHEDULED_BUDGET_DEFERRED');assert.equal(out.calculationExecuted,false);
+ advanceSource=0;
+ for(const status of ['PERSISTED_EVALUATION_REQUIRED','WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION','IMPACT_PARTIAL','COMMITTED_IMPACT_APPROVAL_REQUIRED','JOINT_CASH_HELD_PENDING']){
+  events=[];jointOutcome=status;out=f.ctx[hour](ev);assert.deepEqual(events,['auth','joint']);assert.equal(out.jointPublication.outcome,status);assert.equal(out.calculationExecuted,false);
+ }
+ events=[];jointOutcome='VERIFIED_READBACK';out=f.ctx[hour](ev);assert.deepEqual(events,['auth','joint']);assert.equal(out.calculationExecuted,true);assert.equal(out.jointPublication.outcome,'VERIFIED_READBACK');
+ events=[];jointOutcome='PERSISTED_EVALUATION_REQUIRED';out=f.ctx[nav](ev);assert.deepEqual(events,['auth','source','rolling','morning-kmb','joint']);assert.equal(out.calculationExecuted,false);
+ events=[];fxOutcome='FX_RECOVERY_REQUIRED';out=f.ctx[fx](ev);assert.deepEqual(events,['auth','fx']);assert.equal(out.calculationExecuted,false);
+ events=[];f.ctx._ownerRunScheduledKmbFxGas734_=()=>{events.push('fx');return {outcome:'KMB_ROLLING_SOURCE_CHECKED',rollingFxPublication:{outcome:'PILOT_ALREADY_ATTEMPTED',state:'STARTED'}};};out=f.ctx[fx](ev);assert.deepEqual(events,['auth','fx']);assert.equal(out.calculationExecuted,false);
+ events=[];f.ctx._ownerRunScheduledKmbFxGas734_=()=>{events.push('fx');throw Error('uncertain');};out=f.ctx[fx](ev);assert.deepEqual(events,['auth','fx']);assert.equal(out.kmbSource.outcome,'FX_HELD_OR_UNCERTAIN');
+ events=[];f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(){events.push('invalid');throw Error('CONFIRMED_ENTRY_SAVES_PAUSED');}});
+ assert.throws(()=>f.ctx[nav](ev),/SAVES_PAUSED/);assert.deepEqual(events,['invalid']);
+});

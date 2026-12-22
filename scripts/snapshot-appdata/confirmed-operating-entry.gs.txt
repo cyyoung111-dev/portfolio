@@ -238,6 +238,12 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    // resume this entry with the same real event and remaining time.
    if(budget?.preferCloseSource===true&&handler==='runDailyPortfolioClose1900'&&binding.triggerKind==='CLOCK')
     return {outcome:'SCHEDULED_SOURCE_FIRST',role,calculationExecuted:false};
+   // Authenticate exact existing clocks before their independent source or durable
+   // joint-journal recovery phase; no calculation, data mutation or new trigger here.
+   const dependency={runPortfolioMorningKrxBackfill0845:'NAV',runPortfolioCloseBackfill2210:'FX',
+    runPendingTradeSnapshotRebuild:'JOINT_RECOVERY'}[handler];
+   if(dependency&&budget?.preferDependency===dependency&&binding.triggerKind==='CLOCK')
+    return {outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency,role,calculationExecuted:false};
    // Only registered regular calculation clocks may consume a reviewed
    // publication. This does not contact a provider or invent a target date.
    let publication=null;
