@@ -764,7 +764,7 @@ function _ownerReviewArchiveBackupLineageGas734_(date){
   if(p===null)return {outcome:'NO_CLOSEOUT',date,publicationAuthorized:false};
   const captured=a.io.lock(()=>({prior:a.io.readCommittedInputs(),dates:[...new Set(a.io.readState().rows.map(r=>r[0]))].sort()}));
   if(captured.dates.some(d=>d>=date))return {outcome:'LATER_OR_EXISTING_SNAPSHOT',date,publicationAuthorized:false};
-  const predecessor=_verifiedJointRecoveryPredecessor734_(env,cfg,a,JSON.parse(controlRaw),captured,date);
+  const predecessor=_verifiedJointRecoveryPredecessor734_(env,cfg,a,JSON.parse(controlRaw),captured,date,{scope:'ARCHIVE_LINEAGE_READ_ONLY_734'});
   const backup=ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy());
   const out=_reviewArchiveBackupLineage734_(env,cfg,date,JSON.parse(p),captured.prior,backup,predecessor);
   if(c(a.inspect())!==c(before)||env.get(root+'control_ref')!==controlRaw||env.get(root+'joint_auto_closeout_'+date)!==p)throw Error('ARCHIVE_LINEAGE_DRIFT');

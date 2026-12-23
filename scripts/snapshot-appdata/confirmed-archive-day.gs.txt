@@ -58,7 +58,7 @@ function _archiveDayCandidate734_(env,cfg,date,io){
  if(rate.status!=='APPEND_CANDIDATE_ONLY')fail('FX');
  _verifyJointHistoricalKmb734_(env,cfg,{targetDate:date,expectedSource:base,controlSha:p.controlSha,
   retainedFxRef:p.fxRef,historicalFxApplicationRef:p.fxApprovalRef,independentEvidenceSha:p.fxApprovalRef.sha,
-  status:'CHANGED_VERIFIED',data:old.data.concat([rate.candidate]),evidence:{origin:'KMB_MAR_2026',marketDates:{FX:date}}},old,read,io.codec);
+  status:'CHANGED_VERIFIED',data:old.data.concat([rate.candidate]),evidence:{origin:'KMB_MAR_2026',marketDates:{FX:date}}},old,read,{...io.codec,decodeText:io.raw.decodeRaw});
  const evidence=JSON.parse(c(prior.inputs));
  for(const [key,extra,market] of [['closingPrices',close[0].rows,'KRX'],['nav',nav,'KRX'],['fx',[rate.candidate],'FX']]){
   const x=evidence[key];
@@ -595,13 +595,18 @@ function _prepareArchiveOriginal734_(date,record,now,codec){
  if(record.code!=='USD'||record.provider!=='KMB_MAR_2026'||date.slice(0,4)!=='2026'||!day(record.first)||record.first>=date||
     record.url!=='https://www.kmbco.com/kor/rate/exchange_rate_excel.do?dType=USD&sDate='+record.first+'&eDate='+date||
     !Array.isArray(record.closed)||record.closed.some(d=>!day(d))||record.closed.includes(date)||
-    !/^[a-f0-9]{64}$/.test(record.calendarEvidenceSha||''))fail('FX_IDENTITY');
+    (record.historicalDateProof===undefined&&!/^[a-f0-9]{64}$/.test(record.calendarEvidenceSha||'')))fail('FX_IDENTITY');
  const rows=_decodeKmbXls734_(bytes);
  const target=date.replace(/-/g,'/'),matches=rows.slice(1).filter(r=>r[0]===target);
  const dates=rows.slice(1).map(r=>String(r[0]).replace(/\//g,'-'));
  if(matches.length!==1||dates.some(d=>!day(d)||d<record.first||d>date||record.closed.includes(d)||[0,6].includes(new Date(d+'T00:00:00Z').getUTCDay()))||
     new Set(dates).size!==dates.length||!Number.isFinite(Number(matches[0][1]))||Number(matches[0][1])<600||Number(matches[0][1])>2500)fail('FX_DATE');
- return {...common,code:'USD',provider:record.provider,first:record.first,closed:record.closed.slice(),calendarEvidenceSha:record.calendarEvidenceSha,bytes};
+ const historicalDateProof=record.historicalDateProof===undefined?null:
+  _archiveKmbHistoricalDateProof734_(date,record.rawSha,Number(matches[0][1]),record.historicalDateProof,now,codec.hash,codec);
+ const calendarEvidenceSha=historicalDateProof?.calendarEvidenceSha||record.calendarEvidenceSha;
+ if(historicalDateProof&&record.calendarEvidenceSha!==undefined&&record.calendarEvidenceSha!==calendarEvidenceSha)fail('FX_DATE_PROOF_CONFLICT');
+ return {...common,code:'USD',provider:record.provider,first:record.first,closed:record.closed.slice(),calendarEvidenceSha,bytes,
+  ...(historicalDateProof?{historicalDateProof}:{})};
 }
 
 // Replay the same dual-provider parser against the immutable original bytes.
@@ -675,7 +680,8 @@ function _retainReviewedArchiveOriginals734_(env,cfg,review,io){
   if(r.code==='USD'){
    const ref=_issueJointCashRecord734_(env,cfg,'kmb-fx-source',{expectedSource:before.source,scope:'KMB_MAR_SOURCE_ONLY',provider:r.provider,sourceMode:'KMB_PERIOD_MAR_2026',
     sourceUrl:r.url,target:r.date,first:r.first,closed:r.closed,calendarEvidenceSha:r.calendarEvidenceSha,
-    observedAt:new Date(r.observedAt).toISOString(),httpStatus:200,rawSha:r.rawSha,base64:io.codec.encodeBase64(r.bytes),responseBytes:r.bytes.length});
+    observedAt:new Date(r.observedAt).toISOString(),httpStatus:200,rawSha:r.rawSha,base64:io.codec.encodeBase64(r.bytes),responseBytes:r.bytes.length,
+    ...(r.historicalDateProof?{historicalDateProof:r.historicalDateProof}:{})});
    // Pin only this immutable retained RAW as required by the historical FX
    // verifier. No FX application permit is issued here.
    const key='confirmed_install_'+cfg.epoch+'_backup_standalone_'+ref.sha,prior=env.get(key);

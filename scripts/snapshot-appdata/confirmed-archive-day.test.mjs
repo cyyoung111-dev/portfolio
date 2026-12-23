@@ -359,7 +359,8 @@ test('installed path blocks paused, unfenced, linked, or changed owner control b
 import {build as buildReadOnly} from './build-archive-preflight-734.mjs';
 test('one private editor declaration reads without replacing production or admitting writes',()=>{
  const source=buildReadOnly(),outputs=[];
- assert.equal(hash(source),'524c289bf3c18dc80353067a7a94726ca612dd2a7513f8261be2491ee708c181');
+ // The generated read-only declaration now forwards the retained HTML decoder.
+ assert.equal(hash(source),'a696de9216a1af54b3356f635a5719d55abaca19d2ab601595c8b591f71f1c6a');
  const isolated=vm.createContext({console:{info:s=>outputs.push(JSON.parse(s))},Utilities:{base64Decode:s=>Buffer.from(s,'base64')}});
  for(const name of ['confirmed-input-manifest','confirmed-input-authority','confirmed-portable-backup',
   'independent-writer-gate','confirmed-financial-calculator','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-source-publication'])
@@ -779,4 +780,86 @@ test('scheduled archive requires new explicit exact clock approval, earliest exp
   const write=make('save');assert.equal(run('save',write).readbackVerified,true);
   assert.equal(f.events.length,2);
  }finally{[ctx._confirmExistingSnapshotTrigger_,ctx._jointOutstandingCashDates734_,ctx._selectJointRollingDueDate734_]=saved;}
+});
+
+test('historical KMB date proof replays independently captured USD table and exact original workbook without an expired date pin',()=>{
+ const f=setup(),p=JSON.parse(f.files[f.pins['archive_day_'+date].id].text),fx=JSON.parse(f.files[p.fxRef.id].text);
+ const codec={hash,hashBytes:hash,decodeBase64:s=>Buffer.from(s,'base64'),decodeText:b=>b.toString('utf8')};
+ const row='<tr><td>2026/12/18</td><td>1410.0</td><td>1</td><td>1400</td><td>1410</td><td>1390</td><td>1401</td><td>2,176</td></tr>';
+ const table=(entry=row,currency='USD')=>'<select><option value="'+currency+'" selected>currency</option></select><table><tr><th>일자</th><th>매매기준율</th><th>전일대비</th><th>시가</th><th>고가</th><th>저가</th><th>종가</th><th>총거래금액<br>(백만불)</th></tr>'+entry+'</table>';
+ const proof=(html=table())=>{const bytes=Buffer.from(html);return {scope:'HISTORICAL_KMB_DATED_TABLE_734',date,provider:fx.provider,
+  url:'https://www.kmbco.com/kor/rate/exchange_rate.do',httpStatus:200,observedAt:now,rawSha:hash(bytes),base64:bytes.toString('base64')};};
+ const record={code:'USD',provider:fx.provider,date,observedAt:now-60000,httpStatus:200,url:fx.sourceUrl,rawSha:fx.rawSha,base64:fx.base64,first:fx.first,closed:fx.closed,historicalDateProof:proof()};
+ const prepared=ctx._prepareArchiveOriginal734_(date,record,now,codec);
+ assert.equal(prepared.historicalDateProof.calendarStatus,'OPEN');
+ assert.equal(prepared.historicalDateProof.rate,1410);
+ assert.equal(prepared.historicalDateProof.volume,2176);
+ assert.equal(prepared.calendarEvidenceSha,prepared.historicalDateProof.calendarEvidenceSha);
+ assert.equal(prepared.rawSha,fx.rawSha);
+ assert.throws(()=>ctx._prepareArchiveOriginal734_(date,{...record,historicalDateProof:proof(table(row.replace('1410.0','1400.0')))},now,codec),/RATE_OR_OPEN/);
+ assert.throws(()=>ctx._prepareArchiveOriginal734_(date,{...record,historicalDateProof:proof(table(row.replace('2,176','0')))},now,codec),/RATE_OR_OPEN/);
+ assert.throws(()=>ctx._prepareArchiveOriginal734_(date,{...record,historicalDateProof:proof(table(row+row))},now,codec),/DATE_ROW/);
+ assert.throws(()=>ctx._prepareArchiveOriginal734_(date,{...record,historicalDateProof:proof(table(row,'EUR'))},now,codec),/CURRENCY/);
+ assert.throws(()=>ctx._prepareArchiveOriginal734_(date,{...record,historicalDateProof:{...proof(),rawSha:hash('tampered')}},now,codec),/DIGEST/);
+ assert.throws(()=>ctx._prepareArchiveOriginal734_(date,{...record,historicalDateProof:{...proof(),observedAt:now+1}},now,codec),/SCOPE/);
+ assert.throws(()=>ctx._prepareArchiveOriginal734_(date,{...record,calendarEvidenceSha:hash('conflicting')},now,codec),/FX_DATE_PROOF_CONFLICT/);
+ // The same complete proof is independently replayed at archive application.
+ const replay=ctx._archiveKmbHistoricalDateProof734_(date,fx.rawSha,1410,prepared.historicalDateProof,now,hash,codec);
+ assert.equal(sha(replay),sha(prepared.historicalDateProof));
+ assert.throws(()=>ctx._archiveKmbHistoricalDateProof734_(date,fx.rawSha,1400,prepared.historicalDateProof,now,hash,codec),/RATE_OR_OPEN/);
+ const state={source:p.expectedSource,controlSha:p.controlSha,pending:false,singleWriter:true};
+ const pins={},env={...f.env,get:k=>pins[k]??null,set(k,v){assert.match(k,/backup_standalone_/);pins[k]=v;},
+  find:name=>Object.entries(f.files).filter(([,x])=>x.name===name).map(([id,x])=>({id,name:x.name})),
+  create(name,text){const id='fixture-'+hash(text);f.files[id]={name,text};return {id};}};
+ const retained=ctx._retainReviewedArchiveOriginals734_(env,cfg,{scope:'ARCHIVE_ORIGINAL_INTAKE_ONLY_734',ownerReviewed:true,date,
+  reviewedAt:now,expiresAt:now+60000,expectedSource:p.expectedSource,controlSha:p.controlSha,records:[record]},
+  {inspect:()=>state,codec:{...codec,encodeBase64:b=>b.toString('base64')}});
+ assert.equal(retained.publicationAuthorized,false);assert.equal(retained.retained.USD.needsApplicationApproval,true);
+ const ref=retained.retained.USD.fxRef,raw=ctx._readJointCashRecord734_(env,cfg,ref,'kmb-fx-source');
+ assert.equal(raw.calendarEvidenceSha,prepared.calendarEvidenceSha);assert.equal(sha(raw.historicalDateProof),sha(prepared.historicalDateProof));
+ const prior=f.io.readBase(p.expectedSource).inputs.fx,rows=ctx._decodeKmbXls734_(codec.decodeBase64(raw.base64));
+ const planned=ctx._planKmbMarCatchup734_(date,prior.data,rows,raw.first,raw.closed,date);
+ assert.equal(planned.status,'APPEND_CANDIDATE_ONLY');
+ const approvalFor=(r,rec)=>f.put('joint-fx-application-734',{ownerReviewed:true,scope:'HISTORICAL_KMB_EXACT_DATE_734',effectiveDate:date,
+  sourceDate:date,observedAt:rec.observedAt,rawSha:rec.rawSha,rawRef:r,controlSha:p.controlSha,expectedSource:p.expectedSource,
+  closeoutEvidenceSha:hash('closeout'),calendarEvidenceSha:rec.calendarEvidenceSha,calendarStatus:'OPEN',expiresAt:now+60000});
+ const check=(ref,ap)=>ctx._verifyJointHistoricalKmb734_(env,cfg,{targetDate:date,expectedSource:p.expectedSource,controlSha:p.controlSha,
+  retainedFxRef:ref,historicalFxApplicationRef:ap,independentEvidenceSha:ap.sha,status:'CHANGED_VERIFIED',
+  evidence:{origin:'KMB_MAR_2026',marketDates:{FX:date}},data:prior.data.concat([planned.candidate])},prior,
+  (r,k)=>ctx._readJointCashRecord734_(env,cfg,r,k),{...codec,decodeRaw:codec.decodeBase64});
+ assert.equal(check(ref,approvalFor(ref,raw)),true);
+ const altered={...raw,historicalDateProof:{...raw.historicalDateProof,volume:99999}},bad=f.put('kmb-fx-source',altered);
+ pins['confirmed_install_'+cfg.epoch+'_backup_standalone_'+bad.sha]=JSON.stringify(bad);
+ assert.throws(()=>check(bad,approvalFor(bad,altered)),/HISTORICAL_DATE_PROOF/);
+
+});
+
+test('PERSISTED predecessor is usable for read-only lineage only with immutable reviewed publication and actual exact snapshot receipt',()=>{
+ const f=setup(),current=f.io.readBase({sourceGeneration:10}),old={...current,generation:9},from=ctx._confirmedInputManifest_(old,hash).source,to=ctx._confirmedInputManifest_(current,hash).source;
+ const rows=[[prev,'100000','Fixture',1,100,100,100,0,0,0,'TEST','']],impacts=[{date:prev,rowsSha:sha(rows)}],controlSha=hash('control'),policySha=hash('policy'),evidenceSha=hash('evidence');
+ const approval={date:prev,policyRef:{sha:policySha},jointEvidenceRef:{sha:evidenceSha},controlSha,impactSha:sha(impacts),expectedSource:from,nextSource:to};
+ const ready=f.put('operating-readiness-review',{sourceEvidenceVerified:true,date:prev,source:to,rowsSha:sha(rows),policyApproval:approval});
+ const review=f.put('publication-review',{sourceEvidenceVerified:true,operatingReadinessRef:ready,policyApproval:approval,data:{},evidence:{},targets:[{route:'DEVICE',date:prev,confirmed:true,reviewSha:hash('target'),source:to}]});
+ const pub=f.put('publication',{sourceEvidenceVerified:true,sourceReviewRef:review,expectedSource:from,targetDates:[prev],policyApproval:approval,data:{},evidence:{}});
+ const raw={state:'PERSISTED',publicationSha:pub.sha,intent:{date:prev,reviewSha:review.sha,reviewRef:review,evidenceSha,controlSha,policySha,expectedSource:from,nextSource:to,impacts}};
+ const root='confirmed_install_'+cfg.epoch+'_',key=root+'joint_market734_'+prev;
+ const pins={[key]:JSON.stringify(raw),[root+'control_ref']:JSON.stringify({sha:controlSha})};
+ const snapshot={source:to,rows,digest:hash(JSON.stringify(rows)),journal:[{outcome:'PERSISTED',dates:[prev],source:to,
+  eventId:ctx._confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',prev,to,hash),batchSha:hash(JSON.stringify([{date:prev,rows}]))}]};
+ const env={...f.env,get:k=>pins[k]??null,find:name=>Object.entries(f.files).filter(([,x])=>x.name===name).map(([id,x])=>({id,name:x.name})),set:()=>assert.fail('read-only')};
+ const a={io:{lock:fn=>fn(),readState:()=>snapshot}};
+ const check=(scope=true)=>ctx._verifiedJointRecoveryPredecessor734_(env,cfg,a,{sha:controlSha},{prior:current,dates:[prev]},date,scope?{scope:'ARCHIVE_LINEAGE_READ_ONLY_734'}:null);
+ const original=ctx._verifyJointCashRecord734_;let verified=0;
+ ctx._verifyJointCashRecord734_=(_env,_cfg,v,active)=>{assert.equal(active,false);verified++;return ['publication','publication-review','operating-readiness-review'].includes(v.kind);};
+ try{
+  assert.equal(check(false),null,'normal scheduled/recovery path stays strict');
+  assert.equal(check().publicationSha,pub.sha);assert.equal(verified,3);
+  assert.equal(JSON.parse(pins[key]).state,'PERSISTED','no journal mutation');
+  const receipt=snapshot.journal[0],batch=receipt.batchSha;receipt.batchSha=hash('wrong');
+  assert.equal(check(),null);receipt.batchSha=batch;
+  snapshot.journal.push({...receipt});assert.equal(check(),null);snapshot.journal.pop();
+  const text=f.files[pub.id].text;f.files[pub.id].text+=' ';assert.equal(check(),null);f.files[pub.id].text=text;
+  ctx._verifyJointCashRecord734_=()=>false;assert.equal(check(),null);
+  ctx._verifyJointCashRecord734_=()=>true;const baseline=pins[key];pins[key]=JSON.stringify({...raw,state:'STARTED'});assert.equal(check(),null);pins[key]=baseline;
+ }finally{ctx._verifyJointCashRecord734_=original;}
 });

@@ -6211,16 +6211,56 @@ function _readCrossGenerationArtifactsForJoint734_(env,cfg,prior,date,ctx,backup
   sourceRebinding:a,...(ctx.archiveBasis?{archiveBasis:ctx.archiveBasis}:{})}};
 }
 
-function _verifiedJointRecoveryPredecessor734_(env,cfg,a,expected,captured,date){
+// Historical predecessor only: an immutable persisted publication plus the
+// actual single-date snapshot receipt can prove the lineage, even if a
+// later journal acknowledgement was interrupted. This reader never closes
+// the journal, republishes, or grants a new Writer/permit.
+function _verifiedPersistedJointPredecessor734_(env,cfg,j,source,snapshot,rows){
+ const c=_confirmedInputCanonical_,same=(x,y)=>x!=null&&y!=null&&c(x)===c(y),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ try{
+  const i=j.intent,date=i.date;
+  if(j.state!=='PERSISTED'||!hex(j.publicationSha)||!hex(i.reviewSha)||i.reviewRef?.sha!==i.reviewSha||
+     !hex(i.evidenceSha)||!hex(i.controlSha)||!hex(i.policySha)||
+     !Number.isSafeInteger(i.expectedSource?.sourceGeneration)||i.nextSource.sourceGeneration!==i.expectedSource.sourceGeneration+1||
+     !same(snapshot.source,source)||snapshot.digest!==env.hash(JSON.stringify(_verifyIndependentSnapshotRows_(snapshot.rows))))return false;
+  const receipts=snapshot.journal.filter(x=>Array.isArray(x.dates)&&x.dates.includes(date));
+  if(receipts.length!==1)return false;
+  const r=receipts[0];
+  if(r.outcome!=='PERSISTED'||!same(r.dates,[date])||!same(r.source,source)||
+     r.eventId!==_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,env.hash)||
+     r.batchSha!==env.hash(JSON.stringify([{date,rows}])))return false;
+  const name='portfolio-owner-'+cfg.epoch+'-publication-'+j.publicationSha+'.json',hits=env.find(name);
+  if(!Array.isArray(hits)||hits.length!==1||hits[0]?.name!==name)return false;
+  const pub=_readJointCashRecord734_(env,cfg,{id:hits[0].id,name,sha:j.publicationSha},'publication');
+  const review=_readJointCashRecord734_(env,cfg,i.reviewRef,'publication-review');
+  const ready=_readJointCashRecord734_(env,cfg,review.operatingReadinessRef,'operating-readiness-review');
+  const a=review.policyApproval;
+  return a?.date===date&&a.policyRef?.sha===i.policySha&&a.jointEvidenceRef?.sha===i.evidenceSha&&
+    a.controlSha===i.controlSha&&a.impactSha===env.hash(c(i.impacts))&&
+    same(a.expectedSource,i.expectedSource)&&same(a.nextSource,source)&&
+    pub.sourceEvidenceVerified===true&&review.sourceEvidenceVerified===true&&ready.sourceEvidenceVerified===true&&
+    same(pub.sourceReviewRef,i.reviewRef)&&same(pub.targetDates,[date])&&same(pub.expectedSource,i.expectedSource)&&
+    same(pub.policyApproval,a)&&same(pub.data,review.data)&&same(pub.evidence,review.evidence)&&
+    Array.isArray(review.targets)&&review.targets.filter(t=>t.route==='DEVICE'&&t.date===date&&t.confirmed===true&&
+       hex(t.reviewSha)&&same(t.source,source)).length===1&&
+    ready.date===date&&same(ready.source,source)&&ready.rowsSha===i.impacts[0].rowsSha&&
+    same(ready.policyApproval,a)&&[pub,review,ready].every(v=>_verifyJointCashRecord734_(env,cfg,v,false)===true);
+ }catch(_){return false;}
+}
+
+function _verifiedJointRecoveryPredecessor734_(env,cfg,a,expected,captured,date,options=null){
  const c=_confirmedInputCanonical_,same=(x,y)=>x!=null&&y!=null&&c(x)===c(y),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const previous=captured.dates.at(-1),born=env.get('confirmed_install_'+cfg.epoch+'_joint_market734_'+previous);
  if(!previous||date<=previous||born===null)return null;
  const j=JSON.parse(born),i=j?.intent,source=_confirmedInputManifest_(captured.prior,env.hash).source;
- if(j?.state!=='VERIFIED_READBACK'||!hex(j.publicationSha)||!Number.isSafeInteger(j.verifiedAt)||j.verifiedAt>env.now()||
+ const verified=j?.state==='VERIFIED_READBACK'&&Number.isSafeInteger(j.verifiedAt)&&j.verifiedAt<=env.now();
+ const historical=options?.scope==='ARCHIVE_LINEAGE_READ_ONLY_734'&&j?.state==='PERSISTED';
+ if((!verified&&!historical)||!hex(j.publicationSha)||
     i?.date!==previous||!same(i.nextSource,source)||i.impacts?.length!==1||i.impacts[0].date!==previous||
     !hex(i.impacts[0].rowsSha)||!hex(i.expectedSource?.manifestSha))return null;
- const rows=a.io.lock(()=>a.io.readState().rows.filter(r=>r[0]===previous));
+ const snapshot=a.io.lock(()=>a.io.readState()),rows=snapshot.rows.filter(r=>r[0]===previous);
  if(!rows.length||env.hash(c(rows))!==i.impacts[0].rowsSha||
+    (historical&&!_verifiedPersistedJointPredecessor734_(env,cfg,j,source,snapshot,rows))||
     JSON.parse(env.get('confirmed_install_'+cfg.epoch+'_control_ref')||'null')?.sha!==expected.sha||
     env.get('confirmed_install_'+cfg.epoch+'_joint_market734_'+previous)!==born)return null;
  return {date:previous,publicationSha:j.publicationSha,rowsSha:i.impacts[0].rowsSha,expectedSource:i.expectedSource,nextSource:source};
