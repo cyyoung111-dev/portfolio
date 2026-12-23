@@ -1,5 +1,11 @@
 // Existing PWA only. The operating projection is in memory, never in the local financial cache.
 // All values are displayed from a verified committed snapshot, not reconstructed with a stale quote.
+// The existing app's configured legacy URL remains its connection identity.
+// Only its read-projection action targets the separately approved endpoint.
+// Never send an existing credential to a different or caller-supplied destination.
+const _OPERATING_PROJECTION_LEGACY734 = 'https://script.google.com/macros/s/AKfycbyX82IyOI6U3qfJpgqij-abQXHyXd9at3sqH3Z3C9GjvKOUdTZmhTrSwUaCykRBQCgYGQ/exec';
+const _OPERATING_PROJECTION_API734 = 'https://script.google.com/macros/s/AKfycbyLdmNehBetKe3yq1Uxn9pQ_VX3cMOibkjE4i_ZB76podNeu93QEbRV59eBA5gYGik/exec';
+function _operatingProjectionRoute734(target){return String(target||'').trim()===_OPERATING_PROJECTION_LEGACY734?_OPERATING_PROJECTION_API734:'';}
 let _operatingDisplay734 = null, _operatingRead734 = null;
 function _validateOperatingDisplay734(p){
  if(p?.schema!==1||p.scope!=='CONFIRMED_STORED_DISPLAY_ONLY'||!/^\d{4}-\d{2}-\d{2}$/.test(p.date)||p.date>getDateStr(0)||
@@ -41,6 +47,8 @@ function _operatingDisplayRows734(){
  });
 }
 function _acceptOperatingDisplay734(p,target,connection){
+ if(!_operatingProjectionRoute734(target))throw Error('DISPLAY_ROUTE_UNVERIFIED');
+ if(typeof _issue734LegacyReadTargets_!=='undefined')_issue734LegacyReadTargets_.add(target);
  _operatingDisplay734={target,connection,payload:p};
  refreshAll({preserveTabBar:true});
  const badge=$el('dateBadge');if(badge){badge.textContent=p.date+' 저장 평가';badge.style.display='inline-block';badge.className='date-badge';}
@@ -48,19 +56,21 @@ function _acceptOperatingDisplay734(p,target,connection){
 }
 // Probe the existing credential on the new read-only endpoint before replacing any stored credential.
 async function _probeOperatingDisplayCredential734(token,target,connection){
- const res=await requestGsheetFormJson('getOperatingProjection734',{}, {targetUrl:target,accessTokenOverride:token,timeoutMs:20000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
+ const route=_operatingProjectionRoute734(target);if(!route)return null;
+ const res=await requestGsheetFormJson('getOperatingProjection734',{}, {targetUrl:route,accessTokenOverride:token,timeoutMs:20000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
  if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration())return null;
  return _validateOperatingDisplay734(res?.projection);
 }
 async function _refreshOperatingDisplay734({manual=false}={}){
  const target=String(GSHEET_API_URL||'').trim(),connection=getGsheetConnectionGeneration(),token=getGsheetAccessToken();
  const date=$el('quickDateInput');
- if(!target||!token||(date?.value&&date.value!==getDateStr(0)))return false;
+ const route=_operatingProjectionRoute734(target);
+ if(!route||!token||(date?.value&&date.value!==getDateStr(0)))return false;
  if(_operatingRead734?.target===target&&_operatingRead734.connection===connection)return _operatingRead734.run;
  const before=_operatingDisplay734;
  const run=(async()=>{
   try{
-   const res=await requestGsheetFormJson('getOperatingProjection734',{}, {targetUrl:target,timeoutMs:20000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
+   const res=await requestGsheetFormJson('getOperatingProjection734',{}, {targetUrl:route,timeoutMs:20000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
    if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration()||(date?.value&&date.value!==getDateStr(0)))return false;
    const p=_validateOperatingDisplay734(res?.projection);
    if(before?.target===target&&before.connection===connection&&p.generation<before.payload.generation)throw Error('DISPLAY_STALE');

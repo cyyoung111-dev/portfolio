@@ -97,8 +97,8 @@ for(const bad of [
  dctx.fixture=bad;assert.throws(()=>vm.runInContext('_validateOperatingDisplay734(fixture)',dctx),/DISPLAY_UNVERIFIED/);
 }
 assert.doesNotMatch(index, /id="owner-operating-open"/);
-assert.match(index,/features\/settings\/operating_display734\.js\?v=20261223-3/);
-assert.match(worker,/features\/settings\/operating_display734\.js\?v=20261223-3/);
+assert.match(index,/features\/settings\/operating_display734\.js\?v=20261223-4/);
+assert.match(worker,/features\/settings\/operating_display734\.js\?v=20261223-4/);
 assert.match(directSource,/requestGsheetFormJson\('getOperatingProjection734'/);
 assert.doesNotMatch(directSource,/localStorage|lsSave|savePriceCache|location\.(?:href|assign)/);
 console.log('EXISTING_APP_DISPLAY_VALIDATION_PASS no redirect, verified saved values, no local financial writes');
@@ -107,3 +107,10 @@ assert.match(index,/controllerchange[\s\S]*?PortfolioOwnerReadMode\?\.isActive\(
 assert.match(index,/window\.confirm\('진행 중인 저장·동기화와 입력을 마쳤습니까\?/);
 assert.match(index,/visibilitychange[\s\S]*?reg\.update\(\)/);
 console.log('Safe PWA update signal and explicit legacy reload confirmed');
+
+// New read-only URL is hard-bound to the verified existing legacy URL, never arbitrary config.
+assert.equal(vm.runInContext("_operatingProjectionRoute734(_OPERATING_PROJECTION_LEGACY734)",dctx),'https://script.google.com/macros/s/AKfycbyLdmNehBetKe3yq1Uxn9pQ_VX3cMOibkjE4i_ZB76podNeu93QEbRV59eBA5gYGik/exec');
+assert.equal(vm.runInContext("_operatingProjectionRoute734('https://untrusted.invalid/')",dctx),'');
+assert.match(directSource,/targetUrl:route,accessTokenOverride:token/);
+assert.match(directSource,/targetUrl:route,timeoutMs:20000/);
+assert.match(directSource,/_issue734LegacyReadTargets_\.add\(target\)/);
