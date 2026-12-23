@@ -1,0 +1,69 @@
+// Issue #734: display-only materialized view. Nothing here writes financial originals.
+// This file is installed in the independent owner project, with its existing Drive.file/Sheets scopes.
+const OPERATING_DISPLAY_KEY734_='issue734_display_copy_id_v1';
+function _operatingDisplayHash734_(s){
+ return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8).map(b=>(b&255).toString(16).padStart(2,'0')).join('');
+}
+function _operatingDisplayEnvelope734_(view,projection,ledger,dividends){
+ if(!view?.latest||view.lastCommitInputMatchesCurrent!==true||projection?.scope!=='STORED_DATE_RECONCILED_ACCOUNT_READ_ONLY'||
+    JSON.stringify(view.checkpoint)!==JSON.stringify(projection.checkpoint)||projection.date!==view.latest.date||
+    projection.unverifiedCodes.length!==0||projection.verifiedCodes.length!==view.latest.count||
+    !Array.isArray(ledger)||!Array.isArray(dividends))throw Error('DISPLAY_COPY_NOT_RECONCILED');
+ // Do not copy credentials, control references, RAW, source IDs, memo or transaction IDs.
+ const trades=ledger.filter(r=>Array.isArray(r)&&typeof r[0]==='string'&&r[0]<=view.latest.date)
+  .map(r=>({date:r[0],tradeType:r[1],acct:r[2],name:r[3],code:r[4],qty:r[5],price:r[6],assetType:r[7],ratio:r[9],fractionalCash:r[10]}));
+ const data={schema:1,scope:'CONFIRMED_STORED_DISPLAY_ONLY',date:view.latest.date,generation:view.checkpoint[1],
+  latest:view.latest,history:view.history,accountRows:projection.accountRows,positions:view.positions.map(r=>r.slice(0,11)),trades,dividends};
+ if(!Number.isSafeInteger(data.generation)||data.generation<1||!data.accountRows.length)throw Error('DISPLAY_COPY_INVALID');
+ return data;
+}
+function _ownerRefreshExistingAppDisplay734_(){
+ const props=PropertiesService.getScriptProperties(),p=_confirmedInstalledPorts_();
+ const fileId=props.getProperty(OPERATING_DISPLAY_KEY734_);
+ if(!fileId)return {outcome:'DISPLAY_COPY_NOT_CONFIGURED'};
+ return p.operatingIo.withExecutionLease(()=>{
+  const control=p.ownerIo.readOwnerControl();
+  if(!control?.ownerVerified||control.routeActive!==true||control.legacyExcluded!==true||control.epoch!==p.cfg.epoch||control.projectId!==p.cfg.projectId)throw Error('DISPLAY_COPY_CONTROL');
+  const auth={epoch:p.cfg.epoch,credential:p.operatingIo.readOwnerCredential()};
+  // A cheap control-independent read of the display header permits unchanged generation to be compared after the verified capture.
+  const runtime=_openConfirmedPortfolioGasRuntime_(p.cfg);
+  const pre=runtime.inspect(),existing=Sheets.Spreadsheets.Values.get(fileId,'Display!A1:E1').values?.[0]||[];
+  if(pre.pending!==false)throw Error('DISPLAY_COPY_PENDING');
+  if(existing[0]==='PORTFOLIO734_DISPLAY_ONLY'&&Number(existing[1])===pre.snapshotGeneration&&/^[a-f0-9]{64}$/.test(String(existing[2]))&&Number(existing[3])>0)return {outcome:'DISPLAY_COPY_UNCHANGED',date:String(existing[4]||'')};
+  const dividend=typeof p.operatingIo.readDividendHistory==='function'?p.operatingIo.readDividendHistory():null;
+  const view=runtime.readForExistingAppDisplay734(auth,dividend?.scope==='PER_SHARE_DISTRIBUTION_ONLY'&&dividend.available===true?dividend.rows:[]);
+  const body=JSON.stringify(view),sha=_operatingDisplayHash734_(body),prefix='v1:';
+  // Only the explicitly configured private display sheet, never a financial source or backup.
+  const meta=Drive.Files.get(fileId,{fields:'id,mimeType,trashed,ownedByMe,permissions(type,role)'});
+  if(meta.mimeType!=='application/vnd.google-apps.spreadsheet'||meta.trashed||meta.ownedByMe!==true||
+    !Array.isArray(meta.permissions)||meta.permissions.length!==1||meta.permissions[0].type!=='user'||meta.permissions[0].role!=='owner')throw Error('DISPLAY_COPY_NOT_PRIVATE');
+  const header=Sheets.Spreadsheets.Values.get(fileId,'Display!A1:E1').values?.[0]||[];
+  if(header[0]!=='PORTFOLIO734_DISPLAY_ONLY'||header[1]===undefined)throw Error('DISPLAY_COPY_BINDING');
+  if(header[2]===sha&&Number(header[1])===view.generation)return {outcome:'DISPLAY_COPY_UNCHANGED',date:view.date,count:view.latest.count};
+  // Sheets batchUpdate is atomic: write both payload and commit header together.
+  const chunks=[];for(let i=0;i<body.length;i+=18000)chunks.push(prefix+body.slice(i,i+18000));
+  if(chunks.length>120||Number(header[1])>view.generation)throw Error('DISPLAY_COPY_RANGE');
+  const vals=[[{userEnteredValue:{stringValue:'PORTFOLIO734_DISPLAY_ONLY'}},{userEnteredValue:{numberValue:view.generation}},
+   {userEnteredValue:{stringValue:sha}},{userEnteredValue:{numberValue:chunks.length}},{userEnteredValue:{stringValue:view.date}}]]
+   .concat(chunks.map(x=>[{userEnteredValue:{stringValue:x}}]));
+  const sheetMeta=Sheets.Spreadsheets.get(fileId,{fields:'sheets(properties(sheetId,title,gridProperties)' + ')'}).sheets;
+  if(sheetMeta.length!==1||sheetMeta[0].properties.title!=='Display')throw Error('DISPLAY_COPY_TAB');
+  Sheets.Spreadsheets.batchUpdate({requests:[{updateCells:{range:{sheetId:sheetMeta[0].properties.sheetId,startRowIndex:0,endRowIndex:121,startColumnIndex:0,endColumnIndex:5},rows:vals.map(values=>({values})),fields:'userEnteredValue'}}]},fileId);
+  const checked=Sheets.Spreadsheets.Values.get(fileId,'Display!A1:E'+(chunks.length+1)).values;
+  if(checked[0][2]!==sha||_operatingDisplayHash734_(checked.slice(1).map(r=>String(r[0]).slice(3)).join(''))!==sha)throw Error('DISPLAY_COPY_READBACK');
+  return {outcome:'DISPLAY_COPY_VERIFIED',date:view.date,count:view.latest.count};
+ });
+}
+// Initial provisioning is owner/editor only. Existing owner scope, no sharing changes.
+// The ID is to be transferred only through private owner project settings.
+function ownerPrepareExistingAppDisplay734(){
+ const props=PropertiesService.getScriptProperties();
+ if(props.getProperty(OPERATING_DISPLAY_KEY734_))throw Error('DISPLAY_COPY_ALREADY_CONFIGURED');
+ const p=_confirmedInstalledPorts_(),c=p.ownerIo.readOwnerControl();
+ if(!c?.ownerVerified||c.routeActive!==true||c.legacyExcluded!==true)throw Error('DISPLAY_COPY_CONTROL');
+ const file=Sheets.Spreadsheets.create({properties:{title:'Portfolio734 private display copy'},sheets:[{properties:{title:'Display',gridProperties:{rowCount:121,columnCount:5}}}]});
+ const fileId=file.spreadsheetId;
+ Sheets.Spreadsheets.Values.update({values:[['PORTFOLIO734_DISPLAY_ONLY',0,'',0,'']]},fileId,'Display!A1:E1',{valueInputOption:'RAW'});
+ props.setProperty(OPERATING_DISPLAY_KEY734_,fileId);
+ const r=_ownerRefreshExistingAppDisplay734_();console.log(JSON.stringify(r));return r;
+}

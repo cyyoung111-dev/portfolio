@@ -894,6 +894,7 @@ async function quickFetchByDate() {
 
   if (!dateInput.value) dateInput.value = getDateStr(0);
   const targetDate = dateInput.value;
+  if(targetDate===getDateStr(0)&&typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734({manual:true}))return;
 
   const fullUpdateStartedAt = Date.now();
   let fullUpdateSucceeded = false;
@@ -1087,6 +1088,7 @@ const COMPATIBLE_GAS_VERSIONS = Object.freeze(['9.281', '9.282', '9.283', '9.284
 
 // Do not let a late startup check replace the verified manual stored-price result.
 async function autoLoadPrices() {
+  if(typeof _refreshOperatingDisplay734==='function'&&!_fullPortfolioUpdateInProgress&&!_manualPriceRefreshInFlight&&await _refreshOperatingDisplay734())return 'CONFIRMED_STORED_DISPLAY';
   // The startup read has lower priority than an explicit user refresh.
   // Never launch a competing read while a full restore or price-only request
   // already owns the viewport. This avoids p=0/p=1 overlapping GAS calls.
@@ -1254,6 +1256,7 @@ let _pricePollingTimer = null;
 let _pricePollingVisibilityBound = false;
 
 async function pollCurrentPrices() {
+  if(!document.hidden&&!_fullPortfolioUpdateInProgress&&typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734())return true;
   if (document.hidden || !GSHEET_API_URL || _fullPortfolioUpdateInProgress) return false;
   if (_needsServerOnlyPriceLookup()) return false;
   // Coalesce only calls from the same connection, restore epoch and KST date.
@@ -1557,6 +1560,7 @@ let _manualPriceRefreshInFlight = null;
 // A verified local portfolio uses the non-persistent polling path. A pending
 // restore uses only the independent server display, never a local revaluation.
 async function refreshCurrentPricesOnly() {
+  if(!_fullPortfolioUpdateInProgress&&!_manualPriceRefreshInFlight&&(!$el('quickDateInput')?.value||$el('quickDateInput').value===getDateStr(0))&&typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734({manual:true}))return true;
   const btn = $el('quickPriceBtn');
   const fullBtn = $el('quickFetchBtn');
   const dateInput = $el('quickDateInput');

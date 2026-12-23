@@ -138,7 +138,8 @@ async function loadHistoryChart(retryAttempt = 0) {
       _kstTodayStr()
     );
     const historyStartedAt = performance.now();
-    const data = await _historyRequestJson('getHistorySource', { from: fromStr }, { timeoutMs: 45000, retry: 1, delayMs: 350, preserveError: true });
+    const stored=typeof _operatingHistory734==='function'&&_operatingHistory734(fromStr);
+    const data = stored?{status:'ok',sourceMode:'CONFIRMED_STORED_DISPLAY',snapshots:stored}:await _historyRequestJson('getHistorySource', { from: fromStr }, { timeoutMs: 45000, retry: 1, delayMs: 350, preserveError: true });
     const getHistoryMs = performance.now() - historyStartedAt;
     if (requestId !== __histState.loadRequestId) return;
     if (!data || data.status === 'error') throw new Error(data?.message || '응답 오류');
@@ -165,7 +166,8 @@ async function loadHistoryChart(retryAttempt = 0) {
       return;
     }
 
-    const sourceRecomputed = data.sourceMode === 'SOURCE_RECOMPUTED';
+    const confirmedStored=data.sourceMode==='CONFIRMED_STORED_DISPLAY';
+    const sourceRecomputed = confirmedStored || data.sourceMode === 'SOURCE_RECOMPUTED';
     // GAS 원자료에서 평가금액·원가·손익을 동일 기준으로 계산했으므로 브라우저 거래원가로 덮어쓰지 않습니다.
     // 이전 Snapshot 화면에만 client-side 원가 보정 로직을 적용합니다.
     if (!sourceRecomputed) snapshots = _mergeTradeBasedCost(snapshots);
@@ -266,7 +268,7 @@ async function loadHistoryChart(retryAttempt = 0) {
     const benchMetaMap = benchBundle.metaMap;
     const missing = benchBundle.failedTypes;
     const modeUnit = mode === 'day' ? '일' : (mode === 'week' ? '주' : '개월');
-    const baseMsg = `그래프 ${tableSnapshots.length}${modeUnit} · ${sourceRecomputed ? '원자료 자동 재구성' : '원본'} ${snapshots.length}일 · 평가 기준 ${latestDate}`;
+    const baseMsg = `그래프 ${tableSnapshots.length}${modeUnit} · ${confirmedStored?'운영 저장값':sourceRecomputed ? '원자료 자동 재구성' : '원본'} ${snapshots.length}일 · 평가 기준 ${latestDate}`;
     const benchMsg = benchmarkTypes.length === 0
       ? '비교지수 없음'
       : `비교지수 ${benchmarkTypes.length - missing.length}/${benchmarkTypes.length}개 로드`;
@@ -280,7 +282,8 @@ async function loadHistoryChart(retryAttempt = 0) {
     __histState.missingSnapshotDates = sourceRecomputed ? [] : coverage.missing.map(item => item.targetDate);
     _renderHistoryDateDetail(snapshots);
     _renderHistoryCoverage(coverageEl, coverage, mode, sourceRecomputed);
-    if (sourceRecomputed) _renderHistorySourceCoverage(coverageEl, data.sourceSummary, snapshots);
+    if (confirmedStored) { if(coverageEl)coverageEl.textContent='실제 저장된 운영 스냅샷 기준 · 과거 데이터 재발행 없음'; }
+    else if (sourceRecomputed) _renderHistorySourceCoverage(coverageEl, data.sourceSummary, snapshots);
     else {
       _renderHistoryIntegrityWarnings(coverageEl, integrityDiagnostics, rangeDiagnosisFailed, snapshots.length);
       _renderHistoryNavWarnings(coverageEl, snapshots);

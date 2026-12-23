@@ -450,6 +450,11 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   inspectRollback:(seed,expectedCurrent)=>authority.inspectRollback(seed,expectedCurrent),
   readForDevice:read,
   readDashboardForDevice,
+  readForExistingAppDisplay734(req,dividends){
+   const cap=writer.captureDashboard({action:'read',...auth(req)}),view=readView(cap.head);
+   const dashboard=_confirmedDashboardView_(view),projection=_confirmedDashboardPortfolioProjection734_(cap,view);
+   return _operatingDisplayEnvelope734_(dashboard,projection,cap.bundle.inputs.ledger.data,dividends||[]);
+  },
   readDashboardWithHistoryForDevice,
   readDashboardAttribution,
   readAttributionHistory,
