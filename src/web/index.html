@@ -453,7 +453,7 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       // PR468: 자동화 상태·좌수 정정 UI 변경은 서비스워커 버전과 함께 배포합니다.
-      navigator.serviceWorker.register('sw.js?v=20261223-3', { updateViaCache: 'none' }).then(reg => {
+      navigator.serviceWorker.register('sw.js?v=20261223-4', { updateViaCache: 'none' }).then(reg => {
         let lastCheck = Date.now();
         const notice = document.getElementById('pwa-update-notice');
         const button = document.getElementById('pwa-apply-update');
