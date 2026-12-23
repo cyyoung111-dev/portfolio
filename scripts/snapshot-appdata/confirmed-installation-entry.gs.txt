@@ -299,6 +299,70 @@ function _confirmedScheduledPlanFailure734_(maintenance){
  const reason=maintenance.reason;
  return codes.includes(reason)?reason:'UNCLASSIFIED';
 }
+// A historical clock with no generic target must distinguish verified completion
+// from an outstanding reviewed joint target. Never collect or write from this read.
+function _confirmedHistoricalRecoveryStatus734_(handler,event){
+ if(!['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(handler))return null;
+ const p=_confirmedInstalledPorts_(),cfg=p.cfg,io=p.operatingIo,env=_ownerControlRecordGasEnv1680_();
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const root='confirmed_install_'+cfg.epoch+'_',today=new Date(env.now()+32400000).toISOString().slice(0,10);
+ const keys=['control_ref','market_source_plan_ref','joint_rolling_policy_refs','joint_year_end_policy_ref'];
+ if(!p.ownerIo||typeof io.withScheduledExecutionLease!=='function')return null;
+ return io.withScheduledExecutionLease(()=>{
+  const ctl=p.ownerIo.readOwnerControl();
+  if(ctl.ownerVerified!==true||!ctl.routeActive||!ctl.newWritersOpen||!ctl.legacyExcluded)return null;
+  _confirmExistingSnapshotTrigger_(cfg,event,handler,{listOwnerTriggers:io.listOwnerTriggers,now:io.now,hash:io.hash,runNonce:io.runNonce});
+  const pins=keys.map(k=>env.get(root+k));
+  if(!pins[0]||!pins[1]||!pins[2])return null;
+  const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),before=a.inspect();
+  if(before.pending!==false)return null;
+  const runtime=_openConfirmedPortfolioGasRuntime_(cfg),auth={epoch:cfg.epoch,credential:io.readOwnerCredential()};
+  const view=runtime.readForDevice(auth),impact=runtime.readMutationImpact(auth);
+  if(!view.lastCommitInputMatchesCurrent||!same(view.currentInput,before.source)||!same(impact.source,view.currentInput)||
+     !same(impact.checkpoint,view.checkpoint)||impact.pendingCount!==0||impact.nextDate!==null||
+     io.nextObservation(view.currentInput)||io.readPublishedImpact(view.currentInput,true))return null;
+  const snapshot=a.io.lock(()=>a.io.readState());
+  if(snapshot.generation!==view.checkpoint[1]||snapshot.digest!==view.checkpoint[2]||
+     !same(snapshot.source,view.currentInput)||!same(snapshot.rows,view.rows))return null;
+  const plan=_readJointCashRecord734_(env,cfg,JSON.parse(pins[1]),'market-source-plan');
+  const windows=_jointRollingAdmittedPolicies734_(env,cfg);
+  if(!plan||plan.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY'||!plan.rollingApproval||!windows.length)return null;
+  const targets=new Map(windows.flatMap(w=>w.body.draft.targets.filter(t=>t.date<today).map(t=>[t.date,{row:t,window:w}])));
+  const reviewedCloses=plan.jobs.filter(j=>j.kind==='CLOSE'&&j.handler==='runDailyPortfolioClose1900'&&
+   j.runDayStatus==='OPEN'&&j.targetDate===j.runDate&&j.targetDate<today&&j.session?.date===j.targetDate&&
+   j.session?.market==='KRX'&&j.session?.status==='OPEN'&&j.session?.verified===true&&_jointRollingJobWithinPlan734_(plan,j));
+  const dates=[...new Set([...targets.keys(),...reviewedCloses.map(j=>j.targetDate)])].sort();
+  if(!dates.length)return null;
+  const terminal=date=>{
+   const raw=env.get(root+'joint_market734_'+date);
+   const journal=raw===null?null:JSON.parse(raw);
+   const policySha=targets.get(date)?.window.ref.sha||journal?.intent?.policySha||null;
+   return !!_jointRollingSavedProof734_(env,cfg,date,snapshot,policySha)||
+    (journal?.state==='PERSISTED'&&_verifiedRetainedJointTerminal734_(env,cfg,date,snapshot));
+  };
+  // A partial or unverified journal is not the same as a missing target.
+  if(_jointOutstandingCashDates734_(env,cfg,today,terminal).length)return null;
+  const pending=[];
+  for(const date of dates){
+   if(terminal(date))continue;
+   if(snapshot.rows.some(r=>r[0]===date)||snapshot.journal.some(j=>Array.isArray(j.dates)&&j.dates.includes(date))||
+      env.get(root+'joint_market734_'+date)!==null||env.get(root+'archive_day_'+date+'_save')!==null)return null;
+   const target=targets.get(date);
+   if(!target||env.now()>=target.window.body.expiresAt||!_jointUnstartedRetryAllowed734_(target.window))return null;
+   pending.push(date);
+  }
+  // No new approval is manufactured. The original hourly/morning lanes
+  // own the earlier reviewed target; the historical clocks merely wait.
+  if(pending.length){
+   const due=_selectJointRollingDueDate734_(env,cfg,today,true,(date)=>terminal(date));
+   if(!due||due.date!==pending[0]||(due.outcome&&due.outcome!=='JOINT_CASH_AWAITING_APPROVED_NAV_DATE'))return null;
+  }
+  const finalCtl=p.ownerIo.readOwnerControl();
+  if(!same(finalCtl,ctl)||!same(a.inspect(),before)||!same(keys.map(k=>env.get(root+k)),pins))return null;
+  return {outcome:pending.length?'SCHEDULED_HISTORY_AWAITING_REVIEWED_TARGET':'SCHEDULED_HISTORY_NO_PENDING_TARGET',
+   calculationExecuted:false,pendingDates:pending,verifiedCount:dates.length-pending.length};
+ });
+}
 function _confirmedInstalledTrigger_(name,e){
  // GAS has a six-minute ceiling. Keep 30s out of the usable budget and
  // check the remaining time before beginning another indivisible phase.
@@ -375,7 +439,11 @@ function _confirmedInstalledTrigger_(name,e){
     jointFailureStage:['KMB_COLLECTION','PUBLICATION'].includes(joint?.failureStage)?joint.failureStage:'NOT_REPORTED',
     jointFailureCode:['KMB_COLLECTION','PUBLICATION'].includes(joint?.failureStage)?
      _confirmedScheduledJointFailure734_({message:joint.failureCode}):'NOT_REPORTED',jointProof};
-   if(recovery)report.recoveryProof=_confirmedScheduledRecoveryProof734_(name,out);
+   if(recovery){
+    report.recoveryProof=_confirmedScheduledRecoveryProof734_(name,out);
+    if(['SCHEDULED_HISTORY_AWAITING_REVIEWED_TARGET','SCHEDULED_HISTORY_NO_PENDING_TARGET'].includes(out?.outcome))
+     report.historicalRecovery={outcome:out.outcome,pendingDates:out.pendingDates.slice(0,30),pendingCount:out.pendingDates.length,verifiedCount:out.verifiedCount};
+   }
    console.log(JSON.stringify(report));
   }catch(_){/* Diagnostics must never affect the existing clock or writes. */}
  };
@@ -471,6 +539,15 @@ function _confirmedInstalledTrigger_(name,e){
   // original failure: collection is not a successful calculation.
   const notReady=['CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_PORT_READINESS_NO_TARGET'].includes(err?.message);
   const diagnostic={};
+  if(err?.message==='CONFIRMED_PORT_READINESS_NO_TARGET'&&
+     ['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(name)&&Date.now()+90000<=deadline){
+   let status=null;
+   try{status=_confirmedHistoricalRecoveryStatus734_(name,e);}catch(_){/* Preserve original fail-closed result. */}
+   if(status){
+    audit(status.outcome==='SCHEDULED_HISTORY_NO_PENDING_TARGET'?'NO_PENDING_HISTORY_TARGET':'AWAITING_REVIEWED_HISTORY_TARGET',status);
+    return status;
+   }
+  }
   if(notReady){
    if(collect){const m=maintain();diagnostic.rollingPlanMaintenance=m;diagnostic.marketSource=canCollect(m)?source():blockedSource(m);}
    // The 22:10 FX lane must not depend on a prepared valuation target.
