@@ -14,7 +14,17 @@ assert.throws(()=>assertGasReleaseReady(candidate),/GAS_RELEASE_SOURCE_NOT_APPRO
 assert.equal(manifest.deployAuthorized,false);
 assert.equal(manifest.saveStateResolved,false);
 const net=fs.readFileSync('src/web/features/settings/settings_net.js','utf8');
-assert.equal(gitBlob(net),'a4ef2a36c15271953376604fe699ea0b7c301da3','reviewed transport source drift');
+// Owner-session PWA mode adds only an isolated launcher and three early
+// read-only transport guards. Preserve the historical reviewed legacy source
+// by reconstructing it byte-for-byte, and exercise the actual current client below.
+const ownerStart=net.indexOf('// Issue #734: the legacy GitHub Pages client');
+const ownerEnd=net.indexOf('// Local, bounded, privacy-safe timing diagnostics.');
+const ownerGuard="  if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true)\n    return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };\n";
+assert.ok(ownerStart>=0&&ownerEnd>ownerStart,'owner mode source bounds');
+assert.equal(net.split(ownerGuard).length,4,'owner mode exact transport guards');
+const reviewedNet=(net.slice(0,ownerStart)+net.slice(ownerEnd)).replaceAll(ownerGuard,'');
+assert.equal(gitBlob(reviewedNet),'a4ef2a36c15271953376604fe699ea0b7c301da3','reviewed legacy transport source drift');
+assert.equal(gitBlob(net),'83ffc73d40767f7a4be5ececefe2400410cb4c75','reviewed owner mode transport source drift');
 const fetch=webPrice;
 assert.equal(gitBlob(candidate),manifest.candidate);
 const client=net.slice(net.indexOf('function _recordLookupPerf'),net.indexOf('function saveGsheetUrl'))
