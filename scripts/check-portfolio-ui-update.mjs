@@ -114,3 +114,15 @@ assert.equal(vm.runInContext("_operatingProjectionRoute734('https://untrusted.in
 assert.match(directSource,/targetUrl:route,accessTokenOverride:token/);
 assert.match(directSource,/targetUrl:route,timeoutMs:20000/);
 assert.match(directSource,/_issue734LegacyReadTargets_\.add\(target\)/);
+
+const systemSource=web('views/views_system.js');
+const gateSource=systemSource.slice(systemSource.indexOf('function _verifiedOperatingPricingRows734_'),systemSource.indexOf('function renderSummary()'));
+const quote={acct:'A',code:'X',qty:2,costAmt:100,evalAmt:120,pnl:20};
+const gate=vm.createContext({rows:[quote],_operatingDisplayRows734:()=>[quote],GSHEET_API_URL:'legacy',_gsPortfolioRestoreRequired:true,getGsheetSettingsLoadFailure:()=>({error:'GAS_AUTH_REJECTED'})});
+vm.runInContext(gateSource,gate);
+assert.equal(vm.runInContext('_portfolioPricingUnavailable()',gate),false);
+gate.rows=[{...quote,evalAmt:121}];assert.equal(vm.runInContext('_portfolioPricingUnavailable()',gate),true);
+gate.rows=[quote];gate._operatingDisplayRows734=()=>null;assert.equal(vm.runInContext('_portfolioPricingUnavailable()',gate),true);
+assert.match(systemSource,/부동산·대출 설정 복원 미완료/);
+assert.match(index,/views\/views_system\.js\?v=20261223-5/);
+assert.match(worker,/views\/views_system\.js\?v=20261223-5/);
