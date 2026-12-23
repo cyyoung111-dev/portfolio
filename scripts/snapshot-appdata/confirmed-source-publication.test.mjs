@@ -4095,3 +4095,68 @@ test('the actual scheduled FX adapter refuses a future or mismatched methodology
  assert.equal(v._ownerRunScheduledKmbFxGas734_('runPortfolioCloseBackfill2210',{}).outcome,'FX_METHOD_UNVERIFIED');
  assert.equal(opens,0);
 });
+
+test('prospective exact same-day NAV opt-in is immutable, optional and bounded by fallback observation window',()=>{
+ const {cfg,window,days}=rollingDomesticFixture(),date=days[2].date;
+ window.to='2026-12-22';
+ days.push({date:window.to,status:'CLOSED',calendarEvidenceSha:hash(window.to)});
+ const old=ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash);
+ days[2].navRetryOnCloseBackfill=true;
+ days[2].nav=days[2].nav.map(v=>({...v,targetDate:date,sameDayObservation:true,observationThrough:window.to}));
+ const go=()=>clone(ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash));
+ const r=go(),jobs=r.plan.jobs.filter(j=>j.sameDayObservation===true);
+ assert.equal(r.publicationAuthorized,false);assert.equal(jobs.length,2);
+ assert.notEqual(r.candidateSha,old.candidateSha);assert.notEqual(r.evidenceSha,old.evidenceSha);
+ const active={...r.plan,rollingApproval:{fixture:true}};
+ assert.equal(ctx._scheduledMarketJobs734_(active,'runPortfolioMorningKrxBackfill0845',date).length,2);
+ assert.equal(ctx._scheduledMarketJobs734_(active,'runPortfolioCloseBackfill2210',date).length,2);
+ assert.equal(ctx._scheduledMarketJobs734_(active,'runDailyPortfolioClose1900',date).length,1);
+ for(const edit of [
+  v=>delete v.nav[0].sameDayObservation,
+  v=>v.nav[0].sameDayObservation=false,
+  v=>delete v.nav[0].observationThrough,
+  v=>v.nav[0].observationThrough=date,
+  v=>v.nav[0].targetDate=window.to,
+  v=>delete v.navRetryOnCloseBackfill
+ ]){
+  const saved=clone(days[2]);edit(days[2]);assert.throws(go,/ROLLING_DOMESTIC_PLAN_/);days[2]=saved;
+ }
+ assert.deepEqual(go(),r);
+});
+test('same-day NAV source-only observation parses exact primary date, does not retry secondary or treat older row as today',()=>{
+ const today='2026-12-21',req={today,code:'F00001',from:today,to:today,closed:[],sameDayObservation:true};
+ let calls=0,rows=[{wkdate:'20261218',price:'1,234.56'}];
+ const io={hash,hashBytes:b=>hash(b),get(){calls++;const text=JSON.stringify({list:rows});return {status:200,bytes:Buffer.from(text),text};}};
+ const first=ctx._collectIndependentNav734_(req,io,null);
+ assert.equal(first.outcome,'NO_PUBLISHED_ROWS');assert.equal(calls,1);
+ rows.push({wkdate:'20261221',price:'1,235.67'});
+ const second=ctx._collectIndependentNav734_(req,io,null);
+ assert.equal(second.outcome,'SOURCE_ONLY');assert.deepEqual(clone(second.rows),[{date:today,nav:1235.67}]);
+ assert.equal(calls,2);
+ assert.throws(()=>ctx._collectIndependentNavPrimary734_({...req,sameDayObservation:undefined},io),/INDEPENDENT_NAV_REQUEST/);
+ assert.throws(()=>ctx._collectIndependentNavPrimary734_({...req,from:'2026-12-18'},io),/INDEPENDENT_NAV_REQUEST/);
+ assert.throws(()=>ctx._collectIndependentNavPrimary734_({...req,to:'2026-12-22'},io),/INDEPENDENT_NAV_REQUEST/);
+ assert.equal(calls,2);
+});
+test('same-day scheduled NAV observes earliest existing clock, keeps older data separate, retries later and reuses exact verified RAW',()=>{
+ const f=fixture(false,true),prior=f.initial,handler='runPortfolioMorningKrxBackfill0845',first='2026-12-21',through='2026-12-22';
+ let today=first,route=handler,now=Date.parse(today+'T09:00:00+09:00'),published=false,calls=[];
+ const jobs=['F00001','F00002'].map(code=>({kind:'NAV',code,from:first,to:first,runDate:first,handler,
+  runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),navCalendarEvidenceSha:hash(code),closed:[],sameDayObservation:true,navObservationThrough:through,navRetryOnCloseBackfill:true}));
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',receiptSha:hash('same-day observation plan'),rollingApproval:{fixture:true},
+  expiresAt:Date.parse('2026-12-23T00:00:00+09:00'),jobs},receipts=new Map();
+ const io={hash,now:()=>now,readPlan:()=>plan,readPrior:()=>prior,readReceipt:k=>receipts.get(k)||null,
+  hasVerifiedReplay:(_key,p)=>p.outcome==='SOURCE_ONLY',
+  collectClose(){throw Error('UNEXPECTED_CLOSE');},collectNav(req){calls.push(clone(req));return {outcome:published?'SOURCE_ONLY':'NO_PUBLISHED_ROWS'};},
+  saveReceipt(k,v){const receiptSha=hash(canonical(v));receipts.set(k,{...v,receiptSha});return receiptSha;}};
+ const run=()=>clone(ctx._runIndependentScheduledSource734_({handler:route,today},io));
+ assert.deepEqual(run().jobs.map(j=>j.outcome),['NO_PUBLISHED_ROWS','NO_PUBLISHED_ROWS']);
+ assert.ok(calls.every(x=>x.sameDayObservation===true&&x.from===first&&x.to===first));
+ route='runPortfolioCloseBackfill2210';now=Date.parse(today+'T22:10:00+09:00');published=true;
+ assert.deepEqual(run().jobs.map(j=>j.outcome),['SOURCE_ONLY','SOURCE_ONLY']);assert.equal(calls.length,4);
+ today=through;route=handler;now=Date.parse(today+'T09:00:00+09:00');
+ assert.deepEqual(run().jobs,[]);assert.equal(calls.length,4);
+ assert.ok([...receipts.values()].every(x=>x.scope==='SOURCE_COLLECTION_ONLY'&&x.confirmed===false&&x.sourceEvidenceVerified===false));
+ receipts.clear();today=first;now=Date.parse(today+'T09:00:00+09:00');delete plan.rollingApproval;
+ assert.throws(run,/INDEPENDENT_SCHEDULED_SOURCE_NAV_REQUEST/);assert.equal(calls.length,4);
+});
