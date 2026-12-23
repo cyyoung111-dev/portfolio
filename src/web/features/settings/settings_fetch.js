@@ -1659,6 +1659,11 @@ setTimeout(async () => {
   if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true) return;
   // GAS 설정·기초정보·수동가격을 먼저 복원한 뒤 현재가를 조회합니다.
   // 두 작업을 동시에 시작하면 늦게 끝난 설정 복원이 방금 조회한 현재가를 과거 캐시로 덮어쓸 수 있습니다.
+  // A confirmed read-only projection is complete for display; legacy settings
+  // are not a prerequisite and can be stale. Do not initiate a restore/write.
+  if(typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734()){
+   startPricePolling();return;
+  }
   const restoreStartedAt = Date.now();
   try {
     if (typeof bootstrapGsheetSettings === 'function') await bootstrapGsheetSettings();

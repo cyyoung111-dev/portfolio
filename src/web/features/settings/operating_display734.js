@@ -40,6 +40,18 @@ function _operatingDisplayRows734(){
    taxType:typeof getAcctTaxType==='function'?getAcctTaxType(r.account):'',...(usd?{usdMarketVerified:false,usdAmounts:null,usdEffects:null,usdEffectsReason:'원화 저장평가 · 통화별 분리 미확인'}:{})};
  });
 }
+function _acceptOperatingDisplay734(p,target,connection){
+ _operatingDisplay734={target,connection,payload:p};
+ refreshAll({preserveTabBar:true});
+ const badge=$el('dateBadge');if(badge){badge.textContent=p.date+' 저장 평가';badge.style.display='inline-block';badge.className='date-badge';}
+ setStatusLabel('✅ '+p.date+' 운영 저장 평가 · '+p.latest.count+'종목 · 원천 저장값과 일치','ok');
+}
+// Probe the existing credential on the new read-only endpoint before replacing any stored credential.
+async function _probeOperatingDisplayCredential734(token,target,connection){
+ const res=await requestGsheetFormJson('getOperatingProjection734',{}, {targetUrl:target,accessTokenOverride:token,timeoutMs:20000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
+ if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration())return null;
+ return _validateOperatingDisplay734(res?.projection);
+}
 async function _refreshOperatingDisplay734({manual=false}={}){
  const target=String(GSHEET_API_URL||'').trim(),connection=getGsheetConnectionGeneration(),token=getGsheetAccessToken();
  const date=$el('quickDateInput');
@@ -52,10 +64,7 @@ async function _refreshOperatingDisplay734({manual=false}={}){
    if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration()||(date?.value&&date.value!==getDateStr(0)))return false;
    const p=_validateOperatingDisplay734(res?.projection);
    if(before?.target===target&&before.connection===connection&&p.generation<before.payload.generation)throw Error('DISPLAY_STALE');
-   _operatingDisplay734={target,connection,payload:p};
-   refreshAll({preserveTabBar:true});
-   const badge=$el('dateBadge');if(badge){badge.textContent=p.date+' 저장 평가';badge.style.display='inline-block';badge.className='date-badge';}
-   setStatusLabel('✅ '+p.date+' 운영 저장 평가 · '+p.latest.count+'종목 · 원천 저장값과 일치','ok');
+   _acceptOperatingDisplay734(p,target,connection);
    return true;
   }catch(_){
    if(target===String(GSHEET_API_URL||'').trim()&&connection===getGsheetConnectionGeneration()&&before?.target===target&&before.connection===connection){
