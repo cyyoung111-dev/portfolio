@@ -551,7 +551,7 @@ function _confirmedInstalledTrigger_(name,e){
   // Joint recovery gets first priority; nothing here recontacts NH or invokes a second Writer.
   if(priority==='JOINT_RECOVERY'&&name==='runPendingTradeSnapshotRebuild'&&
      new Date(Date.now()+32400000).getUTCHours()>=19&&typeof _ownerResumeRetainedCloseRaw734_==='function'){
-   try{first.marketSource=phase('RETAINED_CLOSE_RAW_REPLAY',90000,()=>_ownerResumeRetainedCloseRaw734_(name,e,budget));}
+   try{first.marketSource=phase('RETAINED_CLOSE_RAW_REPLAY',180000,()=>_ownerResumeRetainedCloseRaw734_(name,e,budget));}
    catch(_){first.marketSource={outcome:'SOURCE_COLLECTION_UNVERIFIED',failureCode:'RETAINED_CLOSE_RAW_REPLAY_HELD'};}
    if(marketUncertain(first.marketSource)||first.marketSource?.replays?.some(r=>r.outcome!=='VERIFIED_RAW_REPLAY_ONLY'))return stop('DEPENDENCY_HELD');
   }

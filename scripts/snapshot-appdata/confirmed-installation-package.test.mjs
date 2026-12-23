@@ -1081,50 +1081,45 @@ test('hourly retained close replay is after joint recovery, before evaluation, a
  assert.doesNotMatch(JSON.stringify(logs),/registered-hour|NO_COPY_ON_WAIT/);
 });
 
-test('retained close transformer requires exact original function, validates real hourly route before source lookup, and prohibits provider access',async()=>{
- const {patchOwnerCloseRetainedRaw734}=await import('./owner-close-retained-raw-resume734.mjs');
- const fixtureSource=`
-function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=null){
- if(!INDEPENDENT_MARKET_SOURCE_ROUTES_734_.includes(handler))return null;
- const env={now:()=>Date.parse('2026-12-23T20:00:00+09:00')};
- const withFence=fn=>fn();
- withFence(()=>{
-  if(handler!=='runPendingTradeSnapshotRebuild'||event?.triggerUid!=='actual')throw Error('FENCE');
- });
- // Weekend collection never needs an input authority, a plan or a provider.
- const collected=run(handler,{
-  mayStartProvider:kind=>typeof budget?.mayStart!=='function'||budget.mayStart(kind==='CLOSE'?105000:75000),
-  collectClose(request,job){
-   const cal={};return provider(cal);
-  },
-  collectNav(request,prior){return _ownerCollectIndependentNavRaw734_(request,prior);}
- });
- if(!['SOURCE_COLLECTION_CHECKED','SOURCE_COLLECTION_PARTIAL_UNVERIFIED'].includes(collected.outcome))return collected;
- const jobs=[{}],record={};for(const item of collected.jobs){
-   if(_isSameDayNavRetry734_(jobs[0],handler)||jobs[0].navObservationThrough){
-     replay(record);
-   }
- }
- return collected;
-}
-function subsequent(){return 1;}
-`;
- const patched=patchOwnerCloseRetainedRaw734(fixtureSource);
- assert.throws(()=>patchOwnerCloseRetainedRaw734(patched),/ANCHOR/);
- assert.throws(()=>patchOwnerCloseRetainedRaw734(fixtureSource.replace('const cal=','const calendar=')),/ANCHOR/);
- let providers=0,replays=0,mode='REPLAY',calls=0;
- const ctx=vm.createContext({INDEPENDENT_MARKET_SOURCE_ROUTES_734_:['runDailyPortfolioClose1900'],provider(){providers++;},_ownerCollectIndependentNavRaw734_(){providers++;},replay(){replays++;},_isSameDayNavRetry734_:()=>false,
-  run(handler,ports){calls++;assert.equal(handler,'runDailyPortfolioClose1900');
-   assert.equal(ports.mayStartProvider('CLOSE'),false);
-   assert.throws(()=>ports.collectClose({},{}),/PROVIDER_PROHIBITED/);
-   assert.throws(()=>ports.collectNav({},{}),/PROVIDER_PROHIBITED/);
-   return mode==='REPLAY'?{outcome:'SOURCE_COLLECTION_CHECKED',jobs:[{}]}:{outcome:'SCHEDULED_BUDGET_DEFERRED',jobs:[]};
-  }});
- vm.runInContext(patched,ctx);
- const budget={mayStart:()=>true},hour='runPendingTradeSnapshotRebuild';
- assert.throws(()=>ctx._ownerResumeRetainedCloseRaw734_(hour,{triggerUid:'wrong'},budget),/FENCE/);
- assert.throws(()=>ctx._ownerResumeRetainedCloseRaw734_('runDailyPortfolioClose1900',{triggerUid:'actual'},budget),/ROUTE/);
- assert.equal(calls,0);assert.equal(ctx._ownerResumeRetainedCloseRaw734_(hour,{triggerUid:'actual'},budget).outcome,'SOURCE_COLLECTION_CHECKED');
- mode='EMPTY';assert.equal(ctx._ownerResumeRetainedCloseRaw734_(hour,{triggerUid:'actual'},budget).outcome,'SOURCE_REPLAY_AWAITING_MATCHED_RECEIPT');
- assert.equal(replays,1);assert.equal(providers,0);assert.equal(ctx.subsequent(),1);
+test('exact retained close receipt uses only RAW reader ports; absence and drift never fetch or write financial data',()=>{
+ const now=Date.parse('2026-12-23T20:00:00+09:00'),day='2026-12-23';
+ const hash=x=>createHash('sha256').update(String(x)).digest('hex');
+ const cfg={epoch:'fixture',projectId:'project',cloudAppId:'cloud',packageSha:hash('package')};
+ const root='confirmed_install_'+cfg.epoch+'_',files=new Map(),props=new Map(),source={sourceGeneration:13,manifestSha:hash('source')};
+ const id=(n)=>'fixture_file_'+String(n).padStart(8,'0');
+ const env={hash,now:()=>now,get:k=>props.has(k)?props.get(k):null,set:(k,v)=>props.set(k,v),
+  readAppData:r=>files.get(r.id),find:name=>[...files].filter(([,f])=>f.name===name).map(([id])=>({id})),
+  create(name,text){const k=id(files.size+1);files.set(k,{name,text});return {id:k};},withUserLock:fn=>fn()};
+ const put=(kind,data)=>{const text=JSON.stringify({...data,...cfg,kind}),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+  return {...env.create(name,text),name,sha};};
+ const job={kind:'CLOSE',runDate:day,targetDate:day,runDayStatus:'OPEN',session:{date:day,market:'KRX',status:'OPEN',verified:true,evidenceSha:hash('session')},nhUnadjustedReviewed:true,nhContractSha:hash('contract'),calendarEvidenceSha:hash('calendar')};
+ const plan={scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true},planRef={sha:hash('plan')},activationRef={sha:hash('activation')};
+ const codes=['000001'],spec={kind:'CLOSE',date:day,codes,sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha};
+ const key=hash(JSON.stringify(spec)),receiptKey=root+'market_source_'+key,replayKey=root+'market_replay_'+key;
+ const receipt=put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',jobSha:key,planSha:planRef.sha,source,job:spec,observedAt:now-1000,outcome:'SOURCE_ONLY',confirmed:false,sourceEvidenceVerified:false});
+ let rawReads=0,extractions=0,provider=0,ready=true,pending=false,validReceipt=true,drift=false;
+ const ctx=vm.createContext({_confirmedInputCanonical_:JSON.stringify,
+  _confirmedInstalledPorts_:()=>({cfg,ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true})},operatingIo:{}}),
+  _ownerControlRecordGasEnv1680_:()=>env,_confirmExistingSnapshotTrigger_:(c,e,h)=>{assert.equal(h,'runPendingTradeSnapshotRebuild');if(e.triggerUid!=='actual')throw Error('FENCE');},
+  _makeConfirmedInputAuthority_:()=>({inspect:()=>({pending}),io:{lock:fn=>fn(),readCommittedInputs:()=>({})}}),_confirmedInputGasPort_:()=>({}),
+  _readActiveRollingDomesticPlan734_:()=>({eligible:ready,planRef,activationRef,plan}),
+  _rollingPublicationConsumerSha734_:()=>hash('original-consumer'),_scheduledMarketJobs734_:(p,h,d)=>{assert.equal(h,'runDailyPortfolioClose1900');assert.equal(d,day);return [job];},
+  _confirmedInputManifest_:()=>({source}),_independentDomesticCloseCodes734_:()=>codes,
+  _sameScheduledSourceReceipt734_:(r,e)=>validReceipt&&r.jobSha===e.jobSha&&r.planSha===e.planSha&&r.receiptSha===receipt.sha,
+  _ownerIndependentMarketGasIo734_:()=>({hash,hashBytes:hash,readPrivateRaw(){rawReads++;return 'raw';},decodeRaw:x=>x,fetch(){provider++;throw Error('PROVIDER');},post(){provider++;throw Error('PROVIDER');}}),
+  _replayScheduledMarketResult734_:(p,r,j,io,rolling)=>{assert.equal(rolling,true);assert.deepEqual(Object.keys(io).sort(),['decodeRaw','hash','hashBytes','readPrivateRaw']);io.readPrivateRaw();
+   const extracts=[{kind:'closingPrices',sourceDate:day}];if(drift)props.delete(receiptKey);
+   return {scope:'VERIFIED_RAW_REPLAY_ONLY',source,receiptSha:r.receiptSha,jobSha:key,extracts,reviewSha:hash(JSON.stringify({source,receiptSha:r.receiptSha,extracts})),publicationAuthorized:false};},
+  _ownerIssueMarketDateExtracts734_:()=>{extractions++;return [{kind:'closingPrices',sourceDate:day}];}});
+ vm.runInContext(readFileSync(new URL('./owner-close-retained-raw-resume734.gs.txt',import.meta.url),'utf8'),ctx);
+ const run=(uid='actual',budget={mayStart:()=>true})=>ctx._ownerResumeRetainedCloseRaw734_('runPendingTradeSnapshotRebuild',{triggerUid:uid},budget);
+ assert.throws(()=>run('wrong'),/FENCE/);assert.equal(run().outcome,'SOURCE_REPLAY_AWAITING_MATCHED_RECEIPT');assert.equal(files.size,1);
+ props.set(receiptKey,JSON.stringify(receipt));validReceipt=false;assert.equal(run().outcome,'SOURCE_REPLAY_AWAITING_MATCHED_RECEIPT');validReceipt=true;
+ assert.equal(run('actual',{mayStart:()=>false}).outcome,'SCHEDULED_BUDGET_DEFERRED');
+ pending=true;assert.throws(()=>run(),/INPUT_PENDING/);pending=false;
+ ready=false;assert.equal(run().outcome,'SOURCE_REPLAY_AWAITING_MATCHED_RECEIPT');ready=true;
+ drift=true;assert.throws(()=>run(),/DRIFT/);assert.equal(props.has(replayKey),false);drift=false;props.set(receiptKey,JSON.stringify(receipt));assert.equal(files.size,1);
+ let result=run();assert.equal(result.replays[0].outcome,'VERIFIED_RAW_REPLAY_ONLY');assert.equal(result.sourceEvidenceVerified,false);assert.equal(files.size,2);
+ const pointer=props.get(replayKey);result=run();assert.equal(result.replays[0].outcome,'VERIFIED_RAW_REPLAY_ONLY');assert.equal(props.get(replayKey),pointer);assert.equal(files.size,2);
+ assert.equal(rawReads,2);assert.equal(extractions,2);assert.equal(provider,0);
 });
