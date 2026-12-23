@@ -71,3 +71,75 @@ for (const [version,warning] of [['9.318',false],['9.310',false],['9.319',false]
  assert.equal(toasts.length,warning?1:0,version);
 }
 console.log('PORTFOLIO_UPDATE_UI_PASS optional Excel, no duplicate loads, safe retry, all entry points, and verified GAS version');
+
+/* Issue #734: owner-only GAS navigation is not the legacy form/GET API.
+ * Test the real module with an isolated DOM/localStorage, including hostile
+ * URLs, persisted mode on re-entry, offline state, and no legacy requests. */
+const ownerSource = web('features/settings/settings_net.js');
+const ownerKey = 'portfolio_owner_operating_read_v1';
+const fixture = 'https://script.google.com/macros/s/AAAAAAAAAAAAAAAAAAAA/exec';
+const validOwner = fixture + '?view=portfolio';
+const ids = ['owner-operating-panel','owner-operating-details','owner-operating-url','owner-operating-open',
+  'owner-operating-status','owner-operating-save','owner-operating-legacy','owner-operating-apply'];
+function ownerFixture(storage = new Map(), offline = false, failStorage = false) {
+ const elem = () => ({ attrs:{}, handlers:{}, value:'',hidden:false,open:false,textContent:'',
+  setAttribute(k,v){this.attrs[k]=v;}, removeAttribute(k){delete this.attrs[k];},
+  addEventListener(k,v){this.handlers[k]=v;} });
+ const dom = Object.fromEntries(ids.map(id=>[id,elem()]));
+ const body=elem(), old={inert:false};
+ let requests=0;
+ const ctx=vm.createContext({URL,URLSearchParams,console,window:{
+  navigator:{onLine:!offline},addEventListener(){},
+  localStorage:{getItem:k=>storage.get(k)??null,setItem(k,v){if(failStorage)throw Error('quota');storage.set(k,v);}}
+ },document:{getElementById:k=>dom[k],body,querySelector:()=>old},
+ fetch(){requests++;throw Error('unexpected network');}});
+ vm.runInContext(ownerSource,ctx);
+ return {ctx,dom,body,old,storage,requests:()=>requests};
+}
+const ownerStore = new Map([['legacy_data','keep'],['gsheet_access_token','never-touch']]);
+let owner = ownerFixture(ownerStore);
+assert.equal(owner.ctx.window.PortfolioOwnerReadMode.isActive(),false);
+assert.equal(owner.dom['owner-operating-open'].hidden,true);
+for (const bad of ['javascript:alert(1)','http://script.google.com/macros/s/AAAAAAAAAAAAAAAAAAAA/exec',
+ 'https://script.google.com.evil.example/macros/s/AAAAAAAAAAAAAAAAAAAA/exec',
+ 'https://example.com@script.google.com/macros/s/AAAAAAAAAAAAAAAAAAAA/exec',
+ fixture+'?view=prepared',fixture+'?view=portfolio&accessToken=bad',fixture+'#token',
+ 'https://script.google.com/macros/s/AAAAAAAAAAAAAAAAAAAA/dev']) {
+ owner.dom['owner-operating-url'].value=bad;
+ owner.dom['owner-operating-save'].handlers.click();
+ assert.equal(ownerStore.has(ownerKey),false,bad);
+ assert.equal(owner.dom['owner-operating-open'].hidden,true,bad);
+}
+owner.dom['owner-operating-url'].value=fixture;
+owner.dom['owner-operating-save'].handlers.click();
+assert.deepEqual(JSON.parse(ownerStore.get(ownerKey)),{url:validOwner,enabled:true});
+assert.equal(owner.dom['owner-operating-open'].attrs.href,validOwner);
+assert.equal(owner.ctx.window.PortfolioOwnerReadMode.isActive(),false,'do not interrupt the current legacy page');
+assert.equal(owner.dom['owner-operating-apply'].hidden,false);
+assert.equal(owner.requests(),0);
+owner=ownerFixture(ownerStore,true);
+assert.equal(owner.ctx.window.PortfolioOwnerReadMode.isActive(),true);
+assert.equal(owner.old.inert,true);
+assert.equal(owner.body.attrs['data-owner-operating-read'],'1');
+assert.match(owner.dom['owner-operating-status'].textContent,/오프라인/);
+for (const call of ["requestGsheetActionJson('getSettings',{})","requestGsheetFormJson('saveTrades',{})","requestJsonWithPolicy('https://example.com',{})"]) {
+ const result=await vm.runInContext(call,owner.ctx);
+ assert.equal(result.errorCode,'OWNER_OPERATING_READ_ONLY');
+}
+assert.equal(owner.requests(),0,'legacy API must not send any request in independent mode');
+owner.dom['owner-operating-legacy'].handlers.click();
+assert.equal(JSON.parse(ownerStore.get(ownerKey)).enabled,false);
+assert.equal(owner.ctx.window.PortfolioOwnerReadMode.isActive(),true,'mode applies only after explicit reload');
+assert.equal(ownerFixture(ownerStore).ctx.window.PortfolioOwnerReadMode.isActive(),false);
+assert.equal(ownerStore.get('legacy_data'),'keep');
+assert.equal(ownerStore.get('gsheet_access_token'),'never-touch');
+const blockedStorage=ownerFixture(new Map(),false,true);
+blockedStorage.dom['owner-operating-url'].value=fixture;
+blockedStorage.dom['owner-operating-save'].handlers.click();
+assert.equal(blockedStorage.dom['owner-operating-open'].hidden,true);
+assert.match(blockedStorage.dom['owner-operating-status'].textContent,/저장할 수 없습니다/);
+assert.match(index, /id="owner-operating-open" target="_blank" rel="noopener noreferrer" hidden/);
+assert.match(index, /body\[data-owner-operating-read="1"\] > \.wrap \{ display:none!important;/);
+assert.match(web('app/bootstrap.js'), /DOMContentLoaded[\s\S]*?PortfolioOwnerReadMode\?\.isActive\(\) === true\) return;/);
+assert.match(pricing, /function startPricePolling\(\) \{\s*if \(typeof window !== 'undefined' && window\.PortfolioOwnerReadMode\?\.isActive\(\) === true\) return;/);
+console.log('OWNER_OPERATING_READ_UI_PASS exact owner-only URL, local mode, non-interference, no legacy read/write, offline and reload');

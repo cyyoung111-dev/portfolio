@@ -3,6 +3,89 @@
 //  의존: settings.js(상단 공용 상태), core_storage.js
 // ════════════════════════════════════════════════════════════════
 
+// Issue #734: the legacy GitHub Pages client and the owner-only GAS runtime
+// deliberately have different protocols. Navigate to the authenticated GAS
+// screen rather than exporting a credential, embedding a private deployment,
+// or interpreting a failed legacy response as the latest valuation.
+(function initOwnerOperatingReadMode() {
+  if (typeof window === 'undefined' || typeof document === 'undefined' ||
+      typeof document.getElementById !== 'function') return;
+  const panel = document.getElementById('owner-operating-panel');
+  if (!panel) return;
+  const get = id => document.getElementById(id);
+  const key = 'portfolio_owner_operating_read_v1';
+  const empty = { url: '', enabled: false };
+  function canonicalUrl(value) {
+    try {
+      const url = new URL(String(value || '').trim());
+      if (url.origin !== 'https://script.google.com' || url.username || url.password ||
+          !/^\/macros\/s\/[A-Za-z0-9_-]{20,180}\/exec$/.test(url.pathname) ||
+          url.hash || (url.search !== '' && url.search !== '?view=portfolio')) return '';
+      return url.origin + url.pathname + '?view=portfolio';
+    } catch (_) { return ''; }
+  }
+  function readConfig() {
+    try {
+      const value = JSON.parse(window.localStorage.getItem(key) || 'null');
+      const url = canonicalUrl(value?.url);
+      return url ? {url, enabled: value?.enabled === true} : {...empty};
+    } catch (_) { return {...empty}; }
+  }
+  let config = readConfig();
+  // Freeze the mode for this page lifetime. A device can finish an in-flight
+  // legacy operation before reloading; never auto-reload or interrupt a write.
+  const activeAtStart = config.enabled;
+  window.PortfolioOwnerReadMode = Object.freeze({isActive: () => activeAtStart});
+  const details = get('owner-operating-details'), input = get('owner-operating-url'),
+    open = get('owner-operating-open'), status = get('owner-operating-status'),
+    save = get('owner-operating-save'), legacy = get('owner-operating-legacy'),
+    apply = get('owner-operating-apply');
+  if (!details || !input || !open || !status || !save || !legacy || !apply) return;
+  if (activeAtStart) {
+    document.body.setAttribute('data-owner-operating-read', '1');
+    const old = document.querySelector('body > .wrap');
+    if (old) old.inert = true;
+  }
+  details.open = activeAtStart || !!config.url;
+  input.value = config.url;
+  function render(message) {
+    if (config.url) open.setAttribute('href', config.url);
+    else open.removeAttribute('href');
+    open.hidden = !config.url;
+    legacy.hidden = !config.enabled && !activeAtStart;
+    apply.hidden = config.enabled === activeAtStart;
+    const mode = activeAtStart ? '이 기기: 독립 운영 조회 모드 (기존 자동 동기화 중지).' :
+      '이 기기: 기존 포트폴리오 화면. 독립 운영 평가와 기존 시트 조회는 별도입니다.';
+    const pending = config.enabled === activeAtStart ? '' : ' 새로고침 후 모드 적용.';
+    const offline = window.navigator?.onLine === false ? ' 오프라인: 서버 평가를 확인할 수 없습니다.' : '';
+    status.textContent = (message ? message + ' ' : '') + mode + pending + offline;
+  }
+  function persist(next) {
+    try {
+      const raw = JSON.stringify(next);
+      window.localStorage.setItem(key, raw);
+      if (window.localStorage.getItem(key) !== raw) throw Error('readback');
+      config = next;
+      render('이 기기에만 설정했습니다. Google 연결 및 최신 기준일은 운영 화면에서 확인하세요.');
+    } catch (_) { render('이 기기 설정을 저장할 수 없습니다. 기존 모드를 유지합니다.'); }
+  }
+  save.addEventListener('click', () => {
+    const url = canonicalUrl(input.value);
+    if (!url) { render('주소 형식 오류: 승인된 script.google.com/macros/s/…/exec 주소만 입력하세요.'); return; }
+    persist({url, enabled:true});
+    if (config.url === url) input.value = config.url;
+  });
+  legacy.addEventListener('click', () => {
+    if (config.url) persist({url:config.url, enabled:false});
+  });
+  // Normal explicit link to the existing owner-only page. No fetch or token
+  // handoff from the public PWA. Connection and server freshness are NOT
+  // inferred from a locally valid link.
+  window.addEventListener?.('online', () => render());
+  window.addEventListener?.('offline', () => render());
+  render();
+})();
+
 // Local, bounded, privacy-safe timing diagnostics. No URL, token, holdings,
 // codes or financial values are recorded or sent to a server.
 function _recordLookupPerf(stage, elapsedMs, result = 'ok') {
@@ -43,6 +126,8 @@ function buildGsheetActionUrl(action, params, targetUrl) {
 }
 
 async function requestJsonWithPolicy(url, opts) {
+  if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true)
+    return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };
   if (!url) return null;
   const o = opts || {};
   const timeoutMs = Number.isFinite(o.timeoutMs) ? Math.max(1000, o.timeoutMs) : 15000;
@@ -100,6 +185,8 @@ function _issue734LegacyReadPolicy_(p,method){
   return ["getBootstrap","getSettings","getCodeList","getCodeListReadOnly","getTrades","getHoldings","getPriceHistory","getHistory","getHistoryDetail","getHistorySource","getHistorySourceDetail","getExchangeRateHistory","getDividendSettings","getRealEstateSettings","getFundUnits"].indexOf(p.action)>=0;
 }
 async function requestGsheetActionJson(action, params, opts) {
+  if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true)
+    return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };
   const o = opts || {};
   const targetUrl = String(o.targetUrl || GSHEET_API_URL || '').trim();
   if (_issue734LegacyReadTargets_.has(targetUrl) && !_issue734LegacyReadPolicy_({...params,action}, (getGsheetAccessToken()?'POST':'GET'))) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
@@ -110,6 +197,8 @@ async function requestGsheetActionJson(action, params, opts) {
 }
 
 async function requestGsheetFormJson(action, params, opts) {
+  if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true)
+    return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };
   const o = opts || {};
   const targetUrl = String(o.targetUrl || GSHEET_API_URL || '').trim();
   if (_issue734LegacyReadTargets_.has(targetUrl) && !_issue734LegacyReadPolicy_({...params,action}, "POST")) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};

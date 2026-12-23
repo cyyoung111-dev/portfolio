@@ -65,12 +65,39 @@
     overflow-x:auto;overflow-y:hidden;
   }
 }
+
+/* Independent owner-session launcher; never show the legacy values as current. */
+.owner-operating-panel { width:calc(100% - 24px);max-width:1200px;margin:12px auto 0;padding:12px;background:var(--s2);border:1px solid var(--border);border-radius:10px;box-sizing:border-box;overflow-wrap:anywhere; }
+.owner-operating-panel summary { cursor:pointer;font-weight:600;line-height:1.5; }
+.owner-operating-panel p { margin:8px 0;line-height:1.45; }
+.owner-operating-panel label { display:block; }
+#owner-operating-url { display:block;width:100%;max-width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--border);border-radius:6px;color:var(--text);background:var(--s2);font:inherit; }
+.owner-operating-actions { display:flex;flex-wrap:wrap;gap:6px;margin-top:8px; }
+.owner-operating-actions :is(button,a) { padding:9px 12px;min-height:44px;box-sizing:border-box;display:inline-flex;align-items:center;color:var(--text);background:var(--s2);border:1px solid var(--border);border-radius:6px;font:inherit;text-decoration:none;cursor:pointer; }
+.owner-operating-actions [hidden] { display:none!important; }
+body[data-owner-operating-read="1"] > .wrap { display:none!important; }
+@media(max-width:560px) { .owner-operating-actions { flex-direction:column; } .owner-operating-actions :is(button,a) { width:100%; } }
 </style>
 <!-- Unified control + panel design; last stylesheet intentionally owns the visual layer -->
 <link rel="stylesheet" href="styles/ui-unified.css?v=20261208-6">
 
 </head>
 <body>
+<section id="owner-operating-panel" class="owner-operating-panel" aria-label="독립 운영 포트폴리오 조회">
+  <details id="owner-operating-details">
+    <summary>최신 운영 평가 · 손익 조회 (Google 소유자 연결)</summary>
+    <p id="owner-operating-status" role="status" aria-live="polite">독립 운영 조회 주소를 이 기기에 설정하세요.</p>
+    <p>기존 GAS URL·접근 토큰은 변경하지 않습니다. 승인된 독립 운영 웹앱 주소를 저장한 뒤 Google 계정으로 연결해 실제 기준일을 확인합니다. 전환 전 진행 중인 기존 저장·동기화를 마치세요.</p>
+    <label for="owner-operating-url">독립 운영 웹앱 주소 (이 기기에만 저장)</label>
+    <input id="owner-operating-url" type="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec">
+    <div class="owner-operating-actions">
+      <button id="owner-operating-save" type="button">주소 저장 · 독립 조회 모드 선택</button>
+      <a id="owner-operating-open" target="_blank" rel="noopener noreferrer" hidden>소유자 운영 화면 열기</a>
+      <button id="owner-operating-legacy" type="button" hidden>기존 화면 모드 선택</button>
+      <a id="owner-operating-apply" href="./index.html" hidden>저장 종료 후 새로고침 · 모드 적용</a>
+    </div>
+  </details>
+</section>
 <div class="wrap">
 <!-- HEADER -->
 <div class="hdr fade d1">
@@ -261,14 +288,14 @@
 
 <script defer src="views/views_system.js?v=20261203-3"></script>
 <script defer src="views/views_system_tabsettings.js?v=20261118-7"></script>
-<script defer src="features/settings/settings_net.js?v=20261205-2"></script>
+<script defer src="features/settings/settings_net.js?v=20261223-1"></script>
 <script defer src="features/settings/settings_perf_monitor.js?v=20261204-4"></script>
 <script defer src="features/settings/settings_persistence_utils.js?v=20261025-2"></script>
 <script defer src="features/settings/settings.js?v=20261118-11"></script>
 <script defer src="features/settings/settings_legacy_recovery.js?v=20261103-1"></script>
 <script defer src="features/settings/settings_sync.js?v=20261204-3"></script>
 <script defer src="features/settings/settings_tabsync.js?v=20261204-5"></script>
-<script defer src="features/settings/settings_fetch.js?v=20261209-4"></script>
+<script defer src="features/settings/settings_fetch.js?v=20261223-1"></script>
 <script defer src="features/management/mgmt_editor.js?v=20261204-5"></script>
 <script defer src="features/master/account/mgmt_acct.js?v=20261204-5"></script>
 <script defer src="features/dividend/mgmt_div.js?v=20261205-3"></script>
@@ -278,7 +305,7 @@
 <script defer src="features/import/mgmt_bulk.js?v=20261118-8"></script>
 <script defer src="domain/migration/mgmt_migration.js?v=20260903-1"></script>
 <script defer src="app/event_delegation.js?v=20261205-3"></script>
-<script defer src="app/bootstrap.js?v=20261027-3"></script>
+<script defer src="app/bootstrap.js?v=20261223-1"></script>
 <!-- HOLDING EDITOR MODAL -->
 
 <div class="editor-overlay" id="realEstateEditor" role="dialog" aria-modal="true" aria-labelledby="realEstateEditorTitle">
@@ -439,7 +466,7 @@
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       // PR468: 자동화 상태·좌수 정정 UI 변경은 서비스워커 버전과 함께 배포합니다.
-      navigator.serviceWorker.register('sw.js?v=20261209-4', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('sw.js?v=20261223-1', { updateViaCache: 'none' }).catch(() => {});
     });
   }
 </script>

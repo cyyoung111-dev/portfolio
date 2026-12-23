@@ -16,7 +16,10 @@ const bootstrap=fs.readFileSync(bootstrapPath,'utf8'),sw=fs.readFileSync(swPath,
 for(const file of ['market_briefing_operational_gate.js','market_briefing_provider_collector.js']){
   if(!bootstrap.includes(`domain/market/${file}?v=${briefingRelease}`))fail(`Stale market briefing runtime include: ${file}`);
 }
-if(!html.includes(`app/bootstrap.js?v=${briefingRelease}`))fail('Stale index bootstrap JS reference');
+// Bootstrap contains app mode guards as well as briefing runtime includes;
+// its own cache revision may advance independently of the briefing modules.
+const bootstrapInclude=html.match(/app\/bootstrap\.js\?v=(\d{8}-\d+)/)?.[1];
+if(!bootstrapInclude||!sw.includes(`'./app/bootstrap.js?v=${bootstrapInclude}'`))fail('Stale index/bootstrap precache reference');
 const swCacheRelease=sw.match(/const CACHE_NAME\s*=\s*'portfolio-cache-(\d{8}-\d+)'/)?.[1];
 if(!swCacheRelease)fail('Missing versioned service worker cache name');
 if(!html.includes(`sw.js?v=${swCacheRelease}`))fail('Stale service worker registration');

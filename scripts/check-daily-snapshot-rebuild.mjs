@@ -509,7 +509,12 @@ assert.ok(tradeServiceWorker.includes("'./views/views_trades.js?v=" + tradeCache
   '거래 화면의 HTML 및 서비스워커 프리캐시 버전이 동일해야 함');
 assert.match(html, /features\/settings\/settings\.js\?v=20261118-11/,'부트스트랩 재시도 로직 캐시 버전 갱신');
 assert.match(html, /features\/settings\/settings_tabsync\.js\?v=20261204-5/,'거래 탭 원격 재동기화 로직 캐시 버전 갱신');
-assert.match(html, /features\/settings\/settings_net\.js\?v=20261205-2/,'연결 generation 로직 캐시 버전 갱신');
+const transportCacheVersion = html.match(/src="features\/settings\/settings_net\.js\?v=(\d{8}-\d+)"/)?.[1] ?? '';
+const [transportCacheDate, transportCacheRevision] = transportCacheVersion.split('-').map(Number);
+assert.ok(transportCacheDate > 20261205 || (transportCacheDate === 20261205 && transportCacheRevision >= 2),
+  '연결 generation 로직 캐시 버전은 최초 수정본(20261205-2) 이상이어야 함');
+assert.ok(tradeServiceWorker.includes("'./features/settings/settings_net.js?v=" + transportCacheVersion + "'"),
+  '연결 generation HTML 및 서비스워커 프리캐시 버전 일치');
 assert.match(html, /features\/settings\/settings_fetch\.js\?v=\d{8}-\d+/,'현재가 연결 격리 로직 캐시 버전 갱신');
 assert.match(html, /features\/management\/mgmt_editor\.js\?v=20261204-5/,'편집기 연결별 캐시 로직 버전 갱신');
 assert.match(gas, /handleSyncTrades\(params\.data, params\.rebuildFrom \|\| '', params\.explicitEmpty === '1'\)/,

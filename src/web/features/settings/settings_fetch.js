@@ -1611,6 +1611,7 @@ async function refreshCurrentPricesOnly() {
 }
 
 function startPricePolling() {
+  if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true) return;
   if (_pricePollingTimer || typeof document === 'undefined') return;
   if (!_pricePollingVisibilityBound) {
     document.addEventListener('visibilitychange', () => {
@@ -1626,6 +1627,7 @@ function startPricePolling() {
 // INIT — localStorage 불러오기가 이미 완료된 상태에서 렌더링
 // quickDateInput 오늘 날짜로 초기화 (★ KST 기준)
 (function() {
+  if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true) return;
   const qi = $el('quickDateInput');
   if (qi) {
     qi.value = _kstTodayStr();
@@ -1648,8 +1650,9 @@ function startPricePolling() {
 
 // GS URL이 이미 저장돼 있으면 앱 시작 시 1회 자동 복원
 // ★ 기존 펀드·TDF 가상코드 마이그레이션 (코드 없는 종목 → F001~)
-setTimeout(() => { if (typeof migrateFundCodes === 'function') migrateFundCodes(); }, 0);
+setTimeout(() => { if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true) return; if (typeof migrateFundCodes === 'function') migrateFundCodes(); }, 0);
 setTimeout(async () => {
+  if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true) return;
   // GAS 설정·기초정보·수동가격을 먼저 복원한 뒤 현재가를 조회합니다.
   // 두 작업을 동시에 시작하면 늦게 끝난 설정 복원이 방금 조회한 현재가를 과거 캐시로 덮어쓸 수 있습니다.
   const restoreStartedAt = Date.now();
