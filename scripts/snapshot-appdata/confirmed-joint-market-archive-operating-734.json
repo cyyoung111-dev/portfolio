@@ -6,8 +6,11 @@
     {
       "name": "_makeVerifiedScheduledMarketExtractReader734_",
       "originalSha256": "c44b6d3da8029314d4fd99cd6db524e99baab548d025f55a4492634b11e56f53",
-      "candidateSha256": "94b24f5d8d0c256aac6ec6b9a88de65fc6705c4a2a8f0475662395c9932ea084",
-      "candidateFile": "confirmed-source-publication.gs.txt"
+      "candidateSha256": "485bfaaafc8f651cbbfcd949401b73433bffcb8c441d7d0ccff9698c19c05c70",
+      "candidateFile": "confirmed-source-publication.gs.txt",
+      "previousCandidateSha256": "94b24f5d8d0c256aac6ec6b9a88de65fc6705c4a2a8f0475662395c9932ea084",
+      "candidateRevision": "054faa2f9df253af5916d5a8d2f2315b1fd9a74a",
+      "revisionReason": "Retain exact approved multi-day NAV observation binding; historical baseline SHA unchanged."
     },
     {
       "name": "_readJointScheduledDomesticCoverage734_",
