@@ -138,12 +138,18 @@ function _sourceDisplayText734_(status,closeCount,storedDate,now){
 function _renderOperatingSourceStatus734_(p,anchor){
  let panel=$el('operatingSourceStatus734');
  if(!panel){if(!anchor)return;panel=document.createElement('details');panel.id='operatingSourceStatus734';
-  panel.style.cssText='margin:6px 0;color:var(--muted);font-size:.82rem;overflow-wrap:anywhere';anchor.insertAdjacentElement('afterend',panel);}
+  anchor.insertAdjacentElement('afterend',panel);}
  const wasOpen=panel.open;panel.replaceChildren();panel.open=wasOpen;
  const info=_sourceDisplayText734_(p.closeOverlay?.sourceStatus,p.closeOverlay?.count,p.date,Date.now());
- const title=document.createElement('summary');title.textContent='원천별 조회·확정 정보 · '+info.summary;panel.append(title);
- const notice=document.createElement('div');notice.textContent=(p.closeOverlay?'조회 대상 '+p.closeOverlay.date+' · ':'')+'관측 시각은 실제 공급자 최초 공표 시각과 다릅니다. 전체 저장 평가와 원천 조회 상태는 별개입니다.';panel.append(notice);
- for(const text of info.rows){const row=document.createElement('div');row.textContent=text;panel.append(row);}
+ const title=document.createElement('summary');title.append(document.createTextNode('원천별 조회·확정 정보'));
+ const stamp=document.createElement('span');stamp.className='source-read-time734';stamp.textContent='· '+info.summary.slice(-9)+' 조회';title.append(stamp);panel.append(title);
+ const notice=document.createElement('div');notice.className='source-status-note734';notice.textContent=(p.closeOverlay?'조회 대상 '+p.closeOverlay.date+' · ':'')+info.summary+' · 관측 시각은 최초 공표 시각과 다릅니다.';panel.append(notice);
+ for(const text of info.rows){const row=document.createElement('div');row.className='source-status-row734';
+  const parts=text.split(' · '),name=document.createElement('span'),state=document.createElement('span'),meta=document.createElement('span');
+  name.className='source-name734';name.textContent=parts.shift()||'';
+  state.className='source-state734';state.textContent=parts.shift()||'';
+  meta.className='source-meta734';meta.textContent=parts.join(' · ');
+  row.append(name,state,meta);panel.append(row);}
 }
 function _renderOperatingCloseOverlay734_(p){
  let panel=$el('confirmedClosePanel734');
@@ -151,13 +157,13 @@ function _renderOperatingCloseOverlay734_(p){
  _renderOperatingSourceStatus734_(p,anchor);
  if(!p.closeOverlay){if(panel)panel.remove();return;}
  if(!panel){if(!anchor)return;panel=document.createElement('div');panel.id='confirmedClosePanel734';panel.setAttribute('role','status');
-  panel.style.cssText='margin:6px 0;color:var(--muted);font-size:.85rem;overflow-wrap:anywhere';anchor.insertAdjacentElement('afterend',panel);}
+  anchor.insertAdjacentElement('afterend',panel);}
  panel.replaceChildren();
  const lines=document.createElement('div'),v=p.closeOverlay;
- lines.textContent='✅ '+v.date+' 확정 종가 '+v.count+'종목 · 전체 확정평가 '+p.date+' · NAV·환율 등 전체 원천 반영 전';
- panel.append(lines);
+ lines.className='source-close-title734';lines.textContent='✅ '+v.date+' 확정 종가 '+v.count+'종목';panel.append(lines);
+ const note=document.createElement('div');note.className='source-close-note734';note.textContent='저장 평가 '+p.date+' · NAV·환율 등 반영 전';panel.append(note);
  const details=document.createElement('details'),summary=document.createElement('summary');
- summary.textContent='당일 종목별 종가 확인';details.append(summary);
+ summary.textContent='종목별 확정가 펼치기';details.append(summary);
  const names=new Map(p.accountRows.map(r=>[r.code,r.name]));
  for(const q of v.prices){const row=document.createElement('div');row.textContent=(names.get(q.code)||q.code)+' ('+q.code+') · '+q.price.toLocaleString('ko-KR')+'원';details.append(row);}
  panel.append(details);
