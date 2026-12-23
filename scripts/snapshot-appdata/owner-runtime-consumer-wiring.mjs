@@ -75,3 +75,16 @@ export function patchWriterRenewalOwner(clock) {
  }else next=_ownerRefreshFromManagementGas1680_(ref,input);`);
  return clock;
 }
+// Existing private OwnerWriterRenewal734.gs is not tracked in the repository.
+// Replace its one current-generation readiness call, retaining the current
+// control expiry check, existing writer/lock/schedule checks and original
+// CAS. This is a fence renewal only, NOT a way to renew expired authority.
+export function patchWriterRenewalArchiveContinuity734(clock){
+ const from='_ownerCheckCurrentReadiness734_(ready,before.source,cfg,at);';
+ const to='_ownerCheckArchiveRenewalReadiness734_(env,cfg,a,ref,ready,before.source,at);';
+ if(typeof clock!=='string'||clock.split(from).length!==2||clock.includes(to)||
+    !clock.includes("c.expiresAt<=at)fail('NOT_CURRENT_CONFIRMED')")||
+    !clock.includes("if(!eq(a.inspect(),before)||!eq(j(cp),ref))fail('PRECOMMIT_DRIFT')"))
+   throw Error('OWNER_LEASE734_ARCHIVE_CONTINUITY_ANCHOR');
+ return clock.replace(from,to);
+}

@@ -413,6 +413,13 @@ test('exact durable consent refreshes permits after control renewal before publi
  assert.equal(f.events.length,1);
  assert.equal(f.port.getHead().archiveDay734.binding.controlSha,original.sha);
  assert.equal(sha(f.port.getHead().archiveDay734.binding),sha(candidate.binding));
+ const preSaveAuthority=ctx._makeConfirmedInputAuthority_(f.port,f.ports.cfg),preSaveState=preSaveAuthority.inspect(),preSaveSnapshot={...preSaveAuthority.io.lock(()=>preSaveAuthority.io.readState()),source:proof.base};
+ const preSave=ctx._verifiedArchiveInputOnlyRenewal734_(f.env,f.ports.cfg,preSaveAuthority,renewed,preSaveState,preSaveSnapshot,f.env.now());
+ assert.ok(preSave,'verified partial input remains eligible only for lease renewal');
+ assert.equal(preSave.source.manifestSha,proof.base.manifestSha);
+ const savedPublish=f.pins[key+'_publish'];delete f.pins[key+'_publish'];
+ assert.equal(ctx._verifiedArchiveInputOnlyRenewal734_(f.env,f.ports.cfg,preSaveAuthority,renewed,preSaveState,preSaveSnapshot,f.env.now()),null);
+ f.pins[key+'_publish']=savedPublish;
  f.pins.control_ref=renewedAgain;
  const saved=[ctx._confirmExistingSnapshotTrigger_,ctx._jointOutstandingCashDates734_,ctx._selectJointRollingDueDate734_];
  const event={triggerUid:'existing-clock'},handler='runPendingTradeSnapshotRebuild';
@@ -432,6 +439,55 @@ test('exact durable consent refreshes permits after control renewal before publi
  assert.equal(read(f.pins[key+'_save']).controlSha,renewedAgain.sha);
  const authority=ctx._makeConfirmedInputAuthority_(f.port,f.ports.cfg),snap=authority.io.lock(()=>authority.io.readState());
  assert.ok(ctx._jointRollingSavedProof734_(f.env,cfg,date,snap,hash('policy')));
+ const captured={prior:authority.io.lock(()=>authority.io.readCommittedInputs()),dates:[...new Set(snap.rows.map(x=>x[0]))].sort()};
+ const lineage=ctx._verifiedAtomicArchiveLineage734_(f.env,cfg,authority,renewedAgain,captured,'2026-12-21');
+ assert.ok(lineage,'actual archive publish/save must be recognized by the next day');
+ assert.equal(lineage.chain.length,1);assert.equal(lineage.nextSource.sourceGeneration,proof.source.sourceGeneration);
+ assert.equal(lineage.expectedSource.manifestSha,proof.base.manifestSha);
+ // A current-generation readiness catalog is still required for any actual
+ // writer operation; the clock may renew the original lease without adding
+ // a financial route when the previous approval covers the archive base.
+ const ownerPortsText=readFileSync(new URL('./confirmed-installed-owner-ports.gs.txt',import.meta.url),'utf8');
+ vm.runInContext(ownerPortsText.match(/^function _ownerCheckCurrentReadiness734_\([\s\S]*?^}/m)[0],ctx);
+ const triggers=Object.fromEntries(['route1','route2','route3','route4','route5','route6','runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].map(r=>[r,{}]));
+ const clockCfg={...cfg,triggers};
+ const catalog={entries:['DEVICE',...Object.keys(triggers).slice(0,6)].map(route=>({route,date:prev,source:proof.base,confirmed:true,readinessSha:hash(route)}))};
+ const originalCatalog=sha(catalog);
+ assert.equal(ctx._ownerCheckArchiveRenewalReadiness734_(f.env,clockCfg,authority,renewedAgain,catalog,proof.source,f.env.now()).sourceOnly,true);
+ assert.equal(sha(catalog),originalCatalog);
+ assert.throws(()=>ctx._ownerCheckArchiveRenewalReadiness734_(f.env,clockCfg,authority,renewedAgain,{entries:catalog.entries.slice(1)},proof.source,f.env.now()),/CURRENT_READINESS/);
+ const malformed={entries:catalog.entries.concat({...catalog.entries[0],source:proof.source})};
+ assert.throws(()=>ctx._ownerCheckArchiveRenewalReadiness734_(f.env,clockCfg,authority,renewedAgain,malformed,proof.source,f.env.now()),/CURRENT_READINESS/);
+  const actual=ctx._verifiedJointRecoveryPredecessor734_(f.env,cfg,authority,renewedAgain,captured,'2026-12-21',{scope:'ARCHIVE_LINEAGE_READ_ONLY_734'});
+ assert.equal(actual.rowsSha,proof.rowsSha);
+ assert.equal(ctx._verifiedJointRecoveryPredecessor734_(f.env,cfg,authority,renewedAgain,captured,'2026-12-21'),null);
+ const hold=f.pins[key+'_save'];delete f.pins[key+'_save'];
+ assert.equal(ctx._verifiedAtomicArchiveLineage734_(f.env,cfg,authority,renewedAgain,captured,'2026-12-21'),null);
+ f.pins[key+'_save']=hold;
+ // Add a second exact archive step in a simulated continuation; the older
+ // closeout can then be matched to both generations, never a skipped one.
+ const second='2026-12-21',bundle={...captured.prior,generation:captured.prior.generation+1},source=ctx._confirmedInputManifest_(bundle,hash).source;
+ const rows=snap.rows.filter(r=>r[0]===date).map(r=>[second,...r.slice(1)]),all=snap.rows.concat(rows);
+ const link2=f.put('archive-day-734',{scope:'ARCHIVE_REPLAY_ONLY',ownerReviewed:true,date:second,expectedSource:proof.source,controlSha:renewedAgain.sha});
+ const binding={date:second,base:proof.source,source,controlSha:renewedAgain.sha,archiveSha:link2.sha,rowsSha:sha(rows)};
+ const proof2={...binding,head:{generation:snap.generation,digest:snap.digest}},backup={sha:hash('backup2')};
+ const restore2=f.put('archive-day-restore-734',{scope:'EXACT_ARCHIVE_DAY_734',ownerReviewed:true,date:second,action:'restore',proof:proof2,restored:proof2,readbackVerified:true,archiveRef:backup});
+ const consent2=f.put('archive-day-consent-734',{scope:'ARCHIVE_EXACT_RECOVERY_CONSENT_734',ownerReviewed:true,date:second,proof:proof2,linkRef:link2,restoreRef:restore2,backupSha:backup.sha,approvalReceipt:'review2',reviewedAt:now,expiresAt:now+1800000});
+ const k2='archive_day_'+second;
+ Object.assign(f.pins,{[k2]:link2,[k2+'_restore']:restore2,[k2+'_consent']:consent2});
+ for(const action of ['publish','save'])f.pins[k2+'_'+action]=f.put('archive-day-'+action+'-734',{scope:'EXACT_ARCHIVE_DAY_734',ownerReviewed:true,date:second,action,proof:proof2,archiveSha:backup.sha,consentRef:consent2,reviewedAt:now,notBefore:now,expiresAt:now+1000});
+ const snapshot2={...snap,source,rows:all,generation:snap.generation+1,digest:hash(JSON.stringify(all)),journal:snap.journal.concat({outcome:'PERSISTED',dates:[second],source,eventId:ctx._confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',second,source,hash),batchSha:hash(JSON.stringify([{date:second,rows}])),beforeDigest:snap.digest,afterDigest:hash(JSON.stringify(all)),generation:snap.generation+1})};
+ const inputRef={seq:source.sourceGeneration,sha:hash('newInput')};
+ const state2={pending:false,source,head:{epoch:cfg.epoch,input:inputRef,archiveDay734:{binding,sha:sha(binding),inputSha:inputRef.sha}}};
+ const authority2={inspect:()=>state2,io:{lock:fn=>fn(),readCommittedInputs:()=>bundle,readState:()=>snapshot2}};
+ const captured2={prior:bundle,dates:[...new Set(all.map(r=>r[0]))].sort()};
+ const chain=ctx._verifiedAtomicArchiveLineage734_(f.env,cfg,authority2,renewedAgain,captured2,'2026-12-22');
+ assert.ok(chain);assert.equal(chain.chain.length,2);
+ assert.equal(chain.chain[0].expectedSource.manifestSha,proof.base.manifestSha);
+ const save2=f.pins[k2+'_save'];delete f.pins[k2+'_save'];
+ assert.equal(ctx._verifiedAtomicArchiveLineage734_(f.env,cfg,authority2,renewedAgain,captured2,'2026-12-22'),null);
+ f.pins[k2+'_save']=save2;
+
 });
 test('installed path blocks paused, unfenced, linked, or changed owner control before writing',()=>{
  for(const [which,error] of [['block',/ARCHIVE_OWNER_CONTROL/],['pause',/ARCHIVE_OWNER_CONTROL/],
@@ -452,7 +508,7 @@ import {build as buildReadOnly} from './build-archive-preflight-734.mjs';
 test('one private editor declaration reads without replacing production or admitting writes',()=>{
  const source=buildReadOnly(),outputs=[];
  // The generated read-only declaration now forwards the retained HTML decoder.
- assert.equal(hash(source),'72db384308546132fc886754d121308ef7dc9e74626d83763913608ab6ea9788');
+ assert.equal(hash(source),'a4e87b83f198ebb15bbc76a82ab6269564d69117b2280e17bcf219c35c7252c0');
  const isolated=vm.createContext({console:{info:s=>outputs.push(JSON.parse(s))},Utilities:{base64Decode:s=>Buffer.from(s,'base64')}});
  for(const name of ['confirmed-input-manifest','confirmed-input-authority','confirmed-portable-backup',
   'independent-writer-gate','confirmed-financial-calculator','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-source-publication'])
@@ -593,6 +649,12 @@ test('old closeout digest and stable components are insufficient without an inde
  const prevProof={date:prev,publicationSha:hash('pub'),rowsSha:hash('rows'),expectedSource:oldSource,nextSource:p.expectedSource};
  assert.equal(ctx._reviewArchiveBackupLineage734_(f.env,cfg,date,index,current,backup,prevProof).outcome,'PREDECESSOR_LINEAGE_VERIFIED');
  assert.equal(ctx._reviewArchiveBackupLineage734_(f.env,cfg,date,index,current,backup,{...prevProof,nextSource:oldSource}).outcome,'COMPONENTS_MATCH_NEEDS_PREDECESSOR');
+ const later={...current,generation:current.generation+1},after=ctx._confirmedInputManifest_(later,hash).source;
+ const second={date,publicationSha:hash('pub2'),rowsSha:hash('rows2'),expectedSource:p.expectedSource,nextSource:after};
+ const nextDay='2026-12-21',index2={...index,date:nextDay};
+ assert.equal(ctx._reviewArchiveBackupLineage734_(f.env,cfg,nextDay,index2,later,backup,{...second,chain:[prevProof,second]}).outcome,'PREDECESSOR_LINEAGE_VERIFIED');
+ assert.equal(ctx._reviewArchiveBackupLineage734_(f.env,cfg,nextDay,index2,later,backup,{...second,chain:[second]}).outcome,'COMPONENTS_MATCH_NEEDS_PREDECESSOR');
+ assert.equal(ctx._reviewArchiveBackupLineage734_(f.env,cfg,nextDay,index2,later,backup,{...second,chain:[prevProof,{...second,expectedSource:oldSource}]}).outcome,'COMPONENTS_MATCH_NEEDS_PREDECESSOR');
  assert.throws(()=>ctx._reviewArchiveBackupLineage734_(f.env,cfg,date,index,current,{read:()=>({name:archiveRef.name,text:JSON.stringify({payload:{...payload,epoch:'other'},archiveSha})})},prevProof),/HASH/);
 });
 

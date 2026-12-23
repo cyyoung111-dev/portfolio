@@ -1,7 +1,7 @@
 import {test as nodeTest} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {patchLegacyRebuildOwners,patchWriterRenewalOwner} from './owner-runtime-consumer-wiring.mjs';
+import {patchLegacyRebuildOwners,patchWriterRenewalOwner,patchWriterRenewalArchiveContinuity734} from './owner-runtime-consumer-wiring.mjs';
 const [POLICY,ADAPTER]=['owner-fence-recovery-candidate','owner-fence-rebind-adapter-candidate'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8'));
 
 const sampleCode='function _ensurePendingTradeSnapshotRebuildTrigger(autoFix) {\n  var found = ScriptApp.getProjectTriggers().filter(function(t) {\n    return t.getHandlerFunction() === "runPendingTradeSnapshotRebuild";\n  });\n  if (!autoFix) return found.length === 1;\n  if (!found.length) { installed++; return true; }\n  return true;\n}\nfunction daily(fix){return _ensurePendingTradeSnapshotRebuildTrigger(fix);}\nfunction status(){return daily(false);}\n';
@@ -41,3 +41,12 @@ for(const [label,v,locked,port,rebind,want] of [
  test(label,()=>{let got;try{run(v,locked,port,rebind)}catch(e){got=e.message}eq(got,want)});
 for(const [name,ok,detail] of results) nodeTest(name,()=>assert.equal(ok,true,detail));
 assert.equal(results.length,12);
+
+nodeTest('archive renewal patch uses the verified source-only transition without weakening expiry or CAS',()=>{
+ const source="function renew(){if(c.expiresAt<=at)fail('NOT_CURRENT_CONFIRMED');_ownerCheckCurrentReadiness734_(ready,before.source,cfg,at);if(!eq(a.inspect(),before)||!eq(j(cp),ref))fail('PRECOMMIT_DRIFT');}";
+ const installed=patchWriterRenewalArchiveContinuity734(source);
+ assert.ok(installed.includes('_ownerCheckArchiveRenewalReadiness734_(env,cfg,a,ref,ready,before.source,at);'));
+ assert.equal(installed.replace('_ownerCheckArchiveRenewalReadiness734_(env,cfg,a,ref,ready,before.source,at);','_ownerCheckCurrentReadiness734_(ready,before.source,cfg,at);'),source);
+ assert.throws(()=>patchWriterRenewalArchiveContinuity734(installed),/ANCHOR/);
+ assert.throws(()=>patchWriterRenewalArchiveContinuity734(source.replace("c.expiresAt<=at","false")),/ANCHOR/);
+});

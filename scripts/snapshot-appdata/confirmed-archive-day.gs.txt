@@ -385,7 +385,7 @@ function _archiveDayJointPorts734_(env,cfg,date,port,inspect){
 
 // Shared owner-side coverage for historical preview, scheduled recovery and
 // locked replay. A same-day independent closeout and an unbroken immutable
-// generation (or exactly one verified prior publication) prove unchanged
+// generation (or a contiguous verified archive-publication chain) proves unchanged
 // non-market content. No new date, approval, or source records are written.
 function _archiveDayNonmarketCoverage734_(env,cfg,date,port,owner){
  const fail=k=>{throw Error('ARCHIVE_NONMARKET_'+k);};
@@ -424,6 +424,7 @@ function _archiveDayNonmarketCoverage734_(env,cfg,date,port,owner){
   if(!['EXACT_ARCHIVE_VERIFIED','PREDECESSOR_LINEAGE_VERIFIED'].includes(result.outcome))fail('LINEAGE');
   const stable=()=>env.get(archiveKey)===raw&&env.get(controlKey)===controlRaw&&
    (!predecessorKey||env.get(predecessorKey)===predecessorRaw)&&
+   (!predecessor?.pinDigests||predecessor.pinDigests.every(([k,v])=>env.get(k)!==null&&env.hash(env.get(k))===v))&&
    same(port.getHead(),h)&&port.getPending()===null;
   if(!stable())fail('DRIFT');
   const components=Object.fromEntries(['ledger','fundUnits','referenceData'].map(k=>[k,prior.inputs[k].contentSha]));
@@ -829,8 +830,13 @@ function _reviewArchiveBackupLineage734_(env,cfg,date,old,current,backup,predece
  const matching=Object.values(components).every(Boolean),identical=same(oldSource,source);
  // The predecessor is produced by the existing verified joint journal
  // reader, not by a user-supplied date or by component hash equality alone.
- const continuous=matching&&source.sourceGeneration===oldSource.sourceGeneration+1&&predecessor&&predecessor.date<date&&
-  hex(predecessor.publicationSha)&&hex(predecessor.rowsSha)&&same(predecessor.expectedSource,oldSource)&&same(predecessor.nextSource,source);
+ const chain=predecessor?.chain??(predecessor?[predecessor]:[]);
+ const start=chain.findIndex(step=>same(step.expectedSource,oldSource)),steps=start<0?[]:chain.slice(start);
+ const continuous=matching&&steps.length>0&&steps.length===source.sourceGeneration-oldSource.sourceGeneration&&
+  steps.every((step,i)=>step.date<date&&hex(step.publicationSha)&&hex(step.rowsSha)&&
+    step.nextSource?.sourceGeneration===step.expectedSource?.sourceGeneration+1&&
+    (i===0||(steps[i-1].date<step.date&&same(steps[i-1].nextSource,step.expectedSource))))&&
+  same(steps.at(-1).nextSource,source);
  return {outcome:!matching?'COMPONENTS_CHANGED':identical?'EXACT_ARCHIVE_VERIFIED':continuous?'PREDECESSOR_LINEAGE_VERIFIED':'COMPONENTS_MATCH_NEEDS_PREDECESSOR',
   date,components,oldSource,source,archiveSha:r.sha,publicationAuthorized:false};
 }
@@ -881,4 +887,81 @@ function _retainReviewedArchiveOriginals734_(env,cfg,review,io){
  }
  stable();
  return {outcome:'ARCHIVE_ORIGINALS_RETAINED',date:review.date,retained,missing:['F00001','F00002','USD'].filter(k=>!retained[k]),publicationAuthorized:false};
+}
+
+// The ordinary clock may carry forward the SAME reviewed fence/control
+// while an approved archive has advanced the input. Never generate a new
+// readiness entry, device permit or source/financial publication approval.
+// The missing route still enters the established SOURCE_ONLY collector;
+// an exact fresh publication must issue its own next-source readiness.
+// An input-only commit is not a successful financial save. It can keep the
+// already-authorized fence alive while the same exact approved save resumes.
+// Recheck the immutable consent and restore proof without minting any permit.
+function _verifiedArchiveInputOnlyRenewal734_(env,cfg,authority,controlRef,state,snapshot,now){
+ const c=_confirmedInputCanonical_,same=(a,b)=>a!=null&&b!=null&&c(a)===c(b),root='confirmed_install_'+cfg.epoch+'_';
+ try{
+  const h=state.head,r=h.archiveDay734,b=r?.binding,date=b?.date;
+  if(state.pending!==false||!b||h.epoch!==cfg.epoch||r.sha!==env.hash(c(b))||r.inputSha!==h.input.sha||
+     h.input.seq!==b.source.sourceGeneration||!same(state.source,b.source)||!same(snapshot.source,b.base)||
+     b.source.sourceGeneration!==b.base.sourceGeneration+1||
+     snapshot.rows.some(x=>x[0]>=date)||snapshot.journal.some(x=>x.dates.includes(date))||
+     snapshot.digest!==env.hash(JSON.stringify(_verifyIndependentSnapshotRows_(snapshot.rows))))return null;
+  const pins=new Map(),read=(k,kind)=>{
+   const key=root+k,raw=env.get(key);pins.set(key,raw);
+   const ref=JSON.parse(raw||'null');return {ref,value:_readJointCashRecord734_(env,cfg,ref,kind)};
+  },prefix='archive_day_'+date;
+  const controlRaw=env.get(root+'control_ref');
+  if(JSON.parse(controlRaw||'null')?.sha!==controlRef.sha||env.get(root+'joint_market734_'+date)!==null)return null;
+  const link=read(prefix,'archive-day-734'),restore=read(prefix+'_restore','archive-day-restore-734'),
+   consent=read(prefix+'_consent','archive-day-consent-734'),publish=read(prefix+'_publish','archive-day-publish-734');
+  const proof={...b,head:{generation:snapshot.generation,digest:snapshot.digest}};
+  if(link.ref.sha!==b.archiveSha||link.value.scope!=='ARCHIVE_REPLAY_ONLY'||link.value.ownerReviewed!==true||
+     link.value.date!==date||link.value.controlSha!==b.controlSha||!same(link.value.expectedSource,b.base)||
+     restore.value.scope!=='EXACT_ARCHIVE_DAY_734'||restore.value.ownerReviewed!==true||restore.value.date!==date||
+     restore.value.action!=='restore'||restore.value.readbackVerified!==true||!same(restore.value.proof,proof)||!same(restore.value.restored,proof)||
+     consent.value.scope!=='ARCHIVE_EXACT_RECOVERY_CONSENT_734'||consent.value.ownerReviewed!==true||consent.value.date!==date||
+     !same(consent.value.proof,proof)||!same(consent.value.linkRef,link.ref)||!same(consent.value.restoreRef,restore.ref)||
+     consent.value.backupSha!==restore.value.archiveRef?.sha||typeof consent.value.approvalReceipt!=='string'||!consent.value.approvalReceipt||
+     !Number.isSafeInteger(consent.value.reviewedAt)||consent.value.reviewedAt>now||
+     !Number.isSafeInteger(consent.value.expiresAt)||consent.value.expiresAt<=now||
+     publish.value.scope!=='EXACT_ARCHIVE_DAY_734'||publish.value.ownerReviewed!==true||publish.value.action!=='publish'||
+     publish.value.date!==date||!same(publish.value.proof,proof)||!same(publish.value.consentRef,consent.ref)||
+     publish.value.archiveSha!==consent.value.backupSha||!Number.isSafeInteger(publish.value.reviewedAt)||
+     publish.value.reviewedAt<consent.value.reviewedAt||publish.value.reviewedAt>now||
+     !Number.isSafeInteger(publish.value.expiresAt)||publish.value.expiresAt>consent.value.expiresAt)return null;
+  const prior=_archiveDayEvidencePorts734_(env,cfg,date).readBase(b.base,link.value.inputRefs?.[b.base.manifestSha]);
+  if(!same(_confirmedInputManifest_(prior,env.hash).source,b.base)||!same(authority.inspect(),state)||
+     env.get(root+'control_ref')!==controlRaw||[...pins].some(([k,v])=>env.get(k)!==v))return null;
+  return {date,prior,source:b.base};
+ }catch(_){return null;}
+}
+
+function _ownerCheckArchiveRenewalReadiness734_(env,cfg,authority,controlRef,catalog,source,now){
+ const same=(a,b)=>a!=null&&b!=null&&_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const original=()=>_ownerCheckCurrentReadiness734_(catalog,source,cfg,now);
+ try{return original();}catch(err){
+  if(err?.message!=='OWNER_REFRESH_CURRENT_READINESS'||!Array.isArray(catalog?.entries)||
+     catalog.entries.some(e=>same(e.source,source)))throw err;
+ }
+ const state=authority.inspect();
+ if(state.pending!==false||!same(state.source,source))throw Error('OWNER_REFRESH_CURRENT_READINESS');
+ const cap=authority.io.lock(()=>({prior:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
+ const date=new Date(now+32400000).toISOString().slice(0,10),dates=[...new Set(cap.snapshot.rows.map(r=>r[0]))].sort();
+ const partial=!same(cap.snapshot.source,source)?_verifiedArchiveInputOnlyRenewal734_(env,cfg,authority,controlRef,state,cap.snapshot,now):null;
+ if(!same(cap.snapshot.source,source)&&!partial)throw Error('OWNER_REFRESH_CURRENT_READINESS');
+ const base=partial?.source??source;
+ const lineage=_verifiedAtomicArchiveLineage734_(env,cfg,authority,controlRef,{prior:partial?.prior??cap.prior,dates},partial?.date??date);
+ if(!partial&&(!lineage||!same(lineage.nextSource,source)))throw Error('OWNER_REFRESH_CURRENT_READINESS');
+ if(lineage&&!same(lineage.nextSource,base))throw Error('OWNER_REFRESH_CURRENT_READINESS');
+ // Require the exact previously reviewed readiness catalog somewhere at
+ // the start of the verified chain; no missing or malformed route accepted.
+ const candidates=[base,...(lineage?.chain??[]).map(step=>step.expectedSource)];
+ let prior=null;
+ for(const candidate of candidates){
+  if(!catalog.entries.some(e=>same(e.source,candidate)))continue;
+  prior=_ownerCheckCurrentReadiness734_(catalog,candidate,cfg,now);
+  break;
+ }
+ if(!prior||!same(authority.inspect(),state))throw Error('OWNER_REFRESH_CURRENT_READINESS');
+ return {currentCount:0,deviceCount:0,usableCount:0,sourceOnly:true,verifiedArchiveLineage:true,inputOnly:!!partial};
 }
