@@ -51,6 +51,7 @@ function _acceptOperatingDisplay734(p,target,connection){
  if(typeof _issue734LegacyReadTargets_!=='undefined')_issue734LegacyReadTargets_.add(target);
  _operatingDisplay734={target,connection,payload:p};
  refreshAll({preserveTabBar:true});
+ _setOperatingDisplayLabels734();
  const badge=$el('dateBadge');if(badge){badge.textContent=p.date+' 저장 평가';badge.style.display='inline-block';badge.className='date-badge';}
  setStatusLabel('✅ '+p.date+' 운영 저장 평가 · '+p.latest.count+'종목 · 원천 저장값과 일치','ok');
 }
@@ -59,7 +60,7 @@ async function _probeOperatingDisplayCredential734(token,target,connection){
  const route=_operatingProjectionRoute734(target);if(!route)return null;
  const res=await requestGsheetFormJson('getOperatingProjection734',{}, {targetUrl:route,accessTokenOverride:token,timeoutMs:20000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
  if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration())return null;
- return _validateOperatingDisplay734(res?.projection);
+ return {..._validateOperatingDisplay734(res?.projection),liveReady:res?.capabilities?.nhLiveRead===true};
 }
 async function _refreshOperatingDisplay734({manual=false}={}){
  const target=String(GSHEET_API_URL||'').trim(),connection=getGsheetConnectionGeneration(),token=getGsheetAccessToken();
@@ -72,7 +73,7 @@ async function _refreshOperatingDisplay734({manual=false}={}){
   try{
    const res=await requestGsheetFormJson('getOperatingProjection734',{}, {targetUrl:route,timeoutMs:20000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
    if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration()||(date?.value&&date.value!==getDateStr(0)))return false;
-   const p=_validateOperatingDisplay734(res?.projection);
+   const p={..._validateOperatingDisplay734(res?.projection),liveReady:res?.capabilities?.nhLiveRead===true};
    if(before?.target===target&&before.connection===connection&&p.generation<before.payload.generation)throw Error('DISPLAY_STALE');
    _acceptOperatingDisplay734(p,target,connection);
    return true;
@@ -92,4 +93,77 @@ function _operatingHistory734(from){
  const d=_operatingDisplay734;
  if(!d||d.target!==String(GSHEET_API_URL||'').trim()||d.connection!==getGsheetConnectionGeneration())return null;
  return d.payload.history.filter(r=>!from||r.date>=from).map(r=>({date:r.date,costAmt:r.cost,evalAmt:r.value,pnl:r.pnl,pct:r.cost?r.pnl/r.cost*100:0,integrityStatus:'VALID',count:r.count}));
+}
+
+// Read-only live quotes are a distinct capability, never a fallback to a stored
+// snapshot or to the old GAS current-price path. The provider adapter must be
+// activated separately; the currently deployed saved-evaluation service alone
+// does not imply the live capability is available.
+function _operatingDisplayStatus734(target,connection){
+ const d=_operatingDisplay734;
+ if(!d||d.target!==target||d.connection!==connection||!_operatingProjectionRoute734(target))return null;
+ const p=d.payload;
+ const a=p.operatingStatus;
+ const status=a?.state==='OWNER_LEASE_VERIFIED_NOT_FINANCIAL_PUBLICATION'&&a.storedGeneration===p.generation&&a.storedDate===p.date&&a.storedCount===p.latest.count&&a.operatingSchedules===8&&Number.isFinite(Date.parse(a.checkedAt))&&Date.parse(a.checkedAt)<=Date.now()&&Number.isSafeInteger(a.expiresAt)&&a.expiresAt>Date.now()?a:null;
+ return {date:p.date,generation:p.generation,count:p.latest.count,liveReady:p.liveReady===true,operatingStatus:status};
+}
+function _setOperatingDisplayLabels734(){
+ const full=$el('quickFetchBtn'),live=$el('quickPriceBtn');
+ const set=(el,label,title)=>{if(!el)return;const span=el.querySelector('span');if(span)span.textContent=label;else el.setAttribute('aria-label',label);el.title=title;el.setAttribute('aria-label',label);};
+ set(full,'저장 평가 조회','검증된 마지막 금융 저장 평가를 다시 읽습니다. 저장/발행하지 않습니다.');
+ set(live,'NH 현재가 조회','NH 현재 시세(참고 평가) 전용. 연결이 미완료이면 저장 평가를 실시간 금액으로 대체하지 않습니다.');
+}
+function _liveQuoteEstimate734(payload,quotes){
+ if(!payload||!Array.isArray(payload.accountRows)||!quotes||typeof quotes!=='object')return {eligible:0,quoted:0,estimate:null,navRows:0};
+ const codes=new Set(),valid=new Set();let total=0,navRows=0,missing=false;
+ for(const r of payload.accountRows){
+  if(/^F\d{5}$/.test(r.code)){navRows++;total+=r.value;continue;}
+  codes.add(r.code);const q=quotes[r.code];
+  if(!q||q.code!==r.code||q.source!=='NH'||q.priceType!=='REALTIME_INDICATIVE'||!Number.isFinite(q.price)||q.price<=0){missing=true;continue;}
+  valid.add(r.code);
+  // Never guess an overseas conversion rate. USD quotes are still displayed
+  // individually, but the combined KRW estimate is withheld without verified FX.
+  if(q.currency!=='KRW'||!Number.isFinite(r.qty)){missing=true;continue;}
+  total+=Math.round(r.qty*q.price);
+ }
+ return {eligible:codes.size,quoted:valid.size,estimate:missing||!codes.size||valid.size!==codes.size?null:total,navRows};
+}
+function _renderOperatingLiveQuote734(status,quotes){
+ const d=_operatingDisplay734;if(!d)return;
+ let panel=$el('nhLiveQuotePanel734');
+ if(!panel){const base=$el('price-updated-label')||$el('quickPriceBtn');if(!base)return;panel=document.createElement('div');panel.id='nhLiveQuotePanel734';panel.setAttribute('role','status');panel.style.cssText='margin:6px 0;color:var(--muted);font-size:.82rem;overflow-wrap:anywhere';base.insertAdjacentElement('afterend',panel);}
+ panel.replaceChildren();
+ const msg=document.createElement('div');msg.textContent=status;panel.append(msg);
+ if(!quotes)return;
+ const est=_liveQuoteEstimate734(d.payload,quotes),label=document.createElement('div');
+ label.textContent='NH 조회 '+est.quoted+'/'+est.eligible+'종목'+(est.estimate===null?' · 전체 원화 평가 추정 보류':' · 시세 반영 추정 평가 '+fmtW(est.estimate)+'원 · 펀드 NAV '+est.navRows+'행은 저장값 기준')+' · 금융 저장값 변경 없음';panel.append(label);
+ const list=document.createElement('details');const sum=document.createElement('summary');sum.textContent='NH 현재가 상세 · 공급자 응답값(참고)';list.append(sum);
+ for(const q of Object.values(quotes)){const row=document.createElement('div');row.textContent=q.code+' · '+q.price.toLocaleString()+' '+q.currency+' · '+q.fetchedAt;list.append(row);}panel.append(list);
+}
+let _operatingLiveFlight734=null;
+async function _refreshOperatingLiveQuotes734(){
+ const target=String(GSHEET_API_URL||'').trim(),connection=getGsheetConnectionGeneration();
+ if(!_operatingProjectionRoute734(target))return false; // unrelated app configuration retains older behavior
+ const d=_operatingDisplay734;
+ if(!d||d.target!==target||d.connection!==connection){setStatusLabel('⚠️ 저장 평가를 먼저 확인하세요. NH 실시간으로 표시하지 않습니다.','warn');return true;}
+ if(d.payload.liveReady!==true){_renderOperatingLiveQuote734('NH 실시간 연결 미활성 · 저장 평가 유지',null);return true;}
+ if(_operatingLiveFlight734)return true;
+ const run=(async()=>{
+  const quotes={},codes=[...new Set(d.payload.accountRows.map(r=>r.code).filter(c=>!/^F\d{5}$/.test(c)))];
+  _renderOperatingLiveQuote734('NH 현재가 읽기 조회 중 · 저장값 변경 없음',null);
+  for(let i=0;i<codes.length;i+=12){
+   try{
+    const reply=await requestGsheetFormJson('getOperatingLiveQuotes734',{codes:JSON.stringify(codes.slice(i,i+12)),generation:d.payload.generation},{targetUrl:_operatingProjectionRoute734(target),timeoutMs:30000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
+    if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration()||_operatingDisplay734!==d)return;
+    if(reply?.status!=='ok'||reply.scope!=='NH_INDICATIVE_ONLY734'||reply.generation!==d.payload.generation||reply.financialWrites!==0||reply.triggerChanges!==0)break;
+    for(const [code,q] of Object.entries(reply.prices||{})){
+     const age=Date.now()-Date.parse(q?.fetchedAt);
+     if(!codes.slice(i,i+12).includes(code)||q?.code!==code||q.source!=='NH'||q.priceType!=='REALTIME_INDICATIVE'||!Number.isFinite(q.price)||q.price<=0||!['KRW','USD'].includes(q.currency)||!Number.isFinite(age)||age<0||age>300000)continue;
+     quotes[code]=q;
+    }
+   }catch(_){break;}
+  }
+  if(_operatingDisplay734===d)_renderOperatingLiveQuote734(Object.keys(quotes).length?'NH 공급자 현재가 (참고)':'NH 현재가 확인 보류 · 저장 평가 유지',Object.keys(quotes).length?quotes:null);
+ })();
+ _operatingLiveFlight734=run;try{await run;}finally{if(_operatingLiveFlight734===run)_operatingLiveFlight734=null;}return true;
 }

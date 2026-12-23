@@ -1560,7 +1560,14 @@ let _manualPriceRefreshInFlight = null;
 // A verified local portfolio uses the non-persistent polling path. A pending
 // restore uses only the independent server display, never a local revaluation.
 async function refreshCurrentPricesOnly() {
-  if(typeof _refreshOperatingDisplay734==='function'&&!(typeof _fullPortfolioUpdateInProgress!=='undefined'&&_fullPortfolioUpdateInProgress)&&!(typeof _manualPriceRefreshInFlight!=='undefined'&&_manualPriceRefreshInFlight)&&(!$el('quickDateInput')?.value||$el('quickDateInput').value===getDateStr(0))&&await _refreshOperatingDisplay734({manual:true}))return true;
+  // This connected operating route must never fall back to the legacy getPrices
+  // path: it can re-arm old schedules even with persist=0. A disabled live
+  // capability is an honest held result, not a saved close called real-time.
+  if(typeof _operatingProjectionRoute734==='function'&&_operatingProjectionRoute734(String(GSHEET_API_URL||'').trim())){
+    if(_fullPortfolioUpdateInProgress||_manualPriceRefreshInFlight)return false;
+    if(typeof _refreshOperatingLiveQuotes734==='function')return _refreshOperatingLiveQuotes734();
+    setStatusLabel('⚠️ NH 현재가 미연결 · 저장 평가 유지','warn');return false;
+  }
   const btn = $el('quickPriceBtn');
   const fullBtn = $el('quickFetchBtn');
   const dateInput = $el('quickDateInput');

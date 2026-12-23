@@ -97,8 +97,8 @@ for(const bad of [
  dctx.fixture=bad;assert.throws(()=>vm.runInContext('_validateOperatingDisplay734(fixture)',dctx),/DISPLAY_UNVERIFIED/);
 }
 assert.doesNotMatch(index, /id="owner-operating-open"/);
-assert.match(index,/features\/settings\/operating_display734\.js\?v=20261223-4/);
-assert.match(worker,/features\/settings\/operating_display734\.js\?v=20261223-4/);
+assert.match(index,/features\/settings\/operating_display734\.js\?v=20261223-6/);
+assert.match(worker,/features\/settings\/operating_display734\.js\?v=20261223-6/);
 assert.match(directSource,/requestGsheetFormJson\('getOperatingProjection734'/);
 assert.doesNotMatch(directSource,/localStorage|lsSave|savePriceCache|location\.(?:href|assign)/);
 console.log('EXISTING_APP_DISPLAY_VALIDATION_PASS no redirect, verified saved values, no local financial writes');
@@ -126,3 +126,13 @@ gate.rows=[quote];gate._operatingDisplayRows734=()=>null;assert.equal(vm.runInCo
 assert.match(systemSource,/부동산·대출 설정 복원 미완료/);
 assert.match(index,/views\/views_system\.js\?v=20261223-5/);
 assert.match(worker,/views\/views_system\.js\?v=20261223-5/);
+
+const quotePayload={accountRows:[{code:'005930',qty:2,value:100},{code:'F00001',qty:1,value:300}]};dctx.lp=quotePayload;dctx.lq={'005930':{code:'005930',price:70,currency:'KRW',source:'NH',priceType:'REALTIME_INDICATIVE'}};
+assert.equal(vm.runInContext('_liveQuoteEstimate734(lp,lq).estimate',dctx),440);
+dctx.lq={};assert.equal(vm.runInContext('_liveQuoteEstimate734(lp,lq).estimate',dctx),null);
+dctx.lq={'005930':{code:'005930',price:70,currency:'USD',source:'NH',priceType:'REALTIME_INDICATIVE'}};assert.equal(vm.runInContext('_liveQuoteEstimate734(lp,lq).estimate',dctx),null);
+assert.match(directSource,/NH 실시간 연결 미활성 · 저장 평가 유지/);
+assert.match(directSource,/저장 평가 조회/);
+assert.match(directSource,/getOperatingLiveQuotes734/);
+assert.match(web('features/settings/settings_fetch.js'),/_operatingProjectionRoute734\(String\(GSHEET_API_URL[\s\S]*?return _refreshOperatingLiveQuotes734/);
+assert.match(web('views/views_history.js'),/정규 실행·공동 발행·백업의 실제 영수증은 별도 운영 확인/);

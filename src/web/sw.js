@@ -2,7 +2,7 @@
 //  sw.js — 서비스워커 (PWA 오프라인 캐싱)
 //  정적 파일 배포 시 CACHE_NAME과 PRECACHE_URLS의 쿼리 버전을 함께 올립니다.
 // ════════════════════════════════════════════════════════════════
-const CACHE_NAME = 'portfolio-cache-20261223-5';
+const CACHE_NAME = 'portfolio-cache-20261223-6';
 
 // 오프라인에서도 최소한 앱 껍데기는 뜨도록 미리 저장해둘 파일들
 const PRECACHE_URLS = [
@@ -41,14 +41,14 @@ const PRECACHE_URLS = [
   './views/views_asset_schedule_data.js?v=20261203-2',
   './views/views_system.js?v=20261223-5',
   './features/settings/settings_net.js?v=20261223-3',
-  './features/settings/operating_display734.js?v=20261223-4',
+  './features/settings/operating_display734.js?v=20261223-6',
   './features/settings/settings_perf_monitor.js?v=20261204-4',
   './features/settings/settings.js?v=20261118-11',
   './features/settings/settings_legacy_recovery.js?v=20261103-1',
   './features/settings/settings_persistence_utils.js?v=20261025-2',
   './features/settings/settings_sync.js?v=20261204-3',
   './features/settings/settings_tabsync.js?v=20261204-5',
-  './features/settings/settings_fetch.js?v=20261223-5',
+  './features/settings/settings_fetch.js?v=20261223-6',
   './features/trade/editor/mgmt_trade.js?v=20261203-1',
   './features/management/mgmt_editor.js?v=20261223-3',
   './features/dividend/mgmt_div.js?v=20261205-3',
@@ -58,7 +58,7 @@ const PRECACHE_URLS = [
   './views/views_history_state.js?v=20261117-1',
   './views/views_history_pipeline.js?v=20261223-3',
   './views/views_history_render.js?v=20261205-3',
-  './views/views_history.js?v=20261205-3',
+  './views/views_history.js?v=20261223-6',
   './app/event_delegation.js?v=20261205-3',
   './app/bootstrap.js?v=20261223-2',
 ];

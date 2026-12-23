@@ -1,0 +1,135 @@
+// Candidate shared owner-only NH session/indicative quote path.
+// No public HTTP registration; no financial write, source publication or trigger operation.
+// All ports are owner-private; execution adapter must serialize with the regular collector.
+// A standalone app MUST NOT receive the NH credentials/bearer from this module.
+function _makeOwnerSharedNhSession734_(io){
+ const fail=x=>({ok:false,reason:x});
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!io||['now','credentialScope','readRecord','storeRecord','issueToken','withAuthLease'].some(k=>typeof io[k]!=='function'))throw Error('NH_SHARED_PORTS');
+ function valid(r,scope,at){return r&&r.scope===scope&&typeof r.bearer==='string'&&r.bearer.length>0&&Number.isSafeInteger(r.expiresAt)&&r.expiresAt>at+60000;}
+ return Object.freeze({withBearer(allowIssue,fn){
+  if(typeof fn!=='function')return fail('NH_CONSUMER_REQUIRED');
+  const scope=io.credentialScope();if(!hex(scope))return fail('NH_CREDENTIAL_SCOPE');
+  const acquire=()=>{const at=io.now(),found=io.readRecord();
+   if(valid(found,scope,at))return {ok:true,record:found,reused:true};
+   if(!allowIssue)return fail('NH_TOKEN_WAIT_REGULAR_REFRESH');
+   const r=io.issueToken(); // Only authenticated owner regular collection can opt in.
+   if(!r||r.status!==200||typeof r.bearer!=='string'||!r.bearer||!Number.isFinite(r.lifetime)||r.lifetime<=120)return fail('NH_AUTH_HELD');
+   const record={scope,bearer:r.bearer,expiresAt:io.now()+(Math.min(r.lifetime,86400)-60)*1000};
+   io.storeRecord(record);
+   const after=io.readRecord();if(!valid(after,scope,io.now())||after.bearer!==record.bearer||after.expiresAt!==record.expiresAt)return fail('NH_TOKEN_READBACK');
+   return {ok:true,record:after,reused:false};
+  };
+  // Serialization is real even when a live request sees a valid token.
+  // Leave the lock before REST calls; caller retains a separate quote/regular budget.
+  const got=io.withAuthLease(acquire);if(!got?.ok)return got||fail('NH_AUTH_BUSY');
+  return fn(got.record.bearer,{reused:got.reused,expiresAt:got.record.expiresAt});
+ }});
+}
+
+function _ownerNhIndicativeQuoteRead734_(request,ports){
+ const held=reason=>({status:'held',reason,prices:{},financialWrites:0,triggerChanges:0});
+ const validCode=x=>typeof x==='string'&&/^[A-Z0-9][A-Z0-9.\-]{0,11}$/.test(x);
+ if(!request||Object.keys(request).sort().join(',')!=='codes,generation,scope'||request.scope!=='OWNER_NH_INDICATIVE_READ_ONLY734'||
+ !Number.isSafeInteger(request.generation)||!Array.isArray(request.codes)||!request.codes.length||request.codes.length>12||
+ new Set(request.codes).size!==request.codes.length||!request.codes.every(validCode))return held('NH_REQUEST_UNVERIFIED');
+ if(!ports||['authorizedHoldingMaster','withQuoteLease','regularWindowClear','takeQuoteBudget','now','postQuote'].some(k=>typeof ports[k]!=='function')||
+ typeof ports.session?.withBearer!=='function')return held('NH_READ_PORT_UNBOUND');
+ return ports.withQuoteLease(()=>{
+  // The adapter must authenticate the owner and pin current committed input.
+  const v=ports.authorizedHoldingMaster();
+  if(!v||v.authenticated!==true||v.pending!==false||v.generation!==request.generation||!Array.isArray(v.items)||!ports.regularWindowClear())return held('NH_REGULAR_OR_AUTHORITY_HELD');
+  const master=new Map();for(const x of v.items){
+   if(!x||!validCode(x.code)||master.has(x.code))return held('NH_MASTER_UNVERIFIED');
+   master.set(x.code,x);
+  }
+  if(request.codes.some(c=>!master.has(c)))return held('NH_UNAUTHORIZED_SYMBOL');
+  const items=request.codes.map(c=>master.get(c));
+  return ports.session.withBearer(false,(bearer,meta)=>{
+   if(!meta.reused||typeof bearer!=='string'||!bearer||!ports.regularWindowClear())return held('NH_TOKEN_OR_REGULAR_HELD');
+   const prices={},missing=[],begin=ports.now();
+   for(const item of items){
+    if(item.fund===true||/^F\d{5}$/.test(item.code)){missing.push({code:item.code,reason:'NAV_NOT_REALTIME'});continue;}
+    const kr=item.currency==='KRW'&&item.market==='KRX'&&/^[A-Z0-9]{6}$/.test(item.code);
+    const us=item.currency==='USD'&&['NYSE','NASDAQ','AMEX','ARCA','US'].includes(item.market)&&/^[A-Z][A-Z0-9.\-]{0,11}$/.test(item.code)&&typeof item.nhIdentity==='string'&&item.nhIdentity.length>0;
+    if(!kr&&!us){missing.push({code:item.code,reason:'MARKET_UNVERIFIED'});continue;}
+    if(ports.now()-begin>25000||!ports.regularWindowClear()||!ports.takeQuoteBudget(1)){missing.push({code:item.code,reason:'NH_BUDGET_HELD'});break;}
+    const path=us?'/gbstock/quote/v1/current':item.type==='ETF'?'/krstock/quote/v1/etfCurrent':'/krstock/quote/v1/currentPrice';
+    const req={iem_cd:item.code};if(kr&&path.endsWith('currentPrice'))req.market_cd='KRX';
+    let response;try{response=ports.postQuote(path,req,bearer);}catch(_){missing.push({code:item.code,reason:'NH_NETWORK_HELD'});break;}
+    if(!response||response.status!==200){missing.push({code:item.code,reason:[401,403,429].includes(response?.status)?'NH_AUTH_OR_RATE_HELD':'NH_QUOTE_HELD'});break;}
+    let body;try{body=typeof response.text==='string'?JSON.parse(response.text):response.body;}catch(_){missing.push({code:item.code,reason:'NH_SCHEMA_UNVERIFIED'});continue;}
+    const row=body?.Output_0,price=Number(us?row?.trdprc:row?.stck_prpr);
+    if(!row||Array.isArray(row)||(row.iem_cd!==item.code&&(!us||row.iem_cd!==item.nhIdentity))||!Number.isFinite(price)||price<=0){missing.push({code:item.code,reason:'NH_IDENTITY_OR_PRICE_UNVERIFIED'});continue;}
+    let marketDate=null;if(us){const d=String(row.trade_date||'');if(!/^\d{8}$/.test(d)){missing.push({code:item.code,reason:'NH_DATE_UNVERIFIED'});continue;}marketDate=d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6);const ts=Date.parse(marketDate+'T00:00:00Z');if(!Number.isFinite(ts)||new Date(ts).toISOString().slice(0,10)!==marketDate){missing.push({code:item.code,reason:'NH_DATE_UNVERIFIED'});continue;}}
+    prices[item.code]={code:item.code,price,currency:item.currency,market:item.market,source:'NH',priceType:'REALTIME_INDICATIVE',fetchedAt:new Date(ports.now()).toISOString(),marketDate};
+   }
+   for(const x of items)if(!prices[x.code]&&!missing.some(m=>m.code===x.code))missing.push({code:x.code,reason:'NH_BUDGET_HELD'});
+   return {status:Object.keys(prices).length?'ok':'held',scope:'NH_INDICATIVE_ONLY734',generation:v.generation,prices,missing,financialWrites:0,triggerChanges:0,cachedTokenReused:true};
+  });
+ })||held('NH_REGULAR_OR_QUOTE_BUSY');
+}
+
+// Optional owner-only adapter. Its caller MUST already hold the actual shared
+// regular/quote lease. It owns no trigger and does not expose an HTTP entry.
+// Use exactly the same cache record for regular close and live quote workers,
+// after a separately reviewed consumer-fingerprint activation.
+function _makeOwnerSharedNhGasCandidate734_(env,lease){
+ const fail=x=>{throw Error('NH_SHARED_OWNER_'+x);};
+ if(!env||!lease||typeof lease.assertHeld!=='function'||typeof lease.withAuthLease!=='function'||lease.assertHeld()!==true)fail('LEASE_REQUIRED');
+ const key=String(env.get('NHPLUG_APP_KEY')||''),secret=String(env.get('NHPLUG_APP_SECRET')||'');
+ if(!key||!secret)fail('MISSING_CREDENTIALS');
+ const scope=env.hash('NH_SHARED_OWNER_SESSION_V1\\u0000'+key+'\\u0000'+secret),recordKey='issue734_nh_shared_session_v1';
+ const session=_makeOwnerSharedNhSession734_({now:env.now,credentialScope:()=>scope,
+  withAuthLease:fn=>lease.withAuthLease(()=>{if(lease.assertHeld()!==true)fail('LEASE_LOST');return fn();}),
+  readRecord(){try{return JSON.parse(env.get(recordKey)||'null');}catch(_){return null;}},
+  storeRecord(v){if(lease.assertHeld()!==true||v.scope!==scope)fail('STORE_LEASE');env.set(recordKey,JSON.stringify(v));},
+  issueToken(){
+   if(lease.assertHeld()!==true)fail('AUTH_LEASE');
+   const u='https://api.nhplug.com:8443/oauth2/token?appkey='+encodeURIComponent(key)+'&appsecretkey='+encodeURIComponent(secret)+'&grant_type=client_credentials&scope=oob';
+   let r;try{r=env.fetch(u,{method:'post',contentType:'application/x-www-form-urlencoded',followRedirects:false,muteHttpExceptions:true});}catch(_){return {status:503};}
+   if(r.status!==200)return {status:r.status};
+   let body;try{body=JSON.parse(r.text);}catch(_){return {status:502};}
+   return {status:200,bearer:body.access_token,lifetime:Number(body.expires_in)};
+  }});
+ const allow=new Set(['/krstock/quote/v1/currentPrice','/krstock/quote/v1/etfCurrent','/gbstock/quote/v1/current']);
+ return {session,postQuote(path,input,bearer){if(lease.assertHeld()!==true||!allow.has(path)||typeof bearer!=='string'||!bearer)fail('QUOTE_ONLY');
+   // Provider's official current-price path; bearer is never returned/logged.
+   try{return env.fetch('https://api.nhplug.com:8443'+path,{method:'post',contentType:'application/json; charset=UTF-8',headers:{Authorization:'Bearer '+bearer},payload:JSON.stringify({Input_0:input}),followRedirects:false,muteHttpExceptions:true});}
+   catch(_){return {status:503};}
+ }};
+}
+// A safe display status projection: only verified owner receipt and date/count,
+// never credential, control identifiers, storage IDs or raw financial numbers.
+function _ownerDisplayStatusReceipt734_(control,receipt,source,stored,now){
+ if(!control||control.mode!=='CONFIRMED'||control.routeActive!==true||control.writesOpen!==true||
+ !receipt||receipt.triggerVerified!==true||receipt.mode!=='CONFIRMED'||receipt.operatingSchedules!==8||
+ !['RENEWED','UNCHANGED_NOT_DUE'].includes(receipt.outcome)||receipt.controlSha!==control.sha||
+ receipt.sourceGeneration!==source?.sourceGeneration||!Number.isSafeInteger(receipt.expiresAt)||receipt.expiresAt>control.expiresAt||
+ !Number.isFinite(Date.parse(receipt.at))||Date.parse(receipt.at)>now||receipt.expiresAt<=now||
+ !stored||!/^\d{4}-\d{2}-\d{2}$/.test(stored.date)||!Number.isSafeInteger(stored.count)||stored.count<1||
+ !Number.isSafeInteger(stored.generation)||stored.generation<1)return null;
+ return {state:'OWNER_LEASE_VERIFIED_NOT_FINANCIAL_PUBLICATION',checkedAt:receipt.at,expiresAt:receipt.expiresAt,
+  sourceGeneration:source.sourceGeneration,operatingSchedules:receipt.operatingSchedules,storedDate:stored.date,storedGeneration:stored.generation,storedCount:stored.count};
+}
+
+// Candidate public-facing request adapter. It is not connected to doPost until
+// the private owner broker and its dedicated authorization are activated.
+function _displayNhLiveRoute734_(p,io){
+ const held=reason=>({status:'held',errorCode:reason,financialWrites:0,triggerChanges:0});
+ if(!p||Object.keys(p).sort().join(',')!=='accessToken,action,codes,generation'||
+ !['accessToken','action','codes','generation'].every(k=>Array.isArray(p[k])&&p[k].length===1&&typeof p[k][0]==='string')||
+ p.action[0]!=='getOperatingLiveQuotes734'||p.accessToken[0].length<16||p.accessToken[0].length>512||p.codes[0].length>400)return held('AUTH_REQUIRED');
+ if(!io||typeof io.hash!=='function'||typeof io.tokenHash!=='function')return held('AUTH_REQUIRED');
+ const a=io.hash(p.accessToken[0]),b=io.tokenHash();if(!/^[a-f0-9]{64}$/.test(a||'')||!/^[a-f0-9]{64}$/.test(b||''))return held('AUTH_REQUIRED');
+ let d=0;for(let i=0;i<64;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);if(d)return held('AUTH_REQUIRED');
+ if(typeof io.verifiedLiveBridge!=='function'||io.verifiedLiveBridge()!==true||typeof io.ownerPrivateQuote!=='function')return held('NH_READ_PORT_UNBOUND');
+ let codes;try{codes=JSON.parse(p.codes[0]);}catch(_){return held('NH_REQUEST_UNVERIFIED');}
+ const generation=Number(p.generation[0]);if(!Array.isArray(codes)||!codes.length||codes.length>12||new Set(codes).size!==codes.length||!codes.every(c=>typeof c==='string'&&/^[A-Z0-9][A-Z0-9.\-]{0,11}$/.test(c))||!Number.isSafeInteger(generation)||generation<1)return held('NH_REQUEST_UNVERIFIED');
+ // Never forward the browser token or a user-selected URL to the NH provider.
+ const result=io.ownerPrivateQuote({scope:'OWNER_NH_INDICATIVE_READ_ONLY734',codes,generation});
+ if(!result||result.financialWrites!==0||result.triggerChanges!==0)return held('NH_BRIDGE_UNVERIFIED');
+ if(result.status!=='ok')return held(result.reason||'NH_QUOTE_HELD');
+ if(result.scope!=='NH_INDICATIVE_ONLY734'||result.generation!==generation)return held('NH_BRIDGE_UNVERIFIED');
+ return {status:'ok',scope:result.scope,generation,prices:result.prices,missing:result.missing,financialWrites:0,triggerChanges:0};
+}
