@@ -1178,8 +1178,9 @@ test('reviewed rolling calendar rejects changed policy, candidate, evidence, exp
  assert.throws(y.run,/ROLLING_DOMESTIC_REVIEW_CONTRACT/);
 });
 
-function stagedRollingFixture(){
- const {cfg,window,days}=rollingDomesticFixture(),root='confirmed_install_'+cfg.epoch+'_';
+function stagedRollingFixture(closeOnly=false){
+ const {cfg,window,days}=rollingDomesticFixture(),root='confirmed_install_'+cfg.epoch+'_',supplementDays=clone(days);
+ if(closeOnly){delete days[2].nav;days[2].navStatus='UNVERIFIED';}
  let now=Date.parse('2026-12-14T12:00:00+09:00'),seq=0,creates=0,writes=0,reads=0,locked=false,drift=false,liveDrift=false,liveReads=0;
  const props=new Map(),files=new Map();
  function store(body){const text=JSON.stringify(body),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+body.kind+'-'+sha+'.json',id='fixture-staged-object-'+(++seq);
@@ -1224,6 +1225,13 @@ function stagedRollingFixture(){
     candidateSha:next.candidateSha,evidenceSha:next.evidenceSha});
    pin('rolling_domestic_plan_approval_ref',{...approval,calendarRef:nextCalendar,expectedActivePlanRef:JSON.parse(env.get(root+'market_source_plan_ref')),
     candidateSha:next.candidateSha,approvedAt:now,expiresAt:next.plan.expiresAt});
+  },
+  prepareNavSupplement:()=>{
+   const active=JSON.parse(env.get(root+'market_source_plan_ref')),next=ctx._prepareRollingDomesticPlan734_(cfg,window,supplementDays,hash);
+   const nextCalendar=pin('rolling_domestic_calendar_review_unused',{...cfg,kind:'rolling-domestic-calendar-review-734',ownerReviewed:true,policySha:policyRef.sha,reviewedAt:now,expiresAt:next.plan.expiresAt,window,days:supplementDays,candidateSha:next.candidateSha,evidenceSha:next.evidenceSha});
+   props.set(root+'rolling_domestic_calendar_ref',JSON.stringify(nextCalendar));
+   const nextApproval=pin('rolling_domestic_plan_approval_ref',{...approval,calendarRef:nextCalendar,expectedActivePlanRef:active,candidateSha:next.candidateSha,approvedAt:now,expiresAt:next.plan.expiresAt,navSupplementScope:'EXACT_FUTURE_NAV_OBSERVATION_ONLY_734'});
+   return {active,nextCalendar,nextApproval};
   },
   rebind:review=>clone(ctx._ownerRebindStagedDomesticActivation734_(env,cfg,review,readLive)),
   activate:(ready=true)=>clone(ctx._ownerActivateRollingDomesticPlan734_(env,cfg,()=>({...readLive(),publicationReady:ready}))),
@@ -3513,7 +3521,9 @@ test('expired joint configuration keeps financial publication exclusive, without
  assert.equal(v._jointPolicyLaneReserved734_(env,cfg),false);
  p.set(root+'joint_year_end_policy_ref','historical');
  assert.equal(v._jointPolicyLaneReserved734_(env,cfg),true);
- p.delete(root+'joint_year_end_policy_ref');p.set(root+'joint_rolling_policy_refs','reviewed windows');
+ p.delete(root+'joint_year_end_policy_ref');p.set(root+'joint_cash_policy_ref','expired pilot');
+ assert.equal(v._jointPolicyLaneReserved734_(env,cfg),true);
+ p.delete(root+'joint_cash_policy_ref');p.set(root+'joint_rolling_policy_refs','reviewed windows');
  assert.equal(v._jointPolicyLaneReserved734_(env,cfg),true);
 });
 
@@ -3823,4 +3833,71 @@ test('installed owner journal inventory exposes only scoped date keys, never val
  assert.deepEqual(Array.from(env.listJointJournalDates(root)),['2026-12-18','2026-12-21']);
  assert.throws(()=>env.listJointJournalDates('other'),/JOINT_ROLLING_JOURNAL_PREFIX/);
  assert.equal(reads,1);
+});
+
+test('reviewed future NAV supplement preserves the active CLOSE plan and rejects late or broader changes',()=>{
+ const v=vm.createContext({});vm.runInContext(['confirmed-input-manifest','confirmed-source-publication'].map(x=>readFileSync(new URL('./'+x+'.gs.txt',import.meta.url),'utf8')).join('\n'),v);
+ const t=d=>Date.parse(d+'T00:00:00+09:00'),day='2026-12-24',cal=hash('calendar');
+ const close={kind:'CLOSE',runDate:'2026-12-23',runDayStatus:'OPEN',targetDate:'2026-12-23'};
+ const unverified={kind:'NAV',runDate:day,runDayStatus:'UNVERIFIED',calendarEvidenceSha:cal};
+ const old={notBefore:t('2026-12-22'),expiresAt:t('2027-01-05'),rollingApproval:{fixture:true},jobs:[close,unverified]};
+ const nav=['F00001','F00002'].map(code=>({kind:'NAV',runDate:day,runDayStatus:'OPEN',calendarEvidenceSha:cal,navCalendarEvidenceSha:hash(code),code,from:'2026-12-23',to:'2026-12-23',handler:'runPortfolioMorningKrxBackfill0845'}));
+ const next={...old,jobs:[close,...nav]},now=t('2026-12-23')+15*3600000;
+ const check=(a,b,at=now)=>v._reviewedRollingNavSupplement734_(a,b,at);
+ assert.equal(check(old,next),true);
+ assert.equal(check(old,{...next,jobs:[{...close,targetDate:day},...nav]}),false);
+ assert.equal(check(old,{...next,jobs:[close,nav[0]]}),false);
+ assert.equal(check(old,{...next,jobs:[close,nav[0],{...nav[1],calendarEvidenceSha:hash('unreviewed')}]}),false);
+ assert.equal(check(old,{...next,expiresAt:next.expiresAt+86400000}),false);
+ assert.equal(check(old,next,t('2026-12-23')+19*3600000),false);
+ assert.equal(check(old,next,t(day)+8*3600000+45*60000),false);
+ assert.equal(check({...old,jobs:[close,unverified,{...nav[0],runDate:'2026-12-22'}]},next),false);
+ assert.equal(check(old,old),false);
+});
+test('same-day prospective joint approval cannot backdate financial authorization or start after the close',()=>{
+ const v=vm.createContext({});vm.runInContext(['confirmed-input-manifest','confirmed-source-publication'].map(x=>readFileSync(new URL('./'+x+'.gs.txt',import.meta.url),'utf8')).join('\n'),v);
+ const t=d=>Date.parse(d+'T00:00:00+09:00'),day='2026-12-23',last='2026-12-24',lanes=['NH_REGULAR_CLOSE','HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026'];
+ const cfg={epoch:'fixture',projectId:'project',cloudAppId:'app',packageSha:hash('package')},cal=hash('calendar');
+ const draft={scope:'JOINT_ROLLING_CONTINUITY_DRAFT_734',periodStart:day,periodEnd:day,calendarEvidenceSha:cal,calendarDays:[{date:day,status:'OPEN',evidenceSha:cal}],targets:[{date:day,window:'ROLLING_SUCCESSOR',closeSessionSha:hash('session'),suppliers:Object.fromEntries(lanes.map(l=>[l,{firstObservationDate:day,lastObservationDate:last,calendarEvidenceSha:l===lanes[0]?cal:hash(l)}]))}]};
+ const ref=(kind,sha)=>({id:'fixture-'+sha.slice(0,20),sha,name:'portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json'});
+ const plan=ref('market-source-plan',hash('plan')),fx=ref('rolling-kmb-policy',hash('fx'));
+ const approvedAt=t(day)+14*3600000,notBefore=approvedAt+60000;
+ let body={scope:'JOINT_ROLLING_EXACT_SCHEDULED_734',ownerApproved:true,approvalReceipt:'issue734-comment-7777777777',
+  approvedAt,notBefore,activationScope:'PROSPECTIVE_FIRST_CLOSE_734',expiresAt:t(last)+86400000,recoverThrough:t(last)+2*86400000,
+  recoveryScope:'EXACT_COMMITTED_IMPACT_ONLY',planShas:[plan.sha],planRefs:[plan],fxPolicySha:fx.sha,fxPolicyRef:fx,
+  routes:['runPortfolioMorningKrxBackfill0845','runPendingTradeSnapshotRebuild'],draft,draftSha:hash(canonical(draft))};
+ const q=ref('joint-year-end-policy-734',hash('joint'));const env={projectId:()=>cfg.projectId,now:()=>t(day)+20*3600000,hash};
+ v._readJointCashRecord734_=()=>body;v._verifyRollingKmbPolicyRef734_=()=>({start:day,end:last});
+ assert.equal(v._readJointRollingWindow734_(env,cfg,q).body.notBefore,notBefore);
+ const original=body;for(const patch of [{activationScope:undefined},{approvedAt:notBefore+1},{notBefore:t(day)-1},{notBefore:t(day)+19*3600000}]){
+  body={...original,...patch};assert.throws(()=>v._readJointRollingWindow734_(env,cfg,q),/JOINT_ROLLING_POLICY_SCOPE/);
+ }
+ body={...original,approvedAt:t(day)-1,notBefore:t(day),activationScope:undefined};
+ assert.equal(v._readJointRollingWindow734_(env,cfg,q).body.notBefore,t(day));
+});
+
+test('regular KMB uses the exact active joint policy without a duplicate mutable registration',()=>{
+ const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-owner-fx-publication734.gs.txt',import.meta.url),'utf8'),v);
+ const ref={sha:hash('reviewed FX policy')},exact={policySha:ref.sha,policyRef:ref},joint={rolling:true,body:{fxPolicyRef:ref}};
+ let direct=null,active=joint,approved=exact;
+ v._jointYearEndPolicy734_=()=>active;
+ v._readRollingKmbPolicy734_=(_env,_cfg,r)=>r?(assert.equal(r.sha,ref.sha),approved):direct;
+ assert.deepEqual(clone(v._readScheduledRollingKmbPolicy734_({},{})),exact);
+ direct={...exact,previous:[]};assert.deepEqual(clone(v._readScheduledRollingKmbPolicy734_({},{})),direct);
+ direct={policySha:hash('different')};assert.throws(()=>v._readScheduledRollingKmbPolicy734_({},{}),/ROLLING_KMB_JOINT_POLICY_DRIFT/);
+ approved=null;assert.equal(v._readScheduledRollingKmbPolicy734_({},{}),null);
+ active=null;assert.deepEqual(clone(v._readScheduledRollingKmbPolicy734_({},{})),direct);
+});
+
+test('the existing maintenance clock activates a reviewed NAV supplement without waiting for close-plan expiration',()=>{
+ const x=stagedRollingFixture(true);x.pin();assert.equal(x.run().outcome,'STAGED_NOT_LINKED');x.pinActivation();
+ x.clock('2026-12-19T00:01:00+09:00');assert.equal(x.activate().outcome,'SELECTED_READBACK');
+ const old=x.active();assert.equal(x.activeRead().plan.jobs.some(j=>j.runDayStatus==='UNVERIFIED'),true);
+ const n=x.prepareNavSupplement();assert.deepEqual(n.active,old);assert.equal(x.run().outcome,'SUCCESSOR_STAGED_NOT_LINKED');
+ x.pinActivation(a=>{a.expectedActivePlanRef=old;a.calendarRef=n.nextCalendar;});
+ assert.throws(()=>x.activate(),/ROLLING_DOMESTIC_ACTIVATE_APPROVAL/);assert.deepEqual(x.active(),old);
+ x.pinActivation(a=>{a.expectedActivePlanRef=old;a.calendarRef=n.nextCalendar;a.navSupplementScope='EXACT_FUTURE_NAV_OBSERVATION_ONLY_734';});
+ assert.equal(x.maintain().outcome,'SELECTED_READBACK');
+ const live=x.activeRead();assert.equal(live.eligible,true);assert.equal(live.plan.jobs.filter(j=>j.kind==='NAV'&&j.runDayStatus==='OPEN').length,2);
+ assert.deepEqual(x.read(old).jobs.filter(j=>j.kind==='CLOSE'),live.plan.jobs.filter(j=>j.kind==='CLOSE'));
 });

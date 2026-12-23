@@ -2375,6 +2375,40 @@ function _rollingStagedPlanBody734_(candidate,approvalRef,policyRef,calendarRef,
   candidateSha:candidate.candidateSha,evidenceSha:candidate.evidenceSha,
   expectedActivePlanRef:ordered(expectedActivePlanRef)}});
 }
+// An owner may supplement a still-active CLOSE-only plan with independently
+// reviewed exact NAV observations before those collection clocks run. Existing
+// close jobs and all previous observations are immutable and remain addressable
+// through the previous plan ref. This is not an approval to publish.
+function _reviewedRollingNavSupplement734_(old,next,now){
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(!old?.rollingApproval||!next||old.notBefore!==next.notBefore||old.expiresAt!==next.expiresAt||
+    !Number.isSafeInteger(now)||now<old.notBefore||now>=old.expiresAt||
+    !Array.isArray(old.jobs)||!Array.isArray(next.jobs))return false;
+ const strip=(jobs)=>jobs.filter(j=>j.kind!=='NAV');
+ if(!same(strip(old.jobs),strip(next.jobs)))return false;
+ const today=new Date(now+32400000).toISOString().slice(0,10);
+ // Past receipts remain pinned to the old immutable plan. Never swap the
+ // live reference after today's CLOSE may have begun or when the old plan
+ // already has a verified NAV collection lane.
+ if(old.jobs.some(j=>j.kind==='NAV'&&j.runDayStatus==='OPEN')||
+    old.jobs.some(j=>j.kind==='CLOSE'&&j.runDayStatus==='OPEN'&&j.runDate===today&&now>=Date.parse(today+'T19:00:00+09:00')))return false;
+ const dates=new Set([...old.jobs,...next.jobs].filter(j=>j.kind==='NAV').map(j=>j.runDate));
+ let changed=0;
+ for(const date of dates){
+  const a=old.jobs.filter(j=>j.kind==='NAV'&&j.runDate===date),
+   b=next.jobs.filter(j=>j.kind==='NAV'&&j.runDate===date);
+  if(same(a,b))continue;
+  if(a.length!==1||a[0].runDayStatus!=='UNVERIFIED'||b.length!==2||
+     !/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+'T08:45:00+09:00'))||
+     now>=Date.parse(date+'T08:45:00+09:00')||
+     !['F00001','F00002'].every(code=>b.filter(j=>j.code===code&&j.handler==='runPortfolioMorningKrxBackfill0845'&&
+      j.runDayStatus==='OPEN'&&j.from===j.to&&j.to<date&&j.calendarEvidenceSha===a[0].calendarEvidenceSha&&
+      /^[a-f0-9]{64}$/.test(j.navCalendarEvidenceSha||'')).length===1))return false;
+  changed++;
+ }
+ return changed>0;
+}
+
 function _ownerStageRollingDomesticPlan734_(env,cfg){
  const fail=k=>{throw Error('ROLLING_DOMESTIC_STAGE_'+k);};
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -2431,7 +2465,8 @@ function _ownerStageRollingDomesticPlan734_(env,cfg){
        ['epoch','projectId','cloudAppId','packageSha'].some(k=>current[k]!==cfg[k])||
        !Number.isSafeInteger(current.notBefore)||!Number.isSafeInteger(current.expiresAt)||
        current.notBefore>now||now>=plan.expiresAt||
-       plan.notBefore!==current.expiresAt||plan.expiresAt<=plan.notBefore)fail('SUCCESSOR_WINDOW');
+       (!(plan.notBefore===current.expiresAt&&plan.expiresAt>plan.notBefore)&&
+        !(a.navSupplementScope==='EXACT_FUTURE_NAV_OBSERVATION_ONLY_734'&&_reviewedRollingNavSupplement734_(current,plan,now))))fail('SUCCESSOR_WINDOW');
     rotate=true;
    }
   }
@@ -2487,25 +2522,28 @@ function _ownerActivateRollingDomesticPlan734_(env,cfg,readLive){
   if(reviewed.outcome!=='REVIEW_VERIFIED_NOT_LINKED'||!reviewed.eligible)return {outcome:'NOT_ELIGIBLE',linked:false};
   const old=read(active,'market-source-plan'),plan=read(next,'market-source-plan'),now=env.now();
   if(old.ownerReviewed!==true||old.scope!=='SOURCE_COLLECTION_ONLY'||!Number.isSafeInteger(old.expiresAt))fail('OLD_PLAN');
-  if(now<old.expiresAt)return {outcome:'CURRENT_PLAN_NOT_EXPIRED',linked:false};
+  const stageCandidate=_reviewedRollingNavSupplement734_(old,plan,now);
+  if(now<old.expiresAt&&!stageCandidate)return {outcome:'CURRENT_PLAN_NOT_EXPIRED',linked:false};
   const c=reviewed.candidate,r=plan.rollingApproval;
   if(!r||!same(r.expectedActivePlanRef,active)||!same(r.policyRef,reviewed.policyRef)||
      !same(r.calendarRef,reviewed.calendarRef)||r.candidateSha!==c.candidateSha||r.evidenceSha!==c.evidenceSha||
      !same(r.approvalRef,JSON.parse(stageApprovalRaw||'null'))||
      !same(plan,{...c.plan,ownerReviewed:true,rollingApproval:r})||
-     old.expiresAt>plan.notBefore||now<plan.notBefore||now>=plan.expiresAt)fail('PLAN');
+     (old.expiresAt>plan.notBefore&&!stageCandidate)||now<plan.notBefore||now>=plan.expiresAt)fail('PLAN');
   const stageApproval=read(r.approvalRef,'rolling-domestic-plan-approval-734');
   if(stageApproval.ownerApproved!==true||stageApproval.scope!=='STAGE_DOMESTIC_COLLECTION_ONLY'||
      !same(stageApproval.expectedActivePlanRef,active)||!same(stageApproval.policyRef,r.policyRef)||
      !same(stageApproval.calendarRef,r.calendarRef)||stageApproval.candidateSha!==r.candidateSha||
-     !Number.isSafeInteger(stageApproval.expiresAt)||now>=stageApproval.expiresAt)fail('STAGE_APPROVAL');
+     !Number.isSafeInteger(stageApproval.expiresAt)||now>=stageApproval.expiresAt||
+     (stageCandidate&&stageApproval.navSupplementScope!=='EXACT_FUTURE_NAV_OBSERVATION_ONLY_734'))fail('STAGE_APPROVAL');
   const a=read(approvalRef,'rolling-domestic-activation-734');
   if(a.ownerApproved!==true||a.scope!=='ACTIVATE_DOMESTIC_COLLECTION_AND_PUBLICATION'||
      !/^issue734-comment-[1-9]\d*$/.test(a.approvalReceipt||'')||
      !same(a.expectedActivePlanRef,active)||!same(a.nextPlanRef,next)||!same(a.policyRef,r.policyRef)||
      !same(a.calendarRef,r.calendarRef)||!hex(a.consumerSha)||
      !Number.isSafeInteger(a.approvedAt)||a.approvedAt>now||!Number.isSafeInteger(a.expiresAt)||
-     now>=a.expiresAt||a.expiresAt>plan.expiresAt)fail('APPROVAL');
+     now>=a.expiresAt||a.expiresAt>plan.expiresAt||
+     (stageCandidate&&a.navSupplementScope!=='EXACT_FUTURE_NAV_OBSERVATION_ONLY_734'))fail('APPROVAL');
   const attest=()=>{
    const v=readLive();
    if(!v||v.publicationReady!==true||v.singleWriter!==true||v.pending!==false||
@@ -2518,7 +2556,8 @@ function _ownerActivateRollingDomesticPlan734_(env,cfg,readLive){
      !same(again.policyRef,r.policyRef)||!same(again.calendarRef,r.calendarRef)||
      again.candidate.candidateSha!==r.candidateSha||!same(attest(),before)||
      env.get(activeKey)!==activeRaw||env.get(stageKey)!==stageRaw||env.get(approvalKey)!==approvalRaw||
-     env.get(stageApprovalKey)!==stageApprovalRaw||env.now()>=Math.min(plan.expiresAt,a.expiresAt,stageApproval.expiresAt))fail('DRIFT');
+     env.get(stageApprovalKey)!==stageApprovalRaw||env.now()>=Math.min(plan.expiresAt,a.expiresAt,stageApproval.expiresAt)||
+     (stageCandidate&&!_reviewedRollingNavSupplement734_(old,plan,env.now())))fail('DRIFT');
   // Retain the immutable activation approval by plan SHA before selection.
   // An orphan index alone never authorizes publication: active must match.
   const evidenceKey=root+'rolling_domestic_activation_'+next.sha;
@@ -2528,7 +2567,8 @@ function _ownerActivateRollingDomesticPlan734_(env,cfg,readLive){
   if(env.get(evidenceKey)!==approvalRaw||env.get(activeKey)!==activeRaw||
      env.get(stageKey)!==stageRaw||env.get(approvalKey)!==approvalRaw||
      env.get(stageApprovalKey)!==stageApprovalRaw||
-     env.now()>=Math.min(plan.expiresAt,a.expiresAt,stageApproval.expiresAt))fail('ACTIVATION_EVIDENCE_UNCERTAIN');
+     env.now()>=Math.min(plan.expiresAt,a.expiresAt,stageApproval.expiresAt)||
+     (stageCandidate&&!_reviewedRollingNavSupplement734_(old,plan,env.now())))fail('ACTIVATION_EVIDENCE_UNCERTAIN');
   env.set(activeKey,stageRaw);
   if(env.get(activeKey)!==stageRaw||env.get(evidenceKey)!==approvalRaw)fail('PIN_UNCERTAIN');
   return {outcome:'SELECTED_READBACK',linked:true,planRef:next,previousPlanRef:active};
@@ -3048,8 +3088,12 @@ function _maintainRollingDomesticPlan734_(env,cfg,authenticate,readLive){
   if(stageRaw===null||same(JSON.parse(stageRaw),active))return {outcome:'ROLLING_SUCCESSOR_NOT_CONFIGURED',
    ..._rollingDomesticContinuity734_(env,cfg,old,active,stageRaw)};
   if(env.get(activeKey)!==activeRaw)throw Error('ROLLING_MAINTAIN_DRIFT');
-  if(env.now()<old.expiresAt)return {outcome:'ROLLING_SUCCESSOR_STAGED',staged,
-   ..._rollingDomesticContinuity734_(env,cfg,old,active,stageRaw)};
+  if(env.now()<old.expiresAt){
+   const ref=JSON.parse(stageRaw),f=env.readAppData(ref);
+   if(!f||f.name!==ref.name||env.hash(f.text)!==ref.sha)throw Error('ROLLING_MAINTAIN_STAGE_DIGEST');
+   if(!_reviewedRollingNavSupplement734_(old,JSON.parse(f.text),env.now()))return {outcome:'ROLLING_SUCCESSOR_STAGED',staged,
+    ..._rollingDomesticContinuity734_(env,cfg,old,active,stageRaw)};
+  }
   if(env.get(root+'rolling_domestic_activation_ref')===null)return {outcome:'ROLLING_ACTIVATION_NOT_CONFIGURED',staged,
    ..._rollingDomesticContinuity734_(env,cfg,old,active,stageRaw)};
   authenticate();
@@ -4850,7 +4894,8 @@ function _readJointRollingWindow734_(env,cfg,ref,verifyProvider=true){
  if(env.projectId()!==cfg.projectId||v.scope!=='JOINT_ROLLING_EXACT_SCHEDULED_734'||v.ownerApproved!==true||
     !/^issue734-comment-[1-9][0-9]{8,}$/.test(v.approvalReceipt||'')||
     !['approvedAt','notBefore','expiresAt','recoverThrough'].every(k=>Number.isSafeInteger(v[k]))||
-    v.approvedAt>env.now()||v.approvedAt>v.notBefore||v.notBefore!==day(c.start)||
+    v.approvedAt>env.now()||v.approvedAt>v.notBefore||v.notBefore<day(c.start)||
+    (v.notBefore!==day(c.start)&&(v.activationScope!=='PROSPECTIVE_FIRST_CLOSE_734'||v.notBefore>=day(c.start)+19*3600000))||
     v.expiresAt<=day(c.last)||v.expiresAt>day(c.last)+86400000||v.recoverThrough<v.expiresAt||v.recoverThrough>v.expiresAt+7*86400000||
     v.recoveryScope!=='EXACT_COMMITTED_IMPACT_ONLY'||
     (Object.prototype.hasOwnProperty.call(v,'unstartedRetryScope')&&v.unstartedRetryScope!=='EXACT_REVIEWED_UNSTARTED_TARGET_ONLY')||!hex(v.draftSha)||env.hash(_confirmedInputCanonical_(v.draft))!==v.draftSha||
@@ -5384,7 +5429,7 @@ function _verifyJointCashActiveReplay734_(env,cfg,authority,expected,review,revi
 // Source-only collectors still run under their own valid plans.
 function _jointPolicyLaneReserved734_(env,cfg){
  const root='confirmed_install_'+cfg.epoch+'_';
- return env.get(root+'joint_year_end_policy_ref')!=null||env.get(root+'joint_rolling_policy_refs')!=null;
+ return env.get(root+'joint_cash_policy_ref')!=null||env.get(root+'joint_year_end_policy_ref')!=null||env.get(root+'joint_rolling_policy_refs')!=null;
 }
 function _jointCashScheduledLaneGas734_(){
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');

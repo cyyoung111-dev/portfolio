@@ -519,6 +519,21 @@ function _prepareDec18KmbBatch734_(env,cfg,authority,expected,refs,calculate,cod
 // Existing authenticated 22:10 clock. The exact-day proof, owner fence and
 // selected plan gate collection; the domestic marker gates publication only.
 // No UserLock over fetch. Held results keep independently retained RAW.
+// A reviewed, active joint policy already owns its exact KMB policy ref.
+// Do not require a second mutable registration of the same immutable proof.
+// If both registrations exist they must agree, and an unsupported method
+// still fails through the existing provider-contract verifier.
+function _readScheduledRollingKmbPolicy734_(env,cfg){
+ const direct=_readRollingKmbPolicy734_(env,cfg);
+ let joint=null;
+ try{joint=typeof _jointYearEndPolicy734_==='function'?_jointYearEndPolicy734_(env,cfg):null;}
+ catch(err){if(!direct)throw err;return direct;} // keep independent reviewed RAW capture; finance still checks its joint fence
+ if(!joint?.rolling)return direct;
+ const ref=joint.body.fxPolicyRef,exact=_readRollingKmbPolicy734_(env,cfg,ref);
+ if(!exact)return null;
+ if(direct&&direct.policySha!==exact.policySha)throw Error('ROLLING_KMB_JOINT_POLICY_DRIFT');
+ return direct||exact;
+}
 function _ownerRunScheduledKmbFxGas734_(handler,event){
  if(handler!=='runPortfolioCloseBackfill2210')return {outcome:'FX_NOT_APPLICABLE'};
  // Reject unsupported methodology/date before opening owner ports.
@@ -530,7 +545,7 @@ function _ownerRunScheduledKmbFxGas734_(handler,event){
  const cfg=owner?.cfg||JSON.parse(env.get('confirmed_install_config_v1')||'null');
  if(!cfg||env.projectId()!==cfg.projectId)return {outcome:'FX_CONFIG_UNVERIFIED'};
  const root='confirmed_install_'+cfg.epoch+'_';
- const policy=rolling?_readRollingKmbPolicy734_(env,cfg):_readDec18UnattendedPolicy734_(env,cfg);
+ const policy=rolling?_readScheduledRollingKmbPolicy734_(env,cfg):_readDec18UnattendedPolicy734_(env,cfg);
  if(!policy){
   const mar=_kmbSourceContract734_('KMB_MAR_2026');
   return {outcome:rolling&&today>mar.through?'FX_METHOD_UNVERIFIED':'FX_NO_POLICY'};
