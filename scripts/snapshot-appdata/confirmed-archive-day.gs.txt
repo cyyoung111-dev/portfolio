@@ -569,8 +569,8 @@ function _runConfirmedArchivedDay734_(env,ports,port,raw,codec,date,stage,schedu
    _confirmExistingSnapshotTrigger_(cfg,scheduled.event,handler,{listOwnerTriggers:ports.operatingIo.listOwnerTriggers,
     now:ports.operatingIo.now,hash:ports.operatingIo.hash,runNonce:ports.operatingIo.runNonce});
    const today=new Date(env.now()+32400000).toISOString().slice(0,10);
-   if(_jointOutstandingCashDates734_(env,cfg,today).length)fail('SCHEDULED_JOURNAL');
    const a=_makeConfirmedInputAuthority_(port,cfg),snapshot=a.io.lock(()=>a.io.readState());
+   if(_jointOutstandingCashDates734_(env,cfg,today,d=>_verifiedRetainedJointTerminal734_(env,cfg,d,snapshot)).length)fail('SCHEDULED_JOURNAL');
    const due=_selectJointRollingDueDate734_(env,cfg,today,false,(d,sha)=>
     env.get('confirmed_install_'+cfg.epoch+'_archive_day_'+d+'_save')!==null&&!!_jointRollingSavedProof734_(env,cfg,d,snapshot,sha));
    if(due?.outcome!=='JOINT_CASH_PREDECESSOR_POLICY_EXPIRED'||due.date!==date||env.get(key)!==scheduled.pin)

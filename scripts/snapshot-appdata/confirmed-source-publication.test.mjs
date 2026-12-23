@@ -3947,3 +3947,57 @@ test('prospective KMB policy authorizes exact source observation, never an inven
  assert.throws(()=>verify({...base,provider:'KMB_TWAP_2027',method:'TWAP'}),/ROLLING_KMB_POLICY_UNVERIFIED/);
  v._readRollingKmbPolicy734_=()=>policy;assert.equal(v._prepareDec18KmbBatch734_({now:()=>at},cfg,null,null,null,null,null,true).outcome,'JOINT_CASH_EXCLUSIVE');
 });
+
+test('retained terminal history needs exact immutable review and snapshot, never permits STARTED',()=>{
+ const cfg={epoch:'terminal-fixture',projectId:'project',cloudAppId:'cloud',packageSha:hash('pkg')},root='confirmed_install_'+cfg.epoch+'_',props=new Map(),files=new Map();
+ const v=vm.createContext({_confirmedInputCanonical_:canonical,fixtureWork:(e,k,d,s,h)=>h(canonical([e,k,d,s])),fixtureRows:x=>x,CONFIRMED_SOURCE_LAYOUT_:layouts});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8')+'\n_confirmedInputWorkKey_=fixtureWork;_verifyIndependentSnapshotRows_=fixtureRows;',v);
+ const env={get:k=>props.get(k)??null,hash,now:()=>Date.parse('2026-12-23T07:00:00Z'),listJointJournalDates:()=>['2026-12-14','2026-12-17'],readAppData:r=>files.get(r.id)};
+ const ref=(kind,value)=>{const text=JSON.stringify({...cfg,kind,...value}),sha=hash(text),r={id:'fixture-'+sha.slice(0,20),name:'portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json',sha};files.set(r.id,{name:r.name,text});return r;};
+ const source={sourceGeneration:10,manifestSha:hash('source')},expectedSource={sourceGeneration:9,manifestSha:hash('prior')},policySha=hash('policy'),controlSha=hash('ctl'),date='2026-12-17',rows=[[date,100,200]],rowsSha=hash(canonical(rows));
+ const evidence=ref('joint-cash-evidence-734',{date,policyRef:{sha:policySha},controlSha,source:expectedSource,nextSource:source});
+ const review=ref('publication-review',{sourceEvidenceVerified:true,expectedSource,policyApproval:{sourceKind:'JOINT_CASH',date,policyRef:{sha:policySha},jointEvidenceRef:evidence,controlSha,expectedSource,nextSource:source},targets:[{route:'DEVICE',date,source,confirmed:true,reviewSha:evidence.sha}]});
+ const intent={date,reviewRef:review,reviewSha:review.sha,policySha,evidenceSha:evidence.sha,controlSha,expectedSource,nextSource:source,impacts:[{date,rowsSha}]};
+ const key=root+'joint_market734_'+date,terminal={state:'PERSISTED',intent,publicationSha:hash('publication')};
+ const j={dates:[date],outcome:'PERSISTED',source,eventId:v._confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,hash),batchSha:hash(JSON.stringify([{date,rows}]))};
+ const snapshot={rows,journal:[j],digest:hash(JSON.stringify(rows)),source:{sourceGeneration:13,manifestSha:hash('current')}};
+ props.set(key,JSON.stringify(terminal));
+ assert.equal(v._verifiedRetainedJointTerminal734_(env,cfg,date,snapshot),true);
+ const verify=d=>v._verifiedRetainedJointTerminal734_(env,cfg,d,snapshot);
+ assert.deepEqual(clone(v._jointOutstandingCashDates734_(env,cfg,'2026-12-23',verify)),[]);
+ assert.deepEqual(clone(v._jointOutstandingCashDates734_(env,cfg,'2026-12-23')),[date]);
+ props.set(key,JSON.stringify({...terminal,state:'STARTED'}));
+ assert.deepEqual(clone(v._jointOutstandingCashDates734_(env,cfg,'2026-12-23',()=>true)),[date]);
+ props.set(key,JSON.stringify(terminal));
+ assert.equal(v._verifiedRetainedJointTerminal734_(env,cfg,date,{...snapshot,journal:[]}),false);
+ assert.equal(v._verifiedRetainedJointTerminal734_(env,cfg,date,{...snapshot,digest:hash('bad')}),false);
+ assert.equal(v._verifiedRetainedJointTerminal734_(env,cfg,date,{...snapshot,journal:[{...j,batchSha:hash('bad')}]}),false);
+ assert.equal(v._verifiedRetainedJointTerminal734_(env,cfg,date,{...snapshot,source}),false);
+ files.delete(evidence.id);assert.equal(v._verifiedRetainedJointTerminal734_(env,cfg,date,snapshot),false);
+ const legacyDay='2026-12-14',legacySource={sourceGeneration:7,manifestSha:hash('legacy source')},legacyRows=[[legacyDay,100,200]];
+ const legacyReview=ref('publication-review',{ownerReviewed:true,sourceEvidenceVerified:true,
+  jointMarketReview734:{scope:'EXACT_JOINT_MARKET_DAY734',date:legacyDay,reviewSha:hash('legacy review'),impactSha:hash('impact'),controlSha,refs:Object.keys(layouts).map(kind=>({kind}))},
+  targets:[{route:'DEVICE',date:legacyDay,confirmed:true,reviewSha:hash('legacy review'),source:legacySource}]});
+ const legacyKey=root+'joint_market734_'+legacyDay,legacy={state:'PERSISTED',targetDate:legacyDay,source:legacySource,policySha,followupPlanSha:hash('followup'),reviewRef:legacyReview,impactDates:[legacyDay]};
+ props.set(legacyKey,JSON.stringify(legacy));
+ const legacyReceipt={dates:[legacyDay],outcome:'PERSISTED',source:legacySource,eventId:v._confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',legacyDay,legacySource,hash),batchSha:hash(JSON.stringify([{date:legacyDay,rows:legacyRows}]))};
+ const legacySnapshot={...snapshot,rows:legacyRows,journal:[legacyReceipt],digest:hash(JSON.stringify(legacyRows))};
+ assert.equal(v._verifiedRetainedJointTerminal734_(env,cfg,legacyDay,legacySnapshot),true);
+ props.set(legacyKey,JSON.stringify({...legacy,impactDates:[date]}));
+ assert.equal(v._verifiedRetainedJointTerminal734_(env,cfg,legacyDay,legacySnapshot),false);
+});
+
+test('archive readiness does not turn past approvals into publication permissions',()=>{
+ const cfg={epoch:'archive-readiness'},source={sourceGeneration:13,manifestSha:hash('source')};
+ const state={source,pending:false,head:{archiveDay734:{}}},snap={source,rows:[['2026-12-22']]};
+ let lineage={nextSource:source,chain:[{date:'2026-12-22'}]},published=null,view={currentInput:source},legacyCalls=0;
+ const v=vm.createContext({_confirmedInputCanonical_:canonical,stubLineage:()=>lineage,stubLegacy:()=>{legacyCalls++;return {source,publicationSha:hash('real')};}});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8')+'\n_verifiedAtomicArchiveLineage734_=stubLineage;_dec18VerifyCurrentImpact734_=stubLegacy;',v);
+ const env={get:()=>JSON.stringify({sha:hash('control')}),now:()=>Date.parse('2026-12-23T07:00:00Z')};
+ const ports={cfg,operatingIo:{readPublishedImpact:()=>published,readOwnerCredential:()=>null}};
+ const a={inspect:()=>state,io:{lock:f=>f(),readCommittedInputs:()=>({}),readState:()=>snap}},runtime={readForDevice:()=>view};
+ const r=v._verifiedCurrentJointReadiness734_(env,ports,a,runtime);assert.equal(r.archiveBaseline,true);assert.equal(r.publicationSha,undefined);assert.equal(legacyCalls,0);
+ lineage=null;assert.throws(()=>v._verifiedCurrentJointReadiness734_(env,ports,a,runtime),/ARCHIVE_IMPACT_UNVERIFIED/);
+ lineage={nextSource:source,chain:[{date:'2026-12-22'}]};view={currentInput:{}};assert.throws(()=>v._verifiedCurrentJointReadiness734_(env,ports,a,runtime),/ARCHIVE_IMPACT_UNVERIFIED/);
+ view={currentInput:source};published={};assert.equal(v._verifiedCurrentJointReadiness734_(env,ports,a,runtime).publicationSha,hash('real'));assert.equal(legacyCalls,1);
+});
