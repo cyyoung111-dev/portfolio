@@ -516,7 +516,10 @@ assert.ok(transportCacheDate > 20261205 || (transportCacheDate === 20261205 && t
 assert.ok(tradeServiceWorker.includes("'./features/settings/settings_net.js?v=" + transportCacheVersion + "'"),
   '연결 generation HTML 및 서비스워커 프리캐시 버전 일치');
 assert.match(html, /features\/settings\/settings_fetch\.js\?v=\d{8}-\d+/,'현재가 연결 격리 로직 캐시 버전 갱신');
-assert.match(html, /features\/management\/mgmt_editor\.js\?v=20261204-5/,'편집기 연결별 캐시 로직 버전 갱신');
+const editorCacheVersion = html.match(/src="features\/management\/mgmt_editor\.js\?v=(\d{8}-\d+)"/)?.[1] ?? '';
+const [editorCacheDate, editorCacheRevision] = editorCacheVersion.split('-').map(Number);
+assert.ok(editorCacheDate > 20261204 || (editorCacheDate === 20261204 && editorCacheRevision >= 5), '편집기 연결별 캐시 로직 버전 갱신');
+assert.ok(tradeServiceWorker.includes("'./features/management/mgmt_editor.js?v=" + editorCacheVersion + "'"), '편집기 HTML 및 서비스워커 프리캐시 버전 일치');
 assert.match(gas, /handleSyncTrades\(params\.data, params\.rebuildFrom \|\| '', params\.explicitEmpty === '1'\)/,
   'GAS syncTrades가 명시적 빈 원장 재시도 컨텍스트를 전달');
 assert.match(gas, /TRADE_SNAPSHOT_REBUILD_PENDING_KEY[\s\S]*function _readPendingTradeSnapshotRebuild[\s\S]*function _setPendingTradeSnapshotRebuild/,
