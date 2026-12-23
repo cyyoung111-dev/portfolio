@@ -40,14 +40,14 @@ const PRECACHE_URLS = [
   './views/views_plan_simulation.js?v=20261118-1',
   './views/views_asset_schedule_data.js?v=20261203-2',
   './views/views_system.js?v=20261203-3',
-  './features/settings/settings_net.js?v=20261223-1',
+  './features/settings/settings_net.js?v=20261223-2',
   './features/settings/settings_perf_monitor.js?v=20261204-4',
   './features/settings/settings.js?v=20261118-11',
   './features/settings/settings_legacy_recovery.js?v=20261103-1',
   './features/settings/settings_persistence_utils.js?v=20261025-2',
   './features/settings/settings_sync.js?v=20261204-3',
   './features/settings/settings_tabsync.js?v=20261204-5',
-  './features/settings/settings_fetch.js?v=20261223-1',
+  './features/settings/settings_fetch.js?v=20261223-2',
   './features/trade/editor/mgmt_trade.js?v=20261203-1',
   './features/management/mgmt_editor.js?v=20261204-5',
   './features/dividend/mgmt_div.js?v=20261205-3',
@@ -59,7 +59,7 @@ const PRECACHE_URLS = [
   './views/views_history_render.js?v=20261205-3',
   './views/views_history.js?v=20261205-3',
   './app/event_delegation.js?v=20261205-3',
-  './app/bootstrap.js?v=20261223-1',
+  './app/bootstrap.js?v=20261223-2',
 ];
 
 // 설치 시: 기본 파일 미리 캐싱
