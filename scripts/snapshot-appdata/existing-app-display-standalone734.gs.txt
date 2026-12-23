@@ -1,0 +1,36 @@
+// Dedicated owner-run read-only endpoint for the existing portfolio PWA.
+// No trading, price collection, publish, snapshot, trigger, or write operations.
+function _displayApi734_(p,io){
+ const bad=code=>({status:'error',errorCode:code,legacyReadOnly:true});
+ if(!p||Object.keys(p).sort().join(',')!=='accessToken,action'||!Array.isArray(p.action)||p.action.length!==1||
+ p.action[0]!=='getOperatingProjection734'||!Array.isArray(p.accessToken)||p.accessToken.length!==1||
+ typeof p.accessToken[0]!=='string'||p.accessToken[0].length<16||p.accessToken[0].length>512)return bad('AUTH_REQUIRED');
+ const hash=io.hash(p.accessToken[0]),expected=io.tokenHash();
+ if(!/^[a-f0-9]{64}$/.test(expected||'')||!(/^[a-f0-9]{64}$/.test(hash)))return bad('AUTH_REQUIRED');
+ let diff=0;for(let i=0;i<64;i++)diff|=hash.charCodeAt(i)^expected.charCodeAt(i);
+ if(diff)return bad('AUTH_REQUIRED');
+ try{
+  const header=io.readHeader(),n=header?.[3],gen=header?.[1];
+  if(header?.[0]!=='PORTFOLIO734_DISPLAY_ONLY'||!Number.isSafeInteger(gen)||gen<1||
+     !Number.isSafeInteger(n)||n<1||n>120||!/^[a-f0-9]{64}$/.test(header[2]||'')||!/^\d{4}-\d{2}-\d{2}$/.test(header[4]||''))return bad('DISPLAY_NOT_READY');
+  const rows=io.readChunks(n);if(!Array.isArray(rows)||rows.length!==n||rows.some(x=>typeof x!=='string'||!x.startsWith('v1:')))return bad('DISPLAY_UNVERIFIED');
+  const raw=rows.map(x=>x.slice(3)).join('');
+  if(JSON.stringify(io.readHeader())!==JSON.stringify(header)||io.hash(raw)!==header[2])return bad('DISPLAY_UNVERIFIED');
+  const v=JSON.parse(raw);
+  if(v.scope!=='CONFIRMED_STORED_DISPLAY_ONLY'||v.schema!==1||v.generation!==gen||v.date!==header[4]||
+     v.latest?.date!==v.date||!Array.isArray(v.accountRows)||!Array.isArray(v.positions)||!Array.isArray(v.history))return bad('DISPLAY_UNVERIFIED');
+  return {status:'ok',projection:v,legacyReadOnly:true};
+ }catch(_){return bad('DISPLAY_UNVERIFIED');}
+}
+function _displayReadHash734_(s){return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8).map(b=>(b&255).toString(16).padStart(2,'0')).join('');}
+function _displayReadJson734_(v){return ContentService.createTextOutput(JSON.stringify(v)).setMimeType(ContentService.MimeType.JSON);}
+function doGet(){return _displayReadJson734_({status:'error',errorCode:'POST_REQUIRED'});}
+function doPost(e){
+ if(!e||e.queryString||!e.postData||!/^application\/x-www-form-urlencoded(?:;|$)/i.test(e.postData.type||'')||e.postData.length>4096)return _displayReadJson734_({status:'error',errorCode:'AUTH_REQUIRED'});
+ const props=PropertiesService.getScriptProperties(),id=props.getProperty('DISPLAY_COPY_ID734');
+ if(!/^[A-Za-z0-9_-]{20,180}$/.test(id||''))return _displayReadJson734_({status:'error',errorCode:'DISPLAY_NOT_READY'});
+ const read=range=>Sheets.Spreadsheets.Values.get(id,range,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+ return _displayReadJson734_(_displayApi734_(e.parameters,{hash:_displayReadHash734_,tokenHash:()=>props.getProperty('DISPLAY_TOKEN_SHA734'),readHeader:()=>read('Display!A1:E1')[0]||[],readChunks:n=>read('Display!A2:A'+(n+1)).map(r=>r[0])}));
+}
+// Owner editor verification only. Does not log payload, identifier or token.
+function verifyDisplayReadService734(){const p=PropertiesService.getScriptProperties(),id=p.getProperty('DISPLAY_COPY_ID734');if(!id)throw Error('COPY_NOT_CONFIGURED');const h=Sheets.Spreadsheets.Values.get(id,'Display!A1:E1',{valueRenderOption:'UNFORMATTED_VALUE'}).values[0];console.log(JSON.stringify({readOnly:true,header:h[0]==='PORTFOLIO734_DISPLAY_ONLY',generation:h[1],date:h[4]}));}
