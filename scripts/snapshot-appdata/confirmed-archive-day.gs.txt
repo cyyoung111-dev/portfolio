@@ -70,6 +70,19 @@ function _archiveDayCandidate734_(env,cfg,date,io){
   if(x.asOf<date)x.asOf=date;
   x.marketDates[market]=date;
  }
+ // Non-market coverage comes from independently verified closeout lineage,
+ // never from price/NAV/FX arrival, the wall clock, or a requested date.
+ const stableKinds=['ledger','fundUnits','referenceData'];
+ if(stableKinds.some(k=>evidence[k].asOf<date)){
+  if(typeof io.readNonmarketCoverage!=='function')fail('NONMARKET_COVERAGE');
+  const proof=io.readNonmarketCoverage(prior);
+  if(proof?.date!==date||!same(proof.source,base)||!(/^[a-f0-9]{64}$/).test(proof.proofSha||'')||
+     stableKinds.some(k=>proof.components?.[k]!==evidence[k].contentSha))fail('NONMARKET_COVERAGE');
+  for(const k of stableKinds)if(evidence[k].asOf<date){
+   evidence[k].asOf=date;
+   evidence[k].revision='archive-continuity:'+proof.proofSha;
+  }
+ }
  const inputs=Object.fromEntries(Object.keys(evidence).map(k=>[k,evidence[k].data]));
  const {bundle,source}=_prepareConfirmedSourcePublication_(inputs,evidence,prior,env.hash);
  const {manifest}=_confirmedInputManifest_(bundle,env.hash);
@@ -354,6 +367,56 @@ function _archiveDayJointPorts734_(env,cfg,date,port,inspect){
  return Object.freeze({store:authority.io,readJoint,publishJointLocked,publishSnapshotLocked,assertSettled:()=>{if(port.getPending()!==null)fail('UNRESOLVED');},inspectAuthority:inspect});
 }
 
+// Shared owner-side coverage for historical preview, scheduled recovery and
+// locked replay. A same-day independent closeout and an unbroken immutable
+// generation (or exactly one verified prior publication) prove unchanged
+// non-market content. No new date, approval, or source records are written.
+function _archiveDayNonmarketCoverage734_(env,cfg,date,port,owner){
+ const fail=k=>{throw Error('ARCHIVE_NONMARKET_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),root='confirmed_install_'+cfg.epoch+'_';
+ const archiveKey=root+'joint_auto_closeout_'+date,controlKey=root+'control_ref';
+ let cache=null;
+ return prior=>{
+  const source=_confirmedInputManifest_(prior,env.hash).source;
+  if(cache){
+   if(!same(cache.proof.source,source)||!cache.stable())fail('DRIFT');
+   return cache.proof;
+  }
+  const raw=env.get(archiveKey),controlRaw=env.get(controlKey),h=port.getHead();
+  const close=JSON.parse(raw||'null'),control=JSON.parse(controlRaw||'null');
+  const start=Date.parse(date+'T00:00:00+09:00'),end=start+86400000;
+  if(!close||close.date!==date||!Number.isSafeInteger(close.capturedAt)||
+     close.capturedAt<start+22*3600000||close.capturedAt>=end||env.now()<end||!control?.sha||
+     port.getPending()!==null)fail('CLOSEOUT');
+  // A resumed save can still verify the exact prior immutable source only
+  // when this same date's atomically committed archive receipt binds it.
+  const joint=h?.archiveDay734;
+  if(h?.input?.seq!==source.sourceGeneration&&!(joint?.binding?.date===date&&
+     same(joint.binding.base,source)&&joint.sha===env.hash(c(joint.binding))&&
+     joint.inputSha===h.input.sha&&joint.binding.source.sourceGeneration===h.input.seq&&
+     h.input.seq===source.sourceGeneration+1))fail('SOURCE');
+  const a=_makeConfirmedInputAuthority_(port,cfg);
+  const snapshot=a.io.lock(()=>a.io.readState());
+  const dates=[...new Set(snapshot.rows.map(r=>r[0]))].sort();
+  if(dates.some(d=>d>=date))fail('LATER_SNAPSHOT');
+  const predecessorKey=dates.length?root+'joint_market734_'+dates.at(-1):null;
+  const predecessorRaw=predecessorKey?env.get(predecessorKey):null;
+  const predecessor=same(close.source,source)?null:_verifiedJointRecoveryPredecessor734_(
+   env,cfg,a,control,{prior,dates},date,{scope:'ARCHIVE_LINEAGE_READ_ONLY_734'});
+  const backup=owner.openExternalBackup(owner.readBackupPolicy());
+  const result=_reviewArchiveBackupLineage734_(env,cfg,date,close,prior,backup,predecessor,true);
+  if(!['EXACT_ARCHIVE_VERIFIED','PREDECESSOR_LINEAGE_VERIFIED'].includes(result.outcome))fail('LINEAGE');
+  const stable=()=>env.get(archiveKey)===raw&&env.get(controlKey)===controlRaw&&
+   (!predecessorKey||env.get(predecessorKey)===predecessorRaw)&&
+   same(port.getHead(),h)&&port.getPending()===null;
+  if(!stable())fail('DRIFT');
+  const components=Object.fromEntries(['ledger','fundUnits','referenceData'].map(k=>[k,prior.inputs[k].contentSha]));
+  const proof={date,source,components,proofSha:env.hash(c({date,source,components,archiveSha:result.archiveSha,
+   inputObjectSha:close.inputObjectSha,capturedAt:close.capturedAt,oldSource:result.oldSource,predecessor}))};
+  cache={proof,stable};return proof;
+ };
+}
+
 // Compose only existing owner and authority ports, never an HTTP request or
 // a scheduler. The owner lease is acquired before the authority ScriptLock.
 function _runConfirmedArchivedDay734_(env,ports,port,raw,codec,date,stage,scheduled=null){
@@ -405,7 +468,7 @@ function _runConfirmedArchivedDay734_(env,ports,port,raw,codec,date,stage,schedu
     fail('SCHEDULED_PREDECESSOR');
   }
   const joint=_archiveDayJointPorts734_(env,cfg,date,port,inspect);
-  const io={...evidence,...joint,raw,codec,credential:ports.operatingIo.readOwnerCredential(),
+  const io={...evidence,...joint,raw,codec,readNonmarketCoverage:_archiveDayNonmarketCoverage734_(env,cfg,date,port,owner),credential:ports.operatingIo.readOwnerCredential(),
    matchExistingBackup(day,proof){
     if(day!==date||proof.date!==date)fail('BACKUP_SCOPE');
     const h=port.getHead(),authority=_makeConfirmedInputAuthority_(port,cfg),policy=owner.readBackupPolicy();
@@ -558,8 +621,9 @@ function _ownerLinkReviewedArchiveDay734_(env,ports,port,raw,codec,review){
    return {controlSha:control?.sha,source:capSource,pending:port.getPending()!==null,singleWriter:true};
   };
   const evidence=_archiveDayEvidencePorts734_(env,cfg,date);
+  const readNonmarketCoverage=_archiveDayNonmarketCoverage734_(env,cfg,date,port,owner);
   return _linkReviewedArchiveDayEvidence734_(env,cfg,date,review,{
-   inspect,validate:e=>_archiveDayCandidate734_(e,cfg,date,{...evidence,raw,codec}),
+   inspect,validate:e=>_archiveDayCandidate734_(e,cfg,date,{...evidence,raw,codec,readNonmarketCoverage}),
    commit:fn=>port.lock(fn)
   });
  });
@@ -638,7 +702,7 @@ function _replayArchiveKbOriginal734_(record,codec){
 
 // Inspect the immutable retained closeout; matching stable components are
 // necessary but not sufficient for binding a different generation.
-function _reviewArchiveBackupLineage734_(env,cfg,date,old,current,backup,predecessor){
+function _reviewArchiveBackupLineage734_(env,cfg,date,old,current,backup,predecessor,requireCloseout=false){
  const fail=k=>{throw Error('ARCHIVE_LINEAGE_'+k);},c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),r=old?.archiveRef;
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  if(env.projectId()!==cfg.projectId||old?.date!==date||!hex(r?.sha)||!hex(old.inputObjectSha)||r.name!=='portfolio-backup-'+cfg.epoch+'-'+r.sha+'.json')fail('INDEX');
@@ -650,6 +714,8 @@ function _reviewArchiveBackupLineage734_(env,cfg,date,old,current,backup,predece
  if(hits.length!==1||typeof hits[0].text!=='string'||env.hash(hits[0].text)!==i.sha)fail('INPUT_HASH');
  const decoded=JSON.parse(hits[0].text),oldSource=_confirmedInputManifest_(decoded.value,env.hash).source,source=_confirmedInputManifest_(current,env.hash).source;
  if(decoded.kind!=='input'||decoded.epoch!==cfg.epoch||!same(oldSource,old.source))fail('INPUT_SOURCE');
+ if(requireCloseout&&(v.schema!==1||v.current.epoch!==cfg.epoch||v.evidence?.pending!==false||
+    decoded.seq!==oldSource.sourceGeneration||i.seq!==decoded.seq))fail('CLOSEOUT_ARCHIVE');
  const components=Object.fromEntries(['ledger','fundUnits','referenceData'].map(k=>[k,decoded.value.inputs[k].contentSha===current.inputs[k].contentSha]));
  const matching=Object.values(components).every(Boolean),identical=same(oldSource,source);
  // The predecessor is produced by the existing verified joint journal

@@ -12,7 +12,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex'),sha=x=>hash(ctx._conf
 const date='2026-12-18',prev='2026-12-17',now=Date.parse('2026-12-21T06:00Z');
 const credential=hash('fixture'),identity={epoch:'fixture-archive',projectId:'test',cloudAppId:'test',packageSha:hash('package')};
 const cfg={...identity,credentialSha:hash(credential),legacyCredentialSha:hash('legacy')};
-function setup(edit=()=>{}){
+function setup(edit=()=>{},staleNonmarket=false){
  const codes=Array.from({length:37},(_,i)=>String(100000+i));
  const funds=['F00001','F00002'],providers=['HANWHA_2045_CRPE','KB_VALUE_ST'];
  const schemas={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
@@ -25,7 +25,7 @@ function setup(edit=()=>{}){
   nav:funds.map((k,i)=>[prev,k,k,1000,prev,1000,1000,'',providers[i]]),fx:[[prev,'USD',1400,'KMB','MAR_2026']]};
  const base={generation:10,calculationVersion:'gas-history-source-954fd4ae-r2',inputs:{}};
  for(const [k,v] of Object.entries(data))base.inputs[k]={schema:schemas[k],confirmed:true,data:v,contentSha:sha(v),
-  revision:'test',origin:'test',asOf:date,marketDates:{KRX:prev,US:prev,FX:prev}};
+  revision:'test',origin:'test',asOf:staleNonmarket?prev:date,marketDates:{KRX:prev,US:prev,FX:prev}};
  const source=b=>ctx._confirmedInputManifest_(b,hash).source,expectedSource=source(base);
  const original={...base,generation:9},files={},pins={},raw={};
  function put(kind,obj){
@@ -107,6 +107,26 @@ test('expired collection plan, two input generations, 37 NH, exact NAV and BIFF8
  assert.deepEqual(data,{'100000':[123,-877,-87.7],F00001:[1200,200,20],F00002:[1300,300,30],NVDA:[2820,1820,182]});
  assert.equal(f.run('save').status,'ALREADY_SAVED');
  assert.equal(f.state().generation,2);
+});
+test('actual 12/17 asOf for six inputs requires non-market coverage before calculating 12/18',()=>{
+ const f=setup(()=>{},true),prior=f.io.readBase({sourceGeneration:10});
+ assert.throws(()=>f.run('preview'),/NONMARKET_COVERAGE/);
+ const components=Object.fromEntries(['ledger','fundUnits','referenceData'].map(k=>[k,prior.inputs[k].contentSha]));
+ const valid={date,source:ctx._confirmedInputManifest_(prior,hash).source,components,proofSha:hash('verified closeout')};
+ f.io.readNonmarketCoverage=()=>({...valid,components:{...components,ledger:hash('wrong')}});
+ assert.throws(()=>f.run('preview'),/NONMARKET_COVERAGE/);
+ f.io.readNonmarketCoverage=()=>({...valid,date:prev});
+ assert.throws(()=>f.run('preview'),/NONMARKET_COVERAGE/);
+ f.io.readNonmarketCoverage=()=>valid;
+ f.prepare(); const candidate=ctx._archiveDayCandidate734_(f.env,cfg,date,f.io);
+ for(const k of Object.keys(components)){
+  assert.equal(candidate.bundle.inputs[k].asOf,date);
+  assert.equal(candidate.bundle.inputs[k].contentSha,prior.inputs[k].contentSha);
+  assert.equal(candidate.bundle.inputs[k].revision,'archive-continuity:'+valid.proofSha);
+ }
+ assert.equal(f.run('publish').status,'INPUT_COMMITTED');
+ assert.equal(f.run('save').readbackVerified,true);
+ assert.equal(f.run('save').status,'ALREADY_SAVED');
 });
 test('no fallback for missing, altered, wrong class, wrong date or unpinned evidence',()=>{
  for(const [edit,reason] of [
@@ -360,7 +380,7 @@ import {build as buildReadOnly} from './build-archive-preflight-734.mjs';
 test('one private editor declaration reads without replacing production or admitting writes',()=>{
  const source=buildReadOnly(),outputs=[];
  // The generated read-only declaration now forwards the retained HTML decoder.
- assert.equal(hash(source),'a696de9216a1af54b3356f635a5719d55abaca19d2ab601595c8b591f71f1c6a');
+ assert.equal(hash(source),'a41c3f26caf9bcc465f42875d6d2b7092a6e3e853c8550a5fec8800fd2765920');
  const isolated=vm.createContext({console:{info:s=>outputs.push(JSON.parse(s))},Utilities:{base64Decode:s=>Buffer.from(s,'base64')}});
  for(const name of ['confirmed-input-manifest','confirmed-input-authority','confirmed-portable-backup',
   'independent-writer-gate','confirmed-financial-calculator','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-source-publication'])
@@ -558,9 +578,9 @@ function legacyArchiveIntakeFixture(){
  const head={epoch:config.epoch,revision:10,input:inputObject('input',input),snapshot:inputObject('snapshot',state)};
  props.set(inputPrefix+'head',JSON.stringify(head));
  const oldInput=inputObject('input',old);
- const payload={epoch:config.epoch,current:{input:oldInput},objects:[{ref:oldInput,text:files.get(oldInput.id).text}]};
+ const payload={schema:1,epoch:config.epoch,current:{epoch:config.epoch,input:oldInput},evidence:{pending:false},objects:[{ref:oldInput,text:files.get(oldInput.id).text}]};
  const archiveSha=sha(payload),archiveRef={id:'fixture-backup-123456789',name:'portfolio-backup-'+config.epoch+'-'+archiveSha+'.json',sha:archiveSha};
- const index={date,source:oldSource,archiveRef,inputObjectSha:oldInput.sha};
+ const index={date,capturedAt:Date.parse(date+'T22:30:00+09:00'),source:oldSource,archiveRef,inputObjectSha:oldInput.sha};
  props.set(prefix+'joint_auto_closeout_'+date,JSON.stringify(index));
  const backupPolicy=put('backup-policy',{ownerReviewed:true,approved:true,fenceReceiptSha:fence.sha,store:'OWNER_PRIVATE_DRIVE_FILE',
   folderId:'fixture-folder-123456789',seed:{epoch:cfg.epoch,revision:1},expiresAt:now+600000,retention:'KEEP_ALL_UNTIL_OWNER_REVIEW'});
@@ -602,7 +622,7 @@ function legacyArchiveIntakeFixture(){
  const review=()=>({scope:'ARCHIVE_ORIGINAL_INTAKE_ONLY_734',ownerReviewed:true,date,reviewedAt:now,expiresAt:now+60000,
   expectedSource:source,controlSha:JSON.parse(props.get(prefix+'control_ref')).sha,records:[nav,usd]});
  function setLink(expiresAt){control.publicationRef=put('publication',{ownerReviewed:true,sourceEvidenceVerified:true,fenceReceiptSha:fence.sha,expiresAt,expectedSource:source,data:{},evidence:{},targetDates:[prev]});updateControl();}
- return {oldCtx,review,props,head,source,oldSource,config,prefix,inputPrefix,calls,setLink,
+ return {oldCtx,env,input,review,props,head,source,oldSource,config,prefix,inputPrefix,calls,setLink,
   drift:()=>{drift=true;},pause:()=>{control.writesOpen=false;updateControl();},expire:()=>{time=now+600001;}};
 }
 test('legacy operating reader fingerprints: archive lineage and original intake use actual old authority and REST-read contract without financial changes',()=>{
@@ -617,6 +637,28 @@ test('legacy operating reader fingerprints: archive lineage and original intake 
  assert.equal(f.props.get(f.inputPrefix+'head'),head);assert.equal(f.props.get(f.inputPrefix+'pending'),undefined);
  assert.deepEqual(f.oldCtx._ownerRetainReviewedArchiveOriginalsGas734_(f.review()),first);
  assert.equal(f.calls.raw,2);assert.equal(f.calls.pins,1);assert.ok(f.calls.metadata>0&&f.calls.media>0);
+});
+test('historical nonmarket proof reuses real owner-held backup, verified predecessor, and rejects missing or drifted lineage',()=>{
+ const f=legacyArchiveIntakeFixture(),{oldCtx,env,config,prefix,input}=f;
+ const ports=oldCtx._confirmedInstalledPorts_();
+ const run=()=>ports.ownerIo.withVerifiedReadFence(()=>{
+  const coverage=oldCtx._archiveDayNonmarketCoverage734_(env,config,date,oldCtx._confirmedInputGasPort_(config),ports.ownerIo);
+  const result=coverage(input);
+  assert.equal(result.date,date);assert.equal(result.source.manifestSha,f.source.manifestSha);
+  assert.equal(result.components.ledger,input.inputs.ledger.contentSha);
+  assert.equal(coverage(input).proofSha,result.proofSha);
+  const key=prefix+'joint_auto_closeout_'+date,raw=f.props.get(key);
+  f.props.set(key,JSON.stringify({...JSON.parse(raw),capturedAt:now}));
+  assert.throws(()=>coverage(input),/NONMARKET_DRIFT/);
+  f.props.set(key,raw);
+ });
+ run();
+ const key=prefix+'joint_market734_'+prev,raw=f.props.get(key);f.props.delete(key);
+ assert.throws(run,/NONMARKET_LINEAGE/);f.props.set(key,raw);
+ const ck=prefix+'joint_auto_closeout_'+date,original=f.props.get(ck);
+ f.props.set(ck,JSON.stringify({...JSON.parse(original),capturedAt:Date.parse(date+'T11:00:00+09:00')}));
+ assert.throws(run,/NONMARKET_CLOSEOUT/);
+ assert.equal(f.calls.pins,0);assert.equal(f.calls.raw,0);
 });
 test('legacy independent control re-read: stale link allowed only as expired, active link, drift and pause stop before any evidence writes',()=>{
  let f=legacyArchiveIntakeFixture();f.setLink(now+10000);

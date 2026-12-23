@@ -33,6 +33,8 @@ export function build(){
  if(arguments.length)throw Error('ARCHIVE_ARGUMENTS');
  ${fn('_archiveDayCandidate734_')}
  ${fn('_verifyArchiveBackup734_')}
+ ${fn('_archiveDayNonmarketCoverage734_')}
+ ${fn('_reviewArchiveBackupLineage734_')}
  ${fn('_replayArchiveKbOriginal734_')}
  ${fn('_archiveKbOriginalBinding734_',read('portable-backup'))}
  ${preflight}
