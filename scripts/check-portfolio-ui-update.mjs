@@ -97,8 +97,9 @@ for(const bad of [
  dctx.fixture=bad;assert.throws(()=>vm.runInContext('_validateOperatingDisplay734(fixture)',dctx),/DISPLAY_UNVERIFIED/);
 }
 assert.doesNotMatch(index, /id="owner-operating-open"/);
-assert.match(index,/features\/settings\/operating_display734\.js\?v=20261223-4/);
-assert.match(worker,/features\/settings\/operating_display734\.js\?v=20261223-4/);
+const displayVersion=index.match(/features\/settings\/operating_display734\.js\?v=(\d{8}-\d+)/)?.[1];
+assert.ok(displayVersion,'operating display version exists');
+assert.equal(worker.match(/features\/settings\/operating_display734\.js\?v=(\d{8}-\d+)/)?.[1],displayVersion,'service worker must precache the exact display version');
 assert.match(directSource,/requestGsheetFormJson\('getOperatingProjection734'/);
 assert.doesNotMatch(directSource,/localStorage|lsSave|savePriceCache|location\.(?:href|assign)/);
 console.log('EXISTING_APP_DISPLAY_VALIDATION_PASS no redirect, verified saved values, no local financial writes');
