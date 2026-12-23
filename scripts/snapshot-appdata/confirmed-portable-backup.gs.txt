@@ -822,7 +822,10 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   bySha.set(r.ref.sha,r);
  }
  const key=r=>r.jobSha+':'+r.ref.sha;
- const seen=new Set(),covered=new Set(),witnesses=[],reusableObjects=new Map();
+ const seen=new Set(),covered=new Set(),witnesses=[],reusableObjects=io.runReuse instanceof Map?io.runReuse:new Map();
+ const limit=io.admissionLimit??24;
+ if(!Number.isSafeInteger(limit)||limit<0||limit>24)fail();
+ const budgeted=io.admissionLimit!==undefined;
  let cursor='',witnessCursor='';
  if(priorRef!==null){
   if(!id(priorRef.id)||!hex(priorRef.sha)||priorRef.name!==stem+priorRef.sha+'.json')fail();
@@ -880,11 +883,12 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const fresh=queue.filter(x=>!seen.has(x.ref.sha)),older=queue.filter(x=>seen.has(x.ref.sha));
  const rotation=longInventory?[...queue].sort((a,b)=>Number(key(a)<=cursor)-Number(key(b)<=cursor)||
   (key(a)<key(b)?-1:key(a)>key(b)?1:0)):null;
- const fair=rotation?rotation.slice(0,8):older.slice(0,8);
+ const fairSlots=limit===24?8:Math.floor(limit/2);
+ const fair=rotation?rotation.slice(0,fairSlots):older.slice(0,fairSlots);
  const fairShas=new Set(fair.map(r=>r.ref.sha));
- const selected=fresh.filter(r=>!fairShas.has(r.ref.sha)).slice(0,16).concat(fair);
+ const selected=fresh.filter(r=>!fairShas.has(r.ref.sha)).slice(0,limit-fairSlots).concat(fair);
  const chosen=new Set(selected.map(x=>x.ref.sha));
- for(const r of rotation||queue){if(selected.length>=24)break;if(!chosen.has(r.ref.sha)){selected.push(r);chosen.add(r.ref.sha);}}
+ for(const r of rotation||queue){if(selected.length>=limit)break;if(!chosen.has(r.ref.sha)){selected.push(r);chosen.add(r.ref.sha);}}
  const currentVerified=new Set(),active=[];
  const captured=new Map();
  const primary=_confirmedPortableEvidencePlan734_(cfg,io.roots,{...io,pendingMarketReceipts:selected});
@@ -946,7 +950,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  // A long inventory is never copied wholesale into the bounded checkpoint.
  // Retain the selected references before earlier history; the independent
  // rotation cursor keeps advancing even if older history is evicted.
- const observed=(longInventory?[...new Set([...selected.map(r=>r.ref.sha),
+ const observed=((longInventory||budgeted)?[...new Set([...selected.map(r=>r.ref.sha),
   ...[...seen].filter(sha=>bySha.has(sha))])].slice(0,350):[...bySha.keys()]).sort();
  const tail=longInventory?fair.at(-1):selected.at(-1);
  const checkpoint={cursor:tail?key(tail):cursor,witnessCursor,seen:observed,witnesses:witnesses.slice(0,16),
@@ -958,11 +962,77 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  if(!id(saved?.ref?.id)||saved.ref.name!==name||saved.stored?.name!==name||saved.stored.text!==text)fail();
  io.assertStable();
  io.publishCheckpoint({...saved.ref,sha:set.sha});
- const unresolved=new Set([...queue.filter(r=>!chosen.has(r.ref.sha)).map(r=>r.ref.sha),...verified.missing]).size;
+ const deferred=queue.filter(r=>!chosen.has(r.ref.sha)).map(r=>r.ref.sha);
+ const unresolved=new Set([...deferred,...verified.missing]).size;
+ if(typeof io.onVerified==='function')io.onVerified([...currentVerified]);
  return {kind:unresolved?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',
   setSha:set.sha,financialArchiveSha:archiveSha,manifestSha:base.result.manifestSha,sourceGeneration:head.source.sourceGeneration,
   objects:verified.objects,members:verified.members,previouslyVerifiedReceipts:covered.size,newVerifiedReceipts:verified.coveredReceipts,
-  missingSources:unresolved,reusedExternalObjects,sourceReadsReused,readOnly:true,externalReadback:true};
+  missingSources:unresolved,...(budgeted?{deferredSources:deferred.length,unverifiedSources:verified.missing.length}:{}),reusedExternalObjects,sourceReadsReused,readOnly:true,externalReadback:true};
+}
+
+// Scheduled supplement only. Preserve a root checkpoint before optional work,
+// then commit small, independently verified receipt groups. Each new pointer
+// still uses the existing private external store and freshly verified fence.
+function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,backup,io){
+ const fail=()=>{throw Error('CONFIRMED_EVIDENCE_CYCLE');};
+ const budgetError='CONFIRMED_EVIDENCE_BUDGET_DEFERRED',same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(typeof io.now!=='function'||!Number.isSafeInteger(io.deadline)||typeof io.recapture!=='function')fail();
+ const mayStart=ms=>io.now()+ms<=io.deadline;
+ const guard=()=>{if(!mayStart(35000))throw Error(budgetError);};
+ // Exact immutable bytes and independently read-back external refs are
+ // reusable only for this one natural backup invocation; never persist a cache.
+ const cached=new Map(),runReuse=new Map(),newVerified=new Set();
+ let cachedBytes=0,sourceCacheHits=0,sourceReuseTotal=0,externalReuseTotal=0,checkpoint=io.checkpointRef??null,groups=0,last=null;
+ const read=ref=>{
+  guard();const x=cached.get(ref.sha);
+  if(x){if(!same(x.ref,ref))throw Error('CONFIRMED_EVIDENCE_COLLISION');sourceCacheHits++;return x.file;}
+  const file=io.read(ref);
+  if(file?.name===ref.name&&typeof file.text==='string'&&io.hash(file.text)===ref.sha&&cachedBytes+file.text.length<=24000000){
+   cached.set(ref.sha,{ref,file});cachedBytes+=file.text.length;
+  }
+  return file;
+ };
+ const guarded={...backup};
+ for(const name of ['read','create','createVerified','createVersionedEvidence','verifyEvidenceVersions','prepareExistingEvidence','findFinancialArchive']){
+  if(typeof backup[name]==='function')guarded[name]=(...args)=>{guard();return backup[name](...args);};
+ }
+ const publishCheckpoint=ref=>{
+  guard();io.assertStable();
+  // Normal owner-control renewal must not invalidate byte-verified evidence.
+  // Re-capture the current authorized fence; only exact same roots/receipts,
+  // prior pointer and financial head may be committed under the fresh control.
+  const fresh=io.recapture();
+  const normalized=xs=>Array.isArray(xs)?xs.map(x=>_confirmedInputCanonical_(x)).sort():null;
+  if(!same(normalized(fresh.roots),normalized(io.roots))||!same(normalized(fresh.pendingMarketReceipts),normalized(io.pendingMarketReceipts))||
+     !same(fresh.checkpointRef??null,checkpoint)||typeof fresh.publishCheckpoint!=='function')
+   throw Error('CONFIRMED_EVIDENCE_CHECKPOINT_DRIFT');
+  io.assertStable();fresh.publishCheckpoint(ref);checkpoint=ref;
+ };
+ const run=limit=>_runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,guarded,{
+  ...io,checkpointRef:checkpoint,admissionLimit:limit,runReuse,read,publishCheckpoint,
+  onVerified:shas=>{for(const sha of shas)newVerified.add(sha);}
+ });
+ if(!mayStart(90000))throw Error(budgetError);
+ // Root-only first: even if later optional copies are interrupted, this
+ // exact current financial archive has an independently verified checkpoint.
+ last=run(0);groups++;sourceReuseTotal+=last.sourceReadsReused;externalReuseTotal+=last.reusedExternalObjects;
+ let deferredByBudget=false,failureCode=null;
+ for(let i=0;i<2&&last.missingSources>0;i++){
+  if(!mayStart(90000)){deferredByBudget=true;break;}
+  try{
+   const next=run(2);groups++;sourceReuseTotal+=next.sourceReadsReused;externalReuseTotal+=next.reusedExternalObjects;
+   if(next.missingSources>=last.missingSources&&next.newVerifiedReceipts===0){last=next;break;}
+   last=next;
+  }catch(err){
+   if(err?.message===budgetError)deferredByBudget=true;
+   else failureCode=_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err).failureCode;
+   break; // Never retry a partially acknowledged external write or pointer.
+  }
+ }
+ return {...last,kind:last.missingSources||failureCode||deferredByBudget?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':last.kind,
+  checkpointedGroups:groups,verifiedThisRun:newVerified.size,sourceReadsReused:sourceReuseTotal+sourceCacheHits,reusedExternalObjects:externalReuseTotal,
+  deferredByBudget, ...(failureCode?{supplementFailureCode:failureCode}:{}),automaticResumeRequired:last.missingSources>0||!!failureCode||deferredByBudget};
 }
 
 // Exact historical archive replay never constitutes a verified midnight lease.

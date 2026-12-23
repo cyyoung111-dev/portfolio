@@ -438,7 +438,16 @@ function cycleFixture(){
    sourceEvidenceVerified:false,result:{retained}});
   return {jobSha,ref};
  };
- return {...f,versioned,versions,run,add,outsideReads,checkpoint:()=>checkpoint,hold:()=>{saveAllowed=false;}};
+ const budgetRun=(opts={})=>{
+  const now=opts.nowFn||(()=>0),capture=()=>({...f.io,checkpointRef:checkpoint,publishCheckpoint(ref){
+   if(!saveAllowed)throw Error('checkpoint interrupted');
+   const stored=f.store.read(ref);assert.ok(stored);assert.ok(ref.name.endsWith(ref.sha+'.json'));checkpoint=ref;
+   if(opts.onCheckpoint)opts.onCheckpoint(ref);
+  }});
+  return ctx._runConfirmedPortableEvidenceBudgetedCycle734_(f.cfg,hash(opts.archive??'finance'),{source},versioned,
+   {...capture(),now,startedAt:0,deadline:opts.deadline??330000,recapture:()=>opts.recapture?.(capture())??capture()});
+ };
+ return {...f,versioned,versions,run,budgetRun,add,outsideReads,checkpoint:()=>checkpoint,hold:()=>{saveAllowed=false;}};
 }
 test('verified split covers 52 current plus 38 new, is independently recoverable, and avoids rereading the previously backed-up receipt on the next archive',()=>{
  const f=cycleFixture();
@@ -703,4 +712,81 @@ test('split backup never substitutes primary bytes for a different source object
  const saved=JSON.parse(f.store.read(f.checkpoint()).text);
  const restored=ctx._openConfirmedPortableEvidenceSet734_(f.cfg,saved,f.versioned,f.io);
  assert.ok(restored.missing.includes(wrong.sha));
+});
+
+test('regular budgeted RAW cycle persists root then exact small groups, preserves history, resumes backlog without rereading verified receipts',()=>{
+ const f=cycleFixture(),pending=Array.from({length:5},(_,i)=>f.add(700+i,1)),points=[];
+ f.io.pendingMarketReceipts=pending;
+ const r=f.budgetRun({onCheckpoint:ref=>points.push(clone(ref))});
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(r.checkpointedGroups,3);assert.equal(r.verifiedThisRun,4);assert.equal(r.missingSources,1);
+ assert.equal(points.length,3);
+ const sets=points.map(ref=>JSON.parse(f.store.read(ref).text).payload);
+ assert.equal(sets[0].requiredReceipts.length,0);
+ assert.equal(sets[0].continuation.seen.length,0);
+ assert.equal(sets[1].requiredReceipts.length,2);assert.equal(sets[2].requiredReceipts.length,2);
+ assert.deepEqual(clone(sets[1].continuation.previousSetRef),clone(points[0]));assert.deepEqual(clone(sets[2].continuation.previousSetRef),clone(points[1]));
+ const verified=new Set(sets.slice(1).flatMap(x=>x.requiredReceipts.map(r=>r.ref.sha)));
+ const original=f.io.read,seen=[];f.io.read=ref=>{seen.push(ref.sha);return original(ref);};
+ const next=f.budgetRun({archive:'next scheduled backup'});
+ assert.equal(next.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(next.missingSources,0);assert.equal(next.verifiedThisRun,1);
+ assert.equal(seen.some(sha=>verified.has(sha)),false);
+ for(const x of pending){
+  const found=ctx._findConfirmedHistoricalEvidence734_(f.cfg,f.checkpoint(),x,f.versioned,{...f.io,read(){throw Error('original forbidden');}},8);
+  assert.equal(found.kind,'HISTORICAL_EVIDENCE_VERIFIED');
+ }
+});
+
+test('interrupted supplemental group preserves root checkpoint and never retries an uncertain write',()=>{
+ const f=cycleFixture(),pending=[f.add(811,1),f.add(812,1)];f.io.pendingMarketReceipts=pending;
+ const base=f.versioned.createVerified;let setCalls=0;
+ f.versioned.createVerified=(name,text)=>{
+  if(name.startsWith('portfolio-evidence-set-')&&++setCalls===2)throw Error('CONFIRMED_BACKUP_FILE_UNVERIFIED');
+  return base(name,text);
+ };
+ const r=f.budgetRun();assert.equal(setCalls,2);assert.equal(r.checkpointedGroups,1);
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(r.supplementFailureCode,'CONFIRMED_BACKUP_FILE_UNVERIFIED');
+ assert.equal(r.missingSources,2);
+ const root=f.checkpoint(),stored=JSON.parse(f.store.read(root).text);
+ assert.equal(stored.payload.requiredReceipts.length,0);
+ assert.equal(ctx._openConfirmedPortableEvidenceSet734_(f.cfg,stored,f.versioned,f.io).complete,true);
+ f.versioned.createVerified=base;
+ const next=f.budgetRun({archive:'next scheduled'});assert.equal(next.missingSources,0);
+ assert.equal(next.verifiedThisRun,2);assert.notEqual(f.checkpoint().sha,root.sha);
+});
+
+test('budget stop, exact current control recapture and pointer drift preserve only committed checkpoints',()=>{
+ const f=cycleFixture();f.io.pendingMarketReceipts=[f.add(825,1),f.add(826,1)];
+ let time=0;
+ const r=f.budgetRun({nowFn:()=>time,onCheckpoint:()=>{time=260000;}});
+ assert.equal(r.checkpointedGroups,1);assert.equal(r.deferredByBudget,true);assert.equal(r.missingSources,2);
+ const first=f.checkpoint();
+ assert.throws(()=>f.budgetRun({deadline:80000}),/CONFIRMED_EVIDENCE_BUDGET_DEFERRED/);
+ assert.deepEqual(clone(f.checkpoint()),clone(first));
+ assert.throws(()=>f.budgetRun({recapture:x=>({...x,checkpointRef:null})}),/CONFIRMED_EVIDENCE_CHECKPOINT_DRIFT/);
+ assert.deepEqual(clone(f.checkpoint()),clone(first));
+ assert.equal(f.budgetRun().missingSources,0);
+});
+
+test('production scheduled backup passes elapsed budget and a new verified capture to the budgeted supplement once',()=>{
+ const src=readFileSync(new URL('./confirmed-regular-operations.gs.txt',import.meta.url),'utf8'),logs=[];
+ let now=1000,locked=false,captured=0,financial=0,budgeted=0;
+ const h={head:{revision:34},source:{sourceGeneration:13,manifestSha:hash('source')},snapshotGeneration:22,pending:false};
+ const sc=vm.createContext({_confirmedInputCanonical_:JSON.stringify,_confirmExistingSnapshotTrigger_:()=>{},
+  _saveConfirmedPortableBackup_:(_a,_seed,head)=>{financial++;now=26000;return {head,archiveSha:hash('core'),backupReadback:true,restoreReadOnly:true};},
+  _runConfirmedPortableEvidenceBudgetedCycle734_:(cfg,sha,head,store,io)=>{
+   budgeted++;assert.equal(locked,false);assert.equal(io.deadline,331000);assert.equal(io.startedAt,26000);
+   assert.equal(io.recapture().captureSequence,2);assert.equal(locked,false);
+   return {kind:'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL',missingSources:2};
+  },
+  _runConfirmedPortableEvidenceCycle734_:()=>{throw Error('wrong route');},
+  console:{log:s=>logs.push(JSON.parse(s))}});
+ vm.runInContext(src,sc);
+ const io={withVerifiedReadFence:f=>{assert.equal(locked,false);locked=true;try{return f();}finally{locked=false;}},
+  readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true}),readBackupPolicy:()=>({seed:{}}),
+  openExternalBackup:()=>({verifyEvidenceVersions:()=>true}),
+  readBackupEvidenceCapture:()=>{assert.equal(locked,true);return {captureSequence:++captured,roots:[],pendingMarketReceipts:[{}],publishCheckpoint:()=>{}};},
+  hash,now:()=>now};
+ const result=sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{});
+ assert.equal(result.kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');assert.equal(financial,1);assert.equal(budgeted,1);
+ assert.equal(logs[1].kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');
 });

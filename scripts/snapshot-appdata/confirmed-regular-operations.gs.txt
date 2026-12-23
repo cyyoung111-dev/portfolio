@@ -112,12 +112,17 @@ function _confirmedBackupEvidenceHeld734_(phase,sourceGeneration,error){
   'CONFIRMED_EVIDENCE_READBACK','CONFIRMED_EVIDENCE_COLLECTION_PORT','CONFIRMED_EVIDENCE_COLLECTION_POINTER',
   'CONFIRMED_EVIDENCE_COLLECTION_BINDING','CONFIRMED_EVIDENCE_RESTORE','CONFIRMED_EVIDENCE_SET_RESTORE',
   'CONFIRMED_EVIDENCE_HISTORY','CONFIRMED_EVIDENCE_CYCLE','CONFIRMED_EVIDENCE_DRIFT','CONFIRMED_EVIDENCE_LOOKUP',
+  'CONFIRMED_EVIDENCE_BUDGET_DEFERRED','CONFIRMED_EVIDENCE_CHECKPOINT_DRIFT','CONFIRMED_BACKUP_FOLDER_UNVERIFIED','CONFIRMED_BACKUP_FILE_UNVERIFIED',
+  'CONFIRMED_BACKUP_REFERENCE','CONFIRMED_BACKUP_AMBIGUOUS','CONFIRMED_BACKUP_VERSION_DRIFT','CONFIRMED_BACKUP_NAME',
+  'CONFIRMED_BACKUP_EVIDENCE_LOOKUP','CONFIRMED_BACKUP_EVIDENCE_HASH','CONFIRMED_BACKUP_CONFLICT','CONFIRMED_BACKUP_EXTERNAL_READBACK',
+  'CONFIRMED_PORT_APPDATA_UNVERIFIED','CONFIRMED_PORT_BUSY','CONFIRMED_BACKUP_PAUSED',
   'CONFIRMED_PORT_BACKUP_EVIDENCE_POLICY','CONFIRMED_PORT_BACKUP_EVIDENCE_CHECKPOINT_DRIFT',
   'CONFIRMED_PORT_BACKUP_EVIDENCE_CHECKPOINT_READBACK'];
  const code=permitted.includes(error?.message)?error.message:'UNCLASSIFIED';
  return {kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration,phase,failureCode:code};
 }
 function _runConfirmedScheduledBackup_(cfg,io,authority,event){
+ const runStarted=io.now();
  let evidence=null;
  const receipt=io.withVerifiedReadFence(()=>{
   const c=io.readOwnerControl();
@@ -160,12 +165,18 @@ function _runConfirmedScheduledBackup_(cfg,io,authority,event){
   const {captured,head,store}=evidence;
   const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
   try{
-   const cycle=typeof captured.publishCheckpoint==='function'&&typeof store.verifyEvidenceVersions==='function'&&
-     (captured.pendingMarketReceipts?.length||captured.checkpointRef)
-    ?_runConfirmedPortableEvidenceCycle734_:_saveConfirmedPortableEvidence734_;
-   const supplement=cycle(cfg,receipt.archiveSha,head,store,{...captured,now:io.now,startedAt:Date.parse(receipt.finishedAt),assertStable(){
+   const resumable=typeof captured.publishCheckpoint==='function'&&typeof store.verifyEvidenceVersions==='function'&&
+     (captured.pendingMarketReceipts?.length||captured.checkpointRef);
+   const cycle=resumable?(typeof _runConfirmedPortableEvidenceBudgetedCycle734_==='function'?
+    _runConfirmedPortableEvidenceBudgetedCycle734_:_runConfirmedPortableEvidenceCycle734_):_saveConfirmedPortableEvidence734_;
+   const assertStable=()=>{
     const live=authority.inspect();if(live.pending!==false||!same(live.head,head.head)||!same(live.source,head.source))throw Error('CONFIRMED_EVIDENCE_DRIFT');
-   }});
+   };
+   const supplement=cycle(cfg,receipt.archiveSha,head,store,{...captured,now:io.now,startedAt:Date.parse(receipt.finishedAt),
+    deadline:runStarted+330000,assertStable,recapture:()=>io.withVerifiedReadFence(()=>{
+     const current=io.readOwnerControl();if(!current.routeActive||!current.newWritersOpen||!current.legacyExcluded)throw Error('CONFIRMED_BACKUP_PAUSED');
+     assertStable();return io.readBackupEvidenceCapture();
+    })});
    console.log(JSON.stringify(supplement));
   }catch(err){console.log(JSON.stringify(_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err)));}
  }
