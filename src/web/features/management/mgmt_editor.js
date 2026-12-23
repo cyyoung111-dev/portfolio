@@ -825,6 +825,21 @@ async function saveGsheetAccessTokenFromUI() {
   const generation = getGsheetConnectionGeneration();
   const status = $el('gsheetAccessTokenStatus');
   if (status) { status.style.color = 'var(--amber)'; status.textContent = '접근 토큰 읽기 전용 검증 중...'; }
+  // Independent verified display uses the same existing access token but must not
+  // depend on an obsolete settings/ledger response. Do not change local drafts.
+  if(typeof _probeOperatingDisplayCredential734==='function'){
+   let projection=null;
+   try{projection=await _probeOperatingDisplayCredential734(token,targetUrl,generation);}catch(_){}
+   if(!isGsheetConnectionCurrent(targetUrl,generation)){showToast('연결이 변경되어 검증 결과를 폐기했습니다','warn');return;}
+   if(projection){
+    saveGsheetAccessToken(token);
+    if(input)input.value='';
+    _acceptOperatingDisplay734(projection,targetUrl,getGsheetConnectionGeneration());
+    if(status){status.style.color='var(--green-lt)';status.textContent='접근 토큰 검증 · '+projection.date+' 운영 저장 평가 조회 완료';}
+    showToast('기존 앱 운영 조회 연결 완료 · 원본 저장 없음','ok');
+    return;
+   }
+  }
   let data = null;
   try {
     // Never temporarily replace a working token to test an untrusted value.
@@ -891,19 +906,31 @@ let _mgmtGsheetSyncTimer = null;
 function queueMgmtGsheetSync(immediate) {
   if (!GSHEET_API_URL) return;
   clearTimeout(_mgmtGsheetSyncTimer);
+  // Capture the route before the debounce starts, not when the callback runs.
+  // Existing senders also validate the pinned connection immediately before
+  // their own writes (including their internal awaits/recovery paths).
+  const connection = Object.freeze(_editorGsheetConnection());
+  const ready = () => _isEditorGsheetConnectionCurrent(connection)
+    && isGsheetPortfolioWriteReady(connection);
+  if (!ready()) return;
   const delay = immediate ? 0 : 1200;
   _mgmtGsheetSyncTimer = setTimeout(async () => {
+    if (!ready()) return;
     // Commit the server code-master BEFORE ordinary Settings projection:
     // saveSettings correctly excludes uncommitted C, otherwise targetWeight
     // and notes are lost before the first GAS code-row append. The append
     // itself writes these pinned user fields under the same GAS ScriptLock.
     let codesSaved = false;
-    try { codesSaved = !!(await syncCodesToGsheet()); } catch (e) { console.warn('syncCodesToGsheet 실패:', e); }
+    try { codesSaved = !!(await syncCodesToGsheet(connection)); } catch (e) { console.warn('syncCodesToGsheet 실패:', e); }
+    if (!ready()) return;
     // Save unrelated account/theme changes even when code sync failed; GAS
     // rejects a partial-code master mismatch before writing any Settings.
-    const settingsSaved = await saveSettings(true);
-    try { await syncHoldingsToGsheet(); } catch (e) { console.warn('syncHoldingsToGsheet 실패:', e); }
-    try { await syncTradesToGsheet(); } catch (e) { console.warn('syncTradesToGsheet 실패:', e); }
+    const settingsSaved = await saveSettings(true, connection);
+    if (!ready()) return;
+    try { await syncHoldingsToGsheet(connection); } catch (e) { console.warn('syncHoldingsToGsheet 실패:', e); }
+    if (!ready()) return;
+    try { await syncTradesToGsheet(connection); } catch (e) { console.warn('syncTradesToGsheet 실패:', e); }
+    if (!ready()) return;
     if (!settingsSaved || !codesSaved) {
       console.warn('[기초정보 GAS 저장 실패]', { settingsSaved, codesSaved });
       if (typeof showToast === 'function') {

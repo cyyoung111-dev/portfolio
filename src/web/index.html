@@ -83,23 +83,7 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
 
 </head>
 <body>
-<section id="owner-operating-panel" class="owner-operating-panel" aria-label="독립 운영 포트폴리오 조회">
-  <p id="pwa-update-notice" role="status" hidden>새 앱 버전이 준비됐습니다. 저장·동기화를 마친 후 <button id="pwa-apply-update" type="button">새 버전 적용</button></p>
-  <p class="owner-operating-routing-note">아래 기존 화면의 기준일이 오래된 경우 최신 운영 화면을 사용하세요. 기존 거래·저장 데이터는 변경하지 않습니다.</p>
-  <details id="owner-operating-details">
-    <summary>최신 운영 평가 · 손익 조회 (Google 소유자 연결)</summary>
-    <p id="owner-operating-status" role="status" aria-live="polite">독립 운영 조회 주소를 이 기기에 설정하세요.</p>
-    <p>기존 화면의 종가는 이전 저장소 기준일 수 있습니다. 최신 운영 화면은 기존 디자인의 소유자 인증 평가·손익·보유자산 조회를 제공합니다. 기존 GAS URL·토큰은 변경하지 않습니다. 전환 전 저장·동기화를 마치세요.</p>
-    <label for="owner-operating-url">독립 운영 웹앱 주소 (이 기기에만 저장)</label>
-    <input id="owner-operating-url" type="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec">
-    <div class="owner-operating-actions">
-      <button id="owner-operating-save" type="button">주소 저장 · 독립 조회 모드 선택</button>
-      <a id="owner-operating-open" target="_blank" rel="noopener noreferrer" hidden>소유자 운영 화면 열기</a>
-      <button id="owner-operating-legacy" type="button" hidden>기존 화면 모드 선택</button>
-      <a id="owner-operating-apply" href="./index.html" hidden>저장 종료 후 새로고침 · 모드 적용</a>
-    </div>
-  </details>
-</section>
+<p id="pwa-update-notice" role="status" hidden>새 앱 버전이 준비됐습니다. 저장·동기화를 마친 후 <button id="pwa-apply-update" type="button">새 버전 적용</button></p>
 <div class="wrap">
 <!-- HEADER -->
 <div class="hdr fade d1">
@@ -255,7 +239,7 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
 <script defer src="core/core_color.js?v=20260903-1"></script>
 <script defer src="domain/state/data_state.js?v=20260903-1"></script>
 <script defer src="domain/market/market_data_provider.js?v=20260929-1"></script>
-<script defer src="domain/portfolio/portfolio_service.js?v=20261205-3"></script>
+<script defer src="domain/portfolio/portfolio_service.js?v=20261223-3"></script>
 <script defer src="domain/portfolio/data.js?v=20261204-5"></script>
 <script defer src="domain/plan/plan_calculations.js?v=20261118-19"></script>
 <script defer src="domain/migration/backup_schema.js?v=20260903-1"></script>
@@ -284,21 +268,22 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
 <script defer src="domain/market/domestic_index_eod.js?v=20261030-1"></script>
 <script defer src="views/views_history_benchmark.js?v=20261030-1"></script>
 <script defer src="views/views_history_state.js?v=20261117-1"></script>
-<script defer src="views/views_history_pipeline.js?v=20261012-1"></script>
+<script defer src="views/views_history_pipeline.js?v=20261223-3"></script>
 <script defer src="views/views_history_render.js?v=20261205-3"></script>
 <script defer src="views/views_history.js?v=20261205-3"></script>
 
 <script defer src="views/views_system.js?v=20261203-3"></script>
 <script defer src="views/views_system_tabsettings.js?v=20261118-7"></script>
-<script defer src="features/settings/settings_net.js?v=20261223-2"></script>
+<script defer src="features/settings/settings_net.js?v=20261223-3"></script>
+<script defer src="features/settings/operating_display734.js?v=20261223-4"></script>
 <script defer src="features/settings/settings_perf_monitor.js?v=20261204-4"></script>
 <script defer src="features/settings/settings_persistence_utils.js?v=20261025-2"></script>
 <script defer src="features/settings/settings.js?v=20261118-11"></script>
 <script defer src="features/settings/settings_legacy_recovery.js?v=20261103-1"></script>
 <script defer src="features/settings/settings_sync.js?v=20261204-3"></script>
 <script defer src="features/settings/settings_tabsync.js?v=20261204-5"></script>
-<script defer src="features/settings/settings_fetch.js?v=20261223-2"></script>
-<script defer src="features/management/mgmt_editor.js?v=20261204-5"></script>
+<script defer src="features/settings/settings_fetch.js?v=20261223-4"></script>
+<script defer src="features/management/mgmt_editor.js?v=20261223-3"></script>
 <script defer src="features/master/account/mgmt_acct.js?v=20261204-5"></script>
 <script defer src="features/dividend/mgmt_div.js?v=20261205-3"></script>
 <script defer src="features/master/stock/mgmt_stock.js?v=20261203-2"></script>
@@ -468,7 +453,7 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       // PR468: 자동화 상태·좌수 정정 UI 변경은 서비스워커 버전과 함께 배포합니다.
-      navigator.serviceWorker.register('sw.js?v=20261223-2', { updateViaCache: 'none' }).then(reg => {
+      navigator.serviceWorker.register('sw.js?v=20261223-4', { updateViaCache: 'none' }).then(reg => {
         let lastCheck = Date.now();
         const notice = document.getElementById('pwa-update-notice');
         const button = document.getElementById('pwa-apply-update');
