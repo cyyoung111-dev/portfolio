@@ -180,12 +180,50 @@ function _validateCloseOverlay734_(v,storedDate,today){
     !Number.isSafeInteger(v.count)||v.count<1||v.count>500||!Array.isArray(v.prices)||v.prices.length!==v.count||
     new Set(v.prices.map(q=>q.code)).size!==v.count||v.prices.some(q=>!q||typeof q.code!=='string'||!q.code||q.code.length>24||
      q.currency!=='KRW'||!Number.isFinite(q.price)||q.price<=0))throw Error('CLOSE_OVERLAY_UNVERIFIED');
- return v;
+ let sourceStatus=null;try{sourceStatus=_validateSourceDisplayStatus734_(v.sourceStatus,v.date,Date.now());}catch(_){}
+ return {...v,sourceStatus};
+}
+// Optional authenticated evidence is separate from prices and persisted
+// valuation. A malformed observation does not invalidate the saved display.
+function _validateSourceDisplayStatus734_(status,date,now){
+ if(status==null)return null;
+ const keys=['closingPrices','F00001','F00002','fx'];
+ if(status.scope!=='SOURCE_OBSERVATIONS_DISPLAY_ONLY734'||status.date!==date||status.financialWrites!==0||
+    !Array.isArray(status.lanes)||status.lanes.length!==keys.length||
+    status.lanes.some((r,i)=>!r||r.kind!==keys[i]||
+     !(i===3?['UNVERIFIED','RECEIPT_RETAINED']:['UNVERIFIED','VERIFIED','NOT_PUBLISHED_ON_OBSERVATION']).includes(r.state)||
+     (['VERIFIED','RECEIPT_RETAINED'].includes(r.state)?
+      !Number.isSafeInteger(r.observedAt)||r.observedAt<=0||r.observedAt>now:r.observedAt!==null)))
+  throw Error('SOURCE_DISPLAY_UNVERIFIED');
+ return status;
+}
+function _sourceDisplayText734_(status,closeCount,storedDate,now){
+ const fmt=at=>new Date(at+32400000).toISOString().slice(0,16).replace('T',' ')+' KST';
+ const names=['국내 종가','한화 TDF NAV','KB 펀드 NAV','원/달러 환율'];
+ const windows=['당일 15:30 장 마감','당일 저녁~익영업일 오전 관측','당일 저녁~익영업일 오전 관측','익영업일 오전 관측 (MAR, 통상 08:30경)'];
+ const label={VERIFIED:'원천 검증 완료',RECEIPT_RETAINED:'수집 기록 보관 · 검증 대기',NOT_PUBLISHED_ON_OBSERVATION:'관측 당시 미공표',UNVERIFIED:'확정 여부 미확인'};
+ let v=null;try{v=_validateSourceDisplayStatus734_(status,status?.date,now);}catch(_){}
+ return {summary:'전체 저장 평가 '+storedDate+' · 앱 조회 '+fmt(now),
+  rows:names.map((name,i)=>{
+   const r=v?.lanes[i],state=r?label[r.state]:i===0&&closeCount?'정확일 종가 원천 검증 완료':'개별 조회 기록 미제공';
+   return name+' · '+state+(r?.observedAt?' · 원천 관측 '+fmt(r.observedAt):'')+' · '+windows[i];
+  })};
+}
+function _renderOperatingSourceStatus734_(p,anchor){
+ let panel=$el('operatingSourceStatus734');
+ if(!panel){if(!anchor)return;panel=document.createElement('details');panel.id='operatingSourceStatus734';
+  panel.style.cssText='margin:6px 0;color:var(--muted);font-size:.82rem;overflow-wrap:anywhere';anchor.insertAdjacentElement('afterend',panel);}
+ const wasOpen=panel.open;panel.replaceChildren();panel.open=wasOpen;
+ const info=_sourceDisplayText734_(p.closeOverlay?.sourceStatus,p.closeOverlay?.count,p.date,Date.now());
+ const title=document.createElement('summary');title.textContent='원천별 조회·확정 정보 · '+info.summary;panel.append(title);
+ const notice=document.createElement('div');notice.textContent=(p.closeOverlay?'조회 대상 '+p.closeOverlay.date+' · ':'')+'관측 시각은 실제 공급자 최초 공표 시각과 다릅니다. 전체 저장 평가와 원천 조회 상태는 별개입니다.';panel.append(notice);
+ for(const text of info.rows){const row=document.createElement('div');row.textContent=text;panel.append(row);}
 }
 function _renderOperatingCloseOverlay734_(p){
  let panel=$el('confirmedClosePanel734');
- if(!p.closeOverlay){if(panel)panel.remove();return;}
  const anchor=$el('price-updated-label')||$el('quickPriceBtn');
+ _renderOperatingSourceStatus734_(p,anchor);
+ if(!p.closeOverlay){if(panel)panel.remove();return;}
  if(!panel){if(!anchor)return;panel=document.createElement('div');panel.id='confirmedClosePanel734';panel.setAttribute('role','status');
   panel.style.cssText='margin:6px 0;color:var(--muted);font-size:.85rem;overflow-wrap:anywhere';anchor.insertAdjacentElement('afterend',panel);}
  panel.replaceChildren();

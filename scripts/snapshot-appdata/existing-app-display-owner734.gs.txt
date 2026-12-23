@@ -40,6 +40,46 @@ function _verifiedCloseDisplayOverlay734_(date,storedDate,codes,coverage,prior){
  }
  return {scope:'VERIFIED_DOMESTIC_CLOSE_ONLY734',date,count:prices.length,prices,financialWrites:0};
 }
+// Display evidence only: never fetch a provider or create an approval. All
+// times are captured observation times, not claimed provider release times.
+function _ownerDisplaySourceLane734_(date,kind,coverage,now){
+ const unknown={kind,state:'UNVERIFIED',observedAt:null};
+ if(coverage?.date!==date||coverage.publicationAuthorized!==false||!Array.isArray(coverage.refs)||!Array.isArray(coverage.missing))return unknown;
+ const hits=coverage.refs.filter(r=>r.kind===kind),miss=coverage.missing.filter(r=>r.kind===kind);
+ if(hits.length===1&&miss.length===0&&coverage.outcome==='DOMESTIC_EVIDENCE_READY'&&
+    Number.isSafeInteger(hits[0].observedAt)&&hits[0].observedAt>0&&hits[0].observedAt<=now)
+  return {kind,state:'VERIFIED',observedAt:hits[0].observedAt};
+ if(hits.length===0&&miss.length===1&&miss[0].reason==='NO_PUBLISHED_ROWS')return {kind,state:'NOT_PUBLISHED_ON_OBSERVATION',observedAt:null};
+ return unknown;
+}
+function _ownerDisplaySourceStatus734_(env,cfg,prior,date,source,policy,refs,closeCoverage){
+ const now=env.now(),same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const lanes=[_ownerDisplaySourceLane734_(date,'closingPrices',closeCoverage,now)];
+ for(const kind of ['F00001','F00002']){
+  let coverage=null;
+  try{
+   coverage=_readJointScheduledDomesticCoverage734_(env,cfg,prior,date,false,
+    {date,expectedSource:source,expiresAt:policy.body.expiresAt,planRef:refs[kind]},[kind]);
+   if(!same(coverage?.source,source))coverage=null;
+  }catch(_){/* An unavailable optional lane is not a publication claim. */}
+  lanes.push(_ownerDisplaySourceLane734_(date,kind,coverage,now));
+ }
+ // Reuse only the authenticated retained receipt, not a public fetch. Its
+ // presence is deliberately NOT described as verified financial coverage.
+ let fx={kind:'fx',state:'UNVERIFIED',observedAt:null};
+ try{
+  const retained=JSON.parse(env.get('confirmed_install_'+cfg.epoch+'_joint_auto_kmb_'+date)||'null');
+  if(retained?.date===date&&same(retained.observedSource,source)&&retained.rawRef){
+   const raw=_readJointCashRecord734_(env,cfg,retained.rawRef,'kmb-fx-source'),observedAt=Date.parse(raw.observedAt);
+   if(raw.target===date&&same(raw.expectedSource,source)&&raw.scope==='KMB_MAR_SOURCE_ONLY'&&
+      raw.provider==='KMB_MAR_2026'&&raw.sourceMode==='KMB_DATED_HTML_MAR_2026'&&
+      /^[a-f0-9]{64}$/.test(raw.rawSha||'')&&Number.isSafeInteger(observedAt)&&observedAt>0&&observedAt<=now)
+    fx={kind:'fx',state:'RECEIPT_RETAINED',observedAt};
+  }
+ }catch(_){/* No read-through or new source collection. */}
+ lanes.push(fx);
+ return {scope:'SOURCE_OBSERVATIONS_DISPLAY_ONLY734',date,financialWrites:0,lanes};
+}
 // Read only inside the existing owner display lease; reuse reviewed,
 // exact-date RAW replay/immutable extracts. No vendor collection.
 function _ownerReadCloseDisplayOverlay734_(p,pre,storedDate){
@@ -59,7 +99,11 @@ function _ownerReadCloseDisplayOverlay734_(p,pre,storedDate){
   const coverage=_readJointScheduledDomesticCoverage734_(env,cfg,prior,date,true,archive,['closingPrices']);
   if(!same(coverage.source,source))return null;
   const overlay=_verifiedCloseDisplayOverlay734_(date,storedDate,_independentDomesticCloseCodes734_(prior,date),coverage,prior);
-  if(overlay&&same(a.inspect(),before)&&same(_jointYearEndPolicy734_(env,cfg,w.ref,env.now(),true),policy))return overlay;
+  if(overlay){
+   let sourceStatus=null;try{sourceStatus=_ownerDisplaySourceStatus734_(env,cfg,prior,date,source,policy,refs,coverage);}catch(_){}
+   if(same(a.inspect(),before)&&same(_jointYearEndPolicy734_(env,cfg,w.ref,env.now(),true),policy))
+    return sourceStatus?{...overlay,sourceStatus}:overlay;
+  }
  }
  return null;
 }
