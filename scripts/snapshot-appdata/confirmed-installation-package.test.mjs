@@ -9,7 +9,7 @@ function fixture({bound=true,project='fixture'}={}){
  let opened=0,owner=0,trigger=[],triggerError=null,triggerResult;
  const cfg={projectId:'fixture'};
  const ctx=vm.createContext({
-  HtmlService:{createHtmlOutput:s=>({setTitle:()=>s})},
+  HtmlService:{createHtmlOutput:s=>({addMetaTag(name,content){assert.equal(name,'viewport');assert.equal(content,'width=device-width, initial-scale=1');return this;},setTitle:()=>s})},
   ScriptApp:{getScriptId:()=>project},ContentService:{MimeType:{JSON:'JSON'},createTextOutput:s=>({setMimeType:()=>s})},
   _openConfirmedPortfolioGasRuntime_:()=>{opened++;return {}},
   _makeConfirmedOperatingEntry_:()=>({handleHttp:e=>({ok:true,result:e}),handleTrigger:(n,e)=>{trigger.push([n,e]);if(triggerError)throw triggerError;return triggerResult===undefined?n:triggerResult}}),
@@ -54,7 +54,7 @@ test('package requires explicit owner adapter and produces deterministic exact c
 
 test('explicit owner UI shell does not open runtime; RPC uses same JSON parser and fails closed',()=>{
  const f=fixture(),page=f.ctx.doGet({queryString:'view=portfolio',parameters:{view:['portfolio']}});
- assert.match(page,/독립 포트폴리오/);assert.equal(f.opened(),0);
+ assert.match(page,/내 자산 포트폴리오/);assert.match(page,/id="portfolioCards"/);assert.match(page,/id="portfolioAccount"/);assert.equal(f.opened(),0);
  assert.equal(JSON.parse(f.ctx.doGet({queryString:'view=portfolio&other=1',parameters:{view:['portfolio'],other:['1']}})).error,'POST_REQUIRED');
  const body=JSON.stringify({action:'readSourcePage'});
  const result=f.ctx.confirmedDeviceCommand(body);
@@ -1034,4 +1034,25 @@ test('hourly dividend source is after financial work, skips unsafe journal and o
  events=[];joint='WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION';out=f.ctx[hour](ev);assert.deepEqual(events,['auth','joint']);assert.equal(out.dividendSource,undefined);
  events=[];joint=null;slow=230000;out=f.ctx[hour](ev);assert.deepEqual(events,['auth','joint','evaluate']);assert.equal(out.dividendSource.outcome,'DIVIDEND_BUDGET_DEFERRED');
  events=[];slow=0;now=Date.parse('2027-01-06T10:30:00+09:00');out=f.ctx[hour](ev);assert.deepEqual(events,['auth','joint','evaluate']);assert.equal(out.dividendSource,undefined);
+});
+
+test('owner account projection uses captured current ledger and exact latest stored receipts only',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-portfolio-runtime.gs.txt',import.meta.url),'utf8'),ctx);
+ const date='2026-12-22',cp=['epoch',1,'hash',13,'manifest'];
+ const r=(code,name,qty,cost,price)=>[date,code,name,qty,0,cost,price,qty*price,qty*price-cost,0,'NH_CLOSE',''];
+ const rows=[r('005930','Domestic',3,300,120),r('000660','Other',1,200,250)];
+ const trade=(kind,account,code,qty,price)=>['2026-12-01',kind,account,code,code,qty,price,'주식','',''];
+ const ledger=[trade('buy','A','005930',1,100),trade('buy','B','005930',2,100),trade('buy','A','000660',1,190)];
+ const cap={head:{rows},bundle:{inputs:{ledger:{data:ledger},referenceData:{data:{codeRows:[['005930','Domestic','주식','반도체'],['000660','Other','주식','반도체']]}}}}};
+ const view={checkpoint:cp,lastCommitInputMatchesCurrent:true};
+ const p=ctx._confirmedDashboardPortfolioProjection734_(cap,view);
+ assert.deepEqual(JSON.parse(JSON.stringify(p.verifiedCodes)),['005930']);
+ assert.deepEqual(JSON.parse(JSON.stringify(p.unverifiedCodes)),['000660']);
+ assert.equal(p.accountRows.length,2);assert.equal(p.accountRows.reduce((s,x)=>s+x.value,0),360);
+ assert.equal(p.accountRows.reduce((s,x)=>s+x.cost,0),300);
+ assert.equal(p.metadata[0].sector,'반도체');
+ assert.equal(ctx._confirmedDashboardPortfolioProjection734_(cap,{...view,lastCommitInputMatchesCurrent:false}),null);
+ const malformed={...cap,bundle:{inputs:{...cap.bundle.inputs,ledger:{data:[...ledger,trade('sell','C','005930',1,100)]}}}};
+ assert.equal(ctx._confirmedDashboardPortfolioProjection734_(malformed,view).accountRows.length,0);
 });

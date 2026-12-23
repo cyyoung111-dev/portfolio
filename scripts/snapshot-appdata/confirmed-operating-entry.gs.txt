@@ -39,11 +39,12 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      !hex(p.readinessSha))fail('SOURCE_NOT_READY');
   return p;
  }
- function dashboardResult(view,a){
+ function dashboardResult(view,a,projection=null){
   const dashboard=_confirmedDashboardView_(view);
   if(a&&a.date===dashboard.latest?.date){
    dashboard.fxAttribution=a;dashboard.fxAttributionAvailable=a.complete===true;
   }
+  if(projection?.scope==='STORED_DATE_RECONCILED_ACCOUNT_READ_ONLY'&&projection.date===dashboard.latest?.date&&same(projection.checkpoint,dashboard.checkpoint))dashboard.portfolioProjection=projection;
   return dashboard;
  }
  function parse(e){
@@ -132,15 +133,15 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      if(!session)fail('OWNER_SESSION_DENIED');
      if(typeof runtime.readDashboardWithHistoryForDevice!=='function')fail('SOURCE_PAGE_UNBOUND');
      phase='CAPTURE';
-     const {view,attribution,firstHistory}=runtime.readDashboardWithHistoryForDevice(auth);
+     const {view,attribution,firstHistory,portfolioProjection}=runtime.readDashboardWithHistoryForDevice(auth);
      phase='RESULT';
-     return {ok:true,result:{...dashboardResult(view,attribution),firstHistory}};
+     return {ok:true,result:{...dashboardResult(view,attribution,portfolioProjection),firstHistory}};
     }
     if(req.action==='readDashboard'&&typeof runtime.readDashboardForDevice==='function'){
      phase='CAPTURE';
-     const {view,attribution}=runtime.readDashboardForDevice(auth);
+     const {view,attribution,portfolioProjection}=runtime.readDashboardForDevice(auth);
      phase='RESULT';
-     return {ok:true,result:dashboardResult(view,attribution)};
+     return {ok:true,result:dashboardResult(view,attribution,session?portfolioProjection:null)};
     }
     phase='READ_VIEW';
     const view=runtime.readForDevice(auth);

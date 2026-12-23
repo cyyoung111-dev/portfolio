@@ -76,6 +76,56 @@ const CONFIRMED_PORTFOLIO_HANDLER_ROLE_=Object.freeze({
  handleSnapshotIntegritySheetEdit:'REGISTER_IMPACT',
  handleSnapshotIntegritySheetChange:'REGISTER_IMPACT'
 });
+// Display-only account/asset metadata projection. Never write or allocate a
+// residual to make account figures balance: unmatched codes stay aggregate-only.
+function _confirmedDashboardPortfolioProjection734_(cap,view){
+ if(!view?.lastCommitInputMatchesCurrent||!Array.isArray(view.checkpoint)||view.checkpoint.length!==5)return null;
+ const {date,rows}=_confirmedLatestStoredRows734_(cap.head.rows),inputs=cap.bundle?.inputs;
+ if(!date||!rows.length||!Array.isArray(inputs?.ledger?.data)||!Array.isArray(inputs?.referenceData?.data?.codeRows))return null;
+ const masters=new Map(),bad=new Set(),groups=new Map();
+ for(const r of inputs.referenceData.data.codeRows)if(Array.isArray(r)&&typeof r[0]==='string')
+  masters.set(r[0],{type:typeof r[2]==='string'&&r[2].trim()?r[2].trim():'미확인',sector:typeof r[3]==='string'&&r[3].trim()?r[3].trim():'미확인'});
+ const ledger=inputs.ledger.data.map((row,index)=>({row,index})).filter(x=>Array.isArray(x.row)&&typeof x.row[0]==='string'&&x.row[0]<=date)
+  .sort((a,b)=>a.row[0].localeCompare(b.row[0])||a.index-b.index);
+ for(const {row:r} of ledger){
+  const code=r[4],account=typeof r[2]==='string'?r[2].trim():'';
+  if(typeof code!=='string'||!code)continue;
+  if(!account||account.length>100){bad.add(code);continue;}
+  let byAccount=groups.get(code);if(!byAccount){byAccount=new Map();groups.set(code,byAccount);}
+  let h=byAccount.get(account);if(!h){h={qty:0,cost:0};byAccount.set(account,h);}
+  const q=r[5],price=r[6],ratio=r[9];
+  if(r[1]==='buy'&&Number.isFinite(q)&&q>0&&Number.isFinite(price)&&price>=0){h.qty+=q;h.cost+=q*price;}
+  else if(r[1]==='sell'&&Number.isFinite(q)&&q>0){
+   if(h.qty<=0||q>h.qty+0.0001){bad.add(code);continue;}
+   const sold=Math.min(q,h.qty);h.cost-=sold*h.cost/h.qty;h.qty-=sold;
+   if(h.qty<0.0001){h.qty=0;h.cost=0;}
+  }else if(['split','reverse_split'].includes(r[1])&&Number.isFinite(ratio)&&ratio>0){
+   if(h.qty>0)h.qty=r[1]==='split'?h.qty*ratio:h.qty/ratio;
+  }else{bad.add(code);}
+  if(!Number.isFinite(h.qty)||!Number.isFinite(h.cost)||h.qty<0||h.cost<-.01)bad.add(code);
+ }
+ const metadata=[],accountRows=[],verifiedCodes=[],unverifiedCodes=[];
+ for(const r of rows){
+  const code=r[1],m=masters.get(code)||{type:'미확인',sector:'미확인'};
+  metadata.push({code,...m});
+  const list=[...(groups.get(code)||new Map())].filter(([,h])=>h.qty>0.0001);
+  if(bad.has(code)||!list.length){unverifiedCodes.push(code);continue;}
+  const fund=/^F\d{5}$/.test(code);
+  if(fund&&list.length!==1){unverifiedCodes.push(code);continue;}
+  const projected=list.map(([account,h])=>{
+   const qty=fund?r[3]:Math.round(h.qty*10000)/10000,cost=Math.round(h.cost),value=fund?r[7]:Math.round(r[6]*qty);
+   return {account,code,name:r[2],...m,qty,cost,price:r[6],value,pnl:value-cost,source:r[10]};
+  });
+  const qty=Math.round(projected.reduce((v,x)=>v+x.qty,0)*10000)/10000,cost=projected.reduce((v,x)=>v+x.cost,0),
+   value=projected.reduce((v,x)=>v+x.value,0),pnl=projected.reduce((v,x)=>v+x.pnl,0);
+  if(qty!==r[3]||cost!==r[5]||value!==r[7]||pnl!==r[8]||projected.some(x=>![x.qty,x.cost,x.value,x.pnl].every(Number.isFinite)||x.cost<0||x.value<0)){
+   unverifiedCodes.push(code);continue;
+  }
+  verifiedCodes.push(code);accountRows.push(...projected);
+ }
+ return {scope:'STORED_DATE_RECONCILED_ACCOUNT_READ_ONLY',date,checkpoint:view.checkpoint.slice(),metadata,accountRows,verifiedCodes,unverifiedCodes};
+}
+
 function _makeConfirmedPortfolioRuntime_(port,cfg){
  const fail=c=>{throw Error('CONFIRMED_RUNTIME_'+c);};
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
@@ -131,7 +181,8 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   }
   let attribution=null;
   try{attribution=dashboardAttribution(cap,view,reuse.latest,reuse.storedLatest);}catch(_){}
-  return {view,attribution,...(combined?{firstHistory}:{})};
+  let portfolioProjection=null;try{portfolioProjection=_confirmedDashboardPortfolioProjection734_(cap,view);}catch(_){}
+  return {view,attribution,portfolioProjection,...(combined?{firstHistory}:{})};
  }
  function dashboardAttribution(cap,view,prepared,storedLatest){
   if(!view.lastCommitInputMatchesCurrent)return null;

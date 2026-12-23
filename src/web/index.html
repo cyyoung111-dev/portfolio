@@ -84,10 +84,12 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
 </head>
 <body>
 <section id="owner-operating-panel" class="owner-operating-panel" aria-label="독립 운영 포트폴리오 조회">
+  <p id="pwa-update-notice" role="status" hidden>새 앱 버전이 준비됐습니다. 저장·동기화를 마친 후 <button id="pwa-apply-update" type="button">새 버전 적용</button></p>
+  <p class="owner-operating-routing-note">아래 기존 화면의 기준일이 오래된 경우 최신 운영 화면을 사용하세요. 기존 거래·저장 데이터는 변경하지 않습니다.</p>
   <details id="owner-operating-details">
     <summary>최신 운영 평가 · 손익 조회 (Google 소유자 연결)</summary>
     <p id="owner-operating-status" role="status" aria-live="polite">독립 운영 조회 주소를 이 기기에 설정하세요.</p>
-    <p>기존 GAS URL·접근 토큰은 변경하지 않습니다. 승인된 독립 운영 웹앱 주소를 저장한 뒤 Google 계정으로 연결해 실제 기준일을 확인합니다. 전환 전 진행 중인 기존 저장·동기화를 마치세요.</p>
+    <p>기존 화면의 종가는 이전 저장소 기준일 수 있습니다. 최신 운영 화면은 기존 디자인의 소유자 인증 평가·손익·보유자산 조회를 제공합니다. 기존 GAS URL·토큰은 변경하지 않습니다. 전환 전 저장·동기화를 마치세요.</p>
     <label for="owner-operating-url">독립 운영 웹앱 주소 (이 기기에만 저장)</label>
     <input id="owner-operating-url" type="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec">
     <div class="owner-operating-actions">
@@ -466,7 +468,30 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       // PR468: 자동화 상태·좌수 정정 UI 변경은 서비스워커 버전과 함께 배포합니다.
-      navigator.serviceWorker.register('sw.js?v=20261223-1', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('sw.js?v=20261223-2', { updateViaCache: 'none' }).then(reg => {
+        let lastCheck = Date.now();
+        const notice = document.getElementById('pwa-update-notice');
+        const button = document.getElementById('pwa-apply-update');
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (window.PortfolioOwnerReadMode?.isActive() === true) {
+            // Independent read mode cannot run a legacy save or sync. Refresh once.
+            try {
+              if (!sessionStorage.getItem('portfolio_update_20261223_2')) {
+                sessionStorage.setItem('portfolio_update_20261223_2','1'); location.reload(); return;
+              }
+            } catch (_) {}
+          }
+          if (notice) notice.hidden = false;
+        });
+        if (button) button.addEventListener('click', () => {
+          if (window.PortfolioOwnerReadMode?.isActive() === true || window.confirm('진행 중인 저장·동기화와 입력을 마쳤습니까? 새 버전을 불러옵니다.')) location.reload();
+        });
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && Date.now() - lastCheck >= 600000) {
+            lastCheck = Date.now(); reg.update().catch(() => {});
+          }
+        });
+      }).catch(() => {});
     });
   }
 </script>
