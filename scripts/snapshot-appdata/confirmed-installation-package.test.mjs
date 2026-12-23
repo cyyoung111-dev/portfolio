@@ -1056,3 +1056,75 @@ test('owner account projection uses captured current ledger and exact latest sto
  const malformed={...cap,bundle:{inputs:{...cap.bundle.inputs,ledger:{data:[...ledger,trade('sell','C','005930',1,100)]}}}};
  assert.equal(ctx._confirmedDashboardPortfolioProjection734_(malformed,view).accountRows.length,0);
 });
+
+test('hourly retained close replay is after joint recovery, before evaluation, and never reports a save when waiting',()=>{
+ const f=fixture(),hour='runPendingTradeSnapshotRebuild',ev={triggerUid:'registered-hour'},events=[],logs=[];
+ let now=Date.parse('2026-12-23T20:00:00+09:00'),joint='JOINT_CASH_AWAITING_APPROVED_NAV_DATE',raw='SOURCE_COLLECTION_CHECKED',badRaw=false;
+ f.ctx.Date=class extends Date{static now(){return now;}};
+ f.ctx.console={info:s=>logs.push(JSON.parse(s)),log:s=>logs.push(JSON.parse(s))};
+ f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(n,e,b){assert.equal(n,hour);assert.equal(e,ev);events.push(b.preferDependency?'auth':'evaluate');return b.preferDependency?{outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:b.preferDependency,calculationExecuted:false}:{outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET',calculationExecuted:false};}});
+ f.ctx._ownerExecuteJointScheduledCashGas734_=()=>{events.push('joint');return {outcome:joint};};
+ f.ctx._ownerResumeRetainedCloseRaw734_=(n,e,b)=>{assert.equal(n,hour);assert.equal(e,ev);assert.equal(typeof b.mayStart,'function');events.push('retained-raw');return {outcome:raw,jobs:[{outcome:'SOURCE_ALREADY_COLLECTED'}],replays:[{outcome:badRaw?'RAW_REPLAY_UNVERIFIED':'VERIFIED_RAW_REPLAY_ONLY'}]};};
+ f.ctx._ownerRefreshExistingAppDisplay734_=()=>{throw Error('NO_COPY_ON_WAIT');};
+ let out=f.ctx[hour](ev);
+ assert.deepEqual(events,['auth','joint','retained-raw','evaluate']);assert.equal(out.calculationExecuted,false);
+ assert.equal(out.outcome,'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET');assert.equal(out.marketSource.replays[0].outcome,'VERIFIED_RAW_REPLAY_ONLY');
+ assert.equal(logs.findLast(x=>x.kind==='CONFIRMED_SCHEDULED_PHASE_SUMMARY').calculation,'AWAITING_REVIEWED_TARGET');
+ events.length=0;joint='WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION';out=f.ctx[hour](ev);
+ assert.deepEqual(events,['auth','joint']);assert.equal(out.calculationExecuted,false);
+ events.length=0;joint='JOINT_CASH_EVIDENCE_HELD';badRaw=true;out=f.ctx[hour](ev);
+ assert.deepEqual(events,['auth','joint','retained-raw']);assert.equal(out.calculationExecuted,false);
+ events.length=0;badRaw=false;raw='SOURCE_COLLECTION_PARTIAL_UNVERIFIED';out=f.ctx[hour](ev);
+ assert.deepEqual(events,['auth','joint','retained-raw']);assert.equal(out.calculationExecuted,false);
+ events.length=0;raw='SOURCE_COLLECTION_CHECKED';now=Date.parse('2026-12-24T09:00:00+09:00');out=f.ctx[hour](ev);
+ assert.deepEqual(events,['auth','joint','evaluate']);
+ assert.doesNotMatch(JSON.stringify(logs),/registered-hour|NO_COPY_ON_WAIT/);
+});
+
+test('retained close transformer requires exact original function, validates real hourly route before source lookup, and prohibits provider access',async()=>{
+ const {patchOwnerCloseRetainedRaw734}=await import('./owner-close-retained-raw-resume734.mjs');
+ const fixtureSource=`
+function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=null){
+ if(!INDEPENDENT_MARKET_SOURCE_ROUTES_734_.includes(handler))return null;
+ const env={now:()=>Date.parse('2026-12-23T20:00:00+09:00')};
+ const withFence=fn=>fn();
+ withFence(()=>{
+  if(handler!=='runPendingTradeSnapshotRebuild'||event?.triggerUid!=='actual')throw Error('FENCE');
+ });
+ // Weekend collection never needs an input authority, a plan or a provider.
+ const collected=run(handler,{
+  mayStartProvider:kind=>typeof budget?.mayStart!=='function'||budget.mayStart(kind==='CLOSE'?105000:75000),
+  collectClose(request,job){
+   const cal={};return provider(cal);
+  },
+  collectNav(request,prior){return _ownerCollectIndependentNavRaw734_(request,prior);}
+ });
+ if(!['SOURCE_COLLECTION_CHECKED','SOURCE_COLLECTION_PARTIAL_UNVERIFIED'].includes(collected.outcome))return collected;
+ const jobs=[{}],record={};for(const item of collected.jobs){
+   if(_isSameDayNavRetry734_(jobs[0],handler)||jobs[0].navObservationThrough){
+     replay(record);
+   }
+ }
+ return collected;
+}
+function subsequent(){return 1;}
+`;
+ const patched=patchOwnerCloseRetainedRaw734(fixtureSource);
+ assert.throws(()=>patchOwnerCloseRetainedRaw734(patched),/ANCHOR/);
+ assert.throws(()=>patchOwnerCloseRetainedRaw734(fixtureSource.replace('const cal=','const calendar=')),/ANCHOR/);
+ let providers=0,replays=0,mode='REPLAY',calls=0;
+ const ctx=vm.createContext({INDEPENDENT_MARKET_SOURCE_ROUTES_734_:['runDailyPortfolioClose1900'],provider(){providers++;},_ownerCollectIndependentNavRaw734_(){providers++;},replay(){replays++;},_isSameDayNavRetry734_:()=>false,
+  run(handler,ports){calls++;assert.equal(handler,'runDailyPortfolioClose1900');
+   assert.equal(ports.mayStartProvider('CLOSE'),false);
+   assert.throws(()=>ports.collectClose({},{}),/PROVIDER_PROHIBITED/);
+   assert.throws(()=>ports.collectNav({},{}),/PROVIDER_PROHIBITED/);
+   return mode==='REPLAY'?{outcome:'SOURCE_COLLECTION_CHECKED',jobs:[{}]}:{outcome:'SCHEDULED_BUDGET_DEFERRED',jobs:[]};
+  }});
+ vm.runInContext(patched,ctx);
+ const budget={mayStart:()=>true},hour='runPendingTradeSnapshotRebuild';
+ assert.throws(()=>ctx._ownerResumeRetainedCloseRaw734_(hour,{triggerUid:'wrong'},budget),/FENCE/);
+ assert.throws(()=>ctx._ownerResumeRetainedCloseRaw734_('runDailyPortfolioClose1900',{triggerUid:'actual'},budget),/ROUTE/);
+ assert.equal(calls,0);assert.equal(ctx._ownerResumeRetainedCloseRaw734_(hour,{triggerUid:'actual'},budget).outcome,'SOURCE_COLLECTION_CHECKED');
+ mode='EMPTY';assert.equal(ctx._ownerResumeRetainedCloseRaw734_(hour,{triggerUid:'actual'},budget).outcome,'SOURCE_REPLAY_AWAITING_MATCHED_RECEIPT');
+ assert.equal(replays,1);assert.equal(providers,0);assert.equal(ctx.subsequent(),1);
+});

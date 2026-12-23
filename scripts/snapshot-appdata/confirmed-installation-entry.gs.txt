@@ -338,8 +338,8 @@ function _confirmedInstalledTrigger_(name,e){
    const main=['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'].includes(name);
    const transition=out?.pilotPlanTransition?.outcome;
    const recovery=['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(name);
-   if(!main&&!recovery&&!out?.jointPublication&&!out?.dividendSource&&!['TRANSITION_VERIFIED','TRANSITION_POINTER_RECOVERED'].includes(transition))return;
-   const permitted=new Set(('SOURCE_COLLECTION_CHECKED SOURCE_COLLECTION_UNVERIFIED SOURCE_COLLECTION_PARTIAL_UNVERIFIED SOURCE_PLAN_NOT_CONFIGURED NO_REVIEWED_SOURCE_JOB '+
+   if(!main&&!recovery&&!out?.jointPublication&&!out?.marketSource&&!out?.dividendSource&&out?.outcome!=='SCHEDULED_NO_REVIEWED_EVALUATION_TARGET'&&!['TRANSITION_VERIFIED','TRANSITION_POINTER_RECOVERED'].includes(transition))return;
+   const permitted=new Set(('SOURCE_COLLECTION_CHECKED SOURCE_COLLECTION_UNVERIFIED SOURCE_COLLECTION_PARTIAL_UNVERIFIED SOURCE_PLAN_NOT_CONFIGURED NO_REVIEWED_SOURCE_JOB SOURCE_REPLAY_AWAITING_MATCHED_RECEIPT '+
     'NON_COLLECTION_DAY NAV_CALENDAR_UNVERIFIED SOURCE_ONLY PARTIAL_SOURCE_ONLY PROVIDER_UNAVAILABLE NO_PUBLISHED_ROWS SESSION_NOT_READY SOURCE_ALREADY_COLLECTED SOURCE_RETAINED_REPLAY_REQUIRED VERIFIED_RAW_REPLAY_ONLY RAW_REPLAY_UNVERIFIED '+
     'PILOT_NOT_APPLICABLE PILOT_NO_POLICY PILOT_NOT_READY PILOT_PRIOR_BATCH_UNVERIFIED PILOT_ADMISSION_HELD PILOT_ALREADY_ATTEMPTED PILOT_BATCH_HELD PILOT_PERSISTED PILOT_VERIFIED_UNCHANGED PILOT_NO_VERIFIED_CHANGE PILOT_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_NOT_APPLICABLE ROLLING_NOT_READY ROLLING_ADMISSION_HELD ROLLING_ALREADY_ATTEMPTED ROLLING_BATCH_HELD ROLLING_BATCH_INCOMPLETE ROLLING_PERSISTED ROLLING_VERIFIED_UNCHANGED ROLLING_RECEIPT_MISMATCH ROLLING_CONSUMER_UNBOUND ROLLING_PUBLICATION_HELD_OR_UNCERTAIN '+
@@ -547,6 +547,14 @@ function _confirmedInstalledTrigger_(name,e){
    if(outcome&&!['ALREADY_VERIFIED','JOINT_CASH_SUCCESSOR_REQUIRED','JOINT_CASH_AWAITING_APPROVED_NAV_DATE',
     'JOINT_CASH_EVIDENCE_HELD','JOINT_CASH_WAIT_PREVIOUS_IMPACT','JOINT_CASH_PREDECESSOR_POLICY_EXPIRED'].includes(outcome))return stop('DEPENDENCY_HELD');
   }
+  // The existing hourly clock can reconstruct today's retained close RAW only.
+  // Joint recovery gets first priority; nothing here recontacts NH or invokes a second Writer.
+  if(priority==='JOINT_RECOVERY'&&name==='runPendingTradeSnapshotRebuild'&&
+     new Date(Date.now()+32400000).getUTCHours()>=19&&typeof _ownerResumeRetainedCloseRaw734_==='function'){
+   try{first.marketSource=phase('RETAINED_CLOSE_RAW_REPLAY',90000,()=>_ownerResumeRetainedCloseRaw734_(name,e,budget));}
+   catch(_){first.marketSource={outcome:'SOURCE_COLLECTION_UNVERIFIED',failureCode:'RETAINED_CLOSE_RAW_REPLAY_HELD'};}
+   if(marketUncertain(first.marketSource)||first.marketSource?.replays?.some(r=>r.outcome!=='VERIFIED_RAW_REPLAY_ONLY'))return stop('DEPENDENCY_HELD');
+  }
   budget.preferDependency=null;
   if(!mayStart(90000)){trace('EVALUATION_AFTER_DEPENDENCY','DEFERRED');return stop();}
   try{result=phase('EVALUATION_AFTER_DEPENDENCY',90000,()=>_confirmedInstalledEntry_().handleTrigger(name,e,budget));}
@@ -575,7 +583,7 @@ function _confirmedInstalledTrigger_(name,e){
  const withFx=fx===null?out:{...out,kmbSource:fx};
  const pub=first&&Object.prototype.hasOwnProperty.call(first,'jointPublication')?first.jointPublication:jointPublication(),j=pub===null?joint():null,final=pub!==null?{...withFx,jointPublication:pub}:j===null?withFx:{...withFx,jointEvidence:j};
  const d=result?.publicationImpact&&result.publicationImpact.completed!==true?null:dividend(pub),complete=d===null?final:{...final,dividendSource:d};
- audit('RETURNED',complete);
+ audit(result?.outcome==='SCHEDULED_NO_REVIEWED_EVALUATION_TARGET'?'AWAITING_REVIEWED_TARGET':'RETURNED',complete);
  return complete;
 }
 function runPendingTradeSnapshotRebuild(e){return _confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',e);}

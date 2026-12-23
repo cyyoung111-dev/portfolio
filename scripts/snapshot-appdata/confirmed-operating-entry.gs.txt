@@ -303,7 +303,20 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      requested=progress.nextDate;
     }
    }
-   const proof=mutationReadiness||ready(publishedImpact?'DEVICE':binding,requested,view);
+   let proof;
+   try{proof=mutationReadiness||ready(publishedImpact?'DEVICE':binding,requested,view);}
+   catch(err){
+    // An authenticated hourly clock with no mutation/observation/published-impact work
+    // has no evaluated date to save. No target is a wait, not a successful write.
+    // A specific target, corrupted readiness or any other clock still fails closed.
+    if(handler==='runPendingTradeSnapshotRebuild'&&role==='CALCULATE_IMPACT_DATE'&&
+       binding.triggerKind==='CLOCK'&&requested===null&&!mutationReadiness&&!observation&&!publishedImpact&&
+       err?.message==='CONFIRMED_PORT_READINESS_NO_TARGET'){
+     mark('EVALUATION_INPUT','DEFERRED');
+     return {outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET',role,calculationExecuted:false};
+    }
+    throw err;
+   }
    mark('EVALUATION_INPUT','RETURNED');
    if(!mayStart(75000))return defer('EVALUATION_SAVE',publication);
    checkedControl(true);

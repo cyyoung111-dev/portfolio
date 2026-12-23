@@ -1212,3 +1212,22 @@ test('source-first signal requires the real evening clock and verified operating
  assert.throws(()=>entry.handleTrigger(name,{triggerUid:'123'},recoveryBudget),/READ_NOT_EXPECTED/);
  assert.equal(reads,2);assert.equal(writes,0);
 });
+
+test('hourly no reviewed evaluation target is an honest wait; malformed readiness still fails',()=>{
+ const c=vm.createContext({});const hour='runPendingTradeSnapshotRebuild',close='runDailyPortfolioClose1900';
+ vm.runInContext(['confirmed-input-manifest','trigger-binding','confirmed-operating-entry'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n')+
+  '\nconst CONFIRMED_PORTFOLIO_HANDLER_ROLE_={runPendingTradeSnapshotRebuild:"CALCULATE_IMPACT_DATE",runDailyPortfolioClose1900:"CALCULATE_TARGET"};',c);
+ const source={sourceGeneration:13,manifestSha:hash('source')},checkpoint=['epoch',1,hash('rows'),13,source.manifestSha];
+ let error='CONFIRMED_PORT_READINESS_NO_TARGET',writes=0;
+ const runtime={readForDevice:()=>({currentInput:source,checkpoint}),readMutationImpact:()=>({source,checkpoint,nextDate:null}),runForHandler(){writes++;}};
+ const cfg={epoch:'epoch',release:hash('release'),identity:'fixture',triggers:{[hour]:{uid:'123',eventType:'CLOCK'},[close]:{uid:'456',eventType:'CLOCK'}}};
+ const io={withExecutionLease:fn=>fn(),readControl:()=>({mode:'CONFIRMED',epoch:cfg.epoch,release:cfg.release,writesOpen:true,legacyWriteDisabled:true,activeLegacyWriters:0}),
+  readOwnerCredential:()=> 'fixture',listOwnerTriggers:()=>[{uid:'123',handler:hour,eventType:'CLOCK',source:''},{uid:'456',handler:close,eventType:'CLOCK',source:''}],
+  now:()=>1000,hash,runNonce:()=> 'nonce',handleObservation(){},resolveTarget(){throw Error(error);}};
+ const entry=c._makeConfirmedOperatingEntry_(runtime,cfg,io);
+ const result=entry.handleTrigger(hour,{triggerUid:'123'});
+ assert.equal(result.outcome,'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET');assert.equal(result.calculationExecuted,false);assert.equal(writes,0);
+ assert.throws(()=>entry.handleTrigger(close,{triggerUid:'456'}),/READINESS_NO_TARGET/);
+ error='CONFIRMED_PORT_READINESS';assert.throws(()=>entry.handleTrigger(hour,{triggerUid:'123'}),/READINESS/);
+ assert.equal(writes,0);
+});
