@@ -22,3 +22,6 @@ test('missing or invalid token cannot acquire the display sheet',()=>{
  };
  for(const x of [['',''],['secret','wrong!'],['secret','']]){const r=result(...x);assert.equal(r.out.errorCode,'AUTH_REQUIRED');assert.equal(r.reads,0);}
 });
+
+import {patchLegacyDisplay734} from './existing-app-display-legacy-patch734.mjs';
+test('legacy patch requires deployed read fence and exact dispatch anchors',()=>{assert.throws(()=>patchLegacyDisplay734('function doPost(){}'),/READ_FENCE_REQUIRED/);});
