@@ -6,7 +6,21 @@
 // A failed GAS bootstrap does not prove any live quote or market valuation.
 // The local ledger remains visible for inspection, but average acquisition
 // costs must never be presented as verified current prices or net worth.
+// A verified read-only projection is authoritative for valuation only. It
+// never clears the legacy restore flag or authorizes any write.
+function _verifiedOperatingPricingRows734_() {
+  if (typeof _operatingDisplayRows734 !== 'function' || typeof rows === 'undefined' || !Array.isArray(rows)) return false;
+  const trusted = _operatingDisplayRows734();
+  if (!Array.isArray(trusted) || !trusted.length || trusted.length !== rows.length) return false;
+  const key = r => JSON.stringify([r.acct,r.code]);
+  const map = new Map(trusted.map(r=>[key(r),r]));
+  if(map.size!==trusted.length)return false;
+  const seen=new Set(), fields=['qty','costAmt','evalAmt','pnl'];
+  return rows.every(r=>{const k=key(r), t=map.get(k);if(!t||seen.has(k))return false;seen.add(k);
+    return fields.every(f=>Number.isFinite(r[f])&&Number.isFinite(t[f])&&Math.abs(r[f]-t[f])<0.001);});
+}
 function _portfolioPricingUnavailable() {
+  if (_verifiedOperatingPricingRows734_()) return false;
   const connected = typeof GSHEET_API_URL !== 'undefined' && !!GSHEET_API_URL;
   if (!connected) return false;
   const failed = typeof getGsheetSettingsLoadFailure === 'function'
@@ -80,6 +94,13 @@ function renderSummary() {
     }
     if ($el('s-net-sub')) $el('s-net-sub').textContent =
       '현재가 확인 전 · 금융자산 포함 순자산 계산 보류';
+  } else if (_verifiedOperatingPricingRows734_() &&
+      ((typeof _gsPortfolioRestoreRequired !== 'undefined' && _gsPortfolioRestoreRequired===true) ||
+       (typeof getGsheetSettingsLoadFailure==='function' && getGsheetSettingsLoadFailure()))) {
+    // Stored market valuation is valid; loan and real-estate settings are
+    // not necessarily restored from the old path. Do not invent net asset.
+    if ($el('s-net')) {$el('s-net').textContent='통합 확인 필요';$el('s-net').className='val';}
+    if ($el('s-net-sub')) $el('s-net-sub').textContent='금융 평가 확인 · 부동산·대출 설정 복원 미완료';
   }
 }
 
