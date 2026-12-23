@@ -25,3 +25,8 @@ test('missing or invalid token cannot acquire the display sheet',()=>{
 
 import {patchLegacyDisplay734} from './existing-app-display-legacy-patch734.mjs';
 test('legacy patch requires deployed read fence and exact dispatch anchors',()=>{assert.throws(()=>patchLegacyDisplay734('function doPost(){}'),/READ_FENCE_REQUIRED/);});
+
+test('initial display provisioning checks current owner control only inside its verified lease',()=>{
+ let inside=false,creates=0;const ctx=vm.createContext({PropertiesService:{getScriptProperties:()=>({getProperty:()=>null})},_confirmedInstalledPorts_:()=>({ownerIo:{withVerifiedReadFence(fn){inside=true;try{return fn();}finally{inside=false;}},readOwnerControl(){assert.equal(inside,true);return {ownerVerified:false};}}}),Sheets:{Spreadsheets:{create(){creates++;throw Error('unexpected');}}}});
+ vm.runInContext(load('./existing-app-display-owner734.gs.txt'),ctx);assert.throws(()=>vm.runInContext('ownerPrepareExistingAppDisplay734()',ctx),/DISPLAY_COPY_CONTROL/);assert.equal(creates,0);
+});

@@ -59,7 +59,7 @@ function _ownerRefreshExistingAppDisplay734_(){
 function ownerPrepareExistingAppDisplay734(){
  const props=PropertiesService.getScriptProperties();
  if(props.getProperty(OPERATING_DISPLAY_KEY734_))throw Error('DISPLAY_COPY_ALREADY_CONFIGURED');
- const p=_confirmedInstalledPorts_(),c=p.ownerIo.readOwnerControl();
+ const p=_confirmedInstalledPorts_(),c=p.ownerIo.withVerifiedReadFence(()=>p.ownerIo.readOwnerControl());
  if(!c?.ownerVerified||c.routeActive!==true||c.legacyExcluded!==true)throw Error('DISPLAY_COPY_CONTROL');
  const file=Sheets.Spreadsheets.create({properties:{title:'Portfolio734 private display copy'},sheets:[{properties:{title:'Display',gridProperties:{rowCount:121,columnCount:5}}}]});
  const fileId=file.spreadsheetId;
