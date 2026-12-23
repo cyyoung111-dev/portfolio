@@ -140,3 +140,39 @@ function _ownerRecoverExpiredControlGas734_(expected,candidate,observeOwnerEvide
    headSha:state?.head?base.hash(_confirmedInputCanonical_(state.head)):null};
  });
 }
+
+// Operational OwnerCutover1680.gs `_ownerRefreshFromManagement1680_` local
+// `issue(o)` adapter becomes `return _ownerIssueRenewalRecord734_(env,o);`.
+// Preserve plan, reviewed dependencies, existing owner lock and final CAS.
+
+// Immutable control-record issuance only (not a financial Writer). The
+// caller holds its existing owner lease and performs the original final CAS.
+// After a lost create response, do one exact-name read, never another create.
+function _ownerIssueRenewalRecord734_(env,o){
+ const fail=x=>{throw Error('OWNER_REFRESH_'+x);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
+ if(!o||typeof o.kind!=='string'||!/^[-a-z0-9]+$/.test(o.kind)||!hex(o.sha)||
+    typeof o.body!=='string'||env.hash(o.body)!==o.sha||JSON.parse(o.body).kind!==o.kind||
+    typeof o.name!=='string'||!o.name.startsWith('portfolio-owner-')||
+    !o.name.endsWith('-'+o.kind+'-'+o.sha+'.json'))fail('REF');
+ const lookup=()=>{
+  const hits=env.find(o.name);
+  if(!Array.isArray(hits)||hits.length>1||hits.some(f=>!f||f.name!==o.name||!id(f.id)||
+     !Array.isArray(f.spaces)||!f.spaces.includes('appDataFolder')))fail('AMBIGUOUS');
+  return hits;
+ };
+ let a=lookup();
+ if(!a.length){
+  let created=null,responseLost=false;
+  try{created=env.create(o.name,o.body);}catch(_){responseLost=true;}
+  // Even an exception can follow a successful Drive create. Do not infer
+  // success from the exception string or create again. Only an actual unique
+  // object with the exact immutable bytes is safe to bind.
+  a=lookup();
+  if(a.length!==1||!responseLost&&(!created||created.id!==a[0].id))fail('CREATE_UNCERTAIN');
+ }
+ const r={id:a[0].id,name:o.name,sha:o.sha},f=env.readAppData(r);
+ if(!f||f.name!==r.name||f.text!==o.body||env.hash(f.text)!==r.sha)fail('READBACK');
+ return r;
+}
