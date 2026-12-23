@@ -1202,3 +1202,58 @@ test('exact regular missing target is a wait only under authenticated dependency
  open=false;assert.throws(()=>run(),/SAVES_PAUSED/);open=true;
  assert.equal(writes,0);error=null;assert.equal(run().calculationExecuted,true);assert.equal(writes,1);
 });
+
+
+test('historical missing-target clocks distinguish an approved waiting date from verified completed dates without a write',()=>{
+ const date='2026-12-23',prior='2026-12-22',sha='a'.repeat(64);
+ const now=Date.parse('2026-12-24T06:52:00+09:00'),source={sourceGeneration:13,manifestSha:sha},checkpoint=['fixture',22,sha,13,sha];
+ function build(opt={}){
+  const f=fixture(),logs=[],calls={lease:0,trigger:0,selected:0};
+  const window={rolling:true,ref:{sha},body:{expiresAt:opt.expired?now-1:now+86400000,
+   draft:{targets:[{date:prior},{date}]},scope:'JOINT_ROLLING_EXACT_SCHEDULED_734',unstartedRetryScope:'EXACT_REVIEWED_UNSTARTED_TARGET_ONLY'}};
+  const saved=new Set(opt.all?[prior,date]:[prior]),rows=[...saved].map(d=>[d,'fixture']);
+  const journal=[...saved].map(d=>({dates:[d]}));
+  if(opt.partial)rows.push([date,'partial']);
+  const view={checkpoint,rows,currentInput:source,lastCommitInputMatchesCurrent:true};
+  const snapshot={generation:22,digest:opt.badSnapshot?'b'.repeat(64):sha,source,rows,journal};
+  const env={now:()=>now,get:k=>['control_ref','market_source_plan_ref','joint_rolling_policy_refs'].some(x=>k.endsWith(x))?'{}':null};
+  const control={ownerVerified:true,routeActive:true,newWritersOpen:true,legacyExcluded:true};
+  const ports={cfg:{epoch:'e'},ownerIo:{readOwnerControl:()=>control},operatingIo:{
+   withScheduledExecutionLease:fn=>{calls.lease++;return fn();},readOwnerCredential:()=>'',nextObservation:()=>opt.observation?{}:null,
+   readPublishedImpact:()=>opt.impact?{}:null}};
+  const before={pending:false,source};
+  Object.assign(f.ctx,{
+   console:{log:s=>logs.push(JSON.parse(s))},Date:class extends Date{static now(){return now;}},
+   _confirmedInstalledPorts_:()=>ports,_ownerControlRecordGasEnv1680_:()=>env,_confirmedInputCanonical_:JSON.stringify,
+   _confirmExistingSnapshotTrigger_:()=>{calls.trigger++;if(opt.badTrigger)throw Error('TRIGGER');},
+   _makeConfirmedInputAuthority_:()=>({inspect:()=>before,io:{lock:fn=>fn(),readState:()=>snapshot}}),_confirmedInputGasPort_:()=>({}),
+   _openConfirmedPortfolioGasRuntime_:()=>({readForDevice:()=>view,readMutationImpact:()=>({source,checkpoint,pendingCount:opt.mutation?1:0,nextDate:opt.mutation?date:null})}),
+   _readJointCashRecord734_:()=>({ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',rollingApproval:true,jobs:[]}),
+   _jointRollingAdmittedPolicies734_:()=>[window],_jointRollingJobWithinPlan734_:()=>true,
+   _jointRollingSavedProof734_:(_e,_c,d)=>saved.has(d),_verifiedRetainedJointTerminal734_:()=>false,
+   _jointOutstandingCashDates734_:()=>opt.outstanding?[date]:[],_jointUnstartedRetryAllowed734_:()=>!opt.invalidRetry,
+   _selectJointRollingDueDate734_:()=>{calls.selected++;return opt.badDue?{date:prior}:{date,policy:window};}
+  });
+  f.setTriggerError(Error('CONFIRMED_PORT_READINESS_NO_TARGET'));
+  return {f,logs,calls};
+ }
+ for(const name of ['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240']){
+  const waiting=build(),out=waiting.f.ctx[name]({triggerUid:'fixture'});
+  assert.equal(out.calculationExecuted,false);assert.equal(out.outcome,'SCHEDULED_HISTORY_AWAITING_REVIEWED_TARGET');
+  assert.equal(JSON.stringify(out.pendingDates),JSON.stringify([date]));assert.equal(out.verifiedCount,1);
+  assert.equal(waiting.logs.at(-1).calculation,'AWAITING_REVIEWED_HISTORY_TARGET');
+  assert.equal(waiting.logs.at(-1).recoveryProof,null);assert.equal(waiting.calls.selected,1);
+  assert.equal(waiting.f.trigger.length,1);
+  const done=build({all:true}),completed=done.f.ctx[name]({triggerUid:'fixture'});
+  assert.equal(completed.outcome,'SCHEDULED_HISTORY_NO_PENDING_TARGET');assert.equal(completed.calculationExecuted,false);
+  assert.equal(completed.verifiedCount,2);assert.equal(done.calls.selected,0);
+  assert.equal(done.logs.at(-1).calculation,'NO_PENDING_HISTORY_TARGET');assert.equal(done.logs.at(-1).recoveryProof,null);
+  for(const key of ['partial','expired','badSnapshot','observation','impact','mutation','outstanding','invalidRetry','badDue','badTrigger']){
+   const held=build({[key]:true});assert.throws(()=>held.f.ctx[name]({triggerUid:'fixture'}),/READINESS_NO_TARGET/);
+   assert.equal(held.logs.at(-1).calculation,'NOT_READY');assert.equal(held.f.trigger.length,1);
+  }
+ }
+ const other=build();
+ assert.equal(other.f.ctx._confirmedHistoricalRecoveryStatus734_('runDailyPortfolioClose1900',{}),null);
+ assert.equal(other.calls.lease,0);
+});
