@@ -372,6 +372,9 @@ function _verifyRollingKmbPolicyRef734_(env,cfg,p){
  if(!file||file.name!==p.name||env.hash(file.text)!==p.sha)fail();
  const b=JSON.parse(file.text),contract=_kmbSourceContract734_(b.provider);
  const from=Date.parse(b.start+'T00:00:00+09:00'),to=Date.parse(b.end+'T00:00:00+09:00')+86400000;
+ const observation=b.observationScope==='EXACT_DATED_MAR_SOURCE_ONLY_734';
+ if(Object.prototype.hasOwnProperty.call(b,'observationScope')&&!observation)fail();
+ if(observation&&(!Number.isSafeInteger(b.approvedAt)||b.approvedAt>env.now()||b.approvedAt>=to||!hex(b.observationEvidenceSha)))fail();
  if(b.kind!=='rolling-kmb-policy'||b.ownerApproved!==true||
     !/^issue734-comment-[0-9]{8,}$/.test(b.approvalReceipt||'')||
     ['epoch','projectId','cloudAppId','packageSha'].some(k=>b[k]!==cfg[k])||
@@ -383,7 +386,7 @@ function _verifyRollingKmbPolicyRef734_(env,cfg,p){
   const d=b.days[i],day=_kmbPolicyDayAt734_(from+i*86400000),weekday=new Date(day+'T00:00:00Z').getUTCDay();
   if(!d||d.runDate!==day||!['OPEN','CLOSED'].includes(d.calendarStatus)||!hex(d.calendarDayEvidenceSha))fail();
   if(d.calendarStatus==='OPEN'&&(weekday===0||weekday===6||d.effectiveDate!==day||d.referenceDate!==day||
-    !date(d.publishedDate)||d.publishedDate>day||!hex(d.effectiveDateProofSha)))fail();
+    (observation?(d.publishedDate!==undefined||!hex(d.effectiveDateProofSha)):(!date(d.publishedDate)||d.publishedDate>day||!hex(d.effectiveDateProofSha)))))fail();
  }
  return {...b,policySha:p.sha,policyRef:p};
 }
@@ -391,7 +394,8 @@ function _selectRollingKmbPolicy734_(policies,at){
  if(!Number.isSafeInteger(at))throw Error('ROLLING_KMB_POLICY_TIME');
  const ordered=policies.slice().sort((a,b)=>a.start.localeCompare(b.start));
  for(let i=1;i<ordered.length;i++)if(ordered[i-1].end>=ordered[i].start)throw Error('ROLLING_KMB_POLICY_OVERLAP');
- const today=_kmbPolicyDayAt734_(at),active=ordered.find(v=>v.start<=today&&today<=v.end&&at<v.expiresAt);
+ const today=_kmbPolicyDayAt734_(at),active=ordered.find(v=>v.start<=today&&today<=v.end&&at<v.expiresAt&&
+  (v.observationScope!=='EXACT_DATED_MAR_SOURCE_ONLY_734'||at>=v.approvedAt));
  return active?{...active,previous:ordered.filter(v=>v.end<active.start)}:null;
 }
 function _readRollingKmbPolicy734_(env,cfg,ref=null,at=env.now()){
@@ -467,6 +471,7 @@ function _prepareDec18KmbBatch734_(env,cfg,authority,expected,refs,calculate,cod
  const readProof=(p,t)=>rolling?_rollingKmbDay734_(p,t):_readDec18KmbDateProof734_(env,cfg,p,t);
  const policy=readPolicy(),today=new Date(env.now()+9*3600000).toISOString().slice(0,10);
  if(!policy)return {outcome:'NO_POLICY'};
+ if(rolling&&policy.observationScope==='EXACT_DATED_MAR_SOURCE_ONLY_734')return {outcome:'JOINT_CASH_EXCLUSIVE',linked:false};
  const proof=readProof(policy,today);
  if(!proof||proof.body.calendarStatus!=='OPEN')return {outcome:'FX_DATE_PROOF_REQUIRED'};
  const root='confirmed_install_'+cfg.epoch+'_',ptr=()=>JSON.parse(env.get(root+'control_ref')||'null');
@@ -594,7 +599,7 @@ function _ownerRunScheduledKmbFxGas734_(handler,event){
    }
   });
  if(!r.rawRef||!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(r.outcome))return r;
- if(typeof _jointCashScheduledLaneGas734_==='function'&&_jointCashScheduledLaneGas734_())
+ if((rolling&&policy.observationScope==='EXACT_DATED_MAR_SOURCE_ONLY_734')||typeof _jointCashScheduledLaneGas734_==='function'&&_jointCashScheduledLaneGas734_())
   return {outcome:'KMB_JOINT_RAW_RETAINED',rawRef:r.rawRef,linked:false};
  if(!cap.publishEligible)return {outcome:'KMB_PILOT_RAW_RETAINED_PUBLICATION_HELD',rawRef:r.rawRef,
   linked:false,reason:'FX_WAIT_DOMESTIC_TRANSITION'};
