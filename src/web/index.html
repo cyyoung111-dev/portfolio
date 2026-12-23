@@ -32,6 +32,46 @@
 <!-- Keep the phone controls usable even when the optional visual stylesheet does not load.
      This structural fallback is intentionally lower specificity than ui-unified.css. -->
 <style id="mobile-toolbar-safety">
+/* Existing app: compact full-width source information, separate from the
+   financial totals. Do not alter table or stored-evaluation typography. */
+#pwa-update-notice[hidden]{display:none!important}
+#pwa-update-notice:not([hidden]){
+  box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;
+  gap:8px;margin:8px auto 0;width:calc(100% - 24px);max-width:1200px;
+  padding:6px 9px;border:1px solid var(--border);border-radius:8px;
+  background:var(--s1);color:var(--text);font-size:12px;line-height:1.35;
+}
+#pwa-update-notice #pwa-apply-update{
+  flex:0 0 auto;min-height:36px;padding:5px 9px;font:inherit;font-weight:650;
+  color:var(--blue-lt,var(--text));background:var(--s2);border:1px solid var(--border);
+  border-radius:6px;cursor:pointer;white-space:nowrap;
+}
+.action-bar .action-update-card > :is(#confirmedClosePanel734,#operatingSourceStatus734){
+  box-sizing:border-box;grid-column:1/-1;width:100%;max-width:none;min-width:0;
+  margin:2px 0;padding:7px 8px;border:1px solid var(--border);border-radius:8px;
+  color:var(--text);background:var(--s2);font-size:12px;line-height:1.4;overflow-wrap:anywhere;
+}
+#confirmedClosePanel734 .source-close-title734{font-weight:700;color:var(--text)}
+#confirmedClosePanel734 .source-close-note734{font-size:11px;color:var(--muted);margin-top:2px}
+#confirmedClosePanel734 details{margin-top:3px}
+#confirmedClosePanel734 summary,#operatingSourceStatus734 summary{cursor:pointer;font-size:12px;font-weight:650;line-height:1.4}
+#operatingSourceStatus734 summary .source-read-time734{font-weight:400;font-size:11px;color:var(--muted);margin-left:4px}
+#operatingSourceStatus734 .source-status-note734{font-size:11px;color:var(--muted);margin:5px 0}
+#operatingSourceStatus734 .source-status-row734{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 6px;
+  padding:5px 0;border-top:1px solid var(--border);font-size:12px;line-height:1.35;
+}
+#operatingSourceStatus734 .source-status-row734 .source-name734{font-weight:650}
+#operatingSourceStatus734 .source-status-row734 .source-state734{font-size:11px;color:var(--muted);text-align:right}
+#operatingSourceStatus734 .source-status-row734 .source-meta734{grid-column:1/-1;font-size:11px;color:var(--muted)}
+@media(max-width:480px){
+  #pwa-update-notice:not([hidden]){width:calc(100% - 16px);margin-top:6px;padding:4px 7px}
+  #pwa-update-notice #pwa-apply-update{min-height:38px}
+  .action-bar .action-update-card > :is(#confirmedClosePanel734,#operatingSourceStatus734){padding:5px 6px;margin:1px 0}
+  #confirmedClosePanel734 summary,#operatingSourceStatus734 summary{min-height:24px;line-height:24px}
+  #operatingSourceStatus734 .source-status-row734 .source-state734{max-width:150px}
+}
+
 #portfolio-maintenance-status[hidden] {display:none}
 .action-bar.toolbar-stable .action-update-card > #portfolio-maintenance-status:not([hidden]) {
   display:block;grid-column:1/-1;box-sizing:border-box;width:100%;max-width:100%;min-width:0;
@@ -83,7 +123,7 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
 
 </head>
 <body>
-<p id="pwa-update-notice" role="status" hidden>새 앱 버전이 준비됐습니다. 저장·동기화를 마친 후 <button id="pwa-apply-update" type="button">새 버전 적용</button></p>
+<p id="pwa-update-notice" role="status" hidden>새 버전이 준비됐습니다. <button id="pwa-apply-update" type="button">새 버전 적용</button></p>
 <div class="wrap">
 <!-- HEADER -->
 <div class="hdr fade d1">
@@ -270,19 +310,19 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
 <script defer src="views/views_history_state.js?v=20261117-1"></script>
 <script defer src="views/views_history_pipeline.js?v=20261223-3"></script>
 <script defer src="views/views_history_render.js?v=20261205-3"></script>
-<script defer src="views/views_history.js?v=20261224-3"></script>
+<script defer src="views/views_history.js?v=20261224-4"></script>
 
 <script defer src="views/views_system.js?v=20261223-5"></script>
 <script defer src="views/views_system_tabsettings.js?v=20261118-7"></script>
 <script defer src="features/settings/settings_net.js?v=20261223-3"></script>
-<script defer src="features/settings/operating_display734.js?v=20261224-3"></script>
+<script defer src="features/settings/operating_display734.js?v=20261224-4"></script>
 <script defer src="features/settings/settings_perf_monitor.js?v=20261204-4"></script>
 <script defer src="features/settings/settings_persistence_utils.js?v=20261025-2"></script>
 <script defer src="features/settings/settings.js?v=20261118-11"></script>
 <script defer src="features/settings/settings_legacy_recovery.js?v=20261103-1"></script>
 <script defer src="features/settings/settings_sync.js?v=20261204-3"></script>
 <script defer src="features/settings/settings_tabsync.js?v=20261204-5"></script>
-<script defer src="features/settings/settings_fetch.js?v=20261224-3"></script>
+<script defer src="features/settings/settings_fetch.js?v=20261224-4"></script>
 <script defer src="features/management/mgmt_editor.js?v=20261223-3"></script>
 <script defer src="features/master/account/mgmt_acct.js?v=20261204-5"></script>
 <script defer src="features/dividend/mgmt_div.js?v=20261205-3"></script>
@@ -453,7 +493,7 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       // PR468: 자동화 상태·좌수 정정 UI 변경은 서비스워커 버전과 함께 배포합니다.
-      navigator.serviceWorker.register('sw.js?v=20261224-3', { updateViaCache: 'none' }).then(reg => {
+      navigator.serviceWorker.register('sw.js?v=20261224-4', { updateViaCache: 'none' }).then(reg => {
         let lastCheck = Date.now();
         const notice = document.getElementById('pwa-update-notice');
         const button = document.getElementById('pwa-apply-update');
@@ -461,8 +501,8 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
           if (window.PortfolioOwnerReadMode?.isActive() === true) {
             // Independent read mode cannot run a legacy save or sync. Refresh once.
             try {
-              if (!sessionStorage.getItem('portfolio_update_20261224_3')) {
-                sessionStorage.setItem('portfolio_update_20261224_3','1'); location.reload(); return;
+              if (!sessionStorage.getItem('portfolio_update_20261224_4')) {
+                sessionStorage.setItem('portfolio_update_20261224_4','1'); location.reload(); return;
               }
             } catch (_) {}
           }

@@ -137,3 +137,13 @@ assert.match(directSource,/저장 평가 조회/);
 assert.match(directSource,/getOperatingLiveQuotes734/);
 assert.match(web('features/settings/settings_fetch.js'),/_operatingProjectionRoute734\(String\(GSHEET_API_URL[\s\S]*?return _refreshOperatingLiveQuotes734/);
 assert.match(web('views/views_history.js'),/정규 실행·공동 발행·백업의 실제 영수증은 별도 운영 확인/);
+
+// Mobile source overlays occupy the entire grid row and use compact explicit
+// display typography instead of inheriting a large root font or half-width.
+assert.match(index,/#pwa-update-notice\[hidden\]\{display:none!important\}/);
+assert.match(index,/#pwa-update-notice:not\(\[hidden\]\)\{[\s\S]*?font-size:12px/);
+assert.match(index,/#confirmedClosePanel734,#operatingSourceStatus734\)\{[\s\S]*?grid-column:1\/-1[\s\S]*?font-size:12px/);
+assert.match(directSource,/source-close-title734/);
+assert.match(directSource,/source-status-row734/);
+assert.match(directSource,/source-read-time734/);
+console.log('MOBILE_SOURCE_INFORMATION_LAYOUT_PASS compact full-width display and update notice');
