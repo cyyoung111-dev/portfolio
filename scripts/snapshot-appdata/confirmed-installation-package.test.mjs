@@ -1123,3 +1123,82 @@ test('exact retained close receipt uses only RAW reader ports; absence and drift
  const pointer=props.get(replayKey);result=run();assert.equal(result.replays[0].outcome,'VERIFIED_RAW_REPLAY_ONLY');assert.equal(props.get(replayKey),pointer);assert.equal(files.size,2);
  assert.equal(rawReads,2);assert.equal(extractions,2);assert.equal(provider,0);
 });
+
+test('regular FX and NAV wait admission is exact and never converts a dependency hold into evaluation success',()=>{
+ const f=fixture(),fx='runPortfolioCloseBackfill2210',nav='runPortfolioMorningKrxBackfill0845',e={triggerUid:'private-id'},logs=[];
+ let status='FX_SOURCE_ROW_UNVERIFIED',joint='JOINT_CASH_AWAITING_APPROVED_NAV_DATE',job='NO_PUBLISHED_ROWS',market='NO_REVIEWED_SOURCE_JOB',calls=[],marker;
+ f.ctx.Date=class extends Date{static now(){return Date.parse('2026-12-23T22:17:10+09:00');}};
+ f.ctx.console={info:s=>logs.push(JSON.parse(s)),log:s=>logs.push(JSON.parse(s))};
+ f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(n,event,b){
+  assert.equal(event,e);calls.push(b.preferDependency?'auth':'eval');
+  if(b.preferDependency)return {outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:b.preferDependency,calculationExecuted:false};
+  marker=b.reviewedTargetWait;
+  return {outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET',calculationExecuted:false,publication:{outcome:'NO_LINKED_PUBLICATION'}};
+ }});
+ f.ctx._ownerMaintainRollingDomesticPlanGas734_=()=>{calls.push('plan');return {outcome:'ROLLING_CURRENT_SELECTED'};};
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>{calls.push('source');return {outcome:market,jobs:market==='SOURCE_COLLECTION_CHECKED'?[{outcome:job}]:[]};};
+ f.ctx._ownerPublishRollingMarketGas734_=()=>({outcome:'JOINT_CASH_EXCLUSIVE'});
+ f.ctx._ownerRunScheduledKmbFxGas734_=()=>{calls.push('fx');return {outcome:status};};
+ f.ctx._ownerExecuteJointScheduledCashGas734_=()=>({outcome:joint});
+ f.ctx._ownerRefreshExistingAppDisplay734_=()=>{throw Error('NO_COPY_ON_WAIT');};
+ for(const wait of ['FX_SOURCE_ROW_UNVERIFIED','FX_CLOSED','FX_CLOSED_NO_ROW','KMB_JOINT_RAW_RETAINED']){
+  calls=[];marker=null;status=wait;
+  const r=f.ctx[fx](e);assert.equal(r.calculationExecuted,false);assert.equal(marker,'FX');
+  assert.deepEqual(calls,['auth','fx','plan','source','eval']);
+  const a=logs.findLast(x=>x.kind==='CONFIRMED_SCHEDULED_PHASE_SUMMARY');
+  assert.equal(a.fxCollection,wait);assert.equal(a.linkedPublication,'NO_LINKED_PUBLICATION');assert.equal(a.calculation,'AWAITING_REVIEWED_TARGET');
+ }
+ for(const hold of ['CALENDAR_CONFLICT','EXISTING_RATE_CONFLICT','EXISTING_OVERLAP_UNVERIFIED','SEED_NOT_VERIFIED','FX_CATCHUP_INCOMPLETE','FX_CATCHUP_RANGE_REVIEW_REQUIRED','FX_NO_POLICY','FX_DATE_PROOF_REQUIRED','FX_HELD_OR_UNCERTAIN','FX_INPUT_COMMIT_PENDING','FX_RECOVERY_REQUIRED','unknown-private']){
+  calls=[];marker=null;status=hold;
+  const r=f.ctx[fx](e);assert.equal(r.outcome,'SCHEDULED_DEPENDENCY_HELD');assert.equal(marker,null);
+  assert.deepEqual(calls,['auth','fx']);assert.equal(r.calculationExecuted,false);
+  assert.equal(logs.findLast(x=>x.kind==='CONFIRMED_SCHEDULED_PHASE_SUMMARY').fxCollection,hold==='unknown-private'?'OTHER_OUTCOME':hold);
+ }
+ market='SOURCE_COLLECTION_CHECKED';status='FX_SOURCE_ROW_UNVERIFIED';calls=[];
+ f.ctx[fx](e);assert.equal(marker,undefined);
+ calls=[];marker=null;f.ctx[nav](e);assert.equal(marker,'NAV');
+ joint='JOINT_CASH_EVIDENCE_HELD';marker=null;f.ctx[nav](e);assert.equal(marker,undefined);
+ joint='JOINT_CASH_AWAITING_APPROVED_NAV_DATE';job='PROVIDER_UNAVAILABLE';marker=null;f.ctx[nav](e);assert.equal(marker,undefined);
+ assert.doesNotMatch(JSON.stringify(logs),/private-id|unknown-private|NO_COPY_ON_WAIT/);
+});
+
+test('exact regular missing target is a wait only under authenticated dependency and complete current impact readbacks',()=>{
+ const fx='runPortfolioCloseBackfill2210',nav='runPortfolioMorningKrxBackfill0845',cfg={epoch:'e',release:'a'.repeat(64),identity:'owner',triggers:{}};
+ const source={sourceGeneration:13,manifestSha:'b'.repeat(64)},checkpoint=['e',1,'s',13,'m'];
+ const view={rows:[],checkpoint,currentInput:source,lastCommitInputMatchesCurrent:true};
+ const ctx=vm.createContext({_confirmedInputCanonical_:JSON.stringify,CONFIRMED_PORTFOLIO_HANDLER_ROLE_:{[fx]:'CALCULATE_PENDING_KRX_DATE',[nav]:'CALCULATE_PENDING_KRX_DATE'},
+  _confirmExistingSnapshotTrigger_:(c,e,n)=>{if(e.triggerUid!=='registered')throw Error('UNREGISTERED_TRIGGER');return {triggerKind:'CLOCK'};}});
+ vm.runInContext(readFileSync(new URL('./confirmed-operating-entry.gs.txt',import.meta.url),'utf8'),ctx);
+ let publication='NO_LINKED_PUBLICATION',error='CONFIRMED_PORT_READINESS_NO_TARGET',pending=0,observation=null,linked=null,progress=0,drift=false,writes=0,open=true;
+ const exact=()=>({checkpoint,source:drift?{sourceGeneration:12}:source});
+ const io={withExecutionLease:f=>f(),readControl:()=>({mode:'CONFIRMED',epoch:'e',release:cfg.release,writesOpen:open,legacyWriteDisabled:true,activeLegacyWriters:0}),
+  readOwnerCredential:()=> 'owner',resolveTarget(){if(error)throw Error(error);return {date:'2026-12-23',source,confirmed:true,readinessSha:'a'.repeat(64)};},
+  listOwnerTriggers(){},now(){},hash(){},runNonce(){},handleObservation(){},
+  publishLinkedInputs:()=>({outcome:publication}),nextObservation:()=>observation,
+  readPublishedImpact:(s,audit)=>{assert.equal(audit,true);return linked;}};
+ const runtime={readForDevice:()=>view,runForDevice(){throw Error('WRONG_ROUTE');},mutateForDevice(){},readSourcePage(){},
+  runForHandler(){writes++;return {calculationExecuted:true};},
+  readMutationImpact:()=>({...exact(),pendingCount:pending,nextDate:pending?'2026-12-22':null}),
+  readObservationProgress:()=>({...exact(),pendingCount:progress})};
+ const entry=ctx._makeConfirmedOperatingEntry_(runtime,cfg,io);
+ const run=(handler=fx,marker='FX',event={triggerUid:'registered'},prefer=null)=>entry.handleTrigger(handler,event,{preferDependency:prefer,reviewedTargetWait:marker,mayStart:()=>true});
+ for(const [route,marker] of [[fx,'FX'],[nav,'NAV']]){
+  assert.equal(run(route,marker).outcome,'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET');
+  assert.equal(run(route,marker).calculationExecuted,false);
+ }
+ assert.throws(()=>run(fx,'NAV'),/NO_TARGET/);assert.throws(()=>run(nav,'FX'),/NO_TARGET/);
+ assert.throws(()=>run(fx,undefined,{triggerUid:'unregistered'}),/UNREGISTERED_TRIGGER/);
+ for(const mode of ['EXPIRED_PUBLICATION','PERSISTED','WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION','STALE_OR_PREVIOUSLY_APPLIED_PUBLICATION']){
+  publication=mode;assert.throws(()=>run(),/NO_TARGET/);
+ }
+ publication='STALE_OR_PREVIOUSLY_APPLIED_PUBLICATION';linked={dates:['2026-12-22']};
+ assert.equal(run().outcome,'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET');progress=1;
+ assert.throws(()=>run(),/NO_TARGET/);progress=0;linked=null;publication='NO_LINKED_PUBLICATION';
+ pending=1;assert.throws(()=>run(),/NO_TARGET/);pending=0;
+ observation={runId:'pending'};assert.throws(()=>run(),/NO_TARGET/);observation=null;
+ drift=true;assert.throws(()=>run(),/NO_TARGET/);drift=false;
+ view.lastCommitInputMatchesCurrent=false;assert.throws(()=>run(),/NO_TARGET/);view.lastCommitInputMatchesCurrent=true;
+ error='CONFIRMED_PORT_READINESS';assert.throws(()=>run(),/CONFIRMED_PORT_READINESS/);
+ open=false;assert.throws(()=>run(),/SAVES_PAUSED/);open=true;
+ assert.equal(writes,0);error=null;assert.equal(run().calculationExecuted,true);assert.equal(writes,1);
+});

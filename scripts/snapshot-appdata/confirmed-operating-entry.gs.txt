@@ -253,6 +253,9 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     if(!mayStart(120000))return defer('LINKED_PUBLICATION',null);
     mark('LINKED_PUBLICATION','STARTED');
     publication=io.publishLinkedInputs();
+    // Report only via the wrapper's bounded status whitelist, even when
+    // subsequent evaluation readiness fails; never report receipt contents.
+    if(budget)budget.linkedPublicationOutcome=typeof publication?.outcome==='string'?publication.outcome:null;
     mark('LINKED_PUBLICATION','RETURNED');
     checkedControl(true);
    }
@@ -306,14 +309,36 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    let proof;
    try{proof=mutationReadiness||ready(publishedImpact?'DEVICE':binding,requested,view);}
    catch(err){
-    // An authenticated hourly clock with no mutation/observation/published-impact work
-    // has no evaluated date to save. No target is a wait, not a successful write.
-    // A specific target, corrupted readiness or any other clock still fails closed.
-    if(handler==='runPendingTradeSnapshotRebuild'&&role==='CALCULATE_IMPACT_DATE'&&
-       binding.triggerKind==='CLOCK'&&requested===null&&!mutationReadiness&&!observation&&!publishedImpact&&
-       err?.message==='CONFIRMED_PORT_READINESS_NO_TARGET'){
+    // Only an authenticated clock with an exact missing-target result can
+    // wait. Specific targets, invalid proof and uncertain writes fail closed.
+    const noTarget=binding.triggerKind==='CLOCK'&&requested===null&&!mutationReadiness&&!observation&&!publishedImpact&&
+       err?.message==='CONFIRMED_PORT_READINESS_NO_TARGET';
+    if(noTarget&&handler==='runPendingTradeSnapshotRebuild'&&role==='CALCULATE_IMPACT_DATE'){
      mark('EVALUATION_INPUT','DEFERRED');
      return {outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET',role,calculationExecuted:false};
+    }
+    // The wrapper sets this marker only after the corresponding independently
+    // authenticated dependency returns a bounded nonwriting wait outcome.
+    const regularWait=role==='CALCULATE_PENDING_KRX_DATE'&&
+       ((handler==='runPortfolioCloseBackfill2210'&&budget?.reviewedTargetWait==='FX')||
+        (handler==='runPortfolioMorningKrxBackfill0845'&&budget?.reviewedTargetWait==='NAV'));
+    if(noTarget&&regularWait&&view.lastCommitInputMatchesCurrent===true&&budget?.preferDependency===null&&
+       ['NO_LINKED_PUBLICATION','STALE_OR_PREVIOUSLY_APPLIED_PUBLICATION'].includes(publication?.outcome)&&
+       typeof runtime.readMutationImpact==='function'&&typeof io.nextObservation==='function'&&
+       typeof io.readPublishedImpact==='function'&&typeof runtime.readObservationProgress==='function'){
+     // A current head alone is NOT evidence that every historical impact was
+     // saved. Check the existing pending queues read-only before deferring.
+     const impact=runtime.readMutationImpact(auth);
+     const exact=p=>p&&same(p.checkpoint,view.checkpoint)&&same(p.source,view.currentInput);
+     if(!exact(impact)||impact.nextDate!==null||impact.pendingCount!==0||io.nextObservation(view.currentInput))throw err;
+     const linked=io.readPublishedImpact(view.currentInput,true);
+     if(linked){
+      const progress=runtime.readObservationProgress(auth,linked);
+      if(!exact(progress)||progress.pendingCount!==0)throw err;
+     }else if(publication.outcome==='STALE_OR_PREVIOUSLY_APPLIED_PUBLICATION')throw err;
+     checkedControl(true);
+     mark('EVALUATION_INPUT','DEFERRED');
+     return {outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET',role,calculationExecuted:false,publication};
     }
     throw err;
    }

@@ -348,6 +348,7 @@ function _confirmedInstalledTrigger_(name,e){
     'TRANSITION_VERIFIED TRANSITION_POINTER_RECOVERED TRANSITION_ALREADY_VERIFIED TRANSITION_BATCHES_PENDING TRANSITION_IMPACT_UNVERIFIED TRANSITION_MARKER_HELD TRANSITION_NOT_DUE TRANSITION_NOT_REQUIRED TRANSITION_HELD '+
     'ROLLING_IMPACT_VERIFIED_READBACK ROLLING_IMPACT_ALREADY_VERIFIED ROLLING_IMPACT_HELD ROLLING_IMPACT_NOT_APPLICABLE ROLLING_IMPACT_NOT_CURRENT_PUBLICATION ROLLING_IMPACT_JOURNAL_MISSING ROLLING_IMPACT_SUPERSEDED '+
     'FX_NOT_APPLICABLE FX_NO_POLICY FX_METHOD_UNVERIFIED FX_POLICY_UNVERIFIED FX_CONFIG_UNVERIFIED FX_DATE_PROOF_REQUIRED FX_CLOSED FX_RECOVERY_REQUIRED FX_ALREADY_ATTEMPTED FX_WAIT_DOMESTIC_TRANSITION FX_ADMISSION_HELD FX_HISTORICAL_REVIEW_REQUIRED FX_IMPACT_REVIEW_REQUIRED FX_TARGET_NOT_REQUIRED FX_HELD_OR_UNCERTAIN '+
+    'FX_SOURCE_ROW_UNVERIFIED FX_CLOSED_NO_ROW FX_CATCHUP_INCOMPLETE FX_CATCHUP_RANGE_REVIEW_REQUIRED REVIEW_PREVIOUS_GAP CALENDAR_CONFLICT EXISTING_RATE_CONFLICT EXISTING_OVERLAP_UNVERIFIED SEED_NOT_VERIFIED FX_INPUT_COMMIT_PENDING FX_COLLECTION_PLAN_UNVERIFIED KMB_PILOT_RAW_RETAINED_PUBLICATION_HELD FX_RAW_RETAINED_WAITING_FOR_PREVIOUS_IMPACT NO_LINKED_PUBLICATION EXPIRED_PUBLICATION STALE_OR_PREVIOUSLY_APPLIED_PUBLICATION '+
     'KMB_ROLLING_SOURCE_CHECKED KMB_PILOT_SOURCE_CHECKED ROLLING_KMB_PERSISTED APPEND_CANDIDATE_ONLY APPEND_BATCH_CANDIDATE_ONLY UNCHANGED_EXACT_MATCH PREPARED_NOT_LINKED UNCHANGED NO_POLICY '+
     'JOINT_CASH_EXCLUSIVE JOINT_CASH_SUCCESSOR_REQUIRED JOINT_CASH_PREDECESSOR_POLICY_EXPIRED ARCHIVE_DAY_RECOVERED_READBACK ARCHIVE_DAY_INPUT_COMMITTED ARCHIVE_DAY_ALREADY_SAVED ARCHIVE_DAY_HELD JOINT_CASH_EVIDENCE_HELD JOINT_CASH_AWAITING_APPROVED_NAV_DATE JOINT_CASH_WAIT_PREVIOUS_IMPACT JOINT_CASH_HELD_OR_UNCERTAIN JOINT_CASH_HELD_NO_CONTROL JOINT_CASH_HELD_PENDING JOINT_CASH_HELD_INDEPENDENT_WRITE_UNCERTAIN WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION IMPACT_PARTIAL VERIFIED_READBACK ALREADY_VERIFIED KMB_ALREADY_RETAINED KMB_WAIT_PENDING_SOURCE KMB_AWAITING_OFFICIAL_PUBLICATION KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED KMB_JOINT_RAW_RETAINED').split(' '));
    const status=v=>v==null?'NOT_REPORTED':permitted.has(v.outcome)?v.outcome:'OTHER_OUTCOME';
@@ -368,7 +369,7 @@ function _confirmedInstalledTrigger_(name,e){
     planContinuity:_confirmedScheduledPlanContinuity734_(out?.rollingPlanMaintenance),
     planTransition:status(out?.pilotPlanTransition),
     impactReadback:status(out?.rollingImpactReadback),fxCollection:status(fx),
-    fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication),jointMorningKmb:status(joint?.kmbMorning),
+    fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),linkedPublication:status(out?.publication??(typeof budget.linkedPublicationOutcome==='string'?{outcome:budget.linkedPublicationOutcome}:null)),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication),jointMorningKmb:status(joint?.kmbMorning),
     dividendSource:['UNCHANGED','REVIEW_REQUIRED','PREPARED_NOT_STORED','ALREADY_ATTEMPTED','NO_TARGETS','NOT_DUE','NOT_ARMED','DIVIDEND_SCHEDULE_NOT_APPROVED','DIVIDEND_BUDGET_DEFERRED','DIVIDEND_SOURCE_HELD'].includes(out?.dividendSource?.outcome)?out.dividendSource.outcome:'NOT_REPORTED',
     jointHold:_confirmedScheduledJointHold734_(joint),
     jointFailureStage:['KMB_COLLECTION','PUBLICATION'].includes(joint?.failureStage)?joint.failureStage:'NOT_REPORTED',
@@ -526,14 +527,23 @@ function _confirmedInstalledTrigger_(name,e){
   if(priority==='FX'){
    first.kmbSource=kmb();
    const fxPublication=first.kmbSource?.rollingFxPublication??first.kmbSource?.pilotPublication;
-   if(['SCHEDULED_BUDGET_DEFERRED','FX_HELD_OR_UNCERTAIN','FX_RECOVERY_REQUIRED'].includes(first.kmbSource?.outcome)||
-      ['FX_RECOVERY_REQUIRED','FX_HELD_OR_UNCERTAIN','PILOT_PUBLICATION_HELD_OR_UNCERTAIN'].includes(fxPublication?.outcome)||
+   // Missing exact published date is a wait, whereas missing policy, conflict,
+   // invalid overlap, transport, earlier gap or unknown outcome must remain held.
+   const fxWait=['FX_SOURCE_ROW_UNVERIFIED','FX_CLOSED','FX_CLOSED_NO_ROW','KMB_JOINT_RAW_RETAINED'].includes(first.kmbSource?.outcome)&&!fxPublication;
+   const fxKnown=['KMB_ROLLING_SOURCE_CHECKED','KMB_PILOT_SOURCE_CHECKED','FX_ALREADY_ATTEMPTED','UNCHANGED_EXACT_MATCH'].includes(first.kmbSource?.outcome);
+   if(!fxWait&&!fxKnown||
+      ['FX_RECOVERY_REQUIRED','FX_HELD_OR_UNCERTAIN','PILOT_PUBLICATION_HELD_OR_UNCERTAIN','FX_RAW_RETAINED_WAITING_FOR_PREVIOUS_IMPACT'].includes(fxPublication?.outcome)||
       fxPublication?.state==='STARTED')return stop('DEPENDENCY_HELD');
+   // This is an internal proof-of-phase marker, never taken from the trigger or client.
+   if(fxWait)budget.reviewedTargetWait='FX';
   }
   if(priority==='NAV'||priority==='FX'){
    first.rollingPlanMaintenance=maintain();
    if(collect){first.marketSource=canCollect(first.rollingPlanMaintenance)?source():blockedSource(first.rollingPlanMaintenance);
     if(marketUncertain(first.marketSource))return stop('DEPENDENCY_HELD');}
+   // FX-only route has no NAV/close job by design. Any unexpected market
+   // activity must not be relabelled as a passive FX wait.
+   if(priority==='FX'&&first.marketSource?.outcome!=='NO_REVIEWED_SOURCE_JOB')delete budget.reviewedTargetWait;
   }
   if(priority==='NAV'||priority==='JOINT_RECOVERY'){
    first.jointPublication=jointPublication();
@@ -547,6 +557,14 @@ function _confirmedInstalledTrigger_(name,e){
    if(outcome&&!['ALREADY_VERIFIED','JOINT_CASH_SUCCESSOR_REQUIRED','JOINT_CASH_AWAITING_APPROVED_NAV_DATE',
     'JOINT_CASH_EVIDENCE_HELD','JOINT_CASH_WAIT_PREVIOUS_IMPACT','JOINT_CASH_PREDECESSOR_POLICY_EXPIRED'].includes(outcome))return stop('DEPENDENCY_HELD');
   }
+  // NAV waits are eligible only after verified normal evidence collection and
+  // the joint policy explicitly says to await the approved NAV observation date.
+  if(priority==='NAV'&&first.jointPublication?.outcome==='JOINT_CASH_AWAITING_APPROVED_NAV_DATE'&&
+     ['SOURCE_COLLECTION_CHECKED','NON_COLLECTION_DAY'].includes(first.marketSource?.outcome)&&
+     (first.marketSource?.jobs||[]).every(j=>['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED','NO_PUBLISHED_ROWS','SESSION_NOT_READY'].includes(j.outcome))&&
+     (first.marketSource?.replays||[]).every(r=>r.outcome==='VERIFIED_RAW_REPLAY_ONLY')&&
+     (!first.marketSource?.rollingPublication||first.marketSource.rollingPublication.outcome==='JOINT_CASH_EXCLUSIVE'))
+   budget.reviewedTargetWait='NAV';
   // The existing hourly clock can reconstruct today's retained close RAW only.
   // Joint recovery gets first priority; nothing here recontacts NH or invokes a second Writer.
   if(priority==='JOINT_RECOVERY'&&name==='runPendingTradeSnapshotRebuild'&&

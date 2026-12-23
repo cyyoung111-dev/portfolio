@@ -1,0 +1,7 @@
+# Regular FX and NAV evaluation wait (Issue #734)
+
+12/23 22:17:10–22:17:36 KST: actual 22:10 clock returned FX and linked-publication stages, then failed with `CONFIRMED_PORT_READINESS_NO_TARGET`. The hourly entry already recognized that exact no-target case, but the registered pending-KRX-date routes did not. The FX collector's bounded source statuses were hidden as OTHER_OUTCOME. Source return is not a financial-save receipt.
+
+This candidate admits a distinct normal wait only after the exact registered FX or NAV dependency yields a bounded wait plus current owner/control and exact checkpoint, no pending mutation or observation, and no unsettled linked publication (a stale previously applied publication needs exact completed impact readback). Other errors, unknown outcomes, date/rate conflicts, partial/uncertain writes, invalid credentials or policy remain held. Newly reviewed targets continue through the existing calculation path. Audit discloses bounded statuses only; the wait path does not refresh the display copy or claim a calculation. Existing source, backup, triggers and financial data unchanged; no new Writer or provider call. Independent stage/receipt and subsequent regular run must still be verified.
+
+Baseline PR #1684 794c976b; actual year-end policy registration #7994232156 is already complete and must not be repeated. Focused fixture regression 16/16 (including existing 14 dependency/hourly/diagnostic tests plus 2 new grouped cases). No production installation from this commit without separate verification/approval.
