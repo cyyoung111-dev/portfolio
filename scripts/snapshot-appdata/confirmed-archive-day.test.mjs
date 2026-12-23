@@ -162,6 +162,17 @@ test('reject old backup, mismatched restore date, concurrent writer and expired 
  assert.throws(()=>f.run('save'),/AUTHORITY/);
  assert.equal(f.state().generation,1);
 });
+test('raw close responses are read once per candidate, freshly re-read at the locked commit',()=>{
+ const f=setup(),read=f.io.raw.readPrivateRaw;let reads=0;
+ f.io.raw.readPrivateRaw=k=>{if(/^\d{6}$/.test(k))reads++;return read(k);};
+ f.run('preview');assert.equal(reads,37);
+ f.prepare();const before=reads;
+ const restore=f.io.readVerifiedRestore;
+ let changed=false;
+ f.io.readVerifiedRestore=()=>{if(!changed){changed=true;f.raw['100036']+=' ';}return restore();};
+ assert.throws(()=>f.run('publish'),/RAW_HASH/);
+ assert.ok(reads>before+37);assert.equal(f.state().generation,1);
+});
 test('locked final replay detects a changed NAV after initial preflight',()=>{
  const f=setup();f.prepare();f.run('publish');
  const check=f.io.readVerifiedRestore;
@@ -361,6 +372,67 @@ test('installed owner path goes from no-write preview to one atomically verified
  assert.ok(f.reads()>=3);
 });
 
+test('exact durable consent refreshes permits after control renewal before publish and before save, without altering financial proof',()=>{
+ const f=installedArchiveFixture(),prefix='confirmed_install_'+cfg.epoch+'_',key='archive_day_'+date;
+ const read=ref=>JSON.parse(f.files[ref.id].text);
+ const old=f.pins[key],p=read(old);
+ // Setup a real immutable original control and reviewed FX application.
+ const recordControl=(n,expiresAt)=>f.put('control',{ownerReviewed:true,mode:'CONFIRMED',routeActive:true,writesOpen:true,expiresAt,nonce:n});
+ const original=recordControl('original',now+60000),renewed=recordControl('renewed-before-publish',now+1800000),renewedAgain=recordControl('renewed-before-save',now+2400000);
+ const oldFx=read(p.fxApprovalRef),fxApprovalRef=f.put('joint-fx-application-734',{...oldFx,controlSha:original.sha});
+ const fixedLink=f.put('archive-day-734',{...p,controlSha:original.sha,fxApprovalRef});
+ f.pins[key]=fixedLink;
+ // The candidate source digest changes only because this fixture creates a
+ // new archive reference. A real renewal must keep that reference unchanged.
+ const candidate=ctx._archiveDayCandidate734_(f.env,cfg,date,f.io);
+ const proof={...candidate.binding,head:f.io.proof.head};
+ const restoreRef=f.put('archive-day-restore-734',{...read(f.pins[key+'_restore']),proof,restored:proof});
+ f.pins[key+'_restore']=restoreRef;
+ delete f.pins[key+'_publish'];delete f.pins[key+'_save'];
+ f.pins['joint_auto_closeout_'+date]={archiveRef:{sha:oldFx.closeoutEvidenceSha}};
+ const consent=f.put('archive-day-consent-734',{scope:'ARCHIVE_EXACT_RECOVERY_CONSENT_734',ownerReviewed:true,date,approvalReceipt:'review-fixture',reviewedAt:now,expiresAt:now+3600000,scheduledRecoveryScope:'EXACT_REVIEWED_EXPIRED_TARGET_734',scheduledHandler:'runPendingTradeSnapshotRebuild',linkRef:fixedLink,restoreRef,proof,backupSha:f.io.archiveRef.sha});
+ f.pins[key+'_consent']=consent;
+ const get=f.env.get;f.env.get=k=>get(k)??null;
+ f.env.find=name=>Object.entries(f.files).filter(([,x])=>x.name===name).map(([id,x])=>({id,name:x.name}));
+ let created=[];
+ f.env.create=(name,text)=>{const id='fixture-'+hash(text);f.files[id]={name,text};created.push(name);return {id,name};};
+ f.env.set=(k,v)=>{assert.ok(k.startsWith(prefix));f.pins[k.slice(prefix.length)]=JSON.parse(v);};
+ f.env.now=()=>now+90000; // original FX and archive expired
+ f.pins.control_ref=renewed;
+ const held=f.pins[key+'_consent'];
+ f.pins[key+'_consent']=f.put('archive-day-consent-734',{...read(consent),expiresAt:now+80000});
+ assert.throws(()=>f.run('publish'),/EXECUTION_CONSENT/);assert.equal(f.events.length,0);assert.equal(created.length,0);
+ f.pins[key+'_consent']=f.put('archive-day-consent-734',{...read(consent),proof:{...proof,rowsSha:hash('modified candidate')}});
+ assert.throws(()=>f.run('publish'),/EXECUTION_PROOF/);assert.equal(f.events.length,0);assert.equal(created.length,0);
+ f.pins[key+'_consent']=held;
+ const paused=f.put('control',{ownerReviewed:true,mode:'STAGED',routeActive:false,writesOpen:false,expiresAt:now+1800000});
+ f.pins.control_ref=paused;
+ assert.throws(()=>f.run('publish'),/EXECUTION_CONTROL_SCOPE/);assert.equal(f.events.length,0);assert.equal(created.length,0);
+ f.pins.control_ref=renewed;
+ assert.equal(f.run('publish').status,'INPUT_COMMITTED');
+ assert.equal(f.events.length,1);
+ assert.equal(f.port.getHead().archiveDay734.binding.controlSha,original.sha);
+ assert.equal(sha(f.port.getHead().archiveDay734.binding),sha(candidate.binding));
+ f.pins.control_ref=renewedAgain;
+ const saved=[ctx._confirmExistingSnapshotTrigger_,ctx._jointOutstandingCashDates734_,ctx._selectJointRollingDueDate734_];
+ const event={triggerUid:'existing-clock'},handler='runPendingTradeSnapshotRebuild';
+ ctx._confirmExistingSnapshotTrigger_=(_cfg,e,h)=>{assert.equal(h,handler);assert.equal(e,event);};
+ ctx._jointOutstandingCashDates734_=()=>[];ctx._selectJointRollingDueDate734_=()=>({outcome:'JOINT_CASH_PREDECESSOR_POLICY_EXPIRED',date});
+ try{
+  const scheduled={handler,event,pin:f.env.get(prefix+key+'_consent'),approval:read(consent),budget:{mayStart:n=>n<=300000},renewableConsent:true};
+  const scheduledSave=ctx._runConfirmedArchivedDay734_(f.env,f.ports,f.port,f.io.raw,f.io.codec,date,'save',scheduled);
+  assert.equal(scheduledSave.status,'PERSISTED');
+ }finally{[ctx._confirmExistingSnapshotTrigger_,ctx._jointOutstandingCashDates734_,ctx._selectJointRollingDueDate734_]=saved;}
+ assert.equal(f.events.length,2);
+ f.env.now=()=>now+3600001;
+ assert.equal(f.run('save').status,'ALREADY_SAVED');
+ assert.equal(f.events.length,2);assert.equal(created.length,4);
+ assert.equal(f.pins[key].sha,fixedLink.sha);assert.equal(f.pins[key+'_restore'].sha,restoreRef.sha);
+ assert.equal(read(f.pins[key+'_publish']).controlSha,renewed.sha);
+ assert.equal(read(f.pins[key+'_save']).controlSha,renewedAgain.sha);
+ const authority=ctx._makeConfirmedInputAuthority_(f.port,f.ports.cfg),snap=authority.io.lock(()=>authority.io.readState());
+ assert.ok(ctx._jointRollingSavedProof734_(f.env,cfg,date,snap,hash('policy')));
+});
 test('installed path blocks paused, unfenced, linked, or changed owner control before writing',()=>{
  for(const [which,error] of [['block',/ARCHIVE_OWNER_CONTROL/],['pause',/ARCHIVE_OWNER_CONTROL/],
   ['link',/ARCHIVE_OWNER_LINKED_PUBLICATION/],['renew',/ARCHIVE_DAY_CONTROL/]]){
@@ -380,7 +452,7 @@ import {build as buildReadOnly} from './build-archive-preflight-734.mjs';
 test('one private editor declaration reads without replacing production or admitting writes',()=>{
  const source=buildReadOnly(),outputs=[];
  // The generated read-only declaration now forwards the retained HTML decoder.
- assert.equal(hash(source),'a41c3f26caf9bcc465f42875d6d2b7092a6e3e853c8550a5fec8800fd2765920');
+ assert.equal(hash(source),'72db384308546132fc886754d121308ef7dc9e74626d83763913608ab6ea9788');
  const isolated=vm.createContext({console:{info:s=>outputs.push(JSON.parse(s))},Utilities:{base64Decode:s=>Buffer.from(s,'base64')}});
  for(const name of ['confirmed-input-manifest','confirmed-input-authority','confirmed-portable-backup',
   'independent-writer-gate','confirmed-financial-calculator','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-source-publication'])

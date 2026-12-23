@@ -8,9 +8,16 @@ function _archiveDayCandidate734_(env,cfg,date,io){
  const kst=t=>new Date(t+32400000).toISOString().slice(0,10);
  const ref=pin('archive_day_'+date);
  if(!ref)fail('EVIDENCE_LINK_MISSING');
- const p=read(ref,'archive-day-734');
+ const p=read(ref,'archive-day-734'),execution=io.execution||null;
+ if(execution){
+  execution.assertFresh();
+  if(execution.proof?.archiveSha!==ref.sha||execution.proof?.date!==date||
+     !same(execution.proof.base,p.expectedSource)||!same(execution.fxRef,p.fxRef))fail('EXECUTION_SCOPE');
+ }
  if(p.scope!=='ARCHIVE_REPLAY_ONLY'||p.ownerReviewed!==true||p.date!==date||
-    !Number.isSafeInteger(p.expiresAt)||p.expiresAt<=env.now()||!(/^[a-f0-9]{64}$/).test(p.controlSha))fail('PIN');
+    !Number.isSafeInteger(p.expiresAt)||(!execution&&p.expiresAt<=env.now())||!(/^[a-f0-9]{64}$/).test(p.controlSha))fail('PIN');
+ const fxApprovalRef=execution?execution.fxApprovalRef:p.fxApprovalRef, executionControl=execution?execution.controlSha:p.controlSha;
+ const validUntil=execution?execution.expiresAt:p.expiresAt;
  const prior=io.readBase(p.expectedSource,p.inputRefs?.[p.expectedSource.manifestSha]),base=_confirmedInputManifest_(prior,env.hash).source;
  if(!same(base,p.expectedSource))fail('BASE');
  const plan=read(p.planRef,'market-source-plan'),r=read(p.receiptRef,'market-source-result');
@@ -21,7 +28,14 @@ function _archiveDayCandidate734_(env,cfg,date,io){
     r.job.kind!=='CLOSE'||r.job.date!==date||r.job.codes.length!==p.codeCount||
     r.result.retained.some(x=>x.provider!=='NH_REGULAR_CLOSE'))fail('NH');
  const original=io.readBase(r.source,p.inputRefs?.[r.source.manifestSha]);
- const replay=b=>_replayScheduledMarketResultAgainstAnchor734_(b,{...r,receiptSha:p.receiptRef.sha},jobs[0],{...io.raw,hash:env.hash},false,original).extracts;
+ // Both independent anchor parsers verify the same retained response hashes.
+ // Read each exact RAW once per candidate (the locked final candidate uses
+ // a new cache and re-reads the server bytes, not the earlier snapshot).
+ const rawCache=new Map(),replayIo={...io.raw,hash:env.hash,readPrivateRaw(id){
+  if(!rawCache.has(id)){const bytes=io.raw.readPrivateRaw(id);if(bytes==null)return bytes;rawCache.set(id,bytes);}
+  return rawCache.get(id);
+ }};
+ const replay=b=>_replayScheduledMarketResultAgainstAnchor734_(b,{...r,receiptSha:p.receiptRef.sha},jobs[0],replayIo,false,original).extracts;
  const close=replay(prior);
  if(!same(close,replay(original))||close.length!==1||close[0].rows.length!==p.codeCount)fail('COVERAGE');
  const nav=['F00001','F00002'].map(code=>{
@@ -56,8 +70,8 @@ function _archiveDayCandidate734_(env,cfg,date,io){
  if(!bytes||bytes.length>8000000||io.codec.hashBytes(bytes)!==fx.rawSha)fail('FX_RAW');
  const rate=_planKmbMar734_(date,old.data,_decodeKmbXls734_(bytes),fx.first,fx.closed,date);
  if(rate.status!=='APPEND_CANDIDATE_ONLY')fail('FX');
- _verifyJointHistoricalKmb734_(env,cfg,{targetDate:date,expectedSource:base,controlSha:p.controlSha,
-  retainedFxRef:p.fxRef,historicalFxApplicationRef:p.fxApprovalRef,independentEvidenceSha:p.fxApprovalRef.sha,
+ _verifyJointHistoricalKmb734_(env,cfg,{targetDate:date,expectedSource:base,controlSha:executionControl,
+  retainedFxRef:p.fxRef,historicalFxApplicationRef:fxApprovalRef,independentEvidenceSha:fxApprovalRef.sha,
   status:'CHANGED_VERIFIED',data:old.data.concat([rate.candidate]),evidence:{origin:'KMB_MAR_2026',marketDates:{FX:date}}},old,read,{...io.codec,decodeText:io.raw.decodeRaw});
  const evidence=JSON.parse(c(prior.inputs));
  for(const [key,extra,market] of [['closingPrices',close[0].rows,'KRX'],['nav',nav,'KRX'],['fx',[rate.candidate],'FX']]){
@@ -87,8 +101,9 @@ function _archiveDayCandidate734_(env,cfg,date,io){
  const {bundle,source}=_prepareConfirmedSourcePublication_(inputs,evidence,prior,env.hash);
  const {manifest}=_confirmedInputManifest_(bundle,env.hash);
  const {rows}=_makeConfirmedFinancialCalculator_()({date,kind:'DAILY_CLOSE',calculationVersion:bundle.calculationVersion,manifest,inputs});
- if(!Number.isSafeInteger(env.now())||env.now()>=p.expiresAt||!same(pin('archive_day_'+date),ref))fail('PIN_DRIFT');
- return {bundle,rows,expiresAt:Math.min(p.expiresAt,read(p.fxApprovalRef,'joint-fx-application-734').expiresAt),binding:{date,base,source,controlSha:p.controlSha,archiveSha:ref.sha,rowsSha:sha(rows)}};
+ if(execution)execution.assertFresh();
+ if(!Number.isSafeInteger(env.now())||env.now()>=validUntil||!same(pin('archive_day_'+date),ref))fail('PIN_DRIFT');
+ return {bundle,rows,expiresAt:Math.min(validUntil,read(fxApprovalRef,'joint-fx-application-734').expiresAt),binding:{date,base,source,controlSha:p.controlSha,archiveSha:ref.sha,rowsSha:sha(rows)}};
 }
 
 // The actual independent archive must match the complete snapshot journal
@@ -136,7 +151,8 @@ function _resumeArchiveDay734_(env,cfg,date,stage,io){
  const pinKey='confirmed_install_'+cfg.epoch+'_archive_day_'+date,pinBefore=env.get(pinKey);
  const {bundle,rows,binding:b,expiresAt:candidateExpiry}=_archiveDayCandidate734_(env,cfg,date,io);
  const head={generation:start.head.generation,digest:start.head.digest};
- const proof={...b,head};
+ const proof={...b,head},execution=io.execution||null;
+ if(execution&&!same(proof,execution.proof))fail('EXECUTION_PROOF');
  if(!same(start.head.source,b.base)&&!same(start.head.source,b.source))fail('STALE_BASE');
  if(stage==='preview')return {status:'CANDIDATE',proof};
  function check(s,published,action){
@@ -144,7 +160,7 @@ function _resumeArchiveDay734_(env,cfg,date,stage,io){
      !same(s.head.source,published?b.source:b.base)||!same(io.readJoint(date),published?b:null))fail('DRIFT');
   const authority=io.inspectAuthority(date);
   if(authority.pending!==false||authority.singleWriter!==true||
-     authority.controlSha!==(published?authority.verifiedJointControlSha:b.controlSha)||
+     authority.controlSha!==(execution?execution.controlSha:published?authority.verifiedJointControlSha:b.controlSha)||
      !/^[a-f0-9]{64}$/.test(authority.controlSha))fail('CONTROL');
   // Restore the actual independently retained object. Bind the complete
   // snapshot journal as well as the input manifest to the approved backup.
@@ -199,7 +215,7 @@ function _resumeArchiveDay734_(env,cfg,date,stage,io){
   return guard;
  }
  if(stage==='publish'){
-  if(!published)io.store.lock(()=>{const guard=recheck('publish');io.publishJointLocked(bundle,b,guard);});
+  if(!published)io.store.lock(()=>{const guard=recheck('publish');io.publishJointLocked(bundle,b,guard,execution?execution.controlSha:b.controlSha);});
   check(capture(),true,'preflight');
   return {status:'INPUT_COMMITTED',proof};
  }
@@ -331,7 +347,7 @@ function _archiveDayJointPorts734_(env,cfg,date,port,inspect){
   snapshotGuard=guard;
   try{return authority.io.publish(...args);}finally{snapshotGuard=null;}
  }
- function publishJointLocked(bundle,binding,guard){
+ function publishJointLocked(bundle,binding,guard,executionControlSha=binding.controlSha){
   if(!locked||binding.date!==date||readJoint(date)!==null||
      !same(_confirmedInputManifest_(bundle,env.hash).source,binding.source))fail('LOCK_OR_BINDING');
   const before=port.getHead();
@@ -353,7 +369,7 @@ function _archiveDayJointPorts734_(env,cfg,date,port,inspect){
     // our own expected pending marker for an unrelated write.
     const pending=port.getPending(),expected={epoch:cfg.epoch,revision:next.revision,
      objects:[{kind:'input',seq:next.input.seq,sha:next.input.sha,name:next.input.name}]};
-    if(committed||a.singleWriter!==true||a.controlSha!==binding.controlSha||
+    if(committed||a.singleWriter!==true||a.controlSha!==executionControlSha||
        !same(pending,expected)||env.get(key)!=null||!same(port.getHead(),before)||
        !same(next.snapshot,before.snapshot)||next.input.seq!==binding.source.sourceGeneration)fail('DRIFT');
     committed={...next,archiveDay734:{binding,sha:env.hash(c(binding)),inputSha:next.input.sha}};
@@ -417,6 +433,93 @@ function _archiveDayNonmarketCoverage734_(env,cfg,date,port,owner){
  };
 }
 
+// A reviewed recovery consent binds the existing immutable calculation and
+// restore proof; it is not a lease or a publication permit. At each durable
+// stage use the *current* verified owner control to mint a short exact permit.
+// Never overwrite the archive/restore pins or reuse an expired permit.
+function _archiveDayFreshExecution734_(env,cfg,date,stage,port,owner,inspect,evidence){
+ const fail=k=>{throw Error('ARCHIVE_EXECUTION_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>a!=null&&b!=null&&c(a)===c(b);
+ const root='confirmed_install_'+cfg.epoch+'_',key=root+'archive_day_'+date+'_consent';
+ const raw=env.get(key);
+ if(raw==null)return null;
+ if(!['publish','save'].includes(stage))fail('ACTION');
+ const a=_makeConfirmedInputAuthority_(port,cfg),state=a.inspect(),snapshot=a.io.lock(()=>a.io.readState()),h=port.getHead();
+ // Never emit a new permit for an already saved day, even after consent expires.
+ if(snapshot.rows.some(r=>r[0]===date)||snapshot.journal.some(r=>r.dates.includes(date)))return null;
+ const now=env.now(),consentRef=JSON.parse(raw),consent=_readJointCashRecord734_(env,cfg,consentRef,'archive-day-consent-734');
+ const linkKey=root+'archive_day_'+date,restoreKey=linkKey+'_restore',linkRaw=env.get(linkKey),restoreRaw=env.get(restoreKey);
+ const linkRef=JSON.parse(linkRaw||'null'),restoreRef=JSON.parse(restoreRaw||'null');
+ if(consent.scope!=='ARCHIVE_EXACT_RECOVERY_CONSENT_734'||consent.ownerReviewed!==true||consent.date!==date||
+    typeof consent.approvalReceipt!=='string'||!consent.approvalReceipt||
+    !Number.isSafeInteger(consent.reviewedAt)||consent.reviewedAt>now||
+    !Number.isSafeInteger(consent.expiresAt)||now>=consent.expiresAt||
+    consent.expiresAt-consent.reviewedAt>7200000||
+    !same(consent.linkRef,linkRef)||!same(consent.restoreRef,restoreRef))fail('CONSENT');
+ const restore=evidence.readVerifiedRestore(date),proof=restore.proof;
+ if(!same(restore.restored,proof)||!same(consent.proof,proof)||proof.archiveSha!==linkRef.sha||
+    consent.backupSha!==restore.archiveRef?.sha)fail('PROOF');
+ const joint=h.archiveDay734,committed=same(state.source,proof.source);
+ if(state.pending!==false||snapshot.generation!==proof.head.generation||snapshot.digest!==proof.head.digest||
+    snapshot.rows.some(r=>r[0]>date)||env.get(root+'joint_market734_'+date)!==null||
+    (committed?(!joint||!same(joint.binding,{date:proof.date,base:proof.base,source:proof.source,
+     controlSha:proof.controlSha,archiveSha:proof.archiveSha,rowsSha:proof.rowsSha})||joint.sha!==env.hash(c(joint.binding))||joint.inputSha!==h.input.sha):
+     (!same(state.source,proof.base)||stage!=='publish'||joint?.binding?.date===date)))fail('HEAD');
+ const controlRaw=env.get(root+'control_ref'),controlRef=JSON.parse(controlRaw||'null'),admitted=inspect(date);
+ if(admitted.singleWriter!==true||admitted.pending!==false||admitted.controlSha!==controlRef?.sha)fail('CONTROL');
+ const control=_readJointCashRecord734_(env,cfg,controlRef,'control');
+ const link=_readJointCashRecord734_(env,cfg,linkRef,'archive-day-734');
+ const oldName='portfolio-owner-'+cfg.epoch+'-control-'+proof.controlSha+'.json';
+ const oldHits=env.find(oldName);
+ if(!Array.isArray(oldHits)||oldHits.length!==1||oldHits[0].name!==oldName)fail('OLD_CONTROL');
+ const old=_readJointCashRecord734_(env,cfg,{id:oldHits[0].id,name:oldName,sha:proof.controlSha},'control');
+ // Both controls are verified immutable records for this exact project;
+ // active owner fence independently validates the live exclusion/lease.
+ for(const v of [old,control])if(v.mode!=='CONFIRMED'||v.ownerReviewed!==true||v.routeActive!==true||v.writesOpen!==true)fail('CONTROL_SCOPE');
+ if(link.controlSha!==proof.controlSha||!same(link.expectedSource,proof.base))fail('LINK');
+ const oldFx=_readJointCashRecord734_(env,cfg,link.fxApprovalRef,'joint-fx-application-734'),fx=_readJointCashRecord734_(env,cfg,link.fxRef,'kmb-fx-source');
+ if(oldFx.ownerReviewed!==true||oldFx.scope!=='HISTORICAL_KMB_EXACT_DATE_734'||oldFx.effectiveDate!==date||oldFx.sourceDate!==date||
+    oldFx.controlSha!==proof.controlSha||!same(oldFx.expectedSource,proof.base)||!same(oldFx.rawRef,link.fxRef)||
+    oldFx.rawSha!==fx.rawSha||oldFx.observedAt!==fx.observedAt||oldFx.calendarEvidenceSha!==fx.calendarEvidenceSha||oldFx.calendarStatus!=='OPEN')fail('FX_EVIDENCE');
+ const closeout=JSON.parse(env.get(root+'joint_auto_closeout_'+date)||'null');
+ if(closeout?.archiveRef?.sha!==oldFx.closeoutEvidenceSha)fail('CLOSEOUT');
+ const expiresAt=Math.min(control.expiresAt,consent.expiresAt);
+ if(!Number.isSafeInteger(expiresAt)||expiresAt-now<480000)fail('WINDOW_SHORT');
+ const assertFresh=()=>{
+  if(env.get(key)!==raw||env.get(linkKey)!==linkRaw||env.get(restoreKey)!==restoreRaw||
+     env.get(root+'control_ref')!==controlRaw||env.now()>=expiresAt)fail('DRIFT');
+ };
+ assertFresh();
+ const fxApprovalRef=_issueJointCashRecord734_(env,cfg,'joint-fx-application-734',{
+  expectedSource:proof.base,calendarEvidenceSha:fx.calendarEvidenceSha,observedAt:fx.observedAt,rawSha:fx.rawSha,
+  ownerReviewed:true,scope:'HISTORICAL_KMB_EXACT_DATE_734',effectiveDate:date,sourceDate:date,rawRef:link.fxRef,
+  controlSha:controlRef.sha,closeoutEvidenceSha:oldFx.closeoutEvidenceSha,calendarStatus:'OPEN',expiresAt,consentRef});
+ assertFresh();
+ const fields={scope:'EXACT_ARCHIVE_DAY_734',ownerReviewed:true,action:stage,date,reviewedAt:now,
+  notBefore:now,expiresAt,proof,archiveSha:restore.archiveRef.sha,controlSha:controlRef.sha,consentRef,fxApprovalRef};
+ const permission=_issueJointCashRecord734_(env,cfg,'archive-day-'+stage+'-734',fields);
+ // Keep the first immutable stage record as terminal proof for the existing
+ // rolling queue. Rebound permits are new objects; never overwrite a pin.
+ const stageKey=linkKey+'_'+stage,previous=env.get(stageKey);
+ if(previous!==null){
+  const prior=_readJointCashRecord734_(env,cfg,JSON.parse(previous),'archive-day-'+stage+'-734');
+  if(!same(prior.proof,proof)||prior.action!==stage||prior.archiveSha!==restore.archiveRef.sha)fail('STAGE_CONFLICT');
+ }else{
+  assertFresh();if(env.get(stageKey)!==null)fail('STAGE_DRIFT');
+  env.set(stageKey,JSON.stringify(permission));if(env.get(stageKey)!==JSON.stringify(permission))fail('STAGE_READBACK');
+ }
+ assertFresh();
+ return Object.freeze({proof,controlSha:controlRef.sha,fxRef:link.fxRef,fxApprovalRef,expiresAt,assertFresh,
+  readApproval(day,action){
+   assertFresh();
+   if(day!==date||action!==stage)fail('ACTION');
+   const v=_readJointCashRecord734_(env,cfg,permission,'archive-day-'+stage+'-734');
+   if(!same(consentRef,v.consentRef)||!same(fxApprovalRef,v.fxApprovalRef)||!same(proof,v.proof)||
+      v.controlSha!==controlRef.sha||v.action!==stage||v.expiresAt!==expiresAt)fail('PERMIT');
+   return v;
+  }});
+}
+
 // Compose only existing owner and authority ports, never an HTTP request or
 // a scheduler. The owner lease is acquired before the authority ScriptLock.
 function _runConfirmedArchivedDay734_(env,ports,port,raw,codec,date,stage,scheduled=null){
@@ -452,11 +555,16 @@ function _runConfirmedArchivedDay734_(env,ports,port,raw,codec,date,stage,schedu
   if(admitted.pending)fail('PENDING');
   const evidence=_archiveDayEvidencePorts734_(env,cfg,date);
   if(scheduled!==null){
-   const handler='runPendingTradeSnapshotRebuild',auth=scheduled.approval,c=_confirmedInputCanonical_,
-    key='confirmed_install_'+cfg.epoch+'_archive_day_'+date+'_'+stage;
-   if(!['publish','save'].includes(stage)||scheduled.handler!==handler||!scheduled.budget?.mayStart(150000)||
+   const handler='runPendingTradeSnapshotRebuild',auth=scheduled.approval,c=_confirmedInputCanonical_,renewable=scheduled.renewableConsent===true,
+    key='confirmed_install_'+cfg.epoch+'_archive_day_'+date+'_'+(renewable?'consent':stage);
+   if(!['publish','save'].includes(stage)||scheduled.handler!==handler||!scheduled.budget?.mayStart(renewable?300000:150000)||
       env.get(key)!==scheduled.pin||auth?.scheduledRecoveryScope!=='EXACT_REVIEWED_EXPIRED_TARGET_734'||
-      auth.scheduledHandler!==handler||c(evidence.readVerifiedApproval(date,stage))!==c(auth))fail('SCHEDULED_APPROVAL');
+      auth.scheduledHandler!==handler)fail('SCHEDULED_APPROVAL');
+   if(renewable){
+    const consent=_readJointCashRecord734_(env,cfg,JSON.parse(scheduled.pin),'archive-day-consent-734');
+    if(consent.scope!=='ARCHIVE_EXACT_RECOVERY_CONSENT_734'||consent.ownerReviewed!==true||consent.date!==date||
+       env.now()>=consent.expiresAt||c(consent)!==c(auth))fail('SCHEDULED_APPROVAL');
+   }else if(c(evidence.readVerifiedApproval(date,stage))!==c(auth))fail('SCHEDULED_APPROVAL');
    _confirmExistingSnapshotTrigger_(cfg,scheduled.event,handler,{listOwnerTriggers:ports.operatingIo.listOwnerTriggers,
     now:ports.operatingIo.now,hash:ports.operatingIo.hash,runNonce:ports.operatingIo.runNonce});
    const today=new Date(env.now()+32400000).toISOString().slice(0,10);
@@ -468,7 +576,8 @@ function _runConfirmedArchivedDay734_(env,ports,port,raw,codec,date,stage,schedu
     fail('SCHEDULED_PREDECESSOR');
   }
   const joint=_archiveDayJointPorts734_(env,cfg,date,port,inspect);
-  const io={...evidence,...joint,raw,codec,readNonmarketCoverage:_archiveDayNonmarketCoverage734_(env,cfg,date,port,owner),credential:ports.operatingIo.readOwnerCredential(),
+  const execution=(scheduled===null||scheduled.renewableConsent===true)&&['publish','save'].includes(stage)?_archiveDayFreshExecution734_(env,cfg,date,stage,port,owner,inspect,evidence):null;
+  const io={...evidence,...joint,raw,codec,execution,...(execution?{readVerifiedApproval:execution.readApproval}:{}),readNonmarketCoverage:_archiveDayNonmarketCoverage734_(env,cfg,date,port,owner),credential:ports.operatingIo.readOwnerCredential(),
    matchExistingBackup(day,proof){
     if(day!==date||proof.date!==date)fail('BACKUP_SCOPE');
     const h=port.getHead(),authority=_makeConfirmedInputAuthority_(port,cfg),policy=owner.readBackupPolicy();

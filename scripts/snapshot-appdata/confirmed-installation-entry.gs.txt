@@ -82,16 +82,22 @@ function _ownerRunScheduledExpiredArchive734_(date,handler,event,budget){
  if(env.get(root+'joint_market734_'+date)!==null)return null;
  const port=_confirmedInputGasPort_(cfg),head=port.getHead();
  const stage=head?.archiveDay734?.binding?.date===date?'save':'publish';
- const pin=env.get(root+'archive_day_'+date+'_'+stage);
+ const consentPin=env.get(root+'archive_day_'+date+'_consent');
+ const consent=consentPin===null?null:_readJointCashRecord734_(env,cfg,JSON.parse(consentPin),'archive-day-consent-734');
+ const renewableConsent=consent?.scope==='ARCHIVE_EXACT_RECOVERY_CONSENT_734'&&consent.ownerReviewed===true&&
+    consent.scheduledRecoveryScope==='EXACT_REVIEWED_EXPIRED_TARGET_734'&&consent.scheduledHandler===handler&&
+    consent.date===date&&consent.reviewedAt<=env.now()&&env.now()<consent.expiresAt;
+ if(renewableConsent&&!budget.mayStart(300000))return null;
+ const pin=renewableConsent?consentPin:env.get(root+'archive_day_'+date+'_'+stage);
  if(pin===null)return null;
- const ref=JSON.parse(pin),approval=_readJointCashRecord734_(env,cfg,ref,'archive-day-'+stage+'-734');
+ const ref=JSON.parse(pin),approval=renewableConsent?consent:_readJointCashRecord734_(env,cfg,ref,'archive-day-'+stage+'-734');
  if(approval.scheduledRecoveryScope!=='EXACT_REVIEWED_EXPIRED_TARGET_734'||approval.scheduledHandler!==handler||
-    approval.date!==date||approval.action!==stage||env.now()<approval.notBefore||env.now()>=approval.expiresAt)return null;
+    approval.date!==date||(!renewableConsent&&(approval.action!==stage||env.now()<approval.notBefore))||env.now()>=approval.expiresAt)return null;
  const unavailable=()=>{throw Error('ARCHIVE_OWNER_NO_LIVE_PROVIDER');};
  const io=_ownerIndependentMarketGasIo734_(env,{session:unavailable,krxReleased:unavailable});
  const retained={readPrivateRaw:io.readPrivateRaw,hashBytes:io.hashBytes,decodeRaw:io.decodeRaw};
  const result=_runConfirmedArchivedDay734_(env,ports,port,retained,
-  {hashBytes:io.hashBytes,decodeRaw:s=>Utilities.base64Decode(s)},date,stage,{handler,event,pin,approval,budget});
+  {hashBytes:io.hashBytes,decodeRaw:s=>Utilities.base64Decode(s)},date,stage,{handler,event,pin,approval,budget,renewableConsent});
  return {outcome:result.status==='PERSISTED'?'ARCHIVE_DAY_RECOVERED_READBACK':result.status==='INPUT_COMMITTED'?
   'ARCHIVE_DAY_INPUT_COMMITTED':result.status==='ALREADY_SAVED'?'ARCHIVE_DAY_ALREADY_SAVED':'ARCHIVE_DAY_HELD',
   date,readbackVerified:result.readbackVerified===true};

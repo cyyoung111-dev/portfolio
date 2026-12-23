@@ -28,6 +28,7 @@ export function build(){
  // The standalone diagnostic has no scheduled entry or admission path.
  const owner=runtimeOwner.replace(section(runtimeOwner,'  if(scheduled!==null){','  const joint=_archiveDayJointPorts734_'),'')
   .replace(',stage,scheduled=null){',',stage){')
+  .replace(/  const execution=\(scheduled===null[^;]+;/,'  const execution=null;')
   .replace("!['preview','preflight','backup-review','publish','save'].includes(stage)","stage!=='preflight'");
  const source=`function ownerInspectArchivedClose734ReadOnly(){
  if(arguments.length)throw Error('ARCHIVE_ARGUMENTS');
