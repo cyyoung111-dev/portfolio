@@ -1219,7 +1219,7 @@ test('hourly no reviewed evaluation target is an honest wait; malformed readines
   '\nconst CONFIRMED_PORTFOLIO_HANDLER_ROLE_={runPendingTradeSnapshotRebuild:"CALCULATE_IMPACT_DATE",runDailyPortfolioClose1900:"CALCULATE_TARGET"};',c);
  const source={sourceGeneration:13,manifestSha:hash('source')},checkpoint=['epoch',1,hash('rows'),13,source.manifestSha];
  let error='CONFIRMED_PORT_READINESS_NO_TARGET',writes=0;
- const runtime={readForDevice:()=>({currentInput:source,checkpoint}),readMutationImpact:()=>({source,checkpoint,nextDate:null}),runForHandler(){writes++;}};
+ const runtime={readForDevice:()=>({currentInput:source,checkpoint}),readMutationImpact:()=>({source,checkpoint,nextDate:null}),runForDevice(){writes++;throw Error('UNEXPECTED_DEVICE_WRITE');},runForHandler(){writes++;}};
  const cfg={epoch:'epoch',release:hash('release'),identity:'fixture',triggers:{[hour]:{uid:'123',eventType:'CLOCK'},[close]:{uid:'456',eventType:'CLOCK'}}};
  const io={withExecutionLease:fn=>fn(),readControl:()=>({mode:'CONFIRMED',epoch:cfg.epoch,release:cfg.release,writesOpen:true,legacyWriteDisabled:true,activeLegacyWriters:0}),
   readOwnerCredential:()=> 'fixture',listOwnerTriggers:()=>[{uid:'123',handler:hour,eventType:'CLOCK',source:''},{uid:'456',handler:close,eventType:'CLOCK',source:''}],
