@@ -39,3 +39,30 @@ test('expired recovery GAS adapter uses real non-blocking authority lock and tru
    ...(mode==='busy'?[]:['inspect',...(mode==='pass'?['consume']:[]),'release'])]);
  }
 });
+
+test('owner control create response loss is reconciled only with unique exact existing AppData bytes',()=>{
+ const issue=new Function(read('owner-private-runtime-ports734')+';return _ownerIssueRenewalRecord734_;')();
+ const hash=s=>createHash('sha256').update(s).digest('hex');
+ const body=JSON.stringify({kind:'fence',epoch:'fixture',example:1}),sha=hash(body),name='portfolio-owner-fixture-fence-'+sha+'.json',o={kind:'fence',body,sha,name};
+ const obj={id:'fixture_record_12345',name,spaces:['appDataFolder']};
+ for(const mode of ['normal','lost','reuse','lost-none','lost-duplicate','lost-wrong-body','lost-wrong-name','lost-wrong-space','lost-bad-id','normal-wrong-id','lookup-error','bad-input','lost-read-error']){
+  let hits=mode==='reuse'?[obj]:[],creates=0,lookups=0,reads=0;
+  const env={hash,find(n){assert.equal(n,name);lookups++;if(mode==='lookup-error'&&lookups===2)throw Error('lookup');return hits;},
+   create(n,b){assert.equal(n,name);assert.equal(b,body);creates++;if(mode!=='lost-none')hits=[obj];
+    if(mode==='lost-duplicate')hits=[obj,{...obj,id:'fixture_record_67890'}];
+    if(mode==='lost-wrong-name')hits=[{...obj,name:'wrong'}];
+    if(mode==='lost-wrong-space')hits=[{...obj,spaces:['drive']}];
+    if(mode==='lost-bad-id')hits=[{...obj,id:'x'}];
+    if(mode.startsWith('lost'))throw Error('response lost');
+    return mode==='normal-wrong-id'?{id:'other_id_abcdefgh'}:obj;
+   },
+   readAppData(r){reads++;if(mode==='lost-read-error')throw Error('read');return {name:r.name,text:mode==='lost-wrong-body'?'wrong':body};}
+  };
+  const run=()=>issue(env,mode==='bad-input'?{...o,sha:'f'.repeat(64)}:o);
+  if(['normal','lost','reuse'].includes(mode)){
+   assert.deepEqual(run(),{id:obj.id,name,sha},mode);
+   assert.equal(reads,1);assert.equal(lookups,mode==='reuse'?1:2);
+  }else assert.throws(run,undefined,mode);
+  assert.equal(creates,['reuse','bad-input'].includes(mode)?0:1,mode);
+ }
+});
