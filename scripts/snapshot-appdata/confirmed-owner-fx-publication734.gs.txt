@@ -555,6 +555,15 @@ function _ownerRunScheduledKmbFxGas734_(handler,event){
   const mar=_kmbSourceContract734_('KMB_MAR_2026');
   return {outcome:rolling&&today>mar.through?'FX_METHOD_UNVERIFIED':'FX_NO_POLICY'};
  }
+ // A future policy/date may be planned before its transport is verified.
+ // This actual collector accepts ONLY the approved MAR source contract.
+ // The TWAP collector must be separately implemented and verified against
+ // provider bytes; never dispatch a MAR request under a different label.
+ if(rolling){
+  const contract=_kmbSourceContract734_(policy.provider);
+  if(!contract||policy.method!==contract.method||contract.mode!=='KMB_DATED_HTML_MAR_2026'||
+    today<contract.from||today>contract.through)return {outcome:'FX_METHOD_UNVERIFIED'};
+ }
  if(rolling&&_rollingKmbPriorUncertain734_(env,cfg,policy,today))return {outcome:'FX_RECOVERY_REQUIRED'};
  const proof=rolling?_rollingKmbDay734_(policy,today):_readDec18KmbDateProof734_(env,cfg,policy,today);
  if(!proof||proof.body.calendarStatus!=='OPEN')return {outcome:proof?'FX_CLOSED':'FX_DATE_PROOF_REQUIRED'};
