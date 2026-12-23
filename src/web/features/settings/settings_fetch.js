@@ -1560,7 +1560,7 @@ let _manualPriceRefreshInFlight = null;
 // A verified local portfolio uses the non-persistent polling path. A pending
 // restore uses only the independent server display, never a local revaluation.
 async function refreshCurrentPricesOnly() {
-  if(!_fullPortfolioUpdateInProgress&&!_manualPriceRefreshInFlight&&(!$el('quickDateInput')?.value||$el('quickDateInput').value===getDateStr(0))&&typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734({manual:true}))return true;
+  if(typeof _refreshOperatingDisplay734==='function'&&!(typeof _fullPortfolioUpdateInProgress!=='undefined'&&_fullPortfolioUpdateInProgress)&&!(typeof _manualPriceRefreshInFlight!=='undefined'&&_manualPriceRefreshInFlight)&&(!$el('quickDateInput')?.value||$el('quickDateInput').value===getDateStr(0))&&await _refreshOperatingDisplay734({manual:true}))return true;
   const btn = $el('quickPriceBtn');
   const fullBtn = $el('quickFetchBtn');
   const dateInput = $el('quickDateInput');
