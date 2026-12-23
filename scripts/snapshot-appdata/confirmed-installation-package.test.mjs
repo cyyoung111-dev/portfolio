@@ -1065,9 +1065,9 @@ test('hourly retained close replay is after joint recovery, before evaluation, a
  f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(n,e,b){assert.equal(n,hour);assert.equal(e,ev);events.push(b.preferDependency?'auth':'evaluate');return b.preferDependency?{outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:b.preferDependency,calculationExecuted:false}:{outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET',calculationExecuted:false};}});
  f.ctx._ownerExecuteJointScheduledCashGas734_=()=>{events.push('joint');return {outcome:joint};};
  f.ctx._ownerResumeRetainedCloseRaw734_=(n,e,b)=>{assert.equal(n,hour);assert.equal(e,ev);assert.equal(typeof b.mayStart,'function');events.push('retained-raw');return {outcome:raw,jobs:[{outcome:'SOURCE_ALREADY_COLLECTED'}],replays:[{outcome:badRaw?'RAW_REPLAY_UNVERIFIED':'VERIFIED_RAW_REPLAY_ONLY'}]};};
- f.ctx._ownerRefreshExistingAppDisplay734_=()=>{throw Error('NO_COPY_ON_WAIT');};
+ f.ctx._ownerRefreshExistingAppDisplay734_=()=>{events.push('display-overlay');return {outcome:'DISPLAY_COPY_UNCHANGED',date:'2026-12-22'};};
  let out=f.ctx[hour](ev);
- assert.deepEqual(events,['auth','joint','retained-raw','evaluate']);assert.equal(out.calculationExecuted,false);
+ assert.deepEqual(events,['auth','joint','retained-raw','evaluate','display-overlay']);assert.equal(out.calculationExecuted,false);
  assert.equal(out.outcome,'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET');assert.equal(out.marketSource.replays[0].outcome,'VERIFIED_RAW_REPLAY_ONLY');
  assert.equal(logs.findLast(x=>x.kind==='CONFIRMED_SCHEDULED_PHASE_SUMMARY').calculation,'AWAITING_REVIEWED_TARGET');
  events.length=0;joint='WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION';out=f.ctx[hour](ev);
@@ -1077,7 +1077,7 @@ test('hourly retained close replay is after joint recovery, before evaluation, a
  events.length=0;badRaw=false;raw='SOURCE_COLLECTION_PARTIAL_UNVERIFIED';out=f.ctx[hour](ev);
  assert.deepEqual(events,['auth','joint','retained-raw']);assert.equal(out.calculationExecuted,false);
  events.length=0;raw='SOURCE_COLLECTION_CHECKED';now=Date.parse('2026-12-24T09:00:00+09:00');out=f.ctx[hour](ev);
- assert.deepEqual(events,['auth','joint','evaluate']);
+ assert.deepEqual(events,['auth','joint','evaluate','display-overlay']);
  assert.doesNotMatch(JSON.stringify(logs),/registered-hour|NO_COPY_ON_WAIT/);
 });
 

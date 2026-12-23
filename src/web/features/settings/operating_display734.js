@@ -31,7 +31,9 @@ function _validateOperatingDisplay734(p){
  }
  const last=p.history.find(d=>d.date===p.date);
  if(!last||!['cost','value','pnl','count'].every(k=>last[k]===p.latest[k])||!['cost','value','pnl'].every((k,i)=>close(p.accountRows.reduce((n,r)=>n+r[['cost','value','pnl'][i]],0),p.latest[k])))throw Error('DISPLAY_UNVERIFIED');
- return p;
+ // An invalid optional overlay must not invalidate a verified saved snapshot.
+ let overlay=null;try{overlay=_validateCloseOverlay734_(p.closeOverlay,p.date,getDateStr(0));}catch(_){}
+ return {...p,closeOverlay:overlay};
 }
 function _operatingDisplayRows734(){
  const d=_operatingDisplay734;
@@ -52,6 +54,7 @@ function _acceptOperatingDisplay734(p,target,connection){
  _operatingDisplay734={target,connection,payload:p};
  refreshAll({preserveTabBar:true});
  _setOperatingDisplayLabels734();
+ _renderOperatingCloseOverlay734_(p);
  const badge=$el('dateBadge');if(badge){badge.textContent=p.date+' 저장 평가';badge.style.display='inline-block';badge.className='date-badge';}
  setStatusLabel('✅ '+p.date+' 운영 저장 평가 · '+p.latest.count+'종목 · 원천 저장값과 일치','ok');
 }
@@ -166,4 +169,32 @@ async function _refreshOperatingLiveQuotes734(){
   if(_operatingDisplay734===d)_renderOperatingLiveQuote734(Object.keys(quotes).length?'NH 공급자 현재가 (참고)':'NH 현재가 확인 보류 · 저장 평가 유지',Object.keys(quotes).length?quotes:null);
  })();
  _operatingLiveFlight734=run;try{await run;}finally{if(_operatingLiveFlight734===run)_operatingLiveFlight734=null;}return true;
+}
+
+// A verified close overlay is intentionally separate from valuation rows,
+// graph, persisted snapshots and the indicative NH current-price control.
+function _validateCloseOverlay734_(v,storedDate,today){
+ if(v==null)return null;
+ if(v.scope!=='VERIFIED_DOMESTIC_CLOSE_ONLY734'||v.financialWrites!==0||
+    typeof v.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v.date)||v.date<=storedDate||v.date>today||
+    !Number.isSafeInteger(v.count)||v.count<1||v.count>500||!Array.isArray(v.prices)||v.prices.length!==v.count||
+    new Set(v.prices.map(q=>q.code)).size!==v.count||v.prices.some(q=>!q||typeof q.code!=='string'||!q.code||q.code.length>24||
+     q.currency!=='KRW'||!Number.isFinite(q.price)||q.price<=0))throw Error('CLOSE_OVERLAY_UNVERIFIED');
+ return v;
+}
+function _renderOperatingCloseOverlay734_(p){
+ let panel=$el('confirmedClosePanel734');
+ if(!p.closeOverlay){if(panel)panel.remove();return;}
+ const anchor=$el('price-updated-label')||$el('quickPriceBtn');
+ if(!panel){if(!anchor)return;panel=document.createElement('div');panel.id='confirmedClosePanel734';panel.setAttribute('role','status');
+  panel.style.cssText='margin:6px 0;color:var(--muted);font-size:.85rem;overflow-wrap:anywhere';anchor.insertAdjacentElement('afterend',panel);}
+ panel.replaceChildren();
+ const lines=document.createElement('div'),v=p.closeOverlay;
+ lines.textContent='✅ '+v.date+' 확정 종가 '+v.count+'종목 · 전체 확정평가 '+p.date+' · NAV·환율 등 전체 원천 반영 전';
+ panel.append(lines);
+ const details=document.createElement('details'),summary=document.createElement('summary');
+ summary.textContent='당일 종목별 종가 확인';details.append(summary);
+ const names=new Map(p.accountRows.map(r=>[r.code,r.name]));
+ for(const q of v.prices){const row=document.createElement('div');row.textContent=(names.get(q.code)||q.code)+' ('+q.code+') · '+q.price.toLocaleString('ko-KR')+'원';details.append(row);}
+ panel.append(details);
 }

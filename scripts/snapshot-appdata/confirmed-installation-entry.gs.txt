@@ -394,7 +394,13 @@ function _confirmedInstalledTrigger_(name,e){
  const audit=(calculation,out)=>{
   // A display copy is downstream-only: never blocks, retries or authorizes a financial save.
   // Reuse the real registered clock and remaining execution budget; no new trigger.
-  if(calculation==='RETURNED'&&monitored&&mayStart(90000)&&typeof _ownerRefreshExistingAppDisplay734_==='function'){
+  // A verified close can arrive before a new financial snapshot. Refresh
+  // only the existing private display on real close-source or hourly wait
+  // paths; its adapter independently proves exact immutable close evidence.
+  const closeOverlayDue=(name==='runDailyPortfolioClose1900'&&
+   out?.marketSource?.jobs?.some(j=>['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(j.outcome)))||
+   (name==='runPendingTradeSnapshotRebuild'&&calculation==='AWAITING_REVIEWED_TARGET');
+  if((calculation==='RETURNED'||closeOverlayDue)&&monitored&&mayStart(90000)&&typeof _ownerRefreshExistingAppDisplay734_==='function'){
    try{const x=_ownerRefreshExistingAppDisplay734_();console.info(JSON.stringify({kind:'CONFIRMED_DISPLAY_COPY',outcome:x.outcome,date:x.date||'',count:x.count||0}));}
    catch(_){console.info(JSON.stringify({kind:'CONFIRMED_DISPLAY_COPY',outcome:'DISPLAY_COPY_DEFERRED'}));}
   }
