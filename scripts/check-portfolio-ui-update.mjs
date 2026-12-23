@@ -143,3 +143,9 @@ assert.match(index, /body\[data-owner-operating-read="1"\] > \.wrap \{ display:n
 assert.match(web('app/bootstrap.js'), /DOMContentLoaded[\s\S]*?PortfolioOwnerReadMode\?\.isActive\(\) === true\) return;/);
 assert.match(pricing, /function startPricePolling\(\) \{\s*if \(typeof window !== 'undefined' && window\.PortfolioOwnerReadMode\?\.isActive\(\) === true\) return;/);
 console.log('OWNER_OPERATING_READ_UI_PASS exact owner-only URL, local mode, non-interference, no legacy read/write, offline and reload');
+
+assert.match(index,/id="pwa-update-notice"/);
+assert.match(index,/controllerchange[\s\S]*?PortfolioOwnerReadMode\?\.isActive\(\) === true/);
+assert.match(index,/window\.confirm\('진행 중인 저장·동기화와 입력을 마쳤습니까\?/);
+assert.match(index,/visibilitychange[\s\S]*?reg\.update\(\)/);
+console.log('Safe PWA update signal and explicit legacy reload confirmed');
