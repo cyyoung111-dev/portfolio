@@ -24,7 +24,7 @@ assert.ok(ownerStart>=0&&ownerEnd>ownerStart,'owner mode source bounds');
 assert.equal(net.split(ownerGuard).length,4,'owner mode exact transport guards');
 const reviewedNet=(net.slice(0,ownerStart)+net.slice(ownerEnd)).replaceAll(ownerGuard,'');
 assert.equal(gitBlob(reviewedNet),'a4ef2a36c15271953376604fe699ea0b7c301da3','reviewed legacy transport source drift');
-assert.equal(gitBlob(net),'83ffc73d40767f7a4be5ececefe2400410cb4c75','reviewed owner mode transport source drift');
+assert.equal(gitBlob(net),'6e6641748348da921d3cb403419ef2531e041746','reviewed original-app transport source drift');
 const fetch=webPrice;
 assert.equal(gitBlob(candidate),manifest.candidate);
 const client=net.slice(net.indexOf('function _recordLookupPerf'),net.indexOf('function saveGsheetUrl'))

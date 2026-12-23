@@ -42,13 +42,14 @@ function _operatingDisplayRows734(){
 }
 async function _refreshOperatingDisplay734({manual=false}={}){
  const target=String(GSHEET_API_URL||'').trim(),connection=getGsheetConnectionGeneration(),token=getGsheetAccessToken();
- if(!target||!token)return false;
+ const date=$el('quickDateInput');
+ if(!target||!token||(date?.value&&date.value!==getDateStr(0)))return false;
  if(_operatingRead734?.target===target&&_operatingRead734.connection===connection)return _operatingRead734.run;
  const before=_operatingDisplay734;
  const run=(async()=>{
   try{
-   const res=await requestGsheetFormJson('getOperatingProjection734',{}, {targetUrl:target,timeoutMs:20000,retry:0,preserveError:true});
-   if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration())return false;
+   const res=await requestGsheetFormJson('getOperatingProjection734',{}, {targetUrl:target,timeoutMs:20000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
+   if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration()||(date?.value&&date.value!==getDateStr(0)))return false;
    const p=_validateOperatingDisplay734(res?.projection);
    if(before?.target===target&&before.connection===connection&&p.generation<before.payload.generation)throw Error('DISPLAY_STALE');
    _operatingDisplay734={target,connection,payload:p};
