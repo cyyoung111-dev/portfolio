@@ -890,11 +890,26 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const chosen=new Set(selected.map(x=>x.ref.sha));
  for(const r of rotation||queue){if(selected.length>=limit)break;if(!chosen.has(r.ref.sha)){selected.push(r);chosen.add(r.ref.sha);}}
  const currentVerified=new Set(),active=[];
- const captured=new Map();
- const primary=_confirmedPortableEvidencePlan734_(cfg,io.roots,{...io,pendingMarketReceipts:selected});
+ const captured=new Map(),financialReads=new Map(),financialRefs=new Set();let financialBytes=0;
+ const financialStem='portfolio-backup-'+cfg.epoch+'-';
+ const financialKey=ref=>id(ref?.id)&&typeof ref?.name==='string'&&ref.name.startsWith(financialStem)&&
+  /^[a-f0-9]{64}\.json$/.test(ref.name.slice(financialStem.length))?canonical([ref.id,ref.name]):null;
+ // The graph verifier uses historical financial archives as well as RAW objects.
+ // Retain only exact private archive reads from this cycle; no cross-run cache.
+ const cycleBackup={...backup,read:ref=>{
+  const key=financialKey(ref);if(key&&financialReads.has(key))return financialReads.get(key);
+  const file=backup.read(ref);
+  if(key&&file?.name===ref.name&&typeof file.text==='string'){
+   financialRefs.add(key);
+   if(financialBytes+file.text.length<=24000000){financialReads.set(key,file);financialBytes+=file.text.length;}
+  }
+  return file;
+ }};
+ const stage=(name,fn)=>{try{return fn();}catch(e){if(e&&typeof e==='object'){try{e.confirmedEvidenceStage734=name;}catch(_){}}throw e;}};
+ const primary=stage('ROOT_PLAN',()=>_confirmedPortableEvidencePlan734_(cfg,io.roots,{...io,pendingMarketReceipts:selected}));
  const bound=plan=>plan.objects.reduce((n,o)=>n+o.text.length,0);
- const base=_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,primary,
-  (ref,f)=>captured.set(ref.id,f),reusableObjects);
+ const base=stage('ROOT_COPY',()=>_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,cycleBackup,io,primary,
+  (ref,f)=>captured.set(ref.id,f),reusableObjects));
  active.push({plan:primary,member:{sha:base.result.manifestSha,ref:base.ref},refs:base.refs});
  let reusedExternalObjects=base.reusedObjects,sourceReadsReused=0;
  const overflowCandidates=selected.filter(r=>primary.missing.includes(r.ref.sha));
@@ -910,7 +925,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   // failed branch, mutable pointer, or source across backup cycles.
   const primaryBySha=new Map(primary.objects.map(o=>[o.ref.sha,o]));
   let reusedSourceObjects=0;
-  const extra=_confirmedPortableEvidencePlan734_(cfg,[],{...io,allowEmptyRootsForCycle:true,
+  const extra=stage('OVERFLOW_PLAN',()=>_confirmedPortableEvidencePlan734_(cfg,[],{...io,allowEmptyRootsForCycle:true,
    read:ref=>{
     const prior=primaryBySha.get(ref.sha);
     if(prior&&same(prior.ref,ref)){
@@ -919,11 +934,11 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
     }
     return io.read(ref);
    },
-   pendingMarketReceipts:overflowCandidates,evidenceCycleMaxBytes:24000000-bound(primary)});
+   pendingMarketReceipts:overflowCandidates,evidenceCycleMaxBytes:24000000-bound(primary)}));
   sourceReadsReused+=reusedSourceObjects;
   if(extra.objects.some(x=>selectedSet.has(x.ref.sha))){
-   const next=_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,extra,
-    (ref,f)=>captured.set(ref.id,f),reusableObjects);
+   const next=stage('OVERFLOW_COPY',()=>_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,cycleBackup,io,extra,
+    (ref,f)=>captured.set(ref.id,f),reusableObjects));
    active.push({plan:extra,member:{sha:next.result.manifestSha,ref:next.ref},refs:next.refs});
    reusedExternalObjects+=next.reusedObjects;
   }
@@ -936,10 +951,14 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const pack=payload=>({payload,sha:io.hash(canonical(payload))});
  // Each object is backed by an independent external readback, either fresh
  // or exact-version verified this cycle and matched to the current source SHA.
- // Manifests always use fresh external readback. No additional media GET.
- const verified=_openConfirmedPortableEvidenceSet734_(cfg,pack(initial),{read:ref=>{
-  const f=captured.get(ref.id);return f?.name===ref.name?f:null;
- }},io);
+ // Manifests always use fresh external readback. The historical financial
+ // archives validated during the write phase are separate from RAW objects.
+ // Restore only an exact previously checked archive; if the bounded cache
+ // was full, re-read that exact archive under the existing backup guard.
+ const verified=stage('SET_RESTORE',()=>_openConfirmedPortableEvidenceSet734_(cfg,pack(initial),{read:ref=>{
+  const f=captured.get(ref.id);if(f?.name===ref.name)return f;
+  const key=financialKey(ref);return key&&financialRefs.has(key)?cycleBackup.read(ref):null;
+ }},io));
  for(const sha of verified.coveredReceiptShas)currentVerified.add(sha);
  for(const e of active){
   const receipts=requiredReceipts.filter(r=>currentVerified.has(r.ref.sha)&&e.plan.objects.some(o=>same(o.ref,r.ref)));
@@ -958,10 +977,10 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const set=pack({...initial,continuation:checkpoint}),name=stem+set.sha+'.json',text=JSON.stringify(set);
  if(text.length>2000000)fail();
  io.assertStable();
- const saved=backup.createVerified(name,text);
- if(!id(saved?.ref?.id)||saved.ref.name!==name||saved.stored?.name!==name||saved.stored.text!==text)fail();
+ const saved=stage('CHECKPOINT_WRITE',()=>{const x=backup.createVerified(name,text);
+  if(!id(x?.ref?.id)||x.ref.name!==name||x.stored?.name!==name||x.stored.text!==text)fail();return x;});
  io.assertStable();
- io.publishCheckpoint({...saved.ref,sha:set.sha});
+ stage('CHECKPOINT_PUBLISH',()=>io.publishCheckpoint({...saved.ref,sha:set.sha}));
  const deferred=queue.filter(r=>!chosen.has(r.ref.sha)).map(r=>r.ref.sha);
  const unresolved=new Set([...deferred,...verified.missing]).size;
  if(typeof io.onVerified==='function')io.onVerified([...currentVerified]);
@@ -1017,7 +1036,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  // Root-only first: even if later optional copies are interrupted, this
  // exact current financial archive has an independently verified checkpoint.
  last=run(0);groups++;sourceReuseTotal+=last.sourceReadsReused;externalReuseTotal+=last.reusedExternalObjects;
- let deferredByBudget=false,failureCode=null;
+ let deferredByBudget=false,failureCode=null,failureStage=null;
  for(let i=0;i<2&&last.missingSources>0;i++){
   if(!mayStart(90000)){deferredByBudget=true;break;}
   try{
@@ -1026,13 +1045,13 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
    last=next;
   }catch(err){
    if(err?.message===budgetError)deferredByBudget=true;
-   else failureCode=_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err).failureCode;
+   else{const held=_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err);failureCode=held.failureCode;failureStage=held.stage??null;}
    break; // Never retry a partially acknowledged external write or pointer.
   }
  }
  return {...last,kind:last.missingSources||failureCode||deferredByBudget?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':last.kind,
   checkpointedGroups:groups,verifiedThisRun:newVerified.size,sourceReadsReused:sourceReuseTotal+sourceCacheHits,reusedExternalObjects:externalReuseTotal,
-  deferredByBudget, ...(failureCode?{supplementFailureCode:failureCode}:{}),automaticResumeRequired:last.missingSources>0||!!failureCode||deferredByBudget};
+  deferredByBudget, ...(failureCode?{supplementFailureCode:failureCode}:{}),...(failureStage?{supplementFailureStage:failureStage}:{}),automaticResumeRequired:last.missingSources>0||!!failureCode||deferredByBudget};
 }
 
 // Exact historical archive replay never constitutes a verified midnight lease.

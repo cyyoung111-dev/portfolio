@@ -177,6 +177,24 @@ test('offline exact Dec17 graph round-trip keeps all evidence without midnight o
  assert.ok(!get(f.evidenceRef).text.includes('coveredThrough'));
 });
 
+test('resumable root cycle restores its exact historical financial archive and publishes only a verified checkpoint',()=>{
+ const f=fixture(),c=f.ctx._confirmedInputCanonical_;let financialReads=0,checkpoint=null,published=0;
+ const backup={...f.backup,read(ref){if(ref.id===f.archiveRef.id)financialReads++;return f.backup.read(ref);},
+  createVerified(name,text){const ref=f.backup.create(name,text);return {ref,stored:f.backup.read(ref)};},verifyEvidenceVersions:()=>true};
+ const io={...f.io,pendingMarketReceipts:[],admissionLimit:0,checkpointRef:null,publishCheckpoint(ref){checkpoint=ref;published++;}};
+ const execute=()=>f.ctx._runConfirmedPortableEvidenceCycle734_(cfg,f.financial.sha,{source:nextSource},backup,io);
+ const r=execute();
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(r.externalReadback,true);assert.equal(r.missingSources,0);
+ assert.equal(financialReads,1,'write and set restore must reuse the exact byte-verified historical archive within the run');
+ assert.equal(published,1);assert.equal(checkpoint.sha,r.setSha);
+ const saved=JSON.parse(backup.read(checkpoint).text);
+ assert.equal(digest(c(saved.payload)),saved.sha);
+ assert.equal(f.ctx._openConfirmedPortableEvidenceSet734_(cfg,saved,backup,f.io).complete,true);
+ const damaged=f.archiveFiles.get(f.archiveRef.id);damaged.text+='x';
+ assert.throws(execute,/JSON|BACKUP|Unexpected/);
+ assert.equal(published,1,'a changed archive in a later run must never advance checkpoint');
+});
+
 test('fresh manual publication graph restores against immutable historical market evidence, not the expired pilot',()=>{
  const f=fixture({freshManual:true}),opened=f.read(f.manifest());
  assert.equal(opened.complete,true);

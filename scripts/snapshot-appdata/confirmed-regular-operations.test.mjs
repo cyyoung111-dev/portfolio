@@ -817,8 +817,15 @@ test('rolling joint-cash backup verifies a 12/23 midnight proof without expandin
  const noLedger=clone(v);delete noLedger.closeoutArchive.components.ledger;assert.throws(()=>verify(noLedger),/MIDNIGHT_OR_SOURCE_BINDING/);
  const badProof=clone(v);badProof.proofs.ledger.proofSha=hash('wrong');assert.throws(()=>verify(badProof),/COMPONENT_DIGEST/);
  assert.equal(externalReads,1,'invalid proofs must stop before backup read');
- for(const code of ['JOINT_CASH_BACKUP734_MIDNIGHT_OR_SOURCE_BINDING','JOINT_CASH_BACKUP734_COMPONENT_BINDING','JOINT_CASH_BACKUP734_COMPONENT_DIGEST','JOINT_CASH_BACKUP734_EXTERNAL_ARCHIVE']){
+ for(const code of ['JOINT_CASH_BACKUP734_MIDNIGHT_OR_SOURCE_BINDING','JOINT_CASH_BACKUP734_COMPONENT_BINDING','JOINT_CASH_BACKUP734_COMPONENT_DIGEST','JOINT_CASH_BACKUP734_EXTERNAL_ARCHIVE','CONFIRMED_JOINT_CLOSEOUT734_ARCHIVE_READ']){
   assert.equal(local._confirmedBackupEvidenceHeld734_('SUPPLEMENT',14,Error(code)).failureCode,code);
   assert.equal(local._confirmedBackupEvidenceHeld734_('SUPPLEMENT',14,Error(code+':private')).failureCode,'UNCLASSIFIED');
  }
+});
+
+test('backup held receipt reports only bounded stage and exact failure codes',()=>{
+ const local=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-regular-operations.gs.txt',import.meta.url),'utf8'),local);
+ const e=Error('CONFIRMED_JOINT_CLOSEOUT734_ARCHIVE_READ');e.confirmedEvidenceStage734='SET_RESTORE';
+ assert.deepEqual(clone(local._confirmedBackupEvidenceHeld734_('SUPPLEMENT',14,e)),{kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:14,phase:'SUPPLEMENT',failureCode:e.message,stage:'SET_RESTORE'});
+ const x=Error('private data never logged');x.confirmedEvidenceStage734='not allowed';assert.deepEqual(clone(local._confirmedBackupEvidenceHeld734_('SUPPLEMENT',14,x)),{kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:14,phase:'SUPPLEMENT',failureCode:'UNCLASSIFIED'});
 });
