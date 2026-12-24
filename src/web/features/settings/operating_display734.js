@@ -68,6 +68,24 @@ function _operatingDisplayRows734(){
    taxType:typeof getAcctTaxType==='function'?getAcctTaxType(r.account):'',...(usd?{usdMarketVerified:false,usdAmounts:null,usdEffects:null,usdEffectsReason:'원화 저장평가 · 통화별 분리 미확인'}:{})};
  });
 }
+// Summary-only override: authenticated, newer provisional valuation; no storage/table writes.
+function _operatingProvisionalSummary734_(){
+ const d=_operatingDisplay734;
+ if(!d||d.target!==String(GSHEET_API_URL||'').trim()||d.connection!==getGsheetConnectionGeneration())return null;
+ const q=$el('quickDateInput');if(q?.value&&q.value!==getDateStr(0))return null;
+ const p=d.payload,v=p?.closeOverlay?.provisional;
+ if(!v||v.date<=p.date)return null;
+ try{return _validateProvisionalClose734_(v,p.closeOverlay.date);}catch(_){return null;}
+}
+function _operatingPendingPositions734_(a,overlay){
+ if(!a)return [];
+ const close=new Set(overlay.prices.map(r=>r.code));
+ return a.positions.filter(r=>r.source.includes('_CARRY@')||(!close.has(r.code)&&!/^F\\d{5}$/.test(r.code)&&a.fxAsOf&&a.fxAsOf<a.date));
+}
+function _setOperatingSummaryBadge734_(p,v,previous=false){
+ const badge=$el('dateBadge');
+ if(badge){badge.textContent=(v?v.date:p.date)+(previous?' 이전 확인':'')+(v?' 잠정 평가':' 확정 평가');badge.style.display='inline-block';badge.className='date-badge'+(v?' date-badge-provisional734':'');}
+}
 function _acceptOperatingDisplay734(p,target,connection){
  if(!_operatingProjectionRoute734(target))throw Error('DISPLAY_ROUTE_UNVERIFIED');
  if(typeof _issue734LegacyReadTargets_!=='undefined')_issue734LegacyReadTargets_.add(target);
@@ -76,8 +94,9 @@ function _acceptOperatingDisplay734(p,target,connection){
  _setOperatingDisplayLabels734();
  _renderOwnerTradeLink734_();
  _renderOperatingCloseOverlay734_(p);
- const badge=$el('dateBadge');if(badge){badge.textContent=p.date+' 저장 평가';badge.style.display='inline-block';badge.className='date-badge';}
- setStatusLabel('✅ '+p.date+' 운영 저장 평가 · '+p.latest.count+'종목 · 원천 저장값과 일치','ok');
+ const provisional=typeof _verifiedOperatingPricingRows734_==='function'&&_verifiedOperatingPricingRows734_()?_operatingProvisionalSummary734_():null;
+ _setOperatingSummaryBadge734_(p,provisional);
+ setStatusLabel(provisional?'🟠 '+provisional.date+' 잠정 평가 · '+provisional.count+'종목 · 확정 저장 '+p.date:'✅ '+p.date+' 확정 평가 · '+p.latest.count+'종목 · 원천 저장값과 일치',provisional?'warn':'ok');
 }
 // Probe the existing credential on the new read-only endpoint before replacing any stored credential.
 async function _probeOperatingDisplayCredential734(token,target,connection){
@@ -103,7 +122,7 @@ async function _refreshOperatingDisplay734({manual=false}={}){
    return true;
   }catch(_){
    if(target===String(GSHEET_API_URL||'').trim()&&connection===getGsheetConnectionGeneration()&&before?.target===target&&before.connection===connection){
-    const badge=$el('dateBadge');if(badge)badge.textContent=before.payload.date+' 이전 확인 평가';
+    _setOperatingSummaryBadge734_(before.payload,_operatingProvisionalSummary734_(),true);
     setStatusLabel('⚠️ 최신 평가 재조회 실패 · 이전 확인값 표시 · 다시 조회하세요','warn');
     return true; // retain only the previously verified display; never overlay a legacy quote.
    }
@@ -271,25 +290,26 @@ function _renderOperatingCloseOverlay734_(p){
  const v=p.closeOverlay,wasOpen=panel.querySelector('.source-close-overview734')?.open===true&&panel.dataset.date===v.date;
  panel.replaceChildren();panel.dataset.date=v.date;
  const overview=document.createElement('details');overview.className='source-close-overview734';overview.open=wasOpen;
- const summaryLine=document.createElement('summary');summaryLine.textContent=v.date.slice(5)+' 확정 종가 '+v.count+'종목 · '+(v.provisional?'가마감 '+v.provisional.value.toLocaleString('ko-KR')+'원':'가마감 대기')+' · 상세';overview.append(summaryLine);panel.append(overview);
- const lines=document.createElement('div');
- lines.className='source-close-title734';lines.textContent='✅ '+v.date+' 확정 종가 '+v.count+'종목';overview.append(lines);
- const note=document.createElement('div');note.className='source-close-note734';note.textContent='확정 저장 '+p.date+' · 가마감은 별도 참고 평가';overview.append(note);
- if(v.provisional){
-  const a=v.provisional,fmt=n=>n.toLocaleString('ko-KR')+'원',pct=a.cost?(a.pnl/a.cost*100).toFixed(2)+'%':'-';
-  const estimate=document.createElement('div');estimate.className='source-close-title734';
-  estimate.textContent='가마감 '+a.date+' · '+a.count+'종목 · 평가 '+fmt(a.value);overview.append(estimate);
-  const pnl=document.createElement('div');pnl.className='source-close-note734';
-  pnl.textContent='매입 '+fmt(a.cost)+' · 손익 '+fmt(a.pnl)+' ('+pct+') · 최근 확정 NAV·환율 사용, 확정 이력 미저장';overview.append(pnl);
-  const positions=document.createElement('details'),summary2=document.createElement('summary');summary2.textContent='가마감 종목별 평가 펼치기';positions.append(summary2);
-  for(const r of a.positions){const row=document.createElement('div');row.textContent=r.name+' · '+fmt(r.value)+' · 손익 '+fmt(r.pnl)+' · '+(r.source.includes('_CARRY@')?'이전 원천 '+r.source.split('@')[1]:r.source);positions.append(row);}
-  overview.append(positions);
+ const a=v.provisional,pending=_operatingPendingPositions734_(a,v);
+ const summaryLine=document.createElement('summary');summaryLine.textContent=a?'잠정 평가 상세 · 이전 원천 '+pending.length+'종목':'잠정 평가 대기 · 확정 종가 '+v.count+'종목';overview.append(summaryLine);panel.append(overview);
+ const note=document.createElement('div');note.className='source-close-note734';note.textContent='확정 저장 '+p.date+' · 아래 종목 목록·손익 그래프는 확정 저장 기준입니다.';overview.append(note);
+ if(a){
+  const fmt=n=>n.toLocaleString('ko-KR')+'원';
+  const reason=document.createElement('div');reason.className='source-close-note734';reason.textContent='잠정 평가는 확인된 종가와 아직 확정되지 않은 원천의 최근 저장값을 반영합니다. 확정 이력 미저장.';overview.append(reason);
+  if(pending.length){
+   for(const r of pending){
+    const row=document.createElement('div');row.className='source-status-row734';
+    const name=document.createElement('span'),amount=document.createElement('span'),meta=document.createElement('span');
+    name.className='source-name734';name.textContent=r.name;
+    amount.className='source-state734';amount.textContent=fmt(r.value);
+    meta.className='source-meta734';
+    const carry=r.source.includes('_CARRY@')?((r.source.startsWith('FUND_NAV')?'NAV':'종가')+' '+r.source.split('@')[1]):'';
+    const fx=!/^F\\d{5}$/.test(r.code)&&!v.prices.some(q=>q.code===r.code)&&a.fxAsOf&&a.fxAsOf<a.date?'환율 '+a.fxAsOf:'';
+    meta.textContent='이전 원천 '+[carry,fx].filter(Boolean).join(' · ');
+    row.append(name,amount,meta);overview.append(row);
+   }
+  }else{const none=document.createElement('div');none.className='source-close-note734';none.textContent='이전 원천을 사용한 종목 없음 · 확정 저장 전까지 잠정 상태';overview.append(none);}
  }else{
-  const held=document.createElement('div');held.className='source-close-note734';held.textContent='가마감 평가 대기 · 거래·NAV·환율 등 원천 검증 필요';overview.append(held);
+  const held=document.createElement('div');held.className='source-close-note734';held.textContent='잠정 평가 대기 · 거래·NAV·환율 등 원천 검증 필요';overview.append(held);
  }
- const details=document.createElement('details'),summary=document.createElement('summary');
- summary.textContent='종목별 확정가 펼치기';details.append(summary);
- const names=new Map(p.accountRows.map(r=>[r.code,r.name]));
- for(const q of v.prices){const row=document.createElement('div');row.textContent=(names.get(q.code)||q.code)+' ('+q.code+') · '+q.price.toLocaleString('ko-KR')+'원';details.append(row);}
- overview.append(details);
 }
