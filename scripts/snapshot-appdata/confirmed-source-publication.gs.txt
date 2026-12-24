@@ -764,7 +764,18 @@ function _ownerCollectIndependentDomesticCloseGas734_(request,calendar){
   fetch(url,options){const r=UrlFetchApp.fetch(url,options);const status=r.getResponseCode();
    return {status,bytes:r.getContent(),text:r.getContentText('UTF-8')};}
  },calendar);
- return _collectIndependentDomesticClose734_(request,io);
+ return _ownerCollectDomesticCloseUsingBoundIo734_(request,io,calendar,env);
+}
+
+// Opt-in: no configured binding means the original verified collector. Once
+// a binding is configured, denial/absence of the library MUST NOT fall back
+// to the old independent bearer. Raw/NAV/KRX/replay ports are unchanged.
+function _ownerCollectDomesticCloseUsingBoundIo734_(request,io,calendar,env){
+ const raw=env.get('NH_LIBRARY_OWNER_BINDING734');
+ if(raw==null||raw==='')return _collectIndependentDomesticClose734_(request,io);
+ if(typeof _ownerNhBoundClose734_!=='function')return {outcome:'NH_SESSION_HELD',reason:'NH_OWNER_WIRE_UNBOUND',confirmed:false,sourceEvidenceVerified:false};
+ return _ownerNhBoundClose734_(request,io,calendar,raw,env.get('NH_LIBRARY_OWNER_PROOF734'),
+  typeof NhShared734==='undefined'?null:NhShared734,_collectIndependentDomesticClose734_);
 }
 
 
@@ -1197,6 +1208,9 @@ function _runIndependentScheduledSource734_(request,io){
    if(evidence)result=io.collectKofiaDisclosure(req,prior,evidence);
    else result=io.collectNav(req,prior);
   }
+  if(spec.kind==='CLOSE'&&result?.outcome==='NH_SESSION_HELD')
+   return {outcome:results.length?'SOURCE_COLLECTION_PARTIAL_UNVERIFIED':'SCHEDULED_BUDGET_DEFERRED',
+    jobs:results,failureStage:'NH_SESSION_HELD',confirmed:false,sourceEvidenceVerified:false};
   if(!result||!['SOURCE_ONLY','PARTIAL_SOURCE_ONLY','PROVIDER_UNAVAILABLE','NO_PUBLISHED_ROWS','SESSION_NOT_READY','NON_COLLECTION_DAY'].includes(result.outcome)||
      result.confirmed===true||result.sourceEvidenceVerified===true)fail('RESULT');
   const record={scope:'SOURCE_COLLECTION_ONLY',jobSha,planSha:plan.receiptSha,source,job:spec,observedAt:io.now(),
@@ -1623,7 +1637,7 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
     krxUnadjustedReviewed:job.krxUnadjustedReviewed===true,
     krxReleased:(d,now)=>d===job.targetDate&&job.krxUnadjustedReviewed===true&&/^[a-f0-9]{64}$/.test(job.krxReleaseEvidenceSha||'')&&
       Number.isSafeInteger(job.krxReleaseAt)&&Date.parse(now)>=job.krxReleaseAt};
-   return _collectIndependentDomesticClose734_(request,_ownerIndependentMarketGasIo734_(env,cal));
+   return _ownerCollectDomesticCloseUsingBoundIo734_(request,_ownerIndependentMarketGasIo734_(env,cal),cal,env);
   },
   collectNav(request,prior){return _ownerCollectIndependentNavRaw734_({...request,enforceAccessPolicy:true},prior,_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false}));},
   readKofiaDisclosure:spec=>_readKofiaHanwhaDisclosureGas734_(env,cfg,spec),

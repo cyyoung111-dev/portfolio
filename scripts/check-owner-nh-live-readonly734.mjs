@@ -106,3 +106,54 @@ test('verified current domestic closes skip redundant NH calls only after close;
  web.at=Date.parse('2026-12-24T06:40:00Z');web.payload.closeOverlay.date='2026-12-23';assert.deepEqual(calc().codes,['005930','AAPL']);
  web.payload.closeOverlay.date=web.today;web.payload.closeOverlay.financialWrites=1;assert.deepEqual(calc().codes,['005930','AAPL']);
 });
+
+test('owner master generation is exact, uses verified reference rows, no invented US exchange or quote identity',()=>{
+ const ownerSource=fs.readFileSync(new URL('./snapshot-appdata/owner-nh-operating-wire734.gs.txt',import.meta.url),'utf8');
+ const w=vm.createContext({});vm.runInContext(ownerSource,w);
+ w.H=H;w.view={scope:'CONFIRMED_STORED_DISPLAY_ONLY',generation:22,accountRows:[{code:'005930'},{code:'AAPL'},{code:'005930'},{code:'F00001'}]};
+ w.prior={inputs:{referenceData:{data:{codeRows:[['005930','D','주식','','KRW','KR'],['AAPL','US','주식','','USD','NASDAQ'],['F00001','F','펀드','','KRW','OTHER']]}}}};
+ const read=()=>JSON.parse(JSON.stringify(vm.runInContext('_ownerNhDisplayMaster734_(view,prior,H)',w)));
+ let m=read();assert.equal(m.generation,22);assert.equal(m.items.length,3);assert.equal(m.masterSha,H(JSON.stringify(m.items)));assert.equal(m.items.find(x=>x.code==='AAPL').nhIdentity,'AAPL');
+ w.prior.inputs.referenceData.data.codeRows[1][5]='';assert.equal(read(),null);
+ w.prior.inputs.referenceData.data.codeRows[1][5]='NASDAQ';w.prior.inputs.referenceData.data.codeRows.push(w.prior.inputs.referenceData.data.codeRows[0]);assert.equal(read(),null);
+});
+test('owner close connection retains raw bytes, KRX/replay ports, never falls back on busy/invalid binding, releases lease',()=>{
+ const f=libraryFixture({dynamic:true});
+ const w=vm.createContext({});vm.runInContext(fs.readFileSync(new URL('./snapshot-appdata/owner-nh-operating-wire734.gs.txt',import.meta.url),'utf8'),w);
+ w.lib={nhBeginRegular734:r=>f.broker.beginRegular(r),nhDailyClose734:r=>f.broker.dailyClose(r),nhFinishRegular734:r=>f.broker.finishRegular(r),nhPublishMaster734:r=>f.broker.publishMaster(r),nhSyncDisplayMaster734:r=>f.broker.syncDisplayMaster(r)};
+ w.raw=JSON.stringify({enabled:true,reviewed:true,consumerSha:f.ownerRequest.consumerSha});w.proof=f.ownerRequest.proof;
+ let legacy=0,other=0,calls=0;
+ w.io={post(){legacy++;throw Error('LEGACY_FORBIDDEN')},getKrx(){other++;return 'OK'},readPrivateRaw(){return 'same'}};
+ w.cal={nhUnadjustedReviewed:true};
+ w.req={date:'2026-12-24',codes:['005930']};
+ w.collect=(request,io)=>{calls++;assert.equal(io.getKrx(),'OK');assert.equal(io.readPrivateRaw(),'same');const res=io.post('/krstock/quote/v1/currentDaily',{market_cd:'KRX',iem_cd:'005930',array_cnt:'200',view_main_yn:'Y'});assert.equal(res.status,200);assert.deepEqual(Array.from(res.bytes),[123,125]);assert.equal(res.text,'{"Output_0":[]}');assert.equal(res.unadjustedVerified,true);return {outcome:'SOURCE_ONLY'};};
+ const run=()=>vm.runInContext('_ownerNhBoundClose734_(req,io,cal,raw,proof,lib,collect)',w);
+ assert.equal(run().outcome,'SOURCE_ONLY');assert.equal(calls,1);assert.equal(other,1);assert.equal(legacy,0);assert(!f.db.has('NH_LIBRARY_REGULAR_LEASE734'));
+ let l=f.begin();assert.equal(l.status,'ok');assert.equal(run().outcome,'NH_SESSION_HELD');assert.equal(calls,1);f.finish(l.leaseId);
+ w.raw='invalid';assert.equal(run().outcome,'NH_SESSION_HELD');assert.equal(calls,1);assert.equal(legacy,0);
+});
+test('display master sync verifies owner proof and binding, never touches provider, holds same-generation drift until next generation',()=>{
+ const f=libraryFixture({dynamic:true});const req={...f.ownerRequest,verified:true,generation:22,items:f.master,masterSha:H(JSON.stringify(f.master)),projectionSha:'d'.repeat(64),sourceManifestSha:'e'.repeat(64)};
+ assert.equal(f.broker.readerBinding({proof:f.reader,consumerSha:f.ownerRequest.consumerSha}).verified,true);
+ assert.equal(f.broker.readerBinding({proof:f.reader,consumerSha:'b'.repeat(64)}).verified,false);
+ assert.equal(f.broker.syncDisplayMaster({...req,proof:f.reader}).status,'held');
+ let l=f.begin();assert.equal(f.broker.syncDisplayMaster(req).status,'held');f.finish(l.leaseId);
+ assert.equal(f.broker.syncDisplayMaster(req).status,'ok');assert.equal(f.broker.syncDisplayMaster(req).unchanged,true);assert.equal(f.calls.length,0);
+ const changed=[{code:'000660',market:'KRX',currency:'KRW',type:'주식'}];
+ assert.equal(f.broker.syncDisplayMaster({...req,items:changed,masterSha:H(JSON.stringify(changed))}).reason,'NH_MASTER_DRIFT');
+ assert.equal(f.broker.capability({proof:f.reader,generation:22}).nhLiveRead,false);
+ assert.equal(f.broker.syncDisplayMaster({...req,generation:23}).status,'ok');
+ assert.equal(f.broker.capability({proof:f.reader,generation:23}).nhLiveRead,true);assert.equal(f.calls.length,0);
+});
+test('actual candidate connects both close call sites and treats busy as deferred without writing a source receipt',()=>{
+ const src=fs.readFileSync(new URL('./snapshot-appdata/confirmed-source-publication.gs.txt',import.meta.url),'utf8');
+ assert.match(src,/return _ownerCollectDomesticCloseUsingBoundIo734_\(request,io,calendar,env\)/);
+ assert.match(src,/return _ownerCollectDomesticCloseUsingBoundIo734_\(request,_ownerIndependentMarketGasIo734_\(env,cal\),cal,env\)/);
+ assert.match(src,/if\(spec.kind==='CLOSE'&&result\?\.outcome==='NH_SESSION_HELD'\)[\s\S]{0,240}failureStage:'NH_SESSION_HELD'/);
+ const owner=vm.createContext({});vm.runInContext(src,owner);let n=0;owner.collect=()=>{n++;return {outcome:'SOURCE_ONLY'}};owner.env={get:()=>null};owner.req={};owner.io={};owner.cal={};
+ vm.runInContext('_collectIndependentDomesticClose734_=collect',owner);
+ assert.equal(vm.runInContext('_ownerCollectDomesticCloseUsingBoundIo734_(req,io,cal,env)',owner).outcome,'SOURCE_ONLY');
+ owner.env={get:()=>'{bound}'};
+ assert.equal(vm.runInContext('_ownerCollectDomesticCloseUsingBoundIo734_(req,io,cal,env)',owner).outcome,'NH_SESSION_HELD');
+ assert.equal(n,1);
+});

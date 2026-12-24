@@ -164,7 +164,13 @@ function _ownerRefreshExistingAppDisplay734_(){
    view=runtime.readForExistingAppDisplay734(auth,dividend?.scope==='PER_SHARE_DISTRIBUTION_ONLY'&&dividend.available===true?dividend.rows:[]);
   }
   let overlay=null;try{overlay=_ownerReadCloseDisplayOverlay734_(p,pre,view.date);}catch(_){/* verified saved evaluation remains available */}
-  if(sameGeneration&&JSON.stringify(view.closeOverlay??null)===JSON.stringify(overlay))return {outcome:'DISPLAY_COPY_UNCHANGED',date:view.date};
+  // Master sync follows verified display capture, and may be retried on
+  // an unchanged refresh. A held NH link must never invalidate saved display.
+  const resultWithNh=(result)=>{
+   let nh=null;try{if(typeof _ownerSyncNhDisplayMasterGas734_==='function')nh=_ownerSyncNhDisplayMasterGas734_(p,pre,view);}catch(_){}
+   return nh?{...result,nhMaster:nh}:result;
+  };
+  if(sameGeneration&&JSON.stringify(view.closeOverlay??null)===JSON.stringify(overlay))return resultWithNh({outcome:'DISPLAY_COPY_UNCHANGED',date:view.date});
   view={...view};delete view.closeOverlay;if(overlay)view.closeOverlay=overlay;
   if(_confirmedInputCanonical_(runtime.inspect())!==_confirmedInputCanonical_(pre))throw Error('DISPLAY_COPY_PENDING');
   const body=JSON.stringify(view),sha=_operatingDisplayHash734_(body),prefix='v1:';
@@ -174,7 +180,7 @@ function _ownerRefreshExistingAppDisplay734_(){
     !Array.isArray(meta.permissions)||meta.permissions.length!==1||meta.permissions[0].type!=='user'||meta.permissions[0].role!=='owner')throw Error('DISPLAY_COPY_NOT_PRIVATE');
   const header=Sheets.Spreadsheets.Values.get(fileId,'Display!A1:E1').values?.[0]||[];
   if(header[0]!=='PORTFOLIO734_DISPLAY_ONLY'||header[1]===undefined)throw Error('DISPLAY_COPY_BINDING');
-  if(header[2]===sha&&Number(header[1])===view.generation)return {outcome:'DISPLAY_COPY_UNCHANGED',date:view.date,count:view.latest.count};
+  if(header[2]===sha&&Number(header[1])===view.generation)return resultWithNh({outcome:'DISPLAY_COPY_UNCHANGED',date:view.date,count:view.latest.count});
   // Sheets batchUpdate is atomic: write both payload and commit header together.
   const chunks=[];for(let i=0;i<body.length;i+=18000)chunks.push(prefix+body.slice(i,i+18000));
   if(chunks.length>120||Number(header[1])>view.generation)throw Error('DISPLAY_COPY_RANGE');
@@ -186,7 +192,7 @@ function _ownerRefreshExistingAppDisplay734_(){
   Sheets.Spreadsheets.batchUpdate({requests:[{updateCells:{range:{sheetId:sheetMeta[0].properties.sheetId,startRowIndex:0,endRowIndex:121,startColumnIndex:0,endColumnIndex:5},rows:vals.map(values=>({values})),fields:'userEnteredValue'}}]},fileId);
   const checked=Sheets.Spreadsheets.Values.get(fileId,'Display!A1:E'+(chunks.length+1)).values;
   if(checked[0][2]!==sha||_operatingDisplayHash734_(checked.slice(1).map(r=>String(r[0]).slice(3)).join(''))!==sha)throw Error('DISPLAY_COPY_READBACK');
-  return {outcome:'DISPLAY_COPY_VERIFIED',date:view.date,count:view.latest.count};
+  return resultWithNh({outcome:'DISPLAY_COPY_VERIFIED',date:view.date,count:view.latest.count});
  });
 }
 // Initial provisioning is owner/editor only. Existing owner scope, no sharing changes.

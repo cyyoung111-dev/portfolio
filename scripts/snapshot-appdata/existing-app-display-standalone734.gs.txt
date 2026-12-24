@@ -30,12 +30,18 @@ function doPost(e){
  const props=PropertiesService.getScriptProperties(),id=props.getProperty('DISPLAY_COPY_ID734');
  if(!/^[A-Za-z0-9_-]{20,180}$/.test(id||''))return _displayReadJson734_({status:'error',errorCode:'DISPLAY_NOT_READY'});
  const read=range=>Sheets.Spreadsheets.Values.get(id,range,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
- return _displayReadJson734_(_displayApi734_(e.parameters,{hash:_displayReadHash734_,tokenHash:()=>props.getProperty('DISPLAY_TOKEN_SHA734'),readHeader:()=>read('Display!A1:E1')[0]||[],readChunks:n=>read('Display!A2:A'+(n+1)).map(r=>r[0])}));
+ const io={hash:_displayReadHash734_,tokenHash:()=>props.getProperty('DISPLAY_TOKEN_SHA734'),readHeader:()=>read('Display!A1:E1')[0]||[],readChunks:n=>read('Display!A2:A'+(n+1)).map(r=>r[0])};
+ const raw=props.getProperty('NH_LIBRARY_READER_BINDING734');
+ if(raw==null||raw==='')return _displayReadJson734_(_displayApi734_(e.parameters,io));
+ // The installed library and proof are private server configuration; never
+ // accept a caller-supplied destination, consumer SHA or proof.
+ const lib=typeof NhShared734==='undefined'?null:NhShared734;
+ return _displayReadJson734_(_displayApiWithNhCandidate734_(e.parameters,{...io,..._makeNhStandaloneInstalledPorts734_(lib,raw,props.getProperty('NH_LIBRARY_READER_PROOF734'))}));
 }
 // Owner editor verification only. Does not log payload, identifier or token.
 function verifyDisplayReadService734(){const p=PropertiesService.getScriptProperties(),id=p.getProperty('DISPLAY_COPY_ID734');if(!id)throw Error('COPY_NOT_CONFIGURED');const h=Sheets.Spreadsheets.Values.get(id,'Display!A1:E1',{valueRenderOption:'UNFORMATTED_VALUE'}).values[0];console.log(JSON.stringify({readOnly:true,header:h[0]==='PORTFOLIO734_DISPLAY_ONLY',generation:h[1],date:h[4]}));}
 
-// Isolated dispatcher candidate; existing doPost intentionally unchanged.
+// Optional dispatcher; absent binding keeps existing doPost projection-only.
 // Authenticate using existing projection read and only a server-owned library
 // binding. Never expose a browser-supplied target or the reader proof.
 function _displayApiWithNhCandidate734_(p,io){
@@ -66,4 +72,35 @@ function _makeNhStandaloneLibraryPorts734_(library,readerProof,reviewed){
   typeof library?.nhLiveCapability734==='function'&&typeof library?.nhReadQuotes734==='function';
  return {bridgeVerified:()=>ready,nhCapability:generation=>ready&&library.nhLiveCapability734({proof:readerProof,generation})?.nhLiveRead===true,
   readNh:request=>ready?library.nhReadQuotes734({proof:readerProof,request}):{status:'held',reason:'NH_READ_PORT_UNBOUND',financialWrites:0,triggerChanges:0}};
+}
+
+function _makeNhStandaloneInstalledPorts734_(library,raw,proof){
+ let c=null;try{c=JSON.parse(raw);}catch(_){}
+ const valid=!!(c&&c.enabled===true&&c.reviewed===true&&/^[a-f0-9]{64}$/.test(c.consumerSha||'')&&
+  typeof proof==='string'&&proof.length>=32&&proof.length<=256&&typeof library?.nhReaderBinding734==='function');
+ const base=_makeNhStandaloneLibraryPorts734_(library,proof,valid),verified=()=>{
+  if(!valid)return false;
+  try{return library.nhReaderBinding734({proof,consumerSha:c.consumerSha})?.verified===true;}catch(_){return false;}
+ };
+ return {bridgeVerified:verified,nhCapability:g=>verified()&&base.nhCapability(g),readNh:r=>verified()?base.readNh(r):{status:'held',reason:'NH_READ_PORT_UNBOUND',financialWrites:0,triggerChanges:0}};
+}
+
+// Exact API-local request guard; private library functions are not visible.
+function _displayNhLiveRoute734_(p,io){
+ const held=reason=>({status:'held',errorCode:reason,financialWrites:0,triggerChanges:0});
+ if(!p||Object.keys(p).sort().join(',')!=='accessToken,action,codes,generation'||
+ !['accessToken','action','codes','generation'].every(k=>Array.isArray(p[k])&&p[k].length===1&&typeof p[k][0]==='string')||
+ p.action[0]!=='getOperatingLiveQuotes734'||p.accessToken[0].length<16||p.accessToken[0].length>512||p.codes[0].length>400)return held('AUTH_REQUIRED');
+ if(!io||typeof io.hash!=='function'||typeof io.tokenHash!=='function')return held('AUTH_REQUIRED');
+ const a=io.hash(p.accessToken[0]),b=io.tokenHash();if(!/^[a-f0-9]{64}$/.test(a||'')||!/^[a-f0-9]{64}$/.test(b||''))return held('AUTH_REQUIRED');
+ let d=0;for(let i=0;i<64;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);if(d)return held('AUTH_REQUIRED');
+ if(typeof io.verifiedLiveBridge!=='function'||io.verifiedLiveBridge()!==true||typeof io.ownerPrivateQuote!=='function')return held('NH_READ_PORT_UNBOUND');
+ let codes;try{codes=JSON.parse(p.codes[0]);}catch(_){return held('NH_REQUEST_UNVERIFIED');}
+ const generation=Number(p.generation[0]);if(!Array.isArray(codes)||!codes.length||codes.length>12||new Set(codes).size!==codes.length||!codes.every(c=>typeof c==='string'&&/^[A-Z0-9][A-Z0-9.\-]{0,11}$/.test(c))||!Number.isSafeInteger(generation)||generation<1)return held('NH_REQUEST_UNVERIFIED');
+ // Never forward the browser token or a user-selected URL to the NH provider.
+ const result=io.ownerPrivateQuote({scope:'OWNER_NH_INDICATIVE_READ_ONLY734',codes,generation});
+ if(!result||result.financialWrites!==0||result.triggerChanges!==0)return held('NH_BRIDGE_UNVERIFIED');
+ if(result.status!=='ok')return held(result.reason||'NH_QUOTE_HELD');
+ if(result.scope!=='NH_INDICATIVE_ONLY734'||result.generation!==generation)return held('NH_BRIDGE_UNVERIFIED');
+ return {status:'ok',scope:result.scope,generation,prices:result.prices,missing:result.missing,financialWrites:0,triggerChanges:0};
 }

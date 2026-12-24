@@ -22,3 +22,41 @@ test('isolated standalone dispatcher binds current projection before quote, omit
  assert.equal(runCandidate(req,qio).status,'ok');assert.equal(calls,1);assert.equal(captured.proof,proof);assert(!JSON.stringify(captured).includes(token));assert.equal(captured.request.generation,22);
  assert.equal(run(req,qio).errorCode,'AUTH_REQUIRED'); // production dispatcher stays unchanged
 });
+
+test('standalone installed dispatcher uses only exact consumer-bound reader proof after existing token and projection verification',()=>{
+ const standalone=fs.readFileSync(new URL('./snapshot-appdata/existing-app-display-standalone734.gs.txt',import.meta.url),'utf8');
+ const w=vm.createContext({});vm.runInContext(standalone,w);
+ const proof='fixture-reader-proof-0123456789-xyz',consumer='c'.repeat(64),data={schema:1,scope:'CONFIRMED_STORED_DISPLAY_ONLY',generation:22,date:'2026-12-22',latest:{date:'2026-12-22'},accountRows:[{code:'005930'}],positions:[],history:[]},raw=JSON.stringify(data);
+ let bindingCalls=0,quoteCalls=0;
+ w.lib={nhReaderBinding734:r=>{bindingCalls++;return {verified:r.proof===proof&&r.consumerSha===consumer};},
+  nhLiveCapability734:r=>({nhLiveRead:r.proof===proof&&r.generation===22}),
+  nhReadQuotes734:r=>{quoteCalls++;assert.equal(r.proof,proof);assert.equal('accessToken' in r.request,false);return {status:'ok',scope:'NH_INDICATIVE_ONLY734',generation:22,prices:{},missing:[],financialWrites:0,triggerChanges:0}}};
+ w.raw=JSON.stringify({enabled:true,reviewed:true,consumerSha:consumer});w.proof=proof;
+ w.io={hash:H,tokenHash:()=>H(token),readHeader:()=>['PORTFOLIO734_DISPLAY_ONLY',22,H(raw),1,data.date],readChunks:()=>['v1:'+raw]};
+ w.req={action:['getOperatingLiveQuotes734'],accessToken:['bad-token-0123456789'],codes:['["005930"]'],generation:['22']};
+ const run=()=>vm.runInContext('_displayApiWithNhCandidate734_(req,{...io,..._makeNhStandaloneInstalledPorts734_(lib,raw,proof)})',w);
+ assert.equal(run().errorCode,'AUTH_REQUIRED');assert.equal(bindingCalls,0);assert.equal(quoteCalls,0);
+ w.req.accessToken=[token];assert.equal(run().status,'ok');assert.equal(quoteCalls,1);
+ w.raw=JSON.stringify({enabled:true,reviewed:true,consumerSha:'a'.repeat(64)});assert.equal(run().errorCode,'NH_READ_PORT_UNBOUND');assert.equal(quoteCalls,1);
+});
+test('actual standalone doPost starts projection-only, then permits only installed scoped reader route with mock library',()=>{
+ const standalone=fs.readFileSync(new URL('./snapshot-appdata/existing-app-display-standalone734.gs.txt',import.meta.url),'utf8');
+ const proof='fixture-reader-proof-0123456789-xyz',consumer='c'.repeat(64);
+ const data={schema:1,scope:'CONFIRMED_STORED_DISPLAY_ONLY',generation:22,date:'2026-12-22',latest:{date:'2026-12-22'},accountRows:[{code:'005930'}],positions:[],history:[]},raw=JSON.stringify(data);
+ const values=new Map([['DISPLAY_COPY_ID734','synthetic-private-sheet-0123456789'],['DISPLAY_TOKEN_SHA734',H(token)]]);
+ let calls=0;const w=vm.createContext({
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>values.get(k)??null})},
+  Sheets:{Spreadsheets:{Values:{get:(_id,range)=>({values:range==='Display!A1:E1'?[['PORTFOLIO734_DISPLAY_ONLY',22,H(raw),1,data.date]]:[['v1:'+raw]]})}}},
+  Utilities:{DigestAlgorithm:{SHA_256:1},Charset:{UTF_8:1},computeDigest:(_a,x)=>Array.from(Buffer.from(H(x),'hex'))},
+  ContentService:{MimeType:{JSON:'JSON'},createTextOutput:text=>({setMimeType:()=>JSON.parse(text)})},
+  NhShared734:{nhReaderBinding734:r=>({verified:r.proof===proof&&r.consumerSha===consumer}),nhLiveCapability734:r=>({nhLiveRead:r.proof===proof&&r.generation===22}),
+   nhReadQuotes734:r=>{calls++;return {status:'ok',scope:'NH_INDICATIVE_ONLY734',generation:22,prices:{},missing:[],financialWrites:0,triggerChanges:0}}}
+ });
+ vm.runInContext(standalone,w);const run=p=>{w.e={queryString:'',postData:{type:'application/x-www-form-urlencoded',length:200},parameters:p};return vm.runInContext('doPost(e)',w)};
+ const saved={action:['getOperatingProjection734'],accessToken:[token]},quote={action:['getOperatingLiveQuotes734'],accessToken:[token],codes:['["005930"]'],generation:['22']};
+ assert.equal(run(saved).status,'ok');assert.equal(run(quote).errorCode,'AUTH_REQUIRED');assert.equal(calls,0);
+ values.set('NH_LIBRARY_READER_BINDING734',JSON.stringify({enabled:true,reviewed:true,consumerSha:consumer}));values.set('NH_LIBRARY_READER_PROOF734',proof);
+ assert.equal(run(saved).capabilities.nhLiveRead,true);assert.equal(run({...quote,accessToken:['invalid-token-0123456789']}).errorCode,'AUTH_REQUIRED');assert.equal(calls,0);
+ assert.equal(run(quote).status,'ok');assert.equal(calls,1);
+ assert.equal(run({...quote,codes:['["000660"]']}).errorCode,'NH_UNAUTHORIZED_SYMBOL');assert.equal(calls,1);
+});

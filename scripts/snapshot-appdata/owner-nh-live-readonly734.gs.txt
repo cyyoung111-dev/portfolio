@@ -140,7 +140,7 @@ function _displayNhLiveRoute734_(p,io){
 function _makeNhSharedLibrary734_(env){
  const held=reason=>({status:'held',reason,prices:{},financialWrites:0,triggerChanges:0});
  if(!env||['now','hash','get','put','remove','withLock','nonce','fetch','sleep'].some(k=>typeof env[k]!=='function'))throw Error('NH_LIBRARY_PORTS');
- const K={config:'NH_LIBRARY_CONFIG734',lease:'NH_LIBRARY_REGULAR_LEASE734',master:'NH_LIBRARY_HOLDINGS734',session:'NH_LIBRARY_SESSION734',rate:'NH_LIBRARY_RATE734',cool:'NH_LIBRARY_COOLDOWN734'};
+ const K={config:'NH_LIBRARY_CONFIG734',lease:'NH_LIBRARY_REGULAR_LEASE734',master:'NH_LIBRARY_HOLDINGS734',masterHold:'NH_LIBRARY_MASTER_HOLD734',session:'NH_LIBRARY_SESSION734',rate:'NH_LIBRARY_RATE734',cool:'NH_LIBRARY_COOLDOWN734'};
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  function read(k){try{return JSON.parse(env.get(k)||'null');}catch(_){return null;}}
  function save(k,v){const raw=JSON.stringify(v);env.put(k,raw);if(env.get(k)!==raw)throw Error('NH_LIBRARY_READBACK');}
@@ -204,8 +204,22 @@ function _makeNhSharedLibrary734_(env){
   }
   return out.sort((a,b)=>a.code.localeCompare(b.code));
  }
- function activeMaster(c,generation){const m=read(K.master),items=normMaster(m?.items);
-  return m&&m.consumerSha===c.consumerSha&&m.generation===generation&&items&&env.hash(JSON.stringify(items))===m.sha?{authenticated:true,pending:false,generation,items}:null;
+ function activeMaster(c,generation){const m=read(K.master),items=normMaster(m?.items),hold=read(K.masterHold);
+  return m&&m.consumerSha===c.consumerSha&&m.generation===generation&&
+   !(hold?.consumerSha===c.consumerSha&&hold.generation===generation)&&items&&env.hash(JSON.stringify(items))===m.sha?{authenticated:true,pending:false,generation,items}:null;
+ }
+ function publishMasterLocked(c,r){
+  if(!Number.isSafeInteger(r.generation)||r.generation<1||r.verified!==true)return held('NH_MASTER_HELD');
+  const items=normMaster(r.items),old=read(K.master),hold=read(K.masterHold);
+  if(!items||!hex(r.masterSha)||env.hash(JSON.stringify(items))!==r.masterSha||old?.generation>r.generation)return held('NH_MASTER_HELD');
+  if(old?.generation===r.generation&&old.sha!==r.masterSha){
+   save(K.masterHold,{consumerSha:c.consumerSha,generation:r.generation});return held('NH_MASTER_DRIFT');
+  }
+  if(hold?.consumerSha===c.consumerSha&&hold.generation===r.generation)return held('NH_MASTER_DRIFT');
+  if(old?.generation===r.generation&&old.consumerSha===c.consumerSha&&old.sha===r.masterSha)return {status:'ok',generation:r.generation,count:items.length,unchanged:true};
+  save(K.master,{generation:r.generation,consumerSha:c.consumerSha,items,sha:r.masterSha});
+  if(hold&&hold.generation<r.generation)env.remove(K.masterHold);
+  return {status:'ok',generation:r.generation,count:items.length};
  }
  // All external functions have fixed arguments, no arbitrary URL or action.
  function lock(fn,waitMs=0){try{return env.withLock(fn,waitMs)||held('NH_LIBRARY_BUSY');}catch(_){return held('NH_LIBRARY_HELD');}}
@@ -215,11 +229,14 @@ function _makeNhSharedLibrary734_(env){
    const id=env.nonce();if(typeof id!=='string'||!/^[A-Za-z0-9_-]{20,120}$/.test(id))return held('NH_LEASE_ID');
    const expiresAt=env.now()+390000;save(K.lease,{id,consumerSha:c.consumerSha,expiresAt});return {status:'ok',leaseId:id,expiresAt};
   },30000);},
-  publishMaster(r){return lock(()=>{const c=config();if(!regularLease(c,r)||!Number.isSafeInteger(r.generation)||r.generation<1||r.verified!==true)return held('NH_MASTER_HELD');
-   const items=normMaster(r.items),old=read(K.master);if(!items||!hex(r.masterSha)||env.hash(JSON.stringify(items))!==r.masterSha||old?.generation>r.generation)return held('NH_MASTER_HELD');
-   if(old?.generation===r.generation&&old.sha!==r.masterSha)return held('NH_MASTER_DRIFT');
-   save(K.master,{generation:r.generation,consumerSha:c.consumerSha,items,sha:r.masterSha});return {status:'ok',generation:r.generation,count:items.length};
+  publishMaster(r){return lock(()=>{const c=config();return regularLease(c,r)?publishMasterLocked(c,r):held('NH_MASTER_HELD');});},
+  // A verified display refresh can bind the new snapshot generation under
+  // the same lock without minting credentials or taking a provider lease.
+  syncDisplayMaster(r){return lock(()=>{const c=config();
+   if(!ownerOk(c,r)||read(K.lease)||!hex(r.projectionSha)||!hex(r.sourceManifestSha))return held('NH_MASTER_HELD');
+   return publishMasterLocked(c,r);
   });},
+  readerBinding(r){return lock(()=>{const c=config();return {status:'ok',verified:!!(c&&r?.consumerSha===c.consumerSha&&authorize(c,r.proof,false))};});},
   dailyClose(r){return lock(()=>{const c=config();if(!regularLease(c,r))return held('NH_OWNER_LEASE_REQUIRED');
    const i=r.input;if(!i||Object.keys(i).sort().join(',')!=='array_cnt,iem_cd,market_cd,view_main_yn'||i.array_cnt!=='200'||i.market_cd!=='KRX'||i.view_main_yn!=='Y'||!/^[A-Z0-9]{6}$/.test(i.iem_cd)||/^F\d{5}$/.test(i.iem_cd))return held('NH_DAILY_INPUT');
    const ports=makeSession(c);if(!ports)return held('NH_CREDENTIALS_HELD');
@@ -256,6 +273,8 @@ function _nhSharedLibraryGas734_(){
 // bearer return. Regular and reader proofs are different private properties.
 function nhBeginRegular734(r){return _nhSharedLibraryGas734_().beginRegular(r);}
 function nhPublishMaster734(r){return _nhSharedLibraryGas734_().publishMaster(r);}
+function nhSyncDisplayMaster734(r){return _nhSharedLibraryGas734_().syncDisplayMaster(r);}
+function nhReaderBinding734(r){return _nhSharedLibraryGas734_().readerBinding(r);}
 function nhDailyClose734(r){return _nhSharedLibraryGas734_().dailyClose(r);}
 function nhFinishRegular734(r){return _nhSharedLibraryGas734_().finishRegular(r);}
 function nhLiveCapability734(r){return _nhSharedLibraryGas734_().capability(r);}
