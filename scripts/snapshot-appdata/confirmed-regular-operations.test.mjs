@@ -829,3 +829,75 @@ test('backup held receipt reports only bounded stage and exact failure codes',()
  assert.deepEqual(clone(local._confirmedBackupEvidenceHeld734_('SUPPLEMENT',14,e)),{kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:14,phase:'SUPPLEMENT',failureCode:e.message,stage:'SET_RESTORE'});
  const x=Error('private data never logged');x.confirmedEvidenceStage734='not allowed';assert.deepEqual(clone(local._confirmedBackupEvidenceHeld734_('SUPPLEMENT',14,x)),{kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration:14,phase:'SUPPLEMENT',failureCode:'UNCLASSIFIED'});
 });
+
+test('scheduled 27 distinct receipts and 72 mandatory objects converge without repeating validated external roots',()=>{
+ const f=cycleFixture(),inventory=Array.from({length:27},(_,i)=>f.add(7000+i,1));
+ f.io.roots.push(...Array.from({length:65},(_,i)=>f.put('dividend-history',{rows:[[i]]}))); // 52/38 fixture baseline uses seven roots
+ f.io.pendingMarketReceipts=inventory;
+ let first=null,last=null,previous=0;const history=[];
+ const writes=[],create=f.versioned.createVerified;
+ f.versioned.createVerified=(name,text)=>{writes.push(name);return create(name,text);};
+ for(let day=0;day<12;day++){
+  writes.length=0;const r=f.budgetRun({archive:'scheduled-'+day});
+  if(!first)first=r;
+  assert.ok(r.durablyArchivedReceipts>=previous,'durable coverage is monotonic with unchanged source and valid versions');previous=r.durablyArchivedReceipts;
+  assert.equal(r.inventoryReceipts,27);assert.equal(r.unbackedReceipts,r.missingSources);assert.equal(r.revalidationDue,0);
+  assert.equal(r.rootObjects,72);assert.equal(r.rootCapacityRemaining,16);assert.equal(r.rootMissingSources,0);
+  history.push({day:day+1,archived:r.durablyArchivedReceipts,missing:r.missingSources,versionsDue:r.revalidationDue});
+  last=r;if(r.kind==='CONFIRMED_PORTABLE_EVIDENCE_VERIFIED')break;
+ }
+ assert.ok(last.verifiedThisRun>0);assert.equal(last.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(last.durablyArchivedReceipts,27);assert.equal(last.missingSources,0);
+ assert.equal(last.automaticResumeRequired,false);
+ const rootWrites=writes.filter(n=>n.includes('-object-'));assert.ok(rootWrites.length<72,'validated mandatory root is not recopied at every new archive');
+ const lastSet=JSON.parse(f.store.read(f.checkpoint()).text);assert.ok(lastSet.payload.continuation.proofIndex.groups.length>=13);
+ assert.ok(lastSet.payload.continuation.proofIndex.root);
+ const all=JSON.stringify(lastSet.payload.continuation.proofIndex),legacy=JSON.stringify(lastSet.payload.continuation.witnesses);
+ assert.ok(all.length<legacy.length,'shared root file references in compact index are deduplicated');
+ console.log('RAW_27_CONVERGENCE',JSON.stringify(history));
+ let late=f.budgetRun({archive:'budget-limited',nowFn:()=>220000});
+ assert.equal(late.missingSources,0);assert.equal(late.durablyArchivedReceipts,27);assert.ok(late.revalidationDue>0);
+ assert.equal(late.coverageState,'ARCHIVED_REVALIDATION_PENDING');assert.equal(late.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(late.automaticResumeRequired,true);
+ const end=f.budgetRun({archive:'next full budget'});assert.equal(end.missingSources,0);assert.equal(end.revalidationDue,0);assert.equal(end.verifiedThisRun,0);assert.equal(end.automaticResumeRequired,false);
+});
+
+test('proof index outgrows legacy sixteen groups without losing any of seventy archived receipts',()=>{
+ const f=cycleFixture();f.io.pendingMarketReceipts=Array.from({length:70},(_,i)=>f.add(7200+i,1));let r;
+ for(let i=0;i<25;i++){r=f.budgetRun({archive:'large-'+i});if(r.kind==='CONFIRMED_PORTABLE_EVIDENCE_VERIFIED')break;}
+ assert.equal(r.durablyArchivedReceipts,70);assert.equal(r.missingSources,0);assert.equal(r.revalidationDue,0);assert.equal(r.automaticResumeRequired,false);
+ assert.ok(r.proofGroups>16);assert.ok(r.indexBytes<2000000);const set=JSON.parse(f.store.read(f.checkpoint()).text);
+ assert.equal(set.payload.continuation.witnesses.length,16);assert.equal(set.payload.continuation.proofIndex.groups.length,r.proofGroups);
+ const next=f.budgetRun({archive:'next seventy'});assert.equal(next.verifiedThisRun,0);assert.equal(next.missingSources,0);assert.equal(next.revalidationDue,0);
+ // The current receipt population may be much larger than the bounded seen cursor.
+ f.io.pendingMarketReceipts.push(...Array.from({length:281},(_,i)=>f.add(8000+i,1)));
+ const more=f.budgetRun({archive:'351'});assert.equal(more.inventoryReceipts,351);assert.ok(more.durablyArchivedReceipts>=70);
+ assert.equal(more.missingSources,351-more.durablyArchivedReceipts);assert.ok(more.indexBytes<2000000);
+});
+
+test('current version drift requeues exact receipt and an uncertain write never claims backup complete',()=>{
+ const f=cycleFixture(),item=f.add(9100,1);f.io.pendingMarketReceipts=[item];assert.equal(f.budgetRun().missingSources,0);
+ const prior=f.checkpoint(),set=JSON.parse(f.store.read(prior).text).payload,idx=set.continuation.proofIndex;
+ const changed=idx.files.find(x=>x.ref.name.endsWith(item.ref.sha+'.json'));assert.ok(changed);f.versions.set(changed.ref.id,'2');
+ const create=f.versioned.createVerified;f.versioned.createVerified=(name,text)=>{if(name===changed.ref.name)throw Error('CONFIRMED_BACKUP_FILE_UNVERIFIED');return create(name,text);};
+ const held=f.budgetRun({archive:'changed'});assert.equal(held.durablyArchivedReceipts,0);assert.equal(held.missingSources,1);assert.equal(held.supplementFailureCode,'CONFIRMED_BACKUP_FILE_UNVERIFIED');assert.equal(held.automaticResumeRequired,true);
+ f.versioned.createVerified=create;
+ const resumed=f.budgetRun({archive:'resumed'});assert.equal(resumed.durablyArchivedReceipts,1);assert.equal(resumed.missingSources,0);assert.equal(resumed.revalidationDue,0);
+});
+
+test('first production empty receipt inventory still uses the budgeted root checkpoint path',()=>{
+ const src=readFileSync(new URL('./confirmed-regular-operations.gs.txt',import.meta.url),'utf8');let called=0;
+ const h={head:{revision:34},source:{sourceGeneration:13,manifestSha:hash('source')},snapshotGeneration:22,pending:false};
+ const sc=vm.createContext({_confirmedInputCanonical_:JSON.stringify,_confirmExistingSnapshotTrigger_:()=>{},_saveConfirmedPortableBackup_:(_a,_s,head)=>({head,archiveSha:hash('core'),backupReadback:true,restoreReadOnly:true}),
+ _runConfirmedPortableEvidenceBudgetedCycle734_:(_cfg,_sha,_h,_s,io)=>{called++;assert.equal(io.pendingMarketReceipts.length,0);assert.equal(io.checkpointRef,null);return {kind:'root'};},
+ _saveConfirmedPortableEvidence734_:()=>{throw Error('legacy must not bypass the root checkpoint');},console:{log(){}}});vm.runInContext(src,sc);
+ const io={withVerifiedReadFence:f=>f(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true}),readBackupPolicy:()=>({seed:{}}),openExternalBackup:()=>({verifyEvidenceVersions:()=>true}),
+ readBackupEvidenceCapture:()=>({roots:[{}],pendingMarketReceipts:[],checkpointRef:null,publishCheckpoint:()=>{}}),hash,now:()=>1000};
+ assert.equal(sc._runConfirmedScheduledBackup_({},io,{inspect:()=>h},{}).kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');assert.equal(called,1);
+});
+
+test('empty receipt inventory reuses verified root-only evidence across natural backup cycles',()=>{
+ const f=cycleFixture();f.io.pendingMarketReceipts=[];const first=f.budgetRun();assert.equal(first.missingSources,0);assert.equal(first.inventoryReceipts,0);assert.equal(first.automaticResumeRequired,false);
+ const old=JSON.parse(f.store.read(f.checkpoint()).text).payload.continuation.proofIndex;assert.ok(old.root);assert.equal(old.groups.length,0);
+ const writes=[],create=f.versioned.createVerified;f.versioned.createVerified=(name,text)=>{writes.push(name);return create(name,text);};
+ const next=f.budgetRun({archive:'new finance'});assert.equal(next.missingSources,0);assert.equal(next.revalidationDue,0);assert.equal(next.reusedExternalObjects,next.rootObjects);assert.equal(writes.filter(n=>n.includes('-object-')).length,0);
+ const malformed=clone(old);malformed.root.fileIndexes[0]=malformed.files.length;assert.throws(()=>ctx._confirmedEvidenceProofIndex734_(f.cfg,malformed),/INDEX_FORMAT/);
+});
