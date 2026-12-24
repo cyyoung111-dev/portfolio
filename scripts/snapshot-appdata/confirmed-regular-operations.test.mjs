@@ -790,3 +790,35 @@ test('production scheduled backup passes elapsed budget and a new verified captu
  assert.equal(result.kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');assert.equal(financial,1);assert.equal(budgeted,1);
  assert.equal(logs[1].kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');
 });
+
+test('rolling joint-cash backup verifies a 12/23 midnight proof without expanding legacy date or source authority',()=>{
+ const local=vm.createContext({});
+ vm.runInContext(['confirmed-input-manifest','confirmed-portable-backup','confirmed-regular-operations'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),local);
+ const c=local._confirmedInputCanonical_,cfg={epoch:'fixture-evidence',projectId:'fixture-project',cloudAppId:'fixture-cloud',packageSha:hash('package')};
+ const date='2026-12-23',source={sourceGeneration:13,manifestSha:hash('source')},sha=hash('archive'),controlSha=hash('control'),proofSha=hash('continuity');
+ const archiveRef={id:'fixture-archive-id',sha,name:'portfolio-backup-'+cfg.epoch+'-'+sha+'.json'},policySha=hash('policy');
+ const policyRef={id:'fixture-policy-id',sha:policySha,name:'portfolio-owner-'+cfg.epoch+'-joint-year-end-policy-734-'+policySha+'.json'};
+ const keys=['fundUnits','ledger','referenceData'],components=Object.fromEntries(keys.map(k=>[k,{sha:hash(k),asOf:date}]));
+ const midnight=Date.parse(date+'T00:00:00+09:00')+86400000;
+ const proofs=Object.fromEntries(keys.map(kind=>[kind,{kind,date,status:'UNCHANGED_VERIFIED',refs:[archiveRef],proofSha:hash(c({kind,date,source,refs:[archiveRef],continuitySha:proofSha}))}]));
+ const v={kind:'joint-cash-evidence-734',date,source,controlSha,draftSha:hash('draft'),rollingPolicy:true,policyRef,proofs,
+  closeoutArchive:{date,capturedAt:midnight-5400000,archiveRef,inputObjectSha:hash('input'),source,components},
+  continuity:{date,verified:true,proofSha,archiveSha:sha,controlSha,source,coveredThrough:midnight+1000}};
+ let externalReads=0;local._verifyJointCloseoutArchive734_=(_cfg,x,_backup,_hash,_prior,d,scheduled)=>{
+  externalReads++;assert.equal(d,date);assert.equal(scheduled,true);assert.deepEqual(clone(x.expectedSource),source);assert.deepEqual(clone(x.components),components);
+  return {archiveSha:sha,source};};
+ const verify=x=>local._verifyJointCashBackupCloseout734_(cfg,x,{read(){throw Error('fixture must use independent archive verifier');}},hash);
+ assert.equal(verify(v).date,date);assert.equal(externalReads,1);
+ const legacy=clone(v);delete legacy.draftSha;delete legacy.rollingPolicy;
+ assert.throws(()=>verify(legacy),/MIDNIGHT_OR_SOURCE_BINDING/);
+ const wrong=clone(v);wrong.continuity.source.sourceGeneration=12;assert.throws(()=>verify(wrong),/MIDNIGHT_OR_SOURCE_BINDING/);
+ const early=clone(v);early.continuity.coveredThrough=midnight-1;assert.throws(()=>verify(early),/MIDNIGHT_OR_SOURCE_BINDING/);
+ const invalid=clone(v);invalid.date='2026-12-32';assert.throws(()=>verify(invalid),/MIDNIGHT_OR_SOURCE_BINDING/);
+ const noLedger=clone(v);delete noLedger.closeoutArchive.components.ledger;assert.throws(()=>verify(noLedger),/MIDNIGHT_OR_SOURCE_BINDING/);
+ const badProof=clone(v);badProof.proofs.ledger.proofSha=hash('wrong');assert.throws(()=>verify(badProof),/COMPONENT_DIGEST/);
+ assert.equal(externalReads,1,'invalid proofs must stop before backup read');
+ for(const code of ['JOINT_CASH_BACKUP734_MIDNIGHT_OR_SOURCE_BINDING','JOINT_CASH_BACKUP734_COMPONENT_BINDING','JOINT_CASH_BACKUP734_COMPONENT_DIGEST','JOINT_CASH_BACKUP734_EXTERNAL_ARCHIVE']){
+  assert.equal(local._confirmedBackupEvidenceHeld734_('SUPPLEMENT',14,Error(code)).failureCode,code);
+  assert.equal(local._confirmedBackupEvidenceHeld734_('SUPPLEMENT',14,Error(code+':private')).failureCode,'UNCLASSIFIED');
+ }
+});
