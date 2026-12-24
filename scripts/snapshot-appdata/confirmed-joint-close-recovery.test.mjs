@@ -574,3 +574,46 @@ test('rolling successor backup traverses exact reviewed plan and FX policy refer
  assert.throws(()=>ctx._confirmedBackupApprovalEdges734_(cfg,'joint-year-end-policy-734',{...policy,planShas:[hash('bad')]}),/APPROVAL_GRAPH|EVIDENCE_REFERENCE/);
  assert.throws(()=>ctx._confirmedBackupApprovalEdges734_(cfg,'joint-year-end-policy-734',{...policy,draft:{...draft,calendarDays:[]}}),/JOINT_ROLLING_CALENDAR/);
 });
+
+test('historical snapshot reads allow only the exact committed-but-unevaluated predecessor transition',()=>{
+ const v=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ v._confirmedInputCanonical_=JSON.stringify;
+ v._verifyIndependentSnapshotRows_=rows=>rows;
+ const date='2026-12-23',today='2026-12-24',root='confirmed_install_'+cfg.epoch+'_joint_market734_';
+ const oldSource={sourceGeneration:13,manifestSha:hash('gen13')},newSource={sourceGeneration:14,manifestSha:hash('gen14')};
+ const before={pending:false,source:newSource};
+ const rows=[['2026-12-17','a'],['2026-12-18','a'],['2026-12-21','a'],['2026-12-22','a']];
+ const snapshot={source:oldSource,rows,journal:[{dates:['2026-12-22']}],digest:hash(JSON.stringify(rows))};
+ const i={date,expectedSource:oldSource,nextSource:newSource,reviewSha:hash('review'),policySha:hash('policy'),
+  evidenceSha:hash('evidence'),controlSha:hash('control'),impacts:[{date,rowsSha:hash('evaluated')}]};
+ i.reviewRef=ref('publication-review',i.reviewSha);
+ const entry={state:'PERSISTED',intent:i,publicationSha:hash('original envelope')};
+ const review={policyApproval:{date,policyRef:{sha:i.policySha},jointEvidenceRef:{sha:i.evidenceSha},controlSha:i.controlSha,
+  expectedSource:oldSource,nextSource:newSource,impactSha:hash(JSON.stringify(i.impacts))}};
+ let stored=JSON.stringify(entry),extra=null,verified=true,reads=0,mutate=false;
+ const env={hash,get:k=>k===root+date?stored:k===root+'2026-12-21'?extra:null};
+ v._readJointCashRecord734_=()=>review;v._verifyJointCashRecord734_=()=>verified;
+ const impact={sourceReviewSha:i.reviewSha,source:newSource,dates:[date],publicationSha:hash('renewed envelope')};
+ const run=(b=before,s=snapshot,p=impact)=>v._verifiedJointHistorySnapshotTransition734_(env,cfg,b,s,today,()=>{
+  reads++;if(mutate)stored=null;return p;
+ });
+ assert.equal(run(),true); // no re-publish despite renewal hash change
+ stored=JSON.stringify({...entry,state:'STARTED',publicationSha:undefined});assert.equal(run(),true);
+ stored=JSON.stringify(entry);
+ assert.equal(run({...before,pending:true}),false);
+ assert.equal(run(before,{...snapshot,digest:hash('tampered')}),false);
+ assert.equal(run(before,{...snapshot,source:{...oldSource,sourceGeneration:12}}),false);
+ assert.equal(run(before,{...snapshot,source:{...oldSource,manifestSha:hash('unrelated')}}),false);
+ const later=rows.concat([[date,'a']]);
+ assert.equal(run(before,{...snapshot,rows:later,digest:hash(JSON.stringify(later))}),false);
+ assert.equal(run(before,{...snapshot,journal:[{dates:[date]}]}),false);
+ for(const bad of [{sourceReviewSha:hash('other')},{source:oldSource},{dates:['2026-12-22']},{publicationSha:'invalid'}])
+  assert.equal(run(before,snapshot,{...impact,...bad}),false);
+ verified=false;assert.equal(run(),false);verified=true;
+ stored=JSON.stringify({...entry,publicationSha:'invalid'});assert.equal(run(),false);
+ stored=JSON.stringify(entry);extra=JSON.stringify(entry);assert.equal(run(),false);extra=null;
+ stored=null;assert.equal(run(),false);stored=JSON.stringify(entry);
+ mutate=true;assert.equal(run(),false);
+ assert.ok(reads>=6);
+});

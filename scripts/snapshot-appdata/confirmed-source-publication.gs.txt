@@ -6183,6 +6183,39 @@ function _ownerIssueExactDec17RecoveryPolicyGas734_(approval){
  });
 }
 
+// Historical terminal inspection is read-only; after an exact joint input
+// commit, the last saved snapshot legitimately names the predecessor source.
+// Accept that one transition only with the immutable journal/review/impact,
+// never as an admission to create another publication or to rewrite history.
+function _verifiedJointHistorySnapshotTransition734_(env,cfg,before,snapshot,today,readImpact){
+ const c=_confirmedInputCanonical_,same=(a,b)=>a!=null&&b!=null&&c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const source=before?.source,prior=snapshot?.source,root='confirmed_install_'+cfg.epoch+'_joint_market734_';
+ if(before?.pending!==false||!hex(source?.manifestSha)||!hex(prior?.manifestSha)||
+    !Number.isSafeInteger(prior.sourceGeneration)||source.sourceGeneration!==prior.sourceGeneration+1||
+    !Array.isArray(snapshot.rows)||!Array.isArray(snapshot.journal)||
+    snapshot.digest!==env.hash(JSON.stringify(_verifyIndependentSnapshotRows_(snapshot.rows))))return false;
+ const candidates=_jointOutstandingCashDates734_(env,cfg,today).map(date=>{
+  const key=root+date,raw=env.get(key),entry=JSON.parse(raw||'null'),i=entry?.intent;
+  return {date,key,raw,entry,i};
+ }).filter(({entry,i})=>['STARTED','PERSISTED'].includes(entry?.state)&&same(i?.expectedSource,prior)&&same(i?.nextSource,source));
+ if(candidates.length!==1)return false;
+ const {date,key,raw,entry,i}=candidates[0];
+ if(i.date!==date||!hex(i.reviewSha)||i.reviewRef?.sha!==i.reviewSha||!hex(i.controlSha)||!hex(i.policySha)||
+    !hex(i.evidenceSha)||i.impacts?.length!==1||i.impacts[0].date!==date||!hex(i.impacts[0].rowsSha)||
+    snapshot.rows.some(r=>r[0]>=date)||snapshot.journal.some(j=>Array.isArray(j.dates)&&j.dates.some(d=>d>=date)))return false;
+ const review=_readJointCashRecord734_(env,cfg,i.reviewRef,'publication-review'),p=review.policyApproval;
+ if(p?.date!==date||p?.policyRef?.sha!==i.policySha||p?.jointEvidenceRef?.sha!==i.evidenceSha||
+    p?.controlSha!==i.controlSha||!same(p?.expectedSource,prior)||!same(p?.nextSource,source)||
+    p?.impactSha!==env.hash(c(i.impacts))||!_verifyJointCashRecord734_(env,cfg,review,false))return false;
+ const impact=readImpact(source);
+ // A control renewal can issue a new envelope for the same immutable
+ // review and committed source; the existing runner records both hashes.
+ if(!impact||impact.sourceReviewSha!==i.reviewSha||!same(impact.source,source)||
+    !same(impact.dates,[date])||!hex(impact.publicationSha)||
+    (entry.state==='PERSISTED'&&!hex(entry.publicationSha)))return false;
+ return env.get(key)===raw;
+}
+
 function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null){
  const recovery=handler==='runPendingTradeSnapshotRebuild',direct=manual?.scope==='OWNER_EXACT_DEC17_ARCHIVE_REPLAY_734';
  if(!recovery&&handler!=='runPortfolioMorningKrxBackfill0845')return null;
@@ -6205,7 +6238,14 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
      if(ctl.ownerVerified!==true||!ctl.routeActive||!ctl.newWritersOpen||!ctl.legacyExcluded||a.inspect().pending!==false)throw Error('JOINT_CASH_CLOCK_FENCE');
      _confirmExistingSnapshotTrigger_(cfg,event,handler,{listOwnerTriggers:ports.operatingIo.listOwnerTriggers,now:ports.operatingIo.now,hash:ports.operatingIo.hash,runNonce:ports.operatingIo.runNonce});
      const before=a.inspect(),snapshot=a.io.lock(()=>a.io.readState());
-     if(before.pending!==false||!same(snapshot.source,before.source)||!same(a.inspect(),before))throw Error('JOINT_CASH_SNAPSHOT_DRIFT');
+     // Only the historical read fence permits an exact committed predecessor.
+     // The downstream recovery runner independently re-verifies commit/impact
+     // and admits evaluation; a mismatch never qualifies a new publication.
+     const aligned=same(snapshot.source,before.source);
+     if(before.pending!==false||(!aligned&&(manual||
+        !_verifiedJointHistorySnapshotTransition734_(env,cfg,before,snapshot,today,
+          source=>ports.operatingIo.readPublishedImpact(source,true))))||
+        !same(a.inspect(),before))throw Error('JOINT_CASH_SNAPSHOT_DRIFT');
      return snapshot;
     });
    }
