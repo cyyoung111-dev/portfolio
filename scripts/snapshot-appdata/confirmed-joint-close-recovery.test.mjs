@@ -617,3 +617,123 @@ test('historical snapshot reads allow only the exact committed-but-unevaluated p
  mutate=true;assert.equal(run(),false);
  assert.ok(reads>=6);
 });
+
+test('scheduled pre-commit claim resumes only with exact witness, bounded retry and no duplicate publication',()=>{
+ const v=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ v._confirmedInputCanonical_=JSON.stringify;
+ const d='2026-12-24',r=hash('rows'),j={date:d,policySha:hash('policy'),reviewSha:hash('review'),controlSha:hash('control'),
+  evidenceSha:hash('evidence'),expectedSource:source,nextSource:next,impacts:[{date:d,rowsSha:r}]};
+ const basis={authoritySha:hash('exact whole input/snapshot head')};
+ const f=(mode='RESTAGED',opts={})=>{
+  let journal=opts.legacy?{state:'STARTED',intent:j}:{state:'STARTED',intent:j,claimBasis:basis};
+  if(opts.fresh)journal=null;
+  let active=opts.committed?next:source,writeCount=0,calcs=0,proofs=0,currentReview=j;
+  const io={readJournal:()=>journal,writeJournal:x=>{journal=structuredClone(x);},now:()=>now,
+   inspect:()=>({source:active,pending:!!opts.pending,singleWriter:true,controlSha:mode==='RESTAGED'?hash('new lease'):j.controlSha}),
+   inspectCommit:x=>active===next?{verified:true,source:next,reviewSha:x.reviewSha,publicationSha:hash('pub'),dates:[d]}:null,
+   verifyAdmission:()=>!opts.denied,
+   captureClaimBasis:()=>opts.drift?{authoritySha:hash('changed head')}:opts.noBasis?null:basis,
+   prepareUncommittedResume:()=>{proofs++;if(opts.noPolicy)return null;if(opts.defer)return {deferred:true};
+    return {mode,intent:mode==='LINKED'?j:{...j,reviewSha:hash('new reviewed envelope'),controlSha:hash('new lease'),
+     ...(opts.changed?{nextSource:{...next,manifestSha:hash('wrong next')}}:{})}};},
+   publish(x,m){writeCount++;currentReview=x;if(opts.fail)throw Error('PRE_COMMIT_INTERRUPTION');active=next;},
+   readImpact:()=>({verified:true,source:next,publicationSha:hash('pub'),checks:[{date:d,state:calcs?'VERIFIED':'PENDING',rowsSha:r}]}),
+   evaluate:()=>{calcs++;},budget:{scheduled:!opts.manual,mayStart:ms=>!opts.low||ms<240000}};
+  const run=(intent=null)=>v._runJointScheduledOutcome734_(d,intent,io);
+  return {run,stats:()=>({journal,writeCount,calcs,proofs,currentReview})};
+ };
+ for(const mode of ['RESTAGED','LINKED']){
+  const x=f(mode);assert.equal(x.run().outcome,'PERSISTED_EVALUATION_REQUIRED');
+  assert.equal(x.stats().journal.resumeCount,1);assert.equal(x.stats().journal.resumeMode,mode);
+  assert.equal(x.stats().journal.resumedFromIntent.reviewSha,j.reviewSha);
+  assert.equal(x.run().outcome,'VERIFIED_READBACK');assert.equal(x.run().outcome,'ALREADY_VERIFIED');
+  assert.equal(x.stats().writeCount,1);assert.equal(x.stats().calcs,1);assert.equal(x.stats().proofs,1);
+ }
+ const after=f('RESTAGED',{committed:true});
+ assert.equal(after.run().outcome,'VERIFIED_READBACK');assert.equal(after.stats().writeCount,0);assert.equal(after.stats().proofs,0);
+ for(const opts of [{legacy:true},{drift:true},{noPolicy:true},{denied:true},{changed:true},{manual:true}]){
+  const x=f('RESTAGED',opts);
+  assert.equal(x.run().outcome,'WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION');
+  assert.equal(x.stats().journal.state,'STARTED');assert.equal(x.stats().writeCount,0);
+  if(opts.legacy||opts.drift||opts.manual)assert.equal(x.stats().proofs,0);
+ }
+ for(const [opts,phase] of [[{low:true},'JOINT_UNCOMMITTED_RESUME_PROOF'],[{defer:true},'JOINT_REVIEW']]){
+  const x=f('RESTAGED',opts);assert.equal(x.run().phase,phase);assert.equal(x.stats().writeCount,0);assert.equal(x.stats().journal.resumeCount,undefined);
+ }
+ const failed=f('RESTAGED',{fail:true});assert.throws(failed.run,/PRE_COMMIT_INTERRUPTION/);
+ assert.equal(failed.run().outcome,'WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION');assert.equal(failed.stats().writeCount,1);
+ const pending=f('RESTAGED',{pending:true});assert.throws(pending.run,/FENCE/);assert.equal(pending.stats().writeCount,0);
+ const fresh=f('LINKED',{fresh:true,fail:true});assert.throws(()=>fresh.run(j),/PRE_COMMIT_INTERRUPTION/);
+ assert.deepEqual(fresh.stats().journal.claimBasis,basis);
+ const noBasis=f('LINKED',{fresh:true,noBasis:true});assert.equal(noBasis.run(j).outcome,'ADMISSION_HELD_NO_WRITE');assert.equal(noBasis.stats().writeCount,0);
+});
+
+test('real scheduled entry rechecks active review, exact predecessor and link before uncommitted resume',()=>{
+ const now=Date.parse('2026-12-25T00:00:00Z'),d='2026-12-24',root='confirmed_install_'+cfg.epoch+'_',key=root+'joint_market734_'+d,controlKey=root+'control_ref';
+ const fixture=(mode,opts={})=>{
+  const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+  v._confirmedInputCanonical_=JSON.stringify;
+  const policyRef=ref('joint-year-end-policy-734',hash('policy')),oldRef=ref('publication-review',hash('review')),
+   evidenceRef=ref('joint-cash-evidence-734',hash('evidence')),ctl=ref('control',hash('renewed control')),pub=ref('publication',hash('pub'));
+  const rows=[[d,'synthetic']],impacts=[{date:d,rowsSha:hash(JSON.stringify(rows))}],proofs={closingPrices:{sha:hash('raw')}},data={synthetic:1},evidence={synthetic:'verified'},sourceObservation={fx:{rawSha:hash('fx')}};
+  const j={date:d,policySha:policyRef.sha,reviewSha:oldRef.sha,reviewRef:oldRef,controlSha:hash('old control'),evidenceSha:evidenceRef.sha,
+   expectedSource:source,nextSource:next,impacts};
+  const p={lane:'YEAR_END_734',rollingPolicy:true,date:d,policyRef,jointEvidenceRef:evidenceRef,controlSha:j.controlSha,expectedSource:source,nextSource:next,impactSha:hash(JSON.stringify(impacts))};
+  const old={kind:'publication-review',policyApproval:p,expiresAt:now+(opts.expired?-1:600000),data,evidence,
+   expectedSource:source,targets:[{route:'DEVICE',date:d,confirmed:true,source:next,reviewSha:j.evidenceSha}]};
+  const records=new Map([[oldRef.sha,old],[evidenceRef.sha,{proofs,sourceObservation}],[ctl.sha,{publicationRef:mode==='LINKED'||opts.wrongLink?pub:null,expiresAt:now+600000}],
+   [pub.sha,{sourceReviewRef:opts.wrongLink?ref('publication-review',hash('other')):oldRef,policyApproval:p,expectedSource:source,data,evidence,targetDates:[d],expiresAt:now+600000}]]);
+  const policy={ref:policyRef,rolling:true,yearEnd:true,body:{scope:'JOINT_ROLLING_EXACT_SCHEDULED_734',
+   unstartedRetryScope:opts.noOptIn?'NONE':'EXACT_REVIEWED_UNSTARTED_TARGET_ONLY',routes:['runPendingTradeSnapshotRebuild','runPortfolioMorningKrxBackfill0845'],
+   expiresAt:now+3600000,draft:{targets:[{date:d}]}}};
+  let active=source,revision=2,calcs=0,publishes=0,links=0,stages=0,linkedRef=mode==='LINKED'?oldRef:null;
+  const current=()=>({head:{revision,sourceGeneration:active.sourceGeneration},source:active,pending:false,snapshotGeneration:1});
+  const basis={authoritySha:hash(JSON.stringify(current()))};
+  const props=new Map([['confirmed_install_config_v1',JSON.stringify(cfg)],[controlKey,JSON.stringify(ctl)],[key,JSON.stringify({state:'STARTED',intent:j,claimBasis:basis})],
+   [root+'joint_rolling_policy_refs','[]']]);
+  if(opts.drift)revision++;
+  const env={get:k=>props.get(k)??null,set:(k,v)=>props.set(k,v),now:()=>now,projectId:()=>cfg.projectId,hash,withUserLock:fn=>fn()};
+  v.Utilities={sleep(){}};
+  v._ownerControlRecordGasEnv1680_=()=>env;v._jointCashPolicy734_=()=>null;v._jointOutstandingCashDates734_=()=>[d];
+  v._jointYearEndPolicy734_=()=>opts.noPolicy?null:policy;v._confirmExistingSnapshotTrigger_=(_c,e)=>assert.equal(e.triggerUid,'natural');
+  v._readJointCashRecord734_=(_e,_c,r)=>{assert.ok(records.has(r.sha));return records.get(r.sha);};
+  v._verifyJointCashRecord734_=()=>true;
+  const authority={inspect:current,io:{lock:fn=>fn(),readState:()=>({rows})}};
+  v._confirmedInputGasPort_=()=>({});v._makeConfirmedInputAuthority_=()=>authority;
+  const operatingIo={readOwnerCredential:()=>({}),readPublishedImpact:()=>active===next?{source:next,sourceReviewSha:linkedRef.sha,publicationSha:pub.sha,dates:[d]}:null,
+   resolveTarget:()=>({date:d,source:next,confirmed:true})};
+  const ownerIo={withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({ownerVerified:true,routeActive:true,newWritersOpen:true,legacyExcluded:true}),
+   openExternalBackup:()=>({}),readBackupPolicy:()=>({}),readVerifiedPublication:()=>({receiptSha:pub.sha,expectedSource:source,data,evidence,targetDates:[d]}),verifyPublicationWriteAuthority:()=>{}};
+  v._makeConfirmedInstalledOwnerPorts_=()=>({ownerIo,operatingIo});
+  v._openConfirmedPortfolioGasRuntime_=()=>({readForDevice:()=>({currentInput:active,checkpoint:1}),readObservationProgress:()=>({source:next,pendingCount:calcs?0:1,verifiedCount:calcs?1:0}),runForDevice:()=>{calcs++;}});
+  v._verifiedCurrentJointReadiness734_=()=>{if(opts.wrongLink)throw Error('DEC18_PREVIOUS_IMPACT_UNVERIFIED');return {source};};
+  v._prepareJointScheduledLiveCandidate734_=(_e,_cfg,_a,expected,date,_backup,reviewSha,admitted,resumeBasis)=>{
+   assert.equal(expected.sha,ctl.sha);assert.equal(date,d);assert.equal(reviewSha,j.reviewSha);assert.equal(admitted.ref.sha,policyRef.sha);assert.equal(resumeBasis.authoritySha,basis.authoritySha);
+   return {outcome:'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED',publicationAuthorized:false,date:d,controlSha:ctl.sha,source,
+    nextSource:next,impacts,data:opts.changed?{synthetic:2}:data,evidence,proofs,sourceObservation};
+  };
+  v._stageJointCashScheduledReview734_=(_e,_cfg,p,candidate)=>{
+   stages++;assert.equal(p.resumeThrough,old.expiresAt);const newRef=ref('publication-review',hash('restaged'));
+   const newIntent={...j,reviewSha:newRef.sha,reviewRef:newRef,controlSha:ctl.sha};
+   records.set(newRef.sha,{...old,policyApproval:{...old.policyApproval,controlSha:ctl.sha}});
+   return {intent:newIntent};
+  };
+  v._makeConfirmedFinancialCalculator_=()=>()=>{};
+  v._ownerIssueReviewedPublication1680_=(_e,_a,_expected,r)=>{links++;linkedRef=r;return {outcome:'LINKED',linked:true};};
+  v._publishConfirmedReviewedInputs_=()=>{publishes++;active=next;revision++;return {outcome:'PERSISTED',source:next};};
+  const run=()=>v._ownerExecuteJointScheduledCashGas734_('runPendingTradeSnapshotRebuild',{triggerUid:'natural'},undefined,{mayStart:()=>true});
+  return {run,stats:()=>({publishes,links,stages,calcs,journal:JSON.parse(props.get(key))})};
+ };
+ const linked=fixture('LINKED');assert.equal(linked.run().outcome,'PERSISTED_EVALUATION_REQUIRED');
+ assert.equal(linked.stats().links,0);assert.equal(linked.stats().publishes,1);assert.equal(linked.stats().stages,0);
+ assert.equal(linked.run().outcome,'VERIFIED_READBACK');assert.equal(linked.run().outcome,'ALREADY_VERIFIED');assert.equal(linked.stats().publishes,1);
+ const restaged=fixture('RESTAGED');assert.equal(restaged.run().outcome,'PERSISTED_EVALUATION_REQUIRED');
+ assert.equal(restaged.stats().links,1);assert.equal(restaged.stats().publishes,1);assert.equal(restaged.stats().stages,1);
+ assert.equal(restaged.run().outcome,'VERIFIED_READBACK');assert.equal(restaged.stats().publishes,1);
+ for(const opts of [{drift:true},{expired:true},{noOptIn:true},{noPolicy:true},{changed:true}]){
+  const x=fixture('RESTAGED',opts);assert.equal(x.run().outcome,'WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION');
+  assert.equal(x.stats().publishes,0);assert.equal(x.stats().links,0);assert.equal(x.stats().stages,0);
+ }
+ const unrelated=fixture('RESTAGED',{wrongLink:true});assert.throws(unrelated.run,/DEC18_PREVIOUS_IMPACT_UNVERIFIED/);assert.equal(unrelated.stats().publishes,0);
+});

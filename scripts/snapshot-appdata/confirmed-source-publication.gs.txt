@@ -4806,6 +4806,7 @@ function _runJointScheduledOutcome734_(date,intent,io){
  const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v),day=v=>typeof v==='string'&&
    /^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(Date.parse(v)).toISOString().slice(0,10)===v;
  const validSource=s=>!!s&&hex(s.manifestSha)&&Number.isSafeInteger(s.sourceGeneration)&&s.sourceGeneration>0;
+ const validClaimBasis=b=>b&&Object.keys(b).sort().join(',')==='authoritySha'&&hex(b.authoritySha);
  const stablePlan=j=>j?.date===date&&hex(j.policySha)&&hex(j.reviewSha)&&hex(j.evidenceSha)&&hex(j.controlSha)&&
    validSource(j.expectedSource)&&validSource(j.nextSource)&&j.nextSource.sourceGeneration===j.expectedSource.sourceGeneration+1&&
    Array.isArray(j.impacts)&&j.impacts.length>0&&j.impacts.length<=30&&j.impacts[0].date===date&&
@@ -4873,11 +4874,41 @@ function _runJointScheduledOutcome734_(date,intent,io){
   if(state.state==='VERIFIED_READBACK')return {outcome:'ALREADY_VERIFIED',date};
   if(state.state==='PERSISTED')return finish(state,j);
   if(!mayStart(60000))return defer('JOINT_COMMIT_READBACK');
-  const observed=io.inspectCommit(j);
-  if(!matches(observed,j)||!eq(live().source,j.nextSource))
-   return {outcome:'WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION',date};
-  const next={...state,state:'PERSISTED',publicationSha:observed.publicationSha,recoveredAt:io.now()};
-  write(state,next);return finish(next,j);
+  const observed=io.inspectCommit(j),current=live();
+  if(matches(observed,j)&&eq(current.source,j.nextSource)){
+   const next={...state,state:'PERSISTED',publicationSha:observed.publicationSha,recoveredAt:io.now()};
+   write(state,next);return finish(next,j);
+  }
+  // An historical STARTED without a pre-write authority witness is uncertain.
+  // Only the scheduled rolling permit, an exact unchanged financial head,
+  // and the live linked/unlinked review proof can authorize ONE new attempt.
+  // A pending transaction, changed source, expired review or second failure
+  // never enters the writer. No deletion/reset of the original journal.
+  const held=()=>({outcome:'WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION',date});
+  if(io.budget?.scheduled!==true||!validClaimBasis(state.claimBasis)||
+     state.resumeCount!==undefined||!eq(current.source,j.expectedSource)||
+     typeof io.prepareUncommittedResume!=='function'||typeof io.captureClaimBasis!=='function'||
+     !eq(io.captureClaimBasis(),state.claimBasis))return held();
+  if(!mayStart(240000))return defer('JOINT_UNCOMMITTED_RESUME_PROOF');
+  const resumed=phase('JOINT_UNCOMMITTED_RESUME_PROOF',()=>io.prepareUncommittedResume(j,state.claimBasis));
+  if(resumed?.deferred===true)return defer('JOINT_REVIEW');
+  if(!resumed||!['LINKED','RESTAGED'].includes(resumed.mode)||!stablePlan(resumed.intent)||
+     !eq(resumed.intent.expectedSource,j.expectedSource)||!eq(resumed.intent.nextSource,j.nextSource)||
+     !eq(resumed.intent.impacts,j.impacts)||resumed.intent.policySha!==j.policySha||
+     (resumed.mode==='LINKED'&&!eq(resumed.intent,j))||
+     (resumed.mode==='RESTAGED'&&live().controlSha!==resumed.intent.controlSha)||
+     !eq(io.captureClaimBasis(),state.claimBasis)||!eq(live().source,j.expectedSource)||
+     io.verifyAdmission(resumed.intent)!==true)return held();
+  if(!mayStart(120000))return defer('JOINT_PUBLICATION');
+  const resumedClaim={...state,intent:resumed.intent,resumeCount:1,resumeMode:resumed.mode,
+    resumedFromReviewSha:j.reviewSha,resumedFromIntent:j,resumedAt:io.now()};
+  write(state,resumedClaim);
+  phase('JOINT_RESUMED_PUBLICATION',()=>io.publish(resumed.intent,resumed.mode));
+  const published=io.inspectCommit(resumed.intent);
+  if(!matches(published,resumed.intent)||!eq(live().source,resumed.intent.nextSource))fail('WRITE_UNCERTAIN');
+  const next={...resumedClaim,state:'PERSISTED',publicationSha:published.publicationSha,persistedAt:io.now()};
+  write(resumedClaim,next);
+  return {outcome:'PERSISTED_EVALUATION_REQUIRED',date,publicationSha:published.publicationSha,dates:resumed.intent.impacts.map(x=>x.date)};
  }
  if(!intent)return {outcome:'AWAITING_EXACT_EVIDENCE_AND_APPROVAL',date};
  if(!stablePlan(intent))fail('INTENT_SCOPE');
@@ -4888,7 +4919,10 @@ function _runJointScheduledOutcome734_(date,intent,io){
  // phase has been admitted and has time to start. An uncertain STARTED
  // remains read-only reconciliation, never a second publication.
  if(!mayStart(120000))return defer('JOINT_PUBLICATION');
- const claim={state:'STARTED',intent,claimedAt:io.now()};
+ const witnessed=io.budget?.scheduled===true&&typeof io.captureClaimBasis==='function';
+ const basis=witnessed?io.captureClaimBasis():null;
+ if(witnessed&&(!validClaimBasis(basis)||!eq(live(),a)))return {outcome:'ADMISSION_HELD_NO_WRITE',date};
+ const claim={state:'STARTED',intent,claimedAt:io.now(),...(basis?{claimBasis:basis}:{})};
  write(null,claim);
  // No catch/reset of STARTED. It survives process death, quota failures,
  // intermittent transport timeouts and acknowledgements lost after commit.
@@ -5949,6 +5983,11 @@ function _stageJointCashScheduledReview734_(env,cfg,policy,candidate,control,exp
     !same(candidate.impacts.map(x=>x.date),[candidate.date]))throw Error('JOINT_CASH_STAGE_SCOPE');
  const acceptedAt=env.now(),date=candidate.date;
  let expiresAt=Math.min(policy.body.expiresAt,acceptedAt+3*3600000);
+ if(policy.resumeThrough!==undefined){
+  if(!policy.rolling||!_jointUnstartedRetryAllowed734_(policy)||!Number.isSafeInteger(policy.resumeThrough)||
+     policy.resumeThrough<=acceptedAt||policy.resumeThrough>policy.body.expiresAt)throw Error('JOINT_CASH_RESUME_EXPIRY');
+  expiresAt=Math.min(expiresAt,policy.resumeThrough);
+ }
  if(direct){
   _verifyExactDec17ExecutionApproval734_(env,cfg,policy.executionApprovalRef,{date,policySha:policy.ref.sha,
    controlSha:expected.sha,candidateSha:candidate.evidenceSha,impactSha:candidate.impactSha,
@@ -5984,15 +6023,18 @@ function _stageJointCashScheduledReview734_(env,cfg,policy,candidate,control,exp
    controlSha:expected.sha,expectedSource:candidate.source,nextSource:candidate.nextSource,impacts:candidate.impacts}};
 }
 
-function _prepareJointScheduledLiveCandidate734_(env,cfg,a,expected,date,backup,reviewSha=null,policy=null){
+function _prepareJointScheduledLiveCandidate734_(env,cfg,a,expected,date,backup,reviewSha=null,policy=null,resumeBasis=null){
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),root='confirmed_install_'+cfg.epoch+'_';
  const key=root+'joint_market734_'+date;
  const captured=a.io.lock(()=>({prior:a.io.readCommittedInputs(),dates:[...new Set(a.io.readState().rows.map(r=>r[0]))].sort()}));
  const io={
   inspect(){
    const v=a.inspect(),pointer=JSON.parse(env.get(root+'control_ref')||'null'),p=JSON.parse(env.get(key)||'null');
+   const resume=resumeBasis!==null&&policy?.rolling===true&&_jointUnstartedRetryAllowed734_(policy)&&
+    p?.state==='STARTED'&&p.resumeCount===undefined&&p.intent?.policySha===policy.ref?.sha&&
+    same(p.claimBasis,resumeBasis)&&v.pending===false&&env.hash(c(v))===resumeBasis.authoritySha;
    const start=p===null||p.state==='STARTED'&&!!reviewSha&&p.intent?.reviewSha===reviewSha&&
-       same(p.intent?.expectedSource,v.source)&&p.intent?.controlSha===expected.sha;
+       same(p.intent?.expectedSource,v.source)&&(p.intent?.controlSha===expected.sha||resume);
    return {source:v.source,pending:v.pending,singleWriter:same(pointer,expected),controlSha:pointer?.sha,
     snapshotDates:captured.dates,priorAttempt:start?'NOT_STARTED':'UNCERTAIN'};
   },
@@ -6408,8 +6450,77 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
    const impact=ports.operatingIo.readPublishedImpact(j.nextSource,true);
    return impact?.sourceReviewSha===j.reviewSha?{...impact,reviewSha:impact.sourceReviewSha,verified:true}:null;
   });
+  // This proof is only made under the same authenticated scheduled UserLock
+  // and fresh owner read fence. The full authority HEAD (including snapshot
+  // and pending status) must be byte-identical to the pre-write witness.
+  const captureClaimBasis=()=>withFence(()=>{
+   const v=a.inspect();
+   return v.pending===false?{authoritySha:env.hash(c(v))}:null;
+  });
+  const linkedResumeProof=(j,review)=>withFence(()=>{
+   const pointer=JSON.parse(env.get(root+'control_ref')||'null');
+   if(!same(pointer,expected))return false;
+   const control=_readJointCashRecord734_(env,cfg,pointer,'control');
+   if(!control.publicationRef)return false;
+   const pub=_readJointCashRecord734_(env,cfg,control.publicationRef,'publication');
+   if(!same(pub.sourceReviewRef,j.reviewRef))return false;
+   if(pub.expiresAt<=env.now()||review.expiresAt<=env.now()||!same(pub.expectedSource,j.expectedSource)||
+      !same(pub.data,review.data)||!same(pub.evidence,review.evidence)||
+      !same(pub.policyApproval,review.policyApproval)||!same(pub.targetDates,j.impacts.map(x=>x.date))||
+      !_verifyJointCashRecord734_(env,cfg,pub,true))throw Error('JOINT_RESUME_LINKED_PROOF');
+   const current=ports.ownerIo.readVerifiedPublication();
+   if(current.receiptSha!==control.publicationRef.sha||!same(current.expectedSource,j.expectedSource)||
+      !same(current.data,review.data)||!same(current.evidence,review.evidence)||
+      !same(current.targetDates,pub.targetDates))throw Error('JOINT_RESUME_LINKED_PROOF');
+   ports.ownerIo.verifyPublicationWriteAuthority();
+   return true;
+  });
+  const prepareUncommittedResume=(j,basis)=>{
+   if(manual||!budget||journal()?.state!=='STARTED'||!same(journal()?.intent,j)||
+      !same(journal()?.claimBasis,basis)||!same(captureClaimBasis(),basis))return null;
+   const old=_readJointCashRecord734_(env,cfg,j.reviewRef,'publication-review'),p=old.policyApproval;
+   if(j.reviewRef.sha!==j.reviewSha||p?.lane!=='YEAR_END_734'||p.rollingPolicy!==true||
+      p.date!==j.date||p.policyRef?.sha!==j.policySha||p.jointEvidenceRef?.sha!==j.evidenceSha||
+      p.controlSha!==j.controlSha||!same(p.expectedSource,j.expectedSource)||!same(p.nextSource,j.nextSource)||
+      p.impactSha!==env.hash(c(j.impacts))||old.expiresAt<=env.now()||
+      !_verifyJointCashRecord734_(env,cfg,old,true))return null;
+   const admitted=_jointYearEndPolicy734_(env,cfg,p.policyRef,env.now(),true);
+   if(!_jointUnstartedRetryAllowed734_(admitted)||!admitted.body.routes.includes(handler)||
+      !admitted.body.draft.targets.some(t=>t.date===j.date)||env.now()>=admitted.body.expiresAt)return null;
+   if([j.date,today].some(d=>[
+    env.get(root+'rolling734_'+d+'_runDailyPortfolioClose1900'),
+    env.get(root+'rolling734_'+d+'_runPortfolioMorningKrxBackfill0845'),
+    env.get(_dec18JournalKey734_(cfg,d,'runPortfolioCloseBackfill2210'))
+   ].some(raw=>JSON.parse(raw||'null')?.state==='STARTED')))return null;
+   if(linkedResumeProof(j,old))return {mode:'LINKED',intent:j};
+   // No exact linked review: the CURRENT predecessor must be completely
+   // verified. That rejects any unrelated uncommitted link. Never clear it.
+   const predecessor=withFence(()=>_verifiedCurrentJointReadiness734_(env,ports,a,runtime));
+   if(!same(predecessor.source,j.expectedSource)||!same(captureClaimBasis(),basis))return null;
+   const priorEvidence=_readJointCashRecord734_(env,cfg,p.jointEvidenceRef,'joint-cash-evidence-734');
+   const backup=withFence(()=>ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy()));
+   const candidate=_prepareJointScheduledLiveCandidate734_(env,cfg,a,expected,j.date,backup,j.reviewSha,admitted,basis);
+   // The successor review may bind the renewed control lease, but is
+   // otherwise required to reproduce the exact admitted financial inputs,
+   // retained proof refs, target date and expected next generation/rows.
+   if(candidate.outcome!=='JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED'||
+      candidate.publicationAuthorized!==false||candidate.date!==j.date||candidate.controlSha!==expected.sha||
+      !same(candidate.source,j.expectedSource)||!same(candidate.nextSource,j.nextSource)||
+      !same(candidate.impacts,j.impacts)||!same(candidate.data,old.data)||!same(candidate.evidence,old.evidence)||
+      !same(candidate.proofs,priorEvidence.proofs)||!same(candidate.sourceObservation,priorEvidence.sourceObservation)||
+      !same(captureClaimBasis(),basis)||old.expiresAt<=env.now())return null;
+   // A restage is independently reviewed under the still-admitted immutable
+   // rolling policy. It does not extend the prior review's expiry.
+   if(typeof budget.mayStart==='function'&&!budget.mayStart(150000))return {deferred:true};
+   const control=_readJointCashRecord734_(env,cfg,expected,'control');
+   const resumedPolicy={...admitted,resumeThrough:old.expiresAt};
+   const next=_stageJointCashScheduledReview734_(env,cfg,resumedPolicy,candidate,control,expected).intent;
+   if(!same(captureClaimBasis(),basis)||old.expiresAt<=env.now()||
+      !same(journal()?.intent,j)||!same(journal()?.claimBasis,basis))return null;
+   return {mode:'RESTAGED',intent:next};
+  };
   const result=_runJointScheduledOutcome734_(target,intent,{
-   ...(!manual&&budget?{budget:{...budget,scheduled:true}}:{}),
+   ...(!manual&&budget?{budget:{...budget,scheduled:true},captureClaimBasis,prepareUncommittedResume}:{}),
    readJournal:journal,writeJournal:v=>{const raw=JSON.stringify(v);env.set(key,raw);if(env.get(key)!==raw)throw Error('JOINT_CASH_JOURNAL');},
    inspect(){const v=a.inspect();return {source:v.source,pending:v.pending,singleWriter:true,controlSha:JSON.parse(env.get(root+'control_ref')||'null')?.sha};},
    inspectCommit:findImpact,
@@ -6420,9 +6531,14 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
     }
     return _verifyJointCashRecord734_(env,cfg,_readJointCashRecord734_(env,cfg,j.reviewRef,'publication-review'),true)===true;
    },
-   publish(j){
-    const linked=_ownerIssueReviewedPublication1680_(locked,a,expected,j.reviewRef,_makeConfirmedFinancialCalculator_());
-    if(linked.outcome!=='LINKED'||linked.linked!==true)throw Error('JOINT_CASH_LINK');
+   publish(j,mode){
+    if(mode==='LINKED'){
+     const review=_readJointCashRecord734_(env,cfg,j.reviewRef,'publication-review');
+     if(!linkedResumeProof(j,review))throw Error('JOINT_RESUME_LINKED_PROOF');
+    }else{
+     const linked=_ownerIssueReviewedPublication1680_(locked,a,expected,j.reviewRef,_makeConfirmedFinancialCalculator_());
+     if(linked.outcome!=='LINKED'||linked.linked!==true)throw Error('JOINT_CASH_LINK');
+    }
     const result=_publishConfirmedReviewedInputs_(a,_makeConfirmedInstalledOwnerPorts_(locked).ownerIo);
     if(result.outcome!=='PERSISTED'||!same(result.source,j.nextSource))throw Error('JOINT_CASH_COMMIT');
    },
