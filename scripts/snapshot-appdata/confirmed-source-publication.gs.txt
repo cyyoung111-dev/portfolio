@@ -4394,7 +4394,7 @@ function _readJointScheduledArtifacts734_(env,cfg,prior,date,backup,codec){
    const raw=read(fx.rawRef,'kmb-fx-source'),io=codec||_dec18KmbGasCodec734_();
    if(raw.target!==date||raw.sourceMode!=='KMB_DATED_HTML_MAR_2026'||raw.provider!=='KMB_MAR_2026'||
       (!fx.morningObservationRef&&raw.calendarEvidenceSha!==fx.dateProofRef.sha)||!same(raw.expectedSource,source)||
-      prior.inputs.fx.origin!=='KMB_MAR_2026'||!hex(raw.rawSha))fail('FX_CONTRACT');
+      !['KMB_MAR_2026','ARCHIVE_EXACT_734'].includes(prior.inputs.fx.origin)||!hex(raw.rawSha))fail('FX_CONTRACT');
    const bytes=io.decodeRaw(raw.base64);
    if(!bytes?.length||bytes.length!==raw.responseBytes||bytes.length>8000000||io.hashBytes(bytes)!==raw.rawSha)fail('FX_RAW');
    const rules=_planKmbMarCatchup734_(date,prior.inputs.fx.data,_decodeKmbDatedEnvelope734_(bytes,date,io),raw.first,raw.closed,date);
@@ -4403,8 +4403,28 @@ function _readJointScheduledArtifacts734_(env,cfg,prior,date,backup,codec){
     missing.push({kind:'fx',reason:rules.status==='APPEND_BATCH_CANDIDATE_ONLY'?'OLDER_DATES_REQUIRE_OWN_PROOF':'FX_BASELINE_CONFLICT'});
    }else{
     const added=rows.length>0,data=prior.inputs.fx.data.concat(rows);
+    // Archive recovery retains its provenance in the committed input revision.
+    // Only a new exact KMB row, with the prior last row independently
+    // overlapped by the official RAW planner above, can resume KMB origin.
+    // Never relabel a historical row, infer origin from time, or accept
+    // an arbitrary prior provider. The immutable archive pin is retained.
+    let originTransition=null;
+    if(prior.inputs.fx.origin==='ARCHIVE_EXACT_734'){
+     const old=prior.inputs.fx,previousDate=old.marketDates.FX,archiveRef=ptr('archive_day_'+previousDate);
+     const priorUsd=old.data.filter(r=>r[1]==='USD'),last=priorUsd.map(r=>r[0]).sort().at(-1),
+      previous=priorUsd.filter(r=>r[0]===previousDate);
+     if(!added||previousDate>=date||last!==previousDate||previous.length!==1||
+        previous[0][3]!=='KMB'||previous[0][4]!=='MAR_2026'||!hex(archiveRef?.sha)||
+        old.revision!=='archive-'+archiveRef.sha||rows[0][3]!=='KMB'||rows[0][4]!=='MAR_2026')fail('FX_CONTRACT');
+     const archive=read(archiveRef,'archive-day-734');
+     if(archive.scope!=='ARCHIVE_REPLAY_ONLY'||archive.ownerReviewed!==true||archive.date!==previousDate||
+        !hex(archive.fxRef?.sha)||!same(ptr('backup_standalone_'+archive.fxRef.sha),archive.fxRef))fail('FX_CONTRACT');
+     originTransition={scope:'EXACT_ARCHIVE_KMB_CONTINUITY_734',from:old.origin,to:'KMB_MAR_2026',
+      previousDate,archiveRef,previousRevision:old.revision,source};
+    }
     const proof={targetDate:date,retainedFxRef:fx.rawRef,historicalPolicyRef:fx.policyRef,historicalDateProofRef:fx.dateProofRef,
-     historicalSource:fx.observedSource,data,evidence:{origin:prior.inputs.fx.origin,marketDates:{...prior.inputs.fx.marketDates,FX:date}}};
+     historicalSource:fx.observedSource,data,evidence:{origin:originTransition?'KMB_MAR_2026':prior.inputs.fx.origin,marketDates:{...prior.inputs.fx.marketDates,FX:date}},
+     ...(originTransition?{originTransition}:{})};
     if(fx.morningObservationRef){_verifyJointMorningKmb734_(env,cfg,fx,raw,source,date);proof.morningObservationRef=fx.morningObservationRef;}
     else _verifyJointRetainedKmb734_(env,cfg,proof,prior.inputs.fx,read,io);
     // An identical value is still market evidence only for the exact
@@ -4658,7 +4678,7 @@ function _prepareJointScheduledCashCandidate734_(env,cfg,prior,date,backup,io,re
  const data={},evidence={},proofs={};
  for(const [kind,old] of Object.entries(prior.inputs)){
   if(old.asOf>date)return held([{kind,reason:'LATER_INPUT_COVERAGE_REQUIRES_REVIEW'}]);
-  const {data:current,...meta}=old;let rows=current,refs=[],rebinding=[],marketDates={...meta.marketDates};
+  const {data:current,...meta}=old;let rows=current,refs=[],rebinding=[],marketDates={...meta.marketDates},origin=meta.origin,originTransition=null;
   if(kind==='nav'||kind==='closingPrices'){
    const selected=d.refs.filter(r=>kind==='nav'?r.kind!=='closingPrices':r.kind==='closingPrices');
    refs=selected.map(r=>r.ref);
@@ -4673,12 +4693,21 @@ function _prepareJointScheduledCashCandidate734_(env,cfg,prior,date,backup,io,re
   }else if(kind==='fx'){
    const v=p.components.fx;
    if(!v||!Array.isArray(v.data)||!hex(v.proof?.retainedFxRef?.sha)||!same(v.proof.data,v.data)||
-      v.proof.evidence?.origin!==meta.origin||v.proof.evidence?.marketDates?.FX!==date||meta.marketDates.FX>date)fail('FX_SCOPE');
+      v.proof.evidence?.marketDates?.FX!==date||meta.marketDates.FX>date)fail('FX_SCOPE');
+   if(v.proof.evidence?.origin!==meta.origin){
+    const p=v.proof.originTransition;
+    if(direct||meta.origin!=='ARCHIVE_EXACT_734'||v.proof.evidence?.origin!=='KMB_MAR_2026'||
+       p?.scope!=='EXACT_ARCHIVE_KMB_CONTINUITY_734'||p.from!==meta.origin||p.to!=='KMB_MAR_2026'||
+       p.previousDate!==meta.marketDates.FX||p.previousDate>=date||!hex(p.archiveRef?.sha)||
+       p.previousRevision!==meta.revision||meta.revision!=='archive-'+p.archiveRef.sha||!same(p.source,source))fail('FX_SCOPE');
+    origin=p.to;originTransition=p;
+   }else if(v.proof.originTransition!==undefined)fail('FX_SCOPE');
    rows=v.data;refs=[v.proof.retainedFxRef,...(v.proof.morningObservationRef?[v.proof.morningObservationRef]:[])];
    if(v.sourceRebinding)rebinding=[v.sourceRebinding];
    const added=rows.slice(current.length);
    if(!same(rows.slice(0,current.length),current)||added.length>1||added.some(r=>r[0]!==date||r[1]!=='USD')||
-      v.status!==(added.length?'CHANGED_VERIFIED':'UNCHANGED_VERIFIED'))fail('FX_ROWS');
+      v.status!==(added.length?'CHANGED_VERIFIED':'UNCHANGED_VERIFIED')||
+      (originTransition&&(added.length!==1||added[0][3]!=='KMB'||added[0][4]!=='MAR_2026')))fail('FX_ROWS');
    if(added.length)marketDates.FX=date;else if(marketDates.FX!==date)fail('MARKET_DATE');
   }else if(['ledger','fundUnits','referenceData'].includes(kind)){
    const v=p.components[kind];
@@ -4689,9 +4718,9 @@ function _prepareJointScheduledCashCandidate734_(env,cfg,prior,date,backup,io,re
   }else fail('COMPONENT');
   const changed=!same(rows,current);
   if(!changed&&!same(marketDates,meta.marketDates))fail('UNCHANGED_MARKET_DATE');
-  const proofSha=env.hash(c({kind,date,source,refs,...(rebinding.length?{rebinding}:{}),...(['ledger','fundUnits','referenceData'].includes(kind)?{continuitySha:continuity.proofSha}:{})}));
-  data[kind]=rows;evidence[kind]={...meta,asOf:date,revision:'joint-scheduled:'+proofSha,marketDates,contentSha:env.hash(c(rows))};
-  proofs[kind]={kind,date,status:changed?'CHANGED_VERIFIED':'UNCHANGED_VERIFIED',refs,proofSha,...(rebinding.length?{rebinding}:{})};
+  const proofSha=env.hash(c({kind,date,source,refs,...(rebinding.length?{rebinding}:{}),...(originTransition?{originTransition}:{}),...(['ledger','fundUnits','referenceData'].includes(kind)?{continuitySha:continuity.proofSha}:{})}));
+  data[kind]=rows;evidence[kind]={...meta,origin,asOf:date,revision:'joint-scheduled:'+proofSha,marketDates,contentSha:env.hash(c(rows))};
+  proofs[kind]={kind,date,status:changed?'CHANGED_VERIFIED':'UNCHANGED_VERIFIED',refs,proofSha,...(rebinding.length?{rebinding}:{}),...(originTransition?{originTransition}:{})};
  }
  if(!same(io.inspect(),before))fail('DRIFT');
  const next=_prepareConfirmedSourcePublication_(data,evidence,prior,env.hash),manifest=_confirmedInputManifest_(next.bundle,env.hash).manifest;

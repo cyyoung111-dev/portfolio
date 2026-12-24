@@ -4246,3 +4246,87 @@ test('one-shot rolling owner NAV retry binds approved exact class, source, curre
  assert.equal(run().jobs.length,1);assert.deepEqual(calls,['F00001']);run();assert.deepEqual(calls,['F00001']);
  assert.ok([...receipts.values()].every(x=>x.confirmed===false&&x.scope==='SOURCE_COLLECTION_ONLY'));
 });
+
+
+test('archived FX baseline resumes exact official KMB origin without changing retained historical rows',()=>{
+ const local=vm.createContext({get UrlFetchApp(){throw Error('LIVE_NETWORK');}});
+ vm.runInContext(['confirmed-input-manifest','confirmed-source-publication','confirmed-owner-kmb-collector']
+  .map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),local);
+ const cfg={epoch:'archive-fx',projectId:'isolated',cloudAppId:'fixture',packageSha:hash('fixture-package')},
+  target='2026-12-23',previous='2026-12-22',now=Date.parse('2026-12-24T10:00:00+09:00'),root='confirmed_install_'+cfg.epoch+'_';
+ const source={sourceGeneration:13,manifestSha:hash('committed archive')},props=new Map(),objects=new Map();
+ const encode=body=>JSON.stringify(body),mk=(kind,body)=>{
+  const text=encode({...body,...cfg,kind}),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json',
+   ref={sha,name,id:'fixture-record-'+sha.slice(0,20)};
+  objects.set(ref.id,{name,text});return ref;
+ };
+ const priorRaw=mk('kmb-fx-source',{target:previous});
+ const archiveRef=mk('archive-day-734',{scope:'ARCHIVE_REPLAY_ONLY',ownerReviewed:true,date:previous,fxRef:priorRaw});
+ props.set(root+'archive_day_'+previous,encode(archiveRef));props.set(root+'backup_standalone_'+priorRaw.sha,encode(priorRaw));
+ let prior={inputs:{fx:{origin:'ARCHIVE_EXACT_734',revision:'archive-'+archiveRef.sha,data:[[previous,'USD',1335,'KMB','MAR_2026']],marketDates:{FX:previous}}}};
+ const rawBytes='official-envelope-fixture',policyRef={sha:hash('policy')},witnessRef={sha:hash('witness')};
+ const rawRef=mk('kmb-fx-source',{target,expectedSource:source,sourceMode:'KMB_DATED_HTML_MAR_2026',provider:'KMB_MAR_2026',
+  rawSha:hash(rawBytes),responseBytes:rawBytes.length,base64:rawBytes,first:previous,closed:[],calendarEvidenceSha:hash('calendar'),observedAt:new Date(now).toISOString()});
+ const index={date:target,rawRef,policyRef,morningObservationRef:witnessRef,observedSource:source};
+ props.set(root+'joint_auto_kmb_'+target,encode(index));
+ local.stubSource=()=>({source});
+ local.stubEnvelope=()=>[['일자','매매기준율'],['2026/12/22',1335],['2026/12/23',1337.6]];
+ local.stubWitness=(_e,_c,i,r,s,d)=>{assert.equal(i.morningObservationRef.sha,witnessRef.sha);assert.equal(r.rawSha,hash(rawBytes));assert.equal(s.manifestSha,source.manifestSha);assert.equal(d,target);return true;};
+ vm.runInContext('_confirmedInputManifest_=stubSource;_decodeKmbDatedEnvelope734_=stubEnvelope;_verifyJointMorningKmb734_=stubWitness;',local);
+ const env={hash,now:()=>now,projectId:()=>cfg.projectId,get:k=>props.get(k)??null,readAppData:r=>objects.get(r.id)};
+ const run=()=>clone(local._readJointScheduledArtifacts734_(env,cfg,prior,target,()=>{throw Error('NO_BACKUP_READ');},{decodeRaw:s=>s,hashBytes:hash}));
+ const original=clone(prior),retainedProps=clone([...props]);
+ const good=run().components.fx;
+ assert.equal(good.proof.evidence.origin,'KMB_MAR_2026');assert.equal(good.proof.originTransition.archiveRef.sha,archiveRef.sha);
+ assert.equal(good.proof.originTransition.source.manifestSha,source.manifestSha);
+ assert.deepEqual(good.data,[...original.inputs.fx.data,[target,'USD',1337.6,'KMB','MAR_2026']]);
+ assert.deepEqual(prior,original);assert.deepEqual([...props],retainedProps);
+ for(const bad of [{origin:'unverified-provider'},{revision:'archive-'+hash('wrong prior')},{data:[[previous,'USD',1335,'OTHER','MAR_2026']]}]){
+  prior={inputs:{fx:{...original.inputs.fx,...bad}}};assert.throws(run,/FX_CONTRACT/);
+ }
+ prior=clone(original);props.delete(root+'archive_day_'+previous);assert.throws(run,/FX_CONTRACT/);props.set(root+'archive_day_'+previous,encode(archiveRef));
+ props.delete(root+'backup_standalone_'+priorRaw.sha);assert.throws(run,/FX_CONTRACT/);props.set(root+'backup_standalone_'+priorRaw.sha,encode(priorRaw));
+ local.stubEnvelope=()=>[['일자','매매기준율'],['2026/12/22',1335.01],['2026/12/23',1337.6]];
+ vm.runInContext('_decodeKmbDatedEnvelope734_=stubEnvelope;',local);
+ assert.equal(run().missing.find(x=>x.kind==='fx').reason,'FX_BASELINE_CONFLICT');
+ local.stubEnvelope=()=>[['일자','매매기준율'],['2026/12/22',1335],['2026/12/23',1337.6]];
+ vm.runInContext('_decodeKmbDatedEnvelope734_=stubEnvelope;',local);
+ prior.inputs.fx.origin='KMB_MAR_2026';
+ assert.equal(run().components.fx.proof.originTransition,undefined);
+});
+
+test('scheduled candidate binds archive-to-KMB provenance transition to current source and one appended official row',()=>{
+ const f=fixture(),prior=clone(f.initial),target='2026-12-23',previous='2026-12-22',controlSha=hash('active control');
+ const archiveRef={sha:hash('recovered archive')},old=prior.inputs.fx;
+ old.origin='ARCHIVE_EXACT_734';old.revision='archive-'+archiveRef.sha;old.asOf=previous;old.marketDates.FX=previous;
+ old.data=[[previous,'USD',1335,'KMB','MAR_2026']];old.contentSha=hash(canonical(old.data));
+ const source=manifest(prior).source,archiveSha=hash('closeout'),keys=['ledger','fundUnits','referenceData'];
+ const continuity={date:target,source,archiveRef:{sha:archiveSha},components:Object.fromEntries(keys.map(k=>[k,{sha:prior.inputs[k].contentSha}]))};
+ const d={date:target,source,missing:[],refs:[
+  {kind:'closingPrices',ref:{sha:hash('close')},rows:[[target,'005930','Domestic',125,'','NH_CLOSE']]},
+  {kind:'F00001',ref:{sha:hash('nav1')},rows:[],unchanged:true},
+  {kind:'F00002',ref:{sha:hash('nav2')},rows:[],unchanged:true}]};
+ for(const r of d.refs)r.rowsSha=hash(canonical(r.rows));
+ const transition={scope:'EXACT_ARCHIVE_KMB_CONTINUITY_734',from:old.origin,to:'KMB_MAR_2026',previousDate:previous,
+  archiveRef,previousRevision:old.revision,source};
+ const fx=old.data.concat([[target,'USD',1337.6,'KMB','MAR_2026']]);
+ const p={date:target,source,missing:[],continuity,components:{
+  ...Object.fromEntries(keys.map(k=>[k,{status:'UNCHANGED_VERIFIED',data:prior.inputs[k].data,contentSha:prior.inputs[k].contentSha}])),
+  fx:{status:'CHANGED_VERIFIED',data:fx,proof:{retainedFxRef:{sha:hash('fx')},data:fx,evidence:{origin:'KMB_MAR_2026',marketDates:{FX:target}},originTransition:transition}}
+ }};
+ const now=Date.parse('2026-12-24T10:00:00+09:00'),env={hash,now:()=>now};
+ const before={source,controlSha,pending:false,singleWriter:true,priorAttempt:'NOT_STARTED',snapshotDates:[previous]};
+ const io={inspect:()=>before,calculate:()=>({confirmed:true,rows:[[target,'fixture']]}),verifyCloseoutContinuity:()=>({
+  verified:true,date:target,proofSha:hash('continuity'),archiveSha,source,controlSha,coveredThrough:Date.parse('2026-12-24T00:00:00+09:00')})};
+ const go=()=>clone(ctx._prepareJointScheduledCashCandidate734_(env,{},prior,target,{},io,()=>d,()=>p));
+ const good=go();assert.equal(good.outcome,'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED');assert.equal(good.publicationAuthorized,false);
+ assert.equal(good.evidence.fx.origin,'KMB_MAR_2026');assert.deepEqual(good.proofs.fx.originTransition,transition);
+ assert.deepEqual(good.data.fx,fx);assert.equal(prior.inputs.fx.origin,'ARCHIVE_EXACT_734');
+ for(const bad of [{source:{...source,manifestSha:hash('other')}},{archiveRef:{sha:hash('other')}},{previousRevision:'wrong'},{to:'OTHER'}]){
+  p.components.fx.proof.originTransition={...transition,...bad};assert.throws(go,/FX_SCOPE/);
+ }
+ p.components.fx.proof.originTransition=transition;
+ const changed=old.data.concat([[target,'USD',1337.6,'OTHER','MAR_2026']]);p.components.fx.data=changed;p.components.fx.proof.data=changed;
+ assert.throws(go,/FX_ROWS/);
+ assert.equal(f.writes(),0);
+});
