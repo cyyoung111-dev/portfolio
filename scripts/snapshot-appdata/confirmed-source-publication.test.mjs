@@ -4409,3 +4409,88 @@ test('a denied NAV attempt retains the access receipt even when input source dri
  assert.equal(saved,0);assert.equal(retained.record.outcome,'PROVIDER_UNAVAILABLE');assert.deepEqual(retained.record.result.retained,[]);
  assert.equal(retained.record.result.transport[0].status,403);assert.equal(retained.record.source.sourceGeneration,f.initial.generation);
 });
+
+test('KOFIA official display receipt is distinct, exact-date and cross-checked against three committed anchors',()=>{
+ const f=fixture(false,true),prior=clone(f.initial),date='2026-12-23',today='2026-12-24';
+ prior.inputs.nav.data=['2026-12-18','2026-12-21','2026-12-22'].map((d,i)=>[d,'F00001','Hanwha Fund',1000+i,d,1000,1000+i,'','HANWHA_2045_CRPE']);
+ const capture={schema:'KOFIA_PUBLIC_DISCLOSURE_V1',captureType:'RENDERED_OFFICIAL_TABLE_ROWS',
+  sourceUrl:'https://dis.kofia.or.kr/websquare/index.jsp?w2xPath=/wq/fundann/DISFundStdPrcStut.xml&divisionId=MDIS01004002000000&serviceId=SDIS01004002000',
+  observedAt:'2026-12-24T03:00:00.000Z',isin:'K55213C50702',shortCode:'C5070',
+  fundName:'한화 LIFEPLUS 적격TDF 2045 증권 투자신탁(주식혼합-재간접형) C-RPE(퇴직연금)',targetDate:date,
+  visibleRows:['2026/12/23 1,003.25 -1.1 100 50 0 0 0 0 0 K55213C50702','2026/12/22 1,002 0 100 50 0 0 0 0 0 K55213C50702','2026/12/21 1,001 0 100 50 0 0 0 0 0 K55213C50702','2026/12/18 1,000 0 100 50 0 0 0 0 0 K55213C50702']};
+ const request={code:'F00001',from:date,to:date,today,closed:[]},now=Date.parse('2026-12-24T03:02:00.000Z');
+ const text=JSON.stringify(capture),r=ctx._parseKofiaHanwhaDisclosure734_(request,prior,{hash},text,now);
+ assert.equal(r.source,'KOFIA_OFFICIAL_DISPLAY');assert.equal(r.evidenceType,'RENDERED_OFFICIAL_TABLE_ROWS');
+ assert.deepEqual(clone(r.rows),[{date,nav:1003.25}]);assert.equal(r.rawSha,hash(text));
+ assert.equal(r.confirmed,false);assert.equal(r.sourceEvidenceVerified,false);
+ for(const mutate of [
+  p=>p.isin='WRONG',p=>p.shortCode='BAD',p=>p.captureType='HTTP_RAW',p=>p.targetDate=today,
+  p=>p.observedAt='2026-12-25T03:00:00.000Z',p=>p.visibleRows[1]=p.visibleRows[1].replace('1,002','1,099'),
+  p=>p.visibleRows[0]=p.visibleRows[0].replace('2026/12/23','2026/12/22'),
+  p=>p.visibleRows.push(p.visibleRows[0]),p=>p.sourceUrl='https://other.example/'
+ ]){
+  const p=clone(capture);mutate(p);assert.throws(()=>ctx._parseKofiaHanwhaDisclosure734_(request,prior,{hash},JSON.stringify(p),now),/KOFIA_NAV_/);
+ }
+ const stored=new Map(),rawIo={hash,hashBytes:hash,decodeRaw:b=>String(b),storePrivateRaw(meta,b){stored.set('receipt',b);return 'receipt';},readPrivateRaw:r=>stored.get(r)};
+ const result=ctx._ownerCollectKofiaHanwhaDisclosure734_(request,prior,rawIo,{text,bytes:text,sha:hash(text)},now);
+ assert.equal(result.outcome,'SOURCE_ONLY');assert.equal(result.retained[0].evidenceType,'RENDERED_OFFICIAL_TABLE_ROWS');
+ assert.equal(result.transport.length,0);assert.equal(stored.size,1);
+ assert.equal(ctx._ownerCollectKofiaHanwhaDisclosure734_(request,prior,rawIo,{text,bytes:text,sha:hash('tampered')},now).outcome,'PARTIAL_SOURCE_ONLY');
+});
+
+test('KOFIA privately owned inbox verifies exact filename, digest, size and version; missing is not an error',()=>{
+ const folder='folder_12345678901234',file='file_987654321012345',date='2026-12-23',text='official display receipt';
+ const meta={id:file,name:'portfolio734-kofia-nav-'+date+'.json',mimeType:'application/json',ownedByMe:true,shared:false,trashed:false,parents:[folder],spaces:['drive'],version:'1',size:String(text.length),sha256Checksum:hash(text)};
+ const folderMeta={id:folder,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,shared:false,trashed:false,spaces:['drive']};
+ let reads=0,listing=[{id:file}],change=false;
+ const io={metadata(id){if(id===folder)return folderMeta;reads++;return {...meta,version:change&&reads>1?'2':'1'};},list:()=>({files:listing}),media:()=>text,hashBytes:hash,decodeRaw:b=>b};
+ assert.equal(ctx._readKofiaHanwhaDisclosureInbox734_(folder,date,io).sha,hash(text));
+ reads=0;change=true;assert.throws(()=>ctx._readKofiaHanwhaDisclosureInbox734_(folder,date,io),/KOFIA_INBOX_DRIFT/);
+ listing=[];assert.equal(ctx._readKofiaHanwhaDisclosureInbox734_(folder,date,io),null);
+ listing=[{id:file},{id:file}];assert.throws(()=>ctx._readKofiaHanwhaDisclosureInbox734_(folder,date,io),/KOFIA_INBOX_DUPLICATE/);
+ listing=[{id:file}];meta.shared=true;assert.throws(()=>ctx._readKofiaHanwhaDisclosureInbox734_(folder,date,io),/KOFIA_INBOX_FILE/);
+});
+
+test('KOFIA source-only receipt can replace an unavailable exact target without retrying denied transport; other NAV remains independent',()=>{
+ const f=fixture(false,true),today='2026-12-24',day='2026-12-23',handler='runPortfolioMorningKrxBackfill0845',prior=f.initial;
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',rollingApproval:{fixture:true},receiptSha:hash('reviewed source'),
+  expiresAt:Date.parse('2026-12-29T00:00:00+09:00'),jobs:['F00001','F00002'].map(code=>({kind:'NAV',code,from:day,to:day,runDate:today,handler,runDayStatus:'OPEN',calendarEvidenceSha:hash(code),closed:[]}))};
+ let reads=0,collectorCalls=0,primaryCalls=[],receipt={text:'separate proof'},saved=new Map();
+ const io={hash,now:()=>Date.parse(today+'T10:00:00+09:00'),readPlan:()=>plan,readPrior:()=>prior,readReceipt:k=>saved.get(k)||null,
+  readNavAccessDenials:code=>code==='F00001'?{PRIMARY:hash('old refusal'),SECONDARY:hash('old refusal2')}:{},
+  readKofiaDisclosure(spec){assert.equal(spec.code,'F00001');reads++;return receipt;},
+  collectKofiaDisclosure(r,p,e){assert.equal(e,receipt);collectorCalls++;return {outcome:'SOURCE_ONLY',source:'KOFIA_OFFICIAL_DISPLAY'};},
+  collectClose(){throw Error('CLOSE');},collectNav(r){primaryCalls.push(r.code);return {outcome:'SOURCE_ONLY'};},
+  saveReceipt(k,v){const receiptSha=hash(canonical(v));saved.set(k,{...v,receiptSha});return receiptSha;}};
+ let result=ctx._runIndependentScheduledSource734_({handler,today},io);
+ assert.equal(result.jobs[0].outcome,'SOURCE_ONLY');assert.equal(collectorCalls,1);assert.equal(reads,1);
+ assert.deepEqual(primaryCalls,['F00002']);assert.equal(saved.size,2);
+ result=ctx._runIndependentScheduledSource734_({handler,today},io);
+ assert.equal(result.jobs[0].outcome,'SOURCE_ALREADY_COLLECTED');assert.equal(reads,1);assert.equal(collectorCalls,1);
+ saved.clear();receipt=null;result=ctx._runIndependentScheduledSource734_({handler,today},io);
+ assert.equal(result.jobs[0].accessDenied,true);assert.equal(collectorCalls,1);assert.equal(reads,2);
+ assert.deepEqual(primaryCalls,['F00002','F00002']);
+});
+
+test('KOFIA retained receipt replay reconstructs exact NAV extract, rejects changed bytes and never calls provider',()=>{
+ const f=fixture(false,true),prior=clone(f.initial),date='2026-12-23',today='2026-12-24';
+ prior.inputs.nav.data=['2026-12-18','2026-12-21','2026-12-22'].map((d,i)=>[d,'F00001','Hanwha Fund',1000+i,d,1000,1000+i,'','HANWHA_2045_CRPE']);
+ prior.inputs.nav.contentSha=hash(canonical(prior.inputs.nav.data));prior.inputs.nav.asOf='2026-12-22';
+ prior.inputs.fundUnits.data=[['F00001','Hanwha Fund','HANWHA_2045_CRPE','2026-12-09',1000,'']];
+ prior.inputs.fundUnits.contentSha=hash(canonical(prior.inputs.fundUnits.data));
+ const capture={schema:'KOFIA_PUBLIC_DISCLOSURE_V1',captureType:'RENDERED_OFFICIAL_TABLE_ROWS',
+  sourceUrl:'https://dis.kofia.or.kr/websquare/index.jsp?w2xPath=/wq/fundann/DISFundStdPrcStut.xml&divisionId=MDIS01004002000000&serviceId=SDIS01004002000',
+  observedAt:'2026-12-24T03:00:00.000Z',isin:'K55213C50702',shortCode:'C5070',fundName:'한화 LIFEPLUS 적격TDF 2045 증권 투자신탁(주식혼합-재간접형) C-RPE(퇴직연금)',targetDate:date,
+  visibleRows:['2026/12/23 1,003.25 -1.1 100 50 0 0 0 0 0 K55213C50702','2026/12/22 1,002 0 100 50 0 0 0 0 0 K55213C50702','2026/12/21 1,001 0 100 50 0 0 0 0 0 K55213C50702','2026/12/18 1,000 0 100 50 0 0 0 0 0 K55213C50702']};
+ const spec={kind:'NAV',code:'F00001',from:date,to:date},job={...spec,runDate:today,runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),closed:[]};
+ const now=Date.parse('2026-12-24T03:02:00.000Z'),text=JSON.stringify(capture);
+ let stored=text;const io={hash,hashBytes:hash,decodeRaw:b=>b,storePrivateRaw(meta,b){stored=b;return 'proof';},readPrivateRaw:()=>stored,get(){throw Error('LIVE_PROVIDER_MUST_NOT_RUN');}};
+ const result=ctx._ownerCollectKofiaHanwhaDisclosure734_({...spec,today,closed:[]},prior,io,{bytes:text,text,sha:hash(text)},now);
+ const source=manifest(prior).source,record={scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,outcome:'SOURCE_ONLY',receiptSha:hash('receipt'),planSha:hash('plan'),job:spec,jobSha:hash(canonical(spec)),source,observedAt:now,result};
+ const replay=ctx._replayScheduledMarketResult734_(prior,record,job,io,true);
+ assert.equal(replay.publicationAuthorized,false);assert.equal(replay.extracts.length,1);
+ assert.equal(replay.extracts[0].rows[0][3],1003.25);assert.equal(replay.extracts[0].rows[0][6],1003);
+ assert.equal(replay.extracts[0].rows[0][4],date);
+ stored=text.replace('1,003.25','1,004.25');
+ assert.throws(()=>ctx._replayScheduledMarketResult734_(prior,record,job,io,true),/RAW_HASH/);
+});

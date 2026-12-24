@@ -929,6 +929,112 @@ function _ownerReadScheduledNavDenials734_(env,cfg,plan,code,read){
  return out;
 }
 
+// KOFIA official disclosure is an observed public table, not a provider API
+// response. The owner-private inbox is independent of existing denied routes.
+// Only exact class/date observations and existing committed anchors are admitted.
+function _parseKofiaHanwhaDisclosure734_(request,prior,io,text,observedMax){
+ const fail=k=>{throw Error('KOFIA_NAV_'+k);};
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const url='https://dis.kofia.or.kr/websquare/index.jsp?w2xPath=/wq/fundann/DISFundStdPrcStut.xml&divisionId=MDIS01004002000000&serviceId=SDIS01004002000';
+ const isin='K55213C50702',name='한화 LIFEPLUS 적격TDF 2045 증권 투자신탁(주식혼합-재간접형) C-RPE(퇴직연금)';
+ const target=request?.to;
+ if(request?.code!=='F00001'||!day(target)||request.from!==target||!day(request.today)||target>request.today||
+    (target===request.today&&request.sameDayObservation!==true)||!Array.isArray(request.closed)||request.closed.includes(target)||
+    [0,6].includes(new Date(target+'T12:00:00Z').getUTCDay())||!Number.isSafeInteger(observedMax)||
+    typeof text!=='string'||!text.length||text.length>20000)fail('SCOPE');
+ let p;try{p=JSON.parse(text);}catch(_){fail('JSON');}
+ if(p?.schema!=='KOFIA_PUBLIC_DISCLOSURE_V1'||p.captureType!=='RENDERED_OFFICIAL_TABLE_ROWS'||p.sourceUrl!==url||
+    p.isin!==isin||p.shortCode!=='C5070'||p.fundName!==name||p.targetDate!==target||
+    typeof p.observedAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d\d:\d\d:\d\d\.\d{3}Z$/.test(p.observedAt)||
+    !Array.isArray(p.visibleRows)||p.visibleRows.length<4||p.visibleRows.length>12)fail('IDENTITY');
+ const at=Date.parse(p.observedAt);
+ if(!Number.isFinite(at)||new Date(at).toISOString()!==p.observedAt||at>observedMax)fail('CLOCK');
+ const observedDay=new Date(at+32400000).toISOString().slice(0,10);
+ if(observedDay<target||observedDay>request.today)fail('CLOCK');
+ const values=new Map();
+ for(const line of p.visibleRows){
+  if(typeof line!=='string'||line.length>300)fail('ROWS');
+  const m=/^(\d{4}\/\d\d\/\d\d) ((?:[0-9]+|[1-9][0-9]{0,2}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?) (?:[-0-9,.]+ ){8}K55213C50702$/.exec(line);
+  if(!m)fail('ROWS');
+  const d=m[1].replace(/\//g,'-'),v=Number(m[2].replace(/,/g,''));
+  if(!day(d)||d>observedDay||!Number.isFinite(v)||v<=0||values.has(d))fail('ROWS');
+  values.set(d,v);
+ }
+ if(!values.has(target))fail('TARGET');
+ const committed=new Map(),min=new Date(Date.parse(target+'T00:00:00Z')-31*86400000).toISOString().slice(0,10);
+ for(const r of prior?.inputs?.nav?.data||[]){
+  if(r[1]!=='F00001'||r[8]!=='HANWHA_2045_CRPE'||r[0]!==r[4]||!day(r[4])||r[4]<min||r[4]>target)continue;
+  if(committed.has(r[4])||typeof r[3]!=='number'||!Number.isFinite(r[3])||r[3]<=0)fail('BASELINE');
+  committed.set(r[4],r[3]);
+ }
+ const anchors=[...committed.keys()].filter(d=>d<target).sort().slice(-3);
+ if(anchors.length!==3||anchors.some(d=>!values.has(d)||values.get(d)!==committed.get(d)))fail('ANCHORS');
+ for(const [d,v] of values)if(committed.has(d)&&committed.get(d)!==v)fail('CONFLICT');
+ const rows=[{date:target,nav:values.get(target)}];
+ return {outcome:'SOURCE_ONLY',code:'F00001',provider:'HANWHA_2045_CRPE',classId:'008942',
+  source:'KOFIA_OFFICIAL_DISPLAY',evidenceType:p.captureType,sourceUrl:url,disclosureObservedAt:p.observedAt,
+  rawSha:io.hash(text),rows,rowsSha:io.hash(_confirmedInputCanonical_(rows)),sourceRequests:0,confirmed:false,sourceEvidenceVerified:false};
+}
+
+function _readKofiaHanwhaDisclosureInbox734_(folderId,target,io){
+ const fail=k=>{throw Error('KOFIA_INBOX_'+k);},hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!folderId)return null;
+ if(!/^[A-Za-z0-9_-]{15,180}$/.test(folderId)||!/^\d{4}-\d{2}-\d{2}$/.test(target)||!io||['metadata','list','media','hashBytes','decodeRaw'].some(k=>typeof io[k]!=='function'))fail('CONFIG');
+ const name='portfolio734-kofia-nav-'+target+'.json';
+ const folder=io.metadata(folderId);
+ if(folder?.id!==folderId||folder.mimeType!=='application/vnd.google-apps.folder'||folder.ownedByMe!==true||folder.shared!==false||folder.trashed!==false||!folder.spaces?.includes('drive'))fail('FOLDER');
+ const hits=io.list(folderId,name);
+ if(!hits||hits.incompleteSearch||hits.nextPageToken||!Array.isArray(hits.files)||hits.files.length>1)fail('DUPLICATE');
+ if(!hits.files.length)return null;
+ const id=hits.files[0].id;
+ if(!/^[A-Za-z0-9_-]{15,180}$/.test(id||''))fail('FILE');
+ const check=f=>f?.id===id&&f.name===name&&f.mimeType==='application/json'&&f.ownedByMe===true&&f.shared===false&&f.trashed===false&&
+    Array.isArray(f.parents)&&f.parents.length===1&&f.parents[0]===folderId&&f.spaces?.includes('drive')&&
+    /^\d{1,20}$/.test(f.version||'')&&/^\d{1,5}$/.test(f.size||'')&&Number(f.size)>0&&Number(f.size)<=20000&&hex(f.sha256Checksum);
+ const meta=io.metadata(id);
+ if(!check(meta))fail('FILE');
+ const bytes=io.media(id);
+ if(!bytes||bytes.length!==Number(meta.size)||io.hashBytes(bytes)!==meta.sha256Checksum)fail('DIGEST');
+ const again=io.metadata(id);
+ if(!check(again)||again.version!==meta.version||again.sha256Checksum!==meta.sha256Checksum)fail('DRIFT');
+ return {bytes,text:io.decodeRaw(bytes),sha:meta.sha256Checksum};
+}
+
+function _readKofiaHanwhaDisclosureGas734_(env,cfg,spec){
+ const folder=env.get('confirmed_install_'+cfg.epoch+'_kofia_nav_receipt_folder_id');
+ if(!folder)return null;
+ const call=(path,bytes=false)=>{
+  const r=UrlFetchApp.fetch('https://www.googleapis.com'+path,{method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true});
+  if(r.getResponseCode()!==200)throw Error('KOFIA_INBOX_ACCESS_'+r.getResponseCode());
+  return bytes?r.getContent():JSON.parse(r.getContentText('UTF-8'));
+ };
+ const fields='id,name,mimeType,ownedByMe,shared,trashed,parents,spaces,version,size,sha256Checksum';
+ const rawIo=_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false});
+ return _readKofiaHanwhaDisclosureInbox734_(folder,spec.to,{
+  metadata:id=>call('/drive/v3/files/'+id+'?fields='+encodeURIComponent(fields)),
+  list:(id,name)=>call('/drive/v3/files?spaces=drive&pageSize=2&fields='+encodeURIComponent('nextPageToken,incompleteSearch,files(id)')+'&q='+encodeURIComponent("'"+id+"' in parents and name = '"+name+"' and trashed = false")),
+  media:id=>call('/drive/v3/files/'+id+'?alt=media',true),
+  hashBytes:rawIo.hashBytes,decodeRaw:rawIo.decodeRaw});
+}
+
+function _ownerCollectKofiaHanwhaDisclosure734_(request,prior,io,receipt,now){
+ if(receipt?.error)return {outcome:'PARTIAL_SOURCE_ONLY',code:'F00001',reason:receipt.error,retained:[],transport:[],confirmed:false,sourceEvidenceVerified:false};
+ let result;
+ try{
+  if(!receipt||io.hashBytes(receipt.bytes)!==receipt.sha||io.decodeRaw(receipt.bytes)!==receipt.text||io.hash(receipt.text)!==receipt.sha)throw Error('KOFIA_NAV_DIGEST');
+  result=_parseKofiaHanwhaDisclosure734_(request,prior,io,receipt.text,now);
+ }catch(e){
+  if(!/^KOFIA_NAV_/.test(String(e?.message)))throw e;
+  return {outcome:'PARTIAL_SOURCE_ONLY',code:'F00001',reason:e.message,retained:[],transport:[],confirmed:false,sourceEvidenceVerified:false};
+ }
+ // Use the private immutable source-byte store; bytes are explicitly a
+ // display observation receipt, never a forged HTTP/API response.
+ const meta={provider:result.provider,scope:'F00001R1',date:request.to,rawSha:result.rawSha,evidenceType:result.evidenceType};
+ const ref=io.storePrivateRaw(meta,receipt.bytes),bytes=io.readPrivateRaw(ref);
+ if(io.hashBytes(bytes)!==result.rawSha||io.decodeRaw(bytes)!==receipt.text)throw Error('KOFIA_NAV_READBACK');
+ return {...result,retained:[{...meta,ref,url:result.sourceUrl}],transport:[]};
+}
+
 function _runIndependentScheduledSource734_(request,io){
  const fail=x=>{throw Error('INDEPENDENT_SCHEDULED_SOURCE_'+x);};
  const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
@@ -1010,6 +1116,17 @@ function _runIndependentScheduledSource734_(request,io){
   if(io.now()>=plan.expiresAt)fail('EXPIRED');
   failureStage='RECEIPT_READ';
   const previous=io.readReceipt(jobSha);
+  // A private KOFIA receipt may satisfy the current job without opening any
+  // previously refused transport. Resolve lazily, at most once per job.
+  let kofiaChecked=false,kofia=null;
+  const readKofia=()=>{
+   if(kofiaChecked)return kofia;
+   kofiaChecked=true;
+   if(spec.kind!=='NAV'||spec.code!=='F00001'||spec.from!==spec.to||typeof io.readKofiaDisclosure!=='function'||typeof io.collectKofiaDisclosure!=='function')return null;
+   if(typeof io.mayStartProvider==='function'&&!io.mayStartProvider('NAV'))return null;
+   try{kofia=io.readKofiaDisclosure(spec);}catch(e){kofia={error:/^KOFIA_INBOX_/.test(String(e?.message))?e.message:'KOFIA_INBOX_UNAVAILABLE'};}
+   return kofia;
+  };
   if(previous){
    if(previous.jobSha!==jobSha||previous.confirmed!==false||previous.sourceEvidenceVerified!==false||previous.scope!=='SOURCE_COLLECTION_ONLY')fail('RECEIPT');
    if(_sameScheduledSourceReceipt734_(previous,{jobSha,planSha:plan.receiptSha,source,job:spec},now)){
@@ -1026,7 +1143,7 @@ function _runIndependentScheduledSource734_(request,io){
    // An exact-target 401/403 is never retried by morning, evening, hourly
    // or owner retry; changing the financial source or plan cannot erase it.
    const deniedRoutes=_scheduledNavDeniedRoutes734_(previous,spec,jobSha,now);
-   if(deniedRoutes.length){
+   if(deniedRoutes.length&&!readKofia()){
     if(typeof io.readNavAccessDenials==='function')io.readNavAccessDenials(spec.code,plan);
     results.push({outcome:'PROVIDER_UNAVAILABLE',jobSha,receiptSha:previous.receiptSha,reused:true,accessDenied:true});continue;
    }
@@ -1037,7 +1154,7 @@ function _runIndependentScheduledSource734_(request,io){
       Number.isSafeInteger(previous.observedAt)&&previous.observedAt<=now){
     const statuses=(previous.result?.transport||[]).map(t=>t.status);
     const delay=statuses.includes(429)||previous.result?.httpStatus===429?2*3600000:3600000;
-    if(now-previous.observedAt<delay){
+    if(now-previous.observedAt<delay&&!readKofia()){
      results.push({outcome:'PROVIDER_UNAVAILABLE',jobSha,receiptSha:previous.receiptSha,reused:true,retryAfter:previous.observedAt+delay});continue;
     }
    }
@@ -1048,7 +1165,7 @@ function _runIndependentScheduledSource734_(request,io){
       previous.result?.outcome==='NO_PUBLISHED_ROWS'&&previous.planSha===plan.receiptSha&&
       same(previous.source,source)&&same(previous.job,spec)&&hex(previous.receiptSha)&&
       Number.isSafeInteger(observed)&&observed<=now&&now-observed<retryMs&&
-      new Date(observed+9*3600000).toISOString().slice(0,10)===today){
+      new Date(observed+9*3600000).toISOString().slice(0,10)===today&&!readKofia()){
     results.push({outcome:'NO_PUBLISHED_ROWS',jobSha,receiptSha:previous.receiptSha,reused:true,retryAfter:observed+retryMs});continue;
    }
   }
@@ -1056,7 +1173,7 @@ function _runIndependentScheduledSource734_(request,io){
   // A distinct, unaffected official primary may still collect exact RAW;
   // the secondary remains latched closed across future plan boundaries.
   const access=spec.kind==='NAV'&&typeof io.readNavAccessDenials==='function'?io.readNavAccessDenials(spec.code,plan):{};
-  if(access.PRIMARY){
+  if(access.PRIMARY&&!readKofia()){
    results.push({outcome:'PROVIDER_UNAVAILABLE',jobSha,accessDenialReceiptSha:access.PRIMARY,accessDenied:true,reused:true});continue;
   }
   // Stop if another run advanced the source. Never label the new generation
@@ -1069,8 +1186,12 @@ function _runIndependentScheduledSource734_(request,io){
   failureStage='PROVIDER_COLLECTION';
   let result;
   if(job.kind==='CLOSE')result=io.collectClose({date:spec.date,codes:spec.codes},job);
-  else result=io.collectNav({today,code:job.code,from:job.from,to:job.to,closed:job.closed,...(job.to===today?{sameDayObservation:true}:{}),
-   ...(access.SECONDARY?{officialPrimaryOnly:true}:{})},prior);
+  else {
+   const req={today,code:job.code,from:job.from,to:job.to,closed:job.closed,...(job.to===today?{sameDayObservation:true}:{}),...(access.SECONDARY?{officialPrimaryOnly:true}:{})};
+   const evidence=readKofia();
+   if(evidence)result=io.collectKofiaDisclosure(req,prior,evidence);
+   else result=io.collectNav(req,prior);
+  }
   if(!result||!['SOURCE_ONLY','PARTIAL_SOURCE_ONLY','PROVIDER_UNAVAILABLE','NO_PUBLISHED_ROWS','SESSION_NOT_READY','NON_COLLECTION_DAY'].includes(result.outcome)||
      result.confirmed===true||result.sourceEvidenceVerified===true)fail('RESULT');
   const record={scope:'SOURCE_COLLECTION_ONLY',jobSha,planSha:plan.receiptSha,source,job:spec,observedAt:io.now(),
@@ -1226,7 +1347,7 @@ function _replayScheduledMarketResultAgainstAnchor734_(prior,record,job,io,rolli
   const request={today,code:spec.code,from:spec.from,to:spec.to,closed:job.closed,...(spec.to===today?{sameDayObservation:true}:{})};
   const secondaryHanwha=r.source==='FUNETF_CRPE_SECONDARY';
   const isFallback=r.source==='NAVER_FUNDGUIDE_ST'||secondaryHanwha;
-  if(!isFallback&&!['HANWHA_PRIMARY','FUNETF'].includes(r.source))fail('NAV_PROVIDER_UNSUPPORTED');
+  if(!isFallback&&!['HANWHA_PRIMARY','FUNETF','KOFIA_OFFICIAL_DISPLAY'].includes(r.source))fail('NAV_PROVIDER_UNSUPPORTED');
   if(secondaryHanwha&&(spec.code!=='F00001'||
      (r.primaryOutcome==='NO_PUBLISHED_ROWS'?(!hex(r.primaryRawSha)||queue.length!==2||queue[0].rawSha!==r.primaryRawSha):
        (r.primaryOutcome!=='PROVIDER_UNAVAILABLE'||r.primaryRawSha!==null||queue.length!==1))))fail('PRIMARY_BINDING');
@@ -1234,7 +1355,13 @@ function _replayScheduledMarketResultAgainstAnchor734_(prior,record,job,io,rolli
   // treats transport exceptions as unavailability and masks tampering.
   const verifiedSecondaryRaw=secondaryHanwha?new Map(queue.map(x=>[x,raw(x)])):null;
   let primary=true;
-  const verified=_collectIndependentNav734_(request,{hash:io.hash,hashBytes:io.hashBytes,get(url){
+  let verified;
+  if(r.source==='KOFIA_OFFICIAL_DISPLAY'){
+   if(spec.code!=='F00001'||queue.length!==1||queue[0].url!==r.sourceUrl||queue[0].evidenceType!=='RENDERED_OFFICIAL_TABLE_ROWS'||r.evidenceType!==queue[0].evidenceType)fail('KOFIA_SCOPE');
+   const x=queue.shift(),receipt=raw(x);
+   verified=_parseKofiaHanwhaDisclosure734_(request,originalPrior,io,receipt.text,record.observedAt);
+   if(verified.rawSha!==x.rawSha||verified.disclosureObservedAt!==r.disclosureObservedAt||verified.sourceUrl!==r.sourceUrl)fail('KOFIA_BINDING');
+  }else verified=_collectIndependentNav734_(request,{hash:io.hash,hashBytes:io.hashBytes,get(url){
    // The unsuccessful primary response is not retained. Replay only the
    // successful dual-provider fallback evidence, not its HTTP status claim.
    if(primary&&isFallback&&(!secondaryHanwha||r.primaryOutcome==='PROVIDER_UNAVAILABLE')){primary=false;return {status:403};}
@@ -1494,6 +1621,8 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
    return _collectIndependentDomesticClose734_(request,_ownerIndependentMarketGasIo734_(env,cal));
   },
   collectNav(request,prior){return _ownerCollectIndependentNavRaw734_({...request,enforceAccessPolicy:true},prior,_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false}));},
+  readKofiaDisclosure:spec=>_readKofiaHanwhaDisclosureGas734_(env,cfg,spec),
+  collectKofiaDisclosure:(request,prior,receipt)=>_ownerCollectKofiaHanwhaDisclosure734_(request,prior,_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false}),receipt,env.now()),
   readNavAccessDenials(code,plan){
    const key=plan.receiptSha+':'+code;
    if(!navDenialCache.has(key))navDenialCache.set(key,_ownerReadScheduledNavDenials734_(env,cfg,plan,code,read));
@@ -3144,7 +3273,8 @@ function _rollingPublicationConsumerSha734_(hash){
   _publishConfirmedReviewedInputs_,_rollingConfirmCurrentPublication734_,
   _prepareRollingDomesticPlan734_,_scheduledMarketJobs734_,_effectiveRollingNavJob734_,_isSameDayNavRetry734_,_runIndependentScheduledSource734_,_ownerRunScheduledMarketSourceGas734_,
   _scheduledNavDeniedRoutes734_,_ownerPinScheduledNavDenial734_,_ownerReadScheduledNavDenials734_,_collectIndependentNav734_,
-  _independentDomesticCloseCodes734_
+  _independentDomesticCloseCodes734_,_parseKofiaHanwhaDisclosure734_,_readKofiaHanwhaDisclosureInbox734_,
+  _readKofiaHanwhaDisclosureGas734_,_ownerCollectKofiaHanwhaDisclosure734_,_replayScheduledMarketResultAgainstAnchor734_
  ].map(fn=>String(fn))));
 }
 
