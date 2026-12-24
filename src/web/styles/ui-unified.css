@@ -2137,3 +2137,78 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   #krxAuthKeyStatus,#krxSourceStatus,#nhConfigStatus,#portfolioReceiptDiagnosis,
   #portfolioFailedReceiptRepairStatus,#legacyJournalStatus,#perfGasStatus,[role="status"]
 ) {font:500 var(--gs-copy)/1.5 var(--font-ui)}
+
+/* Owner operating projection: keep commands, status and navigation in
+   normal flow. No narrow status column or floating lookup detail. */
+.action-bar.toolbar-stable:has(#ownerTradeLink734) {
+  grid-template-columns:minmax(0,1fr);gap:6px;margin-bottom:10px;
+}
+.action-bar.toolbar-stable:has(#ownerTradeLink734) > .action-update-card {
+  box-sizing:border-box;width:100%;max-width:none;min-width:0;min-height:0;
+  align-self:start;align-content:start;gap:5px;padding:6px;
+}
+.action-bar.toolbar-stable #ownerTradeLink734 {
+  box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
+  min-width:0;min-height:36px;padding:5px 9px;border:1px solid var(--ui-edge,var(--border));
+  border-radius:var(--ui-command-radius,7px);background:var(--s2);color:var(--text);
+  font:inherit;font-size:max(11px,var(--type-caption));font-weight:650;line-height:1.2;
+  white-space:nowrap;cursor:pointer;
+}
+.action-bar.toolbar-stable #ownerTradeLink734:focus-visible {outline:2px solid var(--blue-lt);outline-offset:2px}
+.action-bar.toolbar-stable:has(#ownerTradeLink734) #confirmedClosePanel734,
+.action-bar.toolbar-stable:has(#ownerTradeLink734) #operatingSourceStatus734 {
+  box-sizing:border-box;min-width:0;width:100%;margin:0;padding:5px 8px;
+  font-size:12px;line-height:1.35;
+}
+#confirmedClosePanel734 .source-close-overview734 {margin:0}
+#confirmedClosePanel734 .source-close-overview734 > summary {
+  cursor:pointer;white-space:normal;overflow-wrap:anywhere;font-size:12px;font-weight:650;
+}
+#confirmedClosePanel734 .source-close-overview734:not([open]) > :not(summary) {display:none}
+#confirmedClosePanel734 .source-close-overview734[open] > summary {margin-bottom:5px}
+@media(min-width:769px) {
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) > .action-update-card {
+    display:grid;grid-template-columns: minmax(125px,150px) repeat(4,minmax(0,max-content)) minmax(0,1fr);
+  }
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-update-card > :is(#quickDateInput,#quickFetchBtn,#quickPriceBtn,#btn-price-lookup-toggle,#ownerTradeLink734) {
+    grid-row:1;width:auto;min-width:0;height:36px;min-height:36px;padding-inline:9px;
+  }
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-update-card > :is(#quickFetchBtn,#quickPriceBtn,#btn-price-lookup-toggle) {
+    flex-direction:row;gap:4px;
+  }
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-update-card > :is(#quickFetchBtn,#quickPriceBtn,#btn-price-lookup-toggle) > span {
+    white-space:nowrap;line-height:1.2;
+  }
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) #quickDateInput{grid-column:1}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) #quickFetchBtn{grid-column:2}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) #quickPriceBtn{grid-column:3}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) #btn-price-lookup-toggle{grid-column:4}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) #ownerTradeLink734{grid-column:5}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-update-card > #price-updated-label {
+    grid-column:6;grid-row:1;align-self:center;min-width:0;width:100%;max-width:none;
+    margin:0;padding:5px 8px;white-space:normal;overflow-wrap:anywhere;
+  }
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-update-card:has(#price-updated-label .price-lookup-summary[open]) > #price-updated-label {
+    grid-column:1/-1;grid-row:auto;max-width:none;
+  }
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) #price-updated-label .price-status-content > .price-lookup-summary[open] {
+    position:static;inset:auto;width:auto;max-width:none;overflow:visible;border:0;padding:4px 0;
+  }
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) #confirmedClosePanel734 {grid-column:1/5;grid-row:auto}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) #operatingSourceStatus734 {grid-column:5/-1;grid-row:auto}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-update-card:not(:has(#confirmedClosePanel734)) #operatingSourceStatus734 {grid-column:1/-1}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-menu-stack {width:100%;max-width:none;justify-self:stretch;gap:6px}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-menu-stack > :is(#viewSwitcher,#toolbar-utilities) {width:100%;max-width:none;justify-self:stretch}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) #viewSwitcher {grid-row:1;justify-content:flex-start}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) #toolbar-utilities {grid-row:2;justify-content:safe flex-end}
+}
+@media(min-width:1200px) {
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-menu-stack {grid-template-columns:minmax(0,1fr) max-content;align-items:start}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) #viewSwitcher {grid-column:1;grid-row:1}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) #toolbar-utilities {grid-column:2;grid-row:1;width:max-content}
+}
+@media(max-width:768px) {
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-update-card > #ownerTradeLink734 {grid-row:3;grid-column:1/-1;width:100%;min-height:38px}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-update-card > #price-updated-label {grid-row:4;grid-column:1/-1;margin:0}
+  .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-update-card > :is(#confirmedClosePanel734,#operatingSourceStatus734) {grid-column:1/-1}
+}

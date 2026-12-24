@@ -24,7 +24,7 @@ function _renderOwnerTradeLink734_(){
  if(!_ownerTradeManaged734_()||$el('ownerTradeLink734'))return;
  const anchor=$el('quickFetchBtn')||$el('price-updated-label');if(!anchor)return;
  const link=document.createElement('button');link.type='button';link.id='ownerTradeLink734';
- link.textContent='거래 등록·수정 (소유자 원장)';link.title='Google 소유자 인증 후 거래원장에 저장합니다; 조회 화면의 로컬 원장은 변경하지 않습니다.';
+ link.textContent='거래 등록·수정'; link.setAttribute('aria-label','거래 등록·수정 (소유자 원장)');link.title='Google 소유자 인증 후 거래원장에 저장합니다; 조회 화면의 로컬 원장은 변경하지 않습니다.';
  link.onclick=()=>_openOwnerTradeManagement734_();anchor.insertAdjacentElement('afterend',link);
 }
 function _validateOperatingDisplay734(p){
@@ -194,25 +194,28 @@ function _renderOperatingCloseOverlay734_(p){
  if(!p.closeOverlay){if(panel)panel.remove();return;}
  if(!panel){if(!anchor)return;panel=document.createElement('div');panel.id='confirmedClosePanel734';panel.setAttribute('role','status');
   anchor.insertAdjacentElement('afterend',panel);}
- panel.replaceChildren();
- const lines=document.createElement('div'),v=p.closeOverlay;
- lines.className='source-close-title734';lines.textContent='✅ '+v.date+' 확정 종가 '+v.count+'종목';panel.append(lines);
- const note=document.createElement('div');note.className='source-close-note734';note.textContent='확정 저장 '+p.date+' · 가마감은 별도 참고 평가';panel.append(note);
+ const v=p.closeOverlay,wasOpen=panel.querySelector('.source-close-overview734')?.open===true&&panel.dataset.date===v.date;
+ panel.replaceChildren();panel.dataset.date=v.date;
+ const overview=document.createElement('details');overview.className='source-close-overview734';overview.open=wasOpen;
+ const summaryLine=document.createElement('summary');summaryLine.textContent=v.date.slice(5)+' 확정 종가 '+v.count+'종목 · '+(v.provisional?'가마감 '+v.provisional.value.toLocaleString('ko-KR')+'원':'가마감 대기')+' · 상세';overview.append(summaryLine);panel.append(overview);
+ const lines=document.createElement('div');
+ lines.className='source-close-title734';lines.textContent='✅ '+v.date+' 확정 종가 '+v.count+'종목';overview.append(lines);
+ const note=document.createElement('div');note.className='source-close-note734';note.textContent='확정 저장 '+p.date+' · 가마감은 별도 참고 평가';overview.append(note);
  if(v.provisional){
   const a=v.provisional,fmt=n=>n.toLocaleString('ko-KR')+'원',pct=a.cost?(a.pnl/a.cost*100).toFixed(2)+'%':'-';
   const estimate=document.createElement('div');estimate.className='source-close-title734';
-  estimate.textContent='가마감 '+a.date+' · '+a.count+'종목 · 평가 '+fmt(a.value);panel.append(estimate);
+  estimate.textContent='가마감 '+a.date+' · '+a.count+'종목 · 평가 '+fmt(a.value);overview.append(estimate);
   const pnl=document.createElement('div');pnl.className='source-close-note734';
-  pnl.textContent='매입 '+fmt(a.cost)+' · 손익 '+fmt(a.pnl)+' ('+pct+') · 최근 확정 NAV·환율 사용, 확정 이력 미저장';panel.append(pnl);
+  pnl.textContent='매입 '+fmt(a.cost)+' · 손익 '+fmt(a.pnl)+' ('+pct+') · 최근 확정 NAV·환율 사용, 확정 이력 미저장';overview.append(pnl);
   const positions=document.createElement('details'),summary2=document.createElement('summary');summary2.textContent='가마감 종목별 평가 펼치기';positions.append(summary2);
   for(const r of a.positions){const row=document.createElement('div');row.textContent=r.name+' · '+fmt(r.value)+' · 손익 '+fmt(r.pnl)+' · '+(r.source.includes('_CARRY@')?'이전 원천 '+r.source.split('@')[1]:r.source);positions.append(row);}
-  panel.append(positions);
+  overview.append(positions);
  }else{
-  const held=document.createElement('div');held.className='source-close-note734';held.textContent='가마감 평가 대기 · 거래·NAV·환율 등 원천 검증 필요';panel.append(held);
+  const held=document.createElement('div');held.className='source-close-note734';held.textContent='가마감 평가 대기 · 거래·NAV·환율 등 원천 검증 필요';overview.append(held);
  }
  const details=document.createElement('details'),summary=document.createElement('summary');
  summary.textContent='종목별 확정가 펼치기';details.append(summary);
  const names=new Map(p.accountRows.map(r=>[r.code,r.name]));
  for(const q of v.prices){const row=document.createElement('div');row.textContent=(names.get(q.code)||q.code)+' ('+q.code+') · '+q.price.toLocaleString('ko-KR')+'원';details.append(row);}
- panel.append(details);
+ overview.append(details);
 }
