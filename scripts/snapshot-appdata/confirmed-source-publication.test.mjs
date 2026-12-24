@@ -4160,3 +4160,37 @@ test('same-day scheduled NAV observes earliest existing clock, keeps older data 
  receipts.clear();today=first;now=Date.parse(today+'T09:00:00+09:00');delete plan.rollingApproval;
  assert.throws(run,/INDEPENDENT_SCHEDULED_SOURCE_NAV_REQUEST/);assert.equal(calls.length,4);
 });
+
+test('hourly KMB is limited to the exact reviewed unstarted target and actual route',()=>{
+ const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ const day='2026-12-23',handler='runPendingTradeSnapshotRebuild',event={triggerUid:'fixture'},ref={sha:'fixture'};
+ let configured=true,legacy=null,target=day,allowed=true,routes=[handler],checks=0;
+ const env={get:k=>k.endsWith('joint_rolling_policy_refs')?(configured?'[]':null):k.endsWith('market_source_plan_ref')?JSON.stringify(ref):null,now:()=>Date.parse('2026-12-24T09:00:00+09:00')};
+ v._ownerControlRecordGasEnv1680_=()=>env;
+ v._confirmedInstalledPorts_=()=>({cfg:{epoch:'fixture'},ownerIo:{withVerifiedReadFence:f=>f(),readOwnerControl:()=>({ownerVerified:true,routeActive:true,newWritersOpen:true,legacyExcluded:true})},operatingIo:{}});
+ v._jointCashPolicy734_=()=>legacy;v._jointYearEndPolicy734_=()=>null;
+ v._confirmedInputGasPort_=()=>({});v._makeConfirmedInputAuthority_=()=>({inspect:()=>({pending:true})});
+ v._confirmedInputCanonical_=JSON.stringify;v._rollingPublicationConsumerSha734_=()=>null;
+ v._readActiveRollingDomesticPlan734_=()=>({eligible:true,planRef:ref});
+ v._confirmExistingSnapshotTrigger_=(c,e,h)=>{assert.equal(e,event);assert.equal(h,handler);checks++;};
+ v._selectJointRollingKmbTarget734_=()=>({target:{date:target},planRef:ref,policy:{rolling: true,body:{scope:'JOINT_ROLLING_EXACT_SCHEDULED_734',unstartedRetryScope:allowed?'EXACT_REVIEWED_UNSTARTED_TARGET_ONLY':null,routes}}});
+ const run=(d=day)=>v._ownerCollectJointMorningKmbGas734_(handler,event,d);
+ assert.equal(run('2026-02-30'),null);assert.equal(checks,0);
+ configured=false;assert.equal(run(),null);configured=true;
+ legacy={yearEnd:true};assert.equal(run(),null);legacy=null;
+ target='2026-12-22';assert.equal(run(),null);target=day;
+ allowed=false;assert.equal(run(),null);allowed=true;
+ routes=['runPortfolioMorningKrxBackfill0845'];assert.equal(run(),null);routes=[handler];
+ assert.equal(run().outcome,'KMB_WAIT_PENDING_SOURCE');assert.equal(checks,4);
+});
+
+test('independent NAV receipt preserves bounded HTTP diagnostic without retaining rejected bodies',()=>{
+ const v=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),v);
+ v._collectIndependentNav734_=(request,io)=>{io.get('a');io.get('b');try{io.get('c');}catch(_){}throw Error('INDEPENDENT_NAV_FALLBACK_UNAVAILABLE');};
+ let n=0;
+ const io={get:()=>{n++;if(n===3)throw Error('private token');return {status:n===1?403:503,text:'private body'};},hash:()=>'',hashBytes:()=>'',storePrivateRaw:()=>{throw Error('unexpected store');},readPrivateRaw:()=>null,decodeRaw:()=>''};
+ const r=v._ownerCollectIndependentNavRaw734_({code:'F00001'},null,io);
+ assert.equal(r.outcome,'PROVIDER_UNAVAILABLE');assert.equal(r.retained.length,0);
+ assert.deepEqual(JSON.parse(JSON.stringify(r.transport)),[{attempt:1,status:403,outcome:'HTTP_REJECTED'},{attempt:2,status:503,outcome:'HTTP_REJECTED'},{attempt:3,status:null,outcome:'TRANSPORT_EXCEPTION'}]);
+ assert.doesNotMatch(JSON.stringify(r),/private/);
+});

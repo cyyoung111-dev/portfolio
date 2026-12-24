@@ -439,7 +439,7 @@ function _confirmedInstalledTrigger_(name,e){
     planContinuity:_confirmedScheduledPlanContinuity734_(out?.rollingPlanMaintenance),
     planTransition:status(out?.pilotPlanTransition),
     impactReadback:status(out?.rollingImpactReadback),fxCollection:status(fx),
-    fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),linkedPublication:status(out?.publication??(typeof budget.linkedPublicationOutcome==='string'?{outcome:budget.linkedPublicationOutcome}:null)),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication),jointMorningKmb:status(joint?.kmbMorning),
+    fxPublication:status(fx?.rollingFxPublication??fx?.pilotPublication),linkedPublication:status(out?.publication??(typeof budget.linkedPublicationOutcome==='string'?{outcome:budget.linkedPublicationOutcome}:null)),jointEvidence:out?.jointEvidence??null,jointPublication:status(out?.jointPublication),jointMorningKmb:status(out?.jointKmbSource??joint?.kmbMorning),
     dividendSource:['UNCHANGED','REVIEW_REQUIRED','PREPARED_NOT_STORED','ALREADY_ATTEMPTED','NO_TARGETS','NOT_DUE','NOT_ARMED','DIVIDEND_SCHEDULE_NOT_APPROVED','DIVIDEND_BUDGET_DEFERRED','DIVIDEND_SOURCE_HELD'].includes(out?.dividendSource?.outcome)?out.dividendSource.outcome:'NOT_REPORTED',
     jointHold:_confirmedScheduledJointHold734_(joint),
     jointFailureStage:['KMB_COLLECTION','PUBLICATION'].includes(joint?.failureStage)?joint.failureStage:'NOT_REPORTED',
@@ -623,7 +623,21 @@ function _confirmedInstalledTrigger_(name,e){
   if(priority==='NAV'||priority==='FX'){
    first.rollingPlanMaintenance=maintain();
    if(collect){first.marketSource=canCollect(first.rollingPlanMaintenance)?source():blockedSource(first.rollingPlanMaintenance);
-    if(marketUncertain(first.marketSource))return stop('DEPENDENCY_HELD');}
+    if(marketUncertain(first.marketSource)){
+     // A fully returned SOURCE_ONLY batch with an incomplete rolling batch
+     // has not entered the rolling writer. KMB evidence is independent of a
+     // missing NAV; never let an uncertain publication or RAW replay admit it.
+     const market=first.marketSource;
+     if(priority==='NAV'&&market?.outcome==='SOURCE_COLLECTION_CHECKED'&&
+        market.rollingPublication?.outcome==='ROLLING_BATCH_INCOMPLETE'&&
+        Array.isArray(market.jobs)&&market.jobs.length>0&&market.jobs.every(j=>['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED','PROVIDER_UNAVAILABLE','NO_PUBLISHED_ROWS','SOURCE_RETAINED_REPLAY_REQUIRED'].includes(j.outcome))&&
+        Array.isArray(market.replays)&&market.replays.every(r=>r.outcome==='VERIFIED_RAW_REPLAY_ONLY')&&
+        typeof _ownerCollectJointMorningKmbGas734_==='function'){
+      try{first.jointKmbSource=phase('JOINT_KMB_INDEPENDENT',75000,()=>_ownerCollectJointMorningKmbGas734_(name,e));}
+      catch(err){first.jointKmbSource={outcome:'FX_HELD_OR_UNCERTAIN',failureCode:_confirmedScheduledJointFailure734_(err)};}
+     }
+     return stop('DEPENDENCY_HELD');
+    }}
    // FX-only route has no NAV/close job by design. Any unexpected market
    // activity must not be relabelled as a passive FX wait.
    if(priority==='FX'&&first.marketSource?.outcome!=='NO_REVIEWED_SOURCE_JOB')delete budget.reviewedTargetWait;
@@ -639,6 +653,19 @@ function _confirmedInstalledTrigger_(name,e){
    }
    if(outcome&&!['ALREADY_VERIFIED','JOINT_CASH_SUCCESSOR_REQUIRED','JOINT_CASH_AWAITING_APPROVED_NAV_DATE',
     'JOINT_CASH_EVIDENCE_HELD','JOINT_CASH_WAIT_PREVIOUS_IMPACT','JOINT_CASH_PREDECESSOR_POLICY_EXPIRED'].includes(outcome))return stop('DEPENDENCY_HELD');
+   // An exact, already reviewed joint target whose only FX obstacle is an
+   // unretained receipt can use the existing real hourly clock for source
+   // observation. Do not retry the writer in this invocation; any other
+   // state remains on its existing reconciliation route.
+   const jointHeld=first.jointPublication;
+   if(priority==='JOINT_RECOVERY'&&outcome==='JOINT_CASH_EVIDENCE_HELD'&&
+      /^\d{4}-\d{2}-\d{2}$/.test(jointHeld.date||'')&&
+      Array.isArray(jointHeld.missing)&&jointHeld.missing.some(m=>m?.kind==='fx'&&['NO_RETAINED_FX_RECEIPT','AWAITING_SCHEDULED_FX_RECEIPT'].includes(m.reason))&&
+      typeof _ownerCollectJointMorningKmbGas734_==='function'){
+    try{first.jointKmbSource=phase('JOINT_KMB_RECOVERY',75000,()=>_ownerCollectJointMorningKmbGas734_(name,e,jointHeld.date));}
+    catch(err){first.jointKmbSource={outcome:'FX_HELD_OR_UNCERTAIN',failureCode:_confirmedScheduledJointFailure734_(err)};}
+    if(first.jointKmbSource!==null)return stop('DEPENDENCY_HELD');
+   }
   }
   // NAV waits are eligible only after verified normal evidence collection and
   // the joint policy explicitly says to await the approved NAV observation date.
@@ -892,3 +919,4 @@ function _ownerReviewArchiveBackupLineageGas734_(date){
   return out;
  });
 }
+

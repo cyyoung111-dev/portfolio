@@ -965,12 +965,17 @@ function _runIndependentScheduledSource734_(request,io){
 }
 function _ownerCollectIndependentNavRaw734_(request,prior,io){
  const fail=x=>{throw Error('INDEPENDENT_NAV_RAW_'+x);};
- const retained=[];let serial=0,fault=null;
+ const retained=[],transport=[];let serial=0,fault=null;
  const provider=request.code==='F00001'?'HANWHA_2045_CRPE':request.code==='F00002'?'KB_VALUE_ST':null;
  if(!provider||!io||['get','hash','hashBytes','storePrivateRaw','readPrivateRaw','decodeRaw'].some(k=>typeof io[k]!=='function'))fail('PORT');
  let result;try{result=_collectIndependentNav734_(request,{...io,get(url,referer){
   if(fault)throw fault;
-  const res=io.get(url,referer);if(!res||res.status!==200)return res;
+  let res;try{res=io.get(url,referer);}catch(err){
+   transport.push({attempt:transport.length+1,status:null,outcome:'TRANSPORT_EXCEPTION'});throw err;
+  }
+  const status=Number.isInteger(res?.status)&&res.status>=100&&res.status<=599?res.status:null;
+  transport.push({attempt:transport.length+1,status,outcome:status===200?'HTTP_OK':status===null?'NO_RESPONSE':'HTTP_REJECTED'});
+  if(!res||res.status!==200)return res;
   try{
    if(!res.bytes||io.decodeRaw(res.bytes)!==res.text)fail('DECODE');
    const rawSha=io.hashBytes(res.bytes),meta={provider,scope:request.code+'R'+(++serial),date:request.to,rawSha};
@@ -990,11 +995,11 @@ function _ownerCollectIndependentNavRaw734_(request,prior,io){
   // Preserve every already verified storage readback, even when another
   // provider is inaccessible or its decoded data cannot be admitted.
   return {outcome:reason.endsWith('_UNAVAILABLE')?'PROVIDER_UNAVAILABLE':'PARTIAL_SOURCE_ONLY',
-   code:request.code,reason,retained,confirmed:false,sourceEvidenceVerified:false};
+   code:request.code,reason,retained,transport,confirmed:false,sourceEvidenceVerified:false};
  }
  if(fault)throw fault;
  const {rawText,raw,...rest}=result;
- return {...rest,retained,confirmed:false,sourceEvidenceVerified:false};
+ return {...rest,retained,transport,confirmed:false,sourceEvidenceVerified:false};
 }
 function _ownerIndependentMarketGasIo734_(env,calendar){
  const hashBytes=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
@@ -6145,12 +6150,18 @@ function _selectJointRollingKmbTarget734_(env,cfg,today,activePlanRef){
  }
  return null;
 }
-function _ownerCollectJointMorningKmbGas734_(handler,event){
- if(handler!=='runPortfolioMorningKrxBackfill0845')return null;
+function _ownerCollectJointMorningKmbGas734_(handler,event,expectedDate=null){
+ const hourly=handler==='runPendingTradeSnapshotRebuild';
+ if(!hourly&&handler!=='runPortfolioMorningKrxBackfill0845')return null;
+ if(hourly&&(!/^\d{4}-\d{2}-\d{2}$/.test(expectedDate||'')||!Number.isFinite(Date.parse(expectedDate+'T00:00:00Z'))||
+    new Date(Date.parse(expectedDate+'T00:00:00Z')).toISOString().slice(0,10)!==expectedDate))return null;
  const env=_ownerControlRecordGasEnv1680_(),ports=_confirmedInstalledPorts_(),cfg=ports.cfg;
  const rollingConfigured=env.get('confirmed_install_'+cfg.epoch+'_joint_rolling_policy_refs')!=null;
  let policy=_jointCashPolicy734_(env,cfg)||(!rollingConfigured?_jointYearEndPolicy734_(env,cfg):null);
  if(!policy&&!rollingConfigured)return null;
+ // Hourly recovery is only for a policy that explicitly permits an unstarted
+ // reviewed target on this route. Legacy morning-only policies stay unchanged.
+ if(hourly&&(!rollingConfigured||policy))return null;
  const root='confirmed_install_'+cfg.epoch+'_',now=env.now(),today=new Date(now+32400000).toISOString().slice(0,10),
   planRef=JSON.parse(env.get(root+'market_source_plan_ref')||'null'),a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
  const cap=ports.ownerIo.withVerifiedReadFence(()=>{
@@ -6164,6 +6175,8 @@ function _ownerCollectJointMorningKmbGas734_(handler,event){
    if(!active.eligible||_confirmedInputCanonical_(active.planRef)!==_confirmedInputCanonical_(planRef))return null;
    const selected=_selectJointRollingKmbTarget734_(env,cfg,today,planRef);
    if(!selected)return null;
+   if(hourly&&(!selected.policy.rolling||!_jointUnstartedRetryAllowed734_(selected.policy)||
+      !selected.policy.body.routes.includes(handler)||selected.target.date!==expectedDate))return null;
    ({target,policy:selectedPolicy,planRef:selectedPlanRef}=selected);
   }else if(policy.yearEnd){
    const active=_readActiveRollingDomesticPlan734_(env,cfg,_rollingPublicationConsumerSha734_(env.hash));
@@ -6772,3 +6785,4 @@ function _jointRebindReadPorts734_(env,cfg,authority,expected,captured,date,back
  }
  return {domestic,artifacts,continuity};
 }
+

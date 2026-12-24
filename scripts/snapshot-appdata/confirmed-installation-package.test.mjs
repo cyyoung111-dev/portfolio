@@ -1257,3 +1257,23 @@ test('historical missing-target clocks distinguish an approved waiting date from
  assert.equal(other.f.ctx._confirmedHistoricalRecoveryStatus734_('runDailyPortfolioClose1900',{}),null);
  assert.equal(other.calls.lease,0);
 });
+
+test('incomplete verified NAV collection preserves independent KMB observation; uncertain RAW or Writer never retries',()=>{
+ const f=fixture(),ev={triggerUid:'fixture'},events=[],logs=[],nav='runPortfolioMorningKrxBackfill0845',hour='runPendingTradeSnapshotRebuild';
+ let rolling='ROLLING_BATCH_INCOMPLETE',replay='VERIFIED_RAW_REPLAY_ONLY',joint='JOINT_CASH_EVIDENCE_HELD',missing='NO_RETAINED_FX_RECEIPT';
+ f.ctx.Date=class extends Date{static now(){return Date.parse('2026-12-24T09:00:00+09:00');}};
+ f.ctx.console={info:s=>logs.push(JSON.parse(s)),log:s=>logs.push(JSON.parse(s))};
+ f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(n,e,b){events.push(b.preferDependency?'auth':'evaluate');return b.preferDependency?{outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:b.preferDependency,calculationExecuted:false}:{calculationExecuted:true};}});
+ f.ctx._ownerMaintainRollingDomesticPlanGas734_=()=>({outcome:'ROLLING_CURRENT_SELECTED'});
+ f.ctx._ownerRunScheduledMarketSourceGas734_=()=>({outcome:'SOURCE_COLLECTION_CHECKED',jobs:[{outcome:'PROVIDER_UNAVAILABLE'},{outcome:'SOURCE_ONLY'}],replays:[{outcome:replay}]});
+ f.ctx._ownerPublishRollingMarketGas734_=()=>({outcome:rolling});
+ f.ctx._ownerCollectJointMorningKmbGas734_=(n,e,d)=>{assert.equal(e,ev);assert.equal(d,n===hour?'2026-12-23':undefined);events.push('kmb');return {outcome:'KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED'};};
+ f.ctx._ownerExecuteJointScheduledCashGas734_=()=>{events.push('joint');return {outcome:joint,date:'2026-12-23',missing:[{kind:'fx',reason:missing}]};};
+ let r=f.ctx[nav](ev);assert.deepEqual(events,['auth','kmb']);assert.equal(r.calculationExecuted,false);
+ assert.equal(logs.findLast(l=>l.kind==='CONFIRMED_SCHEDULED_PHASE_SUMMARY').jointMorningKmb,'KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED');
+ events.length=0;replay='RAW_REPLAY_UNVERIFIED';r=f.ctx[nav](ev);assert.deepEqual(events,['auth']);assert.equal(r.calculationExecuted,false);
+ events.length=0;replay='VERIFIED_RAW_REPLAY_ONLY';rolling='ROLLING_PUBLICATION_HELD_OR_UNCERTAIN';r=f.ctx[nav](ev);assert.deepEqual(events,['auth']);assert.equal(r.calculationExecuted,false);
+ events.length=0;r=f.ctx[hour](ev);assert.deepEqual(events,['auth','joint','kmb']);assert.equal(r.calculationExecuted,false);
+ events.length=0;joint='WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION';r=f.ctx[hour](ev);assert.deepEqual(events,['auth','joint']);assert.equal(r.calculationExecuted,false);
+ events.length=0;joint='JOINT_CASH_EVIDENCE_HELD';missing='EXISTING_RATE_CONFLICT';r=f.ctx[hour](ev);assert.ok(!events.includes('kmb'));
+});
