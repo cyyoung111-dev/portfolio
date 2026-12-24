@@ -117,6 +117,26 @@ test('owner master generation is exact, uses verified reference rows, no invente
  w.prior.inputs.referenceData.data.codeRows[1][5]='';assert.equal(read(),null);
  w.prior.inputs.referenceData.data.codeRows[1][5]='NASDAQ';w.prior.inputs.referenceData.data.codeRows.push(w.prior.inputs.referenceData.data.codeRows[0]);assert.equal(read(),null);
 });
+test('actual 39-position categories admit one TDF and one fund as NAV-only, without blocking 37 domestic quotes',()=>{
+ const w=vm.createContext({});vm.runInContext(fs.readFileSync(new URL('./snapshot-appdata/owner-nh-operating-wire734.gs.txt',import.meta.url),'utf8'),w);
+ w.H=H;const domestic=Array.from({length:37},(_,i)=>[String(100000+i),'D',i<21?'ETF':'주식','','','KR']);
+ const funds=[['F00001','T','TDF','','','OTHER'],['F00002','F','펀드','','','OTHER']];
+ const codeRows=[...domestic,...funds];
+ w.view={scope:'CONFIRMED_STORED_DISPLAY_ONLY',generation:23,accountRows:codeRows.map(r=>({code:r[0]}))};
+ w.prior={inputs:{referenceData:{data:{codeRows}}}};
+ const read=()=>JSON.parse(JSON.stringify(vm.runInContext('_ownerNhDisplayMaster734_(view,prior,H)',w)));
+ const m=read();assert.equal(m.items.length,39);assert.equal(m.items.filter(x=>x.fund===true).length,2);
+ assert.equal(m.items.filter(x=>x.market==='KRX'&&!x.fund).length,37);
+ assert.equal(m.items.filter(x=>x.type==='ETF').length,21);
+ assert.equal(m.items.filter(x=>x.type==='주식').length,16);
+ assert.equal(m.masterSha,H(JSON.stringify(m.items)));
+ assert.deepEqual(m.items.filter(x=>x.fund),[{code:'F00001',fund:true,currency:'KRW'},{code:'F00002',fund:true,currency:'KRW'}]);
+ funds[0][4]='USD';assert.equal(read(),null);funds[0][4]='';
+ funds[0][5]='NASDAQ';assert.equal(read(),null);funds[0][5]='OTHER';
+ funds[0][2]='주식';assert.equal(read(),null);funds[0][2]='TDF';
+ domestic[0][2]='TDF';assert.equal(read(),null);domestic[0][2]='ETF';
+ assert.equal(read().items.length,39);
+});
 test('owner close connection retains raw bytes, KRX/replay ports, never falls back on busy/invalid binding, releases lease',()=>{
  const f=libraryFixture({dynamic:true});
  const w=vm.createContext({});vm.runInContext(fs.readFileSync(new URL('./snapshot-appdata/owner-nh-operating-wire734.gs.txt',import.meta.url),'utf8'),w);

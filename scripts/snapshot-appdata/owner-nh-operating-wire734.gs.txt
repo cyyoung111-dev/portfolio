@@ -29,7 +29,12 @@ function _ownerNhDisplayMaster734_(view,prior,hash){
   const matches=rows.filter(r=>Array.isArray(r)&&r[0]===code);
   if(matches.length!==1||!(/^[A-Z0-9][A-Z0-9.\-]{0,11}$/.test(code||'')))return null;
   const r=matches[0],currency=r[4],market=r[5],type=r[2];
-  if(/^F\d{5}$/.test(code)){if(!['','KRW'].includes(currency)||type!=='펀드')return null;items.push({code,fund:true,currency:'KRW'});continue;}
+  // Fund-code TDF and conventional fund classes share the NAV-only lane.
+  // TDF is allowed only with the verified domestic fund-market marker.
+  if(/^F\d{5}$/.test(code)){
+   if(!['','KRW'].includes(currency)||!['펀드','TDF'].includes(type)||(type==='TDF'&&market!=='OTHER'))return null;
+   items.push({code,fund:true,currency:'KRW'});continue;
+  }
   if(['','KRW'].includes(currency)&&['KR','KRX','KOSPI','KOSDAQ','ETF'].includes(market)&&
      /^[A-Z0-9]{6}$/.test(code)&&['주식','ETF'].includes(type)){
    items.push({code,market:'KRX',currency:'KRW',type});continue;
