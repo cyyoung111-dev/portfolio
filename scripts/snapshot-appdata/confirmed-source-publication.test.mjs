@@ -4228,3 +4228,21 @@ test('reviewed NAV calendar includes hourly opt-in in the immutable evidence onl
  assert.equal(ctx._scheduledMarketJobs734_(active,'runPendingTradeSnapshotRebuild',d).length,1);
  delete days[2].nav[0].observationThrough;assert.throws(()=>ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash),/NAV_HOURLY_SCOPE/);
 });
+
+test('one-shot rolling owner NAV retry binds approved exact class, source, current plan and date',()=>{
+ const today='2026-12-24',target='2026-12-23',now=Date.parse(today+'T10:30:00+09:00'),handler='runPortfolioMorningKrxBackfill0845',source={sourceGeneration:13,manifestSha:hash('fixture-source')};
+ const jobs=['F00001','F00002'].map(code=>({kind:'NAV',code,from:target,to:target,runDate:today,handler,runDayStatus:'OPEN',calendarEvidenceSha:hash(code),closed:[],navObservationThrough:'2026-12-28'}));
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',rollingApproval:{fixture:true},receiptSha:hash('approved plan'),expiresAt:Date.parse('2026-12-29T00:00:00+09:00'),jobs};
+ const r={scope:'EXACT_REVIEWED_ROLLING_NAV_SOURCE_ONLY_734',ownerReviewed:true,today,targetDate:target,code:'F00001',approvalReceipt:'issue734-comment-123',approvedAt:now-1000,expiresAt:now+60000,planSha:plan.receiptSha,expectedSource:source};
+ assert.equal(ctx._assertOwnerRollingNavSourceRetry734_(r,handler,today,now,plan,source),true);
+ for(const bad of [{...r,ownerReviewed:false},{...r,code:'F00003'},{...r,expiresAt:now},{...r,targetDate:today},{...r,planSha:hash('other')},{...r,expectedSource:{...source,sourceGeneration:14}}])
+  assert.throws(()=>ctx._assertOwnerRollingNavSourceRetry734_(bad,handler,today,now,plan,source),/OWNER_NAV_SOURCE_RETRY734_/);
+ // No different issuer/target can sneak through the preexisting reviewed clock.
+ assert.throws(()=>ctx._assertOwnerRollingNavSourceRetry734_(r,'runPendingTradeSnapshotRebuild',today,now,plan,source),/REQUEST/);
+ const f=fixture(false,true),prior=f.initial,receipts=new Map(),calls=[];
+ const io={hash,now:()=>now,readPrior:()=>prior,readPlan:()=>plan,readReceipt:k=>receipts.get(k)||null,collectClose(){throw Error('UNEXPECTED_CLOSE');},
+  collectNav(req){calls.push(req.code);return {outcome:'SOURCE_ONLY'};},saveReceipt(k,v){const receiptSha=hash(canonical(v));receipts.set(k,{...v,receiptSha});return receiptSha;}};
+ const run=()=>ctx._runIndependentScheduledSource734_({handler,today,ownerRetryTarget:{date:target,code:'F00001'}},io);
+ assert.equal(run().jobs.length,1);assert.deepEqual(calls,['F00001']);run();assert.deepEqual(calls,['F00001']);
+ assert.ok([...receipts.values()].every(x=>x.confirmed===false&&x.scope==='SOURCE_COLLECTION_ONLY'));
+});

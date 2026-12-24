@@ -857,7 +857,13 @@ function _runIndependentScheduledSource734_(request,io){
  if(plan.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY'||!hex(plan.receiptSha)||
     !Number.isSafeInteger(plan.expiresAt)||plan.expiresAt<=now||!Array.isArray(plan.jobs)||plan.jobs.length>120)fail('PLAN');
  let jobs=_scheduledMarketJobs734_(plan,request.handler,today),prior=null,source=null;
- const hourly=request.handler==='runPendingTradeSnapshotRebuild';
+ const hourly=request.handler==='runPendingTradeSnapshotRebuild',ownerExact=request.ownerRetryTarget;
+ if(ownerExact!==undefined){
+  if(request.handler!=='runPortfolioMorningKrxBackfill0845'||!plan.rollingApproval||!day(ownerExact.date)||
+     ownerExact.date>=today||!['F00001','F00002'].includes(ownerExact.code))fail('OWNER_EXACT_TARGET');
+  jobs=jobs.filter(j=>j.kind==='NAV'&&j.code===ownerExact.code&&j.from===ownerExact.date&&j.to===ownerExact.date);
+  if(jobs.length!==1)fail('OWNER_EXACT_JOB');
+ }
  if(hourly){
   if(!day(request.retryTargetDate)||request.retryTargetDate>today)fail('HOURLY_TARGET');
   jobs=jobs.filter(j=>j.to===request.retryTargetDate);
@@ -934,7 +940,7 @@ function _runIndependentScheduledSource734_(request,io){
    // Never retry an already rejected route on the additional hourly lane.
    // For rate limits or service interruption, stay within the approved
    // cadence and preserve the existing receipt without another provider call.
-   if(hourly&&previous.outcome==='PROVIDER_UNAVAILABLE'&&same(previous.job,spec)&&
+   if((hourly||ownerExact)&&previous.outcome==='PROVIDER_UNAVAILABLE'&&same(previous.job,spec)&&
       previous.planSha===plan.receiptSha&&same(previous.source,source)&&hex(previous.receiptSha)&&
       Number.isSafeInteger(previous.observedAt)&&previous.observedAt<=now){
     const statuses=(previous.result?.transport||[]).map(t=>t.status);
@@ -1248,6 +1254,24 @@ function _assertOwnerNavSourceRetry734_(request,handler,today,now,plan,source,po
   fail('EXACT_JOBS');
  return true;
 }
+// Fresh, one-shot owner review of the exact already-authorized rolling
+// observation. No schedule or plan change, no financial write, no new URLs.
+function _assertOwnerRollingNavSourceRetry734_(r,handler,today,now,plan,source){
+ const fail=k=>{throw Error('OWNER_NAV_SOURCE_RETRY734_'+k);};
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!r||r.scope!=='EXACT_REVIEWED_ROLLING_NAV_SOURCE_ONLY_734'||r.ownerReviewed!==true||
+  handler!=='runPortfolioMorningKrxBackfill0845'||r.today!==today||!day(today)||new Date(now+32400000).toISOString().slice(0,10)!==today||
+  !day(r.targetDate)||r.targetDate<'2026-12-19'||r.targetDate>=today||!['F00001','F00002'].includes(r.code)||
+  !/^issue734-comment-[1-9]\d*$/.test(r.approvalReceipt||'')||!Number.isSafeInteger(r.approvedAt)||r.approvedAt>now||
+  !Number.isSafeInteger(r.expiresAt)||r.expiresAt<=now||r.expiresAt-r.approvedAt>3600000||!hex(r.planSha))fail('REQUEST');
+ if(!plan?.rollingApproval||plan.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY'||plan.receiptSha!==r.planSha||
+  plan.expiresAt<=now||r.expiresAt>plan.expiresAt||_confirmedInputCanonical_(source)!==_confirmedInputCanonical_(r.expectedSource))fail('PLAN');
+ const jobs=_scheduledMarketJobs734_(plan,handler,today).filter(j=>j.kind==='NAV'&&j.code===r.code&&j.from===r.targetDate&&j.to===r.targetDate&&
+  j.runDayStatus==='OPEN'&&hex(j.calendarEvidenceSha)&&Array.isArray(j.closed)&&!j.closed.includes(today)&&!j.closed.includes(r.targetDate));
+ if(jobs.length!==1)fail('EXACT_JOBS');
+ return true;
+}
 function _ownerRetryReviewedNavSourceGas734_(request){
  if(!request)throw Error('OWNER_NAV_SOURCE_RETRY734_REQUEST');
  return _ownerRunScheduledMarketSourceGas734_('runPortfolioMorningKrxBackfill0845',null,request);
@@ -1307,7 +1331,9 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
   if(ownerRetry){
    const state=authority.inspect();
    if(state.pending!==false)throw Error('OWNER_NAV_SOURCE_RETRY734_PENDING');
-   _assertOwnerNavSourceRetry734_(ownerRetry,handler,today,env.now(),plan,state.source,_readDec18UnattendedPolicy734_(env,cfg));
+   if(ownerRetry.scope==='EXACT_REVIEWED_ROLLING_NAV_SOURCE_ONLY_734')
+    _assertOwnerRollingNavSourceRetry734_(ownerRetry,handler,today,env.now(),plan,state.source);
+   else _assertOwnerNavSourceRetry734_(ownerRetry,handler,today,env.now(),plan,state.source,_readDec18UnattendedPolicy734_(env,cfg));
   }
   if(!plan.rollingApproval)return plan;
   const checked=_readActiveRollingDomesticPlan734_(env,cfg,_rollingPublicationConsumerSha734_(env.hash));
@@ -1339,7 +1365,18 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
   const {ref,stored}=verified||persistReceipt(value);
   _ownerPinSupersededMarketReceipt734_(env,cfg,key,ref,stored);
  }
- const collected=_runIndependentScheduledSource734_({handler,today,...(handler==='runPendingTradeSnapshotRebuild'?{retryTargetDate}:{})},{
+ const exactOwner=ownerRetry?.scope==='EXACT_REVIEWED_ROLLING_NAV_SOURCE_ONLY_734';
+ if(exactOwner)env.withUserLock(()=>{
+  // Bind one-shot consumption to a freshly reviewed plan/source and the
+  // immutable approval receipt. Never retry an uncertain provider call.
+  readPlan();
+  const key=prefix+'owner_nav_retry_once_'+env.hash(_confirmedInputCanonical_([ownerRetry.approvalReceipt,ownerRetry.planSha,ownerRetry.code,ownerRetry.targetDate,ownerRetry.expectedSource]));
+  if(env.get(key)!==null)throw Error('OWNER_NAV_SOURCE_RETRY734_ALREADY_ATTEMPTED');
+  const marker=JSON.stringify({state:'ATTEMPTED',at:env.now(),expiresAt:ownerRetry.expiresAt});
+  env.set(key,marker);if(env.get(key)!==marker)throw Error('OWNER_NAV_SOURCE_RETRY734_MARKER_UNCERTAIN');
+ });
+ const collected=_runIndependentScheduledSource734_({handler,today,...(handler==='runPendingTradeSnapshotRebuild'?{retryTargetDate}:{}),
+  ...(exactOwner?{ownerRetryTarget:{code:ownerRetry.code,date:ownerRetry.targetDate}}:{})},{
   hash:env.hash,now:env.now,readPrior,readPlan,
   mayStartProvider:kind=>typeof budget?.mayStart!=='function'||budget.mayStart(kind==='CLOSE'?105000:75000),
   collectClose(request,job){
