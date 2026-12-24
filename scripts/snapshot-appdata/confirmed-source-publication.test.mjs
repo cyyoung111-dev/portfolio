@@ -4348,7 +4348,7 @@ test('all NAV collection routes skip the same exact denied receipt even after pl
  for(const [route,extra] of [[morning,{}],[night,{}],[hour,{retryTargetDate:day}],[morning,{ownerRetryTarget:{date:day,code:'F00001'}}]]){
   const v=run(route,extra);assert.equal(v.jobs[0].accessDenied,true);assert.equal(v.jobs[0].receiptSha,first.jobs[0].receiptSha);assert.equal(calls,1);
  }
- assert.deepEqual([...receipts.values()],preserved);assert.equal(pinChecks,5);
+ assert.deepEqual(clone([...receipts.values()]),preserved);assert.equal(pinChecks,5);
 });
 
 test('read-only retained NAV denial is pinned by class and route across later plan windows',()=>{
