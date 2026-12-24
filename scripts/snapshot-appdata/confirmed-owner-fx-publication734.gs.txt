@@ -628,6 +628,9 @@ function _ownerRunScheduledKmbFxGas734_(handler,event){
    }
   });
  if(!r.rawRef||!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(r.outcome))return r;
+ if(early){const retained=JSON.parse(env.get(root+'joint_auto_kmb_'+today)||'null'),same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+  if(!same(retained?.rawRef||null,r.rawRef)||!same(JSON.parse(env.get(root+'backup_standalone_'+r.rawRef.sha)||'null'),r.rawRef))return {outcome:'FX_HELD_OR_UNCERTAIN',linked:false};
+ }
  if(early||(rolling&&policy.observationScope==='EXACT_DATED_MAR_SOURCE_ONLY_734')||typeof _jointCashScheduledLaneGas734_==='function'&&_jointCashScheduledLaneGas734_())
   return {outcome:'KMB_JOINT_RAW_RETAINED',rawRef:r.rawRef,linked:false};
  if(!cap.publishEligible)return {outcome:'KMB_PILOT_RAW_RETAINED_PUBLICATION_HELD',rawRef:r.rawRef,

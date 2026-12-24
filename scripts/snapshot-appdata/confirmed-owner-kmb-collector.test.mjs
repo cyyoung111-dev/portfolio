@@ -398,7 +398,7 @@ test('same-day hourly FX requires admitted policy and real trigger, is source-on
  h.setNow(day+'T15:59:00+09:00');assert.equal(run().outcome,'FX_NOT_APPLICABLE');assert.deepEqual(calls,[]);
  h.setNow(day+'T16:59:00+09:00');assert.equal(run().outcome,'FX_NOT_APPLICABLE');assert.deepEqual(calls,['runPendingTradeSnapshotRebuild']);
  admitted=[policy];pending=true;calls.length=0;assert.equal(run().outcome,'FX_INPUT_COMMIT_PENDING');assert.deepEqual(calls,['runPendingTradeSnapshotRebuild']);
- pending=false;calls.length=0;assert.equal(run().outcome,'KMB_JOINT_RAW_RETAINED');assert.deepEqual(calls,['runPendingTradeSnapshotRebuild','collect']);
+ pending=false;calls.length=0;assert.equal(run().outcome,'FX_HELD_OR_UNCERTAIN');assert.deepEqual(calls,['runPendingTradeSnapshotRebuild','collect']);
  const root='confirmed_install_'+cfg.epoch+'_',pin={date:day,rawRef,policyRef:ref,dateProofRef:ref,observedSource:source};
  env.set(root+'joint_auto_kmb_'+day,JSON.stringify(pin));env.set(root+'backup_standalone_'+rawRef.sha,JSON.stringify(rawRef));
  const proof=s._rollingKmbDay734_(s._readRollingKmbPolicy734_(env,cfg),day);
