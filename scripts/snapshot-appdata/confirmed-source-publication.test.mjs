@@ -4497,3 +4497,31 @@ test('KOFIA retained receipt replay reconstructs exact NAV extract, rejects chan
  stored=text.replace('1,003.25','1,004.25');
  assert.throws(()=>ctx._replayScheduledMarketResult734_(prior,record,job,io,true),/RAW_HASH/);
 });
+
+test('scheduled joint recovery reconciles a lost evaluation response with exact readback and never republishes',()=>{
+ const date='2026-12-23',from={sourceGeneration:13,manifestSha:hash('from')},to={sourceGeneration:14,manifestSha:hash('to')};
+ const intent={date,expectedSource:from,nextSource:to,reviewSha:hash('review'),reviewRef:{sha:hash('review')},policySha:hash('policy'),controlSha:hash('control'),evidenceSha:hash('evidence'),impacts:[{date,rowsSha:hash('rows')}]};
+ const publicationSha=hash('publication'),receipt={verified:true,source:to,reviewSha:intent.reviewSha,publicationSha,dates:[date]};
+ const ctx=vm.createContext({_confirmedInputCanonical_:canonical});
+ vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),ctx);
+ let journal,writes,evals,rows,trace,readBudget,mode;
+ function reset(m){journal={state:'PERSISTED',intent,publicationSha};writes=0;evals=0;rows=false;trace=[];readBudget=true;mode=m;}
+ const io={budget:{scheduled:true,mayStart:ms=>ms!==45000||readBudget,trace:(p,s)=>trace.push([p,s])},readJournal:()=>journal,
+  writeJournal:v=>{journal=v;},inspect:()=>({source:to,pending:false,singleWriter:true,controlSha:intent.controlSha}),
+  inspectCommit:()=>receipt,verifyAdmission:()=>assert.fail('already issued'),canEvaluate:()=>true,
+  publish:()=>{writes++;assert.fail('never republish');},readImpact:()=>({verified:true,source:to,publicationSha,checks:[{date,state:rows?'VERIFIED':'PENDING',...(rows?{rowsSha:intent.impacts[0].rowsSha}:{})}]}),
+  evaluate:()=>{evals++;if(mode==='lost-after-save'||mode==='budget-after-save')rows=true;if(mode==='budget-after-save')readBudget=false;throw Error('CONFIRMED_JOB_COMMIT_READBACK');},now:()=>1234};
+ reset('lost-after-save');
+ assert.equal(ctx._runJointScheduledOutcome734_(date,null,io).outcome,'VERIFIED_READBACK');
+ assert.equal(journal.state,'VERIFIED_READBACK');assert.equal(evals,1);assert.equal(writes,0);
+ assert.ok(trace.some(([p,s])=>p==='JOINT_EVALUATION'&&s==='FAILED'));
+ assert.ok(trace.some(([p,s])=>p==='JOINT_EVALUATION_READBACK'&&s==='RETURNED'));
+ assert.equal(ctx._runJointScheduledOutcome734_(date,null,io).outcome,'ALREADY_VERIFIED');assert.equal(evals,1);
+ reset('not-saved');
+ assert.throws(()=>ctx._runJointScheduledOutcome734_(date,null,io),/CONFIRMED_JOB_COMMIT_READBACK/);
+ assert.equal(journal.state,'PERSISTED');assert.equal(evals,1);assert.equal(writes,0);
+ reset('budget-after-save');
+ assert.throws(()=>ctx._runJointScheduledOutcome734_(date,null,io),/CONFIRMED_JOB_COMMIT_READBACK/);
+ assert.equal(journal.state,'PERSISTED');readBudget=true;
+ assert.equal(ctx._runJointScheduledOutcome734_(date,null,io).outcome,'VERIFIED_READBACK');assert.equal(evals,1);assert.equal(writes,0);
+});

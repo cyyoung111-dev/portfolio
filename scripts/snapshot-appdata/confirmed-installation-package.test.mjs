@@ -1331,3 +1331,11 @@ test('hourly missing NAV uses exact source-only retry, without a duplicate Write
  events.length=0;outcome='WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION';r=f.ctx[hour](e);assert.deepEqual(events,['auth','joint']);assert.equal(r.calculationExecuted,false);
  events.length=0;outcome='JOINT_CASH_EVIDENCE_HELD';retry='NO_REVIEWED_SOURCE_JOB';r=f.ctx[hour](e);assert.deepEqual(events,['auth','joint','nav','evaluate']);assert.equal(r.calculationExecuted,false);
 });
+
+test('scheduled joint classification retains the known recovery codes without leaking arbitrary payloads',()=>{
+ const {ctx}=fixture();
+ for(const code of ['JOINT_CASH_SNAPSHOT_DRIFT','CONFIRMED_JOB_COMMIT_READBACK','CONFIRMED_RUNTIME_OBSERVATION_RECEIPT','SNAPSHOT_TRIGGER_OWNER_UNVERIFIED','INPUT_AUTHORITY_BACKUP_DRIFT','INDEPENDENT_WRITER_STALE_HEAD'])
+  assert.equal(ctx._confirmedScheduledJointFailure734_({message:code}),code);
+ for(const code of ['CONFIRMED_JOB_COMMIT_READBACK:secret','JOINT_PRIVATE_ABC','secret:CONFIRMED_RUNTIME_OBSERVATION_RECEIPT'])
+  assert.equal(ctx._confirmedScheduledJointFailure734_({message:code}),'UNCLASSIFIED');
+});

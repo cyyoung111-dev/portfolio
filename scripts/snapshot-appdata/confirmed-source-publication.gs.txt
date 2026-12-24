@@ -4800,6 +4800,9 @@ function _runJointScheduledOutcome734_(date,intent,io){
  const state=io.readJournal();
  const mayStart=ms=>typeof io.budget?.mayStart!=='function'||io.budget.mayStart(ms);
  const defer=(phase,publicationSha)=>{io.budget?.trace?.(phase,'DEFERRED');return {outcome:'SCHEDULED_BUDGET_DEFERRED',date,phase,...(publicationSha?{publicationSha}:{})};};
+ // Emit fixed, bounded phase markers, not arbitrary error text.
+ const trace=(phase,status)=>{try{io.budget?.trace?.(phase,status);}catch(_){}};
+ const phase=(label,fn)=>{trace(label,'STARTED');try{const v=fn();trace(label,'RETURNED');return v;}catch(err){trace(label,'FAILED');throw err;}};
  const write=(old,next)=>{
   if(!eq(io.readJournal(),old))fail('JOURNAL_DRIFT');
   io.writeJournal(next);
@@ -4810,35 +4813,44 @@ function _runJointScheduledOutcome734_(date,intent,io){
   hex(x.publicationSha)&&eq(x.dates,j.impacts.map(v=>v.date));
  const finish=(state,j)=>{
   if(!mayStart(60000))return defer('JOINT_COMMIT_READBACK',state.publicationSha);
-  const c=io.inspectCommit(j);
+  const c=phase('JOINT_COMMIT_READBACK',()=>io.inspectCommit(j));
   // A scheduled lease renewal can reissue the envelope without changing the
   // independently verified immutable review, committed source or impact dates.
   // Keep the original persisted hash as history; never republish to reconcile.
   if(!matches(c,j)||!hex(state.publicationSha)||!eq(live().source,j.nextSource))fail('COMMIT_READBACK');
-  const q=io.readImpact(j,c);
+  const q=phase('JOINT_IMPACT_READBACK',()=>io.readImpact(j,c));
   if(q?.verified!==true||!eq(q.source,j.nextSource)||q.publicationSha!==c.publicationSha||!Array.isArray(q.checks)||
      q.checks.length!==j.impacts.length||q.checks.some((x,i)=>x.date!==j.impacts[i].date||
         !['PENDING','VERIFIED'].includes(x.state)||(x.state==='VERIFIED'&&x.rowsSha!==j.impacts[i].rowsSha)))fail('IMPACT_READBACK');
   const p=q.checks.find(x=>x.state==='PENDING');
   if(p){
-   if(typeof io.canEvaluate==='function'&&io.canEvaluate(p.date,j,c)!==true)
+   if(typeof io.canEvaluate==='function'&&phase('JOINT_EVALUATION_ADMISSION',()=>io.canEvaluate(p.date,j,c))!==true)
     return {outcome:'COMMITTED_IMPACT_APPROVAL_REQUIRED',date,publicationSha:c.publicationSha};
    // The existing valuation path commits idempotently, and readback (not
    // a return code) determines completion. One pending date per wake.
    if(!mayStart(90000))return defer('JOINT_EVALUATION',c.publicationSha);
-   io.evaluate(p.date,j,c);
-   if(!mayStart(45000))return defer('JOINT_EVALUATION_READBACK',c.publicationSha);
-   const v=io.readImpact(j,c);
+   let evaluationError=null;
+   try{phase('JOINT_EVALUATION',()=>io.evaluate(p.date,j,c));}
+   catch(err){
+    // A scheduled caller may lose its response after a successful commit.
+    // Only independently read the receipt; never invoke a second writer.
+    if(io.budget?.scheduled!==true)throw err;
+    evaluationError=err;
+   }
+   if(!mayStart(45000)){if(evaluationError)throw evaluationError;return defer('JOINT_EVALUATION_READBACK',c.publicationSha);}
+   let v;
+   try{v=phase('JOINT_EVALUATION_READBACK',()=>io.readImpact(j,c));}
+   catch(err){throw evaluationError||err;}
    if(v?.verified!==true||!eq(v.source,j.nextSource)||v.publicationSha!==c.publicationSha||
       !Array.isArray(v.checks)||v.checks.length!==j.impacts.length||
       v.checks.some((x,i)=>x.date!==j.impacts[i].date||!['PENDING','VERIFIED'].includes(x.state)||
         (x.state==='VERIFIED'&&x.rowsSha!==j.impacts[i].rowsSha))||
-      !v.checks.some(x=>x.date===p.date&&x.state==='VERIFIED'))fail('EVALUATION_READBACK');
+      !v.checks.some(x=>x.date===p.date&&x.state==='VERIFIED')){if(evaluationError)throw evaluationError;fail('EVALUATION_READBACK');}
    if(v.checks.some(x=>x.state==='PENDING'))return {outcome:'IMPACT_PARTIAL',date};
   }
   const next={...state,state:'VERIFIED_READBACK',verifiedAt:io.now(),
    ...(c.publicationSha!==state.publicationSha?{originalPublicationSha:state.publicationSha,publicationSha:c.publicationSha}:{})};
-  write(state,next);
+  phase('JOINT_TERMINAL_JOURNAL',()=>write(state,next));
   return {outcome:'VERIFIED_READBACK',date,publicationSha:c.publicationSha,dates:c.dates};
  };
  if(state!==null){
