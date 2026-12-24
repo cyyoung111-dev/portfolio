@@ -2212,3 +2212,7 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
   .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-update-card > #price-updated-label {grid-row:4;grid-column:1/-1;margin:0}
   .action-bar.toolbar-stable:has(#ownerTradeLink734) .action-update-card > :is(#confirmedClosePanel734,#operatingSourceStatus734) {grid-column:1/-1}
 }
+
+/* Owner read-only provisional summary. */
+#dateBadge.date-badge-provisional734{color:var(--amber);border-color:var(--amber);}
+.provisional-summary734 #s-total-sub{color:var(--amber);}

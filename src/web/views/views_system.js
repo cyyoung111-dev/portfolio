@@ -31,11 +31,12 @@ function _portfolioPricingUnavailable() {
 }
 
 function renderSummary() {
-  const total = rows.reduce((s,r) => s+r.evalAmt, 0);
-  const cost  = rows.reduce((s,r) => s+r.costAmt, 0);
+  const provisional = _verifiedOperatingPricingRows734_() && typeof _operatingProvisionalSummary734_==='function' ? _operatingProvisionalSummary734_() : null;
+  const total = provisional ? provisional.value : rows.reduce((s,r) => s+r.evalAmt, 0);
+  const cost  = provisional ? provisional.cost : rows.reduce((s,r) => s+r.costAmt, 0);
   const pnl = total - cost, pct = cost > 0 ? pnl/cost*100 : 0;
   if ($el('s-total'))     $el('s-total').textContent = fmt(total);
-  if ($el('s-total-sub')) $el('s-total-sub').textContent = fmtW(Math.round(total));
+  if ($el('s-total-sub')) $el('s-total-sub').textContent = fmtW(Math.round(total))+(provisional?' · 잠정 평가':'');
   if ($el('s-cost'))      $el('s-cost').textContent = fmt(cost);
   if ($el('s-pnl'))       $el('s-pnl').innerHTML = `<span style="color:${pColor(pnl)}">${pSign(pnl)}${fmt(pnl)}</span>`;
   if ($el('s-pnl-pct'))   $el('s-pnl-pct').innerHTML = `<span style="color:${pColor(pnl)}">${pSign(pnl)}${pct.toFixed(1)}%</span>`;
@@ -50,7 +51,8 @@ function renderSummary() {
   const netSub = reVal > 0
     ? `투자 ${fmt(total)} + 부동산 ${fmt(reVal)} - 대출 ${fmt(loanBal)}`
     : `투자 ${fmt(total)} - 대출 ${fmt(loanBal)}`;
-  if ($el('s-net-sub')) $el('s-net-sub').textContent = netSub;
+  if ($el('s-net-sub')) $el('s-net-sub').textContent = netSub+(provisional?' · 잠정':'');
+  if($el('sum-row-1'))$el('sum-row-1').classList.toggle('provisional-summary734',!!provisional);
 
   const reCard = $el('s-realestate');
   const reSub  = $el('s-realestate-sub');

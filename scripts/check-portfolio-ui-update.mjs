@@ -125,5 +125,5 @@ assert.equal(vm.runInContext('_portfolioPricingUnavailable()',gate),false);
 gate.rows=[{...quote,evalAmt:121}];assert.equal(vm.runInContext('_portfolioPricingUnavailable()',gate),true);
 gate.rows=[quote];gate._operatingDisplayRows734=()=>null;assert.equal(vm.runInContext('_portfolioPricingUnavailable()',gate),true);
 assert.match(systemSource,/부동산·대출 설정 복원 미완료/);
-assert.match(index,/views\/views_system\.js\?v=20261223-5/);
-assert.match(worker,/views\/views_system\.js\?v=20261223-5/);
+assert.match(index,/views\/views_system\.js\?v=20261224-6/);
+assert.match(worker,/views\/views_system\.js\?v=20261224-6/);
