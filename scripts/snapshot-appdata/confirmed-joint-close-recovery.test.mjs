@@ -556,7 +556,14 @@ test('regular joint clock commits once and resumes evaluation and readback on la
  allow=false;left=130000;assert.equal(run(null).outcome,'COMMITTED_IMPACT_APPROVAL_REQUIRED');allow=true;
  assert.equal(run(null).phase,'JOINT_EVALUATION_READBACK');assert.equal(calcs,1);assert.equal(journal.state,'PERSISTED');
  left=130000;assert.equal(run(null).outcome,'VERIFIED_READBACK');assert.equal(writes,1);assert.equal(calcs,1);
- assert.equal(run(null).outcome,'ALREADY_VERIFIED');assert.equal(writes,1);assert.equal(calcs,1);assert.equal(marks.length,4);
+ assert.equal(run(null).outcome,'ALREADY_VERIFIED');assert.equal(writes,1);assert.equal(calcs,1);assert.deepEqual(marks.filter(([,status])=>status==='DEFERRED'),[
+  ['JOINT_PUBLICATION','DEFERRED'],['JOINT_COMMIT_READBACK','DEFERRED'],['JOINT_EVALUATION','DEFERRED'],['JOINT_EVALUATION_READBACK','DEFERRED']]);
+ const pair=p=>[[p,'STARTED'],[p,'RETURNED']],read=[...pair('JOINT_COMMIT_READBACK'),...pair('JOINT_IMPACT_READBACK')],admit=[...read,...pair('JOINT_EVALUATION_ADMISSION')];
+ assert.deepEqual(marks,[
+  ['JOINT_PUBLICATION','DEFERRED'],['JOINT_COMMIT_READBACK','DEFERRED'],
+  ...admit,['JOINT_EVALUATION','DEFERRED'],...admit,
+  ...admit,...pair('JOINT_EVALUATION'),['JOINT_EVALUATION_READBACK','DEFERRED'],
+  ...read,...pair('JOINT_TERMINAL_JOURNAL')]);
 });
 
 test('rolling successor backup traverses exact reviewed plan and FX policy references',()=>{
