@@ -295,7 +295,7 @@ function _renderOperatingCloseOverlay734_(p){
  const note=document.createElement('div');note.className='source-close-note734';note.textContent='확정 저장 '+p.date+' · 아래 종목 목록·손익 그래프는 확정 저장 기준입니다.';overview.append(note);
  if(a){
   const fmt=n=>n.toLocaleString('ko-KR')+'원';
-  const reason=document.createElement('div');reason.className='source-close-note734';reason.textContent='잠정 평가는 확인된 종가와 아직 확정되지 않은 원천의 최근 저장값을 반영합니다. 확정 이력 미저장.';overview.append(reason);
+  const reason=document.createElement('div');reason.className='source-close-title734 source-close-note734';reason.textContent='잠정 평가는 확인된 종가와 아직 확정되지 않은 원천의 최근 저장값을 반영합니다. 확정 이력 미저장.';overview.append(reason);
   if(pending.length){
    for(const r of pending){
     const row=document.createElement('div');row.className='source-status-row734';

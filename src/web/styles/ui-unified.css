@@ -2214,5 +2214,5 @@ html:has(.toolbar-stable) {scrollbar-gutter:stable}
 }
 
 /* Owner read-only provisional summary. */
-.date-badge-provisional734{color:var(--amber)!important;border-color:var(--amber)!important;}
+#dateBadge.date-badge-provisional734{color:var(--amber);border-color:var(--amber);}
 .provisional-summary734 #s-total-sub{color:var(--amber);}
