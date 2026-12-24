@@ -1295,3 +1295,39 @@ test('verified hourly joint evidence wait refreshes provisional view without ano
  f.ctx._ownerCollectJointMorningKmbGas734_=()=>{events.push('kmb');now+=250000;return {outcome:kmb};};
  r=f.ctx[hour](ev);assert.equal(r.calculationExecuted,false);assert.deepEqual(events,['auth','joint','kmb']);
 });
+
+test('owner transaction receipt refresh is read-only; authenticated impact route cannot be invoked as a public command',async()=>{
+ const html=fixture().ctx._confirmedDeviceHtml_(),client=html.split('<script>')[1].split('</script>')[0];new vm.Script(client);
+ assert.match(client,/values\[13\]=newEventId\(\)/);assert.match(client,/refreshConfirmedLedgerReceipt\(verifiedReceipt\)/);
+ assert.match(client,/querySelectorAll\('input,select'\)/);
+ const ctx=vm.createContext({});vm.runInContext(readFileSync(new URL('./confirmed-operating-entry.gs.txt',import.meta.url),'utf8'),ctx);
+ const cfg={epoch:'e',release:'a'.repeat(64),identity:'owner',triggers:{}};let reads=0,writes=0,lease=false;
+ const runtime={readForDevice(){return {};},readMutationImpact(req){assert.equal(lease,true);assert.equal(req.credential,'server-key');assert.equal(req.verifyNext,undefined);reads++;return {scope:'EXISTING_SNAPSHOT_DATES_ONLY',source:{sourceGeneration:3},pendingCount:2};},mutateForDevice(){writes++;},runForDevice(){writes++;},runForHandler(){writes++;}};
+ const io={withExecutionLease(fn){lease=true;try{return fn();}finally{lease=false;}},
+  readControl(){return {mode:'CONFIRMED',epoch:'e',release:cfg.release,writesOpen:true,legacyWriteDisabled:true,activeLegacyWriters:0};},
+  readOwnerCredential(){return 'server-key';},resolveTarget(){},listOwnerTriggers(){},now(){},hash(){},runNonce(){},handleObservation(){}};
+ const entry=ctx._makeConfirmedOperatingEntry_(runtime,cfg,io);
+ const req={postData:{type:'application/json',contents:JSON.stringify({action:'readMutationImpact'})}};
+ assert.equal(entry.handleHttp(req,()=>true).result.pendingCount,2);
+ assert.equal(entry.handleHttp(req,()=>false).ok,false);
+ assert.equal(entry.handleHttp({postData:{type:'application/json',contents:JSON.stringify({action:'readMutationImpact',epoch:'e',credential:'server-key'})}}).ok,false);
+ assert.equal(entry.handleHttp({postData:{type:'application/json',contents:JSON.stringify({action:'readMutationImpact',verifyNext:true})}},()=>true).ok,false);
+ assert.equal(reads,1);assert.equal(writes,0);
+ const a=client.indexOf('async function refreshConfirmedLedgerReceipt('),b=client.indexOf("$('googleConnect').onclick",a);
+ let message='',calls=0;const v=vm.createContext({checkpoint:['e',1,'d',3,'m'],busy:false,controls(){},message:s=>message=s,page:async first=>{assert.equal(first,true);calls++;},dashboardRead:async req=>{assert.equal(req.action,'readMutationImpact');return {ok:true,result:{scope:'EXISTING_SNAPSHOT_DATES_ONLY',source:{sourceGeneration:3},pendingCount:2}}}});
+ vm.runInContext(client.slice(a,b),v);await v.refreshConfirmedLedgerReceipt({generation:3,impactFrom:'2026-12-23'});assert.match(message,/2일 자동 재계산 대기/);assert.equal(calls,1);
+ v.dashboardRead=async()=>{throw Error('transport')};await v.refreshConfirmedLedgerReceipt({generation:3,impactFrom:'2026-12-23'});assert.match(message,/재전송하지 말고/);assert.equal(calls,2);
+});
+
+test('hourly missing NAV uses exact source-only retry, without a duplicate Writer or mixed FX lane',()=>{
+ const f=fixture(),hour='runPendingTradeSnapshotRebuild',e={triggerUid:'fixture'},events=[];
+ let outcome='JOINT_CASH_EVIDENCE_HELD',retry='SOURCE_COLLECTION_CHECKED';
+ f.ctx.Date=class extends Date{static now(){return Date.parse('2026-12-24T10:00:00+09:00');}};
+ f.ctx.console={info(){},log(){}};
+ f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(n,ev,b){assert.equal(ev,e);events.push(b.preferDependency?'auth':'evaluate');return b.preferDependency?{outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:b.preferDependency,calculationExecuted:false}:{outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET',calculationExecuted:false};}});
+ f.ctx._ownerExecuteJointScheduledCashGas734_=()=>{events.push('joint');return {outcome,date:'2026-12-23',missing:[{kind:'F00001',reason:'PROVIDER_UNAVAILABLE'}]};};
+ f.ctx._ownerRunScheduledMarketSourceGas734_=(n,ev,manual,budget,date)=>{assert.equal(n,hour);assert.equal(ev,e);assert.equal(manual,undefined);assert.equal(date,'2026-12-23');events.push('nav');return {outcome:retry,jobs:[],replays:[]};};
+ let r=f.ctx[hour](e);assert.deepEqual(events,['auth','joint','nav']);assert.equal(r.calculationExecuted,false);
+ events.length=0;outcome='WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION';r=f.ctx[hour](e);assert.deepEqual(events,['auth','joint']);assert.equal(r.calculationExecuted,false);
+ events.length=0;outcome='JOINT_CASH_EVIDENCE_HELD';retry='NO_REVIEWED_SOURCE_JOB';r=f.ctx[hour](e);assert.deepEqual(events,['auth','joint','nav','evaluate']);assert.equal(r.calculationExecuted,false);
+});

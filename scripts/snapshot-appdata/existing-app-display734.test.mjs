@@ -175,3 +175,17 @@ test('provisional close uses current ledger add/edit/sell and prior NAV, never c
  // longer an overlay. The next regular display reads the finalized snapshot.
  assert.equal(ctx._verifiedCloseDisplayOverlay734_(date,date,['005930'],coverage,old),null);
 });
+
+test('existing PWA transaction edit routes to fixed owner editor, never changes local ledger',()=>{
+ let opened=null,refresh=0,focus=null,localChanges=0;
+ const ctx=vm.createContext({document:{createElement(){return {click(){opened={href:this.href,target:this.target,rel:this.rel};}};}},
+  window:{addEventListener(n,f){assert.equal(n,'focus');focus=f;}},$el:()=>({style:{}})});
+ vm.runInContext(load('../../src/web/features/settings/operating_display734.js'),ctx);
+ vm.runInContext("var GSHEET_API_URL=_OPERATING_PROJECTION_LEGACY734; _operatingDisplay734={}; _refreshOperatingDisplay734=()=>{globalThis.refresh=1;};",ctx);
+ assert.equal(ctx._openOwnerTradeManagement734_(),true);
+ assert.match(opened.href,/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec\?view=portfolio#sourcePanel$/);assert.equal(opened.target,'_blank');assert.equal(opened.rel,'noopener noreferrer');
+ focus();assert.equal(ctx.refresh,1);
+ const trade=load('../../src/web/features/trade/editor/mgmt_trade.js'),a=trade.indexOf('function saveTrade()'),b=trade.indexOf('function editTrade(',a);
+ const c=vm.createContext({_ownerTradeManaged734_:()=>true,$el:()=>({style:{}}),get rawTrades(){localChanges++;throw Error('LOCAL_MUTATION');}});
+ vm.runInContext(trade.slice(a,b),c);c.saveTrade();assert.equal(localChanges,0);
+});

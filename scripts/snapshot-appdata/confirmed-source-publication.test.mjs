@@ -4194,3 +4194,37 @@ test('independent NAV receipt preserves bounded HTTP diagnostic without retainin
  assert.deepEqual(JSON.parse(JSON.stringify(r.transport)),[{attempt:1,status:403,outcome:'HTTP_REJECTED'},{attempt:2,status:503,outcome:'HTTP_REJECTED'},{attempt:3,status:null,outcome:'TRANSPORT_EXCEPTION'}]);
  assert.doesNotMatch(JSON.stringify(r),/private/);
 });
+
+test('hourly NAV requires exact reviewed opt-in and suppresses authentication rejection and rate-limit retry',()=>{
+ const f=fixture(false,true),prior=f.initial,day='2026-12-23',today='2026-12-24',hour='runPendingTradeSnapshotRebuild';
+ let now=Date.parse(today+'T10:00:00+09:00'),calls=0,status=403;
+ const job={kind:'NAV',code:'F00001',from:day,to:day,runDate:today,handler:'runPortfolioMorningKrxBackfill0845',
+  runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),navCalendarEvidenceSha:hash('supplier'),closed:[],navObservationThrough:'2026-12-28'};
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',receiptSha:hash('hourly-reviewed'),rollingApproval:{fixture:true},
+  expiresAt:Date.parse('2026-12-29T00:00:00+09:00'),jobs:[job]},receipts=new Map();
+ const io={hash,now:()=>now,readPlan:()=>plan,readPrior:()=>prior,readReceipt:k=>receipts.get(k)||null,
+  collectClose(){throw Error('UNEXPECTED_CLOSE');},collectNav(){calls++;return {outcome:status===200?'SOURCE_ONLY':'PROVIDER_UNAVAILABLE',transport:[{status}]};},
+  saveReceipt(k,v){const receiptSha=hash(canonical(v));receipts.set(k,{...v,receiptSha});return receiptSha;}};
+ const run=(target=day)=>clone(ctx._runIndependentScheduledSource734_({handler:hour,today,retryTargetDate:target},io));
+ assert.equal(run().outcome,'NO_REVIEWED_SOURCE_JOB');assert.equal(calls,0);
+ job.navRetryOnHourly=true;
+ assert.equal(run('2026-12-22').outcome,'NO_REVIEWED_SOURCE_JOB');assert.equal(calls,0);
+ assert.equal(run().jobs[0].outcome,'PROVIDER_UNAVAILABLE');assert.equal(calls,1);
+ now+=3600000;assert.equal(run().jobs[0].reused,true);assert.equal(calls,1);
+ receipts.clear();status=429;run();assert.equal(calls,2);now+=3600000;assert.equal(run().jobs[0].reused,true);assert.equal(calls,2);
+ now+=3600000;status=200;assert.equal(run().jobs[0].outcome,'SOURCE_ONLY');assert.equal(calls,3);
+ assert.equal(run().jobs[0].outcome,'SOURCE_ALREADY_COLLECTED');assert.equal(calls,3);
+ assert.ok([...receipts.values()].every(x=>x.scope==='SOURCE_COLLECTION_ONLY'&&x.confirmed===false&&x.sourceEvidenceVerified===false));
+});
+
+test('reviewed NAV calendar includes hourly opt-in in the immutable evidence only when explicit',()=>{
+ const {cfg,window,days}=rollingDomesticFixture(),d=days[2].date;
+ window.to='2026-12-22';days.push({date:window.to,status:'CLOSED',calendarEvidenceSha:hash(window.to)});
+ days[2].navRetryOnCloseBackfill=true;days[2].nav=days[2].nav.map(v=>({...v,targetDate:d,sameDayObservation:true,observationThrough:window.to}));
+ const old=ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash);
+ days[2].nav[0].navRetryOnHourly=true;const next=ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash);
+ assert.notEqual(old.candidateSha,next.candidateSha);assert.notEqual(old.evidenceSha,next.evidenceSha);
+ const active={...next.plan,rollingApproval:{fixture:true}};
+ assert.equal(ctx._scheduledMarketJobs734_(active,'runPendingTradeSnapshotRebuild',d).length,1);
+ delete days[2].nav[0].observationThrough;assert.throws(()=>ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash),/NAV_HOURLY_SCOPE/);
+});
