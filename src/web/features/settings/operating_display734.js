@@ -89,6 +89,8 @@ function _setOperatingSummaryBadge734_(p,v,previous=false){
 function _acceptOperatingDisplay734(p,target,connection){
  if(!_operatingProjectionRoute734(target))throw Error('DISPLAY_ROUTE_UNVERIFIED');
  if(typeof _issue734LegacyReadTargets_!=='undefined')_issue734LegacyReadTargets_.add(target);
+ // Invalidate quote only when the authenticated connection, generation or capability changes.
+ if(!_operatingDisplay734||_operatingDisplay734.target!==target||_operatingDisplay734.connection!==connection||_operatingDisplay734.payload.generation!==p.generation||p.liveReady!==true)_clearOperatingLiveQuote734();
  _operatingDisplay734={target,connection,payload:p};
  refreshAll({preserveTabBar:true});
  _setOperatingDisplayLabels734();
@@ -156,21 +158,32 @@ function _setOperatingDisplayLabels734(){
  set(full,'저장 평가 조회','검증된 마지막 금융 저장 평가를 다시 읽습니다. 저장/발행하지 않습니다.');
  set(live,'NH 현재가 조회','NH 현재 시세(참고 평가) 전용. 연결이 미완료이면 저장 평가를 실시간 금액으로 대체하지 않습니다.');
 }
+function _nhQuoteMarketDate734(q){
+ const d=q?.marketDate;if(d==null||d==='')return null;
+ if(typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d))return false;
+ const ts=Date.parse(d+'T00:00:00Z');
+ return Number.isFinite(ts)&&new Date(ts).toISOString().slice(0,10)===d&&d<=getDateStr(0)?d:false;
+}
+function _nhQuoteFetchedKst734(q){
+ const at=Date.parse(q.fetchedAt);
+ return Number.isFinite(at)?new Date(at+32400000).toISOString().slice(0,19).replace('T',' ')+' KST':'미확인';
+}
 function _liveQuoteEstimate734(payload,quotes){
  if(!payload||!Array.isArray(payload.accountRows)||!quotes||typeof quotes!=='object')return {eligible:0,quoted:0,estimate:null,navRows:0};
  const codes=new Set(),valid=new Set();let total=0,navRows=0,missing=false;
  for(const r of payload.accountRows){
   if(/^F\d{5}$/.test(r.code)){navRows++;total+=r.value;continue;}
   codes.add(r.code);const q=quotes[r.code];
-  if(!q||q.code!==r.code||q.source!=='NH'||q.priceType!=='REALTIME_INDICATIVE'||!Number.isFinite(q.price)||q.price<=0){missing=true;continue;}
+  if(!q||q.code!==r.code||q.source!=='NH'||q.priceType!=='REALTIME_INDICATIVE'||!Number.isFinite(q.price)||q.price<=0||_nhQuoteMarketDate734(q)===false){missing=true;continue;}
   valid.add(r.code);
-  // Never guess an overseas conversion rate. USD quotes are still displayed
-  // individually, but the combined KRW estimate is withheld without verified FX.
-  if(q.currency!=='KRW'||!Number.isFinite(r.qty)){missing=true;continue;}
+  // The HTTP response timestamp is not the exchange's trade date.
+  // Never revalue all holdings using an unknown/stale date or invented FX.
+  if(q.currency!=='KRW'||_nhQuoteMarketDate734(q)!==getDateStr(0)||!Number.isFinite(r.qty)){missing=true;continue;}
   total+=Math.round(r.qty*q.price);
  }
  return {eligible:codes.size,quoted:valid.size,estimate:missing||!codes.size||valid.size!==codes.size?null:total,navRows};
 }
+function _clearOperatingLiveQuote734(){ $el('nhLiveQuotePanel734')?.remove(); }
 function _renderOperatingLiveQuote734(status,quotes){
  const d=_operatingDisplay734;if(!d)return;
  let panel=$el('nhLiveQuotePanel734');
@@ -179,36 +192,50 @@ function _renderOperatingLiveQuote734(status,quotes){
  const msg=document.createElement('div');msg.textContent=status;panel.append(msg);
  if(!quotes)return;
  const est=_liveQuoteEstimate734(d.payload,quotes),label=document.createElement('div');
- label.textContent='NH 조회 '+est.quoted+'/'+est.eligible+'종목'+(est.estimate===null?' · 전체 원화 평가 추정 보류':' · 시세 반영 추정 평가 '+fmtW(est.estimate)+'원 · 펀드 NAV '+est.navRows+'행은 저장값 기준')+' · 금융 저장값 변경 없음';panel.append(label);
- const list=document.createElement('details');const sum=document.createElement('summary');sum.textContent='NH 현재가 상세 · 공급자 응답값(참고)';list.append(sum);
- for(const q of Object.values(quotes)){const row=document.createElement('div');row.textContent=q.code+' · '+q.price.toLocaleString()+' '+q.currency+' · '+q.fetchedAt;list.append(row);}panel.append(list);
+ label.textContent='NH 조회 '+est.quoted+'/'+est.eligible+'종목'+(est.estimate===null?' · 전체 원화 평가 추정 보류 (미확보·거래일·환율 확인 필요)':' · 시세 반영 추정 평가 '+fmtW(est.estimate)+'원 · 펀드 NAV '+est.navRows+'행은 저장값 기준')+' · 금융 저장값 변경 없음';panel.append(label);
+ const list=document.createElement('details');const sum=document.createElement('summary');sum.textContent='NH 현재가 상세 · 거래일 / 조회시각';list.append(sum);
+ for(const q of Object.values(quotes)){const row=document.createElement('div');row.textContent=q.code+' · '+q.price.toLocaleString()+' '+q.currency+' · 거래일 '+(_nhQuoteMarketDate734(q)||'미확인')+' · 조회 '+_nhQuoteFetchedKst734(q);list.append(row);}panel.append(list);
 }
 let _operatingLiveFlight734=null;
 async function _refreshOperatingLiveQuotes734(){
  const target=String(GSHEET_API_URL||'').trim(),connection=getGsheetConnectionGeneration();
- if(!_operatingProjectionRoute734(target))return false; // unrelated app configuration retains older behavior
+ const route=_operatingProjectionRoute734(target);
+ if(!route)return false;
+ const date=$el('quickDateInput'),today=getDateStr(0);
+ if(date&&!date.dataset.nhDateBound734){date.dataset.nhDateBound734='1';date.addEventListener('change',()=>_clearOperatingLiveQuote734());}
+ if(date?.value&&date.value!==today){_clearOperatingLiveQuote734();setStatusLabel('현재가는 오늘 날짜에서만 조회할 수 있습니다 · 과거 확정 평가 유지','warn');return false;}
  const d=_operatingDisplay734;
- if(!d||d.target!==target||d.connection!==connection){setStatusLabel('⚠️ 저장 평가를 먼저 확인하세요. NH 실시간으로 표시하지 않습니다.','warn');return true;}
- if(d.payload.liveReady!==true){_renderOperatingLiveQuote734('NH 실시간 연결 미활성 · 저장 평가 유지',null);return true;}
- if(_operatingLiveFlight734)return true;
+ if(!d||d.target!==target||d.connection!==connection){_clearOperatingLiveQuote734();setStatusLabel('⚠️ 저장 평가를 먼저 확인하세요. NH 실시간으로 표시하지 않습니다.','warn');return false;}
+ if(d.payload.liveReady!==true){_renderOperatingLiveQuote734('NH 실시간 연결 미활성 · 저장 평가 유지',null);return false;}
+ if(_operatingLiveFlight734)return _operatingLiveFlight734;
+ const same=()=>target===String(GSHEET_API_URL||'').trim()&&connection===getGsheetConnectionGeneration()&&_operatingDisplay734?.target===target&&_operatingDisplay734?.connection===connection&&_operatingDisplay734?.payload.generation===d.payload.generation&&_operatingDisplay734?.payload.liveReady===true&&getDateStr(0)===today&&(!date?.value||date.value===today)&&!(typeof _fullPortfolioUpdateInProgress!=='undefined'&&_fullPortfolioUpdateInProgress);
+ const btn=$el('quickPriceBtn');if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');}
  const run=(async()=>{
-  const quotes={},codes=[...new Set(d.payload.accountRows.map(r=>r.code).filter(c=>!/^F\d{5}$/.test(c)))];
+  const quotes=Object.create(null),codes=[...new Set(d.payload.accountRows.map(r=>r.code).filter(c=>!/^F\d{5}$/.test(c)))];
   _renderOperatingLiveQuote734('NH 현재가 읽기 조회 중 · 저장값 변경 없음',null);
+  let held=false;
   for(let i=0;i<codes.length;i+=12){
+   if(!same()){_clearOperatingLiveQuote734();return false;}
    try{
-    const reply=await requestGsheetFormJson('getOperatingLiveQuotes734',{codes:JSON.stringify(codes.slice(i,i+12)),generation:d.payload.generation},{targetUrl:_operatingProjectionRoute734(target),timeoutMs:30000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
-    if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration()||_operatingDisplay734!==d)return;
-    if(reply?.status!=='ok'||reply.scope!=='NH_INDICATIVE_ONLY734'||reply.generation!==d.payload.generation||reply.financialWrites!==0||reply.triggerChanges!==0)break;
+    const chunk=codes.slice(i,i+12);
+    const reply=await requestGsheetFormJson('getOperatingLiveQuotes734',{codes:JSON.stringify(chunk),generation:d.payload.generation},{targetUrl:route,timeoutMs:30000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
+    if(!same()){_clearOperatingLiveQuote734();return false;}
+    if(reply?.status!=='ok'||reply.scope!=='NH_INDICATIVE_ONLY734'||reply.generation!==d.payload.generation||reply.financialWrites!==0||reply.triggerChanges!==0){held=true;break;}
     for(const [code,q] of Object.entries(reply.prices||{})){
      const age=Date.now()-Date.parse(q?.fetchedAt);
-     if(!codes.slice(i,i+12).includes(code)||q?.code!==code||q.source!=='NH'||q.priceType!=='REALTIME_INDICATIVE'||!Number.isFinite(q.price)||q.price<=0||!['KRW','USD'].includes(q.currency)||!Number.isFinite(age)||age<0||age>300000)continue;
+     if(!chunk.includes(code)||q?.code!==code||q.source!=='NH'||q.priceType!=='REALTIME_INDICATIVE'||!Number.isFinite(q.price)||q.price<=0||!['KRW','USD'].includes(q.currency)||!Number.isFinite(age)||age<0||age>300000||_nhQuoteMarketDate734(q)===false)continue;
      quotes[code]=q;
     }
-   }catch(_){break;}
+   }catch(_){held=true;break;}
   }
-  if(_operatingDisplay734===d)_renderOperatingLiveQuote734(Object.keys(quotes).length?'NH 공급자 현재가 (참고)':'NH 현재가 확인 보류 · 저장 평가 유지',Object.keys(quotes).length?quotes:null);
+  if(!same()){_clearOperatingLiveQuote734();return false;}
+  // A long-running multi-part request must not display an expired early batch.
+  for(const [code,q] of Object.entries(quotes))if(Date.now()-Date.parse(q.fetchedAt)>300000)delete quotes[code];
+  const n=Object.keys(quotes).length;
+  _renderOperatingLiveQuote734(n?(held||n!==codes.length?'NH 현재가 일부 확보 · 참고 가격':'NH 공급자 현재가 · 참고 가격'):'NH 현재가 확인 보류 · 저장 평가 유지',n?quotes:null);
+  return !held&&n>0&&n===codes.length;
  })();
- _operatingLiveFlight734=run;try{await run;}finally{if(_operatingLiveFlight734===run)_operatingLiveFlight734=null;}return true;
+ _operatingLiveFlight734=run;try{return await run;}finally{if(_operatingLiveFlight734===run)_operatingLiveFlight734=null;if(btn){btn.disabled=false;btn.removeAttribute('aria-busy');}}
 }
 
 // A verified close overlay is intentionally separate from valuation rows,
