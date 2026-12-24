@@ -27,12 +27,13 @@ ctx.p={...p,accessToken:['wrong-token-123456']};assert.equal(vm.runInContext('_d
 ctx.p=p;io.verifiedLiveBridge=()=>true;assert.equal(vm.runInContext('_displayNhLiveRoute734_(p,bridge)',ctx).status,'ok');assert.equal(calls,1);assert.equal('accessToken' in captured,false);assert.equal('url' in captured,false);});
 import {createHash} from 'node:crypto';
 const H=x=>createHash('sha256').update(x).digest('hex');
-function libraryFixture({enabled=true}={}){
- let now=Date.parse('2026-12-24T02:20:00Z'),calls=[],inside=false,lockDenied=false,nextStatus=200;
+function libraryFixture({enabled=true,dynamic=false,scopeMismatch=false,resumeVerified=true}={}){
+ let now=Date.parse('2026-12-24T02:20:00Z'),calls=[],inside=false,lockDenied=false,nextStatus=200,waits=[];
  const owner='fixture-owner-proof-0123456789-xyz',reader='fixture-reader-proof-0123456789-xyz',consumer='c'.repeat(64);
- const config={enabled,consumerSha:consumer,ownerProofHash:H(owner),readerProofHash:H(reader)};
+ const config={enabled,consumerSha:consumer,ownerProofHash:H(owner),readerProofHash:H(reader),
+  ...(dynamic?{activeWindowConsumerSha:scopeMismatch?'d'.repeat(64):consumer,allNhEntrypointsShared:true,regularResumeVerified:resumeVerified}:{})};
  const db=new Map([['NH_LIBRARY_CONFIG734',JSON.stringify(config)],['NHPLUG_APP_KEY','fixture-appkey'],['NHPLUG_APP_SECRET','fixture-appsecret']]);
- const env={now:()=>now,hash:H,get:k=>db.get(k)??null,put:(k,v)=>{assert(inside);db.set(k,v)},remove:k=>{assert(inside);db.delete(k)},nonce:()=> 'fixture-lease-0123456789-xyz',sleep:ms=>{now+=ms},withLock:fn=>{if(lockDenied)return null;assert(!inside);inside=true;try{return fn()}finally{inside=false}},
+ const env={now:()=>now,hash:H,get:k=>db.get(k)??null,put:(k,v)=>{assert(inside);db.set(k,v)},remove:k=>{assert(inside);db.delete(k)},nonce:()=> 'fixture-lease-0123456789-xyz',sleep:ms=>{now+=ms},withLock:(fn,waitMs=0)=>{waits.push(waitMs);if(lockDenied)return null;assert(!inside);inside=true;try{return fn()}finally{inside=false}},
  fetch:(url,opt)=>{assert(inside);calls.push({url,opt});if(nextStatus!==200){const status=nextStatus;nextStatus=200;return {status};}
  if(url.includes('/oauth2/'))return {status:200,text:JSON.stringify({access_token:'fixture-bearer',expires_in:86400})};
  assert.equal(opt.headers.Authorization,'Bearer fixture-bearer');assert.equal(opt.headers['x-client-id'],'fixture-appkey');assert.equal(opt.headers['x-client-secret'],'fixture-appsecret');assert.equal(opt.followRedirects,false);
@@ -41,7 +42,7 @@ function libraryFixture({enabled=true}={}){
  }};
  ctx.env=env;const broker=vm.runInContext('_makeNhSharedLibrary734_(env)',ctx);
  const master=[{code:'005930',market:'KRX',currency:'KRW',type:'주식'}],ownerRequest={proof:owner,consumerSha:consumer},request={scope:'OWNER_NH_INDICATIVE_READ_ONLY734',generation:22,codes:['005930']};
- return {db,calls,broker,ownerRequest,reader,request,setNow:t=>now=t,deny:()=>lockDenied=true,status:s=>nextStatus=s,master,
+ return {db,calls,waits,broker,ownerRequest,reader,request,setNow:t=>now=t,deny:()=>lockDenied=true,status:s=>nextStatus=s,master,
   begin(){return broker.beginRegular(ownerRequest)},publish(id,generation=22,items=master){return broker.publishMaster({...ownerRequest,leaseId:id,verified:true,generation,items,masterSha:H(JSON.stringify(items))})},
   daily(id){return broker.dailyClose({...ownerRequest,leaseId:id,input:{market_cd:'KRX',iem_cd:'005930',array_cnt:'200',view_main_yn:'Y'}})},
   finish:id=>broker.finishRegular({...ownerRequest,leaseId:id}),read:()=>broker.readQuotes({proof:reader,request})};
@@ -78,4 +79,30 @@ test('regular caller splice checks endpoint and releases lease even when caller 
  ctx.lib=lib;ctx.auth={...f.ownerRequest,reviewed:true,nhUnadjustedReviewed:true};
  assert.throws(()=>vm.runInContext('_withNhLibraryRegular734_(lib,auth,io=>{let r=io.post("/krstock/quote/v1/currentDaily",{market_cd:"KRX",iem_cd:"005930",array_cnt:"200",view_main_yn:"Y"});if(r.status!==200||r.unadjustedVerified!==true)throw Error("BAD");throw Error("FIXTURE");})',ctx),/FIXTURE/);
  assert.equal(f.db.has('NH_LIBRARY_REGULAR_LEASE734'),false);assert.equal(f.calls.length,2);
+});
+
+test('dynamic window requires exact activated consumer and verified regular recovery; active lease still blocks',()=>{
+ const seed=f=>{const l=f.begin();assert.equal(l.status,'ok');f.publish(l.leaseId);assert.equal(f.daily(l.leaseId).status,200);f.finish(l.leaseId);return f;};
+ const evening=Date.parse('2026-12-24T10:00:00Z');
+ for(const v of [{},{dynamic:true,scopeMismatch:true},{dynamic:true,resumeVerified:false}]){
+  const f=seed(libraryFixture(v));f.setNow(evening);const n=f.calls.length;assert.equal(f.read().status,'held');assert.equal(f.calls.length,n);
+ }
+ const f=seed(libraryFixture({dynamic:true}));f.setNow(evening);assert.equal(f.read().status,'ok');
+ const l=f.begin();assert.equal(l.status,'ok');assert(f.waits.includes(30000));
+ let n=f.calls.length;assert.equal(f.read().status,'held');assert.equal(f.calls.length,n);
+ f.setNow(evening+400000);assert.equal(f.read().status,'held');assert.equal(f.calls.length,n);
+ const renewed=f.begin();assert.equal(renewed.status,'ok');f.finish(renewed.leaseId);
+ assert.equal(f.read().status,'ok');assert.equal(f.calls.filter(x=>x.url.includes('/oauth2/')).length,1);
+});
+
+test('verified current domestic closes skip redundant NH calls only after close; other symbols remain eligible',()=>{
+ const web=vm.createContext({});vm.runInContext(fs.readFileSync(new URL('../src/web/features/settings/operating_display734.js',import.meta.url),'utf8'),web);
+ web.today='2026-12-24';web.at=Date.parse('2026-12-24T06:40:00Z');
+ web.payload={date:'2026-12-23',accountRows:[{code:'005930'},{code:'AAPL'},{code:'F00001'}],
+  closeOverlay:{scope:'VERIFIED_DOMESTIC_CLOSE_ONLY734',financialWrites:0,date:web.today,count:1,prices:[{code:'005930',currency:'KRW',price:70000}]}};
+ const calc=()=>JSON.parse(JSON.stringify(vm.runInContext('_liveQuoteTargets734_(payload,today,at)',web)));
+ assert.deepEqual(calc().codes,['AAPL']);assert.equal(calc().closes.length,1);
+ web.at=Date.parse('2026-12-24T06:29:00Z');assert.deepEqual(calc().codes,['005930','AAPL']);
+ web.at=Date.parse('2026-12-24T06:40:00Z');web.payload.closeOverlay.date='2026-12-23';assert.deepEqual(calc().codes,['005930','AAPL']);
+ web.payload.closeOverlay.date=web.today;web.payload.closeOverlay.financialWrites=1;assert.deepEqual(calc().codes,['005930','AAPL']);
 });
