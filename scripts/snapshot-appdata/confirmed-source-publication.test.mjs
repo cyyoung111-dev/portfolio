@@ -4438,17 +4438,20 @@ test('KOFIA official display receipt is distinct, exact-date and cross-checked a
  assert.equal(ctx._ownerCollectKofiaHanwhaDisclosure734_(request,prior,rawIo,{text,bytes:text,sha:hash('tampered')},now).outcome,'PARTIAL_SOURCE_ONLY');
 });
 
-test('KOFIA privately owned inbox verifies exact filename, digest, size and version; missing is not an error',()=>{
- const folder='folder_12345678901234',file='file_987654321012345',date='2026-12-23',text='official display receipt';
- const meta={id:file,name:'portfolio734-kofia-nav-'+date+'.json',mimeType:'application/json',ownedByMe:true,shared:false,trashed:false,parents:[folder],spaces:['drive'],version:'1',size:String(text.length),sha256Checksum:hash(text)};
- const folderMeta={id:folder,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,shared:false,trashed:false,spaces:['drive']};
- let reads=0,listing=[{id:file}],change=false;
- const io={metadata(id){if(id===folder)return folderMeta;reads++;return {...meta,version:change&&reads>1?'2':'1'};},list:()=>({files:listing}),media:()=>text,hashBytes:hash,decodeRaw:b=>b};
- assert.equal(ctx._readKofiaHanwhaDisclosureInbox734_(folder,date,io).sha,hash(text));
- reads=0;change=true;assert.throws(()=>ctx._readKofiaHanwhaDisclosureInbox734_(folder,date,io),/KOFIA_INBOX_DRIFT/);
- listing=[];assert.equal(ctx._readKofiaHanwhaDisclosureInbox734_(folder,date,io),null);
- listing=[{id:file},{id:file}];assert.throws(()=>ctx._readKofiaHanwhaDisclosureInbox734_(folder,date,io),/KOFIA_INBOX_DUPLICATE/);
- listing=[{id:file}];meta.shared=true;assert.throws(()=>ctx._readKofiaHanwhaDisclosureInbox734_(folder,date,io),/KOFIA_INBOX_FILE/);
+test('KOFIA privately owned inbox verifies app-created mailbox digest, version, exact target and receipt digest',()=>{
+ const file='file_987654321012345',date='2026-12-23',text='official display receipt';
+ let payload=JSON.stringify({schema:'KOFIA_PUBLIC_DISCLOSURE_MAILBOX_V1',receipts:[{date,sha:hash(text),text}]});
+ const meta={id:file,name:'Portfolio734-KOFIA-NAV-Inbox-v1.json',mimeType:'application/json',ownedByMe:true,shared:false,trashed:false,spaces:['drive'],version:'1'};
+ let reads=0,change=false;
+ const io={metadata(id){assert.equal(id,file);reads++;return {...meta,version:change&&reads>1?'2':'1',size:String(payload.length),sha256Checksum:hash(payload)};},media:()=>payload,hashBytes:hash,decodeRaw:b=>b,encodeText:t=>t};
+ assert.equal(ctx._readKofiaHanwhaDisclosureInbox734_(file,date,io).sha,hash(text));
+ assert.equal(ctx._readKofiaHanwhaDisclosureInbox734_(file,'2026-12-24',io),null);
+ reads=0;change=true;assert.throws(()=>ctx._readKofiaHanwhaDisclosureInbox734_(file,date,io),/KOFIA_INBOX_DRIFT/);change=false;
+ payload=JSON.stringify({schema:'KOFIA_PUBLIC_DISCLOSURE_MAILBOX_V1',receipts:[{date,sha:hash(text),text},{date,sha:hash(text),text}]});
+ assert.throws(()=>ctx._readKofiaHanwhaDisclosureInbox734_(file,date,io),/KOFIA_INBOX_DUPLICATE/);
+ payload=JSON.stringify({schema:'KOFIA_PUBLIC_DISCLOSURE_MAILBOX_V1',receipts:[{date,sha:hash(text),text:'modified'}]});
+ assert.throws(()=>ctx._readKofiaHanwhaDisclosureInbox734_(file,date,io),/KOFIA_INBOX_RECEIPT_DIGEST/);
+ meta.shared=true;assert.throws(()=>ctx._readKofiaHanwhaDisclosureInbox734_(file,date,io),/KOFIA_INBOX_FILE/);
 });
 
 test('KOFIA source-only receipt can replace an unavailable exact target without retrying denied transport; other NAV remains independent',()=>{

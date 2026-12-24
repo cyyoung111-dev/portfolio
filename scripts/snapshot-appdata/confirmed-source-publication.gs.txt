@@ -976,45 +976,50 @@ function _parseKofiaHanwhaDisclosure734_(request,prior,io,text,observedMax){
   rawSha:io.hash(text),rows,rowsSha:io.hash(_confirmedInputCanonical_(rows)),sourceRequests:0,confirmed:false,sourceEvidenceVerified:false};
 }
 
-function _readKofiaHanwhaDisclosureInbox734_(folderId,target,io){
+function _readKofiaHanwhaDisclosureInbox734_(fileId,target,io){
  const fail=k=>{throw Error('KOFIA_INBOX_'+k);},hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
- if(!folderId)return null;
- if(!/^[A-Za-z0-9_-]{15,180}$/.test(folderId)||!/^\d{4}-\d{2}-\d{2}$/.test(target)||!io||['metadata','list','media','hashBytes','decodeRaw'].some(k=>typeof io[k]!=='function'))fail('CONFIG');
- const name='portfolio734-kofia-nav-'+target+'.json';
- const folder=io.metadata(folderId);
- if(folder?.id!==folderId||folder.mimeType!=='application/vnd.google-apps.folder'||folder.ownedByMe!==true||folder.shared!==false||folder.trashed!==false||!folder.spaces?.includes('drive'))fail('FOLDER');
- const hits=io.list(folderId,name);
- if(!hits||hits.incompleteSearch||hits.nextPageToken||!Array.isArray(hits.files)||hits.files.length>1)fail('DUPLICATE');
- if(!hits.files.length)return null;
- const id=hits.files[0].id;
- if(!/^[A-Za-z0-9_-]{15,180}$/.test(id||''))fail('FILE');
- const check=f=>f?.id===id&&f.name===name&&f.mimeType==='application/json'&&f.ownedByMe===true&&f.shared===false&&f.trashed===false&&
-    Array.isArray(f.parents)&&f.parents.length===1&&f.parents[0]===folderId&&f.spaces?.includes('drive')&&
-    /^\d{1,20}$/.test(f.version||'')&&/^\d{1,5}$/.test(f.size||'')&&Number(f.size)>0&&Number(f.size)<=20000&&hex(f.sha256Checksum);
- const meta=io.metadata(id);
+ if(!fileId)return null;
+ if(!/^[A-Za-z0-9_-]{15,180}$/.test(fileId)||!/^\d{4}-\d{2}-\d{2}$/.test(target)||!io||
+    ['metadata','media','hashBytes','decodeRaw','encodeText'].some(k=>typeof io[k]!=='function'))fail('CONFIG');
+ // The mailbox was created by this very GAS app under drive.file. A
+ // separately-created Drive file rejected by the existing scope is never
+ // read again. This single private exchange file carries no financial data.
+ const check=f=>f?.id===fileId&&f.name==='Portfolio734-KOFIA-NAV-Inbox-v1.json'&&f.mimeType==='application/json'&&
+    f.ownedByMe===true&&f.shared===false&&f.trashed===false&&f.spaces?.includes('drive')&&
+    /^\d{1,20}$/.test(f.version||'')&&/^\d{1,6}$/.test(f.size||'')&&Number(f.size)>0&&Number(f.size)<=300000&&hex(f.sha256Checksum);
+ const meta=io.metadata(fileId);
  if(!check(meta))fail('FILE');
- const bytes=io.media(id);
+ const bytes=io.media(fileId);
  if(!bytes||bytes.length!==Number(meta.size)||io.hashBytes(bytes)!==meta.sha256Checksum)fail('DIGEST');
- const again=io.metadata(id);
+ const again=io.metadata(fileId);
  if(!check(again)||again.version!==meta.version||again.sha256Checksum!==meta.sha256Checksum)fail('DRIFT');
- return {bytes,text:io.decodeRaw(bytes),sha:meta.sha256Checksum};
+ let box;try{box=JSON.parse(io.decodeRaw(bytes));}catch(_){fail('JSON');}
+ if(box?.schema!=='KOFIA_PUBLIC_DISCLOSURE_MAILBOX_V1'||!Array.isArray(box.receipts)||box.receipts.length>14)fail('SCHEMA');
+ const seen=new Set();let selected=null;
+ for(const row of box.receipts){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(row?.date||'')||seen.has(row.date)||!hex(row.sha)||typeof row.text!=='string'||!row.text||row.text.length>20000)fail('DUPLICATE_OR_SCHEMA');
+  seen.add(row.date);
+  const proofBytes=io.encodeText(row.text);
+  if(!proofBytes?.length||io.hashBytes(proofBytes)!==row.sha||io.decodeRaw(proofBytes)!==row.text)fail('RECEIPT_DIGEST');
+  if(row.date===target)selected={bytes:proofBytes,text:row.text,sha:row.sha};
+ }
+ return selected;
 }
 
 function _readKofiaHanwhaDisclosureGas734_(env,cfg,spec){
- const folder=env.get('confirmed_install_'+cfg.epoch+'_kofia_nav_receipt_folder_id');
- if(!folder)return null;
+ const mailbox=env.get('confirmed_install_'+cfg.epoch+'_kofia_nav_receipt_mailbox_id');
+ if(!mailbox)return null;
  const call=(path,bytes=false)=>{
   const r=UrlFetchApp.fetch('https://www.googleapis.com'+path,{method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true});
   if(r.getResponseCode()!==200)throw Error('KOFIA_INBOX_ACCESS_'+r.getResponseCode());
   return bytes?r.getContent():JSON.parse(r.getContentText('UTF-8'));
  };
- const fields='id,name,mimeType,ownedByMe,shared,trashed,parents,spaces,version,size,sha256Checksum';
+ const fields='id,name,mimeType,ownedByMe,shared,trashed,spaces,version,size,sha256Checksum';
  const rawIo=_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false});
- return _readKofiaHanwhaDisclosureInbox734_(folder,spec.to,{
+ return _readKofiaHanwhaDisclosureInbox734_(mailbox,spec.to,{
   metadata:id=>call('/drive/v3/files/'+id+'?fields='+encodeURIComponent(fields)),
-  list:(id,name)=>call('/drive/v3/files?spaces=drive&pageSize=2&fields='+encodeURIComponent('nextPageToken,incompleteSearch,files(id)')+'&q='+encodeURIComponent("'"+id+"' in parents and name = '"+name+"' and trashed = false")),
   media:id=>call('/drive/v3/files/'+id+'?alt=media',true),
-  hashBytes:rawIo.hashBytes,decodeRaw:rawIo.decodeRaw});
+  hashBytes:rawIo.hashBytes,decodeRaw:rawIo.decodeRaw,encodeText:text=>Utilities.newBlob(text).getBytes()});
 }
 
 function _ownerCollectKofiaHanwhaDisclosure734_(request,prior,io,receipt,now){
