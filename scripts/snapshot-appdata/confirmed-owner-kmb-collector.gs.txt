@@ -306,7 +306,7 @@ function _ownerCollectKmbDatedMar734_(target,existing,closed,retainRaw){
  const htmlUrl='https://www.kmbco.com/kor/rate/financial_rate.do';
  let html=null;
  if(collected.status==='FX_SOURCE_ROW_UNVERIFIED'){
-  const res=UrlFetchApp.fetch(htmlUrl,{followRedirects:false,muteHttpExceptions:true});
+  const res=UrlFetchApp.fetch(htmlUrl,{method:'post',payload:{search_value:target},followRedirects:false,muteHttpExceptions:true});
   if(res.getResponseCode()!==200)throw Error('KMB_DATED_TRANSPORT');
   html=pack(res.getContent());
  }else if(!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(collected.status)){

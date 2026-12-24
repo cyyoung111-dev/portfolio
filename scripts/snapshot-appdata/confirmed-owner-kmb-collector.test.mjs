@@ -171,7 +171,8 @@ test('direct dated KMB collector falls back to exact official HTML only when the
    computeDigest:(algorithm,b)=>Array.from(createHash(algorithm).update(b).digest()),
    base64Encode:b=>Buffer.from(b).toString('base64'),base64Decode:s=>Buffer.from(s,'base64'),
    newBlob:b=>({getBytes:()=>Buffer.from(b),getDataAsString:()=>Buffer.from(b).toString('utf8')})},
-   UrlFetchApp:{fetch(url){urls.push(url);const bytes=url.includes('exchange_rate_excel.do')?raw:Buffer.from(body);
+   UrlFetchApp:{fetch(url,opts){urls.push(url);if(!url.includes('exchange_rate_excel.do')){assert.equal(opts.method,'post');assert.equal(opts.payload.search_value,target);assert.equal(opts.followRedirects,false);}
+    const bytes=url.includes('exchange_rate_excel.do')?raw:Buffer.from(body);
     return {getResponseCode:()=>200,getContent:()=>bytes};}}});
   vm.runInContext(src,sandbox);
   const result=plain(sandbox._ownerCollectKmbDatedMar734_(target,known,[],(bytes,meta)=>{
@@ -377,4 +378,33 @@ test('next-day joint review verifies pinned historical KMB raw with real workboo
  assert.throws(()=>s._verifyJointRetainedKmb734_(env,cfg,v,{data:[[prev,'USD',1405,'KMB','MAR_2026']]},read,codec),/CURRENT_BASELINE/);
  env.set(pin,JSON.stringify({sha:hash('other')}));
  assert.throws(()=>s._verifyJointRetainedKmb734_(env,cfg,v,{data:existing},read,codec),/RAW_PIN/);
+});
+
+test('same-day hourly FX requires admitted policy and real trigger, is source-only, and skips exact pinned RAW',()=>{
+ const h=rollingFixture(),{sandbox:s,cfg,env,hash,day}=h,ref=h.pin();
+ s.Date=class extends Date{static now(){return env.now();}};const calls=[];
+ const source={sourceGeneration:6},fixtureRaw=Buffer.from('exact dated raw'),rawRef={id:'raw',sha:hash('raw')};
+ const policy={rolling:true,body:{scope:'JOINT_ROLLING_EXACT_SCHEDULED_734',unstartedRetryScope:'EXACT_REVIEWED_UNSTARTED_TARGET_ONLY',draft:{targets:[{date:day,suppliers:{KMB_MAR_2026:{firstObservationDate:day,lastObservationDate:day}}}]},
+  fxPolicyRef:ref,routes:['runPendingTradeSnapshotRebuild'],notBefore:0,expiresAt:h.body.expiresAt}};
+ let admitted=[],pending=false;
+ Object.assign(s,{_confirmedInstalledPorts_:()=>({cfg,ownerIo:{withVerifiedReadFence:f=>f(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true})},operatingIo:{}}),
+  _ownerControlRecordGasEnv1680_:()=>env,_makeConfirmedInputAuthority_:()=>({inspect:()=>({source,pending})}),_confirmedInputGasPort_:()=>({}),
+  _jointRollingAdmittedPolicies734_:()=>admitted,_jointUnstartedRetryAllowed734_:p=>p.rolling===true,
+  _confirmExistingSnapshotTrigger_:(_cfg,e,route)=>{assert.equal(e.triggerUid,'clock');calls.push(route);},
+  _dec18KmbGasCodec734_:()=>({hashBytes:hash,decodeRaw:s=>Buffer.from(s,'base64')}),
+  _ownerCollectReviewedKmbFx734_:()=>{calls.push('collect');return {outcome:'APPEND_CANDIDATE_ONLY',rawRef};},
+  _ownerPublishDec18MarketGas734_:()=>{throw Error('UNEXPECTED_WRITER');}});
+ const run=()=>s._ownerRunScheduledKmbFxGas734_('runPendingTradeSnapshotRebuild',{triggerUid:'clock'});
+ h.setNow(day+'T15:59:00+09:00');assert.equal(run().outcome,'FX_NOT_APPLICABLE');assert.deepEqual(calls,[]);
+ h.setNow(day+'T16:59:00+09:00');assert.equal(run().outcome,'FX_NOT_APPLICABLE');assert.deepEqual(calls,['runPendingTradeSnapshotRebuild']);
+ admitted=[policy];pending=true;calls.length=0;assert.equal(run().outcome,'FX_INPUT_COMMIT_PENDING');assert.deepEqual(calls,['runPendingTradeSnapshotRebuild']);
+ pending=false;calls.length=0;assert.equal(run().outcome,'KMB_JOINT_RAW_RETAINED');assert.deepEqual(calls,['runPendingTradeSnapshotRebuild','collect']);
+ const root='confirmed_install_'+cfg.epoch+'_',pin={date:day,rawRef,policyRef:ref,dateProofRef:ref,observedSource:source};
+ env.set(root+'joint_auto_kmb_'+day,JSON.stringify(pin));env.set(root+'backup_standalone_'+rawRef.sha,JSON.stringify(rawRef));
+ const proof=s._rollingKmbDay734_(s._readRollingKmbPolicy734_(env,cfg),day);
+ s._readJointCashRecord734_=()=>({target:day,scope:'KMB_MAR_SOURCE_ONLY',provider:'KMB_MAR_2026',sourceMode:'KMB_DATED_HTML_MAR_2026',expectedSource:source,calendarEvidenceSha:ref.sha,closed:proof.body.closed,observedAt:new Date(env.now()).toISOString(),base64:fixtureRaw.toString('base64'),responseBytes:fixtureRaw.length,rawSha:hash(fixtureRaw)});
+ s._decodeKmbDatedEnvelope734_=()=>[['일자','매매기준율'],[day.replace(/-/g,'/'),1401]];
+ calls.length=0;assert.equal(run().outcome,'KMB_JOINT_RAW_RETAINED');assert.deepEqual(calls,['runPendingTradeSnapshotRebuild']);
+ calls.length=0;h.setNow(day+'T22:10:00+09:00');assert.equal(s._ownerRunScheduledKmbFxGas734_(h.body.handler,{triggerUid:'clock'}).outcome,'KMB_JOINT_RAW_RETAINED');assert.deepEqual(calls,[h.body.handler]);
+ env.set(root+'backup_standalone_'+rawRef.sha,JSON.stringify({sha:'wrong'}));assert.throws(()=>s._ownerRunScheduledKmbFxGas734_(h.body.handler,{triggerUid:'clock'}),/REPLAY_HELD/);
 });
