@@ -80,7 +80,7 @@ function _operatingProvisionalSummary734_(){
 function _operatingPendingPositions734_(a,overlay){
  if(!a)return [];
  const close=new Set(overlay.prices.map(r=>r.code));
- return a.positions.filter(r=>r.source.includes('_CARRY@')||(!close.has(r.code)&&!/^F\\d{5}$/.test(r.code)&&a.fxAsOf&&a.fxAsOf<a.date));
+ return a.positions.filter(r=>r.source.includes('_CARRY@')||(!close.has(r.code)&&!/^F\d{5}$/.test(r.code)&&a.fxAsOf&&a.fxAsOf<a.date));
 }
 function _setOperatingSummaryBadge734_(p,v,previous=false){
  const badge=$el('dateBadge');
@@ -304,7 +304,7 @@ function _renderOperatingCloseOverlay734_(p){
     amount.className='source-state734';amount.textContent=fmt(r.value);
     meta.className='source-meta734';
     const carry=r.source.includes('_CARRY@')?((r.source.startsWith('FUND_NAV')?'NAV':'종가')+' '+r.source.split('@')[1]):'';
-    const fx=!/^F\\d{5}$/.test(r.code)&&!v.prices.some(q=>q.code===r.code)&&a.fxAsOf&&a.fxAsOf<a.date?'환율 '+a.fxAsOf:'';
+    const fx=!/^F\d{5}$/.test(r.code)&&!v.prices.some(q=>q.code===r.code)&&a.fxAsOf&&a.fxAsOf<a.date?'환율 '+a.fxAsOf:'';
     meta.textContent='이전 원천 '+[carry,fx].filter(Boolean).join(' · ');
     row.append(name,amount,meta);overview.append(row);
    }

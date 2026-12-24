@@ -119,7 +119,7 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
 @media(max-width:560px) { .owner-operating-actions { flex-direction:column; } .owner-operating-actions :is(button,a) { width:100%; } }
 </style>
 <!-- Unified control + panel design; last stylesheet intentionally owns the visual layer -->
-<link rel="stylesheet" href="styles/ui-unified.css?v=20261224-6">
+<link rel="stylesheet" href="styles/ui-unified.css?v=20261224-7">
 
 </head>
 <body>
@@ -312,17 +312,17 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
 <script defer src="views/views_history_render.js?v=20261205-3"></script>
 <script defer src="views/views_history.js?v=20261224-4"></script>
 
-<script defer src="views/views_system.js?v=20261224-6"></script>
+<script defer src="views/views_system.js?v=20261224-7"></script>
 <script defer src="views/views_system_tabsettings.js?v=20261118-7"></script>
 <script defer src="features/settings/settings_net.js?v=20261223-3"></script>
-<script defer src="features/settings/operating_display734.js?v=20261224-6"></script>
+<script defer src="features/settings/operating_display734.js?v=20261224-7"></script>
 <script defer src="features/settings/settings_perf_monitor.js?v=20261204-4"></script>
 <script defer src="features/settings/settings_persistence_utils.js?v=20261025-2"></script>
 <script defer src="features/settings/settings.js?v=20261118-11"></script>
 <script defer src="features/settings/settings_legacy_recovery.js?v=20261103-1"></script>
 <script defer src="features/settings/settings_sync.js?v=20261204-3"></script>
 <script defer src="features/settings/settings_tabsync.js?v=20261204-5"></script>
-<script defer src="features/settings/settings_fetch.js?v=20261224-6"></script>
+<script defer src="features/settings/settings_fetch.js?v=20261224-7"></script>
 <script defer src="features/management/mgmt_editor.js?v=20261223-3"></script>
 <script defer src="features/master/account/mgmt_acct.js?v=20261204-5"></script>
 <script defer src="features/dividend/mgmt_div.js?v=20261205-3"></script>
@@ -493,7 +493,7 @@ body[data-owner-operating-read="1"] > .wrap { display:none!important; }
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       // PR468: 자동화 상태·좌수 정정 UI 변경은 서비스워커 버전과 함께 배포합니다.
-      navigator.serviceWorker.register('sw.js?v=20261224-6', { updateViaCache: 'none' }).then(reg => {
+      navigator.serviceWorker.register('sw.js?v=20261224-7', { updateViaCache: 'none' }).then(reg => {
         let lastCheck = Date.now();
         const notice = document.getElementById('pwa-update-notice');
         const button = document.getElementById('pwa-apply-update');
