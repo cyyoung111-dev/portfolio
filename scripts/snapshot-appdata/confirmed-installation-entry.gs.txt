@@ -397,9 +397,16 @@ function _confirmedInstalledTrigger_(name,e){
   // A verified close can arrive before a new financial snapshot. Refresh
   // only the existing private display on real close-source or hourly wait
   // paths; its adapter independently proves exact immutable close evidence.
+  const market=out?.marketSource;
+  const readOnlyMarket=!market||(market.outcome==='SOURCE_COLLECTION_CHECKED'&&
+   Array.isArray(market.replays)&&market.replays.every(r=>r.outcome==='VERIFIED_RAW_REPLAY_ONLY')&&
+   !(market.rollingPublication&& !['ROLLING_BATCH_INCOMPLETE','JOINT_CASH_EXCLUSIVE','ROLLING_VERIFIED_UNCHANGED'].includes(market.rollingPublication.outcome)));
+  const safeJointWait=name==='runPendingTradeSnapshotRebuild'&&calculation==='DEPENDENCY_HELD'&&
+   out?.jointPublication?.outcome==='JOINT_CASH_EVIDENCE_HELD'&&readOnlyMarket&&
+   (!out.jointKmbSource||out.jointKmbSource.outcome==='KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED');
   const closeOverlayDue=(name==='runDailyPortfolioClose1900'&&
-   out?.marketSource?.jobs?.some(j=>['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(j.outcome)))||
-   (name==='runPendingTradeSnapshotRebuild'&&calculation==='AWAITING_REVIEWED_TARGET');
+   market?.jobs?.some(j=>['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(j.outcome)))||
+   (name==='runPendingTradeSnapshotRebuild'&&calculation==='AWAITING_REVIEWED_TARGET')||safeJointWait;
   if((calculation==='RETURNED'||closeOverlayDue)&&monitored&&mayStart(90000)&&typeof _ownerRefreshExistingAppDisplay734_==='function'){
    try{const x=_ownerRefreshExistingAppDisplay734_();console.info(JSON.stringify({kind:'CONFIRMED_DISPLAY_COPY',outcome:x.outcome,date:x.date||'',count:x.count||0}));}
    catch(_){console.info(JSON.stringify({kind:'CONFIRMED_DISPLAY_COPY',outcome:'DISPLAY_COPY_DEFERRED'}));}

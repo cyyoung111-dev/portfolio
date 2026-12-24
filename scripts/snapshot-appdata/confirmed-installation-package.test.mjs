@@ -1277,3 +1277,21 @@ test('incomplete verified NAV collection preserves independent KMB observation; 
  events.length=0;joint='WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION';r=f.ctx[hour](ev);assert.deepEqual(events,['auth','joint']);assert.equal(r.calculationExecuted,false);
  events.length=0;joint='JOINT_CASH_EVIDENCE_HELD';missing='EXISTING_RATE_CONFLICT';r=f.ctx[hour](ev);assert.ok(!events.includes('kmb'));
 });
+
+
+test('verified hourly joint evidence wait refreshes provisional view without another write or uncertain replay',()=>{
+ const f=fixture(),hour='runPendingTradeSnapshotRebuild',ev={triggerUid:'fixture'},events=[];
+ let joint='JOINT_CASH_EVIDENCE_HELD',kmb='KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED',now=Date.parse('2026-12-24T09:00:00+09:00');
+ f.ctx.Date=class extends Date{static now(){return now;}};
+ f.ctx.console={info(){},log(){}};
+ f.ctx._makeConfirmedOperatingEntry_=()=>({handleTrigger(n,e,b){assert.equal(e,ev);events.push(b.preferDependency?'auth':'evaluate');return b.preferDependency?{outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:b.preferDependency,calculationExecuted:false}:{outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET',calculationExecuted:false};}});
+ f.ctx._ownerExecuteJointScheduledCashGas734_=()=>{events.push('joint');return {outcome:joint,date:'2026-12-23',missing:[{kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'}]};};
+ f.ctx._ownerCollectJointMorningKmbGas734_=()=>{events.push('kmb');return {outcome:kmb};};
+ f.ctx._ownerRefreshExistingAppDisplay734_=()=>{events.push('display');return {outcome:'DISPLAY_COPY_VERIFIED'};};
+ let r=f.ctx[hour](ev);assert.equal(r.calculationExecuted,false);assert.deepEqual(events,['auth','joint','kmb','display']);
+ events.length=0;kmb='FX_HELD_OR_UNCERTAIN';r=f.ctx[hour](ev);assert.equal(r.calculationExecuted,false);assert.deepEqual(events,['auth','joint','kmb']);
+ events.length=0;joint='WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION';r=f.ctx[hour](ev);assert.equal(r.calculationExecuted,false);assert.deepEqual(events,['auth','joint']);
+ events.length=0;joint='JOINT_CASH_EVIDENCE_HELD';kmb='KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED';
+ f.ctx._ownerCollectJointMorningKmbGas734_=()=>{events.push('kmb');now+=250000;return {outcome:kmb};};
+ r=f.ctx[hour](ev);assert.equal(r.calculationExecuted,false);assert.deepEqual(events,['auth','joint','kmb']);
+});
