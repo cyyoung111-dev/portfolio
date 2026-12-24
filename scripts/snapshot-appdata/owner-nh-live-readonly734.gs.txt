@@ -133,3 +133,143 @@ function _displayNhLiveRoute734_(p,io){
  if(result.scope!=='NH_INDICATIVE_ONLY734'||result.generation!==generation)return held('NH_BRIDGE_UNVERIFIED');
  return {status:'ok',scope:result.scope,generation,prices:result.prices,missing:result.missing,financialWrites:0,triggerChanges:0};
 }
+
+// Owner-private library candidate. These ports use one library-scoped script
+// lock/property store, shared by owner regular and dedicated authenticated read
+// callers. No deployed script, credentials, scheduling or financial write here.
+function _makeNhSharedLibrary734_(env){
+ const held=reason=>({status:'held',reason,prices:{},financialWrites:0,triggerChanges:0});
+ if(!env||['now','hash','get','put','remove','withLock','nonce','fetch','sleep'].some(k=>typeof env[k]!=='function'))throw Error('NH_LIBRARY_PORTS');
+ const K={config:'NH_LIBRARY_CONFIG734',lease:'NH_LIBRARY_REGULAR_LEASE734',master:'NH_LIBRARY_HOLDINGS734',session:'NH_LIBRARY_SESSION734',rate:'NH_LIBRARY_RATE734',cool:'NH_LIBRARY_COOLDOWN734'};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ function read(k){try{return JSON.parse(env.get(k)||'null');}catch(_){return null;}}
+ function save(k,v){const raw=JSON.stringify(v);env.put(k,raw);if(env.get(k)!==raw)throw Error('NH_LIBRARY_READBACK');}
+ function equals(a,b){if(!hex(a)||!hex(b))return false;let d=0;for(let i=0;i<64;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0;}
+ function config(){const c=read(K.config);return c&&c.enabled===true&&hex(c.consumerSha)&&hex(c.ownerProofHash)&&hex(c.readerProofHash)&&c.ownerProofHash!==c.readerProofHash?c:null;}
+ function authorize(c,proof,owner){return !!c&&typeof proof==='string'&&proof.length>=32&&proof.length<=256&&equals(env.hash(proof),owner?c.ownerProofHash:c.readerProofHash);}
+ function ownerOk(c,r){return r&&authorize(c,r.proof,true)&&r.consumerSha===c.consumerSha;}
+ function regularLease(c,r){const a=read(K.lease);return ownerOk(c,r)&&a&&a.consumerSha===c.consumerSha&&typeof r.leaseId==='string'&&a.id===r.leaseId&&Number.isSafeInteger(a.expiresAt)&&a.expiresAt>env.now()?a:null;}
+ function windowClear(){
+  const hhmm=new Date(env.now()+32400000).toISOString().slice(11,16);
+  // Existing morning, close and late-recovery windows. No trigger is created.
+  if((hhmm>='08:30'&&hhmm<'09:10')||(hhmm>='18:45'&&hhmm<'20:10')||(hhmm>='22:00'&&hhmm<'22:45'))return false;
+  // A crashed/expired regular lease remains fail-closed for readers until an
+  // authenticated regular caller resumes and releases it.
+  return !read(K.lease);
+ }
+ function cooldown(){const c=read(K.cool);return Number.isSafeInteger(c?.until)&&c.until>env.now();}
+ function providerResponse(url,opt){
+  if(cooldown())return {status:429};
+  const at=env.now(),last=read(K.rate)?.at,delay=Number.isSafeInteger(last)?Math.max(0,1000-(at-last)):0;
+  if(delay>1000)return {status:429};if(delay)env.sleep(delay);
+  if(cooldown())return {status:429};save(K.rate,{at:env.now()});
+  let r;try{r=env.fetch(url,{...opt,followRedirects:false,muteHttpExceptions:true});}catch(_){return {status:503};}
+  if([401,403,429].includes(r?.status)){
+   // No retry; even a second client is held. Only regular may renew later.
+   save(K.cool,{until:env.now()+60000});if(r.status===401||r.status===403)env.remove(K.session);
+  }
+  return r||{status:503};
+ }
+ function makeSession(c){
+  const key=String(env.get('NHPLUG_APP_KEY')||''),secret=String(env.get('NHPLUG_APP_SECRET')||'');
+  if(!key||!secret)return null;
+  const scope=env.hash(c.consumerSha+'\u0000'+key+'\u0000'+secret);
+  const session=_makeOwnerSharedNhSession734_({now:env.now,credentialScope:()=>scope,readRecord:()=>read(K.session),storeRecord:r=>save(K.session,r),
+   // Every public method is already under the same library-scoped lock.
+   withAuthLease:fn=>fn(),
+   issueToken(){if(cooldown())return {status:429};
+    const u='https://api.nhplug.com:8443/oauth2/token?appkey='+encodeURIComponent(key)+'&appsecretkey='+encodeURIComponent(secret)+'&grant_type=client_credentials&scope=oob';
+    const r=providerResponse(u,{method:'post',contentType:'application/x-www-form-urlencoded'});
+    if(r.status!==200)return {status:r.status};let b;try{b=JSON.parse(r.text);}catch(_){return {status:502};}
+    return {status:200,bearer:b.access_token,lifetime:Number(b.expires_in)};
+   }});
+  const post=(path,input,bearer)=>providerResponse('https://api.nhplug.com:8443'+path,{method:'post',contentType:'application/json; charset=UTF-8',
+   headers:{Authorization:'Bearer '+bearer,'x-client-id':key,'x-client-secret':secret},payload:JSON.stringify({Input_0:input})});
+  return {session,post};
+ }
+ function normMaster(items){
+  if(!Array.isArray(items)||items.length<1||items.length>500)return null;const seen=new Set(),out=[];
+  for(const r of items){if(!r||typeof r.code!=='string'||!/^[A-Z0-9][A-Z0-9.\-]{0,11}$/.test(r.code)||seen.has(r.code))return null;seen.add(r.code);
+   const fund=r.fund===true||/^F\d{5}$/.test(r.code);
+   if(fund){out.push({code:r.code,fund:true,currency:'KRW'});continue;}
+   if(r.currency==='KRW'&&r.market==='KRX'&&/^[A-Z0-9]{6}$/.test(r.code)&&['주식','ETF'].includes(r.type)){out.push({code:r.code,market:'KRX',currency:'KRW',type:r.type});continue;}
+   if(r.currency==='USD'&&['NYSE','NASDAQ','AMEX','ARCA','US'].includes(r.market)&&typeof r.nhIdentity==='string'&&/^[A-Z0-9.\-]{1,32}$/.test(r.nhIdentity)&&/^[A-Z][A-Z0-9.\-]{0,11}$/.test(r.code)){out.push({code:r.code,market:r.market,currency:'USD',type:'주식',nhIdentity:r.nhIdentity});continue;}
+   return null;
+  }
+  return out.sort((a,b)=>a.code.localeCompare(b.code));
+ }
+ function activeMaster(c,generation){const m=read(K.master),items=normMaster(m?.items);
+  return m&&m.consumerSha===c.consumerSha&&m.generation===generation&&items&&env.hash(JSON.stringify(items))===m.sha?{authenticated:true,pending:false,generation,items}:null;
+ }
+ // All external functions have fixed arguments, no arbitrary URL or action.
+ function lock(fn){try{return env.withLock(fn)||held('NH_LIBRARY_BUSY');}catch(_){return held('NH_LIBRARY_HELD');}}
+ return Object.freeze({
+  beginRegular(r){return lock(()=>{const c=config();if(!ownerOk(c,r))return held('NH_OWNER_AUTH_REQUIRED');
+   const old=read(K.lease);if(old&&old.expiresAt>env.now())return held('NH_REGULAR_BUSY');
+   const id=env.nonce();if(typeof id!=='string'||!/^[A-Za-z0-9_-]{20,120}$/.test(id))return held('NH_LEASE_ID');
+   const expiresAt=env.now()+390000;save(K.lease,{id,consumerSha:c.consumerSha,expiresAt});return {status:'ok',leaseId:id,expiresAt};
+  });},
+  publishMaster(r){return lock(()=>{const c=config();if(!regularLease(c,r)||!Number.isSafeInteger(r.generation)||r.generation<1||r.verified!==true)return held('NH_MASTER_HELD');
+   const items=normMaster(r.items),old=read(K.master);if(!items||!hex(r.masterSha)||env.hash(JSON.stringify(items))!==r.masterSha||old?.generation>r.generation)return held('NH_MASTER_HELD');
+   if(old?.generation===r.generation&&old.sha!==r.masterSha)return held('NH_MASTER_DRIFT');
+   save(K.master,{generation:r.generation,consumerSha:c.consumerSha,items,sha:r.masterSha});return {status:'ok',generation:r.generation,count:items.length};
+  });},
+  dailyClose(r){return lock(()=>{const c=config();if(!regularLease(c,r))return held('NH_OWNER_LEASE_REQUIRED');
+   const i=r.input;if(!i||Object.keys(i).sort().join(',')!=='array_cnt,iem_cd,market_cd,view_main_yn'||i.array_cnt!=='200'||i.market_cd!=='KRX'||i.view_main_yn!=='Y'||!/^[A-Z0-9]{6}$/.test(i.iem_cd)||/^F\d{5}$/.test(i.iem_cd))return held('NH_DAILY_INPUT');
+   const ports=makeSession(c);if(!ports)return held('NH_CREDENTIALS_HELD');
+   const value=ports.session.withBearer(true,(bearer)=>{const x=ports.post('/krstock/quote/v1/currentDaily',i,bearer);return {status:x.status,text:x.text,bytes:x.bytes};});
+   return Number.isInteger(value?.status)?value:held(value?.reason||'NH_AUTH_HELD');
+  });},
+  finishRegular(r){return lock(()=>{const c=config();if(!regularLease(c,r))return held('NH_OWNER_LEASE_REQUIRED');env.remove(K.lease);if(env.get(K.lease)!=null)return held('NH_LEASE_RELEASE_HELD');return {status:'ok'};
+  });},
+  capability(r){return lock(()=>{const c=config();return {status:'ok',nhLiveRead:!!(authorize(c,r?.proof,false)&&activeMaster(c,r.generation))};});},
+  readQuotes(r){return lock(()=>{const c=config();if(!authorize(c,r?.proof,false))return held('NH_READER_AUTH_REQUIRED');
+   const request=r.request;if(!request||!activeMaster(c,request.generation)||!windowClear()||cooldown())return held('NH_READ_HELD');
+   const transport=makeSession(c);if(!transport)return held('NH_CREDENTIALS_HELD');
+   // _ownerNhIndicativeQuoteRead734_ performs strict code, market, identity,
+   // date and result mapping. Only existing cache is used; never mint in read.
+   const allowed=new Set(['/krstock/quote/v1/currentPrice','/krstock/quote/v1/etfCurrent','/gbstock/quote/v1/current']);
+   const out=_ownerNhIndicativeQuoteRead734_(request,{authorizedHoldingMaster:()=>activeMaster(c,request.generation),withQuoteLease:fn=>fn(),regularWindowClear:windowClear,
+    takeQuoteBudget:()=>!cooldown(),now:env.now,session:transport.session,postQuote:(path,input,bearer)=>allowed.has(path)?transport.post(path,input,bearer):{status:400}});
+   if(out?.status!=='ok')return held(out?.reason||'NH_READ_HELD');
+   return {status:'ok',scope:'NH_INDICATIVE_ONLY734',generation:request.generation,prices:out.prices,missing:out.missing,financialWrites:0,triggerChanges:0};
+  });}
+ });
+}
+// GAS-library adapter; do not install or authorize before separate operational
+// review. Credential/property values are owner-managed, never copied by CI.
+function _nhSharedLibraryGas734_(){
+ const p=PropertiesService.getScriptProperties();
+ const h=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ return _makeNhSharedLibrary734_({now:()=>Date.now(),hash:h,get:k=>p.getProperty(k),put:(k,v)=>p.setProperty(k,v),remove:k=>p.deleteProperty(k),
+  nonce:()=>Utilities.getUuid(),sleep:ms=>Utilities.sleep(ms),
+  withLock(fn){const l=LockService.getScriptLock();if(!l.tryLock(0))return null;try{return fn();}finally{l.releaseLock();}},
+  fetch(u,opt){const r=UrlFetchApp.fetch(u,opt);return {status:r.getResponseCode(),text:r.getContentText(),bytes:r.getContent()};}});
+}
+// The only library exports are typed capabilities. No arbitrary request or
+// bearer return. Regular and reader proofs are different private properties.
+function nhBeginRegular734(r){return _nhSharedLibraryGas734_().beginRegular(r);}
+function nhPublishMaster734(r){return _nhSharedLibraryGas734_().publishMaster(r);}
+function nhDailyClose734(r){return _nhSharedLibraryGas734_().dailyClose(r);}
+function nhFinishRegular734(r){return _nhSharedLibraryGas734_().finishRegular(r);}
+function nhLiveCapability734(r){return _nhSharedLibraryGas734_().capability(r);}
+function nhReadQuotes734(r){return _nhSharedLibraryGas734_().readQuotes(r);}
+
+// Owner-side candidate splice. The operating collector must call this only
+// with its reviewed live authority and consume the exact raw bytes/text.
+// No legacy or duplicate token path is substituted on denial.
+function _withNhLibraryRegular734_(lib,auth,fn){
+ if(!lib||typeof fn!=='function'||!auth||auth.reviewed!==true||typeof lib.nhBeginRegular734!=='function'||typeof lib.nhDailyClose734!=='function'||typeof lib.nhFinishRegular734!=='function')return {status:'held',reason:'NH_REGULAR_LIBRARY_UNBOUND'};
+ const owner={proof:auth.proof,consumerSha:auth.consumerSha};
+ const lease=lib.nhBeginRegular734(owner);if(lease?.status!=='ok'||!lease.leaseId)return {status:'held',reason:'NH_REGULAR_LIBRARY_HELD'};
+ const scoped={...owner,leaseId:lease.leaseId};let result;
+ try{
+  result=fn({post(path,input){
+    if(path!=='/krstock/quote/v1/currentDaily')return {status:400};
+    const r=lib.nhDailyClose734({...scoped,input});
+    if(!Number.isInteger(r?.status))return {status:503};
+    return {...r,unadjustedVerified:auth.nhUnadjustedReviewed===true};
+   },publishMaster(master){return typeof lib.nhPublishMaster734==='function'?lib.nhPublishMaster734({...master,...scoped}):{status:'held'};}});
+ }finally{const completion=lib.nhFinishRegular734(scoped);if(completion?.status!=='ok')throw Error('NH_LIBRARY_RELEASE_HELD');}
+ return result;
+}

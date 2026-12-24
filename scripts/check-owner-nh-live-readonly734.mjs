@@ -25,3 +25,57 @@ const io={hash:H,tokenHash:()=> 'a'.repeat(64),verifiedLiveBridge:()=>false,owne
 ctx.p=p;ctx.bridge=io;assert.equal(vm.runInContext('_displayNhLiveRoute734_(p,bridge)',ctx).errorCode,'NH_READ_PORT_UNBOUND');assert.equal(calls,0);
 ctx.p={...p,accessToken:['wrong-token-123456']};assert.equal(vm.runInContext('_displayNhLiveRoute734_(p,bridge)',ctx).errorCode,'AUTH_REQUIRED');assert.equal(calls,0);
 ctx.p=p;io.verifiedLiveBridge=()=>true;assert.equal(vm.runInContext('_displayNhLiveRoute734_(p,bridge)',ctx).status,'ok');assert.equal(calls,1);assert.equal('accessToken' in captured,false);assert.equal('url' in captured,false);});
+import {createHash} from 'node:crypto';
+const H=x=>createHash('sha256').update(x).digest('hex');
+function libraryFixture({enabled=true}={}){
+ let now=Date.parse('2026-12-24T02:20:00Z'),calls=[],inside=false,lockDenied=false,nextStatus=200;
+ const owner='fixture-owner-proof-0123456789-xyz',reader='fixture-reader-proof-0123456789-xyz',consumer='c'.repeat(64);
+ const config={enabled,consumerSha:consumer,ownerProofHash:H(owner),readerProofHash:H(reader)};
+ const db=new Map([['NH_LIBRARY_CONFIG734',JSON.stringify(config)],['NHPLUG_APP_KEY','fixture-appkey'],['NHPLUG_APP_SECRET','fixture-appsecret']]);
+ const env={now:()=>now,hash:H,get:k=>db.get(k)??null,put:(k,v)=>{assert(inside);db.set(k,v)},remove:k=>{assert(inside);db.delete(k)},nonce:()=> 'fixture-lease-0123456789-xyz',sleep:ms=>{now+=ms},withLock:fn=>{if(lockDenied)return null;assert(!inside);inside=true;try{return fn()}finally{inside=false}},
+ fetch:(url,opt)=>{assert(inside);calls.push({url,opt});if(nextStatus!==200){const status=nextStatus;nextStatus=200;return {status};}
+ if(url.includes('/oauth2/'))return {status:200,text:JSON.stringify({access_token:'fixture-bearer',expires_in:86400})};
+ assert.equal(opt.headers.Authorization,'Bearer fixture-bearer');assert.equal(opt.headers['x-client-id'],'fixture-appkey');assert.equal(opt.headers['x-client-secret'],'fixture-appsecret');assert.equal(opt.followRedirects,false);
+ if(url.endsWith('/currentDaily'))return {status:200,text:'{"Output_0":[]}',bytes:[123,125]};
+ return {status:200,text:JSON.stringify({Output_0:{iem_cd:'005930',stck_prpr:'70000'}})};
+ }};
+ ctx.env=env;const broker=vm.runInContext('_makeNhSharedLibrary734_(env)',ctx);
+ const master=[{code:'005930',market:'KRX',currency:'KRW',type:'주식'}],ownerRequest={proof:owner,consumerSha:consumer},request={scope:'OWNER_NH_INDICATIVE_READ_ONLY734',generation:22,codes:['005930']};
+ return {db,calls,broker,ownerRequest,reader,request,setNow:t=>now=t,deny:()=>lockDenied=true,status:s=>nextStatus=s,master,
+  begin(){return broker.beginRegular(ownerRequest)},publish(id,generation=22,items=master){return broker.publishMaster({...ownerRequest,leaseId:id,verified:true,generation,items,masterSha:H(JSON.stringify(items))})},
+  daily(id){return broker.dailyClose({...ownerRequest,leaseId:id,input:{market_cd:'KRX',iem_cd:'005930',array_cnt:'200',view_main_yn:'Y'}})},
+  finish:id=>broker.finishRegular({...ownerRequest,leaseId:id}),read:()=>broker.readQuotes({proof:reader,request})};
+}
+test('library common token and lock preserve original daily bytes and read-only quotes, no credentials leave bridge',()=>{
+ const f=libraryFixture();assert.equal(f.read().status,'held');assert.equal(f.calls.length,0);
+ const lease=f.begin();assert.equal(lease.status,'ok');assert.equal(f.publish(lease.leaseId).status,'ok');
+ assert.equal(f.read().status,'held');assert.equal(f.calls.length,0);
+ assert.equal(f.broker.capability({proof:f.reader,generation:22}).nhLiveRead,true);
+ const d=f.daily(lease.leaseId);assert.equal(d.status,200);assert.deepEqual(Array.from(d.bytes),[123,125]);assert.equal(d.text,'{"Output_0":[]}');
+ assert.equal(f.daily(lease.leaseId).status,200);assert.equal(f.finish(lease.leaseId).status,'ok');
+ const q=f.read();assert.equal(q.status,'ok');assert.equal(q.prices['005930'].price,70000);assert.equal(q.financialWrites,0);assert.equal(q.triggerChanges,0);assert(!JSON.stringify(q).includes('fixture-bearer'));assert(!JSON.stringify(q).includes('fixture-appsecret'));assert.equal(f.calls.filter(x=>x.url.includes('/oauth2/')).length,1);
+});
+test('unbound, wrong role, stale generation, unverified/changed master, lock and budget windows fail before provider access',()=>{
+ let f=libraryFixture({enabled:false});assert.equal(f.begin().status,'held');assert.equal(f.read().status,'held');assert.equal(f.calls.length,0);
+ f=libraryFixture();assert.equal(f.broker.beginRegular({...f.ownerRequest,proof:f.reader}).status,'held');
+ let l=f.begin();assert.equal(f.publish(l.leaseId).status,'ok');
+ assert.equal(f.broker.publishMaster({...f.ownerRequest,leaseId:l.leaseId,generation:22,items:f.master,verified:false,masterSha:H(JSON.stringify(f.master))}).status,'held');
+ assert.equal(f.publish(l.leaseId,21).status,'held');assert.equal(f.publish(l.leaseId,22,[{code:'000660',market:'KRX',currency:'KRW',type:'주식'}]).status,'held');
+ assert.equal(f.broker.dailyClose({...f.ownerRequest,leaseId:l.leaseId,input:{market_cd:'KRX',iem_cd:'005930',array_cnt:'200',view_main_yn:'Y',url:'bad'}}).status,'held');
+ assert.equal(f.finish(l.leaseId).status,'ok');
+ assert.equal(f.broker.readQuotes({proof:f.reader,request:{...f.request,generation:23}}).status,'held');assert.equal(f.broker.readQuotes({proof:f.reader,request:{...f.request,codes:['000660']}}).status,'held');
+ assert.equal(f.read().status,'held'); // no token minted on read
+ f.setNow(Date.parse('2026-12-24T10:00:00Z'));assert.equal(f.read().status,'held');f.deny();assert.equal(f.begin().status,'held');assert.equal(f.calls.length,0);
+});
+test('provider 403/429 is never retried, second caller held, expired regular lease keeps reader held',()=>{
+ const f=libraryFixture();let l=f.begin();f.publish(l.leaseId);assert.equal(f.daily(l.leaseId).status,200);f.finish(l.leaseId);
+ f.status(403);const before=f.calls.length;assert.equal(f.read().status,'held');assert.equal(f.calls.length,before+1);assert.equal(f.read().status,'held');assert.equal(f.calls.length,before+1);
+ l=f.begin();assert.equal(l.status,'ok');assert.equal(f.daily(l.leaseId).status,'held');assert.equal(f.calls.length,before+1);
+ f.setNow(Date.parse('2026-12-24T02:30:00Z'));assert.equal(f.read().status,'held');assert.equal(f.calls.length,before+1);
+});
+test('regular caller splice checks endpoint and releases lease even when caller fails',()=>{
+ const f=libraryFixture(),broker=f.broker,lib={nhBeginRegular734:r=>broker.beginRegular(r),nhDailyClose734:r=>broker.dailyClose(r),nhFinishRegular734:r=>broker.finishRegular(r),nhPublishMaster734:r=>broker.publishMaster(r)};
+ ctx.lib=lib;ctx.auth={...f.ownerRequest,reviewed:true,nhUnadjustedReviewed:true};
+ assert.throws(()=>vm.runInContext('_withNhLibraryRegular734_(lib,auth,io=>{let r=io.post("/krstock/quote/v1/currentDaily",{market_cd:"KRX",iem_cd:"005930",array_cnt:"200",view_main_yn:"Y"});if(r.status!==200||r.unadjustedVerified!==true)throw Error("BAD");throw Error("FIXTURE");})',ctx),/FIXTURE/);
+ assert.equal(f.db.has('NH_LIBRARY_REGULAR_LEASE734'),false);assert.equal(f.calls.length,2);
+});

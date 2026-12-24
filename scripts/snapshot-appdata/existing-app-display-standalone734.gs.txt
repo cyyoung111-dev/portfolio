@@ -34,3 +34,36 @@ function doPost(e){
 }
 // Owner editor verification only. Does not log payload, identifier or token.
 function verifyDisplayReadService734(){const p=PropertiesService.getScriptProperties(),id=p.getProperty('DISPLAY_COPY_ID734');if(!id)throw Error('COPY_NOT_CONFIGURED');const h=Sheets.Spreadsheets.Values.get(id,'Display!A1:E1',{valueRenderOption:'UNFORMATTED_VALUE'}).values[0];console.log(JSON.stringify({readOnly:true,header:h[0]==='PORTFOLIO734_DISPLAY_ONLY',generation:h[1],date:h[4]}));}
+
+// Isolated dispatcher candidate; existing doPost intentionally unchanged.
+// Authenticate using existing projection read and only a server-owned library
+// binding. Never expose a browser-supplied target or the reader proof.
+function _displayApiWithNhCandidate734_(p,io){
+ if(p?.action?.length===1&&p.action[0]==='getOperatingLiveQuotes734'){
+  if(typeof _displayNhLiveRoute734_!=='function')return {status:'held',errorCode:'NH_READ_PORT_UNBOUND',financialWrites:0,triggerChanges:0};
+  // Existing token and strict request validation run before any library call.
+  return _displayNhLiveRoute734_(p,{hash:io.hash,tokenHash:io.tokenHash,verifiedLiveBridge:()=>io.bridgeVerified?.()===true,
+   ownerPrivateQuote:r=>{
+    // Re-read and authenticate the current projection with the same user token;
+    // never pass that token to the private broker. Bound generation required.
+    const v=_displayApi734_({action:['getOperatingProjection734'],accessToken:p.accessToken},io);
+    if(v.status!=='ok'||v.projection.generation!==r.generation)return {status:'held',reason:'NH_GENERATION_HELD',financialWrites:0,triggerChanges:0};
+    const codes=new Set(v.projection.accountRows.map(x=>x.code));
+    if(r.codes.some(c=>!codes.has(c)))return {status:'held',reason:'NH_UNAUTHORIZED_SYMBOL',financialWrites:0,triggerChanges:0};
+    return typeof io.readNh==='function'?io.readNh(r):{status:'held',reason:'NH_READ_PORT_UNBOUND',financialWrites:0,triggerChanges:0};
+   }});
+ }
+ const v=_displayApi734_(p,io);if(v.status!=='ok')return v;
+ let ready=false;try{ready=io.bridgeVerified?.()===true&&io.nhCapability?.(v.projection.generation)===true;}catch(_){}
+ return {...v,capabilities:{nhLiveRead:ready}};
+}
+
+// Candidate wiring for the standalone deployment, never exposing the
+// server-owned proof or provider credentials. Verify actual library version,
+// read-only code and inert test result before enabling.
+function _makeNhStandaloneLibraryPorts734_(library,readerProof,reviewed){
+ const ready=reviewed===true&&typeof readerProof==='string'&&readerProof.length>=32&&
+  typeof library?.nhLiveCapability734==='function'&&typeof library?.nhReadQuotes734==='function';
+ return {bridgeVerified:()=>ready,nhCapability:generation=>ready&&library.nhLiveCapability734({proof:readerProof,generation})?.nhLiveRead===true,
+  readNh:request=>ready?library.nhReadQuotes734({proof:readerProof,request}):{status:'held',reason:'NH_READ_PORT_UNBOUND',financialWrites:0,triggerChanges:0}};
+}
