@@ -177,3 +177,124 @@ test('actual candidate connects both close call sites and treats busy as deferre
  assert.equal(vm.runInContext('_ownerCollectDomesticCloseUsingBoundIo734_(req,io,cal,env)',owner).outcome,'NH_SESSION_HELD');
  assert.equal(n,1);
 });
+
+function privateProvisionFixture(){
+ const f=libraryFixture(),at=Date.parse('2026-12-24T02:00:00Z'),approvalReceipt='issue734-comment-8031433111',expiresAt=at+30*60000,bootstrap='fixture-bootstrap-proof-0123456789-abcdefghijklmnopqrstuvwxyz';
+ f.setNow(at);for(const k of ['NH_LIBRARY_CONFIG734','NHPLUG_APP_KEY','NHPLUG_APP_SECRET'])f.db.delete(k);
+ const gate={scope:'NH_PRIVATE_STAGE734',bootstrapHash:H(bootstrap),ownerProofHash:H(f.ownerRequest.proof),readerProofHash:H(f.reader),
+  consumerSha:f.ownerRequest.consumerSha,approvalReceipt,approvedAt:at,expiresAt};
+ f.db.set('NH_LIBRARY_PROVISION_GATE734',JSON.stringify(gate));
+ const stage={scope:'NH_PRIVATE_STAGE734',...f.ownerRequest,bootstrap,readerProofHash:gate.readerProofHash,approvalReceipt,appKey:'fixture-appkey',appSecret:'fixture-appsecret'};
+ const activate=receipt=>({scope:'NH_PRIVATE_ACTIVATE734',...f.ownerRequest,receipt,approvalReceipt,liveConsumerSha:gate.consumerSha,ownerReady:true,
+  projectionSha:'d'.repeat(64),sourceManifestSha:'e'.repeat(64),verified:true,generation:22,items:f.master,masterSha:H(JSON.stringify(f.master))});
+ return {f,at,gate,stage,activate,bootstrap,approvalReceipt,expiresAt};
+}
+test('private connection is one-time gated, staged atomically disabled, proof-bound and does not expose credentials',()=>{
+ const {f,stage,gate,activate}=privateProvisionFixture(),b=f.broker,k='NH_LIBRARY_CONFIG734';
+ assert.equal(b.stageConnection({...stage,bootstrap:'x'.repeat(32)}).status,'held');assert(!f.db.has(k));
+ assert.equal(b.stageConnection({...stage,consumerSha:'b'.repeat(64)}).status,'held');assert(!f.db.has(k));
+ assert.equal(b.stageConnection({...stage,readerProofHash:gate.ownerProofHash}).status,'held');
+ const r=b.stageConnection(stage);assert.equal(r.status,'ok');assert.equal(r.state,'STAGED');assert(!f.db.has('NH_LIBRARY_PROVISION_GATE734'));
+ assert.equal(JSON.parse(f.db.get(k)).enabled,false);assert.equal(f.begin().status,'held');assert.equal(f.read().status,'held');assert.equal(f.calls.length,0);
+ assert.equal(b.stageConnection(stage).unchanged,true);assert.equal(b.stageConnection({...stage,appSecret:'mismatch'}).status,'held');
+ assert(!JSON.stringify(r).includes('fixture-appsecret'));assert(!JSON.stringify(r).includes(stage.bootstrap));
+ assert.equal(b.activateConnection(activate('f'.repeat(64))).status,'held');
+ const active=b.activateConnection(activate(r.receipt));assert.equal(active.state,'ACTIVE');assert.equal(active.count,1);assert.equal(f.calls.length,0);
+ assert.equal(b.readerBinding({proof:f.reader,consumerSha:gate.consumerSha}).receipt,r.receipt);
+ assert.equal(b.stageConnection(stage).status,'held');assert.equal(f.read().status,'held');assert.equal(f.calls.length,0);
+ assert.equal(f.begin().status,'held');
+ let l=b.beginRegular({...f.ownerRequest,receipt:r.receipt}),p=b.primeSession({...f.ownerRequest,scope:'NH_PRIVATE_PRIME734',receipt:r.receipt,leaseId:l.leaseId});
+ assert.equal(p.status,'ok');assert.equal(p.reused,false);assert.equal(f.calls.length,1);assert.equal(f.calls[0].url.includes('/oauth2/'),true);
+ assert.equal(b.primeSession({...f.ownerRequest,scope:'NH_PRIVATE_PRIME734',receipt:r.receipt,leaseId:l.leaseId}).status,'held');assert.equal(f.calls.length,1);
+ const rollback={...f.ownerRequest,scope:'NH_PRIVATE_ROLLBACK734',receipt:r.receipt,ownerBindingRemoved:true,readerBindingRemoved:true};
+ assert.equal(b.rollbackConnection(rollback).status,'held');b.finishRegular({...f.ownerRequest,receipt:r.receipt,leaseId:l.leaseId});
+ assert.equal(f.read().status,'held');assert.equal(b.readQuotes({proof:f.reader,request:f.request,receipt:r.receipt}).status,'ok');assert.equal(f.calls.filter(x=>x.url.includes('/oauth2/')).length,1);
+ assert.equal(b.rollbackConnection({...rollback,readerBindingRemoved:false}).status,'held');
+ assert.equal(b.rollbackConnection(rollback).state,'DISABLED');const tomb=JSON.parse(f.db.get(k));assert.equal(tomb.enabled,false);assert(!('privateCredentials' in tomb));assert(!f.db.has('NH_LIBRARY_SESSION734'));assert(!f.db.has('NH_LIBRARY_HOLDINGS734'));
+ assert.equal(f.read().status,'held');assert.equal(b.rollbackConnection(rollback).status,'ok');assert.equal(b.stageConnection(stage).status,'held');
+});
+test('expired bootstrap, tampered config and activation master failure do not enable credentials',()=>{
+ let q=privateProvisionFixture();q.f.setNow(q.expiresAt);assert.equal(q.f.broker.stageConnection(q.stage).status,'held');assert(!q.f.db.has('NH_LIBRARY_CONFIG734'));
+ q=privateProvisionFixture();q.f.db.set('NH_LIBRARY_CONFIG734','malformed');assert.equal(q.f.broker.stageConnection(q.stage).status,'held');
+ q=privateProvisionFixture();const r=q.f.broker.stageConnection(q.stage);assert.equal(q.f.broker.activateConnection({...q.activate(r.receipt),masterSha:'a'.repeat(64)}).status,'held');
+ assert.equal(JSON.parse(q.f.db.get('NH_LIBRARY_CONFIG734')).enabled,false);assert.equal(q.f.calls.length,0);
+});
+function ownerActivationFixture(){
+ const q=privateProvisionFixture(),{f,at,gate,stage,approvalReceipt,expiresAt}=q;
+ const library={nhStagePrivateConnection734:r=>f.broker.stageConnection(r),nhActivatePrivateConnection734:r=>f.broker.activateConnection(r),
+  nhInspectPrivateConnection734:r=>f.broker.inspectConnection(r),nhRollbackPrivateConnection734:r=>f.broker.rollbackConnection(r),
+  nhReaderBinding734:r=>f.broker.readerBinding(r),nhLiveCapability734:r=>f.broker.capability(r),
+  nhBeginRegular734:r=>f.broker.beginRegular(r),nhPrimePrivateSession734:r=>f.broker.primeSession(r),nhFinishRegular734:r=>f.broker.finishRegular(r)};
+ const w=vm.createContext({});vm.runInContext(fs.readFileSync(new URL('./snapshot-appdata/owner-nh-private-activation734.gs.txt',import.meta.url),'utf8'),w);
+ const baseline='9'.repeat(64),owner=new Map([['NHPLUG_APP_KEY','fixture-appkey'],['NHPLUG_APP_SECRET','fixture-appsecret'],['NH_LIBRARY_OWNER_PROOF734',f.ownerRequest.proof],['NH_LIBRARY_BOOTSTRAP734',stage.bootstrap]]);
+ const reader=new Map([['DISPLAY_TOKEN_SHA734','a'.repeat(64)],['NH_LIBRARY_READER_PROOF734',f.reader]]);
+ let consumer=baseline,pending=false,breakBinding=false,inside=false;
+ const common=(db)=>({hash:H,get:k=>db.get(k)??null,put:(k,v)=>db.set(k,v),remove:k=>db.delete(k),nonce:()=>stage.bootstrap});
+ w.ownerEnv={...common(owner),now:()=>at,put:(k,v)=>{assert(inside);if(k==='NH_LIBRARY_OWNER_BINDING734'&&breakBinding)throw Error('FIXTURE_WRITE');owner.set(k,v);},
+  withFence:fn=>{inside=true;try{return fn()}finally{inside=false}},inspect:()=>({ownerVerified:true,routeActive:true,legacyExcluded:true,pending,activeEligible:true,consumerSha:consumer,
+  master:{verified:true,generation:22,items:f.master,masterSha:H(JSON.stringify(f.master))},projectionSha:'d'.repeat(64),sourceManifestSha:'e'.repeat(64)})};
+ w.readerEnv={...common(reader),readHeader:()=>['PORTFOLIO734_DISPLAY_ONLY',22]};
+ w.library=library;
+ const op=vm.runInContext('_nhPrivateConnectionPorts734_(ownerEnv,library)',w),rp=vm.runInContext('_nhPrivateReaderConnection734_(readerEnv,library)',w);
+ const request={scope:'NH_OWNER_PRIVATE_STAGE734',baselineConsumerSha:baseline,consumerSha:gate.consumerSha,readerProofHash:gate.readerProofHash,approvalReceipt,expiresAt};
+ return {q,f,op,rp,owner,reader,request,baseline,setConsumer:x=>consumer=x,setPending:x=>pending=x,breakBinding:()=>breakBinding=true,restoreBinding:()=>breakBinding=false};
+}
+test('owner and reader activation follows exact live consumer, distinct proofs, no private secret reaches reader',()=>{
+ const t=ownerActivationFixture(),{op,rp,request,f,owner,reader}=t;
+ assert.equal(op.stage({...request,baselineConsumerSha:'b'.repeat(64)}).status,'held');t.setPending(true);assert.equal(op.stage(request).status,'held');t.setPending(false);
+ assert.equal(rp.prepare().readerProofHash,request.readerProofHash);
+ const r=op.stage(request);assert.equal(r.state,'STAGED');assert.equal(op.stage(request).unchanged,true);
+ const activate={...request,scope:'NH_OWNER_PRIVATE_ACTIVATE734',receipt:r.receipt};
+ assert.equal(op.activate(activate).status,'held');t.setConsumer(request.consumerSha);
+ assert.equal(op.activate(activate).state,'OWNER_BOUND');assert.equal(f.calls.length,0);assert(!owner.has('NH_LIBRARY_BOOTSTRAP734'));
+ const binding={scope:'NH_READER_PRIVATE_ACTIVATE734',approvalReceipt:request.approvalReceipt,ownerBindingVerified:true,consumerSha:request.consumerSha,receipt:r.receipt,generation:22};
+ assert.equal(rp.activate({...binding,receipt:'b'.repeat(64)}).status,'held');assert.equal(rp.activate(binding).state,'READER_BOUND');
+ assert(!reader.has('NHPLUG_APP_SECRET'));assert(!JSON.stringify(reader.get('NH_LIBRARY_READER_BINDING734')).includes(f.reader));assert.equal(f.read().status,'held');
+ const prime={scope:'NH_OWNER_PRIVATE_PRIME734',approvalReceipt:request.approvalReceipt,consumerSha:request.consumerSha,receipt:r.receipt};
+ assert.equal(op.prime(prime).status,'ok');assert.equal(f.calls.length,1);
+ assert.equal(rp.disable({...binding,scope:'NH_READER_PRIVATE_DISABLE734'}).status,'ok');assert.equal(rp.inspect().bound,false);
+ const rollback={...request,scope:'NH_OWNER_PRIVATE_ROLLBACK734',receipt:r.receipt,readerBindingRemoved:true};
+ assert.equal(op.rollback(rollback).status,'held');t.setConsumer(t.baseline);assert.equal(op.rollback(rollback).state,'ROLLED_BACK');
+ assert.equal(owner.get('NHPLUG_APP_SECRET'),'fixture-appsecret');assert(!owner.has('NH_LIBRARY_OWNER_BINDING734'));
+});
+test('lost owner-binding write leaves library active but read disabled; inspection, not blind reactivation, enables recovery',()=>{
+ const t=ownerActivationFixture(),{op,request,f}=t;const s=op.stage(request);t.setConsumer(request.consumerSha);t.breakBinding();
+ const activate={...request,scope:'NH_OWNER_PRIVATE_ACTIVATE734',receipt:s.receipt};
+ assert.equal(op.activate(activate).status,'held');const status=op.inspect({consumerSha:request.consumerSha});
+ assert.equal(status.state,'ACTIVE');assert.equal(status.ownerBound,false);assert.equal(op.activate(activate).status,'held');t.restoreBinding();const recovered=op.activate(activate);assert.equal(recovered.state,'OWNER_BOUND');assert.equal(recovered.reconciled,true);assert.equal(op.activate(activate).reconciled,true);assert.equal(f.calls.length,0);
+});
+test('existing open-day morning/session maintains token once and never retries a denied day; no quote or Writer',()=>{
+ let q=privateProvisionFixture(),{f,stage,activate,at}=q;
+ let s=f.broker.stageConnection(stage);assert.equal(f.broker.activateConnection(activate(s.receipt)).status,'ok');
+ let day='2026-12-25';f.setNow(Date.parse('2026-12-24T23:45:00Z'));let auth={...f.ownerRequest,receipt:s.receipt};
+ let l=f.broker.beginRegular(auth),request={...auth,leaseId:l.leaseId,scope:'NH_PRIVATE_MORNING_SESSION734',date:day};
+ assert.equal(f.broker.maintainSession({...request,date:'2026-12-24'}).status,'held');assert.equal(f.calls.length,0);
+ assert.equal(f.broker.maintainSession(request).status,'ok');assert.equal(f.calls.length,1);assert(f.calls[0].url.includes('/oauth2/'));
+ assert.equal(f.broker.maintainSession(request).reused,true);assert.equal(f.calls.length,1);f.broker.finishRegular({...auth,leaseId:l.leaseId});
+ q=privateProvisionFixture();f=q.f;s=f.broker.stageConnection(q.stage);assert.equal(f.broker.activateConnection(q.activate(s.receipt)).status,'ok');
+ f.setNow(Date.parse('2026-12-24T23:45:00Z'));auth={...f.ownerRequest,receipt:s.receipt};l=f.broker.beginRegular(auth);
+ request={...auth,leaseId:l.leaseId,scope:'NH_PRIVATE_MORNING_SESSION734',date:day};f.status(403);
+ assert.equal(f.broker.maintainSession(request).status,'held');assert.equal(f.calls.length,1);f.broker.finishRegular({...auth,leaseId:l.leaseId});
+ f.setNow(Date.parse('2026-12-25T00:50:00Z'));l=f.broker.beginRegular(auth);assert.equal(f.broker.maintainSession({...request,leaseId:l.leaseId}).status,'held');assert.equal(f.calls.length,1);
+ const entry=fs.readFileSync(new URL('./snapshot-appdata/confirmed-installation-entry.gs.txt',import.meta.url),'utf8');
+ assert.match(entry,/\(calculation==='RETURNED'\|\|closeOverlayDue\)&&\['runPortfolioMorningKrxBackfill0845','runPendingTradeSnapshotRebuild'\].*mayStart\(45000\).*_ownerMaintainNhMorningSessionGas734_/);
+});
+test('actual owner morning adapter checks registered event, exact open job and budget before library lease',()=>{
+ const w=vm.createContext({});vm.runInContext(fs.readFileSync(new URL('./snapshot-appdata/owner-nh-private-activation734.gs.txt',import.meta.url),'utf8'),w);
+ vm.runInContext(fs.readFileSync(new URL('./snapshot-appdata/owner-nh-operating-wire734.gs.txt',import.meta.url),'utf8'),w);
+ const at=Date.parse('2026-12-27T23:45:00Z'),day='2026-12-28',consumer='a'.repeat(64),receipt='b'.repeat(64),proof='fixture-regular-proof-0123456789',raw=JSON.stringify({enabled:true,reviewed:true,consumerSha:consumer,receipt});
+ let calls=0,verified=0,open=true,bound=true,eligible=true,pending=false;
+ w._ownerControlRecordGasEnv1680_=()=>({now:()=>at,hash:H,get:k=>k==='NH_LIBRARY_OWNER_BINDING734'?(bound?raw:null):k==='NH_LIBRARY_OWNER_PROOF734'?proof:null});
+ w._confirmedInstalledPorts_=()=>({cfg:{},ownerIo:{readOwnerControl:()=>({ownerVerified:true,routeActive:true,legacyExcluded:true})},operatingIo:{withExecutionLease:fn=>fn()}});
+ w._makeConfirmedInputAuthority_=()=>({inspect:()=>({pending})});w._confirmedInputGasPort_=()=>({});w._rollingPublicationConsumerSha734_=()=>consumer;
+ w._readActiveRollingDomesticPlan734_=()=>({eligible,planRef:{}});w._readJointCashRecord734_=()=>({jobs:[{kind:'CLOSE',runDate:day,targetDate:day,handler:'runDailyPortfolioClose1900',runDayStatus:open?'OPEN':'CLOSED',session:{date:day,market:'KRX',status:open?'OPEN':'CLOSED',verified:true}}]});
+ w._confirmExistingSnapshotTrigger_=(_c,e)=>{if(e!=='registered')throw Error('FIXTURE_TRIGGER');verified++;};
+ w.NhShared734={nhBeginRegular734:r=>{assert.equal(r.receipt,receipt);calls++;return {status:'ok',leaseId:'fixture'}},
+  nhDailyClose734:()=>{throw Error('NEVER_CLOSE')},nhSyncDisplayMaster734:()=>{throw Error('NEVER_MASTER')},
+  nhMaintainPrivateSession734:r=>{assert.equal(r.date,day);assert.equal(r.receipt,receipt);calls++;return {status:'ok',reused:true}},
+  nhFinishRegular734:()=>{calls++;return {status:'ok'}}};
+ const run=(event='registered',budget=true)=>{w.e=event;w.b={mayStart:()=>budget};return vm.runInContext("_ownerMaintainNhMorningSessionGas734_('runPortfolioMorningKrxBackfill0845',e,b)",w);};
+ bound=false;assert.equal(run(),null);bound=true;assert.equal(run('fake').status,'held');assert.equal(calls,0);
+ open=false;assert.equal(run(),null);open=true;eligible=false;assert.equal(run().status,'held');eligible=true;pending=true;assert.equal(run().status,'held');pending=false;assert.equal(run('registered',false),null);assert.equal(calls,0);
+ assert.equal(run().status,'ok');assert.equal(calls,3);assert(verified>0);
+});

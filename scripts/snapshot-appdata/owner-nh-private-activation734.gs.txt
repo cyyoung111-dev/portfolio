@@ -1,0 +1,234 @@
+// Owner/reader local activation helper. No HTTP dispatch, scheduler or financial
+// write. Install only by exact approved source delta; no proof or credential log.
+// Private properties are retained in their intended GAS projects only.
+function _nhPrivateConnectionPorts734_(env,lib){
+ const held=reason=>({status:'held',reason}),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+  approval=x=>typeof x==='string'&&/^issue734-comment-[1-9][0-9]{8,}$/.test(x);
+ if(!env||['now','hash','get','put','remove','nonce','withFence','inspect'].some(k=>typeof env[k]!=='function'))throw Error('NH_PRIVATE_PORTS');
+ const K={proof:'NH_LIBRARY_OWNER_PROOF734',bootstrap:'NH_LIBRARY_BOOTSTRAP734',stage:'NH_LIBRARY_OWNER_STAGE734',binding:'NH_LIBRARY_OWNER_BINDING734'};
+ function save(k,v){const raw=typeof v==='string'?v:JSON.stringify(v);env.put(k,raw);if(env.get(k)!==raw)throw Error('NH_PRIVATE_STORE_READBACK');}
+ function read(k){try{return JSON.parse(env.get(k)||'null');}catch(_){return null;}}
+ function guarded(fn){try{return env.withFence(fn)||held('NH_PRIVATE_FENCE_HELD');}catch(_){return held('NH_PRIVATE_STATE_UNCERTAIN');}}
+ function ready(s,sha){return s?.ownerVerified===true&&s.routeActive===true&&s.legacyExcluded===true&&s.pending===false&&s.activeEligible===true&&s.consumerSha===sha;}
+ function exactStage(req){const s=read(K.stage);return s&&s.consumerSha===req.consumerSha&&s.approvalReceipt===req.approvalReceipt&&s.receipt===req.receipt&&s.expiresAt===req.expiresAt&&s.expiresAt>env.now()?s:null;}
+ function secret(k){const v=env.get(k);if(typeof v!=='string'||v.length<32||v.length>256)throw Error('NH_PRIVATE_PROOF_MISSING');return v;}
+ function authorized(req,scope){return req&&req.scope===scope&&hex(req.consumerSha)&&approval(req.approvalReceipt)&&Number.isSafeInteger(req.expiresAt)&&req.expiresAt>env.now()&&req.expiresAt-env.now()<=60*60000;}
+ return Object.freeze({
+  prepareOwnerProofs:()=>guarded(()=>{
+   if(env.get(K.binding)!=null||env.get(K.stage)!=null)return held('NH_PRIVATE_ALREADY_BOUND');
+   const hasProof=env.get(K.proof)!=null,hasBootstrap=env.get(K.bootstrap)!=null;
+   if(hasProof!==hasBootstrap)return held('NH_PRIVATE_PROOF_PARTIAL');
+   if(!hasProof){const proof=env.nonce(),bootstrap=env.nonce();if(typeof proof!=='string'||typeof bootstrap!=='string'||proof.length<32||bootstrap.length<32||proof===bootstrap)return held('NH_PRIVATE_NONCE');
+    save(K.proof,proof);save(K.bootstrap,bootstrap);}
+   // Fingerprints only, for the private library's separately configured gate.
+   return {status:'ok',ownerProofHash:env.hash(secret(K.proof)),bootstrapHash:env.hash(secret(K.bootstrap))};
+  }),
+  stage:req=>guarded(()=>{
+   if(!authorized(req,'NH_OWNER_PRIVATE_STAGE734')||!hex(req.baselineConsumerSha)||!hex(req.readerProofHash)||env.get(K.binding)!=null||
+      !ready(env.inspect(),req.baselineConsumerSha)||typeof lib?.nhStagePrivateConnection734!=='function')return held('NH_PRIVATE_STAGE_FENCE');
+   const proof=secret(K.proof),bootstrap=secret(K.bootstrap),key=env.get('NHPLUG_APP_KEY'),appSecret=env.get('NHPLUG_APP_SECRET');
+   if(!key||!appSecret||env.hash(proof)===req.readerProofHash)return held('NH_PRIVATE_CREDENTIAL_HELD');
+   const old=read(K.stage);
+   if(env.get(K.stage)!=null&&(!old||old.consumerSha!==req.consumerSha||old.approvalReceipt!==req.approvalReceipt||old.expiresAt!==req.expiresAt))return held('NH_PRIVATE_STAGE_DRIFT');
+   if(old){
+    const actual=lib.nhInspectPrivateConnection734?.({proof,consumerSha:req.consumerSha});
+    return actual?.status==='ok'&&actual.state==='STAGED'&&actual.receipt===old.receipt?{status:'ok',state:'STAGED',receipt:old.receipt,unchanged:true}:held('NH_PRIVATE_STAGE_UNCERTAIN');
+   }
+   // This is a same-owner GAS library call, not HTTP, clipboard or browser.
+   const r=lib.nhStagePrivateConnection734({scope:'NH_PRIVATE_STAGE734',proof,bootstrap,consumerSha:req.consumerSha,
+    readerProofHash:req.readerProofHash,approvalReceipt:req.approvalReceipt,appKey:key,appSecret});
+   if(r?.status!=='ok'||r.state!=='STAGED'||!hex(r.receipt))return held('NH_PRIVATE_STAGE_HELD');
+   const expected=env.hash(JSON.stringify([req.consumerSha,env.hash(proof),req.readerProofHash,req.approvalReceipt,req.expiresAt]));
+   if(r.receipt!==expected||!ready(env.inspect(),req.baselineConsumerSha))return held('NH_PRIVATE_STAGE_UNCERTAIN');
+   save(K.stage,{consumerSha:req.consumerSha,approvalReceipt:req.approvalReceipt,expiresAt:req.expiresAt,receipt:r.receipt});
+   return {status:'ok',state:'STAGED',receipt:r.receipt};
+  }),
+  activate:req=>guarded(()=>{
+   if(!authorized(req,'NH_OWNER_PRIVATE_ACTIVATE734')||!exactStage(req)||typeof lib?.nhActivatePrivateConnection734!=='function'||
+      typeof lib?.nhInspectPrivateConnection734!=='function')return held('NH_PRIVATE_ACTIVATE_FENCE');
+   const pre=env.inspect();
+   if(!ready(pre,req.consumerSha)||!pre.master?.verified||!Number.isSafeInteger(pre.master.generation)||!Array.isArray(pre.master.items)||!pre.master.items.length||
+      !hex(pre.projectionSha)||!hex(pre.sourceManifestSha)||!hex(pre.master.masterSha))return held('NH_PRIVATE_MASTER_HELD');
+   const proof=secret(K.proof),request={scope:'NH_PRIVATE_ACTIVATE734',proof,consumerSha:req.consumerSha,approvalReceipt:req.approvalReceipt,
+    receipt:req.receipt,liveConsumerSha:pre.consumerSha,ownerReady:true,projectionSha:pre.projectionSha,sourceManifestSha:pre.sourceManifestSha,
+    verified:true,generation:pre.master.generation,items:pre.master.items,masterSha:pre.master.masterSha};
+   const expectedBinding={enabled:true,reviewed:true,consumerSha:req.consumerSha,receipt:req.receipt,approvalReceipt:req.approvalReceipt};
+   const existing=env.get(K.binding),existingExact=existing===JSON.stringify(expectedBinding);
+   if(existing!=null&&!existingExact)return held('NH_PRIVATE_ACTIVATE_DRIFT');
+   // Reconcile a lost response from library activation only with its exact
+   // immutable activation master and projection/source fingerprints. Never
+   // repeat activation if the library is already active or the source moved.
+   const matches=x=>x?.status==='ok'&&x.state==='ACTIVE'&&x.enabled===true&&x.receipt===req.receipt&&
+      x.activationGeneration===pre.master.generation&&x.masterGeneration===pre.master.generation&&
+      x.activationMasterSha===pre.master.masterSha&&x.activationProjectionSha===pre.projectionSha&&x.activationSourceManifestSha===pre.sourceManifestSha&&x.leasePresent===false;
+   let actual=lib.nhInspectPrivateConnection734({proof,consumerSha:req.consumerSha}),reconciled=false;
+   if(actual?.status==='ok'&&actual.state==='ACTIVE'){
+    if(!matches(actual))return held('NH_PRIVATE_ACTIVATE_UNCERTAIN');reconciled=true;
+   }else{
+    if(existingExact||actual?.status!=='ok'||actual.state!=='STAGED'||actual.receipt!==req.receipt)return held('NH_PRIVATE_ACTIVATE_UNCERTAIN');
+    const r=lib.nhActivatePrivateConnection734(request);
+    if(r?.status!=='ok'||r.state!=='ACTIVE'||r.receipt!==req.receipt||r.generation!==pre.master.generation||r.count!==pre.master.items.length)return held('NH_PRIVATE_ACTIVATE_UNCERTAIN');
+    actual=lib.nhInspectPrivateConnection734({proof,consumerSha:req.consumerSha});
+    if(!matches(actual))return held('NH_PRIVATE_ACTIVATE_UNCERTAIN');
+   }
+   const post=env.inspect();
+   if(!ready(post,req.consumerSha)||post.master?.masterSha!==pre.master.masterSha||post.master?.generation!==pre.master.generation||
+      post.sourceManifestSha!==pre.sourceManifestSha||post.projectionSha!==pre.projectionSha||env.get(K.binding)!==existing)return held('NH_PRIVATE_ACTIVATE_UNCERTAIN');
+   if(!existingExact)save(K.binding,expectedBinding);
+   env.remove(K.bootstrap); // Active owner proof retained; bootstrap not needed.
+   return {status:'ok',state:'OWNER_BOUND',generation:pre.master.generation,count:pre.master.items.length,receipt:req.receipt,...(reconciled?{reconciled:true}:{})};
+  }),
+  inspect:req=>guarded(()=>{
+   if(!req||!hex(req.consumerSha)||typeof lib?.nhInspectPrivateConnection734!=='function')return held('NH_PRIVATE_INSPECT_HELD');
+   const r=lib.nhInspectPrivateConnection734({proof:secret(K.proof),consumerSha:req.consumerSha});
+   if(r?.status!=='ok')return held('NH_PRIVATE_INSPECT_HELD');
+   return {status:'ok',state:r.state,receipt:r.receipt,ownerBound:read(K.binding)?.consumerSha===req.consumerSha,leasePresent:r.leasePresent===true,masterGeneration:r.masterGeneration,primeAttempted:r.primeAttempted===true};
+  }),
+  prime:req=>guarded(()=>{
+   // Separate, explicit owner token bootstrap. Never calls a market quote or Writer.
+   const b=read(K.binding),p=secret(K.proof),pre=env.inspect();
+   if(!req||req.scope!=='NH_OWNER_PRIVATE_PRIME734'||!approval(req.approvalReceipt)||!b||b.enabled!==true||b.consumerSha!==req.consumerSha||
+     b.receipt!==req.receipt||!ready(pre,req.consumerSha)||typeof lib?.nhPrimePrivateSession734!=='function')return held('NH_PRIVATE_PRIME_HELD');
+   const auth={proof:p,consumerSha:b.consumerSha,receipt:b.receipt},lease=lib.nhBeginRegular734(auth);
+   if(lease?.status!=='ok'||!lease.leaseId)return held('NH_PRIVATE_PRIME_LEASE');
+   const scoped={...auth,leaseId:lease.leaseId};let r;
+   try{r=lib.nhPrimePrivateSession734({...scoped,scope:'NH_PRIVATE_PRIME734',receipt:b.receipt});}
+   finally{const finished=lib.nhFinishRegular734(scoped);if(finished?.status!=='ok')throw Error('NH_PRIVATE_PRIME_RELEASE');}
+   return r?.status==='ok'?{status:'ok',reused:r.reused===true}:held('NH_PRIVATE_PRIME_HELD');
+  }),
+  rollback:req=>guarded(()=>{
+   // Only after reader route is actually disconnected and the exact original
+   // collector/consumer has been restored and reviewed. Never delete old keys.
+   if(!req||req.scope!=='NH_OWNER_PRIVATE_ROLLBACK734'||!approval(req.approvalReceipt)||!hex(req.consumerSha)||!hex(req.baselineConsumerSha)||
+      !ready(env.inspect(),req.baselineConsumerSha)||req.readerBindingRemoved!==true||typeof lib?.nhRollbackPrivateConnection734!=='function')return held('NH_PRIVATE_ROLLBACK_FENCE');
+   const b=read(K.binding),s=read(K.stage);
+   if(env.get(K.binding)!=null&&(!b||b.consumerSha!==req.consumerSha||b.receipt!==req.receipt))return held('NH_PRIVATE_ROLLBACK_DRIFT');
+   if(!s||s.consumerSha!==req.consumerSha||s.receipt!==req.receipt)return held('NH_PRIVATE_ROLLBACK_DRIFT');
+   env.remove(K.binding);if(env.get(K.binding)!=null)return held('NH_PRIVATE_ROLLBACK_UNCERTAIN');
+   const r=lib.nhRollbackPrivateConnection734({scope:'NH_PRIVATE_ROLLBACK734',proof:secret(K.proof),consumerSha:req.consumerSha,receipt:req.receipt,
+    ownerBindingRemoved:true,readerBindingRemoved:true});
+   if(r?.status!=='ok'||r.state!=='DISABLED')return held('NH_PRIVATE_ROLLBACK_UNCERTAIN');
+   env.remove(K.stage);env.remove(K.bootstrap); // Old NH credentials untouched.
+   if(env.get(K.stage)!=null||env.get(K.bootstrap)!=null)return held('NH_PRIVATE_ROLLBACK_UNCERTAIN');
+   return {status:'ok',state:'ROLLED_BACK',receipt:r.receipt};
+  })
+ });
+}
+
+// The reader owns its own proof. Only the SHA-256 fingerprint is returned
+// to the owner gate; the original projection token is never passed to library.
+function _nhPrivateReaderConnection734_(env,lib){
+ const held=reason=>({status:'held',reason}),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),approval=x=>typeof x==='string'&&/^issue734-comment-[1-9][0-9]{8,}$/.test(x),
+  K={proof:'NH_LIBRARY_READER_PROOF734',binding:'NH_LIBRARY_READER_BINDING734'};
+ const read=()=>{try{return JSON.parse(env.get(K.binding)||'null');}catch(_){return null;}};
+ return Object.freeze({
+  prepare:()=>{
+   if(env.get(K.binding)!=null)return held('NH_READER_ALREADY_BOUND');
+   let proof=env.get(K.proof);if(proof==null){proof=env.nonce();if(typeof proof!=='string'||proof.length<32||proof.length>256)return held('NH_READER_PROOF_HELD');env.put(K.proof,proof);}
+   if(env.get(K.proof)!==proof||typeof proof!=='string'||proof.length<32||proof.length>256)return held('NH_READER_PROOF_HELD');
+   return {status:'ok',readerProofHash:env.hash(proof)};
+  },
+  activate:req=>{
+   const proof=env.get(K.proof),tokenHash=env.get('DISPLAY_TOKEN_SHA734'),header=env.readHeader();
+   if(!req||req.scope!=='NH_READER_PRIVATE_ACTIVATE734'||!approval(req.approvalReceipt)||req.ownerBindingVerified!==true||!hex(req.consumerSha)||!hex(req.receipt)||
+    typeof proof!=='string'||proof.length<32||!hex(tokenHash)||header?.[0]!=='PORTFOLIO734_DISPLAY_ONLY'||Number(header[1])!==req.generation||
+    typeof lib?.nhReaderBinding734!=='function'||typeof lib?.nhLiveCapability734!=='function')return held('NH_READER_BINDING_HELD');
+   const handshake=lib.nhReaderBinding734({proof,consumerSha:req.consumerSha});
+   if(handshake?.verified!==true||handshake.receipt!==req.receipt||lib.nhLiveCapability734({proof,generation:req.generation,receipt:req.receipt})?.nhLiveRead!==true)return held('NH_READER_BINDING_HELD');
+   const raw=JSON.stringify({enabled:true,reviewed:true,consumerSha:req.consumerSha,receipt:req.receipt});
+   const existing=env.get(K.binding);if(existing!=null&&existing!==raw)return held('NH_READER_BINDING_DRIFT');
+   if(existing===raw)return {status:'ok',state:'READER_BOUND',generation:req.generation,unchanged:true};
+   env.put(K.binding,raw);if(env.get(K.binding)!==raw)return held('NH_READER_BINDING_UNCERTAIN');
+   return {status:'ok',state:'READER_BOUND',generation:req.generation};
+  },
+  inspect:()=>({status:'ok',bound:env.get(K.binding)!=null,consumerSha:read()?.consumerSha||null,receipt:read()?.receipt||null}),
+  disable:req=>{
+   const b=read();
+   if(!req||req.scope!=='NH_READER_PRIVATE_DISABLE734'||!approval(req.approvalReceipt)||!b||b.consumerSha!==req.consumerSha||b.receipt!==req.receipt)return held('NH_READER_DISABLE_HELD');
+   env.remove(K.binding);return env.get(K.binding)==null?{status:'ok',state:'READER_DISABLED'}:held('NH_READER_DISABLE_UNCERTAIN');
+  }
+ });
+}
+
+// Actual owner editor adapter: use the EXISTING execution lease and verified
+// live consumer, never invoke an existing scheduler or financial Writer. The
+// caller must be an explicitly separately approved editor-only temporary
+// function with the reviewed exact request; no permanent runnable dispatcher.
+function _ownerNhPrivateConnectionGas734_(operation,request){
+ const allowed=['prepareOwnerProofs','stage','activate','inspect','prime','rollback'];
+ if(!allowed.includes(operation))return {status:'held',reason:'NH_PRIVATE_OPERATION'};
+ const env=_ownerControlRecordGasEnv1680_(),p=_confirmedInstalledPorts_(),cfg=p.cfg,props=PropertiesService.getScriptProperties(),
+  lib=typeof NhShared734==='undefined'?null:NhShared734;
+ if(operation!=='prepareOwnerProofs'&&!lib)return {status:'held',reason:'NH_PRIVATE_LIBRARY_UNBOUND'};
+ const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),runtime=_openConfirmedPortfolioGasRuntime_(cfg);
+ function inspect(){
+  const c=p.ownerIo.readOwnerControl(),pre=runtime.inspect(),sha=_rollingPublicationConsumerSha734_(env.hash),
+   plan=_readActiveRollingDomesticPlan734_(env,cfg,sha),same=(x,y)=>_confirmedInputCanonical_(x)===_confirmedInputCanonical_(y);
+  const out={ownerVerified:c.ownerVerified===true,routeActive:c.routeActive===true,legacyExcluded:c.legacyExcluded===true,
+   pending:pre.pending,activeEligible:plan.eligible===true,consumerSha:sha};
+  if(operation!=='activate'||pre.pending!==false)return out;
+  const id=props.getProperty(OPERATING_DISPLAY_KEY734_),h=Sheets.Spreadsheets.Values.get(id,'Display!A1:E1').values?.[0]||[],n=Number(h[3]);
+  if(h[0]!=='PORTFOLIO734_DISPLAY_ONLY'||Number(h[1])!==pre.snapshotGeneration||!Number.isSafeInteger(n)||n<1||n>120)throw Error('NH_PRIVATE_DISPLAY');
+  const rows=Sheets.Spreadsheets.Values.get(id,'Display!A1:E'+(n+1)).values||[];
+  if(!same(rows[0],h)||rows.length!==n+1||rows.slice(1).some(r=>typeof r[0]!=='string'||!r[0].startsWith('v1:')))throw Error('NH_PRIVATE_DISPLAY');
+  const raw=rows.slice(1).map(r=>r[0].slice(3)).join('');
+  if(_operatingDisplayHash734_(raw)!==h[2])throw Error('NH_PRIVATE_DISPLAY_HASH');
+  const view=JSON.parse(raw),prior=a.io.lock(()=>a.io.readCommittedInputs()),manifest=_confirmedInputManifest_(prior,env.hash);
+  const master=_ownerNhDisplayMaster734_(view,prior,env.hash);
+  if(!master||!same(manifest.source,pre.source)||!same(runtime.inspect(),pre)||master.generation!==pre.snapshotGeneration)throw Error('NH_PRIVATE_MASTER_HELD');
+  return {...out,master,projectionSha:env.hash(raw),sourceManifestSha:env.hash(_confirmedInputCanonical_(manifest.source))};
+ }
+ const ports=_nhPrivateConnectionPorts734_({now:env.now,hash:env.hash,get:k=>props.getProperty(k),put:(k,v)=>props.setProperty(k,v),remove:k=>props.deleteProperty(k),
+  nonce:()=>Utilities.getUuid()+Utilities.getUuid(),inspect,withFence:fn=>p.operatingIo.withExecutionLease(()=>{
+   const c=p.ownerIo.readOwnerControl(),s=runtime.inspect();
+   if(c.ownerVerified!==true||c.routeActive!==true||c.legacyExcluded!==true||s.pending!==false)throw Error('NH_PRIVATE_FENCE');
+   return fn();
+  })},lib);
+ return ports[operation](request);
+}
+
+// Reader editor-only adapter; install only the reader functions in its
+// dedicated read-only project, never owner or NH credential-management code.
+// Existing display token, sheet, deployment and manifest are preserved.
+function _readerNhPrivateConnectionGas734_(operation,request){
+ if(!['prepare','activate','inspect','disable'].includes(operation))return {status:'held',reason:'NH_READER_OPERATION'};
+ const p=PropertiesService.getScriptProperties(),lib=typeof NhShared734==='undefined'?null:NhShared734;
+ const l=LockService.getScriptLock();if(!l.tryLock(1000))return {status:'held',reason:'NH_READER_BUSY'};
+ try{
+  const ports=_nhPrivateReaderConnection734_({hash:_displayReadHash734_,get:k=>p.getProperty(k),put:(k,v)=>p.setProperty(k,v),remove:k=>p.deleteProperty(k),
+   nonce:()=>Utilities.getUuid()+Utilities.getUuid(),readHeader:()=>Sheets.Spreadsheets.Values.get(p.getProperty('DISPLAY_COPY_ID734'),'Display!A1:E1',{valueRenderOption:'UNFORMATTED_VALUE'}).values?.[0]||[]},lib);
+  return ports[operation](request);
+ }catch(_){return {status:'held',reason:'NH_READER_STATE_UNCERTAIN'};}
+ finally{l.releaseLock();}
+}
+
+// Called only by the existing natural morning/hourly clock after financial
+// processing returns. No new trigger, quote, Writer, RAW or publication. The
+// reviewed current CLOSE job must prove an open domestic market day.
+function _ownerMaintainNhMorningSessionGas734_(handler,event,budget){
+ if(!['runPortfolioMorningKrxBackfill0845','runPendingTradeSnapshotRebuild'].includes(handler)||
+    typeof budget?.mayStart!=='function'||!budget.mayStart(45000))return null;
+ const env=_ownerControlRecordGasEnv1680_(),at=env.now(),day=new Date(at+32400000).toISOString().slice(0,10),hm=new Date(at+32400000).toISOString().slice(11,16);
+ if(hm<'08:30'||hm>='11:00'||env.get('NH_LIBRARY_OWNER_BINDING734')==null)return null;
+ const p=_confirmedInstalledPorts_(),cfg=p.cfg,lib=typeof NhShared734==='undefined'?null:NhShared734;
+ const held=reason=>({status:'held',reason});
+ try{return p.operatingIo.withExecutionLease(()=>{
+  const c=p.ownerIo.readOwnerControl(),a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+  if(c.ownerVerified!==true||c.routeActive!==true||c.legacyExcluded!==true||a.inspect().pending!==false)return held('NH_MORNING_FENCE');
+  _confirmExistingSnapshotTrigger_(cfg,event,handler,{listOwnerTriggers:p.operatingIo.listOwnerTriggers,now:p.operatingIo.now,hash:p.operatingIo.hash,runNonce:p.operatingIo.runNonce});
+  const consumer=_rollingPublicationConsumerSha734_(env.hash),active=_readActiveRollingDomesticPlan734_(env,cfg,consumer);
+  if(!active.eligible||!active.planRef)return held('NH_MORNING_PLAN');
+  const plan=_readJointCashRecord734_(env,cfg,active.planRef,'market-source-plan');
+  const jobs=plan.jobs.filter(j=>j.kind==='CLOSE'&&j.runDate===day&&j.targetDate===day&&j.handler==='runDailyPortfolioClose1900'&&j.runDayStatus==='OPEN'&&
+    j.session?.date===day&&j.session.market==='KRX'&&j.session.status==='OPEN'&&j.session.verified===true);
+  if(jobs.length!==1)return null;
+  const raw=env.get('NH_LIBRARY_OWNER_BINDING734'),b=_ownerNhConnection734_(raw,env.get('NH_LIBRARY_OWNER_PROOF734'),lib);
+  if(!b||b.consumerSha!==consumer||!b.receipt||typeof lib?.nhMaintainPrivateSession734!=='function'||!budget.mayStart(35000))return held('NH_MORNING_UNBOUND');
+  const auth={proof:b.proof,consumerSha:b.consumerSha,receipt:b.receipt},lease=lib.nhBeginRegular734(auth);
+  if(lease?.status!=='ok'||!lease.leaseId)return held('NH_MORNING_LEASE');
+  const scoped={...auth,leaseId:lease.leaseId};let r;
+  try{r=lib.nhMaintainPrivateSession734({...scoped,scope:'NH_PRIVATE_MORNING_SESSION734',date:day});}
+  finally{const done=lib.nhFinishRegular734(scoped);if(done?.status!=='ok')throw Error('NH_MORNING_RELEASE');}
+  return r?.status==='ok'?{status:'ok',reused:r.reused===true}:held('NH_MORNING_HELD');
+ });}catch(_){return held('NH_MORNING_UNCERTAIN');}
+}

@@ -416,6 +416,12 @@ function _confirmedInstalledTrigger_(name,e){
    try{const x=_ownerRefreshExistingAppDisplay734_();console.info(JSON.stringify({kind:'CONFIRMED_DISPLAY_COPY',outcome:x.outcome,date:x.date||'',count:x.count||0}));}
    catch(_){console.info(JSON.stringify({kind:'CONFIRMED_DISPLAY_COPY',outcome:'DISPLAY_COPY_DEFERRED'}));}
   }
+  // NH token maintenance is downstream-only and reuses existing authenticated
+  // natural morning/hourly clock. Never fail or delay financial processing.
+  if((calculation==='RETURNED'||closeOverlayDue)&&['runPortfolioMorningKrxBackfill0845','runPendingTradeSnapshotRebuild'].includes(name)&&mayStart(45000)&&typeof _ownerMaintainNhMorningSessionGas734_==='function'){
+   try{const x=_ownerMaintainNhMorningSessionGas734_(name,e,budget);if(x)console.info(JSON.stringify({kind:'NH_MORNING_SESSION734',status:x.status,reused:x.status==='ok'&&x.reused===true}));}
+   catch(_){console.info(JSON.stringify({kind:'NH_MORNING_SESSION734',status:'held'}));}
+  }
   // Observe today's independent FX only after the existing hourly recovery has returned safely.
   if(name==='runPendingTradeSnapshotRebuild'&&new Date(started+32400000).getUTCHours()>=16&&new Date(started+32400000).getUTCHours()<22&&mayStart(90000)&&typeof _ownerRunScheduledKmbFxGas734_==='function'&&
      ((calculation==='RETURNED'&&['ALREADY_VERIFIED','JOINT_CASH_AWAITING_APPROVED_NAV_DATE'].includes(out?.jointPublication?.outcome))||safeJointWait)){

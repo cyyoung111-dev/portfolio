@@ -6,7 +6,7 @@ function _ownerNhConnection734_(raw,proof,library){
     typeof proof!=='string'||proof.length<32||proof.length>256||!library||
     typeof library.nhBeginRegular734!=='function'||typeof library.nhDailyClose734!=='function'||
     typeof library.nhFinishRegular734!=='function'||typeof library.nhSyncDisplayMaster734!=='function')return null;
- return {proof,consumerSha:c.consumerSha,reviewed:true};
+ return {proof,consumerSha:c.consumerSha,reviewed:true,...(/^[a-f0-9]{64}$/.test(c.receipt||'')?{receipt:c.receipt}:{})};
 }
 function _ownerNhBoundClose734_(request,io,calendar,raw,proof,library,collect){
  const held=()=>({outcome:'NH_SESSION_HELD',reason:'NH_SHARED_OWNER_HELD',confirmed:false,sourceEvidenceVerified:false});
@@ -71,7 +71,7 @@ function _ownerSyncNhDisplayMasterGas734_(p,pre,view){
 // Exact private owner-side wrapper (library private helpers are not imported).
 function _withNhLibraryRegular734_(lib,auth,fn){
  if(!lib||typeof fn!=='function'||!auth||auth.reviewed!==true||typeof lib.nhBeginRegular734!=='function'||typeof lib.nhDailyClose734!=='function'||typeof lib.nhFinishRegular734!=='function')return {status:'held',reason:'NH_REGULAR_LIBRARY_UNBOUND'};
- const owner={proof:auth.proof,consumerSha:auth.consumerSha};
+ const owner={proof:auth.proof,consumerSha:auth.consumerSha,...(auth.receipt?{receipt:auth.receipt}:{})};
  const lease=lib.nhBeginRegular734(owner);if(lease?.status!=='ok'||!lease.leaseId)return {status:'held',reason:'NH_REGULAR_LIBRARY_HELD'};
  const scoped={...owner,leaseId:lease.leaseId};let result;
  try{

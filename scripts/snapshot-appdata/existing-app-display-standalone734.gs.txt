@@ -67,20 +67,20 @@ function _displayApiWithNhCandidate734_(p,io){
 // Candidate wiring for the standalone deployment, never exposing the
 // server-owned proof or provider credentials. Verify actual library version,
 // read-only code and inert test result before enabling.
-function _makeNhStandaloneLibraryPorts734_(library,readerProof,reviewed){
+function _makeNhStandaloneLibraryPorts734_(library,readerProof,reviewed,receipt=null){
  const ready=reviewed===true&&typeof readerProof==='string'&&readerProof.length>=32&&
   typeof library?.nhLiveCapability734==='function'&&typeof library?.nhReadQuotes734==='function';
- return {bridgeVerified:()=>ready,nhCapability:generation=>ready&&library.nhLiveCapability734({proof:readerProof,generation})?.nhLiveRead===true,
-  readNh:request=>ready?library.nhReadQuotes734({proof:readerProof,request}):{status:'held',reason:'NH_READ_PORT_UNBOUND',financialWrites:0,triggerChanges:0}};
+ return {bridgeVerified:()=>ready,nhCapability:generation=>ready&&library.nhLiveCapability734({proof:readerProof,generation,...(receipt?{receipt}:{})})?.nhLiveRead===true,
+  readNh:request=>ready?library.nhReadQuotes734({proof:readerProof,request,...(receipt?{receipt}:{})}):{status:'held',reason:'NH_READ_PORT_UNBOUND',financialWrites:0,triggerChanges:0}};
 }
 
 function _makeNhStandaloneInstalledPorts734_(library,raw,proof){
  let c=null;try{c=JSON.parse(raw);}catch(_){}
  const valid=!!(c&&c.enabled===true&&c.reviewed===true&&/^[a-f0-9]{64}$/.test(c.consumerSha||'')&&
   typeof proof==='string'&&proof.length>=32&&proof.length<=256&&typeof library?.nhReaderBinding734==='function');
- const base=_makeNhStandaloneLibraryPorts734_(library,proof,valid),verified=()=>{
+ const base=_makeNhStandaloneLibraryPorts734_(library,proof,valid,c?.receipt||null),verified=()=>{
   if(!valid)return false;
-  try{return library.nhReaderBinding734({proof,consumerSha:c.consumerSha})?.verified===true;}catch(_){return false;}
+  try{const r=library.nhReaderBinding734({proof,consumerSha:c.consumerSha});return r?.verified===true&&(r.receipt??null)===(c.receipt??null);}catch(_){return false;}
  };
  return {bridgeVerified:verified,nhCapability:g=>verified()&&base.nhCapability(g),readNh:r=>verified()?base.readNh(r):{status:'held',reason:'NH_READ_PORT_UNBOUND',financialWrites:0,triggerChanges:0}};
 }

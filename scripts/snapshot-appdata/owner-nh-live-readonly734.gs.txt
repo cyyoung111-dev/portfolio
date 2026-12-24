@@ -140,15 +140,83 @@ function _displayNhLiveRoute734_(p,io){
 function _makeNhSharedLibrary734_(env){
  const held=reason=>({status:'held',reason,prices:{},financialWrites:0,triggerChanges:0});
  if(!env||['now','hash','get','put','remove','withLock','nonce','fetch','sleep'].some(k=>typeof env[k]!=='function'))throw Error('NH_LIBRARY_PORTS');
- const K={config:'NH_LIBRARY_CONFIG734',lease:'NH_LIBRARY_REGULAR_LEASE734',master:'NH_LIBRARY_HOLDINGS734',masterHold:'NH_LIBRARY_MASTER_HOLD734',session:'NH_LIBRARY_SESSION734',rate:'NH_LIBRARY_RATE734',cool:'NH_LIBRARY_COOLDOWN734'};
+ const K={config:'NH_LIBRARY_CONFIG734',lease:'NH_LIBRARY_REGULAR_LEASE734',master:'NH_LIBRARY_HOLDINGS734',masterHold:'NH_LIBRARY_MASTER_HOLD734',session:'NH_LIBRARY_SESSION734',rate:'NH_LIBRARY_RATE734',cool:'NH_LIBRARY_COOLDOWN734',gate:'NH_LIBRARY_PROVISION_GATE734',morning:'NH_LIBRARY_MORNING_SESSION734'};
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  function read(k){try{return JSON.parse(env.get(k)||'null');}catch(_){return null;}}
  function save(k,v){const raw=JSON.stringify(v);env.put(k,raw);if(env.get(k)!==raw)throw Error('NH_LIBRARY_READBACK');}
  function equals(a,b){if(!hex(a)||!hex(b))return false;let d=0;for(let i=0;i<64;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0;}
- function config(){const c=read(K.config);return c&&c.enabled===true&&hex(c.consumerSha)&&hex(c.ownerProofHash)&&hex(c.readerProofHash)&&c.ownerProofHash!==c.readerProofHash?c:null;}
+ const proofText=x=>typeof x==='string'&&x.length>=32&&x.length<=256;
+ const credentialText=x=>typeof x==='string'&&x.length>=1&&x.length<=1024&&x.trim()===x&&!/[\x00-\x20\x7f]/.test(x);
+ const approval=x=>typeof x==='string'&&/^issue734-comment-[1-9][0-9]{8,}$/.test(x);
+ function config(){const c=read(K.config);return c&&c.enabled===true&&hex(c.consumerSha)&&hex(c.ownerProofHash)&&hex(c.readerProofHash)&&c.ownerProofHash!==c.readerProofHash&&
+  (c.version!==2||(c.state==='ACTIVE'&&credentialText(c.privateCredentials?.appKey)&&credentialText(c.privateCredentials?.appSecret)))?c:null;}
+ function provisionReceipt(c){return env.hash(JSON.stringify([c.consumerSha,c.ownerProofHash,c.readerProofHash,c.approvalReceipt,c.expiresAt]));}
+ function stageReady(c,r){return c?.version===2&&c.state==='STAGED'&&c.enabled===false&&ownerOk(c,r)&&
+  approval(c.approvalReceipt)&&r.approvalReceipt===c.approvalReceipt&&r.receipt===provisionReceipt(c)&&c.expiresAt>env.now();}
+ function stageConnection(r){
+  const gate=read(K.gate),old=read(K.config),now=env.now();
+  if(!r||r.scope!=='NH_PRIVATE_STAGE734'||!proofText(r.bootstrap)||!proofText(r.proof)||!hex(r.consumerSha)||!hex(r.readerProofHash)||!approval(r.approvalReceipt)||
+     !credentialText(r.appKey)||!credentialText(r.appSecret))return held('NH_PROVISION_REQUEST');
+  const ownerHash=env.hash(r.proof);
+  if(!old&&env.get(K.config)!=null)return held('NH_PROVISION_EXISTS');
+  if(old){
+   // An exact lost-response reconciliation cannot overwrite a stage or revive
+   // a tombstone. Return only non-secret receipt fields.
+   if(old.version===2&&old.state==='STAGED'&&old.enabled===false&&ownerOk(old,r)&&old.expiresAt>now&&
+      old.approvalReceipt===r.approvalReceipt&&old.readerProofHash===r.readerProofHash&&
+      old.privateCredentials?.appKey===r.appKey&&old.privateCredentials?.appSecret===r.appSecret&&
+      equals(old.bootstrapHash,env.hash(r.bootstrap))){
+    if(env.get(K.gate)!=null){
+     if(!gate||gate.bootstrapHash!==old.bootstrapHash||gate.consumerSha!==old.consumerSha||gate.approvalReceipt!==old.approvalReceipt||gate.expiresAt!==old.expiresAt)return held('NH_PROVISION_GATE_DRIFT');
+     env.remove(K.gate);if(env.get(K.gate)!=null)return held('NH_PROVISION_GATE_CONSUME');
+    }
+    return {status:'ok',state:'STAGED',receipt:provisionReceipt(old),unchanged:true};
+   }
+   return held('NH_PROVISION_EXISTS');
+  }
+  if(!gate||gate.scope!=='NH_PRIVATE_STAGE734'||!hex(gate.bootstrapHash)||!equals(gate.bootstrapHash,env.hash(r.bootstrap))||
+     gate.consumerSha!==r.consumerSha||!equals(gate.ownerProofHash,ownerHash)||gate.readerProofHash!==r.readerProofHash||
+     ownerHash===r.readerProofHash||gate.approvalReceipt!==r.approvalReceipt||!Number.isSafeInteger(gate.approvedAt)||!Number.isSafeInteger(gate.expiresAt)||
+     gate.approvedAt>now||gate.expiresAt<=now||gate.expiresAt-gate.approvedAt>60*60000||read(K.lease)||read(K.session)||read(K.master))return held('NH_PROVISION_GATE');
+  const staged={version:2,state:'STAGED',enabled:false,consumerSha:r.consumerSha,ownerProofHash:ownerHash,readerProofHash:r.readerProofHash,
+   approvalReceipt:r.approvalReceipt,expiresAt:gate.expiresAt,bootstrapHash:gate.bootstrapHash,
+   privateCredentials:{appKey:r.appKey,appSecret:r.appSecret}};
+  save(K.config,staged); // Single verified atomic value; no separate half-installed credential properties.
+  env.remove(K.gate);
+  if(env.get(K.gate)!=null)return held('NH_PROVISION_GATE_CONSUME');
+  return {status:'ok',state:'STAGED',receipt:provisionReceipt(staged)};
+ }
+ function activateConnection(r){
+  const c=read(K.config);
+  if(!r||r.scope!=='NH_PRIVATE_ACTIVATE734'||!stageReady(c,r)||env.get(K.gate)!=null||read(K.lease)||read(K.session)||
+     r.liveConsumerSha!==c.consumerSha||!hex(r.projectionSha)||!hex(r.sourceManifestSha)||r.ownerReady!==true)return held('NH_ACTIVATE_HELD');
+  const master=publishMasterLocked(c,r);if(master.status!=='ok')return held('NH_ACTIVATE_MASTER_HELD');
+  const active={...c,state:'ACTIVE',enabled:true,activatedAt:env.now(),activationGeneration:master.generation,activationMasterSha:r.masterSha,activationProjectionSha:r.projectionSha,activationSourceManifestSha:r.sourceManifestSha};delete active.bootstrapHash;
+  save(K.config,active);
+  return {status:'ok',state:'ACTIVE',receipt:provisionReceipt(active),generation:master.generation,count:master.count};
+ }
+ function inspectConnection(r){
+  const c=read(K.config);
+  if(!c||c.version!==2||!ownerOk(c,r))return held('NH_INSPECT_AUTH');
+  return {status:'ok',state:c.state,receipt:provisionReceipt(c),enabled:c.enabled===true,leasePresent:!!read(K.lease),masterGeneration:read(K.master)?.generation||null,primeAttempted:c.primeAttempted===true,activationGeneration:c.activationGeneration||null,activationMasterSha:c.activationMasterSha||null,activationProjectionSha:c.activationProjectionSha||null,activationSourceManifestSha:c.activationSourceManifestSha||null};
+ }
+ function rollbackConnection(r){
+  const c=read(K.config);
+  if(!r||r.scope!=='NH_PRIVATE_ROLLBACK734'||!c||c.version!==2||!ownerOk(c,r)||r.receipt!==provisionReceipt(c)||
+    r.ownerBindingRemoved!==true||r.readerBindingRemoved!==true||read(K.lease)||!['STAGED','ACTIVE','DISABLED'].includes(c.state))return held('NH_ROLLBACK_HELD');
+  // Tombstone first: a crash after this cannot allow a provider request. Retain
+  // cooldown/rate records and the old project's private rollback source.
+  const disabled={version:2,state:'DISABLED',enabled:false,consumerSha:c.consumerSha,ownerProofHash:c.ownerProofHash,readerProofHash:c.readerProofHash,
+   approvalReceipt:c.approvalReceipt,expiresAt:c.expiresAt};
+  save(K.config,disabled);env.remove(K.session);env.remove(K.master);env.remove(K.masterHold);env.remove(K.gate);
+  if([K.session,K.master,K.masterHold,K.gate].some(k=>env.get(k)!=null))return held('NH_ROLLBACK_CLEANUP');
+  return {status:'ok',state:'DISABLED',receipt:provisionReceipt(disabled)};
+ }
  function authorize(c,proof,owner){return !!c&&typeof proof==='string'&&proof.length>=32&&proof.length<=256&&equals(env.hash(proof),owner?c.ownerProofHash:c.readerProofHash);}
  function ownerOk(c,r){return r&&authorize(c,r.proof,true)&&r.consumerSha===c.consumerSha;}
- function regularLease(c,r){const a=read(K.lease);return ownerOk(c,r)&&a&&a.consumerSha===c.consumerSha&&typeof r.leaseId==='string'&&a.id===r.leaseId&&Number.isSafeInteger(a.expiresAt)&&a.expiresAt>env.now()?a:null;}
+ function operatingOwnerOk(c,r){return ownerOk(c,r)&&(c.version!==2||r.receipt===provisionReceipt(c));}
+ function operatingReaderOk(c,r){return authorize(c,r?.proof,false)&&(c.version!==2||r.receipt===provisionReceipt(c));}
+ function regularLease(c,r){const a=read(K.lease);return operatingOwnerOk(c,r)&&a&&a.consumerSha===c.consumerSha&&typeof r.leaseId==='string'&&a.id===r.leaseId&&Number.isSafeInteger(a.expiresAt)&&a.expiresAt>env.now()?a:null;}
  function windowClear(){
   // Only permit execution-based arbitration after every operating NH entry
   // shares this exact consumer and regular busy/recovery has been verified.
@@ -177,7 +245,7 @@ function _makeNhSharedLibrary734_(env){
   return r||{status:503};
  }
  function makeSession(c){
-  const key=String(env.get('NHPLUG_APP_KEY')||''),secret=String(env.get('NHPLUG_APP_SECRET')||'');
+  const key=c.version===2?c.privateCredentials.appKey:String(env.get('NHPLUG_APP_KEY')||''),secret=c.version===2?c.privateCredentials.appSecret:String(env.get('NHPLUG_APP_SECRET')||'');
   if(!key||!secret)return null;
   const scope=env.hash(c.consumerSha+'\u0000'+key+'\u0000'+secret);
   const session=_makeOwnerSharedNhSession734_({now:env.now,credentialScope:()=>scope,readRecord:()=>read(K.session),storeRecord:r=>save(K.session,r),
@@ -224,7 +292,37 @@ function _makeNhSharedLibrary734_(env){
  // All external functions have fixed arguments, no arbitrary URL or action.
  function lock(fn,waitMs=0){try{return env.withLock(fn,waitMs)||held('NH_LIBRARY_BUSY');}catch(_){return held('NH_LIBRARY_HELD');}}
  return Object.freeze({
-  beginRegular(r){return lock(()=>{const c=config();if(!ownerOk(c,r))return held('NH_OWNER_AUTH_REQUIRED');
+  stageConnection:r=>lock(()=>stageConnection(r)),
+  activateConnection:r=>lock(()=>activateConnection(r)),
+  inspectConnection:r=>lock(()=>inspectConnection(r)),
+  rollbackConnection:r=>lock(()=>rollbackConnection(r)),
+  // Owner-only token bootstrap, not a financial calculation or close query.
+  // One attempt under a valid exclusive lease; normal scheduled refresh is
+  // separate. No exported bearer or arbitrary provider request.
+  primeSession(r){return lock(()=>{
+   const c=config();if(!c||c.version!==2||r?.scope!=='NH_PRIVATE_PRIME734'||r.receipt!==provisionReceipt(c)||!regularLease(c,r)||c.primeAttempted===true)return held('NH_PRIME_HELD');
+   save(K.config,{...c,primeAttempted:true});const ports=makeSession(c);if(!ports)return held('NH_CREDENTIALS_HELD');
+   const value=ports.session.withBearer(true,(_bearer,meta)=>({status:'ok',reused:meta.reused===true}));
+   return value?.status==='ok'?value:held('NH_PRIME_AUTH_HELD');
+  });},
+  // Natural verified domestic morning/hourly owner maintenance. A valid
+  // cached token is reused; at most one issuance attempt per approved open
+  // KST day under the same regular lease. Never mint from the reader.
+  maintainSession(r){return lock(()=>{
+   const c=config(),day=new Date(env.now()+32400000).toISOString().slice(0,10),hm=new Date(env.now()+32400000).toISOString().slice(11,16);
+   if(!c||c.version!==2||r?.scope!=='NH_PRIVATE_MORNING_SESSION734'||r.date!==day||hm<'08:30'||hm>='11:00'||
+      !regularLease(c,r)||cooldown())return held('NH_MORNING_HELD');
+   const ports=makeSession(c);if(!ports)return held('NH_CREDENTIALS_HELD');
+   const cached=ports.session.withBearer(false,()=>({status:'ok',reused:true}));if(cached?.status==='ok')return cached;
+   const old=read(K.morning);
+   if(old?.date===day||(!old&&env.get(K.morning)!=null)||old?.date>day)return held('NH_MORNING_ATTEMPTED');
+   save(K.morning,{date:day,consumerSha:c.consumerSha,state:'ATTEMPTED'});
+   const value=ports.session.withBearer(true,(_b,meta)=>({status:'ok',reused:meta.reused===true}));
+   if(value?.status!=='ok')return held('NH_MORNING_AUTH_HELD');
+   save(K.morning,{date:day,consumerSha:c.consumerSha,state:'VERIFIED'});
+   return value;
+  });},
+  beginRegular(r){return lock(()=>{const c=config();if(!operatingOwnerOk(c,r))return held('NH_OWNER_AUTH_REQUIRED');
    const old=read(K.lease);if(old&&old.expiresAt>env.now())return held('NH_REGULAR_BUSY');
    const id=env.nonce();if(typeof id!=='string'||!/^[A-Za-z0-9_-]{20,120}$/.test(id))return held('NH_LEASE_ID');
    const expiresAt=env.now()+390000;save(K.lease,{id,consumerSha:c.consumerSha,expiresAt});return {status:'ok',leaseId:id,expiresAt};
@@ -233,10 +331,10 @@ function _makeNhSharedLibrary734_(env){
   // A verified display refresh can bind the new snapshot generation under
   // the same lock without minting credentials or taking a provider lease.
   syncDisplayMaster(r){return lock(()=>{const c=config();
-   if(!ownerOk(c,r)||read(K.lease)||!hex(r.projectionSha)||!hex(r.sourceManifestSha))return held('NH_MASTER_HELD');
+   if(!operatingOwnerOk(c,r)||read(K.lease)||!hex(r.projectionSha)||!hex(r.sourceManifestSha))return held('NH_MASTER_HELD');
    return publishMasterLocked(c,r);
   });},
-  readerBinding(r){return lock(()=>{const c=config();return {status:'ok',verified:!!(c&&r?.consumerSha===c.consumerSha&&authorize(c,r.proof,false))};});},
+  readerBinding(r){return lock(()=>{const c=config(),verified=!!(c&&r?.consumerSha===c.consumerSha&&authorize(c,r.proof,false));return {status:'ok',verified,...(verified&&c.version===2?{receipt:provisionReceipt(c)}:{})};});},
   dailyClose(r){return lock(()=>{const c=config();if(!regularLease(c,r))return held('NH_OWNER_LEASE_REQUIRED');
    const i=r.input;if(!i||Object.keys(i).sort().join(',')!=='array_cnt,iem_cd,market_cd,view_main_yn'||i.array_cnt!=='200'||i.market_cd!=='KRX'||i.view_main_yn!=='Y'||!/^[A-Z0-9]{6}$/.test(i.iem_cd)||/^F\d{5}$/.test(i.iem_cd))return held('NH_DAILY_INPUT');
    const ports=makeSession(c);if(!ports)return held('NH_CREDENTIALS_HELD');
@@ -245,8 +343,8 @@ function _makeNhSharedLibrary734_(env){
   });},
   finishRegular(r){return lock(()=>{const c=config();if(!regularLease(c,r))return held('NH_OWNER_LEASE_REQUIRED');env.remove(K.lease);if(env.get(K.lease)!=null)return held('NH_LEASE_RELEASE_HELD');return {status:'ok'};
   });},
-  capability(r){return lock(()=>{const c=config();return {status:'ok',nhLiveRead:!!(authorize(c,r?.proof,false)&&activeMaster(c,r.generation))};});},
-  readQuotes(r){return lock(()=>{const c=config();if(!authorize(c,r?.proof,false))return held('NH_READER_AUTH_REQUIRED');
+  capability(r){return lock(()=>{const c=config();return {status:'ok',nhLiveRead:!!(operatingReaderOk(c,r)&&activeMaster(c,r.generation))};});},
+  readQuotes(r){return lock(()=>{const c=config();if(!operatingReaderOk(c,r))return held('NH_READER_AUTH_REQUIRED');
    const request=r.request;if(!request||!activeMaster(c,request.generation)||!windowClear()||cooldown())return held('NH_READ_HELD');
    const transport=makeSession(c);if(!transport)return held('NH_CREDENTIALS_HELD');
    // _ownerNhIndicativeQuoteRead734_ performs strict code, market, identity,
@@ -271,6 +369,12 @@ function _nhSharedLibraryGas734_(){
 }
 // The only library exports are typed capabilities. No arbitrary request or
 // bearer return. Regular and reader proofs are different private properties.
+function nhStagePrivateConnection734(r){return _nhSharedLibraryGas734_().stageConnection(r);}
+function nhActivatePrivateConnection734(r){return _nhSharedLibraryGas734_().activateConnection(r);}
+function nhInspectPrivateConnection734(r){return _nhSharedLibraryGas734_().inspectConnection(r);}
+function nhRollbackPrivateConnection734(r){return _nhSharedLibraryGas734_().rollbackConnection(r);}
+function nhPrimePrivateSession734(r){return _nhSharedLibraryGas734_().primeSession(r);}
+function nhMaintainPrivateSession734(r){return _nhSharedLibraryGas734_().maintainSession(r);}
 function nhBeginRegular734(r){return _nhSharedLibraryGas734_().beginRegular(r);}
 function nhPublishMaster734(r){return _nhSharedLibraryGas734_().publishMaster(r);}
 function nhSyncDisplayMaster734(r){return _nhSharedLibraryGas734_().syncDisplayMaster(r);}
@@ -285,7 +389,7 @@ function nhReadQuotes734(r){return _nhSharedLibraryGas734_().readQuotes(r);}
 // No legacy or duplicate token path is substituted on denial.
 function _withNhLibraryRegular734_(lib,auth,fn){
  if(!lib||typeof fn!=='function'||!auth||auth.reviewed!==true||typeof lib.nhBeginRegular734!=='function'||typeof lib.nhDailyClose734!=='function'||typeof lib.nhFinishRegular734!=='function')return {status:'held',reason:'NH_REGULAR_LIBRARY_UNBOUND'};
- const owner={proof:auth.proof,consumerSha:auth.consumerSha};
+ const owner={proof:auth.proof,consumerSha:auth.consumerSha,...(auth.receipt?{receipt:auth.receipt}:{})};
  const lease=lib.nhBeginRegular734(owner);if(lease?.status!=='ok'||!lease.leaseId)return {status:'held',reason:'NH_REGULAR_LIBRARY_HELD'};
  const scoped={...owner,leaseId:lease.leaseId};let result;
  try{
