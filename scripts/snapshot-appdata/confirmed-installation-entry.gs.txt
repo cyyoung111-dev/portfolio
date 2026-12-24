@@ -417,8 +417,8 @@ function _confirmedInstalledTrigger_(name,e){
    catch(_){console.info(JSON.stringify({kind:'CONFIRMED_DISPLAY_COPY',outcome:'DISPLAY_COPY_DEFERRED'}));}
   }
   // Observe today's independent FX only after the existing hourly recovery has returned safely.
-  if(name==='runPendingTradeSnapshotRebuild'&&mayStart(90000)&&typeof _ownerRunScheduledKmbFxGas734_==='function'&&
-     ((calculation==='RETURNED'&&['VERIFIED_READBACK','ALREADY_VERIFIED','ARCHIVE_DAY_RECOVERED_READBACK','JOINT_CASH_AWAITING_APPROVED_NAV_DATE'].includes(out?.jointPublication?.outcome))||safeJointWait)){
+  if(name==='runPendingTradeSnapshotRebuild'&&new Date(started+32400000).getUTCHours()>=16&&new Date(started+32400000).getUTCHours()<22&&mayStart(90000)&&typeof _ownerRunScheduledKmbFxGas734_==='function'&&
+     ((calculation==='RETURNED'&&['ALREADY_VERIFIED','JOINT_CASH_AWAITING_APPROVED_NAV_DATE'].includes(out?.jointPublication?.outcome))||safeJointWait)){
    try{const fx=phase('KMB_EARLY_SOURCE_ONLY',90000,()=>_ownerRunScheduledKmbFxGas734_(name,e));console.info(JSON.stringify({kind:'KMB_EARLY_SOURCE_ONLY',outcome:fx?.outcome||'FX_NOT_APPLICABLE'}));}
    catch(_){console.info(JSON.stringify({kind:'KMB_EARLY_SOURCE_ONLY',outcome:'FX_HELD_OR_UNCERTAIN'}));}
   }
