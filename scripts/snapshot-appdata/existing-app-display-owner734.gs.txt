@@ -40,6 +40,32 @@ function _verifiedCloseDisplayOverlay734_(date,storedDate,codes,coverage,prior){
  }
  return {scope:'VERIFIED_DOMESTIC_CLOSE_ONLY734',date,count:prices.length,prices,financialWrites:0};
 }
+// This is a separate read-only valuation computed from the authenticated
+// current ledger, not a mark-to-market of stale snapshot quantities.
+// Existing source rows remain unchanged and no snapshot/financial journal
+// can consume the explicitly unconfirmed provisional result.
+function _ownerProvisionalClose734_(prior,manifest,overlay,coverage){
+ const date=overlay.date,old=prior.inputs.closingPrices.data,raw=coverage.refs[0].rows;
+ const verifiedCloseRows=overlay.prices.map(q=>{
+  const fresh=raw.filter(r=>r[1]===q.code&&r[0]===date);
+  const found=fresh.length?fresh:old.filter(r=>r[1]===q.code&&r[0]===date);
+  if(found.length!==1||found[0][3]!==q.price||!['NH_CLOSE','KRX'].includes(found[0][5]))throw Error('PROVISIONAL_CLOSE_BINDING');
+  return found[0].slice();
+ });
+ const inputs=Object.fromEntries(Object.entries(prior.inputs).map(([n,v])=>[n,v.data]));
+ const result=_makeConfirmedFinancialCalculator_('DISPLAY_ONLY_PROVISIONAL734')({
+  kind:'PROVISIONAL_DISPLAY734',date,calculationVersion:prior.calculationVersion,manifest,inputs,verifiedCloseRows});
+ if(result?.scope!=='PROVISIONAL_DISPLAY_ONLY734'||result.confirmed!==false||result.financialWrites!==0||!Array.isArray(result.rows)||!result.rows.length)
+  throw Error('PROVISIONAL_RESULT');
+ const positions=result.rows.map(r=>({code:r[1],name:r[2],qty:r[3],cost:r[5],value:r[7],pnl:r[8],source:r[10]}));
+ const totals=positions.reduce((t,r)=>{
+  if(![r.qty,r.cost,r.value,r.pnl].every(Number.isFinite)||r.qty<=0||r.cost<0||r.value<0||r.value-r.cost!==r.pnl)throw Error('PROVISIONAL_TOTALS');
+  return {cost:t.cost+r.cost,value:t.value+r.value,pnl:t.pnl+r.pnl};
+ },{cost:0,value:0,pnl:0});
+ if(!Object.values(totals).every(Number.isSafeInteger)||totals.value-totals.cost!==totals.pnl)throw Error('PROVISIONAL_TOTALS');
+ return {scope:result.scope,financialWrites:0,confirmed:false,date,sourceGeneration:prior.generation,
+  count:positions.length,...totals,positions,fxAsOf:manifest.components.fx.marketDates?.FX||null};
+}
 // Display evidence only: never fetch a provider or create an approval. All
 // times are captured observation times, not claimed provider release times.
 function _ownerDisplaySourceLane734_(date,kind,coverage,now){
@@ -86,7 +112,7 @@ function _ownerReadCloseDisplayOverlay734_(p,pre,storedDate){
  const env=_ownerControlRecordGasEnv1680_(),cfg=p.cfg,same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
  const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),before=a.inspect();
  if(before.pending!==false||!same(pre,before))return null;
- const prior=a.io.lock(()=>a.io.readCommittedInputs()),source=_confirmedInputManifest_(prior,env.hash).source;
+ const prior=a.io.lock(()=>a.io.readCommittedInputs()),verified=_confirmedInputManifest_(prior,env.hash),source=verified.source;
  if(!same(source,before.source))return null;
  const today=new Date(env.now()+32400000).toISOString().slice(0,10);
  const candidates=_jointRollingAdmittedPolicies734_(env,cfg).flatMap(w=>w.body.draft.targets.map(row=>({w,date:row.date})))
@@ -101,8 +127,10 @@ function _ownerReadCloseDisplayOverlay734_(p,pre,storedDate){
   const overlay=_verifiedCloseDisplayOverlay734_(date,storedDate,_independentDomesticCloseCodes734_(prior,date),coverage,prior);
   if(overlay){
    let sourceStatus=null;try{sourceStatus=_ownerDisplaySourceStatus734_(env,cfg,prior,date,source,policy,refs,coverage);}catch(_){}
+   let provisional=null;
+   try{provisional=_ownerProvisionalClose734_(prior,verified.manifest,overlay,coverage);}catch(_){/* Preserve verified close-only display if any valuation input is incomplete. */}
    if(same(a.inspect(),before)&&same(_jointYearEndPolicy734_(env,cfg,w.ref,env.now(),true),policy))
-    return sourceStatus?{...overlay,sourceStatus}:overlay;
+    return {...overlay,...(sourceStatus?{sourceStatus}:{}),...(provisional?{provisional}:{})};
   }
  }
  return null;

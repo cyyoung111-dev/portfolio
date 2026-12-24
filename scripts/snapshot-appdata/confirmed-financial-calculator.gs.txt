@@ -54,7 +54,10 @@ function _validateConfirmedFinancialLedgerRows_(rows,asOf,fail){
  for(const r of rows){if(tradeIds.has(r[13]))fail('TRADE_ID_CONFLICT');tradeIds.add(r[13]);}
 }
 
-function _makeConfirmedFinancialCalculator_(){
+function _makeConfirmedFinancialCalculator_(mode){
+ // The provisional factory is reachable only from the private display lane.
+ // Its output is never a confirmed calculation or a writer input.
+ const displayOnly=mode==='DISPLAY_ONLY_PROVISIONAL734';
  const _issue507GateInside_=true;
  const CONFIG=Object.freeze({SHEET_TRADES:'거래이력',SHEET_CODES:'종목코드',SHEET_PH:'가격이력',SHEET_SNAPSHOT:'스냅샷',TIMEZONE:'Asia/Seoul'});
  const FUND_NAV_SHEET='펀드기준가격',FUND_UNITS_SHEET='펀드좌수';
@@ -544,6 +547,7 @@ function _historySourceRows(index, date) {
   const day=_makeConfirmedCanonicalDayValidator_();
   if(!args||args.calculationVersion!=='gas-history-source-954fd4ae-r2'||!day(args.date)||
      !args.manifest||!args.manifest.components||!args.inputs)fail('VERSION_OR_DATE');
+  if((args.kind==='PROVISIONAL_DISPLAY734')!==displayOnly)fail('PROVISIONAL_SCOPE');
   const inputs=args.inputs;
   // Explicit internal read-only batch. Single-day persisted calculation API
   // stays unchanged. Dates are existing snapshot dates, not inferred dates.
@@ -555,7 +559,7 @@ function _historySourceRows(index, date) {
   const date=args.date;
   for(const name of Object.keys(schemas)){
    const m=args.manifest.components[name];
-   if(!m||m.schema!==schemas[name]||m.confirmed!==true||!day(m.asOf)||m.asOf<date)
+   if(!m||m.schema!==schemas[name]||m.confirmed!==true||!day(m.asOf)||(!displayOnly&&m.asOf<date))
     fail('INPUT_SCHEMA_OR_ASOF');
   }
   const reference=inputs.referenceData;
@@ -594,6 +598,24 @@ function _historySourceRows(index, date) {
   const prices=rows(inputs.closingPrices,6,(r,a)=>dates(r,a)&&validCode(r[1])&&positive(r[3])&&
    typeof r[4]==='string'&&(!r[4]||/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(r[4]))&&
    typeof r[5]==='string'&&!!r[5].trim(),args.manifest.components.closingPrices.asOf);
+  if(displayOnly){
+   if(batch||args.includeAttribution===true||args.kind!=='PROVISIONAL_DISPLAY734'||
+      !Array.isArray(args.verifiedCloseRows)||!args.verifiedCloseRows.length)fail('PROVISIONAL_SCOPE');
+   const exact=rows(args.verifiedCloseRows,6,r=>r[0]===date&&codeSet.has(r[1])&&
+    positive(r[3])&&typeof r[4]==='string'&&(!r[4]||/^[\d-]{10} [\d:]{8}$/.test(r[4]))&&['NH_CLOSE','KRX'].includes(r[5]));
+   const known=new Set();
+   for(const r of exact){
+    if(known.has(r[1])||_isFundCode(r[1]))fail('PROVISIONAL_CLOSE_CONFLICT');
+    const master=codes.find(x=>x[0]===r[1]);
+    if(!master||!['','KRW'].includes(master[4])||!['KR','KRX','KOSPI','KOSDAQ','ETF'].includes(master[5]))fail('PROVISIONAL_CLOSE_MARKET');
+    if(prices.some(x=>x[0]===date&&x[1]===r[1]&&['NH_CLOSE','KRX'].includes(x[5])&&x[3]!==r[3]))fail('PROVISIONAL_CLOSE_CONFLICT');
+    known.add(r[1]);
+   }
+   // Preserve all historical confirmed inputs. Replace only the local
+   // in-memory target-day rows for exact verified domestic closes.
+   for(let i=prices.length-1;i>=0;i--)if(prices[i][0]===date&&known.has(prices[i][1]))prices.splice(i,1);
+   prices.push(...exact);
+  }
   const fx=rows(inputs.fx,5,(r,a)=>dates(r,a)&&typeof r[1]==='string'&&/^[A-Z]{3}$/.test(r[1])&&positive(r[2])&&
    typeof r[3]==='string'&&!!r[3].trim()&&typeof r[4]==='string'&&!!r[4].trim(),
    args.manifest.components.fx.asOf);
@@ -625,6 +647,20 @@ function _historySourceRows(index, date) {
   // lifecycle evidence is required to authorize an empty financial snapshot.
   if(!result.length)fail('EMPTY_NOT_CONFIRMED');
   _verifyIndependentSnapshotRows_(result);
+  if(displayOnly){
+   const exactCodes=new Set(args.verifiedCloseRows.map(r=>r[1]));
+   for(const r of result){
+    const master=codes.find(x=>x[0]===r[1]);
+    if(_isFundCode(r[1])){
+     // Only an official committed NAV (possibly older) can supply the
+     // provisional fund amount. Manual or unverified fund prices are not used.
+     if(!/^FUND_NAV(?:_CARRY@\d{4}-\d{2}-\d{2})?$/.test(r[10]))fail('PROVISIONAL_NAV_REQUIRED');
+    }else if(['','KRW'].includes(master?.[4])){
+     if(!exactCodes.has(r[1])||!['NH_CLOSE','KRX'].includes(r[10]))fail('PROVISIONAL_CLOSE_REQUIRED');
+    }else if(typeof r[10]!=='string'||!r[10]||r[10]==='MANUAL')fail('PROVISIONAL_PRICE_REQUIRED');
+   }
+   return {rows:result,confirmed:false,scope:'PROVISIONAL_DISPLAY_ONLY734',financialWrites:0};
+  }
   const output={rows:result,confirmed:true};
   if(args.includeAttribution===true){
    // Keep valuation policy and twelve-column persisted snapshots unchanged.

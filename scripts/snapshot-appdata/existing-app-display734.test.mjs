@@ -115,3 +115,63 @@ test('owner observation adapter reuses exact lane reads, retains only status met
  assert.deepEqual(Array.from(out.lanes,r=>r.state),['VERIFIED','VERIFIED','UNVERIFIED','RECEIPT_RETAINED']);
  assert.equal(out.financialWrites,0);assert.doesNotMatch(JSON.stringify(out),/private|rawSha|sourceGeneration|rawRef/);
 });
+
+test('provisional close uses current ledger add/edit/sell and prior NAV, never confirms or changes financial rows',()=>{
+ const ctx=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS');},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS');}});
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','existing-app-display-owner734'].map(n=>load('./'+n+'.gs.txt')).join('\n'),ctx);
+ const date='2026-12-23',prev='2026-12-22';
+ const schema={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
+ const buy=(d,id,q,p)=>[d,'buy','ISA','Domestic','005930',q,p,'주식','',0,'','','',id];
+ const input={ledger:[buy(prev,'fixture-trade-1',10,100),[prev,'buy','Pension','Fund','F00001',1,1000,'펀드','',0,'','','','fixture-trade-2']],
+  nav:[[prev,'F00001','Fund',1200,prev,1000,1200,'','HANWHA_2045_CRPE']],
+  fundUnits:[['F00001','Fund','HANWHA_2045_CRPE',prev,1000,'']],
+  closingPrices:[[prev,'005930','Domestic',110,'','NH_CLOSE']],
+  fx:[[prev,'USD',1400,'synthetic-official-fx','MAR']],
+  referenceData:{codeRows:[['005930','Domestic','주식','','KRW','KR'],['F00001','Fund','펀드','','KRW','OTHER']],settings:{}}};
+ const make=(data,generation=13)=>({generation,calculationVersion:'gas-history-source-954fd4ae-r2',inputs:Object.fromEntries(Object.entries(data).map(([n,d])=>[n,{schema:schema[n],asOf:n==='ledger'&&generation>13?date:prev,confirmed:true,
+  revision:'r1',origin:'synthetic-confirmed',marketDates:{KRX:n==='closingPrices'?prev:null,US:null,FX:n==='fx'?prev:null},contentSha:fixtureHash(ctx._confirmedInputCanonical_(d)),data:d}]))});
+ const price=[date,'005930','Domestic',120,'','NH_CLOSE'];
+ const coverage={date,outcome:'DOMESTIC_EVIDENCE_READY',publicationAuthorized:false,missing:[],refs:[{kind:'closingPrices',rows:[price]}]};
+ const clone=v=>JSON.parse(JSON.stringify(v));
+ const calc=(d,gen)=>{
+  const b=make(d,gen),before=JSON.stringify(b),manifest=ctx._confirmedInputManifest_(b,fixtureHash).manifest;
+  const overlay=ctx._verifiedCloseDisplayOverlay734_(date,prev,['005930'],coverage,b);
+  const r=clone(ctx._ownerProvisionalClose734_(b,manifest,overlay,coverage));
+  assert.equal(JSON.stringify(b),before);
+  return r;
+ };
+ const a=calc(input,13);
+ assert.equal(a.confirmed,false);assert.equal(a.financialWrites,0);
+ assert.equal(a.value,2400);assert.equal(a.cost,2000);assert.equal(a.pnl,400);
+ assert.equal(a.positions.find(r=>r.code==='F00001').source,'FUND_NAV_CARRY@'+prev);
+ // Add a real ledger-shaped trade, then replace the same immutable trade ID
+ // (a quantity/price correction rather than a second purchase).
+ const added=clone(input);added.ledger.push(buy(date,'fixture-trade-3',2,115));
+ const b=calc(added,14);assert.equal(b.value,2640);assert.equal(b.cost,2230);assert.equal(b.pnl,410);
+ const edited=clone(added);edited.ledger[2]=buy(date,'fixture-trade-3',3,125);
+ const c=calc(edited,15);assert.equal(c.value,2760);assert.equal(c.cost,2375);assert.equal(c.pnl,385);
+ assert.equal(c.positions.find(r=>r.code==='005930').qty,13);
+ const sold=clone(edited);sold.ledger.push([date,'sell','ISA','Domestic','005930',1,130,'주식','',0,'','','','fixture-trade-4']);
+ const d=calc(sold,16);assert.equal(d.positions.find(r=>r.code==='005930').qty,12);
+ assert.equal(d.value,2640);assert.equal(d.sourceGeneration,16);
+ const malformed=clone(edited);malformed.ledger.push(malformed.ledger[2].slice());
+ assert.throws(()=>calc(malformed,16),/TRADE_ID_CONFLICT/);
+ const noNav=clone(edited);noNav.nav=[];assert.throws(()=>calc(noNav,15),/확정 평가가격 없음/);
+ // Existing writer factory still rejects noncurrent manifests. No provisional
+ // result can accidentally acquire a confirmed:true flag.
+ const old=make(edited,15),manifest=ctx._confirmedInputManifest_(old,fixtureHash).manifest;
+ assert.throws(()=>ctx._makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date,calculationVersion:old.calculationVersion,manifest,inputs:edited,verifiedCloseRows:[price]}),/INPUT_SCHEMA_OR_ASOF/);
+ // Final snapshot uses only published inputs, and has a separate confirmed result.
+ const finalInputs=clone(edited);finalInputs.closingPrices.push(price);
+ finalInputs.nav.push([date,'F00001','Fund',1250,date,1000,1250,'','HANWHA_2045_CRPE']);
+ const finalManifest=clone(manifest);for(const m of Object.values(finalManifest.components))m.asOf=date;
+ const final=ctx._makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date,calculationVersion:old.calculationVersion,manifest:finalManifest,inputs:finalInputs});
+ assert.equal(final.confirmed,true);assert.equal(final.rows.reduce((n,r)=>n+r[7],0),2810);
+ assert.throws(()=>ctx._makeConfirmedFinancialCalculator_()({kind:'PROVISIONAL_DISPLAY734',date,calculationVersion:old.calculationVersion,manifest:finalManifest,inputs:finalInputs,verifiedCloseRows:[price]}),/PROVISIONAL_SCOPE/);
+ const web=vm.createContext({});vm.runInContext(load('../../src/web/features/settings/operating_display734.js'),web);
+ assert.equal(web._validateProvisionalClose734_(c,date).value,2760);
+ for(const bad of [{...c,confirmed:true},{...c,financialWrites:1},{...c,pnl:386},{...c,count:3}])assert.throws(()=>web._validateProvisionalClose734_(bad,date),/PROVISIONAL_DISPLAY_INVALID/);
+ // Once the target is stored, even valid retained close evidence is no
+ // longer an overlay. The next regular display reads the finalized snapshot.
+ assert.equal(ctx._verifiedCloseDisplayOverlay734_(date,date,['005930'],coverage,old),null);
+});
