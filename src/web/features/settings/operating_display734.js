@@ -7,6 +7,26 @@ const _OPERATING_PROJECTION_LEGACY734 = 'https://script.google.com/macros/s/AKfy
 const _OPERATING_PROJECTION_API734 = 'https://script.google.com/macros/s/AKfycbyLdmNehBetKe3yq1Uxn9pQ_VX3cMOibkjE4i_ZB76podNeu93QEbRV59eBA5gYGik/exec';
 function _operatingProjectionRoute734(target){return String(target||'').trim()===_OPERATING_PROJECTION_LEGACY734?_OPERATING_PROJECTION_API734:'';}
 let _operatingDisplay734 = null, _operatingRead734 = null;
+const _OWNER_TRADE_EDITOR734='https://script.google.com/macros/s/AKfycbzbC6cipbCiFX5IEkl8JtQ0Wrtc4h4M-z3BAqefrRswPRzenfGePHbfabNLoREfEJuw/exec?view=portfolio#sourcePanel';
+function _ownerTradeManaged734_(){
+ return !!_operatingProjectionRoute734(String(GSHEET_API_URL||'').trim())&&
+   (!!_operatingDisplay734||typeof _issue734LegacyReadTargets_!=='undefined'&&_issue734LegacyReadTargets_.has(String(GSHEET_API_URL||'').trim()));
+}
+function _openOwnerTradeManagement734_(){
+ if(!_ownerTradeManaged734_())return false;
+ const a=document.createElement('a');a.href=_OWNER_TRADE_EDITOR734;a.target='_blank';a.rel='noopener noreferrer';
+ a.click();
+ // A return from the owner editor only refreshes the read-only display.
+ if(typeof window!=='undefined')window.addEventListener('focus',()=>{void _refreshOperatingDisplay734();},{once:true});
+ return true;
+}
+function _renderOwnerTradeLink734_(){
+ if(!_ownerTradeManaged734_()||$el('ownerTradeLink734'))return;
+ const anchor=$el('quickFetchBtn')||$el('price-updated-label');if(!anchor)return;
+ const link=document.createElement('button');link.type='button';link.id='ownerTradeLink734';
+ link.textContent='거래 등록·수정 (소유자 원장)';link.title='Google 소유자 인증 후 거래원장에 저장합니다; 조회 화면의 로컬 원장은 변경하지 않습니다.';
+ link.onclick=()=>_openOwnerTradeManagement734_();anchor.insertAdjacentElement('afterend',link);
+}
 function _validateOperatingDisplay734(p){
  if(p?.schema!==1||p.scope!=='CONFIRMED_STORED_DISPLAY_ONLY'||!/^\d{4}-\d{2}-\d{2}$/.test(p.date)||p.date>getDateStr(0)||
    !Number.isSafeInteger(p.generation)||p.generation<1||p.latest?.date!==p.date||!Array.isArray(p.accountRows)||!Array.isArray(p.positions)||
@@ -53,6 +73,7 @@ function _acceptOperatingDisplay734(p,target,connection){
  if(typeof _issue734LegacyReadTargets_!=='undefined')_issue734LegacyReadTargets_.add(target);
  _operatingDisplay734={target,connection,payload:p};
  refreshAll({preserveTabBar:true});
+ _renderOwnerTradeLink734_();
  _renderOperatingCloseOverlay734_(p);
  const badge=$el('dateBadge');if(badge){badge.textContent=p.date+' 저장 평가';badge.style.display='inline-block';badge.className='date-badge';}
  setStatusLabel('✅ '+p.date+' 운영 저장 평가 · '+p.latest.count+'종목 · 원천 저장값과 일치','ok');
