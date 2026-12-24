@@ -89,8 +89,11 @@ function _setOperatingSummaryBadge734_(p,v,previous=false){
 function _acceptOperatingDisplay734(p,target,connection){
  if(!_operatingProjectionRoute734(target))throw Error('DISPLAY_ROUTE_UNVERIFIED');
  if(typeof _issue734LegacyReadTargets_!=='undefined')_issue734LegacyReadTargets_.add(target);
+ // Invalidate quote only when the authenticated connection, generation or capability changes.
+ if(!_operatingDisplay734||_operatingDisplay734.target!==target||_operatingDisplay734.connection!==connection||_operatingDisplay734.payload.generation!==p.generation||p.liveReady!==true)_clearOperatingLiveQuote734();
  _operatingDisplay734={target,connection,payload:p};
  refreshAll({preserveTabBar:true});
+ _setOperatingDisplayLabels734();
  _renderOwnerTradeLink734_();
  _renderOperatingCloseOverlay734_(p);
  const provisional=typeof _verifiedOperatingPricingRows734_==='function'&&_verifiedOperatingPricingRows734_()?_operatingProvisionalSummary734_():null;
@@ -102,7 +105,7 @@ async function _probeOperatingDisplayCredential734(token,target,connection){
  const route=_operatingProjectionRoute734(target);if(!route)return null;
  const res=await requestGsheetFormJson('getOperatingProjection734',{}, {targetUrl:route,accessTokenOverride:token,timeoutMs:20000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
  if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration())return null;
- return _validateOperatingDisplay734(res?.projection);
+ return {..._validateOperatingDisplay734(res?.projection),liveReady:res?.capabilities?.nhLiveRead===true};
 }
 async function _refreshOperatingDisplay734({manual=false}={}){
  const target=String(GSHEET_API_URL||'').trim(),connection=getGsheetConnectionGeneration(),token=getGsheetAccessToken();
@@ -115,7 +118,7 @@ async function _refreshOperatingDisplay734({manual=false}={}){
   try{
    const res=await requestGsheetFormJson('getOperatingProjection734',{}, {targetUrl:route,timeoutMs:20000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
    if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration()||(date?.value&&date.value!==getDateStr(0)))return false;
-   const p=_validateOperatingDisplay734(res?.projection);
+   const p={..._validateOperatingDisplay734(res?.projection),liveReady:res?.capabilities?.nhLiveRead===true};
    if(before?.target===target&&before.connection===connection&&p.generation<before.payload.generation)throw Error('DISPLAY_STALE');
    _acceptOperatingDisplay734(p,target,connection);
    return true;
@@ -135,6 +138,122 @@ function _operatingHistory734(from){
  const d=_operatingDisplay734;
  if(!d||d.target!==String(GSHEET_API_URL||'').trim()||d.connection!==getGsheetConnectionGeneration())return null;
  return d.payload.history.filter(r=>!from||r.date>=from).map(r=>({date:r.date,costAmt:r.cost,evalAmt:r.value,pnl:r.pnl,pct:r.cost?r.pnl/r.cost*100:0,integrityStatus:'VALID',count:r.count}));
+}
+
+// Read-only live quotes are a distinct capability, never a fallback to a stored
+// snapshot or to the old GAS current-price path. The provider adapter must be
+// activated separately; the currently deployed saved-evaluation service alone
+// does not imply the live capability is available.
+function _operatingDisplayStatus734(target,connection){
+ const d=_operatingDisplay734;
+ if(!d||d.target!==target||d.connection!==connection||!_operatingProjectionRoute734(target))return null;
+ const p=d.payload;
+ const a=p.operatingStatus;
+ const status=a?.state==='OWNER_LEASE_VERIFIED_NOT_FINANCIAL_PUBLICATION'&&a.storedGeneration===p.generation&&a.storedDate===p.date&&a.storedCount===p.latest.count&&a.operatingSchedules===8&&Number.isFinite(Date.parse(a.checkedAt))&&Date.parse(a.checkedAt)<=Date.now()&&Number.isSafeInteger(a.expiresAt)&&a.expiresAt>Date.now()?a:null;
+ return {date:p.date,generation:p.generation,count:p.latest.count,liveReady:p.liveReady===true,operatingStatus:status};
+}
+function _setOperatingDisplayLabels734(){
+ const full=$el('quickFetchBtn'),live=$el('quickPriceBtn');
+ const set=(el,label,title)=>{if(!el)return;const span=el.querySelector('span');if(span)span.textContent=label;else el.setAttribute('aria-label',label);el.title=title;el.setAttribute('aria-label',label);};
+ set(full,'저장 평가 조회','검증된 마지막 금융 저장 평가를 다시 읽습니다. 저장/발행하지 않습니다.');
+ set(live,'현재가 조회','당일 검증 국내 종가 우선, 나머지는 NH 시세 확인. 연결 미완료 시 저장 평가 유지.');
+}
+function _nhQuoteMarketDate734(q){
+ const d=q?.marketDate;if(d==null||d==='')return null;
+ if(typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d))return false;
+ const ts=Date.parse(d+'T00:00:00Z');
+ return Number.isFinite(ts)&&new Date(ts).toISOString().slice(0,10)===d&&d<=getDateStr(0)?d:false;
+}
+function _nhQuoteFetchedKst734(q){
+ const at=Date.parse(q.fetchedAt);
+ return Number.isFinite(at)?new Date(at+32400000).toISOString().slice(0,19).replace('T',' ')+' KST':'미확인';
+}
+function _liveQuoteEstimate734(payload,quotes){
+ if(!payload||!Array.isArray(payload.accountRows)||!quotes||typeof quotes!=='object')return {eligible:0,quoted:0,estimate:null,navRows:0};
+ const codes=new Set(),valid=new Set();let total=0,navRows=0,missing=false;
+ for(const r of payload.accountRows){
+  if(/^F\d{5}$/.test(r.code)){navRows++;total+=r.value;continue;}
+  codes.add(r.code);const q=quotes[r.code];
+  if(!q||q.code!==r.code||q.source!=='NH'||q.priceType!=='REALTIME_INDICATIVE'||!Number.isFinite(q.price)||q.price<=0||_nhQuoteMarketDate734(q)===false){missing=true;continue;}
+  valid.add(r.code);
+  // The HTTP response timestamp is not the exchange's trade date.
+  // Never revalue all holdings using an unknown/stale date or invented FX.
+  if(q.currency!=='KRW'||_nhQuoteMarketDate734(q)!==getDateStr(0)||!Number.isFinite(r.qty)){missing=true;continue;}
+  total+=Math.round(r.qty*q.price);
+ }
+ return {eligible:codes.size,quoted:valid.size,estimate:missing||!codes.size||valid.size!==codes.size?null:total,navRows};
+}
+// A verified same-day domestic close is more useful than another NH request.
+ // Never turn an older close or a provisional NAV into a current quote.
+function _liveQuoteTargets734_(payload,today,at){
+ const codes=[...new Set((payload?.accountRows||[]).map(r=>r.code).filter(c=>!/^F\d{5}$/.test(c)))];
+ const hhmm=new Date(at+32400000).toISOString().slice(11,16);
+ let overlay=null;
+ try{overlay=_validateCloseOverlay734_(payload?.closeOverlay,payload?.date,today);}catch(_){}
+ const closes=hhmm>='15:30'&&overlay?.date===today?overlay.prices.filter(q=>codes.includes(q.code)):[];
+ const fixed=new Set(closes.map(q=>q.code));
+ return {codes:codes.filter(c=>!fixed.has(c)),closes};
+}
+function _clearOperatingLiveQuote734(){ $el('nhLiveQuotePanel734')?.remove(); }
+function _renderOperatingLiveQuote734(status,quotes,closes=[]){
+ const d=_operatingDisplay734;if(!d)return;
+ let panel=$el('nhLiveQuotePanel734');
+ if(!panel){const base=$el('price-updated-label')||$el('quickPriceBtn');if(!base)return;panel=document.createElement('div');panel.id='nhLiveQuotePanel734';panel.setAttribute('role','status');panel.style.cssText='margin:6px 0;color:var(--muted);font-size:.82rem;overflow-wrap:anywhere';base.insertAdjacentElement('afterend',panel);}
+ panel.replaceChildren();
+ const msg=document.createElement('div');msg.textContent=status;panel.append(msg);
+ if(closes.length){
+  const label=document.createElement('div');label.textContent='국내 당일 검증 종가 '+closes.length+'종목 · NH 재조회 생략';panel.append(label);
+  const detail=document.createElement('details'),summary=document.createElement('summary');summary.textContent='확인된 국내 종가';detail.append(summary);
+  for(const q of closes){const row=document.createElement('div');row.textContent=q.code+' · '+q.price.toLocaleString()+'원 · '+getDateStr(0)+' 종가';detail.append(row);}panel.append(detail);
+ }
+ if(!quotes)return;
+ const est=_liveQuoteEstimate734(d.payload,quotes),label=document.createElement('div');
+ label.textContent='NH 조회 '+est.quoted+'/'+Math.max(0,est.eligible-closes.length)+'종목'+(est.estimate===null?' · 전체 원화 평가 추정 보류 (미확보·거래일·환율 확인 필요)':' · 시세 반영 추정 평가 '+fmtW(est.estimate)+'원 · 펀드 NAV '+est.navRows+'행은 저장값 기준')+' · 금융 저장값 변경 없음';panel.append(label);
+ const list=document.createElement('details');const sum=document.createElement('summary');sum.textContent='NH 현재가 상세 · 거래일 / 조회시각';list.append(sum);
+ for(const q of Object.values(quotes)){const row=document.createElement('div');row.textContent=q.code+' · '+q.price.toLocaleString()+' '+q.currency+' · 거래일 '+(_nhQuoteMarketDate734(q)||'미확인')+' · 조회 '+_nhQuoteFetchedKst734(q);list.append(row);}panel.append(list);
+}
+let _operatingLiveFlight734=null;
+async function _refreshOperatingLiveQuotes734(){
+ const target=String(GSHEET_API_URL||'').trim(),connection=getGsheetConnectionGeneration();
+ const route=_operatingProjectionRoute734(target);
+ if(!route)return false;
+ const date=$el('quickDateInput'),today=getDateStr(0);
+ if(date&&!date.dataset.nhDateBound734){date.dataset.nhDateBound734='1';date.addEventListener('change',()=>_clearOperatingLiveQuote734());}
+ if(date?.value&&date.value!==today){_clearOperatingLiveQuote734();setStatusLabel('현재가는 오늘 날짜에서만 조회할 수 있습니다 · 과거 확정 평가 유지','warn');return false;}
+ const d=_operatingDisplay734;
+ if(!d||d.target!==target||d.connection!==connection){_clearOperatingLiveQuote734();setStatusLabel('⚠️ 저장 평가를 먼저 확인하세요. NH 실시간으로 표시하지 않습니다.','warn');return false;}
+ const plan=_liveQuoteTargets734_(d.payload,today,Date.now());
+ if(!plan.codes.length&&plan.closes.length){_renderOperatingLiveQuote734('당일 국내 종가 확인 · NH 재조회 필요 없음',null,plan.closes);return true;}
+ if(d.payload.liveReady!==true){_renderOperatingLiveQuote734('NH 실시간 연결 미활성 · 저장 평가 유지',null,plan.closes);return false;}
+ if(_operatingLiveFlight734)return _operatingLiveFlight734;
+ const same=()=>target===String(GSHEET_API_URL||'').trim()&&connection===getGsheetConnectionGeneration()&&_operatingDisplay734?.target===target&&_operatingDisplay734?.connection===connection&&_operatingDisplay734?.payload.generation===d.payload.generation&&_operatingDisplay734?.payload.closeOverlay===d.payload.closeOverlay&&_operatingDisplay734?.payload.liveReady===true&&getDateStr(0)===today&&(!date?.value||date.value===today)&&!(typeof _fullPortfolioUpdateInProgress!=='undefined'&&_fullPortfolioUpdateInProgress);
+ const btn=$el('quickPriceBtn');if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');}
+ const run=(async()=>{
+  const quotes=Object.create(null),codes=plan.codes;
+  _renderOperatingLiveQuote734('NH 현재가 읽기 조회 중 · 저장값 변경 없음',null,plan.closes);
+  let held=false;
+  for(let i=0;i<codes.length;i+=12){
+   if(!same()){_clearOperatingLiveQuote734();return false;}
+   try{
+    const chunk=codes.slice(i,i+12);
+    const reply=await requestGsheetFormJson('getOperatingLiveQuotes734',{codes:JSON.stringify(chunk),generation:d.payload.generation},{targetUrl:route,timeoutMs:30000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
+    if(!same()){_clearOperatingLiveQuote734();return false;}
+    if(reply?.status!=='ok'||reply.scope!=='NH_INDICATIVE_ONLY734'||reply.generation!==d.payload.generation||reply.financialWrites!==0||reply.triggerChanges!==0){held=true;break;}
+    for(const [code,q] of Object.entries(reply.prices||{})){
+     const age=Date.now()-Date.parse(q?.fetchedAt);
+     if(!chunk.includes(code)||q?.code!==code||q.source!=='NH'||q.priceType!=='REALTIME_INDICATIVE'||!Number.isFinite(q.price)||q.price<=0||!['KRW','USD'].includes(q.currency)||!Number.isFinite(age)||age<0||age>300000||_nhQuoteMarketDate734(q)===false)continue;
+     quotes[code]=q;
+    }
+   }catch(_){held=true;break;}
+  }
+  if(!same()){_clearOperatingLiveQuote734();return false;}
+  // A long-running multi-part request must not display an expired early batch.
+  for(const [code,q] of Object.entries(quotes))if(Date.now()-Date.parse(q.fetchedAt)>300000)delete quotes[code];
+  const n=Object.keys(quotes).length;
+  _renderOperatingLiveQuote734(n?(held||n!==codes.length?'NH 현재가 일부 확보 · 참고 가격':'NH 공급자 현재가 · 참고 가격'):'NH 현재가 확인 보류 · 저장 평가 유지',n?quotes:null,plan.closes);
+  return !held&&n>0&&n===codes.length;
+ })();
+ _operatingLiveFlight734=run;try{return await run;}finally{if(_operatingLiveFlight734===run)_operatingLiveFlight734=null;if(btn){btn.disabled=false;btn.removeAttribute('aria-busy');}}
 }
 
 // A verified close overlay is intentionally separate from valuation rows,
