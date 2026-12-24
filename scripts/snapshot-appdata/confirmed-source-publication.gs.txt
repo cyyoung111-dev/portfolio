@@ -1254,6 +1254,10 @@ function _ownerRetryReviewedNavSourceGas734_(request){
 }
 function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=null,retryTargetDate=null){
  if(!INDEPENDENT_MARKET_SOURCE_ROUTES_734_.includes(handler))return null;
+ // Generic hourly consumers remain unsupported; only the exact admitted
+ // joint-target recovery call can enter this source lane.
+ if(handler==='runPendingTradeSnapshotRebuild'&&(ownerRetry||!/^\d{4}-\d{2}-\d{2}$/.test(retryTargetDate||'')||
+    !Number.isFinite(Date.parse(retryTargetDate+'T00:00:00Z'))||new Date(retryTargetDate+'T00:00:00Z').toISOString().slice(0,10)!==retryTargetDate))return null;
  const p=_confirmedInstalledPorts_(),env=_ownerControlRecordGasEnv1680_(),cfg=p.cfg,prefix='confirmed_install_'+cfg.epoch+'_';
  const today=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd');
  // No lock across network calls; actual publication remains separately fenced.
