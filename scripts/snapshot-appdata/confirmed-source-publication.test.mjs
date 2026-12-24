@@ -4330,3 +4330,82 @@ test('scheduled candidate binds archive-to-KMB provenance transition to current 
  assert.throws(go,/FX_ROWS/);
  assert.equal(f.writes(),0);
 });
+
+
+test('all NAV collection routes skip the same exact denied receipt even after plan or input generation changes',()=>{
+ const f=fixture(false,true),prior=clone(f.initial),today='2026-12-24',day='2026-12-23',morning='runPortfolioMorningKrxBackfill0845',night='runPortfolioCloseBackfill2210',hour='runPendingTradeSnapshotRebuild';
+ const job={kind:'NAV',code:'F00001',from:day,to:day,runDate:today,handler:morning,runDayStatus:'OPEN',calendarEvidenceSha:hash('cal'),navCalendarEvidenceSha:hash('supplier'),closed:[],navObservationThrough:'2026-12-28',navRetryOnCloseBackfill:true,navRetryOnHourly:true};
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',receiptSha:hash('first reviewed'),rollingApproval:{fixture:true},expiresAt:Date.parse('2026-12-29T00:00:00+09:00'),jobs:[job]},receipts=new Map();
+ let now=Date.parse(today+'T10:00:00+09:00'),calls=0,pinChecks=0;
+ const io={hash,now:()=>now,readPlan:()=>plan,readPrior:()=>prior,readReceipt:k=>receipts.get(k)||null,
+  readNavAccessDenials(){pinChecks++;return {};},
+  collectClose(){throw Error('CLOSE');},collectNav(){calls++;return {outcome:'PROVIDER_UNAVAILABLE',code:'F00001',transport:[{attempt:1,status:null,outcome:'TRANSPORT_EXCEPTION'},{attempt:2,status:403,outcome:'HTTP_REJECTED'}]};},
+  saveReceipt(k,v){const receiptSha=hash(canonical(v));receipts.set(k,{...v,receiptSha});return receiptSha;}};
+ const run=(handler,extra={})=>clone(ctx._runIndependentScheduledSource734_({handler,today,...extra},io));
+ const first=run(morning);assert.equal(first.jobs[0].outcome,'PROVIDER_UNAVAILABLE');assert.equal(calls,1);
+ const preserved=clone([...receipts.values()]);
+ now+=3600000;plan.receiptSha=hash('different reviewed successor');prior.generation++;
+ for(const [route,extra] of [[morning,{}],[night,{}],[hour,{retryTargetDate:day}],[morning,{ownerRetryTarget:{date:day,code:'F00001'}}]]){
+  const v=run(route,extra);assert.equal(v.jobs[0].accessDenied,true);assert.equal(v.jobs[0].receiptSha,first.jobs[0].receiptSha);assert.equal(calls,1);
+ }
+ assert.deepEqual([...receipts.values()],preserved);assert.equal(pinChecks,5);
+});
+
+test('read-only retained NAV denial is pinned by class and route across later plan windows',()=>{
+ const cfg={epoch:'denial-fixture'},root='confirmed_install_'+cfg.epoch+'_',day='2026-12-23',now=Date.parse('2026-12-24T11:28:50+09:00');
+ const code='F00001',spec={kind:'NAV',code,from:day,to:day},key=hash(canonical(spec)),receiptSha=hash('retained deny'),ref={sha:receiptSha,id:'mock-receipt'};
+ const rec={scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,outcome:'PROVIDER_UNAVAILABLE',job:spec,jobSha:key,planSha:hash('old plan'),receiptSha,observedAt:now-1000,result:{code,transport:[{attempt:1,status:null},{attempt:2,status:403}]}};
+ const p=new Map([[root+'market_source_'+key,JSON.stringify(ref)]]);let writes=0;
+ const env={hash,now:()=>now,get:k=>p.get(k)??null,set(k,v){writes++;p.set(k,v);},withUserLock:fn=>fn()};
+ const read=(r,k)=>{assert.equal(k,'market-source-result');assert.equal(r.sha,receiptSha);return rec;};
+ const oldPlan={jobs:[spec]},newPlan={jobs:[{...spec,from:'2026-12-24',to:'2026-12-24'}]};
+ const go=plan=>clone(ctx._ownerReadScheduledNavDenials734_(env,cfg,plan,code,read));
+ assert.deepEqual(go(oldPlan),{SECONDARY:receiptSha});assert.equal(writes,1);
+ assert.deepEqual(go(newPlan),{SECONDARY:receiptSha});assert.equal(writes,1);
+ assert.deepEqual(clone(ctx._ownerReadScheduledNavDenials734_(env,cfg,newPlan,'F00002',read)),{});
+ assert.equal(p.get(root+'market_source_'+key),JSON.stringify(ref));
+ rec.job={...spec,code:'F00002'};assert.throws(()=>go(newPlan),/DENIAL_EVIDENCE/);
+});
+
+test('new exact target uses unaffected official primary only, primary denial blocks just that class',()=>{
+ const f=fixture(false,true),today='2026-12-28',day='2026-12-24',handler='runPortfolioMorningKrxBackfill0845',prior=f.initial;
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',rollingApproval:{fixture:true},receiptSha:hash('reviewed successor'),
+  expiresAt:Date.parse('2027-01-04T00:00:00+09:00'),jobs:['F00001','F00002'].map(code=>({kind:'NAV',code,from:day,to:day,runDate:today,handler,runDayStatus:'OPEN',calendarEvidenceSha:hash(code),closed:[],navObservationThrough:'2026-12-30'}))};
+ const receipts=new Map(),calls=[];let access={SECONDARY:hash('old denied secondary')};
+ const io={hash,now:()=>Date.parse(today+'T10:00:00+09:00'),readPlan:()=>plan,readPrior:()=>prior,readReceipt:k=>receipts.get(k)||null,
+  readNavAccessDenials:code=>code==='F00001'?access:{},collectClose(){throw Error('CLOSE');},collectNav(r){calls.push(clone(r));return {outcome:'SOURCE_ONLY'};},
+  saveReceipt(k,v){const receiptSha=hash(canonical(v));receipts.set(k,{...v,receiptSha});return receiptSha;}};
+ let r=ctx._runIndependentScheduledSource734_({handler,today},io);
+ assert.equal(r.jobs.length,2);assert.equal(calls.find(x=>x.code==='F00001').officialPrimaryOnly,true);assert.equal(calls.find(x=>x.code==='F00002').officialPrimaryOnly,undefined);
+ receipts.clear();calls.splice(0);access={PRIMARY:hash('denied primary'),SECONDARY:hash('old secondary')};
+ r=ctx._runIndependentScheduledSource734_({handler,today},io);
+ assert.equal(r.jobs[0].accessDenied,true);assert.equal(r.jobs[0].accessDenialReceiptSha,access.PRIMARY);assert.equal(r.jobs[0].receiptSha,undefined);
+ assert.deepEqual(calls.map(x=>x.code),['F00002']);
+});
+
+test('live NAV no longer invokes fallback after primary 401/403 or retained secondary denial',()=>{
+ const request={code:'F00001',from:'2026-12-23',to:'2026-12-23',today:'2026-12-24',closed:[],enforceAccessPolicy:true};
+ for(const status of [401,403,503]){
+  let calls=0;const io={hash,hashBytes:hash,get(){calls++;return {status};}};
+  const r=ctx._collectIndependentNav734_({...request,...(status===503?{officialPrimaryOnly:true}:{})},io,null);
+  assert.equal(r.outcome,'PROVIDER_UNAVAILABLE');assert.equal(calls,1);
+ }
+ let calls=0;const body=JSON.stringify({list:[{wkdate:'20261223',price:'1,856.66'}]}),io={hash,hashBytes:hash,get(){calls++;return {status:200,text:body,bytes:body};}};
+ const recovered=ctx._collectIndependentNav734_({...request,officialPrimaryOnly:true},io,null);
+ assert.equal(recovered.outcome,'SOURCE_ONLY');assert.equal(recovered.source,'HANWHA_PRIMARY');assert.equal(calls,1);
+ assert.deepEqual(clone(recovered.rows),[{date:request.to,nav:1856.66}]);
+});
+
+
+test('a denied NAV attempt retains the access receipt even when input source drifts before current pointer save',()=>{
+ const f=fixture(false,true),today='2026-12-24',day='2026-12-23',handler='runPortfolioMorningKrxBackfill0845';
+ let prior=clone(f.initial),saved=0,retained=null;
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',receiptSha:hash('approved source'),rollingApproval:{fixture:true},
+  expiresAt:Date.parse('2026-12-29T00:00:00+09:00'),jobs:[{kind:'NAV',code:'F00001',from:day,to:day,runDate:today,handler,runDayStatus:'OPEN',calendarEvidenceSha:hash('calendar'),closed:[]}]};
+ const io={hash,now:()=>Date.parse(today+'T10:00:00+09:00'),readPlan:()=>plan,readPrior:()=>prior,readReceipt:()=>null,
+  collectClose(){throw Error('CLOSE');},collectNav(){prior=clone(prior);prior.generation++;return {outcome:'PROVIDER_UNAVAILABLE',code:'F00001',retained:[],transport:[{attempt:2,status:403}]};},
+  saveReceipt(){saved++;throw Error('do not move pointer');},retainUnlinkedReceipt(jobSha,record){retained={jobSha,record:clone(record)};}};
+ assert.throws(()=>ctx._runIndependentScheduledSource734_({handler,today},io),/SOURCE_DRIFT/);
+ assert.equal(saved,0);assert.equal(retained.record.outcome,'PROVIDER_UNAVAILABLE');assert.deepEqual(retained.record.result.retained,[]);
+ assert.equal(retained.record.result.transport[0].status,403);assert.equal(retained.record.source.sourceGeneration,f.initial.generation);
+});

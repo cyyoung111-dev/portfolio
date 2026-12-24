@@ -356,7 +356,11 @@ function _normalizeIndependentNavExtract734_(prior,extract,hash){
 function _collectIndependentNav734_(request,io,prior){
  const primary=_collectIndependentNavPrimary734_(request,io);
  // Intraday observations require the reviewed exact-class primary source. Secondary fallback remains available on later days.
- if(request.to===request.today)return primary;
+ // The live scheduler may admit only the official primary after an
+ // independently retained secondary denial. Historical RAW replay omits
+ // these live controls and keeps its original immutable observation rules.
+ if(request.to===request.today||request.officialPrimaryOnly===true||
+    (request.enforceAccessPolicy===true&&[401,403].includes(primary.httpStatus)))return primary;
  const primaryMissing=request.code==='F00001'&&primary.outcome==='NO_PUBLISHED_ROWS';
  if(!primaryMissing&&(primary.outcome!=='PROVIDER_UNAVAILABLE'||
     (primary.httpStatus!=null&&![403,429,502,503,504].includes(primary.httpStatus))))return primary;
@@ -842,6 +846,89 @@ function _isSameDayNavRetry734_(job,handler){
  return handler==='runPortfolioCloseBackfill2210'&&job.handler==='runPortfolioMorningKrxBackfill0845'&&
   job.kind==='NAV'&&job.runDayStatus==='OPEN'&&job.navRetryOnCloseBackfill===true&&job.from===job.to&&job.to>='2026-12-19';
 }
+// A provider denial is an immutable transport event, not a source/date
+// generation conflict. Scope it to the exact NAV class and original receipt.
+function _scheduledNavDeniedRoutes734_(record,spec,jobSha,now){
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!record||spec?.kind!=='NAV'||!['F00001','F00002'].includes(spec.code)||
+    record.outcome==='SOURCE_ONLY')return [];
+ const r=record.result||{},http=Array.isArray(r.transport)?r.transport:[];
+ const denied=http.filter(x=>[401,403].includes(x?.status));
+ if(!denied.length&&![401,403].includes(r.httpStatus))return [];
+ if(record.scope!=='SOURCE_COLLECTION_ONLY'||record.confirmed!==false||record.sourceEvidenceVerified!==false||
+    !hex(record.receiptSha)||record.jobSha!==jobSha||!hex(record.planSha)||!same(record.job,spec)||
+    !Number.isSafeInteger(record.observedAt)||record.observedAt>now||!Number.isSafeInteger(now)||
+    !['PROVIDER_UNAVAILABLE','PARTIAL_SOURCE_ONLY','NO_PUBLISHED_ROWS'].includes(record.outcome)||
+    (r.code!==undefined&&r.code!==spec.code))throw Error('INDEPENDENT_SCHEDULED_SOURCE_DENIAL_EVIDENCE');
+ const routes=new Set();
+ for(const x of denied){
+  if(x.attempt===1)routes.add('PRIMARY');
+  else if(Number.isSafeInteger(x.attempt)&&x.attempt>1)routes.add('SECONDARY');
+  // Legacy diagnostic receipts may lack the attempt index. Fail closed.
+  else{routes.add('PRIMARY');routes.add('SECONDARY');}
+ }
+ if([401,403].includes(r.httpStatus))routes.add('PRIMARY');
+ return [...routes].sort();
+}
+
+// Called only with an immutable, verified market-source-result readback.
+// Preserve the first denial reference per exact class and route through
+// generations/rolling plan changes. Never overwrite or clear the evidence.
+function _ownerPinScheduledNavDenial734_(env,cfg,ref,record,read){
+ if(record?.job?.kind!=='NAV')return {};
+ const spec=record.job,jobSha=env.hash(_confirmedInputCanonical_(spec)),root='confirmed_install_'+cfg.epoch+'_';
+ const routes=_scheduledNavDeniedRoutes734_(record,spec,jobSha,env.now()),out={};
+ for(const route of routes){
+  const key=root+'nav_access_denial_'+spec.code+'_'+route,existing=env.get(key);
+  if(existing!==null){
+   const priorRef=JSON.parse(existing),old=read(priorRef,'market-source-result');
+   if(old.job?.code!==spec.code||!_scheduledNavDeniedRoutes734_(old,old.job,env.hash(_confirmedInputCanonical_(old.job)),env.now()).includes(route))
+    throw Error('INDEPENDENT_SCHEDULED_SOURCE_DENIAL_EVIDENCE');
+   out[route]=priorRef.sha;continue;
+  }
+  if(record.receiptSha!==ref.sha)throw Error('INDEPENDENT_SCHEDULED_SOURCE_DENIAL_EVIDENCE');
+  const saved=JSON.stringify(ref);env.set(key,saved);
+  if(env.get(key)!==saved)throw Error('INDEPENDENT_SCHEDULED_SOURCE_DENIAL_EVIDENCE');
+  out[route]=ref.sha;
+ }
+ return out;
+}
+
+// A denial retained before this code was installed is discovered from the
+// reviewed plan's exact-class receipts and pinned once. No network request
+// or financial write is made. A future exact date can use an unaffected
+// official primary only; an actual primary denial blocks collection until a
+// separately reviewed provider-access restoration with legitimate evidence.
+function _ownerReadScheduledNavDenials734_(env,cfg,plan,code,read){
+ const root='confirmed_install_'+cfg.epoch+'_',out={};
+ if(!['F00001','F00002'].includes(code)||!Array.isArray(plan?.jobs)||plan.jobs.length>120)
+  throw Error('INDEPENDENT_SCHEDULED_SOURCE_DENIAL_EVIDENCE');
+ for(const route of ['PRIMARY','SECONDARY']){
+  const raw=env.get(root+'nav_access_denial_'+code+'_'+route);
+  if(raw===null)continue;
+  const ref=JSON.parse(raw),r=read(ref,'market-source-result');
+  if(r.job?.code!==code||!_scheduledNavDeniedRoutes734_(r,r.job,env.hash(_confirmedInputCanonical_(r.job)),env.now()).includes(route))
+   throw Error('INDEPENDENT_SCHEDULED_SOURCE_DENIAL_EVIDENCE');
+  out[route]=ref.sha;
+ }
+ if(out.PRIMARY&&out.SECONDARY)return out;
+ const keys=new Set();
+ for(const j of plan.jobs){
+  if(j.kind!=='NAV'||j.code!==code||typeof j.from!=='string'||typeof j.to!=='string')continue;
+  const spec={kind:'NAV',code,from:j.from,to:j.to},key=env.hash(_confirmedInputCanonical_(spec));
+  if(keys.has(key))continue;keys.add(key);
+  const current=env.get(root+'market_source_'+key);
+  if(current===null)continue;
+  const ref=JSON.parse(current),r=read(ref,'market-source-result');
+  const routes=_scheduledNavDeniedRoutes734_(r,spec,key,env.now());
+  if(!routes.some(route=>!out[route]))continue;
+  const pins=env.withUserLock(()=>_ownerPinScheduledNavDenial734_(env,cfg,ref,r,read));
+  Object.assign(out,pins);
+  if(out.PRIMARY&&out.SECONDARY)break;
+ }
+ return out;
+}
+
 function _runIndependentScheduledSource734_(request,io){
  const fail=x=>{throw Error('INDEPENDENT_SCHEDULED_SOURCE_'+x);};
  const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
@@ -936,18 +1023,22 @@ function _runIndependentScheduledSource734_(request,io){
       (job.navObservationThrough||new Date(previous.observedAt+9*3600000).toISOString().slice(0,10)===today)){
     results.push({outcome:job.navObservationThrough&&previous.planSha===plan.receiptSha&&same(previous.source,source)?'SOURCE_ALREADY_COLLECTED':'SOURCE_RETAINED_REPLAY_REQUIRED',jobSha,receiptSha:previous.receiptSha});continue;
    }
-   // Authentication/authorization rejection is not a transient outage.
-   // Never retry an already rejected route on the additional hourly lane.
-   // For rate limits or service interruption, stay within the approved
-   // cadence and preserve the existing receipt without another provider call.
+   // An exact-target 401/403 is never retried by morning, evening, hourly
+   // or owner retry; changing the financial source or plan cannot erase it.
+   const deniedRoutes=_scheduledNavDeniedRoutes734_(previous,spec,jobSha,now);
+   if(deniedRoutes.length){
+    if(typeof io.readNavAccessDenials==='function')io.readNavAccessDenials(spec.code,plan);
+    results.push({outcome:'PROVIDER_UNAVAILABLE',jobSha,receiptSha:previous.receiptSha,reused:true,accessDenied:true});continue;
+   }
+   // For rate limits or service interruption retain the bounded retry
+   // cadence on the explicitly reviewed additional observation routes.
    if((hourly||ownerExact)&&previous.outcome==='PROVIDER_UNAVAILABLE'&&same(previous.job,spec)&&
       previous.planSha===plan.receiptSha&&same(previous.source,source)&&hex(previous.receiptSha)&&
       Number.isSafeInteger(previous.observedAt)&&previous.observedAt<=now){
     const statuses=(previous.result?.transport||[]).map(t=>t.status);
-    const denied=statuses.some(x=>[401,403].includes(x))||[401,403].includes(previous.result?.httpStatus);
     const delay=statuses.includes(429)||previous.result?.httpStatus===429?2*3600000:3600000;
-    if(denied||now-previous.observedAt<delay){
-     results.push({outcome:'PROVIDER_UNAVAILABLE',jobSha,receiptSha:previous.receiptSha,reused:true,...(denied?{}:{retryAfter:previous.observedAt+delay})});continue;
+    if(now-previous.observedAt<delay){
+     results.push({outcome:'PROVIDER_UNAVAILABLE',jobSha,receiptSha:previous.receiptSha,reused:true,retryAfter:previous.observedAt+delay});continue;
     }
    }
    // An exact, same-plan official nonpublication may wait briefly. Do not
@@ -961,6 +1052,13 @@ function _runIndependentScheduledSource734_(request,io){
     results.push({outcome:'NO_PUBLISHED_ROWS',jobSha,receiptSha:previous.receiptSha,reused:true,retryAfter:observed+retryMs});continue;
    }
   }
+  // A new reviewed target is not permission to reopen a denied endpoint.
+  // A distinct, unaffected official primary may still collect exact RAW;
+  // the secondary remains latched closed across future plan boundaries.
+  const access=spec.kind==='NAV'&&typeof io.readNavAccessDenials==='function'?io.readNavAccessDenials(spec.code,plan):{};
+  if(access.PRIMARY){
+   results.push({outcome:'PROVIDER_UNAVAILABLE',jobSha,accessDenialReceiptSha:access.PRIMARY,accessDenied:true,reused:true});continue;
+  }
   // Stop if another run advanced the source. Never label the new generation
   // as covered by an extract obtained from the old one.
   if(typeof io.mayStartProvider==='function'&&!io.mayStartProvider(spec.kind))
@@ -971,7 +1069,8 @@ function _runIndependentScheduledSource734_(request,io){
   failureStage='PROVIDER_COLLECTION';
   let result;
   if(job.kind==='CLOSE')result=io.collectClose({date:spec.date,codes:spec.codes},job);
-  else result=io.collectNav({today,code:job.code,from:job.from,to:job.to,closed:job.closed,...(job.to===today?{sameDayObservation:true}:{})},prior);
+  else result=io.collectNav({today,code:job.code,from:job.from,to:job.to,closed:job.closed,...(job.to===today?{sameDayObservation:true}:{}),
+   ...(access.SECONDARY?{officialPrimaryOnly:true}:{})},prior);
   if(!result||!['SOURCE_ONLY','PARTIAL_SOURCE_ONLY','PROVIDER_UNAVAILABLE','NO_PUBLISHED_ROWS','SESSION_NOT_READY','NON_COLLECTION_DAY'].includes(result.outcome)||
      result.confirmed===true||result.sourceEvidenceVerified===true)fail('RESULT');
   const record={scope:'SOURCE_COLLECTION_ONLY',jobSha,planSha:plan.receiptSha,source,job:spec,observedAt:io.now(),
@@ -982,7 +1081,9 @@ function _runIndependentScheduledSource734_(request,io){
   }catch(err){
    // The already captured bytes belong to the original source generation.
    // Preserve evidence without installing a current receipt or retrying collection.
-   if(Array.isArray(result.retained)&&result.retained.length&&typeof io.retainUnlinkedReceipt==='function')
+   const accessDenied=spec.kind==='NAV'&&([401,403].includes(result.httpStatus)||
+       Array.isArray(result.transport)&&result.transport.some(t=>[401,403].includes(t?.status)));
+   if((Array.isArray(result.retained)&&result.retained.length||accessDenied)&&typeof io.retainUnlinkedReceipt==='function')
     io.retainUnlinkedReceipt(jobSha,record);
    throw err;
   }
@@ -1342,6 +1443,7 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
   return plan;
  };
  const readReceipt=key=>{const raw=env.get(prefix+'market_source_'+key);return raw===null?null:read(JSON.parse(raw),'market-source-result');};
+ const navDenialCache=new Map();
  const readPrior=()=>authority.io.lock(()=>{
   const prior=authority.io.readCommittedInputs();
   if(ownerRetry&&_confirmedInputCanonical_(_confirmedInputManifest_(prior,env.hash).source)!==_confirmedInputCanonical_(ownerRetry.expectedSource))
@@ -1361,9 +1463,14 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
  }
  const hasRetained=value=>Array.isArray(value?.result?.retained)&&value.result.retained.length>0;
  function retainOnly(key,value,verified){
-  if(!hasRetained(value))return;
+  const r=value?.result||{},denied=value?.job?.kind==='NAV'&&([401,403].includes(r.httpStatus)||
+   Array.isArray(r.transport)&&r.transport.some(t=>[401,403].includes(t?.status)));
+  if(!hasRetained(value)&&!denied)return;
   const {ref,stored}=verified||persistReceipt(value);
-  _ownerPinSupersededMarketReceipt734_(env,cfg,key,ref,stored);
+  if(hasRetained(value))_ownerPinSupersededMarketReceipt734_(env,cfg,key,ref,stored);
+  // A denial is still a verified transport receipt when no RAW was
+  // retained or the source/plan drifted before pointer advancement.
+  if(denied)_ownerPinScheduledNavDenial734_(env,cfg,ref,stored,read);
  }
  const exactOwner=ownerRetry?.scope==='EXACT_REVIEWED_ROLLING_NAV_SOURCE_ONLY_734';
  if(exactOwner)env.withUserLock(()=>{
@@ -1386,7 +1493,12 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
       Number.isSafeInteger(job.krxReleaseAt)&&Date.parse(now)>=job.krxReleaseAt};
    return _collectIndependentDomesticClose734_(request,_ownerIndependentMarketGasIo734_(env,cal));
   },
-  collectNav(request,prior){return _ownerCollectIndependentNavRaw734_(request,prior,_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false}));},
+  collectNav(request,prior){return _ownerCollectIndependentNavRaw734_({...request,enforceAccessPolicy:true},prior,_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false}));},
+  readNavAccessDenials(code,plan){
+   const key=plan.receiptSha+':'+code;
+   if(!navDenialCache.has(key))navDenialCache.set(key,_ownerReadScheduledNavDenials734_(env,cfg,plan,code,read));
+   return navDenialCache.get(key);
+  },
   readReceipt,
   hasVerifiedReplay(key,record){
    const raw=env.get(prefix+'market_replay_'+key),ref=JSON.parse(raw||'null');if(!ref)return false;
@@ -1423,6 +1535,10 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
      planStillCurrent();
      if(env.get(prop)!==previous)throw Error('INDEPENDENT_SOURCE_PLAN_DRIFT');
      env.set(prop,JSON.stringify(ref));if(env.get(prop)!==JSON.stringify(ref))throw Error('INDEPENDENT_SOURCE_READBACK');
+     // Preserve a verified refusal independently of the rolling plan and
+     // active source generation; no price, financial input or RAW is altered.
+     const denial=_ownerPinScheduledNavDenial734_(env,cfg,ref,verified.stored,read);
+     if(Object.keys(denial).length)navDenialCache.delete(value.planSha+':'+value.job.code);
     }catch(err){
      // A failed current-pointer advance must not orphan newly verified RAW.
      // Never retry the pointer write or promote this history-only receipt.
@@ -3027,6 +3143,7 @@ function _rollingPublicationConsumerSha734_(hash){
   _rollingPublicationTargets734_,_verifyRollingPublicationReplay734_,_ownerIssueReviewedPublication1680_,
   _publishConfirmedReviewedInputs_,_rollingConfirmCurrentPublication734_,
   _prepareRollingDomesticPlan734_,_scheduledMarketJobs734_,_effectiveRollingNavJob734_,_isSameDayNavRetry734_,_runIndependentScheduledSource734_,_ownerRunScheduledMarketSourceGas734_,
+  _scheduledNavDeniedRoutes734_,_ownerPinScheduledNavDenial734_,_ownerReadScheduledNavDenials734_,_collectIndependentNav734_,
   _independentDomesticCloseCodes734_
  ].map(fn=>String(fn))));
 }
