@@ -185,7 +185,7 @@ try {
       sourcePanel.open||card.scrollWidth>card.clientWidth+2)
     throw Error('Operating compact toolbar overflow or missing status '+JSON.stringify({width:innerWidth,card:bounds.width,bar:bar.width,scroll:card.scrollWidth,client:card.clientWidth}));
    if(innerWidth>=1200&&toolbar.getBoundingClientRect().height>190)throw Error('Desktop toolbar leaves unused vertical space');
-   overview.querySelector('summary').click();if(!overview.open||!overview.textContent.includes('확정 이력 미저장')||overview.querySelectorAll('.source-status-row734').length!==2||overview.textContent.includes('검사용 종목 0'))throw Error('Missing or duplicated provisional-only details');
+   overview.querySelector('summary').click();if(!overview.open||!overview.textContent.includes('확정 이력 미저장')||overview.querySelectorAll('.source-status-row734').length!==2||overview.textContent.includes('검사용 종목 0')||[...overview.querySelectorAll('.source-meta734')].some(row=>row.textContent.includes('환율')))throw Error('Missing or duplicated provisional-only details');
    _renderOperatingCloseOverlay734_(display);if(!close.querySelector('.source-close-overview734').open)throw Error('Refresh unexpectedly collapsed details');
    close.querySelector('.source-close-overview734 summary').click();if(close.querySelector('.source-close-overview734').open)throw Error('Cannot collapse provisional details');
    sourcePanel.querySelector('summary').click();if(!sourcePanel.open||!sourcePanel.textContent.includes('원/달러 환율'))throw Error('Source disclosure inaccessible');
