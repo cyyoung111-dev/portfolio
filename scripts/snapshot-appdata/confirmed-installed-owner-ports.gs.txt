@@ -198,7 +198,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
    // Never replan or retry a competing or uncertain pointer write.
    if((prop(checkpointKey)??null)!==before)fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
    const snapshot=controlSnapshot(),current=snapshot.control;
-   if(current.mode!=='CONFIRMED'||!current.routeActive||!current.writesOpen)fail('BACKUP_PAUSED');
+   if(current.mode!=='CONFIRMED'||!current.routeActive||!current.writesOpen)throw Error('CONFIRMED_BACKUP_PAUSED');
    if(hooks)hooks.assertStable();
    const latest=readBackupEvidenceCapture();
    if((prop(checkpointKey)??null)!==before)fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
@@ -211,7 +211,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
      rootChanged?'ROOTS':inventoryChanged?'INVENTORY':'CONTROL');
     fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
    }
-   if(snapshot.validUntil<=now())fail('CONTROL');
+   if(snapshot.validUntil<=now())throw Error('CONFIRMED_BACKUP_PAUSED');
    if((prop(checkpointKey)??null)!==before)fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
    const text=_confirmedInputCanonical_(ref);env.set(checkpointKey,text);
    if(prop(checkpointKey)!==text)fail('BACKUP_EVIDENCE_CHECKPOINT_READBACK');

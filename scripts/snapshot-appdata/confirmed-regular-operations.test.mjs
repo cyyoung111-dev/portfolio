@@ -1275,7 +1275,7 @@ test('final lease: competing pointer, paused control and uncertain readback neve
  const p=runWithVerifiedRenewal734(a,{modifyCapture(c){const pub=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){n++;a.properties.set(a.key,JSON.stringify({id:'competing'}));return pub(ref,hooks)}}}});
  assert.throws(()=>p.result(),/CHECKPOINT_DRIFT/);assert.equal(n,1);assert.equal(a.writes.length,0);
  const b=actualCheckpointFixture734();const q=runWithVerifiedRenewal734(b,{modifyCapture(c){const pub=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){b.setControl({...b.control,writesOpen:false});return pub(ref,hooks)}}}});
- assert.throws(()=>q.result(),/BACKUP_PAUSED/);assert.equal(b.writes.length,0);
+ assert.throws(()=>q.result(),e=>{assert.equal(b.tc._confirmedBackupEvidenceHeld734_('SUPPLEMENT',6,e).failureCode,'CONFIRMED_BACKUP_PAUSED');return e.message==='CONFIRMED_BACKUP_PAUSED';});assert.equal(b.writes.length,0);
  const d=actualCheckpointFixture734();let writes=0;const r=runWithVerifiedRenewal734(d,{modifyCapture(c){const pub=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){writes++;d.failReadback();return pub(ref,hooks)}}}});
  assert.throws(()=>r.result(),/CHECKPOINT_READBACK/);assert.equal(d.writes.length,1);assert.equal(writes,1);
 });
