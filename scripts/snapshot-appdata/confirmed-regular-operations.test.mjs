@@ -1164,7 +1164,7 @@ test('actual checkpoint adapter and budgeted cycle integrate on first run, parti
  let time=0;
  const run=(archive,limited=false)=>a.tc._runConfirmedPortableEvidenceBudgetedCycle734_(f.cfg,hash(archive),
   {source:{sourceGeneration:6,manifestSha:hash('source')}},f.versioned,{
-   ...a.capture(),now:()=>time,startedAt:0,deadline:330000,assertStable:()=>{},
+   ...a.capture(),now:()=>time,startedAt:0,deadline:330000,assertStable:f.io.assertStable,
    recapture:()=>{const c=a.capture(),publish=c.publishCheckpoint;return {...c,publishCheckpoint(ref){publish(ref);if(limited)time=260000;}}}
   });
  const first=run('actual adapter interrupted',true);
