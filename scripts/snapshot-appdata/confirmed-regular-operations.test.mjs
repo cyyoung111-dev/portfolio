@@ -948,3 +948,132 @@ test('revalidation-only continuation uses the same invocation cache and does not
  assert.equal(next.revalidationDue,0);assert.equal(next.automaticResumeRequired,false);
  assert.ok(next.optionalGroups>0);
 });
+
+function retirementFixture734(f){
+ let latest=null;
+ const roots=f.io.roots.slice();
+ function add(seq,previous=latest){
+  const d=new Date(Date.UTC(2027,0,4+seq*7)).toISOString().slice(0,10);
+  const provider=ctx._jointRollingFxProvider734_(d),ce=hash('calendar-'+d);
+  const plan=f.put('market-source-plan',{fixture:d}),fx=f.put('rolling-kmb-policy',{fixture:d});
+  const suppliers=Object.fromEntries(['NH_REGULAR_CLOSE','HANWHA_2045_CRPE','KB_VALUE_ST',provider].map(k=>[k,
+   {firstObservationDate:d,lastObservationDate:d,calendarEvidenceSha:ce}]));
+  const policy=f.put('joint-year-end-policy-734',{scope:'JOINT_ROLLING_EXACT_SCHEDULED_734',ownerApproved:true,
+   planRefs:[plan],planShas:[plan.sha],fxPolicyRef:fx,fxPolicySha:fx.sha,
+   draft:{scope:'JOINT_ROLLING_CONTINUITY_DRAFT_734',periodStart:d,periodEnd:d,calendarEvidenceSha:ce,
+    calendarDays:[{date:d,status:'OPEN',evidenceSha:ce}],targets:[{date:d,window:'ROLLING_SUCCESSOR',closeSessionSha:ce,suppliers}]}});
+  latest=f.put('joint-rolling-retirement-734',{scope:'VERIFIED_ROLLING_RETIREMENT_734',priorRef:previous,through:d,
+   verifiedAt:1,windows:[{through:d,policyRef:policy,proofs:[{date:d,rowsSha:hash('rows-'+d),
+    eventId:'job-'+hash('event-'+d),publicationSha:hash('pub-'+d)}]}]});
+  f.io.roots=[...roots,latest];
+  return latest;
+ }
+ return {add,latest:()=>latest};
+}
+test('retirement history is incrementally partitioned from the 72-object active roots across 25 policy rollovers',()=>{
+ const f=cycleFixture();
+ f.io.roots.push(...Array.from({length:65},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ const chain=retirementFixture734(f);
+ assert.equal(f.budgetRun({archive:'before-retirement'}).rootObjects,72);
+ const states=[];
+ for(let i=0;i<25;i++){
+  const ref=chain.add(i),r=f.budgetRun({archive:'retire-'+i});
+  assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(r.rootObjects,72);
+  assert.equal(r.retirementPending,false);assert.equal(r.retirementTailSha,ref.sha);
+  assert.equal(r.automaticResumeRequired,false);states.push(r.rootObjects);
+ }
+ const set=JSON.parse(f.store.read(f.checkpoint()).text);
+ const coverage=set.payload.retirementCoverage;
+ assert.equal(coverage.head.sha,chain.latest().sha);assert.equal(coverage.tail.root.sha,coverage.head.sha);
+ const originalRead=f.io.read;f.io.read=()=>{throw Error('LIVE_READ_FORBIDDEN');};
+ let next=coverage.tail,before=null,count=0,rounds=0;
+ do{
+  const p=ctx._openConfirmedRetirementHistory734_(f.cfg,next,f.versioned,f.io,8,before);
+  assert.ok(p.segmentsChecked<=8);count+=p.segmentsChecked;rounds++;
+  next=p.nextLink;before=p.nextBefore;
+  if(next)assert.equal(p.complete,false);else assert.equal(p.complete,true);
+ }while(next);
+ assert.equal(count,25);assert.equal(rounds,4);
+ const restored=ctx._openConfirmedPortableEvidenceSet734_(f.cfg,set,f.versioned,f.io);
+ assert.equal(restored.complete,true);assert.equal(restored.retirementProof.complete,false);
+ f.io.read=originalRead;
+ const noDuplicate=f.budgetRun({archive:'unchanged-history'});
+ assert.equal(noDuplicate.retirementAdvanced,false);assert.equal(noDuplicate.retirementPending,false);
+ console.log('RAW_RETIREMENT_ROOT_COUNTS',JSON.stringify(states),'independent segments',count);
+});
+test('retirement migration saves partial tail under a budget stop and resumes exact chain without rearchiving prior proof',()=>{
+ const f=cycleFixture();f.io.roots.push(...Array.from({length:65},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ const chain=retirementFixture734(f);for(let i=0;i<7;i++)chain.add(i);
+ let time=0;
+ const partial=f.budgetRun({nowFn:()=>time,onCheckpoint:()=>{time=260000;}});
+ assert.equal(partial.rootObjects,72);assert.equal(partial.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');
+ assert.equal(partial.retirementPending,true);assert.equal(partial.automaticResumeRequired,true);
+ const checkpoint=f.checkpoint(),p=JSON.parse(f.store.read(checkpoint).text),first=p.payload.retirementCoverage.tail;
+ assert.ok(first);assert.notEqual(first.root.sha,p.payload.retirementCoverage.head.sha);
+ assert.equal(ctx._openConfirmedPortableEvidenceSet734_(f.cfg,p,f.versioned,f.io).complete,false);
+ const next=f.budgetRun({archive:'migration-restart'});
+ assert.equal(next.retirementPending,false);assert.equal(next.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ const current=JSON.parse(f.store.read(f.checkpoint()).text).payload.retirementCoverage;
+ const restored=ctx._openConfirmedRetirementHistory734_(f.cfg,current.tail,f.versioned,f.io,8);
+ assert.equal(restored.complete,true);assert.equal(restored.segmentsChecked,7);
+ assert.equal(f.store.read(first.member.ref).name,first.member.ref.name);
+ assert.equal(next.automaticResumeRequired,false);
+});
+test('retirement restore rejects tampered history, divergent roots and missing exact predecessor archives',()=>{
+ const f=cycleFixture(),chain=retirementFixture734(f);
+ const first=chain.add(0);assert.equal(f.budgetRun().retirementPending,false);
+ const firstLink=JSON.parse(f.store.read(f.checkpoint()).text).payload.retirementCoverage.tail;
+ chain.add(1);assert.equal(f.budgetRun({archive:'later'}).retirementPending,false);
+ const latestSet=f.checkpoint(),laterLink=JSON.parse(f.store.read(latestSet).text).payload.retirementCoverage.tail;
+ chain.add(2,null);
+ assert.throws(()=>f.budgetRun({archive:'fork'}),/RETIREMENT_DRIFT/);assert.deepEqual(f.checkpoint(),latestSet);
+ const broken=f.outside.get(firstLink.member.ref.name);f.outside.delete(firstLink.member.ref.name);
+ assert.throws(()=>ctx._openConfirmedRetirementHistory734_(f.cfg,laterLink,f.versioned,f.io,8));
+ f.outside.set(firstLink.member.ref.name,broken);
+ assert.equal(ctx._openConfirmedRetirementHistory734_(f.cfg,laterLink,f.versioned,f.io,8).complete,true);
+ const bad=JSON.parse(f.store.read(laterLink.member.ref).text);
+ bad.payload.retirementSegment.previous.root=firstLink.root;bad.payload.retirementSegment.previous.member.ref.id='fake-history-reference';
+ bad.sha=hash(ctx._confirmedInputCanonical_(bad.payload));
+ const tampered={...laterLink,member:{sha:bad.sha,ref:f.store.create('portfolio-evidence-manifest-'+f.cfg.epoch+'-'+bad.sha+'.json',JSON.stringify(bad))}};
+ // Changed manifest pointer must not permit substitution of a same-name or
+ // absent predecessor; the fixture store by name is stricter here via wrapper.
+ const strict={...f.versioned,read(ref){
+  if(f.outside.get(ref.name)?.ref.id!==ref.id)throw Error('EXACT_REF_MISMATCH');
+  return f.versioned.read(ref);
+ }};
+ assert.throws(()=>ctx._openConfirmedRetirementHistory734_(f.cfg,tampered,strict,f.io,8));
+ assert.deepEqual(f.checkpoint(),latestSet);
+});
+test('retirement independently archived segment failure does not replace the committed checkpoint or retry a write',()=>{
+ const f=cycleFixture(),chain=retirementFixture734(f);
+ chain.add(0);f.budgetRun();const prior=f.checkpoint();chain.add(1);
+ const create=f.versioned.createVerified;let failures=0;
+ f.versioned.createVerified=(name,text)=>{
+  if(name.startsWith('portfolio-evidence-manifest-')&&JSON.parse(text).payload.retirementSegment){
+   failures++;throw Error('CONFIRMED_BACKUP_FILE_UNVERIFIED');
+  }
+  return create(name,text);
+ };
+ assert.throws(()=>f.budgetRun({archive:'interrupted-retirement'}),/CONFIRMED_BACKUP_FILE_UNVERIFIED/);
+ assert.equal(failures,1);assert.deepEqual(f.checkpoint(),prior);
+ f.versioned.createVerified=create;
+ const next=f.budgetRun({archive:'retry-in-next-clock'});assert.equal(next.retirementPending,false);
+});
+
+test('missed retirement history discovery resumes bounded pages and exact archive tail over multiple clocks',()=>{
+ const f=cycleFixture(),chain=retirementFixture734(f);for(let i=0;i<70;i++)chain.add(i);
+ let first=null,last=null,rounds=0;
+ do{
+  last=f.budgetRun({archive:'long-missed-'+rounds});rounds++;
+  if(!first)first=last;
+  assert.ok(last.optionalGroups<=12);assert.equal(last.rootObjects,7);
+  if(last.retirementPending)assert.equal(last.automaticResumeRequired,true);
+ }while(last.retirementPending&&rounds<20);
+ assert.equal(first.retirementPending,true);assert.equal(last.retirementPending,false);
+ const coverage=JSON.parse(f.store.read(f.checkpoint()).text).payload.retirementCoverage;
+ let link=coverage.tail,before=null,n=0;
+ while(link){const r=ctx._openConfirmedRetirementHistory734_(f.cfg,link,f.versioned,f.io,8,before);
+  n+=r.segmentsChecked;link=r.nextLink;before=r.nextBefore;}
+ assert.equal(n,70);assert.ok(rounds>1);
+ console.log('RAW_RETIREMENT_MISSED_CHAIN',n,'natural rounds',rounds);
+});

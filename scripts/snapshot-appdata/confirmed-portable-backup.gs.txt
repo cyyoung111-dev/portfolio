@@ -416,9 +416,145 @@ function _assertConfirmedDividendAppendEvidence734_(cfg,history,ref,review,retai
     hash(c(history.rows))!==history.rowsSha||history.rowsSha!==review.rowsSha||history.rowsSha!==retained.candidateRowsSha||
     hash(c(prior.rows))!==prior.rowsSha||prior.rowsSha!==retained.previousRowsSha)fail();
 }
+// Historical rolling retirement records are an append-only chain. Keep each
+// predecessor's full local approval graph in an independent sealed manifest,
+// not in the current active root graph. Never accept a bare SHA as a backup.
+function _confirmedRetirementLink734_(cfg,link){
+ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const fail=()=>{throw Error('CONFIRMED_EVIDENCE_RETIREMENT_LINK');};
+ if(!link||Object.keys(link).sort().join(',')!=='member,root'||
+    _confirmedPortableEvidenceKind734_(cfg,link.root)!=='joint-rolling-retirement-734'||
+    !id(link.member?.ref?.id)||!hex(link.member?.sha)||
+    link.member.ref.name!=='portfolio-evidence-manifest-'+cfg.epoch+'-'+link.member.sha+'.json')fail();
+ return link;
+}
+function _confirmedRetirementSegment734_(cfg,marker){
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(!marker||Object.keys(marker).sort().join(',')!=='previous,root,schema'||marker.schema!==1||
+    _confirmedPortableEvidenceKind734_(cfg,marker.root)!=='joint-rolling-retirement-734')
+  throw Error('CONFIRMED_EVIDENCE_RETIREMENT_LINK');
+ if(marker.previous!==null){
+  _confirmedRetirementLink734_(cfg,marker.previous);
+  if(same(marker.root,marker.previous.root))throw Error('CONFIRMED_EVIDENCE_RETIREMENT_LINK');
+ }
+ return marker;
+}
+function _confirmedRetirementCoverage734_(cfg,coverage){
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const fail=()=>{throw Error('CONFIRMED_EVIDENCE_RETIREMENT_LINK');};
+ if(!coverage||!['head,schema,tail','head,scan,schema,tail'].includes(Object.keys(coverage).sort().join(','))||
+    coverage.schema!==1||_confirmedPortableEvidenceKind734_(cfg,coverage.head)!=='joint-rolling-retirement-734')fail();
+ if(coverage.tail!==null)_confirmedRetirementLink734_(cfg,coverage.tail);
+ if(coverage.scan!==undefined){
+  const q=coverage.scan,anchor=coverage.tail?.root??null;
+  if(!q||Object.keys(q).sort().join(',')!=='anchor,next,stack'||!same(q.anchor,anchor)||
+     !Array.isArray(q.stack)||q.stack.length>350||
+     q.stack.some(x=>!x||Object.keys(x).sort().join(',')!=='ref,through'||
+       _confirmedPortableEvidenceKind734_(cfg,x.ref)!=='joint-rolling-retirement-734'||
+       typeof _jointCalendarDay734_!=='function'||!_jointCalendarDay734_(x.through))||
+     new Set(q.stack.map(x=>x.ref.sha)).size!==q.stack.length||
+     q.stack.some((x,i)=>i>0&&x.through>=q.stack[i-1].through)||
+     (q.stack.length?!same(q.stack[0].ref,coverage.head):!same(q.next,coverage.head))||
+     (q.next!==null&&_confirmedPortableEvidenceKind734_(cfg,q.next)!=='joint-rolling-retirement-734')||
+     (q.next&&q.stack.some(x=>x.ref.sha===q.next.sha))||
+     (anchor&&q.stack.some(x=>x.ref.sha===anchor.sha)))fail();
+ }
+ return coverage;
+}
+// Read-only independently verifiable history. Each page validates all local
+// approval/RAW edges, and binds the precise preceding original and manifest.
+// A bounded page is NOT a full-history success. Feed nextLink to the next page.
+function _openConfirmedRetirementHistory734_(cfg,link,backup,io,maxSegments=8,before=null){
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const fail=()=>{throw Error('CONFIRMED_EVIDENCE_RETIREMENT_RESTORE');};
+ if(!Number.isSafeInteger(maxSegments)||maxSegments<1||maxSegments>8)fail();
+ const seen=new Set();let cursor=link,lastThrough=before,checked=0,rootThrough=null;
+ while(cursor!==null&&checked<maxSegments){
+  _confirmedRetirementLink734_(cfg,cursor);
+  if(seen.has(cursor.root.sha)||seen.has(cursor.member.sha))fail();
+  seen.add(cursor.root.sha);seen.add(cursor.member.sha);
+  const stored=backup.read(cursor.member.ref);
+  if(stored?.name!==cursor.member.ref.name||typeof stored.text!=='string')fail();
+  const a=JSON.parse(stored.text);
+  if(a.sha!==cursor.member.sha||!a.payload?.retirementSegment||
+     !same(a.payload.retirementSegment.root,cursor.root))fail();
+  const opened=_openConfirmedPortableEvidence734_(cfg,a,backup,io);
+  if(opened.segmentOnly!==true||!opened.complete||!opened.retirementSegment||
+     !same(opened.retirementSegment.root,cursor.root))fail();
+  const item=opened.objects.find(x=>same(x.ref,cursor.root)),v=item&&JSON.parse(item.text);
+  if(!v||typeof _jointCalendarDay734_!=='function'||!_jointCalendarDay734_(v.through)||
+     (lastThrough!==null&&v.through>=lastThrough))fail();
+  if(rootThrough===null)rootThrough=v.through;
+  lastThrough=v.through;checked++;cursor=opened.retirementSegment.previous;
+ }
+ return {kind:cursor===null?'RETIREMENT_HISTORY_VERIFIED':'RETIREMENT_HISTORY_MORE',
+  segmentsChecked:checked,rootThrough,nextLink:cursor,nextBefore:lastThrough,complete:cursor===null,readOnly:true};
+}
+// Capture at most one missing segment per group. The active root checkpoint
+// can carry a partial tail and is resumed on the next already-authorized
+// group/invocation. A chain divergence, lost archive or uncertain write holds.
+function _advanceConfirmedRetirementHistory734_(cfg,archiveSha,head,headRef,prior,backup,io,onReadback,reuse){
+ const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
+ const fail=()=>{throw Error('CONFIRMED_EVIDENCE_RETIREMENT_DRIFT');};
+ const tail=prior===null?null:_confirmedRetirementCoverage734_(cfg,prior).tail;
+ const cache=io.retirementVersionCache instanceof Map?io.retirementVersionCache:new Map();
+ const readProof=link=>{
+  const k=canonical(link);
+  if(!cache.has(k))cache.set(k,_openConfirmedRetirementHistory734_(cfg,link,backup,io,1));
+  return cache.get(k);
+ };
+ if(tail!==null)readProof(tail);
+ if(tail!==null&&same(headRef,tail.root))return {coverage:{schema:1,head:headRef,tail},advanced:false};
+ const anchor=tail?.root??null;
+ // Persist bounded traversal state after each small discovery page. It is
+ // authenticated by the exact set checkpoint. A new head restarts discovery
+ // from that head without losing the previously archived tail.
+ let scan=prior&&same(prior.head,headRef)&&prior.scan?
+  {anchor,next:prior.scan.next,stack:[...prior.scan.stack]}:{anchor,next:headRef,stack:[]};
+ const partial=(scanAdvanced=false,deferred=false)=>({coverage:{schema:1,head:headRef,tail,scan},advanced:false,scanAdvanced,deferred});
+ if(typeof io.mayArchiveRetirement==='function'&&!io.mayArchiveRetirement())return partial(false,true);
+ let scanned=0;
+ while(!same(scan.next,anchor)&&scan.next!==null&&scanned<8){
+  if(typeof io.mayScanRetirement==='function'&&!io.mayScanRetirement())return partial(scanned>0,true);
+  const cursor=scan.next,last=scan.stack.at(-1);
+  if(scan.stack.some(x=>x.ref.sha===cursor.sha)||scan.stack.length>=350)throw Error('CONFIRMED_EVIDENCE_RETIREMENT_DISCOVERY_BOUND');
+  if(_confirmedPortableEvidenceKind734_(cfg,cursor)!=='joint-rolling-retirement-734')fail();
+  const f=io.read(cursor);
+  if(f?.name!==cursor.name)fail();
+  const {v}=_confirmedPortableEvidenceBody734_(cfg,cursor,f.text,io);
+  _confirmedBackupApprovalEdges734_(cfg,'joint-rolling-retirement-734',v);
+  if(last&&v.through>=last.through)fail();
+  scan.stack.push({ref:cursor,through:v.through});scan.next=v.priorRef??null;scanned++;
+ }
+ if(scan.next===null&&anchor!==null)fail();
+ if(!same(scan.next,anchor))return partial(scanned>0,false);
+ if(!scan.stack.length)fail();
+ const oldest=scan.stack.at(-1);
+ if(tail!==null&&oldest.through<=readProof(tail).rootThrough)fail();
+ if(typeof io.mayArchiveRetirement==='function'&&!io.mayArchiveRetirement())return partial(scanned>0,true);
+ // Re-read the exact oldest immutable original before copying; the sealed
+ // traversal stack is not itself a substitute for the record's graph.
+ const source=io.read(oldest.ref),body=_confirmedPortableEvidenceBody734_(cfg,oldest.ref,source?.text,io).v;
+ if(source.name!==oldest.ref.name||body.through!==oldest.through||!same(body.priorRef??null,anchor))fail();
+ const marker={schema:1,root:oldest.ref,previous:tail};
+ const plan=_confirmedPortableEvidencePlan734_(cfg,[oldest.ref],{...io,pendingMarketReceipts:[],retirementSegment:marker});
+ if(plan.missing.length)throw Error('CONFIRMED_EVIDENCE_RETIREMENT_RESTORE');
+ const saved=_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,plan,onReadback,reuse);
+ const next={root:oldest.ref,member:{sha:saved.result.manifestSha,ref:saved.ref}};
+ readProof(next); // verify the actual independently archived bytes before checkpoint
+ scan.stack.pop();scan={anchor:next.root,next:next.root,stack:scan.stack};
+ const coverage={schema:1,head:headRef,tail:next,...(same(headRef,next.root)?{}:{scan})};
+ _confirmedRetirementCoverage734_(cfg,coverage);
+ return {coverage,advanced:true,scanAdvanced:scanned>0};
+}
 function _confirmedPortableEvidencePlan734_(cfg,roots,io){
  if(!Array.isArray(roots)||(!roots.length&&io.allowEmptyRootsForCycle!==true)||typeof io.read!=='function'||typeof io.hash!=='function'||
     typeof io.hashBase64!=='function'||typeof io.resolveMarketReceipt!=='function')throw Error('CONFIRMED_EVIDENCE_PORT');
+ const segment=io.retirementSegment===undefined?null:_confirmedRetirementSegment734_(cfg,io.retirementSegment);
+ const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
+ if(segment&&(roots.length!==1||!same(roots[0],segment.root)||(io.pendingMarketReceipts??[]).length))
+  throw Error('CONFIRMED_EVIDENCE_RETIREMENT_LINK');
  const objects=new Map(),missing=new Set();
  const maxBytes=io.evidenceCycleMaxBytes??24000000;
  if(!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>24000000)throw Error('CONFIRMED_EVIDENCE_BOUND');
@@ -465,7 +601,12 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
     throw Error('CONFIRMED_EVIDENCE_DIVIDEND_APPEND');
    add(v.appendReviewRef);
   }
-  _confirmedBackupApprovalEdges734_(cfg,kind,v).forEach(r=>add(r));
+  const edges=_confirmedBackupApprovalEdges734_(cfg,kind,v);
+  if(segment&&same(ref,segment.root)){
+   if(kind!=='joint-rolling-retirement-734'||!same(v.priorRef??null,segment.previous?.root??null))
+    throw Error('CONFIRMED_EVIDENCE_RETIREMENT_LINK');
+   edges.filter(r=>!same(r,segment.previous?.root??null)).forEach(r=>add(r));
+  }else edges.forEach(r=>add(r));
   if(kind==='market-source-plan'&&v.rollingApproval){
    for(const k of ['policyRef','approvalRef','calendarRef'])add(v.rollingApproval[k]);
   }
@@ -525,7 +666,7 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
   if(pendingReads++>=24){missing.add(sha);continue;}
   try{walk([{ref:p.ref}],p.jobSha);}catch(_){missing.add(sha);}
  }
- return {objects:[...objects.values()].sort((a,b)=>a.ref.sha.localeCompare(b.ref.sha)),missing:[...missing].sort()};
+ return {objects:[...objects.values()].sort((a,b)=>a.ref.sha.localeCompare(b.ref.sha)),missing:[...missing].sort(),...(segment?{retirementSegment:segment}:{})};
 }
 function _saveConfirmedPortableEvidence734_(cfg,archiveSha,head,backup,io){
  const plan=_confirmedPortableEvidencePlan734_(cfg,io.roots,io);
@@ -585,7 +726,8 @@ function _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,p
  // independently. A failure leaves reusable immutable objects, no index.
  const payload={schema:'portfolio-evidence-manifest-v1',epoch:cfg.epoch,source:head.source,
   financialArchiveSha:archiveSha,refs,missing,readOnly:true,
-  ...(objects.some(o=>(['rolling-domestic-activation-734','rolling-domestic-plan-approval-734','joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734','joint-closeout-evidence-734','joint-year-end-policy-734','dividend-monthly-execution','dividend-monthly-policy'].includes(o.kind)||o.kind==='publication-review'&&JSON.parse(o.text).jointMarketReview734!==undefined))?{approvalGraphVersion:1}:{})},sha=io.hash(canonical(payload));
+  ...(plan.retirementSegment?{retirementSegment:plan.retirementSegment}:{}),
+  ...(objects.some(o=>(['rolling-domestic-activation-734','rolling-domestic-plan-approval-734','joint-input-evidence-734','joint-fx-origin-approval-734','joint-fx-application-734','joint-nav-application-734','joint-nav-display-734','joint-closeout-evidence-734','joint-year-end-policy-734','joint-rolling-retirement-734','dividend-monthly-execution','dividend-monthly-policy'].includes(o.kind)||o.kind==='publication-review'&&JSON.parse(o.text).jointMarketReview734!==undefined))?{approvalGraphVersion:1}:{})},sha=io.hash(canonical(payload));
  const name='portfolio-evidence-manifest-'+cfg.epoch+'-'+sha+'.json';
  const ref=write(name,JSON.stringify({payload,sha}));
  return {ref,refs,reusedObjects,result:{kind:missing.length?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',manifestSha:sha,financialArchiveSha:archiveSha,
@@ -600,6 +742,8 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
     !hex(a.financialArchiveSha)||!hex(a.source?.manifestSha)||!Number.isSafeInteger(a.source?.sourceGeneration)||
     a.source.sourceGeneration<=0||!Array.isArray(a.refs)||a.refs.length<1||a.refs.length>88||
     !Array.isArray(a.missing)||!a.missing.every(hex)||typeof backup?.read!=='function')fail();
+ const segment=a.retirementSegment===undefined?null:_confirmedRetirementSegment734_(cfg,a.retirementSegment);
+ const same=(x,y)=>_confirmedInputCanonical_(x)===_confirmedInputCanonical_(y);
  const seen=new Map(),objects=[];
  for(const {original,kind,archived,previousDividendSnapshot} of a.refs){
   if(_confirmedPortableEvidenceKind734_(cfg,original)!==kind||seen.has(original.sha)||
@@ -612,6 +756,11 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
   if(previousDividendSnapshot!==undefined&&(previousDividendSnapshot!==true||kind!=='dividend-history'||v.appendReviewRef===undefined))fail();
   seen.set(original.sha,{original,kind,v,previousDividendSnapshot});objects.push({ref:original,text:external.text});
  }
+ if(segment){
+  const root=seen.get(segment.root.sha);
+  if(!root||root.kind!=='joint-rolling-retirement-734'||!same(root.original,segment.root)||
+     !same(root.v.priorRef??null,segment.previous?.root??null)||a.approvalGraphVersion!==1||a.missing.length)fail();
+ }
  // New manifests explicitly certify direct approval edges. Older manifests
  // retain their original restore contract; never infer complete new coverage.
  if(a.approvalGraphVersion!==undefined&&a.approvalGraphVersion!==1)fail();
@@ -620,12 +769,13 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
  const yearEndGraph=[...seen.values()].some(({kind,v})=>kind==='joint-year-end-policy-734'||
   kind==='joint-cash-evidence-734'&&v.draftSha!==undefined||kind==='publication-review'&&v.policyApproval?.lane==='YEAR_END_734'||
   kind==='joint-cash-kmb-observation-734'&&v.scope==='EXACT_KMB_MAR_YEAR_END_OBSERVATION');
- for(const {kind,v} of seen.values()){
+ for(const {original,kind,v} of seen.values()){
   const monthly=kind==='dividend-monthly-source'&&(v.dividendProvenanceVersion!==undefined||v.executionBindingRef!==undefined||v.policyRef!==undefined);
   // New monthly evidence must never downgrade to SHA-only RAW coverage by
   // omitting the manifest's optional legacy approval graph marker.
   if(a.approvalGraphVersion===undefined&&!monthly&&!yearEndGraph&&!directGraph&&kind!=='dividend-refresh-review')continue;
   for(const ref of _confirmedBackupApprovalEdges734_(cfg,kind,v)){
+   if(segment&&same(original,segment.root)&&same(ref,segment.previous?.root??null))continue;
    const linked=seen.get(ref.sha);
    if(!linked||linked.original.id!==ref.id||linked.original.name!==ref.name)fail();
   }
@@ -695,7 +845,8 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
  }
  if(directGraph)_assertExactDec17PortableGraph734_(cfg,[...seen.values()].map(x=>({ref:x.original,kind:x.kind,v:x.v})),io.hash);
  return {manifestSha:archive.sha,financialArchiveSha:a.financialArchiveSha,
-  source:a.source,objects,missing:a.missing,complete:a.missing.length===0,readOnly:true,routeChanged:false};
+  source:a.source,objects,missing:a.missing,complete:a.missing.length===0,readOnly:true,routeChanged:false,
+  ...(segment?{segmentOnly:true,retirementSegment:segment,historyComplete:segment.previous===null}:{})};
 }
 
 // Bounded read-only verification of a group of independently stored v1
@@ -720,6 +871,12 @@ function _openConfirmedPortableEvidenceSet734_(cfg,set,backup,io){
   required.set(r.ref.sha,r);
  }
  const covered=new Set();
+ const retirement=a.retirementCoverage===undefined?null:_confirmedRetirementCoverage734_(cfg,a.retirementCoverage);
+ let retirementComplete=true,retirementProof=null;
+ if(retirement){
+  retirementComplete=retirement.tail!==null&&same(retirement.head,retirement.tail.root);
+  if(retirement.tail!==null)retirementProof=_openConfirmedRetirementHistory734_(cfg,retirement.tail,backup,io,1);
+ }
  for(const m of a.members){
   if(!hex(m?.sha)||!id(m.ref?.id)||
      m.ref.name!=='portfolio-evidence-manifest-'+cfg.epoch+'-'+m.sha+'.json'||
@@ -731,6 +888,7 @@ function _openConfirmedPortableEvidenceSet734_(cfg,set,backup,io){
   if(manifest.sha!==m.sha||manifest.payload?.financialArchiveSha!==a.financialArchiveSha||
      !same(manifest.payload.source,a.source))fail();
   const group=_openConfirmedPortableEvidence734_(cfg,manifest,backup,io);
+  if(group.segmentOnly)fail();
   for(const sha of group.missing)missing.add(sha);
   // Each member independently checks all of its receipt-to-RAW edges. Keep
   // only refs across members, not another copy of their financial/raw bytes.
@@ -759,7 +917,8 @@ function _openConfirmedPortableEvidenceSet734_(cfg,set,backup,io){
  for(const sha of required.keys())if(!covered.has(sha))missing.add(sha);
  return {setSha:set.sha,financialArchiveSha:a.financialArchiveSha,source:a.source,
   members:memberShas.size,objects:seen.size,coveredReceipts:covered.size,coveredReceiptShas:[...covered].sort(),
-  missing:[...missing].sort(),complete:missing.size===0,readOnly:true,routeChanged:false};
+  missing:[...missing].sort(),complete:missing.size===0&&retirementComplete,readOnly:true,routeChanged:false,
+  ...(retirement?{retirementCoverage:retirement,retirementComplete,retirementProof}:{})};
 }
 
 // Read-only recovery index. Start from a trusted external set reference;
@@ -856,6 +1015,11 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const fail=()=>{throw Error('CONFIRMED_EVIDENCE_CYCLE');};
  const stem='portfolio-evidence-set-'+cfg.epoch+'-', mstem='portfolio-evidence-manifest-'+cfg.epoch+'-';
  const priorRef=io.checkpointRef??null,pending=io.pendingMarketReceipts??[];
+ const historyRoots=io.roots.filter(r=>_confirmedPortableEvidenceKind734_(cfg,r)==='joint-rolling-retirement-734');
+ const retirementHead=historyRoots[0]??null;
+ if(historyRoots.some(r=>!same(r,retirementHead)))throw Error('CONFIRMED_EVIDENCE_RETIREMENT_DRIFT');
+ const activeRoots=io.roots.filter(r=>_confirmedPortableEvidenceKind734_(cfg,r)!=='joint-rolling-retirement-734');
+ let retirementPrevious=null;
  if(!Array.isArray(pending)||typeof backup.createVerified!=='function'||
     typeof backup.verifyEvidenceVersions!=='function'||typeof io.publishCheckpoint!=='function')fail();
  const bySha=new Map();
@@ -909,6 +1073,8 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
      !prev||typeof prev.cursor!=='string'||(prev.cursor&&!/^[a-f0-9]{64}:[a-f0-9]{64}$/.test(prev.cursor))||
      (prev.witnessCursor!==''&&!hex(prev.witnessCursor))||!Array.isArray(prev.seen)||prev.seen.length>350||prev.seen.some(x=>!hex(x))||
      !Array.isArray(prev.witnesses)||prev.witnesses.length>16)fail();
+  retirementPrevious=p.retirementCoverage===undefined?null:_confirmedRetirementCoverage734_(cfg,p.retirementCoverage);
+  if(retirementPrevious&&!retirementHead)throw Error('CONFIRMED_EVIDENCE_RETIREMENT_DRIFT');
   cursor=prev.cursor;witnessCursor=prev.witnessCursor;
   prev.seen.forEach(x=>seen.add(x));
   // On migration the last legacy witnesses are accepted only after current
@@ -982,7 +1148,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   }
   return file;
  }};
- const primary=stage('ROOT_PLAN',()=>_confirmedPortableEvidencePlan734_(cfg,io.roots,{...io,pendingMarketReceipts:selected}));
+ const primary=stage('ROOT_PLAN',()=>_confirmedPortableEvidencePlan734_(cfg,activeRoots,{...io,pendingMarketReceipts:selected}));
  const bound=plan=>plan.objects.reduce((n,o)=>n+o.text.length,0);
  const base=stage('ROOT_COPY',()=>_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,cycleBackup,io,primary,
   (ref,f)=>captured.set(ref.id,f),reusableObjects));
@@ -1022,8 +1188,33 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const currentReceipts=new Set();
  for(const e of active)for(const o of e.plan.objects)if(_confirmedEvidenceReceiptKind734_(o.kind))currentReceipts.add(o.ref.sha);
  const requiredReceipts=selected.filter(r=>currentReceipts.has(r.ref.sha)||primary.missing.includes(r.ref.sha));
+ // Retired approval chains are captured separately from mandatory active
+ // roots. Only byte-verified history can advance the persisted tail.
+ // Keep exact independently read bytes only in this invocation. Cap cache
+ // memory; active root and historical manifests still have separate bounds.
+ const historyFiles=io.retirementFileCache instanceof Map?io.retirementFileCache:new Map();
+ const historyKey=ref=>canonical([ref.id,ref.name]);
+ let historyBytes=[...historyFiles.values()].reduce((n,f)=>n+(f.text?.length??0),0);
+ const historyRemember=(ref,f)=>{
+  if(f?.name!==ref.name||typeof f.text!=='string'||historyFiles.has(historyKey(ref)))return;
+  if(historyBytes+f.text.length>24000000){historyFiles.clear();historyBytes=0;
+   if(io.retirementVersionCache instanceof Map)io.retirementVersionCache.clear();}
+  if(f.text.length<=24000000){historyFiles.set(historyKey(ref),f);historyBytes+=f.text.length;}
+ };
+ const historyAllowed=new Set(historyFiles.keys());
+ const historyBackup={...cycleBackup,read:ref=>{
+  const k=historyKey(ref),prev=historyFiles.get(k);
+  historyAllowed.add(k);
+  if(prev)return prev;
+  const f=cycleBackup.read(ref);historyRemember(ref,f);
+  return f;
+ }};
+ let history=null;
+ if(retirementHead)history=stage('RETIREMENT_HISTORY',()=>_advanceConfirmedRetirementHistory734_(cfg,archiveSha,head,retirementHead,retirementPrevious,
+  historyBackup,io,(ref,f)=>{historyAllowed.add(historyKey(ref));historyRemember(ref,f);},reusableObjects));
+ const retirementPending=!!history&&(!history.coverage.tail||!same(history.coverage.head,history.coverage.tail.root));
  const initial={schema:'portfolio-evidence-set-v1',epoch:cfg.epoch,source:head.source,financialArchiveSha:archiveSha,
-  members:active.map(x=>x.member),requiredReceipts,readOnly:true};
+  members:active.map(x=>x.member),requiredReceipts,readOnly:true,...(history?{retirementCoverage:history.coverage}:{})};
  const pack=payload=>({payload,sha:io.hash(canonical(payload))});
  // Each object is backed by an independent external readback, either fresh
  // or exact-version verified this cycle and matched to the current source SHA.
@@ -1033,8 +1224,11 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  // was full, re-read that exact archive under the existing backup guard.
  const verified=stage('SET_RESTORE',()=>_openConfirmedPortableEvidenceSet734_(cfg,pack(initial),{read:ref=>{
   const f=captured.get(ref.id);if(f?.name===ref.name)return f;
+  const historical=historyFiles.get(historyKey(ref));if(historical?.name===ref.name)return historical;
+  if(historyAllowed.has(historyKey(ref)))return historyBackup.read(ref);
   const key=financialKey(ref);return key&&financialRefs.has(key)?cycleBackup.read(ref):null;
  }},io));
+ if(history&&verified.retirementComplete===retirementPending)throw Error('CONFIRMED_EVIDENCE_RETIREMENT_RESTORE');
  for(const sha of verified.coveredReceiptShas)currentVerified.add(sha);
  let rootProof=null;
  for(const [index,e] of active.entries()){
@@ -1082,7 +1276,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const deferred=queue.filter(r=>!chosen.has(r.ref.sha)).map(r=>r.ref.sha);
  const unresolved=new Set([...deferred,...verified.missing]).size;
  if(typeof io.onVerified==='function')io.onVerified([...currentVerified]);
- return {kind:unresolved||revalidationDue?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',
+ return {kind:unresolved||revalidationDue||retirementPending?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',
   setSha:set.sha,financialArchiveSha:archiveSha,manifestSha:base.result.manifestSha,sourceGeneration:head.source.sourceGeneration,
   objects:verified.objects,members:verified.members,previouslyVerifiedReceipts:covered.size,newVerifiedReceipts:verified.coveredReceipts,
   missingSources:unresolved,...(budgeted?{deferredSources:deferred.length,unverifiedSources:verified.missing.length}:{}),
@@ -1090,6 +1284,10 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
    revalidationDue,priorProofDeferred,coverageState:unresolved?'ARCHIVE_BACKLOG':revalidationDue?'ARCHIVED_REVALIDATION_PENDING':'FULLY_REVALIDATED',
    proofGroups:proofIndex.groups.length,proofFiles:proofIndex.files.length,indexBytes:text.length,rootObjects:primary.objects.length,
    rootCapacityRemaining:Math.max(0,88-primary.objects.length),indexCapacityRisk:text.length>=1500000||proofIndex.groups.length>=1536||proofIndex.files.length>=9000}:{}),
+  ...(history?{retirementPending,retirementAdvanced:history.advanced,retirementDeferred:history.deferred===true,
+   retirementScanAdvanced:history.scanAdvanced===true,retirementScanOutstanding:history.coverage.scan?.stack?.length??0,
+   retirementCoverageState:retirementPending?'HISTORICAL_CHAIN_PENDING':'HISTORICAL_CHAIN_LINKED',
+   retirementTailSha:history.coverage.tail?.root?.sha??null,retirementHeadSha:history.coverage.head.sha}:{}),
   reusedExternalObjects,sourceReadsReused,readOnly:true,externalReadback:true};
 }
 
@@ -1104,7 +1302,8 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  const guard=()=>{if(!mayStart(35000))throw Error(budgetError);};
  // Exact immutable bytes and independently read-back external refs are
  // reusable only for this one natural backup invocation; never persist a cache.
- const cached=new Map(),runReuse=new Map(),newVerified=new Set(),versionVerificationCache=new Set();
+ const cached=new Map(),runReuse=new Map(),newVerified=new Set(),versionVerificationCache=new Set(),
+  retirementFileCache=new Map(),retirementVersionCache=new Map();
  let cachedBytes=0,sourceCacheHits=0,sourceReuseTotal=0,externalReuseTotal=0,checkpoint=io.checkpointRef??null,groups=0,last=null;
  const read=ref=>{
   guard();const x=cached.get(ref.sha);
@@ -1133,6 +1332,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  };
  const run=limit=>_runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,guarded,{
   ...io,checkpointRef:checkpoint,admissionLimit:limit,runReuse,read,publishCheckpoint,versionVerificationCache,
+  retirementFileCache,retirementVersionCache,mayArchiveRetirement:()=>mayStart(120000),mayScanRetirement:()=>mayStart(90000),
   mayVerifyPrior:()=>mayStart(limit===0?120000:60000),
   onVerified:shas=>{for(const sha of shas)newVerified.add(sha);}
  });
@@ -1145,7 +1345,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  // elapsed time in this invocation informs the next admission. The existing
  // per-I/O guard and verification/recapture rules still govern every group.
  const maxOptionalGroups=12,baseReserve=90000,ioReserve=35000;
- const pending=r=>r.missingSources>0||r.revalidationDue>0;
+ const pending=r=>r.missingSources>0||r.revalidationDue>0||r.retirementPending===true;
  let deferredByBudget=false,failureCode=null,failureStage=null,peakGroupMs=0,resumeReason=null;
  for(let i=0;i<maxOptionalGroups&&pending(last);i++){
   const limit=last.missingSources>0?2:0;
@@ -1156,10 +1356,11 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
    peakGroupMs=Math.max(peakGroupMs,Math.max(0,io.now()-start));
    groups++;sourceReuseTotal+=next.sourceReadsReused;externalReuseTotal+=next.reusedExternalObjects;
    const progress=next.missingSources<last.missingSources||next.newVerifiedReceipts>0||
-    (next.missingSources===last.missingSources&&next.revalidationDue<last.revalidationDue);
+    (next.missingSources===last.missingSources&&next.revalidationDue<last.revalidationDue)||
+    next.retirementAdvanced===true||next.retirementScanAdvanced===true||(last.retirementPending===true&&next.retirementPending===false);
    last=next;
    if(!progress&&pending(last)){
-    deferredByBudget=!!last.priorProofDeferred;
+    deferredByBudget=!!last.priorProofDeferred||last.retirementDeferred===true;
     resumeReason=deferredByBudget?'TIME_BUDGET':'NO_PROGRESS';break;
    }
   }catch(err){
