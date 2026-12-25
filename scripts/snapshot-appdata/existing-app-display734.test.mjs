@@ -189,3 +189,30 @@ test('existing PWA transaction edit routes to fixed owner editor, never changes 
  const c=vm.createContext({_ownerTradeManaged734_:()=>true,$el:()=>({style:{}}),get rawTrades(){localChanges++;throw Error('LOCAL_MUTATION');}});
  vm.runInContext(trade.slice(a,b),c);c.saveTrade();assert.equal(localChanges,0);
 });
+
+test('same financial generation refreshes independent dividend receipts; stale failure preserves rows and no originals write',()=>{
+ const hash=s=>fixtureHash(s),date='2026-12-22',gen=22;
+ const base={schema:1,scope:'CONFIRMED_STORED_DISPLAY_ONLY',date,generation:gen,latest:{date,count:1},accountRows:[{code:'000001'}],positions:[],history:[],trades:[],dividends:[]};
+ const body=JSON.stringify(base);let values=[['PORTFOLIO734_DISPLAY_ONLY',gen,hash(body),1,date],['v1:'+body]],writes=0,reads=0;
+ let signal={scope:'PER_SHARE_DISTRIBUTION_ONLY',available:true,actualCashAvailable:false,rows:[{code:'000001',name:'fixture',recordDate:'2026-12-01',payDate:'2026-12-24',perShareKrw:100,source:'SEIBRO'}]},drift=false,inspectCalls=0;
+ const pre={pending:false,snapshotGeneration:gen},cfg={epoch:'e',projectId:'fixture'};
+ const ctx=vm.createContext({_confirmedInputCanonical_:JSON.stringify,PropertiesService:{getScriptProperties:()=>({getProperty:()=> 'private-display-copy'})},
+ _confirmedInstalledPorts_:()=>({cfg,operatingIo:{withExecutionLease:fn=>fn(),readOwnerCredential:()=> 'fixture',readDividendHistory(){reads++;if(signal===null)throw Error('unavailable');return signal;}},ownerIo:{readOwnerControl:()=>({ownerVerified:true,routeActive:true,legacyExcluded:true,epoch:cfg.epoch,projectId:cfg.projectId})}}),
+ _openConfirmedPortfolioGasRuntime_:()=>({inspect:()=>drift&&++inspectCalls>1?{...pre,snapshotGeneration:gen+1}:pre,readForExistingAppDisplay734:()=>{throw Error('UNEXPECTED_FINANCIAL_RECALCULATION');}}),
+ Drive:{Files:{get:()=>({mimeType:'application/vnd.google-apps.spreadsheet',ownedByMe:true,trashed:false,permissions:[{type:'user',role:'owner'}]})}},
+ Sheets:{Spreadsheets:{Values:{get:(id,r)=>{assert.equal(id,'private-display-copy');return {values:r==='Display!A1:E1'?[values[0]]:values};}},get:()=>({sheets:[{properties:{title:'Display',sheetId:1}}]}),batchUpdate:(req,id)=>{assert.equal(id,'private-display-copy');writes++;values=req.requests[0].updateCells.rows.map(row=>row.values.map(cell=>cell.userEnteredValue.stringValue??cell.userEnteredValue.numberValue));}}}
+ });
+ vm.runInContext(load('./existing-app-display-owner734.gs.txt'),ctx);ctx._operatingDisplayHash734_=hash;ctx._ownerReadCloseDisplayOverlay734_=()=>null;
+ const read=()=>JSON.parse(values.slice(1).map(r=>r[0].slice(3)).join(''));
+ assert.equal(ctx._ownerRefreshExistingAppDisplay734_().outcome,'DISPLAY_COPY_VERIFIED');
+ assert.equal(read().dividends.length,1);assert.equal(read().dividendReadStatus,'VERIFIED');assert.equal(writes,1);
+ assert.equal(ctx._ownerRefreshExistingAppDisplay734_().outcome,'DISPLAY_COPY_UNCHANGED');assert.equal(writes,1);assert.equal(reads,2);
+ signal={...signal,rows:[{...signal.rows[0],perShareKrw:120}]};
+ assert.equal(ctx._ownerRefreshExistingAppDisplay734_().outcome,'DISPLAY_COPY_VERIFIED');assert.equal(read().dividends[0].perShareKrw,120);assert.equal(writes,2);
+ signal=null;assert.equal(ctx._ownerRefreshExistingAppDisplay734_().outcome,'DISPLAY_COPY_VERIFIED');assert.equal(read().dividendReadStatus,'STALE');assert.equal(read().dividends[0].perShareKrw,120);assert.equal(writes,3);
+ assert.equal(ctx._ownerRefreshExistingAppDisplay734_().outcome,'DISPLAY_COPY_UNCHANGED');assert.equal(writes,3);
+ signal={scope:'PER_SHARE_DISTRIBUTION_ONLY',available:true,actualCashAvailable:false,rows:[]};drift=true;inspectCalls=0;
+ assert.throws(()=>ctx._ownerRefreshExistingAppDisplay734_(),/DISPLAY_COPY_PENDING/);assert.equal(writes,3);assert.equal(read().dividends.length,1);
+ drift=false;assert.equal(ctx._ownerRefreshExistingAppDisplay734_().outcome,'DISPLAY_COPY_VERIFIED');assert.equal(read().dividends.length,0);assert.equal(read().dividendReadStatus,'VERIFIED');assert.equal(writes,4);
+ const {dividends,dividendReadStatus,...unchanged}=read();const {dividends:old,...oldBase}=base;assert.deepEqual(unchanged,oldBase);
+});

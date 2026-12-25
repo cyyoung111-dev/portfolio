@@ -147,6 +147,13 @@ function _ownerRefreshExistingAppDisplay734_(){
   const runtime=_openConfirmedPortfolioGasRuntime_(p.cfg);
   const pre=runtime.inspect(),existing=Sheets.Spreadsheets.Values.get(fileId,'Display!A1:E1').values?.[0]||[];
   if(pre.pending!==false)throw Error('DISPLAY_COPY_PENDING');
+  // Dividend disclosures change independently of a financial snapshot. Read
+  // the verified owner lane in the existing lease, never revalue or publish originals.
+  const dividendReadSupported=typeof p.operatingIo.readDividendHistory==='function';
+  let dividend=null;
+  if(dividendReadSupported)try{dividend=p.operatingIo.readDividendHistory();}catch(_){}
+  const dividendVerified=dividend?.scope==='PER_SHARE_DISTRIBUTION_ONLY'&&dividend.available===true&&
+   dividend.actualCashAvailable===false&&Array.isArray(dividend.rows);
   let view=null;
   const n=Number(existing[3]),sameGeneration=existing[0]==='PORTFOLIO734_DISPLAY_ONLY'&&Number(existing[1])===pre.snapshotGeneration&&
    /^[a-f0-9]{64}$/.test(String(existing[2]))&&Number.isSafeInteger(n)&&n>0&&n<=120;
@@ -160,9 +167,16 @@ function _ownerRefreshExistingAppDisplay734_(){
    view=JSON.parse(text);
    if(view.scope!=='CONFIRMED_STORED_DISPLAY_ONLY'||view.schema!==1||view.generation!==pre.snapshotGeneration||view.date!==existing[4])throw Error('DISPLAY_COPY_BINDING');
   }else{
-   const dividend=typeof p.operatingIo.readDividendHistory==='function'?p.operatingIo.readDividendHistory():null;
-   view=runtime.readForExistingAppDisplay734(auth,dividend?.scope==='PER_SHARE_DISTRIBUTION_ONLY'&&dividend.available===true?dividend.rows:[]);
+   view=runtime.readForExistingAppDisplay734(auth,dividendVerified?dividend.rows:[]);
   }
+  if(!Array.isArray(view.dividends))throw Error('DISPLAY_COPY_BINDING');
+  const priorDividends=view.dividends;
+  // Failure or unavailable source must not erase already verified rows from a
+  // same-generation private display. Freshness is separate from cash receipt.
+  const nextDividends=dividendVerified?dividend.rows:priorDividends;
+  const nextDividendStatus=dividendVerified?'VERIFIED':priorDividends.length?'STALE':'UNAVAILABLE';
+  const dividendChanged=dividendReadSupported&&(JSON.stringify(priorDividends)!==JSON.stringify(nextDividends)||
+   view.dividendReadStatus!==nextDividendStatus);
   let overlay=null;try{overlay=_ownerReadCloseDisplayOverlay734_(p,pre,view.date);}catch(_){/* verified saved evaluation remains available */}
   // Master sync follows verified display capture, and may be retried on
   // an unchanged refresh. A held NH link must never invalidate saved display.
@@ -170,8 +184,9 @@ function _ownerRefreshExistingAppDisplay734_(){
    let nh=null;try{if(typeof _ownerSyncNhDisplayMasterGas734_==='function')nh=_ownerSyncNhDisplayMasterGas734_(p,pre,view);}catch(_){}
    return nh?{...result,nhMaster:nh}:result;
   };
-  if(sameGeneration&&JSON.stringify(view.closeOverlay??null)===JSON.stringify(overlay))return resultWithNh({outcome:'DISPLAY_COPY_UNCHANGED',date:view.date});
+  if(sameGeneration&&!dividendChanged&&JSON.stringify(view.closeOverlay??null)===JSON.stringify(overlay))return resultWithNh({outcome:'DISPLAY_COPY_UNCHANGED',date:view.date});
   view={...view};delete view.closeOverlay;if(overlay)view.closeOverlay=overlay;
+  if(dividendReadSupported){view.dividends=nextDividends;view.dividendReadStatus=nextDividendStatus;}
   if(_confirmedInputCanonical_(runtime.inspect())!==_confirmedInputCanonical_(pre))throw Error('DISPLAY_COPY_PENDING');
   const body=JSON.stringify(view),sha=_operatingDisplayHash734_(body),prefix='v1:';
   // Only the explicitly configured private display sheet, never a financial source or backup.
