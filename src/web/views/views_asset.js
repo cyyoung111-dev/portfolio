@@ -6,6 +6,7 @@
 // 스케줄/차트 로직은 views_asset_schedule.js 로 분리
 
 function renderAssetView(area) {
+  if(typeof _renderOperatingAsset734_==='function'&&_renderOperatingAsset734_(area))return;
   // ─ 부동산 데이터 ─
   const val    = REAL_ESTATE.currentValue || 0;
   const pur    = REAL_ESTATE.purchasePrice || 0;

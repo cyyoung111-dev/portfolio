@@ -139,6 +139,7 @@ async function loadHistoryChart(retryAttempt = 0) {
     );
     const historyStartedAt = performance.now();
     const stored=typeof _operatingHistory734==='function'&&_operatingHistory734(fromStr);
+    if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()&&!Array.isArray(stored)){_setHistoryStatus(statusEl,'empty_data');if(coverageEl)coverageEl.textContent='검증된 운영 손익 자료 미확인 · 기존 로컬 원장으로 대체하지 않습니다.';return;}
     const data = stored?{status:'ok',sourceMode:'CONFIRMED_STORED_DISPLAY',snapshots:stored}:await _historyRequestJson('getHistorySource', { from: fromStr }, { timeoutMs: 45000, retry: 1, delayMs: 350, preserveError: true });
     const getHistoryMs = performance.now() - historyStartedAt;
     if (requestId !== __histState.loadRequestId) return;

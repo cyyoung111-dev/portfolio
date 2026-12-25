@@ -11,7 +11,8 @@ export const COMBINED_PINS=Object.freeze({
  baseline:RECEIPT_RELEASE_PIN.rollbackBlob,
  price:'24fc3c83190fc3036bf881b2fb22eaba175d2b9a',
  receipt:RECEIPT_RELEASE_PIN.candidateBlob,
- receiptWeb:'09211693a4b58b73b8ebc36820842b1bff7560e1',
+ receiptWeb:'51281025dcffcca364223d36d9878e2315ed63c8',
+ receiptWebProtectedTail:'42f7f5ddc46d2f73964ad823f7bc7061e66a03f8',
 });
 const POST='function doPost(e) {',GET='function doGet(e) {',DISPATCH='function _dispatchPortfolioPost_(params) {';
 const MARKER="  if (!_issue507GateInside_) {\n    if (params.action === 'getNhAuthStatusProxy'";
@@ -99,6 +100,8 @@ export function mergePcMobileReadCandidates(base,price,receipt) {
 }
 export function composePcReceiptWebCombinedReview(source=fs.readFileSync('src/web/views/views_history.js','utf8')) {
   assert.equal(gitBlob(source),COMBINED_PINS.receiptWeb,'receipt browser baseline drift');
+  // The read-only chart revision does not modify the previously reviewed receipt tail.
+  assert.equal(gitBlob(source.slice(source.indexOf('async function diagnosePortfolioReceiptsReadOnly() {'))),COMBINED_PINS.receiptWebProtectedTail,'receipt diagnostics protected tail changed');
   const before=region(source,'async function diagnosePortfolioReceiptsReadOnly() {','let _pcFailedTradeReceiptRepairBusy=');
   let part=once(before,
     "      && typeof r.id === 'string' && r.id.length > 0 && r.params",

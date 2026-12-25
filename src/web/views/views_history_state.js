@@ -75,14 +75,16 @@ function _getHistorySnapshotGap(latestDate) {
   const kstNow = typeof _kstNow === 'function' ? _kstNow() : new Date();
   const kstMinutes = kstNow.getUTCHours() * 60 + kstNow.getUTCMinutes();
   const pendingToday = kstMinutes < 19 * 60 + 15; // 19:00 GAS integrated close (not 16:30 briefing)
-  let days=0,unknownDates=0,firstMissingDate='';
+  const verifiedPending=typeof _operatingVerifiedPendingDate734_==='function'?_operatingVerifiedPendingDate734_():null;
+  let days=0,unknownDates=0,firstMissingDate='',pendingDate=null;
   for(let ms=latestMs+86400000;ms<=todayMs;ms+=86400000) {
     const date=new Date(ms).toISOString().slice(0,10);
     const session=_historyKrxSessionStatus(date);
     if(session==='UNKNOWN') { unknownDates++; continue; }
+    if(session==='OPEN'&&date===verifiedPending){pendingDate=date;continue;}
     if(session==='OPEN' && !(date===today && pendingToday)) {days++;if(!firstMissingDate)firstMissingDate=date;}
   }
-  return {days,unknownDates,latest,today,firstMissingDate,
+  return {days,unknownDates,latest,today,firstMissingDate,...(pendingDate?{verifiedPendingDate:pendingDate}:{}),
     isTodayPending:pendingToday&&_historyKrxSessionStatus(today)==='OPEN'};
 }
 function _historySnapshotGapHtml(gap) {
@@ -94,6 +96,7 @@ function _historySnapshotGapHtml(gap) {
   }else if(gap.isTodayPending){
     message+=' · <span style="color:var(--muted)">오늘 19시 통합 마감 대기 중</span>';
   }
+  if(gap.verifiedPendingDate)message+=' · <span style="color:var(--muted)">'+_escapeHtml(gap.verifiedPendingDate)+' 잠정 평가 · 확정 원천 대기</span>';
   if(gap.unknownDates)message+=' · <span style="color:var(--amber)">거래일 달력 확인 필요</span>';
   return message;
 }

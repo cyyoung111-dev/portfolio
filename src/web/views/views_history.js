@@ -97,10 +97,12 @@ function _drawHistoryChart(wrap, snapshots, _mode, benchmarkOpt) {
   });
 
   // 거래별 순현금흐름을 제거한 기간수익률을 연결해 추가 매수·매도를 성과로 오인하지 않습니다.
-  const portfolioMddPoints = _buildCashflowAdjustedReturnIndex(
+  const cashflowSource=typeof _operatingCashflowSource734_==='function'?_operatingCashflowSource734_():undefined;
+  const cashflowReady=cashflowSource!==null;
+  const portfolioMddPoints = cashflowReady?_buildCashflowAdjustedReturnIndex(
     (Array.isArray(benchmarkOpt?.portfolioSnapshots) ? benchmarkOpt.portfolioSnapshots : snapshots).filter(_isVerifiedHistoryPoint),
-    typeof rawTrades !== 'undefined' ? rawTrades : []
-  );
+    cashflowSource===undefined?(typeof rawTrades!=='undefined'?rawTrades:[]):cashflowSource
+  ):[];
   const portfolioMdd = _calcHistoryMdd(portfolioMddPoints, 'returnIndex');
   const portfolioFirst = portfolioMddPoints[0]?.returnIndex || 0;
   const portfolioLast = portfolioMddPoints[portfolioMddPoints.length - 1]?.returnIndex || 0;
@@ -343,10 +345,10 @@ function _drawHistoryChart(wrap, snapshots, _mode, benchmarkOpt) {
       <!-- 지수 범례는 그래프 하단의 반응형 칩에서 표시합니다. -->
     </svg>
     <div class="hist-legend-list" aria-label="선택한 비교지수 수익률">
-      <span class="hist-legend-chip" title="현금흐름 반영 MDD 구간: ${_escapeHtml(portfolioMdd.troughDate ? `${portfolioMdd.peakDate || '-'} → ${portfolioMdd.troughDate}` : '선택 기간 내 하락 없음')}">
+      <span class="hist-legend-chip" title="현금흐름 반영 MDD 구간: ${_escapeHtml(portfolioMdd.troughDate ? `${portfolioMdd.peakDate || '-'} → ${portfolioMdd.troughDate}` : (cashflowReady?'선택 기간 내 하락 없음':'거래 원천 미확인'))}">
         <span class="hist-legend-mark hist-legend-mark-portfolio" style="--hist-accent:${pnlColor}"></span>
         <span class="hist-legend-label">원화 평가손익</span>
-        <strong style="color:${portfolioDeltaColor}">${portfolioDelta >= 0 ? '+' : ''}${portfolioDelta.toFixed(1)}%</strong>
+        <strong style="color:${portfolioDeltaColor}">${cashflowReady?(portfolioDelta >= 0 ? '+' : '')+portfolioDelta.toFixed(1)+'%':'미확인'}</strong>
       </span>
       ${hasBench ? benchLines.map(line => {
         const last = line.pts[line.pts.length - 1];
@@ -368,13 +370,13 @@ function _drawHistoryChart(wrap, snapshots, _mode, benchmarkOpt) {
       </div>
       <div class="hist-kpi-card" title="매수·매도 순현금흐름을 제외한 기간수익률">
         <div class="hist-kpi-label">나의 손익 변화 <span title="매수·매도 순현금흐름을 제외한 기간수익률">ⓘ</span></div>
-        <strong class="hist-kpi-number" style="color:${portfolioDeltaColor}">${portfolioDelta >= 0 ? '+' : ''}${portfolioDelta.toFixed(1)}%</strong>
+        <strong class="hist-kpi-number" style="color:${portfolioDeltaColor}">${cashflowReady?(portfolioDelta >= 0 ? '+' : '')+portfolioDelta.toFixed(1)+'%':'미확인'}</strong>
         <div class="hist-kpi-caption">현금흐름 보정 기간수익률</div>
       </div>
       <div class="hist-mdd-key-card" title="현금흐름을 보정한 일별 수익률 지수의 고점 대비 최대 하락률">
-        <div class="hist-mdd-head"><span class="hist-kpi-label">최대 낙폭 · MDD</span><strong class="hist-mdd-value">${portfolioMdd.pct.toFixed(1)}%</strong><span class="hist-mdd-loss">고점 대비 감소액(환산) <strong>${portfolioMddEquivalentLoss === null ? "산출 불가" : "-" + _fmtKrw(portfolioMddEquivalentLoss)}</strong></span></div>
+        <div class="hist-mdd-head"><span class="hist-kpi-label">최대 낙폭 · MDD</span><strong class="hist-mdd-value">${cashflowReady?portfolioMdd.pct.toFixed(1)+'%':'미확인'}</strong><span class="hist-mdd-loss">고점 대비 감소액(환산) <strong>${portfolioMddEquivalentLoss === null ? "산출 불가" : "-" + _fmtKrw(portfolioMddEquivalentLoss)}</strong></span></div>
         <div class="hist-mdd-when">
-          <strong>최대 낙폭일 ${portfolioMdd.troughDate ? _fmtHistDateCompact(portfolioMdd.troughDate) : '하락 없음'}</strong>
+          <strong>최대 낙폭일 ${portfolioMdd.troughDate ? _fmtHistDateCompact(portfolioMdd.troughDate) : (cashflowReady?'하락 없음':'산출 보류')}</strong>
           <span class="hist-mdd-trough-eval">매입원가 <strong>${Number.isFinite(portfolioMddTroughCost) ? _fmtKrw(portfolioMddTroughCost) : '-'}</strong></span><span class="hist-mdd-trough-eval">평가금액 <strong>${Number.isFinite(portfolioMddTroughEval) ? _fmtKrw(portfolioMddTroughEval) : '-'}</strong></span>
         </div>
         <details class="hist-mdd-more">
@@ -493,9 +495,10 @@ function _buildHistoryDiagnostics(snapshots) {
     const departure = Math.abs(value(cur) - value(prev));
     const recovery = Math.abs(value(next) - value(prev));
     const costMovement = Math.max(Math.abs(cost(cur) - cost(prev)), Math.abs(cost(next) - cost(cur)));
-    const trades = (typeof rawTrades === 'undefined' ? [] : rawTrades).filter(trade => {
+    const source=typeof _operatingCashflowSource734_==='function'?_operatingCashflowSource734_():undefined;
+    const trades = (source===undefined?(typeof rawTrades==='undefined'?[]:rawTrades):source||[]).filter(trade => {
       const date = _normalizeHistDate(trade.date || trade.tradeDate || '');
-      return date >= prev.date && date <= next.date && /^(BUY|SELL|매수|매도)$/i.test(String(trade.type || trade.side || ''));
+      return date >= prev.date && date <= next.date && /^(BUY|SELL|매수|매도)$/i.test(String(trade.tradeType || trade.type || trade.side || ''));
     });
     const tradeAmount = trades.reduce((sum, trade) => sum + Math.abs(Number(trade.amount || trade.total || (Number(trade.qty) * Number(trade.price)) || 0)), 0);
     const countPrev = Number(prev.itemCount || prev.holdingCount || prev.count || 0);
