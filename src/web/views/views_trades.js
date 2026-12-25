@@ -365,6 +365,7 @@ function _buildTradesTableHTML(list) {
 // ─────────────────────────────────────────────────────────────
 
 function renderTradesView(area) {
+  if(typeof _renderOperatingTrades734_==='function'&&_renderOperatingTrades734_(area,false))return;
   const list     = _getFilteredTrades();
   const acctList = getAcctList();
 

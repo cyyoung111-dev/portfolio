@@ -110,6 +110,7 @@ function _tgBuildGroup(name, acctFilter) {
 }
 
 function renderTradeGroupView(area) {
+  if(typeof _renderOperatingTrades734_==='function'&&_renderOperatingTrades734_(area,true))return;
   const saleContext = typeof _buildTradeRealizedContext === 'function' ? _buildTradeRealizedContext(rawTrades) : null;
   const sourceTrades = _tgFilter.acct ? rawTrades.filter(t => t.acct === _tgFilter.acct) : rawTrades;
   const nameList = [...new Set(sourceTrades.map(t => t.name).filter(Boolean))].sort((a,b) => a.localeCompare(b,'ko'));

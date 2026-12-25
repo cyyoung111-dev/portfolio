@@ -190,6 +190,42 @@ try {
    close.querySelector('.source-close-overview734 summary').click();if(close.querySelector('.source-close-overview734').open)throw Error('Cannot collapse provisional details');
    sourcePanel.querySelector('summary').click();if(!sourcePanel.open||!sourcePanel.textContent.includes('원/달러 환율'))throw Error('Source disclosure inaccessible');
    sourcePanel.querySelector('summary').click();
+
+   // Regression: operating route must display verified server trades in both
+   // real render entry points, not the unrelated mutable local fixture ledger.
+   const tradeArea=document.getElementById('view-area'),priorLocal=JSON.stringify(rawTrades);
+   const serverTrade=(date,tradeType,acct,name,code,qty,price,ratio='')=>({date,tradeType,acct,name,code,qty,price,ratio});
+   const serverTrades=[serverTrade('2026-12-19','buy','ISA','서버 ETF','005930',2,100),
+    serverTrade('2026-12-20','sell','ISA','서버 ETF','005930',1,120),
+    serverTrade('2026-12-20','sell','ISA','서버 ETF','005930',1,120),
+    serverTrade('2026-12-21','split','일반','서버 주식','000660',2,'',2)];
+   _operatingDisplay734={target:GSHEET_API_URL,connection:getGsheetConnectionGeneration(),payload:{...display,generation:14,trades:serverTrades}};
+   renderTradesView(tradeArea);
+   if(tradeArea.querySelectorAll('[data-operating-trade-row734]').length!==4||
+      !tradeArea.textContent.includes('전체 4건')||!tradeArea.textContent.includes('분할')||
+      tradeArea.querySelector('[data-trade-action],#sync-btn-trades,input[type=checkbox]'))
+     throw Error('Operating trade list missing, duplicate collapsed, or mutable controls exposed');
+   const tradeSearch=tradeArea.querySelector('[data-operating-trade-filter734=query]');
+   tradeSearch.value='005930';tradeSearch.dispatchEvent(new Event('input',{bubbles:true}));
+   if(tradeArea.querySelectorAll('[data-operating-trade-row734]').length!==3||document.activeElement===null)
+     throw Error('Operating trade code filter incorrect');
+   const tradeAcct=tradeArea.querySelector('[data-operating-trade-filter734=account]');
+   tradeAcct.value='일반';tradeAcct.dispatchEvent(new Event('change',{bubbles:true}));
+   if(tradeArea.querySelectorAll('[data-operating-trade-row734]').length!==0||!tradeArea.textContent.includes('검색 결과가 없습니다'))throw Error('Operating trade account filter');
+   renderTradeGroupView(tradeArea);
+   if(tradeArea.querySelectorAll('[data-operating-trade-group734]').length!==2||
+      tradeArea.querySelectorAll('[data-operating-trade-row734]').length!==4||
+      tradeArea.querySelector('[data-tg-action]'))throw Error('Operating grouped trade list incorrect or editable');
+   const details=tradeArea.querySelector('[data-operating-trade-group734]');
+   details.querySelector('summary').click();if(!details.open)throw Error('Operating grouped trade details do not open');
+   _operatingDisplay734={..._operatingDisplay734,connection:getGsheetConnectionGeneration()+1};
+   renderTradesView(tradeArea);
+   if(!tradeArea.textContent.includes('조회 자료가 아직 없습니다')||tradeArea.querySelector('[data-operating-trade-row734]')||JSON.stringify(rawTrades)!==priorLocal)
+     throw Error('Operating connection mismatch must not expose stale or local trade rows');
+   _operatingDisplay734={target:GSHEET_API_URL,connection:getGsheetConnectionGeneration(),payload:{...display,generation:14,trades:[{...serverTrades[0],date:'2026-12-30'}]}};
+   renderTradeGroupView(tradeArea);
+   if(!tradeArea.textContent.includes('검증 실패')||tradeArea.querySelector('[data-operating-trade-row734]'))throw Error('Operating future transaction not rejected');
+   _operatingTradeFilters734.trades.query='';_operatingTradeFilters734.trades.account='';
    GSHEET_API_URL=priorUrl;_operatingDisplay734=priorDisplay;rows=priorRows;document.getElementById('quickDateInput').value=priorDate;renderSummary();
    owner.remove();close.remove();sourcePanel.remove();
    const summary=['s-total','s-pnl'].map(id=>document.getElementById(id).textContent.trim());
