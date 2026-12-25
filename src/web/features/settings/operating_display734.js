@@ -92,7 +92,8 @@ function _acceptOperatingDisplay734(p,target,connection){
  // Invalidate quote only when the authenticated connection, generation or capability changes.
  if(!_operatingDisplay734||_operatingDisplay734.target!==target||_operatingDisplay734.connection!==connection||_operatingDisplay734.payload.generation!==p.generation||p.liveReady!==true)_clearOperatingLiveQuote734();
  _operatingTradeStale734=false;
- _operatingDisplay734={target,connection,payload:p};
+ _operatingDisplay734={target,connection,payload:p};_operatingReadRevision734++;
+ if(typeof requestGsheetActionJson==='function')void _refreshOperatingAux734_();
  refreshAll({preserveTabBar:true});
  _setOperatingDisplayLabels734();
  _renderOwnerTradeLink734_();
@@ -125,7 +126,7 @@ async function _refreshOperatingDisplay734({manual=false}={}){
    return true;
   }catch(_){
    if(target===String(GSHEET_API_URL||'').trim()&&connection===getGsheetConnectionGeneration()&&before?.target===target&&before.connection===connection){
-    _operatingTradeStale734=true;
+    _operatingTradeStale734=true;_operatingReadRevision734++;
     _setOperatingSummaryBadge734_(before.payload,_operatingProvisionalSummary734_(),true);
     setStatusLabel('⚠️ 최신 평가 재조회 실패 · 이전 확인값 표시 · 다시 조회하세요','warn');
     return true; // retain only the previously verified display; never overlay a legacy quote.
@@ -158,6 +159,8 @@ function _setOperatingDisplayLabels734(){
  const full=$el('quickFetchBtn'),live=$el('quickPriceBtn');
  const set=(el,label,title)=>{if(!el)return;const span=el.querySelector('span');if(span)span.textContent=label;else el.setAttribute('aria-label',label);el.title=title;el.setAttribute('aria-label',label);};
  set(full,'저장 평가 조회','검증된 마지막 금융 저장 평가를 다시 읽습니다. 저장/발행하지 않습니다.');
+ set($el('btn-export-data'),'조회 보고서','복원용 백업이 아닌 인증 조회 자료입니다.');
+ for(const id of ['btn-trigger-import','btn-open-reset-dialog']){const b=$el(id);if(b){b.disabled=true;b.dataset.operatingHeld734='1';b.title='조회 전용 앱에서는 금융 원장 복원·초기화를 사용하지 않습니다.';}}
  set(live,'현재가 조회','당일 검증 국내 종가 우선, 나머지는 NH 시세 확인. 연결 미완료 시 저장 평가 유지.');
 }
 function _nhQuoteMarketDate734(q){
@@ -387,7 +390,7 @@ function _operatingTradeModel734_(){
   latest:rows[0]?.date||null,stale:_operatingTradeStale734};
 }
 function _operatingTradeType734_(kind){
- return ({buy:'매수',sell:'매도',split:'분할',merge:'병합'})[kind]||String(kind||'기타');
+ return ({buy:'매수',sell:'매도',split:'분할',merge:'병합',reverse_split:'병합'})[kind]||String(kind||'기타');
 }
 function _operatingTradeNumber734_(n){
  if(n===null||n===undefined||n===''||(typeof n!=='number'&&typeof n!=='string')||
@@ -479,4 +482,184 @@ function _renderOperatingTrades734_(area,grouped=false){
   });
  }
  return true;
+}
+
+// Common verified read context for all managed views. The projection is never
+// written into the mutable legacy portfolio stores. Unknown is not zero.
+let _operatingReadRevision734=0, _operatingAux734=null, _operatingAuxFlight734=null;
+function _operatingManaged734_(){return !!_operatingProjectionRoute734(String(typeof GSHEET_API_URL==='undefined'?'':GSHEET_API_URL||'').trim());}
+function _operatingReadContext734_(){
+ if(!_operatingManaged734_())return null;
+ const target=String(GSHEET_API_URL||'').trim(),connection=getGsheetConnectionGeneration(),d=_operatingDisplay734;
+ const aux=_operatingAux734?.target===target&&_operatingAux734.connection===connection?_operatingAux734:null;
+ if(!d||d.target!==target||d.connection!==connection||!d.payload)return {state:'unavailable',aux};
+ const m=_operatingTradeModel734_(),p=d.payload;
+ if(m?.state!=='verified'||!Array.isArray(p.accountRows))return {state:'invalid',aux};
+ const validDay=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const validDividend=x=>x&&typeof x.code==='string'&&x.code&&typeof x.name==='string'&&x.name&&
+  validDay(x.recordDate)&&validDay(x.payDate)&&x.payDate>=x.recordDate&&typeof x.perShareKrw==='number'&&Number.isFinite(x.perShareKrw)&&x.perShareKrw>0&&typeof x.source==='string';
+ const dividendValid=Array.isArray(p.dividends)&&p.dividends.every(validDividend)&&new Set(p.dividends.map(x=>JSON.stringify([x.code,x.recordDate,x.payDate,x.source]))).size===p.dividends.length;
+ const dividends=dividendValid?p.dividends.slice().sort((a,b)=>b.payDate.localeCompare(a.payDate)||a.code.localeCompare(b.code)):null;
+ const cashflowReady=m.rows.length>0&&m.rows.every(t=>['buy','sell'].includes(t.tradeType)?
+  _operatingTradeNumber734_(t.qty)>0&&_operatingTradeNumber734_(t.price)>0:
+  ['split','merge','reverse_split'].includes(t.tradeType)&&(_operatingTradeNumber734_(t.fractionalCash)??0)===0&&_operatingTradeNumber734_(t.ratio)>0);
+ const accounts=[...new Set(p.accountRows.map(x=>x.account).concat(m.rows.map(x=>x.acct)))].sort((a,b)=>a.localeCompare(b,'ko'));
+ const master=new Map();for(const t of m.rows)if(t.code&&!master.has(t.code))master.set(t.code,{code:t.code,name:t.name,type:t.assetType||'',held:false});
+ for(const a of p.accountRows)master.set(a.code,{code:a.code,name:a.name,type:a.type||'',sector:a.sector||'',held:true});
+ return {state:'verified',date:p.date,generation:p.generation,stale:m.stale,accounts,master:[...master.values()],
+  latest:p.latest,accountRows:p.accountRows,trades:m.rows,dividends,history:Array.isArray(p.history)?p.history:null,
+  closeOverlay:p.closeOverlay??null,cashflowTrades:cashflowReady?m.rows:null,aux};
+}
+function _operatingCashflowSource734_(){
+ const c=_operatingReadContext734_();
+ return c===null?undefined:c.state==='verified'?c.cashflowTrades:null;
+}
+function _operatingVerifiedPendingDate734_(){
+ const c=_operatingReadContext734_(),v=c?.closeOverlay?.provisional;
+ try{return c?.state==='verified'&&v&&v.date>c.date&&_validateProvisionalClose734_(v,c.closeOverlay.date)?v.date:null;}catch(_){return null;}
+}
+function _operatingNumber734_(n){const x=_operatingTradeNumber734_(n);return x!==null&&x>=0?x:null;}
+function _operatingAuxFromSettings734_(s){
+ if(!s||typeof s!=='object')return {state:'unavailable',property:null,loan:null,schedule:null,taxTypes:null};
+ const r=s.REAL_ESTATE,l=s.LOAN,propertyValue=_operatingNumber734_(r?.currentValue),loanBalance=_operatingNumber734_(l?.balance),original=_operatingNumber734_(l?.originalAmt);
+ // A default zero is never proof of a debt-free household or no property.
+ const property=propertyValue>0?{value:propertyValue,name:String(r.name||'보유 부동산'),purchasePrice:_operatingNumber734_(r.purchasePrice)}:null;
+ const loan=loanBalance>0||(loanBalance===0&&original>0&&_operatingNumber734_(l.remainingMonths)===0)?
+  {balance:loanBalance,originalAmt:original,annualRate:_operatingNumber734_(l.annualRate),remainingMonths:_operatingNumber734_(l.remainingMonths)}:null;
+ const schedule=Array.isArray(s.LOAN_SCHEDULE)&&s.LOAN_SCHEDULE.length>0&&s.LOAN_SCHEDULE.every(x=>x&&typeof x.date==='string'&&/^\d{4}-\d{2}$/.test(x.date)&&['balance','principal','interest'].every(k=>_operatingNumber734_(x[k])!==null))&&
+  new Set(s.LOAN_SCHEDULE.map(x=>x.date)).size===s.LOAN_SCHEDULE.length?s.LOAN_SCHEDULE.map(x=>({date:x.date,balance:Number(x.balance),principal:Number(x.principal),interest:Number(x.interest)})).sort((a,b)=>a.date.localeCompare(b.date)):null;
+ const classify=x=>{const k=String(x||'').trim().toUpperCase();return ({'일반':'일반',NORMAL:'일반',GENERAL:'일반',ISA:'ISA','연금':'연금저축','연금저축':'연금저축',PENSION:'연금저축',PENSION_SAVINGS:'연금저축',IRP:'IRP'})[k]||null;};
+ const taxTypes=Object.create(null),conflicts=new Set(),put=(name,t)=>{const k=classify(t);if(typeof name!=='string'||!name||!k)return;if(taxTypes[name]&&taxTypes[name]!==k)conflicts.add(name);else taxTypes[name]=k;};
+ if(s.ACCT_TAX_TYPES&&typeof s.ACCT_TAX_TYPES==='object'&&!Array.isArray(s.ACCT_TAX_TYPES))Object.entries(s.ACCT_TAX_TYPES).forEach(([n,t])=>put(n,t));
+ if(Array.isArray(s.ACCOUNTS_MASTER))s.ACCOUNTS_MASTER.forEach(x=>put(x?.displayName,x?.taxType));
+ conflicts.forEach(n=>delete taxTypes[n]);
+ return {state:property&&loan?'verified':property||loan?'partial':'unavailable',property,loan,schedule,taxTypes:Object.keys(taxTypes).length?taxTypes:null};
+}
+async function _refreshOperatingAux734_(manual=false){
+ if(!_operatingManaged734_()||typeof requestGsheetActionJson!=='function'||typeof getGsheetConnectionGeneration!=='function')return false;
+ const target=String(GSHEET_API_URL||'').trim(),connection=getGsheetConnectionGeneration();
+ if(_operatingAuxFlight734?.target===target&&_operatingAuxFlight734.connection===connection)return _operatingAuxFlight734.run;
+ if(!manual&&_operatingAux734?.target===target&&_operatingAux734.connection===connection)return _operatingAux734.state!=='unavailable';
+ const run=(async()=>{
+  let result;
+  try{
+   // This is the existing approved read action, NOT loadRealEstateSettings:
+   // the latter may persist a recomputed loan balance during restoration.
+   const r=await requestGsheetActionJson('getSettings',{}, {targetUrl:target,timeoutMs:10000,retry:0,preserveError:true});
+   result=r?.status==='ok'?_operatingAuxFromSettings734_(r.settings):_operatingAuxFromSettings734_(null);
+   if((!result.property||!result.loan)&&target===String(GSHEET_API_URL||'').trim()&&connection===getGsheetConnectionGeneration()){
+    const a=await requestGsheetActionJson('getRealEstateSettings',{}, {targetUrl:target,timeoutMs:10000,retry:0,preserveError:true});
+    if(a?.status==='ok'){const q=_operatingAuxFromSettings734_(a.settings),property=q.property||result.property,loan=q.loan||result.loan;result={...result,property,loan,schedule:q.schedule||result.schedule,state:property&&loan?'verified':property||loan?'partial':'unavailable'};}
+   }
+  }catch(_){result=_operatingAuxFromSettings734_(null);}
+  if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration())return false;
+  _operatingAux734={...result,target,connection,readAt:new Date().toISOString()};_operatingReadRevision734++;
+  if(typeof renderSummary==='function')renderSummary();
+  if(typeof currentView!=='undefined'&&['asset','plan'].includes(currentView)&&typeof renderView==='function')renderView(true);
+  return result.state!=='unavailable';
+ })();
+ _operatingAuxFlight734={target,connection,run};try{return await run;}finally{if(_operatingAuxFlight734?.run===run)_operatingAuxFlight734=null;}
+}
+function _operatingDividendQty734_(trades,code,date){
+ const accounts=new Map();
+ const list=trades.filter(t=>t.code===code&&t.date<=date).sort((a,b)=>a.date.localeCompare(b.date)||a._displayOrder-b._displayOrder);
+ for(const t of list){
+  let qty=accounts.get(t.acct)||0;const n=_operatingNumber734_(t.qty);
+  if(t.tradeType==='buy'||t.tradeType==='sell'){if(n===null)return null;qty+=t.tradeType==='buy'?n:-n;}
+  else if(['split','merge','reverse_split'].includes(t.tradeType)){const ratio=_operatingNumber734_(t.ratio);if(!(ratio>0)||(_operatingNumber734_(t.fractionalCash)??0)>0)return null;qty=t.tradeType==='split'?qty*ratio:qty/ratio;}
+  else return null;
+  if(qty< -1e-8||!Number.isFinite(qty))return null;
+  accounts.set(t.acct,Math.max(0,qty));
+ }
+ return [...accounts.values()].reduce((n,v)=>n+v,0);
+}
+function _operatingDividendRows734_(c){
+ if(c?.state!=='verified'||!Array.isArray(c.dividends))return null;
+ return c.dividends.map(r=>({...r,qtyBasis:r.recordDate<=c.date?_operatingDividendQty734_(c.trades,r.code,r.recordDate):null}));
+}
+const _operatingSection734_=(title,body)=>'<section class="card-12-p20" style="max-width:100%;overflow:hidden"><h3 class="h3-section">'+title+'</h3>'+body+'</section>';
+function _operatingBasisText734_(c){return c?.state==='verified'?'확정 저장 '+_escapeHtml(c.date)+' · 조회 전용'+(c.stale?' · 이전 확인 자료':''):'서버 조회 자료 미확인';}
+function _operatingReadTable734_(headers,rows){
+ return '<div style="overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch"><table class="tbl-inner-sm" style="min-width:540px;width:100%"><thead><tr>'+headers.map(v=>'<th style="white-space:nowrap;padding:7px">'+_escapeHtml(v)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(rs=>'<tr>'+rs.map(v=>'<td style="padding:7px;white-space:nowrap">'+_escapeHtml(String(v??'미확인'))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+}
+const _operatingFmt734_=x=>x===null||x===undefined||!Number.isFinite(Number(x))?'미확인':Number(x).toLocaleString('ko-KR',{maximumFractionDigits:4});
+function _operatingAuxHtml734_(c){
+ const a=c?.aux;
+ return '<p style="line-height:1.5">부동산·대출 설정: '+(a?.state==='verified'?'기존 저장 설정 조회 (현재 시세·실제 상환 잔액 별도 확인)':a?.state==='partial'?'일부 확인 · 나머지 미확인':'미확인 · 0원으로 계산하지 않음')+'</p>'+
+  _operatingReadTable734_(['항목','저장 설정'],[['부동산 시가',_operatingFmt734_(a?.property?.value)],['부동산 취득가',_operatingFmt734_(a?.property?.purchasePrice)],['주담대 잔액',_operatingFmt734_(a?.loan?.balance)],['대출 금리',a?.loan?.annualRate!=null?_operatingFmt734_(a.loan.annualRate)+'%':'미확인'],['남은 기간',a?.loan?.remainingMonths!=null?_operatingFmt734_(a.loan.remainingMonths)+'개월':'미확인']])+
+  '<p class="txt-muted-68">상환 일정 '+(a?.schedule?a.schedule.length+'개월 저장 자료':'미확인')+' · 금융 원본·설정은 변경하지 않습니다.</p>';
+}
+function _operatingCommonButtons734_(area){
+ if(area._operatingCommonEvents734)return;area._operatingCommonEvents734=true;
+ area.addEventListener('click',async e=>{
+  const b=e.target.closest?.('[data-operating-common734]');if(!b||!area.contains(b))return;
+  const a=b.dataset.operatingCommon734;
+  if(a==='owner'){if(!_openOwnerTradeManagement734_())showToast('소유자 원장 연결을 확인하세요.','warn');}
+  if(a==='aux'){b.disabled=true;try{await _refreshOperatingAux734_(true);}finally{if(area.contains(b))b.disabled=false;}}
+  if(a==='refresh'){b.disabled=true;try{await _refreshOperatingDisplay734({manual:true});if(typeof renderView==='function')renderView(true);}finally{if(area.contains(b))b.disabled=false;}}
+  if(a==='export')_exportOperatingReport734_();
+ });
+}
+function _operatingButton734_(key,label){return '<button type="button" class="btn-sm" data-operating-common734="'+key+'">'+label+'</button>';}
+function _renderOperatingDividends734_(area){
+ const c=_operatingReadContext734_();if(c===null)return false;
+ const ds=_operatingDividendRows734_(c),symbols=ds?new Set(ds.map(x=>x.code)).size:null;
+ const summary=ds&&ds.length?'공시 분배금 '+ds.length+'건 / '+symbols+'종목':'공시 분배금 자료 미확인 (무배당 아님)';
+ area.innerHTML=_operatingSection734_('배당 · 분배금 이력','<p>'+_operatingBasisText734_(c)+'</p><p><strong data-operating-div-count734="1">'+summary+'</strong></p>'+
+  '<p style="line-height:1.5">주당 공시 금액입니다. 기준일까지 원장 거래일로 계산한 수량은 참고이며 결제일·실입금·원천세를 확인한 값이 아닙니다. 미확인 상태를 0원·연간 예상 배당으로 표시하지 않습니다.</p>'+
+  _operatingButton734_('refresh','서버 조회')+' '+_operatingButton734_('owner','소유자 원장')+
+  (ds&&ds.length?_operatingReadTable734_(['종목 · 코드','기준일','지급일','주당(원)','원장 수량(참고)','단순 참고액(원)','원천'],ds.map(r=>[r.name+' '+r.code,r.recordDate,r.payDate,_operatingFmt734_(r.perShareKrw),_operatingFmt734_(r.qtyBasis),_operatingFmt734_(r.qtyBasis==null?null:r.qtyBasis*r.perShareKrw),r.source])):'<p>검증 자료가 들어오면 표시합니다.</p>')+
+  '<p>연간 예상액·실입금·세액·수익률: 미확인 자료는 계산 보류.</p>');
+ _operatingCommonButtons734_(area);return true;
+}
+function _renderOperatingAsset734_(area){
+ const c=_operatingReadContext734_();if(c===null)return false;
+ const a=c.aux,s=a?.schedule;
+ area.innerHTML=_operatingSection734_('부동산 · 주담대 (저장 설정 조회)',_operatingBasisText734_(c)+' '+_operatingButton734_('aux','저장 설정 조회')+
+  _operatingAuxHtml734_(c)+(s?_operatingReadTable734_(['월','잔액','원금','이자'],s.map(x=>[x.date,_operatingFmt734_(x.balance),_operatingFmt734_(x.principal),_operatingFmt734_(x.interest)])):'')+
+  '<p>실제 상환·시세 확인은 별도입니다. 검증되지 않은 대출·부동산은 순자산·LTV·상환 전망에 합산하지 않습니다.</p>');
+ _operatingCommonButtons734_(area);return true;
+}
+function _renderOperatingMaster734_(area){
+ const c=_operatingReadContext734_();if(c===null)return false;
+ const ok=c.state==='verified';
+ area.innerHTML=_operatingSection734_('기초정보 · 조회 전용','<p>'+_operatingBasisText734_(c)+'</p>'+
+  (ok?'<p>보유·거래 기준 계좌 '+c.accounts.length+'개 · 보유 '+c.master.filter(x=>x.held).length+'종목 · 보유·거래 전체 '+c.master.length+'종목 (전체 등록 마스터와 구분)</p>'+
+   _operatingReadTable734_(['계좌','저장 세제유형'],c.accounts.map(x=>[x,c.aux?.taxTypes?.[x]||'미확인']))+
+   _operatingReadTable734_(['종목','코드','유형','섹터','상태'],c.master.map(x=>[x.name,x.code,x.type||'미확인',x.sector||'미확인',x.held?'보유':'거래 이력'])):'<p>원천 미확인 · 빈 등록 목록이 아닙니다.</p>')+
+  _operatingButton734_('owner','소유자 원장 · 종목 등록')+' <p>계좌 분류와 실제 전체 마스터는 별도 원천이 필요합니다. 오래된 로컬 종목·거래를 동기화하지 않습니다.</p>');
+ _operatingCommonButtons734_(area);return true;
+}
+function _operatingPlanOverview734_(){
+ const c=_operatingReadContext734_();if(c===null)return null;
+ if(c.state!=='verified')return _operatingSection734_('투자계획 · 자료 미확인','검증된 서버 조회 자료가 필요합니다.');
+ const ds=_operatingDividendRows734_(c),total=c.latest?.value,assets=c.aux?.property,loan=c.aux?.loan;
+ const totals=Object.create(null);for(const a of c.accountRows)totals[a.account]=(totals[a.account]||0)+a.value;
+ const tax=c.aux?.taxTypes||{},allClassified=Object.keys(totals).every(k=>Object.prototype.hasOwnProperty.call(tax,k)),available=allClassified?Object.entries(totals).filter(([k])=>['일반','ISA'].includes(tax[k])).reduce((n,[,v])=>n+v,0):null;
+ const restricted=allClassified?Object.entries(totals).filter(([k])=>['연금저축','IRP'].includes(tax[k])).reduce((n,[,v])=>n+v,0):null;
+ return _operatingSection734_('투자계획 · 검증된 자료','<p>'+_operatingBasisText734_(c)+'</p>'+
+  _operatingReadTable734_(['항목','금액 / 상태'],[['확정 금융자산',_operatingFmt734_(total)],['부동산 시가',_operatingFmt734_(assets?.value)],['대출 잔액',_operatingFmt734_(loan?.balance)],['참고 통합 순자산',assets&&loan&&Number.isFinite(total)?_operatingFmt734_(total+assets.value-loan.balance):'미확인'],['공시 배당',ds&&ds.length?ds.length+'건 (주당 공시)':'미확인'],['일반+ISA 자산 (저장 분류 참고)',_operatingFmt734_(available)],['연금저축+IRP 자산 (저장 분류 참고)',_operatingFmt734_(restricted)],['입금·연간 전망·세액·은퇴 전망','계산 보류 · 실제 자료 확인 필요']])+
+  _operatingReadTable734_(['계좌','확정 평가액','저장 세제 분류'],Object.entries(totals).map(([a,v])=>[a,_operatingFmt734_(v),tax[a]||'미확인']))+
+  _operatingButton734_('aux','부동산·대출 저장 설정 조회')+' '+_operatingButton734_('export','조회 보고서 내보내기'));
+}
+function _operatingPlanHeld734_(label){return _operatingSection734_(label,'<p>금융자산은 검증됐으나 계좌 세제·배당 실입금·부동산·대출 등 필수 원천이 미확인입니다. 0으로 대체하여 계산하지 않습니다.</p>');}
+function _operatingReport734_(){
+ const c=_operatingReadContext734_();if(c?.state!=='verified')return null;
+ const a=c.aux;
+ return {schema:'PORTFOLIO734_READ_ONLY_REPORT_V1',restorableBackup:false,valuationDate:c.date,generation:c.generation,
+  notes:['확정 저장 조회 자료','거래 ID·메모·실입금·세제유형 미포함','이 파일은 복원용 백업이 아닙니다.'],
+  accountRows:c.accountRows,trades:c.trades.map(({_displayOrder,...t})=>t),dividends:c.dividends,history:c.history,
+  assetSettings:a?{state:a.state,property:a.property,loan:a.loan,schedule:a.schedule,taxTypes:a.taxTypes,readAt:a.readAt}:null};
+}
+function _exportOperatingReport734_(){
+ const data=_operatingReport734_();if(!data){showToast('검증된 서버 자료가 없어 내보낼 수 없습니다.','warn');return;}
+ const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),a=document.createElement('a');
+ a.href=URL.createObjectURL(blob);a.download='portfolio_readonly_report_'+data.valuationDate+'.json';a.click();URL.revokeObjectURL(a.href);
+}
+
+function _operatingPlanWeights734_(){
+ const c=_operatingReadContext734_();if(c?.state!=='verified')return _operatingPlanHeld734_('종목별 비중 · 자료 미확인');
+ const m=new Map();for(const a of c.accountRows){const r=m.get(a.code)||{name:a.name,value:0};r.value+=a.value;m.set(a.code,r);}
+ const total=[...m.values()].reduce((n,r)=>n+r.value,0);
+ return _operatingSection734_('확정 종목별 비중 · 조회 전용',_operatingReadTable734_(['종목','코드','평가금액','비중(%)'],[...m.entries()].sort((a,b)=>b[1].value-a[1].value).map(([code,r])=>[r.name,code,_operatingFmt734_(r.value),total>0?(r.value/total*100).toFixed(2):'미확인'])));
 }

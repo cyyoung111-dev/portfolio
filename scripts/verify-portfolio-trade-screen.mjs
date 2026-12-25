@@ -226,6 +226,34 @@ try {
    renderTradeGroupView(tradeArea);
    if(!tradeArea.textContent.includes('검증 실패')||tradeArea.querySelector('[data-operating-trade-row734]'))throw Error('Operating future transaction not rejected');
    _operatingTradeFilters734.trades.query='';_operatingTradeFilters734.trades.account='';
+
+   // Integrated managed read context: verified projection, no legacy ledger
+   // mutation or incomplete local backup. Real PC/mobile renderers.
+   const priorAux=_operatingAux734;
+   const verifiedServerTrades=[serverTrade('2026-12-19','buy','ISA','서버 ETF','005930',5,100),serverTrade('2026-12-20','sell','ISA','서버 ETF','005930',1,120)];
+   const officialDiv=[{code:'005930',name:'서버 ETF',recordDate:'2026-12-20',payDate:'2026-12-22',perShareKrw:25,source:'SEIBRO'}];
+   _operatingDisplay734={target:GSHEET_API_URL,connection:getGsheetConnectionGeneration(),payload:{...display,generation:14,latest:{date:display.date,count:39,value:39000,cost:39000,pnl:0},trades:verifiedServerTrades,dividends:officialDiv,history:[{date:'2026-12-19',value:1000,cost:1000,pnl:0},{date:'2026-12-20',value:900,cost:900,pnl:0}]}};
+   _operatingAux734=null;
+   const rr=_operatingReadContext734_();
+   if(rr.state!=='verified'||rr.trades.length!==2||rr.dividends.length!==1||_operatingDividendRows734_(rr)[0].qtyBasis!==4||
+      _operatingCashflowSource734_().length!==2)throw Error('Common source or record quantity mismatch');
+   renderDivView(tradeArea);
+   if(!tradeArea.textContent.includes('공시 분배금 1건 / 1종목')||!tradeArea.textContent.includes('실입금')||tradeArea.textContent.includes('보유 종목이 없어요'))throw Error('Operating dividend source not rendered');
+   renderSummary();
+   if(document.getElementById('s-net').textContent!=='통합 확인 필요'||document.getElementById('loan-summary-bal').textContent!=='미확인')throw Error('Missing assets fabricated as zero');
+   renderAssetView(tradeArea);
+   if(!tradeArea.textContent.includes('미확인 · 0원으로 계산하지 않음')||tradeArea.querySelector('[data-asset-action]'))throw Error('Unverified assets unsafe controls or zero');
+   const partial=_operatingReport734_();
+   if(partial.restorableBackup!==false||partial.trades.length!==2||partial.dividends.length!==1||partial.assetSettings!==null||partial.trades.some(x=>x._displayOrder!==undefined))throw Error('Unsafe projection export');
+   _operatingAux734={target:GSHEET_API_URL,connection:getGsheetConnectionGeneration(),..._operatingAuxFromSettings734_({REAL_ESTATE:{currentValue:1000},LOAN:{balance:100,originalAmt:200,remainingMonths:5},ACCT_TAX_TYPES:{ISA:'ISA'}})};
+   renderSummary();if(document.getElementById('s-net').textContent!==fmt(47700))throw Error('Verified settings reference net worth mismatch');
+   renderAssetView(tradeArea);if(!tradeArea.textContent.includes('기존 저장 설정 조회')||tradeArea.textContent.includes('미확인 · 0원으로 계산하지 않음'))throw Error('Verified asset setting not rendered');
+   if(!_renderOperatingMaster734_(tradeArea)||!tradeArea.textContent.includes('보유 39종목')||tradeArea.querySelector('[data-stock-action]'))throw Error('Managed master not projected');
+   renderPlanView(tradeArea);
+   if(!tradeArea.textContent.includes('계산 보류')||!tradeArea.textContent.includes('확정 금융자산')||tradeArea.querySelector('[data-plan-action=save-weights]'))throw Error('Managed plan silently calculates unknown values');
+   _operatingDisplay734={..._operatingDisplay734,connection:getGsheetConnectionGeneration()+1};
+   if(_operatingCashflowSource734_()!==null||_operatingReport734_()!==null)throw Error('Cross-connection data leaked');
+   _operatingAux734=priorAux;
    GSHEET_API_URL=priorUrl;_operatingDisplay734=priorDisplay;rows=priorRows;document.getElementById('quickDateInput').value=priorDate;renderSummary();
    owner.remove();close.remove();sourcePanel.remove();
    const summary=['s-total','s-pnl'].map(id=>document.getElementById(id).textContent.trim());

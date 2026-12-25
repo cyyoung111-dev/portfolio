@@ -68,7 +68,8 @@ function _savePlanSettings() {
 
 // ── 메인 렌더
 function renderPlanView(area) {
-  if(typeof _refreshDividendCompanyCatalog==='function')_refreshDividendCompanyCatalog();
+  const operational=typeof _operatingReadContext734_==='function'?_operatingReadContext734_():null;
+  if(!operational&&typeof _refreshDividendCompanyCatalog==='function')_refreshDividendCompanyCatalog();
   const totalEval = rows.reduce((sum, row) => sum + (row.evalAmt || 0), 0);
   const totalCost = rows.reduce((sum, row) => sum + (row.costAmt || 0), 0);
   const tabs = [
@@ -81,18 +82,19 @@ function renderPlanView(area) {
     <nav class="plan-subtabs" aria-label="투자계획 하위 탭" role="tablist">
       ${tabs.map(([id,label]) => `<button type="button" role="tab" data-plan-tab="${id}" aria-selected="${id===activeTab}" class="plan-subtab${id===activeTab?' is-active':''}">${label}</button>`).join('')}
     </nav>
-    ${panel('overview', _buildPlanCashflowOverview())}
-    ${panel('buy', _buildWeightSection(totalEval) + _buildBuyingPowerSection(totalEval))}
-    ${panel('tax', _buildTaxSection(totalCost))}
-    ${panel('retirement', _buildRetirementSection(totalEval))}
-    ${panel('simulation', _buildSimSection(totalEval))}
-    ${panel('export', _buildExportSection(totalEval, totalCost))}
+    ${panel('overview', operational?_operatingPlanOverview734_():_buildPlanCashflowOverview())}
+    ${panel('buy', operational?_operatingPlanWeights734_()+_operatingPlanHeld734_('매수 여력 · 현금/ISA 설정 확인 필요'):_buildWeightSection(totalEval)+_buildBuyingPowerSection(totalEval))}
+    ${panel('tax', operational?_operatingPlanHeld734_('세금 시뮬레이터 · 계산 보류'):_buildTaxSection(totalCost))}
+    ${panel('retirement', operational?_operatingPlanHeld734_('은퇴 가용자산 · 계산 보류'):_buildRetirementSection(totalEval))}
+    ${panel('simulation', operational&&operational.state!=='verified'?_operatingPlanHeld734_('시뮬레이션 · 금융자산 확인 필요'):_buildSimSection(totalEval))}
+    ${panel('export', operational?_operatingSection734_('검증된 서버 조회 보고서',_operatingButton734_('export','JSON 조회 보고서 다운로드')+' <button type="button" class="btn-sm" data-plan-action="export-excel">엑셀 조회 보고서</button><p>복원용 금융 백업과 구분됩니다.</p>'):_buildExportSection(totalEval, totalCost))}
   </div>`;
   const template = document.createElement('template');
   template.innerHTML = viewHtml.trim();
   area.replaceChildren(template.content);
   area._activePlanTab = activeTab;
   _bindPlanEvents(area, totalEval, totalCost);
+  if(operational)_operatingCommonButtons734_(area);
 }
 
 function _activatePlanTab(area, tab) {

@@ -31,6 +31,20 @@ function _buildExportSection(totalEval, totalCost) {
 // 시트3: 섹터별 요약
 let _portfolioExportBusy = false;
 async function exportPortfolioExcel() {
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()){
+    const report=_operatingReport734_();if(!report){showToast('검증된 서버 조회 자료 미확인','warn');return;}
+    if(_portfolioExportBusy)return;_portfolioExportBusy=true;
+    try{const XLSX=await loadPortfolioXlsxForAction();if(!XLSX)return;const wb=XLSX.utils.book_new();
+      const sheet=(name,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),name);
+      sheet('조회 기준',[['복원용 백업 아님','확정 저장 기준',report.valuationDate],['거래','거래 ID·메모 및 실입금 미확인'],['부동산·대출',report.assetSettings?.state||'미확인']]);
+      sheet('확정 보유',[['계좌','종목','코드','수량','매입금액','평가금액','손익'],...report.accountRows.map(x=>[x.account,x.name,x.code,x.qty,x.cost,x.value,x.pnl])]);
+      sheet('거래 조회',[['일자','계좌','종목','코드','구분','수량','단가'],...report.trades.map(x=>[x.date,x.acct,x.name,x.code,x.tradeType,x.qty??'',x.price??''])]);
+      sheet('공시 분배금',[['코드','종목','기준일','지급일','주당 KRW','원천'],...(report.dividends||[]).map(x=>[x.code,x.name,x.recordDate,x.payDate,x.perShareKrw,x.source])]);
+      sheet('확정 손익',[['일자','원가','평가금액','손익'],...(report.history||[]).map(x=>[x.date,x.cost,x.value,x.pnl])]);
+      XLSX.writeFile(wb,'portfolio_readonly_report_'+report.valuationDate+'.xlsx');
+    }catch(_){showToast('조회 보고서 엑셀 생성 실패','warn');}finally{_portfolioExportBusy=false;}
+    return;
+  }
   if (_portfolioExportBusy) return;
   const hasPortfolio = Array.isArray(rows) && rows.length > 0;
   const hasRealEstate = Number(REAL_ESTATE?.currentValue || REAL_ESTATE?.purchasePrice || 0) > 0;

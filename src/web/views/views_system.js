@@ -53,6 +53,8 @@ function renderSummary() {
     : `투자 ${fmt(total)} - 대출 ${fmt(loanBal)}`;
   if ($el('s-net-sub')) $el('s-net-sub').textContent = netSub+(provisional?' · 잠정':'');
   if($el('sum-row-1'))$el('sum-row-1').classList.toggle('provisional-summary734',!!provisional);
+  const operatingRead=typeof _operatingReadContext734_==='function'?_operatingReadContext734_():null;
+  if(operatingRead===null)for(const id of ['btn-trigger-import','btn-open-reset-dialog']){const b=$el(id);if(b?.dataset?.operatingHeld734){b.disabled=false;delete b.dataset.operatingHeld734;b.removeAttribute('title');}}
 
   const reCard = $el('s-realestate');
   const reSub  = $el('s-realestate-sub');
@@ -96,6 +98,14 @@ function renderSummary() {
     }
     if ($el('s-net-sub')) $el('s-net-sub').textContent =
       '현재가 확인 전 · 금융자산 포함 순자산 계산 보류';
+  } else if (operatingRead) {
+    const aux=operatingRead.aux,prop=aux?.property,loan=aux?.loan;
+    if($el('s-net')){$el('s-net').textContent=prop&&loan?fmt(total+prop.value-loan.balance):'통합 확인 필요';$el('s-net').className='val';}
+    if($el('s-net-sub'))$el('s-net-sub').textContent=prop&&loan?'금융 '+(provisional?'잠정':'확정')+' · 부동산/대출 저장 설정 참고':'금융 평가 확인 · 부동산·대출 설정 미확인';
+    if(reCard){reCard.textContent=prop?fmt(prop.value):'미확인';reCard.style.color='var(--muted)';}
+    if(reSub)reSub.textContent=prop?'기존 저장 설정 · 실제 시세 별도 확인':'서버 설정 미확인';
+    if(loanBalEl){loanBalEl.textContent=loan?fmt(loan.balance):'미확인';loanBalEl.style.color='var(--muted)';}
+    if(loanSub)loanSub.textContent=loan?'기존 저장 설정 · 실잔액 별도 확인':'서버 설정 미확인';
   } else if (_verifiedOperatingPricingRows734_() &&
       ((typeof _gsPortfolioRestoreRequired !== 'undefined' && _gsPortfolioRestoreRequired===true) ||
        (typeof getGsheetSettingsLoadFailure==='function' && getGsheetSettingsLoadFailure()))) {
@@ -327,7 +337,7 @@ function _getDataHash() {
   }
   const tradeChecksum = tradeIdXor + '_' + (tradeQtySum | 0) + '_' + (tradePriceSum | 0);
 
-  return rawTrades.length + '|' +
+  return (typeof _operatingReadRevision734!=='undefined'?_operatingReadRevision734:0) + '|' + rawTrades.length + '|' +
     tradeChecksum + '|' +
     (EDITABLE_PRICES.length) + '|' +
     (rawHoldings.length) + '|' +
@@ -351,17 +361,19 @@ function renderView(forceRender) {
   const area = $el('view-area');
   if (!area) return;
   area.dataset.activeView = currentView;
+  const currentReadKey=typeof _operatingManaged734_==='function'&&_operatingManaged734_()?String(getGsheetConnectionGeneration()):'legacy';
+  const sameReadConnection=area.dataset.operatingReadKey734===currentReadKey;
 
   // 현재가 polling 등 공통 데이터 갱신은 손익 조회 DOM을 다시 만들 이유가 없습니다.
   // 손익 화면은 명시적 조회 결과를 자체 상태로 관리하므로 현재 탭에서는 그대로 유지합니다.
-  if (!forceRender && currentView === 'history' && area.dataset.renderedView === 'history') return;
+  if (!forceRender && sameReadConnection && currentView === 'history' && area.dataset.renderedView === 'history') return;
 
   const hash = _getDataHash();
   const cacheKey = currentView + '|' + hash;
 
   // 캐시 히트: 같은 탭·같은 데이터이고, 실제 DOM도 해당 탭일 때만 재렌더 생략한다.
   // 다른 탭의 DOM이 남아 있는데 데이터 캐시만 일치하면 잘못된 화면이 유지될 수 있다.
-  if (!forceRender && _viewCache[currentView] === cacheKey && area.dataset.renderedView === currentView) return;
+  if (!forceRender && sameReadConnection && _viewCache[currentView] === cacheKey && area.dataset.renderedView === currentView) return;
 
   _viewCache[currentView] = cacheKey;
 
@@ -375,8 +387,14 @@ function renderView(forceRender) {
     else if (currentView === 'div')        renderDivView(area, area.dataset.renderedView === 'div');
     else if (currentView === 'asset')      renderAssetView(area);
     else if (currentView === 'plan')       renderPlanView(area);
-    else if (currentView === 'stocks')     renderStocksView(area);
+    else if (currentView === 'stocks')     {if(typeof _renderOperatingMaster734_!=='function'||!_renderOperatingMaster734_(area))renderStocksView(area);}
     else if (currentView === 'gsheet')     renderGsheetView(area);
+    if(['acct','sector','merge'].includes(currentView)&&typeof _operatingReadContext734_==='function'){
+      const c=_operatingReadContext734_();if(c?.state==='verified'){
+        const note=document.createElement('div');note.className='txt-muted-68';note.textContent='상세: '+c.date+' 확정 평가 · 상단 잠정 평가는 별도 기준';area.prepend(note);
+      }
+    }
+    area.dataset.operatingReadKey734=currentReadKey;
     area.dataset.renderedView = currentView;
   });
 }
@@ -417,6 +435,7 @@ function updateDateBadge(dateStr, isToday) {
 //  데이터 백업/복원
 // ════════════════════════════════════════════════════════════════
 function exportData() {
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()){_exportOperatingReport734_();return;}
   const data = getPortfolioBackupState();
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -470,6 +489,7 @@ function _applyValidatedPortfolioState(data) {
 }
 
 function importData(input) {
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()){showToast('조회 전용 앱에서 복원하지 않습니다. 독립 백업은 운영 원장에서 관리합니다.','warn');if(input)input.value='';return;}
   const file = input.files[0];
   if (!file) return;
   const reader = new FileReader();
@@ -497,6 +517,7 @@ function importData(input) {
 
 // ── 데이터 초기화 다이얼로그
 function openResetDialog() {
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()){showToast('조회 전용 앱에서는 금융 원장 초기화를 사용하지 않습니다.','warn');return;}
   if ($el('resetOverlay')) {
     $el('resetOverlay').style.display = 'flex';
     return;

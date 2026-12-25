@@ -779,6 +779,7 @@ function _renderUsdDividendSection(usdRows) {
 }
 
 function renderDivView(area, skipFetch) {
+  if(typeof _renderOperatingDividends734_==='function'&&_renderOperatingDividends734_(area))return;
   _refreshDividendCompanyCatalog();
   // GS 연동 시 탭 진입마다 자동 fetch → 완료 후 재렌더 (skipFetch=true 시 생략 — 재귀 방지)
   if (GSHEET_API_URL && !skipFetch) _autoFetchDiv(area);
