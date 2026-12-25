@@ -1110,3 +1110,73 @@ test('all 24 queued rolling policy graphs remain independently restorable alongs
  assert.equal(restored.complete,true);assert.equal(restored.objects,144);
  console.log('RAW_ACTIVE_POLICY_PARTITIONS',r.rootPartitions,restored.objects);
 });
+
+
+// Exercise the real owner adapter closure; a mock publishCheckpoint concealed
+// the undefined canonical identifier until the verified external set was written.
+function actualCheckpointFixture734(){
+ const f=cycleFixture(),properties=new Map(),records=new Map(),writes=[];
+ const configured={...f.cfg,projectId:'fixture-project-734',cloudAppId:'fixture-cloud-734',
+  identity:'fixture-cloud-734',release:f.cfg.packageSha,credentialSha:hash('credential'),legacyCredentialSha:hash('legacy'),
+  maxObjectBytes:1000000,triggers:{}};
+ const prefix='confirmed_install_'+configured.epoch+'_',key=prefix+'backup_evidence_checkpoint_v1';
+ const put=(kind,data)=>{
+  const text=JSON.stringify({...configured,kind,...data}),sha=hash(text),
+    ref={id:'fixture-owner-'+sha.slice(0,16),name:'portfolio-owner-'+configured.epoch+'-'+kind+'-'+sha+'.json',sha};
+  records.set(ref.id,{name:ref.name,text});return ref;
+ };
+ const fence=put('fence',{ownerReviewed:true,sourceFrozen:true,expiresAt:1000000});
+ const exclusion=put('exclusion',{ownerReviewed:true,legacyExcluded:true,activeLegacyWriters:0,expiresAt:1000000});
+ const control={mode:'CONFIRMED',ownerReviewed:true,expiresAt:1000000,writesOpen:true,routeActive:true,
+  exclusionReceiptSha:exclusion.sha,fenceReceiptSha:fence.sha,exclusionRef:exclusion,fenceRef:fence,
+  publicationRef:f.io.roots[1]};
+ const setControl=c=>properties.set(prefix+'control_ref',JSON.stringify(put('control',c)));
+ setControl(control);properties.set('confirmed_install_config_v1',JSON.stringify(configured));
+ let suppressReadback=false;
+ const env={get:k=>properties.get(k)??null,set(k,v){writes.push(k);if(!suppressReadback)properties.set(k,v);},
+  now:()=>0,hash,hashBase64:f.io.hashBase64,projectId:()=>configured.projectId,readAppData:r=>records.get(r.id)??f.io.read(r),
+  withUserLock:fn=>fn(),listBackupCollectionReceipts:()=>f.io.pendingMarketReceipts??[]};
+ const tc=vm.createContext({});
+ vm.runInContext(['confirmed-input-manifest','confirmed-regular-operations','confirmed-portable-backup','confirmed-installed-owner-ports']
+  .map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),tc);
+ const owner=tc._makeConfirmedInstalledOwnerPorts_(env).ownerIo,capture=()=>owner.withVerifiedReadFence(()=>owner.readBackupEvidenceCapture());
+ return {f,tc,capture,properties,writes,key,control,setControl,failReadback:()=>{suppressReadback=true;}};
+}
+test('real owner checkpoint adapter serializes canonical ref, updates exactly once and rejects drift or failed readback',()=>{
+ const f=actualCheckpointFixture734(),ref=n=>({id:'fixture-checkpoint-'+n,name:'portfolio-evidence-set-'+f.f.cfg.epoch+'-'+hash(n)+'.json',sha:hash(n)});
+ const a=f.capture();assert.equal(a.checkpointRef,null);a.publishCheckpoint(ref('first'));
+ assert.equal(f.properties.get(f.key),f.tc._confirmedInputCanonical_(ref('first')));
+ const b=f.capture();assert.deepEqual(clone(b.checkpointRef),ref('first'));b.publishCheckpoint(ref('second'));
+ assert.equal(f.properties.get(f.key),f.tc._confirmedInputCanonical_(ref('second')));
+ assert.equal(f.writes.length,2);
+ assert.throws(()=>b.publishCheckpoint(ref('stale')),/CONFIRMED_PORT_BACKUP_EVIDENCE_CHECKPOINT_DRIFT/);
+ const c=f.capture();f.setControl({...f.control,expiresAt:1000001});
+ assert.throws(()=>c.publishCheckpoint(ref('different-control')),/CONFIRMED_PORT_BACKUP_EVIDENCE_CHECKPOINT_DRIFT/);
+ assert.equal(f.writes.length,2);
+ const d=f.capture();f.failReadback();
+ assert.throws(()=>d.publishCheckpoint(ref('unacknowledged')),/CONFIRMED_PORT_BACKUP_EVIDENCE_CHECKPOINT_READBACK/);
+ assert.equal(f.writes.length,3);assert.equal(f.properties.get(f.key),f.tc._confirmedInputCanonical_(ref('second')));
+ console.log('RAW_REAL_CHECKPOINT_ADAPTER','first,replace,stale,control-drift,readback');
+});
+test('actual checkpoint adapter and budgeted cycle integrate on first run, partial resume and exact independent restore',()=>{
+ const a=actualCheckpointFixture734(),f=a.f;
+ f.io.pendingMarketReceipts=[f.add(50001,1),f.add(50002,1),f.add(50003,1)];
+ let time=0;
+ const run=(archive,limited=false)=>a.tc._runConfirmedPortableEvidenceBudgetedCycle734_(f.cfg,hash(archive),
+  {source:{sourceGeneration:6,manifestSha:hash('source')}},f.versioned,{
+   ...a.capture(),now:()=>time,startedAt:0,deadline:330000,assertStable:()=>{},
+   recapture:()=>{const c=a.capture(),publish=c.publishCheckpoint;return {...c,publishCheckpoint(ref){publish(ref);if(limited)time=260000;}}}
+  });
+ const first=run('actual adapter interrupted',true);
+ assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(first.automaticResumeRequired,true);
+ assert.equal(first.missingSources,3);assert.equal(a.writes.length,1);
+ const prior=JSON.parse(a.properties.get(a.key));assert.equal(prior.sha,first.rootCheckpointSha);
+ time=0;const second=run('actual adapter resume');
+ assert.equal(second.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(second.missingSources,0);
+ assert.equal(second.automaticResumeRequired,false);assert.ok(a.writes.length>1);
+ const ref=JSON.parse(a.properties.get(a.key)),set=JSON.parse(f.store.read(ref).text);
+ assert.equal(set.sha,second.setSha);
+ const restored=a.tc._openConfirmedPortableEvidenceSet734_(f.cfg,set,f.versioned,{...f.io,read(){throw Error('LIVE_READ_FORBIDDEN');}});
+ assert.equal(restored.complete,true);assert.equal(second.durablyArchivedReceipts,3);
+ console.log('RAW_REAL_ADAPTER_CYCLE',first.missingSources,second.missingSources,'writes',a.writes.length);
+});

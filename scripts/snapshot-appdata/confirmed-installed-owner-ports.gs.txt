@@ -195,7 +195,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   const publishCheckpoint=ref=>lease(()=>{
    const current=control();
    if((prop(checkpointKey)??null)!==before||!same(current,c))fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
-   const text=canonical(ref);env.set(checkpointKey,text);
+   const text=_confirmedInputCanonical_(ref);env.set(checkpointKey,text);
    if(prop(checkpointKey)!==text)fail('BACKUP_EVIDENCE_CHECKPOINT_READBACK');
   });
   const resolveMarketReceipt=_confirmedBackupMarketReceiptResolver734_(pendingMarketReceipts,
