@@ -1077,3 +1077,36 @@ test('missed retirement history discovery resumes bounded pages and exact archiv
  assert.equal(n,70);assert.ok(rounds>1);
  console.log('RAW_RETIREMENT_MISSED_CHAIN',n,'natural rounds',rounds);
 });
+
+test('active mandatory roots above 88 split at closed graph boundaries with independent restore and reusable root proof index',()=>{
+ const f=cycleFixture();
+ f.io.roots.push(...Array.from({length:155},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ const pending=f.add(20000,1);f.io.pendingMarketReceipts=[pending];
+ const r=f.budgetRun();
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(r.rootObjects,162);
+ assert.equal(r.rootPartitions,2);assert.equal(r.missingSources,0);
+ const set=JSON.parse(f.store.read(f.checkpoint()).text);
+ const index=set.payload.continuation.proofIndex;
+ assert.ok(index.root);assert.equal(index.rootExtras.length,1);
+ const opened=ctx._openConfirmedPortableEvidenceSet734_(f.cfg,set,f.versioned,{...f.io,read(){throw Error('LIVE_READ_FORBIDDEN');}});
+ assert.equal(opened.complete,true);assert.equal(opened.coveredReceipts,1);assert.equal(opened.objects,164);
+ const next=f.budgetRun({archive:'same-active-roots'});assert.equal(next.rootPartitions,2);
+ assert.equal(next.verifiedThisRun,0);assert.equal(next.missingSources,0);
+ const damaged=clone(index);damaged.rootExtras[0].fileIndexes[0]=damaged.files.length;
+ assert.throws(()=>ctx._confirmedEvidenceProofIndex734_(f.cfg,damaged),/INDEX_FORMAT/);
+});
+
+test('all 24 queued rolling policy graphs remain independently restorable alongside 72 active objects',()=>{
+ const f=cycleFixture();f.io.roots.push(...Array.from({length:65},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ const base=f.io.roots.slice(),chain=retirementFixture734(f),policies=[];
+ for(let i=0;i<24;i++){
+  const node=chain.add(i),record=JSON.parse(f.io.read(node).text);policies.push(record.windows[0].policyRef);
+ }
+ f.io.roots=[...base,...policies];
+ const r=f.budgetRun();assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ assert.equal(r.rootObjects,144);assert.ok(r.rootPartitions>1&&r.rootPartitions<=4);
+ const data=JSON.parse(f.store.read(f.checkpoint()).text);
+ const restored=ctx._openConfirmedPortableEvidenceSet734_(f.cfg,data,f.versioned,{...f.io,read(){throw Error('LIVE_READ_FORBIDDEN');}});
+ assert.equal(restored.complete,true);assert.equal(restored.objects,144);
+ console.log('RAW_ACTIVE_POLICY_PARTITIONS',r.rootPartitions,restored.objects);
+});

@@ -861,7 +861,7 @@ function _openConfirmedPortableEvidenceSet734_(cfg,set,backup,io){
     a.schema!=='portfolio-evidence-set-v1'||a.epoch!==cfg.epoch||a.readOnly!==true||
     !hex(a.financialArchiveSha)||!hex(a.source?.manifestSha)||
     !Number.isSafeInteger(a.source?.sourceGeneration)||a.source.sourceGeneration<1||
-    !Array.isArray(a.members)||!a.members.length||a.members.length>4||
+    !Array.isArray(a.members)||!a.members.length||a.members.length>5||
     !Array.isArray(a.requiredReceipts)||a.requiredReceipts.length>350||
     typeof backup?.read!=='function')fail();
  const memberShas=new Set(),memberIds=new Set(),required=new Map(),seen=new Map(),missing=new Set();
@@ -945,7 +945,7 @@ function _findConfirmedHistoricalEvidence734_(cfg,startRef,target,backup,io,maxS
   if(!p||set.sha!==ref.sha||io.hash(canonical(p))!==ref.sha||
      p.schema!=='portfolio-evidence-set-v1'||p.epoch!==cfg.epoch||p.readOnly!==true||
      !Array.isArray(p.requiredReceipts)||p.requiredReceipts.length>350||
-     !Array.isArray(p.members)||!p.members.length||p.members.length>4)fail();
+     !Array.isArray(p.members)||!p.members.length||p.members.length>5)fail();
   const previous=p.continuation?.previousSetRef;
   if(previous!==undefined&&previous!==null&&(!validRef(previous)||visited.has(previous.sha)))fail();
   const matches=p.requiredReceipts.filter(r=>r?.ref?.sha===target.ref.sha);
@@ -966,7 +966,7 @@ function _findConfirmedHistoricalEvidence734_(cfg,startRef,target,backup,io,maxS
 // Compact continuation proof index; authenticated by the parent set SHA. It
 // stores identities and Drive versions, never financial/RAW bytes. Legacy
 // witnesses remain readable; the index does not grant current verification.
-function _confirmedEvidenceProofIndex734_(cfg,raw,groups=null,root=null){
+function _confirmedEvidenceProofIndex734_(cfg,raw,groups=null,root=null,rootExtras=[]){
  const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
  const objectStem='portfolio-evidence-object-'+cfg.epoch+'-',manifestStem='portfolio-evidence-manifest-'+cfg.epoch+'-';
@@ -995,7 +995,11 @@ function _confirmedEvidenceProofIndex734_(cfg,raw,groups=null,root=null){
       w.fileIndexes.some(i=>!Number.isSafeInteger(i)||i<0||i>=raw.files.length)||new Set(w.fileIndexes).size!==w.fileIndexes.length)fail();
    return witnessOK({member:w.member,receipts:w.receipts,files:w.fileIndexes.map(i=>raw.files[i])},rootOnly);
   };
-  return {groups:raw.groups.map(w=>decode(w)),root:raw.root===null?null:decode(raw.root,true)};
+  const extras=raw.rootExtras??[];
+  if(!Array.isArray(extras)||extras.length>3)fail();
+  const roots=[...(raw.root===null?[]:[decode(raw.root,true)]),...extras.map(w=>decode(w,true))];
+  if(new Set(roots.map(w=>w.member.sha)).size!==roots.length||(!raw.root&&extras.length))fail();
+  return {groups:raw.groups.map(w=>decode(w)),root:roots[0]??null,rootExtras:roots.slice(1)};
  }
  if(!Array.isArray(groups)||groups.length>2048)throw Error('CONFIRMED_EVIDENCE_INDEX_BOUND');
  const files=[],keys=new Map();
@@ -1005,10 +1009,39 @@ function _confirmedEvidenceProofIndex734_(cfg,raw,groups=null,root=null){
   if(files.length>12000)throw Error('CONFIRMED_EVIDENCE_INDEX_BOUND');
   return {member:w.member,receipts:w.receipts,fileIndexes:indexes};
  };
+ if(!Array.isArray(rootExtras)||rootExtras.length>3||(!root&&rootExtras.length)||
+    new Set([...(root?[root]:[]),...rootExtras].map(w=>w.member.sha)).size!==(root?1:0)+rootExtras.length)fail();
  const encoded=groups.map(w=>encode(w));
- return {schema:1,files,groups:encoded,root:root===null?null:encode(root,true)};
+ const rootEncoded=root===null?null:encode(root,true),extrasEncoded=rootExtras.map(w=>encode(w,true));
+ return {schema:1,files,groups:encoded,root:rootEncoded,...(extrasEncoded.length?{rootExtras:extrasEncoded}:{})};
 }
 
+// Split active roots only at independent closure boundaries. Each member
+// retains the original 88-object and byte guards; never split a dependency
+// graph by dropping an edge. The existing set restore cross-checks the union.
+function _partitionConfirmedActiveRoots734_(cfg,roots,io,pending){
+ if(!Array.isArray(roots)||!roots.length)throw Error('CONFIRMED_EVIDENCE_PORT');
+ const groups=[];
+ function walk(rs){
+  let p;
+  try{p=_confirmedPortableEvidencePlan734_(cfg,rs,{...io,pendingMarketReceipts:[]});}
+  catch(e){
+   if(e?.message!=='CONFIRMED_EVIDENCE_BOUND'||rs.length===1)throw e;
+   const m=Math.ceil(rs.length/2);walk(rs.slice(0,m));walk(rs.slice(m));return;
+  }
+  if(groups.length>=4)throw Error('CONFIRMED_EVIDENCE_ACTIVE_ROOT_BOUND');
+  groups.push({roots:rs,plan:p});
+ }
+ // Preserve the normal single-plan fast path.
+ try{return [_confirmedPortableEvidencePlan734_(cfg,roots,{...io,pendingMarketReceipts:pending})];}
+ catch(e){if(e?.message!=='CONFIRMED_EVIDENCE_BOUND'||roots.length===1)throw e;}
+ const m=Math.ceil(roots.length/2);walk(roots.slice(0,m));walk(roots.slice(m));
+ if(pending.length)groups[0].plan=_confirmedPortableEvidencePlan734_(cfg,groups[0].roots,{...io,pendingMarketReceipts:pending});
+ const plans=groups.map(g=>g.plan);
+ if(plans.reduce((n,p)=>n+p.objects.reduce((b,o)=>b+o.text.length,0),0)>24000000)
+  throw Error('CONFIRMED_EVIDENCE_ACTIVE_ROOT_BOUND');
+ return plans;
+}
 function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
@@ -1083,8 +1116,10 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   const index=stage('PRIOR_PROOF_REVALIDATION',()=>_confirmedEvidenceProofIndex734_(cfg,prev.proofIndex));
   if(index)proofMode=true;
   if(proofMode&&index?.root){
-   const exact=stage('PRIOR_PROOF_REVALIDATION',()=>tryVersionProof(index.root,true));
-   if(exact===true)reuseVerified(index.root);
+   for(const w of [index.root,...index.rootExtras]){
+    const exact=stage('PRIOR_PROOF_REVALIDATION',()=>tryVersionProof(w,true));
+    if(exact===true)reuseVerified(w);
+   }
   }
   let checked=0;const position=w=>typeof w?.member?.sha==='string'?w.member.sha:'';
   const ordered=[...(index?.groups??prev.witnesses)].sort((i,j)=>Number(position(i)<=witnessCursor)-Number(position(j)<=witnessCursor)||position(i).localeCompare(position(j)));
@@ -1148,16 +1183,26 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   }
   return file;
  }};
- const primary=stage('ROOT_PLAN',()=>_confirmedPortableEvidencePlan734_(cfg,activeRoots,{...io,pendingMarketReceipts:selected}));
- const bound=plan=>plan.objects.reduce((n,o)=>n+o.text.length,0);
- const base=stage('ROOT_COPY',()=>_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,cycleBackup,io,primary,
-  (ref,f)=>captured.set(ref.id,f),reusableObjects));
- active.push({plan:primary,member:{sha:base.result.manifestSha,ref:base.ref},refs:base.refs});
- let reusedExternalObjects=base.reusedObjects,sourceReadsReused=0;
- const overflowCandidates=selected.filter(r=>primary.missing.includes(r.ref.sha));
+ const primaries=stage('ROOT_PLAN',()=>_partitionConfirmedActiveRoots734_(cfg,activeRoots,io,selected));
+ const bound=plan=>plan.objects.reduce((n,o)=>n+o.text.length,0),primaryBytes=primaries.reduce((n,p)=>n+bound(p),0);
+ let base=null,reusedExternalObjects=0,sourceReadsReused=0;
+ const primaryBySha=new Map(),primaryMissing=new Set();
+ for(const primary of primaries){
+  const result=stage('ROOT_COPY',()=>_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,cycleBackup,io,primary,
+   (ref,f)=>captured.set(ref.id,f),reusableObjects));
+  if(!base)base=result;
+  active.push({plan:primary,member:{sha:result.result.manifestSha,ref:result.ref},refs:result.refs});
+  reusedExternalObjects+=result.reusedObjects;
+  for(const o of primary.objects){
+   const prior=primaryBySha.get(o.ref.sha);if(prior&&!same(prior.ref,o.ref))fail();
+   primaryBySha.set(o.ref.sha,o);
+  }
+  primary.missing.forEach(sha=>primaryMissing.add(sha));
+ }
+ const overflowCandidates=selected.filter(r=>primaryMissing.has(r.ref.sha)&&!primaryBySha.has(r.ref.sha));
  const started=typeof io.startedAt==='number'?io.startedAt:null;
  const mayStart=()=>started===null||typeof io.now!=='function'||io.now()-started<180000;
- if(overflowCandidates.length&&bound(primary)<24000000&&mayStart()){
+ if(overflowCandidates.length&&primaryBytes<24000000&&mayStart()){
   // Validate the receipt admission shape in the optional planner, rather
   // than treating arbitrary pending references as new mandatory roots.
   const selectedSet=new Set(overflowCandidates.map(r=>r.ref.sha));
@@ -1165,7 +1210,6 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   // and its external readback in this cycle. The overflow planner still
   // verifies every hash, RAW binding and graph edge. Never cache a miss,
   // failed branch, mutable pointer, or source across backup cycles.
-  const primaryBySha=new Map(primary.objects.map(o=>[o.ref.sha,o]));
   let reusedSourceObjects=0;
   const extra=stage('OVERFLOW_PLAN',()=>_confirmedPortableEvidencePlan734_(cfg,[],{...io,allowEmptyRootsForCycle:true,
    read:ref=>{
@@ -1176,7 +1220,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
     }
     return io.read(ref);
    },
-   pendingMarketReceipts:overflowCandidates,evidenceCycleMaxBytes:24000000-bound(primary)}));
+   pendingMarketReceipts:overflowCandidates,evidenceCycleMaxBytes:24000000-primaryBytes}));
   sourceReadsReused+=reusedSourceObjects;
   if(extra.objects.some(x=>selectedSet.has(x.ref.sha))){
    const next=stage('OVERFLOW_COPY',()=>_writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,cycleBackup,io,extra,
@@ -1187,7 +1231,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  }
  const currentReceipts=new Set();
  for(const e of active)for(const o of e.plan.objects)if(_confirmedEvidenceReceiptKind734_(o.kind))currentReceipts.add(o.ref.sha);
- const requiredReceipts=selected.filter(r=>currentReceipts.has(r.ref.sha)||primary.missing.includes(r.ref.sha));
+ const requiredReceipts=selected.filter(r=>currentReceipts.has(r.ref.sha)||primaryMissing.has(r.ref.sha));
  // Retired approval chains are captured separately from mandatory active
  // roots. Only byte-verified history can advance the persisted tail.
  // Keep exact independently read bytes only in this invocation. Cap cache
@@ -1230,7 +1274,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  }},io));
  if(history&&verified.retirementComplete===retirementPending)throw Error('CONFIRMED_EVIDENCE_RETIREMENT_RESTORE');
  for(const sha of verified.coveredReceiptShas)currentVerified.add(sha);
- let rootProof=null;
+ const rootProofs=[];
  for(const [index,e] of active.entries()){
   const receipts=requiredReceipts.filter(r=>currentVerified.has(r.ref.sha)&&e.plan.objects.some(o=>same(o.ref,r.ref)));
   const files=[e.member.ref,...e.refs.map(r=>r.archived)].map(ref=>({ref,version:captured.get(ref.id)?.version??null}));
@@ -1240,7 +1284,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
     // Every file above passed exact readback or current version validation
     // and the set restore. A root witness exists even with no receipt selected.
     for(const f of files)versionCache.add(canonical(f));
-    if(index===0)rootProof={member:e.member,receipts:[],files};
+    if(index<primaries.length)rootProofs.push({member:e.member,receipts:[],files});
    }
   }
  }
@@ -1251,7 +1295,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   const indexed=new Set(),kept=[];
   for(const w of witnesses){const receipts=w.receipts.filter(r=>bySha.has(r.ref.sha)&&same(bySha.get(r.ref.sha),r)&&!indexed.has(r.ref.sha));
    if(!receipts.length)continue;for(const r of receipts)indexed.add(r.ref.sha);kept.push({...w,receipts});}
-  proofIndex=stage('PROOF_INDEX_PACK',()=>_confirmedEvidenceProofIndex734_(cfg,null,kept,rootProof));
+  proofIndex=stage('PROOF_INDEX_PACK',()=>_confirmedEvidenceProofIndex734_(cfg,null,kept,rootProofs[0]??null,rootProofs.slice(1)));
   continuationWitnesses=kept.slice(0,16);
   durable=new Set([...indexed,...currentVerified]);
   // Current exact proof is distinct from historical coverage that is merely
@@ -1282,8 +1326,8 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   missingSources:unresolved,...(budgeted?{deferredSources:deferred.length,unverifiedSources:verified.missing.length}:{}),
   ...(proofMode?{inventoryReceipts:bySha.size,durablyArchivedReceipts:durable.size,unbackedReceipts:bySha.size-durable.size,
    revalidationDue,priorProofDeferred,coverageState:unresolved?'ARCHIVE_BACKLOG':revalidationDue?'ARCHIVED_REVALIDATION_PENDING':'FULLY_REVALIDATED',
-   proofGroups:proofIndex.groups.length,proofFiles:proofIndex.files.length,indexBytes:text.length,rootObjects:primary.objects.length,
-   rootCapacityRemaining:Math.max(0,88-primary.objects.length),indexCapacityRisk:text.length>=1500000||proofIndex.groups.length>=1536||proofIndex.files.length>=9000}:{}),
+   proofGroups:proofIndex.groups.length,proofFiles:proofIndex.files.length,indexBytes:text.length,rootObjects:primaryBySha.size,rootPartitions:primaries.length,
+   rootCapacityRemaining:Math.max(0,88-Math.max(...primaries.map(p=>p.objects.length))),indexCapacityRisk:text.length>=1500000||proofIndex.groups.length>=1536||proofIndex.files.length>=9000}:{}),
   ...(history?{retirementPending,retirementAdvanced:history.advanced,retirementDeferred:history.deferred===true,
    retirementScanAdvanced:history.scanAdvanced===true,retirementScanOutstanding:history.coverage.scan?.stack?.length??0,
    retirementCoverageState:retirementPending?'HISTORICAL_CHAIN_PENDING':'HISTORICAL_CHAIN_LINKED',
@@ -1371,7 +1415,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  }
  if(pending(last)&&!resumeReason)resumeReason='GROUP_LIMIT';
  return {...last,kind:pending(last)||failureCode||deferredByBudget?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':last.kind,
-  checkpointedGroups:groups,rootCheckpointSha:root.setSha,rootObjects:root.rootObjects,rootCapacityRemaining:root.rootCapacityRemaining,rootMissingSources:root.unverifiedSources??0,rootCapacityRisk:root.rootCapacityRemaining<=16,
+  checkpointedGroups:groups,rootCheckpointSha:root.setSha,rootObjects:root.rootObjects,rootPartitions:root.rootPartitions,rootCapacityRemaining:root.rootCapacityRemaining,rootMissingSources:root.unverifiedSources??0,rootCapacityRisk:root.rootCapacityRemaining<=16,
   verifiedThisRun:newVerified.size,sourceReadsReused:sourceReuseTotal+sourceCacheHits,reusedExternalObjects:externalReuseTotal,
   optionalGroups:groups-1,maxOptionalGroups,peakGroupMs,resumeReason,
   deferredByBudget, ...(failureCode?{supplementFailureCode:failureCode}:{}),...(failureStage?{supplementFailureStage:failureStage}:{}),automaticResumeRequired:pending(last)||!!failureCode||deferredByBudget};
