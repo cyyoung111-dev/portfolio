@@ -1349,7 +1349,9 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  const cached=new Map(),runReuse=new Map(),newVerified=new Set(),versionVerificationCache=new Set(),
   retirementFileCache=new Map(),retirementVersionCache=new Map();
  let cachedBytes=0,sourceCacheHits=0,sourceReuseTotal=0,externalReuseTotal=0,checkpoint=io.checkpointRef??null,groups=0,last=null;
- let activeCapture=io,replanRequest=null,captureReplans=0;const maxCaptureReplans=2,captureReplanReasons=[];
+ const captureSnapshot=c=>({...c,roots:JSON.parse(JSON.stringify(c.roots)),
+  pendingMarketReceipts:JSON.parse(JSON.stringify(c.pendingMarketReceipts??[]))});
+ let activeCapture=captureSnapshot(io),replanRequest=null,captureReplans=0;const maxCaptureReplans=2,captureReplanReasons=[];
  const read=ref=>{
   guard();const x=cached.get(ref.sha);
   if(x){if(!same(x.ref,ref))throw Error('CONFIRMED_EVIDENCE_COLLISION');sourceCacheHits++;return x.file;}
@@ -1380,7 +1382,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
   io.assertStable();
   if(rootChanged||inventoryChanged){
    const error=Error('CONFIRMED_EVIDENCE_REPLAN_REQUIRED');
-   replanRequest={error,fresh,reason:rootChanged&&inventoryChanged?'ROOTS_AND_INVENTORY':rootChanged?'ROOTS':'INVENTORY'};
+   replanRequest={error,fresh:captureSnapshot(fresh),reason:rootChanged&&inventoryChanged?'ROOTS_AND_INVENTORY':rootChanged?'ROOTS':'INVENTORY'};
    throw error;
   }
   fresh.publishCheckpoint(ref);checkpoint=ref;
