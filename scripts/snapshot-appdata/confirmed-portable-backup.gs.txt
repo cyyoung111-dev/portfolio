@@ -1140,23 +1140,40 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  // Root-only first: even if later optional copies are interrupted, this
  // exact current financial archive has an independently verified checkpoint.
  last=run(0);const root=last;groups++;sourceReuseTotal+=last.sourceReadsReused;externalReuseTotal+=last.reusedExternalObjects;
- let deferredByBudget=false,failureCode=null,failureStage=null;
- for(let i=0;i<2&&last.missingSources>0;i++){
-  if(!mayStart(90000)){deferredByBudget=true;break;}
+ // Keep independently recoverable small groups; remove the fixed two-group
+ // bottleneck without allowing an unbounded invocation. Only the observed
+ // elapsed time in this invocation informs the next admission. The existing
+ // per-I/O guard and verification/recapture rules still govern every group.
+ const maxOptionalGroups=12,baseReserve=90000,ioReserve=35000;
+ const pending=r=>r.missingSources>0||r.revalidationDue>0;
+ let deferredByBudget=false,failureCode=null,failureStage=null,peakGroupMs=0,resumeReason=null;
+ for(let i=0;i<maxOptionalGroups&&pending(last);i++){
+  const limit=last.missingSources>0?2:0;
+  const reserve=Math.max(limit===0?120000:baseReserve,Math.ceil(peakGroupMs*1.5)+ioReserve);
+  if(!mayStart(reserve)){deferredByBudget=true;resumeReason='TIME_BUDGET';break;}
   try{
-   const next=run(2);groups++;sourceReuseTotal+=next.sourceReadsReused;externalReuseTotal+=next.reusedExternalObjects;
-   if(next.missingSources>=last.missingSources&&next.newVerifiedReceipts===0){last=next;break;}
+   const start=io.now(),next=run(limit);
+   peakGroupMs=Math.max(peakGroupMs,Math.max(0,io.now()-start));
+   groups++;sourceReuseTotal+=next.sourceReadsReused;externalReuseTotal+=next.reusedExternalObjects;
+   const progress=next.missingSources<last.missingSources||next.newVerifiedReceipts>0||
+    (next.missingSources===last.missingSources&&next.revalidationDue<last.revalidationDue);
    last=next;
+   if(!progress&&pending(last)){
+    deferredByBudget=!!last.priorProofDeferred;
+    resumeReason=deferredByBudget?'TIME_BUDGET':'NO_PROGRESS';break;
+   }
   }catch(err){
-   if(err?.message===budgetError)deferredByBudget=true;
-   else{const held=_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err);failureCode=held.failureCode;failureStage=held.stage??null;}
+   if(err?.message===budgetError){deferredByBudget=true;resumeReason='TIME_BUDGET';}
+   else{const held=_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err);failureCode=held.failureCode;failureStage=held.stage??null;resumeReason='HELD';}
    break; // Never retry a partially acknowledged external write or pointer.
   }
  }
- return {...last,kind:last.missingSources||last.revalidationDue||failureCode||deferredByBudget?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':last.kind,
+ if(pending(last)&&!resumeReason)resumeReason='GROUP_LIMIT';
+ return {...last,kind:pending(last)||failureCode||deferredByBudget?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':last.kind,
   checkpointedGroups:groups,rootCheckpointSha:root.setSha,rootObjects:root.rootObjects,rootCapacityRemaining:root.rootCapacityRemaining,rootMissingSources:root.unverifiedSources??0,rootCapacityRisk:root.rootCapacityRemaining<=16,
   verifiedThisRun:newVerified.size,sourceReadsReused:sourceReuseTotal+sourceCacheHits,reusedExternalObjects:externalReuseTotal,
-  deferredByBudget, ...(failureCode?{supplementFailureCode:failureCode}:{}),...(failureStage?{supplementFailureStage:failureStage}:{}),automaticResumeRequired:last.missingSources>0||last.revalidationDue>0||!!failureCode||deferredByBudget};
+  optionalGroups:groups-1,maxOptionalGroups,peakGroupMs,resumeReason,
+  deferredByBudget, ...(failureCode?{supplementFailureCode:failureCode}:{}),...(failureStage?{supplementFailureStage:failureStage}:{}),automaticResumeRequired:pending(last)||!!failureCode||deferredByBudget};
 }
 
 // Exact historical archive replay never constitutes a verified midnight lease.

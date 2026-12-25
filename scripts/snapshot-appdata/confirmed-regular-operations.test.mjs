@@ -717,7 +717,9 @@ test('split backup never substitutes primary bytes for a different source object
 test('regular budgeted RAW cycle persists root then exact small groups, preserves history, resumes backlog without rereading verified receipts',()=>{
  const f=cycleFixture(),pending=Array.from({length:5},(_,i)=>f.add(700+i,1)),points=[];
  f.io.pendingMarketReceipts=pending;
- const r=f.budgetRun({onCheckpoint:ref=>points.push(clone(ref))});
+ let time=0;
+ const r=f.budgetRun({nowFn:()=>time,onCheckpoint:ref=>{points.push(clone(ref));if(points.length===3)time=260000;}});
+ assert.equal(r.resumeReason,'TIME_BUDGET');assert.equal(r.deferredByBudget,true);
  assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(r.checkpointedGroups,3);assert.equal(r.verifiedThisRun,4);assert.equal(r.missingSources,1);
  assert.equal(points.length,3);
  const sets=points.map(ref=>JSON.parse(f.store.read(ref).text).payload);
@@ -900,4 +902,49 @@ test('empty receipt inventory reuses verified root-only evidence across natural 
  const writes=[],create=f.versioned.createVerified;f.versioned.createVerified=(name,text)=>{writes.push(name);return create(name,text);};
  const next=f.budgetRun({archive:'new finance'});assert.equal(next.missingSources,0);assert.equal(next.revalidationDue,0);assert.equal(next.reusedExternalObjects,next.rootObjects);assert.equal(writes.filter(n=>n.includes('-object-')).length,0);
  const malformed=clone(old);malformed.root.fileIndexes[0]=malformed.files.length;assert.throws(()=>ctx._confirmedEvidenceProofIndex734_(f.cfg,malformed),/INDEX_FORMAT/);
+});
+
+test('adaptive scheduled RAW admission drains sustained receipt inflow with 72 mandatory objects and a bounded ceiling',()=>{
+ for(const inflow of [0,3,4,5,8]){
+  const f=cycleFixture();
+  f.io.roots.push(...Array.from({length:65},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+  f.io.pendingMarketReceipts=Array.from({length:27},(_,i)=>f.add(10000+i,1));
+  const history=[];
+  for(let day=0;day<10;day++){
+   if(day)f.io.pendingMarketReceipts.push(...Array.from({length:inflow},(_,i)=>f.add(11000+day*20+i,1)));
+   const r=f.budgetRun({archive:'inflow-'+day});
+   assert.equal(r.rootObjects,72);assert.ok(r.optionalGroups<=12);assert.ok(r.verifiedThisRun<=24);
+   assert.equal(r.inventoryReceipts,r.durablyArchivedReceipts+r.missingSources);
+   if(day===0){assert.equal(r.verifiedThisRun,24);assert.equal(r.missingSources,3);assert.equal(r.resumeReason,'GROUP_LIMIT');}
+   if(day>=1){assert.equal(r.missingSources,0);assert.equal(r.revalidationDue,0);assert.equal(r.automaticResumeRequired,false);}
+   history.push(r.missingSources);
+  }
+  console.log('RAW_ADAPTIVE_INFLOW',inflow,JSON.stringify(history));
+ }
+});
+test('observed slow group preserves verified work and refuses another group near the deadline',()=>{
+ const f=cycleFixture();f.io.pendingMarketReceipts=Array.from({length:6},(_,i)=>f.add(12000+i,1));
+ let time=0,points=0;
+ const result=f.budgetRun({nowFn:()=>time,onCheckpoint:()=>{points++;if(points===1)time=100000;if(points===2)time=185000;}});
+ assert.equal(result.checkpointedGroups,2);assert.equal(result.verifiedThisRun,2);
+ assert.equal(result.peakGroupMs,85000);assert.equal(result.resumeReason,'TIME_BUDGET');
+ assert.equal(result.missingSources,4);assert.equal(result.automaticResumeRequired,true);
+ const next=f.budgetRun({archive:'next exact natural backup'});
+ assert.equal(next.missingSources,0);assert.equal(next.verifiedThisRun,4);assert.equal(next.automaticResumeRequired,false);
+});
+
+test('revalidation-only continuation uses the same invocation cache and does not rearchive covered receipts',()=>{
+ const f=cycleFixture();f.io.pendingMarketReceipts=Array.from({length:260},(_,i)=>f.add(13000+i,1));
+ let previous=null;
+ for(let day=0;day<20;day++){
+  previous=f.budgetRun({archive:'seed-proof-'+day});
+  if(previous.missingSources===0&&previous.revalidationDue===0)break;
+ }
+ assert.equal(previous.durablyArchivedReceipts,260);assert.equal(previous.missingSources,0);
+ const stored=JSON.parse(f.store.read(f.checkpoint()).text);
+ assert.ok(stored.payload.continuation.proofIndex.groups.length>128);
+ const next=f.budgetRun({archive:'revalidate-only'});
+ assert.equal(next.verifiedThisRun,0);assert.equal(next.missingSources,0);
+ assert.equal(next.revalidationDue,0);assert.equal(next.automaticResumeRequired,false);
+ assert.ok(next.optionalGroups>0);
 });
