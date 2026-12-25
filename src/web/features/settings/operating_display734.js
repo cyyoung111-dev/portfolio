@@ -508,7 +508,7 @@ function _operatingReadContext734_(){
  for(const a of p.accountRows)master.set(a.code,{code:a.code,name:a.name,type:a.type||'',sector:a.sector||'',held:true});
  return {state:'verified',date:p.date,generation:p.generation,stale:m.stale,accounts,master:[...master.values()],
   latest:p.latest,accountRows:p.accountRows,trades:m.rows,dividends,history:Array.isArray(p.history)?p.history:null,
-  closeOverlay:p.closeOverlay??null,cashflowTrades:cashflowReady?m.rows:null,aux};
+  closeOverlay:p.closeOverlay??null,cashflowTrades:cashflowReady?m.rows:null,dividendStatus:['VERIFIED','STALE','UNAVAILABLE'].includes(p.dividendReadStatus)?p.dividendReadStatus:null,aux};
 }
 function _operatingCashflowSource734_(){
  const c=_operatingReadContext734_();
@@ -604,7 +604,7 @@ function _operatingButton734_(key,label){return '<button type="button" class="bt
 function _renderOperatingDividends734_(area){
  const c=_operatingReadContext734_();if(c===null)return false;
  const ds=_operatingDividendRows734_(c),symbols=ds?new Set(ds.map(x=>x.code)).size:null;
- const summary=ds&&ds.length?'공시 분배금 '+ds.length+'건 / '+symbols+'종목':'공시 분배금 자료 미확인 (무배당 아님)';
+ const summary=ds&&ds.length?'공시 분배금 '+ds.length+'건 / '+symbols+'종목'+(c.dividendStatus==='STALE'?' · 이전 확인 자료':''):c.dividendStatus==='VERIFIED'?'공시 분배금 0건 (확인 범위, 무배당 단정 아님)':'공시 분배금 자료 미확인 (무배당 아님)';
  area.innerHTML=_operatingSection734_('배당 · 분배금 이력','<p>'+_operatingBasisText734_(c)+'</p><p><strong data-operating-div-count734="1">'+summary+'</strong></p>'+
   '<p style="line-height:1.5">주당 공시 금액입니다. 기준일까지 원장 거래일로 계산한 수량은 참고이며 결제일·실입금·원천세를 확인한 값이 아닙니다. 미확인 상태를 0원·연간 예상 배당으로 표시하지 않습니다.</p>'+
   _operatingButton734_('refresh','서버 조회')+' '+_operatingButton734_('owner','소유자 원장')+
@@ -649,7 +649,7 @@ function _operatingReport734_(){
  const a=c.aux;
  return {schema:'PORTFOLIO734_READ_ONLY_REPORT_V1',restorableBackup:false,valuationDate:c.date,generation:c.generation,
   notes:['확정 저장 조회 자료','거래 ID·메모·실입금·세제유형 미포함','이 파일은 복원용 백업이 아닙니다.'],
-  accountRows:c.accountRows,trades:c.trades.map(({_displayOrder,...t})=>t),dividends:c.dividends,history:c.history,
+  accountRows:c.accountRows,trades:c.trades.map(({_displayOrder,...t})=>t),dividends:c.dividends,dividendStatus:c.dividendStatus,history:c.history,
   assetSettings:a?{state:a.state,property:a.property,loan:a.loan,schedule:a.schedule,taxTypes:a.taxTypes,readAt:a.readAt}:null};
 }
 function _exportOperatingReport734_(){
