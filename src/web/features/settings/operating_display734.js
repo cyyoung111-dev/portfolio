@@ -91,6 +91,7 @@ function _acceptOperatingDisplay734(p,target,connection){
  if(typeof _issue734LegacyReadTargets_!=='undefined')_issue734LegacyReadTargets_.add(target);
  // Invalidate quote only when the authenticated connection, generation or capability changes.
  if(!_operatingDisplay734||_operatingDisplay734.target!==target||_operatingDisplay734.connection!==connection||_operatingDisplay734.payload.generation!==p.generation||p.liveReady!==true)_clearOperatingLiveQuote734();
+ _operatingTradeStale734=false;
  _operatingDisplay734={target,connection,payload:p};
  refreshAll({preserveTabBar:true});
  _setOperatingDisplayLabels734();
@@ -124,6 +125,7 @@ async function _refreshOperatingDisplay734({manual=false}={}){
    return true;
   }catch(_){
    if(target===String(GSHEET_API_URL||'').trim()&&connection===getGsheetConnectionGeneration()&&before?.target===target&&before.connection===connection){
+    _operatingTradeStale734=true;
     _setOperatingSummaryBadge734_(before.payload,_operatingProvisionalSummary734_(),true);
     setStatusLabel('⚠️ 최신 평가 재조회 실패 · 이전 확인값 표시 · 다시 조회하세요','warn');
     return true; // retain only the previously verified display; never overlay a legacy quote.
@@ -357,4 +359,124 @@ function _renderOperatingCloseOverlay734_(p){
  }else{
   const held=document.createElement('div');held.className='source-close-note734';held.textContent='잠정 평가 대기 · 거래·NAV·환율 등 원천 검증 필요';overview.append(held);
  }
+}
+
+// Issue #734: both trade menus consume the already authenticated, verified
+// display envelope; no legacy restore, local ledger mutation or writer call.
+let _operatingTradeStale734=false;
+const _operatingTradeFilters734={trades:{query:'',account:'',type:''},tradegroup:{query:'',account:'',type:''}};
+function _operatingTradeModel734_(){
+ const target=String(GSHEET_API_URL||'').trim();
+ if(!_operatingProjectionRoute734(target))return null;
+ const d=_operatingDisplay734;
+ if(!d||d.target!==target||d.connection!==getGsheetConnectionGeneration())return {state:'unavailable',rows:[]};
+ const p=d.payload;
+ if(!p||!Array.isArray(p.trades)||!Number.isSafeInteger(p.generation)||p.generation<1||
+    !/^\d{4}-\d{2}-\d{2}$/.test(p.date))return {state:'invalid',rows:[]};
+ const validDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&
+    !isNaN(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+ if(p.trades.some(t=>!t||!validDate(t.date)||t.date>p.date||
+   typeof t.tradeType!=='string'||!t.tradeType||typeof t.acct!=='string'||!t.acct||
+   typeof t.name!=='string'||!t.name||!['string','number'].includes(typeof t.code)))
+  return {state:'invalid',rows:[]};
+ // Keep same-day source ordering; never invent IDs or deduplicate legitimate
+ // identical transactions. Missing amounts stay unverified, not zero.
+ const rows=p.trades.map((t,i)=>({...t,code:String(t.code),_displayOrder:i}))
+   .sort((a,b)=>b.date.localeCompare(a.date)||b._displayOrder-a._displayOrder);
+ return {state:'verified',date:p.date,generation:p.generation,rows,accountRows:p.accountRows||[],
+  latest:rows[0]?.date||null,stale:_operatingTradeStale734};
+}
+function _operatingTradeType734_(kind){
+ return ({buy:'매수',sell:'매도',split:'분할',merge:'병합'})[kind]||String(kind||'기타');
+}
+function _operatingTradeNumber734_(n){
+ if(n===null||n===undefined||n===''||(typeof n!=='number'&&typeof n!=='string')||
+   !Number.isFinite(Number(n)))return null;
+ return Number(n);
+}
+function _operatingTradeFiltered734_(model,filter){
+ const q=String(filter.query||'').toLocaleLowerCase('ko').trim().replace(/\s+/g,'');
+ return model.rows.filter(t=>(!filter.account||t.acct===filter.account)&&
+  (!filter.type||t.tradeType===filter.type)&&(!q||
+   [t.name,t.code].some(v=>String(v).toLocaleLowerCase('ko').replace(/\s+/g,'').includes(q))));
+}
+function _operatingTradeTable734_(rows){
+ const esc=_escapeHtml,n=x=>{const v=_operatingTradeNumber734_(x);return v===null?'미확인':esc(v.toLocaleString('ko-KR',{maximumFractionDigits:8}));};
+ return '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;border:1px solid var(--border);border-radius:9px">'+
+ '<table class="tbl-inner-sm" style="min-width:570px;width:100%"><thead><tr>'+
+ ['일자','구분','계좌','종목 / 코드','수량','단가(원)','금액(원)'].map(x=>'<th style="white-space:nowrap;padding:8px;text-align:left">'+x+'</th>').join('')+
+ '</tr></thead><tbody>'+rows.map(t=>{
+  const q=_operatingTradeNumber734_(t.qty),p=_operatingTradeNumber734_(t.price),normal=['buy','sell'].includes(t.tradeType);
+  const amount=normal&&q!==null&&p!==null&&Number.isFinite(q*p)?n(q*p):'—';
+  const type=esc(_operatingTradeType734_(t.tradeType)),ratio=!normal&&_operatingTradeNumber734_(t.ratio)!==null?' · 비율 '+n(t.ratio):'';
+  return '<tr data-operating-trade-row734="1" style="border-bottom:1px solid var(--border)">'+
+   [esc(t.date),type+ratio,esc(t.acct),esc(t.name)+' <small>'+esc(t.code)+'</small>',n(t.qty),n(t.price),amount]
+    .map((v,i)=>'<td style="padding:7px 8px;'+(i>=4?'text-align:right;white-space:nowrap':'')+'">'+v+'</td>').join('')+'</tr>';
+ }).join('')+'</tbody></table></div>';
+}
+function _operatingTradeContents734_(model,filter,grouped){
+ if(model.state!=='verified')return '<p class="empty-msg">'+(model.state==='invalid'?'거래 표시 자료 검증 실패. 원장 자체가 비어 있다는 뜻이 아닙니다.':'검증된 거래 조회 자료가 아직 없습니다. 조회하거나 소유자 원장에서 확인하세요.')+'</p>';
+ const list=_operatingTradeFiltered734_(model,filter);
+ const count=k=>model.rows.filter(x=>x.tradeType===k).length;
+ const info='<p data-operating-trade-count734="1" style="margin:8px 0;line-height:1.5">전체 '+model.rows.length.toLocaleString()+'건 · 매수 '+count('buy')+'건 · 매도 '+count('sell')+'건 · 기타 '+(model.rows.length-count('buy')-count('sell'))+'건<br>검색 결과 '+list.length.toLocaleString()+'건</p>';
+ if(!list.length)return info+'<p class="empty-msg">'+(model.rows.length?'검색 결과가 없습니다.':'확정 기준일까지 서버에 표시 가능한 거래가 없습니다.')+'</p>';
+ if(!grouped)return info+_operatingTradeTable734_(list);
+ const groups=new Map();
+ for(const t of list){const key=t.code||('name:'+t.name);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(t);}
+ const esc=_escapeHtml;
+ return info+[...groups.values()].sort((a,b)=>a[0].name.localeCompare(b[0].name,'ko')||a[0].code.localeCompare(b[0].code))
+ .map(rs=>'<details data-operating-trade-group734="1" style="margin:6px 0;border:1px solid var(--border);border-radius:9px;padding:10px">'+
+  '<summary style="cursor:pointer;line-height:1.5;overflow-wrap:anywhere">'+esc(rs[0].name)+' <small>'+esc(rs[0].code)+'</small> · '+rs.length+'건</summary>'+
+  _operatingTradeTable734_(rs)+'</details>').join('');
+}
+function _renderOperatingTrades734_(area,grouped=false){
+ const model=_operatingTradeModel734_();if(model===null)return false;
+ const mode=grouped?'tradegroup':'trades',f=_operatingTradeFilters734[mode],esc=_escapeHtml;
+ const accounts=[...new Set(model.rows.map(t=>t.acct))].sort((a,b)=>a.localeCompare(b,'ko'));
+ const types=[...new Set(model.rows.map(t=>t.tradeType))];
+ if(f.account&&!accounts.includes(f.account))f.account='';
+ if(f.type&&!types.includes(f.type))f.type='';
+ const options=(items,selected,label)=>items.map(x=>'<option value="'+esc(x)+'"'+(x===selected?' selected':'')+'>'+esc(label(x))+'</option>').join('');
+ area.innerHTML='<section data-operating-trade734="'+mode+'" class="p-0-4">'+
+  '<h3 class="h3-section">'+(grouped?'종목별 거래내역':'거래 관리')+'</h3>'+
+  '<p style="line-height:1.5" data-operating-trade-basis734="1">'+(model.state==='verified'?
+    '확정 평가 기준 '+esc(model.date)+'까지 · 최근 표시 거래일 '+esc(model.latest||'없음')+(model.stale?' · 이전 확인 자료 (재조회 실패)':' · 검증된 서버 조회 자료'):
+    '서버 거래 표시 자료 미확인')+'</p>'+
+  '<p class="txt-muted-68" style="line-height:1.5">조회 전용입니다. 평가 기준일 이후 최신 거래·등록·정정은 소유자 원장에서 확인하세요. 거래 ID·메모 및 정확한 실현손익은 이 조회 자료에 포함되지 않습니다.</p>'+
+  '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0"><button type="button" class="btn-sm" data-operating-trade-action734="refresh">서버 거래 조회</button>'+
+  '<button type="button" class="btn-sm" data-operating-trade-action734="owner">최신 원장 · 등록/정정</button></div>'+
+  '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"><input type="search" aria-label="종목명·코드 검색" placeholder="종목명·코드 검색" data-operating-trade-filter734="query" value="'+esc(f.query)+'" style="flex:1;min-width:120px;max-width:100%">'+
+  '<select aria-label="계좌" data-operating-trade-filter734="account"><option value="">전체 계좌</option>'+options(accounts,f.account,x=>x)+'</select>'+
+  '<select aria-label="거래 구분" data-operating-trade-filter734="type"><option value="">전체 거래</option>'+options(types,f.type,_operatingTradeType734_)+'</select></div>'+
+  '<div data-operating-trade-body734="1">'+_operatingTradeContents734_(model,f,grouped)+'</div></section>';
+ if(!area._operatingTradeEvents734){
+  area._operatingTradeEvents734=true;
+  const filterEvent=e=>{
+   const field=e.target.closest?.('[data-operating-trade-filter734]'),root=field?.closest('[data-operating-trade734]');
+   if(!root||!area.contains(root)||e.isComposing)return;
+   const key=field.dataset.operatingTradeFilter734,mode=root.dataset.operatingTrade734;
+   if(!['query','account','type'].includes(key)||!_operatingTradeFilters734[mode])return;
+   _operatingTradeFilters734[mode][key]=field.value;
+   const current=_operatingTradeModel734_();
+   if(current)root.querySelector('[data-operating-trade-body734]').innerHTML=_operatingTradeContents734_(current,_operatingTradeFilters734[mode],mode==='tradegroup');
+  };
+  area.addEventListener('input',filterEvent);area.addEventListener('change',filterEvent);
+  area.addEventListener('compositionend',filterEvent);
+  area.addEventListener('click',async e=>{
+   const button=e.target.closest?.('[data-operating-trade-action734]'),root=button?.closest('[data-operating-trade734]');
+   if(!root||!area.contains(root))return;
+   if(button.dataset.operatingTradeAction734==='owner'){
+    // Fixed same owner-only editor; no transaction mutation on this page.
+    if(!_openOwnerTradeManagement734_())showToast('Google 소유자 원장 연결을 먼저 확인하세요.','warn');
+   }else if(button.dataset.operatingTradeAction734==='refresh'){
+    button.disabled=true;
+    try{
+     const ok=await _refreshOperatingDisplay734({manual:true});
+     if(!ok)showToast('서버 거래 자료를 확인하지 못했습니다. 기준일·연결 상태를 확인하세요.','warn');
+     if(area.contains(root))_renderOperatingTrades734_(area,root.dataset.operatingTrade734==='tradegroup');
+    }finally{if(area.contains(button))button.disabled=false;}
+   }
+  });
+ }
+ return true;
 }
