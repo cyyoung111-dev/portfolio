@@ -192,9 +192,27 @@ function _makeConfirmedInstalledOwnerPorts_(env){
    ?env.listBackupCollectionReceipts(prefix):[];
   const checkpointKey=prefix+'backup_evidence_checkpoint_v1',before=prop(checkpointKey)??null;
   const checkpointRef=before===null?null:JSON.parse(before);
-  const publishCheckpoint=ref=>lease(()=>{
-   const current=control();
-   if((prop(checkpointKey)??null)!==before||!same(current,c))fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
+  const normalize=xs=>xs.map(x=>_confirmedInputCanonical_(x)).sort();
+  const capturedRoots=normalize(roots),capturedInventory=normalize(pendingMarketReceipts);
+  const publishCheckpoint=(ref,hooks)=>lease(()=>{
+   // Never replan or retry a competing or uncertain pointer write.
+   if((prop(checkpointKey)??null)!==before)fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
+   const snapshot=controlSnapshot(),current=snapshot.control;
+   if(current.mode!=='CONFIRMED'||!current.routeActive||!current.writesOpen)fail('BACKUP_PAUSED');
+   if(hooks)hooks.assertStable();
+   const latest=readBackupEvidenceCapture();
+   if((prop(checkpointKey)??null)!==before)fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
+   const rootChanged=!same(normalize(latest.roots),capturedRoots),
+    inventoryChanged=!same(normalize(latest.pendingMarketReceipts),capturedInventory),
+    controlChanged=!same(current,c);
+   if(hooks)hooks.assertStable();
+   if(rootChanged||inventoryChanged||controlChanged){
+    if(hooks)hooks.onPrewriteReplan(latest,rootChanged&&inventoryChanged?'ROOTS_AND_INVENTORY':
+     rootChanged?'ROOTS':inventoryChanged?'INVENTORY':'CONTROL');
+    fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
+   }
+   if(snapshot.validUntil<=now())fail('CONTROL');
+   if((prop(checkpointKey)??null)!==before)fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
    const text=_confirmedInputCanonical_(ref);env.set(checkpointKey,text);
    if(prop(checkpointKey)!==text)fail('BACKUP_EVIDENCE_CHECKPOINT_READBACK');
   });

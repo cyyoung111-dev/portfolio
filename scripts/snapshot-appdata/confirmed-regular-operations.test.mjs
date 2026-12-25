@@ -1165,7 +1165,7 @@ test('actual checkpoint adapter and budgeted cycle integrate on first run, parti
  const run=(archive,limited=false)=>a.tc._runConfirmedPortableEvidenceBudgetedCycle734_(f.cfg,hash(archive),
   {source:{sourceGeneration:6,manifestSha:hash('source')}},f.versioned,{
    ...a.capture(),now:()=>time,startedAt:0,deadline:330000,assertStable:f.io.assertStable,
-   recapture:()=>{const c=a.capture(),publish=c.publishCheckpoint;return {...c,publishCheckpoint(ref){publish(ref);if(limited)time=260000;}}}
+   recapture:()=>{const c=a.capture(),publish=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){publish(ref,hooks);if(limited)time=260000;}}}
   });
  const first=run('actual adapter interrupted',true);
  assert.equal(first.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(first.automaticResumeRequired,true);
@@ -1236,4 +1236,53 @@ test('uncertain actual publisher failure cannot trigger a replan even if its err
  assert.throws(()=>p.result(),/CONFIRMED_EVIDENCE_REPLAN_REQUIRED/);assert.equal(attempts,1);assert.equal(p.recaptures(),1);assert.equal(a.writes.length,0);
  const b=actualCheckpointFixture734();const q=runWithVerifiedRenewal734(b,{onCapture(){b.f.change();}});
  assert.throws(()=>q.result(),/DATA_DRIFT/);assert.equal(q.recaptures(),1);assert.equal(b.writes.length,0);
+});
+
+test('PREFLIGHT late control change after recapture before actual checkpoint publication',()=>{
+ const a=actualCheckpointFixture734(),f=a.f;
+ const old=f.put('schedule-approval',{plan:[1],expiresAt:1000}),fresh=f.put('schedule-approval',{plan:[1],expiresAt:2000});
+ a.setControl({...a.control,scheduleApprovalRef:old});
+ f.io.pendingMarketReceipts=[f.add(62001,1)];
+ let n=0;
+ const p=runWithVerifiedRenewal734(a,{modifyCapture(c){const pub=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){n++;if(n===1)a.setControl({...a.control,expiresAt:1000001,scheduleApprovalRef:fresh});return pub(ref,hooks)}}}});
+ let out;try{out=p.result()}catch(e){out={error:e.message,stage:e.confirmedEvidenceStage734}}
+ console.log('PREFLIGHT_LATE_CONTROL',JSON.stringify({out,writes:a.writes.length,captures:p.recaptures(),attempts:n}));
+ assert.equal(out.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(out.captureReplans,1);assert.deepEqual(clone(out.captureReplanReasons),['ROOTS']);assert.equal(out.missingSources,0);assert.equal(a.writes.length,2);
+});
+test('PREFLIGHT late inventory arrival after recapture before actual checkpoint publication',()=>{
+ const a=actualCheckpointFixture734(),f=a.f;f.io.pendingMarketReceipts=[];let n=0;
+ const p=runWithVerifiedRenewal734(a,{modifyCapture(c){const pub=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){n++;if(n===1)f.io.pendingMarketReceipts.push(f.add(63001,1));return pub(ref,hooks)}}}});
+ const r=p.result();
+ console.log('PREFLIGHT_LATE_INVENTORY',JSON.stringify({kind:r.kind,missing:r.missingSources,reportedInventory:r.inventoryReceipts,actualInventory:f.io.pendingMarketReceipts.length,writes:a.writes.length,recaptures:p.recaptures(),automaticResumeRequired:r.automaticResumeRequired}));
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(r.inventoryReceipts,1);assert.equal(r.durablyArchivedReceipts,1);assert.equal(r.captureReplans,1);assert.deepEqual(clone(r.captureReplanReasons),['INVENTORY']);assert.equal(r.automaticResumeRequired,false);
+});
+
+test('PREFLIGHT late financial head drift after recapture before checkpoint publication',()=>{
+ const a=actualCheckpointFixture734(),f=a.f;let n=0;
+ const p=runWithVerifiedRenewal734(a,{modifyCapture(c){const pub=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){n++;if(n===1)f.change();return pub(ref,hooks)}}}});
+ let out;try{out=p.result()}catch(e){out={error:e.message}}
+ console.log('PREFLIGHT_LATE_HEAD',JSON.stringify({kind:out.kind,error:out.error,writes:a.writes.length,attempts:n,automaticResumeRequired:out.automaticResumeRequired}));
+ assert.match(out.error,/DATA_DRIFT/);assert.equal(a.writes.length,0);assert.equal(n,1);
+});
+
+test('final lease: control-only changes replan without duplicate pointer write',()=>{
+ const a=actualCheckpointFixture734();let n=0;
+ const p=runWithVerifiedRenewal734(a,{modifyCapture(c){const pub=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){if(++n===1)a.setControl({...a.control,expiresAt:1000001});return pub(ref,hooks)}}}});
+ const r=p.result();assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.deepEqual(clone(r.captureReplanReasons),['CONTROL']);assert.equal(a.writes.length,1);
+});
+test('final lease: competing pointer, paused control and uncertain readback never replan',()=>{
+ const a=actualCheckpointFixture734();let n=0;
+ const p=runWithVerifiedRenewal734(a,{modifyCapture(c){const pub=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){n++;a.properties.set(a.key,JSON.stringify({id:'competing'}));return pub(ref,hooks)}}}});
+ assert.throws(()=>p.result(),/CHECKPOINT_DRIFT/);assert.equal(n,1);assert.equal(a.writes.length,0);
+ const b=actualCheckpointFixture734();const q=runWithVerifiedRenewal734(b,{modifyCapture(c){const pub=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){b.setControl({...b.control,writesOpen:false});return pub(ref,hooks)}}}});
+ assert.throws(()=>q.result(),/BACKUP_PAUSED/);assert.equal(b.writes.length,0);
+ const d=actualCheckpointFixture734();let writes=0;const r=runWithVerifiedRenewal734(d,{modifyCapture(c){const pub=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){writes++;d.failReadback();return pub(ref,hooks)}}}});
+ assert.throws(()=>r.result(),/CHECKPOINT_READBACK/);assert.equal(d.writes.length,1);assert.equal(writes,1);
+});
+test('final lease: recurring control updates and exhausted time do not publish',()=>{
+ const a=actualCheckpointFixture734();let n=0;
+ const p=runWithVerifiedRenewal734(a,{modifyCapture(c){const pub=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){a.setControl({...a.control,expiresAt:1000000+(++n)});return pub(ref,hooks)}}}});
+ assert.throws(()=>p.result(),/REPLAN_LIMIT/);assert.equal(n,3);assert.equal(a.writes.length,0);
+ const b=actualCheckpointFixture734();let advance;const q=runWithVerifiedRenewal734(b,{onCapture(n,fn){advance=fn},elapsed:260000,modifyCapture(c){const pub=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){b.setControl({...b.control,expiresAt:1000001});advance();return pub(ref,hooks)}}}});
+ assert.throws(()=>q.result(),/REPLAN_DEFERRED/);assert.equal(b.writes.length,0);
 });

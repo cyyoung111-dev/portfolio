@@ -1374,18 +1374,27 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
   // financial head and prior checkpoint; never retry an uncertain write.
   const fresh=io.recapture();
   const normalized=xs=>Array.isArray(xs)?xs.map(x=>_confirmedInputCanonical_(x)).sort():null;
-  if(!fresh||!Array.isArray(fresh.roots)||!fresh.roots.length||!Array.isArray(fresh.pendingMarketReceipts??[])||
-     !same(fresh.checkpointRef??null,checkpoint)||typeof fresh.publishCheckpoint!=='function')
-   throw Error('CONFIRMED_EVIDENCE_CHECKPOINT_DRIFT');
+  const validateFresh=candidate=>{
+   if(!candidate||!Array.isArray(candidate.roots)||!candidate.roots.length||!Array.isArray(candidate.pendingMarketReceipts??[])||
+      !same(candidate.checkpointRef??null,checkpoint)||typeof candidate.publishCheckpoint!=='function')
+    throw Error('CONFIRMED_EVIDENCE_CHECKPOINT_DRIFT');
+  };
+  const requestReplan=(candidate,reason)=>{
+   validateFresh(candidate);guard();io.assertStable();
+   const error=Error('CONFIRMED_EVIDENCE_REPLAN_REQUIRED');
+   replanRequest={error,fresh:captureSnapshot(candidate),reason};
+   throw error;
+  };
+  validateFresh(fresh);
   const rootChanged=!same(normalized(fresh.roots),normalized(activeCapture.roots)),
    inventoryChanged=!same(normalized(fresh.pendingMarketReceipts??[]),normalized(activeCapture.pendingMarketReceipts??[]));
   io.assertStable();
-  if(rootChanged||inventoryChanged){
-   const error=Error('CONFIRMED_EVIDENCE_REPLAN_REQUIRED');
-   replanRequest={error,fresh:captureSnapshot(fresh),reason:rootChanged&&inventoryChanged?'ROOTS_AND_INVENTORY':rootChanged?'ROOTS':'INVENTORY'};
-   throw error;
-  }
-  fresh.publishCheckpoint(ref);checkpoint=ref;
+  if(rootChanged||inventoryChanged)
+   requestReplan(fresh,rootChanged&&inventoryChanged?'ROOTS_AND_INVENTORY':rootChanged?'ROOTS':'INVENTORY');
+  // Real adapter rechecks control, graph, inventory and head under final write lease.
+  // Only an explicit before-write signal with private Error identity may replan.
+  fresh.publishCheckpoint(ref,{assertStable:()=>{guard();io.assertStable();guard();},onPrewriteReplan:requestReplan});
+  checkpoint=ref;
  };
  const runOnce=limit=>_runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,guarded,{
   ...io,roots:activeCapture.roots,pendingMarketReceipts:activeCapture.pendingMarketReceipts??[],
