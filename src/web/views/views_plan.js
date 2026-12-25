@@ -82,7 +82,7 @@ function renderPlanView(area) {
     <nav class="plan-subtabs" aria-label="투자계획 하위 탭" role="tablist">
       ${tabs.map(([id,label]) => `<button type="button" role="tab" data-plan-tab="${id}" aria-selected="${id===activeTab}" class="plan-subtab${id===activeTab?' is-active':''}">${label}</button>`).join('')}
     </nav>
-    ${panel('overview', operational?_operatingPlanOverview734_():_buildPlanCashflowOverview())}
+    ${panel('overview', _buildPlanCashflowOverview())}
     ${panel('buy', operational?_operatingPlanWeights734_()+_operatingPlanHeld734_('매수 여력 · 현금/ISA 설정 확인 필요'):_buildWeightSection(totalEval)+_buildBuyingPowerSection(totalEval))}
     ${panel('tax', operational?_operatingPlanHeld734_('세금 시뮬레이터 · 계산 보류'):_buildTaxSection(totalCost))}
     ${panel('retirement', operational?_operatingPlanHeld734_('은퇴 가용자산 · 계산 보류'):_buildRetirementSection(totalEval))}

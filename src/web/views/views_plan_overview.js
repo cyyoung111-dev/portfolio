@@ -36,6 +36,8 @@ function _getPlanDividendEntries(dividendRows) {
 }
 
 function _buildPlanCashflowOverview() {
+  const operating=typeof _operatingPlanOverview734_==='function'?_operatingPlanOverview734_():null;
+  if(operating!==null)return operating;
   const dividendRows = typeof calcDividends === 'function' ? calcDividends() : [];
   const dividendFlow = PlanCalculations.calculateDividendCashflow({ dividends: _getPlanDividendEntries(dividendRows), year: typeof _kstYear==='function'?_kstYear():new Date().getFullYear(), otherFinancialIncome:typeof _getDivOtherIncome==='function'?_getDivOtherIncome(_kstYear()):null, taxDetails:typeof _getDivTaxDetails==='function'?_getDivTaxDetails(_kstYear()):null });
   const liquidity = PlanCalculations.calculateAccountLiquidity({

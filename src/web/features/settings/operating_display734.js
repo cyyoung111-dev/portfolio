@@ -632,12 +632,13 @@ function _renderOperatingMaster734_(area){
 }
 function _operatingPlanOverview734_(){
  const c=_operatingReadContext734_();if(c===null)return null;
- if(c.state!=='verified')return _operatingSection734_('투자계획 · 자료 미확인','검증된 서버 조회 자료가 필요합니다.');
+ const section=(title,body)=>_operatingSection734_(title,body).replace('<section ','<section id="plan-cashflow" data-plan-section="cashflow" ');
+ if(c.state!=='verified')return section('투자계획 · 자료 미확인','검증된 서버 조회 자료가 필요합니다.');
  const ds=_operatingDividendRows734_(c),total=c.latest?.value,assets=c.aux?.property,loan=c.aux?.loan;
  const totals=Object.create(null);for(const a of c.accountRows)totals[a.account]=(totals[a.account]||0)+a.value;
  const tax=c.aux?.taxTypes||{},allClassified=Object.keys(totals).every(k=>Object.prototype.hasOwnProperty.call(tax,k)),available=allClassified?Object.entries(totals).filter(([k])=>['일반','ISA'].includes(tax[k])).reduce((n,[,v])=>n+v,0):null;
  const restricted=allClassified?Object.entries(totals).filter(([k])=>['연금저축','IRP'].includes(tax[k])).reduce((n,[,v])=>n+v,0):null;
- return _operatingSection734_('투자계획 · 검증된 자료','<p>'+_operatingBasisText734_(c)+'</p>'+
+ return section('투자계획 · 검증된 자료','<p>'+_operatingBasisText734_(c)+'</p>'+
   _operatingReadTable734_(['항목','금액 / 상태'],[['확정 금융자산',_operatingFmt734_(total)],['부동산 시가',_operatingFmt734_(assets?.value)],['대출 잔액',_operatingFmt734_(loan?.balance)],['참고 통합 순자산',assets&&loan&&Number.isFinite(total)?_operatingFmt734_(total+assets.value-loan.balance):'미확인'],['공시 배당',ds&&ds.length?ds.length+'건 (주당 공시)':'미확인'],['일반+ISA 자산 (저장 분류 참고)',_operatingFmt734_(available)],['연금저축+IRP 자산 (저장 분류 참고)',_operatingFmt734_(restricted)],['입금·연간 전망·세액·은퇴 전망','계산 보류 · 실제 자료 확인 필요']])+
   _operatingReadTable734_(['계좌','확정 평가액','저장 세제 분류'],Object.entries(totals).map(([a,v])=>[a,_operatingFmt734_(v),tax[a]||'미확인']))+
   _operatingButton734_('aux','부동산·대출 저장 설정 조회')+' '+_operatingButton734_('export','조회 보고서 내보내기'));
