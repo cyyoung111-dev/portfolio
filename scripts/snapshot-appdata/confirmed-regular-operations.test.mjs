@@ -1180,3 +1180,60 @@ test('actual checkpoint adapter and budgeted cycle integrate on first run, parti
  assert.equal(restored.complete,true);assert.equal(second.durablyArchivedReceipts,3);
  console.log('RAW_REAL_ADAPTER_CYCLE',first.missingSources,second.missingSources,'writes',a.writes.length);
 });
+
+
+function runWithVerifiedRenewal734(a,opts={}){
+ const f=a.f,head={source:{sourceGeneration:6,manifestSha:hash('source')}};
+ let time=0,recaptures=0,stableCalls=0;
+ const now=()=>time,initial=a.capture();
+ const result=()=>a.tc._runConfirmedPortableEvidenceBudgetedCycle734_(f.cfg,hash('renewal overlap'),head,f.versioned,{
+  ...initial,now,startedAt:0,deadline:330000,
+  assertStable(){f.io.assertStable();stableCalls++;opts.onStable?.(stableCalls);},
+  recapture(){
+   recaptures++;
+   opts.onCapture?.(recaptures,()=>{time=opts.elapsed??250000;});
+   const fresh=a.capture();
+   return opts.modifyCapture?.(fresh,recaptures)??fresh;
+  }
+ });
+ return {result,recaptures:()=>recaptures};
+}
+test('real control renewal changes schedule approval root during initial checkpoint and replans before publishing',()=>{
+ const a=actualCheckpointFixture734(),f=a.f;
+ const old=f.put('schedule-approval',{plan:[1],expiresAt:1000}),
+  fresh=f.put('schedule-approval',{plan:[1],expiresAt:2000});
+ a.setControl({...a.control,scheduleApprovalRef:old});
+ f.io.pendingMarketReceipts=[f.add(60001,1),f.add(60002,1)];
+ const p=runWithVerifiedRenewal734(a,{onCapture(n){if(n===1)a.setControl({...a.control,expiresAt:1000001,scheduleApprovalRef:fresh});}});
+ const r=p.result();assert.equal(r.captureReplans,1);assert.deepEqual(clone(r.captureReplanReasons),['ROOTS']);
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(r.missingSources,0);
+ assert.equal(a.writes.length,2);assert.equal(p.recaptures(),3);
+ const set=JSON.parse(f.store.read(JSON.parse(a.properties.get(a.key))).text);
+ const refs=set.payload.members.flatMap(m=>JSON.parse(f.store.read(m.ref).text).payload.refs.map(x=>x.original.sha));
+ assert.ok(refs.includes(fresh.sha));assert.ok(!refs.includes(old.sha));
+ assert.equal(a.tc._openConfirmedPortableEvidenceSet734_(f.cfg,set,f.versioned,{...f.io,read(){throw Error('LIVE_READ_FORBIDDEN');}}).complete,true);
+ console.log('RAW_REAL_RENEWAL_REPLAN',r.captureReplans,r.missingSources,a.writes.length);
+});
+test('receipt inventory growth during optional group is replanned with current evidence and a prior checkpoint',()=>{
+ const a=actualCheckpointFixture734(),f=a.f;
+ f.io.pendingMarketReceipts=[f.add(61001,1),f.add(61002,1)];
+ const p=runWithVerifiedRenewal734(a,{onCapture(n){if(n===2)f.io.pendingMarketReceipts.push(f.add(61003,1));}});
+ const r=p.result();assert.equal(r.captureReplans,1);assert.deepEqual(clone(r.captureReplanReasons),['INVENTORY']);
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(r.durablyArchivedReceipts,3);assert.equal(r.missingSources,0);
+ assert.equal(a.writes.length,3);
+});
+test('repeated verified root rotation is bounded; insufficient time and actual pointer drift never publish',()=>{
+ const a=actualCheckpointFixture734(),f=a.f;let p=runWithVerifiedRenewal734(a,{onCapture(n){a.setControl({...a.control,expiresAt:1000000+n,scheduleApprovalRef:f.put('schedule-approval',{plan:[1],expiresAt:n})});}});
+ assert.throws(()=>p.result(),/CONFIRMED_EVIDENCE_REPLAN_LIMIT/);assert.equal(p.recaptures(),3);assert.equal(a.writes.length,0);assert.equal(a.properties.has(a.key),false);
+ const b=actualCheckpointFixture734();p=runWithVerifiedRenewal734(b,{onCapture(n,advance){b.setControl({...b.control,expiresAt:1000001,scheduleApprovalRef:b.f.put('schedule-approval',{plan:[1]})});advance();}});
+ assert.throws(()=>p.result(),/CONFIRMED_EVIDENCE_REPLAN_DEFERRED/);assert.equal(b.writes.length,0);
+ const c=actualCheckpointFixture734();p=runWithVerifiedRenewal734(c,{onCapture(){c.properties.set(c.key,JSON.stringify({id:'changed-pointer'}));}});
+ assert.throws(()=>p.result(),/CONFIRMED_EVIDENCE_CHECKPOINT_DRIFT/);assert.equal(p.recaptures(),1);assert.equal(c.writes.length,0);
+});
+test('uncertain actual publisher failure cannot trigger a replan even if its error text matches the private marker',()=>{
+ const a=actualCheckpointFixture734();let attempts=0;
+ const p=runWithVerifiedRenewal734(a,{modifyCapture(fresh){return {...fresh,publishCheckpoint(){attempts++;throw Error('CONFIRMED_EVIDENCE_REPLAN_REQUIRED');}};}});
+ assert.throws(()=>p.result(),/CONFIRMED_EVIDENCE_REPLAN_REQUIRED/);assert.equal(attempts,1);assert.equal(p.recaptures(),1);assert.equal(a.writes.length,0);
+ const b=actualCheckpointFixture734();const q=runWithVerifiedRenewal734(b,{onCapture(){b.f.change();}});
+ assert.throws(()=>q.result(),/DATA_DRIFT/);assert.equal(q.recaptures(),1);assert.equal(b.writes.length,0);
+});
