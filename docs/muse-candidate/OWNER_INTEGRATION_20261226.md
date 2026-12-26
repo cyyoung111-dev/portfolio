@@ -20,3 +20,7 @@
 - MUSE 후보 모듈 통합·격리 검증 완료. actual owner config 및 외부 접근 권위 결속은 미완료.
 - PR draft는 **미배포 검토용**. 자동 병합 또는 deployment 금지. 실서비스 버전·캐시 변경 및 운영 Writer 실행과 분리.
 - 오늘 22:35 RAW 자연 실행 및 별도 12/28 NAV/NH, 2027 TWAP 확인 일정은 변경 없음.
+
+## CI 진행 중 추가 재현 및 개선 (12:02 KST)
+- 첫 PR web-check의 실제 브라우저 아이콘 fixture가 새 공통 평가 검증/종목키 helper를 로드하지 않아 `_portfolioRowVerified734_ is not defined` 발생. 운영 코드를 우회하거나 검사를 무시하지 않고 실제 helper와 그룹 계산기를 fixture에 연결해 로컬 markup 준비를 실행 확인. 로컬 Chromium 실행파일 부재로 실제 레이아웃은 GitHub web-check 재실행으로 검증한다.
+- 11:55 운영 진단 보류를 구현과 대조한 결과, 기존 정확 소스 승인 함수에는 v9.320 전체 source blob pin이 있지만 inventory 자체의 중복 version allowlist에는 9.320이 빠져 있음. 정확히 승인된 9.320 합성 GET 응답으로 동일 `BLOCKED` 재현. 새 후보는 정확한 전체 소스 pin 검증을 먼저 통과한 9.283+ full releases만 분류하도록 단일화. 변조 v9.320은 여전히 미확인으로 차단. 기존 계약 검사 통과. 실제 run의 소스가 정확한 9.320인지 로그는 밝히지 않으므로 운영 결과를 소급 승격하지 않는다. 실제 원본 수정/재진단 없음.

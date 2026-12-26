@@ -276,12 +276,12 @@ export async function inspectGasDeploymentsReadOnly({
     let exactReviewedRelease=false;
     try{
       const approvedVersion=assertGasReleaseReady(code[0].source.replace(/\r\n/g,'\n'));
-      // Source pin verification above is the authority: this list only
-       // classifies independently approved full releases (not legacy gate-only).
-       // Keep exact approved 9.295/9.296 pins synchronized with deploy-gas.mjs.
-       // Never accept a header/version string alone.
-       exactReviewedRelease=['9.283','9.284','9.285','9.287','9.288','9.289',
-         '9.291','9.292','9.293','9.294','9.295','9.296','9.297','9.298','9.300','9.301','9.302','9.303','9.304','9.305','9.306','9.307','9.308','9.309','9.310','9.311','9.312','9.313','9.314','9.315','9.316','9.317','9.318','9.319'].includes(approvedVersion);
+      // Source pin verification above is the authority. Do not maintain a
+      // second version allowlist that drifts when a new exact source is
+      // reviewed (9.320 regression). Legacy/gate-only versions use their
+      // own classification. This never authorizes deployment or writes.
+      const [major,minor]=approvedVersion.split('.').map(Number);
+      exactReviewedRelease=major>9||(major===9&&minor>=283);
     }catch{}
     sourceAudit.successful++;
     if(classified.knownLegacyBaseline){
