@@ -488,7 +488,8 @@ function _confirmedInstalledTrigger_(name,e){
   try{collected=phase('MARKET_SOURCE',120000,()=>_ownerRunScheduledMarketSourceGas734_(name,e,undefined,budget));}
   catch(err){return {outcome:'SOURCE_COLLECTION_UNVERIFIED',failureCode:_confirmedScheduledSourceFailure734_(err)};}
   // Incomplete job batches retain evidence only, never invoke publication.
-  if(['SOURCE_COLLECTION_PARTIAL_UNVERIFIED','SCHEDULED_BUDGET_DEFERRED'].includes(collected?.outcome))return collected;
+  if(!collected)return {outcome:'SOURCE_COLLECTION_UNVERIFIED'};
+  if(['SOURCE_COLLECTION_UNVERIFIED','SOURCE_COLLECTION_PARTIAL_UNVERIFIED','SCHEDULED_BUDGET_DEFERRED'].includes(collected.outcome))return collected;
   // Reuse the existing authenticated source collection and clock. Do not
   // start a second trigger or retry a write when its outcome is uncertain.
   const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
@@ -638,6 +639,7 @@ function _confirmedInstalledTrigger_(name,e){
    // invalid overlap, transport, earlier gap or unknown outcome must remain held.
    const fxWait=['FX_SOURCE_ROW_UNVERIFIED','FX_CLOSED','FX_CLOSED_NO_ROW','KMB_JOINT_RAW_RETAINED'].includes(first.kmbSource?.outcome)&&!fxPublication;
    const fxKnown=['KMB_ROLLING_SOURCE_CHECKED','KMB_PILOT_SOURCE_CHECKED','FX_ALREADY_ATTEMPTED','UNCHANGED_EXACT_MATCH'].includes(first.kmbSource?.outcome);
+   if(first.kmbSource?.outcome==='SCHEDULED_BUDGET_DEFERRED'||fxPublication?.outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
    if(!fxWait&&!fxKnown||
       ['FX_RECOVERY_REQUIRED','FX_HELD_OR_UNCERTAIN','PILOT_PUBLICATION_HELD_OR_UNCERTAIN','FX_RAW_RETAINED_WAITING_FOR_PREVIOUS_IMPACT'].includes(fxPublication?.outcome)||
       fxPublication?.state==='STARTED')return stop('DEPENDENCY_HELD');

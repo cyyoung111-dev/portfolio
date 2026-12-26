@@ -169,6 +169,11 @@ function _makeConfirmedInputSnapshotWriter_(io,cfg){
    return request(req,true,false,true);
   },
   dispatch(req){return request(req,false);},
+  // Return the same locked source capture used to authenticate the job lookup.
+  captureConfirmedJob(req){
+   const x=request(req,true,true);
+   return {...x,head:x.head.head,lookup:x.head};
+  },
   lookupConfirmedJob(req){return request(req,false,true);}
  });
 }

@@ -1085,14 +1085,19 @@ function _runIndependentScheduledSource734_(request,io){
   if(jobs.some(j=>j.kind!=='NAV'))fail('OBSERVATION_LANE');
   prior=io.readPrior();source=_confirmedInputManifest_(prior,io.hash).source;
   const ordered=jobs.slice().sort((a,b)=>a.to.localeCompare(b.to)||a.code.localeCompare(b.code));
-  jobs=ordered.filter(j=>{
+  const eligible=j=>{
    if(!j.navObservationThrough)return true;
    const spec={kind:'NAV',code:j.code,from:j.from,to:j.to},key=io.hash(_confirmedInputCanonical_(spec)),p=io.readReceipt(key);
    const provider=j.code==='F00001'?'HANWHA_2045_CRPE':'KB_VALUE_ST';
    if(p?.outcome==='SOURCE_ONLY'&&p.jobSha===key&&same(p.job,spec)&&prior.inputs.nav.data.some(row=>row[0]===j.to&&row[4]===j.to&&row[1]===j.code&&row[8]===provider))return false;
    return !(p?.outcome==='SOURCE_ONLY'&&p.planSha===plan.receiptSha&&p.jobSha===key&&same(p.job,spec)&&same(p.source,source)&&
     typeof io.hasVerifiedReplay==='function'&&io.hasVerifiedReplay(key,p));
-  }).slice(0,2);
+  };
+  jobs=[];
+  for(const j of ordered){
+   if(eligible(j))jobs.push(j);
+   if(jobs.length===2)break;
+  }
   if(!jobs.length)return {outcome:'SOURCE_COLLECTION_CHECKED',jobs:[],confirmed:false,sourceEvidenceVerified:false};
  }
  if(jobs.length>3)fail('JOB_LIMIT');
