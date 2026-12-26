@@ -1,0 +1,103 @@
+// Owner-only one-time reviewed metadata rebind. No financial writer or trigger invocation.
+// The review must be built from independently authenticated Drive revision observations.
+// Never invoke this function from HTTP or a schedule.
+function _validateMetadataOnlyFence734_(r,s,at){
+ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ const ver=v=>typeof v==='string'&&/^\d+$/.test(v);
+ const day=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
+ if(!r||r.scope!=='OWNER_APPROVED_METADATA_ONLY_REBIND'||typeof r.approvalRef!=='string'||!r.approvalRef||
+   !Number.isSafeInteger(r.approvedAt)||!Number.isSafeInteger(r.observedAt)||r.approvedAt>r.observedAt||r.observedAt>at||at-r.observedAt>5*60000||
+   !s||!s.current||!s.fence||!s.live||!s.before||s.before.pending!==false||s.current.mode!=='CONFIRMED'||s.current.routeActive!==true||
+   s.current.writesOpen!==true||!Number.isSafeInteger(s.current.expiresAt)||s.current.expiresAt<=at)return false;
+ if(![r.fileSha,r.controlSha,r.fenceSha,r.exclusionSha,r.scheduleSha,r.headSha,r.sourceSha].every(hex)||
+    ![r.oldVersion,r.newVersion,r.currentRevision,r.previousRevision].every(ver)||
+    BigInt(r.newVersion)<=BigInt(r.oldVersion)||BigInt(r.currentRevision)<=BigInt(r.previousRevision)||
+    !day(r.currentRevisionTime)||!day(r.previousRevisionTime)||Date.parse(r.previousRevisionTime)>Date.parse(r.currentRevisionTime))return false;
+ if(s.fileSha!==r.fileSha||s.controlSha!==r.controlSha||s.fenceSha!==r.fenceSha||s.exclusionSha!==r.exclusionSha||s.scheduleSha!==r.scheduleSha||
+   s.headSha!==r.headSha||s.sourceSha!==r.sourceSha||s.before.source.sourceGeneration!==r.sourceGeneration||s.before.snapshotGeneration!==r.snapshotGeneration||
+   s.fence.sourceVersion!==r.oldVersion||s.live.metadata.version!==r.newVersion||s.lockHashMatches!==true||s.lockCount!==1||
+   s.exclusionVerified!==true||s.scheduleCount!==8||s.triggerVerified!==true||s.renewTriggerVerified!==true)return false;
+ // A pre-lock revision pair is independent historical content evidence; do not infer
+ // unchanged content from version or timestamps of the file metadata itself.
+ if(!day(s.lockSince)||s.lockSince!==r.lockSince||Date.parse(r.currentRevisionTime)>=Date.parse(s.lockSince)||
+   Date.parse(s.lockSince)>s.fence.observedAt||s.live.observedAt<=s.fence.observedAt||
+   s.live.observedAt>at||at-s.live.observedAt>300000||r.revisionCount<2)return false;
+ return true;
+}
+function _ownerMetadataFenceRecovery734_(review){
+ const fail=k=>{throw Error('OWNER_METADATA_REBIND_'+k);};
+ const env=_ownerControlRecordGasEnv1680_(),ports=_confirmedInstalledPorts_(),cfg=ports.cfg,
+  root='confirmed_install_'+cfg.epoch+'_',key=root+'control_ref',H=env.hash,C=_confirmedInputCanonical_,
+  same=(a,b)=>C(a)===C(b),hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ if(cfg.projectId!==ScriptApp.getScriptId())fail('PROJECT');
+ function read(r,kind){
+  if(!r?.id||!hex(r.sha)||r.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+r.sha+'.json')fail('REFERENCE_'+kind);
+  const f=env.readAppData(r);if(!f||f.name!==r.name||H(f.text)!==r.sha)fail('DIGEST_'+kind);
+  const v=JSON.parse(f.text);if(v.kind!==kind||v.epoch!==cfg.epoch||v.projectId!==cfg.projectId||v.cloudAppId!==cfg.cloudAppId||v.packageSha!==cfg.packageSha)fail('IDENTITY_'+kind);
+  return v;
+ }
+ const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+ function snapshot(){
+  const ref=JSON.parse(env.get(key)||'null'),current=read(ref,'control'),fence=read(current.fenceRef,'fence'),exclusion=read(current.exclusionRef,'exclusion');
+  const live=_ownerDirectLockObservation1680_(),locks=live.metadata.contentRestrictions.filter(x=>x.readOnly===true),before=a.inspect();
+  const prior={metadata:{...live.metadata,version:fence.sourceVersion},observedAt:fence.observedAt};
+  const inventory=_snapshotGasOwnerTriggerInventory_(),s=read(current.scheduleApprovalRef,'schedule-approval'),
+   plan=_ownerCheckScheduleInventory1680_(cfg,inventory.filter(x=>x.handler!=='ownerRefreshSingleWriterClock734'),s.plan),
+   reg=JSON.parse(env.get(root+'renew_uid_734')||'null'),clocks=inventory.filter(x=>x.handler==='ownerRefreshSingleWriterClock734');
+  return {ref,current,fence,exclusion,live,before,s,fileSha:H(live.metadata.id),controlSha:ref.sha,fenceSha:current.fenceRef.sha,
+   exclusionSha:current.exclusionRef.sha,scheduleSha:current.scheduleApprovalRef.sha,headSha:H(C(before.head)),sourceSha:before.source.manifestSha,
+   lockHashMatches:H(C(prior))===fence.sourceLockEvidenceSha&&H(live.metadata.id)===fence.sourceFileIdSha,
+   lockCount:locks.length,lockSince:locks.length===1?locks[0].restrictionTime:null,
+   exclusionVerified:current.fenceRef.sha===current.fenceReceiptSha&&current.exclusionRef.sha===current.exclusionReceiptSha&&
+    exclusion.exclusionScope==='DESTINATION_AUTHORITY'&&_confirmedLegacyExclusionValid_(exclusion,current.fenceReceiptSha),
+   scheduleCount:plan.installed,triggerVerified:plan.uidReadback,
+   renewTriggerVerified:reg?.projectId===cfg.projectId&&reg.epoch===cfg.epoch&&clocks.length===1&&clocks[0].uid===reg.uid&&clocks[0].eventType==='CLOCK'&&!clocks[0].source};
+ }
+ return env.withUserLock(()=>{
+  const s=snapshot(),at=env.now();if(!_validateMetadataOnlyFence734_(review,s,at))fail('EVIDENCE');
+  const c=s.current,ready=read(c.readinessRef,'readiness'),backup=read(c.backupPolicyRef,'backup-policy');
+  function approved(v){return v?.policyApproval===undefined?v?.ownerReviewed===true:typeof _verifyDec18PolicyRecord734_==='function'&&_verifyDec18PolicyRecord734_(env,cfg,v,false)===true;}
+  if(!approved(ready)||!backup.approved||backup.folderId!==env.get('portfolio_ops_backup_folder_v1')||backup.seed?.epoch!==cfg.epoch||backup.seed?.revision!==1||!hex(c.initialBackupSha))fail('DEPENDENCIES');
+  _ownerCheckArchiveRenewalReadiness734_(env,cfg,a,s.ref,ready,s.before.source,at);
+  let target=at+45*60000;const records={};
+  for(const [k,kind] of Object.entries({publicationRef:'publication',navFileRef:'nav-file',navCatalogRef:'nav-catalog',navMutationRef:'nav-mutation',observationCatalogRef:'observation-resolution'})){
+   if(!c[k])continue;
+   const q=read(c[k],kind),fixed=k==='publicationRef'&&!!q.sourceReviewRef;
+   if(!approved(q)||!Number.isSafeInteger(q.expiresAt)||(!fixed&&q.expiresAt<=c.expiresAt)||q.fenceReceiptSha&&q.fenceReceiptSha!==c.fenceReceiptSha)fail('REVIEW_'+kind);
+   if(fixed){const r=read(q.sourceReviewRef,'publication-review'),o=r.operatingReadinessRef?read(r.operatingReadinessRef,'operating-readiness-review'):null;
+    if(r.policyApproval&&!approved(r)||o?.policyApproval&&!approved(o))fail('FIXED_REVIEW');
+    _ownerCheckReviewedPublicationReadiness734_(ready,ready,q,r,cfg,at,o,H);
+   }
+   records[k]=q;if(!fixed)target=Math.min(target,q.expiresAt);
+  }
+  if(target<=c.expiresAt)fail('EXPIRY');
+  const later=v=>({...v,expiresAt:target});
+  records.scheduleApprovalRef=later(s.s);records.backupPolicyRef=later(backup);records.readinessRef=later(ready);
+  // Immutable evidence, tied to exact real source identity, control pointer,
+  // unchanged reconstructed restriction and historical provider revision pair.
+  const proof={scope:review.scope,approvalRef:review.approvalRef,approvedAt:review.approvedAt,observedAt:review.observedAt,
+   fileSha:review.fileSha,oldVersion:review.oldVersion,newVersion:review.newVersion,lockSince:review.lockSince,
+   currentRevision:review.currentRevision,previousRevision:review.previousRevision,currentRevisionTime:review.currentRevisionTime,
+   previousRevisionTime:review.previousRevisionTime,revisionCount:review.revisionCount,controlSha:s.controlSha,
+   fenceSha:s.fenceSha,exclusionSha:s.exclusionSha,scheduleSha:s.scheduleSha,headSha:s.headSha,sourceSha:s.sourceSha,
+   sourceGeneration:review.sourceGeneration,snapshotGeneration:review.snapshotGeneration,
+   reconstructedPriorLockSha:s.fence.sourceLockEvidenceSha,ownerReviewed:true};
+  const body=JSON.stringify(proof),proofSha=H(body),name='portfolio-owner-'+cfg.epoch+'-metadata-fence-rebind-proof-'+proofSha+'.json';
+  let found=env.find(name);if(!Array.isArray(found)||found.length>1)fail('PROOF_AMBIGUOUS');
+  if(!found.length){const created=env.create(name,body);found=env.find(name);if(found.length!==1||found[0].id!==created.id)fail('PROOF_CREATE');}
+  const proofCopy=env.readAppData({id:found[0].id,name,sha:proofSha});if(!proofCopy||proofCopy.name!==name||proofCopy.text!==body||H(proofCopy.text)!==proofSha)fail('PROOF_READBACK');
+  const final=snapshot();if(!_validateMetadataOnlyFence734_(review,final,env.now())||!same(final.before,s.before)||!same(final.ref,s.ref))fail('FINAL_DRIFT');
+  let written=0;
+  const guarded={...env,withUserLock:fn=>fn(),set(k,v){
+   if(k!==key||written!==0)fail('UNEXPECTED_WRITE');
+   const last=snapshot(),now=env.now();
+   if(!_validateMetadataOnlyFence734_(review,last,now)||!same(last.before,s.before)||!same(last.ref,s.ref)||now>=c.expiresAt)fail('PRE_CAS_DRIFT');
+   written++;return env.set(k,v);
+  }};
+  const next=_ownerRefreshFromManagement1680_(guarded,s.ref,{lockObservation:final.live,expiresAt:target,exclusion:later(s.exclusion),records,reviewedSourceDeltaSha:proofSha});
+  const afterRef=JSON.parse(env.get(key)||'null'),after=a.inspect(),afterControl=read(afterRef,'control'),afterFence=read(afterControl.fenceRef,'fence');
+  if(written!==1||next.verified!==true||next.mode!=='CONFIRMED'||!next.writesOpen||!next.routeActive||next.controlSha!==afterRef.sha||afterRef.sha===s.ref.sha||
+   afterFence.sourceVersion!==review.newVersion||afterFence.reviewedSourceDeltaSha!==proofSha||!same(after,s.before)||afterControl.expiresAt<=c.expiresAt)fail('POSTCHECK');
+  return {outcome:'METADATA_ONLY_REBIND_VERIFIED',expiresAt:afterControl.expiresAt,sourceGeneration:after.source.sourceGeneration,snapshotGeneration:after.snapshotGeneration,scheduleCount:s.scheduleCount,controlSha:afterRef.sha,proofSha};
+ });
+}

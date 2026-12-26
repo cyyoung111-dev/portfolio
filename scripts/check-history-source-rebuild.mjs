@@ -242,6 +242,7 @@ assert.match(web, /펀드 NAV 이월 예시/,'이월 NAV의 종목·평가일·�
 assert.match(web, /일반 종가 이월 예시/,'이월 종가의 종목·평가일·원천일 예시 표시');
 assert.match(gas, /carriedFundSamples/,'손익 원자료 응답에 펀드 NAV 이월 예시 포함');
 assert.match(gas, /carriedPriceSamples/,'손익 원자료 응답에 일반 종가 이월 예시 포함');
-assert.match(indexHtml,/views_history_pipeline\.js\?v=20261012-1/);
+const pipelineRelease=indexHtml.match(/views_history_pipeline\.js\?v=(\d{8}-\d+)/)?.[1];
+assert.ok(pipelineRelease&&sw.includes('views_history_pipeline.js?v='+pipelineRelease),'history pipeline cache version must align');
 assert.match(sw,/portfolio-cache-\d{8}-\d+/, 'PWA cache version must be explicit');
 console.log('✅ 펀드 직전 확정 NAV 이월·좌수 변경·0좌·미래값 차단·원자료 손익 회귀 검사 통과');

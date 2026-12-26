@@ -155,6 +155,43 @@ try {
     if(getComputedStyle(asset).display!=='none'||assetToggle.getAttribute('aria-expanded')!=='false'||
        !assetToggle.textContent.includes('펼치기'))throw Error('Asset summary must collapse again');
    }
+
+   // Owner-only projected display: exercise the real compact renderer without
+   // connecting to any financial service or replacing the stored trade data.
+   const priorUrl=GSHEET_API_URL, priorDisplay=_operatingDisplay734;
+   GSHEET_API_URL=_OPERATING_PROJECTION_LEGACY734;_operatingDisplay734={};
+   _renderOwnerTradeLink734_();
+   const sampleRows=Array.from({length:39},(_,i)=>({account:'검사용',code:'F'+String(i).padStart(5,'0'),name:'검사용 종목 '+i,qty:1,cost:1000,price:1000,value:1000,pnl:0,source:i<37?'NH_CLOSE':'FUND_NAV_CARRY@2026-12-22'}));
+   const display={date:'2026-12-22',latest:{count:39},accountRows:sampleRows,closeOverlay:{date:'2026-12-23',count:37,prices:sampleRows.slice(0,37).map(r=>({code:r.code,price:1200})),provisional:{scope:'PROVISIONAL_DISPLAY_ONLY734',confirmed:false,financialWrites:0,sourceGeneration:1,date:'2026-12-23',count:39,cost:39000,value:46800,pnl:7800,fxAsOf:'2026-12-22',positions:sampleRows.map(r=>({...r,value:1200,pnl:200}))}}};
+   const priorRows=rows,priorDate=document.getElementById('quickDateInput').value;
+   document.getElementById('quickDateInput').value=getDateStr(0);
+   _operatingDisplay734={target:GSHEET_API_URL,connection:getGsheetConnectionGeneration(),payload:display};
+   rows=_operatingDisplayRows734();renderSummary();
+   if(document.getElementById('s-total').textContent!==fmt(46800)||rows.some(r=>r.evalAmt!==1000)||!document.getElementById('s-total-sub').textContent.includes('잠정 평가'))throw Error('Provisional main summary must not mutate confirmed rows');
+   _setOperatingSummaryBadge734_(display,_operatingProvisionalSummary734_());
+   if(!document.getElementById('dateBadge').textContent.includes('잠정 평가'))throw Error('Provisional badge missing');
+   _operatingDisplay734={..._operatingDisplay734,payload:{...display,date:'2026-12-23',closeOverlay:null}};
+   renderSummary();_setOperatingSummaryBadge734_(_operatingDisplay734.payload,_operatingProvisionalSummary734_());
+   if(document.getElementById('s-total').textContent!==fmt(39000)||!document.getElementById('dateBadge').textContent.includes('확정 평가')||document.getElementById('sum-row-1').classList.contains('provisional-summary734'))throw Error('Confirmed automatic summary restoration failed');
+   _operatingDisplay734={..._operatingDisplay734,payload:display};renderSummary();
+   setStatusLabel('2026-12-22 저장 평가 · 39종목','ok');
+   _renderOperatingCloseOverlay734_(display);
+   const card=document.querySelector('.action-update-card'), toolbar=document.querySelector('.action-bar');
+   const owner=document.getElementById('ownerTradeLink734'), close=document.getElementById('confirmedClosePanel734'),sourcePanel=document.getElementById('operatingSourceStatus734');
+   const overview=close.querySelector('.source-close-overview734'), bounds=card.getBoundingClientRect(), bar=toolbar.getBoundingClientRect();
+   if(bounds.width<bar.width-3||owner.getBoundingClientRect().right>bounds.right+1||owner.getBoundingClientRect().left<bounds.left-1||
+      owner.getAttribute('aria-label')!=='거래 등록·수정 (소유자 원장)'||getComputedStyle(owner).backgroundColor==='rgb(255, 255, 255)'||
+      !overview||overview.open||!overview.querySelector('summary').textContent.includes('이전 원천 2종목')||
+      sourcePanel.open||card.scrollWidth>card.clientWidth+2)
+    throw Error('Operating compact toolbar overflow or missing status '+JSON.stringify({width:innerWidth,card:bounds.width,bar:bar.width,scroll:card.scrollWidth,client:card.clientWidth}));
+   if(innerWidth>=1200&&toolbar.getBoundingClientRect().height>190)throw Error('Desktop toolbar leaves unused vertical space');
+   overview.querySelector('summary').click();if(!overview.open||!overview.textContent.includes('확정 이력 미저장')||overview.querySelectorAll('.source-status-row734').length!==2||overview.textContent.includes('검사용 종목 0')||[...overview.querySelectorAll('.source-meta734')].some(row=>row.textContent.includes('환율')))throw Error('Missing or duplicated provisional-only details');
+   _renderOperatingCloseOverlay734_(display);if(!close.querySelector('.source-close-overview734').open)throw Error('Refresh unexpectedly collapsed details');
+   close.querySelector('.source-close-overview734 summary').click();if(close.querySelector('.source-close-overview734').open)throw Error('Cannot collapse provisional details');
+   sourcePanel.querySelector('summary').click();if(!sourcePanel.open||!sourcePanel.textContent.includes('원/달러 환율'))throw Error('Source disclosure inaccessible');
+   sourcePanel.querySelector('summary').click();
+   GSHEET_API_URL=priorUrl;_operatingDisplay734=priorDisplay;rows=priorRows;document.getElementById('quickDateInput').value=priorDate;renderSummary();
+   owner.remove();close.remove();sourcePanel.remove();
    const summary=['s-total','s-pnl'].map(id=>document.getElementById(id).textContent.trim());
    document.getElementById('screen-proof').textContent=JSON.stringify({results,summary,width:innerWidth});
   }catch(e){document.getElementById('screen-proof').textContent='fixture error: '+e.message;}

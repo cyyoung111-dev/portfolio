@@ -3,12 +3,18 @@ function _verifyIndependentSnapshotRows_(rows){
  const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
    !isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
   if(!Array.isArray(rows))fail('ROWS');
-  const seen=new Set();
+  const seen=new Set(),validatedDates=new Set();
   for(const r of rows){
-   if(!Array.isArray(r)||r.length!==12||!day(r[0])||
-      typeof r[1]!=='string'||typeof r[2]!=='string'||
-      Array.from({length:7},(_,i)=>r[i+3]).some(n=>typeof n!=='number'||!Number.isFinite(n))||
+   if(!Array.isArray(r)||r.length!==12)fail('ROWS');
+   // A canonical date is identical for every instrument on that date. Cache
+   // only verified dates within this call; never cache row or digest results.
+   if(!validatedDates.has(r[0])){
+    if(!day(r[0]))fail('ROWS');
+    validatedDates.add(r[0]);
+   }
+   if(typeof r[1]!=='string'||typeof r[2]!=='string'||
       typeof r[10]!=='string'||typeof r[11]!=='string')fail('ROWS');
+   for(let j=3;j<10;j++)if(typeof r[j]!=='number'||!Number.isFinite(r[j]))fail('ROWS');
    const code=r[1].trim().toUpperCase()||r[2].trim(),key=JSON.stringify([r[0],code]);
    if(!code||seen.has(key))fail('DUPLICATE_ROW');seen.add(key);
   }
@@ -54,11 +60,16 @@ function _makeIndependentSnapshotWriter_(io,cfg) {
    fail('AUTH_DENIED');
   if(req.epoch!==cfg.epoch)fail('EPOCH_MISMATCH');
  }
- function checkedState(){
-  const s=io.readState();
+ function checkedState(dashboard=false){
+  // The trusted authority's dedicated locked read has already checked
+  // the exact immutable object, rows and digest. Never accept a request
+  // field as proof and never apply this optimization to a write or lookup.
+  const verified=dashboard&&cfg.sourceMode==='CONFIRMED_INPUT_V1'&&typeof io.readVerifiedStateForDashboard==='function'
+   ?io.readVerifiedStateForDashboard():null;
+  const s=verified?verified.state:io.readState();
   if(!s||s.schema!==1||s.epoch!==cfg.epoch||!Number.isSafeInteger(s.generation)||s.generation<1||
-    !Array.isArray(s.journal)||s.journal.length!==s.generation-1||
-    !hex(s.digest)||hash(verifyRows(s.rows))!==s.digest)fail('STATE_UNVERIFIED');
+    !Array.isArray(s.rows)||!Array.isArray(s.journal)||s.journal.length!==s.generation-1||
+    !hex(s.digest)||(verified?.freshState!==true&&hash(verifyRows(s.rows))!==s.digest))fail('STATE_UNVERIFIED');
   source(s.source);
   if(new Set(s.journal.map(r=>r.eventId)).size!==s.journal.length)fail('JOURNAL_UNVERIFIED');
   return s;
@@ -103,7 +114,7 @@ function _makeIndependentSnapshotWriter_(io,cfg) {
    authorized(req);
    if(req.action!=='read'&&req.action!=='save')fail('ACTION');
    return io.lock(()=>{
-    const current=checkedState(), observed=source(io.readSource());
+    const current=checkedState(req.action==='read'), observed=source(io.readSource());
     if(req.action==='read'){
      const out={epoch:cfg.epoch,generation:current.generation,
       digest:current.digest,source:observed,rows:clone(current.rows)};

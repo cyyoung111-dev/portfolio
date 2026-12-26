@@ -1,0 +1,32 @@
+// Candidate policy only. No I/O, no installation, no production entry point.
+// Trusted owner adapter must independently authenticate observations, proof and policy;
+// verified flags in caller input are NOT authorization. Existing owner CAS is mandatory.
+// Based on Issue #734 comment 7652994153; final-state reclassification added.
+function _ownerClassifyFenceRecovery734_(prior,live,proof,policy,now,independentRevisionBaseline){
+ const deny=reason=>({action:'BLOCK',reason});
+ const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const version=x=>typeof x==='string'&&/^(0|[1-9][0-9]{0,29})$/.test(x);
+ const time=x=>Number.isSafeInteger(x)&&x>0;
+ if(!prior||!live||!time(now)||prior.mode!=='CONFIRMED'||prior.writesOpen!==true||prior.routeActive!==true||!time(prior.expiresAt)||prior.expiresAt<=now)return deny('CONTROL_NOT_CURRENT');
+ if(!sha(prior.fileSha)||live.fileSha!==prior.fileSha||!sha(prior.packageSha)||live.packageSha!==prior.packageSha||!sha(prior.controlSha)||live.controlSha!==prior.controlSha)return deny('IDENTITY_OR_CONTROL_DRIFT');
+ if(live.readOnly!==true||!time(prior.lockSince)||live.lockSince!==prior.lockSince||!time(prior.observedAt)||prior.lockSince>prior.observedAt||!time(live.observedAt)||live.observedAt<=prior.observedAt||live.observedAt>now||now-live.observedAt>300000)return deny('LOCK_OR_OBSERVATION_DRIFT');
+ if(live.exclusionScope!=='DESTINATION_AUTHORITY'||live.exclusionVerified!==true||!sha(prior.exclusionSha)||live.exclusionSha!==prior.exclusionSha||live.pending!==false||!sha(prior.headSha)||live.headSha!==prior.headSha||!sha(prior.sourceSha)||live.sourceSha!==prior.sourceSha||!Number.isSafeInteger(prior.generation)||prior.generation<1||live.generation!==prior.generation||!sha(prior.scheduleSha)||live.scheduleSha!==prior.scheduleSha||live.scheduleCount!==8||live.triggerVerified!==true)return deny('WRITER_OR_SCHEDULE_DRIFT');
+ if(!version(prior.version)||!version(live.version)||BigInt(live.version)<BigInt(prior.version))return deny('VERSION_UNVERIFIED');
+ if(live.version===prior.version)return {action:'NORMAL_RENEWAL',reason:'UNMODIFIED_VERSION'};
+ if(!proof||proof.verified!==true||!sha(proof.sha)||proof.fileSha!==prior.fileSha||proof.priorVersion!==prior.version||proof.newVersion!==live.version||proof.controlSha!==prior.controlSha||proof.sourceSha!==prior.sourceSha||proof.headSha!==prior.headSha||proof.lockSince!==prior.lockSince||proof.generation!==prior.generation||!time(proof.observedAt)||proof.observedAt>now||(independentRevisionBaseline===true?(proof.observedAt<prior.observedAt||proof.observedAt>live.observedAt):(proof.observedAt<live.observedAt||now-proof.observedAt>300000))||proof.currentRevision!==prior.currentRevision||proof.previousRevision!==prior.previousRevision||!version(prior.currentRevision)||!version(prior.previousRevision)||BigInt(prior.currentRevision)<=BigInt(prior.previousRevision)||live.currentRevision!==proof.currentRevision||live.previousRevision!==proof.previousRevision)return deny('CONTENT_REVISION_UNVERIFIED');
+ if(!policy||policy.verified!==true||policy.scope!=='METADATA_ONLY_FENCE_REBIND'||!sha(policy.sha)||!time(policy.expiresAt)||policy.expiresAt<=now||policy.fileSha!==prior.fileSha||policy.packageSha!==prior.packageSha||policy.sourceSha!==prior.sourceSha||policy.generation!==prior.generation||policy.lockSince!==prior.lockSince||policy.currentRevision!==prior.currentRevision||policy.previousRevision!==prior.previousRevision)return {action:'OWNER_REVIEW',reason:'NO_VALID_AUTOMATIC_REBIND_APPROVAL'};
+ return {action:'REBIND_CANDIDATE',reason:'METADATA_ONLY',proofSha:proof.sha,policySha:policy.sha,expectedControlSha:prior.controlSha,expectedVersion:live.version,expectedHeadSha:live.headSha,expectedSourceSha:live.sourceSha,expectedScheduleSha:live.scheduleSha,notAfter:Math.min(policy.expiresAt,prior.expiresAt)};
+}
+
+function _ownerFenceCandidateStillCurrent734_(candidate,prior,live,proof,policy,at,independentRevisionBaseline){
+ // Reclassify independently verified final observation. No permission is granted here.
+ if(!candidate||candidate.action!=='REBIND_CANDIDATE')return false;
+ const next=_ownerClassifyFenceRecovery734_(prior,live,proof,policy,at,independentRevisionBaseline);
+ return next.action==='REBIND_CANDIDATE'&&Object.keys(next).every(k=>next[k]===candidate[k])&&at<candidate.notAfter;
+}
+
+function _classifyLegacyRebuildRetirement734_(context){
+ if(!context||context.newWriterConfirmed!==true||context.originalReadOnly!==true||context.newRebuildVerified!==true||context.exactRestoreV378!==true)return {action:'KEEP',reason:'SAFETY_UNVERIFIED'};
+ if(context.legacyInstallerQuarantined!==true||context.statusConsumersMigrationVerified!==true||context.briefingIndependentVerified!==true||context.manualRecoveryPreserved!==true)return {action:'KEEP',reason:'CONSUMER_OR_INSTALLER_DEPENDENCY'};
+ return {action:'RETIRE_CANDIDATE',handler:'runPendingTradeSnapshotRebuild'};
+}

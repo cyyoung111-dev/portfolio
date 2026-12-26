@@ -3,6 +3,14 @@
 //  의존: settings.js(상단 공용 상태), core_storage.js
 // ════════════════════════════════════════════════════════════════
 
+// Issue #734: the legacy GitHub Pages client and the owner-only GAS runtime
+// deliberately have different protocols. Navigate to the authenticated GAS
+// screen rather than exporting a credential, embedding a private deployment,
+// or interpreting a failed legacy response as the latest valuation.
+// The original installed PWA is always the user interface. Old per-device alternate-mode selection is ignored.
+if(typeof window!=='undefined')window.PortfolioOwnerReadMode=Object.freeze({isActive:()=>false});
+
+
 // Local, bounded, privacy-safe timing diagnostics. No URL, token, holdings,
 // codes or financial values are recorded or sent to a server.
 function _recordLookupPerf(stage, elapsedMs, result = 'ok') {
@@ -43,6 +51,8 @@ function buildGsheetActionUrl(action, params, targetUrl) {
 }
 
 async function requestJsonWithPolicy(url, opts) {
+  if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true)
+    return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };
   if (!url) return null;
   const o = opts || {};
   const timeoutMs = Number.isFinite(o.timeoutMs) ? Math.max(1000, o.timeoutMs) : 15000;
@@ -71,6 +81,8 @@ async function requestJsonWithPolicy(url, opts) {
         : await parse(await fetchWithTimeout(url, timeoutMs, fetchOptions));
       _recordLookupPerf('network.' + (o.action || 'unknown'), Date.now() - startedAt,
         body?.status === 'error' ? 'error' : 'ok');
+      if (o.targetUrl && body?.legacyReadOnly===true) _issue734LegacyReadTargets_.add(o.targetUrl);
+      // Keep this fence for the lifetime of the page. Reload after owner rollback.
       return body;
     } catch (error) {
       lastError = error;
@@ -90,18 +102,32 @@ async function requestJsonWithPolicy(url, opts) {
   return null;
 }
 
+const _issue734LegacyReadTargets_ = new Set();
+function _issue734LegacyReadPolicy_(p,method){
+  if(!p||typeof p.action!=="string")return false;
+  if(p.action==="getOperatingProjection734")return method==="POST";
+  if(p.action==="getPortfolioSyncReceipt")return method==="POST"&&p.kind==="syncTradesV2"&&String(p.tradeLedgerProtocolVersion)==="2";
+  if(p.action==="getPrices")return typeof p.codes==="string"&&p.codes.trim()!==""&&(p.persist===undefined||p.persist===""||p.persist==="0");
+  return ["getBootstrap","getSettings","getCodeList","getCodeListReadOnly","getTrades","getHoldings","getPriceHistory","getHistory","getHistoryDetail","getHistorySource","getHistorySourceDetail","getExchangeRateHistory","getDividendSettings","getRealEstateSettings","getFundUnits"].indexOf(p.action)>=0;
+}
 async function requestGsheetActionJson(action, params, opts) {
+  if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true)
+    return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };
   const o = opts || {};
   const targetUrl = String(o.targetUrl || GSHEET_API_URL || '').trim();
+  if (_issue734LegacyReadTargets_.has(targetUrl) && !_issue734LegacyReadPolicy_({...params,action}, (getGsheetAccessToken()?'POST':'GET'))) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
   const accessToken = String(lsGet('gsheet_access_token', '') || '').trim();
   if (accessToken) return requestGsheetFormJson(action, params, { ...o, targetUrl });
   const url = buildGsheetActionUrl(action, params, targetUrl);
-  return requestJsonWithPolicy(url, { ...o, action });
+  return requestJsonWithPolicy(url, { ...o, action, targetUrl });
 }
 
 async function requestGsheetFormJson(action, params, opts) {
+  if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true)
+    return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };
   const o = opts || {};
   const targetUrl = String(o.targetUrl || GSHEET_API_URL || '').trim();
+  if (_issue734LegacyReadTargets_.has(targetUrl) && !_issue734LegacyReadPolicy_({...params,action}, "POST")) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
   if (!targetUrl || !action) return null;
   const form = new URLSearchParams();
   form.set('action', action);
@@ -121,7 +147,7 @@ async function requestGsheetFormJson(action, params, opts) {
     body: form.toString(),
     ...(o.fetchOptions || {}),
   };
-  return requestJsonWithPolicy(targetUrl, { ...o, action, fetchOptions });
+  return requestJsonWithPolicy(targetUrl, { ...o, action, fetchOptions, targetUrl });
 }
 
 function saveGsheetUrl(url) {

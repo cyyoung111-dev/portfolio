@@ -1,0 +1,21 @@
+/** Called only in the old project by the patched local consumers. A missing,
+ * expired or unreadable receipt is not permission to auto-restore a trigger. */
+function _legacyRebuildReadVerifiedOwnerEvidence734_(){
+ const props=PropertiesService.getScriptProperties(), key='legacy_rebuild_retirement_734';
+ const checks=['newWriterConfirmed','originalReadOnly','newRebuildVerified','exactRestoreV378','legacyInstallerQuarantined','statusConsumersMigrationVerified','briefingIndependentVerified','manualRecoveryPreserved'];
+ const raw=props.getProperty(key+'_body'), pinned=props.getProperty(key+'_sha');
+ if(!raw||!pinned)return null;
+ const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
+   .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+ const r=JSON.parse(raw), email=Session.getEffectiveUser().getEmail();
+ if(hash(raw)!==pinned||!email||hash(email.trim().toLowerCase())!==r.principalSha||
+    r.projectId!==ScriptApp.getScriptId()||r.ownerApproved!==true||r.revoked===true)return null;
+ if(r.mode==='ACTIVE'&&r.scope==='LEGACY_WRITER_ONLY'&&r.handler==='runPendingTradeSnapshotRebuild')return {mode:'ACTIVE'};
+ if(r.scope!=='LEGACY_WRITER_ONLY'||r.handler!=='runPendingTradeSnapshotRebuild'||r.mode!=='RETIRED'||
+    !Number.isSafeInteger(r.expiresAt)||r.expiresAt<=Date.now()||
+    !checks.every(k=>r.safety?.[k]===true)||
+    !['briefingEvidenceSha','restoreEvidenceSha','newWriterEvidenceSha','migrationEvidenceSha'].every(k=>/^[a-f0-9]{64}$/.test(r[k]||''))||
+    props.getProperty('issue734_legacy_read_only_v1')!=='READ_ONLY'||
+    typeof _issue734LegacyReadOnlyMode_!=='function'||_issue734LegacyReadOnlyMode_(props)!==true)return null;
+ return {manifest:{verified:true,scope:r.scope,handler:r.handler},safety:Object.fromEntries(checks.map(k=>[k,r.safety[k]]))};
+}

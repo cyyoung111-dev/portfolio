@@ -114,3 +114,23 @@ test('wrong project fails before API use; incomplete cleanup does not claim succ
  const f=gasFixture({wrongProject:true});assert.throws(f.run,/WRONG_PROJECT/);assert.equal(f.calls.length,0);
  const g=gasFixture({cleanupFailure:true});assert.throws(g.run,/CLEANUP_UNVERIFIED/);assert.equal(g.logs.length,0);
 });
+
+test('snapshot row validation checks canonical dates once per distinct day, without weakening row or duplicate checks',()=>{
+ let parses=0;
+ class CountDate extends Date{static parse(v){parses++;return Date.parse(v);}}
+ const verify=vm.runInNewContext(gate+'\n_verifyIndependentSnapshotRows_', {Date:CountDate});
+ const rows=Array.from({length:1000},(_,i)=>new Date(Date.UTC(2023,0,i+1)).toISOString().slice(0,10))
+  .flatMap(d=>Array.from({length:39},(_,i)=>[d,'CODE'+i,'TEST',1,10,10,11,11,1,10,'TEST','']));
+ const before=sha(JSON.stringify(rows));
+ assert.equal(verify(rows),rows);assert.equal(parses,1000);
+ assert.equal(sha(JSON.stringify(rows)),before);
+ assert.equal(verify(rows.slice(0,39)).length,39);assert.equal(parses,1001,'no cross-call cache');
+ const bad=(idx,value)=>{const a=rows[0].slice();a[idx]=value;return a;};
+ for(const [idx,value] of [[0,'2026-02-30'],[0,'2026-1-01'],[0,null],[1,null],[2,42],[3,NaN],[4,Infinity],[5,'10'],[6,null],[7,undefined],[8,{}],[9,-Infinity],[10,1],[11,null]]){
+  assert.throws(()=>verify([rows[0],bad(idx,value)]),/INDEPENDENT_WRITER_ROWS/);
+ }
+ assert.throws(()=>verify([rows[0],bad(1,' code0 ')]),/DUPLICATE_ROW/);
+ assert.throws(()=>verify([rows[0],rows[0].slice(0,11)]),/ROWS/);
+ assert.throws(()=>verify([bad(0,'2026-02-30')]),/ROWS/);
+ assert.equal(verify([]).length,0);
+});

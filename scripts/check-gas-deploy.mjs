@@ -1262,8 +1262,8 @@ for(const [before,after] of [
 }
 
 
-// Once-only 2026-10 repairs must not enqueue jobs on every manual deploy or
-// dry-run after the protected v9.282 cutover. Keep manual recovery available.
+// Retained manual recovery must not enqueue jobs on every deploy or dry-run.
+// Completed fixed-date 2026-10 repair entrypoints are retired in Git history.
 const manualOnlyGasMaintenanceWorkflows=[
  'stock-dividend-diagnosis.yml',
  'issue-507-daily-finalize.yml',
@@ -1271,7 +1271,7 @@ const manualOnlyGasMaintenanceWorkflows=[
  'issue-507-backlog-reconcile.yml',
  'issue-507-approved-maintenance.yml',
  'historical-checkpoint-reconcile.yml',
- 'krx-holiday-20261008-source-only-fix.yml'
+ 'krx-verified-pending-finalize.yml'
 ];
 for(const name of manualOnlyGasMaintenanceWorkflows){
  const wf=YAML.parse(fs.readFileSync('.github/workflows/'+name,'utf8'));
@@ -1279,8 +1279,22 @@ for(const name of manualOnlyGasMaintenanceWorkflows){
   name+' must remain available for manual diagnostics/recovery');
  assert.ok(!Object.hasOwn(wf.on||{},'workflow_run'),
   name+' may not run merely because routine gas-deploy completed');
- assert.ok(!Object.hasOwn(wf.on||{},'schedule'),
-  name+' may not silently recur on a schedule');
+ if(name==='stock-dividend-diagnosis.yml'){
+  // The separately reviewed, source-specific read-only diagnostic retains
+  // its limited main push contract. Do not expand or activate it here.
+  assert.deepEqual(Object.keys(wf.on||{}).sort(),['push','workflow_dispatch']);
+  assert.deepEqual(wf.on.push,{branches:['main'],paths:[
+   'scripts/run-stock-dividend-diagnosis.mjs','.github/workflows/stock-dividend-diagnosis.yml']});
+  assert.equal(wf.jobs.diagnose.environment,'portfolio-production-gas');
+  assert.match(wf.jobs.diagnose.if,/github\.ref == 'refs\/heads\/main'/);
+ }else{
+  assert.deepEqual(Object.keys(wf.on||{}),['workflow_dispatch'],
+   name+' must have no automatic trigger');
+  const job=Object.values(wf.jobs)[0];
+  assert.equal(job.if,"github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'",name+' requires explicit main dispatch');
+  assert.equal(job.environment,'portfolio-production-gas');
+  assert.doesNotMatch(JSON.stringify(job),/github\\.event\\.workflow_run|APPROVED_PARENT|REVIEWED_PARENT_SHA|steps\\.first/);
+ }
  assert.equal(wf.permissions.contents,'read',
   name+' must not gain new repository write permissions');
 }
@@ -1301,15 +1315,8 @@ const dividendApproval=recurringDividend.jobs.refresh.steps.find(s=>
  s.name==='Require explicit approval for manual dividend refresh');
 assert.ok(dividendApproval&&dividendApproval.run.includes("!= 'REFRESH'"),
  'manual dividend refresh must fail without explicit approval');
-// Historical 2026-09/10 KRX diagnostics are on-demand, not subscribers to
-// unrelated modern GAS validate-only runs. Keep read-only manual fallback.
-const krxAudit=YAML.parse(fs.readFileSync(
- '.github/workflows/krx-holiday-september-readonly.yml','utf8'));
-assert.ok(!Object.hasOwn(krxAudit.on||{},'workflow_run'),
- 'historical KRX audit must not follow unrelated GAS validation runs');
-assert.ok(Object.hasOwn(krxAudit.on||{},'workflow_dispatch'));
-assert.deepEqual(krxAudit.on.push.paths,
- ['.github/workflows/krx-holiday-september-readonly.yml']);
+// Completed historical diagnostics are retired, not deployment subscribers.
+assert.ok(!fs.existsSync('.github/workflows/issue-507-june5-readonly.yml'));
 const usageAudit=YAML.parse(fs.readFileSync(
  '.github/workflows/gas-deployment-usage-metrics-readonly.yml','utf8'));
 assert.ok(Object.hasOwn(usageAudit.on||{},'push'));

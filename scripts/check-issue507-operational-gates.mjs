@@ -16,12 +16,10 @@ const workflows = [
   'issue-507-price-history-row-audit-readonly.yml',
   'issue-507-target-krx-confirmation-readonly.yml',
   'issue-507-three-day-code-lineage-readonly.yml',
-  'issue-507-june5-readonly.yml',
   'issue-507-supervised-repair-dryrun-readonly.yml',
   'issue-507-deferred-source-audit-readonly.yml',
   'issue-507-backup-registry-readonly.yml',
   'issue-507-complete-backup-candidates-readonly.yml',
-  'issue-507-23day-expected-signature-readonly.yml',
 ];
 
 function validate(name, source) {
@@ -127,6 +125,28 @@ assert.ok(protectedWorkflowNames.includes('issue734-writer-terminal-evidence-rea
   'writer process evidence must require protected Environment');
 assert.ok(protectedWorkflowNames.includes('issue860-recent-snapshot-backup-readonly.yml'),
   'one-time recent backup owner inventory must use protected GAS Environment');
+// Historical production reads require explicit dispatch. The empty-backup
+// workflow still runs its uncredentialed validation on matching changes.
+for (const [file, jobName, events] of [
+  ['issue-507-fund-status-readonly.yml','diagnose',['workflow_dispatch']],
+  ['issue860-recent-snapshot-backup-readonly.yml','inventory',['workflow_dispatch']],
+  ['issue734-empty-backup-readonly.yml','inventory',['pull_request','push','workflow_dispatch']],
+]) {
+  const doc=YAML.parseDocument(fs.readFileSync(new URL(file,dir),'utf8'),{version:'1.2',uniqueKeys:true});
+  assert.equal(doc.errors.length,0,file);
+  const workflow=doc.toJS({maxAliasCount:0});
+  assert.deepEqual(Object.keys(workflow.on).sort(),events.sort(),file);
+  const live=workflow.jobs[jobName];
+  assert.equal(live.environment,productionEnvironment,file);
+  assert.equal(live.if,"github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && "+(file==='issue734-empty-backup-readonly.yml'
+    ?"github.run_attempt == 1 && github.event_name == 'workflow_dispatch'"
+    :"github.event_name == 'workflow_dispatch' && github.run_attempt == 1"),file);
+  if (file==='issue734-empty-backup-readonly.yml') {
+    assert.equal(live.needs,'validate');
+    assert.equal(workflow.jobs.validate.environment,undefined);
+    assert.ok(workflow.jobs.validate.steps.some(step=>step.run==='node scripts/empty-backup-9318-inventory.mjs --self-test'));
+  }
+}
 assert.ok(protectedWorkflowNames.includes('nh-master-registered-readonly.yml'),
   'new domestic registered NH sample workflow must require protected production Environment');
 assert.ok(!protectedWorkflowNames.includes('issue860-readonly-9282-dryrun.yml'),
@@ -146,8 +166,12 @@ assert.ok(Object.hasOwn(weeklyTelemetry.on,'pull_request'),
 assert.equal(weeklyTelemetry.jobs['live-readonly'].environment,productionEnvironment);
 assert.equal(weeklyTelemetry.jobs['live-readonly'].if.includes("github.event_name != 'pull_request'"),true,
   'pull requests cannot read production performance credentials');
-assert.ok(protectedWorkflowNames.includes('provision-standalone-performance-gas-20261103.yml'),
-  'independent GAS provisioning must run only in protected production Environment');
+for(const retired of ['issue-507-trigger-bootstrap.yml','krx-morning-trigger-activation.yml'])
+  assert.ok(!workflowFiles.includes(retired),'obsolete version-pinned trigger installer must not remain executable');
+assert.ok(!workflowFiles.includes('provision-standalone-performance-gas-20261103.yml'),
+  'completed one-time performance project provisioning must not remain executable');
+assert.ok(!fs.existsSync(new URL('../../scripts/provision-standalone-performance-gas.mjs',dir)),
+  'retired one-time provisioning script must not remain executable');
 assert.ok(protectedWorkflowNames.includes('gas-deployment-usage-metrics-readonly.yml'),
   'new read-only usage audit must use the protected production Environment');
 assert.ok(protectedWorkflowNames.includes('issue507-deployment-inventory-readonly.yml'),
@@ -192,6 +216,7 @@ function verifyMonitor(source){
   const document=YAML.parseDocument(source,{uniqueKeys:true});
   assert.equal(document.errors.length,0);
   const config=document.toJS();
+  assert.deepEqual(Object.keys(config.on),['workflow_dispatch'],'legacy process audit is manual only');
   assert.equal(config.on.schedule,undefined, 'missing OAuth process scope disables failing 03:17 schedule');
   assert.equal(config.on.push,undefined, 'read-only process audit must not auto-run on every main push');
   assert.equal(config.on.workflow_dispatch,null, 'after OAuth reauthorization operator may run it manually');
@@ -213,7 +238,8 @@ verifyMonitor(auditWorkflow);
 for(const [before,after] of [
   ['--health-check',''],['portfolio-production-gas','unprotected'],
   ["github.ref == 'refs/heads/main' && ",''],["github.event_name == 'workflow_dispatch'","github.event_name == 'schedule'"],
-  ["  pull_request:\n","  schedule:\n    - cron: '17 18 * * *'\n  pull_request:\n"]
+  ["  workflow_dispatch:\n","  schedule:\n    - cron: '17 18 * * *'\n  workflow_dispatch:\n"],
+  ["  workflow_dispatch:\n","  pull_request:\n  workflow_dispatch:\n"]
 ]){
   const mutated=auditWorkflow.replace(before,after);
   assert.notEqual(mutated,auditWorkflow);

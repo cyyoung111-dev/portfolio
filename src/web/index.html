@@ -32,6 +32,46 @@
 <!-- Keep the phone controls usable even when the optional visual stylesheet does not load.
      This structural fallback is intentionally lower specificity than ui-unified.css. -->
 <style id="mobile-toolbar-safety">
+/* Existing app: compact full-width source information, separate from the
+   financial totals. Do not alter table or stored-evaluation typography. */
+#pwa-update-notice[hidden]{display:none!important}
+#pwa-update-notice:not([hidden]){
+  box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;
+  gap:8px;margin:8px auto 0;width:calc(100% - 24px);max-width:1200px;
+  padding:6px 9px;border:1px solid var(--border);border-radius:8px;
+  background:var(--s1);color:var(--text);font-size:12px;line-height:1.35;
+}
+#pwa-update-notice #pwa-apply-update{
+  flex:0 0 auto;min-height:36px;padding:5px 9px;font:inherit;font-weight:650;
+  color:var(--blue-lt,var(--text));background:var(--s2);border:1px solid var(--border);
+  border-radius:6px;cursor:pointer;white-space:nowrap;
+}
+.action-bar .action-update-card > :is(#confirmedClosePanel734,#operatingSourceStatus734){
+  box-sizing:border-box;grid-column:1/-1;width:100%;max-width:none;min-width:0;
+  margin:2px 0;padding:7px 8px;border:1px solid var(--border);border-radius:8px;
+  color:var(--text);background:var(--s2);font-size:12px;line-height:1.4;overflow-wrap:anywhere;
+}
+#confirmedClosePanel734 .source-close-title734{font-weight:700;color:var(--text)}
+#confirmedClosePanel734 .source-close-note734{font-size:11px;color:var(--muted);margin-top:2px}
+#confirmedClosePanel734 details{margin-top:3px}
+#confirmedClosePanel734 summary,#operatingSourceStatus734 summary{cursor:pointer;font-size:12px;font-weight:650;line-height:1.4}
+#operatingSourceStatus734 summary .source-read-time734{font-weight:400;font-size:11px;color:var(--muted);margin-left:4px}
+#operatingSourceStatus734 .source-status-note734{font-size:11px;color:var(--muted);margin:5px 0}
+#operatingSourceStatus734 .source-status-row734{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 6px;
+  padding:5px 0;border-top:1px solid var(--border);font-size:12px;line-height:1.35;
+}
+#operatingSourceStatus734 .source-status-row734 .source-name734{font-weight:650}
+#operatingSourceStatus734 .source-status-row734 .source-state734{font-size:11px;color:var(--muted);text-align:right}
+#operatingSourceStatus734 .source-status-row734 .source-meta734{grid-column:1/-1;font-size:11px;color:var(--muted)}
+@media(max-width:480px){
+  #pwa-update-notice:not([hidden]){width:calc(100% - 16px);margin-top:6px;padding:4px 7px}
+  #pwa-update-notice #pwa-apply-update{min-height:38px}
+  .action-bar .action-update-card > :is(#confirmedClosePanel734,#operatingSourceStatus734){padding:5px 6px;margin:1px 0}
+  #confirmedClosePanel734 summary,#operatingSourceStatus734 summary{min-height:24px;line-height:24px}
+  #operatingSourceStatus734 .source-status-row734 .source-state734{max-width:150px}
+}
+
 #portfolio-maintenance-status[hidden] {display:none}
 .action-bar.toolbar-stable .action-update-card > #portfolio-maintenance-status:not([hidden]) {
   display:block;grid-column:1/-1;box-sizing:border-box;width:100%;max-width:100%;min-width:0;
@@ -65,12 +105,25 @@
     overflow-x:auto;overflow-y:hidden;
   }
 }
+
+/* Independent owner-session launcher; never show the legacy values as current. */
+.owner-operating-panel { width:calc(100% - 24px);max-width:1200px;margin:12px auto 0;padding:12px;background:var(--s2);border:1px solid var(--border);border-radius:10px;box-sizing:border-box;overflow-wrap:anywhere; }
+.owner-operating-panel summary { cursor:pointer;font-weight:600;line-height:1.5; }
+.owner-operating-panel p { margin:8px 0;line-height:1.45; }
+.owner-operating-panel label { display:block; }
+#owner-operating-url { display:block;width:100%;max-width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--border);border-radius:6px;color:var(--text);background:var(--s2);font:inherit; }
+.owner-operating-actions { display:flex;flex-wrap:wrap;gap:6px;margin-top:8px; }
+.owner-operating-actions :is(button,a) { padding:9px 12px;min-height:44px;box-sizing:border-box;display:inline-flex;align-items:center;color:var(--text);background:var(--s2);border:1px solid var(--border);border-radius:6px;font:inherit;text-decoration:none;cursor:pointer; }
+.owner-operating-actions [hidden] { display:none!important; }
+body[data-owner-operating-read="1"] > .wrap { display:none!important; }
+@media(max-width:560px) { .owner-operating-actions { flex-direction:column; } .owner-operating-actions :is(button,a) { width:100%; } }
 </style>
 <!-- Unified control + panel design; last stylesheet intentionally owns the visual layer -->
-<link rel="stylesheet" href="styles/ui-unified.css?v=20261208-6">
+<link rel="stylesheet" href="styles/ui-unified.css?v=20261224-7">
 
 </head>
 <body>
+<p id="pwa-update-notice" role="status" hidden>새 버전이 준비됐습니다. <button id="pwa-apply-update" type="button">새 버전 적용</button></p>
 <div class="wrap">
 <!-- HEADER -->
 <div class="hdr fade d1">
@@ -113,7 +166,7 @@
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c-1.66 0-3-4.03-3-9s1.34-9 3-9m0 18c1.66 0 3-4.03 3-9s-1.34-9-3-9m-9 9a9 9 0 019-9"/></svg>
 <span>전체 동기화</span>
 </button>
-<button id="quickPriceBtn" type="button" class="action-refresh-btn price-only" title="NH 현재가·환율 조회 (복원 미완료 시 서버 저장값만 표시, 저장 없음)" aria-label="현재가만 조회">
+<button id="quickPriceBtn" type="button" class="action-refresh-btn price-only" title="NH 현재가 독립 조회 (거래일·조회시각 표기, 저장 없음; NAV는 별도)" aria-label="현재가만 조회">
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 7-8"/><path d="M15 7h5v5"/></svg>
 <span>현재가만 조회</span>
 </button>
@@ -226,7 +279,7 @@
 <script defer src="core/core_color.js?v=20260903-1"></script>
 <script defer src="domain/state/data_state.js?v=20260903-1"></script>
 <script defer src="domain/market/market_data_provider.js?v=20260929-1"></script>
-<script defer src="domain/portfolio/portfolio_service.js?v=20261205-3"></script>
+<script defer src="domain/portfolio/portfolio_service.js?v=20261223-3"></script>
 <script defer src="domain/portfolio/data.js?v=20261204-5"></script>
 <script defer src="domain/plan/plan_calculations.js?v=20261118-19"></script>
 <script defer src="domain/migration/backup_schema.js?v=20260903-1"></script>
@@ -255,21 +308,22 @@
 <script defer src="domain/market/domestic_index_eod.js?v=20261030-1"></script>
 <script defer src="views/views_history_benchmark.js?v=20261030-1"></script>
 <script defer src="views/views_history_state.js?v=20261117-1"></script>
-<script defer src="views/views_history_pipeline.js?v=20261012-1"></script>
+<script defer src="views/views_history_pipeline.js?v=20261223-3"></script>
 <script defer src="views/views_history_render.js?v=20261205-3"></script>
-<script defer src="views/views_history.js?v=20261205-3"></script>
+<script defer src="views/views_history.js?v=20261224-4"></script>
 
-<script defer src="views/views_system.js?v=20261203-3"></script>
+<script defer src="views/views_system.js?v=20261224-7"></script>
 <script defer src="views/views_system_tabsettings.js?v=20261118-7"></script>
-<script defer src="features/settings/settings_net.js?v=20261205-2"></script>
+<script defer src="features/settings/settings_net.js?v=20261223-3"></script>
+<script defer src="features/settings/operating_display734.js?v=20261224-9"></script>
 <script defer src="features/settings/settings_perf_monitor.js?v=20261204-4"></script>
 <script defer src="features/settings/settings_persistence_utils.js?v=20261025-2"></script>
 <script defer src="features/settings/settings.js?v=20261118-11"></script>
 <script defer src="features/settings/settings_legacy_recovery.js?v=20261103-1"></script>
 <script defer src="features/settings/settings_sync.js?v=20261204-3"></script>
 <script defer src="features/settings/settings_tabsync.js?v=20261204-5"></script>
-<script defer src="features/settings/settings_fetch.js?v=20261209-4"></script>
-<script defer src="features/management/mgmt_editor.js?v=20261204-5"></script>
+<script defer src="features/settings/settings_fetch.js?v=20261224-9"></script>
+<script defer src="features/management/mgmt_editor.js?v=20261223-3"></script>
 <script defer src="features/master/account/mgmt_acct.js?v=20261204-5"></script>
 <script defer src="features/dividend/mgmt_div.js?v=20261205-3"></script>
 <script defer src="features/master/stock/mgmt_stock.js?v=20261203-2"></script>
@@ -278,7 +332,7 @@
 <script defer src="features/import/mgmt_bulk.js?v=20261118-8"></script>
 <script defer src="domain/migration/mgmt_migration.js?v=20260903-1"></script>
 <script defer src="app/event_delegation.js?v=20261205-3"></script>
-<script defer src="app/bootstrap.js?v=20261027-3"></script>
+<script defer src="app/bootstrap.js?v=20261223-2"></script>
 <!-- HOLDING EDITOR MODAL -->
 
 <div class="editor-overlay" id="realEstateEditor" role="dialog" aria-modal="true" aria-labelledby="realEstateEditorTitle">
@@ -439,7 +493,30 @@
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       // PR468: 자동화 상태·좌수 정정 UI 변경은 서비스워커 버전과 함께 배포합니다.
-      navigator.serviceWorker.register('sw.js?v=20261209-4', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('sw.js?v=20261224-9', { updateViaCache: 'none' }).then(reg => {
+        let lastCheck = Date.now();
+        const notice = document.getElementById('pwa-update-notice');
+        const button = document.getElementById('pwa-apply-update');
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (window.PortfolioOwnerReadMode?.isActive() === true) {
+            // Independent read mode cannot run a legacy save or sync. Refresh once.
+            try {
+              if (!sessionStorage.getItem('portfolio_update_20261224_4')) {
+                sessionStorage.setItem('portfolio_update_20261224_4','1'); location.reload(); return;
+              }
+            } catch (_) {}
+          }
+          if (notice) notice.hidden = false;
+        });
+        if (button) button.addEventListener('click', () => {
+          if (window.PortfolioOwnerReadMode?.isActive() === true || window.confirm('진행 중인 저장·동기화와 입력을 마쳤습니까? 새 버전을 불러옵니다.')) location.reload();
+        });
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && Date.now() - lastCheck >= 600000) {
+            lastCheck = Date.now(); reg.update().catch(() => {});
+          }
+        });
+      }).catch(() => {});
     });
   }
 </script>
