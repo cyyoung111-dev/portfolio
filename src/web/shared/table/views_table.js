@@ -13,7 +13,7 @@ function buildActiveFiltersBar(tableId) {
   const colLabels = { acct:'계좌', type:'구분', name:'종목명', sector:'섹터' };
   const chips = entries.map(([col, vals]) => {
     const label = colLabels[col] || col;
-    const valStr = vals.size <= 3 ? [...vals].map(v => _escapeHtml(v)).join(', ') : `${vals.size}개 선택`;
+    const valStr = vals.size===0?'선택 없음':vals.size <= 3 ? [...vals].map(v => _escapeHtml(v)).join(', ') : `${vals.size}개 선택`;
     return `<span class="active-filter-chip">
       ${_escapeHtml(label)}: <strong>${valStr}</strong>
       <button data-table-action="clear-filter" data-table-id="${tableIdEsc}" data-col="${_escapeHtml(col)}">✕</button>
@@ -84,16 +84,16 @@ function buildTableInnerCore(rawData, tableId, extraCol) {
     totalCost += (r.costAmt || 0);
     const pC2 = pColor(r.pnl), pS2 = pSign(r.pnl);
     const currency = (r.currency || 'KRW').toUpperCase();
-    const isForeign = currency !== 'KRW';
+    const isForeign = currency !== 'KRW'&&!r.storedKrw;
     const priceCell = valuationUnverified
       ? '<span class="c-muted" title="GAS 전체 복원이 완료되지 않아 현재가를 확인할 수 없습니다.">미검증</span>'
-      : r.fund
+      : r.directFund?'미확인':r.fund
       ? `<span style='color:var(--cyan)'>${r.price.toLocaleString()}</span>`
       : r.price
         ? `${r.price.toLocaleString()}${isForeign ? `<span style="font-size:.60rem;color:var(--amber);margin-left:3px;font-weight:700">${currency}</span>` : ''}`
         : '<span class="c-muted">-</span>';
-    const qtyCell = r.qty != null ? r.qty.toLocaleString() : '-';
-    const costCell = r.cost != null ? r.cost.toLocaleString() : '-';
+    const qtyCell = r.directFund?'미확인':r.qty != null ? r.qty.toLocaleString() : '-';
+    const costCell = r.directFund?'미확인':r.cost != null ? r.cost.toLocaleString() : '-';
     const costAmtCell = r.costAmt != null ? fmtW(r.costAmt) : '-';
 
     let sectorCell = '';
@@ -106,7 +106,7 @@ function buildTableInnerCore(rawData, tableId, extraCol) {
       ${sectorCell}
       <td><span class="adot" style="background:${ACCT_COLORS[r.acct]||'var(--muted)'}"></span>${_escapeHtml(r.acct || '-')}</td>
       <td><span class="tag">${_escapeHtml(r.type || '-')}</span></td>
-      <td class="fw6"><span data-table-action="go-trade-group" data-gname="${_escapeHtml(r.name || '')}" class="dotted-link" title="종목별 거래 보기">${_escapeHtml(r.name || '-')}</span>${r.code?`<span class="lbl-62-mt2">${_escapeHtml(r.code)}</span>`:''}</td>
+      <td class="fw6"><span data-table-action="go-trade-group" data-gname="${_escapeHtml(r.name || '')}" data-gcode="${_escapeHtml(r.code||'')}" class="dotted-link" title="종목별 거래 보기">${_escapeHtml(r.name || '-')}</span>${r.code?`<span class="lbl-62-mt2">${_escapeHtml(r.code)}</span>`:''}</td>
       <td class="num">${qtyCell}</td>
       <td class="num">${costCell}</td>
       <td class="num">${costAmtCell}</td>

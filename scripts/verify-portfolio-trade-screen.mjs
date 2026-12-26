@@ -90,7 +90,7 @@ try {
  const buy={id:'tr_sandbox001',acct:'ISA',name:'이전 격리 ETF',code,assetType:'ETF',date:'2026-11-24',tradeType:'buy',qty:10,price:100};
  const trades=[buy,{...buy,name,id:'tr_sandbox002',date:'2026-11-25',tradeType:'sell',qty:4,price:130}];
  const seed=`if(!localStorage.getItem('pf_v6_trades'))localStorage.setItem('pf_v6_trades',JSON.stringify(${JSON.stringify(trades)}));`;
- const setup=`window.addEventListener('load',()=>setTimeout(()=>{
+ const setup=`window.addEventListener('load',()=>setTimeout(async()=>{
   try{
    const edit=location.hash==='#edit';
    if(location.hash==='#reload'&&!sessionStorage.getItem('trade-screen-reloaded')){
@@ -251,6 +251,45 @@ try {
    if(!_renderOperatingMaster734_(tradeArea)||!tradeArea.textContent.includes('보유 39종목')||tradeArea.querySelector('[data-stock-action]'))throw Error('Managed master not projected');
    renderPlanView(tradeArea);
    if(!tradeArea.textContent.includes('계산 보류')||!tradeArea.textContent.includes('확정 금융자산')||tradeArea.querySelector('[data-plan-action=save-weights]'))throw Error('Managed plan silently calculates unknown values');
+
+   // Deep menu audit: source account filters, actual click dispatch, link, pending date,
+   // managed failures and hypothetical calculations. All data are isolated fixtures.
+   const originalView=currentView,oldAcct=acctFilter,oldType=typeFilter,oldGroup={..._operatingTradeFilters734.tradegroup};
+   renderAcctView(tradeArea);
+   if(!tradeArea.querySelector('[data-portfolio-action="acct-filter"][data-value="검사용"]'))throw Error('Managed account shortcut missing');
+   const accountHeader=tradeArea.querySelector('[data-table-action="open-filter"][data-col="acct"]');
+   accountHeader.click();const drop=tradeArea.querySelector('.col-filter-dropdown');
+   if(!drop)throw Error('Account column filter did not open');
+   drop.querySelector('[data-cfd-action="toggle-all"][data-checked="0"]').click();
+   if(!drop.isConnected||drop.querySelector('input[type=checkbox]:checked'))throw Error('Column filter toggle intercepted by header');
+   drop.querySelector('[data-cfd-action="apply"]').click();
+   if(tradeArea.querySelectorAll('tbody tr').length!==0)throw Error('Empty account selection must not mean all');
+   clearAllTableFilters('tbl_acct');
+   goToTradeGroup('서버 ETF','005930');
+   if(tradeArea.querySelectorAll('[data-operating-trade-row734]').length!==2||!tradeArea.querySelector('[data-operating-trade-group734]').open)throw Error('Selected code did not open its own trade group');
+   const filtered=_operatingDividendFilteredRows734_(rr,{year:'2026',code:'005930',account:'ISA'});
+   if(filtered.length!==1||filtered[0].qtyBasis!==4||_operatingDividendFilteredRows734_(rr,{year:'2025',code:'',account:''}).length!==0)throw Error('Dividend account/year filter');
+   if(_operatingScenarioBuy734_(rr,{}).error===undefined||_operatingScenarioBuy734_(rr,{cash:'1000',['w:'+rr.accountRows[0].code]:50}).error)throw Error('Buying scenario input gate');
+   if(_operatingScenarioTax734_({foreign:'3500000'}).foreign!==220000||_operatingScenarioTax734_({}).error===undefined)throw Error('Hypothetical tax input gate');
+   const ret=_operatingScenarioRetire734_(rr,{start:'100000',age:'50',target:'50',years:'1',monthly:'0',living:'100',other:'0',pre:'0',post:'0',inflation:'0',loanAnnual:'0'});
+   if(ret.error||ret.rows[0].endingAssets!==98800||_operatingScenarioRetire734_(rr,{}).error===undefined)throw Error('Retirement explicit-input scenario');
+   if(!_renderOperatingConnection734_(tradeArea)||tradeArea.querySelector('#btn-open-fund-nav-recovery,#btn-save-nh-config,#btn-clear-gsheet-url')||!tradeArea.textContent.includes('인증 검증 완료'))throw Error('Managed external connection routes legacy controls');
+   if(isGsheetPortfolioWriteReady({targetUrl:GSHEET_API_URL,allowDuringRestore:true})!==false)throw Error('Managed write guard allowed bypass');
+   const savedRefresh=_refreshOperatingDisplay734, savedLoad=loadSettings;let refreshes=0,legacyLoads=0;
+   _refreshOperatingDisplay734=async()=>{refreshes++;return false};loadSettings=async()=>{legacyLoads++;throw Error('legacy write route')};
+   document.getElementById('quickDateInput').value='2026-12-19';await quickFetchByDate();await autoLoadPrices();await pollCurrentPrices();
+   _refreshOperatingDisplay734=savedRefresh;loadSettings=savedLoad;
+   if(refreshes!==3||legacyLoads!==0||!document.getElementById('quickDateInput').disabled)throw Error('Managed route failure escaped to legacy');
+   const savedRequest=requestGsheetActionJson;let auxReads=0;_operatingAux734=null;currentView='history';
+   requestGsheetActionJson=async()=>{auxReads++;throw Error('fixture failure')};await _refreshOperatingAux734_();
+   await _refreshOperatingAux734_();if(auxReads!==1)throw Error('Rapid auxiliary retry not coalesced');
+   _operatingAux734.attemptAt='2000-01-01T00:00:00.000Z';
+   requestGsheetActionJson=async()=>{auxReads++;return {status:'ok',settings:{REAL_ESTATE:{currentValue:1000},LOAN:{balance:100,originalAmt:200,remainingMonths:5},ACCT_TAX_TYPES:{ISA:'ISA'}}}};
+   await _refreshOperatingAux734_();if(_operatingAux734.state!=='verified'||auxReads!==2)throw Error('Auxiliary retry did not recover');
+   requestGsheetActionJson=async()=>{auxReads++;throw Error('fixture failure')};await _refreshOperatingAux734_(true);
+   if(!_operatingAux734.stale||_operatingAux734.loan.balance!==100)throw Error('Auxiliary latest good data lost');
+   requestGsheetActionJson=savedRequest;
+   currentView=originalView;acctFilter=oldAcct;typeFilter=oldType;_operatingTradeFilters734.tradegroup=oldGroup;
    _operatingDisplay734={..._operatingDisplay734,connection:getGsheetConnectionGeneration()+1};
    if(_operatingCashflowSource734_()!==null||_operatingReport734_()!==null)throw Error('Cross-connection data leaked');
    _operatingAux734=priorAux;

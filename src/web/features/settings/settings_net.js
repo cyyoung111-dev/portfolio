@@ -115,6 +115,7 @@ async function requestGsheetActionJson(action, params, opts) {
     return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };
   const o = opts || {};
   const targetUrl = String(o.targetUrl || GSHEET_API_URL || '').trim();
+  if(typeof _operatingProjectionRoute734==='function'&&_operatingProjectionRoute734(targetUrl))_issue734LegacyReadTargets_.add(targetUrl);
   if (_issue734LegacyReadTargets_.has(targetUrl) && !_issue734LegacyReadPolicy_({...params,action}, (getGsheetAccessToken()?'POST':'GET'))) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
   const accessToken = String(lsGet('gsheet_access_token', '') || '').trim();
   if (accessToken) return requestGsheetFormJson(action, params, { ...o, targetUrl });
@@ -127,6 +128,7 @@ async function requestGsheetFormJson(action, params, opts) {
     return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };
   const o = opts || {};
   const targetUrl = String(o.targetUrl || GSHEET_API_URL || '').trim();
+  if(typeof _operatingProjectionRoute734==='function'&&_operatingProjectionRoute734(targetUrl))_issue734LegacyReadTargets_.add(targetUrl);
   if (_issue734LegacyReadTargets_.has(targetUrl) && !_issue734LegacyReadPolicy_({...params,action}, "POST")) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
   if (!targetUrl || !action) return null;
   const form = new URLSearchParams();

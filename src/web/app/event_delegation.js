@@ -128,7 +128,7 @@ function registerGlobalEventDelegation() {
         if (typeof toggleMergeDetail === 'function') toggleMergeDetail(portfolioAction.dataset.detailId || '');
       } else if (action === 'trade-group' && typeof goToTradeGroup === 'function') {
         e.stopPropagation();
-        goToTradeGroup(portfolioAction.dataset.gname || '');
+        goToTradeGroup(portfolioAction.dataset.gname || '',portfolioAction.dataset.gcode||'');
       }
       return;
     }

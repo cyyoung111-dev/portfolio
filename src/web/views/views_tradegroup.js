@@ -349,7 +349,10 @@ function tgToggle(header) {
 }
 
 // 거래이력 탭 → 종목명 클릭 시 종목별 거래 뷰로 이동 + 해당 종목 자동 펼치기
-function goToTradeGroup(name) {
+function goToTradeGroup(name,code='') {
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()){
+    _operatingTradeFilters734.tradegroup={query:String(code||name||''),account:'',type:''};switchView('tradegroup');return;
+  }
   _tgFilter.name = name;
   switchView('tradegroup');
   requestAnimationFrame(() => {

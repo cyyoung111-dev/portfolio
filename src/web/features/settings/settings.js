@@ -70,6 +70,7 @@ function isGsheetPortfolioWriteReady(options) {
   const targetUrl = String(options?.targetUrl || GSHEET_API_URL || '').trim();
   const generation = Number.isInteger(options?.generation) ? options.generation : null;
   if (!targetUrl) return false;
+  if(typeof _operatingProjectionRoute734==='function'&&_operatingProjectionRoute734(targetUrl))return false;
   if (generation !== null && !isGsheetConnectionCurrent(targetUrl, generation)) return false;
   if (options?.allowDuringRestore === true) return true;
   const currentTarget = String(GSHEET_API_URL || '').trim();

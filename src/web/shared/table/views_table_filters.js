@@ -17,6 +17,9 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', (e) => {
+  const cfdAction = e.target.closest('[data-cfd-action]');
+  if(cfdAction){const action=cfdAction.dataset.cfdAction,dropId=cfdAction.dataset.dropId||'';if(action==='toggle-all')cfdToggleAll(dropId,cfdAction.dataset.checked==='1');else if(action==='apply')cfdApply(cfdAction.dataset.tableId||'',cfdAction.dataset.col||'',dropId);return;}
+  if(e.target.closest('.col-filter-dropdown'))return;
   const tableAction = e.target.closest('[data-table-action]');
   if (tableAction) {
     const action = tableAction.dataset.tableAction;
@@ -26,17 +29,10 @@ document.addEventListener('click', (e) => {
     else if (action === 'sort') setTableSort(tableId, col);
     else if (action === 'clear-filter') clearTableFilter(tableId, col);
     else if (action === 'clear-all-filters') clearAllTableFilters(tableId);
-    else if (action === 'go-trade-group' && typeof goToTradeGroup === 'function') goToTradeGroup(tableAction.dataset.gname || '');
+    else if (action === 'go-trade-group' && typeof goToTradeGroup === 'function') goToTradeGroup(tableAction.dataset.gname || '',tableAction.dataset.gcode||'');
     return;
   }
 
-  const cfdAction = e.target.closest('[data-cfd-action]');
-  if (cfdAction) {
-    const action = cfdAction.dataset.cfdAction;
-    const dropId = cfdAction.dataset.dropId || '';
-    if (action === 'toggle-all') cfdToggleAll(dropId, cfdAction.dataset.checked === '1');
-    else if (action === 'apply') cfdApply(cfdAction.dataset.tableId || '', cfdAction.dataset.col || '', dropId);
-  }
 });
 
 document.addEventListener('input', (e) => {
@@ -45,7 +41,7 @@ document.addEventListener('input', (e) => {
 
 function applyTableFilter(tableId, col, checkedVals) {
   const st = getTableState(tableId);
-  if (checkedVals === null || checkedVals.size === 0) {
+  if (checkedVals === null) {
     delete st.filters[col];
   } else {
     st.filters[col] = checkedVals;

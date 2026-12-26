@@ -894,6 +894,11 @@ async function quickFetchByDate() {
 
   if (!dateInput.value) dateInput.value = getDateStr(0);
   const targetDate = dateInput.value;
+  // Exact approved operating route cannot enter legacy restore/write paths.
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()){
+    if(targetDate!==getDateStr(0)){dateInput.value=getDateStr(0);showToast('과거일은 손익 그래프의 특정일 조회에서 확인하세요.','info');}
+    return _refreshOperatingDisplay734({manual:true});
+  }
   if(targetDate===getDateStr(0)&&typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734({manual:true}))return;
 
   const fullUpdateStartedAt = Date.now();
@@ -1088,6 +1093,10 @@ const COMPATIBLE_GAS_VERSIONS = Object.freeze(['9.281', '9.282', '9.283', '9.284
 
 // Do not let a late startup check replace the verified manual stored-price result.
 async function autoLoadPrices() {
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()){
+    if(_fullPortfolioUpdateInProgress||_manualPriceRefreshInFlight)return 'SKIPPED';
+    return await _refreshOperatingDisplay734()?'CONFIRMED_STORED_DISPLAY':'FAILED';
+  }
   if(typeof _refreshOperatingDisplay734==='function'&&!_fullPortfolioUpdateInProgress&&!_manualPriceRefreshInFlight&&await _refreshOperatingDisplay734())return 'CONFIRMED_STORED_DISPLAY';
   // The startup read has lower priority than an explicit user refresh.
   // Never launch a competing read while a full restore or price-only request
@@ -1256,6 +1265,7 @@ let _pricePollingTimer = null;
 let _pricePollingVisibilityBound = false;
 
 async function pollCurrentPrices() {
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_())return !document.hidden&&!_fullPortfolioUpdateInProgress&&await _refreshOperatingDisplay734();
   if(!document.hidden&&!_fullPortfolioUpdateInProgress&&typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734())return true;
   if (document.hidden || !GSHEET_API_URL || _fullPortfolioUpdateInProgress) return false;
   if (_needsServerOnlyPriceLookup()) return false;
@@ -1649,9 +1659,9 @@ function startPricePolling() {
     document.addEventListener?.('visibilitychange', _clearStaleParallelPriceStatus);
     if ($el('portfolio-maintenance-status')) {
       document.addEventListener?.('visibilitychange', () => {
-        if (!document.hidden) void _readPortfolioMaintenanceStatus();
+        if (!document.hidden&&!(typeof _operatingManaged734_==='function'&&_operatingManaged734_())) void _readPortfolioMaintenanceStatus();
       });
-      setTimeout(() => { if (!document.hidden) void _readPortfolioMaintenanceStatus(); }, 0);
+      setTimeout(() => { if (!document.hidden&&!(typeof _operatingManaged734_==='function'&&_operatingManaged734_())) void _readPortfolioMaintenanceStatus(); }, 0);
     }
   }
 })();
@@ -1661,13 +1671,16 @@ function startPricePolling() {
 
 // GS URL이 이미 저장돼 있으면 앱 시작 시 1회 자동 복원
 // ★ 기존 펀드·TDF 가상코드 마이그레이션 (코드 없는 종목 → F001~)
-setTimeout(() => { if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true) return; if (typeof migrateFundCodes === 'function') migrateFundCodes(); }, 0);
+setTimeout(() => { if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true) return; if (typeof _operatingManaged734_==='function'&&_operatingManaged734_())return; if (typeof migrateFundCodes === 'function') migrateFundCodes(); }, 0);
 setTimeout(async () => {
   if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true) return;
   // GAS 설정·기초정보·수동가격을 먼저 복원한 뒤 현재가를 조회합니다.
   // 두 작업을 동시에 시작하면 늦게 끝난 설정 복원이 방금 조회한 현재가를 과거 캐시로 덮어쓸 수 있습니다.
   // A confirmed read-only projection is complete for display; legacy settings
   // are not a prerequisite and can be stale. Do not initiate a restore/write.
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()){
+    _setOperatingDisplayLabels734();await _refreshOperatingDisplay734();startPricePolling();return;
+  }
   if(typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734()){
    startPricePolling();return;
   }

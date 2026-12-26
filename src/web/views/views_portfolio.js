@@ -28,7 +28,9 @@ let _acctUiOrder = Array.isArray(_acctSavedUiOrder)
 let _acctOrderEditorOpen = false;
 
 function _orderedAcctFilters() {
-  const names = [...new Set(ACCT_ORDER.filter(name => typeof name === 'string' && name && name !== '전체'))];
+  const op=typeof _operatingReadContext734_==='function'?_operatingReadContext734_():null;
+  const accountSource=op?op.state==='verified'?op.accountRows.map(r=>r.account):[]:ACCT_ORDER;
+  const names = [...new Set(accountSource.filter(name => typeof name === 'string' && name && name !== '전체'))];
   const prioritized = [...new Set(_acctUiOrder)].filter(name => names.includes(name));
   return [...prioritized, ...names.filter(name => !prioritized.includes(name))];
 }
@@ -82,6 +84,7 @@ function _portfolioDataKey() {
 
 // Shared category contract for the account table and its donut chart.
 function _portfolioAssetType(row) {
+  if(row.storedKrw&&['주식','ETF','펀드','TDF'].includes(row.type))return row.type;
   const ep = getEP(row.name);
   // getEPType(null,null) defaults to '주식', hiding ETF/FUND/TDF fallback.
   if (ep && (ep.assetType || ep.type)) return getEPType(ep, null);
@@ -92,6 +95,7 @@ function _portfolioAssetType(row) {
 
 function renderAcctView(area) {
   const accts = _orderedAcctFilters();
+  if(acctFilter!=='전체'&&!accts.includes(acctFilter))acctFilter='전체';
   const acctOpts = ['전체', ...accts].map(a => {
     // Broker is displayed as two short lines; subtype (IRP/ISA) gets a third.
     // The unmodified account key is used for all filtering and calculations.
@@ -205,17 +209,18 @@ function renderSectorView(area) {
           <th style="padding:8px 10px;font-size:var(--type-caption);font-weight:600;color:var(--muted);text-align:right">수익률</th>
         </tr></thead><tbody>`;
 
-    const secMerged = {};
+    const secMerged = Object.create(null);
     d.rows.forEach(r => {
-      if (!secMerged[r.name]) {
+      const key=r.code||r.name;
+      if (!secMerged[key]) {
         const ep = getEP(r.name);
-        secMerged[r.name] = {
+        secMerged[key] = {
           name:r.name, code:r.code||'', evalAmt:0, costAmt:0, pnl:0,
           acctSet:new Set(), totalQty:0, totalCostAmt:0, curPrice:null,
-          epType:getEPType(ep, null)
+          epType:r.storedKrw?r.type:getEPType(ep, null),directFund:!!r.directFund
         };
       }
-      const m = secMerged[r.name];
+      const m = secMerged[key];
       m.evalAmt    += r.evalAmt; m.costAmt += r.costAmt; m.pnl += r.pnl;
       m.totalQty   += (r.qty||0);
       m.totalCostAmt += (r.costAmt||0);
@@ -238,13 +243,13 @@ function renderSectorView(area) {
         </td>
         <td style="padding:7px 8px;font-size:var(--type-body);text-align:center">
           <div class="flex-wrap-gap6">
-            ${accts.map(a=>`<div style="display:flex;flex-direction:column;align-items:center;gap:2px"><span class="adot" style="background:${ACCT_COLORS[a]}" title="${a}"></span><span style="font-size:.62rem;color:var(--muted)">${a}</span></div>`).join('')}
+            ${accts.map(a=>`<div style="display:flex;flex-direction:column;align-items:center;gap:2px"><span class="adot" style="background:${ACCT_COLORS[a]||'var(--muted)'}" title="${a}"></span><span style="font-size:.62rem;color:var(--muted)">${a}</span></div>`).join('')}
           </div>
         </td>
-        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;font-variant-numeric:tabular-nums">${m.totalQty > 0 ? m.totalQty.toLocaleString() : '-'}</td>
-        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;font-variant-numeric:tabular-nums">${avgCost != null ? avgCost.toLocaleString() : '-'}</td>
+        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;font-variant-numeric:tabular-nums">${m.directFund?'미확인':m.totalQty > 0 ? m.totalQty.toLocaleString() : '-'}</td>
+        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;font-variant-numeric:tabular-nums">${m.directFund?'미확인':avgCost != null ? avgCost.toLocaleString() : '-'}</td>
         <td style="padding:7px 8px;font-size:var(--type-body);text-align:right">${fmtW(m.costAmt)}</td>
-        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;font-variant-numeric:tabular-nums">${curPrice != null ? curPrice.toLocaleString() : '-'}</td>
+        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;font-variant-numeric:tabular-nums">${m.directFund?'미확인':curPrice != null ? curPrice.toLocaleString() : '-'}</td>
         <td style="padding:7px 8px;font-size:var(--type-body);text-align:right">${fmtW(m.evalAmt)}</td>
         <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;color:${rC}">${rS}${fmt(m.pnl)}</td>
         <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;color:${rC};font-weight:700">${rS}${mPct.toFixed(1)}%</td>
@@ -272,8 +277,8 @@ function renderDonutCore() {
   const TYPE_CLASSIFY = r => {
     if (r.type==='펀드'||r.type==='TDF') return '펀드/TDF';
     // ★ [계좌별 taxType] 절세계좌 판별은 taxType(계좌 기준) 사용
-    const tx = r.taxType || (typeof getAcctTaxType === 'function' ? getAcctTaxType(r.acct) : '');
-    if (tx==='ISA'||tx==='IRP'||tx==='연금') return '절세계좌';
+    const tx = r.storedKrw?(r.taxType||''):(r.taxType || (typeof getAcctTaxType === 'function' ? getAcctTaxType(r.acct) : ''));
+    if (tx==='ISA'||tx==='IRP'||tx==='연금'||tx==='연금저축') return '절세계좌';
     if (_portfolioAssetType(r) === 'ETF') return 'ETF';
     return '개별주식';
   };
@@ -382,9 +387,9 @@ function renderMergeView(area) {
   if (_mergeListCache.key !== mergeDataKey) {
     const merged = Object.create(null);
     rows.forEach(r => {
-      const key = JSON.stringify(r.currency === 'USD' ? ['USD',r.code || r.name] : ['other',r.name]);
+      const key = JSON.stringify(r.storedKrw?['verified',r.code||r.name]:r.currency === 'USD' ? ['USD',r.code || r.name] : ['other',r.name]);
       if (!merged[key]) {
-        merged[key] = { name:r.name, type:r.type, sector:r.sector, code:r.code||'', evalAmt:0, costAmt:0, pnl:0, acctSet:new Set(), totalQty:0, breakdown:[] };
+        merged[key] = { name:r.name, type:r.type, sector:r.sector, code:r.code||'', evalAmt:0, costAmt:0, pnl:0, acctSet:new Set(), totalQty:0, directFund:!!r.directFund, breakdown:[] };
       }
       const m = merged[key];
       m.evalAmt += r.evalAmt; m.costAmt += r.costAmt; m.pnl += r.pnl;
@@ -407,19 +412,21 @@ function renderMergeView(area) {
   }
   const list = _mergeListCache.list;
 
-  const sortOpts = [{k:'eval',l:'평가금액순'},{k:'pct',l:'수익률순'},{k:'pnl',l:'손익순'},{k:'name',l:'이름순'}];
+  const sortOpts = [{k:'eval',l:'평가금액순'},{k:'cost',l:'매입금액순'},{k:'pct',l:'수익률순'},{k:'pnl',l:'손익순'},{k:'name',l:'이름순'}];
   const sortLabel = sortOpts.find(o => o.k === mergeSortKey)?.l || '평가금액순';
   const sorted = [...list].sort((a,b) => {
     if (mergeSortKey==='eval') return b.evalAmt - a.evalAmt;
+    if (mergeSortKey==='cost') return b.costAmt - a.costAmt;
     if (mergeSortKey==='pct')  return b.pct - a.pct;
     if (mergeSortKey==='pnl')  return b.pnl - a.pnl;
     if (mergeSortKey==='name') return a.name.localeCompare(b.name, 'ko');
     return 0;
   });
 
-  const usdRows = sorted.filter(m => m.breakdown.some(r => r.currency === 'USD'));
+  const managed=typeof _operatingManaged734_==='function'&&_operatingManaged734_();
+  const usdRows = sorted.filter(m => m.breakdown.some(r => r.currency === 'USD'&&!r.storedKrw));
   const confirmedUS = usdRows.filter(m => m.breakdown.every(r => r.usdMarketVerified));
-  const other = sorted.filter(m => !m.breakdown.some(r => r.currency === 'USD'));
+  const other = sorted.filter(m => !m.breakdown.some(r => r.currency === 'USD'&&!r.storedKrw));
   const shown = usdRows.length ? other : sorted;
   const grandEval = shown.reduce((s,r) => s+r.evalAmt, 0);
   const grandCost = shown.reduce((s,r) => s+r.costAmt, 0);
@@ -441,6 +448,8 @@ function renderMergeView(area) {
   let html = usdRows.length ? _renderPortfolioUsdPanel(
     sorted,confirmedUS,usdRows.length-confirmedUS.length,previousEffectToggle?.checked !== false
   ) : '';
+  if(managed){const unknown=sorted.filter(m=>m.breakdown.some(r=>r.currency==='UNKNOWN')).length;const foreign=sorted.filter(m=>m.breakdown.some(r=>r.currency==='USD')).length;
+    html+='<p class="txt-muted-68">저장 원화 평가 기준 · 미국 원화/달러 분리 손익 '+(foreign?'자료 미확인 ('+foreign+'종목)':'별도 보유 원천 미확인')+(unknown?' · 통화 미분류 '+unknown+'종목':'')+' · 펀드 좌수·단가 미확인 시 합계만 표시</p>';}
   if (!shown.length) {
     area.innerHTML = html;
     return;
@@ -457,7 +466,7 @@ function renderMergeView(area) {
       <th>구분</th><th>보유 계좌</th>
       <th class="num">주식수</th>
       <th class="num">매입단가</th>
-      ${thSort('eval','매입금액',true)}
+      ${thSort('cost','매입금액',true)}
       <th class="num">현재단가</th>
       ${thSort('eval','평가금액',true)}
       ${thSort('pnl','손익',true)}
@@ -471,18 +480,18 @@ function renderMergeView(area) {
     const acctNames = m.accts.join(' · ');
     const detailId = 'merge-detail-'+idx;
     const isMulti = m.breakdown.length > 1;
-    const acctDots = m.accts.map(a=>`<span class="adot" style="background:${ACCT_COLORS[a]}" title="${a}"></span>`).join('');
+    const acctDots = m.accts.map(a=>`<span class="adot" style="background:${ACCT_COLORS[a]||'var(--muted)'}" title="${a}"></span>`).join('');
     const avgCostMerge = m.totalQty > 0 ? Math.round(m.costAmt / m.totalQty) : null;
     const curPriceMerge = m.breakdown[0]?.price ?? null;
 
     html += `<tr style="cursor:${isMulti?'pointer':'default'}" ${isMulti?`data-portfolio-action="merge-detail" data-detail-id="${_escapeHtml(detailId)}"`:''} title="${isMulti?'클릭하면 계좌별 상세 보기':''}">
-      <td class="fw6"><span data-portfolio-action="trade-group" data-gname="${_escapeHtml(m.name)}" class="dotted-link" title="종목별 거래 보기">${_escapeHtml(m.name)}</span>${isMulti ? ` <span style="font-size:.65rem;color:var(--pink);margin-left:4px">▸ ${m.breakdown.length}계좌</span>` : ''}${m.code?`<span class="lbl-62-mt2">${_escapeHtml(m.code)}</span>`:''}</td>
+      <td class="fw6"><span data-portfolio-action="trade-group" data-gname="${_escapeHtml(m.name)}" data-gcode="${_escapeHtml(m.code||'')}" class="dotted-link" title="종목별 거래 보기">${_escapeHtml(m.name)}</span>${isMulti ? ` <span style="font-size:.65rem;color:var(--pink);margin-left:4px">▸ ${m.breakdown.length}계좌</span>` : ''}${m.code?`<span class="lbl-62-mt2">${_escapeHtml(m.code)}</span>`:''}</td>
       <td><span class="tag">${_escapeHtml(m.type)}</span></td>
       <td>${acctDots} <span class="txt-muted-72">${_escapeHtml(acctNames)}</span></td>
-      <td class="num">${m.totalQty > 0 ? m.totalQty.toLocaleString() : '-'}</td>
-      <td class="num">${avgCostMerge != null ? avgCostMerge.toLocaleString() : '-'}</td>
+      <td class="num">${m.directFund?'미확인':m.totalQty > 0 ? m.totalQty.toLocaleString() : '-'}</td>
+      <td class="num">${m.directFund?'미확인':avgCostMerge != null ? avgCostMerge.toLocaleString() : '-'}</td>
       <td class="num">${fmtW(m.costAmt)}</td>
-      <td class="num">${curPriceMerge != null ? curPriceMerge.toLocaleString() : '-'}</td>
+      <td class="num">${m.directFund?'미확인':curPriceMerge != null ? curPriceMerge.toLocaleString() : '-'}</td>
       <td class="num">${fmtW(m.evalAmt)}</td>
       <td class="num" style="color:${pC}">${pS}${fmt(m.pnl)}</td>
       <td class="num" style="color:${pC}">${pS}${m.pct.toFixed(1)}%</td>
@@ -502,11 +511,11 @@ function renderMergeView(area) {
         </tr></thead><tbody>`;
       m.breakdown.forEach(r => {
         const rC = pColor(r.pnl), rS = pSign(r.pnl);
-        const priceCell = r.fund ? `<span class="c-cyan">${r.price.toLocaleString()}</span>` : r.price ? r.price.toLocaleString() : '-';
+        const priceCell = r.directFund?'미확인':r.fund ? `<span class="c-cyan">${r.price.toLocaleString()}</span>` : r.price ? r.price.toLocaleString() : '-';
         html += `<tr style="border-top:1px solid var(--border)">
-          <td class="p-8-14"><span class="adot" style="background:${ACCT_COLORS[r.acct]}"></span>${_escapeHtml(r.acct || '-')}</td>
-          <td class="mono">${r.qty!=null?r.qty.toLocaleString():'-'}</td>
-          <td class="mono">${r.cost!=null?r.cost.toLocaleString():'-'}</td>
+          <td class="p-8-14"><span class="adot" style="background:${ACCT_COLORS[r.acct]||'var(--muted)'}"></span>${_escapeHtml(r.acct || '-')}</td>
+          <td class="mono">${r.directFund?'미확인':r.qty!=null?r.qty.toLocaleString():'-'}</td>
+          <td class="mono">${r.directFund?'미확인':r.cost!=null?r.cost.toLocaleString():'-'}</td>
           <td class="mono">${priceCell}</td>
           <td class="mono">${fmtW(r.evalAmt)}</td>
           <td class="mono" style="color:${rC}">${rS}${fmt(r.pnl)}</td>

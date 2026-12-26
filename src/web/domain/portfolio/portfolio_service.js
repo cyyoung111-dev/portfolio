@@ -294,5 +294,5 @@ function computeRows(holdings) {
 function recomputeRows() {
   rows.length = 0;
   const operating=typeof _operatingDisplayRows734==='function'?_operatingDisplayRows734():null;
-  (operating||computeRows(rawHoldings)).forEach(r => rows.push(r));
+  (operating||(typeof _operatingManaged734_==='function'&&_operatingManaged734_()?[]:computeRows(rawHoldings))).forEach(r => rows.push(r));
 }

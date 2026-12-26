@@ -83,9 +83,9 @@ function renderPlanView(area) {
       ${tabs.map(([id,label]) => `<button type="button" role="tab" data-plan-tab="${id}" aria-selected="${id===activeTab}" class="plan-subtab${id===activeTab?' is-active':''}">${label}</button>`).join('')}
     </nav>
     ${panel('overview', _buildPlanCashflowOverview())}
-    ${panel('buy', operational?_operatingPlanWeights734_()+_operatingPlanHeld734_('매수 여력 · 현금/ISA 설정 확인 필요'):_buildWeightSection(totalEval)+_buildBuyingPowerSection(totalEval))}
-    ${panel('tax', operational?_operatingPlanHeld734_('세금 시뮬레이터 · 계산 보류'):_buildTaxSection(totalCost))}
-    ${panel('retirement', operational?_operatingPlanHeld734_('은퇴 가용자산 · 계산 보류'):_buildRetirementSection(totalEval))}
+    ${panel('buy', operational?_operatingPlanWeights734_()+_operatingPlanHeld734_('실제 매수 여력 · 계산 보류')+_operatingPlanScenario734_('buy',operational):_buildWeightSection(totalEval)+_buildBuyingPowerSection(totalEval))}
+    ${panel('tax', operational?_operatingPlanHeld734_('실제 세액 · 계산 보류')+_operatingPlanScenario734_('tax',operational):_buildTaxSection(totalCost))}
+    ${panel('retirement', operational?_operatingPlanHeld734_('실제 은퇴 가용자산 · 계산 보류')+_operatingPlanScenario734_('retirement',operational):_buildRetirementSection(totalEval))}
     ${panel('simulation', operational&&operational.state!=='verified'?_operatingPlanHeld734_('시뮬레이션 · 금융자산 확인 필요'):_buildSimSection(totalEval))}
     ${panel('export', operational?_operatingSection734_('검증된 서버 조회 보고서',_operatingButton734_('export','JSON 조회 보고서 다운로드')+' <button type="button" class="btn-sm" data-plan-action="export-excel">엑셀 조회 보고서</button><p>복원용 금융 백업과 구분됩니다.</p>'):_buildExportSection(totalEval, totalCost))}
   </div>`;

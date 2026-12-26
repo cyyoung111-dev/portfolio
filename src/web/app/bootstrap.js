@@ -45,6 +45,11 @@ document.addEventListener('DOMContentLoaded', function() {
   if (window.PortfolioOwnerReadMode?.isActive() === true) return;
   const dateInput = $el('quickDateInput');
   if (dateInput) dateInput.value = getDateStr(0);
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()){
+    _setOperatingDisplayLabels734(); buildTabBar(); recomputeRows(); renderSummary(); switchView('acct');
+    if(typeof registerGlobalEventDelegation==='function')registerGlobalEventDelegation();
+    return; // No legacy code migration, market publication or loan persistence.
+  }
   syncAcctOrder();
   if (typeof ensureAccountsMaster === 'function') ensureAccountsMaster();
   buildTabBar();

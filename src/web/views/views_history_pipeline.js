@@ -332,6 +332,10 @@ function _renderHistoryDateDetail(snapshots) {
   }
   __histState.detailDate = selected;
   const exact = list.find(item => _histDateKey(item.date || '') === selected);
+  if(!exact&&typeof _operatingVerifiedPendingDate734_==='function'&&_operatingVerifiedPendingDate734_()===selected){
+    const v=_operatingProvisionalSummary734_();
+    if(v){wrap.innerHTML='<div class="card-12-p20"><strong>'+_escapeHtml(selected)+' 잠정 평가 · 확정 원천 대기</strong><p>평가 '+_fmtKrw(v.value)+' · 원금 '+_fmtKrw(v.cost)+' · 손익 '+_fmtKrw(v.value-v.cost)+'</p><p>확정 저장 손익과 구분되며 그래프 및 MDD에는 반영하지 않습니다.</p></div>';return;}
+  }
   if (!exact) {
     const before = [...list].reverse().find(item => _histDateKey(item.date || '') < selected);
     const after = list.find(item => _histDateKey(item.date || '') > selected);
@@ -471,6 +475,10 @@ async function _loadHistoryDateItems(date) {
   const wrap = $el('histDateItems');
   if (!wrap || !date) return;
   wrap.innerHTML = '<div style="font-size:.65rem;color:var(--muted)">⏳ 종목별 스냅샷 불러오는 중...</div>';
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()){
+    const c=_operatingReadContext734_();if(c?.state!=='verified'||date!==c.date){wrap.innerHTML='<p>과거일 종목별 상세는 확인된 저장 요약과 별도입니다. 운영 조회 자료에 해당 일자의 종목별 상세는 없습니다.</p>';return;}
+    wrap.innerHTML=_operatingReadTable734_(['종목','코드','계좌','매입금액','평가금액','손익'],c.accountRows.map(r=>[r.name,r.code,r.account,_operatingFmt734_(r.cost),_operatingFmt734_(r.value),_operatingFmt734_(r.pnl)]));return;
+  }
   const data = await _historyRequestJson('getHistorySourceDetail', { date }, { timeoutMs: 15000, retry: 1 });
   if (!data || data.status === 'error') {
     wrap.innerHTML = `<div style="font-size:.65rem;color:var(--red-lt)">❌ 종목별 상세 조회 실패${data?.message ? ` · ${_escapeHtml(data.message)}` : ''}</div>`;
