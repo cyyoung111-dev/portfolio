@@ -1497,6 +1497,9 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  let deferredByBudget=false,failureCode=null,failureStage=null,peakGroupMs=0,resumeReason=null;
  for(let i=0;i<maxOptionalGroups&&pending(last);i++){
   const limit=last.deferredSources>0?2:0;
+  // An unchanged capture cannot supply missing replay bytes. Resume on the next scheduled capture.
+  if(limit===0&&last.unbackedReceipts===0&&last.revalidationDue===0&&!last.retirementPending&&
+     last.rootReplayMissingSources>0&&last.missingSources===last.rootReplayMissingSources){resumeReason='RAW_DEPENDENCY_MISSING';break;}
   if(limit===0&&last.revalidationDue===0&&!last.retirementPending&&last.unbackedReceipts>0){resumeReason='ROTATION_EXHAUSTED';break;}
   const reserve=Math.max(limit===0?120000:baseReserve,Math.ceil(peakGroupMs*1.5)+ioReserve);
   if(!mayStart(reserve)){deferredByBudget=true;resumeReason='TIME_BUDGET';break;}

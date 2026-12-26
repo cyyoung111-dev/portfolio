@@ -1410,6 +1410,7 @@ test('preflight confirmed replay must not close on receipt-only NAV',()=>{
  f.io.pendingMarketReceipts=[];
  const r=f.budgetRun();
  console.log('PREFLIGHT_REPLAY_NO_RAW',r.kind,r.missingSources,r.nonInventoryMissingSources,r.automaticResumeRequired);
+ assert.equal(r.optionalGroups,0);assert.equal(r.resumeReason,'RAW_DEPENDENCY_MISSING');assert.equal(r.automaticResumeRequired,true);
  assert.notEqual(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
 });
 test('preflight byte readback without version must not report durable completion',()=>{
