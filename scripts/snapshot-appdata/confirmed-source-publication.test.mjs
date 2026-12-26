@@ -1,4 +1,5 @@
 import test from 'node:test';
+import './confirmed-nav-rotation734.test.mjs';
 import './confirmed-historical-nav-recovery.test.mjs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';

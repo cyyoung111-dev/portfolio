@@ -1079,25 +1079,52 @@ function _runIndependentScheduledSource734_(request,io){
  }
 
  if(!jobs.length)return {outcome:'NO_REVIEWED_SOURCE_JOB',jobs:[]};
+ let rotate=false;
+ const retryUntil=(p,spec,key)=>{
+  if(!p||!['PROVIDER_UNAVAILABLE','NO_PUBLISHED_ROWS'].includes(p.outcome)||spec.kind!=='NAV'||p.jobSha!==key||!hex(p.receiptSha)||p.planSha!==plan.receiptSha||
+     !same(p.job,spec)||!same(p.source,source)||!Number.isSafeInteger(p.observedAt)||p.observedAt>now)return 0;
+  if(p.outcome==='NO_PUBLISHED_ROWS'&&p.result?.outcome===p.outcome&&
+     new Date(p.observedAt+32400000).toISOString().slice(0,10)===today)return p.observedAt+1200000;
+  if(p.outcome!=='PROVIDER_UNAVAILABLE')return 0;
+  const limited=p.result?.httpStatus===429||p.result?.transport?.some(t=>t.status===429);
+  return p.observedAt+(limited?7200000:3600000);
+ };
  if(jobs.some(j=>j.navObservationThrough)){
   // Existing clocks keep a bounded provider budget. Previously verified RAW
   // is never downloaded again merely because another observation day arrived.
   if(jobs.some(j=>j.kind!=='NAV'))fail('OBSERVATION_LANE');
   prior=io.readPrior();source=_confirmedInputManifest_(prior,io.hash).source;
   const ordered=jobs.slice().sort((a,b)=>a.to.localeCompare(b.to)||a.code.localeCompare(b.code));
+  // Sorting hints only. Exact retry scopes and all receipt checks remain authoritative.
+  rotate=!ownerExact&&ordered.length>1&&typeof io.readNavRotation==='function'&&typeof io.advanceNavRotation==='function';
+  const cursor=rotate?io.readNavRotation():{},waiting=[];
   const eligible=j=>{
    if(!j.navObservationThrough)return true;
    const spec={kind:'NAV',code:j.code,from:j.from,to:j.to},key=io.hash(_confirmedInputCanonical_(spec)),p=io.readReceipt(key);
+   if(rotate&&retryUntil(p,spec,key)>now){waiting.push(j);return false;}
    const provider=j.code==='F00001'?'HANWHA_2045_CRPE':'KB_VALUE_ST';
    if(p?.outcome==='SOURCE_ONLY'&&p.jobSha===key&&same(p.job,spec)&&prior.inputs.nav.data.some(row=>row[0]===j.to&&row[4]===j.to&&row[1]===j.code&&row[8]===provider))return false;
    return !(p?.outcome==='SOURCE_ONLY'&&p.planSha===plan.receiptSha&&p.jobSha===key&&same(p.job,spec)&&same(p.source,source)&&
     typeof io.hasVerifiedReplay==='function'&&io.hasVerifiedReplay(key,p));
   };
+  const funds=[...new Set(ordered.map(j=>j.code))];
+  if(funds.length>1&&funds[0]===cursor.last)funds.push(funds.shift());
+  const queues=funds.map(code=>{
+   const rows=ordered.filter(j=>j.code===code),last=cursor[code];
+   return day(last)?rows.filter(j=>j.to>last).concat(rows.filter(j=>j.to<=last)):rows;
+  });
   jobs=[];
-  for(const j of ordered){
-   if(eligible(j))jobs.push(j);
-   if(jobs.length===2)break;
+  while(jobs.length<2&&queues.some(q=>q.length)){
+   for(const q of queues){
+    while(q.length){
+     const j=q.shift();
+     if(eligible(j)){jobs.push(j);break;}
+    }
+    if(jobs.length===2)break;
+   }
   }
+  // Preserve the existing status and separately authorized KOFIA path when no other job is due.
+  jobs.push(...waiting.slice(0,2-jobs.length));
   if(!jobs.length)return {outcome:'SOURCE_COLLECTION_CHECKED',jobs:[],confirmed:false,sourceEvidenceVerified:false};
  }
  if(jobs.length>3)fail('JOB_LIMIT');
@@ -1135,6 +1162,7 @@ function _runIndependentScheduledSource734_(request,io){
  try{for(const {job,spec,jobSha} of prepared){
   failureStage='PLAN_EXPIRY';
   if(io.now()>=plan.expiresAt)fail('EXPIRED');
+  if(rotate&&(typeof io.mayStartProvider!=='function'||io.mayStartProvider('NAV')))io.advanceNavRotation(spec.code,spec.to,plan.receiptSha);
   failureStage='RECEIPT_READ';
   const previous=io.readReceipt(jobSha);
   // A private KOFIA receipt may satisfy the current job without opening any
@@ -1170,24 +1198,10 @@ function _runIndependentScheduledSource734_(request,io){
    }
    // For rate limits or service interruption retain the bounded retry
    // cadence on the explicitly reviewed additional observation routes.
-   if((hourly||ownerExact)&&previous.outcome==='PROVIDER_UNAVAILABLE'&&same(previous.job,spec)&&
-      previous.planSha===plan.receiptSha&&same(previous.source,source)&&hex(previous.receiptSha)&&
-      Number.isSafeInteger(previous.observedAt)&&previous.observedAt<=now){
-    const statuses=(previous.result?.transport||[]).map(t=>t.status);
-    const delay=statuses.includes(429)||previous.result?.httpStatus===429?2*3600000:3600000;
-    if(now-previous.observedAt<delay&&!readKofia()){
-     results.push({outcome:'PROVIDER_UNAVAILABLE',jobSha,receiptSha:previous.receiptSha,reused:true,retryAfter:previous.observedAt+delay});continue;
-    }
-   }
-   // An exact, same-plan official nonpublication may wait briefly. Do not
-   // cache failures, partial outcomes, or session readiness as nonpublication.
-   const retryMs=20*60*1000,observed=previous.observedAt;
-   if(spec.kind==='NAV'&&previous.outcome==='NO_PUBLISHED_ROWS'&&
-      previous.result?.outcome==='NO_PUBLISHED_ROWS'&&previous.planSha===plan.receiptSha&&
-      same(previous.source,source)&&same(previous.job,spec)&&hex(previous.receiptSha)&&
-      Number.isSafeInteger(observed)&&observed<=now&&now-observed<retryMs&&
-      new Date(observed+9*3600000).toISOString().slice(0,10)===today&&!readKofia()){
-    results.push({outcome:'NO_PUBLISHED_ROWS',jobSha,receiptSha:previous.receiptSha,reused:true,retryAfter:observed+retryMs});continue;
+   const retryAfter=retryUntil(previous,spec,jobSha);
+   if((hourly||ownerExact||job.navObservationThrough||previous.outcome==='NO_PUBLISHED_ROWS')&&
+      retryAfter>now&&!readKofia()){
+    results.push({outcome:previous.outcome,jobSha,receiptSha:previous.receiptSha,reused:true,retryAfter});continue;
    }
   }
   // A new reviewed target is not permission to reopen a denied endpoint.
@@ -1633,6 +1647,9 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
   const marker=JSON.stringify({state:'ATTEMPTED',at:env.now(),expiresAt:ownerRetry.expiresAt});
   env.set(key,marker);if(env.get(key)!==marker)throw Error('OWNER_NAV_SOURCE_RETRY734_MARKER_UNCERTAIN');
  });
+ // One bounded scheduling hint. Never a source receipt, authorization or publication checkpoint.
+ const rotationKey=prefix+'nav_rotation734'+(handler==='runPendingTradeSnapshotRebuild'?'_hourly':'');
+ let rotationRaw=null;
  const collected=_runIndependentScheduledSource734_({handler,today,...(handler==='runPendingTradeSnapshotRebuild'?{retryTargetDate}:{}),
   ...(exactOwner?{ownerRetryTarget:{code:ownerRetry.code,date:ownerRetry.targetDate}}:{})},{
   hash:env.hash,now:env.now,readPrior,readPlan,
@@ -1651,6 +1668,26 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
    const key=plan.receiptSha+':'+code;
    if(!navDenialCache.has(key))navDenialCache.set(key,_ownerReadScheduledNavDenials734_(env,cfg,plan,code,read));
    return navDenialCache.get(key);
+  },
+  readNavRotation(){
+   rotationRaw=env.get(rotationKey);
+   try{return JSON.parse(rotationRaw||'null')||{};}catch(_){return {};}
+  },
+  advanceNavRotation(code,to,planSha){
+   env.withUserLock(()=>{
+    if(env.get(rotationKey)!==rotationRaw||JSON.parse(env.get(prefix+'market_source_plan_ref')||'null')?.sha!==planSha)
+     throw Error('INDEPENDENT_SOURCE_PLAN_DRIFT');
+    let old;try{old=JSON.parse(rotationRaw||'null');}catch(_){}
+    const next={last:code};
+    for(const k of ['F00001','F00002'])if(typeof old?.[k]==='string'&&old[k].length===10)next[k]=old[k];
+    next[code]=to;
+    const raw=JSON.stringify(next);
+    if(raw!==rotationRaw){
+     env.set(rotationKey,raw);
+     if(env.get(rotationKey)!==raw)throw Error('INDEPENDENT_SOURCE_READBACK');
+     rotationRaw=raw;
+    }
+   });
   },
   readReceipt,
   hasVerifiedReplay(key,record){
