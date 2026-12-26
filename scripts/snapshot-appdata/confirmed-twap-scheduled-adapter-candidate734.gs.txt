@@ -86,16 +86,21 @@ function _runTwappedScheduledAdapterCandidate734_(request,io){
   }catch(_){return null;}
  }
  function preview(x){
-  const retained=new Map(),invalid=[];
+  const retained=new Map(),invalid=[],deferred=[];
   const states=x.checkpoints.map(cp=>{
    if(cp.state!=='RETAINED')return cp;
+   if(io.mayStart('REPLAY')!==true){deferred.push(cp.effectiveDate);return {...cp,state:'HELD',reason:'REPLAY_BUDGET_DEFERRED'};}
    const p=restored(cp);
    if(!p){invalid.push(cp.effectiveDate);return {...cp,state:'HELD',reason:'DURABLE_REPLAY_HELD'};}
    retained.set(p.rawSha,p.bytes);return cp;
   });
   const p=_previewTwappedSourceResume734_(policy,states,io.now(),
    {hash:io.hash,hashBytes:io.hashBytes,decode:io.decode,readRaw:h=>retained.get(h)});
-  return {p,invalid};
+  if(deferred.length){
+   p.items=p.items.map(x=>deferred.includes(x.effectiveDate)?{...x,state:'REPLAY_BUDGET_DEFERRED'}:x);
+   if(!p.next&&p.held===deferred.length)p.outcome='RAW_REPLAY_DEFERRED';
+  }
+  return {p,invalid,deferred};
  }
  function commit(a,x,cp){
   // CAS is a single attempt. Unknown write response is never retried in
@@ -139,16 +144,16 @@ function _runTwappedScheduledAdapterCandidate734_(request,io){
  let start;
  try{
   start=io.withFence(()=>{
-   const a=admitted(),x=inventory(a),{p,invalid}=preview(x);
+   const a=admitted(),x=inventory(a),{p,invalid,deferred}=preview(x);
    if(request.inspectOnly===true)return result(p.outcome,{inventory:p.inventory,verified:p.verified,
-     unverified:p.unverified,invalid,items:p.items});
+     unverified:p.unverified,invalid,deferred,items:p.items});
    // Do not let an unresolved date monopolize observations of other days.
    // Bounded inventory <=31; no repeated provider requests during reconcile.
    for(const cp of x.checkpoints.filter(q=>q.state==='STARTED'&&(!hourly||q.effectiveDate===request.expectedDate))){
     if(!io.mayStart('RECONCILE'))break;
     const r=reconcile(a,x,cp);if(r)return r;
    }
-   if(!p.next)return result(p.outcome,{inventory:p.inventory,verified:p.verified,unverified:p.unverified,invalid});
+   if(!p.next)return result(p.outcome,{inventory:p.inventory,verified:p.verified,unverified:p.unverified,invalid,deferred});
    if(hourly&&p.next!==request.expectedDate)return result('ROUTE_TARGET_MISMATCH',{next:p.next});
    if(!io.mayStart('OBSERVE'))return result('TIME_BUDGET_DEFERRED',{next:p.next});
    const at=io.now();

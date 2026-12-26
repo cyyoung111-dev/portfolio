@@ -10,7 +10,8 @@ request, schedule, financial original/Writer, deployment, or #1701 change.
   Regular `runPortfolioMorningKrxBackfill0845` and hourly
   `runPendingTradeSnapshotRebuild` use the same owner/policy/plan/contract
   inventory. Hourly requires a reviewed exact target and cannot query another
-  date. One source observation per invocation; uncertain earlier dates do not
+  date. One source observation per invocation; a separate per-RAW replay budget check
+  reports deferred evidence as unverified (not corruption or completion). Uncertain earlier dates do not
   monopolize eligible later dates. No new trigger; an actual existing scheduler
   must still be explicitly connected (see below).
 - Candidate requires a verified active owner fence, genuine existing event
@@ -80,7 +81,9 @@ request, schedule, financial original/Writer, deployment, or #1701 change.
 
 ## Verification
 
-Old 19 core tests + 23 schedule/port tests + 11 owner-store tests = 53.
+Old 19 core tests + 24 schedule/port tests + 11 owner-store tests = 54.
+The final replay-budget regression first failed (verified=1 despite exhausted
+budget), then passed: no raw read, deferred/unverified=1.
 Run both exact #1700 original base (05719581) and current integrated #1684
 (7c1b6b0), with unchanged owner env semantics as reference; all data synthetic.
 No external service calls and zero finance or production mutations.

@@ -202,3 +202,9 @@ test('putRaw exception after durable storage can be reconciled without second st
  assert.equal(f.run().outcome,'POST_OBSERVATION_UNCERTAIN');assert.equal(f.snapshot().checkpoints[0].state,'STARTED');
  f.opt.storeHook=null;assert.equal(f.run().outcome,'RAW_RESUMED_VERIFIED');assert.equal(f.counts.observe,1);assert.equal(f.counts.raw,1);
 });
+test('replay budget exhausted: inspect does not read raw bytes or assert prior receipt is currently verified',()=>{
+ const f=fixture();assert.equal(f.run().outcome,'RAW_STORED_VERIFIED');
+ const reads=f.counts.inspect;f.opt.budget=false;
+ const r=f.run({inspectOnly:true});assert.equal(r.verified,0);assert.deepEqual(r.deferred,[D]);
+ assert.equal(f.counts.inspect,reads);assert.equal(r.outcome,'RAW_REPLAY_DEFERRED');assert.equal(f.counts.observe,1);
+});
