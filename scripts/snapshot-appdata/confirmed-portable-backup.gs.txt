@@ -579,7 +579,7 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
   const rawSha=kind==='market-raw'?v.meta.rawSha:undefined;
   if(expectedRawSha!==undefined&&rawSha!==expectedRawSha)throw Error('CONFIRMED_EVIDENCE_RAW_BINDING');
   if(i===0&&pendingKey){
-   if(!_confirmedEvidenceReceiptBinding734_(kind,v,ref,pendingKey,io))return;
+   if(!_confirmedEvidenceReceiptBinding734_(kind,v,ref,pendingKey,io))throw Error('CONFIRMED_EVIDENCE_COLLECTION_BINDING');
   }
   size+=file.text.length;if(size>maxBytes)throw Error('CONFIRMED_EVIDENCE_BOUND');
   const previousDividendSnapshot=kind==='dividend-history'&&!root&&v.appendReviewRef!==undefined;
@@ -1158,15 +1158,20 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  // Keep the same 24 admissions and reserve eight slots for a full-inventory
  // rotation, independent of the bounded seen/witness history, in that case.
  const longInventory=bySha.size>350;
- const fresh=queue.filter(x=>!seen.has(x.ref.sha)),older=queue.filter(x=>seen.has(x.ref.sha));
- const rotation=longInventory?[...queue].sort((a,b)=>Number(key(a)<=cursor)-Number(key(b)<=cursor)||
+ // One natural invocation has a bounded sweep. A failed optional receipt
+ // must not monopolize all remaining admission slots; retain it for the next
+ // regular invocation rather than retrying it in the same budget.
+ const attempted=io.attemptedReceipts instanceof Set?io.attemptedReceipts:new Set();
+ const eligible=queue.filter(x=>!attempted.has(x.ref.sha));
+ const fresh=eligible.filter(x=>!seen.has(x.ref.sha)),older=eligible.filter(x=>seen.has(x.ref.sha));
+ const rotation=longInventory?[...eligible].sort((a,b)=>Number(key(a)<=cursor)-Number(key(b)<=cursor)||
   (key(a)<key(b)?-1:key(a)>key(b)?1:0)):null;
  const fairSlots=limit===24?8:Math.floor(limit/2);
  const fair=rotation?rotation.slice(0,fairSlots):older.slice(0,fairSlots);
  const fairShas=new Set(fair.map(r=>r.ref.sha));
  const selected=fresh.filter(r=>!fairShas.has(r.ref.sha)).slice(0,limit-fairSlots).concat(fair);
  const chosen=new Set(selected.map(x=>x.ref.sha));
- for(const r of rotation||queue){if(selected.length>=limit)break;if(!chosen.has(r.ref.sha)){selected.push(r);chosen.add(r.ref.sha);}}
+ for(const r of rotation||eligible){if(selected.length>=limit)break;if(!chosen.has(r.ref.sha)){selected.push(r);chosen.add(r.ref.sha);}}
  const currentVerified=new Set(),active=[];
  const captured=new Map(),financialReads=new Map(),financialRefs=new Set();let financialBytes=0;
  const financialStem='portfolio-backup-'+cfg.epoch+'-';
@@ -1317,14 +1322,23 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   if(!id(x?.ref?.id)||x.ref.name!==name||x.stored?.name!==name||x.stored.text!==text)fail();return x;});
  io.assertStable();
  stage('CHECKPOINT_PUBLISH',()=>io.publishCheckpoint({...saved.ref,sha:set.sha}));
- const deferred=queue.filter(r=>!chosen.has(r.ref.sha)).map(r=>r.ref.sha);
- const unresolved=new Set([...deferred,...verified.missing]).size;
+ // Completion is a closed inventory partition, not just the planner's
+ // deferred/missing subset. In particular an admitted receipt whose binding
+ // did not enter the set is still unbacked. Count it even if the planner
+ // returned no explicit missing marker.
+ const attemptedNow=new Set([...attempted,...chosen]);
+ const unbacked=proofMode?[...bySha.keys()].filter(sha=>!durable.has(sha)):null;
+ const deferred=proofMode?unbacked.filter(sha=>!attemptedNow.has(sha)):queue.filter(r=>!chosen.has(r.ref.sha)).map(r=>r.ref.sha);
+ const nonInventoryMissing=proofMode?verified.missing.filter(sha=>!bySha.has(sha)):[];
+ const unverified=proofMode?[...unbacked.filter(sha=>attemptedNow.has(sha)),...nonInventoryMissing]:verified.missing;
+ const unresolved=proofMode?unbacked.length+nonInventoryMissing.length:new Set([...deferred,...verified.missing]).size;
  if(typeof io.onVerified==='function')io.onVerified([...currentVerified]);
+ if(typeof io.onAttempted==='function')io.onAttempted([...chosen]);
  return {kind:unresolved||revalidationDue||retirementPending?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',
   setSha:set.sha,financialArchiveSha:archiveSha,manifestSha:base.result.manifestSha,sourceGeneration:head.source.sourceGeneration,
   objects:verified.objects,members:verified.members,previouslyVerifiedReceipts:covered.size,newVerifiedReceipts:verified.coveredReceipts,
-  missingSources:unresolved,...(budgeted?{deferredSources:deferred.length,unverifiedSources:verified.missing.length}:{}),
-  ...(proofMode?{inventoryReceipts:bySha.size,durablyArchivedReceipts:durable.size,unbackedReceipts:bySha.size-durable.size,
+  missingSources:unresolved,...(budgeted?{deferredSources:deferred.length,unverifiedSources:unverified.length}:{}),
+  ...(proofMode?{inventoryReceipts:bySha.size,durablyArchivedReceipts:bySha.size-unbacked.length,unbackedReceipts:unbacked.length,nonInventoryMissingSources:nonInventoryMissing.length,
    revalidationDue,priorProofDeferred,coverageState:unresolved?'ARCHIVE_BACKLOG':revalidationDue?'ARCHIVED_REVALIDATION_PENDING':'FULLY_REVALIDATED',
    proofGroups:proofIndex.groups.length,proofFiles:proofIndex.files.length,indexBytes:text.length,rootObjects:primaryBySha.size,rootPartitions:primaries.length,
    rootCapacityRemaining:Math.max(0,88-Math.max(...primaries.map(p=>p.objects.length))),indexCapacityRisk:text.length>=1500000||proofIndex.groups.length>=1536||proofIndex.files.length>=9000}:{}),
@@ -1347,7 +1361,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  // Exact immutable bytes and independently read-back external refs are
  // reusable only for this one natural backup invocation; never persist a cache.
  const cached=new Map(),runReuse=new Map(),newVerified=new Set(),versionVerificationCache=new Set(),
-  retirementFileCache=new Map(),retirementVersionCache=new Map();
+  retirementFileCache=new Map(),retirementVersionCache=new Map(),attemptedReceipts=new Set();
  let cachedBytes=0,sourceCacheHits=0,sourceReuseTotal=0,externalReuseTotal=0,checkpoint=io.checkpointRef??null,groups=0,last=null;
  const captureSnapshot=c=>({...c,roots:JSON.parse(JSON.stringify(c.roots)),
   pendingMarketReceipts:JSON.parse(JSON.stringify(c.pendingMarketReceipts??[]))});
@@ -1399,9 +1413,9 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  const runOnce=limit=>_runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,guarded,{
   ...io,roots:activeCapture.roots,pendingMarketReceipts:activeCapture.pendingMarketReceipts??[],
   resolveMarketReceipt:activeCapture.resolveMarketReceipt,checkpointRef:checkpoint,admissionLimit:limit,runReuse,read,publishCheckpoint,versionVerificationCache,
-  retirementFileCache,retirementVersionCache,mayArchiveRetirement:()=>mayStart(120000),mayScanRetirement:()=>mayStart(90000),
+  retirementFileCache,retirementVersionCache,attemptedReceipts,mayArchiveRetirement:()=>mayStart(120000),mayScanRetirement:()=>mayStart(90000),
   mayVerifyPrior:()=>mayStart(limit===0?120000:60000),
-  onVerified:shas=>{for(const sha of shas)newVerified.add(sha);}
+  onVerified:shas=>{for(const sha of shas)newVerified.add(sha);},onAttempted:shas=>{for(const sha of shas)attemptedReceipts.add(sha);}
  });
  const run=limit=>{
   while(true){
@@ -1417,7 +1431,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
     if(captureReplans>=maxCaptureReplans)stop('CONFIRMED_EVIDENCE_REPLAN_LIMIT');
     if(!mayStart(reserve))stop('CONFIRMED_EVIDENCE_REPLAN_DEFERRED');
     io.assertStable();
-    activeCapture=requested.fresh;captureReplans++;captureReplanReasons.push(requested.reason);
+    activeCapture=requested.fresh;attemptedReceipts.clear();captureReplans++;captureReplanReasons.push(requested.reason);
     // All source/backup bytes are immutable and SHA-bound. The new plan
     // independently verifies the replacement roots and inventory before CAS.
    }
@@ -1432,10 +1446,11 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  // elapsed time in this invocation informs the next admission. The existing
  // per-I/O guard and verification/recapture rules still govern every group.
  const maxOptionalGroups=12,baseReserve=90000,ioReserve=35000;
- const pending=r=>r.missingSources>0||r.revalidationDue>0||r.retirementPending===true;
+ const pending=r=>r.unbackedReceipts>0||r.missingSources>0||r.revalidationDue>0||r.retirementPending===true;
  let deferredByBudget=false,failureCode=null,failureStage=null,peakGroupMs=0,resumeReason=null;
  for(let i=0;i<maxOptionalGroups&&pending(last);i++){
-  const limit=last.missingSources>0?2:0;
+  const limit=last.deferredSources>0?2:0;
+  if(limit===0&&last.revalidationDue===0&&!last.retirementPending&&last.unbackedReceipts>0){resumeReason='ROTATION_EXHAUSTED';break;}
   const reserve=Math.max(limit===0?120000:baseReserve,Math.ceil(peakGroupMs*1.5)+ioReserve);
   if(!mayStart(reserve)){deferredByBudget=true;resumeReason='TIME_BUDGET';break;}
   try{
@@ -1449,7 +1464,8 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
    last=next;
    if(!progress&&pending(last)){
     deferredByBudget=!!last.priorProofDeferred||last.retirementDeferred===true;
-    resumeReason=deferredByBudget?'TIME_BUDGET':'NO_PROGRESS';break;
+    if(!deferredByBudget&&last.deferredSources>0)continue;
+    resumeReason=deferredByBudget?'TIME_BUDGET':last.unbackedReceipts>0?'ROTATION_EXHAUSTED':'NO_PROGRESS';break;
    }
   }catch(err){
    if(err?.message===budgetError){deferredByBudget=true;resumeReason='TIME_BUDGET';}
