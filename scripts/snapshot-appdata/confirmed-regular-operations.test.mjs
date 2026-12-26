@@ -1403,3 +1403,91 @@ test('input inventory exactly matches observed 27 shape: one no-transport receip
  assert.equal(r.durablyArchivedReceipts,27);assert.equal(r.rawBackedArchivedReceipts,26);assert.equal(r.receiptOnlyArchivedReceipts,1);
  assert.equal(r.missingSources,0);assert.equal(r.automaticResumeRequired,false);
 });
+test('preflight confirmed replay must not close on receipt-only NAV',()=>{
+ const f=cycleFixture(),a=outcomeOnlyFixture734(f,30001);
+ const replay=f.put('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',receiptSha:a.ref.sha,jobSha:a.jobSha});
+ f.io.roots=[replay];f.io.resolveMarketReceipt=(k,d)=>k===a.jobSha&&d===a.ref.sha?a.ref:null;
+ f.io.pendingMarketReceipts=[];
+ const r=f.budgetRun();
+ console.log('PREFLIGHT_REPLAY_NO_RAW',r.kind,r.missingSources,r.nonInventoryMissingSources,r.automaticResumeRequired);
+ assert.notEqual(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+});
+test('preflight byte readback without version must not report durable completion',()=>{
+ const f=cycleFixture(),a=f.add(30002,1);f.io.pendingMarketReceipts=[a];
+ const base=f.versioned.createVerified;f.versioned.createVerified=(n,t)=>{const r=base(n,t);return {...r,stored:{...r.stored,version:null}};};
+ const r=f.budgetRun();
+ console.log('PREFLIGHT_NO_VERSION',r.kind,r.durablyArchivedReceipts,r.unbackedReceipts,r.proofGroups,r.automaticResumeRequired);
+ assert.notEqual(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+});
+test('preflight outcome archive cannot clear a mandatory raw replay dependency in same inventory',()=>{
+ const f=cycleFixture(),a=outcomeOnlyFixture734(f,30003);
+ const replay=f.put('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',receiptSha:a.ref.sha,jobSha:a.jobSha});
+ f.io.roots=[replay];f.io.resolveMarketReceipt=(k,d)=>k===a.jobSha&&d===a.ref.sha?a.ref:null;
+ f.io.pendingMarketReceipts=[a];
+ const r=f.budgetRun();
+ assert.equal(r.receiptOnlyArchivedReceipts,1);assert.equal(r.durablyArchivedReceipts,1);
+ assert.equal(r.rootReplayMissingSources,1);assert.equal(r.missingSources,1);
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(r.automaticResumeRequired,true);
+ const s=JSON.parse(f.store.read(f.checkpoint()).text);
+ const p=ctx._openConfirmedPortableEvidenceSet734_(f.cfg,s,f.store,f.io);
+ assert.equal(p.complete,false);assert.deepEqual(Array.from(p.replayMissing),[a.ref.sha]);
+});
+test('preflight missing version recovers without duplicate immutable file on next invocation',()=>{
+ const f=cycleFixture(),a=f.add(30004,1);f.io.pendingMarketReceipts=[a];
+ const base=f.versioned.createVerified;f.versioned.createVerified=(n,t)=>{const r=base(n,t);return {...r,stored:{...r.stored,version:null}};};
+ const r=f.budgetRun();assert.equal(r.byteVerifiedWithoutDurableProof,1);assert.equal(r.unbackedReceipts,1);assert.equal(r.automaticResumeRequired,true);
+ const before=[...f.outside.keys()].filter(x=>x.includes('-object-')).length;
+ f.versioned.createVerified=base;
+ const next=f.budgetRun();assert.equal(next.durablyArchivedReceipts,1);assert.equal(next.unbackedReceipts,0);assert.equal(next.automaticResumeRequired,false);
+ assert.equal([...f.outside.keys()].filter(x=>x.includes('-object-')).length,before);
+});
+test('preflight exact raw replay dependency with no inventory is accepted and independently restored',()=>{
+ const f=cycleFixture(),a=f.add(30005,1);
+ const replay=f.put('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',receiptSha:a.ref.sha,jobSha:a.jobSha});
+ f.io.roots=[replay];f.io.resolveMarketReceipt=(k,d)=>k===a.jobSha&&d===a.ref.sha?a.ref:null;
+ const r=f.budgetRun();assert.equal(r.rootReplayMissingSources,0);assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+});
+test('preflight direct manifest legacy restore independently rejects unavailable replay byte proof',()=>{
+ const f=evidenceFixture(),a=outcomeOnlyFixture734(f,30006);
+ const replay=f.put('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',receiptSha:a.ref.sha,jobSha:a.jobSha});
+ f.io.roots=[replay];f.io.resolveMarketReceipt=(k,d)=>k===a.jobSha&&d===a.ref.sha?a.ref:null;
+ const r=f.run();assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');
+ const m=JSON.parse([...f.outside.values()].find(v=>v.ref.name.endsWith(r.manifestSha+'.json')).text);
+ assert.equal(ctx._openConfirmedPortableEvidence734_(f.cfg,m,f.store,f.io).complete,false);
+ // Even a legacy manifest omitting the missing marker cannot fabricate proof.
+ m.payload.missing=[];m.sha=hash(ctx._confirmedInputCanonical_(m.payload));
+ assert.equal(ctx._openConfirmedPortableEvidence734_(f.cfg,m,f.store,f.io).complete,false);
+});
+
+test('actual observed RAW fanout shape: 9 CLOSE×37, 4 NAV, 10 FX, 3 archived NAV, one no-transport',()=>{
+ const f=cycleFixture(),one=outcomeOnlyFixture734(f,20500),receipts=[one];
+ for(let i=0;i<9;i++)receipts.push(f.add(20510+i,37));
+ for(let i=0;i<4;i++){
+  const job={kind:'NAV',testSequence:20530+i},jobSha=hash(ctx._confirmedInputCanonical_(job));
+  const retained=Array.from({length:i===2?1:3},(_,j)=>{const bytes=Buffer.from('fixture-nav-'+i+'-'+j),rawSha=hash(bytes);
+   const ref=f.put('market-raw',{meta:{rawSha},base64:bytes.toString('base64')});return {ref:JSON.stringify(ref),rawSha};});
+  const ref=f.put('market-source-result',{job,jobSha,scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,result:{retained}});
+  receipts.push({jobSha,ref});
+ }
+ for(let i=0;i<10;i++){
+  const bytes=Buffer.from('fixture-fx-'+i),ref=f.put('kmb-fx-source',{scope:'KMB_MAR_SOURCE_ONLY',provider:'KMB_MAR_2026',rawSha:hash(bytes),base64:bytes.toString('base64')});
+  receipts.push({jobSha:ref.sha,ref});
+ }
+ for(let i=0;i<3;i++){
+  const date='2026-12-'+(15+i),today='2026-12-24',base='https://www.fundguide.net/Api/Fund/',code='KR5223AQ0185';
+  const urls=[base+'GetFundInfo?fund_cd='+code,base+'GetFundRateGrid?fund_cd='+code+'&term_gb=01&time_gb=3&page_no=1&row_cnt=10','https://stock.naver.com/api/fund/funds/'+code+'/prices/daily?date='+today+'&size=10'];
+  const originals=urls.map((url,j)=>{let b=Buffer.from('archive fixture '+i+' '+j);return {url,httpStatus:200,rawSha:hash(b),base64:b.toString('base64')};});
+  const rawSha=hash(ctx._confirmedInputCanonical_(originals.map(x=>({url:x.url,sha:x.rawSha}))));
+  const ref=f.put('archive-kb-nav-original-734',{scope:'ARCHIVE_KB_DUAL_SOURCE_ONLY_734',publicationAuthorized:false,code:'F00002',provider:'KB_VALUE_ST',classId:code,source:'NAVER_FUNDGUIDE_ST',date,observedAt:Date.parse(today+'T12:00:00+09:00'),url:urls[0],originals,rawSha});
+  receipts.push({jobSha:ref.sha,ref});
+ }
+ assert.equal(receipts.length,27);f.io.roots.push(...Array.from({length:65},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ f.io.pendingMarketReceipts=receipts;
+ let r,history=[];
+ for(let i=0;i<8;i++){r=f.budgetRun({archive:'exact-shape-'+i});history.push({archived:r.durablyArchivedReceipts,missing:r.missingSources,receiptOnly:r.receiptOnlyArchivedReceipts,groups:r.checkpointedGroups,reason:r.resumeReason});if(r.kind==='CONFIRMED_PORTABLE_EVIDENCE_VERIFIED')break;}
+ console.log('ACTUAL_SHAPE_SIMULATION',JSON.stringify(history));
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(r.inventoryReceipts,27);
+ assert.equal(r.durablyArchivedReceipts,27);assert.equal(r.rawBackedArchivedReceipts,26);assert.equal(r.receiptOnlyArchivedReceipts,1);
+ assert.equal(r.missingSources,0);
+});
+
