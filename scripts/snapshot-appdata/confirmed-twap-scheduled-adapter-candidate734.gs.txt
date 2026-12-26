@@ -1,0 +1,225 @@
+// Inactive owner-port integration for #1700. No GAS/global provider, financial
+// writer, policy registration, schedule installation or live I/O is wired here.
+// Every supplied port must be independently qualified before production use.
+function _runTwappedScheduledAdapterCandidate734_(request,io){
+ const result=(outcome,extra={})=>({outcome,...extra,productionEnabled:false,publicationAuthorized:false});
+ const fail=k=>{throw Error('TWAP_ADAPTER_'+k);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const canon=_confirmedInputCanonical_,eq=(x,y)=>canon(x)===canon(y);
+ if(request?.scope!=='OFFLINE_TWAP_SCHEDULED_ADAPTER_CANDIDATE_734')
+  return result('CANDIDATE_SCOPE_REQUIRED');
+ const hourly=request.handler==='runPendingTradeSnapshotRebuild';
+ if(!hourly&&request.handler!=='runPortfolioMorningKrxBackfill0845')
+  return result('ROUTE_NOT_ADMITTED');
+ if(hourly&&!_jointCalendarDay734_(request.expectedDate))return result('EXACT_TARGET_REQUIRED');
+ const required=['now','hash','hashBytes','decode','withFence','readAdmission','readInventory','casInventory',
+  'inspectAttempt','putRaw','observe','mayStart'];
+ if(!io||required.some(k=>typeof io[k]!=='function'))fail('PORTS');
+ const {policy}=request,c=_twapCandidatePolicy734_(policy,io.hash);
+ const scope={policySha:c.policySha,sourceContractSha:policy.sourceContractSha};
+ const stableKeys=['ownerScopeSha','policySha','sourceContractSha','planSha'];
+ const stable=a=>Object.fromEntries(stableKeys.map(k=>[k,a[k]]));
+ const bindingKeys=[...stableKeys,'controlSha','scheduleSha','sourceSha','headSha'];
+ const binding=a=>Object.fromEntries(bindingKeys.map(k=>[k,a[k]]));
+ const body=x=>({revision:x.revision,checkpoints:x.checkpoints});
+ const digest=x=>io.hash(canon(body(x)));
+ function admitted(){
+  const a=io.readAdmission({handler:request.handler,event:request.event,expectedDate:request.expectedDate??null,scope});
+  if(!a||a.ownerVerified!==true||a.routeActive!==true||a.legacyExcluded!==true||
+     a.eventVerified!==true||a.rawOnly!==true||a.pending!==false||a.uniquePolicy!==true||
+     a.policySha!==scope.policySha||a.sourceContractSha!==scope.sourceContractSha||
+     bindingKeys.some(k=>!hex(a[k]))||!Number.isSafeInteger(a.validUntil)||a.validUntil<=io.now())
+   fail('ADMISSION');
+  if(hourly&&a.exactTarget!==request.expectedDate)fail('TARGET_ADMISSION');
+  return a;
+ }
+ function inventory(a){
+  const x=io.readInventory(stable(a));
+  if(!x||!Number.isSafeInteger(x.revision)||x.revision<0||!hex(x.version)||!hex(x.digest)||
+     !Array.isArray(x.checkpoints)||x.checkpoints.length>31||digest(x)!==x.digest)
+   fail('INVENTORY');
+  const dates=new Set();
+  for(const cp of x.checkpoints){
+   const t=cp.attempt;
+   if(!t||!hex(t.id)||!Number.isSafeInteger(t.startedAt)||t.effectiveDate!==cp.effectiveDate||t.startedAt>cp.at||
+      t.startedAt<c.entries.get(cp.effectiveDate)?.observeFrom||!Number.isSafeInteger(t.leaseUntil)||
+      t.leaseUntil!==t.startedAt+420000||!hex(t.initialVersion)||!eq(stable(t.binding),stable(a))||
+      bindingKeys.some(k=>!hex(t.binding[k]))||
+      t.id!==io.hash(canon({date:cp.effectiveDate,startedAt:t.startedAt,version:t.initialVersion,binding:t.binding}))||
+      dates.has(cp.effectiveDate))fail('ATTEMPT_IDENTITY');
+   dates.add(cp.effectiveDate);
+  }
+  return x;
+ }
+ // The storage adapter must issue evidence tying a provider response to
+ // the exact attempt, not merely a hash from some other date or policy.
+ // A version and authenticated readback are required for both RAW and absence.
+ function witness(cp){
+  const p=io.inspectAttempt(cp.attempt);
+  if(!p||p.attemptId!==cp.attempt.id||p.policySha!==scope.policySha||
+     p.effectiveDate!==cp.effectiveDate||p.startedAt!==cp.attempt.startedAt||
+     !hex(p.version)||!hex(p.proofSha)||!Number.isSafeInteger(p.inspectedAt)||
+     p.inspectedAt<cp.attempt.startedAt||p.inspectedAt>io.now()||
+     p.readbackVerified!==true)return null;
+  const meta={attemptId:p.attemptId,policySha:p.policySha,effectiveDate:p.effectiveDate,
+   startedAt:p.startedAt,status:p.status,version:p.version,inspectedAt:p.inspectedAt};
+  if(p.status==='RAW_VERIFIED'){
+   if(!p.bytes||!hex(p.rawSha)||io.hashBytes(p.bytes)!==p.rawSha||
+      !Number.isSafeInteger(p.observedAt)||p.observedAt<cp.attempt.startedAt||p.observedAt>=cp.attempt.leaseUntil||p.observedAt>p.inspectedAt)return null;
+   Object.assign(meta,{rawSha:p.rawSha,observedAt:p.observedAt});
+  }else if(p.status==='ABSENCE_VERIFIED'){
+   if(p.notInFlight!==true||!Number.isSafeInteger(p.checkedThrough)||
+      p.checkedThrough<cp.attempt.leaseUntil||p.checkedThrough>p.inspectedAt)return null;
+   Object.assign(meta,{notInFlight:true,checkedThrough:p.checkedThrough});
+  }else return null;
+  if(io.hash(canon(meta))!==p.proofSha)return null;
+  return p;
+ }
+ const rawPort=(bytes,sha)=>({hash:io.hash,hashBytes:io.hashBytes,decode:io.decode,
+   readRaw:h=>h===sha?bytes:null});
+ function restored(cp){
+  try{
+   const p=witness(cp);
+   if(!p||p.status!=='RAW_VERIFIED'||cp.receipt.rawSha!==p.rawSha||cp.receipt.observedAt!==p.observedAt||
+      cp.rawVersion!==p.version)return null;
+   return _twapCandidateReplay734_(c,cp.effectiveDate,cp.receipt,io.now(),rawPort(p.bytes,p.rawSha))?p:null;
+  }catch(_){return null;}
+ }
+ function preview(x){
+  const retained=new Map(),invalid=[];
+  const states=x.checkpoints.map(cp=>{
+   if(cp.state!=='RETAINED')return cp;
+   const p=restored(cp);
+   if(!p){invalid.push(cp.effectiveDate);return {...cp,state:'HELD',reason:'DURABLE_REPLAY_HELD'};}
+   retained.set(p.rawSha,p.bytes);return cp;
+  });
+  const p=_previewTwappedSourceResume734_(policy,states,io.now(),
+   {hash:io.hash,hashBytes:io.hashBytes,decode:io.decode,readRaw:h=>retained.get(h)});
+  return {p,invalid};
+ }
+ function commit(a,x,cp){
+  // CAS is a single attempt. Unknown write response is never retried in
+  // this invocation, and no provider call follows an uncertain STARTED.
+  const next={revision:x.revision+1,checkpoints:[...x.checkpoints.filter(q=>q.effectiveDate!==cp.effectiveDate),cp]
+    .sort((u,v)=>u.effectiveDate.localeCompare(v.effectiveDate))};
+  const current=admitted();
+  if(!eq(binding(current),binding(a)))return false;
+  const changed=io.casInventory(stable(a),{version:x.version,digest:x.digest,revision:x.revision},next);
+  if(changed?.status!=='COMMITTED'||!hex(changed.version)||changed.version===x.version)return false;
+  const r=inventory(a);
+  return r.version===changed.version&&r.digest===digest(next)&&eq(body(r),next);
+ }
+ function finishFromProof(cp,p){
+  const rr=rawPort(p.bytes,p.rawSha);
+  const replay=_reconcileTwappedCandidateObservation734_(policy,cp,io.now(),{...rr,inspectAttempt:()=>({
+   policySha:scope.policySha,effectiveDate:cp.effectiveDate,startedAt:cp.at,
+   status:'RETAINED_VERIFIED',receipt:_twapCandidateRawReceipt734_(c,cp.effectiveDate,p.bytes,p.observedAt,rr),
+   inspectedAt:p.inspectedAt,proofSha:p.proofSha})});
+  return replay.outcome==='RAW_REPLAY_VERIFIED'?{...replay.checkpoint,attempt:cp.attempt,rawVersion:p.version}:null;
+ }
+ function reconcile(a,x,cp){
+  let p;try{p=witness(cp);}catch(_){return null;}
+  if(!p)return null;
+  let next;
+  if(p.status==='RAW_VERIFIED'){
+   try{next=finishFromProof(cp,p);}catch(_){return null;}
+  }else{
+   // Only exact terminal absence, after the bounded call can no longer be
+   // active, can produce a retry. Unknown response alone is not absence.
+   const r=_reconcileTwappedCandidateObservation734_(policy,cp,io.now(),{
+    hash:io.hash,inspectAttempt:()=>({policySha:scope.policySha,effectiveDate:cp.effectiveDate,startedAt:cp.at,
+     status:'ABSENCE_VERIFIED',inspectedAt:p.inspectedAt,proofSha:p.proofSha})});
+   if(r.outcome==='RETRY_AFTER_VERIFIED_ABSENCE')next={...r.checkpoint,attempt:cp.attempt};
+  }
+  if(!next)return null;
+  return commit(a,x,next)?result(next.state==='RETAINED'?'RAW_RESUMED_VERIFIED':'VERIFIED_ABSENCE_RETRY',{date:cp.effectiveDate}):
+   result('CHECKPOINT_WRITE_UNCERTAIN',{date:cp.effectiveDate});
+ }
+ // This entire phase is under the verified owner fence. Fetching is not.
+ let start;
+ try{
+  start=io.withFence(()=>{
+   const a=admitted(),x=inventory(a),{p,invalid}=preview(x);
+   if(request.inspectOnly===true)return result(p.outcome,{inventory:p.inventory,verified:p.verified,
+     unverified:p.unverified,invalid,items:p.items});
+   // Do not let an unresolved date monopolize observations of other days.
+   // Bounded inventory <=31; no repeated provider requests during reconcile.
+   for(const cp of x.checkpoints.filter(q=>q.state==='STARTED'&&(!hourly||q.effectiveDate===request.expectedDate))){
+    if(!io.mayStart('RECONCILE'))break;
+    const r=reconcile(a,x,cp);if(r)return r;
+   }
+   if(!p.next)return result(p.outcome,{inventory:p.inventory,verified:p.verified,unverified:p.unverified,invalid});
+   if(hourly&&p.next!==request.expectedDate)return result('ROUTE_TARGET_MISMATCH',{next:p.next});
+   if(!io.mayStart('OBSERVE'))return result('TIME_BUDGET_DEFERRED',{next:p.next});
+   const at=io.now();
+   const proposed=_startTwappedCandidateObservation734_(policy,x.checkpoints.map(cp=>
+     invalid.includes(cp.effectiveDate)?{...cp,state:'HELD',reason:'DURABLE_REPLAY_HELD'}:cp),at,
+     {hash:io.hash,hashBytes:io.hashBytes,decode:io.decode,readRaw:()=>null});
+   if(!proposed.checkpoint||proposed.checkpoint.effectiveDate!==p.next)return result('SELECTION_CHANGED');
+   const b=binding(a),t={effectiveDate:p.next,startedAt:at,leaseUntil:at+420000,initialVersion:x.version,binding:b};
+   t.id=io.hash(canon({date:p.next,startedAt:at,version:x.version,binding:b}));
+   const cp={...proposed.checkpoint,attempt:t};
+   if(!commit(a,x,cp))return result('START_WRITE_UNCERTAIN',{date:p.next});
+   return {cp,admission:a};
+  });
+ }catch(_){return result('PRECHECK_OR_START_HELD');}
+ if(!start?.cp)return start||result('FENCE_NOT_ENTERED');
+ const cp=start.cp,date=cp.effectiveDate;
+ // A second fenced read immediately before external I/O prevents a
+ // superseded claim from calling a provider. No fence spans the network.
+ try{
+  const allowed=io.withFence(()=>{
+   const a=admitted(),x=inventory(a);
+   return eq(stable(a),stable(start.admission))&&a.sourceSha===start.admission.sourceSha&&
+    a.headSha===start.admission.headSha&&a.scheduleSha===start.admission.scheduleSha&&
+    x.checkpoints.some(q=>eq(q,cp))&&io.now()<cp.attempt.leaseUntil&&
+    io.now()<=c.entries.get(date).observeThrough&&io.now()<policy.expiresAt&&io.mayStart('OBSERVE');
+  });
+  if(allowed!==true)return result('CLAIM_HELD',{date});
+ }catch(_){return result('CLAIM_HELD',{date});}
+ let response;
+ try{response=io.observe({attempt:cp.attempt,policySha:scope.policySha,effectiveDate:date,
+  fixingDate:c.entries.get(date).fixingDate,fixingTime:'16:00',sourceContractSha:policy.sourceContractSha});}
+ catch(_){return result('PROVIDER_RESPONSE_UNCERTAIN',{date});}
+ const observedAt=io.now();
+ // Unknown transport response is deliberately not reclassified as retryable.
+ if(!response||response.status==='UNKNOWN')return result('PROVIDER_RESPONSE_UNCERTAIN',{date});
+ try{
+  return io.withFence(()=>{
+   const a=admitted(),x=inventory(a);
+   // Ordinary control renewal may change the live control SHA. A fresh
+   // verified fence + exact stable owner/policy/plan/contract is required;
+   // a financial head/source change leaves this call held, not published.
+   if(!eq(stable(a),stable(start.admission))||a.sourceSha!==start.admission.sourceSha||
+      a.headSha!==start.admission.headSha||a.scheduleSha!==start.admission.scheduleSha||
+      !x.checkpoints.some(q=>eq(q,cp)))return result('POST_OBSERVATION_DRIFT',{date});
+   if(observedAt>=cp.attempt.leaseUntil)return result('ATTEMPT_DEADLINE_HELD',{date});
+   const code=response.httpStatus;
+   const status=[401,403].includes(code)?'DENIED':code===429?'TEMPORARY':
+    code!=null&&!(Number.isInteger(code)&&code>=200&&code<300)?
+     ([408,500,502,503,504].includes(code)&&response.status==='TEMPORARY'?'TEMPORARY':'HELD'):response.status;
+   const terminal=_finishTwappedCandidateObservation734_(policy,cp,{...response,status},observedAt,
+    {hash:io.hash,hashBytes:io.hashBytes,decode:io.decode});
+   let next={...terminal.checkpoint,attempt:cp.attempt};
+   if(next.state==='RETAINED'){
+    // Persist immutable bytes+attempt linkage before advancing pointer.
+    // The return value of putRaw is not proof. Independently inspect.
+    const wr=io.putRaw(cp.attempt,{receipt:next.receipt,bytes:response.bytes});
+    if(wr?.status==='REJECTED_SIZE'){
+     const held={policySha:scope.policySha,effectiveDate:date,at:observedAt,state:'HELD',reason:'RAW_SIZE_LIMIT',attempt:cp.attempt};
+     return commit(a,x,held)?result('SOURCE_REVIEW_REQUIRED',{date,state:'HELD',reason:'RAW_SIZE_LIMIT'}):result('CHECKPOINT_WRITE_UNCERTAIN',{date});
+    }
+    if(wr?.status!=='STORED')return result('RAW_WRITE_UNCERTAIN',{date});
+    const p=witness(cp);
+    if(!p||p.status!=='RAW_VERIFIED'||p.rawSha!==next.receipt.rawSha||
+       p.observedAt!==observedAt||!_twapCandidateReplay734_(c,date,next.receipt,io.now(),rawPort(p.bytes,p.rawSha)))
+     return result('RAW_READBACK_UNVERIFIED',{date});
+    next={...next,rawVersion:p.version};
+   }else if(status==='TEMPORARY'&&response.httpStatus===429){
+    next.retryAt=Math.max(next.retryAt,observedAt+7200000);
+   }
+   if(!commit(a,x,next))return result('CHECKPOINT_WRITE_UNCERTAIN',{date});
+   return result(next.state==='RETAINED'?'RAW_STORED_VERIFIED':next.state==='RETRY'?'RETRY_SCHEDULED':'SOURCE_REVIEW_REQUIRED',{date,state:next.state});
+  })||result('POST_FENCE_HELD',{date});
+ }catch(_){return result('POST_OBSERVATION_UNCERTAIN',{date});}
+}

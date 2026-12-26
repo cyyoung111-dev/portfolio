@@ -11,3 +11,7 @@ import './snapshot-appdata/confirmed-archive-day.test.mjs';
 
 // Inactive TWAP transition and resume candidate; real provider stays gated.
 import './snapshot-appdata/confirmed-twap-readiness-candidate734.test.mjs';
+
+// Inactive schedule bridge and owner-style durable adapter; no runtime hooks.
+import './snapshot-appdata/confirmed-twap-scheduled-adapter-candidate734.test.mjs';
+import './snapshot-appdata/confirmed-twap-owner-store-candidate734.test.mjs';
