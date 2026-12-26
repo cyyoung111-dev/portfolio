@@ -144,8 +144,10 @@ assert.match(settings,/if \(_gsBootRestored && isGsheetConnectionCurrent\(bootTa
  'successful bootstrap must re-render disabled controls');
 assert.match(html,/mgmt_stock\.js\?v=20261203-2/);
 assert.match(html,/mgmt_sector\.js\?v=20261203-2/);
-assert.match(html,/settings\.js\?v=20261118-11/);
-assert.match(sw,/settings\.js\?v=20261118-11/);
+const settingsCacheVersion=html.match(/src="features\/settings\/settings\.js\?v=(\d{8}-\d+)"/)?.[1]??'';
+const [settingsCacheDate,settingsCacheRevision]=settingsCacheVersion.split('-').map(Number);
+assert.ok(settingsCacheDate>20261118||(settingsCacheDate===20261118&&settingsCacheRevision>=11),'settings cache must include reviewed recovery baseline');
+assert.ok(sw.includes("'./features/settings/settings.js?v="+settingsCacheVersion+"'"),'settings cache must match HTML');
 const stockSource=fs.readFileSync('src/web/features/master/stock/mgmt_stock.js','utf8');
 const sectorSource=fs.readFileSync('src/web/features/master/sector/mgmt_sector.js','utf8');
 assert.ok(stockSource.includes('captureStockMasterEditSession()'));

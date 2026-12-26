@@ -128,7 +128,7 @@ function registerGlobalEventDelegation() {
         if (typeof toggleMergeDetail === 'function') toggleMergeDetail(portfolioAction.dataset.detailId || '');
       } else if (action === 'trade-group' && typeof goToTradeGroup === 'function') {
         e.stopPropagation();
-        goToTradeGroup(portfolioAction.dataset.gname || '');
+        goToTradeGroup(portfolioAction.dataset.gname || '',portfolioAction.dataset.gcode||'');
       }
       return;
     }
@@ -243,6 +243,7 @@ function registerGlobalEventDelegation() {
     const historyAction = e.target.closest('[data-history-action]');
     if (historyAction) {
       const action = historyAction.dataset.historyAction;
+      if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()&&['full-repair','repair-integrity','repair-gaps','open-fund-nav'].includes(action)){showToast('운영 조회 전용 화면에서는 원본 유지보수를 실행하지 않습니다.','warn');return;}
       if (action === 'query') {
         if (typeof loadHistoryChart === 'function') loadHistoryChart();
       } else if (action === 'full-repair') {

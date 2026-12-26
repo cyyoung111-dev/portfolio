@@ -332,6 +332,10 @@ function _renderHistoryDateDetail(snapshots) {
   }
   __histState.detailDate = selected;
   const exact = list.find(item => _histDateKey(item.date || '') === selected);
+  if(!exact&&typeof _operatingVerifiedPendingDate734_==='function'&&_operatingVerifiedPendingDate734_()===selected){
+    const v=_operatingProvisionalSummary734_();
+    if(v){wrap.innerHTML='<div class="card-12-p20"><strong>'+_escapeHtml(selected)+' 잠정 평가 · 확정 원천 대기</strong><p>평가 '+_fmtKrw(v.value)+' · 원금 '+_fmtKrw(v.cost)+' · 손익 '+_fmtKrw(v.value-v.cost)+'</p><p>확정 저장 손익과 구분되며 그래프 및 MDD에는 반영하지 않습니다.</p></div>';return;}
+  }
   if (!exact) {
     const before = [...list].reverse().find(item => _histDateKey(item.date || '') < selected);
     const after = list.find(item => _histDateKey(item.date || '') > selected);
@@ -350,11 +354,11 @@ function _renderHistoryDateDetail(snapshots) {
     ? `<div style="font-size:.65rem;color:var(--amber);margin-top:7px">⚠️ ${_escapeHtml((exact.navInputRequiredCodes || []).join(', '))} NAV 미입력 · 직전 확정 NAV를 사용한 임시 손익입니다.</div>` : '';
   const item = (label, value, valueColor = 'var(--text)') => `<div style="padding:8px 10px;border-radius:8px;background:var(--s1);border:1px solid var(--border)"><div style="font-size:.61rem;color:var(--muted)">${label}</div><div style="font-size:.82rem;font-weight:700;color:${valueColor};font-variant-numeric:tabular-nums">${value}</div></div>`;
   wrap.innerHTML = `<div style="margin:-2px 0 12px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--s2)">
-    <div style="font-size:.70rem;font-weight:700;color:var(--text);margin-bottom:7px">${_escapeHtml(_fmtHistDateCompact(selected))} 원자료 기반 평가</div>
+    <div style="font-size:.70rem;font-weight:700;color:var(--text);margin-bottom:7px">${_escapeHtml(_fmtHistDateCompact(selected))} ${typeof _operatingManaged734_==='function'&&_operatingManaged734_()?'확정 저장 평가':'원자료 기반 평가'}</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px">
       ${item('평가금액', _fmtKrw(evalAmt))}${item('매입원가', _fmtKrw(costAmt), 'var(--muted)')}${item('손익', `${pSign(pnl)}${_fmtKrw(pnl)}`, color)}${item('수익률', `${pSign(pnl)}${pct.toFixed(1)}%`, color)}
     </div>
-    <div style="font-size:.61rem;color:var(--muted);margin-top:7px">확정 가격이력·펀드 NAV·좌수·환율·거래원장으로 재구성한 손익이며 기존 Snapshot 중복과 무관합니다.</div>${navWarning}
+    <div style="font-size:.61rem;color:var(--muted);margin-top:7px">${typeof _operatingManaged734_==='function'&&_operatingManaged734_()?'서버 검증 확정 저장 요약이며 실제 원천 상세는 별도입니다.':'확정 가격이력·펀드 NAV·좌수·환율·거래원장으로 재구성한 손익이며 기존 Snapshot 중복과 무관합니다.'}</div>${navWarning}
     <div id="histDateItems" style="margin-top:10px"></div>
   </div>`;
 }
@@ -471,6 +475,10 @@ async function _loadHistoryDateItems(date) {
   const wrap = $el('histDateItems');
   if (!wrap || !date) return;
   wrap.innerHTML = '<div style="font-size:.65rem;color:var(--muted)">⏳ 종목별 스냅샷 불러오는 중...</div>';
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()){
+    const c=_operatingReadContext734_();if(c?.state!=='verified'||date!==c.date){wrap.innerHTML='<p>과거일 종목별 상세는 확인된 저장 요약과 별도입니다. 운영 조회 자료에 해당 일자의 종목별 상세는 없습니다.</p>';return;}
+    wrap.innerHTML=_operatingReadTable734_(['종목','코드','계좌','매입금액','평가금액','손익'],c.accountRows.map(r=>[r.name,r.code,r.account,_operatingFmt734_(r.cost),_operatingFmt734_(r.value),_operatingFmt734_(r.pnl)]));return;
+  }
   const data = await _historyRequestJson('getHistorySourceDetail', { date }, { timeoutMs: 15000, retry: 1 });
   if (!data || data.status === 'error') {
     wrap.innerHTML = `<div style="font-size:.65rem;color:var(--red-lt)">❌ 종목별 상세 조회 실패${data?.message ? ` · ${_escapeHtml(data.message)}` : ''}</div>`;
@@ -535,6 +543,7 @@ function _renderHistoryCoverage(el, coverage, mode, sourceRecomputed) {
 }
 
 async function repairHistorySnapshotGaps() {
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_())return false;
   const dates = Array.from(new Set(__histState.missingSnapshotDates || [])).filter(Boolean);
   if (!dates.length || !GSHEET_API_URL) return;
   if (!confirm(`${dates.length}개의 누락 스냅샷을 가격이력과 거래이력으로 복구할까요?\n처리 중에는 화면을 닫지 마세요.`)) return;

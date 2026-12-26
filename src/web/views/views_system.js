@@ -21,6 +21,7 @@ function _verifiedOperatingPricingRows734_() {
 }
 function _portfolioPricingUnavailable() {
   if (_verifiedOperatingPricingRows734_()) return false;
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_())return true;
   const connected = typeof GSHEET_API_URL !== 'undefined' && !!GSHEET_API_URL;
   if (!connected) return false;
   const failed = typeof getGsheetSettingsLoadFailure === 'function'
@@ -54,7 +55,9 @@ function renderSummary() {
   if ($el('s-net-sub')) $el('s-net-sub').textContent = netSub+(provisional?' · 잠정':'');
   if($el('sum-row-1'))$el('sum-row-1').classList.toggle('provisional-summary734',!!provisional);
   const operatingRead=typeof _operatingReadContext734_==='function'?_operatingReadContext734_():null;
-  if(operatingRead===null)for(const id of ['btn-trigger-import','btn-open-reset-dialog']){const b=$el(id);if(b?.dataset?.operatingHeld734){b.disabled=false;delete b.dataset.operatingHeld734;b.removeAttribute('title');}}
+  if(operatingRead&&typeof _setOperatingDisplayLabels734==='function')_setOperatingDisplayLabels734();
+  if(operatingRead===null&&$el('quickDateInput')?.dataset?.operatingHeld734){const date=$el('quickDateInput');date.disabled=false;delete date.dataset.operatingHeld734;date.removeAttribute('title');}
+  if (operatingRead===null)for(const id of ['btn-trigger-import','btn-open-reset-dialog']){const b=$el(id);if(b?.dataset?.operatingHeld734){b.disabled=false;delete b.dataset.operatingHeld734;b.removeAttribute('title');}}
 
   const reCard = $el('s-realestate');
   const reSub  = $el('s-realestate-sub');
@@ -89,7 +92,8 @@ function renderSummary() {
   // market-dependent values until the pending financial restore is verified.
   if (_portfolioPricingUnavailable()) {
     if ($el('s-total')) $el('s-total').textContent = '평가 확인 필요';
-    if ($el('s-total-sub')) $el('s-total-sub').textContent = 'GAS 복원 미완료 · 현재가 미검증';
+    if ($el('s-total-sub')) $el('s-total-sub').textContent = operatingRead?'인증된 운영 조회 자료 확인 필요':'GAS 복원 미완료 · 현재가 미검증';
+    if(operatingRead){if($el('s-cost'))$el('s-cost').textContent='미확인';if(reCard)reCard.textContent='미확인';if(reSub)reSub.textContent='저장 설정 확인 필요';if(loanBalEl)loanBalEl.textContent='미확인';if(loanSub)loanSub.textContent='저장 설정 확인 필요';}
     if ($el('s-pnl')) $el('s-pnl').textContent = '—';
     if ($el('s-pnl-pct')) $el('s-pnl-pct').textContent = '—';
     if ($el('s-net')) {
@@ -101,7 +105,7 @@ function renderSummary() {
   } else if (operatingRead) {
     const aux=operatingRead.aux,prop=aux?.property,loan=aux?.loan;
     if($el('s-net')){$el('s-net').textContent=prop&&loan?fmt(total+prop.value-loan.balance):'통합 확인 필요';$el('s-net').className='val';}
-    if($el('s-net-sub'))$el('s-net-sub').textContent=prop&&loan?'금융 '+(provisional?'잠정':'확정')+' · 부동산/대출 저장 설정 참고':'금융 평가 확인 · 부동산·대출 설정 미확인';
+    if($el('s-net-sub'))$el('s-net-sub').textContent=prop&&loan?'금융 '+(provisional?'잠정':'확정')+' · 부동산/대출 저장 설정 참고'+(aux.stale?' · 이전 설정':''):'금융 평가 확인 · 부동산·대출 설정 미확인';
     if(reCard){reCard.textContent=prop?fmt(prop.value):'미확인';reCard.style.color='var(--muted)';}
     if(reSub)reSub.textContent=prop?'기존 저장 설정 · 실제 시세 별도 확인':'서버 설정 미확인';
     if(loanBalEl){loanBalEl.textContent=loan?fmt(loan.balance):'미확인';loanBalEl.style.color='var(--muted)';}
@@ -258,7 +262,7 @@ let currentView = 'acct';
 const TABS_NO_CHARTS = new Set(['trades','tradegroup','history','div','asset','stocks','gsheet']);
 function shouldRenderCharts(viewId) {
   const v = viewId || currentView;
-  return !TABS_NO_CHARTS.has(v);
+  return !TABS_NO_CHARTS.has(v)&&!(v==='plan'&&typeof _operatingManaged734_==='function'&&_operatingManaged734_());
 }
 const PERF_MODE = (function() {
   try {
@@ -378,7 +382,8 @@ function renderView(forceRender) {
   _viewCache[currentView] = cacheKey;
 
   _perfRun(`renderView:${currentView}`, () => {
-    if      (currentView === 'acct')       renderAcctView(area);
+    if(['acct','sector','merge'].includes(currentView)&&typeof _operatingManaged734_==='function'&&_operatingManaged734_()&&_operatingReadContext734_()?.state!=='verified')area.innerHTML='<p class="empty-msg">검증된 운영 보유 자료 미확인 · 0건 또는 0원으로 확정하지 않습니다.</p>';
+    else if (currentView === 'acct')       renderAcctView(area);
     else if (currentView === 'sector')     renderSectorView(area);
     else if (currentView === 'merge')      renderMergeView(area);
     else if (currentView === 'trades')     renderTradesView(area);
@@ -388,7 +393,7 @@ function renderView(forceRender) {
     else if (currentView === 'asset')      renderAssetView(area);
     else if (currentView === 'plan')       renderPlanView(area);
     else if (currentView === 'stocks')     {if(typeof _renderOperatingMaster734_!=='function'||!_renderOperatingMaster734_(area))renderStocksView(area);}
-    else if (currentView === 'gsheet')     renderGsheetView(area);
+    else if (currentView === 'gsheet')     {if(typeof _renderOperatingConnection734_!=='function'||!_renderOperatingConnection734_(area))renderGsheetView(area);}
     if(['acct','sector','merge'].includes(currentView)&&typeof _operatingReadContext734_==='function'){
       const c=_operatingReadContext734_();if(c?.state==='verified'){
         const note=document.createElement('div');note.className='txt-muted-68';note.textContent='상세: '+c.date+' 확정 평가 · 상단 잠정 평가는 별도 기준';area.prepend(note);

@@ -507,7 +507,10 @@ assert.ok(tradeCacheDate > 20261204 || (tradeCacheDate === 20261204 && tradeCach
 const tradeServiceWorker = fs.readFileSync('src/web/sw.js', 'utf8');
 assert.ok(tradeServiceWorker.includes("'./views/views_trades.js?v=" + tradeCacheVersion + "'"),
   '거래 화면의 HTML 및 서비스워커 프리캐시 버전이 동일해야 함');
-assert.match(html, /features\/settings\/settings\.js\?v=20261118-11/,'부트스트랩 재시도 로직 캐시 버전 갱신');
+const settingsCacheVersion = html.match(/src="features\/settings\/settings\.js\?v=(\d{8}-\d+)"/)?.[1] ?? '';
+const [settingsCacheDate,settingsCacheRevision]=settingsCacheVersion.split('-').map(Number);
+assert.ok(settingsCacheDate>20261118||(settingsCacheDate===20261118&&settingsCacheRevision>=11),'부트스트랩 재시도 로직 캐시 버전 갱신');
+assert.ok(tradeServiceWorker.includes("'./features/settings/settings.js?v="+settingsCacheVersion+"'"),'설정 HTML·서비스워커 캐시 버전 일치');
 assert.match(html, /features\/settings\/settings_tabsync\.js\?v=20261204-5/,'거래 탭 원격 재동기화 로직 캐시 버전 갱신');
 const transportCacheVersion = html.match(/src="features\/settings\/settings_net\.js\?v=(\d{8}-\d+)"/)?.[1] ?? '';
 const [transportCacheDate, transportCacheRevision] = transportCacheVersion.split('-').map(Number);

@@ -2,6 +2,7 @@
 //  views_history_render.js — 히스토리 뷰 초기 렌더/이벤트 결선
 // ════════════════════════════════════════════════════════════════
 function renderHistoryView(area) {
+  const managed=typeof _operatingManaged734_==='function'&&_operatingManaged734_();
   area.innerHTML = `
     <div class="hist-view">
       <div class="hist-view-header">
@@ -34,9 +35,9 @@ function renderHistoryView(area) {
             <svg class="hist-query-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 10-2.34 5.66"/><path d="M20 4v7h-7"/></svg>
             <span>조회</span>
           </button>
-          <details class="hist-filter-details hist-admin-details"><summary>고급 관리</summary>
+          ${managed?'':`<details class="hist-filter-details hist-admin-details"><summary>고급 관리</summary>
             <button type="button" id="btn-history-full-repair" class="btn-ghost-sm" data-history-action="full-repair" title="연결된 GAS의 가격이력으로 구글시트 스냅샷 시트를 다시 작성합니다. 로컬 데이터만 변경하는 기능이 아닙니다.">기존 Snapshot 유지보수</button>
-          </details>
+          </details>`}
         </div>
       </div>
       <p class="hist-context-note">비교지수는 선택 기간 변화율과 MDD(고점 대비 최대 하락률)를 함께 표시합니다.</p>
@@ -47,7 +48,7 @@ function renderHistoryView(area) {
         <label for="histDetailDate" class="hist-detail-label">특정일 손익</label>
         <input id="histDetailDate" type="date" title="조회할 원자료 평가 날짜"
           class="hist-detail-date-input" aria-label="특정일 평가 날짜" />
-        <span class="hist-detail-help">상단 기준일과 무관하게 거래·가격·NAV·환율 원자료로 평가합니다.</span>
+        <span class="hist-detail-help">${managed?'운영 저장 요약과 잠정 평가를 구분합니다.':'상단 기준일과 무관하게 거래·가격·NAV·환율 원자료로 평가합니다.'}</span>
       </div></details>
       <div id="histDateDetail"></div>
       <div id="histChartWrap" style="width:100%;overflow-x:auto"></div>

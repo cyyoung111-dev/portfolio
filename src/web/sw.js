@@ -2,14 +2,16 @@
 //  sw.js — 서비스워커 (PWA 오프라인 캐싱)
 //  정적 파일 배포 시 CACHE_NAME과 PRECACHE_URLS의 쿼리 버전을 함께 올립니다.
 // ════════════════════════════════════════════════════════════════
-const CACHE_NAME = 'portfolio-cache-20261226-2';
+const CACHE_NAME = 'portfolio-cache-20261226-3';
 
 // 오프라인에서도 최소한 앱 껍데기는 뜨도록 미리 저장해둘 파일들
 const PRECACHE_URLS = [
   './',
   './index.html',
   './manifest.json',
-  './views/views_tradegroup.js?v=20261226-1',
+  './shared/table/views_table_filters.js?v=20261226-3',
+  './shared/table/views_table.js?v=20261226-3',
+  './views/views_tradegroup.js?v=20261226-3',
   './views/views_trades.js?v=20261226-1',
   './styles/pages/usd-portfolio.css?v=20261205-3',
   './styles/tokens.css?v=20260903-1',
@@ -25,13 +27,13 @@ const PRECACHE_URLS = [
   './styles/typography-roles.css?v=20261118-8',
   './styles/ui-unified.css?v=20261224-7',
   './shared/theme.js?v=20261115-1',
-  './domain/portfolio/portfolio_service.js?v=20261223-3',
+  './domain/portfolio/portfolio_service.js?v=20261226-3',
   './domain/portfolio/data.js?v=20261204-5',
   './domain/plan/plan_calculations.js?v=20261118-19',
   './views/views_asset.js?v=20261226-2',
-  './views/views_portfolio.js?v=20261205-3',
+  './views/views_portfolio.js?v=20261226-3',
   './views/views_div_asset.js?v=20261226-2',
-  './views/views_plan.js?v=20261226-2',
+  './views/views_plan.js?v=20261226-3',
   './views/views_plan_overview.js?v=20261226-2',
   './views/views_plan_export.js?v=20261226-2',
   './views/views_plan_weights.js?v=20261118-7',
@@ -39,16 +41,16 @@ const PRECACHE_URLS = [
   './views/views_plan_retirement.js?v=20261118-1',
   './views/views_plan_simulation.js?v=20261118-1',
   './views/views_asset_schedule_data.js?v=20261203-2',
-  './views/views_system.js?v=20261226-2',
+  './views/views_system.js?v=20261226-3',
   './features/settings/settings_net.js?v=20261223-3',
-  './features/settings/operating_display734.js?v=20261226-2',
+  './features/settings/operating_display734.js?v=20261226-3',
   './features/settings/settings_perf_monitor.js?v=20261204-4',
-  './features/settings/settings.js?v=20261118-11',
+  './features/settings/settings.js?v=20261226-3',
   './features/settings/settings_legacy_recovery.js?v=20261103-1',
   './features/settings/settings_persistence_utils.js?v=20261025-2',
   './features/settings/settings_sync.js?v=20261204-3',
   './features/settings/settings_tabsync.js?v=20261204-5',
-  './features/settings/settings_fetch.js?v=20261226-2',
+  './features/settings/settings_fetch.js?v=20261226-3',
   './features/trade/editor/mgmt_trade.js?v=20261203-1',
   './features/management/mgmt_editor.js?v=20261223-3',
   './features/dividend/mgmt_div.js?v=20261205-3',
@@ -56,11 +58,11 @@ const PRECACHE_URLS = [
   './views/views_history_benchmark.js?v=20261030-1',
   './views/views_history_utils.js?v=20261012-1',
   './views/views_history_state.js?v=20261226-2',
-  './views/views_history_pipeline.js?v=20261226-2',
-  './views/views_history_render.js?v=20261205-3',
+  './views/views_history_pipeline.js?v=20261226-3',
+  './views/views_history_render.js?v=20261226-3',
   './views/views_history.js?v=20261226-2',
-  './app/event_delegation.js?v=20261205-3',
-  './app/bootstrap.js?v=20261223-2',
+  './app/event_delegation.js?v=20261226-3',
+  './app/bootstrap.js?v=20261226-3',
 ];
 
 // 설치 시: 기본 파일 미리 캐싱
