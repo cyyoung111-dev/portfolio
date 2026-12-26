@@ -94,6 +94,20 @@ function _confirmedPinStandaloneEvidence734_(env,cfg,ref){
  env.set(key,text);
  if(env.get(key)!==text)throw Error('CONFIRMED_EVIDENCE_PIN_READBACK');
 }
+// An independently retained collection outcome is not a successful RAW
+// observation. Admit only the exact, reviewed no-transport NAV failure
+// observed in the real receipt inventory; preserve every other empty or
+// ambiguous result as a missing source. No price/publication authority.
+function _confirmedEvidenceReceiptOnly734_(kind,v){
+ const r=v?.result,absent=x=>x==null||x===''||Array.isArray(x)&&x.length===0;
+ return kind==='market-source-result'&&v.scope==='SOURCE_COLLECTION_ONLY'&&
+  v.job?.kind==='NAV'&&v.confirmed===false&&v.sourceEvidenceVerified===false&&
+  v.outcome==='PROVIDER_UNAVAILABLE'&&r?.outcome===v.outcome&&
+  r.reason==='INDEPENDENT_NAV_FALLBACK_UNAVAILABLE'&&r.confirmed!==true&&r.sourceEvidenceVerified!==true&&
+  (r.retained==null||Array.isArray(r.retained)&&r.retained.length===0)&&
+  (r.rows==null||Array.isArray(r.rows)&&r.rows.length===0)&&
+  [r.raw,r.raws,r.rawSha,r.rawRef,r.base64].every(absent)&&!(Number(r.responseBytes)>0);
+}
 function _confirmedEvidenceReceiptBinding734_(kind,v,ref,jobSha,io){
  if(_confirmedStandaloneEvidenceKind734_(kind)){
   if(jobSha!==ref.sha||
@@ -107,7 +121,7 @@ function _confirmedEvidenceReceiptBinding734_(kind,v,ref,jobSha,io){
     v.confirmed!==false||v.sourceEvidenceVerified!==false||!['CLOSE','NAV'].includes(v.job?.kind)||
     io.hash(_confirmedInputCanonical_(v.job))!==jobSha)
   throw Error('CONFIRMED_EVIDENCE_COLLECTION_BINDING');
- return !(v.result?.retained==null||Array.isArray(v.result.retained)&&!v.result.retained.length);
+ return Array.isArray(v.result?.retained)&&v.result.retained.length>0||_confirmedEvidenceReceiptOnly734_(kind,v);
 }
 // Verify the exact approved class and all original response digests both at
 // archive intake and on independent backup restore. No live provider call.
@@ -870,7 +884,7 @@ function _openConfirmedPortableEvidenceSet734_(cfg,set,backup,io){
      required.has(r.ref.sha))fail();
   required.set(r.ref.sha,r);
  }
- const covered=new Set();
+ const covered=new Set(),receiptOnly=new Set();
  const retirement=a.retirementCoverage===undefined?null:_confirmedRetirementCoverage734_(cfg,a.retirementCoverage);
  let retirementComplete=true,retirementProof=null;
  if(retirement){
@@ -902,8 +916,8 @@ function _openConfirmedPortableEvidenceSet734_(cfg,set,backup,io){
    if(!same(ref,r.ref))fail();
    const kind=_confirmedPortableEvidenceKind734_(cfg,ref);
    try{
-    if(!_confirmedEvidenceReceiptBinding734_(kind,v,ref,r.jobSha,io)||
-       (kind==='market-source-result'&&(!Array.isArray(v.result?.retained)||!v.result.retained.length)))fail();
+    if(!_confirmedEvidenceReceiptBinding734_(kind,v,ref,r.jobSha,io))fail();
+    if(_confirmedEvidenceReceiptOnly734_(kind,v))receiptOnly.add(ref.sha);
    }catch(_){fail();}
    covered.add(ref.sha);
   }
@@ -917,6 +931,7 @@ function _openConfirmedPortableEvidenceSet734_(cfg,set,backup,io){
  for(const sha of required.keys())if(!covered.has(sha))missing.add(sha);
  return {setSha:set.sha,financialArchiveSha:a.financialArchiveSha,source:a.source,
   members:memberShas.size,objects:seen.size,coveredReceipts:covered.size,coveredReceiptShas:[...covered].sort(),
+  ...(receiptOnly.size?{receiptOnlyShas:[...receiptOnly].sort(),receiptOnlyCovered:receiptOnly.size,rawBackedCovered:covered.size-receiptOnly.size}:{}),
   missing:[...missing].sort(),complete:missing.size===0&&retirementComplete,readOnly:true,routeChanged:false,
   ...(retirement?{retirementCoverage:retirement,retirementComplete,retirementProof}:{})};
 }
@@ -953,7 +968,8 @@ function _findConfirmedHistoricalEvidence734_(cfg,startRef,target,backup,io,maxS
   if(matches.length){
    const proof=_openConfirmedPortableEvidenceSet734_(cfg,set,backup,io);
    if(proof.coveredReceiptShas.includes(target.ref.sha))
-    return {kind:'HISTORICAL_EVIDENCE_VERIFIED',setRef:ref,financialArchiveSha:proof.financialArchiveSha,
+    return {kind:(proof.receiptOnlyShas??[]).includes(target.ref.sha)?'HISTORICAL_OUTCOME_RECEIPT_VERIFIED':'HISTORICAL_EVIDENCE_VERIFIED',
+     ...((proof.receiptOnlyShas??[]).includes(target.ref.sha)?{sourceRawVerified:false}:{}),setRef:ref,financialArchiveSha:proof.financialArchiveSha,
      source:proof.source,receiptSha:target.ref.sha,setsChecked:visited.size,readOnly:true,routeChanged:false};
   }
   if(previous===undefined)return {kind:'HISTORY_BOUNDARY_UNVERIFIED',setsChecked:visited.size,nextRef:null,readOnly:true};
@@ -980,6 +996,8 @@ function _confirmedEvidenceProofIndex734_(cfg,raw,groups=null,root=null,rootExtr
      !hex(w.member?.sha)||!id(w.member.ref?.id)||w.member.ref.name!==manifestStem+w.member.sha+'.json'||
      !w.files.some(f=>same(f.ref,w.member.ref)))fail();
   if(new Set(w.receipts.map(r=>r?.ref?.sha)).size!==w.receipts.length)fail();
+  const only=w.receiptOnlyShas===undefined?[]:w.receiptOnlyShas;
+  if(!Array.isArray(only)||new Set(only).size!==only.length||only.some(x=>!hex(x)||!w.receipts.some(r=>r.ref.sha===x&&_confirmedPortableEvidenceKind734_(cfg,r.ref)==='market-source-result')))fail();
   for(const r of w.receipts){
    if(!hex(r?.jobSha)||!_confirmedEvidenceReceiptKind734_(_confirmedPortableEvidenceKind734_(cfg,r.ref))||
       !w.files.some(f=>f.ref.name===objectStem+r.ref.sha+'.json'))fail();
@@ -993,7 +1011,7 @@ function _confirmedEvidenceProofIndex734_(cfg,raw,groups=null,root=null,rootExtr
   const decode=(w,rootOnly=false)=>{
    if(!w||!Array.isArray(w.fileIndexes)||!w.fileIndexes.length||w.fileIndexes.length>89||
       w.fileIndexes.some(i=>!Number.isSafeInteger(i)||i<0||i>=raw.files.length)||new Set(w.fileIndexes).size!==w.fileIndexes.length)fail();
-   return witnessOK({member:w.member,receipts:w.receipts,files:w.fileIndexes.map(i=>raw.files[i])},rootOnly);
+   return witnessOK({member:w.member,receipts:w.receipts,files:w.fileIndexes.map(i=>raw.files[i]),...(w.receiptOnlyShas!==undefined?{receiptOnlyShas:w.receiptOnlyShas}:{})},rootOnly);
   };
   const extras=raw.rootExtras??[];
   if(!Array.isArray(extras)||extras.length>3)fail();
@@ -1007,7 +1025,7 @@ function _confirmedEvidenceProofIndex734_(cfg,raw,groups=null,root=null,rootExtr
   witnessOK(w,rootOnly);
   const indexes=w.files.map(f=>{const k=canonical(f);if(!keys.has(k)){keys.set(k,files.length);files.push(f);}return keys.get(k);});
   if(files.length>12000)throw Error('CONFIRMED_EVIDENCE_INDEX_BOUND');
-  return {member:w.member,receipts:w.receipts,fileIndexes:indexes};
+  return {member:w.member,receipts:w.receipts,fileIndexes:indexes,...(w.receiptOnlyShas?.length?{receiptOnlyShas:w.receiptOnlyShas}:{})};
  };
  if(!Array.isArray(rootExtras)||rootExtras.length>3||(!root&&rootExtras.length)||
     new Set([...(root?[root]:[]),...rootExtras].map(w=>w.member.sha)).size!==(root?1:0)+rootExtras.length)fail();
@@ -1140,7 +1158,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
    // Budget enough for the mandatory root before revalidating optional groups.
    // A skipped valid historical proof is not a missing original; its exact
    // external version is explicitly pending revalidation, and cannot be reused.
-   const candidate={...w,receipts:applicable},needsRead=unmatched(w).length>0;
+   const candidate={...w,receipts:applicable,...(w.receiptOnlyShas?{receiptOnlyShas:w.receiptOnlyShas.filter(sha=>applicable.some(r=>r.ref.sha===sha))}:{})},needsRead=unmatched(w).length>0;
    if(needsRead&&checked>=128){priorProofDeferred=true;witnesses.push(candidate);continue;}
    if(needsRead)checked++;
    const exact=stage('PRIOR_PROOF_REVALIDATION',()=>tryVersionProof(w));
@@ -1284,7 +1302,8 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   const receipts=requiredReceipts.filter(r=>currentVerified.has(r.ref.sha)&&e.plan.objects.some(o=>same(o.ref,r.ref)));
   const files=[e.member.ref,...e.refs.map(r=>r.archived)].map(ref=>({ref,version:captured.get(ref.id)?.version??null}));
   if(files.every(f=>typeof f.version==='string'&&/^[0-9]{1,32}$/.test(f.version))){
-   if(receipts.length)witnesses.unshift({member:e.member,receipts,files});
+   if(receipts.length){const receiptOnlyShas=(verified.receiptOnlyShas??[]).filter(sha=>receipts.some(r=>r.ref.sha===sha));
+    witnesses.unshift({member:e.member,receipts,files,...(receiptOnlyShas.length?{receiptOnlyShas}:{})});}
    if(proofMode){
     // Every file above passed exact readback or current version validation
     // and the set restore. A root witness exists even with no receipt selected.
@@ -1293,16 +1312,19 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
    }
   }
  }
- let proofIndex=null,continuationWitnesses=witnesses.slice(0,16),durable=null,revalidationDue=0;
+ let proofIndex=null,continuationWitnesses=witnesses.slice(0,16),durable=null,revalidationDue=0,durableOnly=new Set();
  if(proofMode){
   // Newest exact proof wins for an identical receipt; keep older manifests in
   // the immutable set chain, not duplicate coverage entries in the index.
   const indexed=new Set(),kept=[];
   for(const w of witnesses){const receipts=w.receipts.filter(r=>bySha.has(r.ref.sha)&&same(bySha.get(r.ref.sha),r)&&!indexed.has(r.ref.sha));
-   if(!receipts.length)continue;for(const r of receipts)indexed.add(r.ref.sha);kept.push({...w,receipts});}
+   if(!receipts.length)continue;for(const r of receipts)indexed.add(r.ref.sha);
+   const only=(w.receiptOnlyShas??[]).filter(sha=>receipts.some(r=>r.ref.sha===sha));
+   kept.push({...w,receipts,...(w.receiptOnlyShas?{receiptOnlyShas:only}:{})});}
   proofIndex=stage('PROOF_INDEX_PACK',()=>_confirmedEvidenceProofIndex734_(cfg,null,kept,rootProofs[0]??null,rootProofs.slice(1)));
   continuationWitnesses=kept.slice(0,16);
   durable=new Set([...indexed,...currentVerified]);
+  durableOnly=new Set([...kept.flatMap(w=>w.receiptOnlyShas??[]),...(verified.receiptOnlyShas??[])].filter(sha=>durable.has(sha)&&bySha.has(sha)));
   // Current exact proof is distinct from historical coverage that is merely
   // waiting for the next bounded version sweep. Never mark those as verified.
   revalidationDue=[...durable].filter(sha=>!covered.has(sha)&&!currentVerified.has(sha)).length;
@@ -1339,6 +1361,9 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   objects:verified.objects,members:verified.members,previouslyVerifiedReceipts:covered.size,newVerifiedReceipts:verified.coveredReceipts,
   missingSources:unresolved,...(budgeted?{deferredSources:deferred.length,unverifiedSources:unverified.length}:{}),
   ...(proofMode?{inventoryReceipts:bySha.size,durablyArchivedReceipts:bySha.size-unbacked.length,unbackedReceipts:unbacked.length,nonInventoryMissingSources:nonInventoryMissing.length,
+   receiptOnlyArchivedReceipts:durableOnly.size,rawBackedArchivedReceipts:durable.size-durableOnly.size,
+   receiptOnlySourceState:durableOnly.size?'OUTCOME_RECEIPT_ONLY_NO_RAW':'NONE',
+   receiptOnlyRevalidationDue:[...durableOnly].filter(sha=>!covered.has(sha)&&!currentVerified.has(sha)).length,
    revalidationDue,priorProofDeferred,coverageState:unresolved?'ARCHIVE_BACKLOG':revalidationDue?'ARCHIVED_REVALIDATION_PENDING':'FULLY_REVALIDATED',
    proofGroups:proofIndex.groups.length,proofFiles:proofIndex.files.length,indexBytes:text.length,rootObjects:primaryBySha.size,rootPartitions:primaries.length,
    rootCapacityRemaining:Math.max(0,88-Math.max(...primaries.map(p=>p.objects.length))),indexCapacityRisk:text.length>=1500000||proofIndex.groups.length>=1536||proofIndex.files.length>=9000}:{}),
