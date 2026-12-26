@@ -22,6 +22,7 @@ const SECTOR_LABELS = {
 
 // ── 구글 시트 API URL (브라우저 재시작해도 유지)
 let GSHEET_API_URL = lsGet(GSHEET_KEY, '');
+if(typeof _bindOperatingLegacyRead734_==='function')_bindOperatingLegacyRead734_();
 // URL이 A→B→A로 돌아와도 중간 전환을 구분하기 위한 세대 번호입니다.
 let GSHEET_CONNECTION_GENERATION = 0;
 let _gsPortfolioRestoreRequired = false;

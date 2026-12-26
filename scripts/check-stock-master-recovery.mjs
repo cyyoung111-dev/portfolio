@@ -144,8 +144,8 @@ assert.match(settings,/if \(_gsBootRestored && isGsheetConnectionCurrent\(bootTa
  'successful bootstrap must re-render disabled controls');
 assert.match(html,/mgmt_stock\.js\?v=20261203-2/);
 assert.match(html,/mgmt_sector\.js\?v=20261203-2/);
-assert.match(html,/settings\.js\?v=20261118-11/);
-assert.match(sw,/settings\.js\?v=20261118-11/);
+assert.match(html,/settings\.js\?v=20261226-3/);
+assert.match(sw,/settings\.js\?v=20261226-3/);
 const stockSource=fs.readFileSync('src/web/features/master/stock/mgmt_stock.js','utf8');
 const sectorSource=fs.readFileSync('src/web/features/master/sector/mgmt_sector.js','utf8');
 assert.ok(stockSource.includes('captureStockMasterEditSession()'));
