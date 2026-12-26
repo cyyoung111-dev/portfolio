@@ -161,3 +161,17 @@ test('actual adapter shares one bounded fund claim across clock lanes, recovers 
  assert.equal(a.claimNavAttempt(spec,jobSha,planSha,null),null);assert.equal(writes,5);
  assert.ok(a.claimNavAttempt(spec,jobSha,planSha,receiptSha));assert.equal(writes,6);
 });
+test('a later successful claim rereads another clock’s newly pinned access denial before provider access',()=>{
+ const c=setup(),prefix='confirmed_install_fixture_',planSha=hash('approved'),jobSha=hash('job');
+ const props=new Map([[prefix+'market_source_plan_ref',JSON.stringify({sha:planSha})]]);
+ let denied=false,reads=0;
+ const env={now:()=>now,hash,get:k=>props.get(k)??null,set:(k,v)=>props.set(k,v),withUserLock:f=>f()};
+ c.Utilities={formatDate:()=>date};c._ownerControlRecordGasEnv1680_=()=>env;c._confirmedInstalledPorts_=()=>({cfg:{epoch:'fixture'},operatingIo:{},ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true})}});
+ c._confirmExistingSnapshotTrigger_=()=>{};c._makeConfirmedInputAuthority_=()=>({});c._confirmedInputGasPort_=()=>({});
+ c._runIndependentScheduledSource734_=(_,io)=>io;
+ c._ownerReadScheduledNavDenials734_=()=>{reads++;return denied?{PRIMARY:hash('new-denial')}:{}};
+ const io=c._ownerRunScheduledMarketSourceGas734_(handler,{}),plan={receiptSha:planSha},spec={kind:'NAV',code:'F00001',from:'2026-12-21',to:'2026-12-21'};
+ assert.equal(io.readNavAccessDenials(spec.code,plan).PRIMARY,undefined);
+ denied=true;assert.ok(io.claimNavAttempt(spec,jobSha,planSha,null));
+ assert.equal(io.readNavAccessDenials(spec.code,plan).PRIMARY,hash('new-denial'));assert.equal(reads,2);
+});

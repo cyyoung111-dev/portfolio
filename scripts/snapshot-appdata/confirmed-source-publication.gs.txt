@@ -1732,6 +1732,8 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
     const token=env.hash(_confirmedInputCanonical_([raw,now,spec.code,jobSha,planSha]));
     const marker=JSON.stringify({token,until:now+420000});
     env.set(key,marker);if(env.get(key)!==marker)throw Error('INDEPENDENT_NAV_ATTEMPT_UNCERTAIN');
+    // Another lane may have pinned a refusal since an earlier date in this run.
+    navDenialCache.delete(planSha+':'+spec.code);
     return token;
    });
   },
