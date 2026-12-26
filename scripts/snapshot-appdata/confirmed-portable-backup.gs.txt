@@ -680,6 +680,12 @@ function _confirmedPortableEvidencePlan734_(cfg,roots,io){
   if(pendingReads++>=24){missing.add(sha);continue;}
   try{walk([{ref:p.ref}],p.jobSha);}catch(_){missing.add(sha);}
  }
+ // A replay claims source bytes, not merely an immutable receipt. This check uses only already captured objects.
+ for(const o of objects.values()){
+  if(o.kind!=='market-source-replay')continue;const replay=JSON.parse(o.text),target=objects.get(replay.receiptSha);
+  const v=target?.kind==='market-source-result'?JSON.parse(target.text):null;
+  if(!Array.isArray(v?.result?.retained)||!v.result.retained.length||(v.jobSha!==undefined&&v.jobSha!==replay.jobSha))missing.add(replay.receiptSha);
+ }
  return {objects:[...objects.values()].sort((a,b)=>a.ref.sha.localeCompare(b.ref.sha)),missing:[...missing].sort(),...(segment?{retirementSegment:segment}:{})};
 }
 function _saveConfirmedPortableEvidence734_(cfg,archiveSha,head,backup,io){
@@ -857,9 +863,16 @@ function _openConfirmedPortableEvidence734_(cfg,archive,backup,io){
       raw.v.meta.rawSha!==r.rawSha)fail();
   }
  }
+ const replayMissing=new Set();
+ for(const {kind,v} of seen.values()){
+  if(kind!=='market-source-replay')continue;if(!hex(v.receiptSha)||!hex(v.jobSha))fail();
+  const target=seen.get(v.receiptSha),r=target?.kind==='market-source-result'?target.v:null;
+  if(!Array.isArray(r?.result?.retained)||!r.result.retained.length||(r.jobSha!==undefined&&r.jobSha!==v.jobSha))replayMissing.add(v.receiptSha);
+ }
+ const missing=[...new Set([...a.missing,...replayMissing])].sort();
  if(directGraph)_assertExactDec17PortableGraph734_(cfg,[...seen.values()].map(x=>({ref:x.original,kind:x.kind,v:x.v})),io.hash);
  return {manifestSha:archive.sha,financialArchiveSha:a.financialArchiveSha,
-  source:a.source,objects,missing:a.missing,complete:a.missing.length===0,readOnly:true,routeChanged:false,
+  source:a.source,objects,missing,...(replayMissing.size?{replayMissing:[...replayMissing].sort()}:{}),complete:missing.length===0,readOnly:true,routeChanged:false,
   ...(segment?{segmentOnly:true,retirementSegment:segment,historyComplete:segment.previous===null}:{})};
 }
 
@@ -878,7 +891,7 @@ function _openConfirmedPortableEvidenceSet734_(cfg,set,backup,io){
     !Array.isArray(a.members)||!a.members.length||a.members.length>5||
     !Array.isArray(a.requiredReceipts)||a.requiredReceipts.length>350||
     typeof backup?.read!=='function')fail();
- const memberShas=new Set(),memberIds=new Set(),required=new Map(),seen=new Map(),missing=new Set();
+ const memberShas=new Set(),memberIds=new Set(),required=new Map(),seen=new Map(),missing=new Set(),rawBacked=new Map(),replayRequired=new Map();
  for(const r of a.requiredReceipts){
   if(!hex(r?.jobSha)||!_confirmedEvidenceReceiptKind734_(_confirmedPortableEvidenceKind734_(cfg,r.ref))||
      required.has(r.ref.sha))fail();
@@ -910,11 +923,14 @@ function _openConfirmedPortableEvidenceSet734_(cfg,set,backup,io){
    const prior=seen.get(ref.sha);
    if(prior&&!same(prior,ref))fail();
    seen.set(ref.sha,ref);
-   const r=required.get(ref.sha);
-   if(!r)continue;
+   const kind=_confirmedPortableEvidenceKind734_(cfg,ref),r=required.get(ref.sha);
+   // Large RAW bodies have already been verified by the member restore. Do not parse them again.
+   if(!r&&kind!=='market-source-result'&&kind!=='market-source-replay')continue;
    const v=JSON.parse(text);
+   if(kind==='market-source-result'&&Array.isArray(v.result?.retained)&&v.result.retained.length)rawBacked.set(ref.sha,v.jobSha??null);
+   if(kind==='market-source-replay'){if(!hex(v.receiptSha)||!hex(v.jobSha))fail();const priorJobs=replayRequired.get(v.receiptSha)??new Set();priorJobs.add(v.jobSha);replayRequired.set(v.receiptSha,priorJobs);}
+   if(!r)continue;
    if(!same(ref,r.ref))fail();
-   const kind=_confirmedPortableEvidenceKind734_(cfg,ref);
    try{
     if(!_confirmedEvidenceReceiptBinding734_(kind,v,ref,r.jobSha,io))fail();
     if(_confirmedEvidenceReceiptOnly734_(kind,v))receiptOnly.add(ref.sha);
@@ -926,13 +942,16 @@ function _openConfirmedPortableEvidenceSet734_(cfg,set,backup,io){
  // receipt in another member, not by an arbitrary object of the same name.
  for(const sha of [...missing]){
   const r=seen.get(sha);
-  if(r&&(_confirmedPortableEvidenceKind734_(cfg,r)==='market-source-result'||covered.has(sha)))missing.delete(sha);
+  if(r&&(rawBacked.has(sha)||covered.has(sha)))missing.delete(sha);
  }
+ // A verified outcome-only receipt is never a raw replay's source proof.
+ const replayMissing=[...replayRequired].filter(([sha,jobs])=>!rawBacked.has(sha)||(rawBacked.get(sha)!==null&&[...jobs].some(j=>j!==rawBacked.get(sha)))).map(([sha])=>sha).sort();
+ for(const sha of replayMissing)missing.add(sha);
  for(const sha of required.keys())if(!covered.has(sha))missing.add(sha);
  return {setSha:set.sha,financialArchiveSha:a.financialArchiveSha,source:a.source,
   members:memberShas.size,objects:seen.size,coveredReceipts:covered.size,coveredReceiptShas:[...covered].sort(),
   ...(receiptOnly.size?{receiptOnlyShas:[...receiptOnly].sort(),receiptOnlyCovered:receiptOnly.size,rawBackedCovered:covered.size-receiptOnly.size}:{}),
-  missing:[...missing].sort(),complete:missing.size===0&&retirementComplete,readOnly:true,routeChanged:false,
+  missing:[...missing].sort(),...(replayMissing.length?{replayMissing}:{}),complete:missing.size===0&&retirementComplete,readOnly:true,routeChanged:false,
   ...(retirement?{retirementCoverage:retirement,retirementComplete,retirementProof}:{})};
 }
 
@@ -1323,7 +1342,8 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
    kept.push({...w,receipts,...(w.receiptOnlyShas?{receiptOnlyShas:only}:{})});}
   proofIndex=stage('PROOF_INDEX_PACK',()=>_confirmedEvidenceProofIndex734_(cfg,null,kept,rootProofs[0]??null,rootProofs.slice(1)));
   continuationWitnesses=kept.slice(0,16);
-  durable=new Set([...indexed,...currentVerified]);
+  // Byte readback without an exact-version witness cannot establish durable coverage.
+  durable=new Set(indexed);
   durableOnly=new Set([...kept.flatMap(w=>w.receiptOnlyShas??[]),...(verified.receiptOnlyShas??[])].filter(sha=>durable.has(sha)&&bySha.has(sha)));
   // Current exact proof is distinct from historical coverage that is merely
   // waiting for the next bounded version sweep. Never mark those as verified.
@@ -1352,8 +1372,9 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const unbacked=proofMode?[...bySha.keys()].filter(sha=>!durable.has(sha)):null;
  const deferred=proofMode?unbacked.filter(sha=>!attemptedNow.has(sha)):queue.filter(r=>!chosen.has(r.ref.sha)).map(r=>r.ref.sha);
  const nonInventoryMissing=proofMode?verified.missing.filter(sha=>!bySha.has(sha)):[];
- const unverified=proofMode?[...unbacked.filter(sha=>attemptedNow.has(sha)),...nonInventoryMissing]:verified.missing;
- const unresolved=proofMode?unbacked.length+nonInventoryMissing.length:new Set([...deferred,...verified.missing]).size;
+ const archivedDependencyMissing=proofMode?verified.missing.filter(sha=>bySha.has(sha)&&durable.has(sha)):[];
+ const unverified=proofMode?[...unbacked.filter(sha=>attemptedNow.has(sha)),...nonInventoryMissing,...archivedDependencyMissing]:verified.missing;
+ const unresolved=proofMode?unbacked.length+nonInventoryMissing.length+archivedDependencyMissing.length:new Set([...deferred,...verified.missing]).size;
  if(typeof io.onVerified==='function')io.onVerified([...currentVerified]);
  if(typeof io.onAttempted==='function')io.onAttempted([...chosen]);
  return {kind:unresolved||revalidationDue||retirementPending?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',
@@ -1362,6 +1383,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   missingSources:unresolved,...(budgeted?{deferredSources:deferred.length,unverifiedSources:unverified.length}:{}),
   ...(proofMode?{inventoryReceipts:bySha.size,durablyArchivedReceipts:bySha.size-unbacked.length,unbackedReceipts:unbacked.length,nonInventoryMissingSources:nonInventoryMissing.length,
    receiptOnlyArchivedReceipts:durableOnly.size,rawBackedArchivedReceipts:durable.size-durableOnly.size,
+   rootReplayMissingSources:(verified.replayMissing??[]).length,byteVerifiedWithoutDurableProof:[...currentVerified].filter(sha=>!durable.has(sha)).length,
    receiptOnlySourceState:durableOnly.size?'OUTCOME_RECEIPT_ONLY_NO_RAW':'NONE',
    receiptOnlyRevalidationDue:[...durableOnly].filter(sha=>!covered.has(sha)&&!currentVerified.has(sha)).length,
    revalidationDue,priorProofDeferred,coverageState:unresolved?'ARCHIVE_BACKLOG':revalidationDue?'ARCHIVED_REVALIDATION_PENDING':'FULLY_REVALIDATED',
