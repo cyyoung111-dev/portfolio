@@ -89,7 +89,8 @@ try {
  const code='123456', name='격리 ETF';
  const buy={id:'tr_sandbox001',acct:'ISA',name:'이전 격리 ETF',code,assetType:'ETF',date:'2026-11-24',tradeType:'buy',qty:10,price:100};
  const trades=[buy,{...buy,name,id:'tr_sandbox002',date:'2026-11-25',tradeType:'sell',qty:4,price:130}];
- const seed=`if(!localStorage.getItem('pf_v6_trades'))localStorage.setItem('pf_v6_trades',JSON.stringify(${JSON.stringify(trades)}));`;
+ const master=[{name,code,assetType:'ETF',sector:'격리 검증',currency:'KRW',market:'KRX'}];
+ const seed=`if(!localStorage.getItem('pf_v6_trades'))localStorage.setItem('pf_v6_trades',JSON.stringify(${JSON.stringify(trades)}));if(!localStorage.getItem('pf_v6_editables'))localStorage.setItem('pf_v6_editables',JSON.stringify(${JSON.stringify(master)}));`;
  const setup=`window.addEventListener('load',()=>setTimeout(async()=>{
   try{
    const edit=location.hash==='#edit';
@@ -107,6 +108,12 @@ try {
     document.querySelector('[data-te-action="save"]').click();
    }
    const h=rows.find(h=>h.name==='격리 ETF');
+   if(!h)throw Error('Canonical holding missing '+location.hash+' '+JSON.stringify({rows:rows.map(r=>({name:r.name,code:r.code,qty:r.qty,currency:r.currency})),master:EDITABLE_PRICES.map(r=>({name:r.name,code:r.code,currency:r.currency})),issues:typeof _portfolioLedgerIssues!=='undefined'?_portfolioLedgerIssues:[]}));
+   // Missing currency must remain unverified even with a positive price cache.
+   savedPrices['UNKNOWNX']=140;
+   const unknown=computeRows([{name:'격리 미확인 통화',code:'UNKNOWNX',qty:8,cost:110,costAmt:880,type:'ETF',acct:'ISA'}])[0];
+   if(!unknown||unknown.priceUnverified!==true||unknown.evalAmt!==880)throw Error('Unknown currency was incorrectly treated as verified');
+   delete savedPrices['UNKNOWNX'];
    const realized=calcRealizedPnl();
    const results=[h.qty,h.cost,h.costAmt,h.evalAmt,h.pnl,realized.totalPnl,new Set(rawTrades.map(t=>t.id)).size];
    if(Math.abs(h.pct-240/880*100)>1e-8 || Math.abs(realized.pct-80/440*100)>1e-8)
@@ -121,9 +128,9 @@ try {
    const recordDateQty=getQtyAtDate('격리 ETF','2026-11-25','ISA');
    if(recordDateQty!==8)throw Error('record date quantity '+recordDateQty);
    // Isolated additional account: old imports stored numeric quantities as strings.
-   rawTrades.push({...rawTrades[0],acct:'일반',tradeType:'buy',date:'2026-11-24',qty:'2'},
-     {...rawTrades[0],acct:'일반',tradeType:'buy',date:'2026-11-25',qty:'3'},
-     {...rawTrades[0],acct:'일반',tradeType:'split',date:'2026-11-26',ratio:2});
+   rawTrades.push({...rawTrades[0],id:'tr_sandbox003',acct:'일반',tradeType:'buy',date:'2026-11-24',qty:'2'},
+     {...rawTrades[0],id:'tr_sandbox004',acct:'일반',tradeType:'buy',date:'2026-11-25',qty:'3'},
+     {...rawTrades[0],id:'tr_sandbox005',acct:'일반',tradeType:'split',date:'2026-11-26',ratio:2});
    if(getQtyAtDate('격리 ETF','2026-11-25')!==13 || getQtyAtDate('격리 ETF','2026-11-26')!==18)
      throw Error('aggregate record date quantity mismatch');
    rawTrades.splice(-3);
@@ -318,7 +325,7 @@ try {
    owner.remove();close.remove();sourcePanel.remove();
    const summary=['s-total','s-pnl'].map(id=>document.getElementById(id).textContent.trim());
    document.getElementById('screen-proof').textContent=JSON.stringify({results,summary,width:innerWidth});
-  }catch(e){document.getElementById('screen-proof').textContent='fixture error: '+e.message;}
+  }catch(e){document.getElementById('screen-proof').textContent='fixture error: '+e.message+' at '+String(e.stack||'').split('\\n')[1];}
  },500));`;
  const source=fs.readFileSync(path.join(root,'index.html'),'utf8');
  // Copy local scripts/styles; CSP denies all requests to external origins and all API writes.

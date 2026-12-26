@@ -3,12 +3,14 @@ import vm from 'node:vm';
 
 const source = fs.readFileSync('src/web/views/views_tradegroup.js', 'utf8');
 const context = {
+  normalizeStockCode:x=>String(x||'').trim(),getCode:()=>'',
   rawTrades: [
     { date: '2026-01-01', tradeType: 'buy', acct: 'A계좌', name: '테스트ETF', qty: 10, price: 100 },
     { date: '2026-01-02', tradeType: 'buy', acct: 'B계좌', name: '테스트ETF', qty: 10, price: 1000 },
     { date: '2026-01-03', tradeType: 'sell', acct: 'A계좌', name: '테스트ETF', qty: 10, price: 200 },
   ],
 };
+vm.runInNewContext(fs.readFileSync('src/web/domain/portfolio/portfolio_service.js','utf8'),context);
 vm.runInNewContext(`${source}\n
   globalThis.__buildGroup = _tgBuildGroup;
 `, context, { filename: 'src/web/views/views_tradegroup.js' });

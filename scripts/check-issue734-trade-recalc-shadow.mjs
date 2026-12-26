@@ -36,9 +36,7 @@ function recompute(trades,closePrice=140){
   getAccountId:()=> 'ISA',getAcctTaxType:()=> 'ISA',
   epPush:()=>{},Date,JSON,Number,String,Math,Object
  });
- vm.runInContext(['_portfolioTradeDateKey','_portfolioTradeCodesByName','_portfolioTradeCode',
-   '_portfolioTradePositionKey','syncHoldingsFromTrades',
-   'calcRealizedPnl'].map(name=>extract(service,name)).join('\n'),ctx);
+ vm.runInContext(service,ctx);
  ctx.syncHoldingsFromTrades({clearWhenEmpty:true});
  const holding=ctx.rawHoldings[0]||null;
  const pnl=ctx.calcRealizedPnl();

@@ -1,0 +1,132 @@
+// #734 MUSE candidate only. No automatic registration, credentials or live
+// Sheet/GAS mutation. Wire only after actual owner-side identity attestation
+// and explicit deployment approval. All ports are injected.
+function _museOperatingManifestCheck734_(expected,observed){
+ const bad=[],hex=(v,n=64)=>typeof v==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').test(v),txt=v=>typeof v==='string'&&v.trim().length>0;
+ const cmp=(field,valid)=>{if(!valid(expected?.[field])||!valid(observed?.[field])||expected[field]!==observed[field])bad.push(field);};
+ cmp('repositoryHead',v=>hex(v,40));cmp('writerCodeSha',hex);cmp('deploymentId',txt);cmp('writerEpoch',txt);
+ cmp('writerGeneration',v=>Number.isSafeInteger(v)&&v>0);
+ cmp('webBundleVersion',txt);
+ const keys=x=>x&&typeof x==='object'&&!Array.isArray(x)?Object.keys(x).sort():[];
+ const filesA=keys(expected?.fileVersions),filesB=keys(observed?.fileVersions);
+ if(!filesA.length||JSON.stringify(filesA)!==JSON.stringify(filesB)||filesA.some(k=>!txt(expected.fileVersions[k])||expected.fileVersions[k]!==observed.fileVersions[k]))bad.push('fileVersions');
+ const schedule=t=>({id:t.id,handler:t.handler,eventType:t.eventType,timezone:t.timezone,frequency:t.frequency,hour:t.hour??null,minute:t.minute??null,intervalMinutes:t.intervalMinutes??null});
+ const valid=t=>t&&txt(t.id)&&txt(t.handler)&&t.eventType==='CLOCK'&&t.timezone==='Asia/Seoul'&&
+   (t.frequency==='daily'?Number.isInteger(t.hour)&&t.hour>=0&&t.hour<24&&Number.isInteger(t.minute)&&t.minute>=0&&t.minute<60:
+    t.frequency==='interval'?Number.isInteger(t.intervalMinutes)&&t.intervalMinutes>0:false);
+ const a=expected?.triggers,b=observed?.triggers;
+ if(!Array.isArray(a)||!Array.isArray(b)||!a.length||a.some(t=>!valid(t))||b.some(t=>!valid(t))||
+    new Set(a.map(t=>t.id)).size!==a.length||new Set(b.map(t=>t.id)).size!==b.length||
+    JSON.stringify(a.map(schedule).sort((x,y)=>x.id.localeCompare(y.id)))!==JSON.stringify(b.map(schedule).sort((x,y)=>x.id.localeCompare(y.id))))bad.push('triggers');
+ if(observed?.codeReadbackVerified!==true||observed?.triggerSpecVerified!==true||observed?.legacyWriterExcluded!==true)bad.push('ownerAttestation');
+ return {state:bad.length?'HELD':'VERIFIED',reason:bad.length?'OPERATING_IDENTITY_UNVERIFIED':'OPERATING_IDENTITY_MATCH',mismatches:bad,canRun:!bad.length};
+}
+function _museInvokeVerifiedWriter734_(expected,observed,handler,run){
+ const check=_museOperatingManifestCheck734_(expected,observed);
+ if(!check.canRun||!expected.triggers.some(t=>t.handler===handler))return {...check,canRun:false,state:'HELD',reason:!check.canRun?check.reason:'HANDLER_NOT_DECLARED',started:false,completed:false};
+ // Actual writer completion remains defined by durable save/readback receipt,
+ // never by passing the identity check.
+ const result=run();
+ const done=result?.saved===true&&result?.readbackVerified===true;
+ return {...check,started:true,completed:done,state:done?'VERIFIED':'HELD',reason:done?'WRITER_READBACK_VERIFIED':'WRITER_RESULT_UNVERIFIED',result};
+}
+function _museDerivedAtomicCommit734_(port,expected,desired){
+ // Never substitute an ordinary Sheets read-then-write for CAS. The
+ // adapter is deliberately unavailable until an authority proves this contract.
+ if(!port||port.atomicCompareAndSwap!==true||typeof port.compareAndSwap!=='function'||typeof port.read!=='function')
+   return {state:'HELD',reason:'DERIVED_ATOMIC_PORT_UNAVAILABLE',committed:false};
+ let observed;
+ try{observed=port.read();}catch(_){return {state:'HELD',reason:'DERIVED_PRECHECK_UNAVAILABLE',committed:false};}
+ if(JSON.stringify(observed)!==JSON.stringify(expected))return {state:'HELD',reason:'DERIVED_EXTERNAL_DRIFT',committed:false};
+ let result;
+ try{result=port.compareAndSwap(expected,desired);}catch(_){return {state:'HELD',reason:'DERIVED_COMMIT_UNCERTAIN',committed:false};}
+ if(result!==true)return {state:'HELD',reason:'DERIVED_CAS_CONFLICT',committed:false};
+ let verified=false;
+ try{verified=JSON.stringify(port.read())===JSON.stringify(desired);}catch(_){}
+ return {state:verified?'VERIFIED':'HELD',reason:verified?'DERIVED_COMMIT_VERIFIED':'DERIVED_READBACK_UNCERTAIN',committed:verified};
+}
+function _museEnsureTrigger734_(port,spec,autoFix=false){
+ if(!port||typeof port.lock!=='function'||typeof port.list!=='function'||typeof port.getWitness!=='function')return {state:'HELD',reason:'TRIGGER_PORT_UNAVAILABLE'};
+ if(!spec||spec.eventType!=='CLOCK'||spec.timezone!=='Asia/Seoul'||!spec.handler||
+  !(spec.frequency==='daily'?Number.isInteger(spec.hour)&&spec.hour>=0&&spec.hour<24&&Number.isInteger(spec.minute)&&spec.minute>=0&&spec.minute<60:spec.frequency==='interval'?Number.isInteger(spec.intervalMinutes)&&spec.intervalMinutes>0:false))
+   return {state:'HELD',reason:'TRIGGER_SPEC_INVALID'};
+ const matches=w=>w&&['handler','eventType','timezone','frequency','hour','minute','intervalMinutes'].every(k=>(w[k]??null)===(spec[k]??null));
+ return port.lock(()=>{
+   const items=port.list().filter(t=>t.handler===spec.handler);
+   // Apps Script Trigger has no hour/minute/timezone getter. A UID-bound
+   // owner witness from creation plus independent readback is mandatory.
+   if(items.some(t=>t.eventType!=='CLOCK'||!matches(port.getWitness(t.id))))return {state:'HELD',reason:'TRIGGER_SPEC_UNVERIFIED',count:items.length};
+   if(!items.length){
+    if(!autoFix)return {state:'HELD',reason:'TRIGGER_MISSING',count:0};
+    if(typeof port.createVerified!=='function')return {state:'HELD',reason:'TRIGGER_CREATION_UNAVAILABLE'};
+    port.createVerified(spec);
+    const after=port.list().filter(t=>t.handler===spec.handler);
+    return after.length===1&&after[0].eventType==='CLOCK'&&matches(port.getWitness(after[0].id))?{state:'VERIFIED',count:1}:{state:'HELD',reason:'TRIGGER_CREATE_READBACK'};
+   }
+   if(items.length>1){
+    if(!autoFix||typeof port.remove!=='function')return {state:'HELD',reason:'TRIGGER_DUPLICATE',count:items.length};
+    // All candidate duplicates must carry exact same spec before removal.
+    const ordered=items.slice().sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+    for(const t of ordered.slice(1))port.remove(t.id);
+    const after=port.list().filter(t=>t.handler===spec.handler);
+    return after.length===1&&after[0].id===ordered[0].id&&matches(port.getWitness(after[0].id))?{state:'VERIFIED',count:1,removed:items.length-1}:{state:'HELD',reason:'TRIGGER_DELETE_READBACK'};
+   }
+   return {state:'VERIFIED',count:1};
+ });
+}
+function _museReconcileKilledGate734_(owner,evidence,port){
+ // A Process API name/time match alone is not an execution ID.
+ // Require exact correlated, trusted terminal evidence and independently
+ // verified authoritative journal/receipt state before retiring admission.
+ if(!owner?.executionId||!evidence||evidence.executionId!==owner.executionId||
+    evidence.startedAt!==owner.startedAt||evidence.handler!==owner.handler||evidence.releaseId!==owner.releaseId||
+    !['TIMED_OUT','FAILED','CANCELED','TERMINATED'].includes(evidence.status)||
+    !Number.isFinite(evidence.endedAt)||evidence.endedAt<owner.startedAt||
+    !port||typeof port.verifyTerminal!=='function'||port.verifyTerminal(evidence)!==true)
+   return {state:'HELD',reason:'GATE_TERMINAL_EVIDENCE_UNBOUND',cleared:false};
+ const journal=port.inspectJournal(owner);
+ if(!journal||!['NO_COMMIT_VERIFIED','COMMIT_RECEIPT_VERIFIED'].includes(journal.state))return {state:'HELD',reason:'GATE_JOURNAL_UNCERTAIN',cleared:false};
+ // Adapter must atomically verify the same owner+journal and create receipt
+ // before clearing; never retry the Writer as part of reconciliation.
+ const done=port.retireIfUnchanged(owner,evidence,journal)===true;
+ return {state:done?'VERIFIED':'HELD',reason:done?'GATE_TERMINAL_RECONCILED':'GATE_OWNER_CHANGED',cleared:done};
+}
+function _museRunBudgetedStages734_(clock,deadline,stages,receipt,margin=1000){
+ if(!Number.isFinite(deadline)||!Array.isArray(stages)||typeof clock!=='function'||typeof receipt!=='function')throw Error('BUDGET_CONFIG');
+ const outcomes=[];
+ for(let index=0;index<stages.length;index++){
+  const stage=stages[index],now=clock(),budget=Number(stage.maxMs);
+  if(!Number.isFinite(budget)||budget<=0||deadline-now<budget+margin){
+   const held={stage:stage.name,state:'DEFERRED_BUDGET',remainingMs:Math.max(0,deadline-now),requiredMs:budget,resumeFrom:stage.name};
+   receipt(held);outcomes.push(held);return {state:'DEFERRED_BUDGET',outcomes,resumeFrom:stage.name};
+  }
+  let result;
+  try{result=stage.run();}catch(error){
+   const held={stage:stage.name,state:'HELD',reason:String(error?.message||'STAGE_ERROR'),elapsedMs:clock()-now,resumeFrom:stage.name};receipt(held);outcomes.push(held);return {state:'HELD',outcomes,resumeFrom:stage.name};
+  }
+  const end=clock(),elapsed=end-now;
+  const entry={stage:stage.name,state:result?.state||'HELD',elapsedMs:elapsed,budgetMs:budget,budgetOverrun:elapsed>budget||end>deadline};
+  receipt(entry);outcomes.push(entry);
+  if(!['VERIFIED','NORMAL_PENDING','UNCHANGED'].includes(entry.state))return {state:'HELD',outcomes,resumeFrom:stage.name};
+  // A verified write must not be repeated simply because it ran slowly.
+  // Persist its result, mark overrun, and stop before the next stage.
+  if(entry.budgetOverrun){
+   const next=stages[index+1]?.name??null;
+   return {state:'HELD_BUDGET_OVERRUN',outcomes,resumeFrom:next,completedStage:stage.name,reviewRequired:true};
+  }
+ }
+ return {state:outcomes.some(x=>x.state==='NORMAL_PENDING')?'NORMAL_PENDING':'VERIFIED_STAGES',outcomes};
+}
+
+// Composition route for the next owner entry. Existing historical and
+// operating release files are not replaced. Every entry requires a verified
+// owner-side manifest before invoking the actual underlying entry.
+function _makeManifestBoundConfirmedEntry734_(entry,expected,readWitness){
+ if(!entry||typeof entry.handleHttp!=='function'||typeof entry.handleTrigger!=='function'||typeof readWitness!=='function')throw Error('MANIFEST_ENTRY_CONFIG');
+ function gate(handler,perform){
+   const observed=readWitness(),check=_museOperatingManifestCheck734_(expected,observed);
+   if(!check.canRun||handler&&!expected.triggers.some(t=>t.handler===handler))return {ok:false,state:'HELD',reason:!check.canRun?check.reason:'HANDLER_NOT_DECLARED',mismatches:check.mismatches,calculationExecuted:false};
+   return perform();
+ }
+ return Object.freeze({handleHttp:e=>gate(null,()=>entry.handleHttp(e)),handleTrigger:(h,e)=>gate(h,()=>entry.handleTrigger(h,e))});
+}

@@ -1,0 +1,407 @@
+// Independent input + snapshot publication authority. Candidate only.
+// One master pointer, one ScriptLock, two immutable object references.
+// Never install into production until source migration, old-writer exclusion,
+// capacity, actual readback and rollback have been verified.
+function _makeConfirmedInputAuthority_(port,cfg){
+ const fail=c=>{throw Error('INPUT_AUTHORITY_'+c);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const clone=v=>JSON.parse(JSON.stringify(v));
+ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(v);
+ if(!cfg||typeof cfg.epoch!=='string'||!/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch)||
+    !Number.isSafeInteger(cfg.maxObjectBytes)||cfg.maxObjectBytes<1000||
+    !port||['hash','bytes','lock','getHead','setHead','getPending','setPending','createObject','readObject']
+      .some(k=>typeof port[k]!=='function'))fail('CONFIG');
+ const nameFor=(kind,seq,sha)=>'portfolio-confirmed-'+cfg.epoch+'-'+kind+'-'+seq+'-'+sha+'.json';
+ let inside=false;
+ function lock(fn){
+  if(inside)fail('NESTED_LOCK');
+  return port.lock(()=>{inside=true;try{return fn();}finally{inside=false;}});
+ }
+ function requireLock(){if(!inside)fail('LOCK_REQUIRED');}
+ function ref(v,kind){
+  if(!v||!id(v.id)||!Number.isSafeInteger(v.seq)||v.seq<1||!hex(v.sha)||
+     v.name!==nameFor(kind,v.seq,v.sha))fail('REFERENCE');
+  return v;
+ }
+ function head(){
+  requireLock();const h=port.getHead();
+  if(h===null)return null;
+  if(!h||h.epoch!==cfg.epoch||!Number.isSafeInteger(h.revision)||h.revision<1)fail('HEAD');
+  ref(h.input,'input');ref(h.snapshot,'snapshot');return h;
+ }
+ function read(v,kind,captured){
+  const r=ref(v,kind);
+  // Only a single read-only backup export may provide this local map.
+  // Never reuse provider bytes between transactions or in a write path.
+  if(captured?.has(r.id)){
+   const item=captured.get(r.id);
+   if(!same(item.ref,r)||item.kind!==kind)fail('BACKUP_REFERENCE_COLLISION');
+   return item.value;
+  }
+  const f=port.readObject(r);
+  if(!f||f.name!==r.name||typeof f.text!=='string'||port.hash(f.text)!==r.sha)fail('OBJECT_READBACK');
+  const o=JSON.parse(f.text);
+  if(!o||o.epoch!==cfg.epoch||o.kind!==kind||o.seq!==r.seq)fail('OBJECT_IDENTITY');
+  if(captured)captured.set(r.id,{ref:clone(r),kind,text:f.text,value:o.value});
+  return o.value;
+ }
+ function verifyInput(h,captured){
+  const bundle=read(h.input,'input',captured),m=_confirmedInputManifest_(bundle,port.hash);
+  if(bundle.generation!==h.input.seq)fail('INPUT_GENERATION');
+  return {bundle,source:m.source,manifest:m.manifest};
+ }
+ function verifySnapshotValue(s,seq){
+  if(!s||s.epoch!==cfg.epoch||s.generation!==seq||s.schema!==1||
+     !Array.isArray(s.rows)||!Array.isArray(s.journal)||s.journal.length!==s.generation-1||
+     port.hash(JSON.stringify(_verifyIndependentSnapshotRows_(s.rows)))!==s.digest||!s.source||!hex(s.source.manifestSha)||
+     !hex(s.source.ledgerSha)||!hex(s.source.navSha)||
+     !Number.isSafeInteger(s.source.sourceGeneration)||s.source.sourceGeneration<1)
+    fail('SNAPSHOT_UNVERIFIED');
+  return s;
+ }
+ function verifySnapshot(h,captured){return verifySnapshotValue(read(h.snapshot,'snapshot',captured),h.snapshot.seq);}
+ function current(){const h=head();if(!h)fail('UNINITIALIZED');return h;}
+ function planned(kind,seq,value){
+  const text=JSON.stringify({epoch:cfg.epoch,kind,seq,value}),sha=port.hash(text);
+  if(!hex(sha)||port.bytes(text)>cfg.maxObjectBytes)fail('CAPACITY');
+  return {kind,seq,sha,name:nameFor(kind,seq,sha),text};
+ }
+ function finishPending(){
+  requireLock();const p=port.getPending();if(p===null)return;
+  const h=head();
+  if(!p||!h||p.epoch!==cfg.epoch||p.revision!==h.revision||
+     !Array.isArray(p.objects)||!p.objects.length||p.objects.some(o=>{
+       if(!o||!['input','snapshot'].includes(o.kind))return true;
+       const r=h[o.kind];return r.sha!==o.sha||r.name!==o.name||r.seq!==o.seq;
+     }))fail('PENDING_UNCERTAIN');
+  verifyInput(h);verifySnapshot(h);
+  port.setPending(null);if(port.getPending()!==null)fail('PENDING_UNCERTAIN');
+ }
+ // Candidate: a lost create acknowledgement is recoverable only by replaying
+ // the exact still-authorized request with a durable prior-pointer binding.
+ // Old pending records, ambiguous/missing objects or changed intent stay held.
+ // Default disabled: separate owner runtime installation approval is required.
+ function settleCommittedPending(){
+  requireLock();const p=port.getPending(),h=head();
+  if(p===null)return;
+  if(cfg.exactPendingResume734!==true||!h||p.revision===h.revision)finishPending();
+ }
+ function publish(before,plans,check){
+  requireLock();settleCommittedPending();
+  if(!same(head(),before))fail('HEAD_CHANGED');
+  const revision=before?before.revision+1:1;
+  if(!Number.isSafeInteger(revision))fail('CAPACITY');
+  const canResume=cfg.exactPendingResume734===true&&!!before;
+  const pending={epoch:cfg.epoch,revision,objects:plans.map(({kind,seq,sha,name})=>({kind,seq,sha,name})),
+   ...(canResume?{resumeSchema:1,priorHead:clone(before)}:{})};
+  const priorPending=port.getPending(),resuming=priorPending!==null;
+  if(resuming){
+   if(!canResume||!same(priorPending,pending)||typeof port.findObjects!=='function')fail('PENDING_UNCERTAIN');
+  }else{
+   port.setPending(pending);
+   if(!same(port.getPending(),pending))fail('PENDING_UNCERTAIN');
+  }
+  const next=before?clone(before):{epoch:cfg.epoch};next.revision=revision;
+  for(const p of plans){
+   let f;
+   if(resuming){
+    // Lookup only, never recreate or delete an object after uncertain I/O.
+    const found=port.findObjects(p.name);
+    if(!Array.isArray(found)||found.length!==1)fail('PENDING_OBJECT_UNVERIFIED');
+    f=found[0];
+   }else f=port.createObject(p.name,p.text);
+   if(!f||f.name!==p.name)fail('OBJECT_IDENTITY');
+   const r=ref({id:f.id,name:p.name,seq:p.seq,sha:p.sha},p.kind);
+   if(!same(read(r,p.kind),JSON.parse(p.text).value))fail('OBJECT_READBACK');
+   next[p.kind]=r;
+  }
+  // Check BOTH source and snapshot pointer in the same authority before publish.
+  if(!same(head(),before)||!same(port.getPending(),pending))fail('HEAD_CHANGED');
+  check(next);
+  port.setHead(next);
+  if(!same(head(),next))fail('COMMIT_READBACK');
+  verifyInput(next);verifySnapshot(next);
+  port.setPending(null);
+  if(port.getPending()!==null)fail('PENDING_UNCERTAIN');
+  return next;
+ }
+ // Initial publication recovery is owner-only and never creates or deletes
+ // objects. Missing or ambiguous provider evidence remains unresolved.
+ // Internal recovery witness: never export raw data or replay from a
+ // caller-provided event. Exact old pending without prior binding stays held.
+ function inspectReplayIntent(){
+  requireLock();const h=current(),p=port.getPending();
+  if(p===null)return {state:'CLEAR'};
+  const result={headRevision:h.revision,pendingRevision:p.revision};
+  const pinned=()=>port.hash(_confirmedInputCanonical_({head:h,pending:p}));
+  if(p.epoch!==cfg.epoch||!Array.isArray(p.objects)||p.objects.length!==1)return {...result,state:'HELD'};
+  const o=p.objects[0];
+  if(!o||!['input','snapshot'].includes(o.kind)||!Number.isSafeInteger(o.seq)||!hex(o.sha)||o.name!==nameFor(o.kind,o.seq,o.sha))return {...result,state:'HELD'};
+  if(p.revision===h.revision){
+   if(h[o.kind].sha!==o.sha||h[o.kind].name!==o.name||h[o.kind].seq!==o.seq)return {...result,state:'HELD'};
+   verifyInput(h);verifySnapshot(h);return {...result,state:'COMMITTED_PENDING',kind:o.kind,evidenceSha:pinned()};
+  }
+  if(cfg.exactPendingResume734!==true||p.resumeSchema!==1||p.revision!==h.revision+1||!same(h,p.priorHead)||o.seq!==h[o.kind].seq+1)return {...result,state:'HELD'};
+  return {...result,state:'EXACT_REPLAY_REQUIRED',kind:o.kind,objectSha:o.sha,evidenceSha:pinned()};
+ }
+ function inspectInitial(){
+  requireLock();const h=head(),p=port.getPending();
+  if(!p||p.epoch!==cfg.epoch||p.revision!==1||
+     !Array.isArray(p.objects)||p.objects.length!==2||
+     new Set(p.objects.map(o=>o?.kind)).size!==2||
+     p.objects.some(o=>!o||!['input','snapshot'].includes(o.kind)||o.seq!==1||
+      !hex(o.sha)||o.name!==nameFor(o.kind,1,o.sha)))fail('INITIAL_PENDING_UNVERIFIED');
+  if(h&&(h.revision!==1||p.objects.some(o=>h[o.kind].sha!==o.sha||h[o.kind].name!==o.name||
+      h[o.kind].seq!==1)))fail('INITIAL_HEAD_MISMATCH');
+  if(typeof port.findObjects!=='function')fail('INITIAL_LOOKUP_UNBOUND');
+  const refs={},missing=[];
+  for(const o of p.objects){
+   const matches=port.findObjects(o.name);
+   if(!Array.isArray(matches)||matches.length>1)fail('INITIAL_OBJECT_AMBIGUOUS');
+   if(matches.length===0){missing.push(o.kind);continue;}
+   const r=ref({id:matches[0].id,name:matches[0].name,seq:1,sha:o.sha},o.kind);
+   if(r.name!==o.name)fail('INITIAL_OBJECT_MISMATCH');
+   const value=read(r,o.kind);
+   if(o.kind==='input'){
+    _confirmedInputManifest_(value,port.hash);
+    if(value.generation!==1)fail('INPUT_GENERATION');
+   }else verifySnapshotValue(value,1);
+   if(h&&!same(r,h[o.kind]))fail('INITIAL_HEAD_MISMATCH');
+   refs[o.kind]=r;
+  }
+  let candidate=null;
+  if(!missing.length){
+   candidate={epoch:cfg.epoch,revision:1,input:refs.input,snapshot:refs.snapshot};
+   if(!same(verifyInput(candidate).source,verifySnapshot(candidate).source))fail('SEED_MISMATCH');
+   if(h&&!same(candidate,h))fail('INITIAL_HEAD_MISMATCH');
+  }
+  if(h&&missing.length)fail('INITIAL_HEAD_MISMATCH');
+  if(!same(head(),h)||!same(port.getPending(),p))fail('HEAD_CHANGED');
+  const proof={epoch:cfg.epoch,head:h,pending:clone(p),candidate,found:refs,missing,
+   decision:missing.length?'HOLD_UNCERTAIN':h?'COMMITTED_PENDING':'RECONNECT_CANDIDATE'};
+  return {...proof,evidenceSha:port.hash(_confirmedInputCanonical_(proof))};
+ }
+ const io=Object.freeze({
+  hash:port.hash,lock,
+  readCommittedInputs(){return verifyInput(current()).bundle;},
+  // verifyInput parses the provider bytes into a new, invocation-local object.
+  readVerifiedInputForDashboard(){return {...verifyInput(current()),freshBundle:true};},
+  readState(){return verifySnapshot(current());},
+  // Internal read-only handoff: verify the actual immutable object, all
+  // snapshot rows and its digest under the same lock as the input capture.
+  // A fresh parsed object is never reused by another request.
+  readVerifiedStateForDashboard(){return {state:verifySnapshot(current()),freshState:true};},
+  publish(previous,next,expected){
+   requireLock();const h=current();
+   if(!same(verifySnapshot(h),previous)||!same(verifyInput(h).source,expected)||
+      !same(next.source,expected)||next.generation!==previous.generation+1)fail('PRECOMMIT_DRIFT');
+   verifySnapshotValue(next,next.generation);
+   publish(h,[planned('snapshot',next.generation,next)],candidate=>{
+    if(!same(verifyInput(candidate).source,expected)||!same(verifySnapshot(candidate),next))fail('PRECOMMIT_DRIFT');
+   });
+  }
+ });
+ return Object.freeze({
+  io,
+  initialize(bundle,snapshot){return lock(()=>{
+   if(head()!==null||port.getPending()!==null)fail('ALREADY_INITIALIZED');
+   const input=_confirmedInputManifest_(bundle,port.hash);
+   // Reject invalid seed before durable intent or any immutable object creation.
+   verifySnapshotValue(snapshot,1);
+   if(bundle.generation!==1||!same(snapshot.source,input.source))fail('SEED_MISMATCH');
+   return publish(null,[planned('input',1,bundle),planned('snapshot',1,snapshot)],h=>{
+    if(!same(verifyInput(h).source,input.source)||!same(verifySnapshot(h),snapshot))fail('SEED_MISMATCH');
+   });
+  });},
+  inspectInitializationRecovery(){return lock(inspectInitial);},
+  inspectReplayIntent(){return lock(inspectReplayIntent);},
+  // Owner clock is authenticated in the integrated outer entry. This method
+  // does not replay a writer. It clears only a proven already-committed intent.
+  reconcileCommittedPending(expectedEvidenceSha){return lock(()=>{
+   if(cfg.exactPendingResume734!==true)fail('PENDING_RESUME_DISABLED');
+   const proof=inspectReplayIntent();
+   if(proof.state!=='COMMITTED_PENDING'||!hex(expectedEvidenceSha)||proof.evidenceSha!==expectedEvidenceSha)fail('PENDING_EVIDENCE_CHANGED');
+   finishPending();return {outcome:'COMMITTED_PENDING_RECONCILED',pending:false};
+  });},
+
+  // Call only from a separately approved owner recovery procedure with verified
+  // external writer exclusion. The hash pins the inspected evidence, not approval.
+  // No public entrypoint; no create, deletion, new epoch, or route activation.
+  recoverInitialization(expectedEvidenceSha){return lock(()=>{
+   const proof=inspectInitial();
+   if(!hex(expectedEvidenceSha)||proof.evidenceSha!==expectedEvidenceSha)fail('INITIAL_EVIDENCE_CHANGED');
+   if(!proof.candidate||proof.decision==='HOLD_UNCERTAIN')fail('INITIAL_RECOVERY_BLOCKED');
+   if(proof.head===null)port.setHead(proof.candidate);
+   const h=head();
+   if(!same(h,proof.candidate)||!same(port.getPending(),proof.pending))fail('COMMIT_READBACK');
+   if(!same(verifyInput(h).source,verifySnapshot(h).source))fail('SEED_MISMATCH');
+   finishPending();
+   return {outcome:'INITIAL_RECOVERED',head:clone(h),pending:false,routeChanged:false};
+  });},
+  // Internal trusted-source publication, not exposed as an HTTP/client action.
+  publishInputs(bundle,expected){return lock(()=>{
+   settleCommittedPending();const h=current(),verifiedPrior=verifyInput(h),prior=verifiedPrior.source,next=_confirmedInputManifest_(bundle,port.hash).source;
+   // The old immutable input was authenticated once under this ScriptLock.
+   // Use that exact bundle for both journal comparisons. Candidate and
+   // post-commit readback remain independent provider reads below.
+   if(same(prior,next)){if(port.getPending()!==null)fail('PENDING_UNCERTAIN');return {outcome:'UNCHANGED',source:prior};}
+   if(!same(prior,expected)||bundle.generation!==prior.sourceGeneration+1)fail('STALE_INPUT');
+   const previousJournal=verifiedPrior.bundle.mutationJournal||[],nextJournal=bundle.mutationJournal||[];
+   if(nextJournal.length<previousJournal.length||nextJournal.length>previousJournal.length+1||
+      !same(nextJournal.slice(0,previousJournal.length),previousJournal)||
+      (nextJournal.length>previousJournal.length&&(nextJournal.at(-1).generation!==bundle.generation||
+       nextJournal.at(-1).componentSha!==bundle.inputs[nextJournal.at(-1).kind].contentSha)))fail('MUTATION_JOURNAL_DRIFT');
+   const beforeInputs=verifiedPrior.bundle.inputs,beforeRef=beforeInputs.referenceData,afterRef=bundle.inputs.referenceData;
+   const past=beforeRef.data.registrationJournal734||[],future=afterRef.data.registrationJournal734||[];
+   if(future.length<past.length||future.length>past.length+1||!same(future.slice(0,past.length),past)||
+      (future.length>past.length&&future.at(-1).generation!==bundle.generation))fail('REGISTRATION_JOURNAL_DRIFT');
+   if(future.length>past.length){
+    const {data:oldData,revision:oldRevision,contentSha:oldSha,...oldProof}=beforeRef;
+    const {data:newData,revision:newRevision,contentSha:newSha,...newProof}=afterRef;
+    const {codeRows:oldRows,registrationJournal734:oldJournal,...oldSettings}=oldData;
+    const {codeRows:newRows,registrationJournal734:newJournal,...newSettings}=newData;
+    if(newRevision!=='owner-code-sha256:'+future.at(-1).payloadSha||!same(oldProof,newProof)||
+       !same(oldSettings,newSettings)||!Array.isArray(oldRows)||newRows.length!==oldRows.length+1||
+       !same(newRows.slice(0,oldRows.length),oldRows)||newRows.at(-1)[0]!==future.at(-1).rowKey||
+       CONFIRMED_INPUT_NAMES_.some(k=>k!=='referenceData'&&!same(beforeInputs[k],bundle.inputs[k])))fail('REGISTRATION_SCOPE');
+   }
+   publish(h,[planned('input',bundle.generation,bundle)],candidate=>{
+    if(!same(verifyInput(candidate).source,next)||!same(candidate.snapshot,h.snapshot))fail('PRECOMMIT_DRIFT');
+    verifySnapshot(candidate);
+   });
+   return {outcome:'PERSISTED',source:next};
+  });},
+  // Owner-side read-only recovery evidence. The seed is the exact recorded
+  // initial master pointer, not an arbitrary earlier snapshot. No route or
+  // pointer mutation occurs here, even when the candidate is unchanged.
+  inspectRollback(seed,expectedCurrent){return lock(()=>inspectRollbackLocked(seed,expectedCurrent));},
+  // Read-only, byte-exact portable archive under the same authority lock.
+  exportBackup(seed,expectedCurrent){return lock(()=>{
+   const captured=new Map();
+   const evidence=inspectRollbackLocked(seed,expectedCurrent,captured),h=current(),objects=[];
+   // The very bytes whose digests and lineage were checked are archived.
+   // Preserve schema 1 and original seed/current object ordering.
+   const seen=new Set();
+   for(const pointer of [seed,h])for(const kind of ['input','snapshot']){
+    const r=pointer[kind];if(seen.has(r.id))continue;seen.add(r.id);
+    const item=captured.get(r.id);
+    if(!item||!same(item.ref,r)||item.kind!==kind)fail('BACKUP_READBACK');
+    objects.push({ref:clone(r),text:item.text});
+   }
+   if(!same(h,expectedCurrent)||!same(head(),h)||port.getPending()!==null)fail('BACKUP_DRIFT');
+   const payload={schema:1,epoch:cfg.epoch,seed:clone(seed),current:clone(h),objects,evidence};
+   return {payload,archiveSha:port.hash(_confirmedInputCanonical_(payload))};
+  });},
+  inspect(){return lock(()=>{const h=current();return {head:clone(h),source:verifyInput(h).source,
+    snapshotGeneration:verifySnapshot(h).generation,pending:port.getPending()!==null};});}
+ });
+ function inspectRollbackLocked(seed,expectedCurrent,captured){
+   const h=current();
+   if(port.getPending()!==null)fail('ROLLBACK_PENDING');
+   if(!seed||seed.epoch!==cfg.epoch||seed.revision!==1||
+      !seed.input||seed.input.seq!==1||!seed.snapshot||seed.snapshot.seq!==1||
+      !expectedCurrent||!same(h,expectedCurrent))fail('ROLLBACK_HEAD_MISMATCH');
+   const initialInput=verifyInput(seed,captured),initialSnapshot=verifySnapshot(seed,captured);
+   const finalInput=verifyInput(h,captured),finalSnapshot=verifySnapshot(h,captured);
+   if(!same(initialSnapshot.source,initialInput.source)||initialSnapshot.journal.length!==0||
+      h.revision!==h.input.seq+h.snapshot.seq-1||
+      (h.input.seq===1&&!same(h.input,seed.input))||
+      (h.snapshot.seq===1&&!same(h.snapshot,seed.snapshot)))fail('ROLLBACK_LINEAGE');
+   let digest=initialSnapshot.digest,sourceGen=1;
+   const ids=new Set();
+   for(let i=0;i<finalSnapshot.journal.length;i++){
+    const e=finalSnapshot.journal[i];
+    if(!e||typeof e.eventId!=='string'||!e.eventId||ids.has(e.eventId)||
+       e.generation!==i+2||e.beforeDigest!==digest||!hex(e.afterDigest)||!hex(e.payloadSha)||
+       !['PERSISTED','UNCHANGED'].includes(e.outcome)||
+       (e.outcome==='UNCHANGED')!==(e.beforeDigest===e.afterDigest)||
+       !Array.isArray(e.dates)||!e.dates.length||
+       !e.source||!hex(e.source.manifestSha)||!hex(e.source.ledgerSha)||!hex(e.source.navSha)||
+       !Number.isSafeInteger(e.source.sourceGeneration)||e.source.sourceGeneration<sourceGen||
+       e.source.sourceGeneration>h.input.seq)fail('ROLLBACK_JOURNAL');
+    ids.add(e.eventId);digest=e.afterDigest;sourceGen=e.source.sourceGeneration;
+   }
+   if(digest!==finalSnapshot.digest||
+      !same(finalSnapshot.source,finalSnapshot.journal.length?
+       finalSnapshot.journal[finalSnapshot.journal.length-1].source:initialSnapshot.source)||
+      (finalSnapshot.source.sourceGeneration===h.input.seq&&!same(finalSnapshot.source,finalInput.source)))
+    fail('ROLLBACK_JOURNAL');
+   function evidence(pointer,input,snapshot){return {
+    head:clone(pointer),source:clone(input.source),snapshotSource:clone(snapshot.source),
+    snapshotDigest:snapshot.digest,rowCount:snapshot.rows.length,journalCount:snapshot.journal.length,
+    journalSha:port.hash(_confirmedInputCanonical_(snapshot.journal))
+   };}
+   return {decision:same(seed,h)?'ROUTE_ONLY_CANDIDATE':'RECONCILE_REQUIRED',
+    seed:evidence(seed,initialInput,initialSnapshot),current:evidence(h,finalInput,finalSnapshot),
+    inputChanged:!same(seed.input,h.input),snapshotChanged:!same(seed.snapshot,h.snapshot),
+    pending:false,routeChanged:false,
+    // Separate owner approval, verified drain of BOTH writer paths and
+    // source reconciliation are required for any real route change.
+    ownerDrainRequired:true};
+ }
+}
+
+// Google Drive AppData implementation. Project ID must be explicitly pinned in
+// the installing owner code; no public entrypoint, no deletion or mutation of
+// existing immutable files. No access to Sheets, legacy properties or tokens.
+function _confirmedInputGasPort_(cfg){
+ if(!cfg||typeof cfg.projectId!=='string'||!/^[A-Za-z0-9_-]{20,180}$/.test(cfg.projectId)||
+    ScriptApp.getScriptId()!==cfg.projectId||typeof cfg.epoch!=='string'||!/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch))
+  throw Error('INPUT_AUTHORITY_WRONG_PROJECT');
+ const props=PropertiesService.getScriptProperties(),prefix='confirmed_input_v1_'+cfg.epoch+'_';
+ const get=k=>JSON.parse(props.getProperty(prefix+k)||'null');
+ const set=(k,v)=>{if(v===null)props.deleteProperty(prefix+k);else props.setProperty(prefix+k,JSON.stringify(v));};
+ const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
+   .map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+ function call(method,path,body,type){
+  const options={method,headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true};
+  if(body!==undefined){options.payload=body;options.contentType=type;}
+  const r=UrlFetchApp.fetch('https://www.googleapis.com'+path,options);
+  if(r.getResponseCode()<200||r.getResponseCode()>=300)throw Error('INPUT_AUTHORITY_PROVIDER_UNVERIFIED');
+  return r.getContentText();
+ }
+ function scoped(name){return typeof name==='string'&&name.startsWith('portfolio-confirmed-'+cfg.epoch+'-')&&
+   /-(input|snapshot)-\d+-[a-f0-9]{64}\.json$/.test(name);}
+ function metadata(f,name,id){
+  if(!f||!scoped(name)||f.name!==name||typeof f.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(f.id)||
+    (id&&f.id!==id)||!Array.isArray(f.spaces)||!f.spaces.includes('appDataFolder'))
+   throw Error('INPUT_AUTHORITY_OBJECT_IDENTITY');
+  return f;
+ }
+ return Object.freeze({hash,bytes:s=>Utilities.newBlob(s).getBytes().length,
+  lock(fn){const l=LockService.getScriptLock();if(!l.tryLock(5000))throw Error('INPUT_AUTHORITY_BUSY');try{return fn();}finally{l.releaseLock();}},
+  getHead:()=>get('head'),setHead:v=>set('head',v),getPending:()=>get('pending'),setPending:v=>set('pending',v),
+  createObject(name,text){
+   if(!scoped(name))throw Error('INPUT_AUTHORITY_OBJECT_IDENTITY');
+   const boundary='confirmed_'+Utilities.getUuid().replace(/-/g,'');
+   const body=['--'+boundary,'Content-Type: application/json; charset=UTF-8','',
+    JSON.stringify({name,parents:['appDataFolder'],mimeType:'application/json'}),
+    '--'+boundary,'Content-Type: application/json','',text,'--'+boundary+'--',''].join('\r\n');
+   return metadata(JSON.parse(call('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name,spaces',
+     body,'multipart/related; boundary='+boundary)),name);
+  },
+  findObjects(name){
+   if(!scoped(name))throw Error('INPUT_AUTHORITY_OBJECT_IDENTITY');
+   const q="name = '"+name+"' and trashed = false",out=[];let token=null,pages=0;
+   do{
+    if(++pages>5)throw Error('INPUT_AUTHORITY_INITIAL_LOOKUP_UNVERIFIED');
+    const page=JSON.parse(call('get','/drive/v3/files?spaces=appDataFolder&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name,spaces)&q='+
+     encodeURIComponent(q)+(token?'&pageToken='+encodeURIComponent(token):'')));
+    if(page.incompleteSearch||!Array.isArray(page.files))throw Error('INPUT_AUTHORITY_INITIAL_LOOKUP_UNVERIFIED');
+    for(const f of page.files)out.push(metadata(f,name));
+    token=page.nextPageToken||null;
+   }while(token);
+   return out;
+  },
+  readObject(ref){
+   if(!ref||typeof ref.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||!scoped(ref.name))
+    throw Error('INPUT_AUTHORITY_OBJECT_IDENTITY');
+   const path='/drive/v3/files/'+ref.id;
+   // Advanced Drive metadata only. Keep the exact REST media bytes and
+   // all existing identity/hash checks; no fallback on service failure.
+   const f=metadata(Drive.Files.get(ref.id,{fields:'id,name,spaces'}),ref.name,ref.id);
+   return {name:f.name,text:call('get',path+'?alt=media')};
+  }
+ });
+}

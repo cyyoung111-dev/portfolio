@@ -1,0 +1,115 @@
+// MUSE candidate v2: account-aware + strict ledger reducer. Not installed.
+function _applyHoldingTrade(map, row, nameToCode, maxDate) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_applyHoldingTrade', _applyHoldingTrade, this, arguments);
+  var rawDate = row[0];
+  var date = (rawDate instanceof Date)
+    ? Utilities.formatDate(rawDate, CONFIG.TIMEZONE, 'yyyy-MM-dd')
+    : (rawDate || '').toString().trim().slice(0, 10);
+  var tradeType = (row[1] || '').toString().trim();
+  var name = (row[3] || '').toString().trim();
+  var rawCode = (row[4] || '').toString().trim() || ((nameToCode || {})[name] || '');
+  var code = _cleanCode(rawCode) || rawCode;
+  var qty = Number(row[5]), price = Number(row[6]);
+  var assetType = (row[7] || '주식').toString().trim();
+  var dayMatch=date.match(/^(\d{4})[.\/-](\d{1,2})[.\/-](\d{1,2})$/);
+  if(dayMatch)date=dayMatch[1]+'-'+dayMatch[2].padStart(2,'0')+'-'+dayMatch[3].padStart(2,'0');
+  if (!date || !name || !tradeType || (maxDate && date > maxDate)) return;
+  var verifiedDay=new Date(date+'T00:00:00Z');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!isFinite(verifiedDay.getTime())||verifiedDay.toISOString().slice(0,10)!==date)throw new Error('TRADE_DATE_UNVERIFIED');
+  if((tradeType==='buy'||tradeType==='sell')&&(!isFinite(qty)||qty<=0||row[6]===''||row[6]==null||!isFinite(price)||price<0))throw new Error('TRADE_QUANTITY_OR_PRICE_UNVERIFIED');
+  var id=String(row[13]||'').trim();
+  if(id){
+    if(!Object.prototype.hasOwnProperty.call(map,'__tradeIds'))Object.defineProperty(map,'__tradeIds',{value:Object.create(null),enumerable:false});
+    if(map.__tradeIds[id])throw new Error('TRADE_ID_CONFLICT');
+    map.__tradeIds[id]=true;
+  }
+
+  // 전체 보유·기간 진단·소급채우기·펀드 Snapshot은 이 동일 reducer를 사용합니다.
+  // 회사명 변경 전 매수 + 변경 후 전량매도를 코드로 합산해 유령 보유분을 차단합니다.
+  // 코드가 없는 거래만 기존 종목명 기준으로 취급합니다.
+  var positionIdentity = code || name;
+  var account = String(row[2]||'').trim();
+  var identity = JSON.stringify([account,positionIdentity]);
+  var holding = map[identity];
+  if (!holding) {
+    holding = map[identity] = { name:name, code:code, qty:0, totalCost:0, assetType:assetType, account:account, positionIdentity:positionIdentity };
+  }
+  if (!holding.code && code) holding.code = code;
+  // 표시명은 사용 가능한 마지막 거래 종목명을 유지하되 수량 집계 기준과 분리합니다.
+  if (name) holding.name = name;
+
+  if (tradeType === 'buy') {
+    holding.qty += qty;
+    holding.totalCost += qty * price;
+  } else if (tradeType === 'sell') {
+    var avgCost = holding.qty > 0 ? holding.totalCost / holding.qty : 0;
+    var tolerance=Number.EPSILON*Math.max(qty,holding.qty)*8;
+    if(qty>holding.qty+tolerance)throw new Error('TRADE_OVERSELL_UNVERIFIED');
+    var sellQty = Math.min(qty, holding.qty);
+    holding.qty -= sellQty;
+    holding.totalCost -= sellQty * avgCost;
+    if (holding.qty <= tolerance) { holding.qty = 0; holding.totalCost = 0; }
+  } else if (tradeType === 'split' || tradeType === 'reverse_split') {
+    var ratio = Number(row[9]);
+    if(row[10]!=null&&row[10]!==''&&Number(row[10])!==0)throw Error('TRADE_FRACTIONAL_CASH_UNVERIFIED');
+    if(!Number.isFinite(ratio)||ratio<=0)throw Error('TRADE_INVALID_SPLIT');
+    if(!(holding.qty>0))throw Error('TRADE_SPLIT_WITHOUT_HOLDING');
+    if (ratio > 0 && holding.qty > 0) {
+      holding.qty = tradeType === 'split' ? holding.qty * ratio : holding.qty / ratio;
+    }
+  }
+}
+function _snapshotHoldingState(map) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_snapshotHoldingState', _snapshotHoldingState, this, arguments);
+  var result = {};
+  Object.keys(map).forEach(function(name) {
+    var h = map[name];
+    if (h.qty > 0) {
+      var key=h.positionIdentity||h.code||h.name;
+      var target=result[key]||(result[key]={name:h.name,code:h.code,qty:0,costAmt:0,assetType:h.assetType});
+      // Average cost is consumed within the selling account above; only
+      // aggregate the remaining quantity and COST after the account reduction.
+      target.qty+=h.qty;target.costAmt+=h.totalCost;target.name=h.name;
+
+    }
+  });
+  Object.keys(result).forEach(function(key){var r=result[key];var rounded=Math.round(r.qty*10000)/10000;
+    // Preserve the existing four-decimal snapshot contract, but never discard or
+    // round away a real position. Unrepresentable source must be reconciled.
+    if(!(rounded>0)||Math.abs(r.qty-rounded)>Number.EPSILON*Math.max(1,r.qty)*16)throw Error('TRADE_SNAPSHOT_QUANTITY_PRECISION_UNVERIFIED');
+    r.qty=rounded;r.costAmt=Math.round(r.costAmt);});
+  return result;
+}
+function calcHoldingsAtDate(tradeData, dateStr, nameToCode) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('calcHoldingsAtDate', calcHoldingsAtDate, this, arguments);
+  var map = {};
+  var ordered=(tradeData||[]).map(function(row,index){
+    var d=row[0] instanceof Date?Utilities.formatDate(row[0],CONFIG.TIMEZONE,'yyyy-MM-dd'):String(row[0]||'').trim().slice(0,10);
+    var m=d.match(/^(\d{4})[.\/-](\d{1,2})[.\/-](\d{1,2})$/);if(m)d=m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');
+    return {row:row,index:index,date:d};
+  });
+  var byDay={};ordered.forEach(function(x){(byDay[x.date]||(byDay[x.date]=[])).push(x);});
+  Object.keys(byDay).forEach(function(day){var list=byDay[day],explicit=list.filter(x=>x.row[14]!==undefined&&x.row[14]!==null&&x.row[14]!=='');if(explicit.length&&(explicit.length!==list.length||explicit.some(x=>!Number.isSafeInteger(Number(x.row[14])))||new Set(explicit.map(x=>Number(x.row[14]))).size!==list.length))throw Error('TRADE_SEQUENCE_UNVERIFIED');});
+  ordered.sort(function(a,b){return a.date===b.date?(a.row[14]!==undefined&&a.row[14]!==null&&a.row[14]!==''?Number(a.row[14])-Number(b.row[14]):a.index-b.index):a.date.localeCompare(b.date);}).forEach(function(item){_applyHoldingTrade(map,item.row,nameToCode||{},dateStr);});
+  return _snapshotHoldingState(map);
+}
+function _buildHoldingsByRequestedDate(tradeData, dates, nameToCode) {
+  if (typeof _issue507GateInside_ !== 'undefined' && !_issue507GateInside_) return _issue507GateInvoke_('_buildHoldingsByRequestedDate', _buildHoldingsByRequestedDate, this, arguments);
+  var sortedTrades = (tradeData || []).map(function(row, index) {
+    return { row: row, index: index, date: _normalizeDate(row[0]) };
+  }).filter(function(item) { return !!item.date; });
+  var byDay={};sortedTrades.forEach(function(x){(byDay[x.date]||(byDay[x.date]=[])).push(x);});
+  Object.keys(byDay).forEach(function(day){var list=byDay[day],explicit=list.filter(x=>x.row[14]!==undefined&&x.row[14]!==null&&x.row[14]!=='');if(explicit.length&&(explicit.length!==list.length||explicit.some(x=>!Number.isSafeInteger(Number(x.row[14])))||new Set(explicit.map(x=>Number(x.row[14]))).size!==list.length))throw Error('TRADE_SEQUENCE_UNVERIFIED');});
+  sortedTrades.sort(function(a, b) {
+    return a.date===b.date?(a.row[14]!==undefined&&a.row[14]!==null&&a.row[14]!==''?Number(a.row[14])-Number(b.row[14]):a.index-b.index):a.date.localeCompare(b.date);
+  });
+  var state = {}, output = {}, tradeIndex = 0;
+  (dates || []).slice().sort().forEach(function(date) {
+    while (tradeIndex < sortedTrades.length && sortedTrades[tradeIndex].date <= date) {
+      _applyHoldingTrade(state, sortedTrades[tradeIndex].row, nameToCode || {}, null);
+      tradeIndex++;
+    }
+    output[date] = _snapshotHoldingState(state);
+  });
+  return output;
+}

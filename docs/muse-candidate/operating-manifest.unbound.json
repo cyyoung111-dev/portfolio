@@ -1,0 +1,21 @@
+{
+  "status": "UNBOUND_CANDIDATE_NOT_DEPLOYABLE",
+  "baseMain": "d9b13e97c30a94280808a4de211c412e46a3d546",
+  "referenceOperationalPR1684": "ae58d3b7a44eb89cf62ec62cac74dd7cbc8ef90d",
+  "expected": {
+    "repositoryHead": null,
+    "writerCodeSha": null,
+    "deploymentId": null,
+    "writerEpoch": null,
+    "writerGeneration": null,
+    "webBundleVersion": null,
+    "fileVersions": {},
+    "triggers": []
+  },
+  "observed": {
+    "codeReadbackVerified": false,
+    "triggerSpecVerified": false,
+    "legacyWriterExcluded": false
+  },
+  "deploymentAuthorized": false
+}

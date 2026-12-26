@@ -1,0 +1,28 @@
+// Runtime trigger evidence. Do not enumerate on public reads and do not grant
+// elevated access to identity labels or event fields without corroboration.
+function _confirmExistingSnapshotTrigger_(cfg, event, handler, io) {
+ if(!cfg||!event||!handler||!io||typeof event.triggerUid!=='string'||!event.triggerUid)
+   throw Error('SNAPSHOT_TRIGGER_EVENT_REQUIRED');
+ const record=cfg.triggers&&Object.prototype.hasOwnProperty.call(cfg.triggers,handler)?cfg.triggers[handler]:null;
+ if(!record||record.uid!==event.triggerUid||!['CLOCK','ON_EDIT','ON_CHANGE'].includes(record.eventType))
+   throw Error('SNAPSHOT_TRIGGER_NOT_REGISTERED');
+ const list=io.listOwnerTriggers();
+ if(!Array.isArray(list))throw Error('SNAPSHOT_TRIGGER_INVENTORY_UNVERIFIED');
+ const hits=list.filter(t=>String(t.uid)===event.triggerUid);
+ if(hits.length!==1||hits[0].handler!==handler||hits[0].eventType!==record.eventType)
+   throw Error('SNAPSHOT_TRIGGER_OWNER_UNVERIFIED');
+ if(record.eventType!=='CLOCK' && (!record.source||hits[0].source!==record.source))
+   throw Error('SNAPSHOT_TRIGGER_SOURCE_UNVERIFIED');
+ if(record.eventType==='CLOCK'&&hits[0].source)throw Error('SNAPSHOT_CLOCK_SOURCE_MISMATCH');
+ const startedAt=io.now();
+ const runId=io.hash(JSON.stringify([handler,event.triggerUid,startedAt,io.runNonce()]));
+ if(!(/^[a-f0-9]{64}$/).test(runId)||!Number.isSafeInteger(startedAt)||!cfg.identity)
+   throw Error('SNAPSHOT_TRIGGER_EXECUTION_NOT_VERIFIED');
+ return Object.freeze({runId,startedAt,triggerUid:event.triggerUid,identity:cfg.identity,
+    handler:handler,triggerKind:record.eventType});
+}
+function _snapshotGasOwnerTriggerInventory_() {
+ return ScriptApp.getProjectTriggers().map(t=>({
+   uid:t.getUniqueId(),handler:t.getHandlerFunction(),eventType:String(t.getEventType()),source:t.getTriggerSourceId()||''
+ }));
+}

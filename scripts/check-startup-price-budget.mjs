@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 const load=(n)=>readFileSync(new URL('../src/web/features/settings/'+n,import.meta.url),'utf8');
 const s=load('settings_fetch.js'), net=load('settings_net.js');
 const exact=(source,name)=>source.match(new RegExp('(?:async )?function '+name+'\\([^]*?\\n\\}'))?.[0]||assert.fail(name);
-const realNetwork=[exact(net,'fetchWithTimeout'),exact(net,'requestJsonWithPolicy')].join('\n');
+const realNetwork=["const _issue734LegacyReadTargets_=new Set();",exact(net,'_issue734IsLegacyReadTarget_'),exact(net,'_issue734LegacyReadPolicy_'),exact(net,'fetchWithTimeout'),exact(net,'requestJsonWithPolicy')].join('\n');
 let abortSignal,timer,cleared=0;
 const ctx=vm.createContext({AbortController,Error,Date,
  setTimeout:x=>{timer=x;return 1;},clearTimeout:()=>cleared++,

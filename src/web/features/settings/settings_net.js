@@ -55,6 +55,14 @@ async function requestJsonWithPolicy(url, opts) {
     return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };
   if (!url) return null;
   const o = opts || {};
+  const requestBase=String(url).split('?')[0].trim();
+  if(_issue734IsLegacyReadTarget_(requestBase)||_issue734IsLegacyReadTarget_(String(o.targetUrl||'').trim())){
+    const method=String(o.fetchOptions?.method||'GET').toUpperCase();
+    const raw=method==='POST'?o.fetchOptions?.body:String(url).split('?')[1]||'';
+    const parsed=(typeof raw==='string'||raw instanceof URLSearchParams)?new URLSearchParams(raw):null;
+    if(!parsed||parsed.getAll('action').length!==1||!_issue734LegacyReadPolicy_(Object.fromEntries(parsed),method))
+      return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
+  }
   const timeoutMs = Number.isFinite(o.timeoutMs) ? Math.max(1000, o.timeoutMs) : 15000;
   const retry = Number.isFinite(o.retry) ? Math.max(0, o.retry) : 0;
   const delayMs = Number.isFinite(o.delayMs) ? Math.max(0, o.delayMs) : 180;
@@ -103,6 +111,10 @@ async function requestJsonWithPolicy(url, opts) {
 }
 
 const _issue734LegacyReadTargets_ = new Set();
+function _issue734IsLegacyReadTarget_(target){
+  return _issue734LegacyReadTargets_.has(target) ||
+    (typeof _operatingProjectionRoute734==='function' && !!_operatingProjectionRoute734(target));
+}
 function _issue734LegacyReadPolicy_(p,method){
   if(!p||typeof p.action!=="string")return false;
   if(p.action==="getOperatingProjection734")return method==="POST";
@@ -115,7 +127,7 @@ async function requestGsheetActionJson(action, params, opts) {
     return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };
   const o = opts || {};
   const targetUrl = String(o.targetUrl || GSHEET_API_URL || '').trim();
-  if (_issue734LegacyReadTargets_.has(targetUrl) && !_issue734LegacyReadPolicy_({...params,action}, (getGsheetAccessToken()?'POST':'GET'))) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
+  if (_issue734IsLegacyReadTarget_(targetUrl) && !_issue734LegacyReadPolicy_({...params,action}, (getGsheetAccessToken()?'POST':'GET'))) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
   const accessToken = String(lsGet('gsheet_access_token', '') || '').trim();
   if (accessToken) return requestGsheetFormJson(action, params, { ...o, targetUrl });
   const url = buildGsheetActionUrl(action, params, targetUrl);
@@ -127,7 +139,7 @@ async function requestGsheetFormJson(action, params, opts) {
     return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };
   const o = opts || {};
   const targetUrl = String(o.targetUrl || GSHEET_API_URL || '').trim();
-  if (_issue734LegacyReadTargets_.has(targetUrl) && !_issue734LegacyReadPolicy_({...params,action}, "POST")) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
+  if (_issue734IsLegacyReadTarget_(targetUrl) && !_issue734LegacyReadPolicy_({...params,action}, "POST")) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
   if (!targetUrl || !action) return null;
   const form = new URLSearchParams();
   form.set('action', action);
@@ -154,12 +166,14 @@ function saveGsheetUrl(url) {
   const normalized = String(url || '').trim();
   if (normalized !== String(GSHEET_API_URL || '').trim()) {
     GSHEET_CONNECTION_GENERATION += 1;
+    if(typeof _invalidateHistoryConnection734_==='function')_invalidateHistoryConnection734_();
     _gsPortfolioRestoreRequired = true;
     _gsBootRestored = false;
     if (typeof _gsCodeMasterSourceIdentity !== 'undefined') _gsCodeMasterSourceIdentity = '';
     _gsBootPromise = null;
   }
   GSHEET_API_URL = normalized;
+  if(typeof _bindOperatingLegacyRead734_==='function')_bindOperatingLegacyRead734_();
   lsSave(GSHEET_KEY, GSHEET_API_URL);
 }
 
@@ -177,6 +191,7 @@ function saveGsheetAccessToken(token) {
   // and require authoritative Settings + trades + holdings revalidation before
   // price polling or any financial write is permitted on this device.
   GSHEET_CONNECTION_GENERATION += 1;
+  if(typeof _invalidateHistoryConnection734_==='function')_invalidateHistoryConnection734_();
   _gsPortfolioRestoreRequired = !!String(GSHEET_API_URL || '').trim();
   _gsBootRestored = false;
   _gsCodeMasterSourceIdentity = '';

@@ -67,26 +67,18 @@ function _tgMatchesFilter(name, queryKey) {
 }
 
 function _tgCalcPosition(trades) {
-  let qty = 0, totalCost = 0, realizedPnl = 0, buyCount = 0, sellCount = 0;
-  [...trades].sort((a,b) => (a.date||'').localeCompare(b.date||'')).forEach(t => {
-    if (t.tradeType === 'buy') {
-      qty += Number(t.qty || 0);
-      totalCost += Number(t.qty || 0) * Number(t.price || 0);
-      buyCount++;
-    } else if (t.tradeType === 'sell') {
-      const avgCost = qty > 0 ? totalCost / qty : 0;
-      const sellQty = Math.min(Number(t.qty || 0), qty);
-      realizedPnl += (Number(t.price || 0) - avgCost) * sellQty;
-      totalCost -= sellQty * avgCost;
-      qty -= sellQty;
-      sellCount++;
-    }
-  });
-  return { qty, totalCost, avgCost: qty > 0 ? totalCost / qty : 0, realizedPnl, buyCount, sellCount };
+  const reduced=_portfolioReduceLedger(trades),m=[...reduced.positions.values()];
+  const sum=k=>m.reduce((n,x)=>n+x[k],0),qty=sum('qty'),totalCost=sum('totalCost');
+  return {qty,totalCost,avgCost:qty>0?totalCost/qty:0,realizedPnl:sum('realizedPnl'),buyCount:sum('buyCount'),sellCount:sum('sellCount'),issues:reduced.issues};
 }
 
-function _tgBuildGroup(name, acctFilter) {
-  const allTrades = rawTrades.filter(t => t.name === name);
+function _tgInstrumentKey(t){
+  const code=typeof normalizeStockCode==='function'?normalizeStockCode(t.code):String(t.code||'');
+  const ep=typeof getEPByCode==='function'&&code?getEPByCode(code):typeof getEP==='function'?getEP(t.name):null;
+  return JSON.stringify([code||ep?.code||t.name,String(t.currency||ep?.currency||'UNKNOWN').toUpperCase()]);
+}
+function _tgBuildGroup(name, acctFilter, instrumentKey=null) {
+  const allTrades=rawTrades.filter(t=>instrumentKey?_tgInstrumentKey(t)===instrumentKey:t.name===name);
   const trades = (acctFilter ? allTrades.filter(t => t.acct === acctFilter) : allTrades)
     .sort((a,b) => (a.date||'').localeCompare(b.date||''));
   const byAcct = {};
@@ -106,6 +98,7 @@ function _tgBuildGroup(name, acctFilter) {
     return out;
   }, { qty: 0, totalCost: 0, realizedPnl: 0, buyCount: 0, sellCount: 0 });
   summary.avgCost = summary.qty > 0 ? summary.totalCost / summary.qty : 0;
+  summary.issues=accounts.flatMap(a=>a.issues||[]);
   return { trades, accounts, ...summary };
 }
 
@@ -113,16 +106,16 @@ function renderTradeGroupView(area) {
   if(typeof _renderOperatingTrades734_==='function'&&_renderOperatingTrades734_(area,true))return;
   const saleContext = typeof _buildTradeRealizedContext === 'function' ? _buildTradeRealizedContext(rawTrades) : null;
   const sourceTrades = _tgFilter.acct ? rawTrades.filter(t => t.acct === _tgFilter.acct) : rawTrades;
-  const nameList = [...new Set(sourceTrades.map(t => t.name).filter(Boolean))].sort((a,b) => a.localeCompare(b,'ko'));
+  const instruments=[...new Map(sourceTrades.filter(t=>t.name).map(t=>[_tgInstrumentKey(t),t])).entries()].sort((a,b)=>a[1].name.localeCompare(b[1].name,'ko'));
   const queryKey = _tgSearchKey(_tgFilter.name);
   const filtered = queryKey
-    ? nameList.filter(n => _tgMatchesFilter(n, queryKey))
-    : nameList;
+    ? instruments.filter(([,t]) => _tgMatchesFilter(t.name,queryKey)||_searchIncludes(t.code,queryKey))
+    : instruments;
 
-  function calcGroup(name) {
-    const position = _tgBuildGroup(name, _tgFilter.acct);
-    const ep      = getEP(name);
-    const code    = (ep && ep.code) || '';
+  function calcGroup(name,instrumentKey,instrument) {
+    const position=_tgBuildGroup(name,_tgFilter.acct,instrumentKey);
+    const ep=(typeof getEPByCode==='function'&&instrument.code?getEPByCode(instrument.code):null)||getEP(name);
+    const code=instrument.code||(ep&&ep.code)||'';
     const sector  = (ep && ep.sector) || '기타';
     const type    = getEPType(ep, position.trades[0]?.assetType || '주식');
     return { ...position, code, sector, type };
@@ -156,19 +149,28 @@ function renderTradeGroupView(area) {
     <div class="empty-msg">검색 결과가 없어요</div>
     ` : `
     <div class="flex-col-gap8">
-      ${filtered.map(name => {
-        const g         = calcGroup(name);
+      ${filtered.map(([instrumentKey,instrument]) => {
+        const name=instrument.name;
+        const g=calcGroup(name,instrumentKey,instrument);
         const isHolding = g.qty > 0;
         const pnlColor  = g.realizedPnl >= 0 ? 'var(--green)' : 'var(--red)';
         const pnlSign   = g.realizedPnl >= 0 ? '+' : '';
         // ★ 현재단가/평가금액/매입금액 계산
         const ep         = getEP(name);
         const epCode     = (ep && ep.code) || '';
-        const curPrice   = savedPrices[epCode] || savedPrices[name] || null;
-        const evalAmt    = curPrice != null ? curPrice * g.qty : null;
+        const currency=String(instrument.currency||ep?.currency||'UNKNOWN').toUpperCase();
+        const quote=savedPrices[g.code]||savedPrices[epCode]||savedPrices[name]||null;
+        const usd=currency==='USD'&&typeof _portfolioUsdValuationFor==='function'?_portfolioUsdValuationFor(g.code,Number(quote)):null;
+        const foreign=currency!=='USD'&&currency!=='KRW'&&typeof _portfolioVerifiedForeignValuationFor==='function'?
+          _portfolioVerifiedForeignValuationFor(g.code,currency,Number(quote)):null;
+        const rate=currency==='KRW'?1:currency==='USD'?usd?.rate:
+          foreign?.currency===currency&&foreign?.currentConnection===true&&foreign?.market===String(ep?.market||'').trim().toUpperCase()&&
+          _portfolioTradeDayValid(foreign.date)&&_portfolioTradeDayValid(foreign.quoteDate)&&foreign.date<=foreign.quoteDate&&foreign.quote===Number(quote)?foreign.rate:null;
+        const curPrice=quote>0&&rate>0?Math.round(quote*rate):null;
+        const evalAmt=curPrice!=null?curPrice*g.qty:null;
         const costAmt    = g.avgCost * g.qty;
         return `
-        <div class="tg-group" style="background:var(--s1);border:1px solid var(--border);border-radius:10px;overflow:hidden">
+        <div class="tg-group" data-tg-code="${_escapeHtml(g.code)}" style="background:var(--s1);border:1px solid var(--border);border-radius:10px;overflow:hidden">
           <!-- 종목 요약 헤더 (클릭으로 토글) -->
           <div data-tg-action="toggle" style="display:flex;align-items:center;gap:10px;padding:11px 14px;cursor:pointer;user-select:none">
             <span style="font-size:.65rem;color:var(--muted);transform:rotate(0deg);transition:transform .2s;display:inline-block" class="tg-arrow">▶</span>
@@ -178,7 +180,7 @@ function renderTradeGroupView(area) {
                 ${g.code ? `<span style="display:block;font-size:.65rem;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:1px">${_escapeHtml(g.code)}</span>` : ''}
                 <span style="font-size:.65rem;padding:2px 6px;border-radius:4px;background:var(--c-purple2-10);color:var(--purple-lt)">${_escapeHtml(g.type)}</span>
                 <span style="font-size:.65rem;padding:2px 6px;border-radius:4px;background:var(--c-muted-10);color:var(--muted)">${_escapeHtml(g.sector)}</span>
-                ${isHolding
+                ${g.issues.length?'<span style="color:var(--amber)">원장 미확인 '+g.issues.length+'건</span>':isHolding
                   ? `<span style="font-size:.65rem;padding:2px 7px;border-radius:10px;background:rgba(74,222,128,.12);color:var(--green-lt);font-weight:600">보유중 ${g.qty.toLocaleString()}주</span>`
                   : `<span style="font-size:.65rem;padding:2px 7px;border-radius:10px;background:var(--c-muted-10);color:var(--muted)">청산완료</span>`}
               </div>
@@ -200,9 +202,9 @@ function renderTradeGroupView(area) {
             </div>
             <div style="display:flex;align-items:center;gap:5px;flex-shrink:0" data-tg-no-toggle="1">
               <span style="font-size:.70rem;color:var(--muted);white-space:nowrap;margin-right:4px">${g.trades.length}건</span>
-              <button data-tg-action="add-buy" data-bname="${_escapeHtml(name)}" title="매수 추가" class="btn-buy-sm">＋ 매수</button>
-              <button data-tg-action="audit" data-bname="${_escapeHtml(name)}" title="계좌/거래 대조" class="btn-edit-sm">🧪 검증</button>
-              ${isHolding ? `<button data-tg-action="add-sell" data-bname="${_escapeHtml(name)}" title="매도 추가" class="btn-sell-sm">－ 매도</button>` : ''}
+              <button data-tg-action="add-buy" data-bname="${_escapeHtml(name)}" data-bcode="${_escapeHtml(g.code)}" data-instrument="${_escapeHtml(instrumentKey)}" title="매수 추가" class="btn-buy-sm">＋ 매수</button>
+              <button data-tg-action="audit" data-bname="${_escapeHtml(name)}" data-bcode="${_escapeHtml(g.code)}" data-instrument="${_escapeHtml(instrumentKey)}" title="계좌/거래 대조" class="btn-edit-sm">🧪 검증</button>
+              ${isHolding ? `<button data-tg-action="add-sell" data-bname="${_escapeHtml(name)}" data-bcode="${_escapeHtml(g.code)}" data-instrument="${_escapeHtml(instrumentKey)}" title="매도 추가" class="btn-sell-sm">－ 매도</button>` : ''}
             </div>
           </div>
 
@@ -277,8 +279,8 @@ function renderTradeGroupView(area) {
             </table>
             <!-- 이 종목 거래 추가 버튼 -->
             <div style="display:flex;gap:8px;padding:9px 12px;border-top:1px solid var(--border);background:var(--s2)">
-              <button data-tg-action="add-buy" data-bname="${_escapeHtml(name)}" class="btn-buy-lg">📈 매수 추가</button>
-              ${isHolding ? `<button data-tg-action="add-sell" data-bname="${_escapeHtml(name)}" class="btn-sell-lg">📉 매도 추가</button>` : ''}
+              <button data-tg-action="add-buy" data-bname="${_escapeHtml(name)}" data-bcode="${_escapeHtml(g.code)}" data-instrument="${_escapeHtml(instrumentKey)}" class="btn-buy-lg">📈 매수 추가</button>
+              ${isHolding ? `<button data-tg-action="add-sell" data-bname="${_escapeHtml(name)}" data-bcode="${_escapeHtml(g.code)}" data-instrument="${_escapeHtml(instrumentKey)}" class="btn-sell-lg">📉 매도 추가</button>` : ''}
             </div>
           </div>
         </div>`;
@@ -298,16 +300,16 @@ function _bindTradeGroupViewEvents(area) {
     const actionEl = e.target.closest('[data-tg-action]');
     if (!actionEl || !area.contains(actionEl)) return;
     const action = actionEl.dataset.tgAction;
-    const name = actionEl.dataset.bname || '';
+    const name = actionEl.dataset.bname || '',code=actionEl.dataset.bcode||'',instrument=actionEl.dataset.instrument||null;
     if (action === 'toggle') {
       if (e.target.closest('[data-tg-no-toggle]')) return;
       tgToggle(actionEl);
     } else if (action === 'add-buy' && typeof openAddTrade === 'function') {
-      openAddTrade({ name }, 'buy');
+      openAddTrade({ name, code }, 'buy');
     } else if (action === 'add-sell' && typeof openAddTrade === 'function') {
-      openAddTrade({ name }, 'sell');
+      openAddTrade({ name, code }, 'sell');
     } else if (action === 'audit') {
-      tgAuditStock(name);
+      tgAuditStock(name,instrument);
     } else if (action === 'audit-all') {
       tgAuditAllStocks();
     } else if (action === 'edit') {
@@ -353,12 +355,12 @@ function goToTradeGroup(name,code='') {
   if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()){
     _operatingTradeFilters734.tradegroup={query:String(code||name||''),account:'',type:''};switchView('tradegroup');return;
   }
-  _tgFilter.name = name;
+  _tgFilter.name = code||name;
   switchView('tradegroup');
   requestAnimationFrame(() => {
     document.querySelectorAll('.tg-group').forEach(g => {
       const title = g.querySelector('.tg-name');
-      if (title && title.textContent.trim() === name) {
+      if (title && (code?g.dataset.tgCode===String(code):title.textContent.trim()===name)) {
         const detail = g.querySelector('.tg-detail');
         const arrow  = g.querySelector('.tg-arrow');
         if (detail && detail.style.display === 'none') {
@@ -372,43 +374,21 @@ function goToTradeGroup(name,code='') {
 
 
 
-function _tgBuildAuditRows(name) {
-  const target = String(name || '').trim();
-  if (!target) return { target, rows: [] };
-
-  const byAcctTrades = {};
-  rawTrades
-    .filter(t => (t.name || '').trim() === target)
-    .forEach(t => {
-      const acct = t.acct || '(미지정)';
-      const row = byAcctTrades[acct] || (byAcctTrades[acct] = { buyQty: 0, sellQty: 0, netQty: 0, buyAmt: 0 });
-      const q = Number(t.qty || 0);
-      const p = Number(t.price || 0);
-      if (t.tradeType === 'buy') {
-        row.buyQty += q;
-        row.buyAmt += q * p;
-        row.netQty += q;
-      } else if (t.tradeType === 'sell') {
-        row.sellQty += q;
-        row.netQty -= q;
-      }
-    });
-
-  const byAcctHoldings = {};
-  rawHoldings
-    .filter(h => (h.name || '').trim() === target)
-    .forEach(h => {
-      byAcctHoldings[h.acct || '(미지정)'] = Number(h.qty || 0);
-    });
-
-  const accts = Array.from(new Set([...Object.keys(byAcctTrades), ...Object.keys(byAcctHoldings)])).sort((a,b)=>a.localeCompare(b,'ko'));
-  const rows = accts.map(acct => {
-    const t = byAcctTrades[acct] || { buyQty: 0, sellQty: 0, netQty: 0, buyAmt: 0 };
-    const hQty = byAcctHoldings[acct] || 0;
-    const diff = Math.round((hQty - t.netQty) * 10000) / 10000;
-    return { acct, ...t, hQty, diff };
-  });
-  return { target, rows };
+function _tgBuildAuditRows(name,instrumentKey=null) {
+  const target=String(name||'').trim();
+  if(!target)return {target,rows:[],issues:[]};
+  const match=t=>instrumentKey?_tgInstrumentKey(t)===instrumentKey:(t.name||'').trim()===target;
+  const filtered=rawTrades.filter(match),reduced=_portfolioReduceLedger(filtered),byAcct={};
+  for(const t of reduced.trades){
+    const acct=t.acct||'(미지정)',row=byAcct[acct]||(byAcct[acct]={buyQty:0,sellQty:0,buyAmt:0,netQty:0});
+    if(t.tradeType==='buy'){row.buyQty+=Number(t.qty);row.buyAmt+=Number(t.qty)*Number(t.price);}
+    if(t.tradeType==='sell')row.sellQty+=Number(t.qty);
+  }
+  for(const m of reduced.positions.values()){const acct=m.trade.acct;byAcct[acct]||={buyQty:0,sellQty:0,buyAmt:0,netQty:0};byAcct[acct].netQty+=m.qty;}
+  const byAcctHoldings={};rawHoldings.filter(match).forEach(h=>{const acct=h.acct||'(미지정)';byAcctHoldings[acct]=(byAcctHoldings[acct]||0)+Number(h.qty||0);});
+  const accts=[...new Set([...Object.keys(byAcct),...Object.keys(byAcctHoldings)])].sort((a,b)=>a.localeCompare(b,'ko'));
+  const rows=accts.map(acct=>{const t=byAcct[acct]||{buyQty:0,sellQty:0,buyAmt:0,netQty:0};const hQty=byAcctHoldings[acct]||0;return {acct,...t,hQty,diff:Math.round((hQty-t.netQty)*10000)/10000};});
+  return {target,rows,issues:reduced.issues};
 }
 
 function _tgFormatAuditLine(row) {
@@ -416,9 +396,9 @@ function _tgFormatAuditLine(row) {
 }
 
 function tgAuditAllStocks() {
-  const nameList = [...new Set(rawTrades.map(t => t.name).filter(Boolean))].sort((a,b) => a.localeCompare(b,'ko'));
-  const queryKey = _tgSearchKey(_tgFilter.name);
-  const targets = queryKey ? nameList.filter(n => _tgMatchesFilter(n, queryKey)) : nameList;
+  const instruments=[...new Map(rawTrades.filter(t=>t.name).map(t=>[_tgInstrumentKey(t),t])).entries()];
+  const queryKey=_tgSearchKey(_tgFilter.name);
+  const targets=queryKey?instruments.filter(([,t])=>_tgMatchesFilter(t.name,queryKey)||_searchIncludes(t.code,queryKey)):instruments;
   if (targets.length === 0) {
     alert('검증할 종목이 없습니다.');
     return;
@@ -426,11 +406,11 @@ function tgAuditAllStocks() {
 
   const mismatches = [];
   let checkedRows = 0;
-  targets.forEach(name => {
-    const audit = _tgBuildAuditRows(name);
+  targets.forEach(([key,t]) => {
+    const name=t.name;const audit=_tgBuildAuditRows(name,key);
     checkedRows += audit.rows.length;
     const badRows = audit.rows.filter(row => row.diff !== 0);
-    if (badRows.length > 0) mismatches.push({ name, rows: badRows });
+    if(badRows.length||audit.issues.length)mismatches.push({name,rows:badRows,issues:audit.issues.length});
   });
 
   const title = queryKey ? `검색 결과 ${targets.length}개 종목` : `전체 ${targets.length}개 종목`;
@@ -441,7 +421,7 @@ function tgAuditAllStocks() {
 
   const lines = [`[종목별 전체 검증] ${title}`, `불일치 ${mismatches.length}개 종목`, ''];
   mismatches.slice(0, 30).forEach(item => {
-    lines.push(`■ ${item.name}`);
+    lines.push(`■ ${item.name}${item.issues?' · 원장 미확인 '+item.issues+'건':''}`);
     item.rows.forEach(row => lines.push('  ' + _tgFormatAuditLine(row)));
   });
   if (mismatches.length > 30) lines.push(`... 외 ${mismatches.length - 30}개 종목`);
@@ -449,11 +429,11 @@ function tgAuditAllStocks() {
   alert(lines.join('\n'));
 }
 
-function tgAuditStock(name) {
-  const audit = _tgBuildAuditRows(name);
+function tgAuditStock(name,instrumentKey=null) {
+  const audit=_tgBuildAuditRows(name,instrumentKey);
   if (!audit.target) return;
 
   const lines = audit.rows.map(_tgFormatAuditLine);
-  const msg = [`[${audit.target}] 계좌별 대조`, ...lines, '', '※ 차이가 0이 아니면 해당 계좌 거래 내역 점검 필요'].join('\n');
+  const msg = [`[${audit.target}] 계좌별 대조`, ...(audit.issues.length?['원장 미확인 '+audit.issues.length+'건']:[]), ...lines, '', '※ 차이가 0이 아니면 해당 계좌 거래 내역 점검 필요'].join('\n');
   alert(msg);
 }

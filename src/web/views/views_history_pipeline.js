@@ -105,9 +105,30 @@ function _historyQueryStartDate(startMonth, range, todayStr) {
   return _kstDateOffset(date, -days);
 }
 
+function _invalidateHistoryConnection734_(){
+  _invalidateHistoryLoad();
+  __histState.lastSuccessfulView=null;
+  __histState.snapshots=[];
+  __histState.integrityDiagnostics=[];
+  __histState.rangeDiagnosisFailed=null;
+  __histState.missingSnapshotDates=[];
+  __histState.debugByDate={};
+  for(const id of ['histChartWrap','histTableWrap','histCoveragePanel','histDateDetail']){
+    const el=$el(id);if(el)el.innerHTML='';
+  }
+}
 async function loadHistoryChart(retryAttempt = 0) {
   const loadStartedAt = performance.now();
   const requestId = ++__histState.loadRequestId;
+  const target=String(GSHEET_API_URL||'').trim();
+  const generation=typeof getGsheetConnectionGeneration==='function'?getGsheetConnectionGeneration():null;
+  const sameConnection=()=>target===String(GSHEET_API_URL||'').trim() &&
+    generation===(typeof getGsheetConnectionGeneration==='function'?getGsheetConnectionGeneration():null);
+  const current=()=>{
+    if(requestId!==__histState.loadRequestId)return false;
+    if(!sameConnection()){_invalidateHistoryConnection734_();return false;}
+    return true;
+  };
   const queryBtn = $el('btn-history-query');
   const statusEl = $el('histStatusMsg');
   const chartWrap = $el('histChartWrap');
@@ -142,7 +163,7 @@ async function loadHistoryChart(retryAttempt = 0) {
     if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()&&!Array.isArray(stored)){_setHistoryStatus(statusEl,'empty_data');if(coverageEl)coverageEl.textContent='검증된 운영 손익 자료 미확인 · 기존 로컬 원장으로 대체하지 않습니다.';return;}
     const data = stored?{status:'ok',sourceMode:'CONFIRMED_STORED_DISPLAY',snapshots:stored}:await _historyRequestJson('getHistorySource', { from: fromStr }, { timeoutMs: 45000, retry: 1, delayMs: 350, preserveError: true });
     const getHistoryMs = performance.now() - historyStartedAt;
-    if (requestId !== __histState.loadRequestId) return;
+    if (!current()) return;
     if (!data || data.status === 'error') throw new Error(data?.message || '응답 오류');
 
     let snapshots = Array.isArray(data.snapshots) ? data.snapshots : (Array.isArray(data) ? data : []);
@@ -213,7 +234,7 @@ async function loadHistoryChart(retryAttempt = 0) {
           dates: datesToDiagnose.map(snapshot => snapshot.date).join(','),
           candidates: suspiciousDates.join(',')
         }, { timeoutMs: 120000, retry: 0, preserveError: true });
-        if (requestId !== __histState.loadRequestId) return;
+        if (!current()) return;
         if (!integrity) throw Object.assign(new Error('기간 진단 응답이 없습니다.'), { errorCode: 'INVALID_RESPONSE' });
         if (integrity.status === 'error') throw Object.assign(new Error(integrity.message || '기간 진단 오류'), integrity);
         if (!Array.isArray(integrity.diagnostics)) throw Object.assign(new Error('기간 진단 응답 계약 오류'), { errorCode: 'INVALID_RESPONSE' });
@@ -230,6 +251,7 @@ async function loadHistoryChart(retryAttempt = 0) {
         if (integritySourceRevision && integritySourceRevision === String(integrity.integritySourceRevision || '')) _writeHistoryIntegrityCache(integrityCache);
       }
     } catch (error) {
+      if (!current()) return;
       if (error?.errorCode === 'REVISION_CHANGED') throw error;
       rangeDiagnosisFailed = { errorCode: error?.errorCode || 'SERVER_ERROR', phase: error?.phase || '', failedDate: error?.failedDate || '',
         processedDates: Number(error?.processedDates || 0), totalDates: Number(error?.totalDates || snapshots.length),
@@ -262,9 +284,11 @@ async function loadHistoryChart(retryAttempt = 0) {
       message: benchmarkTypes.length ? `비교지수 ${benchmarkTypes.length}개 조회 중...` : '그래프 작성 중...'
     });
     const benchmarkResult = await benchmarkRead;
+    if (!current()) return;
     if (benchmarkResult.error) throw benchmarkResult.error;
     const benchBundle = benchmarkResult.value;
     if (requestId !== __histState.loadRequestId) return;
+    if (!current()) return;
     const benchSeriesMap = benchBundle.seriesMap;
     const benchMetaMap = benchBundle.metaMap;
     const missing = benchBundle.failedTypes;
@@ -305,7 +329,7 @@ async function loadHistoryChart(retryAttempt = 0) {
     // 특정일 상세는 그래프 조회와 분리합니다. 날짜 input 변경 시에만 별도 요청합니다.
 
   } catch(e) {
-    if (requestId === __histState.loadRequestId) {
+    if (current()) {
       // Preserve the last verified graph on transient read failure, including the first query.
       // Never present stale data as a successful refresh.
       const restored = _restoreOrClearDiscardedHistoryView(requestId, chartWrap, tableWrap, coverageEl);
@@ -484,7 +508,9 @@ async function _loadHistoryDateItems(date) {
     const c=_operatingReadContext734_();if(c?.state!=='verified'||date!==c.date){wrap.innerHTML='<p>과거일 종목별 상세는 확인된 저장 요약과 별도입니다. 운영 조회 자료에 해당 일자의 종목별 상세는 없습니다.</p>';return;}
     wrap.innerHTML=_operatingReadTable734_(['종목','코드','계좌','매입금액','평가금액','손익'],c.accountRows.map(r=>[r.name,r.code,r.account,_operatingFmt734_(r.cost),_operatingFmt734_(r.value),_operatingFmt734_(r.pnl)]));return;
   }
+  const target=String(GSHEET_API_URL||'').trim(),generation=typeof getGsheetConnectionGeneration==='function'?getGsheetConnectionGeneration():null;
   const data = await _historyRequestJson('getHistorySourceDetail', { date }, { timeoutMs: 15000, retry: 1 });
+  if(target!==String(GSHEET_API_URL||'').trim()||generation!==(typeof getGsheetConnectionGeneration==='function'?getGsheetConnectionGeneration():null)||$el('histDateItems')!==wrap||String($el('histDetailDate')?.value||__histState.detailDate||'')!==date)return;
   if (!data || data.status === 'error') {
     wrap.innerHTML = `<div style="font-size:.65rem;color:var(--red-lt)">❌ 종목별 상세 조회 실패${data?.message ? ` · ${_escapeHtml(data.message)}` : ''}</div>`;
     return;

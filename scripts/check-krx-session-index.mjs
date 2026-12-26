@@ -121,7 +121,9 @@ assert.ok(weekly.missing.some(x=>x.targetDate==='2026-10-08'),
  'Friday 10/09 holiday must target last verified OPEN date 10/08');
 assert.ok(!weekly.missing.some(x=>x.targetDate==='2026-10-09'),
  'holiday must not be a repair target');
-assert.match(html,/views_history_utils\.js\?v=20261012-1/);
-assert.match(sw,/views_history_utils\.js\?v=20261012-1/);
+const historyUtilsRev=html.match(/views_history_utils\.js\?v=(\d{8})-(\d+)/);
+assert(historyUtilsRev,'history utilities must be versioned');
+assert(Number(historyUtilsRev[1])>20261012||(Number(historyUtilsRev[1])===20261012&&Number(historyUtilsRev[2])>=1),'history utilities cannot regress below the reviewed KRX release');
+assert(sw.includes(`'./views/views_history_utils.js?v=${historyUtilsRev[1]}-${historyUtilsRev[2]}'`),'HTML and service worker history utility revisions must match');
 
 console.log('KRX official session, auth fallback, source failure, calendar UI checks passed');

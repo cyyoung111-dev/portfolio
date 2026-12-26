@@ -18,6 +18,7 @@ import {composeGas9301NhDiagnosticPreview} from './compose-gas9301-nh-diagnostic
 import {composeGas9300TaxScenarioSyncPreview} from './compose-gas9300-tax-scenario-sync-preview.mjs';
 import {composeGas9298NhFinancialIncomePreview} from './compose-gas9298-nh-financial-income-preview.mjs';
 import {composeGas9297NavCollectorTwoStagePreview} from './compose-gas9297-nav-collector-two-stage-preview.mjs';
+import {prepareTradeSnapshotRelease} from './prepare-gas9320-trade-snapshot-release.mjs';
 
 const scriptId='TEST_SCRIPT_IDENTIFIER_12345';
 const expectedDeploymentId='TEST_EXPECTED_DEPLOYMENT_123';
@@ -356,7 +357,8 @@ assert.equal(sourceReport.expectedDeploymentSourceClassification,'APPROVED_LEGAC
   {name:'9.301',source:composeGas9301NhDiagnosticPreview().candidate},
   {name:'9.302',source:composeGas9302NhStatusPreview().candidate},
   {name:'9.303',source:composeGas9303NhCoveragePreview().candidate},
-  {name:'9.304',source:composeGas9304NhContinuationPreview().candidate}
+  {name:'9.304',source:composeGas9304NhContinuationPreview().candidate},
+  {name:'9.320',source:prepareTradeSnapshotRelease().candidate}
  ];
  for(const candidate of sourceCases){
   const files={scriptId,files:[

@@ -74,15 +74,15 @@ function _normalizeHistDate(v) {
 // 매수는 외부 자금 유입(+), 매도는 외부 자금 회수(-)로 분리해 기간별 수익률을 연결합니다.
 // 단순 평가금액/원가 비율과 달리 추가 매수·매도로 포트폴리오 규모가 바뀌어도 수익으로 보지 않습니다.
 function _buildCashflowAdjustedReturnIndex(snapshots, trades) {
-  const values = (Array.isArray(snapshots) ? snapshots : [])
-    .map(snapshot => ({
-      date: _histDateKey(snapshot?.date || ''),
-      evalAmt: [snapshot?.evalAmt, snapshot?.total, snapshot?.eval]
-        .filter(value => typeof value === 'number' || (typeof value === 'string' && value.trim() !== ''))
-        .map(Number).find(Number.isFinite),
-    }))
-    .filter(point => point.date && Number.isFinite(point.evalAmt) && point.evalAmt >= 0)
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const byDate=new Map();
+  for(const snapshot of Array.isArray(snapshots)?snapshots:[]){
+    const date=_histDateKey(snapshot?.date||'');
+    const evalAmt=[snapshot?.evalAmt,snapshot?.total,snapshot?.eval].filter(v=>typeof v==='number'||typeof v==='string'&&v.trim()!=='').map(Number).find(Number.isFinite);
+    if(!date||!Number.isFinite(evalAmt)||evalAmt<0)continue;
+    if(!byDate.has(date))byDate.set(date,{date,evalAmt});
+    else if(byDate.get(date).evalAmt!==evalAmt)byDate.set(date,{date,evalAmt:null,conflict:true});
+  }
+  const values=[...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date));
   if (!values.length) return [];
 
   const cashflowByDate = {};
@@ -94,8 +94,8 @@ function _buildCashflowAdjustedReturnIndex(snapshots, trades) {
     cashflowByDate[date] = (cashflowByDate[date] || 0) + (type === 'buy' ? amount : -amount);
   });
 
-  let returnIndex = 100;
-  const points = [{ date: values[0].date, returnIndex }];
+  let returnIndex=values[0].conflict?null:100;
+  const points=[{date:values[0].date,returnIndex,...(values[0].conflict?{reason:'DUPLICATE_SNAPSHOT_CONFLICT'}:{})}];
   const cashflows = Object.keys(cashflowByDate).sort().map(date => ({ date, amount: cashflowByDate[date] }));
   let cashflowIndex = 0;
   while (cashflowIndex < cashflows.length && cashflows[cashflowIndex].date <= values[0].date) cashflowIndex++;
@@ -107,9 +107,12 @@ function _buildCashflowAdjustedReturnIndex(snapshots, trades) {
       if (cashflows[cashflowIndex].date > previous.date) netCashflow += cashflows[cashflowIndex].amount;
       cashflowIndex++;
     }
-    const growth = previous.evalAmt > 0 ? (current.evalAmt - netCashflow) / previous.evalAmt : NaN;
-    if (Number.isFinite(growth) && growth >= 0) returnIndex *= growth;
-    points.push({ date: current.date, returnIndex });
+    const growth=!previous.conflict&&!current.conflict&&previous.evalAmt>0?(current.evalAmt-netCashflow)/previous.evalAmt:NaN;
+    if(!Number.isFinite(growth)||growth<0){
+      returnIndex=null;points.push({date:current.date,returnIndex,reason:current.conflict?'DUPLICATE_SNAPSHOT_CONFLICT':previous.evalAmt===0?'ZERO_BASE':'UNVERIFIED_CASHFLOW_INTERVAL'});continue;
+    }
+    if(returnIndex===null){returnIndex=100*growth;points.push({date:current.date,returnIndex,restarted:true});}
+    else{returnIndex*=growth;points.push({date:current.date,returnIndex});}
   }
   return points;
 }

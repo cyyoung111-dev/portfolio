@@ -29,7 +29,11 @@ function openLoanEditor() {
   // 스케줄 있을 때 실제 이자지급액 입력행 숨김 (스케줄이 자동 입력)
   const intRow = $el('le-monthlyInterestPaid')?.closest('.editor-row');
   if (intRow) intRow.style.display = LOAN_SCHEDULE.length > 0 ? 'none' : '';
-  $el('loanEditor').classList.add('open');
+  const editor=$el('loanEditor');
+  let note=editor.querySelector('[data-loan-schedule-note]');
+  if(!note){note=document.createElement('p');note.dataset.loanScheduleNote='1';note.className='helper-text';editor.appendChild(note);}
+  note.textContent='잔액·금리·기간은 입력 설정값입니다. 실제 상환 일정은 상환 방식과 금융기관 일정 CSV가 필요하며 임의로 생성하지 않습니다.';
+  editor.classList.add('open');
 }
 
 function closeLoanEditor() {
@@ -67,6 +71,7 @@ function applyLoan() {
 
   persistRealEstateSettings(true);
   renderSummary();
-  renderView();
+  renderView(true);
   closeLoanEditor();
+  if(!LOAN_SCHEDULE.length)showToast('대출 설정 적용 · 실제 상환 일정은 CSV 등록 필요','info');
 }

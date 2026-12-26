@@ -1,0 +1,28 @@
+{
+  "minimumRelease": "20261226-5",
+  "changedAssets": [
+    "domain/plan/plan_calculations.js",
+    "domain/portfolio/data.js",
+    "domain/portfolio/portfolio_service.js",
+    "features/import/mgmt_bulk.js",
+    "features/settings/operating_display734.js",
+    "features/settings/settings_fetch.js",
+    "features/settings/settings_net.js",
+    "features/trade/editor/mgmt_trade.js",
+    "shared/table/views_table.js",
+    "views/views_asset_loan.js",
+    "views/views_history.js",
+    "views/views_history_pipeline.js",
+    "views/views_history_utils.js",
+    "views/views_plan.js",
+    "views/views_plan_export.js",
+    "views/views_plan_retirement.js",
+    "views/views_portfolio.js",
+    "views/views_system.js",
+    "views/views_tradegroup.js",
+    "views/views_trades.js"
+  ],
+  "versionOnlyAssets": [
+    "features/settings/settings_fetch.js"
+  ]
+}

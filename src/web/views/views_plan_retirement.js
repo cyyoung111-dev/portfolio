@@ -89,6 +89,7 @@ function _buildRetirementSection(totalEval) {
     </div>
     ${retirement.pensionSettingsMissing ? '<div class="retirement-cashflow-note" style="color:var(--amber)">⚠️ 연금 수령설정 미입력: 연금자산을 생활비에 자동 투입하지 않으며 은퇴 가능 여부를 확정하지 않습니다.</div>' : ''}
     ${loanDateValidation.warnings.length ? `<div class="retirement-cashflow-note" style="color:var(--amber)">⚠️ ${loanDateValidation.warnings.join(' ')}</div>` : ''}
+    <p id="retirement-draft-status" role="status" class="helper-text">아래 현금흐름은 마지막 저장 기준입니다. 입력을 변경한 뒤 은퇴 기준을 저장하면 재계산됩니다.</p>
     <button data-plan-action="save-retirement" class="btn-purple-sm" style="margin-bottom:14px">💾 은퇴 기준 저장</button>
 
     <div class="retire-flow-grid retire-flow-grid-single">

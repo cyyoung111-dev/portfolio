@@ -71,11 +71,13 @@ function renderSample(source,name,globals={},extra=''){
  assert(dest.innerHTML.trim().length>0,name+' empty markup');
  return dest.innerHTML;
 }
-const sampleHolding={name:'합성 종목',type:'주식',sector:'테스트 섹터',code:'000001',evalAmt:3000,costAmt:2000,pnl:1000,qty:2,price:1500,cost:1000,pct:50,acct:'테스트 계좌'};
+const portfolioHelpers=acctSource.slice(acctSource.indexOf('function _portfolioInstrumentKey734_('),acctSource.indexOf('// ── 섹터별 뷰'));
+assert(portfolioHelpers.includes('function _portfolioRowVerified734_('));
+const sampleHolding={currency:'KRW',name:'합성 종목',type:'주식',sector:'테스트 섹터',code:'000001',evalAmt:3000,costAmt:2000,pnl:1000,qty:2,price:1500,cost:1000,pct:50,acct:'테스트 계좌'};
 const sampleTrade={id:'test-1',name:sampleHolding.name,acct:sampleHolding.acct,code:sampleHolding.code,assetType:'주식',tradeType:'buy',date:'2026-11-17',qty:2,price:1000,memo:''};
 const renderCommon={rows:[sampleHolding],rawTrades:[sampleTrade],ACCT_COLORS:{'테스트 계좌':'#789abc'},SECTOR_COLORS:{'테스트 섹터':'#789abc'},
  pColor:v=>v>=0?'var(--green)':'var(--red)',pSign:v=>v>=0?'+':'',fmt:String,fmtW:String,fmtDateDot:String,
- getEP:()=>({code:'000001',sector:'테스트 섹터'}),getEPType:()=> '주식',getAcctList:()=>['전체','테스트 계좌'],
+ getEP:()=>({code:'000001',sector:'테스트 섹터',currency:'KRW',market:'KRX'}),normalizeStockCode:v=>String(v||''),getEPType:()=> '주식',getAcctList:()=>['전체','테스트 계좌'],
  savedPrices:{'000001':1500},getCode:()=> '000001',renderTabSyncPanel:()=>'',_portfolioDataKey:()=> 'sample',
  GSHEET_API_URL:'',EDITABLE_PRICES:[],window:{},localStorage:{getItem:()=>null},$el:()=>null};
 const tradeSource=readView('views/views_trades.js'),groupSource=readView('views/views_tradegroup.js'),managementSource=readView('views/views_history.js');
@@ -94,14 +96,14 @@ const connectedGsheet=renderSample(managementSource,'renderGsheetView',{
 });
 const wholeViewFixtures={
  acct:acctArea.innerHTML,
- sector:renderSample(acctSource,'renderSectorView',renderCommon),
- merge:renderSample(acctSource,'renderMergeView',{...renderCommon,_mergeListCache:{},mergeSortKey:'eval'}),
+ sector:renderSample(acctSource,'renderSectorView',renderCommon,portfolioHelpers),
+ merge:renderSample(acctSource,'renderMergeView',{...renderCommon,_mergeListCache:{},mergeSortKey:'eval'},portfolioHelpers),
  trades:renderSample(tradeSource,'renderTradesView',{...renderCommon,_getFilteredTrades:()=>[sampleTrade],_tradeFilter:{name:'',acct:'',type:'all'},_tradeSort:{key:'date',dir:1},
   calcRealizedPnl:()=>({totalPnl:0,totalCost:0,pct:0}),_buildTradeDateRepairHTML:()=>'',_buildTradeRealizedContext:()=>({realizedByTrade:new Map(),currentAvgByKey:{}}),
   _tradeRepairDateIsValid:()=>true,_bindTradesViewEvents:empty,_updateTradeSelBar:empty},
   renderer(tradeSource,'_buildTradesSummaryHTML')+'\n'+renderer(tradeSource,'_buildTradesTableHTML')),
  tradegroup:renderSample(groupSource,'renderTradeGroupView',{...renderCommon,_tgFilter:{name:'',acct:''},_tgSearchKey:()=>'',_tgMatchesFilter:()=>true,
-  _tgBuildGroup:()=>({qty:2,avgCost:1000,realizedPnl:0,buyCount:1,sellCount:0,accounts:[],trades:[sampleTrade]}),_bindTradeGroupViewEvents:empty}),
+  _bindTradeGroupViewEvents:empty},readView('domain/portfolio/portfolio_service.js')+'\n'+groupSource.slice(groupSource.indexOf('function _tgCalcPosition('),groupSource.indexOf('function renderTradeGroupView('))),
  history:area.innerHTML,
  // Asset/dividend/plan cards use their production role classes; the prior
  // test continues to measure those roles and the actual plan item template.
