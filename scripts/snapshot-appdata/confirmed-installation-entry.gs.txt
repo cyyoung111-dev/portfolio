@@ -322,7 +322,8 @@ function _confirmedHistoricalRecoveryStatus734_(handler,event){
   const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),before=a.inspect();
   if(before.pending!==false)return null;
   const runtime=_openConfirmedPortfolioGasRuntime_(cfg),auth={epoch:cfg.epoch,credential:io.readOwnerCredential()};
-  const view=runtime.readForDevice(auth),impact=runtime.readMutationImpact(auth);
+  const {view,impact}=typeof runtime.readScheduledImpactView==='function'?runtime.readScheduledImpactView(auth):
+   {view:runtime.readForDevice(auth),impact:runtime.readMutationImpact(auth)};
   if(!view.lastCommitInputMatchesCurrent||!same(view.currentInput,before.source)||!same(impact.source,view.currentInput)||
      !same(impact.checkpoint,view.checkpoint)||impact.pendingCount!==0||impact.nextDate!==null||
      io.nextObservation(view.currentInput)||io.readPublishedImpact(view.currentInput,true))return null;
@@ -674,6 +675,7 @@ function _confirmedInstalledTrigger_(name,e){
    // nonterminal or uncertain journal must be reconciled by its own lane,
    // never by a generic evaluation or second financial Writer.
    const outcome=first.jointPublication?.outcome;
+   if(outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
    if(outcome==='VERIFIED_READBACK'||outcome==='ARCHIVE_DAY_RECOVERED_READBACK'&&first.jointPublication.readbackVerified===true){
     const out={...result,...first,outcome,calculationExecuted:true};audit('RETURNED',out);return out;
    }
@@ -690,6 +692,7 @@ function _confirmedInstalledTrigger_(name,e){
       typeof _ownerCollectJointMorningKmbGas734_==='function'){
     try{first.jointKmbSource=phase('JOINT_KMB_RECOVERY',75000,()=>_ownerCollectJointMorningKmbGas734_(name,e,jointHeld.date));}
     catch(err){first.jointKmbSource={outcome:'FX_HELD_OR_UNCERTAIN',failureCode:_confirmedScheduledJointFailure734_(err)};}
+    if(first.jointKmbSource?.outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
     if(first.jointKmbSource!==null)return stop('DEPENDENCY_HELD');
    }
    if(priority==='JOINT_RECOVERY'&&outcome==='JOINT_CASH_EVIDENCE_HELD'&&
@@ -701,6 +704,7 @@ function _confirmedInstalledTrigger_(name,e){
     catch(_){first.marketSource={outcome:'SOURCE_COLLECTION_UNVERIFIED',failureStage:'NAV_SOURCE_RETRY'};}
     // Source-only recovery must not begin a second financial Writer. If old
     // policy admits no hourly job, preserve the earlier behavior.
+    if(first.marketSource?.outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
     if(first.marketSource?.outcome!=='NO_REVIEWED_SOURCE_JOB'&&first.marketSource!==null)return stop('DEPENDENCY_HELD');
     delete first.marketSource;
    }

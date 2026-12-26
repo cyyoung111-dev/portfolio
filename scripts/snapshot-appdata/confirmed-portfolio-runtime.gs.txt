@@ -285,7 +285,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
  // The immutable input mutation journal is the durable impact queue.
  // A date is complete only when its committed receipt covers the mutation
  // generation. No separate optimistic flag or automatic retry after failure.
- function readMutationImpact(req){
+ function readMutationImpact(req,includeView=false){
   preparedImpact=null;
   const cap=writer.captureState({action:'read',...auth(req)}),checkpoint=_confirmedJobCheckpoint_(cap.head);
   const impact=(()=>{
@@ -318,7 +318,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
     readinessSha:port.hash(_confirmedInputCanonical_({scope:impact.scope,checkpoint,mutationJournalSha,date:impact.nextDate,rows:result.rows}))};
    preparedImpact={checkpoint,source:impact.source,date:impact.nextDate,key:calculationKey(args),result:JSON.parse(_confirmedInputCanonical_(result))};
   }
-  return impact;
+  return includeView?{view:readView(cap.head),impact}:impact;
  }
  // Verify the actual immutable snapshot journal against the reviewed
  // observation date list. A calculation on a different input is not proof.
@@ -460,6 +460,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   readAttributionHistory,
   readSourcePage,
   readMutationImpact,
+  readScheduledImpactView:req=>readMutationImpact(req,true),
   readObservationProgress,
   previewHistoricalCorrection,applyHistoricalCorrection,
   mutateForDevice(req,verifyNav,admitNewMutation){

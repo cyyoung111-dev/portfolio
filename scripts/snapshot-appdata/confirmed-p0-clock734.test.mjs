@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 function setup(){
  const c=vm.createContext({});
- for(const n of ['independent-writer-gate','confirmed-input-manifest','confirmed-calculation-coordinator','confirmed-source-publication','confirmed-installation-entry'])
+ for(const n of ['independent-writer-gate','confirmed-input-manifest','confirmed-calculation-coordinator','confirmed-source-publication','confirmed-installation-entry','confirmed-portfolio-runtime','confirmed-operating-entry','trigger-binding'])
   vm.runInContext(readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8'),c);
  return c;
 }
@@ -42,4 +42,30 @@ for(const close of [true,false])test(close?'unverified close never enters publis
  c._ownerRunScheduledKmbFxGas734_=()=>({outcome:'KMB_ROLLING_SOURCE_CHECKED',rollingFxPublication:{outcome:'SCHEDULED_BUDGET_DEFERRED'}});
  const r=c._confirmedInstalledTrigger_(close?'runDailyPortfolioClose1900':'runPortfolioCloseBackfill2210',{});
  assert.equal(collections,close?1:0);assert.equal(pubs,0);assert.equal(calls,1);if(!close)assert.equal(r.outcome,'SCHEDULED_BUDGET_DEFERRED');
+});
+for(const expire of [false,true])test('hourly locked capture and final time budget '+expire,()=>{
+ const c=setup(),epoch='test',handler='runPendingTradeSnapshotRebuild',release=hash('rel'),credential='a'.repeat(40);
+ const cfg={epoch,credentialSha:hash(credential),legacyCredentialSha:hash('old'),release,identity:'clock',triggers:{[handler]:{uid:'id',eventType:'CLOCK'}}};
+ const source=c._confirmedInputManifest_(bundle,hash).source;
+ let reads=0,controls=0,runs=0;
+ c._makeConfirmedInputAuthority_=()=>({io:{hash,lock:f=>f(),readState:()=>({schema:1,epoch,generation:1,digest:hash('[]'),source,journal:[],rows:[]}),
+ readCommittedInputs:()=>{reads++;return bundle;},publish:()=>assert.fail()}});
+ c._makeConfirmedFinancialCalculator_=()=>()=>assert.fail();
+ const runtime=c._makeConfirmedPortfolioRuntime_({hash},cfg);
+ const entry=c._makeConfirmedOperatingEntry_({...runtime,runForHandler(){runs++;return {calculationExecuted:true};}},cfg,{
+ withExecutionLease:f=>f(),readControl(){controls++;return {epoch,release,mode:'CONFIRMED',writesOpen:true,legacyWriteDisabled:true,activeLegacyWriters:0};},
+ resolveTarget:()=>({date,source,confirmed:true,readinessSha:hash('ready')}),readOwnerCredential:()=>credential,
+ listOwnerTriggers:()=>[{uid:'id',eventType:'CLOCK',handler}],now:()=>now,hash,runNonce:()=>1,handleObservation:()=>assert.fail()});
+ const result=entry.handleTrigger(handler,{triggerUid:'id'},{mayStart:()=>!expire||controls<2});
+ assert.equal(runs,expire?0:1);assert.equal(reads,1);
+ if(expire)assert.equal(result.outcome,'SCHEDULED_BUDGET_DEFERRED');
+ assert.equal('view' in runtime.readMutationImpact({epoch,credential}),false);
+});
+test('joint clock budget deferral does not signal a failed dependency or retry',()=>{
+ const c=setup();let calls=0,joint=0;
+ c.Date=class extends Date{static now(){return now;}};
+ c._confirmedInstalledEntry_=()=>({handleTrigger(){calls++;return {outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:'JOINT_RECOVERY'};}});
+ c._ownerExecuteJointScheduledCashGas734_=()=>{joint++;return {outcome:'SCHEDULED_BUDGET_DEFERRED'};};
+ const r=c._confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',{});
+ assert.equal(calls,1);assert.equal(joint,1);assert.equal(r.outcome,'SCHEDULED_BUDGET_DEFERRED');
 });

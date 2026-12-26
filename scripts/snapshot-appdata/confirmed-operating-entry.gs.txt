@@ -268,12 +268,14 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    if(!mayStart(90000))return defer('EVALUATION_INPUT',publication);
    mark('EVALUATION_INPUT','STARTED');
    const auth={epoch:cfg.epoch,credential:io.readOwnerCredential()};
-   const view=runtime.readForDevice(auth);
+   const paired=role==='CALCULATE_IMPACT_DATE'&&typeof runtime.readScheduledImpactView==='function'?
+    runtime.readScheduledImpactView({...auth,verifyNext:true}):null;
+   const view=paired?paired.view:runtime.readForDevice(auth);
    // Resolver supplies the previously verified market/impact date rather
    // than trigger wall time (particularly the midnight backfill).
    let requested=null,mutationReadiness=null;
    if(role==='CALCULATE_IMPACT_DATE'&&typeof runtime.readMutationImpact==='function'){
-    const impact=runtime.readMutationImpact({...auth,verifyNext:true});
+    const impact=paired?paired.impact:runtime.readMutationImpact({...auth,verifyNext:true});
     if(!same(impact.checkpoint,view.checkpoint)||!same(impact.source,view.currentInput))fail('SOURCE_NOT_READY');
     requested=impact.nextDate;
     if(requested!==null){
@@ -351,6 +353,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    mark('EVALUATION_INPUT','RETURNED');
    if(!mayStart(75000))return defer('EVALUATION_SAVE',publication);
    checkedControl(true);
+   if(!mayStart(75000))return defer('EVALUATION_SAVE',publication);
    mark('EVALUATION_SAVE','STARTED');
    const result=runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,
      checkpoint:view.checkpoint,expectedSource:proof.source});
