@@ -1286,3 +1286,46 @@ test('final lease: recurring control updates and exhausted time do not publish',
  const b=actualCheckpointFixture734();let advance;const q=runWithVerifiedRenewal734(b,{onCapture(n,fn){advance=fn},elapsed:260000,modifyCapture(c){const pub=c.publishCheckpoint;return {...c,publishCheckpoint(ref,hooks){b.setControl({...b.control,expiresAt:1000001});advance();return pub(ref,hooks)}}}});
  assert.throws(()=>q.result(),/REPLAN_DEFERRED/);assert.equal(b.writes.length,0);
 });
+
+test('RAW scheduled rotation bypasses invalid bindings without hiding unbacked receipts',()=>{
+ const f=cycleFixture(),inventory=Array.from({length:27},(_,i)=>f.add(18000+i,1));
+ f.io.roots.push(...Array.from({length:65},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ f.io.pendingMarketReceipts=inventory.map((r,i)=>i<2?{...r,jobSha:'0'.repeat(64)}:r);
+ const a=f.budgetRun({archive:'rotation day1'});
+ console.log('RAW_ROTATION_DAY1',JSON.stringify({kind:a.kind,archived:a.durablyArchivedReceipts,missing:a.missingSources,unbacked:a.unbackedReceipts,deferred:a.deferredSources,unverified:a.unverifiedSources,groups:a.checkpointedGroups,reason:a.resumeReason}));
+ assert.equal(a.missingSources,a.unbackedReceipts);
+ assert.equal(a.missingSources,a.deferredSources+a.unverifiedSources);
+ assert.ok(a.durablyArchivedReceipts>=20);
+ assert.equal(a.automaticResumeRequired,true);
+ const b=f.budgetRun({archive:'rotation day2'});
+ assert.equal(b.durablyArchivedReceipts,25);assert.equal(b.missingSources,2);assert.equal(b.unbackedReceipts,2);
+ assert.equal(b.unverifiedSources,2);assert.equal(b.deferredSources,0);assert.equal(b.resumeReason,'ROTATION_EXHAUSTED');
+ assert.equal(b.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(b.automaticResumeRequired,true);
+ // The actual source binding has been corrected for the next natural run.
+ f.io.pendingMarketReceipts=inventory;
+ const c=f.budgetRun({archive:'rotation day3'});
+ assert.equal(c.durablyArchivedReceipts,27);assert.equal(c.missingSources,0);assert.equal(c.unbackedReceipts,0);
+ assert.equal(c.automaticResumeRequired,false);assert.equal(c.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ console.log('RAW_ROTATION_CONVERGENCE',a.durablyArchivedReceipts,b.durablyArchivedReceipts,c.durablyArchivedReceipts);
+});
+
+test('RAW empty retained binding must never disappear from completion accounting',()=>{
+ const f=cycleFixture(),empty=f.add(19000,0),good=f.add(19001,1);
+ f.io.pendingMarketReceipts=[empty,good];
+ const a=f.budgetRun();
+ assert.equal(a.inventoryReceipts,2);assert.equal(a.durablyArchivedReceipts,1);
+ assert.equal(a.missingSources,1);assert.equal(a.unbackedReceipts,1);assert.equal(a.unverifiedSources,1);assert.equal(a.deferredSources,0);
+ assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(a.automaticResumeRequired,true);
+ assert.equal(a.resumeReason,'ROTATION_EXHAUSTED');
+ const saved=JSON.parse(f.store.read(f.checkpoint()).text);
+ assert.equal(saved.payload.continuation.proofIndex.groups.flatMap(g=>g.receipts).some(r=>r.ref.sha===empty.ref.sha),false);
+ console.log('RAW_EMPTY_BINDING_ACCOUNTED',a.inventoryReceipts,a.durablyArchivedReceipts,a.missingSources);
+});
+
+test('RAW missing root graph receipt outside inventory remains independently reported',()=>{
+ const f=cycleFixture();f.unmap();f.io.pendingMarketReceipts=[];
+ const a=f.budgetRun();
+ assert.equal(a.inventoryReceipts,0);assert.equal(a.unbackedReceipts,0);
+ assert.equal(a.nonInventoryMissingSources,1);assert.equal(a.missingSources,1);assert.equal(a.rootMissingSources,1);
+ assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(a.automaticResumeRequired,true);
+});
