@@ -351,7 +351,6 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     throw err;
    }
    mark('EVALUATION_INPUT','RETURNED');
-   if(!mayStart(75000))return defer('EVALUATION_SAVE',publication);
    checkedControl(true);
    if(!mayStart(75000))return defer('EVALUATION_SAVE',publication);
    mark('EVALUATION_SAVE','STARTED');
