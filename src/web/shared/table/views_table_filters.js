@@ -47,6 +47,7 @@ function applyTableFilter(tableId, col, checkedVals) {
     st.filters[col] = checkedVals;
   }
   rerenderTable(tableId);
+  if(tableId==='tbl_acct'&&typeof currentView!=='undefined'&&currentView==='acct'&&typeof renderDonut==='function')renderDonut();
   closeAllDropdowns();
 }
 
@@ -54,6 +55,7 @@ function clearTableFilter(tableId, col) {
   const st = getTableState(tableId);
   delete st.filters[col];
   rerenderTable(tableId);
+  if(tableId==='tbl_acct'&&typeof currentView!=='undefined'&&currentView==='acct'&&typeof renderDonut==='function')renderDonut();
 }
 
 function clearAllTableFilters(tableId) {
@@ -61,6 +63,7 @@ function clearAllTableFilters(tableId) {
   st.filters = {};
   st.sortCol = null;
   rerenderTable(tableId);
+  if(tableId==='tbl_acct'&&typeof currentView!=='undefined'&&currentView==='acct'&&typeof renderDonut==='function')renderDonut();
 }
 
 function setTableSort(tableId, col) {
@@ -72,6 +75,7 @@ function setTableSort(tableId, col) {
     st.sortDir = col === 'pct' || col === 'pnl' || col === 'eval' ? 'desc' : 'asc';
   }
   rerenderTable(tableId);
+  if(tableId==='tbl_acct'&&typeof currentView!=='undefined'&&currentView==='acct'&&typeof renderDonut==='function')renderDonut();
   closeAllDropdowns();
 }
 

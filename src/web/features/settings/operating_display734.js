@@ -6,6 +6,9 @@
 const _OPERATING_PROJECTION_LEGACY734 = 'https://script.google.com/macros/s/AKfycbyX82IyOI6U3qfJpgqij-abQXHyXd9at3sqH3Z3C9GjvKOUdTZmhTrSwUaCykRBQCgYGQ/exec';
 const _OPERATING_PROJECTION_API734 = 'https://script.google.com/macros/s/AKfycbyLdmNehBetKe3yq1Uxn9pQ_VX3cMOibkjE4i_ZB76podNeu93QEbRV59eBA5gYGik/exec';
 function _operatingProjectionRoute734(target){return String(target||'').trim()===_OPERATING_PROJECTION_LEGACY734?_OPERATING_PROJECTION_API734:'';}
+// Bind the already-reviewed transport denylist as soon as the exact route is known.
+function _bindOperatingLegacyRead734_(){const target=typeof GSHEET_API_URL==='undefined'?'':String(GSHEET_API_URL||'').trim();if(_operatingProjectionRoute734(target)&&typeof _issue734LegacyReadTargets_!=='undefined')_issue734LegacyReadTargets_.add(target);}
+_bindOperatingLegacyRead734_();
 let _operatingDisplay734 = null, _operatingRead734 = null;
 const _OWNER_TRADE_EDITOR734='https://script.google.com/macros/s/AKfycbzbC6cipbCiFX5IEkl8JtQ0Wrtc4h4M-z3BAqefrRswPRzenfGePHbfabNLoREfEJuw/exec?view=portfolio#sourcePanel';
 function _ownerTradeManaged734_(){
@@ -162,6 +165,7 @@ function _operatingDisplayStatus734(target,connection){
  return {date:p.date,generation:p.generation,count:p.latest.count,liveReady:p.liveReady===true,operatingStatus:status};
 }
 function _setOperatingDisplayLabels734(){
+ _bindOperatingLegacyRead734_();
  const full=$el('quickFetchBtn'),live=$el('quickPriceBtn'),date=$el('quickDateInput');
  const set=(el,label,title)=>{if(!el)return;const span=el.querySelector('span');if(span)span.textContent=label;else el.setAttribute('aria-label',label);el.title=title;el.setAttribute('aria-label',label);};
  if(date){date.value=getDateStr(0);date.disabled=true;date.dataset.operatingHeld734='1';date.title='과거일: 손익 그래프 특정일 조회';}
@@ -711,7 +715,7 @@ function _renderOperatingConnection734_(area){
   '<p>운영 예약: '+(lease?'제어 검증 '+lease.operatingSchedules+'개 · '+e(new Date(Date.parse(lease.checkedAt)+32400000).toISOString().slice(0,16).replace('T',' '))+' KST':'현재 제어 증빙 미확인')+' (실제 백업 성공과 별개)</p>'+
   '<p>부동산·대출 설정: '+(aux?.stale?'이전 확인 자료':aux?.state==='verified'?'조회 확인':aux?.state==='partial'?'일부 확인':'미확인')+'</p>'+
   _operatingButton734_('refresh','운영 조회 새로고침')+' '+_operatingButton734_('aux','저장 설정 재조회')+' '+_operatingButton734_('owner','소유자 원장 열기')+
-  '<p>거래·가격 저장, 복원, NAV/키/예약 변경은 이 조회 화면과 분리되어 있습니다. 기존 로컬 복구사본은 변경·삭제하지 않습니다.</p>'+
+  '<p>거래·가격 저장, 복원, NAV/키/예약 변경은 이 조회 화면과 분리되어 있습니다. 기존 로컬 복구사본은 변경·삭제하지 않습니다.</p>'+(typeof _pendingLegacyJournal==='function'&&_pendingLegacyJournal()?'<p>이 기기의 미확인 구 기록 존재 · 원본 대조 전 보존</p><button id="btn-export-legacy-journal" type="button" class="btn-sm">구 로컬 기록 백업</button>':'')+
   '<details><summary>조회 인증 토큰 설정 (필요할 때만)</summary><label>접근 토큰 <input type="password" id="gsheetAccessTokenInput" autocomplete="off" placeholder="24자 이상의 토큰"></label> <button id="btn-save-gsheet-access-token" class="btn-purple-sm">저장 · 검증</button><p id="gsheetAccessTokenStatus">'+(configured?'이 기기에 토큰 설정됨':'토큰 미설정')+' · 원문은 표시하지 않습니다.</p></details>');
  _operatingCommonButtons734_(area);return true;
 }
@@ -775,7 +779,7 @@ function _operatingPlanScenario734_(kind,c){
   '<label>ISA 가정 유형 <select aria-label="ISA 가정 유형" data-operating-plan-input734="isaType"><option value="general">일반형</option><option value="special"'+(d.isaType==='special'?' selected':'')+'>서민·농어민형</option></select></label>'+
   _operatingScenarioInput734_('dividend','일반 계좌 가정 과세 배당 (원)')+_operatingScenarioInput734_('domesticSale','국내주식 가정 매도액 (원)');
  }else{
-  const tax=c.aux?.taxTypes||{},general=c.accountRows.filter(x=>tax[x.account]==='일반').reduce((n,x)=>n+x.value,0);
+  const tax=c.aux?.taxTypes||{},general=c.accountRows.every(x=>tax[x.account])?c.accountRows.filter(x=>tax[x.account]==='일반').reduce((n,x)=>n+x.value,0):null;
   body+='<p>저장 분류 참고 일반계좌 금융자산 '+_operatingFmt734_(general)+'원 (실제 가용 현금 아님). ISA·연금은 자동 합산하지 않습니다. 은퇴 후 기타 순수입에 사용자가 가정한 연금·배당을 포함할 수 있습니다.</p>'+
   _operatingScenarioInput734_('start','은퇴 계산 시작 가용자산 (원)')+_operatingScenarioInput734_('age','현재 나이',18,100,1)+_operatingScenarioInput734_('target','은퇴 나이',18,100,1)+_operatingScenarioInput734_('years','은퇴 기간 (년)',1,60,1)+
   _operatingScenarioInput734_('monthly','은퇴 전 월 투자액 (원)')+_operatingScenarioInput734_('living','현재 월 생활비 (원)')+_operatingScenarioInput734_('other','은퇴 후 연간 기타 순수입 (원)')+

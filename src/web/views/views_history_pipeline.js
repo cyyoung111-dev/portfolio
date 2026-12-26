@@ -354,11 +354,11 @@ function _renderHistoryDateDetail(snapshots) {
     ? `<div style="font-size:.65rem;color:var(--amber);margin-top:7px">⚠️ ${_escapeHtml((exact.navInputRequiredCodes || []).join(', '))} NAV 미입력 · 직전 확정 NAV를 사용한 임시 손익입니다.</div>` : '';
   const item = (label, value, valueColor = 'var(--text)') => `<div style="padding:8px 10px;border-radius:8px;background:var(--s1);border:1px solid var(--border)"><div style="font-size:.61rem;color:var(--muted)">${label}</div><div style="font-size:.82rem;font-weight:700;color:${valueColor};font-variant-numeric:tabular-nums">${value}</div></div>`;
   wrap.innerHTML = `<div style="margin:-2px 0 12px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--s2)">
-    <div style="font-size:.70rem;font-weight:700;color:var(--text);margin-bottom:7px">${_escapeHtml(_fmtHistDateCompact(selected))} 원자료 기반 평가</div>
+    <div style="font-size:.70rem;font-weight:700;color:var(--text);margin-bottom:7px">${_escapeHtml(_fmtHistDateCompact(selected))} ${typeof _operatingManaged734_==='function'&&_operatingManaged734_()?'확정 저장 평가':'원자료 기반 평가'}</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px">
       ${item('평가금액', _fmtKrw(evalAmt))}${item('매입원가', _fmtKrw(costAmt), 'var(--muted)')}${item('손익', `${pSign(pnl)}${_fmtKrw(pnl)}`, color)}${item('수익률', `${pSign(pnl)}${pct.toFixed(1)}%`, color)}
     </div>
-    <div style="font-size:.61rem;color:var(--muted);margin-top:7px">확정 가격이력·펀드 NAV·좌수·환율·거래원장으로 재구성한 손익이며 기존 Snapshot 중복과 무관합니다.</div>${navWarning}
+    <div style="font-size:.61rem;color:var(--muted);margin-top:7px">${typeof _operatingManaged734_==='function'&&_operatingManaged734_()?'서버 검증 확정 저장 요약이며 실제 원천 상세는 별도입니다.':'확정 가격이력·펀드 NAV·좌수·환율·거래원장으로 재구성한 손익이며 기존 Snapshot 중복과 무관합니다.'}</div>${navWarning}
     <div id="histDateItems" style="margin-top:10px"></div>
   </div>`;
 }
@@ -543,6 +543,7 @@ function _renderHistoryCoverage(el, coverage, mode, sourceRecomputed) {
 }
 
 async function repairHistorySnapshotGaps() {
+  if(typeof _operatingManaged734_==='function'&&_operatingManaged734_())return false;
   const dates = Array.from(new Set(__histState.missingSnapshotDates || [])).filter(Boolean);
   if (!dates.length || !GSHEET_API_URL) return;
   if (!confirm(`${dates.length}개의 누락 스냅샷을 가격이력과 거래이력으로 복구할까요?\n처리 중에는 화면을 닫지 마세요.`)) return;

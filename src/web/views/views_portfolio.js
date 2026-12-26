@@ -295,17 +295,21 @@ function renderDonutCore() {
     return result;
   };
 
-  const donutCacheKey = `${currentView}|${acctFilter}|${typeFilter}|${_portfolioDataKey()}`;
+  const columns=currentView==='acct'&&typeof getTableState==='function'?getTableState('tbl_acct').filters:{};
+  const colKey=JSON.stringify(Object.entries(columns||{}).map(([k,v])=>[k,[...v]]));
+  const donutCacheKey = `${currentView}|${acctFilter}|${typeFilter}|${colKey}|${_portfolioDataKey()}`;
   let model = _donutModelCache.key === donutCacheKey ? _donutModelCache.model : null;
   if (!model) {
     let totals = {}, getColor, title;
     if (currentView === 'acct') {
-      const filteredRows = rows.filter(r =>
+      let filteredRows = rows.filter(r =>
         (!acctFilter || acctFilter === '전체' || r.acct === acctFilter)
         && (typeFilter === '전체' || _portfolioAssetType(r) === typeFilter));
-      if ((acctFilter && acctFilter !== '전체') || typeFilter !== '전체') {
+      const colActive=Object.keys(columns||{}).length>0;
+      if(colActive)filteredRows=filteredRows.filter(r=>Object.entries(columns).every(([k,v])=>v.has(getFilterValue(r,k))));
+      if ((acctFilter && acctFilter !== '전체') || typeFilter !== '전체'||colActive) {
         // Both filters must affect the chart as well as the account table.
-        title = [acctFilter !== '전체' ? acctFilter : '', typeFilter !== '전체' ? typeFilter : '', '종목별 비중'].filter(Boolean).join(' · ');
+        title = [acctFilter !== '전체' ? acctFilter : '', typeFilter !== '전체' ? typeFilter : '', colActive?'표 필터':'', '종목별 비중'].filter(Boolean).join(' · ');
         filteredRows.forEach(r => { totals[r.name] = (totals[r.name]||0) + r.evalAmt; });
         totals = collapseToTop(totals, 8);
         const acctKeys = Object.keys(totals);

@@ -259,10 +259,10 @@ function buildCompactMobileTabs() {
 // ════════════════════════════════════════════════════════════════
 let currentView = 'acct';
 
-const TABS_NO_CHARTS = new Set(['trades','tradegroup','history','div','asset','stocks','gsheet','plan']);
+const TABS_NO_CHARTS = new Set(['trades','tradegroup','history','div','asset','stocks','gsheet']);
 function shouldRenderCharts(viewId) {
   const v = viewId || currentView;
-  return !TABS_NO_CHARTS.has(v);
+  return !TABS_NO_CHARTS.has(v)&&!(v==='plan'&&typeof _operatingManaged734_==='function'&&_operatingManaged734_());
 }
 const PERF_MODE = (function() {
   try {
