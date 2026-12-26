@@ -1375,7 +1375,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const archivedDependencyMissing=proofMode?verified.missing.filter(sha=>bySha.has(sha)&&durable.has(sha)):[];
  const unverified=proofMode?[...unbacked.filter(sha=>attemptedNow.has(sha)),...nonInventoryMissing,...archivedDependencyMissing]:verified.missing;
  const unresolved=proofMode?unbacked.length+nonInventoryMissing.length+archivedDependencyMissing.length:new Set([...deferred,...verified.missing]).size;
- if(typeof io.onVerified==='function')io.onVerified([...currentVerified]);
+ if(typeof io.onVerified==='function')io.onVerified([...currentVerified].filter(sha=>!proofMode||durable.has(sha)));
  if(typeof io.onAttempted==='function')io.onAttempted([...chosen]);
  return {kind:unresolved||revalidationDue||retirementPending?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',
   setSha:set.sha,financialArchiveSha:archiveSha,manifestSha:base.result.manifestSha,sourceGeneration:head.source.sourceGeneration,
@@ -1454,6 +1454,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
    requestReplan(fresh,rootChanged&&inventoryChanged?'ROOTS_AND_INVENTORY':rootChanged?'ROOTS':'INVENTORY');
   // Real adapter rechecks control, graph, inventory and head under final write lease.
   // Only an explicit before-write signal with private Error identity may replan.
+  guard(); // Recapture and stability checks can consume the remaining write budget.
   fresh.publishCheckpoint(ref,{assertStable:()=>{guard();io.assertStable();guard();},onPrewriteReplan:requestReplan});
   checkpoint=ref;
  };

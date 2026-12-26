@@ -1492,3 +1492,19 @@ test('actual observed RAW fanout shape: 9 CLOSE×37, 4 NAV, 10 FX, 3 archived NA
  assert.equal(r.missingSources,0);
 });
 
+test('deadline after final recapture prevents invoking checkpoint writer and resumes from root',()=>{
+ const f=cycleFixture();f.io.pendingMarketReceipts=[f.add(47001,1)];
+ let time=0,n=0,writes=0;
+ const r=f.budgetRun({nowFn:()=>time,recapture:c=>{if(++n===2)time=300000;return c;},onCheckpoint:()=>writes++});
+ assert.equal(writes,1);assert.equal(r.resumeReason,'TIME_BUDGET');assert.equal(r.automaticResumeRequired,true);
+ assert.equal(r.durablyArchivedReceipts,0);assert.equal(r.unbackedReceipts,1);
+ const next=f.budgetRun();assert.equal(next.durablyArchivedReceipts,1);assert.equal(next.automaticResumeRequired,false);
+});
+test('unversioned receipt does not inflate verifiedThisRun and is retried next capture',()=>{
+ const f=cycleFixture();f.io.pendingMarketReceipts=[f.add(47002,1)];
+ const base=f.versioned.createVerified;
+ f.versioned.createVerified=(n,t)=>{const r=base(n,t);return {...r,stored:{...r.stored,version:null}};};
+ const r=f.budgetRun();assert.equal(r.verifiedThisRun,0);assert.equal(r.byteVerifiedWithoutDurableProof,1);
+ assert.equal(r.automaticResumeRequired,true);f.versioned.createVerified=base;
+ const next=f.budgetRun();assert.equal(next.verifiedThisRun,1);assert.equal(next.automaticResumeRequired,false);
+});
