@@ -14,13 +14,15 @@ const date='2026-12-28',now=Date.parse(date+'T01:00:00Z');
 const bundle={generation:1,calculationVersion:'test',inputs:Object.fromEntries(['ledger','nav','fundUnits','closingPrices','fx','referenceData'].map(k=>[k,{revision:'r',schema:'v1',origin:'test',asOf:date,marketDates:{KRX:date,US:date,FX:date},confirmed:true,contentSha:hash('[]'),data:[]}]))};
 const handler='runPortfolioMorningKrxBackfill0845';
 function fixture(){
- const c=setup(),receipts=new Map(),calls=[],cursor={},attempts=[];
+ const c=setup(),receipts=new Map(),calls=[],cursor={},attempts=[],claims=new Map();
  let clock=now,denied=false,limit=2,spent=0,mode='NO_PUBLISHED_ROWS';
  const jobs=[['F00001',21],['F00001',22],['F00001',23],['F00002',24],['F00002',25],['F00002',26]].map(([code,n])=>({handler,kind:'NAV',code,from:'2026-12-'+n,to:'2026-12-'+n,runDate:date,runDayStatus:'OPEN',navObservationThrough:date,calendarEvidenceSha:hash('cal'),closed:[]}));
  const plan={jobs,rollingApproval:true,ownerReviewed:true,receiptSha:hash('plan'),scope:'SOURCE_COLLECTION_ONLY',expiresAt:now+86400000};
  const io={hash,now:()=>clock,readPlan:()=>plan,readPrior:()=>bundle,readReceipt:k=>receipts.get(k),
   saveReceipt(k,r){const receiptSha=hash(JSON.stringify(r));receipts.set(k,{...r,receiptSha});return receiptSha;},
-  readNavRotation:()=>({...cursor}),advanceNavRotation:(code,to)=>{attempts.push([code,to]);cursor[code]=to;cursor.last=code;},
+  readNavRotation:()=>({...cursor}),advanceNavRotation:(code,to,_,end)=>{attempts.push([code,to]);cursor[code]=to;cursor.last=code;(cursor.roundEnd??={})[code]=end;},
+  claimNavAttempt:(j)=>{if((claims.get(j.code)?.until??0)>clock)return null;const token=hash(j.code+clock);claims.set(j.code,{token,until:clock+420000});return token;},
+  releaseNavAttempt:(code,token)=>{if(claims.get(code)?.token===token)claims.delete(code)},
   readNavAccessDenials:code=>denied&&code==='F00001'?{PRIMARY:hash('deny')}:{},
   mayStartProvider:()=>spent<limit,collectClose:()=>assert.fail(),
   collectNav(j){spent++;calls.push([j.code,j.from]);return {outcome:mode};}};
@@ -107,4 +109,55 @@ test('a late provider failure keeps the earlier RAW receipt and does not publish
  f.io.collectNav=real;f.io.hasVerifiedReplay=()=>true;
  for(let i=0;i<3;i++)f.run();
  assert.equal(f.calls.length,6);assert.equal(new Set(f.calls.map(x=>x[1])).size,6);
+});
+
+test('continuously appended dates cannot postpone an older unfinished cohort forever',()=>{
+ const f=fixture();
+ f.plan.jobs=f.plan.jobs.filter(j=>j.to.endsWith('21')||j.to.endsWith('24'));
+ // Start with 21 and 24, then append one later approved date per fund before each clock.
+ f.run();
+ for(let i=1;i<=3;i++){
+  for(const [code,day] of [['F00001',21+i],['F00002',24+i]]){
+   const to='2026-12-'+day;
+   f.plan.jobs.push({...f.plan.jobs.find(j=>j.code===code),from:to,to});
+  }
+  f.run();
+ }
+ assert.ok(f.calls.filter(([code,d])=>code==='F00001'&&d==='2026-12-21').length>=2);
+ assert.ok(f.calls.filter(([code,d])=>code==='F00002'&&d==='2026-12-24').length>=2);
+});
+test('overlapping regular and hourly NAV runs do not call the same fund concurrently',()=>{
+ const f=fixture(),c=setup(),target='2026-12-21';
+ f.plan.jobs=[{...f.plan.jobs[0],navRetryOnHourly:true}];
+ let inside=false,held=null;const real=f.io.collectNav;
+ f.io.collectNav=j=>{
+  if(!inside){inside=true;held=c._runIndependentScheduledSource734_({handler:'runPendingTradeSnapshotRebuild',retryTargetDate:target,today:date},f.io);}
+  return real(j);
+ };
+ f.run();
+ assert.equal(f.calls.length,1,'overlapping clocks issued duplicate NAV requests');
+ assert.equal(held.outcome,'SCHEDULED_BUDGET_DEFERRED');
+});
+test('actual adapter shares one bounded fund claim across clock lanes, recovers after interruption and guards receipt drift',()=>{
+ const c=setup(),prefix='confirmed_install_fixture_',planSha=hash('approved'),jobSha=hash('job'),receiptSha=hash('receipt');
+ const props=new Map([[prefix+'market_source_plan_ref',JSON.stringify({sha:planSha})]]);
+ let clock=now,locked=false,writes=0;
+ const env={now:()=>clock,hash,get:k=>props.get(k)??null,withUserLock(fn){assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
+  set(k,v){assert.ok(locked);assert.match(k,/nav_attempt734_F0000[12]$/);props.set(k,v);writes++;}};
+ c.Utilities={formatDate:()=>date};c._ownerControlRecordGasEnv1680_=()=>env;c._confirmedInstalledPorts_=()=>({cfg:{epoch:'fixture'},operatingIo:{},ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true})}});
+ c._confirmExistingSnapshotTrigger_=()=>{};c._makeConfirmedInputAuthority_=()=>({});c._confirmedInputGasPort_=()=>({});
+ c._runIndependentScheduledSource734_=(_,io)=>io;
+ const a=c._ownerRunScheduledMarketSourceGas734_(handler,{}),b=c._ownerRunScheduledMarketSourceGas734_('runPendingTradeSnapshotRebuild',{},undefined,null,'2026-12-21');
+ const spec={kind:'NAV',code:'F00001',from:'2026-12-21',to:'2026-12-21'};
+ const first=a.claimNavAttempt(spec,jobSha,planSha,null);
+ assert.equal(typeof first,'string');assert.equal(b.claimNavAttempt({...spec,to:'2026-12-22'},hash('other'),planSha,null),null);
+ const other=b.claimNavAttempt({...spec,code:'F00002'},hash('other fund'),planSha,null);assert.equal(typeof other,'string');
+ b.releaseNavAttempt('F00002',other);assert.equal(writes,3);
+ clock+=419999;assert.equal(b.claimNavAttempt(spec,jobSha,planSha,null),null);
+ clock+=2;const second=b.claimNavAttempt(spec,jobSha,planSha,null);assert.notEqual(second,first);
+ a.releaseNavAttempt('F00001',first);assert.equal(JSON.parse(props.get(prefix+'nav_attempt734_F00001')).token,second);
+ b.releaseNavAttempt('F00001',second);assert.equal(writes,5);
+ props.set(prefix+'market_source_'+jobSha,JSON.stringify({sha:receiptSha}));
+ assert.equal(a.claimNavAttempt(spec,jobSha,planSha,null),null);assert.equal(writes,5);
+ assert.ok(a.claimNavAttempt(spec,jobSha,planSha,receiptSha));assert.equal(writes,6);
 });

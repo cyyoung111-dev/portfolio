@@ -1079,7 +1079,7 @@ function _runIndependentScheduledSource734_(request,io){
  }
 
  if(!jobs.length)return {outcome:'NO_REVIEWED_SOURCE_JOB',jobs:[]};
- let rotate=false;
+ let rotate=false;const roundEnds=new Map();
  const retryUntil=(p,spec,key)=>{
   if(!p||!['PROVIDER_UNAVAILABLE','NO_PUBLISHED_ROWS'].includes(p.outcome)||spec.kind!=='NAV'||p.jobSha!==key||!hex(p.receiptSha)||p.planSha!==plan.receiptSha||
      !same(p.job,spec)||!same(p.source,source)||!Number.isSafeInteger(p.observedAt)||p.observedAt>now)return 0;
@@ -1110,8 +1110,14 @@ function _runIndependentScheduledSource734_(request,io){
   const funds=[...new Set(ordered.map(j=>j.code))];
   if(funds.length>1&&funds[0]===cursor.last)funds.push(funds.shift());
   const queues=funds.map(code=>{
-   const rows=ordered.filter(j=>j.code===code),last=cursor[code];
-   return day(last)?rows.filter(j=>j.to>last).concat(rows.filter(j=>j.to<=last)):rows;
+   const rows=ordered.filter(j=>j.code===code),last=cursor[code],end=cursor.roundEnd?.[code],newEnd=rows[rows.length-1].to;
+   // Freeze the upper boundary of a round. Continual new dates must not
+   // postpone wrapping to older, still unresolved observations.
+   const tail=day(last)&&day(end)&&last<end?rows.filter(j=>j.to>last&&j.to<=end):[];
+   for(const j of tail)roundEnds.set(j,end);
+   const first=new Set(tail),next=rows.filter(j=>!first.has(j));
+   for(const j of next)roundEnds.set(j,newEnd);
+   return tail.concat(next);
   });
   jobs=[];
   while(jobs.length<2&&queues.some(q=>q.length)){
@@ -1158,11 +1164,13 @@ function _runIndependentScheduledSource734_(request,io){
   const jobSha=io.hash(_confirmedInputCanonical_(spec));
   if(seen.has(jobSha))fail('AMBIGUOUS_JOB');seen.add(jobSha);prepared.push({job,spec,jobSha});
  }
- const results=[];let failureStage='PLAN_EXPIRY';
+ const results=[];let failureStage='PLAN_EXPIRY',heldClaims=0;
  try{for(const {job,spec,jobSha} of prepared){
+  let claim=null,attempted=false,release=true;
+  try{
   failureStage='PLAN_EXPIRY';
   if(io.now()>=plan.expiresAt)fail('EXPIRED');
-  if(rotate&&(typeof io.mayStartProvider!=='function'||io.mayStartProvider('NAV')))io.advanceNavRotation(spec.code,spec.to,plan.receiptSha);
+  if(rotate&&(typeof io.mayStartProvider!=='function'||io.mayStartProvider('NAV')))io.advanceNavRotation(spec.code,spec.to,plan.receiptSha,roundEnds.get(job));
   failureStage='RECEIPT_READ';
   const previous=io.readReceipt(jobSha);
   // A private KOFIA receipt may satisfy the current job without opening any
@@ -1189,6 +1197,17 @@ function _runIndependentScheduledSource734_(request,io){
       (job.navObservationThrough||new Date(previous.observedAt+9*3600000).toISOString().slice(0,10)===today)){
     results.push({outcome:job.navObservationThrough&&previous.planSha===plan.receiptSha&&same(previous.source,source)?'SOURCE_ALREADY_COLLECTED':'SOURCE_RETAINED_REPLAY_REQUIRED',jobSha,receiptSha:previous.receiptSha});continue;
    }
+  }
+  // The cursor lanes are independent, but the source provider is shared.
+  // Recheck the already-read receipt pointer and claim this fund under the
+  // short owner lock before any denial lookup or provider request.
+  if(spec.kind==='NAV'&&typeof io.claimNavAttempt==='function'&&
+     (typeof io.mayStartProvider!=='function'||io.mayStartProvider('NAV'))){
+   failureStage='NAV_ATTEMPT_CLAIM';
+   claim=io.claimNavAttempt(spec,jobSha,plan.receiptSha,previous?.receiptSha??null);
+   if(!claim){heldClaims++;continue;}
+  }
+  if(previous){
    // An exact-target 401/403 is never retried by morning, evening, hourly
    // or owner retry; changing the financial source or plan cannot erase it.
    const deniedRoutes=_scheduledNavDeniedRoutes734_(previous,spec,jobSha,now);
@@ -1218,7 +1237,11 @@ function _runIndependentScheduledSource734_(request,io){
     jobs:results,failureStage:'EXECUTION_BUDGET',confirmed:false,sourceEvidenceVerified:false};
   failureStage='SOURCE_READ';
   if(!same(_confirmedInputManifest_(io.readPrior(),io.hash).source,source))fail('SOURCE_DRIFT');
+  if(spec.kind==='NAV'&&typeof io.claimNavAttempt==='function'&&!claim){
+   heldClaims++;continue;
+  }
   failureStage='PROVIDER_COLLECTION';
+  attempted=true;
   let result;
   if(job.kind==='CLOSE')result=io.collectClose({date:spec.date,codes:spec.codes},job);
   else {
@@ -1250,12 +1273,16 @@ function _runIndependentScheduledSource734_(request,io){
   const receiptSha=io.saveReceipt(jobSha,record);
   if(!hex(receiptSha))fail('RECEIPT_WRITE');
   results.push({outcome:result.outcome,jobSha,receiptSha});
+  }catch(err){release=!attempted;throw err;}
+  finally{if(claim&&release)io.releaseNavAttempt(spec.code,claim);}
  }}catch(err){
   // A later failed job must not erase an earlier verified source receipt.
   // Do not attempt any further collection or uncertain receipt write.
   if(!results.some(r=>['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(r.outcome)))throw err;
   return {outcome:'SOURCE_COLLECTION_PARTIAL_UNVERIFIED',jobs:results,failureStage,confirmed:false,sourceEvidenceVerified:false};
  }
+ if(heldClaims)return {outcome:results.length?'SOURCE_COLLECTION_PARTIAL_UNVERIFIED':'SCHEDULED_BUDGET_DEFERRED',
+  jobs:results,failureStage:'NAV_ATTEMPT_IN_FLIGHT_OR_RECEIPT_DRIFT',confirmed:false,sourceEvidenceVerified:false};
  return {outcome:'SOURCE_COLLECTION_CHECKED',jobs:results,confirmed:false,sourceEvidenceVerified:false};
 }
 function _ownerCollectIndependentNavRaw734_(request,prior,io){
@@ -1673,7 +1700,7 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
    rotationRaw=env.get(rotationKey);
    try{return JSON.parse(rotationRaw||'null')||{};}catch(_){return {};}
   },
-  advanceNavRotation(code,to,planSha){
+  advanceNavRotation(code,to,planSha,roundEnd){
    env.withUserLock(()=>{
     if(env.get(rotationKey)!==rotationRaw||JSON.parse(env.get(prefix+'market_source_plan_ref')||'null')?.sha!==planSha)
      throw Error('INDEPENDENT_SOURCE_PLAN_DRIFT');
@@ -1681,12 +1708,39 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
     const next={last:code};
     for(const k of ['F00001','F00002'])if(typeof old?.[k]==='string'&&old[k].length===10)next[k]=old[k];
     next[code]=to;
+    next.roundEnd={};
+    for(const k of ['F00001','F00002'])if(typeof old?.roundEnd?.[k]==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(old.roundEnd[k]))next.roundEnd[k]=old.roundEnd[k];
+    if(typeof roundEnd==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(roundEnd)&&roundEnd>=to)next.roundEnd[code]=roundEnd;
+    else next.roundEnd[code]=to;
     const raw=JSON.stringify(next);
     if(raw!==rotationRaw){
      env.set(rotationKey,raw);
      if(env.get(rotationKey)!==raw)throw Error('INDEPENDENT_SOURCE_READBACK');
      rotationRaw=raw;
     }
+   });
+  },
+  claimNavAttempt(spec,jobSha,planSha,priorReceiptSha){
+   return env.withUserLock(()=>{
+    const key=prefix+'nav_attempt734_'+spec.code,raw=env.get(key),old=JSON.parse(raw||'null'),now=env.now();
+    if(old&&(!Number.isSafeInteger(old.until)||old.until<0||!/^[a-f0-9]{64}$/.test(old.token||'')))throw Error('INDEPENDENT_NAV_ATTEMPT_EVIDENCE');
+    if(old&&old.until>now)return null;
+    if(JSON.parse(env.get(prefix+'market_source_plan_ref')||'null')?.sha!==planSha||
+       (JSON.parse(env.get(prefix+'market_source_'+jobSha)||'null')?.sha??null)!==priorReceiptSha)return null;
+    // GAS executions cannot outlive the 6-minute limit. Extend one minute
+    // beyond that only for an uncertain interrupted read, not for a retry.
+    const token=env.hash(_confirmedInputCanonical_([raw,now,spec.code,jobSha,planSha]));
+    const marker=JSON.stringify({token,until:now+420000});
+    env.set(key,marker);if(env.get(key)!==marker)throw Error('INDEPENDENT_NAV_ATTEMPT_UNCERTAIN');
+    return token;
+   });
+  },
+  releaseNavAttempt(code,token){
+   env.withUserLock(()=>{
+    const key=prefix+'nav_attempt734_'+code,raw=env.get(key),old=JSON.parse(raw||'null');
+    if(old?.token!==token)return; // A newer claim must never be released.
+    const marker=JSON.stringify({token,until:0});
+    env.set(key,marker);if(env.get(key)!==marker)throw Error('INDEPENDENT_NAV_ATTEMPT_UNCERTAIN');
    });
   },
   readReceipt,
