@@ -324,7 +324,10 @@ async function loadHistoryChart(retryAttempt = 0) {
 function _renderHistoryDateDetail(snapshots) {
   const wrap = $el('histDateDetail');
   if (!wrap) return;
-  const list = Array.isArray(snapshots) ? snapshots : [];
+  // A managed date-detail lookup owns the verified stored history, not the in-flight chart/benchmark request.
+  const managed=typeof _operatingManaged734_==='function'&&_operatingManaged734_();
+  const managedRows=managed?_operatingHistory734():null;
+  const list=managed?(Array.isArray(managedRows)?managedRows:[]):(Array.isArray(snapshots)?snapshots:[]);
   const selected = String($el('histDetailDate')?.value || __histState.detailDate || '');
   if (!selected) {
     wrap.innerHTML = '<div style="font-size:.65rem;color:var(--muted);margin:-4px 0 10px">날짜를 선택하면 해당 일자의 평가금액·매입원가·손익·수익률을 표시합니다.</div>';
@@ -337,6 +340,7 @@ function _renderHistoryDateDetail(snapshots) {
     if(v){wrap.innerHTML='<div class="card-12-p20"><strong>'+_escapeHtml(selected)+' 잠정 평가 · 확정 원천 대기</strong><p>평가 '+_fmtKrw(v.value)+' · 원금 '+_fmtKrw(v.cost)+' · 손익 '+_fmtKrw(v.value-v.cost)+'</p><p>확정 저장 손익과 구분되며 그래프 및 MDD에는 반영하지 않습니다.</p></div>';return;}
   }
   if (!exact) {
+    if(managed&&!Array.isArray(managedRows)){wrap.textContent='검증된 운영 손익 조회 자료 확인 필요 · 다시 조회하세요.';return;}
     const before = [...list].reverse().find(item => _histDateKey(item.date || '') < selected);
     const after = list.find(item => _histDateKey(item.date || '') > selected);
     const nearby = [before && `직전 ${_fmtHistDateCompact(before.date)}`, after && `직후 ${_fmtHistDateCompact(after.date)}`].filter(Boolean).join(' · ');
@@ -361,6 +365,7 @@ function _renderHistoryDateDetail(snapshots) {
     <div style="font-size:.61rem;color:var(--muted);margin-top:7px">${typeof _operatingManaged734_==='function'&&_operatingManaged734_()?'서버 검증 확정 저장 요약이며 실제 원천 상세는 별도입니다.':'확정 가격이력·펀드 NAV·좌수·환율·거래원장으로 재구성한 손익이며 기존 Snapshot 중복과 무관합니다.'}</div>${navWarning}
     <div id="histDateItems" style="margin-top:10px"></div>
   </div>`;
+  if(managed)void _loadHistoryDateItems(selected);
 }
 
 function _renderHistorySourceCoverage(el, summary, snapshots) {

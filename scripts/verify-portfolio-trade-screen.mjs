@@ -267,6 +267,27 @@ try {
    clearAllTableFilters('tbl_acct');
    goToTradeGroup('서버 ETF','005930');
    if(tradeArea.querySelectorAll('[data-operating-trade-row734]').length!==2||!tradeArea.querySelector('[data-operating-trade-group734]').open)throw Error('Selected code did not open its own trade group');
+
+   // Query date before any graph/benchmark snapshots exist: independently
+   // confirmed owner summary, latest detailed rows and pending day are distinct.
+   const historyPrior=_operatingDisplay734.payload.history,prevHist=__histState.snapshots;
+   _operatingDisplay734.payload={..._operatingDisplay734.payload,history:[...historyPrior,{date:display.date,value:39000,cost:39000,pnl:0}]};
+   renderHistoryView(tradeArea);__histState.snapshots=[];
+   document.getElementById('histDetailDate').value=display.date;_renderHistoryDateDetail([]);
+   if(!document.getElementById('histDateDetail').textContent.includes('확정 저장 평가')||document.querySelectorAll('#histDateItems tbody tr').length!==39)throw Error('Latest detail depends on graph loading');
+   document.getElementById('histDetailDate').value='2026-12-20';_renderHistoryDateDetail([]);
+   if(!document.getElementById('histDateDetail').textContent.includes('확정 저장 평가'))throw Error('Past stored date depends on graph range');
+   document.getElementById('histDetailDate').value='2026-12-23';_renderHistoryDateDetail([]);
+   if(!document.getElementById('histDateDetail').textContent.includes('잠정 평가 · 확정 원천 대기'))throw Error('Pending day not separated before query');
+   _operatingDisplay734.payload={..._operatingDisplay734.payload,history:historyPrior};__histState.snapshots=prevHist;__histState.detailDate='';
+   // Verify the actual download button creates a non-restorable report Blob,
+   // without saving any private fixture or invoking browser download consent.
+   const originalClick=HTMLAnchorElement.prototype.click,originalCreate=URL.createObjectURL,originalRevoke=URL.revokeObjectURL;let capturedBlob=null,downloadName='';
+   HTMLAnchorElement.prototype.click=function(){downloadName=this.download;};
+   URL.createObjectURL=function(blob){capturedBlob=blob;return 'blob:fixture';};URL.revokeObjectURL=function(){};
+   _exportOperatingReport734_();HTMLAnchorElement.prototype.click=originalClick;URL.createObjectURL=originalCreate;URL.revokeObjectURL=originalRevoke;
+   const captured=capturedBlob?JSON.parse(await capturedBlob.text()):null;
+   if(!downloadName.endsWith('.json')||captured?.restorableBackup!==false||captured.trades.length!==2||captured.dividends.length!==1)throw Error('Actual JSON report blob mismatch');
    const filtered=_operatingDividendFilteredRows734_(rr,{year:'2026',code:'005930',account:'ISA'});
    if(filtered.length!==1||filtered[0].qtyBasis!==4||_operatingDividendFilteredRows734_(rr,{year:'2025',code:'',account:''}).length!==0)throw Error('Dividend account/year filter');
    if(_operatingScenarioBuy734_(rr,{}).error===undefined||_operatingScenarioBuy734_(rr,{cash:'1000',['w:'+rr.accountRows[0].code]:50}).error)throw Error('Buying scenario input gate');

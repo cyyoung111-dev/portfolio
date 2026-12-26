@@ -695,7 +695,8 @@ function _operatingReport734_(){
 function _exportOperatingReport734_(){
  const data=_operatingReport734_();if(!data){showToast('검증된 서버 자료가 없어 내보낼 수 없습니다.','warn');return;}
  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),a=document.createElement('a');
- a.href=URL.createObjectURL(blob);a.download='portfolio_readonly_report_'+data.valuationDate+'.json';a.click();URL.revokeObjectURL(a.href);
+ const url=URL.createObjectURL(blob);a.href=url;a.download='portfolio_readonly_report_'+data.valuationDate+'.json';a.hidden=true;document.body.appendChild(a);
+ try{a.click();}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 }
 
 function _operatingPlanWeights734_(){
