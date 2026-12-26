@@ -8,3 +8,6 @@ import './snapshot-appdata/confirmed-exact-dec17-portable.test.mjs?operatingPort
 // Verify the operating-only differences and exact selected install manifest.
 import './snapshot-appdata/confirmed-joint-market-archive-operating-734.test.mjs';
 import './snapshot-appdata/confirmed-archive-day.test.mjs';
+
+// Maintenance-only lightweight renewal candidate; runtime remains unchanged.
+import './snapshot-appdata/owner-writer-renewal734-lightweight-candidate.test.mjs';
