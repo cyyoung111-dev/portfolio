@@ -11,3 +11,4 @@ J의 12:16 KST 조건부 병합·배포 승인: 검토상 문제가 없고 CI �
 ## 승인 게이트
 - 최신 head review + 동일 head CI 3종 통과, 실제 PC/narrow Chrome 조작 검사, 최신 main과 병합 충돌 여부 확인 후에만 병합. 병합 성공 후 Pages 공개본 release 확인 및 데이터 읽기·메뉴 동작은 별도 확인. 운영 사용자 거래 편집/Writer 수동 실행 금지.
 - 기존 운영 legacy 인벤토리 run 51886908696에서 VERSIONED_SOURCE_UNVERIFIED: 추가 routable 0, source GET 1/1, pin 분류 결함 후보 수정. 실제 source 동일성은 미확인. 기존 독립 owner RAW 22:35 및 NAV/NH/TWAP 예정 유지.
+- 12:24 KST 첫 배포 후보 GitHub web-check/거래 후보 CI 통과(Chrome 12/12), quality-check는 KRX test의 20261012-1 고정 URL assertion에서 보류. 해당 검사를 최초 검토 판본 이상 및 HTML–SW 실제 동일 버전 확인으로 변경. KRX 휴장·거래일 회귀 시험과 release 20/20 재통과. 테스트 완화 대신 배포마다 새 버전을 검증하도록 수정했으며 최신 전체 CI 재실행 필수.
