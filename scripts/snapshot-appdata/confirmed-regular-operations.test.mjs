@@ -1329,3 +1329,77 @@ test('RAW missing root graph receipt outside inventory remains independently rep
  assert.equal(a.nonInventoryMissingSources,1);assert.equal(a.missingSources,1);assert.equal(a.rootMissingSources,1);
  assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(a.automaticResumeRequired,true);
 });
+
+function outcomeOnlyFixture734(f,sequence,patch={},resultPatch={}){
+ const job={kind:'NAV',testSequence:sequence},jobSha=hash(ctx._confirmedInputCanonical_(job));
+ const ref=f.put('market-source-result',{job,jobSha,scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,
+  outcome:'PROVIDER_UNAVAILABLE',...patch,result:{outcome:'PROVIDER_UNAVAILABLE',reason:'INDEPENDENT_NAV_FALLBACK_UNAVAILABLE',retained:[],...resultPatch}});
+ return {jobSha,ref};
+}
+test('actual class of verified no-transport NAV failure gets receipt-only backup, never a raw source proof',()=>{
+ const f=cycleFixture(),outcome=outcomeOnlyFixture734(f,20001),raw=f.add(20002,1);
+ f.io.pendingMarketReceipts=[outcome,raw];
+ const r=f.budgetRun();assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ assert.equal(r.inventoryReceipts,2);assert.equal(r.durablyArchivedReceipts,2);assert.equal(r.receiptOnlyArchivedReceipts,1);
+ assert.equal(r.rawBackedArchivedReceipts,1);assert.equal(r.receiptOnlySourceState,'OUTCOME_RECEIPT_ONLY_NO_RAW');assert.equal(r.missingSources,0);
+ const checkpoint=f.checkpoint(),set=JSON.parse(f.store.read(checkpoint).text);
+ assert.ok(set.payload.continuation.proofIndex.groups.some(g=>g.receiptOnlyShas?.includes(outcome.ref.sha)));
+ const p=ctx._openConfirmedPortableEvidenceSet734_(f.cfg,set,f.store,{...f.io,read(){throw Error('live reads forbidden');}});
+ assert.equal(p.complete,true);assert.deepEqual(Array.from(p.receiptOnlyShas),[outcome.ref.sha]);
+ assert.equal(p.rawBackedCovered,1);
+ const historical=ctx._findConfirmedHistoricalEvidence734_(f.cfg,checkpoint,outcome,f.store,f.io);
+ assert.equal(historical.kind,'HISTORICAL_OUTCOME_RECEIPT_VERIFIED');assert.equal(historical.sourceRawVerified,false);
+ const h2=ctx._findConfirmedHistoricalEvidence734_(f.cfg,checkpoint,raw,f.store,f.io);
+ assert.equal(h2.kind,'HISTORICAL_EVIDENCE_VERIFIED');
+ assert.equal(f.budgetRun({archive:'next finance'}).receiptOnlyArchivedReceipts,1);
+});
+test('receipt-only classification does not waive missing RAW or unsupported refusal classes',()=>{
+ const f=cycleFixture(),good=outcomeOnlyFixture734(f,20100),bad=[
+  outcomeOnlyFixture734(f,20101,{outcome:'SOURCE_ONLY'},{outcome:'SOURCE_ONLY'}),
+  outcomeOnlyFixture734(f,20102,{}, {reason:'SOME_UNKNOWN_FAILURE'}),
+  outcomeOnlyFixture734(f,20103,{}, {rows:[['fake financial source']]}),
+  outcomeOnlyFixture734(f,20104,{}, {rawRef:{sha:hash('unretained')}}),
+  outcomeOnlyFixture734(f,20105,{}, {responseBytes:100}),
+  outcomeOnlyFixture734(f,20106,{sourceEvidenceVerified:true}),
+  outcomeOnlyFixture734(f,20107,{}, {confirmed:true}),
+  f.add(20108,0)
+ ];
+ f.io.pendingMarketReceipts=[good,...bad];
+ const a=f.budgetRun();assert.equal(a.inventoryReceipts,9);assert.equal(a.receiptOnlyArchivedReceipts,1);
+ assert.equal(a.rawBackedArchivedReceipts,0);assert.equal(a.durablyArchivedReceipts,1);
+ assert.equal(a.unbackedReceipts,8);assert.equal(a.missingSources,8);assert.equal(a.automaticResumeRequired,true);
+ assert.equal(a.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');
+});
+test('receipt-only proof index follows filtered receipts and rejects another receipt classification',()=>{
+ const f=cycleFixture(),a=outcomeOnlyFixture734(f,20201),b=f.add(20202,1);
+ f.io.pendingMarketReceipts=[a,b];f.budgetRun();
+ const set=JSON.parse(f.store.read(f.checkpoint()).text),idx=set.payload.continuation.proofIndex;
+ const witness=idx.groups.find(v=>v.receiptOnlyShas?.length);
+ const malformed=clone(idx);malformed.groups.find(v=>v.receiptOnlyShas?.length).receiptOnlyShas=[hash('unrelated')];
+ assert.throws(()=>ctx._confirmedEvidenceProofIndex734_(f.cfg,malformed),/INDEX_FORMAT/);
+ assert.ok(witness.receiptOnlyShas.includes(a.ref.sha));
+ f.io.pendingMarketReceipts=[b];
+ const r=f.budgetRun({archive:'current inventory changed'});
+ assert.equal(r.inventoryReceipts,1);assert.equal(r.receiptOnlyArchivedReceipts,0);assert.equal(r.rawBackedArchivedReceipts,1);
+ const next=JSON.parse(f.store.read(f.checkpoint()).text);
+ assert.ok(next.payload.continuation.proofIndex.groups.every(g=>!(g.receiptOnlyShas??[]).includes(a.ref.sha)));
+});
+test('original source no-transport metadata remains held if external coverage is invalidated',()=>{
+ const f=cycleFixture(),item=outcomeOnlyFixture734(f,20301);f.io.pendingMarketReceipts=[item];
+ const a=f.budgetRun();assert.equal(a.receiptOnlyArchivedReceipts,1);
+ const target=[...f.outside.values()].find(v=>v.ref.name.endsWith(item.ref.sha+'.json'));
+ assert.ok(target);f.versions.set(target.ref.id,'2');
+ const r=f.budgetRun({archive:'version changed'});
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(r.receiptOnlyArchivedReceipts,1);assert.equal(r.rawBackedArchivedReceipts,0);
+ assert.ok(r.newVerifiedReceipts>=1);
+});
+test('input inventory exactly matches observed 27 shape: one no-transport receipt and 26 RAW bindings',()=>{
+ const f=cycleFixture(),item=outcomeOnlyFixture734(f,20400),rest=Array.from({length:26},(_,i)=>f.add(20401+i,1));
+ f.io.pendingMarketReceipts=[item,...rest];
+ f.io.roots.push(...Array.from({length:65},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ let r=f.budgetRun({archive:'observed class shape first'});
+ for(let i=0;i<3&&r.kind!=='CONFIRMED_PORTABLE_EVIDENCE_VERIFIED';i++)r=f.budgetRun({archive:'next shape '+i});
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(r.inventoryReceipts,27);
+ assert.equal(r.durablyArchivedReceipts,27);assert.equal(r.rawBackedArchivedReceipts,26);assert.equal(r.receiptOnlyArchivedReceipts,1);
+ assert.equal(r.missingSources,0);assert.equal(r.automaticResumeRequired,false);
+});
