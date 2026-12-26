@@ -76,16 +76,16 @@ function buildTableInnerCore(rawData, tableId, extraCol) {
   ].join('');
 
   let totalEval = 0;
-  let totalCost = 0;
+  let totalCost = 0, unknownCost=0, unknownCount=0;
   const rowsHtml = [];
 
   data.forEach(r => {
-    totalEval += (r.evalAmt || 0);
-    totalCost += (r.costAmt || 0);
+    const rowUnverified=valuationUnverified||r.priceUnverified===true;
+    if(rowUnverified){unknownCost+=Number(r.costAmt)||0;unknownCount++;}else{totalEval+=(r.evalAmt||0);totalCost+=(r.costAmt||0);}
     const pC2 = pColor(r.pnl), pS2 = pSign(r.pnl);
     const currency = (r.currency || 'KRW').toUpperCase();
     const isForeign = currency !== 'KRW'&&!r.storedKrw;
-    const priceCell = valuationUnverified
+    const priceCell = rowUnverified
       ? '<span class="c-muted" title="GAS 전체 복원이 완료되지 않아 현재가를 확인할 수 없습니다.">미검증</span>'
       : r.directFund?'미확인':r.fund
       ? `<span style='color:var(--cyan)'>${r.price.toLocaleString()}</span>`
@@ -111,9 +111,9 @@ function buildTableInnerCore(rawData, tableId, extraCol) {
       <td class="num">${costCell}</td>
       <td class="num">${costAmtCell}</td>
       <td class="num">${priceCell}</td>
-      <td class="num">${valuationUnverified ? '—' : fmtW(r.evalAmt)}</td>
-      <td class="num" style="color:${pC2}">${valuationUnverified ? '—' : pS2+fmt(r.pnl)}</td>
-      <td class="num" style="color:${pC2}">${valuationUnverified ? '—' : pS2+r.pct.toFixed(1)+'%'}</td>
+      <td class="num">${rowUnverified ? '미확인' : fmtW(r.evalAmt)}</td>
+      <td class="num" style="color:${pC2}">${rowUnverified ? '—' : pS2+fmt(r.pnl)}</td>
+      <td class="num" style="color:${pC2}">${rowUnverified ? '—' : pS2+r.pct.toFixed(1)+'%'}</td>
     </tr>`);
   });
 
@@ -125,7 +125,7 @@ function buildTableInnerCore(rawData, tableId, extraCol) {
   <div class="tbl-wrap">
     <div class="tbl-head">
       <h3>종목 목록 ${filteredBadge}</h3>
-      <div class="tsum">${valuationUnverified
+      <div class="tsum">${unknownCount?'미확인 '+unknownCount+'건 · 참고 원가 '+fmt(unknownCost)+' · 확인 범위만 집계<br>':''}${valuationUnverified
         ? 'GAS 복원 미완료 · 가격·평가액·손익 표시 보류'
         : `평가 <b>${fmt(totalEval)}</b> &nbsp; 손익 <span style="color:${pC}">${pS}${fmt(totalPnl)} (${pS}${totalPct.toFixed(1)}%)</span> <span class="txt-muted-68">(단위:원)</span>`}</div>
     </div>

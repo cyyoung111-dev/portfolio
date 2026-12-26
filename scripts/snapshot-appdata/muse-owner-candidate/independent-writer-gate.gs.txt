@@ -1,0 +1,157 @@
+function _verifyIndependentSnapshotRows_(rows){
+ const fail=c=>{throw Error('INDEPENDENT_WRITER_'+c);};
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+   !isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+  if(!Array.isArray(rows))fail('ROWS');
+  const seen=new Set(),validatedDates=new Set();
+  for(const r of rows){
+   if(!Array.isArray(r)||r.length!==12)fail('ROWS');
+   // A canonical date is identical for every instrument on that date. Cache
+   // only verified dates within this call; never cache row or digest results.
+   if(!validatedDates.has(r[0])){
+    if(!day(r[0]))fail('ROWS');
+    validatedDates.add(r[0]);
+   }
+   if(typeof r[1]!=='string'||typeof r[2]!=='string'||
+      typeof r[10]!=='string'||typeof r[11]!=='string')fail('ROWS');
+   for(let j=3;j<10;j++)if(typeof r[j]!=='number'||!Number.isFinite(r[j]))fail('ROWS');
+   const code=r[1].trim().toUpperCase()||r[2].trim(),key=JSON.stringify([r[0],code]);
+   if(!code||seen.has(key))fail('DUPLICATE_ROW');seen.add(key);
+  }
+  return rows;
+ }
+
+// Candidate independent writer contract, not installed by runtime-wire.mjs.
+// The source port must serialize source changes under the same authority as
+// pointer publication. The synthetic owner trial satisfies this locally;
+// shared legacy Sheets writers have NOT yet been proven excluded.
+function _makeIndependentSnapshotWriter_(io,cfg) {
+ const fail=c=>{throw Error('INDEPENDENT_WRITER_'+c);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+   !isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const clone=x=>JSON.parse(JSON.stringify(x));
+ const hash=x=>io.hash(JSON.stringify(x));
+ function source(x){
+  if(!x||!hex(x.ledgerSha)||!hex(x.navSha))fail('SOURCE_UNVERIFIED');
+  const base={ledgerSha:x.ledgerSha,navSha:x.navSha};
+  if(cfg.sourceMode==='CONFIRMED_INPUT_V1'){
+   if(!hex(x.manifestSha)||!Number.isSafeInteger(x.sourceGeneration)||x.sourceGeneration<1)
+    fail('SOURCE_MANIFEST_UNVERIFIED');
+   return {...base,manifestSha:x.manifestSha,sourceGeneration:x.sourceGeneration};
+  }
+  if(x.manifestSha!==undefined||x.sourceGeneration!==undefined)fail('SOURCE_MODE_MISMATCH');
+  return base;
+ }
+ function equalHex(a,b){
+  if(!hex(a)||!hex(b))return false;
+  let n=0;for(let i=0;i<64;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);
+  return n===0;
+ }
+ const verifyRows=_verifyIndependentSnapshotRows_;
+ if(!cfg||!id(cfg.epoch)||!hex(cfg.credentialSha)||!hex(cfg.legacyCredentialSha)||
+    equalHex(cfg.credentialSha,cfg.legacyCredentialSha))fail('CREDENTIAL_SEPARATION');
+ if(cfg.sourceMode!==undefined&&cfg.sourceMode!=='CONFIRMED_INPUT_V1')fail('SOURCE_MODE_MISMATCH');
+ function authorized(req){
+  if(!req||typeof req.credential!=='string'||req.credential.length<32||
+    req.credential.length>256||!equalHex(io.hash(req.credential),cfg.credentialSha))
+   fail('AUTH_DENIED');
+  if(req.epoch!==cfg.epoch)fail('EPOCH_MISMATCH');
+ }
+ function checkedState(dashboard=false){
+  // The trusted authority's dedicated locked read has already checked
+  // the exact immutable object, rows and digest. Never accept a request
+  // field as proof and never apply this optimization to a write or lookup.
+  const verified=dashboard&&cfg.sourceMode==='CONFIRMED_INPUT_V1'&&typeof io.readVerifiedStateForDashboard==='function'
+   ?io.readVerifiedStateForDashboard():null;
+  const s=verified?verified.state:io.readState();
+  if(!s||s.schema!==1||s.epoch!==cfg.epoch||!Number.isSafeInteger(s.generation)||s.generation<1||
+    !Array.isArray(s.rows)||!Array.isArray(s.journal)||s.journal.length!==s.generation-1||
+    !hex(s.digest)||(verified?.freshState!==true&&hash(verifyRows(s.rows))!==s.digest))fail('STATE_UNVERIFIED');
+  source(s.source);
+  if(new Set(s.journal.map(r=>r.eventId)).size!==s.journal.length)fail('JOURNAL_UNVERIFIED');
+  return s;
+ }
+ function canonicalBatch(batch){
+  if(!Array.isArray(batch)||!batch.length)fail('BATCH');
+  const dates=new Set();
+  const result=batch.map(b=>{
+   if(!b||!day(b.date)||dates.has(b.date)||b.confirmed!==true||
+      !verifyRows(b.rows).every(r=>r[0]===b.date)||
+      (!b.rows.length&&b.confirmedEmpty!==true))fail('BATCH');
+   dates.add(b.date);return {date:b.date,rows:b.rows};
+  }).sort((a,b)=>a.date.localeCompare(b.date));
+  return result;
+ }
+ return Object.freeze({
+  // Internal lookup for deterministic confirmed calculation jobs only. Never
+  // route this method through the synthetic B2/B3 HTTP dispatcher.
+  lookupConfirmedJob(req){
+   authorized(req);
+   if(cfg.sourceMode!=='CONFIRMED_INPUT_V1'||!day(req.date)||
+      typeof req.kind!=='string'||!/^job-[a-f0-9]{64}$/.test(req.eventId||''))
+    fail('JOB_LOOKUP_UNVERIFIED');
+   const expected=source(req.source);
+   if(_confirmedInputWorkKey_(cfg.epoch,req.kind,req.date,expected,io.hash)!==req.eventId)
+    fail('JOB_LOOKUP_UNVERIFIED');
+   return io.lock(()=>{
+    const current=checkedState(),observed=source(io.readSource());
+    const receipt=current.journal.find(r=>r.eventId===req.eventId);
+    if(receipt&&(!same(source(receipt.source),expected)||!same(receipt.dates,[req.date])||
+       !hex(receipt.batchSha)||!hex(receipt.payloadSha)||!hex(receipt.beforeDigest)||!hex(receipt.afterDigest)||
+       !Number.isSafeInteger(receipt.generation)||receipt.generation<2||receipt.generation>current.generation||
+       !['PERSISTED','UNCHANGED'].includes(receipt.outcome)))
+      fail('JOB_RECEIPT_UNVERIFIED');
+    return {receipt:receipt?clone(receipt):null,head:{epoch:cfg.epoch,generation:current.generation,
+      digest:current.digest,source:observed}};
+   });
+  },
+  // Authentication precedes all store access; only the independent credential
+  // is accepted. There is deliberately no legacy fallback or arbitrary proxy.
+  dispatch(req){
+   authorized(req);
+   if(req.action!=='read'&&req.action!=='save')fail('ACTION');
+   return io.lock(()=>{
+    const current=checkedState(req.action==='read'), observed=source(io.readSource());
+    if(req.action==='read'){
+     const out={epoch:cfg.epoch,generation:current.generation,
+      digest:current.digest,source:observed,rows:clone(current.rows)};
+     // Current input can advance without a new snapshot. Never label old rows
+     // as calculated from the newly published input.
+     if(cfg.sourceMode==='CONFIRMED_INPUT_V1')out.snapshotSource=source(current.source);
+     return out;
+    }
+    if(!id(req.eventId)||!Number.isSafeInteger(req.expectedGeneration)||!hex(req.expectedDigest))fail('REQUEST');
+    const input=source(req.source), batch=canonicalBatch(req.batch);
+    const payloadSha=hash([cfg.epoch,req.eventId,req.expectedGeneration,req.expectedDigest,input,batch]);
+    const old=current.journal.find(r=>r.eventId===req.eventId);
+    if(old){
+     if(old.payloadSha!==payloadSha)fail('EVENT_REUSED');
+     return clone(old);
+    }
+    if(current.generation!==req.expectedGeneration||current.digest!==req.expectedDigest)fail('STALE_HEAD');
+    if(!same(observed,input))fail('SOURCE_CHANGED');
+    const dates=new Set(batch.map(x=>x.date));
+    const rows=current.rows.filter(r=>!dates.has(r[0])).concat(...batch.map(b=>b.rows))
+      .sort((a,b)=>a[0].localeCompare(b[0]));
+    const digest=hash(verifyRows(rows)), generation=current.generation+1;
+    if(!Number.isSafeInteger(generation))fail('GENERATION_OVERFLOW');
+    const receipt={eventId:req.eventId,payloadSha,generation,source:input,
+      dates:[...dates],beforeDigest:current.digest,afterDigest:digest,
+      outcome:digest===current.digest?'UNCHANGED':'PERSISTED'};
+    if(cfg.sourceMode==='CONFIRMED_INPUT_V1')receipt.batchSha=hash(batch);
+    const next={schema:1,epoch:cfg.epoch,generation,digest,source:input,rows,
+      journal:current.journal.concat(receipt)};
+    if(!same(source(io.readSource()),input))fail('SOURCE_CHANGED');
+    // State and receipt are published by ONE pointer commit, never separate
+    // financial and journal writes. A failed response is resolved by reading
+    // the persisted event, not repeating a successful mutation.
+    io.publish(current,next,input);
+    if(!same(checkedState(),next))fail('COMMIT_READBACK');
+    return clone(receipt);
+   });
+  }
+ });
+}

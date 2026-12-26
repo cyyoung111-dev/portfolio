@@ -33,6 +33,8 @@ const mark = {quote,quoteDate:fxDay,rate:1400,date:fxDay,asOf:day,targetUrl:targ
 const buy=(qty,usd,fx,date=day)=>({name,acct,code:'VOO',date,tradeType:'buy',qty,price:Math.round(usd*fx),priceRaw:usd,fxRateAtBuy:fx});
 const sell=qty=>({name,acct,code:'VOO',date:day,tradeType:'sell',qty,price:154000});
 function row(trades) {
+ // The fixture supplies a witnessed sequence for mixed transactions on one date.
+ trades.forEach((t,i)=>{t.seq=i+1;});
  rawTrades.splice(0,rawTrades.length,...trades);
  ctx.syncHoldingsFromTrades();
  ctx.recomputeRows();
@@ -206,7 +208,7 @@ assert.match(ctx._renderUsdTradeSale(partialWithoutExecutionFx),/분해에 필�
 const noBuyFx={...sampleBuy,fxRateAtBuy:undefined};
 assert.equal(ctx._buildTradeRealizedContext([noBuyFx,partialSell]).realizedByTrade.get(partialSell).usdSale.attribution.stock,null);
 const splitSale={...partialSell,price:77000,priceRaw:55};
-const splitTxn={...sampleBuy,tradeType:'split',ratio:2,date:'2026.12.2'};
+const splitTxn={...sampleBuy,id:'synthetic-split',tradeType:'split',ratio:2,date:'2026.12.2'};
 const splitResult=ctx._buildTradeRealizedContext([splitSale,splitTxn,sampleBuy]).realizedByTrade.get(splitSale).usdSale;
 assert.equal(splitResult.usd.pnl,5);
 assert.equal(splitResult.krw.pnl,12000);

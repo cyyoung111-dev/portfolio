@@ -76,7 +76,7 @@ function _portfolioDataKey() {
       r.acct, r.name, r.code, r.type, r.sector, r.fund,
       r.taxType, (typeof getAcctTaxType === 'function' ? getAcctTaxType(r.acct) : ''),
       r.qty, r.price, r.cost, r.costAmt, r.evalAmt, r.pnl, r.pct,
-      r.currency, r.usdMarketVerified, r.usdAmounts, r.usdEffects, r.usdEffectsReason, r.usdFxDate, r.usdQuoteDate
+      r.currency, r.priceUnverified, r.usdMarketVerified, r.usdAmounts, r.usdEffects, r.usdEffectsReason, r.usdFxDate, r.usdQuoteDate
     ]),
     EDITABLE_PRICES.map(ep => [ep.name, ep.code, ep.assetType, ep.type]),
   ]);
@@ -168,19 +168,23 @@ function setAcctFilter(f) {
 }
 function setTypeFilter(f) { typeFilter = f; renderView(); renderDonut(); }
 
+function _portfolioInstrumentKey734_(r){return JSON.stringify([r.code||r.name,r.currency||'UNKNOWN']);}
+function _portfolioRowVerified734_(r){return r.priceUnverified!==true;}
+function _portfolioVerifiedLabel734_(r){return r.name+(r.code?' · '+r.code:'')+(r.currency&&r.currency!=='KRW'?' '+r.currency:'');}
 // ── 섹터별 뷰
 function renderSectorView(area) {
   const sectors = {};
   rows.forEach(r => {
     const s = r.sector || '기타';
     if (!sectors[s]) sectors[s] = { rows:[], eval:0, cost:0, names:new Set() };
-    sectors[s].rows.push(r); sectors[s].eval += r.evalAmt; sectors[s].cost += r.costAmt;
+    sectors[s].rows.push(r); if(_portfolioRowVerified734_(r)){sectors[s].eval+=r.evalAmt;sectors[s].cost+=r.costAmt;}
     sectors[s].names.add(r.name);
   });
 
   let html = `<div class="sector-grid">`;
   Object.entries(sectors).sort((a,b) => b[1].eval - a[1].eval).forEach(([sec, d]) => {
     const pnl = d.eval - d.cost, pct = d.cost > 0 ? pnl/d.cost*100 : 0;
+    const unknown=d.rows.filter(r=>!_portfolioRowVerified734_(r));
     const pC = pColor(pnl), pS = pSign(pnl);
     const color = SECTOR_COLORS[sec] || 'var(--muted)';
     const uniqueNames = new Set(d.rows.map(r => r.name));
@@ -188,7 +192,7 @@ function renderSectorView(area) {
       <div class="sector-hdr" style="border-left:3px solid ${color};flex-wrap:wrap;gap:6px">
         <h4 style="color:${color}">${sec} <span style="color:var(--muted);font-size:.72rem;font-weight:400">${d.names.size}종목</span></h4>
         <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
-          <div class="td-right"><div class="lbl-62-muted">평가금액</div><div class="sval">${fmt(d.eval)}</div></div>
+          <div class="td-right"><div class="lbl-62-muted">확인 평가금액</div><div class="sval">${fmt(d.eval)}</div>${unknown.length?'<small>미확인 '+unknown.length+'행 · 참고 원가 '+fmt(unknown.reduce((n,r)=>n+r.costAmt,0))+'</small>':''}</div>
           <div class="td-right"><div class="lbl-62-muted">손익</div><div class="sval" style="color:${pC}">${pS}${fmt(pnl)}</div></div>
           <div class="td-right"><div class="lbl-62-muted">수익률</div><div class="sval" style="color:${pC};font-weight:700">${pS}${pct.toFixed(1)}%</div></div>
         </div>
@@ -211,21 +215,22 @@ function renderSectorView(area) {
 
     const secMerged = Object.create(null);
     d.rows.forEach(r => {
-      const key=r.code||r.name;
+      const key=_portfolioInstrumentKey734_(r);
       if (!secMerged[key]) {
         const ep = getEP(r.name);
         secMerged[key] = {
           name:r.name, code:r.code||'', evalAmt:0, costAmt:0, pnl:0,
           acctSet:new Set(), totalQty:0, totalCostAmt:0, curPrice:null,
-          epType:r.storedKrw?r.type:getEPType(ep, null),directFund:!!r.directFund
+          epType:r.storedKrw?r.type:getEPType(ep, null),directFund:!!r.directFund,unverified:false
         };
       }
       const m = secMerged[key];
-      m.evalAmt    += r.evalAmt; m.costAmt += r.costAmt; m.pnl += r.pnl;
+      m.unverified||=!_portfolioRowVerified734_(r);
+      if(_portfolioRowVerified734_(r)){m.evalAmt+=r.evalAmt;m.costAmt+=r.costAmt;m.pnl+=r.pnl;}
       m.totalQty   += (r.qty||0);
       m.totalCostAmt += (r.costAmt||0);
       if (r.acct) m.acctSet.add(r.acct);
-      if (m.curPrice == null && r.price != null) m.curPrice = r.price;
+      if(_portfolioRowVerified734_(r)&&r.price!=null){if(m.curPrice==null)m.curPrice=r.price;else if(m.curPrice!==r.price)m.unverified=true;}
     });
     Object.values(secMerged).sort((a,b) => b.evalAmt - a.evalAmt).forEach(m => {
       const accts = [...m.acctSet];
@@ -248,11 +253,11 @@ function renderSectorView(area) {
         </td>
         <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;font-variant-numeric:tabular-nums">${m.directFund?'미확인':m.totalQty > 0 ? m.totalQty.toLocaleString() : '-'}</td>
         <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;font-variant-numeric:tabular-nums">${m.directFund?'미확인':avgCost != null ? avgCost.toLocaleString() : '-'}</td>
-        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right">${fmtW(m.costAmt)}</td>
+        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right">${m.unverified?fmtW(m.totalCostAmt??(m.costAmt+(m.unknownCost||0)))+' · 참고':fmtW(m.costAmt)}</td>
         <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;font-variant-numeric:tabular-nums">${m.directFund?'미확인':curPrice != null ? curPrice.toLocaleString() : '-'}</td>
-        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right">${fmtW(m.evalAmt)}</td>
-        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;color:${rC}">${rS}${fmt(m.pnl)}</td>
-        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;color:${rC};font-weight:700">${rS}${mPct.toFixed(1)}%</td>
+        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right">${m.unverified?'미확인':fmtW(m.evalAmt)}</td>
+        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;color:${rC}">${m.unverified?'—':rS+fmt(m.pnl)}</td>
+        <td style="padding:7px 8px;font-size:var(--type-body);text-align:right;color:${rC};font-weight:700">${m.unverified?'—':rS+mPct.toFixed(1)+'%'}</td>
       </tr>`;
     });
     html += `</tbody></table></div></div>`;
@@ -310,33 +315,33 @@ function renderDonutCore() {
       if ((acctFilter && acctFilter !== '전체') || typeFilter !== '전체'||colActive) {
         // Both filters must affect the chart as well as the account table.
         title = [acctFilter !== '전체' ? acctFilter : '', typeFilter !== '전체' ? typeFilter : '', colActive?'표 필터':'', '종목별 비중'].filter(Boolean).join(' · ');
-        filteredRows.forEach(r => { totals[r.name] = (totals[r.name]||0) + r.evalAmt; });
+        filteredRows.filter(_portfolioRowVerified734_).forEach(r=>{const k=_portfolioVerifiedLabel734_(r);totals[k]=(totals[k]||0)+r.evalAmt;});
         totals = collapseToTop(totals, 8);
         const acctKeys = Object.keys(totals);
         getColor = k => k === '기타' ? 'var(--muted)' : ACCT_PALETTE_FALLBACK[acctKeys.indexOf(k) % ACCT_PALETTE_FALLBACK.length];
       } else {
         // 전체 계좌 / 모든 자산유형: 종류별 비중
         title = '종류별 자산 비중';
-        filteredRows.forEach(r => { const k = TYPE_CLASSIFY(r); totals[k] = (totals[k]||0) + r.evalAmt; });
+        filteredRows.filter(_portfolioRowVerified734_).forEach(r => { const k = TYPE_CLASSIFY(r); totals[k] = (totals[k]||0) + r.evalAmt; });
         getColor = k => TYPE_COLORS[k] || 'var(--muted)';
       }
     } else if (currentView === 'sector') {
       title = '섹터별 자산 비중';
-      rows.forEach(r => { const k = r.sector||'기타'; totals[k] = (totals[k]||0) + r.evalAmt; });
+      rows.filter(_portfolioRowVerified734_).forEach(r => { const k = r.sector||'기타'; totals[k] = (totals[k]||0) + r.evalAmt; });
       getColor = k => SECTOR_COLORS[k] || 'var(--muted)';
     } else if (currentView === 'merge') {
       title = '종목별 자산 비중';
-      rows.forEach(r => { const k = r.name; totals[k] = (totals[k]||0) + r.evalAmt; });
+      rows.filter(_portfolioRowVerified734_).forEach(r => { const k = _portfolioVerifiedLabel734_(r); totals[k] = (totals[k]||0) + r.evalAmt; });
       totals = collapseToTop(totals, 8);
       const mergeKeys = Object.keys(totals);
       getColor = k => k === '기타' ? 'var(--muted)' : ACCT_PALETTE_FALLBACK[mergeKeys.indexOf(k) % ACCT_PALETTE_FALLBACK.length];
     } else {
       title = '섹터별 자산 비중';
-      rows.forEach(r => { const k = r.sector||'기타'; totals[k] = (totals[k]||0) + r.evalAmt; });
+      rows.filter(_portfolioRowVerified734_).forEach(r => { const k = r.sector||'기타'; totals[k] = (totals[k]||0) + r.evalAmt; });
       getColor = k => SECTOR_COLORS[k] || 'var(--muted)';
     }
     model = {
-      title,
+      title:(rows.some(r=>!_portfolioRowVerified734_(r))?title+' · 미확인 평가 제외':title),
       getColor,
       entries: Object.entries(totals).sort((a,b) => b[1] - a[1]),
     };
@@ -391,12 +396,13 @@ function renderMergeView(area) {
   if (_mergeListCache.key !== mergeDataKey) {
     const merged = Object.create(null);
     rows.forEach(r => {
-      const key = JSON.stringify(r.storedKrw?['verified',r.code||r.name]:r.currency === 'USD' ? ['USD',r.code || r.name] : ['other',r.name]);
+      const key=_portfolioInstrumentKey734_(r);
       if (!merged[key]) {
-        merged[key] = { name:r.name, type:r.type, sector:r.sector, code:r.code||'', evalAmt:0, costAmt:0, pnl:0, acctSet:new Set(), totalQty:0, directFund:!!r.directFund, breakdown:[] };
+        merged[key] = { name:r.name, type:r.type, sector:r.sector, code:r.code||'', evalAmt:0, costAmt:0, pnl:0, acctSet:new Set(), totalQty:0, directFund:!!r.directFund, unverified:false, unknownCost:0, breakdown:[] };
       }
       const m = merged[key];
-      m.evalAmt += r.evalAmt; m.costAmt += r.costAmt; m.pnl += r.pnl;
+      m.unverified||=!_portfolioRowVerified734_(r);
+      if(_portfolioRowVerified734_(r)){m.evalAmt+=r.evalAmt;m.costAmt+=r.costAmt;m.pnl+=r.pnl;}else{m.unknownCost+=Number(r.costAmt)||0;}
       m.totalQty += (r.qty || 0);
       if (r.acct) m.acctSet.add(r.acct);
       m.breakdown.push(r);
@@ -432,11 +438,10 @@ function renderMergeView(area) {
   const confirmedUS = usdRows.filter(m => m.breakdown.every(r => r.usdMarketVerified));
   const other = sorted.filter(m => !m.breakdown.some(r => r.currency === 'USD'&&!r.storedKrw));
   const shown = usdRows.length ? other : sorted;
+  const unknownGroupCount=shown.filter(m=>m.unverified).length;
   const grandEval = shown.reduce((s,r) => s+r.evalAmt, 0);
   const grandCost = shown.reduce((s,r) => s+r.costAmt, 0);
-  const totalWeightBase = usdRows.length
-    ? _portfolioCurrencyMetrics(sorted.flatMap(m=>m.breakdown),'KRW').evaluation
-    : grandEval;
+  const totalWeightBase=sorted.flatMap(m=>m.breakdown).filter(_portfolioRowVerified734_).reduce((n,r)=>n+r.evalAmt,0);
   const grandPnl  = grandEval - grandCost;
   const grandPct  = grandCost > 0 ? grandPnl/grandCost*100 : 0;
   const gC = pColor(grandPnl), gS = pSign(grandPnl);
@@ -463,7 +468,7 @@ function renderMergeView(area) {
       <h3>${usdRows.length?'기타 보유 종목':'🔀 종목별 합산'} <span style="color:var(--muted);font-size:.75rem;font-weight:400">(${shown.length}개 종목)</span>
         <span style="font-size:.70rem;color:var(--amber);margin-left:8px;font-weight:400">▸ ${sortLabel}</span>
       </h3>
-      <div class="tsum">평가 <b>${fmt(grandEval)}</b> <small>(현금 제외)</small> &nbsp; 손익 <span style="color:${gC}">${gS}${fmt(grandPnl)} (${gS}${grandPct.toFixed(1)}%)</span></div>
+      <div class="tsum">${unknownGroupCount?'미확인 '+unknownGroupCount+'종목 제외 · 참고 원가 '+fmt(shown.reduce((n,r)=>n+r.unknownCost,0))+'<br>':''}확인 평가 <b>${fmt(grandEval)}</b> <small>(현금 제외)</small> &nbsp; 손익 <span style="color:${gC}">${gS}${fmt(grandPnl)} (${gS}${grandPct.toFixed(1)}%)</span></div>
     </div>
     <div class="overflow-x-auto"><table><thead><tr>
       ${thSort('name','종목명')}
@@ -480,13 +485,14 @@ function renderMergeView(area) {
 
   shown.forEach((m, idx) => {
     const pC = pColor(m.pnl), pS = pSign(m.pnl);
-    const weight = totalWeightBase > 0 ? (m.evalAmt/totalWeightBase*100).toFixed(1) : null;
+    const weight = !m.unverified&&totalWeightBase>0 ? (m.evalAmt/totalWeightBase*100).toFixed(1) : null;
     const acctNames = m.accts.join(' · ');
     const detailId = 'merge-detail-'+idx;
     const isMulti = m.breakdown.length > 1;
     const acctDots = m.accts.map(a=>`<span class="adot" style="background:${ACCT_COLORS[a]||'var(--muted)'}" title="${a}"></span>`).join('');
-    const avgCostMerge = m.totalQty > 0 ? Math.round(m.costAmt / m.totalQty) : null;
-    const curPriceMerge = m.breakdown[0]?.price ?? null;
+    const avgCostMerge = !m.unverified&&m.totalQty > 0 ? Math.round(m.costAmt / m.totalQty) : null;
+    const prices=new Set(m.breakdown.map(r=>r.price));
+    const curPriceMerge=!m.unverified&&prices.size===1?[...prices][0]:null;
 
     html += `<tr style="cursor:${isMulti?'pointer':'default'}" ${isMulti?`data-portfolio-action="merge-detail" data-detail-id="${_escapeHtml(detailId)}"`:''} title="${isMulti?'클릭하면 계좌별 상세 보기':''}">
       <td class="fw6"><span data-portfolio-action="trade-group" data-gname="${_escapeHtml(m.name)}" data-gcode="${_escapeHtml(m.code||'')}" class="dotted-link" title="종목별 거래 보기">${_escapeHtml(m.name)}</span>${isMulti ? ` <span style="font-size:.65rem;color:var(--pink);margin-left:4px">▸ ${m.breakdown.length}계좌</span>` : ''}${m.code?`<span class="lbl-62-mt2">${_escapeHtml(m.code)}</span>`:''}</td>
@@ -494,11 +500,11 @@ function renderMergeView(area) {
       <td>${acctDots} <span class="txt-muted-72">${_escapeHtml(acctNames)}</span></td>
       <td class="num">${m.directFund?'미확인':m.totalQty > 0 ? m.totalQty.toLocaleString() : '-'}</td>
       <td class="num">${m.directFund?'미확인':avgCostMerge != null ? avgCostMerge.toLocaleString() : '-'}</td>
-      <td class="num">${fmtW(m.costAmt)}</td>
+      <td class="num">${m.unverified?fmtW(m.totalCostAmt??(m.costAmt+(m.unknownCost||0)))+' · 참고':fmtW(m.costAmt)}</td>
       <td class="num">${m.directFund?'미확인':curPriceMerge != null ? curPriceMerge.toLocaleString() : '-'}</td>
-      <td class="num">${fmtW(m.evalAmt)}</td>
-      <td class="num" style="color:${pC}">${pS}${fmt(m.pnl)}</td>
-      <td class="num" style="color:${pC}">${pS}${m.pct.toFixed(1)}%</td>
+      <td class="num">${m.unverified?'미확인':fmtW(m.evalAmt)}</td>
+      <td class="num" style="color:${pC}">${m.unverified?'—':pS+fmt(m.pnl)}</td>
+      <td class="num" style="color:${pC}">${m.unverified?'—':pS+m.pct.toFixed(1)+'%'}</td>
       <td>${weight === null ? '미확인' : `<div class="flex-center-gap8">
           <span class="mono" style="font-size:var(--type-body);font-weight:600;color:var(--pink);min-width:42px">${weight}%</span>
           <div style="width:50px;height:4px;background:var(--s2);border-radius:3px;flex-shrink:0">
@@ -521,9 +527,9 @@ function renderMergeView(area) {
           <td class="mono">${r.directFund?'미확인':r.qty!=null?r.qty.toLocaleString():'-'}</td>
           <td class="mono">${r.directFund?'미확인':r.cost!=null?r.cost.toLocaleString():'-'}</td>
           <td class="mono">${priceCell}</td>
-          <td class="mono">${fmtW(r.evalAmt)}</td>
-          <td class="mono" style="color:${rC}">${rS}${fmt(r.pnl)}</td>
-          <td class="mono" style="color:${rC}">${rS}${r.pct.toFixed(1)}%</td>
+          <td class="mono">${r.priceUnverified?'미확인':fmtW(r.evalAmt)}</td>
+          <td class="mono" style="color:${rC}">${r.priceUnverified?'—':rS+fmt(r.pnl)}</td>
+          <td class="mono" style="color:${rC}">${r.priceUnverified?'—':rS+r.pct.toFixed(1)+'%'}</td>
         </tr>`;
       });
       html += `</tbody></table>`;
@@ -560,7 +566,7 @@ function _portfolioCurrencyMetrics(rows, currency) {
   const acquisition = _portfolioCompleteTotal(rows, r => usd ? r.usdAmounts?.acquisition
     : r.currency === 'USD' ? r.usdAmounts?.krwAcquisition : r.costAmt);
   const evaluation = _portfolioCompleteTotal(rows, r => usd ? r.usdAmounts?.evaluation
-    : r.currency === 'USD' ? r.usdAmounts?.krwEvaluation : r.evalAmt);
+    : r.currency === 'USD' ? r.usdAmounts?.krwEvaluation : r.priceUnverified===true?null:r.evalAmt);
   const pnl = acquisition === null || evaluation === null ? null : evaluation - acquisition;
   return {acquisition,evaluation,pnl,pct:pnl !== null && acquisition > 0 ? pnl/acquisition*100 : null};
 }

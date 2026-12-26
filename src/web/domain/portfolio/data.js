@@ -291,7 +291,7 @@ function getCode(name) {
 // 미래 날짜 → 현재 수량(rawHoldings) 사용
 // ★ [정확한 배당 추적] acct 파라미터 추가 — 특정 계좌만 필터링 가능
 // acct가 없으면 기존처럼 전체 계좌 합산 (하위 호환)
-function getQtyAtDate(name, dateStr, acct) {
+function getQtyAtDate(name, dateStr, acct, dateBasis='record-reference') {
   const todayStr = _kstTodayStr(); // ★ KST 기준 오늘 날짜
   const refDay = typeof _portfolioTradeDateKey === 'function'
     ? _portfolioTradeDateKey(dateStr) : String(dateStr || '');
@@ -307,9 +307,10 @@ function getQtyAtDate(name, dateStr, acct) {
   }
   // 과거/오늘: rawTrades에서 해당 날짜 이하 buy/sell 합산
   const quantities = new Map();
-  rawTrades
+  const prepared=typeof _portfolioPrepareTrades==='function'?_portfolioPrepareTrades(rawTrades.filter(t=>matches(t)&&(!acct||t.acct===acct))):null;
+  (prepared?prepared.trades.filter(t=>!prepared.blocked.has(prepared.key(t))):rawTrades)
     .filter(t => matches(t) && t.date
-      && (typeof _portfolioTradeDateKey === 'function' ? _portfolioTradeDateKey(t.date) : t.date) <= refDay
+      && ((t)=>dateBasis==='ex-date'?t<refDay:t<=refDay)(typeof _portfolioTradeDateKey === 'function' ? _portfolioTradeDateKey(t.date) : t.date)
       && (!acct || t.acct === acct))
     .sort((a, b) => {
       const aDay = typeof _portfolioTradeDateKey === 'function' ? _portfolioTradeDateKey(a.date) : a.date;
@@ -319,7 +320,7 @@ function getQtyAtDate(name, dateStr, acct) {
     .forEach(t => {
       let qty = quantities.get(t.acct) || 0;
       if (t.tradeType === 'buy')  qty += (Number(t.qty) || 0);
-      if (t.tradeType === 'sell') qty -= (Number(t.qty) || 0);
+      if (t.tradeType === 'sell') {const n=Number(t.qty);if(n>0&&n<=qty)qty-=n;}
       if (t.tradeType === 'split' && Number(t.ratio) > 0) qty *= Number(t.ratio);
       if (t.tradeType === 'reverse_split' && Number(t.ratio) > 0) qty /= Number(t.ratio);
       quantities.set(t.acct, qty);
@@ -1765,6 +1766,10 @@ async function _retryPendingExplicitEmptyTradeSync(options) {
 }
 
 function saveHoldings(options) {
+  if(typeof _portfolioReduceLedger==='function'&&rawTrades.length){
+    const checked=_portfolioReduceLedger(rawTrades);
+    if(checked.issues.length){_portfolioLedgerIssues=checked.issues;showToast('원장 정합성 미확인: '+checked.issues.length+'건 · 저장/동기화 보류','warn');return false;}
+  }
   const allowEmptyTradeSyncRequested = options?.allowEmptyTradeSync === true;
   const emptyTradeSyncFrom = String(options?.emptyTradeSyncFrom || '').trim();
   // ── 1단계: localStorage는 즉시 저장 (UI 반응성 유지)
@@ -1958,8 +1963,8 @@ function savePriceCache() {
 
 function _commitTrades(options) {
   // 거래 편집 직후에는 거래이력이 보유현황의 단일 기준이므로 마지막 거래 삭제까지 반영합니다.
-  syncHoldingsFromTrades({ clearWhenEmpty: true });
-  saveHoldings({
+  if(syncHoldingsFromTrades({ clearWhenEmpty: true })===false){showToast('거래 검증 오류 · 기존 보유/원격 데이터 유지','warn');refreshAll();return false;}
+  const saved=saveHoldings({
     deletedTradeIds: Array.isArray(options?.deletedTradeIds) ? options.deletedTradeIds : [],
     allowEmptyTradeSync: options?.allowEmptyTradeSync === true,
     emptyTradeSyncFrom: options?.emptyTradeSyncFrom || ''
@@ -1969,6 +1974,7 @@ function _commitTrades(options) {
   // 상단 업데이트 버튼이나 팝업 재실행을 요구하지 않습니다.
   const editor = $el('priceEditor');
   if (editor?.classList.contains('open') && typeof buildEditorUI === 'function') buildEditorUI();
+  return saved!==false;
 }
 
 // ★ 상환스케줄 기준으로 LOAN 자동 갱신

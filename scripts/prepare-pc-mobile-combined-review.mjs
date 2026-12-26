@@ -98,7 +98,11 @@ export function mergePcMobileReadCandidates(base,price,receipt) {
   new vm.Script(candidate,{filename:'pc-mobile-combined-review.gs'});
   return candidate;
 }
-export function composePcReceiptWebCombinedReview(source=fs.readFileSync('src/web/views/views_history.js','utf8')) {
+export function composePcReceiptWebCombinedReview(source=fs.readFileSync('reference/muse-review/views_history.receipt-baseline.js.txt','utf8')) {
+  // Preserve the historical exact receipt release composition. The current
+  // chart may evolve independently, but the reviewed diagnostic tail must not.
+  const current=fs.readFileSync('src/web/views/views_history.js','utf8');
+  assert.equal(gitBlob(current.slice(current.indexOf('async function diagnosePortfolioReceiptsReadOnly() {'))),COMBINED_PINS.receiptWebProtectedTail,'current receipt diagnostics changed');
   assert.equal(gitBlob(source),COMBINED_PINS.receiptWeb,'receipt browser baseline drift');
   // The read-only chart revision does not modify the previously reviewed receipt tail.
   assert.equal(gitBlob(source.slice(source.indexOf('async function diagnosePortfolioReceiptsReadOnly() {'))),COMBINED_PINS.receiptWebProtectedTail,'receipt diagnostics protected tail changed');

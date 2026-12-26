@@ -1,0 +1,52 @@
+{
+  "firstPass": 417,
+  "firstFail": 5,
+  "totalUniqueChecks": 422,
+  "retests": [
+    {
+      "command": "node scripts/check-issue734-trade-recalc-shadow.mjs",
+      "originalStatus": 1,
+      "retestStatus": 0,
+      "seconds": 0.62
+    },
+    {
+      "command": "node scripts/check-pc-mobile-combined-review.mjs",
+      "originalStatus": 1,
+      "retestStatus": 0,
+      "seconds": 2.52
+    },
+    {
+      "command": "node scripts/check-pc-mobile-partial-proof-review.mjs",
+      "originalStatus": 1,
+      "retestStatus": 0,
+      "seconds": 1.86
+    },
+    {
+      "command": "node scripts/check-startup-price-budget.mjs",
+      "originalStatus": 1,
+      "retestStatus": 0,
+      "seconds": 0.12
+    },
+    {
+      "command": "node scripts/check-krx-secondary-consumers.mjs",
+      "originalStatus": 1,
+      "retestStatus": 0,
+      "seconds": 0.15
+    }
+  ],
+  "finalPass": 422,
+  "finalFail": 0,
+  "webCI": "passed local full web chain",
+  "browser": "40/40, 1280 + 390, 11 live menu navigation each, synthetic profile, 0 JS errors, 0 real remote network requests",
+  "rawReferencePR": "65/65 synthetic active PR #1684",
+  "deployed": false,
+  "actualFinanceChanges": 0,
+  "followup_20261226": {
+    "new_boundary_tests": "12/12",
+    "captured_input_calculator": "5/5",
+    "budget_overrun": "2/2",
+    "web_ci_exit": 0,
+    "browser_rerun": "unverified: Chromium executable missing",
+    "production_mutation": 0
+  }
+}

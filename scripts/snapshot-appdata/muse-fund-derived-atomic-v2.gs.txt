@@ -1,0 +1,22 @@
+// Separate replacement candidate for legacy _writeFundDerivedChangedCells_.
+// No actual Sheet CAS primitive is claimed. Only a verified separately
+// controlled adapter may publish this exact physical image.
+function _museWriteFundDerivedChangedCells734_(port,before,after,additions,width){
+ if(!Number.isSafeInteger(width)||width<3||!Array.isArray(before)||!Array.isArray(after)||before.length!==after.length||!Array.isArray(additions))throw Error('DERIVED_STRUCTURE_UNVERIFIED');
+ const valid=r=>Array.isArray(r)&&r.length===width;
+ if(before.some(r=>!valid(r))||after.some(r=>!valid(r)))throw Error('DERIVED_WIDTH_UNVERIFIED');
+ for(let i=0;i<before.length;i++){
+   const empty=after[i].every(v=>v===''||v==null);
+   if(!empty&&JSON.stringify(before[i].slice(0,3))!==JSON.stringify(after[i].slice(0,3)))throw Error('DERIVED_IDENTITY_CHANGED');
+ }
+ const appended=additions.map(r=>{
+   if(!Array.isArray(r)||r.length>width)throw Error('DERIVED_APPEND_WIDTH');
+   return [...r,...Array(width-r.length).fill('')];
+ });
+ const expected={width,rows:before.map(r=>r.slice())},desired={width,rows:after.map(r=>r.slice()).concat(appended)};
+ if(JSON.stringify(expected)===JSON.stringify(desired))return {state:'UNCHANGED',committed:false};
+ // Whole-image atomic conditional change, not individually written ranges.
+ // Missing adapter intentionally blocks (no in-place compensation across
+ // uncoordinated external writers).
+ return _museDerivedAtomicCommit734_(port,expected,desired);
+}

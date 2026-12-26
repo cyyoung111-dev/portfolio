@@ -831,7 +831,7 @@ function saveTrade() {
     }
   }
 
-  _commitTrades();
+  if(_commitTrades()===false){_editingTradeId=trade.id;err.textContent='정합성 검증 미완료 · 원격 저장 보류. 현재 입력을 수정해주세요.';err.style.display='block';return;}
   closeTradeEdit();
 }
 

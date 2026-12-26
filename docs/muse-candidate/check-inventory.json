@@ -1,0 +1,2112 @@
+[
+  {
+    "command": "node scripts/check-muse-portfolio-candidate.mjs",
+    "code": 0,
+    "seconds": 0.2
+  },
+  {
+    "command": "node scripts/check-snapshot-appdata-preflight.mjs",
+    "code": 0,
+    "seconds": 5.52
+  },
+  {
+    "command": "node scripts/check-confirmed-input-manifest.mjs",
+    "code": 0,
+    "seconds": 0.34
+  },
+  {
+    "command": "node scripts/check-snapshot-maintenance-session.mjs",
+    "code": 0,
+    "seconds": 1.51
+  },
+  {
+    "command": "node scripts/check-snapshot-owner-drive-proof.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-snapshot-session-journal.mjs",
+    "code": 0,
+    "seconds": 0.52
+  },
+  {
+    "command": "node scripts/check-snapshot-release-port.mjs",
+    "code": 0,
+    "seconds": 0.32
+  },
+  {
+    "command": "node scripts/check-snapshot-worker-operating-budget.mjs",
+    "code": 0,
+    "seconds": 1.65
+  },
+  {
+    "command": "node scripts/check-quote-read-path-review.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-snapshot-repair-runtime-734.mjs",
+    "code": 0,
+    "seconds": 10.41
+  },
+  {
+    "command": "node scripts/check-snapshot-two-scope-repair-review.mjs",
+    "code": 0,
+    "seconds": 0.72
+  },
+  {
+    "command": "node scripts/check-domestic-equity-close-review.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-nh-kodex-period-once.mjs",
+    "code": 0,
+    "seconds": 0.15
+  },
+  {
+    "command": "node scripts/check-owner-kodex-cached-token-review.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-snapshot-recovery-prevention-review.mjs",
+    "code": 0,
+    "seconds": 1.77
+  },
+  {
+    "command": "node scripts/check-worker-deadline-review.mjs",
+    "code": 0,
+    "seconds": 1.78
+  },
+  {
+    "command": "node scripts/check-health-phase-review.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-price-restore-parallel.mjs",
+    "code": 0,
+    "seconds": 11.22
+  },
+  {
+    "command": "node scripts/check-snapshot-checkpoint-backup-review.mjs",
+    "code": 0,
+    "seconds": 1.92
+  },
+  {
+    "command": "node scripts/check-pc-mobile-stored-price-read.mjs",
+    "code": 0,
+    "seconds": 3.49
+  },
+  {
+    "command": "node scripts/check-snapshot-ordered-scan-review.mjs",
+    "code": 0,
+    "seconds": 5.67
+  },
+  {
+    "command": "node scripts/check-snapshot-batch-scan-resume.mjs",
+    "code": 0,
+    "seconds": 4.31
+  },
+  {
+    "command": "node scripts/check-snapshot-budget-9319-review.mjs",
+    "code": 0,
+    "seconds": 2.84
+  },
+  {
+    "command": "node scripts/check-gas-9321-release-readonly.mjs",
+    "code": 0,
+    "seconds": 0.26
+  },
+  {
+    "command": "node scripts/check-snapshot-worker-pending-review.mjs",
+    "code": 0,
+    "seconds": 1.55
+  },
+  {
+    "command": "node scripts/check-snapshot-recovery-writer-evidence.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-es-hours-pilot.mjs",
+    "code": 0,
+    "seconds": 6.89
+  },
+  {
+    "command": "node scripts/check-ci-coverage.mjs",
+    "code": 0,
+    "seconds": 1.36
+  },
+  {
+    "command": "node scripts/check-trade-snapshot-impact-readonly.mjs",
+    "code": 0,
+    "seconds": 1.4
+  },
+  {
+    "command": "node scripts/check-trade-snapshot-source-proof-preview.mjs",
+    "code": 0,
+    "seconds": 1.49
+  },
+  {
+    "command": "node scripts/check-gas9320-trade-snapshot-release.mjs",
+    "code": 0,
+    "seconds": 4.41
+  },
+  {
+    "command": "node scripts/check-empty-backup-preview.mjs",
+    "code": 0,
+    "seconds": 1.34
+  },
+  {
+    "command": "node scripts/check-nav-publication-grace.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-briefing-market-context.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-nh-market-data-public-contract.mjs",
+    "code": 0,
+    "seconds": 1.15
+  },
+  {
+    "command": "node scripts/check-ops-daily-readonly.mjs",
+    "code": 0,
+    "seconds": 0.37
+  },
+  {
+    "command": "node scripts/check-nav-independent-fallback-arm.mjs",
+    "code": 0,
+    "seconds": 1.22
+  },
+  {
+    "command": "node scripts/check-close-fund-operational.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-krx-52week-market.mjs",
+    "code": 0,
+    "seconds": 6.36
+  },
+  {
+    "command": "node scripts/check-nov12-snapshot-readonly.mjs",
+    "code": 0,
+    "seconds": 0.07
+  },
+  {
+    "command": "node scripts/check-issue734-gas9293-orphaned-close-preview.mjs",
+    "code": 0,
+    "seconds": 0.39
+  },
+  {
+    "command": "node scripts/check-issue734-gas9293-release-gate.mjs",
+    "code": 0,
+    "seconds": 0.59
+  },
+  {
+    "command": "node scripts/check-issue734-gas9294-owner-nav-preview.mjs",
+    "code": 0,
+    "seconds": 0.45
+  },
+  {
+    "command": "node scripts/check-issue734-gas9294-release-gate.mjs",
+    "code": 0,
+    "seconds": 0.61
+  },
+  {
+    "command": "node scripts/check-issue734-recover-close-owner-once.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-reference-regression.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-storage-migration.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-export-consistency.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-improvements.mjs",
+    "code": 0,
+    "seconds": 0.07
+  },
+  {
+    "command": "node scripts/check-typography.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-theme-runtime.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-market-briefing-qc.mjs",
+    "code": 0,
+    "seconds": 0.07
+  },
+  {
+    "command": "node scripts/check-market-briefing-continuity.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-market-briefing-master.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-market-briefing-adapters.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-market-briefing-kis-wire.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-market-briefing-provider-gap.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-market-briefing-snapshot-store.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-morning-briefing-readiness.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-market-briefing-operational-gate.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-market-briefing-provider-normalizer.mjs",
+    "code": 0,
+    "seconds": 0.07
+  },
+  {
+    "command": "node scripts/check-market-briefing-provider-collector.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-market-briefing-runtime-store.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-market-briefing-runtime.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-market-briefing-runtime-loader.mjs",
+    "code": 0,
+    "seconds": 0.07
+  },
+  {
+    "command": "node scripts/check-nh-night-reference.mjs",
+    "code": 0,
+    "seconds": 0.29
+  },
+  {
+    "command": "node scripts/check-market-briefing-headless.mjs",
+    "code": 0,
+    "seconds": 1.0
+  },
+  {
+    "command": "node scripts/check-telegram-close-workflow.mjs",
+    "code": 0,
+    "seconds": 4.3
+  },
+  {
+    "command": "node scripts/check-briefing-source-coverage.mjs",
+    "code": 0,
+    "seconds": 0.24
+  },
+  {
+    "command": "node scripts/check-closing-extra-daily-sources.mjs",
+    "code": 0,
+    "seconds": 0.24
+  },
+  {
+    "command": "node scripts/check-closing-market-references.mjs",
+    "code": 0,
+    "seconds": 0.22
+  },
+  {
+    "command": "node scripts/check-telegram-close-precompute.mjs",
+    "code": 0,
+    "seconds": 0.31
+  },
+  {
+    "command": "node scripts/check-telegram-morning-report.mjs",
+    "code": 0,
+    "seconds": 0.21
+  },
+  {
+    "command": "node scripts/check-telegram-morning-supplements.mjs",
+    "code": 0,
+    "seconds": 0.36
+  },
+  {
+    "command": "node scripts/check-telegram-morning-breadth.mjs",
+    "code": 0,
+    "seconds": 0.33
+  },
+  {
+    "command": "node scripts/check-briefing-fear-greed.mjs",
+    "code": 0,
+    "seconds": 0.24
+  },
+  {
+    "command": "node scripts/check-telegram-morning-master.mjs",
+    "code": 0,
+    "seconds": 0.19
+  },
+  {
+    "command": "node scripts/check-nh-central-gas-proxy.mjs",
+    "code": 0,
+    "seconds": 0.19
+  },
+  {
+    "command": "node scripts/check-nh-morning-reference-recovery.mjs",
+    "code": 0,
+    "seconds": 0.2
+  },
+  {
+    "command": "node scripts/check-telegram-morning-source-coverage.mjs",
+    "code": 0,
+    "seconds": 0.33
+  },
+  {
+    "command": "node scripts/check-morning-yahoo-retry-diagnostics.mjs",
+    "code": 0,
+    "seconds": 0.16
+  },
+  {
+    "command": "node scripts/check-morning-usdkrw-exact-date.mjs",
+    "code": 0,
+    "seconds": 0.28
+  },
+  {
+    "command": "node scripts/check-morning-yahoo-52week-range.mjs",
+    "code": 0,
+    "seconds": 0.63
+  },
+  {
+    "command": "node scripts/check-telegram-punctual-arm.mjs",
+    "code": 0,
+    "seconds": 0.73
+  },
+  {
+    "command": "node scripts/check-nh-night-capture-audit.mjs",
+    "code": 0,
+    "seconds": 0.22
+  },
+  {
+    "command": "node scripts/check-nh-morning-index-source.mjs",
+    "code": 0,
+    "seconds": 0.22
+  },
+  {
+    "command": "node scripts/check-telegram-weekday-sent-proof.mjs",
+    "code": 0,
+    "seconds": 0.46
+  },
+  {
+    "command": "node scripts/check-telegram-late-morning-proof.mjs",
+    "code": 0,
+    "seconds": 0.27
+  },
+  {
+    "command": "node scripts/check-briefing-ai-event-watch.mjs",
+    "code": 0,
+    "seconds": 5.31
+  },
+  {
+    "command": "node scripts/check-briefing-ai-company-watch.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-telegram-morning-preview-once.mjs",
+    "code": 0,
+    "seconds": 0.19
+  },
+  {
+    "command": "node scripts/check-briefing-skhy-adr-parity.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-briefing-night-sec-readable.mjs",
+    "code": 0,
+    "seconds": 0.26
+  },
+  {
+    "command": "node scripts/check-probe-morning-k200-sec-sources.mjs",
+    "code": 0,
+    "seconds": 0.14
+  },
+  {
+    "command": "node scripts/check-nh-k200-day-settlement-catalog-proof.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-krx-operational.mjs",
+    "code": 0,
+    "seconds": 0.27
+  },
+  {
+    "command": "node scripts/check-hanwha-private-collector.mjs",
+    "code": 0,
+    "seconds": 0.21
+  },
+  {
+    "command": "node scripts/check-hanwha-source-network-retry.mjs",
+    "code": 0,
+    "seconds": 0.15
+  },
+  {
+    "command": "node scripts/check-gas9284-hanwha-leased-preview.mjs",
+    "code": 0,
+    "seconds": 0.37
+  },
+  {
+    "command": "node scripts/check-krx-readonly-coverage.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-issue507-jan12-krx-readonly-review.mjs",
+    "code": 0,
+    "seconds": 0.07
+  },
+  {
+    "command": "node scripts/check-review-kodex-jan-snapshot.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-review-kodex-atomic-batch.mjs",
+    "code": 0,
+    "seconds": 0.14
+  },
+  {
+    "command": "node scripts/check-repair-kodex-jan-sheets.mjs",
+    "code": 0,
+    "seconds": 0.19
+  },
+  {
+    "command": "node scripts/check-common-recovery-gate.mjs",
+    "code": 0,
+    "seconds": 2.95
+  },
+  {
+    "command": "node scripts/check-recovery-preflight.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-snapshot-timeout-stage-readonly.mjs",
+    "code": 0,
+    "seconds": 1.37
+  },
+  {
+    "command": "node scripts/check-snapshot-timeout-stage-transport.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-snapshot-maintenance-notice.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-portfolio-maintenance-preflight.mjs",
+    "code": 0,
+    "seconds": 1.53
+  },
+  {
+    "command": "node scripts/check-portfolio-maintenance-status-review.mjs",
+    "code": 0,
+    "seconds": 1.82
+  },
+  {
+    "command": "node scripts/check-portfolio-publisher-fence.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-portfolio-maintenance-publisher.mjs",
+    "code": 0,
+    "seconds": 2.23
+  },
+  {
+    "command": "node scripts/check-usd-valuation-display.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-portfolio-ui-update.mjs",
+    "code": 0,
+    "seconds": 0.16
+  },
+  {
+    "command": "node scripts/check-plan-calculations.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-dividend-calculations.mjs",
+    "code": 0,
+    "seconds": 0.16
+  },
+  {
+    "command": "node scripts/check-dividend-recovery.mjs",
+    "code": 0,
+    "seconds": 0.25
+  },
+  {
+    "command": "node scripts/check-dividend-stock-only-cutover.test.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-usd-dividend-market-scope.mjs",
+    "code": 0,
+    "seconds": 1.34
+  },
+  {
+    "command": "node scripts/check-usd-dividend-source-preview.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-history-modes.mjs",
+    "code": 0,
+    "seconds": 0.72
+  },
+  {
+    "command": "node scripts/check-history-query-range.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-history-ux-performance.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-history-fx-valuation.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-usd-fx-readiness.mjs",
+    "code": 0,
+    "seconds": 0.07
+  },
+  {
+    "command": "node scripts/check-gas9318-history-fx-candidate.mjs",
+    "code": 0,
+    "seconds": 1.45
+  },
+  {
+    "command": "node scripts/check-gas9319-history-fx-candidate.mjs",
+    "code": 0,
+    "seconds": 2.76
+  },
+  {
+    "command": "node scripts/check-gas9321-history-fx-review.mjs",
+    "code": 0,
+    "seconds": 2.9
+  },
+  {
+    "command": "node scripts/check-price-polling.mjs",
+    "code": 0,
+    "seconds": 0.19
+  },
+  {
+    "command": "node scripts/check-holiday-window-fallback.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-history-source-rebuild.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-fund-nav-import-web.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-market-briefing-kis-ingest.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-market-briefing-provider-status.mjs",
+    "code": 0,
+    "seconds": 0.07
+  },
+  {
+    "command": "node scripts/check-market-briefing-server-store.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-web-structure.mjs --fail-on-unreferenced",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-web-manifest.mjs",
+    "code": 0,
+    "seconds": 0.07
+  },
+  {
+    "command": "node scripts/check-web-syntax.mjs",
+    "code": 0,
+    "seconds": 5.96
+  },
+  {
+    "command": "node scripts/check-web-globals.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-web-dom-contract.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-web-inline-handlers.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-web-generated-inline.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-theme-contrast.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-tab-settings.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-master-management.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-trade-holdings.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-trade-editor.mjs",
+    "code": 0,
+    "seconds": 0.17
+  },
+  {
+    "command": "node scripts/check-issue734-trade-delete-shadow.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-issue734-trade-bulk-account-shadow.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-issue734-trade-recalc-shadow.mjs",
+    "code": 1,
+    "seconds": 0.46
+  },
+  {
+    "command": "node scripts/check-tradegroup-accounts.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-stock-master-recovery.mjs",
+    "code": 0,
+    "seconds": 0.24
+  },
+  {
+    "command": "node scripts/check-stock-master-conversion-recovery.mjs",
+    "code": 0,
+    "seconds": 0.15
+  },
+  {
+    "command": "node scripts/check-stock-master-replacement-preflight.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-stock-master-settings-cell-write.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-stock-master-force-rebase-provenance.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-stock-master-save-settings-integrity.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-stock-master-append-repair.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-pc-receipt-identity-one.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-pc-mobile-combined-review.mjs",
+    "code": 1,
+    "seconds": 1.65
+  },
+  {
+    "command": "node scripts/check-pc-mobile-partial-proof-review.mjs",
+    "code": 1,
+    "seconds": 1.58
+  },
+  {
+    "command": "node scripts/check-bootstrap-failure-diagnostics.mjs",
+    "code": 0,
+    "seconds": 1.95
+  },
+  {
+    "command": "node scripts/check-pc-receipt-partial-reason.mjs",
+    "code": 0,
+    "seconds": 1.44
+  },
+  {
+    "command": "node scripts/check-pc-receipt-diagnostic-release.mjs",
+    "code": 0,
+    "seconds": 1.7
+  },
+  {
+    "command": "node scripts/check-pc-receipt-manual-cutover.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-portfolio-sync-receipts.mjs",
+    "code": 0,
+    "seconds": 0.21
+  },
+  {
+    "command": "node scripts/check-pc-partial-receipt-readonly.mjs",
+    "code": 0,
+    "seconds": 0.19
+  },
+  {
+    "command": "node scripts/check-performance-collector.mjs",
+    "code": 0,
+    "seconds": 0.3
+  },
+  {
+    "command": "node scripts/check-standalone-performance-gas.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-local-performance-panel.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-startup-price-preview.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-startup-price-budget.mjs",
+    "code": 1,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-startup-price-market-calendar.mjs",
+    "code": 0,
+    "seconds": 0.15
+  },
+  {
+    "command": "node scripts/check-web-api-key-status.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-gas.mjs",
+    "code": 0,
+    "seconds": 0.17
+  },
+  {
+    "command": "node scripts/check-trade-write-verification.mjs",
+    "code": 0,
+    "seconds": 0.17
+  },
+  {
+    "command": "node scripts/check-portfolio-close-source-guard.mjs",
+    "code": 0,
+    "seconds": 0.35
+  },
+  {
+    "command": "node scripts/check-gas9319-close-recovery-release.mjs",
+    "code": 0,
+    "seconds": 4.31
+  },
+  {
+    "command": "node scripts/check-gas-close-shared-read-preview.mjs",
+    "code": 0,
+    "seconds": 0.89
+  },
+  {
+    "command": "node scripts/check-close-auto-recovery.mjs",
+    "code": 0,
+    "seconds": 0.71
+  },
+  {
+    "command": "node scripts/check-current-price-pipeline.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-daily-snapshot-rebuild.mjs",
+    "code": 0,
+    "seconds": 0.37
+  },
+  {
+    "command": "node scripts/check-v9281-trade-snapshot-baseline.mjs",
+    "code": 0,
+    "seconds": 0.16
+  },
+  {
+    "command": "node scripts/check-ledger-worker-discovery.mjs",
+    "code": 0,
+    "seconds": 0.55
+  },
+  {
+    "command": "node scripts/check-ledger-deferred-worker.mjs",
+    "code": 0,
+    "seconds": 1.09
+  },
+  {
+    "command": "node scripts/check-issue507-worker-trigger-audit.mjs",
+    "code": 0,
+    "seconds": 0.21
+  },
+  {
+    "command": "node scripts/check-index-providers.mjs",
+    "code": 0,
+    "seconds": 0.14
+  },
+  {
+    "command": "node scripts/check-krx-secondary-consumers.mjs",
+    "code": 1,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-market-safety.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-fund-snapshot-safety.mjs",
+    "code": 0,
+    "seconds": 0.52
+  },
+  {
+    "command": "node scripts/check-issue507-fund-derived-scoped.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-issue507-today-source-scoped.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-issue507-snapshot-cleanup-scoped.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-issue507-price-cleanup-scoped.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-issue507-code-repair-scoped.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-issue507-price-batch-row.mjs",
+    "code": 0,
+    "seconds": 0.22
+  },
+  {
+    "command": "node scripts/check-pr417-followup.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-gas-deploy.mjs",
+    "code": 0,
+    "seconds": 0.46
+  },
+  {
+    "command": "node scripts/check-gas-autorelease.mjs",
+    "code": 0,
+    "seconds": 0.35
+  },
+  {
+    "command": "node scripts/check-issue860-trigger-maintenance.mjs",
+    "code": 0,
+    "seconds": 0.22
+  },
+  {
+    "command": "node scripts/check-issue860-first-cutover.mjs",
+    "code": 0,
+    "seconds": 3.8
+  },
+  {
+    "command": "node scripts/check-gas-menu.mjs",
+    "code": 0,
+    "seconds": 0.23
+  },
+  {
+    "command": "node scripts/check-krx-pending-reconcile.mjs",
+    "code": 0,
+    "seconds": 0.25
+  },
+  {
+    "command": "node scripts/check-krx-night-diagnostics.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-k200-night-operational.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-krx-pending-preview.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-krx-held-close-coverage.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-krx-held-operational.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-krx-queue-auto-prune.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-krx-overnight-health.mjs",
+    "code": 0,
+    "seconds": 0.3
+  },
+  {
+    "command": "node scripts/check-krx-verified-pending-finalize.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-holiday-snapshot-readonly.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-krx-source-only-gas-atomic.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-krx-indexed-fund-nav-parity.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-krx-tplus1-morning.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-krx-tplus1-writer.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-krx-historical-slot-checkpoint.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-september-snapshot-readonly.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-issue507-maintenance.mjs",
+    "code": 0,
+    "seconds": 0.39
+  },
+  {
+    "command": "node scripts/check-issue507-backlog.mjs",
+    "code": 0,
+    "seconds": 0.19
+  },
+  {
+    "command": "node scripts/check-issue507-daily-finalize.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-historical-checkpoint-reconcile.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-stock-dividend-diagnosis.mjs",
+    "code": 0,
+    "seconds": 0.26
+  },
+  {
+    "command": "node scripts/check-nh-gas-runtime.mjs",
+    "code": 0,
+    "seconds": 0.29
+  },
+  {
+    "command": "node scripts/check-activate-nh-postdeploy-status.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-nh-runtime-provision.mjs",
+    "code": 0,
+    "seconds": 0.61
+  },
+  {
+    "command": "node scripts/check-snapshot-recovery-maintenance.mjs",
+    "code": 0,
+    "seconds": 0.24
+  },
+  {
+    "command": "node scripts/check-price-history-integrity.mjs",
+    "code": 0,
+    "seconds": 0.34
+  },
+  {
+    "command": "node scripts/check-range-diagnosis-indexed.mjs",
+    "code": 0,
+    "seconds": 0.15
+  },
+  {
+    "command": "node scripts/check-market-data-provider.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-web-report.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-krx-session-index.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-issue507-snapshot-date-scoped.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-issue507-save-snapshot-ledger-guard.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-issue507-backup-pre-registry-orphan.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-issue860-recent-backup-owner-readonly.mjs",
+    "code": 0,
+    "seconds": 0.34
+  },
+  {
+    "command": "node scripts/check-issue860-close-single-status-readonly.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-issue860-close-processes-readonly.mjs",
+    "code": 0,
+    "seconds": 0.14
+  },
+  {
+    "command": "node scripts/check-issue860-close-processes-20261110-readonly.mjs",
+    "code": 0,
+    "seconds": 0.14
+  },
+  {
+    "command": "node scripts/check-issue860-close-stage-timing-preview.mjs",
+    "code": 0,
+    "seconds": 0.5
+  },
+  {
+    "command": "node scripts/check-issue860-snapshot-price-read-preview.mjs",
+    "code": 0,
+    "seconds": 0.96
+  },
+  {
+    "command": "node scripts/check-issue860-gas9289-perf-candidate.mjs",
+    "code": 0,
+    "seconds": 0.81
+  },
+  {
+    "command": "node scripts/check-issue860-fresh-date-append-preview.mjs",
+    "code": 0,
+    "seconds": 0.57
+  },
+  {
+    "command": "node scripts/check-issue860-close-integrity-reuse-preview.mjs",
+    "code": 0,
+    "seconds": 0.56
+  },
+  {
+    "command": "node scripts/check-issue860-gas9290-source-review.mjs",
+    "code": 0,
+    "seconds": 1.03
+  },
+  {
+    "command": "node scripts/check-issue860-v9290-live-gate.mjs",
+    "code": 0,
+    "seconds": 0.76
+  },
+  {
+    "command": "node scripts/check-issue860-stored-price-watchdog-preview.mjs",
+    "code": 0,
+    "seconds": 0.36
+  },
+  {
+    "command": "node scripts/check-issue860-gas9291-source-review.mjs",
+    "code": 0,
+    "seconds": 0.96
+  },
+  {
+    "command": "node scripts/check-issue860-gas9292-close-state-preview.mjs",
+    "code": 0,
+    "seconds": 0.56
+  },
+  {
+    "command": "node scripts/check-issue860-gas9292-release-gate.mjs",
+    "code": 0,
+    "seconds": 0.49
+  },
+  {
+    "command": "node scripts/check-issue860-gas9291-release-gate.mjs",
+    "code": 0,
+    "seconds": 0.49
+  },
+  {
+    "command": "node scripts/check-issue860-gas9291-postdeploy-readonly.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-issue860-gas9291-convergence-retry.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-issue860-gas9291-readback-retry.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-issue860-v9289-fund-collectors.mjs",
+    "code": 0,
+    "seconds": 0.15
+  },
+  {
+    "command": "node scripts/check-issue860-fund-nav-release-compat.mjs",
+    "code": 0,
+    "seconds": 0.86
+  },
+  {
+    "command": "node scripts/check-issue860-v9289-close-resume-readonly.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-issue860-hanwha-funetf-probe.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-issue860-hanwha-secondary-nav-crosscheck.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-issue860-writer-gate-v9289-readonly.mjs",
+    "code": 0,
+    "seconds": 0.33
+  },
+  {
+    "command": "node scripts/check-issue860-two-active-gate-preview.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-issue860-current-active-gate-preview.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-issue860-exact-two-timeout-recovery.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-issue860-guided-owner-recovery.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-issue734-postmigration-live-readonly.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-issue734-trade-v2-hash-readonly.mjs",
+    "code": 0,
+    "seconds": 0.6
+  },
+  {
+    "command": "node scripts/check-pc-failed-v2-early-guard.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-issue734-v9288-live-readiness-readonly.mjs",
+    "code": 0,
+    "seconds": 0.43
+  },
+  {
+    "command": "node scripts/check-issue734-writer-terminal-evidence-readonly.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-issue734-gate-status-v9288-readonly.mjs",
+    "code": 0,
+    "seconds": 2.19
+  },
+  {
+    "command": "node scripts/check-issue734-process-scope-audit-readonly.mjs",
+    "code": 0,
+    "seconds": 0.14
+  },
+  {
+    "command": "node scripts/check-issue734-targeted-timeout-gate-recovery.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-issue734-draining-maintenance.mjs",
+    "code": 0,
+    "seconds": 0.81
+  },
+  {
+    "command": "node scripts/check-issue860-v9289-live-readiness-readonly.mjs",
+    "code": 0,
+    "seconds": 0.41
+  },
+  {
+    "command": "node scripts/check-issue860-v9289-trade-v2-live-gate.mjs",
+    "code": 0,
+    "seconds": 0.4
+  },
+  {
+    "command": "node scripts/check-issue860-postmigration-editor-readiness-readonly.mjs",
+    "code": 0,
+    "seconds": 0.42
+  },
+  {
+    "command": "node scripts/check-issue507-writer-ledger-provenance.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-issue507-operational-gates.mjs",
+    "code": 0,
+    "seconds": 0.59
+  },
+  {
+    "command": "node scripts/check-nhplug-k200-night-contract.mjs",
+    "code": 0,
+    "seconds": 0.17
+  },
+  {
+    "command": "node scripts/check-nhplug-readonly-diagnostic.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-nhplug-sample-evidence.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-nhplug-public-master-exit.mjs",
+    "code": 0,
+    "seconds": 0.5
+  },
+  {
+    "command": "node scripts/check-nhplug-close-readonly-diagnostic.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-nhplug-combined-readonly-diagnostic.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-nhplug-night-schema-probe.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-nhplug-public-future-master.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-nhplug-night-readonly-diagnostic.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-nhplug-close-briefing-contract.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-nhplug-night-gas-storage-adapter.mjs",
+    "code": 0,
+    "seconds": 0.2
+  },
+  {
+    "command": "node scripts/check-nhplug-briefing-schedule-dryrun.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-nhplug-held-close-coverage-contract.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-nhplug-held-coverage-integration-gate.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-nhplug-listing-asof-contract.mjs",
+    "code": 0,
+    "seconds": 0.25
+  },
+  {
+    "command": "node scripts/check-nhplug-corporate-action-asof-contract.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-nhplug-corporate-action-ledger-reconciliation.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-nhplug-corporate-evidence-ledger-links.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-nhplug-gas-held-universe-readonly-bridge.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-nhplug-gas-locked-asof-readonly-proposal.mjs",
+    "code": 0,
+    "seconds": 0.15
+  },
+  {
+    "command": "node scripts/check-nh-provenance-display.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-nh-live-close-20261030.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-nh-index-probe.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-nh-index-primary.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-nh-domestic-index-catalog-probe.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-domestic-index-eod.mjs",
+    "code": 0,
+    "seconds": 2.68
+  },
+  {
+    "command": "node scripts/check-shinhan-crosschecked-eod.mjs",
+    "code": 0,
+    "seconds": 0.37
+  },
+  {
+    "command": "node scripts/check-domestic-eod-integration-readback.mjs",
+    "code": 0,
+    "seconds": 0.17
+  },
+  {
+    "command": "node scripts/check-krx-domestic-close-readback-20261030.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-issue507-fund-valuation-readonly.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-issue507-fund-snapshot-evidence-readonly.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-gas-auto-deploy-eligibility.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-issue507-f00001-scoped-repair.mjs",
+    "code": 0,
+    "seconds": 0.27
+  },
+  {
+    "command": "node scripts/check-issue507-runtime-integration.mjs",
+    "code": 0,
+    "seconds": 0.42
+  },
+  {
+    "command": "node scripts/check-issue507-release-boundary.mjs",
+    "code": 0,
+    "seconds": 0.29
+  },
+  {
+    "command": "node scripts/check-issue507-proposed-release.mjs",
+    "code": 0,
+    "seconds": 0.27
+  },
+  {
+    "command": "node scripts/check-issue507-version-consumer-audit.mjs",
+    "code": 0,
+    "seconds": 1.24
+  },
+  {
+    "command": "node scripts/check-issue507-live-release.mjs",
+    "code": 0,
+    "seconds": 0.49
+  },
+  {
+    "command": "node scripts/check-issue507-postmerge-actions.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-issue507-oct30-domestic-close-readonly.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-issue507-nh-55s-close-budget-source-only.mjs",
+    "code": 0,
+    "seconds": 0.45
+  },
+  {
+    "command": "node scripts/check-issue507-nh-close-reason-source.mjs",
+    "code": 0,
+    "seconds": 0.31
+  },
+  {
+    "command": "node scripts/check-issue507-oct30-krx-source-workflow.mjs",
+    "code": 0,
+    "seconds": 0.15
+  },
+  {
+    "command": "node scripts/check-issue507-oct30-selective-recovery-preflight.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-issue507-oct30-private-percode-proof.mjs",
+    "code": 0,
+    "seconds": 0.14
+  },
+  {
+    "command": "node scripts/check-issue507-oct30-scoped-valuation-plan.mjs",
+    "code": 0,
+    "seconds": 0.14
+  },
+  {
+    "command": "node scripts/check-issue507-oct30-postwrite-reconciliation.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-issue507-oct30-repair-admission-audit.mjs",
+    "code": 0,
+    "seconds": 0.13
+  },
+  {
+    "command": "node scripts/check-issue507-oct30-integrated-readonly.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-issue507-oct30-two-sheet-inmemory-sandbox.mjs",
+    "code": 0,
+    "seconds": 0.16
+  },
+  {
+    "command": "node scripts/check-issue507-oct30-private-live-readonly-probe.mjs",
+    "code": 0,
+    "seconds": 0.15
+  },
+  {
+    "command": "node scripts/check-issue507-oct30-private-manual-execution-guard.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-issue507-oct30-gas-release-composition.mjs",
+    "code": 0,
+    "seconds": 0.14
+  },
+  {
+    "command": "node scripts/check-briefing-message-compact.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-briefing-kofia-liquidity.mjs",
+    "code": 0,
+    "seconds": 0.22
+  },
+  {
+    "command": "node scripts/check-briefing-optional-display-audit.mjs",
+    "code": 0,
+    "seconds": 0.11
+  },
+  {
+    "command": "node scripts/check-public-market-session-qualification.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-briefing-krx-investor-trends.mjs",
+    "code": 0,
+    "seconds": 0.18
+  },
+  {
+    "command": "node scripts/check-ai-industry-briefing.mjs",
+    "code": 0,
+    "seconds": 17.12
+  },
+  {
+    "command": "node scripts/check-financial-briefing-evidence.mjs",
+    "code": 0,
+    "seconds": 0.21
+  },
+  {
+    "command": "node scripts/check-briefing-dense-financial-priority.mjs",
+    "code": 0,
+    "seconds": 0.22
+  },
+  {
+    "command": "node scripts/check-briefing-semiconductor-company-views.mjs",
+    "code": 0,
+    "seconds": 0.18
+  },
+  {
+    "command": "node scripts/check-ai-financial-prefetch-readonly.mjs",
+    "code": 0,
+    "seconds": 0.25
+  },
+  {
+    "command": "node scripts/check-financial-source-coverage-status.mjs",
+    "code": 0,
+    "seconds": 0.29
+  },
+  {
+    "command": "node scripts/check-shared-sec-companyfacts-prefetch.mjs",
+    "code": 0,
+    "seconds": 8.26
+  },
+  {
+    "command": "node scripts/check-dart-postsecret-readonly-smoke.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-dart-zero-share-reconciliation.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-dart-first-financial-briefing.mjs",
+    "code": 0,
+    "seconds": 0.16
+  },
+  {
+    "command": "node scripts/check-ai-financial-evidence-loader.mjs",
+    "code": 0,
+    "seconds": 0.73
+  },
+  {
+    "command": "node scripts/check-closing-current-futures.mjs",
+    "code": 0,
+    "seconds": 0.29
+  },
+  {
+    "command": "node scripts/check-closing-us-treasury-curve.mjs",
+    "code": 0,
+    "seconds": 0.21
+  },
+  {
+    "command": "node scripts/check-closing-us-treasury-par.mjs",
+    "code": 0,
+    "seconds": 0.12
+  },
+  {
+    "command": "node scripts/check-closing-vkospi-reference.mjs",
+    "code": 0,
+    "seconds": 0.31
+  },
+  {
+    "command": "node scripts/check-closing-krx-turnover.mjs",
+    "code": 0,
+    "seconds": 0.15
+  },
+  {
+    "command": "node scripts/check-optional-krx-gas-readonly.mjs",
+    "code": 0,
+    "seconds": 0.19
+  },
+  {
+    "command": "node scripts/check-telegram-close-krx-turnover-wiring.mjs",
+    "code": 0,
+    "seconds": 0.25
+  },
+  {
+    "command": "node scripts/check-central-gas-krx-turnover.mjs",
+    "code": 0,
+    "seconds": 0.15
+  },
+  {
+    "command": "node scripts/check-central-gas-turnover-route-auth.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-nh-0645-gas-release-9283.mjs",
+    "code": 0,
+    "seconds": 0.26
+  },
+  {
+    "command": "node scripts/check-gas9283-turnover-combined-preview.mjs",
+    "code": 0,
+    "seconds": 0.29
+  },
+  {
+    "command": "node scripts/check-gas9283-nh-krx-release-preflight.mjs",
+    "code": 0,
+    "seconds": 1.08
+  },
+  {
+    "command": "node scripts/check-gas9283-nh-full-close-preview.mjs",
+    "code": 0,
+    "seconds": 0.39
+  },
+  {
+    "command": "node scripts/check-gas9283-backfill-queue-selfseed-preview.mjs",
+    "code": 0,
+    "seconds": 0.34
+  },
+  {
+    "command": "node scripts/check-gas9283-snapshot-read-efficiency-preview.mjs",
+    "code": 0,
+    "seconds": 0.31
+  },
+  {
+    "command": "node scripts/check-gas9283-recent-gap-selfheal-preview.mjs",
+    "code": 0,
+    "seconds": 0.53
+  },
+  {
+    "command": "node scripts/check-gas9283-promoted-source.mjs",
+    "code": 0,
+    "seconds": 0.51
+  },
+  {
+    "command": "node scripts/check-published-gas-gate-readonly.mjs",
+    "code": 0,
+    "seconds": 0.57
+  },
+  {
+    "command": "node scripts/check-issue507-deployment-inventory-readonly.mjs",
+    "code": 0,
+    "seconds": 23.38
+  },
+  {
+    "command": "node scripts/check-issue860-readonly-9282-dryrun.mjs",
+    "code": 0,
+    "seconds": 0.88
+  },
+  {
+    "command": "node scripts/check-briefing-external-scheduler.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-briefing-gas-scheduler.mjs",
+    "code": 0,
+    "seconds": 0.14
+  },
+  {
+    "command": "node scripts/check-issue507-mobile-remote-readonly.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-kb-nav-postflight-readonly.mjs",
+    "code": 0,
+    "seconds": 0.57
+  },
+  {
+    "command": "node scripts/check-gas9285-fund-noop-preview.mjs",
+    "code": 0,
+    "seconds": 0.22
+  },
+  {
+    "command": "node scripts/check-snapshot-backup-read-optimization.mjs",
+    "code": 0,
+    "seconds": 0.33
+  },
+  {
+    "command": "node scripts/check-gas9285-trade-fx-preview.mjs",
+    "code": 0,
+    "seconds": 0.21
+  },
+  {
+    "command": "node scripts/check-gas9285-trade-v2-crash-proof.mjs",
+    "code": 0,
+    "seconds": 0.21
+  },
+  {
+    "command": "node scripts/check-gas9285-trade-v2-migration-preview.mjs",
+    "code": 0,
+    "seconds": 0.21
+  },
+  {
+    "command": "node scripts/check-gas9285-trade-v2-preview.mjs",
+    "code": 0,
+    "seconds": 0.26
+  },
+  {
+    "command": "node scripts/check-gas9285-trade-v2-receipt.mjs",
+    "code": 0,
+    "seconds": 0.22
+  },
+  {
+    "command": "node scripts/check-gas9285-trade-v2-shadow-migration.mjs",
+    "code": 0,
+    "seconds": 0.21
+  },
+  {
+    "command": "node scripts/check-gas9286-integrated-preview.mjs",
+    "code": 0,
+    "seconds": 0.43
+  },
+  {
+    "command": "node scripts/check-gas9287-fund-snapshot-isolation.mjs",
+    "code": 0,
+    "seconds": 0.55
+  },
+  {
+    "command": "node scripts/check-trade-v2-post9287-release-boundary.mjs",
+    "code": 0,
+    "seconds": 0.39
+  },
+  {
+    "command": "node scripts/check-trade-v2-post927-function-delta.mjs",
+    "code": 0,
+    "seconds": 0.26
+  },
+  {
+    "command": "node scripts/check-gas9288-trade-v2-from-9287-preview.mjs",
+    "code": 0,
+    "seconds": 0.6
+  },
+  {
+    "command": "node scripts/check-gas9288-trade-v2-migration-apply-restore.mjs",
+    "code": 0,
+    "seconds": 0.69
+  },
+  {
+    "command": "node scripts/check-trade-v2-cutover-runbook-current.mjs",
+    "code": 0,
+    "seconds": 0.32
+  },
+  {
+    "command": "node scripts/check-gas9286-snapshot-timing-probe.mjs",
+    "code": 0,
+    "seconds": 0.47
+  },
+  {
+    "command": "node scripts/check-trade-fx-preview-fail-closed.mjs",
+    "code": 0,
+    "seconds": 0.19
+  },
+  {
+    "command": "node scripts/check-trade-ledger-v2-oracle.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-web-trade-v2-contract.mjs",
+    "code": 0,
+    "seconds": 0.18
+  },
+  {
+    "command": "node scripts/check-web-trade-v2-review-p2.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-web-trade-v2-sync.mjs",
+    "code": 0,
+    "seconds": 0.16
+  },
+  {
+    "command": "node scripts/check-issue826-gas9291-vkospi-source-only.mjs",
+    "code": 0,
+    "seconds": 0.46
+  },
+  {
+    "command": "node scripts/check-gas9295-code-master-reuse-preview.mjs",
+    "code": 0,
+    "seconds": 0.66
+  },
+  {
+    "command": "node scripts/check-gas9295-release-gate.mjs",
+    "code": 0,
+    "seconds": 0.53
+  },
+  {
+    "command": "node scripts/check-post9295-source-reconciliation-readonly.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-account-filter-ux.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-issue734-snapshot-exact-readonly.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-gas9296-trade-utf8.mjs",
+    "code": 0,
+    "seconds": 0.61
+  },
+  {
+    "command": "node scripts/check-gas9297-nav-collector-two-stage.mjs",
+    "code": 0,
+    "seconds": 0.53
+  },
+  {
+    "command": "node scripts/check-gas9297-release-gate.mjs",
+    "code": 0,
+    "seconds": 0.69
+  },
+  {
+    "command": "node scripts/check-gas9298-nh-financial-income.mjs",
+    "code": 0,
+    "seconds": 0.64
+  },
+  {
+    "command": "node scripts/check-gas9299-fund-price-scoped-preview.mjs",
+    "code": 0,
+    "seconds": 0.74
+  },
+  {
+    "command": "node scripts/check-gas9300-tax-scenario-sync-preview.mjs",
+    "code": 0,
+    "seconds": 0.67
+  },
+  {
+    "command": "node scripts/check-gas9301-nh-diagnostic-preview.mjs",
+    "code": 0,
+    "seconds": 0.76
+  },
+  {
+    "command": "node scripts/check-gas9302-nh-status-preview.mjs",
+    "code": 0,
+    "seconds": 1.09
+  },
+  {
+    "command": "node scripts/check-gas9303-nh-coverage-preview.mjs",
+    "code": 0,
+    "seconds": 1.19
+  },
+  {
+    "command": "node scripts/check-high-dividend-published-audit.mjs",
+    "code": 0,
+    "seconds": 0.17
+  },
+  {
+    "command": "node scripts/check-gas9304-nh-continuation-preview.mjs",
+    "code": 0,
+    "seconds": 1.14
+  },
+  {
+    "command": "node scripts/check-gas9305-nh-account-scope-preview.mjs",
+    "code": 0,
+    "seconds": 1.83
+  },
+  {
+    "command": "node scripts/check-gas9306-nav-refresh-preview.mjs",
+    "code": 0,
+    "seconds": 2.92
+  },
+  {
+    "command": "node scripts/check-portfolio9307.mjs",
+    "code": 0,
+    "seconds": 0.71
+  },
+  {
+    "command": "node scripts/check-gas-manifest-settings-review.mjs",
+    "code": 0,
+    "seconds": 0.09
+  },
+  {
+    "command": "node scripts/check-gas-manifest-pair-readonly.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-gas-1551-release-preflight-readonly.mjs",
+    "code": 0,
+    "seconds": 9.88
+  },
+  {
+    "command": "node scripts/check-gas-sheets-v4-preflight.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-gas-release-automation-status-blocker.mjs",
+    "code": 0,
+    "seconds": 0.1
+  },
+  {
+    "command": "node scripts/check-sk-dividend-exact-isin-readonly.mjs",
+    "code": 0,
+    "seconds": 4.42
+  },
+  {
+    "command": "node scripts/check-snapshot-rebuild-split-step.mjs",
+    "code": 0,
+    "seconds": 0.08
+  },
+  {
+    "command": "node scripts/check-snapshot-split-gas-adapter-review.mjs",
+    "code": 0,
+    "seconds": 1.61
+  },
+  {
+    "command": "node scripts/check-snapshot-split-scheduled-candidate.mjs",
+    "code": 0,
+    "seconds": 4.27
+  }
+]

@@ -25,9 +25,17 @@ assert.ok(ownerStart>=0&&ownerEnd>ownerStart,'owner mode source bounds');
 assert.equal(net.split(ownerGuard).length,4,'owner mode exact transport guards');
 const directReadLine='  if(p.action==="getOperatingProjection734")return method==="POST";\n';
 assert.equal(net.split(directReadLine).length,2,'display route is POST-only and uniquely allowed');
-const reviewedNet=(net.slice(0,ownerStart)+net.slice(ownerEnd)).replaceAll(ownerGuard,'').replace(directReadLine,'');
+const helper=net.slice(net.indexOf('function _issue734IsLegacyReadTarget_'),net.indexOf('function _issue734LegacyReadPolicy_'));
+assert.match(helper,/_operatingProjectionRoute734/,'new per-request route guard');
+const lowLevelFence=net.slice(net.indexOf('  const requestBase=String(url)'),net.indexOf('  const timeoutMs',net.indexOf('  const requestBase=String(url)')));
+assert.match(lowLevelFence,/_issue734LegacyReadPolicy_/,'validate actual wire action');
+const priorNet=net.replace(lowLevelFence,'').replace(helper,'').replaceAll('_issue734IsLegacyReadTarget_(targetUrl) &&','_issue734LegacyReadTargets_.has(targetUrl) &&')
+ .replaceAll(/^\s*if\(typeof _invalidateHistoryConnection734_===.*_invalidateHistoryConnection734_\(\);\n/gm,'')
+ .replace("  if(typeof _bindOperatingLegacyRead734_==='function')_bindOperatingLegacyRead734_();\n",'');
+assert.equal(gitBlob(priorNet),'15c0dfc01514a95854a86ec10ed4af76ad5fb4e9','legacy transport outside approved changes');
+const reviewedNet=(priorNet.slice(0,ownerStart)+priorNet.slice(ownerEnd)).replaceAll(ownerGuard,'').replace(directReadLine,'');
 assert.equal(gitBlob(reviewedNet),'6494155ddf241f02b346f456b9c54d7c4da4723a','reviewed legacy transport source drift');
-assert.equal(gitBlob(net),'15c0dfc01514a95854a86ec10ed4af76ad5fb4e9','reviewed original-app transport source drift');
+assert.equal(gitBlob(net),'9301f2af6ce9d89e2b726d3949e433c38f801f23','reviewed original-app transport source drift');
 const fetch=webPrice;
 assert.equal(gitBlob(candidate),manifest.candidate);
 const client=net.slice(net.indexOf('function _recordLookupPerf'),net.indexOf('function saveGsheetUrl'))

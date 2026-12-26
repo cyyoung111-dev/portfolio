@@ -1,0 +1,50 @@
+// Staged owner-clock recovery adapter, not installed. The actual owner
+// ports MUST supply independently verified manifest, configured trigger
+// inventory, an existing owner lease and an approved replay resolver.
+// Never accept a replay request, credential or witness from HTTP/event input.
+function _makeMuseScheduledRecoveryEntry734_(entry,expected,readWitness,cfg,io){
+ const required=['listOwnerTriggers','now','hash','runNonce','withOwnerLease','readOwnerControl','readApprovedReplay','replayApproved'];
+ if(!entry||typeof entry.handleTrigger!=='function'||typeof entry.handleHttp!=='function'||typeof readWitness!=='function'||
+    !cfg||!io||required.some(k=>typeof io[k]!=='function')||!io.authority||typeof io.authority.inspectReplayIntent!=='function'||typeof io.authority.reconcileCommittedPending!=='function')throw Error('MUSE_RECOVERY_ENTRY_CONFIG');
+ const held=reason=>({outcome:'RECOVERY_HELD',reason,calculationExecuted:false});
+ const authorized=()=>{const c=io.readOwnerControl();return c?.ownerVerified===true&&c.routeActive===true&&c.newWritersOpen===true&&c.legacyExcluded===true;};
+ return Object.freeze({
+  handleHttp:event=>{const c=_museOperatingManifestCheck734_(expected,readWitness());return c.canRun?entry.handleHttp(event):held('MANIFEST_UNVERIFIED');}, // public/read path cannot request recovery
+  handleTrigger(handler,event,budget){
+   const check=_museOperatingManifestCheck734_(expected,readWitness());
+   if(!check.canRun||!expected.triggers.some(t=>t.handler===handler))return held('MANIFEST_OR_HANDLER_UNVERIFIED');
+   if(cfg.exactPendingResume734!==true)return entry.handleTrigger(handler,event,budget);
+   if(!budget||typeof budget.mayStart!=='function'||!budget.mayStart(120000))return held('RECOVERY_BUDGET_DEFERRED');
+   let result;
+   try{result=io.withOwnerLease(()=>{
+    if(!authorized())return held('OWNER_CONTROL_UNVERIFIED');
+    const binding=_confirmExistingSnapshotTrigger_(cfg,event,handler,io);
+    if(binding.triggerKind!=='CLOCK')return held('CLOCK_REQUIRED');
+    const intent=io.authority.inspectReplayIntent();
+    if(intent.state==='CLEAR')return {outcome:'CLEAR'};
+    if(intent.state==='HELD')return held('PENDING_INTENT_UNVERIFIED');
+    // Exact source / writer authorization must be re-read immediately before
+    // replay; stale approval, changed control or mismatched evidence stops.
+    if(intent.state==='COMMITTED_PENDING'){
+     if(!authorized())return held('OWNER_CONTROL_DRIFT');
+     return {...io.authority.reconcileCommittedPending(intent.evidenceSha),calculationExecuted:false};
+    }
+    const approval=io.readApprovedReplay(intent,binding);
+    if(!approval||approval.verified!==true||approval.evidenceSha!==intent.evidenceSha||
+       approval.kind!==intent.kind||!Number.isSafeInteger(approval.expiresAt)||approval.expiresAt<=io.now()||
+       !budget.mayStart(90000)||!authorized())return held('EXACT_REPLAY_APPROVAL_UNAVAILABLE');
+    // Existing authority recomputes the plan from the trusted replay request;
+    // it rejects any different SHA/name/seq/prior pointer, reads rather than
+    // recreates, and verifies byte-exact committed head. No further Writer
+    // is invoked in this clock even on success.
+    const replay=io.replayApproved(approval);
+    if(!replay||!['PERSISTED','UNCHANGED','SNAPSHOT_RECEIPT_VERIFIED'].includes(replay.outcome)||
+       io.authority.inspectReplayIntent().state!=='CLEAR')return held('REPLAY_READBACK_UNVERIFIED');
+    return {outcome:'EXACT_PENDING_REPLAY_VERIFIED',calculationExecuted:false};
+   });}catch(_){return held('RECOVERY_UNCERTAIN');}
+   // Only ordinary clear state enters existing runtime outside owner lease;
+   // the runtime reauthenticates and acquires its own normal lease.
+   return result?.outcome==='CLEAR'?entry.handleTrigger(handler,event,budget):result||held('RECOVERY_PORT_UNVERIFIED');
+  }
+ });
+}

@@ -220,7 +220,7 @@
       else { out.unclassified += amount; out.warnings.push(`미분류 배당: ${String(item?.acct || item?.name || '이름 없음')}`); }
     });
     out.specialTaxScenario=calculateDividendTaxScenario({normalGross:out.normalGross,reviewedGross,pendingGross,candidateGross,year,interest:otherFinancialIncome,taxDetails});
-    out.normalAfterTax = Math.round(out.normalGross - out.specialTaxScenario.taxableGross * rules.normalDividendWithholdingRate);
+    out.normalAfterTax = out.specialTaxScenario.afterApplicationReference;
     out.availableAnnual = out.normalAfterTax;
     out.availableMonthly = Math.round(out.availableAnnual / 12);
     out.warnings = [...new Set(out.warnings)];

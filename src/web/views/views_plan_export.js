@@ -7,6 +7,7 @@ function _buildExportSection(totalEval, totalCost) {
     <div class="flex-between-mb14">
       <h4 class="h3-card">📊 포트폴리오 엑셀 내보내기</h4>
       <button data-plan-action="export-excel" class="btn-purple-sm">📥 엑셀 다운로드</button>
+      <span data-portfolio-export-status role="status" class="helper-text"></span>
     </div>
     <div class="plan-export-grid">
       ${[
@@ -30,11 +31,12 @@ function _buildExportSection(totalEval, totalCost) {
 // 시트2: 계좌별 요약
 // 시트3: 섹터별 요약
 let _portfolioExportBusy = false;
+function _portfolioExportNotice(message){const status=document.querySelector('[data-portfolio-export-status]');if(status)status.textContent=message;showToast(message,'warn');}
 async function exportPortfolioExcel() {
   if(typeof _operatingManaged734_==='function'&&_operatingManaged734_()){
-    const report=_operatingReport734_();if(!report){showToast('검증된 서버 조회 자료 미확인','warn');return;}
+    const report=_operatingReport734_();if(!report){_portfolioExportNotice('검증된 서버 조회 자료 미확인');return;}
     if(_portfolioExportBusy)return;_portfolioExportBusy=true;
-    try{const XLSX=await loadPortfolioXlsxForAction();if(!XLSX)return;const wb=XLSX.utils.book_new();
+    try{const XLSX=await loadPortfolioXlsxForAction();if(!XLSX){_portfolioExportNotice('엑셀 생성 도구를 불러오지 못했습니다.');return;}const wb=XLSX.utils.book_new();
       const sheet=(name,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),name);
       sheet('조회 기준',[['복원용 백업 아님','확정 저장 기준',report.valuationDate],['거래','거래 ID·메모 및 실입금 미확인'],['부동산·대출',report.assetSettings?.state||'미확인']]);
       sheet('확정 보유',[['계좌','종목','코드','수량','매입금액','평가금액','손익'],...report.accountRows.map(x=>[x.account,x.name,x.code,x.qty,x.cost,x.value,x.pnl])]);
@@ -42,17 +44,17 @@ async function exportPortfolioExcel() {
       sheet('공시 분배금',[['코드','종목','기준일','지급일','주당 KRW','원천'],...(report.dividends||[]).map(x=>[x.code,x.name,x.recordDate,x.payDate,x.perShareKrw,x.source])]);
       sheet('확정 손익',[['일자','원가','평가금액','손익'],...(report.history||[]).map(x=>[x.date,x.cost,x.value,x.pnl])]);
       XLSX.writeFile(wb,'portfolio_readonly_report_'+report.valuationDate+'.xlsx');
-    }catch(_){showToast('조회 보고서 엑셀 생성 실패','warn');}finally{_portfolioExportBusy=false;}
+    }catch(_){_portfolioExportNotice('조회 보고서 엑셀 생성 실패');}finally{_portfolioExportBusy=false;}
     return;
   }
   if (_portfolioExportBusy) return;
   const hasPortfolio = Array.isArray(rows) && rows.length > 0;
   const hasRealEstate = Number(REAL_ESTATE?.currentValue || REAL_ESTATE?.purchasePrice || 0) > 0;
   const hasLoan = Number(LOAN?.originalAmt || LOAN?.balance || 0) > 0 || (Array.isArray(LOAN_SCHEDULE) && LOAN_SCHEDULE.length > 0);
-  if (!hasPortfolio && !hasRealEstate && !hasLoan) { showToast('내보낼 자산 데이터가 없습니다', 'warn'); return; }
+  if (!hasPortfolio && !hasRealEstate && !hasLoan) { _portfolioExportNotice('내보낼 자산 데이터가 없습니다'); return; }
   _portfolioExportBusy = true;
   const XLSX = await loadPortfolioXlsxForAction();
-  if (!XLSX) { _portfolioExportBusy = false; return; }
+  if (!XLSX) { _portfolioExportBusy = false; _portfolioExportNotice('엑셀 생성 도구를 불러오지 못했습니다.'); return; }
   setTimeout(() => { _portfolioExportBusy = false; }, 2000); // 중간 오류가 발생해도 잠금 자동 해제
 
   const wb = XLSX.utils.book_new();

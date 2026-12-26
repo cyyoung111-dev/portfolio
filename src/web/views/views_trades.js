@@ -47,12 +47,12 @@ function tradeFilterNameCompEnd(el) {
 }
 
 function _buildTradesSummaryHTML() {
-  const { totalPnl: realizedPnl, totalCost: realizedCost, pct: realizedPct } = calcRealizedPnl();
+  const { totalPnl: realizedPnl, totalCost: realizedCost, pct: realizedPct, issues=[] } = calcRealizedPnl();
   const holdingCount = rawTrades.filter(t => t.tradeType === 'buy').length;
   const sellCount    = rawTrades.filter(t => t.tradeType === 'sell').length;
   const pC = realizedPnl >= 0 ? 'var(--green)' : 'var(--red)';
   const pS = realizedPnl >= 0 ? '+' : '';
-  return `
+  return `${issues.length?'<p role="status" style="color:var(--amber)">원장 정합성 미확인 '+issues.length+'건 · 확인된 거래만 집계 (전체 확정 아님)</p>':''}
     <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:12px;min-width:0;overflow-x:auto">
       <div class="trade-stat-card">
         <div class="trade-stat-label">전체 거래</div>
@@ -139,12 +139,12 @@ function _buildTradeRealizedContext(trades) {
   const realizedByTrade = new Map();
   // Match the portfolio holdings/realized reducer: historical trade imports
   // may contain YYYY.M.D or YYYY/M/D and cannot be sorted as raw strings.
-  const sorted = [...(trades || [])].sort((a, b) =>
-    _portfolioTradeDateKey(a.date).localeCompare(_portfolioTradeDateKey(b.date)));
+  const shared=typeof _portfolioReduceLedger==='function'?_portfolioReduceLedger(trades):null;
+  const sorted=shared?shared.trades.filter(t=>!shared.blocked.has(shared.key(t))):[...(trades||[])].sort((a,b)=>_portfolioTradeDateKey(a.date).localeCompare(_portfolioTradeDateKey(b.date)));
   sorted.forEach(t => {
     const code = codesByName && typeof _portfolioTradeCode === 'function' ? _portfolioTradeCode(t,codesByName) : String(t.code || '');
     const isUsd = typeof _tradeIsUsdUs === 'function' && _tradeIsUsdUs(t,code);
-    const key = isUsd && code ? JSON.stringify(['USD',t.acct || '',code]) : String(t.acct || '') + '||' + String(t.name || '');
+    const key = code ? JSON.stringify([isUsd?'USD':'KRW',t.acct||'',code]) : String(t.acct||'')+'||'+String(t.name||'');
     keyByTrade.set(t,key);
     if (isUsd) usdByTrade.add(t);
     if (!positions[key]) positions[key] = { qty: 0, totalCost: 0, usdCost: 0, usdVerified:true, krwVerified:true, fxVerified:true };
@@ -211,6 +211,15 @@ function _buildTradeRealizedContext(trades) {
       position.usdVerified = position.krwVerified = position.fxVerified = true;
     }
   });
+  if(shared)for(const t of trades||[]){
+    if(t.tradeType!=='sell'||realizedByTrade.has(t)||!shared.blocked.has(shared.key(t)))continue;
+    const code=codesByName&&typeof _portfolioTradeCode==='function'?_portfolioTradeCode(t,codesByName):String(t.code||'');
+    if(!_tradeIsUsdUs(t,code))continue;
+    const n=Number(t.qty),krw=Number(t.price),usd=Number(t.priceRaw);
+    const proceeds=v=>Number.isFinite(v)&&v>=0&&n>0?v*n:null;
+    const empty=v=>({acquisition:null,proceeds:proceeds(v),pnl:null,pct:null});
+    realizedByTrade.set(t,{pnl:null,pct:null,avgCost:null,sellQty:null,usdSale:{usd:empty(usd),krw:empty(krw),attribution:{stock:null,fx:null,buyFx:null,executionFx:null}}});
+  }
   const currentAvgByKey = {};
   Object.entries(positions).forEach(([key, position]) => {
     currentAvgByKey[key] = position.qty > 0 ? position.totalCost / position.qty : 0;
@@ -567,7 +576,7 @@ function tradeFillMissingDates() {
     if (!confirm(`${scope} ${targets.length}건의 날짜를 ${date}로 일괄 지정할까요?`)) return;
   }
   targets.forEach(t => { t.date = date; });
-  _commitTrades();
+  if(_commitTrades()===false)return;
   showToast(`날짜 누락·오류 거래 ${targets.length}건에 ${date}를 지정했습니다`, 'ok');
 }
 
@@ -695,6 +704,6 @@ function changeSelectedTradesAcct() {
     t!==rawTrades[index] && t.acct!==rawTrades[index].acct &&
     typeof getAccountId==='function'
       ?{...t,accountId:getAccountId(newAcct)}:t));
-  _commitTrades();
+  if(_commitTrades()===false)return;
   showToast(`${proposal.changed}건 화면 반영 · 서버 저장 확인 중`, 'info');
 }

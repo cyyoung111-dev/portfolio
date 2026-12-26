@@ -23,6 +23,7 @@ function _portfolioPricingUnavailable() {
   if (_verifiedOperatingPricingRows734_()) return false;
   if(typeof _operatingManaged734_==='function'&&_operatingManaged734_())return true;
   const connected = typeof GSHEET_API_URL !== 'undefined' && !!GSHEET_API_URL;
+  if(typeof _portfolioLedgerIssues!=='undefined'&&_portfolioLedgerIssues.some(x=>x.reason!=='DUPLICATE_TRADE_ID'))return true;
   if (!connected) return false;
   const failed = typeof getGsheetSettingsLoadFailure === 'function'
     && !!getGsheetSettingsLoadFailure();
@@ -33,8 +34,10 @@ function _portfolioPricingUnavailable() {
 
 function renderSummary() {
   const provisional = _verifiedOperatingPricingRows734_() && typeof _operatingProvisionalSummary734_==='function' ? _operatingProvisionalSummary734_() : null;
-  const total = provisional ? provisional.value : rows.reduce((s,r) => s+r.evalAmt, 0);
-  const cost  = provisional ? provisional.cost : rows.reduce((s,r) => s+r.costAmt, 0);
+  const verifiedRows=rows.filter(r=>r.priceUnverified!==true);
+  const unknownRows=rows.filter(r=>r.priceUnverified===true);
+  const total = provisional ? provisional.value : verifiedRows.reduce((s,r) => s+r.evalAmt, 0);
+  const cost  = provisional ? provisional.cost : verifiedRows.reduce((s,r) => s+r.costAmt, 0);
   const pnl = total - cost, pct = cost > 0 ? pnl/cost*100 : 0;
   if ($el('s-total'))     $el('s-total').textContent = fmt(total);
   if ($el('s-total-sub')) $el('s-total-sub').textContent = fmtW(Math.round(total))+(provisional?' · 잠정 평가':'');
@@ -90,6 +93,16 @@ function renderSummary() {
   }
   // Keep original raw cost, loan and real-estate records unchanged. Only mask
   // market-dependent values until the pending financial restore is verified.
+  if(unknownRows.length&&!operatingRead){
+    if($el('s-total'))$el('s-total').textContent=verifiedRows.length?fmt(total):'미확인';
+    if($el('s-total-sub'))$el('s-total-sub').textContent='확인 평가만 · 미확인 '+unknownRows.length+'개, 참고 원가 '+fmt(unknownRows.reduce((n,r)=>n+(Number(r.costAmt)||0),0));
+    if($el('s-net'))$el('s-net').textContent='통합 확인 필요';
+    if($el('s-net-sub'))$el('s-net-sub').textContent='일부 종목 평가 미확인';
+  }
+  if (!rows.length && !operatingRead && !(typeof GSHEET_API_URL!=='undefined'&&GSHEET_API_URL)) {
+    for(const id of ['s-total','s-cost','s-pnl','s-pnl-pct','s-net'])if($el(id))$el(id).textContent='—';
+    for(const id of ['s-total-sub','s-net-sub'])if($el(id))$el(id).textContent='미조회 · 0원 아님';
+  }
   if (_portfolioPricingUnavailable()) {
     if ($el('s-total')) $el('s-total').textContent = '평가 확인 필요';
     if ($el('s-total-sub')) $el('s-total-sub').textContent = operatingRead?'인증된 운영 조회 자료 확인 필요':'GAS 복원 미완료 · 현재가 미검증';
