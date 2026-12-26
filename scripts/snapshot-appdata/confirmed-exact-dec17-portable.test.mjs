@@ -68,8 +68,11 @@ function fixture(edit={}){
  // This one test-local hash alias models the previously pinned verified public Hanwha bytes.
  // All synthetic receipt edges, publication digests and archive hashes remain real SHA-256.
  const closeRows=[[date,'synthetic']],kbRows=[[date,'F00002','synthetic',1400,date,1,1400,'','KB_VALUE_ST']];
- const closeResult=record('market-source-result',{planSha:plan.sha,source:edit.oldClose?oldSource:source,jobSha:hash('close job'),job:{kind:'CLOSE',date}});
- const kbResult=record('market-source-result',{planSha:plan.sha,source,jobSha:hash('kb job'),job:{kind:'NAV',code:'F00002'}});
+ // Model a successful replay's actual retained RAW edge, not just its receipt metadata.
+ const retained=(label,rows)=>{const bytes=Buffer.from(JSON.stringify({synthetic:label,rows})),rawSha=hash(bytes);
+  const ref=record('market-raw',{meta:{rawSha},base64:bytes.toString('base64')});return [{ref:JSON.stringify(ref),rawSha}];};
+ const closeResult=record('market-source-result',{planSha:plan.sha,source:edit.oldClose?oldSource:source,jobSha:hash('close job'),job:{kind:'CLOSE',date},result:{retained:edit.omitCloseRaw?[]:retained('CLOSE',closeRows)}});
+ const kbResult=record('market-source-result',{planSha:plan.sha,source,jobSha:hash('kb job'),job:{kind:'NAV',code:'F00002'},result:{retained:edit.omitKbRaw?[]:retained('NAV',kbRows)}});
  function fromReplay(result,jobSha,kind,provider,rows){
   const extract={kind,provider,sourceDate:date,rows,rowsSha:h(rows)};
   const replayRef=record('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',publicationAuthorized:false,
@@ -175,6 +178,12 @@ test('offline exact Dec17 graph round-trip keeps all evidence without midnight o
  assert.match(get(f.hanwha).text,/RETAINED_PUBLIC_RAW_ONLY_NO_PUBLICATION/);
  assert.match(get(f.approval).text,/OWNER_EXACT_DEC17_ARCHIVE_REPLAY_WRITE_734/);
  assert.ok(!get(f.evidenceRef).text.includes('coveredThrough'));
+});
+
+if(!new URL(import.meta.url).searchParams.has('operatingPortable'))test('exact Dec17 replay without retained CLOSE or KB RAW is incomplete, not verified',()=>{
+ for(const edit of [{omitCloseRaw:true},{omitKbRaw:true}]){const f=fixture(edit),manifest=f.manifest(),r=f.read(manifest);
+  assert.equal(r.complete,false);assert.equal(r.missing.length,1);assert.equal(r.replayMissing.length,1);
+ }
 });
 
 test('resumable root cycle restores its exact historical financial archive and publishes only a verified checkpoint',()=>{
