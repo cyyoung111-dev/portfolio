@@ -182,8 +182,12 @@ function syncHoldingsFromTrades(options) {
   if(reduced.blocked.size)return false;
   const codesByName=_portfolioTradeCodesByName(rawTrades),map={};
   for(const [key,m] of reduced.positions){
-    const t=m.trade,ep=getEP(t.name);
-    map[key]={...m,accountId:t.accountId||(typeof getAccountId==='function'?getAccountId(t.acct):null),acct:t.acct,name:t.name,code:_portfolioTradeCode(t,codesByName),type:getEPType(ep,t.assetType),taxType:typeof getAcctTaxType==='function'?getAcctTaxType(t.acct):'',fund:!!t.fund};
+    const t=m.trade,code=_portfolioTradeCode(t,codesByName);
+    const master=code&&typeof getEPByCode==='function'?getEPByCode(code):null;
+    const ep=master||getEP(t.name);
+    // A prior display alias must not supersede verified code-master metadata.
+    // This is a derived holding label only, not a historical ledger rewrite.
+    map[key]={...m,accountId:t.accountId||(typeof getAccountId==='function'?getAccountId(t.acct):null),acct:t.acct,name:master?.name||t.name,code,type:getEPType(ep,t.assetType),taxType:typeof getAcctTaxType==='function'?getAcctTaxType(t.acct):'',fund:!!t.fund};
     // Earlier buy rows may carry the fund marker even when the last trade does not.
     map[key].fund=map[key].fund||reduced.trades.some(x=>reduced.key(x)===key&&x.fund);
   }
@@ -214,7 +218,11 @@ function syncHoldingsFromTrades(options) {
   if (typeof EDITABLE_PRICES !== 'undefined') {
     rawTrades.forEach(t => {
       if (!t.name || getEP(t.name)) return;
-      const code = t.code || STOCK_CODE[t.name] || '';
+      const code = _portfolioTradeCode(t,codesByName)||'';
+      // Auto-register only an unknown instrument, never an alias of an
+      // already registered code. Otherwise the last duplicate can erase the
+      // real master's currency and its display identity in the code index.
+      if(code&&((typeof getEPByCode==='function'&&getEPByCode(code))||EDITABLE_PRICES.some(e=>normalizeStockCode(e.code)===code)))return;
       // sector는 '기타'로 — 사용자가 기초정보 관리탭에서 직접 설정해야 함
       epPush(t.name, code, t.assetType);
       if (code) STOCK_CODE[t.name] = code;

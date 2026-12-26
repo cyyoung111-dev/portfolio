@@ -13,6 +13,15 @@ const cash=[buy,row('p','2026-01-02','reverse_split',1,0,{ratio:3,fractionalCash
 const zeroSplit=[row('p','2026-01-01','split',1,0,{ratio:2})];
 const op=vm.createContext({});vm.runInContext(fs.readFileSync("src/web/features/settings/operating_display734.js","utf8"),op);
 const cases=[
+ ['renamed instrument cannot replace verified code-master currency or create duplicate master',()=>{
+  const master={name:'CURRENT',code:'X',currency:'KRW',market:'KRX',assetType:'주식'};
+  const editables=[master],raw=[row('b','2026-01-01','buy',10,100,{name:'FORMER'}),row('s','2026-01-02','sell',4,130,{name:'FORMER'})];
+  const c=vm.createContext({rawTrades:raw,rawHoldings:[],EDITABLE_PRICES:editables,normalizeStockCode:v=>String(v||''),getCode:()=>'',getEP:n=>editables.find(e=>e.name===n)||null,getEPByCode:code=>editables.filter(e=>e.code===code).at(-1)||null,getEPType:(_e,t)=>t||'주식',normName:v=>v,STOCK_CODE:{},fundDirect:{},savedPrices:{X:140},exchangeRates:{},migrateLegacyTrades(){},epPush:(name,code,assetType)=>editables.push({name,code,assetType})});
+  vm.runInContext(fs.readFileSync('src/web/domain/portfolio/portfolio_service.js','utf8'),c);
+  assert.equal(c.syncHoldingsFromTrades(),true);assert.equal(editables.length,1);assert.equal(c.rawHoldings[0].name,'CURRENT');
+  const h=c.computeRows(c.rawHoldings)[0];assert.equal(h.currency,'KRW');assert.equal(h.priceUnverified,false);assert.equal(h.evalAmt,840);
+  assert.equal(raw[0].name,'FORMER');
+ }],
  ['web exact 0.0001 remains',()=>assert.ok(Math.abs([...web._portfolioReduceLedger(tiny).positions.values()][0].qty-0.0001)<1e-10)],
  ['GAS exact 0.0001 remains',()=>assert.equal(gas.calcHoldingsAtDate(tiny.map(gasRow),'2026-01-02',{}).X?.qty,0.0001)],
  ['GAS as-of series exact 0.0001 remains',()=>assert.equal(gas._buildHoldingsByRequestedDate(tiny.map(gasRow),['2026-01-02'],{})['2026-01-02'].X?.qty,0.0001)],

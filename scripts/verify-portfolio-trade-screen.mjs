@@ -108,6 +108,7 @@ try {
     document.querySelector('[data-te-action="save"]').click();
    }
    const h=rows.find(h=>h.name==='격리 ETF');
+   if(!h)throw Error('Canonical holding missing '+location.hash+' '+JSON.stringify({rows:rows.map(r=>({name:r.name,code:r.code,qty:r.qty,currency:r.currency})),master:EDITABLE_PRICES.map(r=>({name:r.name,code:r.code,currency:r.currency})),issues:typeof _portfolioLedgerIssues!=='undefined'?_portfolioLedgerIssues:[]}));
    // Missing currency must remain unverified even with a positive price cache.
    savedPrices['UNKNOWNX']=140;
    const unknown=computeRows([{name:'격리 미확인 통화',code:'UNKNOWNX',qty:8,cost:110,costAmt:880,type:'ETF',acct:'ISA'}])[0];
@@ -324,7 +325,7 @@ try {
    owner.remove();close.remove();sourcePanel.remove();
    const summary=['s-total','s-pnl'].map(id=>document.getElementById(id).textContent.trim());
    document.getElementById('screen-proof').textContent=JSON.stringify({results,summary,width:innerWidth});
-  }catch(e){document.getElementById('screen-proof').textContent='fixture error: '+e.message;}
+  }catch(e){document.getElementById('screen-proof').textContent='fixture error: '+e.message+' at '+String(e.stack||'').split('\\n')[1];}
  },500));`;
  const source=fs.readFileSync(path.join(root,'index.html'),'utf8');
  // Copy local scripts/styles; CSP denies all requests to external origins and all API writes.
