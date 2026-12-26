@@ -1801,7 +1801,7 @@ function saveHoldings(options) {
   } catch(e) {
     console.error('saveHoldings 실패:', e);
     showToast('저장 실패: ' + e.message + ' · 브라우저 설정에서 로컬 저장소를 허용해주세요.', 'error', 5000);
-    return;
+    return false;
   }
 
   // ── 2단계: GAS 동기화는 300ms debounce — 연속 호출 시 마지막 1회만 전송

@@ -797,6 +797,7 @@ function saveTrade() {
 
   if (trade.assetType === '펀드' || trade.assetType === 'TDF') trade.fund = true;
 
+  let targetIndex=-1;
   if (isEditing) {
     // Legacy number/string IDs must refer to the same immutable transaction.
     // An ID removed by another edit must NEVER produce a silent successful UI
@@ -811,15 +812,19 @@ function saveTrade() {
     // The DOM selection ID may be text while legacy ledger ID is numeric.
     // Retain the persisted ID exactly; never change identity during an edit.
     trade.id = rawTrades[idx].id;
-    rawTrades[idx] = trade;
-  } else {
-    rawTrades.push(trade);
+    targetIndex=idx;
   }
+  const proposed=targetIndex<0?rawTrades.concat(trade):rawTrades.map((t,i)=>i===targetIndex?trade:t);
+  if(typeof _portfolioPreflightTradeProposal734_==='function'&&!_portfolioPreflightTradeProposal734_(proposed).ok){
+    err.textContent='원장 정합성 오류 · 변경 전 데이터 유지. 거래 순서 및 수량을 확인해주세요.';err.style.display='block';return;
+  }
+  if(targetIndex<0)rawTrades.push(trade);else rawTrades[targetIndex]=trade;
 
   // EDITABLE_PRICES 동기화 (우선 원칙 유지)
   const epIdx = EDITABLE_PRICES.findIndex(e => e.name === normN);
   if (epIdx === -1) {
-    epPush(normN, code, trade.assetType);
+    // A rename alias must not create a second master for an existing code.
+    if(!(code&&typeof getEPByCode==='function'&&getEPByCode(code)))epPush(normN, code, trade.assetType);
     if (code) STOCK_CODE[normN] = code;
   } else {
     if (!EDITABLE_PRICES[epIdx].code && code) {

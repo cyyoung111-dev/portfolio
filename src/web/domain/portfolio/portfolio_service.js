@@ -125,6 +125,12 @@ function _portfolioReduceLedger(trades){
   for(const t of realizedByTrade.keys())if(p.blocked.has(p.key(t)))realizedByTrade.delete(t);
   return {...p,positions,realizedByTrade};
 }
+// Validate the proposed whole ledger before changing editor-visible data,
+// local storage or launching remote sync. A rejected edit remains a draft.
+function _portfolioPreflightTradeProposal734_(proposed){
+  const r=_portfolioReduceLedger(proposed);
+  return {ok:r.issues.length===0,issues:r.issues};
+}
 let _portfolioLedgerIssues=[];
 function calcRealizedPnl(){
   const result=_portfolioReduceLedger(rawTrades);

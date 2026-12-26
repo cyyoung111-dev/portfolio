@@ -40,6 +40,7 @@ let _bulkMode     = 'buy';
 let _bulkRows     = [];
 let _bulkRowsSell = [];
 let _bulkRowsMix  = [];
+let _bulkApplyUncertain = false;
 
 function _getBulkCols() {
   if (_bulkMode === 'buy')  return BULK_COLS_BUY;
@@ -371,18 +372,23 @@ function _normalizeBulkTradeDate(value) {
 function applyBulkImport() {
   const err = $el('bulkError');
   if (err) err.style.display = 'none';
+  if(_bulkApplyUncertain){if(err){err.textContent='이전 일괄 저장 결과 미확인 · 원장 재조회 후 다시 진행해주세요.';err.style.display='block';}return;}
   const added = [];
   // Reject invalid complete dates atomically; never import just part of a
   // selected batch or let legacy dotted dates bypass Snapshot date matching.
   const sourceRows = _bulkMode === 'buy' ? _bulkRows : _bulkMode === 'sell' ? _bulkRowsSell : _bulkRowsMix;
   const dateField = _bulkMode === 'buy' ? 'buyDate' : _bulkMode === 'sell' ? 'sellDate' : 'date';
   const priceField = _bulkMode === 'buy' ? 'buyPrice' : _bulkMode === 'sell' ? 'sellPrice' : 'price';
-  const invalidDate = sourceRows.some(r => r.name && r.acct && r.qty && r[priceField]
-    && r[dateField] && !_normalizeBulkTradeDate(r[dateField]));
+  const nonempty = sourceRows.filter(r=>[r.name,r.acct,r.qty,r[dateField],r[priceField]].some(v=>String(v??'').trim()!==''));
+  const invalidDate = nonempty.some(r=>r[dateField]&&!_normalizeBulkTradeDate(r[dateField]));
   if (invalidDate) {
     if (err) { err.textContent='❌ 날짜가 잘못되었습니다. YYYY.MM.DD 또는 YYYY-MM-DD 형식을 확인해주세요'; err.style.display='block'; }
     return;
   }
+  const invalidValues=nonempty.some(r=>!String(r.name||'').trim()||!String(r.acct||'').trim()||
+    !r[dateField]||String(r.qty??'').trim()===''||String(r[priceField]??'').trim()===''||
+    !Number.isFinite(Number(r.qty))||Number(r.qty)<=0||!Number.isFinite(Number(r[priceField]))||Number(r[priceField])<=0);
+  if(invalidValues){if(err){err.textContent='❌ 입력된 모든 행의 계좌·종목·양수 수량·단가·날짜를 확인해주세요';err.style.display='block';}return;}
 
   if (_bulkMode === 'buy') {
     const valid = _bulkRows.filter(r => r.name && r.acct && r.qty && r.buyDate && r.buyPrice);
@@ -397,16 +403,12 @@ function applyBulkImport() {
         id: genTradeId(), tradeType: 'buy',
         acct: r.acct, accountId:getAccountId(r.acct), assetType: r.type||'주식',
         name: normN,  code: r.code||'',
-        qty: parseInt(r.qty)||0, price: parseFloat(r.buyPrice)||0,
+        qty: Number(r.qty), price: Number(r.buyPrice),
         date: _normalizeBulkTradeDate(r.buyDate), memo: r.memo||''
       };
       if (isFund) trade.fund = true;
-      rawTrades.push(trade);
       added.push(trade);
-      if (r.code && !STOCK_CODE[normN]) STOCK_CODE[normN] = r.code;
-      if (!getEP(normN)) epPush(normN, r.code, r.type);
     });
-    _bulkRows = Array.from({length:10}, () => ({}));
 
   } else if (_bulkMode === 'sell') {
     const valid = _bulkRowsSell.filter(r => r.name && r.acct && r.qty && r.sellDate && r.sellPrice);
@@ -422,14 +424,12 @@ function applyBulkImport() {
         id: genTradeId(), tradeType: 'sell',
         acct: r.acct, accountId:getAccountId(r.acct), assetType: ep ? ep.assetType : '주식',
         name: normN,  code: ep ? ep.code||'' : '',
-        qty: parseInt(r.qty)||0, price: parseFloat(r.sellPrice)||0,
+        qty: Number(r.qty), price: Number(r.sellPrice),
         date: _normalizeBulkTradeDate(r.sellDate), memo: r.memo||''
       };
       if (isFund) trade.fund = true;
-      rawTrades.push(trade);
       added.push(trade);
     });
-    _bulkRowsSell = Array.from({length:10}, () => ({}));
 
   } else {
     const valid = _bulkRowsMix.filter(r => r.name && r.acct && r.qty && r.date && r.price);
@@ -447,19 +447,29 @@ function applyBulkImport() {
         id: genTradeId(), tradeType: tt,
         acct: r.acct, accountId:getAccountId(r.acct), assetType,
         name: normN,  code: r.code || (ep ? ep.code||'' : ''),
-        qty: parseInt(r.qty)||0, price: parseFloat(r.price)||0,
+        qty: Number(r.qty), price: Number(r.price),
         date: _normalizeBulkTradeDate(r.date), memo: r.memo||''
       };
       if (isFund) trade.fund = true;
-      rawTrades.push(trade);
       added.push(trade);
-      if (r.code && !STOCK_CODE[normN]) STOCK_CODE[normN] = r.code;
-      if (!ep && tt === 'buy') epPush(normN, r.code, assetType);
     });
-    _bulkRowsMix = Array.from({length:10}, () => ({tradeType:'buy'}));
   }
 
-  _commitTrades();
+  // Stage the entire batch before touching trade and master arrays.
+  if(typeof _portfolioPreflightTradeProposal734_==='function'&&!_portfolioPreflightTradeProposal734_(rawTrades.concat(added)).ok){
+    if(err){err.textContent='❌ 일괄 반영 후 원장 정합성 오류 · 기존 거래를 유지합니다.';err.style.display='block';}return;
+  }
+  for(const trade of added){
+    if(trade.tradeType==='buy'){
+      if(trade.code&&!STOCK_CODE[trade.name])STOCK_CODE[trade.name]=trade.code;
+      if(!getEP(trade.name)&&!(trade.code&&typeof getEPByCode==='function'&&getEPByCode(trade.code)))epPush(trade.name,trade.code,trade.assetType);
+    }
+  }
+  rawTrades.push(...added);
+  if(_commitTrades()===false){_bulkApplyUncertain=true;if(err){err.textContent='저장 미확인 · 원장을 다시 조회해 확인 후 진행해주세요.';err.style.display='block';}return;}
+  if(_bulkMode==='buy')_bulkRows=Array.from({length:10},()=>({}));
+  else if(_bulkMode==='sell')_bulkRowsSell=Array.from({length:10},()=>({}));
+  else _bulkRowsMix=Array.from({length:10},()=>({tradeType:'buy'}));
   closeBulkImport();
   const label = _bulkMode === 'buy' ? '매수' : _bulkMode === 'sell' ? '매도' : '혼합';
   showToast(`${label} ${added.length}건 가져오기 완료`, 'ok');

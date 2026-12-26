@@ -575,6 +575,11 @@ function tradeFillMissingDates() {
     const scope = checkedSet.size > 0 ? '선택한 날짜 누락·오류 거래' : '모든 날짜 누락·오류 거래';
     if (!confirm(`${scope} ${targets.length}건의 날짜를 ${date}로 일괄 지정할까요?`)) return;
   }
+  const selected=new Set(targets);
+  const proposed=rawTrades.map(t=>selected.has(t)?{...t,date}:t);
+  if(typeof _portfolioPreflightTradeProposal734_==='function'&&!_portfolioPreflightTradeProposal734_(proposed).ok){
+    showToast('날짜 변경 후 원장이 정합하지 않아 원본을 유지합니다.', 'warn');return;
+  }
   targets.forEach(t => { t.date = date; });
   if(_commitTrades()===false)return;
   showToast(`날짜 누락·오류 거래 ${targets.length}건에 ${date}를 지정했습니다`, 'ok');
@@ -609,6 +614,10 @@ function deleteSelectedTrades() {
     .map(t => _portfolioTradeDateKey(t.date))
     .filter(day => /^\d{4}-\d{2}-\d{2}$/.test(day))
     .sort()[0] || '';
+  const remaining=rawTrades.filter(t=>!idSet.has(String(t?.id??'')));
+  if(typeof _portfolioPreflightTradeProposal734_==='function'&&!_portfolioPreflightTradeProposal734_(remaining).ok){
+    showToast('삭제 후 원장이 정합하지 않아 기존 거래를 유지합니다.', 'warn');return;
+  }
   for (let i = rawTrades.length - 1; i >= 0; i--) {
     const rid = rawTrades[i].id != null ? String(rawTrades[i].id) : null;
     if (rid && idSet.has(rid)) rawTrades.splice(i, 1);
@@ -700,6 +709,9 @@ function changeSelectedTradesAcct() {
   if (!confirm(`선택한 ${proposal.changed}건의 계좌를 "${newAcct}"(으)로 변경할까요?`)) return;
   // Assign only after full validation and confirmation. A successful
   // remote ledger commit still requires the normal v2 CAS + receipt readback.
+  if(typeof _portfolioPreflightTradeProposal734_==='function'&&!_portfolioPreflightTradeProposal734_(proposal.proposed).ok){
+    showToast('계좌 변경 후 원장이 정합하지 않아 기존 거래를 유지합니다.', 'warn');return;
+  }
   rawTrades.splice(0,rawTrades.length,...proposal.proposed.map((t,index)=>
     t!==rawTrades[index] && t.acct!==rawTrades[index].acct &&
     typeof getAccountId==='function'

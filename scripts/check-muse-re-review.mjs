@@ -13,6 +13,15 @@ const cash=[buy,row('p','2026-01-02','reverse_split',1,0,{ratio:3,fractionalCash
 const zeroSplit=[row('p','2026-01-01','split',1,0,{ratio:2})];
 const op=vm.createContext({});vm.runInContext(fs.readFileSync("src/web/features/settings/operating_display734.js","utf8"),op);
 const cases=[
+ ['invalid deletion proposal preserves visible ledger and never calls commit',()=>{
+  const raw=[row('b','2026-01-01','buy',10,100),row('s','2026-01-02','sell',8,120)],before=JSON.stringify(raw);
+  let commits=0,warning='';
+  const c=vm.createContext({rawTrades:raw,normalizeStockCode:v=>String(v||''),getCode:()=>'',getEP:()=>({currency:'KRW',market:'KRX'}),getEPType:(_e,t)=>t,document:{querySelectorAll:()=>[{dataset:{id:'b'}}]},confirm:()=>true,showToast:v=>{warning=v},_commitTrades:()=>{commits++}});
+  vm.runInContext(fs.readFileSync('src/web/domain/portfolio/portfolio_service.js','utf8'),c);
+  const source=fs.readFileSync('src/web/views/views_trades.js','utf8'),a=source.indexOf('function deleteSelectedTrades('),b=source.indexOf('\n}',a)+2;
+  vm.runInContext(source.slice(a,b),c);c.deleteSelectedTrades();
+  assert.equal(JSON.stringify(raw),before);assert.equal(commits,0);assert.match(warning,/기존 거래/);
+ }],
  ['renamed instrument cannot replace verified code-master currency or create duplicate master',()=>{
   const master={name:'CURRENT',code:'X',currency:'KRW',market:'KRX',assetType:'주식'};
   const editables=[master],raw=[row('b','2026-01-01','buy',10,100,{name:'FORMER'}),row('s','2026-01-02','sell',4,130,{name:'FORMER'})];

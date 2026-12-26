@@ -93,6 +93,11 @@ assert.equal(run([row('2026-02-01','buy',100),row('2026-03-01','reverse_split',1
 assert.equal(run([row('2026-02-01','buy',10),row('2026-03-01','sell',8)],4).saved,false,'late sale must not invalidate a later sale');
 assert.equal(run([row('2026-02-01','buy',10)],10).saved,true,'exact available quantity is accepted');
 assert.equal(run([row('2026-02-01','buy',10)],11).saved,false,'overselling is rejected');
+const badOther=[{...row('2026-02-01','buy',10),id:201},{...row('2026-02-01','buy',2),name:'다른 종목',code:'000660',id:777},{...row('2026-02-02','buy',3),name:'다른 종목',code:'000660',id:777}];
+const heldProposal=run(badOther,2,'2026-02-23');
+assert.equal(heldProposal.saved,false);
+assert.equal(JSON.stringify(heldProposal.trades),JSON.stringify(badOther),'rejected whole-ledger proposal must leave visible ledger unchanged');
+
 assert.equal(run([row('2026-03-01','buy',100),row('2026-02-01','buy',10)],5).saved,true,'unsorted input uses chronological order');
 const renamed=row('2026-02-01','buy',10);renamed.name='이전이름';
 const renamedSale=run([renamed],5,'2026-02-23',{price:130});
@@ -342,6 +347,18 @@ console.log('PASS: bulk dotted-date ISO normalization, legacy trading chronology
     assert.equal(ctx.commits,1,mode+': commits exactly once');
     assert.equal(ctx.closed,1,mode+': closes only after commit');
   }
+  // Actual production reducer must reject the entire unheld sell batch and
+  // preserve fractional quantities rather than silently integer-truncating.
+  ctx.rawTrades.length=0;ctx.commits=0;ctx.closed=0;ctx.masterWrites=0;
+  ctx.normalizeStockCode=v=>String(v||'');ctx.getCode=()=>'';ctx.getEPType=()=> '주식';
+  vm.runInContext(fs.readFileSync('src/web/domain/portfolio/portfolio_service.js','utf8'),ctx);
+  ctx.__setImport('sell',[{name:'시험',acct:'계좌',code:'005930',qty:'0.125',sellDate:'2026-02-01',sellPrice:'100'}]);
+  ctx.__applyImport();
+  assert.equal(ctx.rawTrades.length,0);assert.equal(ctx.commits,0);assert.match(errorBox.textContent,/정합성/);
+  ctx.__setImport('buy',[{name:'시험',acct:'계좌',code:'005930',qty:'0.125',buyDate:'2026-02-01',buyPrice:'100'}]);
+  ctx.__applyImport();
+  assert.equal(ctx.rawTrades.length,1);assert.equal(ctx.rawTrades[0].qty,0.125);assert.equal(ctx.commits,1);
+
 }
 console.log('PASS: REAL bulk buy/sell/mixed atomic date rejection and ISO persistence');
 
