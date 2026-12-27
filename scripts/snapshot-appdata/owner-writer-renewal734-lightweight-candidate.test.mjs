@@ -17,7 +17,7 @@ const triggerName='ownerRefreshSingleWriterClock734';
 const src={sourceGeneration:14,manifestSha:hash('fixture source')};
 const head={epoch:cfg.epoch,revision:36,input:{seq:14,sha:hash('fixture input')},snapshot:{seq:23,sha:hash('fixture snapshot')}};
 function fixture(code=candidate,start=baseTime){
- let now=start,hh=clone(head),source=clone(src),pending=null,locked=false,metadataVersion='fixture-locked-version',genuineLock=true,
+ let now=start,hh=clone(head),source=clone(src),pending=null,locked=false,onUnlock=null,metadataVersion='fixture-locked-version',genuineLock=true,
   failArchive=false,failMemo=false,failHeadRead=false,afterInspect=null,mutationDuringLight=null;
  const counts={reads:0,inspect:0,archive:0,renew:0,directFence:0,inventory:0,schedule:0,joint:0,headReads:0,markerWrites:0,receiptWrites:0};
  const records=new Map(),props=new Map(),logs=[];
@@ -46,7 +46,7 @@ function fixture(code=candidate,start=baseTime){
    if(k===rp)counts.receiptWrites++;props.set(k,v);},
   readAppData(r){counts.reads++;return records.get(r.sha);},
   withUserLock(fn){return fn();}};
- const port={lock(fn){assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
+ const port={lock(fn){assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;if(onUnlock){const hook=onUnlock;onUnlock=null;hook();}}},
   getHead(){assert.ok(locked);counts.headReads++;if(failHeadRead)throw Error('HEAD_READ_FAILURE');
    if(mutationDuringLight){const hook=mutationDuringLight;mutationDuringLight=null;hook();}
    return clone(hh);},getPending(){assert.ok(locked);return pending;}};
@@ -73,7 +73,7 @@ function fixture(code=candidate,start=baseTime){
   replaceHead:v=>hh=clone(v),head:()=>clone(hh),setPending:v=>pending=v,source:()=>clone(source),
   setLock:v=>genuineLock=v,setVersion:v=>metadataVersion=v,setArchiveFail:v=>failArchive=v,
   setMemoFail:v=>failMemo=v,setHeadReadFail:v=>failHeadRead=v,setAfterInspect:v=>afterInspect=v,
-  setLightRace:v=>mutationDuringLight=v};
+  setUnlock:v=>onUnlock=v,setLightRace:v=>mutationDuringLight=v};
 }
 test('exact captured baseline fingerprint and candidate only changes one GAS file entrypoint',()=>{
  let h=0x811c9dc5;for(let i=0;i<original.length;i++)h=Math.imul(h^original.charCodeAt(i),0x01000193);
@@ -204,4 +204,40 @@ test('memo cannot claim source state from a future or unsigned-looking prior rec
  const a=fixture();a.tick();let m=a.get(memoKey);a.set(memoKey,{...m,verifiedAt:a.now()+MIN});
  assert.equal(a.tick(5).outcome,'UNCHANGED_NOT_DUE');
  const b=fixture();b.tick();let r=b.get(rp);b.set(rp,{...r,triggerVerified:false});assert.equal(b.tick(5).outcome,'UNCHANGED_NOT_DUE');
+});
+
+test('backup destination drift during inspection cannot certify a new folder',()=>{
+ const a=fixture(),folder=a.props.get(folderKey);
+ a.setAfterInspect(()=>a.props.set(folderKey,'unverified-folder'));
+ assert.throws(()=>a.tick(),/PRECOMMIT_DRIFT|NOT_DUE_RECEIPT_DRIFT/);
+ assert.equal(a.counts.receiptWrites,0);
+ assert.throws(()=>a.tick(5),/DEPENDENCIES/);
+ a.props.set(folderKey,folder);
+ assert.equal(a.tick(5).outcome,'UNCHANGED_NOT_DUE');
+ assert.equal(a.tick(1).outcome,'NOT_DUE_LIGHTWEIGHT');
+});
+test('failed manual audit prevents deferral until a successful full retry',()=>{
+ const a=fixture();a.tick();const prior=a.get(rp);
+ a.setArchiveFail(true);
+ assert.throws(()=>a.tick(1,true),/FIXTURE_ARCHIVE_FAILURE/);
+ assert.deepEqual(a.get(rp),prior);
+ assert.throws(()=>a.tick(1),/FIXTURE_ARCHIVE_FAILURE/);
+ a.setArchiveFail(false);
+ assert.equal(a.tick(1).outcome,'UNCHANGED_NOT_DUE');
+ assert.equal(a.tick(1).outcome,'NOT_DUE_LIGHTWEIGHT');
+});
+test('due renewal stops before mutation on backup drift and retries once after restoration',()=>{
+ const a=fixture(),folder=a.props.get(folderKey),before=a.get(cp);
+ a.setAfterInspect(()=>a.props.set(folderKey,'changed'));
+ assert.throws(()=>a.tick(20),/PRECOMMIT_DRIFT/);
+ assert.equal(a.counts.renew,0);assert.deepEqual(a.get(cp),before);
+ a.props.set(folderKey,folder);
+ assert.equal(a.tick(5).outcome,'RENEWED');
+ assert.equal(a.tick().outcome,'NOT_DUE_LIGHTWEIGHT');
+ assert.equal(a.counts.renew,1);
+});
+test('a check crossing the 12-minute boundary during unlock must run in full',()=>{
+ const a=fixture();a.tick();a.setUnlock(()=>a.advance(1));
+ assert.equal(a.tick(12).outcome,'UNCHANGED_NOT_DUE');
+ assert.equal(a.counts.archive,2);
 });

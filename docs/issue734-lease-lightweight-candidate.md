@@ -55,7 +55,7 @@ inspection before its not-due check on every five-minute tick.
 
 ## Isolated results
 
-19 focused tests against exact operating baseline and candidate, using
+23 focused tests against exact operating baseline and candidate, using
 actual repository canonical/exclusion and continuity reducer; all passes.
 Synthetic 288-tick day, no drift: full archive/dependency checks 288 → 164;
 124 lightweight ticks; full source/snapshot inspect calls 359 → 235;
@@ -81,3 +81,9 @@ than force a skip. Existing RAW financial backup, NAV/NH and 2027 TWAP
 qualification stay separate.
 
 CI: imported from scripts/check-confirmed-joint-close-recovery.mjs.
+### 12/27 추가 회귀 검증
+
+백업 폴더가 검사 도중 바뀌면 갱신과 미갱신 영수증 기록을 중단한다.
+힌트에는 검증한 정책의 폴더 지문만 사용한다. 수동 전체 검사도 기존 힌트 무효화를 시도한다.
+잠금 해제 후 12분을 초과하면 전체 검사를 수행한다. 설정 복구 후 재시도와 즉시 중복 호출에서 갱신은 한 번이다.
+운영 미설치 상태이며 속도와 할당량 절감은 운영 실측 전이다.

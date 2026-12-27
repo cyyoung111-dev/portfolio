@@ -62,7 +62,8 @@ function _ownerLease734Renew_(event,manual){
       t>=verifiedAt&&t-verifiedAt<=12*60000&&eq(j(cp),ref)&&eq(j(rp),receipt)&&eq(j(tp),state)&&
       eq(j('confirmed_install_config_v1'),cfg)&&memo.backupFolderSha===digest(env.get('portfolio_ops_backup_folder_v1'))&&env.get(fullKey)===raw;
    });
-   if(!stable||!canDefer(env.now()))return null;
+   const finishedAt=env.now();
+   if(!stable||!canDefer(finishedAt)||finishedAt<verifiedAt||finishedAt-verifiedAt>12*60000)return null;
    const result={outcome:'NOT_DUE_LIGHTWEIGHT',at:new Date().toISOString(),
     previousVerifiedAt:receipt.at,expiresAt:c.expiresAt,controlSha:ref.sha,
     renewed:false,fullVerificationPerformed:false,receiptUnchanged:true,triggerVerified:true};
@@ -72,13 +73,14 @@ function _ownerLease734Renew_(event,manual){
  const skipped=deferredFullCheck();if(skipped)return skipped;
  // If this tick requires full validation, invalidate the old optimization
  // hint before any heavy check can fail. Never alter the full receipt.
- if(!manual){try{const old=env.get(fullKey);if(old&&JSON.parse(old)?.kind==='OWNER_LEASE734_FULL_OBSERVATION_V1'){
+ {try{const old=env.get(fullKey);if(old&&JSON.parse(old)?.kind==='OWNER_LEASE734_FULL_OBSERVATION_V1'){
   const held=JSON.stringify({kind:'OWNER_LEASE734_FULL_OBSERVATION_HELD',at:env.now()});env.set(fullKey,held);
   if(env.get(fullKey)!==held)throw Error('FULL_OBSERVATION_INVALIDATION');
  }}catch(_){console.log(JSON.stringify({kind:'OWNER_LEASE734_LIGHTWEIGHT_MEMO_HELD'}));}}
  const schedule=read(c.scheduleApprovalRef,'schedule-approval'),backup=read(c.backupPolicyRef,'backup-policy'),ready=read(c.readinessRef,'readiness');
  const plan=_ownerCheckScheduleInventory1680_(cfg,inventory.filter(t=>t.handler!==name),schedule.plan);
  if(plan.installed!==8||!plan.uidReadback||!backup.approved||backup.folderId!==env.get('portfolio_ops_backup_folder_v1')||backup.seed?.epoch!==cfg.epoch||backup.seed?.revision!==1||!hex(c.initialBackupSha)||!receiptApproved(ready))fail('DEPENDENCIES');
+ const backupCurrent=()=>backup.folderId===env.get('portfolio_ops_backup_folder_v1');
  const a=_makeConfirmedInputAuthority_(port,cfg),before=a.inspect();
  if(!before||before.pending!==false||!before.source||!before.head||!hex(before.source.manifestSha))fail('SOURCE_PENDING');
  _ownerCheckArchiveRenewalReadiness734_(env,cfg,a,ref,ready,before.source,at);
@@ -110,10 +112,10 @@ function _ownerLease734Renew_(event,manual){
    const memo={kind:'OWNER_LEASE734_FULL_OBSERVATION_V1',verifiedAt,expiresAt:receipt.expiresAt,
     configSha:digest(cfg),inventorySha:inventoryDigest(inventory),renewUid:state.uid,
     controlSha:current.sha,controlRefSha:digest(current),receiptSha:digest(receipt),
-    headSha:digest(before.head),backupFolderSha:digest(env.get('portfolio_ops_backup_folder_v1'))};
+    headSha:digest(before.head),backupFolderSha:digest(backup.folderId)};
    port.lock(()=>{
     if(port.getPending()!==null||!eq(port.getHead(),before.head)||!eq(j(cp),current)||!eq(j(rp),receipt)||
-       !eq(j(tp),state)||!eq(j('confirmed_install_config_v1'),cfg))return;
+       !backupCurrent()||!eq(j(tp),state)||!eq(j('confirmed_install_config_v1'),cfg))return;
     const body=JSON.stringify(memo);env.set(fullKey,body);
     if(env.get(fullKey)!==body)throw Error('FULL_OBSERVATION_READBACK');
    });
@@ -133,11 +135,11 @@ function _ownerLease734Renew_(event,manual){
   }catch(err){console.log(JSON.stringify({kind:'JOINT_CLOSEOUT_OBSERVATION_HELD',reason:/^JOINT_[A-Z0-9_]+$/.test(err?.message||'')?err.message:'CONTINUITY_UNVERIFIED'}));}
  }
  if(!manual&&c.expiresAt-at>26*60000){const receipt={outcome:'UNCHANGED_NOT_DUE',at:new Date().toISOString(),mode:c.mode,expiresAt:c.expiresAt,controlSha:ref.sha,sourceGeneration:before.source.sourceGeneration,operatingSchedules:plan.installed,triggerVerified:true};env.withUserLock(()=>port.lock(()=>{
-  if(!eq(j(cp),ref)||port.getPending()!==null||!eq(port.getHead(),before.head)||!eq(j(cp),ref))fail('NOT_DUE_RECEIPT_DRIFT');
+  if(!eq(j(cp),ref)||port.getPending()!==null||!eq(port.getHead(),before.head)||!backupCurrent()||!eq(j(cp),ref))fail('NOT_DUE_RECEIPT_DRIFT');
   env.set(rp,JSON.stringify(receipt));if(!eq(j(rp),receipt)||!eq(j(cp),ref))fail('RECEIPT_READBACK');
  }));console.log(JSON.stringify(receipt));recordJoint(receipt);rememberFullCheck(receipt);return receipt;}
  if(target<=c.expiresAt)fail('NO_LATER_REVIEWED_EXPIRY');
- if(!eq(a.inspect(),before)||!eq(j(cp),ref))fail('PRECOMMIT_DRIFT');
+ if(!eq(a.inspect(),before)||!backupCurrent()||!eq(j(cp),ref))fail('PRECOMMIT_DRIFT');
  const later=v=>({...v,expiresAt:target});
  records.scheduleApprovalRef=later(schedule);records.backupPolicyRef=later(backup);records.readinessRef=later(ready);
  const next=_ownerRefreshFromManagementGas1680_(ref,{lockObservation:live,expiresAt:target,exclusion:later(x),records});
