@@ -142,7 +142,11 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   return {folderId:p.folderId,seed:p.seed,retention:p.retention};
  }
  function readBackupEvidenceCapture(){
-  const c=control(),readProp=k=>JSON.parse(prop(prefix+k)||'null'),roots=[];
+  const initial=controlSnapshot(),c=initial.control;
+  // Read-only hint outside the lease. Only a fresh verified capture and the
+  // existing final locked CAS can authorize publication.
+  const controlChanged=()=>!same(json(prefix+'control_ref'),initial.ref);
+  const readProp=k=>JSON.parse(prop(prefix+k)||'null'),roots=[];
   const add=r=>{if(r)roots.push(r);};
   add(c.publicationRef);add(c.scheduleApprovalRef);
   const activePlan=readProp('market_source_plan_ref');
@@ -219,7 +223,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   const resolveMarketReceipt=_confirmedBackupMarketReceiptResolver734_(pendingMarketReceipts,
    jobSha=>readProp('market_source_'+jobSha),receiptSha=>typeof env.findBackupEvidence==='function'
     ?env.findBackupEvidence('market-source-result',receiptSha,cfg.epoch):null);
-  return {roots,pendingMarketReceipts,checkpointRef,publishCheckpoint,hash,hashBase64:env.hashBase64,
+  return {roots,pendingMarketReceipts,checkpointRef,publishCheckpoint,controlChanged,hash,hashBase64:env.hashBase64,
    read:ref=>env.readAppData(ref),resolveMarketReceipt};
  }
  function verifyOwnerApproval(ref,binding,digest){
@@ -659,7 +663,8 @@ function _confirmedInstalledOwnerGasEnv734_(){
    verifyFile(ref);
    return ref;
   }
-  function verifyEvidenceVersions(items){
+  function verifyEvidenceVersions(items,reportDrift){
+   const drift=[];
    if(!Array.isArray(items)||!items.length||items.length>89)return false;
    const names=new Set(),ids=new Set();
    for(const x of items){
@@ -677,12 +682,15 @@ function _confirmedInstalledOwnerGasEnv734_(){
     if(data.nextPageToken||data.incompleteSearch||!Array.isArray(data.files)||data.files.length!==a.length)return false;
     for(const f of data.files){
      const x=map.get(f.name);
-     if(!x||f.id!==x.ref.id||f.version!==x.version||f.ownedByMe!==true||f.shared!==false||f.trashed!==false||
+     if(!x||f.id!==x.ref.id||typeof f.version!=='string'||!/^\d{1,32}$/.test(f.version)||f.ownedByMe!==true||f.shared!==false||f.trashed!==false||
         !Array.isArray(f.parents)||f.parents.length!==1||f.parents[0]!==id||!f.spaces?.includes('drive'))return false;
+     if(f.version!==x.version)drift.push({ref:x.ref,version:f.version});
      map.delete(f.name);
     }
     if(map.size)return false;
    }
+   // Never label an incomplete, ambiguous or unowned batch as version drift.
+   if(drift.length){if(typeof reportDrift==='function')reportDrift(drift);return false;}
    return true;
   }
   // Batch only exact requested immutable object names. Never cache a miss or

@@ -5,3 +5,27 @@ Actual 2026-12-23 KST: 22:27:46 verified independent financial archive, 22:32:02
 The existing 22:30 financial backup remains unchanged. The optional supplement now takes its deadline from the beginning of the same real invocation. It independently seals and checkpoints the mandatory graph first, then up to two small groups of two exact pending receipts if remaining time is sufficient. Each completed group is restored/read-back verified and publishes one exact immutable set and predecessor chain. If a group is interrupted, its predecessor checkpoint survives; no retry of an uncertain write or manual execution. The next natural run reuses exact external version witnesses, rotates pending receipts and never suppresses unchecked data. Unprocessed receipts are distinguished from unverified ones; a partial result is never final RAW coverage. Fresh verified control may bind an unchanged source/head and identical roots, receipts, prior checkpoint after a routine renewal, not a changed financial state. Cache is ephemeral, exact ref/SHA guarded; no provider recollection, schedule change, Writer, financial dataset mutation, or deletion. No speed or coverage guarantee until the natural production run confirms it.
 
 Focused existing + new regression suite 36/36 passed. Exact CI and actual mixed operational source/rollback/dependency verification required before selective installation; full PR merge prohibited.
+
+## 2026-12-27 KST · #734 정규 RAW 승계 수정 후보
+
+운영 관측은 22:27:21 시작, +12초 금융 백업 검증, +175초 제어 갱신, +271.46초 RAW 2/27, 이전 승계 0, 재계획 보류다. 원천 누락 지표는 0이다. 전일 포인터, 동일 inventory 여부, 외부 버전별 응답이 없으므로 운영에서 5건이 제외된 직접 원인은 미확정이다.
+
+격리 재현에서는 5건이 공유하는 외부 객체 한 개의 버전만 바꿨다. 기존 일괄 검사는 한 버전 불일치로 해당 그룹 전체를 제외했다. 제어 변경은 늦은 CAS에서 감지돼 남은 58.54초로 최소 90초를 확보하지 못했다. 330초 상한, 재계획 최대 2회, max(90초, 직전 시도 시간 × 1.25 + 35초), 최종 35초 여유를 유지한다. 관측 peak 28.283초에 대한 선택 그룹 기준도 max(90초, peak × 1.5 + 35초)다.
+
+동일 합성 시계의 첫 두 저장 시점을 +145초와 +173.283초로 가정했다. 첫 회차 이후에는 세 번째 CAS 뒤 +260초로 시간을 이동해 재개를 시험했다. 아래 시간은 운영 성능 예측에 사용할 수 없다.
+
+|합성 회차|전체|확정|미확정|이전 재검증 성공|신규|재검증 대기|CAS 성공|다음 동작|
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+|기존 1|27|2|25|0|2|0|2|최종 CAS 보류|
+|수정 1|27|9|18|5|4|0|3|다음 정규 회차|
+|2|27|13|14|9|4|0|3|다음 정규 회차|
+|3|27|17|10|13|4|0|3|다음 정규 회차|
+|4|27|21|6|17|4|0|3|다음 정규 회차|
+|5|27|25|2|21|4|0|3|다음 정규 회차|
+|6|27|27|0|25|2|0|2|RAW 26 + 결과 전용 1|
+
+첫 회차 양쪽 모두 외부 set 저장 3회. 수정 후 복사 전 재계획 1회, 변경 객체 1개 본문 재검증 및 버전 재조회. 버전 보정은 실행당 최대 8개로 제한한다. 소유권·위치·이름·ID·버전 안정성·내용 SHA를 확인한 객체만 승계한다. 확인이 지연된 항목은 인덱스에 보존하고 확정에서 제외한다. priorAudit의 포인터 유무, INDEX/WITNESSES, 대상 제외, 버전 변경, 메타데이터 거절, 보정 수, 검증·대기를 다음 정규 결과에서 구분한다. 최종 검사 직전 갱신 또는 응답 유실은 여전히 보류 가능하다.
+
+외부 복사는 잠금 밖에서 수행한다. 그룹 진입 및 복사 직전 제어 참조가 바뀌면 검증된 재캡처를 요청한다. 마지막 잠금에서 만료·미결·금융 head·원천·이전 포인터·그래프를 다시 검사한다. OWNER_STAGE_BUSY는 잠금 경합으로 분류하며 후속 실행 회복 여부를 확인한다. 반복 경합, 만료, 실제 데이터 변경은 정상 완료 처리하지 않는다. #1701 제어 분기와 시간당 거래, 연말·연초 정책, 미설치 #1700 TWAP은 변경하지 않는다.
+
+선택 반영 후보는 confirmed-installed-owner-ports의 _makeConfirmedInstalledOwnerPorts_, _confirmedInstalledOwnerGasEnv734_, confirmed-portable-backup의 _runConfirmedPortableEvidenceCycle734_, _runConfirmedPortableEvidenceBudgetedCycle734_, confirmed-regular-operations의 _confirmedBackupEvidenceHeld734_ 변경부다. 승인 전에 운영 원문·호출 의존성 차이와 원복 사본을 확인한다. 유휴 시에만 함께 반영하고 서버 원문을 재조회한다. 실패 시 유휴 확인 후 위 역순으로 원래 선언을 복구하고 지문을 재확인한다. 기존 체크포인트와 외부 증빙은 유지한다. 운영 확인은 다음 자연 실행으로 한정한다.

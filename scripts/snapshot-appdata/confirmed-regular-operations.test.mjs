@@ -439,7 +439,7 @@ function cycleFixture(){
   return {jobSha,ref};
  };
  const budgetRun=(opts={})=>{
-  const now=opts.nowFn||(()=>0),capture=()=>({...f.io,checkpointRef:checkpoint,publishCheckpoint(ref){
+  const now=opts.nowFn||(()=>0),capture=()=>({...f.io,...opts.capture?.(),checkpointRef:checkpoint,publishCheckpoint(ref){
    if(!saveAllowed)throw Error('checkpoint interrupted');
    const stored=f.store.read(ref);assert.ok(stored);assert.ok(ref.name.endsWith(ref.sha+'.json'));checkpoint=ref;
    if(opts.onCheckpoint)opts.onCheckpoint(ref);
@@ -580,7 +580,10 @@ test('real external backup adapter version-binds reuse while rejecting sharing, 
  file.shared=true;assert.equal(port.verifyEvidenceVersions(proof),false);file.shared=false;
  ambiguous=true;assert.equal(port.verifyEvidenceVersions(proof),false);ambiguous=false;
  drift=true;assert.throws(()=>port.createVersionedEvidence(file.name,body),/VERSION_DRIFT/);
- assert.equal(port.verifyEvidenceVersions(proof),false);
+ let delta=null;
+ assert.equal(port.verifyEvidenceVersions(proof,x=>delta=x),false);
+ assert.deepEqual(clone(delta),[{ref,version:'72'}]);
+ file.shared=true;assert.equal(port.verifyEvidenceVersions(proof,()=>assert.fail('private metadata required')),false);
 });
 
 test('continuous new arrivals keep eight older backlog slots available',()=>{
@@ -857,7 +860,8 @@ test('scheduled 27 distinct receipts and 72 mandatory objects converge without r
  assert.ok(all.length<legacy.length,'shared root file references in compact index are deduplicated');
  console.log('RAW_27_CONVERGENCE',JSON.stringify(history));
  let late=f.budgetRun({archive:'budget-limited',nowFn:()=>220000});
- assert.equal(late.missingSources,0);assert.equal(late.durablyArchivedReceipts,27);assert.ok(late.revalidationDue>0);
+ assert.ok(late.revalidationDue>0);assert.equal(late.missingSources,late.revalidationDue);
+ assert.equal(late.durablyArchivedReceipts+late.revalidationDue,27);assert.equal(late.priorAudit.deferred,late.revalidationDue);
  assert.equal(late.coverageState,'ARCHIVED_REVALIDATION_PENDING');assert.equal(late.kind,'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL');assert.equal(late.automaticResumeRequired,true);
  const end=f.budgetRun({archive:'next full budget'});assert.equal(end.missingSources,0);assert.equal(end.revalidationDue,0);assert.equal(end.verifiedThisRun,0);assert.equal(end.automaticResumeRequired,false);
 });
@@ -1460,7 +1464,7 @@ test('preflight direct manifest legacy restore independently rejects unavailable
  assert.equal(ctx._openConfirmedPortableEvidence734_(f.cfg,m,f.store,f.io).complete,false);
 });
 
-test('actual observed RAW fanout shape: 9 CLOSE×37, 4 NAV, 10 FX, 3 archived NAV, one no-transport',()=>{
+function observed734(){
  const f=cycleFixture(),one=outcomeOnlyFixture734(f,20500),receipts=[one];
  for(let i=0;i<9;i++)receipts.push(f.add(20510+i,37));
  for(let i=0;i<4;i++){
@@ -1484,6 +1488,10 @@ test('actual observed RAW fanout shape: 9 CLOSE×37, 4 NAV, 10 FX, 3 archived NA
  }
  assert.equal(receipts.length,27);f.io.roots.push(...Array.from({length:65},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
  f.io.pendingMarketReceipts=receipts;
+ return f;
+}
+test('actual observed RAW fanout shape: 9 CLOSE×37, 4 NAV, 10 FX, 3 archived NAV, one no-transport',()=>{
+ const f=observed734();
  let r,history=[];
  for(let i=0;i<8;i++){r=f.budgetRun({archive:'exact-shape-'+i});history.push({archived:r.durablyArchivedReceipts,missing:r.missingSources,receiptOnly:r.receiptOnlyArchivedReceipts,groups:r.checkpointedGroups,reason:r.resumeReason});if(r.kind==='CONFIRMED_PORTABLE_EVIDENCE_VERIFIED')break;}
  console.log('ACTUAL_SHAPE_SIMULATION',JSON.stringify(history));
@@ -1507,4 +1515,95 @@ test('unversioned receipt does not inflate verifiedThisRun and is retried next c
  const r=f.budgetRun();assert.equal(r.verifiedThisRun,0);assert.equal(r.byteVerifiedWithoutDurableProof,1);
  assert.equal(r.automaticResumeRequired,true);f.versioned.createVerified=base;
  const next=f.budgetRun();assert.equal(next.verifiedThisRun,1);assert.equal(next.automaticResumeRequired,false);
+});
+
+function seeded734(){
+ const f=observed734(),all=f.io.pendingMarketReceipts;
+ f.io.roots.pop();
+ const schedule=n=>f.put('schedule-approval',{plan:[1],expiresAt:n});
+ f.io.roots.push(schedule(1));
+ f.io.pendingMarketReceipts=all.slice(14,19);
+ const prior=f.budgetRun({archive:'prior'});
+ assert.equal(prior.durablyArchivedReceipts,5);
+ f.io.pendingMarketReceipts=all;
+ const index=JSON.parse(f.store.read(f.checkpoint()).text).payload.continuation.proofIndex;
+ const common=index.files.find((x,i)=>x.ref.name.includes('-object-')&&index.groups.every(g=>g.fileIndexes.includes(i)));
+ assert.ok(common);
+ const read=f.versioned.read;
+ f.versioned.read=(ref,v)=>({...read(ref),version:v?f.versions.get(ref.id):null});
+ f.versioned.verifyEvidenceVersions=(items,report)=>{
+  const changed=items.filter(x=>f.versions.get(x.ref.id)!==x.version);
+  if(changed.length)report?.(changed.map(x=>({ref:x.ref,version:f.versions.get(x.ref.id)})));
+  return !changed.length;
+ };
+ return {f,common,schedule};
+}
+test('22:27:21 capture with five prior receipts, 22:30:16 renewal and 22:31:52 final CAS',()=>{
+ const {f,common,schedule}=seeded734();
+ f.versions.set(common.ref.id,'2'); // same bytes, changed Drive version
+ let ms=12000,commits=0,renewed=false,sets=0;
+ const create=f.versioned.createVerified;
+ f.versioned.createVerified=(name,body)=>{
+  if(name.includes('-set-')){sets++;ms=[0,145000,173283,271460][sets]??300000;}
+  return create(name,body);
+ };
+ const r=f.budgetRun({archive:'day1',nowFn:()=>ms,
+  capture:()=>{const old=renewed;return {controlChanged:()=>old!==renewed};},
+  onCheckpoint:()=>{if(++commits===2){ms=175000;renewed=true;f.io.roots.splice(-1,1,schedule(2));}}});
+ const row=r=>[r.inventoryReceipts,r.durablyArchivedReceipts,r.unbackedReceipts,r.previouslyVerifiedReceipts,r.verifiedThisRun,r.revalidationDue,r.checkpointedGroups,r.captureReplans,r.resumeReason,r.supplementFailureCode];
+ console.log('RAW_TIMED',JSON.stringify(row(r)),sets,r.priorAudit);
+ assert.equal(r.previouslyVerifiedReceipts,5);assert.equal(r.durablyArchivedReceipts,9);
+ assert.equal(r.captureReplans,1);assert.equal(commits,3);assert.equal(sets,3);
+ assert.equal(r.priorAudit.reboundFiles,1);
+ const set=JSON.parse(f.store.read(f.checkpoint()).text);
+ const roots=set.payload.members.flatMap(m=>JSON.parse(f.store.read(m.ref).text).payload.refs.map(v=>v.original.sha));
+ assert.ok(roots.includes(f.io.roots.at(-1).sha));
+ let last=r;
+ for(let n=2;n<=10&&last.automaticResumeRequired;n++){
+  let t=0,count=0;
+  const before=last.durablyArchivedReceipts;
+  f.versioned.createVerified=create;
+  last=f.budgetRun({archive:'day'+n,nowFn:()=>t,onCheckpoint:()=>{if(++count===3)t=260000;}});
+  console.log('RAW_RESUME',n,JSON.stringify(row(last)));
+  assert.equal(last.previouslyVerifiedReceipts,before);
+  assert.equal(last.durablyArchivedReceipts,before+last.verifiedThisRun);
+ }
+ assert.equal(last.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ assert.equal(last.rawBackedArchivedReceipts,26);assert.equal(last.receiptOnlyArchivedReceipts,1);
+});
+test('pre-copy control hint recaptures once and expiry blocks publication',()=>{
+ for(const expired of [false,true]){
+  const a=actualCheckpointFixture734(),p=runWithVerifiedRenewal734(a);
+  a.setControl({...a.control,expiresAt:expired?0:1000001});
+  if(expired){assert.throws(p.result,/CONFIRMED_PORT_CONTROL/);assert.equal(a.writes.length,0);}
+  else{assert.deepEqual(clone(p.result().captureReplanReasons),['CONTROL_BEFORE_COPY']);assert.equal(a.writes.length,1);}
+  const held=code=>a.tc._confirmedBackupEvidenceHeld734_('ROOT',6,Error(code));
+  assert.equal(held('OWNER_STAGE_BUSY').resumeReason,'LOCK_BUSY');
+  assert.equal(held('CONFIRMED_PORT_CONTROL').automaticResumeRequired,undefined);
+ }
+});
+test('changed source bytes cannot be rebound on a metadata version change',()=>{
+ const {f}=seeded734(),idx=JSON.parse(f.store.read(f.checkpoint()).text).payload.continuation.proofIndex;
+ const file=idx.files.find(x=>x.ref.name.endsWith(f.io.pendingMarketReceipts[14].ref.sha+'.json'));
+ assert.ok(file);
+ f.versions.set(file.ref.id,'2');
+ const read=f.versioned.read;
+ f.versioned.read=(ref,v)=>ref.id===file.ref.id&&v?{...read(ref,v),text:'changed'}:read(ref,v);
+ let t=0;
+ const r=f.budgetRun({nowFn:()=>t,onCheckpoint:()=>{t=260000;}});
+ assert.ok(r.previouslyVerifiedReceipts<5);assert.equal(r.priorAudit.reboundFiles,0);
+});
+test('lost set acknowledgement stops this cycle and resumes from last pointer',()=>{
+ const f=cycleFixture();f.io.pendingMarketReceipts=[f.add(81000,1)];
+ const create=f.versioned.createVerified;let sets=0;
+ f.versioned.createVerified=(n,b)=>{const out=create(n,b);if(n.includes('-set-')&&++sets===2)throw Error('lost');return out;};
+ const r=f.budgetRun();assert.equal(sets,2);assert.equal(r.durablyArchivedReceipts,0);assert.equal(r.automaticResumeRequired,true);
+ f.versioned.createVerified=create;assert.equal(f.budgetRun().durablyArchivedReceipts,1);
+});
+test('renewal discovered only after copying at +271.46s preserves earlier checkpoint',()=>{
+ const f=cycleFixture();f.io.pendingMarketReceipts=[f.add(81001,1)];
+ let time=0,n=0;
+ const r=f.budgetRun({nowFn:()=>time,recapture:c=>{if(++n===2){time=271460;return {...c,roots:[...c.roots,f.put('dividend-history',{rows:[[77]]})]};}return c;}});
+ assert.equal(r.resumeReason,'TIME_BUDGET');assert.equal(r.checkpointedGroups,1);
+ assert.equal(r.supplementFailureCode,'CONFIRMED_EVIDENCE_REPLAN_DEFERRED');assert.equal(r.automaticResumeRequired,true);
 });

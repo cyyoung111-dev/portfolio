@@ -1121,13 +1121,47 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  // Metadata validation deduplicated across all shared immutable root files,
  // and across groups of this invocation only. `null` is an unverified hold,
  // never equivalent to a byte-verified current version.
+ const audit={pointerPresent:priorRef!==null,proofSource:'NONE',priorReceipts:0,notApplicable:0,
+  versionMismatch:0,metadataRejected:0,reboundFiles:0,deferred:0,verified:0};
+ const repairs=io.versionRepairs??new Map();
  const unmatched=w=>w.files.filter(f=>!versionCache.has(canonical(f)));
  const tryVersionProof=(w,mandatory=false)=>{
+  if(proofMode)w.files=w.files.map(f=>repairs.get(canonical(f))??f);
   const files=unmatched(w);
   if(!files.length)return true;
   if(!mandatory&&typeof io.mayVerifyPrior==='function'&&!io.mayVerifyPrior()){priorProofDeferred=true;return null;}
   try{
-   if(!backup.verifyEvidenceVersions(files))return false;
+   let drift=null;
+   if(backup.verifyEvidenceVersions(files,items=>{drift=items;})!==true){
+    if(!proofMode||!Array.isArray(drift)||!drift.length){audit.metadataRejected++;return false;}
+    audit.versionMismatch++;
+    // Rebind only content-addressed objects. Never transfer a version on
+    // name alone. Require stable version around media and a final batch check.
+    const replacements=new Map();
+    for(const next of drift){
+     const old=files.find(f=>same(f.ref,next.ref));
+     if(!old||!old.ref.name.startsWith(rootObjectsPrefix)||!hex(old.ref.name.slice(rootObjectsPrefix.length,-5))||
+        typeof next.version!=='string'||!/^\d{1,32}$/.test(next.version)||next.version===old.version||
+        replacements.has(canonical(old)))return false;
+     replacements.set(canonical(old),next);
+    }
+    if(!io.repairBudget)return false;
+    if(drift.length>8)return false;
+    if(io.repairBudget.left<drift.length||!io.mayVerifyPrior()){priorProofDeferred=true;return null;}
+    io.repairBudget.left-=drift.length;
+    for(const next of drift){
+     const file=backup.read(next.ref,true);
+     if(file?.name!==next.ref.name||file.version!==next.version||typeof file.text!=='string'||
+        io.hash(file.text)!==next.ref.name.slice(-69,-5))return false;
+    }
+    const replace=f=>replacements.get(canonical(f))??f;
+    if(backup.verifyEvidenceVersions(files.map(replace))!==true)return false;
+    for(const [k,v] of replacements)repairs.set(k,v);
+    audit.reboundFiles+=drift.length;
+    w.files=w.files.map(replace);
+    for(const f of files)versionCache.add(canonical(replace(f)));
+    return true;
+   }
    for(const f of files)versionCache.add(canonical(f));
    return true;
   }catch(err){if(err?.message==='CONFIRMED_EVIDENCE_BUDGET_DEFERRED'){priorProofDeferred=true;return null;}throw err;}
@@ -1152,6 +1186,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   // and report unvalidated historical coverage separately from missing RAW.
   const index=stage('PRIOR_PROOF_REVALIDATION',()=>_confirmedEvidenceProofIndex734_(cfg,prev.proofIndex));
   if(index)proofMode=true;
+  audit.proofSource=index?'INDEX':'WITNESSES';
   if(proofMode&&index?.root){
    for(const w of [index.root,...index.rootExtras]){
     const exact=stage('PRIOR_PROOF_REVALIDATION',()=>tryVersionProof(w,true));
@@ -1166,6 +1201,8 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
       !hex(w.member?.sha)||!id(w.member.ref?.id)||w.member.ref.name!==mstem+w.member.sha+'.json'||
       !w.files.some(f=>same(f.ref,w.member.ref)))fail();
    const applicable=w.receipts.filter(r=>{const item=bySha.get(r.ref?.sha);return item&&same(item,r);});
+   audit.priorReceipts+=w.receipts.length;
+   audit.notApplicable+=w.receipts.length-applicable.length;
    if(!applicable.length)continue;
    if(!proofMode){
     // Preserve the historical manual, unbudgeted behavior and old checkpoints.
@@ -1184,9 +1221,10 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
    if(exact===null){witnesses.push(candidate);continue;}
    witnessCursor=w.member.sha;
    if(!exact)continue; // altered or missing external version: requeue
-   witnesses.push(candidate);reuseVerified(w);applicable.forEach(x=>covered.add(x.ref.sha));
+   witnesses.push({...candidate,files:w.files});reuseVerified(w);applicable.forEach(x=>covered.add(x.ref.sha));
   }
  }
+ audit.verified=covered.size;
  const witnessed=new Set(witnesses.flatMap(w=>w.receipts.map(r=>r.ref.sha)));
  const queue=[...bySha.values()].filter(x=>!(proofMode?witnessed:covered).has(x.ref.sha));
  queue.sort((a,b)=>Number(seen.has(a.ref.sha))-Number(seen.has(b.ref.sha))||
@@ -1227,6 +1265,8 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  }};
  const primaries=stage('ROOT_PLAN',()=>_partitionConfirmedActiveRoots734_(cfg,activeRoots,io,selected));
  const bound=plan=>plan.objects.reduce((n,o)=>n+o.text.length,0),primaryBytes=primaries.reduce((n,p)=>n+bound(p),0);
+ // Source planning may span a renewal. Check the pointer hint before external writes.
+ if(io.beforeRootCopy)io.beforeRootCopy();
  let base=null,reusedExternalObjects=0,sourceReadsReused=0;
  const primaryBySha=new Map(),primaryMissing=new Set();
  for(const primary of primaries){
@@ -1343,11 +1383,11 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   proofIndex=stage('PROOF_INDEX_PACK',()=>_confirmedEvidenceProofIndex734_(cfg,null,kept,rootProofs[0]??null,rootProofs.slice(1)));
   continuationWitnesses=kept.slice(0,16);
   // Byte readback without an exact-version witness cannot establish durable coverage.
-  durable=new Set(indexed);
+  const due=[...indexed].filter(sha=>!covered.has(sha)&&!currentVerified.has(sha));
+  revalidationDue=due.length;
+  audit.deferred=revalidationDue;
+  durable=new Set([...indexed].filter(sha=>covered.has(sha)||currentVerified.has(sha)));
   durableOnly=new Set([...kept.flatMap(w=>w.receiptOnlyShas??[]),...(verified.receiptOnlyShas??[])].filter(sha=>durable.has(sha)&&bySha.has(sha)));
-  // Current exact proof is distinct from historical coverage that is merely
-  // waiting for the next bounded version sweep. Never mark those as verified.
-  revalidationDue=[...durable].filter(sha=>!covered.has(sha)&&!currentVerified.has(sha)).length;
  }
  // A long inventory is never copied wholesale into the bounded checkpoint.
  // Retain the selected references before earlier history; the independent
@@ -1375,7 +1415,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  const archivedDependencyMissing=proofMode?verified.missing.filter(sha=>bySha.has(sha)&&durable.has(sha)):[];
  const unverified=proofMode?[...unbacked.filter(sha=>attemptedNow.has(sha)),...nonInventoryMissing,...archivedDependencyMissing]:verified.missing;
  const unresolved=proofMode?unbacked.length+nonInventoryMissing.length+archivedDependencyMissing.length:new Set([...deferred,...verified.missing]).size;
- if(typeof io.onVerified==='function')io.onVerified([...currentVerified].filter(sha=>!proofMode||durable.has(sha)));
+ if(typeof io.onVerified==='function')io.onVerified([...currentVerified].filter(sha=>!proofMode||durable.has(sha)),durable);
  if(typeof io.onAttempted==='function')io.onAttempted([...chosen]);
  return {kind:unresolved||revalidationDue||retirementPending?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED',
   setSha:set.sha,financialArchiveSha:archiveSha,manifestSha:base.result.manifestSha,sourceGeneration:head.source.sourceGeneration,
@@ -1385,8 +1425,9 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
    receiptOnlyArchivedReceipts:durableOnly.size,rawBackedArchivedReceipts:durable.size-durableOnly.size,
    rootReplayMissingSources:(verified.replayMissing??[]).length,byteVerifiedWithoutDurableProof:[...currentVerified].filter(sha=>!durable.has(sha)).length,
    receiptOnlySourceState:durableOnly.size?'OUTCOME_RECEIPT_ONLY_NO_RAW':'NONE',
-   receiptOnlyRevalidationDue:[...durableOnly].filter(sha=>!covered.has(sha)&&!currentVerified.has(sha)).length,
-   revalidationDue,priorProofDeferred,coverageState:unresolved?'ARCHIVE_BACKLOG':revalidationDue?'ARCHIVED_REVALIDATION_PENDING':'FULLY_REVALIDATED',
+   receiptOnlyRevalidationDue:new Set(witnesses.flatMap(w=>w.receiptOnlyShas??[]).filter(sha=>!durable.has(sha))).size,
+   priorAudit:audit,
+   revalidationDue,priorProofDeferred,coverageState:unresolved>revalidationDue?'ARCHIVE_BACKLOG':revalidationDue?'ARCHIVED_REVALIDATION_PENDING':'FULLY_REVALIDATED',
    proofGroups:proofIndex.groups.length,proofFiles:proofIndex.files.length,indexBytes:text.length,rootObjects:primaryBySha.size,rootPartitions:primaries.length,
    rootCapacityRemaining:Math.max(0,88-Math.max(...primaries.map(p=>p.objects.length))),indexCapacityRisk:text.length>=1500000||proofIndex.groups.length>=1536||proofIndex.files.length>=9000}:{}),
   ...(history?{retirementPending,retirementAdvanced:history.advanced,retirementDeferred:history.deferred===true,
@@ -1407,6 +1448,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  const guard=()=>{if(!mayStart(35000))throw Error(budgetError);};
  // Exact immutable bytes and independently read-back external refs are
  // reusable only for this one natural backup invocation; never persist a cache.
+ const versionRepairs=new Map(),repairBudget={left:8};
  const cached=new Map(),runReuse=new Map(),newVerified=new Set(),versionVerificationCache=new Set(),
   retirementFileCache=new Map(),retirementVersionCache=new Map(),attemptedReceipts=new Set();
  let cachedBytes=0,sourceCacheHits=0,sourceReuseTotal=0,externalReuseTotal=0,checkpoint=io.checkpointRef??null,groups=0,last=null;
@@ -1426,7 +1468,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  for(const name of ['read','create','createVerified','createVersionedEvidence','verifyEvidenceVersions','prepareExistingEvidence','findFinancialArchive']){
   if(typeof backup[name]==='function')guarded[name]=(...args)=>{guard();return backup[name](...args);};
  }
- const publishCheckpoint=ref=>{
+ const publishCheckpoint=(ref,preflight=false)=>{
   guard();io.assertStable();
   // Recapture the verified control and prior pointer before publishing.
   // A routine control renewal changes the immutable schedule approval root.
@@ -1447,6 +1489,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
    throw error;
   };
   validateFresh(fresh);
+  if(preflight)requestReplan(fresh,'CONTROL_BEFORE_COPY');
   const rootChanged=!same(normalized(fresh.roots),normalized(activeCapture.roots)),
    inventoryChanged=!same(normalized(fresh.pendingMarketReceipts??[]),normalized(activeCapture.pendingMarketReceipts??[]));
   io.assertStable();
@@ -1458,17 +1501,28 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
   fresh.publishCheckpoint(ref,{assertStable:()=>{guard();io.assertStable();guard();},onPrewriteReplan:requestReplan});
   checkpoint=ref;
  };
+ // Cheap hint only. Route any drift through the same verified recapture,
+ // private pre-write marker, time reserve and bounded replan count.
+ const beforeRootCopy=()=>{
+  if(activeCapture.controlChanged?.())publishCheckpoint(null,true);
+ };
  const runOnce=limit=>_runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,guarded,{
-  ...io,roots:activeCapture.roots,pendingMarketReceipts:activeCapture.pendingMarketReceipts??[],
+  ...io,versionRepairs,repairBudget,beforeRootCopy,roots:activeCapture.roots,pendingMarketReceipts:activeCapture.pendingMarketReceipts??[],
   resolveMarketReceipt:activeCapture.resolveMarketReceipt,checkpointRef:checkpoint,admissionLimit:limit,runReuse,read,publishCheckpoint,versionVerificationCache,
   retirementFileCache,retirementVersionCache,attemptedReceipts,mayArchiveRetirement:()=>mayStart(120000),mayScanRetirement:()=>mayStart(90000),
   mayVerifyPrior:()=>mayStart(limit===0?120000:60000),
-  onVerified:shas=>{for(const sha of shas)newVerified.add(sha);},onAttempted:shas=>{for(const sha of shas)attemptedReceipts.add(sha);}
+  onVerified:(shas,durable)=>{
+   for(const sha of newVerified)if(!durable.has(sha))newVerified.delete(sha);
+   for(const sha of shas)newVerified.add(sha);
+  },onAttempted:shas=>{for(const sha of shas)attemptedReceipts.add(sha);}
  });
  const run=limit=>{
   while(true){
    replanRequest=null;const started=io.now();
-   try{return runOnce(limit);}
+   try{
+    beforeRootCopy();
+    return runOnce(limit);
+   }
    catch(err){
     const requested=replanRequest;replanRequest=null;
     // Identity matters: an exception thrown by the actual writer or store
@@ -1479,7 +1533,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
     if(captureReplans>=maxCaptureReplans)stop('CONFIRMED_EVIDENCE_REPLAN_LIMIT');
     if(!mayStart(reserve))stop('CONFIRMED_EVIDENCE_REPLAN_DEFERRED');
     io.assertStable();
-    activeCapture=requested.fresh;attemptedReceipts.clear();captureReplans++;captureReplanReasons.push(requested.reason);
+    activeCapture=requested.fresh;captureReplans++;captureReplanReasons.push(requested.reason);
     // All source/backup bytes are immutable and SHA-bound. The new plan
     // independently verifies the replacement roots and inventory before CAS.
    }
@@ -1488,7 +1542,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  if(!mayStart(90000))throw Error(budgetError);
  // Root-only first: even if later optional copies are interrupted, this
  // exact current financial archive has an independently verified checkpoint.
- last=run(0);let root=last;groups++;sourceReuseTotal+=last.sourceReadsReused;externalReuseTotal+=last.reusedExternalObjects;
+ last=run(0);const rootAudit=last.priorAudit;let root=last;groups++;sourceReuseTotal+=last.sourceReadsReused;externalReuseTotal+=last.reusedExternalObjects;
  // Keep independently recoverable small groups; remove the fixed two-group
  // bottleneck without allowing an unbounded invocation. Only the observed
  // elapsed time in this invocation informs the next admission. The existing
@@ -1497,7 +1551,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  const pending=r=>r.unbackedReceipts>0||r.missingSources>0||r.revalidationDue>0||r.retirementPending===true;
  let deferredByBudget=false,failureCode=null,failureStage=null,peakGroupMs=0,resumeReason=null;
  for(let i=0;i<maxOptionalGroups&&pending(last);i++){
-  const limit=last.deferredSources>0?2:0;
+  const limit=last.deferredSources>last.revalidationDue?2:0;
   // An unchanged capture cannot supply missing replay bytes. Resume on the next scheduled capture.
   if(limit===0&&last.unbackedReceipts===0&&last.revalidationDue===0&&!last.retirementPending&&
      last.rootReplayMissingSources>0&&last.missingSources===last.rootReplayMissingSources){resumeReason='RAW_DEPENDENCY_MISSING';break;}
@@ -1520,14 +1574,18 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
    }
   }catch(err){
    if(err?.message===budgetError){deferredByBudget=true;resumeReason='TIME_BUDGET';}
-   else{const held=_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err);failureCode=held.failureCode;failureStage=held.stage??null;resumeReason='HELD';}
+   else if(err?.message==='CONFIRMED_EVIDENCE_REPLAN_DEFERRED'){
+    deferredByBudget=true;resumeReason='TIME_BUDGET';failureCode=err.message;failureStage='CHECKPOINT_PUBLISH';
+   }
+   else{const held=_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err);failureCode=held.failureCode;failureStage=held.stage??null;resumeReason=held.resumeReason??'HELD';}
    break; // Never retry a partially acknowledged external write or pointer.
   }
  }
  if(pending(last)&&!resumeReason)resumeReason='GROUP_LIMIT';
  return {...last,kind:pending(last)||failureCode||deferredByBudget?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':last.kind,
   checkpointedGroups:groups,rootCheckpointSha:root.setSha,rootObjects:root.rootObjects,rootPartitions:root.rootPartitions,rootCapacityRemaining:root.rootCapacityRemaining,rootMissingSources:root.unverifiedSources??0,rootCapacityRisk:root.rootCapacityRemaining<=16,
-  verifiedThisRun:[...newVerified].filter(sha=>(activeCapture.pendingMarketReceipts??[]).some(r=>r.ref.sha===sha)).length,sourceReadsReused:sourceReuseTotal+sourceCacheHits,reusedExternalObjects:externalReuseTotal,
+  priorAudit:rootAudit,previouslyVerifiedReceipts:last.durablyArchivedReceipts-newVerified.size,
+  verifiedThisRun:newVerified.size,newVerifiedReceipts:newVerified.size,sourceReadsReused:sourceReuseTotal+sourceCacheHits,reusedExternalObjects:externalReuseTotal,
   captureReplans,captureReplanReasons,maxCaptureReplans,
   optionalGroups:groups-1,maxOptionalGroups,peakGroupMs,resumeReason,
   deferredByBudget, ...(failureCode?{supplementFailureCode:failureCode}:{}),...(failureStage?{supplementFailureStage:failureStage}:{}),automaticResumeRequired:pending(last)||!!failureCode||deferredByBudget};

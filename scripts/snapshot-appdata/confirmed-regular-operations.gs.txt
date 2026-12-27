@@ -104,7 +104,7 @@ function _installConfirmedRegularSchedules_(cfg,io,clock){
 // Preserve the existing HELD kind and primary financial receipt. Only exact
 // internal codes may be logged; provider exceptions and identifiers stay private.
 function _confirmedBackupEvidenceHeld734_(phase,sourceGeneration,error){
- const permitted=['CONFIRMED_EVIDENCE_REFERENCE','CONFIRMED_EVIDENCE_KIND','CONFIRMED_EVIDENCE_HASH',
+ const permitted=['OWNER_STAGE_BUSY','CONFIRMED_PORT_CONTROL','CONFIRMED_PORT_EXTERNAL_EVIDENCE','CONFIRMED_EVIDENCE_REFERENCE','CONFIRMED_EVIDENCE_KIND','CONFIRMED_EVIDENCE_HASH',
   'CONFIRMED_EVIDENCE_IDENTITY','CONFIRMED_EVIDENCE_CREDENTIAL','CONFIRMED_EVIDENCE_RAW_HASH',
   'CONFIRMED_EVIDENCE_RAW_BINDING','CONFIRMED_EVIDENCE_RAW_REFERENCE','CONFIRMED_EVIDENCE_DIVIDEND_RAW',
   'CONFIRMED_EVIDENCE_DIVIDEND_APPEND','CONFIRMED_EVIDENCE_APPROVAL_GRAPH','CONFIRMED_EVIDENCE_GRAPH',
@@ -126,7 +126,9 @@ function _confirmedBackupEvidenceHeld734_(phase,sourceGeneration,error){
    'CONFIRMED_JOINT_CLOSEOUT734_ARCHIVE','CONFIRMED_JOINT_CLOSEOUT734_ARCHIVE_INPUT','CONFIRMED_JOINT_CLOSEOUT734_SOURCE','CONFIRMED_JOINT_CLOSEOUT734_COMPONENT'];
  const code=permitted.includes(error?.message)?error.message:'UNCLASSIFIED';
  const stage=['PRIOR_PROOF_REVALIDATION','PROOF_INDEX_PACK','ROOT_PLAN','ROOT_COPY','RETIREMENT_HISTORY','OVERFLOW_PLAN','OVERFLOW_COPY','SET_RESTORE','CHECKPOINT_WRITE','CHECKPOINT_PUBLISH'].includes(error?.confirmedEvidenceStage734)?error.confirmedEvidenceStage734:null;
- return {kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration,phase,failureCode:code,...(stage?{stage}:{})};
+ const contention=['OWNER_STAGE_BUSY','CONFIRMED_PORT_BUSY'].includes(code);
+ return {kind:'CONFIRMED_PORTABLE_EVIDENCE_HELD',sourceGeneration,phase,failureCode:code,
+  ...(contention?{resumeReason:'LOCK_BUSY',automaticResumeRequired:true}:['CONFIRMED_EVIDENCE_REPLAN_DEFERRED','CONFIRMED_EVIDENCE_BUDGET_DEFERRED'].includes(code)?{resumeReason:'TIME_BUDGET',automaticResumeRequired:true}:{}),...(stage?{stage}:{})};
 }
 function _runConfirmedScheduledBackup_(cfg,io,authority,event){
  const runStarted=io.now();
