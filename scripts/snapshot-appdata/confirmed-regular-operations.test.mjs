@@ -1607,3 +1607,133 @@ test('renewal discovered only after copying at +271.46s preserves earlier checkp
  assert.equal(r.resumeReason,'TIME_BUDGET');assert.equal(r.checkpointedGroups,1);
  assert.equal(r.supplementFailureCode,'CONFIRMED_EVIDENCE_REPLAN_DEFERRED');assert.equal(r.automaticResumeRequired,true);
 });
+
+// 12/27 owner read-only evidence: prior 5 witnesses, current 2,
+// 81 prior external metadata files: 73 exact, four object and four manifest versions drifted.
+function priorFive812(){
+ const f=observed734(),all=f.io.pendingMarketReceipts;
+ // Five previous independent receipt witnesses sharing the same active roots.
+ f.io.roots.pop();
+ for(let i=0;i<5;i++){
+  f.io.pendingMarketReceipts=all.slice(14,15+i);
+  assert.equal(f.budgetRun({archive:'prior812-'+i}).durablyArchivedReceipts,i+1);
+ }
+ f.io.pendingMarketReceipts=all;
+ const prior=f.checkpoint(),idx=JSON.parse(f.store.read(prior).text).payload.continuation.proofIndex;
+ assert.equal(idx.groups.length,5);
+ const memberIds=new Set(idx.groups.map(g=>g.member.ref.id)),manifests=idx.files.filter(x=>memberIds.has(x.ref.id)).slice(0,4);
+ const commons=idx.files.filter((x,i)=>x.ref.name.includes('-object-')&&idx.groups.every(g=>g.fileIndexes.includes(i))).slice(0,4);
+ assert.equal(manifests.length,4);assert.equal(commons.length,4);
+ const ids=new Set(idx.groups.flatMap(g=>g.fileIndexes)),count=ids.size;
+ for(const x of [...manifests,...commons])f.versions.set(x.ref.id,'2');
+ function setReporter(enabled=true){
+  f.versioned.read=(ref,v)=>({...f.store.read(ref),version:v?f.versions.get(ref.id):null});
+  f.versioned.verifyEvidenceVersions=(items,report)=>{
+   const changed=items.filter(x=>f.versions.get(x.ref.id)!==x.version);
+   if(changed.length&&enabled)report?.(changed.map(x=>({ref:x.ref,version:f.versions.get(x.ref.id)})));
+   return !changed.length;
+  };
+ }
+ setReporter();
+ return {f,prior,idx,manifests,commons,count,setReporter};
+}
+test('812 actual drift shape: four content-addressed objects and four exact member manifests rebind, five prior receipts survive',()=>{
+ const {f,count}=priorFive812();let t=0;
+ const r=f.budgetRun({archive:'manifest812',nowFn:()=>t,onCheckpoint:()=>{t=260000}});
+ console.log('RAW812_PRIOR_DRIFT',JSON.stringify({files:count,unchanged:count-8,mismatch:8,manifest:4,object:4,prior:r.previouslyVerifiedReceipts,durable:r.durablyArchivedReceipts,audit:r.priorAudit}));
+ assert.equal(r.previouslyVerifiedReceipts,5);assert.equal(r.durablyArchivedReceipts,5);
+ assert.equal(r.priorAudit.reboundFiles,8);assert.equal(r.priorAudit.manifestRebound,4);
+ assert.equal(r.verifiedThisRun,0);assert.equal(r.automaticResumeRequired,true);
+});
+test('812 pre-existing current two-only pointer recovers missing prior witnesses along bounded authenticated history',()=>{
+ const {f,setReporter,idx}=priorFive812();
+ const priorShas=new Set(idx.groups.flatMap(g=>g.receipts.map(r=>r.ref.sha)));
+ // Old production rejected any metadata version mismatch, dropping all five.
+ setReporter(false);
+ let time=0,groups=0;
+ const old=f.budgetRun({archive:'old-drop',nowFn:()=>time,onCheckpoint:()=>{if(++groups===2)time=260000}});
+ assert.equal(old.previouslyVerifiedReceipts,0);assert.equal(old.durablyArchivedReceipts,2);
+ const oldRef=f.checkpoint();
+ const oldIndex=JSON.parse(f.store.read(oldRef).text).payload.continuation.proofIndex;
+ const oldShas=new Set(oldIndex.groups.flatMap(g=>g.receipts.map(r=>r.ref.sha)));
+ const union=new Set([...oldShas,...priorShas]);
+ setReporter(true);time=0;
+ const r=f.budgetRun({archive:'history812',nowFn:()=>time,onCheckpoint:()=>{time=260000}});
+ console.log('RAW812_HISTORY',JSON.stringify({old:old.durablyArchivedReceipts,prior:r.previouslyVerifiedReceipts,durable:r.durablyArchivedReceipts,audit:r.priorAudit}));
+ assert.equal(r.priorAudit.historyRecovered,union.size-oldShas.size);assert.equal(r.previouslyVerifiedReceipts,union.size);assert.equal(r.durablyArchivedReceipts,union.size);
+ assert.ok(r.priorAudit.manifestRebound>=3);assert.ok(r.priorAudit.historySets<=4);
+ const set=JSON.parse(f.store.read(f.checkpoint()).text);assert.deepEqual(clone(set.payload.continuation.previousSetRef),clone(oldRef));
+ const recovered=new Set(set.payload.continuation.proofIndex.groups.flatMap(g=>g.receipts.map(r=>r.ref.sha)));
+ assert.deepEqual([...recovered].sort(),[...union].sort());
+ let next=r;
+ for(let i=0;i<8&&next.automaticResumeRequired;i++){time=0;let g=0;next=f.budgetRun({archive:'history-next-'+i,nowFn:()=>time,onCheckpoint:()=>{if(++g===3)time=260000}});}
+ assert.equal(next.durablyArchivedReceipts,27);assert.equal(next.rawBackedArchivedReceipts,26);assert.equal(next.receiptOnlyArchivedReceipts,1);
+ assert.equal(next.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+});
+test('812 modified manifest payload or altered member digest is never rebound',()=>{
+ for(const mode of ['payload','digest','reference']){
+  const f=cycleFixture();const rec=f.add(81201,1);f.io.pendingMarketReceipts=[rec];assert.equal(f.budgetRun().durablyArchivedReceipts,1);
+  const idx=JSON.parse(f.store.read(f.checkpoint()).text).payload.continuation.proofIndex,ref=idx.groups[0].member.ref;
+  f.versions.set(ref.id,'2');
+  f.versioned.read=(r,v)=>{
+   const out=f.store.read(r);
+   if(v&&r.id===ref.id){const bad=JSON.parse(out.text);if(mode==='payload')bad.payload.readOnly=false;else if(mode==='digest')bad.sha=hash('wrong');else bad.payload.refs[0].archived.id='wrong-ref-id';return {...out,text:JSON.stringify(bad),version:'2'}}
+   return {...out,version:v?f.versions.get(r.id):null};
+  };
+  f.versioned.verifyEvidenceVersions=(items,report)=>{const changed=items.filter(x=>f.versions.get(x.ref.id)!==x.version);if(changed.length)report?.(changed.map(x=>({ref:x.ref,version:f.versions.get(x.ref.id)})));return !changed.length;};
+  let t=0;const r=f.budgetRun({archive:'tampered-'+mode,nowFn:()=>t,onCheckpoint:()=>{t=260000}});
+  assert.equal(r.previouslyVerifiedReceipts,0,mode);assert.equal(r.durablyArchivedReceipts,0,mode);assert.equal(r.priorAudit.manifestRebound,0,mode);
+ }
+});
+test('812 final version race rejects otherwise valid manifest and preserves unverified state',()=>{
+ const f=cycleFixture();f.io.pendingMarketReceipts=[f.add(81202,1)];assert.equal(f.budgetRun().durablyArchivedReceipts,1);
+ const idx=JSON.parse(f.store.read(f.checkpoint()).text).payload.continuation.proofIndex,ref=idx.groups[0].member.ref;
+ f.versions.set(ref.id,'2');
+ f.versioned.read=(r,v)=>({...f.store.read(r),version:v?f.versions.get(r.id):null});
+ f.versioned.verifyEvidenceVersions=(items,report)=>{
+  const proposed=items.find(x=>x.ref.id===ref.id);
+  if(proposed?.version==='2')return false;
+  const changed=items.filter(x=>f.versions.get(x.ref.id)!==x.version);
+  if(changed.length)report?.(changed.map(x=>({ref:x.ref,version:f.versions.get(x.ref.id)})));
+  return !changed.length;
+ };
+ let t=0;const r=f.budgetRun({archive:'race812',nowFn:()=>t,onCheckpoint:()=>{t=260000}});
+ assert.equal(r.previouslyVerifiedReceipts,0);assert.equal(r.priorAudit.manifestRebound,0);assert.equal(r.automaticResumeRequired,true);
+});
+test('812 recovered predecessor witnesses survive a pre-publication control replan without a second history sweep',()=>{
+ const {f,setReporter,idx}=priorFive812();setReporter(false);
+ let t=0,groups=0;const old=f.budgetRun({archive:'old-replan812',nowFn:()=>t,onCheckpoint:()=>{if(++groups===2)t=260000}});assert.equal(old.durablyArchivedReceipts,2);
+ const oldIdx=JSON.parse(f.store.read(f.checkpoint()).text).payload.continuation.proofIndex;
+ const expected=new Set([...idx.groups,...oldIdx.groups].flatMap(g=>g.receipts.map(r=>r.ref.sha))).size;
+ setReporter(true);t=0;let recaptures=0;
+ const r=f.budgetRun({archive:'replan812',nowFn:()=>t,
+  recapture:c=>{if(++recaptures===1){f.io.roots.push(f.put('dividend-history',{rows:[[812123]]}));return {...c,roots:f.io.roots};}return c;},
+  onCheckpoint:()=>{t=260000}});
+ assert.equal(r.captureReplans,1);assert.equal(r.durablyArchivedReceipts,expected);assert.equal(r.previouslyVerifiedReceipts,expected);
+ assert.ok(r.priorAudit.historyReused>0);assert.equal(r.priorAudit.historySets,0);
+});
+test('812 corrupt authenticated predecessor content never establishes coverage',()=>{
+ const {f,setReporter}=priorFive812();setReporter(false);
+ let t=0,groups=0;assert.equal(f.budgetRun({archive:'old-bad-chain812',nowFn:()=>t,onCheckpoint:()=>{if(++groups===2)t=260000}}).durablyArchivedReceipts,2);
+ const previous=JSON.parse(f.store.read(f.checkpoint()).text).payload.continuation.previousSetRef;
+ setReporter(true);const read=f.versioned.read;
+ f.versioned.read=(ref,v)=>ref.id===previous.id?{...read(ref,v),text:'{"payload":{},"sha":"bad"}'}:read(ref,v);
+ t=0;const r=f.budgetRun({archive:'rejected-chain812',nowFn:()=>t,onCheckpoint:()=>{t=260000}});
+ assert.equal(r.priorAudit.historyRejected,1);assert.equal(r.priorAudit.historyRecovered,0);assert.equal(r.durablyArchivedReceipts,2);
+ assert.equal(r.automaticResumeRequired,true);
+});
+test('812 history revalidation deferred by budget is carried but never counted durable, next natural capture converges',()=>{
+ const {f,setReporter}=priorFive812();setReporter(false);
+ let time=0,groups=0;assert.equal(f.budgetRun({archive:'old-budget812',nowFn:()=>time,onCheckpoint:()=>{if(++groups===2)time=260000}}).durablyArchivedReceipts,2);
+ setReporter(true);time=0;const previous=JSON.parse(f.store.read(f.checkpoint()).text).payload.continuation.previousSetRef;
+ // Consume time only when the first historical checkpoint was read; root
+ // history is bounded and optional, current proofs remain authoritative.
+ const read=f.versioned.read;
+ f.versioned.read=(ref,v)=>{const out=read(ref,v);if(ref.id===previous.id)time=220000;return out};
+ const r=f.budgetRun({archive:'budget812',nowFn:()=>time,onCheckpoint:()=>{time=260000}});
+ assert.equal(r.priorAudit.historyDeferred,true);assert.equal(r.priorAudit.historyRecovered,0);
+ assert.equal(r.durablyArchivedReceipts,2);assert.equal(r.automaticResumeRequired,true);
+ f.versioned.read=read;time=0;let next=r;
+ for(let i=0;i<8&&next.automaticResumeRequired;i++){time=0;let g=0;next=f.budgetRun({archive:'budget-resume-'+i,nowFn:()=>time,onCheckpoint:()=>{if(++g===3)time=260000}});}
+ assert.equal(next.durablyArchivedReceipts,27);assert.equal(next.rawBackedArchivedReceipts,26);assert.equal(next.receiptOnlyArchivedReceipts,1);
+});

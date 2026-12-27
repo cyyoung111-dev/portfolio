@@ -29,3 +29,38 @@ Focused existing + new regression suite 36/36 passed. Exact CI and actual mixed 
 외부 복사는 잠금 밖에서 수행한다. 그룹 진입 및 복사 직전 제어 참조가 바뀌면 검증된 재캡처를 요청한다. 마지막 잠금에서 만료·미결·금융 head·원천·이전 포인터·그래프를 다시 검사한다. OWNER_STAGE_BUSY는 잠금 경합으로 분류하며 후속 실행 회복 여부를 확인한다. 반복 경합, 만료, 실제 데이터 변경은 정상 완료 처리하지 않는다. #1701 제어 분기와 시간당 거래, 연말·연초 정책, 미설치 #1700 TWAP은 변경하지 않는다.
 
 선택 반영 후보는 confirmed-installed-owner-ports의 _makeConfirmedInstalledOwnerPorts_, _confirmedInstalledOwnerGasEnv734_, confirmed-portable-backup의 _runConfirmedPortableEvidenceCycle734_, _runConfirmedPortableEvidenceBudgetedCycle734_, confirmed-regular-operations의 _confirmedBackupEvidenceHeld734_ 변경부다. 승인 전에 운영 원문·호출 의존성 차이와 원복 사본을 확인한다. 유휴 시에만 함께 반영하고 서버 원문을 재조회한다. 실패 시 유휴 확인 후 위 역순으로 원래 선언을 복구하고 지문을 재확인한다. 기존 체크포인트와 외부 증빙은 유지한다. 운영 확인은 다음 자연 실행으로 한정한다.
+
+## 2026-12-27 23:15–23:25 KST: actual prior manifest drift and lost-witness recovery
+
+Authorized production read-only audit (#734 comment 8122422787), no operational installation:
+current set 2/27, previous set's five witnesses all applicable to current inventory.
+81 distinct previous witness files: 73 exact Drive versions, 8 version mismatches
+(4 objects, 4 manifests). All four object bodies SHA matched; four manifest bodies
+were not read in this diagnostic. No missing/ambiguous or ownership/identity mismatch.
+Head36/source14/snapshot23, pending=false, control verified; diagnostic file deleted
+and operating Code.gs SHA-256 unchanged.
+
+The first candidate only permitted object version rebind; a changed member manifest
+was rejected even if its original authenticated payload was unchanged. Amend only
+the cycle and budgeted cycle:
+- Recover the exact member manifest only if its archive.sha, canonical(payload)
+  hash, namespace, epoch, readOnly, schema, bounded refs and corresponding witness
+  file and receipt identities all agree. Manifest body SHA is not the payload SHA.
+  Recheck all metadata after stable-version media read. Neither a new version nor
+  the filename alone is proof. Failed/changed bodies remain unverified.
+- A previous runtime already dropped witnesses from the live checkpoint. Follow
+  authenticated previousSetRef links only for previously seen, still-missing applicable
+  receipts, at most four sets and eight groups once per natural invocation; never
+  enumerate Drive. Successful witnesses remain bound to exact versions across
+  prepublication recapture. Budget holds carry authenticated witness as revalidation
+  due, not durable; preserve guard/Writer/CAS and actual currency of source head.
+- New synthetic exact distribution 81/73/8 (4 object, 4 manifest) rebinds all 8 and
+  preserves all 5 receipts. In a synthetic 2-only current checkpoint with one
+  overlapping old receipt, recovery adds 4, verified union 6 (not 7 by assumption),
+  subsequent cycles 27/27 (RAW26/outcome-only1). Negative tests: altered manifest
+  payload/digest/ref, version race, invalid predecessor, control replan and
+  budget defer/resume. These are **not** production success; actual prior/current
+  receipt overlap and manifest body equality remain unverified.
+- Existing #1701 installation, #1700 not installed, eight operating triggers,
+  financial/source/RAW/backup originals and 12/17 historical archive protected.
+  New candidate installation only after separate approval; no manual RAW or Writer.

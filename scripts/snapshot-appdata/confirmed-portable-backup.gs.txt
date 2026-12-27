@@ -1122,11 +1122,40 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  // and across groups of this invocation only. `null` is an unverified hold,
  // never equivalent to a byte-verified current version.
  const audit={pointerPresent:priorRef!==null,proofSource:'NONE',priorReceipts:0,notApplicable:0,
-  versionMismatch:0,metadataRejected:0,reboundFiles:0,deferred:0,verified:0};
+  versionMismatch:0,metadataRejected:0,reboundFiles:0,manifestRebound:0,deferred:0,verified:0,
+  historySets:0,historyGroups:0,historyRecovered:0,historyReused:0,historyRejected:0,historyDeferred:false};
  const repairs=io.versionRepairs??new Map();
  const unmatched=w=>w.files.filter(f=>!versionCache.has(canonical(f)));
+ // A manifest name binds its canonical payload, not its serialized envelope.
+ // The previously SHA-bound witness certifies the exact member and every
+ // archived object. Revalidate the entire reference set before a version rebind.
+ const exactManifest=(file,ref,w)=>{
+  if(!same(ref,w.member.ref)||ref.name!==mstem+w.member.sha+'.json'||!hex(w.member.sha))return false;
+  let manifest;try{manifest=JSON.parse(file.text);}catch(_){return false;}
+  const a=manifest?.payload;
+  if(!a||!same(Object.keys(manifest).sort(),['payload','sha'])||manifest.sha!==w.member.sha||
+     io.hash(canonical(a))!==w.member.sha||a.schema!=='portfolio-evidence-manifest-v1'||a.epoch!==cfg.epoch||a.readOnly!==true||
+     !hex(a.financialArchiveSha)||!hex(a.source?.manifestSha)||!Number.isSafeInteger(a.source?.sourceGeneration)||a.source.sourceGeneration<1||
+     !Array.isArray(a.refs)||!a.refs.length||a.refs.length>88||!Array.isArray(a.missing)||!a.missing.every(hex))return false;
+  // No extra/missing member references; only the exact original witness.
+  const expected=new Map(w.files.filter(f=>!same(f.ref,w.member.ref)).map(f=>[f.ref.name,f.ref]));
+  if(expected.size!==w.files.length-1||a.refs.length!==expected.size)return false;
+  const originals=new Map();
+  for(const r of a.refs){
+   if(!r?.original||!hex(r.original.sha)||originals.has(r.original.sha)||
+      r.kind!==_confirmedPortableEvidenceKind734_(cfg,r.original)||
+      r.archived?.name!==rootObjectsPrefix+r.original.sha+'.json'||
+      !expected.has(r.archived.name)||!same(expected.get(r.archived.name),r.archived))return false;
+   expected.delete(r.archived.name);originals.set(r.original.sha,r.original);
+  }
+  return expected.size===0&&w.receipts.every(r=>originals.has(r.ref.sha)&&same(originals.get(r.ref.sha),r.ref)&&!a.missing.includes(r.ref.sha));
+ };
  const tryVersionProof=(w,mandatory=false)=>{
-  if(proofMode)w.files=w.files.map(f=>repairs.get(canonical(f))??f);
+  if(proofMode){
+   // A reused manifest repair belongs only to the same member witness.
+   if(w.files.some(f=>repairs.has(canonical(f))&&f.ref.name.startsWith(mstem)&&!same(f.ref,w.member.ref)))return false;
+   w.files=w.files.map(f=>repairs.get(canonical(f))??f);
+  }
   const files=unmatched(w);
   if(!files.length)return true;
   if(!mandatory&&typeof io.mayVerifyPrior==='function'&&!io.mayVerifyPrior()){priorProofDeferred=true;return null;}
@@ -1135,14 +1164,17 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
    if(backup.verifyEvidenceVersions(files,items=>{drift=items;})!==true){
     if(!proofMode||!Array.isArray(drift)||!drift.length){audit.metadataRejected++;return false;}
     audit.versionMismatch++;
-    // Rebind only content-addressed objects. Never transfer a version on
-    // name alone. Require stable version around media and a final batch check.
-    const replacements=new Map();
+    // Rebind authenticated content-addressed objects or the witness's
+    // exact manifest. Never transfer a version on a filename alone.
+    const replacements=new Map(),manifestRepairs=new Set();
     for(const next of drift){
      const old=files.find(f=>same(f.ref,next.ref));
-     if(!old||!old.ref.name.startsWith(rootObjectsPrefix)||!hex(old.ref.name.slice(rootObjectsPrefix.length,-5))||
+     const object=old?.ref.name.startsWith(rootObjectsPrefix)&&hex(old.ref.name.slice(rootObjectsPrefix.length,-5));
+     const manifest=old&&same(old.ref,w.member.ref)&&old.ref.name===mstem+w.member.sha+'.json'&&hex(w.member.sha);
+     if(!old||(!object&&!manifest)||
         typeof next.version!=='string'||!/^\d{1,32}$/.test(next.version)||next.version===old.version||
         replacements.has(canonical(old)))return false;
+     if(manifest)manifestRepairs.add(old.ref.name);
      replacements.set(canonical(old),next);
     }
     if(!io.repairBudget)return false;
@@ -1151,13 +1183,15 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
     io.repairBudget.left-=drift.length;
     for(const next of drift){
      const file=backup.read(next.ref,true);
-     if(file?.name!==next.ref.name||file.version!==next.version||typeof file.text!=='string'||
-        io.hash(file.text)!==next.ref.name.slice(-69,-5))return false;
+     if(file?.name!==next.ref.name||file.version!==next.version||typeof file.text!=='string')return false;
+     if(manifestRepairs.has(next.ref.name)){
+      try{if(!exactManifest(file,next.ref,w))return false;}catch(_){return false;}
+     }else if(io.hash(file.text)!==next.ref.name.slice(-69,-5))return false;
     }
     const replace=f=>replacements.get(canonical(f))??f;
     if(backup.verifyEvidenceVersions(files.map(replace))!==true)return false;
     for(const [k,v] of replacements)repairs.set(k,v);
-    audit.reboundFiles+=drift.length;
+    audit.reboundFiles+=drift.length;audit.manifestRebound+=manifestRepairs.size;
     w.files=w.files.map(replace);
     for(const f of files)versionCache.add(canonical(replace(f)));
     return true;
@@ -1222,6 +1256,70 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
    witnessCursor=w.member.sha;
    if(!exact)continue; // altered or missing external version: requeue
    witnesses.push({...candidate,files:w.files});reuseVerified(w);applicable.forEach(x=>covered.add(x.ref.sha));
+  }
+  // A prior defective runtime may already have dropped valid witnesses from
+  // the live checkpoint. Follow only SHA-bound previousSetRef links, never a
+  // Drive scan. Recover missing, previously seen inventory entries once per
+  // natural invocation; current witnesses take precedence.
+  const recovery=io.historyRecovery;
+  if(proofMode&&limit===0&&recovery&&!priorProofDeferred){
+   const known=new Set(witnesses.flatMap(w=>w.receipts.map(r=>r.ref.sha)));
+   const need=new Set([...bySha.keys()].filter(sha=>seen.has(sha)&&!known.has(sha)));
+   const addRecovered=(w,applicable,reused=false)=>{
+    reuseVerified(w);
+    const candidate={...w,receipts:applicable,...(w.receiptOnlyShas?{receiptOnlyShas:w.receiptOnlyShas.filter(sha=>applicable.some(r=>r.ref.sha===sha))}:{})};
+    witnesses.push(candidate);recovery.saved.set(w.member.sha,candidate);
+    for(const r of applicable){covered.add(r.ref.sha);need.delete(r.ref.sha);audit.historyRecovered++;if(reused)audit.historyReused++;}
+   };
+   // A root replan can discard a transient result before pointer publication.
+   // Reuse only witnesses already version-verified in this same invocation,
+   // filtered against the replacement capture; the normal final CAS still applies.
+   for(const w of recovery.saved.values()){
+    const applicable=w.receipts.filter(r=>need.has(r.ref.sha)&&same(bySha.get(r.ref.sha),r));
+    if(applicable.length&&unmatched(w).length===0)addRecovered(w,applicable,true);
+   }
+   if(!recovery.started){
+    recovery.started=true;
+    let previous=prev.previousSetRef;
+    const visited=new Set([priorRef.sha]);
+    while(need.size&&previous&&recovery.setsLeft>0&&recovery.groupsLeft>0){
+     if(!io.mayVerifyPrior()){audit.historyDeferred=true;break;}
+     if(!id(previous.id)||!hex(previous.sha)||previous.name!==stem+previous.sha+'.json'||visited.has(previous.sha)){audit.historyRejected++;break;}
+     recovery.setsLeft--;visited.add(previous.sha);audit.historySets++;
+     let historyIndex,historyPrev;
+     try{
+      const f=backup.read(previous);
+      if(f?.name!==previous.name||typeof f.text!=='string'||f.text.length>2000000)throw Error('CONFIRMED_EVIDENCE_HISTORY');
+      const h=JSON.parse(f.text),hp=h?.payload;
+      if(h.sha!==previous.sha||io.hash(canonical(hp))!==previous.sha||hp?.schema!=='portfolio-evidence-set-v1'||hp.epoch!==cfg.epoch||
+         hp.readOnly!==true||!hp.continuation)throw Error('CONFIRMED_EVIDENCE_HISTORY');
+      historyPrev=hp.continuation.previousSetRef;
+      historyIndex=_confirmedEvidenceProofIndex734_(cfg,hp.continuation.proofIndex);
+     }catch(err){
+      if(err?.message==='CONFIRMED_EVIDENCE_BUDGET_DEFERRED')audit.historyDeferred=true;else audit.historyRejected++;
+      break;
+     }
+     for(const w of historyIndex?.groups??[]){
+      const applicable=w.receipts.filter(r=>need.has(r.ref.sha)&&same(bySha.get(r.ref.sha),r));
+      if(!applicable.length)continue;
+      if(recovery.groupsLeft<=0){audit.historyDeferred=true;break;}
+      recovery.groupsLeft--;audit.historyGroups++;
+      const candidate={...w,receipts:applicable,...(w.receiptOnlyShas?{receiptOnlyShas:w.receiptOnlyShas.filter(sha=>applicable.some(r=>r.ref.sha===sha))}:{})};
+      // An authenticated but not yet version-verified old witness may be
+      // carried as explicitly revalidation-due, never admitted as durable.
+      if(!io.mayVerifyPrior()){priorProofDeferred=true;audit.historyDeferred=true;witnesses.push(candidate);break;}
+      let exact;try{exact=tryVersionProof(w);}catch(err){
+       if(err?.message==='CONFIRMED_EVIDENCE_BUDGET_DEFERRED'){priorProofDeferred=true;audit.historyDeferred=true;witnesses.push(candidate);break;}
+       audit.historyRejected++;continue;
+      }
+      if(exact===null){audit.historyDeferred=true;witnesses.push({...candidate,files:w.files});break;}
+      if(!exact){audit.historyRejected++;continue;}
+      addRecovered(w,applicable);
+     }
+     if(audit.historyDeferred)break;
+     previous=historyPrev;
+    }
+   }
   }
  }
  audit.verified=covered.size;
@@ -1448,7 +1546,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  const guard=()=>{if(!mayStart(35000))throw Error(budgetError);};
  // Exact immutable bytes and independently read-back external refs are
  // reusable only for this one natural backup invocation; never persist a cache.
- const versionRepairs=new Map(),repairBudget={left:8};
+ const versionRepairs=new Map(),repairBudget={left:8},historyRecovery={started:false,setsLeft:4,groupsLeft:8,saved:new Map()};
  const cached=new Map(),runReuse=new Map(),newVerified=new Set(),versionVerificationCache=new Set(),
   retirementFileCache=new Map(),retirementVersionCache=new Map(),attemptedReceipts=new Set();
  let cachedBytes=0,sourceCacheHits=0,sourceReuseTotal=0,externalReuseTotal=0,checkpoint=io.checkpointRef??null,groups=0,last=null;
@@ -1507,7 +1605,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
   if(activeCapture.controlChanged?.())publishCheckpoint(null,true);
  };
  const runOnce=limit=>_runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,guarded,{
-  ...io,versionRepairs,repairBudget,beforeRootCopy,roots:activeCapture.roots,pendingMarketReceipts:activeCapture.pendingMarketReceipts??[],
+  ...io,versionRepairs,repairBudget,historyRecovery,beforeRootCopy,roots:activeCapture.roots,pendingMarketReceipts:activeCapture.pendingMarketReceipts??[],
   resolveMarketReceipt:activeCapture.resolveMarketReceipt,checkpointRef:checkpoint,admissionLimit:limit,runReuse,read,publishCheckpoint,versionVerificationCache,
   retirementFileCache,retirementVersionCache,attemptedReceipts,mayArchiveRetirement:()=>mayStart(120000),mayScanRetirement:()=>mayStart(90000),
   mayVerifyPrior:()=>mayStart(limit===0?120000:60000),
