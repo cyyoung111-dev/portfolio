@@ -69,3 +69,67 @@ test('joint clock budget deferral does not signal a failed dependency or retry',
  const r=c._confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',{});
  assert.equal(calls,1);assert.equal(joint,1);assert.equal(r.outcome,'SCHEDULED_BUDGET_DEFERRED');
 });
+
+for(const [offset,mode,expected,calls] of [
+ [7739,'NO_REVIEWED_SOURCE_JOB','NO_REVIEWED_SOURCE_JOB',2],
+ [7740,'NO_REVIEWED_SOURCE_JOB','BUDGET_SKIPPED',2],
+ [7739,null,'NO_ROUTE',2],
+ [7739,'SOURCE_COLLECTION_CHECKED','SOURCE_COLLECTION_CHECKED',1],
+ [7739,'private-value','OTHER_OUTCOME',1]
+])test('hourly NAV at 182261ms + '+offset+'ms reports '+expected+' without changing admission',()=>{
+ const c=setup(),events=[];let t=now,entries=0,nav=0,joint=0;
+ c.console={info:s=>events.push(JSON.parse(s)),log:s=>events.push(JSON.parse(s))};
+ c.Date=class extends Date{static now(){return t;}};
+ c._ownerMaintainRollingDomesticPlanGas734_=undefined;
+ c._ownerAdvanceDec18PlanGas734_=undefined;
+ c._confirmedInstalledEntry_=()=>({handleTrigger(){
+  if(!entries++){t+=offset;return {outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:'JOINT_RECOVERY'};}
+  t+=31807;return {outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET'};
+ }});
+ c._ownerExecuteJointScheduledCashGas734_=()=>{joint++;t+=182261;return {
+  outcome:'JOINT_CASH_EVIDENCE_HELD',date:'2026-12-24',missing:[{kind:'F00001',reason:'NO_PUBLISHED_ROWS'}]};};
+ c._ownerRunScheduledMarketSourceGas734_=()=>{nav++;t+=16825;return mode?{outcome:mode,jobs:[]}:null;};
+ c._confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',{});
+ assert.equal(joint,1);assert.equal(entries,calls);assert.equal(nav,offset===7740?0:1);
+ assert.equal(events.find(x=>x.kind==='CONFIRMED_SCHEDULED_PHASE_SUMMARY').hourlyNavRetry,expected);
+ assert.equal(events.some(x=>x.phase==='JOINT_NAV_SOURCE_RETRY'&&x.status==='DEFERRED'),offset===7740);
+ assert.ok(!JSON.stringify(events).includes('private-value'));
+});
+test('hourly joint telemetry isolates lock, journal and selection before a held target',()=>{
+ const c=setup(),events=[];
+ c._ownerControlRecordGasEnv1680_=()=>({get:k=>k==='confirmed_install_config_v1'?JSON.stringify({projectId:'p',epoch:'e'}):'[]',
+  projectId:()=>'p',now:()=>now,withUserLock:f=>f()});
+ c._jointCashPolicy734_=()=>null;c._jointOutstandingCashDates734_=()=>[];
+ c._selectJointRollingDueDate734_=()=>({outcome:'JOINT_CASH_AWAITING_APPROVED_NAV_DATE'});
+ const run=trace=>c._ownerExecuteJointScheduledCashGas734_('runPendingTradeSnapshotRebuild',{},undefined,{trace});
+ assert.equal(run((k,s)=>events.push(k+' '+s)).outcome,'JOINT_CASH_AWAITING_APPROVED_NAV_DATE');
+ assert.deepEqual(events,['JOINT_LOCK_WAIT','JOINT_JOURNALS','JOINT_TARGET'].flatMap(k=>[k+' STARTED',k+' RETURNED']));
+ assert.equal(run(()=>{throw Error('logger');}).outcome,'JOINT_CASH_AWAITING_APPROVED_NAV_DATE');
+});
+test('NAV held still checks FX and reports separate domestic and FX phases',()=>{
+ const c=setup(),events=[],d='2026-12-24',source={n:1};
+ c._confirmedInputManifest_=()=>({source});
+ const r=c._prepareJointScheduledCashCandidate734_({now:()=>now,jointMark734:(k,s)=>events.push(k+' '+s)}, {},{},d,null,
+  {inspect:()=>({source,pending:false,singleWriter:true,controlSha:hash('ctrl'),snapshotDates:[],priorAttempt:'NOT_STARTED'}),
+   calculate(){assert.fail();},verifyCloseoutContinuity(){assert.fail();}},
+  ()=>({date:d,source,missing:[{kind:'F00001'}]}),()=>({date:d,source,missing:[{kind:'fx'}]}));
+ assert.equal(r.outcome,'HELD');assert.equal(r.missing.length,2);
+ assert.deepEqual(events,['JOINT_DOMESTIC','JOINT_FX_CLOSEOUT'].flatMap(k=>[k+' STARTED',k+' RETURNED']));
+});
+test('one plan read per domestic pass, uncached live checks, altered bytes and policy drift rejected',()=>{
+ const c=setup(),source={n:1},text='{"kind":"market-source-plan"}',ref={id:'plan',name:'plan',sha:hash(text)},
+  policy={rolling:true,body:{planRefs:[ref],expiresAt:now+1000}},d='2026-12-24';
+ let reads=0,live=0,fences=0,bad=false,drift=false;
+ const env={hash,now:()=>now,readAppData:r=>{if(r.id!=='plan'){live++;return null;}reads++;return {name:r.name,text:bad?'changed':text};}};
+ c._confirmedInputManifest_=()=>({source});
+ c._jointYearEndPolicy734_=e=>{assert.equal(e,env);return ++fences%2===0&&drift?{...policy,changed:true}:policy;};
+ c._jointRollingTargetPlans734_=e=>{e.readAppData(ref);return {closingPrices:ref,F00001:ref,F00002:ref};};
+ c._readJointScheduledDomesticCoverage734_=(e,cfg,p,date,rows,archive)=>{
+  assert.equal(e.readAppData({...archive.planRef}).text,text);e.readAppData({...ref,id:'other'});
+  return {date,source,refs:[],missing:[]};
+ };
+ const run=()=>c._readJointRollingDomesticCoverage734_(env,{},{},d,true,policy);
+ run();run();assert.deepEqual([reads,live,fences],[2,6,4]);
+ drift=true;assert.throws(run,/JOINT_ROLLING_POLICY_DRIFT/);
+ drift=false;bad=true;assert.throws(run,/JOINT_CASH_EVIDENCE_DIGEST/);
+});

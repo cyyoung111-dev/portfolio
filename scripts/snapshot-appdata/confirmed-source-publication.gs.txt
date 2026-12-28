@@ -5053,8 +5053,14 @@ function _prepareJointScheduledCashCandidate734_(env,cfg,prior,date,backup,io,re
  if(before.snapshotDates.some(x=>x>date))return held([{kind:'impact',reason:'LATER_DATES_REQUIRE_EXACT_COVERAGE'}]);
  const today=new Date(env.now()+32400000).toISOString().slice(0,10);
  if(date>=today)return held([{kind:'closeout',reason:'TARGET_DAY_NOT_ENDED'}]);
- const d=readDomestic(env,cfg,prior,date,true),
-  p=readArtifacts(env,cfg,prior,date,backup,io.codec);
+ const timed=(label,fn)=>{
+  const mark=status=>{try{env.jointMark734?.(label,status);}catch(_){}};
+  mark('STARTED');
+  try{const value=fn();mark('RETURNED');return value;}
+  catch(err){mark('FAILED');throw err;}
+ };
+ const d=timed('JOINT_DOMESTIC',()=>readDomestic(env,cfg,prior,date,true)),
+  p=timed('JOINT_FX_CLOSEOUT',()=>readArtifacts(env,cfg,prior,date,backup,io.codec));
  if(!same(source,d.source)||!same(source,p.source)||d.date!==date||p.date!==date)fail('SOURCE');
  const missing=[...d.missing,...p.missing];if(missing.length)return held(missing);
  if(d.refs.length!==3||!['closingPrices','F00001','F00002'].every(k=>d.refs.filter(r=>r.kind===k).length===1)||
@@ -5923,13 +5929,27 @@ function _readJointRollingDomesticCoverage734_(env,cfg,prior,date,includeRows,po
  const active=()=>_jointYearEndPolicy734_(env,cfg,policy.ref,env.now(),true);
  const admitted=active();
  if(!admitted?.rolling||!same(admitted,policy))throw Error('JOINT_ROLLING_TARGET_PLAN');
- const plans=_jointRollingTargetPlans734_(env,cfg,admitted,date),refs=[],missing=[];
+ // Only immutable reviewed plan bytes within this domestic read. Each
+ // consumer still checks SHA and identity. Both policy fences use live IO.
+ const planKeys=new Set(admitted.body.planRefs.map(ref=>_confirmedInputCanonical_(ref)));
+ const cached=new Map(),local={...env,readAppData(ref){
+  const key=_confirmedInputCanonical_(ref);
+  if(!planKeys.has(key))return env.readAppData(ref);
+  if(!cached.has(key)){
+   const raw=env.readAppData(ref);
+   if(raw?.name!==ref.name||typeof raw.text!=='string'||env.hash(raw.text)!==ref.sha)
+    throw Error('JOINT_CASH_EVIDENCE_DIGEST');
+   cached.set(key,{name:raw.name,text:raw.text});
+  }
+  return {...cached.get(key)};
+ }};
+ const plans=_jointRollingTargetPlans734_(local,cfg,admitted,date),refs=[],missing=[];
  // The archive capability is constructed here, never accepted from a caller.
  // It retains the original observation validity, exact source revision and
  // per-lane receipt/replay/extract checks of the existing immutable reader.
  for(const kind of ['closingPrices','F00001','F00002']){
   const archive={date,expectedSource:source,expiresAt:admitted.body.expiresAt,planRef:plans[kind]};
-  const d=_readJointScheduledDomesticCoverage734_(env,cfg,prior,date,includeRows,archive,[kind]);
+  const d=_readJointScheduledDomesticCoverage734_(local,cfg,prior,date,includeRows,archive,[kind]);
   if(!same(d.source,source)||d.date!==date)throw Error('JOINT_ROLLING_TARGET_PLAN');
   refs.push(...d.refs);missing.push(...d.missing);
  }
@@ -6379,7 +6399,12 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
  if(!cfg||env.projectId()!==cfg.projectId)return null;
  const root='confirmed_install_'+cfg.epoch+'_',c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
- const preflight=readBeforeAnyWrite=>env.withUserLock(()=>{
+ const mark=(label,status)=>{try{if(recovery&&!manual)budget?.trace?.(label,status);}catch(_){}};
+ const preflight=readBeforeAnyWrite=>{
+  mark('JOINT_LOCK_WAIT','STARTED');
+  return env.withUserLock(()=>{
+  mark('JOINT_LOCK_WAIT','RETURNED');
+  mark('JOINT_JOURNALS','STARTED');
   const today=new Date(env.now()+32400000).toISOString().slice(0,10);
   let policy=exactBackup?_readExactDec17RecoveryPolicy734_(env,cfg,manual):_jointCashPolicy734_(env,cfg);
   const rollingConfigured=env.get(root+'joint_rolling_policy_refs')!=null;
@@ -6407,7 +6432,10 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
   };
   const archiveVerified=(date,policySha)=>env.get(root+'archive_day_'+date+'_save')!==null&&!!_jointRollingSavedProof734_(env,cfg,date,readSnapshot(),policySha);
   const attempted=_jointOutstandingCashDates734_(env,cfg,today,manual?null:d=>_verifiedRetainedJointTerminal734_(env,cfg,d,readSnapshot()));
+  mark('JOINT_JOURNALS','RETURNED');
+  mark('JOINT_TARGET','STARTED');
   const selected=!manual&&!attempted.length&&!policy&&rollingConfigured?_selectJointRollingDueDate734_(env,cfg,today,recovery,archiveVerified):null;
+  mark('JOINT_TARGET','RETURNED');
   if(selected?.outcome)return selected;
   const unstartedRetry=recovery&&selected?.date&&_jointUnstartedRetryAllowed734_(selected.policy);
   policy=policy||selected?.policy||_jointYearEndPolicy734_(env,cfg);
@@ -6478,7 +6506,8 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
    }
    const backup=withFence(()=>ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy()));
    const candidatePolicy=direct?{...policy,exactDec17ArchiveReplay:true,executionApprovalRef:manual.executionApprovalRef}:policy;
-   const candidate=readBeforeAnyWrite(()=>_prepareJointScheduledLiveCandidate734_(env,cfg,a,expected,target,backup,null,candidatePolicy));
+   const candidateEnv=recovery&&!manual?{...env,jointMark734:mark}:env;
+   const candidate=readBeforeAnyWrite(()=>_prepareJointScheduledLiveCandidate734_(candidateEnv,cfg,a,expected,target,backup,null,candidatePolicy));
    if(candidate.outcome!==(policy.yearEnd?'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED':'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED'))
     return {outcome:'JOINT_CASH_EVIDENCE_HELD',date:target,missing:candidate.missing||[]};
    if(policy.yearEnd&&!_jointYearEndObservation734_(env,policy,candidate,target,planRef?.sha,cfg))
@@ -6672,6 +6701,7 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
   });
   return result;
  });
+ };
  const result=manual?preflight(fn=>fn()):_retryJointInitialAuthority734_(preflight,delay=>Utilities.sleep(delay));
  // This does not extend the expired policy. Only a NEW exact archive
  // approval explicitly naming the existing recovery CLOCK can admit one

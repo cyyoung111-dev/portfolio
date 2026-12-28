@@ -397,6 +397,7 @@ function _confirmedInstalledTrigger_(name,e){
  };
  // Time-driven GAS discards returned objects. Report bounded phase outcomes
  // once, without publishing raw bytes, identifiers or arbitrary error messages.
+ let hourlyNavRetry=null;
  const audit=(calculation,out)=>{
   // A display copy is downstream-only: never blocks, retries or authorizes a financial save.
   // Reuse the real registered clock and remaining execution budget; no new trigger.
@@ -452,7 +453,7 @@ function _confirmedInstalledTrigger_(name,e){
     Array.isArray(joint.dates)&&joint.dates.length<=30&&joint.dates.every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d))?
     {publicationSha:joint.publicationSha,dates:joint.dates}:null;
    const report={kind:'CONFIRMED_SCHEDULED_PHASE_SUMMARY',handler:name,finishedAt:new Date(Date.now()).toISOString(),calculation,
-    marketCollection:status(market),marketPublication:status(market?.rollingPublication??market?.pilotPublication),
+    ...(hourlyNavRetry?{hourlyNavRetry}:{}),marketCollection:status(market),marketPublication:status(market?.rollingPublication??market?.pilotPublication),
     marketJobs:Array.isArray(market?.jobs)?market.jobs.slice(0,3).map(status):[],
     marketReplays:Array.isArray(market?.replays)?market.replays.slice(0,3).map(status):[],
     marketCollectionFailure:market?.outcome==='SOURCE_COLLECTION_UNVERIFIED'?
@@ -699,14 +700,23 @@ function _confirmedInstalledTrigger_(name,e){
       /^\d{4}-\d{2}-\d{2}$/.test(jointHeld.date||'')&&
       Array.isArray(jointHeld.missing)&&jointHeld.missing.some(m=>['F00001','F00002'].includes(m?.kind)&&
        ['PROVIDER_UNAVAILABLE','NO_PUBLISHED_ROWS','SOURCE_RECEIPT_MISSING','RAW_REPLAY_MISSING','RAW_REPLAY_REQUIRED'].includes(m.reason))&&
-      typeof _ownerRunScheduledMarketSourceGas734_==='function'&&mayStart(140000)){
-    try{first.marketSource=phase('JOINT_NAV_SOURCE_RETRY',140000,()=>_ownerRunScheduledMarketSourceGas734_(name,e,undefined,budget,jointHeld.date));}
-    catch(_){first.marketSource={outcome:'SOURCE_COLLECTION_UNVERIFIED',failureStage:'NAV_SOURCE_RETRY'};}
-    // Source-only recovery must not begin a second financial Writer. If old
-    // policy admits no hourly job, preserve the earlier behavior.
-    if(first.marketSource?.outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
-    if(first.marketSource?.outcome!=='NO_REVIEWED_SOURCE_JOB'&&first.marketSource!==null)return stop('DEPENDENCY_HELD');
-    delete first.marketSource;
+      typeof _ownerRunScheduledMarketSourceGas734_==='function'){
+    if(!mayStart(140000)){
+     hourlyNavRetry='BUDGET_SKIPPED';
+     trace('JOINT_NAV_SOURCE_RETRY','DEFERRED');
+    }else{
+     try{first.marketSource=phase('JOINT_NAV_SOURCE_RETRY',140000,()=>_ownerRunScheduledMarketSourceGas734_(name,e,undefined,budget,jointHeld.date));}
+     catch(_){first.marketSource={outcome:'SOURCE_COLLECTION_UNVERIFIED',failureStage:'NAV_SOURCE_RETRY'};}
+     const navOutcome=first.marketSource?.outcome;
+     hourlyNavRetry=first.marketSource===null?'NO_ROUTE':
+      ['NO_REVIEWED_SOURCE_JOB','SCHEDULED_BUDGET_DEFERRED','SOURCE_COLLECTION_CHECKED',
+       'SOURCE_COLLECTION_PARTIAL_UNVERIFIED','SOURCE_COLLECTION_UNVERIFIED','SOURCE_PLAN_NOT_CONFIGURED'].includes(navOutcome)?navOutcome:'OTHER_OUTCOME';
+     // Source-only recovery must not begin a second financial Writer. If old
+     // policy admits no hourly job, preserve the earlier behavior.
+     if(first.marketSource?.outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
+     if(first.marketSource?.outcome!=='NO_REVIEWED_SOURCE_JOB'&&first.marketSource!==null)return stop('DEPENDENCY_HELD');
+     delete first.marketSource;
+    }
    }
   }
   // NAV waits are eligible only after verified normal evidence collection and
