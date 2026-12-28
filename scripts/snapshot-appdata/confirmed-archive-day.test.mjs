@@ -678,6 +678,12 @@ function archiveCompatibilitySource(){
  assert.deepEqual(operatingFnv(top(authority,'_makeConfirmedInputAuthority_')),[16594,974622076]);
  assert.deepEqual(operatingFnv(top(authority,'_confirmedInputGasPort_')),[3686,3922138900]);
  let owner=read('confirmed-installed-owner-ports');
+ // The installed historical reader predates the scheduled budget argument.
+ // Restore only those two candidate additions for this legacy fixture; keep
+ // the observed original lease fingerprint literal and all authority checks.
+ owner=owner.replace(' function lease(fn,scheduled=false,budget=null){',' function lease(fn,scheduled=false){')
+  .replace('return acquire(()=>{inside=true;try{return fn();}finally{inside=false;}},scheduled?budget:null);',
+   'return acquire(()=>{inside=true;try{return fn();}finally{inside=false;}});');
  for(const k of ['controlSnapshot','verifiedPublication'])owner=owner.replace(inner(owner,k)+'\n','');
  owner=owner.replace(' function control(){return controlSnapshot().control;}',()=>legacyOwnerReadMethods.control);
  for(const k of ['readLinkedPublication','readVerifiedPublication'])owner=owner.replace(inner(owner,k),()=>legacyOwnerReadMethods[k]);
