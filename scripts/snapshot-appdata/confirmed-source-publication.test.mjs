@@ -4526,3 +4526,85 @@ test('scheduled joint recovery reconciles a lost evaluation response with exact 
  assert.equal(journal.state,'PERSISTED');readBudget=true;
  assert.equal(ctx._runJointScheduledOutcome734_(date,null,io).outcome,'VERIFIED_READBACK');assert.equal(evals,1);assert.equal(writes,0);
 });
+
+// Synthetic display rows only. No operational RAW or provider calls.
+function kbDisplay814(){
+ const prior=clone(fixture(false,true).initial),date='2026-12-24',today='2026-12-28',code='F00002';
+ const dates=['2026-12-21','2026-12-22','2026-12-23',date,today];
+ const prices=['1,984.21','2,037.34','1,988.29','2,003.66','2,013.26'];
+ prior.inputs.nav.data=dates.slice(0,3).map((d,i)=>{
+  const v=Number(prices[i].replace(',',''));return [d,code,'KB Fund',v,d,1000,Math.round(v),'','KB_VALUE_ST'];
+ });
+ prior.inputs.nav.contentSha=hash(canonical(prior.inputs.nav.data));prior.inputs.nav.asOf=dates[2];
+ prior.inputs.fundUnits.data=[[code,'KB Fund','KB_VALUE_ST','2026-12-09',1000,'']];
+ prior.inputs.fundUnits.contentSha=hash(canonical(prior.inputs.fundUnits.data));
+ const display={schema:'KOFIA_PUBLIC_DISCLOSURE_V1',captureType:'RENDERED_OFFICIAL_TABLE_ROWS',
+  sourceUrl:'https://dis.kofia.or.kr/websquare/index.jsp?w2xPath=/wq/fundann/DISFundStdPrcStut.xml&divisionId=MDIS01004002000000&serviceId=SDIS01004002000',
+  observedAt:'2026-12-28T06:50:00.000Z',targetDate:date,isin:'KR5223AQ0185',shortCode:'AQ018',
+  fundName:'KB 밸류 포커스 소득공제 증권 전환형 자투자신탁(주식) S-T',
+  visibleRows:dates.map((d,i)=>d.replaceAll('-','/')+' '+prices[i]+' 0 100 50 0 0 0 0 0 KR5223AQ0185')};
+ const now=Date.parse('2026-12-28T07:00:00.000Z'),handler='runPortfolioMorningKrxBackfill0845';
+ const spec={kind:'NAV',code,from:date,to:date},req={...spec,today,closed:[]};
+ const job={...spec,handler,runDate:today,runDayStatus:'OPEN',calendarEvidenceSha:hash('cal'),closed:[],navObservationThrough:'2026-12-30'};
+ const receipt=()=>{const text=JSON.stringify(display);return {text,bytes:text,sha:hash(text)};};
+ const writes=[],io={hash,hashBytes:hash,decodeRaw:x=>x,readPrivateRaw:()=>writes.at(-1).bytes,
+  storePrivateRaw(meta,bytes){writes.push({meta,bytes});return 'proof';},get(){assert.fail('no provider');}};
+ const collect=()=>ctx._ownerCollectKofiaHanwhaDisclosure734_(req,prior,io,receipt(),now);
+ return {prior,display,receipt,collect,io,writes,handler,job,spec,req,now,today,date};
+}
+test('KB KOFIA exact scheduled source, denied transports stay closed and retained bytes replay once',()=>{
+ const f=kbDisplay814(),{prior,job,io,now,today,handler}=f;
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',rollingApproval:{fixture:true},receiptSha:hash('plan'),
+  expiresAt:Date.parse('2026-12-31T00:00:00+09:00'),jobs:[job]};
+ let saved=null,reads=0,network=0;
+ const ports={hash,now:()=>now,readPlan:()=>plan,readPrior:()=>prior,readReceipt:()=>saved,
+  readNavAccessDenials:()=>({PRIMARY:hash('403'),SECONDARY:hash('401')}),
+  readKofiaKbDisclosure(){reads++;return f.receipt();},
+  readKofiaDisclosure(){assert.fail('Hanwha');},
+  collectKofiaDisclosure:(r,p,e)=>ctx._ownerCollectKofiaHanwhaDisclosure734_(r,p,io,e,now),
+  collectNav(){network++;throw Error('denied');},collectClose(){assert.fail();},
+  saveReceipt(k,v){saved={...v,receiptSha:hash(canonical(v))};return saved.receiptSha;}};
+ const run=()=>ctx._runIndependentScheduledSource734_({handler,today},ports);
+ assert.equal(run().jobs[0].outcome,'SOURCE_ONLY');
+ assert.equal(saved.result.classId,'KR5223AQ0185');assert.equal(saved.result.sourceRequests,0);
+ assert.equal(f.writes[0].meta.scope,'F00002R1');assert.equal(saved.result.confirmed,false);
+ const replay=()=>ctx._replayScheduledMarketResult734_(prior,saved,job,io,true);
+ const out=replay();assert.equal(out.publicationAuthorized,false);
+ assert.equal(out.extracts.length,1);assert.equal(out.extracts[0].rows[0][3],2003.66);
+ assert.equal(out.extracts[0].rows[0][4],f.date);
+ run();assert.deepEqual([reads,network,f.writes.length],[1,0,1]);
+ f.writes[0].bytes+=' ';assert.throws(replay,/RAW_HASH/);
+ saved=null;ports.readKofiaKbDisclosure=()=>null;
+ assert.equal(run().jobs[0].accessDenied,true);assert.equal(network,0);
+});
+test('KB KOFIA rejects wrong class, exact date, mismatched or absent anchors and conflicts before writing',()=>{
+ for(const mutate of [
+  f=>f.display.shortCode='C5070',f=>f.display.isin='K55213C50702',f=>f.display.fundName=f.display.fundName.replace('S-T','S'),
+  f=>f.display.targetDate=f.today,f=>f.display.visibleRows.splice(3,1),f=>f.display.visibleRows.push(f.display.visibleRows[3]),
+  f=>f.display.visibleRows[0]=f.display.visibleRows[0].replace('KR5223AQ0185','K55213C50702'),
+  f=>f.display.observedAt='2026-12-28T07:00:01.000Z',f=>f.req.from='2026-12-23',f=>f.req.closed=[f.date],
+  f=>f.prior.inputs.nav.data.pop(),f=>f.prior.inputs.nav.data[0][8]='HANWHA_2045_CRPE',
+  ...[0,1,2].map(i=>f=>f.prior.inputs.nav.data[i][3]++),
+  f=>f.prior.inputs.nav.data.push([f.date,'F00002','KB Fund',1234,f.date,1000,1234,'','KB_VALUE_ST'])
+ ]){
+  const f=kbDisplay814();mutate(f);const r=f.collect();
+  assert.equal(r.outcome,'PARTIAL_SOURCE_ONLY');assert.equal(r.code,'F00002');assert.equal(f.writes.length,0);
+ }
+});
+test('KB KOFIA requires matching private inbox and stable version alongside Hanwha V1',()=>{
+ const f=kbDisplay814(),file='file_123456789012345',text=f.receipt().text;
+ const payload=JSON.stringify({schema:'KOFIA_PUBLIC_DISCLOSURE_MAILBOX_V1',receipts:[{date:f.date,text,sha:hash(text)}]});
+ let name='Portfolio734-KOFIA-AQ018-Inbox-v1.json',drift=false,n=0;
+ const io={metadata:()=>({name,id:file,ownedByMe:true,shared:false,trashed:false,spaces:['drive'],mimeType:'application/json',
+  version:drift&&n++?'2':'1',size:String(payload.length),sha256Checksum:hash(payload)}),media:()=>payload,hashBytes:hash,decodeRaw:x=>x,encodeText:x=>x};
+ const read=code=>ctx._readKofiaHanwhaDisclosureInbox734_(file,f.date,io,code);
+ assert.equal(read('F00002').sha,hash(text));assert.throws(()=>read('F00001'),/INBOX_FILE/);
+ drift=true;assert.throws(()=>read('F00002'),/INBOX_DRIFT/);
+ name='Portfolio734-KOFIA-NAV-Inbox-v1.json';assert.throws(()=>read('F00002'),/INBOX_FILE/);
+ assert.equal(ctx._readKofiaHanwhaDisclosureGas734_({get:k=>{assert.ok(k.endsWith('_kofia_aq018_receipt_mailbox_id'));return null;}},{epoch:'e'},f.spec),null);
+});
+test('KB KOFIA refuses input digest mismatch and changed private readback',()=>{
+ const f=kbDisplay814(),bad={...f.receipt(),sha:hash('wrong')};
+ assert.equal(ctx._ownerCollectKofiaHanwhaDisclosure734_(f.req,f.prior,f.io,bad,f.now).reason,'KOFIA_NAV_DIGEST');
+ assert.equal(f.writes.length,0);f.io.readPrivateRaw=()=>'';assert.throws(f.collect,/KOFIA_NAV_READBACK/);
+});
