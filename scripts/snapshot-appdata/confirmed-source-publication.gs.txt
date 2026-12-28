@@ -3521,6 +3521,7 @@ function _ownerPublishRollingMarketGas734_(handler,collected){
 // A staged pointer alone is not evidence that activation is ready.
 function _rollingDomesticContinuity734_(env,cfg,old,active,stageRaw){
  const now=env.now(),ms=86400000,deadline=old.expiresAt;
+ if(!old.rollingApproval&&deadline-now>7*ms)return {};
 
  const out={checkedAt:now,planExpiresAt:deadline,planExpired:now>=deadline,
   policyExpiresAt:null,policyStatus:'UNVERIFIED',successorStatus:'NOT_CONFIGURED',publicationAuthorized:false};
@@ -3547,7 +3548,7 @@ function _rollingDomesticContinuity734_(env,cfg,old,active,stageRaw){
     out.approvalCutoff=Math.min(deadline,out.policyExpiresAt,act.expiresAt,stage.expiresAt);
     if(out.approvalCutoff-now>7*ms)return {};
    }
-  }else if(deadline-now>7*ms)return {};
+  }
   if(stageRaw!==null){
    const next=JSON.parse(stageRaw);
    if(!same(next,active)){
