@@ -116,3 +116,48 @@ objects existing in the external store. This is not measured production timing.
   new advisory property scope; rollback restores changed original functions
   without deleting any existing or newly copied evidence. Inspect property
   quota and actual owner approval expiry before any application.
+
+## 2026-12-29 07시 KST — actual supplemental ROOT_COPY version drift follow-up (not installed)
+
+Existing scheduled execution on 12/28 22:27:21 KST ran 202.56 s.
+Independent financial backup VERIFIED at 22:28:06.974 KST (source14,
+snapshot23, head36, backupReadback/restoreReadOnly true). The RAW supplement
+was separately HELD, stage ROOT_COPY, failureCode CONFIRMED_BACKUP_VERSION_DRIFT.
+Actual operations Code.gs server readback SHA-256
+5683f638f51ca0665ee88b9662d07bbae3ef2f7565cb8e5711f29ef97aaa7a44 (LF-normalized).
+Installed _confirmedInstalledOwnerGasEnv734_ function source matched af4b9e5;
+the observed failure code is emitted by its before/after exact Drive-version
+comparison around media retrieval. This establishes a version change during
+readback, not which external file or actor changed it, nor that the bytes were lost.
+
+- Existing approved private Drive path, strict ownership, exact ID/name,
+  parent folder, unshared/untrashed identity and stable pre/post numeric
+  version are unchanged. Only the scheduled versioned immutable-object /
+  manifest write readback path, with exact expected source SHA / canonical
+  manifest payload SHA and exact expected body already available, may
+  attempt one additional SAME-ID byte read per entire natural invocation.
+  Both old and new bytes must equal the exact expected body. A valid second
+  pre/post version must be the same; metadata alone never proves bytes.
+  No re-list/create, provider retry or financial/RAW overwrite. A failed or
+  uncertain initial Create/POST is not retried.
+- Existing invocation deadline reserves max(60 s, first read elapsed × 1.25
+  + 35 s) before the recheck, and maintains 35 s guard before each new I/O.
+  Sustained drift, changed body, missing/invalid identity or version, and
+  budget/limit refusal remain held. Distinct bounded reason codes and
+  counters report measured first read/recheck time, attempted/stable/held,
+  deferred/limited, with no external ID, object name or data. Next existing
+  scheduled capture may revalidate; no additional trigger or manual run.
+- Direct mock GAS Drive adapter: actual old path reproduced one media read
+  and hold (versions 1→2). New same-ID stable pair 2→2 returns exact bytes,
+  media2/metadata4/folder4/lookup1/POST0 for existing object; unchanged version
+  still media1. Acknowledged new object POST1, uncertain POST never repeated.
+  Persistent 1→2→2→3, invalid version, changed contents or identity, SHA
+  mismatch, folder/file sharing, and budget/limit/inside-recheck guard all
+  rejected. Exact manifest also validated. Scheduled wrapper tests exercise
+  bounded reserve/one recheck/diagnostic and independent final set restore
+  versus no pointer on hold. This is synthetic, not measured production latency.
+- The separate af4b9e5 work journal remains advisory only. No existing
+  collection, NAV route, financial Writer, approval, manifest format, policy,
+  external evidence or trigger is changed. Consumer checksum does not use
+  these changed functions; actual installed mixed-source verification and
+  separate approval still needed before any selective installation.

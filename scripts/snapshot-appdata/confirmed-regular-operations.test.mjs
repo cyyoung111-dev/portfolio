@@ -1936,3 +1936,67 @@ test('workProgress734 backup policy drift cannot publish a set captured in the p
  assert.throws(()=>cap.publishCheckpoint({id:'fixture-final-set',name:'fixture',sha:hash('f')}),/CONFIRMED_BACKUP_PAUSED/);
  assert.equal(b.writes.filter(k=>k===b.key).length,0);
 });
+
+test('versionDrift734 scheduled wrapper supplies one measured version recheck and preserves independent set restore',()=>{
+ const f=cycleFixture(),base=f.versioned.createVerified,logs=[];let clock=0,checked=false,permissionCalls=0;
+ f.versioned.createVersionedEvidence=(name,text,control)=>{
+  assert.equal(typeof control.begin,'function');
+  if(name.startsWith('portfolio-evidence-object-')&&!checked){
+   checked=true;clock+=12000;permissionCalls++;assert.equal(control.begin(12000),'ALLOW');
+   assert.equal(control.canContinue(),true);clock+=3000;control.record('STABLE',3000);
+  }
+  return base(name,text);
+ };
+ const r=f.budgetRun({nowFn:()=>clock,capture:()=>({evidenceTrace:e=>logs.push(e)})});
+ assert.equal(r.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ assert.equal(permissionCalls,1);assert.deepEqual(clone(r.versionReadRechecks),{attempted:1,stable:1,held:0,deferred:0,limited:0,peakFirstReadMs:12000,recheckElapsedMs:3000});
+ assert.ok(logs.some(x=>x.phase==='CHECKPOINT_PUBLISH'&&x.status==='READBACK'&&x.versionReadRechecks?.stable===1));
+ const set=JSON.parse(f.store.read(f.checkpoint()).text);
+ assert.equal(ctx._openConfirmedPortableEvidenceSet734_(f.cfg,set,f.versioned,{...f.io,read(){throw Error('LIVE_READ_FORBIDDEN');}}).complete,true);
+});
+test('versionDrift734 deadline reserve and once-per-natural-invocation limit hold ROOT_COPY without publishing',()=>{
+ for(const mode of ['BUDGET','LIMIT']){
+  const f=cycleFixture(),base=f.versioned.createVerified,logs=[];let clock=0,attempts=0;
+  f.versioned.createVersionedEvidence=(name,text,control)=>{
+   if(name.startsWith('portfolio-evidence-object-')&&attempts<2){
+    attempts++;if(mode==='BUDGET')clock=250000;
+    const permission=control.begin(mode==='BUDGET'?85000:1000);
+    if(permission!=='ALLOW'){
+     const e=Error('CONFIRMED_BACKUP_VERSION_DRIFT_DEFERRED');e.confirmedVersionReadDisposition734=permission;throw e;
+    }
+    control.record('STABLE',1);
+   }
+   return base(name,text);
+  };
+  assert.throws(()=>f.budgetRun({nowFn:()=>clock,capture:()=>({evidenceTrace:e=>logs.push(e)})}),e=>{
+   assert.equal(e.confirmedEvidenceStage734,'ROOT_COPY');
+   assert.equal(e.confirmedVersionReadDisposition734,mode);
+   const held=ctx._confirmedBackupEvidenceHeld734_('SUPPLEMENT',6,e);
+   assert.equal(held.resumeReason,mode==='BUDGET'?'VERSION_DRIFT_BUDGET':'VERSION_DRIFT_LIMIT');assert.equal(held.automaticResumeRequired,true);return true;
+  });
+  assert.equal(f.checkpoint(),null);
+  const held=logs.find(x=>x.status==='HELD');
+  assert.equal(held.versionReadDisposition,mode);assert.equal(held.versionReadRechecks.attempted,mode==='BUDGET'?0:1);
+  assert.equal(held.versionReadRechecks[mode==='BUDGET'?'deferred':'limited'],1);
+ }
+});
+test('versionDrift734 persistent drift stays a precise held reason, independent later capture can restore',()=>{
+ const f=cycleFixture(),base=f.versioned.createVerified,logs=[];let first=true;
+ f.versioned.createVersionedEvidence=(name,text,control)=>{
+  if(first&&name.startsWith('portfolio-evidence-object-')){
+   first=false;assert.equal(control.begin(12000),'ALLOW');
+   const e=Error('CONFIRMED_BACKUP_VERSION_DRIFT');e.confirmedVersionReadDisposition734='RECHECK_UNSTABLE';
+   control.record('HELD',4000);throw e;
+  }
+  return base(name,text);
+ };
+ assert.throws(()=>f.budgetRun({capture:()=>({evidenceTrace:e=>logs.push(e)})}),e=>{
+  assert.equal(ctx._confirmedBackupEvidenceHeld734_('SUPPLEMENT',6,e).resumeReason,'VERSION_DRIFT');
+  return e.message==='CONFIRMED_BACKUP_VERSION_DRIFT'&&e.confirmedEvidenceStage734==='ROOT_COPY';
+ });
+ assert.equal(f.checkpoint(),null);const held=logs.find(x=>x.status==='HELD');
+ assert.equal(held.versionReadDisposition,'RECHECK_UNSTABLE');assert.equal(held.versionReadRechecks.held,1);
+ assert.equal(held.versionReadRechecks.recheckElapsedMs,4000);
+ const result=f.budgetRun();assert.equal(result.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ assert.equal(result.versionReadRechecks.attempted,0);assert.ok(f.checkpoint());
+});

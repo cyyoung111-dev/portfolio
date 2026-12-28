@@ -1631,12 +1631,30 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
   recordTime();step=name;
   if(!groups)report(step,'STARTED');
  };
+ // At most one additional stable-version byte read across one scheduled
+ // invocation, including prewrite replans. Each exact file may be re-read
+ // once by the adapter; an exception never retries the create/write call.
+ const versionReadAudit={attempted:0,stable:0,held:0,deferred:0,limited:0,peakFirstReadMs:0,recheckElapsedMs:0};
+ const versionReadControl={
+  begin(elapsed){
+   if(Number.isFinite(elapsed)&&elapsed>=0)versionReadAudit.peakFirstReadMs=Math.max(versionReadAudit.peakFirstReadMs,elapsed);
+   if(versionReadAudit.attempted>=1){versionReadAudit.limited++;return 'LIMIT';}
+   if(!Number.isFinite(elapsed)||elapsed<0||!mayStart(Math.max(60000,Math.ceil(elapsed*1.25)+35000))){
+    versionReadAudit.deferred++;return 'BUDGET';
+   }
+   versionReadAudit.attempted++;return 'ALLOW';
+  },
+  canContinue:()=>mayStart(35000),
+  record:(status,elapsed)=>{if(status==='STABLE')versionReadAudit.stable++;else if(status==='HELD')versionReadAudit.held++;
+   if(Number.isFinite(elapsed)&&elapsed>=0)versionReadAudit.recheckElapsedMs+=elapsed;}
+ };
  const guarded={...backup};
  for(const name of ['read','create','createVerified','createVersionedEvidence','verifyEvidenceVersions','prepareExistingEvidence','findFinancialArchive']){
   if(typeof backup[name]==='function')guarded[name]=(...args)=>{
    if((name==='createVersionedEvidence'||name==='createVerified')&&String(args[0]).startsWith('portfolio-evidence-manifest-'))
     evidenceStep('MANIFEST_WRITE');
    guard();
+   if(name==='createVersionedEvidence')return backup[name](...args,versionReadControl);
    if(name!=='verifyEvidenceVersions')return backup[name](...args);
    const start=io.now(),ok=backup[name](...args);
    peakVersionMs=Math.max(peakVersionMs,io.now()-start);
@@ -1722,11 +1740,11 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
   try{
    if(!groups&&!mayStart(90000))throw Error(budgetError);
    const result=attempt(limit);
-   report('CHECKPOINT_PUBLISH','READBACK',{groupMs:io.now()-start,peakVersionMs,stageTotalsMs:recordTime()});
+   report('CHECKPOINT_PUBLISH','READBACK',{groupMs:io.now()-start,peakVersionMs,stageTotalsMs:recordTime(),versionReadRechecks:{...versionReadAudit}});
    return result;
   }catch(err){
    const held=_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err);
-   report(step,'HELD',{groupMs:io.now()-start,stageTotalsMs:recordTime(),workInProgress:{...workAudit},failureCode:held.failureCode,resumeReason:held.resumeReason||'REVIEW_REQUIRED'});
+   report(step,'HELD',{groupMs:io.now()-start,stageTotalsMs:recordTime(),workInProgress:{...workAudit},versionReadRechecks:{...versionReadAudit},failureCode:held.failureCode,resumeReason:held.resumeReason||'REVIEW_REQUIRED',...(held.versionReadDisposition?{versionReadDisposition:held.versionReadDisposition}:{})});
    throw err;
   }
  };
@@ -1740,7 +1758,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  const supplementStart=io.now();
  const maxOptionalGroups=12,baseReserve=90000,ioReserve=35000;
  const pending=r=>r.unbackedReceipts>0||r.missingSources>0||r.revalidationDue>0||r.retirementPending===true;
- let deferredByBudget=false,failureCode=null,failureStage=null,peakGroupMs=0,resumeReason=null;
+ let deferredByBudget=false,failureCode=null,failureStage=null,versionReadDisposition=null,peakGroupMs=0,resumeReason=null;
  for(let i=0;i<maxOptionalGroups&&pending(last);i++){
   const limit=last.deferredSources>last.revalidationDue?2:0;
   // An unchanged capture cannot supply missing replay bytes. Resume on the next scheduled capture.
@@ -1770,7 +1788,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
    else if(err?.message==='CONFIRMED_EVIDENCE_REPLAN_DEFERRED'){
     deferredByBudget=true;resumeReason='TIME_BUDGET';failureCode=err.message;failureStage='CHECKPOINT_PUBLISH';
    }
-   else{const held=_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err);failureCode=held.failureCode;failureStage=held.stage??null;resumeReason=held.resumeReason??'HELD';}
+   else{const held=_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err);failureCode=held.failureCode;failureStage=held.stage??null;versionReadDisposition=held.versionReadDisposition??null;resumeReason=held.resumeReason??'HELD';}
    break; // Never retry a partially acknowledged external write or pointer.
   }
  }
@@ -1779,7 +1797,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  const elapsed=Math.max(0,io.now()-supplementStart);
  const rawProgress=last.unbackedReceipts===0?'INVENTORY_COVERED':newVerified.size?'ADVANCING':
   failureCode?'HELD':groups===1?'NOT_SAMPLED':last.revalidationDue>0?'REVALIDATING':'NO_NEW_DURABLE';
- return {rawProgress,workInProgress:{...workAudit},supplementElapsedMs:elapsed,
+ return {rawProgress,workInProgress:{...workAudit},versionReadRechecks:{...versionReadAudit},supplementElapsedMs:elapsed,
   verifiedPerMinute:elapsed>0&&groups>1?Math.round(6000000*newVerified.size/elapsed)/100:null,
   ...last,kind:pending(last)||failureCode||deferredByBudget?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':last.kind,
   checkpointedGroups:groups,rootCheckpointSha:root.setSha,rootObjects:root.rootObjects,rootPartitions:root.rootPartitions,rootCapacityRemaining:root.rootCapacityRemaining,rootMissingSources:root.unverifiedSources??0,rootCapacityRisk:root.rootCapacityRemaining<=16,
@@ -1787,7 +1805,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
   verifiedThisRun:newVerified.size,newVerifiedReceipts:newVerified.size,sourceReadsReused:sourceReuseTotal+sourceCacheHits,reusedExternalObjects:externalReuseTotal,
   captureReplans,captureReplanReasons,maxCaptureReplans,
   optionalGroups:groups-1,maxOptionalGroups,peakGroupMs,resumeReason,
-  deferredByBudget, ...(failureCode?{supplementFailureCode:failureCode}:{}),...(failureStage?{supplementFailureStage:failureStage}:{}),automaticResumeRequired:pending(last)||!!failureCode||deferredByBudget};
+  deferredByBudget, ...(failureCode?{supplementFailureCode:failureCode}:{}),...(failureStage?{supplementFailureStage:failureStage}:{}),...(versionReadDisposition?{supplementVersionReadDisposition:versionReadDisposition}:{}),automaticResumeRequired:pending(last)||!!failureCode||deferredByBudget};
 }
 
 // Exact historical archive replay never constitutes a verified midnight lease.

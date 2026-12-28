@@ -712,14 +712,58 @@ function _confirmedInstalledOwnerGasEnv734_(){
       !Array.isArray(f.spaces)||!f.spaces.includes('drive'))throw Error('CONFIRMED_BACKUP_FILE_UNVERIFIED');
    return f;
   }
-  function read(ref,withVersion=false){
+  function read(ref,withVersion=false,expectedText=null,versionReadControl=null){
+   const started=Date.now(),validVersion=v=>typeof v==='string'&&/^[0-9]{1,32}$/.test(v);
+   const hold=(code,disposition)=>{
+    const e=Error(code);e.confirmedVersionReadDisposition734=disposition;throw e;
+   };
+   const exactBytes=text=>typeof expectedText==='string'&&text===expectedText;
    verifyFolder();
-   const f=verifyFile(ref),text=get('/drive/v3/files/'+ref.id+'?alt=media');
+   const f=verifyFile(ref),bodyPath='/drive/v3/files/'+ref.id+'?alt=media',text=get(bodyPath);
    // Coverage certificates may use metadata only when the bytes were read
    // between equal exact Drive versions. Ordinary exact readback is unchanged.
-   const version=withVersion&&typeof f.version==='string'&&/^[0-9]{1,32}$/.test(f.version)?f.version:null;
-   if(version!==null&&verifyFile(ref).version!==version)throw Error('CONFIRMED_BACKUP_VERSION_DRIFT');
-   return {name:ref.name,text,version};
+   const version=withVersion&&validVersion(f.version)?f.version:null;
+   if(version===null)return {name:ref.name,text,version};
+   const after=verifyFile(ref);
+   if(after.version===version)return {name:ref.name,text,version};
+   // The immutable object's expected bytes/name digest (or the exact
+   // validated manifest envelope) are available only on the versioned put
+   // route. A changed Drive version is not evidence of content equivalence.
+   // Re-read the SAME verified ID once, not a new lookup/create, and only
+   // inside the scheduled invocation's actual remaining budget.
+   if(!versionReadControl||typeof versionReadControl.begin!=='function'||typeof versionReadControl.canContinue!=='function'||
+      !/^portfolio-evidence-(?:object|manifest)-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(ref.name)||
+      typeof expectedText!=='string')hold('CONFIRMED_BACKUP_VERSION_DRIFT','RECHECK_UNAVAILABLE');
+   // Reconfirm the expected immutable content binding here as well as in
+   // put(), so the exported read adapter cannot accept an unbound expected
+   // string. Exact manifest envelopes bind the canonical payload SHA.
+   const namedSha=ref.name.slice(-69,-5);
+   let bound=false;
+   if(ref.name.startsWith('portfolio-evidence-object-'))bound=hash(expectedText)===namedSha;
+   else try{
+    const a=JSON.parse(expectedText);
+    bound=a?.payload?.schema==='portfolio-evidence-manifest-v1'&&a.sha===namedSha&&hash(_confirmedInputCanonical_(a.payload))===namedSha;
+   }catch(_){}
+   if(!bound)hold('CONFIRMED_BACKUP_EVIDENCE_HASH','EXPECTED_BYTES_MISMATCH');
+   if(!exactBytes(text))hold('CONFIRMED_BACKUP_CONFLICT','EXPECTED_BYTES_MISMATCH');
+   if(!validVersion(after.version))hold('CONFIRMED_BACKUP_VERSION_DRIFT','INVALID_VERSION');
+   const permission=versionReadControl.begin(Math.max(0,Date.now()-started));
+   if(permission!=='ALLOW')hold('CONFIRMED_BACKUP_VERSION_DRIFT_DEFERRED',permission==='LIMIT'?'LIMIT':'BUDGET');
+   const reserve=()=>{
+    if(versionReadControl.canContinue()!==true)hold('CONFIRMED_BACKUP_VERSION_DRIFT_DEFERRED','BUDGET');
+   };
+   const recheckStarted=Date.now();
+   try{
+    reserve();verifyFolder();
+    reserve();const before2=verifyFile(ref);
+    if(!validVersion(before2.version))hold('CONFIRMED_BACKUP_VERSION_DRIFT','INVALID_VERSION');
+    reserve();const text2=get(bodyPath);
+    if(!exactBytes(text2))hold('CONFIRMED_BACKUP_CONFLICT','EXPECTED_BYTES_MISMATCH');
+    reserve();const after2=verifyFile(ref);
+    if(after2.version!==before2.version)hold('CONFIRMED_BACKUP_VERSION_DRIFT','RECHECK_UNSTABLE');
+    versionReadControl.record?.('STABLE',Math.max(0,Date.now()-recheckStarted));
+    return {name:ref.name,text:text2,version:before2.version};
+   }catch(err){versionReadControl.record?.('HELD',Math.max(0,Date.now()-recheckStarted));throw err;}
   }
   // Pure exact-name lookup in the verified private backup folder. This can
   // never create a missing archive or enumerate unrelated financial files.
@@ -788,7 +832,7 @@ function _confirmedInstalledOwnerGasEnv734_(){
   }
   // Return the actual independently read bytes together with the ref so callers
   // need not download an existing immutable file a second time.
-  function put(name,text,readNew,withVersion=false){
+  function put(name,text,readNew,withVersion=false,versionReadControl=null){
    const primary=/^portfolio-backup-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name);
    const extra=/^portfolio-evidence-(?:object|manifest|set)-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(name);
    if(!primary&&!extra)throw Error('CONFIRMED_BACKUP_NAME');
@@ -803,7 +847,7 @@ function _confirmedInstalledOwnerGasEnv734_(){
    const cached=readNew?existingEvidence.get(name):null;
    if(cached){
     existingEvidence.delete(name);
-    const stored=read(cached,withVersion);
+    const stored=read(cached,withVersion,text,versionReadControl);
     if(stored.text!==text)throw Error('CONFIRMED_BACKUP_CONFLICT');
     return {ref:cached,stored};
    }
@@ -813,18 +857,18 @@ function _confirmedInstalledOwnerGasEnv734_(){
    const q="'"+id+"' in parents and name = '"+name+"' and trashed = false";
    const page=JSON.parse(get('/drive/v3/files?spaces=drive&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name)&q='+encodeURIComponent(q)));
    if(page.incompleteSearch||page.nextPageToken||!Array.isArray(page.files)||page.files.length>1)throw Error('CONFIRMED_BACKUP_AMBIGUOUS');
-   if(page.files.length===1){const ref=page.files[0],stored=read(ref,withVersion);if(stored.text!==text)throw Error('CONFIRMED_BACKUP_CONFLICT');return {ref,stored};}
+   if(page.files.length===1){const ref=page.files[0],stored=read(ref,withVersion,text,versionReadControl);if(stored.text!==text)throw Error('CONFIRMED_BACKUP_CONFLICT');return {ref,stored};}
    const boundary='backup_'+Utilities.getUuid().replace(/-/g,'');
    const body=['--'+boundary,'Content-Type: application/json; charset=UTF-8','',
     JSON.stringify({name,parents:[id],mimeType:'application/json'}),'--'+boundary,
     'Content-Type: application/json','',text,'--'+boundary+'--',''].join('\r\n');
    const ref=JSON.parse(call('post','/upload/drive/v3/files?uploadType=multipart&fields=id,name',body,'multipart/related; boundary='+boundary));
    if(!readNew){verifyFile(ref);return {ref};}
-   const stored=read(ref,withVersion);
+   const stored=read(ref,withVersion,text,versionReadControl);
    if(stored.text!==text)throw Error('CONFIRMED_BACKUP_EXTERNAL_READBACK');
    return {ref,stored};
   }
-  return {read,findFinancialArchive,create:(name,text)=>put(name,text,false).ref,createVerified:(name,text)=>put(name,text,true),createVersionedEvidence:(name,text)=>put(name,text,true,true),prepareExistingEvidence,verifyEvidenceVersions};
+  return {read,findFinancialArchive,create:(name,text)=>put(name,text,false).ref,createVerified:(name,text)=>put(name,text,true),createVersionedEvidence:(name,text,versionReadControl)=>put(name,text,true,true,versionReadControl),prepareExistingEvidence,verifyEvidenceVersions};
  }
  const receiptName=name=>typeof name==='string'&&/^portfolio-owner-[A-Za-z0-9_-]{12,80}-nav-mutation-issued-[a-f0-9]{64}\.json$/.test(name);
  return {

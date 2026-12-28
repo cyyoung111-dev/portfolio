@@ -1231,3 +1231,112 @@ test('hourly no reviewed evaluation target is an honest wait; malformed readines
  error='CONFIRMED_PORT_READINESS';assert.throws(()=>entry.handleTrigger(hour,{triggerUid:'123'}),/READINESS/);
  assert.equal(writes,0);
 });
+
+// The actual GAS private Drive adapter, not a mocked backup.read contract.
+// No external connection. Version sequence represents metadata observations
+// around exact media reads; a POST result can independently be uncertain.
+function versionDriftDriveFixture734(opts={}){
+ const folder='fixture_backup_folder_123456789',id='fixture_backup_object_123456789',text=opts.text??JSON.stringify({value:'exact source RAW'});
+ const name=opts.name??'portfolio-evidence-object-fixture-epoch-'+hash(text)+'.json';
+ let time=1000,exists=opts.exists!==false,creates=0,media=0,metas=0,folders=0,lists=0;
+ const versions=opts.versions??['1','2','2','2'];
+ const context=vm.createContext({
+  Date:class extends Date{static now(){return time}},
+  PropertiesService:{getScriptProperties:()=>({})},
+  ScriptApp:{getOAuthToken:()=> 'mock'},
+  Utilities:{DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'UTF8'},
+   computeDigest:(_alg,s)=>[...createHash('sha256').update(s).digest()],getUuid:()=> 'fixture-uuid'},
+  UrlFetchApp:{fetch(url,opt){
+   time+=10;
+   const path=url.replace('https://www.googleapis.com','');
+   let value;
+   if(path.startsWith('/drive/v3/files/'+folder+'?fields=')){
+    folders++;value={id:folder,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,shared:opts.folderDrift===true&&metas>=2,trashed:false,spaces:['drive']};
+   }else if(path.startsWith('/drive/v3/files/'+id+'?fields=')){
+    metas++;value={id,name:opts.identityDrift===true&&metas===3?'different-file':name,ownedByMe:true,
+     shared:opts.fileSharedDrift===true&&metas===3,trashed:false,parents:[folder],spaces:['drive'],version:versions[Math.min(metas-1,versions.length-1)]};
+   }else if(path==='/drive/v3/files/'+id+'?alt=media'){
+    media++;return {getResponseCode:()=>200,getContentText:()=>opts.media?.[media-1]??text};
+   }else if(path.startsWith('/drive/v3/files?')){
+    lists++;value={files:exists?[{id,name}]:[]};
+   }else if(path.startsWith('/upload/drive/v3/files?')){
+    assert.equal(opt.method,'post');creates++;exists=true;
+    if(opts.uncertainCreate)throw Error('SYNTHETIC_CREATE_UNCERTAIN');
+    value={id,name};
+   }else throw Error('UNEXPECTED_PROVIDER_PATH');
+   return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(value)};
+  }}
+ });
+ vm.runInContext(['confirmed-input-manifest','confirmed-installed-owner-ports'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),context);
+ const store=context._confirmedInstalledOwnerGasEnv734_().openExternalBackup({folderId:folder});
+ const attempts=[],events=[];let guardCalls=0;
+ const control={begin(elapsed){attempts.push(elapsed);return opts.permission??'ALLOW';},
+  canContinue(){guardCalls++;return opts.guardAt===undefined||guardCalls<opts.guardAt;},
+  record(status,elapsed){events.push({status,elapsed});}};
+ return {store,text,name,id,control,attempts,events,stats:()=>({creates,media,metas,folders,lists,guardCalls})};
+}
+test('versionDrift734 old versioned read reproduces ROOT_COPY hold; bounded recheck accepts only stable exact external version',()=>{
+ const before=versionDriftDriveFixture734();
+ assert.throws(()=>before.store.createVersionedEvidence(before.name,before.text),/CONFIRMED_BACKUP_VERSION_DRIFT/);
+ assert.equal(before.stats().media,1);assert.equal(before.stats().creates,0);
+ const f=versionDriftDriveFixture734(),result=f.store.createVersionedEvidence(f.name,f.text,f.control);
+ assert.equal(result.stored.version,'2');assert.equal(result.stored.text,f.text);assert.equal(result.ref.id,f.id);
+ assert.equal(f.stats().media,2);assert.equal(f.stats().metas,4);
+ assert.equal(f.stats().creates,0);assert.equal(f.stats().lists,1);
+ assert.equal(f.attempts.length,1);assert.deepEqual(f.events,[{status:'STABLE',elapsed:40}]);
+ const unchanged=versionDriftDriveFixture734({versions:['1','1']});
+ assert.equal(unchanged.store.createVersionedEvidence(unchanged.name,unchanged.text,unchanged.control).stored.version,'1');
+ assert.equal(unchanged.stats().media,1);assert.equal(unchanged.attempts.length,0);
+ console.log('RAW_VERSION_DRIFT734',JSON.stringify({old:before.stats(),stable:f.stats(),unchanged:unchanged.stats()}));
+});
+test('versionDrift734 acknowledged creation is not repeated; uncertain creation is never retried',()=>{
+ const f=versionDriftDriveFixture734({exists:false});
+ assert.equal(f.store.createVersionedEvidence(f.name,f.text,f.control).stored.version,'2');
+ assert.equal(f.stats().creates,1);assert.equal(f.stats().media,2);
+ const uncertain=versionDriftDriveFixture734({exists:false,uncertainCreate:true});
+ assert.throws(()=>uncertain.store.createVersionedEvidence(uncertain.name,uncertain.text,uncertain.control),/SYNTHETIC_CREATE_UNCERTAIN/);
+ assert.equal(uncertain.stats().creates,1);assert.equal(uncertain.stats().media,0);assert.equal(uncertain.attempts.length,0);
+});
+test('versionDrift734 unstable or invalid version, changed bytes, file and folder identity are never accepted',()=>{
+ for(const [opts,code,count] of [
+  [{versions:['1','2','2','3']},'CONFIRMED_BACKUP_VERSION_DRIFT',2],
+  [{versions:['1','bad']},'CONFIRMED_BACKUP_VERSION_DRIFT',1],
+  [{media:['changed-first']},'CONFIRMED_BACKUP_CONFLICT',1],
+  [{media:[undefined,'changed-second']},'CONFIRMED_BACKUP_CONFLICT',2],
+  [{identityDrift:true},'CONFIRMED_BACKUP_FILE_UNVERIFIED',1],
+  [{fileSharedDrift:true},'CONFIRMED_BACKUP_FILE_UNVERIFIED',1],
+  [{folderDrift:true},'CONFIRMED_BACKUP_FOLDER_UNVERIFIED',1]
+ ]){
+  const f=versionDriftDriveFixture734(opts);
+  assert.throws(()=>f.store.createVersionedEvidence(f.name,f.text,f.control),new RegExp(code));
+  assert.equal(f.stats().media,count,JSON.stringify(opts));assert.equal(f.stats().creates,0);
+  assert.ok(f.attempts.length<=1);
+ }
+ const bad=versionDriftDriveFixture734({name:'portfolio-evidence-object-fixture-epoch-'+hash('different')+'.json'});
+ assert.throws(()=>bad.store.createVersionedEvidence(bad.name,bad.text,bad.control),/CONFIRMED_BACKUP_EVIDENCE_HASH/);
+ assert.equal(bad.stats().media,0);
+ // The exported read helper cannot be tricked into using a byte string
+ // which does not bind the named immutable SHA.
+ assert.throws(()=>bad.store.read({id:bad.id,name:bad.name},true,bad.text,bad.control),/CONFIRMED_BACKUP_EVIDENCE_HASH/);
+ assert.equal(bad.stats().media,1);assert.equal(bad.attempts.length,0);
+});
+test('versionDrift734 insufficient time and global retry limit defer before another media read',()=>{
+ for(const mode of ['BUDGET','LIMIT']){
+  const f=versionDriftDriveFixture734({permission:mode});
+  assert.throws(()=>f.store.createVersionedEvidence(f.name,f.text,f.control),e=>e.message==='CONFIRMED_BACKUP_VERSION_DRIFT_DEFERRED'&&e.confirmedVersionReadDisposition734===mode);
+  assert.equal(f.stats().media,1);assert.equal(f.stats().creates,0);
+ }
+ const f=versionDriftDriveFixture734({guardAt:3});
+ assert.throws(()=>f.store.createVersionedEvidence(f.name,f.text,f.control),e=>e.message==='CONFIRMED_BACKUP_VERSION_DRIFT_DEFERRED'&&e.confirmedVersionReadDisposition734==='BUDGET');
+ assert.equal(f.stats().media,1);assert.equal(f.stats().creates,0);assert.equal(f.attempts.length,1);
+});
+test('versionDrift734 exact canonical manifest envelope uses same ID and stable version without bypassing hash',()=>{
+ const payload={schema:'portfolio-evidence-manifest-v1',epoch:'fixture-epoch',refs:[]},sha=hash(ctx._confirmedInputCanonical_(payload)),
+  text=JSON.stringify({payload,sha}),name='portfolio-evidence-manifest-fixture-epoch-'+sha+'.json';
+ const f=versionDriftDriveFixture734({name,text});
+ const result=f.store.createVersionedEvidence(name,text,f.control);
+ assert.equal(result.stored.version,'2');assert.equal(result.stored.text,text);assert.equal(f.stats().media,2);
+ const wrong=versionDriftDriveFixture734({name,text:JSON.stringify({payload:{...payload,refs:['changed']},sha})});
+ assert.throws(()=>wrong.store.createVersionedEvidence(name,wrong.text,wrong.control),/CONFIRMED_BACKUP_EVIDENCE_HASH/);
+ assert.equal(wrong.stats().media,0);
+});
