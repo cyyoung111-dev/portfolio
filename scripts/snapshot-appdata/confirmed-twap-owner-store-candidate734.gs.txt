@@ -1,0 +1,192 @@
+// Candidate only: models the actual owner env's find/create/readAppData and
+// property pointer ports. Metadata, byte codecs, terminal attempt evidence
+// and fence are explicitly injected; no real GAS globals or live route.
+function _makeTwappedOwnerStoreCandidate734_(cfg,env,ports){
+ const fail=k=>{throw Error('TWAP_OWNER_STORE_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(cfg?.scope!=='OFFLINE_TWAP_OWNER_STORE_CANDIDATE_734'||
+    !/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch||'')||typeof cfg.projectId!=='string'||
+    typeof cfg.cloudAppId!=='string'||!hex(cfg.packageSha)||!Number.isSafeInteger(cfg.maxObjectBytes)||
+    cfg.maxObjectBytes<4096||cfg.maxObjectBytes>8000000||
+    ['projectId','hash','now','get','set','find','create','readAppData'].some(k=>typeof env?.[k]!=='function')||
+    ['assertFence','readMetadata','encodeBytes','decodeBytes','hashBytes','byteLength','terminalAttemptProof'].some(k=>typeof ports?.[k]!=='function'))
+  fail('PORTS');
+ const hash=env.hash,H=x=>hash(c(x)),owner={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha};
+ const prefix='confirmed_install_'+cfg.epoch+'_twap_candidate734_',name=(kind,sha)=>'portfolio-owner-'+cfg.epoch+'-twap-candidate-'+kind+'-'+sha+'.json';
+ function ensure(){
+  if(env.projectId()!==cfg.projectId||ports.assertFence()!==true)fail('FENCE');
+ }
+ function scopeKey(scope){
+  if(!scope||Object.keys(scope).sort().join(',')!=='ownerScopeSha,planSha,policySha,sourceContractSha'||
+     Object.values(scope).some(x=>!hex(x))||scope.ownerScopeSha!==H(owner))fail('SCOPE');
+  return H(scope);
+ }
+ function checkAttempt(t){
+  const {binding:b}=t||{},scope=b&&{ownerScopeSha:b.ownerScopeSha,planSha:b.planSha,policySha:b.policySha,sourceContractSha:b.sourceContractSha};
+  scopeKey(scope);
+  if(!hex(t.id)||!_jointCalendarDay734_(t.effectiveDate)||!hex(t.initialVersion)||
+     !Number.isSafeInteger(t.startedAt)||t.leaseUntil!==t.startedAt+420000||
+     t.id!==H({date:t.effectiveDate,startedAt:t.startedAt,version:t.initialVersion,binding:b}))fail('ATTEMPT');
+  return scope;
+ }
+ const body=(kind,scope,payload)=>({...owner,kind:'twap-candidate-'+kind,scope,payload});
+ function lookup(kind,sha){
+  const n=name(kind,sha),hits=env.find(n);
+  if(!Array.isArray(hits)||hits.length>1||hits.some(x=>x.name!==n||!/^[A-Za-z0-9_-]{15,180}$/.test(x.id||'')))fail('LOOKUP');
+  return hits.length?{id:hits[0].id,name:n,sha}:null;
+ }
+ function read(kind,ref,scope){
+  if(!ref||ref.name!==name(kind,ref.sha)||!hex(ref.sha)||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id||''))fail('REF');
+  function meta(){
+   const m=ports.readMetadata(ref.id);
+   if(!m||m.id!==ref.id||m.name!==ref.name||m.trashed!==false||!m.spaces?.includes('appDataFolder')||
+      typeof m.version!=='string'||!/^[0-9]{1,32}$/.test(m.version))fail('VERSION');
+   return m.version;
+  }
+  const before=meta(),f=env.readAppData(ref),after=meta();
+  if(before!==after||f?.name!==ref.name||typeof f.text!=='string'||hash(f.text)!==ref.sha||
+     ports.byteLength(f.text)>cfg.maxObjectBytes)fail('READBACK');
+  const b=JSON.parse(f.text);
+  if(!same(b,body(kind,scope,b.payload)))fail('IDENTITY');
+  return {ref,version:H({ref,driveVersion:before}),payload:b.payload};
+ }
+ function publishImmutable(kind,scope,payload){
+  const txt=c(body(kind,scope,payload)),sha=hash(txt);
+  if(!hex(sha)||ports.byteLength(txt)>cfg.maxObjectBytes)fail('SIZE');
+  const n=name(kind,sha);let ref=lookup(kind,sha);
+  if(!ref){
+   const f=env.create(n,txt);ref=lookup(kind,sha);
+   if(!ref||ref.id!==f?.id||f?.name!==n)fail('CREATE_UNCERTAIN');
+  }
+  const r=read(kind,ref,scope);
+  if(!same(r.payload,payload))fail('IMMUTABLE_CONFLICT');
+  return r;
+ }
+ function readHead(scope){
+  ensure();
+  const key=prefix+scopeKey(scope)+'_head',raw=env.get(key);
+  if(raw==null){
+   if(env.get(key)!==null)fail('HEAD_DRIFT');
+   return {key,raw:null,revision:0,checkpoints:[],version:H({scope,empty:true}),digest:H({revision:0,checkpoints:[]}),ref:null};
+  }
+  const ptr=JSON.parse(raw),r=read('inventory',ptr.ref,scope),p=r.payload;
+  if(!Number.isSafeInteger(p?.revision)||p.revision<1||!Array.isArray(p.checkpoints)||p.checkpoints.length>31||
+     !['revision','checkpoints'].every(k=>Object.prototype.hasOwnProperty.call(p,k))||Object.keys(p).length!==2||
+     ptr.revision!==p.revision||ptr.version!==r.version||ptr.digest!==H(p)||env.get(key)!==raw)fail('HEAD_DRIFT');
+  return {key,raw,revision:p.revision,checkpoints:p.checkpoints,version:r.version,digest:ptr.digest,ref:r.ref};
+ }
+ function readInventory(scope){
+  const x=readHead(scope);
+  return {revision:x.revision,checkpoints:x.checkpoints,version:x.version,digest:x.digest};
+ }
+ function casInventory(scope,expected,next){
+  try{
+   const x=readHead(scope);
+   if(!same(expected,{revision:x.revision,version:x.version,digest:x.digest})||
+      next?.revision!==x.revision+1||!Array.isArray(next.checkpoints)||next.checkpoints.length>31||
+      Object.keys(next).sort().join(',')!=='checkpoints,revision')return {status:'CONFLICT'};
+   const r=publishImmutable('inventory',scope,next),ptr={revision:next.revision,version:r.version,digest:H(next),ref:r.ref};
+   ensure();
+   if(env.get(x.key)!==x.raw)return {status:'CONFLICT'};
+   env.set(x.key,c(ptr));
+   const y=readHead(scope);
+   if(y.raw!==c(ptr)||y.revision!==next.revision||!same(y.checkpoints,next.checkpoints))return {status:'UNKNOWN'};
+   return {status:'COMMITTED',version:y.version};
+  }catch(_){return {status:'UNKNOWN'};}
+ }
+ const attemptKey=t=>prefix+'attempt_'+t.id;
+ function intent(t,scope){
+  const raw=env.get(attemptKey(t));
+  if(raw===null)return null;
+  const p=JSON.parse(raw);
+  if(p.attemptId!==t.id||p.scopeSha!==scopeKey(scope)||!hex(p.recordSha)||!hex(p.rawSha)||
+    !Number.isSafeInteger(p.observedAt)||p.observedAt<t.startedAt||p.observedAt>=t.leaseUntil||
+    Object.keys(p).sort().join(',')!=='attemptId,observedAt,rawSha,recordSha,scopeSha')fail('INTENT');
+  return {raw,p};
+ }
+ function readRaw(t,scope,i){
+  const ref=lookup('raw',i.p.recordSha);
+  if(!ref)return null;
+  const r=read('raw',ref,scope),v=r.payload;
+  if(!same(v.attempt,t)||v.receipt.policySha!==scope.policySha||v.receipt.sourceContractSha!==scope.sourceContractSha||
+     v.receipt.effectiveDate!==t.effectiveDate||v.receipt.rawSha!==i.p.rawSha||v.receipt.observedAt!==i.p.observedAt||
+     typeof v.base64!=='string')fail('RAW_BINDING');
+  const bytes=ports.decodeBytes(v.base64);
+  if(!bytes||ports.hashBytes(bytes)!==v.receipt.rawSha||bytes.length!==v.receipt.responseBytes||
+     ports.encodeBytes(bytes)!==v.base64||env.get(attemptKey(t))!==i.raw)fail('RAW_READBACK');
+  return {ref,version:r.version,receipt:v.receipt,bytes};
+ }
+ function putRaw(t,value){
+  try{
+   ensure();const scope=checkAttempt(t),r=value?.receipt,bytes=value?.bytes;
+   const head=readHead(scope);
+   if(!head.checkpoints.some(q=>q.state==='STARTED'&&same(q.attempt,t)))return {status:'UNKNOWN'};
+   if(!r||r.publicationAuthorized!==false||r.policySha!==scope.policySha||r.sourceContractSha!==scope.sourceContractSha||
+      r.effectiveDate!==t.effectiveDate||!Number.isSafeInteger(r.observedAt)||r.observedAt<t.startedAt||r.observedAt>=t.leaseUntil||
+      r.responseBytes!==bytes?.length||ports.hashBytes(bytes)!==r.rawSha)return {status:'UNKNOWN'};
+   const payload={attempt:t,receipt:r,base64:ports.encodeBytes(bytes)},txt=c(body('raw',scope,payload)),recordSha=hash(txt);
+   if(ports.byteLength(txt)>cfg.maxObjectBytes)return {status:'REJECTED_SIZE'};
+   if(!hex(recordSha))return {status:'UNKNOWN'};
+   const p={attemptId:t.id,scopeSha:scopeKey(scope),recordSha,rawSha:r.rawSha,observedAt:r.observedAt};
+   let i=intent(t,scope);
+   // A prior intent can be resumed only by exact readback, never by
+   // repeating an uncertain raw create. An absent file is not proof of
+   // terminal transport absence by itself.
+   if(i)return same(i.p,p)&&readRaw(t,scope,i)?{status:'STORED'}:{status:'UNKNOWN'};
+   env.set(attemptKey(t),c(p));i=intent(t,scope);
+   if(!i||i.raw!==c(p))return {status:'UNKNOWN'};
+   ensure();
+   const out=publishImmutable('raw',scope,payload);
+   if(out.ref.sha!==recordSha||!readRaw(t,scope,i))return {status:'UNKNOWN'};
+   return {status:'STORED'};
+  }catch(_){return {status:'UNKNOWN'};}
+ }
+ function inspectAttempt(t){
+  try{
+   ensure();const scope=checkAttempt(t),i=intent(t,scope),r=i&&readRaw(t,scope,i),inspectedAt=env.now();
+   const m={attemptId:t.id,policySha:scope.policySha,effectiveDate:t.effectiveDate,startedAt:t.startedAt,
+    status:'RAW_VERIFIED',version:r?.version,inspectedAt};
+   if(r){
+    Object.assign(m,{rawSha:r.receipt.rawSha,observedAt:r.receipt.observedAt});
+    return {...m,proofSha:H(m),readbackVerified:true,bytes:r.bytes};
+   }
+   // This port must authenticate exact attempt terminal/no-inflight evidence.
+   // A missing file, a timeout, or elapsed lease alone is never enough.
+   const proof=ports.terminalAttemptProof(t);
+   if(!proof||proof.attemptId!==t.id||proof.notInFlight!==true||proof.verified!==true||
+     !hex(proof.version)||!hex(proof.proofSha)||!Number.isSafeInteger(proof.checkedThrough)||
+     proof.checkedThrough<t.leaseUntil||proof.checkedThrough>inspectedAt||
+     H({attemptId:t.id,notInFlight:true,checkedThrough:proof.checkedThrough,version:proof.version})!==proof.proofSha||
+     env.get(attemptKey(t))!==(i?.raw??null))return null;
+   if(i&&lookup('raw',i.p.recordSha))return null;
+   Object.assign(m,{status:'ABSENCE_VERIFIED',version:proof.version,notInFlight:true,checkedThrough:proof.checkedThrough});
+   return {...m,proofSha:H(m),readbackVerified:true};
+  }catch(_){return null;}
+ }
+ // Read-only evidence inventory for future backup graph wiring. This is
+ // not a backup or publication receipt and cannot authorize either.
+ function inspectEvidence(scope){
+  const x=readHead(scope),evidence=[],missing=[],pendingEvidence=[],unresolved=[],intents=[];
+  for(const cp of x.checkpoints){
+   try{
+    const s=checkAttempt(cp.attempt),i=intent(cp.attempt,s);
+    if(!same(s,scope))throw Error('SCOPE');
+    if(i)intents.push({attemptId:cp.attempt.id,effectiveDate:cp.effectiveDate,sha:hash(i.raw),text:i.raw});
+    const r=i&&readRaw(cp.attempt,s,i);
+    if(cp.state==='RETAINED'){
+     if(!r||r.version!==cp.rawVersion||!same(r.receipt,cp.receipt))throw Error('RAW_UNVERIFIED');
+     evidence.push({effectiveDate:cp.effectiveDate,ref:r.ref,version:r.version});
+    }else if(cp.state==='STARTED'){
+     unresolved.push(cp.effectiveDate);
+     if(r)pendingEvidence.push({effectiveDate:cp.effectiveDate,ref:r.ref,version:r.version});
+    }
+   }catch(_){missing.push(cp.effectiveDate);}
+  }
+  // The pointers/intent texts are detached read-only descriptions for the
+  // future portable-backup dependency graph, not a backup or restore run.
+  return {headRef:x.ref,headVersion:x.version,headPointer:x.raw,
+   headPointerSha:x.raw===null?null:hash(x.raw),evidence,missing,pendingEvidence,unresolved,intents,
+   checkpointCount:x.checkpoints.length,backupCompleted:false,publicationAuthorized:false,productionEnabled:false};
+ }
+ return {readInventory,casInventory,putRaw,inspectAttempt,inspectEvidence};
+}
