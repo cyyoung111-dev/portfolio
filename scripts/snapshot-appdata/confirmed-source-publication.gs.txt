@@ -6197,7 +6197,53 @@ function _selectJointRollingDueDate734_(env,cfg,today,unstartedRetryOnly=false,a
  const policy=_jointYearEndPolicy734_(env,cfg,p.ref,now,true);
  if(!policy)throw Error('JOINT_ROLLING_POLICY_DRIFT');
  const plans=policy.rolling?_jointRollingTargetPlans734_(env,cfg,policy,row.date):null;
- return {date:row.date,policy,planRef:plans?.closingPrices||null};
+ return {date:row.date,policy,planRef:plans?.closingPrices||null,navPlanRefs:plans?{F00001:plans.F00001,F00002:plans.F00002}:null};
+}
+// Negative-only hourly preflight. This never proves a positive receipt or
+// creates/retains financial evidence. Use only the internally selected rolling
+// window, exact job identities and current authority. A new/changed receipt,
+// unknown state or expired policy always goes through full verification.
+// No cross-run cache: both source pointers are read afresh on each clock.
+function _jointHourlyNavReceiptHold734_(env,cfg,selected,state){
+ const policy=selected?.policy,date=selected?.date,refs=selected?.navPlanRefs;
+ if(!policy?.rolling||policy.yearEnd!==true||!refs||state?.pending!==false||
+    !/^[a-f0-9]{64}$/.test(state.source?.manifestSha||'')||env.now()>=policy.body.expiresAt)return null;
+ const root='confirmed_install_'+cfg.epoch+'_',c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
+ const names=['control_ref','joint_rolling_policy_refs','joint_year_end_policy_ref','market_source_plan_ref','joint_market734_'+date,'joint_auto_kmb_'+date];
+ const pins=new Map(names.map(k=>[k,env.get(root+k)]));
+ if(pins.get('joint_market734_'+date)!==null)return null;
+ const missing=[],plans=new Map(),jobs=[];
+ for(const kind of ['F00001','F00002']){
+  const ref=refs[kind],spec={kind:'NAV',code:kind,from:date,to:date},jobSha=env.hash(c(spec));
+  if(!ref||!policy.body.planShas.includes(ref.sha))return null;
+  const key='market_source_'+jobSha,raw=env.get(root+key);pins.set(key,raw);
+  // Fresh receipt absence is enough to prevent an unstarted publication.
+  if(raw===null){missing.push({kind,reason:'SOURCE_RECEIPT_MISSING'});continue;}
+  jobs.push({kind,ref,spec,jobSha,raw});
+ }
+ for(const {kind,ref,spec,jobSha,raw} of jobs){
+  const receipt=_readJointCashRecord734_(env,cfg,JSON.parse(raw),'market-source-result');
+  // Check the exact existing receipt envelope even for a positive pointer.
+  // Its RAW/replay/readback is never inferred from this preflight; malformed,
+  // mismatched or unknown evidence must enter the full existing reader.
+  if(!['SOURCE_ONLY','NO_PUBLISHED_ROWS','PROVIDER_UNAVAILABLE','SESSION_NOT_READY','PARTIAL_SOURCE_ONLY','NON_COLLECTION_DAY'].includes(receipt.outcome))return null;
+  if(!plans.has(ref.sha))plans.set(ref.sha,_readJointCashRecord734_(env,cfg,ref,'market-source-plan'));
+  const plan=plans.get(ref.sha),matching=plan.jobs?.filter(j=>j.kind==='NAV'&&j.code===kind&&j.from===date&&j.to===date&&
+    j.handler==='runPortfolioMorningKrxBackfill0845'&&j.runDayStatus==='OPEN')||[];
+  if(plan.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY'||!plan.rollingApproval||matching.length!==1||
+     receipt.planSha!==ref.sha||!same(receipt.source,state.source)||receipt.jobSha!==jobSha||!same(receipt.job,spec)||
+     receipt.scope!=='SOURCE_COLLECTION_ONLY'||receipt.confirmed!==false||receipt.sourceEvidenceVerified!==false||
+     !Number.isSafeInteger(receipt.observedAt)||receipt.observedAt>env.now()||
+     receipt.result?.outcome!==receipt.outcome||!_archivedMarketObservationInPlan734_(plan,receipt.observedAt,env.now()))return null;
+  const observed=new Date(receipt.observedAt+32400000).toISOString().slice(0,10),j=matching[0],
+   effective=j.navObservationThrough?_effectiveRollingNavJob734_(j,observed):j;
+  if(!effective||effective.runDate!==observed||!Array.isArray(j.closed)||j.closed.includes(date))return null;
+  if(receipt.outcome!=='SOURCE_ONLY')missing.push({kind,reason:receipt.outcome});
+ }
+ if(!missing.length||env.now()>=policy.body.expiresAt||[...pins].some(([k,v])=>env.get(root+k)!==v))return null;
+ // Preserve the same independent FX retry signal as the full held path.
+ if(pins.get('joint_auto_kmb_'+date)===null)missing.push({kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'});
+ return {outcome:'JOINT_CASH_EVIDENCE_HELD',date,missing,fxCloseoutSkipped:true,negativeReceiptPreflight:true};
 }
 function _readJointRollingDomesticCoverage734_(env,cfg,prior,date,includeRows,policy){
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b),
@@ -6716,16 +6762,19 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
   const unstartedRetry=recovery&&selected?.date&&_jointUnstartedRetryAllowed734_(selected.policy);
   policy=policy||selected?.policy||_jointYearEndPolicy734_(env,cfg);
   if((!policy||(recovery&&!unstartedRetry))&&!attempted.length)return !policy&&_jointPolicyLaneReserved734_(env,cfg)?{outcome:'JOINT_CASH_SUCCESSOR_REQUIRED'}:null;
+  mark('JOINT_AUTHORITY_SETUP','STARTED');
   const locked={...env,withUserLock:fn=>fn()},ports=_makeConfirmedInstalledOwnerPorts_(locked),runtime=_openConfirmedPortfolioGasRuntime_(cfg),
    a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),expected=JSON.parse(env.get(root+'control_ref')||'null');
   if(!expected)return {outcome:'JOINT_CASH_HELD_NO_CONTROL'};
   const state=readBeforeAnyWrite(()=>a.inspect());
+  mark('JOINT_AUTHORITY_SETUP','RETURNED');
   if(state.pending!==false)return {outcome:'JOINT_CASH_HELD_PENDING'};
   const withFence=fn=>ports.ownerIo.withVerifiedReadFence(()=>{
    const ctl=ports.ownerIo.readOwnerControl();
    if(ctl.ownerVerified!==true||!ctl.routeActive||!ctl.newWritersOpen||!ctl.legacyExcluded)throw Error('JOINT_CASH_CLOCK_FENCE');
    return fn();
   });
+  mark('JOINT_CLOCK_FENCE','STARTED');
   const owned=withFence(()=>{
    if(manual){
     if(event!==null||recovery)throw Error('JOINT_DEC1516_OWNER_ROUTE');
@@ -6739,6 +6788,7 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
     now:ports.operatingIo.now,hash:ports.operatingIo.hash,runNonce:ports.operatingIo.runNonce});
    return {auth:{epoch:cfg.epoch,credential:ports.operatingIo.readOwnerCredential()}};
   });
+  mark('JOINT_CLOCK_FENCE','RETURNED');
   const {auth}=owned;
   const planRef=exactBackup?policy.body.planRef:selected?.planRef||JSON.parse(env.get(root+'market_source_plan_ref')||'null');
   let dates=exactBackup?['2026-12-17']:selected?.date?[selected.date]:[];
@@ -6775,15 +6825,34 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
     env.get(_dec18JournalKey734_(cfg,d,'runPortfolioCloseBackfill2210'))
    ].some(raw=>JSON.parse(raw||'null')?.state==='STARTED')))return {outcome:'JOINT_CASH_HELD_INDEPENDENT_WRITE_UNCERTAIN'};
 
-   try{readBeforeAnyWrite(()=>withFence(()=>_verifiedCurrentJointReadiness734_(env,ports,a,runtime)));}
+   if(recovery&&!manual&&!attempted.length&&selected?.date===target&&selected.policy===policy){
+    mark('JOINT_NAV_RECEIPT_PREFLIGHT','STARTED');
+    let negative=null;
+    try{negative=readBeforeAnyWrite(()=>_jointHourlyNavReceiptHold734_(env,cfg,selected,state));}catch(_){/* Full validation handles ambiguous evidence. */}
+    mark('JOINT_NAV_RECEIPT_PREFLIGHT','RETURNED');
+    if(negative&&same(readBeforeAnyWrite(()=>a.inspect()),state)){
+     // This is a nonwriting hold, not verified readiness. Preserve generic
+     // evaluation/pending transaction processing and the existing NAV/FX lanes.
+     mark('JOINT_READINESS','SKIPPED_NEGATIVE_NAV');
+     mark('JOINT_FX_CLOSEOUT','SKIPPED_DOMESTIC_HELD');
+     return negative;
+    }
+   }
+   mark('JOINT_READINESS','STARTED');
+   try{readBeforeAnyWrite(()=>withFence(()=>_verifiedCurrentJointReadiness734_(env,ports,a,runtime)));mark('JOINT_READINESS','RETURNED');}
    catch(err){
+    mark('JOINT_READINESS','FAILED');
     if(/^DEC18_PREVIOUS_/.test(err?.message||''))return {outcome:'JOINT_CASH_WAIT_PREVIOUS_IMPACT'};
     throw err;
    }
+   mark('JOINT_BACKUP_OPEN','STARTED');
    const backup=withFence(()=>ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy()));
+   mark('JOINT_BACKUP_OPEN','RETURNED');
    const candidatePolicy=direct?{...policy,exactDec17ArchiveReplay:true,executionApprovalRef:manual.executionApprovalRef}:policy;
    const candidateEnv=recovery&&!manual?{...env,jointMark734:mark,hourlyRolling734:policy.rolling===true&&policy.yearEnd===true}:env;
+   mark('JOINT_CANDIDATE_CAPTURE','STARTED');
    const candidate=readBeforeAnyWrite(()=>_prepareJointScheduledLiveCandidate734_(candidateEnv,cfg,a,expected,target,backup,null,candidatePolicy));
+   mark('JOINT_CANDIDATE_CAPTURE','RETURNED');
    if(candidate.outcome!==(policy.yearEnd?'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED':'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED'))
     return {outcome:'JOINT_CASH_EVIDENCE_HELD',date:target,missing:candidate.missing||[],
      ...(candidate.fxCloseoutSkipped===true?{fxCloseoutSkipped:true}:{})};

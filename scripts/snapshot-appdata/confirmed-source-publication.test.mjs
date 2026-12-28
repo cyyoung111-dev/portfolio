@@ -3640,6 +3640,18 @@ test('contiguous joint target periods can overlap only in observation time; prio
  paused=true;assert.throws(run,/JOINT_CASH_CLOCK_FENCE/);paused=false;
  badTrigger=true;assert.throws(run,/BAD_CLOCK/);badTrigger=false;
  events=[];assert.equal(run(()=>false).phase,'JOINT_CANDIDATE');assert.deepEqual(events,['auth']);assert.equal(stage,0);
+ // Actual entry now observes fresh negative NAV pointers before expensive
+ // readiness/candidate seams. The original positive handoff test explicitly
+ // supplies source-only receipt pointers; full positive verification remains
+ // simulated by its existing candidate seam.
+ events=[];const held=run();assert.equal(held.negativeReceiptPreflight,true);
+ assert.deepEqual(clone(held.missing.map(x=>x.kind)),['F00001','F00002','fx']);
+ assert.deepEqual(events,['auth']);assert.equal(stage,0);assert.equal(handOff,0);
+ for(const code of ['F00001','F00002']){
+  const job={kind:'NAV',code,from:'2026-12-21',to:'2026-12-21'},jobSha=hash(v._confirmedInputCanonical_(job));
+  props.set(root+'market_source_'+jobSha,JSON.stringify(put('market-source-result',{job,jobSha,planSha:first.nav.sha,source,
+   scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,observedAt:now,outcome:'SOURCE_ONLY',result:{outcome:'SOURCE_ONLY'}})));
+ }
  ready=false;assert.equal(run().outcome,'JOINT_CASH_EVIDENCE_HELD');assert.equal(stage,0);ready=true;
  assert.equal(run(ms=>ms>=150000).phase,'JOINT_REVIEW');assert.equal(stage,0);assert.equal(handOff,0);
  assert.equal(run().outcome,'SYNTHETIC_FIRST_WRITER_HANDOFF');assert.equal(stage,1);assert.equal(handOff,1);

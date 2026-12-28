@@ -288,3 +288,33 @@ test('watchdog with insufficient remaining budget never queues, and entered erro
  assert.equal(r.phase,'OBSERVATION_QUEUE');assert.equal(r.automaticResumeRequired,true);assert.equal(queued,0);
  badBody=true;assert.throws(()=>entry.handleTrigger(handler,{triggerUid:'id'},{mayStart:()=>true}),/CONFIRMED_SCHEDULE_LOCK_BUDGET_DEFERRED/);
 });
+
+test('hourly negative NAV receipt preflight rechecks real pointers; positive/change/pending bypass shortcut',()=>{
+ const c=setup(),cfg={epoch:'fixture',projectId:'project',cloudAppId:'app',packageSha:hash('pkg')},root='confirmed_install_fixture_';
+ const d='2026-12-24',source={sourceGeneration:14,manifestSha:hash('source14')},st={source,pending:false};
+ const props=new Map(),files=new Map(),day='2026-12-28',at=Date.parse(day+'T00:00:00+09:00')+60000;
+ let time=now,reads=0,drift=false;
+ const put=(kind,v)=>{const text=JSON.stringify({...cfg,kind,...v}),sha=hash(text),ref={id:'fixture-'+sha.slice(0,20),name:'portfolio-owner-fixture-'+kind+'-'+sha+'.json',sha};
+  files.set(ref.id,{name:ref.name,text});return ref;};
+ const key=code=>root+'market_source_'+hash(c._confirmedInputCanonical_({kind:'NAV',code,from:d,to:d}));
+ const env={now:()=>time,hash,get:k=>props.get(k)??null,readAppData(ref){reads++;if(drift){drift=false;props.set(root+'control_ref','new-control');}return files.get(ref.id);},
+  set(){assert.fail('no writes');},create(){assert.fail('no creates');}};
+ const jobs=['F00001','F00002'].map(code=>({kind:'NAV',code,from:d,to:d,runDate:day,runDayStatus:'OPEN',handler:'runPortfolioMorningKrxBackfill0845',closed:[]}));
+ const plan=put('market-source-plan',{ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',rollingApproval:true,notBefore:at-86400000,expiresAt:now+86400000,jobs});
+ const selected={date:d,policy:{rolling:true,yearEnd:true,body:{expiresAt:now+86400000,planShas:[plan.sha]}},navPlanRefs:{F00001:plan,F00002:plan}};
+ function receipt(code,outcome,patch={}){const job={kind:'NAV',code,from:d,to:d},jobSha=hash(c._confirmedInputCanonical_(job));
+  props.set(key(code),JSON.stringify(put('market-source-result',{planSha:plan.sha,source,job,jobSha,scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,
+   observedAt:at,outcome,result:{outcome},...patch}))); }
+ const run=()=>c._jointHourlyNavReceiptHold734_(env,cfg,selected,st);
+ assert.deepEqual(JSON.parse(JSON.stringify(run().missing)),[{kind:'F00001',reason:'SOURCE_RECEIPT_MISSING'},{kind:'F00002',reason:'SOURCE_RECEIPT_MISSING'},{kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'}]);assert.equal(reads,0);
+ props.set(root+'joint_auto_kmb_'+d,'existing-pointer-not-verified');
+ receipt('F00001','SOURCE_ONLY');receipt('F00002','PROVIDER_UNAVAILABLE');
+ assert.deepEqual(JSON.parse(JSON.stringify(run().missing)),[{kind:'F00002',reason:'PROVIDER_UNAVAILABLE'}]);assert.equal(reads,3);
+ receipt('F00002','SOURCE_ONLY');assert.equal(run(),null,'newly positive pointer immediately bypasses hold');
+ receipt('F00002','NO_PUBLISHED_ROWS');assert.equal(run().missing[0].reason,'NO_PUBLISHED_ROWS');
+ receipt('F00002','PROVIDER_UNAVAILABLE',{source:{...source,sourceGeneration:13}});assert.equal(run(),null,'wrong generation needs full replay verification');
+ receipt('F00002','PROVIDER_UNAVAILABLE');drift=true;assert.equal(run(),null,'control pointer drift must fall back');
+ props.set(root+'joint_market734_'+d,'{"state":"STARTED"}');assert.equal(run(),null,'existing journal never skipped');
+ props.delete(root+'joint_market734_'+d);st.pending=true;assert.equal(run(),null);st.pending=false;
+ time=selected.policy.body.expiresAt;assert.equal(run(),null,'expiry is not a renewed admission');
+});
