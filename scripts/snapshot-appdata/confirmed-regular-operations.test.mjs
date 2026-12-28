@@ -1748,3 +1748,83 @@ test('boundary734 RAW stalled budget and measured next scheduled throughput',()=
  const d=f.budgetRun({archive:'c'});assert.equal(d.rawProgress,'INVENTORY_COVERED');assert.equal(d.previouslyVerifiedReceipts,4);
  assert.equal(d.automaticResumeRequired,false);
 });
+
+function rootBoundary734(){
+ const f=cycleFixture(),inventory=[];
+ f.io.roots.push(...Array.from({length:42},(_,i)=>f.put('dividend-history',{rows:[[i]]})));
+ f.io.pendingMarketReceipts=inventory;
+ for(const group of [[13],[13],[1,32]]){
+  for(const n of group)inventory.push(f.add(22000+inventory.length,n));
+  f.budgetRun();
+ }
+ const prior=f.checkpoint(),body={sourceReviewRef:f.io.roots[0],policyApproval:{sourceKind:'JOINT_CASH',date:'2026-12-23'},padding:''};
+ let ref=f.put('publication',body);
+ body.padding='x'.repeat(809401-Buffer.byteLength(f.records.get(ref.id).text));
+ ref=f.put('publication',body);f.io.roots.push(ref);
+ return {f,prior,inventory,ref};
+}
+function scheduledBoundary734(x,slow,stop=''){
+ const {f,ref}=x,logs=[],base=f.versioned;let time=0,checks=0,largeReads=0,creates=0;
+ const store={...base,verifyEvidenceVersions(items,...rest){
+  if(slow)time+=checks++===0?80000:65000;
+  return base.verifyEvidenceVersions(items,...rest);
+ },createVerified(name,text){
+  if(name.includes(ref.sha)){largeReads++;if(!f.outside.has(name))creates++;if(slow)time+=85000;}
+  const result=base.createVerified(name,text);
+  if(stop&&name.includes('-'+stop+'-'))time=296000;
+  if(stop==='renew'&&name.includes(ref.sha)&&!x.renewed){
+   x.renewed=true;f.io.roots=[...f.io.roots,f.put('schedule-approval',{revision:2})];
+  }
+  return result;
+ }};
+ const h={head:{revision:36},source:{sourceGeneration:6,manifestSha:hash('source')},snapshotGeneration:23,pending:false};
+ const sc=vm.createContext({console:{log:s=>logs.push(JSON.parse(s))},_confirmExistingSnapshotTrigger_:()=>{},
+  core:()=>{time=20000;return {head:h.head,archiveSha:hash('new core'),backupReadback:true,restoreReadOnly:true};}});
+ for(const n of ['input-manifest','portable-backup','regular-operations'])vm.runInContext(readFileSync(new URL('./confirmed-'+n+'.gs.txt',import.meta.url),'utf8'),sc);
+ sc._saveConfirmedPortableBackup_=sc.core;
+ const io={withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true}),
+  readBackupPolicy:()=>({seed:{}}),openExternalBackup:()=>store,now:()=>time,hash,
+  readBackupEvidenceCapture:()=>({...f.io,checkpointRef:x.pointer??x.prior,publishCheckpoint:r=>{if(stop==='pointer')throw Error('CONFIRMED_PORT_BACKUP_EVIDENCE_CHECKPOINT_READBACK');x.pointer=r;}})};
+ sc._runConfirmedScheduledBackup_(f.cfg,io,{inspect:()=>h},{});
+ return {logs,largeReads,creates,time,r:logs.at(-1)};
+}
+test('rootBoundary734 slow prior verification must leave time for independently readable publication',()=>{
+ const x=rootBoundary734(),{f,prior}=x;
+ const proof=JSON.parse(f.store.read(prior).text).payload.continuation.proofIndex;
+ assert.equal(proof.files.length,115);assert.equal(proof.groups.length,3);
+ const a=scheduledBoundary734(x,true);
+ assert.ok(x.pointer);assert.equal(a.time,250000);assert.equal(a.creates,1);
+ assert.equal(a.r.durablyArchivedReceipts,3);assert.equal(a.r.revalidationDue,1);
+ assert.equal(a.r.automaticResumeRequired,true);assert.equal(a.r.resumeReason,'TIME_BUDGET');
+ const timing=a.logs.find(v=>v.lane==='ROOT'&&v.status==='READBACK');assert.equal(timing.stageTotalsMs.ROOT_COPY,85000);assert.equal(timing.stageTotalsMs.PRIOR_PROOF_REVALIDATION,145000);
+ for(let i=0;i<5;i++)x.inventory.push(f.add(24000+i,1));
+ const b=scheduledBoundary734(x,false);
+ assert.equal(b.r.durablyArchivedReceipts,9);assert.equal(b.r.unbackedReceipts,0);
+ assert.equal(b.r.revalidationDue,0);assert.equal(b.creates,0);assert.equal(b.r.automaticResumeRequired,false);
+ assert.ok(b.logs.some(v=>v.lane==='OPTIONAL'&&v.status==='READBACK'));
+});
+for(const [stop,phase] of [['object','MANIFEST_WRITE'],['manifest','CHECKPOINT_WRITE'],['set','CHECKPOINT_PUBLISH'],['pointer','CHECKPOINT_PUBLISH']]){
+ test('rootBoundary734 interrupted '+stop+' reuses exact archived bytes at next scheduled capture',()=>{
+  const x=rootBoundary734(),a=scheduledBoundary734(x,false,stop);
+  assert.equal(x.pointer,undefined);assert.equal(a.creates,1);
+  assert.ok(a.logs.some(v=>v.phase===phase&&v.status==='HELD'));
+  assert.equal(a.r.failureCode,stop==='pointer'?'CONFIRMED_PORT_BACKUP_EVIDENCE_CHECKPOINT_READBACK':'CONFIRMED_EVIDENCE_BUDGET_DEFERRED');
+  const b=scheduledBoundary734(x,false);
+  assert.equal(b.creates,0);assert.equal(b.largeReads,1);assert.equal(b.r.unbackedReceipts,0);assert.equal(b.r.durablyArchivedReceipts,4);
+ });
+}
+test('rootBoundary734 renewal after object with insufficient recapture time and version drift',()=>{
+ const x=rootBoundary734(),a=scheduledBoundary734(x,true,'renew');
+ assert.equal(a.r.failureCode,'CONFIRMED_EVIDENCE_REPLAN_DEFERRED');assert.equal(x.pointer,undefined);
+ const {f,inventory,prior}=x;
+ const idx=JSON.parse(f.store.read(prior).text).payload.continuation.proofIndex;
+ const changed=idx.files.find(x=>x.ref.name.endsWith(inventory[0].ref.sha+'.json'));
+ f.versions.set(changed.ref.id,'2');
+ const create=f.versioned.createVerified;
+ f.versioned.createVerified=(n,t)=>{if(n===changed.ref.name)throw Error('CONFIRMED_BACKUP_FILE_UNVERIFIED');return create(n,t);};
+ const b=scheduledBoundary734(x,false);
+ assert.equal(b.r.unbackedReceipts,1);assert.equal(b.r.supplementFailureCode,'CONFIRMED_BACKUP_FILE_UNVERIFIED');
+ assert.equal(b.creates,0);assert.equal(b.largeReads,1);
+ f.versioned.createVerified=create;
+ const c=scheduledBoundary734(x,false);assert.equal(c.r.unbackedReceipts,0);assert.equal(c.r.durablyArchivedReceipts,4);
+});

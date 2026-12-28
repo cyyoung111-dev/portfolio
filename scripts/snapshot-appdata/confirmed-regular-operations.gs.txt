@@ -182,7 +182,7 @@ function _runConfirmedScheduledBackup_(cfg,io,authority,event){
     const live=authority.inspect();if(live.pending!==false||!same(live.head,head.head)||!same(live.source,head.source))throw Error('CONFIRMED_EVIDENCE_DRIFT');
    };
    const supplement=cycle(cfg,receipt.archiveSha,head,store,{...captured,now:io.now,startedAt:Date.parse(receipt.finishedAt),
-    deadline:runStarted+330000,assertStable,recapture:()=>io.withVerifiedReadFence(()=>{
+    deadline:runStarted+330000,assertStable,evidenceTrace:event=>console.log(JSON.stringify(event)),recapture:()=>io.withVerifiedReadFence(()=>{
      const current=io.readOwnerControl();if(!current.routeActive||!current.newWritersOpen||!current.legacyExcluded)throw Error('CONFIRMED_BACKUP_PAUSED');
      assertStable();return io.readBackupEvidenceCapture();
     })});

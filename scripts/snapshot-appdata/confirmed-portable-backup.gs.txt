@@ -1107,7 +1107,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  if(!Number.isSafeInteger(limit)||limit<0||limit>24)fail();
  const budgeted=io.admissionLimit!==undefined;
  const versionCache=io.versionVerificationCache instanceof Set?io.versionVerificationCache:new Set();
- const stage=(name,fn)=>{try{return fn();}catch(e){if(e&&typeof e==='object'){try{e.confirmedEvidenceStage734=name;}catch(_){}}throw e;}};
+ const stage=(name,fn)=>{io.evidenceStep?.(name);try{return fn();}catch(e){if(e&&typeof e==='object'){try{e.confirmedEvidenceStage734=name;}catch(_){}}throw e;}};
  const rootObjectsPrefix='portfolio-evidence-object-'+cfg.epoch+'-';
  let cursor='',witnessCursor='',proofMode=budgeted,priorProofDeferred=false;
  const reuseVerified=w=>{
@@ -1202,7 +1202,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
  };
  if(priorRef!==null){
   if(!id(priorRef.id)||!hex(priorRef.sha)||priorRef.name!==stem+priorRef.sha+'.json')fail();
-  const f=backup.read(priorRef);
+  const f=stage('PRIOR_PROOF_REVALIDATION',()=>backup.read(priorRef));
   if(f?.name!==priorRef.name||typeof f.text!=='string'||f.text.length>2000000)fail();
   const priorSet=JSON.parse(f.text);
   const p=priorSet?.payload,prev=p?.continuation;
@@ -1562,9 +1562,33 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
   }
   return file;
  };
+ // Per-invocation timings only. Never serialize names, IDs, provider data or raw errors.
+ const began=io.now();
+ let peakVersionMs=0,step='',stepStart=began,timings={};
+ const report=(phase,status,detail={})=>{
+  try{io.evidenceTrace?.({kind:'CONFIRMED_EVIDENCE_PHASE',lane:groups?'OPTIONAL':'ROOT',group:groups,
+   phase,status,elapsedMs:Math.max(0,io.now()-began),...detail});}catch(_){}
+ };
+ const recordTime=()=>{
+  const now=io.now();timings[step]=(timings[step]||0)+Math.max(0,now-stepStart);stepStart=now;
+  return {...timings};
+ };
+ const evidenceStep=name=>{
+  if(name===step)return;
+  recordTime();step=name;
+  if(!groups)report(step,'STARTED');
+ };
  const guarded={...backup};
  for(const name of ['read','create','createVerified','createVersionedEvidence','verifyEvidenceVersions','prepareExistingEvidence','findFinancialArchive']){
-  if(typeof backup[name]==='function')guarded[name]=(...args)=>{guard();return backup[name](...args);};
+  if(typeof backup[name]==='function')guarded[name]=(...args)=>{
+   if((name==='createVersionedEvidence'||name==='createVerified')&&String(args[0]).startsWith('portfolio-evidence-manifest-'))
+    evidenceStep('MANIFEST_WRITE');
+   guard();
+   if(name!=='verifyEvidenceVersions')return backup[name](...args);
+   const start=io.now(),ok=backup[name](...args);
+   peakVersionMs=Math.max(peakVersionMs,io.now()-start);
+   return ok;
+  };
  }
  const publishCheckpoint=(ref,preflight=false)=>{
   guard();io.assertStable();
@@ -1608,13 +1632,15 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
   ...io,versionRepairs,repairBudget,historyRecovery,beforeRootCopy,roots:activeCapture.roots,pendingMarketReceipts:activeCapture.pendingMarketReceipts??[],
   resolveMarketReceipt:activeCapture.resolveMarketReceipt,checkpointRef:checkpoint,admissionLimit:limit,runReuse,read,publishCheckpoint,versionVerificationCache,
   retirementFileCache,retirementVersionCache,attemptedReceipts,mayArchiveRetirement:()=>mayStart(120000),mayScanRetirement:()=>mayStart(90000),
-  mayVerifyPrior:()=>mayStart(limit===0?120000:60000),
+  // Reserve the observed cost of another version batch BEFORE spending
+  // the root tail. Deferred proofs stay indexed but count as unverified.
+  evidenceStep,mayVerifyPrior:()=>mayStart(limit===0?120000+(groups===0?peakVersionMs:0):60000),
   onVerified:(shas,durable)=>{
    for(const sha of newVerified)if(!durable.has(sha))newVerified.delete(sha);
    for(const sha of shas)newVerified.add(sha);
   },onAttempted:shas=>{for(const sha of shas)attemptedReceipts.add(sha);}
  });
- const run=limit=>{
+ const attempt=limit=>{
   while(true){
    replanRequest=null;const started=io.now();
    try{
@@ -1637,7 +1663,19 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
    }
   }
  };
- if(!mayStart(90000))throw Error(budgetError);
+ const run=limit=>{
+  const start=io.now();timings={};step='ADMISSION';stepStart=start;report(step,'STARTED');
+  try{
+   if(!groups&&!mayStart(90000))throw Error(budgetError);
+   const result=attempt(limit);
+   report('CHECKPOINT_PUBLISH','READBACK',{groupMs:io.now()-start,peakVersionMs,stageTotalsMs:recordTime()});
+   return result;
+  }catch(err){
+   const held=_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err);
+   report(step,'HELD',{groupMs:io.now()-start,stageTotalsMs:recordTime(),failureCode:held.failureCode,resumeReason:held.resumeReason||'REVIEW_REQUIRED'});
+   throw err;
+  }
+ };
  // Root-only first: even if later optional copies are interrupted, this
  // exact current financial archive has an independently verified checkpoint.
  last=run(0);const rootAudit=last.priorAudit;let root=last;groups++;sourceReuseTotal+=last.sourceReadsReused;externalReuseTotal+=last.reusedExternalObjects;
