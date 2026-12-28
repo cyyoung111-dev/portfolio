@@ -4608,3 +4608,73 @@ test('KB KOFIA refuses input digest mismatch and changed private readback',()=>{
  assert.equal(ctx._ownerCollectKofiaHanwhaDisclosure734_(f.req,f.prior,f.io,bad,f.now).reason,'KOFIA_NAV_DIGEST');
  assert.equal(f.writes.length,0);f.io.readPrivateRaw=()=>'';assert.throws(f.collect,/KOFIA_NAV_READBACK/);
 });
+
+function transferFixture734(){
+ const f=kbDisplay814(),c=vm.createContext({_parseKofiaHanwhaDisclosure734_:ctx._parseKofiaHanwhaDisclosure734_,
+  _readKofiaHanwhaDisclosureInbox734_:ctx._readKofiaHanwhaDisclosureInbox734_});
+ vm.runInContext(readFileSync(new URL('./confirmed-kb-disclosure-transfer734.gs.txt',import.meta.url),'utf8'),c);
+ const id='owner_private_exchange_734',req={...f.req,slot:'16:30',mailboxId:id};
+ // Independent dates, no 12/24 production price replay.
+ f.prior.inputs.nav.data.forEach((r,i)=>r[3]=101+i);
+ f.display.visibleRows=f.display.visibleRows.map((s,i)=>s.replace(/ [0-9,.]+ /,' '+(101+i)+' '));
+ let bytes=Buffer.from(JSON.stringify({schema:'KOFIA_PUBLIC_DISCLOSURE_MAILBOX_V1',receipts:[]}));
+ const state={v:1,writes:0,observations:0,id};
+ const io={mailboxId:()=>state.id,current:()=>true,conditionalUpdateVerified:true,lock:fn=>fn(),
+  observation:r=>{state.observations++;const text=JSON.stringify(f.display,null,1);
+   return {slot:r.slot,kind:f.display.captureType,targetDate:r.to,code:r.code,text,receiptSha:hash(text),completeRange:true};},
+  hash,hashBytes:hash,encodeText:t=>Buffer.from(t),decodeRaw:b=>b.toString('utf8'),now:()=>f.now,
+  metadata:()=>({id,name:'Portfolio734-KOFIA-AQ018-Inbox-v1.json',ownedByMe:true,isAppAuthorized:true,shared:false,
+   trashed:false,mimeType:'application/json',spaces:['drive'],size:String(bytes.length),sha256Checksum:hash(bytes),
+   version:String(state.v),etag:'"rev'+state.v+'"'}),
+  media:()=>bytes,replaceIfMatch:(file,tag,b)=>{
+   assert.equal(file,id);assert.equal(tag,'"rev'+state.v+'"');state.writes++;bytes=b;state.v++;return 200;
+  }};
+ const run=()=>c._transferKbObservedDisclosure734_(req,f.prior,io).outcome;
+ return {run,req,io,state,f,c};
+}
+test('AQ018 transfer preserves exact bytes, next observation deduplicates, 22:10 reads only',()=>{
+ const {run,req,io,state,f}=transferFixture734();
+ assert.equal(run(),'INBOX_VERIFIED');req.slot='19:30';assert.equal(run(),'ALREADY_VERIFIED');
+ req.slot='22:10';assert.equal(run(),'UNBOUND');
+ const saved=ctx._readKofiaHanwhaDisclosureInbox734_(state.id,req.to,io,'F00002');
+ assert.equal(saved.text,JSON.stringify(f.display,null,1));assert.equal(saved.sha,hash(saved.text));
+ assert.equal(state.observations,1);assert.equal(state.writes,1);
+ req.slot='19:30';req.expectedSha=hash('conflict');assert.equal(run(),'INBOX_CONFLICT');assert.equal(state.writes,1);
+});
+test('AQ018 transfer separates refusal, unpublished, temporary and unavailable observations',()=>{
+ for(const status of [401,403,429,503]){
+  const {io,run,state}=transferFixture734();io.observation=()=>({status});
+  assert.equal(run(),status<429?'ACCESS_DENIED':'TRANSIENT');assert.equal(state.writes,0);
+ }
+ const x=transferFixture734();x.f.display.visibleRows.splice(3,1);assert.equal(x.run(),'UNPUBLISHED');
+ x.io.observation=()=>null;assert.equal(x.run(),'OBSERVATION_UNAVAILABLE');assert.equal(x.state.writes,0);
+});
+test('AQ018 transfer fails closed on unverified CAS, ID, application ownership, anchor drift, race and conflicting update',()=>{
+ for(const [alter,reason] of [
+  [x=>x.io.conditionalUpdateVerified=false,'CAS_UNAVAILABLE'],
+  [x=>x.state.id='another_mailbox_id','FENCE_CHANGED'],
+  [x=>{const m=x.io.metadata;x.io.metadata=()=>({...m(),isAppAuthorized:false});},'INBOX_CONFLICT'],
+  [x=>x.f.prior.inputs.nav.data[1][3]++,'EVIDENCE_INVALID'],
+  [x=>x.io.lock=fn=>{x.state.v++;return fn();},'INBOX_CONFLICT'],
+  [x=>x.io.replaceIfMatch=()=>412,'INBOX_CONFLICT'],
+  [x=>x.io.replaceIfMatch=()=>403,'ACCESS_DENIED'],
+  [x=>x.io.replaceIfMatch=()=>200,'WRITE_UNCERTAIN']
+ ]){const x=transferFixture734();alter(x);assert.equal(x.run(),reason);assert.equal(x.state.writes,0);}
+});
+test('AQ018 transfer reads back lost acknowledgement next slot without rewriting',()=>{
+ const x=transferFixture734(),send=x.io.replaceIfMatch;
+ x.io.replaceIfMatch=(...args)=>{send(...args);throw Error('lost');};
+ assert.equal(x.run(),'WRITE_UNCERTAIN');x.req.slot='19:30';
+ assert.equal(x.run(),'ALREADY_VERIFIED');assert.equal(x.state.writes,1);
+});
+test('AQ018 transfer host unbound stays offline, registered file only and stale context cannot send',()=>{
+ const {c,req,io,f,state}=transferFixture734(),cfg={epoch:'e',projectId:'p'},env={projectId:()=>cfg.projectId};
+ assert.equal(c._deliverKbObservationGas734_(env,cfg,null).outcome,'UNBOUND');
+ c._kbDisclosureTransferDrive734_=()=>io;
+ const host={readApprovedObservation:()=>({request:req,prior:f.prior}),readCapturedReceipt:()=>io.observation(req),
+  current:()=>false,hasVerifiedConditionalUpdate:()=>true};
+ assert.equal(c._deliverKbObservationGas734_(env,cfg,host).outcome,'FENCE_CHANGED');
+ assert.equal(state.writes,0);host.current=()=>true;
+ assert.equal(c._deliverKbObservationGas734_(env,cfg,host).outcome,'INBOX_VERIFIED');
+ assert.equal(state.writes,1);
+});
