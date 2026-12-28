@@ -731,14 +731,45 @@ function _writeConfirmedPortableEvidencePlan734_(cfg,archiveSha,head,backup,io,p
  const refs=[];
  for(let i=0;i<objects.length;i+=8){
   const group=objects.slice(i,i+8),names=group.map(o=>'portfolio-evidence-object-'+cfg.epoch+'-'+o.ref.sha+'.json');
+  // Treat only SHA-bound journal entries as candidate cache hints. They
+  // cannot establish durable receipt coverage. The exact original bytes are
+  // already independently hashed by the planner; verify current external
+  // file identity/version before reuse, or fall back to exact byte readback.
+  if(reuse&&io.workProgress&&typeof backup.verifyEvidenceVersions==='function'){
+   const wanted=names.filter(n=>!reuse.has(n));
+   if(wanted.length){
+    const seen=new Set(),hints=io.workProgress.read(wanted).filter(f=>wanted.includes(f?.ref?.name)&&
+     typeof f.ref.id==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(f.ref.id)&&typeof f.version==='string'&&
+     /^\d{1,32}$/.test(f.version)&&!seen.has(f.ref.name)&&seen.add(f.ref.name));
+    if(hints.length){
+     if(backup.verifyEvidenceVersions(hints)===true){
+      for(const f of hints)reuse.set(f.ref.name,f);
+      io.workProgress.report?.('REVALIDATED',hints.length);
+     }else io.workProgress.report?.('REJECTED',hints.length);
+    }
+   }
+  }
   // Optional, bounded positive lookup only. Actual readback is still required
   // for each existing object; misses use the normal exact create guard.
   const uncached=names.filter(n=>!reuse?.has(n));
   if(uncached.length&&typeof backup.prepareExistingEvidence==='function')backup.prepareExistingEvidence(uncached);
+  const fresh=[];
   for(let j=0;j<group.length;j++){
-   const o=group[j],archived=write(names[j],o.text,true);
+   const o=group[j],old=reuse?.has(names[j]),archived=write(names[j],o.text,true);
    refs.push({original:o.ref,kind:o.kind,archived,
     ...(o.previousDividendSnapshot?{previousDividendSnapshot:true}:{})});
+   if(!old&&reuse?.has(names[j])){
+    const f=reuse.get(names[j]);
+    if(typeof f.version==='string'&&/^\d{1,32}$/.test(f.version))fresh.push(f);
+   }
+   // Two-object micro-checkpoints bound lost work to at most one
+   // acknowledged object. Marker publication remains distinct from full set
+   // publication, and never happens on uncertain external read/write.
+   if(io.workProgress&&fresh.length&&(fresh.length>=2||j===group.length-1)){
+    if(io.workProgress.remember(fresh)===true)io.workProgress.report?.('RECORDED',fresh.length);
+    else io.workProgress.report?.('DEFERRED',fresh.length);
+    fresh.length=0;
+   }
   }
  }
  io.assertStable();
@@ -1565,6 +1596,28 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  // Per-invocation timings only. Never serialize names, IDs, provider data or raw errors.
  const began=io.now();
  let peakVersionMs=0,step='',stepStart=began,timings={};
+ // Object-level progress remains separate from inventory/durable counts.
+ const workAudit={revalidated:0,rejected:0,recorded:0,deferred:0,readHeld:0,writeHeld:0,writeUncertain:0};
+ let advisoryHeld=false;
+ const workProgress=()=>activeCapture.workProgress?{
+  read:names=>{
+   if(advisoryHeld)return [];
+   try{return activeCapture.workProgress.read(names);}catch(_){advisoryHeld=true;workAudit.readHeld++;return [];}
+  },
+  remember:items=>{
+   if(advisoryHeld||!mayStart(10000))return false;
+   try{return activeCapture.workProgress.remember(items);}
+   catch(err){
+    // An advisory property write may have landed despite an error. Never
+    // issue another advisory write in this invocation. The independently
+    // verified final set remains eligible under its unchanged full CAS.
+    advisoryHeld=true;
+    workAudit[err?.message==='CONFIRMED_EVIDENCE_PROGRESS_WRITE_UNCERTAIN'?'writeUncertain':'writeHeld']++;
+    return false;
+   }
+  },
+  report:(status,count)=>{const key=status.toLowerCase();if(Object.prototype.hasOwnProperty.call(workAudit,key))workAudit[key]+=count;}
+ }:null;
  const report=(phase,status,detail={})=>{
   try{io.evidenceTrace?.({kind:'CONFIRMED_EVIDENCE_PHASE',lane:groups?'OPTIONAL':'ROOT',group:groups,
    phase,status,elapsedMs:Math.max(0,io.now()-began),...detail});}catch(_){}
@@ -1601,7 +1654,8 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
   const normalized=xs=>Array.isArray(xs)?xs.map(x=>_confirmedInputCanonical_(x)).sort():null;
   const validateFresh=candidate=>{
    if(!candidate||!Array.isArray(candidate.roots)||!candidate.roots.length||!Array.isArray(candidate.pendingMarketReceipts??[])||
-      !same(candidate.checkpointRef??null,checkpoint)||typeof candidate.publishCheckpoint!=='function')
+      !same(candidate.checkpointRef??null,checkpoint)||!same(candidate.backupStorePolicySha??null,activeCapture.backupStorePolicySha??null)||
+      typeof candidate.publishCheckpoint!=='function')
     throw Error('CONFIRMED_EVIDENCE_CHECKPOINT_DRIFT');
   };
   const requestReplan=(candidate,reason)=>{
@@ -1634,7 +1688,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
   retirementFileCache,retirementVersionCache,attemptedReceipts,mayArchiveRetirement:()=>mayStart(120000),mayScanRetirement:()=>mayStart(90000),
   // Reserve the observed cost of another version batch BEFORE spending
   // the root tail. Deferred proofs stay indexed but count as unverified.
-  evidenceStep,mayVerifyPrior:()=>mayStart(limit===0?120000+(groups===0?peakVersionMs:0):60000),
+  evidenceStep,workProgress:workProgress(),mayVerifyPrior:()=>mayStart(limit===0?120000+(groups===0?peakVersionMs:0):60000),
   onVerified:(shas,durable)=>{
    for(const sha of newVerified)if(!durable.has(sha))newVerified.delete(sha);
    for(const sha of shas)newVerified.add(sha);
@@ -1672,7 +1726,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
    return result;
   }catch(err){
    const held=_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err);
-   report(step,'HELD',{groupMs:io.now()-start,stageTotalsMs:recordTime(),failureCode:held.failureCode,resumeReason:held.resumeReason||'REVIEW_REQUIRED'});
+   report(step,'HELD',{groupMs:io.now()-start,stageTotalsMs:recordTime(),workInProgress:{...workAudit},failureCode:held.failureCode,resumeReason:held.resumeReason||'REVIEW_REQUIRED'});
    throw err;
   }
  };
@@ -1725,7 +1779,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  const elapsed=Math.max(0,io.now()-supplementStart);
  const rawProgress=last.unbackedReceipts===0?'INVENTORY_COVERED':newVerified.size?'ADVANCING':
   failureCode?'HELD':groups===1?'NOT_SAMPLED':last.revalidationDue>0?'REVALIDATING':'NO_NEW_DURABLE';
- return {rawProgress,supplementElapsedMs:elapsed,
+ return {rawProgress,workInProgress:{...workAudit},supplementElapsedMs:elapsed,
   verifiedPerMinute:elapsed>0&&groups>1?Math.round(6000000*newVerified.size/elapsed)/100:null,
   ...last,kind:pending(last)||failureCode||deferredByBudget?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':last.kind,
   checkpointedGroups:groups,rootCheckpointSha:root.setSha,rootObjects:root.rootObjects,rootPartitions:root.rootPartitions,rootCapacityRemaining:root.rootCapacityRemaining,rootMissingSources:root.unverifiedSources??0,rootCapacityRisk:root.rootCapacityRemaining<=16,

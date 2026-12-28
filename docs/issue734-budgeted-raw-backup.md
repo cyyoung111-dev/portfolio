@@ -64,3 +64,55 @@ the cycle and budgeted cycle:
 - Existing #1701 installation, #1700 not installed, eight operating triggers,
   financial/source/RAW/backup originals and 12/17 historical archive protected.
   New candidate installation only after separate approval; no manual RAW or Writer.
+
+## 2026-12-29 KST — process boundary / object work journal candidate (not installed)
+
+Issue #734 [read-only process review](https://github.com/cyyoung111-dev/portfolio/issues/734#issuecomment-8165073697).
+The 620f195 root reserve/phase timing candidate is retained. The unresolved
+structural case is interruption before the first root manifest/set pointer:
+the next run reopens the same expensive, already byte-verified external objects.
+Repeated identical synthetic slow I/O (215 s hard deadline, 45 s per external
+object byte-read/create, 3 s for exact version verification) leaves the previous
+code path with no new pointer after two identical wakes, despite immutable
+objects existing in the external store. This is not measured production timing.
+
+- A work-only journal persists exact external object SHA, ID and version after
+  acknowledged byte readback, in groups of two. Existing owner UserLock, exact
+  control reference, backup policy SHA/expiry, epoch, and bounded SHA-verified
+  property shards (16 × 16 entries, 8,000 ASCII chars per shard) are required.
+  No additional financial Writer, provider call, trigger, RAW source write, or
+  deletion. These are new **advisory metadata properties**, not final backup.
+- On a later capture, only exact currently planned source SHA and exact fresh
+  external file/version verification qualify for reuse. Corrupt marker,
+  missing/ambiguous file or changed version falls back to exact byte readback.
+  Metadata is never interpreted as receipt coverage; existing complete
+  manifest/set restore, stable source/head, current control/backup policy,
+  inventory/roots and prior pointer CAS still decide durable completion.
+  A changed backup policy cannot publish a set opened in the preceding scope.
+- Advisory write uncertainty disables advisory writes for that invocation;
+  independently restored final sets can still follow their original full CAS.
+  This prevents an advisory quota/lock failure from indefinitely blocking an
+  otherwise successful backup. Work-in-progress counters are separate from
+  inventory/durable/unbacked. Stale entries are advisory and bounded; their
+  eviction cannot delete any external object, manifest or final checkpoint.
+- Under the same synthetic slow timing after enabling the journal, the root
+  independently restores and publishes once at the third capture; 8 objects
+  revalidated; one or more interrupted object groups are still uncommitted.
+  Version drift, marker digest damage, approval/clock drift, expiry, quota and
+  uncertain acknowledgement are separately exercised. Actual operational
+  property quota/headroom, latency, policy and simultaneous renewals remain
+  unknown. If metadata version listing itself is persistently slow or graph
+  capture exceeds its budget, no convergence guarantee can yet be made.
+- Read-only scheduled joint inspection now exposes per-date exact-source
+  lanes and existing STARTED/PERSISTED/VERIFIED_READBACK journal stage with
+  explicit next readback/hold action. Preview calculation and historical
+  journal do not imply fresh storage, device or independent backup proof.
+  Source collection/early inbox sidecar and ordered financial publication
+  logic from 79f1849 are unchanged. No retry limit, admission, policy or
+  consumer authorization is widened. Uncertain journal remains read-only.
+- Candidate only: no operation installation, policy rebind, full merge,
+  deployment, manual financial/RAW execution or financial data change.
+  A separate approval must cover exact mixed-source dependency review and
+  new advisory property scope; rollback restores changed original functions
+  without deleting any existing or newly copied evidence. Inspect property
+  quota and actual owner approval expiry before any application.

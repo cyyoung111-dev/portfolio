@@ -198,6 +198,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   const checkpointRef=before===null?null:JSON.parse(before);
   const normalize=xs=>xs.map(x=>_confirmedInputCanonical_(x)).sort();
   const capturedRoots=normalize(roots),capturedInventory=normalize(pendingMarketReceipts);
+  let evidencePolicyExpiresAt=null;
   const publishCheckpoint=(ref,hooks)=>lease(()=>{
    // Never replan or retry a competing or uncertain pointer write.
    if((prop(checkpointKey)??null)!==before)fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
@@ -215,15 +216,87 @@ function _makeConfirmedInstalledOwnerPorts_(env){
      rootChanged?'ROOTS':inventoryChanged?'INVENTORY':'CONTROL');
     fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
    }
-   if(snapshot.validUntil<=now())throw Error('CONFIRMED_BACKUP_PAUSED');
+   if(snapshot.validUntil<=now()||evidencePolicyExpiresAt!==null&&evidencePolicyExpiresAt<=now())throw Error('CONFIRMED_BACKUP_PAUSED');
    if((prop(checkpointKey)??null)!==before)fail('BACKUP_EVIDENCE_CHECKPOINT_DRIFT');
    const text=_confirmedInputCanonical_(ref);env.set(checkpointKey,text);
    if(prop(checkpointKey)!==text)fail('BACKUP_EVIDENCE_CHECKPOINT_READBACK');
   });
+  // A bounded, advisory work journal for byte-verified immutable objects.
+  // This is NOT a manifest, inventory witness, or financial checkpoint. Its
+  // entries can accelerate the next scheduled copy only after fresh exact
+  // external version verification and matching source SHA. Scope by the
+  // verified backup policy, never reuse across stores/epochs. No new Writer,
+  // timer, or financial source update.
+  const policySha=c.backupPolicyRef?.sha;
+  let workProgress=null;
+  if(hex(policySha)&&c.mode==='CONFIRMED'&&c.routeActive&&c.writesOpen){
+   const policy=record(c.backupPolicyRef,'backup-policy');
+   if(policy.ownerReviewed===true&&policy.approved===true&&policy.fenceReceiptSha===c.fenceReceiptSha&&
+      policy.store==='OWNER_PRIVATE_DRIVE_FILE'&&id(policy.folderId)&&Number.isSafeInteger(policy.expiresAt)&&policy.expiresAt>now()&&
+      policy.retention==='KEEP_ALL_UNTIL_OWNER_REVIEW'&&policy.seed?.epoch===cfg.epoch&&policy.seed?.revision===1){
+    evidencePolicyExpiresAt=policy.expiresAt;
+    const objectStem='portfolio-evidence-object-'+cfg.epoch+'-',canonical=_confirmedInputCanonical_;
+    const shaOf=name=>typeof name==='string'&&name.startsWith(objectStem)&&name.endsWith('.json')&&hex(name.slice(objectStem.length,-5))?name.slice(objectStem.length,-5):null;
+    const shardKey=shard=>prefix+'backup_evidence_work_v1_'+shard;
+    // Fixed 16 shards x 16 entries. All ASCII, each well under the 9 KB
+    // property size bound; old entries can be evicted (only an optimization).
+    const readShard=shard=>{
+     const raw=prop(shardKey(shard));if(typeof raw!=='string'||raw.length>8000)return [];
+     try{
+      const a=JSON.parse(raw),p=a?.payload;
+      if(!p||p.schema!=='portfolio-evidence-work-v1'||p.epoch!==cfg.epoch||p.policySha!==policySha||
+         p.shard!==shard||!hex(a.sha)||hash(canonical(p))!==a.sha||!Array.isArray(p.entries)||p.entries.length>16)return [];
+      const names=new Set();
+      for(const e of p.entries){
+       if(!Array.isArray(e)||e.length!==3||!hex(e[0])||e[0][0]!==shard||!id(e[1])||
+          typeof e[2]!=='string'||!/^\d{1,32}$/.test(e[2])||names.has(e[0]))return [];
+       names.add(e[0]);
+      }
+      return p.entries;
+     }catch(_){return [];}
+    };
+    workProgress={
+     read(names){
+      const shards=new Map(),out=[];
+      for(const name of names){
+       const sha=shaOf(name);if(!sha)continue;
+       const shard=sha[0];if(!shards.has(shard))shards.set(shard,readShard(shard));
+       const e=shards.get(shard).find(x=>x[0]===sha);
+       if(e)out.push({ref:{id:e[1],name},version:e[2]});
+      }
+      return out;
+     },
+     remember(items){return lease(()=>{
+      // A renewal can race the optional copy. Do not write even advisory
+      // metadata under a changed or expired approval. Final checkpoint
+      // publication still performs its own fresh full control/graph CAS.
+      if(controlChanged()||now()>=Math.min(initial.validUntil,policy.expiresAt))return false;
+      const shards=new Map();
+      for(const f of items){
+       const sha=shaOf(f?.ref?.name);
+       if(!sha||!id(f.ref.id)||typeof f.version!=='string'||!/^\d{1,32}$/.test(f.version))continue;
+       const shard=sha[0];if(!shards.has(shard))shards.set(shard,[]);
+       shards.get(shard).push([sha,f.ref.id,f.version]);
+      }
+      for(const [shard,entries] of shards){
+       if(controlChanged()||now()>=Math.min(initial.validUntil,policy.expiresAt))return false;
+       const next=[...new Map([...entries,...readShard(shard).filter(e=>!entries.some(x=>x[0]===e[0]))].map(e=>[e[0],e])).values()].slice(0,16);
+       const payload={schema:'portfolio-evidence-work-v1',epoch:cfg.epoch,policySha,shard,entries:next};
+       const text=canonical({payload,sha:hash(canonical(payload))}),key=shardKey(shard);
+       if(text.length>8000)fail('BACKUP_EVIDENCE_PROGRESS_BOUND');
+       if(prop(key)===text)continue;
+       try{env.set(key,text);if(prop(key)!==text)throw Error('READBACK');}
+       catch(_){throw Error('CONFIRMED_EVIDENCE_PROGRESS_WRITE_UNCERTAIN');}
+      }
+      return true;
+     });}
+    };
+   }else throw Error('CONFIRMED_BACKUP_PAUSED');
+  }
   const resolveMarketReceipt=_confirmedBackupMarketReceiptResolver734_(pendingMarketReceipts,
    jobSha=>readProp('market_source_'+jobSha),receiptSha=>typeof env.findBackupEvidence==='function'
     ?env.findBackupEvidence('market-source-result',receiptSha,cfg.epoch):null);
-  return {roots,pendingMarketReceipts,checkpointRef,publishCheckpoint,controlChanged,hash,hashBase64:env.hashBase64,
+  return {roots,pendingMarketReceipts,checkpointRef,publishCheckpoint,controlChanged,backupStorePolicySha:hex(policySha)?policySha:null,workProgress,hash,hashBase64:env.hashBase64,
    read:ref=>env.readAppData(ref),resolveMarketReceipt};
  }
  function verifyOwnerApproval(ref,binding,digest){

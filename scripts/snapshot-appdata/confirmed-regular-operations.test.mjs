@@ -1118,7 +1118,7 @@ test('all 24 queued rolling policy graphs remain independently restorable alongs
 
 // Exercise the real owner adapter closure; a mock publishCheckpoint concealed
 // the undefined canonical identifier until the verified external set was written.
-function actualCheckpointFixture734(){
+function actualCheckpointFixture734(withWork=false){
  const f=cycleFixture(),properties=new Map(),records=new Map(),writes=[];
  const configured={...f.cfg,projectId:'fixture-project-734',cloudAppId:'fixture-cloud-734',
   identity:'fixture-cloud-734',release:f.cfg.packageSha,credentialSha:hash('credential'),legacyCredentialSha:hash('legacy'),
@@ -1134,17 +1134,25 @@ function actualCheckpointFixture734(){
  const control={mode:'CONFIRMED',ownerReviewed:true,expiresAt:1000000,writesOpen:true,routeActive:true,
   exclusionReceiptSha:exclusion.sha,fenceReceiptSha:fence.sha,exclusionRef:exclusion,fenceRef:fence,
   publicationRef:f.io.roots[1]};
+ if(withWork){
+  control.publicationRef=f.io.roots[1];
+  control.scheduleApprovalRef=f.put('schedule-approval',{plan:[1]});
+  control.backupPolicyRef=put('backup-policy',{ownerReviewed:true,approved:true,fenceReceiptSha:fence.sha,store:'OWNER_PRIVATE_DRIVE_FILE',
+   folderId:'fixture-private-folder',expiresAt:1000000,retention:'KEEP_ALL_UNTIL_OWNER_REVIEW',seed:{epoch:configured.epoch,revision:1}});
+  for(const [i,key] of ['dividend_history_ref','unattended_policy_ref','joint_cash_policy_ref','rolling_domestic_policy_ref','rolling_domestic_calendar_ref','rolling_domestic_staged_plan_ref'].entries())
+   properties.set(prefix+key,JSON.stringify(f.put('dividend-history',{rows:[[i+20]]})));
+ }
  const setControl=c=>properties.set(prefix+'control_ref',JSON.stringify(put('control',c)));
  setControl(control);properties.set('confirmed_install_config_v1',JSON.stringify(configured));
- let suppressReadback=false;
- const env={get:k=>properties.get(k)??null,set(k,v){writes.push(k);if(!suppressReadback)properties.set(k,v);},
-  now:()=>0,hash,hashBase64:f.io.hashBase64,projectId:()=>configured.projectId,readAppData:r=>records.get(r.id)??f.io.read(r),
+ let suppressReadback=false,failAdvisory=false,clock=0;
+ const env={get:k=>properties.get(k)??null,set(k,v){writes.push(k);if(failAdvisory&&k.includes("backup_evidence_work_v1_"))throw Error("SYNTHETIC_PROPERTY_LIMIT");if(!suppressReadback)properties.set(k,v);},
+  now:()=>clock,hash,hashBase64:f.io.hashBase64,projectId:()=>configured.projectId,readAppData:r=>records.get(r.id)??f.io.read(r),
   withUserLock:fn=>fn(),listBackupCollectionReceipts:()=>f.io.pendingMarketReceipts??[]};
  const tc=vm.createContext({});
  vm.runInContext(['confirmed-input-manifest','confirmed-regular-operations','confirmed-portable-backup','confirmed-installed-owner-ports']
   .map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),tc);
  const owner=tc._makeConfirmedInstalledOwnerPorts_(env).ownerIo,capture=()=>owner.withVerifiedReadFence(()=>owner.readBackupEvidenceCapture());
- return {f,tc,capture,properties,writes,key,control,setControl,failReadback:()=>{suppressReadback=true;}};
+ return {f,tc,capture,properties,writes,key,control,setControl,policy:expiresAt=>put('backup-policy',{ownerReviewed:true,approved:true,fenceReceiptSha:fence.sha,store:'OWNER_PRIVATE_DRIVE_FILE',folderId:'fixture-private-folder',expiresAt,retention:'KEEP_ALL_UNTIL_OWNER_REVIEW',seed:{epoch:configured.epoch,revision:1}}),advance:n=>{clock=n;},failAdvisory:()=>{failAdvisory=true;},failReadback:()=>{suppressReadback=true;}};
 }
 test('real owner checkpoint adapter serializes canonical ref, updates exactly once and rejects drift or failed readback',()=>{
  const f=actualCheckpointFixture734(),ref=n=>({id:'fixture-checkpoint-'+n,name:'portfolio-evidence-set-'+f.f.cfg.epoch+'-'+hash(n)+'.json',sha:hash(n)});
@@ -1827,4 +1835,104 @@ test('rootBoundary734 renewal after object with insufficient recapture time and 
  assert.equal(b.creates,0);assert.equal(b.largeReads,1);
  f.versioned.createVerified=create;
  const c=scheduledBoundary734(x,false);assert.equal(c.r.unbackedReceipts,0);assert.equal(c.r.durablyArchivedReceipts,4);
+});
+
+// Same bounded slow store every scheduled invocation; no faster second-run
+// assumption. The actual private owner adapter persists only object progress.
+test('workProgress734 repeated slow root copy converges without treating partial objects as final coverage',()=>{
+ const a=actualCheckpointFixture734(true),f=a.f,head={source:{sourceGeneration:6,manifestSha:hash('source')}};
+ const base=f.versioned;let time=0,attempts=0,objectCreates=0,byteReads=0,versionChecks=0;
+ const store={...base,createVerified(name,text){
+  if(name.startsWith('portfolio-evidence-object-')){time+=45000;byteReads++;if(!f.outside.has(name))objectCreates++;}
+  else time+=10000;
+  return base.createVerified(name,text);
+ },verifyEvidenceVersions(items,...rest){time+=3000;versionChecks++;return base.verifyEvidenceVersions(items,...rest);}};
+ const run=(noJournal=false)=>{time=0;attempts++;return a.tc._runConfirmedPortableEvidenceBudgetedCycle734_(f.cfg,hash('same-finance'),head,store,{
+  ...a.capture(),...(noJournal?{workProgress:null}:{}),now:()=>time,startedAt:0,deadline:215000,assertStable:f.io.assertStable,recapture:a.capture});};
+ const stalled=()=>run(true);assert.throws(stalled,/BUDGET_DEFERRED/);const baselineReads=byteReads;assert.throws(stalled,/BUDGET_DEFERRED/);assert.equal(byteReads,2*baselineReads);assert.equal(a.properties.has(a.key),false);
+ attempts=0;byteReads=0;objectCreates=0;
+ assert.throws(run,/CONFIRMED_EVIDENCE_BUDGET_DEFERRED/);
+ assert.equal(a.properties.has(a.key),false,'partial object journal is not final pointer');
+ const hints=()=>[...a.properties.entries()].filter(([k])=>k.includes('backup_evidence_work_v1_')).flatMap(([,v])=>JSON.parse(v).payload.entries);
+ const first=hints().length;assert.ok(first>=2&&first<8);
+ const readBefore=byteReads;
+ let result;for(let i=0;i<6&&!result;i++){try{result=run();}catch(e){assert.match(e.message,/CONFIRMED_EVIDENCE_BUDGET_DEFERRED/);}}
+ assert.ok(result,'identical slow budget must eventually finish');
+ assert.equal(result.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(result.automaticResumeRequired,false);
+ assert.ok(result.workInProgress.revalidated>0);assert.ok(a.properties.has(a.key));
+ assert.equal(a.writes.filter(k=>k===a.key).length,1);
+ const set=JSON.parse(f.store.read(JSON.parse(a.properties.get(a.key))).text);
+ assert.equal(a.tc._openConfirmedPortableEvidenceSet734_(f.cfg,set,store,{...f.io,read(){throw Error('LIVE_READ_FORBIDDEN');}}).complete,true);
+ console.log('RAW_WORK_IN_PROGRESS734',JSON.stringify({first,attempts,objectCreates,initialByteReads:readBefore,totalByteReads:byteReads,versionChecks,audit:result.workInProgress,rootObjects:result.rootObjects}));
+});
+test('workProgress734 rejects corrupt hints and exact version drift and retains independent final restore',()=>{
+ const a=actualCheckpointFixture734(true),f=a.f,head={source:{sourceGeneration:6,manifestSha:hash('source')}};
+ const base=f.versioned;let time=0,readbacks=0;
+ const slow={...base,createVerified(name,text){if(name.startsWith('portfolio-evidence-object-'))time+=50000;return base.createVerified(name,text);}};
+ assert.throws(()=>a.tc._runConfirmedPortableEvidenceBudgetedCycle734_(f.cfg,hash('f'),head,slow,{
+  ...a.capture(),now:()=>time,startedAt:0,deadline:220000,assertStable:f.io.assertStable,recapture:a.capture}),/BUDGET_DEFERRED/);
+ const hints=[...a.properties.entries()].filter(([k])=>k.includes('backup_evidence_work_v1_'));
+ assert.ok(hints.length>=2);
+ const [badKey,badValue]=hints[0],bad=JSON.parse(badValue),badName='portfolio-evidence-object-'+f.cfg.epoch+'-'+bad.payload.entries[0][0]+'.json';
+ bad.payload.entries[0][2]='999';a.properties.set(badKey,JSON.stringify(bad)); // SHA mismatch
+ assert.deepEqual(clone(a.capture().workProgress.read([badName])),[]);
+ const drift=JSON.parse(hints[1][1]).payload.entries[0],driftName='portfolio-evidence-object-'+f.cfg.epoch+'-'+drift[0]+'.json';
+ f.versions.set(drift[1],'2');
+ const checked={...base,createVerified(name,text){if(name===driftName||name===badName)readbacks++;return base.createVerified(name,text);}};
+ const result=a.tc._runConfirmedPortableEvidenceBudgetedCycle734_(f.cfg,hash('f'),head,checked,{
+  ...a.capture(),now:()=>0,startedAt:0,deadline:330000,assertStable:f.io.assertStable,recapture:a.capture});
+ assert.equal(result.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');assert.equal(readbacks,2);
+ assert.ok(result.workInProgress.rejected>=1);
+});
+test('workProgress734 changed control and expired policy prohibit advisory writes; uncertain writes are not retried',()=>{
+ const a=actualCheckpointFixture734(true),f=a.f,cap=a.capture(),name='portfolio-evidence-object-'+f.cfg.epoch+'-'+f.raw.sha+'.json',
+  pair=f.versioned.createVerified(name,f.io.read(f.raw).text),items=[{ref:pair.ref,version:pair.stored.version}];
+ a.setControl({...a.control,expiresAt:999999});
+ assert.equal(cap.workProgress.remember(items),false);assert.equal(a.writes.length,0);
+ const fresh=a.capture();a.advance(1000000);
+ assert.equal(fresh.workProgress.remember(items),false);assert.equal(a.writes.length,0);
+ const b=actualCheckpointFixture734(true),before=b.capture();b.failReadback();
+ assert.throws(()=>before.workProgress.remember(items),/CONFIRMED_EVIDENCE_PROGRESS_WRITE_UNCERTAIN/);
+ assert.equal(b.writes.length,1);assert.equal(b.properties.has(b.key),false);
+});
+test('processStatus734 separates source, approval, uncertain publication, and historical readback',()=>{
+ const date='2026-12-24',ref={sha:hash('a')},source={manifestSha:hash('m'),sourceGeneration:2},
+  journal={state:'STARTED',intent:{date,expectedSource:source,nextSource:{manifestSha:hash('n'),sourceGeneration:3},
+   policySha:hash('p'),reviewSha:hash('r'),evidenceSha:hash('e'),controlSha:hash('c'),impacts:[{date,rowsSha:hash('rows')}]}};
+ const p=ctx._jointScheduledProcessStatus734_(date,{domestic:[{kind:'closingPrices',ref,receiptRef:ref,replayRef:ref,rowsSha:hash('row')}],
+  missing:[{kind:'F00001',reason:'NO_PUBLISHED_ROWS'},{kind:'F00002',reason:'RAW_REPLAY_MISSING'}]},null);
+ assert.equal(p.sourceStages[0].status,'EXACT_EVIDENCE_VERIFIED');assert.equal(p.sourceStages[1].status,'WAITING_SOURCE');assert.equal(p.sourceStages[2].status,'RECEIPT_ONLY_NOT_REPLAY_VERIFIED');
+ assert.equal(p.nextAction,'READ_EXACT_SOURCE_EVIDENCE');assert.equal(p.publicationAuthorized,false);
+ assert.equal(ctx._jointScheduledProcessStatus734_(date,null,journal).nextAction,'READ_COMMIT_BEFORE_ANY_RETRY');
+ assert.equal(ctx._jointScheduledProcessStatus734_(date,null,{...journal,state:'PERSISTED',publicationSha:hash('pub')}).nextAction,'VERIFY_COMMIT_AND_EVALUATION');
+ const done=ctx._jointScheduledProcessStatus734_(date,null,{...journal,state:'VERIFIED_READBACK',publicationSha:hash('pub')});
+ assert.equal(done.storage,'HISTORICAL_VERIFIED_JOURNAL');assert.equal(done.display,'NOT_INSPECTED');assert.equal(done.rawBackup,'NOT_INSPECTED');
+ assert.equal(ctx._jointScheduledProcessStatus734_(date,null,{...journal,state:'VERIFIED_READBACK'}).nextAction,'HOLD_INVALID_JOURNAL');
+});
+
+test('workProgress734 advisory quota/uncertain acknowledgement disables advisory retry but never substitutes final checkpoint proof',()=>{
+ const a=actualCheckpointFixture734(true),f=a.f,head={source:{sourceGeneration:6,manifestSha:hash('source')}};
+ a.failAdvisory();
+ const result=a.tc._runConfirmedPortableEvidenceBudgetedCycle734_(f.cfg,hash('f'),head,f.versioned,{
+  ...a.capture(),now:()=>0,startedAt:0,deadline:330000,assertStable:f.io.assertStable,recapture:a.capture});
+ assert.equal(result.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ assert.equal(result.workInProgress.writeUncertain,1);assert.equal(result.workInProgress.recorded,0);
+ assert.equal(a.writes.filter(k=>k.includes('backup_evidence_work_v1_')).length,1);
+ assert.equal(a.writes.filter(k=>k===a.key).length,1);
+ const set=JSON.parse(f.store.read(JSON.parse(a.properties.get(a.key))).text);
+ assert.equal(a.tc._openConfirmedPortableEvidenceSet734_(f.cfg,set,f.versioned,{...f.io,read(){throw Error('LIVE_READ_FORBIDDEN');}}).complete,true);
+});
+
+test('workProgress734 backup policy drift cannot publish a set captured in the prior store scope',()=>{
+ const a=actualCheckpointFixture734(true),f=a.f,head={source:{sourceGeneration:6,manifestSha:hash('source')}};
+ let switched=false;
+ assert.throws(()=>a.tc._runConfirmedPortableEvidenceBudgetedCycle734_(f.cfg,hash('f'),head,f.versioned,{
+  ...a.capture(),now:()=>0,startedAt:0,deadline:330000,assertStable:f.io.assertStable,
+  recapture:()=>{if(!switched){switched=true;a.setControl({...a.control,backupPolicyRef:a.policy(999999)});}return a.capture();}
+ }),/CONFIRMED_EVIDENCE_CHECKPOINT_DRIFT/);
+ assert.equal(a.writes.filter(k=>k===a.key).length,0);
+ const b=actualCheckpointFixture734(true);b.setControl({...b.control,backupPolicyRef:b.policy(500)});
+ const cap=b.capture();b.advance(600);
+ assert.throws(()=>cap.publishCheckpoint({id:'fixture-final-set',name:'fixture',sha:hash('f')}),/CONFIRMED_BACKUP_PAUSED/);
+ assert.equal(b.writes.filter(k=>k===b.key).length,0);
 });
