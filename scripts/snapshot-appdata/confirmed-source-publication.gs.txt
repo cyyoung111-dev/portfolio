@@ -844,7 +844,8 @@ function _scheduledMarketJobs734_(plan,handler,today,inboxOnly=false){
   if(!plan.rollingApproval||(!hourly&&handler!=='runDailyPortfolioClose1900'))return [];
   return plan.jobs.map(j=>_effectiveRollingNavJob734_(j,today)).filter(j=>j&&j.kind==='NAV'&&
    j.handler==='runPortfolioMorningKrxBackfill0845'&&j.runDayStatus==='OPEN'&&j.navObservationThrough&&
-   j.from===j.to&&j.to>='2026-12-19'&&j.to<today&&j.providerOpenDates?.includes(today)&&
+   j.from===j.to&&j.to>='2026-12-19'&&Array.isArray(j.providerOpenDates)&&j.providerOpenDates.includes(today)&&
+   (j.to<today||(j.to===today&&j.sameDayObservation===true&&j.navRetryOnCloseBackfill===true&&j.navObservationThrough>today))&&
    Array.isArray(j.earlyInboxRoutes)&&j.earlyInboxRoutes.includes(handler)&&(!hourly||j.navRetryOnHourly===true));
  }
  // Hourly recovery is source-only and opt-in per exact supplier/date in
@@ -2771,7 +2772,10 @@ function _prepareRollingDomesticPlan734_(cfg,window,days,hash){
   const dates=v.providerOpenDates,routes=v.earlyInboxRoutes;
   if(routes!==undefined&&(!Array.isArray(dates)||!Array.isArray(routes)||!routes.length||
     new Set(routes).size!==routes.length||routes.some(h=>h!=='runDailyPortfolioClose1900'&&
-      !(h==='runPendingTradeSnapshotRebuild'&&v.navRetryOnHourly===true))||v.targetDate>=d))fail('EARLY_INBOX_SCOPE');
+      !(h==='runPendingTradeSnapshotRebuild'&&v.navRetryOnHourly===true))||v.targetDate>d||
+    (v.targetDate===d&&v.sameDayObservation!==true)))fail('EARLY_INBOX_SCOPE');
+  // The existing early() check also requires an open session, an approved
+  // 22:10 fallback and a later observation horizon. No closeout authority.
   if(dates!==undefined&&(!Array.isArray(dates)||dates[0]!==d||!day(v.observationThrough)||
      dates.some((x,i)=>!day(x)||x>v.observationThrough||(i&&dates[i-1]>=x)||
       [0,6].includes(new Date(x+'T00:00:00Z').getUTCDay()))))fail('NAV_PROVIDER_CALENDAR');

@@ -4830,3 +4830,128 @@ test('earlyInbox734 isolated GAS receipt and replay restore after interruption w
  assert.equal(run(hour).jobs.length,0);assert.equal(reads,1);assert.equal(f.writes.length,1);
  eligible=false;assert.throws(()=>run(hour),/NOT_AUTHORIZED/);
 });
+
+function currentDayInbox734(delayed=false){
+ const x=earlyInbox734(),{f,plan,hour,close}=x,{cfg,days}=rollingDomesticFixture(),d=f.today,through='2026-12-29';
+ const row=days[2];row.date=row.session.date=d;row.navRetryOnCloseBackfill=true;
+ for(const v of row.nav)Object.assign(v,{targetDate:d,sameDayObservation:true,observationThrough:through,
+  providerOpenDates:[d,through],earlyInboxRoutes:[hour,close],navRetryOnHourly:true});
+ const prefix=[];
+ if(delayed){
+  const old=clone(row);old.date=old.session.date=f.date;delete old.nav[1].earlyInboxRoutes;
+  for(const v of old.nav){v.targetDate=f.date;v.providerOpenDates=[f.date,d];}
+  prefix.push(old,...['2026-12-25','2026-12-26','2026-12-27'].map(date=>({date,status:'CLOSED',calendarEvidenceSha:hash(date)})));
+ }
+ const build=()=>ctx._prepareRollingDomesticPlan734_(cfg,{from:delayed?f.date:d,to:through},
+  [...prefix,row,{date:through,status:'CLOSED',calendarEvidenceSha:hash(through)}],hash);
+ f.display.targetDate=d;
+ const activate=()=>{
+  const candidate=build();Object.assign(plan,candidate.plan,{ownerReviewed:true,receiptSha:hash(canonical(candidate.plan))});
+  return candidate;
+ };
+ return {...x,build,activate,row,d,through};
+}
+test('exactDay734 plan fingerprints both supplier permissions and rejects incomplete opt-ins',()=>{
+ const {row,build,activate,plan,d,close,hour}=currentDayInbox734(),a=activate();
+ const jobs=h=>ctx._scheduledMarketJobs734_(plan,h,d,true);
+ assert.equal(jobs(close).length,2);assert.equal(jobs(hour).length,2);
+ assert.equal(ctx._scheduledMarketJobs734_(plan,close,d).every(j=>j.kind==='CLOSE'),true);
+ row.nav[0].earlyInboxRoutes=[close];
+ const b=activate();assert.notEqual(a.evidenceSha,b.evidenceSha);assert.notEqual(a.candidateSha,b.candidateSha);
+ assert.equal(jobs(hour).length,1);assert.equal(jobs(close).length,2);
+ for(const edit of [v=>delete v.sameDayObservation,v=>delete v.providerOpenDates,v=>v.observationThrough=d,
+   v=>v.navRetryOnHourly=false,v=>v.providerOpenDates=['2026-12-29'],v=>v.targetDate='2026-12-29']){
+  const y=currentDayInbox734();edit(y.row.nav[0]);assert.throws(y.build,/ROLLING_DOMESTIC_PLAN/);
+ }
+ row.navRetryOnCloseBackfill=false;assert.throws(build,/NAV_RETRY_SCOPE/);
+});
+test('exactDay734 independently deny synthetic today without reviewed same-day calendar',()=>{
+ const {job,plan,hour,close,f}=earlyInbox734();job.from=job.to=f.today;
+ const pick=h=>ctx._scheduledMarketJobs734_(plan,h,f.today,true).length;
+ assert.equal(pick(close),0);job.sameDayObservation=true;assert.equal(pick(close),1);
+ job.navRetryOnCloseBackfill=false;assert.equal(pick(close),0);job.navRetryOnCloseBackfill=true;
+ job.navRetryOnHourly=false;assert.equal(pick(hour),0);assert.equal(pick(close),1);
+ job.navObservationThrough=f.today;assert.equal(pick(close),0);
+});
+
+function exactInboxRun734(delayed=false){
+ const x=currentDayInbox734(delayed),{row,ports,plan,f,d}=x;
+ // Only the KB class has early permission in this synthetic calendar.
+ delete row.nav[1].earlyInboxRoutes;x.activate();
+ ports.now=()=>Date.parse(d+'T19:30:00+09:00');
+ const receipts=new Map(),reads=[];
+ const receipt=f.receipt,old=JSON.stringify({...f.display,targetDate:f.date});
+ ports.readReceipt=k=>receipts.get(k)||null;
+ ports.saveReceipt=(k,v)=>{const receiptSha=hash(canonical(v));receipts.set(k,{...v,receiptSha});return receiptSha;};
+ ports.readKofiaKbDisclosure=spec=>{
+  reads.push(spec.to);
+  return spec.to===d?receipt():{bytes:old,text:old,sha:hash(old)};
+ };
+ const job=plan.jobs.find(j=>j.code==='F00002');
+ return {...x,receipts,reads,job};
+}
+test('exactDay734 delayed 24 and current 28 remain independently keyed even on the same observation day',()=>{
+ const {run,close,f,receipts,reads,d}=exactInboxRun734(true);
+ const out=run(close);assert.equal(out.jobs.length,2);
+ assert.deepEqual(reads,[f.date,d]);assert.equal(receipts.size,2);
+ assert.deepEqual([...receipts.values()].map(v=>v.result.rows[0].date),[f.date,d]);
+ assert.equal(run().jobs.every(j=>j.outcome==='SOURCE_ALREADY_COLLECTED'),true);
+ assert.equal(f.writes.length,2);assert.equal(reads.length,2);
+});
+test('exactDay734 not published, premature timestamp and exchange closure never create current RAW',()=>{
+ const {run,close,ports,f,receipts,d}=exactInboxRun734();
+ const read=ports.readKofiaKbDisclosure;ports.readKofiaKbDisclosure=()=>null;
+ assert.equal(run(close).jobs[0].outcome,'INBOX_NOT_RECEIVED');
+ ports.readKofiaKbDisclosure=read;f.display.observedAt=new Date(f.now+1).toISOString();
+ assert.equal(run().jobs[0].outcome,'INBOX_RAW_UNVERIFIED');
+ assert.equal(receipts.size,0);assert.equal(f.writes.length,0);
+ const y=currentDayInbox734();y.row.status='CLOSED';y.row.navStatus='OPEN_INDEPENDENT';
+ delete y.row.nhContractSha;delete y.row.session;assert.equal(y.row.date,d);assert.throws(y.build,/NAV_EVIDENCE/);
+});
+test('exactDay734 19h receipt through scheduled journal, evaluation and private display exactly once in memory',()=>{
+ const {run,close,job,f,d,receipts,reads,ports}=exactInboxRun734();
+ assert.equal(run(close).jobs[0].outcome,'SOURCE_ONLY');
+ const record=[...receipts.values()][0];
+ const replay=ctx._replayScheduledMarketResult734_(f.prior,record,job,f.io,true);
+ assert.equal(replay.scope,'VERIFIED_RAW_REPLAY_ONLY');
+ assert.equal(run().jobs[0].outcome,'SOURCE_ALREADY_COLLECTED');
+ ports.now=()=>Date.parse(d+'T22:10:00+09:00');
+ const late=run('runPortfolioCloseBackfill2210',false);
+ assert.equal(late.jobs.find(j=>j.jobSha===record.jobSha).outcome,'SOURCE_ALREADY_COLLECTED');
+ assert.equal(reads.length,1);assert.equal(f.writes.length,1);
+ const source=manifest(f.prior).source,controlSha=hash('control');
+ const held=ctx._prepareJointScheduledCashCandidate734_({now:()=>f.now,hash},{},f.prior,d,null,{
+  inspect:()=>({source,controlSha,pending:false,singleWriter:true,snapshotDates:[],priorAttempt:'NOT_STARTED'}),
+  calculate:()=>assert.fail(),verifyCloseoutContinuity:()=>assert.fail()});
+ assert.equal(held.missing[0].reason,'TARGET_DAY_NOT_ENDED');
+ // Separate next-day authorization fixture. No live policy, finance or spreadsheet.
+ const nextSource={sourceGeneration:source.sourceGeneration+1,manifestSha:hash('next')},publicationSha=hash('publication');
+ const rows={date:d,count:1,fixture:true},rowsSha=hash(canonical(rows));
+ const intent={date:d,controlSha,expectedSource:source,nextSource,reviewSha:hash('review'),policySha:hash('policy'),
+  evidenceSha:hash(canonical(replay)),impacts:[{date:d,rowsSha}]};
+ let journal=null,committed=false,snapshot=null,pubs=0,saves=0,copies=0,table=[['PORTFOLIO734_DISPLAY_ONLY',0,'',0,'']];
+ const io={now:()=>Date.parse('2026-12-29T01:00:00+09:00'),budget:{scheduled:true},readJournal:()=>journal,writeJournal:v=>{journal=v;},
+  inspect:()=>({source:committed?nextSource:source,pending:false,singleWriter:true,controlSha}),
+  verifyAdmission:j=>j.evidenceSha===hash(canonical(replay)),publish:()=>{pubs++;committed=true;},
+  inspectCommit:()=>({verified:committed,source:nextSource,publicationSha,reviewSha:intent.reviewSha,dates:[d]}),
+  readImpact:()=>({verified:true,source:nextSource,publicationSha,checks:[snapshot?{date:d,state:'VERIFIED',rowsSha:hash(canonical(snapshot))}:{date:d,state:'PENDING'}]}),
+  canEvaluate:()=>committed,evaluate:()=>{saves++;snapshot=clone(rows);}};
+ const tick=()=>ctx._runJointScheduledOutcome734_(d,intent,io).outcome;
+ assert.equal(tick(),'PERSISTED_EVALUATION_REQUIRED');assert.equal(saves,0);
+ assert.equal(tick(),'VERIFIED_READBACK');assert.equal(tick(),'ALREADY_VERIFIED');
+ const cfg={epoch:'e',projectId:'p'},c=vm.createContext({_confirmedInputCanonical_:canonical,
+  PropertiesService:{getScriptProperties:()=>({getProperty:()=> 'fixture'})},
+  _confirmedInstalledPorts_:()=>({cfg,ownerIo:{readOwnerControl:()=>({...cfg,ownerVerified:true,routeActive:true,legacyExcluded:true})},
+   operatingIo:{withExecutionLease:fn=>fn(),readOwnerCredential:()=> 'fixture'}}),
+  _openConfirmedPortfolioGasRuntime_:()=>({inspect:()=>({pending:false,snapshotGeneration:1}),
+   readForExistingAppDisplay734:()=>({scope:'CONFIRMED_STORED_DISPLAY_ONLY',schema:1,generation:1,date:d,latest:snapshot,dividends:[]})}),
+  Drive:{Files:{get:()=>({ownedByMe:true,mimeType:'application/vnd.google-apps.spreadsheet',permissions:[{type:'user',role:'owner'}]})}},
+  Sheets:{Spreadsheets:{get:()=>({sheets:[{properties:{title:'Display',sheetId:1}}]}),Values:{get:(_,r)=>({values:r.endsWith('E1')?table.slice(0,1):table})},
+   batchUpdate:b=>{copies++;table=b.requests[0].updateCells.rows.map(r=>r.values.map(v=>Object.values(v.userEnteredValue)[0]));}}}});
+ vm.runInContext(readFileSync(new URL('./existing-app-display-owner734.gs.txt',import.meta.url),'utf8'),c);
+ c._operatingDisplayHash734_=hash;c._ownerReadCloseDisplayOverlay734_=()=>null;
+ assert.equal(c._ownerRefreshExistingAppDisplay734_().outcome,'DISPLAY_COPY_VERIFIED');
+ assert.equal(c._ownerRefreshExistingAppDisplay734_().outcome,'DISPLAY_COPY_UNCHANGED');
+ assert.deepEqual(JSON.parse(table[1][0].slice(3)).latest,rows);
+ assert.deepEqual([pubs,saves,copies],[1,1,1]);
+});
