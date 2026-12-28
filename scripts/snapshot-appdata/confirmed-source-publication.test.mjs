@@ -4749,3 +4749,84 @@ test('boundary734 NH explicit IP refusal stops indicative batch without retry',(
   postQuote:()=>{calls++;return {status:200,body:{code:'IGW40302'}};}});
  assert.equal(calls,1);assert.equal(r.reason,'NH_IP_REGISTRATION_HELD');
 });
+
+function earlyInbox734(){
+ const f=kbDisplay814(),hour='runPendingTradeSnapshotRebuild',close='runDailyPortfolioClose1900';
+ const job={...f.job,navRetryOnHourly:true,providerOpenDates:[f.today],earlyInboxRoutes:[hour,close],navRetryOnCloseBackfill:true};
+ const plan={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',rollingApproval:{fixture:true},receiptSha:hash('early'),
+  expiresAt:Date.parse('2026-12-31T00:00:00+09:00'),jobs:[job]};
+ const state={reads:0,saves:0,busy:false};
+ const ports={hash,now:()=>f.now,readPlan:()=>plan,readPrior:()=>f.prior,readReceipt:()=>state.saved||null,
+  claimNavAttempt(){if(state.busy)return null;state.busy=true;return 'token';},releaseNavAttempt(){state.busy=false;},
+  readNavAccessDenials:()=>({PRIMARY:hash('403')}),readKofiaKbDisclosure(){state.reads++;return f.receipt();},
+  collectKofiaDisclosure:(r,p,e)=>ctx._ownerCollectKofiaHanwhaDisclosure734_(r,p,f.io,e,f.now),
+  collectNav(){assert.fail('provider');},collectClose(){assert.fail('mixed');},
+  saveReceipt(k,v){state.saves++;state.saved={...v,receiptSha:hash(canonical(v))};return state.saved.receiptSha;}};
+ const run=(handler=hour,inboxOnly=true)=>ctx._runIndependentScheduledSource734_({handler,today:f.today,inboxOnly},ports);
+ return {f,hour,close,job,plan,state,ports,run};
+}
+test('earlyInbox734 isolated close, hourly replay, 2210 recovery share one durable source',()=>{
+ const {f,close,plan,state,run,job}=earlyInbox734();
+ plan.jobs.push({handler:close,kind:'CLOSE',runDate:f.today});
+ assert.equal(run(close).jobs[0].outcome,'SOURCE_ONLY');
+ assert.equal(run().jobs[0].outcome,'SOURCE_ALREADY_COLLECTED');
+ assert.equal(run('runPortfolioCloseBackfill2210',false).jobs[0].outcome,'SOURCE_ALREADY_COLLECTED');
+ assert.equal(state.saves,1);assert.equal(state.reads,1);assert.equal(f.writes.length,1);
+ assert.equal(ctx._replayScheduledMarketResult734_(f.prior,state.saved,job,f.io,true).scope,'VERIFIED_RAW_REPLAY_ONLY');
+ f.writes[0].bytes+='x';assert.throws(()=>ctx._replayScheduledMarketResult734_(f.prior,state.saved,job,f.io,true));
+});
+test('earlyInbox734 missing, denied and invalid inbox do not advance RAW or erase prior evidence',()=>{
+ const {ports,run,state,f}=earlyInbox734();
+ ports.readKofiaKbDisclosure=()=>null;assert.equal(run().jobs[0].outcome,'INBOX_NOT_RECEIVED');
+ for(const status of [401,403]){
+  ports.readKofiaKbDisclosure=()=>{throw Error('KOFIA_INBOX_ACCESS_'+status);};
+  assert.equal(run().jobs[0].outcome,'INBOX_ACCESS_DENIED');
+ }
+ ports.readKofiaKbDisclosure=()=>({...f.receipt(),sha:hash('wrong')});
+ assert.equal(run().jobs[0].outcome,'INBOX_RAW_UNVERIFIED');
+ assert.equal(state.saves,0);assert.equal(f.writes.length,0);assert.equal(state.busy,false);
+});
+test('earlyInbox734 concurrent claim and lost receipt acknowledgement resume without second capture',()=>{
+ const {state,run,ports,f}=earlyInbox734(),save=ports.saveReceipt;
+ ports.saveReceipt=(k,v)=>{assert.equal(run().failureStage,'NAV_ATTEMPT_IN_FLIGHT_OR_RECEIPT_DRIFT');save(k,v);throw Error('ACK');};
+ assert.throws(()=>run(),/ACK/);assert.equal(run().jobs[0].outcome,'SOURCE_ALREADY_COLLECTED');
+ assert.equal(f.writes.length,1);assert.equal(state.saves,1);
+});
+test('earlyInbox734 explicit calendar routes, expiry and supplier year boundary',()=>{
+ const {run,job,plan,hour,close,f}=earlyInbox734();
+ job.earlyInboxRoutes=[close];assert.equal(run().outcome,'NO_REVIEWED_SOURCE_JOB');
+ job.earlyInboxRoutes=[hour];job.navRetryOnHourly=false;assert.equal(run().outcome,'NO_REVIEWED_SOURCE_JOB');
+ job.navRetryOnHourly=true;job.navObservationThrough='2027-01-04';job.providerOpenDates=[f.today,'2027-01-04'];
+ assert.equal(ctx._scheduledMarketJobs734_(plan,hour,'2027-01-01',true).length,0);
+ assert.equal(ctx._scheduledMarketJobs734_(plan,hour,'2027-01-04',true).length,1);
+ plan.expiresAt=f.now;assert.throws(()=>run(),/PLAN/);
+ const {cfg,window,days}=rollingDomesticFixture(),v=days[2].nav[0],d=days[2].date;
+ Object.assign(v,{targetDate:'2026-12-19',observationThrough:d,providerOpenDates:[d],navRetryOnHourly:true});
+ const build=()=>ctx._prepareRollingDomesticPlan734_(cfg,window,days,hash),before=build();
+ v.earlyInboxRoutes=[hour];const after=build();assert.notEqual(before.candidateSha,after.candidateSha);assert.notEqual(before.evidenceSha,after.evidenceSha);
+ v.earlyInboxRoutes=['other'];assert.throws(build,/EARLY_INBOX_SCOPE/);
+});
+test('earlyInbox734 isolated GAS receipt and replay restore after interruption without reopening KB',()=>{
+ const c=boundary734(),{f,plan,close,hour}=earlyInbox734(),files=new Map(),props=new Map(),cfg={epoch:'fixture',projectId:'p',cloudAppId:'a',packageSha:hash('package')};
+ const root='confirmed_install_fixture_',env={now:()=>f.now,hash,withUserLock:fn=>fn(),get:k=>props.get(k)??null,set:(k,v)=>props.set(k,v),
+  find:name=>[...files.values()].filter(x=>x.name===name),readAppData:r=>files.get(r.id),
+  create(name,text){const id='isolated-private-object-'+files.size;files.set(id,{name,text,id});return {id};}};
+ const text=JSON.stringify({...cfg,...plan,kind:'market-source-plan'}),sha=hash(text),name='portfolio-owner-fixture-market-source-plan-'+sha+'.json';
+ const planRef={...env.create(name,text),sha,name};env.set(root+'market_source_plan_ref',JSON.stringify(planRef));
+ let reads=0,paused=true,eligible=true;
+ Object.assign(c,{Utilities:{formatDate:()=>f.today},_ownerControlRecordGasEnv1680_:()=>env,_confirmedInstalledPorts_:()=>({cfg,
+  ownerIo:{withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true})},operatingIo:{}}),
+  _confirmExistingSnapshotTrigger_:(_,e,h)=>assert.equal(e.realHandler,h),_confirmedInputGasPort_:()=>({}),
+  _makeConfirmedInputAuthority_:()=>({inspect:()=>({pending:false}),io:{lock:fn=>fn(),readCommittedInputs:()=>f.prior}}),
+  _rollingPublicationConsumerSha734_:()=>hash('consumer'),_readActiveRollingDomesticPlan734_:()=>({eligible,planRef}),
+  _ownerIndependentMarketGasIo734_:()=>f.io,_readKofiaHanwhaDisclosureGas734_:()=>{reads++;return f.receipt();},
+  _ownerReadScheduledNavDenials734_:()=>({PRIMARY:hash('denied')})});
+ const issue=c._ownerIssueMarketDateExtracts734_;
+ c._ownerIssueMarketDateExtracts734_=(...args)=>{if(paused)throw Error('interrupted');return issue(...args);};
+ const run=handler=>c._ownerRunScheduledMarketSourceGas734_({mode:'REVIEWED_INBOX_ONLY',handler},{realHandler:handler},undefined,{});
+ assert.equal(run(close).replays[0].outcome,'RAW_REPLAY_UNVERIFIED');
+ paused=false;const recovered=run(hour);assert.equal(recovered.replays[0].outcome,'VERIFIED_RAW_REPLAY_ONLY');
+ assert.equal(recovered.replays[0].dateExtracts.length,1);
+ assert.equal(run(hour).jobs.length,0);assert.equal(reads,1);assert.equal(f.writes.length,1);
+ eligible=false;assert.throws(()=>run(hour),/NOT_AUTHORIZED/);
+});

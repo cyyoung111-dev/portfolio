@@ -837,7 +837,16 @@ function _effectiveRollingNavJob734_(j,day){
     !/^\d{4}-\d{2}-\d{2}$/.test(day)||[0,6].includes(new Date(day+'T00:00:00Z').getUTCDay()))return null;
  return {...j,runDate:day};
 }
-function _scheduledMarketJobs734_(plan,handler,today){
+function _scheduledMarketJobs734_(plan,handler,today,inboxOnly=false){
+ // Separate, explicitly reviewed lane. A close event never becomes a morning event.
+ if(inboxOnly){
+  const hourly=handler==='runPendingTradeSnapshotRebuild';
+  if(!plan.rollingApproval||(!hourly&&handler!=='runDailyPortfolioClose1900'))return [];
+  return plan.jobs.map(j=>_effectiveRollingNavJob734_(j,today)).filter(j=>j&&j.kind==='NAV'&&
+   j.handler==='runPortfolioMorningKrxBackfill0845'&&j.runDayStatus==='OPEN'&&j.navObservationThrough&&
+   j.from===j.to&&j.to>='2026-12-19'&&j.to<today&&j.providerOpenDates?.includes(today)&&
+   Array.isArray(j.earlyInboxRoutes)&&j.earlyInboxRoutes.includes(handler)&&(!hourly||j.navRetryOnHourly===true));
+ }
  // Hourly recovery is source-only and opt-in per exact supplier/date in
  // the immutable reviewed calendar. Existing plans do not acquire this route.
  if(handler==='runPendingTradeSnapshotRebuild'){
@@ -1080,7 +1089,10 @@ function _runIndependentScheduledSource734_(request,io){
  if(plan===null)return {outcome:'SOURCE_PLAN_NOT_CONFIGURED',jobs:[]};
  if(plan.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY'||!hex(plan.receiptSha)||
     !Number.isSafeInteger(plan.expiresAt)||plan.expiresAt<=now||!Array.isArray(plan.jobs)||plan.jobs.length>120)fail('PLAN');
- let jobs=_scheduledMarketJobs734_(plan,request.handler,today),prior=null,source=null;
+ const early=request.inboxOnly===true;
+ if(early&&(request.ownerRetryTarget!==undefined||request.retryTargetDate!=null||
+    typeof io.claimNavAttempt!=='function'||typeof io.releaseNavAttempt!=='function'))fail('INBOX_SCOPE');
+ let jobs=_scheduledMarketJobs734_(plan,request.handler,today,early),prior=null,source=null;
  const hourly=request.handler==='runPendingTradeSnapshotRebuild',ownerExact=request.ownerRetryTarget;
  if(ownerExact!==undefined){
   if(request.handler!=='runPortfolioMorningKrxBackfill0845'||!plan.rollingApproval||!day(ownerExact.date)||
@@ -1088,7 +1100,8 @@ function _runIndependentScheduledSource734_(request,io){
   jobs=jobs.filter(j=>j.kind==='NAV'&&j.code===ownerExact.code&&j.from===ownerExact.date&&j.to===ownerExact.date);
   if(jobs.length!==1)fail('OWNER_EXACT_JOB');
  }
- if(hourly){
+ if(early&&jobs.some(j=>j.kind!=='NAV'||!j.earlyInboxRoutes?.includes(request.handler)))fail('INBOX_SCOPE');
+ if(hourly&&!early){
   if(!day(request.retryTargetDate)||request.retryTargetDate>today)fail('HOURLY_TARGET');
   jobs=jobs.filter(j=>j.to===request.retryTargetDate);
  }
@@ -1223,6 +1236,16 @@ function _runIndependentScheduledSource734_(request,io){
    claim=io.claimNavAttempt(spec,jobSha,plan.receiptSha,previous?.receiptSha??null);
    if(!claim){heldClaims++;continue;}
   }
+  if(early){
+   if(!claim)return {outcome:'SCHEDULED_BUDGET_DEFERRED',jobs:results};
+   const evidence=readKofia();
+   if(!evidence||evidence.error){
+    const denied=previous&&_scheduledNavDeniedRoutes734_(previous,spec,jobSha,now).length;
+    const outcome=evidence?.error?(/^KOFIA_INBOX_ACCESS_(401|403)$/.test(evidence.error)?'INBOX_ACCESS_DENIED':'INBOX_UNVERIFIED'):
+     denied?'PROVIDER_ACCESS_DENIED':previous?.outcome==='NO_PUBLISHED_ROWS'?'NO_PUBLISHED_ROWS':'INBOX_NOT_RECEIVED';
+    results.push({outcome,jobSha});continue;
+   }
+  }
   if(previous){
    // An exact-target 401/403 is never retried by morning, evening, hourly
    // or owner retry; changing the financial source or plan cannot erase it.
@@ -1263,8 +1286,13 @@ function _runIndependentScheduledSource734_(request,io){
   else {
    const req={today,code:job.code,from:job.from,to:job.to,closed:job.closed,...(job.to===today?{sameDayObservation:true}:{}),...(access.SECONDARY?{officialPrimaryOnly:true}:{})};
    const evidence=readKofia();
+   if(early&&!evidence)fail('INBOX_SCOPE');
    if(evidence)result=io.collectKofiaDisclosure(req,prior,evidence);
    else result=io.collectNav(req,prior);
+  }
+  if(early&&(result?.outcome!=='SOURCE_ONLY'||result.retained?.length!==1||
+     result.retained[0].rawSha!==kofia.sha||!hex(kofia.sha))){
+   results.push({outcome:'INBOX_RAW_UNVERIFIED',jobSha});continue;
   }
   if(spec.kind==='CLOSE'&&result?.outcome==='NH_SESSION_HELD')
    return {outcome:results.length?'SOURCE_COLLECTION_PARTIAL_UNVERIFIED':'SCHEDULED_BUDGET_DEFERRED',
@@ -1586,10 +1614,14 @@ function _ownerRetryReviewedNavSourceGas734_(request){
  return _ownerRunScheduledMarketSourceGas734_('runPortfolioMorningKrxBackfill0845',null,request);
 }
 function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=null,retryTargetDate=null){
+ // Old adapters reject a non-string route instead of accidentally repeating CLOSE.
+ const inboxOnly=handler?.mode==='REVIEWED_INBOX_ONLY';
+ if(inboxOnly)handler=handler.handler;
+ if(inboxOnly&&(ownerRetry||retryTargetDate!==null||!['runPendingTradeSnapshotRebuild','runDailyPortfolioClose1900'].includes(handler)))return null;
  if(!INDEPENDENT_MARKET_SOURCE_ROUTES_734_.includes(handler))return null;
  // Generic hourly consumers remain unsupported; only the exact admitted
  // joint-target recovery call can enter this source lane.
- if(handler==='runPendingTradeSnapshotRebuild'&&(ownerRetry||!/^\d{4}-\d{2}-\d{2}$/.test(retryTargetDate||'')||
+ if(!inboxOnly&&handler==='runPendingTradeSnapshotRebuild'&&(ownerRetry||!/^\d{4}-\d{2}-\d{2}$/.test(retryTargetDate||'')||
     !Number.isFinite(Date.parse(retryTargetDate+'T00:00:00Z'))||new Date(retryTargetDate+'T00:00:00Z').toISOString().slice(0,10)!==retryTargetDate))return null;
  const p=_confirmedInstalledPorts_(),env=_ownerControlRecordGasEnv1680_(),cfg=p.cfg,prefix='confirmed_install_'+cfg.epoch+'_';
  const today=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd');
@@ -1644,6 +1676,8 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
     _assertOwnerRollingNavSourceRetry734_(ownerRetry,handler,today,env.now(),plan,state.source);
    else _assertOwnerNavSourceRetry734_(ownerRetry,handler,today,env.now(),plan,state.source,_readDec18UnattendedPolicy734_(env,cfg));
   }
+  if(inboxOnly&&(!plan.rollingApproval||!_scheduledMarketJobs734_(plan,handler,today,true).length))return {...plan,jobs:[]};
+  if(inboxOnly&&authority.inspect().pending!==false)return null;
   if(!plan.rollingApproval)return plan;
   const checked=_readActiveRollingDomesticPlan734_(env,cfg,_rollingPublicationConsumerSha734_(env.hash));
   if(!checked.eligible||_confirmedInputCanonical_(checked.planRef)!==_confirmedInputCanonical_(ref)||
@@ -1691,9 +1725,18 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
   env.set(key,marker);if(env.get(key)!==marker)throw Error('OWNER_NAV_SOURCE_RETRY734_MARKER_UNCERTAIN');
  });
  // One bounded scheduling hint. Never a source receipt, authorization or publication checkpoint.
- const rotationKey=prefix+'nav_rotation734'+(handler==='runPendingTradeSnapshotRebuild'?'_hourly':'');
+ const rotationKey=prefix+'nav_rotation734'+(inboxOnly?'_inbox':handler==='runPendingTradeSnapshotRebuild'?'_hourly':'');
  let rotationRaw=null;
- const collected=_runIndependentScheduledSource734_({handler,today,...(handler==='runPendingTradeSnapshotRebuild'?{retryTargetDate}:{}),
+ // Do not reopen the same empty mailbox during the ordinary hourly fallback.
+ // Positive evidence always goes through the durable receipt/replay checks.
+ const disclosure=spec=>{
+  const key=spec.code+'|'+spec.to;
+  if(budget?.emptyNavInboxes?.has(key))return null;
+  const value=_readKofiaHanwhaDisclosureGas734_(env,cfg,spec);
+  if(inboxOnly&&budget&&!value){if(!budget.emptyNavInboxes)budget.emptyNavInboxes=new Set();budget.emptyNavInboxes.add(key);}
+  return value;
+ };
+ const collected=_runIndependentScheduledSource734_({handler,today,inboxOnly,...(!inboxOnly&&handler==='runPendingTradeSnapshotRebuild'?{retryTargetDate}:{}),
   ...(exactOwner?{ownerRetryTarget:{code:ownerRetry.code,date:ownerRetry.targetDate}}:{})},{
   hash:env.hash,now:env.now,readPrior,readPlan,
   mayStartProvider:kind=>typeof budget?.mayStart!=='function'||budget.mayStart(kind==='CLOSE'?105000:75000),
@@ -1705,8 +1748,8 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
    return _ownerCollectDomesticCloseUsingBoundIo734_(request,_ownerIndependentMarketGasIo734_(env,cal),cal,env);
   },
   collectNav(request,prior){return _ownerCollectIndependentNavRaw734_({...request,enforceAccessPolicy:true},prior,_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false}));},
-  readKofiaDisclosure:spec=>_readKofiaHanwhaDisclosureGas734_(env,cfg,spec),
-  readKofiaKbDisclosure:spec=>_readKofiaHanwhaDisclosureGas734_(env,cfg,spec),
+  readKofiaDisclosure:disclosure,
+  readKofiaKbDisclosure:disclosure,
   collectKofiaDisclosure:(request,prior,receipt)=>_ownerCollectKofiaHanwhaDisclosure734_(request,prior,_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false}),receipt,env.now()),
   readNavAccessDenials(code,plan){
    const key=plan.receiptSha+':'+code;
@@ -1827,7 +1870,7 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
    const record=readReceipt(item.jobSha);
    if(!plan||!record||record.planSha!==plan.receiptSha||record.receiptSha!==item.receiptSha)throw Error('REPLAY_PLAN');
    const observationDay=new Date(record.observedAt+32400000).toISOString().slice(0,10);
-   const jobs=_scheduledMarketJobs734_(plan,handler,observationDay).filter(j=>j.kind===record.job.kind&&
+   const jobs=_scheduledMarketJobs734_(plan,inboxOnly?'runPortfolioMorningKrxBackfill0845':handler,observationDay).filter(j=>j.kind===record.job.kind&&
     (j.kind==='CLOSE'?j.targetDate===record.job.date:j.code===record.job.code&&j.from===record.job.from&&j.to===record.job.to));
    if(jobs.length!==1)throw Error('REPLAY_JOB');
    const prior=readPrior(),source=_confirmedInputManifest_(prior,env.hash).source;
@@ -2725,11 +2768,14 @@ function _prepareRollingDomesticPlan734_(cfg,window,days,hash){
  if(!Number.isInteger(count)||count<1||count>31||!Array.isArray(days)||days.length!==count)fail('COVERAGE');
  const jobs=[],evidence=[];
  const observe=(v,d)=>{
-  const dates=v.providerOpenDates;
+  const dates=v.providerOpenDates,routes=v.earlyInboxRoutes;
+  if(routes!==undefined&&(!Array.isArray(dates)||!Array.isArray(routes)||!routes.length||
+    new Set(routes).size!==routes.length||routes.some(h=>h!=='runDailyPortfolioClose1900'&&
+      !(h==='runPendingTradeSnapshotRebuild'&&v.navRetryOnHourly===true))||v.targetDate>=d))fail('EARLY_INBOX_SCOPE');
   if(dates!==undefined&&(!Array.isArray(dates)||dates[0]!==d||!day(v.observationThrough)||
      dates.some((x,i)=>!day(x)||x>v.observationThrough||(i&&dates[i-1]>=x)||
       [0,6].includes(new Date(x+'T00:00:00Z').getUTCDay()))))fail('NAV_PROVIDER_CALENDAR');
-  if(v.observationThrough===undefined)return {};if(!day(v.observationThrough)||v.observationThrough<d||v.observationThrough>window.to||(stamp(v.observationThrough)-stamp(v.targetDate))/ms>10)fail('NAV_OBSERVATION_WINDOW');return {navObservationThrough:v.observationThrough,...(dates===undefined?{}:{providerOpenDates:dates.slice()})};};
+  if(v.observationThrough===undefined)return {};if(!day(v.observationThrough)||v.observationThrough<d||v.observationThrough>window.to||(stamp(v.observationThrough)-stamp(v.targetDate))/ms>10)fail('NAV_OBSERVATION_WINDOW');return {navObservationThrough:v.observationThrough,...(routes===undefined?{}:{earlyInboxRoutes:routes.slice()}),...(dates===undefined?{}:{providerOpenDates:dates.slice()})};};
  const hourly=(v,d)=>{if(v.navRetryOnHourly===undefined)return {};if(v.navRetryOnHourly!==true||!day(v.observationThrough)||v.observationThrough<d||v.targetDate<'2026-12-19')fail('NAV_HOURLY_SCOPE');return {navRetryOnHourly:true};};
  const early=(v,d,r)=>{if(v.sameDayObservation===undefined)return {};if(v.sameDayObservation!==true||r.status!=='OPEN'||v.targetDate!==d||r.navRetryOnCloseBackfill!==true||!day(v.observationThrough)||v.observationThrough<=d)fail('NAV_SAME_DAY_SCOPE');return {sameDayObservation:true};};
  for(let i=0;i<count;i++){
@@ -2755,7 +2801,7 @@ function _prepareRollingDomesticPlan734_(cfg,window,days,hash){
     }
     jobs.push({...common,kind:'CLOSE',handler:'runDailyPortfolioClose1900'});
     evidence.push({date:d,status:r.status,calendarEvidenceSha:r.calendarEvidenceSha,navStatus:'OPEN_INDEPENDENT',
-     nav:nav.map(v=>({code:v.code,classId:v.classId,targetDate:v.targetDate,calendarEvidenceSha:v.calendarEvidenceSha,...(v.observationThrough===undefined?{}:{observationThrough:v.observationThrough}),...(v.providerOpenDates===undefined?{}:{providerOpenDates:v.providerOpenDates}),...hourly(v,d)})),...retryField});
+     nav:nav.map(v=>({code:v.code,classId:v.classId,targetDate:v.targetDate,calendarEvidenceSha:v.calendarEvidenceSha,...(v.observationThrough===undefined?{}:{observationThrough:v.observationThrough}),...(v.earlyInboxRoutes===undefined?{}:{earlyInboxRoutes:v.earlyInboxRoutes}),...(v.providerOpenDates===undefined?{}:{providerOpenDates:v.providerOpenDates}),...hourly(v,d)})),...retryField});
     continue;
    }
    if(r.session!=null||r.nav!=null||r.navStatus!=null||r.nhContractSha!=null)fail('CLOSED_SCOPE');
@@ -2793,7 +2839,7 @@ function _prepareRollingDomesticPlan734_(cfg,window,days,hash){
   jobs.push({...common,kind:'CLOSE',handler:'runDailyPortfolioClose1900',targetDate:d,session,
    nhUnadjustedReviewed:true,nhContractSha:r.nhContractSha});
   evidence.push({date:d,status:r.status,calendarEvidenceSha:r.calendarEvidenceSha,session,
-   nhContractSha:r.nhContractSha,nav:nav.map(v=>({code:v.code,classId:v.classId,targetDate:v.targetDate,calendarEvidenceSha:v.calendarEvidenceSha,...(v.observationThrough===undefined?{}:{observationThrough:v.observationThrough}),...(v.providerOpenDates===undefined?{}:{providerOpenDates:v.providerOpenDates}),...hourly(v,d),...early(v,d,r)})),...retryField});
+   nhContractSha:r.nhContractSha,nav:nav.map(v=>({code:v.code,classId:v.classId,targetDate:v.targetDate,calendarEvidenceSha:v.calendarEvidenceSha,...(v.observationThrough===undefined?{}:{observationThrough:v.observationThrough}),...(v.earlyInboxRoutes===undefined?{}:{earlyInboxRoutes:v.earlyInboxRoutes}),...(v.providerOpenDates===undefined?{}:{providerOpenDates:v.providerOpenDates}),...hourly(v,d),...early(v,d,r)})),...retryField});
  }
  for(const j of jobs.filter(x=>x.providerOpenDates)){
   if(j.providerOpenDates.some(d=>jobs.some(x=>x!==j&&x.kind==='NAV'&&x.code===j.code&&x.from===j.from&&
@@ -3970,7 +4016,7 @@ function _ownerPrepareRollingCloseSuccessor734_(env,cfg,review,readLive,consumer
      seen.add(o.runDate);
      if(o.sameDayObservation!==undefined&&(o.sameDayObservation!==true||o.targetDate!==o.runDate||!validDay(o.observationThrough)||o.observationThrough<=o.runDate||!review.krx.days.some(d=>d.date===o.runDate&&d.status==='OPEN')))fail('NAV_SAME_DAY_SCOPE');
      if(o.navRetryOnHourly!==undefined&&(o.navRetryOnHourly!==true||!validDay(o.observationThrough)||o.observationThrough<o.runDate||o.targetDate<'2026-12-19'))fail('NAV_HOURLY_SCOPE');
-     const observed={...(o.providerOpenDates===undefined?{}:{providerOpenDates:o.providerOpenDates}),...(o.observationThrough===undefined?{}:{observationThrough:o.observationThrough}),...(o.sameDayObservation===true?{sameDayObservation:true}:{}),...(o.navRetryOnHourly===true?{navRetryOnHourly:true}:{})};
+     const observed={...(o.earlyInboxRoutes===undefined?{}:{earlyInboxRoutes:o.earlyInboxRoutes}),...(o.providerOpenDates===undefined?{}:{providerOpenDates:o.providerOpenDates}),...(o.observationThrough===undefined?{}:{observationThrough:o.observationThrough}),...(o.sameDayObservation===true?{sameDayObservation:true}:{}),...(o.navRetryOnHourly===true?{navRetryOnHourly:true}:{})};
      if(o.observationThrough!==undefined&&(!validDay(o.observationThrough)||o.observationThrough<o.runDate||!runDays.has(o.observationThrough)||(Date.parse(o.observationThrough)-Date.parse(o.targetDate))/86400000>10))fail('NAV_OBSERVATION_WINDOW');
      const item={code,classId,targetDate:o.targetDate,verified:true,...observed,
       calendarEvidenceSha:env.hash(canon({code,classId,runDate:o.runDate,targetDate:o.targetDate,...observed,sourceSha:proof.sha,reviewedAt:review.reviewedAt}))};

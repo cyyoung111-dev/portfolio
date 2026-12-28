@@ -399,7 +399,21 @@ function _confirmedInstalledTrigger_(name,e){
  };
  // Time-driven GAS discards returned objects. Report bounded phase outcomes
  // once, without publishing raw bytes, identifiers or arbitrary error messages.
- let hourlyNavRetry=null;
+ let hourlyNavRetry=null,earlyNav=null;
+ // Only after authenticated clock admission. Leave enough time for the
+ // normal dependency. No Writer, provider fallback or alternate event.
+ const inbox=()=>{
+  if(typeof _ownerControlRecordGasEnv1680_!=='function'||typeof _ownerRunScheduledMarketSourceGas734_!=='function')return;
+  try{
+   earlyNav=phase('EARLY_NAV_INBOX',name==='runDailyPortfolioClose1900'?165000:230000,()=>_ownerRunScheduledMarketSourceGas734_({mode:'REVIEWED_INBOX_ONLY',handler:name},e,undefined,budget));
+  }catch(_){earlyNav={outcome:'SOURCE_COLLECTION_UNVERIFIED'};}
+ };
+ const inboxUncertain=()=>earlyNav&&(!['SOURCE_PLAN_NOT_CONFIGURED','NO_REVIEWED_SOURCE_JOB','NON_COLLECTION_DAY',
+  'SOURCE_COLLECTION_CHECKED','SCHEDULED_BUDGET_DEFERRED'].includes(earlyNav.outcome)||
+  earlyNav.failureStage||earlyNav.jobs?.some(j=>['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(j.outcome)&&
+   earlyNav.replays?.filter(r=>r.jobSha===j.jobSha&&r.outcome==='VERIFIED_RAW_REPLAY_ONLY').length!==1)||
+  earlyNav.replays?.some(x=>x.outcome!=='VERIFIED_RAW_REPLAY_ONLY')||
+  earlyNav.jobs?.some(x=>['INBOX_ACCESS_DENIED','INBOX_UNVERIFIED','INBOX_RAW_UNVERIFIED'].includes(x.outcome)));
  const audit=(calculation,out)=>{
   // A display copy is downstream-only: never blocks, retries or authorizes a financial save.
   // Reuse the real registered clock and remaining execution budget; no new trigger.
@@ -449,12 +463,15 @@ function _confirmedInstalledTrigger_(name,e){
     'FX_SOURCE_ROW_UNVERIFIED FX_CLOSED_NO_ROW FX_CATCHUP_INCOMPLETE FX_CATCHUP_RANGE_REVIEW_REQUIRED REVIEW_PREVIOUS_GAP CALENDAR_CONFLICT EXISTING_RATE_CONFLICT EXISTING_OVERLAP_UNVERIFIED SEED_NOT_VERIFIED FX_INPUT_COMMIT_PENDING FX_COLLECTION_PLAN_UNVERIFIED KMB_PILOT_RAW_RETAINED_PUBLICATION_HELD FX_RAW_RETAINED_WAITING_FOR_PREVIOUS_IMPACT NO_LINKED_PUBLICATION EXPIRED_PUBLICATION STALE_OR_PREVIOUSLY_APPLIED_PUBLICATION '+
     'KMB_ROLLING_SOURCE_CHECKED KMB_PILOT_SOURCE_CHECKED ROLLING_KMB_PERSISTED APPEND_CANDIDATE_ONLY APPEND_BATCH_CANDIDATE_ONLY UNCHANGED_EXACT_MATCH PREPARED_NOT_LINKED UNCHANGED NO_POLICY '+
     'JOINT_CASH_EXCLUSIVE JOINT_CASH_SUCCESSOR_REQUIRED JOINT_CASH_PREDECESSOR_POLICY_EXPIRED ARCHIVE_DAY_RECOVERED_READBACK ARCHIVE_DAY_INPUT_COMMITTED ARCHIVE_DAY_ALREADY_SAVED ARCHIVE_DAY_HELD JOINT_CASH_EVIDENCE_HELD JOINT_CASH_AWAITING_APPROVED_NAV_DATE JOINT_CASH_WAIT_PREVIOUS_IMPACT JOINT_CASH_HELD_OR_UNCERTAIN JOINT_CASH_HELD_NO_CONTROL JOINT_CASH_HELD_PENDING JOINT_CASH_HELD_INDEPENDENT_WRITE_UNCERTAIN WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION IMPACT_PARTIAL VERIFIED_READBACK ALREADY_VERIFIED KMB_ALREADY_RETAINED KMB_WAIT_PENDING_SOURCE KMB_AWAITING_OFFICIAL_PUBLICATION KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED KMB_JOINT_RAW_RETAINED').split(' '));
+   for(const code of ['INBOX_ACCESS_DENIED','INBOX_UNVERIFIED','INBOX_RAW_UNVERIFIED','INBOX_NOT_RECEIVED','PROVIDER_ACCESS_DENIED','VERIFIED_RAW_REPLAY_ONLY'])permitted.add(code);
    const status=v=>v==null?'NOT_REPORTED':permitted.has(v.outcome)?v.outcome:'OTHER_OUTCOME';
    const market=out?.marketSource,fx=out?.kmbSource,joint=out?.jointPublication;
    const jointProof=joint?.outcome==='VERIFIED_READBACK'&&/^[a-f0-9]{64}$/.test(joint.publicationSha||'')&&
     Array.isArray(joint.dates)&&joint.dates.length<=30&&joint.dates.every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d))?
     {publicationSha:joint.publicationSha,dates:joint.dates}:null;
    const report={kind:'CONFIRMED_SCHEDULED_PHASE_SUMMARY',handler:name,finishedAt:new Date(Date.now()).toISOString(),calculation,
+    ...(earlyNav?{earlyNav:status(earlyNav),earlyNavJobs:(earlyNav.jobs||[]).slice(0,2).map(status),
+     earlyNavReplays:(earlyNav.replays||[]).slice(0,2).map(status)}:{}),
     ...(hourlyNavRetry?{hourlyNavRetry}:{}),
     ...(joint?.fxCloseoutSkipped===true?{jointFxCloseout:'SKIPPED_DOMESTIC_HELD'}:{}),
     marketCollection:market==null&&hourlyNavRetry?hourlyNavRetry:status(market),marketPublication:status(market?.rollingPublication??market?.pilotPublication),
@@ -618,6 +635,9 @@ function _confirmedInstalledTrigger_(name,e){
   // The registered later clocks reconcile their durable receipts; no retry
   // of an uncertain publication inside this invocation.
   if(uncertain){audit('SOURCE_FIRST_HELD',out);return out;}
+  if(market?.rollingPublication?.outcome==='JOINT_CASH_EXCLUSIVE'&&market.outcome==='SOURCE_COLLECTION_CHECKED'&&
+     market.jobs?.length&&market.jobs.every(j=>['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(j.outcome))&&
+     market.replays?.length===market.jobs.length&&market.replays.every(j=>j.outcome==='VERIFIED_RAW_REPLAY_ONLY'))inbox();
   budget.preferCloseSource=false;
   if(!mayStart(90000)){trace('EVALUATION_AFTER_SOURCE','DEFERRED');audit('DEFERRED',out);return out;}
   try{
@@ -673,6 +693,10 @@ function _confirmedInstalledTrigger_(name,e){
    // FX-only route has no NAV/close job by design. Any unexpected market
    // activity must not be relabelled as a passive FX wait.
    if(priority==='FX'&&first.marketSource?.outcome!=='NO_REVIEWED_SOURCE_JOB')delete budget.reviewedTargetWait;
+  }
+  if(priority==='JOINT_RECOVERY'){
+   inbox();
+   if(inboxUncertain())return stop('DEPENDENCY_HELD');
   }
   if(priority==='NAV'||priority==='JOINT_RECOVERY'){
    first.jointPublication=jointPublication();

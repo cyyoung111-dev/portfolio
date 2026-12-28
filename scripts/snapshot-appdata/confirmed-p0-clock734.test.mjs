@@ -186,3 +186,39 @@ test('absent NAV adapter and missing approved job remain distinguishable',()=>{
  const f=heldHourly734();f.c._ownerRunScheduledMarketSourceGas734_=undefined;
  const s=f.run();assert.equal(s.hourlyNavRetry,'NO_ROUTE');assert.equal(s.marketCollection,'NO_ROUTE');assert.equal(f.counts.nav,0);
 });
+
+function earlyClock734(close=false){
+ const c=setup(),calls=[],events=[],name=close?'runDailyPortfolioClose1900':'runPendingTradeSnapshotRebuild';
+ let t=now,entries=0;
+ c.Date=class extends Date{static now(){return t;}};
+ c.console={info:s=>events.push(JSON.parse(s)),log:s=>events.push(JSON.parse(s))};
+ c._ownerControlRecordGasEnv1680_=()=>({});
+ c._ownerMaintainRollingDomesticPlanGas734_=undefined;c._ownerAdvanceDec18PlanGas734_=undefined;
+ c._confirmedInstalledEntry_=()=>({handleTrigger(){
+  if(entries++) {calls.push('evaluation');return {outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET'};}
+  return close?{outcome:'SCHEDULED_SOURCE_FIRST'}:{outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:'JOINT_RECOVERY'};
+ }});
+ c._ownerRunScheduledMarketSourceGas734_=(h,event,manual,b,target)=>{
+  const inbox=h?.mode==='REVIEWED_INBOX_ONLY';
+  assert.equal(inbox?h.handler:h,name);assert.equal(manual,undefined);
+  calls.push(inbox?'inbox':'close');t+=17000;
+  return {outcome:'SOURCE_COLLECTION_CHECKED',jobs:[{outcome:'SOURCE_ONLY'}],replays:[{outcome:'VERIFIED_RAW_REPLAY_ONLY'}]};
+ };
+ c._ownerPublishRollingMarketGas734_=()=>({outcome:'JOINT_CASH_EXCLUSIVE'});
+ c._ownerExecuteJointScheduledCashGas734_=()=>{calls.push('joint');return {outcome:'VERIFIED_READBACK'};};
+ return {c,calls,events,run:()=>c._confirmedInstalledTrigger_(name,{})};
+}
+test('earlyInbox734 hourly prefetch precedes a single joint readback without generic second evaluation',()=>{
+ const f=earlyClock734();assert.equal(f.run().outcome,'VERIFIED_READBACK');
+ assert.deepEqual(f.calls,['inbox','joint']);
+ assert.equal(f.events.find(x=>x.kind==='CONFIRMED_SCHEDULED_PHASE_SUMMARY').earlyNavReplays[0],'VERIFIED_RAW_REPLAY_ONLY');
+});
+test('earlyInbox734 1900 separates closed source and inbox without authorizing a joint Writer',()=>{
+ const f=earlyClock734(true);f.run();assert.deepEqual(f.calls,['close','inbox','evaluation']);
+ const g=earlyClock734(true);g.c._ownerPublishRollingMarketGas734_=()=>{throw Error('uncertain');};
+ g.run();assert.deepEqual(g.calls,['close']);
+});
+test('earlyInbox734 uncertain replay cannot reach joint Writer',()=>{
+ const f=earlyClock734();f.c._ownerRunScheduledMarketSourceGas734_=()=>({outcome:'SOURCE_COLLECTION_CHECKED',replays:[{outcome:'RAW_REPLAY_UNVERIFIED'}]});
+ assert.equal(f.run().outcome,'SCHEDULED_DEPENDENCY_HELD');assert.deepEqual(f.calls,[]);
+});
