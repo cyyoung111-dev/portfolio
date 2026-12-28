@@ -18,14 +18,57 @@ function _makeConfirmedInstalledOwnerPorts_(env){
     cfg.identity!==cfg.cloudAppId)fail('CONFIG');
  const prefix='confirmed_install_'+cfg.epoch+'_';
  let inside=false;
- function lease(fn,scheduled=false){
+ function lease(fn,scheduled=false,budget=null){
   if(inside)fail('NESTED_LEASE');
   // User lock is distinct from authority ScriptLock. Owner-only deployment and
   // owner-installed triggers are required. This serializes NEW app lanes only.
   const acquire=scheduled&&typeof env.withScheduledUserLock==='function'?env.withScheduledUserLock:env.withUserLock;
-  return acquire(()=>{inside=true;try{return fn();}finally{inside=false;}});
+  return acquire(()=>{inside=true;try{return fn();}finally{inside=false;}},scheduled?budget:null);
  }
  function requireLease(){if(!inside)fail('LEASE');}
+ // Small, advisory backup clock marker. It never grants financial permission,
+ // extends an approval, or holds the Writer lock across external RAW copies.
+ // The existing clock must be authenticated before beginning this marker.
+ const backupWindowKey=prefix+'backup_clock_window_v1';
+ function backupWindowRecord(){
+  const raw=env.get(backupWindowKey);if(raw===null)return null;
+  let r;try{r=JSON.parse(raw);}catch(_){fail('BACKUP_CLOCK_WINDOW');}
+  if(!r||r.schema!==1||!hex(r.runId)||!Number.isSafeInteger(r.startedAt)||!Number.isSafeInteger(r.expiresAt)||
+     r.expiresAt-r.startedAt!==375000||r.startedAt>now())fail('BACKUP_CLOCK_WINDOW');
+  return r;
+ }
+ function scheduledBackupHoldReason(){
+  const trigger=cfg.triggers.runConfirmedPortableBackup2230;
+  if(!trigger||trigger.eventType!=='CLOCK'||typeof trigger.uid!=='string'||!trigger.uid)return null;
+  try{const r=backupWindowRecord();if(r&&now()<r.expiresAt)return 'BACKUP_IN_PROGRESS';}
+  catch(_){return 'BACKUP_STATE_UNVERIFIED';}
+  // nearMinute(30) may fire early/late. Keep a six-minute optional-start
+  // margin on each side of the 22:15–22:45 backup clock window. Critical
+  // source-specific clocks and owner renewals do not use this hold.
+  const local=new Date(now()+32400000),minute=local.getUTCHours()*60+local.getUTCMinutes();
+  return minute>=22*60+9&&minute<=22*60+51?'BACKUP_PRIORITY_WINDOW':null;
+ }
+ function beginScheduledBackupWindow(binding,startedAt){
+  requireLease();const t=now(),trigger=cfg.triggers.runConfirmedPortableBackup2230;
+  if(!trigger||binding?.handler!=='runConfirmedPortableBackup2230'||binding.triggerKind!=='CLOCK'||
+     binding.triggerUid!==trigger.uid||binding.identity!==cfg.identity||!hex(binding.runId)||
+     !Number.isSafeInteger(startedAt)||startedAt>t||t>=startedAt+330000)fail('BACKUP_CLOCK_WINDOW');
+  const old=backupWindowRecord();
+  if(old&&old.expiresAt>t)fail('BACKUP_CLOCK_BUSY');
+  const r={schema:1,runId:binding.runId,startedAt,expiresAt:startedAt+375000},packed=JSON.stringify(r);
+  env.set(backupWindowKey,packed);
+  if(env.get(backupWindowKey)!==packed)fail('BACKUP_CLOCK_WINDOW_READBACK');
+  return r.runId;
+ }
+ function finishScheduledBackupWindow(runId){
+  if(!hex(runId))fail('BACKUP_CLOCK_WINDOW');
+  return lease(()=>{
+   const r=backupWindowRecord();if(!r||r.runId!==runId)return false;
+   env.remove(backupWindowKey);
+   if(env.get(backupWindowKey)!==null)fail('BACKUP_CLOCK_WINDOW_READBACK');
+   return true;
+  });
+ }
  function record(ref,kind){
   requireLease();
   if(!ref||!id(ref.id)||!hex(ref.sha)||ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')
@@ -550,7 +593,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   requireLease();const v=prop(prefix+'credential');
   if(typeof v!=='string'||hash(v)!==cfg.credentialSha)fail('CREDENTIAL');return v;
  }
- const operatingIo={withExecutionLease:lease,withScheduledExecutionLease:fn=>lease(fn,true),readControl(){const c=control();return {
+ const operatingIo={withExecutionLease:lease,withScheduledExecutionLease:(fn,budget)=>lease(fn,true,budget),scheduledBackupHoldReason,readControl(){const c=control();return {
    mode:c.mode,epoch:cfg.epoch,release:cfg.release,writesOpen:c.writesOpen,
    legacyWriteDisabled:true,exclusionScope:c.verifiedExclusionScope,
    activeLegacyWriters:c.verifiedLegacyWriterCount,activeDestinationLegacyWriters:c.verifiedDestinationLegacyWriterCount};},
@@ -612,14 +655,18 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   }
   return pinned;
  }
- const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,pinJointBackupCloseout,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,verifyPublicationWriteAuthority,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,readBackupEvidenceCapture,
+ const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,withScheduledBackupReadFence:(fn,budget)=>lease(fn,true,budget),beginScheduledBackupWindow,finishScheduledBackupWindow,pinJointBackupCloseout,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,verifyPublicationWriteAuthority,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,readBackupEvidenceCapture,
   openExternalBackup:env.openExternalBackup,listOwnerTriggers:env.listOwnerTriggers,runNonce:env.nonce,
   verifyOwnerApproval,verifyHistoricalCorrectionApproval,now,hash,today:env.today};
  return {cfg,operatingIo,ownerIo};
 }
 // Wait only for the lock, never retry the body or an uncertain financial write.
-function _withConfirmedScheduledUserLock734_(lock,fn){
+function _withConfirmedScheduledUserLock734_(lock,fn,budget=null){
  for(let i=0;i<3;i++){
+  // A lock retry is not free. Preserve one evaluation/backup admission
+  // reserve before waiting; the guarded body is still entered at most once.
+  if(typeof budget?.mayStart==='function'&&!budget.mayStart(120000))
+   throw Error('CONFIRMED_SCHEDULE_LOCK_BUDGET_DEFERRED');
   if(lock.tryLock(30000)){
    try{return fn();}finally{lock.releaseLock();}
   }
@@ -892,7 +939,7 @@ function _confirmedInstalledOwnerGasEnv734_(){
   today:()=>Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd'),now:()=>Date.now(),nonce:()=>Utilities.getUuid(),
   get:k=>props.getProperty(k),set:(k,v)=>props.setProperty(k,v),remove:k=>props.deleteProperty(k),
   withUserLock(fn){const l=LockService.getUserLock();if(!l.tryLock(5000))throw Error('CONFIRMED_PORT_BUSY');try{return fn();}finally{l.releaseLock();}},
-  withScheduledUserLock:fn=>_withConfirmedScheduledUserLock734_(LockService.getUserLock(),fn),
+  withScheduledUserLock:(fn,budget)=>_withConfirmedScheduledUserLock734_(LockService.getUserLock(),fn,budget),
   listOwnerTriggers:()=>_snapshotGasOwnerTriggerInventory_(),
   findAppData(name){
    if(!receiptName(name))throw Error('CONFIRMED_PORT_RECEIPT_NAME');

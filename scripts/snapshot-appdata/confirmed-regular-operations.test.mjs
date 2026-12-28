@@ -2000,3 +2000,39 @@ test('versionDrift734 persistent drift stays a precise held reason, independent 
  const result=f.budgetRun();assert.equal(result.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
  assert.equal(result.versionReadRechecks.attempted,0);assert.ok(f.checkpoint());
 });
+
+test('backup window remains claimed across unlocked RAW copying, clears after completion or safely held result',()=>{
+ const logs=[],ctx2=vm.createContext({console:{log:s=>logs.push(JSON.parse(s))}});
+ vm.runInContext(['confirmed-input-manifest','confirmed-regular-operations'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx2);
+ const head={head:{revision:9},source:{sourceGeneration:6,manifestSha:hash('source')},snapshotGeneration:4,pending:false};
+ let held=false,locked=false,claims=0,clears=0,core=0,raw=0,err=null;
+ const runId=hash('run'),t=Date.parse('2026-12-29T22:30:00+09:00');
+ ctx2._confirmExistingSnapshotTrigger_=()=>({runId,handler:'runConfirmedPortableBackup2230',triggerKind:'CLOCK'});
+ ctx2._saveConfirmedPortableBackup_=()=>{core++;assert.equal(held,true);assert.equal(locked,true);if(err==='primary')throw Error('CORE_FAILURE');return {head:head.head,archiveSha:hash('archive'),backupReadback:true,restoreReadOnly:true};};
+ ctx2._saveConfirmedPortableEvidence734_=()=>{raw++;assert.equal(locked,false);assert.equal(held,true);if(err==='raw')throw Error('CONFIRMED_EVIDENCE_RAW_HASH');return {kind:'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED'};};
+ const io={withVerifiedReadFence:f=>{assert.equal(locked,false);locked=true;try{return f();}finally{locked=false;}},
+  withScheduledBackupReadFence(f,b){assert.equal(b.mayStart(120000),true);return this.withVerifiedReadFence(f);},
+  readOwnerControl:()=>({routeActive:true,newWritersOpen:true,legacyExcluded:true}),now:()=>t,hash,
+  readBackupPolicy:()=>({seed:{}}),openExternalBackup:()=>({}),readBackupEvidenceCapture:()=>({roots:[]}),
+  beginScheduledBackupWindow(binding,started){assert.equal(locked,true);assert.equal(binding.runId,runId);assert.equal(started,t);held=true;claims++;return runId;},
+  finishScheduledBackupWindow(token){assert.equal(locked,false);assert.equal(token,runId);assert.equal(held,true);held=false;clears++;return true;}};
+ const run=()=>ctx2._runConfirmedScheduledBackup_({},io,{inspect:()=>head},{});
+ assert.equal(run().kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');assert.deepEqual([held,claims,clears,core,raw],[false,1,1,1,1]);
+ err='raw';assert.equal(run().kind,'CONFIRMED_PORTABLE_BACKUP_VERIFIED');assert.equal(logs.at(-1).kind,'CONFIRMED_PORTABLE_EVIDENCE_HELD');
+ assert.deepEqual([held,claims,clears,core,raw],[false,2,2,2,2]);
+ err='primary';assert.throws(run,/CORE_FAILURE/);assert.deepEqual([held,claims,clears,core,raw],[false,3,3,3,2]);
+});
+
+test('unstarted backup lock contention is deferred without a false verified receipt; entered archive errors stay errors',()=>{
+ const logs=[],sc=vm.createContext({console:{log:s=>logs.push(JSON.parse(s))}});
+ vm.runInContext(['confirmed-input-manifest','confirmed-regular-operations'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),sc);
+ let reason='CONFIRMED_PORT_BUSY',reads=0;
+ const io={now:()=>Date.parse('2026-12-29T22:30:00+09:00'),withScheduledBackupReadFence(){throw Error(reason);},
+  withVerifiedReadFence(){assert.fail();},readOwnerControl(){reads++;}};
+ const run=()=>sc._runConfirmedScheduledBackup_({},io,{inspect(){assert.fail();}},{});
+ for(const [error,expected] of [['CONFIRMED_PORT_BUSY','LOCK_BUSY'],['CONFIRMED_SCHEDULE_LOCK_BUDGET_DEFERRED','TIME_BUDGET']]){
+  reason=error;const r=run();assert.equal(r.kind,'CONFIRMED_PORTABLE_BACKUP_DEFERRED');assert.equal(r.resumeReason,expected);
+  assert.equal(r.clockVerified,false);assert.equal(r.backupReadback,false);assert.equal(r.restoreReadOnly,false);assert.equal(r.automaticResumeRequired,true);
+ }
+ reason='UNEXPECTED';assert.throws(run,/UNEXPECTED/);assert.equal(reads,0);assert.equal(logs.length,2);
+});

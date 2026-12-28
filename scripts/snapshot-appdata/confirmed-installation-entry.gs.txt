@@ -377,11 +377,16 @@ function _confirmedInstalledTrigger_(name,e){
  // This never interrupts an in-flight write or turns uncertainty into retry.
  const monitored=['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845',
   'runPortfolioCloseBackfill2210','runPendingTradeSnapshotRebuild'].includes(name);
+ // Keep diagnostic scope distinct from admission: all seven installed regular
+ // clocks are bounded, including historical recovery and the watchdog.
+ const bounded=monitored||['runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010','runPortfolioCloseWatchdog2030'].includes(name);
  const started=Date.now(),deadline=started+330000,runDay=new Date(started+32400000).toISOString().slice(0,10);
- const mayStart=ms=>{const now=Date.now();return !monitored||now>=started&&now+ms<=deadline;};
+ const backupHold=()=>typeof budget.backupHoldReason==='function'?budget.backupHoldReason():null;
+ const mayStart=ms=>{const now=Date.now();return !bounded||now>=started&&now+ms<=deadline&&!backupHold();};
  const trace=(phase,status)=>{
-  if(!monitored)return;
-  try{console.info(JSON.stringify({kind:'CONFIRMED_CLOCK_PHASE',handler:name,runDay,phase,status,elapsedMs:Date.now()-started}));}
+  if(!bounded)return;
+  try{console.info(JSON.stringify({kind:'CONFIRMED_CLOCK_PHASE',handler:name,runDay,phase,status,elapsedMs:Date.now()-started,
+   ...(status==='DEFERRED'?{resumeReason:backupHold()||'TIME_BUDGET'}:{})}));}
   catch(_){/* Diagnostics do not affect authorization or state. */}
  };
  const priority=runDay>='2026-12-19'?({
@@ -390,7 +395,7 @@ function _confirmedInstalledTrigger_(name,e){
   runPendingTradeSnapshotRebuild:typeof _ownerExecuteJointScheduledCashGas734_==='function'?'JOINT_RECOVERY':null
  })[name]||null:null;
  const budget={mayStart,trace,preferDependency:priority,preferCloseSource:name==='runDailyPortfolioClose1900'&&runDay>='2026-12-19'&&typeof _ownerRunScheduledMarketSourceGas734_==='function'};
- const held=phase=>({outcome:'SCHEDULED_BUDGET_DEFERRED',phase});
+ const held=phase=>({outcome:'SCHEDULED_BUDGET_DEFERRED',phase,resumeReason:backupHold()||'TIME_BUDGET',automaticResumeRequired:true});
  const phase=(label,minimum,fn)=>{
   if(!mayStart(minimum)){trace(label,'DEFERRED');return held(label);}
   trace(label,'STARTED');
@@ -587,7 +592,7 @@ function _confirmedInstalledTrigger_(name,e){
   catch(_){return {outcome:'DIVIDEND_SOURCE_HELD',historyWritten:false};}
  };
  let result;
- try{result=phase('CLOCK_ENTRY',75000,()=>_confirmedInstalledEntry_().handleTrigger(name,e,monitored?budget:null));}
+ try{result=phase('CLOCK_ENTRY',75000,()=>_confirmedInstalledEntry_().handleTrigger(name,e,bounded?budget:null));}
  catch(err){
   // The source hook independently checks the owner fence, registered
   // trigger, reviewed plan, calendar and current source. Preserve the
@@ -654,7 +659,7 @@ function _confirmedInstalledTrigger_(name,e){
  let first=null;
  if(result?.outcome==='SCHEDULED_DEPENDENCY_FIRST'&&priority&&result.dependency===priority){
   first={};
-  const stop=(status='DEFERRED')=>{const out={...result,...first,outcome:status==='DEFERRED'?'SCHEDULED_BUDGET_DEFERRED':'SCHEDULED_DEPENDENCY_HELD'};audit(status,out);return out;};
+  const stop=(status='DEFERRED')=>{const out={...result,...first,outcome:status==='DEFERRED'?'SCHEDULED_BUDGET_DEFERRED':'SCHEDULED_DEPENDENCY_HELD',...(status==='DEFERRED'?{resumeReason:backupHold()||'TIME_BUDGET',automaticResumeRequired:true}:{})};audit(status,out);return out;};
   const marketUncertain=market=>['SOURCE_COLLECTION_UNVERIFIED','SOURCE_COLLECTION_PARTIAL_UNVERIFIED',
    'SCHEDULED_BUDGET_DEFERRED','ROLLING_TRANSITION_UNCERTAIN'].includes(market?.outcome)||
    ['SCHEDULED_BUDGET_DEFERRED','ROLLING_PUBLICATION_HELD_OR_UNCERTAIN','ROLLING_BATCH_INCOMPLETE',

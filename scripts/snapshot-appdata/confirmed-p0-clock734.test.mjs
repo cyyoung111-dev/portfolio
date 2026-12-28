@@ -222,3 +222,69 @@ test('earlyInbox734 uncertain replay cannot reach joint Writer',()=>{
  const f=earlyClock734();f.c._ownerRunScheduledMarketSourceGas734_=()=>({outcome:'SOURCE_COLLECTION_CHECKED',replays:[{outcome:'RAW_REPLAY_UNVERIFIED'}]});
  assert.equal(f.run().outcome,'SCHEDULED_DEPENDENCY_HELD');assert.deepEqual(f.calls,[]);
 });
+
+// Clock budget applies to the actual historical/watchdog handlers, regardless
+// of their misleading historic names. No production environment is accessed.
+for(const handler of ['runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010','runPortfolioCloseWatchdog2030']){
+ test('all regular clock roles share bounded admission: '+handler,()=>{
+  const c=setup(),calls=[],events=[];let t=now,elapsed=335000;
+  c.Date=class extends Date{static now(){return t;}};
+  c.console={info:s=>events.push(JSON.parse(s)),log:s=>events.push(JSON.parse(s))};
+  c._confirmedInstalledEntry_=()=>({handleTrigger(n,e,b){calls.push('entry');assert.equal(typeof b.mayStart,'function');t+=elapsed;return {outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET'};}});
+  c._ownerMaintainRollingDomesticPlanGas734_=()=>{calls.push('plan');return {outcome:'TEST_ONLY'};};
+  c._ownerAdvanceDec18PlanGas734_=()=>{calls.push('transition');return {outcome:'TEST_ONLY'};};
+  c._confirmedInstalledTrigger_(handler,{});
+  assert.deepEqual(calls,['entry']);
+  if(handler==='runPortfolioHistoricalBackfill2240')assert.ok(events.some(x=>x.phase==='PLAN_TRANSITION'&&x.status==='DEFERRED'));
+  t=now;elapsed=90000;calls.length=0;c._confirmedInstalledTrigger_(handler,{});
+  assert.deepEqual(calls,handler==='runPortfolioHistoricalBackfill2240'?['entry','plan','transition']:['entry']);
+ });
+}
+test('authenticated optional clock defers during backup and naturally resumes once it is clear',()=>{
+ const c=setup(),handler='runPortfolioCloseWatchdog2030',epoch='test',release=hash('release'),clockUID='clock';
+ const cfg={epoch,release,identity:'identity',triggers:{[handler]:{uid:clockUID,eventType:'CLOCK'}}};
+ let hold='BACKUP_IN_PROGRESS',work=0,locks=0;const events=[];
+ const runtime={readForDevice:()=>assert.fail('no evaluation'),runForDevice:()=>assert.fail(),runForHandler:()=>assert.fail()};
+ const io={withExecutionLease:fn=>fn(),withScheduledExecutionLease(fn,b){locks++;assert.equal(typeof b.mayStart,'function');return fn();},
+  readControl:()=>({epoch,release,mode:'CONFIRMED',writesOpen:true,legacyWriteDisabled:true,activeLegacyWriters:0}),
+  resolveTarget:()=>assert.fail(),readOwnerCredential:()=>assert.fail(),listOwnerTriggers:()=>[{uid:clockUID,handler,eventType:'CLOCK',source:''}],
+  now:()=>now,hash,runNonce:()=>locks,handleObservation(){work++;return {queued:true};},scheduledBackupHoldReason:()=>hold};
+ const entry=c._makeConfirmedOperatingEntry_(runtime,cfg,io),budget=()=>({mayStart:()=>true,trace:(p,s)=>events.push([p,s])});
+ const b=budget(),r=entry.handleTrigger(handler,{triggerUid:clockUID},b);
+ assert.equal(r.outcome,'SCHEDULED_BUDGET_DEFERRED');assert.equal(r.resumeReason,'BACKUP_IN_PROGRESS');assert.equal(r.automaticResumeRequired,true);assert.equal(work,0);
+ assert.throws(()=>entry.handleTrigger(handler,{triggerUid:'fake'},budget()),/SNAPSHOT_TRIGGER_NOT_REGISTERED/);
+ hold=null;assert.equal(b.backupHoldReason(),null);assert.equal(entry.handleTrigger(handler,{triggerUid:clockUID},budget()).result.queued,true);
+ assert.equal(work,1);assert.deepEqual(events,[['BACKUP_PRIORITY','DEFERRED']]);
+});
+test('pre-body lock budget deferral is not authenticated or a successful calculation; real body failure is preserved',()=>{
+ const c=setup(),handler='runPendingTradeSnapshotRebuild',cfg={epoch:'test',release:hash('rel'),identity:'clock',triggers:{}};
+ let reason='CONFIRMED_SCHEDULE_LOCK_BUDGET_DEFERRED';
+ const entry=c._makeConfirmedOperatingEntry_({readForDevice(){},runForDevice(){},runForHandler(){}},cfg,{
+  withExecutionLease:f=>f(),withScheduledExecutionLease(){throw Error(reason);},readControl(){assert.fail();},resolveTarget(){},readOwnerCredential(){},
+  listOwnerTriggers(){assert.fail();},now:()=>now,hash,runNonce:()=>1,handleObservation(){assert.fail();}});
+ const r=entry.handleTrigger(handler,{}, {mayStart:()=>true});
+ assert.equal(r.outcome,'SCHEDULED_BUDGET_DEFERRED');assert.equal(r.resumeReason,'TIME_BUDGET_LOCK');assert.equal(r.clockVerified,false);assert.equal(r.calculationExecuted,false);
+ reason='CONFIRMED_PORT_BUSY';assert.throws(()=>entry.handleTrigger(handler,{}, {mayStart:()=>true}),/CONFIRMED_PORT_BUSY/);
+ reason='WRITE_UNCERTAIN';assert.throws(()=>entry.handleTrigger(handler,{}, {mayStart:()=>true}),/WRITE_UNCERTAIN/);
+});
+
+test('mandatory source clocks retain authenticated admission despite optional backup priority',()=>{
+ const c=setup(),epoch='test',release=hash('release'),handlers=['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'];
+ const cfg={epoch,release,identity:'identity',triggers:Object.fromEntries(handlers.map(h=>[h,{uid:h,eventType:'CLOCK'}]))};
+ const io={withExecutionLease:f=>f(),readControl:()=>({epoch,release,mode:'CONFIRMED',writesOpen:true,legacyWriteDisabled:true,activeLegacyWriters:0}),
+  resolveTarget:()=>assert.fail(),readOwnerCredential:()=>assert.fail(),listOwnerTriggers:()=>handlers.map(h=>({uid:h,handler:h,eventType:'CLOCK',source:''})),
+  now:()=>now,hash,runNonce:()=>1,handleObservation:()=>assert.fail(),scheduledBackupHoldReason:()=>assert.fail('mandatory source clock is independent of optional guard')};
+ const entry=c._makeConfirmedOperatingEntry_({readForDevice(){assert.fail();},runForDevice(){assert.fail();},runForHandler(){assert.fail();}},cfg,io);
+ for(const [h,b,outcome] of [[handlers[0],{preferCloseSource:true},'SCHEDULED_SOURCE_FIRST'],[handlers[1],{preferDependency:'NAV'},'SCHEDULED_DEPENDENCY_FIRST'],[handlers[2],{preferDependency:'FX'},'SCHEDULED_DEPENDENCY_FIRST']])
+  assert.equal(entry.handleTrigger(h,{triggerUid:h},{...b,mayStart:()=>true}).outcome,outcome);
+});
+test('watchdog with insufficient remaining budget never queues, and entered errors cannot be reclassified as pre-lock deferral',()=>{
+ const c=setup(),handler='runPortfolioCloseWatchdog2030',epoch='test',release=hash('rel'),cfg={epoch,release,identity:'id',triggers:{[handler]:{uid:'id',eventType:'CLOCK'}}};
+ let badBody=false,queued=0;
+ const io={withExecutionLease:f=>f(),readControl(){if(badBody)throw Error('CONFIRMED_SCHEDULE_LOCK_BUDGET_DEFERRED');return {epoch,release,mode:'CONFIRMED',writesOpen:true,legacyWriteDisabled:true,activeLegacyWriters:0};},
+  resolveTarget(){},readOwnerCredential(){},listOwnerTriggers:()=>[{uid:'id',handler,eventType:'CLOCK',source:''}],now:()=>now,hash,runNonce:()=>1,handleObservation(){queued++;}};
+ const entry=c._makeConfirmedOperatingEntry_({readForDevice(){},runForDevice(){},runForHandler(){}},cfg,io);
+ const r=entry.handleTrigger(handler,{triggerUid:'id'},{mayStart:()=>false});
+ assert.equal(r.phase,'OBSERVATION_QUEUE');assert.equal(r.automaticResumeRequired,true);assert.equal(queued,0);
+ badBody=true;assert.throws(()=>entry.handleTrigger(handler,{triggerUid:'id'},{mayStart:()=>true}),/CONFIRMED_SCHEDULE_LOCK_BUDGET_DEFERRED/);
+});

@@ -220,22 +220,35 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
   const mayStart=ms=>typeof budget?.mayStart!=='function'||budget.mayStart(ms);
   const defer=(phase,publication)=>{
    mark(phase,'DEFERRED');
-   return {outcome:'SCHEDULED_BUDGET_DEFERRED',calculationExecuted:false,phase,...(publication===null?{}:{publication})};
+   return {outcome:'SCHEDULED_BUDGET_DEFERRED',calculationExecuted:false,phase,
+    resumeReason:phase==='CLOCK_LOCK'?'TIME_BUDGET_LOCK':typeof budget?.backupHoldReason==='function'&&budget.backupHoldReason()||'TIME_BUDGET',
+    automaticResumeRequired:true,...(publication===null?{}:{publication})};
   };
   // Scheduled execution may wait for an overlapping owner renewal, without
   // retrying the operation once its body has begun. Device requests unchanged.
-  const acquire=typeof io.withScheduledExecutionLease==='function'?io.withScheduledExecutionLease:io.withExecutionLease;
-  return acquire(()=>{
-   checkedControl(true);
+  const acquire=fn=>typeof io.withScheduledExecutionLease==='function'?io.withScheduledExecutionLease(fn,budget):io.withExecutionLease(fn);
+  let entered=false;
+  try{return acquire(()=>{
+   entered=true;checkedControl(true);
    if(!Object.prototype.hasOwnProperty.call(CONFIRMED_PORTFOLIO_HANDLER_ROLE_,handler))fail('HANDLER_UNKNOWN');
    // Verify owner inventory, registered UID, actual handler and event source
    // using the existing tested trigger binder, not a caller-provided flag.
    const binding=_confirmExistingSnapshotTrigger_(cfg,event,handler,{
     listOwnerTriggers:io.listOwnerTriggers,now:io.now,hash:io.hash,runNonce:io.runNonce});
    const role=CONFIRMED_PORTFOLIO_HANDLER_ROLE_[handler];
+   // After authenticating the existing clock, defer optional heavy work while
+   // the daily independent backup owns its bounded window. This is only a
+   // scheduling gate: it cannot authorize a Writer or change source dates.
+   const optional=['runPendingTradeSnapshotRebuild','runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010','runPortfolioCloseWatchdog2030'].includes(handler);
+   if(binding.triggerKind==='CLOCK'&&optional&&typeof io.scheduledBackupHoldReason==='function'){
+    const hold=()=>{try{const r=io.scheduledBackupHoldReason();return r===null?null:['BACKUP_IN_PROGRESS','BACKUP_PRIORITY_WINDOW','BACKUP_STATE_UNVERIFIED'].includes(r)?r:'BACKUP_STATE_UNVERIFIED';}catch(_){return 'BACKUP_STATE_UNVERIFIED';}};
+    if(budget)budget.backupHoldReason=hold;
+    if(hold())return defer('BACKUP_PRIORITY',null);
+   }
    if(role==='OBSERVE_OR_REQUEUE'||role==='REGISTER_IMPACT'){
     // Existing observation/impact queue path only. Never advertise this as
     // a successful calculation or silently discard a queue notification.
+    if(!mayStart(45000))return defer('OBSERVATION_QUEUE',null);
     const result=io.handleObservation(binding,role,event);
     return {role,calculationExecuted:false,result};
    }
@@ -374,7 +387,12 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    return {...result,observation:progress.pendingCount===0?io.completeObservation(observation,progress):
      {completed:false,runId:observation.runId,pendingCount:progress.pendingCount}};
 
-  });
+  });}catch(err){
+   // Only the pre-body budget guard may classify a lock-budget miss as a
+   // deferred execution. A busy lock or uncertain entered body is not success.
+   if(!entered&&err?.message==='CONFIRMED_SCHEDULE_LOCK_BUDGET_DEFERRED')return {...defer('CLOCK_LOCK',null),clockVerified:false};
+   throw err;
+  }
  }
  return Object.freeze({handleHttp,handleTrigger});
 }

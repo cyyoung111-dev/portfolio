@@ -135,16 +135,22 @@ function _confirmedBackupEvidenceHeld734_(phase,sourceGeneration,error){
 }
 function _runConfirmedScheduledBackup_(cfg,io,authority,event){
  const runStarted=io.now();
- let evidence=null;
- const receipt=io.withVerifiedReadFence(()=>{
-  const c=io.readOwnerControl();
+ const budget={mayStart:ms=>io.now()>=runStarted&&io.now()+ms<=runStarted+330000};
+ let evidence=null,backupWindow=null,entered=false,primaryStarted=false,clockVerified=false;
+ const acquire=fn=>typeof io.withScheduledBackupReadFence==='function'?io.withScheduledBackupReadFence(fn,budget):io.withVerifiedReadFence(fn);
+ try{
+ const receipt=acquire(()=>{
+  entered=true;const c=io.readOwnerControl();
   if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)throw Error('CONFIRMED_BACKUP_PAUSED');
-  _confirmExistingSnapshotTrigger_(cfg,event,'runConfirmedPortableBackup2230',{
+  const binding=_confirmExistingSnapshotTrigger_(cfg,event,'runConfirmedPortableBackup2230',{
    listOwnerTriggers:io.listOwnerTriggers,now:io.now,hash:io.hash,runNonce:io.runNonce});
-  const policy=io.readBackupPolicy(),head=authority.inspect();
+  clockVerified=true;const policy=io.readBackupPolicy(),head=authority.inspect();
   if(head.pending)throw Error('CONFIRMED_BACKUP_PENDING');
+  if(!budget.mayStart(90000))throw Error('CONFIRMED_SCHEDULE_LOCK_BUDGET_DEFERRED');
+  if(typeof io.beginScheduledBackupWindow==='function')backupWindow=io.beginScheduledBackupWindow(binding,runStarted);
   const store=io.openExternalBackup(policy);
-  const result=_saveConfirmedPortableBackup_(authority,policy.seed,head.head,store,io.hash);
+  if(!budget.mayStart(75000))throw Error('CONFIRMED_SCHEDULE_LOCK_BUDGET_DEFERRED');
+  primaryStarted=true;const result=_saveConfirmedPortableBackup_(authority,policy.seed,head.head,store,io.hash);
   // Time-driven invocations discard the returned value. Emit only the
   // verified archive receipt, never file IDs, data, credentials or raw errors.
   const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
@@ -193,6 +199,23 @@ function _runConfirmedScheduledBackup_(cfg,io,authority,event){
   }catch(err){console.log(JSON.stringify(_confirmedBackupEvidenceHeld734_('SUPPLEMENT',head.source.sourceGeneration,err)));}
  }
  return receipt;
+ }catch(err){
+  // Only an unstarted primary backup may be classified as a safe deferral.
+  // Never retry an entered, uncertain archive write or report it verified.
+  const code=err?.message;
+  const reason=!entered&&code==='CONFIRMED_PORT_BUSY'?'LOCK_BUSY':
+   !primaryStarted&&code==='CONFIRMED_SCHEDULE_LOCK_BUDGET_DEFERRED'?'TIME_BUDGET':
+   clockVerified&&!primaryStarted&&code==='CONFIRMED_PORT_BACKUP_CLOCK_BUSY'?'BACKUP_ALREADY_ACTIVE':null;
+  if(!reason)throw err;
+  const deferred={kind:'CONFIRMED_PORTABLE_BACKUP_DEFERRED',resumeReason:reason,clockVerified,
+   backupReadback:false,restoreReadOnly:false,automaticResumeRequired:true};
+  console.log(JSON.stringify(deferred));return deferred;
+ }finally{
+  if(backupWindow&&typeof io.finishScheduledBackupWindow==='function'){
+   try{io.finishScheduledBackupWindow(backupWindow);}
+   catch(_){console.log(JSON.stringify({kind:'CONFIRMED_BACKUP_CLOCK_WINDOW_CLEANUP_DEFERRED',automaticResumeRequired:true}));}
+  }
+ }
 }
 
 

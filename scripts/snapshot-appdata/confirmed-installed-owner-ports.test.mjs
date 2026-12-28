@@ -1340,3 +1340,37 @@ test('versionDrift734 exact canonical manifest envelope uses same ID and stable 
  assert.throws(()=>wrong.store.createVersionedEvidence(name,wrong.text,wrong.control),/CONFIRMED_BACKUP_EVIDENCE_HASH/);
  assert.equal(wrong.stats().media,0);
 });
+
+test('scheduled lock retry observes remaining budget and never starts or repeats a timed-out body',()=>{
+ let attempts=0,ran=0,released=0,available=145000;
+ const lock={tryLock(ms){assert.equal(ms,30000);attempts++;available-=ms;return false;},releaseLock(){released++;}};
+ assert.throws(()=>ctx._withConfirmedScheduledUserLock734_(lock,()=>ran++,{mayStart:ms=>available>=ms}),/CONFIRMED_SCHEDULE_LOCK_BUDGET_DEFERRED/);
+ assert.deepEqual([attempts,ran,released],[1,0,0]);
+ available=250000;const ok={tryLock(ms){attempts++;available-=ms;return true;},releaseLock(){released++;}};
+ assert.throws(()=>ctx._withConfirmedScheduledUserLock734_(ok,()=>{ran++;throw Error('WRITE_UNCERTAIN')},{mayStart:ms=>available>=ms}),/WRITE_UNCERTAIN/);
+ assert.deepEqual([attempts,ran,released],[2,1,1]);
+});
+test('private backup clock window is owner-fenced, compare-owned, expiring, and optional admission only',()=>{
+ const f=fixture();let now=Date.parse('2026-12-29T23:00:00+09:00');
+ const handler='runConfirmedPortableBackup2230',uid='fixture_backup_clock',r1=hash('run1'),r2=hash('run2');
+ f.cfg.triggers[handler]={uid,eventType:'CLOCK'};f.props.set('confirmed_install_config_v1',JSON.stringify(f.cfg));
+ const p=ctx._makeConfirmedInstalledOwnerPorts_({...f.env,now:()=>now}),io=p.ownerIo,op=p.operatingIo;
+ const binding=runId=>({handler,triggerKind:'CLOCK',triggerUid:uid,identity:f.cfg.identity,runId});
+ const key=f.prefix+'backup_clock_window_v1';
+ assert.equal(op.scheduledBackupHoldReason(),null);
+ assert.throws(()=>io.beginScheduledBackupWindow(binding(r1),now),/LEASE/);
+ assert.throws(()=>io.withVerifiedReadFence(()=>io.beginScheduledBackupWindow({...binding(r1),triggerUid:'forged'},now)),/BACKUP_CLOCK_WINDOW/);
+ assert.equal(f.props.has(key),false);
+ assert.equal(io.withVerifiedReadFence(()=>io.beginScheduledBackupWindow(binding(r1),now)),r1);
+ assert.equal(op.scheduledBackupHoldReason(),'BACKUP_IN_PROGRESS');
+ assert.throws(()=>io.withVerifiedReadFence(()=>io.beginScheduledBackupWindow(binding(r2),now)),/BACKUP_CLOCK_BUSY/);
+ assert.equal(io.finishScheduledBackupWindow(r2),false);assert.equal(JSON.parse(f.props.get(key)).runId,r1);
+ now+=375000;assert.equal(op.scheduledBackupHoldReason(),null);
+ assert.equal(io.withVerifiedReadFence(()=>io.beginScheduledBackupWindow(binding(r2),now)),r2);
+ assert.equal(io.finishScheduledBackupWindow(r1),false);assert.equal(io.finishScheduledBackupWindow(r2),true);assert.equal(f.props.has(key),false);
+ now=Date.parse('2026-12-30T22:09:00+09:00');assert.equal(op.scheduledBackupHoldReason(),'BACKUP_PRIORITY_WINDOW');
+ now=Date.parse('2026-12-30T22:52:00+09:00');assert.equal(op.scheduledBackupHoldReason(),null);
+ f.props.set(key,'damaged');assert.equal(op.scheduledBackupHoldReason(),'BACKUP_STATE_UNVERIFIED');
+ assert.throws(()=>io.withVerifiedReadFence(()=>io.beginScheduledBackupWindow(binding(r2),now)),/BACKUP_CLOCK_WINDOW/);
+ assert.equal(f.props.get(key),'damaged');
+});
