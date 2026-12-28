@@ -453,7 +453,9 @@ function _confirmedInstalledTrigger_(name,e){
     Array.isArray(joint.dates)&&joint.dates.length<=30&&joint.dates.every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d))?
     {publicationSha:joint.publicationSha,dates:joint.dates}:null;
    const report={kind:'CONFIRMED_SCHEDULED_PHASE_SUMMARY',handler:name,finishedAt:new Date(Date.now()).toISOString(),calculation,
-    ...(hourlyNavRetry?{hourlyNavRetry}:{}),marketCollection:status(market),marketPublication:status(market?.rollingPublication??market?.pilotPublication),
+    ...(hourlyNavRetry?{hourlyNavRetry}:{}),
+    ...(joint?.fxCloseoutSkipped===true?{jointFxCloseout:'SKIPPED_DOMESTIC_HELD'}:{}),
+    marketCollection:market==null&&hourlyNavRetry?hourlyNavRetry:status(market),marketPublication:status(market?.rollingPublication??market?.pilotPublication),
     marketJobs:Array.isArray(market?.jobs)?market.jobs.slice(0,3).map(status):[],
     marketReplays:Array.isArray(market?.replays)?market.replays.slice(0,3).map(status):[],
     marketCollectionFailure:market?.outcome==='SOURCE_COLLECTION_UNVERIFIED'?
@@ -687,21 +689,24 @@ function _confirmedInstalledTrigger_(name,e){
    // observation. Do not retry the writer in this invocation; any other
    // state remains on its existing reconciliation route.
    const jointHeld=first.jointPublication;
+   const navEligible=priority==='JOINT_RECOVERY'&&outcome==='JOINT_CASH_EVIDENCE_HELD'&&
+      /^\d{4}-\d{2}-\d{2}$/.test(jointHeld.date||'')&&
+      Array.isArray(jointHeld.missing)&&jointHeld.missing.some(m=>['F00001','F00002'].includes(m?.kind)&&
+       ['PROVIDER_UNAVAILABLE','NO_PUBLISHED_ROWS','SOURCE_RECEIPT_MISSING','RAW_REPLAY_MISSING','RAW_REPLAY_REQUIRED'].includes(m.reason));
    if(priority==='JOINT_RECOVERY'&&outcome==='JOINT_CASH_EVIDENCE_HELD'&&
       /^\d{4}-\d{2}-\d{2}$/.test(jointHeld.date||'')&&
       Array.isArray(jointHeld.missing)&&jointHeld.missing.some(m=>m?.kind==='fx'&&['NO_RETAINED_FX_RECEIPT','AWAITING_SCHEDULED_FX_RECEIPT'].includes(m.reason))&&
       typeof _ownerCollectJointMorningKmbGas734_==='function'){
+    if(navEligible)hourlyNavRetry='DEFERRED_FOR_FX';
     try{first.jointKmbSource=phase('JOINT_KMB_RECOVERY',75000,()=>_ownerCollectJointMorningKmbGas734_(name,e,jointHeld.date));}
     catch(err){first.jointKmbSource={outcome:'FX_HELD_OR_UNCERTAIN',failureCode:_confirmedScheduledJointFailure734_(err)};}
     if(first.jointKmbSource?.outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
     if(first.jointKmbSource!==null)return stop('DEPENDENCY_HELD');
    }
-   if(priority==='JOINT_RECOVERY'&&outcome==='JOINT_CASH_EVIDENCE_HELD'&&
-      /^\d{4}-\d{2}-\d{2}$/.test(jointHeld.date||'')&&
-      Array.isArray(jointHeld.missing)&&jointHeld.missing.some(m=>['F00001','F00002'].includes(m?.kind)&&
-       ['PROVIDER_UNAVAILABLE','NO_PUBLISHED_ROWS','SOURCE_RECEIPT_MISSING','RAW_REPLAY_MISSING','RAW_REPLAY_REQUIRED'].includes(m.reason))&&
-      typeof _ownerRunScheduledMarketSourceGas734_==='function'){
-    if(!mayStart(140000)){
+   if(navEligible){
+    if(typeof _ownerRunScheduledMarketSourceGas734_!=='function'){
+     hourlyNavRetry='NO_ROUTE';
+    }else if(!mayStart(140000)){
      hourlyNavRetry='BUDGET_SKIPPED';
      trace('JOINT_NAV_SOURCE_RETRY','DEFERRED');
     }else{

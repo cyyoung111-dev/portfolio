@@ -5059,9 +5059,19 @@ function _prepareJointScheduledCashCandidate734_(env,cfg,prior,date,backup,io,re
   try{const value=fn();mark('RETURNED');return value;}
   catch(err){mark('FAILED');throw err;}
  };
- const d=timed('JOINT_DOMESTIC',()=>readDomestic(env,cfg,prior,date,true)),
-  p=timed('JOINT_FX_CLOSEOUT',()=>readArtifacts(env,cfg,prior,date,backup,io.codec));
- if(!same(source,d.source)||!same(source,p.source)||d.date!==date||p.date!==date)fail('SOURCE');
+ const d=timed('JOINT_DOMESTIC',()=>readDomestic(env,cfg,prior,date,true));
+ if(!same(source,d.source)||d.date!==date)fail('SOURCE');
+ if(env.hourlyRolling734===true&&Array.isArray(d.missing)&&d.missing.length){
+  // Only a missing pointer can signal the existing independent KMB lane.
+  // Presence proves nothing. Never publish or reuse these unchecked artifacts.
+  const missing=[...d.missing];
+  if(env.get('confirmed_install_'+cfg.epoch+'_joint_auto_kmb_'+date)===null)
+   missing.push({kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'});
+  try{env.jointMark734?.('JOINT_FX_CLOSEOUT','SKIPPED_DOMESTIC_HELD');}catch(_){}
+  return {...held(missing),fxCloseoutSkipped:true};
+ }
+ const p=timed('JOINT_FX_CLOSEOUT',()=>readArtifacts(env,cfg,prior,date,backup,io.codec));
+ if(!same(source,p.source)||p.date!==date)fail('SOURCE');
  const missing=[...d.missing,...p.missing];if(missing.length)return held(missing);
  if(d.refs.length!==3||!['closingPrices','F00001','F00002'].every(k=>d.refs.filter(r=>r.kind===k).length===1)||
     !p.continuity||!same(p.continuity.source,source)||p.continuity.date!==date)fail('COVERAGE');
@@ -6506,10 +6516,11 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
    }
    const backup=withFence(()=>ports.ownerIo.openExternalBackup(ports.ownerIo.readBackupPolicy()));
    const candidatePolicy=direct?{...policy,exactDec17ArchiveReplay:true,executionApprovalRef:manual.executionApprovalRef}:policy;
-   const candidateEnv=recovery&&!manual?{...env,jointMark734:mark}:env;
+   const candidateEnv=recovery&&!manual?{...env,jointMark734:mark,hourlyRolling734:policy.rolling===true&&policy.yearEnd===true}:env;
    const candidate=readBeforeAnyWrite(()=>_prepareJointScheduledLiveCandidate734_(candidateEnv,cfg,a,expected,target,backup,null,candidatePolicy));
    if(candidate.outcome!==(policy.yearEnd?'JOINT_YEAR_END_SIX_INPUT_CANDIDATE_NOT_APPROVED':'JOINT_SCHEDULED_CANDIDATE_NOT_APPROVED'))
-    return {outcome:'JOINT_CASH_EVIDENCE_HELD',date:target,missing:candidate.missing||[]};
+    return {outcome:'JOINT_CASH_EVIDENCE_HELD',date:target,missing:candidate.missing||[],
+     ...(candidate.fxCloseoutSkipped===true?{fxCloseoutSkipped:true}:{})};
    if(policy.yearEnd&&!_jointYearEndObservation734_(env,policy,candidate,target,planRef?.sha,cfg))
     return {outcome:'JOINT_CASH_EVIDENCE_HELD',date:target,reason:'YEAR_END_OBSERVATION_SCOPE_UNVERIFIED'};
    if(manual){

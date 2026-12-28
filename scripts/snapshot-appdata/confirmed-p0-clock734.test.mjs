@@ -133,3 +133,56 @@ test('one plan read per domestic pass, uncached live checks, altered bytes and p
  drift=true;assert.throws(run,/JOINT_ROLLING_POLICY_DRIFT/);
  drift=false;bad=true;assert.throws(run,/JOINT_CASH_EVIDENCE_DIGEST/);
 });
+
+function heldHourly734(){
+ const c=setup(),d='2026-12-24',source={n:14},events=[],counts={fx:0,nav:0,artifacts:0,pointer:0};
+ const state={domestic:false,pointer:'retained',wrong:false};
+ c.Date=class extends Date{static now(){return now;}};
+ c.console={info:s=>events.push(JSON.parse(s)),log:s=>events.push(JSON.parse(s))};
+ c._confirmedInputManifest_=()=>({source});
+ const env={now:()=>now,hourlyRolling734:true,jointMark734:(phase,status)=>events.push({phase,status}),
+  get(k){assert.equal(k,'confirmed_install_e_joint_auto_kmb_'+d);counts.pointer++;return state.pointer;}};
+ const candidate=()=>c._prepareJointScheduledCashCandidate734_(env,{epoch:'e'},{},d,null,
+  {inspect:()=>({source,pending:false,singleWriter:true,controlSha:hash('ctrl'),snapshotDates:[],priorAttempt:'NOT_STARTED'}),
+   calculate(){assert.fail('unexpected calculation');},verifyCloseoutContinuity(){assert.fail();}},
+  ()=>({date:d,source:state.wrong?{n:15}:source,missing:state.domestic?[]:[{kind:'F00002',reason:'PROVIDER_UNAVAILABLE'}]}),
+  ()=>{counts.artifacts++;return {date:d,source,missing:[{kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'}]};});
+ c._ownerExecuteJointScheduledCashGas734_=()=>{
+  const r=candidate();assert.equal(r.publicationAuthorized,false);assert.equal(r.outcome,'HELD');
+  return {...r,outcome:'JOINT_CASH_EVIDENCE_HELD'};
+ };
+ c._ownerMaintainRollingDomesticPlanGas734_=undefined;c._ownerAdvanceDec18PlanGas734_=undefined;
+ c._confirmedInstalledEntry_=()=>({handleTrigger(n,e,b){return b.preferDependency?
+  {outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:'JOINT_RECOVERY'}:{outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET'};}});
+ c._ownerCollectJointMorningKmbGas734_=(n,e,date)=>{assert.equal(date,d);counts.fx++;return {outcome:'KMB_WAIT_PENDING_SOURCE'};};
+ c._ownerRunScheduledMarketSourceGas734_=(n,e,m,b,date)=>{
+  assert.equal(date,d);counts.nav++;return {outcome:'NO_REVIEWED_SOURCE_JOB',jobs:[]};
+ };
+ const run=()=>{events.length=0;c._confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',{});
+  return events.find(x=>x.kind==='CONFIRMED_SCHEDULED_PHASE_SUMMARY');};
+ return {run,candidate,state,counts,events,c};
+}
+test('12/24 KB unavailable with retained FX skips detailed artifacts and preserves no-job summary',()=>{
+ const f=heldHourly734(),s=f.run();
+ assert.equal(s.hourlyNavRetry,'NO_REVIEWED_SOURCE_JOB');assert.equal(s.marketCollection,'NO_REVIEWED_SOURCE_JOB');
+ assert.equal(s.jointFxCloseout,'SKIPPED_DOMESTIC_HELD');
+ assert.equal(s.jointHold.date,'2026-12-24');assert.equal(s.jointHold.missing[0].kind,'F00002');
+ assert.deepEqual(f.counts,{fx:0,nav:1,artifacts:0,pointer:1});
+ assert.ok(f.events.some(x=>x.phase==='JOINT_FX_CLOSEOUT'&&x.status==='SKIPPED_DOMESTIC_HELD'));
+});
+test('simultaneous NAV/FX gap retains independent FX priority and resumes full checks once domestic is ready',()=>{
+ const f=heldHourly734();f.state.pointer=null;
+ const both=f.run();assert.equal(both.hourlyNavRetry,'DEFERRED_FOR_FX');assert.equal(both.jointHold.missing.length,2);
+ assert.deepEqual(f.counts,{fx:1,nav:0,artifacts:0,pointer:1});
+ f.state.domestic=true;
+ const fx=f.run();assert.equal(fx.jointFxCloseout,undefined);assert.equal(fx.jointHold.missing.length,1);
+ assert.deepEqual(f.counts,{fx:2,nav:0,artifacts:1,pointer:1});
+});
+test('domestic source drift stops before even a pointer hint',()=>{
+ const f=heldHourly734();f.state.wrong=true;
+ assert.throws(f.candidate,/CANDIDATE734_SOURCE/);assert.equal(f.counts.pointer,0);assert.equal(f.counts.artifacts,0);
+});
+test('absent NAV adapter and missing approved job remain distinguishable',()=>{
+ const f=heldHourly734();f.c._ownerRunScheduledMarketSourceGas734_=undefined;
+ const s=f.run();assert.equal(s.hourlyNavRetry,'NO_ROUTE');assert.equal(s.marketCollection,'NO_ROUTE');assert.equal(f.counts.nav,0);
+});
