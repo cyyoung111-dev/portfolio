@@ -4955,3 +4955,81 @@ test('exactDay734 19h receipt through scheduled journal, evaluation and private 
  assert.deepEqual(JSON.parse(table[1][0].slice(3)).latest,rows);
  assert.deepEqual([pubs,saves,copies],[1,1,1]);
 });
+
+function inboxSidecar734(){
+ const x=earlyInbox734(),{job,plan,f,hour,close}=x;
+ delete job.providerOpenDates;delete job.earlyInboxRoutes;delete job.navRetryOnHourly;
+ job.navCalendarEvidenceSha=hash('original-date-proof');
+ const next={...job,from:f.today,to:f.today,runDate:'2026-12-29',navCalendarEvidenceSha:hash('next-date-proof')};
+ plan.jobs.push(next);
+ const active={eligible:true,outcome:'ACTIVE_PLAN_VERIFIED',plan,expiresAt:plan.expiresAt,
+  planRef:{sha:plan.receiptSha},policyRef:{sha:hash('policy')},activationRef:{sha:hash('activation')}};
+ const consumer=hash('consumer'),approval={kind:'rolling-nav-inbox-observation-734',scope:'EXACT_NAV_INBOX_OBSERVATION_ONLY_734',
+  ownerApproved:true,approvalReceipt:'issue734-comment-123',consumerSha:consumer,planRef:active.planRef,policyRef:active.policyRef,activationRef:active.activationRef,
+  approvedAt:f.now-2000,notBefore:f.now-1000,expiresAt:f.now+60000,entries:[job,next].map((j,i)=>({
+   code:j.code,targetDate:j.to,navCalendarEvidenceSha:j.navCalendarEvidenceSha,providerCalendarEvidenceSha:hash('provider-calendar'),
+   source:'KOFIA_OFFICIAL_DISPLAY',routes:[hour,close],providerOpenDates:[f.today],...(i?{sameDayWitness:true}:{})}))};
+ const scope=(a=approval,h=hour)=>ctx._reviewedEarlyNavInboxScope734_(active,a,h,f.today,f.now,consumer);
+ return {...x,active,consumer,approval,next,scope};
+}
+test('earlySidecar734 exact past source preserves immutable plan and same-day is witness only',()=>{
+ const {f,plan,job,hour,close,scope,run,state}=inboxSidecar734();
+ const original=canonical(plan.jobs);assert.equal(ctx._scheduledMarketJobs734_(plan,close,f.today,true).length,0);
+ const selected=scope();assert.equal(selected.past.length,1);assert.equal(selected.witness.length,1);assert.equal(selected.publicationAuthorized,false);
+ plan.earlyInboxSupplement734=selected;
+ assert.equal(ctx._scheduledMarketJobs734_(plan,close,f.today,true).length,0,'scope is exact handler-bound');
+ assert.equal(ctx._scheduledMarketJobs734_(plan,hour,f.today,true).length,1);
+ assert.equal(run().jobs[0].outcome,'SOURCE_ONLY');assert.equal(state.saved.planSha,plan.receiptSha);
+ assert.equal(state.saved.job.from,f.date);assert.equal(state.saves,1);assert.equal(canonical(plan.jobs),original);
+ assert.equal(ctx._replayScheduledMarketResult734_(f.prior,state.saved,job,f.io,true).publicationAuthorized,false);
+ assert.equal(ctx._scheduledMarketJobs734_(plan,'runPortfolioMorningKrxBackfill0845',f.today).some(j=>j.to===f.today&&j.kind==='NAV'),false);
+});
+test('earlySidecar734 deny stale identity, mismatched binding, unreviewed route, date and duplicate',()=>{
+ const {approval,scope,active,f}=inboxSidecar734();
+ for(const change of [
+  a=>a.ownerApproved=false,a=>a.consumerSha=hash('other'),a=>a.planRef={sha:hash('other')},
+  a=>a.policyRef={sha:hash('other')},a=>a.activationRef={sha:hash('other')},a=>a.expiresAt=f.now,
+  a=>a.expiresAt=active.expiresAt+1,a=>a.entries[0].routes=['runPortfolioCloseBackfill2210'],
+  a=>a.entries[0].navCalendarEvidenceSha=hash('other'),a=>a.entries[0].providerOpenDates=['2026-12-27'],
+  a=>a.entries[0].providerOpenDates=['2026-12-31'],a=>delete a.entries[1].sameDayWitness,
+  a=>a.entries.push(a.entries[0]),a=>a.entries[0].targetDate='2026-12-25',a=>a.entries[0].source='OTHER'
+ ]){const a=clone(approval);change(a);assert.throws(()=>scope(a),/EARLY_NAV_INBOX734_/);}
+ assert.throws(()=>scope(approval,'runPortfolioCloseBackfill2210'),/EARLY_NAV_INBOX734_/);
+});
+test('earlySidecar734 validates durable official witness only, never writes or calls provider',()=>{
+ const {f,scope}=inboxSidecar734();const w=scope().witness[0];f.display.targetDate=f.today;
+ const check=r=>ctx._verifyEarlyNavInboxWitness734_(w,f.prior,f.io,r,f.today,f.now);
+ const proof=check(f.receipt());assert.equal(proof.outcome,'EARLY_INBOX_OBSERVED_ONLY');
+ assert.equal(proof.confirmed,false);assert.equal(proof.publicationAuthorized,false);assert.equal(proof.rawSha,f.receipt().sha);
+ assert.equal(check(null).outcome,'EARLY_INBOX_NOT_RECEIVED');
+ assert.equal(check({...f.receipt(),sha:hash('bad')}).outcome,'EARLY_INBOX_UNVERIFIED');
+ f.display.observedAt=new Date(f.now+1).toISOString();assert.equal(check(f.receipt()).outcome,'EARLY_INBOX_UNVERIFIED');
+ assert.equal(f.writes.length,0);
+});
+test('earlySidecar734 immutable pointer/file identity, digest and reread fence',()=>{
+ const {f,active,approval,hour,consumer}=inboxSidecar734(),cfg={epoch:'synthetic',projectId:'p',cloudAppId:'a',packageSha:hash('pkg')};
+ const body=JSON.stringify({...approval,...cfg}),sha=hash(body),ref={id:'fixture_early_scope_012345',sha,name:'portfolio-owner-'+cfg.epoch+'-rolling-nav-inbox-observation-734-'+sha+'.json'};
+ const raw=JSON.stringify(ref);let current=raw,content=body;
+ const env={now:()=>f.now,hash,get:()=>current,readAppData:()=>({name:ref.name,text:content})};
+ const read=()=>ctx._readReviewedEarlyNavInboxScope734_(env,cfg,active,hour,f.today,consumer,raw);
+ assert.equal(read().approvalSha,sha);current='changed';assert.throws(read,/DRIFT/);current=raw;content+=' ';assert.throws(read,/DIGEST/);
+});
+
+test('earlySidecar734 private inbox stays eligible during external provider cooldown without reopening provider',()=>{
+ const x=inboxSidecar734(),{f,job,plan,ports,run,scope}=x;
+ // Other approved exact dates compete for two slots. The oldest private
+ // inbox must not lose its turn just because external provider had a 429.
+ for(const d of ['2026-12-22','2026-12-23']){
+  const proof=hash('calendar-'+d);plan.jobs.push({...job,from:d,to:d,navCalendarEvidenceSha:proof});
+  x.approval.entries.push({...x.approval.entries[0],targetDate:d,navCalendarEvidenceSha:proof});
+ }
+ plan.earlyInboxSupplement734=scope();
+ const key=hash(canonical(f.spec)),prev={outcome:'PROVIDER_UNAVAILABLE',scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,jobSha:key,job:f.spec,
+  receiptSha:hash('previous-429'),planSha:plan.receiptSha,source:manifest(f.prior).source,
+  observedAt:f.now-1000,result:{outcome:'PROVIDER_UNAVAILABLE',httpStatus:429}};
+ ports.readReceipt=k=>k===key?prev:null;
+ ports.readNavRotation=()=>({F00002:'2026-12-23',roundEnd:{F00002:f.date}});ports.advanceNavRotation=()=>{};
+ const seen=[];ports.readKofiaKbDisclosure=spec=>{seen.push(spec.to);return spec.to===f.date?f.receipt():null;};
+ const out=run();assert.equal(seen[0],f.date);assert.equal(out.jobs[0].outcome,'SOURCE_ONLY');
+ assert.equal(f.writes.length,1);
+});

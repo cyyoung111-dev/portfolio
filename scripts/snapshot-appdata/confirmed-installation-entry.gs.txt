@@ -471,7 +471,8 @@ function _confirmedInstalledTrigger_(name,e){
     {publicationSha:joint.publicationSha,dates:joint.dates}:null;
    const report={kind:'CONFIRMED_SCHEDULED_PHASE_SUMMARY',handler:name,finishedAt:new Date(Date.now()).toISOString(),calculation,
     ...(earlyNav?{earlyNav:status(earlyNav),earlyNavJobs:(earlyNav.jobs||[]).slice(0,2).map(status),
-     earlyNavReplays:(earlyNav.replays||[]).slice(0,2).map(status)}:{}),
+     earlyNavReplays:(earlyNav.replays||[]).slice(0,2).map(status),
+     earlyNavObservations:(earlyNav.observations||[]).slice(0,2).map(status)}:{}),
     ...(hourlyNavRetry?{hourlyNavRetry}:{}),
     ...(joint?.fxCloseoutSkipped===true?{jointFxCloseout:'SKIPPED_DOMESTIC_HELD'}:{}),
     marketCollection:market==null&&hourlyNavRetry?hourlyNavRetry:status(market),marketPublication:status(market?.rollingPublication??market?.pilotPublication),
