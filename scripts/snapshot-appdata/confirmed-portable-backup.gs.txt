@@ -1645,6 +1645,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
  // bottleneck without allowing an unbounded invocation. Only the observed
  // elapsed time in this invocation informs the next admission. The existing
  // per-I/O guard and verification/recapture rules still govern every group.
+ const supplementStart=io.now();
  const maxOptionalGroups=12,baseReserve=90000,ioReserve=35000;
  const pending=r=>r.unbackedReceipts>0||r.missingSources>0||r.revalidationDue>0||r.retirementPending===true;
  let deferredByBudget=false,failureCode=null,failureStage=null,peakGroupMs=0,resumeReason=null;
@@ -1657,7 +1658,7 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
   const reserve=Math.max(limit===0?120000:baseReserve,Math.ceil(peakGroupMs*1.5)+ioReserve);
   if(!mayStart(reserve)){deferredByBudget=true;resumeReason='TIME_BUDGET';break;}
   try{
-   const start=io.now(),replansBefore=captureReplans,next=run(limit);
+   const start=io.now(),attemptsBefore=attemptedReceipts.size,replansBefore=captureReplans,next=run(limit);
    if(captureReplans!==replansBefore)root=next;
    peakGroupMs=Math.max(peakGroupMs,Math.max(0,io.now()-start));
    groups++;sourceReuseTotal+=next.sourceReadsReused;externalReuseTotal+=next.reusedExternalObjects;
@@ -1667,7 +1668,9 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
    last=next;
    if(!progress&&pending(last)){
     deferredByBudget=!!last.priorProofDeferred||last.retirementDeferred===true;
-    if(!deferredByBudget&&last.deferredSources>0)continue;
+    // Rotate only after an actual attempt. Otherwise the same group
+    // would consume the rest of this invocation without moving the cursor.
+    if(!deferredByBudget&&last.deferredSources>0&&attemptedReceipts.size>attemptsBefore)continue;
     resumeReason=deferredByBudget?'TIME_BUDGET':last.unbackedReceipts>0?'ROTATION_EXHAUSTED':'NO_PROGRESS';break;
    }
   }catch(err){
@@ -1680,7 +1683,13 @@ function _runConfirmedPortableEvidenceBudgetedCycle734_(cfg,archiveSha,head,back
   }
  }
  if(pending(last)&&!resumeReason)resumeReason='GROUP_LIMIT';
- return {...last,kind:pending(last)||failureCode||deferredByBudget?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':last.kind,
+ // Count only independently verified receipts still present after recapture.
+ const elapsed=Math.max(0,io.now()-supplementStart);
+ const rawProgress=last.unbackedReceipts===0?'INVENTORY_COVERED':newVerified.size?'ADVANCING':
+  failureCode?'HELD':groups===1?'NOT_SAMPLED':last.revalidationDue>0?'REVALIDATING':'NO_NEW_DURABLE';
+ return {rawProgress,supplementElapsedMs:elapsed,
+  verifiedPerMinute:elapsed>0&&groups>1?Math.round(6000000*newVerified.size/elapsed)/100:null,
+  ...last,kind:pending(last)||failureCode||deferredByBudget?'CONFIRMED_PORTABLE_EVIDENCE_PARTIAL':last.kind,
   checkpointedGroups:groups,rootCheckpointSha:root.setSha,rootObjects:root.rootObjects,rootPartitions:root.rootPartitions,rootCapacityRemaining:root.rootCapacityRemaining,rootMissingSources:root.unverifiedSources??0,rootCapacityRisk:root.rootCapacityRemaining<=16,
   priorAudit:rootAudit,previouslyVerifiedReceipts:last.durablyArchivedReceipts-newVerified.size,
   verifiedThisRun:newVerified.size,newVerifiedReceipts:newVerified.size,sourceReadsReused:sourceReuseTotal+sourceCacheHits,reusedExternalObjects:externalReuseTotal,

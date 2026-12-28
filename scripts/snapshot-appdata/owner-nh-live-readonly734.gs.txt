@@ -57,6 +57,11 @@ function _ownerNhIndicativeQuoteRead734_(request,ports){
     const path=us?'/gbstock/quote/v1/current':item.type==='ETF'?'/krstock/quote/v1/etfCurrent':'/krstock/quote/v1/currentPrice';
     const req={iem_cd:item.code};if(kr&&path.endsWith('currentPrice'))req.market_cd='KRX';
     let response;try{response=ports.postQuote(path,req,bearer);}catch(_){missing.push({code:item.code,reason:'NH_NETWORK_HELD'});break;}
+    if(response?.status===403||response?.status===200){
+     let errorBody;
+     try{errorBody=typeof response.text==='string'?JSON.parse(response.text):response.body;}catch(_){}
+     if(errorBody?.code==='IGW40302')return held('NH_IP_REGISTRATION_HELD');
+    }
     if(!response||response.status!==200){missing.push({code:item.code,reason:[401,403,429].includes(response?.status)?'NH_AUTH_OR_RATE_HELD':'NH_QUOTE_HELD'});break;}
     let body;try{body=typeof response.text==='string'?JSON.parse(response.text):response.body;}catch(_){missing.push({code:item.code,reason:'NH_SCHEMA_UNVERIFIED'});continue;}
     const row=body?.Output_0,price=Number(us?row?.trdprc:row?.stck_prpr);

@@ -1737,3 +1737,14 @@ test('812 history revalidation deferred by budget is carried but never counted d
  for(let i=0;i<8&&next.automaticResumeRequired;i++){time=0;let g=0;next=f.budgetRun({archive:'budget-resume-'+i,nowFn:()=>time,onCheckpoint:()=>{if(++g===3)time=260000}});}
  assert.equal(next.durablyArchivedReceipts,27);assert.equal(next.rawBackedArchivedReceipts,26);assert.equal(next.receiptOnlyArchivedReceipts,1);
 });
+
+test('boundary734 RAW stalled budget and measured next scheduled throughput',()=>{
+ const f=cycleFixture();f.io.pendingMarketReceipts=Array.from({length:9},(_,i)=>f.add(18000+i,1));
+ let time=0;
+ const run=(root,archive)=>{time=0;return f.budgetRun({archive,deadline:300000,nowFn:()=>time,onCheckpoint:()=>{time=time?time+45000:root;}});};
+ const a=run(225000,'a');assert.equal(a.rawProgress,'NOT_SAMPLED');assert.equal(a.automaticResumeRequired,true);
+ const b=run(145000,'b');assert.equal(b.verifiedThisRun,4);assert.equal(b.verifiedPerMinute,2.67);
+ assert.equal(b.rawProgress,'ADVANCING');assert.equal(b.automaticResumeRequired,true);
+ const d=f.budgetRun({archive:'c'});assert.equal(d.rawProgress,'INVENTORY_COVERED');assert.equal(d.previouslyVerifiedReceipts,4);
+ assert.equal(d.automaticResumeRequired,false);
+});

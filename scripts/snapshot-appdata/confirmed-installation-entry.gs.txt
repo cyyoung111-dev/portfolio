@@ -257,7 +257,9 @@ function _confirmedScheduledPlanContinuity734_(maintenance){
     !['UNVERIFIED','NOT_CONFIGURED','STAGED','ACTIVE','EXPIRED','REVOKED','REFERENCE_MISMATCH'].includes(c.policyStatus)||
     !['NOT_CONFIGURED','UNVERIFIED','ACTIVATION_REVIEW_REQUIRED','ACTIVATION_REFERENCE_PRESENT'].includes(c.successorStatus)||
     !['VERIFY_POLICY','REVIEW_SUCCESSOR_POLICY','PREPARE_SUCCESSOR','VERIFY_SCHEDULED_ACTIVATION','REVIEW_SUCCESSOR_ACTIVATION'].includes(c.nextAction))return null;
- return {checkedAt:c.checkedAt,planExpiresAt:c.planExpiresAt,planExpired:c.planExpired,
+ const cutoff=c.approvalCutoff;
+ return {...(time(cutoff)&&cutoff<=c.planExpiresAt&&time(c.policyExpiresAt)&&cutoff<=c.policyExpiresAt?
+  {approvalCutoff:cutoff,approvalWindowEnded:c.checkedAt>=cutoff}:{}),checkedAt:c.checkedAt,planExpiresAt:c.planExpiresAt,planExpired:c.planExpired,
   policyExpiresAt:c.policyExpiresAt,policyStatus:c.policyStatus,successorStatus:c.successorStatus,
   publicationAuthorized:false,policyRenewalDue:c.policyRenewalDue,nextAction:c.nextAction};
 }

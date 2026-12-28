@@ -829,6 +829,8 @@ function _jointDomesticCloseCoverage734_(prior,date,codes,e,result){
 // claim that the provider has published. The same reviewed job identity and
 // calendar evidence remain bound to every allowed observation day.
 function _effectiveRollingNavJob734_(j,day){
+ if(j.kind==='NAV'&&j.providerOpenDates!==undefined&&
+    (!Array.isArray(j.providerOpenDates)||!j.providerOpenDates.includes(day)))return null;
  if(j.runDate===day)return j;
  if(j.kind!=='NAV'||j.runDayStatus!=='OPEN'||!j.navObservationThrough||
     j.runDate>day||day>j.navObservationThrough||j.from!==j.to||
@@ -2722,7 +2724,12 @@ function _prepareRollingDomesticPlan734_(cfg,window,days,hash){
  const count=(stamp(window.to)-stamp(window.from))/ms+1;
  if(!Number.isInteger(count)||count<1||count>31||!Array.isArray(days)||days.length!==count)fail('COVERAGE');
  const jobs=[],evidence=[];
- const observe=(v,d)=>{if(v.observationThrough===undefined)return {};if(!day(v.observationThrough)||v.observationThrough<d||v.observationThrough>window.to||(stamp(v.observationThrough)-stamp(v.targetDate))/ms>10)fail('NAV_OBSERVATION_WINDOW');return {navObservationThrough:v.observationThrough};};
+ const observe=(v,d)=>{
+  const dates=v.providerOpenDates;
+  if(dates!==undefined&&(!Array.isArray(dates)||dates[0]!==d||!day(v.observationThrough)||
+     dates.some((x,i)=>!day(x)||x>v.observationThrough||(i&&dates[i-1]>=x)||
+      [0,6].includes(new Date(x+'T00:00:00Z').getUTCDay()))))fail('NAV_PROVIDER_CALENDAR');
+  if(v.observationThrough===undefined)return {};if(!day(v.observationThrough)||v.observationThrough<d||v.observationThrough>window.to||(stamp(v.observationThrough)-stamp(v.targetDate))/ms>10)fail('NAV_OBSERVATION_WINDOW');return {navObservationThrough:v.observationThrough,...(dates===undefined?{}:{providerOpenDates:dates.slice()})};};
  const hourly=(v,d)=>{if(v.navRetryOnHourly===undefined)return {};if(v.navRetryOnHourly!==true||!day(v.observationThrough)||v.observationThrough<d||v.targetDate<'2026-12-19')fail('NAV_HOURLY_SCOPE');return {navRetryOnHourly:true};};
  const early=(v,d,r)=>{if(v.sameDayObservation===undefined)return {};if(v.sameDayObservation!==true||r.status!=='OPEN'||v.targetDate!==d||r.navRetryOnCloseBackfill!==true||!day(v.observationThrough)||v.observationThrough<=d)fail('NAV_SAME_DAY_SCOPE');return {sameDayObservation:true};};
  for(let i=0;i<count;i++){
@@ -2748,7 +2755,7 @@ function _prepareRollingDomesticPlan734_(cfg,window,days,hash){
     }
     jobs.push({...common,kind:'CLOSE',handler:'runDailyPortfolioClose1900'});
     evidence.push({date:d,status:r.status,calendarEvidenceSha:r.calendarEvidenceSha,navStatus:'OPEN_INDEPENDENT',
-     nav:nav.map(v=>({code:v.code,classId:v.classId,targetDate:v.targetDate,calendarEvidenceSha:v.calendarEvidenceSha,...(v.observationThrough===undefined?{}:{observationThrough:v.observationThrough}),...hourly(v,d)})),...retryField});
+     nav:nav.map(v=>({code:v.code,classId:v.classId,targetDate:v.targetDate,calendarEvidenceSha:v.calendarEvidenceSha,...(v.observationThrough===undefined?{}:{observationThrough:v.observationThrough}),...(v.providerOpenDates===undefined?{}:{providerOpenDates:v.providerOpenDates}),...hourly(v,d)})),...retryField});
     continue;
    }
    if(r.session!=null||r.nav!=null||r.navStatus!=null||r.nhContractSha!=null)fail('CLOSED_SCOPE');
@@ -2786,7 +2793,11 @@ function _prepareRollingDomesticPlan734_(cfg,window,days,hash){
   jobs.push({...common,kind:'CLOSE',handler:'runDailyPortfolioClose1900',targetDate:d,session,
    nhUnadjustedReviewed:true,nhContractSha:r.nhContractSha});
   evidence.push({date:d,status:r.status,calendarEvidenceSha:r.calendarEvidenceSha,session,
-   nhContractSha:r.nhContractSha,nav:nav.map(v=>({code:v.code,classId:v.classId,targetDate:v.targetDate,calendarEvidenceSha:v.calendarEvidenceSha,...(v.observationThrough===undefined?{}:{observationThrough:v.observationThrough}),...hourly(v,d),...early(v,d,r)})),...retryField});
+   nhContractSha:r.nhContractSha,nav:nav.map(v=>({code:v.code,classId:v.classId,targetDate:v.targetDate,calendarEvidenceSha:v.calendarEvidenceSha,...(v.observationThrough===undefined?{}:{observationThrough:v.observationThrough}),...(v.providerOpenDates===undefined?{}:{providerOpenDates:v.providerOpenDates}),...hourly(v,d),...early(v,d,r)})),...retryField});
+ }
+ for(const j of jobs.filter(x=>x.providerOpenDates)){
+  if(j.providerOpenDates.some(d=>jobs.some(x=>x!==j&&x.kind==='NAV'&&x.code===j.code&&x.from===j.from&&
+     x.runDate<=d&&d<=(x.navObservationThrough||x.runDate)&&(!x.providerOpenDates||x.providerOpenDates.includes(d)))))fail('NAV_OVERLAPPING_OBSERVATION');
  }
  if(jobs.some(j=>j.sameDayObservation===true&&jobs.filter(x=>x.kind==='NAV'&&x.code===j.code&&x.from===j.from&&x.to===j.to).length!==1))fail('NAV_AMBIGUOUS_SAME_DAY');
  const identity=Object.fromEntries(keys.map(k=>[k,cfg[k]]));
@@ -3510,7 +3521,7 @@ function _ownerPublishRollingMarketGas734_(handler,collected){
 // A staged pointer alone is not evidence that activation is ready.
 function _rollingDomesticContinuity734_(env,cfg,old,active,stageRaw){
  const now=env.now(),ms=86400000,deadline=old.expiresAt;
- if(deadline-now>7*ms)return {};
+
  const out={checkedAt:now,planExpiresAt:deadline,planExpired:now>=deadline,
   policyExpiresAt:null,policyStatus:'UNVERIFIED',successorStatus:'NOT_CONFIGURED',publicationAuthorized:false};
  const root='confirmed_install_'+cfg.epoch+'_',same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
@@ -3519,6 +3530,24 @@ function _rollingDomesticContinuity734_(env,cfg,old,active,stageRaw){
   out.policyStatus=policy.outcome;
   if(policy.policy)out.policyExpiresAt=policy.policy.expiresAt;
   if(old.rollingApproval&&!same(old.rollingApproval.policyRef,policy.ref))out.policyStatus='REFERENCE_MISMATCH';
+  // Read-only warning. Never use these metadata bounds for admission.
+  if(old.rollingApproval){
+   const bound=(ref,kind)=>{
+    if(!ref||!/^[a-f0-9]{64}$/.test(ref.sha)||ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')return null;
+    const file=env.readAppData(ref);
+    if(file?.name!==ref.name||env.hash(file.text)!==ref.sha)return null;
+    const v=JSON.parse(file.text);
+    return v.kind===kind&&v.ownerApproved===true&&['epoch','projectId','cloudAppId','packageSha'].every(k=>v[k]===cfg[k])&&
+     same(v.policyRef,old.rollingApproval.policyRef)&&same(v.calendarRef,old.rollingApproval.calendarRef)&&
+     Number.isSafeInteger(v.expiresAt)&&v.expiresAt>0?v:null;
+   };
+   const act=bound(JSON.parse(env.get(root+'rolling_domestic_activation_'+active.sha)||'null'),'rolling-domestic-activation-734');
+   const stage=bound(old.rollingApproval.approvalRef,'rolling-domestic-plan-approval-734');
+   if(act&&stage&&same(act.nextPlanRef,active)&&stage.candidateSha===old.rollingApproval.candidateSha&&out.policyStatus==='ACTIVE'){
+    out.approvalCutoff=Math.min(deadline,out.policyExpiresAt,act.expiresAt,stage.expiresAt);
+    if(out.approvalCutoff-now>7*ms)return {};
+   }
+  }else if(deadline-now>7*ms)return {};
   if(stageRaw!==null){
    const next=JSON.parse(stageRaw);
    if(!same(next,active)){
@@ -3940,7 +3969,7 @@ function _ownerPrepareRollingCloseSuccessor734_(env,cfg,review,readLive,consumer
      seen.add(o.runDate);
      if(o.sameDayObservation!==undefined&&(o.sameDayObservation!==true||o.targetDate!==o.runDate||!validDay(o.observationThrough)||o.observationThrough<=o.runDate||!review.krx.days.some(d=>d.date===o.runDate&&d.status==='OPEN')))fail('NAV_SAME_DAY_SCOPE');
      if(o.navRetryOnHourly!==undefined&&(o.navRetryOnHourly!==true||!validDay(o.observationThrough)||o.observationThrough<o.runDate||o.targetDate<'2026-12-19'))fail('NAV_HOURLY_SCOPE');
-     const observed={...(o.observationThrough===undefined?{}:{observationThrough:o.observationThrough}),...(o.sameDayObservation===true?{sameDayObservation:true}:{}),...(o.navRetryOnHourly===true?{navRetryOnHourly:true}:{})};
+     const observed={...(o.providerOpenDates===undefined?{}:{providerOpenDates:o.providerOpenDates}),...(o.observationThrough===undefined?{}:{observationThrough:o.observationThrough}),...(o.sameDayObservation===true?{sameDayObservation:true}:{}),...(o.navRetryOnHourly===true?{navRetryOnHourly:true}:{})};
      if(o.observationThrough!==undefined&&(!validDay(o.observationThrough)||o.observationThrough<o.runDate||!runDays.has(o.observationThrough)||(Date.parse(o.observationThrough)-Date.parse(o.targetDate))/86400000>10))fail('NAV_OBSERVATION_WINDOW');
      const item={code,classId,targetDate:o.targetDate,verified:true,...observed,
       calendarEvidenceSha:env.hash(canon({code,classId,runDate:o.runDate,targetDate:o.targetDate,...observed,sourceSha:proof.sha,reviewedAt:review.reviewedAt}))};
@@ -5551,10 +5580,25 @@ function _previewJointRollingSuccessorDraft734_(env,cfg,request){
  const {periodStart:start,periodEnd:end,planRefs,fxPolicyRef}=request,n=(Date.parse(end)-Date.parse(start))/86400000+1;
  if(n<1||n>31)fail();
  const provider=_jointRollingFxProvider734_(start),held=reason=>({outcome:reason,periodStart:start,periodEnd:end,publicationAuthorized:false});
- if(_jointRollingFxProvider734_(end)!==provider)return {...held('JOINT_ROLLING_SPLIT_REQUIRED'),splitAt:'2027-01-01'};
+ if(_jointRollingFxProvider734_(end)!==provider){
+  // Partition by effective date, retaining cross-year observation windows intact.
+  const seen=new Set();
+  for(const w of request.fxObservationWindows){
+   if(!day(w?.date)||w.date<start||w.date>end||seen.has(w.date)||!day(w.firstObservationDate)||
+      !day(w.lastObservationDate)||w.firstObservationDate>w.lastObservationDate)fail();
+   seen.add(w.date);
+  }
+  const segments=[[start,'2026-12-31'],['2027-01-01',end]].map(([periodStart,periodEnd])=>({
+   periodStart,periodEnd,provider:_jointRollingFxProvider734_(periodStart),publicationAuthorized:false,
+   fxObservationWindows:request.fxObservationWindows.filter(w=>w.date>=periodStart&&w.date<=periodEnd)
+    .map(({date,firstObservationDate,lastObservationDate})=>({date,firstObservationDate,lastObservationDate}))
+  }));
+  return {...held('JOINT_ROLLING_SPLIT_REQUIRED'),splitAt:'2027-01-01',segments};
+ }
  // Do not call any provider or validate a synthetic TWAP publication permit.
  const contract=_kmbSourceContract734_(provider);
- if(!contract)return {...held('FX_METHOD_UNVERIFIED'),provider};
+ if(!contract)return {...held('FX_METHOD_UNVERIFIED'),provider,productionEnabled:false,
+  nextAction:'VERIFY_OFFICIAL_CONTRACT_SCHEMA_PUBLICATION_AND_ACCESS'};
  const fx=_verifyRollingKmbPolicyRef734_(env,cfg,fxPolicyRef);
  if(fx.provider!==provider||fx.method!==contract.method||fx.start>start||fx.end<end)fail();
  const plans=planRefs.map(ref=>_readJointCashRecord734_(env,cfg,ref,'market-source-plan'));
@@ -7475,3 +7519,18 @@ function _jointRebindReadPorts734_(env,cfg,authority,expected,captured,date,back
  return {domestic,artifacts,continuity};
 }
 
+
+// Read-only adapter for #1700. No transport, policy mutation or publication.
+function _previewYearBoundaryFxResume734_(segment,policy,expected,checkpoints,now,io){
+ const hold=reason=>({outcome:reason,productionEnabled:false,publicationAuthorized:false});
+ if(!policy||typeof _previewTwappedSourceResume734_!=='function')return hold('FX_METHOD_UNVERIFIED');
+ if(segment?.provider!=='KMB_TWAP_2027'||segment.periodStart!==policy.start||segment.periodEnd!==policy.end||
+    !expected||expected.sourceContractSha!==policy.sourceContractSha||expected.calendarSha!==policy.calendarSha||
+    typeof io?.hash!=='function')return hold('FX_BINDING_MISMATCH');
+ try{
+  if(io.hash(_confirmedInputCanonical_(policy))!==expected.policySha)return hold('FX_BINDING_MISMATCH');
+  return _previewTwappedSourceResume734_(policy,checkpoints,now,io);
+ }catch(e){
+  return hold(/^TWAP_CANDIDATE_(CHECKPOINT|RETRY)/.test(e?.message)?'FX_CHECKPOINT_HELD':'FX_SOURCE_REVIEW_REQUIRED');
+ }
+}

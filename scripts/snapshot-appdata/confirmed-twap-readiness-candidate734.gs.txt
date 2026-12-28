@@ -1,0 +1,162 @@
+// #734: inactive, transport-agnostic TWAP source-readiness candidate.
+// No UrlFetchApp, Sheet, AppData, Writer, trigger or approval creation.
+// The existing MAR contract and production TWAP hold remain unchanged.
+// A real provider parser and owner-approved calendar/transport must be
+// verified separately before any integration/installation is permitted.
+function _twapCandidatePolicy734_(policy,hash){
+ const fail=k=>{throw Error('TWAP_CANDIDATE_'+k);};
+ const day=_jointCalendarDay734_,hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const kst=(d,t)=>Date.parse(d+'T'+t+'+09:00');
+ if(!policy||policy.scope!=='TWAP_READINESS_CANDIDATE_734'||policy.provider!=='KMB_TWAP_2027'||
+    policy.method!=='TWAP'||policy.currency!=='USD/KRW'||typeof hash!=='function'||
+    !hex(policy.sourceContractSha)||!hex(policy.calendarSha)||
+    typeof policy.sourceId!=='string'||!/^[A-Z0-9_]{3,64}$/.test(policy.sourceId)||
+    !day(policy.start)||!day(policy.end)||policy.start<'2027-01-01'||policy.end<policy.start||
+    !Number.isSafeInteger(policy.expiresAt)||!Array.isArray(policy.days))fail('POLICY');
+ const n=(Date.parse(policy.end)-Date.parse(policy.start))/86400000+1;
+ if(n<1||n>31||policy.days.length!==n)fail('CALENDAR');
+ const entries=new Map();
+ for(let i=0;i<n;i++){
+  const d=policy.days[i],date=new Date(Date.parse(policy.start)+i*86400000).toISOString().slice(0,10);
+  if(!d||d.effectiveDate!==date||!['OPEN','CLOSED'].includes(d.status)||!hex(d.dayEvidenceSha)||
+     _jointRollingFxProvider734_(date)!==policy.provider)fail('CALENDAR');
+  if(d.status==='OPEN'){
+   const fix=d.fixingDate,obs=d.observeFrom,until=d.observeThrough;
+   if(!day(fix)||fix>date||fix<'2026-12-31'||(Date.parse(date)-Date.parse(fix))/86400000>10||
+      [0,6].includes(new Date(date+'T00:00:00Z').getUTCDay())||[0,6].includes(new Date(fix+'T00:00:00Z').getUTCDay())||
+      d.fixingTime!=='16:00'||!hex(d.fixingEvidenceSha)||!Number.isSafeInteger(obs)||!Number.isSafeInteger(until)||
+      obs<kst(fix,'16:02:30')||until<obs||until>=policy.expiresAt||
+      until>kst(date,'23:59:59')+10*86400000)fail('FIXING_WINDOW');
+  }else if(['fixingDate','fixingTime','fixingEvidenceSha','observeFrom','observeThrough'].some(k=>Object.prototype.hasOwnProperty.call(d,k)))fail('CLOSED_FIELDS');
+  entries.set(date,d);
+ }
+ if(![...entries.values()].some(d=>d.status==='OPEN'))fail('NO_OPEN_TARGET');
+ const policySha=hash(_confirmedInputCanonical_(policy));
+ if(!hex(policySha))fail('POLICY_DIGEST');
+ return {policy,policySha,entries};
+}
+function _twapCandidateRawReceipt734_(contract,target,bytes,observedAt,io){
+ const fail=k=>{throw Error('TWAP_CANDIDATE_'+k);};
+ const p=contract.policy,d=contract.entries.get(target),day=_jointCalendarDay734_;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!d||d.status!=='OPEN'||!Number.isSafeInteger(observedAt)||observedAt<d.observeFrom||
+    observedAt>d.observeThrough||observedAt>=p.expiresAt||!bytes||!Number.isSafeInteger(bytes.length)||
+    bytes.length<1||bytes.length>8000000||typeof io?.hashBytes!=='function'||typeof io?.decode!=='function')fail('RAW_WINDOW');
+ const rawSha=io.hashBytes(bytes),decoded=io.decode(bytes);
+ if(!hex(rawSha)||!Array.isArray(decoded))fail('RAW_FORMAT');
+ // Exact date only. No fallback to another row, MAR, a nearby hour, or an
+ // earlier rate. The future provider-specific parser supplies these fields
+ // from original bytes; a missing publication date is held for review.
+ const matches=decoded.filter(r=>r?.effectiveDate===target);
+ if(matches.length!==1)fail('EXACT_ROW');
+ const row=matches[0],local=new Date(observedAt+32400000).toISOString().slice(0,10);
+ if(row.sourceId!==p.sourceId||row.method!=='TWAP'||row.currency!=='USD/KRW'||
+    row.fixingDate!==d.fixingDate||row.fixingTime!==d.fixingTime||
+    !day(row.publicationDate)||row.publicationDate<row.fixingDate||row.publicationDate>local||
+    typeof row.rate!=='number'||!Number.isFinite(row.rate)||row.rate<=0)fail('ROW_BINDING');
+ return {kind:'TWAP_RAW_REVIEW_CANDIDATE_734',policySha:contract.policySha,sourceContractSha:p.sourceContractSha,
+  calendarSha:p.calendarSha,dayEvidenceSha:d.dayEvidenceSha,fixingEvidenceSha:d.fixingEvidenceSha,
+  sourceId:p.sourceId,effectiveDate:target,fixingDate:row.fixingDate,fixingTime:row.fixingTime,
+  publicationDate:row.publicationDate,observedAt,rawSha,responseBytes:bytes.length,rate:row.rate,
+  publicationAuthorized:false};
+}
+function _twapCandidateReplay734_(contract,target,receipt,now,io){
+ if(!receipt||!Number.isSafeInteger(receipt.observedAt)||receipt.observedAt>now||
+    typeof io?.readRaw!=='function')return false;
+ try{
+  const bytes=io.readRaw(receipt.rawSha);
+  const replay=_twapCandidateRawReceipt734_(contract,target,bytes,receipt.observedAt,io);
+  return _confirmedInputCanonical_(replay)===_confirmedInputCanonical_(receipt);
+ }catch(_){return false;}
+}
+// Pure scheduler preview over an external, separately verified checkpoint
+// inventory. Retained candidates must replay; STARTED never silently retries.
+// A delayed/held older target does not prevent another independent RAW
+// observation, but nothing here permits financial publication.
+function _previewTwappedSourceResume734_(policy,checkpoints,now,io){
+ const fail=k=>{throw Error('TWAP_CANDIDATE_'+k);};
+ if(!Number.isSafeInteger(now)||typeof io?.hash!=='function'||!Array.isArray(checkpoints))fail('INPUT');
+ const c=_twapCandidatePolicy734_(policy,io.hash),byDate=new Map(),items=[];
+ for(const cp of checkpoints){
+  if(!cp||cp.policySha!==c.policySha||c.entries.get(cp.effectiveDate)?.status!=='OPEN'||
+     byDate.has(cp.effectiveDate)||!['STARTED','RETRY','RETAINED','HELD'].includes(cp.state)||
+     !Number.isSafeInteger(cp.at)||cp.at>now)fail('CHECKPOINT');
+  const d=c.entries.get(cp.effectiveDate);
+  if(cp.at<d.observeFrom||cp.at>d.observeThrough)fail('CHECKPOINT_TIME');
+  if(cp.state==='RETRY'&&(!Number.isSafeInteger(cp.retryAt)||cp.retryAt<cp.at+3600000||
+     !['NO_ROW','TEMPORARY'].includes(cp.reason)))fail('RETRY');
+  byDate.set(cp.effectiveDate,cp);
+ }
+ for(const [date,d] of c.entries){
+  const cp=byDate.get(date);let state;
+  if(d.status==='CLOSED')state='CLOSED';
+  else if(cp?.state==='RETAINED')state=_twapCandidateReplay734_(c,date,cp.receipt,now,io)&&cp.receipt.observedAt<=cp.at?'RAW_VERIFIED':'REPLAY_HELD';
+  else if(cp?.state==='STARTED')state='RECONCILE_REQUIRED';
+  else if(cp?.state==='HELD')state='SOURCE_REVIEW_REQUIRED';
+  else if(now>d.observeThrough||now>=policy.expiresAt)state='WINDOW_EXPIRED';
+  else if(now<d.observeFrom)state='NOT_DUE';
+  else if(cp?.state==='RETRY'&&now<cp.retryAt)state='RETRY_WAIT';
+  else state='OBSERVE_CANDIDATE';
+  items.push({effectiveDate:date,state,...(state==='RETRY_WAIT'?{retryAt:cp.retryAt}:{})});
+ }
+ const next=items.find(x=>x.state==='OBSERVE_CANDIDATE')||null;
+ const closed=items.filter(x=>x.state==='CLOSED').length,verified=items.filter(x=>x.state==='RAW_VERIFIED').length,
+  held=items.filter(x=>['REPLAY_HELD','RECONCILE_REQUIRED','SOURCE_REVIEW_REQUIRED','WINDOW_EXPIRED'].includes(x.state)).length;
+ return {outcome:next?'OBSERVE_SOURCE_CANDIDATE':held?'SOURCE_REVIEW_REQUIRED':
+   verified+closed===items.length?'RAW_CANDIDATES_VERIFIED':'WAIT_FOR_REVIEWED_WINDOW',
+  policySha:c.policySha,next:next?.effectiveDate||null,inventory:items.length-closed,verified,
+  unverified:items.length-closed-verified,held,closed,items,publicationAuthorized:false,productionEnabled:false};
+}
+// Completion of an isolated observation attempt. The caller owns the
+// external journal; this builds a proposed checkpoint, never saves it.
+// Transport 403, unknown response and ambiguous/malformed rows cannot be
+// converted to a transient wait. A STARTED record requires verified
+// readback/replay before any automatic retry is proposed.
+function _finishTwappedCandidateObservation734_(policy,started,result,now,io){
+ const c=_twapCandidatePolicy734_(policy,io.hash),date=started?.effectiveDate,d=c.entries.get(date);
+ const fail=k=>{throw Error('TWAP_CANDIDATE_'+k);};
+ if(!d||d.status!=='OPEN'||started.policySha!==c.policySha||started.state!=='STARTED'||
+    !Number.isSafeInteger(started.at)||!Number.isSafeInteger(now)||started.at<d.observeFrom||
+    now<started.at||now>d.observeThrough||now>=policy.expiresAt)fail('ATTEMPT_WINDOW');
+ const base={policySha:c.policySha,effectiveDate:date,at:now};
+ if(result?.status==='RAW'){
+  try{
+   const receipt=_twapCandidateRawReceipt734_(c,date,result.bytes,now,io);
+   return {checkpoint:{...base,state:'RETAINED',receipt},rawSha:receipt.rawSha,publicationAuthorized:false};
+  }catch(_){return {checkpoint:{...base,state:'HELD',reason:'RAW_VERIFICATION_FAILED'},publicationAuthorized:false};}
+ }
+ if(['NO_ROW','TEMPORARY'].includes(result?.status))return {checkpoint:{...base,state:'RETRY',reason:result.status,retryAt:now+3600000},publicationAuthorized:false};
+ return {checkpoint:{...base,state:'HELD',reason:'SOURCE_REVIEW_REQUIRED'},publicationAuthorized:false};
+}
+// A proposal to start must come from the current preview. Actual durable
+// compare-and-set of the checkpoint is deliberately outside this candidate.
+function _startTwappedCandidateObservation734_(policy,checkpoints,now,io){
+ const p=_previewTwappedSourceResume734_(policy,checkpoints,now,io);
+ if(!p.next)return {checkpoint:null,outcome:p.outcome,publicationAuthorized:false};
+ return {checkpoint:{policySha:p.policySha,effectiveDate:p.next,state:'STARTED',at:now},outcome:'START_CANDIDATE_ONLY',publicationAuthorized:false};
+}
+// Resume an interrupted observation only from exact durable inventory
+// evidence supplied by a future verified adapter. A missing response alone
+// is not proof of absence; uncertain or conflicting evidence stays STARTED.
+function _reconcileTwappedCandidateObservation734_(policy,started,now,io){
+ const c=_twapCandidatePolicy734_(policy,io.hash),date=started?.effectiveDate,d=c.entries.get(date);
+ const held=()=>({checkpoint:started,outcome:'RECONCILE_REQUIRED',publicationAuthorized:false});
+ if(!d||d.status!=='OPEN'||started.policySha!==c.policySha||started.state!=='STARTED'||
+    !Number.isSafeInteger(started.at)||started.at<d.observeFrom||started.at>d.observeThrough||
+    !Number.isSafeInteger(now)||now<started.at||typeof io.inspectAttempt!=='function')return held();
+ let p;
+ try{p=io.inspectAttempt({policySha:c.policySha,effectiveDate:date,startedAt:started.at});}catch(_){return held();}
+ if(!p||p.policySha!==c.policySha||p.effectiveDate!==date||p.startedAt!==started.at||
+    !Number.isSafeInteger(p.inspectedAt)||p.inspectedAt<started.at||p.inspectedAt>now||
+    typeof p.proofSha!=='string'||!/^[a-f0-9]{64}$/.test(p.proofSha))return held();
+ if(p.status==='RETAINED_VERIFIED'&&p.receipt?.observedAt>=started.at&&p.receipt.observedAt<=p.inspectedAt&&
+    _twapCandidateReplay734_(c,date,p.receipt,now,io)){
+  return {checkpoint:{...started,state:'RETAINED',at:p.receipt.observedAt,receipt:p.receipt},
+   outcome:'RAW_REPLAY_VERIFIED',publicationAuthorized:false};
+ }
+ if(p.status==='ABSENCE_VERIFIED'&&now<=d.observeThrough&&now<policy.expiresAt){
+  return {checkpoint:{...started,state:'RETRY',at:now,retryAt:now+3600000,reason:'TEMPORARY'},
+   outcome:'RETRY_AFTER_VERIFIED_ABSENCE',publicationAuthorized:false};
+ }
+ return held();
+}

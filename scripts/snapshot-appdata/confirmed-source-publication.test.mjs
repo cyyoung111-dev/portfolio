@@ -4678,3 +4678,74 @@ test('AQ018 transfer host unbound stays offline, registered file only and stale 
  assert.equal(c._deliverKbObservationGas734_(env,cfg,host).outcome,'INBOX_VERIFIED');
  assert.equal(state.writes,1);
 });
+
+function boundary734(){
+ const c=vm.createContext({});
+ for(const n of ['confirmed-input-manifest','confirmed-source-publication','confirmed-owner-fx-publication734',
+  'confirmed-twap-readiness-candidate734','confirmed-installation-entry','owner-nh-live-readonly734'])
+  vm.runInContext(readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8'),c);
+ return c;
+}
+test('boundary734 effective date splits late MAR and binds inactive #1700 resume',()=>{
+ const c=boundary734(),date='2027-01-04',end=Date.parse('2027-01-05T00:00:00+09:00');
+ const preview=periodStart=>c._previewJointRollingSuccessorDraft734_({projectId:()=> 'p'},{projectId:'p'},
+  {periodStart,periodEnd:date,planRefs:[{sha:hash('plan')}],fxPolicyRef:null,fxObservationWindows:periodStart===date?[]:
+   [{date:'2026-12-30',firstObservationDate:'2026-12-31',lastObservationDate:date}]});
+ const [mar,tw]=preview('2026-12-30').segments;
+ assert.equal(mar.fxObservationWindows[0].lastObservationDate,date);assert.equal(tw.fxObservationWindows.length,0);
+ assert.equal(preview(date).outcome,'FX_METHOD_UNVERIFIED');
+ const from=end-6*3600000,policy={scope:'TWAP_READINESS_CANDIDATE_734',provider:tw.provider,method:'TWAP',currency:'USD/KRW',
+  sourceId:'TEST_ONLY',sourceContractSha:hash('fixture'),calendarSha:hash('calendar'),start:tw.periodStart,end:date,expiresAt:end,
+  days:[1,2,3].map(n=>({effectiveDate:'2027-01-0'+n,status:'CLOSED',dayEvidenceSha:hash('closed')}))};
+ policy.days.push({effectiveDate:date,status:'OPEN',dayEvidenceSha:hash('open'),fixingDate:date,fixingTime:'16:00',
+  fixingEvidenceSha:hash('test'),observeFrom:from,observeThrough:end-1});
+ const expected={...policy,policySha:hash(canonical(policy))};
+ const run=(t,cp=[],e=expected)=>c._previewYearBoundaryFxResume734_(tw,policy,e,cp,t,{hash});
+ assert.equal(run(from-1).closed,3);assert.equal(run(from-1).next,null);assert.equal(run(from).next,date);
+ assert.equal(run(end).items[3].state,'WINDOW_EXPIRED');assert.equal(run(from).publicationAuthorized,false);
+ assert.equal(run(from,[],{...expected,calendarSha:hash('drift')}).outcome,'FX_BINDING_MISMATCH');
+ assert.equal(run(from,[{}]).outcome,'FX_CHECKPOINT_HELD');
+ assert.equal(run(from,[{effectiveDate:date,policySha:expected.policySha,state:'STARTED',at:from}]).items[3].state,'RECONCILE_REQUIRED');
+});
+test('boundary734 earlier approval and upper policy cutoffs survive schedule summary',()=>{
+ const c=boundary734(),cfg={epoch:'e',projectId:'p',cloudAppId:'a',packageSha:hash('p')},active={sha:hash('a')};
+ const end=Date.parse('2027-01-05T00:00:00+09:00'),files=new Map(),policyRef={sha:hash('r')},calendarRef={sha:hash('c')};
+ const put=(kind,expiresAt)=>{
+  const text=JSON.stringify({...cfg,kind,expiresAt,policyRef,calendarRef,ownerApproved:true,nextPlanRef:active,candidateSha:hash('plan')});
+  const sha=hash(text),name='portfolio-owner-e-'+kind+'-'+sha+'.json';files.set(sha,{text,name});return {name,sha};
+ };
+ const act=put('rolling-domestic-activation-734',end),old={expiresAt:end+12*86400000,rollingApproval:{policyRef,calendarRef,
+  candidateSha:hash('plan'),approvalRef:put('rolling-domestic-plan-approval-734',end+86400000)}};
+ const run=(now,cap=old.expiresAt)=>{
+  c._readRollingDomesticPolicy734_=()=>({outcome:'ACTIVE',policy:{expiresAt:cap},ref:policyRef});
+  return c._confirmedScheduledPlanContinuity734_(c._rollingDomesticContinuity734_({now:()=>now,hash,get:()=>JSON.stringify(act),
+   readAppData:r=>files.get(r.sha)},cfg,old,active,JSON.stringify(active)));
+ };
+ for(const delta of [-86400000,-1,0,1]){
+  const r=run(end+delta);assert.equal(r.approvalCutoff,end);assert.equal(r.approvalWindowEnded,delta>=0);
+  assert.equal(r.publicationAuthorized,false);assert.equal(r.nextAction,'PREPARE_SUCCESSOR');
+ }
+ assert.equal(run(end-100,end-10).approvalCutoff,end-10);
+});
+test('boundary734 provider observation calendar covers exchange closure and blocks holiday across handlers',()=>{
+ const c=boundary734(),from='2026-12-31',to='2027-01-04',cfg={epoch:'e',projectId:'p',cloudAppId:'a',packageSha:hash('p')};
+ const days=[from,'2027-01-01','2027-01-02','2027-01-03',to].map(date=>({date,status:'CLOSED',calendarEvidenceSha:hash(date)}));
+ Object.assign(days[0],{navStatus:'OPEN_INDEPENDENT',navRetryOnCloseBackfill:true,nav:['008942','KR5223AQ0185'].map((classId,i)=>({
+  code:'F0000'+(i+1),classId,verified:true,targetDate:'2026-12-30',observationThrough:to,providerOpenDates:[from,to],
+  navRetryOnHourly:true,calendarEvidenceSha:hash(classId)}))});
+ const build=()=>c._prepareRollingDomesticPlan734_(cfg,{from,to},days,hash),a=build(),plan={...a.plan,rollingApproval:{}};
+ for(const h of ['runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210','runPendingTradeSnapshotRebuild']){
+  const jobs=d=>c._scheduledMarketJobs734_(plan,h,d).filter(j=>j.code);
+  assert.equal(jobs(from).length,2);assert.equal(jobs('2027-01-01').length,0);assert.equal(jobs(to).length,2);
+ }
+ days[0].nav[0].providerOpenDates=[from];assert.notEqual(build().candidateSha,a.candidateSha);
+ days[0].nav[0].providerOpenDates=[from,from];assert.throws(build,/NAV_PROVIDER_CALENDAR/);
+});
+test('boundary734 NH explicit IP refusal stops indicative batch without retry',()=>{
+ const c=boundary734(),codes=['000001','000002'];let calls=0;
+ const r=c._ownerNhIndicativeQuoteRead734_({scope:'OWNER_NH_INDICATIVE_READ_ONLY734',generation:1,codes},{
+  withQuoteLease:f=>f(),session:{withBearer:(_,f)=>f('test',{reused:true})},now:()=>0,regularWindowClear:()=>true,takeQuoteBudget:()=>true,
+  authorizedHoldingMaster:()=>({authenticated:true,pending:false,generation:1,items:codes.map(code=>({code,market:'KRX',currency:'KRW'}))}),
+  postQuote:()=>{calls++;return {status:200,body:{code:'IGW40302'}};}});
+ assert.equal(calls,1);assert.equal(r.reason,'NH_IP_REGISTRATION_HELD');
+});
