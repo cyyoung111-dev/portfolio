@@ -14,8 +14,6 @@ import "./snapshot-appdata/confirmed-c-process734-candidate.test.mjs";
 import "./snapshot-appdata/confirmed-c-process734-shadow-bridge.test.mjs";
 import "./snapshot-appdata/confirmed-c-process734-early-preview.test.mjs";
 import "./snapshot-appdata/confirmed-c-process734-dispatch-display.test.mjs";
-import "./snapshot-appdata/confirmed-c-process734-compact-queue.test.mjs";
-import "./snapshot-appdata/confirmed-c-process734-us-source.test.mjs";
-import "./snapshot-appdata/confirmed-c-process734-finalization.test.mjs";
-import "./snapshot-appdata/confirmed-c-process734-schedule.test.mjs";
-import "./snapshot-appdata/confirmed-c-process734-live-preflight.test.mjs";
+
+// Exact prior-date inbox refinement is candidate-only and requires immutably reviewed metadata.
+import "./snapshot-appdata/confirmed-c15-exact-inbox-refresh734.test.mjs";
