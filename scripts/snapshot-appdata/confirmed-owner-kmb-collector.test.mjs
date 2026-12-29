@@ -204,6 +204,53 @@ test('direct dated KMB collector falls back to exact official HTML only when the
  assert.throws(()=>ctx._decodeKmbDatedEnvelope734_(Buffer.from(JSON.stringify(tampered)),'2026-12-11',io),/HASH/);
 });
 
+test('KMB prior approved holiday carry-forward period row requires explicit exact-date no-data proof and independent exact target MAR',()=>{
+ const src=readFileSync(new URL('./confirmed-owner-kmb-collector.gs.txt',import.meta.url),'utf8');
+ const hashBytes=b=>createHash('sha256').update(b).digest('hex'),day='2026-12-28',holiday='2026-12-25',closed=[holiday];
+ const known=[['2026-12-24','USD',1400,'KMB','MAR_2026']],period=[['2026/12/24',1400],['2026/12/25',1400],['2026/12/28',1401]];
+ const header='<tr><th>통화</th><th>대미환율</th><th>대원화환율</th></tr>';
+ const absent='<dl><dt>기준일자</dt><dd>: '+holiday+'</dd><dt>미화 매매기준율(M.A.R)</dt><dd></dd></dl><table>'+header+'<tr><td colspan="3">해당 데이터가 존재하지 않습니다.</td></tr></table>';
+ const target='<dl><dt>기준일자</dt><dd>: '+day+'</dd><dt>미화 매매기준율(M.A.R)</dt><dd>: 1401</dd></dl><table>'+header+'<tr><td>미국 달러(USD)</td><td>1</td><td>1401</td></tr></table>';
+ const io={hashBytes,decodeRaw:s=>Buffer.from(s,'base64'),decodeText:b=>Buffer.from(b).toString('utf8')};
+ function run(rows=period,closedDates=closed,prior=known,witness=absent,exact=target){
+  let retained=null;const calls=[],periodBytes=fixture(false,false,rows);
+  const s=vm.createContext({Utilities:{formatDate:()=> '2026-12-29',DigestAlgorithm:{SHA_256:'sha256'},computeDigest:(alg,b)=>Array.from(createHash(alg).update(b).digest()),base64Encode:b=>Buffer.from(b).toString('base64'),base64Decode:s=>Buffer.from(s,'base64'),newBlob:b=>({getBytes:()=>Buffer.from(b),getDataAsString:()=>Buffer.from(b).toString('utf8')})},
+   UrlFetchApp:{fetch(url,opts){const d=opts.payload?.search_value||'period';calls.push(d);return {getResponseCode:()=>200,getContent:()=>d==='period'?periodBytes:Buffer.from(d===holiday?witness:exact)};}}});
+  vm.runInContext(src,s);let result,error;
+  try{result=plain(s._ownerCollectKmbDatedMar734_(day,prior,closedDates,(bytes,meta)=>{assert.equal(retained,null);assert.equal(hashBytes(bytes),meta.rawSha);retained={bytes,meta};}));}catch(e){error=e;}
+  return {result,error,calls,retained};
+ }
+ // Old period-only planner is deliberately strict and still rejects the raw row.
+ assert.equal(ctx._planKmbMarCatchup734_(day,known,[['일자','매매기준율'],...period],'2026-12-17',closed,day).status,'CALENDAR_CONFLICT');
+ const ok=run();assert.equal(ok.error,undefined);assert.deepEqual(ok.calls,['period',holiday,day]);assert.equal(ok.result.status,'APPEND_CANDIDATE_ONLY');
+ assert.deepEqual(ok.result.candidate,[day,'USD',1401,'KMB','MAR_2026']);assert.equal(ok.retained.meta.sourceMode,'KMB_DATED_HTML_MAR_2026');
+ const env=JSON.parse(ok.retained.bytes.toString());assert.equal(env.schema,'KMB_DATED_MAR_2026_V2');assert.equal(env.closedRow.date,holiday);
+ assert.deepEqual(plain(ctx._decodeKmbDatedEnvelope734_(ok.retained.bytes,day,io,false,closed)),[['일자','매매기준율'],period[0],period[2]]);
+ // The real historical FX delta entry must apply the same calendar proof,
+ // change only the exact target FX, never add the holiday or publish.
+ const hash=x=>createHash('sha256').update(x).digest('hex'),canon=ctx._confirmedInputCanonical_,layouts=vm.runInContext('CONFIRMED_SOURCE_LAYOUT_',ctx);
+ const data={ledger:[],nav:[],fundUnits:[],closingPrices:[],fx:known,referenceData:{codeRows:[],settings:{}}};
+ const evidence=Object.fromEntries(Object.entries(data).map(([n,v])=>[n,{schema:layouts[n].schema,revision:'test',origin:'test',asOf:day,confirmed:true,marketDates:{KRX:n==='closingPrices'?day:null,US:n==='closingPrices'?day:null,FX:n==='fx'?'2026-12-24':null},contentSha:hash(canon(v))}]));
+ const bundle=plain(ctx._prepareConfirmedSourcePublication_(data,evidence,null,hash).bundle);bundle.generation=4;
+ const expectedSource=ctx._confirmedInputManifest_(bundle,hash).source,before=canon(bundle),req={expectedSource,rawSha:ok.retained.meta.rawSha,calendarEvidenceSha:hash('approved-closed-dates'),target:day,first:ok.retained.meta.first,closed,today:'2026-12-29',sourceMode:'KMB_DATED_HTML_MAR_2026'};
+ const book=plain(ctx._prepareConfirmedKmbFxDelta734_(bundle,['2026-12-24',day],req,ok.retained.bytes,{...io,hash,calculate(a){return {confirmed:true,rows:[[a.date,'TEST']]};}}));
+ assert.equal(book.outcome,'PREPARED_NOT_LINKED');assert.equal(book.linked,false);assert.deepEqual(book.data.fx,known.concat([[day,'USD',1401,'KMB','MAR_2026']]));
+ for(const n of Object.keys(data).filter(n=>n!=='fx'))assert.equal(canon(book.data[n]),canon(data[n]));assert.equal(canon(bundle),before);
+ assert.throws(()=>ctx._prepareConfirmedKmbFxDelta734_(bundle,[day],{...req,closed:[]},ok.retained.bytes,{...io,hash,calculate(){assert.fail('not approved');}}),/CLOSED_POLICY/);
+ for(const bad of [[],['2026-12-24'],undefined])assert.throws(()=>ctx._decodeKmbDatedEnvelope734_(ok.retained.bytes,day,io,false,bad),/CLOSED_POLICY/);
+ const broken=JSON.parse(ok.retained.bytes.toString());broken.closedRow.html.sha='0'.repeat(64);
+ assert.throws(()=>ctx._decodeKmbDatedEnvelope734_(Buffer.from(JSON.stringify(broken)),day,io,false,closed),/CLOSED_HASH/);
+ const changed=run([period[0],[period[1][0],1402],period[2]]);assert.equal(changed.result.status,'CALENDAR_CONFLICT');assert.deepEqual(changed.calls,['period']);assert.equal(changed.retained,null);
+ const existingHoliday=run(period,closed,known.concat([[holiday,'USD',1400,'KMB','MAR_2026']]));assert.equal(existingHoliday.result.status,'CALENDAR_CONFLICT');assert.deepEqual(existingHoliday.calls,['period']);
+ const multi=run([period[0],['2026/12/23',1400],period[1],period[2]],['2026-12-23',holiday]);assert.equal(multi.result.status,'CALENDAR_CONFLICT');assert.deepEqual(multi.calls,['period']);
+ for(const witness of [absent.replace(holiday,'2026-12-24'),target.replace(day,holiday),absent.replace('해당 데이터가 존재하지 않습니다.',''),absent.replace('</table>','<tr><td>미국 달러(USD)</td><td>1</td><td>1400</td></tr></table>')]){
+  const no=run(period,closed,known,witness);assert.equal(no.result.status,'CALENDAR_CONFLICT');assert.equal(no.retained,null);assert.deepEqual(no.calls,['period',holiday]);
+ }
+ const stale=run(period,closed,known,absent,target.replace(day,'2026-12-24'));assert.equal(stale.result.status,'FX_SOURCE_ROW_UNVERIFIED');assert.equal(stale.retained,null);
+ const conflict=run(period,closed,known,absent,target.replaceAll('1401','1402'));assert.match(conflict.error.message,/RATE_CONFLICT/);assert.equal(conflict.retained,null);
+ const exactOpen=run([period[0],period[2]]);assert.deepEqual(exactOpen.calls,['period']);assert.equal(exactOpen.result.status,'APPEND_CANDIDATE_ONLY');assert.equal(JSON.parse(exactOpen.retained.bytes.toString()).schema,'KMB_DATED_MAR_2026_V1');
+});
+
 function rollingFixture(){
  const sandbox=vm.createContext({});
  for(const n of ['confirmed-input-manifest','confirmed-source-publication','confirmed-owner-fx-publication734','confirmed-owner-kmb-collector'])

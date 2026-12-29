@@ -85,7 +85,7 @@ function _prepareConfirmedKmbFxDelta734_(prior,snapshotDates,request,bytes,io){
  const mode=request.sourceMode||'KMB_PERIOD_MAR_2026';
  if(!['KMB_PERIOD_MAR_2026','KMB_FINANCIAL_MAR_2026','KMB_DATED_HTML_MAR_2026'].includes(mode))fail('SOURCE_MODE');
  const rows=mode==='KMB_FINANCIAL_MAR_2026'?_decodeKmbFinancialEnvelope734_(bytes,request.target,io):
-  mode==='KMB_DATED_HTML_MAR_2026'?_decodeKmbDatedEnvelope734_(bytes,request.target,io):_decodeKmbXls734_(bytes),old=evidence.fx;
+  mode==='KMB_DATED_HTML_MAR_2026'?_decodeKmbDatedEnvelope734_(bytes,request.target,io,false,request.closed):_decodeKmbXls734_(bytes),old=evidence.fx;
  const last=data.fx.filter(r=>r[1]==='USD').map(r=>r[0]).sort().pop();
  if(last!==old.marketDates.FX)fail('FX_BASELINE');
  const plan=_planKmbMarCatchup734_(request.target,data.fx,rows,request.first,request.closed,request.today);
@@ -607,7 +607,7 @@ function _ownerRunScheduledKmbFxGas734_(handler,event){
       raw.target!==today||raw.scope!=='KMB_MAR_SOURCE_ONLY'||raw.provider!=='KMB_MAR_2026'||raw.sourceMode!=='KMB_DATED_HTML_MAR_2026'||
       raw.calendarEvidenceSha!==proof.ref.sha||!same(raw.closed,proof.body.closed)||!Number.isFinite(at)||at>env.now()||new Date(at+32400000).toISOString().slice(0,10)!==today||
       !same(JSON.parse(env.get(root+'backup_standalone_'+pin.rawRef.sha)||'null'),pin.rawRef)||bytes.length!==raw.responseBytes||io.hashBytes(bytes)!==raw.rawSha||
-      !_decodeKmbDatedEnvelope734_(bytes,today,io,false))throw Error('JOINT_FX_INDEX_REPLAY_HELD');
+      !_decodeKmbDatedEnvelope734_(bytes,today,io,false,raw.closed))throw Error('JOINT_FX_INDEX_REPLAY_HELD');
    return {outcome:'KMB_JOINT_RAW_RETAINED',rawRef:pin.rawRef,linked:false};
   }
   return {expected:JSON.parse(env.get(root+'control_ref')),source:before.source,publishEligible};
@@ -675,7 +675,7 @@ function _verifyJointRetainedKmb734_(env,cfg,v,priorInput,read,codec){
  if(!same(pin,ref))fail('RAW_PIN');
  const io=codec||_dec18KmbGasCodec734_(),bytes=io.decodeRaw(raw.base64);
  if(!bytes||bytes.length!==raw.responseBytes||io.hashBytes(bytes)!==raw.rawSha)fail('RAW_HASH');
- const rows=_decodeKmbDatedEnvelope734_(bytes,d,io);
+ const rows=_decodeKmbDatedEnvelope734_(bytes,d,io,false,raw.closed);
  const plan=_planKmbMarCatchup734_(d,priorInput.data,rows,raw.first,raw.closed,d);
  const added=plan.status==='APPEND_CANDIDATE_ONLY'?[plan.candidate]:
   plan.status==='APPEND_BATCH_CANDIDATE_ONLY'?plan.candidates:

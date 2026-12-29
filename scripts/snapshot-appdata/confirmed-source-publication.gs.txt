@@ -5030,7 +5030,7 @@ function _readJointScheduledArtifacts734_(env,cfg,prior,date,backup,codec){
       !['KMB_MAR_2026','ARCHIVE_EXACT_734'].includes(prior.inputs.fx.origin)||!hex(raw.rawSha))fail('FX_CONTRACT');
    const bytes=io.decodeRaw(raw.base64);
    if(!bytes?.length||bytes.length!==raw.responseBytes||bytes.length>8000000||io.hashBytes(bytes)!==raw.rawSha)fail('FX_RAW');
-   const rules=_planKmbMarCatchup734_(date,prior.inputs.fx.data,_decodeKmbDatedEnvelope734_(bytes,date,io),raw.first,raw.closed,date);
+   const rules=_planKmbMarCatchup734_(date,prior.inputs.fx.data,_decodeKmbDatedEnvelope734_(bytes,date,io,false,raw.closed),raw.first,raw.closed,date);
    const rows=rules.status==='APPEND_CANDIDATE_ONLY'?[rules.candidate]:rules.status==='UNCHANGED_EXACT_MATCH'?[]:null;
    if(rows===null||rows.some(v=>v[0]!==date)){
     missing.push({kind:'fx',reason:rules.status==='APPEND_BATCH_CANDIDATE_ONLY'?'OLDER_DATES_REQUIRE_OWN_PROOF':'FX_BASELINE_CONFLICT'});
@@ -7574,7 +7574,7 @@ function _readCrossGenerationArtifactsForJoint734_(env,cfg,prior,date,ctx,backup
  if(!bytes?.length||bytes.length!==raw.responseBytes||bytes.length>8000000||io.hashBytes(bytes)!==raw.rawSha||
     raw.target!==date||raw.scope!=='KMB_MAR_SOURCE_ONLY'||raw.provider!==origin||raw.sourceMode!=='KMB_DATED_HTML_MAR_2026'||
     !same(raw.expectedSource,a.oldSource))return null;
- const r=_planKmbMarCatchup734_(date,prior.inputs.fx.data,_decodeKmbDatedEnvelope734_(bytes,date,io),raw.first,raw.closed,date);
+ const r=_planKmbMarCatchup734_(date,prior.inputs.fx.data,_decodeKmbDatedEnvelope734_(bytes,date,io,false,raw.closed),raw.first,raw.closed,date);
  if(r.status!=='APPEND_CANDIDATE_ONLY'||r.candidate?.[0]!==date||r.candidate?.[1]!=='USD'||
     (oldFx&&!same(oldFx.data.slice(-1),[r.candidate])))return null;
  const data=prior.inputs.fx.data.concat([r.candidate]);

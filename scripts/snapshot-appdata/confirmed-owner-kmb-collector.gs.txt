@@ -233,8 +233,8 @@ function _decodeKmbFinancialHtml734_(html,target,allowOlder){
  if(typeof html!=='string'||html.length>2000000||!/^\d{4}-\d{2}-\d{2}$/.test(target))fail('INPUT');
  const clean=s=>s.replace(/<!--[\s\S]*?-->/g,' ').replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ');
  const flat=s=>clean(s).replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/\s+/g,' ').trim();
- const body=clean(html),visible=flat(body),dates=[...visible.matchAll(/기준일자\s*(\d{4}-\d{2}-\d{2})\b/g)];
- const rates=[...visible.matchAll(/미화\s*매매기준율\s*\(M\.A\.R\)\s*([\d,.]+)(?=\s|$)/g)];
+ const body=clean(html),visible=flat(body),dates=[...visible.matchAll(/기준일자\s*:?\s*(\d{4}-\d{2}-\d{2})\b/g)];
+ const rates=[...visible.matchAll(/미화\s*매매기준율\s*\(M\.A\.R\)\s*:?\s*([\d,.]+)(?=\s|$)/g)];
  const num=v=>{if(!/^(?:\d{1,5}|\d{1,2},\d{3})(?:\.\d{1,2})?$/.test(v))fail('RATE');const n=Number(v.replace(/,/g,''));if(n<600||n>2500)fail('RATE');return n;};
  if(dates.length!==1||rates.length!==1)fail('DATE_OR_MAR');
  const reported=dates[0][1],stamp=Date.parse(reported+'T00:00:00Z');
@@ -268,20 +268,61 @@ function _decodeKmbFinancialEnvelope734_(bytes,target,io){
  return hit.length?rows:rows.concat([[key,mar]]);
 }
 
+// A prior approved FX-closed date can occur in the period workbook (e.g.
+// extended-hours trading), yet the exact dated fixing page has no MAR.
+// A blank field alone is NOT evidence. Require the exact dated response, the
+// explicit no-data table row, MAR label without a number, no USD row, and a
+// carry-forward period rate matching the immediately earlier open row.
+function _verifyKmbClosedDatedHtml734_(html,date){
+ const fail=()=>{throw Error('KMB_DATED_CLOSED_PROOF');};
+ if(typeof html!=='string'||html.length>2000000||!/^\d{4}-\d{2}-\d{2}$/.test(date))fail();
+ const clean=x=>x.replace(/<!--[\s\S]*?-->/g,' ').replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ');
+ const flat=x=>clean(x).replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/\s+/g,' ').trim();
+ const text=flat(html),dates=[...text.matchAll(/기준일자\s*:?\s*(\d{4}-\d{2}-\d{2})\b/g)];
+ if(dates.length!==1||dates[0][1]!==date||[...text.matchAll(/미화\s*매매기준율\s*\(M\.A\.R\)/g)].length!==1||
+   /미화\s*매매기준율\s*\(M\.A\.R\)\s*:?\s*[\d,.]/.test(text))fail();
+ const tables=[...clean(html).matchAll(/<table\b[^>]*>([\s\S]*?)<\/table\s*>/gi)].map(t=>
+  [...t[1].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)].map(r=>
+   [...r[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]\s*>/gi)].map(x=>flat(x[1]))));
+ const rateTables=tables.filter(rows=>rows.some(r=>JSON.stringify(r)===JSON.stringify(['통화','대미환율','대원화환율'])));
+ if(rateTables.length!==1||JSON.stringify(rateTables[0])!==JSON.stringify([['통화','대미환율','대원화환율'],['해당 데이터가 존재하지 않습니다.']])||
+    tables.flat().some(r=>r.some(v=>/^미국\s*달러\s*\(USD\)$/.test(v))))fail();
+ return true;
+}
+function _kmbClosedCarryRow734_(rows,date,target,closed){
+ const valid=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d+'T00:00:00Z'))&&new Date(Date.parse(d+'T00:00:00Z')).toISOString().slice(0,10)===d;
+ if(!valid(date)||!valid(target)||date>=target||!Array.isArray(closed)||!closed.includes(date)||closed.includes(target)||
+    !Array.isArray(rows)||JSON.stringify(rows[0])!==JSON.stringify(['일자','매매기준율']))return null;
+ const sorted=rows.slice(1).sort((a,b)=>a[0].localeCompare(b[0])),key=date.replace(/-/g,'/');
+ const i=sorted.findIndex(r=>r[0]===key);
+ if(i<=0||sorted.filter(r=>r[0]===key).length!==1)return null;
+ const previous=sorted[i-1],holiday=sorted[i],prev=previous[0].replace(/\//g,'-'),n=Number(previous[1]);
+ if(!valid(prev)||closed.includes(prev)||[0,6].includes(new Date(prev+'T00:00:00Z').getUTCDay())||
+    !Number.isFinite(n)||n<600||n>2500||n!==Number(holiday[1]))return null;
+ return rows.filter((_,j)=>j===0||rows[j][0]!==key);
+}
 // Direct official dated HTML is a possible source for the last unpublished
 // period-workbook row. Keep this source mode distinct from the older
 // three-object financial XLS review. It grants no authority to publish.
-function _decodeKmbDatedEnvelope734_(bytes,target,io,allowOlder){
+function _decodeKmbDatedEnvelope734_(bytes,target,io,allowOlder,closed){
  const fail=c=>{throw Error('KMB_DATED_ENVELOPE_'+c);};
  if(!io||typeof io.decodeText!=='function'||typeof io.decodeRaw!=='function'||typeof io.hashBytes!=='function')fail('PORT');
  const e=JSON.parse(io.decodeText(bytes));
- if(!e||e.schema!=='KMB_DATED_MAR_2026_V1'||e.target!==target||
+ if(!e||!['KMB_DATED_MAR_2026_V1','KMB_DATED_MAR_2026_V2'].includes(e.schema)||e.target!==target||
     e.htmlUrl!=='https://www.kmbco.com/kor/rate/financial_rate.do')fail('SCOPE');
  const read=k=>{
   const v=e[k];if(!v||typeof v.base64!=='string'||!/^[a-f0-9]{64}$/.test(v.sha||''))fail('RAW');
   const b=io.decodeRaw(v.base64);if(!b.length||b.length>2000000||io.hashBytes(b)!==v.sha)fail('HASH');return b;
  };
- const rows=_decodeKmbXls734_(read('periodXls')),key=target.replace(/-/g,'/');
+ let rows=_decodeKmbXls734_(read('periodXls'));const key=target.replace(/-/g,'/');
+ if(e.schema==='KMB_DATED_MAR_2026_V2'){
+  if(!e.closedRow||Object.keys(e.closedRow).sort().join(',')!=='date,html'||!e.html)fail('CLOSED_PROOF');
+  const filtered=_kmbClosedCarryRow734_(rows,e.closedRow.date,target,closed);
+  if(!filtered)fail('CLOSED_POLICY_OR_RATE');
+  const v=e.closedRow.html;if(!v||typeof v.base64!=='string'||! /^[a-f0-9]{64}$/.test(v.sha||''))fail('CLOSED_RAW');
+  const b=io.decodeRaw(v.base64);if(!b.length||b.length>2000000||io.hashBytes(b)!==v.sha)fail('CLOSED_HASH');
+  _verifyKmbClosedDatedHtml734_(io.decodeText(b),e.closedRow.date);rows=filtered;
+ }else if(e.closedRow!==undefined)fail('CLOSED_SCHEMA');
  const hit=rows.slice(1).filter(r=>r[0]===key);
  if(hit.length>1)fail('PERIOD_DUPLICATE');
  if(e.html===null){
@@ -317,17 +358,29 @@ function _ownerCollectKmbDatedMar734_(target,existing,closed,retainRaw){
  }
  if(!period)return report(collected);
  const htmlUrl='https://www.kmbco.com/kor/rate/financial_rate.do';
- let html=null;
- if(collected.status==='FX_SOURCE_ROW_UNVERIFIED'){
-  const res=UrlFetchApp.fetch(htmlUrl,{method:'post',payload:{search_value:target},followRedirects:false,muteHttpExceptions:true});
-  if(res.getResponseCode()!==200)throw Error('KMB_DATED_TRANSPORT');
-  html=pack(res.getContent());
+ let html=null,closedRow=null;
+ const dated=date=>{
+  const res=UrlFetchApp.fetch(htmlUrl,{method:'post',payload:{search_value:date},followRedirects:false,muteHttpExceptions:true});
+  if(res.getResponseCode()!==200)throw Error('KMB_DATED_TRANSPORT');return pack(res.getContent());
+ };
+ if(collected.status==='CALENDAR_CONFLICT'){
+  const conflict=collected.conflict;
+  // Only a single provider-only PRIOR row on an already approved closed
+  // date is eligible. Existing data conflicts, target closures, changed
+  // rates and multiple unexplained rows remain held without extra requests.
+  if(!conflict||conflict.count!==1||conflict.side!=='PROVIDER'||conflict.targetClosed!==false||
+     !_kmbClosedCarryRow734_(collected.rows,conflict.date,target,closed))return report(collected);
+  const witness=dated(conflict.date);
+  try{_verifyKmbClosedDatedHtml734_(io.decodeText(io.decodeRaw(witness.base64)),conflict.date);}catch(_){return report(collected);}
+  closedRow={date:conflict.date,html:witness};html=dated(target);
+ }else if(collected.status==='FX_SOURCE_ROW_UNVERIFIED'){
+  html=dated(target);
  }else if(!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(collected.status)){
   return report(collected);
  }
- const body={schema:'KMB_DATED_MAR_2026_V1',target,htmlUrl,html,periodXls:period};
+ const body={schema:closedRow?'KMB_DATED_MAR_2026_V2':'KMB_DATED_MAR_2026_V1',target,htmlUrl,html,periodXls:period,...(closedRow?{closedRow}:{})};
  const raw=Utilities.newBlob(JSON.stringify(body)).getBytes(),rawSha=hashBytes(raw);
- const rows=_decodeKmbDatedEnvelope734_(raw,target,io,true);
+ const rows=_decodeKmbDatedEnvelope734_(raw,target,io,true,closed);
  // A healthy provider may still show the previous business day before publication.
  // Do not retain it as target evidence or allow the replay path to accept it.
  if(rows===null)return {status:'FX_SOURCE_ROW_UNVERIFIED',target,write:false};

@@ -97,7 +97,7 @@ function _previewRetainedDec16FxOnVerifiedAnchor734_(env,cfg,old,current,first,r
  const bytes=io.decodeRaw(raw.base64);
  if(!bytes?.length||bytes.length!==raw.responseBytes||bytes.length>8000000||io.hashBytes(bytes)!==raw.rawSha)
   return fail('FX_ORIGINAL_BYTES');
- const plan=_planKmbMarCatchup734_(date,prior.data,_decodeKmbDatedEnvelope734_(bytes,date,io),raw.first,raw.closed,date);
+ const plan=_planKmbMarCatchup734_(date,prior.data,_decodeKmbDatedEnvelope734_(bytes,date,io,false,raw.closed),raw.first,raw.closed,date);
  if(plan.status!=='APPEND_CANDIDATE_ONLY'||plan.candidate?.[0]!==date||plan.candidate?.[1]!=='USD')
   return fail('FX_EXACT_DAY_APPEND_NOT_PROVEN');
  const proof={targetDate:date,retainedFxRef:fx.rawRef,historicalPolicyRef:fx.policyRef,historicalDateProofRef:fx.dateProofRef,
