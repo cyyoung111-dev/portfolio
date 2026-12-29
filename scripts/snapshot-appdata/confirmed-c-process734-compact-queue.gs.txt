@@ -1,0 +1,93 @@
+// Date-target compact checkpoint adapter. No GAS property, RAW, Writer or
+// scheduler installation. The immutable reviewed plan is supplied separately.
+// A shard is one atomic value; no mutable secondary index can lose a job.
+function _makeConfirmedC734CompactQueue_(cfg,core,review,targetDate,definitions,io){
+ const fail=x=>{throw Error('C734_COMPACT_'+x);},c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),clone=v=>JSON.parse(c(v));
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),int=Number.isSafeInteger;
+ const digest=v=>io.hash(c(v)),day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const baseFields=['date','lane','provider','planSha','notBefore','expiresAt'];
+ const dynamic=['status','nextDue','attempts','claimId','claimedAt','reconcileAt','lastObservedAt','calendarSha','rawSha','receiptSha','replaySha','replaySource','replayNotBefore'];
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||io?.scope!=='C734_COMPACT_SHADOW_ONLY'||
+    ['hash','get','set','byteLength'].some(k=>typeof io[k]!=='function')||
+    !day(targetDate)||review?.scope!=='C734_QUEUE_SHADOW_ONLY'||review.epoch!==cfg.epoch||!hex(review.policySha)||
+    !int(review.expiresAt)||review.expiresAt>cfg.approvedUntil||!Array.isArray(definitions)||!definitions.length||definitions.length>5||
+    !Array.isArray(review.jobKeys)||review.jobKeys.length!==definitions.length)fail('CONFIG');
+ const project=j=>Object.fromEntries(baseFields.map(k=>[k,j[k]]));
+ const defs=definitions.map(j=>{const b=project(j);if(b.date>targetDate||b.expiresAt>review.expiresAt||!day(b.date))fail('PLAN_DATE');return b;});
+ // One exact source per lane per target; immutable windows are bound too,
+ // unlike the job identity alone, which deliberately omits them.
+ if(new Set(defs.map(j=>j.lane)).size!==defs.length||
+    !same(defs.map(core.jobKey).sort(),review.jobKeys.slice().sort()))fail('PLAN');
+ const keys=defs.map(core.jobKey),reviewSha=digest(review),planSha=digest(defs);
+ const property='c734_shadow_date_'+digest([cfg.epoch,targetDate]).slice(0,48);
+ const exactFields=(v,fields)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>fields.includes(k));
+ function encode(full){
+  const b=full?.body;
+  if(!b||full.sha!==digest(b)||b.schema!==1||b.epoch!==cfg.epoch||b.reviewSha!==reviewSha||b.policySha!==review.policySha||
+     !int(b.revision)||b.revision<1||!Array.isArray(b.jobs)||b.jobs.length!==defs.length||
+     !exactFields(b,['schema','epoch','reviewSha','policySha','revision','jobs']))fail('ENVELOPE');
+  core.plan(b.jobs);
+  const byKey=new Map(b.jobs.map(j=>[core.jobKey(j),j]));
+  // Preserve queue order exactly. Do not compress away the source-receipt
+  // hashes or replay generation needed by the existing proof checks.
+  const sources=[];
+  const rows=b.jobs.map(j=>{
+   const i=keys.indexOf(core.jobKey(j));
+   if(i<0||!same(project(j),defs[i])||!exactFields(j,[...baseFields,...dynamic]))fail('JOB_BINDING');
+   const state=Object.fromEntries(dynamic.filter(k=>j[k]!==undefined).map(k=>[k,j[k]]));
+   for(const k of ['claimId','calendarSha','rawSha','receiptSha','replaySha'])if(k in state&&!hex(state[k]))fail('HASH');
+   for(const k of ['nextDue','attempts','claimedAt','reconcileAt','lastObservedAt','replayNotBefore'])if(k in state&&(!int(state[k])||state[k]<0))fail('TIME');
+   if('replaySource' in state&&(!exactFields(state.replaySource,['sourceGeneration','manifestSha','ledgerSha','navSha'])||!hex(state.replaySource.ledgerSha)||!hex(state.replaySource.navSha)||!int(state.replaySource.sourceGeneration)||state.replaySource.sourceGeneration<1||!hex(state.replaySource.manifestSha)))fail('SOURCE');
+   if('replaySource' in state){
+    let x=sources.findIndex(v=>same(v,state.replaySource));
+    if(x<0){x=sources.length;sources.push(state.replaySource);}
+    state.replaySource=x;
+   }
+   return [i,state];
+  });
+  if(byKey.size!==defs.length)fail('DUPLICATE');
+  const body={v:1,reviewSha,planSha,revision:b.revision,sources,rows};
+  const bytes=c({body,sha:digest(body)});
+  if(io.byteLength(bytes)>8192)fail('PROPERTY_LIMIT');
+  return bytes;
+ }
+ function decode(bytes){
+  if(typeof bytes!=='string'||!bytes||io.byteLength(bytes)>8192)fail('MISSING_OR_LIMIT');
+  let envelope;try{envelope=JSON.parse(bytes);}catch(_){fail('CORRUPT');}
+  const b=envelope?.body;
+  if(!b||b.v!==1||b.reviewSha!==reviewSha||b.planSha!==planSha||envelope.sha!==digest(b)||!Array.isArray(b.sources)||b.sources.length>defs.length||!Array.isArray(b.rows)||b.rows.length!==defs.length)fail('CORRUPT');
+  const jobs=b.rows.map(r=>{
+   if(!Array.isArray(r)||r.length!==2||!int(r[0])||!defs[r[0]]||!exactFields(r[1],dynamic))fail('ROW');
+   const state={...r[1]};
+   if('replaySource' in state){
+    if(!int(state.replaySource)||!b.sources[state.replaySource])fail('SOURCE_INDEX');
+    state.replaySource=b.sources[state.replaySource];
+   }
+   return {...defs[r[0]],...state};
+  });
+  const body={schema:1,epoch:cfg.epoch,reviewSha,policySha:review.policySha,revision:b.revision,jobs};
+  const full={body,sha:digest(body)};
+  if(encode(full)!==bytes)fail('NONCANONICAL');
+  return full;
+ }
+ const read=()=>decode(io.get(property));
+ function compareAndSet(previous,next){
+  const old=read();
+  if(old.sha!==previous||next?.body?.revision!==old.body.revision+1)return false;
+  const bytes=encode(next);
+  // Caller already holds the same queue lock. Lost acknowledgement is
+  // resolved by dispatch's exact readback, never by blind provider retry.
+  io.set(property,bytes);
+  return true;
+ }
+ // Explicit isolated seed/import only. A missing property on dispatch
+ // cannot be treated as an empty queue or recreated after a lost claim.
+ function seed(full){
+  if(io.get(property)!==null)fail('ALREADY_EXISTS');
+  const bytes=encode(full);
+  try{io.set(property,bytes);}catch(_){}
+  if(io.get(property)!==bytes)fail('SEED_UNCERTAIN');
+  return {bytes:io.byteLength(bytes),shard:property,revision:full.body.revision};
+ }
+ return Object.freeze({read,compareAndSet,seed});
+}

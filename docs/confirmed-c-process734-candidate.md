@@ -128,3 +128,36 @@ never used to overwrite final valuation history. The actual live bridge,
 durable policy/EOD proof, source-only route migration and secure atomic
 publication remain the next system gates. No production trigger or policy
 changed. Physical device/full browser execution not counted as tested.
+
+## 5th-stage compact date checkpoint (isolated)
+
+The GAS limit is 9 KB per property, 500 KB per property store
+(https://developers.google.com/apps-script/guides/services/quotas).
+A global queue of 30+ jobs is not a valid single property. The new
+`confirmed-c-process734-compact-queue.gs.txt` encodes one reviewed target
+date, at most five lanes, in one canonical sealed value (8,192-byte guard).
+No extra mutable index: a missing/corrupt checkpoint stops dispatch rather
+than creating an empty queue. Explicit seed/import is restricted to the
+isolated adapter. Existing immutable job definitions are supplied
+separately and pinned including notBefore/expiresAt; they are not copied
+into every checkpoint. The same exact replay-source digest is stored once
+within the date shard. All raw/receipt/replay hashes and distinct old
+generations are preserved; no RAW bytes, financial rows or credentials
+are replicated. Dispatch's original CAS under the same lock and exact
+readback is reused, including failed/lost acknowledgement, process restart,
+in-flight claim and independent receipt recovery.
+
+Synthetic 70-date, 350 fully-replayed jobs, identical input generation
+per shard: full-state per-date representation 302,820 bytes; compact
+163,380 bytes (-46.0%), max date 2,334 bytes, plus 4,550 bytes keys.
+These are measured serialized fixture sizes, not existing live store
+occupancy or API savings. Mixed generations are separately round-tripped.
+No production store scan/creation or changes to existing RAW.
+Before installation: establish real store headroom and exact-key
+adapter; use one reviewed source job identity across dates, especially
+US prior-date reuse (no duplicate pending claims for one shared source).
+The current date-scoped adapter does not choose dates globally or perform
+authoritative cross-date receipt reconciliation. The real scheduler,
+existing receipt binding, actual source adapter, atomic financial
+admission, independent final audit and installation approval are still
+required. No attempt to install the shadow adapter as a live service.
