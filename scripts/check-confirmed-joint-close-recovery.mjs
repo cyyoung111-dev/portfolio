@@ -11,3 +11,4 @@ import './snapshot-appdata/confirmed-archive-day.test.mjs';
 
 // C-form redesign is isolated; never included in the GAS installation package.
 import "./snapshot-appdata/confirmed-c-process734-candidate.test.mjs";
+import "./snapshot-appdata/confirmed-c-process734-shadow-bridge.test.mjs";

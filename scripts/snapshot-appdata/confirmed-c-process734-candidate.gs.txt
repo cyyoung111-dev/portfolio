@@ -167,7 +167,7 @@ function _makeConfirmedCProcess734Candidate_(cfg, io) {
   }else{
    const result=io.calculate({date:req.date,kind:'DAILY_CLOSE',calculationVersion:bundle.calculationVersion,
     manifest:verified.manifest,inputs:Object.fromEntries(Object.entries(bundle.inputs).map(([k,v])=>[k,v.data]))});
-   if(!Array.isArray(result?.rows)||!result.rows.length)fail('CALCULATOR');
+   if(result?.confirmed!==true||!Array.isArray(result.rows)||!result.rows.length)fail('CALCULATOR');
    rowsSha=digest(result.rows);calculated=true;
   }
   // Re-read mutable policy and authority; the shadow cannot grant write

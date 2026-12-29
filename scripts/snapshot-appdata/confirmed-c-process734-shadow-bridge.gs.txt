@@ -1,0 +1,185 @@
+// C-form v2 read-only differential bridge. Existing production contracts are
+// executed against injected ports. Still excluded from the install allowlist.
+// The current rolling control is evidence for the baseline, not permission to
+// install C or replace the owner-reviewed external exclusion/continuity proof.
+function _makeConfirmedC734ShadowBridge_(cfg,env,port,adapter){
+ const fail=x=>{throw Error('C734_BRIDGE_'+x);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const digest=v=>env.hash(_confirmedInputCanonical_(v));
+ const clone=x=>JSON.parse(JSON.stringify(x));
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const identity=v=>v&&['epoch','projectId','cloudAppId','packageSha'].every(k=>v[k]===cfg[k]);
+ const deny=()=>fail('READ_ONLY');
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||!env||!port||!adapter||
+    ['now','hash','get','projectId','readAppData','withUserLock'].some(k=>typeof env[k]!=='function')||
+    ['hash','bytes','lock','getHead','getPending','readObject'].some(k=>typeof port[k]!=='function')||
+    ['readPolicy','readPolicyPin','readLockObservation','listOwnerTriggers','nonce','readVerifiedEvidence'].some(k=>typeof adapter[k]!=='function')||
+    typeof adapter.date!=='string'||typeof adapter.handler!=='string'||typeof adapter.credential!=='string')fail('CONFIG');
+ // Explicit read-only capability projection, not spreading arbitrary live
+ // write methods into the authority/owner interfaces.
+ const ro={hash:port.hash,bytes:port.bytes,lock:port.lock,getHead:port.getHead,getPending:port.getPending,
+  readObject:port.readObject,setHead:deny,setPending:deny,createObject:deny};
+ const ownerEnv={now:env.now,hash:env.hash,get:env.get,projectId:env.projectId,readAppData:env.readAppData,
+  withUserLock:env.withUserLock,set:deny,remove:deny,create:deny};
+ const actualCfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
+ if(!identity(actualCfg)||env.projectId()!==cfg.projectId||port.hash('C734')!==env.hash('C734')||
+    actualCfg.credentialSha!==env.hash(adapter.credential)||actualCfg.credentialSha===actualCfg.legacyCredentialSha)
+  fail('IDENTITY');
+ const owner=_makeConfirmedInstalledOwnerPorts_(ownerEnv),authority=_makeConfirmedInputAuthority_(ro,actualCfg);
+ const durable=adapter.admissionMode==='DURABLE_SHADOW_ONLY';
+ if(adapter.admissionMode!==undefined&&!durable&&adapter.admissionMode!=='EXISTING_CONTROL_COMPARATOR')fail('MODE');
+ const prefix='confirmed_install_'+cfg.epoch+'_',pointer=()=>JSON.parse(env.get(prefix+(durable?'c734_durable_shadow_ref':'control_ref'))||'null');
+ const read=(r,kind)=>{
+  if(!r?.id||!hex(r.sha)||r.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+r.sha+'.json')fail('REF');
+  const f=env.readAppData(r);if(f?.name!==r.name||typeof f.text!=='string'||env.hash(f.text)!==r.sha)fail('DIGEST');
+  const x=JSON.parse(f.text);if(!identity(x)||x.kind!==kind)fail('RECORD');return x;
+ };
+ let pin=null,cap=null,policyCapture=null;
+ function readPolicy(){
+  const p=adapter.readPolicy();if(!identity(p?.body)||p.sha!==digest(p.body))fail('POLICY_DIGEST');
+  if(policyCapture&&!same(policyCapture,p))fail('POLICY_DRIFT');
+  policyCapture=clone(p);return clone(policyCapture);
+ }
+ function baseline(){
+  if(pin){
+   if(!same(pointer(),pin.ref)||!same(JSON.parse(env.get('confirmed_install_config_v1')),actualCfg)||
+      env.now()>=pin.until||durable&&adapter.readPolicyPin()?.sha!==pin.c.policySha)fail('CONTROL_DRIFT');
+   return pin;
+  }
+  if(durable){
+   // This namespace/record exists only in isolated fixtures. It is NOT an
+   // active owner policy or a grant derived from an expiring control.
+   const ref=pointer(),c=read(ref,'c734-durable-shadow-approval'),f=read(c.fenceRef,'fence'),x=read(c.exclusionRef,'exclusion');
+   const policyPin=adapter.readPolicyPin(),p=policyCapture?.body,t=env.now(),until=Math.min(c.expiresAt,f.expiresAt,x.expiresAt);
+   if(c.scope!=='C734_DURABLE_SHADOW_ONLY'||c.ownerReviewed!==true||!hex(c.approvalReceiptSha)||
+      c.policySha!==policyPin?.sha||c.policySha!==policyCapture?.sha||c.approvalReceiptSha!==p?.approvalReceiptSha||
+      c.notBefore!==p?.notBefore||c.expiresAt!==p?.expiresAt||p?.externalExclusionSha!==c.exclusionRef.sha||
+      p?.sourceFileIdSha!==f.sourceFileIdSha||p?.sourceVersion!==f.sourceVersion||c.route!==adapter.handler||c.triggerUid!==adapter.event?.triggerUid||
+      !Number.isSafeInteger(c.notBefore)||t<c.notBefore||![c.expiresAt,f.expiresAt,x.expiresAt].every(Number.isSafeInteger)||!Number.isSafeInteger(until)||t>=until||c.expiresAt>cfg.approvedUntil||
+      c.fenceReceiptSha!==c.fenceRef.sha||c.exclusionReceiptSha!==c.exclusionRef.sha||
+      f.ownerReviewed!==true||f.sourceFrozen!==true||f.sourceRestrictionVerified!==true||x.ownerReviewed!==true||
+      !_confirmedLegacyExclusionValid_(x,c.fenceRef.sha)||!same(ref,pointer()))fail('DURABLE_SHADOW_PROOF');
+   pin={ref,c,f,x,until};return pin;
+  }
+  // The existing owner port validates the real envelope before its details
+  // are captured; no alternate admission and no expiry refresh.
+  pin=owner.ownerIo.withVerifiedReadFence(()=>{
+   const ref=pointer(),ctl=owner.ownerIo.readOwnerControl(),c=read(ref,'control'),f=read(c.fenceRef,'fence'),x=read(c.exclusionRef,'exclusion');
+   const until=Math.min(c.expiresAt,f.expiresAt,x.expiresAt);
+   if(!ctl.ownerVerified||!ctl.routeActive||!ctl.newWritersOpen||!ctl.legacyExcluded||
+      c.fenceRef.sha!==ctl.fenceReceiptSha||c.exclusionRef.sha!==ctl.exclusionReceiptSha||
+      !_confirmedLegacyExclusionValid_(x,c.fenceRef.sha)||!same(ref,pointer())||!Number.isSafeInteger(until)||env.now()>=until)
+    fail('CONTROL');
+   return {ref,c,f,x,until};
+  });
+  return pin;
+ }
+ function capture(){
+  if(cap)return cap;
+  cap=authority.io.lock(()=>{
+   const head=ro.getHead();if(!head||ro.getPending()!==null)fail('PENDING');
+   const input=authority.io.readVerifiedInputForDashboard(),snapshot=authority.io.readState();
+   if(!same(head,ro.getHead())||ro.getPending()!==null)fail('HEAD_DRIFT');
+   return {head:clone(head),bundle:clone(input.bundle),source:clone(input.source),snapshot:clone(snapshot)};
+  });
+  return cap;
+ }
+ function checkCaptured(fn){
+  const captured=capture();
+  return ro.lock(()=>{
+   if(ro.getPending()!==null||!same(ro.getHead(),captured.head))fail('HEAD_DRIFT');
+   const result=fn(captured);
+   if(ro.getPending()!==null||!same(ro.getHead(),captured.head))fail('HEAD_DRIFT');
+   return result;
+  });
+ }
+ function inspect(){
+  const b=baseline(),a=capture();
+  const bind=_confirmExistingSnapshotTrigger_(actualCfg,adapter.event,adapter.handler,{
+   listOwnerTriggers:adapter.listOwnerTriggers,now:env.now,hash:env.hash,runNonce:adapter.nonce});
+  const fresh=_ownerBindLockObservation1680_(ownerEnv,adapter.readLockObservation(),b.until);
+  if(fresh.sourceFileIdSha!==b.f.sourceFileIdSha||fresh.sourceVersion!==b.f.sourceVersion||
+     !b.f.sourceRestrictionVerified||!same(pointer(),b.ref))fail('LIVE_FENCE_DRIFT');
+  return checkCaptured(()=>({
+   epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,
+   route:bind.handler,triggerUid:bind.triggerUid,triggerVerified:true,singleWriter:true,
+   sourceFrozen:true,legacyExcluded:true,externalExclusionSha:b.c.exclusionReceiptSha,
+   sourceFileIdSha:fresh.sourceFileIdSha,sourceVersion:fresh.sourceVersion,observedAt:fresh.observedAt,
+   pending:false,headSha:digest(a.head),source:clone(a.source)
+  }));
+ }
+ function readEvaluation(key){
+  const a=capture(),expected=_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',adapter.date,a.source,env.hash);
+  if(key!==expected)fail('WORK_KEY');
+  // Reuse detached bytes only within this invocation; the real writer lookup
+  // rechecks receipt shape/auth. Pinned head/pending rechecked under ScriptLock.
+  const writer=_makeConfirmedInputSnapshotWriter_({hash:env.hash,lock:fn=>checkCaptured(fn),
+   readCommittedInputs:()=>clone(a.bundle),readState:()=>clone(a.snapshot),publish:deny},actualCfg);
+  const found=writer.lookupConfirmedJob({epoch:cfg.epoch,credential:adapter.credential,kind:'DAILY_CLOSE',
+   date:adapter.date,eventId:key,source:a.source});
+  const r=found.receipt;
+  if(!r||r.generation!==found.head.generation||r.afterDigest!==found.head.digest||
+     !same(r.source,a.source)||!same(a.snapshot.source,a.source))return null;
+  const rows=a.snapshot.rows.filter(x=>x[0]===adapter.date);
+  if(!rows.length||env.hash(JSON.stringify([{date:adapter.date,rows}]))!==r.batchSha)return null;
+  return {key,verified:true,readbackVerified:true,receiptSha:digest(r),source:clone(a.source),rows:clone(rows),rowsSha:digest(rows)};
+ }
+ function readCloseout(date,source){
+  // Existing rolling midnight proof cannot certify a different C policy.
+  if(durable)return null;
+  if(date!==adapter.date||typeof adapter.readCloseoutIndex!=='function'||typeof adapter.backupRead!=='function')return null;
+  const a=capture(),b=baseline(),index=adapter.readCloseoutIndex(date);
+  if(!index||index.date!==date||!Number.isSafeInteger(index.capturedAt)||index.capturedAt>env.now()||
+    new Date(index.capturedAt+32400000).toISOString().slice(0,10)!==date||new Date(index.capturedAt+32400000).toISOString().slice(11,16)<'22:00'||!same(index.source,source)||!same(source,a.source)||!hex(index.archiveRef?.sha)||
+     index.archiveRef.name!=='portfolio-backup-'+cfg.epoch+'-'+index.archiveRef.sha+'.json')return null;
+  const f=adapter.backupRead(index.archiveRef);
+  if(f?.name!==index.archiveRef.name||typeof f.text!=='string')return null;
+  const archive=JSON.parse(f.text);
+  if(archive.archiveSha!==index.archiveRef.sha)return null;
+  const restored=_openConfirmedPortableBackup_(archive,env.hash);
+  const manifest=_confirmedInputManifest_(restored.bundle,env.hash);
+  if(restored.readOnly!==true||restored.routeChanged!==false||!same(manifest.source,source)||
+    restored.head.input.sha!==index.inputObjectSha||!same(restored.head,a.head)||
+    !same(restored.snapshot.source,source))return null;
+  const rows=restored.snapshot.rows.filter(r=>r[0]===date);
+  const proof=_readJointCloseoutContinuity734_(env,cfg,{date,capturedAt:index.capturedAt,archiveRef:index.archiveRef,
+   inputObjectSha:index.inputObjectSha,source}, {source,pending:false,singleWriter:true,controlSha:b.ref.sha});
+  if(!proof?.verified||!rows.length)return null;
+  return checkCaptured(()=>({verified:true,existingContinuityVerified:true,restoreReadOnly:true,date,source:clone(source),
+   rowsSha:digest(rows),archiveSha:archive.archiveSha,proofSha:proof.proofSha,coveredThrough:proof.coveredThrough}));
+ }
+ const io={now:env.now,hash:env.hash,readPolicy,readPolicyPin:adapter.readPolicyPin,inspect,
+  readBundle:()=>checkCaptured(a=>clone(a.bundle)),
+  readEvidence:(date,source)=>{if(date!==adapter.date||!same(source,capture().source))fail('SOURCE');return adapter.readVerifiedEvidence(date,source,clone(capture().bundle));},
+  calculate:_makeConfirmedFinancialCalculator_(),readEvaluation,readCloseout};
+ return Object.freeze({io});
+}
+
+// Bridge C's exact object coverage to the existing independent evidence-set
+// restore. A complete set is not inferred from the new local RAW index.
+function _verifyC734RawRestoreShadow_(cfg,target,inventory,receipts,set,backup,codec,core){
+ const fail=x=>{throw Error('C734_RAW_RESTORE_'+x);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||typeof backup?.read!=='function'||typeof codec?.hash!=='function'||
+    !Array.isArray(target.requiredReceiptShas)||!set?.payload||typeof core?.rawPlan!=='function')fail('CONFIG');
+ const plan=core.rawPlan(target,inventory,receipts);
+ if(!plan.objectCoverageComplete)return {outcome:'OBJECTS_PENDING',restoreVerified:false,backupComplete:false,financialWrite:false};
+ const required=set.payload.requiredReceipts?.map(x=>x.ref.sha).sort();
+ if(!same(set.payload.source,target.source)||set.payload.financialArchiveSha!==target.financialArchiveSha||
+    !Array.isArray(required)||!same(required,target.requiredReceiptShas.slice().sort()))fail('TARGET');
+ // Capture only exact member manifests returned to the real independent
+ // reader, not all original or external object bodies.
+ const manifests=new Map(),memberIds=new Set(set.payload.members.map(m=>m.ref.id));
+ const ro={read(ref){const f=backup.read(ref);
+   if(memberIds.has(ref.id)&&f?.name===ref.name&&typeof f.text==='string')manifests.set(ref.id,JSON.parse(f.text));
+   return f;}};
+ const restored=_openConfirmedPortableEvidenceSet734_(cfg,set,ro,codec);
+ if(restored.readOnly!==true||restored.routeChanged!==false||restored.complete!==true||
+    !same(restored.coveredReceiptShas,required)||restored.setSha!==set.sha)return {outcome:'RESTORE_HELD',restoreVerified:false,backupComplete:false,financialWrite:false};
+ const actual=new Set();
+ for(const m of set.payload.members){const v=manifests.get(m.ref.id);if(!v||v.sha!==m.sha)fail('MANIFEST');
+  for(const x of v.payload.refs)actual.add(x.original.sha);}
+ if(inventory.some(x=>x.sequence<=target.watermark&&!actual.has(x.sha)))fail('COVERAGE');
+ return {outcome:'RESTORE_SHADOW_VERIFIED',coveredObjects:actual.size,restoreVerified:true,
+  backupComplete:false,financialWrite:false,operatingWrite:false};
+}

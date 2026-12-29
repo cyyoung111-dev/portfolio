@@ -20,3 +20,37 @@ The old control heartbeat checks every five minutes; a 45-minute lease with a 26
 4. Run isolated differential comparison with existing archive/valuation paths, measure provider/Drive/property calls and runtime including producer/consumer overhead, prove missed-trigger recovery, date/calendar and policy expiry, and maintain a reviewed, reversible single-writer transition. No new trigger or installation without distinct approval.
 
 The added tests execute the existing financial calculator and manifest with synthetic holdings; source and authority proof adapters are fixtures. They do not establish real provider availability, end-of-day continuity, live archive restore, real GAS execution or production runtime savings.
+
+## 2nd-stage read-only bridge candidate
+
+`confirmed-c-process734-shadow-bridge.gs.txt` connects actual existing owner-
+control reader, trigger binding, fresh source lock observation, immutable input
+authority and confirmed snapshot receipt lookup. Within one invocation, the
+verified input/snapshot are captured under the actual authority lock and later
+uses recheck the head and pending pointer under that lock without re-reading the
+same immutable media. Only a current journal receipt with exact batch digest
+and source is reusable; a historical receipt is not current proof.
+
+The comparator validates the existing rolling control. A separate
+`DURABLE_SHADOW_ONLY` fixture namespace tests a new exact-duration reviewed
+policy/fence/exclusion proof independently of the rolling control pointer.
+This namespace is **synthetic only**; no real owner approval or trigger
+transition has been issued. Real existing trigger identity, fresh lock proof,
+manifest and receipt checks still run. It deliberately never reports EOD proof
+in durable mode: existing midnight witness is tied to the old control and
+cannot authorize a new proof scheme.
+
+For the existing comparator, the real portable financial backup reader and
+existing midnight reducer/readback prove an exact EOD shadow result only when
+the matching archive/head/source/rows and original 22:00+ cutoff are verified.
+RAW shadow coverage independently invokes the actual portable evidence-set
+restore and checks the sealed watermark is included in the restored member
+manifests; an absent member, corrupt bytes, changed source/receipt graph or
+incomplete object proof cannot become a completed backup. Neither restore
+shadow authorizes real data or checkpoint writes.
+
+The bridge's current source-evidence and new durable approval providers remain
+fixture-bound. It is not an installable adapter: real provider/receipt replay
+projection, exact approved policy and trigger route migration, atomic write
+admission and durable-mode EOD/legacy exclusion equivalence must still be
+proved. No operating or financial-write entrypoint is added.

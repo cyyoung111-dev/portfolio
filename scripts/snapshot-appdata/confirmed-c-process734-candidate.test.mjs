@@ -15,7 +15,7 @@ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed
 const canon=ctx._confirmedInputCanonical_,digest=v=>hash(canon(v));
 const DAY='2026-12-29',PREV='2026-12-28',midnight=Date.parse(DAY+'T00:00:00+09:00')+86400000;
 const dateAt=Date.parse(DAY+'T17:00:00+09:00'),scope={epoch:'fixture-c734',projectId:'fixture-p',cloudAppId:'fixture-c',packageSha:hash('package')};
-function fixture(){
+export function fixture(){
  let now=dateAt,prior=null,close=null,inspectCount=0,calcCount=0,evidenceCount=0,policyReads=0,afterEvidence=null,afterCalc=null,afterClose=null;
  const cfg={...scope,mode:'ISOLATED_CANDIDATE_ONLY',approvedUntil:midnight+86400000};
  const rows={
