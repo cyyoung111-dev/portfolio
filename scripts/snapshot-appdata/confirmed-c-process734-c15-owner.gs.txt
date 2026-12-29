@@ -214,15 +214,33 @@ function _confirmedC15VerifyContinuity734_(port,authority,cfg,restore,live){
  });
 }
 
+// A recovery slot may replace an expired attempt only when the exact
+// immutable approved window graph names the same obligation and target date.
+function _confirmedC15SuccessorSlots734_(tasks,from,now,occupied){
+ const hex=x=>/^[a-f0-9]{64}$/.test(x||''),edges=[];
+ if(!Number.isSafeInteger(from)||!tasks[from]||!hex(tasks[from].obligationSha))return null;
+ let i=from;
+ while(tasks[i].deadline<=now){
+  const t=tasks[i],matches=tasks.map((v,n)=>({v,n})).filter(({v,n})=>!occupied.includes(n)&&
+   v.supersedesWindowSha===t.windowSha&&v.obligationSha===t.obligationSha&&v.date===t.date&&
+   v.planSha===t.planSha&&(v.lane===t.lane||t.lane==='runPortfolioHistoricalBackfill2240'&&v.lane==='runPortfolioHistoricalBackfill0010')&&
+   v.earliest>=t.deadline&&v.deadline>t.deadline&&v.authorized===true);
+  if(matches.length!==1||edges.length>=20)return null;
+  const j=matches[0].n;edges.push([i,j]);i=j;
+ }
+ return edges.length?{edges,final:i}:null;
+}
+
 function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
  const started=env.now(),root='confirmed_install_'+cfg.epoch+'_',key=root+'c15_due_v1';
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hash=v=>env.hash(c(v));
  const ptr=k=>JSON.parse(env.get(root+k)||'null'),input=_confirmedInputGasPort_(cfg);
  const authority=_makeConfirmedInputAuthority_(input,cfg);
- let checked,adapter;
+ let checked,adapter,rolloverProposal;
  const state=()=>_confirmedC15OwnerState734_(env,cfg,ports,_snapshotGasOwnerTriggerInventory_());
  const hold=()=>ports.operatingIo.scheduledBackupHoldReason();
  function work(run,old=null){
+  rolloverProposal=null;
   const s=io.batch(key),v=authority.inspect(),a=checked.approval;
   const workRef=ptr('c15_work_ref'),w=_readJointCashRecord734_(env,cfg,workRef,'c15-work-734');
   if(!same(a.workRef,workRef)||!same(v.head,s.head)||v.pending||hash(v.source)!==s.sourceSha||
@@ -244,9 +262,49 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
   // Occurrence acknowledgements suppress only a returned clock slot, not
   // its financial obligation. Later approved recovery slots remain due.
   const clock=readClock(workRef,w.tasks.length);
+  const retired=clock.retired||[], retiredBy=new Map(retired.map(r=>[r.from,r]));
+  for(const r of retired){
+   const t=w.tasks[r.from],n=w.tasks[r.to];
+   if(t.deadline>env.now()||n.supersedesWindowSha!==t.windowSha||n.obligationSha!==t.obligationSha||
+      !/^[a-f0-9]{64}$/.test(t.obligationSha||'')||n.date!==t.date||n.planSha!==t.planSha||
+      !(n.lane===t.lane||t.lane==='runPortfolioHistoricalBackfill2240'&&n.lane==='runPortfolioHistoricalBackfill0010')||
+      n.earliest<t.deadline||n.deadline<=t.deadline)throw Error('C15_ROLLOVER_DRIFT');
+  }
+  let missed=w.missed,proposal=null,expiredSlotVerified=false;
+  const prev=old?.view?.next;
+  if(prev&&prev[1]<=env.now()){
+   const pos=w.tasks.findIndex(t=>hash([t.date,t.lane,t.planSha,t.jobSha,old.view.sourceSha])===prev[4]);
+   if(pos>=0&&retiredBy.has(pos)){
+    let n=pos;while(retiredBy.has(n))n=retiredBy.get(n).to;
+    if(retiredBy.get(pos).claimSha===hash(old)){
+     resolved=true;
+     const successor=_confirmedC15SuccessorSlots734_(w.tasks,n,env.now(),clock.positions.concat([...retiredBy.keys()]));
+     if(successor)proposal=successor.edges.map(([from,to])=>({from,to,claimSha:hash(old)}));
+     const final=successor?successor.final:n;
+     if(clock.positions.includes(final))expiredSlotVerified=true;
+     else missed={previous:prev[4],jobSha:w.tasks[final].jobSha,verified:true};
+    }
+   }else if(pos>=0&&clock.positions.includes(pos)){
+    if(clock.lastClaim===hash(old)){resolved=true;expiredSlotVerified=true;}
+   }else if(pos>=0){
+    const returned=clock.deferred?.position===pos&&clock.deferred.claimSha===hash(old)&&
+      (clock.deferred.headSha===hash(v.head)&&clock.deferred.sourceSha===s.sourceSha||
+      continuity?.sourceContinuityVerified===true&&clock.deferred.sourceGeneration<v.source.sourceGeneration);
+    if(old.state==='CLEAN'||returned){
+     const next=_confirmedC15SuccessorSlots734_(w.tasks,pos,env.now(),clock.positions.concat([...retiredBy.keys()]));
+     if(next){
+      const claimSha=hash(old);
+      proposal=next.edges.map(([from,to])=>({from,to,claimSha}));
+      missed={previous:prev[4],jobSha:w.tasks[next.final].jobSha,verified:true};resolved=true;
+     }
+    }
+   }
+  }
+  const extraRetired=new Set((proposal||[]).map(r=>r.from));
   const tasks=w.tasks.map((t,i)=>{
    if(!t.route||!a.windows.some(win=>hash(win)===t.windowSha&&win.jobSha===t.jobSha&&
-      win.route===t.route&&win.planSha===t.planSha&&win.date===t.date&&win.lane===t.lane))
+      win.route===t.route&&win.planSha===t.planSha&&win.date===t.date&&win.lane===t.lane&&
+      win.obligationSha===t.obligationSha&&win.supersedesWindowSha===t.supersedesWindowSha))
     throw Error('C15_TASK_WINDOW');
    if(t.state==='READBACK_VERIFIED')throw Error('C15_CACHED_COMPLETION');
    const id=hash([t.date,t.lane,t.planSha,t.jobSha,old?.view?.sourceSha??s.sourceSha]);
@@ -256,6 +314,7 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
     if(old?.job===id&&clock.lastClaim===hash(old))resolved=true;
     return null;
    }
+   if(retiredBy.has(i)||extraRetired.has(i))return null;
    // A returned budget deferral is not a completed slot. The same admitted
    // occurrence remains due; only release this exact dirty claim after an
    // independent head/source check. An unknown result never uses this path.
@@ -267,6 +326,7 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
    const receipt=_confirmedC15VerifiedTask734_(env,cfg,authority,t,v.source);
    if(!receipt)return t;
    if(old?.job===id)resolved=true;
+   if(prev?.[4]===id&&prev[1]<=env.now())missed={previous:id,jobSha:t.jobSha,verified:true};
    return {...t,state:'READBACK_VERIFIED',receiptDate:t.date,receiptSha:receipt,receiptSourceSha:s.sourceSha};
   }).filter(Boolean);
   if(!resolved&&w.resolutionRef){
@@ -278,9 +338,10 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
   if(!same(ptr('c15_work_ref'),workRef)||ptr('control_ref')?.sha!==checked.controlSha||
      !same(authority.inspect(),v)||adapter.pointers(io.batch(key))!==adapter.pointers(s))
    throw Error('C15_WORK_DRIFT');
+  if(proposal)rolloverProposal={workRef,clock,proposal,head:v.head,old,raw:s.raw,pointerSha:adapter.pointers(s)};
   return {complete:true,uncertain:false,restoreVerified:exactRestore,...continuity,revision:w.revision,policySha:w.policySha,
    sourceSha:s.sourceSha,tasks,shardsSha:hash([workRef,tasks]),pointerSha:adapter.pointers(s),
-   auditAt:Math.min(w.expiresAt,w.auditAt),missed:w.missed,
+   auditAt:Math.min(w.expiresAt,w.auditAt),missed,rollover:proposal,expiredSlotVerified,
    noActiveClaim:resolved,journalResolved:resolved,authorizedRebuild:w.rebuildApproved===true&&s.raw===null,
    generationFloor:w.generationFloor,successorProviderVerified:false};
  }
@@ -296,7 +357,31 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
      !Number.isSafeInteger(v.deferred.sourceGeneration)||v.deferred.sourceGeneration<1||
      !['claimSha','headSha','sourceSha'].every(k=>/^[a-f0-9]{64}$/.test(v.deferred[k]||''))))
    throw Error('C15_CLOCK_ACK');
+  if(v.retired&&(!Array.isArray(v.retired)||v.retired.length>60||
+     new Set(v.retired.map(r=>r.from)).size!==v.retired.length||
+     v.retired.some(r=>![r.from,r.to].every(i=>Number.isSafeInteger(i)&&i>=0&&i<size)||r.from===r.to||
+       v.positions.includes(r.from)||!/^[a-f0-9]{64}$/.test(r.claimSha||''))))throw Error('C15_CLOCK_ACK');
   return v;
+ }
+ function commitRollover(run,old,proof){
+  const p=rolloverProposal;
+  if(!p||!same(p.old,old)||!same(p.proposal,proof.rollover)||p.pointerSha!==proof.pointerSha)
+   throw Error('C15_ROLLOVER_DRIFT');
+  return input.lock(()=>{
+   const s=io.batch(key);
+   if(s.raw!==p.raw||!same(p.workRef,ptr('c15_work_ref'))||!same(input.getHead(),p.head)||input.getPending()!==null||
+      adapter.pointers(s)!==p.pointerSha||!s.renewalVerified||env.now()>=checked.approval.expiresAt)return null;
+   const clock={...p.clock,retired:[...(p.clock.retired||[]),...p.proposal]};
+   if(clock.deferred&&p.proposal.some(r=>r.from===clock.deferred.position))delete clock.deferred;
+   if(clock.retired.length>60)throw Error('C15_ROLLOVER_CAPACITY');
+   const body=c({...clock,sha:hash(clock)});
+   if(io.bytes(body)>8192)throw Error('C15_CLOCK_CAPACITY');
+   try{env.set(root+'c15_clock_ack',body);}catch(_){}
+   if(env.get(root+'c15_clock_ack')!==body)throw Error('C15_CLOCK_UNCERTAIN');
+   const next=io.batch(key),stable=v=>{const {inputPins,...rest}=v;return rest;};
+   if(!same(stable(next),stable(s)))return null;
+   return next;
+  });
  }
  function acknowledge(run,t,claim,deferred=false){
   const ref=ptr('c15_work_ref'),w=_readJointCashRecord734_(env,cfg,ref,'c15-work-734');
@@ -329,7 +414,7 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
    checked=state();if(checked.plan.targetSha!==plan.targetSha)throw Error('C15_TARGET');
    return checked.approval;
   },
-  readVerifiedWork:work,readVerifiedReconciliation:work,
+  readVerifiedWork:work,readVerifiedReconciliation:work,commitRollover,
   pendingReadback(run,a,s){
    const current=()=>env.now()<Math.min(a.expiresAt,checked.controlUntil)&&ptr('control_ref')?.sha===checked.controlSha&&
     same(ptr('c15_owner_approval_ref'),a.ref)&&same(ptr('market_source_plan_ref'),a.active)&&

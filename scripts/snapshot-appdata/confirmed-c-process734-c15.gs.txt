@@ -156,7 +156,7 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   return view;
  }
  function reconcile(event){
-  const s=io.batch(key),old=decode(s.raw);
+  let s=io.batch(key);const old=decode(s.raw);
   if(!valid(s))return stop('AUTHORITY_HELD');
   const {run,a}=admit(event,s);
   const proof=io.readVerifiedReconciliation(run,old);
@@ -166,12 +166,18 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   const view=project(s,proof,a);
   // Never erase an expired unconfirmed job by dropping it from the list.
   // Require the verified journal adapter to bind a replacement or readback.
-  if(old?.view.next&&old.view.next[1]<=io.now()){
+  if(old?.view.next&&old.view.next[1]<=io.now()&&proof.expiredSlotVerified!==true){
    const [,,lane,date,id]=old.view.next,edge=proof.missed;
    const replacement=proof.tasks.find(t=>t.date===date&&t.jobSha===edge?.jobSha&&
     (t.lane===plan.lanes[lane]||t.lane==='runPortfolioHistoricalBackfill0010'));
    if(edge?.previous!==id||!replacement||edge.verified!==true||
       (replacement.state!=='READBACK_VERIFIED'&&replacement.deadline<=io.now()))return stop('MISSED_WINDOW_HELD');
+  }
+  if(proof.rollover){
+   if(typeof io.commitRollover!=='function'||!proof.rollover.length)return stop('MISSED_WINDOW_HELD');
+   const next=io.commitRollover(run,old,proof);
+   if(!next||!valid(next))return stop('CAS_HELD');
+   s=next;
   }
   const body={version:1,state:'CLEAN',generation:(old?old.generation:proof.generationFloor)+1,
    pointerSha:pointers(s),view,expiresAt:a.expiresAt};
@@ -260,7 +266,7 @@ function _confirmedC15GasPorts734_(cfg,plan,owner){
   return {head,inputPins:pins.some(k=>all[root+k]!==undefined)?hash(c(pins.map(k=>all[root+k]??null))):null,raw:all[key]??null,pending:all[input+'pending']!==undefined,active,renewalVerified,
    activation:active&&read(root+'rolling_domestic_activation_'+active.sha),
    approval:read(root+'c15_owner_approval_ref'),registrySha:link?.targetSha,consumerSha:link?.consumerSha,
-   sourceSha:link?.sourceSha,expiresAt:link?.expiresAt,changeVersion:link?.changeVersion,controlSha:ctrl?.sha};
+   workPins:hash(c(pins.slice(0,-1).map(k=>all[root+k]??null))),sourceSha:link?.sourceSha,expiresAt:link?.expiresAt,changeVersion:link?.changeVersion,controlSha:ctrl?.sha};
  }
  return {...owner,hash,bytes,batch,now:()=>Date.now(),runNonce:()=>Utilities.getUuid(),
   listOwnerTriggers:_snapshotGasOwnerTriggerInventory_,
