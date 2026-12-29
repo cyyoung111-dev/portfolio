@@ -1,5 +1,25 @@
 // Staged adapter only. No public callback, trigger creation or Writer.
 // Scheduling hints can suppress a wake, never grant a lane or financial access.
+// Physical clocks are not financial readiness routes. This maps only the
+// exact C15 two-clock registry to the original six operating roles; it does
+// not grant authority or create, fabricate or alias a trigger event.
+function _confirmedC15LogicalRegularRoutes734_(cfg){
+ const r=cfg.triggers||{},names=Object.keys(r).sort(),expected=['runConfirmedC15Dispatcher734','runConfirmedPortableBackup2230'];
+ if(_confirmedInputCanonical_(names)!==_confirmedInputCanonical_(expected)||
+    names.some(k=>typeof r[k]?.uid!=='string'||!r[k].uid||r[k].eventType!=='CLOCK'||r[k].source)||
+    r[names[0]].uid===r[names[1]].uid)throw Error('C15_REGULAR_ROUTE_REGISTRY');
+ return CONFIRMED_REGULAR_SCHEDULES_.map(t=>t.handler).filter(h=>h!=='runPortfolioCloseWatchdog2030');
+}
+function _confirmedC15ReadinessFields734_(cfg,ready,control){
+ _confirmedC15LogicalRegularRoutes734_(cfg);
+ const hex=x=>/^[a-f0-9]{64}$/.test(x||''),lanes=CONFIRMED_REGULAR_SCHEDULES_.map(t=>t.handler);
+ if(!hex(ready?.targetSha)||!hex(ready?.c15ApprovalSha)||
+    ready.targetSha!==control.c15TargetSha||ready.c15ApprovalSha!==control.c15ApprovalSha||
+    _confirmedInputCanonical_(ready.logicalLanes)!==_confirmedInputCanonical_(lanes))
+  throw Error('C15_READINESS_BINDING');
+ return {targetSha:ready.targetSha,c15ApprovalSha:ready.c15ApprovalSha,logicalLanes:lanes};
+}
+
 function _confirmedC15Plan734_(cfg,original,renewal,dispatcher,hash){
  const fail=()=>{throw Error('C15_BASELINE');},c=_confirmedInputCanonical_;
  const control='ownerRefreshSingleWriterClock734',backup='runConfirmedPortableBackup2230';

@@ -37,7 +37,7 @@ function _ownerLinkReviewedCutoverFx734_(env,owner,authority,expected,approval,f
   const expiry=approval.expiresAt; // exact absolute reviewed deadline, not a lease renewal
   if(!Number.isSafeInteger(expiry)||expiry<=env.now()||existing.expiresAt<=env.now()||!Array.isArray(existing.entries))fail('EXPIRY');
   const dates=gap.review.impacts.map(x=>x.date),latest=dates[dates.length-1],source=gap.review.nextSource;
-  const handlers=Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h));
+  const handlers=(cfg.triggers?.runConfirmedC15Dispatcher734?_confirmedC15LogicalRegularRoutes734_(cfg):Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h)));
   if(handlers.length!==6||handlers.some(h=>!existing.entries.some(e=>e.route===h&&e.confirmed===true&&same(e.source,before.source))))fail('ROUTES');
   const targets=dates.map(date=>({route:'DEVICE',date,source,confirmed:true,reviewSha:gap.reviewSha}))
    .concat(handlers.map(route=>({route,date:latest,source,confirmed:true,reviewSha:gap.reviewSha})));

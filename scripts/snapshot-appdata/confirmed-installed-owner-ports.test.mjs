@@ -1399,3 +1399,33 @@ test('734 absorption scoped readiness uses one catalog, rejects lease, ambiguous
   if(scoped)assert.throws(()=>scoped.confirm(source),/LEASE/);
  }
 });
+
+vm.runInContext(['confirmed-regular-operations','confirmed-c-process734-c15'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+test('C15 real owner publication produces readiness for all six logical routes and preserves exact schedule binding',()=>{
+ const f=reviewedIssueFixture(),date='2026-12-11',handlers=['runPendingTradeSnapshotRebuild','runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210','runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010'].sort();
+ f.cfg.triggers={runConfirmedC15Dispatcher734:{uid:'new',eventType:'CLOCK',source:''},runConfirmedPortableBackup2230:{uid:'oldbackup',eventType:'CLOCK',source:''}};
+ f.props.set('confirmed_install_config_v1',JSON.stringify(f.cfg));
+ const lanes=JSON.parse(JSON.stringify(vm.runInContext('CONFIRMED_REGULAR_SCHEDULES_.map(t=>t.handler)',ctx)));
+ const binding={targetSha:hash('target'),c15ApprovalSha:hash('approval'),logicalLanes:lanes};
+ Object.assign(f.control,{c15TargetSha:binding.targetSha,c15ApprovalSha:binding.c15ApprovalSha,c15RegistrySha:hash('registry'),c15ExpiresAt:1950});
+ const old=JSON.parse(f.files.get(f.control.readinessRef.id).text);
+ f.control.readinessRef=f.put('readiness',{...old,...binding});f.setControl();
+ const rows=[[date,'005930','fixture',1,100,100,101,101,1,1,'KRX','']];
+ f.review.targets=f.review.targets.concat(handlers.map(route=>({route,date,source:f.next.source,confirmed:true,reviewSha:hash(route)})));
+ const proof={ownerReviewed:true,sourceEvidenceVerified:true,scope:'EXACT_SOURCE_DATE_REGULAR_ROUTE_LEASE_REBIND',
+  expiresAt:1500,source:f.next.source,date,routes:handlers,rowsSha:hash(ctx._confirmedInputCanonical_(rows)),
+  sourceEvidenceSha:hash(ctx._confirmedInputCanonical_(f.review.evidence)),collectionEvidenceSha:hash('independent collection receipt')};
+ f.review.operatingReadinessRef=f.put('operating-readiness-review',proof);
+ const out=ctx._ownerIssueReviewedPublication1680_(f.env,f.authority,f.pointer(),f.ref(),()=>({confirmed:true,rows}));
+ assert.equal(out.linked,true);
+ const ready=JSON.parse(f.files.get(out.readinessRef.id).text);
+ assert.deepEqual(ready.entries.filter(e=>e.operatingReviewRef).map(e=>e.route).sort(),handlers);
+ assert.equal(ready.targetSha,binding.targetSha);assert.equal(ready.c15ApprovalSha,binding.c15ApprovalSha);assert.deepEqual(ready.logicalLanes,lanes);
+ assert.equal(ctx._ownerCheckCurrentReadiness734_(ready,f.next.source,f.cfg,1950).usableCount,6);
+ assert.throws(()=>ctx._confirmedC15ReadinessFields734_(f.cfg,{...ready,c15ApprovalSha:hash('different')},f.control),/C15_READINESS_BINDING/);
+ assert.throws(()=>ctx._confirmedC15LogicalRegularRoutes734_({...f.cfg,triggers:{...f.cfg.triggers,foreign:{uid:'x'}}}),/C15_REGULAR_ROUTE_REGISTRY/);
+ const batch={outcome:'PREPARED_NOT_LINKED',prepared:{nextSource:f.next.source,reviewSha:hash('review'),impacts:[{date,rowsSha:hash('rows')}]}};
+ const targets=JSON.parse(JSON.stringify(ctx._rollingPublicationTargets734_(f.cfg,batch)));
+ assert.deepEqual(targets.filter(t=>t.route!=='DEVICE').map(t=>t.route).sort(),handlers);
+ assert(!targets.some(t=>t.route==='runConfirmedC15Dispatcher734'));
+});

@@ -141,7 +141,9 @@ function _confirmedC15OwnerState734_(env,cfg,ports,inventory){
     !same(a.policyRef,active.policyRef)||a.consumerSha!==consumer||a.scope!=='C15_EXACT_SCHEDULE_734'||
     !/^issue734-comment-[1-9]\d*$/.test(a.approvalReceipt||'')||a.mode!=='CONFIRMED'||
     a.policySha!==active.policyRef.sha||!Array.isArray(a.windows)||a.expiresAt>active.expiresAt||
-    ctl.expiresAt<=env.now()||schedule.c15ApprovalSha!==a.ref.sha||ready.c15ApprovalSha!==a.ref.sha||
+    ctl.expiresAt<=env.now()||ctl.c15ApprovalSha!==a.ref.sha||ctl.c15RegistrySha!==a.registryRef.sha||
+    ctl.c15TargetSha!==state.plan.targetSha||ctl.c15ExpiresAt!==a.expiresAt||
+    schedule.c15ApprovalSha!==a.ref.sha||ready.c15ApprovalSha!==a.ref.sha||
     ctl.exclusionReceiptSha!==c.exclusionReceiptSha||schedule.fenceReceiptSha!==c.fenceReceiptSha||
     !same(ptr('control_ref'),ref))throw Error('C15_OWNER_DRIFT');
  return {...state,active,controlSha:ref.sha,controlUntil:ctl.expiresAt};

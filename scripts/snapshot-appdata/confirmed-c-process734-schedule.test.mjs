@@ -356,7 +356,7 @@ test('C15 actual GAS entry builds projection, validates immutable records, consu
  const approval=records('c15-approval-734',{...x.a,registryRef,active,activation,policyRef,windows:[w],workRef,restoreRef,
   projectionApproved:true,revision:1,scope:'C15_EXACT_SCHEDULE_734',approvalReceipt:'issue734-comment-123'});
  const common={expiresAt,targetSha:x.p.targetSha,c15ApprovalSha:approval.sha,ownerReviewed:true};
- const control=records('control',{mode:'CONFIRMED',expiresAt,exclusionReceiptSha:hash('exclude'),
+ const control=records('control',{mode:'CONFIRMED',expiresAt,c15ApprovalSha:approval.sha,c15RegistrySha:registryRef.sha,c15TargetSha:x.p.targetSha,c15ExpiresAt:expiresAt,exclusionReceiptSha:hash('exclude'),
   readinessRef:records('readiness',{...common,logicalLanes:x.p.lanes}),
   scheduleApprovalRef:records('schedule-approval',{...common,approved:true,backupEnabled:true,
    fenceReceiptSha:hash('fence'),plan:[{handler:x.d.handler,everyMinutes:15},x.p.backup]})});
@@ -405,7 +405,7 @@ test('C15 actual returned deferral remains due then resumes exactly once',()=>{
  const approval=records('c15-approval-734',{...x.a,registryRef,active,activation,policyRef,windows:[w],workRef,restoreRef,
   projectionApproved:true,revision:1,scope:'C15_EXACT_SCHEDULE_734',approvalReceipt:'issue734-comment-123'});
  const common={expiresAt,targetSha:x.p.targetSha,c15ApprovalSha:approval.sha,ownerReviewed:true};
- const control=records('control',{mode:'CONFIRMED',expiresAt,exclusionReceiptSha:hash('exclude'),
+ const control=records('control',{mode:'CONFIRMED',expiresAt,c15ApprovalSha:approval.sha,c15RegistrySha:registryRef.sha,c15TargetSha:x.p.targetSha,c15ExpiresAt:expiresAt,exclusionReceiptSha:hash('exclude'),
   readinessRef:records('readiness',{...common,logicalLanes:x.p.lanes}),
   scheduleApprovalRef:records('schedule-approval',{...common,approved:true,backupEnabled:true,
    fenceReceiptSha:hash('fence'),plan:[{handler:x.d.handler,everyMinutes:15},x.p.backup]})});
@@ -458,7 +458,7 @@ test('C15 unapproved changed source remains held after projection',()=>{
  const approval=records('c15-approval-734',{...x.a,registryRef,active,activation,policyRef,windows:[w],workRef,restoreRef,
   projectionApproved:true,revision:1,scope:'C15_EXACT_SCHEDULE_734',approvalReceipt:'issue734-comment-123'});
  const common={expiresAt,targetSha:x.p.targetSha,c15ApprovalSha:approval.sha,ownerReviewed:true};
- const control=records('control',{mode:'CONFIRMED',expiresAt,exclusionReceiptSha:hash('exclude'),
+ const control=records('control',{mode:'CONFIRMED',expiresAt,c15ApprovalSha:approval.sha,c15RegistrySha:registryRef.sha,c15TargetSha:x.p.targetSha,c15ExpiresAt:expiresAt,exclusionReceiptSha:hash('exclude'),
   readinessRef:records('readiness',{...common,logicalLanes:x.p.lanes}),
   scheduleApprovalRef:records('schedule-approval',{...common,approved:true,backupEnabled:true,
    fenceReceiptSha:hash('fence'),plan:[{handler:x.d.handler,everyMinutes:15},x.p.backup]})});
@@ -550,7 +550,7 @@ test('C15 exact grant survives two verified producer commits plus returned defer
  const approval=records('c15-approval-734',{...x.a,registryRef,active,activation,policyRef,windows,workRef,restoreRef,sourceContinuityApproved:true,
   projectionApproved:true,revision:1,scope:'C15_EXACT_SCHEDULE_734',approvalReceipt:'issue734-comment-123'});
  const common={expiresAt,targetSha:x.p.targetSha,c15ApprovalSha:approval.sha,ownerReviewed:true};
- const control=records('control',{mode:'CONFIRMED',expiresAt,exclusionReceiptSha:hash('exclude'),
+ const control=records('control',{mode:'CONFIRMED',expiresAt,c15ApprovalSha:approval.sha,c15RegistrySha:registryRef.sha,c15TargetSha:x.p.targetSha,c15ExpiresAt:expiresAt,exclusionReceiptSha:hash('exclude'),
   readinessRef:records('readiness',{...common,logicalLanes:x.p.lanes}),
   scheduleApprovalRef:records('schedule-approval',{...common,approved:true,backupEnabled:true,
    fenceReceiptSha:hash('fence'),plan:[{handler:x.d.handler,everyMinutes:15},x.p.backup]})});
@@ -612,7 +612,7 @@ for(const linked of [true,false])test('C15 actual entry expired deferral '+(link
  const approval=records('c15-approval-734',{...x.a,registryRef,active,activation,policyRef,windows:[w,w2],workRef,restoreRef,
   projectionApproved:true,revision:1,scope:'C15_EXACT_SCHEDULE_734',approvalReceipt:'issue734-comment-123'});
  const common={expiresAt,targetSha:x.p.targetSha,c15ApprovalSha:approval.sha,ownerReviewed:true};
- const control=records('control',{mode:'CONFIRMED',expiresAt,exclusionReceiptSha:hash('exclude'),
+ const control=records('control',{mode:'CONFIRMED',expiresAt,c15ApprovalSha:approval.sha,c15RegistrySha:registryRef.sha,c15TargetSha:x.p.targetSha,c15ExpiresAt:expiresAt,exclusionReceiptSha:hash('exclude'),
   readinessRef:records('readiness',{...common,logicalLanes:x.p.lanes}),
   scheduleApprovalRef:records('schedule-approval',{...common,approved:true,backupEnabled:true,
    fenceReceiptSha:hash('fence'),plan:[{handler:x.d.handler,everyMinutes:15},x.p.backup]})});
@@ -672,7 +672,7 @@ for(const linked of [true,false])test('C15 actual 23:59→00:14 expired deferral
  const approval=records('c15-approval-734',{...x.a,registryRef,active,activation,policyRef,windows:[w,w2],workRef,restoreRef,
   projectionApproved:true,revision:1,scope:'C15_EXACT_SCHEDULE_734',approvalReceipt:'issue734-comment-123'});
  const common={expiresAt,targetSha:x.p.targetSha,c15ApprovalSha:approval.sha,ownerReviewed:true};
- const control=records('control',{mode:'CONFIRMED',expiresAt,exclusionReceiptSha:hash('exclude'),
+ const control=records('control',{mode:'CONFIRMED',expiresAt,c15ApprovalSha:approval.sha,c15RegistrySha:registryRef.sha,c15TargetSha:x.p.targetSha,c15ExpiresAt:expiresAt,exclusionReceiptSha:hash('exclude'),
   readinessRef:records('readiness',{...common,logicalLanes:x.p.lanes}),
   scheduleApprovalRef:records('schedule-approval',{...common,approved:true,backupEnabled:true,
    fenceReceiptSha:hash('fence'),plan:[{handler:x.d.handler,everyMinutes:15},x.p.backup]})});
@@ -734,7 +734,7 @@ test('C15 actual entry unidentified return never advances to approved successor'
  const approval=records('c15-approval-734',{...x.a,registryRef,active,activation,policyRef,windows:[w,w2],workRef,restoreRef,
   projectionApproved:true,revision:1,scope:'C15_EXACT_SCHEDULE_734',approvalReceipt:'issue734-comment-123'});
  const common={expiresAt,targetSha:x.p.targetSha,c15ApprovalSha:approval.sha,ownerReviewed:true};
- const control=records('control',{mode:'CONFIRMED',expiresAt,exclusionReceiptSha:hash('exclude'),
+ const control=records('control',{mode:'CONFIRMED',expiresAt,c15ApprovalSha:approval.sha,c15RegistrySha:registryRef.sha,c15TargetSha:x.p.targetSha,c15ExpiresAt:expiresAt,exclusionReceiptSha:hash('exclude'),
   readinessRef:records('readiness',{...common,logicalLanes:x.p.lanes}),
   scheduleApprovalRef:records('schedule-approval',{...common,approved:true,backupEnabled:true,
    fenceReceiptSha:hash('fence'),plan:[{handler:x.d.handler,everyMinutes:15},x.p.backup]})});

@@ -1284,7 +1284,7 @@ function _ownerCheckIndependentOperatingReview734_(operating,review,cfg,hash,acc
  const fail=()=>{throw Error('OWNER_INDEPENDENT_OPERATING_REVIEW');};
  const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
- const handlers=Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h)).sort();
+ const handlers=(cfg.triggers?.runConfirmedC15Dispatcher734?_confirmedC15LogicalRegularRoutes734_(cfg):Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h))).sort();
  const targets=review.targets.filter(t=>t.route!=='DEVICE');
  if(!operating||!_approvedPublicationRecord734_(operating)||operating.sourceEvidenceVerified!==true||
     operating.scope!=='EXACT_SOURCE_DATE_REGULAR_ROUTE_LEASE_REBIND'||
@@ -1730,10 +1730,11 @@ function _ownerAttachPublication1680_(env,authority,expected,refs){
   const prepared=_prepareConfirmedSourcePublication_(pub.data,pub.evidence,prior,env.hash);
   if(!same(before.source,prepared.expected)||!same(pub.expectedSource,prepared.expected))fail('STALE_SOURCE');
   if(!Array.isArray(ready.entries)||!ready.entries.length)fail('READINESS');
+  if(cfg.triggers?.runConfirmedC15Dispatcher734)_confirmedC15ReadinessFields734_(cfg,ready,old);
   const seen=new Set();
   for(const e of ready.entries){
    if(!e||typeof e.route!=='string'||(e.route!=='DEVICE'&&
-      (!Object.prototype.hasOwnProperty.call(cfg.triggers,e.route)||['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(e.route)))||
+      (cfg.triggers?.runConfirmedC15Dispatcher734?!_confirmedC15LogicalRegularRoutes734_(cfg).includes(e.route):(!Object.prototype.hasOwnProperty.call(cfg.triggers,e.route)||['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(e.route))))||
       !day(e.date)||e.confirmed!==true||!hex(e.readinessSha)||
       !(same(e.source,prepared.expected)||same(e.source,prepared.source)))fail('READINESS');
    const k=_confirmedInputCanonical_([e.source,e.route,e.route==='DEVICE'?e.date:null]);
@@ -1941,20 +1942,22 @@ function _ownerRecoverExpiredControl734_(env,expected,candidate,observe){
      !hex(fence.sourceLockEvidenceSha)||x.exclusionScope!=='DESTINATION_AUTHORITY'||
      ![schedule,backup,ready].every(v=>Number.isSafeInteger(v.expiresAt)&&v.expiresAt>=next.expiresAt))
    fail('FRESH_DEPENDENCIES');
+  const cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+  const c15=!!cfg.triggers?.runConfirmedC15Dispatcher734;
+  if(c15)_confirmedC15ReadinessFields734_(cfg,ready,next);
   const first=observe(),fresh=v=>v&&Number.isSafeInteger(v.observedAt)&&v.observedAt<=env.now()&&env.now()-v.observedAt<=300000;
   const verified=v=>fresh(v)&&v.pending===false&&v.source&&hex(v.source.manifestSha)&&
    Number.isSafeInteger(v.source.sourceGeneration)&&v.source.sourceGeneration>0&&hex(v.headSha)&&
    v.frozen===true&&v.sourceFileIdSha===fence.sourceFileIdSha&&v.sourceVersion===fence.sourceVersion&&
    v.fenceEvidenceSha===fence.sourceLockEvidenceSha&&v.exclusionVerified===true&&v.exclusionSha===next.exclusionRef.sha&&
-   v.scheduleSha===next.scheduleApprovalRef.sha&&v.operatingSchedules===8&&
+   v.scheduleSha===next.scheduleApprovalRef.sha&&v.operatingSchedules===(c15?2:8)&&
    v.writerCount===1&&v.triggerVerified===true&&typeof v.triggerUid==='string'&&!!v.triggerUid&&
    v.backupVerified===true&&v.backupSha===next.backupPolicyRef.sha&&v.readinessSha===next.readinessRef.sha;
   if(!verified(first))fail('LIVE_EVIDENCE');
-  const cfg=JSON.parse(env.get('confirmed_install_config_v1'));
   _ownerCheckCurrentReadiness734_(ready,first.source,cfg,now);
   const usable=new Set(ready.entries.filter(e=>same(e.source,first.source)&&
     (e.reviewExpiresAt===undefined||e.reviewExpiresAt>now)).map(e=>e.route));
-  const regular=Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h));
+  const regular=(cfg.triggers?.runConfirmedC15Dispatcher734?_confirmedC15LogicalRegularRoutes734_(cfg):Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h)));
   if(!usable.has('DEVICE')||regular.some(h=>!usable.has(h)))fail('READINESS_EXPIRED');
   const binding=v=>({expected,candidate,source:v.source,headSha:v.headSha,triggerUid:v.triggerUid,
     fenceEvidenceSha:v.fenceEvidenceSha,exclusionSha:v.exclusionSha,scheduleSha:v.scheduleSha,

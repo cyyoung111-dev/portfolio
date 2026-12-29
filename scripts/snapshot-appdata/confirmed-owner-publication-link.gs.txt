@@ -83,7 +83,7 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
   for(const t of review.targets){
    if(!t||!day(t.date)||t.confirmed!==true||!hex(t.reviewSha)||
       !same(t.source,next.source)||(t.route!=='DEVICE'&&
-       (!Object.prototype.hasOwnProperty.call(cfg.triggers,t.route)||['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(t.route))))fail('TARGET');
+       (cfg.triggers?.runConfirmedC15Dispatcher734?!_confirmedC15LogicalRegularRoutes734_(cfg).includes(t.route):(!Object.prototype.hasOwnProperty.call(cfg.triggers,t.route)||['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(t.route)))))fail('TARGET');
    const k=_confirmedInputCanonical_([t.route,t.route==='DEVICE'?t.date:null]);
    if(seen.has(k))fail('AMBIGUOUS_TARGET');seen.add(k);
    if(!checks.has(t.date)){
@@ -105,7 +105,8 @@ function _ownerIssueReviewedPublication1680_(env,authority,expected,reviewRef,ca
   const publicationRef=issue('publication',{..._dec18PolicyFields734_(review),sourceEvidenceVerified:true,
    fenceReceiptSha:control.fenceReceiptSha,expiresAt:expiry,expectedSource:next.expected,
    data:review.data,evidence:review.evidence,targetDates:[...checks.keys()].sort(),sourceReviewRef:reviewRef});
-  const readinessRef=issue('readiness',{..._dec18PolicyFields734_(review),expiresAt:Math.min(old.expiresAt,control.expiresAt),entries,sourceReviewRef:reviewRef,
+  const scheduleBinding=cfg.triggers?.runConfirmedC15Dispatcher734?_confirmedC15ReadinessFields734_(cfg,old,control):{};
+  const readinessRef=issue('readiness',{..._dec18PolicyFields734_(review),...scheduleBinding,expiresAt:Math.min(old.expiresAt,control.expiresAt),entries,sourceReviewRef:reviewRef,
    ...(operating?{operatingReviewRef:review.operatingReadinessRef,operatingReviewAcceptedAt:acceptedAt}:{})});
   if(env.now()>=expiry||(operating&&env.now()>=operating.expiresAt)||!same(current(),expected)||!same(authority.inspect(),before))fail('DRIFT');
   return {publicationRef,readinessRef};

@@ -2743,7 +2743,7 @@ function _ownerPublishDec18MarketGas734_(handler,collected){
    if(admission.outcome!=='ELIGIBLE_NOT_LINKED')return {outcome:'PILOT_ADMISSION_HELD',reason:admission.reason};
   }
   const p=batch.prepared,latest=p.impacts.at(-1);
-  const routes=Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h)).sort();
+  const routes=(cfg.triggers?.runConfirmedC15Dispatcher734?_confirmedC15LogicalRegularRoutes734_(cfg):Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h))).sort();
   if(routes.length!==6)throw Error('DEC18_REGULAR_ROUTES');
   const targets=p.impacts.map(x=>({route:'DEVICE',date:x.date,source:p.nextSource,confirmed:true,reviewSha:p.reviewSha}))
    .concat(routes.map(route=>({route,date:latest.date,source:p.nextSource,confirmed:true,reviewSha:p.reviewSha})));
@@ -3591,7 +3591,7 @@ function _rollingPublicationTargets734_(cfg,batch){
  if(batch?.outcome!=='PREPARED_NOT_LINKED'||!p||!hex(p.reviewSha)||!p.nextSource||
     !Array.isArray(p.impacts)||!p.impacts.length||p.impacts.length>30||
     !p.impacts.every((x,i)=>day(x.date)&&hex(x.rowsSha)&&(i===0||x.date>p.impacts[i-1].date)))fail();
- const routes=Object.keys(cfg.triggers||{}).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h)).sort();
+ const routes=(cfg.triggers?.runConfirmedC15Dispatcher734?_confirmedC15LogicalRegularRoutes734_(cfg):Object.keys(cfg.triggers||{}).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h))).sort();
  if(routes.length!==6)fail();
  const target=(route,date)=>({route,date,source:p.nextSource,confirmed:true,reviewSha:p.reviewSha});
  return p.impacts.map(x=>target('DEVICE',x.date)).concat(routes.map(r=>target(r,p.impacts.at(-1).date)));
@@ -3648,7 +3648,8 @@ function _rollingPublicationConsumerSha734_(hash){
   _reviewedEarlyNavInboxScope734_,_readReviewedEarlyNavInboxScope734_,_verifyEarlyNavInboxWitness734_,
   _scheduledNavDeniedRoutes734_,_ownerPinScheduledNavDenial734_,_ownerReadScheduledNavDenials734_,_collectIndependentNav734_,
   _independentDomesticCloseCodes734_,_parseKofiaHanwhaDisclosure734_,_readKofiaHanwhaDisclosureInbox734_,
-  _readKofiaHanwhaDisclosureGas734_,_ownerCollectKofiaHanwhaDisclosure734_,_replayScheduledMarketResultAgainstAnchor734_
+  _readKofiaHanwhaDisclosureGas734_,_ownerCollectKofiaHanwhaDisclosure734_,_replayScheduledMarketResultAgainstAnchor734_,
+  ...(typeof _confirmedC15LogicalRegularRoutes734_==='function'?[_confirmedC15LogicalRegularRoutes734_,_confirmedC15ReadinessFields734_]:[])
  ].map(fn=>String(fn))));
 }
 
@@ -4681,7 +4682,7 @@ function _verifyOwnerJointMarketReview734_(env,cfg,authority,expected,review,cal
  const data={},evidence={};for(const [k,v] of Object.entries(result.bundle.inputs)){const {data:rows,...proof}=v;data[k]=rows;evidence[k]=proof;}
  if(!same(review.data,data)||!same(review.evidence,evidence))fail('PAYLOAD');
  const dates=result.impacts.map(x=>x.date),latest=dates.at(-1),device=review.targets.filter(t=>t.route==='DEVICE');
- const regular=Object.keys(cfg.triggers||{}).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h)).sort();
+ const regular=(cfg.triggers?.runConfirmedC15Dispatcher734?_confirmedC15LogicalRegularRoutes734_(cfg):Object.keys(cfg.triggers||{}).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h))).sort();
  const actual=review.targets.filter(t=>t.route!=='DEVICE').map(t=>t.route).sort();
  if(regular.length!==6||!same(actual,regular)||!hex(review.operatingReadinessRef?.sha)||
     !same(device.map(t=>t.date).sort(),dates)||review.targets.some(t=>t.reviewSha!==result.reviewSha||
@@ -4844,7 +4845,7 @@ function _ownerStageJointCloseRecovery734_(env,cfg,authority,expected,input,calc
    verifyRetainedInput:({kind})=>proofData[kind],calculate
   });
   if(prepared.outcome!=='JOINT_PREPARED_NOT_LINKED'||prepared.impacts.length!==1)fail('JOINT_PREVIEW');
-  const routes=Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h)).sort();
+  const routes=(cfg.triggers?.runConfirmedC15Dispatcher734?_confirmedC15LogicalRegularRoutes734_(cfg):Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h))).sort();
   if(routes.length!==6)fail('ROUTES');
   const data=Object.fromEntries(Object.entries(proofData).map(([kind,v])=>[kind,v.data]));
   const targets=['DEVICE',...routes].map(route=>({route,date:day,source:prepared.nextSource,confirmed:true,reviewSha:prepared.reviewSha}));
@@ -6562,7 +6563,7 @@ function _stageJointCashScheduledReview734_(env,cfg,policy,candidate,control,exp
   expiresAt=Math.min(expiresAt,_readJointCashRecord734_(env,cfg,policy.executionApprovalRef,'joint-dec17-execution-approval-734').expiresAt);
  }
  if(!Number.isSafeInteger(expiresAt)||Math.min(control.expiresAt,expiresAt)-acceptedAt<120000)throw Error('JOINT_CASH_STAGE_LEASE');
- const routes=Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h)).sort();
+ const routes=(cfg.triggers?.runConfirmedC15Dispatcher734?_confirmedC15LogicalRegularRoutes734_(cfg):Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h))).sort();
  if(routes.length!==6)throw Error('JOINT_CASH_STAGE_ROUTES');
  const actualRefs=Object.values(candidate.proofs).flatMap(v=>v.kind==='ledger'||v.kind==='fundUnits'||v.kind==='referenceData'?[]:v.refs);
  const extractRefs=[...new Map(actualRefs.map(r=>[r.sha,r])).values()];
