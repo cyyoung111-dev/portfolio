@@ -100,10 +100,13 @@ function _prepareConfirmedC15TransitionPack734_(cfg,original,renewal,dispatcher,
     !Number.isSafeInteger(fence.observedAt)||fence.observedAt>now||
     now-fence.observedAt>300000)fail('FENCE');
  const restore=live.restore;
- if(!restore||restore.backupReadback!==true||restore.restoreReadOnly!==true||
-    restore.rawVerified!==true||!restore.seed||!restore.head||!restore.source||
+ const retained=live.retainedRestoreApproved===true&&typeof _confirmedC15RetainedRestoreMode734_==='function'&&
+  _confirmedC15RetainedRestoreMode734_(restore)&&restore.baselineSha===plan.baselineSha&&
+  live.restoreContinuity?.verified===true&&same(live.restoreContinuity.currentHead,live.head)&&
+  same(live.restoreContinuity.currentSource,live.source);
+ if(!restore||restore.backupReadback!==true||restore.restoreReadOnly!==true||!restore.seed||!restore.head||!restore.source||
     !hex(restore.snapshotDigest)||!hex(restore.journalSha)||
-    !same(restore.head,live.head)||!same(restore.source,live.source))fail('RESTORE');
+    (!retained&&(restore.rawVerified!==true||!same(restore.head,live.head)||!same(restore.source,live.source))))fail('RESTORE');
  // Every planned occurrence is explicit, binds the same active plan,
  // and stays within the verified authorization. Unreviewed year-end
  // successor windows must not be fabricated at cutover.
@@ -137,14 +140,14 @@ function _prepareConfirmedC15TransitionPack734_(cfg,original,renewal,dispatcher,
   baselineSha:plan.baselineSha,targetSha:plan.targetSha,registry:{cfg,original,renewal,dispatcher},
   targetCfg,physicalPlan,logicalLanes:plan.lanes,retain:plan.target.filter(t=>t.uid!==dispatcher.uid),
   retire:original.filter(t=>!plan.target.some(r=>r.uid===t.uid)),rollback:{...backupBody,proposalSha:h(backupBody)},
-  work:{source:live.source,targetSha:plan.targetSha,policySha:live.active.policyRef.sha,
+  work:{source:retained?restore.source:live.source,targetSha:plan.targetSha,policySha:live.active.policyRef.sha,
    revision:1,auditAt:expires,expiresAt:expires,tasks,ownerReviewed:false,rebuildApproved:false,generationFloor:0},
   restore:{...restore,targetSha:plan.targetSha,ownerReviewed:false},
   approval:{scope:'C15_EXACT_SCHEDULE_734',ownerApproved:false,operationMode:cOnly?'C_ONLY':'REGULAR_REHEARSAL',baselineSha:plan.baselineSha,
    targetSha:plan.targetSha,triggerUid:dispatcher.uid,active:live.active.planRef,policyRef:live.active.policyRef,
    activation:live.active.activationRef,previousConsumerSha:live.active.consumerSha,expiresAt:expires,
    lanes:plan.lanes,windows,...(live.storedSuccessorVerified===true?{storedSuccessorRef:live.storedSuccessorRef}:{}),
-   projectionApproved:false,sourceContinuityApproved:false},
+   projectionApproved:false,sourceContinuityApproved:false,retainedRestoreApproved:false},
   // The proposer creates no authorization, proof or missing future windows.
   // The receiving owner must independently review every duty (including a
   // verified calendar hold) and authorize exact immutable records.

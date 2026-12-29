@@ -413,6 +413,21 @@ function _confirmedC15VerifiedTask734_(env,cfg,authority,job,source){
 
 // The real authority.inspect() exposes only head/source/generation/pending.
 // Exact restore digests come from the actual read-only lineage inspector.
+// Explicitly distinguish an independently restored financial anchor with
+// preserved (possibly partial) RAW from a completely restored RAW snapshot.
+// It is valid only under a separately reviewed retention authorization.
+function _confirmedC15RetainedRestoreMode734_(r){
+ return r?.scope==='C15_RETAINED_BACKUP_CONTINUITY_734'&&r.ownerApprovedRetained===true&&r.ownerReviewed===true&&
+  r.backupReadback===true&&r.restoreReadOnly===true&&r.rawVerified===false&&r.rawCoverageComplete===false&&
+  r.rawCheckpointRetained===true&&!!r.archiveRef&&!!r.rawCheckpointRef&&
+  /^[a-f0-9]{64}$/.test(r.baselineSha||'')&&!!r.seed&&!!r.head&&!!r.source&&
+  /^[a-f0-9]{64}$/.test(r.snapshotDigest||'')&&/^[a-f0-9]{64}$/.test(r.journalSha||'');
+}
+function _confirmedC15RestoreModeAllowed734_(r,a,target){
+ if(r?.rawVerified===true)return r.targetSha===target;
+ return a?.retainedRestoreApproved===true&&a.sourceContinuityApproved===true&&
+  _confirmedC15RetainedRestoreMode734_(r)&&r.baselineSha===a.baselineSha;
+}
 function _confirmedC15RestoreAnchor734_(authority,restore,live){
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>/^[a-f0-9]{64}$/.test(x||'');
  if(!restore?.seed||!live||live.pending!==false||!same(restore.head,live.head)||!same(restore.source,live.source)||
@@ -507,7 +522,7 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
      !same(w.tasks.map(t=>t.windowSha).sort(),a.windows.map(hash).sort()))throw Error('C15_WORK_DRIFT');
   const restore=_readJointCashRecord734_(env,cfg,a.restoreRef,'c15-restore-734');
   if(!same(restore.source,w.source)||restore.backupReadback!==true||restore.restoreReadOnly!==true||
-     restore.rawVerified!==true||restore.ownerReviewed!==true||restore.targetSha!==plan.targetSha)
+     restore.ownerReviewed!==true||!_confirmedC15RestoreModeAllowed734_(restore,a,plan.targetSha))
    throw Error('C15_RESTORE');
   if(a.sourceContinuityApproved===true&&(!restore.head||!restore.seed||
      !['snapshotDigest','journalSha'].every(k=>/^[a-f0-9]{64}$/.test(restore[k]||''))))throw Error('C15_RESTORE_BASELINE');
@@ -973,7 +988,7 @@ function _ownerRunConfirmedC15SuccessorGas734_(cfg,event,grantRef){
   const w=_readJointCashRecord734_(env,cfg,a.workRef,'c15-work-734'),restore=_readJointCashRecord734_(env,cfg,a.restoreRef,'c15-restore-734');
   if(a.sourceContinuityApproved!==true||a.ownerApproved!==true||!same(a.workRef,original.after[root+'c15_work_ref'])||
      !same(restore.head,original.head)||!same(restore.source,original.source)||!same(w.source,restore.source)||
-     restore.ownerReviewed!==true||restore.backupReadback!==true||restore.restoreReadOnly!==true||restore.rawVerified!==true||
+     restore.ownerReviewed!==true||restore.backupReadback!==true||restore.restoreReadOnly!==true||!_confirmedC15RestoreModeAllowed734_(restore,a,state.plan.targetSha)||
      original.expiresAt>a.expiresAt)return original;
   const live=authority.inspect();
   const continuity=_confirmedC15VerifyContinuity734_(input,authority,cfg,restore,live);
@@ -1016,7 +1031,7 @@ function _ownerRunConfirmedC15SuccessorGas734_(cfg,event,grantRef){
   if(typeof _confirmedC15CutoverWork734_!=='function'||!_confirmedC15CutoverWork734_(state.plan,a,w,restore.source,env.now(),env.hash)||
      !same(v.head,g.head)||!same(v.source,g.source)||v.pending||
      !same(restore.head,original.restoreAnchor?.head??original.head)||!same(restore.source,original.restoreAnchor?.source??original.source)||
-     restore.ownerReviewed!==true||restore.backupReadback!==true||restore.restoreReadOnly!==true||restore.rawVerified!==true)return false;
+     restore.ownerReviewed!==true||restore.backupReadback!==true||restore.restoreReadOnly!==true||!_confirmedC15RestoreModeAllowed734_(restore,a,state.plan.targetSha))return false;
   if(same(restore.head,v.head)&&same(restore.source,v.source)){
    if(!_confirmedC15RestoreAnchor734_(authority,restore,v))return false;
   }else if(original.allowVerifiedContinuityRebase!==true||a.sourceContinuityApproved!==true||

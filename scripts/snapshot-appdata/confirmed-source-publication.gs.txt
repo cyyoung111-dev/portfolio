@@ -3682,6 +3682,8 @@ function _rollingPublicationConsumerSha734_(hash){
    typeof _confirmedC15JointProgress734_==='function'?_confirmedC15JointProgress734_:'C15_JOINT_PROGRESS_MISSING',
    typeof _confirmedC15VerifiedTask734_==='function'?_confirmedC15VerifiedTask734_:'C15_JOINT_READBACK_MISSING',
    typeof _confirmedC15RestoreAnchor734_==='function'?_confirmedC15RestoreAnchor734_:'C15_RESTORE_ANCHOR_MISSING',
+   typeof _confirmedC15RetainedRestoreMode734_==='function'?_confirmedC15RetainedRestoreMode734_:'C15_RETAINED_RESTORE_MISSING',
+   typeof _confirmedC15RestoreModeAllowed734_==='function'?_confirmedC15RestoreModeAllowed734_:'C15_RESTORE_MODE_MISSING',
    _ownerExecuteJointScheduledCashGas734_,
    typeof _makeConfirmedOperatingEntry_==='function'?_makeConfirmedOperatingEntry_:'C15_EVAL_ENTRY_MISSING',
    typeof _runConfirmedC15Owner734_==='function'?_runConfirmedC15Owner734_:'C15_OWNER_MISSING']:[])

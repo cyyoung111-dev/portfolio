@@ -485,3 +485,31 @@ test('C15 successor continuity verifies actual newer source and unchanged histor
  assert.equal(result.sourceContinuityVerified,true);assert.equal(result.currentGeneration,2);assert.equal(result.baselineGeneration,1);
  assert.equal(f.count(),4); // readback did not create any archive, receipt or financial row
 });
+
+test('C15 retained external backup + actual newer immutable source permits transition without claiming RAW complete',()=>{
+ const f=fixture();f.initialize();
+ for(const n of ['confirmed-portable-backup','confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner'])vm.runInContext(load(n),f.ctx);
+ const seed=f.head(),captured=f.capture(),src=clone(f.authority.inspect()).source;
+ const id=f.ctx._confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,src,sha);
+ f.writer.dispatch(f.save(captured.head,id,12));
+ const old=f.head(),archive=f.authority.exportBackup(seed,old),anchor=archive.payload.evidence.current;
+ f.authority.publishInputs(f.revise(f.bundle,'nav'),src);
+ const current=f.authority.inspect(),port=f.ctx._confirmedInputGasPort_(cfg),c=f.ctx._confirmedInputCanonical_;
+ const archiveRef={id:'synthetic-backup-id-0001',name:'portfolio-backup-'+cfg.epoch+'-'+archive.archiveSha+'.json',sha:archive.archiveSha};
+ const payload={epoch:cfg.epoch,readOnly:true,source:anchor.source,requiredReceipts:[{synthetic:true}],continuation:{seen:[]}};
+ const set={payload,sha:sha(c(payload))},rawRef={id:'synthetic-raw-id-0001',name:'portfolio-evidence-set-'+cfg.epoch+'-'+set.sha+'.json',sha:set.sha};
+ const restore={scope:'C15_RETAINED_BACKUP_CONTINUITY_734',ownerApprovedRetained:true,ownerReviewed:true,backupReadback:true,restoreReadOnly:true,
+  rawVerified:false,rawCoverageComplete:false,rawCheckpointRetained:true,baselineSha:sha('baseline'),archiveRef,rawCheckpointRef:rawRef,seed,head:old,
+  source:anchor.source,snapshotDigest:anchor.snapshotDigest,journalSha:anchor.journalSha};
+ let checkpoint=rawRef,corrupted=false;
+ const io={hash:sha,readCheckpoint:()=>checkpoint,readBackup:r=>r.sha===archiveRef.sha?{name:r.name,text:JSON.stringify(archive)}:
+  {name:r.name,text:JSON.stringify(corrupted?{...set,payload:{...payload,epoch:'invalid'}}:set)},
+  verifyContinuity:(r,v)=>f.ctx._confirmedC15VerifyContinuity734_(port,f.authority,cfg,r,v),inspect:()=>f.authority.inspect()};
+ assert.equal(f.ctx._confirmedC15VerifyRetainedRestore734_(cfg,restore,current,io),true);
+ assert.equal(f.ctx._confirmedC15RestoreModeAllowed734_(restore,{retainedRestoreApproved:false,sourceContinuityApproved:true,baselineSha:restore.baselineSha},sha('target')),false);
+ assert.equal(f.ctx._confirmedC15RestoreModeAllowed734_(restore,{retainedRestoreApproved:true,sourceContinuityApproved:true,baselineSha:restore.baselineSha},sha('target')),true);
+ assert.equal(f.ctx._confirmedC15VerifyRetainedRestore734_(cfg,{...restore,rawCoverageComplete:true},current,io),false);
+ checkpoint={...rawRef,sha:sha('different')};assert.equal(f.ctx._confirmedC15VerifyRetainedRestore734_(cfg,restore,current,io),false);checkpoint=rawRef;
+ corrupted=true;assert.equal(f.ctx._confirmedC15VerifyRetainedRestore734_(cfg,restore,current,io),false);
+ assert.equal(f.count(),4); // no new financial or raw objects during the inspection.
+});

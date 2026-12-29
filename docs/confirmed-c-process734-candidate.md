@@ -889,3 +889,32 @@ consumer rebinding and separately approved operating switch. Retain
 the C cutover/restore helper as a private installed module for successor
 runtime; do not include credentials/control/config in the raw external
 evidence archive. Actual 2027 provider authorization still unverified.
+
+
+### 2026-12-29 22:26 KST — retained restored anchor, no backup-window dependency
+22:20 actual read-only preflight verified current HEAD40/source16/snapshot25,
+24 journal entries with no pending and 12/28 39 saved rows. External 12/28
+archive restored HEAD36/source14; RAW checkpoint source14 byte hash verified,
+but full RAW restore is not verified. The C candidate can alternatively use
+an independently reviewed retained-anchor grant, without creating a new
+backup or pretending RAW is complete. The private anchor issuer independently
+re-opens the existing external archive, validates its actual seed/current
+proof and exact existing checkpoint hash, and verifies append-only financial
+input, snapshot and journal continuity to the current live HEAD. It issues
+only an immutable owner restore-anchor metadata record under separate exact
+approval, not a financial or RAW write. First fence/commit require the same
+baseline, exact checkpoint readback, existing backup policy, approved mode
+and live verified lineage; original backup clock/RAW objects remain in place.
+A changed pointer, non-append-only delta, incomplete grant or failed archive
+hash remains held. Runtime and successor accept this explicit retained mode
+only with source continuity and owner approval; rawVerified=false,
+rawCoverageComplete=false are preserved. It does not reduce or waive actual
+RAW backup/restore work, does not assert the current HEAD is externally
+backed up, does not authorize deletion or a new provider contract.
+Actual-authority fixture verifies prior restored archive + newer source
+without adding finance/RAW objects, rejects modified checkpoint, corrupt
+bytes, and missing explicit retained approval. Isolated 354/354 pass.
+No live approval/restore anchor issuance, installation, policy change, or
+trigger mutation. Latest full CI and actual conditional operating approval
+remain required. This directly decouples C cutover preparation from an
+arbitrary 22:30 backup clock while preserving real backup integrity.
