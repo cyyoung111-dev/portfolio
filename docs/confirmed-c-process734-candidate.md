@@ -616,3 +616,37 @@ and unapproved schedules. Actual 12/28 publication requires valid
 source proofs, current approved plan, single Writer and verified saved
 readback; no arbitrary time delay is required once those hold. A new
 explicit one-shot read-only execution and cleanup approval is required.
+
+
+## C15 — exact two-fund inbox and first cutover pack (2026-12-29 evening)
+The actual 12/28 Hanwha + KB observation grant is a two-member exact-date
+group, not a singleton (owner evidence Issue #734 comment 8183675080).
+Reproduction with the old C15 route rejected both even though the source
+adapter already supports two jobs. The revised C15 route requires an exact
+reviewed batch, one independently verified release per member, no duplicate
+code, no mixed date and no extra admitted/witness job. An empty or negative
+returned source result is not an occurrence acknowledgement. A returned
+incomplete batch retains the claim as a verified deferral; only exact
+current RAW replay/date-extract proof for every member permits ACK. Reuse
+the invocation result first; independently re-read an omitted previously
+completed member only when needed, with creation forbidden. This is source
+readback, not a valuation confirmation. The new C15 route/ack and migration
+logic participates in candidate consumer binding.
+
+The pure first-cutover proposal requires the actual nine old UIDs plus one
+observed inert dispatcher UID, confirmed old configuration/readbacks, current
+single Writer/no pending, matching active plan/activation/policy, exact
+audited window-set hash with all seven logical regular duties, and independently
+restored source/head/RAW baseline. It produces a target of dispatcher +
+independent 22:30 backup + existing control renewal (nine to three),
+seven precise retirement UIDs, old config/control/schedule/readiness rollback
+payload, unapproved work/restore and approval templates. It does not
+create any trigger, issue authorization, mutate configuration or claim
+that replay, archival coverage, or financial publication completed.
+An actual first-cutover owner transition operation remains required:
+read back the immutable rollback object, rebind the candidate consumer
+without widening the old active grant, install the exact target control/
+schedule/readiness under a fenced single writer and verify the new physical
+UID set; never reuse deleted UIDs. The 2027 provider/approval successor is
+still a separate gate. No manual legacy recovery, operational installation,
+reservation deletion or financial writes were performed for this candidate.

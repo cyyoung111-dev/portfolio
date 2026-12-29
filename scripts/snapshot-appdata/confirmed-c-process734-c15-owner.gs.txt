@@ -58,24 +58,42 @@ function _confirmedC15Route734_(env,cfg,job,active,approval){
   }
   return {handler:job.lane,mode:route};
  }
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const verifiedRelease=(ref,code)=>{
+  const r=_readJointCashRecord734_(env,cfg,ref,'c15-release-734');
+  return r.ownerReviewed===true&&r.official===true&&r.date===job.date&&
+   r.jobSha===job.jobSha&&r.planSha===job.planSha&&r.provider===w.provider&&
+   Number.isSafeInteger(r.observedAt)&&r.observedAt<=now&&hex(r.rawSha)&&
+   (code===undefined||r.code===code)?r:null;
+ };
+ if(route==='EARLY_NAV'&&job.lane==='runPortfolioMorningKrxBackfill0845'){
+  // A single physical wake may process both reviewed funds for one exact day.
+  // The old singleton check rejected the actual two-fund observation grant.
+  // Reject a superset or a mixed date; the existing inbox collector sees the
+  // entire admitted set, so do not invoke it with a narrower assertion.
+  const batch=w.navBatch===undefined?[{code:w.code,releaseRef:w.releaseRef}]:w.navBatch;
+  if(!Array.isArray(batch)||batch.length<1||batch.length>2||
+     new Set(batch.map(x=>x?.code)).size!==batch.length||
+     batch.some(x=>!['F00001','F00002'].includes(x?.code)||!hex(x.releaseRef?.sha))||
+     w.provider!=='KOFIA_OFFICIAL_DISPLAY')return null;
+  const binding=w.navBatch===undefined?batch[0].releaseRef.sha:env.hash(_confirmedInputCanonical_(batch));
+  if(binding!==job.releaseSha||batch.some(x=>!verifiedRelease(x.releaseRef,x.code)))return null;
+  const raw=env.get('confirmed_install_'+cfg.epoch+'_rolling_nav_inbox_observation_ref');
+  const supplement=_readReviewedEarlyNavInboxScope734_(env,cfg,active,hourly,today,approval.consumerSha,raw);
+  const jobs=_scheduledMarketJobs734_({...active.plan,earlyInboxSupplement734:supplement},hourly,today,true);
+  if(supplement?.witness?.length||jobs.length!==batch.length||
+     jobs.some(j=>j.kind!=='NAV'||j.to!==job.date||j.from!==job.date||!batch.some(b=>b.code===j.code))||
+     new Set(jobs.map(j=>j.code)).size!==batch.length)return null;
+  return {handler:hourly,mode:'REVIEWED_INBOX_ONLY',navJobs:jobs.map(j=>({
+   code:j.code,date:j.to,jobSha:env.hash(_confirmedInputCanonical_({kind:'NAV',code:j.code,from:j.from,to:j.to}))}))};
+ }
  if(!w.releaseRef||w.releaseRef.sha!==job.releaseSha)return null;
- const release=_readJointCashRecord734_(env,cfg,w.releaseRef,'c15-release-734');
- if(release.ownerReviewed!==true||release.official!==true||release.date!==job.date||
-    release.jobSha!==job.jobSha||release.planSha!==job.planSha||release.provider!==w.provider||
-    !Number.isSafeInteger(release.observedAt)||release.observedAt>now||
-    !/^[a-f0-9]{64}$/.test(release.rawSha||''))return null;
+ const release=verifiedRelease(w.releaseRef);
+ if(!release)return null;
  if(route==='EARLY_CLOSE'&&job.lane==='runDailyPortfolioClose1900'&&job.date===today){
   const jobs=_reviewedEarlyCloseJobs734_(active.plan,hourly,today,now);
   if(jobs.length===1&&jobs[0].earlyCloseObservation.releaseEvidenceSha===release.evidenceSha)
    return {handler:hourly,mode:'REVIEWED_EARLY_CLOSE_ONLY'};
- }
- if(route==='EARLY_NAV'&&job.lane==='runPortfolioMorningKrxBackfill0845'){
-  const raw=env.get('confirmed_install_'+cfg.epoch+'_rolling_nav_inbox_observation_ref');
-  const supplement=_readReviewedEarlyNavInboxScope734_(env,cfg,active,hourly,today,approval.consumerSha,raw);
-  const jobs=_scheduledMarketJobs734_({...active.plan,earlyInboxSupplement734:supplement},hourly,today,true);
-  if(jobs.length===1&&jobs[0].to===job.date&&jobs[0].from===job.date&&jobs[0].code===w.code&&
-     release.code===w.code&&w.provider==='KOFIA_OFFICIAL_DISPLAY'&&!supplement?.witness?.length)
-   return {handler:hourly,mode:'REVIEWED_INBOX_ONLY'};
  }
  if(route==='EARLY_KMB'&&job.lane==='runPortfolioCloseBackfill2210'&&job.date===today){
   const p=_readScheduledRollingKmbPolicy734_(env,cfg),h=new Date(now+32400000).getUTCHours();
@@ -151,6 +169,45 @@ function _confirmedC15OwnerState734_(env,cfg,ports,inventory){
 
 // Exact retained evidence only. A pointer, inbox observation or returned
 // status alone is not an acknowledgement of a financial publication.
+// Completion of a source-only clock is not completion of a valuation.
+// Reuse the collector's actual in-invocation replay proof; independently
+// re-open only a skipped member's exact immutable retained proof.
+function _confirmedC15NavBatchReadback734_(env,cfg,active,route,result,source){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>/^[a-f0-9]{64}$/.test(x||'');
+ if(route?.mode!=='REVIEWED_INBOX_ONLY'||!Array.isArray(route.navJobs)||!route.navJobs.length||
+    result?.outcome!=='SOURCE_COLLECTION_CHECKED'||!Array.isArray(result.jobs)||!Array.isArray(result.replays))return false;
+ const root='confirmed_install_'+cfg.epoch+'_',expected=new Set(route.navJobs.map(j=>j.jobSha));
+ if(expected.size!==route.navJobs.length||result.jobs.some(j=>!expected.has(j.jobSha))||
+    result.replays.some(j=>!expected.has(j.jobSha)))return false;
+ const seenJobs=new Set(result.jobs.map(j=>j.jobSha)),seenReplays=new Set(result.replays.map(j=>j.jobSha));
+ if(seenJobs.size!==result.jobs.length||seenReplays.size!==result.replays.length)return false;
+ for(const j of route.navJobs){
+  const item=result.jobs.find(x=>x.jobSha===j.jobSha),proof=result.replays.find(x=>x.jobSha===j.jobSha);
+  if(item||proof){
+   if(!item||!['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(item.outcome)||!hex(item.receiptSha)||
+      !proof||proof.outcome!=='VERIFIED_RAW_REPLAY_ONLY'||!hex(proof.receiptSha)||
+      !Array.isArray(proof.dateExtracts)||proof.dateExtracts.filter(x=>x.kind==='nav'&&x.sourceDate===j.date&&hex(x.rowsSha)&&hex(x.ref?.sha)).length!==1)return false;
+   continue;
+  }
+  // A previously completed member is intentionally absent from the bounded
+  // source-selection loop. Never infer it from an empty result.
+  try{
+   const rk=root+'market_source_'+j.jobSha,pk=root+'market_replay_'+j.jobSha,
+    rr=env.get(rk),pr=env.get(pk);
+   if(!rr||!pr)return false;
+   const r=_readJointCashRecord734_(env,cfg,JSON.parse(rr),'market-source-result'),ref=JSON.parse(pr),
+    p=_readJointCashRecord734_(env,cfg,ref,'market-source-replay');
+   if(r.outcome!=='SOURCE_ONLY'||r.scope!=='SOURCE_COLLECTION_ONLY'||r.confirmed!==false||
+      r.sourceEvidenceVerified!==false||r.planSha!==active.planRef.sha||r.jobSha!==j.jobSha||
+      !same(r.job,{kind:'NAV',code:j.code,from:j.date,to:j.date})||!same(r.source,source)||
+      r.receiptSha!==JSON.parse(rr).sha||p.jobSha!==j.jobSha||p.receiptSha!==r.receiptSha||!same(p.source,source))return false;
+   const extracts=_ownerIssueMarketDateExtracts734_({...env,create(){throw Error('C15_READ_ONLY');}},cfg,ref,source);
+   if(extracts.filter(x=>x.kind==='nav'&&x.sourceDate===j.date).length!==1||env.get(rk)!==rr||env.get(pk)!==pr)return false;
+  }catch(_){return false;}
+ }
+ return true;
+}
+
 function _confirmedC15VerifiedTask734_(env,cfg,authority,job,source){
  const c=_confirmedInputCanonical_,root='confirmed_install_'+cfg.epoch+'_',k=root+'joint_market734_'+job.date;
  const pin=env.get(k),journal=JSON.parse(pin||'null');
@@ -441,7 +498,12 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
      same(JSON.parse(s.raw||'null')?.body??null,claim);
    };
    const result=_dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,{mayStart:io.mayStart,backupHoldReason:hold});
-   if(result?.outcome==='SCHEDULED_BUDGET_DEFERRED'&&result.automaticResumeRequired===true)
+   if(route.mode==='REVIEWED_INBOX_ONLY'&&result?.outcome==='SOURCE_COLLECTION_CHECKED'){
+    // An explicit returned result with absent/negative/unreplayed NAV is
+    // retryable under the same bounded grant, never a completed clock slot.
+    const v=authority.inspect();
+    if(v.pending===false)acknowledge(run,t,claim,!_confirmedC15NavBatchReadback734_(env,cfg,checked.active,route,result,v.source));
+   }else if(result?.outcome==='SCHEDULED_BUDGET_DEFERRED'&&result.automaticResumeRequired===true)
     acknowledge(run,t,claim,true);
    else if(result&&typeof result.outcome==='string'&&result.automaticResumeRequired!==true&&
       !/UNCERTAIN|PENDING|ERROR|FAILED|UNVERIFIED|DEFERRED|HELD|BUSY/.test(result.outcome)&&

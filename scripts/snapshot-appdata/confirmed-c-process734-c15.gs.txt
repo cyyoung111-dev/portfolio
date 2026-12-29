@@ -70,6 +70,65 @@ function _confirmedC15Plan734_(cfg,original,renewal,dispatcher,hash){
 // Reviewed work comes from the authoritative plan, receipts and pending
 // journals, including next business day and future backoff. A missing row
 // is not proof of completion. Only one earliest live task per date is kept.
+// Pure first-cutover proposal, NOT an owner approval, not a scheduler.
+// The actual installer must independently read the immutable live inputs,
+// observe the inert new UID, and get a separately reviewed exact grant.
+// Never fabricate legacy UIDs or reuse an expired source authorization.
+function _prepareConfirmedC15TransitionPack734_(cfg,original,renewal,dispatcher,live,windows,hash){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),h=x=>hash(c(x)),
+  hex=x=>/^[a-f0-9]{64}$/.test(x||''),fail=why=>{throw Error('C15_CUTOVER_'+why);};
+ const plan=_confirmedC15Plan734_(cfg,original,renewal,dispatcher,hash);
+ const now=live?.now,expires=live?.active?.expiresAt,ref=r=>r&&hex(r.sha)&&typeof r.id==='string'&&typeof r.name==='string';
+ if(!Number.isSafeInteger(now)||!Number.isSafeInteger(expires)||expires<=now||
+    live?.ownerVerified!==true||live?.singleWriter!==true||live?.pending!==false||
+    live?.controlMode!=='CONFIRMED'||live?.oldRegistryReadback!==true||live?.oldControlReadback!==true||
+    live?.oldScheduleReadback!==true||live?.newUidInert!==true||
+    plan.inventory(live?.actualInventory)!=='SHADOW_ONLY'||!ref(live.controlRef)||!ref(live.scheduleRef)||
+    !ref(live.readinessRef)||!live.head||!live.source||!hex(live.active.consumerSha)||
+    !ref(live.active.planRef)||!ref(live.active.policyRef)||!ref(live.active.activationRef)||
+    live.active.eligible!==true)fail('BASELINE');
+ const restore=live.restore;
+ if(!restore||restore.backupReadback!==true||restore.restoreReadOnly!==true||
+    restore.rawVerified!==true||!restore.seed||!restore.head||!restore.source||
+    !hex(restore.snapshotDigest)||!hex(restore.journalSha)||
+    !same(restore.head,live.head)||!same(restore.source,live.source))fail('RESTORE');
+ // Every planned occurrence is explicit, binds the same active plan,
+ // and stays within the verified authorization. Unreviewed year-end
+ // successor windows must not be fabricated at cutover.
+ if(!Array.isArray(windows)||!windows.length||windows.length>490||
+    live.reviewedWindowSetSha!==h(windows)||!plan.lanes.every(l=>windows.some(w=>w.lane===l&&w.route==='REGULAR')))fail('WINDOWS');
+ const tasks=windows.map(w=>{
+  if(w?.planSha!==live.active.planRef.sha||w.authorized!==true||w.expiresAt>expires||
+     w.deadline<=now||w.runDay>='2027-01-01'||!['REGULAR','EARLY_CLOSE','EARLY_NAV','EARLY_KMB'].includes(w.route)||
+     (w.route==='REGULAR'&&w.fullRole!==true)||!hex(w.jobSha))fail('WINDOW');
+  return {...w,windowSha:h(w)};
+ });
+ // The existing index validates all time bounds, dates, duplicate jobs
+ // and cost budgets. The pack does not itself grant permission to execute.
+ _confirmedC15Index734_(plan,{complete:true,uncertain:false,policySha:live.active.policyRef.sha,
+  sourceSha:h(live.source),shardsSha:h(tasks),revision:1,auditAt:expires,tasks},now,hash);
+ const selected=Object.fromEntries(plan.target.filter(t=>t.uid!==renewal.uid).map(t=>[t.handler,{uid:t.uid,eventType:'CLOCK',source:''}]));
+ const targetCfg={...cfg,triggers:selected};
+ const physicalPlan=[{handler:dispatcher.handler,everyMinutes:15},plan.backup];
+ const backupBody={kind:'c15-cutover-baseline-734',cfg,original,renewal,oldControlRef:live.controlRef,
+  oldScheduleRef:live.scheduleRef,oldReadinessRef:live.readinessRef,oldSource:live.source,oldHead:live.head,
+  activePlanRef:live.active.planRef,activePolicyRef:live.active.policyRef,activeActivationRef:live.active.activationRef,
+  backupReadback:false,targetSha:plan.targetSha};
+ return {outcome:'C15_TRANSITION_PROPOSAL_ONLY',publicationAuthorized:false,triggerMutationAuthorized:false,
+  baselineSha:plan.baselineSha,targetSha:plan.targetSha,registry:{cfg,original,renewal,dispatcher},
+  targetCfg,physicalPlan,logicalLanes:plan.lanes,retain:plan.target.filter(t=>t.uid!==dispatcher.uid),
+  retire:original.filter(t=>!plan.target.some(r=>r.uid===t.uid)),rollback:{...backupBody,proposalSha:h(backupBody)},
+  work:{source:live.source,targetSha:plan.targetSha,policySha:live.active.policyRef.sha,
+   revision:1,auditAt:expires,expiresAt:expires,tasks,ownerReviewed:false,rebuildApproved:false,generationFloor:0},
+  restore:{...restore,targetSha:plan.targetSha,ownerReviewed:false},
+  approval:{scope:'C15_EXACT_SCHEDULE_734',ownerApproved:false,baselineSha:plan.baselineSha,
+   targetSha:plan.targetSha,triggerUid:dispatcher.uid,active:live.active.planRef,policyRef:live.active.policyRef,
+   activation:live.active.activationRef,previousConsumerSha:live.active.consumerSha,expiresAt:expires,
+   lanes:plan.lanes,windows,projectionApproved:false,sourceContinuityApproved:false},
+  required:['VERIFIED_BASELINE_BACKUP_READBACK','NEW_CONSUMER_REBIND','EXACT_OWNER_GRANT','ATOMIC_WRITER_FENCE',
+   'TARGET_REGISTRY_READBACK','RENEWAL_READINESS_READBACK','PROJECTION_VERIFIED','SUCCESSOR_PROVIDER_POLICY']};
+}
+
 function _confirmedC15Index734_(plan,proof,now,hash){
  const c=_confirmedInputCanonical_,fail=()=>{throw Error('C15_WORK_UNVERIFIED');};
  const day=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;

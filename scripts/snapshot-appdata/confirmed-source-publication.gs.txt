@@ -3649,7 +3649,11 @@ function _rollingPublicationConsumerSha734_(hash){
   _scheduledNavDeniedRoutes734_,_ownerPinScheduledNavDenial734_,_ownerReadScheduledNavDenials734_,_collectIndependentNav734_,
   _independentDomesticCloseCodes734_,_parseKofiaHanwhaDisclosure734_,_readKofiaHanwhaDisclosureInbox734_,
   _readKofiaHanwhaDisclosureGas734_,_ownerCollectKofiaHanwhaDisclosure734_,_replayScheduledMarketResultAgainstAnchor734_,
-  ...(typeof _confirmedC15LogicalRegularRoutes734_==='function'?[_confirmedC15LogicalRegularRoutes734_,_confirmedC15ReadinessFields734_]:[])
+  ...(typeof _confirmedC15LogicalRegularRoutes734_==='function'?[_confirmedC15LogicalRegularRoutes734_,_confirmedC15ReadinessFields734_,
+   _confirmedC15Plan734_,_prepareConfirmedC15TransitionPack734_,_makeConfirmedC15Adapter734_,
+   typeof _confirmedC15Route734_==='function'?_confirmedC15Route734_:'C15_ROUTE_MISSING',
+   typeof _confirmedC15NavBatchReadback734_==='function'?_confirmedC15NavBatchReadback734_:'C15_NAV_READBACK_MISSING',
+   typeof _runConfirmedC15Owner734_==='function'?_runConfirmedC15Owner734_:'C15_OWNER_MISSING']:[])
  ].map(fn=>String(fn))));
 }
 

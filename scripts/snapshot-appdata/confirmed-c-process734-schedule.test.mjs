@@ -765,3 +765,82 @@ test('C15 actual entry unidentified return never advances to approved successor'
  assert.equal(run(),'RECONCILE_HELD');assert.equal(lanes,1);
  assert.equal(props[root+'c15_clock_ack'],undefined);
 });
+
+test('C15 batches the actual two approved NAV sources by exact day; no singleton or wider-date dispatch',()=>{
+ const g=vm.createContext({}),x=c15(),day='2026-12-29',target='2026-12-28',now=Date.parse(day+'T16:30:00+09:00'),h=hash('plan');
+ for(const f of ['confirmed-input-manifest','confirmed-source-publication','confirmed-c-process734-c15-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ const codes=['F00001','F00002'],navJobs=codes.map(code=>({kind:'NAV',handler:x.p.lanes[2],runDayStatus:'OPEN',runDate:day,
+  from:target,to:target,code,navObservationThrough:'2027-01-04',providerOpenDates:[day],navRetryOnHourly:false,earlyInboxRoutes:[]}));
+ const active={eligible:true,planRef:{sha:h},expiresAt:now+3600000,plan:{notBefore:now-3600000,rollingApproval:true,jobs:navJobs}};
+ const batch=codes.map(code=>({code,releaseRef:{sha:hash(code)}}));
+ const w={...x.task(2,990,1030),date:target,route:'EARLY_NAV',provider:'KOFIA_OFFICIAL_DISPLAY',planSha:h,navBatch:batch};
+ w.expiresAt=w.deadline;
+ const a={expiresAt:active.expiresAt,windows:[w]},job={...w,windowSha:hash(g._confirmedInputCanonical_(w)),releaseSha:hash(g._confirmedInputCanonical_(batch))};
+ let admitted=codes.map(code=>({code,targetDate:target,handler:x.p.lanes[0]})),witness=[],badRelease=false;
+ g._readReviewedEarlyNavInboxScope734_=()=>({past:admitted,witness,publicationAuthorized:false});
+ g._readJointCashRecord734_=(env,cfg,ref)=>({ownerReviewed:true,official:!badRelease,date:target,jobSha:w.jobSha,planSha:h,
+  code:batch.find(b=>b.releaseRef.sha===ref.sha)?.code,provider:w.provider,observedAt:now-1,rawSha:hash('raw')});
+ const env={get:()=>null,hash,now:()=>now},cfg={epoch:'fake'};
+ const run=()=>g._confirmedC15Route734_(env,cfg,job,active,a);
+ const route=run();assert.equal(route.mode,'REVIEWED_INBOX_ONLY');assert.deepEqual(Array.from(route.navJobs,x=>x.code),codes);
+ admitted=admitted.slice(0,1);assert.equal(run(),null);
+ admitted=codes.map(code=>({code,targetDate:target,handler:x.p.lanes[0]}));witness=[{code:'F00001'}];assert.equal(run(),null);
+ witness=[];badRelease=true;assert.equal(run(),null);
+ badRelease=false;assert.equal(g._confirmedC15Route734_(env,cfg,{...job,releaseSha:hash('wrong')},active,a),null);
+});
+
+test('C15 NAV clock does not ACK a returned negative, partial, unrelated or unverified replay; exact retained completion only',()=>{
+ const g=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-c-process734-c15-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ const date='2026-12-28',source={sourceGeneration:15,manifestSha:hash('source')},active={planRef:{sha:hash('plan')}},cfg={epoch:'fixture'};
+ const navJobs=['F00001','F00002'].map(code=>({code,date,jobSha:hash(code)})),route={mode:'REVIEWED_INBOX_ONLY',navJobs};
+ const result={outcome:'SOURCE_COLLECTION_CHECKED',jobs:navJobs.map(j=>({jobSha:j.jobSha,outcome:'SOURCE_ONLY',receiptSha:hash('r'+j.code)})),
+  replays:navJobs.map(j=>({jobSha:j.jobSha,outcome:'VERIFIED_RAW_REPLAY_ONLY',receiptSha:hash('p'+j.code),
+   dateExtracts:[{ref:{sha:hash('e'+j.code)},kind:'nav',sourceDate:date,rowsSha:hash('rows'+j.code)}]}))};
+ const map=new Map(),root='confirmed_install_fixture_',env={get:k=>map.get(k)??null,hash};
+ const run=r=>g._confirmedC15NavBatchReadback734_(env,cfg,active,route,r,source);
+ assert.equal(run(result),true);assert.equal(run({...result,jobs:[{...result.jobs[0],outcome:'PROVIDER_UNAVAILABLE'},result.jobs[1]]}),false);
+ assert.equal(run({...result,replays:result.replays.slice(0,1)}),false);
+ assert.equal(run({...result,jobs:[...result.jobs,{jobSha:hash('unrelated')}]}),false);
+ const partial={...result,jobs:result.jobs.slice(0,1),replays:result.replays.slice(0,1)};
+ assert.equal(run(partial),false);
+ const j=navJobs[1],rs=hash('retained-receipt'),ps=hash('retained-replay');
+ map.set(root+'market_source_'+j.jobSha,JSON.stringify({sha:rs}));
+ map.set(root+'market_replay_'+j.jobSha,JSON.stringify({sha:ps}));
+ let stale=false;
+ g._readJointCashRecord734_=(e,c,r,k)=>k==='market-source-result'?{outcome:'SOURCE_ONLY',scope:'SOURCE_COLLECTION_ONLY',confirmed:false,
+  sourceEvidenceVerified:false,planSha:active.planRef.sha,jobSha:j.jobSha,job:{kind:'NAV',code:j.code,from:date,to:date},receiptSha:rs,
+  source:stale?{sourceGeneration:14}:source}:{jobSha:j.jobSha,receiptSha:rs,source};
+ g._ownerIssueMarketDateExtracts734_=(e)=>{assert.throws(()=>e.create(),/READ_ONLY/);return [{kind:'nav',sourceDate:date}];};
+ assert.equal(run(partial),true);stale=true;assert.equal(run(partial),false);
+});
+
+test('C15 first-cutover pack enumerates exact old-to-new registry, immutable rollback and work without approval or mutation',()=>{
+ const x=c15(),{q,p,d}=x,src={sourceGeneration:15},head={revision:38},now=x.io.now();
+ const ref=n=>({sha:hash(n),id:'fixture-'+n,name:n}),live={now,ownerVerified:true,singleWriter:true,pending:false,
+  controlMode:'CONFIRMED',oldRegistryReadback:true,oldControlReadback:true,oldScheduleReadback:true,newUidInert:true,
+  actualInventory:q.inventory.concat(d),controlRef:ref('control'),scheduleRef:ref('schedule'),readinessRef:ref('readiness'),
+  head,source:src,active:{eligible:true,planRef:ref('plan'),policyRef:ref('policy'),activationRef:ref('activation'),
+   consumerSha:hash('consumer'),expiresAt:Date.parse('2026-12-31T00:00:00+09:00')},
+  restore:{head,source:src,seed:{revision:1},snapshotDigest:hash('snapshot'),journalSha:hash('journal'),
+   backupReadback:true,restoreReadOnly:true,rawVerified:true}};
+ const base=Date.parse('2026-12-30T00:00:00+09:00'),windows=
+  [[0,60],[1,1140],[2,525],[3,1230],[4,1330],[5,1390],[6,0]].map(([i,min])=>({...x.task(i,0,30),
+   date:'2026-12-30',runDay:'2026-12-30',earliest:base+min*60000,deadline:base+(min+30)*60000,expiresAt:live.active.expiresAt,
+   route:'REGULAR',fullRole:true,planSha:live.active.planRef.sha}));
+ live.reviewedWindowSetSha=hash(ctx._confirmedInputCanonical_(windows));
+ const args=[q.cfg,q.inventory,q.renewal,d],run=(l=live,w=windows)=>ctx._prepareConfirmedC15TransitionPack734_(...args,l,w,hash);
+ const pack=run();assert.equal(pack.outcome,'C15_TRANSITION_PROPOSAL_ONLY');
+ assert.equal(pack.retire.length,7);assert.equal(pack.retain.length,2);assert.equal(Object.keys(pack.targetCfg.triggers).length,2);
+ assert.equal(pack.logicalLanes.length,7);assert.equal(pack.triggerMutationAuthorized,false);assert.equal(pack.approval.ownerApproved,false);
+ assert.equal(pack.work.ownerReviewed,false);assert.equal(pack.restore.ownerReviewed,false);assert.equal(pack.rollback.backupReadback,false);
+ assert.equal(pack.work.tasks[0].windowSha,hash(ctx._confirmedInputCanonical_(windows[0])));
+ for(const change of [{pending:true},{newUidInert:false},{actualInventory:p.target},{restore:{...live.restore,rawVerified:false}},
+  {restore:{...live.restore,head:{revision:37}}}])assert.throws(()=>run({...live,...change}),/C15_CUTOVER/);
+ assert.throws(()=>run(live,windows.slice(1)),/C15_CUTOVER_WINDOWS/);
+ const changed=[{...windows[0],planSha:hash('other')},...windows.slice(1)];
+ assert.throws(()=>run({...live,reviewedWindowSetSha:hash(ctx._confirmedInputCanonical_(changed))},changed),/C15_CUTOVER_WINDOW/);
+ const dup=[...windows,...windows];assert.throws(()=>run({...live,reviewedWindowSetSha:hash(ctx._confirmedInputCanonical_(dup))},dup),/C15_WORK_UNVERIFIED/);
+});
