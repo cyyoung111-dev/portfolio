@@ -5055,3 +5055,98 @@ test('earlySidecar734 private inbox stays eligible during external provider cool
  const out=run();assert.equal(seen[0],f.date);assert.equal(out.jobs[0].outcome,'SOURCE_ONLY');
  assert.equal(f.writes.length,1);
 });
+
+// C source bridge uses the exact original plan/receipt/replay readers.
+vm.runInContext(readFileSync(new URL('./confirmed-c-process734-existing-receipt.gs.txt',import.meta.url),'utf8'),ctx);
+function cExistingFixture(lane='KRX'){
+ const f=rollingBatchFixture({nav:lane!=='KRX'}),x=f.x;
+ const obj=lane==='KRX'?f.objects[0]:f.objects.find(v=>v.job.code===lane),prior=x.f.initial;
+ const cfg={...f.cfg,mode:'ISOLATED_CANDIDATE_ONLY'},original=JSON.parse(x.files.get(obj.receipt.id).text);
+ // Original production NAV spec has no 'closed' field (the old rolling
+ // batch fixture includes it); construct the exact real source key.
+ const spec=lane==='KRX'?original.job:{kind:'NAV',code:lane,from:obj.job.from,to:obj.job.to};
+ const jobSha=hash(canonical(spec)),date=lane==='KRX'?obj.job.targetDate:obj.job.from;
+ const job={lane,date,provider:lane==='KRX'?'NH_REGULAR_CLOSE':lane==='F00001'?'HANWHA_2045_CRPE':'KB_VALUE_ST',planSha:f.plan.sha};
+ const receipt=x.put('market-source-result',{...original,job:spec,jobSha});
+ x.set('market_source_'+jobSha,receipt);
+ const e0=JSON.parse(x.files.get(obj.extract.id).text).extract,e={...e0,receiptSha:receipt.sha};
+ const replay=x.put('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',publicationAuthorized:false,source:x.expectedSource,
+  jobSha,receiptSha:receipt.sha,extracts:[e],reviewSha:hash(canonical({source:x.expectedSource,receiptSha:receipt.sha,extracts:[e]}))});
+ x.set('market_replay_'+jobSha,replay);
+ let writes=0,reads=0,now=f.now,pointerReads=0;
+ const env={...f.env,now:()=>now,get:k=>{pointerReads++;return f.env.get(k);},readAppData:r=>{reads++;return f.env.readAppData(r);},
+  find:name=>[...x.files].filter(([,r])=>r.name===name).map(([id])=>({id})),
+  create(){writes++;throw Error('NO_WRITES');},set(){writes++;throw Error('NO_WRITES');}};
+ ctx._ownerIssueMarketDateExtracts734_({...env,create:(name,text)=>{
+  const id='fixture-c-exact-'+hash(text).slice(0,24);x.files.set(id,{name,text});return {id};
+ }},cfg,replay,x.expectedSource);
+ const bridge=ctx._makeConfirmedC734ExistingReceipt_(cfg,env,prior,f.consumerSha);
+ return {f,x,job,jobSha,receipt,replay,original,spec,e,env,bridge,probe:()=>bridge.probe(job,x.expectedSource),stats:()=>({writes,reads,pointerReads}),advance:t=>now=t};
+}
+test('C bridge reuses actual verified KRX and both NAV immutable receipts without provider or financial writes',()=>{
+ for(const lane of ['KRX','F00001','F00002']){
+  const q=cExistingFixture(lane),p=q.probe();
+  assert.equal(p.outcome,'EXISTING_REPLAY_VERIFIED',lane);assert.equal(p.sourceJobSha,q.jobSha);
+  assert.equal(p.receiptSha,q.receipt.sha);assert.equal(p.rawSha,q.e.rawSha);assert.equal(p.replaySha,q.replay.sha);
+  assert.equal(p.providerCallAuthorized,false);assert.equal(p.publicationAuthorized,false);assert.equal(p.recheck(),true);
+  assert.equal(q.stats().writes,0);assert.equal(q.x.links(),0);
+ }
+});
+test('C bridge holds existing positive receipt from another plan or input generation, never recollects',()=>{
+ for(const change of [{planSha:hash('previous plan')},{source:{manifestSha:hash('other source'),sourceGeneration:1}}]){
+  const q=cExistingFixture('F00002'),r=q.x.put('market-source-result',{...q.original,job:q.spec,jobSha:q.jobSha,...change});
+  q.x.set('market_source_'+q.jobSha,r);
+  const out=q.probe();assert.equal(out.outcome,'RETAINED_REPLAY_REQUIRED');assert.equal(out.sourceJobSha,q.jobSha);
+  assert.equal(out.receiptSha,r.sha);assert.equal(out.providerCallAuthorized,false);assert.equal(q.stats().writes,0);
+ }
+});
+test('C bridge preserves negative receipt, missing replay, mismatched provider, and pointer/expiry fencing',()=>{
+ const q=cExistingFixture('F00002'),n=q.x.put('market-source-result',{...q.original,job:q.spec,jobSha:q.jobSha,
+  outcome:'PROVIDER_UNAVAILABLE',result:{outcome:'PROVIDER_UNAVAILABLE',httpStatus:403}});
+ q.x.set('market_source_'+q.jobSha,n);assert.equal(q.probe().outcome,'EXISTING_NEGATIVE_RECEIPT');
+ const r=cExistingFixture('F00001');r.x.set('market_replay_'+r.jobSha,null);assert.equal(r.probe().outcome,'RETAINED_REPLAY_REQUIRED');
+ const s=cExistingFixture();const proof=s.probe();s.x.set('market_source_'+s.jobSha,null);assert.equal(proof.recheck(),false);
+ const o=cExistingFixture();const p=o.probe();o.advance(o.f.end+1);assert.equal(p.recheck(),false);
+ const a=cExistingFixture();a.job.provider='wrong';assert.equal(a.probe().outcome,'PROVIDER_HELD');
+ assert.equal(a.bridge.probe({...a.job,lane:'FX'},a.x.expectedSource).outcome,'SEPARATE_SOURCE_ADAPTER_REQUIRED');
+ assert.equal(q.stats().writes+r.stats().writes+s.stats().writes+o.stats().writes+a.stats().writes,0);
+});
+test('C bridge rejects corrupted immutable receipt and absent/changed active policy before positive reuse',()=>{
+ const q=cExistingFixture();q.x.files.get(q.receipt.id).text+=' ';assert.throws(q.probe,/DIGEST/);
+ const r=cExistingFixture();r.x.set('rolling_domestic_activation_'+r.f.plan.sha,null);assert.throws(r.probe,/ROLLING_DOMESTIC_ACTIVE_REFERENCE/);
+ const s=cExistingFixture();s.job.planSha=hash('different plan');assert.equal(s.probe().outcome,'PLAN_HELD');
+ assert.equal(q.stats().writes+r.stats().writes+s.stats().writes,0);
+});
+
+test('C compact dispatch directly adopts original exact receipt through real bridge, then stays idle after restart',()=>{
+ vm.runInContext(['confirmed-c-process734-candidate','confirmed-c-process734-dispatch-display','confirmed-c-process734-compact-queue']
+  .map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
+ const q=cExistingFixture('F00002'),t=q.f.now,cfg={...q.f.cfg,mode:'ISOLATED_CANDIDATE_ONLY',approvedUntil:q.f.end},source=q.x.expectedSource;
+ const p={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,
+  ownerReviewed:true,active:true,scope:'C734_SHADOW_POLICY_ONLY',notBefore:t-60000,expiresAt:t+60000,
+  approvalReceiptSha:hash('approval'),routes:['test'],triggerUids:{test:'fixture'},dates:[q.job.date],consumerSha:q.f.consumerSha,
+  externalExclusionSha:hash('excluded'),sourceFileIdSha:hash('file'),sourceVersion:'1',backupPolicySha:hash('backup')};
+ const req={date:q.job.date,policySha:hash(canonical(p)),consumerSha:p.consumerSha,route:'test',triggerUid:'fixture',expectedSource:source};
+ const deny=()=>{throw Error('NO_PROVIDER_OR_WRITER');};let policyReads=0;
+ const core=ctx._makeConfirmedCProcess734Candidate_(cfg,{now:()=>t,hash,readPolicy:()=>{policyReads++;return {body:p,sha:req.policySha,version:1};},
+  readPolicyPin:()=>({sha:req.policySha,version:1}),inspect:()=>({...p,triggerVerified:true,route:'test',triggerUid:'fixture',
+   singleWriter:true,sourceFrozen:true,legacyExcluded:true,observedAt:t,headSha:hash('head'),source,pending:false}),
+  readBundle:deny,readEvidence:deny,calculate:deny,readEvaluation:deny,readCloseout:deny});
+ const job={...q.job,notBefore:t-60000,expiresAt:p.expiresAt,status:'WAITING_SOURCE',nextDue:t,attempts:0};
+ const review={scope:'C734_QUEUE_SHADOW_ONLY',epoch:cfg.epoch,policySha:req.policySha,expiresAt:p.expiresAt,
+  jobKeys:[core.jobKey(job)],previewTargets:{[job.date]:[core.jobKey(job)]}};
+ const body={schema:1,epoch:cfg.epoch,reviewSha:hash(canonical(review)),policySha:req.policySha,revision:1,jobs:[job]};
+ let prop=null,locked=false,calls=0,nonce=0;
+ const lock=fn=>{assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}};
+ const storeIo={scope:'C734_COMPACT_SHADOW_ONLY',hash,byteLength:Buffer.byteLength,get(){assert.ok(locked);return prop;},set(_k,v){assert.ok(locked);prop=v;}};
+ const open=()=>ctx._makeConfirmedC734CompactQueue_(cfg,core,review,job.date,[job],storeIo);
+ let storage=open();lock(()=>storage.seed({body,sha:hash(canonical(body))}));
+ const io={scope:'C734_SYNTHETIC_QUEUE_ONLY',hash,now:()=>t,lock,read:()=>storage.read(),compareAndSet:(prev,next)=>storage.compareAndSet(prev,next),
+  canStart:()=>true,nonce:()=>String(++nonce),collect:deny,recover:deny,replay:deny,
+  reuseExisting(j,s){assert.equal(locked,false);calls++;return q.bridge.probe(j,s);}};
+ const dispatch=()=>ctx._makeConfirmedC734DispatchCandidate_(cfg,core,io,review);
+ const r=dispatch().run(req);assert.equal(r.actions[0].outcome,'EXISTING_REPLAY_ADOPTED');assert.equal(r.actions[0].sourceJobSha,q.jobSha);
+ assert.equal(lock(()=>storage.read()).body.jobs[0].receiptSha,q.receipt.sha);assert.equal(lock(()=>storage.read()).body.jobs[0].attempts,0);
+ storage=open();const before=policyReads;assert.equal(dispatch().run(req).outcome,'IDLE');assert.equal(policyReads,before);
+ assert.equal(dispatch().readyHint(req).outcome,'PREVIEW_READY_HINT');assert.equal(calls,1);assert.equal(q.stats().writes,0);
+});

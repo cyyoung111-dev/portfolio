@@ -83,6 +83,41 @@ function _makeConfirmedC734DispatchCandidate_(cfg,core,io,review){
    const work=candidates.find(x=>!attempted.has(x.key));if(!work)break;
    attempted.add(work.key);
    if(!admit()){if(!actions.length)return safe('ADMISSION_HELD',{nextDue:p.nextDue,actions});actions.push({key:work.key,outcome:'ADMISSION_HELD'});break;}
+   // The existing receipt adapter is an optional read-only migration gate.
+   // Its presence never authorizes new provider collection. Old source
+   // identity, plan changes and missing proof must be handled by the
+   // original authorized collection/replay route, not by this shadow.
+   if(work.type==='COLLECT'&&typeof io.reuseExisting==='function'){
+    let proof;try{proof=io.reuseExisting(clone(work.job),clone(req.expectedSource));}
+    catch(_){proof={outcome:'EXISTING_PROOF_HELD'};}
+    if(!admit()){actions.push({key:work.key,outcome:'ADMISSION_HELD'});break;}
+    const adopted=replace(jobs=>{
+     const i=jobs.findIndex(j=>core.jobKey(j)===work.key),old=jobs[i];
+     const {key:ignored,...planned}=work.job;
+     if(i<0||!same(old,planned))return null;
+     if(proof?.outcome!=='EXISTING_REPLAY_VERIFIED'||!hex(proof.sourceJobSha)||!hex(proof.proofSha)||
+        !hex(proof.receiptSha)||!hex(proof.rawSha)||!hex(proof.replaySha)||!same(proof.source,req.expectedSource)||
+        proof.financialWrite!==false||proof.publicationAuthorized!==false||proof.providerCallAuthorized!==false||
+        !int(proof.observedAt)||proof.observedAt<Date.parse(old.date+'T00:00:00+09:00')||proof.observedAt>now()||
+        typeof proof.recheck!=='function'||!proof.recheck()){
+      jobs[i]={...old,nextDue:Math.min(old.expiresAt,now()+20*60000)};
+      return {status:'EXISTING_SOURCE_HELD'};
+     }
+     // Candidate-only state transition using the original state validation;
+     // original receipt/RAW/replay pointers remain authoritative and untouched.
+     const nonce=io.nonce();if(typeof nonce!=='string'||!nonce)fail('NONCE');
+     const a=core.claim(old,digest([work.key,nonce,now()]));
+     const b=core.observe(a,{key:work.key,claimId:a.claimId,date:old.date,lane:old.lane,provider:old.provider,
+      outcome:'EXACT_SOURCE_RECEIPT',exactDate:old.date,rawReadback:true,rawSha:proof.rawSha,receiptSha:proof.receiptSha});
+     const j=core.replay(b,{key:work.key,date:old.date,provider:old.provider,rawSha:proof.rawSha,receiptSha:proof.receiptSha,
+      verified:true,replaySha:proof.replaySha,source:req.expectedSource},req.expectedSource);
+     // This was adoption, not another provider attempt.
+     j.attempts=old.attempts;j.lastObservedAt=proof.observedAt;
+     jobs[i]=j;return {status:'EXISTING_REPLAY_ADOPTED',sourceJobSha:proof.sourceJobSha};
+    });
+    actions.push({key:work.key,outcome:adopted?.status||'CLAIM_DRIFT',...(adopted?.sourceJobSha?{sourceJobSha:adopted.sourceJobSha}:{})});
+    continue;
+   }
    const claim=replace(jobs=>{
     const i=jobs.findIndex(j=>core.jobKey(j)===work.key),old=jobs[i];
     if(i<0)return null;

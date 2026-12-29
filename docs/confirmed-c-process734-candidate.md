@@ -161,3 +161,37 @@ authoritative cross-date receipt reconciliation. The real scheduler,
 existing receipt binding, actual source adapter, atomic financial
 admission, independent final audit and installation approval are still
 required. No attempt to install the shadow adapter as a live service.
+
+## 6th-stage existing domestic source receipt bridge (isolated)
+
+`confirmed-c-process734-existing-receipt.gs.txt` opens only the original,
+active reviewed rolling domestic plan using the actual original
+`_readActiveRollingDomesticPlan734_`, then builds the exact original
+CLOSE or NAV spec, including the position-code population and reviewed
+session/contract for KRX. The stable source ID is the original
+`hash(canonical(spec))`, not the C queue's plan-bound ID. Receipt/replay
+and original immutable date extract are verified using the original
+read-only record/issuer/reader, including provider/class, exact date,
+coverage, current source generation, original plan, activation and expiry.
+Immutable media in the same probe is reused; pointer drift and the
+minimum active approval expiry are rechecked before adoption.
+
+A positive exact replay can be adopted by the existing compact dispatch
+without a new provider request, replay request, raw/receipt creation or
+provider-attempt increment. An old plan or source, negative receipt
+(including denied access), missing replay, mismatch or uncertainty is
+held with a bounded retry; the bridge never authorizes a collection from
+a missing pointer. In an isolated end-to-end test the real original reader
+and receipt are connected to the C compact checkpoint and dispatch:
+one probe/adoption, zero provider/Writer calls; restart exits idle with no
+new policy read. Tests exercise actual original reader functions against
+synthetic immutable objects, not production credentials/RAW bytes.
+
+This is deliberately a read-only adoption bridge for NH regular domestic
+close and both NAV providers. Existing alternative KRX official proof,
+US and FX, actual retained source replay across policy generations,
+negative receipt scheduling under the original reviewed routes, globally
+shared source identity claims, durable owner approval and final archive
+still require separate integration. Do not replace existing collection
+provider or Writer with shadow code. No production install or schedule
+change.

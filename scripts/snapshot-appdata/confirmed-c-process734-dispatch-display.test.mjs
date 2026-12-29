@@ -147,3 +147,24 @@ test('source queue -> exact preview -> existing display proposal -> idle reuse, 
  assert.equal(x.f.stats().calcCount,1);assert.equal(q.counts().collects,2);assert.equal(q.counts().replays,2);
  current.policySha=hash('changed policy');assert.equal(run().outcome,'DISPLAY_INPUT_DRIFT');
 });
+
+test('existing verified production receipt adoption skips provider, replay calls and attempt increase',()=>{
+ const q=queueFixture(f=>[f.job('F00001')]);let reads=0;
+ q.io.reuseExisting=(_job,source)=>{reads++;return {outcome:'EXISTING_REPLAY_VERIFIED',sourceJobSha:hash('original spec'),
+  proofSha:hash('existing proof'),receiptSha:hash('old receipt'),rawSha:hash('old raw'),replaySha:hash('old replay'),
+  source,observedAt:at-60000,financialWrite:false,publicationAuthorized:false,providerCallAuthorized:false,recheck:()=>true};};
+ const a=q.run();assert.equal(a.actions[0].outcome,'EXISTING_REPLAY_ADOPTED');assert.equal(a.actions[0].sourceJobSha,hash('original spec'));
+ assert.equal(q.state().body.jobs[0].attempts,0);assert.equal(q.state().body.jobs[0].lastObservedAt,at-60000);
+ assert.equal(q.state().body.jobs[0].status,'EXACT_REPLAY_VERIFIED');assert.equal(q.run().outcome,'IDLE');
+ assert.equal(q.counts().collects,0);assert.equal(q.counts().replays,0);assert.equal(reads,1);
+});
+test('old-plan, missing or drifted existing receipt holds without collecting and next tick is bounded',()=>{
+ for(const outcome of ['RETAINED_REPLAY_REQUIRED','NO_CURRENT_RECEIPT','EXISTING_NEGATIVE_RECEIPT','EXISTING_REPLAY_VERIFIED']){
+  const q=queueFixture(f=>[f.job('F00001')]);
+  q.io.reuseExisting=(_job,source)=>({outcome,sourceJobSha:hash('old spec'),proofSha:hash('proof'),
+   rawSha:hash('raw'),receiptSha:hash('receipt'),replaySha:hash('replay'), source,observedAt:at-60000,
+   financialWrite:false,publicationAuthorized:false,providerCallAuthorized:false,recheck:()=>false});
+  const r=q.run();assert.equal(r.actions[0].outcome,'EXISTING_SOURCE_HELD');assert.equal(r.nextDue,at+20*60000);
+  assert.equal(q.run().outcome,'IDLE');assert.equal(q.counts().collects,0);assert.equal(q.state().body.jobs[0].attempts,0);
+ }
+});
