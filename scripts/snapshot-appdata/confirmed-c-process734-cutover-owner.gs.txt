@@ -423,6 +423,11 @@ function _ownerFenceConfirmedC15ShadowGas734_(grantRef){
   same=(a,b)=>c(a)===c(b),read=k=>JSON.parse(env.get(k)||'null'),key=root+'control_ref',
   archiveKey=key+'_closed_'+g.oldControlRef?.sha,attemptKey=root+'c15_shadow_attempt',fenceKey=root+'c15_cutover_fence_ref',
   input=_confirmedInputGasPort_(cfg),authority=_makeConfirmedInputAuthority_(input,cfg);
+ if(read(key)&&!g.recoveryRef){
+  const pack=_ownerPrepareC15ProvisionGas734_(g.reviewRef);
+  const {kind,epoch,projectId,cloudAppId,packageSha,...grant}=g;
+  if(pack.stage!=='FENCE'||!same(pack.recipe[0].body,grant))throw Error('C15_STAGE_PACKAGE');
+ }
  const snapshot=()=>{const v=authority.inspect();return {cfg:read('confirmed_install_config_v1'),controlRef:read(key),head:v.head,source:v.source,pending:v.pending,inventory:_snapshotGasOwnerTriggerInventory_()}};
  const archiveReadback=()=>same(read(archiveKey),g.oldControlRef)&&read(key)===null;
  const guardLocal=(open=false)=>{
@@ -516,6 +521,7 @@ function _confirmedC15IssueMetadata734_(io,cfg,permit,recipe){
   'c15-registry-734','c15-work-734','c15-approval-734',
   'c15-operation-coverage-734','c15-stored-successor-734','c15-plan-successor-734','c15-plan-expiry-hold-734','c15-successor-recovery-734',
   'rolling-domestic-activation-734','schedule-approval','readiness','control'];
+ if(io.verifiedDutyRecipeSha&&io.verifiedDutyRecipeSha===h(recipe))kinds.push('c15-duty-evidence-734');
  if(!permit||permit.scope!=='C15_EXACT_METADATA_ISSUANCE_734'||permit.ownerApproved!==true||
     !/^issue734-comment-[1-9]\d*$/.test(permit.approvalReceipt||'')||
     !Number.isSafeInteger(permit.approvedAt)||permit.approvedAt>io.now()||
@@ -570,7 +576,14 @@ function _ownerIssueC15CutoverMetadataGas734_(permitRef,recipe){
  const permit=_readJointCashRecord734_(env,cfg,permitRef,'c15-metadata-permit-734'),root='confirmed_install_'+cfg.epoch+'_';
  const input=_confirmedInputGasPort_(cfg),authority=_makeConfirmedInputAuthority_(input,cfg),c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
  const read=k=>JSON.parse(env.get(k)||'null');
- return _confirmedC15IssueMetadata734_({
+ let verifiedDutyRecipeSha=null;
+ if(permit.reviewRef||recipe.some(x=>['c15-fence-grant-734','c15-cutover-commit-734','c15-duty-evidence-734'].includes(x.kind)&&!x.body.recoveryRef)){
+  const pack=_ownerPrepareC15ProvisionGas734_(permit.reviewRef,permit.refs);
+  if(!same(pack.recipe,recipe)||!Object.entries(pack.permitRequest).every(([k,v])=>same(v,permit[k])))
+   throw Error('C15_METADATA_PACKAGE_DRIFT');
+  if(pack.stage==='INDEPENDENT_READBACK')verifiedDutyRecipeSha=pack.permitRequest.recipeSha;
+ }
+ return _confirmedC15IssueMetadata734_({verifiedDutyRecipeSha,
   hash:env.hash,now:env.now,operationSha:env.hash(String(_ownerIssueC15CutoverMetadataGas734_)+String(_confirmedC15IssueMetadata734_)),
   withOwnerLock:env.withUserLock,find:env.find,create:env.create,read:(r,k)=>_readJointCashRecord734_(env,cfg,r,k),
   snapshot:()=>{const v=authority.inspect();return {cfg:read('confirmed_install_config_v1'),controlRef:read(root+'control_ref'),
@@ -699,4 +712,218 @@ function _ownerIssueC15RetainedRestoreGas734_(grantRef){
   return {outcome:'C15_RETAINED_RESTORE_ANCHOR_READBACK',ref,backupGeneration:record.source.sourceGeneration,
    currentGeneration:live.source.sourceGeneration,rawCoverageComplete:false,financialWrites:0,triggerChanged:false};
  });
+}
+
+// Private, read-only. Input is the independently reviewed exact scope, never
+// generated approval. Bind a new UID only after verified shadow observation.
+function _confirmedC15CompileWindows734_(env,cfg,active,review,receipt){
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),now=env.now(),windows=[],holds=[],seen=new Set();
+ const routes={MARKET_CLOSE:'C_MARKET_DATE',NAV:'C_MARKET_DATE',FX:'C_FX_DATE',JOINT:'C_JOINT_DATE',
+  EVALUATE:'C_EVALUATE_DATE',DISPLAY:'C_DISPLAY',NH_SESSION:'C_NH_SESSION',DIVIDEND:'C_DIVIDEND',HISTORY:'C_HISTORY_DATE'};
+ const duties={};
+ for(const d of [...Object.keys(routes),'PLAN_SUCCESSION','PENDING_RECOVERY','INDEPENDENT_BACKUP','OWNER_RENEWAL'])duties[d]=[];
+ const fail=k=>{throw Error('C15_PACKAGE_'+k)};
+ if(!active.eligible||!Array.isArray(active.plan.jobs)||!Array.isArray(review.slots)||!review.slots.length||
+    review.slots.length>490||review.expiresAt!==active.expiresAt||review.auditAt<=now||review.auditAt>active.expiresAt)fail('PLAN');
+ for(const s of review.slots){
+  const {name,date,runDay,earliest,deadline,costMs,lane}=s,route=routes[name];
+  if(!Object.keys(s).every(k=>['name','date','runDay','earliest','deadline','costMs','lane','supersedesSlotSha','navCodes'].includes(k)))fail('SLOT_FIELDS');
+  if(!Object.prototype.hasOwnProperty.call(routes,name)||![date,runDay].every(d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&new Date(d).toISOString().slice(0,10)===d)||
+     date>runDay||![earliest,deadline,costMs].every(Number.isSafeInteger)||costMs<=0||
+     earliest<active.plan.notBefore||earliest+costMs>=deadline||deadline>active.expiresAt||
+     deadline>Date.parse(runDay+'T00:00:00+09:00')+86400000)fail('WINDOW');
+  const key=c([name,date,runDay,lane,(s.navCodes||[]).slice().sort(),earliest]);
+  if(windows.some(w=>w.route===route&&w.lane===lane&&w.date===date&&w.runDay===runDay&&w.earliest<deadline&&earliest<w.deadline&&
+    (name!=='NAV'||s.navCodes.some(x=>w.navCodes.includes(x)))))fail('DUPLICATE');
+  if(seen.has(key))fail('DUPLICATE');seen.add(key);
+  const hold=reason=>holds.push({name,date,runDay,reason,slotSha:h(s)});
+  if(deadline<=now){hold('ELAPSED');continue;}
+  if(runDay>='2027-01-01'&&(!['HISTORY','EVALUATE'].includes(name)||!review.storedSuccessorRef)){
+   hold('NO_SUCCESSOR_AUTHORITY');continue;
+  }
+  const at=Math.max(now,earliest),clock={...env,now:()=>at};
+  if(at+costMs>=deadline)fail('BUDGET');
+  const extra={};
+  if(name==='FX'){
+   const p=_readScheduledRollingKmbPolicy734_(env,cfg);
+   if(!p||p.provider!=='KMB_MAR_2026'||!Number.isSafeInteger(p.expiresAt)||deadline>p.expiresAt||
+      p.policySha!==review.fxPolicySha||_rollingKmbDay734_(p,runDay)?.body.calendarStatus!=='OPEN'){
+    hold('FX_POLICY_OR_CALENDAR');continue;
+   }
+   extra.fxPolicySha=p.policySha;
+  }
+  if(route==='C_MARKET_DATE'){
+   extra.sourceKind=name==='NAV'?'NAV':'CLOSE';
+   if(name==='NAV')extra.navCodes=s.navCodes;
+   const jobs=_scheduledMarketJobs734_(active.plan,lane,runDay,false).filter(j=>j.kind===extra.sourceKind&&
+    (name==='NAV'?j.from===date&&j.to===date&&s.navCodes.includes(j.code):j.targetDate===date));
+   if(!jobs.length||jobs.some(j=>j.runDayStatus!=='OPEN')){hold('NO_OPEN_EXACT_JOB');continue;}
+  }
+  const ack=receipt(s);
+  if(ack){hold('ALREADY_VERIFIED_'+ack);continue;}
+  const prior=s.supersedesSlotSha?windows.find(x=>x.slotSha===s.supersedesSlotSha):null;
+  if(s.supersedesSlotSha&&(!prior||prior.date!==date||prior.route!==route||prior.deadline>earliest||
+     prior.lane!==lane&&!(prior.lane==='runPortfolioHistoricalBackfill2240'&&lane==='runPortfolioHistoricalBackfill0010')||
+     (prior.sourceKind||null)!==(extra.sourceKind||null)||c(prior.navCodes||[])!==c(extra.navCodes||[])||
+     windows.some(x=>x.supersedesWindowSha===h(prior))))fail('SUCCESSION');
+  const obligationSha=prior?prior.obligationSha:h([active.planRef,active.policyRef,review.source,s,extra]);
+  const w={date,runDay,lane,route,slotSha:h(s),...(prior?{supersedesWindowSha:h(prior)}:{}),operation:route,fullRole:false,authorized:true,state:'WAITING',
+   earliest,deadline,costMs,expiresAt:deadline,planSha:active.planRef.sha,obligationSha,jobSha:h([route,obligationSha]),...extra};
+  const job={...w,windowSha:h(w)},a={...review,windows:[w]};
+  if(![at,deadline-1].every(t=>_confirmedC15Route734_({...clock,now:()=>t},cfg,job,active,a)))fail('ROUTE');
+  duties[name].push(job.windowSha);windows.push(w);
+ }
+ if(!windows.length)fail('EMPTY');
+ const tasks=windows.map(w=>({...w,windowSha:h(w)})),lanes=CONFIRMED_REGULAR_SCHEDULES_.map(t=>t.handler);
+ _confirmedC15Index734_({lanes},{complete:true,uncertain:false,policySha:active.policyRef.sha,sourceSha:h(review.source),
+  shardsSha:h(tasks),revision:review.revision,auditAt:review.auditAt,tasks},now,env.hash);
+ return {tasks,windows,holds,duties};
+}
+
+function _ownerPrepareC15ProvisionGas734_(reviewRef,refs={}){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')),port=_confirmedInputGasPort_(cfg);
+ const authority=_makeConfirmedInputAuthority_(port,cfg),root='confirmed_install_'+cfg.epoch+'_';
+ const ptr=k=>JSON.parse(env.get(root+k)||'null'),read=(r,k)=>_readJointCashRecord734_(env,cfg,r,k);
+ const snapshot=()=>{const v=authority.inspect();return {cfg:JSON.parse(env.get('confirmed_install_config_v1')),head:v.head,
+  source:v.source,pending:v.pending,controlRef:ptr('control_ref'),inventory:_snapshotGasOwnerTriggerInventory_()}};
+ if(cfg.projectId!==env.projectId())throw Error('C15_PACKAGE_PROJECT');
+ return _confirmedC15Provision734_(env,cfg,reviewRef,refs,{snapshot,ptr,read,
+  consumer:()=>_rollingPublicationConsumerSha734_(env.hash),
+  active:sha=>_readActiveRollingDomesticPlan734_(env,cfg,sha),
+  restore:(r,s,g)=>{
+   const view={...env,get:k=>k===root+'control_ref'?JSON.stringify(g.oldControlRef):env.get(k),
+    set(){throw Error('C15_PACKAGE_READ_ONLY')},create(){throw Error('C15_PACKAGE_READ_ONLY')}};
+   return _confirmedC15TransitionRestore734_(view,cfg,_makeConfirmedInstalledOwnerPorts_(view),port,authority,r,authority.inspect(),g,null);
+  },
+  receipt:(s,v)=>{
+   const j=ptr('joint_market734_'+s.date);
+   if(!j)return null;
+   const state=_jointScheduledProcessStatus734_(s.date,null,j).journalState;
+   if(state!=='VERIFIED_READBACK')throw Error('C15_PACKAGE_JOURNAL');
+   if(!['JOINT','EVALUATE','HISTORY','MARKET_CLOSE','NAV','FX'].includes(s.name))return null;
+   const sha=_confirmedC15VerifiedTask734_(env,cfg,authority,s,v.source);
+   if(!sha)throw Error('C15_PACKAGE_STALE_RECEIPT');
+   return sha;
+  }});
+}
+
+// Every returned batch is a proposal for a separate exact permit. Re-enter
+// with immutable readback refs; never predict Drive IDs or use a fake UID.
+function _confirmedC15Provision734_(env,cfg,reviewRef,refs,io){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),h=x=>env.hash(c(x)),fail=k=>{throw Error('C15_PACKAGE_'+k)};
+ const {read,ptr}=io,s=io.snapshot(),now=env.now(),r=read(reviewRef,'c15-provision-review-734');
+ const {approvedAt,approvalReceipt,expiresAt,restoreRef,oldControlRef,source,head,revision,auditAt}=r;
+ const consumerSha=io.consumer(),old=read(r.originalActivationRef,'rolling-domestic-activation-734'),active=io.active(old.consumerSha);
+ if(!active.eligible||!same(cfg,s.cfg)||s.pending!==false||!same(s.head,head)||!same(s.source,source)||
+   !same(active.activationRef,r.originalActivationRef)||!same(active.planRef,r.originalPlanRef)||!same(active.policyRef,r.originalPolicyRef)||
+   !same(ptr('rolling_domestic_staged_plan_ref'),active.planRef)||r.consumerSha!==consumerSha||
+   r.scope!=='C15_EXACT_PROVISION_REVIEW_734'||!/^issue734-comment-[1-9]\d*$/.test(approvalReceipt)||
+   !['ownerApproved','retainedRestoreApproved','projectionApproved','sourceContinuityApproved','rebuildApproved','expiryHoldApproved'].every(k=>r[k]===true)||
+   ![approvedAt,r.until,expiresAt].every(Number.isSafeInteger)||approvedAt<=0||approvedAt>now||r.until<=now||
+   r.until>expiresAt||expiresAt!==active.expiresAt)fail('AUTHORITY');
+ const ctl=read(oldControlRef,'control'),schedule=read(ctl.scheduleApprovalRef,'schedule-approval'),ready=read(ctl.readinessRef,'readiness');
+ const original=s.inventory.filter(t=>t.handler!=='runConfirmedC15Dispatcher734').sort((a,b)=>a.handler.localeCompare(b.handler));
+ const renewal=ptr('renew_uid_734'),legacy=CONFIRMED_REGULAR_SCHEDULES_.concat({handler:'runConfirmedPortableBackup2230',hour:22,minute:30});
+ const baselineSha=h([cfg,original,renewal,legacy]),restore=read(restoreRef,'c15-restore-734');
+ const base={oldCfg:cfg,original,renewal,baselineSha,oldControlRef,oldScheduleRef:ctl.scheduleApprovalRef,oldReadinessRef:ctl.readinessRef,
+  originalActivationRef:active.activationRef,originalPolicyRef:active.policyRef,originalPlanRef:active.planRef,originalApprovalExpiresAt:expiresAt,
+  head,source,restoreRef,retainedRestoreApproved:r.retainedRestoreApproved,approvalReceipt,approvedAt,ownerApproved:r.ownerApproved,
+  expiresAt:r.until,reviewRef};
+ if(original.length!==9||new Set(original.map(t=>t.uid)).size!==9||!original.some(t=>t.handler==='ownerRefreshSingleWriterClock734'&&t.uid===renewal.uid)||
+   !['epoch','projectId','cloudAppId'].every(k=>renewal[k]===cfg[k])||!same(schedule.plan,legacy)||baselineSha!==r.baselineSha||
+   ![ctl,ready,schedule].every(v=>Number.isSafeInteger(v.expiresAt)&&v.expiresAt>=r.until)||
+   schedule.approved!==true||schedule.ownerReviewed!==true||schedule.backupEnabled!==true||ready.ownerReviewed!==true||ctl.mode!=='CONFIRMED'||!ctl.writesOpen||!ctl.routeActive||
+   !same(r.rollbackControlRef,oldControlRef)||!same(r.rollbackCfg,cfg)||!io.restore(restore,s,base))fail('BASELINE');
+ _ownerCheckScheduleInventory1680_(cfg,original.filter(t=>t.uid!==renewal.uid),legacy);
+ const readiness=_ownerCheckCurrentReadiness734_(ready,source,cfg,now);
+ if(readiness.usableCount!==readiness.currentCount||ready.entries.some(e=>same(e.source,source)&&e.reviewExpiresAt!==undefined&&e.reviewExpiresAt<r.until)||
+    !ctl.exclusionReceiptSha||ctl.exclusionReceiptSha!==ctl.exclusionRef?.sha||!ctl.fenceReceiptSha||
+    ctl.fenceReceiptSha!==ctl.fenceRef?.sha||schedule.fenceReceiptSha!==ctl.fenceReceiptSha)fail('CONTROL_BINDING');
+ const graph=_confirmedC15CompileWindows734_(env,cfg,active,r,x=>io.receipt(x,s));
+ if(graph.tasks.some(t=>t.runDay>='2027-01-01')&&old.consumerSha!==consumerSha)fail('STORED_REBIND_REQUIRED');
+ const {tasks,windows,holds,duties}=graph,graphSha=h([graph,base,consumerSha]);
+ const proofs=Object.keys(duties).map(name=>{
+  const ref=r.evidence[name],v=read(ref,'c15-duty-review-734');
+  const windowShas=duties[name],disposition=({PLAN_SUCCESSION:'VERIFIED_EXPIRY_HOLD',PENDING_RECOVERY:'VERIFIED_RECOVERY',
+   INDEPENDENT_BACKUP:'RETAINED_INDEPENDENT_CLOCK',OWNER_RENEWAL:'RETAINED_INDEPENDENT_CLOCK'})[name]||
+   (windowShas.length?'EXACT_REVIEWED_WORK':'VERIFIED_CALENDAR_HOLD');
+  if((!windowShas.length&&disposition==='VERIFIED_CALENDAR_HOLD'&&!holds.some(x=>x.name===name))||
+     v.name!==name||v.disposition!==disposition||v.scope!=='C15_INDEPENDENT_DUTY_REVIEW_734'||v.ownerReviewed!==true||
+     !Number.isSafeInteger(v.reviewedAt)||v.reviewedAt>now||v.expiresAt!==expiresAt||!same(v.windowShas,windowShas)||
+     !same(v.holds,holds.filter(x=>x.name===name))||!same(v.planRef,active.planRef)||!same(v.policyRef,active.policyRef)||
+     !same(v.calendarRef,active.plan.rollingApproval.calendarRef)||!same(v.source,source)||!same(v.head,head)||
+     v.consumerSha!==consumerSha||v.baselineSha!==baselineSha||!same(v.controlRef,oldControlRef)||!same(v.restoreRef,restoreRef))fail('DUTY_'+name);
+  return {name,windowShas,disposition,independentRef:ref};
+ });
+ if(new Set(proofs.map(p=>p.independentRef.sha)).size!==13)fail('PROOFS');
+ const row=(key,kind,body)=>({key,kind,body}),identity=['kind','epoch','cloudAppId','projectId','packageSha'];
+ const strip=x=>Object.fromEntries(Object.entries(x).filter(([k])=>!identity.includes(k)));
+ function batch(stage,recipe){
+  if(!same(s,io.snapshot())||env.now()>=r.until||tasks.some(t=>t.deadline<=r.until+t.costMs))fail('DRIFT');
+  const request={reviewRef,refs,stage,graphSha,operationSha:env.hash(String(_ownerIssueC15CutoverMetadataGas734_)+String(_confirmedC15IssueMetadata734_)),
+   snapshotSha:h(s),recipeSha:h(recipe),originalActivationRef:active.activationRef,originalPolicyRef:active.policyRef,
+   originalPlanRef:active.planRef,head,source,approvedUntil:expiresAt,approvalReceipt,approvedAt,expiresAt:r.until};
+  return {stage,graphSha,holds,recipe,permitRequest:request,financialWrites:0};
+ }
+ function check(rows){
+  if(!rows.some(x=>refs[x.key]))return false;
+  for(const x of rows)if(!refs[x.key]||!same(strip(read(refs[x.key],x.kind)),x.body))fail('READBACK_'+x.key);
+  return true;
+ }
+ const fenceRows=[row('fenceGrant','c15-fence-grant-734',{...base,scope:'C15_FENCE_SHADOW_ONLY_734',graphSha,
+  operationSha:env.hash(String(_ownerFenceConfirmedC15ShadowGas734_)+String(_confirmedC15FenceShadow734_)+String(_confirmedC15RecoveryRecord734_)+String(_confirmedC15RestoreAnchor734_)+String(_confirmedC15TransitionRestore734_)+String(_confirmedC15VerifyRetainedRestore734_)+String(_confirmedC15RetainedRestoreMode734_))})];
+ if(s.controlRef){
+  if(!same(s.controlRef,oldControlRef)||s.inventory.length!==9)fail('CONTROL');
+  return batch('FENCE',fenceRows);
+ }
+ const fenceRef=ptr('c15_cutover_fence_ref'),fence=read(fenceRef,'c15-cutover-fence-734'),dispatcher=fence.dispatcher;
+ const plan=_confirmedC15Plan734_(cfg,original,renewal,dispatcher,env.hash),targetSha=plan.targetSha;
+ if(!check(fenceRows)||!same(fence.fenceGrantRef,refs.fenceGrant)||fence.targetSha!==targetSha||fence.expiresAt<r.until||
+   !same(fence.archivedControlRef,oldControlRef)||!same(fence.head,head)||!same(fence.source,source)||
+   !same(ptr('control_ref_closed_'+oldControlRef.sha),oldControlRef)||s.inventory.length!==10||
+   !s.inventory.some(t=>same(t,dispatcher)))fail('FENCE');
+ const targetCfg={...cfg,triggers:Object.fromEntries(plan.target.filter(t=>t.uid!==renewal.uid).map(t=>[t.handler,{uid:t.uid,eventType:'CLOCK',source:''}]))};
+ const work={source:restore.source,targetSha,policySha:active.policyRef.sha,revision,auditAt,expiresAt,tasks,ownerReviewed:true,rebuildApproved:r.rebuildApproved,generationFloor:0};
+ const first=[row('registry','c15-registry-734',{cfg,original,renewal,dispatcher}),row('work','c15-work-734',work),
+  ...(old.consumerSha===consumerSha?[]:[row('activation','rolling-domestic-activation-734',{...strip(old),consumerSha,approvedAt,approvalReceipt,expiresAt})])];
+ if(!check(first))return batch('BIND',first);
+ const rebound=old.consumerSha===consumerSha?active.activationRef:refs.activation;
+ const verified={RENEWAL:plan.target.some(t=>t.uid===renewal.uid),READINESS:readiness.usableCount===readiness.currentCount,
+  CONSUMER:consumerSha===io.consumer(),SOURCE_WINDOWS:tasks.length>0,EXCLUSION:ctl.exclusionReceiptSha===ctl.exclusionRef.sha,
+  BACKUP_RESTORE:proofs.some(v=>v.name==='INDEPENDENT_BACKUP'&&v.disposition==='RETAINED_INDEPENDENT_CLOCK'),
+  MIDNIGHT:proofs.some(v=>v.name==='HISTORY')&&tasks.every(t=>t.lane!=='runPortfolioHistoricalBackfill0010'||
+   t.deadline<=Date.parse(t.runDay+'T00:30:00+09:00'))};
+ if(!plan.dependencies.every(k=>verified[k]===true))fail('DEPENDENCIES');
+ const a={scope:'C15_EXACT_SCHEDULE_734',mode:'CONFIRMED',operationMode:'C_ONLY',ownerApproved:r.ownerApproved,approvalReceipt,approvedAt,notBefore:approvedAt,
+  expiresAt,targetSha,baselineSha,consumerSha,previousConsumerSha:old.consumerSha,triggerUid:dispatcher.uid,lanes:plan.lanes,
+  registryRef:refs.registry,workRef:refs.work,restoreRef,activation:rebound,active:active.planRef,policyRef:active.policyRef,
+  policySha:active.policyRef.sha,windows,revision,projectionApproved:r.projectionApproved,sourceContinuityApproved:r.sourceContinuityApproved,
+  retainedRestoreApproved:r.retainedRestoreApproved,verified,
+  ...(r.storedSuccessorRef?{storedSuccessorRef:r.storedSuccessorRef}:{})};
+ if(!_confirmedC15CutoverWork734_(plan,a,work,restore.source,now,env.hash))fail('WORK');
+ const approval=[row('approval','c15-approval-734',a)];
+ if(!check(approval))return batch('APPROVAL',approval);
+ const common={targetSha,approvalRef:refs.approval,workRef:refs.work,expiresAt,consumerSha,ownerReviewed:true};
+ const bind={targetSha,c15ApprovalSha:refs.approval.sha};
+ const records=[row('hold','c15-plan-expiry-hold-734',{...common,scope:'C15_EXISTING_APPROVAL_EXPIRY_HOLD_734',
+  ownerApproved:r.ownerApproved,approvalReceipt,providerCollectionAuthorized:false,planRef:active.planRef,policyRef:active.policyRef,
+  activationRef:rebound,reviewedAt:approvedAt,holdAt:expiresAt,afterExpiry:'HOLD_NO_PROVIDER_OR_WRITER'}),
+  row('schedule','schedule-approval',{...strip(schedule),...bind,expiresAt:Math.min(schedule.expiresAt,expiresAt),plan:[{handler:dispatcher.handler,everyMinutes:15},plan.backup]}),
+  row('ready','readiness',{...strip(ready),...bind,expiresAt:Math.min(ready.expiresAt,expiresAt),logicalLanes:plan.lanes})];
+ if(!check(records))return batch('CONTROL_INPUTS',records);
+ const evidence=proofs.map(p=>row(p.name,'c15-duty-evidence-734',{...common,...p,scope:'C15_OPERATION_DUTY_PROOF_734',verified:true,
+  ...(p.name==='PLAN_SUCCESSION'?{expiryHoldRef:refs.hold}:{})}));
+ if(!check(evidence))return batch('INDEPENDENT_READBACK',evidence);
+ const final=[row('coverage','c15-operation-coverage-734',{...common,scope:'C15_ALL_OPERATIONS_NO_LEGACY_CLOCKS_734',approved:r.ownerApproved,
+  duties:proofs.map(({name})=>({name,evidenceRef:refs[name],evidenceSha:refs[name].sha,verified:true}))}),
+  row('control','control',{...strip(ctl),scheduleApprovalRef:refs.schedule,readinessRef:refs.ready,c15ApprovalSha:refs.approval.sha,
+   c15RegistrySha:refs.registry.sha,c15TargetSha:targetSha,c15ExpiresAt:expiresAt,expiresAt:Math.min(ctl.expiresAt,schedule.expiresAt,ready.expiresAt,expiresAt)})];
+ if(!check(final))return batch('COVERAGE',final);
+ const root='confirmed_install_'+cfg.epoch+'_',priorPins={['confirmed_install_config_v1']:cfg,[root+'market_source_plan_ref']:active.planRef,
+  [root+'rolling_domestic_activation_'+active.planRef.sha]:active.activationRef};
+ const grant={...base,scope:'C15_FENCED_C_ONLY_COMMIT_734',graphSha,targetCfg,targetSha,dispatcher,fenceRef,priorPins,
+  registryRef:refs.registry,workRef:refs.work,approvalRef:refs.approval,activationRef:rebound,policyRef:active.policyRef,
+  activePlanRef:active.planRef,coverageRef:refs.coverage,expiryHoldRef:refs.hold,targetControlRef:refs.control,
+  retire:original.filter(t=>!plan.target.some(u=>t.uid===u.uid)),operationSha:env.hash(String(_ownerCommitConfirmedC15CutoverGas734_)+String(_confirmedC15CommitCutover734_)+String(_confirmedC15RecoveryRecord734_)+String(_confirmedC15CommitIntent734_)+String(_confirmedC15CutoverWork734_)+String(_confirmedC15RestoreAnchor734_)+String(_confirmedC15TransitionRestore734_)+String(_confirmedC15VerifyRetainedRestore734_)+String(_confirmedC15RetainedRestoreMode734_)+String(_confirmedC15ExpiryHold734_))};
+ return batch('COMMIT',[row('commit','c15-cutover-commit-734',grant)]);
 }

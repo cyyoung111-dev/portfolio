@@ -1323,3 +1323,95 @@ test('C15 exact expired hold suppresses remote and financial work; stale approva
  props[root+'c15_successor_ref']=JSON.stringify({sha:hash('separately reviewed successor')});
  assert.throws(()=>g.runConfirmedC15Dispatcher734(x.event),/_ownerControlRecordGasEnv1680_/);
 });
+
+test('C15 provisioning: independent 13-duty readback, 33 jobs, no implicit January authority, real shadow binding and exact manifest',()=>{
+ const {p,q,d}=c15(),g=vm.createContext({});
+ const load=f=>vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-source-publication',
+  'confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner'])load(f);
+ const now=q.now,env={hash,now:()=>now},at=(date,time)=>Date.parse(date+'T'+time+':00+09:00');
+ const today='2026-12-29',day='2026-12-31',until=now+600000,expiresAt=at('2027-01-05','00:00');
+ const source={manifestSha:hash('source'),seq:16},head={revision:40},consumerSha=hash('mixed');
+ const store=new Map(),add=(v,k)=>{const sha=hash(JSON.stringify(v));store.set(sha,{v,k});return {sha};};
+ const read=(ref,k)=>{const b=store.get(ref.sha);assert.equal(b.k,k);return b.v;};
+ const planRef=add({jobs:33}),policyRef=add({policy:1}),activationRef=add({consumerSha:hash('before')},'rolling-domestic-activation-734');
+ const jobs=Array.from({length:33},(_,i)=>({kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',runDate:i?'2026-12-28':day,
+  from:'2026-12-28',to:'2026-12-28',code:'F00002',runDayStatus:'OPEN'}));
+ const active={eligible:true,planRef,policyRef,activationRef,expiresAt,plan:{notBefore:now-1,jobs,rollingApproval:{calendarRef:add({calendar:1})}}};
+ const schedule={fenceReceiptSha:hash('fence'),ownerReviewed:true,approved:true,backupEnabled:true,plan,expiresAt},ready={expiresAt,ownerReviewed:true,
+  entries:[...p.lanes.filter(x=>!x.includes('Watchdog')),'DEVICE'].map(route=>({source,route,date:today,confirmed:true,readinessSha:hash(route)}))};
+ const oldControlRef=add({fenceRef:{sha:hash('fence')},fenceReceiptSha:hash('fence'),exclusionReceiptSha:hash('excl'),exclusionRef:{sha:hash('excl')},mode:'CONFIRMED',writesOpen:true,routeActive:true,expiresAt,scheduleApprovalRef:add(schedule,'schedule-approval'),
+  readinessRef:add(ready,'readiness')},'control');
+ const restoreRef=add({source},'c15-restore-734'),pins={renew_uid_734:q.renewal,rolling_domestic_staged_plan_ref:planRef};
+ const snap={cfg:q.cfg,inventory:q.inventory,controlRef:oldControlRef,source,head,pending:false};
+ const io={snapshot:()=>clone(snap),read,ptr:k=>pins[k],active:()=>active,consumer:()=>consumerSha,restore:(r)=>r.source===source,
+  receipt:s=>['JOINT','EVALUATE'].includes(s.name)?hash('verified'):null};
+ const slot=(name,date,runDay,lane='runPendingTradeSnapshotRebuild',start='10:00',end='11:00')=>
+  ({name,date,runDay,lane,earliest:at(runDay,start),deadline:at(runDay,end),costMs:15000});
+ const slots=[slot('DISPLAY',day,day),slot('NH_SESSION',day,day),slot('DIVIDEND','2027-01-05','2027-01-05'),
+  slot('FX',day,day,'runPortfolioCloseBackfill2210','22:10','23:00'),slot('JOINT','2026-12-28',day),slot('EVALUATE','2026-12-28',day),
+  slot('MARKET_CLOSE',day,day,'runDailyPortfolioClose1900','19:00','20:00'),
+  {...slot('NAV','2026-12-28',day,'runPortfolioMorningKrxBackfill0845'),navCodes:['F00002']},
+  slot('HISTORY','2026-12-29',day,'runPortfolioHistoricalBackfill0010','00:00','00:30')];
+ slots[2]=slot('DIVIDEND','2027-01-01','2027-01-01');
+ const r={scope:'C15_EXACT_PROVISION_REVIEW_734',ownerApproved:true,sourceContinuityApproved:true,retainedRestoreApproved:true,
+  projectionApproved:true,rebuildApproved:true,expiryHoldApproved:true,approvedAt:now,approvalReceipt:'issue734-comment-123',
+  oldControlRef,restoreRef,source,head,consumerSha,expiresAt,until,auditAt:expiresAt,baselineSha:p.baselineSha,revision:1,slots,
+  originalPlanRef:planRef,originalPolicyRef:policyRef,originalActivationRef:activationRef,rollbackControlRef:oldControlRef,rollbackCfg:q.cfg,evidence:{}};
+ g._readScheduledRollingKmbPolicy734_=()=>null;
+ const compile=()=>g._confirmedC15CompileWindows734_(env,q.cfg,active,r,io.receipt);
+ const graph=compile();assert.equal(graph.tasks.length,4);assert.equal(graph.holds.length,5);
+ assert.ok(graph.tasks.some(t=>t.sourceKind==='NAV'));assert.ok(!graph.tasks.some(t=>t.sourceKind==='CLOSE'));
+ slots.push(slots[0]);assert.throws(compile,/DUPLICATE/);slots.pop();
+ for(const [name,windowShas] of Object.entries(graph.duties)){
+  const disposition=({PLAN_SUCCESSION:'VERIFIED_EXPIRY_HOLD',PENDING_RECOVERY:'VERIFIED_RECOVERY',OWNER_RENEWAL:'RETAINED_INDEPENDENT_CLOCK',
+   INDEPENDENT_BACKUP:'RETAINED_INDEPENDENT_CLOCK'})[name]||(windowShas.length?'EXACT_REVIEWED_WORK':'VERIFIED_CALENDAR_HOLD');
+  r.evidence[name]=add({name,scope:'C15_INDEPENDENT_DUTY_REVIEW_734',windowShas,disposition,expiresAt,reviewedAt:now,ownerReviewed:true,
+   planRef,policyRef,calendarRef:active.plan.rollingApproval.calendarRef,source,head,consumerSha,baselineSha:p.baselineSha,
+   controlRef:oldControlRef,restoreRef,holds:graph.holds.filter(v=>v.name===name)},'c15-duty-review-734');
+ }
+ const refs={},reviewRef=add(r,'c15-provision-review-734'),run=()=>g._confirmedC15Provision734_(env,q.cfg,reviewRef,refs,io);
+ for(const [obj,key,value] of [[snap,'pending',true],[r,'ownerApproved',false],[r,'consumerSha',hash('wrong')],[r,'until',now],
+  [r.evidence,'FX',r.evidence.NAV],[io,'restore',()=>false],[snap,'head',{revision:41}]]){
+  const prev=obj[key];obj[key]=value;assert.throws(run,/C15_PACKAGE/);obj[key]=prev;
+ }
+ const issue=stage=>{
+  const pack=run();assert.equal(pack.stage,stage);assert.deepEqual(pack,run());
+  const permit={...pack.permitRequest,scope:'C15_EXACT_METADATA_ISSUANCE_734',ownerApproved:true};
+  const files=new Map(),adapter={...env,operationSha:permit.operationSha,withOwnerLock:fn=>fn(),snapshot:io.snapshot,verifyOriginalApproval:()=>true,
+   find:n=>files.has(n)?[files.get(n)]:[],create:(n,b)=>{const v=JSON.parse(b),id=add(v,v.kind).sha;files.set(n,{id});return {id}},read};
+  const send=()=>g._confirmedC15IssueMetadata734_(adapter,q.cfg,permit,pack.recipe);
+  if(stage==='INDEPENDENT_READBACK'){assert.throws(send,/KIND/);adapter.verifiedDutyRecipeSha=permit.recipeSha;}
+  const out=send();assert.equal(out.financialWrites,0);assert.deepEqual(send(),out);Object.assign(refs,out.refs);
+ };
+ issue('FENCE');snap.controlRef=null;assert.throws(run);
+ pins['control_ref_closed_'+oldControlRef.sha]=oldControlRef;
+ pins.c15_cutover_fence_ref=add({dispatcher:d,targetSha:p.targetSha,archivedControlRef:oldControlRef,head,source,expiresAt:until,
+  fenceGrantRef:refs.fenceGrant},'c15-cutover-fence-734');
+ snap.inventory=[...q.inventory,d];
+ for(const phase of ['BIND','APPROVAL','CONTROL_INPUTS','INDEPENDENT_READBACK','COVERAGE','COMMIT'])issue(phase);
+ const commit=read(refs.commit,'c15-cutover-commit-734');assert.equal(commit.retire.length,7);
+ const a=read(refs.approval,'c15-approval-734'),w=read(refs.work,'c15-work-734');
+ assert.ok(g._confirmedC15ExpiryHold734_(read(refs.hold,'c15-plan-expiry-hold-734'),commit,a,{...active,activationRef:refs.activation},w,p,now));
+ assert.equal(read(refs.coverage,'c15-operation-coverage-734').duties.length,13);
+ const saved=refs.work;refs.work=refs.registry;assert.throws(run);refs.work=saved;
+});
+
+test('C15 selected mixed source: load exact declarations together, preserve stricter seed guard and leave unrelated code alone',()=>{
+ const rows=JSON.parse(readFileSync(new URL('./confirmed-c15-install734.json',import.meta.url)));
+ assert.equal(new Set(rows.map(r=>r[1])).size,26);
+ const mixed=vm.createContext({}),files=new Map();
+ for(const [f,n,prior,next] of rows){
+  if(f.startsWith('owner-writer-renewal'))continue; // #1701 is an external patch anchor
+  if(!files.has(f)){
+   const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);
+   files.set(f,file);
+  }
+  const code=String(files.get(f)[n]);assert.equal(hash(code),next,n);assert.notEqual(prior,next);
+  vm.runInContext(code,mixed);
+ }
+ for(const n of ['_makeConfirmedInstalledOwnerPorts_','_makeConfirmedOperatingEntry_','_ownerRecoverExpiredControl734_','_confirmedC15Provision734_'])
+  assert.equal(typeof mixed[n],'function');
+ assert.match(String(mixed._ownerRecoverExpiredControl734_),/old.fenceReceiptSha!==old.fenceRef.sha\|\|next.fenceReceiptSha!==next.fenceRef.sha/);
+ assert.throws(()=>mixed._makeConfirmedInstalledOwnerPorts_({get:()=>null}),/MISSING_RECORD/);
+});
