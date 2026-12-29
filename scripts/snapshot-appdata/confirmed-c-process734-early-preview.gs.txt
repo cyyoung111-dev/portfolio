@@ -52,7 +52,14 @@ function _makeConfirmedC734EarlyPreview_(cfg,io,readers){
       !same(x.source,source)||x.componentSha!==old.contentSha)
     return result('US_COVERAGE_HELD');
   }
-  const domestic=readers.readDomestic(before,date);
+  let domestic=readers.readDomestic(before,date);
+  if(cfg.marketCloseViewOnly===true&&typeof readers.readSameDayNav==='function'&&date===new Date(io.now()+32400000).toISOString().slice(0,10)&&domestic?.missing?.length){
+   const permitted=domestic.missing.every(m=>['F00001','F00002'].includes(m.kind)&&['WAITING_FOR_APPROVED_RUN_DATE','SOURCE_RECEIPT_MISSING'].includes(m.reason));
+   if(permitted){const exact=readers.readSameDayNav(before,date,domestic.missing.map(m=>m.kind));
+    if(exact?.outcome==='MARKET_INBOX_WITNESSES_READY'&&same(exact.source,source)&&exact.date===date&&exact.refs.length===domestic.missing.length&&
+       same(exact.refs.map(r=>r.kind).sort(),domestic.missing.map(m=>m.kind).sort()))domestic={...domestic,missing:[],refs:[...domestic.refs,...exact.refs],outcome:'DOMESTIC_EVIDENCE_READY'};
+   }
+  }
   if(domestic?.date!==date||!same(domestic.source,source)||!Array.isArray(domestic.missing)||!Array.isArray(domestic.refs))fail('DOMESTIC');
   if(domestic.missing.length)return result('SOURCE_HELD',{missing:clone(domestic.missing),fxInspected:false});
   if(domestic.outcome!=='DOMESTIC_EVIDENCE_READY'||domestic.refs.length!==3||
@@ -101,7 +108,9 @@ function _makeConfirmedC734EarlyPreview_(cfg,io,readers){
   }
   for(const r of domestic.refs){
    const component=r.kind==='closingPrices'?'closingPrices':'nav',lane=r.kind==='closingPrices'?'KRX':r.kind,plan=byLane.get(lane);
-   if(!hex(r.ref?.sha)||!hex(r.receiptRef?.sha)||!hex(r.replayRef?.sha)||r.planRef?.sha!==plan.planSha||
+   const inbox=r.evidenceMode==='SAME_DAY_MARKET_VIEW_WITNESS';
+   if(inbox&&(cfg.marketCloseViewOnly!==true||component!=='nav'||typeof readers.verifySameDayNav!=='function'||readers.verifySameDayNav(before,date,r)!==true))fail('INBOX_WITNESS');
+   if(!hex(r.ref?.sha)||(!inbox&&(!hex(r.receiptRef?.sha)||!hex(r.replayRef?.sha)))||inbox&&(r.receiptRef!==undefined||r.replayRef!==undefined)||r.planRef?.sha!==plan.planSha||
       !hex(r.rawSha)||!hex(r.rowsSha)||!Array.isArray(r.rows)||digest(r.rows)!==r.rowsSha||
       (r.rows.length===0)!==(r.unchanged===true)||!int(r.observedAt)||r.observedAt>io.now()||
       r.observedAt<Date.parse(date+'T00:00:00+09:00'))fail('EXTRACT');
@@ -125,7 +134,7 @@ function _makeConfirmedC734EarlyPreview_(cfg,io,readers){
     if(component==='closingPrices'&&evidence.closingPrices.marketDates.KRX!==date)
      return result('SOURCE_HELD',{missing:[{kind:lane,reason:'EXACT_UNCHANGED_DATE_ABSENT'}]});
    }
-   proofs[lane]={refSha:r.ref.sha,receiptSha:r.receiptRef.sha,replaySha:r.replayRef.sha,rawSha:r.rawSha,rowsSha:r.rowsSha,planSha:r.planRef.sha,observedAt:r.observedAt};
+   proofs[lane]={refSha:r.ref.sha,...(inbox?{witnessSha:r.witnessSha,evidenceMode:r.evidenceMode}:{receiptSha:r.receiptRef.sha,replaySha:r.replayRef.sha}),rawSha:r.rawSha,rowsSha:r.rowsSha,planSha:r.planRef.sha,observedAt:r.observedAt};
   }
   const domesticCodes=_independentDomesticCloseCodes734_(before,date);
   if(!domesticCodes.length||new Set(domesticCodes).size!==domesticCodes.length||domesticCodes.some(code=>
@@ -190,7 +199,7 @@ function _makeConfirmedC734EarlyPreview_(cfg,io,readers){
   if(readers.recheck(date,source)!==true||usComponent&&usComponent.recheck()!==true)return result('SOURCE_POINTER_DRIFT');
   const final=core.admission(req);
   if(final.outcome!=='SHADOW_ADMISSION_VERIFIED'||final.headSha!==start.headSha||!same(final.source,source))return result('PRECOMMIT_DRIFT');
-  return result('SOURCE_CONFIRMED_UNPUBLISHED_PREVIEW',{date,source,candidateSource:prepared.source,rowsSha:digest(calc.rows),
+  return result(cfg.marketCloseViewOnly===true?'MARKET_VALUES_VERIFIED_CANDIDATE':'SOURCE_CONFIRMED_UNPUBLISHED_PREVIEW',{date,source,candidateSource:prepared.source,rowsSha:digest(calc.rows),
    previewKey:digest(['C734_UNPUBLISHED_PREVIEW',date,source,prepared.source,start.headSha,proofs]),rows:clone(calc.rows),
    candidateBundle:prepared.bundle,proofs,capturedHeadSha:start.headSha});
  }
