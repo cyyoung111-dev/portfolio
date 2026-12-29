@@ -768,6 +768,7 @@ function _confirmedInstalledTrigger_(name,e){
    // observation. Do not retry the writer in this invocation; any other
    // state remains on its existing reconciliation route.
    const jointHeld=first.jointPublication;
+   let navOnlyAfterConflict=false;
    const navEligible=priority==='JOINT_RECOVERY'&&outcome==='JOINT_CASH_EVIDENCE_HELD'&&
       /^\d{4}-\d{2}-\d{2}$/.test(jointHeld.date||'')&&
       Array.isArray(jointHeld.missing)&&jointHeld.missing.some(m=>['F00001','F00002'].includes(m?.kind)&&
@@ -782,7 +783,14 @@ function _confirmedInstalledTrigger_(name,e){
     if(first.jointKmbSource?.outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
     if(!navEligible&&first.jointKmbSource?.outcome==='KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED'&&first.jointKmbSource.targetDate===jointHeld.date)
      return afterVerifiedSource('FX_RECEIPT_RECHECK');
-    if(first.jointKmbSource!==null)return stop('DEPENDENCY_HELD');
+    // Only the exact non-retaining response of the authenticated hourly
+    // adapter can yield. Never treat a conflict as a closed target or FX proof.
+    const fx=first.jointKmbSource;
+    navOnlyAfterConflict=navEligible&&jointHeld.fxCloseoutSkipped===true&&
+     fx?.outcome==='CALENDAR_CONFLICT'&&fx.linked===false&&fx.targetDate===jointHeld.date&&
+     Object.keys(fx).sort().join(',')==='linked,outcome,targetDate'&&
+     new Date(Date.now()+32400000).toISOString().slice(0,10)===runDay;
+    if(fx!==null&&!navOnlyAfterConflict)return stop('DEPENDENCY_HELD');
    }
    if(navEligible){
     if(typeof _ownerRunScheduledMarketSourceGas734_!=='function'){
@@ -800,6 +808,9 @@ function _confirmedInstalledTrigger_(name,e){
      // Source-only recovery must not begin a second financial Writer. If old
      // policy admits no hourly job, preserve the earlier behavior.
      if(first.marketSource?.outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
+     // Leave FX unresolved even after new NAV evidence. Do not re-enter
+     // joint publication, evaluation or close recovery on this invocation.
+     if(navOnlyAfterConflict)return stop('DEPENDENCY_HELD');
      // All recovered NAV jobs must have exact, matching replay proof.
      // An unchanged receipt with an already verified replay is not a new
      // dependency event, and never causes a redundant joint pass.
@@ -814,6 +825,7 @@ function _confirmedInstalledTrigger_(name,e){
      delete first.marketSource;
     }
    }
+   if(navOnlyAfterConflict)return stop(hourlyNavRetry==='BUDGET_SKIPPED'?'DEFERRED':'DEPENDENCY_HELD');
   }
   // NAV waits are eligible only after verified normal evidence collection and
   // the joint policy explicitly says to await the approved NAV observation date.

@@ -155,7 +155,12 @@ function _planKmbMar734_(target,existing,sourceRows,first,closed,today){
   const d=r[0].replace(/\//g,'-');if(!day(d)||d<first||d>target||[0,6].includes(new Date(d+'T00:00:00Z').getUTCDay())||source.has(d))fail('SOURCE_DATE');
   source.set(d,rate(r[1]));
  }
- if([...known.keys(),...source.keys()].some(isClosed))return result('CALENDAR_CONFLICT');
+ const conflicts=[...new Set([...known.keys(),...source.keys()].filter(isClosed))].sort();
+ if(conflicts.length){
+  const date=conflicts[0];
+  return result('CALENDAR_CONFLICT',{conflict:{date,count:conflicts.length,
+   side:known.has(date)?source.has(date)?'BOTH':'EXISTING':'PROVIDER',targetClosed:isClosed(target)}});
+ }
  for(const [d,n] of known)if(source.has(d)&&source.get(d)!==n)return result('EXISTING_RATE_CONFLICT');
  if(isClosed(target))return result('FX_CLOSED_NO_ROW');
  if(!source.has(target))return result('FX_SOURCE_ROW_UNVERIFIED');
@@ -302,7 +307,15 @@ function _ownerCollectKmbDatedMar734_(target,existing,closed,retainRaw){
   if(period||hashBytes(b)!==meta.rawSha)throw Error('KMB_DATED_PERIOD');
   period=pack(b);
  });
- if(!period)return collected;
+ // Emit only bounded calendar metadata, never provider rows, rates or IDs.
+ function report(plan){
+  if(plan.status==='CALENDAR_CONFLICT'&&plan.write===false&&plan.conflict){
+   const {date,count,side,targetClosed}=plan.conflict;
+   try{console.info(JSON.stringify({kind:'KMB_MAR_CALENDAR_CONFLICT',target,date,count,side,targetClosed}));}catch(_){}
+  }
+  return plan;
+ }
+ if(!period)return report(collected);
  const htmlUrl='https://www.kmbco.com/kor/rate/financial_rate.do';
  let html=null;
  if(collected.status==='FX_SOURCE_ROW_UNVERIFIED'){
@@ -310,7 +323,7 @@ function _ownerCollectKmbDatedMar734_(target,existing,closed,retainRaw){
   if(res.getResponseCode()!==200)throw Error('KMB_DATED_TRANSPORT');
   html=pack(res.getContent());
  }else if(!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(collected.status)){
-  return collected;
+  return report(collected);
  }
  const body={schema:'KMB_DATED_MAR_2026_V1',target,htmlUrl,html,periodXls:period};
  const raw=Utilities.newBlob(JSON.stringify(body)).getBytes(),rawSha=hashBytes(raw);
@@ -321,7 +334,7 @@ function _ownerCollectKmbDatedMar734_(target,existing,closed,retainRaw){
  const plan=_planKmbMarCatchup734_(target,existing,rows,collected.first,closed,today);
  // Replayed dated HTML may only fill the exact requested final date;
  // the original dated workbook must still prove every prior gap/overlap.
- if(!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(plan.status))return plan;
+ if(!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(plan.status))return report(plan);
  const meta={target,first:collected.first,rawSha,responseBytes:raw.length,observedAt:new Date().toISOString(),
   sourceMode:'KMB_DATED_HTML_MAR_2026'};
  if(typeof retainRaw==='function')retainRaw(raw,meta);

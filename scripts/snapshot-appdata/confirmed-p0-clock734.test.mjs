@@ -441,3 +441,78 @@ test('normal close with exact early retained receipt can wait, uncertain inbox a
   assert.equal(marker,flavor==='retained'?'CLOSE':undefined);
  }
 });
+
+function conflict734(mode='conflict',elapsed=65139){
+ const f=heldHourly734(),c=f.c,day='2026-12-28',start=Date.parse('2026-12-29T10:59:08+09:00');
+ let clock=start;
+ const calls=[];
+ c.Date=class extends Date{static now(){return clock;}};
+ c._confirmedInstalledEntry_=()=>({handleTrigger(n,e,b){
+  calls.push('entry');
+  if(mode==='backup')b.backupHoldReason=()=>calls.includes('fx')?'BACKUP_IN_PROGRESS':null;
+  return {outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:'JOINT_RECOVERY'};
+ }});
+ c._ownerExecuteJointScheduledCashGas734_=()=>{
+  calls.push('joint');clock+=elapsed-21404;
+  return {outcome:'JOINT_CASH_EVIDENCE_HELD',date:day,fxCloseoutSkipped:true,missing:[
+   {kind:'closingPrices',reason:'SOURCE_OR_PLAN_REPLAY_REQUIRED'},{kind:'F00001',reason:'SOURCE_OR_PLAN_REPLAY_REQUIRED'},
+   ...(mode==='noNav'?[]:[{kind:'F00002',reason:'SOURCE_RECEIPT_MISSING'}]),{kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'}]};
+ };
+ c._ownerCollectJointMorningKmbGas734_=(name,event,target)=>{
+  calls.push('fx');clock+=21404;
+  if(mode==='busy')throw Error('OWNER_STAGE_BUSY');
+  return {outcome:mode==='pending'?'KMB_WAIT_PENDING_SOURCE':mode==='verified'?'KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED':
+   mode==='unknown'?'FX_HELD_OR_UNCERTAIN':'CALENDAR_CONFLICT',
+   targetDate:mode==='wrongDay'?'2026-12-24':target,linked:mode==='linked',...(mode==='extra'?{rawRef:{}}:{})};
+ };
+ c._ownerRunScheduledMarketSourceGas734_=(name,event,manual,b,target)=>{
+  calls.push('nav:'+target);
+  if(mode==='noJob')return {outcome:'NO_REVIEWED_SOURCE_JOB',jobs:[]};
+  if(mode==='navError')throw Error('LOCK');
+  return {outcome:'SOURCE_COLLECTION_CHECKED',jobs:[{outcome:'SOURCE_ONLY',jobSha:'nav'}],
+   replays:[{jobSha:'nav',outcome:'VERIFIED_RAW_REPLAY_ONLY',reused:false}]};
+ };
+ return {calls,run:f.run,c};
+}
+test('734 calendar conflict yields once to approved exact hourly NAV and keeps publication held',()=>{
+ for(const mode of ['conflict','noJob','navError']){
+  const f=conflict734(mode),s=f.run();
+  assert.deepEqual(f.calls,['entry','joint','fx','nav:2026-12-28']);
+  assert.equal(s.jointMorningKmb,'CALENDAR_CONFLICT');
+  assert.equal(s.hourlyNavRetry,mode==='conflict'?'SOURCE_COLLECTION_CHECKED':mode==='noJob'?'NO_REVIEWED_SOURCE_JOB':'SOURCE_COLLECTION_UNVERIFIED');
+ }
+});
+test('734 calendar conflict does not bypass pending, uncertain, successful FX, date, lock or budget gates',()=>{
+ for(const mode of ['busy','pending','verified','unknown','wrongDay','linked','extra','noNav','backup','time']){
+  const f=conflict734(mode,mode==='time'?190001:65139);f.run();
+  assert.deepEqual(f.calls,['entry','joint','fx'],mode);
+ }
+});
+test('734 calendar conflict preserves real hourly supplier opt-in, exact day and provider calendar',()=>{
+ const f=conflict734(),h='runPendingTradeSnapshotRebuild',today='2026-12-29',target='2026-12-28';
+ const job={kind:'NAV',code:'F00002',handler:'runPortfolioMorningKrxBackfill0845',runDate:today,runDayStatus:'OPEN',
+  navRetryOnHourly:true,navObservationThrough:today,providerOpenDates:[today],from:target,to:target};
+ const jobs=[job,{...job,navRetryOnHourly:false},{...job,providerOpenDates:[]},{...job,kind:'CLOSE'},
+  {...job,from:today,to:today,sameDayObservation:false}];
+ assert.equal(f.c._scheduledMarketJobs734_({jobs},h,today).length,0);
+ const selected=f.c._scheduledMarketJobs734_({jobs,rollingApproval:{}},h,today);
+ assert.equal(selected.length,1);assert.equal(selected[0],job);
+ for(let i=0;i<3;i++)f.run();
+ assert.equal(f.calls.filter(s=>s==='nav:'+target).length,3);
+ assert.equal(f.calls.filter(s=>s==='joint').length,3);
+});
+test('734 calendar conflict reports earliest date and side without quoting provider or stored values',()=>{
+ const c=setup(),events=[];
+ vm.runInContext(readFileSync(new URL('./confirmed-owner-kmb-collector.gs.txt',import.meta.url),'utf8'),c);
+ c.Utilities={formatDate:()=> '2026-12-29'};c.console={info:s=>events.push(JSON.parse(s))};
+ const target='2026-12-28',first='2026-12-21',closed=['2026-12-25'],header=['일자','매매기준율'];
+ for(const side of ['EXISTING','PROVIDER','BOTH']){
+  const old=side==='PROVIDER'?[]:[['2026-12-25','USD',1234.56,'synthetic','MAR']];
+  const rows=side==='EXISTING'?[header]:[header,['2026/12/25',1234.56]];
+  const plan=c._planKmbMarCatchup734_(target,old,rows,first,closed,'2026-12-29');
+  assert.equal(plan.write,false);assert.equal(plan.status,'CALENDAR_CONFLICT');
+  c._ownerCollectKmbMar734_=()=>plan;
+  assert.equal(c._ownerCollectKmbDatedMar734_(target,old,closed,()=>assert.fail()).status,'CALENDAR_CONFLICT');
+  assert.deepEqual(events.pop(),{kind:'KMB_MAR_CALENDAR_CONFLICT',target,date:closed[0],count:1,side,targetClosed:false});
+ }
+});
