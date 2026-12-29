@@ -54,3 +54,44 @@ fixture-bound. It is not an installable adapter: real provider/receipt replay
 projection, exact approved policy and trigger route migration, atomic write
 admission and durable-mode EOD/legacy exclusion equivalence must still be
 proved. No operating or financial-write entrypoint is added.
+
+## 3rd-stage exact-source early evaluation preview
+
+`confirmed-c-process734-early-preview.gs.txt` explicitly distinguishes an
+unpublished next input from a current committed evaluation. It projects the
+existing reviewed rolling domestic reader and existing retained FX reader;
+both retain their original approval, RAW, date, replay and pointer checks.
+The candidate is excluded from the installation allowlist and cannot publish.
+
+* Source-only KRX/NAV extracts must match the reviewed date, provider, plan,
+  raw, replay and row digests. Append exact rows only; an existing row conflict,
+  unresolved replay or partial domestic population holds. Prior US source
+  requires separate exact reviewed date/evidence and each actually held US
+  code must have an exact official row for that market date, not an older
+  carry. FX must have the original exact retained receipt, policy, raw proof,
+  and preserve all historical rows. Origin transition stays on its original
+  separate review path.
+* Only the existing FX reader's explicit missing-closeout ledger/fund/reference
+  statuses are irrelevant to a **preview**. FX failure or changed closeout
+  baseline holds. Ledger/fund/reference bytes stay those of the independently
+  captured immutable master, not proof of daily completeness. A later snapshot
+  or newer source baseline requires historical review, not a one-date shortcut.
+* Build a new candidate manifest through the original
+  _prepareConfirmedSourcePublication_ and existing calculator. The output is
+  SOURCE_CONFIRMED_UNPUBLISHED_PREVIEW, with a separate shadow key, candidate
+  generation and rows digest; it is never a saved job/receipt, final snapshot,
+  financial publication or EOD seal. If no source bytes change, the next
+  action is current exact readback or calculation, not a false complete.
+* Recheck the existing policy, provider receipt/replay refs and FX pin before
+  and after calculation; no extra provider collection. Existing authority
+  and head/pending checks still apply. No operational source reader or policy
+  verification is edited.
+
+Tests include the real KMB dated envelope, BIFF8 workbook decoder, approved
+rolling KMB policy and original RAW pin through the actual retained FX reader;
+no nightly archive is needed for the read-only preview. The combined domestic
+extract inputs in these tests are synthetic verified-reader projections; the
+existing domestic reader's original integration tests still run unchanged.
+Actual live provider/US proof adapters, durable-policy equivalent midnight
+proof, atomic publication permission, trigger migration and measured runtime
+remain unverified. The early preview is not an expedited publication permit.

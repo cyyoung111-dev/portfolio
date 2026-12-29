@@ -149,7 +149,7 @@ function _makeConfirmedC734ShadowBridge_(cfg,env,port,adapter){
    rowsSha:digest(rows),archiveSha:archive.archiveSha,proofSha:proof.proofSha,coveredThrough:proof.coveredThrough}));
  }
  const io={now:env.now,hash:env.hash,readPolicy,readPolicyPin:adapter.readPolicyPin,inspect,
-  readBundle:()=>checkCaptured(a=>clone(a.bundle)),
+  readBundle:()=>checkCaptured(a=>clone(a.bundle)),readSnapshotDates:()=>checkCaptured(a=>[...new Set(a.snapshot.rows.map(r=>r[0]))].sort()),
   readEvidence:(date,source)=>{if(date!==adapter.date||!same(source,capture().source))fail('SOURCE');return adapter.readVerifiedEvidence(date,source,clone(capture().bundle));},
   calculate:_makeConfirmedFinancialCalculator_(),readEvaluation,readCloseout};
  return Object.freeze({io});
