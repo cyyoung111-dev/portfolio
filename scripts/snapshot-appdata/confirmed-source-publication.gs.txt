@@ -145,8 +145,15 @@ function _publishConfirmedReviewedInputs_(authority,io){
   // Validate actual source shape and every explicitly confirmed target, using
   // the pinned calculator. This is not a claim that all historic dates match.
   const calculate=_makeConfirmedFinancialCalculator_();
-  for(const date of first.targetDates)calculate({kind:'DAILY_CLOSE',date,
-    calculationVersion:prepared.bundle.calculationVersion,manifest,inputs:first.data});
+  for(const date of first.targetDates){
+   const args={kind:'DAILY_CLOSE',date,calculationVersion:prepared.bundle.calculationVersion,manifest,inputs:first.data};
+   const result=calculate(args);
+   // Internal opt-in for the isolated source-version rehearsal. The
+   // original validation still runs; this can add an exact row check and
+   // hand its verified output to the existing idempotent coordinator.
+   if(io.c734IsolatedVersionedEvaluation===true&&typeof io.onValidatedCalculation==='function')
+    io.onValidatedCalculation({args,result,source:prepared.source});
+  }
   const second=io.readVerifiedPublication();
   if(!same(first,second))fail('EVIDENCE_CHANGED');
   if(typeof io.verifyPublicationWriteAuthority==='function')io.verifyPublicationWriteAuthority();

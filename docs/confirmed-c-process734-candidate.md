@@ -359,3 +359,68 @@ the pinned reducer and complete legacy calculation bodies remain exact.
 Only newly tagged US rows not yet known on that KST date are excluded;
 unaltered original index is reused when no such row exists. Existing
 calculator parity tests were rerun after this correction.
+
+## 10th-stage existing Writer/versioned evaluation and exact recoveries
+
+`confirmed-c-process734-finalization.gs.txt` is an explicitly isolated
+rehearsal using the original input authority, original reviewed source
+publisher, original joint outcome state machine, original snapshot writer
+and original calculation coordinator. The candidate preview grants **no
+authority**. A separate synthetic immutable approval models an explicitly
+reviewed VERSIONED_EVALUATION_NOT_EOD scope, exact original source/head,
+candidate source, exact preview/data/evidence and ordered batch and
+canonical stored-row digests, receipt and expiry. The trusted owner seam
+must supply its independently verified linked publication record; a
+matching current manifest alone cannot infer a financial receipt.
+No production approval or policy is issued.
+
+Actual source publisher still runs the real pinned calculator and its
+existing two reviewed-publication reads. A narrow isolated opt-in
+validated-calculation callback permits an additional exact ordered and
+canonical row check / invocation-local result reuse only after the
+source publisher returns verified readback. Existing coordinator
+captures the current source and expected checkpoint, verifies actual
+receipt and writes once. Reuse when the exact manifest/date/version
+matches, otherwise recompute; never reuse across ticks. Source commit
+can finish before evaluation; the original joint journal persists its
+stage and next tick resumes only the unfinished valuation after current
+approval. Completed prior receipts become historical on a newer source
+rather than falsely satisfying current evaluation.
+
+Key root-cause fix in the supplemental isolated recovery adapter over the original input authority's locked verified reads:
+if a source or snapshot write has a lost acknowledgement after the head
+was committed, independently hash/read the precise already-linked
+input/snapshot and pending marker under the same authority lock.
+Only an exact, separately approved recovery clears the committed marker
+without a new object or a second head publication. If create succeeded
+but the head was not yet committed, verify the original immutable
+object by exact pending name/hash, old head/source, candidate source,
+for snapshots exact one-date journal and unchanged other-date rows;
+then authorized recovery reconnects that precise object once and reads
+back. Missing/ambiguous object, expired approval, changed head/source,
+or mismatched receipt remains held, not guessed or recreated. Real
+exclusive owner fence/linked approval must be provided before live use.
+No original journal reset, no second Writer, no external operation.
+
+The rehearsal uses actual existing source and snapshot persistence on
+synthetic immutable storage, shows two intended head updates (source
+then snapshot), exact preserved old date rows and current receipt,
+one publisher verification calculation reused by the coordinator in
+the same invocation (no additional coordinator calculation); next
+invocation without cache computes only once. Simulated lost source and
+snapshot head/create acknowledgements converge with no duplicate
+original creation, actual independent portable financial backup restore
+matches. The input and snapshot generation, source digest, receipt
+and original verified rows remain distinct from the EOD archive.
+The EOD independent closeout/continuity and final approval are **not**
+inferred from successful versioned save. Existing EOD and live
+financial writer policy remain unchanged; actual C owner activation,
+source-only approval, linked publication and schedule/lease transition,
+the existing independent boundary/readback and live operational
+verification are still necessary and no installation is authorized.
+
+Independent archive-compatibility tests rejected a direct edit of the
+checksum-pinned original input authority. The direct edit was removed
+byte-for-byte and the recovery is instead an excluded C adapter over
+its original locked reads. Legacy archive fingerprints remain exact;
+no change to the original authority module or historical readback gate.
