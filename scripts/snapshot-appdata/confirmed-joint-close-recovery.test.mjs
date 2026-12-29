@@ -722,15 +722,24 @@ test('real scheduled entry rechecks active review, exact predecessor and link be
   v._makeConfirmedFinancialCalculator_=()=>()=>{};
   v._ownerIssueReviewedPublication1680_=(_e,_a,_expected,r)=>{links++;linkedRef=r;return {outcome:'LINKED',linked:true};};
   v._publishConfirmedReviewedInputs_=()=>{publishes++;active=next;revision++;return {outcome:'PERSISTED',source:next};};
-  const run=()=>v._ownerExecuteJointScheduledCashGas734_('runPendingTradeSnapshotRebuild',{triggerUid:'natural'},undefined,{mayStart:()=>true});
+  const run=()=>v._ownerExecuteJointScheduledCashGas734_('runPendingTradeSnapshotRebuild',{triggerUid:'natural'},undefined,{mayStart:ms=>ms!==195000||opts.inline!==false});
   return {run,stats:()=>({publishes,links,stages,calcs,journal:JSON.parse(props.get(key))})};
  };
- const linked=fixture('LINKED');assert.equal(linked.run().outcome,'PERSISTED_EVALUATION_REQUIRED');
+ const linked=fixture('LINKED',{inline:false});assert.equal(linked.run().outcome,'PERSISTED_EVALUATION_REQUIRED');
  assert.equal(linked.stats().links,0);assert.equal(linked.stats().publishes,1);assert.equal(linked.stats().stages,0);
  assert.equal(linked.run().outcome,'VERIFIED_READBACK');assert.equal(linked.run().outcome,'ALREADY_VERIFIED');assert.equal(linked.stats().publishes,1);
- const restaged=fixture('RESTAGED');assert.equal(restaged.run().outcome,'PERSISTED_EVALUATION_REQUIRED');
+ const restaged=fixture('RESTAGED',{inline:false});assert.equal(restaged.run().outcome,'PERSISTED_EVALUATION_REQUIRED');
  assert.equal(restaged.stats().links,1);assert.equal(restaged.stats().publishes,1);assert.equal(restaged.stats().stages,1);
  assert.equal(restaged.run().outcome,'VERIFIED_READBACK');assert.equal(restaged.stats().publishes,1);
+ // With a sufficient common budget the actual authenticated owner entry
+ // can finish evaluation and readback in the first recovered wake; all
+ // same journal/link/admission safeguards remain in effect.
+ for(const mode of ['LINKED','RESTAGED']){
+  const x=fixture(mode,{inline:true});assert.equal(x.run().outcome,'VERIFIED_READBACK');
+  assert.equal(x.stats().publishes,1);assert.equal(x.stats().calcs,1);assert.equal(x.stats().journal.state,'VERIFIED_READBACK');
+  assert.equal(x.stats().links,mode==='LINKED'?0:1);assert.equal(x.stats().stages,mode==='LINKED'?0:1);
+  assert.equal(x.run().outcome,'ALREADY_VERIFIED');assert.equal(x.stats().publishes,1);assert.equal(x.stats().calcs,1);
+ }
  for(const opts of [{drift:true},{expired:true},{noOptIn:true},{noPolicy:true},{changed:true}]){
   const x=fixture('RESTAGED',opts);assert.equal(x.run().outcome,'WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION');
   assert.equal(x.stats().publishes,0);assert.equal(x.stats().links,0);assert.equal(x.stats().stages,0);
