@@ -318,3 +318,126 @@ test('hourly negative NAV receipt preflight rechecks real pointers; positive/cha
  props.delete(root+'joint_market734_'+d);st.pending=true;assert.equal(run(),null);st.pending=false;
  time=selected.policy.body.expiresAt;assert.equal(run(),null,'expiry is not a renewed admission');
 });
+
+test('reviewed early close source-only plan: exact release window, one attempt, normal receipt reuse and no unapproved route',()=>{
+ const c=setup(),cfg={epoch:'e',projectId:'p',cloudAppId:'a',packageSha:hash('pkg')},d='2026-12-28';
+ const at=x=>Date.parse(d+'T'+x+':00+09:00'),base={date:d,status:'OPEN',calendarEvidenceSha:hash('calendar'),
+  session:{date:d,market:'KRX',status:'OPEN',verified:true,evidenceSha:hash('session')},
+  nhUnadjustedReviewed:true,nhContractSha:hash('NH exact'),navStatus:'UNVERIFIED'};
+ const option={verified:true,earliestAt:at('16:00'),latestAt:at('18:30'),releaseEvidenceSha:hash('reviewed release original')};
+ const mk=r=>c._prepareRollingDomesticPlan734_(cfg,{from:d,to:d},[r],hash);
+ assert.throws(()=>mk({...base,earlyCloseObservation:{...option,earliestAt:at('15:30')}}),/EARLY_CLOSE_SCOPE/);
+ assert.throws(()=>mk({...base,earlyCloseObservation:{...option,latestAt:at('19:00')}}),/EARLY_CLOSE_SCOPE/);
+ assert.throws(()=>mk({...base,earlyCloseObservation:{...option,verified:false}}),/EARLY_CLOSE_SCOPE/);
+ assert.throws(()=>mk({...base,status:'CLOSED',earlyCloseObservation:option}),/EARLY_CLOSE_SCOPE/);
+ const candidate=mk({...base,earlyCloseObservation:option});
+ assert.notEqual(candidate.candidateSha,mk(base).candidateSha);
+ let plan={...candidate.plan,ownerReviewed:true,rollingApproval:true,receiptSha:hash('plan')},clock=at('15:59'),receipt=null,claims=0,calls=0,saves=0,allow=true,response='SOURCE_ONLY';
+ c._independentDomesticCloseCodes734_=()=>['005930'];
+ const io={hash,now:()=>clock,readPlan:()=>plan,readPrior:()=>bundle,readReceipt:()=>receipt,
+  claimEarlyCloseAttempt(){claims++;return allow;},collectClose(r,j){calls++;assert.equal(r.date,d);assert.equal(j.handler,'runDailyPortfolioClose1900');return {outcome:response,confirmed:false,sourceEvidenceVerified:false};},
+  collectNav(){assert.fail('NAV not part of this lane');},saveReceipt(key,v){saves++;receipt={...v,receiptSha:hash('r'+saves)};return receipt.receiptSha;}};
+ const run=()=>c._runIndependentScheduledSource734_({today:d,handler:'runPendingTradeSnapshotRebuild',earlyCloseOnly:true},io);
+ assert.equal(run().outcome,'NO_REVIEWED_SOURCE_JOB');assert.equal(calls,0);
+ clock=at('16:59');plan={...mk(base).plan,ownerReviewed:true,rollingApproval:true,receiptSha:hash('plan')};
+ assert.equal(run().outcome,'NO_REVIEWED_SOURCE_JOB');assert.equal(calls,0);
+ plan={...candidate.plan,ownerReviewed:true,rollingApproval:true,receiptSha:hash('plan')};
+ assert.equal(run().jobs[0].outcome,'SOURCE_ONLY');assert.equal(receipt.observationRoute,'runPendingTradeSnapshotRebuild');assert.equal(receipt.earlyCloseEvidenceSha,option.releaseEvidenceSha);
+ assert.deepEqual([claims,calls,saves],[1,1,1]);
+ assert.equal(run().jobs[0].outcome,'SOURCE_ALREADY_COLLECTED');assert.deepEqual([claims,calls,saves],[1,1,1]);
+ clock=at('19:30');assert.equal(run().outcome,'NO_REVIEWED_SOURCE_JOB');assert.equal(c._runIndependentScheduledSource734_({today:d,handler:'runDailyPortfolioClose1900'},io).jobs[0].outcome,'SOURCE_ALREADY_COLLECTED');assert.equal(calls,1);
+ clock=at('17:59');receipt=null;allow=false;assert.equal(run().jobs[0].outcome,'EARLY_CLOSE_WAIT_REGULAR');assert.equal(calls,1);
+ allow=true;response='PROVIDER_UNAVAILABLE';assert.equal(run().jobs[0].outcome,response);assert.equal(calls,2);
+ assert.equal(run().jobs[0].outcome,'EARLY_CLOSE_WAIT_REGULAR');assert.equal(calls,2);
+ assert.throws(()=>c._runIndependentScheduledSource734_({today:d,handler:'runDailyPortfolioClose1900',earlyCloseOnly:true},io),/EARLY_CLOSE_SCOPE/);
+});
+
+test('fresh exact NAV receipt rechecks joint once while unverified/unchanged/short budget cannot',()=>{
+ for(const flavor of ['fresh','missing-replay','unchanged','short','persisted']){
+  const c=setup(),events=[];let t=now,joints=0,entry=0,source=0;
+  c.Date=class extends Date{static now(){return t;}};
+  c.console={info:x=>events.push(JSON.parse(x)),log:x=>events.push(JSON.parse(x))};
+  c._confirmedInstalledEntry_=()=>({handleTrigger(){entry++;return {outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:'JOINT_RECOVERY'};}});
+  c._ownerExecuteJointScheduledCashGas734_=()=>{joints++;t+=flavor==='short'?145000:3000;return joints===1?
+   {outcome:'JOINT_CASH_EVIDENCE_HELD',date:'2026-12-24',missing:[{kind:'F00002',reason:'PROVIDER_UNAVAILABLE'}]}:
+   flavor==='persisted'?{outcome:'PERSISTED_EVALUATION_REQUIRED'}:{outcome:'VERIFIED_READBACK',publicationSha:hash('pub'),dates:['2026-12-24']};};
+  c._ownerRunScheduledMarketSourceGas734_=(handler)=>{if(typeof handler!=='string')return null;source++;return {outcome:'SOURCE_COLLECTION_CHECKED',
+   jobs:[{jobSha:'j',outcome:flavor==='unchanged'?'SOURCE_ALREADY_COLLECTED':'SOURCE_ONLY'}],
+   replays:flavor==='missing-replay'?[]:[{jobSha:'j',outcome:'VERIFIED_RAW_REPLAY_ONLY',reused:flavor==='unchanged'}]};};
+  const r=c._confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',{});
+  assert.equal(entry,1);assert.equal(source,1);assert.equal(joints,['fresh','persisted'].includes(flavor)?2:1,flavor);
+  assert.equal(r.outcome,flavor==='fresh'?'VERIFIED_READBACK':'SCHEDULED_DEPENDENCY_HELD');
+  const summary=events.find(x=>x.kind==='CONFIRMED_SCHEDULED_PHASE_SUMMARY');
+  assert.equal(summary.jointAfterSource,['fresh','persisted'].includes(flavor)?'NAV_RECEIPT_RECHECK':flavor==='short'?'DEFERRED_TIME_BUDGET':undefined);
+ }
+});
+
+test('new verified joint source commit may evaluate and verify in same natural clock only with independent budget',()=>{
+ const c=setup(),d='2026-12-24',from={sourceGeneration:13,manifestSha:hash('from')},to={sourceGeneration:14,manifestSha:hash('to')},
+ intent={date:d,expectedSource:from,nextSource:to,reviewSha:hash('review'),evidenceSha:hash('evidence'),controlSha:hash('control'),policySha:hash('policy'),impacts:[{date:d,rowsSha:hash('row')}]};
+ for(const budgetEnough of [false,true]){
+  let journal=null,live=from,publishes=0,evals=0,done=false;
+  const receipt={verified:true,source:to,reviewSha:intent.reviewSha,publicationSha:hash('pub'),dates:[d]};
+  const io={budget:{scheduled:true,allowInlineJointEvaluation:true,mayStart:ms=>ms!==195000||budgetEnough},
+   readJournal:()=>journal,writeJournal:x=>{journal=x;},inspect:()=>({pending:false,singleWriter:true,source:live,controlSha:intent.controlSha}),
+   inspectCommit:()=>receipt,verifyAdmission:()=>true,canEvaluate:()=>true,
+   publish(){publishes++;live=to;},readImpact:()=>({verified:true,source:to,publicationSha:receipt.publicationSha,checks:[{date:d,state:done?'VERIFIED':'PENDING',...(done?{rowsSha:intent.impacts[0].rowsSha}:{})}]}),
+   evaluate(){evals++;done=true;},now:()=>now};
+  const r=c._runJointScheduledOutcome734_(d,intent,io);
+  assert.equal(r.outcome,budgetEnough?'VERIFIED_READBACK':'PERSISTED_EVALUATION_REQUIRED');
+  assert.equal(publishes,1);assert.equal(evals,budgetEnough?1:0);
+  assert.equal(journal.state,budgetEnough?'VERIFIED_READBACK':'PERSISTED');
+  assert.equal(c._runJointScheduledOutcome734_(d,null,io).outcome,budgetEnough?'ALREADY_VERIFIED':'VERIFIED_READBACK');
+  assert.equal(publishes,1);assert.equal(evals,1);
+ }
+});
+
+test('hourly early close runs only on safe clock; verified replay enables normal private display, no direct publication',()=>{
+ for(const flavor of ['ready','uncertain','before','after','budget']){
+  const c=setup(),logs=[],calls=[];let n=0,t=Date.parse('2026-12-28T'+(flavor==='before'?'15:59':flavor==='after'?'19:01':'16:59')+':00+09:00');
+  c.Date=class extends Date{static now(){return t;}};
+  c.console={info:x=>logs.push(JSON.parse(x)),log:x=>logs.push(JSON.parse(x))};
+  c._confirmedInstalledEntry_=()=>({handleTrigger(){n++;return n===1?{outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:'JOINT_RECOVERY'}:{outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET'};}});
+  c._ownerExecuteJointScheduledCashGas734_=()=>{if(flavor==='budget')t+=140000;return {outcome:flavor==='uncertain'?'WRITE_UNCERTAIN_READ_ONLY_RECONCILIATION':'JOINT_CASH_AWAITING_APPROVED_NAV_DATE'};};
+  c._ownerRunScheduledMarketSourceGas734_=mode=>{calls.push(mode.mode);return mode.mode==='REVIEWED_EARLY_CLOSE_ONLY'?{outcome:'SOURCE_COLLECTION_CHECKED',jobs:[{jobSha:'j',outcome:'SOURCE_ONLY'}],replays:[{jobSha:'j',outcome:'VERIFIED_RAW_REPLAY_ONLY'}]}:null;};
+  c._ownerRefreshExistingAppDisplay734_=()=>({outcome:'DISPLAY_COPY_VERIFIED',date:'2026-12-28'});
+  c._confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',{});
+  assert.equal(calls.filter(x=>x==='REVIEWED_EARLY_CLOSE_ONLY').length,flavor==='ready'?1:0,flavor);
+  if(flavor==='ready')assert.equal(logs.find(x=>x.kind==='CONFIRMED_SCHEDULED_PHASE_SUMMARY').earlyClose,'SOURCE_COLLECTION_CHECKED');
+  if(flavor==='uncertain')assert.equal(logs.some(x=>x.kind==='CONFIRMED_DISPLAY_COPY'),false);
+ }
+});
+
+test('exact new FX receipt immediately rechecks same date only when NAV is not also missing',()=>{
+ for(const flavor of ['fx-only','mixed','wrong-date','unverified']){
+  const c=setup(),events=[];let j=0,fx=0,nav=0;
+  c.Date=class extends Date{static now(){return now;}};
+  c.console={info:x=>events.push(JSON.parse(x)),log:x=>events.push(JSON.parse(x))};
+  c._confirmedInstalledEntry_=()=>({handleTrigger(){return {outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency:'JOINT_RECOVERY'};}});
+  c._ownerExecuteJointScheduledCashGas734_=()=>++j===1?{outcome:'JOINT_CASH_EVIDENCE_HELD',date:'2026-12-24',
+   missing:[{kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'},...(flavor==='mixed'?[{kind:'F00002',reason:'NO_PUBLISHED_ROWS'}]:[])]}:{outcome:'VERIFIED_READBACK'};
+  c._ownerRunScheduledMarketSourceGas734_=h=>{if(typeof h==='string')nav++;return null;};
+  c._ownerCollectJointMorningKmbGas734_=()=>{fx++;return {outcome:flavor==='unverified'?'KMB_AWAITING_OFFICIAL_PUBLICATION':'KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED',targetDate:flavor==='wrong-date'?'2026-12-23':'2026-12-24'};};
+  c._confirmedInstalledTrigger_('runPendingTradeSnapshotRebuild',{});
+  assert.equal(j,flavor==='fx-only'?2:1);assert.equal(fx,1);assert.equal(nav,0);
+ }
+});
+
+test('normal close with exact early retained receipt can wait, uncertain inbox and mismatched replay never skip a required stage',()=>{
+ for(const flavor of ['retained','mismatch','uncertain']){
+  const c=setup(),clock=Date.parse('2026-12-28T19:39:00+09:00'),events=[];let calls=0,marker;
+  c.Date=class extends Date{static now(){return clock;}};
+  c.console={info:x=>events.push(JSON.parse(x)),log:x=>events.push(JSON.parse(x))};
+  c._confirmedInstalledEntry_=()=>({handleTrigger(h,e,budget){calls++;if(calls===1)return {outcome:'SCHEDULED_SOURCE_FIRST'};
+   marker=budget.reviewedTargetWait;return {outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET'};}});
+  c._ownerMaintainRollingDomesticPlanGas734_=()=>({outcome:'ROLLING_CURRENT_SELECTED'});
+  c._ownerControlRecordGasEnv1680_=()=>assert.fail('clock wrapper only');
+  c._ownerPublishRollingMarketGas734_=()=>({outcome:'JOINT_CASH_EXCLUSIVE'});
+  c._ownerRunScheduledMarketSourceGas734_=h=>typeof h==='string'?{outcome:'SOURCE_COLLECTION_CHECKED',
+   jobs:[{jobSha:'j',outcome:'SOURCE_ALREADY_COLLECTED',earlyCloseRetained:true}],replays:[{jobSha:flavor==='mismatch'?'other':'j',outcome:'VERIFIED_RAW_REPLAY_ONLY'}]}:
+   flavor==='uncertain'?{outcome:'SOURCE_COLLECTION_UNVERIFIED'}:{outcome:'NO_REVIEWED_SOURCE_JOB'};
+  c._confirmedInstalledTrigger_('runDailyPortfolioClose1900',{});
+  assert.equal(calls,flavor==='uncertain'?1:2);
+  assert.equal(marker,flavor==='retained'?'CLOSE':undefined);
+ }
+});

@@ -342,7 +342,8 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     // authenticated dependency returns a bounded nonwriting wait outcome.
     const regularWait=role==='CALCULATE_PENDING_KRX_DATE'&&
        ((handler==='runPortfolioCloseBackfill2210'&&budget?.reviewedTargetWait==='FX')||
-        (handler==='runPortfolioMorningKrxBackfill0845'&&budget?.reviewedTargetWait==='NAV'));
+        (handler==='runPortfolioMorningKrxBackfill0845'&&budget?.reviewedTargetWait==='NAV')||
+        (handler==='runDailyPortfolioClose1900'&&budget?.reviewedTargetWait==='CLOSE'&&budget.preferCloseSource===false));
     if(noTarget&&regularWait&&view.lastCommitInputMatchesCurrent===true&&budget?.preferDependency===null&&
        ['NO_LINKED_PUBLICATION','STALE_OR_PREVIOUSLY_APPLIED_PUBLICATION'].includes(publication?.outcome)&&
        typeof runtime.readMutationImpact==='function'&&typeof io.nextObservation==='function'&&

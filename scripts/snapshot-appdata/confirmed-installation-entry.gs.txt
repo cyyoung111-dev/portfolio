@@ -404,7 +404,7 @@ function _confirmedInstalledTrigger_(name,e){
  };
  // Time-driven GAS discards returned objects. Report bounded phase outcomes
  // once, without publishing raw bytes, identifiers or arbitrary error messages.
- let hourlyNavRetry=null,earlyNav=null;
+ let hourlyNavRetry=null,earlyNav=null,earlyClose=null,jointAfterSource=null;
  // Only after authenticated clock admission. Leave enough time for the
  // normal dependency. No Writer, provider fallback or alternate event.
  const inbox=()=>{
@@ -432,7 +432,20 @@ function _confirmedInstalledTrigger_(name,e){
   const safeJointWait=name==='runPendingTradeSnapshotRebuild'&&calculation==='DEPENDENCY_HELD'&&
    out?.jointPublication?.outcome==='JOINT_CASH_EVIDENCE_HELD'&&readOnlyMarket&&
    (!out.jointKmbSource||out.jointKmbSource.outcome==='KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED');
-  const closeOverlayDue=(name==='runDailyPortfolioClose1900'&&
+  // Existing hourly clock, only a verified nonwriting/returned path, and
+  // only the separately approved exact closing-price release window. No
+  // source collection on a failed/uncertain Writer or unreviewed early plan.
+  const local=new Date(started+32400000),hhmm=local.getUTCHours()*60+local.getUTCMinutes();
+  if(name==='runPendingTradeSnapshotRebuild'&&hhmm>=960&&hhmm<1110&&
+     (calculation==='RETURNED'||calculation==='AWAITING_REVIEWED_TARGET'||safeJointWait)&&
+     readOnlyMarket&&typeof _ownerRunScheduledMarketSourceGas734_==='function'&&mayStart(195000)){
+   try{earlyClose=phase('EARLY_CLOSE_SOURCE_ONLY',195000,()=>_ownerRunScheduledMarketSourceGas734_({mode:'REVIEWED_EARLY_CLOSE_ONLY',handler:name},e,undefined,budget));}
+   catch(_){earlyClose={outcome:'SOURCE_COLLECTION_UNVERIFIED'};}
+  }
+  const earlyCloseVerified=earlyClose?.outcome==='SOURCE_COLLECTION_CHECKED'&&earlyClose.jobs?.length===1&&
+   ['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(earlyClose.jobs[0].outcome)&&
+   earlyClose.replays?.length===1&&earlyClose.replays[0].jobSha===earlyClose.jobs[0].jobSha&&earlyClose.replays[0].outcome==='VERIFIED_RAW_REPLAY_ONLY';
+  const closeOverlayDue=earlyCloseVerified||(name==='runDailyPortfolioClose1900'&&
    market?.jobs?.some(j=>['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(j.outcome)))||
    (name==='runPendingTradeSnapshotRebuild'&&calculation==='AWAITING_REVIEWED_TARGET')||safeJointWait;
   if((calculation==='RETURNED'||closeOverlayDue)&&monitored&&mayStart(90000)&&typeof _ownerRefreshExistingAppDisplay734_==='function'){
@@ -455,9 +468,9 @@ function _confirmedInstalledTrigger_(name,e){
    const main=['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'].includes(name);
    const transition=out?.pilotPlanTransition?.outcome;
    const recovery=['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(name);
-   if(!main&&!recovery&&!out?.jointPublication&&!out?.marketSource&&!out?.dividendSource&&out?.outcome!=='SCHEDULED_NO_REVIEWED_EVALUATION_TARGET'&&!['TRANSITION_VERIFIED','TRANSITION_POINTER_RECOVERED'].includes(transition))return;
+   if(!main&&!recovery&&!earlyClose&&!out?.jointPublication&&!out?.marketSource&&!out?.dividendSource&&out?.outcome!=='SCHEDULED_NO_REVIEWED_EVALUATION_TARGET'&&!['TRANSITION_VERIFIED','TRANSITION_POINTER_RECOVERED'].includes(transition))return;
    const permitted=new Set(('SOURCE_COLLECTION_CHECKED SOURCE_COLLECTION_UNVERIFIED SOURCE_COLLECTION_PARTIAL_UNVERIFIED SOURCE_PLAN_NOT_CONFIGURED NO_REVIEWED_SOURCE_JOB SOURCE_REPLAY_AWAITING_MATCHED_RECEIPT '+
-    'NON_COLLECTION_DAY NAV_CALENDAR_UNVERIFIED SOURCE_ONLY PARTIAL_SOURCE_ONLY PROVIDER_UNAVAILABLE NO_PUBLISHED_ROWS SESSION_NOT_READY SOURCE_ALREADY_COLLECTED SOURCE_RETAINED_REPLAY_REQUIRED VERIFIED_RAW_REPLAY_ONLY RAW_REPLAY_UNVERIFIED '+
+    'NON_COLLECTION_DAY NAV_CALENDAR_UNVERIFIED SOURCE_ONLY PARTIAL_SOURCE_ONLY PROVIDER_UNAVAILABLE NO_PUBLISHED_ROWS SESSION_NOT_READY SOURCE_ALREADY_COLLECTED SOURCE_RETAINED_REPLAY_REQUIRED VERIFIED_RAW_REPLAY_ONLY RAW_REPLAY_UNVERIFIED EARLY_CLOSE_WAIT_REGULAR '+
     'PILOT_NOT_APPLICABLE PILOT_NO_POLICY PILOT_NOT_READY PILOT_PRIOR_BATCH_UNVERIFIED PILOT_ADMISSION_HELD PILOT_ALREADY_ATTEMPTED PILOT_BATCH_HELD PILOT_PERSISTED PILOT_VERIFIED_UNCHANGED PILOT_NO_VERIFIED_CHANGE PILOT_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_NOT_APPLICABLE ROLLING_NOT_READY ROLLING_ADMISSION_HELD ROLLING_ALREADY_ATTEMPTED ROLLING_BATCH_HELD ROLLING_BATCH_INCOMPLETE ROLLING_PERSISTED ROLLING_VERIFIED_UNCHANGED ROLLING_RECEIPT_MISMATCH ROLLING_CONSUMER_UNBOUND ROLLING_PUBLICATION_HELD_OR_UNCERTAIN '+
     'ROLLING_PLAN_NOT_CONFIGURED ROLLING_CURRENT_SELECTED ROLLING_SUCCESSOR_NOT_CONFIGURED ROLLING_SUCCESSOR_STAGED ROLLING_ACTIVATION_NOT_CONFIGURED ROLLING_AWAITING_PILOT_TRANSITION ROLLING_TRANSITION_HELD_OR_UNCERTAIN ROLLING_TRANSITION_UNCERTAIN SELECTED_READBACK '+
@@ -479,6 +492,8 @@ function _confirmedInstalledTrigger_(name,e){
      earlyNavReplays:(earlyNav.replays||[]).slice(0,2).map(status),
      earlyNavObservations:(earlyNav.observations||[]).slice(0,2).map(status)}:{}),
     ...(hourlyNavRetry?{hourlyNavRetry}:{}),
+    ...(jointAfterSource?{jointAfterSource}:{}),
+    ...(earlyClose?{earlyClose:status(earlyClose),earlyCloseJobs:(earlyClose.jobs||[]).slice(0,1).map(status),earlyCloseReplays:(earlyClose.replays||[]).slice(0,1).map(status)}:{}),
     ...(joint?.fxCloseoutSkipped===true?{jointFxCloseout:'SKIPPED_DOMESTIC_HELD'}:{}),
     ...(joint?.negativeReceiptPreflight===true?{jointNavReceiptPreflight:'NEGATIVE_ONLY_HELD'}:{}),
     marketCollection:market==null&&hourlyNavRetry?hourlyNavRetry:status(market),marketPublication:status(market?.rollingPublication??market?.pilotPublication),
@@ -557,7 +572,7 @@ function _confirmedInstalledTrigger_(name,e){
   try{return phase('JOINT_EVIDENCE',60000,()=>_ownerInspectJointScheduledCashGas734_(name,e));}
   catch(err){return {outcome:'JOINT_EVIDENCE_HELD',days:[],failureCode:/^JOINT_[A-Z0-9_]+$/.test(err?.message||'')?err.message:'EVIDENCE_UNVERIFIED'};}
  };
- const jointPublication=()=>{
+ const jointPublication=(afterSource=false)=>{
   if(!['runPortfolioMorningKrxBackfill0845','runPendingTradeSnapshotRebuild'].includes(name)||typeof _ownerExecuteJointScheduledCashGas734_!=='function')return null;
   let kmbMorning=null;
   try{
@@ -567,7 +582,7 @@ function _confirmedInstalledTrigger_(name,e){
    return {outcome:'JOINT_CASH_HELD_OR_UNCERTAIN',failureStage:'KMB_COLLECTION',failureCode:_confirmedScheduledJointFailure734_(err)};
   }
   try{
-   const result=phase('JOINT_PUBLICATION_OR_RECOVERY',120000,()=>_ownerExecuteJointScheduledCashGas734_(name,e,undefined,budget));
+   const result=phase(afterSource?'JOINT_AFTER_VERIFIED_SOURCE':'JOINT_PUBLICATION_OR_RECOVERY',120000,()=>_ownerExecuteJointScheduledCashGas734_(name,e,undefined,budget));
    return kmbMorning===null?result:{...result,kmbMorning};
   }catch(err){
    // Keep the already returned KMB outcome, not a new collection or assumed publication.
@@ -644,13 +659,24 @@ function _confirmedInstalledTrigger_(name,e){
   if(uncertain){audit('SOURCE_FIRST_HELD',out);return out;}
   if(market?.rollingPublication?.outcome==='JOINT_CASH_EXCLUSIVE'&&market.outcome==='SOURCE_COLLECTION_CHECKED'&&
      market.jobs?.length&&market.jobs.every(j=>['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(j.outcome))&&
-     market.replays?.length===market.jobs.length&&market.replays.every(j=>j.outcome==='VERIFIED_RAW_REPLAY_ONLY'))inbox();
+     market.replays?.length===market.jobs.length&&market.replays.every(j=>j.outcome==='VERIFIED_RAW_REPLAY_ONLY')){
+   inbox();
+   // The 19h fallback must not manufacture an evaluation merely because
+   // the clock fired. Only a previously retained early close with matching
+   // replay enables the exact-target wait path, which still checks every
+   // pending transaction/observation/linked impact in the entry.
+   if(market.jobs.length===1&&market.jobs[0].earlyCloseRetained===true&&market.jobs[0].outcome==='SOURCE_ALREADY_COLLECTED'&&
+      market.replays[0].jobSha===market.jobs[0].jobSha){
+    if(inboxUncertain()){audit('SOURCE_FIRST_HELD',out);return out;}
+    budget.reviewedTargetWait='CLOSE';
+   }
+  }
   budget.preferCloseSource=false;
   if(!mayStart(90000)){trace('EVALUATION_AFTER_SOURCE','DEFERRED');audit('DEFERRED',out);return out;}
   try{
    const follow=phase('EVALUATION_AFTER_SOURCE',90000,()=>_confirmedInstalledEntry_().handleTrigger(name,e,budget));
    const final={...follow,rollingPlanMaintenance:m,marketSource:market};
-   audit(follow?.outcome==='SCHEDULED_BUDGET_DEFERRED'?'DEFERRED':'RETURNED',final);return final;
+   audit(follow?.outcome==='SCHEDULED_BUDGET_DEFERRED'?'DEFERRED':follow?.outcome==='SCHEDULED_NO_REVIEWED_EVALUATION_TARGET'?'AWAITING_REVIEWED_TARGET':'RETURNED',final);return final;
   }catch(err){audit('FAILED',out);throw err;}
  }
  // These are only preflight signals from the authenticated registered clock.
@@ -661,6 +687,24 @@ function _confirmedInstalledTrigger_(name,e){
  if(result?.outcome==='SCHEDULED_DEPENDENCY_FIRST'&&priority&&result.dependency===priority){
   first={};
   const stop=(status='DEFERRED')=>{const out={...result,...first,outcome:status==='DEFERRED'?'SCHEDULED_BUDGET_DEFERRED':'SCHEDULED_DEPENDENCY_HELD',...(status==='DEFERRED'?{resumeReason:backupHold()||'TIME_BUDGET',automaticResumeRequired:true}:{})};audit(status,out);return out;};
+  // The first joint attempt was a verified NONWRITING evidence hold.
+  // A new exact, independently replayed receipt can close that dependency
+  // in this same registered clock if the remaining budget permits it.
+  // Never retry a started/persisted/uncertain publication and never run a
+  // generic second writer after this recheck. One recheck per invocation.
+  const afterVerifiedSource=lane=>{
+   if(priority!=='JOINT_RECOVERY'||first.jointPublication?.outcome!=='JOINT_CASH_EVIDENCE_HELD'||jointAfterSource!==null)return stop('DEPENDENCY_HELD');
+   if(!mayStart(195000)){jointAfterSource='DEFERRED_TIME_BUDGET';trace('JOINT_AFTER_VERIFIED_SOURCE','DEFERRED');return stop('DEPENDENCY_HELD');}
+   jointAfterSource=lane;
+   // The joint adapter independently rechecks registered clock, policy,
+   // journal, exact source, receipts and single Writer before any mutation.
+   first.jointPublication=jointPublication(true);
+   const outcome=first.jointPublication?.outcome;
+   if(outcome==='VERIFIED_READBACK'||outcome==='ARCHIVE_DAY_RECOVERED_READBACK'&&first.jointPublication.readbackVerified===true){
+    const out={...result,...first,outcome,calculationExecuted:true};audit('RETURNED',out);return out;
+   }
+   return stop(outcome==='SCHEDULED_BUDGET_DEFERRED'?'DEFERRED':'DEPENDENCY_HELD');
+  };
   const marketUncertain=market=>['SOURCE_COLLECTION_UNVERIFIED','SOURCE_COLLECTION_PARTIAL_UNVERIFIED',
    'SCHEDULED_BUDGET_DEFERRED','ROLLING_TRANSITION_UNCERTAIN'].includes(market?.outcome)||
    ['SCHEDULED_BUDGET_DEFERRED','ROLLING_PUBLICATION_HELD_OR_UNCERTAIN','ROLLING_BATCH_INCOMPLETE',
@@ -734,6 +778,8 @@ function _confirmedInstalledTrigger_(name,e){
     try{first.jointKmbSource=phase('JOINT_KMB_RECOVERY',75000,()=>_ownerCollectJointMorningKmbGas734_(name,e,jointHeld.date));}
     catch(err){first.jointKmbSource={outcome:'FX_HELD_OR_UNCERTAIN',failureCode:_confirmedScheduledJointFailure734_(err)};}
     if(first.jointKmbSource?.outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
+    if(!navEligible&&first.jointKmbSource?.outcome==='KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED'&&first.jointKmbSource.targetDate===jointHeld.date)
+     return afterVerifiedSource('FX_RECEIPT_RECHECK');
     if(first.jointKmbSource!==null)return stop('DEPENDENCY_HELD');
    }
    if(navEligible){
@@ -752,6 +798,16 @@ function _confirmedInstalledTrigger_(name,e){
      // Source-only recovery must not begin a second financial Writer. If old
      // policy admits no hourly job, preserve the earlier behavior.
      if(first.marketSource?.outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
+     // All recovered NAV jobs must have exact, matching replay proof.
+     // An unchanged receipt with an already verified replay is not a new
+     // dependency event, and never causes a redundant joint pass.
+     const recovered=first.marketSource;
+     if(recovered?.outcome==='SOURCE_COLLECTION_CHECKED'&&recovered.jobs?.length&&
+        recovered.jobs.every(j=>['SOURCE_ONLY','SOURCE_ALREADY_COLLECTED'].includes(j.outcome)&&
+         recovered.replays?.filter(r=>r.jobSha===j.jobSha&&r.outcome==='VERIFIED_RAW_REPLAY_ONLY').length===1)&&
+        recovered.replays.length===recovered.jobs.length&&
+        (recovered.jobs.some(j=>j.outcome==='SOURCE_ONLY')||recovered.replays.some(r=>r.reused!==true)))
+      return afterVerifiedSource('NAV_RECEIPT_RECHECK');
      if(first.marketSource?.outcome!=='NO_REVIEWED_SOURCE_JOB'&&first.marketSource!==null)return stop('DEPENDENCY_HELD');
      delete first.marketSource;
     }

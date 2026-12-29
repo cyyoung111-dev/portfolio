@@ -1163,10 +1163,10 @@ test('regular FX and NAV wait admission is exact and never converts a dependency
 });
 
 test('exact regular missing target is a wait only under authenticated dependency and complete current impact readbacks',()=>{
- const fx='runPortfolioCloseBackfill2210',nav='runPortfolioMorningKrxBackfill0845',cfg={epoch:'e',release:'a'.repeat(64),identity:'owner',triggers:{}};
+ const fx='runPortfolioCloseBackfill2210',nav='runPortfolioMorningKrxBackfill0845',close='runDailyPortfolioClose1900',cfg={epoch:'e',release:'a'.repeat(64),identity:'owner',triggers:{}};
  const source={sourceGeneration:13,manifestSha:'b'.repeat(64)},checkpoint=['e',1,'s',13,'m'];
  const view={rows:[],checkpoint,currentInput:source,lastCommitInputMatchesCurrent:true};
- const ctx=vm.createContext({_confirmedInputCanonical_:JSON.stringify,CONFIRMED_PORTFOLIO_HANDLER_ROLE_:{[fx]:'CALCULATE_PENDING_KRX_DATE',[nav]:'CALCULATE_PENDING_KRX_DATE'},
+ const ctx=vm.createContext({_confirmedInputCanonical_:JSON.stringify,CONFIRMED_PORTFOLIO_HANDLER_ROLE_:{[fx]:'CALCULATE_PENDING_KRX_DATE',[nav]:'CALCULATE_PENDING_KRX_DATE',[close]:'CALCULATE_PENDING_KRX_DATE'},
   _confirmExistingSnapshotTrigger_:(c,e,n)=>{if(e.triggerUid!=='registered')throw Error('UNREGISTERED_TRIGGER');return {triggerKind:'CLOCK'};}});
  vm.runInContext(readFileSync(new URL('./confirmed-operating-entry.gs.txt',import.meta.url),'utf8'),ctx);
  let publication='NO_LINKED_PUBLICATION',error='CONFIRMED_PORT_READINESS_NO_TARGET',pending=0,observation=null,linked=null,progress=0,drift=false,writes=0,open=true;
@@ -1181,8 +1181,8 @@ test('exact regular missing target is a wait only under authenticated dependency
   readMutationImpact:()=>({...exact(),pendingCount:pending,nextDate:pending?'2026-12-22':null}),
   readObservationProgress:()=>({...exact(),pendingCount:progress})};
  const entry=ctx._makeConfirmedOperatingEntry_(runtime,cfg,io);
- const run=(handler=fx,marker='FX',event={triggerUid:'registered'},prefer=null)=>entry.handleTrigger(handler,event,{preferDependency:prefer,reviewedTargetWait:marker,mayStart:()=>true});
- for(const [route,marker] of [[fx,'FX'],[nav,'NAV']]){
+ const run=(handler=fx,marker='FX',event={triggerUid:'registered'},prefer=null)=>entry.handleTrigger(handler,event,{preferDependency:prefer,preferCloseSource:false,reviewedTargetWait:marker,mayStart:()=>true});
+ for(const [route,marker] of [[fx,'FX'],[nav,'NAV'],[close,'CLOSE']]){
   assert.equal(run(route,marker).outcome,'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET');
   assert.equal(run(route,marker).calculationExecuted,false);
  }

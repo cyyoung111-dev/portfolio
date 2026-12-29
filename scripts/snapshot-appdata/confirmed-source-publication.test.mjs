@@ -373,6 +373,16 @@ test('scheduled NH replay validates retained bytes, all codes and prior official
  const bad=clone(record);bad.result.rows[0].price=999;bad.result.rowsSha=hash(canonical(bad.result.rows));assert.throws(()=>run(bad),/REPLAY_ROWS/);
  const altered=bytes.replace('"120"','"121"'),anchor=clone(record);anchor.result.retained[0].rawSha=hash(altered);
  assert.throws(()=>run(anchor,job,{...io,readPrivateRaw:()=>altered}),/ANCHOR/);
+ // Same exact dated bytes from a reviewed hourly observation: original
+ // CLOSE identity stays unchanged; early release witness is mandatory.
+ const start=Date.parse(target+'T16:59:00+09:00'),window={verified:true,earliestAt:Date.parse(target+'T16:00:00+09:00'),
+  latestAt:Date.parse(target+'T18:30:00+09:00'),releaseEvidenceSha:hash('reviewed source release')};
+ const earlyJob={...job,runDate:target,handler:'runDailyPortfolioClose1900',earlyCloseObservation:window};
+ const earlyRecord={...record,observedAt:start+1000,earlyCloseStartedAt:start,observationRoute:'runPendingTradeSnapshotRebuild',earlyCloseEvidenceSha:window.releaseEvidenceSha};
+ assert.equal(ctx._replayScheduledMarketResult734_(prior,earlyRecord,earlyJob,io,true).publicationAuthorized,false);
+ assert.throws(()=>ctx._replayScheduledMarketResult734_(prior,{...earlyRecord,earlyCloseEvidenceSha:hash('wrong')},earlyJob,io,true),/EARLY_CLOSE_BINDING/);
+ assert.throws(()=>ctx._replayScheduledMarketResult734_(prior,earlyRecord,{...earlyJob,earlyCloseObservation:undefined},io,true),/EARLY_CLOSE_BINDING/);
+ assert.throws(()=>ctx._replayScheduledMarketResult734_(prior,{...earlyRecord,earlyCloseStartedAt:start-4*3600000},earlyJob,io,true),/EARLY_CLOSE_BINDING/);
 });
 
 function suite(issue,canonical,hash,eq,throws){
