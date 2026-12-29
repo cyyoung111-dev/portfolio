@@ -799,6 +799,17 @@ function _confirmedInstalledTrigger_(name,e){
      hourlyNavRetry='BUDGET_SKIPPED';
      trace('JOINT_NAV_SOURCE_RETRY','DEFERRED');
     }else{
+     // The FX transport released its lease. A pending input could have
+     // appeared during that interval. Recheck without holding either lock
+     // across provider I/O. The source adapter authenticates the clock again.
+     if(navOnlyAfterConflict){
+      let idle=false;
+      try{
+       const p=_confirmedInstalledPorts_(),port=_confirmedInputGasPort_(p.cfg);
+       idle=p.ownerIo.withVerifiedReadFence(()=>port.lock(()=>port.getPending()===null))===true;
+      }catch(_){/* Unknown is held, never permission to collect. */}
+      if(!idle)return stop('DEPENDENCY_HELD');
+     }
      try{first.marketSource=phase('JOINT_NAV_SOURCE_RETRY',140000,()=>_ownerRunScheduledMarketSourceGas734_(name,e,undefined,budget,jointHeld.date));}
      catch(_){first.marketSource={outcome:'SOURCE_COLLECTION_UNVERIFIED',failureStage:'NAV_SOURCE_RETRY'};}
      const navOutcome=first.marketSource?.outcome;

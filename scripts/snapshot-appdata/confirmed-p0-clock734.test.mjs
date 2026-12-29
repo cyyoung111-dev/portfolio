@@ -446,6 +446,9 @@ function conflict734(mode='conflict',elapsed=65139){
  const f=heldHourly734(),c=f.c,day='2026-12-28',start=Date.parse('2026-12-29T10:59:08+09:00');
  let clock=start;
  const calls=[];
+ c._confirmedInstalledPorts_=()=>({cfg:{},ownerIo:{withVerifiedReadFence:fn=>fn()}});
+ c._confirmedInputGasPort_=()=>({lock(fn){if(mode==='lateLock')throw Error('BUSY');return fn();},
+  getPending:()=>mode==='latePending'?{revision:1}:null});
  c.Date=class extends Date{static now(){return clock;}};
  c._confirmedInstalledEntry_=()=>({handleTrigger(n,e,b){
   calls.push('entry');
@@ -483,7 +486,7 @@ test('734 calendar conflict yields once to approved exact hourly NAV and keeps p
  }
 });
 test('734 calendar conflict does not bypass pending, uncertain, successful FX, date, lock or budget gates',()=>{
- for(const mode of ['busy','pending','verified','unknown','wrongDay','linked','extra','noNav','backup','time']){
+ for(const mode of ['busy','pending','latePending','lateLock','verified','unknown','wrongDay','linked','extra','noNav','backup','time']){
   const f=conflict734(mode,mode==='time'?190001:65139);f.run();
   assert.deepEqual(f.calls,['entry','joint','fx'],mode);
  }
