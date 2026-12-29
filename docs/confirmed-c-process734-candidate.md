@@ -239,7 +239,7 @@ to weaken financial validation or use a legacy Writer.
 
 The optional invocation-local immutable-media cache allows both the C
 FX queue probe and original preview reader to consume the same verified
-blob in one tick (2 underlying original raw envelope reads → 1 in the
+blob in one tick (3 underlying original raw envelope reads → 1 in the
 isolated combined test); exact live pointer and independent validation
 checks still execute. It is not a time-based or cross-tick cache. No
 production call-count savings are asserted.
@@ -255,3 +255,48 @@ storage was performed. Actual independent US calendar/endpoint contract,
 source-only transport and immutable receipt/pin, source-change impact
 and live approval still need connection; parser output is not an
 existing raw proof or permission to advance US market date.
+
+## 8th-stage US source-only library, immutable RAW and independent restore
+
+The existing shared NH regular owner library was structurally restricted
+to the domestic currentDaily endpoint. The repository candidate adds a
+typed `nhUsDailyClose734` capability to the **same** regular owner lease,
+token, rate and cooldown mechanism. It is disabled unless an explicit
+reviewed US endpoint scope with matching consumer, contract, approval
+and expiry is present in the private library configuration. The caller
+must supply the exact reviewed NY session and symbol binding. Strict
+legacy period request flags/identity; no arbitrary URL, reader access,
+bearer export or direct fallback credentials. Existing domestic and
+indicative reader routes are retained unchanged. Library is not installed.
+
+`confirmed-c-process734-us-source.gs.txt` is an isolated owner-side
+source-only adapter, not part of the live installation package.
+It uses the typed capability and actual US exact RAW parser. A single
+stable original source ID (USD ticker + US session date) is used even
+across Korean valuation days and revised plan. Claim under the existing
+owner-lock interface; provider outside that lock, within original
+library lease. Exact immutable capture address persisted before
+creation; lost create acknowledgement recovered by independent original
+readback. Missing uncertain object is HELD, not blindly recollected.
+Explicit access denial latches the US endpoint across ticker/plan
+instead of attempting another symbol; 429 is held for two hours across
+the endpoint, known unpublished or temporary error has bounded retry.
+Original evidence from a changed financial source/plan is identified
+as requiring source replay, never granted financial publication.
+
+The source object is a new typed standalone
+`us-nh-close-source-734` in the **existing private AppData and independent
+evidence backup scheme**, with one raw base64 body, exact observation,
+request/session/contract, original source/plan SHA and replay proof.
+No independent storage service or duplicate RAW database. The candidate
+backup allowlist/binding/body validation accepts the new exact type
+without pretending it is domestic CLOSE or NAV; existing external
+planner/serializer/read-only restore were used against synthetic
+storage, after removing its original. All previous evidence kinds
+unchanged. The US receipt extension to the backup and NH library must
+be separately approved before operating installation. An actual approved
+US calendar/contract/owner plan and its checked live source/activation,
+whole-US population coverage/financial component and impact transition,
+real trigger/approval policy and actual independent RAW/restore still
+require validation. No provider, Writer, live RAW, approval or trigger
+was altered by this candidate.

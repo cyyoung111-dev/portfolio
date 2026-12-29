@@ -346,6 +346,23 @@ function _makeNhSharedLibrary734_(env){
    const value=ports.session.withBearer(true,(bearer)=>{const x=ports.post('/krstock/quote/v1/currentDaily',i,bearer);return {status:x.status,text:x.text,bytes:x.bytes};});
    return Number.isInteger(value?.status)?value:held(value?.reason||'NH_AUTH_HELD');
   });},
+  // Candidate typed overseas close. Default disabled, same existing owner
+  // proof/lease/token/rate path; no new credential or reader capability.
+  usDailyClose(r){return lock(()=>{const c=config();if(!regularLease(c,r))return held('NH_OWNER_LEASE_REQUIRED');
+   const a=c.usRegularScope,now=env.now(),i=r.input,session=r.session;
+   const date=r.date,day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+   if(a?.scope!=='NH_US_REGULAR_CLOSE734'||a.ownerReviewed!==true||a.consumerSha!==c.consumerSha||!hex(a.contractSha)||
+      !approval(a.approvalReceipt)||!Number.isSafeInteger(a.approvedAt)||!Number.isSafeInteger(a.expiresAt)||now<a.approvedAt||now>=a.expiresAt||
+      r.contractSha!==a.contractSha||!hex(r.planSha)||!hex(r.symbolReviewSha)||!day(date)||
+      session?.date!==date||session.market!=='US'||session.status!=='OPEN'||session.verified!==true||!hex(session.evidenceSha)||
+      !Number.isSafeInteger(session.closedAt)||now<session.closedAt||[0,6].includes(new Date(date+'T12:00:00Z').getUTCDay())||
+      !i||Object.keys(i).sort().join(',')!=='count,end_dt,gubun,iem_cd,market_cls,maxavg,today_cls,xtick'||
+      !/^[A-Z][A-Z0-9.\-]{0,11}$/.test(i.iem_cd)||/^F\d{5}$/.test(i.iem_cd)||i.end_dt!==date.replace(/-/g,'')||
+      i.count!=='2'||i.maxavg!=='0'||i.gubun!=='3'||i.xtick!=='0001'||i.today_cls!=='0'||i.market_cls!=='1')return held('NH_US_SCOPE_HELD');
+   const ports=makeSession(c);if(!ports)return held('NH_CREDENTIALS_HELD');
+   const value=ports.session.withBearer(true,bearer=>{const x=ports.post('/gbstock/quote/v1/period',i,bearer);return {status:x.status,text:x.text,bytes:x.bytes};});
+   return Number.isInteger(value?.status)?value:held(value?.reason||'NH_AUTH_HELD');
+  });},
   finishRegular(r){return lock(()=>{const c=config();if(!regularLease(c,r))return held('NH_OWNER_LEASE_REQUIRED');env.remove(K.lease);if(env.get(K.lease)!=null)return held('NH_LEASE_RELEASE_HELD');return {status:'ok'};
   });},
   capability(r){return lock(()=>{const c=config();return {status:'ok',nhLiveRead:!!(operatingReaderOk(c,r)&&activeMaster(c,r.generation))};});},
@@ -385,6 +402,7 @@ function nhPublishMaster734(r){return _nhSharedLibraryGas734_().publishMaster(r)
 function nhSyncDisplayMaster734(r){return _nhSharedLibraryGas734_().syncDisplayMaster(r);}
 function nhReaderBinding734(r){return _nhSharedLibraryGas734_().readerBinding(r);}
 function nhDailyClose734(r){return _nhSharedLibraryGas734_().dailyClose(r);}
+function nhUsDailyClose734(r){return _nhSharedLibraryGas734_().usDailyClose(r);}
 function nhFinishRegular734(r){return _nhSharedLibraryGas734_().finishRegular(r);}
 function nhLiveCapability734(r){return _nhSharedLibraryGas734_().capability(r);}
 function nhReadQuotes734(r){return _nhSharedLibraryGas734_().readQuotes(r);}
