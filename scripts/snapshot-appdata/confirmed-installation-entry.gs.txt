@@ -374,6 +374,39 @@ function _confirmedHistoricalRecoveryStatus734_(handler,event){
    calculationExecuted:false,pendingDates:pending,verifiedCount:dates.length-pending.length};
  });
 }
+// One dependency policy for the existing hourly source lanes. The durable
+// source/FX receipts and financial journal remain authoritative across clocks;
+// this decision is recomputed from their exact held target, never a new queue,
+// inferred completion, or an authority to publish a financial snapshot.
+function _confirmedHourlyDependency734_(joint,fx,runDay,now){
+ const date=joint?.date,validDate=typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&
+  Number.isFinite(Date.parse(date+'T00:00:00Z'))&&new Date(Date.parse(date+'T00:00:00Z')).toISOString().slice(0,10)===date;
+ const held=joint?.outcome==='JOINT_CASH_EVIDENCE_HELD'&&validDate&&Array.isArray(joint.missing);
+ const eligibleNav=m=>['F00001','F00002'].includes(m?.kind)&&
+  ['PROVIDER_UNAVAILABLE','NO_PUBLISHED_ROWS','SOURCE_RECEIPT_MISSING','RAW_REPLAY_MISSING','RAW_REPLAY_REQUIRED'].includes(m.reason);
+ const eligibleFx=m=>m?.kind==='fx'&&['NO_RETAINED_FX_RECEIPT','AWAITING_SCHEDULED_FX_RECEIPT'].includes(m.reason);
+ const nav=held&&joint.missing.some(eligibleNav),fxNeeded=held&&joint.missing.some(eligibleFx);
+ const otherHeld=!!held&&joint.missing.some(m=>!eligibleNav(m)&&!eligibleFx(m));
+ let fxState=fx===null?'NO_ROUTE':fx===undefined?'NOT_CHECKED':'UNVERIFIED';
+ if(fx?.outcome==='SCHEDULED_BUDGET_DEFERRED')fxState='TIME_BUDGET';
+ else if(fx?.outcome==='KMB_WAIT_PENDING_SOURCE')fxState='WRITE_PENDING';
+ // This shape is emitted only by _ownerCollectJointMorningKmbGas734_ after
+ // the authenticated exact-date source adapter returns. A raw retained
+ // receipt is source-only, not linked FX; all conflicts remain unpublished.
+ const exact=held&&fx&&fx.linked===false&&fx.targetDate===date&&
+  Object.keys(fx).sort().join(',')==='linked,outcome,targetDate'&&
+  new Date(now+32400000).toISOString().slice(0,10)===runDay;
+ if(exact){
+  const allowed={KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED:'RAW_VERIFIED',KMB_AWAITING_OFFICIAL_PUBLICATION:'NOT_PUBLISHED',
+   FX_CLOSED_NO_ROW:'CLOSED_NO_ROW',CALENDAR_CONFLICT:'CALENDAR_HELD',FX_CATCHUP_INCOMPLETE:'PREVIOUS_GAP_HELD',
+   FX_CATCHUP_RANGE_REVIEW_REQUIRED:'PREVIOUS_GAP_HELD',REVIEW_PREVIOUS_GAP:'PREVIOUS_GAP_HELD',
+   EXISTING_RATE_CONFLICT:'INPUT_CONFLICT',EXISTING_OVERLAP_UNVERIFIED:'INPUT_CONFLICT',SEED_NOT_VERIFIED:'INPUT_CONFLICT'};
+  if(Object.prototype.hasOwnProperty.call(allowed,fx.outcome))fxState=allowed[fx.outcome];
+ }
+ const sourceOnly=!!(nav&&fxNeeded&&joint.fxCloseoutSkipped===true&&exact&&
+  ['RAW_VERIFIED','NOT_PUBLISHED','CLOSED_NO_ROW','CALENDAR_HELD','PREVIOUS_GAP_HELD','INPUT_CONFLICT'].includes(fxState));
+ return {date:held?date:null,navRequired:!!nav,fxRequired:!!fxNeeded,otherHeld,fxState,sourceOnly};
+}
 function _confirmedInstalledTrigger_(name,e){
  // GAS has a six-minute ceiling. Keep 30s out of the usable budget and
  // check the remaining time before beginning another indivisible phase.
@@ -407,7 +440,7 @@ function _confirmedInstalledTrigger_(name,e){
  };
  // Time-driven GAS discards returned objects. Report bounded phase outcomes
  // once, without publishing raw bytes, identifiers or arbitrary error messages.
- let hourlyNavRetry=null,earlyNav=null,earlyClose=null,jointAfterSource=null;
+ let hourlyNavRetry=null,earlyNav=null,earlyClose=null,jointAfterSource=null,dependencyState734=null;
  // Only after authenticated clock admission. Leave enough time for the
  // normal dependency. No Writer, provider fallback or alternate event.
  const inbox=()=>{
@@ -496,6 +529,7 @@ function _confirmedInstalledTrigger_(name,e){
      earlyNavObservations:(earlyNav.observations||[]).slice(0,2).map(status)}:{}),
     ...(hourlyNavRetry?{hourlyNavRetry}:{}),
     ...(jointAfterSource?{jointAfterSource}:{}),
+    ...(dependencyState734?{sourceDependency:{...dependencyState734,navResult:hourlyNavRetry||'NOT_CHECKED'}}:{}),
     ...(earlyClose?{earlyClose:status(earlyClose),earlyCloseJobs:(earlyClose.jobs||[]).slice(0,1).map(status),earlyCloseReplays:(earlyClose.replays||[]).slice(0,1).map(status)}:{}),
     ...(joint?.fxCloseoutSkipped===true?{jointFxCloseout:'SKIPPED_DOMESTIC_HELD'}:{}),
     ...(joint?.negativeReceiptPreflight===true?{jointNavReceiptPreflight:'NEGATIVE_ONLY_HELD'}:{}),
@@ -769,29 +803,24 @@ function _confirmedInstalledTrigger_(name,e){
    // observation. Do not retry the writer in this invocation; any other
    // state remains on its existing reconciliation route.
    const jointHeld=first.jointPublication;
-   let navOnlyAfterConflict=false;
-   const navEligible=priority==='JOINT_RECOVERY'&&outcome==='JOINT_CASH_EVIDENCE_HELD'&&
-      /^\d{4}-\d{2}-\d{2}$/.test(jointHeld.date||'')&&
-      Array.isArray(jointHeld.missing)&&jointHeld.missing.some(m=>['F00001','F00002'].includes(m?.kind)&&
-       ['PROVIDER_UNAVAILABLE','NO_PUBLISHED_ROWS','SOURCE_RECEIPT_MISSING','RAW_REPLAY_MISSING','RAW_REPLAY_REQUIRED'].includes(m.reason));
-   if(priority==='JOINT_RECOVERY'&&outcome==='JOINT_CASH_EVIDENCE_HELD'&&
-      /^\d{4}-\d{2}-\d{2}$/.test(jointHeld.date||'')&&
-      Array.isArray(jointHeld.missing)&&jointHeld.missing.some(m=>m?.kind==='fx'&&['NO_RETAINED_FX_RECEIPT','AWAITING_SCHEDULED_FX_RECEIPT'].includes(m.reason))&&
-      typeof _ownerCollectJointMorningKmbGas734_==='function'){
+   let navOnlyAfterFx=false;
+   dependencyState734=priority==='JOINT_RECOVERY'?_confirmedHourlyDependency734_(jointHeld,undefined,runDay,Date.now()):null;
+   const navEligible=dependencyState734?.navRequired===true;
+   if(dependencyState734?.fxRequired===true&&typeof _ownerCollectJointMorningKmbGas734_!=='function')
+    dependencyState734=_confirmedHourlyDependency734_(jointHeld,null,runDay,Date.now());
+   if(dependencyState734?.fxRequired===true&&typeof _ownerCollectJointMorningKmbGas734_==='function'){
     if(navEligible)hourlyNavRetry='DEFERRED_FOR_FX';
     try{first.jointKmbSource=phase('JOINT_KMB_RECOVERY',75000,()=>_ownerCollectJointMorningKmbGas734_(name,e,jointHeld.date));}
     catch(err){first.jointKmbSource={outcome:'FX_HELD_OR_UNCERTAIN',failureCode:_confirmedScheduledJointFailure734_(err)};}
-    if(first.jointKmbSource?.outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
-    if(!navEligible&&first.jointKmbSource?.outcome==='KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED'&&first.jointKmbSource.targetDate===jointHeld.date)
-     return afterVerifiedSource('FX_RECEIPT_RECHECK');
-    // Only the exact non-retaining response of the authenticated hourly
-    // adapter can yield. Never treat a conflict as a closed target or FX proof.
     const fx=first.jointKmbSource;
-    navOnlyAfterConflict=navEligible&&jointHeld.fxCloseoutSkipped===true&&
-     fx?.outcome==='CALENDAR_CONFLICT'&&fx.linked===false&&fx.targetDate===jointHeld.date&&
-     Object.keys(fx).sort().join(',')==='linked,outcome,targetDate'&&
-     new Date(Date.now()+32400000).toISOString().slice(0,10)===runDay;
-    if(fx!==null&&!navOnlyAfterConflict)return stop('DEPENDENCY_HELD');
+    dependencyState734=_confirmedHourlyDependency734_(jointHeld,fx,runDay,Date.now());
+    if(fx?.outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
+    if(!navEligible&&fx?.outcome==='KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED'&&fx.targetDate===jointHeld.date)
+     return afterVerifiedSource('FX_RECEIPT_RECHECK');
+    // Yield only to a separately approved exact-date source-only lane.
+    // An unresolved FX state is not a verified financial dependency.
+    navOnlyAfterFx=dependencyState734.sourceOnly;
+    if(fx!==null&&!navOnlyAfterFx)return stop('DEPENDENCY_HELD');
    }
    if(navEligible){
     if(typeof _ownerRunScheduledMarketSourceGas734_!=='function'){
@@ -803,13 +832,17 @@ function _confirmedInstalledTrigger_(name,e){
      // The FX transport released its lease. A pending input could have
      // appeared during that interval. Recheck without holding either lock
      // across provider I/O. The source adapter authenticates the clock again.
-     if(navOnlyAfterConflict){
-      let idle=false;
+     if(navOnlyAfterFx){
+      let idle='FENCE_UNVERIFIED';
       try{
        const p=_confirmedInstalledPorts_(),port=_confirmedInputGasPort_(p.cfg);
-       idle=p.ownerIo.withVerifiedReadFence(()=>port.lock(()=>port.getPending()===null))===true;
+       const pending=p.ownerIo.withVerifiedReadFence(()=>port.lock(()=>port.getPending()===null?'IDLE':'WRITE_PENDING'));
+       if(['IDLE','WRITE_PENDING'].includes(pending))idle=pending;
       }catch(_){/* Unknown is held, never permission to collect. */}
-      if(!idle)return stop('DEPENDENCY_HELD');
+      if(idle!=='IDLE'){
+       hourlyNavRetry=idle==='WRITE_PENDING'?'PENDING_WRITE_HELD':'FENCE_UNVERIFIED';
+       return stop('DEPENDENCY_HELD');
+      }
      }
      try{first.marketSource=phase('JOINT_NAV_SOURCE_RETRY',140000,()=>_ownerRunScheduledMarketSourceGas734_(name,e,undefined,budget,jointHeld.date));}
      catch(_){first.marketSource={outcome:'SOURCE_COLLECTION_UNVERIFIED',failureStage:'NAV_SOURCE_RETRY'};}
@@ -820,9 +853,10 @@ function _confirmedInstalledTrigger_(name,e){
      // Source-only recovery must not begin a second financial Writer. If old
      // policy admits no hourly job, preserve the earlier behavior.
      if(first.marketSource?.outcome==='SCHEDULED_BUDGET_DEFERRED')return stop();
-     // Leave FX unresolved even after new NAV evidence. Do not re-enter
-     // joint publication, evaluation or close recovery on this invocation.
-     if(navOnlyAfterConflict)return stop('DEPENDENCY_HELD');
+     // Both source-only receipts are re-read by the next actual joint entry.
+     // Never infer completion after an unresolved or newly retained FX result;
+     // do not re-enter publication, evaluation or close recovery here.
+     if(navOnlyAfterFx)return stop('DEPENDENCY_HELD');
      // All recovered NAV jobs must have exact, matching replay proof.
      // An unchanged receipt with an already verified replay is not a new
      // dependency event, and never causes a redundant joint pass.
@@ -837,7 +871,7 @@ function _confirmedInstalledTrigger_(name,e){
      delete first.marketSource;
     }
    }
-   if(navOnlyAfterConflict)return stop(hourlyNavRetry==='BUDGET_SKIPPED'?'DEFERRED':'DEPENDENCY_HELD');
+   if(navOnlyAfterFx)return stop(hourlyNavRetry==='BUDGET_SKIPPED'?'DEFERRED':'DEPENDENCY_HELD');
   }
   // NAV waits are eligible only after verified normal evidence collection and
   // the joint policy explicitly says to await the approved NAV observation date.

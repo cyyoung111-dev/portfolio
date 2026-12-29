@@ -465,7 +465,7 @@ function conflict734(mode='conflict',elapsed=65139){
   calls.push('fx');clock+=21404;
   if(mode==='busy')throw Error('OWNER_STAGE_BUSY');
   return {outcome:mode==='pending'?'KMB_WAIT_PENDING_SOURCE':mode==='verified'?'KMB_PRIOR_DAY_OFFICIAL_RAW_VERIFIED':
-   mode==='unknown'?'FX_HELD_OR_UNCERTAIN':'CALENDAR_CONFLICT',
+   mode==='unknown'?'FX_HELD_OR_UNCERTAIN':mode==='unpublished'?'KMB_AWAITING_OFFICIAL_PUBLICATION':mode==='closed'?'FX_CLOSED_NO_ROW':mode==='gap'?'FX_CATCHUP_INCOMPLETE':mode==='rateConflict'?'EXISTING_RATE_CONFLICT':'CALENDAR_CONFLICT',
    targetDate:mode==='wrongDay'?'2026-12-24':target,linked:mode==='linked',...(mode==='extra'?{rawRef:{}}:{})};
  };
  c._ownerRunScheduledMarketSourceGas734_=(name,event,manual,b,target)=>{
@@ -485,11 +485,53 @@ test('734 calendar conflict yields once to approved exact hourly NAV and keeps p
   assert.equal(s.hourlyNavRetry,mode==='conflict'?'SOURCE_COLLECTION_CHECKED':mode==='noJob'?'NO_REVIEWED_SOURCE_JOB':'SOURCE_COLLECTION_UNVERIFIED');
  }
 });
-test('734 calendar conflict does not bypass pending, uncertain, successful FX, date, lock or budget gates',()=>{
- for(const mode of ['busy','pending','latePending','lateLock','verified','unknown','wrongDay','linked','extra','noNav','backup','time']){
-  const f=conflict734(mode,mode==='time'?190001:65139);f.run();
-  assert.deepEqual(f.calls,['entry','joint','fx'],mode);
+test('734 independently eligible NAV is not starved by exact nonpublishing FX waits or verified source retention',()=>{
+ for(const mode of ['unpublished','closed','gap','rateConflict','verified']){
+  const f=conflict734(mode),s=f.run();
+  assert.deepEqual(f.calls,['entry','joint','fx','nav:2026-12-28'],mode);
+  assert.equal(s.hourlyNavRetry,'SOURCE_COLLECTION_CHECKED',mode);
+  assert.equal(s.jointPublication,'JOINT_CASH_EVIDENCE_HELD',mode);
+  assert.equal(s.sourceDependency.fxState,{unpublished:'NOT_PUBLISHED',closed:'CLOSED_NO_ROW',gap:'PREVIOUS_GAP_HELD',rateConflict:'INPUT_CONFLICT',verified:'RAW_VERIFIED'}[mode]);
+  assert.equal(s.sourceDependency.sourceOnly,true);
+  assert.equal(s.sourceDependency.otherHeld,true);
  }
+});
+test('734 common dependency decision fails closed across source date, pending, unknown and missing target combinations',()=>{
+ const c=setup(),day='2026-12-29',at=Date.parse(day+'T10:59:00+09:00'),target='2026-12-28';
+ const held={outcome:'JOINT_CASH_EVIDENCE_HELD',date:target,fxCloseoutSkipped:true,missing:[{kind:'F00002',reason:'SOURCE_RECEIPT_MISSING'},{kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'}]};
+ const safe={outcome:'KMB_AWAITING_OFFICIAL_PUBLICATION',targetDate:target,linked:false};
+ for(const [joint,fx,runDay] of [[held,{...safe,targetDate:'2026-12-24'},day],[held,{...safe,linked:true},day],
+  [held,{...safe,extra:'unverified'},day],[held,{...safe,outcome:'FX_HELD_OR_UNCERTAIN'},day],[held,{outcome:'KMB_WAIT_PENDING_SOURCE'},day],
+  [held,{outcome:'SCHEDULED_BUDGET_DEFERRED'},day],[held,safe,'2026-12-28'],[{...held,fxCloseoutSkipped:false},safe,day],
+  [{...held,date:'2026-12-32'},safe,day],[{...held,missing:[{kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'}]},safe,day],
+  [{...held,outcome:'JOINT_CASH_HELD_OR_UNCERTAIN'},safe,day]])
+  assert.equal(c._confirmedHourlyDependency734_(joint,fx,runDay,at).sourceOnly,false);
+ assert.equal(c._confirmedHourlyDependency734_(held,safe,day,at).sourceOnly,true);
+});
+test('734 calendar conflict does not bypass pending, uncertain, date, lock or budget gates',()=>{
+ for(const mode of ['busy','pending','latePending','lateLock','unknown','wrongDay','linked','extra','noNav','backup','time']){
+  const f=conflict734(mode,mode==='time'?190001:65139),s=f.run();
+  assert.deepEqual(f.calls,['entry','joint','fx'],mode);
+  if(mode==='latePending')assert.equal(s.hourlyNavRetry,'PENDING_WRITE_HELD');
+  if(mode==='lateLock')assert.equal(s.hourlyNavRetry,'FENCE_UNVERIFIED');
+ }
+});
+test('734 independent source receipts resume through the next natural joint entry, without a generic or duplicate Writer',()=>{
+ const f=conflict734('unpublished'),c=f.c;let retained=false,fxRetained=false,jointReads=0,writes=0;
+ c._ownerExecuteJointScheduledCashGas734_=()=>{
+  f.calls.push('joint');jointReads++;
+  if(retained&&fxRetained){writes++;return {outcome:'VERIFIED_READBACK',readbackVerified:true};}
+  return {outcome:'JOINT_CASH_EVIDENCE_HELD',date:'2026-12-28',fxCloseoutSkipped:true,missing:[
+   {kind:'F00002',reason:'SOURCE_RECEIPT_MISSING'},{kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'}]};
+ };
+ const source=c._ownerRunScheduledMarketSourceGas734_;
+ c._ownerRunScheduledMarketSourceGas734_=(...args)=>{const r=source(...args);retained=true;return r;};
+ const first=f.run();assert.equal(first.jointPublication,'JOINT_CASH_EVIDENCE_HELD');assert.equal(writes,0);
+ assert.deepEqual(f.calls,['entry','joint','fx','nav:2026-12-28']);
+ // Separate exact FX evidence becomes available before the next natural clock.
+ fxRetained=true;f.calls.length=0;
+ const second=f.run();assert.equal(second.jointPublication,'VERIFIED_READBACK');assert.equal(jointReads,2);assert.equal(writes,1);
+ assert.deepEqual(f.calls,['entry','joint']);
 });
 test('734 calendar conflict preserves real hourly supplier opt-in, exact day and provider calendar',()=>{
  const f=conflict734(),h='runPendingTradeSnapshotRebuild',today='2026-12-29',target='2026-12-28';
