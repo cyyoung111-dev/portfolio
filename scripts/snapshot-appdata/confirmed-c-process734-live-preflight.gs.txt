@@ -1,0 +1,73 @@
+// Owner-only, temporary read-only GAS diagnostic, not scheduled and not in
+// the installation package. No financial source, provider call, Writer,
+// trigger mutation, policy issuance, or external communication.
+function ownerInspectC734TransitionReadOnly(){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
+ if(!cfg||env.projectId()!==cfg.projectId)throw Error('C734_PREFLIGHT_PROJECT');
+ const deny=()=>{throw Error('C734_PREFLIGHT_READ_ONLY');};
+ // This uses the original owner verification and authority reads. Explicit
+ // write ports are denied rather than delegating to a mutating owner path.
+ const locked={...env,withUserLock:fn=>fn(),set:deny,remove:deny,create:deny};
+ const ports=_makeConfirmedInstalledOwnerPorts_(locked),p=_confirmedInputGasPort_(cfg);
+ const readOnly={...p,setHead:deny,setPending:deny,createObject:deny};
+ const authority=_makeConfirmedInputAuthority_(readOnly,cfg);
+ const report=env.withUserLock(()=>_inspectC734TransitionReadOnly_(locked,cfg,authority,ports,
+  ()=>_snapshotGasOwnerTriggerInventory_(),()=>_rollingPublicationConsumerSha734_(env.hash)));
+ console.info(JSON.stringify(report));return report;
+}
+function _inspectC734TransitionReadOnly_(env,cfg,authority,ports,inventory,consumer){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hash=x=>env.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const prefix='confirmed_install_'+cfg.epoch+'_',pointer=k=>env.get(prefix+k),ref=x=>JSON.parse(x||'null');
+ const code=e=>/^([A-Z][A-Z0-9_]{3,100})$/.test(e?.message||'')?e.message:'UNVERIFIED';
+ const at=env.now(),controlRaw=pointer('control_ref'),before=authority.inspect(),inv=inventory(),renewalRaw=pointer('renew_uid_734'),renewal=ref(renewalRaw);
+ const activeRaw=pointer('market_source_plan_ref'),stagedRaw=pointer('rolling_domestic_staged_plan_ref'),
+  stageApprovalRaw=pointer('rolling_domestic_activation_ref'),activeRef=ref(activeRaw),stagedRef=ref(stagedRaw);
+ const activeApprovalRaw=activeRef?pointer('rolling_domestic_activation_'+activeRef.sha):null;
+ const ctl=ports.ownerIo.withVerifiedReadFence(()=>({control:ports.ownerIo.readOwnerControl(),schedule:ports.ownerIo.readScheduleApproval()}));
+ const regular=inv.filter(x=>x.handler!=='ownerRefreshSingleWriterClock734'),clocks=inv.filter(x=>x.handler==='ownerRefreshSingleWriterClock734');
+ const checked=_ownerCheckScheduleInventory1680_(cfg,regular,ctl.schedule.plan);
+ const currentConsumer=consumer();
+ if(!hex(currentConsumer)||!hex(ref(controlRaw)?.sha)||!before.head||!before.source)throw Error('C734_PREFLIGHT_STATE');
+ const knownClock=clocks.length===1&&clocks[0].uid===renewal?.uid&&clocks[0].eventType==='CLOCK'&&!clocks[0].source&&
+  ['epoch','projectId','cloudAppId'].every(k=>renewal[k]===cfg[k])&&new Set(inv.map(x=>x.uid)).size===inv.length;
+ const active={eligible:false,planSha:activeRef?.sha||null,approvalSha:ref(activeApprovalRaw)?.sha||null};
+ try{
+  const v=_readActiveRollingDomesticPlan734_(env,cfg,currentConsumer);
+  Object.assign(active,{outcome:v.outcome,eligible:v.eligible===true,expiresAt:v.expiresAt??null});
+  if(v.eligible){
+   const old=_readJointCashRecord734_(env,cfg,v.activationRef,'rolling-domestic-activation-734');
+   active.approvedConsumerSha=old.consumerSha;
+   active.futureCloseCount=v.plan.jobs.filter(j=>j.kind==='CLOSE'&&j.handler==='runDailyPortfolioClose1900'&&j.runDate===j.targetDate&&
+    j.runDayStatus==='OPEN'&&Date.parse(j.runDate+'T19:00:00+09:00')>=at&&Date.parse(j.runDate+'T19:00:00+09:00')<v.expiresAt).length;
+   active.hourlyExplicitJobCount=v.plan.jobs.filter(j=>j.handler==='runPendingTradeSnapshotRebuild'||j.earlyInboxRoutes?.includes('runPendingTradeSnapshotRebuild')||j.navRetryOnHourly===true).length;
+   active.approvalConsumerMatches=old.consumerSha===currentConsumer;
+  }
+ }catch(e){active.outcome=code(e);}
+ const staged={present:!!stagedRef,distinct:!!stagedRef&&!same(stagedRef,activeRef),planSha:stagedRef?.sha||null,approvalSha:ref(stageApprovalRaw)?.sha||null};
+ if(staged.distinct&&stageApprovalRaw){
+  try{
+   const plan=_readJointCashRecord734_(env,cfg,stagedRef,'market-source-plan'),a=_readJointCashRecord734_(env,cfg,ref(stageApprovalRaw),'rolling-domestic-activation-734');
+   staged.consumerSha=a.consumerSha;staged.expiresAt=Math.min(a.expiresAt,plan.expiresAt);
+   staged.recordsMatch=a.ownerApproved===true&&same(a.nextPlanRef,stagedRef)&&same(a.expectedActivePlanRef,activeRef)&&
+    plan.ownerReviewed===true&&plan.scope==='SOURCE_COLLECTION_ONLY';
+   staged.approvalConsumerMatches=a.consumerSha===currentConsumer;
+  }catch(e){staged.error=code(e);}
+ }
+ const policy={};
+ try{const q=_jointRollingQueue734_(env,cfg);policy.windowCount=q.windows.length;policy.latestPeriodEnd=q.windows.map(w=>w.body.draft.periodEnd).sort().pop()||null;
+  policy.next2027=q.windows.filter(w=>w.body.draft.periodEnd>='2027-01-01').map(w=>({start:w.body.draft.periodStart,end:w.body.draft.periodEnd,expiresAt:w.body.expiresAt}));
+  // Metadata alone does not prove the next provider method is live.
+  policy.providerVerified=false;
+ }catch(e){policy.error=code(e);}
+ const after=authority.inspect(),again=inventory(),order=v=>v.slice().sort((a,b)=>a.handler.localeCompare(b.handler)||String(a.uid).localeCompare(String(b.uid)));
+ const stable=same(before,after)&&same(order(inv),order(again))&&pointer('control_ref')===controlRaw&&pointer('renew_uid_734')===renewalRaw&&
+  pointer('market_source_plan_ref')===activeRaw&&pointer('rolling_domestic_staged_plan_ref')===stagedRaw&&
+  pointer('rolling_domestic_activation_ref')===stageApprovalRaw&&(!activeRef||pointer('rolling_domestic_activation_'+activeRef.sha)===activeApprovalRaw);
+ return {kind:'C734_ACTUAL_READONLY_TRANSITION_PREFLIGHT',at:new Date(env.now()).toISOString(),stable,
+  sourceGeneration:before.source.sourceGeneration,sourceSha:before.source.manifestSha,headSha:hash(before.head),pending:before.pending,
+  controlSha:ref(controlRaw).sha,control:{ownerVerified:ctl.control.ownerVerified===true,routeActive:ctl.control.routeActive===true,
+   newWritersOpen:ctl.control.newWritersOpen===true,legacyExcluded:ctl.control.legacyExcluded===true,expiresAt:ctl.control.expiresAt??null},
+  regularSchedules:checked.installed,renewalRegistryVerified:knownClock,inventorySha:hash(order(inv)),
+  inventory:order(inv).map(x=>({handler:x.handler,uidSha:env.hash(String(x.uid))})),currentConsumerSha:currentConsumer,
+  active,staged,policy,operatingWrite:false,publicationAuthorized:false,transitionAuthorized:false};
+}

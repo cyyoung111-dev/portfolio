@@ -548,3 +548,45 @@ and only then retire duplicate triggers under the new authorization.
 On failure no dual writers; restore prior code/registry (fresh UIDs for
 deleted clock recreation) and independently rebind before resuming.
 Actual original GAS, approval, reservation and data remain unchanged.
+
+## 13th-stage actual server preflight (2026-12-29 17:26–17:33 KST)
+Real GAS editor and natural execution history inspected without edits:
+17:24:45 control confirmed, source15, regular8, trigger verified.
+17:02:11 hourly summary on 12/28 pending evaluation: close/Hanwha
+SOURCE_OR_PLAN_REPLAY_REQUIRED; KB SOURCE_RECEIPT_MISSING; FX no retained
+receipt and KMB 12/25 provider carry calendar conflict; no reviewed
+hourly NAV job. 16:59:08 run 183.774s. Actual 9 trigger entries including
+separate renewal. This is the current operational defect, not a C result.
+
+Actual Code.gs copy measured 1,144,263 UTF-8 bytes, CRLF browser clipboard
+SHA256 0adf14d31df9e0e9b543f24fe64a9aedd7fbb2223eb19f5ee4610908b2ef2bf0.
+C dispatcher and isolated publisher callback absent. Exact function-level
+CRLF comparison against d5da8653: 11 of 13 selected unique functions
+match, including original active consumer digest function, owner renewal/
+plan maintenance, scheduler inventory, source collector, joint executor,
+continuity reader, calculator factory and installed port. Two differ:
+_confirmedInstalledTrigger_ (server b18c331e... vs candidate 4b997148...)
+and _publishConfirmedReviewedInputs_ (server a6a8c09f... vs candidate
+f8e5107b...). The latter deliberately changed in stage10 and is part of
+_rollingPublicationConsumerSha734_; therefore actual activation must be
+rebound to new consumer before collection. The former server-only drift
+must be merged at exact function granularity, never overwrite Code.gs from
+this PR. Browser line endings normalized on both sides for comparison.
+No live function was edited or manually run.
+
+Prepared an owner-only one-shot actual read-only diagnostic
+confirmed-c-process734-live-preflight.gs.txt. It uses the original
+_control env, input authority, owner ports, trigger inventory, active
+plan verifier and active/staged immutable approvals. Restricts write
+ports, one existing UserLock, reads actual current source/head and
+pending before/after, matching control/registry/plan/policy pointers,
+outputs only hashes, counts, statuses and expiry (no raw values or
+credentials). It checks future approved close and exact opted-in hourly
+NAV jobs. 2027 rolling queue metadata only, not provider proof.
+This file is intentionally not included in normal GAS install package or
+registered as a trigger. One temporary diagnostic add/run/delete requires
+explicit owner approval; no financial/RAW Writer, registration, policy
+rebind or data publication. Verify actual original server after removal.
+Only then derive minimal new mixed consumer fingerprint, successor scope,
+and exact approved rebind action. Current runtime adapter still not
+connected; preflight does not authorize activation.
