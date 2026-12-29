@@ -845,6 +845,8 @@ test('C15 first-cutover pack enumerates exact old-to-new registry, immutable rol
    date:'2026-12-30',runDay:'2026-12-30',earliest:base+min*60000,deadline:base+(min+30)*60000,expiresAt:live.active.expiresAt,
    route:'REGULAR',fullRole:true,planSha:live.active.planRef.sha}));
  live.reviewedWindowSetSha=hash(ctx._confirmedInputCanonical_(windows));
+ live.cutoverFence={state:'CONTROL_POINTER_CLOSED',writesOpen:false,currentControlRef:null,noInFlightWriter:true,pending:false,
+  archiveReadback:true,archivedControlRef:live.controlRef,head,source:src,observedAt:now-1000};
  const args=[q.cfg,q.inventory,q.renewal,d],run=(l=live,w=windows)=>ctx._prepareConfirmedC15TransitionPack734_(...args,l,w,hash);
  const pack=run();assert.equal(pack.outcome,'C15_TRANSITION_PROPOSAL_ONLY');
  assert.equal(pack.retire.length,7);assert.equal(pack.retain.length,2);assert.equal(Object.keys(pack.targetCfg.triggers).length,2);
@@ -853,6 +855,13 @@ test('C15 first-cutover pack enumerates exact old-to-new registry, immutable rol
  assert.equal(pack.work.tasks[0].windowSha,hash(ctx._confirmedInputCanonical_(windows[0])));
  for(const change of [{pending:true},{newUidInert:false},{actualInventory:p.target},{restore:{...live.restore,rawVerified:false}},
   {restore:{...live.restore,head:{revision:37}}}])assert.throws(()=>run({...live,...change}),/C15_CUTOVER/);
+ for(const change of [{currentControlRef:live.controlRef},{writesOpen:true},{noInFlightWriter:false},
+  {archiveReadback:false},{observedAt:now-300001},{head:{revision:37}}])
+  assert.throws(()=>run({...live,cutoverFence:{...live.cutoverFence,...change}}),/C15_CUTOVER_FENCE/);
+ assert.throws(()=>run({...live,cutoverFence:undefined}),/C15_CUTOVER_FENCE/);
+ // Real legacy renewal rejects adding a dispatcher to the open inventory.
+ const regular=plan;
+ assert.throws(()=>ctx._ownerCheckScheduleInventory1680_(q.cfg,q.inventory.filter(t=>t.uid!==q.renewal.uid).concat(d),regular),/OWNER_SCHEDULE_INVENTORY/);
  assert.throws(()=>run(live,windows.slice(1)),/C15_CUTOVER_WINDOWS/);
  const changed=[{...windows[0],planSha:hash('other')},...windows.slice(1)];
  assert.throws(()=>run({...live,reviewedWindowSetSha:hash(ctx._confirmedInputCanonical_(changed))},changed),/C15_CUTOVER_WINDOW/);

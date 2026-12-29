@@ -681,3 +681,19 @@ and conversion from full legacy logical role execution to operation-specific
 C tasks. Reusing verified provider/calculator/Writer/backup modules does not
 mean retaining old physical clocks or the repeated whole-role workflow.
 No financial operation or live installation was performed.
+
+### Exact inventory/fence correction (2026-12-29 20:58 KST)
+The actual old _ownerCheckScheduleInventory1680_ rejects a ninth regular
+physical trigger even if the new handler is inert. Therefore do NOT add
+an inert shadow while the original owner control remains open; that can
+break the old renewal before the replacement is ready. Reproduced using the
+actual legacy inventory admission with original 8 regular UIDs plus shadow.
+The C first-cutover proposal now requires recent independent proof that the
+old immutable control ref was archived/read back and the current control
+pointer closed, no in-flight Writer or pending head, same head/source, and
+exact baseline control ref. Rejection covers open/changed/expired fence and
+missing readback. The fence is bound into rollback proposal digest. Only
+then may separately authorized cutover code create the inert clock, prepare
+the exact new UID registry, bind new consumer/control and remove seven old
+UIDs. This is a strict proposal gate, not an actual pointer closure or
+installation. Focused 199/199 pass; full CI pending.

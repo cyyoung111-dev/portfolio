@@ -87,6 +87,18 @@ function _prepareConfirmedC15TransitionPack734_(cfg,original,renewal,dispatcher,
     !ref(live.readinessRef)||!live.head||!live.source||!hex(live.active.consumerSha)||
     !ref(live.active.planRef)||!ref(live.active.policyRef)||!ref(live.active.activationRef)||
     live.active.eligible!==true)fail('BASELINE');
+ // Adding a tenth physical trigger while the old control is open breaks
+ // its exact 7/8-regular inventory renewal. The inert callback alone does
+ // not prevent that. The recorded original control must be verified from
+ // the pre-fence baseline, while the *current* control pointer is closed.
+ // No trigger creation/deletion is performed by this proposal.
+ const fence=live.cutoverFence;
+ if(!fence||fence.state!=='CONTROL_POINTER_CLOSED'||fence.writesOpen!==false||
+    fence.currentControlRef!==null||fence.noInFlightWriter!==true||fence.pending!==false||
+    fence.archiveReadback!==true||!same(fence.archivedControlRef,live.controlRef)||
+    !same(fence.head,live.head)||!same(fence.source,live.source)||
+    !Number.isSafeInteger(fence.observedAt)||fence.observedAt>now||
+    now-fence.observedAt>300000)fail('FENCE');
  const restore=live.restore;
  if(!restore||restore.backupReadback!==true||restore.restoreReadOnly!==true||
     restore.rawVerified!==true||!restore.seed||!restore.head||!restore.source||
@@ -113,7 +125,7 @@ function _prepareConfirmedC15TransitionPack734_(cfg,original,renewal,dispatcher,
  const backupBody={kind:'c15-cutover-baseline-734',cfg,original,renewal,oldControlRef:live.controlRef,
   oldScheduleRef:live.scheduleRef,oldReadinessRef:live.readinessRef,oldSource:live.source,oldHead:live.head,
   activePlanRef:live.active.planRef,activePolicyRef:live.active.policyRef,activeActivationRef:live.active.activationRef,
-  backupReadback:false,targetSha:plan.targetSha};
+  backupReadback:false,targetSha:plan.targetSha,fenceSha:h(fence)};
  return {outcome:'C15_TRANSITION_PROPOSAL_ONLY',publicationAuthorized:false,triggerMutationAuthorized:false,
   baselineSha:plan.baselineSha,targetSha:plan.targetSha,registry:{cfg,original,renewal,dispatcher},
   targetCfg,physicalPlan,logicalLanes:plan.lanes,retain:plan.target.filter(t=>t.uid!==dispatcher.uid),
