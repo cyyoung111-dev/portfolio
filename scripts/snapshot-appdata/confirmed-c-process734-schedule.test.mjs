@@ -1038,3 +1038,46 @@ test('C FX and dividend completion require durable proof, not a returned pointer
  assert.equal(g._confirmedC15MaintenanceAck734_(env,cfg,dividend,{outcome:'REVIEW_REQUIRED',historyWritten:false,evidenceRef:{sha:hash('missing')}}),false);
  assert.equal(g._confirmedC15MaintenanceAck734_(env,cfg,dividend,{outcome:'REVIEW_REQUIRED',historyWritten:false,evidenceRef:ref}),true);
 });
+
+test('C-only commit stages exact 9→3 while fenced; lost deletion ACK resumes only remaining UIDs',()=>{
+ const x=c15(),gctx=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-c15','confirmed-c-process734-cutover-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),gctx);
+ const {p,q,d}=x,head={revision:38},source={sourceGeneration:15},ref=k=>({sha:hash(k)}),operationSha=hash('installer');
+ const targetCfg={...q.cfg,triggers:Object.fromEntries(p.target.filter(t=>t.uid!==q.renewal.uid).map(t=>[t.handler,{uid:t.uid,eventType:'CLOCK',source:''}]))};
+ const grant={scope:'C15_FENCED_C_ONLY_COMMIT_734',ownerApproved:true,approvalReceipt:'issue734-comment-123',approvedAt:x.io.now()-1,expiresAt:x.io.now()+3600000,
+  operationSha,oldCfg:q.cfg,targetCfg,original:q.inventory,renewal:q.renewal,dispatcher:d,fenceRef:ref('fence'),approvalRef:ref('approval'),
+  oldControlRef:ref('old'),targetControlRef:ref('new'),head,source,baselineSha:p.baselineSha,targetSha:p.targetSha,retire:q.inventory.filter(t=>!p.target.some(r=>r.uid===t.uid))};
+ let cfg=q.cfg,control=null,inventory=q.inventory.concat(d),pending=false,deleted=[],staged=0,opened=0,ready=true,lose=true;
+ const io={hash,now:x.io.now,operationSha,withOwnerLock:f=>f(),snapshot:()=>({cfg,controlRef:control,head,source,pending,inventory:clone(inventory)}),
+  fenceStillCurrent:()=>true,verifyTarget:()=>ready,pinsReadback:()=>staged===1,readbackTarget:()=>staged===1&&same(control,grant.targetControlRef),
+  removeTrigger(t){assert.equal(control,null);deleted.push(t.uid);inventory=inventory.filter(r=>r.uid!==t.uid);if(lose){lose=false;throw Error('lost deletion ACK');}},
+  stagePins(){assert.equal(control,null);assert.equal(inventory.length,3);cfg=targetCfg;staged=1;},openControl(){assert.equal(staged,1);assert.equal(control,null);control=grant.targetControlRef;opened++;}};
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),run=()=>gctx._confirmedC15CommitCutover734_(io,grant);
+ ready=false;assert.throws(run,/TARGET_AUTHORITY/);assert.equal(deleted.length,0);
+ ready=true;pending=true;assert.throws(run,/BASELINE/);assert.equal(deleted.length,0);pending=false;
+ assert.throws(run,/lost deletion ACK/);assert.equal(deleted.length,1);assert.equal(control,null);
+ assert.equal(run().outcome,'C15_COMMITTED_READBACK');assert.equal(deleted.length,7);assert.equal(new Set(deleted).size,7);assert.equal(opened,1);
+ assert.equal(run().outcome,'C15_ALREADY_COMMITTED_READBACK');assert.equal(opened,1);assert.equal(inventory.length,3);
+ assert.deepEqual(inventory.map(t=>t.uid).sort(),p.target.map(t=>t.uid).sort());
+});
+
+test('C cutover fence before inert creation; lost create ACK never creates second dispatcher',()=>{
+ const x=c15(),gctx=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-c15','confirmed-c-process734-cutover-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),gctx);
+ const {p,q,d}=x,head={revision:38},source={sourceGeneration:15},ref=k=>({sha:hash(k)}),operationSha=hash('fence-installer');
+ const grant={scope:'C15_FENCE_SHADOW_ONLY_734',ownerApproved:true,approvalReceipt:'issue734-comment-123',approvedAt:x.io.now()-1,expiresAt:x.io.now()+3600000,
+  operationSha,oldCfg:q.cfg,original:q.inventory,renewal:q.renewal,oldControlRef:ref('old'),restoreRef:ref('restore'),head,source,baselineSha:p.baselineSha};
+ let control=grant.oldControlRef,inventory=clone(q.inventory),archived=false,attempt=false,creates=0,closed=0,backup=true,lose=true;
+ const io={hash,now:x.io.now,operationSha,withOwnerLock:f=>f(),snapshot:()=>({cfg:q.cfg,controlRef:control,head,source,pending:false,inventory:clone(inventory)}),
+  verifyBaseline:()=>backup,archiveAndClose(){archived=true;control=null;closed++;},archiveReadback:()=>archived&&control===null,
+  attemptRecorded:()=>attempt,recordAttempt(){assert.equal(control,null);attempt=true;},
+  createShadow(){assert.equal(control,null);creates++;inventory.push(d);if(lose){lose=false;throw Error('lost create ACK');}},
+  recordFence:()=>ref('fence'),fenceReadback:()=>true};
+ const run=()=>gctx._confirmedC15FenceShadow734_(io,grant);
+ backup=false;assert.throws(run,/OLD_CONTROL/);assert.equal(closed,0);assert.equal(creates,0);
+ backup=true;assert.throws(run,/lost create ACK/);assert.equal(closed,1);assert.equal(creates,1);assert.equal(control,null);
+ assert.equal(run().outcome,'C15_FENCED_SHADOW_READBACK');assert.equal(creates,1);assert.equal(inventory.length,10);
+ inventory=inventory.filter(t=>t.uid!==d.uid);assert.throws(run,/CREATE_UNCERTAIN/);assert.equal(creates,1);
+});

@@ -1,0 +1,243 @@
+// Candidate private C-only cutover commit. It does not issue owner grants,
+// close a live control, create a shadow clock or start a financial Writer.
+// Its input is an independently issued exact immutable commit grant AFTER
+// the old writer has been fenced and the inert dispatcher UID observed.
+function _confirmedC15CommitCutover734_(io,g){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>/^[a-f0-9]{64}$/.test(x||''),
+  fail=x=>{throw Error('C15_COMMIT_'+x)},h=x=>io.hash(c(x));
+ if(!g||g.scope!=='C15_FENCED_C_ONLY_COMMIT_734'||g.ownerApproved!==true||
+    !/^issue734-comment-[1-9]\d*$/.test(g.approvalReceipt||'')||
+    !Number.isSafeInteger(g.approvedAt)||!Number.isSafeInteger(g.expiresAt)||g.approvedAt>io.now()||
+    g.expiresAt<=io.now()||!hex(g.operationSha)||g.operationSha!==io.operationSha||
+    !g.oldCfg||!g.targetCfg||!g.fenceRef||!g.approvalRef||!g.oldControlRef||!g.targetControlRef||
+    !g.head||!g.source)fail('GRANT');
+ return io.withOwnerLock(()=>{
+  const plan=_confirmedC15Plan734_(g.oldCfg,g.original,g.renewal,g.dispatcher,io.hash);
+  const target=Object.fromEntries(plan.target.filter(t=>t.uid!==g.renewal.uid)
+   .map(t=>[t.handler,{uid:t.uid,eventType:'CLOCK',source:''}]));
+  if(plan.targetSha!==g.targetSha||plan.baselineSha!==g.baselineSha||
+     !same(g.targetCfg,{...g.oldCfg,triggers:target})||!Array.isArray(g.retire)||
+     !same(g.retire,g.original.filter(t=>!plan.target.some(r=>r.uid===t.uid))))fail('TARGET');
+  const all=g.original.concat(g.dispatcher),sorted=v=>v.slice().sort((a,b)=>a.handler.localeCompare(b.handler));
+  const subset=actual=>Array.isArray(actual)&&new Set(actual.map(t=>t.uid)).size===actual.length&&
+   plan.target.every(t=>actual.some(r=>same(r,t)))&&actual.every(t=>all.some(a=>same(a,t)));
+  const stable=s=>same(s.head,g.head)&&same(s.source,g.source)&&s.pending===false&&
+   (same(s.cfg,g.oldCfg)||same(s.cfg,g.targetCfg))&&subset(s.inventory);
+  const assertFenced=s=>{if(!stable(s)||s.controlRef!==null||io.now()>=g.expiresAt||!io.fenceStillCurrent(g,s))fail('FENCE')};
+  let s=io.snapshot();
+  if(!stable(s))fail('BASELINE');
+  // The final pointer may have committed even when its acknowledgement was
+  // lost. Recognize that exact configuration, never delete/recreate again.
+  if(s.controlRef!==null){
+   if(!same(s.controlRef,g.targetControlRef)||!same(s.cfg,g.targetCfg)||
+      !same(sorted(s.inventory),sorted(plan.target))||!io.readbackTarget(g,plan))fail('CONTROL_UNCERTAIN');
+   return {outcome:'C15_ALREADY_COMMITTED_READBACK',targetCount:3,financialWrites:0};
+  }
+  assertFenced(s);
+  // Actual immutable target owner/approval/work/restore/schedule and current
+  // source consumer must pass independently BEFORE the first irreversible
+  // trigger deletion. This is not a fake trigger event / new approval.
+  if(!io.verifyTarget(g,plan))fail('TARGET_AUTHORITY');
+  for(const t of g.retire){
+   s=io.snapshot();assertFenced(s);
+   if(!s.inventory.some(r=>same(r,t)))continue; // precise previously retired UID
+   io.removeTrigger(t); // no retry after unknown provider response in this turn
+   s=io.snapshot();assertFenced(s);
+   if(s.inventory.some(r=>r.uid===t.uid))fail('DELETE_READBACK');
+  }
+  s=io.snapshot();assertFenced(s);
+  if(!same(sorted(s.inventory),sorted(plan.target)))fail('INVENTORY');
+  // Target references are written before the single control pointer. If
+  // acknowledgement is lost, rerun the same exact grant only; no old UID
+  // may be recreated or old writer reopened by this routine.
+  io.stagePins(g);
+  s=io.snapshot();assertFenced(s);
+  if(!same(s.cfg,g.targetCfg)||!io.pinsReadback(g)||!io.verifyTarget(g,plan))fail('STAGED_READBACK');
+  // Atomic local comparison and publication of ONE pointer. All financial
+  // HEAD/pending properties and independent backup/renewal UIDs stay intact.
+  io.openControl(g);
+  s=io.snapshot();
+  if(!stable(s)||!same(s.controlRef,g.targetControlRef)||!same(s.cfg,g.targetCfg)||
+     !same(sorted(s.inventory),sorted(plan.target))||!io.readbackTarget(g,plan))fail('COMMIT_READBACK');
+  return {outcome:'C15_COMMITTED_READBACK',targetCount:3,retiredCount:7,financialWrites:0};
+ });
+}
+
+// Actual Apps Script adapter for the commit stage. The immutable grant and
+// fence record must be created and independently verified by a separate
+// authorized owner preparation/issuer. A record's booleans alone do not
+// replace verified live owner/consumer/registry/readback checks below.
+// No doPost/public callback. Do not execute until actual owner approval.
+function _ownerCommitConfirmedC15CutoverGas734_(grantRef){
+ const env=_ownerControlRecordGasEnv1680_(),props=PropertiesService.getScriptProperties();
+ const cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
+ if(!cfg||cfg.projectId!==env.projectId())throw Error('C15_COMMIT_CONFIG');
+ const g=_readJointCashRecord734_(env,cfg,grantRef,'c15-cutover-commit-734'),root='confirmed_install_'+cfg.epoch+'_';
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),read=k=>JSON.parse(env.get(k)||'null');
+ const input=_confirmedInputGasPort_(cfg),authority=_makeConfirmedInputAuthority_(input,cfg);
+ const old=()=>read(root+'control_ref'),cfgNow=()=>read('confirmed_install_config_v1');
+ const fixed=()=>({
+  'confirmed_install_config_v1':g.targetCfg,[root+'c15_registry_ref']:g.registryRef,
+  [root+'c15_owner_approval_ref']:g.approvalRef,[root+'c15_work_ref']:g.workRef,
+  [root+'market_source_plan_ref']:g.activePlanRef,
+  [root+'rolling_domestic_activation_'+g.activePlanRef?.sha]:g.activationRef
+ });
+ const fenceStillCurrent=(_,s)=>{
+  const pin=read(root+'c15_cutover_fence_ref');
+  if(!same(pin,g.fenceRef)||s.controlRef!==null)return false;
+  const f=_readJointCashRecord734_(env,cfg,pin,'c15-cutover-fence-734');
+  return f.scope==='C15_FENCED_BASELINE_734'&&f.ownerReviewed===true&&f.archiveReadback===true&&
+   f.noInFlightWriter===true&&f.pending===false&&same(f.archivedControlRef,g.oldControlRef)&&
+   same(f.head,g.head)&&same(f.source,g.source)&&f.baselineSha===g.baselineSha&&
+   Number.isSafeInteger(f.expiresAt)&&f.expiresAt>env.now()&&f.expiresAt>=g.expiresAt&&
+   same(read(root+'control_ref_closed_'+g.oldControlRef.sha),g.oldControlRef);
+ };
+ const pinsReadback=()=>Object.entries(fixed()).every(([k,v])=>same(read(k),v));
+ function verifyTarget(_,plan,committed=false){
+  if(!same(g.activePlanRef,g.originalPlanRef)||!same(g.policyRef,g.originalPolicyRef)||
+     !Number.isSafeInteger(g.originalApprovalExpiresAt)||g.expiresAt>g.originalApprovalExpiresAt||
+     env.now()>=g.expiresAt||!g.registryRef||!g.workRef||!g.activationRef||!g.coverageRef)return false;
+  const proposed=fixed(),locked={...env,withUserLock:fn=>fn(),get:k=>k===root+'control_ref'?
+   JSON.stringify(g.targetControlRef):Object.prototype.hasOwnProperty.call(proposed,k)?JSON.stringify(proposed[k]):env.get(k),
+   create(){throw Error('C15_COMMIT_READ_ONLY')},set(){throw Error('C15_COMMIT_READ_ONLY')}};
+  const ports=_makeConfirmedInstalledOwnerPorts_(locked);
+  const state=_confirmedC15OwnerState734_(locked,g.targetCfg,ports,committed?_snapshotGasOwnerTriggerInventory_():plan.target);
+  const a=state.approval;
+  const work=_readJointCashRecord734_(locked,g.targetCfg,g.workRef,'c15-work-734');
+  const coverage=_readJointCashRecord734_(locked,g.targetCfg,g.coverageRef,'c15-operation-coverage-734');
+  const required=['MARKET_CLOSE','NAV','FX','JOINT','EVALUATE','DISPLAY','NH_SESSION','DIVIDEND','HISTORY','PLAN_SUCCESSION','PENDING_RECOVERY','INDEPENDENT_BACKUP','OWNER_RENEWAL'];
+  return state.plan.targetSha===g.targetSha&&same(a.ref,g.approvalRef)&&same(a.workRef,g.workRef)&&
+   same(state.active.planRef,g.activePlanRef)&&same(state.active.policyRef,g.policyRef)&&
+   same(state.active.activationRef,g.activationRef)&&a.operationMode==='C_ONLY'&&
+   a.expiresAt<=g.originalApprovalExpiresAt&&state.controlUntil<=g.originalApprovalExpiresAt&&
+   Array.isArray(a.windows)&&a.windows.length>0&&a.windows.every(w=>w.route!=='REGULAR')&&
+   Array.isArray(work.tasks)&&same(work.tasks.map(t=>t.windowSha).sort(),a.windows.map(w=>env.hash(c(w))).sort())&&
+   coverage.scope==='C15_ALL_OPERATIONS_NO_LEGACY_CLOCKS_734'&&coverage.ownerReviewed===true&&coverage.approved===true&&
+   coverage.targetSha===plan.targetSha&&same(coverage.workRef,g.workRef)&&same(coverage.approvalRef,g.approvalRef)&&
+   Number.isSafeInteger(coverage.expiresAt)&&coverage.expiresAt>=a.expiresAt&&
+   Array.isArray(coverage.duties)&&coverage.duties.length===required.length&&
+   required.every(k=>coverage.duties.filter(d=>d.name===k&&d.verified===true&&/^[a-f0-9]{64}$/.test(d.evidenceSha||'')).length===1);
+ }
+ const snapshot=()=>{const v=authority.inspect();return {cfg:cfgNow(),controlRef:old(),head:v.head,source:v.source,pending:v.pending,inventory:_snapshotGasOwnerTriggerInventory_()}};
+ const guardLocal=g=>{if(old()!==null||!same(input.getHead(),g.head)||input.getPending()!==null||
+    env.now()>=g.expiresAt||!same(read(root+'c15_cutover_fence_ref'),g.fenceRef))throw Error('C15_COMMIT_LOCAL_FENCE')};
+ return _confirmedC15CommitCutover734_({hash:env.hash,now:env.now,operationSha:env.hash(String(_ownerCommitConfirmedC15CutoverGas734_)+String(_confirmedC15CommitCutover734_)),
+  withOwnerLock:env.withUserLock,snapshot,fenceStillCurrent,verifyTarget,
+  readbackTarget:(g,p)=>pinsReadback()&&same(old(),g.targetControlRef)&&verifyTarget(g,p,true),
+  removeTrigger:t=>{guardLocal(g);const matches=ScriptApp.getProjectTriggers().filter(x=>x.getUniqueId()===t.uid&&x.getHandlerFunction()===t.handler&&
+    String(x.getEventType())==='CLOCK'&&!x.getTriggerSourceId());if(matches.length!==1)throw Error('C15_COMMIT_TRIGGER_DRIFT');ScriptApp.deleteTrigger(matches[0]);},
+  stagePins:g=>input.lock(()=>{guardLocal(g);const next=fixed();
+   for(const [k,v] of Object.entries(next)){const current=read(k),baseline=g.priorPins?.[k];
+    if(!same(current,v)&&!same(current,baseline??null))throw Error('C15_COMMIT_PIN_DRIFT');}
+   props.setProperties(Object.fromEntries(Object.entries(next).map(([k,v])=>[k,JSON.stringify(v)])),false);
+   if(!pinsReadback())throw Error('C15_COMMIT_PIN_READBACK');}),
+  pinsReadback,openControl:g=>input.lock(()=>{guardLocal(g);if(!pinsReadback())throw Error('C15_COMMIT_PIN_DRIFT');
+   props.setProperty(root+'control_ref',JSON.stringify(g.targetControlRef));if(!same(old(),g.targetControlRef))throw Error('C15_COMMIT_CONTROL_READBACK');})
+ },g);
+}
+
+// First stage, exact old registry only. Creation is after the old control
+// pointer is closed; a lost creation ACK must never create a second clock.
+// This helper cannot retire an existing trigger or open a writer.
+function _confirmedC15FenceShadow734_(io,g){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>/^[a-f0-9]{64}$/.test(x||''),fail=x=>{throw Error('C15_STAGE_'+x)};
+ if(!g||g.scope!=='C15_FENCE_SHADOW_ONLY_734'||g.ownerApproved!==true||
+    !/^issue734-comment-[1-9]\d*$/.test(g.approvalReceipt||'')||
+    !Number.isSafeInteger(g.approvedAt)||!Number.isSafeInteger(g.expiresAt)||g.approvedAt>io.now()||g.expiresAt<=io.now()||
+    !hex(g.operationSha)||g.operationSha!==io.operationSha||!g.oldControlRef||!g.oldCfg||!g.restoreRef||
+    !g.head||!g.source||!Array.isArray(g.original)||g.original.length!==9||!g.renewal)fail('GRANT');
+ return io.withOwnerLock(()=>{
+  const ctrl='ownerRefreshSingleWriterClock734',shadow='runConfirmedC15Dispatcher734',sorted=v=>v.slice().sort((a,b)=>a.handler.localeCompare(b.handler));
+  if(!g.original.some(t=>t.handler===ctrl&&t.uid===g.renewal.uid)||
+     !['epoch','projectId','cloudAppId'].every(k=>g.renewal[k]===g.oldCfg[k]))fail('RENEWAL');
+  const oldPlan=CONFIRMED_REGULAR_SCHEDULES_.concat({handler:'runConfirmedPortableBackup2230',hour:22,minute:30});
+  _ownerCheckScheduleInventory1680_(g.oldCfg,g.original.filter(t=>t.handler!==ctrl),oldPlan);
+  if(io.hash(c([g.oldCfg,sorted(g.original),g.renewal,oldPlan]))!==g.baselineSha)fail('BASELINE');
+  const inspect=s=>{
+   if(!same(s.cfg,g.oldCfg)||!same(s.head,g.head)||!same(s.source,g.source)||s.pending!==false||
+      !Array.isArray(s.inventory)||new Set(s.inventory.map(t=>t.uid)).size!==s.inventory.length||
+      !same(sorted(s.inventory.filter(t=>t.handler!==shadow)),sorted(g.original))||io.now()>=g.expiresAt)fail('DRIFT');
+   const hits=s.inventory.filter(t=>t.handler===shadow);
+   if(hits.length>1||hits.some(t=>t.eventType!=='CLOCK'||t.source||!t.uid))fail('SHADOW');
+   return hits[0]||null;
+  };
+  let s=io.snapshot(),d=inspect(s);
+  if(s.controlRef!==null){
+   if(d||!same(s.controlRef,g.oldControlRef)||!io.verifyBaseline(g,s))fail('OLD_CONTROL');
+   io.archiveAndClose(g);
+   s=io.snapshot();d=inspect(s);
+  }
+  if(s.controlRef!==null||!io.archiveReadback(g))fail('FENCE');
+  if(!d){
+   if(io.attemptRecorded(g))fail('CREATE_UNCERTAIN');
+   io.recordAttempt(g); // before provider call, immutable exact grant identity
+   io.createShadow();
+   s=io.snapshot();d=inspect(s);
+   if(s.controlRef!==null||!d||!io.archiveReadback(g))fail('SHADOW_READBACK');
+  }else if(!io.attemptRecorded(g))fail('UNREVIEWED_SHADOW');
+  const plan=_confirmedC15Plan734_(g.oldCfg,g.original,g.renewal,d,io.hash);
+  const fenceRef=io.recordFence(g,d,plan);
+  if(!hex(fenceRef?.sha)||!io.fenceReadback(g,d,plan,fenceRef))fail('FENCE_READBACK');
+  return {outcome:'C15_FENCED_SHADOW_READBACK',targetSha:plan.targetSha,dispatcher:d,fenceRef,
+   writesOpen:false,financialWrites:0,oldTriggersRetained:9};
+ });
+}
+
+function _ownerFenceConfirmedC15ShadowGas734_(grantRef){
+ const env=_ownerControlRecordGasEnv1680_(),props=PropertiesService.getScriptProperties(),cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
+ if(!cfg||cfg.projectId!==env.projectId())throw Error('C15_STAGE_CONFIG');
+ const g=_readJointCashRecord734_(env,cfg,grantRef,'c15-fence-grant-734'),root='confirmed_install_'+cfg.epoch+'_',c=_confirmedInputCanonical_,
+  same=(a,b)=>c(a)===c(b),read=k=>JSON.parse(env.get(k)||'null'),key=root+'control_ref',
+  archiveKey=key+'_closed_'+g.oldControlRef?.sha,attemptKey=root+'c15_shadow_attempt',fenceKey=root+'c15_cutover_fence_ref',
+  input=_confirmedInputGasPort_(cfg),authority=_makeConfirmedInputAuthority_(input,cfg);
+ const snapshot=()=>{const v=authority.inspect();return {cfg:read('confirmed_install_config_v1'),controlRef:read(key),head:v.head,source:v.source,pending:v.pending,inventory:_snapshotGasOwnerTriggerInventory_()}};
+ const archiveReadback=()=>same(read(archiveKey),g.oldControlRef)&&read(key)===null;
+ const guardLocal=(open=false)=>{
+  if(!same(input.getHead(),g.head)||input.getPending()!==null||env.now()>=g.expiresAt||
+     !same(read('confirmed_install_config_v1'),g.oldCfg)||!same(read(key),open?g.oldControlRef:null))
+   throw Error('C15_STAGE_LOCAL_FENCE');
+ };
+ function verifyBaseline(){
+  // Owner port checks external legacy exclusion and actual current control.
+  const locked={...env,withUserLock:fn=>fn()},ports=_makeConfirmedInstalledOwnerPorts_(locked);
+  const live=ports.ownerIo.withVerifiedReadFence(()=>ports.ownerIo.readOwnerControl());
+  const ctl=_readJointCashRecord734_(locked,cfg,g.oldControlRef,'control'),
+   schedule=_readJointCashRecord734_(locked,cfg,ctl.scheduleApprovalRef,'schedule-approval'),
+   restore=_readJointCashRecord734_(locked,cfg,g.restoreRef,'c15-restore-734');
+  const financial=authority.inspect();
+  return live.ownerVerified&&live.routeActive&&live.newWritersOpen&&live.legacyExcluded&&
+   same(ctl.scheduleApprovalRef,g.oldScheduleRef)&&same(ctl.readinessRef,g.oldReadinessRef)&&
+   same(read(root+'market_source_plan_ref'),g.originalPlanRef)&&same(read(root+'rolling_domestic_activation_'+g.originalPlanRef.sha),g.originalActivationRef)&&
+   schedule.ownerReviewed===true&&schedule.approved===true&&schedule.backupEnabled===true&&
+   restore.ownerReviewed===true&&restore.backupReadback===true&&restore.restoreReadOnly===true&&restore.rawVerified===true&&
+   same(restore.head,financial.head)&&same(restore.source,financial.source)&&financial.pending===false&&
+   restore.snapshotDigest===financial.snapshotDigest&&restore.journalSha===financial.journalSha;
+ }
+ const attemptRecorded=()=>same(read(attemptKey),grantRef);
+ const recordFence=(_,d,plan)=>{
+  const v={kind:'c15-cutover-fence-734',epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,
+   scope:'C15_FENCED_BASELINE_734',ownerReviewed:true,archiveReadback:true,noInFlightWriter:true,pending:false,archivedControlRef:g.oldControlRef,
+   head:g.head,source:g.source,baselineSha:plan.baselineSha,targetSha:plan.targetSha,dispatcher:d,
+   fenceGrantRef:grantRef,expiresAt:g.expiresAt};
+  const body=JSON.stringify(v),sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-c15-cutover-fence-734-'+sha+'.json';
+  const prior=read(fenceKey);
+  if(prior!==null){if(prior.sha!==sha)throw Error('C15_STAGE_FENCE_DRIFT');return prior;}
+  let hits=env.find(name);if(!Array.isArray(hits)||hits.length>1)throw Error('C15_STAGE_FENCE_LOOKUP');
+  if(!hits.length){const made=env.create(name,body);hits=env.find(name);if(hits.length!==1||hits[0].id!==made.id)throw Error('C15_STAGE_FENCE_CREATE');}
+  const ref={id:hits[0].id,name,sha};
+  if(!same(_readJointCashRecord734_(env,cfg,ref,'c15-cutover-fence-734'),v))throw Error('C15_STAGE_FENCE_OBJECT');
+  input.lock(()=>{guardLocal();props.setProperty(fenceKey,JSON.stringify(ref));if(!same(read(fenceKey),ref))throw Error('C15_STAGE_FENCE_POINTER');});return ref;
+ };
+ return _confirmedC15FenceShadow734_({hash:env.hash,now:env.now,operationSha:env.hash(String(_ownerFenceConfirmedC15ShadowGas734_)+String(_confirmedC15FenceShadow734_)),
+  withOwnerLock:env.withUserLock,snapshot,verifyBaseline,archiveReadback,attemptRecorded,
+  archiveAndClose:g=>input.lock(()=>{guardLocal(true);const old=read(archiveKey);
+   if(old!==null&&!same(old,g.oldControlRef))throw Error('C15_STAGE_ARCHIVE_DRIFT');
+   props.setProperty(archiveKey,JSON.stringify(g.oldControlRef));if(!same(read(archiveKey),g.oldControlRef))throw Error('C15_STAGE_ARCHIVE_READBACK');
+   props.deleteProperty(key);if(read(key)!==null)throw Error('C15_STAGE_CLOSE_READBACK');}),
+  recordAttempt:()=>input.lock(()=>{guardLocal();if(read(attemptKey)!==null)throw Error('C15_STAGE_ATTEMPT_EXISTS');
+   props.setProperty(attemptKey,JSON.stringify(grantRef));if(!attemptRecorded())throw Error('C15_STAGE_ATTEMPT_READBACK');}),
+  createShadow:()=>{guardLocal();ScriptApp.newTrigger('runConfirmedC15Dispatcher734').timeBased().everyMinutes(15).create();},
+  recordFence,fenceReadback:(_,d,p,r)=>{const f=_readJointCashRecord734_(env,cfg,r,'c15-cutover-fence-734');
+   return same(read(fenceKey),r)&&same(f.dispatcher,d)&&f.targetSha===p.targetSha&&archiveReadback();}
+ },g);
+}

@@ -757,3 +757,26 @@ exact-day joint RAW pointer, matching reviewed policy and original date
 proof/source identity, standalone backup pin, immutable RAW record and bytes
 hash readback. No real action or original write. Focused 161/161 passed;
 full CI pending. Do not activate without the C-only actual cutover issuer.
+
+### 2026-12-29 21:24 KST — actual private fenced transition candidate
+Added `confirmed-c-process734-cutover-owner.gs.txt` (excluded from ordinary
+legacy install; owner editor only). First stage independently verifies the
+old exact 9 UIDs, current immutable authorized control, head/source, backup
+restore baseline, and exact owner grant. Archives and closes old control
+before inert new UID creation. A persistent attempt marker rejects an unknown
+creation response without blindly creating a second clock. Exact shadow
+inventory and immutable fence evidence must read back. Second stage requires
+separately issued C_ONLY target work, all operation coverage including
+successor, current re-bound consumer, immutable control/readiness/registry
+and approval, original policy/expiry bounds. Prospective read-only owner
+validation precedes deletion; removes only seven exact UIDs while fenced,
+keeps independent backup and renewal, stages exact new pins, opens one
+control pointer last and reads back. Lost deletion/control acknowledgement
+reconciles the exact observed inventory/reference; no old UID recreated.
+Isolated 317/317 (two new transition scenarios include lost create/delete ACK,
+no deletion before target verification, preserved two reserve clocks).
+Actual GAS adapter is coded but unexecuted; no new owner grant or fence issued,
+no trigger created/deleted, no production source/writer changed. Still need
+actual independent baseline/restore/coverage, exact grant issuer and approved
+new policy/consumer rebind (especially 2027 provider) before live transition.
+Do not execute stage in isolation or leave an unintended paused writer.
