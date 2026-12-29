@@ -45,8 +45,11 @@
     {
       "name": "_jointRebindReadPorts734_",
       "originalSha256": "27127dfd6e7e477d6b58482d84c0e16100e2b5b093dff85868ba8bff61cdd1ef",
-      "candidateSha256": "bc7b659c2ce22e6ece8eafad197381dbcd08fff94c8f15919eca03f21b64ad36",
-      "candidateFile": "confirmed-source-publication.gs.txt"
+      "candidateSha256": "5b537955ddd764d6fe72a2514a5ed480874f43a69fd09a1ef135d172fd546e28",
+      "candidateFile": "confirmed-source-publication.gs.txt",
+      "previousCandidateSha256": "bc7b659c2ce22e6ece8eafad197381dbcd08fff94c8f15919eca03f21b64ad36",
+      "candidateRevision": "f8a37fd6325c73c803232e18a639f00c84997395",
+      "revisionReason": "Share verified archive context with the rolling candidate only. Historical dispatcher and original readback hashes unchanged."
     },
     {
       "name": "_archivedMarketObservationInPlan734_",
