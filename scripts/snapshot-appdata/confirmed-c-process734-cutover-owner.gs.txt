@@ -725,6 +725,39 @@ function _confirmedC15CompileWindows734_(env,cfg,active,review,receipt){
  const fail=k=>{throw Error('C15_PACKAGE_'+k)};
  if(!active.eligible||!Array.isArray(active.plan.jobs)||!Array.isArray(review.slots)||!review.slots.length||
     review.slots.length>490||review.expiresAt!==active.expiresAt||review.auditAt<=now||review.auditAt>active.expiresAt)fail('PLAN');
+ // Derive obligations independently of the proposed slots. A provider retry
+ // on another day is a separate opportunity, never proof of today's work.
+ const market=new Map(),checked=new Map(),dayAt=t=>new Date(t+32400000).toISOString().slice(0,10);
+ const marketKey=(name,date,runDay,lane,code)=>c([name,date,runDay,lane,code]);
+ for(const j of active.plan.jobs){
+  const nav=j.kind==='NAV',name=nav?'NAV':'MARKET_CLOSE',lane=j.handler;
+  const start=Date.parse(j.runDate+'T00:00:00+09:00'),end=Date.parse((j.navObservationThrough||j.runDate)+'T00:00:00+09:00');
+  if(!Number.isFinite(start)||!Number.isFinite(end)||end<start||end-start>10*86400000||
+     !['NAV','CLOSE'].includes(j.kind)||lane!==(nav?'runPortfolioMorningKrxBackfill0845':'runDailyPortfolioClose1900'))fail('JOB');
+  for(let t=start;t<=end;t+=86400000){
+   if(t+86400000<=now||t>=active.expiresAt)continue;
+   const runDay=dayAt(t),date=(nav?j.from:j.targetDate)||runDay,code=nav?j.code||null:null;
+   const k=marketKey(name,date,runDay,lane,code),slotSha=h([active.planRef,j,runDay]);
+   const hold=reason=>holds.push({name,date,runDay,code,reason,slotSha});
+   if(runDay>='2027-01-01'){hold('NO_SUCCESSOR_AUTHORITY');continue;}
+   if(['CLOSED','UNVERIFIED'].includes(j.runDayStatus)){hold('CALENDAR_'+j.runDayStatus);continue;}
+   if(j.runDayStatus!=='OPEN'||(nav?(!['F00001','F00002'].includes(code)||!j.from||j.to!==j.from||date>runDay):j.targetDate!==runDay))fail('JOB');
+   if(nav&&date===runDay&&(j.sameDayObservation!==true||!j.navObservationThrough||j.navObservationThrough<=runDay))fail('SAME_DAY_SCOPE');
+   if(!_effectiveRollingNavJob734_(j,runDay)){hold('OUTSIDE_PROVIDER_CALENDAR');continue;}
+   if(market.has(k))fail('AMBIGUOUS_OBLIGATION');
+   const request={name,date,runDay,lane,code,planSha:active.planRef.sha};
+   const id=c([name,date,code]);
+   if(!checked.has(id))checked.set(id,receipt(request));
+   const proof=checked.get(id);
+   if(proof){
+    if(proof.name!==name||proof.date!==date||proof.code!==code||proof.planSha!==active.planRef.sha||
+       c(proof.source)!==c(review.source)||!['JOINT_READBACK','EXACT_REPLAY'].includes(proof.kind)||
+       !/^[a-f0-9]{64}$/.test(proof.sha||''))fail('MARKET_RECEIPT');
+    hold('ALREADY_VERIFIED_'+proof.sha);
+   }
+   market.set(k,{...request,slotSha,proof:proof?.sha||null,windows:[]});
+  }
+ }
  for(const s of review.slots){
   const {name,date,runDay,earliest,deadline,costMs,lane}=s,route=routes[name];
   if(!Object.keys(s).every(k=>['name','date','runDay','earliest','deadline','costMs','lane','supersedesSlotSha','navCodes'].includes(k)))fail('SLOT_FIELDS');
@@ -754,12 +787,18 @@ function _confirmedC15CompileWindows734_(env,cfg,active,review,receipt){
   }
   if(route==='C_MARKET_DATE'){
    extra.sourceKind=name==='NAV'?'NAV':'CLOSE';
-   if(name==='NAV')extra.navCodes=s.navCodes;
-   const jobs=_scheduledMarketJobs734_(active.plan,lane,runDay,false).filter(j=>j.kind===extra.sourceKind&&
-    (name==='NAV'?j.from===date&&j.to===date&&s.navCodes.includes(j.code):j.targetDate===date));
-   if(!jobs.length||jobs.some(j=>j.runDayStatus!=='OPEN')){hold('NO_OPEN_EXACT_JOB');continue;}
+   if(name==='NAV'&&(!Array.isArray(s.navCodes)||!s.navCodes.length||new Set(s.navCodes).size!==s.navCodes.length||
+      s.navCodes.some(k=>!['F00001','F00002'].includes(k))))fail('NAV_CODES');
+   const items=(name==='NAV'?s.navCodes:[null]).map(code=>market.get(marketKey(name,date,runDay,lane,code)));
+   if(items.every(x=>!x)){hold('NO_OPEN_EXACT_JOB');continue;}
+   if(items.some(x=>!x))fail('UNAPPROVED_MEMBER');
+   const required=items.filter(x=>!x.proof);
+   if(!required.length)continue;
+   if(required.some(x=>x.windows.length))fail('DUPLICATE');
+   if(name==='NAV')extra.navCodes=required.map(x=>x.code);
+   for(const x of required)x.windows.push(h(s));
   }
-  const ack=receipt(s);
+  const ack=route==='C_MARKET_DATE'?null:receipt(s);
   if(ack){hold('ALREADY_VERIFIED_'+ack);continue;}
   const prior=s.supersedesSlotSha?windows.find(x=>x.slotSha===s.supersedesSlotSha):null;
   if(s.supersedesSlotSha&&(!prior||prior.date!==date||prior.route!==route||prior.deadline>earliest||
@@ -773,11 +812,13 @@ function _confirmedC15CompileWindows734_(env,cfg,active,review,receipt){
   if(![at,deadline-1].every(t=>_confirmedC15Route734_({...clock,now:()=>t},cfg,job,active,a)))fail('ROUTE');
   duties[name].push(job.windowSha);windows.push(w);
  }
+ const obligations=[...market.values()];
+ if(obligations.some(x=>!x.proof&&x.windows.length!==1))fail('UNCOVERED');
  if(!windows.length)fail('EMPTY');
  const tasks=windows.map(w=>({...w,windowSha:h(w)})),lanes=CONFIRMED_REGULAR_SCHEDULES_.map(t=>t.handler);
  _confirmedC15Index734_({lanes},{complete:true,uncertain:false,policySha:active.policyRef.sha,sourceSha:h(review.source),
   shardsSha:h(tasks),revision:review.revision,auditAt:review.auditAt,tasks},now,env.hash);
- return {tasks,windows,holds,duties};
+ return {tasks,windows,holds,duties,obligations};
 }
 
 function _ownerPrepareC15ProvisionGas734_(reviewRef,refs={}){
@@ -787,6 +828,7 @@ function _ownerPrepareC15ProvisionGas734_(reviewRef,refs={}){
  const snapshot=()=>{const v=authority.inspect();return {cfg:JSON.parse(env.get('confirmed_install_config_v1')),head:v.head,
   source:v.source,pending:v.pending,controlRef:ptr('control_ref'),inventory:_snapshotGasOwnerTriggerInventory_()}};
  if(cfg.projectId!==env.projectId())throw Error('C15_PACKAGE_PROJECT');
+ const joint=new Map();let inputs;
  return _confirmedC15Provision734_(env,cfg,reviewRef,refs,{snapshot,ptr,read,
   consumer:()=>_rollingPublicationConsumerSha734_(env.hash),
   active:sha=>_readActiveRollingDomesticPlan734_(env,cfg,sha),
@@ -796,14 +838,66 @@ function _ownerPrepareC15ProvisionGas734_(reviewRef,refs={}){
    return _confirmedC15TransitionRestore734_(view,cfg,_makeConfirmedInstalledOwnerPorts_(view),port,authority,r,authority.inspect(),g,null);
   },
   receipt:(s,v)=>{
-   const j=ptr('joint_market734_'+s.date);
-   if(!j)return null;
-   const state=_jointScheduledProcessStatus734_(s.date,null,j).journalState;
-   if(state!=='VERIFIED_READBACK')throw Error('C15_PACKAGE_JOURNAL');
    if(!['JOINT','EVALUATE','HISTORY','MARKET_CLOSE','NAV','FX'].includes(s.name))return null;
-   const sha=_confirmedC15VerifiedTask734_(env,cfg,authority,s,v.source);
-   if(!sha)throw Error('C15_PACKAGE_STALE_RECEIPT');
-   return sha;
+   const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),market=['MARKET_CLOSE','NAV'].includes(s.name);
+   const j=ptr('joint_market734_'+s.date);
+   const ack=(kind,sha)=>({name:s.name,date:s.date,code:s.code,planSha:s.planSha,source:v.source,kind,sha});
+   if(j){
+    if(_jointScheduledProcessStatus734_(s.date,null,j).journalState!=='VERIFIED_READBACK')throw Error('C15_PACKAGE_JOURNAL');
+    if(!joint.has(s.date)){
+     const sha=_confirmedC15VerifiedTask734_(env,cfg,authority,s,v.source);
+     if(!sha)throw Error('C15_PACKAGE_STALE_RECEIPT');
+     joint.set(s.date,{sha,j});
+    }
+    const saved=joint.get(s.date);
+    if(!same(j,saved.j))throw Error('C15_PACKAGE_JOURNAL_DRIFT');
+    if(!market)return saved.sha;
+    if(!saved.lanes){
+     const ref=j.intent.reviewRef,review=read(ref,'publication-review'),p=review.policyApproval;
+     if(ref.sha!==j.intent.reviewSha||p?.date!==s.date||p.sourceKind!=='JOINT_CASH'||p.lane!=='YEAR_END_734'||
+        !same(p.nextSource,v.source)||p.jointEvidenceRef.sha!==j.intent.evidenceSha||
+        _verifyJointCashRecord734_(env,cfg,review,false)!==true)throw Error('C15_PACKAGE_JOINT_SCOPE');
+     saved.lanes=read(p.jointEvidenceRef,'joint-cash-evidence-734').sourceObservation.domestic;
+    }
+    if(saved.lanes.filter(x=>x.kind===(s.code||'closingPrices')&&x.planSha===s.planSha).length!==1)
+     throw Error('C15_PACKAGE_JOINT_MEMBER');
+    return ack('JOINT_READBACK',saved.sha);
+   }
+   if(!market||s.date>new Date(env.now()+32400000).toISOString().slice(0,10))return null;
+   const nav=s.name==='NAV',activeRef=ptr('market_source_plan_ref');
+   if(activeRef?.sha!==s.planSha)throw Error('C15_PACKAGE_PLAN_DRIFT');
+   const prior=()=>{
+    if(!inputs){
+     inputs=authority.io.lock(()=>authority.io.readCommittedInputs());
+     if(!same(_confirmedInputManifest_(inputs,env.hash).source,v.source))throw Error('C15_PACKAGE_SOURCE_DRIFT');
+    }
+    return inputs;
+   };
+   const spec=nav?{kind:'NAV',code:s.code,from:s.date,to:s.date}:(()=>{
+    const jobs=read(activeRef,'market-source-plan').jobs.filter(x=>x.kind==='CLOSE'&&x.targetDate===s.date&&x.runDayStatus==='OPEN');
+    if(jobs.length!==1)throw Error('C15_PACKAGE_SESSION');
+    return {kind:'CLOSE',date:s.date,codes:_independentDomesticCloseCodes734_(prior(),s.date),
+     sessionSha:jobs[0].session.evidenceSha,nhContractSha:jobs[0].nhContractSha};
+   })();
+   const jobSha=env.hash(c(spec)),rr=ptr('market_source_'+jobSha),rp=ptr('market_replay_'+jobSha);
+   if(!rr||!rp)return null;
+   const result=read(rr,'market-source-result'),replay=read(rp,'market-source-replay');
+   if(result.outcome!=='SOURCE_ONLY'||result.planSha!==s.planSha||!same(result.source,v.source)||
+      !same(result.job,spec)||replay.receiptSha!==rr.sha||!same(replay.source,v.source))return null;
+   const extracts=_ownerIssueMarketDateExtracts734_({...env,create(){throw Error('C15_PACKAGE_MISSING_EXTRACT');}},cfg,rp,v.source)
+    .filter(x=>x.kind===(nav?'nav':'closingPrices')&&x.sourceDate===s.date);
+   if(extracts.length!==1)throw Error('C15_PACKAGE_EXTRACT');
+   const reader=_makeVerifiedScheduledMarketExtractReader734_(env,cfg,v.source);
+   const b=reader.readRollingBinding(extracts[0].ref),e=b.extract;
+   if(b.jobSha!==jobSha||b.planSha!==s.planSha||b.sourceReceiptSha!==rr.sha||!reader.stillCurrent()||
+      b.handler!==s.lane||e.sourceDate!==s.date||e.kind!==(nav?'nav':'closingPrices')||
+      nav&&(b.providerClass!==(s.code==='F00001'?'008942':'KR5223AQ0185')||
+       e.provider!==(s.code==='F00001'?'HANWHA_2045_CRPE':'KB_VALUE_ST'))||
+      !same(ptr('market_source_'+jobSha),rr)||!same(ptr('market_replay_'+jobSha),rp))throw Error('C15_PACKAGE_REPLAY');
+   if(e.rollingUnchanged===true)_verifyRollingUnchangedExtract734_(prior(),b,env.hash);
+   else if(nav?e.rows.length!==1||e.rows[0][1]!==s.code:!_jointDomesticCloseCoverage734_(prior(),s.date,spec.codes,e,result.result))
+    throw Error('C15_PACKAGE_MEMBER');
+   return ack('EXACT_REPLAY',extracts[0].ref.sha);
   }});
 }
 
@@ -863,7 +957,7 @@ function _confirmedC15Provision734_(env,cfg,reviewRef,refs,io){
   const request={reviewRef,refs,stage,graphSha,operationSha:env.hash(String(_ownerIssueC15CutoverMetadataGas734_)+String(_confirmedC15IssueMetadata734_)),
    snapshotSha:h(s),recipeSha:h(recipe),originalActivationRef:active.activationRef,originalPolicyRef:active.policyRef,
    originalPlanRef:active.planRef,head,source,approvedUntil:expiresAt,approvalReceipt,approvedAt,expiresAt:r.until};
-  return {stage,graphSha,holds,recipe,permitRequest:request,financialWrites:0};
+  return {stage,graphSha,holds,obligations:graph.obligations,recipe,permitRequest:request,financialWrites:0};
  }
  function check(rows){
   if(!rows.some(x=>refs[x.key]))return false;

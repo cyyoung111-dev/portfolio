@@ -1324,7 +1324,7 @@ test('C15 exact expired hold suppresses remote and financial work; stale approva
  assert.throws(()=>g.runConfirmedC15Dispatcher734(x.event),/_ownerControlRecordGasEnv1680_/);
 });
 
-test('C15 provisioning: independent 13-duty readback, 33 jobs, no implicit January authority, real shadow binding and exact manifest',()=>{
+test('C15 provisioning: independent 13-duty readback, no implicit January authority, real shadow binding and exact manifest',()=>{
  const {p,q,d}=c15(),g=vm.createContext({});
  const load=f=>vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
  for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-source-publication',
@@ -1334,15 +1334,15 @@ test('C15 provisioning: independent 13-duty readback, 33 jobs, no implicit Janua
  const source={manifestSha:hash('source'),seq:16},head={revision:40},consumerSha=hash('mixed');
  const store=new Map(),add=(v,k)=>{const sha=hash(JSON.stringify(v));store.set(sha,{v,k});return {sha};};
  const read=(ref,k)=>{const b=store.get(ref.sha);assert.equal(b.k,k);return b.v;};
- const planRef=add({jobs:33}),policyRef=add({policy:1}),activationRef=add({consumerSha:hash('before')},'rolling-domestic-activation-734');
- const jobs=Array.from({length:33},(_,i)=>({kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',runDate:i?'2026-12-28':day,
-  from:'2026-12-28',to:'2026-12-28',code:'F00002',runDayStatus:'OPEN'}));
+ const planRef=add({jobs:1}),policyRef=add({policy:1}),activationRef=add({consumerSha:hash('before')},'rolling-domestic-activation-734');
+ const jobs=[{kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',runDate:day,
+  from:'2026-12-28',to:'2026-12-28',code:'F00002',runDayStatus:'OPEN'}];
  const active={eligible:true,planRef,policyRef,activationRef,expiresAt,plan:{notBefore:now-1,jobs,rollingApproval:{calendarRef:add({calendar:1})}}};
  const schedule={fenceReceiptSha:hash('fence'),ownerReviewed:true,approved:true,backupEnabled:true,plan,expiresAt},ready={expiresAt,ownerReviewed:true,
   entries:[...p.lanes.filter(x=>!x.includes('Watchdog')),'DEVICE'].map(route=>({source,route,date:today,confirmed:true,readinessSha:hash(route)}))};
  const oldControlRef=add({fenceRef:{sha:hash('fence')},fenceReceiptSha:hash('fence'),exclusionReceiptSha:hash('excl'),exclusionRef:{sha:hash('excl')},mode:'CONFIRMED',writesOpen:true,routeActive:true,expiresAt,scheduleApprovalRef:add(schedule,'schedule-approval'),
   readinessRef:add(ready,'readiness')},'control');
- const restoreRef=add({source},'c15-restore-734'),pins={renew_uid_734:q.renewal,rolling_domestic_staged_plan_ref:planRef};
+ const restoreRef=add({source},'c15-restore-734'),pins={market_source_plan_ref:planRef,renew_uid_734:q.renewal,rolling_domestic_staged_plan_ref:planRef};
  const snap={cfg:q.cfg,inventory:q.inventory,controlRef:oldControlRef,source,head,pending:false};
  const io={snapshot:()=>clone(snap),read,ptr:k=>pins[k],active:()=>active,consumer:()=>consumerSha,restore:(r)=>r.source===source,
   receipt:s=>['JOINT','EVALUATE'].includes(s.name)?hash('verified'):null};
@@ -1447,4 +1447,98 @@ test('C15 readiness retains policy origin and demands both source readback and e
  assert.equal(check({...ready,expiresAt:20}),false);
  assert.equal(check({...ready,policyApproval:{...ready.policyApproval,policyRef:{sha:hash('other')}}}),false);
  g._verifyDec18PolicyRecord734_=()=>false;assert.equal(check(),false);
+});
+
+test('C15 residual exact coverage: two NAV codes cannot collapse into one slot',()=>{
+ const g=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-source-publication','confirmed-c-process734-c15',
+  'confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ const at=(date,hm)=>Date.parse(date+'T'+hm+':00+09:00'),day=n=>'2026-12-'+n;
+ const now=at(day(29),"17:00"),expiresAt=at('2027-01-05','00:00'),env={hash,now:()=>now};
+ const morning='runPortfolioMorningKrxBackfill0845',close='runDailyPortfolioClose1900';
+ const nav=(code,date,d,through=d)=>({kind:'NAV',code,from:day(date),to:day(date),handler:morning,runDayStatus:'OPEN',
+  runDate:day(d),navObservationThrough:day(through),providerOpenDates:Array.from({length:through-d+1},(_,i)=>day(d+i))});
+ const codes=['F00001','F00002'],active={eligible:true,expiresAt,planRef:{sha:hash('plan')},policyRef:{sha:hash('policy')},
+  plan:{notBefore:at(day(15),'00:00'),rollingApproval:{},jobs:codes.map(k=>nav(k,29,30))}};
+ const slot=(date,d,navCodes)=>({name:'NAV',date:day(date),runDay:day(d),lane:morning,navCodes,
+  earliest:at(day(d),'08:45'),deadline:at(day(d),'22:00'),costMs:20000});
+ const review={expiresAt,auditAt:expiresAt,revision:1,source:{seq:16},slots:[slot(29,30,[codes[1]])]};
+ const run=(read=()=>null)=>g._confirmedC15CompileWindows734_(env,{},active,review,read);
+ assert.throws(()=>run(),/C15_PACKAGE_UNCOVERED/);
+ review.slots[0].navCodes=codes;
+ assert.equal(run().tasks.length,1);
+
+ // Synthetic schedule with 33 distinct jobs. Only the published shape of
+ // the last three days is known; no live calendar or prices are copied.
+ const session=d=>({kind:'CLOSE',runDate:day(d),handler:close,runDayStatus:'OPEN',targetDate:day(d)});
+ const closed=(d,kind)=>({kind,handler:kind==='CLOSE'?close:morning,runDate:day(d),runDayStatus:'CLOSED'});
+ active.plan.jobs=[
+  ...[15,16,17,18,21,22].flatMap(d=>[session(d),...codes.map(k=>nav(k,d-1,d))]),
+  ...[19,20].flatMap(d=>[closed(d,'CLOSE'),closed(d,'NAV')]),
+  ...codes.flatMap(k=>[nav(k,24,29,30),nav(k,28,29,31),nav(k,29,30,31),nav(k,30,31)]),
+  session(29),session(30),closed(31,'CLOSE')];
+ assert.equal(new Set(active.plan.jobs.map(x=>hash(JSON.stringify(x)))).size,33);
+ const schedule=(d,lane,name,start,end)=>({name,date:day(d),runDay:day(d),lane,earliest:at(day(d),start),deadline:at(day(d),end),costMs:20000});
+ const market=d=>schedule(d,close,'MARKET_CLOSE','19:00','23:59');
+ const fx=d=>schedule(d,'runPortfolioCloseBackfill2210','FX','22:10','23:50');
+ const kmb={provider:'KMB_MAR_2026',policySha:hash('fx'),observationScope:'EXACT_DATED_MAR_SOURCE_ONLY_734',expiresAt:at(day(31),'00:00')};
+ g._readScheduledRollingKmbPolicy734_=()=>kmb;g._rollingKmbDay734_=()=>({body:{calendarStatus:'OPEN'}});
+ review.fxPolicySha=kmb.policySha;
+ review.slots=[slot(24,29,codes),slot(24,30,codes),slot(29,30,codes),slot(29,31,codes),slot(30,31,codes),
+  market(29),market(30),fx(30),fx(31)];
+ const proof=s=>s.date===day(28)?{...s,source:review.source,sha:hash('28-current'),kind:'JOINT_READBACK'}:null;
+ const calls=[],graph=run(s=>{calls.push(s);return proof(s);});
+ assert.equal(graph.obligations.length,18);
+ assert.equal(graph.obligations.filter(x=>x.proof).length,6);
+ assert.equal(graph.obligations.filter(x=>x.windows.length===1).length,12);
+ assert.equal(calls.filter(s=>s.date===day(28)).length,2);
+ assert.equal(graph.tasks.length,8);
+ assert.equal(graph.tasks.filter(t=>t.route==='C_FX_DATE').length,1);
+ assert.ok(graph.holds.some(x=>x.name==='FX'&&x.runDay===day(31)&&x.reason==='FX_POLICY_OR_CALENDAR'));
+ assert.ok(graph.holds.some(x=>x.name==='MARKET_CLOSE'&&x.runDay===day(31)&&x.reason==='CALENDAR_CLOSED'));
+ assert.deepEqual([...graph.tasks.filter(t=>t.runDay===day(31)).map(t=>t.date)],[day(29),day(30)]);
+ assert.throws(()=>run(),/UNCOVERED/);
+ for(const bad of [{code:'F00002'},{date:day(29)},{source:{seq:15}},{planSha:hash('other')}]){
+  assert.throws(()=>run(s=>proof(s)?{...proof(s),...bad}:null),/MARKET_RECEIPT/);
+ }
+ for(const i of [0,1,2,3,4,5,6]){
+  const saved=review.slots.splice(i,1)[0];assert.throws(()=>run(proof),/UNCOVERED/);review.slots.splice(i,0,saved);
+ }
+ const morningSlot=review.slots[0];
+ morningSlot.earliest=at(day(29),'08:44');assert.throws(()=>run(proof),/WORK_UNVERIFIED/);
+ morningSlot.earliest=at(day(29),'08:45');
+ const partial=run(s=>s.date===day(29)&&s.code===codes[0]?{...s,source:review.source,sha:hash('verified-nav'),kind:'EXACT_REPLAY'}:proof(s));
+ assert.ok(partial.tasks.filter(t=>t.date===day(29)&&t.sourceKind==='NAV').every(t=>t.navCodes.join()===codes[1]));
+ review.slots[0].deadline=at(day(29),'16:01');assert.throws(()=>run(proof),/UNCOVERED/);
+ // Exercise the actual owner read-only adapter, without materializing a
+ // fence or calling a supplier. Stop at the compiler boundary for this check.
+ const journal={intent:{reviewRef:{sha:hash('review')},reviewSha:hash('review'),evidenceSha:hash('evidence')}};
+ const pins={joint_market734_20261228:journal,market_source_plan_ref:active.planRef};
+ const cfg={epoch:'synthetic',projectId:'isolated'},root='confirmed_install_synthetic_';
+ const gasEnv={...env,projectId:()=>cfg.projectId,get:k=>JSON.stringify(k==='confirmed_install_config_v1'?cfg:
+  pins[k.slice(root.length).replaceAll('-','')]??null)};
+ const lanes=codes.map(kind=>({kind,planSha:active.planRef.sha}));
+ const policyApproval={date:day(28),sourceKind:'JOINT_CASH',lane:'YEAR_END_734',nextSource:review.source,jointEvidenceRef:{sha:hash('evidence')}};
+ let count=0;
+ Object.assign(g,{_ownerControlRecordGasEnv1680_:()=>gasEnv,_confirmedInputGasPort_:()=>({}),_makeConfirmedInputAuthority_:()=>({}),
+  _confirmedC15Provision734_:(env,cfg,ref,refs,io)=>run(s=>io.receipt(s,{source:review.source})),
+  _jointScheduledProcessStatus734_:()=>({journalState:'VERIFIED_READBACK'}),_verifyJointCashRecord734_:()=>true,
+  _confirmedC15VerifiedTask734_:()=>{count++;return hash('joint');},
+  _readJointCashRecord734_:(_env,_cfg,_ref,kind)=>kind==='market-source-plan'?active.plan:
+   kind==='publication-review'?{policyApproval}:{sourceObservation:{domestic:lanes}}});
+ // Only NAV remains in this fixture. Future CLOSE would require committed inputs.
+ active.plan.jobs=active.plan.jobs.filter(j=>j.kind==='NAV');
+ review.slots=review.slots.filter(x=>x.name==='NAV');
+ review.slots[0].deadline=at(day(29),'22:00');
+ const fromOwner=()=>g._ownerPrepareC15ProvisionGas734_({});
+ assert.equal(fromOwner().obligations.filter(x=>x.proof).length,6);
+ assert.equal(count,1);
+ const originalClock=env.now;
+ env.now=()=>at(day(30),'00:00');
+ const next=run(proof);assert.equal(next.obligations.length,12);
+ assert.ok(next.obligations.every(x=>x.runDay!==day(29)));
+ env.now=originalClock;
+ lanes.pop();assert.throws(fromOwner,/JOINT_MEMBER/);
+ policyApproval.nextSource={seq:15};assert.throws(fromOwner,/JOINT_SCOPE/);
 });
