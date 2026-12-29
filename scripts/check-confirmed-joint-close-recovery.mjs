@@ -17,3 +17,4 @@ import "./snapshot-appdata/confirmed-c-process734-dispatch-display.test.mjs";
 import "./snapshot-appdata/confirmed-c-process734-compact-queue.test.mjs";
 import "./snapshot-appdata/confirmed-c-process734-us-source.test.mjs";
 import "./snapshot-appdata/confirmed-c-process734-finalization.test.mjs";
+import "./snapshot-appdata/confirmed-c-process734-schedule.test.mjs";

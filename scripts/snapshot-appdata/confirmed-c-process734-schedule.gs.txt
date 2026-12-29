@@ -1,0 +1,115 @@
+// Isolated schedule migration rehearsal. No ScriptApp calls or trigger mutation.
+// The existing renewal and owner activation are pinned to the OLD inventory.
+// A successful comparison is not authority to remove triggers or reuse old approval.
+function _prepareConfirmedC734ScheduleMigration_(cfg,actual,renewal,io){
+ const fail=k=>{throw Error('C734_SCHEDULE_'+k);},same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hash=v=>io.hash(_confirmedInputCanonical_(v)),canonical=_confirmedInputCanonical_;
+ const hourly='runPendingTradeSnapshotRebuild',backup='runConfirmedPortableBackup2230',control='ownerRefreshSingleWriterClock734';
+ if(io?.scope!=='C734_SCHEDULE_FIXTURE_ONLY'||!cfg?.identity||!Array.isArray(actual)||!renewal||
+    !['epoch','projectId','cloudAppId'].every(k=>typeof cfg[k]==='string'&&cfg[k]&&renewal[k]===cfg[k]))fail('CONFIG');
+ const plan=CONFIRMED_REGULAR_SCHEDULES_.concat([{handler:backup,hour:22,minute:30}]);
+ const sorted=x=>x.slice().sort((a,b)=>a.handler.localeCompare(b.handler)||String(a.uid).localeCompare(String(b.uid)));
+ const reg=actual.filter(t=>t.handler!==control),clocks=actual.filter(t=>t.handler===control);
+ if(actual.length!==9||new Set(actual.map(t=>t.uid)).size!==9||actual.some(t=>typeof t.uid!=='string'||!t.uid)||
+    clocks.length!==1||clocks[0].uid!==renewal.uid||clocks[0].eventType!=='CLOCK'||clocks[0].source)fail('CONTROL_CLOCK');
+ const exact=_ownerCheckScheduleInventory1680_(cfg,reg,plan);
+ if(exact.installed!==8||!exact.uidReadback)fail('BASELINE');
+ const retained=sorted(actual.filter(t=>[hourly,backup,control].includes(t.handler)));
+ const removed=sorted(actual.filter(t=>![hourly,backup,control].includes(t.handler)));
+ const targetPlan=plan.filter(t=>[hourly,backup].includes(t.handler));
+ const targetCfg={...cfg,triggers:Object.fromEntries(targetPlan.map(t=>[t.handler,cfg.triggers[t.handler]]))};
+ const baselineSha=hash({inventory:sorted(actual),plan,registry:cfg.triggers,renewal});
+ const targetSha=hash({inventory:retained,plan:targetPlan,registry:targetCfg.triggers,renewal});
+ return Object.freeze({outcome:'CANDIDATE_MIGRATION_PLAN',baselineSha,targetSha,retained,removed,targetPlan,targetCfg,
+  targetInventory:retained,baselinePlan:plan,baselineRegistry:JSON.parse(canonical(cfg.triggers)),
+  requiredRebindings:['SCHEDULE_APPROVAL','OWNER_CONTROL','READINESS_ROUTES','RENEWAL_INVENTORY','SOURCE_CONSUMER','CLOSEOUT_CONTINUITY'],
+  rollback:{retainedUids:retained.map(t=>t.uid),recreate:plan.filter(t=>removed.some(r=>r.handler===t.handler)),
+   deletedUidsReusable:false,requiresFreshInventoryAndOwnerBinding:true},
+  runtimeEnabled:false,operatingWrite:false});
+}
+// Even after the narrowed registry, an old approval or unknown/duplicate clock
+// cannot open the new dispatcher. Verify exact actual event using original gate.
+function _confirmConfirmedC734Dispatcher_(migration,activation,event,io,localOnly=false){
+ const fail=k=>{throw Error('C734_DISPATCH_CLOCK_'+k);},same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hash=v=>io.hash(_confirmedInputCanonical_(v)),hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ const name='runPendingTradeSnapshotRebuild',control='ownerRefreshSingleWriterClock734';
+ const sorted=x=>x.slice().sort((a,b)=>a.handler.localeCompare(b.handler)||String(a.uid).localeCompare(String(b.uid)));
+ if(io?.scope!=='C734_SCHEDULE_FIXTURE_ONLY'||migration?.outcome!=='CANDIDATE_MIGRATION_PLAN'||!migration?.targetCfg||!activation||
+    activation.scope!=='C734_SCHEDULE_REHEARSAL_ONLY'||activation.ownerReviewed!==true||activation.revoked===true||
+    activation.baselineSha!==migration.baselineSha||activation.targetSha!==migration.targetSha||
+    !hex(activation.policySha)||!hex(activation.controlSha)||!hex(activation.sourceConsumerSha)||
+    !Number.isSafeInteger(activation.notBefore)||!Number.isSafeInteger(activation.expiresAt)||io.now()<activation.notBefore||io.now()>=activation.expiresAt||
+    !Array.isArray(activation.rebindings)||!same(activation.rebindings.slice().sort(),migration.requiredRebindings.slice().sort()))fail('APPROVAL');
+ const actual=io.listOwnerTriggers(),registry=io.readRegistry(),renewal=io.readRenewalRegistry();
+ if(!Array.isArray(actual)||!same(sorted(actual),migration.targetInventory)||!same(registry,migration.targetCfg.triggers)||
+    !renewal||renewal.uid!==actual.find(t=>t.handler===control)?.uid||
+    !['epoch','projectId','cloudAppId'].every(k=>renewal[k]===migration.targetCfg[k])||
+    hash({inventory:sorted(actual),plan:migration.targetPlan,registry,renewal})!==migration.targetSha)fail('INVENTORY');
+ if(!localOnly){const verified=io.readVerifiedActivation();
+  if(!same(verified,activation)||!io.verifyExistingExclusionAndControl(activation))fail('AUTHORITY');}
+ const bound=_confirmExistingSnapshotTrigger_(migration.targetCfg,event,name,{...io,listOwnerTriggers:()=>actual});
+ if(io.now()>=activation.expiresAt||!localOnly&&!same(io.readVerifiedActivation(),activation))fail('AUTHORITY_DRIFT');
+ return Object.freeze({...bound,policySha:activation.policySha,consumerSha:activation.sourceConsumerSha,route:name,scope:'C734_SCHEDULE_REHEARSAL_ONLY'});
+}
+// Single common execution budget. Only one date queue can run per wake (the
+// existing queue itself has a hard limit of two actions). Pending Writer
+// reconciliation takes priority; no provider call during unresolved recovery.
+// Due hints are advisory, not proof of source completeness or a grant to write.
+function _runConfirmedC734ScheduledRehearsal_(migration,activation,event,io){
+ const safe=(outcome,extra={})=>({outcome,...extra,operatingWrite:false,eodVerified:false});
+ const bound=_confirmConfirmedC734Dispatcher_(migration,activation,event,io,true);
+ if(typeof io.mayStart!=='function'||typeof io.readDueHints!=='function'||typeof io.readPendingHint!=='function'||
+    typeof io.readCurrentAuthority!=='function'||typeof io.recoverPending!=='function'||typeof io.runDateQueue!=='function')throw Error('C734_SCHEDULER_PORTS');
+ const at=io.now(),h=io.readDueHints(),pending=io.readPendingHint();
+ // A false pending hint must come from the current local authoritative pending
+ // pointer (not cached); the production adapter is not yet connected.
+ // Missing, malformed or overflowed local indexes are held/repairable, never
+ // interpreted as no work. A current pending or stale/unknown hint is checked.
+ if(!Array.isArray(h)||h.length>70||h.some(x=>!x||!/^\d{4}-\d{2}-\d{2}$/.test(x.date)||!Number.isFinite(Date.parse(x.date+'T00:00:00Z'))||new Date(x.date+'T00:00:00Z').toISOString().slice(0,10)!==x.date||!Number.isSafeInteger(x.nextDue)||x.nextDue<0)||
+    new Set(h.map(x=>x.date)).size!==h.length||![true,false,null].includes(pending))return safe('LOCAL_INDEX_HELD');
+ const due=h.filter(x=>x.nextDue<=at).sort((a,b)=>a.nextDue-b.nextDue||a.date.localeCompare(b.date));
+ if(pending===false&&!due.length)return safe('IDLE',{actions:0,nextDue:h.length?Math.min(...h.map(x=>x.nextDue)):null});
+ if(!io.mayStart())return safe('BUDGET_DEFERRED');
+ if(!sameC734Schedule_(io.readVerifiedActivation(),activation)||!io.verifyExistingExclusionAndControl(activation)||io.now()>=activation.expiresAt)return safe('AUTHORITY_HELD');
+ const a=io.readCurrentAuthority(bound);
+ if(!a||![true,false].includes(a.pending)||!a.source||!a.head||!io.verifyExistingExclusionAndControl(activation)||
+    !sameC734Schedule_(io.readVerifiedActivation(),activation)||io.now()>=activation.expiresAt)return safe('AUTHORITY_HELD');
+ if(a.pending)return safe('PENDING_PRIORITY',{result:io.recoverPending(bound,a),actions:0});
+ if(!due.length)return safe('IDLE_AFTER_AUTHORITY_CHECK',{actions:0});
+ if(!io.mayStart())return safe('BUDGET_DEFERRED');
+ const result=io.runDateQueue(due[0].date,bound,a,2);
+ if(!result||!Array.isArray(result.actions)||result.actions.length>2)throw Error('C734_SCHEDULER_BUDGET_CONTRACT');
+ return safe('DATE_QUEUE_DISPATCHED',{date:due[0].date,result,actions:result.actions.length});
+}
+function sameC734Schedule_(a,b){return _confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);}
+// Bind the approved date registry to actual existing queue readers. A missing
+// shard or changed local source pin holds rather than silently skipping work.
+// For best quota use, the production port should supply one local properties
+// snapshot for the compact queues; the original queue CAS still reads fresh.
+function _makeConfirmedC734QueueSchedulePorts_(review,queues,io){
+ const same=sameC734Schedule_,hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(io?.scope!=='C734_SCHEDULE_FIXTURE_ONLY'||!review||!hex(review.policySha)||!Array.isArray(review.dates)||
+    review.dates.length>70||new Set(review.dates).size!==review.dates.length||
+    !same(Object.keys(queues).sort(),review.dates.slice().sort())||
+    typeof io.readLocalAuthorityPointer!=='function')throw Error('C734_DATE_REGISTRY');
+ let captured=null;
+ function readDueHints(){
+  const p=io.readLocalAuthorityPointer();
+  if(!p||!p.source||!hex(p.source.manifestSha)||![true,false,null].includes(p.pending))return null;
+  captured=p;
+  const result=[];
+  for(const date of review.dates){
+   const q=queues[date],h=q.scheduleHint({date,policySha:review.policySha,expectedSource:p.source});
+   if(!h||!('nextDue' in h)||h.nextDue!==null&&!Number.isSafeInteger(h.nextDue)||h.expiredClaims?.length)return null;
+   if(h.nextDue!==null)result.push({date,nextDue:h.nextDue});
+  }
+  return same(p,io.readLocalAuthorityPointer())?result:null;
+ }
+ function readPendingHint(){const p=io.readLocalAuthorityPointer();return captured&&same(captured,p)?p.pending:null;}
+ function runDateQueue(date,bound,a,budget){
+  if(budget!==2||bound.policySha!==review.policySha||!review.dates.includes(date)||!captured||!same(captured.source,a.source))
+   return {outcome:'DATE_SOURCE_DRIFT_HELD',actions:[],nextDue:null};
+  return queues[date].run({date,policySha:review.policySha,consumerSha:bound.consumerSha,route:bound.route,triggerUid:bound.triggerUid,expectedSource:a.source});
+ }
+ return Object.freeze({readDueHints,readPendingHint,runDateQueue});
+}

@@ -169,7 +169,13 @@ function _makeConfirmedC734DispatchCandidate_(cfg,core,io,review){
   }
   return missing.length?safe('PREVIEW_WAITING',{missing}):safe('PREVIEW_READY_HINT',{hintSha:digest([reviewSha,req.date,req.expectedSource,proofs])});
  }
- return Object.freeze({run,readyHint});
+ // Read the existing persisted queue, not a separately maintained due cache.
+ function scheduleHint(req){
+  if(!req||req.policySha!==review.policySha||!req.expectedSource||!hex(req.expectedSource.manifestSha))fail('REQUEST');
+  if(now()>=review.expiresAt)return {nextDue:null,expired:true};
+  const p=inspectPlan(req.expectedSource);return {nextDue:p.nextDue,expiredClaims:p.expiredClaims};
+ }
+ return Object.freeze({run,readyHint,scheduleHint});
 }
 
 // Candidate-only conversion into the existing read-only provisional display

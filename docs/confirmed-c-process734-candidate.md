@@ -424,3 +424,57 @@ checksum-pinned original input authority. The direct edit was removed
 byte-for-byte and the recovery is instead an excluded C adapter over
 its original locked reads. Legacy archive fingerprints remain exact;
 no change to the original authority module or historical readback gate.
+
+## 11th-stage schedule migration and shared budget
+The isolated migration preflight calls the actual existing 8-regular-clock
+inventory checker, then requires the separate owner renewal registry/UID.
+It retains the *same* hourly dispatcher UID, independent backup UID, and
+control renewal UID. Six overlapping regular clocks are proposed for retirement,
+not removed. The planned 8+1 -> 2+1 change does not claim the 5-minute control
+clock can be removed. It records exact old/new inventory/config digests and
+original schedule definitions. A deleted GAS trigger cannot be recreated with
+its old UID; rollback means pause the writer, create only missing old schedule
+definitions, read back their new UIDs and rebind reviewed policy/control before
+resuming. Never pretend to restore its prior UID or reuse expired approvals.
+
+Important integration gate: original _ownerCheckScheduleInventory1680_ accepts
+only seven/eight regular schedules; actual renewal baseline additionally hashes
+the complete inventory and schedule plan. Current owner activation readiness
+also binds all original routes. Therefore deleting six triggers first would
+disable the old authority. The isolated new gate requires exact new registry
+and actual event identity using _confirmExistingSnapshotTrigger_, separate
+reviewed activation and exact schedule, owner-control, readiness, renewal,
+source-consumer and closeout bindings. None are issued here. The hourly typed
+existing source route has special exact retry-target/early-close/inbox limits;
+do not spoof the deleted 19:00/08:45 UIDs. The actual adapter for each reviewed
+source lane (including any new US collection) and the replacement renewal
+inventory gate still need to be connected and approved before real migration.
+
+A common isolated dispatcher checks bounded local due hints (max70 target dates)
+and the local authoritative pending pointer; only one due shard per wake,
+priority by next due then exact date, max two source actions via the existing
+queue contract. When pending is known or unknown, or work is due, validate
+the actual current approval/exclusion and authority before invoking recovery
+or queue. Actual pending takes precedence, no source collection in that tick.
+A genuinely idle tick checks the unchanged registry and actual trigger event
+but does not load the financial object or policy graph. In a 12-idle-wake
+synthetic trial: 12 trigger-list calls, zero financial authority reads, zero
+policy/exclusion reads, zero source or recovery actions. This is *not* an
+operating measurement or a guarantee that idle work never arrives. Production
+must read the authoritative local pending pointer and use the persisted due
+state from the reviewed date shards, not an arbitrary/stale cache; index
+repair and actual dispatch adapters still need integration. The existing queue
+must return its persisted next-due state; future scheduling must not reuse
+stale hints and starve another date. No EOD or operational status inferred.
+
+The follow-up integration exposes a read-only `scheduleHint` directly on
+the actual existing C queue. The date registry adapter reads the approved
+date set and each persisted queue under its existing lock, checks the local
+source/pending pointer before/after, and passes the bound consumer/route/UID
+into the original queue admission. The actual existing two-lane queue
+collects twice, replays twice, then has no due hint; no separate sticky date
+hint survives to monopolize the dispatcher. The production local pointer
+adapter and one bulk property snapshot remain prerequisites, not simulated
+live quota measurements. Completed source readiness must wake the separate
+versioned evaluation lane before the independent EOD seal; the source
+dispatcher alone is not an automatic financial close.

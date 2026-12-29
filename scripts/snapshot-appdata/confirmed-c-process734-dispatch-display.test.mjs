@@ -12,7 +12,7 @@ const ctx=vm.createContext({get Drive(){throw Error('LIVE');},get ScriptApp(){th
 vm.runInContext(['confirmed-input-manifest','confirmed-c-process734-dispatch-display'].map(load).join('\n'),ctx);
 const digest=v=>hash(ctx._confirmedInputCanonical_(v));
 const DAY='2026-12-29',PREV='2026-12-28',at=Date.parse(DAY+'T17:00:00+09:00');
-function queueFixture(jobsFn=f=>[f.job('F00001'),f.job('F00002')],base=null){
+export function queueFixture(jobsFn=f=>[f.job('F00001'),f.job('F00002')],base=null){
  const f=base||coreFixture(),jobs=jobsFn(f),req=f.req(),review={scope:'C734_QUEUE_SHADOW_ONLY',epoch:f.cfg.epoch,policySha:req.policySha,
   expiresAt:f.body.expiresAt,jobKeys:jobs.map(f.c.jobKey),previewTargets:{[DAY]:jobs.map(f.c.jobKey)}};
  const body={schema:1,epoch:f.cfg.epoch,reviewSha:digest(review),policySha:review.policySha,revision:1,jobs};
