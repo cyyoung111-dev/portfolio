@@ -61,20 +61,28 @@ function _runConfirmedC734ScheduledRehearsal_(migration,activation,event,io){
  if(typeof io.mayStart!=='function'||typeof io.readDueHints!=='function'||typeof io.readPendingHint!=='function'||
     typeof io.readCurrentAuthority!=='function'||typeof io.recoverPending!=='function'||typeof io.runDateQueue!=='function')throw Error('C734_SCHEDULER_PORTS');
  const at=io.now(),h=io.readDueHints(),pending=io.readPendingHint();
+ const evaluations=typeof io.readEvaluationDueHints==='function'?io.readEvaluationDueHints():[];
  // A false pending hint must come from the current local authoritative pending
  // pointer (not cached); the production adapter is not yet connected.
  // Missing, malformed or overflowed local indexes are held/repairable, never
  // interpreted as no work. A current pending or stale/unknown hint is checked.
  if(!Array.isArray(h)||h.length>70||h.some(x=>!x||!/^\d{4}-\d{2}-\d{2}$/.test(x.date)||!Number.isFinite(Date.parse(x.date+'T00:00:00Z'))||new Date(x.date+'T00:00:00Z').toISOString().slice(0,10)!==x.date||!Number.isSafeInteger(x.nextDue)||x.nextDue<0)||
     new Set(h.map(x=>x.date)).size!==h.length||![true,false,null].includes(pending))return safe('LOCAL_INDEX_HELD');
+ if(!Array.isArray(evaluations)||evaluations.length>70||evaluations.some(x=>!x||typeof x.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x.date)||!Number.isFinite(Date.parse(x.date+'T00:00:00Z'))||new Date(x.date+'T00:00:00Z').toISOString().slice(0,10)!==x.date||!Number.isSafeInteger(x.nextDue)||x.nextDue<0)||new Set(evaluations.map(x=>x.date)).size!==evaluations.length)return safe('EVALUATION_INDEX_HELD');
+ const ev=evaluations.filter(x=>x.nextDue<=at).sort((a,b)=>a.nextDue-b.nextDue||a.date.localeCompare(b.date));
  const due=h.filter(x=>x.nextDue<=at).sort((a,b)=>a.nextDue-b.nextDue||a.date.localeCompare(b.date));
- if(pending===false&&!due.length)return safe('IDLE',{actions:0,nextDue:h.length?Math.min(...h.map(x=>x.nextDue)):null});
+ if(pending===false&&!due.length&&!ev.length){const next=[...h,...evaluations];return safe('IDLE',{actions:0,nextDue:next.length?Math.min(...next.map(x=>x.nextDue)):null});}
  if(!io.mayStart())return safe('BUDGET_DEFERRED');
  if(!sameC734Schedule_(io.readVerifiedActivation(),activation)||!io.verifyExistingExclusionAndControl(activation)||io.now()>=activation.expiresAt)return safe('AUTHORITY_HELD');
  const a=io.readCurrentAuthority(bound);
  if(!a||![true,false].includes(a.pending)||!a.source||!a.head||!io.verifyExistingExclusionAndControl(activation)||
     !sameC734Schedule_(io.readVerifiedActivation(),activation)||io.now()>=activation.expiresAt)return safe('AUTHORITY_HELD');
  if(a.pending)return safe('PENDING_PRIORITY',{result:io.recoverPending(bound,a),actions:0});
+ if(ev.length&&(!due.length||ev[0].nextDue<=due[0].nextDue)){
+  if(typeof io.runVersionedEvaluation!=='function'||!io.mayStart())return safe('EVALUATION_BUDGET_DEFERRED');
+  const result=io.runVersionedEvaluation(ev[0].date,bound,a);
+  return safe('VERSIONED_EVALUATION_DISPATCHED',{date:ev[0].date,result,actions:0});
+ }
  if(!due.length)return safe('IDLE_AFTER_AUTHORITY_CHECK',{actions:0});
  if(!io.mayStart())return safe('BUDGET_DEFERRED');
  const result=io.runDateQueue(due[0].date,bound,a,2);

@@ -8,9 +8,9 @@ const load=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
 const hash=s=>createHash('sha256').update(s).digest('hex'),clone=v=>JSON.parse(JSON.stringify(v));
 const ctx=vm.createContext({get SpreadsheetApp(){throw Error('LIVE');},get Drive(){throw Error('LIVE');},get UrlFetchApp(){throw Error('LIVE');},get PropertiesService(){throw Error('LIVE');}});
 vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority','confirmed-financial-calculator',
- 'confirmed-calculation-coordinator','confirmed-source-publication','confirmed-portable-backup','confirmed-c-process734-finalization'].map(load).join('\n'),ctx);
+ 'confirmed-calculation-coordinator','confirmed-source-publication','confirmed-portable-backup','confirmed-c-process734-finalization','confirmed-c-process734-seal'].map(load).join('\n'),ctx);
 const digest=v=>hash(ctx._confirmedInputCanonical_(v)),DAY='2026-12-29',PREV='2026-12-28',now=Date.parse(DAY+'T17:00:00+09:00');
-function fixture(){
+export function fixture(){
  const x=previewFixture(),f=x.f,b=x.b,credential='synthetic-c-fixture-owner-credential-0123456789',
   cfg={...f.cfg,maxObjectBytes:1000000,credentialSha:hash(credential),legacyCredentialSha:hash('legacy fixture credential')};
  b.generation=1;f.refresh();const src=f.actual().source;x.domestic.source=src;x.artifacts.source=src;x.fx.proof.historicalSource=src;
@@ -134,4 +134,48 @@ test('missing uncommitted object or changed approval cannot reconnect or create 
  assert.equal(q.run(null).outcome,'PENDING_READ_ONLY_RECONCILIATION');assert.deepEqual(q.writes(),n);
  const r=fixture();r.createLossAt(3);assert.throws(r.run,/lost create response/);r.setApproval(false);
  assert.equal(r.run(null).outcome,'PENDING_READ_ONLY_RECONCILIATION');assert.equal(r.writes().headWrites,1);
+});
+function sealFixture(){
+ const q=fixture(),r=q.run(),live=clone(q.authority.inspect()),archive=clone(q.authority.exportBackup(q.seed,live.head));
+ const midnight=Date.parse(DAY+'T00:00:00+09:00')+86400000,capturedAt=midnight-5400000,at=midnight+60000;
+ const ref={sha:archive.archiveSha,name:'portfolio-backup-'+q.cfg.epoch+'-'+archive.archiveSha+'.json',id:'fixture-independent-archive'};
+ let ctl={ownerVerified:true,singleWriter:true,legacyExcluded:true,regime:'EXISTING_CONTINUOUS_CONTROL',controlSha:hash('next control'),expiresAt:at+3600000};
+ const oldControl=hash('old control'),index={date:DAY,capturedAt,source:live.source,inputObjectSha:live.head.input.sha,archiveRef:ref};
+ const review={scope:'C734_EXISTING_CONTROL_SEAL_REHEARSAL',date:DAY,rowsSha:r.rowsSha,expectedSource:live.source,
+  evaluationKey:ctx._confirmedInputWorkKey_(q.cfg.epoch,'DAILY_CLOSE',DAY,live.source,hash),
+  batchSha:q.snapshot().journal[0].batchSha,policySha:hash('seal policy'),approvalSha:hash('seal approval')};
+ let clock=at,active={sha:review.approvalSha,policySha:review.policySha},back=clone(archive),idx=clone(index),allowed=true;
+ const identity=Object.fromEntries(['epoch','projectId','cloudAppId','packageSha'].map(k=>[k,q.cfg[k]]));
+ const base={...identity,date:DAY,state:'TRACKING',archiveSha:ref.sha,inputObjectSha:index.inputObjectSha,
+  source:live.source,startedAt:capturedAt,lastAt:capturedAt,coveredThrough:midnight+30000,lastControlSha:oldControl,witnessSha:hash('seed')};
+ const env={scope:'C734_EXISTING_CLOSEOUT_FIXTURE_ONLY',hash,now:()=>clock,projectId:()=>q.cfg.projectId,
+  verifyReviewedSeal:x=>allowed&&x.approvalSha===review.approvalSha,readVerifiedControl:()=>clone(ctl),readVerifiedSealApproval:()=>clone(active),
+  readCloseoutIndex:()=>clone(idx),get(k){
+   if(k.endsWith('_control_ref'))return JSON.stringify({sha:ctl.controlSha});
+   if(k.endsWith('_continuity'))return JSON.stringify(pin);
+   return null;
+  }};
+ // Existing function must witness an unbroken lease across midnight.
+ const witness={...identity,at:midnight+1000,expiresAt:ctl.expiresAt,source:live.source,inputObjectSha:index.inputObjectSha,
+  previousControlSha:oldControl,controlSha:ctl.controlSha,triggerVerified:true,outcome:'RENEWED',mode:'CONFIRMED'};
+ let pin=clone(ctx._advanceJointCloseoutContinuity734_(env,q.cfg,base,witness));
+ const backup={scope:'C734_INDEPENDENT_FIXTURE_ONLY',read:()=>({name:ref.name,text:JSON.stringify(back)})};
+ return {q,review,env,backup,live,base,witness,midnight,run:()=>ctx._verifyConfirmedC734StoredCloseout_(q.cfg,env,q.authority,review,backup),
+  setClock:v=>clock=v,setControl:v=>ctl={...ctl,...v},setPin:v=>pin=v,setBackup:v=>back=v,setIndex:v=>idx=v,setApproval:v=>active=v,setAllowed:v=>allowed=v};
+}
+test('C existing independent financial archive and original continuous midnight gate certify exact saved version only',()=>{
+ const s=sealFixture(),before=s.q.writes(),r=s.run();assert.equal(r.outcome,'EXACT_STORED_CLOSEOUT_REHEARSAL_VERIFIED');
+ assert.equal(r.eodVerified,true);assert.equal(r.productionEodVerified,false);assert.equal(r.restoreReadOnly,true);
+ assert.deepEqual(s.q.writes(),before);
+});
+test('C prior versioned save does not become final before boundary or with missing original continuous proof',()=>{
+ const s=sealFixture();s.setClock(s.midnight-1);assert.equal(s.run().outcome,'MIDNIGHT_NOT_REACHED');
+ s.setClock(s.midnight+60000);s.setPin(s.base);assert.equal(s.run().outcome,'CONTINUITY_HELD');
+ assert.throws(()=>ctx._advanceJointCloseoutContinuity734_(s.env,s.q.cfg,{...s.base,coveredThrough:s.midnight},s.witness),/CONTINUITY_GAP/);
+});
+test('C new durable policy cannot borrow old continuity, changed approval or digest cannot seal',()=>{
+ const s=sealFixture();s.setControl({regime:'DURABLE_CANDIDATE'});assert.equal(s.run().outcome,'CURRENT_AUTHORITY_HELD');
+ s.setControl({regime:'EXISTING_CONTINUOUS_CONTROL'});s.setApproval({sha:hash('changed')});assert.equal(s.run().outcome,'CURRENT_AUTHORITY_HELD');
+ const t=sealFixture();t.review.rowsSha=hash('wrong');assert.equal(t.run().outcome,'EVALUATION_RECEIPT_HELD');
+ const u=sealFixture();u.setBackup({archiveSha:hash('wrong')});assert.equal(u.run().outcome,'ARCHIVE_READBACK_HELD');
 });

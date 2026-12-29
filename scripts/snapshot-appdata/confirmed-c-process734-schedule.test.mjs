@@ -87,3 +87,21 @@ test('C actual existing date queue due reader reflects persisted claims and repl
  assert.equal(q.counts().collects,2);assert.equal(q.counts().replays,2);
  p.pending=true;assert.equal(ports.readPendingHint(),null);
 });
+import {fixture as versionedFixture} from './confirmed-c-process734-finalization.test.mjs';
+test('C source-complete evaluation lane calls real versioned engine once, separate from source jobs and EOD',()=>{
+ const q=fixture(),f=versionedFixture(),day='2026-12-29';
+ q.activation.policySha=f.body.policySha;q.setVerified(q.activation);
+ q.io.readCurrentAuthority=()=>clone(f.authority.inspect());
+ q.io.readEvaluationDueHints=()=>[{date:day,nextDue:q.now}];
+ let runs=0;q.io.runVersionedEvaluation=(date,bound,a)=>{assert.equal(date,day);assert.equal(bound.policySha,f.body.policySha);assert.deepEqual(a.source,f.req.expectedSource);runs++;return f.run();};
+ q.setHints([{date:'2026-12-28',nextDue:q.now+1000}]);
+ const r=q.run();assert.equal(r.outcome,'VERSIONED_EVALUATION_DISPATCHED');assert.equal(r.result.outcome,'VERSIONED_EVALUATION_READBACK');
+ assert.equal(r.eodVerified,false);assert.equal(r.result.eodVerified,false);
+ assert.equal(runs,1);assert.equal(q.count.queue,0);
+});
+test('C pending recovery continues before due versioned evaluation, budget exhaustion holds',()=>{
+ const q=fixture();q.io.readEvaluationDueHints=()=>[{date:'2026-12-29',nextDue:q.now}];
+ q.io.runVersionedEvaluation=()=>{throw Error('not allowed');};
+ q.setActualPending(true);assert.equal(q.run().outcome,'PENDING_PRIORITY');
+ q.setActualPending(false);q.setBudget(false);assert.equal(q.run().outcome,'BUDGET_DEFERRED');
+});

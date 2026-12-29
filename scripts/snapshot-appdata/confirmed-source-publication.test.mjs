@@ -3568,6 +3568,17 @@ test('contiguous joint target periods can overlap only in observation time; prio
  v._verifyRollingKmbPolicyRef734_=(_env,_cfg,r)=>fxBodies.get(r.sha);
  assert.equal(v._jointRollingQueue734_(env,cfg).windows.length,2);
  assert.equal(v._jointYearEndPolicy734_(env,cfg).ref.sha,second.ref.sha);
+ // C read-only successor readiness over actual existing immutable queue;
+ // no approval creation and no future provider inference.
+ vm.runInContext(readFileSync(new URL('./confirmed-c-process734-seal.gs.txt',import.meta.url),'utf8'),v);
+ const succession=dates=>v._inspectConfirmedC734PolicySuccession_({...env,scope:'C734_POLICY_REHEARSAL_ONLY'},cfg,dates);
+ const pre=succession(['2026-12-21','2026-12-22','2027-01-04']);
+ assert.equal(pre.outcome,'SUCCESSOR_GAP_HELD');
+ assert.deepEqual(clone(pre.checks.map(x=>x.outcome)),['REVIEWED_CURRENT_WINDOW','REVIEWED_CURRENT_WINDOW','NO_REVIEWED_WINDOW']);
+ assert.equal(pre.providerWindowsChecked,2);assert.equal(pre.policyChanged,false);
+ assert.equal(succession(['2026-12-21','2026-12-22']).outcome,'REVIEWED_WINDOWS_PRESENT');
+ const oldFx=fxBodies.get(second.fxRef.sha);fxBodies.delete(second.fxRef.sha);
+ assert.equal(succession(['2026-12-22']).checks[0].outcome,'PROVIDER_OR_PLAN_UNVERIFIED');fxBodies.set(second.fxRef.sha,oldFx);
  let pick=v._selectJointRollingDueDate734_(env,cfg,'2026-12-22');
  assert.equal(pick.policy.ref.sha,first.ref.sha);assert.equal(pick.planRef.sha,first.close.sha);
  const p=pick.policy, bindings=v._jointRollingTargetPlans734_(env,cfg,p,pick.date);

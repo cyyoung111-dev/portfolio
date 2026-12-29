@@ -478,3 +478,73 @@ adapter and one bulk property snapshot remain prerequisites, not simulated
 live quota measurements. Completed source readiness must wake the separate
 versioned evaluation lane before the independent EOD seal; the source
 dispatcher alone is not an automatic financial close.
+
+## 12th-stage transition boundary: versioned evaluation, old-control final seal, approved successor
+The unified schedule now recognizes a separate due versioned-evaluation
+lane (one Writer rehearsal per wake, not fan-out); pending recovery remains
+first. The test invokes the actual stage-10 Writer rather than counting a
+simulated result, and independently restores the stored financial archive.
+The due evaluation hint itself does not confer permission; the original
+stage-10 reviewed exact input/output approval, current fence and linked
+receipt are still required. The live local evaluation-index adapter,
+automatic rescheduling following exact completed source replay, and actual
+new reviewed publication authority are not installed.
+
+The C read-only seal comparator runs the original portable archive restore
+and the actual _advanceJointCloseoutContinuity734_ /
+_readJointCloseoutContinuity734_ on the exact saved version. It verifies
+the existing independent archive ref, source/input/head, exact saved
+evaluation work key, journal batch/row hashes, snapshot digest, original
+continuous lease past midnight, current nonexpired exclusive control, and
+mutable head/approval/closeout pin after restore. A key bug found during
+rehearsal: the original work key has prefix job-, and the durable storage
+head is an object pointer, not the Writer snapshot digest/generation.
+Use actual restored snapshot digest/generation, not nonexistent head fields.
+The positive test verifies the original continuous-control regime only;
+durable C mode cannot borrow that proof. No production EOD or real backup
+is written. Changed source/approval or a gap in the existing lease holds.
+
+Approval succession uses the actual existing rolling queue and its original
+provider/calendar/plan verification instead of issuing or extending an
+approval. Explicit read-only date preflight reports missing, expired,
+closed, current/future reviewed window or provider/plan unverified. Reuses
+each validated policy window once per invocation. Existing approved
+windows may auto-select by time; 2027 TWAP must remain unverified until an
+actual separately reviewed supplier/method/calendar. This is not a new
+approved window and cannot rebind new consumer SHA by itself. Existing
+policy validator fixes the route set to the original morning + hourly
+names; narrowing actual triggers alone is unsafe because provider jobs
+still bind their original approved handler.
+
+### Production cutover gate (do not skip)
+Static inspection of the actual entry confirms the 6 clock removals affect
+more than finance-object reads. A single C dispatcher must retain these
+existing functional responsibilities:
+- 08:45: NAV original receipt/replay + morning KMB + joint publication.
+- 19:00: domestic CLOSE fallback and source-linked evaluation/display.
+- 20:30: existing watchdog/repair status and authorized recovery.
+- 22:10: exact-date KMB / source recovery, including prior pending impact.
+- 23:10 and 00:30: historical exact-target recovery and retained archive.
+- hourly retained: transaction impact recalculation, independent NAV inbox,
+  early CLOSE and FX, NH token maintenance, display copy, plan succession,
+  joint pending recovery, Seibro dividend (5th/10th 10–16).
+- independent 22:30: financial archive + RAW external backup and read-only
+  restore/resume. Retain the existing UID; do not combine with Writer.
+- existing five-minute control: actual lease coverage and inventory binding,
+  retained until a separately proven equivalent continuous authority.
+
+Actual sources remain in existing modules/allowlisted production; the C
+rehearsal modules are excluded from GAS installation. A direct replacement
+today would drop owner runtime adapters, not simply optimize them. Before
+a single transactional cutover: (1) connect real reviewed source route
+and current local pending/due state; (2) verify all original recurring
+responsibilities, source policy/consumer and renewal inventory with exact
+new registry while the old operation remains active; (3) bind versioned
+publication + original archive/seal without duplicating financial writes;
+(4) check 2027 reviewed policy/provider availability; (5) compare actual
+server code/UIDs, obtain exact scope approval, save immutable rollback
+code/config, pause old Writer, verify no pending work, replace routing
+and only then retire duplicate triggers under the new authorization.
+On failure no dual writers; restore prior code/registry (fresh UIDs for
+deleted clock recreation) and independently rebind before resuming.
+Actual original GAS, approval, reservation and data remain unchanged.
