@@ -846,7 +846,9 @@ function _confirmedC15SuccessorRecovery734_(r,prior,next,s,now,hash){
   r.noInFlightWriter===true&&s.pending===false&&Number.isSafeInteger(r.observedAt)&&
   r.observedAt<=now&&now-r.observedAt<=300000&&next.approvedAt>=r.observedAt&&next.approvedAt<=now&&
   r.approvalReceipt===next.approvalReceipt&&prior.approvalReceipt!==next.approvalReceipt&&
-  r.snapshotSha===hash(c(s))&&['before','after','head','source','targetSha','inventory','controlKey','nextPlanRef']
+  r.snapshotSha===hash(c(s))&&same(next.restoreAnchor??null,prior.restoreAnchor??null)&&
+  (next.allowVerifiedContinuityRebase===true)===(prior.allowVerifiedContinuityRebase===true)&&
+  ['before','after','head','source','targetSha','inventory','controlKey','nextPlanRef']
     .every(k=>same(prior[k],next[k]));
 }
 function _confirmedC15SuccessorSwitch734_(io,g){
@@ -978,7 +980,7 @@ function _ownerRunConfirmedC15SuccessorGas734_(cfg,event,grantRef){
   const w=_readJointCashRecord734_(locked,cfg,a.workRef,'c15-work-734'),restore=_readJointCashRecord734_(locked,cfg,a.restoreRef,'c15-restore-734'),v=authority.inspect();
   if(typeof _confirmedC15CutoverWork734_!=='function'||!_confirmedC15CutoverWork734_(state.plan,a,w,restore.source,env.now(),env.hash)||
      !same(v.head,g.head)||!same(v.source,g.source)||v.pending||
-     !same(restore.head,original.head)||!same(restore.source,original.source)||
+     !same(restore.head,original.restoreAnchor?.head??original.head)||!same(restore.source,original.restoreAnchor?.source??original.source)||
      restore.ownerReviewed!==true||restore.backupReadback!==true||restore.restoreReadOnly!==true||restore.rawVerified!==true)return false;
   if(same(restore.head,v.head)&&same(restore.source,v.source)){
    if(restore.snapshotDigest!==v.snapshotDigest||restore.journalSha!==v.journalSha)return false;
@@ -1004,7 +1006,7 @@ function _ownerRunConfirmedC15SuccessorGas734_(cfg,event,grantRef){
  }
  const operationSha=env.hash(String(_ownerRunConfirmedC15SuccessorGas734_)+String(_confirmedC15SuccessorSwitch734_)+String(_confirmedC15SuccessorRecovery734_)+String(_confirmedC15DeriveSuccessorControl734_));
  if(original.scope!=='C15_REVIEWED_SUCCESSOR_734'||original.ownerApproved!==true||original.providerCollectionAuthorized!==false||
-    original.operationSha!==operationSha||!/^issue734-comment-[1-9]\d*$/.test(original.approvalReceipt||'')||
+    original.operationSha!==operationSha||original.restoreAnchor&&!original.recoveryRef||!/^issue734-comment-[1-9]\d*$/.test(original.approvalReceipt||'')||
     !Number.isSafeInteger(original.approvedAt)||original.approvedAt>env.now()||!Number.isSafeInteger(original.notBefore)||
     original.notBefore<original.approvedAt||!Number.isSafeInteger(original.expiresAt)||original.expiresAt<=original.notBefore)
   throw Error('C15_SUCCESSOR_GRANT');
@@ -1016,7 +1018,10 @@ function _ownerRunConfirmedC15SuccessorGas734_(cfg,event,grantRef){
    if(!prior.grantRef||!next.recoveryRef)return false;
    const proof=_readJointCashRecord734_(env,cfg,next.recoveryRef,'c15-successor-recovery-734');
    const oldGrant=_readJointCashRecord734_(env,cfg,prior.grantRef,'c15-plan-successor-734');
-   const effective={...oldGrant,before:prior.before,after:prior.after,head:prior.head,source:prior.source};
+   const anchor=oldGrant.restoreAnchor??{head:oldGrant.head,source:oldGrant.source};
+   const changed=!same(oldGrant.head,prior.head)||!same(oldGrant.source,prior.source);
+   const effective={...oldGrant,before:prior.before,after:prior.after,head:prior.head,source:prior.source,
+    ...(changed?{restoreAnchor:anchor}:{})};
    return same(proof.previousGrantRef,prior.grantRef)&&_confirmedC15SuccessorRecovery734_(proof,effective,next,s,env.now(),env.hash);
   },
   withOwnerLock:fn=>fn(),snapshot,verifyCurrent,verifyNext,readCommitted,readIntent:()=>read(intentKey),
@@ -1051,7 +1056,7 @@ function _ownerStageConfirmedC15SuccessorGas734_(grantRef){
   props=PropertiesService.getScriptProperties(),c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),
   input=_confirmedInputGasPort_(cfg),authority=_makeConfirmedInputAuthority_(input,cfg),read=k=>JSON.parse(env.get(k)||'null');
  return env.withUserLock(()=>{
-  if(g.scope!=='C15_REVIEWED_SUCCESSOR_734'||g.ownerApproved!==true||g.providerCollectionAuthorized!==false||
+  if(g.scope!=='C15_REVIEWED_SUCCESSOR_734'||g.ownerApproved!==true||g.providerCollectionAuthorized!==false||g.restoreAnchor&&!g.recoveryRef||
      !/^issue734-comment-[1-9]\d*$/.test(g.approvalReceipt||'')||
      g.operationSha!==env.hash(String(_ownerRunConfirmedC15SuccessorGas734_)+String(_confirmedC15SuccessorSwitch734_)+String(_confirmedC15SuccessorRecovery734_)+String(_confirmedC15DeriveSuccessorControl734_))||
      !Number.isSafeInteger(g.approvedAt)||g.approvedAt>env.now()||!Number.isSafeInteger(g.notBefore)||g.notBefore<g.approvedAt||
@@ -1068,7 +1073,10 @@ function _ownerStageConfirmedC15SuccessorGas734_(grantRef){
    const prior=read(root+'c15_successor_intent'),proof=_readJointCashRecord734_(env,cfg,g.recoveryRef,'c15-successor-recovery-734');
    if(!prior?.grantRef||!same(read(key),prior.grantRef)||!same(proof.previousGrantRef,prior.grantRef))throw Error('C15_SUCCESSOR_STAGE_RECOVERY');
    const oldGrant=_readJointCashRecord734_(env,cfg,prior.grantRef,'c15-plan-successor-734');
-   recovery=_confirmedC15SuccessorRecovery734_(proof,{...oldGrant,before:prior.before,after:prior.after,head:prior.head,source:prior.source},g,s,env.now(),env.hash);
+   const anchor=oldGrant.restoreAnchor??{head:oldGrant.head,source:oldGrant.source};
+   const changed=!same(oldGrant.head,prior.head)||!same(oldGrant.source,prior.source);
+   recovery=_confirmedC15SuccessorRecovery734_(proof,{...oldGrant,before:prior.before,after:prior.after,head:prior.head,source:prior.source,
+    ...(changed?{restoreAnchor:anchor}:{})},g,s,env.now(),env.hash);
    if(!recovery)throw Error('C15_SUCCESSOR_STAGE_RECOVERY');
   }else{
    const state=_confirmedC15OwnerState734_(locked,cfg,_makeConfirmedInstalledOwnerPorts_(locked),inventory);

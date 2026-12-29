@@ -848,3 +848,13 @@ unknown staged response, lost acknowledgement and preservation of live
 financial references in derived control. Actual Apps Script successor
 and cutover adapters remain unexecuted; CI required. This is preparation,
 not proof of production or of new-provider/renewal continuity.
+
+
+### 2026-12-29 22:04 KST — recovery binding review
+Fresh cutover recovery must keep the previously approved prior metadata
+pins; a successor recovery after continuity rebase binds the effective
+prior intent and the original immutable backup anchor, not a substituted
+new anchor. Exact recovery rejects changed pins, changed anchor and
+changed continuity scope. Isolated 325/325 pass; latest CI required.
+No actual owner approval, runtime metadata, provider operation or trigger
+mutation. Cutover/normalization remains unverified in production.

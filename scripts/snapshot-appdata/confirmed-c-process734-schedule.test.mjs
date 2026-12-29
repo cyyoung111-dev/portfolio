@@ -1131,7 +1131,7 @@ test('C15 expired partial commit needs fresh exact recovery, same old grant neve
   operationSha,oldCfg:q.cfg,targetCfg,original:q.inventory,renewal:q.renewal,dispatcher:d,fenceRef:ref('fence'),approvalRef:ref('approval'),
   oldControlRef:ref('old'),targetControlRef:ref('new'),head,source,baselineSha:p.baselineSha,targetSha:p.targetSha,retire:q.inventory.filter(t=>!p.target.some(r=>r.uid===t.uid)),
   originalPlanRef:ref('plan'),originalActivationRef:ref('original-act'),originalPolicyRef:ref('policy'),originalApprovalExpiresAt:x.io.now()+7200000,activePlanRef:ref('plan'),
-  policyRef:ref('policy'),activationRef:ref('activation'),registryRef:ref('registry'),workRef:ref('work'),coverageRef:ref('coverage'),successorRef:ref('successor')};
+  policyRef:ref('policy'),activationRef:ref('activation'),registryRef:ref('registry'),workRef:ref('work'),coverageRef:ref('coverage'),successorRef:ref('successor'),priorPins:{}};
  const c=gctx._confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);let control=null,cfg=q.cfg,inventory=q.inventory.concat(d),attempt=null,intent=null,recovery=null,removed=[];
  const snapshot=()=>({cfg,controlRef:control,head,source,pending:false,inventory:clone(inventory)});
  const io={hash,now:x.io.now,operationSha,withOwnerLock:f=>f(),snapshot,fenceStillCurrent:()=>true,verifyTarget:()=>true,
@@ -1240,4 +1240,20 @@ test('C15 continuity-derived successor changes only reviewed metadata, retains l
  assert.equal(v.control.c15ApprovalSha,r('new').sha);assert.equal(v.control.expiresAt,ctl.expiresAt);assert.equal(v.control.c15ExpiresAt,a.expiresAt);
  assert.deepEqual(clone(v.ready.entries),clone(ready.entries));assert.deepEqual(clone(v.schedule.plan),clone(schedule.plan));
  assert.throws(()=>ctx._confirmedC15DeriveSuccessorControl734_(ctl,schedule,ready,r('new'),{...a,ownerApproved:false},now),/DERIVATION/);
+});
+
+test('C15 fresh successor recovery cannot alter the original continuity anchor or effective pins',()=>{
+ const x=c15(),c=ctx._confirmedInputCanonical_,h=v=>hash(c(v)),now=x.io.now(),ref=k=>({sha:hash(k)}),head={revision:39},source={sourceGeneration:17};
+ const before={control:ref('old'),plan:ref('old-plan')},after={control:ref('new'),plan:ref('new-plan')};
+ const prior={before,after,head,source,targetSha:x.p.targetSha,inventory:x.p.target,controlKey:'control',nextPlanRef:after.plan,
+  allowVerifiedContinuityRebase:true,restoreAnchor:{head:{revision:38},source:{sourceGeneration:16}},approvalReceipt:'issue734-comment-123',approvedAt:now-60000};
+ const snapshot={head,source,pending:false,inventory:x.p.target,pins:{control:null,plan:after.plan}};
+ const next={...prior,approvalReceipt:'issue734-comment-124',approvedAt:now};
+ const proof={scope:'C15_SUCCESSOR_EXACT_RECOVERY_734',ownerReviewed:true,ownerApproved:true,noInFlightWriter:true,observedAt:now,
+  approvalReceipt:next.approvalReceipt,snapshotSha:h(snapshot)};
+ const run=g=>ctx._confirmedC15SuccessorRecovery734_(proof,prior,g,snapshot,now,hash);
+ assert.equal(run(next),true);
+ assert.equal(run({...next,restoreAnchor:{head,source}}),false);
+ assert.equal(run({...next,after:{...after,control:ref('wrong')}}),false);
+ assert.equal(run({...next,allowVerifiedContinuityRebase:false}),false);
 });

@@ -11,7 +11,7 @@ function _confirmedC15RecoveryRecord734_(r,prior,next,s,kind,hash,now){
     !keys.every(k=>same(prior[k],next[k]))||!same(s.head,next.head)||!same(s.source,next.source)||
     r.snapshotSha!==hash(c(s)))return false;
  if(kind==='COMMIT_RESUME')return ['targetCfg','targetSha','dispatcher','retire','targetControlRef','approvalRef','fenceRef',
-   'originalPlanRef','originalActivationRef','originalPolicyRef','originalApprovalExpiresAt','activePlanRef','policyRef','activationRef','registryRef','workRef','coverageRef','successorRef']
+   'originalPlanRef','originalActivationRef','originalPolicyRef','originalApprovalExpiresAt','activePlanRef','policyRef','activationRef','registryRef','workRef','coverageRef','successorRef','priorPins']
   .every(k=>same(prior[k],next[k]))&&next.expiresAt<=next.originalApprovalExpiresAt;
  if(['SHADOW_RETRY','SHADOW_ADOPT'].includes(kind)){
   const shadow=s.inventory.filter(t=>t.handler==='runConfirmedC15Dispatcher734'),rest=s.inventory.filter(t=>t.handler!=='runConfirmedC15Dispatcher734');
