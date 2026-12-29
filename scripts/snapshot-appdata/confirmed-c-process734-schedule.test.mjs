@@ -1189,6 +1189,32 @@ test('C15 owner metadata issuance is bound to exact reviewed recipe; replay reus
  allow=false;assert.throws(()=>gctx._confirmedC15IssueMetadata734_(io,cfg,permit,recipe),/BASELINE/);assert.equal(created,2);
 });
 
+test('C15 metadata 13-duty issuance uses two complete authority reads, guards every record, rejects late drift',()=>{
+ const x=c15(),g=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-c15','confirmed-c-process734-cutover-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ const h=v=>hash(g._confirmedInputCanonical_(v)),cfg=x.q.cfg,head={revision:40},source={sourceGeneration:16};
+ const snap={cfg,head,source,pending:false,controlRef:null,inventory:x.q.inventory};
+ const recipe=Array.from({length:13},(_,i)=>({key:'duty'+i,kind:'c15-duty-evidence-734',body:{duty:i}}));
+ const permit={scope:'C15_EXACT_METADATA_ISSUANCE_734',ownerApproved:true,approvalReceipt:'issue734-comment-123',
+  approvedAt:x.io.now()-1,expiresAt:x.io.now()+300000,approvedUntil:x.io.now()+3600000,operationSha:hash('issuer'),snapshotSha:h(snap),recipeSha:h(recipe),head,source};
+ let full=0,fast=0,created=0,readback=0,allow=true,corrupt=false,driftAt=0;
+ const records=new Map(),io={hash,now:x.io.now,operationSha:permit.operationSha,verifiedDutyRecipeSha:permit.recipeSha,
+  withOwnerLock:f=>f(),snapshot:()=>{full++;return corrupt&&full>1?{...snap,source:{sourceGeneration:17}}:snap;},
+  verifyOriginalApproval:()=>allow,find:name=>records.has(name)?[{id:records.get(name).id,name}]:[],
+  create(name,body){created++;const id='fixture-'+created;records.set(name,{id,body});return {id};},
+  read:r=>{readback++;return JSON.parse(records.get(r.name).body);}};
+ const run=()=>g._confirmedC15IssueMetadata734_(io,cfg,permit,recipe);
+ assert.equal(run().issuedCount,13);assert.equal(full,15);assert.equal(created,13);assert.equal(readback,13);
+ full=fast=readback=0;io.guardSnapshot=(s,p)=>{fast++;assert.deepEqual(clone(s),clone(snap));assert.equal(p,permit);return !driftAt||fast<driftAt;};
+ assert.equal(run().issuedCount,13);assert.equal(full,2);assert.equal(fast,14);assert.equal(created,13);assert.equal(readback,13);
+ full=fast=readback=0;driftAt=7;assert.throws(run,/DRIFT/);assert.equal(readback,6);assert.equal(full,1);
+ full=fast=readback=0;driftAt=0;corrupt=true;assert.throws(run,/DRIFT/);assert.equal(full,2);
+ full=fast=readback=0;corrupt=false;driftAt=14;assert.throws(run,/DRIFT/);assert.equal(readback,13);
+ full=fast=readback=0;driftAt=0;const guard=io.guardSnapshot;io.guardSnapshot=(s,p)=>{const ok=guard(s,p);if(fast===14)allow=false;return ok;};
+ assert.throws(run,/DRIFT/);assert.equal(created,13);
+});
+
 test('C15 explicitly authorized abort restores old pointer only before any old UID retirement',()=>{
  const x=c15(),gctx=vm.createContext({});
  for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-c15','confirmed-c-process734-cutover-owner'])
@@ -1388,6 +1414,70 @@ test('C15 provisioning: independent 13-duty readback, no implicit January author
   _confirmedC15VerifiedTask734_:()=>hash('verified')});
  pins['joint_market734_2026-12-24']={};
  const fromGas=()=>g._ownerPrepareC15ProvisionGas734_(reviewRef,refs);
+ // Real pre-fence preparation can produce all 13 exact duty drafts
+ // without pretending that an owner attestation or immutable ref exists.
+ const {ownerApproved,approvedAt,approvalReceipt,evidence,...unsigned}=r;
+ const draft={...unsigned,scope:'C15_DRAFT_REVIEW_ONLY_734'};
+ const preview=()=>g._ownerPrepareC15ProvisionGas734_(null,{},draft);
+ const pre=preview();assert.equal(pre.stage,'PREVIEW_ONLY');assert.equal(pre.dutyDrafts.length,13);
+ assert.equal(pre.ownerApproved,false);assert.equal(pre.ownerReviewRequired,true);
+ assert.equal(pre.permitRequest,undefined);assert.equal(pre.recipe,undefined);
+ assert.equal(pre.financialWrites,0);assert.equal(pre.remainingMs,until-now);
+ assert.deepEqual(clone(pre.tasks),clone(graph.tasks));
+ for(const duty of pre.dutyDrafts){
+  assert.equal(duty.ownerReviewed,undefined);assert.equal(duty.reviewedAt,undefined);
+  const {ownerReviewed:approved,reviewedAt:stamp,...expected}=read(r.evidence[duty.name],'c15-duty-review-734');
+  assert.deepEqual(clone(duty),clone(expected));
+ }
+ assert.throws(()=>g._ownerPrepareC15ProvisionGas734_(reviewRef,{},draft),/PREVIEW_SCOPE/);
+ assert.throws(()=>g._ownerPrepareC15ProvisionGas734_(null,{approval:activationRef},draft),/PREVIEW_SCOPE/);
+ assert.throws(()=>g._ownerPrepareC15ProvisionGas734_(null,{}, {...draft,ownerApproved:true}),/PREVIEW_SCOPE/);
+ assert.throws(()=>g._ownerPrepareC15ProvisionGas734_(null,{}, {...draft,evidence:r.evidence}),/PREVIEW_SCOPE/);
+ const before=snap.controlRef;snap.controlRef=null;assert.throws(preview,/PREVIEW_DRIFT/);snap.controlRef=before;
+ // The proposal never creates records. After an exact immutable permit,
+ // a single real issuer invocation registers 13 reviewed duties + review,
+ // still before the control is fenced. Actual pointers are unchanged.
+ const proposal={approvedAt:now,approvalReceipt:'issue734-comment-456'};
+ const proposed=g._ownerPrepareC15ProvisionGas734_(null,{},draft,proposal);
+ assert.equal(proposed.ownerApproved,false);assert.equal(proposed.reviewRecipe.length,14);
+ assert.equal(proposed.reviewPermitRequest.stage,'PREFENCE_REVIEW');
+ assert.equal(proposed.reviewPermitRequest.ownerApproved,undefined);
+ const drafts=proposed.reviewRecipe.slice(0,13);assert.ok(drafts.every(d=>d.body.ownerReviewed&&d.body.reviewedAt===now));
+ const finalRecipe=proposed.reviewRecipe[13];assert.equal(finalRecipe.key,'review');
+ const approved={...proposed.reviewPermitRequest,scope:'C15_EXACT_METADATA_ISSUANCE_734',ownerApproved:true};
+ const permitRef=add(approved,'c15-metadata-permit-734'),createdFiles=new Map();let writes=0;
+ pins['rolling_domestic_activation_'+planRef.sha]=activationRef;
+ Object.assign(gasEnv,{withUserLock:fn=>fn(),find:n=>createdFiles.has(n)?[createdFiles.get(n)]:[],
+  create:(name,body)=>{writes++;const v=JSON.parse(body),r=add(v,v.kind),id=r.sha;createdFiles.set(name,{id});return {id};}});
+ g._confirmedInputGasPort_=()=>({getHead:()=>snap.head,getPending:()=>snap.pending?{}:null});
+ const submit=(ref=permitRef,recipe=proposed.reviewRecipe)=>g._ownerIssueC15CutoverMetadataGas734_(ref,recipe);
+ assert.throws(()=>submit(add({...approved,ownerApproved:false},'c15-metadata-permit-734')),/REVIEW_PERMIT/);
+ assert.throws(()=>submit(add({...approved,draftGraphSha:hash('different')},'c15-metadata-permit-734')),/REVIEW_DRIFT/);
+ const altered=clone(proposed.reviewRecipe);altered[0].body.ownerReviewed=false;assert.throws(()=>submit(permitRef,altered),/REVIEW_DRIFT/);
+ assert.equal(writes,0);
+ const issued=submit();assert.equal(issued.issuedCount,14);assert.equal(writes,14);
+ assert.equal(issued.financialWrites,0);assert.equal(issued.controlChanged,false);assert.equal(issued.triggerChanged,false);
+ assert.deepEqual(clone(snap.controlRef),clone(oldControlRef));assert.equal(snap.inventory.length,9);
+ assert.deepEqual(clone(submit()),clone(issued));assert.equal(writes,14);
+ // Exercise the real GAS adapter's pin guard, not merely a synthetic
+ // guard callback. Drift after the first record readback must fail closed.
+ const readRecord=g._readJointCashRecord734_;
+ for(const [obj,key,changed] of [[pins,'market_source_plan_ref',policyRef],[pins,'rolling_domestic_staged_plan_ref',policyRef],
+  [pins,'rolling_domestic_activation_'+planRef.sha,policyRef],[snap,'pending',true],[snap,'head',{revision:41}],
+  [snap,'controlRef',null],[snap,'inventory',q.inventory.slice(1)]]){
+  const original=obj[key];let fired=false;
+  g._readJointCashRecord734_=(env,cfg,ref,kind)=>{const v=readRecord(env,cfg,ref,kind);
+   if(kind==='c15-duty-review-734'&&!fired){fired=true;obj[key]=changed;}return v;};
+  assert.throws(submit,/DRIFT/);assert.equal(fired,true);assert.equal(writes,14);
+  obj[key]=original;g._readJointCashRecord734_=readRecord;
+ }
+ const actualReview=read(issued.refs.review,'c15-provision-review-734');assert.equal(actualReview.approvalReceipt,proposal.approvalReceipt);
+ assert.equal(Object.keys(actualReview.evidence).length,13);
+ assert.equal(g._ownerPrepareC15ProvisionGas734_(issued.refs.review,{}).stage,'FENCE');
+ // An unbound generic metadata permit cannot issue a reviewed duty.
+ const bare={...approved,reviewDraft:undefined};delete bare.reviewDraft;
+ assert.throws(()=>g._confirmedC15IssueMetadata734_({hash,now:x=>now,snapshot:io.snapshot,withOwnerLock:f=>f(),
+  operationSha:approved.operationSha,verifyOriginalApproval:()=>true},q.cfg,bare,proposed.reviewRecipe),/KIND/);
  // A verified target also suppresses its source recovery. Use a distinct
  // historical date to exercise the missing NAV path independently.
  const issue=stage=>{

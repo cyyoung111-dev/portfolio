@@ -522,6 +522,7 @@ function _confirmedC15IssueMetadata734_(io,cfg,permit,recipe){
   'c15-operation-coverage-734','c15-stored-successor-734','c15-plan-successor-734','c15-plan-expiry-hold-734','c15-successor-recovery-734',
   'rolling-domestic-activation-734','schedule-approval','readiness','control'];
  if(io.verifiedDutyRecipeSha&&io.verifiedDutyRecipeSha===h(recipe))kinds.push('c15-duty-evidence-734');
+ if(io.verifiedReviewRecipeSha&&io.verifiedReviewRecipeSha===h(recipe))kinds.push('c15-duty-review-734','c15-provision-review-734');
  if(!permit||permit.scope!=='C15_EXACT_METADATA_ISSUANCE_734'||permit.ownerApproved!==true||
     !/^issue734-comment-[1-9]\d*$/.test(permit.approvalReceipt||'')||
     !Number.isSafeInteger(permit.approvedAt)||permit.approvedAt>io.now()||
@@ -536,6 +537,10 @@ function _confirmedC15IssueMetadata734_(io,cfg,permit,recipe){
      !same(snapshot.head,permit.head)||!same(snapshot.source,permit.source)||
      !io.verifyOriginalApproval(permit))fail('BASELINE');
   const issued=Object.create(null),names=new Set();
+  // Immutable proposals are not live pointers. Recheck the exact lightweight
+  // control/head/trigger/plan pins per record; full source/hash readback at
+  // both ends still rejects any drift or corrupted immutable object.
+  const pinsCurrent=()=>typeof io.guardSnapshot==='function'?io.guardSnapshot(snapshot,permit):h(io.snapshot())===permit.snapshotSha;
   const resolve=v=>{
    if(Array.isArray(v))return v.map(resolve);
    if(v&&typeof v==='object'){
@@ -554,7 +559,7 @@ function _confirmedC15IssueMetadata734_(io,cfg,permit,recipe){
    if(Object.prototype.hasOwnProperty.call(b,'expiresAt')&&
       (!Number.isSafeInteger(b.expiresAt)||b.expiresAt>permit.approvedUntil||b.expiresAt<=io.now()))fail('EXPIRY');
    if(b.ownerApproved===true&&b.approvalReceipt!==permit.approvalReceipt)fail('APPROVAL_RECEIPT');
-   if(io.now()>=permit.expiresAt||h(io.snapshot())!==permit.snapshotSha)fail('DRIFT');
+   if(io.now()>=permit.expiresAt||!pinsCurrent())fail('DRIFT');
    const record={...b,kind:row.kind,epoch:cfg.epoch,cloudAppId:cfg.cloudAppId,projectId:cfg.projectId,packageSha:cfg.packageSha};
    const body=JSON.stringify(record),sha=io.hash(body),name='portfolio-owner-'+cfg.epoch+'-'+row.kind+'-'+sha+'.json';
    let hits=io.find(name);
@@ -564,7 +569,7 @@ function _confirmedC15IssueMetadata734_(io,cfg,permit,recipe){
    if(!same(back,record))fail('READBACK');
    issued[row.key]=ref;names.add(row.key);
   }
-  if(h(io.snapshot())!==permit.snapshotSha)fail('DRIFT');
+  if((typeof io.guardSnapshot==='function'&&!pinsCurrent())||h(io.snapshot())!==permit.snapshotSha||!io.verifyOriginalApproval(permit))fail('DRIFT');
   return {outcome:'C15_METADATA_READBACK_ONLY',refs:issued,issuedCount:recipe.length,
    financialWrites:0,controlChanged:false,triggerChanged:false};
  });
@@ -576,18 +581,38 @@ function _ownerIssueC15CutoverMetadataGas734_(permitRef,recipe){
  const permit=_readJointCashRecord734_(env,cfg,permitRef,'c15-metadata-permit-734'),root='confirmed_install_'+cfg.epoch+'_';
  const input=_confirmedInputGasPort_(cfg),authority=_makeConfirmedInputAuthority_(input,cfg),c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
  const read=k=>JSON.parse(env.get(k)||'null');
- let verifiedDutyRecipeSha=null;
- if(permit.reviewRef||recipe.some(x=>['c15-fence-grant-734','c15-cutover-commit-734','c15-duty-evidence-734'].includes(x.kind)&&!x.body.recoveryRef)){
+ let verifiedDutyRecipeSha=null,verifiedReviewRecipeSha=null;
+ if(permit.reviewDraft){
+  // Register the entire pre-fence review as one immutable batch, but only
+  // after the exact independently reviewed draft and approval receipt are
+  // bound by a verified permit. No control or trigger pointer is changed.
+  if(permit.stage!=='PREFENCE_REVIEW'||permit.reviewRef||permit.ownerApproved!==true)throw Error('C15_METADATA_REVIEW_PERMIT');
+  const pack=_ownerPrepareC15ProvisionGas734_(null,{},permit.reviewDraft,{approvedAt:permit.approvedAt,approvalReceipt:permit.approvalReceipt});
+  if(pack.stage!=='PREVIEW_ONLY'||!same(pack.reviewRecipe,recipe)||
+     !Object.entries(pack.reviewPermitRequest).every(([k,v])=>same(v,permit[k])))throw Error('C15_METADATA_REVIEW_DRIFT');
+  verifiedReviewRecipeSha=permit.recipeSha;
+ }else if(permit.reviewRef||recipe.some(x=>['c15-fence-grant-734','c15-cutover-commit-734','c15-duty-evidence-734'].includes(x.kind)&&!x.body.recoveryRef)){
   const pack=_ownerPrepareC15ProvisionGas734_(permit.reviewRef,permit.refs);
   if(!same(pack.recipe,recipe)||!Object.entries(pack.permitRequest).every(([k,v])=>same(v,permit[k])))
    throw Error('C15_METADATA_PACKAGE_DRIFT');
   if(pack.stage==='INDEPENDENT_READBACK')verifiedDutyRecipeSha=pack.permitRequest.recipeSha;
  }
- return _confirmedC15IssueMetadata734_({verifiedDutyRecipeSha,
+ return _confirmedC15IssueMetadata734_({verifiedDutyRecipeSha,verifiedReviewRecipeSha,
   hash:env.hash,now:env.now,operationSha:env.hash(String(_ownerIssueC15CutoverMetadataGas734_)+String(_confirmedC15IssueMetadata734_)),
   withOwnerLock:env.withUserLock,find:env.find,create:env.create,read:(r,k)=>_readJointCashRecord734_(env,cfg,r,k),
   snapshot:()=>{const v=authority.inspect();return {cfg:read('confirmed_install_config_v1'),controlRef:read(root+'control_ref'),
    head:v.head,source:v.source,pending:v.pending,inventory:_snapshotGasOwnerTriggerInventory_()};},
+  ...((permit.reviewRef||permit.reviewDraft)?{guardSnapshot:(s,p)=>{
+   // getHead/getPending are ScriptProperties reads. The full authority
+   // snapshot above and below still hash-verifies the financial objects.
+   // Refuse changes to either active/staged approval or actual trigger UID.
+   return input.getPending()===null&&same(input.getHead(),s.head)&&
+    same(read('confirmed_install_config_v1'),s.cfg)&&same(read(root+'control_ref'),s.controlRef)&&
+    same(_snapshotGasOwnerTriggerInventory_(),s.inventory)&&
+    same(read(root+'market_source_plan_ref'),p.originalPlanRef)&&
+    same(read(root+'rolling_domestic_staged_plan_ref'),p.originalPlanRef)&&
+    same(read(root+'rolling_domestic_activation_'+p.originalPlanRef.sha),p.originalActivationRef);
+  }}:{}),
   verifyOriginalApproval:p=>{
    const activation=_readJointCashRecord734_(env,cfg,p.originalActivationRef,'rolling-domestic-activation-734');
    const active=_readActiveRollingDomesticPlan734_(env,cfg,activation.consumerSha);
@@ -826,7 +851,7 @@ function _confirmedC15CompileWindows734_(env,cfg,active,review,receipt){
  return {tasks,windows,holds,duties,obligations};
 }
 
-function _ownerPrepareC15ProvisionGas734_(reviewRef,refs={}){
+function _ownerPrepareC15ProvisionGas734_(reviewRef,refs={},previewReview=null,reviewApprovalProposal=null){
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')),port=_confirmedInputGasPort_(cfg);
  const authority=_makeConfirmedInputAuthority_(port,cfg),root='confirmed_install_'+cfg.epoch+'_';
  const ptr=k=>JSON.parse(env.get(root+k)||'null'),read=(r,k)=>_readJointCashRecord734_(env,cfg,r,k);
@@ -911,23 +936,30 @@ function _ownerPrepareC15ProvisionGas734_(reviewRef,refs={}){
    else if(nav?e.rows.length!==1||e.rows[0][1]!==s.code:!_jointDomesticCloseCoverage734_(prior(),s.date,spec.codes,e,result.result))
     throw Error('C15_PACKAGE_MEMBER');
    return ack('EXACT_REPLAY',extracts[0].ref.sha);
-  }});
+  }},previewReview,reviewApprovalProposal);
 }
 
 // Every returned batch is a proposal for a separate exact permit. Re-enter
 // with immutable readback refs; never predict Drive IDs or use a fake UID.
-function _confirmedC15Provision734_(env,cfg,reviewRef,refs,io){
+function _confirmedC15Provision734_(env,cfg,reviewRef,refs,io,previewReview=null,reviewApprovalProposal=null){
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),h=x=>env.hash(c(x)),fail=k=>{throw Error('C15_PACKAGE_'+k)};
- const {read,ptr}=io,s=io.snapshot(),now=env.now(),r=read(reviewRef,'c15-provision-review-734');
+ const preview=previewReview!==null;
+ if(!preview&&reviewApprovalProposal!==null)fail('PREVIEW_SCOPE');
+ // Drafts can only produce a read-only review packet before fencing. They
+ // cannot supply approval flags, an existing permit, or any staged refs.
+ if(preview&&(reviewRef!==null||!refs||Object.keys(refs).length||previewReview.scope!=='C15_DRAFT_REVIEW_ONLY_734'||
+   previewReview.ownerApproved!==undefined||previewReview.approvalReceipt!==undefined||previewReview.approvedAt!==undefined||
+   previewReview.evidence!==undefined))fail('PREVIEW_SCOPE');
+ const {read,ptr}=io,s=io.snapshot(),now=env.now(),r=preview?previewReview:read(reviewRef,'c15-provision-review-734');
  const {approvedAt,approvalReceipt,expiresAt,restoreRef,oldControlRef,source,head,revision,auditAt}=r;
  const consumerSha=io.consumer(),old=read(r.originalActivationRef,'rolling-domestic-activation-734'),active=io.active(old.consumerSha);
  if(!active.eligible||!same(cfg,s.cfg)||s.pending!==false||!same(s.head,head)||!same(s.source,source)||
    !same(active.activationRef,r.originalActivationRef)||!same(active.planRef,r.originalPlanRef)||!same(active.policyRef,r.originalPolicyRef)||
    !same(ptr('rolling_domestic_staged_plan_ref'),active.planRef)||r.consumerSha!==consumerSha||
-   r.scope!=='C15_EXACT_PROVISION_REVIEW_734'||!/^issue734-comment-[1-9]\d*$/.test(approvalReceipt)||
-   !['ownerApproved','retainedRestoreApproved','projectionApproved','sourceContinuityApproved','rebuildApproved','expiryHoldApproved'].every(k=>r[k]===true)||
-   ![approvedAt,r.until,expiresAt].every(Number.isSafeInteger)||approvedAt<=0||approvedAt>now||r.until<=now||
-   r.until>expiresAt||expiresAt!==active.expiresAt)fail('AUTHORITY');
+   !['retainedRestoreApproved','projectionApproved','sourceContinuityApproved','rebuildApproved','expiryHoldApproved'].every(k=>r[k]===true)||
+   ![r.until,expiresAt].every(Number.isSafeInteger)||r.until<=now||r.until>expiresAt||expiresAt!==active.expiresAt||
+   (!preview&&(r.scope!=='C15_EXACT_PROVISION_REVIEW_734'||!/^issue734-comment-[1-9]\d*$/.test(approvalReceipt)||
+     r.ownerApproved!==true||!Number.isSafeInteger(approvedAt)||approvedAt<=0||approvedAt>now)))fail('AUTHORITY');
  const ctl=read(oldControlRef,'control'),schedule=read(ctl.scheduleApprovalRef,'schedule-approval'),ready=read(ctl.readinessRef,'readiness');
  const original=s.inventory.filter(t=>t.handler!=='runConfirmedC15Dispatcher734').sort((a,b)=>a.handler.localeCompare(b.handler));
  const renewal=ptr('renew_uid_734'),legacy=CONFIRMED_REGULAR_SCHEDULES_.concat({handler:'runConfirmedPortableBackup2230',hour:22,minute:30});
@@ -948,16 +980,50 @@ function _confirmedC15Provision734_(env,cfg,reviewRef,refs,io){
     ctl.fenceReceiptSha!==ctl.fenceRef?.sha||schedule.fenceReceiptSha!==ctl.fenceReceiptSha)fail('CONTROL_BINDING');
  const graph=_confirmedC15CompileWindows734_(env,cfg,active,r,x=>io.receipt(x,s));
  if(graph.tasks.some(t=>t.runDay>='2027-01-01')&&old.consumerSha!==consumerSha)fail('STORED_REBIND_REQUIRED');
- const {tasks,windows,holds,duties}=graph,graphSha=h([graph,base,consumerSha]);
- const proofs=Object.keys(duties).map(name=>{
-  const ref=r.evidence[name],v=read(ref,'c15-duty-review-734');
+ const {tasks,windows,holds,duties}=graph;
+ const required=Object.keys(duties).map(name=>{
   const windowShas=duties[name],disposition=({PLAN_SUCCESSION:'VERIFIED_EXPIRY_HOLD',PENDING_RECOVERY:'VERIFIED_RECOVERY',
    INDEPENDENT_BACKUP:'RETAINED_INDEPENDENT_CLOCK',OWNER_RENEWAL:'RETAINED_INDEPENDENT_CLOCK'})[name]||
    (windowShas.length?'EXACT_REVIEWED_WORK':'VERIFIED_CALENDAR_HOLD');
-  if((!windowShas.length&&disposition==='VERIFIED_CALENDAR_HOLD'&&!holds.some(x=>x.name===name))||
-     v.name!==name||v.disposition!==disposition||v.scope!=='C15_INDEPENDENT_DUTY_REVIEW_734'||v.ownerReviewed!==true||
+  const dutyHolds=holds.filter(x=>x.name===name);
+  if(!windowShas.length&&disposition==='VERIFIED_CALENDAR_HOLD'&&!dutyHolds.length)fail('DUTY_'+name);
+  return {name,windowShas,disposition,holds:dutyHolds};
+ });
+ if(preview){
+  // Never fabricate immutable review refs or owner attestations. Return
+  // just the exact 13 review drafts and graph while legacy clocks still run.
+  if(!same(s.controlRef,oldControlRef)||s.inventory.length!==9||!same(s,io.snapshot())||
+     env.now()>=r.until||tasks.some(t=>t.deadline<=r.until+t.costMs))fail('PREVIEW_DRIFT');
+  const dutyDrafts=required.map(d=>({...d,scope:'C15_INDEPENDENT_DUTY_REVIEW_734',expiresAt,
+   planRef:active.planRef,policyRef:active.policyRef,calendarRef:active.plan.rollingApproval.calendarRef,
+   source,head,consumerSha,baselineSha,controlRef:oldControlRef,restoreRef}));
+  const draftGraphSha=h([graph,source,head,oldControlRef,restoreRef,consumerSha,baselineSha]);
+  const packet={stage:'PREVIEW_ONLY',draftGraphSha,
+   tasks,windows,holds,obligations:graph.obligations,dutyDrafts,controlExpiresAt:ctl.expiresAt,
+   until:r.until,remainingMs:r.until-env.now(),ownerApproved:false,ownerReviewRequired:true,financialWrites:0};
+  if(reviewApprovalProposal===null)return packet;
+  // The proposed owner receipt/time are only inputs to an unsigned exact
+  // recipe, not evidence of approval. The separate issuer must read a
+  // matching immutable owner-approved permit before any file is created.
+  const {approvedAt:reviewedAt,approvalReceipt:receipt}=reviewApprovalProposal;
+  if(Object.keys(reviewApprovalProposal).length!==2||!Number.isSafeInteger(reviewedAt)||reviewedAt<=0||
+     reviewedAt>now||!/^issue734-comment-[1-9]\d*$/.test(receipt||''))fail('PREVIEW_APPROVAL');
+  const reviewRecipe=dutyDrafts.map(d=>({key:d.name,kind:'c15-duty-review-734',body:{...d,ownerReviewed:true,reviewedAt}}));
+  const evidence=Object.fromEntries(dutyDrafts.map(d=>[d.name,{$c15Ref:d.name}]));
+  reviewRecipe.push({key:'review',kind:'c15-provision-review-734',body:{...r,scope:'C15_EXACT_PROVISION_REVIEW_734',
+   ownerApproved:true,approvedAt:reviewedAt,approvalReceipt:receipt,evidence}});
+  const reviewPermitRequest={stage:'PREFENCE_REVIEW',reviewDraft:r,draftGraphSha,
+   operationSha:env.hash(String(_ownerIssueC15CutoverMetadataGas734_)+String(_confirmedC15IssueMetadata734_)),
+   snapshotSha:h(s),recipeSha:h(reviewRecipe),originalActivationRef:active.activationRef,originalPolicyRef:active.policyRef,
+   originalPlanRef:active.planRef,head,source,approvedUntil:expiresAt,approvalReceipt:receipt,approvedAt:reviewedAt,expiresAt:r.until};
+  return {...packet,reviewRecipe,reviewPermitRequest};
+ }
+ const graphSha=h([graph,base,consumerSha]);
+ const proofs=required.map(({name,windowShas,disposition,holds:dutyHolds})=>{
+  const ref=r.evidence[name],v=read(ref,'c15-duty-review-734');
+  if(v.name!==name||v.disposition!==disposition||v.scope!=='C15_INDEPENDENT_DUTY_REVIEW_734'||v.ownerReviewed!==true||
      !Number.isSafeInteger(v.reviewedAt)||v.reviewedAt>now||v.expiresAt!==expiresAt||!same(v.windowShas,windowShas)||
-     !same(v.holds,holds.filter(x=>x.name===name))||!same(v.planRef,active.planRef)||!same(v.policyRef,active.policyRef)||
+     !same(v.holds,dutyHolds)||!same(v.planRef,active.planRef)||!same(v.policyRef,active.policyRef)||
      !same(v.calendarRef,active.plan.rollingApproval.calendarRef)||!same(v.source,source)||!same(v.head,head)||
      v.consumerSha!==consumerSha||v.baselineSha!==baselineSha||!same(v.controlRef,oldControlRef)||!same(v.restoreRef,restoreRef))fail('DUTY_'+name);
   return {name,windowShas,disposition,independentRef:ref};

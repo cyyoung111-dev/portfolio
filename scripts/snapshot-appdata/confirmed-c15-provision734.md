@@ -56,6 +56,13 @@ OwnerCutover1680의 구버전 seed 선언은 현장 보고 SHA만 사용했다. 
 reviewedReadinessPolicies에 정확한 기존 origin 및 policyRef 한 쌍을 별도로 검토해야 한다.
 원문 publication-review와 readiness의 기존 정책 검증을 모두 요구한다. 미등록 정책으로 변경되면 보류한다.
 
+## 전환 전 사전 검토 묶음 및 발급 조회 경량화
+
+기존 금융/원천, 제어 및 9개 trigger를 그대로 유지한 상태에서 `_ownerPrepareC15ProvisionGas734_(null, {}, draft)`를 호출할 수 있다. 
+draft의 scope는 C15_DRAFT_REVIEW_ONLY_734이며, 실제 승인 결속용 필드와 slots, 기존 복원 참조, 정확한 readiness 정책을 제공하되 ownerApproved, approvedAt, approvalReceipt, evidence는 넣지 않는다. 이 읽기 전용 preview는 현재 동일 head/source/control/plan 및 잔여 의무를 검증하여 13개의 dutyDrafts, graph와 남은 시간을 산출한다. 승인·permit·참조를 발급하지 않는다. 
+독립 검토와 실제 사용자 승인 이후에만 해당 승인 기록의 시각과 Issue 댓글을 `{approvedAt, approvalReceipt}`로 별도 전달하면 unsigned reviewRecipe와 reviewPermitRequest를 반환한다. 이 역시 발급이 아니다. 기존 유효한 승인 범위에서 별도 정확 소유자 permit으로 _ownerIssueC15CutoverMetadataGas734_에 전달하면 13개 c15-duty-review-734 및 이를 참조하는 c15-provision-review-734를 한 immutable 배치로 등록하고 모두 재조회한다. 동일 recipe 재시도는 기존 파일을 재사용하며, 변경된 draft/graph/recipe/approval은 거절한다. 기존 control/trigger/금융 pointer에는 쓰지 않는다. 실제 사용자 승인과 독립 검토 없이 ownerReviewed를 생성하지 않는다. 
+기존 7단계 exact permit은 유지한다. 승인된 provision/review metadata 발급 중 매 행의 전체 금융 객체 조회를 head/pending/config/control/trigger/active/staged/activation의 정확 pin 비교로 대체한다. 시작 및 끝 전체 권한 객체·원문 hash 재조회와 기존 승인 재확인은 유지하고, 어떤 불일치라도 실패 처리한다. 메타데이터 자체는 매 행 원문 재조회한다. 일반/복구 permit에는 기존 전체 검사 경로를 유지한다. 합성 13개 행: 전체 권한 조회 15→2, 경량 pin 비교 14, 원문 재조회 13→13; 이는 실운영 절감률이 아니다. 실제 fence 이전 각 단계의 시간 예산·원복 가능성을 실측해야 하며, preview 및 사전 발급 성공만으로 실제 9→3 성공을 선언하지 않는다.
+
 ## 전환 전 시장 의무 누락 검사
 
 검토 슬롯과 별도로 활성 계획에서 KST 잔여 실행일과 공급자별 관측 가능일을 펼친다.
