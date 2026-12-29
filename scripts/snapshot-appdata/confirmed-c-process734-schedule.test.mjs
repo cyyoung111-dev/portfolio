@@ -1349,7 +1349,7 @@ test('C15 provisioning: independent 13-duty readback, 33 jobs, no implicit Janua
  const slot=(name,date,runDay,lane='runPendingTradeSnapshotRebuild',start='10:00',end='11:00')=>
   ({name,date,runDay,lane,earliest:at(runDay,start),deadline:at(runDay,end),costMs:15000});
  const slots=[slot('DISPLAY',day,day),slot('NH_SESSION',day,day),slot('DIVIDEND','2027-01-05','2027-01-05'),
-  slot('FX',day,day,'runPortfolioCloseBackfill2210','22:10','23:00'),slot('JOINT','2026-12-28',day),slot('EVALUATE','2026-12-28',day),
+  slot('FX',day,day,'runPortfolioCloseBackfill2210','22:10','23:00'),slot('JOINT','2026-12-24',day),slot('EVALUATE','2026-12-24',day),
   slot('MARKET_CLOSE',day,day,'runDailyPortfolioClose1900','19:00','20:00'),
   {...slot('NAV','2026-12-28',day,'runPortfolioMorningKrxBackfill0845'),navCodes:['F00002']},
   slot('HISTORY','2026-12-29',day,'runPortfolioHistoricalBackfill0010','00:00','00:30')];
@@ -1375,8 +1375,23 @@ test('C15 provisioning: independent 13-duty readback, 33 jobs, no implicit Janua
   [r.evidence,'FX',r.evidence.NAV],[io,'restore',()=>false],[snap,'head',{revision:41}]]){
   const prev=obj[key];obj[key]=value;assert.throws(run,/C15_PACKAGE/);obj[key]=prev;
  }
+ // Same entry point as the owner. External GAS services are isolated,
+ // while the compiler, inventory, readiness and recipe code remain real.
+ const gasEnv={...env,projectId:()=>q.cfg.projectId,get:k=>JSON.stringify(k==='confirmed_install_config_v1'?q.cfg:
+  k.endsWith('_control_ref')?snap.controlRef:pins[k.slice(('confirmed_install_'+q.cfg.epoch+'_').length)]??null)};
+ Object.assign(g,{_ownerControlRecordGasEnv1680_:()=>gasEnv,_confirmedInputGasPort_:()=>({}),
+  _makeConfirmedInputAuthority_:()=>({inspect:()=>({source,head,pending:snap.pending})}),
+  _readJointCashRecord734_:(_env,_cfg,ref,k)=>read(ref,k),_snapshotGasOwnerTriggerInventory_:()=>clone(snap.inventory),
+  _rollingPublicationConsumerSha734_:io.consumer,_readActiveRollingDomesticPlan734_:io.active,
+  _confirmedC15TransitionRestore734_:()=>true,_makeConfirmedInstalledOwnerPorts_:()=>({}),
+  _jointScheduledProcessStatus734_:()=>({journalState:'VERIFIED_READBACK'}),
+  _confirmedC15VerifiedTask734_:()=>hash('verified')});
+ pins['joint_market734_2026-12-24']={};
+ const fromGas=()=>g._ownerPrepareC15ProvisionGas734_(reviewRef,refs);
+ // A verified target also suppresses its source recovery. Use a distinct
+ // historical date to exercise the missing NAV path independently.
  const issue=stage=>{
-  const pack=run();assert.equal(pack.stage,stage);assert.deepEqual(pack,run());
+  const pack=run();assert.equal(pack.stage,stage);assert.deepEqual(clone(fromGas()),clone(pack));assert.deepEqual(pack,run());
   const permit={...pack.permitRequest,scope:'C15_EXACT_METADATA_ISSUANCE_734',ownerApproved:true};
   const files=new Map(),adapter={...env,operationSha:permit.operationSha,withOwnerLock:fn=>fn(),snapshot:io.snapshot,verifyOriginalApproval:()=>true,
    find:n=>files.has(n)?[files.get(n)]:[],create:(n,b)=>{const v=JSON.parse(b),id=add(v,v.kind).sha;files.set(n,{id});return {id}},read};
@@ -1399,7 +1414,7 @@ test('C15 provisioning: independent 13-duty readback, 33 jobs, no implicit Janua
 
 test('C15 selected mixed source: load exact declarations together, preserve stricter seed guard and leave unrelated code alone',()=>{
  const rows=JSON.parse(readFileSync(new URL('./confirmed-c15-install734.json',import.meta.url)));
- assert.equal(new Set(rows.map(r=>r[1])).size,26);
+ assert.equal(new Set(rows.map(r=>r[1])).size,28);
  const mixed=vm.createContext({}),files=new Map();
  for(const [f,n,prior,next] of rows){
   if(f.startsWith('owner-writer-renewal'))continue; // #1701 is an external patch anchor
@@ -1414,4 +1429,22 @@ test('C15 selected mixed source: load exact declarations together, preserve stri
   assert.equal(typeof mixed[n],'function');
  assert.match(String(mixed._ownerRecoverExpiredControl734_),/old.fenceReceiptSha!==old.fenceRef.sha\|\|next.fenceReceiptSha!==next.fenceRef.sha/);
  assert.throws(()=>mixed._makeConfirmedInstalledOwnerPorts_({get:()=>null}),/MISSING_RECORD/);
+});
+
+test('C15 readiness retains policy origin and demands both source readback and exact policy review',()=>{
+ const policyRef={sha:hash('policy')},ref={sha:hash('source-review')},env={now:()=>20};
+ const ready={approvalOrigin:'JOINT_CASH_SCHEDULED_OWNER_POLICY',ownerReviewed:false,sourceReviewRef:ref,
+  policyApproval:{policyRef,acceptedAt:15},expiresAt:30};
+ const r={reviewedReadinessPolicies:[{origin:ready.approvalOrigin,policyRef}]};
+ let checks=0;
+ const g=vm.createContext({_verifyDec18PolicyRecord734_:()=>{checks++;return true;},
+  _readJointCashRecord734_:(_env,_cfg,rr,k)=>{assert.equal(k,'publication-review');assert.equal(rr,ref);return {...ready,sourceEvidenceVerified:true};}});
+ for(const f of ['confirmed-input-manifest','confirmed-c-process734-cutover-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ const check=(v=ready,a=r)=>g._confirmedC15ReviewedReadiness734_(env,{},v,a);
+ assert.equal(check(),true);assert.equal(checks,2);assert.equal(ready.ownerReviewed,false);
+ assert.equal(check(ready,{}),false);assert.equal(check({...ready,ownerReviewed:true}),false);
+ assert.equal(check({...ready,expiresAt:20}),false);
+ assert.equal(check({...ready,policyApproval:{...ready.policyApproval,policyRef:{sha:hash('other')}}}),false);
+ g._verifyDec18PolicyRecord734_=()=>false;assert.equal(check(),false);
 });

@@ -832,7 +832,7 @@ function _confirmedC15Provision734_(env,cfg,reviewRef,refs,io){
  if(original.length!==9||new Set(original.map(t=>t.uid)).size!==9||!original.some(t=>t.handler==='ownerRefreshSingleWriterClock734'&&t.uid===renewal.uid)||
    !['epoch','projectId','cloudAppId'].every(k=>renewal[k]===cfg[k])||!same(schedule.plan,legacy)||baselineSha!==r.baselineSha||
    ![ctl,ready,schedule].every(v=>Number.isSafeInteger(v.expiresAt)&&v.expiresAt>=r.until)||
-   schedule.approved!==true||schedule.ownerReviewed!==true||schedule.backupEnabled!==true||ready.ownerReviewed!==true||ctl.mode!=='CONFIRMED'||!ctl.writesOpen||!ctl.routeActive||
+   schedule.approved!==true||schedule.ownerReviewed!==true||schedule.backupEnabled!==true||!_confirmedC15ReviewedReadiness734_(env,cfg,ready,r)||ctl.mode!=='CONFIRMED'||!ctl.writesOpen||!ctl.routeActive||
    !same(r.rollbackControlRef,oldControlRef)||!same(r.rollbackCfg,cfg)||!io.restore(restore,s,base))fail('BASELINE');
  _ownerCheckScheduleInventory1680_(cfg,original.filter(t=>t.uid!==renewal.uid),legacy);
  const readiness=_ownerCheckCurrentReadiness734_(ready,source,cfg,now);
@@ -895,7 +895,7 @@ function _confirmedC15Provision734_(env,cfg,reviewRef,refs,io){
    t.deadline<=Date.parse(t.runDay+'T00:30:00+09:00'))};
  if(!plan.dependencies.every(k=>verified[k]===true))fail('DEPENDENCIES');
  const a={scope:'C15_EXACT_SCHEDULE_734',mode:'CONFIRMED',operationMode:'C_ONLY',ownerApproved:r.ownerApproved,approvalReceipt,approvedAt,notBefore:approvedAt,
-  expiresAt,targetSha,baselineSha,consumerSha,previousConsumerSha:old.consumerSha,triggerUid:dispatcher.uid,lanes:plan.lanes,
+  expiresAt,targetSha,baselineSha,consumerSha,previousConsumerSha:old.consumerSha,reviewedReadinessPolicies:ready.policyApproval?r.reviewedReadinessPolicies:[],triggerUid:dispatcher.uid,lanes:plan.lanes,
   registryRef:refs.registry,workRef:refs.work,restoreRef,activation:rebound,active:active.planRef,policyRef:active.policyRef,
   policySha:active.policyRef.sha,windows,revision,projectionApproved:r.projectionApproved,sourceContinuityApproved:r.sourceContinuityApproved,
   retainedRestoreApproved:r.retainedRestoreApproved,verified,
@@ -926,4 +926,21 @@ function _confirmedC15Provision734_(env,cfg,reviewRef,refs,io){
   activePlanRef:active.planRef,coverageRef:refs.coverage,expiryHoldRef:refs.hold,targetControlRef:refs.control,
   retire:original.filter(t=>!plan.target.some(u=>t.uid===u.uid)),operationSha:env.hash(String(_ownerCommitConfirmedC15CutoverGas734_)+String(_confirmedC15CommitCutover734_)+String(_confirmedC15RecoveryRecord734_)+String(_confirmedC15CommitIntent734_)+String(_confirmedC15CutoverWork734_)+String(_confirmedC15RestoreAnchor734_)+String(_confirmedC15TransitionRestore734_)+String(_confirmedC15VerifyRetainedRestore734_)+String(_confirmedC15RetainedRestoreMode734_)+String(_confirmedC15ExpiryHold734_))};
  return batch('COMMIT',[row('commit','c15-cutover-commit-734',grant)]);
+}
+
+// Keep the original policy provenance (ownerReviewed:false). A dispatcher
+// review cannot replace a financial policy or turn a record into manual review.
+function _confirmedC15ReviewedReadiness734_(env,cfg,ready,review){
+ if(!ready?.policyApproval)return ready?.ownerReviewed===true&&!ready.approvalOrigin;
+ const same=(x,y)=>_confirmedInputCanonical_(x)===_confirmedInputCanonical_(y);
+ const policy=ready.policyApproval,ref=policy.policyRef;
+ if(ready.ownerReviewed!==false||!ready.sourceReviewRef||!ref||
+    !Array.isArray(review.reviewedReadinessPolicies)||review.reviewedReadinessPolicies.length!==1||
+    !same(review.reviewedReadinessPolicies[0],{origin:ready.approvalOrigin,policyRef:ref})||
+    !Number.isSafeInteger(policy.acceptedAt)||policy.acceptedAt>env.now()||
+    !Number.isSafeInteger(ready.expiresAt)||ready.expiresAt<=env.now())return false;
+ const original=_readJointCashRecord734_(env,cfg,ready.sourceReviewRef,'publication-review');
+ return original.ownerReviewed===false&&original.approvalOrigin===ready.approvalOrigin&&
+  original.sourceEvidenceVerified===true&&same(original.policyApproval,policy)&&
+  _verifyDec18PolicyRecord734_(env,cfg,original,false)===true&&_verifyDec18PolicyRecord734_(env,cfg,ready,false)===true;
 }

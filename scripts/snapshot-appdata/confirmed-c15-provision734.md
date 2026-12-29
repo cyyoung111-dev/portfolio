@@ -1,6 +1,6 @@
 # C15 소유자 전환 후보
 
-미설치. 현장 9개 유지. 기존 3개 모듈 중 Cutover만 추가 변경한다.
+미설치. 현장 9개 유지. 기존 3개 모듈 중 Cutover와 Dispatcher의 갱신 검증만 추가 변경한다.
 confirmed-c15-install734.json 행은 [후보 파일, 선언, 운영 SHA256 또는 신규 null, 목표 SHA256]이다.
 UTF-8 함수 선언 원문 전체를 대조한다. 누락, 중복, 부분 일치, 원복본 불일치 시 중단한다.
 #1701은 blob bd6428b454bb43d490f9a3e788b236c8142b1c08에
@@ -51,3 +51,7 @@ OwnerCutover1680의 구버전 seed 선언은 현장 보고 SHA만 사용했다. 
    부분 삭제 후 구 UID 복제나 구 포인터 복구 금지. 실제 잔여 UID, intent와 핀을 재조회하고
    같은 유효한 승인 또는 검증된 새 recovery 승인으로만 이어간다. 응답 유실 시 먼저 재조회한다.
    금융·RAW·백업은 복원 대상으로 덮어쓰지 않는다.
+
+정책 발행 readiness는 ownerReviewed=false를 그대로 보존한다. 이 경우 기존 소유자가
+reviewedReadinessPolicies에 정확한 기존 origin 및 policyRef 한 쌍을 별도로 검토해야 한다.
+원문 publication-review와 readiness의 기존 정책 검증을 모두 요구한다. 미등록 정책으로 변경되면 보류한다.

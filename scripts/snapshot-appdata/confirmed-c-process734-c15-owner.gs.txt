@@ -218,7 +218,7 @@ function _confirmedC15RenewalInventory734_(env,cfg,inventory,schedule,ready){
     !same(schedule.plan,physical)||!same(cfg.triggers,Object.fromEntries(p.target.filter(t=>t.uid!==b.renewal.uid)
      .map(t=>[t.handler,{uid:t.uid,eventType:'CLOCK',source:''}])))||
     ![schedule,ready,a].every(v=>v?.targetSha===p.targetSha&&Number.isSafeInteger(v.expiresAt)&&v.expiresAt>now)||
-    schedule.ownerReviewed!==true||schedule.approved!==true||schedule.backupEnabled!==true||ready.ownerReviewed!==true||
+    schedule.ownerReviewed!==true||schedule.approved!==true||schedule.backupEnabled!==true||(ready.policyApproval||ready.approvalOrigin?!_confirmedC15ReviewedReadiness734_(env,cfg,ready,a):ready.ownerReviewed!==true)||
     schedule.c15ApprovalSha!==approval.sha||ready.c15ApprovalSha!==approval.sha||!same(ready.logicalLanes,p.lanes)||
     a.ownerApproved!==true||a.baselineSha!==p.baselineSha||a.triggerUid!==b.dispatcher.uid||
     a.mode!=='CONFIRMED'||a.scope!=='C15_EXACT_SCHEDULE_734'||!Number.isSafeInteger(a.approvedAt)||a.approvedAt<=0||
