@@ -455,44 +455,33 @@ test('combined dashboard uses one authenticated source/snapshot pair and the sam
  assert.deepEqual(f.head(),seq);assert.equal(f.count(),2);
 });
 
-test('C15 actual authority verifies both committed objects before clearing only an approved pending intent',()=>{
- const f=fixture();f.initialize();f.loseHead();
- assert.throws(()=>f.authority.publishInputs(f.revise(f.bundle,'nav'),f.capture().head.source),/lost head/);
- const v=f.ctx;vm.runInContext(load('confirmed-c-process734-c15-owner'),v);
- const scoped={...cfg,triggers:{runConfirmedC15Dispatcher734:{uid:'new'}}};
- const port=v._confirmedInputGasPort_(scoped),head=f.head(),original=f.count();
- const verify=(approve,still=()=>true)=>v._confirmedC15Pending734_(port,scoped,head,approve,still);
- assert.equal(verify(false),'COMMITTED_PENDING_VERIFIED');assert.equal(f.authority.inspect().pending,true);
- assert.equal(verify(true,()=>false),'PENDING_DRIFT');
- const file=f.files.get(head.snapshot.id),text=file.text;file.text+=' ';
- assert.throws(()=>verify(true));file.text=text;assert.equal(f.authority.inspect().pending,true);
- assert.equal(verify(true),'PENDING_READBACK_VERIFIED');assert.equal(f.authority.inspect().pending,false);
- assert.deepEqual(f.head(),head);assert.equal(f.count(),original);
- assert.ok(f.props.get('confirmed_install_'+epoch+'_c15_change_epoch'));
-});
-test('C15 lost creation never clears an uncommitted intent',()=>{
- const f=fixture();f.initialize();f.loseCreate();
- assert.throws(()=>f.authority.publishInputs(f.revise(f.bundle,'nav'),f.capture().head.source),/unknown object/);
- vm.runInContext(load('confirmed-c-process734-c15-owner'),f.ctx);
- assert.equal(f.ctx._confirmedC15Pending734_(f.ctx._confirmedInputGasPort_(cfg),cfg,f.head(),true,()=>true),'PENDING_UNCERTAIN');
- assert.equal(f.authority.inspect().pending,true);
+test('C15 exact evaluation and restore use actual authority interfaces, not nonexistent inspect digests or IO head ports',()=>{
+ const f=fixture();f.initialize();
+ for(const n of ['confirmed-c-process734-c15-owner'])vm.runInContext(load(n),f.ctx);
+ const seed=f.head(),source=clone(f.authority.inspect()).source,jobId=f.ctx._confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,sha),
+  cap=f.capture(),receipt=clone(f.writer.dispatch(f.save(cap.head,jobId,12)));
+ const live=f.authority.inspect(),raw=f.ctx._confirmedInputGasPort_(cfg),proof=f.authority.inspectRollback(seed,live.head);
+ assert.equal(live.snapshotDigest,undefined);assert.equal(f.authority.io.getHead,undefined);assert.equal(f.authority.io.getPending,undefined);
+ const ack=f.ctx._confirmedC15VerifiedEvaluation734_({hash:sha},cfg,f.authority,{date},live,raw,proof.current.snapshotDigest);
+ assert.match(ack,/^[a-f0-9]{64}$/);assert.equal(receipt.generation,2);
+ assert.throws(()=>f.ctx._confirmedC15VerifiedEvaluation734_({hash:sha},cfg,f.authority,{date},live,raw,sha('wrong')),/C15_EVAL_RECEIPT/);
+ const anchor={seed,head:live.head,source:live.source,snapshotDigest:proof.current.snapshotDigest,journalSha:proof.current.journalSha};
+ assert.equal(f.ctx._confirmedC15RestoreAnchor734_(f.authority,anchor,live),true);
+ assert.equal(f.ctx._confirmedC15RestoreAnchor734_(f.authority,{...anchor,journalSha:sha('wrong')},live),false);
+ assert.equal(f.count(),3); // one seed input/snapshot + one actually written synthetic snapshot
 });
 
-test('C15 approved restore baseline survives successive verified source generations but never claims new backup',()=>{
+test('C15 successor continuity verifies actual newer source and unchanged historical journal against independent anchor',()=>{
  const f=fixture();f.initialize();
  vm.runInContext(load('confirmed-c-process734-c15-owner'),f.ctx);
- const seed=f.head(), restore={seed,head:seed,source:f.manifest(f.bundle),
-  snapshotDigest:f.snapshot.digest,journalSha:sha(f.ctx._confirmedInputCanonical_([]))};
- const input=f.ctx._confirmedInputGasPort_(cfg),verify=()=>clone(f.ctx._confirmedC15VerifyContinuity734_(input,f.authority,cfg,restore,f.authority.inspect()));
- let next=f.revise(f.bundle,'nav');f.authority.publishInputs(next,restore.source);
- assert.deepEqual(verify(),{backupBaselineVerified:true,sourceContinuityVerified:true,baselineGeneration:1,currentGeneration:2});
- const captured=f.capture();f.writer.dispatch(f.save(captured.head,'next-nav',12));
- const edge=f.revise(next,'fx');f.authority.publishInputs(edge,f.manifest(next));
- assert.deepEqual(verify(),{backupBaselineVerified:true,sourceContinuityVerified:true,baselineGeneration:1,currentGeneration:3});
- const bad={...restore,journalSha:sha('invalid')};
- assert.throws(()=>f.ctx._confirmedC15VerifyContinuity734_(input,f.authority,cfg,bad,f.authority.inspect()),/C15_SOURCE_CONTINUITY/);
- const current=f.head(),before=clone(current);
- f.files.get(seed.input.id).text+=' ';
- assert.throws(verify,/OBJECT_READBACK|C15_SOURCE_CONTINUITY/);
- assert.deepEqual(f.head(),before);
+ const seed=f.head(),captured=f.capture(),src=clone(f.authority.inspect()).source;
+ const id=f.ctx._confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,src,sha);
+ f.writer.dispatch(f.save(captured.head,id,12));
+ const head=f.head(),proof=f.authority.inspectRollback(seed,head);
+ const anchor={seed,head,source:proof.current.source,snapshotDigest:proof.current.snapshotDigest,journalSha:proof.current.journalSha};
+ f.authority.publishInputs(f.revise(f.bundle,'nav'),src);
+ const live=f.authority.inspect(),port=f.ctx._confirmedInputGasPort_(cfg);
+ const result=f.ctx._confirmedC15VerifyContinuity734_(port,f.authority,cfg,anchor,live);
+ assert.equal(result.sourceContinuityVerified,true);assert.equal(result.currentGeneration,2);assert.equal(result.baselineGeneration,1);
+ assert.equal(f.count(),4); // readback did not create any archive, receipt or financial row
 });

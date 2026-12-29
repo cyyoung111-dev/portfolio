@@ -356,31 +356,50 @@ function _confirmedC15CloseReplay734_(route,result){
   Array.isArray(r.dateExtracts)&&r.dateExtracts.filter(e=>e.kind==='closingPrices'&&e.sourceDate===route.targetDate&&hex(e.ref?.sha)&&hex(e.rowsSha)).length===1;
 }
 
-function _confirmedC15VerifiedEvaluation734_(env,cfg,authority,job,live){
+function _confirmedC15VerifiedEvaluation734_(env,cfg,authority,job,live,input,expectedDigest=null){
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>/^[a-f0-9]{64}$/.test(x||'');
  const id=_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',job.date,live.source,env.hash);
  return authority.io.lock(()=>{
-  if(authority.io.getPending()!==null||!same(authority.io.getHead(),live.head))throw Error('C15_EVAL_DRIFT');
+  if(input.getPending()!==null||!same(input.getHead(),live.head))throw Error('C15_EVAL_DRIFT');
   const state=authority.io.readState(),hits=state.journal.filter(j=>j.eventId===id);
   if(!hits.length)return null;
   const r=hits[0],rows=state.rows.filter(r=>r[0]===job.date);
-  if(hits.length!==1||state.digest!==live.snapshotDigest||
+  if(hits.length!==1||!hex(state.digest)||(expectedDigest!==null&&(!hex(expectedDigest)||state.digest!==expectedDigest))||
      !same(r.dates,[job.date])||!same(r.source,live.source)||!hex(r.batchSha)||
      !hex(r.payloadSha)||!hex(r.beforeDigest)||!hex(r.afterDigest)||
      !Number.isSafeInteger(r.generation)||r.generation<2||r.generation>state.generation||
      !['PERSISTED','UNCHANGED'].includes(r.outcome)||
      env.hash(JSON.stringify([{date:job.date,rows}]))!==r.batchSha||
-     authority.io.getPending()!==null||!same(authority.io.getHead(),live.head))
+     input.getPending()!==null||!same(input.getHead(),live.head))
     throw Error('C15_EVAL_RECEIPT');
   return env.hash(c(r));
  });
 }
 
+// A durable PERSISTED joint receipt is pending evaluation, not a failed
+// source publication and not completion. Recover the exact existing journal
+// through the protected joint core; never publish the source again.
+function _confirmedC15JointProgress734_(env,cfg,job,live,result=null){
+ const c=_confirmedInputCanonical_,root='confirmed_install_'+cfg.epoch+'_',k=root+'joint_market734_'+job.date,
+  pin=env.get(k),j=JSON.parse(pin||'null');
+ if(!j)return false;
+ const status=_jointScheduledProcessStatus734_(job.date,null,j);
+ if(status.journalState==='UNKNOWN_OR_INVALID')throw Error('C15_JOURNAL_UNCERTAIN');
+ if(status.journalState!=='PERSISTED'||live.pending!==false||c(j.intent.nextSource)!==c(live.source)||
+    env.get(k)!==pin)return false;
+ if(result){
+  if(result.date!==job.date||!['PERSISTED_EVALUATION_REQUIRED','IMPACT_PARTIAL','COMMITTED_IMPACT_APPROVAL_REQUIRED','SCHEDULED_BUDGET_DEFERRED'].includes(result.outcome))return false;
+  if(result.publicationSha!==undefined&&result.publicationSha!==j.publicationSha)return false;
+ }
+ return true;
+}
 function _confirmedC15VerifiedTask734_(env,cfg,authority,job,source){
  const c=_confirmedInputCanonical_,root='confirmed_install_'+cfg.epoch+'_',k=root+'joint_market734_'+job.date;
  const pin=env.get(k),journal=JSON.parse(pin||'null');
  if(!journal)return null;
- if(journal.state!=='VERIFIED_READBACK'||!Number.isSafeInteger(journal.verifiedAt)||
+ const status=_jointScheduledProcessStatus734_(job.date,null,journal);
+ if(status.journalState==='STARTED'||status.journalState==='PERSISTED')return null;
+ if(status.journalState!=='VERIFIED_READBACK'||!Number.isSafeInteger(journal.verifiedAt)||
     journal.verifiedAt>env.now()||journal.intent?.date!==job.date||
     !/^[a-f0-9]{64}$/.test(journal.publicationSha||'')||!Array.isArray(journal.intent.impacts))
   throw Error('C15_JOURNAL_UNCERTAIN');
@@ -390,6 +409,17 @@ function _confirmedC15VerifiedTask734_(env,cfg,authority,job,source){
  if(hits.length!==1||!rows.length||env.hash(c(rows))!==hits[0].rowsSha||env.get(k)!==pin)
   throw Error('C15_READBACK_DRIFT');
  return journal.publicationSha;
+}
+
+// The real authority.inspect() exposes only head/source/generation/pending.
+// Exact restore digests come from the actual read-only lineage inspector.
+function _confirmedC15RestoreAnchor734_(authority,restore,live){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>/^[a-f0-9]{64}$/.test(x||'');
+ if(!restore?.seed||!live||live.pending!==false||!same(restore.head,live.head)||!same(restore.source,live.source)||
+    !hex(restore.snapshotDigest)||!hex(restore.journalSha))return false;
+ const proof=authority.inspectRollback(restore.seed,live.head);
+ return proof.pending===false&&proof.routeChanged===false&&same(proof.current.head,live.head)&&same(proof.current.source,live.source)&&
+  proof.current.snapshotDigest===restore.snapshotDigest&&proof.current.journalSha===restore.journalSha;
 }
 
 // The exact approval binds the baseline backup and allowed work, not each
@@ -553,9 +583,12 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
    if(['REGULAR','C_DISPLAY','C_NH_SESSION','C_DIVIDEND','C_FX_DATE','C_MARKET_DATE'].includes(t.route))return projected;
    if(t.earliest>env.now())return projected;
    // Independent exact readback for each financial operation.
-   const receipt=['C_EVALUATE_DATE','C_HISTORY_DATE'].includes(t.route)?_confirmedC15VerifiedEvaluation734_(env,cfg,authority,t,v):
+   const receipt=['C_EVALUATE_DATE','C_HISTORY_DATE'].includes(t.route)?_confirmedC15VerifiedEvaluation734_(env,cfg,authority,t,v,input):
     _confirmedC15VerifiedTask734_(env,cfg,authority,t,v.source);
-   if(!receipt)return projected;
+   if(!receipt){
+    if(t.route==='C_JOINT_DATE'&&old?.job===id&&_confirmedC15JointProgress734_(env,cfg,t,v))resolved=true;
+    return projected;
+   }
    if(old?.job===id)resolved=true;
    if(prev?.[4]===id&&prev[1]<=env.now())missed={previous:id,jobSha:t.jobSha,verified:true};
    return {...t,state:'READBACK_VERIFIED',receiptDate:t.date,receiptSha:receipt,receiptSourceSha:s.sourceSha};
@@ -693,6 +726,8 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
     if(v.pending===false){
      if(result?.date===t.date&&['VERIFIED_READBACK','ALREADY_VERIFIED'].includes(result.outcome)&&
         _confirmedC15VerifiedTask734_(env,cfg,authority,t,v.source))acknowledge(run,t,claim);
+     else if(_confirmedC15JointProgress734_(env,cfg,t,v,result))
+      acknowledge(run,t,claim,true,result.outcome==='COMMITTED_IMPACT_APPROVAL_REQUIRED'?3600000:900000);
      else if(result?.date===t.date&&(['C15_EXACT_DATE_WAIT','JOINT_CASH_EVIDENCE_HELD','JOINT_CASH_AWAITING_APPROVED_NAV_DATE'].includes(result.outcome)||
         result.outcome==='SCHEDULED_BUDGET_DEFERRED'&&['JOINT_CANDIDATE','JOINT_REVIEW'].includes(result.phase)))acknowledge(run,t,claim,true);
     }
@@ -703,8 +738,8 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
     if(v.pending===false&&result?.calculationExecuted===true&&job?.receiptIsCurrent===true&&
        Array.isArray(r?.dates)&&same(r.dates,[t.date])&&same(r.source,v.source)&&
        Array.isArray(job.checkpoint)&&job.checkpoint[1]===v.head?.snapshot?.seq&&
-       job.checkpoint[2]===v.snapshotDigest&&job.checkpoint[3]===v.source.sourceGeneration&&
-       job.checkpoint[4]===v.source.manifestSha&&_confirmedC15VerifiedEvaluation734_(env,cfg,authority,t,v))acknowledge(run,t,claim);
+       job.checkpoint[3]===v.source.sourceGeneration&&
+       job.checkpoint[4]===v.source.manifestSha&&_confirmedC15VerifiedEvaluation734_(env,cfg,authority,t,v,input,job.checkpoint[2]))acknowledge(run,t,claim);
     else if(v.pending===false&&(result?.outcome==='C15_EXACT_DATE_WAIT'&&result.date===t.date||
        _confirmedC15ReturnedDeferral734_(route,result)))acknowledge(run,t,claim,true);
    }else if(route.mode==='C_MARKET_DATE'&&result?.outcome==='SOURCE_COLLECTION_CHECKED'){
@@ -983,7 +1018,7 @@ function _ownerRunConfirmedC15SuccessorGas734_(cfg,event,grantRef){
      !same(restore.head,original.restoreAnchor?.head??original.head)||!same(restore.source,original.restoreAnchor?.source??original.source)||
      restore.ownerReviewed!==true||restore.backupReadback!==true||restore.restoreReadOnly!==true||restore.rawVerified!==true)return false;
   if(same(restore.head,v.head)&&same(restore.source,v.source)){
-   if(restore.snapshotDigest!==v.snapshotDigest||restore.journalSha!==v.journalSha)return false;
+   if(!_confirmedC15RestoreAnchor734_(authority,restore,v))return false;
   }else if(original.allowVerifiedContinuityRebase!==true||a.sourceContinuityApproved!==true||
     !_confirmedC15VerifyContinuity734_(input,authority,cfg,restore,v).sourceContinuityVerified)return false;
   // This successor covers only stored input; post-2026 provider work requires

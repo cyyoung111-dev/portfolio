@@ -969,7 +969,8 @@ test('C exact evaluation lost acknowledgement uses only same-date same-source sa
  const r={eventId:id,dates:[date],source,batchSha:hash(JSON.stringify([{date,rows}])),payloadSha:hash('payload'),beforeDigest:hash('before'),afterDigest:hash('after'),generation:24,outcome:'PERSISTED'};
  let journal=[r],current=live.head,actualRows=rows;
  const authority={io:{lock:f=>f(),getPending:()=>null,getHead:()=>current,readState:()=>({journal,generation:24,rows:actualRows,digest:live.snapshotDigest})}};
- const run=()=>g._confirmedC15VerifiedEvaluation734_({hash},cfg,authority,{date},live);
+ const input={getPending:()=>null,getHead:()=>current};
+ const run=()=>g._confirmedC15VerifiedEvaluation734_({hash},cfg,authority,{date},live,input);
  assert.equal(run(),hash(g._confirmedInputCanonical_(r)));
  journal=[];assert.equal(run(),null);
  journal=[{...r,dates:['2026-12-27']}];assert.throws(run,/C15_EVAL_RECEIPT/);
@@ -1256,4 +1257,22 @@ test('C15 fresh successor recovery cannot alter the original continuity anchor o
  assert.equal(run({...next,restoreAnchor:{head,source}}),false);
  assert.equal(run({...next,after:{...after,control:ref('wrong')}}),false);
  assert.equal(run({...next,allowVerifiedContinuityRebase:false}),false);
+});
+
+test('C15 real joint PERSISTED journal is resumable evaluation, never terminal or a second source publication',()=>{
+ const g=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-source-publication','confirmed-c-process734-c15-owner'])vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ const date='2026-12-28',cfg={epoch:'fixture'},job={date},c=g._confirmedInputCanonical_,before={sourceGeneration:15,manifestSha:hash('before')},
+  source={sourceGeneration:16,manifestSha:hash('next')},rows=[[date,'A','fixture']],live={source,pending:false};
+ const j={state:'PERSISTED',publicationSha:hash('pub'),intent:{date,expectedSource:before,nextSource:source,
+  policySha:hash('policy'),reviewSha:hash('review'),evidenceSha:hash('evidence'),controlSha:hash('control'),impacts:[{date,rowsSha:hash(c(rows))}]}};
+ let journal=j;
+ const env={hash,now:()=>1000,get:()=>JSON.stringify(journal)},authority={io:{lock:f=>f(),readState:()=>({rows})}};
+ assert.equal(g._confirmedC15VerifiedTask734_(env,cfg,authority,job,source),null);
+ assert.equal(g._confirmedC15JointProgress734_(env,cfg,job,live,{outcome:'PERSISTED_EVALUATION_REQUIRED',date,publicationSha:j.publicationSha}),true);
+ assert.equal(g._confirmedC15JointProgress734_(env,cfg,job,{...live,source:before}),false);
+ assert.equal(g._confirmedC15JointProgress734_(env,cfg,job,live,{outcome:'PERSISTED_EVALUATION_REQUIRED',date,publicationSha:hash('wrong')}),false);
+ journal={...j,state:'STARTED'};assert.equal(g._confirmedC15VerifiedTask734_(env,cfg,authority,job,source),null);assert.equal(g._confirmedC15JointProgress734_(env,cfg,job,live),false);
+ journal={...j,state:'VERIFIED_READBACK',verifiedAt:999};assert.equal(g._confirmedC15VerifiedTask734_(env,cfg,authority,job,source),j.publicationSha);
+ journal={...j,intent:{...j.intent,reviewSha:'invalid'}};assert.throws(()=>g._confirmedC15VerifiedTask734_(env,cfg,authority,job,source),/JOURNAL_UNCERTAIN/);
 });

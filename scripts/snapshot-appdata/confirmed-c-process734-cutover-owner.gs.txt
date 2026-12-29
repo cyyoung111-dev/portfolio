@@ -203,7 +203,7 @@ function _ownerCommitConfirmedC15CutoverGas734_(grantRef){
   if(!committed&&(!same(financial.head,g.head)||!same(financial.source,g.source)||financial.pending||
      !same(restore.head,g.head)||!same(restore.source,g.source)||!restore.seed||
      restore.ownerReviewed!==true||restore.backupReadback!==true||restore.restoreReadOnly!==true||restore.rawVerified!==true||
-     restore.targetSha!==plan.targetSha||restore.snapshotDigest!==financial.snapshotDigest||restore.journalSha!==financial.journalSha||
+     restore.targetSha!==plan.targetSha||!_confirmedC15RestoreAnchor734_(authority,restore,financial)||
      !_confirmedC15CutoverWork734_(plan,a,work,g.source,env.now(),env.hash)))return false;
   const required=['MARKET_CLOSE','NAV','FX','JOINT','EVALUATE','DISPLAY','NH_SESSION','DIVIDEND','HISTORY','PLAN_SUCCESSION','PENDING_RECOVERY','INDEPENDENT_BACKUP','OWNER_RENEWAL'];
   // A syntactically valid SHA or verified:true is not a readback. The issuer
@@ -269,7 +269,7 @@ function _ownerCommitConfirmedC15CutoverGas734_(grantRef){
  };
  const guardLocal=g=>{if(old()!==null||!same(input.getHead(),g.head)||input.getPending()!==null||
     env.now()>=g.expiresAt||!same(read(root+'c15_cutover_fence_ref'),g.fenceRef))throw Error('C15_COMMIT_LOCAL_FENCE')};
- return _confirmedC15CommitCutover734_({hash:env.hash,now:env.now,operationSha:env.hash(String(_ownerCommitConfirmedC15CutoverGas734_)+String(_confirmedC15CommitCutover734_)+String(_confirmedC15RecoveryRecord734_)+String(_confirmedC15CommitIntent734_)+String(_confirmedC15CutoverWork734_)),
+ return _confirmedC15CommitCutover734_({hash:env.hash,now:env.now,operationSha:env.hash(String(_ownerCommitConfirmedC15CutoverGas734_)+String(_confirmedC15CommitCutover734_)+String(_confirmedC15RecoveryRecord734_)+String(_confirmedC15CommitIntent734_)+String(_confirmedC15CutoverWork734_)+String(_confirmedC15RestoreAnchor734_)),
   withOwnerLock:env.withUserLock,snapshot,fenceStillCurrent,verifyTarget,readCommitted,
   prepareIntent:(g,p,intent,s)=>input.lock(()=>{
    guardLocal(g);
@@ -384,7 +384,7 @@ function _ownerFenceConfirmedC15ShadowGas734_(grantRef){
    schedule.ownerReviewed===true&&schedule.approved===true&&schedule.backupEnabled===true&&
    restore.ownerReviewed===true&&restore.backupReadback===true&&restore.restoreReadOnly===true&&restore.rawVerified===true&&
    same(restore.head,financial.head)&&same(restore.source,financial.source)&&financial.pending===false&&
-   restore.snapshotDigest===financial.snapshotDigest&&restore.journalSha===financial.journalSha;
+   _confirmedC15RestoreAnchor734_(authority,restore,financial);
  }
  const attemptRecorded=()=>same(read(attemptKey),grantRef);
  function verifyRecovery(_,s,kind){
@@ -423,7 +423,7 @@ function _ownerFenceConfirmedC15ShadowGas734_(grantRef){
   if(!same(_readJointCashRecord734_(env,cfg,ref,'c15-cutover-fence-734'),v))throw Error('C15_STAGE_FENCE_OBJECT');
   input.lock(()=>{guardLocal();props.setProperty(fenceKey,JSON.stringify(ref));if(!same(read(fenceKey),ref))throw Error('C15_STAGE_FENCE_POINTER');});return ref;
  };
- return _confirmedC15FenceShadow734_({hash:env.hash,now:env.now,operationSha:env.hash(String(_ownerFenceConfirmedC15ShadowGas734_)+String(_confirmedC15FenceShadow734_)+String(_confirmedC15RecoveryRecord734_)),
+ return _confirmedC15FenceShadow734_({hash:env.hash,now:env.now,operationSha:env.hash(String(_ownerFenceConfirmedC15ShadowGas734_)+String(_confirmedC15FenceShadow734_)+String(_confirmedC15RecoveryRecord734_)+String(_confirmedC15RestoreAnchor734_)),
   withOwnerLock:env.withUserLock,snapshot,verifyBaseline,archiveReadback,attemptRecorded,previousAttempt:()=>read(attemptKey),verifyRecovery,
   archiveAndClose:g=>input.lock(()=>{guardLocal(true);const old=read(archiveKey);
    if(old!==null&&!same(old,g.oldControlRef))throw Error('C15_STAGE_ARCHIVE_DRIFT');

@@ -858,3 +858,34 @@ new anchor. Exact recovery rejects changed pins, changed anchor and
 changed continuity scope. Isolated 325/325 pass; latest CI required.
 No actual owner approval, runtime metadata, provider operation or trigger
 mutation. Cutover/normalization remains unverified in production.
+
+
+### 2026-12-29 22:08 KST — actual authority interface and persisted joint continuation
+Independent integration review found two real adapter mismatches hidden by
+earlier mocks. The actual authority.inspect returns only head/source/
+snapshotGeneration/pending, not snapshotDigest/journalSha; and the actual
+authority.io has no getHead/getPending. Exact restore now uses the actual
+inspectRollback(seed,head) lineage proof; exact evaluation reads verified
+journal/rows under the real authority lock and checks the actual raw port
+head/pending and optional returned checkpoint digest. A real authority
+fixture with synthetic persisted rows reproduces and verifies this path,
+including wrong digest rejection and independent continuity from a newer
+source without creating any records during readback.
+The actual 12/28 joint source was already PERSISTED_EVALUATION_REQUIRED in
+the 20:59 legacy execution. C previously treated PERSISTED as invalid and
+could strand all C work, even though the existing joint core has exact
+read-before-write recovery. C now distinguishes valid STARTED/PERSISTED
+from malformed journal, independently checks same-source durable
+PERSISTED progress, retains it as a bounded pending evaluation rather
+than an ACK, recognizes the exact dirty claim after an unknown returned
+response, and resumes through the existing exact joint core without
+republishing. Terminal all-date readback remains separate. Isolated
+353/353 pass across actual authority, schedule, NAV rotation, owner
+ports, calculator and joint close recovery. No live tests or writes,
+new grants, trigger operations, plan changes or installation occurred.
+The candidate remains dependent on actual independent current backup/
+RAW restore proof, owner metadata permit, prospective all-duty coverage,
+consumer rebinding and separately approved operating switch. Retain
+the C cutover/restore helper as a private installed module for successor
+runtime; do not include credentials/control/config in the raw external
+evidence archive. Actual 2027 provider authorization still unverified.
