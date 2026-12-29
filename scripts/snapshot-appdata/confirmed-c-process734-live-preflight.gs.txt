@@ -46,7 +46,7 @@ function _inspectC734TransitionReadOnly_(env,cfg,authority,ports,inventory,consu
      a.ownerReviewed!==true||a.approved!==true||a.fenceReceiptSha!==c.fenceReceiptSha||
      !Number.isSafeInteger(a.expiresAt)||a.expiresAt<=t||!Array.isArray(a.plan)||typeof a.backupEnabled!=='boolean'||
      pointer('control_ref')!==controlRaw)throw Error('C734_PREFLIGHT_CONFIRMED_SCHEDULE');
-  return {control:{...owner,expiresAt:c.expiresAt},schedule:a};
+  return {control:{...owner,expiresAt:c.expiresAt},schedule:a,approvalSha:c.scheduleApprovalRef.sha};
  });
  const regular=inv.filter(x=>x.handler!=='ownerRefreshSingleWriterClock734'),clocks=inv.filter(x=>x.handler==='ownerRefreshSingleWriterClock734');
  const checked=_ownerCheckScheduleInventory1680_(cfg,regular,ctl.schedule.plan);
@@ -103,7 +103,31 @@ function _inspectC734TransitionReadOnly_(env,cfg,authority,ports,inventory,consu
  const stable=[...targetPins].every(([k,v])=>pointer(k)===v)&&same(before,after)&&same(order(inv),order(again))&&pointer('control_ref')===controlRaw&&pointer('renew_uid_734')===renewalRaw&&
   pointer('market_source_plan_ref')===activeRaw&&pointer('rolling_domestic_staged_plan_ref')===stagedRaw&&
   pointer('rolling_domestic_activation_ref')===stageApprovalRaw&&(!activeRef||pointer('rolling_domestic_activation_'+activeRef.sha)===activeApprovalRaw);
- return {kind:'C734_ACTUAL_READONLY_TRANSITION_PREFLIGHT',at:new Date(env.now()).toISOString(),stable,
+ // Project the *verified* UID set through the real inventory contract.
+ // A passing inventory alone is never proof of route or rollback coverage.
+ const keep=['runPendingTradeSnapshotRebuild','runConfirmedPortableBackup2230'];
+ const baseline=CONFIRMED_REGULAR_SCHEDULES_.concat({handler:keep[1],hour:22,minute:30});
+ const reducedPlan=baseline.filter(t=>keep.includes(t.handler)),remaining=regular.filter(t=>keep.includes(t.handler));
+ const blocks=[];
+ if(!stable||before.pending!==false||!knownClock||checked.installed!==8||!checked.uidReadback||
+    !ctl.schedule.backupEnabled||!same(order(ctl.schedule.plan),order(baseline))||
+    env.now()>=Math.min(ctl.control.expiresAt,ctl.schedule.expiresAt))blocks.push('BASELINE_UNSAFE');
+ if(!active.eligible||!active.approvalConsumerMatches||!Number.isSafeInteger(active.expiresAt)||active.expiresAt<=env.now())
+  blocks.push('ACTIVE_BINDING_UNVERIFIED');
+ if(active.futureCloseCount)blocks.push('CLOSE_REQUIRES_ORIGINAL_HANDLER');
+ if(!active.hourlyExplicitJobCount)blocks.push('NO_HOURLY_SOURCE_ROUTE');
+ if(!policy.next2027?.length||!policy.providerVerified)blocks.push('SUCCESSOR_UNVERIFIED');
+ try{
+  _ownerCheckScheduleInventory1680_({...cfg,triggers:Object.fromEntries(keep.map(k=>[k,cfg.triggers[k]]))},remaining,reducedPlan);
+ }catch(e){
+  if(e?.message!=='OWNER_SCHEDULE_INVENTORY')throw e;
+  blocks.push('TARGET_INVENTORY_REJECTED');
+ }
+ const projection={baselineSha:hash([ref(controlRaw).sha,ctl.approvalSha,order(inv),cfg.triggers,before.source,before.head,
+    activeRef,ref(activeApprovalRaw),currentConsumer]),targetSha:hash([reducedPlan,order(remaining.concat(clocks))]),
+  retained:reducedPlan,restoreWithNewUids:baseline.filter(t=>!keep.includes(t.handler)),
+  blocks:[...blocks,'RENEWAL_READINESS_AND_RECOVERY_NOT_MIGRATED'],deletionAllowed:false};
+ return {projection,kind:'C734_ACTUAL_READONLY_TRANSITION_PREFLIGHT',at:new Date(env.now()).toISOString(),stable,
   sourceGeneration:before.source.sourceGeneration,sourceSha:before.source.manifestSha,headSha:hash(before.head),pending:before.pending,
   controlSha:ref(controlRaw).sha,control:{ownerVerified:ctl.control.ownerVerified===true,routeActive:ctl.control.routeActive===true,
    newWritersOpen:ctl.control.newWritersOpen===true,legacyExcluded:ctl.control.legacyExcluded===true,expiresAt:ctl.control.expiresAt??null},

@@ -68,3 +68,18 @@ test('12/28 exact receipt metadata flags stale/mismatched provenance and never p
  assert.equal(report.targetEvidence.rawReplayVerified,false);assert.equal(report.publicationAuthorized,false);
  q.files.get(ref.id).text+=' ';assert.equal(q.run().targetEvidence.nav[1].error,'JOINT_CASH_EVIDENCE_DIGEST');
 });
+
+test('live projection rejects two clocks under real inventory and binds the rollback set to the active head',()=>{
+ const q=fixture(),a=q.run().projection;
+ assert.equal(a.retained.length,2);assert.equal(a.restoreWithNewUids.length,6);
+ assert.deepEqual(clone(a.retained.map(x=>x.handler)),['runPendingTradeSnapshotRebuild','runConfirmedPortableBackup2230']);
+ assert.equal(a.deletionAllowed,false);
+ for(const reason of ['TARGET_INVENTORY_REJECTED','CLOSE_REQUIRES_ORIGINAL_HANDLER','SUCCESSOR_UNVERIFIED'])
+  assert.ok(a.blocks.includes(reason));
+ assert.ok(!a.blocks.includes('BASELINE_UNSAFE'));
+ assert.equal(q.run().projection.baselineSha,a.baselineSha);
+ q.setPending();assert.ok(q.run().projection.blocks.includes('BASELINE_UNSAFE'));
+ const other=fixture();other.setChanged();assert.ok(other.run().projection.blocks.includes('BASELINE_UNSAFE'));
+ const changed=fixture();changed.props.set(changed.root+'rolling_domestic_activation_'+hash('plan'),JSON.stringify({sha:hash('replacement')}));
+ assert.notEqual(changed.run().projection.baselineSha,a.baselineSha);
+});
