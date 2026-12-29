@@ -747,3 +747,13 @@ Remaining blockers: exact C-only work/approval issuer, explicit active plan
 and C grant successor transition/rebinding, actual fenced 9→3 switch. The
 old seven-duty REGULAR proposal remains a rehearsal only, not a production
 C-only authorization. No real operation, original data, or triggers changed.
+
+### 21:17 KST additional C maintenance proof review
+The actual dividend attempt marker is claimed BEFORE provider access;
+ALREADY_ATTEMPTED is not durable completion. C acknowledgement now rejects
+that outcome and checks the retained independent evidence pin for returned
+monthly evidence. FX normal exact source-only result also requires current
+exact-day joint RAW pointer, matching reviewed policy and original date
+proof/source identity, standalone backup pin, immutable RAW record and bytes
+hash readback. No real action or original write. Focused 161/161 passed;
+full CI pending. Do not activate without the C-only actual cutover issuer.

@@ -3672,6 +3672,7 @@ function _rollingPublicationConsumerSha734_(hash){
    typeof _confirmedC15ExactSource734_==='function'?_confirmedC15ExactSource734_:'C15_SOURCE_BINDING_MISSING',
    typeof _confirmedC15StoredSuccessor734_==='function'?_confirmedC15StoredSuccessor734_:'C15_STORED_SUCCESSOR_MISSING',
    typeof _confirmedC15CloseReplay734_==='function'?_confirmedC15CloseReplay734_:'C15_CLOSE_READBACK_MISSING',
+   typeof _confirmedC15MaintenanceAck734_==='function'?_confirmedC15MaintenanceAck734_:'C15_MAINTENANCE_READBACK_MISSING',
    typeof _dispatchConfirmedC15Owner734_==='function'?_dispatchConfirmedC15Owner734_:'C15_DIRECT_DISPATCH_MISSING',
    typeof _confirmedC15VerifiedEvaluation734_==='function'?_confirmedC15VerifiedEvaluation734_:'C15_EVAL_READBACK_MISSING',
    _ownerExecuteJointScheduledCashGas734_,

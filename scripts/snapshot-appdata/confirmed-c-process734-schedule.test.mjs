@@ -1018,3 +1018,23 @@ test('2027 exact stored-input C successor admits evaluation only, never an unrev
  proof=previous;assert.equal(g._confirmedC15StoredSuccessor734_(env,cfg,{...job,route:'C_FX_DATE'},active,a),false);
  assert.equal(g._confirmedC15StoredSuccessor734_(env,cfg,{...job,route:'C_MARKET_DATE'},active,a),false);
 });
+
+test('C FX and dividend completion require durable proof, not a returned pointer or slot claim',()=>{
+ const g=vm.createContext({});for(const f of ['confirmed-input-manifest','confirmed-c-process734-c15-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ const cfg={epoch:'fixture'},root='confirmed_install_fixture_',date='2026-12-29',ref={sha:hash('raw')},fxPolicySha=hash('policy'),rawBytes=Buffer.from('fixture');
+ const route={mode:'C_FX_DATE',targetDate:date,fxPolicySha},result={outcome:'KMB_JOINT_RAW_RETAINED',linked:false,rawRef:ref};
+ const source={sourceGeneration:15},dateProofRef={sha:hash('calendar')},pin={date,rawRef:ref,observedSource:source,policyRef:{sha:fxPolicySha},dateProofRef};
+ const props=new Map(),env={get:k=>props.get(k)??null},key=root+'joint_auto_kmb_'+date;
+ g._readJointCashRecord734_=()=>({target:date,scope:'KMB_MAR_SOURCE_ONLY',provider:'KMB_MAR_2026',calendarEvidenceSha:dateProofRef.sha,
+  expectedSource:source,base64:rawBytes.toString('base64'),responseBytes:rawBytes.length,rawSha:hash(rawBytes)});
+ g._dec18KmbGasCodec734_=()=>({decodeRaw:s=>Buffer.from(s,'base64'),hashBytes:hash});
+ const run=()=>g._confirmedC15MaintenanceAck734_(env,cfg,route,result);
+ assert.equal(run(),false);props.set(key,JSON.stringify(pin));assert.equal(run(),false);
+ props.set(root+'backup_standalone_'+ref.sha,JSON.stringify(ref));assert.equal(run(),true);
+ props.set(key,JSON.stringify({...pin,policyRef:{sha:hash('wrong')}}));assert.equal(run(),false);
+ const dividend={mode:'C_DIVIDEND'};
+ assert.equal(g._confirmedC15MaintenanceAck734_(env,cfg,dividend,{outcome:'ALREADY_ATTEMPTED',historyWritten:false}),false);
+ assert.equal(g._confirmedC15MaintenanceAck734_(env,cfg,dividend,{outcome:'REVIEW_REQUIRED',historyWritten:false,evidenceRef:{sha:hash('missing')}}),false);
+ assert.equal(g._confirmedC15MaintenanceAck734_(env,cfg,dividend,{outcome:'REVIEW_REQUIRED',historyWritten:false,evidenceRef:ref}),true);
+});

@@ -119,7 +119,7 @@ function _confirmedC15Route734_(env,cfg,job,active,approval){
   }else if(job.lane!==hourly)return null;
   if(route==='C_NH_SESSION'&&(hm<'08:30'||hm>='11:00'))return null;
   if(route==='C_DIVIDEND'&&(!['05','10'].includes(today.slice(-2))||hm<'10:00'||hm>='16:00'))return null;
-  return {handler:job.lane,mode:route,targetDate:job.date};
+  return {handler:job.lane,mode:route,targetDate:job.date,...(route==='C_FX_DATE'?{fxPolicySha:w.fxPolicySha}:{})};
  }
  if(route==='REGULAR'){
   if(approval.operationMode==='C_ONLY')return null;
@@ -323,6 +323,30 @@ function _confirmedC15ReturnedDeferral734_(route,result){
 // Current exact persisted date receipt proves the evaluation, even when
 // the caller lost acknowledgement. Never infer it from a joint receipt or
 // an evaluation of a different date/source.
+// A monthly slot claim is made before the provider call. ALREADY_ATTEMPTED
+// is not a retained receipt. For FX, require the exact independent RAW pin
+// and reviewed policy, not merely the collector's returned rawRef.
+function _confirmedC15MaintenanceAck734_(env,cfg,route,result){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>/^[a-f0-9]{64}$/.test(x||'');
+ if(route.mode==='C_DIVIDEND'){
+  if(result?.historyWritten!==false)return false;
+  if(['NO_TARGETS','NOT_DUE'].includes(result.outcome))return true;
+  if(!['UNCHANGED','REVIEW_REQUIRED'].includes(result.outcome)||!hex(result.evidenceRef?.sha))return false;
+  const ref=result.evidenceRef,root='confirmed_install_'+cfg.epoch+'_';
+  return same(JSON.parse(env.get(root+'backup_standalone_'+ref.sha)||'null'),ref);
+ }
+ if(route.mode!=='C_FX_DATE'||result?.outcome!=='KMB_JOINT_RAW_RETAINED'||result.linked!==false||
+    !hex(result.rawRef?.sha)||!hex(route.fxPolicySha))return false;
+ const ref=result.rawRef,root='confirmed_install_'+cfg.epoch+'_',key=root+'joint_auto_kmb_'+route.targetDate,
+  pinRaw=env.get(key),pin=JSON.parse(pinRaw||'null');
+ if(pin?.date!==route.targetDate||pin.policyRef?.sha!==route.fxPolicySha||!same(pin.rawRef,ref)||
+    !same(JSON.parse(env.get(root+'backup_standalone_'+ref.sha)||'null'),ref))return false;
+ const raw=_readJointCashRecord734_(env,cfg,ref,'kmb-fx-source'),io=_dec18KmbGasCodec734_(),bytes=io.decodeRaw(raw.base64);
+ return raw.target===route.targetDate&&raw.scope==='KMB_MAR_SOURCE_ONLY'&&raw.provider==='KMB_MAR_2026'&&
+  raw.calendarEvidenceSha===pin.dateProofRef?.sha&&same(raw.expectedSource,pin.observedSource)&&
+  bytes.length===raw.responseBytes&&hex(raw.rawSha)&&io.hashBytes(bytes)===raw.rawSha&&env.get(key)===pinRaw;
+}
+
 function _confirmedC15CloseReplay734_(route,result){
  if(!['C_MARKET_DATE','REVIEWED_EARLY_CLOSE_ONLY'].includes(route?.mode)||result?.outcome!=='SOURCE_COLLECTION_CHECKED'||
     !Array.isArray(result.jobs)||result.jobs.length!==1||!Array.isArray(result.replays)||result.replays.length!==1)return false;
@@ -693,15 +717,13 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
     }
    }else if(route.mode==='C_MARKET_DATE'&&result?.outcome==='C15_EXACT_SOURCE_WAIT'){
     acknowledge(run,t,claim,true);
-   }else if(route.mode==='C_FX_DATE'&&result?.outcome==='KMB_JOINT_RAW_RETAINED'&&result.linked===false&&/^[a-f0-9]{64}$/.test(result.rawRef?.sha||'')){
+   }else if(route.mode==='C_FX_DATE'&&_confirmedC15MaintenanceAck734_(env,cfg,route,result)){
     acknowledge(run,t,claim);
    }else if(route.mode==='C_NH_SESSION'&&result?.status==='ok'){
     acknowledge(run,t,claim);
    }else if(route.mode==='C_DISPLAY'&&['DISPLAY_COPY_VERIFIED','DISPLAY_COPY_UNCHANGED'].includes(result?.outcome)){
     acknowledge(run,t,claim);
-   }else if(route.mode==='C_DIVIDEND'&&result?.historyWritten===false&&
-     ['NO_TARGETS','ALREADY_ATTEMPTED','NOT_DUE','UNCHANGED','REVIEW_REQUIRED'].includes(result.outcome)&&
-     (['NO_TARGETS','ALREADY_ATTEMPTED','NOT_DUE'].includes(result.outcome)||/^[a-f0-9]{64}$/.test(result.evidenceRef?.sha||''))){
+   }else if(route.mode==='C_DIVIDEND'&&_confirmedC15MaintenanceAck734_(env,cfg,route,result)){
     acknowledge(run,t,claim);
    }else if(route.mode==='C_DIVIDEND'&&result?.outcome==='DIVIDEND_BUDGET_DEFERRED'&&result.historyWritten===false){
     acknowledge(run,t,claim,true);
