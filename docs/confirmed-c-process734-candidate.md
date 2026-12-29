@@ -300,3 +300,62 @@ whole-US population coverage/financial component and impact transition,
 real trigger/approval policy and actual independent RAW/restore still
 require validation. No provider, Writer, live RAW, approval or trigger
 was altered by this candidate.
+
+## 9th-stage US held population, exact source group and evaluation preview
+
+The existing calculator gets a read-only holdings-only mode using the
+same validated ledger rows and `_buildHoldingsByRequestedDate` reducer,
+not a duplicate trade model or full price calculation. It uses Korean
+valuation date for holdings (including new buys that day and excluding
+fully sold positions); captured ledger date is explicit and does not
+certify final end-of-day completeness.
+
+The existing US source store exposes a read-only batch of the exact
+original, independently pinned receipts. It replays original bytes
+against the current reviewed spec and source, preserving the original
+plan/source and binding the current source in a separate witness.
+No provider fetch or source write. Complete exact population is
+mandatory; a missing spec/receipt, wrong date/symbol, changed pin,
+conflicting legacy row, unreviewed later US price or origin drift
+holds. No silently overwritten source row or old US carry is accepted.
+The US group bridge supplies a deterministic in-memory group witness
+to the existing C queue, not a new backed-up raw or group receipt.
+The original receipts remain the authorities. The same exact proof is
+shared with the current invocation's preview while pins are unchanged.
+Domestic/NAV/FX held paths do not read US RAW merely to calculate an
+incomplete preview.
+
+One important root issue: the US exchange date is not the Korean
+availability date. For newly proposed US rows use an additive explicit
+`NH_US_CLOSE734` source tag and actual reviewed session-close KST
+timestamp. The existing calculator checks the tag, USD market, next
+KST date, duplicate/colliding rows and filters it when calculating a
+prior KST day. Existing legacy price rows and their selection are not
+rewritten. The new preview binds each actually held position's price
+and evaluation amount to its exact source and exact FX arithmetic.
+A synthetic US 12/28 16:00 NY close at 12/29 06:00 KST yields the 12/29
+value, while recomputing 12/28 still yields the preceding known price.
+A newly read current exact row matching an existing legacy NH_CLOSE can
+be verified without editing that historical row; any historical legacy
+lookahead remains outside this additive candidate and needs separate
+review before real financial migration.
+
+Actual original calculator + original US source adapter + synthetic
+other-source proof projections exercised the complete unpublished
+preview, including US held amount, source generation, old source
+unchanged, partial-proof hold, shifted previous day, pointer drift and
+shared in-tick original read. The new tag/future historical behavior is
+a calculator candidate change, not an installed calculator or published
+financial source. The actual source/authority approval, deployment version
+and consumers (including source/price read/display), historical-impact
+admission, full end-of-day independent boundary, automatic scheduler
+migration and production readback remain required. No financial Writer
+or live records are changed by this work.
+
+Independent calculator regression caught an attempted direct modification
+of the checksum-pinned legacy _historySourceRows body. That approach was
+replaced with a per-date read-only eligibility projection at its wrapper:
+the pinned reducer and complete legacy calculation bodies remain exact.
+Only newly tagged US rows not yet known on that KST date are excluded;
+unaltered original index is reused when no such row exists. Existing
+calculator parity tests were rerun after this correction.

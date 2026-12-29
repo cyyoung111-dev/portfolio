@@ -543,6 +543,32 @@ function _historySourceRows(index, date) {
  const positive=v=>numeric(v)&&v>0;
  const schemas=Object.freeze({ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
    closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'});
+ // Isolated comparison/coverage callers use precisely the same holding
+ // reducer as the evaluation, without building a price index or calculating
+ // stale valuations. Never treated as confirmed financial output.
+ if(mode==='HOLDINGS_ONLY734')return function holdingsOnly(args){
+  const day=_makeConfirmedCanonicalDayValidator_();
+  if(!args||args.calculationVersion!=='gas-history-source-954fd4ae-r2'||!day(args.date)||
+     !day(args.ledgerAsOf)||!Array.isArray(args.ledger)||!Array.isArray(args.codeRows))fail('HOLDINGS_INPUT');
+  _validateConfirmedFinancialLedgerRows_(args.ledger,args.ledgerAsOf,fail);
+  const master=new Map(),names=new Set();
+  for(const r of args.codeRows){
+   if(!Array.isArray(r)||r.length!==6||!validCode(r[0])||!validName(r[1])||master.has(r[0])||names.has(r[1]))fail('HOLDINGS_MASTER');
+   master.set(r[0],r);names.add(r[1]);
+  }
+  if(args.ledger.some(r=>!master.has(r[4])))fail('HOLDINGS_MASTER');
+  const state=_buildHoldingsByRequestedDate(args.ledger,[args.date],{})[args.date],positions=[];
+  for(const h of Object.values(state)){
+   const r=master.get(h.code);
+   if(!r||!positive(h.qty)||!nonnegative(h.costAmt))fail('HOLDINGS_STATE');
+   if(!_isFundCode(h.code)&&r[4]==='USD'){
+    if(!['US','NYSE','NASDAQ','AMEX','ARCA'].includes(r[5])||!['주식','ETF'].includes(r[2]))fail('HOLDINGS_US_MARKET');
+    positions.push({code:h.code,name:r[1],qty:h.qty,currency:'USD'});
+   }else if(!_isFundCode(h.code)&&r[4]!==''&&r[4]!=='KRW')fail('HOLDINGS_FOREIGN_MARKET');
+  }
+  return {scope:'CURRENT_CAPTURED_US_HOLDINGS_ONLY734',date:args.date,ledgerAsOf:args.ledgerAsOf,
+   positions:positions.sort((a,b)=>a.code.localeCompare(b.code)),financialWrite:false,confirmed:false};
+ };
  return function calculateDay(args){
   const day=_makeConfirmedCanonicalDayValidator_();
   if(!args||args.calculationVersion!=='gas-history-source-954fd4ae-r2'||!day(args.date)||
@@ -598,6 +624,18 @@ function _historySourceRows(index, date) {
   const prices=rows(inputs.closingPrices,6,(r,a)=>dates(r,a)&&validCode(r[1])&&positive(r[3])&&
    typeof r[4]==='string'&&(!r[4]||/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(r[4]))&&
    typeof r[5]==='string'&&!!r[5].trim(),args.manifest.components.closingPrices.asOf);
+  // The new US row's source tag distinguishes effective KST session date
+  // from legacy fetch timestamps. Do not reinterpret any existing row.
+  const newUsKeys=new Set(),newUsCodes=new Set();
+  for(const r of prices)if(r[5]==='NH_US_CLOSE734'){
+   const master=codes.find(x=>x[0]===r[1]),effective=r[4].slice(0,10),key=r[0]+'|'+r[1];
+   if(!master||master[4]!=='USD'||!['US','NYSE','NASDAQ','AMEX','ARCA'].includes(master[5])||
+      !day(effective)||Date.parse(effective+'T00:00:00Z')-Date.parse(r[0]+'T00:00:00Z')!==86400000||
+      !/^\d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(r[4])||
+      newUsKeys.has(key))fail('US_EFFECTIVE_DATE');
+   newUsKeys.add(key);newUsCodes.add(r[1]);
+  }
+  if(newUsKeys.size&&prices.some(r=>r[5]!=='NH_US_CLOSE734'&&newUsKeys.has(r[0]+'|'+r[1])))fail('US_EFFECTIVE_CONFLICT');
   if(displayOnly){
    if(batch||args.includeAttribution===true||args.kind!=='PROVISIONAL_DISPLAY734'||
       !Array.isArray(args.verifiedCloseRows)||!args.verifiedCloseRows.length)fail('PROVISIONAL_SCOPE');
@@ -642,7 +680,25 @@ function _historySourceRows(index, date) {
    .sort((a,b)=>a.r[0].localeCompare(b.r[0])||a.i-b.i).map(({r})=>r):[];
   const attributionState=new Map();let attributionCursor=0;
   function calculateIndexedDate(date){
-  const result=_historySourceRows(index,date);
+  // The checksum-pinned legacy calculation functions remain byte-exact.
+  // Only the new typed US price gets a per-date in-memory eligibility
+  // projection. A Korean date cannot select a US session closing the
+  // following morning. For current snapshots with no such row, reuse the
+  // original indexed series unchanged. Never transform legacy prices.
+  let eligibleIndex=index,changedSeries=null;
+  for(const code of newUsCodes){
+   const series=index.historyPriceSeriesByCode[code]||[],entry=_indexedLatest(series,date);
+   if(entry?.source==='NH_US_CLOSE734'&&entry.savedAt.slice(0,10)>date){
+    if(!changedSeries)changedSeries={...index.historyPriceSeriesByCode};
+    changedSeries[code]=series.slice(0,series.indexOf(entry));
+   }
+  }
+  if(changedSeries)eligibleIndex={...index,historyPriceSeriesByCode:changedSeries};
+  const result=_historySourceRows(eligibleIndex,date);
+  for(const r of result)if(newUsCodes.has(r[1])){
+   const entry=_indexedLatest(eligibleIndex.historyPriceSeriesByCode[r[1]]||[],date);
+   if(entry?.source==='NH_US_CLOSE734'&&entry.savedAt.slice(0,10)===date)r[10]='NH_US_CLOSE734@'+entry.date;
+  }
   // Never infer a confirmed-empty deletion from an empty result; separate
   // lifecycle evidence is required to authorize an empty financial snapshot.
   if(!result.length)fail('EMPTY_NOT_CONFIRMED');

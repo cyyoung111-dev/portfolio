@@ -145,5 +145,34 @@ function _makeConfirmedC734UsSourceStore_(cfg,env,codec,core,lib,auth){
   env.withUserLock(()=>{if(!same(get(pkey),captured))fail('DRIFT');bind(spec,captured,observed);});
   return safe('US_RAW_CAPTURED_VERIFIED',{sourceJobSha,ref:observed.ref,rawSha:proof.rawSha,price:proof.price});
  }
- return Object.freeze({run});
+ // Read-only batch proof for the current exact reviewed held population.
+ // Resolve only completed original records with independent backup pins.
+ // A prior original source/plan is replayed against the newly reviewed
+ // exact spec; never relabel the immutable bytes or fetch the provider.
+ function probeBatch(specs,req,review){
+  if(!Array.isArray(specs)||!specs.length||specs.length>100||new Set(specs.map(key)).size!==specs.length||
+     review?.scope!=='C734_US_SOURCE_SHADOW_ONLY'||review.ownerReviewed!==true||review.policySha!==req.policySha||
+     !hex(review.planSha)||!Number.isSafeInteger(review.expiresAt)||env.now()>=review.expiresAt||review.expiresAt>cfg.approvedUntil||
+     !Array.isArray(review.specs)||review.specs.length!==specs.length||
+     specs.some(s=>review.specs.filter(x=>same(x,s)).length!==1||s.date>req.date))return safe('US_PROOF_SCOPE_HELD');
+  const adm=()=>{const a=core.admission(req);return a?.outcome==='SHADOW_ADMISSION_VERIFIED'&&same(a.source,req.expectedSource)&&env.now()<review.expiresAt;};
+  if(!adm())return safe('ADMISSION_HELD');
+  const pins=new Map(),proofs=[],missing=[];
+  const pin=k=>{const raw=env.get(k);if(pins.has(k)&&pins.get(k)!==raw)fail('POINTER_DRIFT');pins.set(k,raw);return JSON.parse(raw||'null');};
+  for(const spec of specs){
+   const sourceJobSha=key(spec),state=pin(ck(spec));
+   if(state?.state!=='VERIFIED'||!hex(state.ref?.sha)){missing.push(spec.code);continue;}
+   const backupKey=root+'backup_standalone_'+state.ref.sha;
+   if(!same(pin(backupKey),state.ref)){missing.push(spec.code);continue;}
+   const {v,proof}=readRecord(state.ref,spec);
+   const bindingSha=digest(['C734_US_CURRENT_REPLAY',sourceJobSha,state.ref.sha,proof.rawSha,req.expectedSource,review.planSha,req.date,spec]);
+   proofs.push({sourceJobSha,receiptSha:state.ref.sha,rawSha:proof.rawSha,bindingSha,code:spec.code,date:spec.date,
+    price:proof.price,observedAt:proof.observedAt,sessionCloseAt:spec.session.closedAt,originalSource:v.source,originalPlanSha:v.planSha});
+  }
+  const snapshot=[...pins],recheck=()=>env.now()<review.expiresAt&&snapshot.every(([k,v])=>env.get(k)===v);
+  if(!recheck()||!adm())return safe('ADMISSION_HELD');
+  if(missing.length)return safe('US_PROOF_MISSING',{missing,verifiedCount:proofs.length});
+  return safe('US_BATCH_REPLAY_VERIFIED',{proofs,currentSource:req.expectedSource,planSha:review.planSha,valuationDate:req.date,recheck});
+ }
+ return Object.freeze({run,probeBatch});
 }
