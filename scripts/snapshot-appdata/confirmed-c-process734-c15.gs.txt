@@ -76,7 +76,15 @@ function _confirmedC15Index734_(plan,proof,now,hash){
   const start={runPendingTradeSnapshotRebuild:0,runDailyPortfolioClose1900:1140,
    runPortfolioMorningKrxBackfill0845:525,runPortfolioCloseWatchdog2030:1230,runPortfolioCloseBackfill2210:1330,
    runPortfolioHistoricalBackfill2240:1390,runPortfolioHistoricalBackfill0010:0}[t.lane],limit=t.lane==='runPortfolioHistoricalBackfill0010'?30:1440;
-  if(!int(start)||t.earliest<base+start*60000||t.deadline>base+limit*60000||
+  // The historical clock is a fallback only. Early work requires both
+  // an immutable reviewed window and a live provider check on dispatch.
+  const early=t.earliest<base+start*60000;
+  if(early&&(!hex(t.windowSha)||!hex(t.releaseSha)||
+     !({runDailyPortfolioClose1900:'EARLY_CLOSE',runPortfolioMorningKrxBackfill0845:'EARLY_NAV',
+       runPortfolioCloseBackfill2210:'EARLY_KMB'})[t.lane]||
+     t.route!==({runDailyPortfolioClose1900:'EARLY_CLOSE',runPortfolioMorningKrxBackfill0845:'EARLY_NAV',
+       runPortfolioCloseBackfill2210:'EARLY_KMB'})[t.lane]))fail();
+  if(!int(start)||t.earliest<base||t.deadline>base+limit*60000||
      t.earliest+t.costMs>=t.deadline)fail();
   const row=[t.earliest,t.deadline,n,t.date,k],old=dates.get(t.date);
   if(!old||row[0]<old[0]||row[0]===old[0]&&row[1]<old[1])dates.set(t.date,row);
@@ -96,7 +104,7 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
  const dispatcher=plan.target.find(t=>t.handler==='runConfirmedC15Dispatcher734');
  const stop=outcome=>({outcome,publicationAuthorized:false});
  const key='confirmed_install_'+cfg.epoch+'_c15_due_v1';
- const pointers=s=>hash([plan.targetSha,s.head,s.sourceSha,s.active,s.activation,s.approval,s.consumerSha,s.registrySha,s.changeVersion]);
+ const pointers=s=>hash([plan.targetSha,s.head,s.sourceSha,s.active,s.activation,s.approval,s.consumerSha,s.registrySha,s.changeVersion,s.inputPins??null]);
  const valid=s=>s&&s.head&&s.active&&s.activation&&s.approval&&s.pending===false&&s.renewalVerified===true&&
   s.registrySha===plan.targetSha&&[s.consumerSha,s.sourceSha].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))&&
   Number.isSafeInteger(s.changeVersion)&&s.changeVersion>=0&&Number.isSafeInteger(s.expiresAt)&&s.expiresAt>io.now();
@@ -172,6 +180,12 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
  function wake(event,repair=false,startedAt=io.now()){
   if(event?.triggerUid!==dispatcher.uid)return stop('UID_HELD');
   const s=io.batch(key),old=decode(s.raw),now=io.now();
+  if(s?.pending===true&&typeof io.pendingReadback==='function'){
+   // A committed-but-not-cleared head is distinct from an uncertain write.
+   // A pending callback cannot fall through into a new collection.
+   const {run,a}=admit(event,s);
+   return stop(io.pendingReadback(run,a,s));
+  }
   if(!valid(s))return stop('AUTHORITY_HELD');
   if(!old||old.state!=='CLEAN'||old.pointerSha!==pointers(s)||old.expiresAt<=now||
      !Number.isSafeInteger(old.view?.auditAt)||old.view.auditAt<=now)return stop(repair?'REPAIR_ON_ENTRY':'RECONCILE_REQUIRED');
@@ -186,6 +200,7 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   const enough=()=>io.now()>=earliest&&io.now()+job.costMs<Math.min(deadline,a.expiresAt,s.expiresAt)&&
    io.now()+job.costMs<startedAt+330000&&io.mayStart(job.costMs);
   if(!enough())return stop('DEADLINE_OR_BACKUP_HELD');
+  if((job.route||job.windowSha)&&(typeof io.verifyRoute!=='function'||!io.verifyRoute(job,a)))return stop('ROUTE_HELD');
   if(!Number.isSafeInteger(old.generation+1))return stop('GENERATION_HELD');
   const claim={...old,state:'DIRTY',generation:old.generation+1,job:id,runId:run.runId,claimedAt:io.now()};
   if(!cas(s,claim))return stop('CAS_HELD');
@@ -226,7 +241,7 @@ function _confirmedC15GasPorts734_(cfg,plan,owner){
  const input='confirmed_input_v1_'+cfg.epoch+'_',c=_confirmedInputCanonical_;
  const hash=owner.hash,bytes=s=>Utilities.newBlob(s).getBytes().length;
  function batch(key){
-  const all=props.getProperties(),read=k=>JSON.parse(all[k]??'null');
+  const all=owner.firstBatch?.()||props.getProperties(),read=k=>JSON.parse(all[k]??'null');
   const head=read(input+'head'),active=read(root+'market_source_plan_ref');
   const link=read(root+'c15_projection_v1'),reg=read('confirmed_install_config_v1');
   const ctrl=read(root+'control_ref'),lease=read(root+'renew_receipt_734'),clock=read(root+'renew_uid_734');
@@ -240,7 +255,8 @@ function _confirmedC15GasPorts734_(cfg,plan,owner){
    lease.triggerVerified===true&&lease.mode==='CONFIRMED'&&lease.operatingSchedules===2&&
    lease.controlSha===ctrl.sha&&lease.sourceGeneration===link.sourceGeneration&&
    Number.isSafeInteger(lease.expiresAt)&&lease.expiresAt>Date.now();
-  return {head,raw:all[key]??null,pending:all[input+'pending']!==undefined,active,renewalVerified,
+  const pins=['rolling_nav_inbox_observation_ref','c15_work_ref','c15_change_epoch','c15_registry_ref','c15_guard_ref','c15_clock_ack'];
+  return {head,inputPins:pins.some(k=>all[root+k]!==undefined)?hash(c(pins.map(k=>all[root+k]??null))):null,raw:all[key]??null,pending:all[input+'pending']!==undefined,active,renewalVerified,
    activation:active&&read(root+'rolling_domestic_activation_'+active.sha),
    approval:read(root+'c15_owner_approval_ref'),registrySha:link?.targetSha,consumerSha:link?.consumerSha,
    sourceSha:link?.sourceSha,expiresAt:link?.expiresAt,changeVersion:link?.changeVersion,controlSha:ctrl?.sha};

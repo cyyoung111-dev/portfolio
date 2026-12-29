@@ -454,3 +454,26 @@ test('combined dashboard uses one authenticated source/snapshot pair and the sam
  object.text=saved;
  assert.deepEqual(f.head(),seq);assert.equal(f.count(),2);
 });
+
+test('C15 actual authority verifies both committed objects before clearing only an approved pending intent',()=>{
+ const f=fixture();f.initialize();f.loseHead();
+ assert.throws(()=>f.authority.publishInputs(f.revise(f.bundle,'nav'),f.capture().head.source),/lost head/);
+ const v=f.ctx;vm.runInContext(load('confirmed-c-process734-c15-owner'),v);
+ const scoped={...cfg,triggers:{runConfirmedC15Dispatcher734:{uid:'new'}}};
+ const port=v._confirmedInputGasPort_(scoped),head=f.head(),original=f.count();
+ const verify=(approve,still=()=>true)=>v._confirmedC15Pending734_(port,scoped,head,approve,still);
+ assert.equal(verify(false),'COMMITTED_PENDING_VERIFIED');assert.equal(f.authority.inspect().pending,true);
+ assert.equal(verify(true,()=>false),'PENDING_DRIFT');
+ const file=f.files.get(head.snapshot.id),text=file.text;file.text+=' ';
+ assert.throws(()=>verify(true));file.text=text;assert.equal(f.authority.inspect().pending,true);
+ assert.equal(verify(true),'PENDING_READBACK_VERIFIED');assert.equal(f.authority.inspect().pending,false);
+ assert.deepEqual(f.head(),head);assert.equal(f.count(),original);
+ assert.ok(f.props.get('confirmed_install_'+epoch+'_c15_change_epoch'));
+});
+test('C15 lost creation never clears an uncommitted intent',()=>{
+ const f=fixture();f.initialize();f.loseCreate();
+ assert.throws(()=>f.authority.publishInputs(f.revise(f.bundle,'nav'),f.capture().head.source),/unknown object/);
+ vm.runInContext(load('confirmed-c-process734-c15-owner'),f.ctx);
+ assert.equal(f.ctx._confirmedC15Pending734_(f.ctx._confirmedInputGasPort_(cfg),cfg,f.head(),true,()=>true),'PENDING_UNCERTAIN');
+ assert.equal(f.authority.inspect().pending,true);
+});

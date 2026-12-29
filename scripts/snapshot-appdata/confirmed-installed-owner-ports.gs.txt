@@ -374,7 +374,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
  function resolveCatalog(catalog,route,requested,source){
   if(!_approvedPublicationRecord734_(catalog)||!Number.isSafeInteger(catalog.expiresAt)||catalog.expiresAt<=now()||
      !Array.isArray(catalog.entries))fail('READINESS');
-  const name=route==='DEVICE'?'DEVICE':route?.handler;
+  const name=route==='DEVICE'?'DEVICE':typeof _confirmedC15Role734_==='function'?_confirmedC15Role734_(route):route?.handler;
   // Distinguish an absent current-source route from corrupted or
   // ambiguous readiness. Only the former permits source-only collection.
   const candidates=catalog.entries.filter(r=>r.route===name&&(requested===null||r.date===requested)&&same(r.source,source));
@@ -602,10 +602,11 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   // Same immutable catalog and resolver as resolveTarget, bound to this
   // lease and control pointer. No extra control/catalog media reads on hit.
   historyCandidate(binding){
-   if(!['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(binding.handler)||binding.triggerKind!=='CLOCK')return null;
+   const lane=typeof _confirmedC15Role734_==='function'?_confirmedC15Role734_(binding):binding.handler;
+   if(!['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(lane)||binding.triggerKind!=='CLOCK')return null;
    const pin=controlSnapshot(),catalog=record(pin.control.readinessRef,'readiness');
    if(!Array.isArray(catalog.entries))fail('READINESS');
-   const rows=catalog.entries.filter(r=>r.route===binding.handler);
+   const rows=catalog.entries.filter(r=>r.route===lane);
    const candidate=rows.length===1?rows[0]:null;
    return {candidate,confirm(source){
     requireLease();
@@ -1352,7 +1353,10 @@ function _ownerCheckCurrentReadiness734_(catalog,source,cfg,now){
  const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
  if(!catalog||!Array.isArray(catalog.entries)||!source||!hex(source.manifestSha))fail();
  const entries=catalog.entries.filter(e=>same(e.source,source));
- const handlers=Object.keys(cfg.triggers).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h));
+ const c15=Object.prototype.hasOwnProperty.call(cfg.triggers,'runConfirmedC15Dispatcher734');
+ if(c15&&(!hex(catalog.targetSha)||!hex(catalog.c15ApprovalSha)||Object.keys(cfg.triggers).length!==2||
+    !cfg.triggers.runConfirmedPortableBackup2230||!same(catalog.logicalLanes,CONFIRMED_REGULAR_SCHEDULES_.map(t=>t.handler))))fail();
+ const handlers=(c15?catalog.logicalLanes:Object.keys(cfg.triggers)).filter(h=>!['runPortfolioCloseWatchdog2030','runConfirmedPortableBackup2230'].includes(h));
  if(handlers.length!==6||!entries.length)fail();
  const devices=entries.filter(e=>e.route==='DEVICE'),keys=new Set();
  for(const e of entries){

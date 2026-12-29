@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex'),clone=x=>JSON.parse(JSON.stringify(x));
 const ctx=vm.createContext({get ScriptApp(){throw Error('LIVE SCRIPT');},get Drive(){throw Error('LIVE DRIVE');},get UrlFetchApp(){throw Error('LIVE URL');}});
-for(const f of ['confirmed-input-manifest','trigger-binding','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-schedule','confirmed-c-process734-c15'])vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),ctx);
+for(const f of ['confirmed-input-manifest','trigger-binding','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-schedule','confirmed-c-process734-c15','confirmed-c-process734-c15-owner'])vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),ctx);
 const plan=clone(vm.runInContext('CONFIRMED_REGULAR_SCHEDULES_',ctx)).concat({handler:'runConfirmedPortableBackup2230',hour:22,minute:30});
 function fixture(){
  const now=Date.parse('2026-12-29T17:00:00+09:00'),identity={epoch:'fixtureEpoch',projectId:'fixtureProject',cloudAppId:'fixtureApp'};
@@ -107,7 +107,7 @@ test('C pending recovery continues before due versioned evaluation, budget exhau
 });
 
 function c15(){
- const q=fixture(),d={handler:'runConfirmedC15Dispatcher734',uid:'new-dispatch',eventType:'CLOCK',source:''};
+ const q=fixture();q.cfg.packageSha=hash('pkg');const d={handler:'runConfirmedC15Dispatcher734',uid:'new-dispatch',eventType:'CLOCK',source:''};
  const p=ctx._confirmedC15Plan734_(q.cfg,q.inventory,q.renewal,d,hash);
  const date='2026-12-29',start=Date.parse(date+'T00:00:00+09:00'),min=60000;
  const s={head:hash('head'),sourceSha:hash('source'),active:hash('active'),activation:hash('act'),
@@ -283,4 +283,106 @@ test('C15 23:59 busy history requires verified next-window link to resume once a
  x.io.readVerifiedReconciliation=()=>({...x.proof(),missed:{previous,jobSha:next.jobSha,verified:true}});
  assert.equal(x.index.scheduled(x.event).outcome,'INDEX_VERIFIED');assert.equal(x.counters.lanes,1);
  assert.equal(x.index.scheduled(x.event).outcome,'IDLE');
+});
+
+test('C15 approved early close, NAV and KMB use actual policy selectors without a fixed legacy floor',()=>{
+ const g=vm.createContext({});
+ for(const file of ['confirmed-input-manifest','confirmed-source-publication','confirmed-owner-fx-publication734','confirmed-c-process734-c15-owner'])
+  vm.runInContext(readFileSync(new URL('./'+file+'.gs.txt',import.meta.url),'utf8'),g);
+ const day='2026-12-29',now=Date.parse(day+'T16:30:00+09:00'),hex=hash('h'),cfg={epoch:'fake'},x=c15();
+ const earlyCloseObservation={verified:true,releaseEvidenceSha:hex,earliestAt:now-100,latestAt:now+600000};
+ const active={eligible:true,expiresAt:now+5000000,planRef:{sha:hex},plan:{scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,rollingApproval:true,
+  notBefore:now-36000000,expiresAt:now+5000000,jobs:[{kind:'CLOSE',handler:x.p.lanes[1],runDayStatus:'OPEN',targetDate:day,runDate:day,
+   session:{date:day,market:'KRX',status:'OPEN',verified:true,evidenceSha:hex},nhUnadjustedReviewed:true,nhContractSha:hex,calendarEvidenceSha:hex,earlyCloseObservation},
+   {kind:'NAV',handler:x.p.lanes[2],runDate:day,runDayStatus:'OPEN',from:'2026-12-28',to:'2026-12-28',code:'F00002',
+    providerOpenDates:[day],navRetryOnHourly:true,navObservationThrough:'2026-12-30',earlyInboxRoutes:[x.p.lanes[0]]}]}};
+ let status='OPEN';
+ g._readScheduledRollingKmbPolicy734_=()=>({provider:'KMB_MAR_2026',policySha:hex,expiresAt:active.expiresAt,days:[{runDate:day,calendarStatus:status}]});
+ const env={get:()=>null,hash,now:()=>now};
+ for(const [n,route,provider] of [[1,'EARLY_CLOSE','NH_REGULAR_CLOSE'],[2,'EARLY_NAV','KOFIA_OFFICIAL_DISPLAY'],[4,'EARLY_KMB','KMB_MAR_2026']]){
+  const x=c15(),begin=n===2?480:990,end=begin+20;
+  const w={...x.task(n,begin,end),route,provider,planSha:hex,fxPolicySha:hex,releaseRef:{sha:hex},code:'F00002'};
+  if(n===2)w.date='2026-12-28';
+  w.expiresAt=w.deadline;
+  const a={expiresAt:active.expiresAt,windows:[w]},t={...w,windowSha:hash(g._confirmedInputCanonical_(w)),releaseSha:hex};
+  const at=t.earliest;env.now=()=>at;
+  g._readJointCashRecord734_=()=>({official:true,ownerReviewed:true,jobSha:t.jobSha,date:t.date,code:w.code,
+   planSha:hex,observedAt:at,rawSha:hex,provider,evidenceSha:hex});
+  x.at(begin);assert.equal(x.seed(t),'INDEX_VERIFIED');
+  assert.equal(g._confirmedC15Route734_(env,cfg,t,active,a).handler,x.p.lanes[0]);
+  assert.equal(g._confirmedC15Route734_(env,cfg,t,active,{...a,windows:[]}),null);
+  assert.equal(g._confirmedC15Route734_(env,cfg,{...t,releaseSha:hash('bad')},active,a),null);
+  assert.throws(()=>x.seed({...t,windowSha:null}),/UNVERIFIED/);
+  if(n===4){status='CLOSED';assert.equal(g._confirmedC15Route734_(env,cfg,t,active,a),null);}
+ }
+});
+test('C15 physical trigger retains its UID and cannot leak a logical route outside the reviewed call',()=>{
+ const x=c15(),g=vm.createContext({}),registry=x.io.readRegistry(),cfg={...x.q.cfg,triggers:registry};
+ for(const file of ['trigger-binding','confirmed-c-process734-c15-owner'])
+  vm.runInContext(readFileSync(new URL('./'+file+'.gs.txt',import.meta.url),'utf8'),g);
+ const call=(event,lane)=>g._confirmExistingSnapshotTrigger_(cfg,event,lane,x.io);
+ const physical=call(x.event,x.d.handler),lane=x.p.lanes[0];
+ g._ownerRunScheduledMarketSourceGas734_=(route,event)=>{
+  assert.equal(event,x.event);const b=call(event,lane);
+  assert.equal(b.handler,x.d.handler);assert.equal(b.triggerUid,x.d.uid);assert.equal(g._confirmedC15Role734_(b),lane);
+  assert.throws(()=>call({...event},lane),/NOT_REGISTERED/);assert.throws(()=>call(event,x.p.lanes[1]),/LOGICAL_BINDING/);
+  throw Error('stop');
+ };
+ assert.throws(()=>g._dispatchConfirmedC15Owner734_(cfg,x.event,physical,{handler:lane,mode:'REVIEWED_EARLY_CLOSE_ONLY'},
+  {state:'DIRTY',runId:physical.runId},()=>true,{}),/stop/);
+ assert.throws(()=>call(x.event,lane),/NOT_REGISTERED/);
+});
+test('C15 pending scheduled event performs one admission and only pending readback',()=>{
+ const x=c15();x.seed(x.task(0,599,660));x.s.pending=true;let reads=0;
+ x.io.pendingReadback=()=>{reads++;return 'PENDING_UNCERTAIN';};
+ assert.equal(x.index.scheduled(x.event).outcome,'PENDING_UNCERTAIN');assert.equal(x.counters.lanes,0);assert.equal(reads,1);
+});
+
+test('C15 actual GAS entry builds projection, validates immutable records, consumes one clock and leaves backup separate',()=>{
+ const x=c15(),cfg={...x.q.cfg,triggers:Object.fromEntries(Object.entries(x.io.readRegistry()).map(([k,{handler,...v}])=>[k,v]))},root='confirmed_install_'+cfg.epoch+'_';
+ const props={},files={},set=(k,v)=>props[root+k]=JSON.stringify(v),now=x.io.now();
+ const records=(kind,data)=>{
+  const {epoch,projectId,cloudAppId,packageSha}=cfg;
+  const text=JSON.stringify({epoch,projectId,cloudAppId,packageSha,kind,...data}),sha=hash(text);
+  const name='portfolio-owner-'+epoch+'-'+kind+'-'+sha+'.json';files[sha]={name,text};return {sha,id:sha,name};
+ };
+ const canon=ctx._confirmedInputCanonical_,ref=k=>({sha:hash(k)}),source={sourceGeneration:15,manifestSha:hash('state')},head={revision:3};
+ const registryRef=records('c15-registry-734',{cfg:x.q.cfg,original:x.q.inventory,renewal:x.q.renewal,dispatcher:x.d});
+ const active=ref('plan'),activation=ref('act'),policyRef=ref('policy'),expiresAt=x.a.expiresAt;
+ const w={...x.task(0,590,650),route:'REGULAR',fullRole:true},job={...w,windowSha:hash(canon(w))};
+ const workRef=records('c15-work-734',{policySha:policyRef.sha,source,ownerReviewed:true,targetSha:x.p.targetSha,
+  tasks:[job],auditAt:expiresAt,expiresAt,revision:1,rebuildApproved:true,generationFloor:0});
+ const restoreRef=records('c15-restore-734',{ownerReviewed:true,targetSha:x.p.targetSha,source,backupReadback:true,rawVerified:true,restoreReadOnly:true});
+ const approval=records('c15-approval-734',{...x.a,registryRef,active,activation,policyRef,windows:[w],workRef,restoreRef,
+  projectionApproved:true,revision:1,scope:'C15_EXACT_SCHEDULE_734',approvalReceipt:'issue734-comment-123'});
+ const common={expiresAt,targetSha:x.p.targetSha,c15ApprovalSha:approval.sha,ownerReviewed:true};
+ const control=records('control',{mode:'CONFIRMED',expiresAt,exclusionReceiptSha:hash('exclude'),
+  readinessRef:records('readiness',{...common,logicalLanes:x.p.lanes}),
+  scheduleApprovalRef:records('schedule-approval',{...common,approved:true,backupEnabled:true,
+   fenceReceiptSha:hash('fence'),plan:[{handler:x.d.handler,everyMinutes:15},x.p.backup]})});
+ set('control_ref',control);set('renew_uid_734',x.q.renewal);set('c15_registry_ref',registryRef);set('c15_work_ref',workRef);
+ set('c15_owner_approval_ref',approval);set('market_source_plan_ref',active);set('rolling_domestic_activation_'+active.sha,activation);
+ set('renew_receipt_734',{triggerVerified:true,outcome:'RENEWED',mode:'CONFIRMED',operatingSchedules:2,controlSha:control.sha,sourceGeneration:15,expiresAt});
+ props.confirmed_install_config_v1=JSON.stringify(cfg);props['confirmed_input_v1_'+cfg.epoch+'_head']=JSON.stringify(head);
+ let lanes=0,reads=0,batches=0;
+ const env={hash,now:()=>now,get:k=>props[k]??null,set:(k,v)=>props[k]=v,readAppData:r=>{reads++;return files[r.id];}};
+ const ports={cfg,ownerIo:{withVerifiedReadFence:f=>f(),readOwnerControl:()=>({ownerVerified:true,routeActive:true,newWritersOpen:true,
+  legacyExcluded:true,exclusionReceiptSha:hash('exclude'),fenceReceiptSha:hash('fence')})},operatingIo:{scheduledBackupHoldReason:()=>null}};
+ const gas=vm.createContext({Date:class extends Date{static now(){return now;}},ScriptApp:{getScriptId:()=>cfg.projectId},
+  PropertiesService:{getScriptProperties:()=>({getProperty:env.get,setProperty:env.set,getProperties(){batches++;return clone(props);}})},
+  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},Utilities:{getUuid:()=>String(reads),newBlob:t=>({getBytes:()=>Buffer.from(t)})}});
+ for(const n of ['confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-regular-operations',
+  'trigger-binding','confirmed-c-process734-c15','confirmed-c-process734-c15-owner'])
+  vm.runInContext(readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8'),gas);
+ Object.assign(gas,{_snapshotGasOwnerTriggerInventory_:()=>x.p.target,_ownerControlRecordGasEnv1680_:()=>env,
+  _confirmedInstalledPorts_:()=>ports,_confirmedInputGasPort_:()=>({lock:f=>f(),getPending:()=>null,getHead:()=>head}),
+  _makeConfirmedInputAuthority_:()=>({inspect:()=>({pending:false,source,head})}),
+  _rollingPublicationConsumerSha734_:()=>x.s.consumerSha,_readActiveRollingDomesticPlan734_:()=>({eligible:true,planRef:active,
+   activationRef:activation,policyRef,expiresAt,plan:{notBefore:now-5000}}),
+  _confirmedInstalledTrigger_(h,e){assert.equal(h,x.p.lanes[0]);assert.equal(e,x.event);
+   const b=gas._confirmExistingSnapshotTrigger_(cfg,e,h,x.io);assert.equal(b.triggerUid,x.d.uid);lanes++;return {outcome:'UNCHANGED'};}});
+ const run=()=>gas.runConfirmedC15Dispatcher734(x.event).outcome;
+ assert.equal(run(),'PROJECTION_READBACK');assert.equal(run(),'INDEX_VERIFIED');assert.equal(lanes,1);
+ const prior=reads,n=batches;assert.equal(run(),'IDLE');assert.equal(batches,n+1);assert.equal(reads,prior);assert.equal(lanes,1);
+ set('c15_change_epoch','next');files[workRef.id].text+=' ';assert.throws(run,/DIGEST/);assert.equal(lanes,1);
 });
