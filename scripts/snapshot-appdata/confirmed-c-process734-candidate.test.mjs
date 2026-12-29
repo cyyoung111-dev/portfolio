@@ -39,7 +39,7 @@ function fixture(){
   externalExclusionSha:hash('exclusion'),sourceFileIdSha:hash('file'),sourceVersion:'42',backupPolicySha:hash('backup'),required:{[DAY]:specs}};
  const live={...scope,triggerVerified:true,route:'fixture-route',triggerUid:'fixture-clock',singleWriter:true,sourceFrozen:true,
   legacyExcluded:true,externalExclusionSha:body.externalExclusionSha,sourceFileIdSha:body.sourceFileIdSha,sourceVersion:'42',headSha:hash('head'),source:initial.source,pending:false};
- const evidence=()=>specs.map(x=>({...x,rawReadback:true,replayVerified:true,rawSha:hash('raw:'+x.lane),receiptSha:hash('receipt:'+x.lane),replaySha:hash('replay:'+x.lane),source:actual().source,
+ const evidence=()=>specs.map(x=>({...x,observedAt:dateAt-60000,replayedAt:dateAt,rawReadback:true,replayVerified:true,rawSha:hash('raw:'+x.lane),receiptSha:hash('receipt:'+x.lane),replaySha:hash('replay:'+x.lane),source:actual().source,
   componentSha:bundle.inputs[x.lane==='FX'?'fx':x.lane==='KRX'||x.lane==='US'?'closingPrices':'nav'].contentSha}));
  let receipts=evidence();
  const calc=ctx._makeConfirmedFinancialCalculator_();
@@ -123,7 +123,7 @@ test('EOD must have independent continuity, archive, matching source, row hash, 
 });
 test('missing, wrong date, wrong provider, stale replay and mismatched component never become exact',()=>{
  for(const change of [f=>f.receipts.pop(),f=>f.receipts[1].date=DAY,f=>f.receipts[2].provider='wrong',
-  f=>f.receipts[3].replayVerified=false,f=>f.receipts[3].rawReadback=false,f=>f.receipts[3].source.sourceGeneration++,
+  f=>f.receipts[3].observedAt=f.now()+1,f=>f.receipts[3].replayedAt=f.now()+1,f=>f.receipts[3].replayVerified=false,f=>f.receipts[3].rawReadback=false,f=>f.receipts[3].source.sourceGeneration++,
   f=>f.receipts[3].componentSha=hash('other'),f=>f.receipts[4].planSha=hash('other'),f=>f.receipts.push(clone(f.receipts[3]))]){
   const f=fixture();change(f);const p=f.c.evaluate(f.req());assert.equal(p.outcome,'SOURCE_HELD');assert.equal(f.stats().calcCount,0);
  }
@@ -159,7 +159,7 @@ test('RAW target watermark ignores newly arriving objects, retains only exact ex
  const f=fixture(),storePolicySha=hash('store'),target={...scope,storePolicySha,watermark:2};
  const a={sha:hash('a'),sequence:1,externalId:'file-a',externalVersion:3,externalVersionVerified:true};
  const b={sha:hash('b'),sequence:2,externalId:'file-b',externalVersion:4,externalVersionVerified:true};
- const later={sha:hash('later'),sequence:3};
+ const later={sha:hash('later'),sequence:3};target.inventorySha=digest([[1,a.sha],[2,b.sha]]);
  const proof=x=>({...x,storePolicySha,bytesVerified:true,readbackSha:x.sha});
  let p=f.c.rawPlan(target,[a,b,later],[proof(a)]);
  assert.deepEqual(clone(p.retained),[a.sha]);assert.equal(p.due[0].action,'VERIFY_EXISTING_BYTES');assert.equal(p.later,1);
@@ -168,11 +168,11 @@ test('RAW target watermark ignores newly arriving objects, retains only exact ex
  const bad={...a,externalVersion:4};
  p=f.c.rawPlan(target,[bad,b,later],[proof(a),proof(b)]);assert.equal(p.due[0].sha,a.sha);assert.equal(p.remaining,1);
  p=f.c.rawPlan(target,[{...a,externalVersionVerified:false},b],[proof(a),proof(b)]);assert.equal(p.remaining,1);
- const switched={...target,storePolicySha:hash('new store')};p=f.c.rawPlan(switched,[a,b],[proof(a),proof(b)]);assert.equal(p.remaining,2);
+ const switched={...target,storePolicySha:hash('new store')};p=f.c.rawPlan(switched,[a,b],[proof(a),proof(b)]);assert.equal(p.remaining,2);assert.throws(()=>f.c.rawPlan(target,[a],[proof(a)]),/RAW_INVENTORY_DRIFT/);
 });
 test('RAW current target cannot silently reuse ambiguous receipts or infer completion from copy',()=>{
  const f=fixture(),target={...scope,storePolicySha:hash('store'),watermark:1};
- const a={sha:hash('a'),sequence:1};
+ const a={sha:hash('a'),sequence:1};target.inventorySha=digest([[1,a.sha]]);
  const p=f.c.rawPlan(target,[a],[]);assert.equal(p.due[0].action,'COPY_OBJECT');assert.equal(p.backupComplete,false);
  assert.throws(()=>f.c.rawPlan(target,[a,a],[]),/RAW_ITEM/);
  const r={...a,storePolicySha:target.storePolicySha,externalId:'file',externalVersion:1};
@@ -207,10 +207,22 @@ test('single immutable policy media read within candidate evaluation; pin versio
 test('RAW interrupted copy is recoverable from exact independently observed bytes/version, not copied twice',()=>{
  const f=fixture(),target={...scope,storePolicySha:hash('store'),watermark:1};
  const text='synthetic immutable RAW object',item={sha:hash(text),sequence:1,externalId:'fixture-external',externalVersion:7,externalVersionVerified:true};
- const raw={id:item.externalId,version:7,afterVersion:7,text,storePolicySha:target.storePolicySha};
+ const raw={id:item.externalId,version:7,afterVersion:7,text,storePolicySha:target.storePolicySha};target.inventorySha=digest([[1,item.sha]]);
  assert.equal(f.c.rawPlan(target,[item],[]).due[0].action,'VERIFY_EXISTING_BYTES');
  const receipt=f.c.rawReadback(target,item,raw);assert.equal(f.c.rawPlan(target,[item],[receipt]).remaining,0);
  assert.equal(f.c.rawPlan(target,[item],[receipt]).backupComplete,false);
  for(const changed of [{...raw,afterVersion:8},{...raw,text:'changed'},{...raw,storePolicySha:hash('wrong')}])
   assert.throws(()=>f.c.rawReadback(target,item,changed),/RAW_READBACK/);
+});
+test('future evaluation and impossible collection windows held before any source work',()=>{
+ const f=fixture();assert.throws(()=>f.c.evaluate({...f.req(),date:'2026-12-30'}),/REQUEST/);
+ const j=f.job();assert.throws(()=>f.c.plan([{...j,date:'2026-12-30'}]),/JOB/);
+ assert.equal(f.c.plan([{...j,nextDue:j.expiresAt}]).nextDue,null);
+});
+test('RAW missing inventory member or unexpected replacement cannot silently complete a sealed watermark',()=>{
+ const f=fixture(),a={sha:hash('a'),sequence:1},b={sha:hash('b'),sequence:2};
+ const target={...scope,storePolicySha:hash('store'),watermark:2,inventorySha:digest([[1,a.sha],[2,b.sha]])};
+ assert.throws(()=>f.c.rawPlan(target,[a],[]),/RAW_INVENTORY_DRIFT/);
+ assert.throws(()=>f.c.rawPlan(target,[a,{...b,sha:hash('other')}],[]),/RAW_INVENTORY_DRIFT/);
+ assert.equal(f.c.rawPlan(target,[b,a,{sha:hash('new'),sequence:3}],[]).remaining,2);
 });

@@ -12,6 +12,7 @@ function _makeConfirmedCProcess734Candidate_(cfg, io) {
  const same = (a,b) => _confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
  const digest = v => io.hash(_confirmedInputCanonical_(v));
  const time = () => {const t=io.now();if(!int(t)||t<0)fail('CLOCK');return t;};
+ const dayAt = t => new Date(t+32400000).toISOString().slice(0,10);
  const identity = v => v && ['epoch','projectId','cloudAppId','packageSha'].every(k=>cfg[k]===v[k]);
  const source = v => v && int(v.sourceGeneration)&&v.sourceGeneration>0&&hex(v.manifestSha);
  const safe = (outcome,extra={}) => ({outcome,...extra,financialWrite:false,publicationAuthorized:false});
@@ -24,7 +25,7 @@ function _makeConfirmedCProcess734Candidate_(cfg, io) {
  // collection or asserts a positive receipt merely because a pointer exists.
  function jobKey(job){
   if(!job||!day(job.date)||!allowed.includes(job.lane)||typeof job.provider!=='string'||!job.provider||
-     !hex(job.planSha)||!int(job.notBefore)||!int(job.expiresAt)||job.expiresAt<=job.notBefore)
+     !hex(job.planSha)||!int(job.notBefore)||job.notBefore<Date.parse(job.date+'T00:00:00+09:00')||!int(job.expiresAt)||job.expiresAt<=job.notBefore)
    fail('JOB');
   return digest([cfg.epoch,job.date,job.lane,job.provider,job.planSha]);
  }
@@ -43,6 +44,7 @@ function _makeConfirmedCProcess734Candidate_(cfg, io) {
     if(job.status==='SOURCE_COLLECTED'||currentSource&&(!source(job.replaySource)||!same(job.replaySource,currentSource)))replay.push({key,rawSha:job.rawSha,receiptSha:job.receiptSha});
    }
    if(!['WAITING_SOURCE','RETRY'].includes(job.status)||at>=job.expiresAt)continue;
+   if(job.nextDue>=job.expiresAt)continue;
    if(at>=job.nextDue)due.push({...job,key});else future.push(job.nextDue);
   }
   due.sort((a,b)=>a.nextDue-b.nextDue||a.key.localeCompare(b.key));
@@ -122,13 +124,13 @@ function _makeConfirmedCProcess734Candidate_(cfg, io) {
   return v;
  }
  function admission(req){
-  if(!day(req?.date)||!hex(req.policySha)||!hex(req.consumerSha)||!source(req.expectedSource))fail('REQUEST');
+  if(!day(req?.date)||req.date>dayAt(time())||!hex(req.policySha)||!hex(req.consumerSha)||!source(req.expectedSource))fail('REQUEST');
   const p=policy(req);if(!p)return safe('POLICY_HELD');
   const before=check(req,p);if(!before)return safe('ADMISSION_HELD');
   return safe('SHADOW_ADMISSION_VERIFIED',{policySha:p.sha,headSha:before.headSha,source:before.source});
  }
  function evaluate(req){
-  if(!day(req?.date)||!hex(req.policySha)||!hex(req.consumerSha)||!source(req.expectedSource))fail('REQUEST');
+  if(!day(req?.date)||req.date>dayAt(time())||!hex(req.policySha)||!hex(req.consumerSha)||!source(req.expectedSource))fail('REQUEST');
   const p=policy(req);if(!p)return safe('POLICY_HELD');
   const inspected=check(req,p);if(!inspected)return safe('ADMISSION_HELD');
   const start={policySha:p.sha,headSha:inspected.headSha,source:inspected.source};
@@ -152,7 +154,7 @@ function _makeConfirmedCProcess734Candidate_(cfg, io) {
    const lane=requirement.lane,rows=evid.filter(x=>x.lane===lane);
    if(rows.length!==1){missing.push(lane);continue;}
    const x=rows[0],component=lane==='FX'?'fx':lane==='KRX'||lane==='US'?'closingPrices':'nav';
-   if(x.date!==requirement.date||x.provider!==requirement.provider||x.planSha!==requirement.planSha||x.rawReadback!==true||x.replayVerified!==true||!hex(x.rawSha)||!hex(x.receiptSha)||
+   if(x.date!==requirement.date||!int(x.observedAt)||x.observedAt<Date.parse(requirement.date+'T00:00:00+09:00')||x.observedAt>time()||!int(x.replayedAt)||x.replayedAt<x.observedAt||x.replayedAt>time()||x.provider!==requirement.provider||x.planSha!==requirement.planSha||x.rawReadback!==true||x.replayVerified!==true||!hex(x.rawSha)||!hex(x.receiptSha)||
       !hex(x.replaySha)||!same(x.source,verified.source)||x.componentSha!==verified.manifest.components[component].contentSha)
     missing.push(lane);
   }
@@ -199,23 +201,26 @@ function _makeConfirmedCProcess734Candidate_(cfg, io) {
  }
  function rawPlan(target,inventory,receipts,max=5){
   if(!identity(target)||!hex(target.storePolicySha)||!int(target.watermark)||target.watermark<0||
-    !Array.isArray(inventory)||!Array.isArray(receipts)||!int(max)||max<1||max>5)fail('RAW_CONFIG');
-  const map=new Map(),seen=new Set(),due=[],retained=[];
+    !hex(target.inventorySha)||!Array.isArray(inventory)||!Array.isArray(receipts)||!int(max)||max<1||max>5)fail('RAW_CONFIG');
+  const map=new Map(),seen=new Set(),externalIds=new Set(),due=[],retained=[],expected=[];
   for(const r of receipts){
    if(!hex(r?.sha)||!hex(r.storePolicySha)||!validVersion(r.externalVersion)||
-      typeof r.externalId!=='string'||!r.externalId||map.has(r.sha))fail('RAW_RECEIPT');
-   map.set(r.sha,r);
+      typeof r.externalId!=='string'||!r.externalId||map.has(r.sha)||externalIds.has(r.externalId))fail('RAW_RECEIPT');
+   map.set(r.sha,r);externalIds.add(r.externalId);
   }
   for(const item of inventory){
    if(!hex(item?.sha)||!int(item.sequence)||item.sequence<1||seen.has(item.sha))fail('RAW_ITEM');
    seen.add(item.sha);
    if(item.sequence>target.watermark)continue;
+   expected.push([item.sequence,item.sha]);
    const r=map.get(item.sha);
    const matching=r&&r.storePolicySha===target.storePolicySha&&r.bytesVerified===true&&
     hex(r.readbackSha)&&r.readbackSha===item.sha&&item.externalVersionVerified===true&&item.externalVersion===r.externalVersion&&item.externalId===r.externalId;
    if(matching)retained.push(item.sha);
    else due.push({sha:item.sha,sequence:item.sequence,action:item.externalId?'VERIFY_EXISTING_BYTES':'COPY_OBJECT'});
   }
+  expected.sort((a,b)=>a[0]-b[0]||a[1].localeCompare(b[1]));
+  if(digest(expected)!==target.inventorySha)fail('RAW_INVENTORY_DRIFT');
   due.sort((a,b)=>a.sequence-b.sequence||a.sha.localeCompare(b.sha));
   return safe('RAW_SHADOW_PLAN',{watermark:target.watermark,retained,due:due.slice(0,max),remaining:due.length,
    later:inventory.filter(x=>x.sequence>target.watermark).length,objectCoverageComplete:due.length===0,
