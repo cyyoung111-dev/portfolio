@@ -71,7 +71,7 @@ function _confirmedC15VerifyRetainedRestore734_(cfg,restore,live,io){
  return continuity.sourceContinuityVerified===true&&continuity.backupBaselineVerified===true&&same(io.readCheckpoint(),restore.rawCheckpointRef)&&
   same(io.inspect(),live);
 }
-function _confirmedC15TransitionRestore734_(env,cfg,ports,input,authority,restore,live,g,plan){
+function _confirmedC15TransitionRestore734_(env,cfg,ports,input,authority,restore,live,g,plan,capture=null){
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
  if(restore.ownerReviewed!==true||restore.backupReadback!==true||restore.restoreReadOnly!==true)return false;
  if(restore.rawVerified===true)return _confirmedC15RestoreAnchor734_(authority,restore,live)&&
@@ -82,7 +82,7 @@ function _confirmedC15TransitionRestore734_(env,cfg,ports,input,authority,restor
  const backup=env.openExternalBackup(policy),root='confirmed_install_'+cfg.epoch+'_';
  return _confirmedC15VerifyRetainedRestore734_(cfg,restore,live,{
   hash:env.hash,readBackup:r=>backup.read(r),readCheckpoint:()=>JSON.parse(env.get(root+'backup_evidence_checkpoint_v1')||'null'),
-  verifyContinuity:(r,v)=>_confirmedC15VerifyContinuity734_(input,authority,cfg,r,v),inspect:()=>authority.inspect()
+  verifyContinuity:(r,v)=>_confirmedC15VerifyContinuity734_(input,authority,cfg,r,v,capture),inspect:()=>authority.inspect()
  });
 }
 
@@ -749,13 +749,18 @@ function _confirmedC15CompileWindows734_(env,cfg,active,review,receipt){
    const id=c([name,date,code]);
    if(!checked.has(id))checked.set(id,receipt(request));
    const proof=checked.get(id);
+   const historical=proof?.kind==='HISTORICAL_READBACK';
    if(proof){
     if(proof.name!==name||proof.date!==date||proof.code!==code||proof.planSha!==active.planRef.sha||
-       c(proof.source)!==c(review.source)||!['JOINT_READBACK','EXACT_REPLAY'].includes(proof.kind)||
+       (historical?c(proof.verifiedAgainst)!==c(review.source)||!Number.isSafeInteger(proof.source.sourceGeneration)||
+        proof.source.sourceGeneration>=review.source.sourceGeneration||!/^[a-f0-9]{64}$/.test(proof.publicationSha||''):
+        c(proof.source)!==c(review.source)||!['JOINT_READBACK','EXACT_REPLAY'].includes(proof.kind))||
        !/^[a-f0-9]{64}$/.test(proof.sha||''))fail('MARKET_RECEIPT');
     hold('ALREADY_VERIFIED_'+proof.sha);
    }
-   market.set(k,{...request,slotSha,proof:proof?.sha||null,windows:[]});
+   market.set(k,{...request,slotSha,proof:proof?.sha||null,windows:[],
+    ...(historical?{originalGeneration:proof.source.sourceGeneration,verifiedGeneration:proof.verifiedAgainst.sourceGeneration,
+     publicationSha:proof.publicationSha}:{})});
   }
  }
  for(const s of review.slots){
@@ -825,7 +830,8 @@ function _ownerPrepareC15ProvisionGas734_(reviewRef,refs={}){
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')),port=_confirmedInputGasPort_(cfg);
  const authority=_makeConfirmedInputAuthority_(port,cfg),root='confirmed_install_'+cfg.epoch+'_';
  const ptr=k=>JSON.parse(env.get(root+k)||'null'),read=(r,k)=>_readJointCashRecord734_(env,cfg,r,k);
- const snapshot=()=>{const v=authority.inspect();return {cfg:JSON.parse(env.get('confirmed_install_config_v1')),head:v.head,
+ let history=null;
+ const snapshot=()=>{const v=authority.inspect();history?.stable();return {cfg:JSON.parse(env.get('confirmed_install_config_v1')),head:v.head,
   source:v.source,pending:v.pending,controlRef:ptr('control_ref'),inventory:_snapshotGasOwnerTriggerInventory_()}};
  if(cfg.projectId!==env.projectId())throw Error('C15_PACKAGE_PROJECT');
  const joint=new Map();let inputs;
@@ -835,7 +841,10 @@ function _ownerPrepareC15ProvisionGas734_(reviewRef,refs={}){
   restore:(r,s,g)=>{
    const view={...env,get:k=>k===root+'control_ref'?JSON.stringify(g.oldControlRef):env.get(k),
     set(){throw Error('C15_PACKAGE_READ_ONLY')},create(){throw Error('C15_PACKAGE_READ_ONLY')}};
-   return _confirmedC15TransitionRestore734_(view,cfg,_makeConfirmedInstalledOwnerPorts_(view),port,authority,r,authority.inspect(),g,null);
+   const live=authority.inspect();
+   if(live.pending!==false||_confirmedInputCanonical_([live.head,live.source])!==_confirmedInputCanonical_([s.head,s.source]))return false;
+   history=_confirmedC15Historical734_(env,cfg,port,authority,r,live,g.originalPlanRef.sha);
+   return _confirmedC15TransitionRestore734_(view,cfg,_makeConfirmedInstalledOwnerPorts_(view),port,authority,r,live,g,null,history.capture);
   },
   receipt:(s,v)=>{
    if(!['JOINT','EVALUATE','HISTORY','MARKET_CLOSE','NAV','FX'].includes(s.name))return null;
@@ -845,13 +854,15 @@ function _ownerPrepareC15ProvisionGas734_(reviewRef,refs={}){
    if(j){
     if(_jointScheduledProcessStatus734_(s.date,null,j).journalState!=='VERIFIED_READBACK')throw Error('C15_PACKAGE_JOURNAL');
     if(!joint.has(s.date)){
-     const sha=_confirmedC15VerifiedTask734_(env,cfg,authority,s,v.source);
+     const past=!same(j.intent?.nextSource??null,v.source)&&history?.lookup(s.date);
+     if(past)joint.set(s.date,past);
+     const sha=past?.sha||_confirmedC15VerifiedTask734_(env,cfg,authority,s,v.source);
      if(!sha)throw Error('C15_PACKAGE_STALE_RECEIPT');
-     joint.set(s.date,{sha,j});
+     if(!past)joint.set(s.date,{sha,j});
     }
     const saved=joint.get(s.date);
     if(!same(j,saved.j))throw Error('C15_PACKAGE_JOURNAL_DRIFT');
-    if(!market)return saved.sha;
+    if(!market)return saved.readbackSha||saved.sha;
     if(!saved.lanes){
      const ref=j.intent.reviewRef,review=read(ref,'publication-review'),p=review.policyApproval;
      if(ref.sha!==j.intent.reviewSha||p?.date!==s.date||p.sourceKind!=='JOINT_CASH'||p.lane!=='YEAR_END_734'||
@@ -861,6 +872,8 @@ function _ownerPrepareC15ProvisionGas734_(reviewRef,refs={}){
     }
     if(saved.lanes.filter(x=>x.kind===(s.code||'closingPrices')&&x.planSha===s.planSha).length!==1)
      throw Error('C15_PACKAGE_JOINT_MEMBER');
+    if(saved.readbackSha)return {...ack('HISTORICAL_READBACK',saved.readbackSha),source:j.intent.nextSource,
+     verifiedAgainst:v.source,publicationSha:saved.sha};
     return ack('JOINT_READBACK',saved.sha);
    }
    if(!market||s.date>new Date(env.now()+32400000).toISOString().slice(0,10))return null;

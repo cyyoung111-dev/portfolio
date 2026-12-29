@@ -1414,7 +1414,7 @@ test('C15 provisioning: independent 13-duty readback, no implicit January author
 
 test('C15 selected mixed source: load exact declarations together, preserve stricter seed guard and leave unrelated code alone',()=>{
  const rows=JSON.parse(readFileSync(new URL('./confirmed-c15-install734.json',import.meta.url)));
- assert.equal(new Set(rows.map(r=>r[1])).size,28);
+ assert.equal(new Set(rows.map(r=>r[1])).size,32);
  const mixed=vm.createContext({}),files=new Map();
  for(const [f,n,prior,next] of rows){
   if(f.startsWith('owner-writer-renewal'))continue; // #1701 is an external patch anchor
@@ -1541,4 +1541,146 @@ test('C15 residual exact coverage: two NAV codes cannot collapse into one slot',
  env.now=originalClock;
  lanes.pop();assert.throws(fromOwner,/JOINT_MEMBER/);
  policyApproval.nextSource={seq:15};assert.throws(fromOwner,/JOINT_SCOPE/);
+});
+
+test('C15 historical terminal: actual authority rollback, exact reviewed generation links and 39-row append receipts',()=>{
+ const g=vm.createContext({});
+ for(const f of ['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority','confirmed-source-publication',
+   'confirmed-regular-operations','confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ const c=g._confirmedInputCanonical_,h=x=>hash(c(x)),digest=x=>hash(JSON.stringify(x));
+ const cfg={epoch:'history-fixture-only',projectId:'synthetic',cloudAppId:'app',packageSha:hash('pkg'),maxObjectBytes:1000000};
+ const now=Date.parse('2026-12-30T01:00:00+09:00'),expiresAt=now+86400000;
+ const root='confirmed_install_'+cfg.epoch+'_',dates=['2026-12-23','2026-12-24','2026-12-28'],planSha=hash('active-plan');
+ const planRef={sha:planSha},policyRef={sha:hash('policy')},draftSha=hash('draft'),calendarSha=hash('calendar'),sessionSha=hash('session');
+ const suppliers=Object.fromEntries(['NH_REGULAR_CLOSE','HANWHA_2045_CRPE','KB_VALUE_ST','KMB_MAR_2026'].map(k=>
+  [k,{firstObservationDate:dates[0],lastObservationDate:'2026-12-30',calendarEvidenceSha:calendarSha}]));
+ const policy={body:{planShas:[planSha],draftSha,expiresAt:now-1,fxPolicySha:hash('fx'),
+  draft:{targets:dates.map(date=>({date,suppliers,closeSessionSha:sessionSha}))}}};
+ // Only the owner policy store and platform I/O are synthetic. The actual
+ // observation, record, manifest, rollback and snapshot verifiers run below.
+ g._jointYearEndPolicy734_=(_env,_cfg,ref,at,active)=>{
+  assert.equal(active,false);assert.equal(ref.sha,policyRef.sha);assert.ok(at<policy.body.expiresAt);return policy;
+ };
+ function build(fault=''){
+  const files=new Map(),pins={[root+'market_source_plan_ref']:planRef},objects=new Map(),counts={rollback:0};
+  const env={hash,now:()=>now,projectId:()=>cfg.projectId,get:k=>JSON.stringify(k==='confirmed_install_config_v1'?cfg:pins[k]??null),
+   readAppData:r=>files.get(r.sha)};
+  function put(kind,value){
+   const text=JSON.stringify({...cfg,kind,...value}),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+   files.set(sha,{text,name});return {name,sha,id:sha};
+  }
+  function object(kind,value){
+   const seq=value.generation,text=JSON.stringify({kind,value,seq,epoch:cfg.epoch}),sha=hash(text),
+    name='portfolio-confirmed-'+cfg.epoch+'-'+kind+'-'+seq+'-'+sha+'.json';
+   objects.set(sha,{name,text});return {id:sha,seq,sha,name};
+  }
+  const bundles={},src={};
+  for(const generation of [1,13,14,15,16]){
+   const inputs={};
+   for(const name of ['ledger','nav','closingPrices','referenceData','fx','fundUnits']){
+    const data=[[name,generation]],asOf='2026-12-28';
+    inputs[name]={origin:'fixture',confirmed:true,asOf,revision:'r'+generation,schema:'s1',marketDates:{KRX:asOf,US:asOf,FX:asOf},data,contentSha:h(data)};
+   }
+   const bundle={generation,calculationVersion:'fixture',inputs};
+   src[generation]=g._confirmedInputManifest_(bundle,hash).source;bundles[generation]=bundle;
+  }
+  const rows=[],journal=[],state={epoch:cfg.epoch,schema:1,generation:1,digest:digest([]),rows,journal,source:src[1]};
+  const seed={epoch:cfg.epoch,revision:1,input:object('input',bundles[1]),snapshot:object('snapshot',state)};
+  for(let i=1;i<=24;i++){
+   const n=i-22,date=n<0?'2026-11-'+String(i).padStart(2,'0'):dates[n];
+   const source=src[n<0?1:n+14],generation=i+1,beforeDigest=state.digest;
+   const group=Array.from({length:n<0?1:39},(_,k)=>[date,'S'+k,'fixture',1,2,3,4,5,6,7,'TEST','']);
+   const batch=[{date,rows:group}],eventId=g._confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,hash);
+   rows.push(...group);Object.assign(state,{source,generation,digest:digest(rows)});
+   journal.push({source,generation,eventId,beforeDigest,afterDigest:state.digest,outcome:'PERSISTED',dates:[date],batchSha:digest(batch),
+    payloadSha:digest([cfg.epoch,eventId,generation-1,beforeDigest,source,batch])});
+   if(n<0)continue;
+   const expectedSource=n===1&&fault==='chain'?{...src[14],manifestSha:hash('other')}:src[n+13];
+   const impacts=[{date,rowsSha:h(group)}],obs={observedAt:now-5000,calendarSha,rawSha:hash('raw')};
+   const domestic=['closingPrices','F00001','F00002'].map(kind=>({...obs,kind,planSha,sessionSha}));
+   if(fault==='member'&&n===1)domestic[1].kind='F00002';
+   if(fault==='plan'&&n===1)domestic[1].planSha=hash('wrong');
+   const data={date},evidence={date},controlSha=hash('ctl'+n);
+   const common={date,policyRef,controlSha,nextSource:source,impactSha:h(impacts),candidateSha:hash(date),draftSha,extractRefs:[],
+    dataSha:h(data),evidenceSha:h(evidence)};
+   const jointEvidenceRef=put('joint-cash-evidence-734',{...common,source:expectedSource,proofs:{a:1,b:2,c:3,d:4,e:5,f:6},
+    sourceObservation:{domestic,fx:{...obs,policySha:policy.body.fxPolicySha}}});
+   const targets=[{route:'DEVICE',date,confirmed:true,source,reviewSha:jointEvidenceRef.sha}];
+   const policyApproval={...common,acceptedAt:now-2000,sourceKind:'JOINT_CASH',lane:'YEAR_END_734',expectedSource,jointEvidenceRef,
+    planSha,targetsSha:h(targets)};
+   const reviewRef=put('publication-review',{ownerReviewed:false,sourceEvidenceVerified:true,approvalOrigin:'JOINT_CASH_SCHEDULED_OWNER_POLICY',
+    data,evidence,expectedSource,policyApproval,expiresAt:now-1,targets});
+   pins[root+'joint_market734_'+date]={state:'VERIFIED_READBACK',verifiedAt:now-1000,publicationSha:hash('pub'+date),
+    intent:{date,reviewRef,reviewSha:reviewRef.sha,controlSha,policySha:policyRef.sha,evidenceSha:jointEvidenceRef.sha,
+     expectedSource,nextSource:source,impacts}};
+  }
+  const middle=root+'joint_market734_'+dates[1];
+  if(fault==='missing')delete pins[middle];
+  if(fault==='unfinished')pins[root+'joint_market734_'+dates[2]].state='PERSISTED';
+  if(fault==='date')pins[middle].intent.date=dates[0];
+  if(fault==='review')pins[middle].intent.reviewSha=hash('other');
+  if(fault==='rows')pins[middle].intent.impacts[0].rowsSha=hash('changed');
+  if(fault==='duplicate')journal[20].dates=[dates[1]];
+  if(fault==='event')journal[22].eventId='prefix'+journal[22].eventId;
+  if(fault==='payload')journal[22].payloadSha=hash('wrong');
+  if(fault==='digest')journal[22].beforeDigest=hash('broken');
+  const head={epoch:cfg.epoch,revision:40,input:object('input',bundles[16]),snapshot:object('snapshot',state)};
+  const port={hash,lock:fn=>fn(),getPending:()=>null,getHead:()=>head,bytes:s=>s.length,readObject:r=>objects.get(r.sha)};
+  for(const k of ['setPending','setHead','createObject'])port[k]=()=>assert.fail('unexpected write');
+  const real=g._makeConfirmedInputAuthority_(port,cfg),live=real.inspect();
+  const authority={...real,inspectRollback:(...args)=>{counts.rollback++;return real.inspectRollback(...args);}};
+  const restore={head,source:live.source,seed,snapshotDigest:state.digest,journalSha:h(journal)};
+  const ctx=g._confirmedC15Historical734_(env,cfg,port,authority,restore,live,planSha);
+  return {ctx,env,port,authority,live,restore,pins,counts};
+ }
+ const f=build();
+ assert.equal(f.live.snapshotGeneration,25);
+ const current=date=>g._confirmedC15VerifiedTask734_(f.env,cfg,f.authority,{date},f.live.source);
+ assert.deepEqual(dates.map(d=>!!current(d)),[false,false,true]);
+ assert.equal(f.ctx.lookup(dates[1]).sha,hash('pub'+dates[1]));
+ assert.equal(f.ctx.lookup(dates[0]).sha,hash('pub'+dates[0]));
+ assert.equal(f.counts.rollback,1);
+ for(const d of [dates[2],'2026-12-29','2026-12-30'])assert.equal(f.ctx.lookup(d),null);
+ for(const x of ['chain','missing','unfinished','date','member','plan','rows','duplicate','payload','digest','event','review'])
+  assert.throws(()=>build(x).ctx.lookup(dates[0]),/C15_HISTORY|JOINT_CASH_PUBLICATION|ROLLBACK_JOURNAL/,x);
+ // Exercise the private provisioning receipt callback and the actual work
+ // reconciliation function. Replace only service and admission boundaries.
+ const x=build(),active={planRef,policyRef,eligible:true,expiresAt,plan:{rollingApproval:{},notBefore:now-86400000,jobs:[]}};
+ const runDay='2026-12-30',lane='runPortfolioMorningKrxBackfill0845',slots=[];
+ for(const date of [...dates,'2026-12-29']){
+  for(const code of ['F00001','F00002'])active.plan.jobs.push({kind:'NAV',handler:lane,code,from:date,to:date,runDate:runDay,runDayStatus:'OPEN'});
+ }
+ slots.push({name:'NAV',date:'2026-12-29',runDay,lane,navCodes:['F00001','F00002'],earliest:now+8*3600000,deadline:now+12*3600000,costMs:30000});
+ const restore={...x.restore,ownerReviewed:true,backupReadback:true,restoreReadOnly:true,rawVerified:true,targetSha:hash('target')};
+ const oldMake=g._makeConfirmedInputAuthority_,oldRead=g._readJointCashRecord734_;
+ Object.assign(g,{_ownerControlRecordGasEnv1680_:()=>x.env,_confirmedInputGasPort_:()=>x.port,
+  _makeConfirmedInputAuthority_:()=>x.authority,_makeConfirmedInstalledOwnerPorts_:()=>({}),_snapshotGasOwnerTriggerInventory_:()=>[],
+  _confirmedC15Provision734_:(env,cfg,ref,refs,io)=>{
+   const s=io.snapshot();
+   assert.equal(io.restore(restore,s,{originalPlanRef:planRef,oldControlRef:null}),true);
+   const graph=g._confirmedC15CompileWindows734_(env,cfg,active,{slots,source:s.source,revision:1,auditAt:expiresAt,expiresAt},q=>io.receipt(q,s));
+   io.snapshot();return graph;
+  }});
+ const graph=g._ownerPrepareC15ProvisionGas734_({});
+ assert.deepEqual([...graph.tasks.map(t=>t.date)],['2026-12-29']);
+ assert.equal(graph.obligations.filter(o=>o.proof).length,6);
+ assert.deepEqual([...graph.obligations.filter(o=>o.verifiedGeneration===16).map(o=>o.originalGeneration)],[14,14,15,15]);
+ const windows=['C_JOINT_DATE','C_EVALUATE_DATE','C_HISTORY_DATE','C_MARKET_DATE'].flatMap(route=>
+  [...dates.slice(0,2),'2026-12-29','2026-12-30'].map(date=>({route,date,lane,earliest:now-1,runDay,jobSha:h([route,date]),planSha,
+   obligationSha:h([date,route]),state:'WAITING'})));
+ const plan={targetSha:restore.targetSha},workRef={sha:hash('work')},controlRef={sha:hash('control')};
+ const approval={active:planRef,windows,workRef,policySha:policyRef.sha,expiresAt,restoreRef:{sha:hash('restore')},sourceContinuityApproved:true};
+ const work={tasks:windows.map(w=>({...w,windowSha:h(w)})),source:x.live.source,targetSha:plan.targetSha,
+  policySha:approval.policySha,expiresAt,auditAt:expiresAt,ownerReviewed:true};
+ x.pins[root+'c15_work_ref']=workRef;x.pins[root+'control_ref']=controlRef;
+ Object.assign(g,{_confirmedC15OwnerState734_:()=>({plan,approval,controlSha:controlRef.sha}),
+  _readJointCashRecord734_:(env,cfg,r,k)=>k==='c15-work-734'?work:k==='c15-restore-734'?restore:oldRead(env,cfg,r,k),
+  _confirmedC15GasPorts734_:(_cfg,_p,io)=>({...io,batch:()=>({head:x.live.head,sourceSha:h(x.live.source),raw:null})}),
+  _makeConfirmedC15Adapter734_:(_cfg,_p,io)=>({pointers:()=>'same',scheduled(){io.readVerifiedOwnerApproval();return io.readVerifiedReconciliation({});}})});
+ const result=g._runConfirmedC15Owner734_({},cfg,plan,x.env,{});
+ assert.equal(result.tasks.filter(t=>t.state==='READBACK_VERIFIED').length,8);
+ assert.ok(result.tasks.every(t=>t.state===(dates.includes(t.date)?'READBACK_VERIFIED':'WAITING')));
+ g._makeConfirmedInputAuthority_=oldMake;
+ f.pins[root+'joint_market734_'+dates[1]].verifiedAt++;assert.throws(f.ctx.stable,/HISTORY_PIN/);
 });
