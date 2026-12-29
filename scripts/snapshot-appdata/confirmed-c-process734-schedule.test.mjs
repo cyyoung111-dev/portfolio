@@ -1131,7 +1131,7 @@ test('C15 expired partial commit needs fresh exact recovery, same old grant neve
   operationSha,oldCfg:q.cfg,targetCfg,original:q.inventory,renewal:q.renewal,dispatcher:d,fenceRef:ref('fence'),approvalRef:ref('approval'),
   oldControlRef:ref('old'),targetControlRef:ref('new'),head,source,baselineSha:p.baselineSha,targetSha:p.targetSha,retire:q.inventory.filter(t=>!p.target.some(r=>r.uid===t.uid)),
   originalPlanRef:ref('plan'),originalActivationRef:ref('original-act'),originalPolicyRef:ref('policy'),originalApprovalExpiresAt:x.io.now()+7200000,activePlanRef:ref('plan'),
-  policyRef:ref('policy'),activationRef:ref('activation'),registryRef:ref('registry'),workRef:ref('work'),coverageRef:ref('coverage')};
+  policyRef:ref('policy'),activationRef:ref('activation'),registryRef:ref('registry'),workRef:ref('work'),coverageRef:ref('coverage'),successorRef:ref('successor')};
  const c=gctx._confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);let control=null,cfg=q.cfg,inventory=q.inventory.concat(d),attempt=null,intent=null,recovery=null,removed=[];
  const snapshot=()=>({cfg,controlRef:control,head,source,pending:false,inventory:clone(inventory)});
  const io={hash,now:x.io.now,operationSha,withOwnerLock:f=>f(),snapshot,fenceStillCurrent:()=>true,verifyTarget:()=>true,
@@ -1203,4 +1203,41 @@ test('C15 explicitly authorized abort restores old pointer only before any old U
  inventory=full;verified=false;assert.throws(run,/AUTHORITY/);assert.equal(removed,0);
  verified=true;assert.equal(run().outcome,'C15_ABORT_RESTORED_ORIGINAL_READBACK');assert.equal(removed,1);assert.equal(opened,1);
  assert.equal(run().outcome,'C15_ABORT_ALREADY_READBACK');assert.equal(opened,1);
+});
+
+test('C15 independent reviewed successor holds drift and resumes exact fenced metadata without legacy clock',()=>{
+ const x=c15(),head={revision:38},source={sourceGeneration:16},ref=k=>({sha:hash(k)}),op=hash('successor'),c=ctx._confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
+ const g={scope:'C15_REVIEWED_SUCCESSOR_734',ownerApproved:true,providerCollectionAuthorized:false,approvalReceipt:'issue734-comment-123',
+  approvedAt:x.io.now()-1000,notBefore:x.io.now(),expiresAt:x.io.now()+120000,operationSha:op,
+  before:{control:ref('old'),plan:ref('old-plan'),approval:ref('old-approval')},
+  after:{control:ref('new'),plan:ref('new-plan'),approval:ref('new-approval')},controlKey:'control',head,source,inventory:x.p.target,targetSha:x.p.targetSha};
+ let pins=clone(g.before),intent=null,pending=false,actualHead=head,verify=true,writes=0,finish=0,loss=true;
+ const io={hash,now:x.io.now,operationSha:op,withOwnerLock:f=>f(),readIntent:()=>intent,
+  snapshot:()=>({pins:clone(pins),head:actualHead,source,pending,inventory:x.p.target}),verifyCurrent:()=>true,verifyNext:()=>verify,
+  readCommitted:()=>same(pins,g.after),recordIntent:m=>{intent=m;},writePins(grant){writes++;pins.control=null;pins.plan=grant.after.plan;
+   if(loss){loss=false;throw Error('lost staged response');}pins=clone(grant.after);},
+  finish(){finish++;}};
+ const run=(grant=g)=>ctx._confirmedC15SuccessorSwitch734_(io,grant);
+ actualHead={revision:39};assert.equal(run().outcome,'C15_SUCCESSOR_BASELINE_CHANGED');assert.equal(writes,0);actualHead=head;
+ verify=false;assert.throws(()=>run(),/NEXT_GRAPH/);assert.equal(writes,0);verify=true;
+ assert.throws(()=>run({...g,providerCollectionAuthorized:true}),/GRANT/);assert.equal(writes,0);
+ assert.throws(()=>run(),/lost staged response/);assert.equal(pins.control,null);assert.equal(writes,1);
+ assert.equal(run().outcome,'C15_SUCCESSOR_COMMITTED_READBACK');assert.equal(writes,2);assert.equal(finish,1);
+ x.m.clock=g.expiresAt+1;actualHead={revision:40};assert.equal(run().outcome,'C15_SUCCESSOR_ALREADY_READBACK');
+ assert.equal(writes,2);assert.equal(finish,2);
+});
+
+test('C15 continuity-derived successor changes only reviewed metadata, retains live publication/backup/exclusion',()=>{
+ const x=c15(),r=k=>({sha:hash(k)}),now=x.io.now();
+ const ctl={mode:'CONFIRMED',routeActive:true,writesOpen:true,expiresAt:now+300000,c15TargetSha:x.p.targetSha,
+  c15ApprovalSha:hash('old'),c15ExpiresAt:now+600000,publicationRef:r('latest-16'),seedRef:r('seed'),backupPolicyRef:r('backup'),
+  fenceRef:r('latest-fence'),exclusionRef:r('latest-exclusion'),scheduleApprovalRef:r('schedule'),readinessRef:r('ready')};
+ const schedule={targetSha:x.p.targetSha,c15ApprovalSha:hash('old'),expiresAt:now+300000,plan:x.p.target},
+  ready={targetSha:x.p.targetSha,c15ApprovalSha:hash('old'),expiresAt:now+300000,entries:[{date:'2026-12-29',source:'latest-source'}]};
+ const a={operationMode:'C_ONLY',ownerApproved:true,targetSha:x.p.targetSha,expiresAt:now+900000};
+ const v=ctx._confirmedC15DeriveSuccessorControl734_(ctl,schedule,ready,r('new'),a,now);
+ for(const k of ['publicationRef','seedRef','backupPolicyRef','fenceRef','exclusionRef'])assert.deepEqual(clone(v.control[k]),clone(ctl[k]));
+ assert.equal(v.control.c15ApprovalSha,r('new').sha);assert.equal(v.control.expiresAt,ctl.expiresAt);assert.equal(v.control.c15ExpiresAt,a.expiresAt);
+ assert.deepEqual(clone(v.ready.entries),clone(ready.entries));assert.deepEqual(clone(v.schedule.plan),clone(schedule.plan));
+ assert.throws(()=>ctx._confirmedC15DeriveSuccessorControl734_(ctl,schedule,ready,r('new'),{...a,ownerApproved:false},now),/DERIVATION/);
 });

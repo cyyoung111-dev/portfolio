@@ -11,7 +11,7 @@ function _confirmedC15RecoveryRecord734_(r,prior,next,s,kind,hash,now){
     !keys.every(k=>same(prior[k],next[k]))||!same(s.head,next.head)||!same(s.source,next.source)||
     r.snapshotSha!==hash(c(s)))return false;
  if(kind==='COMMIT_RESUME')return ['targetCfg','targetSha','dispatcher','retire','targetControlRef','approvalRef','fenceRef',
-   'originalPlanRef','originalActivationRef','originalPolicyRef','originalApprovalExpiresAt','activePlanRef','policyRef','activationRef','registryRef','workRef','coverageRef']
+   'originalPlanRef','originalActivationRef','originalPolicyRef','originalApprovalExpiresAt','activePlanRef','policyRef','activationRef','registryRef','workRef','coverageRef','successorRef']
   .every(k=>same(prior[k],next[k]))&&next.expiresAt<=next.originalApprovalExpiresAt;
  if(['SHADOW_RETRY','SHADOW_ADOPT'].includes(kind)){
   const shadow=s.inventory.filter(t=>t.handler==='runConfirmedC15Dispatcher734'),rest=s.inventory.filter(t=>t.handler!=='runConfirmedC15Dispatcher734');
@@ -144,11 +144,18 @@ function _ownerCommitConfirmedC15CutoverGas734_(grantRef){
   const prior=_readJointCashRecord734_(env,cfg,priorRef,'c15-cutover-commit-734');
   return _confirmedC15RecoveryRecord734_(r,prior,g,s,'COMMIT_RESUME',env.hash,env.now());
  }
+ // The reviewed successor is staged in the very same transition, not via
+ // an extra reservation or a separate live-write window. Its exact baseline
+ // and future approval are checked again by the dispatcher when due.
+ const successorRecord=_readJointCashRecord734_(env,cfg,g.successorRef,'c15-plan-successor-734');
  const fixed=()=>({
   'confirmed_install_config_v1':g.targetCfg,[root+'c15_registry_ref']:g.registryRef,
   [root+'c15_owner_approval_ref']:g.approvalRef,[root+'c15_work_ref']:g.workRef,
   [root+'market_source_plan_ref']:g.activePlanRef,
-  [root+'rolling_domestic_activation_'+g.activePlanRef?.sha]:g.activationRef
+  [root+'rolling_domestic_activation_'+g.activePlanRef?.sha]:g.activationRef,
+  [root+'c15_successor_ref']:g.successorRef,[root+'c15_successor_at']:successorRecord.notBefore,
+  [root+'c15_successor_head_sha']:env.hash(c(successorRecord.head)),[root+'c15_successor_grant_sha']:env.hash(c(successorRecord)),
+  [root+'c15_successor_rebase']:successorRecord.allowVerifiedContinuityRebase===true
  });
  const fenceStillCurrent=(_,s)=>{
   const pin=read(root+'c15_cutover_fence_ref');
@@ -205,6 +212,20 @@ function _ownerCommitConfirmedC15CutoverGas734_(grantRef){
   const dutyProof=d=>{
    if(!d.evidenceRef||d.evidenceRef.sha!==d.evidenceSha)return false;
    const e=_readJointCashRecord734_(locked,g.targetCfg,d.evidenceRef,'c15-duty-evidence-734');
+   if(d.name==='PLAN_SUCCESSION'){
+    if(e.disposition!=='REVIEWED_SUCCESSOR'||!e.successorRef||!same(e.successorRef,g.successorRef)||typeof _ownerRunConfirmedC15SuccessorGas734_!=='function')return false;
+    const successor=successorRecord;
+    if(successor.scope!=='C15_REVIEWED_SUCCESSOR_734'||successor.ownerApproved!==true||
+       successor.providerCollectionAuthorized!==false||successor.allowVerifiedContinuityRebase!==true||successor.targetSha!==plan.targetSha||
+       successor.operationSha!==env.hash(String(_ownerRunConfirmedC15SuccessorGas734_)+String(_confirmedC15SuccessorSwitch734_)+String(_confirmedC15SuccessorRecovery734_)+String(_confirmedC15DeriveSuccessorControl734_))||
+       !same(successor.before?.[root+'c15_owner_approval_ref']??null,g.approvalRef)||
+       !same(successor.before?.[root+'market_source_plan_ref']??null,g.activePlanRef)||
+       !same(successor.before?.[root+'control_ref']??null,g.targetControlRef)||!same(successor.before?.[root+'c15_work_ref']??null,g.workRef)||
+       !same(successor.head,g.head)||!same(successor.source,g.source)||!same(successor.inventory,plan.target)||
+       successor.controlKey!==root+'control_ref'||!Number.isSafeInteger(successor.approvedAt)||successor.approvedAt>env.now()||
+       !Number.isSafeInteger(successor.notBefore)||successor.notBefore>=a.expiresAt||
+       successor.notBefore>=state.active.expiresAt||successor.expiresAt<=successor.notBefore)return false;
+   }
    return e.scope==='C15_OPERATION_DUTY_PROOF_734'&&e.name===d.name&&e.ownerReviewed===true&&e.verified===true&&
     e.targetSha===plan.targetSha&&same(e.workRef,g.workRef)&&same(e.approvalRef,g.approvalRef)&&
     e.consumerSha===a.consumerSha&&e.expiresAt>=a.expiresAt&&
@@ -431,7 +452,7 @@ function _confirmedC15IssueMetadata734_(io,cfg,permit,recipe){
   fail=x=>{throw Error('C15_METADATA_'+x)},hex=x=>/^[a-f0-9]{64}$/.test(x||'');
  const kinds=['c15-fence-grant-734','c15-cutover-commit-734','c15-recovery-734','c15-abort-grant-734',
   'c15-registry-734','c15-work-734','c15-approval-734',
-  'c15-operation-coverage-734','c15-stored-successor-734',
+  'c15-operation-coverage-734','c15-stored-successor-734','c15-plan-successor-734','c15-successor-recovery-734',
   'rolling-domestic-activation-734','schedule-approval','readiness','control'];
  if(!permit||permit.scope!=='C15_EXACT_METADATA_ISSUANCE_734'||permit.ownerApproved!==true||
     !/^issue734-comment-[1-9]\d*$/.test(permit.approvalReceipt||'')||

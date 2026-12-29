@@ -817,3 +817,34 @@ the schedule, source rotation, owner ports, financial calculator and joint
 recovery, including the three reproduced failures, metadata idempotency
 and exact abort. The actual GAS adapter has not been executed; full CI
 and separate real operational consent/readback remain necessary.
+
+
+### 2026-12-29 22:02 KST — C15 staged stored-input successor
+Added a C-only metadata successor on the existing dispatcher, not an
+additional physical clock or a regular aggregate role. Its separate
+immutable owner grant binds next plan/policy/activation/work/approval,
+current control and the sealed backup/source anchor. Initial cutover
+stages the reviewed successor and local due hint before opening the C
+control pointer. Ordinary idle wakes make no successor remote call.
+At the approved overlap the existing dispatcher verifies the exact next
+graph and independently reviewed stored-only windows, records a durable
+intent, fences the single control pointer, stages and reads back only
+the six permitted metadata pins, and opens the verified new control
+last. A lost response resumes the exact intent, and confirmed completion
+clears its local hint. An expressly authorized continuity rebase can
+verify immutable append-only source/snapshot/journal lineage from the
+approved backup anchor, derive new schedule/readiness/control records
+from the latest independently verified live control while retaining
+current publication, seed, backup, fence and exclusion, and preserve the
+exact next policy/approval/work; unknown lineage or unrelated pointer
+changes hold. Partial expiry requires fresh immutable exact recovery
+and a still-valid next approval, never an expiry bypass. No new provider
+is admitted: 2027 provider collection remains held pending actual
+supplier/TWAP contract and separately approved policy. The successor
+graph, owner permit, independent duty proof, and actual source restore
+anchor have not been issued or verified against production, and there
+is no actual cutover. Local 324/324 pass; tests include stale baseline,
+unknown staged response, lost acknowledgement and preservation of live
+financial references in derived control. Actual Apps Script successor
+and cutover adapters remain unexecuted; CI required. This is preparation,
+not proof of production or of new-provider/renewal continuity.
