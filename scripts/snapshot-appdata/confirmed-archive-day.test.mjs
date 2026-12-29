@@ -668,13 +668,18 @@ function archiveCompatibilitySource(){
  const read=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
  const top=(source,n)=>source.match(new RegExp('^function '+n+'\\([\\s\\S]*?^}','m'))?.[0];
  const inner=(source,n)=>source.match(new RegExp('^ function '+n+'\\([\\s\\S]*?^ }','m'))?.[0];
- // Reverse only the public cbd5715 dashboard-state optimization and
+ // Reverse the public cbd5715 dashboard-state optimization and
  // ed8c798 metadata transport difference, verified against observed
  // installed function fingerprints. Production source is not changed.
  let authority=read('confirmed-input-authority').replace(
   '  // Internal read-only handoff: verify the actual immutable object, all\n  // snapshot rows and its digest under the same lock as the input capture.\n  // A fresh parsed object is never reused by another request.\n  readVerifiedStateForDashboard(){return {state:verifySnapshot(current()),freshState:true};},\n','')
  .replace("   // Advanced Drive metadata only. Keep the exact REST media bytes and\n   // all existing identity/hash checks; no fallback on service failure.\n   const f=metadata(Drive.Files.get(ref.id,{fields:'id,name,spaces'}),ref.name,ref.id);",
   "   const f=metadata(JSON.parse(call('get',path+'?fields=id,name,spaces')),ref.name,ref.id);");
+ // Reverse the exact C15 dirty marker in this legacy fixture only. Pin
+ // its complete setter first, then retain both original fingerprint checks.
+ const marker=top(authority,'_confirmedInputGasPort_').match(/ const set=\(k,v\)=>\{\n  \/\/ The original authority holds ScriptLock[\s\S]*?\n \};/)[0];
+ assert.equal(hash(marker),'39b815195a580b00103f09d098958ed2dfdd840be71d456081acd8e16ac2d9a4');
+ authority=authority.replace(marker,' const set=(k,v)=>{if(v===null)props.deleteProperty(prefix+k);else props.setProperty(prefix+k,JSON.stringify(v));};');
  assert.deepEqual(operatingFnv(top(authority,'_makeConfirmedInputAuthority_')),[16594,974622076]);
  assert.deepEqual(operatingFnv(top(authority,'_confirmedInputGasPort_')),[3686,3922138900]);
  let owner=read('confirmed-installed-owner-ports');
