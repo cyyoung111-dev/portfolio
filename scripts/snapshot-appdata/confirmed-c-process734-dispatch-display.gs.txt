@@ -1,0 +1,204 @@
+// C-form candidate: isolated resumable queue and existing display-copy adapter.
+// Queue persistence is synthetic-only. No real trigger, source call, Writer,
+// financial original, RAW storage or owner policy is changed by this module.
+function _makeConfirmedC734DispatchCandidate_(cfg,core,io,review){
+ const fail=x=>{throw Error('C734_DISPATCH_'+x);};
+ const canonical=_confirmedInputCanonical_,clone=v=>JSON.parse(canonical(v)),same=(a,b)=>canonical(a)===canonical(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),int=Number.isSafeInteger;
+ const digest=v=>io.hash(canonical(v)),now=()=>{const t=io.now();if(!int(t))fail('CLOCK');return t;};
+ const safe=(outcome,extra={})=>({outcome,...extra,financialWrite:false,publicationAuthorized:false});
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||io?.scope!=='C734_SYNTHETIC_QUEUE_ONLY'||
+    !core||['plan','jobKey','claim','observe','reconcileClaim','replay','admission'].some(k=>typeof core[k]!=='function')||
+    ['hash','now','lock','read','compareAndSet','canStart','nonce','collect','recover','replay'].some(k=>typeof io[k]!=='function')||
+    review?.scope!=='C734_QUEUE_SHADOW_ONLY'||review.epoch!==cfg.epoch||!hex(review.policySha)||!int(review.expiresAt)||
+    review.expiresAt>cfg.approvedUntil||!Array.isArray(review.jobKeys)||review.jobKeys.length>350||
+    !review.jobKeys.every(hex)||new Set(review.jobKeys).size!==review.jobKeys.length)fail('CONFIG');
+ const approved=review.jobKeys.slice().sort(),reviewSha=digest(review);
+ function read(){
+  const r=io.read(),b=r?.body;
+  if(!b||r.sha!==digest(b)||b.schema!==1||b.epoch!==cfg.epoch||b.reviewSha!==reviewSha||b.policySha!==review.policySha||
+     !int(b.revision)||b.revision<1||!Array.isArray(b.jobs)||!same(b.jobs.map(core.jobKey).sort(),approved))fail('QUEUE_STATE');
+  // Existing planner validates all persisted per-job shapes and uniqueness.
+  core.plan(b.jobs);
+  return clone(r);
+ }
+ function replace(change){
+  return io.lock(()=>{
+   const prev=read(),jobs=clone(prev.body.jobs),v=change(jobs);
+   if(!v)return null;
+   const body={...prev.body,revision:prev.body.revision+1,jobs};
+   if(!int(body.revision)||!same(jobs.map(core.jobKey).sort(),approved))fail('QUEUE_MUTATION');
+   const next={body,sha:digest(body)};
+   let uncertain=false;
+   try{if(io.compareAndSet(prev.sha,next)!==true)uncertain=true;}catch(_){uncertain=true;}
+   // Lost acknowledgement is recovered only by exact same-pointer readback.
+   // No provider action may follow an unresolved claim.
+   const observed=read();
+   if(!same(observed,next))fail(uncertain?'CHECKPOINT_UNCERTAIN':'CHECKPOINT_READBACK');
+   return clone(v);
+  });
+ }
+ function inspectPlan(currentSource){
+  const r=io.lock(read),p=core.plan(r.body.jobs,2,currentSource),at=now();
+  const recover=[],replay=[],future=[],expiredClaims=[];
+  for(const j of r.body.jobs){
+   const key=core.jobKey(j);
+   if(j.status==='IN_FLIGHT'){
+    if(at>=j.expiresAt){expiredClaims.push(key);continue;}
+    const due=j.reconcileAt??j.claimedAt+5*60000;
+    if(!int(due)||due<j.claimedAt)fail('RECOVERY_DUE');
+    if(due<=at)recover.push({key,job:j,due});else future.push(due);
+   }
+  }
+  // The core plan reports at most 2 replays. Scan the reviewed, bounded
+  // local set for readiness separately so a throttled stale lane cannot
+  // monopolize replay selection. No source read is performed here.
+  for(const j of r.body.jobs){
+   if(!['SOURCE_COLLECTED','EXACT_REPLAY_VERIFIED'].includes(j.status)||at>=j.expiresAt)continue;
+   if(j.status==='EXACT_REPLAY_VERIFIED'&&j.replaySource&&same(j.replaySource,currentSource))continue;
+   const key=core.jobKey(j),due=j.replayNotBefore??at;
+   if(!int(due))fail('REPLAY_DUE');
+   if(due<=at)replay.push({key,job:j,due});else future.push(due);
+  }
+  const ordered=(a,b)=>a.due-b.due||a.key.localeCompare(b.key);
+  if(p.nextDue!==null)future.push(p.nextDue);
+  if(p.due.length||recover.length||replay.length)future.push(at);
+  return {due:p.due,recover:recover.sort(ordered),replay:replay.sort(ordered),
+   nextDue:future.length?Math.min(...future):null,expiredClaims};
+ }
+ function run(req){
+  if(!req||req.policySha!==review.policySha||!req.expectedSource||!hex(req.expectedSource.manifestSha))fail('REQUEST');
+  if(now()>=review.expiresAt)return safe('POLICY_EXPIRED',{nextDue:null});
+  let p=inspectPlan(req.expectedSource);
+  if(!p.due.length&&!p.recover.length&&!p.replay.length)
+   return safe(p.expiredClaims.length?'EXPIRED_CLAIM_HELD':'IDLE',{nextDue:p.nextDue,actions:[],expiredClaims:p.expiredClaims}); // local state only, no admission/source call
+  const actions=[],attempted=new Set(),admit=()=>core.admission(req).outcome==='SHADOW_ADMISSION_VERIFIED'&&now()<review.expiresAt;
+  if(!io.canStart())return safe('BUDGET_DEFERRED',{nextDue:p.nextDue,actions});
+  for(let budget=0;budget<2&&io.canStart()&&now()<review.expiresAt;budget++){
+   p=inspectPlan(req.expectedSource);
+   // At most one action per lane/key per tick. An uncertain or throttled
+   // lane cannot monopolize all independent jobs.
+   const candidates=[...p.recover.map(x=>({...x,type:'RECOVERY'})),...p.replay.map(x=>({...x,type:'REPLAY'})),
+    ...p.due.map(j=>({key:j.key,job:j,type:'COLLECT'}))];
+   const work=candidates.find(x=>!attempted.has(x.key));if(!work)break;
+   attempted.add(work.key);
+   if(!admit()){if(!actions.length)return safe('ADMISSION_HELD',{nextDue:p.nextDue,actions});actions.push({key:work.key,outcome:'ADMISSION_HELD'});break;}
+   const claim=replace(jobs=>{
+    const i=jobs.findIndex(j=>core.jobKey(j)===work.key),old=jobs[i];
+    if(i<0)return null;
+    // The planner's due objects include a convenience key, not persisted.
+    const {key:ignored,...planned}=work.job;
+    if(!same(old,planned))return null;
+    if(work.type==='COLLECT'){
+     const nonce=io.nonce();if(typeof nonce!=='string'||!nonce)fail('NONCE');
+     const j=core.claim(old,digest([work.key,nonce,now()]));jobs[i]=j;return j;
+    }
+    // Persist a bounded read-only retry cooldown before leaving the lock.
+    // A competing tick sees the claimed/recovery lane as not yet due.
+    const fld=work.type==='RECOVERY'?'reconcileAt':'replayNotBefore';
+    const j={...old,[fld]:Math.min(old.expiresAt,now()+20*60000)};
+    jobs[i]=j;return j;
+   });
+   if(!claim){actions.push({key:work.key,outcome:'CLAIM_DRIFT'});continue;}
+   if(!admit()){actions.push({key:work.key,outcome:'ADMISSION_HELD_AFTER_CLAIM'});continue;}
+   let proof;
+   try{
+    proof=work.type==='COLLECT'?io.collect(clone(claim)):
+     work.type==='RECOVERY'?io.recover(clone(claim)):io.replay(clone(claim),clone(req.expectedSource));
+   }catch(_){actions.push({key:work.key,outcome:work.type==='COLLECT'?'COLLECTION_UNCERTAIN':'READBACK_HELD'});continue;}
+   if(!admit()){actions.push({key:work.key,outcome:'PROOF_RETAINED_PENDING_ADMISSION'});continue;}
+   let next;try{next=work.type==='COLLECT'?core.observe(claim,proof):
+     work.type==='RECOVERY'?core.reconcileClaim(claim,proof):core.replay(claim,proof,req.expectedSource);}
+   catch(_){actions.push({key:work.key,outcome:'PROOF_HELD'});continue;}
+   const written=replace(jobs=>{
+    const i=jobs.findIndex(j=>core.jobKey(j)===work.key);
+    if(i<0||!same(jobs[i],claim))return null;
+    const clean={...next};if(clean.status!=='IN_FLIGHT')delete clean.reconcileAt;
+    if(clean.status==='EXACT_REPLAY_VERIFIED')delete clean.replayNotBefore;
+    jobs[i]=clean;return clean;
+   });
+   actions.push({key:work.key,outcome:written?.status||'RESULT_DRIFT'});
+  }
+  p=inspectPlan(req.expectedSource);
+  return safe('DISPATCH_SHADOW_RESULT',{actions,nextDue:p.nextDue,automaticResumeRequired:p.nextDue!==null,expiredClaims:p.expiredClaims});
+ }
+ function readyHint(req){
+  const keys=review.previewTargets?.[req.date];
+  if(req.policySha!==review.policySha||now()>=review.expiresAt||!Array.isArray(keys)||!keys.length||
+     new Set(keys).size!==keys.length||keys.some(k=>!approved.includes(k)))return safe('NO_REVIEWED_PREVIEW_TARGET');
+  const state=io.lock(read),byKey=new Map(state.body.jobs.map(j=>[core.jobKey(j),j]));
+  const missing=[],proofs=[];
+  for(const key of keys.slice().sort()){const j=byKey.get(key);
+   if(!j||j.status!=='EXACT_REPLAY_VERIFIED'||!same(j.replaySource,req.expectedSource)||!hex(j.receiptSha)||!hex(j.rawSha)||!hex(j.replaySha)){missing.push(key);continue;}
+   proofs.push([key,j.receiptSha,j.rawSha,j.replaySha]);
+  }
+  return missing.length?safe('PREVIEW_WAITING',{missing}):safe('PREVIEW_READY_HINT',{hintSha:digest([reviewSha,req.date,req.expectedSource,proofs])});
+ }
+ return Object.freeze({run,readyHint});
+}
+
+// Candidate-only conversion into the existing read-only provisional display
+// contract. Reuse the current materialized copy; never write history/ledger.
+// No preview is considered the stored evaluation or end-of-day closure.
+function _prepareConfirmedC734PreviewDisplay_(cfg,preview,current,hash){
+ const fail=x=>{throw Error('C734_DISPLAY_'+x);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),digest=v=>hash(c(v));
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+  Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const out=(outcome,extra={})=>({outcome,...extra,financialWrites:0,displayWriteAuthorized:false});
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||typeof hash!=='function'||!day(current?.storedDate)||
+    !current.source||!hex(current.source.manifestSha)||!hex(current.headSha))fail('CONFIG');
+ if(!preview||preview.outcome!=='SOURCE_CONFIRMED_UNPUBLISHED_PREVIEW')return out('NO_PREVIEW');
+ if(!day(preview.date)||preview.date<=current.storedDate)return out('PREVIEW_SUPERSEDED');
+ if(!same(preview.source,current.source)||preview.capturedHeadSha!==current.headSha)return out('PREVIEW_STALE');
+ if(preview.financialWrite!==false||preview.publicationAuthorized!==false||preview.committed!==false||preview.eodVerified!==false||
+    !hex(preview.previewKey)||!hex(preview.rowsSha)||!Array.isArray(preview.rows)||!preview.rows.length||
+    digest(preview.rows)!==preview.rowsSha||!preview.proofs||
+    !['KRX','F00001','F00002','FX'].every(k=>hex(preview.proofs[k]?.rawSha)&&hex(preview.proofs[k]?.receiptSha)))fail('PROOF');
+ const verified=_confirmedInputManifest_(preview.candidateBundle,hash);
+ if(!same(verified.source,preview.candidateSource)||verified.source.sourceGeneration!==current.source.sourceGeneration+1||
+    preview.previewKey!==digest(['C734_UNPUBLISHED_PREVIEW',preview.date,preview.source,verified.source,preview.capturedHeadSha,preview.proofs]))fail('BINDING');
+ const md={KRX:verified.manifest.components.closingPrices.marketDates.KRX,US:verified.manifest.components.closingPrices.marketDates.US,
+  FX:verified.manifest.components.fx.marketDates.FX};
+ if(md.KRX!==preview.date||md.FX!==preview.date||md.US!==null&&(!day(md.US)||md.US>preview.date))fail('MARKET_DATES');
+ const positions=preview.rows.map(r=>{
+  if(!Array.isArray(r)||r[0]!==preview.date||r.length!==12||typeof r[1]!=='string'||!r[1]||typeof r[2]!=='string'||!r[2]||
+     !Number.isFinite(r[3])||r[3]<=0||![r[5],r[7],r[8]].every(Number.isSafeInteger)||r[5]<0||r[7]<0||r[7]-r[5]!==r[8]||
+     typeof r[10]!=='string'||!r[10])fail('ROW');
+  return {code:r[1],name:r[2],qty:r[3],cost:r[5],value:r[7],pnl:r[8],source:r[10]};
+ });
+ if(positions.length>500||new Set(positions.map(r=>r.code)).size!==positions.length)fail('POSITIONS');
+ const totals=positions.reduce((a,r)=>({cost:a.cost+r.cost,value:a.value+r.value,pnl:a.pnl+r.pnl}),{cost:0,value:0,pnl:0});
+ if(!Object.values(totals).every(Number.isSafeInteger)||totals.value-totals.cost!==totals.pnl)fail('TOTALS');
+ const fingerprint=digest({date:preview.date,source:current.source,headSha:current.headSha,previewKey:preview.previewKey,rowsSha:preview.rowsSha,marketDates:md});
+ const display={scope:'PROVISIONAL_DISPLAY_ONLY734',confirmed:false,financialWrites:0,date:preview.date,
+  sourceGeneration:current.source.sourceGeneration,count:positions.length,positions,...totals,fxAsOf:md.FX,
+  sourceStage:'EXACT_SOURCE_PREVIEW734',previewFingerprint:fingerprint,marketDates:md};
+ if(current.previousPreview&&same(current.previousPreview,display))return out('DISPLAY_COPY_UNCHANGED',{fingerprint});
+ return out('DISPLAY_ONLY_CANDIDATE',{fingerprint,display});
+}
+
+// Orchestrate the candidate queue and display preview without any new
+// financial/system write. A reused display is explicitly not fresh proof.
+function _runConfirmedC734ShadowCycle_(cfg,req,queue,early,current,hash,now){
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),safe=(outcome,extra={})=>({outcome,...extra,financialWrites:0,displayWriteAuthorized:false});
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||!queue||!early||typeof now!=='function'||!current||
+    !hex(current.headSha)||current.policySha!==req.policySha||!same(current.source,req.expectedSource)||
+    typeof current.storedDate!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(current.storedDate))return safe('DISPLAY_INPUT_DRIFT');
+ const work=queue.run(req),hint=queue.readyHint(req);
+ if(hint.outcome!=='PREVIEW_READY_HINT')return safe(hint.outcome,{work,nextDue:work.nextDue});
+ if(current.storedDate>=req.date)return safe('PREVIEW_SUPERSEDED',{work,nextDue:work.nextDue});
+ const old=current.previousPreview;
+ if(current.previewHintSha===hint.hintSha&&current.previewHeadSha===current.headSha&&
+    old?.sourceStage==='EXACT_SOURCE_PREVIEW734'&&old.confirmed===false&&old.financialWrites===0&&
+    old.date===req.date&&old.sourceGeneration===current.source.sourceGeneration&&hex(old.previewFingerprint))
+  return safe('MATERIALIZED_PREVIEW_REUSED',{work,nextDue:work.nextDue,freshlyVerified:false,hintSha:hint.hintSha});
+ const preview=early.run(req);
+ if(preview.outcome!=='SOURCE_CONFIRMED_UNPUBLISHED_PREVIEW'){
+  const retry=now()+20*60000;
+  return safe(preview.outcome,{work,nextDue:work.nextDue===null?retry:Math.min(work.nextDue,retry)});
+ }
+ const projected=_prepareConfirmedC734PreviewDisplay_(cfg,preview,current,hash);
+ return safe(projected.outcome,{work,nextDue:work.nextDue,hintSha:hint.hintSha,projection:projected});
+}

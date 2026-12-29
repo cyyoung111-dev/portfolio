@@ -95,3 +95,36 @@ existing domestic reader's original integration tests still run unchanged.
 Actual live provider/US proof adapters, durable-policy equivalent midnight
 proof, atomic publication permission, trigger migration and measured runtime
 remain unverified. The early preview is not an expedited publication permit.
+
+## 4th-stage resumable dispatch and existing display materialization
+
+`confirmed-c-process734-dispatch-display.gs.txt` adds an isolated CAS queue
+adapter around the existing C job state core. Only a sealed reviewed set of
+job identities may be persisted; a lost queue write acknowledgment is
+accepted only after exact readback. Claim persisted before any provider work,
+no network within queue lock, uncertain source reply held until independent
+receipt lookup, proof-of-absence bounded retry, 403 hold, 429 delay, per-lane
+cooldown and budget limit. No-work/closed/future states return a due hint
+without policy or provider calls; missing or expired claims cannot silently
+be cloned into new jobs. A stale input generation replays retained evidence
+without another provider request. Synthetic queue only; actual source/receipt
+adapters and CAS storage adapter remain to be verified before live migration.
+
+The queue's reviewed exact target keys generate an advisory preview-ready
+fingerprint. The combined shadow cycle waits for exact replay of required
+sources, computes an unpublished preview, proposes the existing display-copy
+shape and reuses an unchanged materialized preview only as historical display
+with freshlyVerified=false (current input/head/policy hint fixed). Never
+publishes financial state. Existing independently stored RAW/restore scheme is
+unchanged; no alternative RAW database is introduced.
+
+The proposed overlay uses the existing PROVISIONAL_DISPLAY_ONLY734 contract,
+with optional exact-source stage, fingerprint and market dates. The candidate
+web adapter accepts only a valid exact-stage shape and clearly labels it
+"원천 확인 · 일마감 대기"; legacy mixed provisional label remains unchanged,
+and position list/graphs continue to indicate stored final-date values.
+The C display proposal is not a deployed owner display-copy writer and is
+never used to overwrite final valuation history. The actual live bridge,
+durable policy/EOD proof, source-only route migration and secure atomic
+publication remain the next system gates. No production trigger or policy
+changed. Physical device/full browser execution not counted as tested.

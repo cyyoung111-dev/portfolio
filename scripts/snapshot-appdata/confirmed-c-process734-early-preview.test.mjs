@@ -12,7 +12,7 @@ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed
  'confirmed-c-process734-candidate','confirmed-c-process734-early-preview'].map(load).join('\n'),ctx);
 const digest=v=>hash(ctx._confirmedInputCanonical_(v));
 const DAY='2026-12-29',PREV='2026-12-28',now=Date.parse(DAY+'T17:00:00+09:00');
-function previewFixture(){
+export function previewFixture(){
  const f=coreFixture(),b=f.bundle;
  const targetClose=clone(b.inputs.closingPrices.data[0]),targetNav=clone(b.inputs.nav.data);for(const r of targetNav)r[4]=DAY;
  for(const x of Object.values(b.inputs))x.asOf=PREV;
