@@ -1,0 +1,74 @@
+// Owner-only maintenance; does not (re)activate or write a portfolio row.
+function _ownerLease734Renew_(event,manual){
+ const fail=s=>{throw Error('OWNER_LEASE734_'+s);};
+ const env=_ownerControlRecordGasEnv1680_(),p=_confirmedInstalledPorts_(),cfg=p.cfg,
+  base='confirmed_install_'+cfg.epoch,cp=base+'_control_ref',tp=base+'_renew_uid_734',rp=base+'_renew_receipt_734',
+  name='ownerRefreshSingleWriterClock734',eq=(u,v)=>_confirmedInputCanonical_(u)===_confirmedInputCanonical_(v),
+  hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v),j=k=>JSON.parse(env.get(k)||'null');
+ if(cfg.projectId!==ScriptApp.getScriptId())fail('PROJECT');
+ const state=j(tp),inventory=_snapshotGasOwnerTriggerInventory_(),extra=inventory.filter(t=>t.handler===name);
+ function own(r){return r&&r.projectId===cfg.projectId&&r.cloudAppId===cfg.cloudAppId&&r.epoch===cfg.epoch&&typeof r.uid==='string'&&r.uid;}
+ if(state&&(!own(state)||extra.length!==1||extra[0].uid!==state.uid||extra[0].eventType!=='CLOCK'||extra[0].source))fail('TRIGGER_BINDING');
+ if(!state&&extra.length)fail('UNTRACKED_TRIGGER');
+ if(!manual&&(!state||!event||String(event.triggerUid)!==state.uid))fail('EVENT');
+ const ref=j(cp);if(!ref||!hex(ref.sha))fail('NO_CONTROL');
+ function receiptApproved(v){
+  return v?.policyApproval===undefined?v?.ownerReviewed===true:
+    typeof _verifyDec18PolicyRecord734_==='function'&&_verifyDec18PolicyRecord734_(env,cfg,v,false)===true;
+ }
+ function read(r,kind){
+  if(!r||!hex(r.sha)||r.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+r.sha+'.json')fail('UNBOUND_'+kind);
+  const f=env.readAppData(r);if(!f||f.name!==r.name||env.hash(f.text)!==r.sha)fail('DIGEST_'+kind);
+  const v=JSON.parse(f.text);if(v.kind!==kind||v.epoch!==cfg.epoch||v.projectId!==cfg.projectId||v.cloudAppId!==cfg.cloudAppId||v.packageSha!==cfg.packageSha)fail('IDENTITY_'+kind);
+  return v;
+ }
+ const c=read(ref,'control'),at=env.now();
+ if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true||!Number.isSafeInteger(c.expiresAt)||c.expiresAt<=at)fail('NOT_CURRENT_CONFIRMED');
+ const live=_ownerDirectLockObservation1680_();
+ const fence=read(c.fenceRef,'fence'),x=read(c.exclusionRef,'exclusion');
+ if(c.fenceRef.sha!==c.fenceReceiptSha||c.exclusionRef.sha!==c.exclusionReceiptSha||!_confirmedLegacyExclusionValid_(x,c.fenceReceiptSha)||x.exclusionScope!=='DESTINATION_AUTHORITY'||live.metadata.version!==fence.sourceVersion||!live.metadata.contentRestrictions.some(d=>d.readOnly===true)||live.observedAt<=fence.observedAt)fail('OLD_FENCE');
+ const schedule=read(c.scheduleApprovalRef,'schedule-approval'),backup=read(c.backupPolicyRef,'backup-policy'),ready=read(c.readinessRef,'readiness');
+ const plan=_ownerCheckScheduleInventory1680_(cfg,inventory.filter(t=>t.handler!==name),schedule.plan);
+ if(plan.installed!==8||!plan.uidReadback||!backup.approved||backup.folderId!==env.get('portfolio_ops_backup_folder_v1')||backup.seed?.epoch!==cfg.epoch||backup.seed?.revision!==1||!hex(c.initialBackupSha)||!receiptApproved(ready))fail('DEPENDENCIES');
+ const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),before=a.inspect();
+ if(!before||before.pending!==false||!before.source||!before.head||!hex(before.source.manifestSha))fail('SOURCE_PENDING');
+ _ownerCheckArchiveRenewalReadiness734_(env,cfg,a,ref,ready,before.source,at);
+ let target=at+(manual?30:45)*60000;
+ const records={};
+ for(const [k,kind] of Object.entries({publicationRef:'publication',navFileRef:'nav-file',navCatalogRef:'nav-catalog',navMutationRef:'nav-mutation',observationCatalogRef:'observation-resolution'})){
+  if(!c[k])continue;
+  const q=read(c[k],kind);
+  const fixed=k==='publicationRef'&&!!q.sourceReviewRef;
+  if(!receiptApproved(q)||!Number.isSafeInteger(q.expiresAt)||(!fixed&&q.expiresAt<=c.expiresAt)||q.fenceReceiptSha&&q.fenceReceiptSha!==c.fenceReceiptSha)fail('REVIEW_REQUIRES_NEW_APPROVAL_'+kind);
+  if(fixed){
+   const review=read(q.sourceReviewRef,'publication-review');
+   const operating=review.operatingReadinessRef?read(review.operatingReadinessRef,'operating-readiness-review'):null;
+   if((review.policyApproval&&!receiptApproved(review))||(operating?.policyApproval&&!receiptApproved(operating)))fail('PUBLICATION_POLICY');
+   _ownerCheckReviewedPublicationReadiness734_(ready,ready,q,review,cfg,at,operating,env.hash);
+  }
+  records[k]=q;if(!fixed)target=Math.min(target,q.expiresAt);
+ }
+ function recordJoint(receipt){
+  if(manual||typeof _recordJointNaturalLeaseGas734_!=='function')return;
+  try{
+   if(!eq(j(rp),receipt))return;
+   _recordJointNaturalLeaseGas734_(env,cfg,before,ref,receipt,()=>{
+    const rr=j(cp);if(rr?.sha!==receipt.controlSha)return null;
+    const r=read(rr,'control'),f=read(r.fenceRef,'fence'),x=read(r.exclusionRef,'exclusion');
+    if(r.mode!=='CONFIRMED'||!r.routeActive||!r.writesOpen||r.fenceRef.sha!==r.fenceReceiptSha||r.exclusionRef.sha!==r.exclusionReceiptSha||
+      f.sourceFrozen!==true||f.sourceRestrictionVerified!==true||!_confirmedLegacyExclusionValid_(x,r.fenceReceiptSha))return null;
+    return Math.min(r.expiresAt,f.expiresAt,x.expiresAt);
+   });
+  }catch(err){console.log(JSON.stringify({kind:'JOINT_CLOSEOUT_OBSERVATION_HELD',reason:/^JOINT_[A-Z0-9_]+$/.test(err?.message||'')?err.message:'CONTINUITY_UNVERIFIED'}));}
+ }
+ if(!manual&&c.expiresAt-at>26*60000){const receipt={outcome:'UNCHANGED_NOT_DUE',at:new Date().toISOString(),mode:c.mode,expiresAt:c.expiresAt,controlSha:ref.sha,sourceGeneration:before.source.sourceGeneration,operatingSchedules:plan.installed,triggerVerified:true};env.set(rp,JSON.stringify(receipt));console.log(JSON.stringify(receipt));recordJoint(receipt);return receipt;}
+ if(target<=c.expiresAt)fail('NO_LATER_REVIEWED_EXPIRY');
+ if(!eq(a.inspect(),before)||!eq(j(cp),ref))fail('PRECOMMIT_DRIFT');
+ const later=v=>({...v,expiresAt:target});
+ records.scheduleApprovalRef=later(schedule);records.backupPolicyRef=later(backup);records.readinessRef=later(ready);
+ const next=_ownerRefreshFromManagementGas1680_(ref,{lockObservation:live,expiresAt:target,exclusion:later(x),records});
+ if(next.verified!==true||next.mode!=='CONFIRMED'||!next.writesOpen||!next.routeActive||j(cp)?.sha!==next.controlSha)fail('POSTCHECK');
+ const receipt={outcome:'RENEWED',at:new Date().toISOString(),mode:next.mode,expiresAt:next.expiresAt,controlSha:next.controlSha,sourceGeneration:before.source.sourceGeneration,operatingSchedules:plan.installed,triggerVerified:!manual};
+ env.set(rp,JSON.stringify(receipt));if(!eq(j(rp),receipt))fail('RECEIPT_READBACK');console.log(JSON.stringify(receipt));recordJoint(receipt);return receipt;
+}
+function ownerRefreshSingleWriterClock734(e){return _ownerLease734Renew_(e,false);}
