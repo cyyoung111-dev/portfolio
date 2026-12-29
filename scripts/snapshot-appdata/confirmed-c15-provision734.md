@@ -87,3 +87,17 @@ FX는 별도 기존 KMB 정책 및 승인된 슬롯을 검사한다. 시장 계�
 중간 세대가 거래 수정이나 다중 날짜 재계산이면 자동 승계 범위 밖이므로 보류한다.
 최신 명세 32개 선언(기존 27개 교체 및 신규 5개)을 적용 전 원문과 대조한다.
 이전 consumer·graph·작업 승인 요청은 재사용하지 않는다. 과거 이력 확인을 위한 신규 RAW 백업은 필요 없다.
+
+### 2026-12-30: current scheduled authority vs finite DEVICE review
+The 06:08 KST owner read-only observation had six usable scheduled lanes
+and an expired 12/28 DEVICE review (expired at 00:01:47.809 KST).
+Provisioning still validates the complete immutable readiness catalog and
+all six scheduled lanes through the cutover deadline. It preserves the past
+DEVICE record exactly; the existing per-route resolver still rejects a
+request whose finite approval expired. No historical approval is extended.
+The dividend cadence (5th/10th, 10:00–16:00 KST) is tested against the active
+approval horizon. The next due window starts on January 5 at 10:00, after
+the January 5 00:00 expiry. A deterministic no-due hold replaces the fake
+January 1 test slot. Incorrect calendar slots and uncovered actual due
+windows fail closed. New-year supplier authority is not granted.
+Isolated tests do not establish live cutover readiness or installation.

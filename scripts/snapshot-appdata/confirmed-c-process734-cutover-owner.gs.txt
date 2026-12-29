@@ -788,6 +788,23 @@ function _confirmedC15CompileWindows734_(env,cfg,active,review,receipt){
      publicationSha:proof.publicationSha}:{})});
   }
  }
+ // The actual Seibro monthly scheduler admits only the 5th/10th,
+ // 10:00–16:00 KST. Derive a real no-due hold from that cadence and
+ // the existing approval expiry. Never require an invented work slot.
+ const dividendStart=day=>Date.parse(day+'T10:00:00+09:00');
+ const dividendEnd=day=>Date.parse(day+'T16:00:00+09:00');
+ const dividendDay=day=>['05','10'].includes(day.slice(-2));
+ const midnight=Date.parse(dayAt(now)+'T00:00:00+09:00');
+ let nextDividend=null;
+ for(let t=midnight;t<=midnight+31*86400000;t+=86400000){
+  const day=dayAt(t);
+  if(dividendDay(day)&&dividendEnd(day)>Math.max(now,active.plan.notBefore)){nextDividend=day;break;}
+ }
+ if(nextDividend===null)fail('DIVIDEND_CALENDAR');
+ const dividendNotDue=dividendStart(nextDividend)>=active.expiresAt;
+ if(dividendNotDue)holds.push({name:'DIVIDEND',date:nextDividend,runDay:nextDividend,
+  reason:'NOT_DUE_BEFORE_APPROVAL_EXPIRY',
+  slotSha:h([active.planRef,active.policyRef,'DIVIDEND_05_10_10_16_KST',nextDividend,active.expiresAt])});
  for(const s of review.slots){
   const {name,date,runDay,earliest,deadline,costMs,lane}=s,route=routes[name];
   if(!Object.keys(s).every(k=>['name','date','runDay','earliest','deadline','costMs','lane','supersedesSlotSha','navCodes'].includes(k)))fail('SLOT_FIELDS');
@@ -795,6 +812,8 @@ function _confirmedC15CompileWindows734_(env,cfg,active,review,receipt){
      date>runDay||![earliest,deadline,costMs].every(Number.isSafeInteger)||costMs<=0||
      earliest<active.plan.notBefore||earliest+costMs>=deadline||deadline>active.expiresAt||
      deadline>Date.parse(runDay+'T00:00:00+09:00')+86400000)fail('WINDOW');
+  if(name==='DIVIDEND'&&(!dividendDay(runDay)||date!==runDay||lane!=='runPendingTradeSnapshotRebuild'||
+     earliest<dividendStart(runDay)||deadline>dividendEnd(runDay)))fail('DIVIDEND_CALENDAR');
   const key=c([name,date,runDay,lane,(s.navCodes||[]).slice().sort(),earliest]);
   if(windows.some(w=>w.route===route&&w.lane===lane&&w.date===date&&w.runDay===runDay&&w.earliest<deadline&&earliest<w.deadline&&
     (name!=='NAV'||s.navCodes.some(x=>w.navCodes.includes(x)))))fail('DUPLICATE');
@@ -841,6 +860,13 @@ function _confirmedC15CompileWindows734_(env,cfg,active,review,receipt){
   const job={...w,windowSha:h(w)},a={...review,windows:[w]};
   if(![at,deadline-1].every(t=>_confirmedC15Route734_({...clock,now:()=>t},cfg,job,active,a)))fail('ROUTE');
   duties[name].push(job.windowSha);windows.push(w);
+ }
+ for(let t=midnight;t<active.expiresAt;t+=86400000){
+  const day=dayAt(t);
+  if(!dividendDay(day)||dividendEnd(day)<=Math.max(now,active.plan.notBefore)||dividendStart(day)>=active.expiresAt)continue;
+  if(!windows.some(w=>w.route==='C_DIVIDEND'&&w.runDay===day)&&
+     !holds.some(x=>x.name==='DIVIDEND'&&x.runDay===day&&
+      (x.reason==='NO_SUCCESSOR_AUTHORITY'||x.reason.startsWith('ALREADY_VERIFIED_'))))fail('DIVIDEND_UNCOVERED');
  }
  const obligations=[...market.values()];
  if(obligations.some(x=>!x.proof&&x.windows.length!==1))fail('UNCOVERED');
@@ -974,8 +1000,14 @@ function _confirmedC15Provision734_(env,cfg,reviewRef,refs,io,previewReview=null
    schedule.approved!==true||schedule.ownerReviewed!==true||schedule.backupEnabled!==true||!_confirmedC15ReviewedReadiness734_(env,cfg,ready,r)||ctl.mode!=='CONFIRMED'||!ctl.writesOpen||!ctl.routeActive||
    !same(r.rollbackControlRef,oldControlRef)||!same(r.rollbackCfg,cfg)||!io.restore(restore,s,base))fail('BASELINE');
  _ownerCheckScheduleInventory1680_(cfg,original.filter(t=>t.uid!==renewal.uid),legacy);
+ // Validate the whole immutable catalog, including all historical DEVICE
+ // entries, but bind scheduler readiness only to the six scheduled lanes.
+ // A finite past DEVICE review is evidence, not a standing write grant.
  const readiness=_ownerCheckCurrentReadiness734_(ready,source,cfg,now);
- if(readiness.usableCount!==readiness.currentCount||ready.entries.some(e=>same(e.source,source)&&e.reviewExpiresAt!==undefined&&e.reviewExpiresAt<r.until)||
+ const scheduled=ready.entries.filter(e=>same(e.source,source)&&e.route!=='DEVICE');
+ const scheduledReady=scheduled.length===6&&readiness.currentCount===scheduled.length+readiness.deviceCount&&
+  scheduled.every(e=>e.reviewExpiresAt===undefined||e.reviewExpiresAt>now&&e.reviewExpiresAt>=r.until);
+ if(!scheduledReady||
     !ctl.exclusionReceiptSha||ctl.exclusionReceiptSha!==ctl.exclusionRef?.sha||!ctl.fenceReceiptSha||
     ctl.fenceReceiptSha!==ctl.fenceRef?.sha||schedule.fenceReceiptSha!==ctl.fenceReceiptSha)fail('CONTROL_BINDING');
  const graph=_confirmedC15CompileWindows734_(env,cfg,active,r,x=>io.receipt(x,s));
@@ -1061,7 +1093,7 @@ function _confirmedC15Provision734_(env,cfg,reviewRef,refs,io,previewReview=null
   ...(old.consumerSha===consumerSha?[]:[row('activation','rolling-domestic-activation-734',{...strip(old),consumerSha,approvedAt,approvalReceipt,expiresAt})])];
  if(!check(first))return batch('BIND',first);
  const rebound=old.consumerSha===consumerSha?active.activationRef:refs.activation;
- const verified={RENEWAL:plan.target.some(t=>t.uid===renewal.uid),READINESS:readiness.usableCount===readiness.currentCount,
+ const verified={RENEWAL:plan.target.some(t=>t.uid===renewal.uid),READINESS:scheduledReady,
   CONSUMER:consumerSha===io.consumer(),SOURCE_WINDOWS:tasks.length>0,EXCLUSION:ctl.exclusionReceiptSha===ctl.exclusionRef.sha,
   BACKUP_RESTORE:proofs.some(v=>v.name==='INDEPENDENT_BACKUP'&&v.disposition==='RETAINED_INDEPENDENT_CLOCK'),
   MIDNIGHT:proofs.some(v=>v.name==='HISTORY')&&tasks.every(t=>t.lane!=='runPortfolioHistoricalBackfill0010'||

@@ -1355,8 +1355,8 @@ test('C15 provisioning: independent 13-duty readback, no implicit January author
  const load=f=>vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
  for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-source-publication',
   'confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner'])load(f);
- const now=q.now,env={hash,now:()=>now},at=(date,time)=>Date.parse(date+'T'+time+':00+09:00');
- const today='2026-12-29',day='2026-12-31',until=now+600000,expiresAt=at('2027-01-05','00:00');
+ const at=(date,time)=>Date.parse(date+'T'+time+':00+09:00');
+ const today='2026-12-30',day='2026-12-31',now=at(today,'06:08'),env={hash,now:()=>now},until=now+600000,expiresAt=at('2027-01-05','00:00');
  const source={manifestSha:hash('source'),seq:16},head={revision:40},consumerSha=hash('mixed');
  const store=new Map(),add=(v,k)=>{const sha=hash(JSON.stringify(v));store.set(sha,{v,k});return {sha};};
  const read=(ref,k)=>{const b=store.get(ref.sha);assert.equal(b.k,k);return b.v;};
@@ -1365,7 +1365,7 @@ test('C15 provisioning: independent 13-duty readback, no implicit January author
   from:'2026-12-28',to:'2026-12-28',code:'F00002',runDayStatus:'OPEN'}];
  const active={eligible:true,planRef,policyRef,activationRef,expiresAt,plan:{notBefore:now-1,jobs,rollingApproval:{calendarRef:add({calendar:1})}}};
  const schedule={fenceReceiptSha:hash('fence'),ownerReviewed:true,approved:true,backupEnabled:true,plan,expiresAt},ready={expiresAt,ownerReviewed:true,
-  entries:[...p.lanes.filter(x=>!x.includes('Watchdog')),'DEVICE'].map(route=>({source,route,date:today,confirmed:true,readinessSha:hash(route)}))};
+  entries:[...p.lanes.filter(x=>!x.includes('Watchdog')),'DEVICE'].map(route=>({source,route,date:route==='DEVICE'?'2026-12-28':today,confirmed:true,readinessSha:hash(route),...(route==='DEVICE'?{reviewExpiresAt:at(today,'00:01')+47809}:{})}))};
  const oldControlRef=add({fenceRef:{sha:hash('fence')},fenceReceiptSha:hash('fence'),exclusionReceiptSha:hash('excl'),exclusionRef:{sha:hash('excl')},mode:'CONFIRMED',writesOpen:true,routeActive:true,expiresAt,scheduleApprovalRef:add(schedule,'schedule-approval'),
   readinessRef:add(ready,'readiness')},'control');
  const restoreRef=add({source},'c15-restore-734'),pins={market_source_plan_ref:planRef,renew_uid_734:q.renewal,rolling_domestic_staged_plan_ref:planRef};
@@ -1374,12 +1374,11 @@ test('C15 provisioning: independent 13-duty readback, no implicit January author
   receipt:s=>['JOINT','EVALUATE'].includes(s.name)?hash('verified'):null};
  const slot=(name,date,runDay,lane='runPendingTradeSnapshotRebuild',start='10:00',end='11:00')=>
   ({name,date,runDay,lane,earliest:at(runDay,start),deadline:at(runDay,end),costMs:15000});
- const slots=[slot('DISPLAY',day,day),slot('NH_SESSION',day,day),slot('DIVIDEND','2027-01-05','2027-01-05'),
+ const slots=[slot('DISPLAY',day,day),slot('NH_SESSION',day,day),
   slot('FX',day,day,'runPortfolioCloseBackfill2210','22:10','23:00'),slot('JOINT','2026-12-24',day),slot('EVALUATE','2026-12-24',day),
   slot('MARKET_CLOSE',day,day,'runDailyPortfolioClose1900','19:00','20:00'),
   {...slot('NAV','2026-12-28',day,'runPortfolioMorningKrxBackfill0845'),navCodes:['F00002']},
   slot('HISTORY','2026-12-29',day,'runPortfolioHistoricalBackfill0010','00:00','00:30')];
- slots[2]=slot('DIVIDEND','2027-01-01','2027-01-01');
  const r={scope:'C15_EXACT_PROVISION_REVIEW_734',ownerApproved:true,sourceContinuityApproved:true,retainedRestoreApproved:true,
   projectionApproved:true,rebuildApproved:true,expiryHoldApproved:true,approvedAt:now,approvalReceipt:'issue734-comment-123',
   oldControlRef,restoreRef,source,head,consumerSha,expiresAt,until,auditAt:expiresAt,baselineSha:p.baselineSha,revision:1,slots,
@@ -1387,6 +1386,20 @@ test('C15 provisioning: independent 13-duty readback, no implicit January author
  g._readScheduledRollingKmbPolicy734_=()=>null;
  const compile=()=>g._confirmedC15CompileWindows734_(env,q.cfg,active,r,io.receipt);
  const graph=compile();assert.equal(graph.tasks.length,4);assert.equal(graph.holds.length,5);
+ assert.equal(graph.holds.filter(x=>x.name==='DIVIDEND').length,1);
+ assert.equal(graph.holds.find(x=>x.name==='DIVIDEND').reason,'NOT_DUE_BEFORE_APPROVAL_EXPIRY');
+ assert.equal(graph.holds.find(x=>x.name==='DIVIDEND').date,'2027-01-05');
+ assert.equal(graph.tasks.some(x=>x.route==='C_DIVIDEND'),false);
+ slots.push(slot('DIVIDEND','2027-01-01','2027-01-01'));assert.throws(compile,/DIVIDEND_CALENDAR/);slots.pop();
+ const expiredDevice=ready.entries.find(e=>e.route==='DEVICE'),beforeDevice=clone(expiredDevice);
+ assert.equal(g._ownerCheckCurrentReadiness734_(ready,source,q.cfg,now).usableCount,6);
+ assert.equal(g._ownerCheckCurrentReadiness734_(ready,source,q.cfg,now).currentCount,7);
+ const extended=at('2027-01-05','12:00');
+ active.expiresAt=extended;r.expiresAt=extended;r.auditAt=extended;
+ assert.throws(compile,/DIVIDEND_UNCOVERED/);
+ slots.push(slot('DIVIDEND','2027-01-05','2027-01-05','runPendingTradeSnapshotRebuild','10:00','11:00'));
+ assert.ok(compile().holds.some(x=>x.name==='DIVIDEND'&&x.reason==='NO_SUCCESSOR_AUTHORITY'));
+ slots.pop();active.expiresAt=expiresAt;r.expiresAt=expiresAt;r.auditAt=expiresAt;
  assert.ok(graph.tasks.some(t=>t.sourceKind==='NAV'));assert.ok(!graph.tasks.some(t=>t.sourceKind==='CLOSE'));
  slots.push(slots[0]);assert.throws(compile,/DUPLICATE/);slots.pop();
  for(const [name,windowShas] of Object.entries(graph.duties)){
@@ -1420,6 +1433,13 @@ test('C15 provisioning: independent 13-duty readback, no implicit January author
  const draft={...unsigned,scope:'C15_DRAFT_REVIEW_ONLY_734'};
  const preview=()=>g._ownerPrepareC15ProvisionGas734_(null,{},draft);
  const pre=preview();assert.equal(pre.stage,'PREVIEW_ONLY');assert.equal(pre.dutyDrafts.length,13);
+ assert.deepEqual(clone(expiredDevice),beforeDevice);
+ assert.equal(pre.dutyDrafts.find(d=>d.name==='DIVIDEND').disposition,'VERIFIED_CALENDAR_HOLD');
+ for(const deadline of [now-1,now+1,until-1]){
+  const route=ready.entries.find(e=>e.route!=='DEVICE');
+  route.reviewExpiresAt=deadline;assert.throws(preview,/CONTROL_BINDING/);delete route.reviewExpiresAt;
+ }
+ assert.equal(preview().draftGraphSha,pre.draftGraphSha);
  assert.equal(pre.ownerApproved,false);assert.equal(pre.ownerReviewRequired,true);
  assert.equal(pre.permitRequest,undefined);assert.equal(pre.recipe,undefined);
  assert.equal(pre.financialWrites,0);assert.equal(pre.remainingMs,until-now);
@@ -1499,6 +1519,8 @@ test('C15 provisioning: independent 13-duty readback, no implicit January author
  const a=read(refs.approval,'c15-approval-734'),w=read(refs.work,'c15-work-734');
  assert.ok(g._confirmedC15ExpiryHold734_(read(refs.hold,'c15-plan-expiry-hold-734'),commit,a,{...active,activationRef:refs.activation},w,p,now));
  assert.equal(read(refs.coverage,'c15-operation-coverage-734').duties.length,13);
+ assert.deepEqual(clone(read(refs.ready,'readiness').entries.find(e=>e.route==='DEVICE')),beforeDevice);
+ assert.equal(a.verified.READINESS,true);
  const saved=refs.work;refs.work=refs.registry;assert.throws(run);refs.work=saved;
 });
 
