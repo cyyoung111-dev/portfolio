@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex'),clone=x=>JSON.parse(JSON.stringify(x));
 const ctx=vm.createContext({get ScriptApp(){throw Error('LIVE SCRIPT');},get Drive(){throw Error('LIVE DRIVE');},get UrlFetchApp(){throw Error('LIVE URL');}});
-for(const f of ['confirmed-input-manifest','trigger-binding','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-schedule'])vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),ctx);
+for(const f of ['confirmed-input-manifest','trigger-binding','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-schedule','confirmed-c-process734-c15'])vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),ctx);
 const plan=clone(vm.runInContext('CONFIRMED_REGULAR_SCHEDULES_',ctx)).concat({handler:'runConfirmedPortableBackup2230',hour:22,minute:30});
 function fixture(){
  const now=Date.parse('2026-12-29T17:00:00+09:00'),identity={epoch:'fixtureEpoch',projectId:'fixtureProject',cloudAppId:'fixtureApp'};
@@ -104,4 +104,172 @@ test('C pending recovery continues before due versioned evaluation, budget exhau
  q.io.runVersionedEvaluation=()=>{throw Error('not allowed');};
  q.setActualPending(true);assert.equal(q.run().outcome,'PENDING_PRIORITY');
  q.setActualPending(false);q.setBudget(false);assert.equal(q.run().outcome,'BUDGET_DEFERRED');
+});
+
+function c15(){
+ const q=fixture(),d={handler:'runConfirmedC15Dispatcher734',uid:'new-dispatch',eventType:'CLOCK',source:''};
+ const p=ctx._confirmedC15Plan734_(q.cfg,q.inventory,q.renewal,d,hash);
+ const date='2026-12-29',start=Date.parse(date+'T00:00:00+09:00'),min=60000;
+ const s={head:hash('head'),sourceSha:hash('source'),active:hash('active'),activation:hash('act'),
+  approval:hash('approval'),registrySha:p.targetSha,consumerSha:hash('consumer'),changeVersion:1,
+  controlSha:hash('ctrl'),expiresAt:start+1485*min,pending:false,renewalVerified:true,raw:null};
+ const a={mode:'CONFIRMED',ownerApproved:true,ref:s.approval,active:s.active,activation:s.activation,triggerUid:d.uid,
+  approvedAt:start-1,notBefore:start,expiresAt:s.expiresAt,policySha:hash('policy'),consumerSha:s.consumerSha,
+  baselineSha:p.baselineSha,targetSha:p.targetSha,verified:Object.fromEntries(p.dependencies.map(k=>[k,true])),lanes:p.lanes};
+ const counters={local:0,remote:0,lanes:0,sets:0},m={clock:start+600*min,lock:true,available:true,
+  inventory:clone(p.target),fence:true,resolved:true,fail:'',mode:'',provider:false};
+ const task=(n,begin,end,day=date)=>({date,runDay:day,lane:p.lanes[n],planSha:hash('plan'),jobSha:hash('job'+n),
+  earliest:start+begin*min,deadline:start+end*min,expiresAt:s.expiresAt,costMs:60000,state:'DUE',authorized:true});
+ let tasks=[],index;
+ const proof=()=>({complete:true,policySha:a.policySha,sourceSha:s.sourceSha,shardsSha:hash(JSON.stringify(tasks)),
+  revision:1,uncertain:false,auditAt:s.expiresAt,restoreVerified:m.restore!==false,pointerSha:index.pointers(s),
+  noActiveClaim:m.resolved,journalResolved:m.resolved,authorizedRebuild:true,generationFloor:0,
+  tasks:clone(tasks),successorProviderVerified:m.provider});
+ const io={hash,bytes:Buffer.byteLength,now:()=>m.clock,runNonce:()=>'nonce',listOwnerTriggers:()=>m.inventory,
+  readRegistry:()=>Object.fromEntries(p.target.filter(t=>t.uid!==q.renewal.uid).map(t=>[t.handler,t])),readVerifiedOwnerApproval(){counters.remote++;return a;},
+  batch(){counters.local++;return clone(s);},tryLock(fn){if(!m.lock)return null;m.beforeLock?.();return fn();},
+  set(k,v){counters.sets++;if(m.fail==='before')throw Error('before');s.raw=v;if(m.fail==='ack')throw Error('ack');},
+  readVerifiedWork:proof,readVerifiedReconciliation:proof,mayStart:()=>m.available,verifyCurrentFence:()=>m.fence,
+  dispatchApprovedLane(run,t){
+   assert.equal(run.triggerUid,d.uid);assert.equal(run.handler,d.handler);counters.lanes++;
+   if(m.mode==='crash'){m.resolved=false;throw Error('unknown');}
+   tasks=tasks.filter(v=>v.jobSha!==t.jobSha);
+   if(m.mode==='lost')throw Error('lost');
+  }};
+ index=ctx._makeConfirmedC15Adapter734_(q.cfg,p,io);
+ const event={triggerUid:d.uid};
+ return {p,q,d,s,m,a,counters,task,proof,io,index,event,at:n=>m.clock=start+n*min,
+  seed:(...rows)=>{tasks=rows;return index.reconcile(event).outcome;},
+  run:(e=event)=>index.wake(e).outcome,recover:()=>index.reconcile(event).outcome};
+}
+test('C15 single local idle batch, no remote calls and no shard scan for 12 wakes',()=>{
+ const x=c15();x.seed(x.task(1,1140,1200));
+ const old={...x.counters};
+ for(let i=0;i<12;i++){x.at(600+i*15);assert.equal(x.index.scheduled(x.event).outcome,'IDLE');}
+ assert.deepEqual(x.counters,{...old,local:old.local+12});assert.equal(x.counters.lanes,0);
+ for(const k of ['head','active','activation','approval','consumerSha','sourceSha','changeVersion']){
+  const v=x.s[k];x.s[k]=k==='changeVersion'?2:hash('change');assert.equal(x.run(),'RECONCILE_REQUIRED');x.s[k]=v;
+ }
+ x.s.pending=true;assert.equal(x.run(),'AUTHORITY_HELD');x.s.pending=false;
+ x.s.raw+='!';assert.equal(x.run(),'RECONCILE_REQUIRED');
+});
+test('C15 exact clock lanes, watchdog, backup priority, no old UID or duplicate callback',()=>{
+ for(const [n,minute] of [[0,60],[1,1140],[2,525],[3,1230],[4,1330],[5,1390],[6,1440]]){
+  const x=c15();x.at(minute-1);x.seed(x.task(n,minute,minute+30,n===6?'2026-12-30':undefined));
+  assert.equal(x.run(),'IDLE');x.at(minute);
+  assert.equal(x.run({triggerUid:'fixture-u0'}),'UID_HELD');
+  x.m.available=false;assert.equal(x.run(),'DEADLINE_OR_BACKUP_HELD');x.m.available=true;
+  x.m.fail='ack';assert.equal(x.run(),'INDEX_VERIFIED');assert.equal(x.run(),'IDLE');assert.equal(x.counters.lanes,1);
+ }
+});
+test('C15 rechecks actual inventory and owner binding, rejects partial transition and restore gaps',()=>{
+ const x=c15(),p=x.p;
+ assert.equal(p.inventory(x.q.inventory),'ORIGINAL');assert.equal(p.inventory(x.q.inventory.concat(x.d)),'SHADOW_ONLY');
+ assert.equal(p.inventory(p.target.slice(1)),'HOLD');assert.equal(p.inventory(p.target.concat(x.d)),'HOLD');
+ assert.equal(p.restore.length,7);assert.equal(p.reuseDeletedUid,false);
+ x.seed(x.task(0,599,660));x.m.inventory.pop();assert.throws(()=>x.run(),/INVENTORY/);
+ x.m.inventory=p.target;x.a.verified.RENEWAL=false;assert.throws(()=>x.run(),/APPROVAL/);
+ x.a.verified.RENEWAL=true;x.m.restore=false;assert.throws(()=>x.run(),/RECONCILE/);
+ assert.equal(x.counters.lanes,0);
+});
+test('C15 claim dirty before work, lost replies require verified reconciliation; no blind retry',()=>{
+ for(const mode of ['crash','lost']){
+  const x=c15();x.seed(x.task(0,599,660));x.m.mode=mode;
+  assert.equal(x.run(),'RECONCILE_REQUIRED');assert.equal(x.run(),'RECONCILE_REQUIRED');
+  assert.equal(x.recover(),mode==='lost'?'INDEX_VERIFIED':'RECONCILE_HELD');
+  assert.equal(x.run(),mode==='lost'?'IDLE':'RECONCILE_REQUIRED');assert.equal(x.counters.lanes,1);
+ }
+ const x=c15();x.seed(x.task(0,599,660));x.m.fail='before';
+ assert.throws(()=>x.run(),/CAS_UNCERTAIN/);assert.equal(x.counters.lanes,0);
+ x.m.fail='';x.m.beforeLock=()=>x.s.controlSha=hash('renewed');assert.equal(x.run(),'CAS_HELD');
+ x.m.beforeLock=null;x.m.fence=false;assert.equal(x.run(),'CLAIM_HELD');assert.equal(x.counters.lanes,0);
+});
+test('C15 23:59 exclusion, 00:14 recovery or repeated conflict misses deadline and stops at expiry',()=>{
+ for(const blocked of [false,true]){
+  const x=c15();x.at(1439);x.seed(x.task(6,1440,1470,'2026-12-30'));x.m.lock=false;
+  assert.equal(x.run(),'IDLE');x.at(1454);x.m.lock=!blocked;
+  assert.equal(x.run(),blocked?'CAS_HELD':'INDEX_VERIFIED');
+  x.at(1469);assert.equal(x.run(),blocked?'DEADLINE_OR_BACKUP_HELD':'IDLE');
+  x.at(1485);assert.equal(x.run(),'AUTHORITY_HELD');assert.equal(x.counters.lanes,blocked?0:1);
+ }
+});
+test('C15 held on stale receipt, corrupt exact source, duplicate, provider gap and expired approval',()=>{
+ const x=c15(),t=x.task(0,599,660);
+ assert.throws(()=>x.seed(t,t),/UNVERIFIED/);
+ assert.throws(()=>x.seed({...t,state:'READBACK_VERIFIED',receiptDate:t.date,receiptSha:hash('r'),receiptSourceSha:hash('old')}),/UNVERIFIED/);
+ assert.throws(()=>x.seed({...t,date:'2026-12-30'}),/UNVERIFIED/);
+ x.seed({...t,state:'STALE'});assert.equal(x.run(),'INDEX_VERIFIED');
+ const y=c15(),jan=Date.parse('2027-01-04T09:00:00+09:00');
+ y.m.clock=jan;y.s.expiresAt=y.a.expiresAt=jan+3600000;
+ y.seed({...t,date:'2027-01-04',runDay:'2027-01-04',earliest:jan,deadline:jan+1800000,expiresAt:y.a.expiresAt});
+ assert.equal(y.run(),'PROVIDER_HELD');assert.equal(y.counters.lanes,0);
+});
+test('C15 control distinguishes 31 minute guard and 26 minute renewal, never suppresses refresh',()=>{
+ const now=Date.parse('2026-12-29T18:44:00+09:00');let calls=0;
+ for(const [left,reason] of [[32,'LIGHT_ELIGIBLE'],[31,'GUARD_FULL'],[26,'RENEWAL_WINDOW']]){
+  const until=now+left*60000;
+  let measured;ctx._measureConfirmedC15Lease734_({now:()=>now,readLocalLease:()=>({controlUntil:until,fenceUntil:until,exclusionUntil:until,
+   pending:false,verifiedAt:now,samePointers:true}),metric:v=>measured=v.reason},()=>{calls++;return {outcome:'CHECK'};});assert.equal(measured,reason);
+ }
+ assert.equal(calls,3);
+});
+test('C15 dirty before shard changes, stale generation, recovery and long contention',()=>{
+ const x=c15();x.seed(x.task(0,599,850));
+ for(let i=0;i<12;i++){x.at(600+i*15);x.m.lock=false;assert.equal(x.index.scheduled(x.event).outcome,'CAS_HELD');}
+ assert.equal(x.counters.lanes,0);x.m.lock=true;
+ const gen=JSON.parse(x.s.raw).body.generation;
+ assert.equal(x.index.beginChange(gen-1,hash('edit')),null);
+ assert.equal(x.index.beginChange(gen,hash('edit')).state,'DIRTY');
+ assert.equal(x.index.beginChange(gen,hash('edit')),null);
+ x.m.resolved=false;assert.equal(x.index.scheduled(x.event).outcome,'RECONCILE_HELD');
+ x.m.resolved=true;x.s.changeVersion++;
+ assert.equal(x.index.scheduled(x.event).outcome,'INDEX_VERIFIED');assert.equal(x.counters.lanes,1);
+ assert.equal(x.index.scheduled(x.event).outcome,'IDLE');
+});
+test('C15 70 dates stay bounded and 71st fails before mutation; control telemetry cannot suppress refresh',()=>{
+ const x=c15(),days=Array.from({length:71},(_,i)=>({...x.task(0,620,660),date:new Date(Date.UTC(2026,11,29-i)).toISOString().slice(0,10)}));
+ x.seed(...days.slice(0,70));assert.equal(JSON.parse(x.s.raw).body.view.count,70);assert.ok(Buffer.byteLength(x.s.raw)<8192);
+ const original=x.s.raw;assert.throws(()=>x.seed(...days),/UNVERIFIED/);assert.equal(x.s.raw,original);
+ assert.equal(ctx._measureConfirmedC15Lease734_({now:()=>0,readLocalLease(){throw Error('meter');}},()=>42),42);
+});
+
+test('C15 GAS projection vs old 70-shard loop, one script-properties snapshot per idle wake',()=>{
+ const x=c15(),dates=Array.from({length:70},(_,i)=>new Date(Date.UTC(2026,11,29-i)).toISOString().slice(0,10));
+ let scans=0,reads=0;
+ const old=ctx._makeConfirmedC734QueueSchedulePorts_({policySha:x.a.policySha,dates},
+  Object.fromEntries(dates.map(day=>[day,{scheduleHint(){scans++;return {nextDue:null};}}])),
+  {scope:'C734_SCHEDULE_FIXTURE_ONLY',readLocalAuthorityPointer:()=>({source:{manifestSha:x.s.sourceSha},pending:false})});
+ x.seed(...dates.map(date=>({...x.task(0,900,910),date})));
+ const root='confirmed_install_'+x.q.cfg.epoch+'_',input='confirmed_input_v1_'+x.q.cfg.epoch+'_',props={};
+ const set=(k,v)=>props[k]=JSON.stringify(v),reg={...x.q.cfg,triggers:x.io.readRegistry()};
+ set('confirmed_install_config_v1',reg);set(input+'head',x.s.head);
+ set(root+'market_source_plan_ref',{sha:hash('active')});x.s.active={sha:hash('active')};
+ x.a.active=x.s.active;set(root+'rolling_domestic_activation_'+x.s.active.sha,x.s.activation);
+ set(root+'control_ref',{sha:x.s.controlSha});set(root+'renew_uid_734',x.q.renewal);
+ set(root+'renew_receipt_734',{outcome:'RENEWED',triggerVerified:true,mode:'CONFIRMED',operatingSchedules:2,
+  controlSha:x.s.controlSha,sourceGeneration:15,expiresAt:x.s.expiresAt});
+ set(root+'c15_owner_approval_ref',x.s.approval);
+ set(root+'c15_projection_v1',{...x.s,sourceGeneration:15,headSha:hash(ctx._confirmedInputCanonical_(x.s.head)),
+  registryDigest:hash(ctx._confirmedInputCanonical_(reg.triggers)),targetSha:x.p.targetSha});
+ x.recover();props[root+'c15_due_v1']=x.s.raw;
+ const g=vm.createContext({Date:{now:x.io.now},Utilities:{newBlob:s=>({getBytes:()=>Buffer.from(s)})},
+  PropertiesService:{getScriptProperties:()=>({getProperties(){reads++;return clone(props);}})},
+  _snapshotGasOwnerTriggerInventory_(){throw Error('idle inventory');},_confirmedInputCanonical_:ctx._confirmedInputCanonical_});
+ vm.runInContext(readFileSync(new URL('./confirmed-c-process734-c15.gs.txt',import.meta.url),'utf8'),g);
+ const ports=g._confirmedC15GasPorts734_(x.q.cfg,x.p,{hash});
+ const dispatch=g._makeConfirmedC15Adapter734_(x.q.cfg,x.p,ports);
+ for(let i=0;i<12;i++){x.at(600+i*15);old.readDueHints();assert.equal(dispatch.scheduled(x.event).outcome,'IDLE');}
+ assert.equal(scans,840);assert.equal(reads,12);
+ set(input+'head',hash('changed'));assert.equal(dispatch.scheduled(x.event).outcome,'AUTHORITY_HELD');
+});
+
+test('C15 rollback inventory after partial removal and lost recreation acknowledgement never reuses an old UID',()=>{
+ const {q,p,d}=c15(),remaining=q.inventory.slice(1).concat(d);
+ const step=p.rollback(remaining);assert.equal(step.state,'RESTORE_MISSING');assert.equal(step.missing.length,1);
+ const fresh={...q.inventory[0],uid:'recreated-clock'};
+ const next=p.rollback(remaining.concat(fresh));assert.equal(next.state,'RETIRE_DISPATCHER');assert.equal(next.missing.length,0);
+ assert.notEqual(next.readbackSha,step.readbackSha);
+ const final=p.rollback(q.inventory.slice(1).concat(fresh));assert.equal(final.state,'FRESH_BINDING_REQUIRED');
+ assert.equal(final.writesOpen,false);assert.equal(p.rollback(remaining.concat(d)).state,'HOLD');
+ assert.equal(p.rollback(q.inventory.slice(1).concat({...fresh,uid:d.uid})).state,'HOLD');
 });
