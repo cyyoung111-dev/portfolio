@@ -138,7 +138,7 @@ function c15(){
   }};
  index=ctx._makeConfirmedC15Adapter734_(q.cfg,p,io);
  const event={triggerUid:d.uid};
- return {p,q,d,s,m,a,counters,task,proof,io,index,event,at:n=>m.clock=start+n*min,
+ return {p,q,d,s,m,a,counters,task,proof,io,index,event,setTasks:rows=>tasks=rows,at:n=>m.clock=start+n*min,
   seed:(...rows)=>{tasks=rows;return index.reconcile(event).outcome;},
   run:(e=event)=>index.wake(e).outcome,recover:()=>index.reconcile(event).outcome};
 }
@@ -272,4 +272,15 @@ test('C15 rollback inventory after partial removal and lost recreation acknowled
  const final=p.rollback(q.inventory.slice(1).concat(fresh));assert.equal(final.state,'FRESH_BINDING_REQUIRED');
  assert.equal(final.writesOpen,false);assert.equal(p.rollback(remaining.concat(d)).state,'HOLD');
  assert.equal(p.rollback(q.inventory.slice(1).concat({...fresh,uid:d.uid})).state,'HOLD');
+});
+test('C15 23:59 busy history requires verified next-window link to resume once at 00:14',()=>{
+ const x=c15();x.at(1439);
+ const late={...x.task(5,1390,1440),costMs:20000};
+ x.seed(late);x.m.lock=false;assert.equal(x.index.scheduled(x.event).outcome,'CAS_HELD');
+ const previous=JSON.parse(x.s.raw).body.view.next[4],next=x.task(6,1440,1470,'2026-12-30');
+ x.at(1454);x.m.lock=true;x.setTasks([next]);
+ assert.equal(x.index.scheduled(x.event).outcome,'MISSED_WINDOW_HELD');assert.equal(x.counters.lanes,0);
+ x.io.readVerifiedReconciliation=()=>({...x.proof(),missed:{previous,jobSha:next.jobSha,verified:true}});
+ assert.equal(x.index.scheduled(x.event).outcome,'INDEX_VERIFIED');assert.equal(x.counters.lanes,1);
+ assert.equal(x.index.scheduled(x.event).outcome,'IDLE');
 });

@@ -57,7 +57,7 @@ function _confirmedC15Index734_(plan,proof,now,hash){
  if(!int(now)||!proof||proof.complete!==true||!hex(proof.policySha)||!hex(proof.sourceSha)||!hex(proof.shardsSha)||
     !int(proof.auditAt)||proof.auditAt<=now||!Array.isArray(proof.tasks)||proof.tasks.length>490||
     !int(proof.revision)||proof.revision<1||proof.uncertain!==false)fail();
- const dates=new Map(),seen=new Set();
+ const dates=new Map(),seen=new Set(),targets=new Set();
  for(const t of proof.tasks){
   const n=plan.lanes.indexOf(t.lane);
   if(n<0||!day(t.date)||!day(t.runDay)||t.date>t.runDay||!hex(t.planSha)||!hex(t.jobSha)||
@@ -65,7 +65,7 @@ function _confirmedC15Index734_(plan,proof,now,hash){
      t.earliest>=t.deadline||t.deadline>t.expiresAt||t.authorized!==true||
      !['DUE','WAITING','STALE','MISSING','READBACK_VERIFIED'].includes(t.state))fail();
   const k=hash(c([t.date,t.lane,t.planSha,t.jobSha,proof.sourceSha]));
-  if(seen.has(k))fail();seen.add(k);
+  targets.add(t.date);if(seen.has(k)||targets.size>70)fail();seen.add(k);
   if(t.state==='READBACK_VERIFIED'){
    if(!hex(t.receiptSha)||t.receiptDate!==t.date||t.receiptSourceSha!==proof.sourceSha)fail();
    continue;
@@ -81,11 +81,11 @@ function _confirmedC15Index734_(plan,proof,now,hash){
   const row=[t.earliest,t.deadline,n,t.date,k],old=dates.get(t.date);
   if(!old||row[0]<old[0]||row[0]===old[0]&&row[1]<old[1])dates.set(t.date,row);
  }
- if(dates.size>70)fail();
+
  const rows=[...dates.values()].sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[3].localeCompare(b[3]));
  // Constant-size summary commits the complete frontier, never a truncated queue.
  return {revision:proof.revision,shardsSha:proof.shardsSha,policySha:proof.policySha,sourceSha:proof.sourceSha,
-  frontierSha:hash(c(rows)),count:rows.length,next:rows[0]||null,auditAt:proof.auditAt};
+  tasksSha:hash(c(proof.tasks)),frontierSha:hash(c(rows)),count:rows.length,next:rows[0]||null,auditAt:proof.auditAt};
 }
 
 // All producers must use the same generation and dirty-before-write protocol.
@@ -155,12 +155,21 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
      (!old&&(proof.authorizedRebuild!==true||!Number.isSafeInteger(proof.generationFloor)||proof.generationFloor<0))||
      (old&&proof.revision<old.view.revision))return stop('RECONCILE_HELD');
   const view=project(s,proof,a);
+  // Never erase an expired unconfirmed job by dropping it from the list.
+  // Require the verified journal adapter to bind a replacement or readback.
+  if(old?.view.next&&old.view.next[1]<=io.now()){
+   const [,,lane,date,id]=old.view.next,edge=proof.missed;
+   const replacement=proof.tasks.find(t=>t.date===date&&t.jobSha===edge?.jobSha&&
+    (t.lane===plan.lanes[lane]||t.lane==='runPortfolioHistoricalBackfill0010'));
+   if(edge?.previous!==id||!replacement||edge.verified!==true||
+      (replacement.state!=='READBACK_VERIFIED'&&replacement.deadline<=io.now()))return stop('MISSED_WINDOW_HELD');
+  }
   const body={version:1,state:'CLEAN',generation:(old?old.generation:proof.generationFloor)+1,
    pointerSha:pointers(s),view,expiresAt:a.expiresAt};
   if(!Number.isSafeInteger(body.generation))return stop('GENERATION_HELD');
   return stop(cas(s,body)?'INDEX_VERIFIED':'CAS_HELD');
  }
- function wake(event,repair=false){
+ function wake(event,repair=false,startedAt=io.now()){
   if(event?.triggerUid!==dispatcher.uid)return stop('UID_HELD');
   const s=io.batch(key),old=decode(s.raw),now=io.now();
   if(!valid(s))return stop('AUTHORITY_HELD');
@@ -175,7 +184,7 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   const job=proof.tasks.find(t=>t.date===date&&t.lane===plan.lanes[n]&&hash([date,t.lane,t.planSha,t.jobSha,s.sourceSha])===id);
   if(!job||job.runDay>='2027-01-01'&&proof.successorProviderVerified!==true)return stop('PROVIDER_HELD');
   const enough=()=>io.now()>=earliest&&io.now()+job.costMs<Math.min(deadline,a.expiresAt,s.expiresAt)&&
-   io.now()+job.costMs<now+330000&&io.mayStart(job.costMs);
+   io.now()+job.costMs<startedAt+330000&&io.mayStart(job.costMs);
   if(!enough())return stop('DEADLINE_OR_BACKUP_HELD');
   if(!Number.isSafeInteger(old.generation+1))return stop('GENERATION_HELD');
   const claim={...old,state:'DIRTY',generation:old.generation+1,job:id,runId:run.runId,claimedAt:io.now()};
@@ -200,10 +209,11 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
  function scheduled(event){
   // Only reconcile an earlier interruption. A dispatch that just lost its
   // response cannot cause another attempt inside this callback.
-  let result=wake(event,true);
+  const startedAt=io.now();
+  let result=wake(event,true,startedAt);
   if(result.outcome!=='REPAIR_ON_ENTRY')return result;
   result=reconcile(event);
-  return result.outcome==='INDEX_VERIFIED'?wake(event):result;
+  return result.outcome==='INDEX_VERIFIED'?wake(event,false,startedAt):result;
  }
  return Object.freeze({scheduled,wake,reconcile,pointers,beginChange});
 }
