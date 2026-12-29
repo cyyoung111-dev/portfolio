@@ -151,7 +151,8 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
  function project(s,proof,a){
   const view=_confirmedC15Index734_(plan,proof,io.now(),io.hash);
   if(view.sourceSha!==s.sourceSha||view.policySha!==a.policySha||view.auditAt>a.expiresAt||
-     proof.pointerSha!==pointers(s)||proof.restoreVerified!==true)throw Error('C15_RECONCILE');
+     proof.pointerSha!==pointers(s)||!(proof.restoreVerified===true||
+     a.sourceContinuityApproved===true&&proof.backupBaselineVerified===true&&proof.sourceContinuityVerified===true))throw Error('C15_RECONCILE');
   return view;
  }
  function reconcile(event){

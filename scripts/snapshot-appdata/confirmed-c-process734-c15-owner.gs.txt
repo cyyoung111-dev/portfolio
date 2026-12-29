@@ -165,6 +165,55 @@ function _confirmedC15VerifiedTask734_(env,cfg,authority,job,source){
  return journal.publicationSha;
 }
 
+// The exact approval binds the baseline backup and allowed work, not each
+// later input generation. Reuse existing immutable authority/journal checks
+// on a real source change only. Never label the newer source as backed up.
+function _confirmedC15VerifyContinuity734_(port,authority,cfg,restore,live){
+ const c=_confirmedInputCanonical_,same=(x,y)=>c(x)===c(y),hex=x=>/^[a-f0-9]{64}$/.test(x||'');
+ const fail=()=>{throw Error('C15_SOURCE_CONTINUITY');};
+ const old=restore.head,h=live.head;
+ if(!old||!restore.seed||!h||old.epoch!==cfg.epoch||h.epoch!==cfg.epoch||
+    !hex(restore.snapshotDigest)||!hex(restore.journalSha)||live.pending||
+    !Number.isSafeInteger(old.revision)||!Number.isSafeInteger(h.revision)||
+    old.revision>h.revision||!old.input||!old.snapshot||!h.input||!h.snapshot||
+    old.revision!==old.input.seq+old.snapshot.seq-1||h.revision!==h.input.seq+h.snapshot.seq-1)
+  fail();
+ for(const kind of ['input','snapshot'])
+  if(old[kind].seq>h[kind].seq||old[kind].seq===h[kind].seq&&!same(old[kind],h[kind]))fail();
+ const proof=authority.inspectRollback(restore.seed,h);
+ if(proof.pending!==false||!same(proof.current.head,h)||!same(proof.current.source,live.source))fail();
+ return port.lock(()=>{
+  if(port.getPending()!==null||!same(port.getHead(),h))fail();
+  const read=(head,kind)=>{
+   const r=head[kind];
+   if(!Number.isSafeInteger(r.seq)||r.seq<1||!hex(r.sha)||
+      r.name!=='portfolio-confirmed-'+cfg.epoch+'-'+kind+'-'+r.seq+'-'+r.sha+'.json')fail();
+   const f=port.readObject(r);
+   if(!f||f.name!==r.name||typeof f.text!=='string'||port.hash(f.text)!==r.sha)fail();
+   const o=JSON.parse(f.text);
+   if(o.epoch!==cfg.epoch||o.kind!==kind||o.seq!==r.seq)fail();
+   return o.value;
+  };
+  const prior=read(old,'input'),next=same(old.input,h.input)?prior:read(h,'input');
+  const oldSource=_confirmedInputManifest_(prior,port.hash).source,newSource=_confirmedInputManifest_(next,port.hash).source;
+  if(prior.generation!==old.input.seq||next.generation!==h.input.seq||
+     !same(oldSource,restore.source)||!same(newSource,live.source))fail();
+  const prefix=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length<=b.length&&same(a,b.slice(0,a.length));
+  if(!prefix(prior.mutationJournal||[],next.mutationJournal||[])||
+     !prefix(prior.inputs.referenceData.data.registrationJournal734||[],next.inputs.referenceData.data.registrationJournal734||[]))fail();
+  const before=read(old,'snapshot'),after=same(old.snapshot,h.snapshot)?before:read(h,'snapshot');
+  if(before.generation!==old.snapshot.seq||after.generation!==h.snapshot.seq||
+     before.digest!==restore.snapshotDigest||port.hash(c(before.journal))!==restore.journalSha||
+     after.digest!==proof.current.snapshotDigest||port.hash(c(after.journal))!==proof.current.journalSha||
+     !prefix(before.journal,after.journal)||
+     port.hash(JSON.stringify(_verifyIndependentSnapshotRows_(before.rows)))!==before.digest||
+     port.hash(JSON.stringify(_verifyIndependentSnapshotRows_(after.rows)))!==after.digest||
+     port.getPending()!==null||!same(port.getHead(),h))fail();
+  return {backupBaselineVerified:true,sourceContinuityVerified:true,
+   baselineGeneration:oldSource.sourceGeneration,currentGeneration:newSource.sourceGeneration};
+ });
+}
+
 function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
  const started=env.now(),root='confirmed_install_'+cfg.epoch+'_',key=root+'c15_due_v1';
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hash=v=>env.hash(c(v));
@@ -177,14 +226,20 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
   const s=io.batch(key),v=authority.inspect(),a=checked.approval;
   const workRef=ptr('c15_work_ref'),w=_readJointCashRecord734_(env,cfg,workRef,'c15-work-734');
   if(!same(a.workRef,workRef)||!same(v.head,s.head)||v.pending||hash(v.source)!==s.sourceSha||
-     !same(w.source,v.source)||w.policySha!==a.policySha||w.targetSha!==plan.targetSha||
+     w.policySha!==a.policySha||w.targetSha!==plan.targetSha||
      w.ownerReviewed!==true||w.expiresAt> a.expiresAt||!Number.isSafeInteger(w.expiresAt)||!Number.isSafeInteger(w.auditAt)||w.expiresAt<=env.now()||
      !Array.isArray(w.tasks)||w.tasks.length!==a.windows.length||w.tasks.length>490||
      !same(w.tasks.map(t=>t.windowSha).sort(),a.windows.map(hash).sort()))throw Error('C15_WORK_DRIFT');
   const restore=_readJointCashRecord734_(env,cfg,a.restoreRef,'c15-restore-734');
-  if(!same(restore.source,v.source)||restore.backupReadback!==true||restore.restoreReadOnly!==true||
+  if(!same(restore.source,w.source)||restore.backupReadback!==true||restore.restoreReadOnly!==true||
      restore.rawVerified!==true||restore.ownerReviewed!==true||restore.targetSha!==plan.targetSha)
    throw Error('C15_RESTORE');
+  if(a.sourceContinuityApproved===true&&(!restore.head||!restore.seed||
+     !['snapshotDigest','journalSha'].every(k=>/^[a-f0-9]{64}$/.test(restore[k]||''))))throw Error('C15_RESTORE_BASELINE');
+  const exactRestore=same(restore.source,v.source)&&(!restore.head||same(restore.head,v.head));
+  const continuity=exactRestore?null:(a.sourceContinuityApproved===true?
+   _confirmedC15VerifyContinuity734_(input,authority,cfg,restore,v):null);
+  if(!exactRestore&&!continuity)throw Error('C15_SOURCE_CONTINUITY');
   let resolved=old?.state!=='DIRTY';
   // Occurrence acknowledgements suppress only a returned clock slot, not
   // its financial obligation. Later approved recovery slots remain due.
@@ -194,13 +249,19 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
       win.route===t.route&&win.planSha===t.planSha&&win.date===t.date&&win.lane===t.lane))
     throw Error('C15_TASK_WINDOW');
    if(t.state==='READBACK_VERIFIED')throw Error('C15_CACHED_COMPLETION');
-   const id=hash([t.date,t.lane,t.planSha,t.jobSha,s.sourceSha]);
+   const id=hash([t.date,t.lane,t.planSha,t.jobSha,old?.view?.sourceSha??s.sourceSha]);
    // Financial proof never suppresses seal, watchdog, transaction, token,
    // dividend or historical maintenance responsibilities.
    if(clock.positions.includes(i)){
     if(old?.job===id&&clock.lastClaim===hash(old))resolved=true;
     return null;
    }
+   // A returned budget deferral is not a completed slot. The same admitted
+   // occurrence remains due; only release this exact dirty claim after an
+   // independent head/source check. An unknown result never uses this path.
+   if(old?.job===id&&clock.deferred?.position===i&&clock.deferred.claimSha===hash(old)&&
+     (clock.deferred.headSha===hash(v.head)&&clock.deferred.sourceSha===s.sourceSha||
+      continuity?.sourceContinuityVerified===true&&clock.deferred.sourceGeneration<v.source.sourceGeneration))resolved=true;
    if(t.route==='REGULAR')return t;
    if(t.earliest>env.now())return t;
    const receipt=_confirmedC15VerifiedTask734_(env,cfg,authority,t,v.source);
@@ -217,7 +278,7 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
   if(!same(ptr('c15_work_ref'),workRef)||ptr('control_ref')?.sha!==checked.controlSha||
      !same(authority.inspect(),v)||adapter.pointers(io.batch(key))!==adapter.pointers(s))
    throw Error('C15_WORK_DRIFT');
-  return {complete:true,uncertain:false,restoreVerified:true,revision:w.revision,policySha:w.policySha,
+  return {complete:true,uncertain:false,restoreVerified:exactRestore,...continuity,revision:w.revision,policySha:w.policySha,
    sourceSha:s.sourceSha,tasks,shardsSha:hash([workRef,tasks]),pointerSha:adapter.pointers(s),
    auditAt:Math.min(w.expiresAt,w.auditAt),missed:w.missed,
    noActiveClaim:resolved,journalResolved:resolved,authorizedRebuild:w.rebuildApproved===true&&s.raw===null,
@@ -230,12 +291,19 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
   if(sha!==hash(v)||!Array.isArray(v.positions)||v.positions.length>size||
     new Set(v.positions).size!==v.positions.length||v.positions.some(i=>!Number.isSafeInteger(i)||i<0||i>=size))
    throw Error('C15_CLOCK_ACK');
+  if(v.deferred&&(!Number.isSafeInteger(v.deferred.position)||v.deferred.position<0||
+     v.deferred.position>=size||v.positions.includes(v.deferred.position)||
+     !Number.isSafeInteger(v.deferred.sourceGeneration)||v.deferred.sourceGeneration<1||
+     !['claimSha','headSha','sourceSha'].every(k=>/^[a-f0-9]{64}$/.test(v.deferred[k]||''))))
+   throw Error('C15_CLOCK_ACK');
   return v;
  }
- function acknowledge(run,t,claim){
+ function acknowledge(run,t,claim,deferred=false){
   const ref=ptr('c15_work_ref'),w=_readJointCashRecord734_(env,cfg,ref,'c15-work-734');
   const pos=w.tasks.findIndex(x=>same(x,t));
   if(pos<0||!same(ref,checked.approval.workRef))throw Error('C15_CLOCK_WORK');
+  const verified=deferred?authority.inspect():null;
+  if(verified?.pending)return;
   input.lock(()=>{
    const s=io.batch(key);
    if(s.pending||!same(JSON.parse(s.raw).body,claim)||!same(ref,ptr('c15_work_ref'))||
@@ -243,7 +311,13 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
     throw Error('C15_CLOCK_DRIFT');
    const ack=readClock(ref,w.tasks.length);
    if(ack.positions.includes(pos))throw Error('C15_CLOCK_DUPLICATE');
-   ack.positions.push(pos);ack.lastClaim=hash(claim);
+   if(deferred){
+    if(input.getPending()!==null||!same(input.getHead(),verified.head))throw Error('C15_DEFERRED_DRIFT');
+    ack.deferred={position:pos,claimSha:hash(claim),headSha:hash(verified.head),sourceSha:hash(verified.source),sourceGeneration:verified.source.sourceGeneration};
+   }else{
+    ack.positions.push(pos);ack.lastClaim=hash(claim);
+    if(ack.deferred?.position===pos)delete ack.deferred;
+   }
    const body=c({...ack,sha:hash(ack)});
    if(io.bytes(body)>8192)throw Error('C15_CLOCK_CAPACITY');
    try{env.set(root+'c15_clock_ack',body);}catch(_){}
@@ -280,7 +354,10 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
      same(JSON.parse(s.raw||'null')?.body??null,claim);
    };
    const result=_dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,{mayStart:io.mayStart,backupHoldReason:hold});
-   if(result&&typeof result.outcome==='string'&&!/UNCERTAIN|PENDING|ERROR|FAILED|UNVERIFIED/.test(result.outcome)&&
+   if(result?.outcome==='SCHEDULED_BUDGET_DEFERRED'&&result.automaticResumeRequired===true)
+    acknowledge(run,t,claim,true);
+   else if(result&&typeof result.outcome==='string'&&result.automaticResumeRequired!==true&&
+      !/UNCERTAIN|PENDING|ERROR|FAILED|UNVERIFIED|DEFERRED|HELD|BUSY/.test(result.outcome)&&
       (route.mode==='REGULAR'||['SOURCE_COLLECTION_CHECKED','KMB_JOINT_RAW_RETAINED','NON_COLLECTION_DAY'].includes(result.outcome)))
     acknowledge(run,t,claim);
    return result;

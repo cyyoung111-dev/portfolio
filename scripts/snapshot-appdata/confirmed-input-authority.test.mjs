@@ -477,3 +477,22 @@ test('C15 lost creation never clears an uncommitted intent',()=>{
  assert.equal(f.ctx._confirmedC15Pending734_(f.ctx._confirmedInputGasPort_(cfg),cfg,f.head(),true,()=>true),'PENDING_UNCERTAIN');
  assert.equal(f.authority.inspect().pending,true);
 });
+
+test('C15 approved restore baseline survives successive verified source generations but never claims new backup',()=>{
+ const f=fixture();f.initialize();
+ vm.runInContext(load('confirmed-c-process734-c15-owner'),f.ctx);
+ const seed=f.head(), restore={seed,head:seed,source:f.manifest(f.bundle),
+  snapshotDigest:f.snapshot.digest,journalSha:sha(f.ctx._confirmedInputCanonical_([]))};
+ const input=f.ctx._confirmedInputGasPort_(cfg),verify=()=>clone(f.ctx._confirmedC15VerifyContinuity734_(input,f.authority,cfg,restore,f.authority.inspect()));
+ let next=f.revise(f.bundle,'nav');f.authority.publishInputs(next,restore.source);
+ assert.deepEqual(verify(),{backupBaselineVerified:true,sourceContinuityVerified:true,baselineGeneration:1,currentGeneration:2});
+ const captured=f.capture();f.writer.dispatch(f.save(captured.head,'next-nav',12));
+ const edge=f.revise(next,'fx');f.authority.publishInputs(edge,f.manifest(next));
+ assert.deepEqual(verify(),{backupBaselineVerified:true,sourceContinuityVerified:true,baselineGeneration:1,currentGeneration:3});
+ const bad={...restore,journalSha:sha('invalid')};
+ assert.throws(()=>f.ctx._confirmedC15VerifyContinuity734_(input,f.authority,cfg,bad,f.authority.inspect()),/C15_SOURCE_CONTINUITY/);
+ const current=f.head(),before=clone(current);
+ f.files.get(seed.input.id).text+=' ';
+ assert.throws(verify,/OBJECT_READBACK|C15_SOURCE_CONTINUITY/);
+ assert.deepEqual(f.head(),before);
+});
