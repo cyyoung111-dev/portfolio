@@ -369,7 +369,9 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   return true;
  }
  function resolveTarget(route,requested,source){
-  const c=control(),catalog=record(c.readinessRef,'readiness');
+  return resolveCatalog(record(control().readinessRef,'readiness'),route,requested,source);
+ }
+ function resolveCatalog(catalog,route,requested,source){
   if(!_approvedPublicationRecord734_(catalog)||!Number.isSafeInteger(catalog.expiresAt)||catalog.expiresAt<=now()||
      !Array.isArray(catalog.entries))fail('READINESS');
   const name=route==='DEVICE'?'DEVICE':route?.handler;
@@ -597,6 +599,21 @@ function _makeConfirmedInstalledOwnerPorts_(env){
    mode:c.mode,epoch:cfg.epoch,release:cfg.release,writesOpen:c.writesOpen,
    legacyWriteDisabled:true,exclusionScope:c.verifiedExclusionScope,
    activeLegacyWriters:c.verifiedLegacyWriterCount,activeDestinationLegacyWriters:c.verifiedDestinationLegacyWriterCount};},
+  // Same immutable catalog and resolver as resolveTarget, bound to this
+  // lease and control pointer. No extra control/catalog media reads on hit.
+  midnightCandidate(binding){
+   if(binding.handler!=='runPortfolioHistoricalBackfill0010'||binding.triggerKind!=='CLOCK')return null;
+   const pin=controlSnapshot(),catalog=record(pin.control.readinessRef,'readiness');
+   if(!Array.isArray(catalog.entries))fail('READINESS');
+   const rows=catalog.entries.filter(r=>r.route===binding.handler);
+   if(rows.length!==1)return null;
+   const candidate=rows[0];
+   return {candidate,confirm(source){
+    requireLease();
+    if(now()>=pin.validUntil||!same(pin.ref,json(prefix+'control_ref')))fail('MIDNIGHT_CONTROL_DRIFT');
+    return resolveCatalog(catalog,binding,null,source);
+   }};
+  },
   resolveTarget,readPublishedImpact,readRecoveredImpactAudit,readLinkedPublication,verifyNavMutation,readDividendHistory,readOwnerCredential,listOwnerTriggers:env.listOwnerTriggers,now,hash,runNonce:env.nonce,handleObservation,nextObservation,completeObservation};
  // An independently verified, immutable baseline is not a production seed.
  // No legacy fence, production control, runtime, write or activation call.

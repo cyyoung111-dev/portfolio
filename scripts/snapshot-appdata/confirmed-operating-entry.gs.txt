@@ -288,8 +288,12 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    const auth={epoch:cfg.epoch,credential:io.readOwnerCredential()};
    const paired=role==='CALCULATE_IMPACT_DATE'&&typeof runtime.readScheduledImpactView==='function'?
     runtime.readScheduledImpactView({...auth,verifyNext:true}):null;
-   const midnight=handler==='runPortfolioHistoricalBackfill0010'&&binding.triggerKind==='CLOCK'&&
-    typeof runtime.readMidnightView==='function'?runtime.readMidnightView(auth):null;
+   const historyClock=handler==='runPortfolioHistoricalBackfill0010'&&binding.triggerKind==='CLOCK';
+   const scoped=historyClock&&typeof io.midnightCandidate==='function'&&typeof runtime.lookupMidnight==='function'?
+    io.midnightCandidate(binding):null;
+   const candidate=scoped?.candidate;
+   const probe=candidate?runtime.lookupMidnight(auth,candidate):null;
+   const midnight=probe||(historyClock&&typeof runtime.readMidnightView==='function'?runtime.readMidnightView(auth):null);
    const view=paired?paired.view:midnight?midnight.view:runtime.readForDevice(auth);
    // Resolver supplies the previously verified market/impact date rather
    // than trigger wall time (particularly the midnight backfill).
@@ -335,7 +339,9 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     }
    }
    let proof;
-   try{proof=mutationReadiness||ready(publishedImpact?'DEVICE':binding,requested,view);}
+   try{
+    proof=probe?.job?scoped.confirm(view.currentInput):mutationReadiness||ready(publishedImpact?'DEVICE':binding,requested,view);
+   }
    catch(err){
     // Only an authenticated clock with an exact missing-target result can
     // wait. Specific targets, invalid proof and uncertain writes fail closed.
@@ -373,6 +379,16 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    }
    mark('EVALUATION_INPUT','RETURNED');
    checkedControl(true);
+   if(probe?.job){
+    if(!same(proof,candidate)||!same(proof.source,view.currentInput)||proof.confirmed!==true||
+       !day(proof.date)||!hex(proof.readinessSha))fail('MIDNIGHT_REVIEW_DRIFT');
+    probe.verify();
+    // Preserve the scheduled recovery proof contract. No coordinator or
+    // save was invoked. This says nothing about other dates or queues.
+    mark('EVALUATION_READBACK','RETURNED');
+    return {role,calculationExecuted:false,midnightReceiptOnly:true,outcome:'MIDNIGHT_CURRENT_RECEIPT',
+     job:probe.job};
+   }
    if(!mayStart(75000))return defer('EVALUATION_SAVE',publication);
    mark('EVALUATION_SAVE','STARTED');
    const result=runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,

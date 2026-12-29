@@ -1374,3 +1374,28 @@ test('private backup clock window is owner-fenced, compare-owned, expiring, and 
  assert.throws(()=>io.withVerifiedReadFence(()=>io.beginScheduledBackupWindow(binding(r2),now)),/BACKUP_CLOCK_WINDOW/);
  assert.equal(f.props.get(key),'damaged');
 });
+
+test('734 absorption scoped readiness uses one catalog, rejects lease, ambiguous, changed or expired control',()=>{
+ const binding={handler:'runPortfolioHistoricalBackfill0010',triggerKind:'CLOCK'};
+ for(const mode of ['hit','duplicate','drift','expiry','wrongSource']){
+  const f=fixture(),io=f.p.operatingIo,source={manifestSha:hash('exact'),sourceGeneration:5};
+  const row={source,date:'2026-12-30',route:binding.handler,readinessSha:hash('review'),confirmed:true};
+  f.control.readinessRef=f.put('readiness',{ownerReviewed:true,expiresAt:2000,entries:mode==='duplicate'?[row,row]:[row]});
+  f.setControl();
+  let reads=0,scoped;
+  const read=f.env.readAppData;
+  f.env.readAppData=ref=>{reads++;return read(ref);};
+  io.withExecutionLease(()=>{
+   scoped=io.midnightCandidate(binding);
+   if(mode==='duplicate'){assert.equal(scoped,null);return;}
+   if(mode==='drift')f.setControl();
+   if(mode==='expiry')f.expire();
+   if(mode==='hit'){
+    assert.equal(scoped.confirm(source).date,row.date);assert.equal(reads,4);
+    assert.equal(io.resolveTarget(binding,null,source).date,row.date);assert.equal(reads,8);
+   }else if(mode==='wrongSource')assert.throws(()=>scoped.confirm({...source,sourceGeneration:6}),/NO_TARGET/);
+   else assert.throws(()=>scoped.confirm(source),/MIDNIGHT_CONTROL_DRIFT/);
+  });
+  if(scoped)assert.throws(()=>scoped.confirm(source),/LEASE/);
+ }
+});

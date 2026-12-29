@@ -449,6 +449,37 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   inspect:()=>authority.inspect(),
   inspectRollback:(seed,expectedCurrent)=>authority.inspectRollback(seed,expectedCurrent),
   readForDevice:read,
+  // One authenticated lookup reads both immutable objects. No write or
+  // credential bypass, no cached object and no journal inferred from a hint.
+  lookupMidnight(req,candidate){
+   const kind='DAILY_CLOSE',date=candidate.date,source=candidate.source;
+   if(!day(date)||!source||candidate.confirmed!==true)return null;
+   const eventId=_confirmedInputWorkKey_(cfg.epoch,kind,date,source,port.hash);
+   let snapshotSource,pinned;
+   const io=authority.io;
+   const reader=_makeConfirmedInputSnapshotWriter_({...io,
+    lock:fn=>io.lock(()=>{
+     const before=port.getHead();pinned=_confirmedInputCanonical_(before);
+     if(port.getPending()!==null)fail('MIDNIGHT_PENDING');
+     const result=fn();
+     if(port.getPending()!==null||!same(before,port.getHead()))fail('MIDNIGHT_RECEIPT_DRIFT');
+     return result;
+    }),
+    readState(){const state=io.readState();snapshotSource=state.source;return state;},
+    publish(){fail('MIDNIGHT_READ_ONLY');}
+   },cfg);
+   const {head,receipt}=reader.lookupConfirmedJob({...auth(req),kind,date,eventId,source});
+   if(!same(head.source,source))return null;
+   const checkpoint=_confirmedJobCheckpoint_(head);
+   const current=receipt&&same(snapshotSource,source)&&same(receipt.source,source)&&
+    receipt.generation===head.generation&&receipt.afterDigest===head.digest&&
+    (receipt.outcome==='UNCHANGED')===(receipt.beforeDigest===receipt.afterDigest);
+   return {view:{checkpoint,currentInput:head.source},
+    verify:()=>io.lock(()=>{
+     if(port.getPending()!==null||_confirmedInputCanonical_(port.getHead())!==pinned)fail('MIDNIGHT_RECEIPT_DRIFT');
+    }),job:current?
+    {eventId,receipt,checkpoint,reused:true,receiptIsCurrent:true,refreshRequired:true}:null};
+  },
   // A hint only. Never trust the initial journal across readiness resolution.
   readMidnightView(req){
    const cap=writer.captureState({action:'read',...auth(req)}),view=readView(cap.head);

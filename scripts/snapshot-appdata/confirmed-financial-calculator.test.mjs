@@ -84,15 +84,17 @@ test('schema, provenance, reference and conflicting FX fail before calculation',
 });
 
 const hash=s=>createHash('sha256').update(s).digest('hex');
-function runtimeFixture(){
+function runtimeFixture(extraClose=false){
  const context=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS');},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS');}});
  vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority',
   'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime','trigger-binding','confirmed-operating-entry','confirmed-source-publication','confirmed-portable-backup','confirmed-device-mutation'].map(load).join('\n'),context);
  let head=null,pending=null,locked=false,count=0;const objects=new Map();
  let readHook=null;
- const port={hash,bytes:s=>Buffer.byteLength(s),
+ let hashes=0,heads=0,pendingReads=0;
+ const stats={get:()=>({hashes,heads,pendingReads}),reset:()=>{hashes=heads=pendingReads=0;}};
+ const port={hash:s=>{hashes++;return hash(s);},bytes:s=>Buffer.byteLength(s),
   lock(fn){assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
-  getHead:()=>clone(head),getPending:()=>clone(pending),
+  getHead:()=>{heads++;return clone(head);},getPending:()=>{pendingReads++;return clone(pending);},
   setHead(v){assert.equal(locked,true);head=clone(v);},
   setPending(v){assert.equal(locked,true);pending=clone(v);},
   createObject(name,text){assert.equal(locked,true);const id='confirmed_runtime_object_'+(++count);objects.set(id,{name,text});return {id,name};},
@@ -102,6 +104,7 @@ function runtimeFixture(){
   credentialSha:hash('new-synthetic-credential-'.repeat(3)),legacyCredentialSha:hash('old-synthetic-credential-'.repeat(3))};
  const auth={epoch:cfg.epoch,credential:'new-synthetic-credential-'.repeat(3)};
  const f=fixture(),inputs={};
+ if(extraClose)f.inputs.closingPrices.push([prev,'005930','Domestic',110,'','KRX']);
  for(const [name,data] of Object.entries(f.inputs)){
   inputs[name]={...f.manifest.components[name],revision:'r1',origin:'synthetic-confirmed',
    marketDates:{KRX:name==='closingPrices'?later:null,US:name==='closingPrices'?later:null,FX:name==='fx'?later:null},
@@ -117,7 +120,7 @@ function runtimeFixture(){
   next.inputs.fx.data[0][2]=1500;next.inputs.fx.contentSha=hash(context._confirmedInputCanonical_(next.inputs.fx.data));
   return runtime.publishInputs(next,source);
  };
- return {runtime,auth,context,port,cfg,bundle,source,seed:clone(head),count:()=>count,reviseFx,setReadHook:fn=>{readHook=fn;}};
+ return {runtime,auth,context,port,cfg,bundle,source,stats,seed:clone(head),count:()=>count,reviseFx,setReadHook:fn=>{readHook=fn;}};
 }
 test('composed runtime runs actual financial calculator once across seven calculation handlers and two device requests',()=>{
  const f=runtimeFixture(),r=f.runtime,auth=f.auth,initial=clone(r.readForDevice(auth));
@@ -177,8 +180,8 @@ test('FX source/method and full ledger metadata are mandatory for revised input 
  f.inputs.fx[0][4]='MAR';f.inputs.ledger[0][13]='';assert.throws(()=>run(f),/ROW_INVALID/);
 });
 
-function entryFixture(){
- const f=runtimeFixture(),r=f.runtime,auth=f.auth;
+function entryFixture(extraClose=false){
+ const f=runtimeFixture(extraClose),r=f.runtime,auth=f.auth;
  const handlers=['runPendingTradeSnapshotRebuild','runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845',
   'runPortfolioCloseBackfill2210','runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010',
   'runDeferredFundAfterPortfolioCloseFailure','runPortfolioCloseWatchdog2030','handleSnapshotIntegritySheetEdit','handleSnapshotIntegritySheetChange'];
@@ -853,4 +856,91 @@ test('734 midnight reduced plans and lost creation response cannot authorize ano
  assert.throws(install,/NOT_EMPTY_OR_APPROVED/);
  assert.equal(calls,3);
  assert.deepEqual(cfg.triggers,{});
+});
+
+function midnightProbe734(f){
+ const candidate={date,source:f.source,confirmed:true,readinessSha:hash('synthetic-verified-readiness')};
+ f.io.midnightCandidate=binding=>({candidate:clone(candidate),confirm:source=>f.io.resolveTarget(binding,null,source)});
+ return candidate;
+}
+function isolated734(file,name){
+ const src=load(file),start=src.indexOf('function '+name+'(');
+ assert.ok(start>=0);
+ return src.slice(start,src.indexOf('\n}',start)+2);
+}
+test('734 absorption authenticated exact readback avoids second object pair and preserves recovery proof',()=>{
+ const f=entryFixture(),prior=f.trigger(late734),n=f.count();
+ const measure=()=>{
+  let objects=0;
+  f.setReadHook(()=>objects++);
+  f.stats.reset();
+  const result=f.trigger(midnight734);
+  return {result,cost:{objects,...f.stats.get()}};
+ };
+ const baseline=measure();
+ midnightProbe734(f);
+ const fast=measure();
+ console.log('734 midnight one invocation',baseline.cost,fast.cost);
+ assert.equal(baseline.cost.objects,4);assert.equal(fast.cost.objects,2);
+ assert.ok(fast.cost.hashes<baseline.cost.hashes);
+ assert.equal(fast.result.calculationExecuted,false);
+ assert.deepEqual(fast.result.job,baseline.result.job);
+ assert.equal(f.count(),n);
+ const proof=vm.runInNewContext('('+isolated734('confirmed-installation-entry','_confirmedScheduledRecoveryProof734_')+')');
+ assert.equal(proof(midnight734,fast.result).batchSha,prior.job.receipt.batchSha);
+ assert.equal(proof(late734,fast.result),null);
+ assert.equal(proof(midnight734,{...fast.result,job:{...fast.result.job,reused:false}}),null);
+});
+test('734 absorption rejects pending, drift, expiry and forged auth, retries a missing late close once',()=>{
+ for(const mode of ['pending','drift','expired','changed','auth','miss','stale']){
+  const f=entryFixture(),candidate=midnightProbe734(f);
+  if(mode!=='miss')f.trigger(late734);
+  const n=f.count(),resolve=f.io.resolveTarget;
+  if(mode==='miss'){
+   assert.equal(f.trigger(midnight734).job.reused,false);
+   assert.equal(f.trigger(midnight734).calculationExecuted,false);
+   assert.equal(f.count(),n+1);continue;
+  }
+  if(mode==='stale'){
+   f.reviseFx();assert.equal(f.trigger(midnight734).job.reused,false);continue;
+  }
+  if(mode==='pending')f.port.getPending=()=>({revision:99});
+  if(mode==='auth')f.io.readOwnerCredential=()=> 'bad';
+  if(mode==='changed')candidate.readinessSha=hash('other');
+  if(mode==='drift')f.io.resolveTarget=(...args)=>{f.reviseFx();return resolve(...args);};
+  if(mode==='expired')f.io.resolveTarget=()=>{throw Error('CONFIRMED_PORT_READINESS');};
+  assert.throws(()=>f.trigger(midnight734),/PENDING|DRIFT|READINESS|AUTH_DENIED/);
+  assert.equal(f.count(),n+Number(mode==='drift'));
+ }
+});
+test('734 absorption six-route refresh can contain a distinct midnight date, hourly queue can preempt it',()=>{
+ const f=entryFixture(true),hour='runPendingTradeSnapshotRebuild';
+ const handlers=[hour,late734,midnight734,'runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'];
+ const cfg={triggers:Object.fromEntries(handlers.map(h=>[h,{}]))};
+ const entries=[...handlers,'DEVICE'].map(route=>({route,date:route===midnight734?date:prev,source:f.source,
+  confirmed:true,readinessSha:hash(route)}));
+ vm.runInContext(isolated734('confirmed-installed-owner-ports','_ownerCheckCurrentReadiness734_'),f.context);
+ assert.equal(f.context._ownerCheckCurrentReadiness734_({entries},f.source,cfg,100).usableCount,7);
+ const seen=[];
+ f.io.resolveTarget=route=>{seen.push(route.handler);return entries.find(e=>e.route===route.handler);};
+ f.trigger(late734);seen.length=0;
+ f.io.nextObservation=()=>({runId:'waiting',source:f.source,dates:[prev]});
+ f.io.completeObservation=()=>({completed:true});
+ assert.equal(f.trigger(hour).observation.completed,true);
+ assert.deepEqual(seen,[]);
+ assert.equal(f.trigger(midnight734).job.receipt.dates[0],date);
+});
+test('734 absorption backup collision and lost result recover without double publication on next eligible history clock',()=>{
+ const f=entryFixture(),n=f.count();
+ midnightProbe734(f);
+ f.io.scheduledBackupHoldReason=()=> 'BACKUP_IN_PROGRESS';
+ assert.equal(f.trigger(late734).calculationExecuted,false);
+ assert.equal(f.count(),n);
+ f.io.scheduledBackupHoldReason=()=>null;
+ f.trigger(midnight734);
+ const replay=f.trigger(midnight734);
+ assert.equal(replay.outcome,'MIDNIGHT_CURRENT_RECEIPT');
+ assert.equal(f.count(),n+1);
+ const current=f.runtime.readForDevice(f.auth);
+ assert.equal(current.checkpoint[1],replay.job.receipt.generation);
 });
