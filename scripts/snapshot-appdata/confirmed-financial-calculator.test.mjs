@@ -752,3 +752,105 @@ test('combined dashboard reuses verified latest-date batch result, with independ
  assert.deepEqual(calls,['batch']);assert.equal(x.attribution,null);
  assert.equal(x.firstHistory.history[0].status,'STORED_ROWS_NOT_REPRODUCED');
 });
+
+const midnight734='runPortfolioHistoricalBackfill0010',late734='runPortfolioHistoricalBackfill2240';
+test('734 midnight verifies current receipt under a fresh lock without repeating detached manifest work',()=>{
+ const f=entryFixture(),first=f.trigger(late734),before=f.count();
+ let reads=0,manifests=0;
+ const manifest=f.context._confirmedInputManifest_;
+ f.context._confirmedInputManifest_=(...args)=>{manifests++;return manifest(...args);};
+ f.setReadHook(()=>reads++);
+ const baseline=f.trigger(late734),full={reads,manifests};
+ reads=manifests=0;
+ const replay=f.trigger(midnight734);
+ assert.equal(replay.midnightReceiptOnly,true);
+ assert.deepEqual(replay.job,baseline.job);
+ assert.deepEqual(replay.job.receipt,first.job.receipt);
+ assert.equal(f.count(),before);
+ assert.equal(reads,full.reads);
+ assert.equal(manifests,full.manifests-1);
+ console.log('734 synthetic replay',full,{reads,manifests});
+});
+test('734 midnight recovers missed late job, exact source revision and uncertain return',()=>{
+ const f=entryFixture(),first=f.trigger(midnight734);
+ assert.equal(first.job.reused,false);
+ const n=f.count();
+ assert.equal(f.trigger(midnight734).midnightReceiptOnly,true);
+ assert.equal(f.count(),n);
+ f.reviseFx();
+ const revised=f.trigger(midnight734);
+ assert.equal(revised.job.reused,false);
+ assert.notEqual(revised.job.eventId,first.job.eventId);
+ assert.equal(f.trigger(midnight734).midnightReceiptOnly,true);
+});
+test('734 midnight rejects source drift during resolution and never treats stale hints as authority',()=>{
+ const f=entryFixture(),original=f.trigger(late734),n=f.count();
+ const resolve=f.io.resolveTarget;
+ f.io.resolveTarget=(...args)=>{f.reviseFx();return resolve(...args);};
+ assert.throws(()=>f.trigger(midnight734),/MIDNIGHT_RECEIPT_DRIFT/);
+ assert.equal(f.count(),n+1);
+ const g=entryFixture();g.trigger(late734);
+ const {view,hint}=g.runtime.readMidnightView(g.auth);
+ assert.throws(()=>g.runtime.runForHandler(midnight734,{...g.auth,date,targetVerified:true,
+  expectedSource:view.currentInput,checkpoint:view.checkpoint,midnightHint:{...hint,batchSha:hash('fake')}}),/MIDNIGHT_RECEIPT_DRIFT/);
+ assert.equal(original.job.receipt.dates[0],date);
+});
+test('734 midnight inventory gaps, duplicate clocks, changed rollback UID or writer overlap block replay',()=>{
+ for(const mode of ['missing','duplicate','recreated','overlap']){
+  const f=entryFixture();f.trigger(late734);
+  const n=f.count(),items=f.io.listOwnerTriggers(),t=items.find(x=>x.handler===midnight734);
+  if(mode==='missing')items.splice(items.indexOf(t),1);
+  if(mode==='duplicate')items.push({...t,uid:'duplicate'});
+  if(mode==='recreated')t.uid='restored-different';
+  if(mode==='overlap')f.control.activeLegacyWriters=1;
+  f.io.listOwnerTriggers=()=>items;
+  assert.throws(()=>f.trigger(midnight734),mode);
+  assert.equal(f.count(),n);
+ }
+});
+test('734 midnight watchdog queues a distinct observation after complete history',()=>{
+ const f=entryFixture();f.trigger(late734);f.trigger(midnight734);
+ assert.equal(f.observations(),0);
+ assert.equal(f.trigger('runPortfolioCloseWatchdog2030').calculationExecuted,false);
+ assert.equal(f.observations(),1);
+});
+test('734 midnight new year retains reviewed date, control transition blocks even current receipt',()=>{
+ const f=entryFixture(),first=f.trigger(late734);
+ f.io.now=()=>Date.parse('2027-01-01T00:30:00+09:00');
+ assert.deepEqual(f.trigger(midnight734).job.receipt.dates,[date]);
+ const resolve=f.io.resolveTarget;
+ f.io.resolveTarget=(...args)=>{f.control.writesOpen=false;return resolve(...args);};
+ const n=f.count();
+ assert.throws(()=>f.trigger(midnight734));
+ assert.equal(f.count(),n);
+ assert.equal(first.job.receipt.dates[0],date);
+});
+test('734 midnight backup priority defers work and next registered invocation resumes',()=>{
+ const f=entryFixture(),n=f.count();
+ f.io.scheduledBackupHoldReason=()=> 'BACKUP_IN_PROGRESS';
+ assert.equal(f.trigger(midnight734).calculationExecuted,false);
+ assert.equal(f.count(),n);
+ f.io.scheduledBackupHoldReason=()=>null;
+ assert.equal(f.trigger(midnight734).job.reused,false);
+});
+test('734 midnight reduced plans and lost creation response cannot authorize another installation',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(load('confirmed-input-manifest')+'\n'+load('confirmed-regular-operations')+
+  '\nthis.plan=CONFIRMED_REGULAR_SCHEDULES_.concat({handler:"runConfirmedPortableBackup2230",hour:22,minute:30});',ctx);
+ const full=clone(ctx.plan),actual=[],cfg={triggers:{}};
+ let plan=full.filter(x=>x.handler!==midnight734),calls=0;
+ const install=()=>ctx._installConfirmedRegularSchedules_(cfg,{withVerifiedReadFence:fn=>fn(),
+  readScheduleApproval:()=>({plan,backupEnabled:true})},{inventory:()=>actual,create(row){
+   const t={handler:row.handler,eventType:'CLOCK',uid:'uid-'+(++calls),source:''};actual.push(t);
+   if(calls===3)throw Error('LOST_RESPONSE');
+   return t;
+  }});
+ assert.equal(full.length,8);
+ assert.throws(install,/NOT_EMPTY_OR_APPROVED/);
+ assert.equal(calls,0);
+ plan=full;
+ assert.throws(install,/LOST_RESPONSE/);
+ assert.throws(install,/NOT_EMPTY_OR_APPROVED/);
+ assert.equal(calls,3);
+ assert.deepEqual(cfg.triggers,{});
+});

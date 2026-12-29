@@ -449,6 +449,12 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   inspect:()=>authority.inspect(),
   inspectRollback:(seed,expectedCurrent)=>authority.inspectRollback(seed,expectedCurrent),
   readForDevice:read,
+  // A hint only. Never trust the initial journal across readiness resolution.
+  readMidnightView(req){
+   const cap=writer.captureState({action:'read',...auth(req)}),view=readView(cap.head);
+   const current=cap.snapshot.journal.filter(r=>r.generation===cap.head.generation);
+   return {view,hint:view.lastCommitInputMatchesCurrent&&current.length===1?current[0]:null};
+  },
   readDashboardForDevice,
   readForExistingAppDisplay734(req,dividends){
    const cap=writer.captureDashboard({action:'read',...auth(req)}),view=readView(cap.head);
@@ -497,6 +503,23 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
    // 00:10); the caller passes a previously resolved target trading date.
    if(!req||!day(req.date)||req.targetVerified!==true)fail('TARGET_DATE_REQUIRED');
    const p=preparedImpact;preparedImpact=null;
+   // Preserve the second authenticated lock, checked state and full committed
+   // input manifest verification. Avoid coordinator re-hashing a detached
+   // bundle only for an independently re-read, exact current receipt.
+   if(handler==='runPortfolioHistoricalBackfill0010'&&req.midnightHint&&req.expectedSource&&Array.isArray(req.checkpoint)){
+    const kind='DAILY_CLOSE',source=req.expectedSource,date=req.date;
+    const eventId=_confirmedInputWorkKey_(cfg.epoch,kind,date,source,port.hash);
+    if(req.midnightHint.eventId===eventId){
+     const found=writer.lookupConfirmedJob({...auth(req),kind,date,eventId,source});
+     const checkpoint=_confirmedJobCheckpoint_(found.head),receipt=found.receipt;
+     if(!receipt||!same(receipt,req.midnightHint)||!same(checkpoint,req.checkpoint)||
+        !same(found.head.source,source)||receipt.afterDigest!==found.head.digest||
+        receipt.generation!==found.head.generation||
+        (receipt.outcome==='UNCHANGED')!==(receipt.beforeDigest===receipt.afterDigest))fail('MIDNIGHT_RECEIPT_DRIFT');
+     return {role,calculationExecuted:true,midnightReceiptOnly:true,
+      job:{eventId,receipt,checkpoint,reused:true,receiptIsCurrent:true,refreshRequired:true}};
+    }
+   }
    // The exact pending date, authenticated input and snapshot checkpoint
    // must match. Do not cache across requests, device routes, or retries.
    if(role==='CALCULATE_IMPACT_DATE'&&p&&req.checkpoint!==undefined&&req.expectedSource!==undefined&&

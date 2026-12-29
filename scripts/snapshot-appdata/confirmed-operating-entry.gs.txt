@@ -234,7 +234,12 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    // Verify owner inventory, registered UID, actual handler and event source
    // using the existing tested trigger binder, not a caller-provided flag.
    const binding=_confirmExistingSnapshotTrigger_(cfg,event,handler,{
-    listOwnerTriggers:io.listOwnerTriggers,now:io.now,hash:io.hash,runNonce:io.runNonce});
+    listOwnerTriggers:()=>{
+     const list=io.listOwnerTriggers();
+     if(handler==='runPortfolioHistoricalBackfill0010'&&Array.isArray(list)&&
+        list.filter(t=>t.handler===handler).length>1)fail('DUPLICATE_HISTORY_CLOCK');
+     return list;
+    },now:io.now,hash:io.hash,runNonce:io.runNonce});
    const role=CONFIRMED_PORTFOLIO_HANDLER_ROLE_[handler];
    // After authenticating the existing clock, defer optional heavy work while
    // the daily independent backup owns its bounded window. This is only a
@@ -283,7 +288,9 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    const auth={epoch:cfg.epoch,credential:io.readOwnerCredential()};
    const paired=role==='CALCULATE_IMPACT_DATE'&&typeof runtime.readScheduledImpactView==='function'?
     runtime.readScheduledImpactView({...auth,verifyNext:true}):null;
-   const view=paired?paired.view:runtime.readForDevice(auth);
+   const midnight=handler==='runPortfolioHistoricalBackfill0010'&&binding.triggerKind==='CLOCK'&&
+    typeof runtime.readMidnightView==='function'?runtime.readMidnightView(auth):null;
+   const view=paired?paired.view:midnight?midnight.view:runtime.readForDevice(auth);
    // Resolver supplies the previously verified market/impact date rather
    // than trigger wall time (particularly the midnight backfill).
    let requested=null,mutationReadiness=null;
@@ -369,6 +376,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    if(!mayStart(75000))return defer('EVALUATION_SAVE',publication);
    mark('EVALUATION_SAVE','STARTED');
    const result=runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,
+     ...(midnight?.hint?{midnightHint:midnight.hint}:{}),
      checkpoint:view.checkpoint,expectedSource:proof.source});
    mark('EVALUATION_SAVE','RETURNED');
    // Once the writer returns, leave durable receipt reconciliation to the
