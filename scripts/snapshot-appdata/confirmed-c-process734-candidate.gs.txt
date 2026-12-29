@@ -1,0 +1,225 @@
+// C-form candidate: isolated orchestration and read-only shadow evaluation.
+// Deliberately no installed trigger, ScriptApp/Drive access, financial Writer,
+// policy rebind, or permission to publish. Production admission, source and
+// archive adapters need a separate verified integration and owner approval.
+function _makeConfirmedCProcess734Candidate_(cfg, io) {
+ const fail = code => { throw Error('C734_'+code); };
+ const hex = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+ const day = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) &&
+  Number.isFinite(Date.parse(d+'T00:00:00Z')) && new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
+ const int = Number.isSafeInteger;
+ const validVersion = x => int(x)&&x>0||typeof x==='string'&&/^[1-9][0-9]{0,30}$/.test(x);
+ const same = (a,b) => _confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const digest = v => io.hash(_confirmedInputCanonical_(v));
+ const time = () => {const t=io.now();if(!int(t)||t<0)fail('CLOCK');return t;};
+ const identity = v => v && ['epoch','projectId','cloudAppId','packageSha'].every(k=>cfg[k]===v[k]);
+ const source = v => v && int(v.sourceGeneration)&&v.sourceGeneration>0&&hex(v.manifestSha);
+ const safe = (outcome,extra={}) => ({outcome,...extra,financialWrite:false,publicationAuthorized:false});
+ const allowed = ['KRX','US','F00001','F00002','FX'];
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||!cfg.epoch||!cfg.projectId||!cfg.cloudAppId||!hex(cfg.packageSha)||!int(cfg.approvedUntil)||
+    !io||['now','hash','readPolicy','readPolicyPin','inspect','readBundle','readEvidence','calculate','readEvaluation','readCloseout'].some(k=>typeof io[k]!=='function'))
+  fail('CONFIG');
+
+ // The provider job is exact-date, source-only. This index never authorizes
+ // collection or asserts a positive receipt merely because a pointer exists.
+ function jobKey(job){
+  if(!job||!day(job.date)||!allowed.includes(job.lane)||typeof job.provider!=='string'||!job.provider||
+     !hex(job.planSha)||!int(job.notBefore)||!int(job.expiresAt)||job.expiresAt<=job.notBefore)
+   fail('JOB');
+  return digest([cfg.epoch,job.date,job.lane,job.provider,job.planSha]);
+ }
+ const statuses=['WAITING_SOURCE','RETRY','IN_FLIGHT','SOURCE_COLLECTED','EXACT_REPLAY_VERIFIED','ACCESS_HELD','CLOSED'];
+ function plan(jobs,max=2,currentSource=null){
+  if(!Array.isArray(jobs)||!int(max)||max<1||max>2)fail('QUEUE');
+  const at=time(),seen=new Set(),due=[],future=[],replay=[],uncertain=[];
+  for(const job of jobs){
+   const key=jobKey(job);
+   if(seen.has(key)||!statuses.includes(job.status)||!int(job.nextDue)||job.nextDue<job.notBefore||
+      !int(job.attempts)||job.attempts<0)fail('QUEUE_JOB');
+   seen.add(key);
+   if(job.status==='IN_FLIGHT'){if(!hex(job.claimId))fail('CLAIM');uncertain.push(key);continue;}
+   if(at<job.expiresAt&&['SOURCE_COLLECTED','EXACT_REPLAY_VERIFIED'].includes(job.status)){
+    if(!hex(job.rawSha)||!hex(job.receiptSha))fail('REPLAY_RECEIPT');
+    if(job.status==='SOURCE_COLLECTED'||currentSource&&(!source(job.replaySource)||!same(job.replaySource,currentSource)))replay.push({key,rawSha:job.rawSha,receiptSha:job.receiptSha});
+   }
+   if(!['WAITING_SOURCE','RETRY'].includes(job.status)||at>=job.expiresAt)continue;
+   if(at>=job.nextDue)due.push({...job,key});else future.push(job.nextDue);
+  }
+  due.sort((a,b)=>a.nextDue-b.nextDue||a.key.localeCompare(b.key));
+  return safe('COLLECTION_PLAN',{due:due.slice(0,max),remainingDue:Math.max(0,due.length-max),
+   nextDue:due.length>max?at:future.length?Math.min(...future):null,replay:replay.slice(0,max),uncertain});
+ }
+ function claim(job,runId){
+  const at=time(),key=jobKey(job);
+  if(!hex(runId)||!['WAITING_SOURCE','RETRY'].includes(job.status)||!int(job.nextDue)||job.nextDue<job.notBefore||!int(job.attempts)||job.attempts<0||at<job.nextDue||at<job.notBefore||at>=job.expiresAt)fail('CLAIM');
+  return {...job,status:'IN_FLIGHT',claimId:digest([key,runId,job.attempts]),claimedAt:at};
+ }
+ function observe(job,observation){
+  const key=jobKey(job),at=time();
+  if(job.status!=='IN_FLIGHT'||!hex(job.claimId)||observation?.claimId!==job.claimId||!int(job.claimedAt)||job.claimedAt>at||job.claimedAt<job.notBefore||!int(job.attempts)||job.attempts<0||
+     !int(job.nextDue)||at<Math.max(job.notBefore,job.nextDue)||at>=job.expiresAt||observation?.key!==key||
+     observation.date!==job.date||observation.provider!==job.provider||observation.lane!==job.lane)
+   fail('OBSERVATION_BINDING');
+  const next={...job,attempts:job.attempts+1,lastObservedAt:at};delete next.claimId;delete next.claimedAt;
+  const retry = minutes => ({...next,status:'RETRY',nextDue:Math.min(job.expiresAt,at+minutes*60000)});
+  switch(observation.outcome){
+   case 'NO_PUBLISHED_ROWS':return retry([20,30,60][Math.min(next.attempts-1,2)]);
+   case 'TEMPORARY_FAILURE':return retry(60);
+   case 'RATE_LIMITED':return retry(120);
+   case 'ACCESS_DENIED':return {...next,status:'ACCESS_HELD'};
+   case 'APPROVED_CLOSED':
+    if(observation.calendarVerified!==true||!hex(observation.calendarSha))fail('CLOSED_PROOF');
+    return {...next,status:'CLOSED',calendarSha:observation.calendarSha};
+   case 'EXACT_SOURCE_RECEIPT':
+    if(observation.rawReadback!==true||!hex(observation.rawSha)||!hex(observation.receiptSha)||
+       observation.exactDate!==job.date)fail('RECEIPT');
+    return {...next,status:'SOURCE_COLLECTED',rawSha:observation.rawSha,receiptSha:observation.receiptSha};
+   default:fail('OBSERVATION');
+  }
+ }
+
+ function reconcileClaim(job,proof){
+  const key=jobKey(job);
+  if(job.status!=='IN_FLIGHT'||!hex(job.claimId)||proof?.key!==key||proof.claimId!==job.claimId||proof.independentReadback!==true)fail('CLAIM_READBACK');
+  if(proof.outcome==='EXACT_SOURCE_RECEIPT')return observe(job,proof);
+  if(proof.outcome!=='NO_DURABLE_RECEIPT'||proof.noPending!==true||time()>=job.expiresAt)fail('CLAIM_UNCERTAIN');
+  const next={...job,status:'RETRY',nextDue:Math.min(job.expiresAt,time()+20*60000),attempts:job.attempts+1};delete next.claimId;delete next.claimedAt;return next;
+ }
+ function replay(job,proof,currentSource){
+  const key=jobKey(job);
+  if(!['SOURCE_COLLECTED','EXACT_REPLAY_VERIFIED'].includes(job.status)||!source(currentSource)||time()>=job.expiresAt||
+     proof?.key!==key||proof.date!==job.date||proof.provider!==job.provider||proof.receiptSha!==job.receiptSha||proof.rawSha!==job.rawSha||
+     proof.verified!==true||!hex(proof.replaySha)||!same(proof.source,currentSource))fail('REPLAY_PROOF');
+  return {...job,status:'EXACT_REPLAY_VERIFIED',replaySha:proof.replaySha,replaySource:currentSource};
+ }
+
+ // Owner policy and transient admission are separate. This prototype emits
+ // only a shadow verdict, even for successful checks. No lock can establish
+ // external legacy exclusion by itself. io.inspect must supply that proof.
+ function policy(req){
+  const t=time(),r=io.readPolicy(),p=r?.body;
+  if(!identity(p)||!validVersion(r.version)||r.sha!==digest(p)||req.policySha!==r.sha||p.ownerReviewed!==true||p.active!==true||
+     p.scope!=='C734_SHADOW_POLICY_ONLY'||!int(p.notBefore)||!int(p.expiresAt)||t<p.notBefore||t>=p.expiresAt||p.expiresAt>cfg.approvedUntil||!hex(p.approvalReceiptSha)||
+     !Array.isArray(p.routes)||!p.routes.includes(req.route)||p.triggerUids?.[req.route]!==req.triggerUid||!Array.isArray(p.dates)||!p.dates.includes(req.date)||
+     !hex(p.consumerSha)||req.consumerSha!==p.consumerSha||!hex(p.externalExclusionSha)||
+     !hex(p.sourceFileIdSha)||typeof p.sourceVersion!=='string'||!p.sourceVersion||
+     !hex(p.backupPolicySha))return null;
+  const pin=io.readPolicyPin();if(pin?.sha!==r.sha||pin.version!==r.version)return null;
+  return {sha:r.sha,version:r.version,body:p};
+ }
+ function currentPolicy(p){
+  const pin=io.readPolicyPin();return pin?.sha===p.sha&&pin.version===p.version&&time()<p.body.expiresAt;
+ }
+ function check(req,p,expected=null){
+  const t=time(),v=io.inspect();
+  if(!identity(v)||v.triggerVerified!==true||v.route!==req.route||v.triggerUid!==req.triggerUid||
+     typeof req.triggerUid!=='string'||!req.triggerUid||v.singleWriter!==true||v.sourceFrozen!==true||
+     v.legacyExcluded!==true||v.externalExclusionSha!==p.body.externalExclusionSha||
+     v.sourceFileIdSha!==p.body.sourceFileIdSha||v.sourceVersion!==p.body.sourceVersion||
+     !int(v.observedAt)||v.observedAt>t||t-v.observedAt>300000||!hex(v.headSha)||!source(v.source)||
+     !same(v.source,req.expectedSource)||v.pending!==false||t>=p.body.expiresAt||
+     expected&&(!same(v.source,expected.source)||v.headSha!==expected.headSha))return null;
+  return v;
+ }
+ function admission(req){
+  if(!day(req?.date)||!hex(req.policySha)||!hex(req.consumerSha)||!source(req.expectedSource))fail('REQUEST');
+  const p=policy(req);if(!p)return safe('POLICY_HELD');
+  const before=check(req,p);if(!before)return safe('ADMISSION_HELD');
+  return safe('SHADOW_ADMISSION_VERIFIED',{policySha:p.sha,headSha:before.headSha,source:before.source});
+ }
+ function evaluate(req){
+  if(!day(req?.date)||!hex(req.policySha)||!hex(req.consumerSha)||!source(req.expectedSource))fail('REQUEST');
+  const p=policy(req);if(!p)return safe('POLICY_HELD');
+  const inspected=check(req,p);if(!inspected)return safe('ADMISSION_HELD');
+  const start={policySha:p.sha,headSha:inspected.headSha,source:inspected.source};
+  const bundle=io.readBundle(),verified=_confirmedInputManifest_(bundle,io.hash);
+  if(!same(start.source,verified.source))return safe('INPUT_DRIFT');
+  const key=_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',req.date,verified.source,io.hash);
+  // A source lane may be not required only if the independently reviewed
+  // exact-date plan supplies proof. Mandatory lanes derive from reviewed
+  // policy, not from the request. A positive pointer alone is insufficient.
+  if(!currentPolicy(p))return safe('POLICY_HELD');
+  const requirements=p.body.required?.[req.date];
+  if(!Array.isArray(requirements)||!requirements.length||new Set(requirements.map(x=>x?.lane)).size!==requirements.length||
+     requirements.some(x=>!allowed.includes(x?.lane)||!day(x.date)||x.date>req.date||typeof x.provider!=='string'||!x.provider||!hex(x.planSha)))fail('REQUIREMENTS');
+  // The existing joint cash lane requires these exact-date sources; US is
+  // separately calendar-bound when the actual inputs require US coverage.
+  for(const lane of ['KRX','F00001','F00002','FX'])if(!requirements.some(x=>x.lane===lane&&x.date===req.date))fail('REQUIRED_LANE');
+  if(!_confirmedNoUsCoverageRequired_(bundle.inputs)&&!requirements.some(x=>x.lane==='US'))fail('REQUIRED_US');
+  const evid=io.readEvidence(req.date,verified.source),missing=[];
+  if(!Array.isArray(evid))fail('EVIDENCE');
+  for(const requirement of requirements){
+   const lane=requirement.lane,rows=evid.filter(x=>x.lane===lane);
+   if(rows.length!==1){missing.push(lane);continue;}
+   const x=rows[0],component=lane==='FX'?'fx':lane==='KRX'||lane==='US'?'closingPrices':'nav';
+   if(x.date!==requirement.date||x.provider!==requirement.provider||x.planSha!==requirement.planSha||x.rawReadback!==true||x.replayVerified!==true||!hex(x.rawSha)||!hex(x.receiptSha)||
+      !hex(x.replaySha)||!same(x.source,verified.source)||x.componentSha!==verified.manifest.components[component].contentSha)
+    missing.push(lane);
+  }
+  if(missing.length)return safe('SOURCE_HELD',{key,missing});
+  const previous=io.readEvaluation(key);
+  let calculated=false,rowsSha;
+  if(previous?.verified===true&&previous.readbackVerified===true&&hex(previous.receiptSha)&&previous.key===key&&same(previous.source,verified.source)&&
+     Array.isArray(previous.rows)&&hex(previous.rowsSha)&&digest(previous.rows)===previous.rowsSha){
+   rowsSha=previous.rowsSha;
+  }else{
+   const result=io.calculate({date:req.date,kind:'DAILY_CLOSE',calculationVersion:bundle.calculationVersion,
+    manifest:verified.manifest,inputs:Object.fromEntries(Object.entries(bundle.inputs).map(([k,v])=>[k,v.data]))});
+   if(!Array.isArray(result?.rows)||!result.rows.length)fail('CALCULATOR');
+   rowsSha=digest(result.rows);calculated=true;
+  }
+  // Re-read mutable policy and authority; the shadow cannot grant write
+  // permission. A production port must do its own atomic write admission.
+  if(!currentPolicy(p)||!check(req,p,start))return safe('PRECOMMIT_DRIFT',{key,calculated});
+  const matched=!calculated;
+  const close=matched?io.readCloseout(req.date,verified.source):null;
+  const cut=Date.parse(req.date+'T00:00:00+09:00')+86400000;
+  // Existing end-of-day proof not relaxed. Early evaluation is conspicuously
+  // separate from independently read-back and archived end-of-day closure.
+  const closed=matched&&time()>=cut&&close?.verified===true&&close.existingContinuityVerified===true&&close.date===req.date&&same(close.source,verified.source)&&
+   close.rowsSha===rowsSha&&hex(close.archiveSha)&&hex(close.proofSha)&&close.restoreReadOnly===true&&
+   int(close.coveredThrough)&&close.coveredThrough>=cut&&close.coveredThrough<=time();
+  if(!currentPolicy(p)||!check(req,p,start))return safe('PRECOMMIT_DRIFT',{key,calculated});
+  return safe(closed?'EOD_VERIFIED_SHADOW':matched?'SOURCE_CONFIRMED_READBACK_SHADOW':'SOURCE_CONFIRMED_PREVIEW',
+   {key,source:verified.source,rowsSha,calculated,readbackVerified:matched,eodVerified:!!closed});
+ }
+
+ // Immutable object identity and watermark replace whole-control equality.
+ // This planner is read-only: the caller must independently verify exact
+ // external bytes/version and restore. No production checkpoint or copy.
+ function rawReadback(target,item,external){
+  if(!identity(target)||!hex(target.storePolicySha)||!hex(item?.sha)||!int(item.sequence)||item.sequence<1||
+     !int(target.watermark)||item.sequence>target.watermark||typeof external?.id!=='string'||!external.id||
+     !validVersion(external.version)||typeof external.text!=='string'||
+     item.externalId&&item.externalId!==external.id||item.externalVersion!==undefined&&item.externalVersion!==external.version||
+     external.afterVersion!==external.version||external.storePolicySha!==target.storePolicySha||io.hash(external.text)!==item.sha)fail('RAW_READBACK');
+  // Returned receipt is a candidate for checkpointing, not a completed
+  // backup. Live integration must obtain both version observations itself.
+  return {sha:item.sha,storePolicySha:target.storePolicySha,externalId:external.id,externalVersion:external.version,bytesVerified:true,readbackSha:item.sha};
+ }
+ function rawPlan(target,inventory,receipts,max=5){
+  if(!identity(target)||!hex(target.storePolicySha)||!int(target.watermark)||target.watermark<0||
+    !Array.isArray(inventory)||!Array.isArray(receipts)||!int(max)||max<1||max>5)fail('RAW_CONFIG');
+  const map=new Map(),seen=new Set(),due=[],retained=[];
+  for(const r of receipts){
+   if(!hex(r?.sha)||!hex(r.storePolicySha)||!validVersion(r.externalVersion)||
+      typeof r.externalId!=='string'||!r.externalId||map.has(r.sha))fail('RAW_RECEIPT');
+   map.set(r.sha,r);
+  }
+  for(const item of inventory){
+   if(!hex(item?.sha)||!int(item.sequence)||item.sequence<1||seen.has(item.sha))fail('RAW_ITEM');
+   seen.add(item.sha);
+   if(item.sequence>target.watermark)continue;
+   const r=map.get(item.sha);
+   const matching=r&&r.storePolicySha===target.storePolicySha&&r.bytesVerified===true&&
+    hex(r.readbackSha)&&r.readbackSha===item.sha&&item.externalVersionVerified===true&&item.externalVersion===r.externalVersion&&item.externalId===r.externalId;
+   if(matching)retained.push(item.sha);
+   else due.push({sha:item.sha,sequence:item.sequence,action:item.externalId?'VERIFY_EXISTING_BYTES':'COPY_OBJECT'});
+  }
+  due.sort((a,b)=>a.sequence-b.sequence||a.sha.localeCompare(b.sha));
+  return safe('RAW_SHADOW_PLAN',{watermark:target.watermark,retained,due:due.slice(0,max),remaining:due.length,
+   later:inventory.filter(x=>x.sequence>target.watermark).length,objectCoverageComplete:due.length===0,
+   restoreVerified:false,backupComplete:false});
+ }
+ return Object.freeze({jobKey,plan,claim,observe,reconcileClaim,replay,admission,evaluate,rawReadback,rawPlan});
+}

@@ -1,0 +1,22 @@
+# #734 C-form process redesign candidate (not installed)
+
+This candidate is a read-only, isolated orchestration contract. It is **not** a new GAS deployment, live admission, financial publisher, scheduler, or replacement continuity proof. Existing #1684 and #1701 production surfaces are unchanged by these additions. It is intentionally excluded from the installation package; no public RPC, real trigger, Drive or Sheets calls are included. All fixture records are synthetic.
+
+## Root of the problem
+
+The old control heartbeat checks every five minutes; a 45-minute lease with a 26-minute refresh threshold creates renewed fence/exclusion and dependent approval graph records even when owner approval and finance data are unchanged. Backup captures the current schedule/root/control and therefore may replan after a purely temporal change. The ordinary joint finalization additionally requires a verified closeout capture after 22:00 KST and a continuity chain through midnight. These are distinct from an exact-source evaluation.
+
+## Candidate separation
+
+* Queue: exact date/provider/plan identity, local due state, bounded two-job ordering, 20/30/60 minute not-published backoff, 60 minute temporary and 120 minute rate-limit backoff; 401/403 held. A claim suppresses recollection until independent receipt readback. A retained receipt with a new source generation is replayed, not recollected. The pure transitions are intended to be persisted by an independently verified compare-and-swap adapter, not by concurrent caller writes.
+* Durable reviewed policy and live execution admission: one immutable policy body read per evaluation, exact ref/version pin checks within that execution, current owner expiry cap, route/UID, external exclusion/fence, source/head/pending checks, repeated precommit checks. A positive shadow outcome is **never** financial-write authorization. The production adapter must prove external exclusion, actual lock ownership, exact policy receipt and source replay; a hash or local flag alone is insufficient.
+* Evaluation: actual existing six-component manifest, work key and financial calculator; exact independently replayed source evidence per reviewed date/provider/plan, mandatory domestic/FX/NAV coverage and US coverage when actual inputs require it. Existing snapshot readback can prevent duplicate calculation only with verified rows/hash/source/work key/receipt. Early source-confirmed preview, independent readback, and EOD archive restoration remain separate statuses. Existing midnight proof is not replaced.
+* RAW: immutable store scope/object SHA, target watermark, version/readback validation, independent object reuse; unresolved version/readback requires verification. Later objects belong to a future watermark. This is a planner/receipt validator, not a copy writer or replacement restore routine. Never promote object coverage to backup completion without the real independent restore+graph check.
+
+## Required before any live selection
+1. Bind actual schedule/route/UID, policy and publication consumer SHA by reviewed new approval instead of simulating route or weakening existing checks. Supply durable policy and legacy exclusion proof with an approved expiry; no implicit extension.
+2. Establish equivalent midnight/late-edit/financial receipt recovery: immutable daily inputs, real provider date and journal coverage, independently restored archive, source/legacy exclusion continuity. Keep existing rolling renewal and EOD rule until the replacement is proven.
+3. Implement and test real owner/ScriptLock transaction, exact pointer CAS and pending journal recovery through existing authority; no shadow output authorizes a write. Verify whether the actual approval and existing read-only APIs can be split from the short lease without losing access controls. A failure here means C must not replace B/current operations.
+4. Run isolated differential comparison with existing archive/valuation paths, measure provider/Drive/property calls and runtime including producer/consumer overhead, prove missed-trigger recovery, date/calendar and policy expiry, and maintain a reviewed, reversible single-writer transition. No new trigger or installation without distinct approval.
+
+The added tests execute the existing financial calculator and manifest with synthetic holdings; source and authority proof adapters are fixtures. They do not establish real provider availability, end-of-day continuity, live archive restore, real GAS execution or production runtime savings.

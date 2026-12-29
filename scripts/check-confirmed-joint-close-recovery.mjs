@@ -8,3 +8,6 @@ import './snapshot-appdata/confirmed-exact-dec17-portable.test.mjs?operatingPort
 // Verify the operating-only differences and exact selected install manifest.
 import './snapshot-appdata/confirmed-joint-market-archive-operating-734.test.mjs';
 import './snapshot-appdata/confirmed-archive-day.test.mjs';
+
+// C-form redesign is isolated; never included in the GAS installation package.
+import "./snapshot-appdata/confirmed-c-process734-candidate.test.mjs";
