@@ -107,8 +107,11 @@ function _prepareConfirmedC15TransitionPack734_(cfg,original,renewal,dispatcher,
  // Every planned occurrence is explicit, binds the same active plan,
  // and stays within the verified authorization. Unreviewed year-end
  // successor windows must not be fabricated at cutover.
+ const cOnly=live.operationMode==='C_ONLY';
  if(!Array.isArray(windows)||!windows.length||windows.length>490||
-    live.reviewedWindowSetSha!==h(windows)||!plan.lanes.every(l=>windows.some(w=>w.lane===l&&w.route==='REGULAR')))fail('WINDOWS');
+    live.reviewedWindowSetSha!==h(windows)||
+    (cOnly?windows.some(w=>w.route==='REGULAR'||w.fullRole!==false):
+     !plan.lanes.every(l=>windows.some(w=>w.lane===l&&w.route==='REGULAR'))))fail('WINDOWS');
  const tasks=windows.map(w=>{
   if(w?.planSha!==live.active.planRef.sha||w.authorized!==true||w.expiresAt>expires||
      w.deadline<=now||w.runDay>='2027-01-01'&&(!['C_EVALUATE_DATE','C_HISTORY_DATE'].includes(w.route)||
@@ -137,11 +140,15 @@ function _prepareConfirmedC15TransitionPack734_(cfg,original,renewal,dispatcher,
   work:{source:live.source,targetSha:plan.targetSha,policySha:live.active.policyRef.sha,
    revision:1,auditAt:expires,expiresAt:expires,tasks,ownerReviewed:false,rebuildApproved:false,generationFloor:0},
   restore:{...restore,targetSha:plan.targetSha,ownerReviewed:false},
-  approval:{scope:'C15_EXACT_SCHEDULE_734',ownerApproved:false,baselineSha:plan.baselineSha,
+  approval:{scope:'C15_EXACT_SCHEDULE_734',ownerApproved:false,operationMode:cOnly?'C_ONLY':'REGULAR_REHEARSAL',baselineSha:plan.baselineSha,
    targetSha:plan.targetSha,triggerUid:dispatcher.uid,active:live.active.planRef,policyRef:live.active.policyRef,
    activation:live.active.activationRef,previousConsumerSha:live.active.consumerSha,expiresAt:expires,
    lanes:plan.lanes,windows,...(live.storedSuccessorVerified===true?{storedSuccessorRef:live.storedSuccessorRef}:{}),
    projectionApproved:false,sourceContinuityApproved:false},
+  // The proposer creates no authorization, proof or missing future windows.
+  // The receiving owner must independently review every duty (including a
+  // verified calendar hold) and authorize exact immutable records.
+  coverageRequired:['MARKET_CLOSE','NAV','FX','JOINT','EVALUATE','DISPLAY','NH_SESSION','DIVIDEND','HISTORY','PLAN_SUCCESSION','PENDING_RECOVERY','INDEPENDENT_BACKUP','OWNER_RENEWAL'],
   required:['VERIFIED_BASELINE_BACKUP_READBACK','NEW_CONSUMER_REBIND','EXACT_OWNER_GRANT','ATOMIC_WRITER_FENCE',
    'TARGET_REGISTRY_READBACK','RENEWAL_READINESS_READBACK','PROJECTION_VERIFIED','SUCCESSOR_PROVIDER_POLICY']};
 }

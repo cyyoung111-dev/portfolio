@@ -864,6 +864,12 @@ test('C15 first-cutover pack enumerates exact old-to-new registry, immutable rol
  assert.equal(pack.logicalLanes.length,7);assert.equal(pack.triggerMutationAuthorized,false);assert.equal(pack.approval.ownerApproved,false);
  assert.equal(pack.work.ownerReviewed,false);assert.equal(pack.restore.ownerReviewed,false);assert.equal(pack.rollback.backupReadback,false);
  assert.equal(pack.work.tasks[0].windowSha,hash(ctx._confirmedInputCanonical_(windows[0])));
+ const typed=[{...windows[0],route:'C_DISPLAY',operation:'C_DISPLAY',fullRole:false,obligationSha:hash('display-obligation')}];
+ const typedLive={...live,operationMode:'C_ONLY',reviewedWindowSetSha:hash(ctx._confirmedInputCanonical_(typed))};
+ const typedPack=run(typedLive,typed);assert.equal(typedPack.approval.operationMode,'C_ONLY');
+ assert.equal(typedPack.approval.ownerApproved,false);assert.equal(typedPack.coverageRequired.length,13);
+ assert.throws(()=>run({...typedLive,reviewedWindowSetSha:live.reviewedWindowSetSha},windows),/C15_CUTOVER_WINDOWS/);
+
  for(const change of [{pending:true},{newUidInert:false},{actualInventory:p.target},{restore:{...live.restore,rawVerified:false}},
   {restore:{...live.restore,head:{revision:37}}}])assert.throws(()=>run({...live,...change}),/C15_CUTOVER/);
  for(const change of [{currentControlRef:live.controlRef},{writesOpen:true},{noInFlightWriter:false},
@@ -1048,8 +1054,9 @@ test('C-only commit stages exact 9→3 while fenced; lost deletion ACK resumes o
  const grant={scope:'C15_FENCED_C_ONLY_COMMIT_734',ownerApproved:true,approvalReceipt:'issue734-comment-123',approvedAt:x.io.now()-1,expiresAt:x.io.now()+3600000,
   operationSha,oldCfg:q.cfg,targetCfg,original:q.inventory,renewal:q.renewal,dispatcher:d,fenceRef:ref('fence'),approvalRef:ref('approval'),
   oldControlRef:ref('old'),targetControlRef:ref('new'),head,source,baselineSha:p.baselineSha,targetSha:p.targetSha,retire:q.inventory.filter(t=>!p.target.some(r=>r.uid===t.uid))};
- let cfg=q.cfg,control=null,inventory=q.inventory.concat(d),pending=false,deleted=[],staged=0,opened=0,ready=true,lose=true;
- const io={hash,now:x.io.now,operationSha,withOwnerLock:f=>f(),snapshot:()=>({cfg,controlRef:control,head,source,pending,inventory:clone(inventory)}),
+ let cfg=q.cfg,control=null,inventory=q.inventory.concat(d),pending=false,deleted=[],staged=0,opened=0,ready=true,lose=true,intent=null,currentHead=head;
+ const io={hash,now:x.io.now,operationSha,withOwnerLock:f=>f(),snapshot:()=>({cfg,controlRef:control,head:currentHead,source,pending,inventory:clone(inventory)}),
+  prepareIntent(g,p,i){intent=i;},readCommitted(g,p,i){return same(intent,i)&&same(control,g.targetControlRef)&&same(cfg,targetCfg)&&inventory.length===3;},
   fenceStillCurrent:()=>true,verifyTarget:()=>ready,pinsReadback:()=>staged===1,readbackTarget:()=>staged===1&&same(control,grant.targetControlRef),
   removeTrigger(t){assert.equal(control,null);deleted.push(t.uid);inventory=inventory.filter(r=>r.uid!==t.uid);if(lose){lose=false;throw Error('lost deletion ACK');}},
   stagePins(){assert.equal(control,null);assert.equal(inventory.length,3);cfg=targetCfg;staged=1;},openControl(){assert.equal(staged,1);assert.equal(control,null);control=grant.targetControlRef;opened++;}};
@@ -1058,7 +1065,10 @@ test('C-only commit stages exact 9→3 while fenced; lost deletion ACK resumes o
  ready=true;pending=true;assert.throws(run,/BASELINE/);assert.equal(deleted.length,0);pending=false;
  assert.throws(run,/lost deletion ACK/);assert.equal(deleted.length,1);assert.equal(control,null);
  assert.equal(run().outcome,'C15_COMMITTED_READBACK');assert.equal(deleted.length,7);assert.equal(new Set(deleted).size,7);assert.equal(opened,1);
+ // A real C wake may advance HEAD, even if the installer lost its response.
+ currentHead={revision:39};pending=true;x.m.clock=grant.expiresAt+1;
  assert.equal(run().outcome,'C15_ALREADY_COMMITTED_READBACK');assert.equal(opened,1);assert.equal(inventory.length,3);
+ const held=intent;intent=null;assert.throws(run,/GRANT/);intent=held;
  assert.deepEqual(inventory.map(t=>t.uid).sort(),p.target.map(t=>t.uid).sort());
 });
 
@@ -1080,4 +1090,117 @@ test('C cutover fence before inert creation; lost create ACK never creates secon
  backup=true;assert.throws(run,/lost create ACK/);assert.equal(closed,1);assert.equal(creates,1);assert.equal(control,null);
  assert.equal(run().outcome,'C15_FENCED_SHADOW_READBACK');assert.equal(creates,1);assert.equal(inventory.length,10);
  inventory=inventory.filter(t=>t.uid!==d.uid);assert.throws(run,/CREATE_UNCERTAIN/);assert.equal(creates,1);
+});
+
+test('C15 shadow failure before trigger creation: same grant held, fresh exact recovery retries once',()=>{
+ const x=c15(),gctx=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-c15','confirmed-c-process734-cutover-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),gctx);
+ const {p,q,d}=x,head={revision:38},source={sourceGeneration:16},ref=k=>({sha:hash(k)}),operationSha=hash('stage');
+ const prior={scope:'C15_FENCE_SHADOW_ONLY_734',ownerApproved:true,approvalReceipt:'issue734-comment-123',approvedAt:x.io.now()-1,expiresAt:x.io.now()+3600000,
+  operationSha,oldCfg:q.cfg,original:q.inventory,renewal:q.renewal,oldControlRef:ref('old'),restoreRef:ref('restore'),head,source,baselineSha:p.baselineSha};
+ const c=gctx._confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);let control=prior.oldControlRef,inventory=clone(q.inventory),attempt=null,creates=0,recovery=null;
+ const snapshot=()=>({cfg:q.cfg,controlRef:control,head,source,pending:false,inventory:clone(inventory)});
+ const io={hash,now:x.io.now,operationSha,withOwnerLock:f=>f(),snapshot,verifyBaseline:()=>true,archiveAndClose(){control=null;},
+  archiveReadback:()=>control===null,attemptRecorded:g=>same(attempt,g),previousAttempt:()=>attempt,
+  verifyRecovery:(g,s,kind)=>gctx._confirmedC15RecoveryRecord734_(recovery,attempt,g,s,kind,hash,x.io.now()),
+  recordAttempt(g){attempt=g;},createShadow(){creates++;if(creates===1)throw Error('provider before creation');inventory.push(d);},
+  recordFence:()=>ref('fence'),fenceReadback:()=>true};
+ assert.throws(()=>gctx._confirmedC15FenceShadow734_(io,prior),/provider before creation/);
+ assert.equal(creates,1);assert.throws(()=>gctx._confirmedC15FenceShadow734_(io,prior),/CREATE_UNCERTAIN/);
+ const next={...prior,approvalReceipt:'issue734-comment-124',approvedAt:x.io.now(),expiresAt:x.io.now()+3600000};
+ recovery={scope:'C15_EXACT_RECOVERY_734',action:'SHADOW_RETRY',ownerReviewed:true,ownerApproved:true,noInFlightWriter:true,
+  observedAt:x.io.now(),approvalReceipt:next.approvalReceipt,snapshotSha:hash(c(snapshot()))};
+ const bad={...recovery,snapshotSha:hash('wrong')};const valid=recovery;recovery=bad;
+ assert.throws(()=>gctx._confirmedC15FenceShadow734_(io,next),/RECOVERY_REQUIRED/);assert.equal(creates,1);
+ recovery=valid;assert.equal(gctx._confirmedC15FenceShadow734_(io,next).outcome,'C15_FENCED_SHADOW_READBACK');
+ assert.equal(creates,2);assert.equal(inventory.filter(t=>t.handler===d.handler).length,1);
+ assert.equal(gctx._confirmedC15FenceShadow734_(io,next).outcome,'C15_FENCED_SHADOW_READBACK');assert.equal(creates,2);
+ const adopted={...next,approvalReceipt:'issue734-comment-125'};
+ recovery={...valid,action:'SHADOW_ADOPT',approvalReceipt:adopted.approvalReceipt,observedDispatcher:d,snapshotSha:hash(c(snapshot()))};
+ assert.equal(gctx._confirmedC15FenceShadow734_(io,adopted).outcome,'C15_FENCED_SHADOW_READBACK');assert.equal(creates,2);
+
+});
+test('C15 expired partial commit needs fresh exact recovery, same old grant never mutates',()=>{
+ const x=c15(),gctx=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-c15','confirmed-c-process734-cutover-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),gctx);
+ const {p,q,d}=x,head={revision:38},source={sourceGeneration:16},ref=k=>({sha:hash(k)}),operationSha=hash('commit');
+ const targetCfg={...q.cfg,triggers:Object.fromEntries(p.target.filter(t=>t.uid!==q.renewal.uid).map(({handler,...v})=>[handler,v]))};
+ const prior={scope:'C15_FENCED_C_ONLY_COMMIT_734',ownerApproved:true,approvalReceipt:'issue734-comment-123',approvedAt:x.io.now()-1,expiresAt:x.io.now()+3600000,
+  operationSha,oldCfg:q.cfg,targetCfg,original:q.inventory,renewal:q.renewal,dispatcher:d,fenceRef:ref('fence'),approvalRef:ref('approval'),
+  oldControlRef:ref('old'),targetControlRef:ref('new'),head,source,baselineSha:p.baselineSha,targetSha:p.targetSha,retire:q.inventory.filter(t=>!p.target.some(r=>r.uid===t.uid)),
+  originalPlanRef:ref('plan'),originalActivationRef:ref('original-act'),originalPolicyRef:ref('policy'),originalApprovalExpiresAt:x.io.now()+7200000,activePlanRef:ref('plan'),
+  policyRef:ref('policy'),activationRef:ref('activation'),registryRef:ref('registry'),workRef:ref('work'),coverageRef:ref('coverage')};
+ const c=gctx._confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);let control=null,cfg=q.cfg,inventory=q.inventory.concat(d),attempt=null,intent=null,recovery=null,removed=[];
+ const snapshot=()=>({cfg,controlRef:control,head,source,pending:false,inventory:clone(inventory)});
+ const io={hash,now:x.io.now,operationSha,withOwnerLock:f=>f(),snapshot,fenceStillCurrent:()=>true,verifyTarget:()=>true,
+  prepareIntent(g,p,i,s){if(attempt&&!same(attempt,g)&&!gctx._confirmedC15RecoveryRecord734_(recovery,attempt,g,s,'COMMIT_RESUME',hash,x.io.now()))throw Error('RECOVERY_REQUIRED');attempt=g;intent=i;},
+  readCommitted(g,p,i){return same(intent,i)&&same(control,g.targetControlRef)&&same(cfg,targetCfg)&&inventory.length===3;},
+  removeTrigger(t){removed.push(t.uid);inventory=inventory.filter(r=>r.uid!==t.uid);if(removed.length===1)x.m.clock=prior.expiresAt;},
+  stagePins(){cfg=targetCfg;},pinsReadback:()=>same(cfg,targetCfg),openControl(g){control=g.targetControlRef;}};
+ assert.throws(()=>gctx._confirmedC15CommitCutover734_(io,prior),/C15_COMMIT_FENCE/);
+ assert.throws(()=>gctx._confirmedC15CommitCutover734_(io,prior),/C15_COMMIT_GRANT/);assert.equal(removed.length,1);
+ const next={...prior,approvalReceipt:'issue734-comment-124',approvedAt:x.io.now(),expiresAt:x.io.now()+600000};
+ recovery={scope:'C15_EXACT_RECOVERY_734',action:'COMMIT_RESUME',ownerReviewed:true,ownerApproved:true,noInFlightWriter:true,
+  observedAt:x.io.now(),approvalReceipt:next.approvalReceipt,snapshotSha:hash(c(snapshot()))};
+ const run=g=>gctx._confirmedC15CommitCutover734_(io,g);
+ const bad={...next,originalApprovalExpiresAt:prior.originalApprovalExpiresAt+1};assert.throws(()=>run(bad),/RECOVERY_REQUIRED/);
+ assert.equal(removed.length,1);assert.equal(run(next).outcome,'C15_COMMITTED_READBACK');assert.equal(removed.length,7);
+ assert.equal(new Set(removed).size,7);assert.equal(inventory.length,3);assert.equal(run(next).outcome,'C15_ALREADY_COMMITTED_READBACK');
+});
+test('C15 complete work graph checks exact tasks, expiry and no legacy full role before cutover',()=>{
+ const x=c15(),gctx=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-c15','confirmed-c-process734-cutover-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),gctx);
+ const c=gctx._confirmedInputCanonical_,source={sourceGeneration:16},v={...x.task(0,610,650),route:'C_DISPLAY',operation:'C_DISPLAY',fullRole:false,obligationSha:hash('ob')},
+  a={operationMode:'C_ONLY',projectionApproved:true,sourceContinuityApproved:true,revision:1,policySha:hash('policy'),active:{sha:v.planSha},expiresAt:v.expiresAt,windows:[v]},
+  w={source,revision:1,policySha:a.policySha,targetSha:x.p.targetSha,ownerReviewed:true,rebuildApproved:true,expiresAt:v.expiresAt,auditAt:v.expiresAt,
+  tasks:[{...v,windowSha:hash(c(v))}]};
+ const run=(ap=a,work=w)=>gctx._confirmedC15CutoverWork734_(x.p,ap,work,source,x.io.now(),hash);
+ assert.equal(run(),true);
+ assert.equal(run(a,{...w,tasks:[{...w.tasks[0],date:'2026-12-28'}]}),false);
+ assert.equal(run({...a,operationMode:'REGULAR'},w),false);
+ assert.equal(run({...a,sourceContinuityApproved:false},w),false);
+ assert.equal(run(a,{...w,source:{sourceGeneration:15}}),false);
+});
+
+test('C15 owner metadata issuance is bound to exact reviewed recipe; replay reuses evidence, not pointers',()=>{
+ const x=c15(),gctx=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-c15','confirmed-c-process734-cutover-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),gctx);
+ const h=v=>hash(gctx._confirmedInputCanonical_(v)),source={sourceGeneration:16},head={revision:38},cfg=x.q.cfg;
+ const snapshot={cfg,head,source,pending:false,controlRef:null,inventory:x.q.inventory};
+ const recipe=[{key:'registry',kind:'c15-registry-734',body:{targetSha:x.p.targetSha}},
+  {key:'approval',kind:'c15-approval-734',body:{ownerApproved:true,approvalReceipt:'issue734-comment-123',registryRef:{$c15Ref:'registry'},expiresAt:x.io.now()+600000}}];
+ const permit={scope:'C15_EXACT_METADATA_ISSUANCE_734',ownerApproved:true,approvalReceipt:'issue734-comment-123',approvedAt:x.io.now()-1,
+  expiresAt:x.io.now()+300000,approvedUntil:x.io.now()+3600000,operationSha:hash('issuer'),snapshotSha:h(snapshot),recipeSha:h(recipe),head,source};
+ const records=new Map();let created=0,allow=true;
+ const io={hash,now:x.io.now,operationSha:permit.operationSha,withOwnerLock:f=>f(),snapshot:()=>snapshot,verifyOriginalApproval:()=>allow,
+  find:name=>records.has(name)?[{id:records.get(name).id,name}]:[],create(name,body){created++;const id='fixture-'+created;records.set(name,{id,body});return {id};},
+  read:r=>JSON.parse(records.get(r.name).body)};
+ let r=gctx._confirmedC15IssueMetadata734_(io,cfg,permit,recipe);assert.equal(r.issuedCount,2);assert.equal(created,2);assert.equal(r.controlChanged,false);
+ assert.deepEqual(clone(gctx._confirmedC15IssueMetadata734_(io,cfg,permit,recipe)),clone(r));assert.equal(created,2);
+ const bad=[{key:'financial',kind:'publication',body:{}}];
+ assert.throws(()=>gctx._confirmedC15IssueMetadata734_(io,cfg,{...permit,recipeSha:h(bad)},bad),/KIND/);
+ const fake=[{key:'restore',kind:'c15-restore-734',body:{rawVerified:true}}];
+ assert.throws(()=>gctx._confirmedC15IssueMetadata734_(io,cfg,{...permit,recipeSha:h(fake)},fake),/KIND/);
+ allow=false;assert.throws(()=>gctx._confirmedC15IssueMetadata734_(io,cfg,permit,recipe),/BASELINE/);assert.equal(created,2);
+});
+
+test('C15 explicitly authorized abort restores old pointer only before any old UID retirement',()=>{
+ const x=c15(),gctx=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-c15','confirmed-c-process734-cutover-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),gctx);
+ const {q,d}=x,head={revision:38},source={sourceGeneration:16},oldControlRef={sha:hash('old')};
+ const g={scope:'C15_ABORT_BEFORE_RETIREMENT_734',ownerApproved:true,approvalReceipt:'issue734-comment-123',approvedAt:x.io.now()-1,
+  expiresAt:x.io.now()+3600000,operationSha:hash('abort'),oldControlRef,oldCfg:q.cfg,original:q.inventory,dispatcher:d,head,source};
+ let inventory=q.inventory.concat(d),control=null,removed=0,opened=0,verified=true;
+ const io={now:x.io.now,operationSha:g.operationSha,withOwnerLock:f=>f(),snapshot:()=>({cfg:q.cfg,head,source,pending:false,inventory:clone(inventory),controlRef:control}),
+  verifyOriginal:()=>verified,removeShadow(t){removed++;inventory=inventory.filter(r=>r.uid!==t.uid);},openOriginal(){control=oldControlRef;opened++;}};
+ const run=()=>gctx._confirmedC15AbortBeforeRetirement734_(io,g);
+ const full=inventory;inventory=inventory.slice(1);assert.throws(run,/BASELINE/);assert.equal(removed,0);
+ inventory=full;verified=false;assert.throws(run,/AUTHORITY/);assert.equal(removed,0);
+ verified=true;assert.equal(run().outcome,'C15_ABORT_RESTORED_ORIGINAL_READBACK');assert.equal(removed,1);assert.equal(opened,1);
+ assert.equal(run().outcome,'C15_ABORT_ALREADY_READBACK');assert.equal(opened,1);
 });

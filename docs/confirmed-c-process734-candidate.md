@@ -780,3 +780,40 @@ no trigger created/deleted, no production source/writer changed. Still need
 actual independent baseline/restore/coverage, exact grant issuer and approved
 new policy/consumer rebind (especially 2027 provider) before live transition.
 Do not execute stage in isolation or leave an unintended paused writer.
+
+
+### 2026-12-29 21:54 KST — C15 failure recovery and exact metadata preparation
+Independent review of 43ba074d reproduced: provider failure before shadow
+creation strands the fenced old control; expiry after the first retirement
+holds a partial registry; a successful cutover followed by ordinary HEAD
+advance could not reconcile lost acknowledgement. The revised candidate
+records an exact durable intent before retirement. Read-only completion
+reconciliation uses the actually opened target control and exact physical
+registry, not the obsolete financial HEAD; an expired grant is never used
+for a mutation. Unknown shadow creation is not blindly retried; a fresh
+owner-approved immutable recovery record binds the preceding attempt and
+current sealed snapshot, allowing a retry or adoption of the exact existing
+UID. Partial retirement resumes remaining UIDs only under a valid exact
+grant; if the prior grant expired, a fresh independently reviewed binding
+to the same surviving inventory and original approval expiry is necessary.
+Explicit abort before ANY old UID retirement preserves the nine original
+UIDs, checks current original consumer authorization and restores only the
+original control; after a retired UID, no blind legacy restoration.
+Actual pre-retirement validation now checks all proposed pins, original
+activation/expiry, full C-only work graph, restore identity and current
+source/head, independent duty evidence readback, and stored-only 2027
+window grants before deletion. Immutable metadata preparation accepts an
+independently approved exact recipe and sealed snapshot, creates/reuses
+only named metadata objects and reads each back. It cannot create finance,
+RAW, independently verified restore/duty proof, issue its own permit,
+open a control, register or remove a trigger. The C-only proposal no longer
+requires REGULAR full-clock work. The actual 2027 new-provider contract,
+successor activation/complete duty proof and operational 16-generation
+restore baseline are still unverified; stored-only windows are not new
+provider authority. Do not claim automatic plan succession beyond the
+current authorized limit. No GAS invocation, grant creation, source/HEAD,
+policy pointer, trigger or Writer change. Isolated 322/322 pass across
+the schedule, source rotation, owner ports, financial calculator and joint
+recovery, including the three reproduced failures, metadata idempotency
+and exact abort. The actual GAS adapter has not been executed; full CI
+and separate real operational consent/readback remain necessary.
