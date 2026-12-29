@@ -285,7 +285,7 @@ test('mobile stored evaluation labels distinguish connection, loading and valuat
  assert.match(client,/운영 전환 중 · 평가 조회 보류/);
  assert.match(client,/저장된 평가내역 조회 중/);
  assert.match(client,/최근 저장 평가일/);
- assert.match(client,/당일 실시간 시세 아님/);
+ assert.match(client,/실시간 시세 아님/);
  const start=client.indexOf('function dashboardAttributionForDate('),end=client.indexOf('function showDashboard(',start);
  assert.ok(start>=0&&end>start);
  const select=vm.runInNewContext(client.slice(start,end)+'\ndashboardAttributionForDate',{});
@@ -527,7 +527,15 @@ function uiFixture(source=client){
  assert(f.get('dashStatus').textContent.includes('응답 형식 불일치')&&f.get('attributionMore').disabled);
  assert.deepEqual(f.actions(),['readDashboard','readDashboard']);
  f.answers.readDashboard={ok:true,result:{...ph(),history:[]}};await f.click('dashboard');
- assert(f.get('dashGraph').textContent.includes('표시할 저장 손익 이력')&&f.get('dashSummary').textContent.includes('15원')&&!f.get('attributionMore').disabled);
+ assert(f.get('dashGraph').textContent.includes('표시할 저장 손익 이력')&&f.get('portfolioCards').children.some(card=>card.children.some(value=>value.textContent==='15원'))&&!f.get('attributionMore').disabled);
+
+ f=uiFixture();f.answers.readDashboard={ok:true,result:{...ph(),sourceOverview734:{scope:'CAPTURED_INPUT_DATES_ONLY',storedDate:'2026-12-11',krx:'2026-12-12',fx:'2026-12-12',usRequired:false,us:null,nav:[{code:'F00001',date:'2026-12-11'}]}}};await f.click('googleConnect');
+ const rendered=e=>[e.textContent,...e.children.flatMap(rendered)].join(' ');
+ assert.match(f.get('dashStatus').textContent,/2026-12-12 저장 평가 대기.*NAV 저장일 차이 1종목/);
+ assert.match(rendered(f.get('dashSummary')),/F00001 NAV 원천 저장일 2026-12-11/);assert.match(rendered(f.get('dashSummary')),/미국 직접보유 없음/);
+ assert(!rendered(f.get('dashSummary')).includes('평가액 15원'));
+ assert.equal(f.get('dashPositions').children[0].children[0].children[0].children.length,4);
+ assert.deepEqual(f.actions(),['readDashboard']);
  assert.match(html,/min-height:44px/);
  f=uiFixture();await f.click('googleConnect');f.answers.readDashboardWithHistory=new Error('offline');await f.click('dashboardWithHistory');
  assert.deepEqual(f.actions(),['readDashboard','readDashboardWithHistory']);assert(f.get('dashStatus').textContent.includes('이번 조회 미확인'));

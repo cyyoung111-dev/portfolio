@@ -185,7 +185,14 @@ function _confirmedC15Index734_(plan,proof,now,hash){
   // The historical clock is a fallback only. Early work requires both
   // an immutable reviewed window and a live provider check on dispatch.
   const early=t.earliest<base+start*60000;
-  if(early&&(!hex(t.windowSha)||!hex(t.releaseSha)||
+  // Prior-date NAV collection is source-only and may have its own reviewed
+  // early recovery window. A normal same-day or unbound slot still requires
+  // the existing verified-release path. No runtime window is moved.
+  const earlyNavRecovery=early&&t.route==='C_MARKET_DATE'&&t.lane==='runPortfolioMorningKrxBackfill0845'&&
+    t.sourceKind==='NAV'&&t.earlyRecovery734===true&&t.fullRole===false&&t.date<t.runDay&&
+    t.earliest>=base+360*60000&&hex(t.windowSha)&&hex(t.obligationSha)&&Array.isArray(t.navCodes)&&
+    t.navCodes.length>0&&t.navCodes.length<=2&&new Set(t.navCodes).size===t.navCodes.length&&t.navCodes.every(c=>['F00001','F00002'].includes(c));
+  if(early&&!earlyNavRecovery&&(!hex(t.windowSha)||!hex(t.releaseSha)||
      !({runDailyPortfolioClose1900:'EARLY_CLOSE',runPortfolioMorningKrxBackfill0845:'EARLY_NAV',
        runPortfolioCloseBackfill2210:'EARLY_KMB'})[t.lane]||
      t.route!==({runDailyPortfolioClose1900:'EARLY_CLOSE',runPortfolioMorningKrxBackfill0845:'EARLY_NAV',

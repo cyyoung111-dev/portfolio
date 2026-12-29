@@ -182,6 +182,15 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   let attribution=null;
   try{attribution=dashboardAttribution(cap,view,reuse.latest,reuse.storedLatest);}catch(_){}
   let portfolioProjection=null;try{portfolioProjection=_confirmedDashboardPortfolioProjection734_(cap,view);}catch(_){}
+  // No second remote read: this is the already verified authenticated capture.
+  try{
+   const v=_confirmedLatestStoredRows734_(view.rows),inputs=cap.bundle.inputs,held=new Set(v.rows.map(r=>r[1])),nav=new Map();
+   for(const code of held)if(/^F\d{5}$/.test(code))nav.set(code,null);
+   for(const r of inputs.nav.data)if(nav.has(r[1])&&typeof r[4]==='string'&&day(r[4])&&day(r[0])&&r[4]<=r[0]&&r[3]>0&&(!nav.get(r[1])||nav.get(r[1])<r[4]))nav.set(r[1],r[4]);
+   const master=inputs.referenceData.data.codeRows,usRequired=master.some(r=>held.has(r[0])&&r[4]==='USD'&&r[5]==='US')?true:[...held].every(code=>/^F\d{5}$/.test(code)||master.some(r=>r[0]===code&&r[5]==='KR'&&['','KRW'].includes(r[4])))?false:null;
+   view.sourceOverview734={scope:'CAPTURED_INPUT_DATES_ONLY',storedDate:v.date,krx:inputs.closingPrices.marketDates.KRX,
+    fx:inputs.fx.marketDates.FX,usRequired,us:usRequired?inputs.closingPrices.marketDates.US:null,nav:[...nav].map(([code,date])=>({code,date}))};
+  }catch(_){}
   return {view,attribution,portfolioProjection,...(combined?{firstHistory}:{})};
  }
  function dashboardAttribution(cap,view,prepared,storedLatest){

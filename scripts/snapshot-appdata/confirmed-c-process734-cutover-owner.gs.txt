@@ -844,7 +844,13 @@ function _confirmedC15CompileWindows734_(env,cfg,active,review,receipt){
    const required=items.filter(x=>!x.proof);
    if(!required.length)continue;
    if(required.some(x=>x.windows.length))fail('DUPLICATE');
-   if(name==='NAV')extra.navCodes=required.map(x=>x.code);
+   if(name==='NAV'){
+    extra.navCodes=required.map(x=>x.code);
+    if(earliest<Date.parse(runDay+'T08:45:00+09:00')){
+     if(date>=runDay||earliest<Date.parse(runDay+'T06:00:00+09:00'))fail('EARLY_NAV_RECOVERY_WINDOW');
+     extra.earlyRecovery734=true;
+    }
+   }
    for(const x of required)x.windows.push(h(s));
   }
   const ack=route==='C_MARKET_DATE'?null:receipt(s);

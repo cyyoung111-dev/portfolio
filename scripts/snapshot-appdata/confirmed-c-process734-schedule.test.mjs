@@ -1526,7 +1526,9 @@ test('C15 provisioning: independent 13-duty readback, no implicit January author
 
 test('C15 selected mixed source: load exact declarations together, preserve stricter seed guard and leave unrelated code alone',()=>{
  const rows=JSON.parse(readFileSync(new URL('./confirmed-c15-install734.json',import.meta.url)));
+ const followup=JSON.parse(readFileSync(new URL('./confirmed-c15-navui-followup734.json',import.meta.url)));
  assert.equal(new Set(rows.map(r=>r[1])).size,32);
+ assert.equal(new Set(followup.map(r=>r[1])).size,6);
  const mixed=vm.createContext({}),files=new Map();
  for(const [f,n,prior,next] of rows){
   if(f.startsWith('owner-writer-renewal'))continue; // #1701 is an external patch anchor
@@ -1534,9 +1536,10 @@ test('C15 selected mixed source: load exact declarations together, preserve stri
    const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);
    files.set(f,file);
   }
-  const code=String(files.get(f)[n]);assert.equal(hash(code),next,n);assert.notEqual(prior,next);
+  const code=String(files.get(f)[n]),delta=followup.find(x=>x[0]===f&&x[1]===n);if(delta)assert.equal(delta[2],next,n+' installed anchor');assert.equal(hash(code),delta?.[3]||next,n);assert.notEqual(prior,next);
   vm.runInContext(code,mixed);
  }
+ for(const [f,n,prior,next] of followup){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}assert.equal(hash(String(files.get(f)[n])),next,n);assert.notEqual(prior,next,n)}
  for(const n of ['_makeConfirmedInstalledOwnerPorts_','_makeConfirmedOperatingEntry_','_ownerRecoverExpiredControl734_','_confirmedC15Provision734_'])
   assert.equal(typeof mixed[n],'function');
  assert.match(String(mixed._ownerRecoverExpiredControl734_),/old.fenceReceiptSha!==old.fenceRef.sha\|\|next.fenceReceiptSha!==next.fenceRef.sha/);
@@ -1618,7 +1621,10 @@ test('C15 residual exact coverage: two NAV codes cannot collapse into one slot',
   const saved=review.slots.splice(i,1)[0];assert.throws(()=>run(proof),/UNCOVERED/);review.slots.splice(i,0,saved);
  }
  const morningSlot=review.slots[0];
- morningSlot.earliest=at(day(29),'08:44');assert.throws(()=>run(proof),/WORK_UNVERIFIED/);
+ morningSlot.earliest=at(day(29),'07:00');
+ const early=run(proof).tasks.find(t=>t.date===day(24)&&t.runDay===day(29)&&t.sourceKind==='NAV');
+ assert.equal(early.earlyRecovery734,true);assert.equal(early.earliest,at(day(29),'07:00'));
+ morningSlot.earliest=at(day(29),'05:59');assert.throws(()=>run(proof),/EARLY_NAV_RECOVERY_WINDOW/);
  morningSlot.earliest=at(day(29),'08:45');
  const partial=run(s=>s.date===day(29)&&s.code===codes[0]?{...s,source:review.source,sha:hash('verified-nav'),kind:'EXACT_REPLAY'}:proof(s));
  assert.ok(partial.tasks.filter(t=>t.date===day(29)&&t.sourceKind==='NAV').every(t=>t.navCodes.join()===codes[1]));
@@ -1795,4 +1801,23 @@ test('C15 historical terminal: actual authority rollback, exact reviewed generat
  assert.ok(result.tasks.every(t=>t.state===(dates.includes(t.date)?'READBACK_VERIFIED':'WAITING')));
  g._makeConfirmedInputAuthority_=oldMake;
  f.pins[root+'joint_market734_'+dates[1]].verifiedAt++;assert.throws(f.ctx.stable,/HISTORY_PIN/);
+});
+
+test('C15 prior-day NAV recovery: reviewed 07:00 window opens at 07:21, no same-day, missing scope or stale authority',()=>{
+ const g=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-source-publication','confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ const runDay='2026-12-30',date='2026-12-29',at=hm=>Date.parse(runDay+'T'+hm+':00+09:00'),now=at('07:21'),lane='runPortfolioMorningKrxBackfill0845',codes=['F00001','F00002'];
+ const active={eligible:true,planRef:{sha:hash('plan')},policyRef:{sha:hash('policy')},expiresAt:at('21:45'),plan:{notBefore:at('06:00'),rollingApproval:{},jobs:codes.map(code=>({kind:'NAV',handler:lane,code,from:date,to:date,runDate:runDay,runDayStatus:'OPEN',navObservationThrough:runDay,providerOpenDates:[runDay]}))}};
+ const canon=g._confirmedInputCanonical_,review={expiresAt:active.expiresAt,auditAt:active.expiresAt,revision:1,source:{seq:16}};
+ review.slots=[{name:'NAV',date,runDay,lane,navCodes:codes,earliest:at('07:00'),deadline:at('21:45'),costMs:30000}];
+ const env={hash,now:()=>now},pack=g._confirmedC15CompileWindows734_(env,{},active,review,()=>null),job=pack.tasks[0],a={...review,windows:pack.windows};
+ assert.equal(job.earlyRecovery734,true);
+ assert.equal(g._confirmedC15Route734_(env,{},job,active,a).mode,'C_MARKET_DATE');
+ assert.equal(g._confirmedC15Route734_({...env,now:()=>at('06:59')},{},job,active,a),null);
+ assert.equal(g._confirmedC15Route734_(env,{}, {...job,earlyRecovery734:false},active,a),null);
+ assert.equal(g._confirmedC15Route734_(env,{},job,{...active,eligible:false},a),null);
+ const fake={...job,date:runDay};assert.equal(g._confirmedC15Route734_(env,{},fake,active,a),null);
+ assert.equal(g._confirmedC15Route734_(env,{},job,active,{...a,windows:[]}),null);
+ assert.equal(job.windowSha,hash(canon(pack.windows[0])));
 });

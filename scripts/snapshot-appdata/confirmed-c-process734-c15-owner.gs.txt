@@ -95,6 +95,9 @@ function _confirmedC15Route734_(env,cfg,job,active,approval){
    const nav=w.sourceKind==='NAV',close=w.sourceKind==='CLOSE';
    if(!nav&&!close||nav&&job.lane!=='runPortfolioMorningKrxBackfill0845'||
       close&&(job.lane!=='runDailyPortfolioClose1900'||job.date!==today))return null;
+   const earlyNav=nav&&job.earliest<Date.parse(today+'T08:45:00+09:00');
+   if(earlyNav&&(!(job.date<today)||job.earliest<Date.parse(today+'T06:00:00+09:00')||
+      w.earlyRecovery734!==true||job.earlyRecovery734!==true||job.sourceKind!=='NAV'||w.fullRole!==false))return null;
    const expected=nav?w.navCodes:[];
    if(!Array.isArray(expected)||nav&&(!expected.length||expected.length>2||
       new Set(expected).size!==expected.length||expected.some(c=>!['F00001','F00002'].includes(c))))return null;

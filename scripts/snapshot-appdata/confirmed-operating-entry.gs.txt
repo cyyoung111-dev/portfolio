@@ -453,6 +453,7 @@ function _confirmedDashboardView_(v){
  const history=Array.from(days.values()).sort((a,b)=>a.date.localeCompare(b.date));
  const latest=history.length?history[history.length-1]:null;
  return {checkpoint:v.checkpoint,latest,history,positions,
+  ...(v.sourceOverview734?.scope==='CAPTURED_INPUT_DATES_ONLY'&&v.sourceOverview734.storedDate===latest?.date?{sourceOverview734:v.sourceOverview734}:{}),
   lastCommitInputMatchesCurrent:v.lastCommitInputMatchesCurrent===true,scope:'STORED_SNAPSHOT_ONLY',
   dividendAvailable:false,fxAttributionAvailable:false};
 }
