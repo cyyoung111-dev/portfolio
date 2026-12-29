@@ -590,3 +590,29 @@ rebind or data publication. Verify actual original server after removal.
 Only then derive minimal new mixed consumer fingerprint, successor scope,
 and exact approved rebind action. Current runtime adapter still not
 connected; preflight does not authorize activation.
+
+### 14th-stage correction of diagnostic (2026-12-29 18:03–18:08 KST)
+Actual one-shot diagnostic ran at 18:03:04, failed 18:03:14 with
+CONFIRMED_PORT_SCHEDULE_APPROVAL at actual Code.gs:8152–8157: the existing
+readScheduleApproval() is STAGED-only. This was a diagnostic interface
+mismatch, not evidence of invalid operating authorization. The temporary
+file was removed; persisted original Code.gs SHA256 was identical before
+and after, and 15 existing files remained. No second execution, financial
+write, policy rebind, or reservation change. At 17:59:08 the hourly clock
+completed in 62.452s, but 12/28 close/Hanwha replay required, KB receipt
+missing, FX no retained exact-date receipt, and KMB 12/25 carry/calendar
+conflict continued; no financial publication was asserted.
+
+The amended temporary diagnostic reuses the real verified owner fence
+and CONFIRMED renewal's immutable-control/schedule record identity,
+digest, fence, active-mode, expiry and exact inventory checks. The old
+STAGED-only verifier stays unchanged. Exact 12/28 NAV receipt/replay
+pointer presence, receipt source/plan/digest comparison, FX/closeout/journal
+pointer presence are metadata only, not inferred raw replay or permission
+to publish. No provider calls and no finance writes. Tests now exercise
+the real installed owner port in CONFIRMED mode, reproduce the original
+failure, and fail closed for expiry, digest, wrong fence, non-CONFIRMED
+and unapproved schedules. Actual 12/28 publication requires valid
+source proofs, current approved plan, single Writer and verified saved
+readback; no arbitrary time delay is required once those hold. A new
+explicit one-shot read-only execution and cleanup approval is required.
