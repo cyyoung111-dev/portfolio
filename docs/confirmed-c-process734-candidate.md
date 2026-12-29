@@ -697,3 +697,27 @@ then may separately authorized cutover code create the inert clock, prepare
 the exact new UID registry, bind new consumer/control and remove seven old
 UIDs. This is a strict proposal gate, not an actual pointer closure or
 installation. Focused 199/199 pass; full CI pending.
+
+### 2026-12-29 21:08 KST — C exact direct financial tasks
+C15 now has separately reviewed C_JOINT_DATE and C_EVALUATE_DATE operation
+windows; the old aggregate wrapper is not invoked by either. The original
+handler name remains only for exact existing owner-policy compatibility; the
+physical UID remains the C15 UID. A privately held event binding carries the
+exact target date and operation. The real joint entry compares its actual
+selected/journal target under the same UserLock before staging/commit;
+the actual operating entry compares the pending impact/readiness date before
+calculation, refuses unrelated targets, and never publishes linked inputs
+via a different regular handler. The C-only mode refuses REGULAR whole-role
+calls. Unknown responses are not immediately re-executed. For C evaluation,
+exact same-source/date event ID, receipt, saved rows/batch digest and live
+HEAD/pending are independently checked before acknowledgment, including a
+lost returned acknowledgement. Joint completion requires existing verified
+joint-receipt and saved-row readback. Known nonwriting/date waits are deferred.
+The new C entry, binding, real shared joint and evaluation consumer functions
+participate in the C consumer digest. Source/owner entry/financial calculator
+261/261; joint recovery 30/30, including actual wrong-date no write and exact
+linked recovery once. These are isolated tests, not a production install.
+Still incomplete: other direct C operation contracts (normal provider collection,
+control/plan successor, read-only display/token/dividend, history and closeout),
+C-only work issuer and complete actual fenced transition, 2027 supplier/admission.
+Do not activate just because the old regular-clock bridge still passes tests.

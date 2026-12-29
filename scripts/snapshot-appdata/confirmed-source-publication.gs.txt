@@ -3655,6 +3655,11 @@ function _rollingPublicationConsumerSha734_(hash){
    typeof _confirmedC15NavBatchReadback734_==='function'?_confirmedC15NavBatchReadback734_:'C15_NAV_READBACK_MISSING',
    typeof _confirmedC15ReturnedDeferral734_==='function'?_confirmedC15ReturnedDeferral734_:'C15_DEFERRAL_MISSING',
    typeof runConfirmedC15Dispatcher734==='function'?runConfirmedC15Dispatcher734:'C15_ENTRY_MISSING',
+   typeof _confirmedC15ExactTask734_==='function'?_confirmedC15ExactTask734_:'C15_TASK_BINDING_MISSING',
+   typeof _dispatchConfirmedC15Owner734_==='function'?_dispatchConfirmedC15Owner734_:'C15_DIRECT_DISPATCH_MISSING',
+   typeof _confirmedC15VerifiedEvaluation734_==='function'?_confirmedC15VerifiedEvaluation734_:'C15_EVAL_READBACK_MISSING',
+   _ownerExecuteJointScheduledCashGas734_,
+   typeof _makeConfirmedOperatingEntry_==='function'?_makeConfirmedOperatingEntry_:'C15_EVAL_ENTRY_MISSING',
    typeof _runConfirmedC15Owner734_==='function'?_runConfirmedC15Owner734_:'C15_OWNER_MISSING']:[])
  ].map(fn=>String(fn))));
 }
@@ -6867,6 +6872,9 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
   mark('JOINT_LOCK_WAIT','RETURNED');
   mark('JOINT_JOURNALS','STARTED');
   const today=new Date(env.now()+32400000).toISOString().slice(0,10);
+  const c15Date=!manual&&typeof _confirmedC15ExactTask734_==='function'?
+   _confirmedC15ExactTask734_(event,handler,'C_JOINT_DATE'):null;
+  const c15Wait=()=>({outcome:'C15_EXACT_DATE_WAIT',date:c15Date,writerAttempted:false});
   let policy=exactBackup?_readExactDec17RecoveryPolicy734_(env,cfg,manual):_jointCashPolicy734_(env,cfg);
   const rollingConfigured=env.get(root+'joint_rolling_policy_refs')!=null;
   let archiveSnapshot=null;
@@ -6897,10 +6905,11 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
   mark('JOINT_TARGET','STARTED');
   const selected=!manual&&!attempted.length&&!policy&&rollingConfigured?_selectJointRollingDueDate734_(env,cfg,today,recovery,archiveVerified):null;
   mark('JOINT_TARGET','RETURNED');
-  if(selected?.outcome)return selected;
+  if(selected?.outcome)return c15Date&&selected.date!==c15Date?c15Wait():selected;
   const unstartedRetry=recovery&&selected?.date&&_jointUnstartedRetryAllowed734_(selected.policy);
   policy=policy||selected?.policy||_jointYearEndPolicy734_(env,cfg);
-  if((!policy||(recovery&&!unstartedRetry))&&!attempted.length)return !policy&&_jointPolicyLaneReserved734_(env,cfg)?{outcome:'JOINT_CASH_SUCCESSOR_REQUIRED'}:null;
+  if((!policy||(recovery&&!unstartedRetry))&&!attempted.length)
+   return c15Date?c15Wait():!policy&&_jointPolicyLaneReserved734_(env,cfg)?{outcome:'JOINT_CASH_SUCCESSOR_REQUIRED'}:null;
   mark('JOINT_AUTHORITY_SETUP','STARTED');
   const locked={...env,withUserLock:fn=>fn()},ports=_makeConfirmedInstalledOwnerPorts_(locked),runtime=_openConfirmedPortfolioGasRuntime_(cfg),
    a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),expected=JSON.parse(env.get(root+'control_ref')||'null');
@@ -6939,6 +6948,7 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
    dates=dates.filter(d=>env.get(root+'joint_market734_'+d)===null);
   }
   const target=attempted.slice().sort()[0]||dates.slice().sort()[0];
+  if(c15Date&&(_confirmedC15ExactTask734_(event,handler,'C_JOINT_DATE')!==c15Date||target!==c15Date))return c15Wait();
   if(!target)return recovery?null:{outcome:'JOINT_CASH_AWAITING_APPROVED_NAV_DATE'};
   const key=root+'joint_market734_'+target,journal=()=>JSON.parse(env.get(key)||'null');
   if(manual){

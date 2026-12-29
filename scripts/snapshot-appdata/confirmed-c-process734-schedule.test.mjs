@@ -895,3 +895,67 @@ test('C15 shadow physical callback is inert on original registry, even with due 
  cfg={...x.q.cfg,triggers:Object.fromEntries(x.p.target.filter(t=>t.uid!==x.q.renewal.uid).map(t=>[t.handler,t]))};
  assert.throws(()=>g.runConfirmedC15Dispatcher734({triggerUid:'old-uid'}),/C15_UID/);
 });
+
+test('C typed date tasks use one direct operation, never the old full clock; C_ONLY rejects REGULAR',()=>{
+ const x=c15(),g=vm.createContext({}),date='2026-12-28',today='2026-12-29',h=hash('active');
+ for(const f of ['confirmed-input-manifest','confirmed-c-process734-c15-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ const cfg=x.q.cfg,event=x.event,run={handler:x.d.handler,triggerUid:x.d.uid,runId:'r'},claim={runId:'r',state:'DIRTY'};
+ const env={now:x.io.now,hash},active={eligible:true,planRef:{sha:h},plan:{notBefore:x.io.now()-1000},expiresAt:x.a.expiresAt};
+ let old=0,joint=0,evals=0;
+ g._confirmedInstalledTrigger_=()=>{old++;throw Error('LEGACY');};
+ g._ownerExecuteJointScheduledCashGas734_=(handler,e,manual)=>{assert.equal(manual,undefined);assert.equal(g._confirmedC15ExactTask734_(e,handler,'C_JOINT_DATE'),date);joint++;return {date};};
+ g._confirmedInstalledEntry_=()=>({handleTrigger(handler,e){assert.equal(g._confirmedC15ExactTask734_(e,handler,'C_EVALUATE_DATE'),date);evals++;return {date};}});
+ for(const mode of ['C_JOINT_DATE','C_EVALUATE_DATE']){
+  const w={...x.task(0,590,650),date,runDay:today,route:mode,operation:mode,obligationSha:hash(mode),planSha:h,fullRole:false};
+  const job={...w,windowSha:hash(g._confirmedInputCanonical_(w))};
+  const a={expiresAt:active.expiresAt,windows:[w],operationMode:'C_ONLY'};
+  const route=g._confirmedC15Route734_(env,cfg,job,active,a);
+  assert.equal(route.targetDate,date);assert.equal(route.mode,mode);
+  assert.equal(g._dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,()=>true,{}).date,date);
+  assert.equal(g._confirmedC15ExactTask734_(event,route.handler,mode),null);
+  assert.equal(g._confirmedC15Route734_(env,cfg,{...job,date:'2026-12-27'},active,a),null);
+ }
+ const w={...x.task(0,590,650),route:'REGULAR',planSha:h,fullRole:true},job={...w,windowSha:hash(g._confirmedInputCanonical_(w))};
+ assert.equal(g._confirmedC15Route734_(env,cfg,job,active,{expiresAt:active.expiresAt,windows:[w],operationMode:'C_ONLY'}),null);
+ assert.equal(old,0);assert.equal(joint,1);assert.equal(evals,1);
+});
+
+test('C exact evaluation enters the actual operating entry and rejects a different pending date before Writer',()=>{
+ const x=c15(),g=vm.createContext({}),cfg={...x.q.cfg,release:hash('release'),
+  triggers:Object.fromEntries(Object.entries(x.io.readRegistry()).map(([k,{handler,...v}])=>[k,v]))};
+ for(const f of ['confirmed-input-manifest','trigger-binding','confirmed-operating-entry','confirmed-c-process734-c15-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ vm.runInContext("const CONFIRMED_PORTFOLIO_HANDLER_ROLE_={runPendingTradeSnapshotRebuild:'CALCULATE_IMPACT_DATE'};",g);
+ const target='2026-12-28',source={sourceGeneration:15,manifestSha:hash('state')},checkpoint=[cfg.epoch,24,hash('snapshot'),15,source.manifestSha];
+ let pending='2026-12-27',writes=0,old=0;
+ const runtime={readForDevice:()=>({currentInput:source,checkpoint}),readScheduledImpactView:()=>({view:{currentInput:source,checkpoint},impact:{source,checkpoint,nextDate:pending,
+  readiness:pending?{date:pending,source,confirmed:true,readinessSha:hash('ready')}:null}}),readMutationImpact(){throw Error('duplicate impact read');},
+  runForDevice(){throw Error('DEVICE');},runForHandler(h,r){assert.equal(r.date,target);writes++;return {calculationExecuted:true};}};
+ const io={withExecutionLease:f=>f(),readControl:()=>({mode:'CONFIRMED',epoch:cfg.epoch,release:cfg.release,writesOpen:true,legacyWriteDisabled:true,activeLegacyWriters:0}),
+  resolveTarget(){throw Error('unexpected resolver');},readOwnerCredential:()=>'fixture',listOwnerTriggers:()=>x.p.target,now:x.io.now,hash,runNonce:()=>'nonce',handleObservation(){throw Error('observation');}};
+ const entry=g._makeConfirmedOperatingEntry_(runtime,cfg,io);
+ g._confirmedInstalledEntry_=()=>entry;g._confirmedInstalledTrigger_=()=>{old++;throw Error('LEGACY');};
+ const event=x.event,run={handler:x.d.handler,triggerUid:x.d.uid,runId:'r'},claim={runId:'r',state:'DIRTY'};
+ const call=()=>g._dispatchConfirmedC15Owner734_(cfg,event,run,{handler:x.p.lanes[0],mode:'C_EVALUATE_DATE',targetDate:target},claim,()=>true,{});
+ assert.equal(call().outcome,'C15_EXACT_DATE_WAIT');assert.equal(writes,0);
+ pending=null;assert.equal(call().outcome,'C15_EXACT_DATE_WAIT');assert.equal(writes,0);
+ pending=target;assert.equal(call().calculationExecuted,true);assert.equal(writes,1);assert.equal(old,0);
+});
+
+test('C exact evaluation lost acknowledgement uses only same-date same-source saved receipt',()=>{
+ const g=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-c-process734-c15-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ const date='2026-12-28',cfg={epoch:'fixture'},source={sourceGeneration:15,manifestSha:hash('source')},
+  live={head:{revision:38},source,snapshotDigest:hash('snapshot')},rows=[[date,'A','fixture']],id=g._confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,hash);
+ const r={eventId:id,dates:[date],source,batchSha:hash(JSON.stringify([{date,rows}])),payloadSha:hash('payload'),beforeDigest:hash('before'),afterDigest:hash('after'),generation:24,outcome:'PERSISTED'};
+ let journal=[r],current=live.head,actualRows=rows;
+ const authority={io:{lock:f=>f(),getPending:()=>null,getHead:()=>current,readState:()=>({journal,generation:24,rows:actualRows,digest:live.snapshotDigest})}};
+ const run=()=>g._confirmedC15VerifiedEvaluation734_({hash},cfg,authority,{date},live);
+ assert.equal(run(),hash(g._confirmedInputCanonical_(r)));
+ journal=[];assert.equal(run(),null);
+ journal=[{...r,dates:['2026-12-27']}];assert.throws(run,/C15_EVAL_RECEIPT/);
+ journal=[r];actualRows=[];assert.throws(run,/C15_EVAL_RECEIPT/);
+ actualRows=rows;current={revision:39};assert.throws(run,/C15_EVAL_DRIFT/);
+});

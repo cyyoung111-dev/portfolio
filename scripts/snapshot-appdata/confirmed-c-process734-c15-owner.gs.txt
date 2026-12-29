@@ -15,6 +15,17 @@ function _confirmedC15BoundTrigger734_(cfg,event,handler,io){
  return result;
 }
 
+// The private physical-event binding supplies the exact C task, never a
+// public argument or a fabricated old UID. Consumers consult this inside
+// their existing owner lock before any target-specific mutation.
+function _confirmedC15ExactTask734_(event,handler,operation){
+ const b=_confirmedC15Events734_.get(event);
+ if(!b||b.operation===undefined)return null;
+ if(b.handler!==handler||b.operation!==operation||!b.targetDate||!b.live())
+  throw Error('C15_EXACT_TASK_BINDING');
+ return b.targetDate;
+}
+
 function _confirmedC15Pending734_(port,cfg,expectedHead,allowFinish,stillCurrent){
  const c=_confirmedInputCanonical_,same=(x,y)=>c(x)===c(y);
  // Use the original input reader and both immutable object checks. This
@@ -48,7 +59,16 @@ function _confirmedC15Route734_(env,cfg,job,active,approval){
   w.deadline===job.deadline&&w.costMs===job.costMs&&w.expiresAt===job.expiresAt);
  if(matches.length!==1||env.hash(_confirmedInputCanonical_(matches[0]))!==job.windowSha)return null;
  const w=matches[0];
+ if(['C_JOINT_DATE','C_EVALUATE_DATE'].includes(route)){
+  // Both operations independently resolve their actual next target in the
+  // existing financial authority. The bound date must match under its lock.
+  // No complete legacy clock, collection or old physical UID is invoked.
+  if(job.lane!==hourly||w.fullRole!==false||w.operation!==route||
+     !/^[a-f0-9]{64}$/.test(w.obligationSha||'')||job.date>today)return null;
+  return {handler:hourly,mode:route,targetDate:job.date};
+ }
  if(route==='REGULAR'){
+  if(approval.operationMode==='C_ONLY')return null;
   // Delegate the whole already-reviewed clock only if that exact role and
   // business day were approved. Never turn an early observation into it.
   if(w.fullRole!==true||job.date!==today&&!job.lane.startsWith('runPortfolioHistoricalBackfill'))return null;
@@ -107,8 +127,14 @@ function _dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,budget){
  if(!route||!event||run.handler!=='runConfirmedC15Dispatcher734'||run.triggerUid!==event.triggerUid||
     run.runId!==claim.runId||claim.state!=='DIRTY'||_confirmedC15Events734_.has(event)||!live())
   throw Error('C15_DISPATCH_HELD');
- _confirmedC15Events734_.set(event,{epoch:cfg.epoch,uid:run.triggerUid,handler:route.handler,claimId:claim.runId,live});
+ const direct=['C_JOINT_DATE','C_EVALUATE_DATE'].includes(route.mode);
+ if(direct&&(!/^\d{4}-\d{2}-\d{2}$/.test(route.targetDate||'')||route.handler!=='runPendingTradeSnapshotRebuild'))
+  throw Error('C15_EXACT_TASK_BINDING');
+ _confirmedC15Events734_.set(event,{epoch:cfg.epoch,uid:run.triggerUid,handler:route.handler,claimId:claim.runId,live,
+  ...(direct?{operation:route.mode,targetDate:route.targetDate}:{})});
  try{
+  if(route.mode==='C_JOINT_DATE')return _ownerExecuteJointScheduledCashGas734_(route.handler,event,undefined,budget);
+  if(route.mode==='C_EVALUATE_DATE')return _confirmedInstalledEntry_().handleTrigger(route.handler,event,budget);
   if(route.mode==='REGULAR')return _confirmedInstalledTrigger_(route.handler,event);
   if(route.mode==='EARLY_KMB')return _ownerRunScheduledKmbFxGas734_(route.handler,event);
   if(['REVIEWED_EARLY_CLOSE_ONLY','REVIEWED_INBOX_ONLY'].includes(route.mode))
@@ -232,6 +258,29 @@ function _confirmedC15ReturnedDeferral734_(route,result){
   new Set(replay.map(r=>r?.jobSha)).size===replay.length&&
   replay.every(r=>jobs.some(j=>j.jobSha===r?.jobSha)&&
    r.outcome==='VERIFIED_RAW_REPLAY_ONLY'&&hex(r.receiptSha));
+}
+
+// Current exact persisted date receipt proves the evaluation, even when
+// the caller lost acknowledgement. Never infer it from a joint receipt or
+// an evaluation of a different date/source.
+function _confirmedC15VerifiedEvaluation734_(env,cfg,authority,job,live){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>/^[a-f0-9]{64}$/.test(x||'');
+ const id=_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',job.date,live.source,env.hash);
+ return authority.io.lock(()=>{
+  if(authority.io.getPending()!==null||!same(authority.io.getHead(),live.head))throw Error('C15_EVAL_DRIFT');
+  const state=authority.io.readState(),hits=state.journal.filter(j=>j.eventId===id);
+  if(!hits.length)return null;
+  const r=hits[0],rows=state.rows.filter(r=>r[0]===job.date);
+  if(hits.length!==1||state.digest!==live.snapshotDigest||
+     !same(r.dates,[job.date])||!same(r.source,live.source)||!hex(r.batchSha)||
+     !hex(r.payloadSha)||!hex(r.beforeDigest)||!hex(r.afterDigest)||
+     !Number.isSafeInteger(r.generation)||r.generation<2||r.generation>state.generation||
+     !['PERSISTED','UNCHANGED'].includes(r.outcome)||
+     env.hash(JSON.stringify([{date:job.date,rows}]))!==r.batchSha||
+     authority.io.getPending()!==null||!same(authority.io.getHead(),live.head))
+    throw Error('C15_EVAL_RECEIPT');
+  return env.hash(c(r));
+ });
 }
 
 function _confirmedC15VerifiedTask734_(env,cfg,authority,job,source){
@@ -408,7 +457,9 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
       continuity?.sourceContinuityVerified===true&&clock.deferred.sourceGeneration<v.source.sourceGeneration))resolved=true;
    if(t.route==='REGULAR')return t;
    if(t.earliest>env.now())return t;
-   const receipt=_confirmedC15VerifiedTask734_(env,cfg,authority,t,v.source);
+   // Independent exact readback for each financial operation.
+   const receipt=t.route==='C_EVALUATE_DATE'?_confirmedC15VerifiedEvaluation734_(env,cfg,authority,t,v):
+    _confirmedC15VerifiedTask734_(env,cfg,authority,t,v.source);
    if(!receipt)return t;
    if(old?.job===id)resolved=true;
    if(prev?.[4]===id&&prev[1]<=env.now())missed={previous:id,jobSha:t.jobSha,verified:true};
@@ -524,7 +575,29 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
      same(JSON.parse(s.raw||'null')?.body??null,claim);
    };
    const result=_dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,{mayStart:io.mayStart,backupHoldReason:hold});
-   if(route.mode==='REVIEWED_INBOX_ONLY'&&result?.outcome==='SOURCE_COLLECTION_CHECKED'){
+   if(route.mode==='C_JOINT_DATE'){
+    // Successful exact joint outcomes require independently re-read saved
+    // row/journal evidence. A known nonwriting wait stays pending; an unknown
+    // or partially committed response remains dirty for reconciliation.
+    const v=authority.inspect();
+    if(v.pending===false){
+     if(result?.date===t.date&&['VERIFIED_READBACK','ALREADY_VERIFIED'].includes(result.outcome)&&
+        _confirmedC15VerifiedTask734_(env,cfg,authority,t,v.source))acknowledge(run,t,claim);
+     else if(result?.date===t.date&&(['C15_EXACT_DATE_WAIT','JOINT_CASH_EVIDENCE_HELD','JOINT_CASH_AWAITING_APPROVED_NAV_DATE'].includes(result.outcome)||
+        result.outcome==='SCHEDULED_BUDGET_DEFERRED'&&['JOINT_CANDIDATE','JOINT_REVIEW'].includes(result.phase)))acknowledge(run,t,claim,true);
+    }
+   }else if(route.mode==='C_EVALUATE_DATE'){
+    const v=authority.inspect(),job=result?.job,r=job?.receipt;
+    // The coordinator has independently re-read this exact receipt from the
+    // writer; compare its current checkpoint and source again at the C edge.
+    if(v.pending===false&&result?.calculationExecuted===true&&job?.receiptIsCurrent===true&&
+       Array.isArray(r?.dates)&&same(r.dates,[t.date])&&same(r.source,v.source)&&
+       Array.isArray(job.checkpoint)&&job.checkpoint[1]===v.head?.snapshot?.seq&&
+       job.checkpoint[2]===v.snapshotDigest&&job.checkpoint[3]===v.source.sourceGeneration&&
+       job.checkpoint[4]===v.source.manifestSha&&_confirmedC15VerifiedEvaluation734_(env,cfg,authority,t,v))acknowledge(run,t,claim);
+    else if(v.pending===false&&(result?.outcome==='C15_EXACT_DATE_WAIT'&&result.date===t.date||
+       _confirmedC15ReturnedDeferral734_(route,result)))acknowledge(run,t,claim,true);
+   }else if(route.mode==='REVIEWED_INBOX_ONLY'&&result?.outcome==='SOURCE_COLLECTION_CHECKED'){
     // An explicit returned result with absent/negative/unreplayed NAV is
     // retryable under the same bounded grant, never a completed clock slot.
     const v=authority.inspect();

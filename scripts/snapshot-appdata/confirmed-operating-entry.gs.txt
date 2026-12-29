@@ -241,6 +241,11 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      return list;
     },now:io.now,hash:io.hash,runNonce:io.runNonce});
    const role=CONFIRMED_PORTFOLIO_HANDLER_ROLE_[handler];
+   const c15Date=typeof _confirmedC15ExactTask734_==='function'?
+    _confirmedC15ExactTask734_(event,handler,'C_EVALUATE_DATE'):null;
+   if(c15Date&&(role!=='CALCULATE_IMPACT_DATE'||handler!=='runPendingTradeSnapshotRebuild'))
+    fail('C15_EVALUATION_ROUTE');
+   const c15Wait=()=>({outcome:'C15_EXACT_DATE_WAIT',date:c15Date,calculationExecuted:false});
    // After authenticating the existing clock, defer optional heavy work while
    // the daily independent backup owns its bounded window. This is only a
    // scheduling gate: it cannot authorize a Writer or change source dates.
@@ -318,6 +323,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      const progress=runtime.readObservationProgress(auth,observation);
      if(!same(progress.checkpoint,view.checkpoint)||!same(progress.source,view.currentInput))fail('SOURCE_NOT_READY');
      if(progress.pendingCount===0){
+      if(c15Date)return c15Wait();
       checkedControl(true);
       return {role,calculationExecuted:false,observation:io.completeObservation(observation,progress)};
      }
@@ -333,11 +339,13 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     if(publishedImpact){
      const progress=runtime.readObservationProgress(auth,publishedImpact);
      if(!same(progress.checkpoint,view.checkpoint)||!same(progress.source,view.currentInput))fail('SOURCE_NOT_READY');
+     if(progress.pendingCount===0&&c15Date)return c15Wait();
      if(progress.pendingCount===0)return {role,calculationExecuted:false,
       publicationImpact:{publicationSha:publishedImpact.publicationSha,completed:true,verifiedCount:progress.verifiedCount}};
      requested=progress.nextDate;
     }
    }
+   if(c15Date&&requested!==c15Date)return c15Wait();
    let proof;
    try{
     proof=mutationReadiness||ready(publishedImpact?'DEVICE':binding,requested,view,scoped);
@@ -378,6 +386,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     throw err;
    }
    mark('EVALUATION_INPUT','RETURNED');
+   if(c15Date&&proof.date!==c15Date)return c15Wait();
    checkedControl(true);
    if(probe)probe.verify();
    if(probe?.job){

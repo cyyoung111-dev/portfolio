@@ -111,7 +111,8 @@ function _prepareConfirmedC15TransitionPack734_(cfg,original,renewal,dispatcher,
     live.reviewedWindowSetSha!==h(windows)||!plan.lanes.every(l=>windows.some(w=>w.lane===l&&w.route==='REGULAR')))fail('WINDOWS');
  const tasks=windows.map(w=>{
   if(w?.planSha!==live.active.planRef.sha||w.authorized!==true||w.expiresAt>expires||
-     w.deadline<=now||w.runDay>='2027-01-01'||!['REGULAR','EARLY_CLOSE','EARLY_NAV','EARLY_KMB'].includes(w.route)||
+     w.deadline<=now||w.runDay>='2027-01-01'||!['REGULAR','EARLY_CLOSE','EARLY_NAV','EARLY_KMB','C_JOINT_DATE','C_EVALUATE_DATE'].includes(w.route)||
+     (['C_JOINT_DATE','C_EVALUATE_DATE'].includes(w.route)&&(w.operation!==w.route||w.fullRole!==false||!hex(w.obligationSha)||w.lane!=='runPendingTradeSnapshotRebuild'))||
      (w.route==='REGULAR'&&w.fullRole!==true)||!hex(w.jobSha))fail('WINDOW');
   return {...w,windowSha:h(w)};
  });

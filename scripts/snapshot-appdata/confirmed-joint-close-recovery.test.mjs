@@ -696,6 +696,7 @@ test('real scheduled entry rechecks active review, exact predecessor and link be
   const env={get:k=>props.get(k)??null,set:(k,v)=>props.set(k,v),now:()=>now,projectId:()=>cfg.projectId,hash,withUserLock:fn=>fn()};
   v.Utilities={sleep(){}};
   v._ownerControlRecordGasEnv1680_=()=>env;v._jointCashPolicy734_=()=>null;v._jointOutstandingCashDates734_=()=>[d];
+  if(opts.exactDate)v._confirmedC15ExactTask734_=(_e,h,op)=>{assert.equal(h,'runPendingTradeSnapshotRebuild');assert.equal(op,'C_JOINT_DATE');return opts.exactDate;};
   v._jointYearEndPolicy734_=()=>opts.noPolicy?null:policy;v._confirmExistingSnapshotTrigger_=(_c,e)=>assert.equal(e.triggerUid,'natural');
   v._readJointCashRecord734_=(_e,_c,r)=>{assert.ok(records.has(r.sha));return records.get(r.sha);};
   v._verifyJointCashRecord734_=()=>true;
@@ -745,4 +746,10 @@ test('real scheduled entry rechecks active review, exact predecessor and link be
   assert.equal(x.stats().publishes,0);assert.equal(x.stats().links,0);assert.equal(x.stats().stages,0);
  }
  const unrelated=fixture('RESTAGED',{wrongLink:true});assert.throws(unrelated.run,/DEC18_PREVIOUS_IMPACT_UNVERIFIED/);assert.equal(unrelated.stats().publishes,0);
+ // Exact C task mismatches must never start or resume another journal.
+ const mismatch=fixture('RESTAGED',{exactDate:'2026-12-23'});const rejected=mismatch.run();
+ assert.equal(rejected.outcome,'C15_EXACT_DATE_WAIT');assert.equal(rejected.date,'2026-12-23');
+ assert.equal(mismatch.stats().publishes,0);assert.equal(mismatch.stats().links,0);assert.equal(mismatch.stats().stages,0);assert.equal(mismatch.stats().calcs,0);
+ const exact=fixture('LINKED',{exactDate:d});assert.equal(exact.run().outcome,'VERIFIED_READBACK');
+ assert.equal(exact.stats().publishes,1);assert.equal(exact.stats().calcs,1);
 });
