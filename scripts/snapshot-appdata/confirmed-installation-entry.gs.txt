@@ -269,8 +269,9 @@ function _confirmedScheduledPlanContinuity734_(maintenance){
 // This is evidence for owner review only, never authority to remove a clock.
 function _confirmedScheduledRecoveryProof734_(handler,result){
  if(!['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(handler)||
-    result?.calculationExecuted!==true&&!(handler==='runPortfolioHistoricalBackfill0010'&&
-     result?.calculationExecuted===false&&result.midnightReceiptOnly===true&&result.outcome==='MIDNIGHT_CURRENT_RECEIPT'&&
+    result?.calculationExecuted!==true&&!(result?.calculationExecuted===false&&result.receiptHandler===handler&&
+     (handler==='runPortfolioHistoricalBackfill0010'?result.midnightReceiptOnly===true&&result.outcome==='MIDNIGHT_CURRENT_RECEIPT':
+      result.outcome==='HISTORY_CURRENT_RECEIPT')&&
      result.job?.reused===true&&result.job.receiptIsCurrent===true))return null;
  const j=result.job,r=j?.receipt,c=j?.checkpoint,s=r?.source;
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);

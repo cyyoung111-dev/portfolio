@@ -1386,7 +1386,7 @@ test('734 absorption scoped readiness uses one catalog, rejects lease, ambiguous
   const read=f.env.readAppData;
   f.env.readAppData=ref=>{reads++;return read(ref);};
   io.withExecutionLease(()=>{
-   scoped=io.midnightCandidate(binding);
+   scoped=io.historyCandidate(binding);
    if(mode==='duplicate'){assert.equal(scoped.candidate,null);assert.throws(()=>scoped.confirm(source),/READINESS/);return;}
    if(mode==='drift')f.setControl();
    if(mode==='expiry')f.expire();

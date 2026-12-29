@@ -236,7 +236,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    const binding=_confirmExistingSnapshotTrigger_(cfg,event,handler,{
     listOwnerTriggers:()=>{
      const list=io.listOwnerTriggers();
-     if(handler==='runPortfolioHistoricalBackfill0010'&&Array.isArray(list)&&
+     if(['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(handler)&&Array.isArray(list)&&
         list.filter(t=>t.handler===handler).length>1)fail('DUPLICATE_HISTORY_CLOCK');
      return list;
     },now:io.now,hash:io.hash,runNonce:io.runNonce});
@@ -288,12 +288,12 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    const auth={epoch:cfg.epoch,credential:io.readOwnerCredential()};
    const paired=role==='CALCULATE_IMPACT_DATE'&&typeof runtime.readScheduledImpactView==='function'?
     runtime.readScheduledImpactView({...auth,verifyNext:true}):null;
-   const historyClock=handler==='runPortfolioHistoricalBackfill0010'&&binding.triggerKind==='CLOCK';
-   const scoped=historyClock&&typeof io.midnightCandidate==='function'&&typeof runtime.lookupMidnight==='function'?
-    io.midnightCandidate(binding):null;
+   const historyClock=['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(handler)&&binding.triggerKind==='CLOCK';
+   const scoped=historyClock&&typeof io.historyCandidate==='function'&&typeof runtime.lookupHistoryReceipt==='function'?
+    io.historyCandidate(binding):null;
    const candidate=scoped?.candidate;
-   const probe=candidate?runtime.lookupMidnight(auth,candidate):null;
-   const midnight=probe||(historyClock&&typeof runtime.readMidnightView==='function'?runtime.readMidnightView(auth):null);
+   const probe=candidate?runtime.lookupHistoryReceipt(auth,candidate):null;
+   const midnight=probe||(handler==='runPortfolioHistoricalBackfill0010'&&historyClock&&typeof runtime.readMidnightView==='function'?runtime.readMidnightView(auth):null);
    const view=paired?paired.view:midnight?midnight.view:runtime.readForDevice(auth);
    // Resolver supplies the previously verified market/impact date rather
    // than trigger wall time (particularly the midnight backfill).
@@ -385,7 +385,9 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
     // Preserve the scheduled recovery proof contract. No coordinator or
     // save was invoked. This says nothing about other dates or queues.
     mark('EVALUATION_READBACK','RETURNED');
-    return {role,calculationExecuted:false,midnightReceiptOnly:true,outcome:'MIDNIGHT_CURRENT_RECEIPT',
+    return {role,calculationExecuted:false,receiptHandler:handler,
+     ...(handler==='runPortfolioHistoricalBackfill0010'?{midnightReceiptOnly:true,outcome:'MIDNIGHT_CURRENT_RECEIPT'}:
+      {outcome:'HISTORY_CURRENT_RECEIPT'}),
      job:probe.job};
    }
    if(!mayStart(75000))return defer('EVALUATION_SAVE',publication);

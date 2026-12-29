@@ -860,7 +860,7 @@ test('734 midnight reduced plans and lost creation response cannot authorize ano
 
 function midnightProbe734(f){
  const candidate={date,source:f.source,confirmed:true,readinessSha:hash('synthetic-verified-readiness')};
- f.io.midnightCandidate=binding=>({candidate:clone(candidate),confirm:source=>f.io.resolveTarget(binding,null,source)});
+ f.io.historyCandidate=binding=>({candidate:clone(candidate),confirm:source=>f.io.resolveTarget(binding,null,source)});
  return candidate;
 }
 function isolated734(file,name){
@@ -943,4 +943,106 @@ test('734 absorption backup collision and lost result recover without double pub
  assert.equal(f.count(),n+1);
  const current=f.runtime.readForDevice(f.auth);
  assert.equal(current.checkpoint[1],replay.job.receipt.generation);
+});
+
+test('734 overnight registered wrapper keeps 23:10 maintenance and separates receipt-only proof by clock',()=>{
+ for(const scenario of ['early','new','pending','backup','lost','expired','late-timeout']){
+  const f=entryFixture(),c=f.context,events=[],steps=[];
+  const ready=midnightProbe734(f);
+  let at=Date.parse('2026-12-31T23:10:00+09:00');
+  c.Date=class extends Date{static now(){return at;}};
+  c.console={info:s=>events.push(JSON.parse(s)),log:s=>events.push(JSON.parse(s))};
+  vm.runInContext(load('confirmed-installation-entry'),c);
+  c._confirmedInstalledEntry_=()=>f.entry;
+  c._ownerMaintainRollingDomesticPlanGas734_=n=>{steps.push(n);return {outcome:'UNCHANGED'};};
+  c._ownerAdvanceDec18PlanGas734_=()=>{steps.push('pilot');return {outcome:'UNCHANGED'};};
+  c._ownerControlRecordGasEnv1680_=undefined;
+  const clock=h=>clone(c[h]({triggerUid:f.io.listOwnerTriggers().find(x=>x.handler===h).uid}));
+  if(scenario!=='lost'&&scenario!=='backup'&&scenario!=='late-timeout')f.trigger('runDailyPortfolioClose1900');
+  const before=f.count();
+  let reads=0;f.setReadHook(()=>reads++);
+  if(scenario==='backup')f.io.scheduledBackupHoldReason=()=> 'BACKUP_IN_PROGRESS';
+  if(scenario==='late-timeout')f.io.withScheduledExecutionLease=()=>{throw Error('OWNER_STAGE_BUSY');};
+  if(scenario==='late-timeout'){
+   assert.throws(()=>clock(late734),/OWNER_STAGE_BUSY/);
+   delete f.io.withScheduledExecutionLease;
+  }else{
+   const late=clock(late734);
+   if(scenario!=='backup'){
+    assert.deepEqual(steps,[late734,'pilot']);
+    if(scenario!=='lost'){
+     assert.equal(late.outcome,'HISTORY_CURRENT_RECEIPT');assert.equal(late.calculationExecuted,false);
+     assert.equal(reads,2);
+     assert.equal(c._confirmedScheduledRecoveryProof734_(midnight734,late),null);
+     assert.equal(c._confirmedScheduledRecoveryProof734_(late734,late).receiptIsCurrent,true);
+    }
+   }
+  }
+  delete f.io.scheduledBackupHoldReason;
+  if(scenario==='new'||scenario==='pending'){
+   f.reviseFx();ready.source=clone(f.runtime.readForDevice(f.auth).currentInput);
+  }
+  at=Date.parse('2027-01-01T00:30:00+09:00');
+  const count=steps.length;
+  if(scenario==='pending'){
+   const get=f.port.getPending;f.port.getPending=()=>({revision:99});
+   assert.throws(()=>clock(midnight734),/MIDNIGHT_PENDING/);
+   f.port.getPending=get;
+   at+=29*60000;
+   c._ownerExecuteJointScheduledCashGas734_=()=>({outcome:"ALREADY_VERIFIED"});
+   c._ownerRunScheduledKmbFxGas734_=undefined;
+   assert.equal(clock('runPendingTradeSnapshotRebuild').job.reused,false);
+  }else if(scenario==='expired'){
+   f.io.resolveTarget=()=>{throw Error('CONFIRMED_PORT_READINESS');};
+   assert.throws(()=>clock(midnight734),/READINESS/);assert.equal(f.count(),before);continue;
+  }else{
+   const result=clock(midnight734);
+   assert.equal(steps.length,count);
+   assert.equal(result.job.reused,['early','lost'].includes(scenario));
+  }
+  const view=f.runtime.readForDevice(f.auth);
+  assert.equal(f.count()-before,scenario==='early'?0:['new','pending'].includes(scenario)?2:1);
+  assert.equal(view.lastCommitInputMatchesCurrent,true);
+  assert.equal(view.checkpoint[2],hash(JSON.stringify(view.rows)));
+ }
+});
+
+test('734 overnight actual builder has no hourly minute pin; jitter or backup can exhaust replacement coverage',()=>{
+ const built=[],inventory=[],cfg={triggers:{}};
+ let config;
+ const c=vm.createContext({
+  PropertiesService:{getScriptProperties:()=>({setProperty(k,v){config=v;},getProperty:()=>config})},
+  ScriptApp:{getProjectTriggers:()=>inventory,newTrigger(handler){
+   const row={handler};
+   return {timeBased(){return this;},everyHours(n){row.everyHours=n;return this;},
+    everyDays(n){assert.equal(n,1);return this;},inTimezone(t){assert.equal(t,'Asia/Seoul');return this;},
+    atHour(n){row.hour=n;return this;},nearMinute(n){row.minute=n;return this;},
+    create(){const uid='clock-'+built.length;
+     const t={getUniqueId:()=>uid,getHandlerFunction:()=>handler,getEventType:()=> 'CLOCK',getTriggerSourceId:()=>null};
+     built.push(row);inventory.push(t);return t;}
+   };
+  }}
+ });
+ vm.runInContext([load('confirmed-input-manifest'),load('trigger-binding'),load('confirmed-regular-operations'),
+  isolated734('confirmed-installation-entry','_confirmedInstalledRegisterSchedules_'),
+  isolated734('confirmed-installed-owner-ports','_ownerCheckScheduleInventory1680_'),
+  'this.plan=CONFIRMED_REGULAR_SCHEDULES_.concat({handler:"runConfirmedPortableBackup2230",hour:22,minute:30});'].join('\n'),c);
+ c._confirmedInstalledPorts_=()=>({cfg,ownerIo:{withVerifiedReadFence:fn=>fn(),readScheduleApproval:()=>({plan:c.plan,backupEnabled:true})}});
+ assert.equal(c._confirmedInstalledRegisterSchedules_().installed,8);
+ const actual=c._snapshotGasOwnerTriggerInventory_(),saved=JSON.parse(config);
+ assert.equal(c._ownerCheckScheduleInventory1680_(saved,actual,c.plan).installed,8);
+ assert.deepEqual(built[0],{handler:'runPendingTradeSnapshotRebuild',everyHours:1});
+ assert.equal(built.find(x=>x.handler===midnight734).minute,30);
+ for(const changed of [actual.slice(1),actual.concat(actual[0]),actual.map((x,i)=>i?x:{...x,uid:'replacement'})])
+  assert.throws(()=>c._ownerCheckScheduleInventory1680_(saved,changed,c.plan),/INVENTORY/);
+ assert.throws(()=>c._confirmedInstalledRegisterSchedules_(),/NOT_EMPTY_OR_APPROVED/);
+ assert.equal(built.length,8);
+ // Counterexample only. Minutes since midnight. Not a GAS delivery SLA.
+ const eligible=(at,arrival,expiry)=>at>=arrival&&at<expiry;
+ const phases=Array.from({length:31},(_,i)=>15+i);
+ assert.equal(phases.filter(m=>eligible(m,-40,45)).length,30);
+ assert.equal(eligible(59,-40,45),false);
+ assert.equal(eligible(30,-40,45),true);
+ assert.equal(eligible(15,20,45),false);
+ assert.ok(phases.every(m=>m>=9&&m<=51)); // 22:xx would collide with backup guard
 });

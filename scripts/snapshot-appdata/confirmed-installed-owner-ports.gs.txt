@@ -601,8 +601,8 @@ function _makeConfirmedInstalledOwnerPorts_(env){
    activeLegacyWriters:c.verifiedLegacyWriterCount,activeDestinationLegacyWriters:c.verifiedDestinationLegacyWriterCount};},
   // Same immutable catalog and resolver as resolveTarget, bound to this
   // lease and control pointer. No extra control/catalog media reads on hit.
-  midnightCandidate(binding){
-   if(binding.handler!=='runPortfolioHistoricalBackfill0010'||binding.triggerKind!=='CLOCK')return null;
+  historyCandidate(binding){
+   if(!['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(binding.handler)||binding.triggerKind!=='CLOCK')return null;
    const pin=controlSnapshot(),catalog=record(pin.control.readinessRef,'readiness');
    if(!Array.isArray(catalog.entries))fail('READINESS');
    const rows=catalog.entries.filter(r=>r.route===binding.handler);

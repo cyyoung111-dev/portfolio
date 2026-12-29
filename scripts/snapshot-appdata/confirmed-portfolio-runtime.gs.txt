@@ -451,7 +451,7 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
   readForDevice:read,
   // One authenticated lookup reads both immutable objects. No write or
   // credential bypass, no cached object and no journal inferred from a hint.
-  lookupMidnight(req,candidate){
+  lookupHistoryReceipt(req,candidate){
    const kind='DAILY_CLOSE',date=candidate.date,source=candidate.source;
    if(!day(date)||!source||candidate.confirmed!==true)return null;
    const eventId=_confirmedInputWorkKey_(cfg.epoch,kind,date,source,port.hash);
