@@ -6,7 +6,7 @@ function _makeConfirmedC734ExistingReceipt_(cfg,env,prior,consumerSha){
  const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
  const deny=()=>fail('READ_ONLY'),safe=(outcome,extra={})=>({outcome,...extra,financialWrite:false,publicationAuthorized:false,providerCallAuthorized:false});
  if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||!hex(consumerSha)||['get','readAppData','find','hash','now','projectId'].some(k=>typeof env?.[k]!=='function')||env.projectId()!==cfg.projectId)fail('CONFIG');
- const root='confirmed_install_'+cfg.epoch+'_',source=_confirmedInputManifest_(prior,env.hash).source;
+ const root='confirmed_install_'+cfg.epoch+'_',frozen=JSON.parse(c(prior)),source=_confirmedInputManifest_(frozen,env.hash).source;
  function probe(job,expectedSource){
   if(!job||!day(job.date)||!hex(job.planSha)||!same(source,expectedSource))return safe('INPUT_HELD');
   if(!['KRX','F00001','F00002'].includes(job.lane))return safe('SEPARATE_SOURCE_ADAPTER_REQUIRED');
@@ -29,7 +29,7 @@ function _makeConfirmedC734ExistingReceipt_(cfg,env,prior,consumerSha){
   if(planned.length!==1)return safe('EXACT_JOB_HELD');
   const j=planned[0],provider=close?'NH_REGULAR_CLOSE':job.lane==='F00001'?'HANWHA_2045_CRPE':'KB_VALUE_ST';
   if(job.provider!==provider||(!close&&(!Array.isArray(j.closed)||j.closed.includes(job.date))))return safe('PROVIDER_HELD');
-  const codes=close?_independentDomesticCloseCodes734_(prior,job.date):null;
+  const codes=close?_independentDomesticCloseCodes734_(frozen,job.date):null;
   if(close&&(!codes.length||new Set(codes).size!==codes.length||j.session?.date!==job.date||j.session?.verified!==true||
     j.session?.status!=='OPEN'||j.session?.market!=='KRX'||!hex(j.session.evidenceSha)||!hex(j.nhContractSha)||j.nhUnadjustedReviewed!==true))return safe('SESSION_HELD');
   const spec=close?{kind:'CLOSE',date:job.date,codes,sessionSha:j.session.evidenceSha,nhContractSha:j.nhContractSha}:
@@ -56,8 +56,8 @@ function _makeConfirmedC734ExistingReceipt_(cfg,env,prior,consumerSha){
   if(binding.planSha!==job.planSha||binding.jobSha!==sourceJobSha||binding.sourceReceiptSha!==receiptRef.sha||
      binding.handler!==j.handler||e.sourceDate!==job.date||e.provider!==provider||
      (!close&&(binding.providerClass!==(job.lane==='F00001'?'008942':'KR5223AQ0185')||e.rows.some(r=>r[1]!==job.lane))))fail('EXTRACT');
-  if(close&&e.rollingUnchanged!==true&&!_jointDomesticCloseCoverage734_(prior,job.date,codes,e,record.result))fail('COVERAGE');
-  if(e.rollingUnchanged===true)_verifyRollingUnchangedExtract734_(prior,binding,env.hash);
+  if(close&&e.rollingUnchanged!==true&&!_jointDomesticCloseCoverage734_(frozen,job.date,codes,e,record.result))fail('COVERAGE');
+  if(e.rollingUnchanged===true)_verifyRollingUnchangedExtract734_(frozen,binding,env.hash);
   const snapshot=[...pins];
   const recheck=()=>env.now()<active.expiresAt&&snapshot.every(([k,v])=>env.get(k)===v);
   if(!reader.stillCurrent()||!recheck())fail('POINTER_DRIFT');

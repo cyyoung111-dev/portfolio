@@ -195,3 +195,63 @@ shared source identity claims, durable owner approval and final archive
 still require separate integration. Do not replace existing collection
 provider or Writer with shadow code. No production install or schedule
 change.
+
+## 7th-stage exact KMB FX adoption and US source gap audit (isolated)
+
+`confirmed-c-process734-fx-us.gs.txt` connects the existing exact date
+`joint_auto_kmb_<date>` pointer and independently pinned KMB RAW to the
+same C compact dispatch. The real `_readJointScheduledArtifacts734_`
+validates the immutable envelope, reviewed original KMB policy/calendar,
+BIFF8/dated table, hash and standalone RAW pin against the captured
+financial source. An explicit FX-only projection deliberately does not
+read the unrelated closeout key or backup; it **does not report actual
+closeout status**. The real end-of-day reader stays unchanged. Raw
+media is read once within the probe (immutable in-probe cache), proof
+is exact-date and appended/unchanged only, and all observed mutable
+pins are checked again. Old approval/source, origin transitions, 2027
+TWAP, absent/malformed/carry evidence hold without collecting or
+modifying an existing original. The KMB raw receipt is the existing
+rawRef; the C replay hash is a deterministic read-only replay witness,
+not a newly stored market-source-replay receipt. The queue can adopt
+it and idle after restart with no new provider/Writer call. Domestic
+bridge additionally freezes the captured source baseline.
+
+Source audit found that the current independent scheduled collection
+and original immutable extract reader are limited to domestic CLOSE and
+NAV; the existing domestic delta explicitly rejects advancing
+marketDates.US (FOREIGN_COVERAGE_REQUIRES_SEPARATE_SOURCE). Legacy
+`src/gas/apps_script.gs` has NH/Yahoo regular-close and exchange-calendar
+logic but uses the legacy writer path, not the independently approved
+RAW receipt/replay path. US exact source-day rows in the committed
+component are **not proof of an original provider observation**.
+The new US audit distinguishes stored-day mismatch and missing exact
+rows from original proof still required; it does not mark US covered,
+authorize collection, or use a carry. The diagnostic traded code set
+includes historical buys up to valuation date, not necessarily holdings;
+real calculator still verifies actual required holdings. No live data
+or credentials were read. A new approved source-only US port must reuse
+the existing provider/calendar source, capture exact-date RAW and
+verified readback, and admit an independent US component update through
+the existing source authority. Source receipt may be shared across
+Korean valuation dates; do not re-fetch it per date. Existing US gaps
+are explicit blockers to replacing the current automation, not a reason
+to weaken financial validation or use a legacy Writer.
+
+The optional invocation-local immutable-media cache allows both the C
+FX queue probe and original preview reader to consume the same verified
+blob in one tick (2 underlying original raw envelope reads → 1 in the
+isolated combined test); exact live pointer and independent validation
+checks still execute. It is not a time-based or cross-tick cache. No
+production call-count savings are asserted.
+
+A candidate-only US NH RAW parser now also binds the legacy
+`/gbstock/quote/v1/period` request (unadjusted regular-session flags,
+exact end date), approved ticker mapping, USD, separately reviewed
+session-close boundary and contract SHA; verifies the supplied original
+response bytes' SHA and exact Output_0 identity / Output_1 trade date /
+positive close price. Missing exact day, ambiguous duplicate, 401/403,
+429, bad hash and wrong request stay held. No API request or raw
+storage was performed. Actual independent US calendar/endpoint contract,
+source-only transport and immutable receipt/pin, source-change impact
+and live approval still need connection; parser output is not an
+existing raw proof or permission to advance US market date.

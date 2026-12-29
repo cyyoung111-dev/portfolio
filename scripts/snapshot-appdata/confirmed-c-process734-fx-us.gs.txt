@@ -1,0 +1,161 @@
+// Isolated existing FX receipt adapter. This keeps the authoritative KMB
+// exact dated raw validation and independent RAW pin; no new storage,
+// provider call, permission or final closeout claim.
+function _makeConfirmedC734ExistingFx_(cfg,env,prior,codec){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const fail=x=>{throw Error('C734_FX_EXISTING_'+x);},deny=()=>fail('READ_ONLY');
+ const safe=(outcome,extra={})=>({outcome,...extra,financialWrite:false,publicationAuthorized:false,providerCallAuthorized:false,closeoutInspected:false});
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||['get','readAppData','hash','now','projectId'].some(k=>typeof env?.[k]!=='function')||
+    env.projectId()!==cfg.projectId||!codec)fail('CONFIG');
+ // Copy one independently captured input bundle. Later callers cannot
+ // mutate the baseline underneath an adopted proof.
+ const frozen=JSON.parse(c(prior)),source=_confirmedInputManifest_(frozen,env.hash).source,root='confirmed_install_'+cfg.epoch+'_';
+ function probe(job,expectedSource){
+  if(job?.lane!=='FX'||job.provider!=='KMB_MAR_2026'||!/^2026-\d{2}-\d{2}$/.test(job.date||'')||!Number.isFinite(Date.parse(job.date+'T00:00:00Z'))||new Date(job.date+'T00:00:00Z').toISOString().slice(0,10)!==job.date||!hex(job.planSha)||!same(source,expectedSource))
+   return safe('FX_SCOPE_HELD');
+  const date=job.date,ptr=root+'joint_auto_kmb_'+date,excluded=root+'joint_auto_closeout_'+date,pins=new Map(),cache=new Map();
+  const ro={...env,set:deny,remove:deny,create:deny,get(k){
+   // Explicit FX-only projection. Do not read unrelated nighttime
+   // closeout or interpret the projected absence as real backup status.
+   // The same real reader is used, but only its verified FX result is consumed.
+   if(k===excluded)return null;
+   const v=env.get(k);if(pins.has(k)&&pins.get(k)!==v)fail('POINTER_DRIFT');pins.set(k,v);return v;
+  },readAppData(ref){
+   const k=c(ref);if(!cache.has(k)){const r=env.readAppData(ref);
+    if(!r||r.name!==ref.name||typeof r.text!=='string'||env.hash(r.text)!==ref.sha)fail('DIGEST');
+    cache.set(k,{name:r.name,text:r.text});}
+   return {...cache.get(k)};
+  }};
+  const index=JSON.parse(ro.get(ptr)||'null'),sourceJobSha=env.hash(c([cfg.epoch,'joint_auto_kmb_',date]));
+  const held=(outcome,extra={})=>safe(outcome,{sourceJobSha,...extra});
+  if(!index)return held('NO_CURRENT_RECEIPT');
+  if(index.date!==date||!hex(index.rawRef?.sha)||!hex(index.policyRef?.sha))fail('INDEX');
+  if(index.policyRef.sha!==job.planSha||!same(index.observedSource,source))return held('RETAINED_REPLAY_REQUIRED',{receiptSha:index.rawRef.sha});
+  const verified=_readJointScheduledArtifacts734_(ro,cfg,frozen,date,{read:deny},codec);
+  const x=verified.components?.fx,p=x?.proof,o=x?.observation,old=frozen.inputs.fx;
+  if(verified.date!==date||!same(verified.source,source)||verified.publicationAuthorized!==false)fail('BINDING');
+  if(!x||verified.missing.some(m=>m.kind==='fx'))return held('FX_EVIDENCE_HELD',{receiptSha:index.rawRef.sha});
+  if(p?.originTransition||p?.evidence?.origin!==old.origin)return held('FX_ORIGIN_REVIEW_REQUIRED',{receiptSha:index.rawRef.sha});
+  if(p.targetDate!==date||!same(p.retainedFxRef,index.rawRef)||!same(p.historicalPolicyRef,index.policyRef)||
+    !same(p.historicalSource,source)||!same(p.data,x.data)||o.policySha!==job.planSha||!hex(o.rawSha)||x.rawSha!==o.rawSha||
+    !Number.isSafeInteger(o.observedAt)||o.observedAt>env.now()||o.observedAt<Date.parse(date+'T00:00:00+09:00')||
+    p.evidence.marketDates.FX!==date||!Array.isArray(x.data)||
+    !same(x.data.slice(0,old.data.length),old.data))fail('EXACT_PROOF');
+  const added=x.data.slice(old.data.length);
+  if(added.length>1||x.status!==(added.length?'CHANGED_VERIFIED':'UNCHANGED_VERIFIED')||
+     added.some(r=>r[0]!==date||r[1]!=='USD'||r[3]!=='KMB'||r[4]!=='MAR_2026'||!Number.isFinite(r[2])||r[2]<=0)||
+     x.data.filter(r=>r[0]===date&&r[1]==='USD').length!==1)fail('ROWS');
+  // KMB uses the existing rawRef plus verified deterministic replay, not
+  // a separate stored market-source-replay object. replaySha below is
+  // the candidate computation witness, explicitly NOT a storage receipt.
+  const proofSha=env.hash(c(['C734_FX_READONLY_REPLAY',sourceJobSha,index,p,o,x.status,env.hash(c(x.data))]));
+  const snapshot=[...pins],recheck=()=>snapshot.every(([k,v])=>env.get(k)===v)&&env.now()>=o.observedAt;
+  if(!recheck())fail('POINTER_DRIFT');
+  return held('EXISTING_REPLAY_VERIFIED',{receiptSha:index.rawRef.sha,rawSha:o.rawSha,replaySha:proofSha,
+   proofSha,proofKind:'CANDIDATE_KMB_READONLY_REPLAY',source,observedAt:o.observedAt,recheck});
+ }
+ return Object.freeze({probe});
+}
+
+// US is intentionally a read-only gap audit, not a substitute data source.
+// The committed component can prove what is stored, not the original
+// provider's exact-date official observation. No invented raw receipt.
+function _auditConfirmedC734UsExisting_(cfg,prior,job,expectedSource,hash,valuationDate=job?.date){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
+ const safe=(outcome,extra={})=>({outcome,...extra,financialWrite:false,publicationAuthorized:false,providerCallAuthorized:false});
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||job?.lane!=='US'||!day(job.date)||!day(valuationDate)||valuationDate<job.date||typeof hash!=='function')return safe('US_SCOPE_HELD');
+ const source=_confirmedInputManifest_(prior,hash).source;
+ if(!same(source,expectedSource))return safe('US_SOURCE_DRIFT');
+ if(_confirmedNoUsCoverageRequired_(prior.inputs))return safe('US_NOT_REQUIRED_BY_EXISTING_INPUT');
+ const prices=prior.inputs.closingPrices,master=prior.inputs.referenceData.data.codeRows;
+ if(prices.marketDates.US!==job.date)return safe('US_COMMITTED_DATE_MISMATCH',{storedDate:prices.marketDates.US,requiredDate:job.date});
+ // Conservative diagnostic set: instruments with a buy on or before the
+ // valuation target. Sold positions can appear here; this is NOT a count
+ // of live holdings. The actual calculator still enforces held coverage.
+ const bought=new Set(prior.inputs.ledger.data.filter(r=>r[1]==='buy'&&r[0]<=valuationDate).map(r=>r[4]));
+ const codes=master.filter(r=>r[4]==='USD'&&r[5]==='US'&&bought.has(r[0])).map(r=>r[0]).sort();
+ const missing=codes.filter(code=>prices.data.filter(r=>r[0]===job.date&&r[1]===code&&
+    ['NH_CLOSE','YAHOO_REGULAR_CLOSE'].includes(r[5])&&Number.isFinite(r[3])&&r[3]>0).length!==1);
+ return safe(missing.length?'US_EXACT_COMMITTED_ROWS_MISSING':'US_ORIGINAL_PROOF_REQUIRED',
+  {storedDate:prices.marketDates.US,valuationDate,reviewedTradedCodeCount:codes.length,missingCodeCount:missing.length});
+}
+
+// One read-only existing-source route; calls only the requested lane.
+// The normal provider/Writer is never selected by this candidate.
+function _makeConfirmedC734ExistingReuseRouter_(cfg,prior,hash,domestic,fx,valuationDate){
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||typeof hash!=='function'||typeof domestic?.probe!=='function'||typeof fx?.probe!=='function')
+  throw Error('C734_EXISTING_ROUTE_CONFIG');
+ const frozen=JSON.parse(_confirmedInputCanonical_(prior));
+ return (job,source)=>{
+  if(job?.lane==='FX')return fx.probe(job,source);
+  if(job?.lane==='US')return _auditConfirmedC734UsExisting_(cfg,frozen,job,source,hash,valuationDate);
+  return domestic.probe(job,source);
+ };
+}
+
+// Invocation-only immutable-media reuse for the source queue and actual
+// preview reader. Instantiate inside one tick; do not persist or reuse on
+// another tick. Mutable pointers, expiry, authority and raw replay checks
+// all remain live/independent. Avoid caching credentials or property values.
+function _makeConfirmedC734InvocationMediaCache_(cfg,env){
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||typeof env?.hash!=='function'||typeof env?.readAppData!=='function')
+  throw Error('C734_MEDIA_CACHE_CONFIG');
+ const cache=new Map(),deny=()=>{throw Error('C734_MEDIA_CACHE_READ_ONLY');};
+ return {...env,create:deny,set:deny,remove:deny,readAppData(ref){
+  if(typeof ref?.sha!=='string'||!/^[a-f0-9]{64}$/.test(ref.sha)||typeof ref.name!=='string'||typeof ref.id!=='string')
+   throw Error('C734_MEDIA_CACHE_REF');
+  const key=_confirmedInputCanonical_(ref);
+  if(!cache.has(key)){
+   const v=env.readAppData(ref);
+   if(!v||v.name!==ref.name||typeof v.text!=='string'||env.hash(v.text)!==ref.sha)throw Error('C734_MEDIA_CACHE_DIGEST');
+   cache.set(key,{name:v.name,text:v.text});
+  }
+  return {...cache.get(key)};
+ }};
+}
+
+// Candidate parser for the existing NH US period endpoint's exact legacy
+// request/response schema. No connection, credentials, collection or
+// persistence. A real approved US contract/calendar and original RAW
+// transport binding must be provided separately before operation.
+function _parseConfirmedC734UsNhRaw_(cfg,spec,response,codec,now){
+ const fail=x=>{throw Error('C734_US_RAW_'+x);},c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
+ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),ticker=x=>typeof x==='string'&&/^[A-Z][A-Z0-9.-]{0,11}$/.test(x);
+ const out=(outcome,extra={})=>({outcome,...extra,financialWrite:false,publicationAuthorized:false,providerCallAuthorized:false});
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||spec?.scope!=='C734_US_RAW_CANDIDATE_ONLY'||!day(spec.date)||!ticker(spec.code)||
+   !ticker(spec.providerSymbol)||spec.currency!=='USD'||!hex(spec.contractSha)||!hex(spec.symbolReviewSha)||
+   spec.session?.market!=='US'||spec.session?.status!=='OPEN'||spec.session?.verified!==true||spec.session.date!==spec.date||
+   !hex(spec.session.evidenceSha)||!Number.isSafeInteger(spec.session.closedAt)||!Number.isSafeInteger(now)||now<spec.session.closedAt||
+   [0,6].includes(new Date(spec.date+'T12:00:00Z').getUTCDay())||typeof codec?.hashBytes!=='function'||typeof codec?.decodeText!=='function')fail('SPEC');
+ const request={iem_cd:spec.code,end_dt:spec.date.replace(/-/g,''),count:'2',maxavg:'0',gubun:'3',xtick:'0001',today_cls:'0',market_cls:'1'};
+ if(response?.endpoint!=='/gbstock/quote/v1/period'||!same(response.request,request)||response.contractSha!==spec.contractSha||
+   !Number.isSafeInteger(response.observedAt)||response.observedAt<spec.session.closedAt||response.observedAt>now)fail('REQUEST');
+ if([401,403].includes(response.status))return out('ACCESS_HELD');
+ if(response.status===429)return out('RATE_LIMITED');
+ if(response.status!==200)return out('TEMPORARY_FAILURE');
+ if(response.unadjustedVerified!==true||!response.bytes?.length||response.bytes.length>2000000||!hex(response.rawSha)||
+    codec.hashBytes(response.bytes)!==response.rawSha)fail('RAW');
+ let b;try{b=JSON.parse(codec.decodeText(response.bytes));}catch(_){fail('JSON');}
+ if(!Array.isArray(b?.Output_0)||b.Output_0.length!==1||!Array.isArray(b.Output_1)||
+    ![spec.code,spec.providerSymbol].includes(b.Output_0[0]?.iem_cd))fail('IDENTITY');
+ // Match the existing legacy year-first NH date formats, never guess
+ // foreign date format or select an older row as an exact close.
+ function normalize(v){
+  if(typeof v!=='string')fail('DATE_FORMAT');
+  let d=v;
+  if(/^\d{8}$/.test(v))d=v.slice(0,4)+'-'+v.slice(4,6)+'-'+v.slice(6);
+  else if(/^\d{2}\/\d{2}\/\d{2}$/.test(v)&&spec.date.slice(0,2)==='20')d='20'+v.replace(/\//g,'-');
+  if(!day(d))fail('DATE_FORMAT');
+  return d;
+ }
+ const hits=b.Output_1.filter(r=>normalize(r.trade_date)===spec.date&&(!r.bsop_date||normalize(r.bsop_date)===spec.date));
+ if(hits.length>1)fail('DUPLICATE_DATE');
+ if(!hits.length)return out('NO_EXACT_US_ROW');
+ const row=hits[0],price=Number(row.close_prc);
+ if((row.iem_cd&&![spec.code,spec.providerSymbol].includes(row.iem_cd))||
+    !/^\d+(?:\.\d+)?$/.test(String(row.close_prc))||!Number.isFinite(price)||price<=0)fail('PRICE_OR_IDENTITY');
+ return out('US_RAW_PARSED_SHADOW',{date:spec.date,code:spec.code,source:'NH_REGULAR_CLOSE',price,currency:'USD',
+  rawSha:response.rawSha,sessionSha:spec.session.evidenceSha,contractSha:spec.contractSha,observedAt:response.observedAt});
+}

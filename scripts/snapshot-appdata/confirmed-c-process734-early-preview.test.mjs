@@ -146,7 +146,7 @@ function realFxFixture(){
  // Domestic extracts remain synthetic verified-reader responses for this
  // combined test; FX uses real legacy policy, BIFF8 and original hash replay.
  x.readers.readArtifacts=(prior,date)=>r.readArtifacts(prior,date);
- return {x,objects,props,raw,policy,standalone,readers:r,io:env};
+ return {x,objects,props,raw,policy,standalone,readers:r,io:env,codec};
 }
 test('actual KMB dated envelope, BIFF8 decoder, original policy and raw pin support preview without nightly archive',()=>{
  const f=realFxFixture(),a=f.readers.readArtifacts(f.x.b,DAY);
@@ -171,4 +171,106 @@ test('partial domestic population cannot be called exact KRX coverage, even if p
  const s=x.f.actual().source;x.domestic.source=s;x.artifacts.source=s;x.fx.proof.historicalSource=s;
  const p=x.run();assert.equal(p.outcome,'SOURCE_HELD');assert.equal(p.missing[0].reason,'EXACT_DOMESTIC_POPULATION_MISSING');
  assert.equal(x.f.stats().calcCount,0);
+});
+
+vm.runInContext(['confirmed-c-process734-fx-us','confirmed-c-process734-dispatch-display','confirmed-c-process734-compact-queue'].map(load).join('\n'),ctx);
+function actualFxBridge(){
+ const f=realFxFixture(),x=f.x,root='confirmed_install_'+x.f.cfg.epoch+'_',queried=[],media=[];
+ const env={...f.io,get:k=>{queried.push(k);return f.io.get(k);},readAppData:r=>{media.push(r.sha);return f.io.readAppData(r);}};
+ const bridge=ctx._makeConfirmedC734ExistingFx_(x.f.cfg,env,x.b,f.codec);
+ const job={...x.f.job('FX'),provider:'KMB_MAR_2026',planSha:f.policy.sha,expiresAt:x.f.body.expiresAt};
+ return {...f,bridge,job,queried,media,root,probe:()=>bridge.probe(job,x.source)};
+}
+test('C FX bridge consumes actual KMB raw/approval and standalone pin, ignores unrelated closeout without claiming final',()=>{
+ const f=actualFxBridge();f.props.set(f.root+'joint_auto_closeout_'+DAY,'unrelated malformed old receipt');
+ const p=f.probe();assert.equal(p.outcome,'EXISTING_REPLAY_VERIFIED');assert.equal(p.receiptSha,f.raw.sha);
+ assert.equal(p.proofKind,'CANDIDATE_KMB_READONLY_REPLAY');assert.equal(p.closeoutInspected,false);assert.equal(p.publicationAuthorized,false);
+ assert.equal(p.providerCallAuthorized,false);assert.equal(p.recheck(),true);
+ assert.equal(f.media.filter(s=>s===f.raw.sha).length,1);
+ assert.equal(f.queried.includes(f.root+'joint_auto_closeout_'+DAY),false);
+ assert.equal(p.proofSha,p.replaySha);assert.equal(p.sourceJobSha,hash(ctx._confirmedInputCanonical_([f.x.f.cfg.epoch,'joint_auto_kmb_',DAY])));
+});
+test('FX original retained receipt stays held on source/plan changes and 2027 is never misclassified as MAR',()=>{
+ const f=actualFxBridge(),pin=f.root+'joint_auto_kmb_'+DAY,old=JSON.parse(f.props.get(pin));
+ f.props.set(pin,JSON.stringify({...old,observedSource:{...f.x.source,sourceGeneration:999}}));
+ assert.equal(f.probe().outcome,'RETAINED_REPLAY_REQUIRED');assert.equal(f.media.length,0);
+ const a=actualFxBridge();a.job.planSha=hash('new policy');assert.equal(a.probe().outcome,'RETAINED_REPLAY_REQUIRED');
+ assert.equal(a.bridge.probe({...a.job,date:'2027-01-04'},a.x.source).outcome,'FX_SCOPE_HELD');
+ assert.equal(a.bridge.probe({...a.job,date:'2026-99-99'},a.x.source).outcome,'FX_SCOPE_HELD');
+ assert.equal(a.bridge.probe({...a.job,provider:'TWAP'},a.x.source).outcome,'FX_SCOPE_HELD');
+});
+test('FX original RAW pin removal, tampering, pointer drift and missing receipt cannot authorize a source',()=>{
+ const q=actualFxBridge();q.props.delete(q.standalone);assert.throws(q.probe,/RAW_PIN/);
+ const r=actualFxBridge();r.objects.get(r.raw.id).text+=' ';assert.throws(r.probe,/DIGEST/);
+ const s=actualFxBridge(),p=s.probe();s.props.delete(s.standalone);assert.equal(p.recheck(),false);
+ const a=actualFxBridge();a.props.delete(a.root+'joint_auto_kmb_'+DAY);
+ assert.equal(a.probe().outcome,'NO_CURRENT_RECEIPT');assert.equal(a.probe().providerCallAuthorized,false);
+});
+test('actual FX proof adopts compact dispatch, restart does not re-read policy or fetch raw; witness is not a stored replay',()=>{
+ const f=actualFxBridge(),x=f.x,req=x.f.req(),core=x.f.c,job=f.job;
+ const review={scope:'C734_QUEUE_SHADOW_ONLY',epoch:x.f.cfg.epoch,policySha:req.policySha,expiresAt:x.f.body.expiresAt,
+  jobKeys:[core.jobKey(job)],previewTargets:{[DAY]:[core.jobKey(job)]}};
+ const body={schema:1,epoch:x.f.cfg.epoch,reviewSha:digest(review),policySha:review.policySha,revision:1,jobs:[job]};
+ let prop=null,locked=false,calls=0,n=0;const lock=fn=>{assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}};
+ const io={scope:'C734_COMPACT_SHADOW_ONLY',hash,byteLength:Buffer.byteLength,get(){assert.ok(locked);return prop;},set(_k,v){assert.ok(locked);prop=v;}};
+ const open=()=>ctx._makeConfirmedC734CompactQueue_(x.f.cfg,core,review,DAY,[job],io);
+ let state=open();lock(()=>state.seed({body,sha:digest(body)}));
+ const deny=()=>{throw Error('NEW_PROVIDER_OR_WRITER');};
+ const ports={scope:'C734_SYNTHETIC_QUEUE_ONLY',hash,now:x.f.now,lock,read:()=>state.read(),compareAndSet:(a,b)=>state.compareAndSet(a,b),
+  canStart:()=>true,nonce:()=>String(++n),collect:deny,recover:deny,replay:deny,
+  reuseExisting(j,source){assert.equal(locked,false);calls++;return f.bridge.probe(j,source);}};
+ const dispatch=()=>ctx._makeConfirmedC734DispatchCandidate_(x.f.cfg,core,ports,review);
+ const out=dispatch().run(req);assert.equal(out.actions[0].outcome,'EXISTING_REPLAY_ADOPTED');
+ const checkpoint=lock(()=>state.read()).body.jobs[0];assert.equal(checkpoint.receiptSha,f.raw.sha);assert.equal(checkpoint.attempts,0);
+ assert.equal(f.media.filter(s=>s===f.raw.sha).length,1);state=open();const reads=x.f.stats().policyReads;
+ assert.equal(dispatch().run(req).outcome,'IDLE');assert.equal(x.f.stats().policyReads,reads);assert.equal(calls,1);
+ assert.equal(dispatch().readyHint(req).outcome,'PREVIEW_READY_HINT');
+});
+test('US committed exact date cannot manufacture official provider proof or treat a carry row as fresh',()=>{
+ const x=previewFixture(),job={lane:'US',date:PREV,provider:'NH_REGULAR_CLOSE'};
+ const run=(b=x.b,j=job)=>ctx._auditConfirmedC734UsExisting_(x.f.cfg,b,j,ctx._confirmedInputManifest_(b,hash).source,hash);
+ const ok=run();assert.equal(ok.outcome,'US_ORIGINAL_PROOF_REQUIRED');assert.equal(ok.reviewedTradedCodeCount,1);
+ assert.equal(ok.providerCallAuthorized,false);assert.equal(ok.publicationAuthorized,false);
+ assert.equal(run(x.b,{...job,date:DAY}).outcome,'US_COMMITTED_DATE_MISMATCH');
+ const old=clone(x.b),p=old.inputs.closingPrices;p.data.find(r=>r[1]==='NVDA')[0]='2026-12-24';p.contentSha=digest(p.data);
+ assert.equal(run(old).outcome,'US_EXACT_COMMITTED_ROWS_MISSING');
+ assert.equal(ctx._auditConfirmedC734UsExisting_(x.f.cfg,x.b,job,{manifestSha:hash('other')},hash).outcome,'US_SOURCE_DRIFT');
+});
+test('existing source router calls only selected lane and holds US instead of invoking domestic/FX raw',()=>{
+ const f=actualFxBridge(),x=f.x;let domestic=0,fx=0;
+ const route=ctx._makeConfirmedC734ExistingReuseRouter_(x.f.cfg,x.b,hash,{probe(){domestic++;return {outcome:'TEST_DOMESTIC'};}},
+  {probe(j,s){fx++;return f.bridge.probe(j,s);}},DAY);
+ assert.equal(route({lane:'US',date:PREV},x.source).outcome,'US_ORIGINAL_PROOF_REQUIRED');
+ assert.equal(domestic+fx,0);assert.equal(route(f.job,x.source).outcome,'EXISTING_REPLAY_VERIFIED');assert.equal(fx,1);assert.equal(domestic,0);
+ assert.equal(route({lane:'F00001'},x.source).outcome,'TEST_DOMESTIC');assert.equal(domestic,1);
+});
+test('one invocation shares immutable KMB media across queue adoption and real preview read, pointers remain live',()=>{
+ const f=realFxFixture(),x=f.x,reads=[];
+ const env=ctx._makeConfirmedC734InvocationMediaCache_(x.f.cfg,{...f.io,readAppData:r=>{reads.push(r.sha);return f.io.readAppData(r);}});
+ const fx=ctx._makeConfirmedC734ExistingFx_(x.f.cfg,env,x.b,f.codec),job={lane:'FX',date:DAY,provider:'KMB_MAR_2026',planSha:f.policy.sha};
+ const p=fx.probe(job,x.source);assert.equal(p.outcome,'EXISTING_REPLAY_VERIFIED');
+ const actual=ctx._makeC734EarlyReadersFromExisting_(x.f.cfg,env,{read(){throw Error('NO_BACKUP');}},f.codec);
+ const out=actual.readArtifacts(x.b,DAY);assert.equal(out.components.fx.rawSha,p.rawSha);
+ assert.equal(reads.filter(s=>s===f.raw.sha).length,1);
+ // Exact pin checks still see removed current RAW even when its original bytes are cached.
+ f.props.delete(f.standalone);assert.equal(p.recheck(),false);assert.throws(()=>actual.readArtifacts(x.b,DAY),/RAW_PIN/);
+});
+test('US candidate parser uses original NH overseas period contract exact row/symbol and actual raw hash without collection',()=>{
+ const x=previewFixture(),date=PREV,closedAt=Date.parse(date+'T21:00:00Z'),observedAt=closedAt+60000;
+ const spec={scope:'C734_US_RAW_CANDIDATE_ONLY',date,code:'NVDA',providerSymbol:'NVDA',currency:'USD',contractSha:hash('contract'),
+  symbolReviewSha:hash('symbol'),session:{date,market:'US',status:'OPEN',verified:true,evidenceSha:hash('calendar'),closedAt}};
+ const req={iem_cd:'NVDA',end_dt:date.replaceAll('-',''),count:'2',maxavg:'0',gubun:'3',xtick:'0001',today_cls:'0',market_cls:'1'};
+ const response=(body,over={})=>{const bytes=Buffer.from(JSON.stringify(body));return {status:200,endpoint:'/gbstock/quote/v1/period',request:req,
+  contractSha:spec.contractSha,observedAt,bytes,rawSha:hash(bytes),unadjustedVerified:true,...over};};
+ const body={Output_0:[{iem_cd:'NVDA'}],Output_1:[{trade_date:'20261224',close_prc:'5.0'},{trade_date:'20261228',bsop_date:date,close_prc:'6.25'}]};
+ const run=(r=response(body),s=spec)=>ctx._parseConfirmedC734UsNhRaw_(x.f.cfg,s,r,{hashBytes:hash,decodeText:b=>b.toString('utf8')},observedAt+1000);
+ const a=run();assert.equal(a.outcome,'US_RAW_PARSED_SHADOW');assert.equal(a.price,6.25);assert.equal(a.providerCallAuthorized,false);
+ assert.equal(a.publicationAuthorized,false);assert.equal(a.rawSha,response(body).rawSha);
+ assert.equal(run(response({...body,Output_1:[body.Output_1[0]]})).outcome,'NO_EXACT_US_ROW');
+ assert.equal(run(response(body,{status:403})).outcome,'ACCESS_HELD');assert.equal(run(response(body,{status:429})).outcome,'RATE_LIMITED');
+ assert.throws(()=>run(response({...body,Output_0:[{iem_cd:'OTHER'}]})),/IDENTITY/);
+ assert.throws(()=>run(response({...body,Output_1:[body.Output_1[1],body.Output_1[1]]})),/DUPLICATE_DATE/);
+ assert.throws(()=>run(response(body,{rawSha:hash('different')})),/RAW/);
+ assert.throws(()=>run(response(body,{request:{...req,today_cls:'1'}})),/REQUEST/);
+ assert.throws(()=>run(response(body),{...spec,session:{...spec.session,status:'CLOSED'}}),/SPEC/);
 });
