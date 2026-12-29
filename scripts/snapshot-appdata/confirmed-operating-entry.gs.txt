@@ -32,8 +32,8 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
   if(write&&(c.writesOpen!==true||!excluded(c)))
    fail('SAVES_PAUSED');
  }
- function ready(route,requested,view){
-  const p=io.resolveTarget(route,requested,view.currentInput);
+ function ready(route,requested,view,scoped=null){
+  const p=scoped?scoped.confirm(view.currentInput):io.resolveTarget(route,requested,view.currentInput);
   if(!p||!day(p.date)||(requested!==null&&p.date!==requested)||
      !same(p.source,view.currentInput)||p.confirmed!==true||
      !hex(p.readinessSha))fail('SOURCE_NOT_READY');
@@ -340,7 +340,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    }
    let proof;
    try{
-    proof=probe?.job?scoped.confirm(view.currentInput):mutationReadiness||ready(publishedImpact?'DEVICE':binding,requested,view);
+    proof=mutationReadiness||ready(publishedImpact?'DEVICE':binding,requested,view,scoped);
    }
    catch(err){
     // Only an authenticated clock with an exact missing-target result can
@@ -379,10 +379,9 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
    }
    mark('EVALUATION_INPUT','RETURNED');
    checkedControl(true);
+   if(probe)probe.verify();
    if(probe?.job){
-    if(!same(proof,candidate)||!same(proof.source,view.currentInput)||proof.confirmed!==true||
-       !day(proof.date)||!hex(proof.readinessSha))fail('MIDNIGHT_REVIEW_DRIFT');
-    probe.verify();
+    if(!same(proof,candidate))fail('MIDNIGHT_REVIEW_DRIFT');
     // Preserve the scheduled recovery proof contract. No coordinator or
     // save was invoked. This says nothing about other dates or queues.
     mark('EVALUATION_READBACK','RETURNED');

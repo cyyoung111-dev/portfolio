@@ -469,9 +469,10 @@ function _makeConfirmedPortfolioRuntime_(port,cfg){
     publish(){fail('MIDNIGHT_READ_ONLY');}
    },cfg);
    const {head,receipt}=reader.lookupConfirmedJob({...auth(req),kind,date,eventId,source});
-   if(!same(head.source,source))return null;
+   // Resolve even a stale hint against the actual head. It can never
+   // qualify as a receipt for that new source.
    const checkpoint=_confirmedJobCheckpoint_(head);
-   const current=receipt&&same(snapshotSource,source)&&same(receipt.source,source)&&
+   const current=receipt&&same(head.source,source)&&same(snapshotSource,source)&&same(receipt.source,source)&&
     receipt.generation===head.generation&&receipt.afterDigest===head.digest&&
     (receipt.outcome==='UNCHANGED')===(receipt.beforeDigest===receipt.afterDigest);
    return {view:{checkpoint,currentInput:head.source},

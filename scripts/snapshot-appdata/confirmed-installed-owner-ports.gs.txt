@@ -606,8 +606,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
    const pin=controlSnapshot(),catalog=record(pin.control.readinessRef,'readiness');
    if(!Array.isArray(catalog.entries))fail('READINESS');
    const rows=catalog.entries.filter(r=>r.route===binding.handler);
-   if(rows.length!==1)return null;
-   const candidate=rows[0];
+   const candidate=rows.length===1?rows[0]:null;
    return {candidate,confirm(source){
     requireLease();
     if(now()>=pin.validUntil||!same(pin.ref,json(prefix+'control_ref')))fail('MIDNIGHT_CONTROL_DRIFT');
