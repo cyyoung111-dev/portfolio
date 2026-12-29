@@ -721,3 +721,29 @@ Still incomplete: other direct C operation contracts (normal provider collection
 control/plan successor, read-only display/token/dividend, history and closeout),
 C-only work issuer and complete actual fenced transition, 2027 supplier/admission.
 Do not activate just because the old regular-clock bridge still passes tests.
+
+### 2026-12-29 21:15 KST — C typed source and maintenance operations
+C_MARKET_DATE restricts normal market source selection under the existing
+signed plan to exact date and explicitly approved fund members (1–2); no
+synthetic plan, no broad rotation, and no repeated provider request for an
+already checked receipt, denied route or unpublished cooldown. The private
+physical event binds the source target; an incomplete match is a safe wait.
+C_FX_DATE admits only the still-reviewed exact MAR source-only policy.
+C_NH_SESSION, C_DISPLAY, C_DIVIDEND and C_HISTORY_DATE invoke the specific
+existing protected core functions, not the aggregate legacy wrapper.
+A source-only receipt does not represent a valuation. Normal NAV requires
+all exact replay/date-extract proofs; close requires the one matching replay.
+Known returned C deferrals persist per-task bounded cooldowns without changing
+approved dates/windows. A second due operation may run while the first waits;
+unknown Writer outcome still holds. Real C owner-entry fixture demonstrates
+partial NAV budget stop, independent display completion, idle no remote,
+then source resume/ACK. 2027 C evaluation/history can only use an exact,
+immutable reviewed stored-input/no-provider successor grant tied to plan,
+activation, policy, consumer, window and expiry; absent proof or FX/provider
+work remains held. No actual such grant, 2027 TWAP contract or successor
+activation was issued. Isolated 314/314 across C scheduler, NAV rotation,
+owner ports, financial calculator, joint recovery; prior full CI 3/3.
+Remaining blockers: exact C-only work/approval issuer, explicit active plan
+and C grant successor transition/rebinding, actual fenced 9→3 switch. The
+old seven-duty REGULAR proposal remains a rehearsal only, not a production
+C-only authorization. No real operation, original data, or triggers changed.

@@ -1207,6 +1207,18 @@ function _runIndependentScheduledSource734_(request,io){
   jobs=jobs.filter(j=>j.to===request.retryTargetDate);
  }
 
+ const cTask=request.c15ExactSource;
+ if(cTask!==undefined){
+  if(early||earlyClose||ownerExact!==undefined||hourly||!day(cTask.date)||cTask.date>today||
+     !['NAV','CLOSE'].includes(cTask.kind)||!Array.isArray(cTask.codes)||
+     (cTask.kind==='NAV'?(request.handler!=='runPortfolioMorningKrxBackfill0845'||!cTask.codes.length||cTask.codes.length>2||
+       new Set(cTask.codes).size!==cTask.codes.length||cTask.codes.some(c=>!['F00001','F00002'].includes(c))):
+       request.handler!=='runDailyPortfolioClose1900'||cTask.date!==today||cTask.codes.length))fail('C15_EXACT_SOURCE');
+  jobs=jobs.filter(j=>j.kind===cTask.kind&&(cTask.kind==='NAV'?j.from===cTask.date&&j.to===cTask.date&&cTask.codes.includes(j.code):j.targetDate===cTask.date));
+  if(jobs.length!==(cTask.kind==='NAV'?cTask.codes.length:1)||jobs.some(j=>j.runDayStatus!=='OPEN')||
+     cTask.kind==='NAV'&&new Set(jobs.map(j=>j.code)).size!==cTask.codes.length)
+   return {outcome:'C15_EXACT_SOURCE_WAIT',jobs:[],confirmed:false,sourceEvidenceVerified:false};
+ }
  if(!jobs.length)return {outcome:'NO_REVIEWED_SOURCE_JOB',jobs:[]};
  let rotate=false;const roundEnds=new Map();
  const retryUntil=(p,spec,key)=>{
@@ -1218,7 +1230,7 @@ function _runIndependentScheduledSource734_(request,io){
   const limited=p.result?.httpStatus===429||p.result?.transport?.some(t=>t.status===429);
   return p.observedAt+(limited?7200000:3600000);
  };
- if(jobs.some(j=>j.navObservationThrough)){
+ if(cTask===undefined&&jobs.some(j=>j.navObservationThrough)){
   // Existing clocks keep a bounded provider budget. Previously verified RAW
   // is never downloaded again merely because another observation day arrived.
   if(jobs.some(j=>j.kind!=='NAV'))fail('OBSERVATION_LANE');
@@ -1746,6 +1758,7 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
     !Number.isFinite(Date.parse(retryTargetDate+'T00:00:00Z'))||new Date(retryTargetDate+'T00:00:00Z').toISOString().slice(0,10)!==retryTargetDate))return null;
  const p=_confirmedInstalledPorts_(),env=_ownerControlRecordGasEnv1680_(),cfg=p.cfg,prefix='confirmed_install_'+cfg.epoch+'_';
  const today=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd');
+ const cTask=!ownerRetry&&typeof _confirmedC15ExactSource734_==='function'?_confirmedC15ExactSource734_(event,handler):null;
  // No lock across network calls; actual publication remains separately fenced.
  p.ownerIo.withVerifiedReadFence(()=>{
   const c=p.ownerIo.readOwnerControl();
@@ -1869,7 +1882,7 @@ function _ownerRunScheduledMarketSourceGas734_(handler,event,ownerRetry,budget=n
   return value;
  };
  let collected=_runIndependentScheduledSource734_({handler,today,inboxOnly,earlyCloseOnly,...(!inboxOnly&&!earlyCloseOnly&&handler==='runPendingTradeSnapshotRebuild'?{retryTargetDate}:{}),
-  ...(exactOwner?{ownerRetryTarget:{code:ownerRetry.code,date:ownerRetry.targetDate}}:{})},{
+  ...(cTask?{c15ExactSource:cTask}:{}),...(exactOwner?{ownerRetryTarget:{code:ownerRetry.code,date:ownerRetry.targetDate}}:{})},{
   hash:env.hash,now:env.now,readPrior,readPlan,
   mayStartProvider:kind=>typeof budget?.mayStart!=='function'||budget.mayStart(kind==='CLOSE'?105000:75000),
   collectClose(request,job){
@@ -3656,6 +3669,9 @@ function _rollingPublicationConsumerSha734_(hash){
    typeof _confirmedC15ReturnedDeferral734_==='function'?_confirmedC15ReturnedDeferral734_:'C15_DEFERRAL_MISSING',
    typeof runConfirmedC15Dispatcher734==='function'?runConfirmedC15Dispatcher734:'C15_ENTRY_MISSING',
    typeof _confirmedC15ExactTask734_==='function'?_confirmedC15ExactTask734_:'C15_TASK_BINDING_MISSING',
+   typeof _confirmedC15ExactSource734_==='function'?_confirmedC15ExactSource734_:'C15_SOURCE_BINDING_MISSING',
+   typeof _confirmedC15StoredSuccessor734_==='function'?_confirmedC15StoredSuccessor734_:'C15_STORED_SUCCESSOR_MISSING',
+   typeof _confirmedC15CloseReplay734_==='function'?_confirmedC15CloseReplay734_:'C15_CLOSE_READBACK_MISSING',
    typeof _dispatchConfirmedC15Owner734_==='function'?_dispatchConfirmedC15Owner734_:'C15_DIRECT_DISPATCH_MISSING',
    typeof _confirmedC15VerifiedEvaluation734_==='function'?_confirmedC15VerifiedEvaluation734_:'C15_EVAL_READBACK_MISSING',
    _ownerExecuteJointScheduledCashGas734_,

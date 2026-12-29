@@ -241,9 +241,10 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      return list;
     },now:io.now,hash:io.hash,runNonce:io.runNonce});
    const role=CONFIRMED_PORTFOLIO_HANDLER_ROLE_[handler];
+   const c15History=['runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010'].includes(handler);
    const c15Date=typeof _confirmedC15ExactTask734_==='function'?
-    _confirmedC15ExactTask734_(event,handler,'C_EVALUATE_DATE'):null;
-   if(c15Date&&(role!=='CALCULATE_IMPACT_DATE'||handler!=='runPendingTradeSnapshotRebuild'))
+    _confirmedC15ExactTask734_(event,handler,c15History?'C_HISTORY_DATE':'C_EVALUATE_DATE'):null;
+   if(c15Date&&!c15History&&(role!=='CALCULATE_IMPACT_DATE'||handler!=='runPendingTradeSnapshotRebuild'))
     fail('C15_EVALUATION_ROUTE');
    const c15Wait=()=>({outcome:'C15_EXACT_DATE_WAIT',date:c15Date,calculationExecuted:false});
    // After authenticating the existing clock, defer optional heavy work while
@@ -345,7 +346,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
      requested=progress.nextDate;
     }
    }
-   if(c15Date&&requested!==c15Date)return c15Wait();
+   if(c15Date&&!c15History&&requested!==c15Date)return c15Wait();
    let proof;
    try{
     proof=mutationReadiness||ready(publishedImpact?'DEVICE':binding,requested,view,scoped);

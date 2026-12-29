@@ -387,9 +387,9 @@ test('C15 actual GAS entry builds projection, validates immutable records, consu
  set('c15_change_epoch','next');files[workRef.id].text+=' ';assert.throws(run,/DIGEST/);assert.equal(lanes,1);
 });
 
-for(const early of [false,true])test('C15 actual returned '+(early?'source partial budget':'regular budget')+' deferral remains due then resumes exactly once',()=>{
+for(const early of [false,true,'C'])test('C15 actual returned '+(early==='C'?'C independent cooldown':early?'source partial budget':'regular budget')+' deferral remains due then resumes exactly once',()=>{
  const x=c15(),cfg={...x.q.cfg,triggers:Object.fromEntries(Object.entries(x.io.readRegistry()).map(([k,{handler,...v}])=>[k,v]))},root='confirmed_install_'+cfg.epoch+'_';
- const props={},files={},set=(k,v)=>props[root+k]=JSON.stringify(v),now=x.io.now();
+ const props={},files={},set=(k,v)=>props[root+k]=JSON.stringify(v);let now=x.io.now();
  const records=(kind,data)=>{
   const {epoch,projectId,cloudAppId,packageSha}=cfg;
   const text=JSON.stringify({epoch,projectId,cloudAppId,packageSha,kind,...data}),sha=hash(text);
@@ -398,11 +398,13 @@ for(const early of [false,true])test('C15 actual returned '+(early?'source parti
  const canon=ctx._confirmedInputCanonical_,ref=k=>({sha:hash(k)}),source={sourceGeneration:15,manifestSha:hash('state')},head={revision:3};
  const registryRef=records('c15-registry-734',{cfg:x.q.cfg,original:x.q.inventory,renewal:x.q.renewal,dispatcher:x.d});
  const active=ref('plan'),activation=ref('act'),policyRef=ref('policy'),expiresAt=x.a.expiresAt;
- const w={...x.task(early?2:0,590,650),route:early?'EARLY_NAV':'REGULAR',fullRole:!early},job={...w,windowSha:hash(canon(w))};
+ const w={...x.task(early?2:0,590,650),route:early==='C'?'C_MARKET_DATE':early?'EARLY_NAV':'REGULAR',fullRole:!early},job={...w,windowSha:hash(canon(w))};
+ const w2={...x.task(0,595,650),route:'C_DISPLAY',fullRole:false},job2={...w2,windowSha:hash(canon(w2))};
+ const windows=early==='C'?[w,w2]:[w],tasks=early==='C'?[job,job2]:[job];
  const workRef=records('c15-work-734',{policySha:policyRef.sha,source,ownerReviewed:true,targetSha:x.p.targetSha,
-  tasks:[job],auditAt:expiresAt,expiresAt,revision:1,rebuildApproved:true,generationFloor:0});
+  tasks,auditAt:expiresAt,expiresAt,revision:1,rebuildApproved:true,generationFloor:0});
  const restoreRef=records('c15-restore-734',{ownerReviewed:true,targetSha:x.p.targetSha,source,backupReadback:true,rawVerified:true,restoreReadOnly:true});
- const approval=records('c15-approval-734',{...x.a,registryRef,active,activation,policyRef,windows:[w],workRef,restoreRef,
+ const approval=records('c15-approval-734',{...x.a,registryRef,active,activation,policyRef,windows,workRef,restoreRef,
   projectionApproved:true,revision:1,scope:'C15_EXACT_SCHEDULE_734',approvalReceipt:'issue734-comment-123'});
  const common={expiresAt,targetSha:x.p.targetSha,c15ApprovalSha:approval.sha,ownerReviewed:true};
  const control=records('control',{mode:'CONFIRMED',expiresAt,c15ApprovalSha:approval.sha,c15RegistrySha:registryRef.sha,c15TargetSha:x.p.targetSha,c15ExpiresAt:expiresAt,exclusionReceiptSha:hash('exclude'),
@@ -413,7 +415,7 @@ for(const early of [false,true])test('C15 actual returned '+(early?'source parti
  set('c15_owner_approval_ref',approval);set('market_source_plan_ref',active);set('rolling_domestic_activation_'+active.sha,activation);
  set('renew_receipt_734',{triggerVerified:true,outcome:'RENEWED',mode:'CONFIRMED',operatingSchedules:2,controlSha:control.sha,sourceGeneration:15,expiresAt});
  props.confirmed_install_config_v1=JSON.stringify(cfg);props['confirmed_input_v1_'+cfg.epoch+'_head']=JSON.stringify(head);
- let lanes=0,reads=0,batches=0;
+ let lanes=0,reads=0,batches=0,display=0;
  const env={hash,now:()=>now,get:k=>props[k]??null,set:(k,v)=>props[k]=v,readAppData:r=>{reads++;return files[r.id];}};
  const ports={cfg,ownerIo:{withVerifiedReadFence:f=>f(),readOwnerControl:()=>({ownerVerified:true,routeActive:true,newWritersOpen:true,
   legacyExcluded:true,exclusionReceiptSha:hash('exclude'),fenceReceiptSha:hash('fence')})},operatingIo:{scheduledBackupHoldReason:()=>null}};
@@ -434,9 +436,12 @@ for(const early of [false,true])test('C15 actual returned '+(early?'source parti
   const navJobs=[{code:'F00001',date:w.date,jobSha:hash('nav-1')},{code:'F00002',date:w.date,jobSha:hash('nav-2')}];
   // Exact source route is covered separately by the real two-fund admission;
   // this fixture isolates the owner entry's continuation/ACK behavior.
-  gas._confirmedC15Route734_=()=>({handler:x.p.lanes[0],mode:'REVIEWED_INBOX_ONLY',navJobs});
+  gas._confirmedC15Route734_=(env,cfg,t)=>t.route==='C_DISPLAY'?{handler:x.p.lanes[0],mode:'C_DISPLAY',targetDate:t.date}:
+   early==='C'?{handler:x.p.lanes[2],mode:'C_MARKET_DATE',sourceKind:'NAV',targetDate:t.date,navCodes:['F00001','F00002'],navJobs}:
+   {handler:x.p.lanes[0],mode:'REVIEWED_INBOX_ONLY',navJobs};
+  gas._ownerRefreshExistingAppDisplay734_=()=>{display++;return {outcome:'DISPLAY_COPY_VERIFIED'};};
   gas._ownerRunScheduledMarketSourceGas734_=(r,e)=>{
-   assert.equal(e,x.event);assert.equal(r.mode,'REVIEWED_INBOX_ONLY');lanes++;
+   assert.equal(e,x.event);if(early==='C')assert.equal(r,x.p.lanes[2]);else assert.equal(r.mode,'REVIEWED_INBOX_ONLY');lanes++;
    const jobs=navJobs.map(j=>({jobSha:j.jobSha,outcome:'SOURCE_ONLY',receiptSha:hash('receipt'+j.code)}));
    const replays=navJobs.map(j=>({jobSha:j.jobSha,outcome:'VERIFIED_RAW_REPLAY_ONLY',receiptSha:hash('replay'+j.code),
      dateExtracts:[{kind:'nav',sourceDate:j.date,rowsSha:hash('rows'+j.code),ref:{sha:hash('extract'+j.code)}}]}));
@@ -448,8 +453,14 @@ for(const early of [false,true])test('C15 actual returned '+(early?'source parti
  assert.equal(run(),'PROJECTION_READBACK');assert.equal(run(),'INDEX_VERIFIED');assert.equal(lanes,1);
  const deferred=JSON.parse(props[root+'c15_clock_ack']);
  assert.deepEqual(deferred.positions,[]);assert.equal(deferred.deferred.position,0);
+ if(early==='C'){
+  assert.deepEqual(deferred.cooldowns,[[0,now+900000]]);
+  assert.equal(run(),'INDEX_VERIFIED');assert.equal(display,1);assert.equal(lanes,1);
+  assert.equal(run(),'IDLE');assert.equal(lanes,1);
+  now+=900000;
+ }
  assert.equal(run(),'INDEX_VERIFIED');assert.equal(lanes,2);
- const ack=JSON.parse(props[root+'c15_clock_ack']);assert.deepEqual(ack.positions,[0]);assert.equal(ack.deferred,undefined);
+ const ack=JSON.parse(props[root+'c15_clock_ack']);assert.deepEqual(ack.positions,early==='C'?[1,0]:[0]);assert.equal(ack.deferred,undefined);
  const prior=reads,n=batches;assert.equal(run(),'IDLE');assert.equal(batches,n+1);assert.equal(reads,prior);assert.equal(lanes,2);
  console.log('FIX: explicit returned deferral retained, next real wake executes once, following wake idle');
 });
@@ -958,4 +969,52 @@ test('C exact evaluation lost acknowledgement uses only same-date same-source sa
  journal=[{...r,dates:['2026-12-27']}];assert.throws(run,/C15_EVAL_RECEIPT/);
  journal=[r];actualRows=[];assert.throws(run,/C15_EVAL_RECEIPT/);
  actualRows=rows;current={revision:39};assert.throws(run,/C15_EVAL_DRIFT/);
+});
+
+test('C source and optional maintenance direct lanes never call the old full-clock wrapper',()=>{
+ const x=c15(),g=vm.createContext({}),today='2026-12-29',target='2026-12-28',h=hash('plan');
+ for(const f of ['confirmed-input-manifest','confirmed-c-process734-c15-owner'])vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ const event=x.event,run={handler:x.d.handler,triggerUid:x.d.uid,runId:'r'},claim={runId:'r',state:'DIRTY'},cfg=x.q.cfg;
+ let old=0,calls=[];
+ g._confirmedInstalledTrigger_=()=>{old++;throw Error('LEGACY');};
+ g._ownerRunScheduledMarketSourceGas734_=(handler,e)=>{const q=g._confirmedC15ExactSource734_(e,handler);assert.equal(q.date,target);assert.equal(q.kind,'NAV');assert.deepEqual(Array.from(q.codes),['F00002']);calls.push('market');return {};};
+ g._ownerRunScheduledKmbFxGas734_=()=>{calls.push('fx');return {};};
+ g._ownerMaintainNhMorningSessionGas734_=()=>{calls.push('nh');return {};};
+ g._ownerRefreshExistingAppDisplay734_=()=>{calls.push('display');return {};};
+ g._ownerRunScheduledSeibroMonthlyGas734_=()=>{calls.push('dividend');return {};};
+ g._confirmedInstalledEntry_=()=>({handleTrigger(){calls.push('history');return {};}});
+ const env={now:x.io.now,hash},active={eligible:true,planRef:{sha:h},plan:{notBefore:x.io.now()-1000},expiresAt:x.a.expiresAt};
+ g._scheduledMarketJobs734_=()=>[{kind:'NAV',code:'F00002',from:target,to:target,runDayStatus:'OPEN'}];
+ const w={...x.task(2,590,650),date:target,runDay:today,route:'C_MARKET_DATE',operation:'C_MARKET_DATE',sourceKind:'NAV',navCodes:['F00002'],obligationSha:hash('nav'),planSha:h,fullRole:false};
+ const a={expiresAt:active.expiresAt,windows:[w],operationMode:'C_ONLY'},job={...w,windowSha:hash(g._confirmedInputCanonical_(w))};
+ const r=g._confirmedC15Route734_(env,cfg,job,active,a);assert.equal(r.mode,'C_MARKET_DATE');
+ const invoke=route=>g._dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,()=>true,{});
+ invoke(r);assert.equal(g._confirmedC15ExactSource734_(event,r.handler),null);
+ for(const [mode,lane] of [['C_FX_DATE',4],['C_NH_SESSION',0],['C_DISPLAY',0],['C_DIVIDEND',0],['C_HISTORY_DATE',5]])invoke({handler:x.p.lanes[lane],mode,targetDate:today});
+ assert.deepEqual(calls,['market','fx','nh','display','dividend','history']);assert.equal(old,0);
+ assert.equal(g._confirmedC15CloseReplay734_({mode:'C_MARKET_DATE',targetDate:today},{outcome:'SOURCE_COLLECTION_CHECKED',jobs:[],replays:[]}),false);
+ const closing={outcome:'SOURCE_COLLECTION_CHECKED',jobs:[{outcome:'SOURCE_ONLY',jobSha:hash('close'),receiptSha:hash('receipt')}],
+  replays:[{outcome:'VERIFIED_RAW_REPLAY_ONLY',jobSha:hash('close'),receiptSha:hash('proof'),dateExtracts:[{kind:'closingPrices',sourceDate:today,ref:{sha:hash('x')},rowsSha:hash('row')}]}]};
+ assert.equal(g._confirmedC15CloseReplay734_({mode:'C_MARKET_DATE',targetDate:today},closing),true);
+ assert.equal(g._confirmedC15CloseReplay734_({mode:'C_MARKET_DATE',targetDate:target},closing),false);
+});
+
+test('2027 exact stored-input C successor admits evaluation only, never an unreviewed new provider',()=>{
+ const g=vm.createContext({}),x=c15(),today='2027-01-02',now=Date.parse(today+'T09:00:00+09:00'),end=now+3600000;
+ for(const f of ['confirmed-input-manifest','confirmed-c-process734-c15-owner'])vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ const active={eligible:true,planRef:{sha:hash('plan')},policyRef:{sha:hash('policy')},activationRef:{sha:hash('activation')},plan:{notBefore:now-1000},expiresAt:end};
+ const w={...x.task(0,0,60),date:'2026-12-31',runDay:today,earliest:now-1000,deadline:end,expiresAt:end,route:'C_EVALUATE_DATE',operation:'C_EVALUATE_DATE',
+  fullRole:false,obligationSha:hash('obligation'),planSha:active.planRef.sha};
+ const job={...w,windowSha:hash(g._confirmedInputCanonical_(w))};
+ const a={expiresAt:end,windows:[w],operationMode:'C_ONLY',consumerSha:hash('consumer'),storedSuccessorRef:{sha:hash('successor')}};
+ let proof={scope:'C15_STORED_INPUT_ONLY_2027',ownerReviewed:true,approved:true,providerCollectionAuthorized:false,consumerSha:a.consumerSha,
+  planRef:active.planRef,policyRef:active.policyRef,activationRef:active.activationRef,notBefore:now-1000,expiresAt:end,windows:[
+   {windowSha:job.windowSha,jobSha:job.jobSha,date:job.date,runDay:today,operation:job.route}]};
+ g._readJointCashRecord734_=()=>proof;const env={hash,now:()=>now},cfg=x.q.cfg;
+ assert.equal(g._confirmedC15Route734_(env,cfg,job,active,a).mode,'C_EVALUATE_DATE');
+ assert.equal(g._confirmedC15Route734_(env,cfg,job,active,{...a,storedSuccessorRef:null}),null);
+ const previous=proof;proof={...previous,providerCollectionAuthorized:true};assert.equal(g._confirmedC15Route734_(env,cfg,job,active,a),null);
+ proof={...previous,activationRef:{sha:hash('other')}};assert.equal(g._confirmedC15Route734_(env,cfg,job,active,a),null);
+ proof=previous;assert.equal(g._confirmedC15StoredSuccessor734_(env,cfg,{...job,route:'C_FX_DATE'},active,a),false);
+ assert.equal(g._confirmedC15StoredSuccessor734_(env,cfg,{...job,route:'C_MARKET_DATE'},active,a),false);
 });

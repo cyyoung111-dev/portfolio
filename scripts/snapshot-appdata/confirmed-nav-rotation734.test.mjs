@@ -175,3 +175,20 @@ test('a later successful claim rereads another clock’s newly pinned access den
  denied=true;assert.ok(io.claimNavAttempt(spec,jobSha,planSha,null));
  assert.equal(io.readNavAccessDenials(spec.code,plan).PRIMARY,hash('new-denial'));assert.equal(reads,2);
 });
+
+test('C normal source collects only exact date/fund from signed plan and retains denial/cooldown',()=>{
+ const f=fixture(),c=setup(),target='2026-12-24';
+ const req={handler,today:date,c15ExactSource:{kind:'NAV',date:target,codes:['F00002']}};
+ const run=(r=req)=>c._runIndependentScheduledSource734_(r,{...f.io,mayStartProvider:()=>true});
+ assert.equal(run().outcome,'SOURCE_COLLECTION_CHECKED');
+ assert.deepEqual(f.calls,[['F00002',target]]);
+ assert.equal(f.attempts.length,0);
+ run();assert.equal(f.calls.length,1); // no re-fetch during unpublished cooldown
+ const missed=run({...req,c15ExactSource:{kind:'NAV',date:target,codes:['F00001','F00002']}});
+ assert.equal(missed.outcome,'C15_EXACT_SOURCE_WAIT');assert.equal(f.calls.length,1);
+ assert.throws(()=>run({...req,c15ExactSource:{kind:'NAV',date:target,codes:['F00002','F00002']}}),/C15_EXACT_SOURCE/);
+ assert.equal(f.calls.length,1);
+ const d=fixture();d.deny();
+ const out=c._runIndependentScheduledSource734_({handler,today:date,c15ExactSource:{kind:'NAV',date:'2026-12-21',codes:['F00001']}},d.io);
+ assert.equal(out.jobs[0].outcome,'PROVIDER_UNAVAILABLE');assert.equal(d.calls.length,0);
+});

@@ -111,7 +111,10 @@ function _prepareConfirmedC15TransitionPack734_(cfg,original,renewal,dispatcher,
     live.reviewedWindowSetSha!==h(windows)||!plan.lanes.every(l=>windows.some(w=>w.lane===l&&w.route==='REGULAR')))fail('WINDOWS');
  const tasks=windows.map(w=>{
   if(w?.planSha!==live.active.planRef.sha||w.authorized!==true||w.expiresAt>expires||
-     w.deadline<=now||w.runDay>='2027-01-01'||!['REGULAR','EARLY_CLOSE','EARLY_NAV','EARLY_KMB','C_JOINT_DATE','C_EVALUATE_DATE'].includes(w.route)||
+     w.deadline<=now||w.runDay>='2027-01-01'&&(!['C_EVALUATE_DATE','C_HISTORY_DATE'].includes(w.route)||
+      !ref(live.storedSuccessorRef)||live.storedSuccessorVerified!==true||
+      !Array.isArray(live.storedSuccessorWindowShas)||!live.storedSuccessorWindowShas.includes(h(w)))||!['REGULAR','EARLY_CLOSE','EARLY_NAV','EARLY_KMB','C_JOINT_DATE','C_EVALUATE_DATE','C_MARKET_DATE','C_FX_DATE','C_NH_SESSION','C_DISPLAY','C_DIVIDEND','C_HISTORY_DATE'].includes(w.route)||
+     (w.route.startsWith('C_')&&(w.operation!==w.route||w.fullRole!==false||!hex(w.obligationSha)))||
      (['C_JOINT_DATE','C_EVALUATE_DATE'].includes(w.route)&&(w.operation!==w.route||w.fullRole!==false||!hex(w.obligationSha)||w.lane!=='runPendingTradeSnapshotRebuild'))||
      (w.route==='REGULAR'&&w.fullRole!==true)||!hex(w.jobSha))fail('WINDOW');
   return {...w,windowSha:h(w)};
@@ -137,7 +140,8 @@ function _prepareConfirmedC15TransitionPack734_(cfg,original,renewal,dispatcher,
   approval:{scope:'C15_EXACT_SCHEDULE_734',ownerApproved:false,baselineSha:plan.baselineSha,
    targetSha:plan.targetSha,triggerUid:dispatcher.uid,active:live.active.planRef,policyRef:live.active.policyRef,
    activation:live.active.activationRef,previousConsumerSha:live.active.consumerSha,expiresAt:expires,
-   lanes:plan.lanes,windows,projectionApproved:false,sourceContinuityApproved:false},
+   lanes:plan.lanes,windows,...(live.storedSuccessorVerified===true?{storedSuccessorRef:live.storedSuccessorRef}:{}),
+   projectionApproved:false,sourceContinuityApproved:false},
   required:['VERIFIED_BASELINE_BACKUP_READBACK','NEW_CONSUMER_REBIND','EXACT_OWNER_GRANT','ATOMIC_WRITER_FENCE',
    'TARGET_REGISTRY_READBACK','RENEWAL_READINESS_READBACK','PROJECTION_VERIFIED','SUCCESSOR_PROVIDER_POLICY']};
 }
@@ -178,7 +182,12 @@ function _confirmedC15Index734_(plan,proof,now,hash){
        runPortfolioCloseBackfill2210:'EARLY_KMB'})[t.lane]))fail();
   if(!int(start)||t.earliest<base||t.deadline>base+limit*60000||
      t.earliest+t.costMs>=t.deadline)fail();
-  const row=[t.earliest,t.deadline,n,t.date,k],old=dates.get(t.date);
+  // A known returned C deferral is still an outstanding obligation, but
+  // its next eligible attempt does not monopolize other dates/tasks.
+  // Never mutate the reviewed earliest/deadline or authorization.
+  if(t.c15RetryAt!==undefined&&(!t.route?.startsWith('C_')||!int(t.c15RetryAt)||
+     t.c15RetryAt<t.earliest||t.c15RetryAt>t.deadline))fail();
+  const row=[Math.max(t.earliest,t.c15RetryAt??t.earliest),t.deadline,n,t.date,k],old=dates.get(t.date);
   if(!old||row[0]<old[0]||row[0]===old[0]&&row[1]<old[1])dates.set(t.date,row);
  }
 
@@ -295,7 +304,9 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   if(a.expiresAt!==old.expiresAt||!same(old.view,view))return stop(repair?'REPAIR_ON_ENTRY':'RECONCILE_REQUIRED');
   const [earliest,deadline,n,date,id]=view.next;
   const job=proof.tasks.find(t=>t.date===date&&t.lane===plan.lanes[n]&&hash([date,t.lane,t.planSha,t.jobSha,s.sourceSha])===id);
-  if(!job||job.runDay>='2027-01-01'&&proof.successorProviderVerified!==true)return stop('PROVIDER_HELD');
+  if(!job||job.runDay>='2027-01-01'&&proof.successorProviderVerified!==true&&
+     !(['C_EVALUATE_DATE','C_HISTORY_DATE'].includes(job.route)&&
+       Array.isArray(proof.storedSuccessorWindows)&&proof.storedSuccessorWindows.includes(job.windowSha)))return stop('PROVIDER_HELD');
   const enough=()=>io.now()>=earliest&&io.now()+job.costMs<Math.min(deadline,a.expiresAt,s.expiresAt)&&
    io.now()+job.costMs<startedAt+330000&&io.mayStart(job.costMs);
   if(!enough())return stop('DEADLINE_OR_BACKUP_HELD');
