@@ -650,3 +650,34 @@ schedule/readiness under a fenced single writer and verify the new physical
 UID set; never reuse deleted UIDs. The 2027 provider/approval successor is
 still a separate gate. No manual legacy recovery, operational installation,
 reservation deletion or financial writes were performed for this candidate.
+
+
+### C15 shadow and source budget continuation (2026-12-29 20:55 KST)
+The actual C callback previously threw C15_UID when a new dispatcher was
+registered before the configuration switch. The callback is now inert on
+the exact original eight-handler registry, with no owner/financial/network
+read, and rejects arbitrary mixed configurations and wrong active UIDs.
+This permits a separately authorized inert shadow stage but does not create
+or retire a physical trigger. Do not install the candidate consumer-digest
+function during shadow: the original live activation binds the previous
+consumer. The new consumer and target config must be rebound in a fenced
+transition, not gradually mixed into the live execution path.
+
+The bounded source collector returns SOURCE_COLLECTION_PARTIAL_UNVERIFIED or
+SCHEDULED_BUDGET_DEFERRED with failureStage EXECUTION_BUDGET even without the
+regular callback's automaticResumeRequired flag. C previously left that
+known result permanently DIRTY. C now distinguishes exact structured budget
+stops from ambiguous provider, receipt-write, in-flight and readback errors.
+The real owner entry retains a verified deferred claim under the same head/
+source checks; the next wake resumes and only exact proof ACKs it. The new
+entry and deferred-result gate are included in the new consumer digest.
+Focused source/owner entry and owner-port tests 199/199 passed. The standalone
+source-publication suite could not run locally because a repository fixture
+was absent from the isolated local copy; full repository CI is required.
+
+Remaining structural cutover gates: actual immutable owner records and
+fenced 9-to-3 trigger replacement, approval and provider policy successor,
+and conversion from full legacy logical role execution to operation-specific
+C tasks. Reusing verified provider/calculator/Writer/backup modules does not
+mean retaining old physical clocks or the repeated whole-role workflow.
+No financial operation or live installation was performed.

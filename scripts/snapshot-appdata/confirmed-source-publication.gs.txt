@@ -3653,6 +3653,8 @@ function _rollingPublicationConsumerSha734_(hash){
    _confirmedC15Plan734_,_prepareConfirmedC15TransitionPack734_,_makeConfirmedC15Adapter734_,
    typeof _confirmedC15Route734_==='function'?_confirmedC15Route734_:'C15_ROUTE_MISSING',
    typeof _confirmedC15NavBatchReadback734_==='function'?_confirmedC15NavBatchReadback734_:'C15_NAV_READBACK_MISSING',
+   typeof _confirmedC15ReturnedDeferral734_==='function'?_confirmedC15ReturnedDeferral734_:'C15_DEFERRAL_MISSING',
+   typeof runConfirmedC15Dispatcher734==='function'?runConfirmedC15Dispatcher734:'C15_ENTRY_MISSING',
    typeof _runConfirmedC15Owner734_==='function'?_runConfirmedC15Owner734_:'C15_OWNER_MISSING']:[])
  ].map(fn=>String(fn))));
 }

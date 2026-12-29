@@ -387,7 +387,7 @@ test('C15 actual GAS entry builds projection, validates immutable records, consu
  set('c15_change_epoch','next');files[workRef.id].text+=' ';assert.throws(run,/DIGEST/);assert.equal(lanes,1);
 });
 
-test('C15 actual returned deferral remains due then resumes exactly once',()=>{
+for(const early of [false,true])test('C15 actual returned '+(early?'source partial budget':'regular budget')+' deferral remains due then resumes exactly once',()=>{
  const x=c15(),cfg={...x.q.cfg,triggers:Object.fromEntries(Object.entries(x.io.readRegistry()).map(([k,{handler,...v}])=>[k,v]))},root='confirmed_install_'+cfg.epoch+'_';
  const props={},files={},set=(k,v)=>props[root+k]=JSON.stringify(v),now=x.io.now();
  const records=(kind,data)=>{
@@ -398,7 +398,7 @@ test('C15 actual returned deferral remains due then resumes exactly once',()=>{
  const canon=ctx._confirmedInputCanonical_,ref=k=>({sha:hash(k)}),source={sourceGeneration:15,manifestSha:hash('state')},head={revision:3};
  const registryRef=records('c15-registry-734',{cfg:x.q.cfg,original:x.q.inventory,renewal:x.q.renewal,dispatcher:x.d});
  const active=ref('plan'),activation=ref('act'),policyRef=ref('policy'),expiresAt=x.a.expiresAt;
- const w={...x.task(0,590,650),route:'REGULAR',fullRole:true},job={...w,windowSha:hash(canon(w))};
+ const w={...x.task(early?2:0,590,650),route:early?'EARLY_NAV':'REGULAR',fullRole:!early},job={...w,windowSha:hash(canon(w))};
  const workRef=records('c15-work-734',{policySha:policyRef.sha,source,ownerReviewed:true,targetSha:x.p.targetSha,
   tasks:[job],auditAt:expiresAt,expiresAt,revision:1,rebuildApproved:true,generationFloor:0});
  const restoreRef=records('c15-restore-734',{ownerReviewed:true,targetSha:x.p.targetSha,source,backupReadback:true,rawVerified:true,restoreReadOnly:true});
@@ -430,6 +430,20 @@ test('C15 actual returned deferral remains due then resumes exactly once',()=>{
    activationRef:activation,policyRef,expiresAt,plan:{notBefore:now-5000}}),
   _confirmedInstalledTrigger_(h,e){assert.equal(h,x.p.lanes[0]);assert.equal(e,x.event);
    const b=gas._confirmExistingSnapshotTrigger_(cfg,e,h,x.io);assert.equal(b.triggerUid,x.d.uid);lanes++;return lanes===1?{outcome:'SCHEDULED_BUDGET_DEFERRED',automaticResumeRequired:true}:{outcome:'UNCHANGED'};}});
+ if(early){
+  const navJobs=[{code:'F00001',date:w.date,jobSha:hash('nav-1')},{code:'F00002',date:w.date,jobSha:hash('nav-2')}];
+  // Exact source route is covered separately by the real two-fund admission;
+  // this fixture isolates the owner entry's continuation/ACK behavior.
+  gas._confirmedC15Route734_=()=>({handler:x.p.lanes[0],mode:'REVIEWED_INBOX_ONLY',navJobs});
+  gas._ownerRunScheduledMarketSourceGas734_=(r,e)=>{
+   assert.equal(e,x.event);assert.equal(r.mode,'REVIEWED_INBOX_ONLY');lanes++;
+   const jobs=navJobs.map(j=>({jobSha:j.jobSha,outcome:'SOURCE_ONLY',receiptSha:hash('receipt'+j.code)}));
+   const replays=navJobs.map(j=>({jobSha:j.jobSha,outcome:'VERIFIED_RAW_REPLAY_ONLY',receiptSha:hash('replay'+j.code),
+     dateExtracts:[{kind:'nav',sourceDate:j.date,rowsSha:hash('rows'+j.code),ref:{sha:hash('extract'+j.code)}}]}));
+   return lanes===1?{outcome:'SOURCE_COLLECTION_PARTIAL_UNVERIFIED',failureStage:'EXECUTION_BUDGET',confirmed:false,
+    sourceEvidenceVerified:false,jobs:jobs.slice(0,1),replays:replays.slice(0,1)}:{outcome:'SOURCE_COLLECTION_CHECKED',jobs,replays};
+  };
+ }
  const run=()=>gas.runConfirmedC15Dispatcher734(x.event).outcome;
  assert.equal(run(),'PROJECTION_READBACK');assert.equal(run(),'INDEX_VERIFIED');assert.equal(lanes,1);
  const deferred=JSON.parse(props[root+'c15_clock_ack']);
@@ -843,4 +857,32 @@ test('C15 first-cutover pack enumerates exact old-to-new registry, immutable rol
  const changed=[{...windows[0],planSha:hash('other')},...windows.slice(1)];
  assert.throws(()=>run({...live,reviewedWindowSetSha:hash(ctx._confirmedInputCanonical_(changed))},changed),/C15_CUTOVER_WINDOW/);
  const dup=[...windows,...windows];assert.throws(()=>run({...live,reviewedWindowSetSha:hash(ctx._confirmedInputCanonical_(dup))},dup),/C15_WORK_UNVERIFIED/);
+});
+
+test('C15 returned source budget stop resumes; uncertain receipts and cross-batch results remain held',()=>{
+ const route={mode:'REVIEWED_INBOX_ONLY',navJobs:[{jobSha:hash('a')},{jobSha:hash('b')}]},run=r=>ctx._confirmedC15ReturnedDeferral734_(route,r);
+ const result={outcome:'SOURCE_COLLECTION_PARTIAL_UNVERIFIED',failureStage:'EXECUTION_BUDGET',confirmed:false,sourceEvidenceVerified:false,
+  jobs:[{jobSha:hash('a'),outcome:'SOURCE_ONLY',receiptSha:hash('receipt')}],replays:[{jobSha:hash('a'),outcome:'VERIFIED_RAW_REPLAY_ONLY',receiptSha:hash('replay')}]};
+ assert.equal(run(result),true);
+ assert.equal(run({...result,outcome:'SCHEDULED_BUDGET_DEFERRED',jobs:[],replays:[]}),true);
+ for(const stage of ['RECEIPT_WRITE','SOURCE_READBACK','PROVIDER_COLLECTION','NAV_ATTEMPT_IN_FLIGHT_OR_RECEIPT_DRIFT'])
+  assert.equal(run({...result,failureStage:stage}),false);
+ assert.equal(run({...result,jobs:[{jobSha:hash('unrelated')}]}),false);
+ assert.equal(run({...result,replays:[{jobSha:hash('a'),outcome:'RAW_REPLAY_UNVERIFIED'}]}),false);
+ assert.equal(run({...result,confirmed:true}),false);
+ assert.equal(run({...result,jobs:[...result.jobs,...result.jobs]}),false);
+ assert.equal(run({...result,replays:[...result.replays,...result.replays]}),false);
+});
+test('C15 shadow physical callback is inert on original registry, even with due work; wrong mixed registry fails closed',()=>{
+ const x=c15(),g=vm.createContext({PropertiesService:{getScriptProperties:()=>({getProperties:()=>({confirmed_install_config_v1:JSON.stringify(cfg)})})},
+  ScriptApp:{getScriptId:()=>x.q.cfg.projectId}});
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-c-process734-c15-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ let cfg=x.q.cfg;
+ // No GAS owner env, storage writer or network is provided: any attempt fails.
+ assert.equal(g.runConfirmedC15Dispatcher734(x.event).outcome,'C15_SHADOW_INERT');
+ cfg={...cfg,triggers:{...cfg.triggers,rogue:{uid:'rogue'}}};
+ assert.throws(()=>g.runConfirmedC15Dispatcher734(x.event),/C15_UID/);
+ cfg={...x.q.cfg,triggers:Object.fromEntries(x.p.target.filter(t=>t.uid!==x.q.renewal.uid).map(t=>[t.handler,t]))};
+ assert.throws(()=>g.runConfirmedC15Dispatcher734({triggerUid:'old-uid'}),/C15_UID/);
 });

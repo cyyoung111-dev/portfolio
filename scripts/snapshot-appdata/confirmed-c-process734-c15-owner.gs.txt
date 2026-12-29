@@ -208,6 +208,32 @@ function _confirmedC15NavBatchReadback734_(env,cfg,active,route,result,source){
  return true;
 }
 
+// A returned, bounded deferral is not an unknown Writer response. In particular
+// the real source collector may return a partial batch when its execution
+// budget runs out, without setting automaticResumeRequired. Do not leave the
+// C scheduler permanently DIRTY for such a known stop. Receipt failures,
+// provider exceptions and ambiguous in-flight attempts remain held.
+function _confirmedC15ReturnedDeferral734_(route,result){
+ if(!route||!result||result.confirmed===true||result.sourceEvidenceVerified===true)return false;
+ if(result.outcome==='SCHEDULED_BUDGET_DEFERRED'&&result.automaticResumeRequired===true)return true;
+ if(!['REVIEWED_INBOX_ONLY','REVIEWED_EARLY_CLOSE_ONLY'].includes(route.mode)||
+    !['SOURCE_COLLECTION_PARTIAL_UNVERIFIED','SCHEDULED_BUDGET_DEFERRED'].includes(result.outcome)||
+    result.failureStage!=='EXECUTION_BUDGET'||result.confirmed!==false||result.sourceEvidenceVerified!==false||
+    !Array.isArray(result.jobs)||result.jobs.length>2)return false;
+ const jobs=result.jobs,hex=x=>/^[a-f0-9]{64}$/.test(x||'');
+ if(jobs.some(j=>!hex(j?.jobSha))||new Set(jobs.map(j=>j.jobSha)).size!==jobs.length||
+    (result.outcome==='SOURCE_COLLECTION_PARTIAL_UNVERIFIED'&&!jobs.length))return false;
+ if(route.mode==='REVIEWED_INBOX_ONLY'){
+  const permitted=new Set((route.navJobs||[]).map(j=>j.jobSha));
+  if(!permitted.size||jobs.some(j=>!permitted.has(j.jobSha)))return false;
+ }
+ const replay=result.replays;
+ return replay===undefined||Array.isArray(replay)&&replay.length<=jobs.length&&
+  new Set(replay.map(r=>r?.jobSha)).size===replay.length&&
+  replay.every(r=>jobs.some(j=>j.jobSha===r?.jobSha)&&
+   r.outcome==='VERIFIED_RAW_REPLAY_ONLY'&&hex(r.receiptSha));
+}
+
 function _confirmedC15VerifiedTask734_(env,cfg,authority,job,source){
  const c=_confirmedInputCanonical_,root='confirmed_install_'+cfg.epoch+'_',k=root+'joint_market734_'+job.date;
  const pin=env.get(k),journal=JSON.parse(pin||'null');
@@ -503,7 +529,7 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
     // retryable under the same bounded grant, never a completed clock slot.
     const v=authority.inspect();
     if(v.pending===false)acknowledge(run,t,claim,!_confirmedC15NavBatchReadback734_(env,cfg,checked.active,route,result,v.source));
-   }else if(result?.outcome==='SCHEDULED_BUDGET_DEFERRED'&&result.automaticResumeRequired===true)
+   }else if(_confirmedC15ReturnedDeferral734_(route,result))
     acknowledge(run,t,claim,true);
    else if(result&&typeof result.outcome==='string'&&result.automaticResumeRequired!==true&&
       !/UNCERTAIN|PENDING|ERROR|FAILED|UNVERIFIED|DEFERRED|HELD|BUSY/.test(result.outcome)&&
@@ -546,8 +572,17 @@ function _refreshConfirmedC15Projection734_(env,cfg,ports){
 function runConfirmedC15Dispatcher734(event){
  const first=PropertiesService.getScriptProperties().getProperties();
  const cfg=JSON.parse(first.confirmed_install_config_v1||'null'),handler='runConfirmedC15Dispatcher734';
- if(!cfg||cfg.projectId!==ScriptApp.getScriptId()||!event?.triggerUid||
-    event.triggerUid!==cfg.triggers?.[handler]?.uid)throw Error('C15_UID');
+ if(!cfg||cfg.projectId!==ScriptApp.getScriptId()||typeof event?.triggerUid!=='string'||!event.triggerUid)throw Error('C15_UID');
+ // Registering an inert shadow clock must never run an old or new Writer.
+ // Before the exact registry switch, this callback performs no remote read
+ // or projection and grants nothing. The original control remains in force.
+ if(!Object.prototype.hasOwnProperty.call(cfg.triggers||{},handler)){
+  const old=CONFIRMED_REGULAR_SCHEDULES_.map(x=>x.handler).concat('runConfirmedPortableBackup2230').sort();
+  if(_confirmedInputCanonical_(Object.keys(cfg.triggers||{}).sort())!==_confirmedInputCanonical_(old))
+   throw Error('C15_UID');
+  return {outcome:'C15_SHADOW_INERT',publicationAuthorized:false};
+ }
+ if(event.triggerUid!==cfg.triggers[handler].uid)throw Error('C15_UID');
  const root='confirmed_install_'+cfg.epoch+'_',link=JSON.parse(first[root+'c15_projection_v1']||'null');
  const env=_ownerControlRecordGasEnv1680_();
  let installed;
