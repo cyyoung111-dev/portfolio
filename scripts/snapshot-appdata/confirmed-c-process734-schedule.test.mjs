@@ -1276,3 +1276,50 @@ test('C15 real joint PERSISTED journal is resumable evaluation, never terminal o
  journal={...j,state:'VERIFIED_READBACK',verifiedAt:999};assert.equal(g._confirmedC15VerifiedTask734_(env,cfg,authority,job,source),j.publicationSha);
  journal={...j,intent:{...j.intent,reviewSha:'invalid'}};assert.throws(()=>g._confirmedC15VerifiedTask734_(env,cfg,authority,job,source),/JOURNAL_UNCERTAIN/);
 });
+
+test('C15 explicitly reviewed finite current approval allows expiry HOLD without inventing a successor or provider grant',()=>{
+ const gctx=vm.createContext({});
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-c15','confirmed-c-process734-cutover-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),gctx);
+ const now=Date.parse('2026-12-29T22:42:00+09:00'),end=Date.parse('2027-01-05T00:00:00+09:00'),ref=x=>({sha:hash(x)});
+ const plan={targetSha:hash('C15 target')},active={planRef:ref('plan'),policyRef:ref('policy'),activationRef:ref('activation'),expiresAt:end};
+ const grant={expiryHoldRef:ref('hold'),approvalReceipt:'issue734-comment-123',workRef:ref('work'),approvalRef:ref('approval'),originalApprovalExpiresAt:end};
+ const a={expiresAt:end,consumerSha:hash('consumer')},work={tasks:[
+  {route:'C_MARKET_DATE',runDay:'2026-12-30',deadline:end-1,expiresAt:end},
+  {route:'C_EVALUATE_DATE',runDay:'2027-01-04',deadline:end-1,expiresAt:end}]};
+ const hold={scope:'C15_EXISTING_APPROVAL_EXPIRY_HOLD_734',ownerApproved:true,ownerReviewed:true,
+  providerCollectionAuthorized:false,approvalReceipt:grant.approvalReceipt,targetSha:plan.targetSha,consumerSha:a.consumerSha,
+  workRef:grant.workRef,approvalRef:grant.approvalRef,planRef:active.planRef,policyRef:active.policyRef,activationRef:active.activationRef,
+  reviewedAt:now-1,expiresAt:end,holdAt:end,afterExpiry:'HOLD_NO_PROVIDER_OR_WRITER'};
+ const run=(e=hold,g=grant,approval=a,ac=active,w=work,t=now)=>gctx._confirmedC15ExpiryHold734_(e,g,approval,ac,w,plan,t);
+ assert.equal(run(),true);
+ for(const change of [{ownerApproved:false},{ownerReviewed:false},{providerCollectionAuthorized:true},{approvalReceipt:'another'},
+  {holdAt:end+1},{expiresAt:end+1},{targetSha:hash('wrong')},{consumerSha:hash('wrong')},{activationRef:ref('wrong')},{afterExpiry:'RUN'}])
+  assert.equal(run({...hold,...change}),false,JSON.stringify(change));
+ assert.equal(run(hold,{...grant,successorRef:ref('unapproved')}),false);
+ assert.equal(run(hold,{...grant,expiryHoldRef:null}),false);
+ assert.equal(run(hold,grant,a,{...active,expiresAt:end-1}),false);
+ assert.equal(run(hold,grant,a,active,{tasks:[{...work.tasks[1],route:'C_MARKET_DATE'}]}),false);
+ assert.equal(run(hold,grant,a,active,{tasks:[{...work.tasks[0],deadline:end+1}]}),false);
+ assert.equal(run(hold,grant,a,active,work,end),false);
+});
+
+test('C15 exact expired hold suppresses remote and financial work; stale approval cannot suppress a different grant',()=>{
+ const x=c15(),cfg={...x.q.cfg,triggers:Object.fromEntries(x.p.target.filter(t=>t.uid!==x.q.renewal.uid).map(t=>[t.handler,t]))};
+ const root='confirmed_install_'+cfg.epoch+'_',hold=hash('hold'),approval=hash('approval');
+ const props={confirmed_install_config_v1:JSON.stringify(cfg),[root+'c15_expiry_hold_ref']:JSON.stringify({sha:hold}),
+  [root+'c15_expiry_hold_at']:'1',[root+'c15_expiry_hold_approval_sha']:JSON.stringify(approval),
+  [root+'c15_owner_approval_ref']:JSON.stringify({sha:approval})};
+ const g=vm.createContext({PropertiesService:{getScriptProperties:()=>({getProperties:()=>({...props})})},
+  ScriptApp:{getScriptId:()=>cfg.projectId}});
+ for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-c-process734-c15-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ assert.equal(g.runConfirmedC15Dispatcher734(x.event).outcome,'C15_EXISTING_APPROVAL_EXPIRED_HOLD');
+ props['confirmed_input_v1_'+cfg.epoch+'_pending']='{}';
+ assert.equal(g.runConfirmedC15Dispatcher734(x.event).pending,true);
+ props[root+'c15_owner_approval_ref']=JSON.stringify({sha:hash('new approval')});
+ assert.throws(()=>g.runConfirmedC15Dispatcher734(x.event),/_ownerControlRecordGasEnv1680_/);
+ props[root+'c15_owner_approval_ref']=JSON.stringify({sha:approval});
+ props[root+'c15_successor_ref']=JSON.stringify({sha:hash('separately reviewed successor')});
+ assert.throws(()=>g.runConfirmedC15Dispatcher734(x.event),/_ownerControlRecordGasEnv1680_/);
+});

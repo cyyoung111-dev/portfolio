@@ -841,6 +841,17 @@ function runConfirmedC15Dispatcher734(event){
  // immutable staged successor is evaluated only after its local time hint.
  // A stale exact baseline is a review hold, not permission to change source.
  const successor=JSON.parse(first[root+'c15_successor_ref']||'null'),successorAt=Number(first[root+'c15_successor_at']);
+ // An explicit expiry-hold is a local suppression hint, not authority.
+ // Once the exact existing approval expires, don't repeat remote reads or
+ // dispatch any Writer/provider work. A later approved staged successor
+ // still takes its normal private verification path.
+ const expiryHoldRef=JSON.parse(first[root+'c15_expiry_hold_ref']||'null'),holdAt=Number(first[root+'c15_expiry_hold_at']);
+ const pinnedApproval=JSON.parse(first[root+'c15_owner_approval_ref']||'null');
+ const holdApprovalSha=JSON.parse(first[root+'c15_expiry_hold_approval_sha']||'null');
+ if(!successor&&expiryHoldRef&&/^[a-f0-9]{64}$/.test(expiryHoldRef.sha||'')&&
+    pinnedApproval&&pinnedApproval.sha===holdApprovalSha&&Number.isSafeInteger(holdAt)&&holdAt>0&&Date.now()>=holdAt)
+  return {outcome:'C15_EXISTING_APPROVAL_EXPIRED_HOLD',publicationAuthorized:false,
+   pending:first['confirmed_input_v1_'+cfg.epoch+'_pending']!==undefined};
  const successorIntent=JSON.parse(first[root+'c15_successor_intent']||'null'),
   successorHead=JSON.parse(first['confirmed_input_v1_'+cfg.epoch+'_head']||'null');
  // The head hint is only a suppression hint. An exact existing intent

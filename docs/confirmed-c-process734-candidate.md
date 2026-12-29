@@ -918,3 +918,29 @@ No live approval/restore anchor issuance, installation, policy change, or
 trigger mutation. Latest full CI and actual conditional operating approval
 remain required. This directly decouples C cutover preparation from an
 arbitrary 22:30 backup clock while preserving real backup integrity.
+
+
+### 2026-12-29 22:46 KST — decouple first C cutover from unapproved successor
+Actual read-only baseline: current financial archive restored HEAD40/source16/snapshot25;
+retained RAW checkpoint source14 independently verified by canonical payload hash.
+Existing stage pointer equals active plan (33 jobs, approval through 2027-01-05
+00:00 KST); there is no C work/approval/successor graph. No additional backup wait.
+The C commit now allows exactly one of a separately reviewed successor or an
+independently owner-reviewed, immutable finite existing approval expiry hold.
+Hold evidence binds exact current plan, policy, activation, C target, work,
+approval, consumer and original expiry; no new provider or Writer after expiry.
+All other duty evidence and exact C-only work validations are unchanged.
+Post-2026 provider tasks remain inadmissible; stored-input windows still
+require independent stored successor proof. A local expiry hint suppresses
+idle remote reads after the same approval expires, granting no authority;
+a distinct staged successor follows its original verified path. This does not
+assert future approval or continuity beyond expiry. New provider authorization
+requires its own verified review. No live code, approval, control, source,
+trigger or financial changes. 247/247 focused schedule, real authority and
+owner-port checks passed. Actual C-only work/registry/duty/approval records,
+prospective mixed install/readback and authorized transition remain required.
+Actual natural RAW 22:28:35 ROOT_COPY COMPONENT_DIGEST failure: five-record
+read-only check confirmed 12/16 and 12/28 component hashes include sourceRebinding
+omitted by old verifier; 12/28 anchor/replay match 3/3, 12/16 requires separate
+historical schema validation. Preserve retained verified checkpoint and backup,
+never treat incomplete RAW as restored. No new backup required before C.
