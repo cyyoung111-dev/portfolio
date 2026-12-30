@@ -30,7 +30,7 @@ The joint route retains existing due source precedence and its own durable
 evaluation continuation. Joint cooldown and future windows do not cause
 early execution. Existing source, expiry, pending, Writer, renewal, backup
 and CAS guards are untouched. Direct calculation remains available for
-independent reviewed work, or after exact joint readback.
+independent reviewed work, or after exact joint readback. A bounded exception avoids a dependency deadlock if the joint returns JOINT_CASH_WAIT_PREVIOUS_IMPACT before any journal exists. The owner projection matches the retained exact window/head/source/no-entry evidence; direct entry still refuses an absent or other-date target. No additional remote query is added.
 
 Exact direct evaluation now returns only bounded categorical wait reasons:
 NO_REVIEWED_EVALUATION_TARGET, OTHER_EVALUATION_DATE_PENDING,
@@ -40,7 +40,7 @@ allowed uppercase reason. No amount, account data or credential is logged.
 
 ## Installation boundary and regression
 
-Overlay only the two declarations in the candidate module. Existing historical
+Overlay only the three declarations in the candidate module. Existing historical
 sources and their installation/rebind fingerprints remain immutable; the
 new manifest pins before/after function hashes. A live source comparison and
 consumer fingerprint recalculation, fresh PREPARE evidence, separate approved

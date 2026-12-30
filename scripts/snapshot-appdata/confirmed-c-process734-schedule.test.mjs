@@ -2143,15 +2143,55 @@ test('C15 dependency candidate returns bounded no-target versus different-date r
  pending=target;assert.equal(call().calculationExecuted,true);assert.equal(writes,1);assert.equal(old,0);
 });
 
-test('C15 exact dependency manifest binds two named declarations to unchanged historic baseline',()=>{
+test('C15 exact dependency manifest binds three named declarations to unchanged historic baseline',()=>{
  const manifest=JSON.parse(readFileSync(new URL('./confirmed-c15-dependency734.json',import.meta.url),'utf8'));
  const isolated=vm.createContext({});
- for(const f of ['confirmed-c-process734-c15','confirmed-operating-entry'])vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),isolated);
+ for(const f of ['confirmed-c-process734-c15','confirmed-operating-entry','confirmed-c-process734-c15-owner'])vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),isolated);
  assert.equal(manifest.baseCommit,'896e3f9a1f852365a93b318cc4fc319f67f5c743');
- assert.equal(manifest.installed,false);assert.equal(manifest.declarations.length,2);
+ assert.equal(manifest.installed,false);assert.equal(manifest.declarations.length,3);
  const before=Object.fromEntries(Object.entries(isolated).filter(([,v])=>typeof v==='function').map(([n,v])=>[n,hash(String(v))]));
  vm.runInContext(readFileSync(new URL('./confirmed-c15-dependency734.gs.txt',import.meta.url),'utf8'),isolated);
  for(const r of manifest.declarations){assert.equal(before[r.name],r.before);assert.equal(hash(String(isolated[r.name])),r.after);assert.notEqual(r.before,r.after);}
  const after=Object.fromEntries(Object.entries(isolated).filter(([,v])=>typeof v==='function').map(([n,v])=>[n,hash(String(v))]));
  assert.deepEqual(Object.keys(after).filter(n=>before[n]!==after[n]).sort(),manifest.declarations.map(r=>r.name).sort());
+});
+
+test('C15 prior-impact exception: only a pinned joint pre-journal wait can unblock the direct same-date check',()=>{
+ const x=enableFlow(c15()),evaluation=flowTask(x,'C_EVALUATE_DATE',1,'2026-12-29',590,660),
+  joint={...flowTask(x,'C_JOINT_DATE',2,'2026-12-29',599,660),c15RetryAt:x.m.clock+600000};
+ const proof={...x.io.readVerifiedWork(),tasks:[evaluation,joint]},id=hash(ctx._confirmedInputCanonical_([evaluation.date,evaluation.lane,evaluation.planSha,evaluation.jobSha,x.s.sourceSha]));
+ assert.equal(dep._confirmedC15Index734_(x.p,proof,x.m.clock,hash).next[0],joint.c15RetryAt);
+ const priorImpactWait={reason:'JOINT_CASH_WAIT_PREVIOUS_IMPACT',windowSha:joint.windowSha,date:joint.date,runDay:joint.runDay,planSha:joint.planSha};
+ assert.equal(dep._confirmedC15Index734_(x.p,{...proof,priorImpactWait},x.m.clock,hash).next[4],id);
+ for(const change of [{date:'2026-12-28'},{windowSha:hash('wrong')},{reason:'JOINT_CASH_EVIDENCE_HELD'},{planSha:hash('wrong')}])
+  assert.throws(()=>dep._confirmedC15Index734_(x.p,{...proof,priorImpactWait:{...priorImpactWait,...change}},x.m.clock,hash),/C15_WORK_UNVERIFIED/);
+});
+test('C15 owner projection derives prior-impact exception only from live exact no-write evidence',()=>{
+ for(const scenario of ['valid','head-drift','source-drift','journal','archive','other-reason']){
+  const g=vm.createContext({console:{info(){}},_confirmedInputCanonical_:ctx._confirmedInputCanonical_});
+  for(const f of ['confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c15-dependency734'])vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+  const c=ctx._confirmedInputCanonical_,h=v=>hash(c(v)),cfg={epoch:'fixture'},root='confirmed_install_fixture_',key=root+'c15_due_v1';
+  const now=Date.parse('2026-12-30T19:23:00+09:00'),deadline=now+3600000,head={rev:40},source={sourceGeneration:16,manifestSha:hash('source')},props=new Map();
+  const w=route=>({route,operation:route,fullRole:false,date:'2026-12-29',runDay:'2026-12-30',lane:'runPendingTradeSnapshotRebuild',jobSha:hash(route),planSha:hash('plan'),obligationSha:hash('o'+route),earliest:now-10000,deadline,expiresAt:deadline,costMs:40000,authorized:true,state:'DUE'});
+  const windows=[w('C_JOINT_DATE'),w('C_EVALUATE_DATE')],tasks=windows.map(x=>({...x,windowSha:h(x)})),a={ref:{sha:hash('approval')},workRef:{sha:hash('work')},active:{sha:hash('active')},policySha:hash('policy'),windows,expiresAt:deadline,restoreRef:{sha:hash('restore')}};
+  const plan={targetSha:hash('target')},work={source,targetSha:plan.targetSha,policySha:a.policySha,expiresAt:deadline,auditAt:deadline,revision:1,ownerReviewed:true,tasks},restore={source,head,ownerReviewed:true,backupReadback:true,restoreReadOnly:true},controlSha=hash('control'),pointerSha=hash('pointer');
+  const state={head,source,pending:false},input={getHead:()=>head,getPending:()=>null,lock:fn=>fn()};
+  const raw=c({body:{state:'CLEAN',generation:20},sha:hash('queue')});props.set(key,raw);props.set(root+'c15_work_ref',c(a.workRef));props.set(root+'control_ref',c({sha:controlSha}));
+  const deferred={position:0,claimSha:hash('claim'),headSha:scenario==='head-drift'?hash('wrong'):h(head),sourceSha:scenario==='source-drift'?hash('wrong'):h(source),sourceGeneration:16,returnedBeforeJournal:scenario==='other-reason'?'JOINT_CASH_HELD_INDEPENDENT_WRITE_UNCERTAIN':'JOINT_CASH_WAIT_PREVIOUS_IMPACT'};
+  const ack={workSha:a.workRef.sha,positions:[],lastClaim:null,deferred,cooldowns:[[0,now+900000]]};
+  props.set(root+'c15_clock_ack',c({...ack,sha:h(ack)}));
+  if(scenario==='journal')props.set(root+'joint_market734_2026-12-29',c({state:'STARTED'}));if(scenario==='archive')props.set(root+'archive_day_2026-12-29_save',c({state:'STARTED'}));
+  const env={now:()=>now,hash,get:k=>props.get(k)??null,set(){assert.fail('no writes')}};
+  const batch=()=>({raw:props.get(key),head,sourceSha:h(source),pending:false,renewalVerified:true,approval:a.ref,controlSha,expiresAt:deadline,maintenance:{}});
+  Object.assign(g,{_confirmedInputGasPort_:()=>input,_makeConfirmedInputAuthority_:()=>({inspect:()=>state}),_snapshotGasOwnerTriggerInventory_:()=>[],
+   _confirmedC15OwnerState734_:()=>({plan,approval:a,active:{},controlSha,controlUntil:deadline}),
+   _readJointCashRecord734_:(_,__,r,kind)=>kind==='c15-work-734'?work:restore,
+   _confirmedC15RestoreModeAllowed734_:()=>true,_confirmedC15Historical734_:()=>({lookup:()=>null,stable(){}}),
+   _confirmedC15GasPorts734_:(_cfg,_plan,owner)=>({...owner,batch,tryLock:fn=>fn(),bytes:Buffer.byteLength}),
+   _confirmedC15VerifiedTask734_:()=>null,_confirmedC15VerifiedEvaluation734_:()=>null,
+   _makeConfirmedC15Adapter734_:(_cfg,_plan,io)=>({pointers:()=>pointerSha,scheduled(){io.readVerifiedOwnerApproval();return io.readVerifiedWork({});}})});
+  const result=g._runConfirmedC15Owner734_({},cfg,plan,env,{operatingIo:{scheduledBackupHoldReason:()=>null}});
+  assert.equal(!!result.priorImpactWait,scenario==='valid',scenario);
+  assert.equal(result.shardsSha,h(scenario==='valid'?[a.workRef,result.tasks,result.priorImpactWait]:[a.workRef,result.tasks]));
+ }
 });
