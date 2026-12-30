@@ -1,6 +1,6 @@
 // Owner editor only. No dispatcher hook. PREVIEW returns private review input.
 // The operator supplies independent immutable approval and idle observations.
-function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef,priorClockRaw=null,executionRef=null){
+function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef,priorClockRaw=null,resultMode=null){
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
  if(!cfg||cfg.projectId!==env.projectId())throw Error('REBIND_CONFIG');
  const input=_confirmedInputGasPort_(cfg),authority=_makeConfirmedInputAuthority_(input,cfg);
@@ -8,8 +8,8 @@ function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef,priorClockRaw=nul
   [_confirmedC15Index734_,"c6b4f971e9f571c5ab6fcfcbe553a7331713fe13cb8b2ca62262035141668ee2","6a317bdcd5fdb661f9a4d4fee0b6a9ac2b1b489a8281c6a92bdf810fb6f31fbd"],
   [_confirmedC15Route734_,"7b8b1f99266e3993dd702225b91cca796dc826a74d068c056c30dc95940572c2","eda38072c167adcece6e4dfcac8c66ad49ef196acfd578b290e9d6ca941b66a9"],
   [_confirmedC15CompileWindows734_,"524a350cc922446409fed130889b940cac2a2f90f44e68e2ba145c29132679cc","87a5ed883576fe6a257a2b861dd22b8b44628ffdaf24b759509a6c7b5a1d3360"],
-  [_makeConfirmedC15Adapter734_,"95dc15d7ae699e18b361203205e6610348f8d190d575442c959bba0b09a54643","947b18c712562330dcfc9cf5c50822cc51478424de0cd62b7aee197054778eec"],
-  [_runConfirmedC15Owner734_,"16f6efb1c2cbe7710ef457e1aab6deac5f20358c8cb11a9a4e4eb1a114cd3a0c","ce9e8ca296e40785a062f5f9455041b435c477c29daac8dff23e77058dcc4050"],
+  [_makeConfirmedC15Adapter734_,"95dc15d7ae699e18b361203205e6610348f8d190d575442c959bba0b09a54643","48861777afaf6ff9b51c325ec1d7d26b2a57db14b967f69779f36c36c64439ec"],
+  [_runConfirmedC15Owner734_,"16f6efb1c2cbe7710ef457e1aab6deac5f20358c8cb11a9a4e4eb1a114cd3a0c","84670eaa9944e15e1a8403650223c9965d064dbc050b76dc57f1d93addf3e59e"],
   [_confirmedC15ReturnedDeferral734_,"31c5e883a882aed7fbc2f28608b05029c611d8384b84a8d11179dc7c25d805ef","21d0351e8d01b27021b7fee3ab3081cf318177c0c954113cad3dd3804767a847"],
   [typeof _confirmedC15MaintenanceRecovery734_==='function'?_confirmedC15MaintenanceRecovery734_:null,null,"4f60e49bc1068a965ecb0d1421369217eb3ec7ecd98c9747ba682d707c12c88e"],
   [_rollingPublicationConsumerSha734_,"457631b74fe3859af34aa18d5c2be5916ff00641a986e223be09620f7ac34964","b61db4b95991b91b89fb65978dd7bbc912c4b7d24ff0c88e7c4c10142c10dd99"],
@@ -22,15 +22,15 @@ function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef,priorClockRaw=nul
  if(code.some(row=>sha(row[0])!==row[column])||
     sha(_makeConfirmedPortfolioRuntime_)!=='3e6b3ba4d477a3051b8f9c8b0f0f99d86ce0afc09e83ec6feba7ef24f3041750')throw Error('REBIND_CODE');
  const operationSha=env.hash([_ownerRebindC15ConsumerGas734_,_confirmedC15Rebind734_].map(sha).join('/'));
- return env.withUserLock(()=>_confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw,executionRef));
+ return env.withUserLock(()=>_confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw,resultMode));
 }
 
-function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw=null,executionRef=null){
+function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw=null,resultMode=null){
  const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),same=(x,y)=>c(x)===c(y);
  const must=(ok,k)=>{if(!ok)throw Error('REBIND_'+k);};
  const root='confirmed_install_'+cfg.epoch+'_',read=k=>JSON.parse(env.get(root+k)),
-  get=(r,k)=>_readJointCashRecord734_(env,cfg,r,k),issue=(k,b)=>_issueJointCashRecord734_(stage||prepare&&!g.nonEntry?env:{...env,create:()=>{throw Error('REBIND_MISSING');}},cfg,k,b);
- const basisOnly=phase==='BASIS',inspect=basisOnly||phase==='INSPECT',preview=inspect||phase==='PREVIEW',stage=phase==='STAGE',prepare=stage||phase==='FENCE',forward=phase==='OPEN';
+  get=(r,k)=>_readJointCashRecord734_(env,cfg,r,k),issue=(k,b)=>_issueJointCashRecord734_(stage||prepare&&!g.recovery?env:{...env,create:()=>{throw Error('REBIND_MISSING');}},cfg,k,b);
+ const inspect=phase==='INSPECT',preview=inspect||phase==='PREVIEW',stage=phase==='STAGE',prepare=stage||phase==='FENCE',forward=phase==='OPEN';
  must(preview||prepare||forward||phase==='ROLLBACK','PHASE');
  const v=authority.inspect();
  if(inspect&&v.pending!==false)return {outcome:'PENDING_HOLD',eligible:false};
@@ -43,56 +43,67 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  const nav='rolling_nav_inbox_observation_ref',navKind='rolling-nav-inbox-observation-734';
  const due=read('c15_due_v1');
  must(!due||['CLEAN','DIRTY'].includes(due.body?.state)&&h(due.body)===due.sha,'CLAIM');
- // DIRTY stays intact. A reviewed non-entry is never a returned deferral.
+ // DIRTY stays intact. A storage readback is never a returned deferral.
  const claim=due?.body?.state==='DIRTY'?due.body:null;
  const date=claim?.view?.next?.[3],journal='joint_market734_'+date;
  const clock=read('c15_clock_ack'),archivePins=['consent','publish','save'].map(k=>'archive_day_'+date+'_'+k);
- let nonEntry=null;
- // Only this exact event path was reviewed. This is additional to the
- // selected declaration manifest and the owner's deployment-history audit.
- function pathSha(){
-  return env.hash([_runJointScheduledOutcome734_,_ownerExecuteJointScheduledCashGas734_,
-   _confirmedC15ExactTask734_,_dispatchConfirmedC15Owner734_,runConfirmedC15Dispatcher734,
-   _ownerRunScheduledExpiredArchive734_,_retryJointInitialAuthority734_]
-   .map(f=>env.hash(String(f).replace(/\r\n/g,'\n'))).join('/'));
- }
- function basis(a,t,pos){
-  return {claim,claimSha:due.sha,position:pos,windowSha:t.windowSha,date,workRef:a.workRef,
-   headSha:h(v.head),sourceSha:h(v.source),clockSha:h(clock),triggerUid:a.triggerUid,
-   pathSha:pathSha(),targetSha:a.targetSha,baseline,inventorySha:h(physical)};
- }
- function nonEntryProof(r,a,t,pos){
-  const b=basis(a,t,pos),record=get(r,'c15-joint-nonentry-734');
-  must(b.pathSha==='0e77e9c7106d635523354a21a3df47e047c449d1113b1d2d532b13764942047e'&&
-   same(record.basis,b)&&record.scope==='C15_RECONCILE_ONLY'&&record.ownerReviewed===true&&
-   record.publicationAuthorized===false&&record.claimOutcome==='NOT_ENTERED'&&
-   /^issue734-comment-[1-9]\d*$/.test(record.reviewReceipt||''),'AUDIT');
-  const audit=get(record.auditRef,'c15-writer-audit-734'),run=get(record.executionRef,'c15-execution-734');
-  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
-  // An expired predecessor can branch to a separate archive Writer
-  // without any joint journal. Require both historical and live exclusion.
-  must(v.head.archiveDay734?.binding?.date!==date&&archivePins.every(k=>env.get(root+k)===null)&&
-   audit.archivePinsAbsentThroughout===true&&audit.archiveBranchExcluded===true,'ARCHIVE');
-  must(audit.ownerReviewed===true&&audit.pathSha===b.pathSha&&audit.claimSha===due.sha&&
-   audit.consumerSha===(forward?g.previousConsumerSha:consumer)&&
-   hex(audit.manifestSha)&&audit.manifestSha===run.manifestSha&&hex(audit.historySha)&&
-   audit.allWritersReviewed===true&&audit.singleWriter===true&&audit.alternateEntryAbsent===true&&
-   audit.journalDeletionExcluded===true&&audit.noExternalEdits===true&&audit.noSideEffects===true&&
-   Number.isSafeInteger(audit.from)&&Number.isSafeInteger(audit.through)&&
-   audit.from<=run.startedAt&&audit.through>=run.endedAt&&audit.through<=env.now(),'HISTORY');
-  must(run.ownerReviewed===true&&run.handler==='runConfirmedC15Dispatcher734'&&run.uid===b.triggerUid&&
-   run.claimSha===due.sha&&run.status==='COMPLETED'&&run.overlappingExecutions===0&&
-   hex(run.executionEvidenceSha)&&['ABSENT','VERIFIED_NO_ENTRY'].includes(run.logStatus)&&
-   (run.logStatus!=='VERIFIED_NO_ENTRY'||hex(run.logSha))&&
-   Number.isSafeInteger(run.startedAt)&&Number.isSafeInteger(run.endedAt)&&run.startedAt<=claim.claimedAt&&
-   claim.claimedAt<=run.endedAt&&run.endedAt<=env.now()&&run.endedAt-run.startedAt<=360000&&
-   Number.isSafeInteger(record.reviewedAt)&&record.reviewedAt>=audit.through&&record.reviewedAt<=env.now()&&
-   Number.isSafeInteger(record.expiresAt)&&env.now()<record.expiresAt&&record.expiresAt<=Math.min(t.deadline,a.expiresAt),'PHYSICAL');
-  nonEntry={ref:r,claimSha:due.sha,expiresAt:record.expiresAt,sideKeys:ambient.slice(),sideSha:h(ambient.map(k=>env.get(root+k)))};
-  return record.expiresAt;
+ let recovery=null;
+ // Read from the actual immutable head under ScriptLock. Bind the observation
+ // to the existing grant. It says nothing about historical invocation.
+ function savedResult(a,t,pos){
+  // STAGE reads the authoritative objects again. FENCE/OPEN/ROLLBACK reuse
+  // their digest only under the same sealed intent, HEAD and complete pin CAS.
+  if(!preview&&!stage){
+   const b=g.recovery;
+   must(b?.result==='UNSAVED'&&same(b.claim,claim)&&b.claimSha===due.sha&&b.position===pos&&
+    b.windowSha===t.windowSha&&b.date===date&&b.headSha===h(v.head)&&b.sourceSha===h(v.source)&&
+    same(b.clock,clock)&&same(b.workRef,a.workRef)&&b.targetSha===a.targetSha&&
+    b.sideSha===h(ambient.map(k=>env.get(root+k)))&&same(b.sideKeys,ambient)&&
+    b.eventId===_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,v.source,env.hash),'RESULT_SEAL');
+   recovery=b;
+   return;
+  }
+  const observation=authority.io.lock(()=>{
+   const stable=()=>input.getPending()===null&&same(input.getHead(),v.head)&&fixed()===baseline;
+   must(stable(),'RESULT_RACE');
+   const snapshot=authority.io.readState(),prior=authority.io.readCommittedInputs();
+   const source=v.source; // inspect verified this exact head; readCommittedInputs revalidates bytes.
+   const eventId=_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,env.hash);
+   must(prior.generation===source.sourceGeneration&&prior.generation===v.head.input.seq&&
+    snapshot.generation===v.head.snapshot.seq&&snapshot.journal.length===snapshot.generation-1&&
+    /^[a-f0-9]{64}$/.test(snapshot.digest)&&stable(),'RESULT_HEAD');
+   const rows=snapshot.rows.filter(r=>r[0]===date);
+   const receipts=snapshot.journal.filter(r=>r.eventId===eventId||r.dates.includes(date));
+   const j=read(journal),state=_jointScheduledProcessStatus734_(date,null,j).journalState;
+   const archive=v.head.archiveDay734?.binding?.date===date||archivePins.some(k=>env.get(root+k)!==null);
+   const krx=prior.inputs.closingPrices;
+   // Diagnostic routing only. Never invent a completed receipt or originate
+   // over a durable intent. Existing owner reconciliation verifies the review.
+   const intent=j?.intent,hit=receipts[0];
+   const linked=intent?.expectedSource&&intent.nextSource&&h(intent.expectedSource)===claim.view.sourceSha&&
+    same(intent.nextSource,source)&&intent.date===date&&intent.reviewRef?.sha===intent.reviewSha;
+   const exact=linked&&receipts.length===1&&rows.length&&hit.eventId===eventId&&
+    hit.outcome==='PERSISTED'&&same(hit.dates,[date])&&same(hit.source,source)&&
+    same(snapshot.source,source)&&hit.batchSha===env.hash(JSON.stringify([{date,rows}]))&&
+    intent.impacts?.length===1&&intent.impacts[0].date===date&&intent.impacts[0].rowsSha===h(rows);
+   const result=archive?'ARCHIVE_HOLD':state==='VERIFIED_READBACK'&&exact?'VERIFY_EXISTING':
+    state==='PERSISTED'&&linked&&(exact||!rows.length&&!receipts.length)?'RECOVER_EXISTING':
+    state!=='NOT_STARTED'||env.get(root+journal)!==null?'JOURNAL_HOLD':
+    rows.length||receipts.length?'INDEPENDENT_HOLD':
+    !same(snapshot.source,source)?'SNAPSHOT_LAG':
+    snapshot.rows.some(r=>r[0]>date)?'LATER_SNAPSHOT_HOLD':
+    !/^\d{4}-\d{2}-\d{2}$/.test(krx.marketDates.KRX)||!(krx.marketDates.KRX<date)||krx.data.some(row=>row[0]===date)?'INPUT_HOLD':'UNSAVED';
+   return {result,eventId,rows:rows.length,receipts:receipts.length,snapshotDigest:snapshot.digest,
+    journalSha:h(snapshot.journal),sourceSha:h(source),headSha:h(v.head)};
+  });
+  if(inspect)return observation;
+  must(observation.result==='UNSAVED','RESULT_HELD');
+  recovery={...observation,claim,claimSha:due.sha,position:pos,windowSha:t.windowSha,date,workRef:a.workRef,
+   clock,clockSha:h(clock),targetSha:a.targetSha,expiresAt:Math.min(t.deadline,t.expiresAt,a.expiresAt),
+   sideKeys:ambient.slice(),sideSha:h(ambient.map(k=>env.get(root+k)))};
  }
  function returnedJoint(a,w,s){
-  const proof=preview?executionRef:g.nonEntry?.ref;
+  const proof=preview?resultMode==='SAVED_RESULT':!!g.recovery;
   if(!claim){must(!proof,'NO_CLAIM');return Infinity;}
   const {sha,...ack}=clock||{},d=ack.deferred;
   const hits=w.tasks.map((t,i)=>h([t.date,t.lane,t.planSha,t.jobSha,claim.view.sourceSha])===claim.job?i:-1).filter(i=>i>=0);
@@ -114,6 +125,12 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
    ack.lastClaim!==due.sha&&!(ack.retired||[]).some(r=>r.from===pos)&&
    env.get(root+journal)===null,'JOINT_CLOCK');
   if(proof)must(hits.length===1&&d?.claimSha!==due.sha&&
+    (!d||valid(d.position)&&d.position!==pos&&!ack.positions.includes(d.position)&&
+     Number.isSafeInteger(d.sourceGeneration)&&d.sourceGeneration>0&&
+     ['claimSha','headSha','sourceSha'].every(k=>/^[a-f0-9]{64}$/.test(d[k]||'')))&&
+    (!ack.cooldowns||Array.isArray(ack.cooldowns)&&ack.cooldowns.length<=120&&
+     new Set(ack.cooldowns.map(r=>r[0])).size===ack.cooldowns.length&&
+     ack.cooldowns.every(r=>Array.isArray(r)&&r.length===2&&valid(r[0])&&!ack.positions.includes(r[0])&&Number.isSafeInteger(r[1])))&&
     !(ack.cooldowns||[]).some(r=>r[0]===pos),'AMBIGUOUS');
   else must(d.claimSha===due.sha&&d.headSha===h(v.head)&&d.sourceSha===view.sourceSha&&
    d.sourceGeneration===v.source.sourceGeneration&&env.get(root+journal)===null&&
@@ -155,7 +172,8 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   }
   must(!ambient.some(k=>/^(rolling734_|pilot734_)/.test(k)&&read(k)?.state==='STARTED')&&
    env.get(root+'archive_day_'+date+'_save')===null,'SIDE_EFFECT');
-  return Math.min(t.deadline,t.expiresAt,proof?nonEntryProof(proof,a,t,pos):Infinity);
+  if(proof&&!inspect)savedResult(a,t,pos);
+  return Math.min(t.deadline,t.expiresAt);
  }
  for(const route of ['C_NH_SESSION','C_DISPLAY']){
   const m=read('c15_maintenance_'+route);
@@ -252,13 +270,13 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
     report.savedPin=present('archive_day_'+date+'_save');
     report.closePins=null;
     const closes=s.active.plan.jobs.filter(j=>j.kind==='CLOSE'&&j.runDate===date&&j.targetDate===date&&j.runDayStatus==='OPEN');
-    if(closes.length===1&&closes[0].session?.evidenceSha&&closes[0].nhContractSha){
+    if(resultMode!=='SAVED_RESULT'&&closes.length===1&&closes[0].session?.evidenceSha&&closes[0].nhContractSha){
      const codes=_independentDomesticCloseCodes734_(authority.io.lock(()=>authority.io.readCommittedInputs()),date);
      if(codes.length)report.closePins=pair({kind:'CLOSE',date,codes,sessionSha:closes[0].session.evidenceSha,nhContractSha:closes[0].nhContractSha});
     }
     const d=clock?.deferred,idx=w.tasks.findIndex(t=>h([t.date,t.lane,t.planSha,t.jobSha,claim.view?.sourceSha])===claim.job);
     const task=w.tasks[idx],raw=env.get(root+journal);
-    if(basisOnly&&task&&task.route==='C_JOINT_DATE')report.privateBasis=basis(a,task,idx);
+    if(resultMode==='SAVED_RESULT')report.storage=savedResult(a,task,idx);
     sideStable=()=>[...observed].every(([k,raw])=>env.get(root+k)===raw);
     const pins=[nav,'c15_work_ref','c15_change_epoch','c15_registry_ref','c15_guard_ref','c15_clock_ack'];
     const pointer=_makeConfirmedC15Adapter734_(cfg,s.plan,{hash:env.hash}).pointers({
@@ -276,7 +294,7 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
      claimAcknowledged:idx>=0&&clock?.positions?.includes(idx)===true,
      journal:raw===null?'ABSENT':_jointScheduledProcessStatus734_(date,null,JSON.parse(raw)).journalState});
    }
-   try{returnedJoint(a,w,s);report.execution=claim?'VERIFIED_RETURN':'NO_DIRTY';}
+   try{returnedJoint(a,w,s);report.execution=claim?(resultMode==='SAVED_RESULT'?'CHECK_STORAGE':'VERIFIED_RETURN'):'NO_DIRTY';}
    catch(e){report.execution=failure(e);}
    input.lock(()=>must(same(input.getHead(),v.head)&&input.getPending()===null&&fixed()===baseline&&same(pins(),before)&&sideStable(),'INSPECT_DRIFT'));
    return report;
@@ -288,10 +306,10 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  const g=preview?null:get(grantRef,'c15-consumer-rebind-734');
  const initial=prepare||preview?verify(before):null;
  if(inspect)return initial;
- const proposal={nonEntry,retiredObservationRef:initial?.retired??null,priorClockRaw,claimSha:claim?due.sha:null,operationSha,baseline,inventorySha:h(physical),previousConsumerSha:consumer,before};
+ const proposal={recovery,retiredObservationRef:initial?.retired??null,priorClockRaw,claimSha:claim?due.sha:null,operationSha,baseline,inventorySha:h(physical),previousConsumerSha:consumer,before};
  if(preview){must(!mark,'PRIOR_INTENT');return {...proposal,until:initial.until};}
  const idle=get(idleRef,'c15-owner-idle-734');
- if(prepare)must(same(nonEntry,g.nonEntry??null),'PROOF_DRIFT');
+ if(prepare)must(same(recovery,g.recovery??null),'PROOF_DRIFT');
  const {consumerSha,approvedAt,approvalReceipt}=g;
  must(g.scope==='C15_CONSUMER_ONLY_734'&&g.ownerApproved===true&&g.operationSha===operationSha&&
   g.claimSha===(claim?due.sha:null)&&g.inventorySha===h(physical)&&g.baseline===baseline&&/^[a-f0-9]{64}$/.test(consumerSha)&&g.previousConsumerSha!==consumerSha&&
@@ -345,7 +363,7 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
    navRef=issue(navKind,{...n,activationRef,consumerSha,approvedAt,notBefore:approvedAt,
     approvalReceipt,previousObservationRef:old[nav],rebindGrantRef:grantRef});
   }
-  const approval=issue(a.kind,{...a,...stamp,jointNonEntry:g.nonEntry??null,retiredObservationRef:retired,activation:activationRef,notBefore:approvedAt,revision:a.revision+1});
+  const approval=issue(a.kind,{...a,...stamp,jointRecovery:g.recovery??null,retiredObservationRef:retired,activation:activationRef,notBefore:approvedAt,revision:a.revision+1});
   const holdRef=issue(hold.kind,{...hold,approvalReceipt,reviewedAt:approvedAt,consumerSha,activationRef,approvalRef:approval});
   const bind=(ref,k)=>issue(k,{...get(ref,k),c15ApprovalSha:approval.sha});
   const control=issue('control',{...ctl,c15ApprovalSha:approval.sha,scheduleApprovalRef:bind(ctl.scheduleApprovalRef,'schedule-approval'),
@@ -358,7 +376,7 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
    input.lock(()=>{guard();must(!read(key)&&same(pins(),old),'RACE');});
    return {outcome:'STAGED_NOT_FENCED',intent,published:false};
   }
-  if(g.nonEntry&&!forward)must(same(idle.intentRef,intent),'STAGE_REQUIRED');
+  if(g.recovery&&!forward)must(same(idle.intentRef,intent),'STAGE_REQUIRED');
   if(forward)must(same(intent,mark),'MISMATCH');
   else return input.lock(()=>{
    guard();must(!read(key)&&same(pins(),old),'RACE');
@@ -369,7 +387,7 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  must(mark&&same(mark,idle.intentRef)&&same(get(mark,'c15-rebind-intent-734').grantRef,grantRef),'INTENT');
  const {after}=get(mark,'c15-rebind-intent-734'),target=forward?after:old;
  const state=verify(target);
- must(same(nonEntry,g.nonEntry??null),'PROOF_DRIFT');
+ must(same(recovery,g.recovery??null),'PROOF_DRIFT');
  return input.lock(()=>{
   guard();must(same(read(key),mark)&&same(before,pins())&&env.now()<state.until,'RACE');
   if(before.control_ref){

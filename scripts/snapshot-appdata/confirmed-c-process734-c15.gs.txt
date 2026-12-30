@@ -321,6 +321,25 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   if(!valid(s))return stop('AUTHORITY_HELD');
   const {run,a}=admit(event,s);
   const proof=io.readVerifiedReconciliation(run,old);
+  // Unresolved joint work cannot admit a second financial job. An exact
+  // independently approved display/session can still use its own sidecar.
+  if(!dispatchStarted&&old?.state==='DIRTY'&&proof?.noActiveClaim===false&&
+     proof.journalResolved===false&&proof.separateMaintenance===true&&
+     proof.revision===old.view.revision&&!proof.rollover&&!proof.maintenanceRecovery&&
+     proof.tasks.some(t=>t.route==='C_JOINT_DATE'&&hash([t.date,t.lane,t.planSha,t.jobSha,old.view.sourceSha])===old.job)){
+   const next=project(s,proof,a).maintenanceNext,now=io.now();
+   if(!next||next[0]>now||now>=next[1])return stop('RECONCILE_HELD');
+   const job=proof.tasks.find(t=>_confirmedC15Nonfinancial734_(t)&&t.date===next[3]&&
+    hash([t.date,t.lane,t.planSha,t.jobSha,s.sourceSha])===next[4]);
+   if(!job||job.runDay>='2027-01-01'||now+job.costMs>=Math.min(job.deadline,a.expiresAt,s.expiresAt)||
+      !io.mayStart(job.costMs)||io.verifyRoute(job,a)!==true)return stop('RECONCILE_HELD');
+   const claim={version:1,status:'CLAIMED',route:job.route,windowSha:job.windowSha,obligationSha:job.obligationSha,
+    job:next[4],runId:run.runId,pointerSha:pointers(s),at:now,deadline:job.deadline};
+   if(!io.claimMaintenance(s,job,claim))return stop('MAINTENANCE_CLAIM_HELD');
+   dispatchStarted=true;
+   try{io.dispatchMaintenanceLane(run,job,claim);}catch(_){return stop('MAINTENANCE_UNCERTAIN');}
+   return stop('JOINT_HELD_MAINTENANCE_ONLY');
+  }
   if(!proof||proof.noActiveClaim!==true||proof.journalResolved!==true||
      (!old&&(proof.authorizedRebuild!==true||!Number.isSafeInteger(proof.generationFloor)||proof.generationFloor<0))||
      (old&&proof.revision<old.view.revision))return stop('RECONCILE_HELD');
@@ -351,10 +370,10 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   if(!Number.isSafeInteger(body.generation))return stop('GENERATION_HELD');
   if(proof.audited){
    if(!old||old.state!=='DIRTY'||proof.rollover||proof.maintenanceRecovery||dispatchStarted)return stop('RECONCILE_HELD');
-   // Rebuild the verified frontier only. Never dispatch from this wake.
+   // Release only through the normal verified frontier and fresh dispatch CAS.
    const saved=proof.audited.lock(()=>cas(s,body,proof.audited));
-   reusable=null;
-   return stop(saved?'JOINT_NONENTRY_RECONCILED':'CAS_HELD');
+   reusable=saved?{s,proof,at:io.now()}:null;
+   return stop(saved?'INDEX_VERIFIED':'CAS_HELD');
   }
   const committed=cas(s,body);
   if(committed&&proof.separateMaintenance===true&&!proof.rollover&&!proof.maintenanceRecovery)
