@@ -2278,3 +2278,6 @@ test('C15 combined six-declaration candidate advances exactly from installed evi
 });
 
 import './confirmed-c2-state-machine734.test.mjs';
+
+import './confirmed-c2-persistence734.test.mjs';
+import './confirmed-c2-raw-frontier734.test.mjs';
