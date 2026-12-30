@@ -33,3 +33,12 @@
 * claimAt, route, matchingPosition, matchingDeferred, clockDigestMatches, deferredRoute, deferredCooldown, currentPointerMatchesClaim, headMatchesDeferred, sourceCurrent 및 journal을 대조한다. 원천 result/replay, FX, saved 포인터는 존재만 표시한다. closePins=null은 미판정이다. 동일 실행의 claim 진입·종료·Writer 시도 여부는 실물 실행 기록과 별도로 대조한다. 현재 포인터 일치는 이전 실행의 부재를 증명하지 않는다. 보류 ACK가 있으면 포인터가 달라질 수 있으므로 기존 실행 전 지문 대조를 유지한다.
 * 원천 부재는 다음 정책상 허용된 원천 창에서 처리한다. 공동발행 저널 STARTED, 미결, 모호한 반환, 다른 claim의 보류는 HOLD다. 저널 부재도 단독으로 미집행 증명이 되지 않는다. 기존 동일 claim 보류 반환과 지문·소스·기한 검증이 모두 맞을 때만 DIRTY를 그대로 승계한다. PERSISTED는 원래 발행을 재시도하지 않고 기존 검증 경로에서 영향일 평가와 독립 재조회를 확인해야 한다. VERIFIED_READBACK은 재처리하지 않는다. 재결속 모듈은 어떠한 상태도 CLEAN으로 바꾸지 않는다.
 * 작업 grant 최대 15분과 물리 정비 시간은 독립이다. idle 기록에는 실측에 근거한 remainingMs의 fence, editReadback, open, rollback, margin을 각각 양의 정수 ms로 제출한다. rollback은 4파일 복귀 및 제어 재개까지 포함한다. safeUntil은 관측 시각에서 최대 5분이며 실제 다음 갱신·dispatcher·백업 중 가장 이른 호출과 지터를 반영해 앞당긴다. FENCE 직전 잔여 합계, OPEN 직전 개방+복귀+여유, ROLLBACK 직전 복귀+여유가 실제 잔여 시간보다 작아야 한다. 120초 이내 관측 조건도 유지한다. 실측 누락·시간 부족이면 전환을 시작하지 않는다. 11:03 PREVIEW 및 4파일 역변환만으로 총 소요를 추정하지 않는다.
+
+## 원래 보류 반환이 없는 C_JOINT_DATE의 예외 절차
+
+동일 claim의 보류가 없는 경우 위 일반 절차를 중단한다. 다음 독립 감사로 당시 미집행이 입증되는 경우에만 별도 재조정을 검토한다. 미검증 자료는 DIRTY 그대로 격리한다. 만료 NAV 원본과 다른 작업의 보류 기록은 근거로 사용할 수 없다.
+
+1. 소유자 비공개 BASIS의 privateBasis 전부와 원래 claim을 보존한다. 물리 실행 하나의 시작과 종료가 claimedAt을 감싸야 한다. 감사 범위는 실행 전부터 종료 후까지다. 실행 이력과 당시 배포 원문 전체, 모든 Writer 경로와 변경 이력, 단일 Writer, 외부 변경 및 저널 삭제·복구·우회 부재를 소유자가 독립 검증한다. 일반 발행은 STARTED 저장과 재조회 뒤 publish하며 선행 정책 만료 시 별도 보관 경로가 있다. 해당 날짜 archive_day의 consent/publish/save 전체 기간 부재 및 HEAD 결속 부재와 분기 미진입을 검증한다. savedPin 하나와 현재 저널 부재는 불충분하다.
+2. nonEntryProof에 명시된 필드 그대로 c15-execution-734(실행 증빙), c15-writer-audit-734(전체 파일·이력 및 검토), c15-joint-nonentry-734(두 참조, basis, 재조정 전용 별도 검토 기록)를 기존 신뢰 경로에서만 사용한다. 로그 ABSENT는 물리 종료와 독립 감사 모두 확인한 경우에 한한다. SHA는 내용의 결속만 확인하므로 이력 자체가 없거나 판정 불가능하면 발급하지 않는다. 증명 유효기간은 첫 자연 회차까지 필요하고 업무 종료와 기존 승인 상한을 넘을 수 없다.
+3. PREVIEW의 다섯째 인자로 마지막 증명 참조를 넣고 네 번째는 null로 둔다. 새 혼합 consumer를 다시 계산한다. 원래 전환 승인 조건과 nonEntry 전부를 결속한다. STAGE는 별도 유휴 증빙과 remainingMs.stage 및 margin을 사용해 불변 자료만 준비한다. STAGED_NOT_FENCED의 intent를 FENCE 유휴 증빙의 intentRef로 사용한다. 이후 기존 FENCE, 선택 교체, 서버 대조, OPEN 또는 원복 순서다. 사전 준비와 본 창 사이에 제어·원천·승인이 바뀌면 폐기한다. 본 창에서 재생성하지 않는다. 실측 총합과 실패 복구가 5분 안에 들지 않으면 시작하지 않는다.
+4. 개방 직후 DIRTY를 그대로 둔다. 기존 갱신 검증 뒤 첫 자연 실행은 양쪽 잠금과 CAS로 증명·저널·원천·미결·시계를 대조하고 작업 인덱스만 재구성한다. JOINT_NONENTRY_RECONCILED는 발행·저장 성공이 아니다. 다음 자연 실행에서 정책·원천·이전 영향일을 다시 검사한다. 실제 호출에서 받은 날짜 없는 사전 대기 두 종류만 원래 청구에 기록하며 완료로 세지 않는다. 불명확한 결과는 보류한다. 이 절차는 수동 금융 실행을 허가하지 않는다.

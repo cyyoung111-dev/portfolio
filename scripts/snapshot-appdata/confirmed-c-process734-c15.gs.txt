@@ -283,10 +283,11 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   if(check.raw!==text||check.controlSha!==s.controlSha||!valid(check)||pointers(check)!==pointers(s))throw Error('C15_CAS_UNCERTAIN');
   return b;
  }
- function cas(snapshot,body){
+ function cas(snapshot,body,audited=null){
   return io.tryLock(()=>{
    const s=io.batch(key);
    if(!valid(s)||body.expiresAt<=io.now()||s.raw!==snapshot.raw||s.controlSha!==snapshot.controlSha||pointers(s)!==pointers(snapshot))return null;
+   if(audited&&audited.stable()!==true)return null;
    return put(s,body);
   });
  }
@@ -348,6 +349,13 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   const body={version:1,state:'CLEAN',generation:(old?old.generation:proof.generationFloor)+1,
    pointerSha:pointers(s),view,expiresAt:a.expiresAt};
   if(!Number.isSafeInteger(body.generation))return stop('GENERATION_HELD');
+  if(proof.audited){
+   if(!old||old.state!=='DIRTY'||proof.rollover||proof.maintenanceRecovery||dispatchStarted)return stop('RECONCILE_HELD');
+   // Rebuild the verified frontier only. Never dispatch from this wake.
+   const saved=proof.audited.lock(()=>cas(s,body,proof.audited));
+   reusable=null;
+   return stop(saved?'JOINT_NONENTRY_RECONCILED':'CAS_HELD');
+  }
   const committed=cas(s,body);
   if(committed&&proof.separateMaintenance===true&&!proof.rollover&&!proof.maintenanceRecovery)
    reusable={s,proof,at:io.now()};

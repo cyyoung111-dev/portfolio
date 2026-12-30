@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const file=f=>readFileSync(new URL('./'+f,import.meta.url),'utf8');
 const moduleText=file('confirmed-c15-consumer-rebind734.gs.txt');
-function fixture(review=null,priorClockRaw=null,mode='normal'){
+function fixture(review=null,priorClockRaw=null,mode='normal',alter=()=>{}){
  const x=vm.createContext({});
  for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports',
   'confirmed-source-publication','confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner'])
@@ -34,10 +34,10 @@ function fixture(review=null,priorClockRaw=null,mode='normal'){
  const stamp={ownerApproved:true,approvedAt:now-5000,approvalReceipt:'issue734-comment-123',consumerSha:old,expiresAt};
  const activation=put('rolling-domestic-activation-734',{...stamp,nextPlanRef:active});
  const registryRef=put('c15-registry-734',b),windows=[{deadline:now-100},{deadline:now+10000}];
- if(review)windows[0]={...windows[0],jobSha:hash('prior-job'),date:'2026-12-29',lane:plan.lanes[1],planSha:active.sha};
+ if(review)windows[0]={...windows[0],route:'C_MARKET_DATE',jobSha:hash('prior-job'),date:'2026-12-29',lane:plan.lanes[1],planSha:active.sha};
  if(review)windows[1]={deadline:now+1800000,earliest:now-600000,expiresAt,runDay:'2026-12-30',date:'2026-12-29',
   jobSha:hash('job'),lane:'runPendingTradeSnapshotRebuild',operation:'C_JOINT_DATE',obligationSha:hash('duty'),fullRole:false,authorized:true,costMs:1000,state:'DUE',route:'C_JOINT_DATE',planSha:active.sha};
- const workRef=put('c15-work-734',{...common,revision:1,source:live.source,policySha:policyRef.sha,
+ const workRef=put('c15-work-734',{...common,auditAt:expiresAt,revision:1,source:live.source,policySha:policyRef.sha,
   tasks:windows.map(w=>({...w,windowSha:h(w),expiresAt,runDay:'2026-12-30'}))});
  const restoreRef=put('c15-restore-734',{...common,source:live.source,head:live.head,seed:{},snapshotDigest:hash('s'),
   journalSha:hash('j'),backupReadback:true,restoreReadOnly:true,rawVerified:true});
@@ -81,6 +81,10 @@ function fixture(review=null,priorClockRaw=null,mode='normal'){
   set('rolling_nav_inbox_observation_ref',put('rolling-nav-inbox-observation-734',nav));
   const prior={workSha:workRef.sha,positions:[0],lastClaim:hash('prior')};
   const pins=['rolling_nav_inbox_observation_ref','c15_work_ref','c15_change_epoch','c15_registry_ref','c15_guard_ref'].map(k=>env.get(root+k));
+  if(mode==='audit'){
+   delete ack.deferred;delete ack.cooldowns;
+   priorClockRaw=JSON.stringify({...ack,sha:h(ack)});
+  }
   if(body.pointerSha===hash('pre-dispatch'))body.pointerSha=h([plan.targetSha,live.head,h(live.source),active,activation,approvalRef,old,plan.targetSha,3,
    h([...pins,priorClockRaw??x._confirmedInputCanonical_({...prior,sha:h(prior)})])]);
   if(ack.deferred&&!ack.skipBinding)ack.deferred.claimSha=h(body);
@@ -93,13 +97,27 @@ function fixture(review=null,priorClockRaw=null,mode='normal'){
    const r=JSON.parse(e.get(root+'rolling_domestic_activation_'+active.sha));
    return {outcome:"ACTIVE_PLAN_VERIFIED",plan:{notBefore:now-600000,rollingApproval:{},jobs:[j]},eligible:get(r).consumerSha===sha,planRef:active,activationRef:r,policyRef,expiresAt};
   }});
- const invoke=(phase,grant,idle)=>x._confirmedC15Rebind734_(env,cfg,input,auth,phase,grant,idle,hash('op'),priorClockRaw);
+ let proof=null;
+ const invoke=(phase,grant,idle)=>x._confirmedC15Rebind734_(env,cfg,input,auth,phase,grant,idle,hash('op'),priorClockRaw,proof);
  if(mode==='inspect')return invoke('INSPECT');
+ if(mode==='audit'){
+  vm.runInContext(file('confirmed-installation-entry.gs.txt'),x);
+  const basis=invoke('BASIS').privateBasis,manifestSha=hash('18files');
+  const run={ownerReviewed:true,claimSha:basis.claimSha,manifestSha,executionEvidenceSha:hash('physical'),logStatus:'ABSENT',
+   handler:dispatcher.handler,uid:dispatcher.uid,status:'COMPLETED',overlappingExecutions:0,startedAt:now-325000,endedAt:now-289000};
+  const audit={ownerReviewed:true,pathSha:basis.pathSha,claimSha:basis.claimSha,consumerSha:old,manifestSha,historySha:hash('history'),
+   archivePinsAbsentThroughout:true,archiveBranchExcluded:true,singleWriter:true,allWritersReviewed:true,alternateEntryAbsent:true,journalDeletionExcluded:true,noExternalEdits:true,
+   noSideEffects:true,from:now-360000,through:now-100};
+  const record={basis,scope:'C15_RECONCILE_ONLY',ownerReviewed:true,publicationAuthorized:false,
+   claimOutcome:'NOT_ENTERED',reviewReceipt:'issue734-comment-789',reviewedAt:now-10,expiresAt:now+900000};
+  alter({run,audit,record,basis,set,live});
+  proof=put('c15-joint-nonentry-734',{...record,executionRef:put('c15-execution-734',run),auditRef:put('c15-writer-audit-734',audit)});
+ }
  const proposal=invoke('PREVIEW'),grant=put('c15-consumer-rebind-734',{...proposal,retainExpiredObservationOnly:mode==='retain',scope:'C15_CONSUMER_ONLY_734',
   consumerSha:next,approvedAt:now,expiresAt:now+100000,ownerApproved:true,approvalReceipt:'issue734-comment-456'});
  const call=(phase,opts={})=>invoke(phase,grant,put('c15-owner-idle-734',{ownerReviewed:true,phase,grantRef:grant,
-  activeExecutions:0,remainingMs:{fence:500,editReadback:2000,open:500,rollback:2000,margin:1000},observedAt:now,safeUntil:now+10000,inventorySha:h(physical),intentRef:read('c15_consumer_rebind_734'),...opts}));
- return {call,x,read,set,get,env,put,cfg,active,policyRef,j,live,physical,input,old,next,control,workRef,windows,expiresAt,now,root};
+  activeExecutions:0,remainingMs:{stage:1000,fence:500,editReadback:2000,open:500,rollback:2000,margin:1000},observedAt:now,safeUntil:now+10000,inventorySha:h(physical),intentRef:read('c15_consumer_rebind_734'),...opts}));
+ return {call,x,read,set,get,env,put,cfg,plan,auth,dispatcher,active,policyRef,j,live,physical,input,old,next,control,workRef,windows,expiresAt,now,root};
 }
 test('C15 실제 owner/renewal/hold 검증과 기존 완료 창 보존',()=>{
  const f=fixture();assert.equal(f.call('FENCE').outcome,'FENCED');assert.equal(f.read('control_ref'),null);
@@ -271,4 +289,102 @@ test('수명 분리 · 부분 반영 뒤 이전 승인과 원문으로 복귀',(
  assert.throws(()=>f.call('OPEN'),/ACK/);f.env.set=set;
  f.x._rollingPublicationConsumerSha734_=()=>f.old;f.call('ROLLBACK');
  assert.deepEqual(f.read(navKey),ref);assert.equal(f.read('control_ref').sha,f.control.sha);
+});
+
+function reviewedClaim(alter){
+ return fixture(()=>{},null,'audit',alter);
+}
+function scheduledAudit(f,intervene=()=>{},outcome='JOINT_CASH_WAIT_PREVIOUS_IMPACT'){
+ const {x,env,cfg,read,set,plan,dispatcher,live,root}=f;
+ const staged=f.call('STAGE');
+ assert.equal(staged.outcome,'STAGED_NOT_FENCED');assert.equal(read('control_ref').sha,f.control.sha);
+ f.call('FENCE',{intentRef:staged.intent});x._rollingPublicationConsumerSha734_=()=>f.next;
+ f.call('OPEN');
+ const calls=[],ports={...x._makeConfirmedInstalledOwnerPorts_(),operatingIo:{scheduledBackupHoldReason:()=>null}};
+ const readOwner=x._confirmedC15OwnerState734_;
+ Object.assign(x,{
+  _confirmedInputGasPort_:()=>f.input,_makeConfirmedInputAuthority_:()=>f.auth,
+  _confirmedC15Historical734_:()=>({lookup:()=>null,stable:()=>true}),
+  _confirmedC15VerifiedTask734_:()=>null,
+  _confirmExistingSnapshotTrigger_:(c,e,name)=>({handler:name,triggerUid:e.triggerUid,runId:hash('natural'+calls.length)}),
+  _dispatchConfirmedC15Owner734_:(c,e,r,route)=>{calls.push(route.mode);return {outcome};},
+  _confirmedC15GasPorts734_:(c,p,io)=>({...io,now:env.now,bytes:s=>s.length,listOwnerTriggers:()=>f.physical,
+   readRegistry:()=>cfg.triggers,tryLock(fn){intervene(f);return fn();},set:env.set,
+   batch(k){
+    const a=f.get(read('c15_owner_approval_ref'));
+    return {head:live.head,sourceSha:hash(x._confirmedInputCanonical_(live.source)),pending:live.pending,
+     raw:env.get(k),controlSha:read('control_ref').sha,renewalVerified:true,active:a.active,activation:a.activation,
+     approval:read('c15_owner_approval_ref'),registrySha:a.targetSha,consumerSha:a.consumerSha,expiresAt:a.expiresAt,
+     changeVersion:a.revision,inputPins:hash(env.get(root+ackKey))};
+   }})
+ });
+ return {calls,wake:()=>x._runConfirmedC15Owner734_({triggerUid:dispatcher.uid},cfg,plan,env,ports)};
+}
+test('미진입 · 실물 종료와 불변 감사 근거로 첫 회차 재조정만, 다음 정규 회차 반환 대기',()=>{
+ const f=reviewedClaim(),claim=f.read(dueKey),clock=f.read(ackKey),natural=scheduledAudit(f);
+ assert.equal(natural.wake().outcome,'JOINT_NONENTRY_RECONCILED');
+ assert.equal(natural.calls.length,0);assert.deepEqual(f.read(ackKey),clock);
+ assert.equal(f.read(dueKey).body.generation,claim.body.generation+1);
+ const cert=f.get(f.read('c15_owner_approval_ref')).jointNonEntry;
+ assert.deepEqual(f.get(cert.ref).basis.claim,claim.body);
+ natural.wake();assert.deepEqual(natural.calls,['C_JOINT_DATE']);
+ assert.equal(f.read(ackKey).deferred.returnedBeforeJournal,'JOINT_CASH_WAIT_PREVIOUS_IMPACT');
+});
+for(const [name,mutate] of Object.entries({
+ '저널 존재':({set})=>set('joint_market734_2026-12-29',{state:'STARTED'}),
+ '물리 실행 중':({run})=>run.status='RUNNING',
+ '실행 종료 누락':({run})=>delete run.endedAt,
+ '실행 시간 불일치':({run})=>run.endedAt=run.startedAt,
+ '코드 지문 없음':({audit})=>delete audit.manifestSha,
+ '원문 불일치':({audit})=>audit.pathSha=hash('other'),
+ '외부 저널 삭제 배제 실패':({audit})=>audit.journalDeletionExcluded=false,
+ '미확정 로그':({run})=>run.logStatus='UNCERTAIN',
+ '보관 복구 승인 존재':({set})=>set('archive_day_2026-12-29_consent',{approval:true}),
+ '보관 경로 감사 없음':({audit})=>audit.archivePinsAbsentThroughout=false,
+ '우회 경로 미검증':({audit})=>audit.alternateEntryAbsent=false,
+ '청구 지문 불일치':({record})=>record.basis.claimSha=hash('prior'),
+ '다른 원천':({live})=>live.source.sourceGeneration++,
+ '동시 실행':({run})=>run.overlappingExecutions=1
+}))test('미진입 · '+name,()=>assert.throws(()=>reviewedClaim(mutate),/REBIND_|C15_/));
+test('미진입 · 자연 재조정 CAS 직전 신규 저널 차단',()=>{
+ const f=reviewedClaim(),old=f.read(dueKey),natural=scheduledAudit(f,()=>f.set('joint_market734_2026-12-29',{state:'STARTED'}));
+ assert.equal(natural.wake().outcome,'CAS_HELD');assert.deepEqual(f.read(dueKey),old);assert.deepEqual(natural.calls,[]);
+});
+test('미진입 · 다음 실행 불명확 반환은 DIRTY 유지',()=>{
+ const f=reviewedClaim(),natural=scheduledAudit(f,()=>{},'UNKNOWN');
+ natural.wake();natural.wake();assert.equal(f.read(dueKey).body.state,'DIRTY');
+ assert.equal(f.read(ackKey).deferred,undefined);assert.equal(natural.calls.length,1);
+});
+test('미진입 · 확인되지 않은 STAGE와 FENCE 사이 원천 변경',()=>{
+ const f=reviewedClaim();
+ const prepared=f.call('STAGE');
+ f.set('joint_auto_kmb_2026-12-29',{changed:true});
+ assert.throws(()=>f.call('FENCE',{intentRef:prepared.intent}),/REBIND_/);
+ assert.equal(f.read('control_ref').sha,f.control.sha);
+});
+test('미진입 · 첫 정규 재조정 이전 실제 저널 생성',()=>{
+ const f=reviewedClaim(),n=scheduledAudit(f),old=f.read(dueKey);
+ f.set('joint_market734_2026-12-29',{state:'STARTED'});
+ assert.throws(()=>n.wake(),/NONENTRY_DRIFT/);
+ assert.deepEqual(f.read(dueKey),old);assert.equal(n.calls.length,0);
+});
+test('미진입 · 기존 공동발행 코어의 선행 저널과 평가 응답 유실 후 독립 재조회',()=>{
+ const f=reviewedClaim(),date='2026-12-29',publicationSha=hash('publication');
+ const expectedSource={manifestSha:hash('start'),sourceGeneration:16},nextSource={manifestSha:hash('end'),sourceGeneration:17};
+ const j={date,expectedSource,nextSource,controlSha:hash('control'),policySha:hash('policy'),reviewSha:hash('review'),
+  evidenceSha:hash('evidence'),impacts:[{date,rowsSha:hash('rows')}]};
+ let journal=null,published=0,evaluated=0,lost=true,readStarted=false;
+ const io={readJournal(){if(journal?.state==='STARTED')readStarted=true;return journal;},
+  writeJournal(x){if(!lost)journal=x;},now:f.env.now,
+  inspect:()=>({source:published?nextSource:expectedSource,pending:false,singleWriter:true,controlSha:j.controlSha}),
+  budget:{scheduled:true},verifyAdmission:()=>true,
+  publish(){assert.equal(readStarted,true);assert.equal(journal.state,'STARTED');published++;},
+  inspectCommit:()=>({source:nextSource,reviewSha:j.reviewSha,publicationSha,dates:[date],verified:true}),
+  evaluate(){assert.equal(journal.state,'PERSISTED');evaluated++;throw Error('RESPONSE_LOST');},
+  readImpact:()=>({verified:true,source:nextSource,publicationSha,checks:[{date,state:evaluated?'VERIFIED':'PENDING',rowsSha:j.impacts[0].rowsSha}]})};
+ const run=()=>f.x._runJointScheduledOutcome734_(date,j,io);
+ assert.throws(run,/JOURNAL_UNCERTAIN/);assert.equal(published,0);lost=false;
+ assert.equal(run().outcome,'PERSISTED_EVALUATION_REQUIRED');
+ assert.equal(run().outcome,'VERIFIED_READBACK');assert.equal(run().outcome,'ALREADY_VERIFIED');
+ assert.equal(published,1);assert.equal(evaluated,1);
 });
