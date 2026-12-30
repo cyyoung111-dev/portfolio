@@ -2276,3 +2276,5 @@ test('C15 combined six-declaration candidate advances exactly from installed evi
  assert.equal(hash(String(a._readC15RetainedPredecessorFx734_)),fx);assert.equal(hash(String(a._runIndependentScheduledSource734_)),source);
  assert.equal(typeof a._c15CompileDateReadiness734_,'undefined');assert.equal(typeof a._c15ProposeExactRecoveryWindows734_,'undefined');
 });
+
+import './confirmed-c2-state-machine734.test.mjs';
