@@ -1,10 +1,10 @@
 {
-  "base": "11dd9283f3181b98008376b498b9d844687b3511",
+  "base": "ad507d518ec5c61ddac18e4c1379c8ce25650f89",
   "mode": "OWNER_EDITOR_ONLY_REPEATED_REBIND",
   "module": "confirmed-c15-repeat-rebind734.gs.txt",
-  "moduleSha": "21650f0b7a17d4ac75fe1d6e24c30b0f7c12f8d5f3dfbc242c192a0c3e0b0364",
+  "moduleSha": "c8c4f06bc4073e80df20a55fcb584627dbd79a46967c750b48ad16c3422ce565",
   "bootstrapSha": "0acce62a84f45dfc2ae6950d483919a33b6b4bd2ba07b92307cfddfa51a11f0d",
-  "coreSha": "c5ded630f1a1804b917b046b73ab5c67e5eae8270badf3663e5bd7f388e50d0b",
+  "coreSha": "23713fa7b48d7386715a26ad999300ff0b8b932587761e372d7253a986fa41e1",
   "declarations": [
     [
       "confirmed-c-process734-c15.gs.txt",

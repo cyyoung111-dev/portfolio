@@ -733,3 +733,107 @@ test('C15 phase protocol: real owner work safely reprojects an exact PREPARED cl
  assert.deepEqual(n.calls,['C_JOINT_DATE']);assert.deepEqual(f.read(ackKey),clock);
  n.wake();assert.equal(n.calls.length,1);
 });
+
+const preparedBudget={fence:35000,editReadback:220000,open:65000,openVerify:45000,openCommit:20000,
+ rollback:100000,rollbackRestore:70000,rollbackControl:30000,margin:5000};
+const originalReadbackShas=['5a90727a4f0121aada821d0f22611a2f78ddb174d11a46ebcc811bed6c9ba99d',
+ '4b9195c856ba37fb1d7c913b3a7c3fd70bf279adc533f9a3f71c5963a044773d',
+ '39d4037af794f9544b33d5c2de4a65fe655253c283da79062e1636f0061d59fd'];
+function preparedTransition(f=repeatFixture({cleanStage:true,clockMode:true,longClock:true})){
+ const before=f.read('control_ref'),marker=f.read(rebindMarker);
+ const draft=f.invoke('PREPARE',f.next,null);
+ assert.equal(draft.outcome,'PREPARED_NO_AUTHORITY');assert.equal(draft.publicationAuthorized,false);
+ assert.deepEqual(f.read('control_ref'),before);assert.deepEqual(f.read(rebindMarker),marker);
+ f.env.now=()=>f.now+1000;
+ const grant=f.put('c15-consumer-rebind-734',{...draft.proposal,preparedRef:draft.ref,scope:'C15_CONSUMER_ONLY_734',
+   consumerSha:f.next,approvedAt:f.env.now(),expiresAt:f.now+600000,ownerApproved:true,approvalReceipt:'issue734-comment-1820',
+   cleanStageApproved:draft.proposal.cleanStageEligible,retainExpiredObservationOnly:!!draft.proposal.retiredObservationRef,clockHoldApproved:true,phaseBudget:preparedBudget});
+ const bind=(phase,opts={})=>f.invoke(phase,grant,f.put('c15-owner-idle-734',{ownerReviewed:true,phase,grantRef:grant,
+   activeExecutions:0,remainingMs:preparedBudget,originalReadbackShas,
+   observedAt:f.env.now(),safeUntil:f.env.now()+300000,inventorySha:draft.proposal.inventorySha,intentRef:f.read(rebindMarker),...opts}));
+ return {f,draft,grant,bind};
+}
+test('분리 PREPARE · 최종 승인 전 금융/제어/미결 변화 없음, 후보/시간/증빙 결속',()=>{
+ const f=repeatFixture({cleanStage:true,clockMode:true,longClock:true}),changes=[];
+ const orig=f.env.set;f.env.set=(k,v)=>{changes.push(k);orig(k,v);};
+ const x=preparedTransition(f);assert.deepEqual(changes,[]);
+ assert.equal(f.get(x.draft.ref).ownerApproved,false);
+ assert.throws(()=>f.invoke('FENCE',x.draft.ref,null));
+ assert.equal(x.draft.expiresAt-x.draft.preparedAt<=1200000,true);
+ assert.ok(f.read('control_ref'));
+});
+test('분리 PREPARE · 준비 후 실제 새 승인, STAGE 1회, FENCE 중복 원격 검증 0, OPEN 전체 검증 1회',()=>{
+ const x=preparedTransition(),{f,grant,bind}=x;
+ let validations=0;const verify=f.x._confirmedC15OwnerState734_;f.x._confirmedC15OwnerState734_=(...args)=>{validations++;return verify(...args);};
+ const r=f.invoke('STAGE',grant,null);assert.equal(r.outcome,'STAGED_NOT_FENCED');assert.equal(validations,1);
+ assert.equal(bind('FENCE',{intentRef:r.intent}).outcome,'FENCED');assert.equal(validations,1);
+ f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ assert.equal(bind('OPEN').outcome,'C15_REBOUND_READBACK');assert.equal(validations,2);
+ assert.equal(f.read(terminalKey).body.outcome,'COMMITTED');
+});
+test('분리 PREPARE · legacy 실제 미수행 증빙을 재검증하고 FENCE에 재사용, ACK 불변',()=>{
+ const f=legacyEntry(Object.assign(()=>{},{clockMode:true,longClock:true})),{grant,bind}=preparedTransition(f);
+ const due=f.read(dueKey),ack=f.read(ackKey);
+ const r=f.invoke('STAGE',grant,null);assert.equal(r.outcome,'STAGED_NOT_FENCED');
+ assert.equal(bind('FENCE',{intentRef:r.intent}).outcome,'FENCED');
+ f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ assert.equal(bind('OPEN').outcome,'C15_REBOUND_READBACK');assert.deepEqual(f.read(dueKey),due);assert.deepEqual(f.read(ackKey),ack);
+});
+for(const [label,mutate] of Object.entries({
+ 'HEAD 변경':f=>f.live.head.revision++,
+ '미결 변경':f=>f.input.getPending=()=>({}),
+ '갱신 증빙 실패':f=>f.set('renew_receipt_734',{triggerVerified:false}),
+ '활성 승인 변경':f=>f.set('c15_owner_approval_ref',{sha:hash('different')}),
+ '준비 봉인 변경':(f,r)=>{const b=f.get(r.intent);const corrupt=f.put('c15-rebind-intent-734',{...b,stageProofSha:hash('wrong')});return {intentRef:corrupt};}
+}))test('분리 FENCE · '+label+' 시 제어 유지',()=>{
+ const {f,grant,bind}=preparedTransition(),r=f.invoke('STAGE',grant,null),control=f.read('control_ref');
+ const opts=mutate(f,r)||{};assert.throws(()=>bind('FENCE',{intentRef:r.intent,...opts}));assert.deepEqual(f.read('control_ref'),control);
+});
+test('분리 PREPARE · 승인 이전 준비 또는 변경 후보/만료 중 하나라도 불일치하면 거절',()=>{
+ for(const mutate of [
+  (f,d,g)=>({...g,approvedAt:d.preparedAt-1}),
+  (f,d,g)=>({...g,consumerSha:hash('foreign')}),
+  (f,d,g)=>({...g,expiresAt:d.expiresAt+1}),
+  (f,d,g)=>({...g,preparedRef:{...d.ref,sha:hash('foreign')}})
+ ]){
+  const {f,draft,grant}=preparedTransition(),before=f.read('control_ref');
+  const bad=f.put('c15-consumer-rebind-734',mutate(f,draft,f.get(grant)));
+  assert.throws(()=>f.invoke('STAGE',bad,null));assert.deepEqual(f.read('control_ref'),before);
+ }
+});
+test('분리 OPEN · 전체 170초 예산 선점 후 완료한 45초 중복 차감 없이 commit/원복 125초 보유',()=>{
+ const {f,grant,bind}=preparedTransition(),r=f.invoke('STAGE',grant,null);
+ bind('FENCE',{intentRef:r.intent});f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ let now=f.now+420000;f.env.now=()=>now;
+ const verify=f.x._confirmedC15OwnerState734_;f.x._confirmedC15OwnerState734_=(...args)=>{const v=verify(...args);now+=45000;return v;};
+ const remainingMs=preparedBudget;
+ assert.equal(bind('OPEN',{remainingMs,observedAt:now,safeUntil:now+140000}).outcome,'C15_REBOUND_READBACK');
+ assert.equal(f.read(terminalKey).body.outcome,'COMMITTED');
+});
+test('분리 OPEN · 검증 후 원복 예산 미충족이면 제어를 닫은 채 유지',()=>{
+ const {f,grant,bind}=preparedTransition(),r=f.invoke('STAGE',grant,null);
+ bind('FENCE',{intentRef:r.intent});f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ let now=f.now+420000;f.env.now=()=>now;
+ const verify=f.x._confirmedC15OwnerState734_;f.x._confirmedC15OwnerState734_=(...args)=>{const v=verify(...args);now+=60000;return v;};
+ const remainingMs=preparedBudget;
+ assert.throws(()=>bind('OPEN',{remainingMs,observedAt:now,safeUntil:now+160000}),/REBIND_WINDOW/);
+ assert.equal(f.read('control_ref'),null);
+});
+
+test('분리 예산 · 승인된 전체 425초 계획을 FENCE/OPEN/원복 중 임의 축소 금지',()=>{
+ const {f,grant,bind}=preparedTransition(),r=f.invoke('STAGE',grant,null);
+ assert.throws(()=>bind('FENCE',{intentRef:r.intent,remainingMs:{...preparedBudget,editReadback:1000}}),/PHASE_BUDGET/);
+ assert.ok(f.read('control_ref'));
+ bind('FENCE',{intentRef:r.intent});f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ assert.throws(()=>bind('OPEN',{remainingMs:{...preparedBudget,rollback:30000,rollbackRestore:1000,rollbackControl:29000}}),/PHASE_BUDGET/);
+ assert.equal(f.read('control_ref'),null);
+});
+test('분리 원복 · 설치 원문 SHA 3/3 확인 후 남은 제어 원복 예산만 사용, 승계·미결 불변',()=>{
+ const {f,grant,bind}=preparedTransition(),r=f.invoke('STAGE',grant,null);
+ bind('FENCE',{intentRef:r.intent});
+ f.env.now=()=>f.now+540000;
+ assert.throws(()=>bind('ROLLBACK',{originalReadbackShas:['wrong']}),/ROLLBACK_SOURCE_WITNESS/);
+ assert.equal(f.read('control_ref'),null);
+ assert.equal(bind('ROLLBACK').outcome,'C15_ROLLBACK_READBACK');
+ assert.equal(f.read(terminalKey).body.outcome,'ROLLED_BACK');
+});

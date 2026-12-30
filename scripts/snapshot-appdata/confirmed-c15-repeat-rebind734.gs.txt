@@ -43,7 +43,7 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  const must=(ok,k)=>{if(!ok)throw Error('REBIND_'+k);};
  const root='confirmed_install_'+cfg.epoch+'_',read=k=>JSON.parse(env.get(root+k)),
   get=(r,k)=>_readJointCashRecord734_(env,cfg,r,k),issue=(k,b)=>_issueJointCashRecord734_(stage||prepare&&!sealedStage?env:{...env,create:()=>{throw Error('REBIND_MISSING');}},cfg,k,b);
- const inspect=phase==='INSPECT',preview=inspect||phase==='PREVIEW',stage=phase==='STAGE',prepare=stage||phase==='FENCE',forward=phase==='OPEN';
+ const inspect=phase==='INSPECT',draftOnly=phase==='PREPARE',preview=inspect||draftOnly||phase==='PREVIEW',stage=phase==='STAGE',prepare=stage||phase==='FENCE',forward=phase==='OPEN';
  must(preview||prepare||forward||phase==='ROLLBACK','PHASE');
  const v=authority.inspect();
  if(inspect&&v.pending!==false)return {outcome:'PENDING_HOLD',eligible:false};
@@ -378,7 +378,44 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   return {a,hold,retired:obs.retired,until,maintenanceUntil};
  }
  const g=preview?null:get(grantRef,'c15-consumer-rebind-734');
- const initial=prepare||preview?verify(before):null;
+ // A PREPARE receipt neither approves nor fences anything. Final authority
+ // is still a fresh owner approval bound to this exact candidate and live graph.
+ const prepared=g?.preparedRef?get(g.preparedRef,'c15-consumer-prepared-734'):null;
+ if(prepared){
+  const q=prepared.proposal;
+  must(prepared.scope==='C15_REBIND_PREPARATION_ONLY_734'&&prepared.publicationAuthorized===false&&
+   prepared.ownerApproved===false&&prepared.consumerSha===g.consumerSha&&prepared.operationSha===operationSha&&
+   Number.isSafeInteger(prepared.preparedAt)&&Number.isSafeInteger(prepared.expiresAt)&&
+   prepared.preparedAt<=g.approvedAt&&g.expiresAt<=prepared.expiresAt&&
+   prepared.expiresAt-prepared.preparedAt<=1200000&&env.now()<prepared.expiresAt&&
+   prepared.proposalSha===h(q)&&q.baseline===baseline&&q.inventorySha===h(physical)&&
+   q.previousConsumerSha===g.previousConsumerSha&&q.operationSha===operationSha&&
+   q.claimSha===(claim?due.sha:null)&&q.clockFence===clockFence&&
+   q.maintenanceUntil===g.maintenanceUntil&&g.expiresAt<=q.until&&
+   ['before','recovery','retiredObservationRef','priorClockRaw','predecessorRef','predecessorOutcome','predecessorTerminal','cleanStageEligible'].every(k=>same(q[k]??null,g[k]??null)),'PREPARED_DRIFT');
+ }
+ const fastFence=!!prepared&&prepare&&!stage&&g.clockHoldApproved===true&&(!!g.recovery||g.cleanStageApproved===true);
+ // Stage has already verified the complete immutable graph. A fast FENCE
+ // only closes control; OPEN still verifies the new live graph in full.
+ // Reuse the exact read-back stage record, not a freshly manufactured proof.
+ const fastIdle=fastFence?get(idleRef,'c15-owner-idle-734'):null;
+ const fastRecord=fastFence?get(fastIdle.intentRef,'c15-rebind-intent-734'):null;
+ let initial;
+ if(fastFence){
+  const q=prepared.proposal;
+  must(same(before,g.before)&&same(mark,g.predecessorRef??null)&&same(terminal,g.predecessorTerminal??null)&&
+   same(fastRecord.grantRef,grantRef)&&same(fastRecord.preparedRef,g.preparedRef)&&
+   fastRecord.operationSha===operationSha&&fastRecord.baseline===baseline&&
+   fastRecord.previousSha===h(before)&&fastRecord.afterSha===h(fastRecord.after)&&
+   Number.isSafeInteger(fastRecord.stageVerifiedAt)&&fastRecord.stageVerifiedAt>=g.approvedAt&&fastRecord.stageVerifiedAt<=env.now()&&
+   fastRecord.stageProofSha===h([grantRef,operationSha,baseline,fastRecord.previousSha,fastRecord.afterSha,
+     fastRecord.verifiedUntil,fastRecord.stageVerifiedAt,g.preparedRef])&&
+   fastRecord.verifiedUntil>=g.expiresAt&&fastRecord.verifiedUntil<=q.until,'FAST_STAGE_SEAL');
+  initial={a:get(before.c15_owner_approval_ref,'c15-approval-734'),
+   hold:get(before.c15_expiry_hold_ref,'c15-plan-expiry-hold-734'),retired:q.retiredObservationRef,
+   until:fastRecord.verifiedUntil,maintenanceUntil:q.maintenanceUntil};
+  recovery=g.recovery??null;
+ }else initial=prepare||preview?verify(before):null;
  const verifiedAt=env.now();
  if(inspect)return initial;
  const predecessor=preview||prepare?terminalPredecessor(before,initial.a):null;
@@ -392,7 +429,23 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  const canCleanStage=cleanStageEligible&&(preview||prepare)&&!!cleanLease();
  const proposal={recovery,retiredObservationRef:initial?.retired??null,priorClockRaw,claimSha:claim?due.sha:null,operationSha,baseline,inventorySha:h(physical),previousConsumerSha:consumer,before,
   predecessorRef:predecessor?.ref??null,predecessorOutcome:predecessor?.outcome??null,predecessorTerminal:predecessor?.receipt??null,cleanStageEligible:canCleanStage};
- if(preview)return {...proposal,until:initial.until,clockFence,maintenanceUntil:initial.maintenanceUntil};
+ if(preview){
+  const q={...proposal,until:initial.until,clockFence,maintenanceUntil:initial.maintenanceUntil};
+  if(!draftOnly)return q;
+  must(typeof grantRef==='string'&&/^[a-f0-9]{64}$/.test(grantRef)&&grantRef!==consumer&&
+   /^[a-f0-9]{64}$/.test(clockFence||'')&&(!!recovery||canCleanStage),'PREPARE_SCOPE');
+  const preparedAt=env.now(),expiresAt=Math.min(initial.until,initial.maintenanceUntil,preparedAt+1200000);
+  must(Number.isSafeInteger(expiresAt)&&expiresAt>preparedAt&&same(pins(),before)&&
+   same(read(key),predecessor?.ref??null)&&same(read(terminalKey),predecessor?.receipt??null),'PREPARE_DRIFT');
+  input.lock(()=>must(fixed()===baseline&&input.getPending()===null&&same(input.getHead(),v.head)&&
+    same(pins(),before)&&same(read(key),predecessor?.ref??null)&&same(read(terminalKey),predecessor?.receipt??null),'PREPARE_DRIFT'));
+  const ref=_issueJointCashRecord734_(env,cfg,'c15-consumer-prepared-734',{
+   scope:'C15_REBIND_PREPARATION_ONLY_734',ownerApproved:false,publicationAuthorized:false,
+   consumerSha:grantRef,operationSha,preparedAt,expiresAt,proposal:q,proposalSha:h(q)});
+  input.lock(()=>must(fixed()===baseline&&input.getPending()===null&&same(input.getHead(),v.head)&&
+    same(pins(),before)&&same(read(key),predecessor?.ref??null)&&same(read(terminalKey),predecessor?.receipt??null),'PREPARE_DRIFT'));
+  return {outcome:'PREPARED_NO_AUTHORITY',ref,proposal:q,preparedAt,expiresAt,publicationAuthorized:false};
+ }
  const predecessorRef=g.predecessorRef??null,predecessorOutcome=g.predecessorOutcome??null,predecessorTerminal=g.predecessorTerminal??null;
  if(prepare)must(same(predecessor?.ref,predecessorRef)&&predecessor?.outcome===predecessorOutcome&&
   same(predecessor?.receipt,predecessorTerminal),'PREDECESSOR_DRIFT');
@@ -401,7 +454,8 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   (!prepare||canCleanStage),'CLEAN_STAGE');
  const sealedStage=!!g.recovery||cleanStage;
  const immutableStage=stage&&sealedStage;
- const idle=immutableStage?null:get(idleRef,'c15-owner-idle-734');
+ const idle=immutableStage?null:fastIdle||get(idleRef,'c15-owner-idle-734');
+ if(fastFence)must(cleanLease()&&same(before,g.before),'FAST_LEASE');
  if(prepare)must(same(recovery,g.recovery??null),'PROOF_DRIFT');
  const {consumerSha,approvedAt,approvalReceipt}=g;
  must(g.scope==='C15_CONSUMER_ONLY_734'&&g.ownerApproved===true&&g.operationSha===operationSha&&
@@ -412,6 +466,26 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  // The issuance TTL is not a maintenance window. Reserve the complete
  // measured failure path before closing and again before opening.
  const budget=idle?.remainingMs;
+ // The operator selects one measured phase plan BEFORE the fresh grant.
+ // All later phase witnesses use that exact plan; no ad-hoc shrink or
+ // extension when an execution has consumed more time than expected.
+ const splitPlan=g.phaseBudget;
+ if(prepared){
+  const fields=['fence','editReadback','open','openVerify','openCommit','rollback','rollbackRestore','rollbackControl','margin'];
+  must(splitPlan&&same(Object.keys(splitPlan).sort(),fields.slice().sort())&&
+   fields.every(k=>Number.isSafeInteger(splitPlan[k])&&splitPlan[k]>0)&&
+   splitPlan.open===splitPlan.openVerify+splitPlan.openCommit&&
+   splitPlan.rollback===splitPlan.rollbackRestore+splitPlan.rollbackControl&&
+   ['fence','editReadback','open','rollback','margin'].reduce((n,k)=>n+splitPlan[k],0)>=425000&&
+   (immutableStage||same(budget,splitPlan)),'PHASE_BUDGET');
+  // Old source restoration is complete before the control rollback phase.
+  // The bootstrap has already checked each original declaration and guard;
+  // the operator witness additionally records whole-file server readbacks.
+  if(phase==='ROLLBACK')must(same(idle.originalReadbackShas,[
+   '5a90727a4f0121aada821d0f22611a2f78ddb174d11a46ebcc811bed6c9ba99d',
+   '4b9195c856ba37fb1d7c913b3a7c3fd70bf279adc533f9a3f71c5963a044773d',
+   '39d4037af794f9544b33d5c2de4a65fe655253c283da79062e1636f0061d59fd']),'ROLLBACK_SOURCE_WITNESS');
+ }
  // Only an explicitly approved, exact observed control-closed clock guard
  // permits spanning an existing scheduled wake while the control is absent.
  // A grant cannot extend its original duration or any operational deadline.
@@ -419,6 +493,13 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  if(closedClock)must(sealedStage&&/^[a-f0-9]{64}$/.test(clockFence||'')&&
   g.clockFence===clockFence&&Number.isSafeInteger(g.maintenanceUntil)&&
   g.expiresAt<=g.maintenanceUntil&&(!initial||g.expiresAt<=initial.maintenanceUntil),'CLOCK_FENCE');
+ // The full OPEN budget is reserved up front. After successful full live
+ // verification, do not charge its completed portion a second time; the
+ // commit, rollback and margin remain reserved until terminal readback.
+ const splitOpen=!!prepared&&forward&&idle?.remainingMs?.openVerify!==undefined;
+ if(splitOpen)must(['openVerify','openCommit','open'].every(k=>Number.isSafeInteger(budget[k])&&budget[k]>0)&&
+   budget.open===budget.openVerify+budget.openCommit,'OPEN_BUDGET_SPLIT');
+ let openVerified=false;
  const guard=()=>{
   // STAGE cannot open/close control, write an input, acknowledgement or
   // change any operational pointer. Revalidate the exact immutable HEAD,
@@ -432,13 +513,13 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
    return;
   }
   const required=stage?['stage','margin']:prepare?['fence','editReadback','open','rollback','margin']:forward?
-   ['open','rollback','margin']:['rollback','margin'];
+   [splitOpen&&openVerified?'openCommit':'open','rollback','margin']:[prepared?'rollbackControl':'rollback','margin'];
   // Before FENCE the real execution list must prove idle until the gate
   // closes; subsequent clocks see no control, rather than financial work.
   // OPEN is again a short idle critical section. The FULL edit/rollback
   // budget still fits within the original grant. Never infer extra time.
   const phaseOnly=closedClock&&(prepare&&!stage||forward)?
-   [prepare?'fence':'open','margin']:required;
+   [prepare?'fence':splitOpen&&openVerified?'openCommit':'open','margin']:required;
   must(required.every(k=>Number.isSafeInteger(budget?.[k])&&budget[k]>0)&&
    idle.safeUntil<=idle.observedAt+300000&&
    env.now()+required.reduce((n,k)=>n+budget[k],0)<g.expiresAt&&
@@ -462,7 +543,7 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  // remain mandatory. No record searches or issuance inside FENCE/OPEN.
  const sealedRecovery=sealedStage;
  const sealedIntent=ref=>{
-  const record=get(ref,'c15-rebind-intent-734');
+  const record=fastFence&&same(ref,fastIdle.intentRef)?fastRecord:get(ref,'c15-rebind-intent-734');
   must(same(record.grantRef,grantRef)&&same(record.predecessorRef??null,predecessorRef)&&
    (record.predecessorOutcome??null)===predecessorOutcome&&same(record.predecessorTerminal??null,predecessorTerminal)&&record.operationSha===operationSha&&
    (!closedClock||record.clockFence===clockFence&&record.maintenanceUntil===g.maintenanceUntil)&&
@@ -473,7 +554,11 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
    record.after.c15_projection_v1?.approvalSha===record.after.c15_owner_approval_ref?.sha&&
    record.after.c15_expiry_hold_approval_sha===record.after.c15_owner_approval_ref?.sha&&
    record.after.control_ref?.sha&&record.after.control_ref.sha!==old.control_ref.sha&&
-   (!g.retiredObservationRef||same(record.after[nav],g.retiredObservationRef)),'STAGE_SEAL');
+   (!g.retiredObservationRef||same(record.after[nav],g.retiredObservationRef))&&
+   (!prepared||same(record.preparedRef,g.preparedRef)&&Number.isSafeInteger(record.stageVerifiedAt)&&
+     record.stageVerifiedAt>=g.approvedAt&&record.stageVerifiedAt<=env.now()&&
+     record.stageProofSha===h([grantRef,operationSha,baseline,record.previousSha,record.afterSha,
+      record.verifiedUntil,record.stageVerifiedAt,g.preparedRef])),'STAGE_SEAL');
   return record;
  };
  if(sealedRecovery&&prepare&&!stage){
@@ -527,7 +612,9 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   const intent=issue('c15-rebind-intent-734',sealedRecovery?
    {grantRef,after,operationSha,baseline,previousSha:h(old),afterSha:h(after),verifiedUntil:until,
     ...(predecessorRef?{predecessorRef,predecessorOutcome,predecessorTerminal}:{}),
-    ...(closedClock?{clockFence,maintenanceUntil:g.maintenanceUntil}:{})}:
+    ...(closedClock?{clockFence,maintenanceUntil:g.maintenanceUntil}:{}),
+    ...(prepared?{preparedRef:g.preparedRef,stageVerifiedAt:verifiedAt,
+     stageProofSha:h([grantRef,operationSha,baseline,h(old),h(after),until,verifiedAt,g.preparedRef])}:{})}:
    {grantRef,after,...(predecessorRef?{predecessorRef,predecessorOutcome,predecessorTerminal}:{})});
   if(stage){
    input.lock(()=>{guard();must(same(read(key),predecessorRef)&&same(read(terminalKey),predecessorTerminal)&&same(pins(),old),'RACE');});
@@ -564,6 +651,7 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   return {body:t,sha:h(t)};
  };
  const state=verify(target);
+ if(splitOpen)openVerified=true;
  if(closedClock)must(g.expiresAt<=state.maintenanceUntil,'CLOCK_FENCE');
  must(same(recovery,g.recovery??null),'PROOF_DRIFT');
  return input.lock(()=>{
