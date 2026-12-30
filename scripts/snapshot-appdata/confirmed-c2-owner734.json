@@ -2,11 +2,11 @@
   "base": "fcee64a7e75af4af2a4006f78a15ffbf8bae42d0",
   "candidateOnly": true,
   "algorithm": "SHA-256 UTF-8 function declaration LF",
-  "fileSha": "2247e38acde165f12cc9f36285e235695d0133943ad395201196346fbf2cc963",
+  "fileSha": "c8bacbec009d82e0b466f0be3524a9bdec7b58fbd5b0c0d6b8f0c6cfd4670252",
   "functions": [
     {
       "name": "_c2Store734_",
-      "sha": "05a8c4950dd17085e30429fca35f29f6e0011629b842aa6f6e5c57b52a4d642f",
+      "sha": "120da61a031e3a0920cb87a983aa26f3a5c145acf491406994020b1b2427eb68",
       "baseSha": null
     },
     {
@@ -16,7 +16,7 @@
     },
     {
       "name": "_c2Owner734_",
-      "sha": "20cad47512925483d2eca8ad3b88679913159304a627f8c7269d4ed157bd5160",
+      "sha": "e1aec03969b98dd27369e03f81553239d4b63bc384533644903da2ad13e7232e",
       "baseSha": null
     },
     {
@@ -26,7 +26,7 @@
     },
     {
       "name": "_c2Dispatcher734_",
-      "sha": "950027da3fe4ecf7ca86c1ff62565ab5cd9d5a76e97447acc1829d0fff2abf85",
+      "sha": "ac94a5112acf947233b685b6c9dd90b78897fdd12c82bf25887a562099c4aa7f",
       "baseSha": null
     },
     {
@@ -51,12 +51,12 @@
     },
     {
       "name": "_c2Transition734_",
-      "sha": "17866b5239338a845c7c930b346c3bd3e8c0c0ce66fb6f4d0f47e8564787c91c",
+      "sha": "79afd063629ae2658b94cdc727d21dfbc2807a0207e93c2b32b659e2ecc054b9",
       "baseSha": null
     },
     {
       "name": "runConfirmedC15Dispatcher734",
-      "sha": "41c91c3e9c9759d2376e8ffcc3e44896a5b80606355d52322c2ea7ba2864b378",
+      "sha": "7ab835111d7a3b6f24842667ae77a8c5ab7bf0cd207e0af6386a0b069be4ad55",
       "baseSha": "06862a366e6ac56e46e8fc432a11d2c6b998744379fdeec978da69aea4233a1f"
     },
     {
@@ -71,7 +71,7 @@
     },
     {
       "name": "_c2CodeSha734_",
-      "sha": "aedade24ff81b857e8986b44a60dd62dfdd12898be31be8f91b3e328b07a37da",
+      "sha": "9632571b5489e736514f34c9d21af15f170a5422aac4c0deea33febc1e7f52bc",
       "baseSha": null
     },
     {
@@ -103,6 +103,11 @@
       "name": "_ownerCollectKmbDatedMar734_",
       "baseSha": "43c95d66f4a3e52d5d3e7b6a63aec0170ec5a9efa3a77effe67d8a661882e9f2",
       "sha": "428de584a54e12a7c8b68d1ad64a59bf7114f34d3529a92cc79637073c806ae0"
+    },
+    {
+      "name": "_c2Succession734_",
+      "baseSha": null,
+      "sha": "ded48734489cd34855380bac221e588ac1496f9631d41c5863c506fdb121e108"
     }
   ],
   "dependencies": {
@@ -361,7 +366,7 @@
         "name": "_c2Store734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "05a8c4950dd17085e30429fca35f29f6e0011629b842aa6f6e5c57b52a4d642f"
+        "after": "120da61a031e3a0920cb87a983aa26f3a5c145acf491406994020b1b2427eb68"
       },
       {
         "name": "_c2Migration734_",
@@ -373,7 +378,7 @@
         "name": "_c2Owner734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "20cad47512925483d2eca8ad3b88679913159304a627f8c7269d4ed157bd5160"
+        "after": "e1aec03969b98dd27369e03f81553239d4b63bc384533644903da2ad13e7232e"
       },
       {
         "name": "_c2SourceResult734_",
@@ -385,7 +390,7 @@
         "name": "_c2Dispatcher734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "950027da3fe4ecf7ca86c1ff62565ab5cd9d5a76e97447acc1829d0fff2abf85"
+        "after": "ac94a5112acf947233b685b6c9dd90b78897fdd12c82bf25887a562099c4aa7f"
       },
       {
         "name": "_c2RawNode734_",
@@ -415,13 +420,13 @@
         "name": "_c2Transition734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "17866b5239338a845c7c930b346c3bd3e8c0c0ce66fb6f4d0f47e8564787c91c"
+        "after": "79afd063629ae2658b94cdc727d21dfbc2807a0207e93c2b32b659e2ecc054b9"
       },
       {
         "name": "runConfirmedC15Dispatcher734",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": "06862a366e6ac56e46e8fc432a11d2c6b998744379fdeec978da69aea4233a1f",
-        "after": "41c91c3e9c9759d2376e8ffcc3e44896a5b80606355d52322c2ea7ba2864b378"
+        "after": "7ab835111d7a3b6f24842667ae77a8c5ab7bf0cd207e0af6386a0b069be4ad55"
       },
       {
         "name": "_runConfirmedScheduledBackup_",
@@ -439,7 +444,7 @@
         "name": "_c2CodeSha734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "aedade24ff81b857e8986b44a60dd62dfdd12898be31be8f91b3e328b07a37da"
+        "after": "9632571b5489e736514f34c9d21af15f170a5422aac4c0deea33febc1e7f52bc"
       },
       {
         "name": "_c2RetainedSource734_",
@@ -488,6 +493,12 @@
         "before": "43c95d66f4a3e52d5d3e7b6a63aec0170ec5a9efa3a77effe67d8a661882e9f2",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "after": "428de584a54e12a7c8b68d1ad64a59bf7114f34d3529a92cc79637073c806ae0"
+      },
+      {
+        "name": "_c2Succession734_",
+        "before": null,
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "after": "ded48734489cd34855380bac221e588ac1496f9631d41c5863c506fdb121e108"
       }
     ],
     "authorityScope": {
@@ -514,6 +525,12 @@
       ],
       "actualOwnerPreflightRequired": true,
       "actualGrantIssued": false
+    },
+    "succession": {
+      "baseCandidate": "0bafd3b08b8c51d26e4d7e897482d8846935fc57",
+      "replacementCount": 12,
+      "newDeclarations": 17,
+      "live": false
     }
   }
 }

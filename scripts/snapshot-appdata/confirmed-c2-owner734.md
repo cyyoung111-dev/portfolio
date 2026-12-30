@@ -1,5 +1,26 @@
 # C2 owner integration candidate for #734
 
+## Release v3 · authority succession, 2026-12-31 KST
+
+**Candidate only. Hold live installation.** The current integrated manifest covers **29 declarations** (12 replacements and 17 additions). Recompute the actual mixed consumer, code, enrollment and inverse hashes. No old preview or grant is portable. The 07:40 readback in #8236929100 confirmed both KMB original declarations, five dependencies and three public 12/30 date rows. It did not establish operating receipts, eligibility to collect, publication time or a persisted valuation.
+
+| Lifetime | Binding | Effect of change |
+|---|---|---|
+| Release | epoch + migration digest, retired clock/due/rebind evidence, registry, UID, code | A code, inventory or consumer change requires a separate reviewed migration. |
+| Authority | sequence, actual grant, approval/work refs, plan, activation, restore, verified owner graph and expiry | A reviewed successor can change the grant with existing heads. No in-place extension. |
+| Data | release ID, immutable previous-state chain and window/obligation keys | Route CAS leaves all three head bytes, raw frontier, journals, attempts and pins untouched. |
+| Lease | control, live head/source, projection and renewal | Normal renewal updates the concurrency fence without minting approval. |
+
+**Prepare** a separate immutable c2-grant-734 only through the authorized owner process. Preserve the original release migrationSha, codeSha, consumerSha, backupStorePolicySha, unresolved flags and historical proof digests. Require a distinct approvalReceipt, approvedAt, notBefore, expiresAt and exact target digest. The handoff field binds scope C2_EXACT_SUCCESSION_734, preserveAllHeads=true, sequence=prior+1, previousRouteSha, previousGrantSha, previousGrantRef, previousWorkRef, target approvalRef and workRef. The actual owner must approve every source and recovery window independently. An identical previously admitted MAR window can straddle the boundary only under both exact scopes. No new observation from an expired approval.
+
+**Stage** via private _c2Succession734_ with current owner environment, config, properties, input port, installed ports, exact property batch, approved grant ref and null event. No staging before separate operational authorization. Only c2_successor is written under UserLock and input lock. Staging requires the incumbent still valid and the start no later than its expiry. Reserve an overlap before both approvals expire, including actual dispatcher jitter, time for existing control renewal, revalidation and another dispatcher wake. A prepared successor cannot fix an already lapsed graph. No physical dispatch is synthesized.
+
+**Adopt** on the physical 15-minute event. Same graph uses a single c2_route CAS and readback after rechecking all authority and state. Its marker becomes inert. A changed graph additionally requires c15Ref pointing to a separately approved, staged C15 stored-only successor. The existing physical C15 adapter owns its intent and control fence. C2 waits for the new effective graph, projection, lease, matching committed intent and source readback before its own CAS. This is a fenced sequence, not a multi-record transaction. Interim wakes may hold. Old positional ACKs do not apply to a different work set. Current C15 does not authorize general provider rotation. Unverified TWAP stays disabled.
+
+**Preserve or hold.** An unverified dropped obligation, missing exact claim, unexpired copy or attempt lease, backup window, pending or unresolved archive blocks unsafe adoption. Changing work cannot silently omit a missed attempt. Closed finance additionally requires independent historical receipt verification. An identical carried PREPARED claim can retire only after its lease. An entered claim requires the existing journal/readback reconciliation. No replacement work follows from a missing journal. Only explicit recovery slots, current exact evidence, provider calendars and active authority can resume delayed jobs. If the confirmed result cannot be proven, preserve the original authority history, stop writes and review the actual state. Never clear the marker or roll a pointer back to expired permission. Lost CAS acknowledgement requires exact readback. After any effect, require a fresh forward recovery decision. The original pre-effect rollback is unavailable once a successor is staged.
+
+**Validation limits.** Nine new synthetic tests and twelve impacted checks. The changed C15 graph case simulates the external C15 owner commit and lease renewal. It exercises the actual C2 stage, dispatcher, readback and pointer CAS, not real C15 eligibility. Ordinary three-hour replay retains 39 immutable reads, nine authority inspections and zero provider or Writer calls. No live cost, handoff availability, 2027 provider approval or 29/30 completion follows. The previous reports below describe their original versions only.
+
 ## Release v2 review, 2026-12-31 KST
 
 **Hold installation.** The 07:16 PREPARED_NO_AUTHORITY evidence covers only 17ca172. Keep the three physical triggers. No live permission, receipt or restore coverage follows from this candidate.
@@ -22,7 +43,7 @@ Use the single integrated selection only. The two transport originals match the 
 
 ## Operator protocol and previous evidence
 
-Review only. No provisioning, grants, deployment, clock changes or live data. The reference model is not a GAS module. The single selectable mixed image is the 28-declaration integratedSelection in `confirmed-c2-owner734.json` (18 C2 declarations + 2 KMB transport declarations + 6 previously uninstalled frontier/poll declarations + 1 exact bounded input-generation read port + 1 legacy entry-fence declaration). Verify its companion JSON against UTF-8 LF declarations in a private mixed image. Do not append duplicate declarations, replace entire files or install the earlier frontier as an intermediate step.
+Review only. No provisioning, grants, deployment, clock changes or live data. The reference model is not a GAS module. The single selectable mixed image is the 29-declaration integratedSelection in `confirmed-c2-owner734.json` (19 C2 declarations + 2 KMB transport declarations + 6 previously uninstalled frontier/poll declarations + 1 exact bounded input-generation read port + 1 legacy entry-fence declaration). Verify its companion JSON against UTF-8 LF declarations in a private mixed image. Do not append duplicate declarations, replace entire files or install the earlier frontier as an intermediate step.
 
 ## Scope and order
 
