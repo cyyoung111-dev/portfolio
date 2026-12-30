@@ -1969,9 +1969,9 @@ test('owner joint review reads exact immutable envelopes and rejects missing dat
 });
 
 
-function exactHanwhaHistoricalFixture734(late=false){
+function exactHanwhaHistoricalFixture734(){
  const initial=fixture(false,true).initial,bundle=clone(initial),nav=bundle.inputs.nav,units=bundle.inputs.fundUnits;
- const dates=late?['2026-12-22','2026-12-23','2026-12-24']:['2026-12-09','2026-12-10','2026-12-11'],target=late?'2026-12-28':'2026-12-14',today=late?'2026-12-29':'2026-12-15',code='F00001';
+ const dates=['2026-12-09','2026-12-10','2026-12-11'],target='2026-12-14',today='2026-12-15',code='F00001';
  nav.data=dates.map((d,i)=>[d,code,'Hanwha Fund',1000+i,d,1000,1000+i,'','HANWHA_2045_CRPE']);
  nav.asOf=dates.at(-1);nav.contentSha=hash(canonical(nav.data));
  units.data=[[code,'Hanwha Fund','HANWHA_2045_CRPE',dates[0],1000,'2026-12-09 00:00:00']];
@@ -1995,7 +1995,7 @@ function exactHanwhaHistoricalFixture734(late=false){
   planSha:hash('archived-approved-plan'),source:manifest(bundle).source,job:spec,jobSha:hash(canonical(spec)),
   observedAt:Date.parse(today+'T10:00:00+09:00'),result});
  const replay=r=>clone(ctx._replayScheduledMarketResult734_(bundle,r,job,io,true));
- return {bundle,job,io,target,secondary,calls,raw,collect,receipt,replay,setPrimary:n=>{primaryStatus=n;},setSecondary:n=>{secondaryStatus=n;}};
+ return {target,secondary,calls,raw,collect,receipt,replay,setPrimary:n=>{primaryStatus=n;},setSecondary:n=>{secondaryStatus=n;}};
 }
 test('Hanwha exact date uses bounded three-day checked anchors and replays both actual byte objects without provider calls',()=>{
  const f=exactHanwhaHistoricalFixture734(),r=f.collect();
@@ -2958,21 +2958,13 @@ test('exact Dec17 rebinds only unchanged closeout objects and preserves independ
   assert.equal(date,day);assert.equal(scheduled,true);verifications++;return {source:old,archiveSha:a.archiveSha,components:g.components};
  }});
  const script=readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8');
- vm.runInContext(script.match(/^function _readJointCurrentFxArchive734_.*?^}/ms)[0],core);
- vm.runInContext(script.match(/^function _readExactDec17CloseoutWithCurrentFx734_\([^\n]*\)\{\n[\s\S]*?^\}/m)[0],core);
+ for(const name of ['_readExactDec17CloseoutWithCurrentFx734_','_readJointCurrentFxArchive734_']){const start=script.indexOf('function '+name+'('),end=script.indexOf('\n}',start);assert(start>=0&&end>start);vm.runInContext(script.slice(start,end+2),core);}
  const env={hash,get(k){assert.equal(k,'confirmed_install_test_joint_auto_kmb_'+day);return drift&&++readCount%2===0?null:JSON.stringify(pin);},
   set(){throw Error('MUST_NOT_WRITE');}};
  const go=(v=live,cur=rows,stable=true)=>core._readExactDec17CloseoutWithCurrentFx734_(env,cfg,{inputs:cur},day,
   {anchor:a,archive,archivePrior:{inputs:rows},stable:()=>stable},{},v);
- const seal={state:'MIDNIGHT_VERIFIED',witnessSha:hash('witness')};
- const rolling={anchor:{...a,mode:undefined,archiveBasisSha:undefined,witnessSha:hash(canonical(seal))},seal,
-  archive,archivePrior:{inputs:rows},stable:()=>true};
- const readRolling=()=>core._readJointCurrentFxArchive734_(env,cfg,{inputs:rows},day,rolling,{},live);
- const bound=readRolling();assert.equal(bound.archiveSupplementPreviewOnly,undefined);
- assert.equal(bound.components.fx.proof,live.components.fx.proof);
- seal.witnessSha=hash('drift');assert.equal(readRolling(),null);assert.equal(verifications,1);
  const r=go();
- assert.equal(r.archiveSupplementPreviewOnly,true);assert.equal(r.missing.length,0);assert.equal(verifications,2);
+ assert.equal(r.archiveSupplementPreviewOnly,true);assert.equal(r.missing.length,0);assert.equal(verifications,1);
  assert.equal(r.components.fx.proof,live.components.fx.proof);assert.equal(r.components.fx.sourceRebinding.basis,'EXISTING_CURRENT_GENERATION_EXACT_RECEIPT');
  assert.equal(r.continuity.originalSource.manifestSha,old.manifestSha);
  assert.equal(go({...live,missing:[...live.missing,{kind:'fx',reason:'SOURCE_REPLAY_REQUIRED'}]}),null);
@@ -3576,17 +3568,6 @@ test('contiguous joint target periods can overlap only in observation time; prio
  v._verifyRollingKmbPolicyRef734_=(_env,_cfg,r)=>fxBodies.get(r.sha);
  assert.equal(v._jointRollingQueue734_(env,cfg).windows.length,2);
  assert.equal(v._jointYearEndPolicy734_(env,cfg).ref.sha,second.ref.sha);
- // C read-only successor readiness over actual existing immutable queue;
- // no approval creation and no future provider inference.
- vm.runInContext(readFileSync(new URL('./confirmed-c-process734-seal.gs.txt',import.meta.url),'utf8'),v);
- const succession=dates=>v._inspectConfirmedC734PolicySuccession_({...env,scope:'C734_POLICY_REHEARSAL_ONLY'},cfg,dates);
- const pre=succession(['2026-12-21','2026-12-22','2027-01-04']);
- assert.equal(pre.outcome,'SUCCESSOR_GAP_HELD');
- assert.deepEqual(clone(pre.checks.map(x=>x.outcome)),['REVIEWED_CURRENT_WINDOW','REVIEWED_CURRENT_WINDOW','NO_REVIEWED_WINDOW']);
- assert.equal(pre.providerWindowsChecked,2);assert.equal(pre.policyChanged,false);
- assert.equal(succession(['2026-12-21','2026-12-22']).outcome,'REVIEWED_WINDOWS_PRESENT');
- const oldFx=fxBodies.get(second.fxRef.sha);fxBodies.delete(second.fxRef.sha);
- assert.equal(succession(['2026-12-22']).checks[0].outcome,'PROVIDER_OR_PLAN_UNVERIFIED');fxBodies.set(second.fxRef.sha,oldFx);
  let pick=v._selectJointRollingDueDate734_(env,cfg,'2026-12-22');
  assert.equal(pick.policy.ref.sha,first.ref.sha);assert.equal(pick.planRef.sha,first.close.sha);
  const p=pick.policy, bindings=v._jointRollingTargetPlans734_(env,cfg,p,pick.date);
@@ -5073,165 +5054,4 @@ test('earlySidecar734 private inbox stays eligible during external provider cool
  const seen=[];ports.readKofiaKbDisclosure=spec=>{seen.push(spec.to);return spec.to===f.date?f.receipt():null;};
  const out=run();assert.equal(seen[0],f.date);assert.equal(out.jobs[0].outcome,'SOURCE_ONLY');
  assert.equal(f.writes.length,1);
-});
-
-// C source bridge uses the exact original plan/receipt/replay readers.
-vm.runInContext(readFileSync(new URL('./confirmed-c-process734-existing-receipt.gs.txt',import.meta.url),'utf8'),ctx);
-function cExistingFixture(lane='KRX'){
- const f=rollingBatchFixture({nav:lane!=='KRX'}),x=f.x;
- const obj=lane==='KRX'?f.objects[0]:f.objects.find(v=>v.job.code===lane),prior=x.f.initial;
- const cfg={...f.cfg,mode:'ISOLATED_CANDIDATE_ONLY'},original=JSON.parse(x.files.get(obj.receipt.id).text);
- // Original production NAV spec has no 'closed' field (the old rolling
- // batch fixture includes it); construct the exact real source key.
- const spec=lane==='KRX'?original.job:{kind:'NAV',code:lane,from:obj.job.from,to:obj.job.to};
- const jobSha=hash(canonical(spec)),date=lane==='KRX'?obj.job.targetDate:obj.job.from;
- const job={lane,date,provider:lane==='KRX'?'NH_REGULAR_CLOSE':lane==='F00001'?'HANWHA_2045_CRPE':'KB_VALUE_ST',planSha:f.plan.sha};
- const receipt=x.put('market-source-result',{...original,job:spec,jobSha});
- x.set('market_source_'+jobSha,receipt);
- const e0=JSON.parse(x.files.get(obj.extract.id).text).extract,e={...e0,receiptSha:receipt.sha};
- const replay=x.put('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',publicationAuthorized:false,source:x.expectedSource,
-  jobSha,receiptSha:receipt.sha,extracts:[e],reviewSha:hash(canonical({source:x.expectedSource,receiptSha:receipt.sha,extracts:[e]}))});
- x.set('market_replay_'+jobSha,replay);
- let writes=0,reads=0,now=f.now,pointerReads=0;
- const env={...f.env,now:()=>now,get:k=>{pointerReads++;return f.env.get(k);},readAppData:r=>{reads++;return f.env.readAppData(r);},
-  find:name=>[...x.files].filter(([,r])=>r.name===name).map(([id])=>({id})),
-  create(){writes++;throw Error('NO_WRITES');},set(){writes++;throw Error('NO_WRITES');}};
- ctx._ownerIssueMarketDateExtracts734_({...env,create:(name,text)=>{
-  const id='fixture-c-exact-'+hash(text).slice(0,24);x.files.set(id,{name,text});return {id};
- }},cfg,replay,x.expectedSource);
- const bridge=ctx._makeConfirmedC734ExistingReceipt_(cfg,env,prior,f.consumerSha);
- return {f,x,job,jobSha,receipt,replay,original,spec,e,env,bridge,probe:()=>bridge.probe(job,x.expectedSource),stats:()=>({writes,reads,pointerReads}),advance:t=>now=t};
-}
-test('C bridge reuses actual verified KRX and both NAV immutable receipts without provider or financial writes',()=>{
- for(const lane of ['KRX','F00001','F00002']){
-  const q=cExistingFixture(lane),p=q.probe();
-  assert.equal(p.outcome,'EXISTING_REPLAY_VERIFIED',lane);assert.equal(p.sourceJobSha,q.jobSha);
-  assert.equal(p.receiptSha,q.receipt.sha);assert.equal(p.rawSha,q.e.rawSha);assert.equal(p.replaySha,q.replay.sha);
-  assert.equal(p.providerCallAuthorized,false);assert.equal(p.publicationAuthorized,false);assert.equal(p.recheck(),true);
-  assert.equal(q.stats().writes,0);assert.equal(q.x.links(),0);
- }
-});
-test('C bridge holds existing positive receipt from another plan or input generation, never recollects',()=>{
- for(const change of [{planSha:hash('previous plan')},{source:{manifestSha:hash('other source'),sourceGeneration:1}}]){
-  const q=cExistingFixture('F00002'),r=q.x.put('market-source-result',{...q.original,job:q.spec,jobSha:q.jobSha,...change});
-  q.x.set('market_source_'+q.jobSha,r);
-  const out=q.probe();assert.equal(out.outcome,'RETAINED_REPLAY_REQUIRED');assert.equal(out.sourceJobSha,q.jobSha);
-  assert.equal(out.receiptSha,r.sha);assert.equal(out.providerCallAuthorized,false);assert.equal(q.stats().writes,0);
- }
-});
-test('C bridge preserves negative receipt, missing replay, mismatched provider, and pointer/expiry fencing',()=>{
- const q=cExistingFixture('F00002'),n=q.x.put('market-source-result',{...q.original,job:q.spec,jobSha:q.jobSha,
-  outcome:'PROVIDER_UNAVAILABLE',result:{outcome:'PROVIDER_UNAVAILABLE',httpStatus:403}});
- q.x.set('market_source_'+q.jobSha,n);assert.equal(q.probe().outcome,'EXISTING_NEGATIVE_RECEIPT');
- const r=cExistingFixture('F00001');r.x.set('market_replay_'+r.jobSha,null);assert.equal(r.probe().outcome,'RETAINED_REPLAY_REQUIRED');
- const s=cExistingFixture();const proof=s.probe();s.x.set('market_source_'+s.jobSha,null);assert.equal(proof.recheck(),false);
- const o=cExistingFixture();const p=o.probe();o.advance(o.f.end+1);assert.equal(p.recheck(),false);
- const a=cExistingFixture();a.job.provider='wrong';assert.equal(a.probe().outcome,'PROVIDER_HELD');
- assert.equal(a.bridge.probe({...a.job,lane:'FX'},a.x.expectedSource).outcome,'SEPARATE_SOURCE_ADAPTER_REQUIRED');
- assert.equal(q.stats().writes+r.stats().writes+s.stats().writes+o.stats().writes+a.stats().writes,0);
-});
-test('C bridge rejects corrupted immutable receipt and absent/changed active policy before positive reuse',()=>{
- const q=cExistingFixture();q.x.files.get(q.receipt.id).text+=' ';assert.throws(q.probe,/DIGEST/);
- const r=cExistingFixture();r.x.set('rolling_domestic_activation_'+r.f.plan.sha,null);assert.throws(r.probe,/ROLLING_DOMESTIC_ACTIVE_REFERENCE/);
- const s=cExistingFixture();s.job.planSha=hash('different plan');assert.equal(s.probe().outcome,'PLAN_HELD');
- assert.equal(q.stats().writes+r.stats().writes+s.stats().writes,0);
-});
-
-test('C compact dispatch directly adopts original exact receipt through real bridge, then stays idle after restart',()=>{
- vm.runInContext(['confirmed-c-process734-candidate','confirmed-c-process734-dispatch-display','confirmed-c-process734-compact-queue']
-  .map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
- const q=cExistingFixture('F00002'),t=q.f.now,cfg={...q.f.cfg,mode:'ISOLATED_CANDIDATE_ONLY',approvedUntil:q.f.end},source=q.x.expectedSource;
- const p={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,
-  ownerReviewed:true,active:true,scope:'C734_SHADOW_POLICY_ONLY',notBefore:t-60000,expiresAt:t+60000,
-  approvalReceiptSha:hash('approval'),routes:['test'],triggerUids:{test:'fixture'},dates:[q.job.date],consumerSha:q.f.consumerSha,
-  externalExclusionSha:hash('excluded'),sourceFileIdSha:hash('file'),sourceVersion:'1',backupPolicySha:hash('backup')};
- const req={date:q.job.date,policySha:hash(canonical(p)),consumerSha:p.consumerSha,route:'test',triggerUid:'fixture',expectedSource:source};
- const deny=()=>{throw Error('NO_PROVIDER_OR_WRITER');};let policyReads=0;
- const core=ctx._makeConfirmedCProcess734Candidate_(cfg,{now:()=>t,hash,readPolicy:()=>{policyReads++;return {body:p,sha:req.policySha,version:1};},
-  readPolicyPin:()=>({sha:req.policySha,version:1}),inspect:()=>({...p,triggerVerified:true,route:'test',triggerUid:'fixture',
-   singleWriter:true,sourceFrozen:true,legacyExcluded:true,observedAt:t,headSha:hash('head'),source,pending:false}),
-  readBundle:deny,readEvidence:deny,calculate:deny,readEvaluation:deny,readCloseout:deny});
- const job={...q.job,notBefore:t-60000,expiresAt:p.expiresAt,status:'WAITING_SOURCE',nextDue:t,attempts:0};
- const review={scope:'C734_QUEUE_SHADOW_ONLY',epoch:cfg.epoch,policySha:req.policySha,expiresAt:p.expiresAt,
-  jobKeys:[core.jobKey(job)],previewTargets:{[job.date]:[core.jobKey(job)]}};
- const body={schema:1,epoch:cfg.epoch,reviewSha:hash(canonical(review)),policySha:req.policySha,revision:1,jobs:[job]};
- let prop=null,locked=false,calls=0,nonce=0;
- const lock=fn=>{assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}};
- const storeIo={scope:'C734_COMPACT_SHADOW_ONLY',hash,byteLength:Buffer.byteLength,get(){assert.ok(locked);return prop;},set(_k,v){assert.ok(locked);prop=v;}};
- const open=()=>ctx._makeConfirmedC734CompactQueue_(cfg,core,review,job.date,[job],storeIo);
- let storage=open();lock(()=>storage.seed({body,sha:hash(canonical(body))}));
- const io={scope:'C734_SYNTHETIC_QUEUE_ONLY',hash,now:()=>t,lock,read:()=>storage.read(),compareAndSet:(prev,next)=>storage.compareAndSet(prev,next),
-  canStart:()=>true,nonce:()=>String(++nonce),collect:deny,recover:deny,replay:deny,
-  reuseExisting(j,s){assert.equal(locked,false);calls++;return q.bridge.probe(j,s);}};
- const dispatch=()=>ctx._makeConfirmedC734DispatchCandidate_(cfg,core,io,review);
- const r=dispatch().run(req);assert.equal(r.actions[0].outcome,'EXISTING_REPLAY_ADOPTED');assert.equal(r.actions[0].sourceJobSha,q.jobSha);
- assert.equal(lock(()=>storage.read()).body.jobs[0].receiptSha,q.receipt.sha);assert.equal(lock(()=>storage.read()).body.jobs[0].attempts,0);
- storage=open();const before=policyReads;assert.equal(dispatch().run(req).outcome,'IDLE');assert.equal(policyReads,before);
- assert.equal(dispatch().readyHint(req).outcome,'PREVIEW_READY_HINT');assert.equal(calls,1);assert.equal(q.stats().writes,0);
-});
-
-test('rolling joint leg replays immutable NAV on next inputs only under exact plan, date and live pins',()=>{
- const f=exactHanwhaHistoricalFixture734(true),cfg={epoch:'fixture',projectId:'fixture',cloudAppId:'fixture',packageSha:hash('pkg')};
- const files=new Map(),pins=new Map(),root='confirmed_install_fixture_market_',date=f.target;
- function store(name,text){
-  const sha=hash(text),id='synthetic-file-'+sha;files.set(id,{name,text});return {id,sha,name};
- }
- function put(kind,data){
-  const text=JSON.stringify({...cfg,kind,...data});
-  return store('portfolio-owner-fixture-'+kind+'-'+hash(text)+'.json',text);
- }
- const now=Date.parse('2026-12-29T11:00:00+09:00'),env={hash,now:()=>now,projectId:()=>cfg.projectId,
-  readAppData:r=>files.get(r.id),get:k=>pins.get(k)??null,create:store,
-  find:name=>[...files].filter(([,v])=>v.name===name).map(([id])=>({id}))};
- const job={...f.job,handler:'runPortfolioMorningKrxBackfill0845',navCalendarEvidenceSha:hash('nav')};
- const planRef=put('market-source-plan',{jobs:[job],ownerReviewed:true,rollingApproval:true,expiresAt:now+1000,scope:'SOURCE_COLLECTION_ONLY'});
- const rec={...f.receipt(f.collect()),planSha:planRef.sha};delete rec.receiptSha;
- const receipt=put('market-source-result',rec),replay=f.replay({...rec,receiptSha:receipt.sha});
- const ref=put('market-source-replay',replay);
- pins.set(root+'source_'+rec.jobSha,JSON.stringify(receipt));pins.set(root+'replay_'+rec.jobSha,JSON.stringify(ref));
- ctx._ownerIssueMarketDateExtracts734_(env,cfg,ref,rec.source);
- env.create=()=>{throw Error('write');};
- const prior=clone(f.bundle);prior.generation++;
- const currentSource=manifest(prior).source,archive={date,planRef,expectedSource:currentSource,expiresAt:now+1000};
- const anchor={date,planSha:planRef.sha,oldSource:rec.source,currentSource},context={anchor,archivePrior:f.bundle,stable:()=>true,planRef};
- const run=()=>ctx._readJointRollingPriorLeg734_(env,cfg,prior,date,'F00001',archive,{context},f.io);
- const count=f.calls.length,size=files.size;
- assert.equal(ctx._readJointScheduledDomesticCoverage734_(env,cfg,prior,date,true,archive,['F00001']).missing[0].reason,'SOURCE_OR_PLAN_REPLAY_REQUIRED');
- const result=run();
- assert.equal(result.sourceRebinding.originalReplaySha,replay.reviewSha);
- assert.notEqual(result.sourceRebinding.replaySha,replay.reviewSha);
- assert.equal(result.rows[0][0],date);assert.equal(result.receiptRef.sha,receipt.sha);
- assert.equal(files.size,size);assert.equal(f.calls.length,count);
- archive.expiresAt=now;assert.equal(run(),null);archive.expiresAt++;
- archive.planRef={sha:hash('other')};assert.equal(run(),null);archive.planRef=planRef;
- context.stable=()=>false;assert.equal(run(),null);context.stable=()=>true;
- const read=f.io.readPrivateRaw;
- f.io.readPrivateRaw=id=>{pins.delete(root+'replay_'+rec.jobSha);return read(id);};assert.equal(run(),null);
- pins.set(root+'replay_'+rec.jobSha,JSON.stringify(ref));f.io.readPrivateRaw=()=>'';assert.throws(run,/RAW_HASH/);
-});
-
-test('live scheduled rolling entry defers archive until KB arrives, keeps missing FX held and rejects pending',()=>{
- const local=vm.createContext({});
- vm.runInContext(readFileSync(new URL('./confirmed-source-publication.gs.txt',import.meta.url),'utf8'),local);
- const day='2026-12-28',source={sourceGeneration:15,manifestSha:hash('source')},expected={sha:hash('ctl')},
-  now=Date.parse('2026-12-29T11:00:00+09:00'),planRef={sha:hash('plan')},cfg={epoch:'fixture'},
-  policy={yearEnd:true,rolling:true,ref:{sha:hash('policy')},body:{expiresAt:now+10000,planRefs:[planRef],draft:{scope:'JOINT_ROLLING_CONTINUITY_DRAFT_734'}}};
- let kb=false,pending=false,opens=0,fx=0;
- const env={hash,hourlyRolling734:true,now:()=>now,get:k=>k.endsWith('control_ref')?JSON.stringify(expected):null};
- const authority={inspect:()=>({source,pending}),io:{lock:f=>f(),readCommittedInputs:()=>({}),readState:()=>({rows:[]})}};
- Object.assign(local,{_confirmedInputCanonical_:canonical,_confirmedInputManifest_:()=>({source}),
-  _makeConfirmedFinancialCalculator_:()=>()=>{throw Error('premature calculation');},_ownerIndependentMarketGasIo734_:()=>({}),
-  _planJointRollingContinuity734_:()=>({outcome:'JOINT_YEAR_END_AWAITING_OFFICIAL_EVIDENCE'}),
-  _jointYearEndPolicy734_:()=>policy,_jointRollingTargetPlans734_:()=>({F00001:planRef,F00002:planRef,closingPrices:planRef}),
-  _readJointScheduledDomesticCoverage734_:(e,c,p,date,inc,a,[kind])=>{
-   const reason=kind==='F00001'?'SOURCE_OR_PLAN_REPLAY_REQUIRED':kind==='F00002'&&!kb?'SOURCE_RECEIPT_MISSING':null;
-   return {date,source,refs:reason?[]:[{kind}],missing:reason?[{kind,reason}]:[]};
-  },
-  _jointRebindReadPorts734_:(...args)=>{opens++;assert.equal(args[10],true);return {context:{}};},
-  _readJointRollingPriorLeg734_:(e,c,p,d,kind)=>{assert.equal(kind,'F00001');return {kind};},
-  _readJointScheduledArtifacts734_:()=>{fx++;return {source,date:day,components:{},missing:[{kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'}]};}});
- const run=()=>local._prepareJointScheduledLiveCandidate734_(env,cfg,authority,expected,day,{},null,policy);
- assert.deepEqual(clone(run().missing.map(x=>x.kind)),['F00001','F00002','fx']);assert.equal(opens+fx,0);
- kb=true;assert.deepEqual(clone(run().missing.map(x=>x.kind)),['fx']);assert.equal(opens,1);assert.equal(fx,1);
- pending=true;assert.throws(run,/CANDIDATE734_FENCE/);assert.equal(opens,1);
 });

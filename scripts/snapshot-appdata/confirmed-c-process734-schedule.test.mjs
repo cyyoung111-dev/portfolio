@@ -1527,6 +1527,8 @@ test('C15 provisioning: independent 13-duty readback, no implicit January author
 test('C15 selected mixed source: load exact declarations together, preserve stricter seed guard and leave unrelated code alone',()=>{
  const rows=JSON.parse(readFileSync(new URL('./confirmed-c15-install734.json',import.meta.url)));
  const followup=JSON.parse(readFileSync(new URL('./confirmed-c15-navui-followup734.json',import.meta.url)));
+ const maintenance=JSON.parse(readFileSync(new URL('./confirmed-c15-maintenance-recovery734.json',import.meta.url)));
+ assert.equal(new Set(maintenance.map(r=>r[1])).size,5);
  assert.equal(new Set(rows.map(r=>r[1])).size,32);
  assert.equal(new Set(followup.map(r=>r[1])).size,6);
  const mixed=vm.createContext({}),files=new Map();
@@ -1536,10 +1538,11 @@ test('C15 selected mixed source: load exact declarations together, preserve stri
    const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);
    files.set(f,file);
   }
-  const code=String(files.get(f)[n]),delta=followup.find(x=>x[0]===f&&x[1]===n);if(delta)assert.equal(delta[2],next,n+' installed anchor');assert.equal(hash(code),delta?.[3]||next,n);assert.notEqual(prior,next);
+  const code=String(files.get(f)[n]),delta=followup.find(x=>x[0]===f&&x[1]===n),maint=maintenance.find(x=>x[0]===f&&x[1]===n);if(delta)assert.equal(delta[2],next,n+' installed anchor');if(maint)assert.equal(maint[2],delta?.[3]||next,n+' previous candidate anchor');assert.equal(hash(code),maint?.[3]||delta?.[3]||next,n);assert.notEqual(prior,next);
   vm.runInContext(code,mixed);
  }
  for(const [f,n,prior,next] of followup){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}assert.equal(hash(String(files.get(f)[n])),next,n);assert.notEqual(prior,next,n)}
+ for(const [f,n,prior,next] of maintenance){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}assert.equal(hash(String(files.get(f)[n])),next,n);assert.notEqual(prior,next,n)}
  for(const n of ['_makeConfirmedInstalledOwnerPorts_','_makeConfirmedOperatingEntry_','_ownerRecoverExpiredControl734_','_confirmedC15Provision734_'])
   assert.equal(typeof mixed[n],'function');
  assert.match(String(mixed._ownerRecoverExpiredControl734_),/old.fenceReceiptSha!==old.fenceRef.sha\|\|next.fenceReceiptSha!==next.fenceRef.sha/);
@@ -1820,4 +1823,32 @@ test('C15 prior-day NAV recovery: reviewed 07:00 window opens at 07:21, no same-
  const fake={...job,date:runDay};assert.equal(g._confirmedC15Route734_(env,{},fake,active,a),null);
  assert.equal(g._confirmedC15Route734_(env,{},job,active,{...a,windows:[]}),null);
  assert.equal(job.windowSha,hash(canon(pack.windows[0])));
+});
+
+test('DIRTY maintenance recovery matches exact old proof, only after maximum execution life, without acknowledging or dropping job',()=>{
+ const c=ctx._confirmedInputCanonical_,h=x=>hash(c(x)),now=Date.parse('2026-12-30T09:16:16+09:00'),deadline=Date.parse('2026-12-30T11:00:00+09:00');
+ const sourceSha=hash('source16'),pointerSha=hash('pins'),t={date:'2026-12-30',lane:'runPendingTradeSnapshotRebuild',route:'C_NH_SESSION',operation:'C_NH_SESSION',fullRole:false,windowSha:hash('window'),obligationSha:hash('obligation'),jobSha:hash('nh'),planSha:hash('plan'),deadline};
+ const id=h([t.date,t.lane,t.planSha,t.jobSha,sourceSha]);
+ const old={state:'DIRTY',runId:hash('run'),job:id,pointerSha,view:{sourceSha,next:[now-600000,deadline,0,t.date,id]},claimedAt:now-600000,expiresAt:deadline};
+ const clock={positions:[],retired:[]},s={sourceSha,pointerSha,pending:false,renewalVerified:true,expiresAt:deadline};
+ const f=(o=old,j=t,k=clock,p=s,n=now)=>ctx._confirmedC15MaintenanceRecovery734_(o,j,1,k,p,n,hash,c);
+ assert.deepEqual(clone(f()),{position:1,claimSha:h(old),retryAt:now+900000,route:'C_NH_SESSION'});
+ assert.equal(f({...old,claimedAt:now-419999}),null);assert.equal(f({...old,runId:null}),null);assert.equal(f({...old,job:hash('other')}),null);
+ for(const route of ['C_MARKET_DATE','C_JOINT_DATE','C_EVALUATE_DATE','C_HISTORY_DATE','C_FX_DATE','C_DIVIDEND','REGULAR'])assert.equal(f(old,{...t,route,operation:route}),null);
+ assert.equal(f(old,t,{...clock,positions:[1]}),null);assert.equal(f(old,t,{...clock,retired:[{from:1}]}),null);
+ assert.equal(f(old,t,clock,{...s,pending:true}),null);assert.equal(f(old,t,clock,{...s,pointerSha:hash('changed')}),null);assert.equal(f(old,t,clock,{...s,sourceSha:hash('new-source')}),null);assert.equal(f(old,t,clock,{...s,renewalVerified:false}),null);assert.equal(f(old,t,clock,s,deadline),null);
+ assert.equal(ctx._confirmedC15ReturnedDeferral734_({mode:'C_NH_SESSION'},null),true);
+ assert.equal(ctx._confirmedC15ReturnedDeferral734_({mode:'C_NH_SESSION'},{status:'held',reason:'NH_MORNING_UNCERTAIN'}),true);
+ assert.equal(ctx._confirmedC15ReturnedDeferral734_({mode:'C_NH_SESSION'},{status:'held',reason:'UNEXPECTED'}),false);
+ assert.equal(ctx._confirmedC15ReturnedDeferral734_({mode:'C_DISPLAY'},{outcome:'DISPLAY_COPY_NOT_CONFIGURED'}),true);
+ assert.equal(ctx._confirmedC15ReturnedDeferral734_({mode:'C_JOINT_DATE'},null),false);
+});
+
+test('C15 reconciliation cannot clear maintenance claim without exact commit; after deferral other due dates can proceed',()=>{
+ const x=c15();x.seed(x.task(0,599,660));x.m.mode='crash';assert.equal(x.run(),'RECONCILE_REQUIRED');
+ const dirty=x.s.raw;const base=x.io.readVerifiedReconciliation;
+ x.m.resolved=true;x.io.readVerifiedReconciliation=()=>({...base(),maintenanceRecovery:{position:0,route:'C_NH_SESSION',claimSha:hash(dirty),retryAt:x.m.clock+900000}});
+ x.io.commitMaintenanceRecovery=()=>null;assert.equal(x.recover(),'MAINTENANCE_RECOVERY_HELD');assert.equal(x.s.raw,dirty);assert.equal(x.counters.lanes,1);
+ let committed=0;x.io.commitMaintenanceRecovery=()=>{committed++;return clone(x.s)};
+ x.setTasks([{...x.task(0,599,660),date:'2026-12-28',jobSha:hash('other-date')}]);assert.equal(x.recover(),'INDEX_VERIFIED');assert.equal(committed,1);assert.equal(x.counters.lanes,1);x.m.mode='';assert.equal(x.run(),'INDEX_VERIFIED');assert.equal(x.counters.lanes,2);
 });

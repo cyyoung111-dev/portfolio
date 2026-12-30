@@ -1,0 +1,32 @@
+[
+  [
+    "confirmed-c-process734-c15.gs.txt",
+    "_makeConfirmedC15Adapter734_",
+    "95dc15d7ae699e18b361203205e6610348f8d190d575442c959bba0b09a54643",
+    "e623598e0262a1ff0f903624e08986a86d9dd51f110a01e3be39a240d9066d40"
+  ],
+  [
+    "confirmed-c-process734-c15-owner.gs.txt",
+    "_runConfirmedC15Owner734_",
+    "16f6efb1c2cbe7710ef457e1aab6deac5f20358c8cb11a9a4e4eb1a114cd3a0c",
+    "e3eeaece2fc52d7208e1dfc26242bc2dcd2e0df58ed948302b320e3a057b0218"
+  ],
+  [
+    "confirmed-c-process734-c15-owner.gs.txt",
+    "_confirmedC15ReturnedDeferral734_",
+    "31c5e883a882aed7fbc2f28608b05029c611d8384b84a8d11179dc7c25d805ef",
+    "21d0351e8d01b27021b7fee3ab3081cf318177c0c954113cad3dd3804767a847"
+  ],
+  [
+    "confirmed-c-process734-c15-owner.gs.txt",
+    "_confirmedC15MaintenanceRecovery734_",
+    null,
+    "4f60e49bc1068a965ecb0d1421369217eb3ec7ecd98c9747ba682d707c12c88e"
+  ],
+  [
+    "confirmed-source-publication.gs.txt",
+    "_rollingPublicationConsumerSha734_",
+    "457631b74fe3859af34aa18d5c2be5916ff00641a986e223be09620f7ac34964",
+    "f6a97bd5290cc5aebf71f9b807f0681905be67af3780ad9a87428463a2287e72"
+  ]
+]

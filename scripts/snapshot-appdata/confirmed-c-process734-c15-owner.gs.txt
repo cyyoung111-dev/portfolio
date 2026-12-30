@@ -297,13 +297,33 @@ function _confirmedC15NavBatchReadback734_(env,cfg,active,route,result,source){
  return true;
 }
 
+// Only non-financial maintenance can release an abandoned dispatcher claim.
+// A failed/lost financial operation stays DIRTY until its own exact journal proof.
+function _confirmedC15MaintenanceRecovery734_(old,task,pos,clock,s,now,hash,canon){
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const key=old?.view?.next;
+ if(!old||old.state!=='DIRTY'||!hex(old.runId)||!hex(old.job)||!hex(old.pointerSha)||
+    !Array.isArray(key)||key[4]!==old.job||!task||!['C_NH_SESSION','C_DISPLAY'].includes(task.route)||
+    task.fullRole!==false||task.route!==task.operation||!hex(task.windowSha)||!hex(task.obligationSha)||
+    old.job!==hash(canon([task.date,task.lane,task.planSha,task.jobSha,old.view.sourceSha]))||
+    old.view.sourceSha!==s.sourceSha||old.pointerSha!==s.pointerSha||s.pending!==false||s.renewalVerified!==true||
+    !Number.isSafeInteger(old.claimedAt)||now-old.claimedAt<420000||now>=Math.min(task.deadline,old.expiresAt,s.expiresAt)||
+    !Number.isSafeInteger(pos)||pos<0||clock.positions.includes(pos)||clock.retired?.some(x=>x.from===pos)||
+    clock.deferred?.claimSha===hash(canon(old)))return null;
+ return {position:pos,claimSha:hash(canon(old)),retryAt:Math.min(task.deadline,now+900000),route:task.route};
+}
+
 // A returned, bounded deferral is not an unknown Writer response. In particular
 // the real source collector may return a partial batch when its execution
 // budget runs out, without setting automaticResumeRequired. Do not leave the
 // C scheduler permanently DIRTY for such a known stop. Receipt failures,
 // provider exceptions and ambiguous in-flight attempts remain held.
 function _confirmedC15ReturnedDeferral734_(route,result){
- if(!route||!result||result.confirmed===true||result.sourceEvidenceVerified===true)return false;
+ if(!route||result?.confirmed===true||result?.sourceEvidenceVerified===true)return false;
+ // A returned maintenance-only no-op or bounded hold is never a financial acknowledgement.
+ if(route.mode==='C_NH_SESSION'&&(result===null||result?.status==='held'&&['NH_MORNING_FENCE','NH_MORNING_PLAN','NH_MORNING_UNBOUND','NH_MORNING_LEASE','NH_MORNING_HELD','NH_MORNING_UNCERTAIN'].includes(result.reason)))return true;
+ if(route.mode==='C_DISPLAY'&&result?.outcome==='DISPLAY_COPY_NOT_CONFIGURED')return true;
+ if(!result||result.confirmed===true||result.sourceEvidenceVerified===true)return false;
  if(result.outcome==='SCHEDULED_BUDGET_DEFERRED'&&result.automaticResumeRequired===true)return true;
  if(!['REVIEWED_INBOX_ONLY','REVIEWED_EARLY_CLOSE_ONLY','C_MARKET_DATE'].includes(route.mode)||
     !['SOURCE_COLLECTION_PARTIAL_UNVERIFIED','SCHEDULED_BUDGET_DEFERRED'].includes(result.outcome)||
@@ -512,11 +532,11 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hash=v=>env.hash(c(v));
  const ptr=k=>JSON.parse(env.get(root+k)||'null'),input=_confirmedInputGasPort_(cfg);
  const authority=_makeConfirmedInputAuthority_(input,cfg);
- let checked,adapter,rolloverProposal;
+ let checked,adapter,rolloverProposal,maintenanceProposal;
  const state=()=>_confirmedC15OwnerState734_(env,cfg,ports,_snapshotGasOwnerTriggerInventory_());
  const hold=()=>ports.operatingIo.scheduledBackupHoldReason();
  function work(run,old=null){
-  rolloverProposal=null;
+  rolloverProposal=null;maintenanceProposal=null;
   const s=io.batch(key),v=authority.inspect(),a=checked.approval;
   const workRef=ptr('c15_work_ref'),w=_readJointCashRecord734_(env,cfg,workRef,'c15-work-734');
   if(!same(a.workRef,workRef)||!same(v.head,s.head)||v.pending||hash(v.source)!==s.sourceSha||
@@ -577,8 +597,18 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
     }
    }
   }
+  // Only the exact immutable maintenance-only route may recover a lost claim.
+  // No on-the-fly re-execution, timer-only clearing, or acknowledgement as FINISHED.
+  if(!resolved&&!proposal&&old?.state==='DIRTY'){
+   const pos=w.tasks.findIndex(t=>hash([t.date,t.lane,t.planSha,t.jobSha,old.view.sourceSha])===old.job),t=w.tasks[pos];
+   if(t&&a.windows.some(win=>hash(win)===t.windowSha&&win.jobSha===t.jobSha&&win.route===t.route&&win.obligationSha===t.obligationSha&&win.fullRole===false)){
+    const candidate=_confirmedC15MaintenanceRecovery734_(old,t,pos,clock,{...s,pointerSha:adapter.pointers(s)},env.now(),env.hash,c);
+    if(candidate){maintenanceProposal={...candidate,old,raw:s.raw,workRef,head:v.head,source:v.source,pointerSha:adapter.pointers(s),clock};resolved=true;}
+   }
+  }
   const extraRetired=new Set((proposal||[]).map(r=>r.from));
   const cooldowns=new Map((clock.cooldowns||[]).map(([i,at])=>[i,at]));
+  if(maintenanceProposal)cooldowns.set(maintenanceProposal.position,maintenanceProposal.retryAt);
   const tasks=w.tasks.map((t,i)=>{
    if(!t.route||!a.windows.some(win=>hash(win)===t.windowSha&&win.jobSha===t.jobSha&&
       win.route===t.route&&win.planSha===t.planSha&&win.date===t.date&&win.lane===t.lane&&
@@ -629,7 +659,7 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
   if(proposal)rolloverProposal={workRef,clock,proposal,head:v.head,old,raw:s.raw,pointerSha:adapter.pointers(s)};
   return {complete:true,uncertain:false,restoreVerified:exactRestore,...continuity,revision:w.revision,policySha:w.policySha,
    sourceSha:s.sourceSha,tasks,shardsSha:hash([workRef,tasks]),pointerSha:adapter.pointers(s),
-   auditAt:Math.min(w.expiresAt,w.auditAt),missed,rollover:proposal,expiredSlotVerified,
+   auditAt:Math.min(w.expiresAt,w.auditAt),missed,rollover:proposal,maintenanceRecovery:maintenanceProposal?{position:maintenanceProposal.position,claimSha:maintenanceProposal.claimSha,retryAt:maintenanceProposal.retryAt,route:maintenanceProposal.route}:null,expiredSlotVerified,
    noActiveClaim:resolved,journalResolved:resolved,authorizedRebuild:w.rebuildApproved===true&&s.raw===null,
    generationFloor:w.generationFloor,successorProviderVerified:false,
    storedSuccessorWindows:tasks.filter(t=>t.runDay>='2027-01-01'&&t.earliest<=env.now()&&t.state!=='READBACK_VERIFIED'&&
@@ -678,6 +708,26 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
    return next;
   });
  }
+ function commitMaintenanceRecovery(run,old,proof){
+  const p=maintenanceProposal,r=proof.maintenanceRecovery;
+  if(!p||!r||!same(p.old,old)||!same(r,{position:p.position,claimSha:p.claimSha,retryAt:p.retryAt,route:p.route})||p.pointerSha!==proof.pointerSha)return null;
+  // The existing user execution lease proves no worker is running. The
+  // original input lock then ensures a matching head, no pending commit,
+  // stable exact clock/claim, approval and control before deferring it.
+  try{return ports.operatingIo.withExecutionLease(()=>input.lock(()=>{
+   const s=io.batch(key),now=env.now();
+   if(now>=Math.min(old.expiresAt,checked.approval.expiresAt,p.retryAt)||s.raw!==p.raw||!s.renewalVerified||s.pending||
+      adapter.pointers(s)!==p.pointerSha||!same(input.getHead(),p.head)||input.getPending()!==null||
+      !same(ptr('c15_work_ref'),p.workRef)||!same(s.approval,checked.approval.ref)||s.controlSha!==checked.controlSha)return null;
+   const ack={...p.clock,deferred:{position:p.position,claimSha:p.claimSha,headSha:hash(p.head),sourceSha:hash(p.source),sourceGeneration:p.source.sourceGeneration},
+    cooldowns:[...(p.clock.cooldowns||[]).filter(([i])=>i!==p.position),[p.position,p.retryAt]]};
+   const encoded=c({...ack,sha:hash(ack)});if(ack.cooldowns.length>120||io.bytes(encoded)>8192)return null;
+   try{env.set(root+'c15_clock_ack',encoded);}catch(_){}
+   if(env.get(root+'c15_clock_ack')!==encoded)return null;
+   const next=io.batch(key),stable=v=>{const {inputPins,...rest}=v;return rest;};
+   return same(stable(next),stable(s))?next:null;
+  }));}catch(_){return null;}
+ }
  function acknowledge(run,t,claim,deferred=false,retryMs=900000){
   const ref=ptr('c15_work_ref'),w=_readJointCashRecord734_(env,cfg,ref,'c15-work-734');
   const {c15RetryAt, ...reviewed}=t;
@@ -717,7 +767,7 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
    checked=state();if(checked.plan.targetSha!==plan.targetSha)throw Error('C15_TARGET');
    return checked.approval;
   },
-  readVerifiedWork:work,readVerifiedReconciliation:work,commitRollover,
+  readVerifiedWork:work,readVerifiedReconciliation:work,commitRollover,commitMaintenanceRecovery,
   pendingReadback(run,a,s){
    const current=()=>env.now()<Math.min(a.expiresAt,checked.controlUntil)&&ptr('control_ref')?.sha===checked.controlSha&&
     same(ptr('c15_owner_approval_ref'),a.ref)&&same(ptr('market_source_plan_ref'),a.active)&&
@@ -742,6 +792,7 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
      same(JSON.parse(s.raw||'null')?.body??null,claim);
    };
    const result=_dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,{mayStart:io.mayStart,backupHoldReason:hold});
+   try{console.info(JSON.stringify({kind:'C15_LOGICAL_OUTCOME',date:t.date,route:t.route,outcome:result?.outcome||result?.status||'NO_WORK',reason:result?.reason&&/^[A-Z0-9_]{1,60}$/.test(result.reason)?result.reason:undefined}));}catch(_){}
    if(route.mode==='C_JOINT_DATE'){
     // Successful exact joint outcomes require independently re-read saved
     // row/journal evidence. A known nonwriting wait stays pending; an unknown

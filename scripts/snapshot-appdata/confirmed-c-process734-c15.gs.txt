@@ -291,6 +291,12 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
    if(edge?.previous!==id||!replacement||edge.verified!==true||
       (replacement.state!=='READBACK_VERIFIED'&&replacement.deadline<=io.now()))return stop('MISSED_WINDOW_HELD');
   }
+  if(proof.maintenanceRecovery){
+   if(proof.rollover||typeof io.commitMaintenanceRecovery!=='function')return stop('MAINTENANCE_RECOVERY_HELD');
+   const next=io.commitMaintenanceRecovery(run,old,proof);
+   if(!next||!valid(next))return stop('MAINTENANCE_RECOVERY_HELD');
+   s=next;
+  }
   if(proof.rollover){
    if(typeof io.commitRollover!=='function'||!proof.rollover.length)return stop('MISSED_WINDOW_HELD');
    const next=io.commitRollover(run,old,proof);
@@ -353,9 +359,13 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   // response cannot cause another attempt inside this callback.
   const startedAt=io.now();
   let result=wake(event,true,startedAt);
-  if(result.outcome!=='REPAIR_ON_ENTRY')return result;
-  result=reconcile(event);
-  return result.outcome==='INDEX_VERIFIED'?wake(event,false,startedAt):result;
+  if(result.outcome==='REPAIR_ON_ENTRY'){
+   result=reconcile(event);
+   if(result.outcome==='INDEX_VERIFIED')result=wake(event,false,startedAt);
+  }
+  // No additional reads, stored data, secrets, or per-idle logs.
+  if(result.outcome!=='IDLE')try{console.info(JSON.stringify({kind:'C15_DISPATCH_OUTCOME',outcome:result.outcome}));}catch(_){}
+  return result;
  }
  return Object.freeze({scheduled,wake,reconcile,pointers,beginChange});
 }
