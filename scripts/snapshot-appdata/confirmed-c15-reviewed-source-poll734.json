@@ -1,0 +1,38 @@
+{
+  "baseCommit": "57ebc7cf90aa9cc809aeab08f75405b7cc3593cc",
+  "installed": false,
+  "scope": "C15_EXACT_REVIEWED_SOURCE_POLL_AND_EARLY_SOURCE_FRONTIER",
+  "newTimeScopeRequiresSeparateOwnerApproval": true,
+  "declarations": [
+    {
+      "name": "_c15ExactApprovedSourceOnly734_",
+      "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "before": "1a0dd1160908dce6332356a5aa25aaa123cae2bbe9e391db001db7d099e37131",
+      "after": "96cf8b6b3eea1d5cf7ae6d90caf135d7432081da70cbf4265b2f2c927c6eef2c"
+    },
+    {
+      "name": "_confirmedC15Index734_",
+      "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "before": "9c258441fe6a199c35c52855b1a926e95e4b0f0b6161cd1181338f2c476bd50c",
+      "after": "de3d833536251de25a6592cd17317f41236d5e2f6dadee48413564d7f585beea"
+    },
+    {
+      "name": "_confirmedC15Route734_",
+      "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "before": "eda38072c167adcece6e4dfcac8c66ad49ef196acfd578b290e9d6ca941b66a9",
+      "after": "2c6341c7f363804e29347afad6b92f1c8b5afec3c198390fcbfebc199e29e8d4"
+    },
+    {
+      "name": "_confirmedC15CompileWindows734_",
+      "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "before": "87a5ed883576fe6a257a2b861dd22b8b44628ffdaf24b759509a6c7b5a1d3360",
+      "after": "d38238011ec08ecd1b33576625f2ff07e69672241eebc99481c47f1319630aa8"
+    },
+    {
+      "name": "_rollingPublicationConsumerSha734_",
+      "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "before": "0d3b4ac8649bbd98657c6cb1598af90fcbd0dbc6328c92a4025fd96c12c79a13",
+      "after": "26de1f43296e04d2bf59f3de28624a78fc23a9dbfa91a8db4b69b93352456594"
+    }
+  ]
+}

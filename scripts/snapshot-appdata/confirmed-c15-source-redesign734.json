@@ -1,0 +1,50 @@
+{
+  "baseCommit": "a538b868036d49d57559702b25e64f9065489112",
+  "installed": false,
+  "scope": "C15_INTEGRATED_SOURCE_FRONTIER_AND_REVIEWED_POLL",
+  "declarations": [
+    {
+      "name": "_c15ExactApprovedSourceOnly734_",
+      "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "before": null,
+      "after": "96cf8b6b3eea1d5cf7ae6d90caf135d7432081da70cbf4265b2f2c927c6eef2c"
+    },
+    {
+      "name": "_confirmedC15Index734_",
+      "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "before": "d8f7408ffd99830b5b346ece523b51ffcfe610fbab950678f035a6b24b076b6e",
+      "after": "de3d833536251de25a6592cd17317f41236d5e2f6dadee48413564d7f585beea"
+    },
+    {
+      "name": "_makeConfirmedC15Adapter734_",
+      "overlay": "confirmed-c15-source-frontier734.gs.txt",
+      "before": "ccce3ac63e19708b0c872f5c94239aa550d613c424703fbc7516c6fd7f3a0f36",
+      "after": "cbd531e1996bcf7e4019e7ca27321e86a590db39f2fc7a6b6b2f7fd6a2d3b625"
+    },
+    {
+      "name": "_rollingPublicationConsumerSha734_",
+      "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "before": "05d438c67901f9e8874000ef0f570d00f1d7d988f97f44e13e4dd0b9aa258dbb",
+      "after": "26de1f43296e04d2bf59f3de28624a78fc23a9dbfa91a8db4b69b93352456594"
+    },
+    {
+      "name": "_confirmedC15Route734_",
+      "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "before": "eda38072c167adcece6e4dfcac8c66ad49ef196acfd578b290e9d6ca941b66a9",
+      "after": "2c6341c7f363804e29347afad6b92f1c8b5afec3c198390fcbfebc199e29e8d4"
+    },
+    {
+      "name": "_confirmedC15CompileWindows734_",
+      "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "before": "87a5ed883576fe6a257a2b861dd22b8b44628ffdaf24b759509a6c7b5a1d3360",
+      "after": "d38238011ec08ecd1b33576625f2ff07e69672241eebc99481c47f1319630aa8"
+    }
+  ],
+  "priorCandidate": "57ebc7cf90aa9cc809aeab08f75405b7cc3593cc",
+  "reviewOnly": [
+    "confirmed-c15-date-readiness734.gs.txt",
+    "confirmed-c15-recovery-window734.gs.txt"
+  ],
+  "newTimeScopeRequiresSeparateOwnerApproval": true,
+  "requireExactOperationalBaseAndRollback": true
+}

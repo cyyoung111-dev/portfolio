@@ -2202,10 +2202,10 @@ import './confirmed-c15-predecessor-receipt734.test.mjs';
 
 import "./confirmed-c15-evidence-sweep734.test.mjs";
 
-
-function sourceFrontierFixture(){
+function sourceFrontierFixture(poll=false){
  const isolated=vm.createContext({});
  for(const n of ['confirmed-input-manifest','trigger-binding','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-schedule','confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c15-dependency734','confirmed-c15-source-frontier734'])vm.runInContext(readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8'),isolated);
+ if(poll)vm.runInContext(readFileSync(new URL('./confirmed-c15-reviewed-source-poll734.gs.txt',import.meta.url),'utf8'),isolated);
  const x=c15(isolated),verified=x.io.readVerifiedWork;
  x.io.readVerifiedWork=x.io.readVerifiedReconciliation=()=>({...verified(),separateMaintenance:true});
  x.io.verifyRoute=()=>true;
@@ -2245,4 +2245,34 @@ test('C15 source frontier exact 4-declaration mixed selection preserves installe
  vm.runInContext(readFileSync(new URL('./confirmed-c15-source-frontier734.gs.txt',import.meta.url),'utf8'),b);const oldFx=hash(String(a._readC15RetainedPredecessorFx734_));
  for(const row of manifest.declarations){assert.equal(a[row.name]?hash(String(a[row.name])):null,row.before);assert.equal(hash(String(b[row.name])),row.after);vm.runInContext(String(b[row.name]),a)}
  assert.equal(manifest.declarations.length,4);assert.equal(hash(String(a._readC15RetainedPredecessorFx734_)),oldFx);assert.equal(typeof a._c15CompileDateReadiness734_,'undefined');
+});
+
+
+import "./confirmed-c15-reviewed-source-poll734.test.mjs";
+import "./confirmed-c15-recovery-window734.test.mjs";
+test('C15 installed adapter shape admits explicitly reviewed early NAV source-only while old publication remains missed',()=>{
+ const x=sourceFrontierFixture(true),expired={...x.expired,earliest:x.task(0,400,410).earliest,deadline:x.task(0,400,410).deadline},
+  nav={...x.task(2,420,540),route:'C_MARKET_DATE',sourceKind:'NAV',sameDayNavPoll734:true,navCodes:['F00001','F00002'],fullRole:false,windowSha:hash('navw'),obligationSha:hash('navo')};
+ x.at(399);assert.equal(x.seed(expired,nav,x.later),'INDEX_VERIFIED');x.at(421);
+ assert.equal(x.recover(),'INDEX_VERIFIED');assert.equal(JSON.parse(x.s.raw).body.view.sourceWhileMissed,true);
+ assert.equal(x.index.scheduled(x.event).outcome,'INDEX_VERIFIED');assert.equal(x.counters.lanes,1);
+ const after=JSON.parse(x.s.raw).body.view;assert.equal(after.missedCount,1);assert.equal(after.oldestMissed[3],expired.date);
+ assert.ok(x.proof().tasks.some(t=>t.jobSha===expired.jobSha&&t.state!=='READBACK_VERIFIED'));
+});
+test('C15 real adapter still refuses a verified-release-shaped source when actual route rejects',()=>{
+ const x=sourceFrontierFixture(true),expired={...x.expired,earliest:x.task(0,400,410).earliest,deadline:x.task(0,400,410).deadline},
+  nav={...x.task(2,420,540),route:'EARLY_NAV',sourceKind:'NAV',releaseSha:hash('release'),fullRole:false,windowSha:hash('navw'),obligationSha:hash('navo')};
+ x.io.verifyRoute=()=>false;x.at(399);assert.equal(x.seed(expired,nav,x.later),'INDEX_VERIFIED');x.at(421);
+ assert.equal(x.recover(),'INDEX_VERIFIED');assert.equal(x.index.scheduled(x.event).outcome,'ROUTE_HELD');assert.equal(x.counters.lanes,0);
+});
+test('C15 combined six-declaration candidate advances exactly from installed evidence-sweep baseline, no intermediate install',()=>{
+ const manifest=JSON.parse(readFileSync(new URL('./confirmed-c15-source-redesign734.json',import.meta.url),'utf8')),a=vm.createContext({}),b=vm.createContext({});
+ const base=['confirmed-input-manifest','confirmed-input-authority','confirmed-source-publication','confirmed-portable-backup','confirmed-c-process734-c15','confirmed-operating-entry','confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner','confirmed-c15-dependency734','confirmed-c15-market-valuation734','confirmed-c15-predecessor-receipt734','confirmed-c15-evidence-sweep734'];
+ for(const n of base)for(const g of [a,b])vm.runInContext(readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8'),g);
+ for(const n of ['confirmed-c15-source-frontier734','confirmed-c15-reviewed-source-poll734'])vm.runInContext(readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8'),b);
+ const fx=hash(String(a._readC15RetainedPredecessorFx734_)),source=hash(String(a._runIndependentScheduledSource734_));
+ assert.equal(manifest.declarations.length,6);
+ for(const row of manifest.declarations){assert.equal(a[row.name]?hash(String(a[row.name])):null,row.before,row.name);assert.equal(hash(String(b[row.name])),row.after,row.name);vm.runInContext(String(b[row.name]),a)}
+ assert.equal(hash(String(a._readC15RetainedPredecessorFx734_)),fx);assert.equal(hash(String(a._runIndependentScheduledSource734_)),source);
+ assert.equal(typeof a._c15CompileDateReadiness734_,'undefined');assert.equal(typeof a._c15ProposeExactRecoveryWindows734_,'undefined');
 });
