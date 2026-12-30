@@ -1,0 +1,50 @@
+function _confirmedC15Index734_(plan,proof,now,hash){
+ const c=_confirmedInputCanonical_,fail=()=>{throw Error('C15_WORK_UNVERIFIED');};
+ const day=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),int=Number.isSafeInteger;
+ if(!int(now)||!proof||proof.complete!==true||!hex(proof.policySha)||!hex(proof.sourceSha)||!hex(proof.shardsSha)||
+    !int(proof.auditAt)||proof.auditAt<=now||!Array.isArray(proof.tasks)||proof.tasks.length>490||
+    !int(proof.revision)||proof.revision<1||proof.uncertain!==false)fail();
+ const dates=new Map(),seen=new Set(),targets=new Set();
+ for(const t of proof.tasks){
+  const n=plan.lanes.indexOf(t.lane);
+  if(n<0||!day(t.date)||!day(t.runDay)||t.date>t.runDay||!hex(t.planSha)||!hex(t.jobSha)||
+     ![t.earliest,t.deadline,t.expiresAt,t.costMs].every(int)||t.costMs<1||
+     t.earliest>=t.deadline||t.deadline>t.expiresAt||t.authorized!==true||
+     !['DUE','WAITING','STALE','MISSING','READBACK_VERIFIED'].includes(t.state))fail();
+  const k=hash(c([t.date,t.lane,t.planSha,t.jobSha,proof.sourceSha]));
+  targets.add(t.date);if(seen.has(k)||targets.size>70)fail();seen.add(k);
+  if(t.state==='READBACK_VERIFIED'){
+   if(!hex(t.receiptSha)||t.receiptDate!==t.date||t.receiptSourceSha!==proof.sourceSha)fail();
+   continue;
+  }
+  const base=Date.parse(t.runDay+'T00:00:00+09:00');
+  // Earliest historical recovery may span midnight. Seal work may begin
+  // at midnight; never infer an authorized date from the dispatch clock.
+  const start={runPendingTradeSnapshotRebuild:0,runDailyPortfolioClose1900:1140,
+   runPortfolioMorningKrxBackfill0845:525,runPortfolioCloseWatchdog2030:1230,runPortfolioCloseBackfill2210:1330,
+   runPortfolioHistoricalBackfill2240:1390,runPortfolioHistoricalBackfill0010:0}[t.lane],limit=t.lane==='runPortfolioHistoricalBackfill0010'?30:1440;
+  // The historical clock is a fallback only. Early work requires both
+  // an immutable reviewed window and a live provider check on dispatch.
+  const early=t.earliest<base+start*60000;
+  if(early&&(!hex(t.windowSha)||!hex(t.releaseSha)||
+     !({runDailyPortfolioClose1900:'EARLY_CLOSE',runPortfolioMorningKrxBackfill0845:'EARLY_NAV',
+       runPortfolioCloseBackfill2210:'EARLY_KMB'})[t.lane]||
+     t.route!==({runDailyPortfolioClose1900:'EARLY_CLOSE',runPortfolioMorningKrxBackfill0845:'EARLY_NAV',
+       runPortfolioCloseBackfill2210:'EARLY_KMB'})[t.lane]))fail();
+  if(!int(start)||t.earliest<base||t.deadline>base+limit*60000||
+     t.earliest+t.costMs>=t.deadline)fail();
+  // A known returned C deferral is still an outstanding obligation, but
+  // its next eligible attempt does not monopolize other dates/tasks.
+  // Never mutate the reviewed earliest/deadline or authorization.
+  if(t.c15RetryAt!==undefined&&(!t.route?.startsWith('C_')||!int(t.c15RetryAt)||
+     t.c15RetryAt<t.earliest||t.c15RetryAt>t.deadline))fail();
+  const row=[Math.max(t.earliest,t.c15RetryAt??t.earliest),t.deadline,n,t.date,k],old=dates.get(t.date);
+  if(!old||row[0]<old[0]||row[0]===old[0]&&row[1]<old[1])dates.set(t.date,row);
+ }
+
+ const rows=[...dates.values()].sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[3].localeCompare(b[3]));
+ // Constant-size summary commits the complete frontier, never a truncated queue.
+ return {revision:proof.revision,shardsSha:proof.shardsSha,policySha:proof.policySha,sourceSha:proof.sourceSha,
+  tasksSha:hash(c(proof.tasks)),frontierSha:hash(c(rows)),count:rows.length,next:rows[0]||null,auditAt:proof.auditAt};
+}

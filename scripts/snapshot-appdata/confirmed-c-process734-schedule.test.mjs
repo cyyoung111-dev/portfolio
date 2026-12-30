@@ -1528,6 +1528,7 @@ test('C15 selected mixed source: load exact declarations together, preserve stri
  const rows=JSON.parse(readFileSync(new URL('./confirmed-c15-install734.json',import.meta.url)));
  const followup=JSON.parse(readFileSync(new URL('./confirmed-c15-navui-followup734.json',import.meta.url)));
  const maintenance=JSON.parse(readFileSync(new URL('./confirmed-c15-maintenance-recovery734.json',import.meta.url)));
+ const flow=JSON.parse(readFileSync(new URL('./confirmed-c15-flow734.json',import.meta.url)));assert.equal(new Set(flow.map(r=>r[1])).size,7);
  assert.equal(new Set(maintenance.map(r=>r[1])).size,5);
  assert.equal(new Set(rows.map(r=>r[1])).size,32);
  assert.equal(new Set(followup.map(r=>r[1])).size,6);
@@ -1538,11 +1539,12 @@ test('C15 selected mixed source: load exact declarations together, preserve stri
    const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);
    files.set(f,file);
   }
-  const code=String(files.get(f)[n]),delta=followup.find(x=>x[0]===f&&x[1]===n),maint=maintenance.find(x=>x[0]===f&&x[1]===n);if(delta)assert.equal(delta[2],next,n+' installed anchor');if(maint)assert.equal(maint[2],delta?.[3]||next,n+' previous candidate anchor');assert.equal(hash(code),maint?.[3]||delta?.[3]||next,n);assert.notEqual(prior,next);
+  const code=String(files.get(f)[n]),delta=followup.find(x=>x[0]===f&&x[1]===n),maint=maintenance.find(x=>x[0]===f&&x[1]===n);if(delta)assert.equal(delta[2],next,n+' installed anchor');if(maint)assert.equal(maint[2],delta?.[3]||next,n+' previous candidate anchor');const revised=flow.find(x=>x[0]===f&&x[1]===n);if(revised)assert.equal(revised[2],maint?.[3]||delta?.[3]||next,n+' flow anchor');assert.equal(hash(code),revised?.[3]||maint?.[3]||delta?.[3]||next,n);assert.notEqual(prior,next);
   vm.runInContext(code,mixed);
  }
- for(const [f,n,prior,next] of followup){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}assert.equal(hash(String(files.get(f)[n])),next,n);assert.notEqual(prior,next,n)}
- for(const [f,n,prior,next] of maintenance){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}assert.equal(hash(String(files.get(f)[n])),next,n);assert.notEqual(prior,next,n)}
+ for(const [f,n,prior,next] of followup){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}const revised=flow.find(x=>x[0]===f&&x[1]===n);if(revised)assert.equal(revised[2],next,n+' flow anchor');assert.equal(hash(String(files.get(f)[n])),revised?.[3]||next,n);assert.notEqual(prior,next,n)}
+ for(const [f,n,prior,next] of maintenance){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}const revised=flow.find(x=>x[0]===f&&x[1]===n);if(revised)assert.equal(revised[2],next,n+' flow anchor');assert.equal(hash(String(files.get(f)[n])),revised?.[3]||next,n);assert.notEqual(prior,next,n)}
+ for(const [f,n,prior,next] of flow){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}assert.equal(hash(String(files.get(f)[n])),next,n);assert.notEqual(prior,next,n);vm.runInContext(String(files.get(f)[n]),mixed)}
  for(const n of ['_makeConfirmedInstalledOwnerPorts_','_makeConfirmedOperatingEntry_','_ownerRecoverExpiredControl734_','_confirmedC15Provision734_'])
   assert.equal(typeof mixed[n],'function');
  assert.match(String(mixed._ownerRecoverExpiredControl734_),/old.fenceReceiptSha!==old.fenceRef.sha\|\|next.fenceReceiptSha!==next.fenceRef.sha/);
@@ -1851,4 +1853,119 @@ test('C15 reconciliation cannot clear maintenance claim without exact commit; af
  x.io.commitMaintenanceRecovery=()=>null;assert.equal(x.recover(),'MAINTENANCE_RECOVERY_HELD');assert.equal(x.s.raw,dirty);assert.equal(x.counters.lanes,1);
  let committed=0;x.io.commitMaintenanceRecovery=()=>{committed++;return clone(x.s)};
  x.setTasks([{...x.task(0,599,660),date:'2026-12-28',jobSha:hash('other-date')}]);assert.equal(x.recover(),'INDEX_VERIFIED');assert.equal(committed,1);assert.equal(x.counters.lanes,1);x.m.mode='';assert.equal(x.run(),'INDEX_VERIFIED');assert.equal(x.counters.lanes,2);
+});
+
+test('C15 flow: actual CONFIRMED_PORT_BUSY at read-only admission retries once from fresh state, never reruns financial lane',()=>{
+ for(const failures of [1,2]){
+  const x=c15();x.seed(x.task(0,599,660));let attempts=0,orig=x.io.readVerifiedOwnerApproval;
+  x.io.readVerifiedOwnerApproval=(...a)=>{if(++attempts<=failures){x.m.clock+=21000;throw Error('CONFIRMED_PORT_BUSY');}return orig(...a)};
+  assert.equal(x.index.scheduled(x.event).outcome,failures===1?'INDEX_VERIFIED':'ADMISSION_BUSY_DEFERRED');
+  assert.equal(x.counters.lanes,failures===1?1:0);assert.equal(JSON.parse(x.s.raw).body.state,'CLEAN');
+ }
+ const x=c15();x.seed(x.task(0,599,660));let n=0,orig=x.io.readVerifiedOwnerApproval;
+ x.io.readVerifiedOwnerApproval=(...a)=>{if(++n===2)throw Error('CONFIRMED_PORT_BUSY');return orig(...a)};
+ assert.equal(x.index.scheduled(x.event).outcome,'RECONCILE_REQUIRED');assert.equal(x.counters.lanes,1);
+});
+test('C15 flow: busy after exact claim but before provider cancels only unstarted claim with new generation',()=>{
+ const x=c15();x.seed(x.task(0,599,660));let old=JSON.parse(x.s.raw).body;
+ x.io.verifyCurrentFence=()=>{throw Error('CONFIRMED_PORT_BUSY')};
+ assert.equal(x.run(),'ADMISSION_BUSY_DEFERRED');assert.equal(x.counters.lanes,0);
+ const clean=JSON.parse(x.s.raw).body;assert.equal(clean.state,'CLEAN');assert.equal(clean.generation,old.generation+2);assert.deepEqual(clean.view,old.view);
+ const y=c15();y.seed(y.task(0,599,660));y.io.verifyCurrentFence=()=>{y.s.controlSha=hash('drift');throw Error('CONFIRMED_PORT_BUSY')};
+ assert.equal(y.run(),'CLAIM_HELD');assert.equal(JSON.parse(y.s.raw).body.state,'DIRTY');assert.equal(y.counters.lanes,0);
+});
+function flowTask(x,route,n,day='2026-12-29',begin=599,end=660){
+ return {...x.task(0,begin,end),date:day,jobSha:hash('flow-job'+n),route,operation:route,fullRole:false,windowSha:hash('flow-window'+n),obligationSha:hash('flow-obligation'+n)};
+}
+function enableFlow(x){
+ const base=x.proof;x.io.readVerifiedWork=()=>({...base(),separateMaintenance:true});
+ x.io.readVerifiedReconciliation=x.io.readVerifiedWork;
+ return x;
+}
+test('C15 flow: financially due work takes priority over earlier maintenance and unknown NH cannot set financial DIRTY',()=>{
+ const x=enableFlow(c15()),maint=flowTask(x,'C_NH_SESSION',1,'2026-12-29',598,660),fin=flowTask(x,'C_MARKET_DATE',2);
+ x.io.verifyRoute=()=>true;x.setTasks([maint,fin]);assert.equal(x.recover(),'INDEX_VERIFIED');
+ let v=JSON.parse(x.s.raw).body.view;assert.equal(v.count,1);assert.equal(v.maintenanceCount,1);
+ assert.equal(x.index.scheduled(x.event).outcome,'INDEX_VERIFIED');assert.equal(x.counters.lanes,1);
+ x.io.verifyRoute=()=>true;x.io.claimMaintenance=()=>true;x.io.dispatchMaintenanceLane=()=>{throw Error('unknown token response')};
+ assert.equal(x.index.scheduled(x.event).outcome,'MAINTENANCE_UNCERTAIN');
+ assert.equal(JSON.parse(x.s.raw).body.state,'CLEAN');assert.equal(x.counters.lanes,1);
+ x.setTasks([{...maint,c15MaintenanceStatus:'CLAIMED'},flowTask(x,'C_JOINT_DATE',3)]);
+ assert.equal(x.recover(),'INDEX_VERIFIED');v=JSON.parse(x.s.raw).body.view;assert.equal(v.maintenanceHeld,1);assert.equal(v.maintenanceNext,null);
+ assert.equal(x.index.scheduled(x.event).outcome,'INDEX_VERIFIED');assert.equal(x.counters.lanes,2);
+});
+test('C15 flow: expired and corrupt maintenance is never reported complete, financial missing stays visible',()=>{
+ const x=enableFlow(c15());x.setTasks([flowTask(x,'C_DISPLAY',1,'2026-12-29',500,590), {...flowTask(x,'C_NH_SESSION',2),c15MaintenanceStatus:'INVALID'},flowTask(x,'C_EVALUATE_DATE',3)]);
+ assert.equal(x.recover(),'INDEX_VERIFIED');const v=JSON.parse(x.s.raw).body.view;assert.equal(v.count,1);assert.equal(v.maintenanceMissed,1);assert.equal(v.maintenanceHeld,1);
+ for(const route of ['REGULAR','C_DIVIDEND','C_FX_DATE','C_MARKET_DATE','C_JOINT_DATE','C_EVALUATE_DATE','C_HISTORY_DATE'])
+  assert.equal(ctx._confirmedC15Nonfinancial734_(flowTask(x,route,9)),false,route);
+ assert.equal(ctx._confirmedC15Nonfinancial734_({...flowTask(x,'C_DISPLAY',9),fullRole:true}),false);
+});
+test('C15 flow: sidecar digest, exact window and lost status are independently guarded',()=>{
+ const c=ctx._confirmedInputCanonical_,b={version:1,status:'CLAIMED',route:'C_NH_SESSION',windowSha:hash('w'),obligationSha:hash('o'),job:hash('j'),runId:hash('r'),pointerSha:hash('p'),at:100,deadline:200};
+ const raw=JSON.stringify({body:b,sha:hash(c(b))});
+ assert.equal(ctx._confirmedC15MaintenanceStatus734_(raw,b.route,hash,c).status,'CLAIMED');
+ assert.equal(ctx._confirmedC15MaintenanceStatus734_(raw,'C_DISPLAY',hash,c).invalid,true);
+ assert.equal(ctx._confirmedC15MaintenanceStatus734_(raw.replace('CLAIMED','VERIFIED'),b.route,hash,c).invalid,true);
+ assert.equal(ctx._confirmedC15MaintenanceStatus734_(null,b.route,hash,c),null);
+ assert.equal(ctx._confirmedC15MaintenanceStatus734_('{bad',b.route,hash,c).invalid,true);
+});
+test('C15 flow: only verified same-date source, joint, evaluation chain in one shared callback, max three',()=>{
+ const x=enableFlow(c15());let reads=0,base=x.io.readVerifiedWork;x.io.readVerifiedWork=()=>{reads++;return base()};x.io.readVerifiedReconciliation=x.io.readVerifiedWork;
+ x.io.verifyRoute=()=>true;x.io.completedForChain=()=>true;
+ x.setTasks([flowTask(x,'C_MARKET_DATE',1,'2026-12-29',598),flowTask(x,'C_JOINT_DATE',2,'2026-12-29',599),flowTask(x,'C_EVALUATE_DATE',3,'2026-12-29',600),flowTask(x,'C_HISTORY_DATE',4,'2026-12-29',601)]);
+ assert.equal(x.recover(),'INDEX_VERIFIED');x.at(605);reads=0;
+ assert.equal(x.index.scheduled(x.event).outcome,'INDEX_VERIFIED');assert.equal(x.counters.lanes,3);
+ assert.equal(reads,4,'one initial work plus one per terminal stage; clean proof reused for next stage instead of 6 reads');
+ assert.equal(JSON.parse(x.s.raw).body.view.count,1);
+});
+test('C15 flow: returned deferral, unrelated date, and unavailable budget do not chain',()=>{
+ for(const mode of ['deferral','other','budget']){
+  const x=enableFlow(c15());x.io.verifyRoute=()=>true;x.io.completedForChain=()=>mode!=='deferral';
+  x.setTasks([flowTask(x,'C_MARKET_DATE',1,'2026-12-29',598),flowTask(x,'C_JOINT_DATE',2,mode==='other'?'2026-12-28':'2026-12-29',599)]);
+  assert.equal(x.recover(),'INDEX_VERIFIED');if(mode==='budget'){const f=x.io.dispatchApprovedLane;x.io.dispatchApprovedLane=(...a)=>{f(...a);x.m.available=false}}
+  assert.equal(x.index.scheduled(x.event).outcome,'INDEX_VERIFIED');assert.equal(x.counters.lanes,1,mode);
+ }
+});
+
+test('C15 flow owner wiring: sidecar claims independently, terminal evidence retained, unknown and failed readback not retried',()=>{
+ for(const mode of ['verified','deferred','unknown','lost-write']){
+  const g=vm.createContext({console:{info(){}},_confirmedInputCanonical_:ctx._confirmedInputCanonical_});
+  for(const f of ['confirmed-c-process734-c15','confirmed-c-process734-c15-owner'])
+   vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+  const c=ctx._confirmedInputCanonical_,h=v=>hash(c(v)),cfg={epoch:'fixture'},root='confirmed_install_fixture_',key=root+'c15_due_v1';
+  const now=Date.parse('2026-12-30T09:49:51+09:00'),deadline=now+3600000,head={rev:40},source={sourceGeneration:16,manifestSha:hash('source')},props=new Map(),writes=[];
+  const win={route:'C_NH_SESSION',operation:'C_NH_SESSION',fullRole:false,date:'2026-12-30',runDay:'2026-12-30',lane:'runPendingTradeSnapshotRebuild',jobSha:hash('job'),planSha:hash('plan'),obligationSha:hash('obligation'),earliest:now-1000,deadline,expiresAt:deadline,costMs:40000,authorized:true,state:'DUE'};
+  const task={...win,windowSha:h(win)},a={ref:{sha:hash('approval')},workRef:{sha:hash('work')},active:{sha:hash('active')},policySha:hash('policy'),windows:[win],expiresAt:deadline,restoreRef:{sha:hash('restore')}};
+  const plan={targetSha:hash('target')},work={source,targetSha:plan.targetSha,policySha:a.policySha,expiresAt:deadline,auditAt:deadline,revision:1,ownerReviewed:true,tasks:[task]},restore={source,head,ownerReviewed:true,backupReadback:true,restoreReadOnly:true},controlSha=hash('control'),pointerSha=hash('pointer');
+  const state={head,source,pending:false},input={getHead:()=>head,getPending:()=>null,lock:fn=>fn()};
+  const raw=c({body:{state:'CLEAN',generation:20},sha:hash('queue')});props.set(key,raw);props.set(root+'c15_work_ref',c(a.workRef));props.set(root+'control_ref',c({sha:controlSha}));
+  const k=root+'c15_maintenance_C_NH_SESSION',ak=root+'c15_clock_ack',env={now:()=>now,hash,get:k=>props.get(k)??null,set(k,v){assert.ok([ak,root+'c15_maintenance_C_NH_SESSION'].includes(k));writes.push(k);if(mode!=='lost-write'||k!==ak)props.set(k,v);}};
+  let calls=0;
+  const batch=()=>({raw:props.get(key),head,sourceSha:h(source),pending:false,renewalVerified:true,approval:a.ref,controlSha,expiresAt:deadline,maintenance:{C_NH_SESSION:props.get(k)??null,C_DISPLAY:null}});
+  Object.assign(g,{_confirmedInputGasPort_:()=>input,_makeConfirmedInputAuthority_:()=>({inspect:()=>state}),_snapshotGasOwnerTriggerInventory_:()=>[],
+   _confirmedC15OwnerState734_:()=>({plan,approval:a,active:{},controlSha,controlUntil:deadline}),
+   _readJointCashRecord734_:(_,__,r,kind)=>kind==='c15-work-734'?work:restore,
+   _confirmedC15RestoreModeAllowed734_:()=>true,_confirmedC15Historical734_:()=>({lookup:()=>null,stable(){}}),
+   _confirmedC15GasPorts734_:(_cfg,_plan,owner)=>({...owner,batch,tryLock:fn=>fn(),bytes:Buffer.byteLength}),
+   _confirmedC15Route734_:()=>({mode:'C_NH_SESSION'}),
+   _dispatchConfirmedC15Owner734_:(_cfg,_event,_run,_route,_claim,live)=>{assert.equal(live(),true);calls++;if(mode==='unknown')throw Error('uncertain');return mode==='deferred'?{status:'held',reason:'NH_MORNING_HELD'}:{status:'ok'}},
+   _makeConfirmedC15Adapter734_:(_cfg,_plan,io)=>({pointers:()=>pointerSha,scheduled(){
+    io.readVerifiedOwnerApproval();assert.equal(io.readVerifiedWork({}).separateMaintenance,true);
+    const run={runId:hash('run')},claim={version:1,status:'CLAIMED',route:win.route,windowSha:task.windowSha,obligationSha:win.obligationSha,job:hash('exact'),runId:run.runId,pointerSha,at:now,deadline};
+    assert.equal(io.claimMaintenance(batch(),task,claim),true);
+    if(mode==='unknown')assert.throws(()=>io.dispatchMaintenanceLane(run,task,claim),/uncertain/);else io.dispatchMaintenanceLane(run,task,claim);
+    assert.equal(io.claimMaintenance(batch(),task,claim),false);
+    assert.equal(props.get(key),raw);
+    return io.readVerifiedWork({});
+   }})});
+  const result=g._runConfirmedC15Owner734_({},cfg,plan,env,{operatingIo:{scheduledBackupHoldReason:()=>null}});
+  assert.equal(calls,1);
+  const status=JSON.parse(props.get(k)).body.status;
+  assert.equal(status,mode==='verified'?'VERIFIED':mode==='deferred'?'DEFERRED':'CLAIMED',mode);
+  assert.equal(props.has(ak),mode==='verified',mode);
+  if(mode==='verified'){assert.deepEqual(JSON.parse(props.get(ak)).positions,[0]);assert.equal(result.tasks.length,0);}
+  else {assert.equal(result.tasks[0].c15MaintenanceStatus,status);assert.equal(result.tasks[0].state,'DUE');}
+  assert.equal(writes.filter(x=>x===key).length,0);
+ }
 });

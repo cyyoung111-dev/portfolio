@@ -40,7 +40,7 @@ test('existing EARLY_NAV logical route admits only two exact reviewed inbox rece
  // the server-read SHA256 manifest before using them, not the new route.
  let oldRoute=extract(owner,'_confirmedC15Route734_');oldRoute=oldRoute.slice(0,oldRoute.indexOf('   const earlyNav=nav'))+oldRoute.slice(oldRoute.indexOf('   const expected=nav'));
  assert.equal(hash(oldRoute),'7b8b1f99266e3993dd702225b91cca796dc826a74d068c056c30dc95940572c2');
- let oldIndex=extract(schedule,'_confirmedC15Index734_');oldIndex=oldIndex.slice(0,oldIndex.indexOf('  // Prior-date NAV collection'))+'  if(early&&(!hex(t.windowSha)||!hex(t.releaseSha)||\n'+oldIndex.slice(oldIndex.indexOf('     !({runDailyPortfolioClose1900'));
+ const oldIndex=readFileSync(new URL('./confirmed-c15-index-installed-20261230.fixture.txt',import.meta.url),'utf8');
  assert.equal(hash(oldIndex),'c6b4f971e9f571c5ab6fcfcbe553a7331713fe13cb8b2ca62262035141668ee2');
  vm.runInContext(['_effectiveRollingNavJob734_','_scheduledMarketJobs734_','_reviewedEarlyNavInboxScope734_'].map(n=>extract(source,n)).join('\n')+'\n'+extract(owner,'_confirmedC15StoredSuccessor734_')+'\n'+oldRoute+'\n'+oldIndex,live);
  live._readReviewedEarlyNavInboxScope734_=(e,cfg,a,handler,today,cons)=>live._reviewedEarlyNavInboxScope734_(a,p.supplement,handler,today,e.now(),cons);

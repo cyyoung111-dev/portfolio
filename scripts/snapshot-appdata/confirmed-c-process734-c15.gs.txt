@@ -156,6 +156,24 @@ function _prepareConfirmedC15TransitionPack734_(cfg,original,renewal,dispatcher,
    'TARGET_REGISTRY_READBACK','RENEWAL_READINESS_READBACK','PROJECTION_VERIFIED','SUCCESSOR_PROVIDER_POLICY']};
 }
 
+function _confirmedC15Nonfinancial734_(t){
+ return !!t&&['C_NH_SESSION','C_DISPLAY'].includes(t.route)&&t.operation===t.route&&
+  t.fullRole===false&&/^[a-f0-9]{64}$/.test(t.windowSha||'')&&/^[a-f0-9]{64}$/.test(t.obligationSha||'');
+}
+// Separate status is held to the exact immutable approval window, not the
+// current financial source digest. A lost response is never re-run within
+// that window; later independently approved occurrences remain eligible.
+function _confirmedC15MaintenanceStatus734_(raw,route,hash,canon){
+ if(raw===null||raw===undefined)return null;
+ try{const {body,sha}=JSON.parse(raw);
+  if(sha!==hash(canon(body))||body?.version!==1||body.route!==route||
+    !['CLAIMED','VERIFIED','DEFERRED'].includes(body.status)||
+    !['windowSha','obligationSha','job','runId','pointerSha'].every(k=>/^[a-f0-9]{64}$/.test(body[k]||''))||
+    !Number.isSafeInteger(body.at)||!Number.isSafeInteger(body.deadline)||body.at>=body.deadline)
+   return {invalid:true};
+  return body;
+ }catch(_){return {invalid:true};}
+}
 function _confirmedC15Index734_(plan,proof,now,hash){
  const c=_confirmedInputCanonical_,fail=()=>{throw Error('C15_WORK_UNVERIFIED');};
  const day=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
@@ -163,7 +181,7 @@ function _confirmedC15Index734_(plan,proof,now,hash){
  if(!int(now)||!proof||proof.complete!==true||!hex(proof.policySha)||!hex(proof.sourceSha)||!hex(proof.shardsSha)||
     !int(proof.auditAt)||proof.auditAt<=now||!Array.isArray(proof.tasks)||proof.tasks.length>490||
     !int(proof.revision)||proof.revision<1||proof.uncertain!==false)fail();
- const dates=new Map(),seen=new Set(),targets=new Set();
+ const dates=new Map(),maintenance=[],maintenanceHeld=[],maintenanceMissed=[],seen=new Set(),targets=new Set();
  for(const t of proof.tasks){
   const n=plan.lanes.indexOf(t.lane);
   if(n<0||!day(t.date)||!day(t.runDay)||t.date>t.runDay||!hex(t.planSha)||!hex(t.jobSha)||
@@ -204,14 +222,28 @@ function _confirmedC15Index734_(plan,proof,now,hash){
   // Never mutate the reviewed earliest/deadline or authorization.
   if(t.c15RetryAt!==undefined&&(!t.route?.startsWith('C_')||!int(t.c15RetryAt)||
      t.c15RetryAt<t.earliest||t.c15RetryAt>t.deadline))fail();
-  const row=[Math.max(t.earliest,t.c15RetryAt??t.earliest),t.deadline,n,t.date,k],old=dates.get(t.date);
+  const row=[Math.max(t.earliest,t.c15RetryAt??t.earliest),t.deadline,n,t.date,k];
+  if(proof.separateMaintenance===true&&_confirmedC15Nonfinancial734_(t)){
+   // An expired, unverified maintenance duty is reported, not accepted as
+   // complete. It cannot stop an independent exact-date financial obligation.
+   if(t.c15MaintenanceStatus==='VERIFIED')continue;
+   if(t.deadline<=now){maintenanceMissed.push(row);continue;}
+   if(t.c15MaintenanceStatus==='CLAIMED'||t.c15MaintenanceStatus==='DEFERRED'||t.c15MaintenanceStatus==='INVALID'){
+    maintenanceHeld.push(row);continue;
+   }
+   maintenance.push(row);continue;
+  }
+  const old=dates.get(t.date);
   if(!old||row[0]<old[0]||row[0]===old[0]&&row[1]<old[1])dates.set(t.date,row);
  }
 
  const rows=[...dates.values()].sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[3].localeCompare(b[3]));
  // Constant-size summary commits the complete frontier, never a truncated queue.
  return {revision:proof.revision,shardsSha:proof.shardsSha,policySha:proof.policySha,sourceSha:proof.sourceSha,
-  tasksSha:hash(c(proof.tasks)),frontierSha:hash(c(rows)),count:rows.length,next:rows[0]||null,auditAt:proof.auditAt};
+  tasksSha:hash(c(proof.tasks)),frontierSha:hash(c(rows)),count:rows.length,next:rows[0]||null,auditAt:proof.auditAt,
+  ...(proof.separateMaintenance===true?{maintenanceNext:maintenance.sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[3].localeCompare(b[3]))[0]||null,
+   maintenanceCount:maintenance.length,maintenanceHeld:maintenanceHeld.length,maintenanceMissed:maintenanceMissed.length,
+   maintenanceSha:hash(c([maintenance,maintenanceHeld,maintenanceMissed]))}: {})};
 }
 
 // All producers must use the same generation and dirty-before-write protocol.
@@ -222,6 +254,15 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
  const dispatcher=plan.target.find(t=>t.handler==='runConfirmedC15Dispatcher734');
  const stop=outcome=>({outcome,publicationAuthorized:false});
  const key='confirmed_install_'+cfg.epoch+'_c15_due_v1';
+ let reusable=null,dispatchStarted=false,lastTerminal=null;
+ const busy=e=>e?.message==='CONFIRMED_PORT_BUSY';
+ const dueRow=(view,now)=>view.next&&view.next[0]<=now?view.next:
+  (view.maintenanceNext&&view.maintenanceNext[0]<=now?view.maintenanceNext:null);
+ const sameBinding=(a,b)=>!!a&&!!b&&a.controlSha===b.controlSha&&pointers(a)===pointers(b)&&
+  same(a.maintenance??null,b.maintenance??null);
+ const proofFresh=(p,s,now)=>p&&sameBinding(p.s,s)&&p.proof.auditAt>now&&
+  !p.proof.rollover&&!p.proof.maintenanceRecovery&&p.proof.noActiveClaim===true&&p.proof.journalResolved===true&&
+  !p.proof.tasks.some(t=>[t.earliest,t.deadline,t.c15RetryAt].some(at=>Number.isSafeInteger(at)&&at>p.at&&at<=now));
  const pointers=s=>hash([plan.targetSha,s.head,s.sourceSha,s.active,s.activation,s.approval,s.consumerSha,s.registrySha,s.changeVersion,s.inputPins??null]);
  const valid=s=>s&&s.head&&s.active&&s.activation&&s.approval&&s.pending===false&&s.renewalVerified===true&&
   s.registrySha===plan.targetSha&&[s.consumerSha,s.sourceSha].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))&&
@@ -257,7 +298,8 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
      registry[t.handler].eventType!=='CLOCK'||registry[t.handler].source))throw Error('C15_REGISTRY');
   const run=_confirmExistingSnapshotTrigger_({...cfg,triggers:registry},event,dispatcher.handler,
     {...io,listOwnerTriggers:()=>list});
-  const a=io.readVerifiedOwnerApproval(run,plan.targetSha);
+  let a;try{a=io.readVerifiedOwnerApproval(run,plan.targetSha);}
+  catch(e){if(busy(e))throw Error('C15_ADMISSION_BUSY');throw e;}
   if(!a||a.ownerApproved!==true||a.mode!=='CONFIRMED'||a.triggerUid!==dispatcher.uid||
      a.targetSha!==plan.targetSha||a.baselineSha!==plan.baselineSha||a.consumerSha!==s.consumerSha||
      !same(a.ref,s.approval)||!same(a.active,s.active)||!same(a.activation,s.activation)||
@@ -306,7 +348,11 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   const body={version:1,state:'CLEAN',generation:(old?old.generation:proof.generationFloor)+1,
    pointerSha:pointers(s),view,expiresAt:a.expiresAt};
   if(!Number.isSafeInteger(body.generation))return stop('GENERATION_HELD');
-  return stop(cas(s,body)?'INDEX_VERIFIED':'CAS_HELD');
+  const committed=cas(s,body);
+  if(committed&&proof.separateMaintenance===true&&!proof.rollover&&!proof.maintenanceRecovery)
+   reusable={s,proof,at:io.now()};
+  else reusable=null;
+  return stop(committed?'INDEX_VERIFIED':'CAS_HELD');
  }
  function wake(event,repair=false,startedAt=io.now()){
   if(event?.triggerUid!==dispatcher.uid)return stop('UID_HELD');
@@ -320,12 +366,14 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   if(!valid(s))return stop('AUTHORITY_HELD');
   if(!old||old.state!=='CLEAN'||old.pointerSha!==pointers(s)||old.expiresAt<=now||
      !Number.isSafeInteger(old.view?.auditAt)||old.view.auditAt<=now)return stop(repair?'REPAIR_ON_ENTRY':'RECONCILE_REQUIRED');
-  if(old.view.next===null||old.view.next[0]>now)return stop('IDLE');
-  if(old.view.next[1]<=now)return stop(repair?'REPAIR_ON_ENTRY':'RECONCILE_REQUIRED');
+  const next=dueRow(old.view,now);
+  if(!next)return stop('IDLE');
+  if(next[1]<=now)return stop(repair?'REPAIR_ON_ENTRY':'RECONCILE_REQUIRED');
   const {run,a}=admit(event,s);
-  const proof=io.readVerifiedWork(run),view=project(s,proof,a);
+  const proof=proofFresh(reusable,s,now)?reusable.proof:io.readVerifiedWork(run),view=project(s,proof,a);
+  reusable=null;
   if(a.expiresAt!==old.expiresAt||!same(old.view,view))return stop(repair?'REPAIR_ON_ENTRY':'RECONCILE_REQUIRED');
-  const [earliest,deadline,n,date,id]=view.next;
+  const [earliest,deadline,n,date,id]=next;
   const job=proof.tasks.find(t=>t.date===date&&t.lane===plan.lanes[n]&&hash([date,t.lane,t.planSha,t.jobSha,s.sourceSha])===id);
   if(!job||job.runDay>='2027-01-01'&&proof.successorProviderVerified!==true&&
      !(['C_EVALUATE_DATE','C_HISTORY_DATE'].includes(job.route)&&
@@ -335,14 +383,35 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   if(!enough())return stop('DEADLINE_OR_BACKUP_HELD');
   if((job.route||job.windowSha)&&(typeof io.verifyRoute!=='function'||!io.verifyRoute(job,a)))return stop('ROUTE_HELD');
   if(!Number.isSafeInteger(old.generation+1))return stop('GENERATION_HELD');
+  if(proof.separateMaintenance===true&&_confirmedC15Nonfinancial734_(job)){
+   if(typeof io.claimMaintenance!=='function'||typeof io.dispatchMaintenanceLane!=='function')return stop('MAINTENANCE_PORT_HELD');
+   const claim={version:1,status:'CLAIMED',route:job.route,windowSha:job.windowSha,obligationSha:job.obligationSha,
+    job:id,runId:run.runId,pointerSha:pointers(s),at:io.now(),deadline:job.deadline};
+   if(!io.claimMaintenance(s,job,claim))return stop('MAINTENANCE_CLAIM_HELD');
+   dispatchStarted=true;
+   try{io.dispatchMaintenanceLane(run,job,claim);}catch(_){return stop('MAINTENANCE_UNCERTAIN');}
+   // The financial index is still CLEAN. Reprojection reads the sidecar;
+   // no financial claim, no terminal financial ACK, no repeat on unknown.
+   return reconcile(event);
+  }
   const claim={...old,state:'DIRTY',generation:old.generation+1,job:id,runId:run.runId,claimedAt:io.now()};
   if(!cas(s,claim))return stop('CAS_HELD');
   const latest=io.batch(key);
-  if(!valid(latest)||latest.controlSha!==s.controlSha||!same(decode(latest.raw),claim)||pointers(latest)!==pointers(s)||!enough()||
-     io.verifyCurrentFence(run,job,a,claim)!==true||!enough())return stop('CLAIM_HELD');
+  if(!valid(latest)||latest.controlSha!==s.controlSha||!same(decode(latest.raw),claim)||pointers(latest)!==pointers(s)||!enough())return stop('CLAIM_HELD');
+  try{if(io.verifyCurrentFence(run,job,a,claim)!==true||!enough())return stop('CLAIM_HELD');}
+  catch(e){
+   if(!busy(e))throw e;
+   // No route was called. Only an exact unchanged pre-dispatch claim may
+   // be reverted, with a NEW generation and independent CAS readback.
+   const back={...old,generation:claim.generation+1};
+   if(!Number.isSafeInteger(back.generation))return stop('CLAIM_HELD');
+   return stop(cas(latest,back)?'ADMISSION_BUSY_DEFERRED':'CLAIM_HELD');
+  }
   // Only the approved logical router can invoke existing guarded handlers.
   // No synthetic event, direct Writer, guessed receipt or backup execution.
-  try{io.dispatchApprovedLane(run,job,claim);}catch(_){return stop('RECONCILE_REQUIRED');}
+  dispatchStarted=true;lastTerminal=null;
+  try{io.dispatchApprovedLane(run,job,claim);if(io.completedForChain?.(job,claim)===true)lastTerminal={date:job.date,route:job.route,job:id};}
+  catch(_){return stop('RECONCILE_REQUIRED');}
   return reconcile(event);
  }
  // Non-dispatch producers acquire this marker BEFORE any shard mutation.
@@ -358,10 +427,41 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   // Only reconcile an earlier interruption. A dispatch that just lost its
   // response cannot cause another attempt inside this callback.
   const startedAt=io.now();
-  let result=wake(event,true,startedAt);
-  if(result.outcome==='REPAIR_ON_ENTRY'){
-   result=reconcile(event);
-   if(result.outcome==='INDEX_VERIFIED')result=wake(event,false,startedAt);
+  reusable=null;dispatchStarted=false;lastTerminal=null;
+  const cycle=()=>{let r=wake(event,true,startedAt);
+   if(r.outcome==='REPAIR_ON_ENTRY'){r=reconcile(event);if(r.outcome==='INDEX_VERIFIED')r=wake(event,false,startedAt);}
+   return r;
+  };
+  let result;
+  try{result=cycle();}
+  catch(e){
+   if(e?.message!=='C15_ADMISSION_BUSY')throw e;
+   // Owner renewal and dispatcher start 25 seconds apart. Retry ONLY the
+   // admission read once, from fresh state, never an already-dispatched lane.
+   if(dispatchStarted||io.now()-startedAt>=90000||!io.mayStart(35000))
+    result=stop(dispatchStarted?'RECONCILE_REQUIRED':'ADMISSION_BUSY_DEFERRED');
+   else{reusable=null;try{result=cycle();}catch(e2){
+    if(e2?.message!=='C15_ADMISSION_BUSY')throw e2;
+    result=stop(dispatchStarted?'RECONCILE_REQUIRED':'ADMISSION_BUSY_DEFERRED');
+   }}
+  }
+  // Real terminal receipt, exact SAME date and next logical stage only.
+  // One callback has one shared deadline, at most 3 distinct financially
+  // verified stages; a deferral, unknown result, duplicate or unrelated date
+  // stops. All later stages repeat live admission and CAS as usual.
+  const stages=new Set();
+  for(let step=1;step<3&&result.outcome==='INDEX_VERIFIED'&&lastTerminal&&reusable;step++){
+   const prev=lastTerminal;if(stages.has(prev.job))break;stages.add(prev.job);
+   const s=io.batch(key),old=decode(s.raw),now=io.now();
+   if(!valid(s)||old?.state!=='CLEAN'||!proofFresh(reusable,s,now)||!old.view.next||old.view.next[0]>now)break;
+   const [,,lane,date,id]=old.view.next;
+   const task=reusable.proof.tasks.find(t=>t.date===date&&t.lane===plan.lanes[lane]&&hash([date,t.lane,t.planSha,t.jobSha,s.sourceSha])===id);
+   const allowed=prev.route==='C_MARKET_DATE'||prev.route==='C_FX_DATE'?['C_MARKET_DATE','C_FX_DATE','C_JOINT_DATE']:
+    prev.route==='C_JOINT_DATE'?['C_EVALUATE_DATE']:[];
+   if(!task||date!==prev.date||stages.has(id)||!allowed.includes(task.route)||!io.mayStart(task.costMs))break;
+   lastTerminal=null;try{result=wake(event,false,startedAt);}catch(e){
+    if(e?.message!=='C15_ADMISSION_BUSY')throw e;result=stop('ADMISSION_BUSY_DEFERRED');break;
+   }
   }
   // No additional reads, stored data, secrets, or per-idle logs.
   if(result.outcome!=='IDLE')try{console.info(JSON.stringify({kind:'C15_DISPATCH_OUTCOME',outcome:result.outcome}));}catch(_){}
@@ -393,7 +493,8 @@ function _confirmedC15GasPorts734_(cfg,plan,owner){
    lease.controlSha===ctrl.sha&&lease.sourceGeneration===link.sourceGeneration&&
    Number.isSafeInteger(lease.expiresAt)&&lease.expiresAt>Date.now();
   const pins=['rolling_nav_inbox_observation_ref','c15_work_ref','c15_change_epoch','c15_registry_ref','c15_guard_ref','c15_clock_ack'];
-  return {head,inputPins:pins.some(k=>all[root+k]!==undefined)?hash(c(pins.map(k=>all[root+k]??null))):null,raw:all[key]??null,pending:all[input+'pending']!==undefined,active,renewalVerified,
+  const maintenance=Object.fromEntries(['C_NH_SESSION','C_DISPLAY'].map(route=>[route,all[root+'c15_maintenance_'+route]??null]));
+   return {head,maintenance,inputPins:pins.some(k=>all[root+k]!==undefined)?hash(c(pins.map(k=>all[root+k]??null))):null,raw:all[key]??null,pending:all[input+'pending']!==undefined,active,renewalVerified,
    activation:active&&read(root+'rolling_domestic_activation_'+active.sha),
    approval:read(root+'c15_owner_approval_ref'),registrySha:link?.targetSha,consumerSha:link?.consumerSha,
    workPins:hash(c(pins.slice(0,-1).map(k=>all[root+k]??null))),sourceSha:link?.sourceSha,expiresAt:link?.expiresAt,changeVersion:link?.changeVersion,controlSha:ctrl?.sha};
