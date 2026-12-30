@@ -130,7 +130,8 @@ function c15(){
   batch(){counters.local++;return clone(s);},tryLock(fn){if(!m.lock)return null;m.beforeLock?.();return fn();},
   set(k,v){counters.sets++;if(m.fail==='before')throw Error('before');s.raw=v;if(m.fail==='ack')throw Error('ack');},
   readVerifiedWork:proof,readVerifiedReconciliation:proof,mayStart:()=>m.available,verifyCurrentFence:()=>m.fence,
-  dispatchApprovedLane(run,t){
+  dispatchApprovedLane(run,t,claim,enter){
+   assert.equal(claim.dispatchPhase,'PREPARED');if(!enter())return;
    assert.equal(run.triggerUid,d.uid);assert.equal(run.handler,d.handler);counters.lanes++;
    if(m.mode==='crash'){m.resolved=false;throw Error('unknown');}
    tasks=tasks.filter(v=>v.jobSha!==t.jobSha);
@@ -732,6 +733,10 @@ for(const linked of [true,false])test('C15 actual 23:59→00:14 expired deferral
   assert.equal(JSON.parse(props[root+'c15_clock_ack']).retired,undefined);
   return;
  }
+ assert.equal(run(),'RENEWAL_PRIORITY');assert.equal(lanes,1);
+ // At exactly 31 min the candidate yields; the verified lease refresh
+ // is independent of the outstanding approved successor window.
+ set('renew_receipt_734',{...JSON.parse(props[root+'renew_receipt_734']),expiresAt:expiresAt+60000});
  assert.equal(run(),'INDEX_VERIFIED');assert.equal(lanes,2);
  const ack=JSON.parse(props[root+'c15_clock_ack']);assert.deepEqual(ack.positions,[1]);assert.equal(ack.deferred,undefined);
  assert.equal(ack.retired.length,1);assert.equal(ack.retired[0].from,0);assert.equal(ack.retired[0].to,1);
@@ -1532,7 +1537,7 @@ test('C15 selected mixed source: load exact declarations together, preserve stri
  assert.equal(new Set(maintenance.map(r=>r[1])).size,5);
  assert.equal(new Set(rows.map(r=>r[1])).size,32);
  assert.equal(new Set(followup.map(r=>r[1])).size,6);
- const phase=JSON.parse(readFileSync(new URL('./confirmed-c15-phase-budget734.json',import.meta.url)));assert.equal(phase.length,8);
+ const phase=JSON.parse(readFileSync(new URL('./confirmed-c15-phase-budget734.json',import.meta.url)));assert.equal(phase.length,9);
  const latest=(f,n,base)=>{const d=phase.find(x=>x[0]===f&&x[1]===n);if(d)assert.equal(d[2],base,n+' phase anchor');return d?.[3]||base;};
  const mixed=vm.createContext({}),files=new Map();
  for(const [f,n,prior,next] of rows){
@@ -2025,4 +2030,34 @@ test('C15 evidence-held log exposes only bounded known categories, not raw sourc
   {kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'},{kind:'F00001',reason:'SOURCE_RECEIPT_MISSING'},{kind:'PRIVATE',reason:'TOKEN123'}]})),
   [{kind:'F00001',reason:'SOURCE_RECEIPT_MISSING'},{kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'},{kind:'OTHER',reason:'UNCLASSIFIED'}]);
  assert.deepEqual(clone(f({outcome:'JOINT_CASH_EVIDENCE_HELD',reason:'YEAR_END_OBSERVATION_SCOPE_UNVERIFIED'})),[{kind:'OTHER',reason:'YEAR_END_OBSERVATION_SCOPE_UNVERIFIED'}]);
+});
+
+test('C15 entry protocol: PREPARED is not execution; late old callback loses CAS after verified reconciliation',()=>{
+ const x=c15();x.seed(x.task(0,599,660));let late;
+ x.io.dispatchApprovedLane=(r,t,claim,enter)=>{assert.equal(claim.dispatchPhase,'PREPARED');late=enter;};
+ assert.equal(x.run(),'CLAIM_HELD');const prepared=JSON.parse(x.s.raw).body;
+ assert.equal(prepared.dispatchPhase,'PREPARED');assert.equal(x.counters.lanes,0);
+ const first=late;
+ assert.equal(x.recover(),'INDEX_VERIFIED');
+ assert.equal(first(),null);assert.equal(x.counters.lanes,0);
+ x.io.dispatchApprovedLane=(r,t,claim,enter)=>{const entered=enter();assert.equal(entered.dispatchPhase,'ENTERED');assert.equal(entered.generation,claim.generation+1);x.counters.lanes++;x.setTasks([]);};
+ assert.equal(x.run(),'INDEX_VERIFIED');assert.equal(x.counters.lanes,1);assert.equal(x.run(),'IDLE');
+});
+test('C15 entry protocol: control drift before entry cannot call router, ENTERED uncertainty is held',()=>{
+ const x=c15();x.seed(x.task(0,599,660));x.io.verifyCurrentFence=()=>{x.s.controlSha=hash('renewed');throw Error('C15_OWNER_DRIFT');};
+ assert.equal(x.run(),'CLAIM_HELD');assert.equal(JSON.parse(x.s.raw).body.dispatchPhase,'PREPARED');assert.equal(x.counters.lanes,0);
+ x.io.verifyCurrentFence=()=>true;assert.equal(x.recover(),'INDEX_VERIFIED');
+ x.io.dispatchApprovedLane=(r,t,claim,enter)=>{assert.ok(enter());x.counters.lanes++;x.m.resolved=false;throw Error('lost');};
+ assert.equal(x.run(),'RECONCILE_REQUIRED');assert.equal(JSON.parse(x.s.raw).body.dispatchPhase,'ENTERED');
+ assert.equal(x.index.scheduled(x.event).outcome,'RECONCILE_HELD');assert.equal(x.counters.lanes,1);
+});
+test('C15 entry protocol: second CAS conflict and unknown entry write never invoke a route twice',()=>{
+ for(const lost of [false,true]){
+  const x=c15();x.seed(x.task(0,599,660));
+  x.io.dispatchApprovedLane=(r,t,claim,enter)=>{if(lost){const orig=x.io.set;x.io.set=(k,v)=>{orig(k,v);x.s.controlSha=hash('during-entry');};}else x.m.lock=false;
+   if(enter())x.counters.lanes++;
+  };
+  assert.equal(x.run(),'CLAIM_HELD');assert.equal(x.counters.lanes,0);
+  assert.equal(JSON.parse(x.s.raw).body.dispatchPhase,lost?'ENTERED':'PREPARED');
+ }
 });

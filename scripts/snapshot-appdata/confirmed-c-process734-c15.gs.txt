@@ -443,13 +443,13 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
    // no financial claim, no terminal financial ACK, no repeat on unknown.
    return reconcile(event);
   }
-  const claim={...old,state:'DIRTY',generation:old.generation+1,job:id,runId:run.runId,claimedAt:io.now()};
+  const claim={...old,state:'DIRTY',generation:old.generation+1,job:id,runId:run.runId,claimedAt:io.now(),dispatchPhase:'PREPARED'};
   if(!cas(s,claim))return stop('CAS_HELD');
   const latest=io.batch(key);
   if(!valid(latest)||latest.controlSha!==s.controlSha||!same(decode(latest.raw),claim)||pointers(latest)!==pointers(s)||!enough())return stop('CLAIM_HELD');
   try{if(io.verifyCurrentFence(run,job,a,claim)!==true||!enough())return stop('CLAIM_HELD');}
   catch(e){
-   if(!busy(e))throw e;
+   if(!busy(e)&&e?.message!=='C15_OWNER_DRIFT')throw e;
    // No route was called. Only an exact unchanged pre-dispatch claim may
    // be reverted, with a NEW generation and independent CAS readback.
    const back={...old,generation:claim.generation+1};
@@ -458,9 +458,21 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   }
   // Only the approved logical router can invoke existing guarded handlers.
   // No synthetic event, direct Writer, guessed receipt or backup execution.
-  dispatchStarted=true;lastTerminal=null;
-  try{io.dispatchApprovedLane(run,job,claim);if(io.completedForChain?.(job,claim)===true)lastTerminal={date:job.date,route:job.route,job:id};}
-  catch(_){return stop('RECONCILE_REQUIRED');}
+  // The router invokes enter only after its final nonwriting checks.
+  // PREPARED may be revoked by reconciliation; the losing caller cannot
+  // enter. ENTERED is never retried from time or a missing response alone.
+  let entered=null;
+  const enter=()=>{
+   if(entered||!enough())return null;
+   const next={...claim,generation:claim.generation+1,dispatchPhase:'ENTERED'};
+   if(!Number.isSafeInteger(next.generation)||!cas(latest,next))return null;
+   entered=next;dispatchStarted=true;lastTerminal=null;return entered;
+  };
+  try{
+   io.dispatchApprovedLane(run,job,claim,enter);
+   if(!entered)return stop('CLAIM_HELD');
+   if(io.completedForChain?.(job,entered)===true)lastTerminal={date:job.date,route:job.route,job:id};
+  }catch(_){return stop(entered?'RECONCILE_REQUIRED':'CLAIM_HELD');}
   return reconcile(event);
  }
  // Non-dispatch producers acquire this marker BEFORE any shard mutation.

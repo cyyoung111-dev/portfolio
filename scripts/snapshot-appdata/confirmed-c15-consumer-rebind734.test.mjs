@@ -13,7 +13,7 @@ function fixture(review=null,priorClockRaw=null,mode='normal',alter=()=>{}){
   'confirmed-source-publication','confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner'])
   vm.runInContext(file(f+'.gs.txt'),x);
  vm.runInContext(alter.repeat?repeatModule:moduleText,x);
- const h=o=>hash(x._confirmedInputCanonical_(o)),now=review?Date.parse("2026-12-30T10:40:22+09:00"):1800000000000,expiresAt=now+3600000;
+ const h=o=>hash(x._confirmedInputCanonical_(o)),now=review?Date.parse(alter.legacy?"2026-12-30T17:25:00+09:00":"2026-12-30T10:40:22+09:00"):1800000000000,expiresAt=now+3600000;
  const id={epoch:'fixtureEpoch',projectId:'fixtureProject',cloudAppId:'fixtureCloud',packageSha:hash('fixture'),identity:'owner'};
  const clock=(handler,i)=>({handler,uid:'uid'+i,eventType:'CLOCK',source:''});
  const regular=[...vm.runInContext('CONFIRMED_REGULAR_SCHEDULES_',x),{handler:'runConfirmedPortableBackup2230'}].map((r,i)=>clock(r.handler,i));
@@ -49,6 +49,10 @@ function fixture(review=null,priorClockRaw=null,mode='normal',alter=()=>{}){
   jobSha:hash('job'),lane:'runPendingTradeSnapshotRebuild',operation:'C_JOINT_DATE',obligationSha:hash('duty'),fullRole:false,authorized:true,costMs:1000,state:'DUE',route:'C_JOINT_DATE',planSha:active.sha};
  if(mode==='audit'&&(alter.display||alter.expired))windows.push({...windows[1],date:'2026-12-30',route:'C_DISPLAY',operation:'C_DISPLAY',
   obligationSha:hash('display-duty'),jobSha:hash('display'),earliest:now-5000});
+ if(alter.legacy){
+  const t=windows[1];Object.assign(t,{route:'C_EVALUATE_DATE',operation:'C_EVALUATE_DATE',earliest:Date.parse('2026-12-30T08:45:00+09:00')});
+  windows.splice(1,0,...Array.from({length:6},(_,i)=>({...t,jobSha:hash('prior'+i),deadline:now-1000,earliest:now-600000,obligationSha:hash('prior-duty'+i)})));
+ }
  if(alter.expired)Object.assign(windows[2],{operation:'C_NH_SESSION',route:'C_NH_SESSION',earliest:now-3600000,deadline:now+600000});
  const workRef=put('c15-work-734',{...common,auditAt:expiresAt,revision:1,source:live.source,policySha:policyRef.sha,
   tasks:windows.map(w=>({...w,windowSha:h(w),expiresAt,runDay:'2026-12-30'}))});
@@ -83,8 +87,8 @@ function fixture(review=null,priorClockRaw=null,mode='normal',alter=()=>{}){
    planRef:active,policyRef,activationRef:activation,entries:[{code:j.code,targetDate:j.to,source:'KOFIA_OFFICIAL_DISPLAY',
     routes:['runPendingTradeSnapshotRebuild','runDailyPortfolioClose1900'],providerOpenDates:['2026-12-30','2026-12-31'],
     navCalendarEvidenceSha:j.navCalendarEvidenceSha,providerCalendarEvidenceSha:hash('provider')}]};
-  const t=windows[1],job=h([t.date,t.lane,t.planSha,t.jobSha,h(live.source)]);
-  const body={version:1,state:'DIRTY',generation:3,runId:hash('scheduled'),claimedAt:now-300000,expiresAt,job,
+  const t=windows[alter.legacy?7:1],job=h([t.date,t.lane,t.planSha,t.jobSha,h(live.source)]);
+  const body={version:1,state:'DIRTY',generation:3,runId:hash('scheduled'),claimedAt:alter.legacy?1798608007194:now-300000,expiresAt,job,
    pointerSha:hash('pre-dispatch'),view:{revision:1,next:[t.earliest,t.deadline,plan.lanes.indexOf(t.lane),t.date,job],sourceSha:h(live.source),policySha:policyRef.sha}};
   const ack={workSha:workRef.sha,positions:[0],lastClaim:hash('prior'),cooldowns:[[1,now+600000]],
    deferred:{position:1,claimSha:h(body),headSha:h(live.head),sourceSha:h(live.source),sourceGeneration:16}};
@@ -100,11 +104,15 @@ function fixture(review=null,priorClockRaw=null,mode='normal',alter=()=>{}){
     ack.deferred={position:2,claimSha:hash('NH'),sourceGeneration:16,sourceSha:h(live.source),headSha:h(live.head)};
     ack.cooldowns=[[2,now-1200000]];
    }
+   if(alter.legacy){
+    ack.positions=[0,1,2,3,4,5];ack.deferred={position:6,claimSha:hash('old-joint'),headSha:h(live.head),sourceSha:h(live.source),sourceGeneration:16};
+    ack.cooldowns=[[7,1798607151043]];
+   }
    priorClockRaw=JSON.stringify({...ack,sha:h(ack)});
   }
   if(body.pointerSha===hash('pre-dispatch'))body.pointerSha=h([plan.targetSha,live.head,h(live.source),active,activation,approvalRef,old,plan.targetSha,3,
    h([...pins,priorClockRaw??x._confirmedInputCanonical_({...prior,sha:h(prior)})])]);
-  if(ack.deferred&&!ack.skipBinding&&!alter.expired)ack.deferred.claimSha=h(body);
+  if(ack.deferred&&!ack.skipBinding&&!alter.expired&&!alter.legacy)ack.deferred.claimSha=h(body);
   set('c15_due_v1',{body,sha:h(body)});set('c15_clock_ack',{...ack,sha:h(ack)});
  }
  if(alter.cleanStage){
@@ -123,7 +131,7 @@ function fixture(review=null,priorClockRaw=null,mode='normal',alter=()=>{}){
  if(mode==='inspect')return invoke('INSPECT');
  if(mode==='audit'||mode==='storage'){
   alter({live,snapshot,prior,set,read,auth,input,h,x,cfg});
-  proof='SAVED_RESULT';
+  proof=alter.legacy?'LEGACY_PREENTRY_20261230':'SAVED_RESULT';
   if(mode==='storage')return invoke('INSPECT');
  }
  const proposal=invoke('PREVIEW'),grant=put('c15-consumer-rebind-734',{...proposal,retainExpiredObservationOnly:mode==='retain'||!!alter.expired,scope:'C15_CONSUMER_ONLY_734',
@@ -322,7 +330,9 @@ function scheduledAudit(f,intervene=()=>{},outcome='JOINT_CASH_WAIT_PREVIOUS_IMP
   _confirmedC15Historical734_:()=>({lookup:()=>null,stable:()=>true}),
   _confirmedC15VerifiedTask734_:()=>null,
   _confirmExistingSnapshotTrigger_:(c,e,name)=>({handler:name,triggerUid:e.triggerUid,runId:hash('natural'+calls.length)}),
-  _dispatchConfirmedC15Owner734_:(c,e,r,route)=>{calls.push(route.mode);return {outcome};},
+  _dispatchConfirmedC15Owner734_:(c,e,r,route,claim,live,budget,enter)=>{
+   const result=typeof outcome==='function'?outcome():outcome;if(result==='PREENTRY')return {outcome:'C15_PREENTRY_HELD'};
+   if(enter&&!enter())return {outcome:'C15_PREENTRY_HELD'};calls.push(route.mode);return {outcome:result};},
   _confirmedC15GasPorts734_:(c,p,io)=>({...io,now:env.now,bytes:s=>s.length,listOwnerTriggers:()=>f.physical,
    readRegistry:()=>cfg.triggers,tryLock(fn){intervene(f);return fn();},set:env.set,
    batch(k){
@@ -664,7 +674,7 @@ test('CLEAN 전환 · 명시 승인/현재 연장 증빙/봉인 중 하나라도
  assert.deepEqual(f.read('control_ref'),c);
 });
 
-test('반복 전환 · 새 임시 owner 모듈과 8개 선언 지문 고정',()=>{
+test('반복 전환 · 새 임시 owner 모듈과 9개 선언 지문 고정',()=>{
  const m=JSON.parse(file('confirmed-c15-repeat-rebind734.json')),ctx=vm.createContext({});
  vm.runInContext(repeatModule,ctx);
  assert.equal(hash(repeatModule),m.moduleSha);
@@ -690,4 +700,36 @@ test('실운영 구조 합성 · 이전 완료 marker + CLEAN 분리 전환을 �
  assert.equal(n.call('OPEN').outcome,'C15_REBOUND_READBACK');
  assert.deepEqual(f.get(f.read(rebindMarker)).predecessorRef,prior);
  assert.equal(f.read(terminalKey).body.outcome,'COMMITTED');
+});
+
+function legacyEntry(alter=()=>{}){
+ return fixture(()=>{},null,'audit',Object.assign(alter,{repeat:true,legacy:true}));
+}
+test('C15 legacy pre-entry: exact historical missing evaluation, existing prior cooldown retained; no fabricated ACK',()=>{
+ const f=legacyEntry(),before=f.read(dueKey),clock=f.read(ackKey),cert=f.get(f.grant).recovery;
+ assert.equal(cert.recoveryKind,'LEGACY_PREENTRY_20261230');assert.equal(cert.position,7);
+ assert.equal(cert.logRef,'issue734-comment-8212022735');assert.equal(cert.claim.claimedAt,1798608007194);
+ assert.deepEqual(cert.clock,clock);assert.deepEqual(cert.claim,before.body);
+ assert.deepEqual(clock.cooldowns,[[7,1798607151043]]);assert.equal(clock.positions.includes(7),false);
+ const n=scheduledAudit(f,()=>{},'UNKNOWN');
+ n.wake();assert.deepEqual(n.calls,['C_EVALUATE_DATE']);assert.equal(f.read(dueKey).body.dispatchPhase,'ENTERED');
+ n.wake();assert.equal(n.calls.length,1);assert.deepEqual(f.read(ackKey),clock);
+});
+test('C15 legacy pre-entry: changed claim or partial saved snapshot never grants retry',()=>{
+ for(const mutate of [
+  ({read,set,h})=>{const d=read(dueKey);d.body.claimedAt++;d.sha=h(d.body);set(dueKey,d);},
+  ({snapshot})=>snapshot.rows.push(['2026-12-29']),
+  ({snapshot})=>snapshot.journal[23].dates=['2026-12-29'],
+  ({set})=>set('archive_day_2026-12-29_save',{}),
+  ({read,set,h})=>{const d=read(dueKey);d.body.dispatchPhase='ENTERED';d.sha=h(d.body);set(dueKey,d);}
+ ])assert.throws(()=>legacyEntry(mutate),/REBIND_/);
+});
+test('C15 phase protocol: real owner work safely reprojects an exact PREPARED claim with no acknowledgement',()=>{
+ const f=reviewedClaim(),clock=f.read(ackKey);let attempts=0;
+ const n=scheduledAudit(f,()=>{},()=>++attempts===1?'PREENTRY':'UNKNOWN');
+ assert.equal(n.wake().outcome,'CLAIM_HELD');assert.equal(f.read(dueKey).body.dispatchPhase,'PREPARED');
+ assert.equal(n.calls.length,0);assert.deepEqual(f.read(ackKey),clock);
+ assert.equal(n.wake().outcome,'RECONCILE_HELD');assert.equal(f.read(dueKey).body.dispatchPhase,'ENTERED');
+ assert.deepEqual(n.calls,['C_JOINT_DATE']);assert.deepEqual(f.read(ackKey),clock);
+ n.wake();assert.equal(n.calls.length,1);
 });

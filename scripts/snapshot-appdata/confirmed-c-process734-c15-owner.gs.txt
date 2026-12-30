@@ -190,7 +190,7 @@ function _confirmedC15Route734_(env,cfg,job,active,approval){
  return null;
 }
 
-function _dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,budget){
+function _dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,budget,enter){
  if(!route||!event||run.handler!=='runConfirmedC15Dispatcher734'||run.triggerUid!==event.triggerUid||
     run.runId!==claim.runId||claim.state!=='DIRTY'||_confirmedC15Events734_.has(event)||!live())
   throw Error('C15_DISPATCH_HELD');
@@ -198,6 +198,12 @@ function _dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,budget){
  if(direct&&(!/^\d{4}-\d{2}-\d{2}$/.test(route.targetDate||'')||
     !['C_MARKET_DATE','C_FX_DATE','C_HISTORY_DATE'].includes(route.mode)&&route.handler!=='runPendingTradeSnapshotRebuild'))
   throw Error('C15_EXACT_TASK_BINDING');
+ if(typeof enter==='function'){
+  if(claim.dispatchPhase!=='PREPARED')throw Error('C15_DISPATCH_ENTRY');
+  claim=enter();
+  if(!claim)return {outcome:'C15_PREENTRY_HELD'};
+  if(claim.dispatchPhase!=='ENTERED'||claim.runId!==run.runId)throw Error('C15_DISPATCH_ENTRY');
+ }
  _confirmedC15Events734_.set(event,{epoch:cfg.epoch,uid:run.triggerUid,handler:route.handler,claimId:claim.runId,live,
   ...(direct?{operation:route.mode,targetDate:route.targetDate,sourceKind:route.sourceKind,navCodes:route.navCodes}:{})});
  try{
@@ -579,15 +585,20 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
   const cert=a.jointRecovery;
   if(!cert||old?.state!=='DIRTY'||cert.claimSha!==hash(old))return null;
   const b=cert,t=w.tasks[b.position],journal='joint_market734_'+b.date;
+  const legacy=b.recoveryKind==='LEGACY_PREENTRY_20261230'&&b.logRef==='issue734-comment-8212022735'&&
+   old.dispatchPhase===undefined&&old.claimedAt===1798608007194&&b.position===7&&b.date==='2026-12-29'&&
+   t?.route==='C_EVALUATE_DATE';
+  if(b.recoveryKind!==undefined&&!legacy)throw Error('C15_RESULT_SCOPE');
+  const expectedRoute=legacy?'C_EVALUATE_DATE':'C_JOINT_DATE';
   if(!a.rebindGrantRef||b.result!=='UNSAVED'||b.rows!==0||b.receipts!==0||
      b.eventId!==_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',b.date,v.source,env.hash)||
      !same(b.clock,ptr('c15_clock_ack'))||
      !same(b.claim,old)||b.claimSha!==cert.claimSha||b.targetSha!==plan.targetSha||
      b.headSha!==hash(v.head)||b.sourceSha!==hash(v.source)||b.clockSha!==hash(ptr('c15_clock_ack'))||
      !same(b.workRef,a.workRef)||!t||t.windowSha!==b.windowSha||t.date!==b.date||
-     t.route!=='C_JOINT_DATE'||clock.positions.includes(b.position)||clock.deferred?.claimSha===cert.claimSha||
+     t.route!==expectedRoute||clock.positions.includes(b.position)||clock.deferred?.claimSha===cert.claimSha||
      !Array.isArray(cert.sideKeys)||!cert.sideKeys.includes(journal)||!cert.sideKeys.includes('c15_due_v1')||
-     _confirmedC15Route734_(env,cfg,t,checked.active,a)?.mode!=='C_JOINT_DATE')throw Error('C15_RESULT_SCOPE');
+     _confirmedC15Route734_(env,cfg,t,checked.active,a)?.mode!==expectedRoute)throw Error('C15_RESULT_SCOPE');
   const stable=()=>env.now()<Math.min(cert.expiresAt,t.deadline,a.expiresAt,checked.controlUntil)&&
    env.get(root+journal)===null&&env.get(root+'archive_day_'+b.date+'_save')===null&&
    input.getPending()===null&&same(input.getHead(),v.head)&&env.get(key)===s.raw&&
@@ -595,7 +606,7 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
   authority.io.lock(()=>{
    if(!stable())throw Error('C15_RESULT_DRIFT');
    const state=authority.io.readState();
-   if(state.generation!==v.head.snapshot.seq||!same(state.source,v.source)||
+   if(state.generation!==v.head.snapshot.seq||!same(state.source,legacy?b.snapshotSource:v.source)||
       state.digest!==b.snapshotDigest||hash(state.journal)!==b.journalSha||
       state.rows.some(row=>row[0]===b.date)||state.journal.some(r=>r.eventId===b.eventId||r.dates.includes(b.date))||
       !stable())throw Error('C15_RESULT_DRIFT');
@@ -630,6 +641,20 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
   // its financial obligation. Later approved recovery slots remain due.
   const clock=readClock(workRef,w.tasks.length);
   const audited=savedGuard(old,a,w,v,s,clock);
+  // PREPARED is a protocol proof, not a time-based guess. The exact
+  // immutable task and pointer must still match; the old invocation can
+  // only enter by CAS of this very record. Neither ACK nor completion is
+  // manufactured. Existing receipt verification continues independently.
+  const preparedPos=old?.state==='DIRTY'&&old.dispatchPhase==='PREPARED'&&
+   old.pointerSha===adapter.pointers(s)&&old.view.sourceSha===s.sourceSha&&
+   old.view.revision===w.revision&&old.view.policySha===w.policySha?
+   w.tasks.findIndex(t=>hash([t.date,t.lane,t.planSha,t.jobSha,s.sourceSha])===old.job):-1;
+  const preparedTask=w.tasks[preparedPos],preparedWindow=windowsBySha.get(preparedTask?.windowSha);
+  const prepared=preparedPos>=0&&!clock.positions.includes(preparedPos)&&
+   !(clock.retired||[]).some(r=>r.from===preparedPos)&&clock.deferred?.claimSha!==hash(old)&&
+   preparedTask.authorized===true&&preparedWindow&&same(preparedTask,{...preparedWindow,windowSha:preparedTask.windowSha})&&
+   (preparedTask.deadline<=env.now()||!!_confirmedC15Route734_(env,cfg,preparedTask,checked.active,a));
+  if(prepared)resolved=true;
   const retired=clock.retired||[], retiredBy=new Map(retired.map(r=>[r.from,r]));
   for(const r of retired){
    const t=w.tasks[r.from],n=w.tasks[r.to];
@@ -658,7 +683,7 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
     const returned=clock.deferred?.position===pos&&clock.deferred.claimSha===hash(old)&&
       (clock.deferred.headSha===hash(v.head)&&clock.deferred.sourceSha===s.sourceSha||
       continuity?.sourceContinuityVerified===true&&clock.deferred.sourceGeneration<v.source.sourceGeneration);
-    if(old.state==='CLEAN'||returned){
+    if(old.state==='CLEAN'||returned||prepared&&pos===preparedPos){
      const next=_confirmedC15SuccessorSlots734_(w.tasks,pos,env.now(),clock.positions.concat([...retiredBy.keys()]));
      if(next){
       const claimSha=hash(old);
@@ -940,7 +965,7 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
   verifyCurrentFence(run,t,a,claim){
    const fresh=state(),v=authority.inspect(),s=io.batch(key);
    const b=a.jointRecovery;
-   if(b&&t.route==='C_JOINT_DATE'&&t.date===b.date&&hash(v.source)===b.sourceSha){
+   if(b&&!b.recoveryKind&&t.route==='C_JOINT_DATE'&&t.date===b.date&&hash(v.source)===b.sourceSha){
     // Recheck after the index CAS and immediately before delegation.
     if(hash(v.head)!==b.headSha||v.head.archiveDay734?.binding?.date===b.date||
        ['consent','publish','save'].some(k=>env.get(root+'archive_day_'+b.date+'_'+k)!==null)||
@@ -950,7 +975,8 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
     same(v.head,s.head)&&hash(v.source)===s.sourceSha&&adapter.pointers(s)===claim.pointerSha&&
     !!_confirmedC15Route734_(env,cfg,t,fresh.active,a);
   },
-  dispatchApprovedLane(run,t,claim){
+  dispatchApprovedLane(run,t,claim,enter){
+   if(claim.dispatchPhase!=='PREPARED'||typeof enter!=='function')throw Error('C15_DISPATCH_ENTRY');
    terminalAck=null;const a=checked.approval,route=_confirmedC15Route734_(env,cfg,t,checked.active,a);
    const live=()=>{
     const s=io.batch(key);
@@ -962,7 +988,10 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
    const scopedBudget=ms=>_confirmedC15ScopedBudget734_(env.now(),ms,t.deadline,a.expiresAt,checked.controlUntil,io.mayStart);
    const trace=(phase,status)=>{if(phases.length<40&&/^JOINT_[A-Z_]{1,40}$/.test(phase)&&['STARTED','RETURNED','FAILED','DEFERRED','SKIPPED_NEGATIVE_NAV','SKIPPED_DOMESTIC_HELD'].includes(status))
      phases.push([phase,status,env.now()-started]);};
-   const result=_dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,{mayStart:scopedBudget,backupHoldReason:hold,trace});
+   const result=_dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,{mayStart:scopedBudget,backupHoldReason:hold,trace},()=>{
+    const next=enter();if(next)claim=next;return next;
+   });
+   if(claim.dispatchPhase!=='ENTERED')return result;
    try{console.info(JSON.stringify({kind:'C15_LOGICAL_OUTCOME',date:t.date,route:t.route,outcome:result?.outcome||result?.status||'NO_WORK',reason:result?.reason&&/^[A-Z0-9_]{1,60}$/.test(result.reason)?result.reason:undefined,
     missing:_confirmedC15HeldEvidence734_(result),...(route.mode==='C_JOINT_DATE'&&phases.length?{phases}: {})}));}catch(_){}
    if(route.mode==='C_JOINT_DATE'){
