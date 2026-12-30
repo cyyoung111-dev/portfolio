@@ -2199,3 +2199,5 @@ test('C15 owner projection derives prior-impact exception only from live exact n
 import './confirmed-c15-market-valuation734.test.mjs';
 
 import './confirmed-c15-predecessor-receipt734.test.mjs';
+
+import "./confirmed-c15-evidence-sweep734.test.mjs";

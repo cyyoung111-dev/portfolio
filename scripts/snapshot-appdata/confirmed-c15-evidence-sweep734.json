@@ -1,0 +1,57 @@
+{
+  "baseCommit": "d8ad8652f19d801fcc67ae482a70306c9e231379",
+  "installed": false,
+  "scope": "C15_EXACT_PREDECESSOR_ALL_SOURCE_EVIDENCE_SWEEP_734",
+  "existingPolicyOnly": true,
+  "declarations": [
+    {
+      "name": "_readC15RetainedPredecessorFx734_",
+      "overlay": "confirmed-c15-evidence-sweep734.gs.txt",
+      "source": null,
+      "before": null,
+      "after": "b39fdae00cdcf8b9cf1216c18d1b47521436ba34f4f3c3f8ce6fc994190ba5cf"
+    },
+    {
+      "name": "_c15JointImmutableReadEnv734_",
+      "overlay": "confirmed-c15-evidence-sweep734.gs.txt",
+      "source": null,
+      "before": null,
+      "after": "7bf77ef451c0cc911d1b2d9da78c93d4f4da863ac9c6bf805f2917c42143a503"
+    },
+    {
+      "name": "_prepareJointScheduledLiveCandidate734_",
+      "overlay": "confirmed-c15-evidence-sweep734.gs.txt",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "606347c46c4f781def28b21c897827b208d4eec68694e1dffc7bd7771a735ed1",
+      "after": "52c186d8ed047a2e689d927db6c4ca4e6b5c016b2f28911a0cdfdaa655ba386e"
+    },
+    {
+      "name": "_readJointRollingDomesticCoverage734_",
+      "overlay": "confirmed-c15-evidence-sweep734.gs.txt",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "ddf89468a2fcddc90be29dc50ade67e074279ef103bdb7c3c4724353cb789999",
+      "after": "2536bfe15b04dd491272f382e9b9a8977152389d7bf611f70f49cf3cfe43e50e"
+    },
+    {
+      "name": "_prepareJointYearEndCashCandidate734_",
+      "overlay": "confirmed-c15-evidence-sweep734.gs.txt",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "fbead68a44f8d1f181a02b489ca404a4bb28c8fae768caf864f6b955e0596a8a",
+      "after": "7043569d13e7839547a8024c0b96baf3aca964219e36e268b324af6e6c8efdad"
+    },
+    {
+      "name": "_prepareJointScheduledCashCandidate734_",
+      "overlay": "confirmed-c15-evidence-sweep734.gs.txt",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "20c6a3ef8fc7ac9dfb13616372ac4e84fcf4d6d8371b0c259161392a6ff373be",
+      "after": "adf7b53392b58d174734953459eca99c4fa0fe8c5db3bb5b7f064bfc9fa388f4"
+    },
+    {
+      "name": "_rollingPublicationConsumerSha734_",
+      "overlay": "confirmed-c15-evidence-sweep734.gs.txt",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "a4ebd7e9e48d4098e02b88baa530e9f084531681a15c6ab86123341325a4d1ca",
+      "after": "05d438c67901f9e8874000ef0f570d00f1d7d988f97f44e13e4dd0b9aa258dbb"
+    }
+  ]
+}
