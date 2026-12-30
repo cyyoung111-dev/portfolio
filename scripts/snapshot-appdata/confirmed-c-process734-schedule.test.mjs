@@ -2195,3 +2195,5 @@ test('C15 owner projection derives prior-impact exception only from live exact n
   assert.equal(result.shardsSha,h(scenario==='valid'?[a.workRef,result.tasks,result.priorImpactWait]:[a.workRef,result.tasks]));
  }
 });
+
+import './confirmed-c15-market-valuation734.test.mjs';
