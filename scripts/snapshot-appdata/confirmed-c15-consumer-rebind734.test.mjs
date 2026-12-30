@@ -124,7 +124,7 @@ function fixture(review=null,priorClockRaw=null,mode='normal',alter=()=>{}){
   consumerSha:next,approvedAt:now,expiresAt:now+100000,ownerApproved:true,approvalReceipt:'issue734-comment-456'});
  const call=(phase,opts={})=>invoke(phase,grant,put('c15-owner-idle-734',{ownerReviewed:true,phase,grantRef:grant,
   activeExecutions:0,remainingMs:{stage:1000,fence:500,editReadback:2000,open:500,rollback:2000,margin:1000},observedAt:now,safeUntil:now+10000,inventorySha:h(physical),intentRef:read('c15_consumer_rebind_734'),...opts}));
- return {call,x,read,set,get,env,put,cfg,plan,auth,dispatcher,active,policyRef,j,live,physical,input,old,next,control,workRef,windows,expiresAt,now,root};
+ return {call,invoke,grant,x,read,set,get,env,put,cfg,plan,auth,dispatcher,active,policyRef,j,live,physical,input,old,next,control,workRef,windows,expiresAt,now,root};
 }
 test('C15 실제 owner/renewal/hold 검증과 기존 완료 창 보존',()=>{
  const f=fixture();assert.equal(f.call('FENCE').outcome,'FENCED');assert.equal(f.read('control_ref'),null);
@@ -435,4 +435,46 @@ test('저장판정 · 과거 NH 보류와 만료 NAV가 함께 있어도 저장 
  assert.deepEqual(a.retiredObservationRef,ref);assert.deepEqual(a.jointRecovery.clock,clock);
  assert.deepEqual(a.jointRecovery.claim,claim.body);
  n.wake();assert.deepEqual(n.calls,['C_JOINT_DATE']);
+});
+
+test('경량 전환 · STAGE 유휴 증빙 없이 불변 그래프만 준비, 제어/금융/ACK 무변경',()=>{
+ const f=reviewedClaim(),before=f.read('control_ref'),due=f.read(dueKey),ack=f.read(ackKey);
+ let mutations=0;f.env.set=()=>{mutations++;throw Error('POINTER_WRITE');};
+ f.env.remove=()=>{mutations++;throw Error('POINTER_REMOVE');};
+ const r=f.invoke('STAGE',f.grant,null);
+ assert.equal(r.outcome,'STAGED_NOT_FENCED');assert.equal(mutations,0);
+ assert.deepEqual(f.read('control_ref'),before);assert.deepEqual(f.read(dueKey),due);assert.deepEqual(f.read(ackKey),ack);
+ assert.equal(f.read('c15_consumer_rebind_734'),null);
+});
+test('경량 전환 · FENCE/OPEN 불변 발급·검색 반복 0, 기존 결과 그대로 재결속',()=>{
+ const f=reviewedClaim(),prepared=f.invoke('STAGE',f.grant,null);
+ let searches=0,creates=0;const find=f.env.find,create=f.env.create;
+ f.env.find=(name)=>{if(!name.includes('c15-owner-idle-734'))searches++;return find(name);};
+ f.env.create=(name,text)=>{if(!name.includes('c15-owner-idle-734'))creates++;return create(name,text);};
+ f.call('FENCE',{intentRef:prepared.intent});f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ assert.equal(f.call('OPEN').outcome,'C15_REBOUND_READBACK');
+ assert.equal(searches,0);assert.equal(creates,0);
+ assert.equal(f.get(f.read('c15_owner_approval_ref')).jointRecovery.result,'UNSAVED');
+});
+test('경량 전환 · 다른 grant의 STAGE 영수증이나 불일치 seal 거절',()=>{
+ const f=reviewedClaim(),r=f.invoke('STAGE',f.grant,null);
+ const record=f.get(r.intent),fake=f.put('c15-rebind-intent-734',{...record,afterSha:hash('foreign')});
+ assert.throws(()=>f.call('FENCE',{intentRef:fake}),/STAGE_SEAL/);
+ assert.equal(f.read('control_ref').sha,f.control.sha);
+});
+test('경량 전환 · STAGE 준비 중 제어 변경 시 제어를 다시 닫지 않음',()=>{
+ const f=reviewedClaim(),create=f.env.create;
+ f.env.create=(name,text)=>{const r=create(name,text);if(name.includes('c15-rebind-intent-734'))f.set('c15_clock_ack',{changed:true});return r;};
+ assert.throws(()=>f.invoke('STAGE',f.grant,null),/CLAIM_DRIFT|STAGE_DRIFT/);
+ assert.equal(f.read('control_ref').sha,f.control.sha);
+});
+test('경량 전환 · 실제 FENCE의 전체 실측 여유 조건은 여전히 필수',()=>{
+ const f=reviewedClaim(),r=f.invoke('STAGE',f.grant,null);
+ assert.throws(()=>f.call('FENCE',{intentRef:r.intent,remainingMs:null}),/WINDOW/);
+ assert.equal(f.read('control_ref').sha,f.control.sha);
+});
+test('경량 전환 · STAGE 이후 만료 grant 재사용 거부',()=>{
+ const f=reviewedClaim(),r=f.invoke('STAGE',f.grant,null);f.env.now=()=>f.now+100000;
+ assert.throws(()=>f.call('FENCE',{intentRef:r.intent}),/GRANT/);
+ assert.equal(f.read('control_ref').sha,f.control.sha);
 });

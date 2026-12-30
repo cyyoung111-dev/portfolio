@@ -26,6 +26,7 @@ function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef,priorClockRaw=nul
 }
 
 function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw=null,resultMode=null){
+ const enteredAt=env.now();
  const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),same=(x,y)=>c(x)===c(y);
  const must=(ok,k)=>{if(!ok)throw Error('REBIND_'+k);};
  const root='confirmed_install_'+cfg.epoch+'_',read=k=>JSON.parse(env.get(root+k)),
@@ -305,10 +306,12 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  }
  const g=preview?null:get(grantRef,'c15-consumer-rebind-734');
  const initial=prepare||preview?verify(before):null;
+ const verifiedAt=env.now();
  if(inspect)return initial;
  const proposal={recovery,retiredObservationRef:initial?.retired??null,priorClockRaw,claimSha:claim?due.sha:null,operationSha,baseline,inventorySha:h(physical),previousConsumerSha:consumer,before};
  if(preview){must(!mark,'PRIOR_INTENT');return {...proposal,until:initial.until};}
- const idle=get(idleRef,'c15-owner-idle-734');
+ const immutableStage=stage&&!!g.recovery;
+ const idle=immutableStage?null:get(idleRef,'c15-owner-idle-734');
  if(prepare)must(same(recovery,g.recovery??null),'PROOF_DRIFT');
  const {consumerSha,approvedAt,approvalReceipt}=g;
  must(g.scope==='C15_CONSUMER_ONLY_734'&&g.ownerApproved===true&&g.operationSha===operationSha&&
@@ -318,8 +321,19 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   g.expiresAt>env.now()&&g.expiresAt-approvedAt<=900000,'GRANT');
  // The issuance TTL is not a maintenance window. Reserve the complete
  // measured failure path before closing and again before opening.
- const budget=idle.remainingMs;
+ const budget=idle?.remainingMs;
  const guard=()=>{
+  // STAGE cannot open/close control, write an input, acknowledgement or
+  // change any operational pointer. Revalidate the exact immutable HEAD,
+  // grant and every observed pin before and after immutable preparation.
+  // Therefore no physical idle-window certificate or another clock is
+  // needed just to prepare the graph. A concurrent change invalidates it.
+  if(immutableStage){
+   must(env.now()<Math.min(g.expiresAt,initial.until)&&fixed()===baseline&&
+     input.getPending()===null&&same(input.getHead(),v.head)&&
+     !read(key)&&same(pins(),g.before),'STAGE_DRIFT');
+   return;
+  }
   const required=stage?['stage','margin']:prepare?['fence','editReadback','open','rollback','margin']:forward?
    ['open','rollback','margin']:['rollback','margin'];
   must(required.every(k=>Number.isSafeInteger(budget?.[k])&&budget[k]>0)&&
@@ -338,7 +352,40 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   if(val===null)env.remove(root+k);else env.set(root+k,JSON.stringify(val));
   must(same(read(k),val),'UNCERTAIN');
  };
- if(prepare||forward){
+ // The SAVED_RESULT path stages the exact immutable graph once. The owner
+ // must supply the STAGE receipt read back from that execution, never a
+ // reconstructed/refabricated receipt. Current owner authority and pin CAS
+ // remain mandatory. No record searches or issuance inside FENCE/OPEN.
+ const sealedRecovery=!!g.recovery;
+ const sealedIntent=ref=>{
+  const record=get(ref,'c15-rebind-intent-734');
+  must(same(record.grantRef,grantRef)&&record.operationSha===operationSha&&
+   record.baseline===baseline&&record.previousSha===h(old)&&
+   record.afterSha===h(record.after)&&Number.isSafeInteger(record.verifiedUntil)&&
+   record.verifiedUntil>=g.expiresAt&&same(Object.keys(record.after).sort(),keys.slice().sort())&&
+   record.after.c15_projection_v1?.consumerSha===consumerSha&&
+   record.after.c15_projection_v1?.approvalSha===record.after.c15_owner_approval_ref?.sha&&
+   record.after.c15_expiry_hold_approval_sha===record.after.c15_owner_approval_ref?.sha&&
+   record.after.control_ref?.sha&&record.after.control_ref.sha!==old.control_ref.sha&&
+   (!g.retiredObservationRef||same(record.after[nav],g.retiredObservationRef)),'STAGE_SEAL');
+  return record;
+ };
+ if(sealedRecovery&&prepare&&!stage){
+  const {a,until,retired}=initial;
+  const activation=get(old[act],'rolling-domestic-activation-734');
+  must(same(before,old)&&!mark&&g.expiresAt<=until&&same(g.retiredObservationRef??null,retired)&&
+   approvedAt>Math.max(a.approvedAt,activation.approvedAt)&&
+   approvalReceipt!==a.approvalReceipt&&approvalReceipt!==activation.approvalReceipt,'PRIOR');
+  const intent=idle.intentRef;
+  must(intent?.sha,'STAGE_REQUIRED');
+  sealedIntent(intent);
+  return input.lock(()=>{
+   guard();must(!read(key)&&same(pins(),old),'RACE');
+   put(key,intent);put('control_ref',null);
+   return {outcome:'FENCED',intent,published:false};
+  });
+ }
+ if(prepare||forward&&!sealedRecovery){
   const {a,hold,until}=initial||{a:get(old.c15_owner_approval_ref,'c15-approval-734'),
    hold:get(old.c15_expiry_hold_ref,'c15-plan-expiry-hold-734'),until:g.expiresAt};
   must(Number.isSafeInteger(a.revision+1),'REVISION');
@@ -371,10 +418,13 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   const after={...old,[act]:activationRef,[nav]:navRef,c15_owner_approval_ref:approval,c15_expiry_hold_ref:holdRef,
    c15_expiry_hold_approval_sha:approval.sha,control_ref:control,c15_projection_v1:{...old.c15_projection_v1,
     consumerSha,approvalSha:approval.sha,changeVersion:a.revision+1}};
-  const intent=issue('c15-rebind-intent-734',{grantRef,after});
+  const intent=issue('c15-rebind-intent-734',sealedRecovery?
+   {grantRef,after,operationSha,baseline,previousSha:h(old),afterSha:h(after),verifiedUntil:until}:
+   {grantRef,after});
   if(stage){
    input.lock(()=>{guard();must(!read(key)&&same(pins(),old),'RACE');});
-   return {outcome:'STAGED_NOT_FENCED',intent,published:false};
+   return {outcome:'STAGED_NOT_FENCED',intent,published:false,
+    timing:{verificationMs:verifiedAt-enteredAt,graphMs:env.now()-verifiedAt,totalMs:env.now()-enteredAt}};
   }
   if(g.recovery&&!forward)must(same(idle.intentRef,intent),'STAGE_REQUIRED');
   if(forward)must(same(intent,mark),'MISMATCH');
@@ -384,8 +434,10 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
    return {outcome:'FENCED',intent,published:false};
   });
  }
- must(mark&&same(mark,idle.intentRef)&&same(get(mark,'c15-rebind-intent-734').grantRef,grantRef),'INTENT');
- const {after}=get(mark,'c15-rebind-intent-734'),target=forward?after:old;
+ must(mark&&same(mark,idle.intentRef),'INTENT');
+ const sealed=sealedRecovery?sealedIntent(mark):get(mark,'c15-rebind-intent-734');
+ must(same(sealed.grantRef,grantRef),'INTENT');
+ const {after}=sealed,target=forward?after:old;
  const state=verify(target);
  must(same(recovery,g.recovery??null),'PROOF_DRIFT');
  return input.lock(()=>{
