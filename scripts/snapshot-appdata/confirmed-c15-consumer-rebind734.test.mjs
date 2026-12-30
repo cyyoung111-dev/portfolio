@@ -112,8 +112,8 @@ function fixture(review=null,priorClockRaw=null,mode='normal',alter=()=>{}){
    const r=JSON.parse(e.get(root+'rolling_domestic_activation_'+active.sha));
    return {outcome:"ACTIVE_PLAN_VERIFIED",plan:{notBefore:now-600000,rollingApproval:{},jobs:[j]},eligible:get(r).consumerSha===sha,planRef:active,activationRef:r,policyRef,expiresAt};
   }});
- let proof=null;
- const invoke=(phase,grant,idle)=>x._confirmedC15Rebind734_(env,cfg,input,auth,phase,grant,idle,hash('op'),priorClockRaw,proof);
+ let proof=null,clockFence=alter.clockMode?hash('exact-installed-clock-guards'):null;
+ const invoke=(phase,grant,idle)=>x._confirmedC15Rebind734_(env,cfg,input,auth,phase,grant,idle,hash('op'),priorClockRaw,proof,clockFence);
  if(mode==='inspect')return invoke('INSPECT');
  if(mode==='audit'||mode==='storage'){
   alter({live,snapshot,prior,set,read,auth,input,h,x,cfg});
@@ -121,10 +121,10 @@ function fixture(review=null,priorClockRaw=null,mode='normal',alter=()=>{}){
   if(mode==='storage')return invoke('INSPECT');
  }
  const proposal=invoke('PREVIEW'),grant=put('c15-consumer-rebind-734',{...proposal,retainExpiredObservationOnly:mode==='retain'||!!alter.expired,scope:'C15_CONSUMER_ONLY_734',
-  consumerSha:next,approvedAt:now,expiresAt:now+100000,ownerApproved:true,approvalReceipt:'issue734-comment-456'});
+  consumerSha:next,approvedAt:now,expiresAt:now+(alter.longClock?600000:100000),ownerApproved:true,approvalReceipt:'issue734-comment-456',clockHoldApproved:!!alter.clockMode});
  const call=(phase,opts={})=>invoke(phase,grant,put('c15-owner-idle-734',{ownerReviewed:true,phase,grantRef:grant,
   activeExecutions:0,remainingMs:{stage:1000,fence:500,editReadback:2000,open:500,rollback:2000,margin:1000},observedAt:now,safeUntil:now+10000,inventorySha:h(physical),intentRef:read('c15_consumer_rebind_734'),...opts}));
- return {call,invoke,grant,x,read,set,get,env,put,cfg,plan,auth,dispatcher,active,policyRef,j,live,physical,input,old,next,control,workRef,windows,expiresAt,now,root};
+ return {call,invoke,grant,changeClockFence:v=>clockFence=v,x,read,set,get,env,put,cfg,plan,auth,dispatcher,active,policyRef,j,live,physical,input,old,next,control,workRef,windows,expiresAt,now,root};
 }
 test('C15 실제 owner/renewal/hold 검증과 기존 완료 창 보존',()=>{
  const f=fixture();assert.equal(f.call('FENCE').outcome,'FENCED');assert.equal(f.read('control_ref'),null);
@@ -476,5 +476,100 @@ test('경량 전환 · 실제 FENCE의 전체 실측 여유 조건은 여전히 
 test('경량 전환 · STAGE 이후 만료 grant 재사용 거부',()=>{
  const f=reviewedClaim(),r=f.invoke('STAGE',f.grant,null);f.env.now=()=>f.now+100000;
  assert.throws(()=>f.call('FENCE',{intentRef:r.intent}),/GRANT/);
+ assert.equal(f.read('control_ref').sha,f.control.sha);
+});
+
+const clockFixture=()=>reviewedClaim(Object.assign(()=>{},{clockMode:true}));
+test('제어 폐쇄 정비 · 5분 물리창과 승인/최악원복 전체 시간 분리',()=>{
+ const f=clockFixture(),r=f.invoke('STAGE',f.grant,null);
+ assert.equal(f.call('FENCE',{intentRef:r.intent,safeUntil:f.now+2000}).outcome,'FENCED');
+ assert.equal(f.read('control_ref'),null);
+ // Existing clock wake is an authority hold, not a finance route or claim.
+ const io={hash,now:f.env.now,bytes:s=>s.length,batch:()=>({pending:false,renewalVerified:false}),
+  set:()=>assert.fail('wrote a claim with control closed'),readVerifiedOwnerApproval:()=>assert.fail('remote admission'),
+  dispatchApprovedLane:()=>assert.fail('financial dispatch')};
+ const adapter=f.x._makeConfirmedC15Adapter734_(f.cfg,f.plan,io);
+ assert.equal(adapter.scheduled({triggerUid:f.dispatcher.uid}).outcome,'AUTHORITY_HELD');
+ f.env.now=()=>f.now+4000;f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ assert.equal(f.call('OPEN',{observedAt:f.now+4000,safeUntil:f.now+6500}).outcome,'C15_REBOUND_READBACK');
+ assert.equal(f.get(f.read('c15_owner_approval_ref')).consumerSha,f.next);
+});
+test('제어 폐쇄 정비 · 명시 승인 미사용 시 기존 물리 전체 예산 유지',()=>{
+ const f=reviewedClaim(),r=f.invoke('STAGE',f.grant,null);
+ assert.throws(()=>f.call('FENCE',{intentRef:r.intent,safeUntil:f.now+2000}),/WINDOW/);
+ assert.equal(f.read('control_ref').sha,f.control.sha);
+});
+test('제어 폐쇄 정비 · 실제 진입 지문 불일치 즉시 거절',()=>{
+ const f=clockFixture(),r=f.invoke('STAGE',f.grant,null);
+ f.changeClockFence(hash('changed guards'));
+ assert.throws(()=>f.call('FENCE',{intentRef:r.intent,safeUntil:f.now+2000}),/CLOCK_FENCE/);
+ assert.equal(f.read('control_ref').sha,f.control.sha);
+});
+test('제어 폐쇄 정비 · 승인 시간 안의 최악 원복 예산은 여전히 필수',()=>{
+ const f=clockFixture(),r=f.invoke('STAGE',f.grant,null);
+ assert.throws(()=>f.call('FENCE',{intentRef:r.intent,safeUntil:f.now+2000,
+  remainingMs:{fence:500,editReadback:95000,open:500,rollback:5000,margin:1000}}),/WINDOW/);
+ assert.equal(f.read('control_ref').sha,f.control.sha);
+});
+test('제어 폐쇄 정비 · 여전히 실행 중이면 FENCE 금지',()=>{
+ const f=clockFixture(),r=f.invoke('STAGE',f.grant,null);
+ assert.throws(()=>f.call('FENCE',{intentRef:r.intent,safeUntil:f.now+2000,activeExecutions:1}),/DRIFT/);
+ assert.equal(f.read('control_ref').sha,f.control.sha);
+});
+test('제어 폐쇄 정비 · 길어진 실제 새 단계에서 시간 만료는 제어를 열지 않음',()=>{
+ const f=clockFixture(),r=f.invoke('STAGE',f.grant,null);
+ f.call('FENCE',{intentRef:r.intent,safeUntil:f.now+2000});
+ f.x._rollingPublicationConsumerSha734_=()=>f.next;f.env.now=()=>f.now+100000;
+ assert.throws(()=>f.call('OPEN',{observedAt:f.now+100000,safeUntil:f.now+103000}),/GRANT/);
+ assert.equal(f.read('control_ref'),null);
+});
+test('제어 폐쇄 정비 · 중간 신규 금융 또는 백업 포인터 변경 시 개방 금지',()=>{
+ const f=clockFixture(),r=f.invoke('STAGE',f.grant,null);
+ f.call('FENCE',{intentRef:r.intent,safeUntil:f.now+2000});
+ f.x._rollingPublicationConsumerSha734_=()=>f.next;f.set('backup_clock_window_v1',{active:true});
+ assert.throws(()=>f.call('OPEN'),/BUSY/);assert.equal(f.read('control_ref'),null);
+});
+
+test('제어 폐쇄 정비 · 합성 5분 초과 변경/복구 예산, 한 차례 정규 호출 후 개방',()=>{
+ const f=reviewedClaim(Object.assign(()=>{},{clockMode:true,longClock:true})),r=f.invoke('STAGE',f.grant,null);
+ const remainingMs={fence:5000,editReadback:320000,open:5000,rollback:100000,margin:5000};
+ assert.equal(f.call('FENCE',{intentRef:r.intent,safeUntil:f.now+15000,remainingMs}).outcome,'FENCED');
+ const before=f.read(dueKey),ack=f.read(ackKey);
+ f.env.now=()=>f.now+330000;
+ const io={hash,now:f.env.now,bytes:s=>s.length,batch:()=>({pending:false,renewalVerified:false}),
+  set:()=>assert.fail('wrote a claim'),readVerifiedOwnerApproval:()=>assert.fail('remote admission'),
+  dispatchApprovedLane:()=>assert.fail('Writer')};
+ assert.equal(f.x._makeConfirmedC15Adapter734_(f.cfg,f.plan,io).scheduled({triggerUid:f.dispatcher.uid}).outcome,'AUTHORITY_HELD');
+ f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ assert.equal(f.call('OPEN',{observedAt:f.now+330000,safeUntil:f.now+350000,remainingMs}).outcome,'C15_REBOUND_READBACK');
+ assert.deepEqual(f.read(dueKey),before);assert.deepEqual(f.read(ackKey),ack);
+});
+test('제어 폐쇄 정비 · 백업 진입은 제어 부재 시 파일/금융 검사 전 중단',()=>{
+ const f=clockFixture();let external=0;
+ const io={now:f.env.now,withScheduledBackupReadFence:fn=>fn(),
+  readOwnerControl:()=>{throw Error('CONFIRMED_PORT_MISSING_RECORD');},
+  readBackupPolicy:()=>{external++;throw Error('UNEXPECTED');},
+  openExternalBackup:()=>{external++;throw Error('UNEXPECTED');}};
+ assert.throws(()=>f.x._runConfirmedScheduledBackup_(f.cfg,io,{inspect:()=>{external++;throw Error('UNEXPECTED');}},{}),/MISSING_RECORD/);
+ assert.equal(external,0);
+});
+test('제어 폐쇄 정비 · 물리 관측 유효창 자체는 최대 5분 그대로',()=>{
+ const f=clockFixture(),r=f.invoke('STAGE',f.grant,null);
+ assert.throws(()=>f.call('FENCE',{intentRef:r.intent,safeUntil:f.now+301000}),/WINDOW/);
+ assert.equal(f.read('control_ref').sha,f.control.sha);
+});
+test('제어 폐쇄 정비 · 승인 만료를 계획/백업 마감 뒤로 설정하면 준비 거절',()=>{
+ const f=clockFixture(),g=f.put('c15-consumer-rebind-734',{...f.get(f.grant),maintenanceUntil:f.now+500});
+ assert.throws(()=>f.invoke('STAGE',g,null),/CLOCK_FENCE/);
+ assert.equal(f.read('control_ref').sha,f.control.sha);
+});
+test('제어 폐쇄 정비 · 부분 반영 응답 유실 후 새 물리창에서 정확 원복',()=>{
+ const f=clockFixture(),r=f.invoke('STAGE',f.grant,null);
+ f.call('FENCE',{intentRef:r.intent,safeUntil:f.now+2000});
+ f.env.now=()=>f.now+4000;f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ const set=f.env.set;f.env.set=(k,v)=>{set(k,v);if(k.endsWith('c15_owner_approval_ref'))throw Error('ACK');};
+ assert.throws(()=>f.call('OPEN',{observedAt:f.now+4000,safeUntil:f.now+6500}),/ACK/);
+ f.env.set=set;f.x._rollingPublicationConsumerSha734_=()=>f.old;f.env.now=()=>f.now+12000;
+ assert.equal(f.call('ROLLBACK',{observedAt:f.now+12000,safeUntil:f.now+22000}).outcome,'C15_ROLLBACK_READBACK');
  assert.equal(f.read('control_ref').sha,f.control.sha);
 });

@@ -52,3 +52,13 @@ STAGE에서만 승인·activation·hold·schedule·readiness·control·intent �
 단계: PREVIEW→승인된 grant 발급→STAGE(같은 운영 호출에서 가능, 제어 정상 유지)→물리 실행창 확인→FENCE→4파일 11함수 한 번에 저장·재조회→OPEN/원복→기존 정규 회차 확인. 기존 3개 예약 유지. 15분 승인/5분 물리창과 최악 원복 실측 조건은 아직 유지한다. 실제 운영 실행의 측정이 없으면 닫지 않는다. 실제 시간 절감률로 환산하지 않는다. 기존 후보에 비해 불변 자료 생성 조회를 한 번으로 줄인 경량화이며 향후 운영 변경은 별도 승인한다. 동일 승인으로 PREVIEW와 STAGE를 묶은 private wrapper를 준비하되 공식 저장 결과 및 승인 범위 검사를 생략하지 않는다.
 
 격리 대역에서 동일한 저장 결과/동일 grant를 사용한 이름 검색 계측: 유효 NAV에는 FENCE 8 + OPEN 8 → 0 + 0, 만료 관측에는 7 + 7 → 0 + 0. 유휴 증빙 발급 검색은 별도이며 이 측정에서 제외했다. STAGE 결과에는 verificationMs/graphMs/totalMs 실측을 반환한다. 실제 GAS 지연 및 브라우저 편집·원복 시간은 이 계측으로 대신하지 않는다.
+
+## 12:44 추가 실물 경로 확인 및 조건부 단계별 물리창 (미설치)
+
+12:42 KST 실제 GAS 서버 원문의 제어 폐쇄 경로를 대조했다. 갱신은 control_ref 부재 시 NO_CONTROL로 원격 확인·갱신 이전 중단한다. C15 dispatcher의 adapter는 control_ref 부재로 renewalVerified=false이면 AUTHORITY_HELD, projection 재구성도 기존 owner control을 읽기 전제한다. 예약 백업은 controlSnapshot의 control_ref가 없으면 외부 백업을 열기 이전 중단한다. 기존 실제 Code/dispatcher/schedule 지문도 이전 값 그대로이다. 실제 제어 폐쇄 실행 시험은 하지 않았다.
+
+이 관측에 따라 비공개 모듈에 명시적 clockHoldApproved=true인 SAVED_RESULT grant 한정 방식을 추가했다. 실제 그대로인 7개 진입/제어 선언 지문과 기존 core 11개 old/new 지문을 비교하여 clockFence가 일치할 때만 허용한다. PREVIEW의 maintenanceUntil은 원래 승인, 현재 control, 모든 미래 작업 deadline 및 22:09~22:51 백업 우선 구간 중 앞선 제한이다. grant 종료는 이 상한과 실제 신규 승인 후 15분 중 이른 값. Stage intent에 clockFence와 maintenanceUntil을 함께 봉인한다. 다른 지문, 누락, 만료, backup window, pending, successor, HEAD/포인터 drift, 현재 실행 중이면 중단.
+
+FENCE는 별도 신선한 실물 idle(관측 120초 내, safeUntil 최대 5분)과 fence+margin을 요구한다. 실제 편집/검증/개방/최악원복 전체 실측 예산은 grant의 남은 시간 내에 반드시 포함해야 한다. 제어를 닫은 후에만 승인된 11선언을 편집하며, 기존 예약은 변경/삭제하지 않는다. 닫힌 상태에 자연 호출이 발생하면 해당 호출은 보류/오류로 남을 수 있지만 금융 Write/신규 원천 수집을 허가하지 않는다. 백업 시간에 걸치는 전환은 금지한다. OPEN은 또 다른 실물 idle 및 open+margin, grant 내 원복 여유, 새 정확한 코드/전체 핀/검증된 대상 그래프가 필요하다. ROLLBACK은 기존 승인과 실물 idle, 원복 여유 전체를 유지한다. 시간 초과 후 강제 개방·재사용·확장 금지. 기존 승인에서 이 모드를 명시하지 않으면 5분 내 전체 예산 조건 그대로다. 새 운영 승인이 필수다.
+
+5분을 넘는 435초의 합성 예산에서 최초 15초 물리창 FENCE, 제어 폐쇄 상태의 기존 호출 AUTHORITY_HELD, 330초 경과 후 별도 물리창 OPEN, 금융 claim/ACK 보존을 확인했다. 이는 실제 운영 경과 시간이 아니라 합성 시계이다. 실제 원문 지문 확인과 회귀시험을 바탕으로 물리창과 승인 수명을 분리한 후보이며 실제 GAS 실행시간·실물 잠금/원복 실측은 계속 요구한다.

@@ -21,11 +21,25 @@ function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef,priorClockRaw=nul
  const column=phase==='OPEN'?2:1;
  if(code.some(row=>sha(row[0])!==row[column])||
     sha(_makeConfirmedPortfolioRuntime_)!=='3e6b3ba4d477a3051b8f9c8b0f0f99d86ce0afc09e83ec6feba7ef24f3041750')throw Error('REBIND_CODE');
+ // Exact installed read-only guards observed 2026-12-30 12:42 KST.
+ // A different implementation cannot use the phase-local physical window.
+ // The changing adapter and port declarations are already checked above
+ // against their exact old/new digests; the following are unchanged.
+ const guards=[
+  [typeof _ownerLease734Renew_==='function'?_ownerLease734Renew_:null,'fc0c5d0804728bdbff60bf8d1bea6196624a17bc75ea38d99895c50b49ce0658'],
+  [typeof ownerRefreshSingleWriterClock734==='function'?ownerRefreshSingleWriterClock734:null,'ef950e90461e40f9621dea1444071817233427f3d396f6f9a7ae56014c3e5e74'],
+  [typeof runConfirmedC15Dispatcher734==='function'?runConfirmedC15Dispatcher734:null,'06862a366e6ac56e46e8fc432a11d2c6b998744379fdeec978da69aea4233a1f'],
+  [typeof _refreshConfirmedC15Projection734_==='function'?_refreshConfirmedC15Projection734_:null,'b9790adc65f731cab839f454c54a8f07a6cbd29e1b4650329e8cacf93d80217a'],
+  [typeof runConfirmedPortableBackup2230==='function'?runConfirmedPortableBackup2230:null,'9a38964d0b09cb490264f48860c026bc56d792f69fd5ca55326ca4d3a7cddba8'],
+  [typeof _runConfirmedScheduledBackup_==='function'?_runConfirmedScheduledBackup_:null,'0555f5f7b8314ceb77036fca74d901b046226ad2a3bb4ff778338dd66741e7f6'],
+  [typeof _makeConfirmedInstalledOwnerPorts_==='function'?_makeConfirmedInstalledOwnerPorts_:null,'12516fe5d1e5cff7de25eeb1cd78f1881a79b9f8600237dc0fb8f15a6e5e9bd7']
+ ];
+ const clockFence=guards.every(([fn,d])=>sha(fn)===d)?env.hash(guards.map(r=>r[1]).join('/')):null;
  const operationSha=env.hash([_ownerRebindC15ConsumerGas734_,_confirmedC15Rebind734_].map(sha).join('/'));
- return env.withUserLock(()=>_confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw,resultMode));
+ return env.withUserLock(()=>_confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw,resultMode,clockFence));
 }
 
-function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw=null,resultMode=null){
+function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw=null,resultMode=null,clockFence=null){
  const enteredAt=env.now();
  const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),same=(x,y)=>c(x)===c(y);
  const must=(ok,k)=>{if(!ok)throw Error('REBIND_'+k);};
@@ -302,14 +316,23 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   }
   const obs=observation(p,s,locked);
   if(forward)must(same(a.retiredObservationRef??null,obs.retired),'NAV_RETIREMENT');
-  return {a,hold,retired:obs.retired,until:Math.min(obs.until,returnedJoint(a,w,s),a.expiresAt,s.controlUntil,w.expiresAt)};
+  const until=Math.min(obs.until,returnedJoint(a,w,s),a.expiresAt,s.controlUntil,w.expiresAt);
+  // No maintenance overlaps a future approved work deadline or the existing
+  // 22:09–22:51 backup priority envelope. Include even acknowledged tasks
+  // conservatively; no clock/approval/window is changed or extended.
+  const now=env.now(),local=new Date(now+32400000),dayStart=Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate())-32400000;
+  const backupStart=dayStart+(22*60+9)*60000,backupEnd=dayStart+(22*60+51)*60000;
+  const backupCap=now<backupStart?backupStart:now<backupEnd?now:backupStart+86400000;
+  const maintenanceUntil=Math.min(until,backupCap,...w.tasks.map(t=>t.deadline).filter(t=>Number.isSafeInteger(t)&&t>now));
+  return {a,hold,retired:obs.retired,until,maintenanceUntil};
  }
  const g=preview?null:get(grantRef,'c15-consumer-rebind-734');
  const initial=prepare||preview?verify(before):null;
  const verifiedAt=env.now();
  if(inspect)return initial;
  const proposal={recovery,retiredObservationRef:initial?.retired??null,priorClockRaw,claimSha:claim?due.sha:null,operationSha,baseline,inventorySha:h(physical),previousConsumerSha:consumer,before};
- if(preview){must(!mark,'PRIOR_INTENT');return {...proposal,until:initial.until};}
+ if(preview){must(!mark,'PRIOR_INTENT');return {...proposal,until:initial.until,
+  clockFence,maintenanceUntil:initial.maintenanceUntil};}
  const immutableStage=stage&&!!g.recovery;
  const idle=immutableStage?null:get(idleRef,'c15-owner-idle-734');
  if(prepare)must(same(recovery,g.recovery??null),'PROOF_DRIFT');
@@ -322,6 +345,13 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  // The issuance TTL is not a maintenance window. Reserve the complete
  // measured failure path before closing and again before opening.
  const budget=idle?.remainingMs;
+ // Only an explicitly approved, exact observed control-closed clock guard
+ // permits spanning an existing scheduled wake while the control is absent.
+ // A grant cannot extend its original duration or any operational deadline.
+ const closedClock=g.clockHoldApproved===true;
+ if(closedClock)must(!!g.recovery&&/^[a-f0-9]{64}$/.test(clockFence||'')&&
+  g.clockFence===clockFence&&Number.isSafeInteger(g.maintenanceUntil)&&
+  g.expiresAt<=g.maintenanceUntil&&(!initial||g.expiresAt<=initial.maintenanceUntil),'CLOCK_FENCE');
  const guard=()=>{
   // STAGE cannot open/close control, write an input, acknowledgement or
   // change any operational pointer. Revalidate the exact immutable HEAD,
@@ -336,9 +366,16 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   }
   const required=stage?['stage','margin']:prepare?['fence','editReadback','open','rollback','margin']:forward?
    ['open','rollback','margin']:['rollback','margin'];
+  // Before FENCE the real execution list must prove idle until the gate
+  // closes; subsequent clocks see no control, rather than financial work.
+  // OPEN is again a short idle critical section. The FULL edit/rollback
+  // budget still fits within the original grant. Never infer extra time.
+  const phaseOnly=closedClock&&(prepare&&!stage||forward)?
+   [prepare?'fence':'open','margin']:required;
   must(required.every(k=>Number.isSafeInteger(budget?.[k])&&budget[k]>0)&&
    idle.safeUntil<=idle.observedAt+300000&&
-   env.now()+required.reduce((n,k)=>n+budget[k],0)<Math.min(idle.safeUntil,g.expiresAt),'WINDOW');
+   env.now()+required.reduce((n,k)=>n+budget[k],0)<g.expiresAt&&
+   env.now()+phaseOnly.reduce((n,k)=>n+budget[k],0)<idle.safeUntil,'WINDOW');
   must(idle.ownerReviewed===true&&same(idle.grantRef,grantRef)&&idle.phase===phase&&idle.activeExecutions===0&&
    idle.inventorySha===h(physical)&&Number.isSafeInteger(idle.observedAt)&&idle.observedAt>=approvedAt&&
    idle.observedAt<=env.now()&&env.now()-idle.observedAt<=120000&&Number.isSafeInteger(idle.safeUntil)&&
@@ -360,6 +397,7 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  const sealedIntent=ref=>{
   const record=get(ref,'c15-rebind-intent-734');
   must(same(record.grantRef,grantRef)&&record.operationSha===operationSha&&
+   (!closedClock||record.clockFence===clockFence&&record.maintenanceUntil===g.maintenanceUntil)&&
    record.baseline===baseline&&record.previousSha===h(old)&&
    record.afterSha===h(record.after)&&Number.isSafeInteger(record.verifiedUntil)&&
    record.verifiedUntil>=g.expiresAt&&same(Object.keys(record.after).sort(),keys.slice().sort())&&
@@ -419,7 +457,8 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
    c15_expiry_hold_approval_sha:approval.sha,control_ref:control,c15_projection_v1:{...old.c15_projection_v1,
     consumerSha,approvalSha:approval.sha,changeVersion:a.revision+1}};
   const intent=issue('c15-rebind-intent-734',sealedRecovery?
-   {grantRef,after,operationSha,baseline,previousSha:h(old),afterSha:h(after),verifiedUntil:until}:
+   {grantRef,after,operationSha,baseline,previousSha:h(old),afterSha:h(after),verifiedUntil:until,
+    ...(closedClock?{clockFence,maintenanceUntil:g.maintenanceUntil}:{})}:
    {grantRef,after});
   if(stage){
    input.lock(()=>{guard();must(!read(key)&&same(pins(),old),'RACE');});
@@ -439,6 +478,7 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  must(same(sealed.grantRef,grantRef),'INTENT');
  const {after}=sealed,target=forward?after:old;
  const state=verify(target);
+ if(closedClock)must(g.expiresAt<=state.maintenanceUntil,'CLOCK_FENCE');
  must(same(recovery,g.recovery??null),'PROOF_DRIFT');
  return input.lock(()=>{
   guard();must(same(read(key),mark)&&same(before,pins())&&env.now()<state.until,'RACE');
