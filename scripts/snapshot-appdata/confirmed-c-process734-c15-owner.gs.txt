@@ -156,7 +156,17 @@ function _confirmedC15Route734_(env,cfg,job,active,approval){
   const binding=w.navBatch===undefined?batch[0].releaseRef.sha:env.hash(_confirmedInputCanonical_(batch));
   if(binding!==job.releaseSha||batch.some(x=>!verifiedRelease(x.releaseRef,x.code)))return null;
   const raw=env.get('confirmed_install_'+cfg.epoch+'_rolling_nav_inbox_observation_ref');
-  const supplement=_readReviewedEarlyNavInboxScope734_(env,cfg,active,hourly,today,approval.consumerSha,raw);
+  // An expired, archived supplement never contributes a job. The exact
+  // original pointer stays live for audit; independent plan jobs still
+  // require their own exact release and reviewed provider calendar.
+  const retired=approval.retiredObservationRef;
+  let supplement=null;
+  if(retired&&raw&&_confirmedInputCanonical_(JSON.parse(raw))===_confirmedInputCanonical_(retired)){
+   const record=_readJointCashRecord734_(env,cfg,retired,'rolling-nav-inbox-observation-734');
+   if(!approval.rebindGrantRef||!Number.isSafeInteger(record.expiresAt)||record.expiresAt>now||
+      record.expiresAt>approval.approvedAt||record.scope!=='EXACT_NAV_INBOX_OBSERVATION_ONLY_734'||
+      record.ownerApproved!==true||env.get('confirmed_install_'+cfg.epoch+'_rolling_nav_inbox_observation_ref')!==raw)return null;
+  }else supplement=_readReviewedEarlyNavInboxScope734_(env,cfg,active,hourly,today,approval.consumerSha,raw);
   const jobs=_scheduledMarketJobs734_({...active.plan,earlyInboxSupplement734:supplement},hourly,today,true);
   if(supplement?.witness?.length||jobs.length!==batch.length||
      jobs.some(j=>j.kind!=='NAV'||j.to!==job.date||j.from!==job.date||!batch.some(b=>b.code===j.code))||

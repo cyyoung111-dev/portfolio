@@ -19,7 +19,17 @@
 
 ## 기존 NAV 관측 승인과 반환된 공동발행 보류의 승계
 
-1. PREVIEW와 FENCE에서 동일한 실제 자료를 읽는다. 기존 NAV 포인터가 있으면 현재 plan, policy, activation, consumer 및 두 기존 경로를 _readReviewedEarlyNavInboxScope734_로 검증한다. 정확일·펀드·공식 출처·달력 지문·공표 가능일·당일 관측 제한·만료는 그대로 둔다. 승인 범위에 기존 관측 승인의 지문 교체가 명시되어야 한다. 새 영수증은 이전 관측 참조를 보존하고 새 activation과 consumer에 결속한다. 새 승인 시각 이전으로 소급하지 않는다. 기존 NAV 승인 만료를 넘는 작업 grant는 거절한다. CAS 대상에 이 포인터를 포함하고 부분 실패 시 원래 참조로 되돌린다. 포인터 삭제나 관측의 발행 권한 전환은 없다.
+1. PREVIEW와 FENCE에서 동일한 실제 자료를 읽는다. 현재 유효한 NAV 포인터가 있으면 현재 plan, policy, activation, consumer 및 두 기존 경로를 _readReviewedEarlyNavInboxScope734_로 검증한다. 정확일·펀드·공식 출처·달력 지문·공표 가능일·당일 관측 제한·만료는 그대로 둔다. 승인 범위에 기존 관측 승인의 지문 교체가 명시되어야 한다. 새 영수증은 이전 관측 참조를 보존하고 새 activation과 consumer에 결속한다. 새 승인 시각 이전으로 소급하지 않는다. 유효한 기존 NAV 승인 만료를 넘는 작업 grant는 거절한다. CAS 대상에 이 포인터를 포함하고 부분 실패 시 원래 참조로 되돌린다. 포인터 삭제나 관측의 발행 권한 전환은 없다.
 2. DIRTY이면 단순 유휴·pending=false·일부 NAV ACK로는 부족하다. C_JOINT_DATE 당일 유효한 원래 작업과 claim, 이전 제어 갱신 영수증, 원래 work의 clock.deferred 위치 및 claimSha, 현재 HEAD/source 및 세대, 아직 ACK되지 않은 위치와 cooldown, 대상일 joint_market734_ 저널 부재를 검증한다. 일반 ACK, 불명확한 결과, 다른 업무, 미결, 이미 발행·부분 기록이 있는 경우 보류한다. 기존 ACK와 보류 기록은 편집하지 않는다.
 3. 실행 전 실제 pointerSha를 기존 adapter로 다시 계산한다. 단일 보류 기록 추가분만 제거해 일치하지 않는 경우 임의 생성 금지. 같은 실행 직전 보관된 기존 c15_clock_ack 원문이 있는 경우에만 PREVIEW 네 번째 인자 priorClockRaw로 제공한다. 이때도 보관본의 자체 지문·위치 보존과 전체 실행 전 포인터 일치가 필요하다. 비공개 PREVIEW 결과의 claimSha·priorClockRaw까지 별도 grant에 그대로 결속한다. 증거 부족은 기존 정규 회차의 독립 재조회로 해소될 때까지 중단한다.
 4. FENCE 전에 유휴·안전 시간과 원복 여유를 별도로 확인한다. 기존 DIRTY와 ACK는 변경 없이 고정하고 저널 부재 등은 제어 개방 직전까지 대조한다. OPEN 또는 닫힌 상태의 ROLLBACK 후 실제 자연 갱신과 정규 reconciliation에만 맡긴다. 재결속은 완료·재실행을 선언하지 않으며, 기존 재개 시각과 마감·수집 권한은 유지한다. 기한을 넘길 위험이 있으면 시작하지 않는다. 12/30 작업창의 당일 확정 가능성은 별도 검토 대상이다.
+
+## 11:03 진단 이후의 단일 읽기와 보류 기준
+
+기존 11개 중 Route 선언이 변경되었다. 이전 0c25a1a1… 혼합 지문과 grant를 재사용할 수 없다. 신규 혼합 파일과 전체 소비자 SHA를 반드시 현장에서 산출한다.
+
+* 구 원문을 둔 상태에서 별도 승인받은 비공개 모듈의 _ownerRebindC15ConsumerGas734_('INSPECT') 한 번만 사용한다. 항상 eligible=false이며 승인 발급·포인터 쓰기·원천 호출을 하지 않는다. pending이면 즉시 보류한다. 기존 owner/제어/복원 근거 검증 실패는 예외로 중단한다. 운영 로그나 공개 댓글에는 식별자·참조 원문을 남기지 않는다.
+* navSha는 #8183675080 등록 원본 SHA와 비공개 대조한다. 원본 해시, 만료, 당시 승인과 결속된 plan·policy·activation·consumer의 역사 검증을 구분한다. 이전 활성 시각의 읽기는 감사 전용이다. 현재 유효한 보충 승인만 새 지문에 결속한다. 만료된 경우 등록 증빙 일치 및 별도 보존 승인 후에만 PREVIEW의 retiredObservationRef를 그대로 사용하고 grant에 retainExpiredObservationOnly=true를 명시한다. 원래 포인터와 원본은 바꾸지 않는다. C15 승인에 만료 참조만 남기고 Route는 그 정확한 참조의 만료를 재확인해 보충 작업을 0개로 처리한다. 원래 달력과 공식 release가 허용한 작업만 남는다. 과거 승인 검증 실패·시각 불명·포인터 변경은 차단한다.
+* claimAt, route, matchingPosition, matchingDeferred, clockDigestMatches, deferredRoute, deferredCooldown, currentPointerMatchesClaim, headMatchesDeferred, sourceCurrent 및 journal을 대조한다. 원천 result/replay, FX, saved 포인터는 존재만 표시한다. closePins=null은 미판정이다. 동일 실행의 claim 진입·종료·Writer 시도 여부는 실물 실행 기록과 별도로 대조한다. 현재 포인터 일치는 이전 실행의 부재를 증명하지 않는다. 보류 ACK가 있으면 포인터가 달라질 수 있으므로 기존 실행 전 지문 대조를 유지한다.
+* 원천 부재는 다음 정책상 허용된 원천 창에서 처리한다. 공동발행 저널 STARTED, 미결, 모호한 반환, 다른 claim의 보류는 HOLD다. 저널 부재도 단독으로 미집행 증명이 되지 않는다. 기존 동일 claim 보류 반환과 지문·소스·기한 검증이 모두 맞을 때만 DIRTY를 그대로 승계한다. PERSISTED는 원래 발행을 재시도하지 않고 기존 검증 경로에서 영향일 평가와 독립 재조회를 확인해야 한다. VERIFIED_READBACK은 재처리하지 않는다. 재결속 모듈은 어떠한 상태도 CLEAN으로 바꾸지 않는다.
+* 작업 grant 최대 15분과 물리 정비 시간은 독립이다. idle 기록에는 실측에 근거한 remainingMs의 fence, editReadback, open, rollback, margin을 각각 양의 정수 ms로 제출한다. rollback은 4파일 복귀 및 제어 재개까지 포함한다. safeUntil은 관측 시각에서 최대 5분이며 실제 다음 갱신·dispatcher·백업 중 가장 이른 호출과 지터를 반영해 앞당긴다. FENCE 직전 잔여 합계, OPEN 직전 개방+복귀+여유, ROLLBACK 직전 복귀+여유가 실제 잔여 시간보다 작아야 한다. 120초 이내 관측 조건도 유지한다. 실측 누락·시간 부족이면 전환을 시작하지 않는다. 11:03 PREVIEW 및 4파일 역변환만으로 총 소요를 추정하지 않는다.

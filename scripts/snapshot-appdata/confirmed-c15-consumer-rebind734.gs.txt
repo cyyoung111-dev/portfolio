@@ -6,7 +6,7 @@ function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef,priorClockRaw=nul
  const input=_confirmedInputGasPort_(cfg),authority=_makeConfirmedInputAuthority_(input,cfg);
  const code=[
   [_confirmedC15Index734_,"c6b4f971e9f571c5ab6fcfcbe553a7331713fe13cb8b2ca62262035141668ee2","6a317bdcd5fdb661f9a4d4fee0b6a9ac2b1b489a8281c6a92bdf810fb6f31fbd"],
-  [_confirmedC15Route734_,"7b8b1f99266e3993dd702225b91cca796dc826a74d068c056c30dc95940572c2","d61094820dc7848465617547727e08e917a3f4912fe375c9b5df6621f8ebda08"],
+  [_confirmedC15Route734_,"7b8b1f99266e3993dd702225b91cca796dc826a74d068c056c30dc95940572c2","eda38072c167adcece6e4dfcac8c66ad49ef196acfd578b290e9d6ca941b66a9"],
   [_confirmedC15CompileWindows734_,"524a350cc922446409fed130889b940cac2a2f90f44e68e2ba145c29132679cc","87a5ed883576fe6a257a2b861dd22b8b44628ffdaf24b759509a6c7b5a1d3360"],
   [_makeConfirmedC15Adapter734_,"95dc15d7ae699e18b361203205e6610348f8d190d575442c959bba0b09a54643","bb5ddd088dc15b4ca0d59f955798dfd4f3786b1dc740ecf670702e8a91e3d0c8"],
   [_runConfirmedC15Owner734_,"16f6efb1c2cbe7710ef457e1aab6deac5f20358c8cb11a9a4e4eb1a114cd3a0c","06d71edc9a87c55d1439d154e6c1af2c3c36af2dc54dc104654a079da1b2eafd"],
@@ -30,9 +30,11 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  const must=(ok,k)=>{if(!ok)throw Error('REBIND_'+k);};
  const root='confirmed_install_'+cfg.epoch+'_',read=k=>JSON.parse(env.get(root+k)),
   get=(r,k)=>_readJointCashRecord734_(env,cfg,r,k),issue=(k,b)=>_issueJointCashRecord734_(prepare?env:{...env,create:()=>{throw Error('REBIND_MISSING');}},cfg,k,b);
- const preview=phase==='PREVIEW',prepare=phase==='FENCE',forward=phase==='OPEN';
+ const inspect=phase==='INSPECT',preview=inspect||phase==='PREVIEW',prepare=phase==='FENCE',forward=phase==='OPEN';
  must(preview||prepare||forward||phase==='ROLLBACK','PHASE');
- const v=authority.inspect(),consumer=_rollingPublicationConsumerSha734_(env.hash);
+ const v=authority.inspect();
+ if(inspect&&v.pending!==false)return {outcome:'PENDING_HOLD',eligible:false};
+ const consumer=_rollingPublicationConsumerSha734_(env.hash);
  const inventory=()=>_snapshotGasOwnerTriggerInventory_().slice().sort((a,b)=>a.uid.localeCompare(b.uid));
  const physical=inventory(),active=read('market_source_plan_ref'),act='rolling_domestic_activation_'+active.sha;
  const successor=read('rolling_domestic_staged_plan_ref');
@@ -99,6 +101,8 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
    }
    must(options.some(matches),'CLAIM_BASELINE');
   }
+  must(!ambient.some(k=>/^(rolling734_|pilot734_)/.test(k)&&read(k)?.state==='STARTED')&&
+   env.get(root+'archive_day_'+date+'_save')===null,'SIDE_EFFECT');
   return Math.min(t.deadline,t.expiresAt);
  }
  for(const route of ['C_NH_SESSION','C_DISPLAY']){
@@ -110,6 +114,16 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   'rolling_domestic_plan_approval_ref','renew_uid_734','c15_expiry_hold_at','c15_clock_ack','c15_due_v1',
   'c15_change_epoch','c15_guard_ref','c15_maintenance_C_NH_SESSION','c15_maintenance_C_DISPLAY',
   'backup_clock_window_v1','c15_successor_ref','c15_successor_intent',...(claim?[journal]:[])];
+ if(claim){
+  ambient.push('joint_auto_kmb_'+date,'archive_day_'+date+'_save');
+  for(const code of ['F00001','F00002']){
+   const id=h({kind:'NAV',code,from:date,to:date});
+   ambient.push('market_source_'+id,'market_replay_'+id);
+  }
+  for(const day of new Set([date,new Date(env.now()+32400000).toISOString().slice(0,10)]))
+   ambient.push('rolling734_'+day+'_runDailyPortfolioClose1900','rolling734_'+day+'_runPortfolioMorningKrxBackfill0845',
+    'pilot734_'+day+'_runPortfolioCloseBackfill2210');
+ }
  const fixed=()=>{
   must(same(read('c15_due_v1'),due)&&same(read('c15_clock_ack'),clock),'CLAIM_DRIFT');
   must(same(physical,inventory())&&same(cfg,JSON.parse(env.get('confirmed_install_config_v1'))),'CONFIG');
@@ -119,6 +133,32 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   'c15_expiry_hold_approval_sha','c15_projection_v1','control_ref'];
  const pins=()=>Object.fromEntries(keys.map(k=>[k,read(k)]));
  const before=pins(),mark=read(key);
+ // This historical check is private and read-only. Never substitute a
+ // historical clock for an active approval or a dispatch authorization.
+ function observation(p,s,locked,report=null){
+  if(!p[nav])return {state:'ABSENT',until:Infinity,retired:null};
+  const n=get(p[nav],navKind),now=env.now();
+  must(Number.isSafeInteger(n.expiresAt),'NAV_TIME');
+  if(report)Object.assign(report,{navDigestVerified:true,navExpiresAt:n.expiresAt,
+   navExpired:n.expiresAt<=now,navPlanCurrent:same(n.planRef,active),
+   navActivationCurrent:same(n.activationRef,s.active.activationRef),navConsumerCurrent:n.consumerSha===consumer});
+  const expired=n.expiresAt<=now,at=expired?n.expiresAt-1:now;
+  const today=new Date(at+32400000).toISOString().slice(0,10);
+  let view=locked,plan=s.active,digest=consumer;
+  if(expired){
+   must(n.notBefore<=at&&same(n.planRef,active)&&same(n.policyRef,s.active.policyRef),'NAV_HISTORY');
+   view={...locked,now:()=>at,get:k=>k===root+act?JSON.stringify(n.activationRef):locked.get(k)};
+   digest=n.consumerSha;
+   plan=_readActiveRollingDomesticPlan734_(view,cfg,digest);
+   must(plan.eligible&&same(plan.planRef,active)&&same(plan.activationRef,n.activationRef),'NAV_HISTORY');
+  }
+  for(const route of ['runDailyPortfolioClose1900','runPendingTradeSnapshotRebuild']){
+   const scope=_readReviewedEarlyNavInboxScope734_(view,cfg,plan,route,today,digest,view.get(root+nav));
+   must(scope?.publicationAuthorized===false&&scope.expiresAt===n.expiresAt,'NAV_SCOPE');
+  }
+  return {state:expired?'EXPIRED_HISTORY':'ACTIVE',until:expired?Infinity:n.expiresAt,
+   retired:expired?p[nav]:null,expiresAt:n.expiresAt};
+ }
  function verify(p){
   const locked={...env,withUserLock:fn=>fn(),get:k=>k.startsWith(root)&&keys.includes(k.slice(root.length))?
    JSON.stringify(p[k.slice(root.length)]):env.get(k)};
@@ -140,20 +180,60 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
    registryDigest:h(cfg.triggers),changeVersion:a.revision,targetSha:s.plan.targetSha,baselineSha:s.plan.baselineSha,
    consumerSha:consumer,expiresAt:a.expiresAt,inventory:s.plan.target,approvalSha:ref.sha};
   must(same(projection,p.c15_projection_v1),'PROJECTION');
-  let navUntil=Infinity;
-  if(p[nav]){
-   const today=new Date(env.now()+32400000).toISOString().slice(0,10);
-   for(const route of ['runDailyPortfolioClose1900','runPendingTradeSnapshotRebuild']){
-    const scope=_readReviewedEarlyNavInboxScope734_(locked,cfg,s.active,route,today,consumer,locked.get(root+nav));
-    must(scope?.publicationAuthorized===false,'NAV_SCOPE');
-    navUntil=scope.expiresAt;
+  if(inspect){
+   const report={outcome:'READ_ONLY',eligible:false,pending:false,claim:claim?'DIRTY':due?'CLEAN':'MISSING',
+    headRevision:v.head.revision,sourceGeneration:v.source.sourceGeneration,navSha:p[nav]?.sha??null};
+   const failure=e=>/^(REBIND_|EARLY_NAV_INBOX734_|JOINT_CASH_EVIDENCE_|ROLLING_DOMESTIC_ACTIVE_)[A-Z_]+$/.test(e.message)?e.message:'UNVERIFIED';
+   try{const n=observation(p,s,locked,report);report.nav=n.state;report.navExpiresAt=n.expiresAt??null;}
+   catch(e){report.nav=failure(e);}
+   let sideStable=()=>true;
+   if(claim){
+    // Existence is not an official receipt or proof of non-execution.
+    const observed=new Map(),present=k=>{
+     const raw=env.get(root+k);observed.set(k,raw);return raw!==null;
+    };
+    const pair=spec=>{const id=h(spec);return {resultPin:present('market_source_'+id),replayPin:present('market_replay_'+id)};};
+    report.navPins=['F00001','F00002'].map(code=>pair({kind:'NAV',code,from:date,to:date}));
+    report.fxPin=present('joint_auto_kmb_'+date);
+    report.savedPin=present('archive_day_'+date+'_save');
+    report.closePins=null;
+    const closes=s.active.plan.jobs.filter(j=>j.kind==='CLOSE'&&j.runDate===date&&j.targetDate===date&&j.runDayStatus==='OPEN');
+    if(closes.length===1&&closes[0].session?.evidenceSha&&closes[0].nhContractSha){
+     const codes=_independentDomesticCloseCodes734_(authority.io.lock(()=>authority.io.readCommittedInputs()),date);
+     if(codes.length)report.closePins=pair({kind:'CLOSE',date,codes,sessionSha:closes[0].session.evidenceSha,nhContractSha:closes[0].nhContractSha});
+    }
+    const d=clock?.deferred,idx=w.tasks.findIndex(t=>h([t.date,t.lane,t.planSha,t.jobSha,claim.view?.sourceSha])===claim.job);
+    const task=w.tasks[idx],raw=env.get(root+journal);
+    sideStable=()=>[...observed].every(([k,raw])=>env.get(root+k)===raw);
+    const pins=[nav,'c15_work_ref','c15_change_epoch','c15_registry_ref','c15_guard_ref','c15_clock_ack'];
+    const pointer=_makeConfirmedC15Adapter734_(cfg,s.plan,{hash:env.hash}).pointers({
+     head:v.head,sourceSha:h(v.source),active,activation:a.activation,approval:ref,consumerSha:a.consumerSha,
+     registrySha:s.plan.targetSha,changeVersion:a.revision,inputPins:h(pins.map(k=>env.get(root+k)))});
+    const {sha,...ack}=clock||{};
+    Object.assign(report,{currentPointerMatchesClaim:pointer===claim.pointerSha,
+     clockDigestMatches:sha===h(ack)&&ack.workSha===a.workRef.sha,
+     deferredRoute:w.tasks[d?.position]?.route??null,
+     deferredCooldown:ack.cooldowns?.find(r=>r[0]===d?.position)?.[1]??null,
+     independentStarted:ambient.some(k=>/^(rolling734_|pilot734_)/.test(k)&&read(k)?.state==='STARTED'),
+     date,route:task?.route??null,claimAt:claim.claimedAt??null,
+     matchingPosition:idx>=0&&d?.position===idx,matchingDeferred:d?.claimSha===due.sha,
+     sourceCurrent:claim.view?.sourceSha===h(v.source),headMatchesDeferred:d?.headSha===h(v.head),
+     claimAcknowledged:idx>=0&&clock?.positions?.includes(idx)===true,
+     journal:raw===null?'ABSENT':_jointScheduledProcessStatus734_(date,null,JSON.parse(raw)).journalState});
    }
+   try{returnedJoint(a,w,s);report.execution=claim?'VERIFIED_RETURN':'NO_DIRTY';}
+   catch(e){report.execution=failure(e);}
+   input.lock(()=>must(same(input.getHead(),v.head)&&input.getPending()===null&&fixed()===baseline&&same(pins(),before)&&sideStable(),'INSPECT_DRIFT'));
+   return report;
   }
-  return {a,hold,until:Math.min(navUntil,returnedJoint(a,w,s),a.expiresAt,s.controlUntil,w.expiresAt)};
+  const obs=observation(p,s,locked);
+  if(forward)must(same(a.retiredObservationRef??null,obs.retired),'NAV_RETIREMENT');
+  return {a,hold,retired:obs.retired,until:Math.min(obs.until,returnedJoint(a,w,s),a.expiresAt,s.controlUntil,w.expiresAt)};
  }
  const g=preview?null:get(grantRef,'c15-consumer-rebind-734');
  const initial=prepare||preview?verify(before):null;
- const proposal={priorClockRaw,claimSha:claim?due.sha:null,operationSha,baseline,inventorySha:h(physical),previousConsumerSha:consumer,before};
+ if(inspect)return initial;
+ const proposal={retiredObservationRef:initial?.retired??null,priorClockRaw,claimSha:claim?due.sha:null,operationSha,baseline,inventorySha:h(physical),previousConsumerSha:consumer,before};
  if(preview){must(!mark,'PRIOR_INTENT');return {...proposal,until:initial.until};}
  const idle=get(idleRef,'c15-owner-idle-734');
  const {consumerSha,approvedAt,approvalReceipt}=g;
@@ -162,7 +242,15 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   consumer===(forward?consumerSha:g.previousConsumerSha)&&/^issue734-comment-[1-9]\d*$/.test(approvalReceipt)&&
   Number.isSafeInteger(approvedAt)&&approvedAt<=env.now()&&Number.isSafeInteger(g.expiresAt)&&
   g.expiresAt>env.now()&&g.expiresAt-approvedAt<=900000,'GRANT');
+ // The issuance TTL is not a maintenance window. Reserve the complete
+ // measured failure path before closing and again before opening.
+ const budget=idle.remainingMs;
  const guard=()=>{
+  const required=prepare?['fence','editReadback','open','rollback','margin']:forward?
+   ['open','rollback','margin']:['rollback','margin'];
+  must(required.every(k=>Number.isSafeInteger(budget?.[k])&&budget[k]>0)&&
+   idle.safeUntil<=idle.observedAt+300000&&
+   env.now()+required.reduce((n,k)=>n+budget[k],0)<Math.min(idle.safeUntil,g.expiresAt),'WINDOW');
   must(idle.ownerReviewed===true&&same(idle.grantRef,grantRef)&&idle.phase===phase&&idle.activeExecutions===0&&
    idle.inventorySha===h(physical)&&Number.isSafeInteger(idle.observedAt)&&idle.observedAt>=approvedAt&&
    idle.observedAt<=env.now()&&env.now()-idle.observedAt<=120000&&Number.isSafeInteger(idle.safeUntil)&&
@@ -187,15 +275,21 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   const activationRef=issue(activation.kind,{...activation,...stamp,startsAt:approvedAt,ownerApprovedAt:approvedAt,
    requestedStartsAt:approvedAt,bindingKind:'SELECTED_CONSUMER_REBIND',previousActivationRef:old[act],
    replacesSha:old[act].sha,controlSha:old.control_ref.sha});
+  const retired=g.retiredObservationRef??null;
+  if(prepare)must(same(retired,initial.retired),'NAV_CLASS');
   let navRef=null;
-  if(old[nav]){
+  if(retired){
+   must(g.retainExpiredObservationOnly===true&&same(retired,old[nav])&&
+    get(retired,navKind).expiresAt<=approvedAt,'NAV_RETIREMENT');
+   navRef=retired;
+  }else if(old[nav]){
    const n=get(old[nav],navKind);
    must(approvedAt>n.approvedAt&&approvedAt>=n.notBefore&&approvalReceipt!==n.approvalReceipt&&
     g.expiresAt<=n.expiresAt&&same(n.activationRef,old[act])&&n.consumerSha===a.consumerSha,'NAV_PRIOR');
    navRef=issue(navKind,{...n,activationRef,consumerSha,approvedAt,notBefore:approvedAt,
     approvalReceipt,previousObservationRef:old[nav],rebindGrantRef:grantRef});
   }
-  const approval=issue(a.kind,{...a,...stamp,activation:activationRef,notBefore:approvedAt,revision:a.revision+1});
+  const approval=issue(a.kind,{...a,...stamp,retiredObservationRef:retired,activation:activationRef,notBefore:approvedAt,revision:a.revision+1});
   const holdRef=issue(hold.kind,{...hold,approvalReceipt,reviewedAt:approvedAt,consumerSha,activationRef,approvalRef:approval});
   const bind=(ref,k)=>issue(k,{...get(ref,k),c15ApprovalSha:approval.sha});
   const control=issue('control',{...ctl,c15ApprovalSha:approval.sha,scheduleApprovalRef:bind(ctl.scheduleApprovalRef,'schedule-approval'),
