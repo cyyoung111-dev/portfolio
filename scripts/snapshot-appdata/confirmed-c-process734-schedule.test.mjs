@@ -106,9 +106,9 @@ test('C pending recovery continues before due versioned evaluation, budget exhau
  q.setActualPending(false);q.setBudget(false);assert.equal(q.run().outcome,'BUDGET_DEFERRED');
 });
 
-function c15(){
+function c15(vmCtx=ctx){
  const q=fixture();q.cfg.packageSha=hash('pkg');const d={handler:'runConfirmedC15Dispatcher734',uid:'new-dispatch',eventType:'CLOCK',source:''};
- const p=ctx._confirmedC15Plan734_(q.cfg,q.inventory,q.renewal,d,hash);
+ const p=vmCtx._confirmedC15Plan734_(q.cfg,q.inventory,q.renewal,d,hash);
  const date='2026-12-29',start=Date.parse(date+'T00:00:00+09:00'),min=60000;
  const s={head:hash('head'),sourceSha:hash('source'),active:hash('active'),activation:hash('act'),
   approval:hash('approval'),registrySha:p.targetSha,consumerSha:hash('consumer'),changeVersion:1,
@@ -137,7 +137,7 @@ function c15(){
    tasks=tasks.filter(v=>v.jobSha!==t.jobSha);
    if(m.mode==='lost')throw Error('lost');
   }};
- index=ctx._makeConfirmedC15Adapter734_(q.cfg,p,io);
+ index=vmCtx._makeConfirmedC15Adapter734_(q.cfg,p,io);
  const event={triggerUid:d.uid};
  return {p,q,d,s,m,a,counters,task,proof,io,index,event,setTasks:rows=>tasks=rows,at:n=>m.clock=start+n*min,
   seed:(...rows)=>{tasks=rows;return index.reconcile(event).outcome;},
@@ -2074,4 +2074,84 @@ test('C15 read-phase drift: fresh admission once; continued drift or post-entry 
   x.io.readVerifiedReconciliation=()=>{reads++;throw Error(code);};
   assert.equal(x.index.scheduled(x.event).outcome,'RECONCILE_REQUIRED');assert.equal(reads,1);assert.equal(x.counters.lanes,1);
  }
+});
+
+// Separate candidate VM: preserve previously installed declarations and historic manifest tests.
+const dep=vm.createContext({});
+for(const f of ['confirmed-input-manifest','trigger-binding','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-schedule','confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c15-dependency734'])vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),dep);
+test('C15 exact dependency: earlier evaluation cannot consume a callback before joint, both tasks stay committed',()=>{
+ const x=enableFlow(c15(dep)),evaluation=flowTask(x,'C_EVALUATE_DATE',1,'2026-12-29',590,660),
+  joint=flowTask(x,'C_JOINT_DATE',2,'2026-12-29',599,660);
+ x.io.verifyRoute=()=>true;
+ for(const order of [[evaluation,joint],[joint,evaluation]]){
+  const proof={...x.io.readVerifiedWork(),tasks:order};
+  const view=dep._confirmedC15Index734_(x.p,proof,x.m.clock,hash);
+  assert.equal(view.next[4],hash(ctx._confirmedInputCanonical_([joint.date,joint.lane,joint.planSha,joint.jobSha,proof.sourceSha])));
+  assert.equal(view.tasksSha,hash(ctx._confirmedInputCanonical_(order)));
+ }
+ x.seed(evaluation,joint);
+ assert.equal(x.run(),'INDEX_VERIFIED');assert.equal(x.counters.lanes,1);
+ assert.equal(x.run(),'INDEX_VERIFIED');assert.equal(x.counters.lanes,2);
+});
+test('C15 exact dependency: joint cooldown/future window preserves obligation without blocking other date',()=>{
+ const x=enableFlow(c15(dep)),evaluation=flowTask(x,'C_EVALUATE_DATE',1,'2026-12-29',590,660),
+  joint={...flowTask(x,'C_JOINT_DATE',2,'2026-12-29',599,660),c15RetryAt:x.m.clock+600000},
+  other=flowTask(x,'C_EVALUATE_DATE',3,'2026-12-28',598,660);
+ x.io.verifyRoute=()=>true;x.seed(evaluation,joint,other);
+ assert.equal(JSON.parse(x.s.raw).body.view.next[3],other.date);
+ assert.equal(x.run(),'INDEX_VERIFIED');assert.equal(x.counters.lanes,1);
+ assert.equal(x.run(),'IDLE');assert.equal(x.counters.lanes,1);
+ x.at(610);assert.equal(x.run(),'INDEX_VERIFIED');assert.equal(x.counters.lanes,2);
+});
+test('C15 exact dependency: prior verified receipt and independent plan do not suppress evaluation; invalid work still fails',()=>{
+ const x=enableFlow(c15(dep)),evaluation=flowTask(x,'C_EVALUATE_DATE',1,'2026-12-29',590,660),
+  joint=flowTask(x,'C_JOINT_DATE',2,'2026-12-29',599,660);
+ const view=rows=>dep._confirmedC15Index734_(x.p,{...x.io.readVerifiedWork(),tasks:rows},x.m.clock,hash);
+ const id=hash(ctx._confirmedInputCanonical_([evaluation.date,evaluation.lane,evaluation.planSha,evaluation.jobSha,x.s.sourceSha]));
+ assert.equal(view([evaluation,{...joint,planSha:hash('different')}]).next[4],id);
+ assert.equal(view([evaluation,{...joint,state:'READBACK_VERIFIED',receiptDate:joint.date,receiptSha:hash('receipt'),receiptSourceSha:x.s.sourceSha}]).next[4],id);
+ assert.throws(()=>view([{...evaluation,authorized:false},joint]),/C15_WORK_UNVERIFIED/);
+ assert.throws(()=>view([evaluation,{...joint,state:'READBACK_VERIFIED',receiptDate:'2026-12-28'}]),/C15_WORK_UNVERIFIED/);
+});
+
+test('C15 dependency candidate returns bounded no-target versus different-date reasons without Writer',()=>{
+ const x=c15(),g=vm.createContext({}),cfg={...x.q.cfg,release:hash('release'),
+  triggers:Object.fromEntries(Object.entries(x.io.readRegistry()).map(([k,{handler,...v}])=>[k,v]))};
+ for(const f of ['confirmed-input-manifest','trigger-binding','confirmed-operating-entry','confirmed-c-process734-c15-owner'])
+  vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),g);
+ vm.runInContext(readFileSync(new URL('./confirmed-c15-dependency734.gs.txt',import.meta.url),'utf8'),g);
+ vm.runInContext("const CONFIRMED_PORTFOLIO_HANDLER_ROLE_={runPendingTradeSnapshotRebuild:'CALCULATE_IMPACT_DATE'};",g);
+ const target='2026-12-28',source={sourceGeneration:15,manifestSha:hash('state')},checkpoint=[cfg.epoch,24,hash('snapshot'),15,source.manifestSha];
+ let pending='2026-12-27',writes=0,old=0;
+ const runtime={readForDevice:()=>({currentInput:source,checkpoint}),readScheduledImpactView:()=>({view:{currentInput:source,checkpoint},impact:{source,checkpoint,nextDate:pending,
+  readiness:pending?{date:pending,source,confirmed:true,readinessSha:hash('ready')}:null}}),readMutationImpact(){throw Error('duplicate impact read');},
+  runForDevice(){throw Error('DEVICE');},runForHandler(h,r){assert.equal(r.date,target);writes++;return {calculationExecuted:true};}};
+ const io={withExecutionLease:f=>f(),readControl:()=>({mode:'CONFIRMED',epoch:cfg.epoch,release:cfg.release,writesOpen:true,legacyWriteDisabled:true,activeLegacyWriters:0}),
+  resolveTarget(){throw Error('unexpected resolver');},readOwnerCredential:()=>'fixture',listOwnerTriggers:()=>x.p.target,now:x.io.now,hash,runNonce:()=>'nonce',handleObservation(){throw Error('observation');}};
+ const entry=g._makeConfirmedOperatingEntry_(runtime,cfg,io);
+ g._confirmedInstalledEntry_=()=>entry;g._confirmedInstalledTrigger_=()=>{old++;throw Error('LEGACY');};
+ const event=x.event,run={handler:x.d.handler,triggerUid:x.d.uid,runId:'r'},claim={runId:'r',state:'DIRTY'};
+ const call=()=>g._dispatchConfirmedC15Owner734_(cfg,event,run,{handler:x.p.lanes[0],mode:'C_EVALUATE_DATE',targetDate:target},claim,()=>true,{});
+ {const v=call();assert.equal(v.outcome,'C15_EXACT_DATE_WAIT');assert.equal(v.reason,'OTHER_EVALUATION_DATE_PENDING');assert.equal(writes,0);}
+ pending=null;{const v=call();assert.equal(v.outcome,'C15_EXACT_DATE_WAIT');assert.equal(v.reason,'NO_REVIEWED_EVALUATION_TARGET');assert.equal(writes,0);}
+ const plan={dates:[target],source},drained={checkpoint,source,pendingCount:0,verifiedCount:1,nextDate:null};
+ runtime.readObservationProgress=()=>drained;
+ io.nextObservation=()=>plan;io.completeObservation=()=>{throw Error('must not write observation');};
+ assert.equal(call().reason,'OBSERVATION_ALREADY_DRAINED');assert.equal(writes,0);
+ io.nextObservation=()=>null;io.readPublishedImpact=()=>plan;
+ assert.equal(call().reason,'PUBLICATION_ALREADY_DRAINED');assert.equal(writes,0);
+ pending=target;assert.equal(call().calculationExecuted,true);assert.equal(writes,1);assert.equal(old,0);
+});
+
+test('C15 exact dependency manifest binds two named declarations to unchanged historic baseline',()=>{
+ const manifest=JSON.parse(readFileSync(new URL('./confirmed-c15-dependency734.json',import.meta.url),'utf8'));
+ const isolated=vm.createContext({});
+ for(const f of ['confirmed-c-process734-c15','confirmed-operating-entry'])vm.runInContext(readFileSync(new URL('./'+f+'.gs.txt',import.meta.url),'utf8'),isolated);
+ assert.equal(manifest.baseCommit,'896e3f9a1f852365a93b318cc4fc319f67f5c743');
+ assert.equal(manifest.installed,false);assert.equal(manifest.declarations.length,2);
+ const before=Object.fromEntries(Object.entries(isolated).filter(([,v])=>typeof v==='function').map(([n,v])=>[n,hash(String(v))]));
+ vm.runInContext(readFileSync(new URL('./confirmed-c15-dependency734.gs.txt',import.meta.url),'utf8'),isolated);
+ for(const r of manifest.declarations){assert.equal(before[r.name],r.before);assert.equal(hash(String(isolated[r.name])),r.after);assert.notEqual(r.before,r.after);}
+ const after=Object.fromEntries(Object.entries(isolated).filter(([,v])=>typeof v==='function').map(([n,v])=>[n,hash(String(v))]));
+ assert.deepEqual(Object.keys(after).filter(n=>before[n]!==after[n]).sort(),manifest.declarations.map(r=>r.name).sort());
 });

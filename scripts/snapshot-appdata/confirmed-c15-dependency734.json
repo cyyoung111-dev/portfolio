@@ -1,0 +1,19 @@
+{
+  "baseCommit": "896e3f9a1f852365a93b318cc4fc319f67f5c743",
+  "installed": false,
+  "scope": "C15_DEPENDENCY_READY_FRONTIER_AND_BOUNDED_WAIT_REASON",
+  "declarations": [
+    {
+      "name": "_confirmedC15Index734_",
+      "source": "confirmed-c-process734-c15.gs.txt",
+      "before": "2223ec8871dfa67fe163e688b18d1849528d1324a4ecc6de4d590b1d74c908e0",
+      "after": "e7fdca2b8c1348594516e7183eeca2f5ebe97b275ec8e6e44bfbdb317a9f4fa6"
+    },
+    {
+      "name": "_makeConfirmedOperatingEntry_",
+      "source": "confirmed-operating-entry.gs.txt",
+      "before": "d4160d922d2c3bca2f2662c27fa7b6822691eb27ba41610a9e95550a1a7e819e",
+      "after": "f5a4f4eca2133ecfcbeae81d657501839526e380baac39f24d206fd4afcadfc5"
+    }
+  ]
+}
