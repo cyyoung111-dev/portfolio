@@ -2,21 +2,21 @@
   "base": "fcee64a7e75af4af2a4006f78a15ffbf8bae42d0",
   "candidateOnly": true,
   "algorithm": "SHA-256 UTF-8 function declaration LF",
-  "fileSha": "109f57e8af7f0dcb6618d592595a4168394fd7bb80dc8812279130c94a6ae6e5",
+  "fileSha": "3f04b2b1e1cab7d088bec3c475703ec5b92c242dee40d2bc4f0cacfe95d81650",
   "functions": [
     {
       "name": "_c2Store734_",
-      "sha": "8a2390f853388997f5d39da8aa5c4ac9d7fa5bc71f04a29f0c108e7dd0fe2252",
+      "sha": "eadf533a2cfaac87efcc6edc413ad5233f61062267a310dec7e5b163fe305dd1",
       "baseSha": null
     },
     {
       "name": "_c2Migration734_",
-      "sha": "950e6bdda7902682e190a1db2bc78de7e4486dc9d03d916022197c995ba3c73c",
+      "sha": "b2ad9cefb32abbb566862b6d381d8a8e983c555e60d5c94c32f863b03ada6e5e",
       "baseSha": null
     },
     {
       "name": "_c2Owner734_",
-      "sha": "b82266829d7756e448edc2d630c218980857abf9735b4c28ce0b076e5a158bad",
+      "sha": "a9dc9ecadb96f98d83af3f9e24ecf6a96b250a6aab8c07741d44b59f5fd73a8e",
       "baseSha": null
     },
     {
@@ -26,7 +26,7 @@
     },
     {
       "name": "_c2Dispatcher734_",
-      "sha": "6fb13f7f8611073bcf688984a7b5f3941b88c98eb8312ec023bcf61ec7d43d51",
+      "sha": "e7f5242b79fc0be27dcaa7487e3cd94499e0b1502a6027cb4fe36260886e67cd",
       "baseSha": null
     },
     {
@@ -51,12 +51,12 @@
     },
     {
       "name": "_c2Transition734_",
-      "sha": "e74bd71a831af3eb7a69ad7079e4e3a2b8723d4acbb1d37369602efa716edb72",
+      "sha": "6302f986c800aa9ac430fd215c56d44ec73a0b49a5c443d72237d0277bdc0fa0",
       "baseSha": null
     },
     {
       "name": "runConfirmedC15Dispatcher734",
-      "sha": "71ace04209f0dd17c8725b793669edcb92974814245ed985a62d029ebee2d73a",
+      "sha": "41c91c3e9c9759d2376e8ffcc3e44896a5b80606355d52322c2ea7ba2864b378",
       "baseSha": "06862a366e6ac56e46e8fc432a11d2c6b998744379fdeec978da69aea4233a1f"
     },
     {
@@ -331,19 +331,19 @@
         "name": "_c2Store734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "8a2390f853388997f5d39da8aa5c4ac9d7fa5bc71f04a29f0c108e7dd0fe2252"
+        "after": "eadf533a2cfaac87efcc6edc413ad5233f61062267a310dec7e5b163fe305dd1"
       },
       {
         "name": "_c2Migration734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "950e6bdda7902682e190a1db2bc78de7e4486dc9d03d916022197c995ba3c73c"
+        "after": "b2ad9cefb32abbb566862b6d381d8a8e983c555e60d5c94c32f863b03ada6e5e"
       },
       {
         "name": "_c2Owner734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "b82266829d7756e448edc2d630c218980857abf9735b4c28ce0b076e5a158bad"
+        "after": "a9dc9ecadb96f98d83af3f9e24ecf6a96b250a6aab8c07741d44b59f5fd73a8e"
       },
       {
         "name": "_c2SourceResult734_",
@@ -355,7 +355,7 @@
         "name": "_c2Dispatcher734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "6fb13f7f8611073bcf688984a7b5f3941b88c98eb8312ec023bcf61ec7d43d51"
+        "after": "e7f5242b79fc0be27dcaa7487e3cd94499e0b1502a6027cb4fe36260886e67cd"
       },
       {
         "name": "_c2RawNode734_",
@@ -385,13 +385,13 @@
         "name": "_c2Transition734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "e74bd71a831af3eb7a69ad7079e4e3a2b8723d4acbb1d37369602efa716edb72"
+        "after": "6302f986c800aa9ac430fd215c56d44ec73a0b49a5c443d72237d0277bdc0fa0"
       },
       {
         "name": "runConfirmedC15Dispatcher734",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": "06862a366e6ac56e46e8fc432a11d2c6b998744379fdeec978da69aea4233a1f",
-        "after": "71ace04209f0dd17c8725b793669edcb92974814245ed985a62d029ebee2d73a"
+        "after": "41c91c3e9c9759d2376e8ffcc3e44896a5b80606355d52322c2ea7ba2864b378"
       },
       {
         "name": "_runConfirmedScheduledBackup_",
@@ -451,16 +451,16 @@
     "authorityScope": {
       "recoveryRequiresNewExactReviewedGrant": true,
       "domestic2027RequiresVerifiedActivePlanAndExactSourceGrant": true,
-      "unverifiedTwapExcluded": true
+      "unverifiedTwapExcluded": true,
+      "legacyTerminalAndDeferredEvidencePinned": true
     },
     "liveReadbackProof": {
       "observedAtKst": "2026-12-30 23:40",
       "preservedOwnerSha": "b35a120d64fcc5d57b64b7b158ecd5f7b79184f517188e219428c2e65e94092f",
       "portBeforeSha": "cab025c4ffe7e76b0c4c6d308e239b2b3afc4c644d118b6f9449e35c6e773a15",
-      "replacementCount": 9,
+      "replacementCount": 10,
       "newDeclarations": 16,
-      "serverOriginalsChanged": false,
-      "additionalUnverifiedReplacement": "_confirmedC15GasPorts734_"
+      "serverOriginalsChanged": false
     }
   }
 }

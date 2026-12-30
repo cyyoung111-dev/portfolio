@@ -12,8 +12,8 @@ function _c2Store734_(env,cfg,props,port){
   const pattern=lane==='raw'?/^(backup_|market_|rolling_|joint_|dividend_|pilot734_|archive_)/:
     /^(market_|rolling_|joint_|archive_|pilot734_|c15_|dividend_|backup_clock|unattended_|registration_)/;
   const pins=Object.keys(b).filter(k=>k.startsWith(root)&&pattern.test(k.slice(root.length))).sort().map(k=>[k,b[k]]);
-  const relevant=lane==='source'?/^(market_|rolling_|joint_auto_kmb_|dividend_|c15_(owner_approval_ref|registry_ref|work_ref|clock_ack|due_v1|successor_ref|successor_intent)|registration_)/:
-   lane==='finance'?/^(market_|rolling_|joint_|archive_|pilot734_|c15_(owner_approval_ref|registry_ref|work_ref|clock_ack|due_v1|successor_ref|successor_intent)|unattended_|registration_)/:pattern;
+  const relevant=lane==='source'?/^(market_|rolling_|joint_auto_kmb_|dividend_|c15_(owner_approval_ref|registry_ref|work_ref|clock_ack|due_v1|successor_ref|successor_intent|consumer_rebind_734|consumer_rebind_terminal_734)|registration_)/:
+   lane==='finance'?/^(market_|rolling_|joint_|archive_|pilot734_|c15_(owner_approval_ref|registry_ref|work_ref|clock_ack|due_v1|successor_ref|successor_intent|consumer_rebind_734|consumer_rebind_terminal_734)|unattended_|registration_)/:pattern;
   const duePins=pins.filter(([k])=>k!==root+'c15_projection_v1'&&relevant.test(k.slice(root.length)));
   const projection=value(b,root+'c15_projection_v1'),projectionKey=projection&&[
    projection.approvalSha,projection.registryDigest,projection.targetSha,projection.consumerSha,
@@ -99,6 +99,47 @@ function _c2Migration734_(env,cfg,owner,live,batch){
    (body.retired||[]).some(r=>!work.tasks[r.from]||!work.tasks[r.to]||r.from===r.to||!r.claimSha)||
    (body.cooldowns||[]).some(([i,t])=>!work.tasks[i]||!Number.isSafeInteger(t)))fail('CLOCK');
  }
+ // A previous consumer transition keeps its immutable intent and terminal
+ // receipt. Presence alone is not a pending transition. Independently verify
+ // both records and the current active approval; never erase either pointer.
+ const mark=get('c15_consumer_rebind_734'),terminal=get('c15_consumer_rebind_terminal_734'),router=get('c2_route');
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),same=(x,y)=>c(x)===c(y);
+ let rebindTerminalSha=null;
+ if(mark||terminal){
+  if(!mark||!terminal||!hex(mark.sha)||!same(terminal.body?.intentRef,mark)||terminal.sha!==h(terminal.body))fail('REBIND_RECEIPT');
+  const prior=read(mark,'c15-rebind-intent-734'),g0=read(prior.grantRef,'c15-consumer-rebind-734'),t=terminal.body;
+  const which=t.outcome==='COMMITTED'?prior.after:t.outcome==='ROLLED_BACK'?g0.before:null;
+  const acts=Object.keys(which||{}).filter(k=>/^rolling_domestic_activation_[a-f0-9]{64}$/.test(k));
+  if(!which||acts.length!==1||t.version!==1||g0.scope!=='C15_CONSUMER_ONLY_734'||g0.ownerApproved!==true||
+   !/^issue734-comment-[1-9][0-9]*$/.test(g0.approvalReceipt||'')||!hex(g0.consumerSha)||!hex(g0.previousConsumerSha)||
+   g0.consumerSha===g0.previousConsumerSha||!Number.isSafeInteger(g0.approvedAt)||!Number.isSafeInteger(g0.expiresAt)||
+   g0.expiresAt<=g0.approvedAt||g0.expiresAt-g0.approvedAt>900000||
+   !Number.isSafeInteger(t.observedAt)||t.observedAt<g0.approvedAt||t.observedAt>env.now()||
+   !same(t.grantRef,prior.grantRef)||t.targetSha!==h(which)||!same(t.controlRef,which.control_ref)||
+   !same(t.approvalRef,which.c15_owner_approval_ref)||!same(t.approvalRef,a.ref)||
+   !same(which[acts[0]],a.activation)||acts[0]!=='rolling_domestic_activation_'+a.active.sha||
+   a.consumerSha!==(t.outcome==='COMMITTED'?g0.consumerSha:g0.previousConsumerSha)||
+   (t.outcome==='COMMITTED'?!same(a.rebindGrantRef,prior.grantRef):same(a.rebindGrantRef,prior.grantRef))||
+   (prior.afterSha!==undefined&&(prior.afterSha!==h(prior.after)||prior.previousSha!==h(g0.before)||
+    prior.operationSha!==g0.operationSha||prior.baseline!==g0.baseline)))fail('REBIND_NOT_TERMINAL');
+  rebindTerminalSha=terminal.sha;
+ }
+ // A deferred marker is a returned occurrence, not a completion receipt.
+ // With CLEAN due and a current independent head/source readback it is safe
+ // to carry it without ACK. After route switch, the immutable migration grant
+ // pins the same record, allowing legitimate C2 source progress.
+ let deferred=null;
+ if(clock?.deferred){
+  const d=clock.deferred,t=work.tasks[d.position],retired=(clock.retired||[]).find(r=>r.from===d.position);
+  if(!Number.isSafeInteger(d.position)||!t||!hex(d.claimSha)||!hex(d.headSha)||!hex(d.sourceSha)||
+   !Number.isSafeInteger(d.sourceGeneration)||d.sourceGeneration<1||d.sourceGeneration>live.source.sourceGeneration||
+   !['CLEAN'].includes(due.body.state))fail('DEFERRED_UNCERTAIN');
+  if(retired&&retired.claimSha!==d.claimSha)fail('DEFERRED_RETIREMENT');
+  const resolved=clock.positions.includes(d.position)||!!retired;
+  const sameHead=d.headSha===h(live.head)&&d.sourceSha===h(live.source)&&d.sourceGeneration===live.source.sourceGeneration;
+  if(!resolved&&!sameHead&&!router)fail('DEFERRED_ANCHOR');
+  deferred={sha:h(d),position:d.position,windowSha:t.windowSha,route:t.route,date:t.date,resolved,anchorVerified:sameHead};
+ }
  const windows=work.tasks.map((t,i)=>{
   if(t.fullRole!==false||t.authorized!==true||t.planSha!==a.active.sha||!Number.isSafeInteger(t.earliest)||
     !Number.isSafeInteger(t.deadline)||t.deadline>t.expiresAt||t.expiresAt>work.expiresAt||
@@ -113,7 +154,7 @@ function _c2Migration734_(env,cfg,owner,live,batch){
   control:get('control_ref'),clock,due,source:live.source,head:live.head,inventory:owner.plan.target,
   snapshotGeneration:live.snapshotGeneration,raw:get('backup_evidence_checkpoint_v1'),backup:get('backup_clock_window_v1'),
   observation:get('rolling_nav_inbox_observation_ref'),successor:get('c15_successor_intent'),policy:a.policyRef,
-  priorRouter:get('c2_route'),expiry:get('c15_expiry_hold_ref')};
+  priorRouter:router,expiry:get('c15_expiry_hold_ref'),rebindTerminalSha,deferredSha:deferred?.sha??null};
  const old=due.body,claim=old.state==='DIRTY'?work.tasks.find(t=>old.job===h([t.date,t.lane,t.planSha,t.jobSha,old.view?.sourceSha])):null;
  const legacy=old.state==='CLEAN'?{kind:'CLEAN',claimSha:null,route:null,date:null}:
   {kind:!Number.isSafeInteger(old.claimedAt)||old.claimedAt+375000>env.now()?'ACTIVE':
@@ -121,8 +162,8 @@ function _c2Migration734_(env,cfg,owner,live,batch){
     claim&&['C_MARKET_DATE','C_FX_DATE','C_DISPLAY','C_NH_SESSION','C_DIVIDEND'].includes(claim.route)?'SOURCE_UNCERTAIN':'FINANCE_UNCERTAIN',
    claimSha:h(old),route:claim?.route??null,date:claim?.date??null,windowSha:claim?.windowSha??null};
  const exact=h([a.ref,a.workRef,a.activation,a.registryRef,a.restoreRef,a.consumerSha,a.expiresAt,windows.map(w=>w.windowSha)]);
- return {before,beforeSha:h(before),exact,windows,work,legacy,eligible:live.pending===false&&legacy.kind!=='ACTIVE'&&
-  link.headSha===h(live.head)&&link.sourceSha===h(live.source)&&link.sourceGeneration===live.source.sourceGeneration&&!before.backup&&!before.successor&&!clock?.deferred&&!get('c15_consumer_rebind_734')&&!get('c15_successor_ref')&&!before.priorRouter,
+ return {before,beforeSha:h(before),exact,windows,work,legacy,deferred,rebindTerminalSha,eligible:live.pending===false&&legacy.kind!=='ACTIVE'&&
+  link.headSha===h(live.head)&&link.sourceSha===h(live.source)&&link.sourceGeneration===live.source.sourceGeneration&&!before.backup&&!before.successor&&!get('c15_successor_ref')&&!before.priorRouter,
   rollback:{prior:before.priorRouter,expected:h(before),requiresUnchangedHeads:true},publicationAuthorized:false};
 }
 
@@ -140,6 +181,7 @@ function _c2Owner734_(env,cfg,ports,port,authority,props,s,store){
   [g.approvedAt,g.notBefore,g.expiresAt,until].every(Number.isSafeInteger)&&g.approvedAt<=g.notBefore&&
   g.notBefore<=now&&now<until&&g.expiresAt<=a.expiresAt&&g.exact===m.exact&&g.consumerSha===a.consumerSha&&
   g.migrationSha===s.router.migrationSha&&g.codeSha===_c2CodeSha734_(env.hash)&&
+  (g.legacyRebindTerminalSha??null)===m.rebindTerminalSha&&(g.legacyDeferredSha??null)===(m.deferred?.sha??null)&&
   (m.legacy.kind==='CLEAN'||m.legacy.kind!=='ACTIVE'&&g.legacyClaimSha===m.legacy.claimSha&&g.legacyMigrationApproved===true)&&!m.before.successor&&s.ctl?.sha===owner.controlSha&&
   store.same(s)&&c15Same(inventory,owner.plan.target),'GRANT');
  function c15Same(x,y){return store.h(x.slice().sort((a,b)=>a.handler.localeCompare(b.handler)))===store.h(y.slice().sort((a,b)=>a.handler.localeCompare(b.handler)));}
@@ -418,7 +460,7 @@ function _c2Dispatcher734_(event,cfg,first,env,props,port,ports){
    
    const r=routeFor(t);
    if(!r){if(lane==='finance')return holdNoWork('ROUTE_HELD');next=Math.min(next,now()+3600000);continue;}
-   if(source(t)&&(prior?.state==='READBACK_REQUIRED'||prior?.state==='PRIOR_ACK_REVIEW'||m.before.clock?.positions.includes(index)||m.legacy.windowSha===t.windowSha)){
+   if(source(t)&&(prior?.state==='READBACK_REQUIRED'||prior?.state==='PRIOR_ACK_REVIEW'||m.before.clock?.positions.includes(index)||m.legacy.windowSha===t.windowSha||m.deferred?.windowSha===t.windowSha)){
     const ok=_c2RetainedSource734_(env,cfg,authority,active,r,live.source);
     if(ok){entries[t.windowSha]={state:'VERIFIED',basis:h(live.source)};continue;}
     // Existing exact, live source-only route performs its established RAW
@@ -754,7 +796,7 @@ function _c2Transition734_(env,cfg,props,port,ports,grantRef=null,rollback=false
   projection.consumerSha,projection.headSha,projection.sourceSha,projection.sourceGeneration,projection.changeVersion];
  const migrationSha=h([preserved,projectionIdentity,m.legacy,proofPins,codeSha,m.exact,dates]);
  const clear=dates.every(d=>!['UNKNOWN_OR_INVALID','STARTED'].includes(d.status)&&(!d.archive.length||d.proof));
- const result={migrationSha,codeSha,exact:m.exact,beforeSha:m.beforeSha,windows:m.windows,dates,legacy:m.legacy,
+ const result={migrationSha,codeSha,exact:m.exact,beforeSha:m.beforeSha,windows:m.windows,dates,legacy:m.legacy,deferred:m.deferred,rebindTerminalSha:m.rebindTerminalSha,
   expiresAt:a.expiresAt,publicationAuthorized:false,writes:0,eligible:clear&&m.eligible&&!old,sourceRawEligible:m.eligible&&!old};
  if(!grantRef)return result;
  const router={mode:'C2',epoch:cfg.epoch,id:grantRef.sha,grantRef,migrationSha};
@@ -826,7 +868,7 @@ function runConfirmedC15Dispatcher734(event){
   return {outcome:'C15_EXISTING_APPROVAL_EXPIRED_HOLD',publicationAuthorized:false,
    pending:first['confirmed_input_v1_'+cfg.epoch+'_pending']!==undefined};
  if(first[root+'c2_route']!==undefined){
-  if(successor||first[root+'c15_successor_intent']||first[root+'c15_consumer_rebind_734'])throw Error('C2_TRANSITION');
+  if(successor||first[root+'c15_successor_intent']||!!first[root+'c15_consumer_rebind_734']!==!!first[root+'c15_consumer_rebind_terminal_734'])throw Error('C2_TRANSITION');
   return _c2Dispatcher734_(event,cfg,first,_ownerControlRecordGasEnv1680_(),PropertiesService.getScriptProperties(),
    _confirmedInputGasPort_(cfg),_confirmedInstalledPorts_);
  }

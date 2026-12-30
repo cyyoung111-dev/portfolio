@@ -10,7 +10,7 @@ const modules=['confirmed-input-manifest','trigger-binding','confirmed-source-pu
 const scripts=modules.map(f=>new vm.Script(read(f+'.gs.txt'),{filename:f}))
 const day='2026-12-30',past='2026-12-29',start=Date.parse(day+'T07:30:00+09:00'),midnight=Date.parse('2026-12-31T00:00:00+09:00')
 const handler='runConfirmedC15Dispatcher734',morning='runPortfolioMorningKrxBackfill0845',hourly='runPendingTradeSnapshotRebuild'
-function fixture({dates:givenDates,nav=true,closed=false,asOf=day,legacyPhase=null,legacyArchive=false,futureScope=false,financeRecovery=false,laterWindow=false}={}){
+function fixture({dates:givenDates,nav=true,closed=false,asOf=day,legacyPhase=null,legacyArchive=false,futureScope=false,financeRecovery=false,laterWindow=false,terminalRebind=false,deferredLegacy=false}={}){
  const day=asOf,past=new Date(Date.parse(day)-86400000).toISOString().slice(0,10),start=Date.parse(day+'T07:30:00+09:00'),midnight=Date.parse(day+'T23:59:59+09:00'),dates=givenDates||[day]
  const x=vm.createContext({console:{info(){},log(){}}});for(const sc of scripts)sc.runInContext(x)
  const c=x._confirmedInputCanonical_,h=a=>hash(c(a)),b={},files={},calls={batch:0,read:0,inspect:0,source:0,writer:0},t={now:start}
@@ -76,12 +76,27 @@ function fixture({dates:givenDates,nav=true,closed=false,asOf=day,legacyPhase=nu
   _retryJointInitialAuthority734_(){calls.writer++
    return {date:day,outcome:'JOINT_CASH_EVIDENCE_HELD'}
   }})
+ if(terminalRebind){
+  const act='rolling_domestic_activation_'+planRef.sha,after={[act]:a.activation,control_ref:controlRef,c15_owner_approval_ref:a.ref},
+   before={[act]:{sha:h('old-act')},control_ref:{sha:h('old-control')},c15_owner_approval_ref:{sha:h('old-approval')}}
+  const grantRef=issue('c15-consumer-rebind-734',{scope:'C15_CONSUMER_ONLY_734',ownerApproved:true,approvalReceipt:'issue734-comment-1234567890',
+   consumerSha:a.consumerSha,previousConsumerSha:h('old-consumer'),approvedAt:start-2000,expiresAt:start+1000,before})
+  a.rebindGrantRef=grantRef
+  const mark=issue('c15-rebind-intent-734',{grantRef,after})
+  const receipt={version:1,intentRef:mark,grantRef,outcome:'COMMITTED',targetSha:h(after),controlRef,approvalRef:a.ref,observedAt:start-1000}
+  put('c15_consumer_rebind_734',mark);put('c15_consumer_rebind_terminal_734',{body:receipt,sha:h(receipt)})
+ }
+ if(deferredLegacy){
+  const deferred={position:0,claimSha:h('returned-dirty-claim'),headSha:h(live.head),sourceSha:h(live.source),sourceGeneration:16}
+  const clock={workSha:workRef.sha,positions:[],retired:[],cooldowns:[[0,start-1000]],deferred}
+  put('c15_clock_ack',{...clock,sha:h(clock)})
+ }
  const transition=(ref,undo=false)=>x._c2Transition734_(env,cfg,props,port,ports,ref,undo)
  if(legacyArchive)put('archive_day_'+day+'_consent',{state:'STARTED'});
  if(financeRecovery)put('joint_auto_kmb_'+past,{date:past});
  const m=transition(),fw={...win(day,'C_MARKET_DATE',day),lane:morning,sourceKind:'NAV',navCodes:['F00002'],providerJobShas:jobs.map(h)},fr={...win(past,'C_JOINT_DATE',day),supersedesWindowSha:h(windows[0])};
  const grant=issue('c2-grant-734',{scope:'C2_EXACT_DATED_OBLIGATIONS_734',ownerApproved:true,approvalReceipt:'issue734-comment-1111111111',
-  routeTransitionApproved:true,routeTransitionScope:'C2_ROUTE_POINTER_ONLY_734',preEffectRollbackApproved:true,legacyDrainReviewed:true,legacyDrainObservedAt:start,rawResume:true,backupStorePolicySha:policyRef.sha,approvedAt:start,notBefore:start,expiresAt:midnight,exact:m.exact,consumerSha:a.consumerSha,codeSha:m.codeSha,migrationSha:m.migrationSha,
+  routeTransitionApproved:true,routeTransitionScope:'C2_ROUTE_POINTER_ONLY_734',preEffectRollbackApproved:true,legacyDrainReviewed:true,legacyDrainObservedAt:start,rawResume:true,backupStorePolicySha:policyRef.sha,approvedAt:start,notBefore:start,expiresAt:midnight,exact:m.exact,consumerSha:a.consumerSha,codeSha:m.codeSha,migrationSha:m.migrationSha,legacyRebindTerminalSha:m.rebindTerminalSha,legacyDeferredSha:m.deferred?.sha??null,
   ...(legacyPhase?{legacyMigrationApproved:true,legacyClaimSha:m.legacy.claimSha}:{}),...(legacyArchive?{allowUnresolvedFinance:true}:{}),...(futureScope?{domesticSourceScope:{scope:'C2_EXACT_DOMESTIC_SOURCE_ONLY_734',ownerReviewed:true,providerCollectionAuthorized:true,financialPublicationAuthorized:false,planRef,activationRef:a.activation,policyRef:a.policyRef,consumerSha:a.consumerSha,windows:[{...fw,windowSha:h(fw)}]}}:{}),...(financeRecovery?{financeRecoveryScope:{scope:'C2_EXACT_FINANCE_RECOVERY_734',ownerReviewed:true,financialPublicationAuthorized:true,providerCollectionAuthorized:false,planRef,activationRef:a.activation,policyRef:a.policyRef,consumerSha:a.consumerSha,jointPolicySha:h('joint-policy'),windows:[{...fr,windowSha:h(fr)}]}}:{})})
  const router=transition(grant).change.after
  put('c2_route',router)
@@ -422,3 +437,48 @@ test('old invocation holding pre-switch first batch cannot enter or change legac
  let entered=0;assert.equal(io.tryLock(()=>entered++),null);assert.equal(entered,0);
  const original=f.b[f.root+'c15_due_v1'];assert.throws(()=>io.set(f.root+'c15_due_v1','{}'),/C15_PROPERTY/);assert.equal(f.b[f.root+'c15_due_v1'],original);
 });
+
+test('actual CLEAN due with retained rebind terminal and deferred witness permits exact cutover without deleting evidence',()=>{
+ const f=fixture({terminalRebind:true,deferredLegacy:true,nav:false})
+ const old=f.b[f.root+'c15_clock_ack'],mark=f.b[f.root+'c15_consumer_rebind_734'],terminal=f.b[f.root+'c15_consumer_rebind_terminal_734']
+ assert.equal(f.m.eligible,true);assert.equal(f.m.legacy.kind,'CLEAN')
+ assert.equal(f.m.deferred.resolved,false);assert.equal(f.m.deferred.anchorVerified,true)
+ assert.equal(f.m.rebindTerminalSha,JSON.parse(terminal).sha)
+ assert.equal(f.transition(f.grant,true).change.after,null)
+ f.wake()
+ assert.equal(f.b[f.root+'c15_clock_ack'],old);assert.equal(f.b[f.root+'c15_consumer_rebind_734'],mark)
+ assert.equal(f.b[f.root+'c15_consumer_rebind_terminal_734'],terminal)
+ assert.equal(f.calls.writer,1)
+})
+test('missing, corrupt, wrong approval or altered rebind terminal fails closed',()=>{
+ for(const mode of ['missing','corrupt','wrongApproval','wrongIntent']){
+  const f=fixture({terminalRebind:true});delete f.b[f.ns+'route']
+  const key=f.root+'c15_consumer_rebind_terminal_734',v=JSON.parse(f.b[key])
+  if(mode==='missing')delete f.b[key]
+  else {if(mode==='corrupt')v.sha=f.h('corrupt')
+   if(mode==='wrongApproval'){v.body.approvalRef={sha:f.h('wrong')};v.sha=f.h(v.body)}
+   if(mode==='wrongIntent'){v.body.intentRef={sha:f.h('wrong')};v.sha=f.h(v.body)}
+   f.b[key]=JSON.stringify(v)}
+  assert.throws(()=>f.transition(),/C2_MIGRATION_REBIND/);assert.equal(f.calls.writer,0)
+ }
+})
+test('deferred marker is not a completion and a stale anchor or dirty claim cannot open new route',()=>{
+ for(const mode of ['anchor','dirty','position','hash']){
+  const f=fixture({deferredLegacy:true});delete f.b[f.ns+'route']
+  const k=f.root+'c15_clock_ack',v=JSON.parse(f.b[k]);delete v.sha
+  if(mode==='anchor')v.deferred.headSha=f.h('stale')
+  if(mode==='position')v.deferred.position=1000
+  if(mode==='hash')v.deferred.claimSha='wrong'
+  f.b[k]=JSON.stringify({...v,sha:f.h(v)})
+  if(mode==='dirty'){const d=JSON.parse(f.b[f.root+'c15_due_v1']).body;d.state='DIRTY';f.put('c15_due_v1',{body:d,sha:f.h(d)})}
+  assert.throws(()=>f.transition(),/C2_MIGRATION_DEFERRED/);assert.equal(f.calls.writer,0)
+ }
+})
+test('changing either historical marker after cutover invalidates grant, not an ACK',()=>{
+ for(const mode of ['terminal','deferred']){
+  const f=fixture({terminalRebind:true,deferredLegacy:true,nav:false})
+  if(mode==='terminal'){const v=JSON.parse(f.b[f.root+'c15_consumer_rebind_terminal_734']);v.body.observedAt-=1;v.sha=f.h(v.body);f.put('c15_consumer_rebind_terminal_734',v)}
+  else{const {sha,...v}=JSON.parse(f.b[f.root+'c15_clock_ack']);v.deferred.claimSha=f.h('another');f.put('c15_clock_ack',{...v,sha:f.h(v)})}
+  f.wake();assert.equal(f.calls.writer,0)
+ }
+})
