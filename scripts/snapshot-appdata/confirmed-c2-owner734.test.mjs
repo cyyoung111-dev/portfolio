@@ -6,7 +6,7 @@ import crypto from 'node:crypto'
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex'),read=f=>fs.readFileSync(new URL('./'+f,import.meta.url),'utf8')
 const modules=['confirmed-input-manifest','trigger-binding','confirmed-source-publication','confirmed-regular-operations',
  'confirmed-portable-backup','confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c15-market-valuation734',
- 'confirmed-c15-evidence-sweep734','confirmed-c15-source-frontier734','confirmed-c15-reviewed-source-poll734','confirmed-c2-owner734']
+ 'confirmed-c15-evidence-sweep734','confirmed-c15-dependency734','confirmed-c15-source-frontier734','confirmed-c15-reviewed-source-poll734','confirmed-c2-owner734']
 const scripts=modules.map(f=>new vm.Script(read(f+'.gs.txt'),{filename:f}))
 const day='2026-12-30',past='2026-12-29',start=Date.parse(day+'T07:30:00+09:00'),midnight=Date.parse('2026-12-31T00:00:00+09:00')
 const handler='runConfirmedC15Dispatcher734',morning='runPortfolioMorningKrxBackfill0845',hourly='runPendingTradeSnapshotRebuild'
@@ -373,13 +373,16 @@ test('exact domestic close receipt and retained FX pin read back without a provi
  assert.equal(f.x._c2RetainedSource734_(f.env,f.cfg,f.auth,f.owner.active,fxRoute,source),true);
  assert.equal(f.x._c2RetainedSource734_(f.env,f.cfg,f.auth,f.owner.active,{...fxRoute,targetDate:past},source),false);assert.equal(f.calls.source,0);
 });
-test('one integrated selection installs all 23 declarations, not intermediate six-function deployment',()=>{
+test('one integrated selection installs all 24 declarations, not intermediate six-function deployment',()=>{
  const m=JSON.parse(read('confirmed-c2-owner734.json')),sel=m.integratedSelection;
  const base=vm.createContext({}),future=vm.createContext({});
  const baseModules=['confirmed-input-manifest','trigger-binding','confirmed-source-publication','confirmed-regular-operations','confirmed-portable-backup','confirmed-c-process734-c15','confirmed-operating-entry','confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner','confirmed-c15-dependency734','confirmed-c15-market-valuation734','confirmed-c15-predecessor-receipt734','confirmed-c15-evidence-sweep734'];
  for(const n of baseModules)for(const g of [base,future])vm.runInContext(read(n+'.gs.txt'),g);
  for(const n of ['confirmed-c15-source-frontier734','confirmed-c15-reviewed-source-poll734','confirmed-c2-owner734'])vm.runInContext(read(n+'.gs.txt'),future);
- assert.equal(sel.declarations.length,23);assert.equal(new Set(sel.declarations.map(x=>x.name)).size,23);
+ // Actual server still has the original input authority port (no bounded generation lookup).
+ const livePort=vm.createContext({});vm.runInContext(read('confirmed-input-authority.gs.txt'),livePort);
+ vm.runInContext(String(livePort._confirmedInputGasPort_),base);
+ assert.equal(sel.declarations.length,24);assert.equal(new Set(sel.declarations.map(x=>x.name)).size,24);
  for(const x of sel.declarations){
   assert.equal(base[x.name]?hash(String(base[x.name])):null,x.before,x.name);
   assert.equal(hash(String(future[x.name])),x.after,x.name);
@@ -387,4 +390,5 @@ test('one integrated selection installs all 23 declarations, not intermediate si
  }
  for(const x of sel.declarations)assert.equal(hash(String(base[x.name])),x.after,x.name);
  assert.equal(typeof base._c2Transition734_,'function');
+ assert.equal(hash(String(base._runConfirmedC15Owner734_)),m.dependencies._runConfirmedC15Owner734_.sha);
 });

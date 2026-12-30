@@ -160,8 +160,8 @@
       "sha": "c3c59055cc2637f4d632815f724bb70493e208011cf8209bdc3dede2e405ff37"
     },
     "_runConfirmedC15Owner734_": {
-      "file": "confirmed-c-process734-c15-owner.gs.txt",
-      "sha": "65cc4dbd26aa9ed79beaed73d8f2b329c3c129a3280d36149e5fc2233f21f3ba"
+      "file": "confirmed-c15-dependency734.gs.txt",
+      "sha": "b35a120d64fcc5d57b64b7b158ecd5f7b79184f517188e219428c2e65e94092f"
     },
     "_refreshConfirmedC15Projection734_": {
       "file": "confirmed-c-process734-c15-owner.gs.txt",
@@ -419,12 +419,26 @@
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
         "after": "88349ca639231bf431126b00693b0d894ca55c51d479a8e57fc497696931e250"
+      },
+      {
+        "name": "_confirmedInputGasPort_",
+        "overlay": "confirmed-c15-market-valuation734.gs.txt",
+        "before": "cab025c4ffe7e76b0c4c6d308e239b2b3afc4c644d118b6f9449e35c6e773a15",
+        "after": "028969f53bbabf08338b10034f45534b4a87da9a971366a93a8ff5b6303f5b48"
       }
     ],
     "authorityScope": {
       "recoveryRequiresNewExactReviewedGrant": true,
       "domestic2027RequiresVerifiedActivePlanAndExactSourceGrant": true,
       "unverifiedTwapExcluded": true
+    },
+    "liveReadbackProof": {
+      "observedAtKst": "2026-12-30 23:40",
+      "preservedOwnerSha": "b35a120d64fcc5d57b64b7b158ecd5f7b79184f517188e219428c2e65e94092f",
+      "portBeforeSha": "cab025c4ffe7e76b0c4c6d308e239b2b3afc4c644d118b6f9449e35c6e773a15",
+      "replacementCount": 9,
+      "newDeclarations": 15,
+      "serverOriginalsChanged": false
     }
   }
 }
