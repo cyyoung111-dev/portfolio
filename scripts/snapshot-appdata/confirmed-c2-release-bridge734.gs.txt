@@ -5,7 +5,7 @@ function _ownerC2ReleaseBridgeSha734_(env,wrappers){
  const keys=Object.keys(wrappers).sort(),h=s=>env.hash(String(s).replace(/\r\n/g,'\n'));
  if(!keys.length||keys.some(k=>typeof wrappers[k]!=='function'))throw Error('C2_RELEASE_WRAPPERS');
  return env.hash(_confirmedInputCanonical_([
-  [_ownerC2ReleaseBridgeSha734_,_ownerC2ReleaseResolve734_,_ownerC2ReleaseDispatch734_,_ownerC2ReleaseProbe734_].map(h),
+  [_ownerC2ReleaseBridgeSha734_,_ownerC2ReleaseResolve734_,_ownerC2ReleaseDispatch734_,_ownerC2ReleaseProbe734_,_ownerC2ReleaseActive734_,_ownerC2ReleaseRoute734_].map(h),
   keys.map(k=>[k,h(wrappers[k])])
  ]));
 }
@@ -28,7 +28,7 @@ function _ownerC2ReleaseResolve734_(env,expected,registry,wrappers){
  // active release fingerprint or incur reads/provider calls each dispatch.
  check(h(row.factory)===d.factorySha,'FACTORY_SHA');
  const release=row.factory(Object.freeze({consumerSha:bound,rawConsumerSha:d.rawConsumerSha}));
- check(release&&typeof release.rawConsumer==='function'&&typeof release.rawCode==='function'&&
+ check(release&&typeof release.rawConsumer==='function'&&typeof release.rawCode==='function'&&typeof release.ownerRoute==='function'&&
   c(Object.keys(release.entries||{}).sort())===c(keys)&&keys.every(k=>typeof release.entries[k]==='function'),'EXPORTS');
  const rawConsumer=release.rawConsumer(s=>env.hash(s)),rawCode=release.rawCode(s=>env.hash(s));
  check(rawConsumer===d.rawConsumerSha&&rawCode===d.rawCodeSha&&
@@ -41,14 +41,14 @@ function _ownerC2ReleaseProbe734_(expected){
  const env=_ownerControlRecordGasEnv1680_();
  return _ownerC2ReleaseResolve734_(env,expected,_ownerC2ReleaseRegistry734_(),_ownerC2ReleaseWrappers734_()).proof;
 }
-function _ownerC2ReleaseDispatch734_(entry,args){
+function _ownerC2ReleaseActive734_(entry){
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null'),
   check=(ok,k)=>{if(!ok)throw Error('C2_RELEASE_'+k);},c=_confirmedInputCanonical_;
  check(cfg&&cfg.projectId===env.projectId(),'CONFIG');
  const root='confirmed_install_'+cfg.epoch+'_',read=k=>JSON.parse(env.get(root+k)||'null');
  const controlRef=read('control_ref'),approvalRef=read('c15_owner_approval_ref');
  const physical=['runConfirmedC15Dispatcher734','runConfirmedPortableBackup2230','ownerRefreshSingleWriterClock734'];
- if(!controlRef&&physical.includes(entry))return {outcome:'C2_RELEASE_CONTROL_CLOSED',publicationAuthorized:false};
+ if(!controlRef&&physical.includes(entry))return null;
  check(controlRef?.sha&&approvalRef?.sha,'CONTROL_CLOSED');
  // Immutable authority (not a mutable release pointer/hint) selects the code.
  // The chosen release still performs its existing exact trigger UID, source,
@@ -60,6 +60,17 @@ function _ownerC2ReleaseDispatch734_(entry,args){
   ctl.c15ApprovalSha===approvalRef.sha,'ACTIVE_AUTHORITY');
  const chosen=_ownerC2ReleaseResolve734_(env,a.consumerSha,_ownerC2ReleaseRegistry734_(),_ownerC2ReleaseWrappers734_());
  check(c(read('control_ref'))===c(controlRef)&&c(read('c15_owner_approval_ref'))===c(approvalRef)&&env.now()<a.expiresAt,'DRIFT');
- check(Object.prototype.hasOwnProperty.call(chosen.release.entries,entry)&&Array.isArray(args),'ENTRY');
+ return {chosen,env,cfg};
+}
+function _ownerC2ReleaseDispatch734_(entry,args){
+ const active=_ownerC2ReleaseActive734_(entry);
+ if(!active)return {outcome:'C2_RELEASE_CONTROL_CLOSED',publicationAuthorized:false};
+ const {chosen}=active;
+ if(!Object.prototype.hasOwnProperty.call(chosen.release.entries,entry)||!Array.isArray(args))throw Error('C2_RELEASE_ENTRY');
  return chosen.release.entries[entry](...args);
+}
+function _ownerC2ReleaseRoute734_(phase,grantRef=null){
+ if(!(phase==='PREVIEW'&&grantRef===null)&&!(['COMMIT','ROLLBACK'].includes(phase)&&/^[a-f0-9]{64}$/.test(grantRef?.sha||'')))throw Error('C2_RELEASE_ROUTE_PHASE');
+ const active=_ownerC2ReleaseActive734_('OWNER_ROUTE');
+ return active.chosen.release.ownerRoute(active.env,active.cfg,phase,grantRef);
 }

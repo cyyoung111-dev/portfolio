@@ -13,18 +13,20 @@ const declaration=(source,name)=>{
 };
 function fixture(){
  const oldNames=['_rollingPublicationConsumerSha734_','runConfirmedC15Dispatcher734',...Array.from({length:8},(_,i)=>'_selected'+i+'_'),'_confirmedInputGasPort_','_runConfirmedScheduledBackup_'];
- const newNames=['_c2CodeSha734_','_c15ExactApprovedSourceOnly734_',...Array.from({length:15},(_,i)=>'_new'+i+'_')];
+ const newNames=['_c2CodeSha734_','_c15ExactApprovedSourceOnly734_','_c2Transition734_','_c2CommitRoute734_',...Array.from({length:13},(_,i)=>'_new'+i+'_')];
  const old=oldNames.map(n=>'function '+n+'(){return "OLD";}');
  const after=[...oldNames,...newNames].map(n=>n==='_rollingPublicationConsumerSha734_'?'function '+n+'(hash){return hash("raw consumer");}':
   n==='_c2CodeSha734_'?'function '+n+'(hash){return hash("raw code");}':
   n==='runConfirmedC15Dispatcher734'?'function '+n+'(event){return _unchangedCaller_(event);}':
+  n==='_c2Transition734_'?'function '+n+'(){return {preview:true,writes:0};}':
+  n==='_c2CommitRoute734_'?'function '+n+'(env,cfg,props,port,ports,grant,rollback){return {grant:grant.sha,rollback,writes:0};}':
   'function '+n+'(){return "NEW";}');
  const deps=Array.from({length:52},(_,i)=>'function _dep'+i+'_(){return '+i+';}');
  const depsMap=Object.fromEntries(deps.map((s,i)=>['_dep'+i+'_',{sha:hash(s),file:'deps'}]));
  const globals=['function _unchangedCaller_(event){return _selected0_()+":"+event.triggerUid;}',
   'function runConfirmedPortableBackup2230(){return _selected1_();}',
   'function ownerRefreshSingleWriterClock734(){return _selected2_();}',
-  'function _makeConfirmedInputAuthority_(){return {};}', 'function _ownerLease734Renew_(){}','function _refreshConfirmedC15Projection734_(){}','function _makeConfirmedInstalledOwnerPorts_(){}','function _makeConfirmedPortfolioRuntime_(){}','function _unrelatedUiHtml_(){return "LARGE UI NOT NEEDED";}'];
+  'function _makeConfirmedInputAuthority_(){return {};}','function _confirmedInstalledPorts_(){return {};}', 'function _ownerLease734Renew_(){}','function _refreshConfirmedC15Projection734_(){}','function _makeConfirmedInstalledOwnerPorts_(){}','function _makeConfirmedPortfolioRuntime_(){}','function _unrelatedUiHtml_(){return "LARGE UI NOT NEEDED";}'];
  const files=[{name:'appsscript',type:'JSON',source:'{}'},{name:'Code',type:'SERVER_JS',source:[...old,...globals,...deps].join('\n')},{name:'Index',type:'HTML',source:'<b>unchanged</b>'}];
  const manifest={candidateOnly:true,integratedSelection:{requiresWholeMixedImage:true,declarations:[...oldNames,...newNames].map((name,i)=>({name,overlay:'overlay',before:i<12?hash(old[i]):null,after:hash(after[i])}))},dependencies:depsMap};
  return {files,originalWitness:fileWitness(files),manifest,overlays:{overlay:after.join('\n')},rawConsumerSha,rawCodeSha};
@@ -32,7 +34,7 @@ function fixture(){
 let f=fixture(),bundle=compileC2Release(f);
 function runtime(b=bundle){
  const x=vm.createContext({}),pins=new Map(),records=new Map(),calls={read:0},clock={now:1000},cfg={epoch:'fixture',projectId:'fixture-project'};
- x._confirmedInputCanonical_=canon;
+ x._confirmedInputCanonical_=canon;x.PropertiesService={getScriptProperties:()=>({})};
  x._ownerControlRecordGasEnv1680_=()=>({hash,now:()=>clock.now,projectId:()=>cfg.projectId,get:k=>pins.get(k)??null});
  x._readJointCashRecord734_=(env,cfg,ref,kind)=>{calls.read++;const v=records.get(ref.sha);assert.equal(v.kind,kind);return v};
  vm.runInContext(b.inactiveGs+'\n'+bridge+'\n'+buildBridgeWrappers(b.descriptor)+'\n'+buildRegistry([b.descriptor]),x);
@@ -75,7 +77,7 @@ test('real candidate bytes and dependency closure compile inside dormant factory
  const changed=new Set(rows.map(r=>r.name));
  const originals=rows.filter(r=>r.before!==null).map(r=>'function '+r.name+'(){return "OLD";}');
  const deps=Object.entries(m.dependencies).filter(([n])=>!changed.has(n)).map(([n,d])=>declaration(of[d.file],n));
- for(const n of RELEASE_ENTRIES)if(!changed.has(n)&&!m.dependencies[n])originals.push('function '+n+'(){return "OLD";}');
+ for(const n of [...RELEASE_ENTRIES,'_confirmedInstalledPorts_'])if(!changed.has(n)&&!m.dependencies[n])originals.push('function '+n+'(){return "OLD";}');
  const files=[{name:'appsscript',type:'JSON',source:'{}'},{name:'SyntheticOriginal',type:'SERVER_JS',source:[...originals,...deps].join('\n\n')}];
  const result=compileC2Release({files,originalWitness:fileWitness(files),manifest:{...m,integratedSelection:{...m.integratedSelection,declarations:rows}},overlays:of,rawConsumerSha:hash('fixture-not-live'),rawCodeSha:hash('fixture-not-live')});
  const x=vm.createContext({});vm.runInContext(files[1].source,x);vm.runInContext(result.inactiveGs,x);
@@ -165,4 +167,13 @@ test('one-time bootstrap emits exact staged, wrapper-only and rollback images pl
  const bridgeSha=y._ownerC2ReleaseBridgeSha734_({hash},y._ownerC2ReleaseWrappers734_());
  // canonical function supplied by the actual project; fixture should inject.
  assert.equal(bridgeSha,p.bridgeSha);
+});
+test('private route preview and exact grant commit reach existing C2 route API, not a Writer',()=>{
+ const r=runtime();
+ const prev=r.x._ownerC2ReleaseRoute734_('PREVIEW');assert.equal(prev.preview,true);assert.equal(prev.writes,0);
+ assert.throws(()=>r.x._ownerC2ReleaseRoute734_('COMMIT'),/ROUTE_PHASE/);
+ const grant={sha:hash('exact-route-grant')};
+ assert.equal(r.x._ownerC2ReleaseRoute734_('COMMIT',grant).grant,grant.sha);
+ assert.equal(r.x._ownerC2ReleaseRoute734_('ROLLBACK',grant).rollback,true);
+ r.set('control_ref',null);assert.throws(()=>r.x._ownerC2ReleaseRoute734_('COMMIT',grant),/CONTROL_CLOSED/);
 });

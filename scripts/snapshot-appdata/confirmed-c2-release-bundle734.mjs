@@ -151,14 +151,15 @@ export function compileC2Release({files,originalWitness,manifest,overlays,entrie
  // Factory initialization is reviewed inert; its implementation isn't invoked
  // by loading the file, and it exposes no generic dispatch from the editor.
  const core=rebindTemplate?buildRebindCore(rebindTemplate,originalFiles):null;
- const closure=lexicalClosure(mixed,[...entryNames,...rows.map(r=>r.name),...Object.keys(dependencies)],core);
+ const closure=lexicalClosure(mixed,[...entryNames,...rows.map(r=>r.name),...Object.keys(dependencies),'_confirmedInstalledPorts_','_c2Transition734_','_c2CommitRoute734_'],core);
  const body=closure.body+(core?'\n;\n'+core:'');
  const exportList=entryNames.map(n=>JSON.stringify(n)+':'+n).join(',');
  const factory='function '+factoryName+'(__c2ReleaseBinding){\n'+body+
   '\nconst __c2ReleaseRawConsumer=_rollingPublicationConsumerSha734_;\n'+
   'const __c2ReleaseRawCode=_c2CodeSha734_;\n'+
   '_rollingPublicationConsumerSha734_=function(hash){const raw=__c2ReleaseRawConsumer(hash);if(raw!==__c2ReleaseBinding.rawConsumerSha)throw Error("C2_RELEASE_RAW_CONSUMER");return __c2ReleaseBinding.consumerSha;};\n'+
-  'return Object.freeze({entries:Object.freeze({'+exportList+'}),rawConsumer:__c2ReleaseRawConsumer,rawCode:__c2ReleaseRawCode'+(core?',ownerOpenCore:_confirmedC15Rebind734_':'')+'});\n}';
+  'const __c2ReleaseOwnerRoute=function(env,cfg,phase,grantRef){const port=_confirmedInputGasPort_(cfg),ports=_confirmedInstalledPorts_(),props=PropertiesService.getScriptProperties();if(phase===\"PREVIEW\"&&grantRef===null)return _c2Transition734_(env,cfg,props,port,ports,null);if((phase===\"COMMIT\"||phase===\"ROLLBACK\")&&/^[a-f0-9]{64}$/.test(grantRef?.sha||\"\"))return _c2CommitRoute734_(env,cfg,props,port,ports,grantRef,phase===\"ROLLBACK\");throw Error(\"C2_RELEASE_ROUTE_PHASE\");};\n'+
+  'return Object.freeze({entries:Object.freeze({'+exportList+'}),rawConsumer:__c2ReleaseRawConsumer,rawCode:__c2ReleaseRawCode,ownerRoute:__c2ReleaseOwnerRoute'+(core?',ownerOpenCore:_confirmedC15Rebind734_':'')+'});\n}';
  new vm.Script(factory,{filename:factoryName});
  const descriptor={releaseId:imageSha,factoryName,factorySha:sha(factory),rawConsumerSha,rawCodeSha,entries:entryNames,originalFiles,mixedFiles,
   manifestSha:sha(JSON.stringify([rows.map(r=>[r.name,r.before,r.after]),Object.entries(dependencies).sort().map(([n,d])=>[n,d.sha])])),dependencyNames:Object.keys(dependencies).sort(),selectedNames:rows.map(r=>r.name).sort(),closureNames:closure.included,excludedNames:closure.excluded,rebindCoreSha:core?sha(core):null,rebindTemplateSha:rebindTemplate?sha(lf(rebindTemplate)):null};
@@ -211,7 +212,7 @@ export function buildBootstrap(bundle,bridgeSource){
  for(const n of d.entries){const before=orig.functions.get(n),after=overlayDecl(wrappersText,n);
   check(before,'BOOTSTRAP_ENTRY',n);refs.set(n,{...before,code:after});
  }
- const bridgeNames=['_ownerC2ReleaseBridgeSha734_','_ownerC2ReleaseResolve734_','_ownerC2ReleaseDispatch734_','_ownerC2ReleaseProbe734_'];
+ const bridgeNames=['_ownerC2ReleaseBridgeSha734_','_ownerC2ReleaseResolve734_','_ownerC2ReleaseDispatch734_','_ownerC2ReleaseProbe734_','_ownerC2ReleaseActive734_','_ownerC2ReleaseRoute734_'];
  const bridgeSha=sha(JSON.stringify([bridgeNames.map(n=>sha(overlayDecl(bridgeSource,n))),d.entries.map(n=>[n,sha(refs.get(n).code)])]));
  const bound=descriptorBinding(d,bridgeSha),registry=buildRegistry([d]);
  const newStage=[
