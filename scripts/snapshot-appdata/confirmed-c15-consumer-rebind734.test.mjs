@@ -672,3 +672,22 @@ test('반복 전환 · 새 임시 owner 모듈과 8개 선언 지문 고정',()=
  assert.equal(hash(String(ctx._confirmedC15Rebind734_)),m.coreSha);
  assert.deepEqual(m.declarations,JSON.parse(file('confirmed-c15-phase-budget734.json')));
 });
+
+test('실운영 구조 합성 · 이전 완료 marker + CLEAN 분리 전환을 함께 검증',()=>{
+ const f=repeatFixture({cleanStage:true,clockMode:true,longClock:true});
+ const r=f.invoke('STAGE',f.grant,null);
+ f.call('FENCE',{intentRef:r.intent});f.x._rollingPublicationConsumerSha734_=()=>f.next;f.call('OPEN');
+ f.env.remove(f.root+terminalKey); // simulate legacy terminal marker
+ f.set('renew_receipt_734',{triggerVerified:true,operatingSchedules:2,mode:'CONFIRMED',outcome:'RENEWED',
+   controlSha:f.read('control_ref').sha,sourceGeneration:16,expiresAt:f.expiresAt});
+ const prior=f.read(rebindMarker),third=hash('third');
+ f.env.now=()=>f.now+1;const p=f.invoke('PREVIEW');
+ assert.equal(p.predecessorOutcome,'COMMITTED');assert.equal(p.cleanStageEligible,true);
+ const n=advanceGrant(f,third,{cleanStageApproved:true,clockHoldApproved:true,expiresAt:f.now+600000});
+ const next=f.invoke('STAGE',n.grant,null);assert.deepEqual(f.read(rebindMarker),prior);
+ assert.equal(n.call('FENCE',{intentRef:next.intent}).outcome,'FENCED');
+ f.x._rollingPublicationConsumerSha734_=()=>third;
+ assert.equal(n.call('OPEN').outcome,'C15_REBOUND_READBACK');
+ assert.deepEqual(f.get(f.read(rebindMarker)).predecessorRef,prior);
+ assert.equal(f.read(terminalKey).body.outcome,'COMMITTED');
+});

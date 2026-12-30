@@ -275,3 +275,6 @@ test('indexed mutation receipts retain exact latest-row hash and uniqueness chec
   assert.throws(()=>manifest(q),/MUTATION_ROW_DRIFT/);
  }
 });
+
+// C15 owner-editor recovery and recurring rebind lifecycle are part of required CI.
+import './snapshot-appdata/confirmed-c15-consumer-rebind734.test.mjs';
