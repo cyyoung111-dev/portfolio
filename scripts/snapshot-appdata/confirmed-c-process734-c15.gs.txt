@@ -493,17 +493,21 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
    if(r.outcome==='REPAIR_ON_ENTRY'){r=reconcile(event);if(r.outcome==='INDEX_VERIFIED')r=wake(event,false,startedAt);}
    return r;
   };
+  // Only these verified read-phase conflicts may retry. In particular,
+  // the final work read can drift when the existing renewal CAS commits.
+  // Re-admit from fresh authority, never reuse the stale work proof.
+  // A dispatch (even with no response) or unknown write is never retried.
+  const readConflict=e=>['C15_ADMISSION_BUSY','C15_WORK_DRIFT','C15_OWNER_DRIFT'].includes(e?.message);
+  const deferred=e=>e.message==='C15_ADMISSION_BUSY'?'ADMISSION_BUSY_DEFERRED':'READ_STATE_DRIFT_DEFERRED';
   let result;
   try{result=cycle();}
   catch(e){
-   if(e?.message!=='C15_ADMISSION_BUSY')throw e;
-   // Owner renewal and dispatcher start 25 seconds apart. Retry ONLY the
-   // admission read once, from fresh state, never an already-dispatched lane.
+   if(!readConflict(e))throw e;
    if(dispatchStarted||io.now()-startedAt>=90000||!io.mayStart(35000))
-    result=stop(dispatchStarted?'RECONCILE_REQUIRED':'ADMISSION_BUSY_DEFERRED');
+    result=stop(dispatchStarted?'RECONCILE_REQUIRED':deferred(e));
    else{reusable=null;try{result=cycle();}catch(e2){
-    if(e2?.message!=='C15_ADMISSION_BUSY')throw e2;
-    result=stop(dispatchStarted?'RECONCILE_REQUIRED':'ADMISSION_BUSY_DEFERRED');
+    if(!readConflict(e2))throw e2;
+    result=stop(dispatchStarted?'RECONCILE_REQUIRED':deferred(e2));
    }}
   }
   // Real terminal receipt, exact SAME date and next logical stage only.
@@ -521,7 +525,7 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
     prev.route==='C_JOINT_DATE'?['C_EVALUATE_DATE']:[];
    if(!task||date!==prev.date||stages.has(id)||!allowed.includes(task.route)||!io.mayStart(task.costMs))break;
    lastTerminal=null;try{result=wake(event,false,startedAt);}catch(e){
-    if(e?.message!=='C15_ADMISSION_BUSY')throw e;result=stop('ADMISSION_BUSY_DEFERRED');break;
+    if(!readConflict(e))throw e;result=stop(deferred(e));break;
    }
   }
   // No additional reads, stored data, secrets, or per-idle logs.

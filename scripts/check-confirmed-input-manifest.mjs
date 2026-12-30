@@ -276,5 +276,6 @@ test('indexed mutation receipts retain exact latest-row hash and uniqueness chec
  }
 });
 
-// C15 owner-editor recovery and recurring rebind lifecycle are part of required CI.
-import './snapshot-appdata/confirmed-c15-consumer-rebind734.test.mjs';
+// C15 entry, replay, recovery and the owner-editor rebind (imported by the
+// schedule suite) are one required CI pass, not separate duplicate imports.
+import './snapshot-appdata/confirmed-c-process734-schedule.test.mjs';

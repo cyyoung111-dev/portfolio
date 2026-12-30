@@ -6,7 +6,7 @@ function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef,priorClockRaw=nul
  const input=_confirmedInputGasPort_(cfg),authority=_makeConfirmedInputAuthority_(input,cfg);
  const code=[
   [_confirmedC15Index734_,"6a317bdcd5fdb661f9a4d4fee0b6a9ac2b1b489a8281c6a92bdf810fb6f31fbd","2223ec8871dfa67fe163e688b18d1849528d1324a4ecc6de4d590b1d74c908e0"],
-  [_makeConfirmedC15Adapter734_,"48861777afaf6ff9b51c325ec1d7d26b2a57db14b967f69779f36c36c64439ec","b46e6c3a7a7b9d2e040e60fccf9ab585677b3d5a4679690d415abebd76d2f431"],
+  [_makeConfirmedC15Adapter734_,"48861777afaf6ff9b51c325ec1d7d26b2a57db14b967f69779f36c36c64439ec","ccce3ac63e19708b0c872f5c94239aa550d613c424703fbc7516c6fd7f3a0f36"],
   [_confirmedC15GasPorts734_,"684c8370135818cba930ca5baae4907a13436346a90ed7b624c14b2aaa1b1129","6e867dbcac1f548a116d338f251f7beeb596e4b739624af38a325b1f0e59cf5a"],
   [_runConfirmedC15Owner734_,"84670eaa9944e15e1a8403650223c9965d064dbc050b76dc57f1d93addf3e59e","65cc4dbd26aa9ed79beaed73d8f2b329c3c129a3280d36149e5fc2233f21f3ba"],
   [typeof _confirmedC15PhaseBudget734_==='function'?_confirmedC15PhaseBudget734_:null,null,"19eb851d65aea11f1d7e47ee577d1dadeb952d0f372aa2ce8cd81d520dbaa43d"],

@@ -2061,3 +2061,17 @@ test('C15 entry protocol: second CAS conflict and unknown entry write never invo
   assert.equal(JSON.parse(x.s.raw).body.dispatchPhase,lost?'ENTERED':'PREPARED');
  }
 });
+
+test('C15 read-phase drift: fresh admission once; continued drift or post-entry uncertainty never re-invokes work',()=>{
+ for(const code of ['C15_WORK_DRIFT','C15_OWNER_DRIFT']){
+  for(const persistent of [false,true]){
+   const x=c15();x.seed(x.task(0,599,660));let calls=0;
+   const work=x.io.readVerifiedWork;x.io.readVerifiedWork=()=>{if(++calls===1||persistent)throw Error(code);return work();};
+   assert.equal(x.index.scheduled(x.event).outcome,persistent?'READ_STATE_DRIFT_DEFERRED':'INDEX_VERIFIED');
+   assert.equal(calls,2);assert.equal(x.counters.lanes,persistent?0:1);
+  }
+  const x=c15();x.seed(x.task(0,599,660));let reads=0;
+  x.io.readVerifiedReconciliation=()=>{reads++;throw Error(code);};
+  assert.equal(x.index.scheduled(x.event).outcome,'RECONCILE_REQUIRED');assert.equal(reads,1);assert.equal(x.counters.lanes,1);
+ }
+});
