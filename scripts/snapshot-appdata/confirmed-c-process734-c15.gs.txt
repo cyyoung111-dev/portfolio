@@ -181,7 +181,11 @@ function _confirmedC15Index734_(plan,proof,now,hash){
  if(!int(now)||!proof||proof.complete!==true||!hex(proof.policySha)||!hex(proof.sourceSha)||!hex(proof.shardsSha)||
     !int(proof.auditAt)||proof.auditAt<=now||!Array.isArray(proof.tasks)||proof.tasks.length>490||
     !int(proof.revision)||proof.revision<1||proof.uncertain!==false)fail();
- const dates=new Map(),maintenance=[],maintenanceHeld=[],maintenanceMissed=[],seen=new Set(),targets=new Set();
+ const dates=new Map(),dateTasks=new Map(),dueSources=new Map(),maintenance=[],maintenanceHeld=[],maintenanceMissed=[],seen=new Set(),targets=new Set();
+ const source=t=>t?.fullRole===false&&hex(t.windowSha)&&hex(t.obligationSha)&&
+   (t.route==='C_FX_DATE'||t.route==='C_MARKET_DATE'&&['NAV','CLOSE'].includes(t.sourceKind));
+ const joint=t=>t?.route==='C_JOINT_DATE'&&t.fullRole===false&&hex(t.windowSha)&&hex(t.obligationSha);
+ const due=r=>r[0]<=now&&r[1]>now;
  for(const t of proof.tasks){
   const n=plan.lanes.indexOf(t.lane);
   if(n<0||!day(t.date)||!day(t.runDay)||t.date>t.runDay||!hex(t.planSha)||!hex(t.jobSha)||
@@ -234,8 +238,14 @@ function _confirmedC15Index734_(plan,proof,now,hash){
    maintenance.push(row);continue;
   }
   const old=dates.get(t.date);
-  if(!old||row[0]<old[0]||row[0]===old[0]&&row[1]<old[1])dates.set(t.date,row);
+  const earlier=(x,y)=>!y||x[0]<y[0]||x[0]===y[0]&&x[1]<y[1];
+  if(earlier(row,old)){dates.set(t.date,row);dateTasks.set(t.date,t);}
+  if(source(t)&&due(row)&&earlier(row,dueSources.get(t.date)))dueSources.set(t.date,row);
  }
+ // Only replace the ordinary earliest joint row with an already due exact
+ // prerequisite. Never bypass a missed window or invent a future slot.
+ for(const [date,row] of dates)if(joint(dateTasks.get(date))&&due(row)&&dueSources.has(date))
+  dates.set(date,dueSources.get(date));
 
  const rows=[...dates.values()].sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[3].localeCompare(b[3]));
  // Constant-size summary commits the complete frontier, never a truncated queue.
@@ -391,6 +401,11 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
    return stop(io.pendingReadback(run,a,s));
   }
   if(!valid(s))return stop('AUTHORITY_HELD');
+  // A due or repair wake must not compete with the 31-minute control guard.
+  // Pending readback above is not deferred. Idle wakes stay read-only/cheap.
+  if(Number.isSafeInteger(s.renewalUntil)&&s.renewalUntil-now<=31*60000&&
+     (!old||old.state!=='CLEAN'||old.pointerSha!==pointers(s)||old.view?.auditAt<=now||dueRow(old.view||{},now)))
+   return stop('RENEWAL_PRIORITY');
   if(!old||old.state!=='CLEAN'||old.pointerSha!==pointers(s)||old.expiresAt<=now||
      !Number.isSafeInteger(old.view?.auditAt)||old.view.auditAt<=now)return stop(repair?'REPAIR_ON_ENTRY':'RECONCILE_REQUIRED');
   const next=dueRow(old.view,now);
@@ -405,8 +420,15 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
   if(!job||job.runDay>='2027-01-01'&&proof.successorProviderVerified!==true&&
      !(['C_EVALUATE_DATE','C_HISTORY_DATE'].includes(job.route)&&
        Array.isArray(proof.storedSuccessorWindows)&&proof.storedSuccessorWindows.includes(job.windowSha)))return stop('PROVIDER_HELD');
-  const enough=()=>io.now()>=earliest&&io.now()+job.costMs<Math.min(deadline,a.expiresAt,s.expiresAt)&&
-   io.now()+job.costMs<startedAt+330000&&io.mayStart(job.costMs);
+  const enough=()=>{
+   // The reviewed cost is still the whole-work upper bound. The owner may
+   // admit a smaller, independently budgeted first phase only on a pinned
+   // unstarted exact joint route; all irreversible phases retain their own gates.
+   const need=typeof io.phaseBudget==='function'?io.phaseBudget(job,a):job.costMs;
+   return Number.isSafeInteger(need)&&need>0&&need<=job.costMs&&io.now()>=earliest&&
+    io.now()+need<Math.min(deadline,a.expiresAt,s.expiresAt,s.renewalUntil??Infinity)&&
+    io.now()+need<startedAt+330000&&io.mayStart(need);
+  };
   if(!enough())return stop('DEADLINE_OR_BACKUP_HELD');
   if((job.route||job.windowSha)&&(typeof io.verifyRoute!=='function'||!io.verifyRoute(job,a)))return stop('ROUTE_HELD');
   if(!Number.isSafeInteger(old.generation+1))return stop('GENERATION_HELD');
@@ -524,6 +546,7 @@ function _confirmedC15GasPorts734_(cfg,plan,owner){
    return {head,maintenance,inputPins:pins.some(k=>all[root+k]!==undefined)?hash(c(pins.map(k=>all[root+k]??null))):null,raw:all[key]??null,pending:all[input+'pending']!==undefined,active,renewalVerified,
    activation:active&&read(root+'rolling_domestic_activation_'+active.sha),
    approval:read(root+'c15_owner_approval_ref'),registrySha:link?.targetSha,consumerSha:link?.consumerSha,
+   renewalUntil:lease?.expiresAt,
    workPins:hash(c(pins.slice(0,-1).map(k=>all[root+k]??null))),sourceSha:link?.sourceSha,expiresAt:link?.expiresAt,changeVersion:link?.changeVersion,controlSha:ctrl?.sha};
  }
  return {...owner,hash,bytes,batch,now:()=>Date.now(),runNonce:()=>Utilities.getUuid(),

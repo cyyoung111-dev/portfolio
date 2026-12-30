@@ -328,6 +328,34 @@ function _confirmedC15MaintenanceRecovery734_(old,task,pos,clock,s,now,hash,cano
 // budget runs out, without setting automaticResumeRequired. Do not leave the
 // C scheduler permanently DIRTY for such a known stop. Receipt failures,
 // provider exceptions and ambiguous in-flight attempts remain held.
+// Exact absent journal only. STARTED/committed/unknown keep the reviewed
+// full budget. 150s existing candidate gate + 30s admission margin.
+// This is a first-phase admission threshold, never publication authority.
+function _confirmedC15PhaseBudget734_(t,journalRaw){
+ return t?.route==='C_JOINT_DATE'&&t.fullRole===false&&t.operation===t.route&&
+  t.costMs===300000&&journalRaw===null?180000:t?.costMs;
+}
+function _confirmedC15ScopedBudget734_(now,ms,deadline,approvalUntil,controlUntil,globalMayStart){
+ return [now,ms,deadline,approvalUntil,controlUntil].every(Number.isSafeInteger)&&ms>0&&
+  now+ms<Math.min(deadline,approvalUntil,controlUntil)&&globalMayStart(ms)===true;
+}
+// Bounded machine-readable evidence codes only; no raw provider payload or financial values.
+function _confirmedC15HeldEvidence734_(result){
+ if(result?.outcome!=='JOINT_CASH_EVIDENCE_HELD')return undefined;
+ const kinds=['closingPrices','F00001','F00002','fx','closeout','impact','plan','ledger','nav','source','backup'];
+ const reasons=['SOURCE_RECEIPT_MISSING','NO_PUBLISHED_ROWS','PROVIDER_UNAVAILABLE','SESSION_NOT_READY',
+ 'PARTIAL_SOURCE_ONLY','NON_COLLECTION_DAY','SOURCE_OR_PLAN_REPLAY_REQUIRED','SOURCE_REPLAY_REQUIRED',
+ 'NO_RETAINED_FX_RECEIPT','AWAITING_SCHEDULED_FX_RECEIPT','OLDER_DATES_REQUIRE_OWN_PROOF','FX_BASELINE_CONFLICT',
+ 'CLOSEOUT_BASELINE_CHANGED','END_OF_DAY_CONTINUITY_UNVERIFIED','TARGET_DAY_NOT_ENDED','LATER_DATES_REQUIRE_EXACT_COVERAGE',
+ 'LATER_INPUT_COVERAGE_REQUIRES_REVIEW','NO_REVIEWED_PLAN','CARRYOVER_UNVERIFIED','YEAR_END_OBSERVATION_SCOPE_UNVERIFIED'];
+ const seen=new Set(),out=[];
+ for(const m of Array.isArray(result.missing)?result.missing.slice(0,12):[]){
+  const kind=kinds.includes(m?.kind)?m.kind:'OTHER',reason=reasons.includes(m?.reason)?m.reason:'UNCLASSIFIED';
+  const key=kind+':'+reason;if(!seen.has(key)){seen.add(key);out.push({kind,reason});}
+ }
+ if(!out.length)out.push({kind:'OTHER',reason:reasons.includes(result.reason)?result.reason:'UNCLASSIFIED'});
+ return out;
+}
 function _confirmedC15ReturnedDeferral734_(route,result){
  if(!route||result?.confirmed===true||result?.sourceEvidenceVerified===true)return false;
  // A returned maintenance-only no-op or bounded hold is never a financial acknowledgement.
@@ -902,6 +930,12 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
     (v,locked)=>current()&&(locked||state().controlSha===checked.controlSha));
   },
   mayStart:ms=>Number.isSafeInteger(ms)&&env.now()+ms<started+330000&&!hold(),
+  phaseBudget(t,a){
+   // Read only the named exact journal for a currently bound joint route.
+   const joint=t.route==='C_JOINT_DATE'&&t.fullRole===false&&t.operation===t.route&&t.costMs===300000;
+   if(!joint||a!==checked.approval||ptr('control_ref')?.sha!==checked.controlSha)return t.costMs;
+   return _confirmedC15PhaseBudget734_(t,env.get(root+'joint_market734_'+t.date));
+  },
   verifyRoute:(t,a)=>!!_confirmedC15Route734_(env,cfg,t,checked.active,a),
   verifyCurrentFence(run,t,a,claim){
    const fresh=state(),v=authority.inspect(),s=io.batch(key);
@@ -924,8 +958,13 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
      adapter.pointers(s)===claim.pointerSha&&env.now()<Math.min(t.deadline,a.expiresAt)&&
      same(JSON.parse(s.raw||'null')?.body??null,claim);
    };
-   const result=_dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,{mayStart:io.mayStart,backupHoldReason:hold});
-   try{console.info(JSON.stringify({kind:'C15_LOGICAL_OUTCOME',date:t.date,route:t.route,outcome:result?.outcome||result?.status||'NO_WORK',reason:result?.reason&&/^[A-Z0-9_]{1,60}$/.test(result.reason)?result.reason:undefined}));}catch(_){}
+   const phases=[];
+   const scopedBudget=ms=>_confirmedC15ScopedBudget734_(env.now(),ms,t.deadline,a.expiresAt,checked.controlUntil,io.mayStart);
+   const trace=(phase,status)=>{if(phases.length<40&&/^JOINT_[A-Z_]{1,40}$/.test(phase)&&['STARTED','RETURNED','FAILED','DEFERRED','SKIPPED_NEGATIVE_NAV','SKIPPED_DOMESTIC_HELD'].includes(status))
+     phases.push([phase,status,env.now()-started]);};
+   const result=_dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,{mayStart:scopedBudget,backupHoldReason:hold,trace});
+   try{console.info(JSON.stringify({kind:'C15_LOGICAL_OUTCOME',date:t.date,route:t.route,outcome:result?.outcome||result?.status||'NO_WORK',reason:result?.reason&&/^[A-Z0-9_]{1,60}$/.test(result.reason)?result.reason:undefined,
+    missing:_confirmedC15HeldEvidence734_(result),...(route.mode==='C_JOINT_DATE'&&phases.length?{phases}: {})}));}catch(_){}
    if(route.mode==='C_JOINT_DATE'){
     // Successful exact joint outcomes require independently re-read saved
     // row/journal evidence. A known nonwriting wait stays pending; an unknown

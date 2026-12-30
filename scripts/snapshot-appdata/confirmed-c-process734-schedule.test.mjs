@@ -1532,6 +1532,8 @@ test('C15 selected mixed source: load exact declarations together, preserve stri
  assert.equal(new Set(maintenance.map(r=>r[1])).size,5);
  assert.equal(new Set(rows.map(r=>r[1])).size,32);
  assert.equal(new Set(followup.map(r=>r[1])).size,6);
+ const phase=JSON.parse(readFileSync(new URL('./confirmed-c15-phase-budget734.json',import.meta.url)));assert.equal(phase.length,8);
+ const latest=(f,n,base)=>{const d=phase.find(x=>x[0]===f&&x[1]===n);if(d)assert.equal(d[2],base,n+' phase anchor');return d?.[3]||base;};
  const mixed=vm.createContext({}),files=new Map();
  for(const [f,n,prior,next] of rows){
   if(f.startsWith('owner-writer-renewal'))continue; // #1701 is an external patch anchor
@@ -1539,12 +1541,13 @@ test('C15 selected mixed source: load exact declarations together, preserve stri
    const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);
    files.set(f,file);
   }
-  const code=String(files.get(f)[n]),delta=followup.find(x=>x[0]===f&&x[1]===n),maint=maintenance.find(x=>x[0]===f&&x[1]===n);if(delta)assert.equal(delta[2],next,n+' installed anchor');if(maint)assert.equal(maint[2],delta?.[3]||next,n+' previous candidate anchor');const revised=flow.find(x=>x[0]===f&&x[1]===n);if(revised)assert.equal(revised[2],maint?.[3]||delta?.[3]||next,n+' flow anchor');assert.equal(hash(code),revised?.[3]||maint?.[3]||delta?.[3]||next,n);assert.notEqual(prior,next);
+  const code=String(files.get(f)[n]),delta=followup.find(x=>x[0]===f&&x[1]===n),maint=maintenance.find(x=>x[0]===f&&x[1]===n);if(delta)assert.equal(delta[2],next,n+' installed anchor');if(maint)assert.equal(maint[2],delta?.[3]||next,n+' previous candidate anchor');const revised=flow.find(x=>x[0]===f&&x[1]===n);if(revised)assert.equal(revised[2],maint?.[3]||delta?.[3]||next,n+' flow anchor');assert.equal(hash(code),latest(f,n,revised?.[3]||maint?.[3]||delta?.[3]||next),n);assert.notEqual(prior,next);
   vm.runInContext(code,mixed);
  }
- for(const [f,n,prior,next] of followup){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}const revised=flow.find(x=>x[0]===f&&x[1]===n);if(revised)assert.equal(revised[2],next,n+' flow anchor');assert.equal(hash(String(files.get(f)[n])),revised?.[3]||next,n);assert.notEqual(prior,next,n)}
- for(const [f,n,prior,next] of maintenance){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}const revised=flow.find(x=>x[0]===f&&x[1]===n);if(revised)assert.equal(revised[2],next,n+' flow anchor');assert.equal(hash(String(files.get(f)[n])),revised?.[3]||next,n);assert.notEqual(prior,next,n)}
- for(const [f,n,prior,next] of flow){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}assert.equal(hash(String(files.get(f)[n])),next,n);assert.notEqual(prior,next,n);vm.runInContext(String(files.get(f)[n]),mixed)}
+ for(const [f,n,prior,next] of followup){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}const revised=flow.find(x=>x[0]===f&&x[1]===n);if(revised)assert.equal(revised[2],next,n+' flow anchor');assert.equal(hash(String(files.get(f)[n])),latest(f,n,revised?.[3]||next),n);assert.notEqual(prior,next,n)}
+ for(const [f,n,prior,next] of maintenance){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}const revised=flow.find(x=>x[0]===f&&x[1]===n);if(revised)assert.equal(revised[2],next,n+' flow anchor');assert.equal(hash(String(files.get(f)[n])),latest(f,n,revised?.[3]||next),n);assert.notEqual(prior,next,n)}
+ for(const [f,n,prior,next] of flow){if(!files.has(f)){const file=vm.createContext({});vm.runInContext(readFileSync(new URL('./'+f,import.meta.url),'utf8'),file);files.set(f,file)}assert.equal(hash(String(files.get(f)[n])),latest(f,n,next),n);assert.notEqual(prior,next,n);vm.runInContext(String(files.get(f)[n]),mixed)}
+ for(const [f,n,prior,next] of phase){assert.equal(hash(String(files.get(f)[n])),next,n);assert.notEqual(prior,next,n);vm.runInContext(String(files.get(f)[n]),mixed)}
  for(const n of ['_makeConfirmedInstalledOwnerPorts_','_makeConfirmedOperatingEntry_','_ownerRecoverExpiredControl734_','_confirmedC15Provision734_'])
   assert.equal(typeof mixed[n],'function');
  assert.match(String(mixed._ownerRecoverExpiredControl734_),/old.fenceReceiptSha!==old.fenceRef.sha\|\|next.fenceReceiptSha!==next.fenceRef.sha/);
@@ -1970,3 +1973,52 @@ test('C15 flow owner wiring: sidecar claims independently, terminal evidence ret
  }
 });
 import './confirmed-c15-consumer-rebind734.test.mjs';
+
+test('C15 63s admission / 300s joint envelope: only absent-journal phase can start, never bypass inner budget',()=>{
+ const make=()=>{const x=c15(),t={...x.task(0,599,660),route:'C_JOINT_DATE',operation:'C_JOINT_DATE',fullRole:false,costMs:300000,
+  windowSha:hash('joint-window'),obligationSha:hash('joint-duty')};x.io.verifyRoute=()=>true;x.seed(t);return {x,t};};
+ for(const [journal,expected] of [[null,'INDEX_VERIFIED'],['{"state":"STARTED"}','DEADLINE_OR_BACKUP_HELD'],['{"state":"PERSISTED"}','DEADLINE_OR_BACKUP_HELD'],[undefined,'DEADLINE_OR_BACKUP_HELD']]){
+  const {x}=make();x.io.phaseBudget=t=>ctx._confirmedC15PhaseBudget734_(t,journal);
+  assert.equal(x.index.wake(x.event,false,x.m.clock-63000).outcome,expected);assert.equal(x.counters.lanes,journal===null?1:0);
+ }
+ const {x,t}=make();assert.equal(ctx._confirmedC15PhaseBudget734_({...t,fullRole:true},null),300000);
+ assert.equal(ctx._confirmedC15PhaseBudget734_({...t,operation:'REGULAR'},null),300000);
+ assert.equal(ctx._confirmedC15PhaseBudget734_({...t,costMs:250000},null),250000);
+ x.io.phaseBudget=t=>ctx._confirmedC15PhaseBudget734_(t,null);x.m.available=false;
+ assert.equal(x.index.wake(x.event,false,x.m.clock-63000).outcome,'DEADLINE_OR_BACKUP_HELD');assert.equal(x.counters.lanes,0);
+});
+test('C15 phase gate uses exact deadline, approval, live control, and original invocation budget',()=>{
+ const gate=ctx._confirmedC15ScopedBudget734_,n=1000;let calls=0;const global=()=>{calls++;return true;};
+ assert.equal(gate(n,120000,200000,200000,200000,global),true);
+ for(const [d,a,c] of [[121000,200000,200000],[200000,121000,200000],[200000,200000,121000],[200000,undefined,200000]])
+  assert.equal(gate(n,120000,d,a,c,global),false);
+ assert.equal(calls,1);assert.equal(gate(n,120000,200000,200000,200000,()=>false),false);
+});
+test('C15 due exact source precedes same-date joint, never future or expired or another date',()=>{
+ const make=()=>{const x=c15(),joint={...x.task(0,590,660),route:'C_JOINT_DATE',operation:'C_JOINT_DATE',fullRole:false,costMs:300000,
+  windowSha:hash('joint'),obligationSha:hash('jd')},source={...x.task(2,598,670),route:'C_MARKET_DATE',sourceKind:'NAV',fullRole:false,
+  windowSha:hash('nav'),obligationSha:hash('nd')};x.io.verifyRoute=()=>true;return {x,joint,source};};
+ for(const order of [false,true]){const {x,joint,source}=make();x.seed(...(order?[source,joint]:[joint,source]));
+  assert.equal(JSON.parse(x.s.raw).body.view.next[2],2);assert.equal(x.run(),'INDEX_VERIFIED');
+  assert.equal(JSON.parse(x.s.raw).body.view.next[2],0);assert.equal(x.counters.lanes,1);}
+ for(const change of [s=>({...s,earliest:s.earliest+600000}),s=>({...s,deadline:s.earliest+120000}),s=>({...s,date:'2026-12-28'}),s=>({...s,fullRole:true})]){
+  const {x,joint,source}=make();x.seed(joint,change(source));
+  assert.equal(JSON.parse(x.s.raw).body.view.next[2],0);
+ }
+});
+test('C15 renewal guard yields only due work and preserves pending readback priority',()=>{
+ const x=c15();x.seed(x.task(0,599,660));x.s.renewalUntil=x.m.clock+31*60000;
+ const remote=x.counters.remote;assert.equal(x.run(),'RENEWAL_PRIORITY');assert.equal(x.counters.remote,remote);assert.equal(x.counters.lanes,0);
+ x.s.renewalUntil=x.m.clock+32*60000;assert.equal(x.run(),'INDEX_VERIFIED');assert.equal(x.counters.lanes,1);
+ x.s.renewalUntil=x.m.clock+1000;assert.equal(x.run(),'IDLE');
+ const y=c15();y.seed(y.task(0,599,660));y.s.pending=true;y.s.renewalUntil=y.m.clock+1000;
+ y.io.pendingReadback=()=>'PENDING_READBACK_TEST';assert.equal(y.run(),'PENDING_READBACK_TEST');
+});
+test('C15 evidence-held log exposes only bounded known categories, not raw source data',()=>{
+ const f=ctx._confirmedC15HeldEvidence734_;
+ assert.equal(f({outcome:'VERIFIED_READBACK'}),undefined);
+ assert.deepEqual(clone(f({outcome:'JOINT_CASH_EVIDENCE_HELD',missing:[{kind:'F00001',reason:'SOURCE_RECEIPT_MISSING',raw:'PRIVATE'},
+  {kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'},{kind:'F00001',reason:'SOURCE_RECEIPT_MISSING'},{kind:'PRIVATE',reason:'TOKEN123'}]})),
+  [{kind:'F00001',reason:'SOURCE_RECEIPT_MISSING'},{kind:'fx',reason:'NO_RETAINED_FX_RECEIPT'},{kind:'OTHER',reason:'UNCLASSIFIED'}]);
+ assert.deepEqual(clone(f({outcome:'JOINT_CASH_EVIDENCE_HELD',reason:'YEAR_END_OBSERVATION_SCOPE_UNVERIFIED'})),[{kind:'OTHER',reason:'YEAR_END_OBSERVATION_SCOPE_UNVERIFIED'}]);
+});

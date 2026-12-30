@@ -157,11 +157,13 @@ test('혼합 설치 원문 차단 및 신규 11 선언 지문 검사',()=>{
  Object.assign(x,{_ownerControlRecordGasEnv1680_:()=>f.env,_confirmedInputGasPort_:()=>f.input,_makeConfirmedInputAuthority_:()=>({})});
  assert.throws(()=>x._ownerRebindC15ConsumerGas734_('OPEN'),/REBIND_CODE/);
  const rows=JSON.parse(file('confirmed-c15-rebind734.json')).core;
+ const phase=JSON.parse(file('confirmed-c15-phase-budget734.json'));
  assert.equal(rows.length,11);
  const ctx=vm.createContext({});
  for(const src of new Set(rows.map(r=>r[0])))vm.runInContext(file(src),ctx);
  for(const [,name,prior,sha] of rows){
-  assert.equal(hash(String(ctx[name]).replace(/\r\n/g,'\n')),sha);
+  const delta=phase.find(r=>r[1]===name);if(delta)assert.equal(delta[2],sha);
+  assert.equal(hash(String(ctx[name]).replace(/\r\n/g,'\n')),delta?.[3]||sha);
   assert.ok(moduleText.includes(name)&&moduleText.includes(JSON.stringify(prior)+',"'+sha+'"'));
  }
 });
