@@ -5,14 +5,21 @@
 ## 승인 전 확인
 
 1. 기존 원복본과 서버 파일 전체를 대조한다. bootstrap 두 선언이 모두 없고 core 8개 일치·3개 부재, 구 Runtime 지문 일치, 다른 편집·물리 실행·백업·미결 없음, 다음 실제 시계까지 준비/편집/개방/원복 여유가 있어야 한다. 등록 시각만으로 유휴를 판단하지 않는다. 혼합본에서 11개만 반영한 실제 전체 consumerSha를 별도 산출하고 역변환 후 모든 파일 SHA를 확인한다.
-2. 소유자의 별도 승인으로 전용 비공개 모듈 두 선언만 추가하고 서버 SHA를 대조한다. 공용 진입점과 트리거는 추가하지 않는다. _ownerRebindC15ConsumerGas734_('PREVIEW')는 기존 지문·승인·복원·계획·작업·만료 보류·실물 UID를 확인한다. 결과와 참조는 비공개로만 다룬다. 별도 NAV 보충 승인 포인터, 후속 계획/intent/stored successor, DIRTY/CLAIMED, 오래된 projection, 불일치는 중단한다. 임의로 지우지 않는다.
+2. 소유자의 별도 승인으로 전용 비공개 모듈 두 선언만 추가하고 서버 SHA를 대조한다. 공용 진입점과 트리거는 추가하지 않는다. _ownerRebindC15ConsumerGas734_('PREVIEW')는 기존 지문·승인·복원·계획·작업·만료 보류·실물 UID를 확인한다. 결과와 참조는 비공개로만 다룬다. 검증되지 않은 NAV 보충 승인, 후속 계획/intent/stored successor, 미확인 DIRTY/CLAIMED, 오래된 projection, 불일치는 중단한다. 임의로 지우지 않는다.
 3. 기존 신뢰된 소유자 발급 절차로만 다음 AppData 불변 기록을 준비한다. 발급 권한이나 실측 근거가 없으면 중단한다. 이 모듈은 소유자 동의나 유휴 증명을 발급하지 않는다. 기존 _readJointCashRecord734_ 명명·신원·바이트 검증을 적용한다.
    - c15-consumer-rebind-734에는 PREVIEW 반환값 전체, scope=C15_CONSUMER_ONLY_734, ownerApproved=true, 새 issue734-comment-번호 형식 approvalReceipt, 실제 approvedAt, consumerSha(혼합본), expiresAt(승인 후 15분과 until 중 이른 시각 이내)을 결속한다. 모든 시간은 Unix ms다. 작업 허가 시간과 기존 업무 만료를 구분한다.
    - 각 변경 직전 실행 목록을 새로 대조한 c15-owner-idle-734에는 ownerReviewed, grantRef, phase, activeExecutions(자기 호출 제외 0), inventorySha, observedAt(승인 이후 120초 이내 관찰), safeUntil(다음 호출 전 안전 종료 한계), OPEN/ROLLBACK에는 FENCE가 반환한 정확한 intentRef가 필요하다. 실제 호출 목록과 안전 여유는 GAS 트리거 목록에서 알 수 없어 소유자의 독립 관측이 필수다.
 
 ## 실행과 원복
 
-- 비공개 함수에 phase, grantRef, idleRef 순으로 전달한다. FENCE가 기존 승인으로 재검증하고 activation, approval, hold, schedule, readiness, control과 전환 intent를 새로 저장·재조회한다. 이 단계에서 새 발행 권한은 열리지 않는다. UserLock 내 ScriptLock으로 intent 기록 후 control_ref를 닫는다. FENCED와 intent, 제어 부재를 서버에서 확인한 뒤에만 11개 선언을 선택 편집한다. 중단이나 응답 유실 시 기존/신규 제어와 intent를 먼저 읽는다.
+- 비공개 함수에 phase, grantRef, idleRef 순으로 전달한다. FENCE가 기존 승인으로 재검증하고 activation, 기존 NAV 보충 승인이 있으면 해당 관측 승인, approval, hold, schedule, readiness, control과 전환 intent를 새로 저장·재조회한다. 이 단계에서 새 발행 권한은 열리지 않는다. UserLock 내 ScriptLock으로 intent 기록 후 control_ref를 닫는다. FENCED와 intent, 제어 부재를 서버에서 확인한 뒤에만 11개 선언을 선택 편집한다. 중단이나 응답 유실 시 기존/신규 제어와 intent를 먼저 읽는다.
 - 11개 및 비대상 전체 파일 서버 SHA, 전체 consumerSha, 새 물리 유휴 증빙을 확인한 후 OPEN한다. 불변 기록 재구성 대조, 실제 새 consumer의 기존 owner/renewal/hold 검증, 동일 HEAD·UID·pending CAS 후 plan-keyed activation과 승인·보류·projection을 먼저 바꾸고 control_ref를 마지막에 연다. 원래 작업·복원·예약·ACK·만료는 유지한다. 구 갱신 영수증을 복제하지 않는다. C15_REBOUND_READBACK 후 실제 기존 자연 갱신이 새 controlSha를 확인하고 다음 정규 호출이 정상인지 별도 확인한다. 수동 Writer 호출 금지.
 - 제어가 닫혀 있을 때만 원본 8개 복귀 및 신규 3개 제거, 전체 지문과 이전 consumer 재확인 후 같은 유효 grant 및 새 ROLLBACK 유휴 증명으로 ROLLBACK한다. 부분 적용은 이전/새 값만 허용한다. 제어 개방 응답 유실은 실물 포인터 확인 후 같은 방향만 재조회한다. 이미 열린 새 제어, 이질 포인터, 시간 부족/만료, 승인·HEAD 변경 시 강제 복구 금지. 별도 소유자 복구 검토가 필요하다. intent 기록 후 기존 제어가 그대로 남으면 기존 코드를 유지한다. 감사 intent는 일회용으로 보존한다. 개방 검증 후 별도 승인 범위 내에서 비공개 임시 모듈만 제거하고 서버 원문 재확인한다.
 - 격리시험은 가상 시계·메모리 AppData·소유자/활성계획/복원 입력 대역과 실제 C15 owner·inventory·hold·불변 레코드 함수를 연결한다. 실물 GAS 잠금·Drive·승인·실행 지연은 증명하지 않는다.
+
+## 기존 NAV 관측 승인과 반환된 공동발행 보류의 승계
+
+1. PREVIEW와 FENCE에서 동일한 실제 자료를 읽는다. 기존 NAV 포인터가 있으면 현재 plan, policy, activation, consumer 및 두 기존 경로를 _readReviewedEarlyNavInboxScope734_로 검증한다. 정확일·펀드·공식 출처·달력 지문·공표 가능일·당일 관측 제한·만료는 그대로 둔다. 승인 범위에 기존 관측 승인의 지문 교체가 명시되어야 한다. 새 영수증은 이전 관측 참조를 보존하고 새 activation과 consumer에 결속한다. 새 승인 시각 이전으로 소급하지 않는다. 기존 NAV 승인 만료를 넘는 작업 grant는 거절한다. CAS 대상에 이 포인터를 포함하고 부분 실패 시 원래 참조로 되돌린다. 포인터 삭제나 관측의 발행 권한 전환은 없다.
+2. DIRTY이면 단순 유휴·pending=false·일부 NAV ACK로는 부족하다. C_JOINT_DATE 당일 유효한 원래 작업과 claim, 이전 제어 갱신 영수증, 원래 work의 clock.deferred 위치 및 claimSha, 현재 HEAD/source 및 세대, 아직 ACK되지 않은 위치와 cooldown, 대상일 joint_market734_ 저널 부재를 검증한다. 일반 ACK, 불명확한 결과, 다른 업무, 미결, 이미 발행·부분 기록이 있는 경우 보류한다. 기존 ACK와 보류 기록은 편집하지 않는다.
+3. 실행 전 실제 pointerSha를 기존 adapter로 다시 계산한다. 단일 보류 기록 추가분만 제거해 일치하지 않는 경우 임의 생성 금지. 같은 실행 직전 보관된 기존 c15_clock_ack 원문이 있는 경우에만 PREVIEW 네 번째 인자 priorClockRaw로 제공한다. 이때도 보관본의 자체 지문·위치 보존과 전체 실행 전 포인터 일치가 필요하다. 비공개 PREVIEW 결과의 claimSha·priorClockRaw까지 별도 grant에 그대로 결속한다. 증거 부족은 기존 정규 회차의 독립 재조회로 해소될 때까지 중단한다.
+4. FENCE 전에 유휴·안전 시간과 원복 여유를 별도로 확인한다. 기존 DIRTY와 ACK는 변경 없이 고정하고 저널 부재 등은 제어 개방 직전까지 대조한다. OPEN 또는 닫힌 상태의 ROLLBACK 후 실제 자연 갱신과 정규 reconciliation에만 맡긴다. 재결속은 완료·재실행을 선언하지 않으며, 기존 재개 시각과 마감·수집 권한은 유지한다. 기한을 넘길 위험이 있으면 시작하지 않는다. 12/30 작업창의 당일 확정 가능성은 별도 검토 대상이다.

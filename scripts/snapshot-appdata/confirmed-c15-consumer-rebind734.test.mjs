@@ -6,13 +6,13 @@ import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const file=f=>readFileSync(new URL('./'+f,import.meta.url),'utf8');
 const moduleText=file('confirmed-c15-consumer-rebind734.gs.txt');
-function fixture(){
+function fixture(review=null,priorClockRaw=null){
  const x=vm.createContext({});
  for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports',
   'confirmed-source-publication','confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner'])
   vm.runInContext(file(f+'.gs.txt'),x);
  vm.runInContext(moduleText,x);
- const h=o=>hash(x._confirmedInputCanonical_(o)),now=1800000000000,expiresAt=now+3600000;
+ const h=o=>hash(x._confirmedInputCanonical_(o)),now=review?Date.parse("2026-12-30T10:40:22+09:00"):1800000000000,expiresAt=now+3600000;
  const id={epoch:'fixtureEpoch',projectId:'fixtureProject',cloudAppId:'fixtureCloud',packageSha:hash('fixture'),identity:'owner'};
  const clock=(handler,i)=>({handler,uid:'uid'+i,eventType:'CLOCK',source:''});
  const regular=[...vm.runInContext('CONFIRMED_REGULAR_SCHEDULES_',x),{handler:'runConfirmedPortableBackup2230'}].map((r,i)=>clock(r.handler,i));
@@ -34,7 +34,9 @@ function fixture(){
  const stamp={ownerApproved:true,approvedAt:now-5000,approvalReceipt:'issue734-comment-123',consumerSha:old,expiresAt};
  const activation=put('rolling-domestic-activation-734',{...stamp,nextPlanRef:active});
  const registryRef=put('c15-registry-734',b),windows=[{deadline:now-100},{deadline:now+10000}];
- const workRef=put('c15-work-734',{...common,source:live.source,policySha:policyRef.sha,
+ if(review)windows[1]={deadline:now+1800000,earliest:now-600000,expiresAt,runDay:'2026-12-30',date:'2026-12-29',
+  jobSha:hash('job'),lane:'runPendingTradeSnapshotRebuild',operation:'C_JOINT_DATE',obligationSha:hash('duty'),fullRole:false,authorized:true,costMs:1000,state:'DUE',route:'C_JOINT_DATE',planSha:active.sha};
+ const workRef=put('c15-work-734',{...common,revision:1,source:live.source,policySha:policyRef.sha,
   tasks:windows.map(w=>({...w,windowSha:h(w),expiresAt,runDay:'2026-12-30'}))});
  const restoreRef=put('c15-restore-734',{...common,source:live.source,head:live.head,seed:{},snapshotDigest:hash('s'),
   journalSha:hash('j'),backupReadback:true,restoreReadOnly:true,rawVerified:true});
@@ -59,14 +61,38 @@ function fixture(){
   c15_projection_v1:{headSha:h(live.head),sourceGeneration:16,sourceSha:h(live.source),registryDigest:h(cfg.triggers),
    changeVersion:3,targetSha:plan.targetSha,baselineSha:plan.baselineSha,consumerSha:old,expiresAt,inventory:plan.target,approvalSha:approvalRef.sha}}))set(k,val);
  props.set(root+'c15_change_epoch','raw-uuid');
+ const j={kind:'NAV',code:'F00002',from:'2026-12-29',to:'2026-12-29',runDate:'2026-12-30',
+  handler:'runPortfolioMorningKrxBackfill0845',runDayStatus:'OPEN',closed:[],navCalendarEvidenceSha:hash('calendar'),navObservationThrough:'2026-12-31'};
+ if(priorClockRaw===true){const q={workSha:workRef.sha,positions:[0],lastClaim:hash('prior'),cooldowns:[[1,now-400000]]};priorClockRaw=x._confirmedInputCanonical_({...q,sha:h(q)});}
+ if(review){
+  const nav={...stamp,notBefore:stamp.approvedAt,scope:'EXACT_NAV_INBOX_OBSERVATION_ONLY_734',
+   planRef:active,policyRef,activationRef:activation,entries:[{code:j.code,targetDate:j.to,source:'KOFIA_OFFICIAL_DISPLAY',
+    routes:['runPendingTradeSnapshotRebuild','runDailyPortfolioClose1900'],providerOpenDates:['2026-12-30','2026-12-31'],
+    navCalendarEvidenceSha:j.navCalendarEvidenceSha,providerCalendarEvidenceSha:hash('provider')}]};
+  const t=windows[1],job=h([t.date,t.lane,t.planSha,t.jobSha,h(live.source)]);
+  const body={version:1,state:'DIRTY',generation:3,runId:hash('scheduled'),claimedAt:now-300000,expiresAt,job,
+   pointerSha:hash('pre-dispatch'),view:{revision:1,next:[t.earliest,t.deadline,plan.lanes.indexOf(t.lane),t.date,job],sourceSha:h(live.source),policySha:policyRef.sha}};
+  const ack={workSha:workRef.sha,positions:[0],lastClaim:hash('prior'),cooldowns:[[1,now+600000]],
+   deferred:{position:1,claimSha:h(body),headSha:h(live.head),sourceSha:h(live.source),sourceGeneration:16}};
+  set('renew_receipt_734',{triggerVerified:true,operatingSchedules:2,mode:'CONFIRMED',outcome:'RENEWED',
+   controlSha:control.sha,sourceGeneration:16,expiresAt});
+  review({nav,body,ack,set,live});
+  set('rolling_nav_inbox_observation_ref',put('rolling-nav-inbox-observation-734',nav));
+  const prior={workSha:workRef.sha,positions:[0],lastClaim:hash('prior')};
+  const pins=['rolling_nav_inbox_observation_ref','c15_work_ref','c15_change_epoch','c15_registry_ref','c15_guard_ref'].map(k=>env.get(root+k));
+  if(body.pointerSha===hash('pre-dispatch'))body.pointerSha=h([plan.targetSha,live.head,h(live.source),active,activation,approvalRef,old,plan.targetSha,3,
+   h([...pins,priorClockRaw??x._confirmedInputCanonical_({...prior,sha:h(prior)})])]);
+  if(ack.deferred&&!ack.skipBinding)ack.deferred.claimSha=h(body);
+  set('c15_due_v1',{body,sha:h(body)});set('c15_clock_ack',{...ack,sha:h(ack)});
+ }
  Object.assign(x,{_snapshotGasOwnerTriggerInventory_:()=>physical,_rollingPublicationConsumerSha734_:()=>old,
   _makeConfirmedInstalledOwnerPorts_:()=>({ownerIo:{withVerifiedReadFence:f=>f(),readOwnerControl:()=>({
    ownerVerified:true,routeActive:true,newWritersOpen:true,legacyExcluded:true,exclusionReceiptSha:hash('e'),fenceReceiptSha:hash('f')})}}),
   _readActiveRollingDomesticPlan734_:(e,cfg,sha)=>{
    const r=JSON.parse(e.get(root+'rolling_domestic_activation_'+active.sha));
-   return {eligible:get(r).consumerSha===sha,planRef:active,activationRef:r,policyRef,expiresAt};
+   return {outcome:"ACTIVE_PLAN_VERIFIED",plan:{notBefore:now-600000,rollingApproval:{},jobs:[j]},eligible:get(r).consumerSha===sha,planRef:active,activationRef:r,policyRef,expiresAt};
   }});
- const invoke=(phase,grant,idle)=>x._confirmedC15Rebind734_(env,cfg,input,auth,phase,grant,idle,hash('op'));
+ const invoke=(phase,grant,idle)=>x._confirmedC15Rebind734_(env,cfg,input,auth,phase,grant,idle,hash('op'),priorClockRaw);
  const proposal=invoke('PREVIEW'),grant=put('c15-consumer-rebind-734',{...proposal,scope:'C15_CONSUMER_ONLY_734',
   consumerSha:next,approvedAt:now,expiresAt:now+100000,ownerApproved:true,approvalReceipt:'issue734-comment-456'});
  const call=(phase,opts={})=>invoke(phase,grant,put('c15-owner-idle-734',{ownerReviewed:true,phase,grantRef:grant,
@@ -125,4 +151,56 @@ test('외부 포인터 변경 시 제어 닫힘 유지',()=>{
  const f=fixture();f.call('FENCE');f.x._rollingPublicationConsumerSha734_=()=>f.next;
  f.set('c15_owner_approval_ref',{sha:hash('unrelated')});
  assert.throws(()=>f.call('OPEN'),/FOREIGN/);assert.equal(f.read('control_ref'),null);
+});
+const navKey='rolling_nav_inbox_observation_ref',dueKey='c15_due_v1',ackKey='c15_clock_ack';
+test('승계 경계 · 두 경로의 관측 범위와 DIRTY 및 ACK 불변',()=>{
+ const f=fixture(()=>{}),ref=f.read(navKey),prior=f.get(ref),due=f.read(dueKey),ack=f.read(ackKey);
+ f.call('FENCE');f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ assert.equal(f.call('OPEN').outcome,'C15_REBOUND_READBACK');
+ const n=f.get(f.read(navKey));
+ assert.deepEqual(n.entries,prior.entries);assert.equal(n.expiresAt,prior.expiresAt);assert.deepEqual(n.previousObservationRef,ref);
+ assert.equal(n.consumerSha,f.next);assert.deepEqual(n.activationRef,f.get(f.read('c15_owner_approval_ref')).activation);
+ assert.deepEqual(f.read(dueKey),due);assert.deepEqual(f.read(ackKey),ack);
+});
+for(const [label,mutate] of Object.entries({
+ '일자 불일치':({nav})=>nav.entries[0].targetDate='2026-12-28',
+ '공급자 휴일':({nav})=>nav.entries[0].providerOpenDates=['2026-12-27'],
+ '기간 만료':({nav})=>nav.expiresAt=nav.notBefore,
+ '이전 activation':({nav})=>nav.activationRef={sha:hash('other')},
+ '경로 확대':({nav})=>nav.entries[0].routes.push('writer'),
+ 'claim 증거 부재':({ack})=>delete ack.deferred,
+ 'ACK 위치 중복':({ack})=>ack.positions.push(1),
+ '다른 claim':({ack})=>{ack.skipBinding=true;ack.deferred.claimSha=hash('other');},
+ '실행 전후 지문 불일치':({body})=>body.pointerSha=hash('changed-head'),
+ '세대 변경':({ack})=>ack.deferred.sourceGeneration--,
+ 'HEAD 변경':({ack})=>ack.deferred.headSha=hash('other'),
+ '다른 날짜':({body})=>body.view.next[3]='2026-12-28',
+ '실행 시각 이상':({body})=>body.claimedAt=body.expiresAt,
+ '갱신 영수증 누락':({set})=>set('renew_receipt_734',null),
+ '공동발행 기록 존재':({set})=>set('joint_market734_2026-12-29',{state:'PREPARED'}),
+ '미결':({live})=>live.pending=true
+}))test('승계 경계 · '+label,()=>assert.throws(()=>fixture(mutate),/REBIND_|EARLY_NAV_INBOX734_/));
+test('승계 경계 · 부분 반영 후 기존 관측 승인과 ACK 원복',()=>{
+ const f=fixture(()=>{}),old=f.read(navKey),ack=f.read(ackKey);
+ f.call('FENCE');f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ const set=f.env.set;f.env.set=(k,v)=>{set(k,v);if(k.endsWith(navKey))throw Error('LOST');};
+ assert.throws(()=>f.call('OPEN'),/LOST/);assert.equal(f.read('control_ref'),null);
+ f.env.set=set;f.x._rollingPublicationConsumerSha734_=()=>f.old;
+ assert.equal(f.call('ROLLBACK').outcome,'C15_ROLLBACK_READBACK');assert.deepEqual(f.read(navKey),old);
+ assert.deepEqual(f.read(ackKey),ack);assert.equal(f.read(dueKey).body.state,'DIRTY');
+});
+test('승계 경계 · 중간 저널 발생 시 개방 차단',()=>{
+ const f=fixture(()=>{});f.call('FENCE');f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ f.set('joint_market734_2026-12-29',{state:'PENDING'});
+ assert.throws(()=>f.call('OPEN'),/GRANT|JOINT/);assert.equal(f.read('control_ref'),null);
+});
+test('승계 경계 · 이전 cooldown 보관본과 기존 작업창의 다음 재개 시각',()=>{
+ const f=fixture(()=>{},true);f.call('FENCE');f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ f.call('OPEN');
+ const ack=f.read(ackKey),w=f.get(f.workRef),t=w.tasks[1],due=f.read(dueKey).body;
+ const a=f.get(f.read('c15_owner_approval_ref'));
+ const view=f.x._confirmedC15Index734_({lanes:a.lanes},{complete:true,uncertain:false,auditAt:w.expiresAt,
+  revision:w.revision,shardsSha:hash('fixture'),sourceSha:due.view.sourceSha,policySha:w.policySha,
+  tasks:[{...t,c15RetryAt:ack.cooldowns[0][1]}]},f.now,hash);
+ assert.equal(view.next[0],f.now+600000);assert.equal(view.next[1],t.deadline);assert.equal(view.next[4],due.job);
 });

@@ -1,6 +1,6 @@
 // Owner editor only. No dispatcher hook. PREVIEW returns private review input.
 // The operator supplies independent immutable approval and idle observations.
-function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef){
+function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef,priorClockRaw=null){
  const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
  if(!cfg||cfg.projectId!==env.projectId())throw Error('REBIND_CONFIG');
  const input=_confirmedInputGasPort_(cfg),authority=_makeConfirmedInputAuthority_(input,cfg);
@@ -22,10 +22,10 @@ function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef){
  if(code.some(row=>sha(row[0])!==row[column])||
     sha(_makeConfirmedPortfolioRuntime_)!=='3e6b3ba4d477a3051b8f9c8b0f0f99d86ce0afc09e83ec6feba7ef24f3041750')throw Error('REBIND_CODE');
  const operationSha=env.hash([_ownerRebindC15ConsumerGas734_,_confirmedC15Rebind734_].map(sha).join('/'));
- return env.withUserLock(()=>_confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha));
+ return env.withUserLock(()=>_confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw));
 }
 
-function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha){
+function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw=null){
  const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),same=(x,y)=>c(x)===c(y);
  const must=(ok,k)=>{if(!ok)throw Error('REBIND_'+k);};
  const root='confirmed_install_'+cfg.epoch+'_',read=k=>JSON.parse(env.get(root+k)),
@@ -38,9 +38,69 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
  const successor=read('rolling_domestic_staged_plan_ref');
  must(v.pending===false&&physical.length===3&&(!successor||same(successor,active))&&
   !read('c15_successor_ref')&&!read('c15_successor_intent')&&!read('backup_clock_window_v1'),'BUSY');
- must(!read('rolling_nav_inbox_observation_ref'),'SEPARATE_NAV_GRANT');
+ const nav='rolling_nav_inbox_observation_ref',navKind='rolling-nav-inbox-observation-734';
  const due=read('c15_due_v1');
- must(!due||due.body?.state==='CLEAN'&&h(due.body)===due.sha,'CLAIM');
+ must(!due||['CLEAN','DIRTY'].includes(due.body?.state)&&h(due.body)===due.sha,'CLAIM');
+ // DIRTY is retained verbatim. Only the original dispatcher's durable,
+ // exact, returned joint deferral can be reconciled by the next real wake.
+ const claim=due?.body?.state==='DIRTY'?due.body:null;
+ const date=claim?.view?.next?.[3],journal='joint_market734_'+date;
+ const clock=read('c15_clock_ack');
+ function returnedJoint(a,w,s){
+  if(!claim)return Infinity;
+  const {sha,...ack}=clock||{},d=ack.deferred,pos=d?.position,t=w.tasks[pos],win=a.windows.filter(x=>h(x)===t?.windowSha);
+  const view=claim.view,row=view?.next,valid=i=>Number.isSafeInteger(i)&&i>=0&&i<w.tasks.length;
+  must(valid(pos)&&win.length===1&&t.route==='C_JOINT_DATE'&&t.date===date&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&
+   t.planSha===active.sha&&t.state!=='READBACK_VERIFIED'&&
+   same(t,{...win[0],windowSha:t.windowSha})&&t.authorized===true&&
+   _confirmedC15Route734_(env,cfg,t,s.active,a)?.mode==='C_JOINT_DATE'&&
+   claim.version===1&&Number.isSafeInteger(claim.generation)&&claim.generation>1&&claim.expiresAt===a.expiresAt&&
+   /^[a-f0-9]{64}$/.test(claim.runId||'')&&Number.isSafeInteger(claim.claimedAt)&&
+   Array.isArray(row)&&row.length===5&&Number.isSafeInteger(row[0])&&row[0]>=t.earliest&&
+   row[0]<=claim.claimedAt&&claim.claimedAt<=env.now()&&env.now()<t.deadline&&row[1]===t.deadline&&
+   a.lanes[row[2]]===t.lane&&row[4]===claim.job&&view.revision===w.revision&&
+   view.sourceSha===h(v.source)&&view.policySha===a.policySha&&
+   claim.job===h([date,t.lane,t.planSha,t.jobSha,view.sourceSha]),'JOINT_CLAIM');
+  must(sha===h(ack)&&ack.workSha===a.workRef.sha&&Array.isArray(ack.positions)&&
+   new Set(ack.positions).size===ack.positions.length&&ack.positions.every(valid)&&!ack.positions.includes(pos)&&
+   ack.lastClaim!==due.sha&&!(ack.retired||[]).some(r=>r.from===pos)&&
+   d.claimSha===due.sha&&d.headSha===h(v.head)&&d.sourceSha===view.sourceSha&&
+   d.sourceGeneration===v.source.sourceGeneration&&env.get(root+journal)===null&&
+   Array.isArray(ack.cooldowns)&&ack.cooldowns.length<=120&&
+   new Set(ack.cooldowns.map(r=>r[0])).size===ack.cooldowns.length&&
+   ack.cooldowns.every(r=>Array.isArray(r)&&r.length===2&&valid(r[0])&&!ack.positions.includes(r[0])&&Number.isSafeInteger(r[1]))&&
+   ack.cooldowns.filter(r=>r[0]===pos).length===1&&
+   ack.cooldowns.some(([i,at])=>i===pos&&Number.isSafeInteger(at)&&at>claim.claimedAt&&at<=t.deadline),'JOINT_RETURN');
+  if(preview||prepare){
+   const lease=read('renew_receipt_734');
+   must(lease?.triggerVerified===true&&lease.mode==='CONFIRMED'&&lease.operatingSchedules===2&&
+    ['RENEWED','UNCHANGED_NOT_DUE'].includes(lease.outcome)&&lease.controlSha===s.controlSha&&
+    lease.sourceGeneration===v.source.sourceGeneration&&Number.isSafeInteger(lease.expiresAt)&&
+    lease.expiresAt>env.now(),'RENEWAL');
+   // The clock changes on a returned deferral. Rebuild only its reversible
+   // delta, or use retained pre-call bytes. The old pointer must prove the
+   // exact *same* HEAD, plan, source, consumer, activation and work inputs.
+   const pins=[nav,'c15_work_ref','c15_change_epoch','c15_registry_ref','c15_guard_ref'].map(k=>env.get(root+k));
+   const adapter=_makeConfirmedC15Adapter734_(cfg,s.plan,{hash:env.hash});
+   const matches=raw=>claim.pointerSha===adapter.pointers({head:v.head,sourceSha:h(v.source),active,
+    activation:a.activation,approval:s.approval.ref,consumerSha:a.consumerSha,registrySha:s.plan.targetSha,
+    changeVersion:a.revision,inputPins:h([...pins,raw])});
+   const {deferred,cooldowns,...base}=ack,rest=cooldowns.filter(([i])=>i!==pos);
+   const packed=o=>c({...o,sha:h(o)});
+   const options=[packed({...base,cooldowns:rest})];
+   if(!rest.length)options.push(packed(base));
+   if(!ack.positions.length&&!ack.lastClaim&&!ack.retired?.length&&!rest.length)options.push(null);
+   const retained=preview?priorClockRaw:g.priorClockRaw;
+   if(typeof retained==='string'&&retained.length<=8192){
+    const {sha:priorSha,...prior}=JSON.parse(retained);
+    const {deferred:priorDeferred,cooldowns:priorCooldowns,...priorBase}=prior;
+    must(priorSha===h(prior)&&same(priorBase,base)&&same((priorCooldowns||[]).filter(([i])=>i!==pos),rest),'PRIOR_CLOCK');
+    options.push(retained);
+   }
+   must(options.some(matches),'CLAIM_BASELINE');
+  }
+  return Math.min(t.deadline,t.expiresAt);
+ }
  for(const route of ['C_NH_SESSION','C_DISPLAY']){
   const m=read('c15_maintenance_'+route);
   must(!m||['DEFERRED','VERIFIED'].includes(m.body?.status)&&h(m.body)===m.sha,'MAINTENANCE');
@@ -49,12 +109,13 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   'rolling_domestic_staged_plan_ref','rolling_domestic_activation_ref','rolling_domestic_calendar_ref',
   'rolling_domestic_plan_approval_ref','renew_uid_734','c15_expiry_hold_at','c15_clock_ack','c15_due_v1',
   'c15_change_epoch','c15_guard_ref','c15_maintenance_C_NH_SESSION','c15_maintenance_C_DISPLAY',
-  'backup_clock_window_v1','c15_successor_ref','c15_successor_intent','rolling_nav_inbox_observation_ref'];
+  'backup_clock_window_v1','c15_successor_ref','c15_successor_intent',...(claim?[journal]:[])];
  const fixed=()=>{
+  must(same(read('c15_due_v1'),due)&&same(read('c15_clock_ack'),clock),'CLAIM_DRIFT');
   must(same(physical,inventory())&&same(cfg,JSON.parse(env.get('confirmed_install_config_v1'))),'CONFIG');
   return h([cfg,physical,v.head,v.source,ambient.map(k=>env.get(root+k))]);
  };
- const baseline=fixed(),key='c15_consumer_rebind_734',keys=[act,'c15_owner_approval_ref','c15_expiry_hold_ref',
+ const baseline=fixed(),key='c15_consumer_rebind_734',keys=[act,nav,'c15_owner_approval_ref','c15_expiry_hold_ref',
   'c15_expiry_hold_approval_sha','c15_projection_v1','control_ref'];
  const pins=()=>Object.fromEntries(keys.map(k=>[k,read(k)]));
  const before=pins(),mark=read(key);
@@ -79,15 +140,25 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
    registryDigest:h(cfg.triggers),changeVersion:a.revision,targetSha:s.plan.targetSha,baselineSha:s.plan.baselineSha,
    consumerSha:consumer,expiresAt:a.expiresAt,inventory:s.plan.target,approvalSha:ref.sha};
   must(same(projection,p.c15_projection_v1),'PROJECTION');
-  return {a,hold,until:Math.min(a.expiresAt,s.controlUntil,w.expiresAt)};
+  let navUntil=Infinity;
+  if(p[nav]){
+   const today=new Date(env.now()+32400000).toISOString().slice(0,10);
+   for(const route of ['runDailyPortfolioClose1900','runPendingTradeSnapshotRebuild']){
+    const scope=_readReviewedEarlyNavInboxScope734_(locked,cfg,s.active,route,today,consumer,locked.get(root+nav));
+    must(scope?.publicationAuthorized===false,'NAV_SCOPE');
+    navUntil=scope.expiresAt;
+   }
+  }
+  return {a,hold,until:Math.min(navUntil,returnedJoint(a,w,s),a.expiresAt,s.controlUntil,w.expiresAt)};
  }
+ const g=preview?null:get(grantRef,'c15-consumer-rebind-734');
  const initial=prepare||preview?verify(before):null;
- const proposal={operationSha,baseline,inventorySha:h(physical),previousConsumerSha:consumer,before};
+ const proposal={priorClockRaw,claimSha:claim?due.sha:null,operationSha,baseline,inventorySha:h(physical),previousConsumerSha:consumer,before};
  if(preview){must(!mark,'PRIOR_INTENT');return {...proposal,until:initial.until};}
- const g=get(grantRef,'c15-consumer-rebind-734'),idle=get(idleRef,'c15-owner-idle-734');
+ const idle=get(idleRef,'c15-owner-idle-734');
  const {consumerSha,approvedAt,approvalReceipt}=g;
  must(g.scope==='C15_CONSUMER_ONLY_734'&&g.ownerApproved===true&&g.operationSha===operationSha&&
-  g.inventorySha===h(physical)&&g.baseline===baseline&&/^[a-f0-9]{64}$/.test(consumerSha)&&g.previousConsumerSha!==consumerSha&&
+  g.claimSha===(claim?due.sha:null)&&g.inventorySha===h(physical)&&g.baseline===baseline&&/^[a-f0-9]{64}$/.test(consumerSha)&&g.previousConsumerSha!==consumerSha&&
   consumer===(forward?consumerSha:g.previousConsumerSha)&&/^issue734-comment-[1-9]\d*$/.test(approvalReceipt)&&
   Number.isSafeInteger(approvedAt)&&approvedAt<=env.now()&&Number.isSafeInteger(g.expiresAt)&&
   g.expiresAt>env.now()&&g.expiresAt-approvedAt<=900000,'GRANT');
@@ -116,12 +187,20 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   const activationRef=issue(activation.kind,{...activation,...stamp,startsAt:approvedAt,ownerApprovedAt:approvedAt,
    requestedStartsAt:approvedAt,bindingKind:'SELECTED_CONSUMER_REBIND',previousActivationRef:old[act],
    replacesSha:old[act].sha,controlSha:old.control_ref.sha});
+  let navRef=null;
+  if(old[nav]){
+   const n=get(old[nav],navKind);
+   must(approvedAt>n.approvedAt&&approvedAt>=n.notBefore&&approvalReceipt!==n.approvalReceipt&&
+    g.expiresAt<=n.expiresAt&&same(n.activationRef,old[act])&&n.consumerSha===a.consumerSha,'NAV_PRIOR');
+   navRef=issue(navKind,{...n,activationRef,consumerSha,approvedAt,notBefore:approvedAt,
+    approvalReceipt,previousObservationRef:old[nav],rebindGrantRef:grantRef});
+  }
   const approval=issue(a.kind,{...a,...stamp,activation:activationRef,notBefore:approvedAt,revision:a.revision+1});
   const holdRef=issue(hold.kind,{...hold,approvalReceipt,reviewedAt:approvedAt,consumerSha,activationRef,approvalRef:approval});
   const bind=(ref,k)=>issue(k,{...get(ref,k),c15ApprovalSha:approval.sha});
   const control=issue('control',{...ctl,c15ApprovalSha:approval.sha,scheduleApprovalRef:bind(ctl.scheduleApprovalRef,'schedule-approval'),
    readinessRef:bind(ctl.readinessRef,'readiness')});
-  const after={...old,[act]:activationRef,c15_owner_approval_ref:approval,c15_expiry_hold_ref:holdRef,
+  const after={...old,[act]:activationRef,[nav]:navRef,c15_owner_approval_ref:approval,c15_expiry_hold_ref:holdRef,
    c15_expiry_hold_approval_sha:approval.sha,control_ref:control,c15_projection_v1:{...old.c15_projection_v1,
     consumerSha,approvalSha:approval.sha,changeVersion:a.revision+1}};
   const intent=issue('c15-rebind-intent-734',{grantRef,after});
