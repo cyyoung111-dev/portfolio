@@ -6,11 +6,12 @@ import crypto from 'node:crypto'
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex'),read=f=>fs.readFileSync(new URL('./'+f,import.meta.url),'utf8')
 const modules=['confirmed-input-manifest','trigger-binding','confirmed-source-publication','confirmed-regular-operations',
  'confirmed-portable-backup','confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c15-market-valuation734',
- 'confirmed-c15-evidence-sweep734','confirmed-c15-reviewed-source-poll734','confirmed-c2-owner734']
+ 'confirmed-c15-evidence-sweep734','confirmed-c15-source-frontier734','confirmed-c15-reviewed-source-poll734','confirmed-c2-owner734']
 const scripts=modules.map(f=>new vm.Script(read(f+'.gs.txt'),{filename:f}))
 const day='2026-12-30',past='2026-12-29',start=Date.parse(day+'T07:30:00+09:00'),midnight=Date.parse('2026-12-31T00:00:00+09:00')
 const handler='runConfirmedC15Dispatcher734',morning='runPortfolioMorningKrxBackfill0845',hourly='runPendingTradeSnapshotRebuild'
-function fixture({dates=[day],nav=true,closed=false}={}){
+function fixture({dates:givenDates,nav=true,closed=false,asOf=day,legacyPhase=null,legacyArchive=false,futureScope=false,financeRecovery=false,laterWindow=false}={}){
+ const day=asOf,past=new Date(Date.parse(day)-86400000).toISOString().slice(0,10),start=Date.parse(day+'T07:30:00+09:00'),midnight=Date.parse(day+'T23:59:59+09:00'),dates=givenDates||[day]
  const x=vm.createContext({console:{info(){},log(){}}});for(const sc of scripts)sc.runInContext(x)
  const c=x._confirmedInputCanonical_,h=a=>hash(c(a)),b={},files={},calls={batch:0,read:0,inspect:0,source:0,writer:0},t={now:start}
  const inv=[handler,'runConfirmedPortableBackup2230','ownerRefreshSingleWriterClock734'].map((handler,i)=>({uid:'uid'+i,handler,eventType:'CLOCK',source:''}))
@@ -24,7 +25,7 @@ function fixture({dates=[day],nav=true,closed=false}={}){
   readAppData(ref){calls.read++;return files[ref.name]}}
  const issue=(k,o)=>x._issueJointCashRecord734_(env,cfg,k,o)
  const inputs={}
- for(const [k,data] of Object.entries({ledger:[],nav:[],fundUnits:[],fx:[],referenceData:{codeRows:[['123','','ETF','','KRW','KR']]},closingPrices:[[past,'123',0,0,0,'']]})){
+ for(const [k,data] of Object.entries({ledger:[],nav:[],fundUnits:[],fx:[],referenceData:{codeRows:[['000123','','ETF','','KRW','KR']]},closingPrices:[[past,'000123',0,0,0,'']]})){
   inputs[k]={schema:'test',revision:'1',origin:'test',asOf:past,marketDates:{KRX:past,US:null,FX:past},confirmed:true,data,contentSha:h(data)}
  }
  const bundle={generation:16,calculationVersion:'1',inputs},source=x._confirmedInputManifest_(bundle,hash).source
@@ -36,7 +37,7 @@ function fixture({dates=[day],nav=true,closed=false}={}){
  const planRef={sha:h('plan')},targetSha=h(inv),policySha=h('policy'),policyRef=issue('backup-policy',{expiresAt:midnight}),
   controlRef=issue('control',{backupPolicyRef:policyRef,exclusionRef:issue('exclusion',{expiresAt:midnight}),fenceRef:issue('fence',{expiresAt:midnight})}),controlSha=controlRef.sha
  const win=(date,route,runDay)=>({date,route,operation:route,runDay,jobSha:h([date,route]),planSha:planRef.sha,authorized:true,
-  costMs:60000,earliest:Date.parse(runDay+'T06:00:00+09:00'),deadline:Date.parse(runDay+'T23:59:00+09:00'),
+  costMs:60000,earliest:laterWindow&&runDay===day?start+14400000:Date.parse(runDay+'T06:00:00+09:00'),deadline:Date.parse(runDay+'T23:59:00+09:00'),
   expiresAt:midnight,fullRole:false,obligationSha:h([date,route]),lane:hourly})
  const windows=dates.map(d=>win(d,'C_JOINT_DATE',d))
  if(nav)windows.push({...win(day,'C_MARKET_DATE',day),lane:morning,sourceKind:'NAV',sameDayNavPoll734:true,navCodes:['F00002']})
@@ -47,10 +48,11 @@ function fixture({dates=[day],nav=true,closed=false}={}){
  const a={sourceContinuityApproved:true,ownerApproved:true,windows,expiresAt:midnight,activation:{sha:h('act')},workRef,policySha,targetSha,
   active:planRef,policyRef:{sha:policySha},consumerSha:h('consumer'),registryRef:{sha:h('registry')},restoreRef,ref:{sha:h('a')}}
  const jobs=[{kind:'NAV',runDate:day,handler:morning,runDayStatus:'OPEN',providerOpenDates:closed?[]:[day],closed:[],
-  sameDayObservation:true,navRetryOnCloseBackfill:true,navObservationThrough:'2026-12-31',from:day,to:day,code:'F00002'}]
+  sameDayObservation:true,navRetryOnCloseBackfill:true,providerCalendarEvidenceSha:h('provider-calendar'),navCalendarEvidenceSha:h('nav-calendar'),navObservationThrough:new Date(Date.parse(day)+86400000).toISOString().slice(0,10),from:day,to:day,code:'F00002'}]
  const owner={approval:a,controlSha,controlUntil:midnight,plan:{target:inv,targetSha},active:{eligible:true,planRef,
-  plan:{jobs,rollingApproval:true,notBefore:start-1000},expiresAt:midnight}}
- const body={version:1,state:'CLEAN',generation:1}
+  plan:{jobs,rollingApproval:true,notBefore:futureScope?Date.parse(day+'T05:59:00+09:00'):start-1000},expiresAt:midnight}}
+ const body={version:1,state:legacyPhase?'DIRTY':'CLEAN',generation:1,
+  ...(legacyPhase?{dispatchPhase:legacyPhase,claimedAt:start-400000,view:{sourceSha:h(source)},job:h([windows[0].date,windows[0].lane,windows[0].planSha,windows[0].jobSha,h(source)])}:{})}
  const lease={outcome:'RENEWED',triggerVerified:true,mode:'CONFIRMED',operatingSchedules:2,controlSha,sourceGeneration:16,expiresAt:midnight}
  put('renew_uid_734',inv[2]);put('renew_receipt_734',lease)
  put('rolling_domestic_activation_'+planRef.sha,a.activation)
@@ -65,7 +67,7 @@ function fixture({dates=[day],nav=true,closed=false}={}){
  Object.assign(x,{ScriptApp:{getScriptId:env.projectId},PropertiesService:{getScriptProperties:()=>props},
   _ownerControlRecordGasEnv1680_:()=>env,_confirmedInputGasPort_:()=>port,_confirmedInstalledPorts_:()=>ports,
   _confirmedC15OwnerState734_:()=>owner,_makeConfirmedInputAuthority_:()=>auth,_snapshotGasOwnerTriggerInventory_:()=>inv,
-  _confirmedC15VerifyContinuity734_:(_p,_a,_c,r,v)=>v.source.sourceGeneration===r.source.sourceGeneration+1,_selectJointRollingDueDate734_:()=>({date:day,policy:{rolling:true}}),
+  _confirmedC15VerifyContinuity734_:(_p,_a,_c,r,v)=>v.source.sourceGeneration===r.source.sourceGeneration+1,_selectJointRollingDueDate734_:(_e,_c,_today,_retry,_archive,exact)=>({date:financeRecovery?exact:day,policy:{rolling:true,ref:{sha:h('joint-policy')}}}),
   _ownerRunScheduledMarketSourceGas734_(handler,event){
    assert.equal(x._confirmedC15ExactSource734_(event,handler).date,day);calls.source++
    return {outcome:'NOT_PUBLISHED'}
@@ -75,8 +77,12 @@ function fixture({dates=[day],nav=true,closed=false}={}){
    return {date:day,outcome:'JOINT_CASH_EVIDENCE_HELD'}
   }})
  const transition=(ref,undo=false)=>x._c2Transition734_(env,cfg,props,port,ports,ref,undo)
- const m=transition(),grant=issue('c2-grant-734',{scope:'C2_EXACT_DATED_OBLIGATIONS_734',ownerApproved:true,approvalReceipt:'issue734-comment-1111111111',
-  rawResume:true,backupStorePolicySha:policyRef.sha,approvedAt:start,notBefore:start,expiresAt:midnight,exact:m.exact,consumerSha:a.consumerSha,codeSha:m.codeSha,migrationSha:m.migrationSha})
+ if(legacyArchive)put('archive_day_'+day+'_consent',{state:'STARTED'});
+ if(financeRecovery)put('joint_auto_kmb_'+past,{date:past});
+ const m=transition(),fw={...win(day,'C_MARKET_DATE',day),lane:morning,sourceKind:'NAV',navCodes:['F00002'],providerJobShas:jobs.map(h)},fr={...win(past,'C_JOINT_DATE',day),supersedesWindowSha:h(windows[0])};
+ const grant=issue('c2-grant-734',{scope:'C2_EXACT_DATED_OBLIGATIONS_734',ownerApproved:true,approvalReceipt:'issue734-comment-1111111111',
+  rawResume:true,backupStorePolicySha:policyRef.sha,approvedAt:start,notBefore:start,expiresAt:midnight,exact:m.exact,consumerSha:a.consumerSha,codeSha:m.codeSha,migrationSha:m.migrationSha,
+  ...(legacyPhase?{legacyMigrationApproved:true,legacyClaimSha:m.legacy.claimSha}:{}),...(legacyArchive?{allowUnresolvedFinance:true}:{}),...(futureScope?{domesticSourceScope:{scope:'C2_EXACT_DOMESTIC_SOURCE_ONLY_734',ownerReviewed:true,providerCollectionAuthorized:true,financialPublicationAuthorized:false,planRef,activationRef:a.activation,policyRef:a.policyRef,consumerSha:a.consumerSha,windows:[{...fw,windowSha:h(fw)}]}}:{}),...(financeRecovery?{financeRecoveryScope:{scope:'C2_EXACT_FINANCE_RECOVERY_734',ownerReviewed:true,financialPublicationAuthorized:true,providerCollectionAuthorized:false,planRef,activationRef:a.activation,policyRef:a.policyRef,consumerSha:a.consumerSha,jointPolicySha:h('joint-policy'),windows:[{...fr,windowSha:h(fr)}]}}:{})})
  const router=transition(grant).change.after
  put('c2_route',router)
  const store=x._c2Store734_(env,cfg,props,port)
@@ -92,7 +98,7 @@ function fixture({dates=[day],nav=true,closed=false}={}){
   state.rows=rows;state.journal=[{source:nextSource,dates:[day],generation:25,batchSha:hash(JSON.stringify([{date:day,rows}])),
    eventId:x._confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',day,nextSource,hash),outcome:'PERSISTED',payloadSha:h(1),beforeDigest:h(2),afterDigest:h(3)}]
  }
- return {x,env,cfg,ports,auth,policyRef,b,root,ns,props,port,calls,t,issue,put,h,store,wake,owner,live,save,state,transition,grant}
+ return {x,env,cfg,ports,auth,policyRef,b,root,ns,props,port,calls,t,issue,put,h,store,wake,owner,live,save,state,transition,grant,m,day,start,midnight}
 }
 test('real physical entry, previous window missed, same-day early approved NAV still polls',()=>{
  const f=fixture({dates:[past,day]}),r=f.wake()
@@ -262,7 +268,7 @@ test('read-only migration preserves both dates and rejects stale permit after dr
  assert.equal(m.dates.map(x=>x.date).join(','),[past,day].join(','))
  assert.equal(m.dates.every(d=>d.proof===null),true);assert.equal(JSON.stringify(f.b),before)
  f.put('archive_day_'+day+'_consent',{state:'STARTED'})
- assert.equal(f.transition().eligible,false);assert.throws(()=>f.transition(f.grant),/RECONCILE/)
+ assert.equal(f.transition().eligible,false);assert.throws(()=>f.transition(f.grant),/RECONCILE|GRANT|TRANSITION_DRIFT/)
 })
 test('root survives loss of budget and resumes before independent arrivals',()=>{
  const f=rawFixture(),read=f.io.read
@@ -271,3 +277,114 @@ test('root survives loss of budget and resumes before independent arrivals',()=>
  assert.ok(one.groups>0&&one.groups<12);assert.equal(one.restoreVerified,false)
  f.add(99);f.io.deadline=f.t.now+330000;assert.ok(f.step().groups>one.groups)
 })
+
+test('2027 approved non-FX source proceeds while no 2027 FX contract is invented',()=>{
+ const held=fixture({asOf:'2027-01-04'});held.wake();assert.equal(held.calls.source,0);
+ const f=fixture({asOf:'2027-01-04',dates:['2026-12-31'],nav:false,futureScope:true});
+ const r=f.wake();assert.equal(r.lanes.source,'UNPUBLISHED');assert.equal(f.calls.source,1);assert.equal(f.calls.writer,0);
+ const grant=f.x._readJointCashRecord734_(f.env,f.cfg,f.grant,'c2-grant-734'),w=grant.domesticSourceScope.windows[0];
+ assert.equal(f.x._c2ExactDomesticScope734_(f.env,f.cfg,f.owner.active,f.owner.approval,grant,{...w,route:'C_FX_DATE'}),null);
+});
+test('legacy prepared and uncertain entered claims are migrated independently; old entered finance cannot reissue',()=>{
+ for(const phase of ['PREPARED','ENTERED']){
+  const f=fixture({legacyPhase:phase,dates:[past,day]});
+  const r=f.wake();assert.equal(r.lanes.source,'UNPUBLISHED');
+  assert.equal(f.calls.source,1);assert.equal(f.calls.writer,0);
+  assert.equal(r.lanes.finance,phase==='ENTERED'?'LEGACY_FINANCE_RECONCILE_ONLY':'EXACT_SUCCESSOR_REQUIRED');
+  assert.equal(f.m.legacy.kind,phase==='ENTERED'?'FINANCE_UNCERTAIN':'PREPARED_UNENTERED');
+  assert.equal(JSON.parse(f.b[f.root+'c15_due_v1']).body.state,'DIRTY');
+ }
+});
+test('reviewed legacy uncertain archive permits independent source, never finance',()=>{
+ const f=fixture({legacyArchive:true});assert.equal(f.m.eligible,false);assert.equal(f.m.sourceRawEligible,true);
+ const r=f.wake();assert.equal(r.lanes.source,'UNPUBLISHED');assert.equal(r.lanes.finance,'LEGACY_FINANCE_RECONCILE_ONLY');assert.equal(f.calls.writer,0);
+});
+test('lost source response enters exact proof reconciliation with bounded retry rather than terminal UNKNOWN',()=>{
+ const f=fixture();let attempts=0;f.x._ownerRunScheduledMarketSourceGas734_=()=>{attempts++;throw Error('lost')};
+ assert.equal(f.wake().lanes.source,'RECONCILE_REQUIRED');
+ f.t.now+=910000;assert.equal(f.wake().lanes.source,'SOURCE_RECONCILE');
+ let state=f.store.load(f.store.take('source'));assert.equal(Object.values(state.entries)[0].state,'READBACK_REQUIRED');
+ f.t.now+=1210000;f.x._ownerRunScheduledMarketSourceGas734_=()=>{attempts++;return {outcome:'NOT_PUBLISHED'}};
+ assert.equal(f.wake().lanes.source,'UNPUBLISHED');assert.equal(attempts,2);
+});
+test('normal five-minute lease refresh changes CAS binding but not no-due scope, 12 local wakes',()=>{
+ const f=fixture({nav:false});
+ for(const l of ['source','finance','raw'])f.store.publish(f.store.take(l),{phase:'CLEAN'},f.start+7200000,f.start+300000,f.start+7200000);
+ const initial=f.store.take('source').fence;const c={...f.calls};
+ for(let i=0;i<12;i++){
+  f.t.now+=250000;const lease=JSON.parse(f.b[f.root+'renew_receipt_734']);
+  f.put('renew_receipt_734',{...lease,expiresAt:f.t.now+300000,outcome:i%2?'RENEWED':'UNCHANGED_NOT_DUE'});
+  const projection=JSON.parse(f.b[f.root+'c15_projection_v1']);f.put('c15_projection_v1',{...projection,expiresAt:f.t.now+300000});
+  assert.equal(f.wake().outcome,'C2_IDLE');
+ }
+ assert.deepEqual(f.calls,{...c,batch:c.batch+12});assert.notEqual(f.store.take('source').fence,initial);
+});
+test('fresh exact recovery scope replaces only prior elapsed attempt, with underlying policy unchanged',()=>{
+ const f=fixture({dates:[past,day],nav:false,financeRecovery:true});
+ const g=f.x._readJointCashRecord734_(f.env,f.cfg,f.grant,'c2-grant-734'),w=g.financeRecoveryScope.windows[0];
+ const work=f.x._readJointCashRecord734_(f.env,f.cfg,f.owner.approval.workRef,'c15-work-734');
+ assert.equal(f.x._c2ExactFinanceRecovery734_(f.env,f.cfg,f.owner.active,f.owner.approval,g,w,work).targetDate,past);
+ assert.equal(f.x._c2ExactFinanceRecovery734_(f.env,f.cfg,f.owner.active,f.owner.approval,g,{...w,date:day},work),null);
+ f.x._retryJointInitialAuthority734_=()=>{f.calls.writer++;return {date:past,outcome:'JOINT_CASH_EVIDENCE_HELD'}};
+ const result=f.wake();assert.equal(result.lanes.finance,'WAIT');assert.equal(f.calls.writer,1);
+ const other=fixture({dates:[past,day],nav:false,financeRecovery:true});
+ other.x._selectJointRollingDueDate734_=()=>({date:past,policy:{rolling:true,ref:{sha:other.h('different-policy')}}});
+ assert.ok(['EXACT_SUCCESSOR_REQUIRED','ROUTE_HELD'].includes(other.wake().lanes.finance));assert.equal(other.calls.writer,0);
+});
+test('lost NAV response reuses immutable market-source-result without impossible self receipt SHA',()=>{
+ const f=fixture(),spec={kind:'NAV',code:'F00002',from:day,to:day},id=f.h(spec),source=f.live.source;
+ const sourceReceipt=f.issue('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',outcome:'SOURCE_ONLY',confirmed:false,sourceEvidenceVerified:false,planSha:f.owner.active.planRef.sha,jobSha:id,job:spec,source,observedAt:f.start});
+ const rows=[[day,'F00002','KB',100,day,'',0,'','KB_VALUE_ST']];
+ const extract={kind:'nav',sourceDate:day,rawSha:f.h('raw'),receiptSha:sourceReceipt.sha,provider:'KB_VALUE_ST',confirmed:true,sourceEvidenceVerified:true,rows,rowsSha:f.h(rows)};
+ const replay=f.issue('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',publicationAuthorized:false,jobSha:id,receiptSha:sourceReceipt.sha,source,extracts:[extract],reviewSha:f.h({source,receiptSha:sourceReceipt.sha,extracts:[extract]})});
+ f.put('market_source_'+id,sourceReceipt);f.put('market_replay_'+id,replay);
+ f.x._ownerIssueMarketDateExtracts734_(f.env,f.cfg,replay,source);
+ const route={handler:morning,mode:'C_MARKET_DATE',targetDate:day,sourceKind:'NAV',navCodes:['F00002'],navJobs:[{code:'F00002',date:day,jobSha:id}]};
+ assert.equal(f.x._c2RetainedSource734_(f.env,f.cfg,f.auth,f.owner.active,route,source),true);
+ f.put('market_replay_'+id,{...replay,sha:f.h('other')});assert.equal(f.x._c2RetainedSource734_(f.env,f.cfg,f.auth,f.owner.active,route,source),false);
+});
+test('3-hour no-work actual dispatcher replay with 36 ordinary control refreshes, bounded hourly audits',()=>{
+ const f=fixture({nav:false,laterWindow:true});const initial=f.wake();
+ assert.equal(initial.lanes.finance,'NO_DUE');assert.equal(f.store.take('finance').head.due,f.start+14400000);
+ const before={...f.calls};let idle=0,checked=0;
+ for(let i=1;i<=36;i++){
+  f.t.now+=300000;const lease=JSON.parse(f.b[f.root+'renew_receipt_734']);f.put('renew_receipt_734',{...lease,expiresAt:f.t.now+420000,outcome:i%2?'RENEWED':'UNCHANGED_NOT_DUE'});
+  if(i%3===0){const r=f.wake();if(r.outcome==='C2_IDLE')idle++;else checked++;}
+ }
+ assert.equal(idle+checked,12);assert.equal(f.calls.writer,0);assert.equal(f.calls.source,0);
+ console.log('C2_REALISTIC_IDLE',JSON.stringify({wakes:12,leaseRenewals:36,idle,verifiedAuditWakes:checked,remoteImmutableReads:f.calls.read-before.read,authorityInspections:f.calls.inspect-before.inspect,providerCalls:0,writes:0}));assert.ok(idle>=8);
+});
+test('exact domestic close receipt and retained FX pin read back without a provider call',()=>{
+ const f=fixture(),source=f.live.source,session={date:day,status:'OPEN',verified:true,evidenceSha:f.h('session')},contract=f.h('NH-contract');
+ f.owner.active.plan.jobs.push({kind:'CLOSE',runDate:day,handler:'runDailyPortfolioClose1900',targetDate:day,runDayStatus:'OPEN',session,nhContractSha:contract,nhUnadjustedReviewed:true});
+ const spec={kind:'CLOSE',date:day,codes:['000123'],sessionSha:session.evidenceSha,nhContractSha:contract},id=f.h(spec);
+ const receipt=f.issue('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',outcome:'SOURCE_ONLY',confirmed:false,sourceEvidenceVerified:false,planSha:f.owner.active.planRef.sha,jobSha:id,job:spec,source,observedAt:f.start,result:{outcome:'SOURCE_ONLY'}});
+ const rows=[[day,'000123',0,100,0,'NH_CLOSE']],extract={kind:'closingPrices',sourceDate:day,rawSha:f.h('rawClose'),receiptSha:receipt.sha,provider:'NH_REGULAR_CLOSE',confirmed:true,sourceEvidenceVerified:true,rows,rowsSha:f.h(rows)};
+ const replay=f.issue('market-source-replay',{scope:'VERIFIED_RAW_REPLAY_ONLY',publicationAuthorized:false,jobSha:id,receiptSha:receipt.sha,source,extracts:[extract],reviewSha:f.h({source,receiptSha:receipt.sha,extracts:[extract]})});
+ f.put('market_source_'+id,receipt);f.put('market_replay_'+id,replay);f.x._ownerIssueMarketDateExtracts734_(f.env,f.cfg,replay,source);
+ const route={handler:'runDailyPortfolioClose1900',mode:'C_MARKET_DATE',targetDate:day,sourceKind:'CLOSE'};
+ assert.equal(f.x._c2RetainedSource734_(f.env,f.cfg,f.auth,f.owner.active,route,source),true);
+ assert.equal(f.calls.source,0);
+ const bytes=Buffer.from('synthetic official MAR'),calendar=f.h('FX-calendar'),fxPolicy=f.h('FX-policy');
+ f.x._dec18KmbGasCodec734_=()=>({decodeRaw:s=>Buffer.from(s,'base64'),hashBytes:b=>hash(b)});
+ const fx=f.issue('kmb-fx-source',{target:day,scope:'KMB_MAR_SOURCE_ONLY',provider:'KMB_MAR_2026',calendarEvidenceSha:calendar,expectedSource:source,base64:bytes.toString('base64'),responseBytes:bytes.length,rawSha:hash(bytes)});
+ f.put('joint_auto_kmb_'+day,{date:day,policyRef:{sha:fxPolicy},rawRef:fx,dateProofRef:{sha:calendar},observedSource:source});f.put('backup_standalone_'+fx.sha,fx);
+ const fxRoute={mode:'C_FX_DATE',targetDate:day,fxPolicySha:fxPolicy};
+ assert.equal(f.x._c2RetainedSource734_(f.env,f.cfg,f.auth,f.owner.active,fxRoute,source),true);
+ assert.equal(f.x._c2RetainedSource734_(f.env,f.cfg,f.auth,f.owner.active,{...fxRoute,targetDate:past},source),false);assert.equal(f.calls.source,0);
+});
+test('one integrated selection installs all 23 declarations, not intermediate six-function deployment',()=>{
+ const m=JSON.parse(read('confirmed-c2-owner734.json')),sel=m.integratedSelection;
+ const base=vm.createContext({}),future=vm.createContext({});
+ const baseModules=['confirmed-input-manifest','trigger-binding','confirmed-source-publication','confirmed-regular-operations','confirmed-portable-backup','confirmed-c-process734-c15','confirmed-operating-entry','confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner','confirmed-c15-dependency734','confirmed-c15-market-valuation734','confirmed-c15-predecessor-receipt734','confirmed-c15-evidence-sweep734'];
+ for(const n of baseModules)for(const g of [base,future])vm.runInContext(read(n+'.gs.txt'),g);
+ for(const n of ['confirmed-c15-source-frontier734','confirmed-c15-reviewed-source-poll734','confirmed-c2-owner734'])vm.runInContext(read(n+'.gs.txt'),future);
+ assert.equal(sel.declarations.length,23);assert.equal(new Set(sel.declarations.map(x=>x.name)).size,23);
+ for(const x of sel.declarations){
+  assert.equal(base[x.name]?hash(String(base[x.name])):null,x.before,x.name);
+  assert.equal(hash(String(future[x.name])),x.after,x.name);
+  vm.runInContext(String(future[x.name]),base);
+ }
+ for(const x of sel.declarations)assert.equal(hash(String(base[x.name])),x.after,x.name);
+ assert.equal(typeof base._c2Transition734_,'function');
+});
