@@ -2201,3 +2201,48 @@ import './confirmed-c15-market-valuation734.test.mjs';
 import './confirmed-c15-predecessor-receipt734.test.mjs';
 
 import "./confirmed-c15-evidence-sweep734.test.mjs";
+
+
+function sourceFrontierFixture(){
+ const isolated=vm.createContext({});
+ for(const n of ['confirmed-input-manifest','trigger-binding','confirmed-regular-operations','confirmed-installed-owner-ports','confirmed-c-process734-schedule','confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c15-dependency734','confirmed-c15-source-frontier734'])vm.runInContext(readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8'),isolated);
+ const x=c15(isolated),verified=x.io.readVerifiedWork;
+ x.io.readVerifiedWork=x.io.readVerifiedReconciliation=()=>({...verified(),separateMaintenance:true});
+ x.io.verifyRoute=()=>true;
+ const task=(base,route,sourceKind,day)=>({...base,jobSha:hash(route+sourceKind+day),date:day,route,sourceKind,fullRole:false,windowSha:hash('window'+route+sourceKind+day),obligationSha:hash('obligation'+route+sourceKind+day)});
+ const expired=task(x.task(0,600,610),'C_JOINT_DATE',null,'2026-12-28'),fx=task(x.task(4,1330,1380),'C_FX_DATE','FX','2026-12-29'),
+ later=task(x.task(0,1340,1390),'C_JOINT_DATE',null,'2026-12-29');
+ return {...x,expired,fx,later,isolated};
+}
+test('C15 separated source frontier: older missed joint obligation does not block exact currently approved FX receipt',()=>{
+ const x=sourceFrontierFixture();
+ x.at(599);assert.equal(x.seed(x.expired,x.fx,x.later),'INDEX_VERIFIED');x.at(1331);
+ assert.equal(x.recover(),'INDEX_VERIFIED');
+ const view=JSON.parse(x.s.raw).body.view;assert.equal(view.sourceWhileMissed,true);assert.equal(view.missedCount,1);assert.equal(view.oldestMissed[3],'2026-12-28');assert.equal(view.next[3],'2026-12-29');assert.equal(view.count,2);
+ assert.equal(x.index.scheduled(x.event).outcome,'INDEX_VERIFIED');assert.equal(x.counters.lanes,1);
+ const after=JSON.parse(x.s.raw).body.view;assert.equal(after.oldestMissed[3],'2026-12-28');assert.equal(after.missedCount,1);
+ assert.ok(x.proof().tasks.some(t=>t.jobSha===x.expired.jobSha&&t.state!=='READBACK_VERIFIED'));
+ x.at(1341);assert.equal(x.recover(),'MISSED_WINDOW_HELD');assert.equal(x.counters.lanes,1);
+});
+test('C15 missed is never silently erased or bypassed for later publication, missing proof, dirty claim, expired source',()=>{
+ for(const mode of ['later-joint','missing-old','dirty','expired-source','wrong-lane']){
+  const x=sourceFrontierFixture();x.at(599);x.seed(x.expired,x.fx,x.later);
+  if(mode==='missing-old')x.setTasks([x.fx,x.later]);
+  if(mode==='later-joint')x.setTasks([x.expired,x.later]);
+  if(mode==='expired-source')x.setTasks([x.expired,{...x.fx,deadline:x.fx.earliest+3*60000},x.later]);
+  if(mode==='wrong-lane')x.setTasks([x.expired,{...x.fx,route:'C_EVALUATE_DATE'},x.later]);
+  if(mode==='dirty'){let r=JSON.parse(x.s.raw).body;r.state='DIRTY';r.job=r.view.next[4];x.s.raw=ctx._confirmedInputCanonical_({body:r,sha:hash(ctx._confirmedInputCanonical_(r))});x.m.resolved=false;}
+  x.at(1345);
+  assert.ok(['MISSED_WINDOW_HELD','RECONCILE_HELD'].includes(x.recover()),mode);
+  assert.equal(x.counters.lanes,0,mode);
+ }
+});
+
+import "./confirmed-c15-date-readiness734.test.mjs";
+test('C15 source frontier exact 4-declaration mixed selection preserves installed evidence sweep and old source code',()=>{
+ const manifest=JSON.parse(readFileSync(new URL('./confirmed-c15-source-frontier734.json',import.meta.url),'utf8')),a=vm.createContext({}),b=vm.createContext({});
+ for(const name of ['confirmed-input-manifest','confirmed-input-authority','confirmed-source-publication','confirmed-portable-backup','confirmed-c-process734-c15','confirmed-operating-entry','confirmed-c-process734-c15-owner','confirmed-c15-dependency734','confirmed-c15-market-valuation734','confirmed-c15-predecessor-receipt734','confirmed-c15-evidence-sweep734'])for(const g of [a,b])vm.runInContext(readFileSync(new URL('./'+name+'.gs.txt',import.meta.url),'utf8'),g);
+ vm.runInContext(readFileSync(new URL('./confirmed-c15-source-frontier734.gs.txt',import.meta.url),'utf8'),b);const oldFx=hash(String(a._readC15RetainedPredecessorFx734_));
+ for(const row of manifest.declarations){assert.equal(a[row.name]?hash(String(a[row.name])):null,row.before);assert.equal(hash(String(b[row.name])),row.after);vm.runInContext(String(b[row.name]),a)}
+ assert.equal(manifest.declarations.length,4);assert.equal(hash(String(a._readC15RetainedPredecessorFx734_)),oldFx);assert.equal(typeof a._c15CompileDateReadiness734_,'undefined');
+});

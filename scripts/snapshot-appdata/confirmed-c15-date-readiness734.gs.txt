@@ -1,0 +1,72 @@
+// Review-only source contract and date-readiness compiler. Never publish, call
+// a provider, create a new time window, issue an approval or mutate a receipt.
+// The production connector must provide the existing independently verified
+// policy/calendar/evidence and snapshot readback readers, not trust flags.
+function _c15CompileDateReadiness734_(request,io){
+ const c=_confirmedInputCanonical_,hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),day=x=>typeof x==='string'&&/^\d{4}-\d\d-\d\d$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString().slice(0,10)===x;
+ const h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b),fail=()=>{throw Error('C15_DATE_READINESS_SCOPE');};
+ const {date,now,requirements,receipts,finance,approval,prior,terminal}=request||{};
+ if(!day(date)||!Number.isSafeInteger(now)||!io||['hash','verifyCalendar','verifySource','verifyTerminal'].some(k=>typeof io[k]!=='function')||
+    !Array.isArray(requirements)||!requirements.length||requirements.length>490||!Array.isArray(receipts)||receipts.length>980||
+    !finance||!['ledgerSha','unitSha','positionSha','manifestSha','headSha'].every(k=>hex(finance[k]))||typeof finance.calcVersion!=='string')fail();
+ const key=r=>h([r.lane,r.target,r.provider,r.contractSha,r.effectiveDate,r.valuationDate,r.calendarSha]),seen=new Set(),proofMemo=new Map();
+ const lanes=[],due=[],missing=[],conflicts=[],parts=[],byIdentity=new Map();
+ for(const ref of receipts){if(!hex(ref?.identity)||!hex(ref.sha))continue;let group=byIdentity.get(ref.identity);if(!group){group=new Map();byIdentity.set(ref.identity,group)}if(!group.has(ref.sha))group.set(ref.sha,ref)}
+ for(const r of requirements){
+  if(!['CLOSE','NAV','FX'].includes(r.lane)||typeof r.target!=='string'||!r.target||typeof r.provider!=='string'||!r.provider||
+     !hex(r.contractSha)||!hex(r.calendarSha)||r.effectiveDate!==date||!day(r.valuationDate)||r.valuationDate>date||
+     !Number.isSafeInteger(r.firstCheckAt)||!Number.isSafeInteger(r.deadline)||r.firstCheckAt>=r.deadline||
+     !['TRADE_CLOSE','NAV_APPLIED','FX_TRADE_MAR','FX_APPLIED_FIXING'].includes(r.method)||
+     r.lane==='CLOSE'&&(r.method!=='TRADE_CLOSE'||r.valuationDate!==date)||
+     r.lane==='NAV'&&r.method!=='NAV_APPLIED'||r.lane==='FX'&&!['FX_TRADE_MAR','FX_APPLIED_FIXING'].includes(r.method)||
+     r.method==='FX_TRADE_MAR'&&r.valuationDate!==date||r.method==='FX_APPLIED_FIXING'&&r.valuationDate>=date)fail();
+  const id=key(r);if(seen.has(id))fail();seen.add(id);
+  // The calendar is provider-specific and immutable. No weekday heuristic.
+  const cal=io.verifyCalendar(r);if(!cal||cal.sha!==r.calendarSha||cal.effectiveDate!==date||
+     !['OPEN','CLOSED','NO_PUBLICATION'].includes(cal.state)||cal.provider!==r.provider){missing.push({id,reason:'CALENDAR_UNVERIFIED'});lanes.push({id,state:'CALENDAR_UNVERIFIED'});continue;}
+  if(cal.state!=='OPEN'){
+   // A closed/not-published NAV is not zero and never invents a current price.
+   // A carried value must be explicitly allowed by policy and independently
+   // re-read from the prior receipt, with its real source date displayed.
+   const carried=cal.carryRef&&io.verifySource(cal.carryRef,r,'CARRY');
+   if(carried?.verified===true&&cal.carryApproved===true&&carried.effectiveDate<date&&day(carried.effectiveDate)&&hex(carried.valueSha)&&hex(carried.receiptSha)&&carried.target===r.target&&carried.provider===r.provider&&carried.contractSha===r.contractSha){
+    parts.push([id,carried.valueSha,carried.effectiveDate]);lanes.push({id,state:'CLOSED_CARRY_VERIFIED',sourceDate:carried.effectiveDate,receiptSha:carried.receiptSha});continue;
+   }
+   missing.push({id,reason:'NORMAL_NO_PUBLICATION'});lanes.push({id,state:'NORMAL_NO_PUBLICATION'});continue;
+  }
+  const accepted=[];
+  for(const ref of byIdentity.get(id)?.values()||[]){
+   const cacheKey=h([id,ref.sha]);if(!proofMemo.has(cacheKey))proofMemo.set(cacheKey,io.verifySource(ref,r,'EXACT'));
+   const q=proofMemo.get(cacheKey);
+   // Generation is retained for audit only. Exact source dates, contract,
+   // verified original authority, RAW and extraction digests are mandatory.
+   if(q?.verified!==true||q.identity!==id||q.effectiveDate!==date||q.valuationDate!==r.valuationDate||
+      q.target!==r.target||q.provider!==r.provider||q.contractSha!==r.contractSha||q.calendarSha!==r.calendarSha||
+      !hex(q.receiptSha)||q.receiptSha!==ref.sha||!hex(q.rawSha)||!hex(q.valueSha)||!hex(q.historicalObservationApprovalSha)||
+      !Number.isSafeInteger(q.observedAt)||q.observedAt>now)continue;
+   accepted.push(q);
+  }
+  if(new Set(accepted.map(q=>q.valueSha)).size>1){conflicts.push({id,reason:'SOURCE_CONFLICT'});lanes.push({id,state:'SOURCE_CONFLICT'});continue;}
+  if(accepted.length){const q=accepted[0];parts.push([id,q.valueSha,date]);lanes.push({id,state:'EXACT_VERIFIED',sourceDate:date,valuationDate:q.valuationDate,receiptSha:q.receiptSha});continue;}
+  const eligible=approval?.ownerApproved===true&&hex(approval.sha)&&approval.date===date&&approval.lanes?.includes(id)&&
+    Number.isSafeInteger(approval.notBefore)&&Number.isSafeInteger(approval.expiresAt)&&now>=approval.notBefore&&now<approval.expiresAt;
+  const at=Math.max(r.firstCheckAt,r.retryAt??r.firstCheckAt);
+  if(!Number.isSafeInteger(at)||at<r.firstCheckAt||at>r.deadline)fail();
+  const reason=now>=r.deadline?'WINDOW_MISSED':!eligible?'APPROVAL_REQUIRED':now<at?'NOT_DUE':'AWAIT_SOURCE';
+  lanes.push({id,state:reason,nextCheckAt:at});missing.push({id,reason});
+  if(reason==='AWAIT_SOURCE')due.push({id,lane:r.lane,target:r.target,provider:r.provider,deadline:r.deadline});
+ }
+ const result={date,lanes,missing,conflicts,due,publicationAuthorized:false};
+ if(conflicts.length)return {...result,state:'SOURCE_CONFLICT'};
+ if(missing.length)return {...result,state:'AWAIT_SOURCE'};
+ if(prior?.verified!==true)return {...result,state:'AWAIT_PREDECESSOR'};
+ // Relevant data digests, not a global input generation, determine whether
+ // evaluation is needed. Actual current head/pending and current approval
+ // still must be bound by the existing single Writer and readback.
+ const basisSha=h([date,parts.sort((a,b)=>a[0].localeCompare(b[0])),finance.ledgerSha,finance.unitSha,finance.positionSha,finance.calcVersion]);
+ if(terminal){const receipt=io.verifyTerminal(terminal,date,basisSha);return {...result,basisSha,state:receipt?.verified===true&&receipt.basisSha===basisSha&&receipt.date===date?'VERIFIED_NO_WORK':'CORRECTION_OR_READBACK_REQUIRED'};}
+ if(approval?.ownerApproved!==true||!hex(approval.sha)||approval.date!==date||approval.evaluate!==true||now<approval.notBefore||now>=approval.expiresAt)
+  return {...result,basisSha,state:'APPROVAL_REQUIRED'};
+ if(finance.pending!==false||finance.singleWriter!==true)return {...result,basisSha,state:'WRITER_HELD'};
+ return {...result,basisSha,state:'READY_FOR_REVIEWED_WRITER',writerBasis:{headSha:finance.headSha,manifestSha:finance.manifestSha,approvalSha:approval.sha},publicationAuthorized:false};
+}
