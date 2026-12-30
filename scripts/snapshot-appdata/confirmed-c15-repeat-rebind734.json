@@ -1,9 +1,9 @@
 {
-  "base": "ad507d518ec5c61ddac18e4c1379c8ce25650f89",
+  "base": "837f63254ede5bb78a04ee68572cd4a0b2fb4cc9",
   "mode": "OWNER_EDITOR_ONLY_REPEATED_REBIND",
   "module": "confirmed-c15-repeat-rebind734.gs.txt",
-  "moduleSha": "c8c4f06bc4073e80df20a55fcb584627dbd79a46967c750b48ad16c3422ce565",
-  "bootstrapSha": "0acce62a84f45dfc2ae6950d483919a33b6b4bd2ba07b92307cfddfa51a11f0d",
+  "moduleSha": "93f9d1a8aa1b6c6a3106b8fe5d8c689fabb0e3054737f9fd4dbf59b9ded84ab3",
+  "bootstrapSha": "fadf8725a7b99efc12cf6c70fb8bdb214a914636f049702a7748a5144ff21dbf",
   "coreSha": "23713fa7b48d7386715a26ad999300ff0b8b932587761e372d7253a986fa41e1",
   "declarations": [
     [
@@ -60,5 +60,6 @@
       "5ee3149562c83384eb0d2422182d04ec6267a8bb6e53274d6ab87768ecc67e2f",
       "88e734357c049f01380080b2cd644b062d27a4b5ed320d11a9f35e3c8165e9a8"
     ]
-  ]
+  ],
+  "stageFenceSha": "ea82d88128b06ccca39f80e2ed2ee71767e37a7a5ee78930012b1d18c23554da"
 }

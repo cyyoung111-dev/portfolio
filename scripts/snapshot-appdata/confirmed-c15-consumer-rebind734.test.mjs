@@ -680,6 +680,7 @@ test('반복 전환 · 새 임시 owner 모듈과 9개 선언 지문 고정',()=
  assert.equal(hash(repeatModule),m.moduleSha);
  assert.equal(hash(String(ctx._ownerRebindC15ConsumerGas734_)),m.bootstrapSha);
  assert.equal(hash(String(ctx._confirmedC15Rebind734_)),m.coreSha);
+ assert.equal(hash(String(ctx._ownerStagePreparedC15AndFenceGas734_)),m.stageFenceSha);
  assert.deepEqual(m.declarations,JSON.parse(file('confirmed-c15-phase-budget734.json')));
 });
 
@@ -836,4 +837,30 @@ test('분리 원복 · 설치 원문 SHA 3/3 확인 후 남은 제어 원복 예
  assert.equal(f.read('control_ref'),null);
  assert.equal(bind('ROLLBACK').outcome,'C15_ROLLBACK_READBACK');
  assert.equal(f.read(terminalKey).body.outcome,'ROLLED_BACK');
+});
+test('분리 통합 실행 · 실제 STAGE 영수증을 같은 승인/유휴 증빙에 결속해 FENCE, 준비 중 시간 초과면 닫지 않음',()=>{
+ for(const delayed of [false,true]){
+  const {f,grant}=preparedTransition(),calls=[];
+  let now=f.env.now();f.env.now=()=>now;
+  Object.assign(f.x,{_ownerControlRecordGasEnv1680_:()=>f.env,_ownerRebindC15ConsumerGas734_:(phase,g,idle)=>{
+   calls.push(phase);const out=f.invoke(phase,g,idle);
+   if(phase==='STAGE'&&delayed)now+=121000;return out;
+  }});
+  const obs={grantRef:grant,ownerReviewed:true,phase:'FENCE',activeExecutions:0,
+   inventorySha:f.get(grant).inventorySha,observedAt:now,safeUntil:now+300000,remainingMs:preparedBudget};
+  const result=f.x._ownerStagePreparedC15AndFenceGas734_(grant,obs);
+  assert.equal(result.outcome,delayed?'STAGED_WAITING_FENCE':'FENCED');
+  assert.deepEqual(calls,delayed?['STAGE']:['STAGE','FENCE']);
+  assert.equal(f.read('control_ref')===null,!delayed);
+ }
+});
+test('분리 통합 실행 · 외부 intent·가짜 유휴·전체 425초+준비 여유 부족이면 STAGE 시작 금지',()=>{
+ for(const patch of [{intentRef:{sha:hash('fake')}},{activeExecutions:1},{safeUntil:0}]){
+  const {f,grant}=preparedTransition();
+  Object.assign(f.x,{_ownerControlRecordGasEnv1680_:()=>f.env,_ownerRebindC15ConsumerGas734_:()=>assert.fail('unexpected stage')});
+  const now=f.env.now(),obs={grantRef:grant,ownerReviewed:true,phase:'FENCE',activeExecutions:0,
+    inventorySha:f.get(grant).inventorySha,observedAt:now,safeUntil:now+300000,remainingMs:preparedBudget,...patch};
+  assert.throws(()=>f.x._ownerStagePreparedC15AndFenceGas734_(grant,obs),/REBIND_COMBINED_/);
+  assert.ok(f.read('control_ref'));
+ }
 });

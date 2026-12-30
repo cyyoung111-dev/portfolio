@@ -33,7 +33,7 @@ function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef,priorClockRaw=nul
   [typeof _makeConfirmedInstalledOwnerPorts_==='function'?_makeConfirmedInstalledOwnerPorts_:null,'12516fe5d1e5cff7de25eeb1cd78f1881a79b9f8600237dc0fb8f15a6e5e9bd7']
  ];
  const clockFence=guards.every(([fn,d])=>sha(fn)===d)?env.hash(guards.map(r=>r[1]).join('/')):null;
- const operationSha=env.hash([_ownerRebindC15ConsumerGas734_,_confirmedC15Rebind734_].map(sha).join('/'));
+ const operationSha=env.hash([_ownerRebindC15ConsumerGas734_,_confirmedC15Rebind734_,_ownerStagePreparedC15AndFenceGas734_].map(sha).join('/'));
  return env.withUserLock(()=>_confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw,resultMode,clockFence));
 }
 
@@ -668,4 +668,39 @@ function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,
   if(terminalReceipt)put(terminalKey,terminalReceipt);
   return {outcome:forward?'C15_REBOUND_READBACK':'C15_ROLLBACK_READBACK',published:false};
  });
+}
+
+
+// Optional owner-editor entry point AFTER final explicit approval. It saves
+// one editor save and execution roundtrip, not any proof. Caller supplies
+// a real independent idle observation; the observedAt is never renewed by
+// this helper. The stage receipt comes from the actual immutable readback.
+function _ownerStagePreparedC15AndFenceGas734_(grantRef,idleEvidence){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')),
+  c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),fail=k=>{throw Error('REBIND_COMBINED_'+k);};
+ if(!cfg||cfg.projectId!==env.projectId())fail('CONFIG');
+ const g=_readJointCashRecord734_(env,cfg,grantRef,'c15-consumer-rebind-734'),b=g.phaseBudget,stageReserve=60000;
+ if(!g.preparedRef||g.ownerApproved!==true||g.clockHoldApproved!==true||!b||
+    !idleEvidence||!same(idleEvidence.grantRef,grantRef)||idleEvidence.intentRef!=null||
+    idleEvidence.phase!=='FENCE'||idleEvidence.ownerReviewed!==true||idleEvidence.activeExecutions!==0||
+    idleEvidence.inventorySha!==g.inventorySha||!same(idleEvidence.remainingMs,b)||
+    !Number.isSafeInteger(idleEvidence.observedAt)||!Number.isSafeInteger(idleEvidence.safeUntil)||
+    idleEvidence.observedAt<g.approvedAt||idleEvidence.safeUntil>idleEvidence.observedAt+300000)fail('WITNESS');
+ const full=['fence','editReadback','open','rollback','margin'].reduce((n,k)=>n+b[k],0);
+ if(!Number.isSafeInteger(full)||full<425000)fail('BUDGET');
+ const window=extra=>{
+  const now=env.now();
+  return idleEvidence.observedAt<=now&&now-idleEvidence.observedAt<=120000&&
+   now+full+extra<g.expiresAt&&now+b.fence+b.margin+extra<idleEvidence.safeUntil;
+ };
+ if(!window(stageReserve))fail('WINDOW');
+ const stage=_ownerRebindC15ConsumerGas734_('STAGE',grantRef,null);
+ if(stage?.outcome!=='STAGED_NOT_FENCED'||stage.published!==false||!/^[a-f0-9]{64}$/.test(stage.intent?.sha||''))fail('STAGE');
+ if(!window(0))return {outcome:'STAGED_WAITING_FENCE',stage,published:false};
+ const idleRef=_issueJointCashRecord734_(env,cfg,'c15-owner-idle-734',{...idleEvidence,intentRef:stage.intent});
+ // The normal FENCE path requires live exact pins/lease/guard and
+ // re-reads the sealed stage/idle records. Any lost response is inspected,
+ // never assumed successful or automatically retried.
+ const fence=_ownerRebindC15ConsumerGas734_('FENCE',grantRef,idleRef);
+ return {outcome:fence.outcome,stage,fence,idleRef,published:false};
 }
