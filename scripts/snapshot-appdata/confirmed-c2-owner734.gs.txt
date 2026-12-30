@@ -64,7 +64,13 @@ function _c2Store734_(env,cfg,props,port){
   const t=env.now();
   return !s.head||!s.lease||!['RENEWED','UNCHANGED_NOT_DUE'].includes(s.lease.outcome)||s.lease.triggerVerified!==true||s.lease.mode!=='CONFIRMED'||s.lease.operatingSchedules!==2||s.lease.expiresAt<=t||s.lease.controlSha!==s.ctl?.sha||s.head.epoch!==s.epoch||s.head.due<=t||s.head.audit<=t;
  }
- return {h,check,root,ns,read,put,take,snapshot,load,same,publish,due};
+ // Pin retired routing evidence without pinning the advancing financial head.
+ function retiredPins(b){
+  return h(['c15_clock_ack','c15_due_v1','c15_consumer_rebind_734','c15_consumer_rebind_terminal_734',
+   'c15_successor_intent','c15_successor_ref','c15_expiry_hold_ref','renew_uid_734','c15_owner_approval_ref',
+   'c15_work_ref','c15_registry_ref','market_source_plan_ref'].map(k=>b[root+k]??null));
+ }
+ return {h,check,root,ns,read,put,take,snapshot,load,same,publish,due,retiredPins};
 }
 
 // No write. Preserve historical and missed obligations, never turn a clock ACK
@@ -169,13 +175,34 @@ function _c2Migration734_(env,cfg,owner,live,batch){
 
 function _c2Owner734_(env,cfg,ports,port,authority,props,s,store){
  const inventory=_snapshotGasOwnerTriggerInventory_();
- const owner=_confirmedC15OwnerState734_(env,cfg,ports,inventory),now=env.now(),a=owner.approval;
- const live=authority.inspect(),batch=props.getProperties(),m=_c2Migration734_(env,cfg,owner,live,batch);
- const g=_readJointCashRecord734_(env,cfg,s.router.grantRef,'c2-grant-734');
- const control=_readJointCashRecord734_(env,cfg,s.ctl,'control');
+ // Only this physical invocation may share immutable authority reads.
+ // Keep the lease, inventory, live financial view and every non-lane pin in the key.
+ const live=authority.inspect(),batch=props.getProperties(),{root,h,check}=store;
+ const get=k=>JSON.parse(batch[root+k]??'null'),release=s.router.release;
+ check(release?.version===2&&h(release)===s.router.migrationSha&&release.pins===store.retiredPins(batch),'GRANT');
+ const inputs=Object.keys(batch).filter(k=>!['source','finance','raw'].some(l=>k===store.ns+l)).sort().map(k=>[k,batch[k]]);
+ const key=h([inventory,inputs,live,cfg]),link=get('c15_projection_v1');
+ if(store.session?.key!==key){
+  const owner=_confirmedC15OwnerState734_(env,cfg,ports,inventory);
+  const read=(r,k)=>_readJointCashRecord734_(env,cfg,r,k);
+  const g=read(s.router.grantRef,'c2-grant-734'),work=read(owner.approval.workRef,'c15-work-734'),control=read(s.ctl,'control');
+  const guard=Math.min(read(control.exclusionRef,'exclusion').expiresAt,read(control.fenceRef,'fence').expiresAt);
+  store.session={key,owner,g,work,control,guard};
+ }
+ const {owner,g,work,control,guard}=store.session,a=owner.approval,now=env.now();
+ const exact=h([a.ref,a.workRef,a.activation,a.registryRef,a.restoreRef,a.consumerSha,a.expiresAt,work.tasks.map(t=>t.windowSha)]);
+ const m={...release,work,before:{clock:get('c15_clock_ack'),successor:get('c15_successor_intent')}};
+ check(a.ownerApproved&&owner.active.eligible&&owner.plan.target.length===3&&a.targetSha===owner.plan.targetSha&&
+  exact===release.exact&&h(work)===release.workSha&&h(a.active)===h(get('market_source_plan_ref'))&&
+  h(a.activation)===h(get('rolling_domestic_activation_'+a.active.sha))&&
+  h(live.head)===h(JSON.parse(batch['confirmed_input_v1_'+cfg.epoch+'_head']||'null'))&&
+  s.lease.sourceGeneration===live.source.sourceGeneration&&s.lease.triggerVerified===true&&s.lease.mode==='CONFIRMED'&&
+  s.lease.operatingSchedules===2&&['RENEWED','UNCHANGED_NOT_DUE'].includes(s.lease.outcome)&&s.lease.controlSha===owner.controlSha&&
+  link?.approvalSha===a.ref.sha&&link.registryDigest===h(cfg.triggers)&&link.targetSha===a.targetSha&&
+  link.consumerSha===a.consumerSha&&Number.isSafeInteger(link.changeVersion)&&link.changeVersion>=0&&Number.isSafeInteger(link.expiresAt)&&
+  h(batch)===h(props.getProperties()),'AUTHORITY');
  const expiry=(r,k)=>_readJointCashRecord734_(env,cfg,r,k).expiresAt;
- const until=Math.min(owner.controlUntil,s.lease.expiresAt,expiry(control.exclusionRef,'exclusion'),
-  expiry(control.fenceRef,'fence'),s.lane==='raw'?expiry(control.backupPolicyRef,'backup-policy'):a.expiresAt,a.expiresAt,owner.active.expiresAt,g.expiresAt,m.work.expiresAt);
+ const until=Math.min(owner.controlUntil,s.lease.expiresAt,guard,link.expiresAt,s.lane==='raw'?expiry(control.backupPolicyRef,'backup-policy'):a.expiresAt,a.expiresAt,owner.active.expiresAt,g.expiresAt,m.work.expiresAt);
  store.check((s.lane!=='raw'||control.backupPolicyRef?.sha===g.backupStorePolicySha)&&s.router.id===s.router.grantRef.sha&&g.scope==='C2_EXACT_DATED_OBLIGATIONS_734'&&g.ownerApproved===true&&
   /^issue734-comment-[1-9][0-9]{8,}$/.test(g.approvalReceipt)&&g.approvalReceipt!==a.approvalReceipt&&
   [g.approvedAt,g.notBefore,g.expiresAt,until].every(Number.isSafeInteger)&&g.approvedAt<=g.notBefore&&
@@ -185,6 +212,27 @@ function _c2Owner734_(env,cfg,ports,port,authority,props,s,store){
   (m.legacy.kind==='CLEAN'||m.legacy.kind!=='ACTIVE'&&g.legacyClaimSha===m.legacy.claimSha&&g.legacyMigrationApproved===true)&&!m.before.successor&&s.ctl?.sha===owner.controlSha&&
   store.same(s)&&c15Same(inventory,owner.plan.target),'GRANT');
  function c15Same(x,y){return store.h(x.slice().sort((a,b)=>a.handler.localeCompare(b.handler)))===store.h(y.slice().sort((a,b)=>a.handler.localeCompare(b.handler)));}
+ // The exact grant must compile before any route switch, including a dry run.
+ if(g.fxRecoveryScope!==undefined){
+  const scope=g.fxRecoveryScope,fx=scope.windows,hourly='runPendingTradeSnapshotRebuild';
+  const tasks=work.tasks.concat(g.domesticSourceScope?.windows||[],g.financeRecoveryScope?.windows||[],fx);
+  check(Array.isArray(fx)&&fx.length>0&&fx.length<=31&&new Set(tasks.map(w=>w.windowSha)).size===tasks.length&&
+   !fx.some(x=>tasks.some(t=>t!==x&&t.route==='C_FX_DATE'&&x.date===t.date&&x.earliest<t.deadline&&t.earliest<x.deadline)),'FX_OVERLAP');
+  for(const w of fx){
+   const {windowSha,...body}=w,old=work.tasks.find(t=>t.windowSha===w.supersedesWindowSha);
+   check(scope.scope==='C2_EXACT_KMB_MORNING_RECOVERY_734'&&scope.ownerReviewed===true&&
+    scope.providerCollectionAuthorized===true&&scope.financialPublicationAuthorized===false&&
+    scope.consumerSha===a.consumerSha&&h(scope.activationRef)===h(a.activation)&&h(scope.planRef)===h(a.active)&&
+    h(scope.policyRef)===h(a.policyRef)&&old?.route==='C_FX_DATE'&&old.date===w.date&&old.planSha===w.planSha&&
+    old.obligationSha===w.obligationSha&&old.fxPolicySha===w.fxPolicySha&&w.route==='C_FX_DATE'&&
+    w.operation===w.route&&w.lane===hourly&&w.fullRole===false&&w.authorized===true&&h(body)===windowSha&&
+    w.date.startsWith('2026-')&&w.runDay>w.date&&w.costMs===old.costMs&&w.calendarSha===w.fxPolicySha&&w.provider==='KMB_MAR_2026'&&
+    [w.earliest,w.deadline,w.expiresAt].every(Number.isSafeInteger)&&w.earliest>=Math.max(old.deadline,g.notBefore)&&
+    w.earliest<w.deadline&&w.deadline<=w.expiresAt&&w.expiresAt<=Math.min(g.expiresAt,work.expiresAt)&&
+    w.earliest>=Date.parse(w.runDay+'T00:00:00+09:00')&&w.deadline<=Date.parse(w.runDay+'T00:00:00+09:00')+86400000&&
+    [w.fxPolicySha,w.jointPolicySha,w.calendarSha].every(x=>/^[a-f0-9]{64}$/.test(x)),'FX_SCOPE');
+  }
+ }
  const auditUntil=Math.min(a.expiresAt,owner.active.expiresAt,g.expiresAt,m.work.expiresAt);
  return {owner,live,m,g,until,auditUntil};
 }
@@ -197,7 +245,7 @@ function _c2SourceResult734_(env,cfg,active,route,result,source){
  if(/NOT_PUBLISHED|UNPUBLISHED|AWAITING_OFFICIAL|NO_PUBLICATION/.test(codes))return ['UNPUBLISHED',1200000];
  if(/CLOSED|HOLIDAY/.test(codes))return ['CLOSED',null];
  if(/TEMPORARY|PROVIDER_UNAVAILABLE|TIMEOUT|\b5\d\d\b/.test(codes))return ['TRANSIENT',3600000];
- const ok=route.mode==='C_FX_DATE'?_confirmedC15MaintenanceAck734_(env,cfg,route,result):
+ const ok=route.morningRecovery?_c2RetainedSource734_(env,cfg,null,active,route,source):route.mode==='C_FX_DATE'?_confirmedC15MaintenanceAck734_(env,cfg,route,result):
   route.sourceKind==='NAV'?_confirmedC15NavBatchReadback734_(env,cfg,active,route,result,source):
   _confirmedC15CloseReplay734_(route,result);
  return ok?['VERIFIED',null]:['READBACK_REQUIRED',1200000];
@@ -266,6 +314,18 @@ function _c2RetainedSource734_(env,cfg,authority,active,route,source){
  try{
   if(route.mode==='C_FX_DATE'){
    const key=root+'joint_auto_kmb_'+day,pin=JSON.parse(env.get(key)||'null');
+   if(route.morningRecovery&&pin?.morningObservationRef){
+    const raw=_readJointCashRecord734_(env,cfg,pin.rawRef,'kmb-fx-source');
+    const witness=_readJointCashRecord734_(env,cfg,pin.morningObservationRef,'joint-cash-kmb-observation-734');
+    const io=_dec18KmbGasCodec734_(),bytes=io.decodeRaw(raw.base64);
+    if(pin.policyRef?.sha!==route.fxPolicySha||pin.date!==day||raw.target!==day||!same(source,pin.observedSource)||!same(raw.expectedSource,source)||
+      !same(witness.planRef,active.planRef)||witness.jointPolicyRef?.sha!==route.jointPolicySha||
+      raw.calendarEvidenceSha!==route.calendarSha||raw.provider!=='KMB_MAR_2026'||raw.scope!=='KMB_MAR_SOURCE_ONLY'||
+      raw.sourceMode!=='KMB_DATED_HTML_MAR_2026'||!bytes.length||bytes.length>8000000||
+      bytes.length!==raw.responseBytes||io.hashBytes(bytes)!==raw.rawSha)return false;
+    _verifyJointMorningKmb734_(env,cfg,pin,raw,source,day);
+    return same(pin,JSON.parse(env.get(key)||'null'));
+   }
    return !!pin&&_confirmedC15MaintenanceAck734_(env,cfg,route,{outcome:'KMB_JOINT_RAW_RETAINED',linked:false,rawRef:pin.rawRef});
   }
   const nav=route.sourceKind==='NAV',close=route.sourceKind==='CLOSE';
@@ -339,7 +399,24 @@ function _c2Dispatcher734_(event,cfg,first,env,props,port,ports){
   check(Array.isArray(extra)&&extra.length<=90&&extra.every(t=>t.route==='C_MARKET_DATE')&&Array.isArray(recovery)&&recovery.length<=31&&recovery.every(t=>t.route==='C_JOINT_DATE')&&new Set([...work.tasks,...extra,...recovery].map(t=>t.windowSha)).size===work.tasks.length+extra.length+recovery.length,'SOURCE_SCOPE');
   const overlap=(x,t)=>x!==t&&t.route===x.route&&t.sourceKind===x.sourceKind&&t.date===x.date&&t.runDay===x.runDay&&t.earliest<x.deadline&&x.earliest<t.deadline&&(x.sourceKind!=='NAV'||t.navCodes?.some(code=>x.navCodes?.includes(code)));
   check(!extra.some(x=>work.tasks.concat(extra).some(t=>overlap(x,t)))&&!recovery.some(x=>recovery.some(t=>overlap(x,t))),'SOURCE_OVERLAP');
-  const tasks=work.tasks.concat(extra,recovery),routeFor=t=>extra.includes(t)?_c2ExactDomesticScope734_(env,cfg,active,a,g,t):recovery.includes(t)?_c2ExactFinanceRecovery734_(env,cfg,active,a,g,t,work):_confirmedC15Route734_(env,cfg,t,active,a);
+  // Additional windows are bounded by both the reviewed release grant and
+  // the original rolling policy. They do not confer publication authority.
+  const fx=g.fxRecoveryScope?.windows??[],hourly='runPendingTradeSnapshotRebuild';
+  const tasks=work.tasks.concat(extra,recovery,fx);
+  function morning(t){
+   return {mode:'C_FX_DATE',handler:hourly,targetDate:t.date,morningRecovery:true,fxPolicySha:t.fxPolicySha,
+    jointPolicySha:t.jointPolicySha,calendarSha:t.calendarSha};
+  }
+  function admitted(t){
+   const x=_selectJointRollingKmbTarget734_(env,cfg,today,active.planRef);
+   if(!x||x.target.sourcePolicyRef?.sha!==t.fxPolicySha||!x.policy.yearEnd)return false;
+   const policy=_verifyRollingKmbPolicyRef734_(env,cfg,x.target.sourcePolicyRef);
+   return policy.policySha===t.fxPolicySha&&policy.provider==='KMB_MAR_2026'&&policy.observationScope==='EXACT_DATED_MAR_SOURCE_ONLY_734'&&
+    policy.expiresAt>=t.deadline&&x.target.date===t.date&&x.target.calendarSha===t.calendarSha&&x.policy.rolling===true&&
+    h(x.planRef)===h(active.planRef)&&x.policy.ref.sha===t.jointPolicySha&&x.policy.body.routes.includes(hourly)&&
+    _jointUnstartedRetryAllowed734_(x.policy)&&now()>=x.policy.body.notBefore&&t.deadline<=x.policy.body.expiresAt;
+  }
+  const routeFor=t=>fx.includes(t)?morning(t):extra.includes(t)?_c2ExactDomesticScope734_(env,cfg,active,a,g,t):recovery.includes(t)?_c2ExactFinanceRecovery734_(env,cfg,active,a,g,t,work):_confirmedC15Route734_(env,cfg,t,active,a);
   const source=t=>['C_MARKET_DATE','C_FX_DATE'].includes(t.route);
   const maintenance=t=>['C_DISPLAY','C_NH_SESSION','C_DIVIDEND'].includes(t.route);
   const selected=tasks.filter(t=>(source(t)||maintenance(t))===(lane==='source'));
@@ -450,6 +527,9 @@ function _c2Dispatcher734_(event,cfg,first,env,props,port,ports){
     if(!j&&['consent','publish','save'].some(k=>read('archive_day_'+t.date+'_'+k)!==null))return 'ARCHIVE_HELD';
    }
    if(now()>=t.deadline||t.runDay!==today){
+    if(t.route==='C_FX_DATE'&&now()>=t.deadline&&!fx.some(x=>x.supersedesWindowSha===t.windowSha&&x.deadline>now())){
+     if(!prior)entries[t.windowSha]={state:read('joint_auto_kmb_'+t.date)?'READBACK_REQUIRED':'EXACT_SOURCE_SCOPE_REQUIRED'};
+    }
     if(lane==='finance'&&t.route==='C_JOINT_DATE'&&!_confirmedC15SuccessorSlots734_(tasks,index,now(),m.before.clock?.positions||[])&&!recovery.some(x=>x!==t&&x.supersedesWindowSha===(recovery.includes(t)?t.supersedesWindowSha:t.windowSha)&&routeFor(x)))return holdNoWork('EXACT_SUCCESSOR_REQUIRED');
     continue;
    }
@@ -465,6 +545,21 @@ function _c2Dispatcher734_(event,cfg,first,env,props,port,ports){
     if(ok){entries[t.windowSha]={state:'VERIFIED',basis:h(live.source)};continue;}
     // Existing exact, live source-only route performs its established RAW
     // deduplication/replay before provider; no finance or Writer permission.
+   }
+   if(fx.includes(t)){
+    if(read('joint_auto_kmb_'+t.date)!==null){
+     entries[t.windowSha]=_c2RetainedSource734_(env,cfg,authority,active,r,live.source)?
+      {state:'VERIFIED',basis:h(live.source)}:{state:'READBACK_REQUIRED',at:now()+1200000};
+     next=Math.min(next,now()+1200000);continue;
+    }
+    if(journal(t)||['consent','publish','save'].some(k=>read('archive_day_'+t.date+'_'+k)!==null)){
+     entries[t.windowSha]={state:'JOURNAL_HELD'};continue;
+    }
+    const peers=tasks.filter(x=>x.route==='C_FX_DATE'&&x.date===t.date&&x!==t).map(x=>entries[x.windowSha]);
+    if(peers.some(e=>e?.state==='DENIED'||e?.state==='CLOSED'))continue;
+    const cooldown=Math.max(0,...peers.map(e=>e?.at||0));
+    if(cooldown>now()){next=Math.min(next,cooldown);continue;}
+    if(!admitted(t)){entries[t.windowSha]={state:'POLICY_OR_CALENDAR_HELD'};next=Math.min(next,now()+1200000);continue;}
    }
    if(t.sourceKind==='NAV'){
     const jobs=_scheduledMarketJobs734_(active.plan,t.lane,today,false);
@@ -524,8 +619,25 @@ function _c2Dispatcher734_(event,cfg,first,env,props,port,ports){
   };
   check(budget.mayStart(10000)&&store.same(entered)&&fence()&&h(authority.inspect())===h(live)&&
     (lane!=='finance'||h(journal(t))===h(j)),'ENTRY');
-  const result=_dispatchConfirmedC15Owner734_(cfg,event,run,route,{state:'DIRTY',runId:run.runId,job:id},fence,
-   {...budget,mayStart:ms=>now()+ms<stop&&budget.mayStart(ms)});
+  function collectMorning(){
+   check(now()+t.costMs<stop&&run.handler===handler&&run.triggerUid===event.triggerUid&&!_confirmedC15Events734_.has(event)&&
+    admitted(t)&&!journal(t)&&!['consent','publish','save'].some(k=>read('archive_day_'+t.date+'_'+k)!==null)&&
+    now()+t.costMs<stop&&fence(),'FX_ENTRY');
+   _confirmedC15Events734_.set(event,{epoch:cfg.epoch,uid:run.triggerUid,handler:hourly,claimId:run.runId,
+    live:fence,operation:t.route,targetDate:t.date});
+   try{return _ownerCollectJointMorningKmbGas734_(hourly,event,t.date);}
+   finally{_confirmedC15Events734_.delete(event);}
+  }
+  function dispatch(){
+   try{return fx.includes(t)?collectMorning():_dispatchConfirmedC15Owner734_(cfg,event,run,route,{state:'DIRTY',runId:run.runId,job:id},fence,
+    {...budget,mayStart:ms=>now()+ms<stop&&budget.mayStart(ms)});}
+   catch(error){
+    if(t.route!=='C_FX_DATE'||!['KMB_MAR_TRANSPORT','KMB_DATED_TRANSPORT'].includes(error.message)||
+       !Number.isSafeInteger(error.kmbHttpStatus))throw error;
+    return {httpStatus:error.kmbHttpStatus,retryAfter:error.retryAfter??null};
+   }
+  }
+  const result=dispatch();
   if(!fence())return 'RECONCILE_ONLY';
   const after=authority.inspect();
   if(lane==='source'){
@@ -534,7 +646,7 @@ function _c2Dispatcher734_(event,cfg,first,env,props,port,ports){
     [(route.mode==='C_DISPLAY'&&['DISPLAY_COPY_VERIFIED','DISPLAY_COPY_UNCHANGED'].includes(result?.outcome)||
       route.mode==='C_NH_SESSION'&&result?.status==='ok'||route.mode==='C_DIVIDEND'&&
       _confirmedC15MaintenanceAck734_(env,cfg,route,result))?'VERIFIED':'UNKNOWN',null];
-   const retry=delay?Math.max(now()+delay,...(result?.jobs||[]).map(r=>Number.isSafeInteger(r.retryAfter)?r.retryAfter:0)):0;
+   const retry=delay?Math.max(now()+delay,Number.isSafeInteger(result?.retryAfter)?result.retryAfter:0,...(result?.jobs||[]).map(r=>Number.isSafeInteger(r.retryAfter)?r.retryAfter:0)):0;
    entries[t.windowSha]={state:status,at:retry,basis:h(live.source),receipt:h(result??null)};
    refresh({entries},now(),'READY');return status;
   }
@@ -794,12 +906,16 @@ function _c2Transition734_(env,cfg,props,port,ports,grantRef=null,rollback=false
  const {lease:ignoredLease,link:projection,control:ignoredControl,due:ignoredDue,...preserved}=m.before;
  const projectionIdentity=projection&&[projection.approvalSha,projection.registryDigest,projection.targetSha,
   projection.consumerSha,projection.headSha,projection.sourceSha,projection.sourceGeneration,projection.changeVersion];
- const migrationSha=h([preserved,projectionIdentity,m.legacy,proofPins,codeSha,m.exact,dates]);
+ const enrollmentSha=h([preserved,projectionIdentity,m.legacy,proofPins,codeSha,m.exact,dates]);
+ const release={version:2,enrollmentSha,pins:store.retiredPins(first),exact:m.exact,workSha:h(m.work),
+  legacy:m.legacy,deferred:m.deferred,rebindTerminalSha:m.rebindTerminalSha};
+ const migrationSha=h(release);
  const clear=dates.every(d=>!['UNKNOWN_OR_INVALID','STARTED'].includes(d.status)&&(!d.archive.length||d.proof));
  const result={migrationSha,codeSha,exact:m.exact,beforeSha:m.beforeSha,windows:m.windows,dates,legacy:m.legacy,deferred:m.deferred,rebindTerminalSha:m.rebindTerminalSha,
   expiresAt:a.expiresAt,publicationAuthorized:false,writes:0,eligible:clear&&m.eligible&&!old,sourceRawEligible:m.eligible&&!old};
  if(!grantRef)return result;
- const router={mode:'C2',epoch:cfg.epoch,id:grantRef.sha,grantRef,migrationSha};
+ const router={mode:'C2',epoch:cfg.epoch,id:grantRef.sha,grantRef,migrationSha,release};
+ check(encodeURIComponent(JSON.stringify(router)).replace(/%../g,'x').length<=8192,'ROUTE_SIZE');
  check(m.eligible&&(rollback?h(old)===h(router):old===null)&&['source','finance','raw'].every(k=>first[ns+k]===undefined),'RECONCILE');
  const candidate={...first,[ns+'route']:JSON.stringify(router)};
  const projected={getProperties:()=>({...props.getProperties(),[ns+'route']:candidate[ns+'route']})};
@@ -1349,6 +1465,13 @@ function _ownerExecuteJointScheduledCashGas734_(handler,event,manual,budget=null
 
 function _c2CodeSha734_(hash){
  return hash(_confirmedInputCanonical_([
+  _ownerCollectKmbMar734_,
+  _ownerCollectKmbDatedMar734_,
+  _ownerCollectJointMorningKmbGas734_,
+  _selectJointRollingKmbTarget734_,
+  _verifyJointMorningKmb734_,
+  _jointYearEndKmbTerms734_,
+  _jointUnstartedRetryAllowed734_,
   _c2Store734_,
   _c2Migration734_,
   _c2Owner734_,
@@ -1371,3 +1494,102 @@ function _c2CodeSha734_(hash){
  ].map(fn=>hash(String(fn).replace(/\r\n/g,'\n')))));
 }
 
+
+// Transport detail is bounded to status and retry time, never a response body.
+function _ownerCollectKmbMar734_(target,existing,closed,retainRaw){
+ const today=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd');
+ const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+ if(!day(target)||target>today||target<'2026-01-01'||target>'2026-12-31'||!Array.isArray(existing)||!Array.isArray(closed)||closed.some(d=>!day(d)))throw Error('KMB_MAR_DATE_OR_INPUT');
+ const last=existing.filter(r=>Array.isArray(r)&&r[1]==='USD'&&day(r[0])).map(r=>r[0]).sort().pop()||target;
+ const first=[new Date(Date.parse(last+'T00:00:00Z')-7*86400000).toISOString().slice(0,10),'2025-12-30'].sort().pop();
+ // Closed day never opens a source request or publishes a row.
+ if([0,6].includes(new Date(target+'T00:00:00Z').getUTCDay())||target==='2026-01-01'||closed.includes(target))
+  return _planKmbMar734_(target,existing,[['일자','매매기준율']],first,closed,today);
+ const url='https://www.kmbco.com/kor/rate/exchange_rate_excel.do?dType=USD&sDate='+encodeURIComponent(first)+'&eDate='+encodeURIComponent(target);
+ const resp=UrlFetchApp.fetch(url,{followRedirects:false,muteHttpExceptions:true,headers:{Accept:'application/vnd.ms-excel','User-Agent':'Mozilla/5.0'}});
+ if(resp.getResponseCode()!==200){
+   const err=Error('KMB_MAR_TRANSPORT'),status=resp.getResponseCode();
+   if([401,403,429].includes(status)||status>=500&&status<600)err.kmbHttpStatus=status;
+   if(status===429&&typeof resp.getHeaders==='function'){
+    const headers=resp.getHeaders(),v=headers['Retry-After']??headers['retry-after'];
+    const at=/^\d+$/.test(String(v))?Date.now()+Number(v)*1000:Date.parse(v);
+    if(Number.isSafeInteger(at))err.retryAfter=at;
+   }
+   throw err;
+  }
+ const raw=resp.getContent(),rows=_decodeKmbXls734_(raw);
+ const rawSha=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,raw).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ // The catch-up planner already performs the single-day checks once.
+ // Surface its final decision, not the provisional gap status, so an
+ // entire verified batch can advance without another provider request.
+ const plan=_planKmbMarCatchup734_(target,existing,rows,first,closed,today);
+ const catchup=['APPEND_BATCH_CANDIDATE_ONLY','FX_CATCHUP_INCOMPLETE','FX_CATCHUP_RANGE_REVIEW_REQUIRED'].includes(plan.status)?plan:null;
+ const observedAt=new Date().toISOString();
+ if(typeof retainRaw==='function')retainRaw(raw,{target,first,rawSha,responseBytes:raw.length,observedAt});
+ return {...plan,...(catchup?{catchup}:{}),rawSha,responseBytes:raw.length,first,rows,observedAt};
+}
+
+function _ownerCollectKmbDatedMar734_(target,existing,closed,retainRaw){
+ const today=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd');
+ const hashBytes=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ const io={hashBytes,decodeRaw:s=>Utilities.base64Decode(s),decodeText:b=>Utilities.newBlob(b).getDataAsString('UTF-8')};
+ const pack=b=>({base64:Utilities.base64Encode(b),sha:hashBytes(b)});
+ let period=null;
+ const collected=_ownerCollectKmbMar734_(target,existing,closed,(b,meta)=>{
+  if(period||hashBytes(b)!==meta.rawSha)throw Error('KMB_DATED_PERIOD');
+  period=pack(b);
+ });
+ // Emit only bounded calendar metadata, never provider rows, rates or IDs.
+ function report(plan){
+  if(plan.status==='CALENDAR_CONFLICT'&&plan.write===false&&plan.conflict){
+   const {date,count,side,targetClosed}=plan.conflict;
+   try{console.info(JSON.stringify({kind:'KMB_MAR_CALENDAR_CONFLICT',target,date,count,side,targetClosed}));}catch(_){}
+  }
+  return plan;
+ }
+ if(!period)return report(collected);
+ const htmlUrl='https://www.kmbco.com/kor/rate/financial_rate.do';
+ let html=null,closedRow=null;
+ const dated=date=>{
+  const res=UrlFetchApp.fetch(htmlUrl,{method:'post',payload:{search_value:date},followRedirects:false,muteHttpExceptions:true});
+  if(res.getResponseCode()!==200){
+   const err=Error('KMB_DATED_TRANSPORT'),status=res.getResponseCode();
+   if([401,403,429].includes(status)||status>=500&&status<600)err.kmbHttpStatus=status;
+   if(status===429&&typeof res.getHeaders==='function'){
+    const headers=res.getHeaders(),v=headers['Retry-After']??headers['retry-after'];
+    const at=/^\d+$/.test(String(v))?Date.now()+Number(v)*1000:Date.parse(v);
+    if(Number.isSafeInteger(at))err.retryAfter=at;
+   }
+   throw err;
+  }return pack(res.getContent());
+ };
+ if(collected.status==='CALENDAR_CONFLICT'){
+  const conflict=collected.conflict;
+  // Only a single provider-only PRIOR row on an already approved closed
+  // date is eligible. Existing data conflicts, target closures, changed
+  // rates and multiple unexplained rows remain held without extra requests.
+  if(!conflict||conflict.count!==1||conflict.side!=='PROVIDER'||conflict.targetClosed!==false||
+     !_kmbClosedCarryRow734_(collected.rows,conflict.date,target,closed))return report(collected);
+  const witness=dated(conflict.date);
+  try{_verifyKmbClosedDatedHtml734_(io.decodeText(io.decodeRaw(witness.base64)),conflict.date);}catch(_){return report(collected);}
+  closedRow={date:conflict.date,html:witness};html=dated(target);
+ }else if(collected.status==='FX_SOURCE_ROW_UNVERIFIED'){
+  html=dated(target);
+ }else if(!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(collected.status)){
+  return report(collected);
+ }
+ const body={schema:closedRow?'KMB_DATED_MAR_2026_V2':'KMB_DATED_MAR_2026_V1',target,htmlUrl,html,periodXls:period,...(closedRow?{closedRow}:{})};
+ const raw=Utilities.newBlob(JSON.stringify(body)).getBytes(),rawSha=hashBytes(raw);
+ const rows=_decodeKmbDatedEnvelope734_(raw,target,io,true,closed);
+ // A healthy provider may still show the previous business day before publication.
+ // Do not retain it as target evidence or allow the replay path to accept it.
+ if(rows===null)return {status:'FX_SOURCE_ROW_UNVERIFIED',target,write:false};
+ const plan=_planKmbMarCatchup734_(target,existing,rows,collected.first,closed,today);
+ // Replayed dated HTML may only fill the exact requested final date;
+ // the original dated workbook must still prove every prior gap/overlap.
+ if(!['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(plan.status))return report(plan);
+ const meta={target,first:collected.first,rawSha,responseBytes:raw.length,observedAt:new Date().toISOString(),
+  sourceMode:'KMB_DATED_HTML_MAR_2026'};
+ if(typeof retainRaw==='function')retainRaw(raw,meta);
+ return {...plan,...meta};
+}

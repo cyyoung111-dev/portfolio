@@ -2,11 +2,11 @@
   "base": "fcee64a7e75af4af2a4006f78a15ffbf8bae42d0",
   "candidateOnly": true,
   "algorithm": "SHA-256 UTF-8 function declaration LF",
-  "fileSha": "3f04b2b1e1cab7d088bec3c475703ec5b92c242dee40d2bc4f0cacfe95d81650",
+  "fileSha": "2247e38acde165f12cc9f36285e235695d0133943ad395201196346fbf2cc963",
   "functions": [
     {
       "name": "_c2Store734_",
-      "sha": "eadf533a2cfaac87efcc6edc413ad5233f61062267a310dec7e5b163fe305dd1",
+      "sha": "05a8c4950dd17085e30429fca35f29f6e0011629b842aa6f6e5c57b52a4d642f",
       "baseSha": null
     },
     {
@@ -16,17 +16,17 @@
     },
     {
       "name": "_c2Owner734_",
-      "sha": "a9dc9ecadb96f98d83af3f9e24ecf6a96b250a6aab8c07741d44b59f5fd73a8e",
+      "sha": "20cad47512925483d2eca8ad3b88679913159304a627f8c7269d4ed157bd5160",
       "baseSha": null
     },
     {
       "name": "_c2SourceResult734_",
-      "sha": "502388864b717cf79eecff80babb4a294de5106dbf706fdca52228d496fa3a93",
+      "sha": "04cd62a1a3cc8d86dadc3841ff1489bff78d6883a96c66074d11fa202c54dc77",
       "baseSha": null
     },
     {
       "name": "_c2Dispatcher734_",
-      "sha": "e7f5242b79fc0be27dcaa7487e3cd94499e0b1502a6027cb4fe36260886e67cd",
+      "sha": "950027da3fe4ecf7ca86c1ff62565ab5cd9d5a76e97447acc1829d0fff2abf85",
       "baseSha": null
     },
     {
@@ -51,7 +51,7 @@
     },
     {
       "name": "_c2Transition734_",
-      "sha": "6302f986c800aa9ac430fd215c56d44ec73a0b49a5c443d72237d0277bdc0fa0",
+      "sha": "17866b5239338a845c7c930b346c3bd3e8c0c0ce66fb6f4d0f47e8564787c91c",
       "baseSha": null
     },
     {
@@ -71,12 +71,12 @@
     },
     {
       "name": "_c2CodeSha734_",
-      "sha": "8843d6f7766bd07ffed7cb0103f8875e3c3ff6b6997d50ca9dcdbae4317c1151",
+      "sha": "aedade24ff81b857e8986b44a60dd62dfdd12898be31be8f91b3e328b07a37da",
       "baseSha": null
     },
     {
       "name": "_c2RetainedSource734_",
-      "sha": "b0a3fcf63528b1df2938f7638b86502a8216e57c1c00df5d9f73a03161fb2aee",
+      "sha": "acaa03727d6fa04e337005efa5f051a5de5742162062abf98dd3aed7deecba75",
       "baseSha": null
     },
     {
@@ -93,6 +93,16 @@
       "name": "_c2CommitRoute734_",
       "sha": "4d9163ff59bb420c065b38aa78830cbc78a105e817393642a4b60eccb9fbeccd",
       "baseSha": null
+    },
+    {
+      "name": "_ownerCollectKmbMar734_",
+      "baseSha": "04635c24c34a15e2eec8dca19ab35d53abdb2873cc0a68550cdd8cad65b9bc7b",
+      "sha": "50cb349b28e69f68d7aae9dc0de9e814a34d91cc0c59ec1f91c338226faa12df"
+    },
+    {
+      "name": "_ownerCollectKmbDatedMar734_",
+      "baseSha": "43c95d66f4a3e52d5d3e7b6a63aec0170ec5a9efa3a77effe67d8a661882e9f2",
+      "sha": "428de584a54e12a7c8b68d1ad64a59bf7114f34d3529a92cc79637073c806ae0"
     }
   ],
   "dependencies": {
@@ -283,6 +293,26 @@
     "_confirmedC15GasPorts734_": {
       "file": "confirmed-c2-legacy-fence734.gs.txt",
       "sha": "5169b0f9e74a75294b813d865c8ad7bad6f9a3b5db324725ef964c046ca1f79c"
+    },
+    "_ownerCollectJointMorningKmbGas734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "cd967cbaeb10bb09d19612ec4e285c412d4ad3ec93fb0f75d883cd0bed9125fe"
+    },
+    "_selectJointRollingKmbTarget734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "6f994c2b287e294795618a91f4f386efd1b68f210f4a9acdbd8f63ea61ebc099"
+    },
+    "_verifyJointMorningKmb734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "72d70272204618b0b8ff435042aa850ea24f1694979d1f63321e8d580de0975a"
+    },
+    "_jointYearEndKmbTerms734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "98b1cf527cc5789045eb0196aa5613121d0cc37cd2c7a5e1492723c6e792b51a"
+    },
+    "_jointUnstartedRetryAllowed734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "2a3053e1738358bc66f66d22bf6cbc62b8c66f412f37a9f361280fd0a88b33c4"
     }
   },
   "integratedSelection": {
@@ -331,7 +361,7 @@
         "name": "_c2Store734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "eadf533a2cfaac87efcc6edc413ad5233f61062267a310dec7e5b163fe305dd1"
+        "after": "05a8c4950dd17085e30429fca35f29f6e0011629b842aa6f6e5c57b52a4d642f"
       },
       {
         "name": "_c2Migration734_",
@@ -343,19 +373,19 @@
         "name": "_c2Owner734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "a9dc9ecadb96f98d83af3f9e24ecf6a96b250a6aab8c07741d44b59f5fd73a8e"
+        "after": "20cad47512925483d2eca8ad3b88679913159304a627f8c7269d4ed157bd5160"
       },
       {
         "name": "_c2SourceResult734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "502388864b717cf79eecff80babb4a294de5106dbf706fdca52228d496fa3a93"
+        "after": "04cd62a1a3cc8d86dadc3841ff1489bff78d6883a96c66074d11fa202c54dc77"
       },
       {
         "name": "_c2Dispatcher734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "e7f5242b79fc0be27dcaa7487e3cd94499e0b1502a6027cb4fe36260886e67cd"
+        "after": "950027da3fe4ecf7ca86c1ff62565ab5cd9d5a76e97447acc1829d0fff2abf85"
       },
       {
         "name": "_c2RawNode734_",
@@ -385,7 +415,7 @@
         "name": "_c2Transition734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "6302f986c800aa9ac430fd215c56d44ec73a0b49a5c443d72237d0277bdc0fa0"
+        "after": "17866b5239338a845c7c930b346c3bd3e8c0c0ce66fb6f4d0f47e8564787c91c"
       },
       {
         "name": "runConfirmedC15Dispatcher734",
@@ -409,13 +439,13 @@
         "name": "_c2CodeSha734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "8843d6f7766bd07ffed7cb0103f8875e3c3ff6b6997d50ca9dcdbae4317c1151"
+        "after": "aedade24ff81b857e8986b44a60dd62dfdd12898be31be8f91b3e328b07a37da"
       },
       {
         "name": "_c2RetainedSource734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "b0a3fcf63528b1df2938f7638b86502a8216e57c1c00df5d9f73a03161fb2aee"
+        "after": "acaa03727d6fa04e337005efa5f051a5de5742162062abf98dd3aed7deecba75"
       },
       {
         "name": "_c2ExactDomesticScope734_",
@@ -446,6 +476,18 @@
         "overlay": "confirmed-c2-legacy-fence734.gs.txt",
         "before": "6e867dbcac1f548a116d338f251f7beeb596e4b739624af38a325b1f0e59cf5a",
         "after": "5169b0f9e74a75294b813d865c8ad7bad6f9a3b5db324725ef964c046ca1f79c"
+      },
+      {
+        "name": "_ownerCollectKmbMar734_",
+        "before": "04635c24c34a15e2eec8dca19ab35d53abdb2873cc0a68550cdd8cad65b9bc7b",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "after": "50cb349b28e69f68d7aae9dc0de9e814a34d91cc0c59ec1f91c338226faa12df"
+      },
+      {
+        "name": "_ownerCollectKmbDatedMar734_",
+        "before": "43c95d66f4a3e52d5d3e7b6a63aec0170ec5a9efa3a77effe67d8a661882e9f2",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "after": "428de584a54e12a7c8b68d1ad64a59bf7114f34d3529a92cc79637073c806ae0"
       }
     ],
     "authorityScope": {
@@ -461,6 +503,17 @@
       "replacementCount": 10,
       "newDeclarations": 16,
       "serverOriginalsChanged": false
+    },
+    "releaseV2": {
+      "priorCandidate": "17ca1723339dd42cca96ce266c45ce3ba2f95833",
+      "replacementCount": 12,
+      "newDeclarations": 16,
+      "additionalUnverifiedServerBaselines": [
+        "_ownerCollectKmbMar734_",
+        "_ownerCollectKmbDatedMar734_"
+      ],
+      "actualOwnerPreflightRequired": true,
+      "actualGrantIssued": false
     }
   }
 }
