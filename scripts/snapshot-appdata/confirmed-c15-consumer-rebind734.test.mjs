@@ -602,7 +602,7 @@ test('반복 전환 · 이전 완료 및 원복 영수증을 유지하며 두 �
   const terminal=f.read(terminalKey);
   assert.equal(terminal.body.outcome,forward?'COMMITTED':'ROLLED_BACK');
   const third=hash('third'),n=advanceGrant(f,third);
-  assert.deepEqual(n.proposal.predecessorRef,first);
+  assert.deepEqual(structuredClone(n.proposal.predecessorRef),first);
   assert.equal(n.proposal.predecessorOutcome,terminal.body.outcome);
   n.call('FENCE');f.x._rollingPublicationConsumerSha734_=()=>third;
   assert.equal(n.call('OPEN').outcome,'C15_REBOUND_READBACK');
@@ -616,7 +616,7 @@ test('반복 전환 · 기존 운영의 영수증 이전 완료 marker도 실제
  f.env.remove(f.root+terminalKey); // synthetic legacy writer, not an operational action
  const oldMarker=f.read(rebindMarker),n=advanceGrant(f,hash('third'));
  assert.equal(n.proposal.predecessorOutcome,'COMMITTED');
- assert.deepEqual(n.proposal.predecessorRef,oldMarker);
+ assert.deepEqual(structuredClone(n.proposal.predecessorRef),oldMarker);
  assert.equal(n.proposal.predecessorTerminal,null);
 });
 test('반복 전환 · 열린 제어가 없거나 이전 terminal이 손상되면 새 승인 불가',()=>{
