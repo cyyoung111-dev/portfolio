@@ -258,8 +258,8 @@ function _c2SourceResult734_(env,cfg,active,route,result,source){
   ...(result?.jobs||[]).flatMap(j=>[j.outcome,j.reason,j.httpStatus,j.status,j.errorCode])].join(' ');
  if(/401|403|FORBIDDEN|ACCESS_DENIED|UNAUTHORIZED/.test(codes))return ['DENIED',null];
  if(/429|RATE_LIMIT/.test(codes))return ['RATE_LIMIT',7200000];
- if(/NOT_PUBLISHED|UNPUBLISHED|AWAITING_OFFICIAL|NO_PUBLICATION/.test(codes))return ['UNPUBLISHED',1200000];
- if(/CLOSED|HOLIDAY/.test(codes))return ['CLOSED',null];
+ if(/NOT_PUBLISHED|UNPUBLISHED|NO_PUBLISHED_ROWS|AWAITING_OFFICIAL|NO_PUBLICATION/.test(codes))return ['UNPUBLISHED',1200000];
+ if(/CLOSED|HOLIDAY|NON_COLLECTION_DAY/.test(codes))return ['CLOSED',null];
  if(/TEMPORARY|PROVIDER_UNAVAILABLE|TIMEOUT|\b5\d\d\b/.test(codes))return ['TRANSIENT',3600000];
  const ok=route.morningRecovery?_c2RetainedSource734_(env,cfg,null,active,route,source):route.mode==='C_FX_DATE'?_confirmedC15MaintenanceAck734_(env,cfg,route,result):
   route.sourceKind==='NAV'?_confirmedC15NavBatchReadback734_(env,cfg,active,route,result,source):
@@ -475,6 +475,25 @@ function _c2Dispatcher734_(event,cfg,first,env,props,port,ports){
     _confirmedC15RestoreModeAllowed734_(restore,a,owner.plan.targetSha)&&
     (_confirmedC15RestoreAnchor734_(authority,restore,live)||a.sourceContinuityApproved===true&&
      _confirmedC15VerifyContinuity734_(port,authority,cfg,restore,live)),'RESTORE');
+  }
+  // A source-only approval is never a financial permit. With no current
+  // intent, fence dependent work until every retained exact date reads back.
+  // Existing attempts always enter their own readback path first.
+  if(lane==='finance'&&!saved.intent&&g.handoff?.carry?.finance.length){
+   const histories=new Map();
+   for(const debt of g.handoff.carry.finance){
+    if(debt.route==='C_JOINT_DATE'){
+     const prior=journal(debt);
+     if(!prior)return holdNoWork(['consent','publish','save'].some(k=>read('archive_day_'+debt.date+'_'+k)!==null)?
+      'PRIOR_FINANCE_RECONCILE':'PRIOR_FINANCE_UNRESOLVED');
+     if(prior.state!=='VERIFIED_READBACK')return holdNoWork('PRIOR_FINANCE_RECONCILE');
+     const key=h([debt.restoreRef,debt.planSha]);
+     if(!histories.has(key))histories.set(key,_confirmedC15Historical734_(env,cfg,port,authority,
+      _readJointCashRecord734_(env,cfg,debt.restoreRef,'c15-restore-734'),live,debt.planSha));
+     if(!histories.get(key).lookup(debt.date)&&!commitProof(debt,live,null))return holdNoWork('PRIOR_FINANCE_RECONCILE');
+    }else if(!_confirmedC15VerifiedEvaluation734_(env,cfg,authority,debt,live,port))return holdNoWork('PRIOR_FINANCE_UNRESOLVED');
+   }
+   for(const history of histories.values())history.stable();
   }
   if(saved.intent){
    const i=saved.intent,t=selected.find(t=>match(t,i.key));
@@ -1042,19 +1061,74 @@ function _c2Succession734_(env,cfg,props,port,ports,first,grantRef,event){
   check(!['PREPARED','WRITE_UNCERTAIN','COMMITTED'].includes(state.phase)||state.intent,'SUCCESSION_INTENT');
   if(state.intent)check(after.some(t=>h([t.windowSha,t.obligationSha,t.date,t.route])===state.intent.key),'SUCCESSION_CLAIM');
  }
- const dates=new Set();
- for(const t of before){
-  const priorState=source?.entries?.[t.windowSha]??finance?.entries?.[t.windowSha];
-  if(t.route==='C_JOINT_DATE')dates.add(t.date);
-  if(retained.has(h(t)))continue;
-  // Independent evidence is kept by reference. A missing/blocked task must
-  // be carried exactly or remain on the old graph for explicit reconciliation.
-  check(priorState?.state==='VERIFIED'&&t.deadline<=g.notBefore,'SUCCESSION_MISSING');
+ // Elapsed attempts are not financial completion. A separate successor
+ // decision can retain them by exact immutable window, without reauthorizing
+ // them. Financial dependencies are a cumulative, independently checked set.
+ const carry=d.carry,previousDebt=oldGrant.handoff?.carry?.finance||[];
+ const dropped=before.filter(t=>!retained.has(h(t))),counts={};
+ const financeRoutes=['C_JOINT_DATE','C_EVALUATE_DATE','C_HISTORY_DATE'];
+ const debt=previousDebt.slice();
+ const report=state=>{counts[state]=(counts[state]||0)+1;};
+ if(carry||debt.length){
+  check(carry?.scope==='C2_PRESERVE_UNRESOLVED_734'&&Array.isArray(carry.finance)&&
+    same(carry.windows,dropped.map(t=>t.windowSha).sort()),'SUCCESSION_COVERAGE');
  }
+ for(const t of dropped){
+  const priorState=source?.entries?.[t.windowSha]??finance?.entries?.[t.windowSha];
+  const financial=financeRoutes.includes(t.route);
+  check(t.deadline<=g.notBefore&&(carry||priorState?.state==='VERIFIED'),'SUCCESSION_MISSING');
+  if(financial&&carry){
+   debt.push({date:t.date,route:t.route,planSha:t.planSha,restoreRef:old.restoreRef,windowSha:t.windowSha});
+   report('FINANCE_READBACK_REQUIRED');
+  }else if(priorState?.state==='VERIFIED')report('VERIFIED');
+  else if(priorState?.receipt&&['CLOSED','UNPUBLISHED','DENIED','RATE_LIMIT','TRANSIENT'].includes(priorState.state))report(priorState.state);
+
+  else if(priorState)report('UNCONFIRMED');
+  else report('ELAPSED_WITHOUT_RECEIPT');
+ }
+ if(carry){
+  // An explicit compacted grant may drop debt only after authoritative
+  // readback. No time-based pruning and no inference from a missing pin.
+  const keep=new Set(carry.finance.map(h)),expected=[];
+  for(const item of debt){
+   if(keep.has(h(item))){expected.push(item);continue;}
+   let resolved=false;
+   if(item.route==='C_JOINT_DATE'){
+    const j=get('joint_market734_'+item.date);
+    if(j?.state==='VERIFIED_READBACK'){
+     const restore=read(item.restoreRef,'c15-restore-734');
+     const history=_confirmedC15Historical734_(env,cfg,port,authority,restore,live,item.planSha);
+     resolved=history.lookup(item.date)||(_confirmedC15VerifiedTask734_(env,cfg,authority,item,live.source)&&
+      _confirmedC15VerifiedEvaluation734_(env,cfg,authority,item,live,port));
+     history.stable();
+    }
+   }else resolved=_confirmedC15VerifiedEvaluation734_(env,cfg,authority,item,live,port);
+   check(resolved,'SUCCESSION_DEBT');
+  }
+  check(expected.length<=490&&same(carry.finance,expected),'SUCCESSION_DEBT');
+ }
+ if(graph&&g.domesticSourceScope){
+  // This is an independent C2 permission. The C15 successor remains
+  // stored-only; its permit can never be used as a provider grant.
+  const a=read(d.approvalRef,'c15-approval-734'),ds=g.domesticSourceScope;
+  const targetPlan=read(a.active,'market-source-plan');
+  check(targetPlan.ownerReviewed===true&&targetPlan.scope==='SOURCE_COLLECTION_ONLY'&&targetPlan.rollingApproval&&
+   Array.isArray(targetPlan.jobs)&&targetPlan.expiresAt>=g.expiresAt&&targetPlan.notBefore<=g.notBefore,'SUCCESSION_PLAN');
+  check(ds.scope==='C2_EXACT_DOMESTIC_SOURCE_ONLY_734'&&ds.ownerReviewed===true&&ds.providerCollectionAuthorized===true&&
+   ds.financialPublicationAuthorized===false&&ds.consumerSha===a.consumerSha&&same(ds.planRef,a.active)&&
+   same(ds.policyRef,a.policyRef)&&same(ds.activationRef,a.activation)&&Array.isArray(ds.windows)&&ds.windows.length>0&&
+   ds.windows.length<=90&&ds.windows.every(t=>t.route==='C_MARKET_DATE'&&t.operation===t.route&&['NAV','CLOSE'].includes(t.sourceKind)&&
+    t.planSha===a.active.sha&&t.earliest>=g.notBefore&&t.expiresAt<=g.expiresAt&&
+    Number.isSafeInteger(t.costMs)&&t.costMs>0&&Array.isArray(t.providerJobShas)&&
+    same(t.providerJobShas.slice().sort(),_scheduledMarketJobs734_(targetPlan,t.lane,t.runDay,false)
+     .filter(j=>j.kind===t.sourceKind&&(j.kind==='NAV'?j.from===t.date&&j.to===t.date&&t.navCodes?.includes(j.code):j.targetDate===t.date))
+     .map(h).sort())&&t.providerJobShas.length>0),'SUCCESSION_DOMESTIC');
+ }
+ const dates=new Set([...before,...previousDebt].filter(t=>t.route==='C_JOINT_DATE').map(t=>t.date));
  for(const day of dates){
   const journal=get('joint_market734_'+day);
-  if(graph&&journal&&journal.state!=='VERIFIED_READBACK'||!journal&&['consent','publish','save'].some(k=>get('archive_day_'+day+'_'+k)))return outcome('C2_SUCCESSION_RECONCILE');
-  if(graph&&!after.some(t=>t.date===day&&t.route==='C_JOINT_DATE')){
+  if((graph&&journal&&journal.state!=='VERIFIED_READBACK')||!journal&&['consent','publish','save'].some(k=>get('archive_day_'+day+'_'+k)))return outcome('C2_SUCCESSION_RECONCILE');
+  if(graph&&!carry&&!after.some(t=>t.date===day&&t.route==='C_JOINT_DATE')){
    const restore=read(old.restoreRef,'c15-restore-734'),history=_confirmedC15Historical734_(env,cfg,port,authority,restore,live,old.planSha);
    check(journal?.state==='VERIFIED_READBACK'&&history.lookup(day),'SUCCESSION_HISTORY');history.stable();
   }
@@ -1064,7 +1138,7 @@ function _c2Succession734_(env,cfg,props,port,ports,first,grantRef,event){
   const current=_c2Owner734_(env,cfg,ports,port,authority,props,store.snapshot(first,'raw'),store);
   check(now<g.notBefore&&current.until>now,'SUCCESSION_STAGE');
   cas(key,hint,Math.min(current.until,g.notBefore));
-  return outcome('C2_SUCCESSOR_STAGED');
+  return {...outcome('C2_SUCCESSOR_STAGED'),dispositions:counts};
  }
  if(graph&&(!same(get('c15_owner_approval_ref'),d.approvalRef)||first[root+'c15_successor_at']!==undefined)){
   // Existing physical owner adapter alone can change C15 control. It owns
@@ -1084,7 +1158,7 @@ function _c2Succession734_(env,cfg,props,port,ports,first,grantRef,event){
  const state=_c2Owner734_(env,cfg,ports,port,authority,view,projected.snapshot(image,'raw'),projected);
  check(same(state.live,live)&&same(state.owner.approval.ref,d.approvalRef)&&same(state.owner.approval.workRef,d.workRef),'SUCCESSION_DRIFT');
  cas(routeKey,next,state.until);
- return outcome('C2_AUTHORITY_READBACK');
+ return {...outcome('C2_AUTHORITY_READBACK'),dispositions:counts};
 }
 
 function runConfirmedC15Dispatcher734(event){

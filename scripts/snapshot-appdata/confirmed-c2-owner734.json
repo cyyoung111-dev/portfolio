@@ -2,7 +2,7 @@
   "base": "fcee64a7e75af4af2a4006f78a15ffbf8bae42d0",
   "candidateOnly": true,
   "algorithm": "SHA-256 UTF-8 function declaration LF",
-  "fileSha": "c8bacbec009d82e0b466f0be3524a9bdec7b58fbd5b0c0d6b8f0c6cfd4670252",
+  "fileSha": "6553e7da24dc1f6a7d378d291f930e9a3d05b12ae84bcca7ff0b7465da066208",
   "functions": [
     {
       "name": "_c2Store734_",
@@ -21,12 +21,12 @@
     },
     {
       "name": "_c2SourceResult734_",
-      "sha": "04cd62a1a3cc8d86dadc3841ff1489bff78d6883a96c66074d11fa202c54dc77",
+      "sha": "ad3b599d1e875d0107c48229b7552c49d3c92788ffe95bab545f1ff4909111d6",
       "baseSha": null
     },
     {
       "name": "_c2Dispatcher734_",
-      "sha": "ac94a5112acf947233b685b6c9dd90b78897fdd12c82bf25887a562099c4aa7f",
+      "sha": "401755255c5856fbc0e2004966cb7d247407f1c1367242d0e02c724b0b396527",
       "baseSha": null
     },
     {
@@ -107,7 +107,7 @@
     {
       "name": "_c2Succession734_",
       "baseSha": null,
-      "sha": "ded48734489cd34855380bac221e588ac1496f9631d41c5863c506fdb121e108"
+      "sha": "9377a7c7a4e5523b3bf74920f48afcbfaf2a20df89176451e53a3eb50b337459"
     }
   ],
   "dependencies": {
@@ -384,13 +384,13 @@
         "name": "_c2SourceResult734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "04cd62a1a3cc8d86dadc3841ff1489bff78d6883a96c66074d11fa202c54dc77"
+        "after": "ad3b599d1e875d0107c48229b7552c49d3c92788ffe95bab545f1ff4909111d6"
       },
       {
         "name": "_c2Dispatcher734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "ac94a5112acf947233b685b6c9dd90b78897fdd12c82bf25887a562099c4aa7f"
+        "after": "401755255c5856fbc0e2004966cb7d247407f1c1367242d0e02c724b0b396527"
       },
       {
         "name": "_c2RawNode734_",
@@ -498,7 +498,7 @@
         "name": "_c2Succession734_",
         "before": null,
         "overlay": "confirmed-c2-owner734.gs.txt",
-        "after": "ded48734489cd34855380bac221e588ac1496f9631d41c5863c506fdb121e108"
+        "after": "9377a7c7a4e5523b3bf74920f48afcbfaf2a20df89176451e53a3eb50b337459"
       }
     ],
     "authorityScope": {
@@ -530,6 +530,12 @@
       "baseCandidate": "0bafd3b08b8c51d26e4d7e897482d8846935fc57",
       "replacementCount": 12,
       "newDeclarations": 17,
+      "live": false
+    },
+    "continuity": {
+      "baseCandidate": "e6c309017fb504cfbe5329a9742cf7e53f97ef5d",
+      "carryScope": "C2_PRESERVE_UNRESOLVED_734",
+      "requiresSeparateDomesticSourceGrant": true,
       "live": false
     }
   }
