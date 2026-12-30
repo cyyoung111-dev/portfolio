@@ -1,8 +1,7 @@
 // Offline, owner-reviewed C2 release compiler. Never writes GAS or remote storage.
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
+import { parse } from 'acorn';
 import vm from 'node:vm';
-const req=createRequire(import.meta.url);
 const sha=s=>createHash('sha256').update(s,'utf8').digest('hex');
 const lf=s=>s.replace(/\r\n/g,'\n');
 const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
@@ -12,11 +11,7 @@ const check=(ok,code,detail)=>{if(!ok)fail(code,detail)};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export const RELEASE_ENTRIES=Object.freeze(['runConfirmedC15Dispatcher734','runConfirmedPortableBackup2230','ownerRefreshSingleWriterClock734','_makeConfirmedInputAuthority_']);
 export const sha256=sha;
-function parser(){
- // Offline only: Node ships Acorn. Use the explicit test/build flag.
- // Do not download/execute a parser at runtime; if unavailable stop the build.
- try{return req('internal/deps/acorn/acorn/dist/acorn').parse}catch{fail('PARSER','run with node --expose-internals')}
-}
+function parser(){return parse;}
 function top(source,label){
  try{return parser()(source,{ecmaVersion:'latest',sourceType:'script',allowHashBang:false}).body}
  catch(e){fail('PARSE',label+' '+e.message)}
@@ -57,7 +52,7 @@ export function fileWitness(files){
  return normalized(files).map(f=>({name:f.name,type:f.type,sha:sha(f.source)})).sort((a,b)=>a.name.localeCompare(b.name));
 }
 function project(files,{safe=true,allowReserved=false}={}){
- const out=new Map(),names=new Set(),known=new Set(),js=files.filter(f=>f.type==='SERVER_JS');
+ const out=new Map(),names=new Set(),known=new Set(),nodes=[],js=files.filter(f=>f.type==='SERVER_JS');
  // Whole-project lexical namespace: never pick the last duplicate definition.
  for(const f of js){
   const ast=top(f.source,f.name);
@@ -65,12 +60,14 @@ function project(files,{safe=true,allowReserved=false}={}){
    if(n.type==='FunctionDeclaration'){
     const name=n.id?.name;check(id(name)&&!names.has(name),'SYMBOL_COLLISION',name);
     names.add(name);known.add(name);out.set(name,{file:f.name,start:n.start,end:n.end,text:f.source.slice(n.start,n.end)});
+    nodes.push({names:[name],node:n,text:f.source.slice(n.start,n.end)});
    }else if(n.type==='VariableDeclaration'){
     for(const d of n.declarations){
      check(d.id.type==='Identifier'&&!names.has(d.id.name),'SYMBOL_COLLISION',d.id.name);
      check(!safe||inert(d.init,known),'EFFECTFUL_INITIALIZER',f.name+':'+d.id.name);
      names.add(d.id.name);known.add(d.id.name);
     }
+    nodes.push({names:n.declarations.map(d=>d.id.name),node:n,text:f.source.slice(n.start,n.end)});
    }else check(!safe||n.type==='EmptyStatement'||n.type==='ExpressionStatement'&&typeof n.directive==='string','EFFECTFUL_TOP_LEVEL',f.name+':'+n.type);
   }
   if(safe)for(const n of ast)walk(n,x=>{
@@ -79,8 +76,25 @@ function project(files,{safe=true,allowReserved=false}={}){
   });
  }
  check(allowReserved||![...names].some(n=>n.startsWith('__c2Release')||n.startsWith('_ownerC2Release')),'RESERVED_SYMBOL');
- return {functions:out,names,js};
+ return {functions:out,names,js,nodes};
 }
+
+function lexicalClosure(image,roots,helper){
+ const byName=new Map();
+ for(const n of image.nodes)for(const name of n.names)byName.set(name,n);
+ const queue=[],picked=new Set();
+ function add(name){const n=byName.get(name);if(n&&!picked.has(n)){picked.add(n);queue.push(n);}}
+ function refs(n){walk(n,x=>{if(x.type==='Identifier')add(x.name)});}
+ for(const name of roots){check(byName.has(name),'CLOSURE_ROOT',name);add(name);}
+ if(helper)for(const n of top(helper,'rebind core'))refs(n);
+ for(let i=0;i<queue.length;i++)refs(queue[i].node);
+ // Conservative AST identifier closure; comments/string literals don't create
+ // dependencies. Shared declaration initializers retain original source order.
+ // No actual project reference can silently resolve to an older global.
+ const chosen=image.nodes.filter(n=>picked.has(n)),included=chosen.flatMap(n=>n.names).sort();
+ return {body:chosen.map(n=>n.text).join('\n;\n'),included,excluded:[...image.names].filter(n=>!included.includes(n)).sort()};
+}
+
 function overlayDecl(source,name){
  check(typeof source==='string','MISSING_OVERLAY',name);
  const s=lf(source),matches=top(s,name).filter(n=>n.type==='FunctionDeclaration'&&n.id?.name===name);
@@ -137,7 +151,8 @@ export function compileC2Release({files,originalWitness,manifest,overlays,entrie
  // Factory initialization is reviewed inert; its implementation isn't invoked
  // by loading the file, and it exposes no generic dispatch from the editor.
  const core=rebindTemplate?buildRebindCore(rebindTemplate,originalFiles):null;
- const body=mixed.js.map(f=>f.source).join('\n;\n')+(core?'\n;\n'+core:'');
+ const closure=lexicalClosure(mixed,[...entryNames,...rows.map(r=>r.name),...Object.keys(dependencies)],core);
+ const body=closure.body+(core?'\n;\n'+core:'');
  const exportList=entryNames.map(n=>JSON.stringify(n)+':'+n).join(',');
  const factory='function '+factoryName+'(__c2ReleaseBinding){\n'+body+
   '\nconst __c2ReleaseRawConsumer=_rollingPublicationConsumerSha734_;\n'+
@@ -146,7 +161,7 @@ export function compileC2Release({files,originalWitness,manifest,overlays,entrie
   'return Object.freeze({entries:Object.freeze({'+exportList+'}),rawConsumer:__c2ReleaseRawConsumer,rawCode:__c2ReleaseRawCode'+(core?',ownerOpenCore:_confirmedC15Rebind734_':'')+'});\n}';
  new vm.Script(factory,{filename:factoryName});
  const descriptor={releaseId:imageSha,factoryName,factorySha:sha(factory),rawConsumerSha,rawCodeSha,entries:entryNames,originalFiles,mixedFiles,
-  manifestSha:sha(JSON.stringify([rows.map(r=>[r.name,r.before,r.after]),Object.entries(dependencies).sort().map(([n,d])=>[n,d.sha])])),dependencyNames:Object.keys(dependencies).sort(),selectedNames:rows.map(r=>r.name).sort(),rebindCoreSha:core?sha(core):null,rebindTemplateSha:rebindTemplate?sha(lf(rebindTemplate)):null};
+  manifestSha:sha(JSON.stringify([rows.map(r=>[r.name,r.before,r.after]),Object.entries(dependencies).sort().map(([n,d])=>[n,d.sha])])),dependencyNames:Object.keys(dependencies).sort(),selectedNames:rows.map(r=>r.name).sort(),closureNames:closure.included,excludedNames:closure.excluded,rebindCoreSha:core?sha(core):null,rebindTemplateSha:rebindTemplate?sha(lf(rebindTemplate)):null};
  return {descriptor,inactiveGs:factory+'\n',originalFiles,mixedFiles,
   // Private output: full original images are held by the operator, not committed.
   originalImage:old,mixedImage:next,rebindCore:core,changedFiles:[...byFile.keys()].sort(),newFile:additionName};

@@ -2,9 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {createRequire} from 'node:module';
+import {parse} from 'acorn';
 import {fileWitness,sha256 as hash,compileC2Release,verifyCandidateDeclarations,buildRegistry,buildBridgeWrappers,descriptorBinding,buildBootstrap,buildOwnerBootstrapHelper,RELEASE_ENTRIES} from './confirmed-c2-release-bundle734.mjs';
-const req=createRequire(import.meta.url),parse=req('internal/deps/acorn/acorn/dist/acorn').parse;
 const read=f=>fs.readFileSync(new URL('./'+f,import.meta.url),'utf8');
 const bridge=read('confirmed-c2-release-bridge734.gs.txt');
 const canon=JSON.stringify,rawConsumerSha=hash('raw consumer'),rawCodeSha=hash('raw code');
@@ -25,7 +24,7 @@ function fixture(){
  const globals=['function _unchangedCaller_(event){return _selected0_()+":"+event.triggerUid;}',
   'function runConfirmedPortableBackup2230(){return _selected1_();}',
   'function ownerRefreshSingleWriterClock734(){return _selected2_();}',
-  'function _makeConfirmedInputAuthority_(){return {};}', 'function _ownerLease734Renew_(){}','function _refreshConfirmedC15Projection734_(){}','function _makeConfirmedInstalledOwnerPorts_(){}','function _makeConfirmedPortfolioRuntime_(){}'];
+  'function _makeConfirmedInputAuthority_(){return {};}', 'function _ownerLease734Renew_(){}','function _refreshConfirmedC15Projection734_(){}','function _makeConfirmedInstalledOwnerPorts_(){}','function _makeConfirmedPortfolioRuntime_(){}','function _unrelatedUiHtml_(){return "LARGE UI NOT NEEDED";}'];
  const files=[{name:'appsscript',type:'JSON',source:'{}'},{name:'Code',type:'SERVER_JS',source:[...old,...globals,...deps].join('\n')},{name:'Index',type:'HTML',source:'<b>unchanged</b>'}];
  const manifest={candidateOnly:true,integratedSelection:{requiresWholeMixedImage:true,declarations:[...oldNames,...newNames].map((name,i)=>({name,overlay:'overlay',before:i<12?hash(old[i]):null,after:hash(after[i])}))},dependencies:depsMap};
  return {files,originalWitness:fileWitness(files),manifest,overlays:{overlay:after.join('\n')},rawConsumerSha,rawCodeSha};
@@ -64,6 +63,9 @@ test('exact synthetic original and mixed image, old globals untouched by inactiv
  assert.equal(bundle.descriptor.originalFiles.length,f.files.length);
  assert.equal(bundle.descriptor.mixedFiles.length,f.files.length+1);
  assert.equal(bundle.mixedImage.find(t=>t.name==='Index').source,f.files[2].source);
+ assert.ok(bundle.descriptor.closureNames.includes('_unchangedCaller_'));
+ assert.ok(bundle.descriptor.excludedNames.includes('_unrelatedUiHtml_'));
+ assert.ok(!bundle.inactiveGs.includes('LARGE UI NOT NEEDED'));
 });
 test('real candidate bytes and dependency closure compile inside dormant factory without global name collision',()=>{
  const m=JSON.parse(read('confirmed-c2-owner734.json')),of=Object.fromEntries([...new Set([...m.integratedSelection.declarations.map(r=>r.overlay),...Object.values(m.dependencies).map(d=>d.file)])].map(n=>[n,read(n)]));
