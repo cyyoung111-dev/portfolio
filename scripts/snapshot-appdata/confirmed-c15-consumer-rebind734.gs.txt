@@ -1,0 +1,150 @@
+// Owner editor only. No dispatcher hook. PREVIEW returns private review input.
+// The operator supplies independent immutable approval and idle observations.
+function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ if(!cfg||cfg.projectId!==env.projectId())throw Error('REBIND_CONFIG');
+ const input=_confirmedInputGasPort_(cfg),authority=_makeConfirmedInputAuthority_(input,cfg);
+ const code=[
+  [_confirmedC15Index734_,"c6b4f971e9f571c5ab6fcfcbe553a7331713fe13cb8b2ca62262035141668ee2","6a317bdcd5fdb661f9a4d4fee0b6a9ac2b1b489a8281c6a92bdf810fb6f31fbd"],
+  [_confirmedC15Route734_,"7b8b1f99266e3993dd702225b91cca796dc826a74d068c056c30dc95940572c2","d61094820dc7848465617547727e08e917a3f4912fe375c9b5df6621f8ebda08"],
+  [_confirmedC15CompileWindows734_,"524a350cc922446409fed130889b940cac2a2f90f44e68e2ba145c29132679cc","87a5ed883576fe6a257a2b861dd22b8b44628ffdaf24b759509a6c7b5a1d3360"],
+  [_makeConfirmedC15Adapter734_,"95dc15d7ae699e18b361203205e6610348f8d190d575442c959bba0b09a54643","bb5ddd088dc15b4ca0d59f955798dfd4f3786b1dc740ecf670702e8a91e3d0c8"],
+  [_runConfirmedC15Owner734_,"16f6efb1c2cbe7710ef457e1aab6deac5f20358c8cb11a9a4e4eb1a114cd3a0c","06d71edc9a87c55d1439d154e6c1af2c3c36af2dc54dc104654a079da1b2eafd"],
+  [_confirmedC15ReturnedDeferral734_,"31c5e883a882aed7fbc2f28608b05029c611d8384b84a8d11179dc7c25d805ef","21d0351e8d01b27021b7fee3ab3081cf318177c0c954113cad3dd3804767a847"],
+  [typeof _confirmedC15MaintenanceRecovery734_==='function'?_confirmedC15MaintenanceRecovery734_:null,null,"4f60e49bc1068a965ecb0d1421369217eb3ec7ecd98c9747ba682d707c12c88e"],
+  [_rollingPublicationConsumerSha734_,"457631b74fe3859af34aa18d5c2be5916ff00641a986e223be09620f7ac34964","b61db4b95991b91b89fb65978dd7bbc912c4b7d24ff0c88e7c4c10142c10dd99"],
+  [typeof _confirmedC15Nonfinancial734_==='function'?_confirmedC15Nonfinancial734_:null,null,"e96739f65bf4cdef674e8ed830bbace49ec9f3bc3fdb5e1f8b88a1c65e07d6d0"],
+  [typeof _confirmedC15MaintenanceStatus734_==='function'?_confirmedC15MaintenanceStatus734_:null,null,"b6ccb5e03bd9d41f59dad464635d5c83760bca47c3558ea821165c3f0453c89d"],
+  [_confirmedC15GasPorts734_,"57e7242c9b03dffca585f69aa67895975fe298b2d49d896d3073c6f55a30d2ad","684c8370135818cba930ca5baae4907a13436346a90ed7b624c14b2aaa1b1129"]
+ ];
+ const sha=f=>f?env.hash(String(f).replace(/\r\n/g,'\n')):null;
+ const column=phase==='OPEN'?2:1;
+ if(code.some(row=>sha(row[0])!==row[column])||
+    sha(_makeConfirmedPortfolioRuntime_)!=='3e6b3ba4d477a3051b8f9c8b0f0f99d86ce0afc09e83ec6feba7ef24f3041750')throw Error('REBIND_CODE');
+ const operationSha=env.hash([_ownerRebindC15ConsumerGas734_,_confirmedC15Rebind734_].map(sha).join('/'));
+ return env.withUserLock(()=>_confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha));
+}
+
+function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha){
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),same=(x,y)=>c(x)===c(y);
+ const must=(ok,k)=>{if(!ok)throw Error('REBIND_'+k);};
+ const root='confirmed_install_'+cfg.epoch+'_',read=k=>JSON.parse(env.get(root+k)),
+  get=(r,k)=>_readJointCashRecord734_(env,cfg,r,k),issue=(k,b)=>_issueJointCashRecord734_(prepare?env:{...env,create:()=>{throw Error('REBIND_MISSING');}},cfg,k,b);
+ const preview=phase==='PREVIEW',prepare=phase==='FENCE',forward=phase==='OPEN';
+ must(preview||prepare||forward||phase==='ROLLBACK','PHASE');
+ const v=authority.inspect(),consumer=_rollingPublicationConsumerSha734_(env.hash);
+ const inventory=()=>_snapshotGasOwnerTriggerInventory_().slice().sort((a,b)=>a.uid.localeCompare(b.uid));
+ const physical=inventory(),active=read('market_source_plan_ref'),act='rolling_domestic_activation_'+active.sha;
+ const successor=read('rolling_domestic_staged_plan_ref');
+ must(v.pending===false&&physical.length===3&&(!successor||same(successor,active))&&
+  !read('c15_successor_ref')&&!read('c15_successor_intent')&&!read('backup_clock_window_v1'),'BUSY');
+ must(!read('rolling_nav_inbox_observation_ref'),'SEPARATE_NAV_GRANT');
+ const due=read('c15_due_v1');
+ must(!due||due.body?.state==='CLEAN'&&h(due.body)===due.sha,'CLAIM');
+ for(const route of ['C_NH_SESSION','C_DISPLAY']){
+  const m=read('c15_maintenance_'+route);
+  must(!m||['DEFERRED','VERIFIED'].includes(m.body?.status)&&h(m.body)===m.sha,'MAINTENANCE');
+ }
+ const ambient=['c15_registry_ref','c15_work_ref','market_source_plan_ref','rolling_domestic_policy_ref',
+  'rolling_domestic_staged_plan_ref','rolling_domestic_activation_ref','rolling_domestic_calendar_ref',
+  'rolling_domestic_plan_approval_ref','renew_uid_734','c15_expiry_hold_at','c15_clock_ack','c15_due_v1',
+  'c15_change_epoch','c15_guard_ref','c15_maintenance_C_NH_SESSION','c15_maintenance_C_DISPLAY',
+  'backup_clock_window_v1','c15_successor_ref','c15_successor_intent','rolling_nav_inbox_observation_ref'];
+ const fixed=()=>{
+  must(same(physical,inventory())&&same(cfg,JSON.parse(env.get('confirmed_install_config_v1'))),'CONFIG');
+  return h([cfg,physical,v.head,v.source,ambient.map(k=>env.get(root+k))]);
+ };
+ const baseline=fixed(),key='c15_consumer_rebind_734',keys=[act,'c15_owner_approval_ref','c15_expiry_hold_ref',
+  'c15_expiry_hold_approval_sha','c15_projection_v1','control_ref'];
+ const pins=()=>Object.fromEntries(keys.map(k=>[k,read(k)]));
+ const before=pins(),mark=read(key);
+ function verify(p){
+  const locked={...env,withUserLock:fn=>fn(),get:k=>k.startsWith(root)&&keys.includes(k.slice(root.length))?
+   JSON.stringify(p[k.slice(root.length)]):env.get(k)};
+  const s=_confirmedC15OwnerState734_(locked,cfg,_makeConfirmedInstalledOwnerPorts_(locked),physical);
+  const {ref,...a}=s.approval,w=get(a.workRef,'c15-work-734'),restore=get(a.restoreRef,'c15-restore-734');
+  const hold=get(p.c15_expiry_hold_ref,'c15-plan-expiry-hold-734');
+  must(!a.storedSuccessorRef&&a.projectionApproved===true&&Number.isSafeInteger(a.revision)&&a.revision>0&&
+   same(a.workRef,read('c15_work_ref'))&&w.targetSha===s.plan.targetSha&&w.policySha===a.policySha&&
+   w.ownerReviewed===true&&w.expiresAt>env.now()&&w.expiresAt<=a.expiresAt&&
+   same(w.tasks.map(t=>t.windowSha).sort(),a.windows.map(h).sort())&&new Set(a.windows.map(h)).size===a.windows.length&&
+   p.c15_expiry_hold_approval_sha===ref.sha&&read('c15_expiry_hold_at')===a.expiresAt&&
+   _confirmedC15ExpiryHold734_(hold,{expiryHoldRef:p.c15_expiry_hold_ref,approvalReceipt:a.approvalReceipt,
+    workRef:a.workRef,approvalRef:ref,originalApprovalExpiresAt:a.expiresAt},a,s.active,w,s.plan,env.now()),'SCOPE');
+  must(same(restore.source,w.source)&&restore.backupReadback===true&&restore.restoreReadOnly===true&&restore.ownerReviewed===true&&
+   _confirmedC15RestoreModeAllowed734_(restore,a,s.plan.targetSha)&&
+   (_confirmedC15RestoreAnchor734_(authority,restore,v)||a.sourceContinuityApproved===true&&
+    _confirmedC15VerifyContinuity734_(input,authority,cfg,restore,v)),'RESTORE');
+  const projection={headSha:h(v.head),sourceGeneration:v.source.sourceGeneration,sourceSha:h(v.source),
+   registryDigest:h(cfg.triggers),changeVersion:a.revision,targetSha:s.plan.targetSha,baselineSha:s.plan.baselineSha,
+   consumerSha:consumer,expiresAt:a.expiresAt,inventory:s.plan.target,approvalSha:ref.sha};
+  must(same(projection,p.c15_projection_v1),'PROJECTION');
+  return {a,hold,until:Math.min(a.expiresAt,s.controlUntil,w.expiresAt)};
+ }
+ const initial=prepare||preview?verify(before):null;
+ const proposal={operationSha,baseline,inventorySha:h(physical),previousConsumerSha:consumer,before};
+ if(preview){must(!mark,'PRIOR_INTENT');return {...proposal,until:initial.until};}
+ const g=get(grantRef,'c15-consumer-rebind-734'),idle=get(idleRef,'c15-owner-idle-734');
+ const {consumerSha,approvedAt,approvalReceipt}=g;
+ must(g.scope==='C15_CONSUMER_ONLY_734'&&g.ownerApproved===true&&g.operationSha===operationSha&&
+  g.inventorySha===h(physical)&&g.baseline===baseline&&/^[a-f0-9]{64}$/.test(consumerSha)&&g.previousConsumerSha!==consumerSha&&
+  consumer===(forward?consumerSha:g.previousConsumerSha)&&/^issue734-comment-[1-9]\d*$/.test(approvalReceipt)&&
+  Number.isSafeInteger(approvedAt)&&approvedAt<=env.now()&&Number.isSafeInteger(g.expiresAt)&&
+  g.expiresAt>env.now()&&g.expiresAt-approvedAt<=900000,'GRANT');
+ const guard=()=>{
+  must(idle.ownerReviewed===true&&same(idle.grantRef,grantRef)&&idle.phase===phase&&idle.activeExecutions===0&&
+   idle.inventorySha===h(physical)&&Number.isSafeInteger(idle.observedAt)&&idle.observedAt>=approvedAt&&
+   idle.observedAt<=env.now()&&env.now()-idle.observedAt<=120000&&Number.isSafeInteger(idle.safeUntil)&&
+   env.now()<Math.min(idle.safeUntil,g.expiresAt)&&fixed()===baseline&&input.getPending()===null&&
+   same(input.getHead(),v.head),'DRIFT');
+ };
+ input.lock(guard);
+ const old=g.before;
+ must(same(Object.keys(old).sort(),keys.slice().sort())&&old.control_ref?.sha,'OLD');
+ const put=(k,val)=>{
+  if(val===null)env.remove(root+k);else env.set(root+k,JSON.stringify(val));
+  must(same(read(k),val),'UNCERTAIN');
+ };
+ if(prepare||forward){
+  const {a,hold,until}=initial||{a:get(old.c15_owner_approval_ref,'c15-approval-734'),
+   hold:get(old.c15_expiry_hold_ref,'c15-plan-expiry-hold-734'),until:g.expiresAt};
+  must(Number.isSafeInteger(a.revision+1),'REVISION');
+  const ctl=get(old.control_ref,'control'),activation=get(old[act],'rolling-domestic-activation-734');
+  must((prepare?same(before,old)&&!mark:mark&&same(mark,idle.intentRef))&&g.expiresAt<=until&&approvedAt>Math.max(a.approvedAt,activation.approvedAt)&&
+   approvalReceipt!==a.approvalReceipt&&approvalReceipt!==activation.approvalReceipt,'PRIOR');
+  const stamp={approvalReceipt,approvedAt,consumerSha,rebindGrantRef:grantRef,previousConsumerSha:a.consumerSha};
+  const activationRef=issue(activation.kind,{...activation,...stamp,startsAt:approvedAt,ownerApprovedAt:approvedAt,
+   requestedStartsAt:approvedAt,bindingKind:'SELECTED_CONSUMER_REBIND',previousActivationRef:old[act],
+   replacesSha:old[act].sha,controlSha:old.control_ref.sha});
+  const approval=issue(a.kind,{...a,...stamp,activation:activationRef,notBefore:approvedAt,revision:a.revision+1});
+  const holdRef=issue(hold.kind,{...hold,approvalReceipt,reviewedAt:approvedAt,consumerSha,activationRef,approvalRef:approval});
+  const bind=(ref,k)=>issue(k,{...get(ref,k),c15ApprovalSha:approval.sha});
+  const control=issue('control',{...ctl,c15ApprovalSha:approval.sha,scheduleApprovalRef:bind(ctl.scheduleApprovalRef,'schedule-approval'),
+   readinessRef:bind(ctl.readinessRef,'readiness')});
+  const after={...old,[act]:activationRef,c15_owner_approval_ref:approval,c15_expiry_hold_ref:holdRef,
+   c15_expiry_hold_approval_sha:approval.sha,control_ref:control,c15_projection_v1:{...old.c15_projection_v1,
+    consumerSha,approvalSha:approval.sha,changeVersion:a.revision+1}};
+  const intent=issue('c15-rebind-intent-734',{grantRef,after});
+  if(forward)must(same(intent,mark),'MISMATCH');
+  else return input.lock(()=>{
+   guard();must(!read(key)&&same(pins(),old),'RACE');
+   put(key,intent);put('control_ref',null);
+   return {outcome:'FENCED',intent,published:false};
+  });
+ }
+ must(mark&&same(mark,idle.intentRef)&&same(get(mark,'c15-rebind-intent-734').grantRef,grantRef),'INTENT');
+ const {after}=get(mark,'c15-rebind-intent-734'),target=forward?after:old;
+ const state=verify(target);
+ return input.lock(()=>{
+  guard();must(same(read(key),mark)&&same(before,pins())&&env.now()<state.until,'RACE');
+  if(before.control_ref){
+   must(same(before,target),'OPEN');
+   return {outcome:'ALREADY_OPEN',published:false};
+  }
+  must(keys.every(k=>k==='control_ref'||same(before[k],old[k])||same(before[k],after[k])),'FOREIGN');
+  for(const k of keys)if(k!=='control_ref'&&!same(read(k),target[k]))put(k,target[k]);
+  guard();must(env.now()<state.until&&same(read(key),mark)&&same(pins(),{...target,control_ref:null}),'FINAL');
+  put('control_ref',target.control_ref);
+  return {outcome:forward?'C15_REBOUND_READBACK':'C15_ROLLBACK_READBACK',published:false};
+ });
+}

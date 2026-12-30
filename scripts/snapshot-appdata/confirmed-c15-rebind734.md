@@ -1,0 +1,18 @@
+# C15 소비자 지문 교체 후보 · 운영 미실행
+
+기준은 #734의 8205769414와 confirmed-c15-rebind734.json이다. 각 행은 파일, 선언명, 이전 SHA256(null이면 부재), 다음 SHA256 순이다. 선언은 함수 전체 문자열의 CRLF만 LF로 변환한 UTF-8이다. 고정 URL·배포·UI·Runtime과 3개 실물 UID를 보존한다. 기존 cutover 재실행, 새 창 생성, 만료 연장, 이전 승인 재사용은 허용하지 않는다.
+
+## 승인 전 확인
+
+1. 기존 원복본과 서버 파일 전체를 대조한다. bootstrap 두 선언이 모두 없고 core 8개 일치·3개 부재, 구 Runtime 지문 일치, 다른 편집·물리 실행·백업·미결 없음, 다음 실제 시계까지 준비/편집/개방/원복 여유가 있어야 한다. 등록 시각만으로 유휴를 판단하지 않는다. 혼합본에서 11개만 반영한 실제 전체 consumerSha를 별도 산출하고 역변환 후 모든 파일 SHA를 확인한다.
+2. 소유자의 별도 승인으로 전용 비공개 모듈 두 선언만 추가하고 서버 SHA를 대조한다. 공용 진입점과 트리거는 추가하지 않는다. _ownerRebindC15ConsumerGas734_('PREVIEW')는 기존 지문·승인·복원·계획·작업·만료 보류·실물 UID를 확인한다. 결과와 참조는 비공개로만 다룬다. 별도 NAV 보충 승인 포인터, 후속 계획/intent/stored successor, DIRTY/CLAIMED, 오래된 projection, 불일치는 중단한다. 임의로 지우지 않는다.
+3. 기존 신뢰된 소유자 발급 절차로만 다음 AppData 불변 기록을 준비한다. 발급 권한이나 실측 근거가 없으면 중단한다. 이 모듈은 소유자 동의나 유휴 증명을 발급하지 않는다. 기존 _readJointCashRecord734_ 명명·신원·바이트 검증을 적용한다.
+   - c15-consumer-rebind-734에는 PREVIEW 반환값 전체, scope=C15_CONSUMER_ONLY_734, ownerApproved=true, 새 issue734-comment-번호 형식 approvalReceipt, 실제 approvedAt, consumerSha(혼합본), expiresAt(승인 후 15분과 until 중 이른 시각 이내)을 결속한다. 모든 시간은 Unix ms다. 작업 허가 시간과 기존 업무 만료를 구분한다.
+   - 각 변경 직전 실행 목록을 새로 대조한 c15-owner-idle-734에는 ownerReviewed, grantRef, phase, activeExecutions(자기 호출 제외 0), inventorySha, observedAt(승인 이후 120초 이내 관찰), safeUntil(다음 호출 전 안전 종료 한계), OPEN/ROLLBACK에는 FENCE가 반환한 정확한 intentRef가 필요하다. 실제 호출 목록과 안전 여유는 GAS 트리거 목록에서 알 수 없어 소유자의 독립 관측이 필수다.
+
+## 실행과 원복
+
+- 비공개 함수에 phase, grantRef, idleRef 순으로 전달한다. FENCE가 기존 승인으로 재검증하고 activation, approval, hold, schedule, readiness, control과 전환 intent를 새로 저장·재조회한다. 이 단계에서 새 발행 권한은 열리지 않는다. UserLock 내 ScriptLock으로 intent 기록 후 control_ref를 닫는다. FENCED와 intent, 제어 부재를 서버에서 확인한 뒤에만 11개 선언을 선택 편집한다. 중단이나 응답 유실 시 기존/신규 제어와 intent를 먼저 읽는다.
+- 11개 및 비대상 전체 파일 서버 SHA, 전체 consumerSha, 새 물리 유휴 증빙을 확인한 후 OPEN한다. 불변 기록 재구성 대조, 실제 새 consumer의 기존 owner/renewal/hold 검증, 동일 HEAD·UID·pending CAS 후 plan-keyed activation과 승인·보류·projection을 먼저 바꾸고 control_ref를 마지막에 연다. 원래 작업·복원·예약·ACK·만료는 유지한다. 구 갱신 영수증을 복제하지 않는다. C15_REBOUND_READBACK 후 실제 기존 자연 갱신이 새 controlSha를 확인하고 다음 정규 호출이 정상인지 별도 확인한다. 수동 Writer 호출 금지.
+- 제어가 닫혀 있을 때만 원본 8개 복귀 및 신규 3개 제거, 전체 지문과 이전 consumer 재확인 후 같은 유효 grant 및 새 ROLLBACK 유휴 증명으로 ROLLBACK한다. 부분 적용은 이전/새 값만 허용한다. 제어 개방 응답 유실은 실물 포인터 확인 후 같은 방향만 재조회한다. 이미 열린 새 제어, 이질 포인터, 시간 부족/만료, 승인·HEAD 변경 시 강제 복구 금지. 별도 소유자 복구 검토가 필요하다. intent 기록 후 기존 제어가 그대로 남으면 기존 코드를 유지한다. 감사 intent는 일회용으로 보존한다. 개방 검증 후 별도 승인 범위 내에서 비공개 임시 모듈만 제거하고 서버 원문 재확인한다.
+- 격리시험은 가상 시계·메모리 AppData·소유자/활성계획/복원 입력 대역과 실제 C15 owner·inventory·hold·불변 레코드 함수를 연결한다. 실물 GAS 잠금·Drive·승인·실행 지연은 증명하지 않는다.

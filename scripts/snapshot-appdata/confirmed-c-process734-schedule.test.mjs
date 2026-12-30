@@ -1969,3 +1969,4 @@ test('C15 flow owner wiring: sidecar claims independently, terminal evidence ret
   assert.equal(writes.filter(x=>x===key).length,0);
  }
 });
+import './confirmed-c15-consumer-rebind734.test.mjs';
