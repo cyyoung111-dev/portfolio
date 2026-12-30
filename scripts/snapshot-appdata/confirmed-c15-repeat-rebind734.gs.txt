@@ -1,0 +1,571 @@
+// Owner editor only. No dispatcher hook. PREVIEW returns private review input.
+// The operator supplies independent immutable approval and idle observations.
+function _ownerRebindC15ConsumerGas734_(phase,grantRef,idleRef,priorClockRaw=null,resultMode=null){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1'));
+ if(!cfg||cfg.projectId!==env.projectId())throw Error('REBIND_CONFIG');
+ const input=_confirmedInputGasPort_(cfg),authority=_makeConfirmedInputAuthority_(input,cfg);
+ const code=[
+  [_confirmedC15Index734_,"6a317bdcd5fdb661f9a4d4fee0b6a9ac2b1b489a8281c6a92bdf810fb6f31fbd","2223ec8871dfa67fe163e688b18d1849528d1324a4ecc6de4d590b1d74c908e0"],
+  [_makeConfirmedC15Adapter734_,"48861777afaf6ff9b51c325ec1d7d26b2a57db14b967f69779f36c36c64439ec","81f1927d6fca8aa1289ba64aa61c5ed92b821e2ab5794528ffbd49fa05684fbd"],
+  [_confirmedC15GasPorts734_,"684c8370135818cba930ca5baae4907a13436346a90ed7b624c14b2aaa1b1129","6e867dbcac1f548a116d338f251f7beeb596e4b739624af38a325b1f0e59cf5a"],
+  [_runConfirmedC15Owner734_,"84670eaa9944e15e1a8403650223c9965d064dbc050b76dc57f1d93addf3e59e","2c0ed4bbcf75040493d1098a7913ca64f5f62c638a43b31073fbe47c0efd65a2"],
+  [typeof _confirmedC15PhaseBudget734_==='function'?_confirmedC15PhaseBudget734_:null,null,"19eb851d65aea11f1d7e47ee577d1dadeb952d0f372aa2ce8cd81d520dbaa43d"],
+  [typeof _confirmedC15ScopedBudget734_==='function'?_confirmedC15ScopedBudget734_:null,null,"cb5bf7eeb24895a8dd072901a2179097cb29bf07536868ba98d3ee2f6ad6bb8a"],
+  [typeof _confirmedC15HeldEvidence734_==='function'?_confirmedC15HeldEvidence734_:null,null,"c4460fcfadc14ae268227c25fa6204dc8763df8f3319037e2371183977b40385"],
+  [_rollingPublicationConsumerSha734_,"b61db4b95991b91b89fb65978dd7bbc912c4b7d24ff0c88e7c4c10142c10dd99","3e976ba2b46f02561d1731d15a5326d7c4be072cefa65cdd0f6a9fa748655a2b"]
+ ];
+ const sha=f=>f?env.hash(String(f).replace(/\r\n/g,'\n')):null;
+ const column=phase==='OPEN'?2:1;
+ if(code.some(row=>sha(row[0])!==row[column])||
+    sha(_makeConfirmedPortfolioRuntime_)!=='3e6b3ba4d477a3051b8f9c8b0f0f99d86ce0afc09e83ec6feba7ef24f3041750')throw Error('REBIND_CODE');
+ // Exact installed read-only guards observed 2026-12-30 12:42 KST.
+ // A different implementation cannot use the phase-local physical window.
+ // The changing adapter and port declarations are already checked above
+ // against their exact old/new digests; the following are unchanged.
+ const guards=[
+  [typeof _ownerLease734Renew_==='function'?_ownerLease734Renew_:null,'fc0c5d0804728bdbff60bf8d1bea6196624a17bc75ea38d99895c50b49ce0658'],
+  [typeof ownerRefreshSingleWriterClock734==='function'?ownerRefreshSingleWriterClock734:null,'ef950e90461e40f9621dea1444071817233427f3d396f6f9a7ae56014c3e5e74'],
+  [typeof runConfirmedC15Dispatcher734==='function'?runConfirmedC15Dispatcher734:null,'06862a366e6ac56e46e8fc432a11d2c6b998744379fdeec978da69aea4233a1f'],
+  [typeof _refreshConfirmedC15Projection734_==='function'?_refreshConfirmedC15Projection734_:null,'b9790adc65f731cab839f454c54a8f07a6cbd29e1b4650329e8cacf93d80217a'],
+  [typeof runConfirmedPortableBackup2230==='function'?runConfirmedPortableBackup2230:null,'9a38964d0b09cb490264f48860c026bc56d792f69fd5ca55326ca4d3a7cddba8'],
+  [typeof _runConfirmedScheduledBackup_==='function'?_runConfirmedScheduledBackup_:null,'0555f5f7b8314ceb77036fca74d901b046226ad2a3bb4ff778338dd66741e7f6'],
+  [typeof _makeConfirmedInstalledOwnerPorts_==='function'?_makeConfirmedInstalledOwnerPorts_:null,'12516fe5d1e5cff7de25eeb1cd78f1881a79b9f8600237dc0fb8f15a6e5e9bd7']
+ ];
+ const clockFence=guards.every(([fn,d])=>sha(fn)===d)?env.hash(guards.map(r=>r[1]).join('/')):null;
+ const operationSha=env.hash([_ownerRebindC15ConsumerGas734_,_confirmedC15Rebind734_].map(sha).join('/'));
+ return env.withUserLock(()=>_confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw,resultMode,clockFence));
+}
+
+function _confirmedC15Rebind734_(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw=null,resultMode=null,clockFence=null){
+ const enteredAt=env.now();
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),same=(x,y)=>c(x)===c(y);
+ const must=(ok,k)=>{if(!ok)throw Error('REBIND_'+k);};
+ const root='confirmed_install_'+cfg.epoch+'_',read=k=>JSON.parse(env.get(root+k)),
+  get=(r,k)=>_readJointCashRecord734_(env,cfg,r,k),issue=(k,b)=>_issueJointCashRecord734_(stage||prepare&&!sealedStage?env:{...env,create:()=>{throw Error('REBIND_MISSING');}},cfg,k,b);
+ const inspect=phase==='INSPECT',preview=inspect||phase==='PREVIEW',stage=phase==='STAGE',prepare=stage||phase==='FENCE',forward=phase==='OPEN';
+ must(preview||prepare||forward||phase==='ROLLBACK','PHASE');
+ const v=authority.inspect();
+ if(inspect&&v.pending!==false)return {outcome:'PENDING_HOLD',eligible:false};
+ const consumer=_rollingPublicationConsumerSha734_(env.hash);
+ const inventory=()=>_snapshotGasOwnerTriggerInventory_().slice().sort((a,b)=>a.uid.localeCompare(b.uid));
+ const physical=inventory(),active=read('market_source_plan_ref'),act='rolling_domestic_activation_'+active.sha;
+ const successor=read('rolling_domestic_staged_plan_ref');
+ must(v.pending===false&&physical.length===3&&(!successor||same(successor,active))&&
+  !read('c15_successor_ref')&&!read('c15_successor_intent')&&!read('backup_clock_window_v1'),'BUSY');
+ const nav='rolling_nav_inbox_observation_ref',navKind='rolling-nav-inbox-observation-734';
+ const due=read('c15_due_v1');
+ must(!due||['CLEAN','DIRTY'].includes(due.body?.state)&&h(due.body)===due.sha,'CLAIM');
+ // DIRTY stays intact. A storage readback is never a returned deferral.
+ const claim=due?.body?.state==='DIRTY'?due.body:null;
+ const date=claim?.view?.next?.[3],journal='joint_market734_'+date;
+ const clock=read('c15_clock_ack'),archivePins=['consent','publish','save'].map(k=>'archive_day_'+date+'_'+k);
+ let recovery=null;
+ // Read from the actual immutable head under ScriptLock. Bind the observation
+ // to the existing grant. It says nothing about historical invocation.
+ function savedResult(a,t,pos){
+  // STAGE reads the authoritative objects again. FENCE/OPEN/ROLLBACK reuse
+  // their digest only under the same sealed intent, HEAD and complete pin CAS.
+  if(!preview&&!stage){
+   const b=g.recovery;
+   must(b?.result==='UNSAVED'&&same(b.claim,claim)&&b.claimSha===due.sha&&b.position===pos&&
+    b.windowSha===t.windowSha&&b.date===date&&b.headSha===h(v.head)&&b.sourceSha===h(v.source)&&
+    same(b.clock,clock)&&same(b.workRef,a.workRef)&&b.targetSha===a.targetSha&&
+    b.sideSha===h(ambient.map(k=>env.get(root+k)))&&same(b.sideKeys,ambient)&&
+    b.eventId===_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,v.source,env.hash),'RESULT_SEAL');
+   recovery=b;
+   return;
+  }
+  const observation=authority.io.lock(()=>{
+   const stable=()=>input.getPending()===null&&same(input.getHead(),v.head)&&fixed()===baseline;
+   must(stable(),'RESULT_RACE');
+   const snapshot=authority.io.readState(),prior=authority.io.readCommittedInputs();
+   const source=v.source; // inspect verified this exact head; readCommittedInputs revalidates bytes.
+   const eventId=_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,env.hash);
+   must(prior.generation===source.sourceGeneration&&prior.generation===v.head.input.seq&&
+    snapshot.generation===v.head.snapshot.seq&&snapshot.journal.length===snapshot.generation-1&&
+    /^[a-f0-9]{64}$/.test(snapshot.digest)&&stable(),'RESULT_HEAD');
+   const rows=snapshot.rows.filter(r=>r[0]===date);
+   const receipts=snapshot.journal.filter(r=>r.eventId===eventId||r.dates.includes(date));
+   const j=read(journal),state=_jointScheduledProcessStatus734_(date,null,j).journalState;
+   const archive=v.head.archiveDay734?.binding?.date===date||archivePins.some(k=>env.get(root+k)!==null);
+   const krx=prior.inputs.closingPrices;
+   // Diagnostic routing only. Never invent a completed receipt or originate
+   // over a durable intent. Existing owner reconciliation verifies the review.
+   const intent=j?.intent,hit=receipts[0];
+   const linked=intent?.expectedSource&&intent.nextSource&&h(intent.expectedSource)===claim.view.sourceSha&&
+    same(intent.nextSource,source)&&intent.date===date&&intent.reviewRef?.sha===intent.reviewSha;
+   const exact=linked&&receipts.length===1&&rows.length&&hit.eventId===eventId&&
+    hit.outcome==='PERSISTED'&&same(hit.dates,[date])&&same(hit.source,source)&&
+    same(snapshot.source,source)&&hit.batchSha===env.hash(JSON.stringify([{date,rows}]))&&
+    intent.impacts?.length===1&&intent.impacts[0].date===date&&intent.impacts[0].rowsSha===h(rows);
+   const result=archive?'ARCHIVE_HOLD':state==='VERIFIED_READBACK'&&exact?'VERIFY_EXISTING':
+    state==='PERSISTED'&&linked&&(exact||!rows.length&&!receipts.length)?'RECOVER_EXISTING':
+    state!=='NOT_STARTED'||env.get(root+journal)!==null?'JOURNAL_HOLD':
+    rows.length||receipts.length?'INDEPENDENT_HOLD':
+    !same(snapshot.source,source)?'SNAPSHOT_LAG':
+    snapshot.rows.some(r=>r[0]>date)?'LATER_SNAPSHOT_HOLD':
+    !/^\d{4}-\d{2}-\d{2}$/.test(krx.marketDates.KRX)||!(krx.marketDates.KRX<date)||krx.data.some(row=>row[0]===date)?'INPUT_HOLD':'UNSAVED';
+   return {result,eventId,rows:rows.length,receipts:receipts.length,snapshotDigest:snapshot.digest,
+    journalSha:h(snapshot.journal),sourceSha:h(source),headSha:h(v.head)};
+  });
+  if(inspect)return observation;
+  must(observation.result==='UNSAVED','RESULT_HELD');
+  recovery={...observation,claim,claimSha:due.sha,position:pos,windowSha:t.windowSha,date,workRef:a.workRef,
+   clock,clockSha:h(clock),targetSha:a.targetSha,expiresAt:Math.min(t.deadline,t.expiresAt,a.expiresAt),
+   sideKeys:ambient.slice(),sideSha:h(ambient.map(k=>env.get(root+k)))};
+ }
+ function returnedJoint(a,w,s){
+  const proof=preview?resultMode==='SAVED_RESULT':!!g.recovery;
+  if(!claim){must(!proof,'NO_CLAIM');return Infinity;}
+  const {sha,...ack}=clock||{},d=ack.deferred;
+  const hits=w.tasks.map((t,i)=>h([t.date,t.lane,t.planSha,t.jobSha,claim.view.sourceSha])===claim.job?i:-1).filter(i=>i>=0);
+  const pos=proof&&hits.length===1?hits[0]:d?.position,t=w.tasks[pos],win=a.windows.filter(x=>h(x)===t?.windowSha);
+  const view=claim.view,row=view?.next,valid=i=>Number.isSafeInteger(i)&&i>=0&&i<w.tasks.length;
+  must(valid(pos)&&win.length===1&&t.route==='C_JOINT_DATE'&&t.date===date&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&
+   t.planSha===active.sha&&t.state!=='READBACK_VERIFIED'&&
+   same(t,{...win[0],windowSha:t.windowSha})&&t.authorized===true&&
+   _confirmedC15Route734_(env,cfg,t,s.active,a)?.mode==='C_JOINT_DATE'&&
+   claim.version===1&&Number.isSafeInteger(claim.generation)&&claim.generation>1&&claim.expiresAt===a.expiresAt&&
+   /^[a-f0-9]{64}$/.test(claim.runId||'')&&Number.isSafeInteger(claim.claimedAt)&&
+   Array.isArray(row)&&row.length===5&&Number.isSafeInteger(row[0])&&row[0]>=t.earliest&&
+   row[0]<=claim.claimedAt&&claim.claimedAt<=env.now()&&env.now()<t.deadline&&row[1]===t.deadline&&
+   a.lanes[row[2]]===t.lane&&row[4]===claim.job&&view.revision===w.revision&&
+   view.sourceSha===h(v.source)&&view.policySha===a.policySha&&
+   claim.job===h([date,t.lane,t.planSha,t.jobSha,view.sourceSha]),'JOINT_CLAIM');
+  must(sha===h(ack)&&ack.workSha===a.workRef.sha&&Array.isArray(ack.positions)&&
+   new Set(ack.positions).size===ack.positions.length&&ack.positions.every(valid)&&!ack.positions.includes(pos)&&
+   ack.lastClaim!==due.sha&&!(ack.retired||[]).some(r=>r.from===pos)&&
+   env.get(root+journal)===null,'JOINT_CLOCK');
+  if(proof)must(hits.length===1&&d?.claimSha!==due.sha&&
+    (!d||valid(d.position)&&d.position!==pos&&!ack.positions.includes(d.position)&&
+     Number.isSafeInteger(d.sourceGeneration)&&d.sourceGeneration>0&&
+     ['claimSha','headSha','sourceSha'].every(k=>/^[a-f0-9]{64}$/.test(d[k]||'')))&&
+    (!ack.cooldowns||Array.isArray(ack.cooldowns)&&ack.cooldowns.length<=120&&
+     new Set(ack.cooldowns.map(r=>r[0])).size===ack.cooldowns.length&&
+     ack.cooldowns.every(r=>Array.isArray(r)&&r.length===2&&valid(r[0])&&!ack.positions.includes(r[0])&&Number.isSafeInteger(r[1])))&&
+    !(ack.cooldowns||[]).some(r=>r[0]===pos),'AMBIGUOUS');
+  else must(d.claimSha===due.sha&&d.headSha===h(v.head)&&d.sourceSha===view.sourceSha&&
+   d.sourceGeneration===v.source.sourceGeneration&&env.get(root+journal)===null&&
+   Array.isArray(ack.cooldowns)&&ack.cooldowns.length<=120&&
+   new Set(ack.cooldowns.map(r=>r[0])).size===ack.cooldowns.length&&
+   ack.cooldowns.every(r=>Array.isArray(r)&&r.length===2&&valid(r[0])&&!ack.positions.includes(r[0])&&Number.isSafeInteger(r[1]))&&
+   ack.cooldowns.filter(r=>r[0]===pos).length===1&&
+   ack.cooldowns.some(([i,at])=>i===pos&&Number.isSafeInteger(at)&&at>claim.claimedAt&&at<=t.deadline),'JOINT_RETURN');
+  if(preview||prepare){
+   const lease=read('renew_receipt_734');
+   must(lease?.triggerVerified===true&&lease.mode==='CONFIRMED'&&lease.operatingSchedules===2&&
+    ['RENEWED','UNCHANGED_NOT_DUE'].includes(lease.outcome)&&lease.controlSha===s.controlSha&&
+    lease.sourceGeneration===v.source.sourceGeneration&&Number.isSafeInteger(lease.expiresAt)&&
+    lease.expiresAt>env.now(),'RENEWAL');
+   // The clock changes on a returned deferral. Rebuild only its reversible
+   // delta, or use retained pre-call bytes. The old pointer must prove the
+   // exact *same* HEAD, plan, source, consumer, activation and work inputs.
+   const pins=[nav,'c15_work_ref','c15_change_epoch','c15_registry_ref','c15_guard_ref'].map(k=>env.get(root+k));
+   const adapter=_makeConfirmedC15Adapter734_(cfg,s.plan,{hash:env.hash});
+   const matches=raw=>claim.pointerSha===adapter.pointers({head:v.head,sourceSha:h(v.source),active,
+    activation:a.activation,approval:s.approval.ref,consumerSha:a.consumerSha,registrySha:s.plan.targetSha,
+    changeVersion:a.revision,inputPins:h([...pins,raw])});
+   if(proof)must(matches(env.get(root+'c15_clock_ack')),'PRECLAIM');
+   else {
+   const {deferred,cooldowns,...base}=ack,rest=cooldowns.filter(([i])=>i!==pos);
+   const packed=o=>c({...o,sha:h(o)});
+   const options=[packed({...base,cooldowns:rest})];
+   if(!rest.length)options.push(packed(base));
+   if(!ack.positions.length&&!ack.lastClaim&&!ack.retired?.length&&!rest.length)options.push(null);
+   const retained=preview?priorClockRaw:g.priorClockRaw;
+   if(typeof retained==='string'&&retained.length<=8192){
+    const {sha:priorSha,...prior}=JSON.parse(retained);
+    const {deferred:priorDeferred,cooldowns:priorCooldowns,...priorBase}=prior;
+    must(priorSha===h(prior)&&same(priorBase,base)&&same((priorCooldowns||[]).filter(([i])=>i!==pos),rest),'PRIOR_CLOCK');
+    options.push(retained);
+   }
+   must(options.some(matches),'CLAIM_BASELINE');
+   }
+  }
+  must(!ambient.some(k=>/^(rolling734_|pilot734_)/.test(k)&&read(k)?.state==='STARTED')&&
+   env.get(root+'archive_day_'+date+'_save')===null,'SIDE_EFFECT');
+  if(proof&&!inspect)savedResult(a,t,pos);
+  return Math.min(t.deadline,t.expiresAt);
+ }
+ for(const route of ['C_NH_SESSION','C_DISPLAY']){
+  const m=read('c15_maintenance_'+route);
+  must(!m||['DEFERRED','VERIFIED'].includes(m.body?.status)&&h(m.body)===m.sha,'MAINTENANCE');
+ }
+ const ambient=['c15_registry_ref','c15_work_ref','market_source_plan_ref','rolling_domestic_policy_ref',
+  'rolling_domestic_staged_plan_ref','rolling_domestic_activation_ref','rolling_domestic_calendar_ref',
+  'rolling_domestic_plan_approval_ref','renew_uid_734','c15_expiry_hold_at','c15_clock_ack','c15_due_v1',
+  'c15_change_epoch','c15_guard_ref','c15_maintenance_C_NH_SESSION','c15_maintenance_C_DISPLAY',
+  'backup_clock_window_v1','c15_successor_ref','c15_successor_intent',...(claim?[journal]:[])];
+ if(claim){
+  ambient.push('joint_auto_kmb_'+date,...archivePins);
+  for(const code of ['F00001','F00002']){
+   const id=h({kind:'NAV',code,from:date,to:date});
+   ambient.push('market_source_'+id,'market_replay_'+id);
+  }
+  for(const day of new Set([date,new Date(env.now()+32400000).toISOString().slice(0,10)]))
+   ambient.push('rolling734_'+day+'_runDailyPortfolioClose1900','rolling734_'+day+'_runPortfolioMorningKrxBackfill0845',
+    'pilot734_'+day+'_runPortfolioCloseBackfill2210');
+ }
+ const fixed=()=>{
+  must(same(read('c15_due_v1'),due)&&same(read('c15_clock_ack'),clock),'CLAIM_DRIFT');
+  must(same(physical,inventory())&&same(cfg,JSON.parse(env.get('confirmed_install_config_v1'))),'CONFIG');
+  return h([cfg,physical,v.head,v.source,ambient.map(k=>env.get(root+k))]);
+ };
+ const baseline=fixed(),key='c15_consumer_rebind_734',keys=[act,nav,'c15_owner_approval_ref','c15_expiry_hold_ref',
+  'c15_expiry_hold_approval_sha','c15_projection_v1','control_ref'];
+ const pins=()=>Object.fromEntries(keys.map(k=>[k,read(k)]));
+ const before=pins(),mark=read(key),terminalKey='c15_consumer_rebind_terminal_734',terminal=read(terminalKey);
+ // Retain the last immutable intent and grant. Recognize completion from
+ // the current verified graph, never from time or a cleared marker alone.
+ function terminalPredecessor(p,a){
+  if(mark===null){must(terminal===null,'PRIOR_TERMINAL_ORPHAN');return {ref:null,outcome:null,receipt:null};}
+  const prior=get(mark,'c15-rebind-intent-734'),g0=get(prior.grantRef,'c15-consumer-rebind-734');
+  const hex=x=>/^[a-f0-9]{64}$/.test(x||'');
+  must(g0.scope==='C15_CONSUMER_ONLY_734'&&g0.ownerApproved===true&&
+   /^issue734-comment-[1-9]\d*$/.test(g0.approvalReceipt||'')&&hex(g0.consumerSha)&&hex(g0.previousConsumerSha)&&
+   g0.consumerSha!==g0.previousConsumerSha&&Number.isSafeInteger(g0.approvedAt)&&
+   Number.isSafeInteger(g0.expiresAt)&&g0.approvedAt<g0.expiresAt&&g0.expiresAt-g0.approvedAt<=900000&&
+   g0.approvedAt<=env.now()&&p.control_ref?.sha&&
+   g0.before&&prior.after&&prior.after.c15_owner_approval_ref?.sha&&g0.before.c15_owner_approval_ref?.sha&&
+   prior.after.c15_owner_approval_ref.sha!==g0.before.c15_owner_approval_ref.sha,'PRIOR_INTENT');
+  const oldKeys=Object.keys(g0.before).sort(),oldAct=oldKeys.filter(k=>/^rolling_domestic_activation_[a-f0-9]{64}$/.test(k));
+  const expectedKeys=[...keys.filter(k=>k!==act),...oldAct].sort();
+  must(oldAct.length===1&&same(oldKeys,expectedKeys)&&same(Object.keys(prior.after).sort(),oldKeys)&&
+   prior.after[oldAct[0]]?.sha&&g0.before[oldAct[0]]?.sha&&
+   prior.after[oldAct[0]].sha!==g0.before[oldAct[0]].sha,'PRIOR_INTENT');
+  if(prior.afterSha!==undefined)must(prior.afterSha===h(prior.after)&&prior.previousSha===h(g0.before)&&
+    prior.operationSha===g0.operationSha&&prior.baseline===g0.baseline,'PRIOR_INTENT_SEAL');
+  // Terminal readback is a compact local audit receipt, not an approval.
+  // It lets later approved plan/source changes retain an earlier completion.
+  // If the old writer pre-dated it, require the live binding below.
+  if(terminal&&same(terminal.body?.intentRef??null,mark)){
+   const t=terminal.body,which=t.outcome==='COMMITTED'?prior.after:t.outcome==='ROLLED_BACK'?g0.before:null;
+   must(terminal.sha===h(t)&&t.version===1&&which&&same(t.grantRef,prior.grantRef)&&
+    t.targetSha===h(which)&&same(t.controlRef,which.control_ref)&&same(t.approvalRef,which.c15_owner_approval_ref)&&
+    Number.isSafeInteger(t.observedAt)&&t.observedAt>=g0.approvedAt&&t.observedAt<=env.now(),'PRIOR_TERMINAL_RECEIPT');
+   return {ref:mark,outcome:t.outcome,receipt:terminal};
+  }
+  if(terminal)must(prior.predecessorRef&&same(terminal,prior.predecessorTerminal)&&terminal.sha===h(terminal.body),'PRIOR_TERMINAL_RECEIPT');
+  const bindings=[act,'c15_owner_approval_ref','c15_expiry_hold_ref','c15_expiry_hold_approval_sha'];
+  const bound=r=>bindings.every(k=>same(p[k],r[k]))&&p.c15_projection_v1?.approvalSha===p.c15_owner_approval_ref?.sha;
+  // Control and projection may refresh after a completed transition;
+  // verify(p) independently authenticates the current graph.
+  const committed=bound(prior.after)&&consumer===g0.consumerSha&&a.consumerSha===consumer&&
+   same(a.rebindGrantRef??null,prior.grantRef);
+  const rolledBack=bound(g0.before)&&consumer===g0.previousConsumerSha&&a.consumerSha===consumer&&
+   !same(a.rebindGrantRef??null,prior.grantRef);
+  must(committed!==rolledBack,'PRIOR_INTENT_NOT_TERMINAL');
+  return {ref:mark,outcome:committed?'COMMITTED':'ROLLED_BACK',receipt:terminal};
+ }
+ // This historical check is private and read-only. Never substitute a
+ // historical clock for an active approval or a dispatch authorization.
+ function observation(p,s,locked,report=null){
+  if(!p[nav])return {state:'ABSENT',until:Infinity,retired:null};
+  const n=get(p[nav],navKind),now=env.now();
+  must(Number.isSafeInteger(n.expiresAt),'NAV_TIME');
+  if(report)Object.assign(report,{navDigestVerified:true,navExpiresAt:n.expiresAt,
+   navExpired:n.expiresAt<=now,navPlanCurrent:same(n.planRef,active),
+   navActivationCurrent:same(n.activationRef,s.active.activationRef),navConsumerCurrent:n.consumerSha===consumer});
+  const expired=n.expiresAt<=now,at=expired?n.expiresAt-1:now;
+  const today=new Date(at+32400000).toISOString().slice(0,10);
+  let view=locked,plan=s.active,digest=consumer;
+  if(expired){
+   must(n.notBefore<=at&&same(n.planRef,active)&&same(n.policyRef,s.active.policyRef),'NAV_HISTORY');
+   view={...locked,now:()=>at,get:k=>k===root+act?JSON.stringify(n.activationRef):locked.get(k)};
+   digest=n.consumerSha;
+   plan=_readActiveRollingDomesticPlan734_(view,cfg,digest);
+   must(plan.eligible&&same(plan.planRef,active)&&same(plan.activationRef,n.activationRef),'NAV_HISTORY');
+  }
+  for(const route of ['runDailyPortfolioClose1900','runPendingTradeSnapshotRebuild']){
+   const scope=_readReviewedEarlyNavInboxScope734_(view,cfg,plan,route,today,digest,view.get(root+nav));
+   must(scope?.publicationAuthorized===false&&scope.expiresAt===n.expiresAt,'NAV_SCOPE');
+  }
+  return {state:expired?'EXPIRED_HISTORY':'ACTIVE',until:expired?Infinity:n.expiresAt,
+   retired:expired?p[nav]:null,expiresAt:n.expiresAt};
+ }
+ function verify(p){
+  const locked={...env,withUserLock:fn=>fn(),get:k=>k.startsWith(root)&&keys.includes(k.slice(root.length))?
+   JSON.stringify(p[k.slice(root.length)]):env.get(k)};
+  const s=_confirmedC15OwnerState734_(locked,cfg,_makeConfirmedInstalledOwnerPorts_(locked),physical);
+  const {ref,...a}=s.approval,w=get(a.workRef,'c15-work-734'),restore=get(a.restoreRef,'c15-restore-734');
+  const hold=get(p.c15_expiry_hold_ref,'c15-plan-expiry-hold-734');
+  must(!a.storedSuccessorRef&&a.projectionApproved===true&&Number.isSafeInteger(a.revision)&&a.revision>0&&
+   same(a.workRef,read('c15_work_ref'))&&w.targetSha===s.plan.targetSha&&w.policySha===a.policySha&&
+   w.ownerReviewed===true&&w.expiresAt>env.now()&&w.expiresAt<=a.expiresAt&&
+   same(w.tasks.map(t=>t.windowSha).sort(),a.windows.map(h).sort())&&new Set(a.windows.map(h)).size===a.windows.length&&
+   p.c15_expiry_hold_approval_sha===ref.sha&&read('c15_expiry_hold_at')===a.expiresAt&&
+   _confirmedC15ExpiryHold734_(hold,{expiryHoldRef:p.c15_expiry_hold_ref,approvalReceipt:a.approvalReceipt,
+    workRef:a.workRef,approvalRef:ref,originalApprovalExpiresAt:a.expiresAt},a,s.active,w,s.plan,env.now()),'SCOPE');
+  must(same(restore.source,w.source)&&restore.backupReadback===true&&restore.restoreReadOnly===true&&restore.ownerReviewed===true&&
+   _confirmedC15RestoreModeAllowed734_(restore,a,s.plan.targetSha)&&
+   (_confirmedC15RestoreAnchor734_(authority,restore,v)||a.sourceContinuityApproved===true&&
+    _confirmedC15VerifyContinuity734_(input,authority,cfg,restore,v)),'RESTORE');
+  const projection={headSha:h(v.head),sourceGeneration:v.source.sourceGeneration,sourceSha:h(v.source),
+   registryDigest:h(cfg.triggers),changeVersion:a.revision,targetSha:s.plan.targetSha,baselineSha:s.plan.baselineSha,
+   consumerSha:consumer,expiresAt:a.expiresAt,inventory:s.plan.target,approvalSha:ref.sha};
+  must(same(projection,p.c15_projection_v1),'PROJECTION');
+  if(inspect){
+   const report={outcome:'READ_ONLY',eligible:false,pending:false,claim:claim?'DIRTY':due?'CLEAN':'MISSING',
+    headRevision:v.head.revision,sourceGeneration:v.source.sourceGeneration,navSha:p[nav]?.sha??null};
+   const failure=e=>/^(REBIND_|EARLY_NAV_INBOX734_|JOINT_CASH_EVIDENCE_|ROLLING_DOMESTIC_ACTIVE_)[A-Z_]+$/.test(e.message)?e.message:'UNVERIFIED';
+   try{const n=observation(p,s,locked,report);report.nav=n.state;report.navExpiresAt=n.expiresAt??null;}
+   catch(e){report.nav=failure(e);}
+   let sideStable=()=>true;
+   if(claim){
+    // Existence is not an official receipt or proof of non-execution.
+    const observed=new Map(),present=k=>{
+     const raw=env.get(root+k);observed.set(k,raw);return raw!==null;
+    };
+    const pair=spec=>{const id=h(spec);return {resultPin:present('market_source_'+id),replayPin:present('market_replay_'+id)};};
+    report.navPins=['F00001','F00002'].map(code=>pair({kind:'NAV',code,from:date,to:date}));
+    report.fxPin=present('joint_auto_kmb_'+date);
+    report.archivePins=archivePins.map(present);
+    report.archiveHead=v.head.archiveDay734?.binding?.date===date;
+    report.savedPin=present('archive_day_'+date+'_save');
+    report.closePins=null;
+    const closes=s.active.plan.jobs.filter(j=>j.kind==='CLOSE'&&j.runDate===date&&j.targetDate===date&&j.runDayStatus==='OPEN');
+    if(resultMode!=='SAVED_RESULT'&&closes.length===1&&closes[0].session?.evidenceSha&&closes[0].nhContractSha){
+     const codes=_independentDomesticCloseCodes734_(authority.io.lock(()=>authority.io.readCommittedInputs()),date);
+     if(codes.length)report.closePins=pair({kind:'CLOSE',date,codes,sessionSha:closes[0].session.evidenceSha,nhContractSha:closes[0].nhContractSha});
+    }
+    const d=clock?.deferred,idx=w.tasks.findIndex(t=>h([t.date,t.lane,t.planSha,t.jobSha,claim.view?.sourceSha])===claim.job);
+    const task=w.tasks[idx],raw=env.get(root+journal);
+    if(resultMode==='SAVED_RESULT')report.storage=savedResult(a,task,idx);
+    sideStable=()=>[...observed].every(([k,raw])=>env.get(root+k)===raw);
+    const pins=[nav,'c15_work_ref','c15_change_epoch','c15_registry_ref','c15_guard_ref','c15_clock_ack'];
+    const pointer=_makeConfirmedC15Adapter734_(cfg,s.plan,{hash:env.hash}).pointers({
+     head:v.head,sourceSha:h(v.source),active,activation:a.activation,approval:ref,consumerSha:a.consumerSha,
+     registrySha:s.plan.targetSha,changeVersion:a.revision,inputPins:h(pins.map(k=>env.get(root+k)))});
+    const {sha,...ack}=clock||{};
+    Object.assign(report,{currentPointerMatchesClaim:pointer===claim.pointerSha,
+     clockDigestMatches:sha===h(ack)&&ack.workSha===a.workRef.sha,
+     deferredRoute:w.tasks[d?.position]?.route??null,
+     deferredCooldown:ack.cooldowns?.find(r=>r[0]===d?.position)?.[1]??null,
+     independentStarted:ambient.some(k=>/^(rolling734_|pilot734_)/.test(k)&&read(k)?.state==='STARTED'),
+     date,route:task?.route??null,claimAt:claim.claimedAt??null,
+     matchingPosition:idx>=0&&d?.position===idx,matchingDeferred:d?.claimSha===due.sha,
+     sourceCurrent:claim.view?.sourceSha===h(v.source),headMatchesDeferred:d?.headSha===h(v.head),
+     claimAcknowledged:idx>=0&&clock?.positions?.includes(idx)===true,
+     journal:raw===null?'ABSENT':_jointScheduledProcessStatus734_(date,null,JSON.parse(raw)).journalState});
+   }
+   try{returnedJoint(a,w,s);report.execution=claim?(resultMode==='SAVED_RESULT'?'CHECK_STORAGE':'VERIFIED_RETURN'):'NO_DIRTY';}
+   catch(e){report.execution=failure(e);}
+   input.lock(()=>must(same(input.getHead(),v.head)&&input.getPending()===null&&fixed()===baseline&&same(pins(),before)&&sideStable(),'INSPECT_DRIFT'));
+   return report;
+  }
+  const obs=observation(p,s,locked);
+  if(forward)must(same(a.retiredObservationRef??null,obs.retired),'NAV_RETIREMENT');
+  const until=Math.min(obs.until,returnedJoint(a,w,s),a.expiresAt,s.controlUntil,w.expiresAt);
+  // No maintenance overlaps a future approved work deadline or the existing
+  // 22:09–22:51 backup priority envelope. Include even acknowledged tasks
+  // conservatively; no clock/approval/window is changed or extended.
+  const now=env.now(),local=new Date(now+32400000),dayStart=Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate())-32400000;
+  const backupStart=dayStart+(22*60+9)*60000,backupEnd=dayStart+(22*60+51)*60000;
+  const backupCap=now<backupStart?backupStart:now<backupEnd?now:backupStart+86400000;
+  const maintenanceUntil=Math.min(until,backupCap,...w.tasks.map(t=>t.deadline).filter(t=>Number.isSafeInteger(t)&&t>now));
+  return {a,hold,retired:obs.retired,until,maintenanceUntil};
+ }
+ const g=preview?null:get(grantRef,'c15-consumer-rebind-734');
+ const initial=prepare||preview?verify(before):null;
+ const verifiedAt=env.now();
+ if(inspect)return initial;
+ const predecessor=preview||prepare?terminalPredecessor(before,initial.a):null;
+ const cleanStageEligible=!!due&&due.body.state==='CLEAN'&&!claim;
+ const cleanLease=()=>{
+  const lease=read('renew_receipt_734');
+  return lease?.triggerVerified===true&&lease.mode==='CONFIRMED'&&lease.operatingSchedules===2&&
+   ['RENEWED','UNCHANGED_NOT_DUE'].includes(lease.outcome)&&lease.controlSha===before.control_ref?.sha&&
+   lease.sourceGeneration===v.source.sourceGeneration&&Number.isSafeInteger(lease.expiresAt)&&lease.expiresAt>env.now();
+ };
+ const canCleanStage=cleanStageEligible&&(preview||prepare)&&!!cleanLease();
+ const proposal={recovery,retiredObservationRef:initial?.retired??null,priorClockRaw,claimSha:claim?due.sha:null,operationSha,baseline,inventorySha:h(physical),previousConsumerSha:consumer,before,
+  predecessorRef:predecessor?.ref??null,predecessorOutcome:predecessor?.outcome??null,predecessorTerminal:predecessor?.receipt??null,cleanStageEligible:canCleanStage};
+ if(preview)return {...proposal,until:initial.until,clockFence,maintenanceUntil:initial.maintenanceUntil};
+ const predecessorRef=g.predecessorRef??null,predecessorOutcome=g.predecessorOutcome??null,predecessorTerminal=g.predecessorTerminal??null;
+ if(prepare)must(same(predecessor?.ref,predecessorRef)&&predecessor?.outcome===predecessorOutcome&&
+  same(predecessor?.receipt,predecessorTerminal),'PREDECESSOR_DRIFT');
+ const cleanStage=g.cleanStageApproved===true;
+ if(cleanStage)must(g.cleanStageEligible===true&&cleanStageEligible&&!g.recovery&&
+  (!prepare||canCleanStage),'CLEAN_STAGE');
+ const sealedStage=!!g.recovery||cleanStage;
+ const immutableStage=stage&&sealedStage;
+ const idle=immutableStage?null:get(idleRef,'c15-owner-idle-734');
+ if(prepare)must(same(recovery,g.recovery??null),'PROOF_DRIFT');
+ const {consumerSha,approvedAt,approvalReceipt}=g;
+ must(g.scope==='C15_CONSUMER_ONLY_734'&&g.ownerApproved===true&&g.operationSha===operationSha&&
+  g.claimSha===(claim?due.sha:null)&&g.inventorySha===h(physical)&&g.baseline===baseline&&/^[a-f0-9]{64}$/.test(consumerSha)&&g.previousConsumerSha!==consumerSha&&
+  consumer===(forward?consumerSha:g.previousConsumerSha)&&/^issue734-comment-[1-9]\d*$/.test(approvalReceipt)&&
+  Number.isSafeInteger(approvedAt)&&approvedAt<=env.now()&&Number.isSafeInteger(g.expiresAt)&&
+  g.expiresAt>env.now()&&g.expiresAt-approvedAt<=900000,'GRANT');
+ // The issuance TTL is not a maintenance window. Reserve the complete
+ // measured failure path before closing and again before opening.
+ const budget=idle?.remainingMs;
+ // Only an explicitly approved, exact observed control-closed clock guard
+ // permits spanning an existing scheduled wake while the control is absent.
+ // A grant cannot extend its original duration or any operational deadline.
+ const closedClock=g.clockHoldApproved===true;
+ if(closedClock)must(sealedStage&&/^[a-f0-9]{64}$/.test(clockFence||'')&&
+  g.clockFence===clockFence&&Number.isSafeInteger(g.maintenanceUntil)&&
+  g.expiresAt<=g.maintenanceUntil&&(!initial||g.expiresAt<=initial.maintenanceUntil),'CLOCK_FENCE');
+ const guard=()=>{
+  // STAGE cannot open/close control, write an input, acknowledgement or
+  // change any operational pointer. Revalidate the exact immutable HEAD,
+  // grant and every observed pin before and after immutable preparation.
+  // Therefore no physical idle-window certificate or another clock is
+  // needed just to prepare the graph. A concurrent change invalidates it.
+  if(immutableStage){
+   must(env.now()<Math.min(g.expiresAt,initial.until)&&fixed()===baseline&&
+     input.getPending()===null&&same(input.getHead(),v.head)&&
+     same(read(key),predecessorRef)&&same(read(terminalKey),predecessorTerminal)&&same(pins(),g.before),'STAGE_DRIFT');
+   return;
+  }
+  const required=stage?['stage','margin']:prepare?['fence','editReadback','open','rollback','margin']:forward?
+   ['open','rollback','margin']:['rollback','margin'];
+  // Before FENCE the real execution list must prove idle until the gate
+  // closes; subsequent clocks see no control, rather than financial work.
+  // OPEN is again a short idle critical section. The FULL edit/rollback
+  // budget still fits within the original grant. Never infer extra time.
+  const phaseOnly=closedClock&&(prepare&&!stage||forward)?
+   [prepare?'fence':'open','margin']:required;
+  must(required.every(k=>Number.isSafeInteger(budget?.[k])&&budget[k]>0)&&
+   idle.safeUntil<=idle.observedAt+300000&&
+   env.now()+required.reduce((n,k)=>n+budget[k],0)<g.expiresAt&&
+   env.now()+phaseOnly.reduce((n,k)=>n+budget[k],0)<idle.safeUntil,'WINDOW');
+  must(idle.ownerReviewed===true&&same(idle.grantRef,grantRef)&&idle.phase===phase&&idle.activeExecutions===0&&
+   idle.inventorySha===h(physical)&&Number.isSafeInteger(idle.observedAt)&&idle.observedAt>=approvedAt&&
+   idle.observedAt<=env.now()&&env.now()-idle.observedAt<=120000&&Number.isSafeInteger(idle.safeUntil)&&
+   env.now()<Math.min(idle.safeUntil,g.expiresAt)&&fixed()===baseline&&input.getPending()===null&&
+   same(input.getHead(),v.head),'DRIFT');
+ };
+ input.lock(guard);
+ const old=g.before;
+ must(same(Object.keys(old).sort(),keys.slice().sort())&&old.control_ref?.sha,'OLD');
+ const put=(k,val)=>{
+  if(val===null)env.remove(root+k);else env.set(root+k,JSON.stringify(val));
+  must(same(read(k),val),'UNCERTAIN');
+ };
+ // The SAVED_RESULT path stages the exact immutable graph once. The owner
+ // must supply the STAGE receipt read back from that execution, never a
+ // reconstructed/refabricated receipt. Current owner authority and pin CAS
+ // remain mandatory. No record searches or issuance inside FENCE/OPEN.
+ const sealedRecovery=sealedStage;
+ const sealedIntent=ref=>{
+  const record=get(ref,'c15-rebind-intent-734');
+  must(same(record.grantRef,grantRef)&&same(record.predecessorRef??null,predecessorRef)&&
+   (record.predecessorOutcome??null)===predecessorOutcome&&same(record.predecessorTerminal??null,predecessorTerminal)&&record.operationSha===operationSha&&
+   (!closedClock||record.clockFence===clockFence&&record.maintenanceUntil===g.maintenanceUntil)&&
+   record.baseline===baseline&&record.previousSha===h(old)&&
+   record.afterSha===h(record.after)&&Number.isSafeInteger(record.verifiedUntil)&&
+   record.verifiedUntil>=g.expiresAt&&same(Object.keys(record.after).sort(),keys.slice().sort())&&
+   record.after.c15_projection_v1?.consumerSha===consumerSha&&
+   record.after.c15_projection_v1?.approvalSha===record.after.c15_owner_approval_ref?.sha&&
+   record.after.c15_expiry_hold_approval_sha===record.after.c15_owner_approval_ref?.sha&&
+   record.after.control_ref?.sha&&record.after.control_ref.sha!==old.control_ref.sha&&
+   (!g.retiredObservationRef||same(record.after[nav],g.retiredObservationRef)),'STAGE_SEAL');
+  return record;
+ };
+ if(sealedRecovery&&prepare&&!stage){
+  const {a,until,retired}=initial;
+  const activation=get(old[act],'rolling-domestic-activation-734');
+  must(same(before,old)&&same(mark,predecessorRef)&&g.expiresAt<=until&&same(g.retiredObservationRef??null,retired)&&
+   approvedAt>Math.max(a.approvedAt,activation.approvedAt)&&
+   approvalReceipt!==a.approvalReceipt&&approvalReceipt!==activation.approvalReceipt,'PRIOR');
+  const intent=idle.intentRef;
+  must(intent?.sha,'STAGE_REQUIRED');
+  sealedIntent(intent);
+  return input.lock(()=>{
+   guard();must(same(read(key),predecessorRef)&&same(read(terminalKey),predecessorTerminal)&&same(pins(),old),'RACE');
+   put(key,intent);put('control_ref',null);
+   return {outcome:'FENCED',intent,published:false};
+  });
+ }
+ if(prepare||forward&&!sealedRecovery){
+  const {a,hold,until}=initial||{a:get(old.c15_owner_approval_ref,'c15-approval-734'),
+   hold:get(old.c15_expiry_hold_ref,'c15-plan-expiry-hold-734'),until:g.expiresAt};
+  must(Number.isSafeInteger(a.revision+1),'REVISION');
+  const ctl=get(old.control_ref,'control'),activation=get(old[act],'rolling-domestic-activation-734');
+  must((prepare?same(before,old)&&same(mark,predecessorRef):mark&&same(mark,idle.intentRef))&&g.expiresAt<=until&&approvedAt>Math.max(a.approvedAt,activation.approvedAt)&&
+   approvalReceipt!==a.approvalReceipt&&approvalReceipt!==activation.approvalReceipt,'PRIOR');
+  const stamp={approvalReceipt,approvedAt,consumerSha,rebindGrantRef:grantRef,previousConsumerSha:a.consumerSha};
+  const activationRef=issue(activation.kind,{...activation,...stamp,startsAt:approvedAt,ownerApprovedAt:approvedAt,
+   requestedStartsAt:approvedAt,bindingKind:'SELECTED_CONSUMER_REBIND',previousActivationRef:old[act],
+   replacesSha:old[act].sha,controlSha:old.control_ref.sha});
+  const retired=g.retiredObservationRef??null;
+  if(prepare)must(same(retired,initial.retired),'NAV_CLASS');
+  let navRef=null;
+  if(retired){
+   must(g.retainExpiredObservationOnly===true&&same(retired,old[nav])&&
+    get(retired,navKind).expiresAt<=approvedAt,'NAV_RETIREMENT');
+   navRef=retired;
+  }else if(old[nav]){
+   const n=get(old[nav],navKind);
+   must(approvedAt>n.approvedAt&&approvedAt>=n.notBefore&&approvalReceipt!==n.approvalReceipt&&
+    g.expiresAt<=n.expiresAt&&same(n.activationRef,old[act])&&n.consumerSha===a.consumerSha,'NAV_PRIOR');
+   navRef=issue(navKind,{...n,activationRef,consumerSha,approvedAt,notBefore:approvedAt,
+    approvalReceipt,previousObservationRef:old[nav],rebindGrantRef:grantRef});
+  }
+  const approval=issue(a.kind,{...a,...stamp,jointRecovery:g.recovery??null,retiredObservationRef:retired,activation:activationRef,notBefore:approvedAt,revision:a.revision+1});
+  const holdRef=issue(hold.kind,{...hold,approvalReceipt,reviewedAt:approvedAt,consumerSha,activationRef,approvalRef:approval});
+  const bind=(ref,k)=>issue(k,{...get(ref,k),c15ApprovalSha:approval.sha});
+  const control=issue('control',{...ctl,c15ApprovalSha:approval.sha,scheduleApprovalRef:bind(ctl.scheduleApprovalRef,'schedule-approval'),
+   readinessRef:bind(ctl.readinessRef,'readiness')});
+  const after={...old,[act]:activationRef,[nav]:navRef,c15_owner_approval_ref:approval,c15_expiry_hold_ref:holdRef,
+   c15_expiry_hold_approval_sha:approval.sha,control_ref:control,c15_projection_v1:{...old.c15_projection_v1,
+    consumerSha,approvalSha:approval.sha,changeVersion:a.revision+1}};
+  const intent=issue('c15-rebind-intent-734',sealedRecovery?
+   {grantRef,after,operationSha,baseline,previousSha:h(old),afterSha:h(after),verifiedUntil:until,
+    ...(predecessorRef?{predecessorRef,predecessorOutcome,predecessorTerminal}:{}),
+    ...(closedClock?{clockFence,maintenanceUntil:g.maintenanceUntil}:{})}:
+   {grantRef,after,...(predecessorRef?{predecessorRef,predecessorOutcome,predecessorTerminal}:{})});
+  if(stage){
+   input.lock(()=>{guard();must(same(read(key),predecessorRef)&&same(read(terminalKey),predecessorTerminal)&&same(pins(),old),'RACE');});
+   return {outcome:'STAGED_NOT_FENCED',intent,published:false,
+    timing:{verificationMs:verifiedAt-enteredAt,graphMs:env.now()-verifiedAt,totalMs:env.now()-enteredAt}};
+  }
+  if(g.recovery&&!forward)must(same(idle.intentRef,intent),'STAGE_REQUIRED');
+  if(forward)must(same(intent,mark),'MISMATCH');
+  else return input.lock(()=>{
+   guard();must(same(read(key),predecessorRef)&&same(read(terminalKey),predecessorTerminal)&&same(pins(),old),'RACE');
+   put(key,intent);put('control_ref',null);
+   return {outcome:'FENCED',intent,published:false};
+  });
+ }
+ must(mark&&same(mark,idle.intentRef),'INTENT');
+ const sealed=sealedRecovery?sealedIntent(mark):get(mark,'c15-rebind-intent-734');
+ must(same(sealed.grantRef,grantRef)&&same(sealed.predecessorRef??null,predecessorRef)&&
+  (sealed.predecessorOutcome??null)===predecessorOutcome&&same(sealed.predecessorTerminal??null,predecessorTerminal),'INTENT');
+ const {after}=sealed,target=forward?after:old;
+ // Write only after exact control readback, inside the same input lock.
+ // A lost terminal write does not cause another financial action. The next
+ // preview can still classify live terminal binding while that graph remains.
+ const terminalProof=()=>{
+  const outcome=forward?'COMMITTED':'ROLLED_BACK',t={version:1,intentRef:mark,grantRef,outcome,
+   targetSha:h(target),controlRef:target.control_ref,approvalRef:target.c15_owner_approval_ref,observedAt:env.now()};
+  const existing=read(terminalKey);
+  if(existing&&same(existing.body?.intentRef??null,mark)){
+   must(existing.sha===h(existing.body)&&existing.body.outcome===outcome&&existing.body.targetSha===t.targetSha&&
+    same(existing.body.controlRef,t.controlRef)&&same(existing.body.approvalRef,t.approvalRef)&&
+    same(existing.body.grantRef,grantRef),'TERMINAL_DRIFT');
+   return null;
+  }
+  must(same(existing,predecessorTerminal),'TERMINAL_DRIFT');
+  return {body:t,sha:h(t)};
+ };
+ const state=verify(target);
+ if(closedClock)must(g.expiresAt<=state.maintenanceUntil,'CLOCK_FENCE');
+ must(same(recovery,g.recovery??null),'PROOF_DRIFT');
+ return input.lock(()=>{
+  guard();must(same(read(key),mark)&&same(before,pins())&&env.now()<state.until,'RACE');
+  const terminalReceipt=terminalProof();
+  if(before.control_ref){
+   must(same(before,target),'OPEN');
+   if(terminalReceipt)put(terminalKey,terminalReceipt);return {outcome:'ALREADY_OPEN',published:false};
+  }
+  must(keys.every(k=>k==='control_ref'||same(before[k],old[k])||same(before[k],after[k])),'FOREIGN');
+  for(const k of keys)if(k!=='control_ref'&&!same(read(k),target[k]))put(k,target[k]);
+  guard();must(env.now()<state.until&&same(read(key),mark)&&same(pins(),{...target,control_ref:null}),'FINAL');
+  put('control_ref',target.control_ref);
+  if(terminalReceipt)put(terminalKey,terminalReceipt);
+  return {outcome:forward?'C15_REBOUND_READBACK':'C15_ROLLBACK_READBACK',published:false};
+ });
+}

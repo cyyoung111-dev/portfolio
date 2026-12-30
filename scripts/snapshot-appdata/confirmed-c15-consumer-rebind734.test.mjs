@@ -6,12 +6,13 @@ import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const file=f=>readFileSync(new URL('./'+f,import.meta.url),'utf8');
 const moduleText=file('confirmed-c15-consumer-rebind734.gs.txt');
+const repeatModule=file('confirmed-c15-repeat-rebind734.gs.txt');
 function fixture(review=null,priorClockRaw=null,mode='normal',alter=()=>{}){
  const x=vm.createContext({});
  for(const f of ['confirmed-input-manifest','confirmed-regular-operations','confirmed-installed-owner-ports',
   'confirmed-source-publication','confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner'])
   vm.runInContext(file(f+'.gs.txt'),x);
- vm.runInContext(moduleText,x);
+ vm.runInContext(alter.repeat?repeatModule:moduleText,x);
  const h=o=>hash(x._confirmedInputCanonical_(o)),now=review?Date.parse("2026-12-30T10:40:22+09:00"):1800000000000,expiresAt=now+3600000;
  const id={epoch:'fixtureEpoch',projectId:'fixtureProject',cloudAppId:'fixtureCloud',packageSha:hash('fixture'),identity:'owner'};
  const clock=(handler,i)=>({handler,uid:'uid'+i,eventType:'CLOCK',source:''});
@@ -42,6 +43,7 @@ function fixture(review=null,priorClockRaw=null,mode='normal',alter=()=>{}){
  const stamp={ownerApproved:true,approvedAt:now-5000,approvalReceipt:'issue734-comment-123',consumerSha:old,expiresAt};
  const activation=put('rolling-domestic-activation-734',{...stamp,nextPlanRef:active});
  const registryRef=put('c15-registry-734',b),windows=[{deadline:now-100},{deadline:now+10000}];
+ if(alter.cleanStage)windows[1].deadline=now+1800000;
  if(review)windows[0]={...windows[0],route:'C_MARKET_DATE',jobSha:hash('prior-job'),date:'2026-12-29',lane:plan.lanes[1],planSha:active.sha};
  if(review)windows[1]={deadline:now+1800000,earliest:now-600000,expiresAt,runDay:'2026-12-30',date:'2026-12-29',
   jobSha:hash('job'),lane:'runPendingTradeSnapshotRebuild',operation:'C_JOINT_DATE',obligationSha:hash('duty'),fullRole:false,authorized:true,costMs:1000,state:'DUE',route:'C_JOINT_DATE',planSha:active.sha};
@@ -105,6 +107,10 @@ function fixture(review=null,priorClockRaw=null,mode='normal',alter=()=>{}){
   if(ack.deferred&&!ack.skipBinding&&!alter.expired)ack.deferred.claimSha=h(body);
   set('c15_due_v1',{body,sha:h(body)});set('c15_clock_ack',{...ack,sha:h(ack)});
  }
+ if(alter.cleanStage){
+  const body={version:1,state:'CLEAN',generation:4};set('c15_due_v1',{body,sha:h(body)});
+  set('renew_receipt_734',{triggerVerified:true,operatingSchedules:2,mode:'CONFIRMED',outcome:'RENEWED',controlSha:control.sha,sourceGeneration:16,expiresAt});
+ }
  Object.assign(x,{_snapshotGasOwnerTriggerInventory_:()=>physical,_rollingPublicationConsumerSha734_:()=>old,
   _makeConfirmedInstalledOwnerPorts_:()=>({ownerIo:{withVerifiedReadFence:f=>f(),readOwnerControl:()=>({
    ownerVerified:true,routeActive:true,newWritersOpen:true,legacyExcluded:true,exclusionReceiptSha:hash('e'),fenceReceiptSha:hash('f')})}}),
@@ -121,7 +127,7 @@ function fixture(review=null,priorClockRaw=null,mode='normal',alter=()=>{}){
   if(mode==='storage')return invoke('INSPECT');
  }
  const proposal=invoke('PREVIEW'),grant=put('c15-consumer-rebind-734',{...proposal,retainExpiredObservationOnly:mode==='retain'||!!alter.expired,scope:'C15_CONSUMER_ONLY_734',
-  consumerSha:next,approvedAt:now,expiresAt:now+(alter.longClock?600000:100000),ownerApproved:true,approvalReceipt:'issue734-comment-456',clockHoldApproved:!!alter.clockMode});
+  consumerSha:next,approvedAt:now,expiresAt:now+(alter.longClock?600000:100000),ownerApproved:true,approvalReceipt:'issue734-comment-456',clockHoldApproved:!!alter.clockMode,...(alter.cleanStage?{cleanStageApproved:true}:{})});
  const call=(phase,opts={})=>invoke(phase,grant,put('c15-owner-idle-734',{ownerReviewed:true,phase,grantRef:grant,
   activeExecutions:0,remainingMs:{stage:1000,fence:500,editReadback:2000,open:500,rollback:2000,margin:1000},observedAt:now,safeUntil:now+10000,inventorySha:h(physical),intentRef:read('c15_consumer_rebind_734'),...opts}));
  return {call,invoke,grant,changeClockFence:v=>clockFence=v,x,read,set,get,env,put,cfg,plan,auth,dispatcher,active,policyRef,j,live,physical,input,old,next,control,workRef,windows,expiresAt,now,root};
@@ -574,4 +580,95 @@ test('제어 폐쇄 정비 · 부분 반영 응답 유실 후 새 물리창에�
  f.env.set=set;f.x._rollingPublicationConsumerSha734_=()=>f.old;f.env.now=()=>f.now+12000;
  assert.equal(f.call('ROLLBACK',{observedAt:f.now+12000,safeUntil:f.now+22000}).outcome,'C15_ROLLBACK_READBACK');
  assert.equal(f.read('control_ref').sha,f.control.sha);
+});
+
+const repeatFixture=(extra={})=>fixture(null,null,'normal',Object.assign(()=>{},{repeat:true,...extra}));
+const rebindMarker='c15_consumer_rebind_734',terminalKey='c15_consumer_rebind_terminal_734';
+const advanceGrant=(f,sha,opts={})=>{
+ const oldTime=f.env.now();f.env.now=()=>oldTime+1;
+ const proposal=f.invoke('PREVIEW');
+ const grant=f.put('c15-consumer-rebind-734',{...proposal,scope:'C15_CONSUMER_ONLY_734',consumerSha:sha,
+   approvedAt:f.env.now(),expiresAt:f.env.now()+100000,ownerApproved:true,approvalReceipt:'issue734-comment-789',...opts});
+ const call=(phase,extra={})=>f.invoke(phase,grant,f.put('c15-owner-idle-734',{ownerReviewed:true,phase,grantRef:grant,
+  activeExecutions:0,remainingMs:{stage:1000,fence:500,editReadback:2000,open:500,rollback:2000,margin:1000},
+  observedAt:f.env.now(),safeUntil:f.env.now()+10000,inventorySha:proposal.inventorySha,intentRef:f.read(rebindMarker),...extra}));
+ return {proposal,grant,call};
+};
+test('반복 전환 · 이전 완료 및 원복 영수증을 유지하며 두 번째 독립 승인 적용',()=>{
+ for(const forward of [true,false]){
+  const f=repeatFixture();f.call('FENCE');const first=f.read(rebindMarker);
+  if(forward)f.x._rollingPublicationConsumerSha734_=()=>f.next;
+  f.call(forward?'OPEN':'ROLLBACK');
+  const terminal=f.read(terminalKey);
+  assert.equal(terminal.body.outcome,forward?'COMMITTED':'ROLLED_BACK');
+  const third=hash('third'),n=advanceGrant(f,third);
+  assert.deepEqual(n.proposal.predecessorRef,first);
+  assert.equal(n.proposal.predecessorOutcome,terminal.body.outcome);
+  n.call('FENCE');f.x._rollingPublicationConsumerSha734_=()=>third;
+  assert.equal(n.call('OPEN').outcome,'C15_REBOUND_READBACK');
+  assert.deepEqual(f.get(f.read(rebindMarker)).predecessorRef,first);
+  assert.deepEqual(f.get(f.read(rebindMarker)).predecessorTerminal,terminal);
+  assert.equal(f.get(f.read('c15_owner_approval_ref')).consumerSha,third);
+ }
+});
+test('반복 전환 · 기존 운영의 영수증 이전 완료 marker도 실제 활성 결속으로 분류',()=>{
+ const f=repeatFixture();f.call('FENCE');f.x._rollingPublicationConsumerSha734_=()=>f.next;f.call('OPEN');
+ f.env.remove(f.root+terminalKey); // synthetic legacy writer, not an operational action
+ const oldMarker=f.read(rebindMarker),n=advanceGrant(f,hash('third'));
+ assert.equal(n.proposal.predecessorOutcome,'COMMITTED');
+ assert.deepEqual(n.proposal.predecessorRef,oldMarker);
+ assert.equal(n.proposal.predecessorTerminal,null);
+});
+test('반복 전환 · 열린 제어가 없거나 이전 terminal이 손상되면 새 승인 불가',()=>{
+ const f=repeatFixture();f.call('FENCE');
+ assert.throws(()=>f.invoke('PREVIEW'));
+ f.x._rollingPublicationConsumerSha734_=()=>f.next;f.call('OPEN');
+ const t=f.read(terminalKey);f.set(terminalKey,{...t,sha:hash('wrong')});
+ assert.throws(()=>f.invoke('PREVIEW'),/PRIOR_TERMINAL_RECEIPT/);
+});
+test('반복 전환 · 종결 영수증 쓰기 응답 유실 후 동일 OPEN 재시도는 추가 쓰기 없음',()=>{
+ const f=repeatFixture();f.call('FENCE');f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ const set=f.env.set;f.env.set=(k,v)=>{set(k,v);if(k.endsWith(terminalKey))throw Error('TERMINAL_ACK');};
+ assert.throws(()=>f.call('OPEN'),/TERMINAL_ACK/);
+ assert.ok(f.read('control_ref'));assert.ok(f.read(terminalKey));
+ f.env.set=()=>assert.fail('duplicate pointer or terminal write');
+ assert.equal(f.call('OPEN').outcome,'ALREADY_OPEN');
+});
+test('반복 전환 · 승인과 다른 이전 영수증이 들어오면 제어 폐쇄 금지',()=>{
+ const f=repeatFixture();f.call('FENCE');f.x._rollingPublicationConsumerSha734_=()=>f.next;f.call('OPEN');
+ const n=advanceGrant(f,hash('third')),c=f.read('control_ref');
+ f.set(terminalKey,{body:{intentRef:{sha:hash('foreign')}},sha:hash('foreign')});
+ assert.throws(()=>n.call('FENCE'),/PRIOR_TERMINAL_RECEIPT|PREDECESSOR_DRIFT/);
+ assert.deepEqual(f.read('control_ref'),c);
+});
+test('CLEAN 전환 · 불변 준비와 물리 유휴 창 분리, 전체 예산 425초 유지',()=>{
+ const f=repeatFixture({cleanStage:true,clockMode:true,longClock:true});
+ const before=f.read('control_ref'),due=f.read('c15_due_v1'),ack=f.read('c15_clock_ack');
+ const r=f.invoke('STAGE',f.grant,null);
+ assert.equal(r.outcome,'STAGED_NOT_FENCED');
+ assert.deepEqual(f.read('control_ref'),before);assert.equal(f.read(rebindMarker),null);
+ const remainingMs={fence:5000,editReadback:310000,open:5000,rollback:100000,margin:5000};
+ assert.equal(f.call('FENCE',{intentRef:r.intent,safeUntil:f.now+15000,remainingMs}).outcome,'FENCED');
+ f.env.now=()=>f.now+330000;f.x._rollingPublicationConsumerSha734_=()=>f.next;
+ assert.equal(f.call('OPEN',{observedAt:f.now+330000,safeUntil:f.now+350000,remainingMs}).outcome,'C15_REBOUND_READBACK');
+ assert.deepEqual(f.read('c15_due_v1'),due);assert.deepEqual(f.read('c15_clock_ack'),ack);
+});
+test('CLEAN 전환 · 명시 승인/현재 연장 증빙/봉인 중 하나라도 없으면 폐쇄 금지',()=>{
+ const f=repeatFixture({cleanStage:true,clockMode:true,longClock:true});
+ const r=f.invoke('STAGE',f.grant,null),c=f.read('control_ref');
+ const g=f.put('c15-consumer-rebind-734',{...f.get(f.grant),cleanStageApproved:false});
+ assert.throws(()=>f.invoke('STAGE',g,null));
+ assert.throws(()=>f.call('FENCE',{intentRef:{sha:hash('fake')}}));
+ f.set('renew_receipt_734',{triggerVerified:false});
+ assert.throws(()=>f.call('FENCE',{intentRef:r.intent}),/CLEAN_STAGE/);
+ assert.deepEqual(f.read('control_ref'),c);
+});
+
+test('반복 전환 · 새 임시 owner 모듈과 8개 선언 지문 고정',()=>{
+ const m=JSON.parse(file('confirmed-c15-repeat-rebind734.json')),ctx=vm.createContext({});
+ vm.runInContext(repeatModule,ctx);
+ assert.equal(hash(repeatModule),m.moduleSha);
+ assert.equal(hash(String(ctx._ownerRebindC15ConsumerGas734_)),m.bootstrapSha);
+ assert.equal(hash(String(ctx._confirmedC15Rebind734_)),m.coreSha);
+ assert.deepEqual(m.declarations,JSON.parse(file('confirmed-c15-phase-budget734.json')));
 });
