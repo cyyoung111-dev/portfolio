@@ -2013,6 +2013,10 @@ test('C15 renewal guard yields only due work and preserves pending readback prio
  x.s.renewalUntil=x.m.clock+1000;assert.equal(x.run(),'IDLE');
  const y=c15();y.seed(y.task(0,599,660));y.s.pending=true;y.s.renewalUntil=y.m.clock+1000;
  y.io.pendingReadback=()=>'PENDING_READBACK_TEST';assert.equal(y.run(),'PENDING_READBACK_TEST');
+ const z=c15();z.seed(z.task(0,599,660));z.m.mode='crash';assert.equal(z.run(),'RECONCILE_REQUIRED');
+ z.s.renewalUntil=z.m.clock+1000;assert.equal(z.index.scheduled(z.event).outcome,'RECONCILE_HELD');
+ assert.equal(z.counters.lanes,1);z.m.resolved=true;assert.equal(z.index.scheduled(z.event).outcome,'RENEWAL_PRIORITY');
+ assert.equal(JSON.parse(z.s.raw).body.state,'CLEAN');assert.equal(z.counters.lanes,1);
 });
 test('C15 evidence-held log exposes only bounded known categories, not raw source data',()=>{
  const f=ctx._confirmedC15HeldEvidence734_;

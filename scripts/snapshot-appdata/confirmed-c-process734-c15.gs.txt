@@ -338,6 +338,7 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
      proof.revision===old.view.revision&&!proof.rollover&&!proof.maintenanceRecovery&&
      proof.tasks.some(t=>t.route==='C_JOINT_DATE'&&hash([t.date,t.lane,t.planSha,t.jobSha,old.view.sourceSha])===old.job)){
    const next=project(s,proof,a).maintenanceNext,now=io.now();
+   if(Number.isSafeInteger(s.renewalUntil)&&s.renewalUntil-now<=31*60000)return stop('RENEWAL_PRIORITY');
    if(!next||next[0]>now||now>=next[1])return stop('RECONCILE_HELD');
    const job=proof.tasks.find(t=>_confirmedC15Nonfinancial734_(t)&&t.date===next[3]&&
     hash([t.date,t.lane,t.planSha,t.jobSha,s.sourceSha])===next[4]);
@@ -401,16 +402,15 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
    return stop(io.pendingReadback(run,a,s));
   }
   if(!valid(s))return stop('AUTHORITY_HELD');
-  // A due or repair wake must not compete with the 31-minute control guard.
-  // Pending readback above is not deferred. Idle wakes stay read-only/cheap.
-  if(Number.isSafeInteger(s.renewalUntil)&&s.renewalUntil-now<=31*60000&&
-     (!old||old.state!=='CLEAN'||old.pointerSha!==pointers(s)||old.view?.auditAt<=now||dueRow(old.view||{},now)))
-   return stop('RENEWAL_PRIORITY');
   if(!old||old.state!=='CLEAN'||old.pointerSha!==pointers(s)||old.expiresAt<=now||
      !Number.isSafeInteger(old.view?.auditAt)||old.view.auditAt<=now)return stop(repair?'REPAIR_ON_ENTRY':'RECONCILE_REQUIRED');
   const next=dueRow(old.view,now);
   if(!next)return stop('IDLE');
   if(next[1]<=now)return stop(repair?'REPAIR_ON_ENTRY':'RECONCILE_REQUIRED');
+  // Only new work competes for execution. A DIRTY or stale frontier must
+  // still reconcile first, and pending readback above remains highest priority.
+  if(Number.isSafeInteger(s.renewalUntil)&&s.renewalUntil-now<=31*60000)
+   return stop('RENEWAL_PRIORITY');
   const {run,a}=admit(event,s);
   const proof=proofFresh(reusable,s,now)?reusable.proof:io.readVerifiedWork(run),view=project(s,proof,a);
   reusable=null;
