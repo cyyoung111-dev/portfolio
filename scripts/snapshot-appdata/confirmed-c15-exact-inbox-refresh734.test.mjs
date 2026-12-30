@@ -39,6 +39,9 @@ test('existing EARLY_NAV logical route admits only two exact reviewed inbox rece
  // Reconstruct the exact currently-installed declarations and verify against
  // the server-read SHA256 manifest before using them, not the new route.
  let oldRoute=extract(owner,'_confirmedC15Route734_');oldRoute=oldRoute.slice(0,oldRoute.indexOf('   const earlyNav=nav'))+oldRoute.slice(oldRoute.indexOf('   const expected=nav'));
+ const begin=oldRoute.indexOf('  // An expired, archived supplement'),end=oldRoute.indexOf('  const jobs=_scheduledMarketJobs734_',begin);
+ assert.ok(begin>0&&end>begin);
+ oldRoute=oldRoute.slice(0,begin)+'  const supplement=_readReviewedEarlyNavInboxScope734_(env,cfg,active,hourly,today,approval.consumerSha,raw);\n'+oldRoute.slice(end);
  assert.equal(hash(oldRoute),'7b8b1f99266e3993dd702225b91cca796dc826a74d068c056c30dc95940572c2');
  const oldIndex=readFileSync(new URL('./confirmed-c15-index-installed-20261230.fixture.txt',import.meta.url),'utf8');
  assert.equal(hash(oldIndex),'c6b4f971e9f571c5ab6fcfcbe553a7331713fe13cb8b2ca62262035141668ee2');
