@@ -2,7 +2,7 @@
   "base": "fcee64a7e75af4af2a4006f78a15ffbf8bae42d0",
   "candidateOnly": true,
   "algorithm": "SHA-256 UTF-8 function declaration LF",
-  "fileSha": "db109be183234aca50165bbcaf866d2f76b4c67716efd5b07de1bccb9fb24627",
+  "fileSha": "109f57e8af7f0dcb6618d592595a4168394fd7bb80dc8812279130c94a6ae6e5",
   "functions": [
     {
       "name": "_c2Store734_",
@@ -51,7 +51,7 @@
     },
     {
       "name": "_c2Transition734_",
-      "sha": "e9f785aeabdfca46aaf3abeaf50b234d338b70031465f03f6e753df0329a3282",
+      "sha": "e74bd71a831af3eb7a69ad7079e4e3a2b8723d4acbb1d37369602efa716edb72",
       "baseSha": null
     },
     {
@@ -71,7 +71,7 @@
     },
     {
       "name": "_c2CodeSha734_",
-      "sha": "976085e518faa88857fe44d8c035a978209feb389f9eb7738e3b17545b114f3b",
+      "sha": "8843d6f7766bd07ffed7cb0103f8875e3c3ff6b6997d50ca9dcdbae4317c1151",
       "baseSha": null
     },
     {
@@ -87,6 +87,11 @@
     {
       "name": "_c2ExactFinanceRecovery734_",
       "sha": "88349ca639231bf431126b00693b0d894ca55c51d479a8e57fc497696931e250",
+      "baseSha": null
+    },
+    {
+      "name": "_c2CommitRoute734_",
+      "sha": "4d9163ff59bb420c065b38aa78830cbc78a105e817393642a4b60eccb9fbeccd",
       "baseSha": null
     }
   ],
@@ -274,6 +279,10 @@
     "_confirmedNoUsCoverageRequired_": {
       "file": "confirmed-input-manifest.gs.txt",
       "sha": "c5102bf78d5403af10e2efb1b8e6282348a3375409e4ff6530e4ff43f29a2f09"
+    },
+    "_confirmedC15GasPorts734_": {
+      "file": "confirmed-c2-legacy-fence734.gs.txt",
+      "sha": "5169b0f9e74a75294b813d865c8ad7bad6f9a3b5db324725ef964c046ca1f79c"
     }
   },
   "integratedSelection": {
@@ -376,7 +385,7 @@
         "name": "_c2Transition734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "e9f785aeabdfca46aaf3abeaf50b234d338b70031465f03f6e753df0329a3282"
+        "after": "e74bd71a831af3eb7a69ad7079e4e3a2b8723d4acbb1d37369602efa716edb72"
       },
       {
         "name": "runConfirmedC15Dispatcher734",
@@ -400,7 +409,7 @@
         "name": "_c2CodeSha734_",
         "overlay": "confirmed-c2-owner734.gs.txt",
         "before": null,
-        "after": "976085e518faa88857fe44d8c035a978209feb389f9eb7738e3b17545b114f3b"
+        "after": "8843d6f7766bd07ffed7cb0103f8875e3c3ff6b6997d50ca9dcdbae4317c1151"
       },
       {
         "name": "_c2RetainedSource734_",
@@ -425,6 +434,18 @@
         "overlay": "confirmed-c15-market-valuation734.gs.txt",
         "before": "cab025c4ffe7e76b0c4c6d308e239b2b3afc4c644d118b6f9449e35c6e773a15",
         "after": "028969f53bbabf08338b10034f45534b4a87da9a971366a93a8ff5b6303f5b48"
+      },
+      {
+        "name": "_c2CommitRoute734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "4d9163ff59bb420c065b38aa78830cbc78a105e817393642a4b60eccb9fbeccd"
+      },
+      {
+        "name": "_confirmedC15GasPorts734_",
+        "overlay": "confirmed-c2-legacy-fence734.gs.txt",
+        "before": "6e867dbcac1f548a116d338f251f7beeb596e4b739624af38a325b1f0e59cf5a",
+        "after": "5169b0f9e74a75294b813d865c8ad7bad6f9a3b5db324725ef964c046ca1f79c"
       }
     ],
     "authorityScope": {
@@ -437,8 +458,9 @@
       "preservedOwnerSha": "b35a120d64fcc5d57b64b7b158ecd5f7b79184f517188e219428c2e65e94092f",
       "portBeforeSha": "cab025c4ffe7e76b0c4c6d308e239b2b3afc4c644d118b6f9449e35c6e773a15",
       "replacementCount": 9,
-      "newDeclarations": 15,
-      "serverOriginalsChanged": false
+      "newDeclarations": 16,
+      "serverOriginalsChanged": false,
+      "additionalUnverifiedReplacement": "_confirmedC15GasPorts734_"
     }
   }
 }

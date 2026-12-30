@@ -6,7 +6,7 @@ import crypto from 'node:crypto'
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex'),read=f=>fs.readFileSync(new URL('./'+f,import.meta.url),'utf8')
 const modules=['confirmed-input-manifest','trigger-binding','confirmed-source-publication','confirmed-regular-operations',
  'confirmed-portable-backup','confirmed-c-process734-c15','confirmed-c-process734-c15-owner','confirmed-c15-market-valuation734',
- 'confirmed-c15-evidence-sweep734','confirmed-c15-dependency734','confirmed-c15-source-frontier734','confirmed-c15-reviewed-source-poll734','confirmed-c2-owner734']
+ 'confirmed-c15-evidence-sweep734','confirmed-c15-dependency734','confirmed-c15-source-frontier734','confirmed-c15-reviewed-source-poll734','confirmed-c2-legacy-fence734','confirmed-c2-owner734']
 const scripts=modules.map(f=>new vm.Script(read(f+'.gs.txt'),{filename:f}))
 const day='2026-12-30',past='2026-12-29',start=Date.parse(day+'T07:30:00+09:00'),midnight=Date.parse('2026-12-31T00:00:00+09:00')
 const handler='runConfirmedC15Dispatcher734',morning='runPortfolioMorningKrxBackfill0845',hourly='runPendingTradeSnapshotRebuild'
@@ -18,7 +18,7 @@ function fixture({dates:givenDates,nav=true,closed=false,asOf=day,legacyPhase=nu
  const cfg={epoch:'synthetic_test734',projectId:'project',cloudAppId:'cloud',identity:'test',packageSha:h(0),
   triggers:Object.fromEntries(inv.slice(0,2).map(({handler,...v})=>[handler,v]))}
  const root='confirmed_install_'+cfg.epoch+'_',ns=root+'c2_',put=(k,v)=>b[root+k]=JSON.stringify(v),props={
-  getProperties(){calls.batch++;return {...b}},getProperty:k=>b[k]??null,setProperty(k,v){b[k]=v}}
+  getProperties(){calls.batch++;return {...b}},getProperty:k=>b[k]??null,setProperty(k,v){b[k]=v},deleteProperty(k){delete b[k]}}
  b.confirmed_install_config_v1=c(cfg)
  const env={hash,now:()=>t.now,projectId:()=>cfg.projectId,get:props.getProperty,withUserLock:f=>f(),
   find:name=>files[name]?[files[name]]:[],create:(name,text)=>files[name]={name,text,id:hash(name)},
@@ -81,7 +81,7 @@ function fixture({dates:givenDates,nav=true,closed=false,asOf=day,legacyPhase=nu
  if(financeRecovery)put('joint_auto_kmb_'+past,{date:past});
  const m=transition(),fw={...win(day,'C_MARKET_DATE',day),lane:morning,sourceKind:'NAV',navCodes:['F00002'],providerJobShas:jobs.map(h)},fr={...win(past,'C_JOINT_DATE',day),supersedesWindowSha:h(windows[0])};
  const grant=issue('c2-grant-734',{scope:'C2_EXACT_DATED_OBLIGATIONS_734',ownerApproved:true,approvalReceipt:'issue734-comment-1111111111',
-  rawResume:true,backupStorePolicySha:policyRef.sha,approvedAt:start,notBefore:start,expiresAt:midnight,exact:m.exact,consumerSha:a.consumerSha,codeSha:m.codeSha,migrationSha:m.migrationSha,
+  routeTransitionApproved:true,routeTransitionScope:'C2_ROUTE_POINTER_ONLY_734',preEffectRollbackApproved:true,legacyDrainReviewed:true,legacyDrainObservedAt:start,rawResume:true,backupStorePolicySha:policyRef.sha,approvedAt:start,notBefore:start,expiresAt:midnight,exact:m.exact,consumerSha:a.consumerSha,codeSha:m.codeSha,migrationSha:m.migrationSha,
   ...(legacyPhase?{legacyMigrationApproved:true,legacyClaimSha:m.legacy.claimSha}:{}),...(legacyArchive?{allowUnresolvedFinance:true}:{}),...(futureScope?{domesticSourceScope:{scope:'C2_EXACT_DOMESTIC_SOURCE_ONLY_734',ownerReviewed:true,providerCollectionAuthorized:true,financialPublicationAuthorized:false,planRef,activationRef:a.activation,policyRef:a.policyRef,consumerSha:a.consumerSha,windows:[{...fw,windowSha:h(fw)}]}}:{}),...(financeRecovery?{financeRecoveryScope:{scope:'C2_EXACT_FINANCE_RECOVERY_734',ownerReviewed:true,financialPublicationAuthorized:true,providerCollectionAuthorized:false,planRef,activationRef:a.activation,policyRef:a.policyRef,consumerSha:a.consumerSha,jointPolicySha:h('joint-policy'),windows:[{...fr,windowSha:h(fr)}]}}:{})})
  const router=transition(grant).change.after
  put('c2_route',router)
@@ -373,16 +373,16 @@ test('exact domestic close receipt and retained FX pin read back without a provi
  assert.equal(f.x._c2RetainedSource734_(f.env,f.cfg,f.auth,f.owner.active,fxRoute,source),true);
  assert.equal(f.x._c2RetainedSource734_(f.env,f.cfg,f.auth,f.owner.active,{...fxRoute,targetDate:past},source),false);assert.equal(f.calls.source,0);
 });
-test('one integrated selection installs all 24 declarations, not intermediate six-function deployment',()=>{
+test('one integrated selection installs all 26 declarations, not intermediate six-function deployment',()=>{
  const m=JSON.parse(read('confirmed-c2-owner734.json')),sel=m.integratedSelection;
  const base=vm.createContext({}),future=vm.createContext({});
  const baseModules=['confirmed-input-manifest','trigger-binding','confirmed-source-publication','confirmed-regular-operations','confirmed-portable-backup','confirmed-c-process734-c15','confirmed-operating-entry','confirmed-c-process734-c15-owner','confirmed-c-process734-cutover-owner','confirmed-c15-dependency734','confirmed-c15-market-valuation734','confirmed-c15-predecessor-receipt734','confirmed-c15-evidence-sweep734'];
  for(const n of baseModules)for(const g of [base,future])vm.runInContext(read(n+'.gs.txt'),g);
- for(const n of ['confirmed-c15-source-frontier734','confirmed-c15-reviewed-source-poll734','confirmed-c2-owner734'])vm.runInContext(read(n+'.gs.txt'),future);
+ for(const n of ['confirmed-c15-source-frontier734','confirmed-c15-reviewed-source-poll734','confirmed-c2-legacy-fence734','confirmed-c2-owner734'])vm.runInContext(read(n+'.gs.txt'),future);
  // Actual server still has the original input authority port (no bounded generation lookup).
  const livePort=vm.createContext({});vm.runInContext(read('confirmed-input-authority.gs.txt'),livePort);
  vm.runInContext(String(livePort._confirmedInputGasPort_),base);
- assert.equal(sel.declarations.length,24);assert.equal(new Set(sel.declarations.map(x=>x.name)).size,24);
+ assert.equal(sel.declarations.length,26);assert.equal(new Set(sel.declarations.map(x=>x.name)).size,26);
  for(const x of sel.declarations){
   assert.equal(base[x.name]?hash(String(base[x.name])):null,x.before,x.name);
   assert.equal(hash(String(future[x.name])),x.after,x.name);
@@ -391,4 +391,34 @@ test('one integrated selection installs all 24 declarations, not intermediate si
  for(const x of sel.declarations)assert.equal(hash(String(base[x.name])),x.after,x.name);
  assert.equal(typeof base._c2Transition734_,'function');
  assert.equal(hash(String(base._runConfirmedC15Owner734_)),m.dependencies._runConfirmedC15Owner734_.sha);
+});
+test('semantic migration grant survives ordinary valid lease and control renewal; exact CAS still required',()=>{
+ const f=fixture();delete f.b[f.ns+'route'];
+ const initial=f.transition(),old=JSON.parse(f.b[f.root+'renew_receipt_734']),priorCtl=JSON.parse(f.b[f.root+'control_ref']);
+ const original=f.x._readJointCashRecord734_(f.env,f.cfg,priorCtl,'control');
+ const current=f.issue('control',{backupPolicyRef:original.backupPolicyRef,exclusionRef:original.exclusionRef,fenceRef:original.fenceRef,renewed:true});
+ f.put('control_ref',current);f.owner.controlSha=current.sha;
+ f.put('renew_receipt_734',{...old,controlSha:current.sha,expiresAt:f.start+600000});
+ const p=JSON.parse(f.b[f.root+'c15_projection_v1']);f.put('c15_projection_v1',{...p,expiresAt:f.start+600000});
+ const next=f.transition();assert.equal(next.migrationSha,initial.migrationSha);assert.notEqual(next.beforeSha,initial.beforeSha);
+ assert.equal(f.transition(f.grant).eligible,true);
+ const r=f.x._c2CommitRoute734_(f.env,f.cfg,f.props,f.port,f.ports,f.grant);assert.equal(r.outcome,'C2_ROUTE_COMMITTED_READBACK');assert.equal(r.financialWrites,0);
+ const back=f.x._c2CommitRoute734_(f.env,f.cfg,f.props,f.port,f.ports,f.grant,true);assert.equal(back.outcome,'C2_ROUTE_ROLLED_BACK_READBACK');assert.equal(f.b[f.ns+'route'],undefined);
+});
+test('route transition refuses volatile drift between proof and lock, recovers lost setter response by exact readback',()=>{
+ const f=fixture();delete f.b[f.ns+'route'];let called=false;
+ f.env.withUserLock=body=>{if(!called){called=true;f.put('renew_receipt_734',{...JSON.parse(f.b[f.root+'renew_receipt_734']),expiresAt:f.start+600000});}return body()};
+ assert.throws(()=>f.x._c2CommitRoute734_(f.env,f.cfg,f.props,f.port,f.ports,f.grant),/SWITCH_DRIFT/);assert.equal(f.b[f.ns+'route'],undefined);
+ f.env.withUserLock=body=>body();const setter=f.props.setProperty;f.props.setProperty=(...a)=>{setter(...a);throw Error('lost')};
+ assert.equal(f.x._c2CommitRoute734_(f.env,f.cfg,f.props,f.port,f.ports,f.grant).outcome,'C2_ROUTE_COMMITTED_READBACK');
+ assert.equal(f.calls.writer,0);
+});
+test('old invocation holding pre-switch first batch cannot enter or change legacy due index after C2 pointer',()=>{
+ const f=fixture(),oldBatch={...f.b};delete oldBatch[f.ns+'route'];
+ f.x.Utilities={newBlob:s=>({getBytes:()=>Buffer.from(s)}),getUuid:()=> 'fixture'};
+ f.x.LockService={getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})};
+ const io=f.x._confirmedC15GasPorts734_(f.cfg,f.owner.plan,{hash:f.env.hash,firstBatch:()=>oldBatch});
+ assert.throws(()=>io.batch(f.root+'c15_due_v1'),/C15_ROUTE_RETIRED/);
+ let entered=0;assert.equal(io.tryLock(()=>entered++),null);assert.equal(entered,0);
+ const original=f.b[f.root+'c15_due_v1'];assert.throws(()=>io.set(f.root+'c15_due_v1','{}'),/C15_PROPERTY/);assert.equal(f.b[f.root+'c15_due_v1'],original);
 });

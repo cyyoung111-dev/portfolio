@@ -1,0 +1,40 @@
+// Candidate-only legacy entry fence for the single C2 transition.
+function _confirmedC15GasPorts734_(cfg,plan,owner){
+ const props=PropertiesService.getScriptProperties(),root='confirmed_install_'+cfg.epoch+'_';
+ const input='confirmed_input_v1_'+cfg.epoch+'_',c=_confirmedInputCanonical_;
+ const hash=owner.hash,bytes=s=>Utilities.newBlob(s).getBytes().length;
+ // Once the integrated router is committed, no old dispatch invocation may
+ // enter or acknowledge the legacy path. Check live property even when
+ // firstBatch supplies a stale pre-transition snapshot.
+ const legacyOpen=()=>props.getProperty(root+'c2_route')===null;
+ function batch(key){
+  if(!legacyOpen())throw Error('C15_ROUTE_RETIRED');
+  const all=owner.firstBatch?.()||props.getProperties(),read=k=>JSON.parse(all[k]??'null');
+  const head=read(input+'head'),active=read(root+'market_source_plan_ref');
+  const link=read(root+'c15_projection_v1'),reg=read('confirmed_install_config_v1');
+  const ctrl=read(root+'control_ref'),lease=read(root+'renew_receipt_734'),clock=read(root+'renew_uid_734');
+  const renewalVerified=!!link&&!!head&&!!ctrl&&!!lease&&!!reg&&!!clock&&
+   Number.isSafeInteger(link.sourceGeneration)&&link.sourceGeneration>0&&
+   ['RENEWED','UNCHANGED_NOT_DUE'].includes(lease.outcome)&&
+   typeof ctrl.sha==='string'&&/^[a-f0-9]{64}$/.test(ctrl.sha)&&
+   reg.projectId===cfg.projectId&&reg.epoch===cfg.epoch&&reg.cloudAppId===cfg.cloudAppId&&
+   link.headSha===hash(c(head))&&link.registryDigest===hash(c(reg.triggers))&&
+   plan.target.some(t=>t.handler==='ownerRefreshSingleWriterClock734'&&t.uid===clock.uid)&&
+   lease.triggerVerified===true&&lease.mode==='CONFIRMED'&&lease.operatingSchedules===2&&
+   lease.controlSha===ctrl.sha&&lease.sourceGeneration===link.sourceGeneration&&
+   Number.isSafeInteger(lease.expiresAt)&&lease.expiresAt>Date.now();
+  const pins=['rolling_nav_inbox_observation_ref','c15_work_ref','c15_change_epoch','c15_registry_ref','c15_guard_ref','c15_clock_ack'];
+  const maintenance=Object.fromEntries(['C_NH_SESSION','C_DISPLAY'].map(route=>[route,all[root+'c15_maintenance_'+route]??null]));
+   return {head,maintenance,inputPins:pins.some(k=>all[root+k]!==undefined)?hash(c(pins.map(k=>all[root+k]??null))):null,raw:all[key]??null,pending:all[input+'pending']!==undefined,active,renewalVerified,
+   activation:active&&read(root+'rolling_domestic_activation_'+active.sha),
+   approval:read(root+'c15_owner_approval_ref'),registrySha:link?.targetSha,consumerSha:link?.consumerSha,
+   renewalUntil:lease?.expiresAt,
+   workPins:hash(c(pins.slice(0,-1).map(k=>all[root+k]??null))),sourceSha:link?.sourceSha,expiresAt:link?.expiresAt,changeVersion:link?.changeVersion,controlSha:ctrl?.sha};
+ }
+ return {...owner,hash,bytes,batch,now:()=>Date.now(),runNonce:()=>Utilities.getUuid(),
+  listOwnerTriggers:_snapshotGasOwnerTriggerInventory_,
+  readRegistry:()=>JSON.parse(props.getProperty('confirmed_install_config_v1')).triggers,
+  set(k,v){if(!legacyOpen()||k!==root+'c15_due_v1'||bytes(v)>8192)throw Error('C15_PROPERTY');props.setProperty(k,v);},
+  tryLock(fn){const lock=LockService.getScriptLock();if(!lock.tryLock(0))return null;
+   try{return legacyOpen()?fn():null;}finally{lock.releaseLock();}}};
+}

@@ -742,7 +742,17 @@ function _c2Transition734_(env,cfg,props,port,ports,grantRef=null,rollback=false
  });
  history.stable();
  check(h(props.getProperties())===h(first)&&h(authority.inspect())===h(live),'EXPORT_DRIFT');
- const migrationSha=h([m.beforeSha,digest,codeSha,m.exact,dates]);
+ // A reviewed migration binds semantic authority, all real evidence and the
+ // preserved legacy claim. Ordinary lease/clock projection renewal does not
+ // invalidate this grant; actual immediate commit still compares the full
+ // current batch and verifies the live owner/renewal/fence.
+ const volatile=new Set([ns+'route',root+'control_ref',root+'renew_receipt_734',root+'c15_projection_v1',root+'c15_due_v1']);
+ const proofPins=Object.keys(base).filter(k=>!volatile.has(k)&&(k.startsWith(root)||
+  k.startsWith('confirmed_input_v1_'+cfg.epoch+'_')||k==='confirmed_install_config_v1')).sort().map(k=>[k,base[k]]);
+ const {lease:ignoredLease,link:projection,control:ignoredControl,due:ignoredDue,...preserved}=m.before;
+ const projectionIdentity=projection&&[projection.approvalSha,projection.registryDigest,projection.targetSha,
+  projection.consumerSha,projection.headSha,projection.sourceSha,projection.sourceGeneration,projection.changeVersion];
+ const migrationSha=h([preserved,projectionIdentity,m.legacy,proofPins,codeSha,m.exact,dates]);
  const clear=dates.every(d=>!['UNKNOWN_OR_INVALID','STARTED'].includes(d.status)&&(!d.archive.length||d.proof));
  const result={migrationSha,codeSha,exact:m.exact,beforeSha:m.beforeSha,windows:m.windows,dates,legacy:m.legacy,
   expiresAt:a.expiresAt,publicationAuthorized:false,writes:0,eligible:clear&&m.eligible&&!old,sourceRawEligible:m.eligible&&!old};
@@ -755,7 +765,34 @@ function _c2Transition734_(env,cfg,props,port,ports,grantRef=null,rollback=false
  const {g,until}=_c2Owner734_(env,cfg,ports,port,authority,projected,staged.snapshot(candidate,'raw'),staged);
  check((clear||g.allowUnresolvedFinance===true)&&g.migrationSha===migrationSha&&h(authority.inspect())===h(live)&&h(props.getProperties())===h(first)&&
   h(_snapshotGasOwnerTriggerInventory_())===h(inv)&&until>env.now(),'TRANSITION_DRIFT');
- return {...result,expectedBatchSha:h(first),until,change:{key:ns+'route',before:old,after:rollback?null:router}};
+ return {...result,expectedBatchSha:h(first),expectedHeadSha:h(live.head),expectedInventorySha:h(inv),until,change:{key:ns+'route',before:old,after:rollback?null:router}};
+}
+
+// Candidate private switch, never a trigger and never a financial operation.
+// Caller must have separately approved exact grant and an exclusive transition
+// fence. Preparation is read-only; commit compares every property under both
+// existing locks. Do not call repeatedly following uncertain write/readback.
+function _c2CommitRoute734_(env,cfg,props,port,ports,grantRef,rollback=false){
+ const store=_c2Store734_(env,cfg,props,port),{h,check,ns}=store;
+ const plan=_c2Transition734_(env,cfg,props,port,ports,grantRef,rollback);
+ const g=_readJointCashRecord734_(env,cfg,grantRef,'c2-grant-734');
+ check(g.routeTransitionApproved===true&&g.routeTransitionScope==='C2_ROUTE_POINTER_ONLY_734'&&g.legacyDrainReviewed===true&&
+  Number.isSafeInteger(g.legacyDrainObservedAt)&&g.legacyDrainObservedAt<=env.now()&&env.now()-g.legacyDrainObservedAt<=1200000&&
+  g.migrationSha===plan.migrationSha&&plan.change.key===ns+'route'&&
+  (rollback?g.preEffectRollbackApproved===true:plan.change.before===null),'SWITCH_APPROVAL');
+ return env.withUserLock(()=>port.lock(()=>{
+  const before=props.getProperties();
+  check(env.now()<plan.until&&h(before)===plan.expectedBatchSha&&h(port.getHead())===plan.expectedHeadSha&&
+   port.getPending()===null&&h(_snapshotGasOwnerTriggerInventory_())===plan.expectedInventorySha&&
+   h(JSON.parse(before[plan.change.key]??'null'))===h(plan.change.before),'SWITCH_DRIFT');
+  const expected={...before},key=plan.change.key;
+  if(plan.change.after===null)delete expected[key];else expected[key]=_confirmedInputCanonical_(plan.change.after);
+  try{if(plan.change.after===null)props.deleteProperty(key);else props.setProperty(key,expected[key]);}catch(_){}
+  check(h(props.getProperties())===h(expected)&&h(port.getHead())===plan.expectedHeadSha&&port.getPending()===null&&
+   h(_snapshotGasOwnerTriggerInventory_())===plan.expectedInventorySha,'SWITCH_READBACK_UNCERTAIN');
+  return {outcome:rollback?'C2_ROUTE_ROLLED_BACK_READBACK':'C2_ROUTE_COMMITTED_READBACK',routeSha:h(plan.change.after),
+   migrationSha:plan.migrationSha,publicationAuthorized:false,financialWrites:0};
+ }));
 }
 
 function runConfirmedC15Dispatcher734(event){
@@ -1283,6 +1320,8 @@ function _c2CodeSha734_(hash){
   _c2Backup734_,
   _c2ResumeRaw734_,
   _c2Transition734_,
+  _c2CommitRoute734_,
+  _confirmedC15GasPorts734_,
   runConfirmedC15Dispatcher734,
   _runConfirmedScheduledBackup_,
   _ownerExecuteJointScheduledCashGas734_,
