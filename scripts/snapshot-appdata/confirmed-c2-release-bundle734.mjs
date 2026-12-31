@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { parse } from 'acorn';
 import vm from 'node:vm';
+import {renderOwnerOperatorContract734} from './confirmed-c2-operator-plan734.mjs';
 const sha=s=>createHash('sha256').update(s,'utf8').digest('hex');
 const lf=s=>s.replace(/\r\n/g,'\n');
 const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
@@ -207,6 +208,8 @@ export function buildRebindCore(template,originalFiles){
  return core;
 }
 export function buildBootstrap(bundle,bridgeSource){
+ // Normalize once before AST offsets, file witnesses and both guard vectors.
+ bridgeSource=lf(bridgeSource);
  check(bundle?.descriptor&&bundle?.rebindCore&&hex(bundle.descriptor.rebindCoreSha),'BOOTSTRAP_REBIND_CORE');
  const d=bundle.descriptor,wrappersText=buildBridgeWrappers(d),orig=project(bundle.originalImage),refs=new Map();
  for(const n of d.entries){const before=orig.functions.get(n),after=overlayDecl(wrappersText,n);
@@ -263,5 +266,5 @@ export function buildOwnerBootstrapHelper(template,bundle,boot){
   " const core=chosen?chosen.release.ownerOpenCore:_confirmedC15Rebind734_;\n"+
   " if(typeof core!=='function'||sha(core)!==sha(_confirmedC15Rebind734_))throw Error('C2_RELEASE_BOOTSTRAP_CORE');\n"+
   " return env.withUserLock(()=>core(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw,resultMode,clockFence));",'open routing');
- const source=outer+'\n\n'+bundle.rebindCore+'\n\n'+stage+'\n';new vm.Script(source);return source;
+ const source=outer+'\n\n'+bundle.rebindCore+'\n\n'+stage+'\n\n'+renderOwnerOperatorContract734();new vm.Script(source);return source;
 }

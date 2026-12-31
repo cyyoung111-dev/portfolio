@@ -158,6 +158,8 @@ test('one-time bootstrap emits exact staged, wrapper-only and rollback images pl
  assert.ok(p.codeGuards.some(r=>r[0]==='_c15ExactApprovedSourceOnly734_'&&r[1]===null&&r[2]===null));
  assert.ok(helper.includes(JSON.stringify(p.originalFiles.map(x=>x.sha))));
  assert.ok(helper.includes('chosen.release.ownerOpenCore'));
+ assert.ok(helper.includes('function _ownerC2OperatorContract734_()'));
+ assert.ok(helper.includes('retainExpiredObservationOnly:disposition'));
  assert.ok(helper.includes('chosen.release.entries._confirmedInputGasPort_'));
  assert.ok(!helper.includes('5a90727a4f0121aada821d0f22611a2f78ddb174d11a46ebcc811bed6c9ba99d'));
  const x=vm.createContext({});for(const file of p.stagedImage.filter(x=>x.type==='SERVER_JS'))vm.runInContext(file.source,x);
@@ -177,3 +179,4 @@ test('private route preview and exact grant commit reach existing C2 route API, 
  assert.equal(r.x._ownerC2ReleaseRoute734_('ROLLBACK',grant).rollback,true);
  r.set('control_ref',null);assert.throws(()=>r.x._ownerC2ReleaseRoute734_('COMMIT',grant),/CONTROL_CLOSED/);
 });
+test('CRLF and LF bridge source produce identical staged and bootstrap guard vectors and helper',()=>{const template=read('confirmed-c15-repeat-rebind734.gs.txt'),b=compileC2Release({...f,rebindTemplate:template});const x=buildBootstrap(b,bridge),y=buildBootstrap(b,bridge.replace(/\r?\n/g,'\r\n'));assert.deepEqual(y.codeGuards,x.codeGuards);assert.deepEqual(y.clockGuards,x.clockGuards);assert.deepEqual(y.stagedFiles,x.stagedFiles);assert.deepEqual(y.bootstrapFiles,x.bootstrapFiles);assert.equal(buildOwnerBootstrapHelper(template,b,y),buildOwnerBootstrapHelper(template,b,x));assert.equal(y.consumerSha,x.consumerSha);});
