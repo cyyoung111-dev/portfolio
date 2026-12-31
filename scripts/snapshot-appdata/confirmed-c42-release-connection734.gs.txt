@@ -127,7 +127,7 @@ function _makeC42LegacySourceReader734_(env,cfg,io){
   }
   const {record,job,replay}=records.get(k),spec=record.job,p=record.result;
   ok(same(job,pin.job)&&record.planSha===pin.planRef.sha&&job.calendarEvidenceSha===s.calendarSha&&
-    Number.isSafeInteger(s.firstDue)&&record.observedAt>=s.firstDue,'SCOPE');
+    Number.isSafeInteger(s.firstDue)&&record.observedAt>=(s.earliestObservation??s.firstDue),'SCOPE');
   let item,contract;
   if(s.source==='NH'){
    ok(spec.kind==='CLOSE'&&spec.date===s.sourceDate&&s.date===s.sourceDate&&spec.codes.includes(s.asset)&&
@@ -157,7 +157,7 @@ function _makeC42LegacySourceReader734_(env,cfg,io){
    same(w.policyRef,pin.policyRef)&&same(w.source,r.expectedSource)&&w.rawSha===r.rawSha&&w.observedAt===r.observedAt&&
    w.calendarSha===s.calendarSha&&r.calendarEvidenceSha===s.calendarSha&&r.target===s.date&&r.scope==='KMB_MAR_SOURCE_ONLY'&&
    r.sourceMode==='KMB_DATED_HTML_MAR_2026'&&r.provider==='KMB_MAR_2026'&&pin.policyRef.sha===s.contractSha&&
-   Number.isSafeInteger(at)&&at>=s.firstDue&&at<=env.now()&&same(r.closed,s.closed??[])&&
+   Number.isSafeInteger(at)&&at>=(s.earliestObservation??s.firstDue)&&at<=env.now()&&same(r.closed,s.closed??[])&&
    io.verifyKmbObservationPolicy(w,r,pin.policyRef,s,pin)===true,'KMB_POLICY');
   const bytes=io.decodeBase64(r.base64);
   ok(bytes?.length===r.responseBytes&&bytes.length<=8000000&&io.hashBytes(bytes)===r.rawSha,'KMB_RAW');
@@ -219,7 +219,8 @@ function _makeC42ConnectionPlan734_(hash){
     ['OPEN','CLOSED','UNKNOWN'].includes(s.session)&&hex(s.contractSha)&&hex(s.calendarSha)&&day(s.sourceDate),'CALENDAR');
    seen.add(s.asset);
    if(s.session==='OPEN')ok(s.sourceDate===date&&Number.isSafeInteger(s.firstDue)&&s.firstDue>=Date.parse(date+'T00:00:00+09:00')&&
-    Number.isSafeInteger(s.retryMs)&&s.retryMs>0&&Number.isSafeInteger(s.pollCostMs)&&s.pollCostMs>0,'DUE');
+    Number.isSafeInteger(s.retryMs)&&s.retryMs>0&&Number.isSafeInteger(s.pollCostMs)&&s.pollCostMs>0&&
+    (s.earliestObservation===undefined||(Number.isSafeInteger(s.earliestObservation)&&s.earliestObservation>=Date.parse(date+'T00:00:00+09:00')&&s.earliestObservation<=s.firstDue)),'DUE');
    if(s.source==='KMB')ok(s.asset==='USD'&&obligation.requireFx&&s.method==='MAR'&&day(s.validFrom)&&day(s.validUntil)&&date>=s.validFrom&&date<s.validUntil,'FX_CONTRACT');
    if(s.retained)retained.set(c([s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha]),s.retained);
   }
@@ -273,7 +274,7 @@ function _makeC42InactiveHost734_(cfg,io,prepared){
     !Number.isSafeInteger(approval.expiresAt)||a.until>approval.expiresAt||!same(a.physical,physical)||a.backupUid!==roles.backup||
     a.collect!==true||a.finance!==true||a.backup!==true||a.replay===true||a.backupOnly===true||
     ![roles.dispatch,roles.backup].includes(event?.triggerUid)||!stable())return false;
-  currentApproval={grantSha,until:a.until,role:event.triggerUid===roles.dispatch?'dispatch':'backup'};return true;
+  currentApproval={grantSha,until:a.until,releaseSha:a.releaseSha,planSha:a.planSha,role:event.triggerUid===roles.dispatch?'dispatch':'backup'};return true;
  }
  function recheck(a){return !!currentApproval&&currentApproval.grantSha===a.grantSha&&io.now()<currentApproval.until&&
   stable();}
@@ -285,6 +286,25 @@ function _makeC42InactiveHost734_(cfg,io,prepared){
   if(!pin)return {status:503,reason:'RETAINED_EVIDENCE_NOT_FOUND'};
   ok(io.sourceReader&&typeof io.sourceReader.read==='function','SOURCE_PORT');
   return io.sourceReader.read(s,pin);
+ }
+ function withSourceBatch(specs,limit,consume){
+  ok(currentApproval?.role==='dispatch'&&io.now()<currentApproval.until&&stable(),'FENCE');
+  const pinned=[],fresh=[],calendar=JSON.parse(planText).calendar;
+  for(const s of specs){
+   ok(calendar.some(x=>x.asset===s.asset&&x.source===s.source&&x.sourceDate===s.sourceDate&&x.date===s.date&&
+    x.contractSha===s.contractSha&&x.calendarSha===s.calendarSha&&x.session==='OPEN'&&x.firstDue===s.firstDue&&
+    (x.earliestObservation??x.firstDue)===(s.earliestObservation??s.firstDue))&&
+    s.key===h([cfg.epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]),'EXACT_PLAN');
+   const key=c([s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha]);
+   (retained.has(key)?pinned:fresh).push(s);
+  }
+  if(pinned.length)consume(pinned,receive);
+  if(!fresh.length)return;
+  if(!io.freshSource)consume(fresh,receive);
+  else{
+   ok(typeof io.freshSource.batch==='function','FRESH_PORT');
+   io.freshSource.batch(fresh,limit,consume,currentApproval);
+  }
  }
  function history(ks){
   const refs=[];
@@ -299,7 +319,7 @@ function _makeC42InactiveHost734_(cfg,io,prepared){
  ok(io.display&&['authenticate','readMonthPointer','readDividendsMonth'].every(k=>typeof io.display[k]==='function'),'DISPLAY_PORT');
  return {isOwner:io.isOwner,verifyOwnerGrant:grant,recheckFence:recheck,
   readPlan:sha=>{ok(sha===compiled.planSha,'PLAN');return JSON.parse(planText);},
-  verifyGlobalIds:compiled.idx.verifyGlobalIds,readHistoricalNavGroups:history,receive,display:io.display,
+  verifyGlobalIds:compiled.idx.verifyGlobalIds,readHistoricalNavGroups:history,receive,withSourceBatch,display:io.display,
   readArchive:io.readArchive,verifyReadScope:io.verifyReadScope,measure:io.measure};
 }
 
@@ -440,4 +460,163 @@ function _makeC42ShadowBaselineProof734_(io){
    ledgerRoot:idx.ledgerRoot,head:latest.head,date:latest.date,externalRestoreSha:h(proofs),displayParitySha:h(proofs.map(p=>[p.month,p.date,p.rowsSha,p.displaySha]))};
  }
  return {prove};
+}
+
+// Fresh source-only transport, shared per invocation. The approval verifier
+// is an independent port; a migration receipt or old source grant cannot
+// authorize a new query. No live entry point, provider credential export,
+// finance writes or trigger changes. Return raw bytes to the single owner
+// pipeline, which parses, retains and verifies before publishing.
+function _makeC42FreshSourcePort734_(io){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+  ok=(x,k)=>{if(!x)throw Error('C42_FRESH_'+k);},day=_makeConfirmedCanonicalDayValidator_();
+ ok(['hash','hashBytes','now','verifyScope','stillCurrent','readKofia','readKmb','nhBinding'].every(k=>typeof io[k]==='function'),'PORT');
+ function batch(specs,limit,consume,grant){
+  const t=io.now();
+  ok(Array.isArray(specs)&&specs.length>0&&specs.length<=32&&typeof consume==='function'&&Number.isSafeInteger(limit),'BATCH');
+  const type=specs[0].source;
+  ok(['NH','KOFIA','KMB'].includes(type)&&specs.every(s=>s.source===type&&s.sourceDate===s.date&&day(s.date)&&hex(s.key)&&
+   hex(s.contractSha)&&hex(s.calendarSha)&&Number.isSafeInteger(s.firstDue)&&s.firstDue<=t)&&
+   new Set(specs.map(s=>s.key)).size===specs.length,'SPEC');
+  const requested=specs.map(s=>[s.key,s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,s.firstDue,s.earliestObservation??s.firstDue]);
+  const scope=io.verifyScope(grant,requested,t);
+  ok(scope?.verified===true&&scope.scope==='C42_EXACT_SOURCE_ONLY'&&scope.grantSha===grant.grantSha&&scope.planSha===grant.planSha&&scope.releaseSha===grant.releaseSha&&
+   c(scope.requested)===c(requested)&&Number.isSafeInteger(scope.until)&&scope.until>t&&scope.until<=grant.until,'AUTHORITY');
+  function live(s){
+   const at=io.now();
+   return at<scope.until&&at<limit&&io.stillCurrent(scope)===true&&specs.some(x=>c(x)===c(s));
+  }
+  function observed(s,bytes,at,extra={}){
+   ok(bytes?.length>0&&bytes.length<=8000000&&Number.isSafeInteger(at)&&at>=(s.earliestObservation??s.firstDue)&&at<=io.now(),'OBSERVED');
+   const rawSha=io.hashBytes(bytes);ok(hex(rawSha),'RAW');
+   return {status:200,provider:s.source,asset:s.asset,contractSha:s.contractSha,bytes,publishedAt:null,availableBy:at,
+    observedAt:at,publicationBasis:'OBSERVED_BY',observationScope:'C42_EXACT_SOURCE_ONLY',
+    observationSha:h([s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,at,rawSha]),...extra};
+  }
+  if(type==='NH'){
+   if(io.stillCurrent(scope)!==true||io.now()+specs[0].pollCostMs>=Math.min(limit,scope.until))return;
+   const nh=io.nhBinding(scope,specs);
+   ok(nh&&nh.auth?.reviewed===true&&nh.auth.nhUnadjustedReviewed===true&&specs.every(s=>/^\d{6}$/.test(s.asset)&&nh.contractSha===s.contractSha),'NH_BINDING');
+   let stopped=null,entered=false;
+   const result=_withNhLibraryRegular734_(nh.library,nh.auth,transport=>{
+    entered=true;
+    consume(specs,s=>{
+     if(!live(s))return {status:503,reason:'SCOPE_OR_BUDGET'};
+     if(stopped)return {status:503,reason:'SHARED_SESSION_HELD',retryAfter:stopped.retryAfter??0};
+     const r=transport.post('/krstock/quote/v1/currentDaily',{market_cd:'KRX',iem_cd:s.asset,array_cnt:'200',view_main_yn:'Y'});
+     if([401,403,429].includes(r.status))stopped=r;
+     if(r.status!==200)return {status:r.status,retryAfter:r.retryAfter??0};
+     ok(r.unadjustedVerified===true,'NH_PRICE_CONTRACT');
+     return observed(s,r.bytes,io.now(),{unadjustedVerified:true});
+    });
+    return {status:'ok'};
+   });
+   if(!entered)consume(specs,()=>({status:503,reason:result?.reason??'NH_SESSION_HELD'}));
+   return;
+  }
+  consume(specs,s=>{
+   if(!live(s))return {status:503,reason:'SCOPE_OR_BUDGET'};
+   if(type==='KOFIA'){
+    ok(['F00001','F00002'].includes(s.asset),'FUND');
+    const r=io.readKofia(s,scope);
+    if(!r)return {status:503,reason:'EXACT_DISCLOSURE_NOT_OBSERVED'};
+    if(r.status&&r.status!==200)return r;
+    ok(r.sha===io.hashBytes(r.bytes)&&typeof r.text==='string','KOFIA_BYTES');
+    return observed(s,r.bytes,Date.parse(JSON.parse(r.text).observedAt));
+   }
+   ok(s.asset==='USD'&&s.method==='MAR'&&day(s.validFrom)&&day(s.validUntil)&&s.date>=s.validFrom&&s.date<s.validUntil,'FX_CONTRACT');
+   const r=io.readKmb(s,scope);
+   if(!r)return {status:503,reason:'EXACT_FX_NOT_OBSERVED'};
+   if(r.status&&r.status!==200)return r;
+   ok(r.rawSha===io.hashBytes(r.bytes)&&r.rawFormat==='KMB_DATED_ENVELOPE','FX_BYTES');
+   return observed(s,r.bytes,r.observedAt,{rawFormat:r.rawFormat});
+  });
+ }
+ return {batch};
+}
+
+// Bind the existing exact KOFIA reader and KMB source-only collector, with
+// caller-verified current contract, date and historical FX overlap. The NH
+// private library is reused as one session; no new login or fallback token.
+function _makeC42GasFreshSourcePort734_(legacyCfg,env,scopePort){
+ const hashBytes=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ return _makeC42FreshSourcePort734_({hash:env.hash,hashBytes,now:env.now,verifyScope:scopePort.verifyScope,stillCurrent:scopePort.stillCurrent,
+  nhBinding:(scope,specs)=>{
+   const library=typeof NhShared734==='undefined'?null:NhShared734;
+   const auth=_ownerNhConnection734_(env.get('NH_LIBRARY_OWNER_BINDING734'),env.get('NH_LIBRARY_OWNER_PROOF734'),library);
+   const contract=scopePort.verifyNhContract(scope,specs,auth);
+   return contract?.verified===true&&auth?{library,auth:{...auth,nhUnadjustedReviewed:true},contractSha:contract.contractSha}:null;
+  },
+  readKofia:(s,scope)=>scopePort.verifyKofiaContract(s,scope)===true?
+    _readKofiaHanwhaDisclosureGas734_(env,legacyCfg,{code:s.asset,from:s.sourceDate,to:s.sourceDate}):{status:403},
+  readKmb:(s,scope)=>{
+   const basis=scopePort.verifiedKmbBasis(s,scope);
+   if(basis?.verified!==true||basis.contractSha!==s.contractSha||basis.target!==s.sourceDate||!Array.isArray(basis.existing))return {status:403};
+   let saved=null;
+   const result=_ownerCollectKmbDatedMar734_(s.sourceDate,basis.existing,s.closed??[],(bytes,meta)=>{saved={bytes,rawSha:meta.rawSha,observedAt:Date.parse(meta.observedAt),rawFormat:'KMB_DATED_ENVELOPE'};});
+   return ['APPEND_CANDIDATE_ONLY','APPEND_BATCH_CANDIDATE_ONLY','UNCHANGED_EXACT_MATCH'].includes(result?.status)&&saved?saved:null;
+  }});
+}
+
+// After the initial migration, ordinary next-date work must never read the
+// full legacy ledger or create another migration/archive baseline. The head
+// is the authoritative verified native checkpoint. The input adapter binds
+// a bounded append delta and existing global-ID proof, and the calendar port
+// proves the next obligation (including holiday/month-seal decisions).
+function _makeC42NativeNextPlan734_(io,cfg){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),h=x=>io.hash(c(x)),
+  hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),day=_makeConfirmedCanonicalDayValidator_(),
+  ok=(x,k)=>{if(!x)throw Error('C42_NEXT_'+k);};
+ ok(cfg?.scope==='C4_ISOLATED734'&&['hash','readHead','readLocal','verifyObligation','verifyDelta','verifyLedgerProof','readNavAnchors'].every(k=>typeof io[k]==='function'),'PORT');
+ const read=(r,kind)=>{
+  ok(r?.kind===kind&&hex(r.sha)&&typeof r.id==='string','REF');
+  const text=io.readLocal(r);ok(typeof text==='string'&&io.hash(text)===r.sha,'HASH');
+  const e=JSON.parse(text);ok(e.epoch===cfg.epoch&&e.kind===kind&&c(e)===text,'ENVELOPE');return e.body;
+ };
+ function compile(obligation,delta){
+  const head=io.readHead();ok(head&&same(head,obligation?.base)&&same(head,delta?.base),'HEAD');
+  const base=_c41Expand734_(read(head,'monthCommit'),r=>read(r,r.kind));
+  ok(base.schema==='C4_PACKED_COMMIT_V1'&&day(base.date)&&hex(base.ledgerRoot)&&base.date<obligation.date&&day(obligation.date)&&
+   obligation.scope==='C42_NATIVE_NEXT_OBLIGATION'&&obligation.priorDate===base.date&&
+   io.verifyObligation(obligation,head,base)===true,'OBLIGATION');
+  const date=obligation.date,month=date.slice(0,7),sameMonth=base.month===month;
+  ok(sameMonth?!base.sealed:base.sealed&&base.nextOpening&&
+   new Date(Date.parse(base.date+'T00:00:00Z')+86400000).toISOString().slice(0,7)===month,'MONTH_TRANSITION');
+  const master=read(base.master,'referenceData'),nextMaster=delta.master??master.data;
+  ok(delta.scope==='C42_NATIVE_INPUT_DELTA'&&delta.date===date&&delta.priorLedgerRoot===base.ledgerRoot&&hex(delta.ledgerRoot)&&
+   Array.isArray(delta.ledger)&&Array.isArray(delta.fundUnits)&&delta.ledger.length<=1024&&delta.fundUnits.length<=128&&
+   io.verifyDelta(delta,head,base,master)===true,'DELTA');
+  const inputs={referenceData:nextMaster};
+  for(const k of ['ledger','fundUnits','nav','closingPrices','fx']){
+   const prior=sameMonth?base.period[k].data:[],extra=k==='ledger'?delta.ledger:k==='fundUnits'?delta.fundUnits:[];
+   const ix=k==='fundUnits'?3:0;
+   ok(Array.isArray(prior)&&extra.every(r=>Array.isArray(r)&&day(r[ix])&&r[ix]>base.date&&r[ix]<=date&&r[ix].slice(0,7)===month),'APPEND');
+   inputs[k]=prior.concat(extra);
+  }
+  _validateConfirmedFinancialLedgerRows_(inputs.ledger,date,k=>{throw Error('C42_NEXT_LEDGER_'+k);});
+  const ids=inputs.ledger.map(r=>r[13]);
+  ok(new Set(ids).size===ids.length&&io.verifyLedgerProof(delta,month,ids,inputs.ledger,base.ledgerRoot)===true,'GLOBAL_ID');
+  const cal=obligation.calendar;
+  ok(Array.isArray(cal)&&cal.length<=128&&typeof obligation.requireFx==='boolean'&&
+   new Set(cal.map(s=>s.asset)).size===cal.length&&cal.every(s=>s.date===date&&day(s.sourceDate)&&
+   ['NH','KOFIA','KMB'].includes(s.source)&&hex(s.contractSha)&&hex(s.calendarSha)),'CALENDAR');
+  // Only bounded NAV anchors with exact prior-checkpoint lineage. No full
+  // historical scan. The old parser still independently checks class/rows.
+  const anchors=[];
+  for(const spec of cal.filter(s=>s.source==='KOFIA')){
+   const a=io.readNavAnchors(spec,head,base,inputs.nav);
+   ok(a?.verified===true&&same(a.head,head)&&Array.isArray(a.rows)&&a.rows.length<=32&&
+    a.rows.every(r=>r[1]===spec.asset&&day(r[4])&&r[4]<date)&&new Set(a.rows.map(r=>r[4])).size<=3,'NAV_ANCHORS');
+   anchors.push(...a.rows);
+  }
+  const plan={date,requireFx:obligation.requireFx,genesis:false,base:head,inputs,ledgerRoot:delta.ledgerRoot,
+   calendar:cal,anchors,seal:obligation.seal===true,...(obligation.closedSeal===true?{closedSeal:true,carryHeadSha:head.sha}:{})};
+  // Concurrent write or policy change invalidates preparation. A later CAS
+  // verifies the head again; compilation itself never writes or grants.
+  ok(same(io.readHead(),head),'HEAD_DRIFT');
+  return {status:'NATIVE_PLAN_READY',plan,planSha:h(plan),head,readOnly:true,legacyReads:0,
+   verifyGlobalIds:(keys,m,root,rows)=>m===month&&root===delta.ledgerRoot&&same(keys,ids)&&same(rows,inputs.ledger)&&
+    io.verifyLedgerProof(delta,month,keys,rows,base.ledgerRoot)===true};
+ }
+ return {compile};
 }

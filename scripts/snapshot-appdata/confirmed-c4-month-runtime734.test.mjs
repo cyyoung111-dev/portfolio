@@ -1568,3 +1568,161 @@ test('C42 damaged compact backup locator resets only derived debt and resumes in
  let n=0;while(x.run().backupPending)assert.ok(++n<10);
  assert.equal(x.env.count,1);eq(x.env.state.backed,head);assert.equal(x.owner().restore(head).display.latest.count,18);
 });
+
+// Fresh transport tests: no live provider, use exact legacy shared-library
+// shape and actual owner/parser/RAW/checkpoint pipeline.
+vm.runInContext(load('owner-nh-operating-wire734'),ctx);
+function freshFixture(n=4){
+ const x=ownerFixture(n),stats={begin:0,finish:0,quote:0,scope:0,checks:0},grant={grantSha:hash('fresh-grant'),planSha:hash('fresh-plan'),releaseSha:hash('fresh-release'),until:x.env.t+100000};
+ let block=null,bad=null,revoked=false;
+ const library={nhBeginRegular734(){stats.begin++;return {status:'ok',leaseId:'test-lease'}},
+  nhDailyClose734({input}){stats.quote++;x.env.t+=100;const code=input.iem_cd;
+   if(block===code)return {status:429,retryAfter:x.env.t+3000};
+   const text=bad===code?'{}':JSON.stringify({Output_0:[{iem_cd:code,bsop_date:x.p.date,stck_clpr:120}]});
+   return {status:200,bytes:Buffer.from(text),text};},
+  nhFinishRegular734(){stats.finish++;return {status:'ok'}}};
+ const ports={hash,hashBytes:hash,now:()=>x.env.t,verifyScope:(a,requested)=>{stats.scope++;return {scope:'C42_EXACT_SOURCE_ONLY',verified:!revoked,
+  requested,grantSha:a.grantSha,planSha:a.planSha,releaseSha:a.releaseSha,until:a.until}},
+  stillCurrent:()=>{stats.checks++;return !revoked;},
+  nhBinding:()=>({library,contractSha:hash('NH'),auth:{reviewed:true,nhUnadjustedReviewed:true,proof:'synthetic-only',consumerSha:hash('consumer')}}),
+  readKofia:()=>null,readKmb:()=>null};
+ const port=ctx._makeC42FreshSourcePort734_(ports);
+ const getSpecs=()=>x.p.calendar.map(s=>({...s,key:hash(c([x.f.cfg.epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]))}));
+ x.io.withSourceBatch=(s,limit,consume)=>port.batch(s,limit,consume,grant);
+ return {x,stats,ports,port,grant,getSpecs,block:v=>block=v,bad:v=>bad=v,revoke:()=>revoked=true};
+}
+test('C42 fresh NH: one session for all due assets, exact official bytes, actual owner publication and independent restore',()=>{
+ const f=freshFixture(12),x=f.x;
+ const out=x.run();assert.equal(out.financial,'READ_BACK');
+ eq([f.stats.begin,f.stats.quote,f.stats.finish,f.stats.scope],[1,12,1,1]);
+ const restored=x.owner().restore(x.env.state.head);
+ assert.equal(restored.display.latest.value,14400);
+ const ref=restored.manifest.sourceRefs.find(r=>r.kind==='rawReceiptSet');
+ const records=JSON.parse(x.f.texts.get(ref.id)).body.receipts;
+ assert.equal(records.length,12);
+ assert.ok(records.every(r=>r.observationScope==='C42_EXACT_SOURCE_ONLY'&&r.publishedAt===null&&typeof r.observationSha==='string'));
+ const before=clone(f.stats);x.env.t+=15000;assert.equal(x.run().status,'IDLE_NO_EXTERNAL_IO');eq(f.stats,before);
+ console.log('C42_FRESH_SESSION_METER',JSON.stringify({assets:12,unbatchedLifecycleCalls:36,batchedLifecycleCalls:f.stats.begin+f.stats.quote+f.stats.finish,
+   providerQuoteCalls:f.stats.quote,scopeChecks:f.stats.scope,simulatedProviderLatencyMs:1200}));
+});
+test('C42 source throttling stops rest of shared NH session, saves completed siblings, retries only outstanding assets',()=>{
+ const f=freshFixture(6),x=f.x;
+ const keys=f.getSpecs().slice().sort((a,b)=>a.key.localeCompare(b.key));f.block(keys[2].asset);
+ const first=x.run();assert.equal(first.financial,'PENDING');assert.equal(f.stats.quote,3);
+ assert.equal(first.states.filter(s=>s==='SATISFIED').length,2);assert.equal(first.states.filter(s=>s==='WAIT').length,4);
+ f.block(null);x.env.t+=4000;const next=x.run();assert.equal(next.financial,'READ_BACK');assert.equal(f.stats.quote,7);
+ assert.equal(f.stats.begin,2);assert.equal(f.stats.finish,2);
+});
+test('C42 malformed later source cannot erase earlier acquired evidence or publish false result',()=>{
+ const f=freshFixture(5),x=f.x;
+ const keys=f.getSpecs().slice().sort((a,b)=>a.key.localeCompare(b.key));f.bad(keys[2].asset);
+ assert.throws(()=>x.run(),/INDEPENDENT_NH_CLOSE_SCHEMA/);
+ assert.equal(x.env.count,0);assert.ok(x.env.slot);assert.equal(f.stats.quote,3);
+ f.bad(null);assert.equal(x.run().financial,'READ_BACK');assert.equal(f.stats.quote,6);
+});
+test('C42 fresh scope mismatched, revoked, time exhausted: no NH session or provider call',()=>{
+ const f=freshFixture(2),s=f.getSpecs(),g=f.grant;
+ f.port.batch(s,f.x.env.t+20,()=>assert.fail('must not call'),g);
+ assert.equal(f.stats.begin,0);
+ const altered=ctx._makeC42FreshSourcePort734_({...f.ports,verifyScope:(a,r)=>({...f.ports.verifyScope(a,r),planSha:hash('wrong-plan')})});
+ assert.throws(()=>altered.batch(s,g.until,()=>{},g),/AUTHORITY/);assert.equal(f.stats.begin,0);
+ f.revoke();assert.throws(()=>f.port.batch(s,g.until,()=>{},g),/AUTHORITY/);assert.equal(f.stats.quote,0);
+});
+test('C42 missing exact NAV observation differs from non-publication and cannot fabricate FX',()=>{
+ const f=freshFixture(1),s={...f.getSpecs()[0],source:'KOFIA',asset:'F00002',contractSha:hash('NAV')};
+ let got;f.port.batch([s],f.grant.until,(ss,receive)=>{got=receive(ss[0])},f.grant);
+ assert.equal(got.status,503);assert.equal(got.reason,'EXACT_DISCLOSURE_NOT_OBSERVED');
+ const fx={...s,source:'KMB',asset:'USD',method:'MAR',validFrom:'2026-01-01',validUntil:'2026-12-30'};
+ assert.throws(()=>f.port.batch([fx],f.grant.until,(ss,receive)=>receive(ss[0]),f.grant),/FX_CONTRACT/);
+ assert.equal(f.stats.quote,0);
+});
+test('C42 native rolling plan consumes one exact current checkpoint, not full legacy history, across month seal and next trading day',()=>{
+ const x=ownerFixture(2);const old=x.p.date;
+ assert.equal(x.run().financial,'READ_BACK');
+ const reads={head:0,local:0,legacy:0},root=x.p.ledgerRoot;
+ const cfg={epoch:x.f.cfg.epoch,scope:'C4_ISOLATED734'};
+ let obligation,delta;
+ const compile=ctx._makeC42NativeNextPlan734_({hash,readHead:()=>{reads.head++;return clone(x.env.state.head)},
+  readLocal:r=>{reads.local++;return x.f.texts.get(r.id)},verifyObligation:o=>o===obligation,
+  verifyDelta:d=>d===delta,verifyLedgerProof:(d,m,ids,rows,prior)=>d===delta&&prior===d.priorLedgerRoot&&ids.every((v,i)=>rows[i][13]===v),
+  readNavAnchors:()=>assert.fail('no NAV in registered holdings')},cfg);
+ const seal='2026-12-31',head=clone(x.env.state.head);
+ obligation={scope:'C42_NATIVE_NEXT_OBLIGATION',priorDate:old,date:seal,base:head,requireFx:false,seal:true,closedSeal:true,
+  calendar:x.p.calendar.map(s=>({...s,date:seal,sourceDate:old,session:'CLOSED',carryHeadSha:head.sha}))};
+ delta={scope:'C42_NATIVE_INPUT_DELTA',date:seal,base:head,priorLedgerRoot:root,ledgerRoot:root,ledger:[],fundUnits:[]};
+ const a=compile.compile(obligation,delta),sealReads=clone(reads);
+ assert.equal(a.status,'NATIVE_PLAN_READY');assert.equal(a.legacyReads,0);assert.equal(a.plan.inputs.ledger.length,2);
+ Object.assign(x.p,clone(a.plan));x.env.t=Date.parse(seal+'T17:00:00+09:00');
+ x.io.verifyGlobalIds=a.verifyGlobalIds;
+ assert.equal(x.run().financial,'READ_BACK');assert.equal(x.calls.length,2);
+ const next='2027-01-04',monthHead=clone(x.env.state.head);
+ obligation={scope:'C42_NATIVE_NEXT_OBLIGATION',priorDate:seal,date:next,base:monthHead,requireFx:false,
+  calendar:x.p.calendar.map(s=>({...s,date:next,sourceDate:next,session:'OPEN',firstDue:Date.parse(next+'T16:00:00+09:00')}))};
+ delta={scope:'C42_NATIVE_INPUT_DELTA',date:next,base:monthHead,priorLedgerRoot:root,ledgerRoot:root,ledger:[],fundUnits:[]};
+ const b=compile.compile(obligation,delta);
+ assert.equal(b.plan.inputs.ledger.length,0);assert.equal(b.plan.inputs.closingPrices.length,0);assert.equal(b.legacyReads,0);
+ delete x.p.closedSeal;delete x.p.carryHeadSha;Object.assign(x.p,clone(b.plan));x.env.t=Date.parse(next+'T17:00:00+09:00');x.io.verifyGlobalIds=b.verifyGlobalIds;
+ assert.equal(x.run().financial,'READ_BACK');assert.equal(x.calls.length,4);
+ assert.equal(x.owner().restore(x.env.state.head).display.latest.value,2400);
+ console.log('C42_NATIVE_PLAN_METER',JSON.stringify({seal:sealReads,next:{head:reads.head-sealReads.head,local:reads.local-sealReads.local,legacy:0}}));
+});
+test('C42 native next plan rejects stale head, unauthorized date jump, historical mutations and duplicate trade IDs',()=>{
+ const x=ownerFixture();assert.equal(x.run().financial,'READ_BACK');
+ const cfg={epoch:x.f.cfg.epoch,scope:'C4_ISOLATED734'},base=clone(x.env.state.head),date='2026-12-31',root=x.p.ledgerRoot;
+ const o={scope:'C42_NATIVE_NEXT_OBLIGATION',priorDate:x.p.date,date,base,requireFx:false,seal:true,closedSeal:true,
+  calendar:x.p.calendar.map(s=>({...s,date,sourceDate:x.p.date,session:'CLOSED',carryHeadSha:base.sha}))};
+ const d={scope:'C42_NATIVE_INPUT_DELTA',date,base,priorLedgerRoot:root,ledgerRoot:root,ledger:[],fundUnits:[]};
+ let authorized=true,drift=false,n=0;
+ const p=ctx._makeC42NativeNextPlan734_({hash,readHead:()=>drift&&++n===2?{...base,sha:hash('changed')}:clone(base),
+  readLocal:r=>x.f.texts.get(r.id),verifyObligation:()=>authorized,verifyDelta:()=>true,verifyLedgerProof:()=>true,readNavAnchors:()=>null},cfg);
+ authorized=false;assert.throws(()=>p.compile(o,d),/OBLIGATION/);authorized=true;
+ d.ledger=[clone(x.p.inputs.ledger[0])];assert.throws(()=>p.compile(o,d),/APPEND/);
+ d.ledger[0][0]=date;assert.throws(()=>p.compile(o,d),/GLOBAL_ID|LEDGER/);d.ledger=[];
+ drift=true;assert.throws(()=>p.compile(o,d),/HEAD_DRIFT/);
+});
+test('C42 exact approved early observation is not discarded by a later scheduled attempt; early bound is explicit',()=>{
+ const f=retainedNhFixture(),x=f.x;
+ x.p.calendar=f.specs.map(s=>({...s,earliestObservation:s.firstDue,firstDue:f.stamp+30000}));
+ x.env.t=f.stamp+60000;x.io.receive=s=>f.reader.read(s,f.pin);
+ assert.equal(x.run().financial,'READ_BACK');assert.equal(x.calls.length,0);
+ const late=retainedNhFixture();late.x.p.calendar=late.specs.map(s=>({...s,firstDue:late.stamp+30000}));
+ late.x.env.t=late.stamp+60000;late.x.io.receive=s=>late.reader.read(s,late.pin);
+ assert.throws(()=>late.x.run(),/C42_SOURCE_SCOPE/);
+});
+test('C42 inactive host routes retained evidence first, only exact newly permitted missing asset to fresh transport, no production access',()=>{
+ const f=retainedNhFixture(),cfg={epoch:'candidate_123456789012',projectId:'synthetic-project',scope:'C4_ISOLATED734'},
+  specs=f.specs,plan={date:specs[0].date,calendar:specs},roles={dispatch:'d',backup:'b',control:'c'};
+ const compiled={readOnly:true,plan,planSha:hash(c(plan)),retained:new Map([[c([specs[0].asset,'NH',specs[0].sourceDate,specs[0].contractSha,specs[0].calendarSha]),f.pin]]),idx:{verifyGlobalIds:()=>true}};
+ compiled.retainedSha=hash(c([...compiled.retained]));
+ const body={epoch:cfg.epoch,projectId:cfg.projectId,captureSha:hash('capture'),archiveSha:hash('archive'),shadowSha:hash('shadow'),planSha:compiled.planSha,retainedSha:compiled.retainedSha,roles};
+ const prepared={...body,releaseSha:hash(c(body)),compiled},t=f.stamp+60000;
+ const raw={scope:cfg.scope,epoch:cfg.epoch,releaseSha:prepared.releaseSha,planSha:compiled.planSha,pending:false,verified:true,from:t-1000,until:t+10000,
+  physical:['d','b','c'],backupUid:'b',collect:true,finance:true,backup:true};
+ const grant={...raw,grantSha:hash(c(raw))},approval={scope:'C42_ACCEPT_INACTIVE_RELEASE',ownerApproved:true,releaseSha:prepared.releaseSha,grantSha:grant.grantSha,approvedAt:raw.from,expiresAt:raw.until};
+ let fresh=0,verified=0;
+ const host=ctx._makeC42InactiveHost734_(cfg,{hash,now:()=>t,isOwner:()=>true,readCandidateApproval:()=>approval,verifyCandidateApproval:x=>x===approval,
+  readFence:()=>({scope:'C42_INACTIVE_FENCE',releaseSha:prepared.releaseSha,captureSha:prepared.captureSha,candidateIsolated:true,productionWriteOpen:false,pending:false}),
+  readCandidateNavGroup:()=>null,measure:()=>true,verifyReadScope:()=>null,readArchive:()=>null,sourceReader:f.reader,display:f.x.io.display,
+  freshSource:{batch(ss,limit,consume,auth){fresh+=ss.length;assert.equal(auth.grantSha,grant.grantSha);assert.equal(auth.planSha,compiled.planSha);consume(ss,()=>({status:503}))}}},prepared);
+ const full=specs.map(s=>({...s,key:hash(c([cfg.epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]))}));
+ assert.equal(host.verifyOwnerGrant(grant,{triggerUid:'c'}),false);
+ assert.equal(host.verifyOwnerGrant(grant,{triggerUid:'d'}),true);
+ host.withSourceBatch(full,t+5000,(ss,receive)=>{for(const s of ss){const r=receive(s);if(r.status===200)verified++;}});
+ eq([verified,fresh],[1,1]);
+ assert.throws(()=>host.withSourceBatch([{...full[1],firstDue:full[1].firstDue-1}],t+5000,()=>{}),/EXACT_PLAN/);
+ assert.equal(fresh,1);
+});
+test('C42 call meter: identical twelve holdings with per-asset vs shared sessions, exact financial and restore parity',()=>{
+ function measure(shared){
+  const f=freshFixture(12),x=f.x;
+  if(!shared)x.io.withSourceBatch=(ss,limit,consume)=>{for(const s of ss)f.port.batch([s],limit,consume,f.grant)};
+  const start=performance.now(),result=x.run(),elapsed=performance.now()-start;
+  assert.equal(result.financial,'READ_BACK');
+  const r=x.owner().restore(x.env.state.head);
+  return {calls:f.stats.begin+f.stats.quote+f.stats.finish,stats:f.stats,rows:r.result.rows,elapsed};
+ }
+ const before=measure(false),after=measure(true);
+ assert.equal(before.calls,36);assert.equal(after.calls,14);eq(before.rows,after.rows);
+ assert.equal(before.stats.quote,after.stats.quote);assert.equal(before.stats.scope,12);assert.equal(after.stats.scope,1);
+ console.log('C42_ACTUAL_SESSION_AB',JSON.stringify({before:{calls:before.calls,stats:before.stats,localMs:before.elapsed},after:{calls:after.calls,stats:after.stats,localMs:after.elapsed}}));
+});

@@ -162,17 +162,17 @@ function _makeC4Owner734_(io,cfg){
   }
   return restored;
  }
- function provider(s,p){
+ function provider(s,p,receive=io.receive){
   const target=s.sourceDate,at=now();
   let res;
   try{
    if(s.source==='KOFIA'&&s.inbox){
     const x=_readKofiaHanwhaDisclosureInbox734_(s.inbox.id,target,io.mailbox,s.asset);
-    if(!x)return {status:'UNPUBLISHED'};
+    if(!x)return {status:'TRANSIENT'}; // mailbox absence is not a provider non-publication statement
     ok(x.sha===s.inbox.receiptSha&&Number.isSafeInteger(s.inbox.publishedAt),'MAILBOX_SCOPE');
     res={status:200,provider:s.source,asset:s.asset,contractSha:s.contractSha,bytes:x.bytes,
       publishedAt:s.inbox.publishedAt,observedAt:Date.parse(JSON.parse(x.text).observedAt)};
-   }else res=io.receive(s);
+   }else res=receive(s);
   }catch(e){
    if(e?.code==='PROVIDER_TIMEOUT')return {status:'TRANSIENT'};
    throw e;
@@ -182,13 +182,15 @@ function _makeC4Owner734_(io,cfg){
   if(res.status===204)return {status:'UNPUBLISHED'};
   const observedOnly=res.publicationBasis==='OBSERVED_BY';
   const availableBy=observedOnly?res.availableBy:res.publishedAt;
+  const fresh=observedOnly&&res.observationScope==='C42_EXACT_SOURCE_ONLY';
   ok(res.status===200&&res.asset===s.asset&&res.provider===s.source&&res.contractSha===s.contractSha&&
-    Number.isSafeInteger(res.observedAt)&&res.observedAt>=s.firstDue&&res.observedAt<=now()&&
+    Number.isSafeInteger(res.observedAt)&&res.observedAt>=(s.earliestObservation??s.firstDue)&&res.observedAt<=now()&&
     Number.isSafeInteger(availableBy)&&availableBy<=res.observedAt&&kst(availableBy)>=target&&
-    (!observedOnly||(res.publishedAt===null&&availableBy===res.observedAt&&hex(res.retainedReceiptSha)))&&
+    (!observedOnly||(res.publishedAt===null&&availableBy===res.observedAt&&(fresh?hex(res.observationSha):hex(res.retainedReceiptSha))))&&
     (!res.rawFormat||(s.source==='KMB'&&observedOnly&&res.rawFormat==='KMB_DATED_ENVELOPE')),'ORIGIN');
   const text=io.utf8(res.bytes),rawSha=io.hashBytes(res.bytes);
   ok(hex(rawSha)&&hash(text)===rawSha,'BYTES');
+  if(fresh)ok(res.observationSha===h([s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,res.observedAt,rawSha]),'OBSERVATION');
   let row;
   if(s.source==='NH'){
    const parsed=_collectIndependentNhClose734_({date:target,codes:[s.asset]},{hash,hashBytes:io.hashBytes,now:()=>at,
@@ -214,7 +216,7 @@ function _makeC4Owner734_(io,cfg){
   }
   const receipt={key:s.key,source:s.source,asset:s.asset,sourceDate:target,date:s.date,row,rawSha,
    contractSha:s.contractSha,calendarSha:s.calendarSha,publishedAt:res.publishedAt,observedAt:res.observedAt,
-   ...(observedOnly?{publicationBasis:'OBSERVED_BY',availableBy,retainedReceiptSha:res.retainedReceiptSha,...(res.rawFormat?{rawFormat:res.rawFormat}:{})}:{})};
+   ...(observedOnly?{publicationBasis:'OBSERVED_BY',availableBy,...(fresh?{observationScope:res.observationScope,observationSha:res.observationSha}:{retainedReceiptSha:res.retainedReceiptSha}),...(res.rawFormat?{rawFormat:res.rawFormat}:{})}:{})};
   return {receipt,record:{provider:s.source,asset:s.asset,sourceDate:target,effectiveDate:s.date,
    rawSha,encoding:'base64',text:io.encode(res.bytes),receiptSha:h(receipt)}};
  }
@@ -281,7 +283,8 @@ function _makeC4Owner734_(io,cfg){
     }
     continue;
    }
-   ok(Number.isSafeInteger(s.firstDue)&&s.firstDue>=Date.parse(date+'T00:00:00+09:00'),'DUE_DAY');
+   ok(Number.isSafeInteger(s.firstDue)&&s.firstDue>=Date.parse(date+'T00:00:00+09:00')&&
+    (s.earliestObservation===undefined||(Number.isSafeInteger(s.earliestObservation)&&s.earliestObservation>=Date.parse(date+'T00:00:00+09:00')&&s.earliestObservation<=s.firstDue)),'DUE_DAY');
    ok(s.session==='OPEN'&&s.sourceDate===date&&Number.isSafeInteger(s.pollCostMs)&&s.pollCostMs>0,'EXACT_DATE');
    if(s.source==='KOFIA'&&s.sameDay!==true&&kst(s.firstDue)===date){holds.push('NAV_OBSERVATION');continue;}
    if(s.source==='KMB'&&(s.method!=='MAR'||!day(s.validFrom)||!day(s.validUntil)||date<s.validFrom||date>=s.validUntil)){holds.push('FX_CONTRACT');continue;}
@@ -411,12 +414,26 @@ function _makeC4Owner734_(io,cfg){
    }
    function collect(t,limit){
     let raw=null;const batch=[],accepted=[];
-    for(const {spec:s} of source.due(p,a,32)){
-     if(!guard()||io.checkPoll?.()===false||now()+s.pollCostMs+a.cost.source>=limit)break;
-     const result=provider(s,p);
-     if(result.record)batch.push({...result,s});
-     else accepted.push([s,{...result,verified:true,key:s.key,sourceDate:s.date,sha:h([s.key,result,now()])}]);
+    // A single source phase can share one provider session; verified work
+    // already collected is checkpointed even if a later provider fails.
+    let failure=null;
+    const polls=source.due(p,a,32).map(x=>x.spec);
+    const groups=io.withSourceBatch?[...new Set(polls.map(s=>s.source))].map(k=>polls.filter(s=>s.source===k)):[polls];
+    function gather(specs,receive){
+     for(const s of specs){
+      if(!guard()||io.checkPoll?.()===false||now()+s.pollCostMs+a.cost.source>=limit)return;
+      const result=provider(s,p,receive);
+      if(result.record)batch.push({...result,s});
+      else accepted.push([s,{...result,verified:true,key:s.key,sourceDate:s.date,sha:h([s.key,result,now()])}]);
+     }
     }
+    try{
+     for(const group of groups){
+      if(!guard()||io.checkPoll?.()===false||now()+a.cost.source>=limit)break;
+      if(io.withSourceBatch)io.withSourceBatch(group,limit,(specs,receive)=>gather(specs,receive));
+      else gather(group,io.receive);
+     }
+    }catch(e){failure=e;}
     if(batch.length){
       rawHint=io.rawTailHint?.()??null;reusedPacks=new Map();
       const z=codec.plan(batch.map(x=>x.record)),packs=z.packs.map(x=>put('rawPack',x.envelope.body));
@@ -434,6 +451,7 @@ function _makeC4Owner734_(io,cfg){
     }
     for(const [s,v] of accepted)source.accept(s,a,v);
      if(accepted.length){checkpointRows();save(0,raw);}
+    if(failure)throw failure;
     return {status:ready()?'DONE':states().some(x=>x.state==='DENIED')?'HELD':'WAIT'};
    }
    const out=_runC4Dispatcher734_({now,date:()=>date,readCompactGate:()=>null,verifyGate:()=>false,readPhasePlan:plan,
