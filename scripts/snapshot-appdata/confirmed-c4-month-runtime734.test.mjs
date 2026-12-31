@@ -2395,3 +2395,166 @@ test('C44 durable capture unknown before approval expiry never manufactures fina
  assert.equal(f.api.runSource(f.grant,d,f.api.key(s),f.now()+20000).status,'CAPTURE_WAIT');
  const r=f.api.commitFinance(f.grant,f.finish(p));assert.equal(r.status,'WAIT');assert.equal(f.counts.query,0);
 });
+
+
+// C45 unified candidate: exact existing RAW format and orchestrator fixtures.
+vm.runInContext(load('confirmed-c45-unified-process734'),ctx);
+function c45Fixture(n=2){
+ const epoch='candidate_C45_test_123456',cfg={scope:'C45_ISOLATED734',epoch,maxBytes:8192};let now=Date.parse('2026-12-30T09:00:00+09:00');
+ const pages=new Map(),pointers=new Map(),due=new Map(),attempts=new Map(),routes=new Map(),stats={query:0,headWrites:0,cas:0,rawWrites:0,backup:0,reads:0};
+ let status=200,failAt=0,lost=false,lostAfterCapture=false,failSave=false,unknown=false,actualHead=null,deny=false,routeAllowed=true,routeRecovery=false;
+ const g={approved:true},scope=(grant,r)=>grant.approved===true&&!deny,ref=(kind,sha)=>({kind,sha,id:'file-'+sha});
+ const io={hash,bytes:t=>Buffer.byteLength(t),now:()=>now,verifyScope:scope,
+  readGate:()=>({verified:true,nextDue:Math.min(Number.MAX_SAFE_INTEGER,...due.values())}),
+  verifySeed:m=>m.pendingCount===3&&m.rawCount===4,readPointer:d=>clone(pointers.get(d)??null),
+  casPointer(d,b,n,t,a,o){if(!scope(a,o)||c(pointers.get(d)??null)!==c(b))return false;pointers.set(d,clone(n));due.set(d,t);stats.cas++;if(lost){lost=false;throw Error('ACK_LOST')}return true},
+  ensureLocal(r,t){assert.equal(hash(t),r.sha);if(!pages.has(r.sha)){pages.set(r.sha,t);if(r.kind==='rawPack')stats.rawWrites++}return {verified:true,ref:ref(r.kind,r.sha),text:pages.get(r.sha)}},
+  readLocal:r=>{stats.reads++;return pages.get(r.sha)},
+  verifyPlan:(p,old,g,reuse)=>p.specs.length>0||!!p.noDemandProof,verifyQuery:()=>routeAllowed,
+  queryBatch(specs,g,ctx,end,consume){for(const s of specs)consume(s,()=>{stats.query++;const v=failAt&&stats.query===failAt?503:status;return v===200?{status:200,state:'VERIFIED',text:'official '+s.asset,date:s.sourceDate}:{status:v,scope:'ROUTE',retryAfter:now+10000}})},
+  verifyObservation:(s,r,a,g,ctx)=>r.status===200?{verified:true,key:api.key(s),sourceDate:s.sourceDate,observedAt:now,rawSha:hash(r.text),encoding:'utf8',text:r.text,receipt:{date:s.sourceDate,asset:s.asset}}:null,
+  readAttempt:id=>attempts.has(id)?{status:'FOUND',...clone(attempts.get(id))}:{status:unknown?'UNKNOWN':'ABSENT'},
+  saveAttempt(id,p){if(failSave)throw Error('SAVE');assert.ok(!attempts.has(id)||c(attempts.get(id))===c(p));attempts.set(id,clone(p));if(lostAfterCapture)throw Error('ACK_LOST');return true},
+  verifyAttempt:(x,a,s,g,ctx)=>x.key===api.key(s)&&x.sourceDate===s.sourceDate&&x.planGeneration===ctx.generation&&pages.has(x.receipt.sha)?{verified:true,attemptId:a.id,...x}:null,
+  verifyAbsence:(a,s,x)=>x?.status==='ABSENT',routeState:k=>routes.get(k)??null,
+  noteRoute(k,v){routes.set(k,v);for(const d of pointers.keys()){const body=JSON.parse(pages.get(pointers.get(d).sha)).body;
+   const values=body.items.filter(x=>x.state!=='VERIFIED'&&x.state!=='BLOCKED').map(x=>Math.max(x.nextDue,x.attempt?0:routes.get(api.route(x.spec))?.until??0));
+   due.set(d,body.finance.status==='VERIFIED'?Number.MAX_SAFE_INTEGER:body.items.every(x=>x.state==='VERIFIED')?0:Math.min(Number.MAX_SAFE_INTEGER,...values));}return true},
+  verifyRouteRecovery:()=>routeRecovery,dueDates:()=>[...due.entries()].filter(x=>x[1]<=now).map(x=>x[0]).slice(0,32),
+  financeWork:b=>({workSha:hash(c([b.date,b.planSha,b.generation,b.items.map(i=>i.proof)])),date:b.date}),
+  verifyFinanceWork:(w,b)=>b.items.every(i=>i.state==='VERIFIED'),
+  finishFinance:(r,w)=>r.head?.sha===actualHead?.sha&&r.workSha===w.workSha,
+  verifyRaw:r=>hash(r.text)===r.rawSha,findVerifiedMember:()=>null,verifyMember:()=>false};
+ const rt={apply(w){if(actualHead?.workSha===w.workSha)return {status:'NO_CHANGE',head:actualHead,workSha:w.workSha};actualHead={kind:'monthCommit',sha:hash(w.workSha),workSha:w.workSha};stats.headWrites++;return {status:'COMMITTED',head:actualHead,workSha:w.workSha}},backupStep(){stats.backup++;return {status:'IDLE'}}};
+ const api=ctx._makeC45Unified734_(io,cfg,rt),d='2026-12-30',spec=(i=0,route='common')=>({date:d,sourceDate:d,asset:'asset'+i,classId:'class'+i,source:'official',route,contractSha:hash('contract'),calendarSha:hash('calendar'),authorityGeneration:hash('scope1'),session:'OPEN',firstDue:now-1000,retryMs:1000,costMs:1000});
+ const plan=(ss=Array.from({length:n},(_,i)=>spec(i)),gen=1,prior=null)=>{const p={date:d,generation:gen,previousPlanSha:prior,inputStamp:hash('ledger'+gen),financeVersion:hash('calc'),specs:ss};p.planSha=api.identity(p);return p};
+ const deadline=()=>({hardEnd:now+60000,claimUntil:now+60000,leaseUntil:now+60000,saveReserveMs:10000,financeCostMs:1000});
+ return {api,io,g,d,spec,plan,deadline,stats,body:()=>JSON.parse(pages.get(pointers.get(d).sha)).body,
+  advance:n=>now+=n,status:n=>status=n,failAt:n=>failAt=n,lost:()=>lost=true,lostCapture:()=>lostAfterCapture=true,
+  failSave:()=>failSave=true,unknown:()=>unknown=true,deny:()=>deny=true,routeAllowed:v=>routeAllowed=v,recover:()=>routeRecovery=true};
+}
+test('C45 common normal 12-source batch, durable RAW then single finance generation, idle no duplicate',()=>{
+ const f=c45Fixture(12);assert.equal(f.api.register(f.g,f.plan()).status,'COMMITTED');const p=f.api.run(f.g,{role:'DISPATCH'},f.deadline());
+ assert.equal(p.status,'PROCESSED');assert.equal(f.stats.query,12);assert.equal(f.stats.headWrites,1);assert.equal(f.body().items.filter(i=>i.state==='VERIFIED').length,12);
+ assert.equal(f.api.run(f.g,{role:'DISPATCH'},f.deadline()).status,'IDLE');assert.equal(f.stats.query,12);assert.equal(f.stats.headWrites,1);
+});
+test('C45 two due routes both execute in one shared dispatcher run',()=>{
+ const f=c45Fixture();assert.equal(f.api.register(f.g,f.plan([f.spec(0,'a'),f.spec(1,'b')])).status,'COMMITTED');
+ f.api.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,2);assert.equal(f.stats.headWrites,1);
+});
+test('C45 503 common route backoff stops after first failed source, no fake completion',()=>{
+ const f=c45Fixture(12);f.api.register(f.g,f.plan());f.status(503);f.api.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,1);assert.equal(f.stats.headWrites,0);
+ assert.equal(f.body().items.filter(i=>i.state==='READY').length,11);
+});
+test('C45 partial source group checkpoint preserves first verified result',()=>{
+ const f=c45Fixture(12);f.api.register(f.g,f.plan());f.failAt(3);f.api.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,3);assert.equal(f.body().items.filter(i=>i.state==='VERIFIED').length,2);assert.equal(f.stats.headWrites,0);
+});
+test('C45 lost claim ACK does not issue source query; later proven absence retries bounded',()=>{
+ const f=c45Fixture(1);f.api.register(f.g,f.plan());f.lost();assert.equal(f.api.step(f.g,f.d,f.deadline()).status,'READ_BACK');assert.equal(f.stats.query,0);
+ f.advance(60000);assert.equal(f.api.step(f.g,f.d,f.deadline()).status,'COMMITTED');assert.equal(f.stats.query,0);
+ f.advance(1000);f.api.step(f.g,f.d,f.deadline());assert.equal(f.stats.query,1);
+});
+test('C45 durable capture lost ACK is resolved without second source query',()=>{
+ const f=c45Fixture(1);f.api.register(f.g,f.plan());f.lostCapture();f.api.step(f.g,f.d,f.deadline());assert.equal(f.body().items[0].state,'VERIFIED');assert.equal(f.stats.query,1);
+ f.api.finance(f.g,f.d);assert.equal(f.stats.headWrites,1);
+});
+test('C45 unknown durable locator remains reconcile and no new provider query',()=>{
+ const f=c45Fixture(1);f.api.register(f.g,f.plan());f.failSave();f.unknown();f.api.step(f.g,f.d,f.deadline());f.advance(60000);f.api.step(f.g,f.d,f.deadline());
+ assert.equal(f.body().items[0].state,'RECONCILE');assert.equal(f.stats.query,1);assert.equal(f.stats.headWrites,0);
+});
+test('C45 plan generation changes exact attempt identity',()=>{
+ const f=c45Fixture(1),s=f.spec(),p=f.plan([s]);f.api.register(f.g,p);f.api.step(f.g,f.d,f.deadline());const first=f.body().items[0].proof.sha;
+ const p2=f.plan([s],2,p.planSha);f.api.register(f.g,p2);f.api.step(f.g,f.d,f.deadline());assert.notEqual(f.body().items[0].proof.sha,first);assert.equal(f.stats.query,2);
+});
+test('C45 terminal denial requires new approved recovery, does not repeat direct query',()=>{
+ const f=c45Fixture(1),s=f.spec();f.api.register(f.g,f.plan([s]));f.status(403);f.api.step(f.g,f.d,f.deadline());assert.equal(f.stats.query,1);
+ assert.equal(f.api.reauthorize(f.g,s,{}),false);f.advance(2000);f.api.step(f.g,f.d,f.deadline());assert.equal(f.stats.query,1);
+ f.status(200);f.recover();assert.equal(f.api.reauthorize(f.g,s,{approved:true}),true);f.api.step(f.g,f.d,f.deadline());assert.equal(f.stats.query,2);
+});
+test('C45 source authority expired and backup role does not invoke financial writer',()=>{
+ const f=c45Fixture();f.api.register(f.g,f.plan());f.api.run(f.g,{role:'BACKUP'},f.deadline());assert.equal(f.stats.backup,1);assert.equal(f.stats.query,0);assert.equal(f.stats.headWrites,0);
+ f.deny();assert.equal(f.api.run(f.g,{role:'DISPATCH'},f.deadline()).status,'BLOCKED');assert.equal(f.stats.query,0);
+});
+test('C45 transition seed rejects incomplete continuity proof',()=>{
+ const f=c45Fixture(),seed={schema:'C45_MIGRATION_V1',pendingSha:hash('pending'),rawSha:hash('raw'),financeSha:hash('finance'),backupSha:hash('backup'),displaySha:hash('display'),pendingCount:3,rawCount:4};
+ assert.equal(f.api.validateSeed(f.g,seed),true);assert.equal(f.api.validateSeed(f.g,{...seed,pendingCount:0}),false);
+});
+test('C45 gate uses exact due, no payload read on idle',()=>{
+ const f=c45Fixture(1);f.api.register(f.g,f.plan());f.api.run(f.g,{role:'DISPATCH'},f.deadline());const before=f.stats.reads;
+ assert.equal(f.api.run(f.g,{role:'DISPATCH'},f.deadline()).status,'IDLE');assert.equal(f.stats.reads,before);
+});
+
+test('C45 source receipts feed existing packed calculator and single read-only projection',()=>{
+ const f=c45Fixture(2),epoch='candidate_C45_test_123456',date=f.d,sourceSpecs=[{...f.spec(0,'nh'),asset:'005930',classId:'005930',source:'NH'},{...f.spec(1,'nav'),asset:'F00001',classId:'HANWHA_2045_CRPE',source:'KOFIA'}];
+ let head=null,commits=0;const backup=[];
+ const runtime=ctx._makeC4PackedRuntime734_({hash,now:()=>f.io.now(),readHead:()=>clone(head),readLocal:f.io.readLocal,ensureLocal:f.io.ensureLocal,
+  verifyWork:w=>w,verifyInput:(k,x)=>({verified:true,kind:k,component:x}),readHistoricalNavGroups:()=>({verified:true,refs:[]}),
+  commitHead:(a,b,o)=>{if(c(a)!==c(head))return false;head=clone(b);commits++;backup.push(o.backup);return true},
+  nextBackup:()=>null,verifyExternalBatch:()=>[],ensureExternal:()=>null,readExternal:()=>null,commitBackup:()=>false,verifyRestoreManifest:()=>false},{epoch,requirePhysicalIds:true});
+ const api=ctx._makeC45Unified734_(f.io,{scope:'C45_ISOLATED734',epoch,maxBytes:8192},runtime);
+ f.io.verifyObservation=(s,r,a,g,context)=>{const value=s.asset==='005930'?120:110,text=c({asset:s.asset,source:s.source,date:s.sourceDate,value});
+  return {verified:true,key:api.key(s),sourceDate:s.sourceDate,observedAt:f.io.now(),rawSha:hash(text),encoding:'utf8',text,receipt:{date:s.sourceDate,asset:s.asset,value}}};
+ f.io.financeWork=b=>{
+  const vals={},refs=[];for(const i of b.items){const text=f.io.readLocal(i.proof);assert.equal(hash(text),i.proof.sha);const r=JSON.parse(text).body;
+   assert.equal(r.sourceDate,date);assert.equal(r.key,i.key);assert.equal(r.observation.asset,i.spec.asset);vals[i.spec.asset]=r.observation.value;refs.push(i.proof,...r.packs)}
+  const inputs={ledger:[[date,'buy','','Domestic','005930',2,100,'주식','',0,'','','','trade-c45-1'],[date,'buy','','Fund','F00001',1,100,'펀드','',0,'','','','trade-c45-2']],
+   nav:[[date,'F00001','Fund',vals.F00001,date,1000,vals.F00001,'','HANWHA_2045_CRPE']],fundUnits:[['F00001','Fund','HANWHA_2045_CRPE',date,1000]],
+   closingPrices:[[date,'005930','Domestic',vals['005930'],'','NH_CLOSE']],fx:[],referenceData:{codeRows:[['005930','Domestic','주식','','KRW','KRX'],['F00001','Fund','펀드','','KRW','KRX']],settings:{}}};
+  return {status:'READY',scope:'C4_ISOLATED734',verified:true,date,base:clone(head),migration:!head,workSha:hash(c([b.planSha,refs])),sourceRefs:refs,changes:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,{schema:schema[k],asOf:date,data:v}]))};
+ };
+ f.io.verifyFinanceWork=(w,b)=>w.sourceRefs.length===4&&b.items.every(i=>i.state==='VERIFIED');
+ f.io.finishFinance=(r,w)=>c(r.head)===c(head)&&JSON.parse(f.io.readLocal(head)).body.workSha===w.workSha;
+ const p=f.plan(sourceSpecs);assert.equal(api.register(f.g,p).status,'COMMITTED');
+ api.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(commits,1);assert.equal(backup.length,1);
+ const view=ctx._makeC4ReadApi734_({hash,authenticate:t=>t==='private',readHead:()=>clone(head),readLocal:f.io.readLocal,readMonthPointer:()=>null,readDividendsMonth:()=>null},{epoch});
+ const pc=view.request({action:'LATEST',token:'private'}),mobile=view.request({action:'LATEST',token:'private'});eq(pc.view.latest,mobile.view.latest);
+ assert.equal(pc.view.latest.value,350);assert.equal(pc.view.latest.pnl,50);assert.equal(view.request({action:'LATEST',token:'private',knownSha:pc.sha}).status,'NOT_MODIFIED');
+ assert.equal(api.run(f.g,{role:'DISPATCH'},f.deadline()).status,'IDLE');assert.equal(commits,1);assert.equal(f.stats.query,2);
+});
+
+test('C45 independently authorized second route is not blocked by unreviewed first route',()=>{
+ const f=c45Fixture(2),a=f.spec(0,'a'),b=f.spec(1,'b');f.api.register(f.g,f.plan([a,b]));
+ f.io.verifyQuery=s=>s.route==='b';f.api.run(f.g,{role:'DISPATCH'},f.deadline());
+ assert.equal(f.stats.query,1);assert.equal(f.body().items.find(i=>i.spec.route==='b').state,'VERIFIED');assert.equal(f.stats.headWrites,0);
+});
+
+test('C45 common outcome keeps unauthorized transport blocked and safe budget deferral distinct',()=>{
+ const f=c45Fixture(1);assert.equal(f.api.normalize({status:503,reason:'ROUTE_CONTRACT_HELD'}),'BLOCKED');
+ assert.equal(f.api.normalize({status:503,reason:'SCOPE_OR_BUDGET'}),'WAIT_UNTIL');
+ assert.equal(f.api.normalize({status:403,state:'VERIFIED'}),'BLOCKED');assert.equal(f.api.normalize(null),'RECONCILE');
+});
+
+function c45IndexedFixture(n=2){
+ const f=c45Fixture(n),epoch='candidate_C45_test_123456';let root=null,rootWrites=0,lost=false;
+ const p={...f.io,readRoot:()=>clone(root),casRoot:(a,b)=>{if(c(a)!==c(root))return false;root=clone(b);rootWrites++;if(lost){lost=false;throw Error('ACK_LOST')}return true},
+  verifySeed:m=>m.pendingCount===0||m.pendingCount===3,verifyArchive:()=>true,readArchivedMonth:(r,month)=>JSON.parse(f.io.readLocal(r)).body.month===month?JSON.parse(f.io.readLocal(r)).body.ref:null};
+ const index=ctx._makeC45IndexedState734_(p,{scope:'C45_ISOLATED734',epoch});
+ const seed={schema:'C45_MIGRATION_V1',pendingCount:0,rawCount:0,months:[]};assert.equal(index.initialize(f.g,seed),true);
+ Object.assign(f.io,{readPointer:index.readPointer,casPointer:index.casPointer,routeState:index.routeState,noteRoute:index.noteRoute,readGate:index.readGate,dueDates:index.dueDates});
+ return {...f,index,root:()=>root,rootWrites:()=>rootWrites,lostRoot:()=>lost=true,day:()=>JSON.parse(f.io.readLocal(index.readPointer(f.d))).body};
+}
+test('C45 concrete immutable monthly index, compact idle root, normal source and finance reuse',()=>{
+ const f=c45IndexedFixture(2);assert.equal(f.api.register(f.g,f.plan()).status,'COMMITTED');assert.ok(Buffer.byteLength(c(f.root()))<4096);
+ f.api.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,2);assert.equal(f.stats.headWrites,1);assert.equal(f.day().finance.status,'VERIFIED');
+ const n=f.stats.reads,w=f.rootWrites();assert.equal(f.api.run(f.g,{role:'DISPATCH'},f.deadline()).status,'IDLE');assert.equal(f.stats.reads,n);assert.equal(f.rootWrites(),w);
+});
+test('C45 monthly index route block does not keep polling and recovery makes exact date due again',()=>{
+ const f=c45IndexedFixture(2),s=f.spec();f.api.register(f.g,f.plan());f.status(403);f.api.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,1);
+ assert.equal(f.api.run(f.g,{role:'DISPATCH'},f.deadline()).status,'IDLE');
+ f.status(200);f.recover();f.advance(1000);assert.equal(f.api.reauthorize(f.g,s,{approved:true}),true);
+ f.api.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,3);assert.equal(f.stats.headWrites,1);
+});
+test('C45 immutable monthly index lost CAS acknowledgment never starts unknown claim',()=>{
+ const f=c45IndexedFixture(1);f.api.register(f.g,f.plan());f.lostRoot();
+ assert.equal(f.api.step(f.g,f.d,f.deadline()).status,'READ_BACK');assert.equal(f.stats.query,0);
+});
+test('C45 seed index rejects missing outstanding dates even when external seed verifier accepts',()=>{
+ let root=null;const f=c45Fixture(),index=ctx._makeC45IndexedState734_({...f.io,readRoot:()=>root,casRoot:(a,b)=>{root=b;return true},verifySeed:()=>true},{scope:'C45_ISOLATED734',epoch:'candidate_C45_test_123456'});
+ assert.equal(index.initialize(f.g,{schema:'C45_MIGRATION_V1',pendingCount:3,rawCount:4,months:[]}),false);assert.equal(root,null);
+});
+test('C45 archive does not move unresolved month and exact completed month remains readable',()=>{
+ const f=c45IndexedFixture(1);f.api.register(f.g,f.plan());const before=f.index.readPointer(f.d);assert.equal(f.index.archiveMonth(f.g,'2026-12',{}),false);
+ f.api.run(f.g,{role:'DISPATCH'},f.deadline());const r=f.root(),i=JSON.parse(f.io.readLocal(r.index)).body,m=i.months[0];
+ const text=c({epoch:'candidate_C45_test_123456',kind:'sourceReceipt',body:{month:m.month,ref:m.ref}}),archive=f.io.ensureLocal({kind:'sourceReceipt',sha:hash(text)},text).ref;
+ assert.equal(f.index.archiveMonth(f.g,m.month,{archiveRef:archive}),true);assert.ok(f.index.readPointer(f.d));assert.notEqual(f.index.readPointer(f.d).sha,before.sha);assert.equal(f.index.readGate().nextDue,Number.MAX_SAFE_INTEGER);
+});
