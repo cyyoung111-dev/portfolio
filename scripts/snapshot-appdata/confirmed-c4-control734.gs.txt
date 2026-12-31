@@ -7,14 +7,16 @@ function _makeC4Control734_(io,cfg){
  const pageRef=r=>r&&r.kind==='backupQueue'&&/^[a-f0-9]{64}$/.test(r.sha);
  ok(cfg&&Number.isSafeInteger(cfg.pageSize)&&cfg.pageSize>=4&&cfg.pageSize<=12&&
   ['readControl','casControl','readCommit','putPage','readPage','verifyCommitScope'].every(k=>typeof io[k]==='function'),'PORT');
- const initial=()=>({schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null});
+ const initial=()=>({schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null,...(cfg.requireReceipt?{backedReceipt:null}:{})});
+ const receiptRef=r=>r&&r.kind==='backupReceipt'&&/^[a-f0-9]{64}$/.test(r.sha),proofPageRef=r=>r&&r.kind==='backupProofPage'&&/^[a-f0-9]{64}$/.test(r.sha);
  function read(){
   const x=io.readControl()??initial();
   ok(x.schema==='C4_CONTROL_V1'&&(x.head===null||ref(x.head))&&(x.backed===null||ref(x.backed)),'STATE');
+  if(cfg.requireReceipt)ok((x.backed===null&&x.backedReceipt===null)||(ref(x.backed)&&receiptRef(x.backedReceipt)),'RECEIPT_STATE');
   if(x.sweep){
    const s=x.sweep;
    ok(ref(s.target)&&(s.scan===null||ref(s.scan))&&(s.stack===null||pageRef(s.stack))&&Array.isArray(s.page)&&s.page.length<=cfg.pageSize&&
-    s.page.every(ref)&&(s.active===null||ref(s.active))&&Number.isSafeInteger(s.cursor)&&s.cursor>=0&&['DISCOVER','DRAIN'].includes(s.phase),'SWEEP');
+    s.page.every(ref)&&(s.active===null||ref(s.active))&&Number.isSafeInteger(s.cursor)&&s.cursor>=0&&['DISCOVER','DRAIN'].includes(s.phase)&&(!cfg.requireReceipt||s.proofPage===null||proofPageRef(s.proofPage)),'SWEEP');
   }
   return x;
  }
@@ -32,8 +34,9 @@ function _makeC4Control734_(io,cfg){
  }
  function nextBackup(){
   const before=read();if(same(before.head,before.backed)&&!before.sweep)return null;
-  let s=before.sweep?copy(before.sweep):{target:before.head,scan:before.head,stack:null,page:[],active:null,cursor:0,phase:'DISCOVER'};
-  if(s.active)return {head:s.active,cursor:s.cursor};
+  let s=before.sweep?copy(before.sweep):{target:before.head,scan:before.head,stack:null,page:[],active:null,cursor:0,phase:'DISCOVER',...(cfg.requireReceipt?{proofPage:null}:{})};
+  const job=s=>({head:s.active,cursor:s.cursor,...(cfg.requireReceipt?{proofPage:s.proofPage??null,previousReceipt:before.backedReceipt??null}: {})});
+  if(s.active)return job(s);
   if(s.phase==='DISCOVER'){
    // Bounded reverse discovery of the oldest unbacked generation. Only needed
    // when there is actual debt, never scan past the exact backed pointer.
@@ -61,30 +64,35 @@ function _makeC4Control734_(io,cfg){
     }
     s.page=p.items.slice();s.stack=p.prior;
    }
-   if(s.page.length){s.active=s.page.pop();s.cursor=0;}
+   if(s.page.length){s.active=s.page.pop();s.cursor=0;if(cfg.requireReceipt)s.proofPage=null;}
   }
   if(!cas(before,{...before,sweep:s}))return {preparing:true};
-  return s.active?{head:s.active,cursor:s.cursor}:{preparing:true};
+  return s.active?job(s):{preparing:true};
  }
- function commitBackup(job,next,done){
+ function commitBackup(job,next,done,receipt=null){
   const before=read(),s=before.sweep;
   if(!s||!s.active||!same(s.active,job.head)||s.cursor!==job.cursor||!Number.isSafeInteger(next)||next<job.cursor)return false;
-  if(!done)return cas(before,{...before,sweep:{...s,cursor:next}});
+  if(cfg.requireReceipt){
+   ok(same(job.proofPage??null,s.proofPage??null),'PROOF_CURSOR');
+   ok(done?receiptRef(receipt):proofPageRef(receipt),'RECEIPT_REQUIRED');
+  }
+  if(!done)return cas(before,{...before,sweep:{...s,cursor:next,...(cfg.requireReceipt?{proofPage:receipt}:{})}});
   // Require exact predecessor of the active job to already be acknowledged.
   const m=io.readCommit(job.head);ok(m&&same(m.previous,before.backed),'ACK_ORDER');
-  const ns={...s,active:null,cursor:0};
+  const ns={...s,active:null,cursor:0,...(cfg.requireReceipt?{proofPage:null}:{})};
   const finished=same(job.head,s.target);
   if(finished)ok(!s.page.length&&!s.stack,'ACK_REMAINING');
-  return cas(before,{...before,backed:job.head,sweep:finished?null:ns});
+  return cas(before,{...before,backed:job.head,sweep:finished?null:ns,...(cfg.requireReceipt?{backedReceipt:receipt}:{})});
  }
- return {readHead:()=>read().head,commitHead,nextBackup,commitBackup,inspect:read};
+ function resetBackup(job){const before=read(),s=before.sweep;if(!s||!s.active||!same(s.active,job.head)||s.cursor!==job.cursor)return false;return cas(before,{...before,sweep:{...s,cursor:0,...(cfg.requireReceipt?{proofPage:null}:{})}})}
+ return {readHead:()=>read().head,commitHead,nextBackup,commitBackup,resetBackup,inspect:read};
 }
 // Compact GAS property CAS, candidate only. Existing ScriptLock serialization;
 // no new authority, trigger, or deletion. No source/backup bytes in Properties.
 function _makeC4GasControlCas734_(cfg){
  if(!cfg||ScriptApp.getScriptId()!==cfg.projectId||!/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch))throw Error('C4_CONTROL_WRONG_PROJECT');
  const props=PropertiesService.getScriptProperties(),key='portfolio_c4_'+cfg.epoch+'_control';
- const c=_confirmedInputCanonical_,initial={schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null};
+ const c=_confirmedInputCanonical_,initial={schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null,...(cfg.requireReceipt?{backedReceipt:null}:{})};
  const get=()=>JSON.parse(props.getProperty(key)||'null');
  return {readControl:get,casControl(expected,next){
   const lock=LockService.getScriptLock();if(!lock.tryLock(5000))return false;

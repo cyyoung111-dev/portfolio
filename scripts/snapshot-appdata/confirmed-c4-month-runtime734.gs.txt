@@ -140,7 +140,14 @@ function _makeC4MonthlyRuntime734_(io,cfg){
   const next=job.cursor+batch.length,done=next===items.length;
   // Independent predecessor closure is required, not inferred from successful
   // copying of only the current refs. Adapter verifies old archive lineage.
-  if(done)ok(io.verifyRestoreManifest(job.head,m,items)===true,'RESTORE_CLOSURE');
+  if(done){
+   const closure=io.verifyRestoreManifest(job.head,m,items);
+   if(closure?.status==='REVALIDATE'){
+    ok(typeof io.resetBackup==='function'&&io.resetBackup(job)===true,'BACKUP_CURSOR_HELD');
+    return {status:'RESUME',reason:'BACKUP_REVALIDATION',candidate:true};
+   }
+   ok(closure===true,'RESTORE_CLOSURE');
+  }
   ok(io.commitBackup(job,next,done)===true,'BACKUP_CURSOR_HELD');
   return {status:done?'BACKED_UP':'RESUME',reused,written,candidate:true};
  }

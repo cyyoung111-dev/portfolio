@@ -7,7 +7,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 const clone=x=>JSON.parse(JSON.stringify(x));
 const load=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
 const ctx=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS')},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS')}});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-c4-checkpoint-calculator734','confirmed-c4-month-runtime734','confirmed-c4-replay734','confirmed-c4-migration734','confirmed-c4-storage734','confirmed-c4-control734'].map(load).join('\n'),ctx);
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-c4-checkpoint-calculator734','confirmed-c4-month-runtime734','confirmed-c4-replay734','confirmed-c4-migration734','confirmed-c4-storage734','confirmed-c4-control734','confirmed-c4-source734','confirmed-c4-backup734'].map(load).join('\n'),ctx);
 const c=ctx._confirmedInputCanonical_,eq=(a,b)=>assert.equal(c(a),c(b)),calc=ctx._makeC4CheckpointCalculator734_(),legacy=ctx._makeConfirmedFinancialCalculator_();
 const schema={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
 const prev='2026-11-30',date='2026-12-01';
@@ -276,4 +276,89 @@ test('integrated physical-reference storage + compact control + month calculatio
  const before=f.calls.create;const noop=machine.tick(req(date,segment(data,date,date)));assert.equal(noop.work.status,'NO_CHANGE');assert.equal(f.calls.create,before);
  for(const [id,meta] of f.files)if(meta.spaces.includes('appDataFolder')){f.files.delete(id);f.texts.delete(id)}
  f.proofs.clear();const restored=machine.restore(b.work.head);eq(restored.result.rows,legacy(args(date,data)).rows);assert.equal(restored.readOnly,true);
+});
+
+function sourceFixture(){
+ let now=1000,materializations=0,previous=null;const rows=new Map(),epoch='c4-synthetic-source';
+ const source=(asset,source,firstDue=1000)=>({asset,source,date,contractSha:hash(source),calendarSha:hash('calendar'),firstDue,retryMs:100});
+ const specs=[source('005930','NH',1200),source('F00001','NAV',1000),source('USD','FX',1000)];
+ const key=s=>hash(c([epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]));
+ const plan={verified:true,date,basisSha:hash('exact-holdings-and-ledger'),specs,seal:false,publish:true};
+ const scope={verified:true,scope:'C4_SOURCE_READ734',until:5000,keys:specs.map(key)};
+ const io={hash,now:()=>now,verifyRequired:p=>p,verifyScope:g=>g,read:k=>rows.get(k),compareAndSet(k,rev,n){if((rows.get(k)?.revision||0)!==rev)return false;rows.set(k,clone(n));return true},
+  verifyReceipt:(s,r)=>r,verifyRecovery:(s,before,proof)=>proof==='approved-recovery',readWorkKey:()=>previous,
+  materializePeriod(r,e,head){materializations++;return {verified:true,date:r.date,basisSha:r.basisSha,base:head??null,changes:{},migration:false}}};
+ const machine=ctx._makeC4Source734_(io,{epoch});
+ function receipt(s,status,extra={}){return {verified:true,key:key(s),sourceDate:s.date,sha:hash(c([s.asset,status,extra])),status,official:true,ref:{kind:'sourceReceipt',sha:hash(s.asset+status)},...extra}}
+ return {machine,plan,scope,specs,receipt,key,rows,time:n=>now=n,materializations:()=>materializations,previous:w=>previous=w};
+}
+test('source common readiness: morning NAV/FX, domestic close only when available; no irrelevant US dependency',()=>{
+ const x=sourceFixture(),[nh,nav,fx]=x.specs;
+ assert.equal(x.machine.due(x.plan,x.scope).length,2);assert.ok(x.machine.due(x.plan,x.scope).every(w=>w.spec.asset!=='005930'));
+ x.machine.accept(nav,x.scope,x.receipt(nav,'AVAILABLE'));x.machine.accept(fx,x.scope,x.receipt(fx,'AVAILABLE'));
+ assert.equal(x.machine.work(x.plan,null).status,'WAIT');x.time(1200);
+ const pending=x.machine.due(x.plan,x.scope);assert.equal(pending.length,1);assert.equal(pending[0].spec.asset,'005930');
+ x.machine.accept(nh,x.scope,x.receipt(nh,'AVAILABLE'));const w=x.machine.work(x.plan,null);assert.equal(w.status,'READY');assert.equal(w.date,date);assert.equal(x.materializations(),1);
+ x.previous({verified:true,date,workSha:w.workSha});const noop=x.machine.work(x.plan,{kind:'monthCommit',sha:hash('head')});assert.equal(noop.workSha,w.workSha);assert.equal(x.materializations(),1);
+});
+test('unpublished waits until due, holiday carry needs calendar proof, denial is not bypassed, historical source correction schedules replay',()=>{
+ const x=sourceFixture(),[nh,nav,fx]=x.specs;
+ x.machine.accept(nav,x.scope,x.receipt(nav,'UNPUBLISHED',{retryAfter:1500}));x.time(1200);assert.ok(!x.machine.due(x.plan,x.scope,4).some(w=>w.spec.asset==='F00001'));
+ assert.throws(()=>x.machine.accept(fx,x.scope,x.receipt(fx,'CARRY',{sourceDate:prev})),/SOURCE_DATE/);
+ x.machine.accept(fx,x.scope,x.receipt(fx,'CARRY',{sourceDate:prev,calendarCarryVerified:true}));
+ x.machine.accept(nh,x.scope,x.receipt(nh,'DENIED'));assert.equal(x.machine.accept(nh,x.scope,x.receipt(nh,'AVAILABLE')).status,'DENIED');
+ assert.throws(()=>x.machine.reopen(nh,x.scope,'unapproved'),/RECOVERY_SCOPE/);x.machine.reopen(nh,x.scope,'approved-recovery');
+ x.machine.accept(nh,x.scope,x.receipt(nh,'AVAILABLE'));x.time(1500);x.machine.accept(nav,x.scope,x.receipt(nav,'AVAILABLE'));
+ assert.equal(x.machine.work(x.plan,null).status,'READY');
+ x.machine.accept(nav,x.scope,x.receipt(nav,'CORRECTION',{impactFrom:prev,ref:{kind:'sourceReceipt',sha:hash('corrected')}}));
+ const r=x.machine.work(x.plan,null);assert.equal(r.status,'REPLAY');assert.equal(r.from,prev);
+});
+
+test('source-ready -> normal month calculation -> confirmed candidate view -> independent backup without waiting for unrelated assets',()=>{
+ const x=runtimeFixture(true),f=fixture();f.ledger=f.ledger.filter(r=>r[4]!=='NVDA');f.closingPrices=f.closingPrices.filter(r=>r[1]!=='NVDA');f.referenceData.codeRows=f.referenceData.codeRows.filter(r=>r[0]!=='NVDA');f.fx=[];
+ x.machine.apply(x.req(prev,segment(f,null,prev),{migration:true,seal:true}));x.drain();
+ f.nav.push([date,'F00001','Fund',1250,date,1000,1250,'','HANWHA_2045_CRPE']);
+ const sf=sourceFixture(),[nh,nav]=sf.specs,plan={...sf.plan,specs:[nh,nav]};
+ const states=new Map(),scope={...sf.scope,keys:[sf.key(nh),sf.key(nav)]};let now=1000,materialized=0;
+ function storedReceipt(s){
+  const body=c({epoch:'synthetic-c4',kind:'sourceReceipt',body:{asset:s.asset,source:s.source,date:s.date}}),sha=hash(body);
+  x.local.set(sha,body);return {...sf.receipt(s,'AVAILABLE'),ref:{kind:'sourceReceipt',sha,id:'file-'+sha}};
+ }
+ const source=ctx._makeC4Source734_({hash,now:()=>now,verifyRequired:p=>p,verifyScope:g=>g,read:k=>states.get(k),
+  compareAndSet(k,r,n){if((states.get(k)?.revision||0)!==r)return false;states.set(k,n);return true},
+  verifyReceipt:(s,r)=>r,verifyRecovery:()=>false,readWorkKey(head){const m=JSON.parse(x.local.get(head.sha)).body;return {verified:true,date:m.date,workSha:m.workSha}},
+  materializePeriod(r,e,head){materialized++;return {verified:true,date:r.date,basisSha:r.basisSha,base:head,changes:Object.fromEntries(Object.entries(segment(f,date,date)).map(([k,v])=>[k,{schema:schema[k],asOf:date,data:v}]))}}},
+  {epoch:'c4-synthetic-source'});
+ const original=x.head();source.accept(nav,scope,storedReceipt(nav));assert.equal(x.machine.tick(source.work(plan,x.head())).work.status,'WAIT');eq(x.head(),original);
+ now=1200;source.accept(nh,scope,storedReceipt(nh));const run=x.machine.tick(source.work(plan,x.head()));assert.equal(run.work.status,'COMMITTED');x.drain();
+ eq(x.machine.restore(run.work.head).display.rows,legacy(args(date,f)).rows);
+ const before=clone(x.stats);assert.equal(x.machine.tick(source.work(plan,x.head())).work.status,'NO_CHANGE');assert.equal(materialized,1);assert.equal(x.stats.externalWrites,before.externalWrites);
+});
+
+test('durable per-generation external receipt, bounded proof pages, drift resets only backup cursor; primary proof cache unnecessary',()=>{
+ const f=storageFixture(),local=f.make(),state={value:null},initial={schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null,backedReceipt:null};
+ const readBody=r=>JSON.parse(local.readLocal(r)).body;
+ const control=ctx._makeC4Control734_({readControl:()=>state.value?clone(state.value):null,
+  casControl(a,b){if(c(state.value??initial)!==c(a))return false;state.value=clone(b);return true},
+  readCommit:readBody,putPage(p){const text=c({epoch:f.cfg.epoch,kind:'backupQueue',body:p});return local.ensureLocal({kind:'backupQueue',sha:hash(text)},text).ref},
+  readPage:readBody,verifyCommitScope:()=>true},{pageSize:4,requireReceipt:true});
+ const backup=ctx._makeC4Backup734_(f.io,control,f.cfg);
+ const machine=ctx._makeC4MonthlyRuntime734_({...backup,hash,now:()=>0,readHead:control.readHead,commitHead:control.commitHead,
+  verifyWork:w=>w,verifyInput:(k,x)=>({verified:true,kind:k,component:x}),readHistoricalNavGroups:()=>({verified:true,refs:[]})},
+  {epoch:f.cfg.epoch,requirePhysicalIds:true});
+ const data=fixture();
+ function req(d,inputs,extra={}){return {status:'READY',scope:'C4_ISOLATED734',verified:true,date:d,base:control.readHead(),workSha:hash(c([d,inputs,extra])),changes:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,{schema:schema[k],asOf:d,data:v}])),sourceRefs:[],...extra}}
+ const a=machine.apply(req(prev,segment(data,null,prev),{migration:true,seal:true}));assert.equal(a.status,'COMMITTED');
+ const p=machine.backupStep(2);assert.equal(p.status,'RESUME');
+ const ext=[...f.files.values()].find(x=>x.parents?.includes(f.folderId)&&x.mimeType==='application/json');assert.ok(ext);f.files.get(ext.id).version='2';
+ let sawReset=false,loops=0;while(c(control.inspect().backed)!==c(control.readHead())){
+  assert.ok(++loops<30);const r=machine.backupStep(2);if(r.reason==='BACKUP_REVALIDATION')sawReset=true;
+ }
+ assert.equal(sawReset,true);const receiptA=control.inspect().backedReceipt;assert.ok(receiptA);eq(JSON.parse(backup.readExternal(receiptA)).body.head,a.head);
+ const b=machine.apply(req(date,segment(data,date,date)));loops=0;while(c(control.inspect().backed)!==c(control.readHead())){assert.ok(++loops<30);machine.backupStep(4)}
+ const receiptB=control.inspect().backedReceipt,body=JSON.parse(backup.readExternal(receiptB)).body;
+ eq(body.head,b.head);eq(body.priorReceipt,receiptA);assert.ok(body.proofs.length>=8);
+ const creates=f.calls.create;assert.equal(machine.tick(req(date,segment(data,date,date))).work.status,'NO_CHANGE');assert.equal(f.calls.create,creates);
+ for(const [id,meta] of f.files)if(meta.spaces.includes('appDataFolder')){f.files.delete(id);f.texts.delete(id)}
+ f.proofs.clear();eq(machine.restore(b.head).result.rows,legacy(args(date,data)).rows);eq(JSON.parse(backup.readExternal(receiptB)).body.head,b.head);
 });

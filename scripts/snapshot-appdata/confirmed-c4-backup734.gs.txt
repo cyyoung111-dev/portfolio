@@ -1,0 +1,82 @@
+// C4 independent backup receipt coordinator. Proofs belong to a specific
+// immutable head and private external object version, not to a growing
+// global revalidation cache. A generation receipt is externally restored
+// without any primary AppData proof index.
+function _makeC4Backup734_(transport,control,cfg){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),fail=k=>{throw Error('C4_BACKUP_'+k);},ok=(x,k)=>{if(!x)fail(k);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ ok(control&&['nextBackup','commitBackup','resetBackup'].every(k=>typeof control[k]==='function'),'CONTROL');
+ let job=null,prior=null,priorLoaded=false,pendingReceipt=null;const batch=new Map(),known=new Map();
+ const ref=(kind,body)=>({kind,sha:transport.hash(c({epoch:cfg.epoch,kind,body}))});
+ function decode(text){const a=JSON.parse(text);return a.body}
+ function loadPrior(){
+  if(priorLoaded)return;
+  priorLoaded=true;
+  if(!job?.previousReceipt)return;
+  const p=decode(storage.readExternal(job.previousReceipt));
+  ok(p?.schema==='C4_BACKUP_RECEIPT_V1'&&Array.isArray(p.proofs)&&p.proofs.length<=96&&p.head&&hex(p.head.sha),'PRIOR_RECEIPT');
+  prior=p;for(const x of p.proofs){ok(x&&x.ref&&x.sha===x.ref.sha&&!known.has(x.sha),'PROOF');known.set(x.sha,x);}
+ }
+ const proofPort={
+  readProofs(refs){loadPrior();return refs.map(r=>known.get(r.sha)).filter(p=>p&&refs.some(r=>same(r,p.ref)))},
+  commitProof(p){
+   ok(job&&p&&p.ref&&p.sha===p.ref.sha,'PROOF');
+   if(p.ref.kind!=='backupReceipt'){batch.set(p.sha,p);known.set(p.sha,p);}
+   return true;
+  }
+ };
+ const storage=_makeC4Storage734_({...transport,...proofPort},cfg);
+ function nextBackup(){
+  const j=control.nextBackup();
+  job=j&&!j.preparing?j:null;prior=null;priorLoaded=false;pendingReceipt=null;known.clear();batch.clear();return j;
+ }
+ function verifyExternalBatch(refs){
+  const verified=storage.verifyExternalBatch(refs);
+  for(const r of verified){const p=known.get(r.sha);ok(p&&same(p.ref,r),'REUSE_PROOF');batch.set(r.sha,p);}
+  return verified;
+ }
+ function verifyRestoreManifest(head,m,refs){
+  ok(job&&same(job.head,head)&&Array.isArray(refs)&&refs.length<=96,'JOB');
+  loadPrior();
+  if(!same(prior?.head??null,m.previous??null))fail('PREDECESSOR_RECEIPT');
+  // Earlier completed proof pages are bounded by this one generation, not
+  // all of history. Recheck metadata versions once at closure. If derived
+  // proof pages are lost or versions drift, restart just this backup cursor.
+  let page=job.proofPage??null,cursor=job.cursor,steps=0;const older=new Map();
+  try{
+   while(page){
+    if(++steps>96)fail('PROOF_CHAIN');
+    const p=decode(storage.readLocal(page));
+    ok(p?.schema==='C4_BACKUP_PROOF_PAGE_V1'&&same(p.head,head)&&p.end===cursor&&Number.isSafeInteger(p.start)&&p.start<p.end&&
+      Array.isArray(p.proofs)&&p.proofs.length===p.end-p.start&&p.proofs.length<=16,'PROOF_PAGE');
+    for(const x of p.proofs){ok(x?.ref&&x.sha===x.ref.sha&&!older.has(x.sha),'PROOF_PAGE');older.set(x.sha,x);known.set(x.sha,x);}
+    cursor=p.start;page=p.prior;
+   }
+   ok(cursor===0,'PROOF_PAGE_GAP');
+  }catch(_){return {status:'REVALIDATE'};}
+  const oldRefs=[...older.values()].map(x=>x.ref);
+  for(let i=0;i<oldRefs.length;i+=16){
+   const a=oldRefs.slice(i,i+16),v=storage.verifyExternalBatch(a);
+   if(v.length!==a.length)return {status:'REVALIDATE'};
+  }
+  const all=new Map([...older,...batch]);
+  ok(all.size===refs.length&&refs.every(r=>all.has(r.sha)&&same(all.get(r.sha).ref,r)),'COVERAGE');
+  const body={schema:'C4_BACKUP_RECEIPT_V1',head,priorReceipt:job.previousReceipt??null,
+   proofs:refs.map(r=>all.get(r.sha))};
+  const r=ref('backupReceipt',body),text=c({epoch:cfg.epoch,kind:r.kind,body});
+  // The independent receipt's own exact-byte readback is required before
+  // ACK; it has no primary dependency.
+  const saved=storage.ensureExternal(r,text);ok(saved.verified===true&&same(saved.ref,r)&&saved.text===text,'RECEIPT_READBACK');
+  pendingReceipt=r;return true;
+ }
+ function commitBackup(j,next,done){
+  ok(job&&same(job,j)&&Number.isSafeInteger(next)&&next>=j.cursor,'CURSOR');
+  if(done){ok(pendingReceipt,'RECEIPT_REQUIRED');return control.commitBackup(j,next,true,pendingReceipt);}
+  const proofs=[...batch.values()];ok(proofs.length===next-j.cursor&&proofs.length>0&&proofs.length<=16,'PAGE_COVERAGE');
+  const body={schema:'C4_BACKUP_PROOF_PAGE_V1',head:j.head,start:j.cursor,end:next,prior:j.proofPage??null,proofs};
+  const r=ref('backupProofPage',body),text=c({epoch:cfg.epoch,kind:r.kind,body}),saved=storage.ensureLocal(r,text);
+  return control.commitBackup(j,next,false,saved.ref);
+ }
+ return {...storage,nextBackup,verifyExternalBatch,verifyRestoreManifest,commitBackup,
+  resetBackup:j=>control.resetBackup(j)};
+}
