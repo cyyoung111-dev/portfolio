@@ -421,12 +421,16 @@ function _makeC45IndexedState734_(io,cfg){
    const ref=io.readArchivedMonth(i.archive,d.slice(0,7));if(ref){const m=read(ref,'C45_MONTH_V1');ok(m.month===d.slice(0,7),'ARCHIVE_MONTH');return {archived:true,month:m,day:m.days.find(x=>x.date===d)??null};}
   }return {entry:null,month:null,day:null};
  }
- function commit(before,i,g,op,ctx){
+ function commit(before,i,g,op,ctx,preflight=null){
   if(!auth(g,op,ctx))return false;
   const ref=put(i,g,op,ctx),b={schema:'C45_INDEX_ROOT_V1',epoch:cfg.epoch,revision:(before?.revision??-1)+1,index:ref,nextDue:indexDue(i)};
   if(cfg.integration==='C46'){
    const summary=mergeSummary(i.months.map(m=>m.summary)),archived=i.archivedLatest??null;
    b.rawDue=summary.rawDue;
+   // Preserve the same authenticated capsule in the existing compact root,
+   // not an additional file, backup, or control property.
+   const retained=before?.preflight??preflight;
+   if(retained)b.preflight=retained;
    b.nextArchiveAt=Math.min(max,...i.months.filter(m=>m.summary.pending===0&&m.summary.rawPending===0&&m.summary.valuationPending===0).map(m=>Date.parse(m.month+'-01T00:00:00+09:00')).map(n=>{const d=new Date(n+9*3600000);return Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)-9*3600000;}));
    b.latest=summary.latest&&(!archived||summary.latest.date>=archived.date)?summary.latest:archived;
   }
@@ -488,10 +492,10 @@ function _makeC45IndexedState734_(io,cfg){
   }
   return [...(newest?[newest]:[]),...out.map(x=>x.date)];
  }
- function initialize(g,seed){
+ function initialize(g,seed,preflight=null){
   if(root()!==null||!auth(g,'PREPARE',{})||seed?.schema!=='C45_MIGRATION_V1'||!Array.isArray(seed.months)||!num(seed.pendingCount)||
    !num(seed.rawCount)||io.verifySeed(seed,g)!==true)return false;
-  const months=[];let count=0,rawJobs=0,rawPending=0,valuationPending=0;const seen=new Set();
+  const months=[];let count=0,rawJobs=0,rawPending=0,valuationPending=0;const seen=new Set(),dueWork=new Set();
   for(const ref of seed.months){
    const m=read(ref,'C45_MONTH_V1');ok(!seen.has(m.month)&&Array.isArray(m.days),'MONTH_SEED');seen.add(m.month);
    const dates=new Set();for(const d of m.days){const b=read(d.ref,'C45_DAY_V1');
@@ -502,13 +506,20 @@ function _makeC45IndexedState734_(io,cfg){
        (j.status!=='VERIFIED'||j.proof?.schema==='C46_RAW_BACKUP_V1'))&&
       b.items.filter(j=>j.state==='VERIFIED'&&j.spec.session==='OPEN').every(j=>b.rawJobs.some(x=>x.ref.sha===j.proof?.sha)),'RAW_SEED');
      rawJobs+=b.rawJobs.length;rawPending+=d.summary.rawPending;valuationPending+=d.summary.valuationPending;
+     if(d.summary.pending>0||d.summary.valuationPending>0)dueWork.add(b.date);
     }dates.add(d.date)}
    const s=mergeSummary(m.days.map(d=>d.summary));count+=s.pending;months.push({month:m.month,ref,summary:s});
   }
   if(count!==seed.pendingCount)return false;
   if(cfg.integration==='C46'&&(seed.integration!=='C46'||seed.activeRawJobs!==rawJobs||seed.activeRawPending!==rawPending||seed.activeValuationPending!==valuationPending))return false;
+  if(preflight){
+   const p=preflight.body,dates=seed.requiredDates;
+   if(cfg.integration!=='C46'||p?.schema!=='C46_OWNER_PREFLIGHT_PROOF_V1'||!hex(preflight.proofSha)||h(p)!==preflight.proofSha||
+    p.pairSha!==seed.pairSha||!Array.isArray(dates)||new Set(dates).size!==dates.length||dates.some(d=>!day(d)||!dueWork.has(d))||
+    h(dates.slice().sort())!==p.requiredDatesSha)return false;
+  }
   const routes=seed.routes??[];ok(Array.isArray(routes)&&new Set(routes.map(v=>v.key)).size===routes.length&&routes.every(v=>hex(v.key)&&num(v.until)&&hex(v.authorityGeneration)&&['WAIT_UNTIL','BLOCKED'].includes(v.state)),'ROUTE_SEED');
-  return commit(null,{schema:'C45_INDEX_V1',months:months.sort((a,b)=>a.month.localeCompare(b.month)),routes,archive:seed.archive??null,previous:null},g,'PREPARE',{}).committed;
+  return commit(null,{schema:'C45_INDEX_V1',months:months.sort((a,b)=>a.month.localeCompare(b.month)),routes,archive:seed.archive??null,previous:null},g,'PREPARE',{},preflight).committed;
  }
  function archiveMonth(g,month,proof){
   const ctx={month};if(!auth(g,'ARCHIVE',ctx)||typeof io.verifyArchive!=='function'||typeof io.readArchivedMonth!=='function')return false;
@@ -528,11 +539,16 @@ function _makeC45IndexedState734_(io,cfg){
    for(const d of m.days.filter(d=>d.summary.rawDue<=n)){out.push(d.date);if(out.length===limit)return out;}
   }return out;
  }
+ function readPreflightProof(sha){
+  const r=root(),p=r?.preflight;
+  if(cfg.integration!=='C46'||!p||p.proofSha!==sha||!hex(sha)||h(p.body)!==sha)return null;
+  return {body:p.body,rootSha:r.checksum,revision:r.revision};
+ }
  function readLatestDaily(){const r=root();return cfg.integration==='C46'?r?.latest??null:null;}
  function archiveCandidate(g){
   const r=root();if(cfg.integration!=='C46'||!r||r.nextArchiveAt>io.now())return null;
   const i=readIndex(r),month=new Date(io.now()+9*3600000).toISOString().slice(0,7);
   return i.months.find(m=>m.month<month&&m.summary.pending===0&&m.summary.rawPending===0&&m.summary.valuationPending===0)??null;
  }
- return {readPointer,casPointer,routeState,noteRoute,readGate,dueDates,financeFrontier,initialize,archiveMonth,backupDates,readLatestDaily,archiveCandidate};
+ return {readPointer,casPointer,routeState,noteRoute,readGate,dueDates,financeFrontier,initialize,archiveMonth,backupDates,readLatestDaily,archiveCandidate,readPreflightProof};
 }

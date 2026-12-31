@@ -266,7 +266,10 @@ function _makeC46TransitionReview734_(io,cfg){
    if(!live.oldDrained||live.pendingAttempts!==0)return held('WRITER_DRAIN');
    if(live.prepared!==true||!hex(live.preparedSha)||live.preparedSeedSha!==b.seedSha)return held('INACTIVE_PREPARATION');
   }
+  const proof=live.verifiedProof;
+  if(proof!==undefined&&(!proof||h(proof)!==receipt.proofSha||proof.subjectSha!==b.subjectSha||!hex(proof.pairSha)||!hex(proof.requiredDatesSha)))return held('PROOF_BINDING');
   return {status:phase==='PREPARE'?'READY_FOR_PREPARE':'READY_FOR_SEPARATE_APPROVAL',reviewSha,checkedAt:live.checkedAt,
+   ...(proof?{verifiedProof:proof}:{}),
    binding:b,...(phase==='CUTOVER'?{preparedSha:live.preparedSha}:{}),readOnly:true,activationAuthorized:false};
  }
  return {review,recheck};
@@ -308,10 +311,9 @@ function _makeC46OwnerPreflightPorts734_(io,cfg){
   require(permitted(req),'PERMIT');
   require(same(_c46PreflightBinding734_(v,io.hash),b),'REQUEST_BINDING');
   const cap=io.captureRead(req);
-  require(cap?.kind==='C42_LEGACY_READ_ONLY'&&cap.readOnly===true&&cap.coherent===true&&
+  require(cap?.kind==='C42_LEGACY_READ_ONLY'&&cap.readOnly===true&&
    h(cap.basis)===cap.basisSha&&cap.basis.source?.sourceGeneration===v.sourceGeneration&&
-   cap.basis.source?.manifestSha===v.oldSourceSha&&h(cap.basis.head)===v.oldHeadSha&&
-   h(cap.bundle)===cap.basis.bundleSha&&h(cap.snapshot)===cap.basis.snapshotSha,'CAPTURE');
+   cap.basis.source?.manifestSha===v.oldSourceSha&&h(cap.basis.head)===v.oldHeadSha,'CAPTURE');
   const bundle=io.readEvidence(req,cap);
   require(bundle?.schema==='C46_OWNER_EVIDENCE_V1'&&bundle.captureSha===cap.basisSha&&bundle.readOnly===true&&
    same(bundle.projection,v)&&same(_c46PreflightBinding734_(bundle.projection,io.hash),b)&&
@@ -320,9 +322,18 @@ function _makeC46OwnerPreflightPorts734_(io,cfg){
   const subjects=sectionSubjects(v,b),es=bundle.sections;
   require(Array.isArray(es)&&es.length===sections.length&&new Set(es.map(e=>e?.section)).size===sections.length&&
    es.every(e=>sections.includes(e?.section)&&e.subjectSha===subjects[e.section]&&hex(e.proofSha)&&e.verified===true&&e.readOnly===true)&&
-   io.verifyEvidence(bundle,cap,req)===true&&io.stillCurrent(cap)===true&&permitted(req),'SECTIONS_OR_DRIFT');
+   io.verifyEvidence(bundle,cap,req)===true,'SECTIONS_OR_DRIFT');
+  // The same pair verifier is used whether the current source has caught
+  // up to evaluation or not. No date/provider-specific exemption is allowed.
+  const input=bundle.pairInput;
+  require(input&&['manifest','verifyHistorical','verifySnapshot','verifyReconciliation'].every(k=>typeof io[k]==='function'),'PAIR_PORT');
+  const pair=_verifyCommonMigrationPair734_(io,cap,input.historical,input.plan);
+  require(pair.proofSha===v.migration.pairSha&&pair.basis.pendingSha===v.migration.pendingSha&&
+   io.stillCurrent(cap)===true&&permitted(req)&&bundle.validUntil>io.now(),'PAIR_BINDING');
+  const {pairInput,...evidenceSummary}=bundle;
   const body={schema:'C46_OWNER_PREFLIGHT_PROOF_V1',subjectSha:b.subjectSha,captureSha:cap.basisSha,
-   evidenceSha:h(bundle),sections:es.map(e=>[e.section,e.subjectSha,e.proofSha]).sort((a,b)=>a[0].localeCompare(b[0])),
+   evidenceSha:h(evidenceSummary),pairSha:pair.proofSha,requiredDatesSha:h(pair.pendingDates),
+   sections:es.map(e=>[e.section,e.subjectSha,e.proofSha]).sort((a,b)=>a[0].localeCompare(b[0])),
    checkedAt:bundle.checkedAt,validUntil:bundle.validUntil};
   const proofSha=h(body);proofs.set(proofSha,body);
   // Bound invocation cache. Cross-invocation reuse requires an independently
@@ -353,7 +364,7 @@ function _makeC46OwnerPreflightPorts734_(io,cfg){
    seedSha:b.seedSha,policySha:b.policySha,connectionSha:b.connectionSha,rollbackSha:b.rollbackSha,
    leaseRefSha:lease.refSha,leaseUntil:lease.until,leaseRenewAt:lease.renewAt,
    activeWriterCount:v.activeWriterCount,oldDrained:v.oldDrained,pendingAttempts:v.pendingAttempts,
-   checkedAt:live.checkedAt,prepared:live.prepared===true,preparedSeedSha:live.preparedSeedSha,preparedSha:live.preparedSha};
+   checkedAt:live.checkedAt,verifiedProof:p,prepared:live.prepared===true,preparedSeedSha:live.preparedSeedSha,preparedSha:live.preparedSha};
  }
  return {verifyPreflight,verifyCurrent};
 }
@@ -361,9 +372,39 @@ function _makeC46OwnerPreflightPorts734_(io,cfg){
 // Concrete candidate composition with the installed owner's existing read-only
 // fenced legacy reader. Existing section/current proof adapters must be
 // supplied and independently verified; nothing is granted by this factory.
-function _makeC46GasOwnerPreflight734_(legacyCfg,cfg,owner){
+function _makeC46GasOwnerPreflightIo734_(legacyCfg,cfg,owner){
  if(!owner||typeof owner.verifyReadPermit!=='function'||cfg.projectId!==legacyCfg.projectId)throw Error('C46_GAS_OWNER_PREFLIGHT_PORT');
  const legacy=_makeC42GasLegacyReadPorts734_(legacyCfg,owner.verifyReadPermit);
- return _makeC46OwnerPreflightPorts734_({...owner,hash:legacy.hash,now:()=>Date.now(),
-  verifyReadPermit:legacy.verifyReadPermit,captureRead:legacy.captureRead,stillCurrent:legacy.stillCurrent},cfg);
+ return {...owner,hash:legacy.hash,now:()=>Date.now(),
+  verifyReadPermit:legacy.verifyReadPermit,captureRead:legacy.captureRead,stillCurrent:legacy.stillCurrent,
+  manifest:b=>_confirmedInputManifest_(b,legacy.hash),
+  verifySnapshot:(s,previous)=>legacy.hash(JSON.stringify(_verifyIndependentSnapshotRows_(s.rows)))===s.digest&&
+   s.journal.length===s.generation-1&&owner.verifySnapshot(s,previous)===true};
 }
+
+
+function _verifyCommonMigrationPair734_(io,cap,previous,plan){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b),ok=(v,k)=>{if(!v)throw Error('COMMON_MIGRATION_'+k)},hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ ok(cap?.readOnly===true&&previous?.verified===true&&previous.readOnly===true&&io.verifyHistorical(previous)===true,'ORIGINAL');
+ const source=io.manifest(cap.bundle).source,valuationSource=io.manifest(previous.bundle).source,snapshot=cap.snapshot,
+  sourceSha=h(cap.bundle),snapshotSha=h(snapshot);
+ ok(same(source,cap.basis.source)&&same(snapshot.source,cap.basis.snapshotSource)&&same(snapshot.source,valuationSource)&&
+  source.sourceGeneration>=valuationSource.sourceGeneration&&sourceSha===cap.basis.bundleSha&&snapshotSha===cap.basis.snapshotSha&&
+  h(cap.basis)===cap.basisSha&&io.verifySnapshot(snapshot,previous)===true,'LINEAGE');
+ // All cases have a source frontier and a valuation frontier, independently
+ // committed and immutable. The common planner, not the migration process,
+ // determines what must be recalculated using original source and pending work.
+ const basis={source,valuationSource,sourceSha,snapshotSha,headSha:h(cap.basis.head),
+  priorArchiveSha:previous.archiveSha,pendingSha:plan?.pendingSha};
+ ok(hex(basis.priorArchiveSha)&&hex(basis.pendingSha)&&plan?.schema==='COMMON_RECONCILIATION_V1'&&
+  same(plan.source,source)&&same(plan.valuationSource,valuationSource)&&Array.isArray(plan.requiredDates)&&
+  plan.requiredDates.every(d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d))&&
+  new Set(plan.requiredDates).size===plan.requiredDates.length&&Array.isArray(plan.pendingDates)&&
+  plan.pendingDates.every(d=>plan.requiredDates.includes(d))&&io.verifyReconciliation(plan,basis,cap,previous)===true,'RECONCILIATION');
+ // The independently verified common planner also determines a genuinely empty workload.
+ const body={schema:'COMMON_MIGRATION_PAIR_V1',basis,planSha:h(plan),pendingDates:plan.requiredDates.slice().sort(),
+  confirmedSnapshotUnchanged:true,readOnly:true};
+ return {...body,proofSha:h(body)};
+}
+
+function _makeC46GasOwnerPreflight734_(legacyCfg,cfg,owner){return _makeC46OwnerPreflightPorts734_(_makeC46GasOwnerPreflightIo734_(legacyCfg,cfg,owner),cfg);}

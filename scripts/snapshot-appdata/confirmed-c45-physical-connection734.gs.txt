@@ -276,7 +276,15 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
   host.financialPorts&&host.planPorts&&host.controlPorts&&host.sourcePorts,'PORT');
  const persist=persistenceOverride??_makeC45GasPersistence734_(cfg,host),integrated=cfg.integration==='C46';
  let preparationProof=null;
- const preflight=integrated?_makeC46TransitionReview734_({...(host.ownerPreflightPorts?_makeC46OwnerPreflightPorts734_({...host.ownerPreflightPorts,hash:persist.hash,now:persist.now},cfg):host.preflightPorts),hash:persist.hash,now:persist.now},cfg):null;
+ // The complete owner adapter is mandatory for the C46 bound engine.
+ // Across invocations the proof is read from the already prepared index root.
+ let storedRead=null,authenticatedRead=null;
+ if(integrated)ok(host.ownerPreflightPorts&&typeof host.ownerPreflightPorts.verifyStoredProof==='function','COMMON_OWNER_PORT');
+ const ownerPorts=integrated?{...host.ownerPreflightPorts,hash:persist.hash,now:persist.now,
+  readVerifiedProof:(sha,req)=>{storedRead=index.readPreflightProof(sha);return storedRead?.body??null;},
+  verifyStoredProof:(body,req)=>{const x=storedRead;storedRead=null;const accepted=!!x&&host.ownerPreflightPorts.verifyStoredProof(body,req,{rootSha:x.rootSha,revision:x.revision})===true;if(accepted)authenticatedRead=x;return accepted;}
+ }:null;
+ const preflight=integrated?_makeC46TransitionReview734_({..._makeC46OwnerPreflightPorts734_(ownerPorts,cfg),hash:persist.hash,now:persist.now},cfg):null;
  const index=_makeC45IndexedState734_({...persist,verifySeed:integrated?(seed,g)=>host.verifyIndexSeed(seed,g,preparationProof):host.verifyIndexSeed,
   verifyArchive:host.verifyArchive,readArchivedMonth:host.readArchivedMonth},cfg);
  const runtime=_makeC4PackedRuntime734_({...host.financialPorts,hash:persist.hash,now:persist.now,
@@ -297,26 +305,47 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
  const control=_makeC45AutonomousControl734_({...persist,...host.controlPorts,...issuer,hash:persist.hash,bytes:persist.bytes,now:persist.now,
   readControl:persist.readControl,casControl:persist.casControl,ensureLocal:persist.ensureLocal,readLocal:persist.readLocal,
   verifySeed:integrated?(seed,p,event)=>host.controlPorts.verifySeed(seed,p,event,preparationProof):host.controlPorts.verifySeed},cfg,engine);
- return {
+ const api={
   // Separate preparation only. Actual host must independently verify every
   // old pending/RAW/finance/display/backup proof before initializing candidate.
   prepare(g,seed,p,event,receipt=null){
    if(integrated){
+    authenticatedRead=null;
     if(!seed||!p)return {status:'BLOCKED',missing:['PREFLIGHT']};
     const check=preflight.recheck(receipt,'PREPARE',{candidateSha:cfg.candidateSha,seedSha:_c46PreflightSeedSha734_(seed,persist.hash),policySha:p?.sha,leaseRefSha:seed.control?.lease?.refSha,leaseUntil:seed.control?.lease?.until,leaseRenewAt:seed.control?.lease?.renewAt});
     if(check.status!=='READY_FOR_PREPARE')return {status:'BLOCKED',missing:check.missing};
+    const q=check.verifiedProof;
+    if(!q||q.pairSha!==seed.pairSha||!Array.isArray(seed.requiredDates)||
+     persist.hash(_confirmedInputCanonical_(seed.requiredDates.slice().sort()))!==q.requiredDatesSha)return {status:'BLOCKED',missing:['MIGRATION_PAIR']};
     preparationProof=check;
    }
    try{
     if(!engine.validateSeed(g,seed))return {status:'BLOCKED'};
     const prior=index.readGate();if(prior&&host.verifyPreparedIndex(seed,prior,persist,preparationProof)!==true)return {status:'BLOCKED'};
-    if(!prior&&!index.initialize(g,seed))return {status:'BLOCKED'};
+    if(prior&&integrated){
+     const existing=authenticatedRead??index.readPreflightProof(receipt.proofSha);
+     if(!existing||_confirmedInputCanonical_(existing.body)!==_confirmedInputCanonical_(preparationProof.verifiedProof))return {status:'BLOCKED',missing:['PREPARED_PROOF']};
+    }
+    if(!prior&&!index.initialize(g,seed,integrated?{proofSha:receipt.proofSha,body:preparationProof.verifiedProof}:null))return {status:'BLOCKED'};
     const old=persist.readControl();if(old)return {status:host.verifyPreparedControl(seed.control,old,persist,preparationProof)===true?'PREPARED':'BLOCKED'};
     const prepared=control.initialize(seed.control,p,event);return {status:prepared?'PREPARED':'BLOCKED'};
    }finally{preparationProof=null;}
   },
-  ...(integrated?{reviewPreflight:v=>preflight.review(v),checkCutover:(receipt,seed,p)=>preflight.recheck(receipt,'CUTOVER',
-   {candidateSha:cfg.candidateSha,seedSha:_c46PreflightSeedSha734_(seed,persist.hash),policySha:p?.sha,leaseRefSha:seed?.control?.lease?.refSha,leaseUntil:seed?.control?.lease?.until,leaseRenewAt:seed?.control?.lease?.renewAt})}:{}),
+  ...(integrated?{reviewPreflight:v=>preflight.review(v),prepareVerified:(g,seed,p,event,v)=>{
+   // Initial review and approved inactive preparation share one invocation.
+   // A separate invocation can resume only from an authenticated prepared root.
+   const receipt=preflight.review(v);
+   if(!['READY_FOR_PREPARE','READY_FOR_SEPARATE_APPROVAL'].includes(receipt.status))return {status:'BLOCKED',missing:receipt.missing,receipt};
+   return {...api.prepare(g,seed,p,event,receipt),receipt};
+  },checkCutover:(receipt,seed,p)=>{
+   authenticatedRead=null;
+   const ready=preflight.recheck(receipt,'CUTOVER',
+   {candidateSha:cfg.candidateSha,seedSha:_c46PreflightSeedSha734_(seed,persist.hash),policySha:p?.sha,leaseRefSha:seed?.control?.lease?.refSha,leaseUntil:seed?.control?.lease?.until,leaseRenewAt:seed?.control?.lease?.renewAt});
+   if(ready.status!=='READY_FOR_SEPARATE_APPROVAL')return ready;
+   const q=ready.verifiedProof,stored=authenticatedRead??index.readPreflightProof(receipt.proofSha);
+   if(!q||q.pairSha!==seed?.pairSha||!stored||_confirmedInputCanonical_(stored.body)!==_confirmedInputCanonical_(q))return {status:'HELD',missing:['PREPARED_PROOF'],readOnly:true,activationAuthorized:false};
+   return ready;
+  }}:{}),
   tick(event,deadline){
    persist.beginInvocation?.();
    if(!integrated)return control.tick(event,deadline);
@@ -328,4 +357,5 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
    restoreRaw:(ref,authority)=>{ok(host.c46Ports.verifyRestorePermit?.(ref,authority)===true,'RESTORE_PERMIT');return lanes.raw.restore(ref);}}:{}),
   engine,index,control
  };
+ return api;
 }
