@@ -82,7 +82,7 @@ function _confirmedCanonicalEvidenceRefSet734_(cfg,refs){
  for(const ref of refs){
   _confirmedPortableEvidenceKind734_(cfg,ref);
   const value=canonical(ref),a=bySha.get(ref.sha),b=byId.get(ref.id),n=byName.get(ref.name);
-  if([a,b,n].some(v=>v!==undefined&&v!==value))throw Error('CONFIRMED_EVIDENCE_REFERENCE_COLLISION');
+  if([a,b,n].some(v=>v!==undefined&&v!==value))throw Error('CONFIRMED_EVIDENCE_COLLISION');
   if(a!==undefined)continue;
   bySha.set(ref.sha,value);byId.set(ref.id,value);byName.set(ref.name,value);out.push(ref);
  }

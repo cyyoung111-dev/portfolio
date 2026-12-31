@@ -1446,7 +1446,7 @@ test('common owner capture deduplicates active and staged plan references withou
  f.props.set(f.prefix+'rolling_domestic_staged_plan_ref',JSON.stringify(next));
  assert.deepEqual(Array.from(read().roots,r=>r.sha),[active.sha,next.sha]);
  f.props.set(f.prefix+'rolling_domestic_staged_plan_ref',JSON.stringify({...active,id:next.id}));
- assert.throws(read,/REFERENCE_COLLISION/);
+ assert.throws(read,/EVIDENCE_COLLISION/);
 });
 test('common owner capture reads each approved calendar target, not hardcoded historical date exceptions',()=>{
  const g=canonicalOwnerContext734(),f=fixture(g),c=g._confirmedInputCanonical_,target='2026-12-29',future='2027-01-04';

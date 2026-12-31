@@ -3442,7 +3442,7 @@ test('C46 native compact connection derives owner scope, actual three roles and 
  const two=native.readCurrent(req);assert.equal(two.projection.native.historySha,history);
  modified=true;assert.notEqual(native.readCurrent(req).projection.native.historySha,history);
  version='2';assert.throws(()=>native.readCurrent(req),/ARCHIVE_VERSION/);version='1';
- modified=false;roots.push({...plan,id:'different-physical-id-123456'});assert.throws(()=>native.readCurrent(req),/REFERENCE_COLLISION/);roots.pop();
+ modified=false;roots.push({...plan,id:'different-physical-id-123456'});assert.throws(()=>native.readCurrent(req),/EVIDENCE_COLLISION/);roots.pop();
  pending={inflight:true};assert.throws(()=>native.readCurrent(req),/LEGACY_ROUTE/);pending=null;denied=true;
  assert.throws(()=>native.readCurrent(req),/PERMIT/);assert.equal(native.verifyCurrentRead(one,req),false);
 });
@@ -3565,15 +3565,15 @@ test('common evidence registry folds repeated exact physical refs but rejects sa
  const epoch='offline-common-refs-734',cfg={epoch},sha=hash('owner plan'),ref={id:'offline-owner-plan-1234567',name:'portfolio-owner-'+epoch+'-market-source-plan-'+sha+'.json',sha},
   anotherSha=hash('other plan'),next={id:'offline-owner-next-1234567',name:'portfolio-owner-'+epoch+'-market-source-plan-'+anotherSha+'.json',sha:anotherSha};
  eq(ctx._confirmedCanonicalEvidenceRefSet734_(cfg,[ref,clone(ref),next,clone(next)]),[ref,next]);
- assert.throws(()=>ctx._confirmedCanonicalEvidenceRefSet734_(cfg,[ref,{...ref,id:next.id}]),/REFERENCE_COLLISION/);
- assert.throws(()=>ctx._confirmedCanonicalEvidenceRefSet734_(cfg,[ref,{...next,id:ref.id}]),/REFERENCE_COLLISION/);
+ assert.throws(()=>ctx._confirmedCanonicalEvidenceRefSet734_(cfg,[ref,{...ref,id:next.id}]),/EVIDENCE_COLLISION/);
+ assert.throws(()=>ctx._confirmedCanonicalEvidenceRefSet734_(cfg,[ref,{...next,id:ref.id}]),/EVIDENCE_COLLISION/);
 });
 test('common lineage evidence plan shares identical root reference and preserves all proven dependencies',()=>{
  const f=commonLineageFixture(commonLineageVm());
  const one=f.g._confirmedPortableEvidencePlan734_(f.cfg,f.io.roots,f.io);
  const two=f.g._confirmedPortableEvidencePlan734_(f.cfg,[...f.io.roots,clone(f.root),clone(f.planRef)],f.io);
  eq(one,two);
- assert.throws(()=>f.g._confirmedPortableEvidencePlan734_(f.cfg,[...f.io.roots,{...f.planRef,id:'different-plan-copy-123456'}],f.io),/REFERENCE_COLLISION/);
+ assert.throws(()=>f.g._confirmedPortableEvidencePlan734_(f.cfg,[...f.io.roots,{...f.planRef,id:'different-plan-copy-123456'}],f.io),/EVIDENCE_COLLISION/);
 });
 test('native C46 GAS connection does not silently fall back to old isolated preflight path',()=>{
  assert.throws(()=>ctx._makeC45GasPersistence734_({integration:'C46'},{}),/C46_COMMON_GAS_REQUIRED/);
