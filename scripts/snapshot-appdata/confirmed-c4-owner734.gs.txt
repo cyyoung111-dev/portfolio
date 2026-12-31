@@ -7,7 +7,7 @@ function _makeC4Owner734_(io,cfg){
   closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
  const components=(inputs,date)=>Object.fromEntries(Object.entries(schemas).map(([k,schema])=>[k,{schema,asOf:date,confirmed:true,data:inputs[k]}]));
  let storage,guard=null,work=null,expanded=null,rawHint=null,reusedPacks=new Map();
- function slotDigest(a){return h([a.pin,a.day,a.next,a.page,a.ack,a.audit,a.auditHead,a.obligation,...(a.inline?[a.inline]:[]),...(a.auditReceiptPin?[a.auditReceiptPin]:[])]);}
+ function slotDigest(a){return h([a.pin,a.day,a.next,a.page,a.ack,a.audit,a.auditHead,a.obligation,...(a.inline?[a.inline]:[]),...(a.auditReceiptPin?[a.auditReceiptPin]:[]),...(a.transportHolds?[a.transportHolds]:[])]);}
  function unpackRows(x){
   ok(x&&Array.isArray(x.refs)&&Array.isArray(x.items)&&x.items.length<=128,'SLOT_INLINE');
   const out={};
@@ -175,12 +175,10 @@ function _makeC4Owner734_(io,cfg){
       publishedAt:s.inbox.publishedAt,observedAt:Date.parse(JSON.parse(x.text).observedAt)};
    }else res=receive(s);
   }catch(e){
-   if(e?.code==='PROVIDER_TIMEOUT')return {status:'TRANSIENT'};
+   if(e?.code==='PROVIDER_TIMEOUT')return _c4SourceTransportOutcome734_({status:503,reason:'PROVIDER_TIMEOUT'});
    throw e;
   }
-  if([401,403].includes(res.status))return {status:'DENIED'};
-  if(res.status===429||res.status>=500)return {status:'TRANSIENT',retryAfter:res.retryAfter??0};
-  if(res.status===204)return {status:'UNPUBLISHED'};
+  const outcome=_c4SourceTransportOutcome734_(res);if(outcome)return outcome;
   const observedOnly=res.publicationBasis==='OBSERVED_BY';
   const availableBy=observedOnly?res.availableBy:res.publishedAt;
   const fresh=observedOnly&&res.observationScope==='C42_EXACT_SOURCE_ONLY';
@@ -368,6 +366,9 @@ function _makeC4Owner734_(io,cfg){
    }
    const p=io.readPlan(a.planSha);ok(h(p)===a.planSha&&guard(),'BASIS');
    const currentHead=ctrl.readHead();
+   // Contract-scoped transport health survives exact day/plan transitions.
+   if(slot?.transportHolds)ok(slot.checksum===slotDigest(slot),'TRANSPORT_SLOT');
+   const transportHealth=_makeC4TransportHealth734_(hash,epoch,now,slot?.transportHolds??[]);
    const {revision:planRevision,...economic}=p;
    const identity=h(economic);
    const finished=()=>!!currentHead&&!same(currentHead,p.base)&&read(currentHead).date===p.date;
@@ -399,6 +400,8 @@ function _makeC4Owner734_(io,cfg){
        }
       }
       if(slot.planSha===a.planSha||x.state==='SATISFIED'||x.state==='DENIED')rows[id]=x;
+      // Upgrade an old exact refusal without performing another request.
+      if(x.state==='DENIED')transportHealth.note(s,{transportState:'DENIED'});
      }
     }
    }
@@ -411,13 +414,14 @@ function _makeC4Owner734_(io,cfg){
     const save=(wake,raw=null)=>{ok(guard(),'EXPIRED');const control=ctrl.inspect();
      const z={pin:pin(control),day:date,planSha:a.planSha,revision:a.revision,next:wake,page:page??null,...(inline?{inline}:{})};
      z.audit=audit;z.auditHead=auditedHead;if(auditReceiptPin)z.auditReceiptPin=auditReceiptPin;
-     z.obligation=done?'CONFIRMED':a.replay?'REPLAY':r.holds.length?'HOLD':states().some(x=>x.state==='DENIED')?'DENIED':authorityHeld()?'AUTHORITY_HELD':'WAIT';
+     const transportHolds=transportHealth.snapshot();if(transportHolds.length)z.transportHolds=transportHolds;
+     z.obligation=done?'CONFIRMED':a.replay?'REPLAY':r.holds.length?'HOLD':(r.specs.some(s=>rows[key(s)]?.state!=='SATISFIED'&&transportHealth.denied(s))||states().some(x=>x.state==='DENIED'))?'DENIED':(authorityHeld()||r.specs.some(s=>rows[key(s)]?.state!=='SATISFIED'&&transportHealth.blocked(s)))?'AUTHORITY_HELD':'WAIT';
      z.ack=done;z.checksum=slotDigest(z);
      if(!raw&&same(lastSaved,z))return;
      ok(io.saveSlot(z,raw)===true&&same(io.readSlot(),z),'SLOT');lastSaved=z;};
    const source=_makeC4Source734_({now,hash,verifyRequired:()=>r,verifyScope:()=>guard()&&a.collect===true?
     {verified:true,scope:'C4_SOURCE_READ734',keys:r.specs.map(key),until:a.until}:null,
-    read:k=>rows[k],compareAndSet:(k,v,x)=>{if((rows[k]?.revision||0)!==v)return false;rows[k]=x;return true;},
+    routeUntil:transportHealth.until,read:k=>rows[k],compareAndSet:(k,v,x)=>{if((rows[k]?.revision||0)!==v)return false;rows[k]=x;return true;},
     verifyReceipt:(s,v)=>v.key===s.key?v:null,verifyRecovery:()=>false,readWorkKey:r=>{const m=read(r);return {verified:true,date:m.date,workSha:m.workSha}},
     materializePeriod:(required,items,base)=>{
      const inputs=JSON.parse(c(p.inputs)),sets=new Map(),rawRefs=[];
@@ -469,16 +473,21 @@ function _makeC4Owner734_(io,cfg){
     function gather(specs,receive){
      for(const s of specs){
       if(!guard()||io.checkPoll?.()===false)return;
-      if(!fits(s))continue;
+      if(!fits(s)||transportHealth.until(s)>now())continue;
       const result=provider(s,p,receive);
+      // Deferral is not a provider observation and must not consume a retry.
+      if(result.status==='DEFERRED')continue;
       if(result.record)batch.push({...result,s});
-      else accepted.push([s,{...result,verified:true,key:s.key,sourceDate:s.date,sha:h([s.key,result,now()])}]);
+      else{
+       transportHealth.note(s,result);
+       accepted.push([s,{...result,verified:true,key:s.key,sourceDate:s.date,sha:h([s.key,result,now()])}]);
+      }
      }
     }
     try{
      for(const group of groups){
       if(!guard()||io.checkPoll?.()===false||now()+a.cost.source>=limit)break;
-      const fitting=group.filter(fits);if(!fitting.length)continue;
+      const fitting=group.filter(s=>fits(s)&&transportHealth.until(s)<=now());if(!fitting.length)continue;
       if(io.withSourceBatch)io.withSourceBatch(fitting,limit,(specs,receive)=>gather(specs,receive));
       else gather(fitting,io.receive);
      }
@@ -532,7 +541,7 @@ function _makeC4Owner734_(io,cfg){
      return {status:'DONE'};},
     checkpoint:(t,z,ms)=>io.measure(t.lane,z.status,ms)===true},budget);
    if(!done&&!a.replay&&!authorityHeld()){
-    for(const s of r.specs)next=Math.min(next,rows[key(s)]?.nextDue??s.firstDue);
+    for(const s of r.specs)next=Math.min(next,Math.max(rows[key(s)]?.nextDue??s.firstDue,transportHealth.until(s)));
     if(ready())next=0;
    }
     const debt=pending(),economicWake=(!independentBackup&&debt)||a.replay?0:next;

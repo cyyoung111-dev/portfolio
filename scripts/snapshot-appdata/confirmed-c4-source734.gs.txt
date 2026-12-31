@@ -1,3 +1,48 @@
+// Shared transport health is independent of exact economic obligations.
+// A denied contract/route is never retried or silently switched. The approved
+// route, exact source/date/RAW binding and Writer checks remain mandatory.
+function _makeC4TransportHealth734_(hash,epoch,clock,initial=[]){
+ const c=_confirmedInputCanonical_,h=x=>hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+  ok=(v,k)=>{if(!v)throw Error('C4_TRANSPORT_'+k);};
+ const forever=Number.MAX_SAFE_INTEGER,holds=new Map(),seen=new Set();
+ ok(Array.isArray(initial)&&initial.length<=32,'INDEX');
+ for(const row of initial){
+  ok(Array.isArray(row)&&row.length===3&&hex(row[0])&&Number.isSafeInteger(row[1])&&row[1]>=0&&
+   ['DENIED','BLOCKED','BACKOFF'].includes(row[2])&&(row[2]!=='BACKOFF')===(row[1]===forever)&&!seen.has(row[0]),'ROW');
+  seen.add(row[0]);if(row[1]>clock())holds.set(row[0],row);
+ }
+ function key(s){
+  ok(s&&typeof s.source==='string'&&hex(s.contractSha),'SPEC');
+  return h([epoch,s.source,s.contractSha,s.inbox?'PINNED_RECEIPT':s.navChannel??'DEFAULT']);
+ }
+ function until(s){return holds.get(key(s))?.[1]??0;}
+ function denied(s){return holds.get(key(s))?.[2]==='DENIED';}
+ function blocked(s){return holds.get(key(s))?.[2]==='BLOCKED';}
+ function note(s,v){
+  const k=key(s),n=clock();
+  for(const [id,r] of holds)if(r[1]<=n)holds.delete(id);
+  const old=holds.get(k);
+  if(old&&old[2]!=='BACKOFF'||!['DENIED','BLOCKED','BACKOFF'].includes(v?.transportState))return false;
+  const end=v.transportState!=='BACKOFF'?forever:Math.max(n+s.retryMs,Number.isSafeInteger(v.retryAfter)?v.retryAfter:0);
+  ok(Number.isSafeInteger(end)&&end>n&&(v.transportState!=='BACKOFF'||end<forever),'TIME');
+  if(old&&old[1]>=end)return false;
+  if(!old&&holds.size>=32)throw Error('C4_TRANSPORT_CAPACITY');
+  holds.set(k,[k,end,v.transportState]);return true;
+ }
+ function snapshot(){const n=clock();return [...holds.values()].filter(r=>r[1]>n).sort((a,b)=>a[0].localeCompare(b[0]));}
+ return {key,until,denied,blocked,note,snapshot};
+}
+function _c4SourceTransportOutcome734_(res){
+ const status=res?.status,reason=res?.reason;
+ if([401,403].includes(status))return {status:'DENIED',transportState:'DENIED'};
+ if(reason==='ROUTE_CONTRACT_HELD')return {status:'TRANSIENT',transportState:'BLOCKED'};
+ if(reason==='SCOPE_OR_BUDGET')return {status:'DEFERRED'};
+ if(status===429||['PROVIDER_TIMEOUT','TRANSPORT_UNAVAILABLE','SHARED_SESSION_HELD'].includes(reason))
+  return {status:'TRANSIENT',transportState:'BACKOFF',retryAfter:res.retryAfter??0};
+ if(status>=500)return {status:'TRANSIENT',retryAfter:res.retryAfter??0};
+ if(status===204)return {status:'UNPUBLISHED'};
+ return null;
+}
 // C4 common source obligations, independent from the old operating dispatcher.
 // Adapters authenticate provider/calendar/authority and exact RAW receipts.
 // No direct provider fetch, trigger or financial write in this candidate.
@@ -33,7 +78,7 @@ function _makeC4Source734_(io,cfg){
   if(!g||g.verified!==true||g.scope!=='C4_SOURCE_READ734'||g.until<=now)return [];
   const eligible=[];
   for(const s of r.specs){const x=state(s);
-   if(['DUE','WAIT'].includes(x.state)&&x.nextDue<=now&&g.keys.includes(s.key))eligible.push({spec:s,state:x});
+   if(['DUE','WAIT'].includes(x.state)&&x.nextDue<=now&&g.keys.includes(s.key)&&(typeof io.routeUntil!=='function'||io.routeUntil(s)<=now))eligible.push({spec:s,state:x});
   }
   eligible.sort((a,b)=>a.state.nextDue-b.state.nextDue||a.spec.key.localeCompare(b.spec.key));
   if(!budget)return eligible.slice(0,max);

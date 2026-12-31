@@ -552,7 +552,10 @@ function _makeC42GasFreshSourcePort734_(legacyCfg,env,scopePort){
   verifyContract:(s,scope,req)=>typeof scopePort.verifyReviewedNavContract==='function'&&scopePort.verifyReviewedNavContract(s,scope,req)===true,
   fetch:(url,options)=>{const response=UrlFetchApp.fetch(url,options);return {status:response.getResponseCode(),bytes:response.getContent()}}});
  return _makeC42FreshSourcePort734_({hash:env.hash,hashBytes,now:env.now,verifyScope:scopePort.verifyScope,stillCurrent:scopePort.stillCurrent,
-  readReviewedNav:reviewedNav.read,
+  // Actual GAS NAV transport failed its feasibility test; public rendered
+  // values/isolated fixtures are not evidence of unattended connectivity.
+  readReviewedNav:(s,scope)=>typeof scopePort.verifyActualNavTransport==='function'&&
+   scopePort.verifyActualNavTransport(s,scope,_c42PublicNavRequest734_(s))===true?reviewedNav.read(s,scope):{status:503,reason:'ROUTE_CONTRACT_HELD'},
   nhBinding:(scope,specs)=>{
    const library=typeof NhShared734==='undefined'?null:NhShared734;
    const auth=_ownerNhConnection734_(env.get('NH_LIBRARY_OWNER_BINDING734'),env.get('NH_LIBRARY_OWNER_PROOF734'),library);

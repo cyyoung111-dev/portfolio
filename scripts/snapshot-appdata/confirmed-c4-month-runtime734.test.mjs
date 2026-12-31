@@ -1609,7 +1609,7 @@ test('C42 source throttling stops rest of shared NH session, saves completed sib
  const f=freshFixture(6),x=f.x;
  const keys=f.getSpecs().slice().sort((a,b)=>a.key.localeCompare(b.key));f.block(keys[2].asset);
  const first=x.run();assert.equal(first.financial,'PENDING');assert.equal(f.stats.quote,3);
- assert.equal(first.states.filter(s=>s==='SATISFIED').length,2);assert.equal(first.states.filter(s=>s==='WAIT').length,4);
+ assert.equal(first.states.filter(s=>s==='SATISFIED').length,2);assert.equal(first.states.filter(s=>s==='WAIT').length,1);assert.equal(x.env.slot.transportHolds.length,1); // one actual attempt, three deferred peers
  f.block(null);x.env.t+=4000;const next=x.run();assert.equal(next.financial,'READ_BACK');assert.equal(f.stats.quote,7);
  assert.equal(f.stats.begin,2);assert.equal(f.stats.finish,2);
 });
@@ -2190,4 +2190,69 @@ test('C42 direct approved prior-date NAV flows through shared source phase, exac
  const raw=restored.manifest.sourceRefs.filter(r=>r.kind==='rawReceiptSet').flatMap(r=>JSON.parse(x.f.texts.get(r.id)).body.receipts);
  assert.equal(raw.filter(r=>r.rawFormat==='C42_NAV_PUBLIC_SERIES').length,2);
  assert.ok(raw.filter(r=>r.rawFormat==='C42_NAV_PUBLIC_SERIES').every(r=>r.publishedAt===null&&r.navChannel&&r.observationSha));
+});
+
+test('C43 shared route health: denial terminal across dates, bounded retry and independent contract scope',()=>{
+ let time=1000;const epoch='synthetic-c43',a={source:'NH',asset:'100001',date:'2026-12-30',contractSha:hash('NH'),retryMs:1000},b={...a,asset:'100002',date:'2027-01-04'};
+ const other={...a,source:'KMB',contractSha:hash('KMB')};
+ const h=ctx._makeC4TransportHealth734_(hash,epoch,()=>time);
+ assert.equal(h.note(a,{transportState:'DENIED'}),true);assert.equal(h.denied(b),true);assert.equal(h.until(b),Number.MAX_SAFE_INTEGER);
+ assert.equal(h.denied(other),false);assert.equal(h.note(other,{transportState:'BACKOFF',retryAfter:5000}),true);
+ const after=ctx._makeC4TransportHealth734_(hash,epoch,()=>time,clone(h.snapshot()));assert.equal(after.denied(b),true);assert.equal(after.until(other),5000);
+ time=5001;const restored=ctx._makeC4TransportHealth734_(hash,epoch,()=>time,clone(after.snapshot()));
+ assert.equal(restored.denied(b),true);assert.equal(restored.until(other),0);assert.equal(restored.snapshot().length,1);
+ // No contract reauthorization is manufactured here; a changed identity must
+ // be supplied by the independently approved plan compiler.
+ assert.equal(restored.denied({...a,contractSha:hash('independent-reviewed-contract')}),false);
+ assert.throws(()=>ctx._makeC4TransportHealth734_(hash,epoch,()=>time,[...restored.snapshot(),...restored.snapshot()]),/ROW/);
+});
+test('C43 generic outcomes distinguish budget, actual refusal, rate limit and missing data',()=>{
+ const f=ctx._c4SourceTransportOutcome734_;
+ assert.equal(f({status:403}).transportState,'DENIED');assert.equal(f({status:429,retryAfter:3000}).transportState,'BACKOFF');
+ assert.equal(f({status:503,reason:'TRANSPORT_UNAVAILABLE'}).transportState,'BACKOFF');
+ assert.equal(f({status:503,reason:'SCOPE_OR_BUDGET'}).status,'DEFERRED');assert.equal(f({status:503,reason:'ROUTE_CONTRACT_HELD'}).transportState,'BLOCKED');
+ assert.equal(f({status:503,reason:'EXACT_DISCLOSURE_NOT_OBSERVED'}).transportState,undefined);
+ assert.equal(f({status:204}).status,'UNPUBLISHED');assert.equal(f({status:200}),null);
+});
+test('C43 owner: 35 same-contract holdings, one refused request, no repeated calls or financial commit',()=>{
+ const x=ownerFixture(35);x.env.status=403;
+ let r=x.run();assert.equal(r.financial,'PENDING');assert.equal(r.obligation,'DENIED');assert.equal(x.calls.length,1);
+ assert.equal(x.env.slot.transportHolds.length,1);assert.equal(x.env.count,0);
+ for(let i=0;i<4;i++){x.env.t+=900000;x.run();}
+ assert.equal(x.calls.length,1);
+ x.p.revision='same-economic-new-plan';x.env.revision++;x.run();assert.equal(x.calls.length,1);
+ assert.equal(x.env.count,0);
+ console.log('C43_TRANSPORT_METER',JSON.stringify({holdings:35,actualDeniedRequests:x.calls.length,normalization:'HELD',financialWrites:x.env.count}));
+});
+test('C43 owner: one 429 backs off a shared route, then processes all approved holdings',()=>{
+ const x=ownerFixture(4);x.env.status=429;let r=x.run();assert.equal(r.financial,'PENDING');assert.equal(x.calls.length,1);
+ x.run();assert.equal(x.calls.length,1);x.env.t+=1200;x.env.status=200;r=x.run();
+ assert.equal(r.financial,'READ_BACK');assert.equal(x.calls.length,5);assert.equal(x.env.count,1);
+ assert.equal(x.env.slot.transportHolds,undefined);
+});
+test('C43 budget deferral does not manufacture a receipt or consume retry',()=>{
+ const x=ownerFixture();let attempts=0;const receive=x.io.receive;
+ x.io.receive=s=>{attempts++;return {status:503,reason:'SCOPE_OR_BUDGET'}};
+ let r=x.run();assert.equal(r.financial,'PENDING');assert.equal(r.states.length,0);assert.equal(x.env.count,0);assert.equal(attempts,1);
+ x.io.receive=receive;r=x.run();assert.equal(r.financial,'READ_BACK');assert.equal(x.env.count,1);
+});
+test('C43 blocked transport is filtered before source batch limit, independent due route remains eligible',()=>{
+ const x=sourceFixture(),block=x.specs[1];const health=ctx._makeC4TransportHealth734_(hash,'other',()=>1000);
+ health.note(block,{transportState:'DENIED'});
+ const a=ctx._makeC4Source734_({hash,now:()=>1000,verifyRequired:p=>p,verifyScope:g=>g,read:()=>null,compareAndSet:()=>true,
+  verifyReceipt:(s,r)=>r,verifyRecovery:()=>false,readWorkKey:()=>null,materializePeriod:()=>null,routeUntil:health.until},{epoch:'other'});
+ const key=s=>hash(c(['other',s.asset,s.source,s.date,s.contractSha,s.calendarSha]));
+ const specs=Array.from({length:35},(_,i)=>({...block,asset:'F'+String(i+10000)})).concat(x.specs[2]);
+ const result=a.due({...x.plan,specs},{...x.scope,keys:specs.map(key)},1);
+ assert.equal(result.length,1);assert.equal(result[0].spec.asset,x.specs[2].asset);
+});
+test('C43 physical GAS NAV transport without actual reviewed feasibility stays closed before network access',()=>{
+ const date='2026-12-29',now=Date.parse('2026-12-30T09:00:00+09:00');
+ const s={asset:'F00001',source:'KOFIA',date,sourceDate:date,navChannel:'HANWHA_PRIMARY',contractSha:hash('contract'),calendarSha:hash('calendar'),
+  key:hash('key'),firstDue:now-1000,pollCostMs:100,retryMs:1000};
+ const grant={grantSha:hash('grant'),releaseSha:hash('release'),planSha:hash('plan'),until:now+10000};
+ const port=ctx._makeC42GasFreshSourcePort734_({}, {hash,now:()=>now},{verifyScope:(g,requested)=>({...g,verified:true,requested,scope:'C42_EXACT_SOURCE_ONLY'}),
+  stillCurrent:()=>true,verifyReviewedNavContract:()=>true});
+ let result;port.batch([s],now+5000,(specs,receive)=>{result=receive(specs[0])},grant);
+ assert.equal(result.status,503);assert.equal(result.reason,'ROUTE_CONTRACT_HELD'); // no live access
 });
