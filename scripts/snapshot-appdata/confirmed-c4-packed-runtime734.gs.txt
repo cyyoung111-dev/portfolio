@@ -157,6 +157,22 @@ function _makeC4PackedRuntime734_(io,cfg){
   ok(validRef(job.head)&&Number.isSafeInteger(job.cursor)&&job.cursor>=0,'BACKUP_JOB');
   const m=verifyManifest(read(job.head));
   const items=[...new Map([...refs(m),job.head].map(r=>[r.sha,r])).values()];
+  if(io.window&&(job.cursor||items.length>limit||io.following().length)){
+   const group=(head,x)=>({head,previous:x.previous,members:[...new Set([...refs(x),head].map(r=>r.sha))]});
+   const groups=[group(job.head,m)],index=new Map(items.map(r=>[r.sha,r]));
+   for(const head of job.cursor?[]:io.following()){
+    if(index.size>=limit)break;
+    const next=verifyManifest(read(head)),added=[...refs(next),head];
+    const candidate=new Map(index);
+    for(const r of added){
+     if(candidate.has(r.sha))ok(same(candidate.get(r.sha),r),'PHYSICAL_SCOPE');
+     candidate.set(r.sha,r);
+    }
+    if(candidate.size>limit)break;
+    groups.push(group(head,next));for(const r of added)index.set(r.sha,r);
+   }
+   if(groups.length>1||items.length>limit||job.cursor)return io.window(job,groups,[...index.values()],limit);
+  }
   ok(job.cursor<=items.length,'BACKUP_CURSOR');
   const batch=items.slice(job.cursor,job.cursor+limit);
   // Stable proofs are bound independently to exact scope, immutable ref, hash

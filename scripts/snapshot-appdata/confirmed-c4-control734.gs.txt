@@ -36,7 +36,7 @@ function _makeC4Control734_(io,cfg){
  function nextBackup(){
   const before=read();if(same(before.head,before.backed)&&!before.sweep)return null;
   let s=before.sweep?copy(before.sweep):{target:before.head,scan:before.head,stack:null,page:[],active:null,cursor:0,phase:'DISCOVER',...(cfg.requireReceipt?{proofPage:null}:{})};
-  const job=s=>({head:s.active,cursor:s.cursor,...(cfg.requireReceipt?{proofPage:s.proofPage??null,previousReceipt:before.backedReceipt??null}: {})});
+  const job=s=>({...(cfg.windows?{following:s.page.slice().reverse().slice(0,2)}:{}),head:s.active,cursor:s.cursor,...(cfg.requireReceipt?{proofPage:s.proofPage??null,previousReceipt:before.backedReceipt??null}: {})});
   if(s.active)return job(s);
   if(s.phase==='DISCOVER'){
    // Bounded reverse discovery of the oldest unbacked generation. Only needed
@@ -85,8 +85,30 @@ function _makeC4Control734_(io,cfg){
   if(finished)ok(!s.page.length&&!s.stack,'ACK_REMAINING');
   return cas(before,{...before,backed:job.head,sweep:finished?null:ns,...(cfg.requireReceipt?{backedReceipt:receipt}:{})});
  }
+ // Only consume the consecutive oldest prefix of the pinned discovery page.
+ function commitWindow(job,heads,receipt){
+  const before=read(),s=before.sweep;
+  if(!cfg.requireReceipt||!receiptRef(receipt)||!s||s.phase!=='DRAIN'||s.cursor!==job.cursor||
+   !same(s.proofPage,job.proofPage)||!same(before.backedReceipt,job.previousReceipt)||
+   !same(s.active,job.head)||!heads.length||heads.length>3)return false;
+  const page=s.page.slice();let previous=before.backed;
+  for(const [i,head] of heads.entries()){
+   ok(same(head,i?page.pop():s.active)&&same(io.readCommit(head).previous,previous),'WINDOW_ORDER');
+   previous=head;
+  }
+  const done=same(previous,s.target);
+  if(done)ok(!page.length&&!s.stack,'WINDOW_TAIL');
+  const sweep=done?null:{...s,page,active:null,cursor:0,proofPage:null};
+  return cas(before,{...before,backed:previous,backedReceipt:receipt,sweep});
+ }
+ function rewind(job,cursor,proofPage){
+  const before=read(),s=before.sweep;
+  if(!s||!same(s.active,job.head)||s.cursor!==job.cursor||!same(s.proofPage,job.proofPage)||
+    !Number.isSafeInteger(cursor)||cursor<0||cursor>=job.cursor||!(cursor===0?proofPage===null:proofPageRef(proofPage)))return false;
+  return cas(before,{...before,sweep:{...s,cursor,proofPage}});
+ }
  function resetBackup(job){const before=read(),s=before.sweep;if(!s||!s.active||!same(s.active,job.head)||s.cursor!==job.cursor)return false;return cas(before,{...before,sweep:{...s,cursor:0,...(cfg.requireReceipt?{proofPage:null}:{})}})}
- return {readHead:()=>read().head,commitHead,nextBackup,commitBackup,resetBackup,inspect:read};
+ return {readHead:()=>read().head,commitHead,nextBackup,commitBackup,commitWindow,rewind,resetBackup,inspect:read};
 }
 // Compact GAS property CAS, candidate only. Existing ScriptLock serialization;
 // no new authority, trigger, or deletion. No source/backup bytes in Properties.

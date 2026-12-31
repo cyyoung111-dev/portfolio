@@ -554,7 +554,7 @@ for(const [file,name] of [['confirmed-source-publication','_collectIndependentNh
 }
 vm.runInContext(load('confirmed-c4-owner734'),ctx);
 function ownerFixture(n=1){
- const f=storageFixture(),d='2026-12-30',stamp=Date.parse(d+'T17:00:00+09:00'),calls=[],cost={source:2000,finance:5000,backup:5000,audit:5000,replay:5000};
+ const f=storageFixture(),d='2026-12-30',stamp=Date.parse(d+'T17:00:00+09:00'),calls=[],cost={source:2000,finance:5000,backup:5000,window:12000,audit:5000,replay:5000};
  const inputs={referenceData:{codeRows:[],settings:{}},ledger:[],nav:[],fundUnits:[],closingPrices:[],fx:[]};
  const spec=(asset,source)=>({asset,source,date:d,sourceDate:d,contractSha:hash(source),calendarSha:hash(asset),session:'OPEN',
   firstDue:stamp-5000,retryMs:1000,pollCostMs:500});
@@ -922,4 +922,49 @@ test('C41 cutoff keeps prior source provenance into independently approved mixed
  assert.equal(x.run().financial,'READ_BACK');
  const r=x.owner().restore(x.env.state.head);assert.equal(r.display.sourceDates.find(x=>x[0]==='100000')[1],'2026-12-30');
  assert.equal(x.calls.length,3);
+});
+test('C41 window: bounded debt, concurrent arrival, lost CAS reply, restore each generation without primary',()=>{
+ const x=ownerFixture(),auth=x.io.authority,heads=[],anchors=[];let backup=false,lost=true;
+ x.io.authority=()=>({...auth(),backup,backupOnly:backup,collect:!backup,finance:!backup});
+ const cas=x.io.casControl;
+ x.io.casControl=(a,b)=>{const ok=cas(a,b);if(ok&&lost&&b.backed){lost=false;throw Error('ACK_UNKNOWN')}return ok};
+ function append(day){
+  const p=x.p;p.date='2026-12-'+day;p.genesis=!heads.length;p.base=heads.at(-1)??null;
+  p.inputs.ledger[0][0]='2026-12-21';
+  for(const s of p.calendar)s.date=s.sourceDate=p.date;
+  assert.equal(x.run().financial,'READ_BACK');
+  heads.push(x.env.state.head);
+  const m=JSON.parse(x.f.texts.get(x.env.state.head.id)).body;
+  p.inputs.closingPrices.push(...m.period.closingPrices.data.filter(r=>r[0]===p.date));
+ }
+ for(const d of [21,22,23,24])append(d);
+ backup=true;assert.throws(()=>x.run(),/ACK_UNKNOWN/);
+ eq(x.env.state.backed,heads[2]);anchors.push(x.env.state.backedReceipt);
+ backup=false;append(28);backup=true;
+ x.run();eq(x.env.state.backed,heads[3]);anchors.push(x.env.state.backedReceipt);
+ x.run();eq(x.env.state.backed,heads[4]);anchors.push(x.env.state.backedReceipt);
+ for(const [id,file] of x.f.files)if(file.spaces.includes('appDataFolder')){x.f.files.delete(id);x.f.texts.delete(id)}
+ x.env.state=null;
+ for(const [i,head] of heads.entries()){
+  const restored=x.owner().restore(head,anchors[Math.max(0,i-2)]);
+  assert.equal(restored.display.history.length,i+1);
+ }
+});
+test('C41 window: drift rewinds a proof page without financial replay, corrupt external page fails closed',()=>{
+ const x=ownerFixture(18);
+ for(let i=0;i<18;i++)x.p.calendar[i].firstDue=x.env.t+i*1000;
+ for(let i=0;i<18;i++){x.run(1);x.env.t+=1000}
+ x.run();const initial=x.env.state.head;
+ const proof=()=>JSON.parse(x.f.texts.get(x.env.state.sweep.proofPage.id)).body.link;
+ const certificate=JSON.parse(x.f.texts.get(proof().externalId)).body;
+ x.f.files.get(certificate.proofs[0].externalId).version='2';
+ x.run();assert.equal(x.env.state.sweep.cursor,0);
+ x.run();x.run();assert.equal(x.env.state.sweep.cursor,32);
+ const target=proof().externalId,original=x.f.texts.get(target);
+ x.f.texts.set(target,'damaged');x.run();
+ assert.equal(x.env.state.sweep.cursor,0);assert.equal(x.env.state.backed,null);
+ x.f.texts.set(target,original);
+ let i=0;while(x.run().backupPending)assert.ok(++i<8);
+ assert.equal(x.env.count,1);eq(initial,x.env.state.backed);
+ assert.equal(x.owner().restore(initial).display.latest.count,18);
 });

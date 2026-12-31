@@ -20,8 +20,8 @@ function _makeC4Owner734_(io,cfg){
  const ctrl=_makeC4Control734_({readControl:io.readControl,casControl:(a,b)=>guard()&&io.casControl(a,b),
   readCommit:r=>read(r),readPage:r=>read(r),putPage:p=>put('backupQueue',p),
   verifyCommitScope:(old,next,s)=>guard()&&work?.workSha===s.workSha&&same(work.base,old)&&read(next).workSha===s.workSha},
-  {pageSize:6,requireReceipt:true});
- storage=_makeC4Backup734_(io.transport,ctrl,{...cfg,rawProofs:io.rawProofs,cacheReadBytes:2000000});
+  {pageSize:8,requireReceipt:true,windows:true});
+ storage=_makeC4Backup734_(io.transport,ctrl,{...cfg,windows:true,rawProofs:io.rawProofs,cacheReadBytes:2000000});
  const codec=_makeC4RawPack734_({hash,bytes:io.bytes,verifyRaw:r=>r.encoding==='base64'&&io.encode(io.decode(r.text))===r.text&&
   io.hashBytes(io.decode(r.text))===r.rawSha,findVerifiedMember:()=>null,verifyMember:()=>false},{epoch,maxBytes:cfg.maxBytes});
  function unpack(ref,external=false){
@@ -54,7 +54,24 @@ function _makeC4Owner734_(io,cfg){
   readHistoricalNavGroups:io.readHistoricalNavGroups},{epoch,requirePhysicalIds:true});
  function restore(head,anchor=ctrl.inspect().backedReceipt){
   ok(anchor?.kind==='backupReceipt'&&anchor.externalId&&anchor.externalVersion,'ANCHOR');
-  const certificate=read(anchor,true);
+  let certificate=read(anchor,true);
+  if(certificate.schema==='C41_WINDOW'){
+   const root=certificate,proofs=[];let page=root,remaining=root.count;
+   ok(Number.isInteger(remaining)&&remaining>0&&remaining<=552&&root.groups.length<=3,'WINDOW_SIZE');
+   for(;;){
+    ok(page.coverage===root.coverage&&page.end===remaining&&page.proofs.length>0&&page.proofs.length<=16&&
+     page.start===remaining-page.proofs.length,'PAGE_RANGE');
+    proofs.unshift(...page.proofs);remaining=page.start;
+    if(!page.link)break;
+    page=read(page.link,true);ok(page.schema==='C41_PAGE','PAGE_TYPE');
+   }
+   ok(remaining===0&&h([root.groups,proofs.map(p=>p.ref)])===root.coverage,'WINDOW_DIGEST');
+   let previous=root.priorReceipt?read(root.priorReceipt,true).head:null;
+   for(const g of root.groups){ok(same(previous,g.previous),'WINDOW_HISTORY');previous=g.head;}
+   ok(same(previous,root.head),'WINDOW_HEAD');
+   const selected=root.groups.find(g=>same(g.head,head));ok(selected,'WINDOW_MEMBER');
+   certificate={schema:'C4_BACKUP_RECEIPT_V1',head,proofs:proofs.filter(p=>selected.members.includes(p.sha))};
+  }
   ok(certificate.schema==='C4_BACKUP_RECEIPT_V1'&&same(certificate.head,head),'ANCHOR_HEAD');
   const restored=runtime.restore(head),refs=restored.manifest.sourceRefs;
   const m=restored.manifest;
@@ -196,6 +213,9 @@ function _makeC4Owner734_(io,cfg){
     a.from<=now()&&now()<a.until&&io.current(a)===true;
    ok(guard()&&Number.isSafeInteger(a.controlDue)&&Number.isSafeInteger(a.auditDue)&&Number.isSafeInteger(a.revision)&&Number.isSafeInteger(a.until),'AUTHORITY');
    const slot=a.backupOnly?null:io.readSlot(),date=kst(now());
+   const wide=Number.isSafeInteger(a.cost.window)&&a.cost.window>=a.cost.backup&&
+    now()+a.cost.window<Math.min(a.until,budget.hardEnd-budget.safeTailMs);
+   const backupCost=wide?a.cost.window:a.cost.backup;
    const initialControl=ctrl.inspect(),initialPin=pin(initialControl);
    let audit=a.auditDue;
    if(slot?.auditHead&&slot.auditHead===initialControl.backed?.sha&&slot.pin===initialPin&&
@@ -212,8 +232,8 @@ function _makeC4Owner734_(io,cfg){
    if(a.backupOnly===true){
     ok(a.backup===true&&a.collect===false&&a.finance===false,'LANE');
     return _runC4MeasuredPhases734_({now,readPlan:t=>({tasks:['raw','backup'].map(id=>({id,lane:'backup',due:id==='raw'?t-1:t,until:a.until,
-     verifiedScope:guard(),ready:id==='raw'?!!io.rawDue?.():!same(ctrl.readHead(),ctrl.inspect().backed),costUpperMs:a.cost.backup,lastServed:0,maxWaitMs:900000}))}),
-     runPhase:t=>t.id==='raw'?io.drain():({status:runtime.backupStep(8,true).status==='BACKED_UP'?'DONE':'RESUME'}),
+     verifiedScope:guard(),ready:id==='raw'?!!io.rawDue?.():!same(ctrl.readHead(),ctrl.inspect().backed),costUpperMs:id==='raw'?a.cost.backup:backupCost,lastServed:0,maxWaitMs:900000}))}),
+     runPhase:t=>t.id==='raw'?io.drain():({status:runtime.backupStep(wide?16:8,true).status==='BACKED_UP'?'DONE':'RESUME'}),
      checkpoint:(t,z,ms)=>io.measure(t.lane,z.status,ms)===true},budget);
    }
    const p=io.readPlan(a.planSha);ok(h(p)===a.planSha&&guard(),'BASIS');
@@ -274,7 +294,7 @@ function _makeC4Owner734_(io,cfg){
      if(polls.length)add('source',polls[0].state.nextDue,a.cost.source+polls[0].spec.pollCostMs);
      if(ready()&&a.finance===true&&!a.replay)add('finance',t,a.cost.finance);
     }
-    if(!io.rawDue&&pending()&&a.backup===true)add('backup',t,a.cost.backup);
+    if(!io.rawDue&&pending()&&a.backup===true)add('backup',t,backupCost);
     if(a.replay)add('replay',t,a.cost.replay);
     if(audit<=t)add('audit',audit,a.cost.audit);
     return {tasks,writerIdle:guard()};
@@ -308,7 +328,7 @@ function _makeC4Owner734_(io,cfg){
      const result=runtime.apply(null,true);
      done=['COMMITTED','RECONCILED'].includes(result.status)&&same(ctrl.readHead(),result.head);
      return {status:done?'DONE':'HELD'};
-    },runBackup:()=>({status:runtime.backupStep(8,true).status==='BACKED_UP'?'DONE':'RESUME'}),
+    },runBackup:()=>({status:runtime.backupStep(wide?16:8,true).status==='BACKED_UP'?'DONE':'RESUME'}),
     runReplay:()=>{ok(io.shadow.epoch&&io.shadow.epoch!==epoch,'SHADOW');
      const result=_makeC4ReplayCoordinator734_({...io.shadow,now,readLiveHead:ctrl.readHead,
       applyShadow:(job,w)=>{ok(guard()&&io.shadow.verifyWork(job,w)===true,'SHADOW_WORK');
