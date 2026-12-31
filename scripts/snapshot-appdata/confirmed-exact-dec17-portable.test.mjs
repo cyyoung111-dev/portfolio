@@ -874,3 +874,19 @@ if(!new URL(import.meta.url).searchParams.has('operatingPortable'))test('common 
  assert.equal(manifest.payload.lineageWitnesses,undefined);
  assert.ok(r.objects.some(x=>x.ref.sha===f.evidenceRef.sha));
 });
+
+test('common native financial archive version check reads only exact private Drive metadata',()=>{
+ const folder='offline-private-folder-12345',id='offline-original-archive-12345',sha=digest('archive'),name='portfolio-backup-'+epoch+'-'+sha+'.json';
+ let version='7',shared=false;const calls=[];
+ const ctx=vm.createContext({PropertiesService:{getScriptProperties:()=>({})},ScriptApp:{getOAuthToken:()=> 'offline-token'},
+  UrlFetchApp:{fetch:(url,opts)=>{calls.push(url);assert.equal(opts.method,'get');assert.ok(!url.includes('alt=media'));
+   const path=url.split('?')[0],x=path.endsWith('/'+folder)?{id:folder,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,shared:false,trashed:false,spaces:['drive']}:
+    {id,name,parents:[folder],ownedByMe:true,shared,trashed:false,spaces:['drive'],version};
+   return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(x)};}}});
+ vm.runInContext(readFileSync(new URL('./confirmed-c46-common-lineage734.gs.txt',import.meta.url),'utf8'),ctx);
+ const port=ctx._confirmedInstalledOwnerGasEnv734_().openExternalBackup({folderId:folder}),ref={id,name,sha,version:'7'};
+ assert.equal(port.verifyFinancialArchiveVersion(ref),true);assert.equal(calls.length,2);
+ version='8';assert.equal(port.verifyFinancialArchiveVersion(ref),false);assert.equal(calls.length,3);
+ assert.equal(port.verifyFinancialArchiveVersion({...ref,sha:digest('other')}),false);assert.equal(calls.length,3);
+ shared=true;assert.throws(()=>port.verifyFinancialArchiveVersion(ref),/FILE_UNVERIFIED/);
+});

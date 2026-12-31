@@ -421,12 +421,12 @@ function _c46CommonSeedSha734_(seed,hash){
 function _c46CommonTransitionNodes734_(cfg,v,hash){
  const c=_confirmedInputCanonical_,h=x=>hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const n=v?.native,m=v?.migration;
- if(!n||!m||![n.headSha,n.historySha,n.pendingSha,n.roleSha,n.storeSha,cfg.candidateSha,m.pendingSha,m.pairSha,m.seedSha].every(hex))throw Error('C46_COMMON_NATIVE');
+ if(!n||!m||![n.headSha,n.historySha,n.pendingSha,n.roleSha,n.storeSha,n.archiveVersionSha,cfg.candidateSha,m.pendingSha,m.pairSha,m.seedSha].every(hex))throw Error('C46_COMMON_NATIVE');
  const release=[cfg.projectId,cfg.epoch,cfg.candidateSha],contracts=[v.demand,v.contracts.slice().sort((a,b)=>a.key.localeCompare(b.key))];
  // The dependency keys are transitive. A change to a parent invalidates its
  // children even when the child's own object reference stayed unchanged.
  const defs=[
-  ['SOURCE_PAIR',h([release,n.headSha,n.pendingSha,v.oldSourceSha,v.sourceGeneration,m.pendingSha,m.pairSha]),[]],
+  ['SOURCE_PAIR',h([release,n.headSha,n.pendingSha,n.archiveVersionSha,v.oldSourceSha,v.sourceGeneration,m.pendingSha,m.pairSha]),[]],
   ['HISTORY',h([release,n.historySha,n.pendingSha,m.rawSha,m.financeSha,m.backupSha,m.displaySha,m.lineageAudit]),['SOURCE_PAIR']],
   ['CONTRACTS',h([release,contracts]),[]],
   ['CONNECTION',h([release,n.roleSha,v.roles,v.connectionSha]),['CONTRACTS']],
@@ -492,7 +492,7 @@ function _makeC46CommonTransition734_(io,cfg){
   ok(p&&p.projectId===cfg.projectId&&p.epoch===cfg.epoch&&same(p.roles,next)&&hex(p.sha)&&num(p.from)&&num(p.until)&&
    p.from<=io.now()&&p.until>io.now()&&hex(l?.refSha)&&num(l?.until)&&num(l?.renewAt)&&l.renewAt<l.until&&
    l.until>io.now()&&l.until<=p.until,'CURRENT_AUTHORITY');
-  ok(n?.headSha===v.oldHeadSha&&hex(n.historySha)&&hex(n.pendingSha)&&hex(n.roleSha)&&hex(n.storeSha)&&
+  ok(n?.headSha===v.oldHeadSha&&hex(n.historySha)&&hex(n.pendingSha)&&hex(n.roleSha)&&hex(n.storeSha)&&hex(n.archiveVersionSha)&&
    m?.schema==='C46_MIGRATION_PROOF_V1'&&['pendingSha','rawSha','financeSha','backupSha','displaySha','seedSha','pairSha'].every(k=>hex(m[k]))&&
    ['pendingCount','rawCount','rawPendingCount'].every(k=>num(m[k]))&&m.rawPendingCount<=m.rawCount,'NATIVE_OR_MIGRATION');
   // A historical obligation cannot be removed merely to obtain readiness.
@@ -637,7 +637,7 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo){
    const schedule=cap.roots.filter(r=>_confirmedPortableEvidenceKind734_(legacyCfg,r)==='schedule-approval');
    ok(schedule.length===1,'CURRENT_SCHEDULE');
    const history=cap.roots.filter(r=>_confirmedPortableEvidenceKind734_(legacyCfg,r)!=='schedule-approval');
-   const native={headSha:h(head),historySha:h(normalize(history)),pendingSha:h(normalize(cap.pendingMarketReceipts)),
+   const native={headSha:h(head),historySha:h([normalize(history),cap.checkpointRef??null]),pendingSha:h(normalize(cap.pendingMarketReceipts)),
     roleSha:h(old),storeSha:h({folderId:store.folderId,seed:store.seed,retention:store.retention})};
    return {native,head,old,currentSchedule:schedule[0],ownerControl:ctrl,store,cap,history};
   });
@@ -648,10 +648,17 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo){
   // request. It must independently authenticate current grant and pending work.
   const v=owner.deriveCurrent(req,{native:first.native,head:first.head,old:first.old,ownerControl:first.ownerControl,
    currentSchedule:first.currentSchedule,store:first.store,roots:first.history,pendingMarketReceipts:first.cap.pendingMarketReceipts});
-  ok(v?.schema==='C46_COMMON_CURRENT_V1'&&v.readOnly===true&&same(v.projection?.native,first.native)&&
+  const archiveRef=v?.originalArchiveRef,baseNative=first.native;
+  ok(archiveRef&&typeof archiveRef.id==='string'&&/^[a-f0-9]{64}$/.test(archiveRef.sha??'')&&/^[0-9]{1,32}$/.test(archiveRef.version??'')&&
+    archiveRef.name==='portfolio-backup-'+legacyCfg.epoch+'-'+archiveRef.sha+'.json','ARCHIVE_VERSION_REF');
+  const native={...baseNative,archiveVersionSha:h(archiveRef)};
+  first.native=native;first.baseNative=baseNative;first.archiveRef=archiveRef;
+  ok(v?.schema==='C46_COMMON_CURRENT_V1'&&v.readOnly===true&&same(v.projection?.native,native)&&
    v.projection.oldHeadSha===first.native.headSha&&v.projection.sourceGeneration===first.head.input.seq&&
    same(v.projection.roles.old,first.old)&&v.projection.activeWriterCount===1&&
    owner.verifyCurrentRead(v,req,first)===true&&!first.cap.controlChanged()&&same(first.head,port.getHead())&&port.getPending()===null,'CURRENT_BINDING');
+  const backup=ownerIo.openExternalBackup(first.store);
+  ok(typeof backup.verifyFinancialArchiveVersion==='function'&&backup.verifyFinancialArchiveVersion(archiveRef)===true,'ARCHIVE_VERSION');
   active={req,first,value:c(v)};return v;
  }
  function captureRead(req){
@@ -667,14 +674,16 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo){
  function stillCurrent(cap){
   if(!active||!same(cap.native,active.first.native)||!capture.stillCurrent(cap))return false;
   const next=nativeRead(active.req);
-  return same(next.native,cap.native)&&same(next.currentSchedule,active.first.currentSchedule)&&!active.first.cap.controlChanged();
+  if(!same(next.native,active.first.baseNative)||!same(next.currentSchedule,active.first.currentSchedule)||active.first.cap.controlChanged())return false;
+  const backup=ownerIo.openExternalBackup(next.store);
+  return typeof backup.verifyFinancialArchiveVersion==='function'&&backup.verifyFinancialArchiveVersion(active.first.archiveRef)===true;
  }
  function readSection(req,cap,node,parents){
   ok(active&&same(req,active.req)&&same(cap.native,active.first.native)&&owner.verifyReadPermit(req,legacyCfg)===true,'SECTION_SCOPE');
   const evidence=owner.readSection(req,cap,node,parents);
   if(node.name!=='SOURCE_PAIR')return evidence;
   const p=evidence?.pairInput,ref=p?.historical?.archiveRef;
-  ok(ref&&owner.verifyArchiveRef(ref,req,cap)===true,'HISTORICAL_ARCHIVE_SCOPE');
+  ok(ref&&same(ref,active.first.archiveRef)&&owner.verifyArchiveRef(ref,req,cap)===true,'HISTORICAL_ARCHIVE_SCOPE');
   if(!archiveProofs.has(ref.sha)){
    const backup=ownerIo.openExternalBackup(cap.backupPolicy);
    const restored=_openC46NativeHistoricalArchive734_(legacyCfg,ref,{read:(r,version)=>backup.read(r,version)},port.hash);

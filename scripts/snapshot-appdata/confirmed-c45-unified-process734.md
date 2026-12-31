@@ -347,3 +347,5 @@ is not performed by these isolated tests. No switch, provider request, financial
 Writer, trigger or deployed file is authorized by this candidate. Do not claim
 normalization until the real unattended evaluation/display and independent
 restoration converge.
+
+Before reusing the native source-pair proof, the selected independent financial archive's exact private Drive ID/name/version is read through the existing verified folder. Media is not downloaded on an unchanged version. Changed version invalidates SOURCE_PAIR, HISTORY and RECOVERY; the current external evidence checkpoint also participates in the historical commitment. This retains proof reuse while detecting deletion, relocation, sharing or version drift through the existing least-privilege route.

@@ -1778,7 +1778,14 @@ function _confirmedInstalledOwnerGasEnv734_(){
    if(stored.text!==text)throw Error('CONFIRMED_BACKUP_EXTERNAL_READBACK');
    return {ref,stored};
   }
-  return {read,findFinancialArchive,create:(name,text)=>put(name,text,false).ref,createVerified:(name,text)=>put(name,text,true),createVersionedEvidence:(name,text,versionReadControl)=>put(name,text,true,true,versionReadControl),prepareExistingEvidence,verifyEvidenceVersions};
+  function verifyFinancialArchiveVersion(ref){
+   if(!ref||typeof ref.name!=='string'||!/^portfolio-backup-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(ref.name)||
+    !/^[a-f0-9]{64}$/.test(ref.sha??'')||!ref.name.endsWith('-'+ref.sha+'.json')||!/^[0-9]{1,32}$/.test(ref.version??''))return false;
+   // Folder was verified at opening this scoped port; read only the exact
+   // private file metadata. The immutable media is not downloaded on a hit.
+   return verifyFile(ref).version===ref.version;
+  }
+  return {read,findFinancialArchive,create:(name,text)=>put(name,text,false).ref,createVerified:(name,text)=>put(name,text,true),createVersionedEvidence:(name,text,versionReadControl)=>put(name,text,true,true,versionReadControl),prepareExistingEvidence,verifyEvidenceVersions,verifyFinancialArchiveVersion};
  }
  const receiptName=name=>typeof name==='string'&&/^portfolio-owner-[A-Za-z0-9_-]{12,80}-nav-mutation-issued-[a-f0-9]{64}\.json$/.test(name);
  return {

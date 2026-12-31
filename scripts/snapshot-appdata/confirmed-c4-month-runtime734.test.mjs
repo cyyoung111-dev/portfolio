@@ -3354,7 +3354,7 @@ test('C46 common lineage invalidates old audit receipts and cannot substitute ge
 function c46CommonConnectionFixture(cfg={integration:'C46',commonConnection:true,verifierSha:hash('common verifier'),epoch:'candidate_C45_test_123456',projectId:'project',candidateSha:hash('candidate')},initial=10000,policy=null,seed=null,ahead=true){
  const f=c46OwnerAdapterFixture(cfg,initial,hash('seed'),policy,seed,ahead);
  if(seed)f.v.migration.seedSha=ctx._c46CommonSeedSha734_(seed,hash);
- f.v.native={headSha:f.v.oldHeadSha,historySha:hash('native roots'),pendingSha:hash('native pending'),roleSha:hash('native roles'),storeSha:hash('native store')};
+ f.v.native={headSha:f.v.oldHeadSha,historySha:hash('native roots'),pendingSha:hash('native pending'),roleSha:hash('native roles'),storeSha:hash('native store'),archiveVersionSha:hash('archive-version')};
  f.cap.native=clone(f.v.native);f.live.schema='C46_COMMON_CURRENT_V1';f.live.projection=clone(f.v);
  f.live.preparedSeedSha=f.v.migration.seedSha;
  const counts={metadata:0,capture:0,sections:[]};let stored=null,allowStored=true,valid=true;
@@ -3421,23 +3421,25 @@ test('C46 common proof is candidate and verifier specific; seed excludes only li
 test('C46 native compact connection derives owner scope, actual three roles and exact pinned inventory, no financial or provider calls',()=>{
  const f=c46CommonConnectionFixture(),legacy={epoch:'legacy_C15_test_123456',projectId:'project',maxObjectBytes:500000};
  const head={epoch:legacy.epoch,revision:40,input:{seq:16},snapshot:{seq:25}},ref=(kind,x)=>{const sha=hash(x);return {id:'offline-native-'+x+'-12345678',name:'portfolio-owner-'+legacy.epoch+'-'+kind+'-'+sha+'.json',sha}};
- let reads=0,leaseReads=0,derive=0,denied=false,pending=null,modified=false;
+ let reads=0,leaseReads=0,derive=0,denied=false,pending=null,modified=false,version='1',versionReads=0;
+ const archiveSha=hash('financial archive'),archiveRef={id:'offline-native-financial-archive',name:'portfolio-backup-'+legacy.epoch+'-'+archiveSha+'.json',sha:archiveSha,version:'1'};
  const roots=[ref('publication','pub'),ref('schedule-approval','scope')],pendingRefs=[{ref:ref('market-source-result','raw'),jobSha:hash('job')}];
  const triggers=[{handler:'runConfirmedC15Dispatcher734',uid:'D',eventType:'CLOCK'},{handler:'ownerRefreshSingleWriterClock734',uid:'legacy-control',eventType:'CLOCK'},{handler:'runConfirmedPortableBackup2230',uid:'B',eventType:'CLOCK'}];
  const port={hash,bytes:x=>x.length,getHead:()=>clone(head),getPending:()=>pending,lock:fn=>fn(),readObject:()=>{throw Error('UNEXPECTED_FINANCIAL_READ')}};
  const ownerIo={withVerifiedReadFence:fn=>{leaseReads++;return fn()},readOwnerControl:()=>({ownerVerified:true,projectId:'project',epoch:legacy.epoch,routeActive:true,newWritersOpen:true,legacyExcluded:true}),
   readBackupPolicy:()=>({folderId:'private-folder',seed:{epoch:legacy.epoch,revision:1},retention:'KEEP_ALL_UNTIL_OWNER_REVIEW'}),
   readBackupEvidenceCapture:()=>{reads++;return {roots:modified?[...roots,ref('dividend-history','new')]:roots,pendingMarketReceipts:pendingRefs,controlChanged:()=>false}},
-  listOwnerTriggers:()=>clone(triggers),openExternalBackup:()=>{throw Error('UNEXPECTED_ARCHIVE_READ')},now:f.io.now};
+  listOwnerTriggers:()=>clone(triggers),openExternalBackup:()=>({verifyFinancialArchiveVersion:r=>{versionReads++;return r.version===version},read:()=>{throw Error('UNEXPECTED_ARCHIVE_MEDIA')}}),now:f.io.now};
  const owner={...f.io,verifyArchiveRef:()=>true,verifyReadPermit:()=>!denied,
-  deriveCurrent:(r,b)=>{derive++;const v=clone(f.live);v.schema='C46_COMMON_CURRENT_V1';v.checkedAt=f.io.now();v.projection.native=b.native;v.projection.oldHeadSha=b.native.headSha;v.projection.roles.old=b.old;return v},
+  deriveCurrent:(r,b)=>{derive++;const v=clone(f.live);v.schema='C46_COMMON_CURRENT_V1';v.checkedAt=f.io.now();v.originalArchiveRef=archiveRef;v.projection.native={...b.native,archiveVersionSha:hash(c(archiveRef))};v.projection.oldHeadSha=b.native.headSha;v.projection.roles.old=b.old;return v},
   verifyCurrentRead:(v,r,b)=>v.projection.native.headSha===hash(c(b.head))};
  const native=ctx._makeC46NativeReadConnection734_(legacy,f.cfg,owner,port,ownerIo);
  const req={purpose:'C46_COMMON_TRANSITION_READ_ONLY',phase:'REVIEW',projectId:'project',epoch:f.cfg.epoch,candidateSha:f.cfg.candidateSha};
- const one=native.readCurrent(req);assert.equal(native.verifyCurrentRead(one,req),true);assert.equal(reads,1);assert.equal(leaseReads,1);assert.equal(derive,1);
+ const one=native.readCurrent(req);assert.equal(native.verifyCurrentRead(one,req),true);assert.equal(reads,1);assert.equal(leaseReads,1);assert.equal(derive,1);assert.equal(versionReads,1);
  const history=one.projection.native.historySha;roots[1]=ref('schedule-approval','renewal');
  const two=native.readCurrent(req);assert.equal(two.projection.native.historySha,history);
  modified=true;assert.notEqual(native.readCurrent(req).projection.native.historySha,history);
+ version='2';assert.throws(()=>native.readCurrent(req),/ARCHIVE_VERSION/);version='1';
  pending={inflight:true};assert.throws(()=>native.readCurrent(req),/LEGACY_ROUTE/);pending=null;denied=true;
  assert.throws(()=>native.readCurrent(req),/PERMIT/);assert.equal(native.verifyCurrentRead(one,req),false);
 });
@@ -3547,4 +3549,11 @@ test('C46 native source-pair opens the exact old external financial archive with
  assert.throws(()=>ctx._openC46NativeHistoricalArchive734_(f.cfg,ref,{read:()=>({...f.stored,version:'8'})},hash),/ARCHIVE_READ/);
  const bad=JSON.parse(f.stored.text);bad.payload.objects[0].text+=' ';
  assert.throws(()=>ctx._openC46NativeHistoricalArchive734_(f.cfg,ref,{read:()=>({...f.stored,version:'7',text:JSON.stringify(bad)})},hash),/ARCHIVE_HASH/);
+});
+
+test('C46 common archive version change invalidates the source pair and dependent history/recovery, not contracts',()=>{
+ const f=c46CommonConnectionFixture(),r=f.review.review();assert.equal(r.status,'READY_FOR_SEPARATE_APPROVAL');
+ f.v.native.archiveVersionSha=hash('changed archive version');f.sync();const next=f.review.review();assert.equal(next.status,'READY_FOR_SEPARATE_APPROVAL');
+ eq(next.verification,{verified:3,reused:2});eq(f.counts.sections.slice(5),['SOURCE_PAIR','HISTORY','RECOVERY']);
+ assert.equal(f.review.recheck(r,'CUTOVER',f.expected()).status,'HELD');
 });
