@@ -232,8 +232,8 @@ test('ledger ID conflict cannot advance committed month',()=>{
  try{f.run('DISPATCH')}catch(e){assert.match(e.message,/LEDGER|DUPLICATE|TRADE/)}
  assert.deepEqual(f.getHead(),f.head);
 });
-for(const variant of ['normal','interrupt','mixed','absent','reuse'])test('dispatch exact observation, RAW resume and backup '+variant,()=>{
- const mixed=variant==='mixed',interrupt=variant==='interrupt';
+for(const variant of ['normal','interrupt','mixed','absent','reuse','ids'])test('dispatch exact observation, RAW resume and backup '+variant,()=>{
+ const mixed=variant==='mixed',interrupt=variant==='interrupt'||variant==='ids';
  const f=seeded(true,null,mixed),rules=calendarFixture(f);
  if(mixed){
   rules.catalog.push({...rules.catalog[0],market:'NAV',contract:{...rules.catalog[0].contract,source:'KOFIA',asset:'F00001',classId:'008942',channel:'OFFICIAL_INBOX'}});
@@ -252,6 +252,7 @@ for(const variant of ['normal','interrupt','mixed','absent','reuse'])test('dispa
  };
  replace('index',{index:f.put('sourceReceipt',{schema:'C45_INDEX_V1',months:[],routes:[],archive:null,previous:null}),nextDue:Number.MAX_SAFE_INTEGER,rawDue:Number.MAX_SAFE_INTEGER});
  replace('control',{nextPlanAt:0});
+ if(variant==='ids')fixedIdFixture(f);
  vm.runInContext(load('owner-nh-operating-wire734'),f.x);
  f.db.set('NH_LIBRARY_OWNER_BINDING734',f.c({enabled:true,reviewed:true,consumerSha:f.h('consumer')}));
  f.db.set('NH_LIBRARY_OWNER_PROOF734',f.h('proof'));
@@ -448,4 +449,118 @@ test('release replaced during Drive lookup prevents subsequent primary or extern
   try{f.run(role)}catch(e){assert.match(e.message,/FENCED|AUTHORITY|HELD|STORAGE|READBACK/)}
   assert.ok(revoked);assert.equal(creates,0);assert.deepEqual(f.getHead(),f.head);
  }
+});
+
+function fixedIdFixture(f=seeded()){
+ const {x,db,c,h,cfg,files}=f,api=x.Drive.Files,app='appDataFolder';
+ let token=h('generation-1'),seq=0;
+ const stats={batches:[],creates:[],late:[],locked:false};
+ x.LockService.getScriptLock=()=>({tryLock:()=>{assert.equal(stats.locked,false);stats.locked=true;return true},releaseLock:()=>{stats.locked=false}});
+ api.generateIds=({space,count})=>{
+  assert.equal(stats.locked,false);stats.batches.push(space);
+  return {ids:Array.from({length:count},()=>hash('synthetic-'+space+'-'+seq++).slice(0,26))};
+ };
+ api.create=(m,b)=>{
+  assert.equal(stats.locked,false);assert.ok(m.id);stats.creates.push(m.id);
+  const save=()=>{
+   if(files.has(m.id))throw Error('409');
+   const ext=m.parents[0]!==app,meta={id:m.id,name:m.name,spaces:[ext?'drive':app],trashed:false,...(ext?{parents:m.parents,shared:false,ownedByMe:true,version:'1'}:{})};
+   files.set(m.id,{meta,text:b.getDataAsString()});return meta;
+  };
+  if(stats.delay){stats.late.push(save);throw Error('TIMEOUT')}
+  const result=save();if(stats.lost)throw Error('ACK');return result;
+ };
+ const previous={readProofs:()=>[],commitProof:()=>true},plain=x._makeC4GasStorageTransport734_(cfg,previous);
+ const inventory=[...files.values()].filter(v=>v.meta.name.startsWith('portfolio-c4-')).map(v=>({parent:app,id:v.meta.id,name:v.meta.name,sha:hash(v.text)}));
+ cfg.idBinding={schema:'C46_FIXED_ID_V1',seedSha:h(inventory)};
+ const seed=x._c46IdSeed734_(cfg,inventory,plain);
+ for(const [k,v] of Object.entries(seed))db.set(k,v);
+ f.pin();
+ const client=()=>{
+  const generation=token,port={...previous,beforeCreate:()=>generation===token,generation:()=>generation};
+  const t=x._makeC4GasStorageTransport734_(cfg,port);
+  return {...t,...x._makeC4Storage734_(t,cfg)};
+ };
+ const data=n=>{const text=c({kind:'rawPack',epoch:cfg.epoch,body:{n}});return [{kind:'rawPack',sha:hash(text)},text]};
+ return {...f,stats,app,client,data,rotate:()=>{token=h(token)},inventory,plain};
+}
+
+for(const external of [false,true])test('fixed Drive ID survives delayed create and superseded generation '+external,()=>{
+ const f=fixedIdFixture(),a=f.client(),op=external?'ensureExternal':'ensureLocal',args=f.data(55);
+ f.stats.delay=true;assert.throws(()=>a[op](...args));
+ f.rotate();f.stats.delay=false;
+ assert.throws(()=>a[op](...args),/FENCED/);
+ const b=f.client(),v=b[op](...args);
+ assert.equal(v.verified,true);assert.equal(f.stats.creates.length,2);
+ assert.equal(f.stats.creates[0],f.stats.creates[1]);assert.throws(f.stats.late[0],/409/);
+ assert.equal(b[op](...args).verified,true);assert.equal(f.stats.creates.length,2);
+});
+test('fixed Drive ID normal callback uses shared proof and generation fencing',()=>{
+ const f=fixedIdFixture();f.stats.lost=true;
+ const r=f.run('DISPATCH');assert.equal(r.dispatch.out[0].finance,'COMMITTED',JSON.stringify(r));
+ const b=f.run('BACKUP');assert.equal(b.raw.copied,1,JSON.stringify(b));
+ const before=f.stats.creates.length;assert.equal(f.run('DISPATCH').dispatch.status,'IDLE');
+ assert.equal(f.stats.creates.length,before);assert.ok(f.stats.batches.includes('drive'));assert.ok(f.stats.batches.includes(f.app));
+});
+test('fixed Drive ID attempt conflict checks bytes and immutable payload',()=>{
+ const f=fixedIdFixture(),a=f.client(),id=f.h('attempt'),n='portfolio-c4-'+f.cfg.epoch+'-attempt-'+id+'.json';
+ const t=f.c({epoch:f.cfg.epoch,attemptId:id});
+ f.stats.delay=true;assert.throws(()=>a.create(n,t,f.app));
+ const saved=f.stats.late[0]();f.stats.delay=false;f.rotate();
+ const b=f.client();assert.equal(b.create(n,t,f.app).id,saved.id);
+ assert.throws(()=>b.create(n,t+' ',f.app),/PAYLOAD/);
+ f.files.get(saved.id).text='{}';
+ assert.throws(()=>b.create(n,t,f.app),/CONFLICT_BYTES/);
+});
+test('fixed Drive ID duplicate batch and access rejection never publish',()=>{
+ const f=fixedIdFixture(),api=f.x.Drive.Files,a=f.client(),args=f.data(70),generate=api.generateIds;
+ api.generateIds=()=>({ids:Array(16).fill('duplicate_test_id')});
+ assert.throws(()=>a.ensureLocal(...args),/DUPLICATE/);
+ assert.equal(f.stats.creates.length,0);api.generateIds=generate;
+ api.create=()=>{throw Error('403')};
+ assert.throws(()=>a.ensureLocal(...args),/403/);
+});
+test('fixed Drive ID sealed bucket survives restart and rejects archive corruption',()=>{
+ const f=fixedIdFixture(),a=f.client(),cfg=f.cfg,ns=f.h([cfg.projectId,cfg.epoch,cfg.externalFolderId,cfg.idBinding.seedSha]);
+ const items=[];
+ for(let j=0;items.length<18&&j<2000;j++){
+  const args=f.data(j),name='portfolio-c4-'+cfg.epoch+'-rawPack-'+args[0].sha+'.json';
+  if(f.h([ns,f.app,name])[0]==='c')items.push(args);
+ }
+ assert.equal(items.length,18);
+ for(const args of items)a.ensureLocal(...args);
+ const raw=f.db.get('portfolio_c46_ids_'+ns+'_c'),head=JSON.parse(raw);
+ assert.ok(raw.length<=8000&&head.previous);assert.equal(f.stats.batches.length,2);
+ assert.equal(f.client().ensureLocal(...items[0]).verified,true);
+ f.files.get(head.previous.id).text='{}';
+ assert.throws(()=>f.client().ensureLocal(...items[0]),/PAGE_DIGEST/);
+});
+test('fixed Drive ID expired backup is revoked only under matching authority and generation',()=>{
+ const f=fixedIdFixture();f.cfg.idBinding.revokeBackup=true;f.pin();
+ const original=f.db.set.bind(f.db),key=f.base+'run_BACKUP';
+ f.db.set=(k,v)=>{if(k===key&&JSON.parse(v).state==='CLOSED')throw Error('interrupted');return original(k,v)};
+ assert.throws(()=>f.run('BACKUP'));f.db.set=original;
+ const active=JSON.parse(f.db.get(key)),{checksum,...body}=active;
+ assert.equal(active.state,'ACTIVE');assert.equal(f.run('BACKUP').status,'BUSY_OR_HELD');
+ f.advance(151000);f.write('run_BACKUP',{...body,fixedScope:f.h('other')});
+ assert.equal(f.run('BACKUP').status,'BUSY_OR_HELD');
+ original(key,f.c(active));
+ const result=f.run('BACKUP');assert.notEqual(result.status,'BUSY_OR_HELD');
+ const next=JSON.parse(f.db.get(key));assert.equal(next.state,'CLOSED');assert.notEqual(next.token,active.token);
+});
+test('fixed Drive ID property ACK loss reconciles once and duplicate name blocks reuse',()=>{
+ const f=fixedIdFixture(),client=f.client(),save=f.db.set.bind(f.db),args=f.data(31);
+ f.db.set=(k,v)=>{save(k,v);if(k.startsWith('portfolio_c46_ids_'))throw Error('LOST')};
+ client.ensureLocal(...args);
+ assert.equal(f.stats.creates.length,1);
+ const file=f.files.get(f.stats.creates[0]),id='different_physical_file';
+ f.files.set(id,{...file,meta:{...file.meta,id}});
+ assert.throws(()=>client.ensureLocal(...args),/AMBIGUOUS/);
+ assert.equal(f.stats.creates.length,1);
+});
+test('fixed Drive ID expired capability between mint and intent cannot write',()=>{
+ const f=fixedIdFixture(),client=f.client(),api=f.x.Drive.Files,orig=api.generateIds;
+ api.generateIds=q=>{const issued=orig(q);f.rotate();return issued};
+ assert.throws(()=>client.ensureLocal(...f.data(52)),/FENCED/);
+ assert.equal(f.stats.creates.length,0);
 });

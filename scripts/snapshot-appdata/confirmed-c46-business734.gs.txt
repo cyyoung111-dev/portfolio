@@ -107,9 +107,10 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
   return !run||env.get(prefix+'run_'+role)===c(run);
  }
  // Both primary and external transports share this capability. No remote
- // lookup is added. A started external request is not revocable, so an
- // unclosed ACTIVE owner is never stolen by another invocation.
+ // lookup is added. A late immutable upload can complete only at its
+ // reserved ID. The route can revoke a fixed-ID backup, never DISPATCH.
  let recovery=null;
+ proofPort.generation=()=>run?.token;
  proofPort.beforeCreate=folder=>!!run&&live()&&(folder==='appDataFolder'||role==='BACKUP'&&
   active.operations.includes('BACKUP')&&folder===cfg.externalFolderId);
  function eligible(d){

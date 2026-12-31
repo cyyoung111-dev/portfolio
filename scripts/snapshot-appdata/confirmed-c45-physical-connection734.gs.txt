@@ -149,7 +149,7 @@ function _makeC45PhysicalPersistence734_(io,cfg){
   }
   const refs=[];
   for(const r of m.refs){
-   let q;try{q=io.findExact('portfolio-c4-'+cfg.epoch+'-rawPack-'+r.sha+'.json','appDataFolder')}catch(_){return {status:'UNKNOWN'}}
+   let q;try{q=(io.findCapture??io.findExact)('portfolio-c4-'+cfg.epoch+'-rawPack-'+r.sha+'.json','appDataFolder')}catch(_){return {status:'UNKNOWN'}}
    if(!q||q.complete!==true||!Array.isArray(q.files))return {status:'UNKNOWN'};
    if(q.files.length===0){
     // Exact complete lookup plus independently closed original attempt.
@@ -180,6 +180,8 @@ function _makeC45PhysicalPersistence734_(io,cfg){
   const prior=readProperty(k,schema);
   if(prior?.state==='ACTIVE'&&(prior.expires>n||io.verifyRunClosed(prior,event,n)!==true))return null;
   const body={schema,epoch:cfg.epoch,revision:(prior?.revision??-1)+1,state:'ACTIVE',uid:event.triggerUid,role:event.role,expires:until,
+   ...(cfg.idBinding?.schema==='C46_FIXED_ID_V1'&&event.role==='BACKUP'?
+    {fixedScope:h([cfg.projectId,cfg.candidateSha,cfg.epoch,cfg.externalFolderId,cfg.idBinding])}:{}),
    ...(event.outerClaim?{outerClaim:event.outerClaim}:{}),
    token:h([cfg.epoch,event.triggerUid,prior?.revision??-1,n,until])},next={...body,checksum:h(body)};
   try{if(!casProperty(k,schema,prior,next,()=>io.verifyRunPermit(event,deadline,io.now())===true))return null;}catch(_){return null}

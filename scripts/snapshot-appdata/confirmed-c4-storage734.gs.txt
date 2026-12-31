@@ -99,6 +99,7 @@ function _makeC4Storage734_(io,cfg){
   const after=meta(io.getMetadata(f.id),r,true,f.id);
   ok(stored===text&&before.version===after.version,'VERSION_OR_BYTES_DRIFT');
   const proof={ref:r,folder:cfg.externalFolderId,externalId:f.id,version:after.version,sha:r.sha};
+  if(io.verifyPublication)ok(io.verifyPublication()===true,'PUBLICATION_FENCED');
   ok(io.commitProof(proof)===true,'PROOF_SAVE');
   return {ref:r,text:stored,verified:true,externalId:f.id,externalVersion:after.version};
  }
@@ -139,7 +140,10 @@ function _makeC4Storage734_(io,cfg){
   // No control/receipt ACK and no proof publication until all readbacks and
   // scopes pass. A lost response is reconciled by exact-name next invocation.
   ok(canWrite(),'WRITE_SCOPE');
-  for(const proof of proofs)ok(io.commitProof(proof)===true,'PROOF_SAVE');
+  for(const proof of proofs){
+   if(io.verifyPublication)ok(io.verifyPublication()===true,'PUBLICATION_FENCED');
+   ok(io.commitProof(proof)===true,'PROOF_SAVE');
+  }
   return checked.map((x,i)=>({ref:x.ref,text:x.text,verified:true,externalId:proofs[i].externalId,externalVersion:proofs[i].version}));
  }
  function readExternal(r){
@@ -187,15 +191,23 @@ function _makeC4GasStorageTransport734_(cfg,proofPort){
  const wire=_c41Wire734_({bytes:t=>Utilities.newBlob(t).getBytes(),text:b=>Utilities.newBlob(signed(b)).getDataAsString('UTF-8'),
   gzip:b=>Utilities.gzip(Utilities.newBlob(signed(b))).getBytes(),
   ungzip:b=>Utilities.ungzip(Utilities.newBlob(signed(b),'application/x-gzip')).getBytes()});
- return {hash,getMetadata:id=>Drive.Files.get(id,{fields}),
-  readBytes(id){
+ const meta=id=>Drive.Files.get(id,{fields});
+ function read(id){
    if(!/^[A-Za-z0-9_-]{15,180}$/.test(id))throw Error('C4_STORAGE_ID');
    const x=UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/'+id+'?alt=media',{
     method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true});
    if(x.getResponseCode()!==200)throw Error('C4_STORAGE_READ');
    return wire.unpack(x.getContent());
-  },
-  findExact:(n,p)=>list([n],p),findBatch:(ns,p)=>list(ns,p),
+ }
+ const ids=cfg.idBinding===undefined?null:_c46IdStore734_(cfg,proofPort,{hash,list,meta,read,fields});
+ function search(ns,p,reconcile=false){
+  const q=list(ns,p);
+  return ids?ids.verifyList(q,ns,p,reconcile):q;
+ }
+ return {hash,getMetadata:meta,...(ids?{verifyPublication:()=>proofPort.beforeCreate(cfg.externalFolderId)===true}:{}),
+  readBytes(id){const t=read(id);return ids?ids.read(id,t):t},
+  findExact:(n,p)=>search([n],p,n.includes('-attempt-')),findBatch:(ns,p)=>search(ns,p),
+  findCapture:(n,p)=>search([n],p,true),
   create(n,text,p){
    if(!safeName(n)||(p!=='appDataFolder'&&p!==cfg.externalFolderId))throw Error('C4_STORAGE_SCOPE');
    const body=cfg.binary===true?signed(wire.pack(text)):text;
@@ -204,6 +216,7 @@ function _makeC4GasStorageTransport734_(cfg,proofPort){
    // The name lookup and encoding can outlive the invocation that started
    // them. Do not dispatch a new create under a superseded run.
    if(proofPort.beforeCreate&&proofPort.beforeCreate(p)!==true)throw Error('C46_CREATE_FENCED');
+   if(ids)return ids.create(n,text,p,blob,mime);
    return Drive.Files.create({name:n,parents:[p],mimeType:mime},blob,{fields});
   },readProofs:proofPort.readProofs,commitProof:proofPort.commitProof};
 }
@@ -252,4 +265,167 @@ function _c41Wire734_(codec){
   ok(out.length===size);return exact(out);
  }
  return {pack,unpack};
+}
+
+// Durable name -> (canonical SHA, preallocated Drive ID, creating generation).
+// The parent and namespace are part of the key. No unseeded creation, deletion
+// or name-only import. The owner must pin the verified seed in the release.
+function _c46IdStore734_(cfg,port,io){
+ const c=_confirmedInputCanonical_,hash=io.hash,h=x=>hash(c(x)),a='appDataFolder',rule=cfg.idBinding;
+ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const ok=(v,k)=>{if(!v)throw Error('C46_ID_'+k)};
+ ok(rule?.schema==='C46_FIXED_ID_V1'&&hex(rule.seedSha)&&typeof port.generation==='function'&&typeof port.beforeCreate==='function','CONFIG');
+ const props=PropertiesService.getScriptProperties(),namespace=h([cfg.projectId,cfg.epoch,cfg.externalFolderId,rule.seedSha]);
+ const pools=port.idPool??(port.idPool={drive:[],appDataFolder:[],seen:new Set()});
+ const pages=new Map(),expected=new Map(),key=(p,n)=>h([namespace,p,n]);
+ const prop=b=>'portfolio_c46_ids_'+namespace+'_'+b;
+ function check(p){ok((p===a||p===cfg.externalFolderId)&&port.beforeCreate(p)===true,'FENCED')}
+ function mint(p){
+  check(p);
+  const space=p===a?a:'drive',pool=pools[space];
+  if(!pool.length){
+   const out=Drive.Files.generateIds({space,count:16,type:'files'});
+   ok(Array.isArray(out?.ids)&&out.ids.length>0&&out.ids.length<=16,'ISSUE');
+   ok(new Set(out.ids).size===out.ids.length&&out.ids.every(v=>id(v)&&!pools.seen.has(v)),'DUPLICATE');
+   for(const v of out.ids){pools.seen.add(v);pool.push(v)}
+  }
+  return pool.pop();
+ }
+ function head(b){
+  const raw=props.getProperty(prop(b));ok(raw&&raw.length<=8000,'NOT_SEEDED');
+  const v=JSON.parse(raw),{checksum,...body}=v;
+  ok(c(v)===raw&&h(body)===checksum&&v.namespace===namespace&&v.bucket===b&&Number.isSafeInteger(v.rev)&&v.rev>=0&&
+   Array.isArray(v.entries)&&v.entries.length<=16,'HEAD');
+  return v;
+ }
+ function cas(b,old,patch,p){
+  const {checksum,...prev}=old,body={...prev,...patch,rev:old.rev+1},text=c({...body,checksum:h(body)});
+  ok(text.length<=8000,'SIZE');
+  const lock=LockService.getScriptLock();ok(lock.tryLock(100),'BUSY');
+  try{
+   check(p);ok(head(b).checksum===old.checksum,'RACE');
+   try{props.setProperty(prop(b),text)}catch(_){}
+   ok(props.getProperty(prop(b))===text,'INTENT_ACK');
+  }finally{lock.releaseLock()}
+ }
+ function resolve(k,root){
+  let v=root;
+  for(let depth=0;depth<=64;depth++){
+   const hits=v.entries.filter(r=>r[0]===k);ok(hits.length<=1,'AMBIGUOUS');
+   if(hits.length){const r=hits[0];ok(hex(r[1])&&id(r[2])&&hex(r[3]),'ROW');return r}
+   const ref=v.previous;
+   if(ref===null)return null;
+   ok(id(ref?.id)&&hex(ref.sha),'CHAIN');
+   if(!pages.has(ref.sha)){
+    const name=pageName(ref.sha),f=io.meta(ref.id);
+    validate(f,ref.id,name,a);
+    const text=io.read(ref.id);ok(hash(text)===ref.sha,'PAGE_DIGEST');
+    const page=JSON.parse(text);
+    ok(page.namespace===namespace&&page.bucket===root.bucket&&Array.isArray(page.entries)&&page.entries.length===16,'PAGE');
+    pages.set(ref.sha,{id:ref.id,page});
+   }
+   const hit=pages.get(ref.sha);ok(hit.id===ref.id,'PAGE_ID');v=hit.page;
+  }
+  throw Error('C46_ID_REINDEX_REQUIRED');
+ }
+ function validate(f,i,n,p){
+  ok(f?.id===i&&f.name===n&&f.trashed===false&&f.spaces?.includes(p===a?a:'drive')&&
+   (p===a||f.ownedByMe===true&&f.shared===false&&f.parents?.length===1&&f.parents[0]===p&&/^[0-9]+$/.test(f.version)),'SCOPE');
+ }
+ function lookup(n,p){
+  const k=key(p,n);return resolve(k,head(k[0]));
+ }
+ function remember(r){ok(!expected.has(r[2])||expected.get(r[2])===r[1],'COLLISION');expected.set(r[2],r[1])}
+ function verifyList(q,names,p,attempt=false){
+  ok(q.complete&&Array.isArray(q.files),'LOOKUP');
+  const seen=new Set();
+  for(const f of q.files){
+   ok(names.includes(f.name)&&!seen.has(f.name),'AMBIGUOUS');seen.add(f.name);
+   const r=lookup(f.name,p);ok(r,'UNREVIEWED');validate(f,r[2],f.name,p);remember(r);
+  }
+  if(attempt&&q.files.length===0){
+   const r=lookup(names[0],p);
+   if(r){
+    const f=io.meta(r[2]);validate(f,r[2],names[0],p);remember(r);
+    return {complete:true,files:[f]};
+   }
+  }
+  return q;
+ }
+ function send(n,t,p,i,blob,mime){
+  check(p);
+  let response;
+  try{response=Drive.Files.create({id:i,name:n,parents:[p],mimeType:mime},blob,{fields:io.fields})}
+  catch(err){
+   if(/\b(401|403)\b|forbidden|permission|unauthorized/i.test(String(err)))throw err;
+   response=io.meta(i);validate(response,i,n,p);
+   ok(io.read(i)===t,'CONFLICT_BYTES');
+  }
+  validate(response,i,n,p);
+  // Neither a conflict nor a lost response proves success. Ordinary callers
+  // must still read back bytes; attempt locators are re-opened by readAttempt.
+  const q=io.list([n],p);
+  ok(q.complete&&q.files.length===1,'VISIBILITY');validate(q.files[0],i,n,p);
+  check(p);return response;
+ }
+ function pageName(sha){return 'portfolio-c4-'+cfg.epoch+'-idpage-'+sha+'.json'}
+ function seal(b,old){
+  const {entries,previous}=old,text=c({namespace,bucket:b,entries,previous}),sha=hash(text);
+  if(!old.seal){
+   const pageId=mint(a);ok(!entries.some(r=>r[2]===pageId),'DUPLICATE');
+   cas(b,old,{seal:{sha,id:pageId}},a);old=head(b);
+  }
+  ok(old.seal?.sha===sha&&id(old.seal.id),'SEAL');
+  const i=old.seal.id,n=pageName(sha),q=io.list([n],a);
+  ok(q.complete&&q.files.length<=1,'PAGE_LOOKUP');
+  if(!q.files.length)send(n,text,a,i,Utilities.newBlob(text,'application/json',n),'application/json');
+  else validate(q.files[0],i,n,a);
+  ok(io.read(i)===text,'PAGE_READBACK');
+  cas(b,old,{entries:[],previous:old.seal,seal:null},a);
+ }
+ function create(n,t,p,blob,mime){
+  check(p);
+  const k=key(p,n),b=k[0],sha=hash(t);let old=head(b),r=resolve(k,old);
+  if(!r){
+   if(old.entries.length===16){seal(b,old);old=head(b)}
+   const token=port.generation(),i=mint(p);ok(hex(token),'GENERATION');
+   ok(!old.seal&&!old.entries.some(row=>row[2]===i||row[0]===k),'DUPLICATE');
+   r=[k,sha,i,token];cas(b,old,{entries:old.entries.concat([r])},p);
+  }
+  ok(r[1]===sha,'PAYLOAD');remember(r);
+  return send(n,t,p,r[2],blob,mime);
+ }
+ return {create,verifyList,read(i,text){if(expected.has(i))ok(hash(text)===expected.get(i),'READBACK');return text}};
+}
+
+// Offline seed preparation only. The frozen inventory digest must come from
+// the separate owner review. Never bootstrap by listing names on a live run.
+function _c46IdSeed734_(cfg,inventory,io){
+ const c=_confirmedInputCanonical_,h=v=>io.hash(c(v)),ok=v=>{if(!v)throw Error('C46_ID_SEED')};
+ const rule=cfg.idBinding;
+ ok(rule?.schema==='C46_FIXED_ID_V1'&&Array.isArray(inventory)&&h(inventory)===rule.seedSha);
+ const namespace=h([cfg.projectId,cfg.epoch,cfg.externalFolderId,rule.seedSha]),slots={},seen=new Set();
+ for(const bucket of '0123456789abcdef')slots[bucket]={namespace,bucket,rev:0,entries:[],previous:null,seal:null};
+ for(const ref of inventory){
+  const {id,name,parent,sha}=ref,app=parent==='appDataFolder';
+  ok((app||parent===cfg.externalFolderId)&&/^[A-Za-z0-9_-]{15,180}$/.test(id)&&!seen.has(id)&&
+   name.startsWith('portfolio-c4-'+cfg.epoch+'-')&&/^[a-f0-9]{64}$/.test(sha));
+  const k=h([namespace,parent,name]),rows=slots[k[0]].entries;
+  ok(rows.length<16&&!rows.some(r=>r[0]===k));seen.add(id);
+  const q=io.findExact(name,parent),f=io.getMetadata(id);
+  ok(q.complete&&q.files.length===1&&q.files[0].id===id&&f.id===id&&f.name===name&&f.trashed===false&&
+   f.spaces.includes(app?'appDataFolder':'drive')&&(app||f.shared===false&&f.ownedByMe===true&&
+    f.parents.length===1&&f.parents[0]===parent&&ref.version===f.version&&/^[0-9]+$/.test(f.version)));
+  const text=io.readBytes(id),obj=JSON.parse(text);
+  ok(io.hash(text)===sha&&c(obj)===text&&obj.epoch===cfg.epoch&&
+   (obj.attemptId&&name==='portfolio-c4-'+cfg.epoch+'-attempt-'+obj.attemptId+'.json'||
+    obj.kind&&name==='portfolio-c4-'+cfg.epoch+'-'+obj.kind+'-'+sha+'.json')&&c(f)===c(io.getMetadata(id)));
+  rows.push([k,sha,id,rule.seedSha]);
+ }
+ const heads={};
+ for(const v of Object.values(slots)){
+  const t=c({...v,checksum:h(v)});ok(t.length<=8000);
+  heads['portfolio_c46_ids_'+namespace+'_'+v.bucket]=t;
+ }
+ return heads;
 }
