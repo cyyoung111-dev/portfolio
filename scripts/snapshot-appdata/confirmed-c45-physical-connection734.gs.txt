@@ -187,9 +187,9 @@ function _makeC45PhysicalPersistence734_(io,cfg){
   try{if(!casProperty(k,schema,prior,next,()=>io.verifyRunPermit(event,deadline,io.now())===true))return null;}catch(_){return null}
   return next;
  }
- function markProvider(event,run,deadline){
-  if(run.exposure!=='LOCAL')return run;
-  const {checksum,...v}=run,body={...v,revision:v.revision+1,exposure:'PROVIDER'},next={...body,checksum:h(body)};
+ function markProvider(event,run,deadline,observation){
+  if(!['LOCAL','PROVIDER'].includes(run.exposure))return null;
+  const {checksum,...v}=run,body={...v,revision:v.revision+1,exposure:'PROVIDER',observation},next={...body,checksum:h(body)};
   return casProperty(runKey(event),run.schema,run,next,()=>io.verifyRunPermit(event,deadline,io.now())===true)?next:null;
  }
  function releaseRun(event,run,deadline){

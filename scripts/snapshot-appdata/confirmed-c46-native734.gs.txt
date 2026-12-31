@@ -141,7 +141,7 @@ function _c46NativeFinancial734_(cfg,roles,route,transport,checks){
    const old=readControl();
    if(!live(role)||!same(old??{schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null,backedReceipt:null},a)||
      checks.verifyLocalFence(role,run)!==true||Date.now()>=run.expires)return false;
-   if(role==='DISPATCH'&&run.exposure==='LOCAL'){
+   if(role==='DISPATCH'&&run.exposure){
     const k=base+'c45_effect',intent=c({token:run.token,claim:run.outer,base:a.head,next:b.head});
     if(bytes(intent)>4000)return false;
     props.setProperty(k,intent);
@@ -330,11 +330,10 @@ function _c46ReviewedOwnerInputs734_(role,event,start){
     Number.isSafeInteger(v.expires)&&v.expires<=now&&Number.isSafeInteger(v.revision)&&v.revision>=0&&
     /^[a-f0-9]{64}$/.test(v.token)&&grant.operations.includes(role)&&grant.from<=now&&grant.until>now){
     const financeKey='portfolio_c4_'+cfg.epoch+'_control',finance=env.get(financeKey),effect=dispatch?env.get(base+'effect'):null;
-    // Only local, single-commit runs can be fenced. No provider attempt
-    // or unknown branch is inferred from an absent response.
+    // Reclaim execution only. Exact outstanding attempts stay in the day index.
     function reconciled(){
      if(!dispatch)return true;
-     if(v.exposure!=='LOCAL'||v.releaseSha!==env.hash(pin)||!v.baseHead||!finance)return false;
+     if(!['LOCAL','PROVIDER'].includes(v.exposure)||v.releaseSha!==env.hash(pin)||!v.baseHead||!finance)return false;
      const ctrl=JSON.parse(finance),head=ctrl.head;
      if(ctrl.schema!=='C4_CONTROL_V1'||!head||!grant.operations.includes('FINANCE'))return false;
      const transport=_makeC4GasStorageTransport734_(cfg,{readProofs:()=>[],commitProof:()=>false,
@@ -345,6 +344,34 @@ function _c46ReviewedOwnerInputs734_(role,event,start){
       const q=transport.findExact(name,'appDataFolder');
       if(!q.complete||q.files.length!==1||q.files[0].id!==ref.id)fail('REVOKE_REF');
       return JSON.parse(storage.readLocal(ref,true)).body;
+     }
+     if(v.exposure==='PROVIDER'){
+      const o=v.observation,allowed=cfg.idBinding.isolateReads;
+      if(!o||!Array.isArray(allowed)||!Array.isArray(o.sources)||!o.sources.includes(o.source)||
+       !o.sources.every(s=>allowed.includes(s)&&['NH','KOFIA','KMB'].includes(s))||
+       !grant.operations.includes('SOURCE')||o.grantSha!==grant.refSha||o.day?.kind!=='sourceReceipt'||
+       !Number.isSafeInteger(o.limit)||o.limit>v.expires||o.limit>now||!Number.isSafeInteger(o.count)||o.count<1||o.count>32)return false;
+      const before=read(o.day),idx=read(index.index);
+      if(before.schema!=='C45_DAY_V1'||before.date!==o.date||before.planSha!==o.planSha||
+       before.generation!==o.generation||idx.schema!=='C45_INDEX_V1')return false;
+      const group=before.items.filter(i=>i.attempt?.runToken===v.token&&i.attempt.outerClaim===v.outerClaim&&
+       i.attempt.expires===o.limit&&i.spec.source===o.source&&i.state==='RECONCILE');
+      if(group.length!==o.count||hash(group.map(i=>[i.key,i.attempt.id]).sort())!==o.attemptsSha)return false;
+      const months=idx.months.filter(m=>m.month===o.date.slice(0,7));if(months.length!==1)return false;
+      const month=read(months[0].ref),days=month.days.filter(d=>d.date===o.date);
+      if(month.schema!=='C45_MONTH_V1'||month.month!==months[0].month||days.length!==1)return false;
+      const current=c(days[0].ref)===c(o.day)?before:read(days[0].ref);
+      if(current.schema!==before.schema||current.date!==o.date||current.planSha!==o.planSha||
+       current.inputStamp!==before.inputStamp||current.generation!==o.generation)return false;
+      for(const i of group){
+       const matches=current.items.filter(j=>j.key===i.key),j=matches[0];
+       if(matches.length!==1||c(i.spec)!==c(j.spec)||j.seq!==i.seq||i.spec.date!==o.date||
+        i.spec.sourceDate!==o.date||i.spec.session!=='OPEN'||i.attempt.id!==hash([cfg.epoch,i.key,o.generation,i.seq])||
+        i.key!==hash([i.spec.asset,o.source,o.date,i.spec.classId??null,i.spec.contractSha,i.spec.calendarSha]))return false;
+       // An unresolved observation must never become an unclaimed READY item.
+       if(j.attempt){if(c(j.attempt)!==c(i.attempt)||!['RECONCILE','BLOCKED'].includes(j.state))return false}
+       else if(!['VERIFIED','BLOCKED','WAIT_UNTIL'].includes(j.state)||j.state==='VERIFIED'&&!j.proof)return false;
+      }
      }
      const m=read(head);
      if(head.kind!=='monthCommit'||!m.published||!m.display||read(m.display).date!==m.date)return false;

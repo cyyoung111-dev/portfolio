@@ -181,7 +181,7 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
   verifyScope:(g,requested)=>batch&&same(g,batch.grant)&&same(requested,batch.requested)&&live()?{...g,requested}:null,
   stillCurrent:q=>batch&&q.grantSha===batch.grant.grantSha&&now()<q.until&&live(),
   verifyNhContract:(q,ss,auth)=>auth?.reviewed&&ss.every(s=>batch.specs.some(m=>same(s,m)))?{verified:true,contractSha:ss[0].contractSha}:null,
-  verifyKofiaContract:(q,s)=>batch.specs.some(m=>same(s,m))&&live(),
+  verifyKofiaContract:(s,q)=>batch&&q.grantSha===batch.grant.grantSha&&q.planSha===batch.grant.planSha&&batch.specs.some(m=>same(s,m))&&live(),
   verifiedKmbBasis:s=>{
    const v=batch.original.find(o=>o.asset===s.asset&&o.sourceDate===s.sourceDate);
    if(!v||!query(v))return null;
@@ -193,8 +193,13 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
    validFrom:contract(s).contract.validFrom,validUntil:contract(s).contract.validUntil,method:contract(s).contract.method??null,closed:contract(s).calendar.closed??[]}}),
   verifyBatchScope:(specs,original,g,x,limit)=>{
    if(!same(g,active)||!original.every(query))return null;
-   if(run?.exposure==='LOCAL'){
-    const next=persist.markProvider(event,run,deadline);
+   if(run?.exposure){
+    const source=original[0]?.source;
+    if(!source||!original.every(s=>s.source===source&&s.date===x.date)||!x.claimedDay||!x.attemptsSha)return null;
+    const sources=[...new Set([...(run.observation?.sources??[]),source])].sort();
+    const observation={source,sources,date:x.date,planSha:x.planSha,generation:x.generation,day:x.claimedDay,
+     attemptsSha:x.attemptsSha,count:original.length,grantSha:g.refSha,limit};
+    const next=persist.markProvider(event,run,deadline,observation);
     if(!next)return null;
     run=next;physical.bindRun(run,outer);
    }

@@ -198,7 +198,8 @@ function _makeC45Unified734_(io,cfg,runtime){
   const outcomes=new Map(),requested=new Set();let stop=false;
   // The verified port may share one authenticated source session; one exact
   // response at a time, durable capture before the next request.
-  try{io.queryBatch(group.map(i=>i.spec),g,ctx,end,(s,request)=>{
+  const batchContext=integrated?{...ctx,claimedDay:started.ref,attemptsSha:h(group.map(i=>[i.key,i.attempt.id]).sort())}:ctx;
+  try{io.queryBatch(group.map(i=>i.spec),g,batchContext,end,(s,request)=>{
    const i=group.find(v=>v.key===key(s));ok(i&&!outcomes.has(i.key),'BATCH_KEY');
    if(stop||!check(g,'SOURCE',ctx)||io.now()+i.spec.costMs>=end)return;
    requested.add(i.key);let response;try{response=request(i.attempt,end)}catch(_){outcomes.set(i.key,{...i,state:'RECONCILE',nextDue:io.now()+60000});stop=true;return;}

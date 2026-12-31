@@ -636,3 +636,73 @@ test('indexed ID dispatch interruption after financial CAS reconciles without re
  assert.equal(commits,1);assert.deepEqual(f.getHead(),head);
  assert.equal(f.run('DISPATCH').dispatch.status,'IDLE');
 });
+
+// Cut the synthetic execution at an actual callback / Drive boundary. Only
+// storage visible at that instant survives, including the inner ACTIVE lease.
+for(const phase of ['request','response','intent','raw','finance','independent','permissions','proof','hidden','closed'])test('provider interruption '+phase,()=>{
+ const mixed=['independent','closed'].includes(phase),f=seeded(true,null,mixed),rules=calendarFixture(f);
+ const {x,db,files,base,c}=f;
+ if(mixed){
+  rules.catalog.push({...rules.catalog[0],market:'NAV',route:'fund',contract:{...rules.catalog[0].contract,source:'KOFIA',asset:'F00001',classId:'008942',channel:'OFFICIAL_INBOX'}});
+  rules.sessions[0].markets.NAV=phase==='closed'?{date:rules.from,session:'CLOSED'}:{...rules.sessions[0].markets.KRX,publishAfter:f.now+180000};
+ }
+ rules.sessions[0].markets.KRX.publishAfter=f.now+90000;
+ function patch(k,p){const {checksum,...v}=JSON.parse(db.get(base+k));f.write(k,{...v,...p})}
+ patch('index',{index:f.put('sourceReceipt',{schema:'C45_INDEX_V1',months:[],routes:[],archive:null,previous:null}),nextDue:Number.MAX_SAFE_INTEGER,rawDue:Number.MAX_SAFE_INTEGER});
+ patch('control',{nextPlanAt:0});
+ fixedIdFixture(f);Object.assign(f.cfg.idBinding,{revokeDispatch:true,isolateReads:phase==='permissions'?['KOFIA']:['NH','KOFIA']});f.pin();
+ vm.runInContext(load('owner-nh-operating-wire734'),x);
+ db.set('NH_LIBRARY_OWNER_BINDING734',c({enabled:true,reviewed:true,consumerSha:f.h('consumer')}));
+ db.set('NH_LIBRARY_OWNER_PROOF734',f.h('proof'));
+ let captured,nh=0,nav=0;
+ const snap=k=>{if(!captured&&phase===k)captured=[new Map(db),new Map(files)]};
+ x.NhShared734={nhBeginRegular734:()=>({status:'ok',leaseId:'fixture'}),nhFinishRegular734:()=>({status:'ok'}),nhSyncDisplayMaster734:assert.fail,
+  nhDailyClose734:({input})=>{nh++;snap('request');snap('independent');snap('permissions');snap('proof');snap('closed');return {status:200,bytes:Buffer.from(c({Output_0:[{bsop_date:'26/12/30',iem_cd:input.iem_cd,stck_clpr:'126'}]}))}}};
+ const meta=x.Drive.Files.create,save=db.set.bind(db);
+ x.Drive.Files.create=(m,b)=>{
+  const result=meta(m,b);
+  if(m.name.includes('-attempt-')){snap('intent');snap('hidden')}
+  if(m.name.includes('-rawPack-'))snap('raw');
+  return result;
+ };
+ db.set=(k,v)=>{save(k,v);if(k==='portfolio_c4_'+f.cfg.epoch+'_control')snap('finance')};
+ const end=x.NhShared734.nhDailyClose734;
+ x.NhShared734.nhDailyClose734=q=>{const r=end(q);Object.defineProperty(r,'bytes',{enumerable:true,get(){snap('response');return Buffer.from(c({Output_0:[{bsop_date:'26/12/30',iem_cd:q.input.iem_cd,stck_clpr:'126'}]}))}});return r};
+ const inbox=x._readKofiaHanwhaDisclosureGas734_;
+ x._readKofiaHanwhaDisclosureGas734_=(...args)=>{nav++;return inbox(...args)};
+ f.run('DISPATCH');f.advance(95000);f.run('DISPATCH');
+ assert.ok(captured);assert.equal(nh,1);assert.equal(nav,0);
+ for(const [i,m] of [db,files].entries()){m.clear();for(const [k,v] of captured[i])m.set(k,v)}
+ assert.equal(JSON.parse(db.get(base+'run_DISPATCH')).exposure,'PROVIDER');
+ assert.equal(f.run('DISPATCH').status,'BUSY_OR_HELD');
+ const previous=f.getHead();
+ f.advance(155000);
+ if(phase==='proof'){
+  const {checksum,...lease}=JSON.parse(db.get(base+'run_DISPATCH'));
+  f.write('run_DISPATCH',{...lease,observation:{...lease.observation,attemptsSha:f.h('different')}});
+ }
+ if(phase==='hidden'){
+  const get=x.Drive.Files.get;
+  const list=x.Drive.Files.list;
+  x.Drive.Files.list=q=>q.q.includes('-attempt-')?{files:[]}:list(q);
+  x.Drive.Files.get=(id,q)=>{if(files.get(id)?.meta.name.includes('-attempt-'))throw Error('404');return get(id,q)};
+ }
+ const r=f.run('DISPATCH');
+ if(['permissions','proof'].includes(phase)){
+  assert.equal(r.status,'BUSY_OR_HELD');assert.equal(nh,1);assert.deepEqual(f.getHead(),previous);return;
+ }
+ assert.notEqual(r.status,'BUSY_OR_HELD',JSON.stringify(r));
+ assert.equal(nh,1);
+ assert.equal(nav,phase==='independent'?1:0,JSON.stringify(r));
+ if(phase==='raw')assert.notDeepEqual(f.getHead(),previous);
+ else assert.deepEqual(f.getHead(),previous);
+ if(phase==='finance')assert.notDeepEqual(previous,f.head);
+ if(!['raw','finance'].includes(phase)){
+  const obj=r=>JSON.parse(files.get(r.id).text).body;
+  const index=obj(JSON.parse(db.get(base+'index')).index),day=obj(obj(index.months[0].ref).days[0].ref);
+  const pending=day.items.find(i=>i.spec.source==='NH');
+  assert.ok(pending.attempt);assert.equal(pending.state,'RECONCILE');
+  assert.notEqual(day.finance.status,'VERIFIED');
+ }
+ assert.notEqual(f.run('BACKUP').status,'BUSY_OR_HELD');
+});
