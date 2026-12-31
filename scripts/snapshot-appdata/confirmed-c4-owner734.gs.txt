@@ -55,7 +55,18 @@ function _makeC4Owner734_(io,cfg){
  function restore(head,anchor=ctrl.inspect().backedReceipt){
   ok(anchor?.kind==='backupReceipt'&&anchor.externalId&&anchor.externalVersion,'ANCHOR');
   let certificate=read(anchor,true);
-  if(certificate.schema==='C41_WINDOW'){
+  const visited=new Set();
+  for(;;){
+   ok(certificate.head?.sha&&!visited.has(certificate.head.sha),'ANCHOR_CYCLE');
+   visited.add(certificate.head.sha);
+   if(certificate.schema==='C4_BACKUP_RECEIPT_V1'){
+    if(same(certificate.head,head))break;
+    const previous=read(certificate.head,true).previous;
+    ok(previous&&certificate.priorReceipt,'MISSING_ANCESTOR');
+    certificate=read(certificate.priorReceipt,true);ok(same(previous,certificate.head),'BROKEN_CHAIN');
+    continue;
+   }
+   ok(certificate.schema==='C41_WINDOW','WINDOW_SCHEMA');
    const root=certificate,proofs=[];let page=root,remaining=root.count;
    ok(Number.isInteger(remaining)&&remaining>0&&remaining<=552&&root.groups.length<=3,'WINDOW_SIZE');
    for(;;){
@@ -66,11 +77,11 @@ function _makeC4Owner734_(io,cfg){
     page=read(page.link,true);ok(page.schema==='C41_PAGE','PAGE_TYPE');
    }
    ok(remaining===0&&h([root.groups,proofs.map(p=>p.ref)])===root.coverage,'WINDOW_DIGEST');
-   let previous=root.priorReceipt?read(root.priorReceipt,true).head:null;
+   const ancestor=root.priorReceipt?read(root.priorReceipt,true):null;let previous=ancestor?.head??null;
    for(const g of root.groups){ok(same(previous,g.previous),'WINDOW_HISTORY');previous=g.head;}
    ok(same(previous,root.head),'WINDOW_HEAD');
-   const selected=root.groups.find(g=>same(g.head,head));ok(selected,'WINDOW_MEMBER');
-   certificate={schema:'C4_BACKUP_RECEIPT_V1',head,proofs:proofs.filter(p=>selected.members.includes(p.sha))};
+   const selected=root.groups.find(g=>same(g.head,head));if(!selected){ok(ancestor,'WINDOW_MEMBER');certificate=ancestor;continue;}
+   certificate={schema:'C4_BACKUP_RECEIPT_V1',head,proofs:proofs.filter(p=>selected.members.includes(p.sha))};break;
   }
   ok(certificate.schema==='C4_BACKUP_RECEIPT_V1'&&same(certificate.head,head),'ANCHOR_HEAD');
   const restored=runtime.restore(head),refs=restored.manifest.sourceRefs;

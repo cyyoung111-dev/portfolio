@@ -18,7 +18,7 @@ function _makeC4Storage734_(io,cfg){
  }
  let folderChecked=false,cacheBytes=0; // invocation-local only; never durable permission cache
  const cache=new Map(),cacheMax=Number.isSafeInteger(cfg.cacheReadBytes)?Math.min(2000000,Math.max(0,cfg.cacheReadBytes)):0;
- function beginInvocation(){folderChecked=false;cacheBytes=0;cache.clear();}
+ function beginInvocation(){staged.clear();folderChecked=false;cacheBytes=0;cache.clear();}
  function keep(r,text){if(!cacheMax||cache.has(r.sha)||cache.size>=16||cacheBytes+text.length>cacheMax)return;cache.set(r.sha,{ref:r,text});cacheBytes+=text.length;}
  function folder(){
   if(folderChecked)return;
@@ -56,28 +56,32 @@ function _makeC4Storage734_(io,cfg){
  function proofFor(r,p){
   return p&&same(p.ref,r)&&id(p.externalId)&&p.folder===cfg.externalFolderId&&version(p.version)&&p.sha===r.sha;
  }
- function verifyExternalBatch(refs){
+ let staged=new Map();
+ function verifyExternalBatch(refs,prepare=false){
+  staged.clear();
   ok(Array.isArray(refs)&&refs.length<=16&&new Set(refs.map(r=>r.sha)).size===refs.length,'BATCH');
   if(!refs.length)return [];
   const proofs=io.readProofs(refs);
   ok(Array.isArray(proofs),'PROOF_INDEX');
   const known=refs.map(r=>({r,p:proofs.find(x=>proofFor(r,x))})).filter(x=>x.p);
-  if(!known.length)return [];
-  folder();const result=io.findBatch(known.map(x=>name(x.r)),cfg.externalFolderId);
+  if(!known.length&&!prepare)return [];
+  const targets=prepare?refs:known.map(x=>x.r);
+  folder();const result=io.findBatch(targets.map(name),cfg.externalFolderId);
   ok(result&&result.complete===true&&Array.isArray(result.files),'BATCH_INCOMPLETE');
   const byName=new Map();for(const f of result.files){
-   ok(known.some(x=>name(x.r)===f.name)&&!byName.has(f.name),'AMBIGUOUS');byName.set(f.name,f);
+   ok(targets.some(x=>name(x)===f.name)&&!byName.has(f.name),'AMBIGUOUS');byName.set(f.name,f);
   }
+  if(prepare)for(const r of refs)staged.set(name(r),byName.get(name(r))??null);
   const stable=[];
   for(const {r,p} of known){
    const f=byName.get(name(r));if(!f)continue;
    meta(f,r,true,p.externalId);
-   if(f.version===p.version)stable.push(r);
+   if(f.version===p.version){stable.push(r);staged.delete(name(r));}
   }
   return stable;
  }
  function ensureExternal(r,text){
-  checkText(r,text);let f=find(r,true);
+  checkText(r,text);const key=name(r);let f=staged.has(key)?staged.get(key):find(r,true);staged.delete(key);
   if(!f)f=meta(io.create(name(r),text,cfg.externalFolderId),r,true);
   // A version certificate is acquired only from bytes read between equal
   // exact metadata versions, under the same private folder/ownership scope.
@@ -117,17 +121,69 @@ function _makeC4GasStorageTransport734_(cfg,proofPort){
   const x=Drive.Files.list({spaces:app?'appDataFolder':'drive',q,pageSize:100,fields:'nextPageToken,incompleteSearch,files('+fields+')'});
   return {complete:!x.nextPageToken&&!x.incompleteSearch,files:x.files||[]};
  }
+ const signed=b=>b.map(x=>x>127?x-256:x);
+ const wire=_c41Wire734_({bytes:t=>Utilities.newBlob(t).getBytes(),text:b=>Utilities.newBlob(signed(b)).getDataAsString('UTF-8'),
+  gzip:b=>Utilities.gzip(Utilities.newBlob(signed(b))).getBytes(),
+  ungzip:b=>Utilities.ungzip(Utilities.newBlob(signed(b),'application/x-gzip')).getBytes()});
  return {hash,getMetadata:id=>Drive.Files.get(id,{fields}),
   readBytes(id){
    if(!/^[A-Za-z0-9_-]{15,180}$/.test(id))throw Error('C4_STORAGE_ID');
    const x=UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/'+id+'?alt=media',{
     method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true});
    if(x.getResponseCode()!==200)throw Error('C4_STORAGE_READ');
-   return x.getContentText();
+   return wire.unpack(x.getContent());
   },
   findExact:(n,p)=>list([n],p),findBatch:(ns,p)=>list(ns,p),
   create(n,text,p){
    if(!safeName(n)||(p!=='appDataFolder'&&p!==cfg.externalFolderId))throw Error('C4_STORAGE_SCOPE');
-   return Drive.Files.create({name:n,parents:[p],mimeType:'application/json'},Utilities.newBlob(text,'application/json',n),{fields});
+   const body=cfg.binary===true?signed(wire.pack(text)):text;
+   const mime=typeof body==='string'||body[0]===123?'application/json':'application/octet-stream';
+   return Drive.Files.create({name:n,parents:[p],mimeType:mime},Utilities.newBlob(body,mime,n),{fields});
   },readProofs:proofPort.readProofs,commitProof:proofPort.commitProof};
+}
+
+// Physical codec only. Canonical identity and exact RAW checks remain above
+// this boundary. Small/incompressible blocks stay literal. Bound each gzip
+// member BEFORE Utilities.ungzip (which has no output-limit argument).
+function _c41Wire734_(codec){
+ const max=2000000,block=8192,magic=[67,52,49,1],unsigned=b=>Array.from(b,x=>x&255);
+ const ok=x=>{if(!x)throw Error('C41_WIRE');};
+ function pack(text){
+  const src=unsigned(codec.bytes(text));ok(src.length<=max);
+  if(src.length<1024)return src;
+  const out=magic.concat([src.length>>>16,(src.length>>>8)&255,src.length&255]);
+  function append(b){
+   const z=unsigned(codec.gzip(b));
+   if(z.length>1600&&b.length>2048&&z.length<b.length*.9){
+    const mid=Math.floor(b.length/2);append(b.slice(0,mid));append(b.slice(mid));return;
+   }
+   const use=z.length<=1600&&z.length<b.length*.9,v=use?z:b;
+   out.push(use?1:0,b.length>>8,b.length&255,v.length>>8,v.length&255,...v);
+  }
+  for(let i=0;i<src.length;i+=block)append(src.slice(i,i+block));
+  return out.length<src.length*.9?out:src;
+ }
+ function unpack(input){
+  ok(input&&input.length>0&&input.length<=max);
+  const b=unsigned(input);
+  const exact=raw=>{
+   const text=codec.text(raw),encoded=codec.bytes(text);
+   ok(encoded.length===raw.length&&raw.every((v,i)=>v===(encoded[i]&255)));
+   return text;
+  };
+  if(b[0]===123)return exact(b);
+  ok(magic.every((v,i)=>b[i]===v));
+  const size=b[4]*65536+b[5]*256+b[6],out=[];
+  ok(size>=1024&&size<=max);
+  for(let i=7;i<b.length;){
+   const mode=b[i++],n=b[i++]*256+b[i++],len=b[i++]*256+b[i++];
+   ok(n>0&&n<=block&&out.length+n<=size&&len>0&&i+len<=b.length&&
+     ((mode===0&&len===n)||(mode===1&&len<=1600&&len<n)));
+   const v=b.slice(i,i+len);i+=len;
+   if(mode)ok(v[0]===31&&v[1]===139&&v.at(-4)+256*v.at(-3)===n&&!v.at(-2)&&!v.at(-1));
+   const decoded=mode?unsigned(codec.ungzip(v)):v;ok(decoded.length===n);out.push(...decoded);
+  }
+  ok(out.length===size);return exact(out);
+ }
+ return {pack,unpack};
 }

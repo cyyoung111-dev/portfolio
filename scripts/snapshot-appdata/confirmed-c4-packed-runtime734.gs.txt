@@ -160,15 +160,15 @@ function _makeC4PackedRuntime734_(io,cfg){
   if(io.window&&(job.cursor||items.length>limit||io.following().length)){
    const group=(head,x)=>({head,previous:x.previous,members:[...new Set([...refs(x),head].map(r=>r.sha))]});
    const groups=[group(job.head,m)],index=new Map(items.map(r=>[r.sha,r]));
-   for(const head of job.cursor?[]:io.following()){
-    if(index.size>=limit)break;
+   for(const head of io.following()){
+    if(index.size>=48)break;
     const next=verifyManifest(read(head)),added=[...refs(next),head];
     const candidate=new Map(index);
     for(const r of added){
      if(candidate.has(r.sha))ok(same(candidate.get(r.sha),r),'PHYSICAL_SCOPE');
      candidate.set(r.sha,r);
     }
-    if(candidate.size>limit)break;
+    if(candidate.size>48)break;
     groups.push(group(head,next));for(const r of added)index.set(r.sha,r);
    }
    if(groups.length>1||items.length>limit||job.cursor)return io.window(job,groups,[...index.values()],limit);

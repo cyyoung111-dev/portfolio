@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {gzipSync,gunzipSync} from 'node:zlib';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
@@ -836,6 +837,16 @@ test('C4.1 closed month cutoff separates year-end trades from last valuation',()
  Object.assign(p.calendar[0],{session:'OPEN',date:p.date,sourceDate:p.date,firstDue:x.env.t-1000});
  x.run();assert.equal(x.owner().restore(x.env.state.head).display.latest.cost,1110);
 });
+function binaryWire(){
+ return ctx._c41Wire734_({bytes:t=>Buffer.from(t),text:b=>Buffer.from(b).toString(),
+  gzip:b=>gzipSync(Buffer.from(b)),ungzip:b=>gunzipSync(Buffer.from(b),{maxOutputLength:8192})});
+}
+function binaryTransport(x){
+ const wire=binaryWire(),read=x.f.io.readBytes,create=x.f.io.create;
+ x.f.io.readBytes=id=>wire.unpack(Buffer.from(read(id)));
+ x.f.io.create=(n,t,parent)=>create(n,Buffer.from(wire.pack(t)),parent);
+ return wire;
+}
 test('C4.1 meter bounded daily and idle owner work, duplicate trade and zero exit',()=>{
  for(const size of [1,20,128]){
   const x=ownerFixture(size);let bytes=0,props=0,auth=0;
@@ -845,7 +856,7 @@ test('C4.1 meter bounded daily and idle owner work, duplicate trade and zero exi
   for(const key of ['readSlot','saveSlot','readControl','casControl','authority','current']){
    const fn=x.io[key];x.io[key]=(...args)=>{if(['authority','current'].includes(key))auth++;else props++;return fn(...args)};
   }
-  const start=performance.now();let ticks=0,r;
+  binaryTransport(x);const start=performance.now();let ticks=0,r;
   do{r=x.run();assert.ok(++ticks<16)}while(r.financial==='PENDING'||r.backupPending);
   const elapsed=performance.now()-start,changed={size,ticks,bytes,auth,props,elapsed,provider:x.calls.length,drive:clone(x.f.calls)};
   assert.equal(x.calls.length,size);
@@ -870,14 +881,22 @@ test('C41 cost multi-date active month plus debt',()=>{
  for(const k of ['readControl','casControl','readSlot','saveSlot','authority','current']){
   const fn=x.io[k];x.io[k]=(...args)=>{if(['authority','current'].includes(k))authority++;else reads++;return fn(...args)};
  }
+ let meter={};
+ function count(name,op,bytes=0){
+  const kind=name?.split('-').at(-2)||'folder',v=meter[kind]??=[0,0,0,0,0];
+  v[op]++;if(op<2)v[3+op]+=bytes;
+ }
+ const meta=x.f.io.getMetadata;
+ x.f.io.getMetadata=id=>{count(x.f.files.get(id)?.name,2);return meta(id)};
  const read=x.f.io.readBytes,create=x.f.io.create;
- x.f.io.readBytes=id=>{const t=read(id);bytes+=Buffer.byteLength(t);return t};
- x.f.io.create=(n,t,parent)=>{bytes+=Buffer.byteLength(t);return create(n,t,parent)};
+ x.f.io.readBytes=id=>{const t=read(id);count(x.f.files.get(id).name,0,Buffer.byteLength(t));bytes+=Buffer.byteLength(t);return t};
+ x.f.io.create=(n,t,parent)=>{count(n,1,Buffer.byteLength(t));bytes+=Buffer.byteLength(t);return create(n,t,parent)};
+ const wire=binaryTransport(x);
  const days=['21','22','23','24','28','29','30'].map(v=>'2026-12-'+v);
  for(const r of p.inputs.ledger)r[0]=days[0];
  const measure=(stage,fn)=>{
   const start=performance.now(),prev=Object.values(x.f.calls).reduce((a,b)=>a+b),prior=x.calls.length;
-  bytes=reads=authority=0;const ticks=fn();
+  bytes=reads=authority=0;meter={};const ticks=fn();if(stage==='debt')console.log('DEBT_KINDS',JSON.stringify(meter));
   console.log('C41_COST',stage,ticks,Object.values(x.f.calls).reduce((a,b)=>a+b)-prev,bytes,reads,authority,x.calls.length-prior,Math.round(performance.now()-start));
  };
  measure('month',()=>{
@@ -885,7 +904,7 @@ test('C41 cost multi-date active month plus debt',()=>{
    p.date=date;p.genesis=!x.env.state;p.base=x.env.state?.head??null;
    for(const s of p.calendar)s.date=s.sourceDate=date;
    assert.equal(x.run().financial,'READ_BACK');
-   const m=JSON.parse(x.f.texts.get(x.env.state.head.id)).body;
+   const m=JSON.parse(wire.unpack(x.f.texts.get(x.env.state.head.id))).body;
    p.inputs.closingPrices.push(...m.period.closingPrices.data.filter(r=>r[0]===date));
   }
   return days.length;
@@ -946,7 +965,7 @@ test('C41 window: bounded debt, concurrent arrival, lost CAS reply, restore each
  for(const [id,file] of x.f.files)if(file.spaces.includes('appDataFolder')){x.f.files.delete(id);x.f.texts.delete(id)}
  x.env.state=null;
  for(const [i,head] of heads.entries()){
-  const restored=x.owner().restore(head,anchors[Math.max(0,i-2)]);
+  const restored=x.owner().restore(head,anchors.at(-1));
   assert.equal(restored.display.history.length,i+1);
  }
 });
@@ -964,7 +983,43 @@ test('C41 window: drift rewinds a proof page without financial replay, corrupt e
  x.f.texts.set(target,'damaged');x.run();
  assert.equal(x.env.state.sweep.cursor,0);assert.equal(x.env.state.backed,null);
  x.f.texts.set(target,original);
+ x.run();x.run();assert.equal(x.env.state.sweep.cursor,32);
+ x.f.files.get(certificate.proofs[0].externalId).version='3';
+ x.run();assert.equal(x.env.state.sweep.cursor,0);assert.equal(x.env.state.backed,null);
  let i=0;while(x.run().backupPending)assert.ok(++i<8);
  assert.equal(x.env.count,1);eq(initial,x.env.state.backed);
  assert.equal(x.owner().restore(initial).display.latest.count,18);
+});
+test('C41 binary: plain compatibility, exact UTF8 and bounded corruption rejection',()=>{
+ const wire=binaryWire(),text=c({message:'공시🙂'.repeat(3500)});
+ const packed=wire.pack(text);assert.equal(packed[0],67);
+ assert.equal(wire.unpack(packed),text);assert.equal(wire.unpack(Buffer.from(text)),text);
+ assert.equal(wire.pack('{}')[0],123);
+ for(const broken of [[123,255,125],[67,52,49,2],packed.slice(0,-1),
+  [...packed.slice(0,4),255,255,255,...packed.slice(7)], [...packed.slice(0,7),3,...packed.slice(8)]])
+  assert.throws(()=>wire.unpack(broken));
+ const x=ownerFixture();x.run();const head=x.env.state.head;
+ binaryTransport(x);assert.equal(x.owner().restore(head).display.latest.value,1200);
+});
+test('C41 binary: multi-generation page checkpoint resumes with latest external anchor only',()=>{
+ const x=ownerFixture(4),p=x.p,old=x.io.authority,wire=binaryTransport(x),heads=[];
+ let backup=false;x.io.authority=()=>({...old(),backup,backupOnly:backup,finance:!backup,collect:!backup});
+ for(const r of p.inputs.ledger)r[0]='2026-12-28';
+ for(const d of ['2026-12-28','2026-12-29','2026-12-30']){
+  p.date=d;p.base=heads.at(-1)??null;p.genesis=!p.base;
+  for(const [i,s] of p.calendar.entries()){s.date=s.sourceDate=d;s.firstDue=x.env.t+i*1000}
+  for(let i=0;i<4;i++){x.run(1);x.env.t+=1000}
+  x.run();heads.push(x.env.state.head);
+  const m=JSON.parse(wire.unpack(x.f.texts.get(x.env.state.head.id))).body;
+  p.inputs.closingPrices.push(...m.period.closingPrices.data.filter(r=>r[0]===d));
+ }
+ backup=true;x.run();assert.equal(x.env.state.sweep.cursor,16);
+ let rounds=1;while(!x.env.state.backed){assert.ok(++rounds<=4);x.run()}
+ eq(x.env.state.backed,heads[2]);const anchor=x.env.state.backedReceipt;
+ for(const [id,m] of x.f.files)if(m.spaces.includes('appDataFolder')){x.f.files.delete(id);x.f.texts.delete(id)}
+ x.env.state=null;
+ for(const head of heads)assert.equal(x.owner().restore(head,anchor).display.latest.count,4);
+ const link=JSON.parse(wire.unpack(x.f.texts.get(anchor.externalId))).body.link;
+ x.f.files.get(link.externalId).version='99';
+ assert.throws(()=>x.owner().restore(heads[0],anchor),/VERSION/);
 });
