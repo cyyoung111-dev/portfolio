@@ -67,7 +67,7 @@ function _makeC4Backup734_(transport,control,cfg){
   // The independent receipt's own exact-byte readback is required before
   // ACK; it has no primary dependency.
   const saved=storage.ensureExternal(r,text);ok(saved.verified===true&&same(saved.ref,r)&&saved.text===text,'RECEIPT_READBACK');
-  pendingReceipt=r;return true;
+  pendingReceipt={...r,externalId:saved.externalId,externalVersion:saved.externalVersion};return true;
  }
  function commitBackup(j,next,done){
   ok(job&&same(job,j)&&Number.isSafeInteger(next)&&next>=j.cursor,'CURSOR');

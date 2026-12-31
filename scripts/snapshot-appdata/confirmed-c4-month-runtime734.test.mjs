@@ -7,7 +7,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 const clone=x=>JSON.parse(JSON.stringify(x));
 const load=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
 const ctx=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS')},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS')}});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-c4-checkpoint-calculator734','confirmed-c4-month-runtime734','confirmed-c4-replay734','confirmed-c4-migration734','confirmed-c4-storage734','confirmed-c4-control734','confirmed-c4-source734','confirmed-c4-backup734'].map(load).join('\n'),ctx);
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority','confirmed-portable-backup','confirmed-financial-calculator','confirmed-portfolio-runtime','confirmed-c4-checkpoint-calculator734','confirmed-c4-month-runtime734','confirmed-c4-replay734','confirmed-c4-migration734','confirmed-c4-storage734','confirmed-c4-control734','confirmed-c4-source734','confirmed-c4-backup734','confirmed-c4-display734','confirmed-c4-packed-runtime734','confirmed-c4-budget734'].map(load).join('\n'),ctx);
 const c=ctx._confirmedInputCanonical_,eq=(a,b)=>assert.equal(c(a),c(b)),calc=ctx._makeC4CheckpointCalculator734_(),legacy=ctx._makeConfirmedFinancialCalculator_();
 const schema={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
 const prev='2026-11-30',date='2026-12-01';
@@ -77,7 +77,7 @@ test('C4 single coordinated lifecycle: month seal -> new month -> one display ->
  const x=runtimeFixture(),f=fixture(),first=x.machine.apply(x.req(prev,segment(f,null,prev),{migration:true,seal:true}));
  assert.equal(first.status,'COMMITTED');assert.ok(x.drain()>1);
  const second=x.machine.apply(x.req(date,segment(f,date,date)));assert.equal(second.status,'COMMITTED');x.drain();
- const before=x.stats.externalWrites;x.local.clear();const saved=x.machine.restore(second.head);eq(saved.result.rows,legacy(args(date,f)).rows);eq(saved.display.rows,saved.result.rows);assert.equal(saved.readOnly,true);assert.equal(x.stats.externalWrites,before);
+ const before=x.stats.externalWrites;x.local.clear();const saved=x.machine.restore(second.head);eq(saved.result.rows,legacy(args(date,f)).rows);eq(saved.display.positions,saved.result.rows.map(r=>r.slice(0,11)));assert.equal(saved.readOnly,true);assert.equal(x.stats.externalWrites,before);
 });
 test('unchanged work and approval renewal no financial export, no object write, no external copy',()=>{
  const x=runtimeFixture(),f=fixture(),r=x.req(prev,segment(f,null,prev),{migration:true,seal:true});x.machine.apply(r);x.drain();
@@ -331,7 +331,7 @@ test('source-ready -> normal month calculation -> confirmed candidate view -> in
   {epoch:'c4-synthetic-source'});
  const original=x.head();source.accept(nav,scope,storedReceipt(nav));assert.equal(x.machine.tick(source.work(plan,x.head())).work.status,'WAIT');eq(x.head(),original);
  now=1200;source.accept(nh,scope,storedReceipt(nh));const run=x.machine.tick(source.work(plan,x.head()));assert.equal(run.work.status,'COMMITTED');x.drain();
- eq(x.machine.restore(run.work.head).display.rows,legacy(args(date,f)).rows);
+ eq(x.machine.restore(run.work.head).display.positions,legacy(args(date,f)).rows.map(r=>r.slice(0,11)));
  const before=clone(x.stats);assert.equal(x.machine.tick(source.work(plan,x.head())).work.status,'NO_CHANGE');assert.equal(materialized,1);assert.equal(x.stats.externalWrites,before.externalWrites);
 });
 
@@ -355,10 +355,143 @@ test('durable per-generation external receipt, bounded proof pages, drift resets
   assert.ok(++loops<30);const r=machine.backupStep(2);if(r.reason==='BACKUP_REVALIDATION')sawReset=true;
  }
  assert.equal(sawReset,true);const receiptA=control.inspect().backedReceipt;assert.ok(receiptA);eq(JSON.parse(backup.readExternal(receiptA)).body.head,a.head);
+ const changedBefore=clone(f.calls);
  const b=machine.apply(req(date,segment(data,date,date)));loops=0;while(c(control.inspect().backed)!==c(control.readHead())){assert.ok(++loops<30);machine.backupStep(4)}
  const receiptB=control.inspect().backedReceipt,body=JSON.parse(backup.readExternal(receiptB)).body;
  eq(body.head,b.head);eq(body.priorReceipt,receiptA);assert.ok(body.proofs.length>=8);
- const creates=f.calls.create;assert.equal(machine.tick(req(date,segment(data,date,date))).work.status,'NO_CHANGE');assert.equal(f.calls.create,creates);
+ const changedAfter=clone(f.calls),creates=f.calls.create;assert.equal(machine.tick(req(date,segment(data,date,date))).work.status,'NO_CHANGE');assert.equal(f.calls.create,creates);
+ const delta=(a,b)=>Object.fromEntries(Object.keys(a).map(k=>[k,b[k]-a[k]]));console.log('C4_TRANSPORT_FIXTURE '+JSON.stringify({changedDay:delta(changedBefore,changedAfter),unchanged:delta(changedAfter,f.calls)}));
  for(const [id,meta] of f.files)if(meta.spaces.includes('appDataFolder')){f.files.delete(id);f.texts.delete(id)}
  f.proofs.clear();eq(machine.restore(b.head).result.rows,legacy(args(date,data)).rows);eq(JSON.parse(backup.readExternal(receiptB)).body.head,b.head);
+});
+
+test('account allocation across month matches actual legacy read-model reducer; ambiguous holdings remain unallocated',()=>{
+ const f=fixture();for(const r of f.ledger)r[2]=r[4]==='005930'?'Account A':r[4]==='NVDA'?'Account B':'Account C';
+ const before=legacy(args(prev,segment(f,null,prev))).rows,after=legacy(args(date,f)).rows;
+ const open=ctx._c4AccountProjection734_(null,segment(f,null,prev).ledger,f.referenceData.codeRows,before,prev);
+ const actual=ctx._c4AccountProjection734_(open.state,segment(f,date,date).ledger,f.referenceData.codeRows,after,date).projection;
+ const legacyProjection=ctx._confirmedDashboardPortfolioProjection734_({head:{rows:after},bundle:{inputs:{ledger:{data:f.ledger},referenceData:{data:f.referenceData}}}},
+  {lastCommitInputMatchesCurrent:true,checkpoint:[1,2,3,4,5]});
+ for(const k of ['date','metadata','accountRows','verifiedCodes','unverifiedCodes'])eq(actual[k],legacyProjection[k]);
+ assert.equal(actual.unverifiedCodes.length,0);
+ f.ledger[3][2]='unmatched-account';const bad=ctx._c4AccountProjection734_(open.state,segment(f,date,date).ledger,f.referenceData.codeRows,after,date).projection;
+ assert.ok(bad.unverifiedCodes.includes('005930'));assert.ok(!bad.accountRows.some(r=>r.code==='005930'));
+});
+test('PC/mobile read-model candidate: authenticated conditional latest and exact selected month, no source calls or transaction IDs',()=>{
+ const x=runtimeFixture(true),f=fixture();for(const r of f.ledger)r[2]='Account A';
+ const a=x.machine.apply(x.req(prev,segment(f,null,prev),{migration:true,seal:true}));x.drain();
+ const b=x.machine.apply(x.req(date,segment(f,date,date)));x.drain();let lookups=0;
+ const api=ctx._makeC4ReadApi734_({hash,authenticate:t=>t==='synthetic-read-token',readHead:x.head,readLocal:r=>x.io.readLocal(r),
+  readMonthPointer:m=>{lookups++;return m==='2026-11'?a.head:null},readDividendsMonth:()=>null},{epoch:'synthetic-c4'});
+ assert.equal(api.request({token:'wrong',action:'LATEST'}).status,'AUTH_REQUIRED');
+ const latest=api.request({token:'synthetic-read-token',action:'LATEST'});assert.equal(latest.status,'OK');assert.equal(latest.view.history.length,1);assert.equal(latest.view.positions.length,3);assert.equal(latest.view.verifiedCodes.length,3);
+ const before=x.stats.localReads;assert.equal(api.request({token:'synthetic-read-token',action:'LATEST',knownSha:latest.sha}).status,'NOT_MODIFIED');assert.equal(x.stats.localReads-before,1);
+ const past=api.request({token:'synthetic-read-token',action:'MONTH',month:'2026-11'});assert.equal(past.status,'OK');assert.equal(lookups,1);assert.equal(past.history.length,1);assert.equal(past.trades.length,3);assert.equal(past.dividendState,'UNCONFIRMED');assert.equal(past.dividends,null);
+ assert.ok(!JSON.stringify(past).includes('trade-1'));assert.equal(x.machine.restore(b.head).display.date,date);
+});
+
+test('actual legacy portable archive reader restores exact financial baseline once; migration independent of original namespace',()=>{
+ const base=migrationBaseline(),objects=new Map();let head=null,pending=null,locked=false,n=0;
+ const port={hash,bytes:s=>Buffer.byteLength(s),lock(fn){assert.equal(locked,false);locked=true;try{return fn()}finally{locked=false}},
+  getHead:()=>clone(head),getPending:()=>clone(pending),setHead:x=>head=clone(x),setPending:x=>pending=clone(x),
+  createObject(name,text){const id='synthetic-legacy-object-'+(++n);objects.set(id,{name,text});return {id,name}},
+  readObject:r=>objects.get(r.id)};
+ const authority=ctx._makeConfirmedInputAuthority_(port,{epoch:base.snapshot.epoch,maxObjectBytes:1000000});
+ authority.initialize(base.bundle,base.snapshot);const archive=authority.exportBackup(head,head),proof={verified:true,scope:'C4_MIGRATION_READ_ONLY',expectedHead:clone(head),
+  archiveSha:archive.archiveSha,ref:{id:'synthetic-external-archive',name:'portfolio-backup-'+head.epoch+'-'+archive.archiveSha+'.json'}};
+ const stored={name:proof.ref.name,text:JSON.stringify(archive)};objects.clear();
+ const reader=ctx._makeC4LegacyBaseline734_({hash,verifyReadScope:r=>r,readArchive:()=>stored},{});
+ const codec=ctx._makeC4Migration734_({hash,verifyBaseline:reader},{epoch:'synthetic-c4',ledgerSpan:'MONTH',rowsPerChunk:80});
+ const p=codec.plan(proof),map=new Map(p.objects.map(o=>[hash(c(o)),o])),restored=codec.restore(p.manifest,p.manifestSha,r=>map.get(r.sha));
+ eq(restored.bundle,base.bundle);eq(restored.snapshot,base.snapshot);
+ assert.throws(()=>codec.plan({...proof,scope:'not-authorized'}),/BASELINE_SCOPE/);
+ const damaged=JSON.parse(stored.text);damaged.payload.objects[0].text+=' ';stored.text=JSON.stringify(damaged);
+ assert.throws(()=>codec.plan(proof),/ARCHIVE_HASH/);
+});
+
+test('legacy unchanged scheduled primary backup still reads full authority objects and externally rereads archive',()=>{
+ const base=migrationBaseline(),objects=new Map();let head=null,pending=null,locked=false,n=0,reads=0,bytes=0,externalLookups=0,externalBytes=0,externalCreates=0;
+ const port={hash,bytes:s=>Buffer.byteLength(s),lock(fn){assert.equal(locked,false);locked=true;try{return fn()}finally{locked=false}},
+  getHead:()=>clone(head),getPending:()=>clone(pending),setHead:x=>head=clone(x),setPending:x=>pending=clone(x),
+  createObject(name,text){const id='synthetic-legacy-bench-'+(++n);objects.set(id,{name,text});return {id,name}},
+  readObject:r=>{reads++;const item=objects.get(r.id);bytes+=Buffer.byteLength(item.text);return item}};
+ const authority=ctx._makeConfirmedInputAuthority_(port,{epoch:base.snapshot.epoch,maxObjectBytes:1000000});
+ authority.initialize(base.bundle,base.snapshot);const seed=clone(head),external=new Map();
+ const backup={create(){throw Error('UNUSED')},read(){throw Error('UNUSED')},createVerified(name,text){externalLookups++;if(!external.has(name)){externalCreates++;external.set(name,text)}externalBytes+=Buffer.byteLength(external.get(name));return {ref:{id:'synthetic-existing-archive',name},stored:{name,text:external.get(name)}}}};
+ ctx._saveConfirmedPortableBackup_(authority,seed,head,backup,hash);
+ reads=bytes=externalLookups=externalBytes=externalCreates=0;
+ const current=authority.inspect();ctx._saveConfirmedPortableBackup_(authority,seed,current.head,backup,hash);
+ assert.equal(externalCreates,0);assert.ok(reads>=4);assert.equal(externalLookups,1);assert.ok(externalBytes>0);
+ console.log('LEGACY_UNCHANGED_BACKUP_FIXTURE '+JSON.stringify({authorityObjectReads:reads,authorityBytes:bytes,externalLookups,externalBytes,externalCreates}));
+});
+
+test('compare component-per-file vs bounded active-month packed transport: choose fewer physical requests, same calculation and restore',()=>{
+ function run(factory,cacheReadBytes=0){
+  const f=storageFixture(),local=f.make(),state={value:null},initial={schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null,backedReceipt:null};
+  let backup;const readBody=r=>JSON.parse((backup||local).readLocal(r)).body;
+  const control=ctx._makeC4Control734_({readControl:()=>state.value?clone(state.value):null,
+   casControl(a,b){if(c(state.value??initial)!==c(a))return false;state.value=clone(b);return true},
+   readCommit:readBody,putPage(p){const text=c({epoch:f.cfg.epoch,kind:'backupQueue',body:p});return (backup||local).ensureLocal({kind:'backupQueue',sha:hash(text)},text).ref},
+   readPage:readBody,verifyCommitScope:()=>true},{pageSize:4,requireReceipt:true});
+  backup=ctx._makeC4Backup734_(f.io,control,{...f.cfg,cacheReadBytes});
+  const machine=factory({...backup,hash,now:()=>0,readHead:control.readHead,commitHead:control.commitHead,
+   verifyWork:w=>w,verifyInput:(k,x)=>({verified:true,kind:k,component:x}),readHistoricalNavGroups:()=>({verified:true,refs:[]})},
+   {epoch:f.cfg.epoch,requirePhysicalIds:true});
+  const data=fixture();for(const r of data.ledger)r[2]='Account A';
+  function req(d,inputs,extra={}){return {status:'READY',scope:'C4_ISOLATED734',verified:true,date:d,base:control.readHead(),workSha:hash(c([d,inputs,extra])),changes:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,{schema:schema[k],asOf:d,data:v}])),sourceRefs:[],...extra}}
+  function drain(){let i=0;while(c(control.inspect().backed)!==c(control.readHead())){assert.ok(++i<30);machine.backupStep(8)}}
+  const a=machine.apply(req(prev,segment(data,null,prev),{migration:true,seal:true}));assert.equal(a.status,'COMMITTED');drain();
+  const before=clone(f.calls),b=machine.apply(req(date,segment(data,date,date)));drain();const after=clone(f.calls);
+  const metrics=Object.fromEntries(Object.keys(before).map(k=>[k,after[k]-before[k]]));
+  const noop=machine.tick(req(date,segment(data,date,date)));assert.equal(noop.work.status,'NO_CHANGE');
+  const nochange=Object.fromEntries(Object.keys(after).map(k=>[k,f.calls[k]-after[k]]));
+  const readApi=ctx._makeC4ReadApi734_({hash,authenticate:t=>t==='read',readHead:control.readHead,readLocal:local.readLocal,readMonthPointer:m=>m==='2026-11'?a.head:null,readDividendsMonth:()=>null},{epoch:f.cfg.epoch});
+  assert.equal(readApi.request({token:'read',action:'MONTH',month:'2026-11'}).trades.length,3);
+  for(const [id,meta] of f.files)if(meta.spaces.includes('appDataFolder')){f.files.delete(id);f.texts.delete(id)}
+  f.proofs.clear();const restored=machine.restore(b.head);eq(restored.result.rows,legacy(args(date,data)).rows);
+  return {metrics,nochange,rows:restored.result.rows,accountRows:restored.display.accountRows,history:restored.display.history};
+ }
+ const component=run(ctx._makeC4MonthlyRuntime734_),packed=run(ctx._makeC4PackedRuntime734_),cached=run(ctx._makeC4PackedRuntime734_,2000000);
+ const calls=x=>['meta','media','list','batch','create'].reduce((v,k)=>v+x.metrics[k],0);
+ eq(component.rows,packed.rows);eq(component.accountRows,packed.accountRows);eq(component.history,packed.history);
+ eq(packed.rows,cached.rows);eq(packed.accountRows,cached.accountRows);assert.ok(calls(packed)<calls(component));assert.ok(packed.metrics.create<component.metrics.create);assert.ok(calls(cached)<calls(packed));
+ console.log('C4_LAYOUT_COMPARISON '+JSON.stringify({component:component.metrics,packed:packed.metrics,componentCalls:calls(component),packedCalls:calls(packed),packedInvocationCache:cached.metrics,cachedCalls:calls(cached),unchangedPacked:cached.nochange}));
+});
+
+test('legacy changed generation benchmark uses actual input authority and portable backup path, no RAW or display included',()=>{
+ const data=fixture(),base=migrationBaseline(segment(data,null,prev),prev),updated=migrationBaseline(data,date);
+ const objects=new Map();let head=null,pending=null,locked=false,n=0;const counts={reads:0,creates:0,bytes:0,externalLookup:0,externalCreate:0,externalBytes:0};
+ const port={hash,bytes:s=>Buffer.byteLength(s),lock(fn){assert.equal(locked,false);locked=true;try{return fn()}finally{locked=false}},
+  getHead:()=>clone(head),getPending:()=>clone(pending),setHead:x=>head=clone(x),setPending:x=>pending=clone(x),
+  createObject(name,text){counts.creates++;const id='synthetic-changed-bench-'+(++n);objects.set(id,{name,text});return {id,name}},
+  readObject:r=>{counts.reads++;const x=objects.get(r.id);counts.bytes+=Buffer.byteLength(x.text);return x}};
+ const authority=ctx._makeConfirmedInputAuthority_(port,{epoch:base.snapshot.epoch,maxObjectBytes:1000000});authority.initialize(base.bundle,base.snapshot);const seed=clone(head),external=new Map();
+ const backup={create(){throw Error('UNUSED')},read(){throw Error('UNUSED')},createVerified(name,text){counts.externalLookup++;if(!external.has(name)){counts.externalCreate++;external.set(name,text)}counts.externalBytes+=Buffer.byteLength(external.get(name));return {ref:{id:'synthetic-existing-archive',name},stored:{name,text:external.get(name)}}}};
+ ctx._saveConfirmedPortableBackup_(authority,seed,head,backup,hash);Object.keys(counts).forEach(k=>counts[k]=0);
+ const nextBundle=clone(updated.bundle);nextBundle.generation=2;
+ const published=authority.publishInputs(nextBundle,base.snapshot.source);assert.equal(published.outcome,'PERSISTED');
+ const rows=base.snapshot.rows.concat(updated.snapshot.rows),digest=hash(JSON.stringify(rows)),source=published.source;
+ const nextSnapshot={...base.snapshot,generation:2,rows,digest,source,journal:[{eventId:'synthetic-day-2',generation:2,beforeDigest:base.snapshot.digest,afterDigest:digest,payloadSha:hash('synthetic-new-day'),outcome:'PERSISTED',dates:[date],source}]};
+ authority.io.lock(()=>authority.io.publish(base.snapshot,nextSnapshot,source));
+ const inspected=authority.inspect();ctx._saveConfirmedPortableBackup_(authority,seed,inspected.head,backup,hash);
+ // Direct code inspection: AppData read = metadata + media; create = one request;
+ // external put = lookup + optional create + metadata + media. This is a lower
+ // bound for legacy finance/primary backup only, not an actual remote trial.
+ const modeledMinimum=2*counts.reads+counts.creates+counts.externalLookup+counts.externalCreate+2*counts.externalLookup;
+ assert.ok(counts.reads>4);console.log('LEGACY_CHANGED_PRIMARY_FIXTURE '+JSON.stringify({...counts,modeledMinimum,excludesDisplayRawControl:true}));
+});
+
+test('shared measured execution budget: no duplicate task, no writer during busy, no expired/over-budget action, durable phase result',()=>{
+ let now=1000,writerIdle=false;const done=new Set(),calls=[];
+ const task=(id,lane,due,cost,until)=>({id,lane,due,costUpperMs:cost,until,lastServed:0,maxWaitMs:10000,verifiedScope:true,ready:true});
+ const tasks=[task('source-a','source',900,2000,50000),task('finance','finance',900,3000,50000),task('backup','backup',900,2500,50000),task('expired','source',0,100,1000),task('huge','audit',0,999999,50000)];
+ const io={now:()=>now,readPlan:()=>({writerIdle,tasks:tasks.filter(t=>!done.has(t.id))}),runPhase(t,deadline){assert.ok(now+t.costUpperMs<=deadline);calls.push(t.id);now+=t.costUpperMs;return {status:'DONE'}},checkpoint(t,r,ms){assert.equal(ms,t.costUpperMs);done.add(t.id);return true}};
+ const first=ctx._runC4MeasuredPhases734_(io,{hardEnd:16000,safeTailMs:10000,maxPhases:4});assert.equal(first.completed.length,2);assert.ok(!calls.includes('finance'));
+ writerIdle=true;const second=ctx._runC4MeasuredPhases734_(io,{hardEnd:30000,safeTailMs:10000,maxPhases:4});assert.equal(second.completed.length,1);assert.ok(calls.includes('finance'));assert.ok(!calls.includes('expired')&&!calls.includes('huge'));
+ assert.equal(new Set(calls).size,calls.length);
+});
+test('source due budget is measured rather than fixed two-per-run limit',()=>{
+ const x=sourceFixture();x.time(1200);const plan={...x.plan,specs:x.specs.map(s=>({...s,pollCostMs:700}))};
+ const due=x.machine.due(plan,x.scope,32,{hardEnd:12000,safeTailMs:10000});assert.equal(due.length,0); // authorization expires before safe tail
+ const scope={...x.scope,until:50000};const all=x.machine.due(plan,scope,32,{hardEnd:14000,safeTailMs:10000});assert.equal(all.length,3);
 });

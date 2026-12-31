@@ -28,13 +28,14 @@ function _makeC4MonthlyRuntime734_(io,cfg){
  function verifyManifest(m){
   ok(m&&m.schema==='C4_MONTH_COMMIT_V1'&&month(m.month)&&day(m.date)&&m.date.slice(0,7)===m.month&&hex(m.workSha)&&
     (m.previous===null||validRef(m.previous))&&(m.priorMonth===null||validRef(m.priorMonth))&&
-    (m.opening===null||validRef(m.opening))&&(m.nextOpening===null||validRef(m.nextOpening))&&
+    (m.opening===null||validRef(m.opening))&&(m.nextOpening===null||validRef(m.nextOpening))&&(m.monthSummary===null||validRef(m.monthSummary))&&
     kinds.every(k=>validRef(m.components?.[k])&&m.components[k].kind===k&&day(m.coverage?.[k]?.asOf)&&m.coverage[k].asOf>=m.date)&&validRef(m.result)&&validRef(m.display)&&
     typeof m.published==='boolean'&&typeof m.sealed==='boolean'&&Array.isArray(m.navGroupRefs)&&m.navGroupRefs.length<=32&&m.navGroupRefs.every(r=>validRef(r)&&r.kind==='navGroup')&&Array.isArray(m.sourceRefs)&&m.sourceRefs.length<=32&&m.sourceRefs.every(validRef),'MANIFEST');
-  ok(m.result.kind==='evaluation'&&m.display.kind==='display'&&(!m.opening||m.opening.kind==='opening')&&(!m.nextOpening||m.nextOpening.kind==='opening'),'MANIFEST_REFS');
+  ok(m.result.kind==='evaluation'&&m.display.kind==='display'&&(!m.opening||m.opening.kind==='opening')&&(!m.nextOpening||m.nextOpening.kind==='opening')&&(!m.monthSummary||m.monthSummary.kind==='monthSummary'),'MANIFEST_REFS');
   return m;
  }
- function apply(req){
+ function apply(req,sameRun=false){
+  if(!sameRun)io.beginInvocation?.();
   // verifyWork authenticates exact scope, source receipts, calendar obligations,
   // complete date-specific dependency set, and no duplicate logical event IDs.
   // It must not fetch a provider or create authority. A missing result is a WAIT.
@@ -100,13 +101,17 @@ function _makeC4MonthlyRuntime734_(io,cfg){
     manifest:{components:componentMeta},inputs:inputData,includeAttribution:true,c4Month:m,c4Opening:openingState,
     c4Genesis:!openingState&&w.migration===true||!openingState&&p?.opening===null&&p?.month===m,c4Seal:seal,c4NavGroups:navGroups});
   ok(result.candidate==='C4_MONTH734'&&result.confirmed===false,'PRODUCTION_PROHIBITED');
+  const account=_c4AccountProjection734_(openingState?.accountProjection??null,inputData.ledger,inputData.referenceData.codeRows,result.rows,w.date);
+  if(seal)result.opening.accountProjection=account.state;
   const nextOpening=seal?put('opening',result.opening):null;
   const resultRef=put('evaluation',{date:w.date,rows:result.rows,attribution:result.attribution,candidate:true});
-  const sum=i=>result.rows.reduce((a,r)=>a+r[i],0);
-  const cost=sum(5),value=sum(7),pnl=sum(8);
-  const display=!published&&p?p.display:put('display',{date:w.date,cost,value,pnl,returnPct:cost?Number((pnl/cost*100).toFixed(2)):0,rows:result.rows,candidate:true});
+  const previousDisplay=p?read(p.display):null;
+  const displayBody=!published&&p?previousDisplay:_makeC4CompactDisplay734_({date:w.date,month:m,rows:result.rows,
+   attribution:result.attribution,account:account.projection,previous:previousDisplay});
+  const display=!published&&p?p.display:put('display',displayBody);
+  const monthSummary=seal?put('monthSummary',{month:m,history:displayBody.month===m?displayBody.history:[],latest:displayBody.month===m?displayBody.latest:null,candidate:true}):null;
   const manifest={schema:'C4_MONTH_COMMIT_V1',month:m,date:w.date,workSha:w.workSha,previous:h??null,priorMonth,
-    opening,nextOpening,components,coverage,result:resultRef,display,sourceRefs:w.sourceRefs,published,sealed:seal,navGroupRefs:lookup.refs};
+    opening,nextOpening,monthSummary,components,coverage,result:resultRef,display,sourceRefs:w.sourceRefs,published,sealed:seal,navGroupRefs:lookup.refs};
   const head=put('monthCommit',manifest);
   // Single CAS is the only mutable logical commit. The adapter must atomically
   // persist the backup obligation (or derive it from the committed chain).
@@ -116,8 +121,9 @@ function _makeC4MonthlyRuntime734_(io,cfg){
   if(!same(io.readHead(),head))return {status:'COMMIT_HELD',candidate:true};
   return {status:acknowledged?'COMMITTED':'RECONCILED',head,candidate:true};
  }
- function refs(m){return [m.opening,m.nextOpening,...kinds.map(k=>m.components[k]),m.result,m.display,...m.sourceRefs,...m.navGroupRefs].filter(Boolean);}
- function backupStep(limit=8){
+ function refs(m){return [m.opening,m.nextOpening,m.monthSummary,...kinds.map(k=>m.components[k]),m.result,m.display,...m.sourceRefs,...m.navGroupRefs].filter(Boolean);}
+ function backupStep(limit=8,sameRun=false){
+  if(!sameRun)io.beginInvocation?.();
   ok(Number.isSafeInteger(limit)&&limit>0&&limit<=16,'BACKUP_BUDGET');
   // Durable queue returns the next unbacked commit and the bounded cursor.
   const job=io.nextBackup();if(!job)return {status:'IDLE',candidate:true};if(job.preparing===true)return {status:'RESUME',reason:'BACKUP_DISCOVERY',candidate:true};
@@ -152,6 +158,7 @@ function _makeC4MonthlyRuntime734_(io,cfg){
   return {status:done?'BACKED_UP':'RESUME',reused,written,candidate:true};
  }
  function restore(head){
+  io.beginInvocation?.();
   // Read-only restore only. One period plus predecessor checkpoint; historical
   // priorMonth and previous links remain traversable independently when requested.
   const m=verifyManifest(read(head,true));
@@ -165,7 +172,7 @@ function _makeC4MonthlyRuntime734_(io,cfg){
   }else ok(m.priorMonth===null,'RESTORE_LINEAGE');
   const components=Object.fromEntries(kinds.map(k=>[k,read(m.components[k],true)]));
   const opening=m.opening?read(m.opening,true):null,result=read(m.result,true),display=read(m.display,true);
-  const nextOpening=m.nextOpening?read(m.nextOpening,true):null;
+  const nextOpening=m.nextOpening?read(m.nextOpening,true):null,summary=m.monthSummary?read(m.monthSummary,true):null;
   for(const r of m.sourceRefs)read(r,true);
   const navGroups=m.navGroupRefs.map(r=>read(r,true));
   const calc=_makeC4CheckpointCalculator734_('C4_MONTH734');
@@ -173,15 +180,18 @@ function _makeC4MonthlyRuntime734_(io,cfg){
    manifest:{components:Object.fromEntries(kinds.map(k=>[k,{schema:components[k].schema,asOf:m.coverage[k].asOf,confirmed:true}]))},
    inputs:Object.fromEntries(kinds.map(k=>[k,components[k].data])),includeAttribution:true,
    c4Month:m.month,c4Opening:opening,c4Genesis:!opening,c4Seal:m.sealed,c4NavGroups:navGroups});
+  const account=_c4AccountProjection734_(opening?.accountProjection??null,components.ledger.data,components.referenceData.data.codeRows,replay.rows,m.date);
+  if(replay.opening)replay.opening.accountProjection=account.state;
   ok(same(replay.rows,result.rows)&&same(replay.attribution,result.attribution)&&(!nextOpening||same(replay.opening,nextOpening)),'RESTORE_PARITY');
-  if(m.published)ok(same(display.rows,result.rows)&&display.date===m.date,'RESTORE_DISPLAY');
+  if(m.published)ok(same(display.positions,result.rows.map(r=>r.slice(0,11)))&&display.date===m.date&&same(display.accountRows,account.projection.accountRows)&&same(display.unverifiedCodes,account.projection.unverifiedCodes),'RESTORE_DISPLAY');
+  if(summary)ok(summary.month===m.month&&same(summary.history,display.month===m.month?display.history:[]),'RESTORE_SUMMARY');
   return {head,manifest:m,components,opening,result,display,candidate:true,readOnly:true};
  }
  function tick(req,limit=8){
-  const work=apply(req);
+  io.beginInvocation?.();const work=apply(req,true);
   // Collection/finance WAIT does not block independent backup debt. In production
   // a measured budget must allow this phase; no separate trigger is implied.
-  const backup=backupStep(limit);return {work,backup,candidate:true};
+  const backup=backupStep(limit,true);return {work,backup,candidate:true};
  }
  return {apply,backupStep,restore,tick};
 }

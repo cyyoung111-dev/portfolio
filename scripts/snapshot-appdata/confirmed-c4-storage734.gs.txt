@@ -7,7 +7,7 @@ function _makeC4Storage734_(io,cfg){
  const version=x=>typeof x==='string'&&/^[0-9]{1,32}$/.test(x);
  const methods=['hash','getMetadata','readBytes','findExact','findBatch','create','readProofs','commitProof'];
  ok(cfg&&/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch)&&id(cfg.externalFolderId)&&io&&methods.every(k=>typeof io[k]==='function'),'PORT');
- const allowed=new Set(['ledger','nav','fundUnits','closingPrices','fx','referenceData','opening','evaluation','display','monthCommit','navGroup','raw','sourceReceipt','navIndexMonth','snapshotRows','snapshotJournal','mutationJournal','migrationManifest','backupQueue','backupProofPage','backupReceipt']);
+ const allowed=new Set(['ledger','nav','fundUnits','closingPrices','fx','referenceData','opening','evaluation','display','monthCommit','navGroup','raw','sourceReceipt','navIndexMonth','snapshotRows','snapshotJournal','mutationJournal','migrationManifest','backupQueue','backupProofPage','backupReceipt','monthSummary']);
  function name(r){
   ok(r&&allowed.has(r.kind)&&hex(r.sha),'REF');return 'portfolio-c4-'+cfg.epoch+'-'+r.kind+'-'+r.sha+'.json';
  }
@@ -16,7 +16,10 @@ function _makeC4Storage734_(io,cfg){
   const x=JSON.parse(text);ok(x.epoch===cfg.epoch&&x.kind===r.kind&&c(x)===text,'ENVELOPE');
   return text;
  }
- let folderChecked=false; // invocation-local only; never durable permission cache
+ let folderChecked=false,cacheBytes=0; // invocation-local only; never durable permission cache
+ const cache=new Map(),cacheMax=Number.isSafeInteger(cfg.cacheReadBytes)?Math.min(2000000,Math.max(0,cfg.cacheReadBytes)):0;
+ function beginInvocation(){folderChecked=false;cacheBytes=0;cache.clear();}
+ function keep(r,text){if(!cacheMax||cache.has(r.sha)||cache.size>=16||cacheBytes+text.length>cacheMax)return;cache.set(r.sha,{ref:r,text});cacheBytes+=text.length;}
  function folder(){
   if(folderChecked)return;
   const f=io.getMetadata(cfg.externalFolderId);
@@ -36,15 +39,17 @@ function _makeC4Storage734_(io,cfg){
   ok(list&&list.complete===true&&Array.isArray(list.files)&&list.files.length<=1,'AMBIGUOUS');
   return list.files.length?meta(list.files[0],r,external):null;
  }
- function readLocal(r){
+ function readLocal(r,fresh=false){
   ok(id(r?.id),'DIRECT_ID_REQUIRED');
+  const hit=cache.get(r.sha);
+  if(!fresh&&hit){ok(same(hit.ref,r),'CACHE_REFERENCE');return hit.text;}
   const f=meta(io.getMetadata(r.id),r,false,r.id);
-  return checkText(r,io.readBytes(f.id));
+  const text=checkText(r,io.readBytes(f.id));keep(r,text);return text;
  }
  function ensureLocal(r,text){
   checkText(r,text);let f=find(r,false);
   if(!f)f=meta(io.create(name(r),text,'appDataFolder'),r,false);
-  const physical={kind:r.kind,sha:r.sha,id:f.id},stored=readLocal(physical);
+  const physical={kind:r.kind,sha:r.sha,id:f.id},stored=readLocal(physical,true);
   ok(stored===text,'LOCAL_READBACK');return {ref:physical,text:stored,verified:true};
  }
  function proofFor(r,p){
@@ -75,22 +80,24 @@ function _makeC4Storage734_(io,cfg){
   if(!f)f=meta(io.create(name(r),text,cfg.externalFolderId),r,true);
   // A version certificate is acquired only from bytes read between equal
   // exact metadata versions, under the same private folder/ownership scope.
-  const before=meta(io.getMetadata(f.id),r,true,f.id),stored=checkText(r,io.readBytes(f.id));
+  // find/create response already contains the full exact scope/version.
+  // It is the first observation; the post-byte metadata is independent.
+  const before=meta(f,r,true,f.id),stored=checkText(r,io.readBytes(f.id));
   const after=meta(io.getMetadata(f.id),r,true,f.id);
   ok(stored===text&&before.version===after.version,'VERSION_OR_BYTES_DRIFT');
   const proof={ref:r,folder:cfg.externalFolderId,externalId:f.id,version:after.version,sha:r.sha};
   ok(io.commitProof(proof)===true,'PROOF_SAVE');
-  return {ref:r,text:stored,verified:true};
+  return {ref:r,text:stored,verified:true,externalId:f.id,externalVersion:after.version};
  }
  function readExternal(r){
   // Recovery is independent of local IDs and the primary proof index.
   // Exact-name lookup is a recovery cost, never the ordinary hot path.
-  const f=find(r,true);ok(f,'EXTERNAL_MISSING');
-  const before=meta(io.getMetadata(f.id),r,true,f.id),text=checkText(r,io.readBytes(f.id));
+  const f=id(r.externalId)?meta(io.getMetadata(r.externalId),r,true,r.externalId):find(r,true);ok(f,'EXTERNAL_MISSING');
+  const before=meta(f,r,true,f.id),text=checkText(r,io.readBytes(f.id));
   const after=meta(io.getMetadata(f.id),r,true,f.id);
   ok(before.version===after.version,'VERSION_OR_BYTES_DRIFT');return text;
  }
- return {readLocal,ensureLocal,verifyExternalBatch,ensureExternal,readExternal};
+ return {beginInvocation,readLocal,ensureLocal,verifyExternalBatch,ensureExternal,readExternal};
 }
 // Candidate GAS transport (same existing appdata/file scopes, no new OAuth
 // grants or triggers). Construction checks exact private project identity.

@@ -27,15 +27,26 @@ function _makeC4Source734_(io,cfg){
    (x.ref===null||ref(x.ref)),'STATE');
   return x;
  }
- function due(plan,scope,max=2){
+ function due(plan,scope,max=32,budget=null){
   const r=required(plan),now=io.now(),g=io.verifyScope(scope,now);
-  ok(Number.isSafeInteger(max)&&max>0&&max<=4,'BUDGET');
+  ok(Number.isSafeInteger(max)&&max>0&&max<=32,'BUDGET');
   if(!g||g.verified!==true||g.scope!=='C4_SOURCE_READ734'||g.until<=now)return [];
   const eligible=[];
   for(const s of r.specs){const x=state(s);
    if(['DUE','WAIT'].includes(x.state)&&x.nextDue<=now&&g.keys.includes(s.key))eligible.push({spec:s,state:x});
   }
-  return eligible.sort((a,b)=>a.state.nextDue-b.state.nextDue||a.spec.key.localeCompare(b.spec.key)).slice(0,max);
+  eligible.sort((a,b)=>a.state.nextDue-b.state.nextDue||a.spec.key.localeCompare(b.spec.key));
+  if(!budget)return eligible.slice(0,max);
+  ok(Number.isSafeInteger(budget.hardEnd)&&Number.isSafeInteger(budget.safeTailMs)&&budget.safeTailMs>=10000,'EXECUTION_BUDGET');
+  let left=Math.max(0,Math.min(budget.hardEnd,g.until)-now-budget.safeTailMs),out=[];
+  for(const x of eligible){
+   // No assumed provider batch support. The verified plan supplies a measured
+   // conservative per-request cost; unknown tasks wait for a budgeted probe.
+   const estimate=x.spec.pollCostMs;
+   if(!Number.isSafeInteger(estimate)||estimate<=0||estimate>left)continue;
+   out.push(x);left-=estimate;if(out.length===max)break;
+  }
+  return out;
  }
  function accept(s0,scope,receipt){
   const s=spec(s0),now=io.now(),g=io.verifyScope(scope,now);

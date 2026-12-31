@@ -120,3 +120,21 @@ function _makeC4Migration734_(io,cfg){
  }
  return {plan,restore,period,navGroup,page};
 }
+
+// Read-only bridge from the existing independently verified portable backup
+// format. A migration must start with exact authorized archive receipt/head,
+// not a fresh full backup or a caller-provided claim of success.
+function _makeC4LegacyBaseline734_(io,cfg){
+ const c=_confirmedInputCanonical_,fail=k=>{throw Error('C4_BASELINE_'+k);};
+ if(!io||!cfg||!['hash','verifyReadScope','readArchive'].every(k=>typeof io[k]==='function'))fail('PORT');
+ return function verifyBaseline(receipt){
+  const proof=io.verifyReadScope(receipt);
+  if(!proof||proof.scope!=='C4_MIGRATION_READ_ONLY'||proof.verified!==true||!proof.ref||!proof.expectedHead||
+     !/^[a-f0-9]{64}$/.test(proof.archiveSha)||proof.ref.name!=='portfolio-backup-'+proof.expectedHead.epoch+'-'+proof.archiveSha+'.json')fail('SCOPE');
+  const stored=io.readArchive(proof.ref);
+  if(!stored||stored.name!==proof.ref.name||typeof stored.text!=='string')fail('READ');
+  const restored=_openConfirmedPortableBackup_(JSON.parse(stored.text),io.hash);
+  if(restored.readOnly!==true||restored.routeChanged!==false||restored.archiveSha!==proof.archiveSha||c(restored.head)!==c(proof.expectedHead))fail('RESTORE_PROOF');
+  return {verified:true,archiveSha:restored.archiveSha,bundle:restored.bundle,snapshot:restored.snapshot};
+ };
+}
