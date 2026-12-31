@@ -545,3 +545,194 @@ test('large RAW exact Unicode fragmentation and restore preserve original text; 
  const map=new Map(result.packs.map(x=>[x.ref.sha,x.envelope]));assert.equal(p.restoreMember(result.manifest.bindings[0].member,r=>map.get(r.sha)).text,text);
  assert.throws(()=>p.plan([{...record,rawSha:hash('wrong')}]),/RAW_PROOF/);
 });
+
+// Private boundary. Load just the stateless contracts, never old operating routes.
+for(const [file,name] of [['confirmed-source-publication','_collectIndependentNhClose734_'],
+ ['confirmed-source-publication','_parseKofiaHanwhaDisclosure734_'],['confirmed-owner-kmb-collector','_decodeKmbFinancialHtml734_']]){
+ const src=load(file).split('function '+name+'(')[1].split('\n}')[0];
+ vm.runInContext('function '+name+'('+src+'\n}',ctx);
+}
+vm.runInContext(load('confirmed-c4-owner734'),ctx);
+function ownerFixture(n=1){
+ const f=storageFixture(),d='2026-12-30',stamp=Date.parse(d+'T17:00:00+09:00'),calls=[],cost={source:2000,finance:5000,backup:5000,audit:5000,replay:5000};
+ const inputs={referenceData:{codeRows:[],settings:{}},ledger:[],nav:[],fundUnits:[],closingPrices:[],fx:[]};
+ const spec=(asset,source)=>({asset,source,date:d,sourceDate:d,contractSha:hash(source),calendarSha:hash(asset),session:'OPEN',
+  firstDue:stamp-5000,retryMs:1000,pollCostMs:500});
+ const p={date:d,requireFx:false,genesis:true,base:null,inputs,ledgerRoot:hash('tree'),calendar:[]};
+ for(let i=0;i<n;i++){
+  const code=String(100000+i),name='Synthetic '+i;
+  inputs.referenceData.codeRows.push([code,name,'주식','','KRW','KRX']);
+  inputs.ledger.push([d,'buy','',name,code,10,100,'주식','',0,'','','','trade-'+i]);
+  p.calendar.push(spec(code,'NH'));
+ }
+ const env={t:stamp,state:null,slot:null,status:200,valid:true,lock:false,lost:false,revision:1,count:0};
+ const io={transport:f.io,bytes:s=>Buffer.byteLength(s),encode:b=>Buffer.from(b).toString('base64'),decode:x=>Buffer.from(x,'base64'),
+  hashBytes:hash,utf8:b=>b.toString('utf8'),now:()=>env.t,readPlan:()=>clone(p),readSlot:()=>clone(env.slot),saveSlot:x=>{env.slot=clone(x);return true},
+  exclusive:fn=>env.lock?{status:'BUSY'}:fn(),current:()=>env.valid,verifyGlobalIds:()=>!env.duplicate,
+  authority:()=>({epoch:f.cfg.epoch,verified:true,revision:env.revision,planSha:hash(c(p)),grantSha:hash('test'),pending:false,
+   from:stamp-10000,until:env.until??stamp+864000000,controlDue:stamp+864000000,auditDue:stamp+864000000,collect:true,finance:true,backup:true,cost}),
+  readControl:()=>clone(env.state),casControl:(a,b)=>{
+   if(env.state&&!env.conflict)eq(env.state,a);
+   if(env.conflict)return false;
+   env.state=clone(b);
+   if(!a.head&&b.head){env.count++;if(env.lost)throw Error('ACK_LOST');}return true;
+  },
+  receive:s=>{
+   calls.push(s.asset);
+   const text=env.payload?.(s)??JSON.stringify({Output_0:[{iem_cd:s.asset,bsop_date:s.date,stck_clpr:120}]});
+   return {asset:s.asset,provider:s.source,contractSha:s.contractSha,observedAt:env.t,publishedAt:env.t-100,
+    bytes:Buffer.from(text),status:env.status,unadjustedVerified:true};
+  },display:{authenticate:k=>k==='device',readMonthPointer:()=>null,readDividendsMonth:()=>null},
+  readHistoricalNavGroups:()=>null,measure:()=>true,readArchive:()=>env.archive,verifyReadScope:x=>x};
+ const owner=()=>ctx._makeC4Owner734_(io,{...f.cfg,maxBytes:65536});
+ return {f,env,calls,p,spec,io,owner,run:(maxPhases=5,ms=100000)=>owner().run({}, {hardEnd:env.t+ms,safeTailMs:10000,maxPhases})};
+}
+test('C4 owner integrated 20 holdings, source, financial CAS lost response, display, backup, idle, corruption',()=>{
+ const x=ownerFixture(20);x.env.lost=true;
+ const y=x.run();assert.equal(y.financial,'READ_BACK');assert.equal(y.backupPending,false);assert.equal(x.env.count,1);
+ const changed=clone(x.f.calls);assert.equal(x.calls.length,20);
+ const before=clone(x.f.calls);
+ for(let i=0;i<12;i++){x.env.t+=900000;assert.equal(x.run().status,'IDLE_NO_EXTERNAL_IO')}
+ eq(before,x.f.calls);assert.equal(x.calls.length,20);
+ const api=x.owner();assert.equal(api.request({action:'LATEST'}).status,'AUTH_REQUIRED');
+ const view=api.request({action:'LATEST',token:'device'}).view;
+ assert.equal(view.latest.value,24000);assert.equal(view.returnPct,20);
+ assert.equal(api.request({action:'MONTH',token:'device',month:'2026-12'}).dividendState,'UNCONFIRMED');
+ console.log('C4_METER',JSON.stringify({changed,plusViews:x.f.calls,provider:x.calls.length}));
+ const head=x.env.state.head;eq(api.restore(head).display,view);
+ const raw=[...x.f.files.values()].find(z=>z.name?.includes('-rawPack-')&&z.parents.includes(x.f.folderId));
+ x.f.texts.set(raw.id,'corrupt');assert.throws(()=>x.owner().restore(head),/HASH/);
+});
+test('C4 owner backoff, blocked response, holiday and missed work stay distinct',()=>{
+ for(const status of [204,401,403,429,503]){
+  const x=ownerFixture();x.env.status=status;
+  assert.equal(x.run().states[0],[401,403].includes(status)?'DENIED':'WAIT');x.run();assert.equal(x.calls.length,1);
+  x.env.t+=1200;x.env.status=200;x.run();assert.equal(x.env.count,[401,403].includes(status)?0:1);
+ }
+ const x=ownerFixture();x.p.calendar[0].session='CLOSED';assert.equal(x.run().holds[0],'CLOSED');assert.equal(x.calls.length,0);
+});
+test('C4 owner lock, incomplete calendar, stale plan, global IDs, bad authority, budget, interrupted collection and CAS conflict',()=>{
+ const x=ownerFixture();x.env.lock=true;assert.equal(x.run().status,'BUSY');x.env.lock=false;
+ x.env.duplicate=true;assert.throws(()=>x.run(),/GLOBAL_IDS/);x.env.duplicate=false;
+ x.env.valid=false;assert.throws(()=>x.run(),/AUTHORITY/);x.env.valid=true;
+ const spec=x.p.calendar.pop();assert.throws(()=>x.run(),/COVERAGE/);x.p.calendar.push(spec);
+ assert.equal(x.run(2,11000).status,'RESUME');assert.equal(x.calls.length,0);
+ x.run(1);assert.equal(x.env.count,0);x.env.conflict=true;assert.equal(x.run().financial,'PENDING');
+ x.env.conflict=false;x.run();assert.equal(x.env.count,1);assert.equal(x.calls.length,1);
+ x.p.ledgerRoot=hash('changed');assert.throws(()=>x.run(),/HEAD_CHANGED/);
+});
+test('C4 owner official KMB exact MAR, wrong day, 2027 FX hold independent of domestic work',()=>{
+ const x=ownerFixture();x.p.requireFx=true;x.p.calendar.push({...x.spec('USD','KMB'),method:'MAR'});
+ x.env.payload=s=>s.source==='KMB'?'<div>기준일자 : '+s.date+' 미화 매매기준율 (M.A.R) : 1234.50 </div><tr><td>미국 달러 (USD)</td><td>1</td><td>1234.50</td></tr>':null;
+ assert.equal(x.run().financial,'READ_BACK');
+ const z=ownerFixture();z.env.payload=()=>JSON.stringify({Output_0:[{bsop_date:'26122900',stck_clpr:100}]});
+ assert.throws(()=>z.run(),/DATE_FORMAT/);
+ const a=ownerFixture();a.p.requireFx=true;a.p.calendar.push({...a.spec('USD','KMB'),method:'TWAP'});
+ a.p.date=a.p.inputs.ledger[0][0]='2027-01-04';a.env.t+=5*86400000;
+ for(const s of a.p.calendar){s.date=s.sourceDate=a.p.date;s.firstDue=a.env.t-5000;}
+ assert.equal(a.run().holds[0],'FX_CONTRACT');eq(a.calls,['100000']);assert.equal(a.env.count,0);
+});
+test('C4 owner KOFIA class + anchors, morning NAV before NH close, late recovery, wrong class',()=>{
+ const x=ownerFixture(),d=x.p.date,f=x.p.inputs,isin='KR5223AQ0185';
+ f.ledger.push([d,'buy','','Fund','F00002',1,1000,'펀드','',0,'','','','fund-buy']);
+ f.fundUnits.push(['F00002','Fund','KB_VALUE_ST',d,1000,'']);
+ f.referenceData.codeRows.push(['F00002','Fund','펀드','','KRW','KRX']);
+ x.p.calendar.push({...x.spec('F00002','KOFIA'),closed:[],sameDay:true,firstDue:x.env.t-9*3600000});
+ x.p.anchors=['2026-12-24','2026-12-28','2026-12-29'].map(t=>[t,'F00002','Fund',1000,t,1000,1000,'','KB_VALUE_ST']);
+ const close=x.env.t;x.env.t-=8*3600000;
+ const old=x.io.authority;x.io.authority=()=>({...old(),from:x.env.t-20000});
+ let wrong=true;
+ x.env.payload=s=>s.source==='KOFIA'?JSON.stringify({schema:'KOFIA_PUBLIC_DISCLOSURE_V1',captureType:'RENDERED_OFFICIAL_TABLE_ROWS',
+  sourceUrl:'https://dis.kofia.or.kr/websquare/index.jsp?w2xPath=/wq/fundann/DISFundStdPrcStut.xml&divisionId=MDIS01004002000000&serviceId=SDIS01004002000',
+  isin:wrong?'INVALID':isin,shortCode:'AQ018',fundName:'KB 밸류 포커스 소득공제 증권 전환형 자투자신탁(주식) S-T',targetDate:d,observedAt:new Date(x.env.t).toISOString(),
+  visibleRows:[...x.p.anchors.map(r=>r[0]),d].map(t=>t.replaceAll('-','/')+' 1000 '+'0 '.repeat(8)+isin)}):null;
+ assert.throws(()=>x.run(),/KOFIA_NAV_IDENTITY/);wrong=false;
+ assert.equal(x.run().financial,'PENDING');x.env.t=close;
+ assert.equal(x.run().financial,'READ_BACK');eq(x.calls,['F00002','F00002','100000']);
+ assert.equal(x.owner().restore(x.env.state.head).display.latest.value,2200);
+});
+test('C4 owner year rollover and historical correction use separate shadow head',()=>{
+ const x=ownerFixture(),p=x.p;
+ // Synthetic open date for rollover contract only, no real KRX assertion.
+ p.date=p.calendar[0].date=p.calendar[0].sourceDate=p.inputs.ledger[0][0]='2026-12-31';p.seal=true;
+ x.env.t+=86400000;p.calendar[0].firstDue=x.env.t-5000;assert.equal(x.run().financial,'READ_BACK');const first=x.env.state.head;
+ p.date=p.calendar[0].date=p.calendar[0].sourceDate='2027-01-04';p.genesis=false;p.base=first;p.seal=false;
+ p.inputs.ledger=[];x.env.t+=4*86400000;p.calendar[0].firstDue=x.env.t-5000;
+ assert.equal(x.run().financial,'READ_BACK');const head=clone(x.env.state.head);
+ const restored=x.owner().restore(head);assert.equal(restored.display.latest.cost,1000);eq(restored.manifest.priorMonth,first);
+ const before=x.env.count,old=x.io.authority;
+ x.io.authority=()=>({...old(),replay:true});
+ let shadow=0;
+ x.io.shadow={epoch:'shadow-only',readJob:()=>({state:'REPLAY',from:'2026-12-31',through:p.date,baseLive:first,jobSha:hash('correction')}),
+  readNext:()=>{shadow++},applyShadow(){throw Error('no live changes')},advance(){},verifyClosure(){},markReady(){}};
+ assert.equal(x.run().completed[0].status,'RESUME');assert.equal(shadow,0);assert.equal(x.env.count,before);eq(x.env.state.head,head);
+});
+test('C4 owner 39 assets, work >32 unfinished until complete, RAW create response loss, bounded backup',()=>{
+ const x=ownerFixture(39);x.f.lose();assert.throws(()=>x.run(),/ACK_LOST/);
+ assert.equal(x.run().financial,'PENDING');assert.equal(x.env.count,0);
+ const out=x.run();assert.equal(out.financial,'READ_BACK');assert.equal(x.env.count,1);
+ if(out.backupPending)assert.equal(x.run().backupPending,false);
+ assert.equal(x.owner().restore(x.env.state.head).display.latest.count,39);
+});
+test('C4 owner SEIBro original distribution proof does not infer cash',()=>{
+ vm.runInContext(load('confirmed-owner-seibro-dividend734').split('function _prepareConfirmedSeibroDividendRows734_')[0],ctx);
+ const instrument={market:'KR',code:'100000',isin:'KR1234567890',currency:'KRW',assetType:'ETF'};
+ const bytes=Buffer.from('<?xml version="1.0"?><vector result="1"><data><result><ISIN value="KR1234567890"/><RGT_STD_DT value="20261228"/><TH1_PAY_TERM_BEGIN_DT value="20261230"/><ESTM_STDPRC value="123"/></result></data></vector>');
+ const x=ctx._c4DistributionRead734_({instrument,from:'2026-12-01',to:'2026-12-31',asOf:'2026-12-31'},
+  {bytes,rawSha:hash(bytes)},{verifyReceipt:()=>true,hashBytes:hash,encodeUtf8:t=>Buffer.from(t),utf8:b=>b.toString()});
+ assert.equal(x.rows[0].perShare,123);assert.equal(x.actualCashAvailable,false);
+});
+test('C4 owner archive to global index, exact annual chunk and snapshot anchor',()=>{
+ const base=migrationBaseline(),objects=new Map();let head=null,pending=null,locked=false,n=0;
+ const port={hash,bytes:s=>Buffer.byteLength(s),lock(fn){assert.equal(locked,false);locked=true;try{return fn()}finally{locked=false}},
+  getHead:()=>clone(head),getPending:()=>clone(pending),setHead:x=>head=clone(x),setPending:x=>pending=clone(x),
+  createObject(name,text){const id='synthetic-legacy-object-'+(++n);objects.set(id,{name,text});return {id,name}},
+  readObject:r=>objects.get(r.id)};
+ const authority=ctx._makeConfirmedInputAuthority_(port,{epoch:base.snapshot.epoch,maxObjectBytes:1000000});
+ authority.initialize(base.bundle,base.snapshot);const archive=authority.exportBackup(head,head),proof={verified:true,scope:'C4_MIGRATION_READ_ONLY',expectedHead:clone(head),
+  archiveSha:archive.archiveSha,ref:{id:'synthetic-external-archive',name:'portfolio-backup-'+head.epoch+'-'+archive.archiveSha+'.json'}};
+ const stored={name:proof.ref.name,text:JSON.stringify(archive)};objects.clear();
+ const x=ownerFixture();x.env.archive=stored;
+ const index=ctx._c4ArchiveIndex734_(x.owner().migration,proof,hash),period=index.period('2026-12');
+ eq(index.snapshot,base.snapshot);eq(period.inputs.ledger,fixture().ledger.slice(-1));
+ assert.equal(index.verifyGlobalIds(['trade-4'],'2026-12',period.ledgerRoot,period.inputs.ledger),true);
+ assert.equal(index.verifyGlobalIds(['trade-1'],'2026-12',period.ledgerRoot,period.inputs.ledger),false);
+});
+test('C4 owner explicit holiday seal preserves prior published view then rolls forward',()=>{
+ const x=ownerFixture();x.run();const head=x.env.state.head;
+ const m=x.owner().restore(head).manifest;
+ x.p.inputs.closingPrices=m.period.closingPrices.data;
+ Object.assign(x.p,{date:'2026-12-31',seal:true,closedSeal:true,carryHeadSha:head.sha,genesis:false,base:head});
+ Object.assign(x.p.calendar[0],{session:'CLOSED',date:x.p.date});
+ x.env.t+=86400000;
+ assert.equal(x.run().financial,'READ_BACK');
+ const r=x.owner().restore(x.env.state.head);
+ assert.equal(r.manifest.published,false);assert.equal(r.display.date,'2026-12-30');assert.equal(x.calls.length,1);
+});
+test('C4 owner backup-only independent of provider plan and expired grant blocks before network',()=>{
+ const x=ownerFixture(),old=x.io.authority;
+ assert.equal(x.run(2).backupPending,true);
+ x.io.readPlan=()=>{throw Error('NO_PLAN')};
+ x.io.authority=()=>({...old(),backupOnly:true,collect:false,finance:false});
+ x.run();eq(x.env.state.head,x.env.state.backed);
+ x.env.until=x.env.t;assert.throws(()=>x.run(),/AUTHORITY/);assert.equal(x.env.count,1);
+});
+test('C4 owner real private GAS wrapper refuses non-registered physical callback and releases lock',()=>{
+ const x=ownerFixture(),scope='C4_ISOLATED734',epoch='candidate_123456789012',projectId='synthetic';
+ let releases=0;
+ const gas=vm.createContext({ScriptApp:{getScriptId:()=>projectId},PropertiesService:{getScriptProperties:()=>({
+  getProperty:()=>JSON.stringify({scope,physical:['dispatcher','backup','audit']})})},
+  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>releases++})}});
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator',
+  ...['owner','control','raw-pack','display','storage','migration','backup','packed-runtime'].map(s=>'confirmed-c4-'+s+'734')].map(load).join('\n'),gas);
+ const app=gas._makeC4PrivateGas734_({...x.f.cfg,projectId,scope,epoch,maxBytes:65536},{...x.io,isOwner:()=>true});
+ assert.throws(()=>app.run({triggerUid:'unregistered'},{}),/PRIVATE_GRANT/);assert.equal(releases,1);
+});
+test('C4 owner independent backup receipt version drift, compact state damage and ledger cash flow',()=>{
+ const x=ownerFixture();x.run(1);const old=clone(x.env.slot);
+ x.env.slot.next+=1;assert.throws(()=>x.run(),/SLOT_DIGEST/);
+ x.env.slot=old;x.run();
+ assert.equal(x.owner().request({action:'MONTH',month:'2026-12',token:'device'}).tradeCashFlow.net,-1000);
+ const receipt=x.env.state.backedReceipt;x.f.files.get(receipt.externalId).version='3';
+ assert.throws(()=>x.owner().restore(x.env.state.head),/VERSION_OR_BYTES_DRIFT/);
+});

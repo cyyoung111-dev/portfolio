@@ -621,6 +621,12 @@ function _historySourceRows(index, date) {
   const ordered=ledger.map((r,i)=>({r,i})).sort((a,b)=>a.r[0].localeCompare(b.r[0])||a.i-b.i);
   for(const {r} of ordered)_applyHoldingTrade(holdings,r,index.nameToCode,args.date);
   index.holdingsByRequestedDate[args.date]=_snapshotHoldingState(holdings);
+  // Use the exact same validated reducer, including zero-unit closures.
+  if(args.c4DemandOnly===true){
+   const active=_applyFundUnitLifecycleToSnapshotHoldings(index.holdingsByRequestedDate[args.date],index.fundConfigs,args.date);
+   return Object.values(active).map(x=>({code:x.code,currency:_isFundCode(x.code)?'KRW':index.historyCurrencyByCode[x.code],
+     fund:_isFundCode(x.code)?_fundUnitsAtDate(index.fundConfigs,x.code,args.date):null}));
+  }
   const compact=(o,select)=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,select(v)]).filter(([k,v])=>v.length));
   // Preserve the best eligible NAV per provider (including wildcard), and original
   // tie order. The exact historic conflict group is retained by immutable RAW.

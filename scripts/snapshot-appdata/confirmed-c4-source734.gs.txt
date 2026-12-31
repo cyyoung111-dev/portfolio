@@ -15,7 +15,7 @@ function _makeC4Source734_(io,cfg){
  }
  function required(plan){
   const x=io.verifyRequired(plan);
-  ok(x&&x.verified===true&&day(x.date)&&hex(x.basisSha)&&Array.isArray(x.specs)&&x.specs.length<=32,'REQUIRED');
+  ok(x&&x.verified===true&&day(x.date)&&hex(x.basisSha)&&Array.isArray(x.specs)&&x.specs.length<=128,'REQUIRED');
   const specs=x.specs.map(spec).sort((a,b)=>a.key.localeCompare(b.key));
   ok(specs.every(s=>s.date===x.date)&&new Set(specs.map(s=>s.key)).size===specs.length,'REQUIRED_SET');
   return {...x,specs};

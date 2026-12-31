@@ -95,7 +95,7 @@ function _makeC4Storage734_(io,cfg){
   const f=id(r.externalId)?meta(io.getMetadata(r.externalId),r,true,r.externalId):find(r,true);ok(f,'EXTERNAL_MISSING');
   const before=meta(f,r,true,f.id),text=checkText(r,io.readBytes(f.id));
   const after=meta(io.getMetadata(f.id),r,true,f.id);
-  ok(before.version===after.version,'VERSION_OR_BYTES_DRIFT');return text;
+  ok(before.version===after.version&&(r.externalVersion===undefined||r.externalVersion===after.version),'VERSION_OR_BYTES_DRIFT');return text;
  }
  return {beginInvocation,readLocal,ensureLocal,verifyExternalBatch,ensureExternal,readExternal};
 }

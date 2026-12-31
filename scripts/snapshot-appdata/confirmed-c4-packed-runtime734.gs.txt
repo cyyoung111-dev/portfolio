@@ -119,7 +119,7 @@ function _makeC4PackedRuntime734_(io,cfg){
   const display=!published&&p?p.display:put('display',displayBody);
 
   const period=Object.fromEntries(kinds.filter(k=>k!=='referenceData').map(k=>[k,all[k]]));
-  const manifest={schema:'C4_PACKED_COMMIT_V1',month:m,date:w.date,workSha:w.workSha,previous:h??null,priorMonth,
+  const manifest={...(w.basisSha?{basisSha:w.basisSha}:{}),schema:'C4_PACKED_COMMIT_V1',month:m,date:w.date,workSha:w.workSha,previous:h??null,priorMonth,
     opening,nextOpening,master,period,contentIds,coverage,resultData,display,sourceRefs:w.sourceRefs,published,sealed:seal,navGroupRefs:lookup.refs};
   const head=put('monthCommit',manifest);
   // Single CAS is the only mutable logical commit. The adapter must atomically
