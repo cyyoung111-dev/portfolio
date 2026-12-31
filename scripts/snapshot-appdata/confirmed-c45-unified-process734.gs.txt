@@ -188,7 +188,8 @@ function _makeC45Unified734_(io,cfg,runtime){
    if(i.spec.costMs>left||group.length>=32)continue;
    if(io.verifyQuery(i.spec,g,ctx)!==true){routeHold(i.spec,{state:'BLOCKED',scope:'ROUTE'},g,ctx);return {status:'BLOCKED',routeHeld:true};}
    left-=i.spec.costMs;group.push({...i,seq:i.seq+1,state:'RECONCILE',nextDue:end,
-    attempt:{id:h([cfg.epoch,i.key,b.generation,i.seq+1]),expires:end,seq:i.seq+1}});
+    attempt:{id:h([cfg.epoch,i.key,b.generation,i.seq+1]),expires:end,seq:i.seq+1,
+     ...(integrated&&deadline.runToken?{runToken:deadline.runToken,outerClaim:deadline.outerClaim}:{})}});
   }
   if(!group.length)return {status:'WAIT_UNTIL'};
   const claimed=new Map(group.map(i=>[i.key,i]));

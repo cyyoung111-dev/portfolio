@@ -180,6 +180,7 @@ function _makeC45PhysicalPersistence734_(io,cfg){
   const prior=readProperty(k,schema);
   if(prior?.state==='ACTIVE'&&(prior.expires>n||io.verifyRunClosed(prior,event,n)!==true))return null;
   const body={schema,epoch:cfg.epoch,revision:(prior?.revision??-1)+1,state:'ACTIVE',uid:event.triggerUid,role:event.role,expires:until,
+   ...(event.outerClaim?{outerClaim:event.outerClaim}:{}),
    token:h([cfg.epoch,event.triggerUid,prior?.revision??-1,n,until])},next={...body,checksum:h(body)};
   try{if(!casProperty(k,schema,prior,next,()=>io.verifyRunPermit(event,deadline,io.now())===true))return null;}catch(_){return null}
   return next;

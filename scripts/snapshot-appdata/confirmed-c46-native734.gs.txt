@@ -197,10 +197,17 @@ function _c46Callback734_(role,event,original){
    const raw=PropertiesService.getScriptProperties().getProperty('portfolio_c4_'+cfg.epoch+'_c45_run_'+r);
    if(!raw||proof?.id!==a.id||!proof.token)return false;
    const {checksum,...v}=JSON.parse(raw);
-   return v.role===r&&v.uid===event.triggerUid&&v.epoch===cfg.epoch&&v.token===proof.token&&v.state==='CLOSED'&&
+   return v.schema==='C46_RUN_LEASE_V1'&&v.outerClaim===a.id&&v.role===r&&v.uid===event.triggerUid&&v.epoch===cfg.epoch&&v.token===proof.token&&v.state==='CLOSED'&&
     checksum===input.hashText(_confirmedInputCanonical_(v));
   }
  },{...cfg,roles:input.roles});
+ // A finally-closed inner lease survives a lost outer close ACK. It proves
+ // execution ended, never that the financial commit was accepted.
+ const orphan=input.storage.read().claims[role];
+ if(orphan){
+  const last=JSON.parse(PropertiesService.getScriptProperties().getProperty('portfolio_c4_'+cfg.epoch+'_c45_run_'+role)||'null');
+  if(!route.close(role,orphan.id,{id:orphan.id,token:last?.token}))return {status:'BUSY_OR_HELD'};
+ }
  const result=route.run(role,event,deadline);
  return result.status==='EXECUTED'?result.outcome.result:{status:result.status};
 }

@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const load=n=>readFileSync(new URL(n+'.gs.txt',import.meta.url),'utf8');
 const hash=t=>createHash('sha256').update(t).digest('hex');
 function setup(){
- const db=new Map(),files=new Map(),calls={reads:0,writes:0},now=Date.parse("2027-01-01T03:00:00+09:00"),future=Number.MAX_SAFE_INTEGER;
+ const db=new Map(),files=new Map(),calls={reads:0,writes:0},now=Date.parse("2027-01-04T18:00:00+09:00"),future=Number.MAX_SAFE_INTEGER;
  let clock=now;class Clock extends Date{static now(){return clock}}
  const roles={DISPATCH:'dispatch',CONTROL:'control',BACKUP:'backup'};
  const cfg={scope:'C45_ISOLATED734',integration:'C46',commonConnection:true,epoch:'candidate_private_test734',
@@ -70,13 +70,21 @@ test('native lease rejects unapproved successors, broadened operations and ambig
  assert.throws(()=>run('DISPATCH'),/GRANT/);
  assert.equal(JSON.parse(db.get(base+'control')).revision,1);
 });
-function seeded(append=false){
+function seeded(append=false,through=null,mixed=false){
  const f=setup(),{x,c,h,cfg,legacy,base,terms,pin,write,db}=f,files=new Map(),max=Number.MAX_SAFE_INTEGER;
- const date='2026-12-30',prev='2026-12-29',asset='005930',epoch=cfg.epoch,asOf=date;
+ const date='2026-12-30',prev='2026-12-29',asset='005930',epoch=cfg.epoch,asOf=through??date;
  const month=date.slice(0,7),codeRows=[[asset,'Domestic','주식','','KRW','KRX']];
  const ledger=[[prev,'buy','','Domestic',asset,2,100,'주식','',0,'','','','trade-native-1']];
  if(append)ledger.push([date,"buy","","Domestic",asset,1,100,"주식","",0,"","","",append==='duplicate'?'trade-native-1':'trade-native-2']);
  const data={ledger,nav:[],fundUnits:[],closingPrices:[[prev,asset,'Domestic',110,'','NH_CLOSE']],fx:[],referenceData:{codeRows,settings:{}}};
+ if(mixed){
+  codeRows.push(['F00001','Fund','펀드','','KRW','']);
+  ledger.push([date,'buy','','Fund','F00001',1,1000,'펀드','',0,'','','','trade-fund']);
+ }
+ if(through){
+  codeRows.push(['F00001','Fund','펀드','','KRW','KRX']);
+  data.nav.push([prev,'F00001','Fund',1200,prev,1000,1200,'','HANWHA_2045_CRPE'],[through,'F00001','Fund',1200,prev,1000,1200,'','HANWHA_2045_CRPE']);
+ }
  const schemas={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
  const bundle={generation:1,calculationVersion:'gas-history-source-954fd4ae-r2',inputs:Object.fromEntries(Object.entries(data).map(([k,v])=>[k,
   {schema:schemas[k],revision:'rev1',asOf,origin:'isolated',confirmed:true,contentSha:h(v),data:v,marketDates:{KRX:prev,US:prev,FX:prev}}]))};
@@ -128,7 +136,7 @@ function seeded(append=false){
  write('index',{...root,index:ir,nextDue:0,rawDue:0});
  const period={},contentIds={},coverage={};
  for(const [k,v] of Object.entries(data)){
-  const part={schema:schemas[k],data:k==="ledger"?v.slice(0,1):v};coverage[k]={asOf:prev};contentIds[k]=put(k,part);
+  const part={schema:schemas[k],data:k==="ledger"||k==="nav"?v.slice(0,1):v};coverage[k]={asOf:prev};contentIds[k]=put(k,part);
   if(k!=='referenceData')period[k]=part;
  }
  const inputProofRef=put('sourceReceipt',{source:stamp});
@@ -159,7 +167,9 @@ test('tampered RAW original cannot advance the financial pointer',()=>{
  const f=seeded(),pack=JSON.parse(f.files.get(f.proof.id).text).body.packs[0];
  f.files.get(pack.id).text+=' ';
  assert.throws(()=>f.run('DISPATCH'),/HASH/);
- assert.deepEqual(f.getHead(),f.head);assert.equal(f.run('DISPATCH').status,'BUSY_OR_HELD');
+ assert.deepEqual(f.getHead(),f.head);
+ // Lease closure permits reinspection, never acceptance of corrupted bytes.
+ assert.throws(()=>f.run('DISPATCH'),/HASH/);assert.deepEqual(f.getHead(),f.head);
 });
 test('unrelated FX and omitted domestic holding cannot be introduced by an approved schedule',()=>{
  const f=seeded(),d=f.terms.days[0];
@@ -222,8 +232,19 @@ test('ledger ID conflict cannot advance committed month',()=>{
  try{f.run('DISPATCH')}catch(e){assert.match(e.message,/LEDGER|DUPLICATE|TRADE/)}
  assert.deepEqual(f.getHead(),f.head);
 });
-test('fresh normal dispatch acquires one exact observation then backs it up independently',()=>{
- const f=seeded(true),rules=calendarFixture(f);
+for(const variant of ['normal','interrupt','mixed','absent','reuse'])test('dispatch exact observation, RAW resume and backup '+variant,()=>{
+ const mixed=variant==='mixed',interrupt=variant==='interrupt';
+ const f=seeded(true,null,mixed),rules=calendarFixture(f);
+ if(mixed){
+  rules.catalog.push({...rules.catalog[0],market:'NAV',contract:{...rules.catalog[0].contract,source:'KOFIA',asset:'F00001',classId:'008942',channel:'OFFICIAL_INBOX'}});
+  rules.sessions[0].markets.NAV={date:rules.from,session:'CLOSED'};
+ }
+ if(variant==='reuse'){
+  const member=JSON.parse(f.files.get(f.proof.id).text).body.manifest.bindings[0].member;
+  rules.contentIndex=[{encoding:member.encoding,textSha:member.textSha,rawSha:member.rawSha,receipt:f.proof}];
+  const create=f.x.Drive.Files.create;
+  f.x.Drive.Files.create=(m,b)=>{assert.ok(!m.name.includes('-rawPack-')||m.parents.includes(f.cfg.externalFolderId));return create(m,b)};
+ }
  rules.sessions[0].markets.KRX.publishAfter=f.now+90000;f.pin();
  const replace=(name,patch)=>{
   const old=JSON.parse(f.db.get(f.base+name));delete old.checksum;
@@ -239,8 +260,130 @@ test('fresh normal dispatch acquires one exact observation then backs it up inde
   nhDailyClose734:({input})=>{calls++;return {status:200,bytes:Buffer.from(f.c({Output_0:[{bsop_date:'26/12/30',iem_cd:input.iem_cd,stck_clpr:'125'}]}))}}};
  f.run('DISPATCH');assert.equal(calls,0);assert.deepEqual(f.getHead(),f.head);
  f.advance(95000);
+ if(variant==='absent'){
+  const request=f.x.NhShared734.nhDailyClose734;
+  f.x.NhShared734.nhDailyClose734=()=>{throw Error('NO_OBSERVATION')};
+  f.run('DISPATCH');assert.deepEqual(f.getHead(),f.head);
+  f.x.NhShared734.nhDailyClose734=request;f.advance(155000);
+  f.run('DISPATCH');assert.equal(calls,0);f.advance(61000);
+ }
+ if(interrupt){
+  const create=f.x.Drive.Files.create;
+  let dropped=0;
+  f.x.Drive.Files.create=(m,b)=>{
+   if(m.name.includes('-rawReceiptSet-')){dropped++;throw Error('RECEIPT_OFFLINE')}
+   return create(m,b);
+  };
+  f.run('DISPATCH');assert.equal(calls,1);assert.ok(dropped);assert.deepEqual(f.getHead(),f.head);
+  f.x.Drive.Files.create=create;f.advance(155000);
+ }
  const result=f.run('DISPATCH');
  assert.equal(calls,1,JSON.stringify(result));
- assert.notEqual(f.getHead().sha,f.head.sha,JSON.stringify(result));
+ if(mixed)assert.deepEqual(f.getHead(),f.head);
+ else assert.notEqual(f.getHead().sha,f.head.sha,JSON.stringify(result));
  assert.equal(f.run('BACKUP').raw.copied,1);f.run('DISPATCH');assert.equal(calls,1);
+});
+test('closed callback recovers exact lost outer ACK, unrelated token or ACTIVE remains held',()=>{
+ const f=seeded(),k='portfolio_c46_operating_route_v1',orig=f.db.set.bind(f.db);
+ let dropped=false;
+ f.db.set=(key,v)=>{
+  if(key===k&&!JSON.parse(v).claims.DISPATCH&&!dropped){dropped=true;throw Error('lost close')}
+  return orig(key,v);
+ };
+ try{f.run('DISPATCH')}catch(e){assert.match(e.message,/lost close/)}
+ const prior=f.getHead(),state=JSON.parse(f.db.get(k));
+ assert.ok(dropped);assert.ok(state.claims.DISPATCH);
+ const runKey=f.base+'run_DISPATCH',saved=f.db.get(runKey),lease=JSON.parse(saved);
+ assert.equal(lease.state,'CLOSED');assert.equal(lease.outerClaim,state.claims.DISPATCH.id);
+ for(const patch of [{outerClaim:f.h('other')},{state:'ACTIVE'}]){
+  const {checksum,...body}=lease;f.write('run_DISPATCH',{...body,...patch});
+  assert.equal(f.run('DISPATCH').status,'BUSY_OR_HELD');
+ }
+ orig(runKey,saved);
+ assert.equal(f.run('DISPATCH').dispatch.status,'IDLE');assert.deepEqual(f.getHead(),prior);
+});
+test('financial head survives day ACK loss and converges without a second head commit',()=>{
+ const f=seeded(),set=f.db.set.bind(f.db),index=f.base+'index',finance='portfolio_c4_'+f.cfg.epoch+'_control';
+ let commits=0,hold=true,blocked=0;
+ f.db.set=(key,v)=>{
+  if(key===finance)commits++;
+  if(key===index&&commits&&hold){blocked++;throw Error('ACK_LOST')}
+  return set(key,v);
+ };
+ try{f.run('DISPATCH')}catch(e){assert.match(e.message,/ACK_LOST/)}
+ assert.ok(blocked);assert.equal(commits,1);const head=f.getHead();
+ hold=false;
+ const r=f.run('DISPATCH');assert.equal(commits,1);assert.deepEqual(f.getHead(),head);
+ assert.equal(f.run('DISPATCH').dispatch.status,'IDLE',JSON.stringify(r));
+});
+test('independent KRX OPEN remains admitted with NAV closed or unpublished and unapproved FX',()=>{
+ const f=seeded(),rules=calendarFixture(f),b=structuredClone(f.bundle),date=rules.from;
+ const {ledger,referenceData}=b.inputs;
+ ledger.data.push(['2026-12-29','buy','','Fund','F00001',1,1000,'펀드','',0,'','','','fund-1']);
+ referenceData.data.codeRows.push(['F00001','Fund','펀드','','KRW','']);
+ ledger.contentSha=f.h(ledger.data);referenceData.contentSha=rules.masterSha=f.h(referenceData.data);
+ const nav={...rules.catalog[0],market:'NAV',contract:{...rules.catalog[0].contract,source:'KOFIA',asset:'F00001',classId:'fund',channel:'OFFICIAL_INBOX'}};
+ rules.catalog.push(nav);
+ const market=rules.sessions[0].markets;
+ market.NAV={date,session:'CLOSED'};
+ const compile=()=>f.x._c46RollingDays734_(rules,b,f.stamp,f.now,{identity:f.h,key:f.h},()=>null,hash)[0];
+ const d=compile();assert.equal(d.plan.specs.length,1);assert.equal(d.plan.specs[0].source,'NH');
+ assert.equal(d.holds[0].state,'CLOSED');f.x._c46NativeDemand734_(d,b,hash);
+ market.NAV={date,sourceDate:date,session:'NOT_PUBLISHED',publishAfter:f.now+60000};
+ const later=compile();assert.equal(later.plan.specs.length,2);
+ assert.equal(later.plan.specs.find(s=>s.source==='KOFIA').firstDue,f.now+60000);
+ market.NAV.session='CORRECTED';assert.equal(compile().holds[0].state,'CORRECTION_HELD');
+ market.NAV.revisionSha=f.h('correction');assert.notEqual(compile().plan.planSha,later.plan.planSha);
+ assert.equal(f.x._c46MarAdapter734_({provider:'KMB_MAR_2026',method:'MAR',validFrom:date,validUntil:'2028-01-01'},'2027-01-04'),false);
+});
+test('closed month tail seals without publication and next scheduled date restores opening',()=>{
+ const date='2027-01-04',f=seeded(false,date),rules=calendarFixture(f);
+ const [original,late]=f.bundle.inputs.nav.data;
+ const navGroup={code:'F00001',sourceDate:original[4],rows:[original]};
+ const ref=f.put('navGroup',navGroup);
+ rules.navGroups=[{code:navGroup.code,sourceDate:navGroup.sourceDate,boundary:'2026-12-31',effectiveSha:f.h(late),ref}];
+ rules.allowClosedCutoff=true;f.cfg.financeRetryMs=60000;
+ const k=rules.catalog[0];
+ rules.catalog.push({...k,contract:{...k.contract,validFrom:date,validUntil:'2027-02-01'}});
+ rules.sessions.push({date,kind:'VALUATION',markets:{KRX:{date,sourceDate:date,session:'OPEN',publishAfter:f.now-10000}}});
+ f.pin();
+ const ctrl=JSON.parse(f.db.get(f.base+'control'));delete ctrl.checksum;f.write('control',{...ctrl,nextPlanAt:0});
+ vm.runInContext(load('owner-nh-operating-wire734'),f.x);
+ f.db.set('NH_LIBRARY_OWNER_BINDING734',f.c({enabled:true,reviewed:true,consumerSha:f.h('consumer')}));
+ f.db.set('NH_LIBRARY_OWNER_PROOF734',f.h('proof'));
+ let calls=0;
+ f.x.NhShared734={nhBeginRegular734:()=>({status:'ok',leaseId:'fixture'}),nhFinishRegular734:()=>({status:'ok'}),nhSyncDisplayMaster734:assert.fail,
+  nhDailyClose734:({input})=>{calls++;return {status:200,bytes:Buffer.from(f.c({Output_0:[{bsop_date:'27/01/04',iem_cd:input.iem_cd,stck_clpr:'130'}]}))}}};
+ const get=r=>JSON.parse(f.files.get(r.id).text).body;
+ let first=f.run('DISPATCH');
+ if(!get(f.getHead()).sealed){f.advance(65000);first=f.run('DISPATCH')}
+ const sealed=get(f.getHead());
+ assert.equal(sealed.sealed,true,JSON.stringify(first));assert.equal(sealed.published,false);
+ assert.equal(sealed.date,'2026-12-31');assert.equal(get(sealed.display).date,'2026-12-30');
+ f.advance(65000);const second=f.run('DISPATCH'),last=get(f.getHead());
+ assert.equal(last.date,date,JSON.stringify(second));assert.deepEqual(last.opening,sealed.nextOpening);
+ assert.deepEqual(last.navGroupRefs,[ref]);assert.deepEqual(last.period.nav.data,[late]);assert.equal(last.resultData.rows[0][7],260);assert.equal(calls,1);
+});
+test('38 synthetic independent inventory pins require exact classification before the seed',()=>{
+ const {h,x}=setup(),io={hash},entries=[],pendingMarketReceipts=[];
+ for(let n=0;n<38;n++){
+  const key=h(['key',n]),jobSha=h(['job',n]),ref={id:'fixture-'+n,name:'pin-'+n,sha:h(['receipt',n])};
+  pendingMarketReceipts.push({jobSha,ref});
+  entries.push({key,parents:[],jobSha,receiptRef:ref,...(n===37?{status:'WAIT',date:'2026-12-30',rawJobSha:h('raw'),retentionProofSha:h('primary')}:{status:'VERIFIED',receiptProofSha:h(['proof',n])})});
+ }
+ const last=entries[37],roots=entries.slice(0,37).map(e=>e.key).sort(),rawJobsSha=h([[last.date,last.rawJobSha]]);
+ const summary={schema:'C46_LINEAGE_COVERAGE_V2',total:38,inventorySha:h(entries.map(e=>e.key).sort()),requiredRootsSha:h(roots),requiredKeysSha:h(roots),
+  requiredCount:37,coverageSha:h(entries.slice().sort((a,b)=>a.key.localeCompare(b.key))),verified:37,waiting:1,
+  retainedPendingSha:h([[last.key,last.jobSha,last.receiptRef.sha,last.rawJobSha,last.date,last.retentionProofSha]]),retainedRawJobsSha:rawJobsSha,retainedRawJobsCount:1};
+ const check=pins=>x._verifyC46CommonCoverage734_(io,{evidence:{pendingMarketReceipts:pins}},summary,{entries,requiredRoots:roots});
+ assert.equal(check(pendingMarketReceipts).rawJobsSha,rawJobsSha);
+ assert.throws(()=>check(pendingMarketReceipts.slice(1)),/CLASSIFICATION/);
+ assert.throws(()=>check([...pendingMarketReceipts,pendingMarketReceipts[0]]),/DUPLICATE_PENDING/);
+});
+test('a new correction against a settled date is isolated rather than overwritten',()=>{
+ const f=seeded(),r=calendarFixture(f),date=r.from,settled={finance:{status:'VERIFIED'},valuation:{status:'VERIFIED'},items:[]};
+ const pending=new Set();
+ Object.assign(r.sessions[0].markets.KRX,{session:'CORRECTED',revisionSha:f.h('new-official-row')});
+ assert.equal(f.x._c46RollingDays734_(r,f.bundle,f.stamp,f.now,{key:f.h},()=>settled,hash,pending).length,0);
+ assert.deepEqual([...pending],[date]);
 });
