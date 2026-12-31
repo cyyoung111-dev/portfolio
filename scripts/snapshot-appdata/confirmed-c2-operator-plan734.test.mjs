@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import vm from 'node:vm';
-import {buildOwnerOperatorGrant734 as build,checkOperatorPhase734 as gate,validateOperatorBudget734 as budgetCheck,renderOwnerOperatorContract734 as render} from './confirmed-c2-operator-plan734.mjs';
+import {buildOwnerOperatorGrant734 as build,checkOperatorPhase734 as gate,validateOperatorBudget734 as budgetCheck,renderOwnerOperatorContract734 as render,runCheckedOwnerStage734 as checkedStage,runCheckedOwnerPhase734 as checkedPhase} from './confirmed-c2-operator-plan734.mjs';
 const c=x=>JSON.stringify(x,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 const h=x=>createHash('sha256').update(x).digest('hex'),ref=x=>({sha:h(x),id:x});
 const receipt='issue734-comment-1234567890',approvalAt=1_100_000,now=1_120_000,old=ref('old').sha,next=ref('next').sha;
@@ -64,3 +64,13 @@ for(const [name,which,mut,err] of [
 ])test(name,()=>{const x=phase(which);mut(x);assert.throws(()=>gate(p,x),err);});
 
 test('rendered GAS private contract is inert and identical to offline contract',()=>{const context=vm.createContext({});vm.runInContext(render(),context);const g=context._ownerC2OperatorContract734_();assert.equal(c(g.buildOwnerOperatorGrant734(fixture())),c(build(fixture())));assert.equal(c(g.checkOperatorPhase734(p,phase('OPEN'))),c(gate(p,phase('OPEN'))));const bad=fixture();bad.live.pending=true;assert.throws(()=>g.buildOwnerOperatorGrant734(bad),/LIVE_DRIFT/);});
+
+function stagePorts(){const calls=[];let made;return {calls,port:{now:()=>1_130_000,issueGrant:g=>{calls.push('issue');made=g;return grantRef;},readGrant:()=>{calls.push('read');return made;},stage:()=>{calls.push('stage');return stage;},readIntent:()=>{calls.push('intent');return stageRecord;}}};}
+test('checked STAGE refuses all issuance if operator preflight fails',()=>{const x=fixture();x.live.pending=true;const {calls,port}=stagePorts();assert.throws(()=>checkedStage(x,port),/LIVE_DRIFT/);assert.deepEqual(calls,[]);});
+test('checked STAGE validates grant reread before staging, then sealed immutable intent',()=>{const {calls,port}=stagePorts();const r=checkedStage(fixture(),port);assert.deepEqual(calls,['issue','read','stage','intent']);assert.equal(r.stageRecord.stageProofSha,stageRecord.stageProofSha);});
+test('checked STAGE blocks on wrong grant readback before STAGE',()=>{const {calls,port}=stagePorts();port.readGrant=()=>null;assert.throws(()=>checkedStage(fixture(),port),/GRANT_READBACK/);assert.deepEqual(calls,['issue']);});
+test('checked STAGE rejects invalid stage seal; does not run another stage',()=>{const {calls,port}=stagePorts();port.readIntent=()=>({...stageRecord,stageProofSha:h('bad')});assert.throws(()=>checkedStage(fixture(),port),/STAGE_SEAL/);assert.deepEqual(calls,['issue','read','stage']);});
+function phasePorts(){const calls=[];let made;return {calls,port:{issueIdle:v=>{calls.push('idle');made=v;return ref('idle');},readIdle:()=>{calls.push('read');return made;},invoke:(phase)=>{calls.push(phase);return phase==='FENCE'?fence:{outcome:'C15_REBOUND_READBACK',published:false};}}};}
+test('checked phase preflight stops before any idle issuance or phase effect',()=>{const {calls,port}=phasePorts();const x=phase();x.activeExecutions=1;assert.throws(()=>checkedPhase(p,x,port),/IDLE_WITNESS/);assert.deepEqual(calls,[]);});
+test('checked phase issues and verifies actual idle receipt before delegated phase',()=>{const {calls,port}=phasePorts();assert.equal(checkedPhase(p,phase(),port).outcome,'FENCED');assert.deepEqual(calls,['idle','read','FENCE']);});
+test('checked phase failure requires reconciliation and never retries',()=>{const {calls,port}=phasePorts();port.invoke=()=>{calls.push('FENCE');return {outcome:'UNKNOWN',published:false};};assert.throws(()=>checkedPhase(p,phase(),port),/PHASE_UNCERTAIN_RECONCILE/);assert.deepEqual(calls,['idle','read','FENCE']);});
