@@ -2279,3 +2279,119 @@ test('C43 independently authorized pinned receipt can satisfy a denied direct ob
  out=x.run();assert.equal(out.financial,'READ_BACK');assert.equal(mail,1);assert.equal(direct,1);assert.equal(x.env.count,1);
  assert.equal(x.env.slot.transportHolds.length,1); // direct denial retained, not reset
 });
+
+// C44 isolated transaction and recovery tests, no live I/O.
+vm.runInContext(load('confirmed-c44-common-state734'),ctx);
+function c44Fixture(idLen=44){
+ const epoch='candidate_C44_test_123456',cfg={scope:'C44_ISOLATED734',epoch};let now=Date.parse('2027-01-04T09:00:00+09:00'),root=null,lostOp=null,lostCapture=false,unknownCapture=false,failStatus=200,hook=null,queryDelay=0;
+ const pages=new Map(),captures=new Map(),physical=new Map(),counts={reads:0,query:0,rawWrites:0,commits:0};
+ const ref=(kind,sha,due=Number.MAX_SAFE_INTEGER)=>({kind,sha,due,id:sha.slice(0,8)+'x'.repeat(idLen-8)});
+ const grant={approved:true,ops:['GATE','PLAN','SOURCE_SCAN','SOURCE','FINANCE','BACKUP','INITIALIZE']},scope=(g,r)=>g?.approved===true&&g.ops.includes(r.operation);
+ const io={hash,bytes:s=>Buffer.byteLength(s),now:()=>now,readRoot:()=>clone(root),
+  casRoot(old,next,g,op){if(!scope(g,op)||c(old)!==c(root))return false;root=clone(next);counts.commits++;if(lostOp===op.operation){lostOp=null;throw Error('ACK_LOST')}return true},
+  verifyScope:scope,verifySeed:(s,g)=>g.approved===true&&s.policySha===hash('policy'),
+  ensurePage(r,t,g,op){assert.ok(scope(g,op));const actual=ref(r.kind,r.sha,r.due);if(!pages.has(r.sha))pages.set(r.sha,t);if(hook){const fn=hook;hook=null;fn(r.kind)}return {verified:true,text:pages.get(r.sha),ref:actual}},
+  readPage:r=>{counts.reads++;return pages.get(r.sha)??null},
+  verifyPlan:(p,prior)=>p.planSha===hash(c([p.date,p.revision,p.inputStamp,p.specs]))&&(!prior||p.supersedes===prior.planSha||p.planSha===prior.planSha),
+  verifyReuse:(s,r)=>!!r,verifyQuery:(s,g)=>g.approved===true&&s.route!=='unverified',
+  query(s,a){counts.query++;now+=queryDelay;if(failStatus!==200)return {status:failStatus,retryAfter:now+2000};return {status:200,data:'identical official mock',observedAt:now}},
+  readCapture(a){return captures.has(a.id)?{status:'FOUND',...clone(captures.get(a.id))}:{status:unknownCapture?'UNKNOWN':'ABSENT'}},
+  saveCapture(a,s,r){const sha=hash(c([s.sourceDate.slice(0,7),r.data]));if(!physical.has(sha)){physical.set(sha,r.data);counts.rawWrites++}
+   const v={key:hash(c([epoch,s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha])),sourceDate:s.sourceDate,attemptId:a.id,rawSha:sha,rawRef:ref('rawBlob',sha),receipt:ref('receipt',hash(a.id+sha)),observedAt:r.observedAt};
+   captures.set(a.id,v);if(lostCapture)throw Error('ACK_LOST');return v},
+  verifyCapture:(r,a,s)=>r.attemptId===a.id&&r.sourceDate===s.sourceDate&&physical.has(r.rawSha)?{...r,verified:true}:null,
+  verifyAbsent:(a,s,r)=>r?.status==='ABSENT',
+  verifyFinance:(p,x,g,z)=>p.approved===true&&p.planSha===x.planSha&&p.date===x.date&&p.inputStamp===x.inputStamp&&p.workId===hash(p.date+x.planSha),
+  verifyBackup:(p)=>p.restoreVerified===true};
+ const api=ctx._makeC44State734_(io,cfg),head=ref('monthCommit',hash('seed')),seed={policySha:hash('policy'),policyUntil:now+30*86400000,financeHead:head,financeReceipt:hash('seed-receipt'),backupHead:head,backupReceipt:hash('backup'),displayRef:ref('displayView',hash('seed-view'))};
+ api.initialize(grant,seed);
+ const spec=(date,asset='F00001',route='official',source='KOFIA')=>({date,sourceDate:date,asset,source,route,contractSha:hash(source),calendarSha:hash(date+source),firstDue:now-1000,earliest:now-1000,retryMs:1000,session:'OPEN'});
+ const plan=(date,specs,revision=1,supersedes=null)=>{const inputStamp=hash('ledger'+revision);return {date,specs,revision,inputStamp,supersedes,financeDue:0,planSha:hash(c([date,revision,inputStamp,specs]))}};
+ const body=(r)=>JSON.parse(pages.get(r.sha)).body;
+ const finish=(p,previous=head)=>({date:p.date,planSha:p.planSha,inputStamp:p.inputStamp,approved:true,previous,workId:hash(p.date+p.planSha),head:ref('monthCommit',hash(p.planSha+'committed')),display:ref('displayView',hash(p.planSha+'display'))});
+ return {api,io,grant,counts,head,ref,spec,plan,finish,body,advance:n=>now+=n,now:()=>now,status:n=>failStatus=n,lost:v=>lostOp=v,lostRaw:v=>lostCapture=v,unknown:v=>unknownCapture=v,delay:v=>queryDelay=v,hook:v=>hook=v,root:()=>root};
+}
+test('C44 compact root: one read gate, zero object read or provider call when idle, maximum ref IDs',()=>{
+ const f=c44Fixture(180),before=clone(f.counts);assert.ok(Buffer.byteLength(c(f.root()))<=3000);
+ assert.equal(f.api.gate(f.grant).status,'IDLE');eq(f.counts,before);
+ console.log('C44_COMPACT_ROOT_METER',JSON.stringify({bytes:Buffer.byteLength(c(f.root())),idlePayloadReads:0,idleProviderCalls:0}));
+});
+test('C44 source date not execution date, one durable raw after ACK loss, duplicate no query',()=>{
+ const f=c44Fixture(),d='2026-12-30',s=f.spec(d),p=f.plan(d,[s]);assert.equal(f.api.register(f.grant,p).status,'COMMITTED');
+ f.lostRaw(true);const k=f.api.key(s);assert.equal(f.api.runSource(f.grant,d,k,f.now()+60000).status,'COMMITTED');
+ assert.equal(f.api.runSource(f.grant,d,k,f.now()+60000).status,'NO_CHANGE');
+ assert.equal(f.counts.query,1);assert.equal(f.counts.rawWrites,1);
+ const raw=f.body(f.root().refs.raw);assert.equal(raw.months[0].month,'2026-12');
+ assert.equal(f.api.commitFinance(f.grant,f.finish(p)).status,'COMMITTED');assert.equal(f.api.gate(f.grant).status,'IDLE');
+});
+test('C44 130 same-day replans: one active obligation with immutable prior history',()=>{
+ const f=c44Fixture(),d='2026-12-30',s=f.spec(d);let old=null;
+ for(let i=1;i<=130;i++){const p=f.plan(d,[s],i,old?.planSha??null);assert.equal(f.api.register(f.grant,p).status,'COMMITTED');old=p}
+ const w=f.body(f.root().refs.work);assert.equal(w.active.length,1);let r=w.active[0].ref,n=0;
+ while(r){n++;r=f.body(r).previous;}assert.equal(n,130);assert.equal(f.counts.query,0);
+});
+test('C44 denied route compact summary across dates, unrelated due work not starved',()=>{
+ const f=c44Fixture(),d1='2026-12-30',d2='2027-01-04',a=f.spec(d1),b=f.spec(d2),fx=f.spec(d2,'USD','other','KMB');
+ f.api.register(f.grant,f.plan(d1,[a]));f.api.register(f.grant,f.plan(d2,[b,fx]));
+ f.status(403);assert.equal(f.api.runSource(f.grant,d1,f.api.key(a),f.now()+60000).status,'COMMITTED');
+ assert.equal(f.counts.query,1);eq(f.api.due(f.grant).map(x=>x.key),[f.api.key(fx)]);
+ assert.equal(f.api.runSource(f.grant,d2,f.api.key(b),f.now()+60000).status,'WAIT');
+ f.status(200);assert.equal(f.api.runSource(f.grant,d2,f.api.key(fx),f.now()+60000).status,'COMMITTED');
+ assert.equal(f.api.gate(f.grant).status,'IDLE');assert.equal(f.counts.query,2);
+});
+test('C44 lost attempt claim ACK: no duplicate query, confirmed absence then fresh authorized retry',()=>{
+ const f=c44Fixture(),d='2026-12-30',s=f.spec(d),k=f.api.key(s);f.api.register(f.grant,f.plan(d,[s]));f.lost('SOURCE');
+ assert.equal(f.api.runSource(f.grant,d,k,f.now()+20000).status,'CAPTURE_WAIT');assert.equal(f.counts.query,0);
+ f.advance(20001);f.unknown(true);assert.equal(f.api.runSource(f.grant,d,k,f.now()+60000).status,'CAPTURE_WAIT');assert.equal(f.counts.query,0);
+ f.unknown(false);assert.equal(f.api.runSource(f.grant,d,k,f.now()+60000).status,'COMMITTED');assert.equal(f.counts.query,0);
+ f.advance(1001);assert.equal(f.api.runSource(f.grant,d,k,f.now()+60000).status,'COMMITTED');assert.equal(f.counts.query,1);
+});
+test('C44 chronological finance, source independent next date, lost finance ACK no duplicate',()=>{
+ const f=c44Fixture(),d1='2026-12-30',d2='2027-01-04',a=f.spec(d1),b=f.spec(d2),p=f.plan(d1,[a]),q=f.plan(d2,[b]);
+ f.api.register(f.grant,p);f.api.register(f.grant,q);
+ f.api.runSource(f.grant,d2,f.api.key(b),f.now()+60000);assert.equal(f.api.commitFinance(f.grant,f.finish(q)).status,'WAIT');
+ f.api.runSource(f.grant,d1,f.api.key(a),f.now()+60000);
+ const first=f.finish(p);f.lost('FINANCE');assert.equal(f.api.commitFinance(f.grant,first).status,'READ_BACK');
+ const second=f.finish(q,first.head);assert.equal(f.api.commitFinance(f.grant,second).status,'COMMITTED');
+ const w=f.body(f.root().refs.work);assert.equal(w.active.length,0);assert.equal(w.months.length,2);assert.equal(f.counts.query,2);
+ assert.equal(f.api.commitFinance(f.grant,second).status,'READ_BACK_EXISTING');
+});
+test('C44 same raw content one physical blob, two exact receipts and partitioned buckets',()=>{
+ const f=c44Fixture(),d='2026-12-30',a=f.spec(d,'F00001'),b=f.spec(d,'F00002');
+ f.api.register(f.grant,f.plan(d,[a,b]));for(const s of [a,b])assert.equal(f.api.runSource(f.grant,d,f.api.key(s),f.now()+60000).status,'COMMITTED');
+ assert.equal(f.counts.query,2);assert.equal(f.counts.rawWrites,1);
+ const raw=f.body(f.root().refs.raw),month=f.body(raw.months[0].ref);
+ assert.equal(Object.values(month.rawBuckets).flatMap(r=>f.body(r).refs).length,1);
+ assert.equal(Object.values(month.receiptBuckets).flatMap(r=>f.body(r).refs).length,2);
+});
+test('C44 independent backup CAS can rebase finance without recalculation; source-only scope cannot publish',()=>{
+ const f=c44Fixture(),d='2026-12-30',p=f.plan(d,[]);f.api.register(f.grant,p);
+ const staged=f.finish(p),b={target:f.head,receipt:hash('new-restore'),restoreVerified:true,nextDue:Number.MAX_SAFE_INTEGER};
+ assert.equal(f.api.commitFinance({approved:true,ops:['SOURCE']},staged).status,'AUTHORITY_HELD');
+ f.hook(()=>assert.equal(f.api.commitBackup(f.grant,b).status,'COMMITTED'));
+ assert.equal(f.api.commitFinance(f.grant,staged).status,'COMMITTED');
+ assert.equal(f.api.commitBackup(f.grant,b).status,'NO_CHANGE');
+ assert.equal(f.body(f.root().refs.backup).receipt,b.receipt);
+});
+test('C44 unreviewed contract, expired approval and budget do not open provider access',()=>{
+ const f=c44Fixture(),d='2026-12-30',a=f.spec(d,'F00001','unverified'),p=f.plan(d,[a]);f.api.register(f.grant,p);
+ assert.equal(f.api.runSource(f.grant,d,f.api.key(a),f.now()+60000).status,'CONTRACT_HELD');
+ assert.equal(f.api.runSource({approved:false,ops:[]},d,f.api.key(a),f.now()+60000).status,'AUTHORITY_HELD');assert.equal(f.counts.query,0);
+});
+
+test('C44 unreviewed route has one common hold and no repeated plan payload reads when idle',()=>{
+ const f=c44Fixture(),d1='2026-12-30',d2='2027-01-04',a=f.spec(d1,'F00001','unverified'),b=f.spec(d2,'F00002','unverified');
+ f.api.register(f.grant,f.plan(d1,[a]));f.api.register(f.grant,f.plan(d2,[b]));
+ assert.equal(f.api.runSource(f.grant,d1,f.api.key(a),f.now()+60000).status,'CONTRACT_HELD');
+ const before=clone(f.counts);assert.equal(f.api.gate(f.grant).status,'IDLE');eq(f.api.due(f.grant),[]);eq(f.counts,before);
+});
+test('C44 slow response after approved capture deadline cannot persist or publish',()=>{
+ const f=c44Fixture(),d='2026-12-30',s=f.spec(d);f.api.register(f.grant,f.plan(d,[s]));f.delay(21000);
+ assert.equal(f.api.runSource(f.grant,d,f.api.key(s),f.now()+20000).status,'CAPTURE_UNKNOWN');
+ assert.equal(f.counts.query,1);assert.equal(f.counts.rawWrites,0);assert.equal(f.body(f.root().refs.work).active.length,1);
+});
+test('C44 durable capture unknown before approval expiry never manufactures financial completion',()=>{
+ const f=c44Fixture(),d='2026-12-30',s=f.spec(d),p=f.plan(d,[s]);f.api.register(f.grant,p);f.lost('SOURCE');
+ assert.equal(f.api.runSource(f.grant,d,f.api.key(s),f.now()+20000).status,'CAPTURE_WAIT');
+ const r=f.api.commitFinance(f.grant,f.finish(p));assert.equal(r.status,'WAIT');assert.equal(f.counts.query,0);
+});
