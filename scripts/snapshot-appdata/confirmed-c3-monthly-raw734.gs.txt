@@ -12,7 +12,7 @@ function _makeC3MonthlyRaw734_(io,cfg){
  const month=x=>typeof x==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x);
  const ref=x=>x&&hex(x.sha)&&typeof x.id==='string'&&x.id&&typeof x.name==='string'&&x.name;
  const same=(a,b)=>c(a)===c(b);
- check(cfg&&typeof cfg.epoch==='string'&&['hash','now','verifyCapture','admitSegment','quarantine','commitCapturePage','dueIndex','readSegment','readProgress','peekFrontier',
+ check(cfg&&typeof cfg.epoch==='string'&&['hash','now','verifyCapture','admitSegment','quarantine','commitCapturePage','verifyCaptureClosure','dueIndex','readSegment','readProgress','peekFrontier',
   'readObjectProof','verifyObjectVersion','readEvidenceNode','ensureExternalObject','commitNode','startAudit','readAuditPage','commitAuditPage','verifyRestore','commitRestore','invalidateObject','releaseClaim','claimSegment','assertClaim'].every(k=>typeof io[k]==='function'),'PORT');
  const bounded=(x,n)=>Array.isArray(x)&&x.length<=n;
  function register(captureRef){
@@ -49,7 +49,7 @@ function _makeC3MonthlyRaw734_(io,cfg){
   for(const [m,entries] of [...buckets].sort((a,b)=>a[0].localeCompare(b[0]))){
    const sorted=[...entries].sort((a,b)=>a[0].localeCompare(b[0])).map(x=>x[1]);
    for(let i=0;i<sorted.length;i+=80){
-    const roots=sorted.slice(i,i+80),body={schema:'C3_RAW_MONTH_SEGMENT_734',epoch:cfg.epoch,month:m,captureSha:p.captureSha,producerPageSha:p.pageSha,archiveSha:p.archiveSha,roots};
+    const roots=sorted.slice(i,i+80),body={schema:'C3_RAW_MONTH_SEGMENT_734',epoch:cfg.epoch,month:m,roots};
     const segment={...body,sha:h(body)};
     // The port performs atomic exact immutable add + due-index enqueue.
     // A duplicate segment is only accepted if its complete bytes match.
@@ -58,8 +58,11 @@ function _makeC3MonthlyRaw734_(io,cfg){
     result.push({month:m,segmentSha:segment.sha,roots:roots.length,outcome:r.outcome});
    }
   }
-  const registered=io.commitCapturePage({captureSha:p.captureSha,pageSha:p.pageSha,pageIndex:p.pageIndex,pageCount:p.pageCount,segments:result.map(x=>x.segmentSha),unclassified:unclassified.length});
+  const registered=io.commitCapturePage({captureSha:p.captureSha,archiveSha:p.archiveSha,pageSha:p.pageSha,pageIndex:p.pageIndex,pageCount:p.pageCount,segments:result.map(x=>x.segmentSha),unclassified:unclassified.length});
   check(registered&&registered.verified===true&&typeof registered.enumerationComplete==='boolean','CAPTURE_PAGE');
+  // Segment identity excludes arrival timestamp/capture/financial archive.
+  // The capture page preserves their exact association. A changed financial
+  // generation alone can reuse the same verified RAW graph, not re-copy it.
   // Enumeration complete does not mean any segment is restored.
   return {segments:result,unclassified:unclassified.length,captureEnumerationComplete:registered.enumerationComplete,financialWrites:0};
  }
@@ -137,11 +140,11 @@ function _makeC3MonthlyRaw734_(io,cfg){
    if(p.phase==='AUDIT')return result('AUDIT_PARTIAL');
    if(p.phase==='RESTORE'&&live()){
     // The adapter must prove exact capture closure, all external versions and
-    // independent restore of this segment + financial archive anchor, not
+    // independent RAW restore of this segment, not
     // just an exhausted cursor. If a change token isn't available, perform
     // independent bounded version-consistent restore before certification.
     const proof=io.verifyRestore(s,p,claim,until);
-    if(!proof||proof.complete!==true||proof.readOnly!==true||proof.segmentSha!==s.sha||proof.archiveSha!==s.archiveSha||!hex(proof.receiptSha))
+    if(!proof||proof.complete!==true||proof.readOnly!==true||proof.segmentSha!==s.sha||!hex(proof.receiptSha))
       return result('RESTORE_PENDING');
     check(live()&&io.commitRestore(s.sha,p.revision,proof,claim)===true,'RESTORE_COMMIT');
     return result('RESTORED',{restoreVerified:true});
@@ -149,7 +152,19 @@ function _makeC3MonthlyRaw734_(io,cfg){
    return result('BUDGET_HELD');
   }finally{io.releaseClaim(claim);}
  }
- return Object.freeze({register,select,advance});
+ function verifyCaptureRestore(captureRef){
+  const p=io.verifyCapture(captureRef);
+  check(p&&hex(p.captureSha)&&hex(p.archiveSha),'CAPTURE');
+  // Separate lightweight proof of exact registered pages -> independently
+  // restored RAW segment receipts AND the independent finance archive receipt.
+  // Do not reread raw bytes just because the archive anchor changed.
+  const r=io.verifyCaptureClosure(p.captureSha,p.archiveSha);
+  if(!r||r.complete!==true||r.captureSha!==p.captureSha||r.archiveSha!==p.archiveSha||
+     r.enumerationComplete!==true||r.rawClosureVerified!==true||r.financialArchiveVerified!==true||
+     !hex(r.receiptSha))return {outcome:'CAPTURE_HELD',restoreVerified:false,financialWrites:0};
+  return {outcome:'CAPTURE_RESTORED',restoreVerified:true,receiptSha:r.receiptSha,financialWrites:0};
+ }
+ return Object.freeze({register,select,advance,verifyCaptureRestore});
 }
 
 // Bridge from the existing authenticated owner receipt schema. Read only the

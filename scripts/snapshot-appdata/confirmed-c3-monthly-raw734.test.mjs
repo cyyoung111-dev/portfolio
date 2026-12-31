@@ -5,13 +5,14 @@ const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArr
 const w=vm.createContext({_confirmedInputCanonical_:canonical});for(const n of ['confirmed-c3-monthly-raw734.gs.txt','confirmed-c3-source-obligations734.gs.txt','confirmed-c3-work-budget734.gs.txt'])vm.runInContext(fs.readFileSync(new URL('./'+n,import.meta.url),'utf8'),w);
 const ref=n=>({id:'fixture-'+n,name:'fixture-'+n+'.json',sha:hash(n)});
 function rawFixture(){
- let now=1000,version=1,fault=false,restoreBlocked=false;const segments=new Map(),states=new Map(),objects=new Map(),proofs=new Map(),edges=new Map(),pageProofs=new Map(),quarantine=[],dependents=new Map(),claims=new Set(),calls={copies:0,reads:0,versionChecks:0,restores:0,pages:0,admit:0};
+ let now=1000,version=1,fault=false,restoreBlocked=false,financeVerified=true;const segments=new Map(),states=new Map(),objects=new Map(),proofs=new Map(),edges=new Map(),pageProofs=new Map(),quarantine=[],dependents=new Map(),claims=new Set(),calls={copies:0,reads:0,versionChecks:0,restores:0,pages:0,admit:0};
  const state=s=>states.get(s),advanceRev=p=>{p.revision++;},known=(p,r)=>p.visited.has(r.sha)||p.frontier.some(x=>x.ref.sha===r.sha);
  const nodeKey=r=>hash(canonical(r));
  const io={hash,now:()=>now,verifyCapture:p=>p,
   admitSegment(s){calls.admit++;if(segments.has(s.sha)){assert.equal(canonical(segments.get(s.sha)),canonical(s));return {sha:s.sha,outcome:'ALREADY_ADMITTED'}}segments.set(s.sha,clone(s));states.set(s.sha,{revision:1,phase:'COPY',frontier:s.roots.map(x=>({key:nodeKey(x.root),ref:x.root})),visited:new Map(),cursor:0,createdAt:now});return {sha:s.sha,outcome:'ADMITTED'}},
   quarantine(_sha,x){quarantine.push(...x);return true},
   commitCapturePage(p){const key=p.captureSha+':'+p.pageIndex;if(pageProofs.has(key))assert.equal(canonical(pageProofs.get(key)),canonical(p));pageProofs.set(key,clone(p));return {verified:p.segments.every(x=>segments.has(x)),enumerationComplete:[...pageProofs.values()].filter(x=>x.captureSha===p.captureSha).length===p.pageCount}},
+  verifyCaptureClosure(captureSha,archiveSha){const pages=[...pageProofs.values()].filter(x=>x.captureSha===captureSha&&x.archiveSha===archiveSha),enumerationComplete=pages.length>0&&pages.length===pages[0].pageCount,rawClosureVerified=enumerationComplete&&pages.every(p=>p.segments.every(s=>states.get(s)?.phase==='VERIFIED')&&p.unclassified===0);return {captureSha,archiveSha,enumerationComplete,rawClosureVerified,financialArchiveVerified:financeVerified,complete:rawClosureVerified&&financeVerified,receiptSha:hash(captureSha+archiveSha+':closure')}},
   dueIndex(_at,_limit,current){const all=[...segments.values()].filter(s=>state(s.sha).phase!=='VERIFIED').map(s=>({sha:s.sha,month:s.month,due:now,createdAt:state(s.sha).createdAt}));const oldest=all.slice(0,15),cur=all.find(s=>s.month===current&&!oldest.some(x=>x.sha===s.sha));return cur?[...oldest,cur]:oldest},
   readSegment:s=>segments.get(s),readProgress:s=>{const p=state(s);return {revision:p.revision,phase:p.phase,cursor:p.cursor}},peekFrontier:(s,r)=>{assert.equal(r,state(s).revision);return state(s).frontier[0]??null},
   readObjectProof:s=>proofs.get(s)||null,verifyObjectVersion(p,r){calls.versionChecks++;return p.objectSha===r.sha&&objects.get(r.sha)?.version===p.version&&canonical(p.original)===canonical(r)},
@@ -29,7 +30,7 @@ function rawFixture(){
  const item=(r,dates,shared=false)=>({root:r,receiptSha:hash(r.sha+'receipt'),dates,shared});
  const capture=(id,items,index=0,count=1)=>({captureSha:hash(id),archiveSha:hash('archive-'+id),pageSha:hash(id+'page'+index),pageIndex:index,pageCount:count,items});
  const run=s=>model.advance(s,12,now+100000),finish=s=>{let res;for(let i=0;i<1000;i++){res=run(s);if(['RESTORED','ALREADY_VERIFIED'].includes(res.outcome))return res;}throw Error('did not converge')};
- return {model,segments,states,objects,edges,calls,item,capture,run,finish,quarantine,now:v=>now=v,fault:()=>fault=true,blockRestore:v=>restoreBlocked=v,change:r=>objects.get(r.sha).version='changed'};
+ return {model,segments,states,objects,edges,calls,item,capture,run,finish,quarantine,now:v=>now=v,fault:()=>fault=true,blockRestore:v=>restoreBlocked=v,financeVerified:v=>financeVerified=v,change:r=>objects.get(r.sha).version='changed'};
 }
 test('monthly index seeds 1100 roots through bounded producer pages, no 512-root cumulative ceiling',()=>{
  const f=rawFixture(),roots=Array.from({length:1100},(_,i)=>f.item(ref('root'+i),['2026-'+String(10+Math.floor(i/400)).padStart(2,'0')+'-01']));let n=0,registered=0;
@@ -133,4 +134,11 @@ test('actual existing receipt schema classifies requested cross-month NAV and da
  const raw=make('market-raw',{base64:'private synthetic bytes'}),before=reads;assert.equal(w._c3ClassifyMonthlyRawRoot734_(env,cfg,raw).dates.length,0);assert.equal(reads,before);
  const bad=make('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job:{kind:'NAV',from:'2026-01-01',to:'2026-12-31'}});assert.equal(w._c3ClassifyMonthlyRawRoot734_(env,cfg,bad).dates.length,0);
  files.get(nav.id).text+='tamper';assert.throws(()=>w._c3ClassifyMonthlyRawRoot734_(env,cfg,nav),/DIGEST/);
+});
+
+test('changed financial archive/capture alone reuses exact completed monthly RAW segment, requires separate archive proof',()=>{
+ const f=rawFixture(),r=ref('same raw'),item=f.item(r,['2026-12-31']),a=f.capture('capture-A',[item]),b=f.capture('capture-B',[item]);
+ const first=f.model.register(a).segments[0];f.finish(first.segmentSha);assert.equal(f.model.verifyCaptureRestore(a).restoreVerified,true);
+ const second=f.model.register(b).segments[0];assert.equal(second.segmentSha,first.segmentSha);assert.equal(second.outcome,'ALREADY_ADMITTED');assert.equal(f.model.select('2026-12').length,0);assert.equal(f.calls.copies,1);
+ f.financeVerified(false);assert.equal(f.model.verifyCaptureRestore(b).restoreVerified,false);f.financeVerified(true);assert.equal(f.model.verifyCaptureRestore(b).restoreVerified,true);
 });
