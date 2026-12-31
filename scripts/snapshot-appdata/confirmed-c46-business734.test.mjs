@@ -55,7 +55,7 @@ function setup(){
  write('control',{schema:'C45_CONTROL_V1',epoch:cfg.epoch,revision:1,policySha,lease:{refSha:h(g),renewAt:g.renewAt,until:g.until,policySha},
   renewRetryAt:0,inputStamp:stamp,observedStamp:stamp,cursor:null,queue:null,queueDue:future,nextPlanAt:future});
  const run=role=>x._c46Callback734_(role,{triggerUid:roles[role]},assert.fail);
- return {advance:ms=>clock+=ms,x,run,db,c,h,base,terms,pin,next,calls,env,cfg,legacy,write,now};
+ return {file,advance:ms=>clock+=ms,x,run,db,c,h,base,terms,pin,next,calls,env,cfg,legacy,write,now};
 }
 test('private installed owner: real dispatch lease successor and independent backup use the same physical route',()=>{
  const {run,db,base,h,next}=setup();
@@ -386,4 +386,66 @@ test('a new correction against a settled date is isolated rather than overwritte
  Object.assign(r.sessions[0].markets.KRX,{session:'CORRECTED',revisionSha:f.h('new-official-row')});
  assert.equal(f.x._c46RollingDays734_(r,f.bundle,f.stamp,f.now,{key:f.h},()=>settled,hash,pending).length,0);
  assert.deepEqual([...pending],[date]);
+});
+test('denied route needs both independent readbacks, applies only to one exact root',()=>{
+ const f=seeded(),{db,base,c,h,file,terms,put}=f,d=terms.days[0],s=d.plan.specs[0],key=h([s.asset,s.source,s.sourceDate,s.classId,s.contractSha,s.calendarSha]);
+ const route=h([s.source,s.route,s.contractSha,s.authorityGeneration]),max=Number.MAX_SAFE_INTEGER;
+ const denial={key:route,state:'BLOCKED',until:max,authorityGeneration:s.authorityGeneration};
+ const item={key,spec:s,state:'WAIT_UNTIL',nextDue:s.firstDue,attempt:null,seq:1};
+ const day={schema:'C45_DAY_V1',...d.plan,previous:null,items:[item],finance:{status:'READY',nextDue:0},
+  valuation:{status:'READY',nextDue:0},rawJobs:[],nextDue:max};
+ const summary={capture:max,finance:max,earliest:s.date,routes:[[route,s.firstDue]],pending:1,valuation:max,valuationPending:1,rawPending:0,rawDue:max,minSourceCost:5000,latest:null};
+ const month=s.date.slice(0,7),mr=put('sourceReceipt',{schema:'C45_MONTH_V1',month,days:[{date:s.date,ref:put('sourceReceipt',day),summary}]});
+ const prior=JSON.parse(db.get(base+'index'));delete prior.checksum;
+ const index=put('sourceReceipt',{schema:'C45_INDEX_V1',months:[{month,ref:mr,summary}],routes:[denial],archive:null,previous:null});
+ f.write('index',{...prior,index,nextDue:max,rawDue:max});
+ const root=()=>JSON.parse(db.get(base+'index'));
+ const g=terms.grants[1],request={scope:'C46_REOPEN_ONE_DENIED_ROUTE',grantSha:g.refSha,from:f.now,until:g.until,
+   date:s.date,key,route,rootSha:h(root()),inputStamp:d.plan.inputStamp,planSha:d.plan.planSha,denialSha:h(denial),authorityGeneration:s.authorityGeneration};
+ const providerRef=file('c46-provider-restored-734',{scope:'EXACT_PROVIDER_ACCESS_RESTORED',route,denialSha:h(denial),authorityGeneration:s.authorityGeneration,contractSha:s.contractSha,source:s.source,observedAt:f.now});
+ const ownerRef=file('c46-route-approval-734',{scope:request.scope,policySha:g.policySha,ownerApproved:true,approvalReceipt:'synthetic',providerRef,candidateSha:f.cfg.candidateSha,requestSha:h(request),approvedAt:f.now});
+ let calls=0;
+ vm.runInContext(load('owner-nh-operating-wire734'),f.x);
+ db.set('NH_LIBRARY_OWNER_BINDING734',c({enabled:true,reviewed:true,consumerSha:h('consumer')}));
+ db.set('NH_LIBRARY_OWNER_PROOF734',h('proof'));
+ f.x.NhShared734={nhBeginRegular734:()=>({status:'ok',leaseId:'fixture'}),nhFinishRegular734:()=>({status:'ok'}),nhSyncDisplayMaster734:assert.fail,
+  nhDailyClose734:()=>{calls++;return {status:403}}};
+ f.run('DISPATCH');assert.equal(calls,0);
+ terms.routeReceipt={...request,providerRef,ownerRef:providerRef};f.pin();f.run('DISPATCH');
+ assert.equal(calls,0);assert.equal(h(root()),request.rootSha);
+ terms.routeReceipt.ownerRef=ownerRef;f.pin();const r=f.run('DISPATCH');
+ assert.equal(calls,1,JSON.stringify(r));assert.notEqual(h(root()),request.rootSha);
+ f.run('DISPATCH');assert.equal(calls,1);assert.deepEqual(f.getHead(),f.head);
+});
+test('input revision after valuation reuses exact observed receipt only ahead of the financial frontier',()=>{
+ const f=seeded(true),rules=calendarFixture(f),{base,db,c,h,put}=f;
+ const get=r=>JSON.parse(f.files.get(r.id).text).body;
+ const root=JSON.parse(db.get(base+'index')),ir=get(root.index),month=get(ir.months[0].ref),slot=month.days[0],old=get(slot.ref);
+ const stale=h('prior-stamp');
+ old.inputStamp=stale;old.planSha=h([old.date,1,null,stale,old.items.map(i=>i.spec),old.financeVersion,null,[]]);
+ old.valuation={status:'VERIFIED',inputStamp:stale,ref:put('display',{date:rules.from,inputStamp:stale})};
+ slot.ref=put('sourceReceipt',old);ir.months[0].ref=put('sourceReceipt',month);
+ delete root.checksum;f.write('index',{...root,index:put('sourceReceipt',ir)});
+ const ctl=JSON.parse(db.get(base+'control'));delete ctl.checksum;
+ f.write('control',{...ctl,inputStamp:stale,observedStamp:stale});
+ const result=f.run('DISPATCH');
+ assert.equal(get(f.getHead()).date,rules.from,JSON.stringify(result));
+ const next=get(get(get(JSON.parse(db.get(base+'index')).index).months[0].ref).days[0].ref);
+ assert.equal(next.generation,2);assert.equal(next.inputStamp,f.stamp);assert.deepEqual(next.items[0].proof,f.proof);
+ assert.equal(next.finance.status,'VERIFIED');assert.equal(get(next.valuation.ref).valuation.value,375);
+});
+test('release replaced during Drive lookup prevents subsequent primary or external creation',()=>{
+ for(const role of ['DISPATCH','BACKUP']){
+  const f=seeded(),files=f.x.Drive.Files,list=files.list;
+  let revoked=false,creates=0;
+  const create=files.create;
+  files.list=q=>{
+   const r=list(q);
+   if(!revoked&&q.q.includes('portfolio-c4-')){revoked=true;f.db.delete('confirmed_install_'+f.legacy.epoch+'_c46_release_ref')}
+   return r;
+  };
+  files.create=(...args)=>{if(revoked)creates++;return create(...args)};
+  try{f.run(role)}catch(e){assert.match(e.message,/FENCED|AUTHORITY|HELD|STORAGE|READBACK/)}
+  assert.ok(revoked);assert.equal(creates,0);assert.deepEqual(f.getHead(),f.head);
+ }
 });

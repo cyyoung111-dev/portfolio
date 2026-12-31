@@ -200,7 +200,11 @@ function _makeC4GasStorageTransport734_(cfg,proofPort){
    if(!safeName(n)||(p!=='appDataFolder'&&p!==cfg.externalFolderId))throw Error('C4_STORAGE_SCOPE');
    const body=cfg.binary===true?signed(wire.pack(text)):text;
    const mime=typeof body==='string'||body[0]===123?'application/json':'application/octet-stream';
-   return Drive.Files.create({name:n,parents:[p],mimeType:mime},Utilities.newBlob(body,mime,n),{fields});
+   const blob=Utilities.newBlob(body,mime,n);
+   // The name lookup and encoding can outlive the invocation that started
+   // them. Do not dispatch a new create under a superseded run.
+   if(proofPort.beforeCreate&&proofPort.beforeCreate(p)!==true)throw Error('C46_CREATE_FENCED');
+   return Drive.Files.create({name:n,parents:[p],mimeType:mime},blob,{fields});
   },readProofs:proofPort.readProofs,commitProof:proofPort.commitProof};
 }
 

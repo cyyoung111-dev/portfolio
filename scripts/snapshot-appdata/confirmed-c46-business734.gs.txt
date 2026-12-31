@@ -40,7 +40,7 @@ function _c46NativeTerms734_(env,legacy,rec,state,control){
   if(!v||env.now()<v.renewAt||xs.length!==1||xs[0].until<=v.until||!same(xs[0].operations,v.operations))return null;
   const {refSha,policySha,renewAt,until}=xs[0];return {refSha,policySha,renewAt,until};
  }
- return {rolling:t.rolling??null,days,current,resolve,successor,policy:{...p,verified:true,sha:rec.policySha},financeCostMs:t.financeCostMs};
+ return {routeReceipt:t.routeReceipt??null,rolling:t.rolling??null,days,current,resolve,successor,policy:{...p,verified:true,sha:rec.policySha},financeCostMs:t.financeCostMs};
 }
 
 // Replay the same bytes on capture and restore. A network response is
@@ -97,7 +97,7 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
  const input=_makeC42LegacyInputStamp734_(_confirmedInputGasPort_(legacy),legacy);
  const prefix='portfolio_c4_'+cfg.epoch+'_c45_',release='confirmed_install_'+legacy.epoch+'_c46_release_ref';
  const policy=terms.policy,deny=()=>false,stop=()=>{throw Error('C46_ACTIVE_ONLY')};
- const corrections=new Set();
+ const corrections=new Set(),replacementHeads=new Map();
  let active=terms.current,run=null,persist,engine,index,bundle=null,work=null,daily=null;
  const proofPort=_c46NativeProofPort734_(cfg),end=Math.min(deadline.hardEnd,deadline.leaseUntil,deadline.claimUntil);
  function live(){
@@ -106,6 +106,12 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
    event.triggerUid!==state.roles[role]||now()>=Math.min(active.until,end))return false;
   return !run||env.get(prefix+'run_'+role)===c(run);
  }
+ // Both primary and external transports share this capability. No remote
+ // lookup is added. A started external request is not revocable, so an
+ // unclosed ACTIVE owner is never stolen by another invocation.
+ let recovery=null;
+ proofPort.beforeCreate=folder=>!!run&&live()&&(folder==='appDataFolder'||role==='BACKUP'&&
+  active.operations.includes('BACKUP')&&folder===cfg.externalFolderId);
  function eligible(d){
   if(!d||!live()||input.readInputStamp()!==d.plan.inputStamp)return false;
   if(!bundle){
@@ -116,9 +122,14 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
   _c46NativeDemand734_(d,bundle,env.hash);return true;
  }
  function scope(g,{op,epoch,scope,context:x}){
-  if(!same(g,active)||epoch!==cfg.epoch||scope!==cfg.scope||!active.operations.includes(op)||!live())return false;
+  if(!same(g,active)||epoch!==cfg.epoch||scope!==cfg.scope||!live())return false;
+  if(op==='RECOVERY')return !!recovery&&role==='DISPATCH'&&active.operations.includes('SOURCE')&&
+   recovery.route===x.route&&recovery.authorityGeneration===x.generation&&recovery.until>now()&&
+   recovery.rootSha===h(persist.readRoot())&&recovery.inputStamp===input.fastInputStamp();
+  if(!active.operations.includes(op))return false;
   if(role==='BACKUP')return op==='BACKUP';
   if(op==='DISPATCH')return role==='DISPATCH';
+  if(op==='PLAN'&&replacementHeads.has(x.date)&&!same(physical.readHead(),replacementHeads.get(x.date)))return false;
   const p=terms.days.get(x?.date)?.plan;
   return role==='DISPATCH'&&op!=='BACKUP'&&p&&p.planSha===x.planSha&&p.generation===x.generation&&input.fastInputStamp()===p.inputStamp;
  }
@@ -387,8 +398,41 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
   // A separate regular turn gets the full calculation budget.
   return null;
  }
+ // Recovery is a one-use receipt inside the immutable, owner-pinned
+ // release. Exact root CAS consumes its applicability even if ack is lost.
+ function recoverRoute(){
+  const e=terms.routeReceipt;
+  if(!e||role!=='DISPATCH'||e.scope!=='C46_REOPEN_ONE_DENIED_ROUTE'||e.grantSha!==active.refSha||
+    !active.operations.includes('SOURCE')||!active.operations.includes('DISPATCH')||
+    !Number.isSafeInteger(e.from)||!Number.isSafeInteger(e.until)||e.from<active.from||e.from>now()||
+    e.until>active.until||e.until<=now()||e.rootSha!==h(persist.readRoot())||
+    !e.providerRef||!e.ownerRef)return;
+  const d=terms.days.get(e.date),s=d?.plan.specs.find(v=>engine.key(v)===e.key);
+  if(!s||!query(s)||d.plan.planSha!==e.planSha||d.plan.inputStamp!==e.inputStamp||
+    s.authorityGeneration!==e.authorityGeneration||engine.route(s)!==e.route)return;
+  const blocked=index.routeState(e.route),ptr=index.readPointer(e.date),b=ptr&&read(ptr);
+  if(blocked?.state!=='BLOCKED'||blocked.authorityGeneration!==e.authorityGeneration||
+    h(blocked)!==e.denialSha||b?.planSha!==e.planSha||b.items.some(i=>i.attempt)||
+    !b.items.some(i=>same(i.spec,s)&&i.state==='WAIT_UNTIL'))return;
+  const {ownerRef,providerRef,...request}=e;
+  let confirmation,approval;
+  try{
+   confirmation=_readJointCashRecord734_(env,legacy,providerRef,'c46-provider-restored-734');
+   approval=_readJointCashRecord734_(env,legacy,ownerRef,'c46-route-approval-734');
+  }catch(_){return}
+  if(confirmation.scope!=='EXACT_PROVIDER_ACCESS_RESTORED'||confirmation.route!==e.route||
+    confirmation.denialSha!==e.denialSha||confirmation.authorityGeneration!==e.authorityGeneration||
+    confirmation.contractSha!==s.contractSha||confirmation.source!==s.source||
+    !Number.isSafeInteger(confirmation.observedAt)||confirmation.observedAt<active.from||
+    !Number.isSafeInteger(approval.approvedAt)||confirmation.observedAt>approval.approvedAt||approval.approvedAt>now()||
+    approval.ownerApproved!==true||approval.scope!==e.scope||approval.requestSha!==h(request)||
+    approval.candidateSha!==state.candidateSha||approval.policySha!==rec.policySha||
+    !same(approval.providerRef??null,providerRef)||typeof approval.approvalReceipt!=='string'||!approval.approvalReceipt)return;
+  recovery=e;
+  try{engine.reauthorize(active,s,e)}finally{recovery=null}
+ }
  const admitted=p=>same(terms.days.get(p.date)?.plan??null,p)&&eligible(terms.days.get(p.date))&&engine.identity(p)===p.planSha;
- engine=_makeC45Unified734_({...persist,...index,...source,verifySeed:deny,verifyPlan:admitted,verifyRouteRecovery:deny,
+ engine=_makeC45Unified734_({...persist,...index,...source,verifySeed:deny,verifyPlan:admitted,verifyRouteRecovery:(s,e,g)=>!!recovery&&recovery===e&&same(g,active)&&engine.key(s)===e.key&&live(),
   findVerifiedMember,verifyMember,resolveRawRef:r=>parts.get(r.sha),dailyProjection:dailyPort.project,verifyDailyProjection:dailyPort.verify,
   rawBackup:raw.copy,verifyRawBackup:raw.verify,verifyInputContinuity:deny,
   financeWork,verifyFinanceWork:w=>w===work&&live()&&w.inputStamp===input.fastInputStamp(),
@@ -427,7 +471,7 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
   physical.bindRun(run,outer);
   if(terms.rolling&&role==='DISPATCH'){
    const ctl=persist.readControl(),root=persist.readRoot(),stamp=input.readInputStamp();
-   if(stamp!==ctl.observedStamp||Math.min(root.nextDue,ctl.nextPlanAt,ctl.queueDue)<=now()){
+   if((terms.routeReceipt&&terms.routeReceipt.rootSha===h(root))||stamp!==ctl.observedStamp||Math.min(root.nextDue,ctl.nextPlanAt,ctl.queueDue)<=now()){
     const ptr=input.readPointer();
     if(!ptr||h(ptr)!==stamp||!live())throw Error('C46_INPUT_MOVED');
     bundle=input.readVerifiedInput(ptr).bundle;
@@ -437,6 +481,17 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
      terms.days.set(d.plan.date,d);
      if(d.existing)continue;
      const old=previous(d.plan.date);
+     if(old){
+      // A prior valuation is not a financial ACK. Only issue a replacement
+      // above the verified financial frontier. A possible commit on this
+      // date must reconcile against the old plan, never be superseded.
+      const head=physical.readHead(),history=head&&read(head);
+      if(!history||history.schema!=='C4_PACKED_COMMIT_V1'||!history.date||history.date>=d.plan.date||
+        !history.workSha||!same(head,physical.readHead())){
+       terms.days.delete(d.plan.date);corrections.add(d.plan.date);continue;
+      }
+      replacementHeads.set(d.plan.date,head);
+     }
      for(const s of d.plan.specs){
       const i=old?.items.find(i=>i.key===engine.key(s)&&same(i.spec,s)&&i.state==='VERIFIED');
       if(!i||s.session==='CARRY')continue;
@@ -450,6 +505,7 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
     }
    }
   }
+  recoverRoute();
   const result=controller.tick(event,{...deadline,runToken:run.token,outerClaim:outer});
   return {result:corrections.size?{...result,correctionState:'SHADOW_REPLAY_REQUIRED',affectedDates:corrections.size}:result,token:run.token};
  }finally{
@@ -526,7 +582,7 @@ function _c46RollingDays734_(rules,bundle,stamp,now,engine,previous,hash,correct
   const specs=contracts.map(x=>x.spec);
   if(old?.finance?.status==='VERIFIED'&&old?.valuation?.status==='VERIFIED')continue;
   const unchanged=old&&old.inputStamp===stamp&&old.financeVersion===version&&h(old.items.map(i=>i.spec))===h(specs);
-  if(old&&!unchanged&&(old.items.some(i=>i.attempt)||!['READY','WAIT_UNTIL'].includes(old.finance?.status)||!['READY','WAIT_UNTIL'].includes(old.valuation?.status)))continue;
+  if(old&&!unchanged&&(old.items.some(i=>i.attempt)||!['READY','WAIT_UNTIL'].includes(old.finance?.status)||!['READY','WAIT_UNTIL','VERIFIED'].includes(old.valuation?.status)))continue;
   const plan={date,generation:unchanged?old.generation:(old?.generation??0)+1,previousPlanSha:old?.planSha??null,
    inputStamp:stamp,financeVersion:version,specs,reuseKeys:[],
    ...(!assets.size?{noDemandProof:h([date,stamp,ledger.contentSha,[]])}:{})};
