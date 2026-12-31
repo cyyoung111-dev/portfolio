@@ -94,6 +94,100 @@ function _makeC46ReadApi734_(io,cfg){
  }};
 }
 
+
+// Inspect the exact digest contract used by the historical publication writer
+// and portable restore. This is diagnostic, never a replacement for restore.
+function _c46JointComponentAudit734_(v,hash){
+ const c=_confirmedInputCanonical_,h=x=>hash(c(x)),same=(a,b)=>c(a)===c(b);
+ if(v?.kind!=='joint-cash-evidence-734')return null;
+ const p=v.continuity,a=v.closeoutArchive,mode=p?.mode??'MIDNIGHT',keys=['ledger','fundUnits','referenceData'];
+ if(!['MIDNIGHT','EXACT_MARKET_VALUATION_POINT_IN_TIME_734','EXACT_DEC17_ARCHIVE_REPLAY_734'].includes(mode))return {mode:'UNKNOWN',status:'REVIEW_REQUIRED'};
+ if(!p||!a||!a.archiveRef||!same(p.source,v.source)||!same(a.source,v.source)||p.archiveSha!==a.archiveRef.sha)
+  return {mode,status:'SOURCE_BINDING'};
+ const bad=[];
+ for(const kind of keys){
+  const q=v.proofs?.[kind],base={kind,date:v.date,source:v.source,refs:q?.refs,continuitySha:p.proofSha};
+  if(!q||q.status!=='UNCHANGED_VERIFIED'||q.kind!==kind||q.date!==v.date||!same(q.refs,[a.archiveRef])){
+   bad.push({kind,reason:'COMPONENT_BINDING'});continue;
+  }
+  if(mode==='EXACT_DEC17_ARCHIVE_REPLAY_734'){
+   const anchor=a.sourceRebinding;
+   if(!anchor||!a.components?.[kind]?.sha||!same(q.rebinding,[{...anchor,kind,originalReceiptSha:a.archiveRef.sha,replaySha:h([anchor.archiveBasisSha,a.components[kind].sha])}])){
+    bad.push({kind,reason:'REBINDING'});continue;
+   }
+   base.rebinding=q.rebinding;
+  }else if(q.rebinding!==undefined||q.originTransition!==undefined){
+   bad.push({kind,reason:'SCHEMA_REVIEW'});continue;
+  }
+  if(h(base)!==q.proofSha)bad.push({kind,reason:'COMPONENT_DIGEST'});
+ }
+ return {mode,status:bad.length?'REVIEW_REQUIRED':'DIGEST_MATCH_ONLY',components:bad};
+}
+// Common migration evidence audit. Financial archives, RAW and legacy proof
+// graphs each retain their original source generation, not the current head.
+// Only independently verified exact immutable versions are reusable.
+function _makeC46LineageAudit734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const ok=(x,k)=>{if(!x)throw Error('C46_LINEAGE_'+k);};
+ const lanes=['FINANCE','RAW','HISTORY'];
+ ok(cfg.integration==='C46'&&hex(cfg.verifierSha)&&['hash','verifyInventory','versions','readExact','verifyOriginal','verifyPrior'].every(k=>typeof io[k]==='function'),'PORT');
+ const label=x=>typeof x==='string'&&x.length>0&&x.length<=256;
+ const valid=r=>r&&lanes.includes(r.lane)&&label(r.id)&&label(r.name)&&hex(r.sha)&&hex(r.sourceSha)&&
+  Number.isSafeInteger(r.sourceGeneration)&&r.sourceGeneration>0;
+ const key=r=>h([r.lane,r.id,r.name,r.sha,r.sourceGeneration,r.sourceSha]);
+ function audit(inventory,prior=null){
+  // A bounded page from the owner's sealed inventory, not a complete inventory by itself.
+  ok(inventory?.schema==='C46_LINEAGE_PAGE_V1'&&label(inventory.page)&&Array.isArray(inventory.refs)&&
+   inventory.refs.length<=128&&inventory.refs.every(valid)&&io.verifyInventory(inventory)===true,'INVENTORY');
+  const refs=inventory.refs,keys=refs.map(key),inventorySha=h(inventory);
+  ok(new Set(keys).size===keys.length&&new Set(refs.map(r=>r.id)).size===refs.length,'DUPLICATE');
+  const old=new Map();
+  if(prior&&prior.schema==='C46_LINEAGE_AUDIT_V1'&&prior.inventorySha===inventorySha&&
+   prior.verifierSha===cfg.verifierSha&&Array.isArray(prior.entries)&&prior.entries.length===refs.length){
+   const {auditSha,...body}=prior;
+   if(auditSha===h(body)&&io.verifyPrior(prior,inventory)===true)
+    for(const e of prior.entries)old.set(e.key,e);
+  }
+  const versions=io.versions(refs);
+  ok(Array.isArray(versions)&&versions.length===refs.length&&versions.every((v,i)=>v?.id===refs[i].id),'VERSIONS');
+  const entries=[];let reads=0,reused=0;
+  for(let i=0;i<refs.length;i++){
+   const r=refs[i],k=keys[i],version=versions[i].version,dependencySha=versions[i].dependencySha,p=old.get(k);
+   if(!label(version)||!hex(dependencySha)){entries.push({key:k,lane:r.lane,status:'WAIT',reason:'VERSION_UNKNOWN'});continue;}
+   if(p?.version===version&&p.dependencySha===dependencySha&&p.lane===r.lane&&
+    (p.status==='VERIFIED'&&hex(p.proofSha)||p.status==='BLOCKED'&&p.reason==='ORIGINAL_PROOF_INVALID')){
+    entries.push(p);reused++;continue;
+   }
+   let e={key:k,lane:r.lane,version,dependencySha,status:'WAIT',reason:'EXACT_READ_REQUIRED'};
+   try{
+    reads++;
+    const f=io.readExact(r,version);
+    if(f?.id!==r.id||f?.name!==r.name||f?.version!==version||typeof f.text!=='string'||io.hash(f.text)!==r.sha){
+     entries.push(e);continue;
+    }
+    // Verify exact original schema, source manifest, component digests and
+    // independent restore. No current head/active approval can make history valid.
+    const v=io.verifyOriginal(r,f.text,{version,dependencySha});
+    if(v?.verified===true&&v.readOnly===true&&v.sourceGeneration===r.sourceGeneration&&v.sourceSha===r.sourceSha&&v.dependencySha===dependencySha&&hex(v.proofSha)){
+     e={key:k,lane:r.lane,version,dependencySha,status:'VERIFIED',proofSha:v.proofSha};
+    }else if(v?.verified===false&&v.deterministic==='LOCAL_DIGEST'&&v.dependencySha===dependencySha){
+     const diagnostic=r.lane==='HISTORY'?_c46JointComponentAudit734_(JSON.parse(f.text),io.hash):null;
+     e={key:k,lane:r.lane,version,dependencySha,status:'BLOCKED',reason:'ORIGINAL_PROOF_INVALID',...(diagnostic?{diagnostic}:{})};
+    }
+   }catch(_){/* Unknown read/restore result is not proof. */}
+   entries.push(e);
+  }
+  const counts=Object.fromEntries(lanes.map(l=>[l,{total:entries.filter(e=>e.lane===l).length,
+   verified:entries.filter(e=>e.lane===l&&e.status==='VERIFIED').length,
+   blocked:entries.filter(e=>e.lane===l&&e.status==='BLOCKED').length,
+   waiting:entries.filter(e=>e.lane===l&&e.status==='WAIT').length}]));
+  const body={schema:'C46_LINEAGE_AUDIT_V1',inventorySha,verifierSha:cfg.verifierSha,entries,counts,
+   complete:entries.every(e=>e.status==='VERIFIED')};
+  return {receipt:{...body,auditSha:h(body)},reads,reused,readOnly:true};
+ }
+ return {audit};
+}
+
 // Read-only cutover assessment. Data lineage never grants operating scope.
 // All proofs must be independently read/verified by the actual owner host.
 function _makeC46TransitionReview734_(io,cfg){
@@ -109,7 +203,11 @@ function _makeC46TransitionReview734_(io,cfg){
   clause(v?.activeWriterCount===1&&v?.oldDrained===true&&v?.pendingAttempts===0,'WRITER_DRAIN');
   const m=v?.migration??{};
   clause(m.schema==='C46_MIGRATION_PROOF_V1'&&['pendingSha','rawSha','financeSha','backupSha','displaySha'].every(k=>hex(m[k]))&&
-   ['pendingCount','rawCount','rawPendingCount'].every(k=>num(m[k]))&&io.verifyMigrationProof(m,v)===true,'LINEAGE');
+   ['pendingCount','rawCount','rawPendingCount'].every(k=>num(m[k])) ,'LINEAGE');
+  const lineage=m.lineageAudit;
+  clause(lineage?.schema==='C46_LINEAGE_COVERAGE_V1'&&hex(lineage.inventorySha)&&hex(lineage.verifierSha)&&hex(lineage.coverageSha)&&
+   Number.isSafeInteger(lineage.total)&&lineage.total>0&&lineage.verified===lineage.total&&lineage.blocked===0&&lineage.waiting===0&&
+   !missing.includes('LINEAGE')&&io.verifyMigrationProof(m,v)===true,'HISTORICAL_LINEAGE');
   const p=v?.policy??{};
   clause(hex(p.sha)&&num(p.from)&&num(p.until)&&p.from<=io.now()&&p.until>io.now()&&p.projectId===cfg.projectId&&p.epoch===cfg.epoch&&
    c(p.roles??null)===c(next)&&io.verifyPolicyScope(p,v)===true,'AUTHORITY');

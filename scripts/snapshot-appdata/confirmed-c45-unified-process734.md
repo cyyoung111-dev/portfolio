@@ -48,3 +48,44 @@ Actual unresolved dependencies: owner-specific C46 scope/UID binding (including 
 ### C4.6 unified capture/restore follow-up
 A targeted interruption simulation reproduced a raw orphan: one successful source response and raw pack, then failed post-capture marker save, then another provider request after the old claim closed. The C46 candidate now stores the **same deterministic attempt locator first**, containing verified observation, canonical receipt manifest and exact logical RAW pack hashes, before writing any raw pack. The locator is not a second RAW copy or a new exception. After all expected RAW refs are durable, receipt metadata is written and the exact original bytes verified. On interrupted writes, the current candidate finds exact immutable RAW names and restores the original response; complete verified absence plus independently closed attempt is the only permitted retry. Invalid hashes remain blocked, unknown reads remain reconcile, existing C45 marker schema remains readable. Normal path uses same-invocation receipt readback, not a second locator create.
 New host binding `verifyCaptureIntentWriter` must verify the exact acknowledged attempt, existing source authority and current candidate epoch before creating this locator; no scope extension. Legacy production not modified. Three targeted regressions verify interrupted receipt write no source duplicate, physical lost-ACK locator recovery, and incomplete capture retry only after exact absence/closure. Changed C45/C46 suite 59/59 in local V8 fixture (synthetic deterministic hash); GitHub CI with real SHA-256 required.
+
+### C4.6 historical continuity audit (2026-12-31 KST)
+
+The actual 22:27 financial archive generation 16 was independently read back
+and restored, while the 22:28 ROOT_COPY supplement stopped at
+`JOINT_CASH_BACKUP734_COMPONENT_DIGEST`. The earlier RAW checkpoint belongs
+to generation 14. These are distinct results: neither current financial
+backup nor the latest head proves historical RAW continuity.
+
+The C15 writer constructs individual component proofs over kind, exact date,
+original source identity, exact refs, continuity digest and mode-specific
+rebinding. Existing portable restore validates this digest before opening
+the precise historical financial archive. A stored mismatch is not evidence
+that the archive bytes are corrupt, nor proof of a specific component or
+historical schema defect. The specific retained record was not available in
+this read-only review; no legacy digest has been treated as valid by guessing
+a different schema.
+
+The C46 boundary now uses a single bounded per-month lineage audit for
+FINANCE / RAW / HISTORY. It verifies exact original bytes, source generation
+and source manifest instead of rebasing historical evidence onto the latest
+head. Each immutable object has an independent result; a blocked historical
+component does not alter the status of already verified current financial or
+RAW objects. The complete migration remains blocked until every required
+page and dependency is independently verified. Unknown versions and read
+failures are retryable, not durable proof. Only verified or definitively
+invalid local digests may reuse an independently authenticated receipt for
+the identical inventory, exact object version, complete dependency version
+fingerprint, and verifier version. Changed versions re-read only affected
+objects. The common diagnostic identifies the original component/mode and
+digest/binding/schema difference without changing stored values or granting
+permission. No new permission, per-date exception or trigger is introduced.
+
+The transition review now requires full inventory coverage within its
+existing migration verification, rather than adding a second full migration
+read. The host must independently verify all page coverage, exact dependency
+versions, authenticated prior receipts and original read-only restore. A
+synthetic positive or digest match alone does not verify a real archive.
+The historical source contract/host and actual generation 14→16 continuity
+remain unverified; the old operating C15 failure is not repaired or bypassed
+by this inactive candidate. No activation or live data modification.

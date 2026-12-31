@@ -2916,11 +2916,13 @@ test('C46 read-only preflight holds legacy 3 role policy and cannot authorize cu
  const r=ctx._makeC46TransitionReview734_({hash,now:()=>n,verifyOperationalRead:()=>true,verifyMigrationProof:()=>true,verifyPolicyScope:()=>true,verifyContracts:()=>true,verifyRollback:()=>true},cfg);
  const old={dispatch:'D',control:'C',backup:'B'},next={dispatch:'D',backup:'B'};
  const v={projectId:'project',candidateEpoch:cfg.epoch,candidateSha:hash('candidate'),oldSourceSha:hash('old'),roles:{old,next,retire:['C']},activeWriterCount:1,oldDrained:true,pendingAttempts:0,
-  migration:{schema:'C46_MIGRATION_PROOF_V1',pendingCount:0,rawCount:0,rawPendingCount:0,...Object.fromEntries(['pendingSha','rawSha','financeSha','backupSha','displaySha'].map(k=>[k,hash(k)]))},
+  migration:{schema:'C46_MIGRATION_PROOF_V1',pendingCount:0,rawCount:0,rawPendingCount:0,lineageAudit:{schema:'C46_LINEAGE_COVERAGE_V1',inventorySha:hash('inventory'),verifierSha:hash('verifier'),coverageSha:hash('coverage'),total:3,verified:3,blocked:0,waiting:0},...Object.fromEntries(['pendingSha','rawSha','financeSha','backupSha','displaySha'].map(k=>[k,hash(k)]))},
   policy:{sha:hash('approved'),from:n-1000,until:n+1000,projectId:'project',epoch:cfg.epoch,roles:old},contracts:[{contractSha:hash('source'),calendarSha:hash('calendar')}]};
  const held=r.review(v);assert.equal(held.status,'HELD');assert.ok(held.missing.includes('AUTHORITY'));
  const ready=r.review({...v,policy:{...v.policy,roles:next}});assert.equal(ready.status,'READY_FOR_SEPARATE_APPROVAL');assert.equal(ready.readOnly,true);
  const drift=r.review({...v,policy:{...v.policy,roles:next},activeWriterCount:2});assert.ok(drift.missing.includes('WRITER_DRAIN'));
+ const incomplete=r.review({...v,policy:{...v.policy,roles:next},migration:{...v.migration,lineageAudit:{...v.migration.lineageAudit,verified:2,blocked:1}}});assert.ok(incomplete.missing.includes('HISTORICAL_LINEAGE'));
+ const noAudit=r.review({...v,policy:{...v.policy,roles:next},migration:{...v.migration,lineageAudit:undefined}});assert.ok(noAudit.missing.includes('HISTORICAL_LINEAGE'));
 });
 
 test('C46 bound physical candidate composes raw, daily valuation, existing packed finance, lease and authenticated view',()=>{
@@ -2999,4 +3001,53 @@ test('C46 capture incomplete only retries after complete exact absence and indep
  f.close();found=api.readAttempt(p.id,f.g,f.context);const r=api.recoverCapture(found,a,s,f.g,f.context);
  assert.equal(r.status,'INCOMPLETE');assert.equal(r.absenceVerified,true);
  f.incomplete();found=api.readAttempt(p.id,f.g,f.context);assert.equal(found.status,'UNKNOWN');
+});
+
+function c46LineageFixture(){
+ const type=['FINANCE','RAW','HISTORY'],versions=type.map((l,i)=>({id:'original-'+i,version:'v1',dependencySha:hash(l+'-deps')}));
+ const source={sourceGeneration:14,manifestSha:hash('original-gen14')},archiveRef={id:'archive',sha:hash('archive')},p={proofSha:hash('continuity'),source,archiveSha:archiveRef.sha};
+ const record={kind:'joint-cash-evidence-734',date:'2026-12-28',source,continuity:p,closeoutArchive:{source,archiveRef},proofs:{}};
+ for(const kind of ['ledger','fundUnits','referenceData']){
+  const refs=[archiveRef],proofSha=hash(c({kind,date:record.date,source,refs,continuitySha:p.proofSha}));
+  record.proofs[kind]={kind,date:record.date,status:'UNCHANGED_VERIFIED',refs,proofSha};
+ }
+ record.proofs.ledger.proofSha=hash('wrong digest');
+ const texts=[c({generation:16,archive:'finance'}),c({generation:14,raw:'original'}),c(record)];
+ const refs=type.map((lane,i)=>({lane,id:versions[i].id,name:'original-'+i+'.json',sha:hash(texts[i]),sourceGeneration:i===0?16:14,sourceSha:hash(i===0?'head16':'original-gen14')}));
+ const inventory={schema:'C46_LINEAGE_PAGE_V1',page:'2026-12',refs};let calls=0,allowReuse=true,failRead=false,wrongSource=false,wrongVersion=false;
+ const io={hash,verifyInventory:()=>true,verifyPrior:()=>allowReuse,versions:()=>clone(versions),
+  readExact:(r,v)=>{calls++;if(failRead&&r.lane==='RAW')throw Error('transient');return {id:r.id,name:r.name,version:wrongVersion?'drift':v,text:texts[refs.indexOf(r)]}},
+  verifyOriginal:(r,_text,context)=>r.lane==='HISTORY'?{verified:false,deterministic:'LOCAL_DIGEST',dependencySha:context.dependencySha}:
+   {verified:true,readOnly:true,sourceGeneration:wrongSource?17:r.sourceGeneration,sourceSha:r.sourceSha,proofSha:hash(r.sha+'restore'),dependencySha:context.dependencySha}};
+ const cfg={integration:'C46',verifierSha:hash('proof-schema')},api=ctx._makeC46LineageAudit734_(io,cfg);
+ return {api,inventory,versions,record,io,cfg,calls:()=>calls,noReuse:()=>{allowReuse=false},fail:()=>{failRead=true},badSource:()=>{wrongSource=true},badVersion:()=>{wrongVersion=true}};
+}
+test('C46 unified lineage keeps finance and RAW proof while historical component mismatch is not completion',()=>{
+ const f=c46LineageFixture(),r=f.api.audit(f.inventory);
+ assert.equal(r.reads,3);assert.equal(r.receipt.complete,false);assert.equal(r.receipt.counts.FINANCE.verified,1);
+ assert.equal(r.receipt.counts.RAW.verified,1);assert.equal(r.receipt.counts.HISTORY.blocked,1);
+ assert.equal(r.receipt.entries[2].diagnostic.components[0].kind,'ledger');
+ assert.equal(r.receipt.entries[2].diagnostic.components[0].reason,'COMPONENT_DIGEST');
+ const again=f.api.audit(f.inventory,r.receipt);assert.equal(again.reads,0);assert.equal(again.reused,3);assert.equal(again.receipt.complete,false);
+ f.versions[1].dependencySha=hash('changed archive dependency');
+ const changed=f.api.audit(f.inventory,again.receipt);assert.equal(changed.reads,1);assert.equal(changed.reused,2);
+});
+test('C46 lineage refuses unverified prior, changed verifier, source or external version',()=>{
+ const f=c46LineageFixture(),r=f.api.audit(f.inventory);f.noReuse();assert.equal(f.api.audit(f.inventory,r.receipt).reads,3);
+ const fresh=ctx._makeC46LineageAudit734_(f.io,{...f.cfg,verifierSha:hash('new verifier')});assert.equal(fresh.audit(f.inventory,r.receipt).reads,3);
+ f.badSource();let result=f.api.audit(f.inventory);assert.equal(result.receipt.counts.FINANCE.waiting,1);assert.equal(result.receipt.counts.RAW.waiting,1);
+ f.badVersion();result=f.api.audit(f.inventory);assert.equal(result.receipt.counts.HISTORY.waiting,1);assert.equal(result.receipt.complete,false);
+});
+test('C46 unknown version or transient restore does not block independent lane or cache false completion',()=>{
+ const f=c46LineageFixture();f.fail();f.versions[2].version=null;
+ const first=f.api.audit(f.inventory);assert.equal(first.receipt.counts.FINANCE.verified,1);assert.equal(first.receipt.counts.RAW.waiting,1);assert.equal(first.receipt.counts.HISTORY.waiting,1);
+ const second=f.api.audit(f.inventory,first.receipt);assert.equal(second.reused,1);assert.equal(second.reads,1);
+ assert.throws(()=>f.api.audit({...f.inventory,refs:[f.inventory.refs[0],f.inventory.refs[0]]}),/DUPLICATE/);
+});
+test('C46 historical digest diagnostics preserve historical source and distinguish unsupported schema',()=>{
+ const f=c46LineageFixture(),v=f.record,inspect=x=>ctx._c46JointComponentAudit734_(x,hash),q=v.proofs.ledger;
+ q.proofSha=hash(c({kind:q.kind,date:v.date,source:v.source,refs:q.refs,continuitySha:v.continuity.proofSha}));
+ assert.equal(inspect(v).status,'DIGEST_MATCH_ONLY');
+ v.proofs.ledger.rebinding=[];assert.equal(inspect(v).components[0].reason,'SCHEMA_REVIEW');
+ delete q.rebinding;v.closeoutArchive.source={sourceGeneration:16,manifestSha:hash('new head')};assert.equal(inspect(v).status,'SOURCE_BINDING');
 });
