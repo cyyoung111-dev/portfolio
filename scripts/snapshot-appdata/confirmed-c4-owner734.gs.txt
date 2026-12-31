@@ -39,7 +39,7 @@ function _makeC4Owner734_(io,cfg){
   return storage.ensureLocal({kind,sha:hash(text)},text).ref;
  };
  const read=(r,external=false)=>JSON.parse(external?storage.readExternal(r):storage.readLocal(r)).body;
- const ctrl=_makeC4Control734_({readControl:io.readControl,casControl:(a,b)=>guard()&&io.casControl(a,b),
+ const ctrl=_makeC4Control734_({hash,bytes:io.bytes,readControl:io.readControl,casControl:(a,b)=>guard()&&io.casControl(a,b),
   readCommit:r=>read(r),readPage:r=>read(r),putPage:p=>put('backupQueue',p),
   verifyCommitScope:(old,next,s)=>guard()&&work?.workSha===s.workSha&&same(work.base,old)&&read(next).workSha===s.workSha},
   {pageSize:8,requireReceipt:true,windows:true});
@@ -86,7 +86,7 @@ function _makeC4Owner734_(io,cfg){
   }
   ok(seen.size===packs.size,'CLOSURE');return {result,packs:set.packs};
  }
- const runtime=_makeC4PackedRuntime734_({...storage,hash,now,readHead:ctrl.readHead,commitHead:ctrl.commitHead,
+ const runtime=_makeC4PackedRuntime734_({...storage,hash,bytes:io.bytes,now,readHead:ctrl.readHead,commitHead:ctrl.commitHead,
   expand,verifyWork:()=>work,verifyInput:(kind,component)=>({kind,component,verified:work.changes[kind]===component}),
   readHistoricalNavGroups:io.readHistoricalNavGroups},{epoch,requirePhysicalIds:true});
  function restore(head,anchor=ctrl.inspect().backedReceipt){
@@ -180,9 +180,13 @@ function _makeC4Owner734_(io,cfg){
   if([401,403].includes(res.status))return {status:'DENIED'};
   if(res.status===429||res.status>=500)return {status:'TRANSIENT',retryAfter:res.retryAfter??0};
   if(res.status===204)return {status:'UNPUBLISHED'};
+  const observedOnly=res.publicationBasis==='OBSERVED_BY';
+  const availableBy=observedOnly?res.availableBy:res.publishedAt;
   ok(res.status===200&&res.asset===s.asset&&res.provider===s.source&&res.contractSha===s.contractSha&&
     Number.isSafeInteger(res.observedAt)&&res.observedAt>=s.firstDue&&res.observedAt<=now()&&
-    Number.isSafeInteger(res.publishedAt)&&res.publishedAt<=res.observedAt&&kst(res.publishedAt)>=target,'ORIGIN');
+    Number.isSafeInteger(availableBy)&&availableBy<=res.observedAt&&kst(availableBy)>=target&&
+    (!observedOnly||(res.publishedAt===null&&availableBy===res.observedAt&&hex(res.retainedReceiptSha)))&&
+    (!res.rawFormat||(s.source==='KMB'&&observedOnly&&res.rawFormat==='KMB_DATED_ENVELOPE')),'ORIGIN');
   const text=io.utf8(res.bytes),rawSha=io.hashBytes(res.bytes);
   ok(hex(rawSha)&&hash(text)===rawSha,'BYTES');
   let row;
@@ -192,19 +196,25 @@ function _makeC4Owner734_(io,cfg){
     post:()=>({...res,text})});
    if(!parsed.rows.length)return {status:'UNPUBLISHED'};
    ok(parsed.raw[0].rawSha===rawSha,'NH_HASH');
-   row=[target,s.asset,s.name,parsed.rows[0].price,'','NH_REGULAR_CLOSE'];
+   row=[target,s.asset,s.name,parsed.rows[0].price,'','NH_CLOSE'];
   }else if(s.source==='KMB'){
    ok(s.method==='MAR'&&target>=s.validFrom&&target<s.validUntil,'FX_METHOD');
-   row=[target,'USD',_decodeKmbFinancialHtml734_(text,target,false),'KMB','MAR'];
+   if(res.rawFormat==='KMB_DATED_ENVELOPE'){
+    const rows=_decodeKmbDatedEnvelope734_(res.bytes,target,{decodeText:io.utf8,decodeRaw:io.decode,hashBytes:io.hashBytes},false,s.closed??[]);
+    const hit=rows?.slice(1).filter(r=>r[0]===target.replace(/-/g,'/'));
+    ok(hit?.length===1&&Number.isFinite(Number(hit[0][1])),'FX_ENVELOPE');
+    row=[target,'USD',Number(hit[0][1]),'KMB','MAR_2026'];
+   }else row=[target,'USD',_decodeKmbFinancialHtml734_(text,target,false),'KMB','MAR'];
   }else{
    const parsed=_parseKofiaHanwhaDisclosure734_({code:s.asset,from:target,to:target,today:kst(at),sameDayObservation:s.sameDay===true,
     closed:s.closed},{inputs:{nav:{data:p.anchors}}},{hash},text,res.observedAt);
-   ok(parsed.rawSha===rawSha&&parsed.provider===s.fund.provider&&Date.parse(parsed.disclosureObservedAt)>=res.publishedAt,'CLASS');
+   ok(parsed.rawSha===rawSha&&parsed.provider===s.fund.provider&&Date.parse(parsed.disclosureObservedAt)>=availableBy,'CLASS');
    const v=parsed.rows[0].nav,u=s.fund.units;
    row=[s.date,s.asset,s.name,v,target,u,Math.round(v*u/1000),'',parsed.provider];
   }
   const receipt={key:s.key,source:s.source,asset:s.asset,sourceDate:target,date:s.date,row,rawSha,
-   contractSha:s.contractSha,calendarSha:s.calendarSha,publishedAt:res.publishedAt,observedAt:res.observedAt};
+   contractSha:s.contractSha,calendarSha:s.calendarSha,publishedAt:res.publishedAt,observedAt:res.observedAt,
+   ...(observedOnly?{publicationBasis:'OBSERVED_BY',availableBy,retainedReceiptSha:res.retainedReceiptSha,...(res.rawFormat?{rawFormat:res.rawFormat}:{})}:{})};
   return {receipt,record:{provider:s.source,asset:s.asset,sourceDate:target,effectiveDate:s.date,
    rawSha,encoding:'base64',text:io.encode(res.bytes),receiptSha:h(receipt)}};
  }

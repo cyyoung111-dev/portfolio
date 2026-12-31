@@ -974,7 +974,7 @@ test('C41 window: drift rewinds a proof page without financial replay, corrupt e
  for(let i=0;i<18;i++)x.p.calendar[i].firstDue=x.env.t+i*1000;
  for(let i=0;i<18;i++){x.run(1);x.env.t+=1000}
  x.run();const initial=x.env.state.head;
- const proof=()=>JSON.parse(x.f.texts.get(x.env.state.sweep.proofPage.id)).body.link;
+ const proof=()=>x.env.state.sweep.proofPage.kind==='backupWindowCursor'?x.env.state.sweep.proofPage.link:JSON.parse(x.f.texts.get(x.env.state.sweep.proofPage.id)).body.link;
  const certificate=JSON.parse(x.f.texts.get(proof().externalId)).body;
  x.f.files.get(certificate.proofs[0].externalId).version='2';
  x.run();assert.equal(x.env.state.sweep.cursor,0);
@@ -1188,4 +1188,383 @@ test('C42 RAW shared pack reader checks canonical hash once and owns its verifie
  for(let i=1;i<members.length;i++)assert.equal(read(members[i]).text,z.manifest.bindings[i].record.asset);
  assert.equal(calls.length,1);
  assert.throws(()=>codec.restoreMember(members[0],()=>pack),/PACK_HASH/);
+});
+
+// C42 release wiring tests use the actual legacy authority and source replayer,
+// not production data or network. Functions are loaded from existing modules.
+vm.runInContext(load('confirmed-c42-release-connection734'),ctx);
+for(const name of ['_readJointCashRecord734_','_replayScheduledMarketResultAgainstAnchor734_','_normalizeIndependentCloseExtract734_','_independentDomesticCloseCodes734_','_effectiveRollingNavJob734_']){
+ const src=load('confirmed-source-publication').split('function '+name+'(')[1].split('\n}')[0];
+ vm.runInContext('function '+name+'('+src+'\n}',ctx);
+}
+vm.runInContext(load('confirmed-owner-kmb-collector'),ctx);
+
+function legacyPortFixture(base=migrationBaseline()){
+ const objects=new Map();let head=null,pending=null,locked=false,n=0,reads=0,writes=0,onRead=null;
+ const cfg={epoch:base.snapshot.epoch,maxObjectBytes:1000000};
+ const port={hash,bytes:s=>Buffer.byteLength(s),lock(fn){assert.equal(locked,false);locked=true;try{return fn()}finally{locked=false;}},
+  getHead:()=>clone(head),getPending:()=>clone(pending),setHead:x=>{writes++;head=clone(x)},setPending:x=>{writes++;pending=clone(x)},
+  createObject(name,text){writes++;const id='synthetic-legacy-object-'+(++n);objects.set(id,{name,text});return {id,name}},
+  readObject:r=>{reads++;if(onRead)onRead();return objects.get(r.id)}};
+ const authority=ctx._makeConfirmedInputAuthority_(port,cfg);authority.initialize(base.bundle,base.snapshot);
+ const archive=authority.exportBackup(head,head),proof={verified:true,scope:'C4_MIGRATION_READ_ONLY',expectedHead:clone(head),
+  archiveSha:archive.archiveSha,ref:{id:'synthetic-external-archive',name:'portfolio-backup-'+head.epoch+'-'+archive.archiveSha+'.json'}};
+ const stored={name:proof.ref.name,text:JSON.stringify(archive)};
+ const legacy=ctx._makeC42LegacyCapture734_(port,cfg);
+ return {port,cfg,legacy,archive,proof,stored,head:()=>clone(head),reads:()=>reads,writes:()=>writes,
+  pending:x=>pending=x,drift:fn=>onRead=fn,changeHead:x=>head=x,authority};
+}
+
+test('C42 release capture: actual old authority exact two reads, never writer; pending and changed head blocked',()=>{
+ const x=legacyPortFixture(),reads=x.reads(),writes=x.writes(),b=x.legacy.capture();
+ assert.equal(x.reads()-reads,2);assert.equal(x.writes(),writes);assert.equal(b.coherent,true);assert.equal(x.legacy.stillCurrent(b),true);
+ x.pending({unknown:true});const r=x.reads();assert.throws(()=>x.legacy.capture(),/PENDING/);assert.equal(x.reads(),r);x.pending(null);
+ const before=x.head();x.drift(()=>x.changeHead({...before,revision:before.revision+1}));
+ assert.throws(()=>x.legacy.capture(),/HEAD_DRIFT/);assert.equal(x.writes(),writes);
+});
+
+function captureOf(base){
+ const source=ctx._confirmedInputManifest_(base.bundle,hash).source,snapshot=base.snapshot,latest=snapshot.rows.reduce((a,r)=>r[0]>a?r[0]:a,'');
+ const basis={head:{epoch:snapshot.epoch,revision:base.bundle.generation},source,snapshotSource:snapshot.source,snapshotDigest:snapshot.digest,
+  bundleSha:hash(c(base.bundle)),snapshotSha:hash(c(snapshot)),latest};
+ return {kind:'C42_LEGACY_READ_ONLY',basis,basisSha:hash(c(basis)),coherent:c(source)===c(snapshot.source),bundle:base.bundle,snapshot,readOnly:true};
+}
+test('C42 existing archive plus exact append delta roundtrips newer ledger/evaluation; historical correction and source-ahead held',()=>{
+ const old=migrationBaseline(),next=clone(old),day='2026-12-02';
+ next.bundle.generation=2;
+ next.bundle.inputs.closingPrices.data.push([day,'005930','Domestic',125,'','KRX']);
+ next.bundle.inputs.closingPrices.contentSha=hash(c(next.bundle.inputs.closingPrices.data));
+ for(const s of Object.values(next.bundle.inputs))s.asOf=day;
+ next.bundle.inputs.closingPrices.marketDates.KRX=day;
+ // Preserve the exact historic snapshot and add one later valid row.
+ next.snapshot.rows.push([day,...old.snapshot.rows[0].slice(1)]);
+ next.snapshot.digest=hash(JSON.stringify(next.snapshot.rows));next.snapshot.generation=2;next.snapshot.journal=[{receipt:'synthetic'}];
+ next.snapshot.source=ctx._confirmedInputManifest_(next.bundle,hash).source;
+ const codec=ctx._makeC42ArchiveSuccessor734_(hash),p=codec.plan(old,captureOf(next));
+ assert.equal(p.status,'APPEND_DELTA_READY');eq(codec.restore(old,p.delta,p.deltaSha).bundle,next.bundle);eq(codec.restore(old,p.delta,p.deltaSha).snapshot,next.snapshot);
+ const forged=clone(p.delta);forged.components.closingPrices.append[0][3]=1;
+ assert.throws(()=>codec.restore(old,forged,p.deltaSha),/DELTA_HASH/);
+ const correction=clone(next);correction.bundle.inputs.closingPrices.data[0][3]++;
+ correction.bundle.inputs.closingPrices.contentSha=hash(c(correction.bundle.inputs.closingPrices.data));correction.snapshot.source=ctx._confirmedInputManifest_(correction.bundle,hash).source;
+ assert.equal(codec.plan(old,captureOf(correction)).status,'SHADOW_REPLAY_REQUIRED');
+ const ahead=clone(next);ahead.snapshot.source=old.snapshot.source;
+ assert.equal(codec.plan(old,captureOf(ahead)).status,'SOURCE_AHEAD');
+});
+
+function retainedNhFixture(){
+ const x=ownerFixture(2),day='2026-12-30',anchor='2026-12-29',stamp=Date.parse(day+'T17:00:00+09:00');
+ const data=clone(x.p.inputs);for(const r of data.ledger)r[0]=anchor;
+ const codes=data.referenceData.codeRows.map(r=>r[0]);
+ data.closingPrices=data.referenceData.codeRows.map(r=>[anchor,r[0],r[1],110,'','NH_CLOSE']);
+ data.fx=[['2026-12-28','USD',1400,'KMB','MAR_2026']];
+ const prior=migrationBaseline(data,anchor).bundle,source=ctx._confirmedInputManifest_(prior,hash).source;
+ const cfg={epoch:'synthetic-original',projectId:'synthetic-project-12345',cloudAppId:'synthetic-app-123456',packageSha:hash('old-package')};
+ const job={kind:'CLOSE',runDate:day,runDayStatus:'OPEN',targetDate:day,calendarEvidenceSha:hash('calendar'),session:{date:day,market:'KRX',status:'OPEN',verified:true,evidenceSha:hash('session')},
+  nhContractSha:hash('NH-reviewed'),nhUnadjustedReviewed:true};
+ const spec={kind:'CLOSE',date:day,codes,sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha};
+ const raw=new Map(codes.map(code=>[code,Buffer.from(JSON.stringify({Output_0:[{iem_cd:code,bsop_date:anchor,stck_clpr:110},{iem_cd:code,bsop_date:day,stck_clpr:120}]}))]));
+ const result=ctx._collectIndependentNhClose734_({date:day,codes},{hash,hashBytes:hash,now:()=>stamp,session:()=>job.session,
+  post:(path,input)=>({status:200,bytes:raw.get(input.iem_cd),text:raw.get(input.iem_cd).toString(),unadjustedVerified:true})});
+ result.retained=codes.map(code=>({provider:'NH_REGULAR_CLOSE',date:day,scope:code,rawSha:hash(raw.get(code)),ref:code}));
+ const objects=new Map(),id={...cfg};let reads=0,rawReads=0,priorReads=0;
+ const put=(kind,body)=>{const text=JSON.stringify({...id,kind,...body}),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json',ref={id:'synthetic-old-record-'+String(objects.size+1),name,sha};objects.set(ref.id,{name,text});return ref};
+ const planRef=put('market-source-plan',{ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',notBefore:stamp-3600000,expiresAt:stamp+3600000,jobs:[job]});
+ const jobSha=hash(c(spec)),receiptRef=put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,outcome:'SOURCE_ONLY',
+  planSha:planRef.sha,source,job:spec,jobSha,observedAt:stamp,result});
+ const props=new Map([['confirmed_install_'+cfg.epoch+'_market_source_'+jobSha,JSON.stringify(receiptRef)]]);
+ const env={hash,now:()=>stamp+60000,get:k=>props.get(k)??null,readAppData:r=>{reads++;return objects.get(r.id)}};
+ const reader=ctx._makeC42LegacySourceReader734_(env,cfg,{hashBytes:hash,readPrivateRaw:r=>{rawReads++;return raw.get(r)},decodeRaw:b=>b.toString(),
+  resolveOriginalPrior:s=>{priorReads++;return prior}});
+ const pin={planRef,receiptRef,jobSha,job};
+ const specs=codes.map(asset=>({...x.spec(asset,'NH'),date:day,sourceDate:day,contractSha:job.nhContractSha,calendarSha:job.calendarEvidenceSha,firstDue:stamp-3600000}));
+ return {x,reader,pin,specs,raw,props,reads:()=>({record:reads,raw:rawReads,prior:priorReads}),stamp,cfg,env,prior};
+}
+test('C42 exact retained NH connection: existing real replay of two-code receipt once, no provider or duplicate raw read',()=>{
+ const f=retainedNhFixture(),out=f.specs.map(s=>f.reader.read(s,f.pin));
+ assert.equal(out.length,2);assert.ok(out.every(v=>v.status===200&&v.publishedAt===null&&v.availableBy===f.stamp));
+ eq(f.reads(),{record:2,raw:2,prior:1});
+ assert.throws(()=>f.reader.read({...f.specs[0],contractSha:hash('wrong')},f.pin),/CONTRACT/);
+ const k=[...f.props.keys()][0];f.props.set(k,'null');assert.throws(()=>f.reader.read(f.specs[0],f.pin),/SOURCE_POINTER/);
+});
+test('C42 integrated owner uses legacy retained provider source, exact observed-by—not fabricated publication time—and legacy normalized rows',()=>{
+ const f=retainedNhFixture(),x=f.x;
+ x.p.calendar=f.specs;
+ x.io.receive=s=>f.reader.read(s,f.pin); // verified old bytes, no real provider
+ assert.equal(x.run().financial,'READ_BACK');assert.equal(x.calls.length,0);
+ const restored=x.owner().restore(x.env.state.head);
+ assert.equal(restored.display.latest.value,2400);
+ assert.ok(restored.components.closingPrices.data.every(r=>r[5]==='NH_CLOSE'));
+ const raw=restored.manifest.sourceRefs.find(r=>r.kind==='rawReceiptSet'),set=JSON.parse(x.f.texts.get(raw.id)).body;
+ assert.equal(set.receipts.length,2);assert.ok(set.receipts.every(r=>r.publishedAt===null&&r.availableBy===f.stamp&&r.retainedReceiptSha===f.pin.receiptRef.sha));
+});
+// Synthetic BIFF8 fixture reused from existing confirmed-owner-kmb-collector.test.mjs.
+function c42KmbWorkbook(mini=false,financial=false,period=[['2026/12/10',1400],['2026/12/11',1401]]){
+ const word=n=>{const b=Buffer.alloc(2);b.writeUInt16LE(n);return b;};
+ const dword=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n>>>0);return b;};
+ const rec=(id,body)=>Buffer.concat([word(id),word(body.length),body]);
+ const bof=type=>rec(0x809,Buffer.concat([word(0x600),word(type),Buffer.alloc(12)]));
+ const eof=rec(0xa,Buffer.alloc(0)),s=financial?['통화명','통화코드','대미환율','대원화환율','미국 달러','USD']:['일자','매매기준율',...period.map(r=>r[0])];
+ const sst=rec(0xfc,Buffer.concat([dword(s.length),dword(s.length),...s.map(x=>Buffer.concat([word(x.length),Buffer.from([1]),Buffer.from(x,'utf16le')]))]));
+ const name=financial?'재정환율 (일자별)':'외환환율 (일자별)',bound=o=>rec(0x85,Buffer.concat([dword(o),Buffer.from([0,0,name.length,1]),Buffer.from(name,'utf16le')]));
+ const label=(r,c,i)=>rec(0xfd,Buffer.concat([word(r),word(c),word(0),dword(i)]));
+ const number=(r,c,n)=>{const a=Buffer.alloc(8);a.writeDoubleLE(n);return rec(0x203,Buffer.concat([word(r),word(c),word(0),a]));};
+ const global=Buffer.concat([bof(5),bound(0),sst,eof]);
+ const book=Buffer.concat([bof(5),bound(global.length),sst,eof,bof(0x10),...(financial?[label(0,0,0),label(0,1,1),label(0,2,2),label(0,3,3),label(1,0,4),label(1,1,5),number(1,2,1),number(1,3,1401)]:[label(0,0,0),label(0,1,1),...period.flatMap((r,i)=>[label(i+1,0,i+2),number(i+1,1,r[1])])]),eof]);
+ const sectors=mini?4:10,b=Buffer.alloc((sectors+1)*512),E=0xfffffffe,F=0xffffffff;
+ Buffer.from('d0cf11e0a1b11ae1','hex').copy(b);b.writeUInt16LE(3,26);b.writeUInt16LE(0xfffe,28);b.writeUInt16LE(9,30);b.writeUInt16LE(6,32);b.writeUInt32LE(1,44);b.writeUInt32LE(1,48);b.writeUInt32LE(4096,56);b.writeUInt32LE(mini?2:E,60);b.writeUInt32LE(mini?1:0,64);b.writeUInt32LE(E,68);b.fill(255,76,512);b.writeUInt32LE(0,76);
+ const fat=b.subarray(512,1024);fat.fill(255);fat.writeUInt32LE(0xfffffffd,0);fat.writeUInt32LE(E,4);
+ function dir(off,n,t,start,size){const a=Buffer.from(n+'\0','utf16le');a.copy(b,off);b.writeUInt16LE(a.length,off+64);b[off+66]=t;b.writeUInt32LE(start,off+116);b.writeUInt32LE(size,off+120);}
+ if(mini){
+  const count=Math.ceil(book.length/64);fat.writeUInt32LE(E,8);fat.writeUInt32LE(E,12);dir(1024,'Root Entry',5,3,count*64);dir(1152,'Workbook',2,0,book.length);
+  const mf=b.subarray(1536,2048);mf.fill(255);for(let i=0;i<count;i++)mf.writeUInt32LE(i===count-1?E:i+1,i*4);book.copy(b,2048);
+ }else{
+  dir(1024,'Root Entry',5,E,0);dir(1152,'Workbook',2,2,4096);for(let i=2;i<10;i++)fat.writeUInt32LE(i===9?E:i+1,i*4);book.copy(b,1536);
+ }
+ return b;
+}
+test('C42 retained exact KMB envelope and legacy MAR_2026 semantics, observation-time proof preserved',()=>{
+ const x=ownerFixture(),day=x.p.date,stamp=Date.parse('2026-12-31T09:00:00+09:00');
+ const b=c42KmbWorkbook(false,false,[['2026/12/29',1400],['2026/12/30',1401]]);
+ const envelope={schema:'KMB_DATED_MAR_2026_V1',target:day,htmlUrl:'https://www.kmbco.com/kor/rate/financial_rate.do',
+  html:null,periodXls:{base64:b.toString('base64'),sha:hash(b)}};
+ const bytes=Buffer.from(JSON.stringify(envelope)),cfg={epoch:'synthetic-original',projectId:'synthetic-project-12345',cloudAppId:'synthetic-app-123456',packageSha:hash('old-package')};
+ const objects=new Map(),put=(kind,body)=>{const text=JSON.stringify({...cfg,kind,...body}),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json',ref={id:'synthetic-old-record-'+String(objects.size+1),name,sha};objects.set(ref.id,{name,text});return ref};
+ const src={manifestSha:hash('prior')},cal=hash('calendar'),observedAt=new Date(stamp).toISOString();
+ const rawRef=put('kmb-fx-source',{expectedSource:src,target:day,scope:'KMB_MAR_SOURCE_ONLY',sourceMode:'KMB_DATED_HTML_MAR_2026',provider:'KMB_MAR_2026',
+  observedAt,calendarEvidenceSha:cal,closed:[],base64:bytes.toString('base64'),rawSha:hash(bytes),responseBytes:bytes.length});
+ const policyRef=put('joint-year-end-policy-734',{scope:'synthetic'});
+ const observationRef=put('joint-cash-kmb-observation-734',{scope:'EXACT_KMB_MAR_YEAR_END_OBSERVATION',ratePublicationClaim:'OBSERVED_OFFICIAL_ROW_NOT_EXACT_RELEASE_TIMESTAMP',
+  date:day,rawRef,policyRef,source:src,rawSha:hash(bytes),observedAt,calendarSha:cal});
+ const pin={rawRef,policyRef,observationRef};
+ const env={hash,now:()=>stamp+1000,get:()=>null,readAppData:r=>objects.get(r.id)};
+ const reader=ctx._makeC42LegacySourceReader734_(env,cfg,{hashBytes:hash,readPrivateRaw:()=>{throw Error('NOT_NEEDED')},decodeRaw:b=>b.toString(),
+  decodeBase64:s=>Buffer.from(s,'base64'),resolveOriginalPrior:()=>null,
+  verifyKmbObservationPolicy:(w,r,p,s,exact)=>c(exact)===c(pin)&&p.sha===policyRef.sha&&w.rawSha===r.rawSha});
+ const spec={...x.spec('USD','KMB'),contractSha:policyRef.sha,calendarSha:cal,method:'MAR',validFrom:'2026-01-01',validUntil:'2026-12-31',closed:[]};
+ const got=reader.read(spec,pin);assert.equal(got.rawFormat,'KMB_DATED_ENVELOPE');assert.equal(got.publishedAt,null);assert.equal(got.availableBy,stamp);
+ assert.throws(()=>reader.read({...spec,calendarSha:hash('other')},pin),/KMB_POLICY/);
+ x.p.requireFx=true;x.p.calendar.push(spec);x.env.t=stamp+1000;
+ x.io.receive=s=>s.source==='KMB'?reader.read(s,pin):{status:200,asset:s.asset,provider:'NH',contractSha:s.contractSha,observedAt:x.env.t,
+  publishedAt:x.env.t-100,bytes:Buffer.from(JSON.stringify({Output_0:[{iem_cd:s.asset,bsop_date:day,stck_clpr:120}]})),unadjustedVerified:true};
+ assert.equal(x.run().financial,'READ_BACK');
+ eq(x.owner().restore(x.env.state.head).components.fx.data,[[day,'USD',1401,'KMB','MAR_2026']]);
+});
+
+test('C42 prepare and host integrate exact archive, full global trade ID, explicit shadow evidence and role-bound inactive grant',()=>{
+ const x=legacyPortFixture(),capture=x.legacy.capture(),compiler=ctx._makeC42ConnectionPlan734_(hash),idx=compiler.index(capture),
+  cfg={epoch:'candidate_123456789012',projectId:'synthetic-project',scope:'C4_ISOLATED734'},
+  shadow={verified:true,readOnly:true,scope:'C42_INACTIVE_BASELINE',basisSha:capture.basisSha,snapshotDigest:capture.basis.snapshotDigest,ledgerRoot:idx.ledgerRoot,
+   head:{kind:'monthCommit',sha:hash('shadow-head'),id:'synthetic-shadow-123456'},date:capture.basis.latest,externalRestoreSha:hash('external'),displayParitySha:hash('display')};
+ const date='2026-12-02',roles={dispatch:'test-dispatch',backup:'test-backup',control:'test-control'};
+ const s={asset:'005930',source:'NH',date,sourceDate:date,session:'OPEN',firstDue:Date.parse(date+'T16:00:00+09:00'),
+  retryMs:120000,pollCostMs:1000,contractSha:hash('contract'),calendarSha:hash('calendar')};
+ const obligation={scope:'C42_EXACT_SOURCE_OBLIGATION',basisSha:capture.basisSha,base:shadow.head,date,requireFx:false,calendar:[s]};
+ const request={scope:'C42_PREPARE_READ_ONLY',archive:x.proof,shadow,obligation,roles};
+ let readArchive=0;
+ const io={hash,legacy:x.legacy,verifyReadPermit:r=>r===request,verifyReadScope:r=>r===x.proof?r:null,readArchive:()=>{readArchive++;return x.stored},
+  verifyShadow:(v,b,stage)=>c(v)===c(shadow)&&b.basisSha===capture.basisSha&&stage.status==='EXACT_ARCHIVE',
+  verifyObligation:(v,b,s)=>c(v)===c(obligation)&&b.basisSha===capture.basisSha&&c(s)===c(shadow)};
+ const prep=ctx._makeC42ReleasePreparation734_(io,cfg);
+ assert.throws(()=>prep.prepare({...request}),/PERMIT/);
+ const old=x.writes(),r=prep.prepare(request);assert.equal(r.summary.status,'PREPARED_INACTIVE');assert.equal(readArchive,1);assert.equal(x.writes(),old);
+ const p=r.prepared,compiled=p.compiled;assert.equal(compiled.plan.date,date);assert.equal(compiled.plan.inputs.ledger.length,1);
+ const rows=compiled.plan.inputs.ledger,keys=rows.map(x=>x[13]);assert.equal(compiled.idx.verifyGlobalIds(keys,'2026-12',compiled.idx.ledgerRoot,rows),true);
+ const altered=clone(rows);altered[0][5]++;assert.equal(compiled.idx.verifyGlobalIds(keys,'2026-12',compiled.idx.ledgerRoot,altered),false);
+ assert.throws(()=>compiler.compile(capture,r.stage,{...shadow,externalRestoreSha:hash('bad')},obligation,io.verifyObligation,io.verifyShadow),/SHADOW/);
+ const t=Date.parse(date+'T17:00:00+09:00'),grantBody={scope:cfg.scope,epoch:cfg.epoch,releaseSha:p.releaseSha,planSha:compiled.planSha,
+  verified:true,pending:false,from:t-1000,until:t+1000,physical:[roles.dispatch,roles.backup,roles.control],backupUid:roles.backup,
+  collect:true,finance:true,backup:true,revision:1,controlDue:t+1000,auditDue:t+1000};
+ const a={...grantBody,grantSha:hash(c(grantBody))};
+ let n=t,fence={scope:'C42_INACTIVE_FENCE',releaseSha:p.releaseSha,captureSha:p.captureSha,candidateIsolated:true,productionWriteOpen:false,pending:false};
+ const approval={scope:'C42_ACCEPT_INACTIVE_RELEASE',ownerApproved:true,releaseSha:p.releaseSha,grantSha:a.grantSha,approvedAt:a.from,expiresAt:t+1000};
+ const host=ctx._makeC42InactiveHost734_(cfg,{hash,now:()=>n,isOwner:()=>true,readCandidateApproval:()=>approval,verifyCandidateApproval:v=>v===approval,
+  readFence:()=>fence,readCandidateNavGroup:()=>null,measure:()=>true,verifyReadScope:io.verifyReadScope,readArchive:io.readArchive,
+  display:{authenticate:k=>k==='device',readMonthPointer:()=>null,readDividendsMonth:()=>null}},p);
+ assert.equal(host.verifyOwnerGrant(a,{triggerUid:roles.control}),false);
+ assert.equal(host.verifyOwnerGrant({...a,planSha:hash('wrong')},{triggerUid:roles.dispatch}),false);
+ assert.equal(host.verifyOwnerGrant(a,{triggerUid:roles.backup}),true);assert.throws(()=>host.receive(s),/FENCE/);
+ assert.equal(host.verifyOwnerGrant(a,{triggerUid:roles.dispatch}),true);assert.equal(host.recheckFence(a),true);
+ assert.equal(host.receive(s).status,503); // absence is not a fabricated unpublished result
+ eq(host.readPlan(compiled.planSha),compiled.plan);
+ assert.throws(()=>host.readPlan(hash('other')),/PLAN/);
+ fence={...fence,productionWriteOpen:true};assert.equal(host.recheckFence(a),false);assert.throws(()=>host.receive(s),/FENCE/);
+ fence={...fence,productionWriteOpen:false};n=t+1001;assert.equal(host.verifyOwnerGrant(a,{triggerUid:roles.dispatch}),false);
+});
+
+test('C42 monthly display reads only current projection, no source calls; cutoff/legacy fallback and exact external parity',()=>{
+ const x=ownerFixture(20),p=x.p;
+ // 18th and 20th are synthetic dates, validation uses an explicit mock calendar.
+ const days=['2026-12-21','2026-12-22','2026-12-23','2026-12-24','2026-12-28','2026-12-29','2026-12-30'];
+ for(const r of p.inputs.ledger)r[0]=days[0];
+ for(const d of days){
+  p.date=d;p.genesis=!x.env.state;p.base=x.env.state?.head??null;
+  for(const s of p.calendar)s.date=s.sourceDate=d;
+  assert.equal(x.run().financial,'READ_BACK');
+  const m=JSON.parse(x.f.texts.get(x.env.state.head.id)).body;p.inputs.closingPrices.push(...m.period.closingPrices.data.filter(r=>r[0]===d));
+ }
+ const before=Object.values(x.f.calls).reduce((a,b)=>a+b),provider=x.calls.length;
+ const api=x.owner(),v=api.request({action:'MONTH',token:'device',month:'2026-12'});
+ const cost=Object.values(x.f.calls).reduce((a,b)=>a+b)-before;
+ assert.equal(v.trades.length,20);assert.equal(v.history.length,7);assert.equal(x.calls.length,provider);
+ const control=clone(x.env.state),projection=control.view.monthProjectionSha;
+ assert.ok(projection);assert.equal(cost,2);
+ const previous=Object.values(x.f.calls).reduce((a,b)=>a+b);delete x.env.state.view.monthProjectionSha;
+ eq(api.request({action:'MONTH',token:'device',month:'2026-12'}),v);
+ const legacyPath=Object.values(x.f.calls).reduce((a,b)=>a+b)-previous;
+ x.env.state=clone(control);
+ const latest=api.request({action:'LATEST',token:'device'});assert.equal(latest.view.monthProjection,undefined);
+ if(control.view.monthProjection){x.env.state.view.monthProjection.rows[0][5]++;assert.throws(()=>api.request({action:'MONTH',token:'device',month:'2026-12'}),/MONTH_PROJECTION/);x.env.state=clone(control);}
+ eq(api.restore(control.head).monthProjection.trades,v.trades);
+ console.log('C42_MONTH_VIEW_COST',JSON.stringify({legacyPath,projection:cost,storage:control.view.monthProjectionStorage,compactBytes:control.view.monthProjection?Buffer.byteLength(c(control.view.monthProjection)):0}));
+});
+
+test('C42 inline external-only window cursor eliminates duplicate local pointer; old cursor and new cursor both resume',()=>{
+ const x=ownerFixture(18);
+ for(let i=0;i<18;i++){x.p.calendar[i].firstDue=x.env.t+i*1000;}
+ for(let i=0;i<18;i++){x.run(1);x.env.t+=1000;}
+ const before=Object.values(x.f.calls).reduce((a,b)=>a+b);x.run();
+ let cursor=x.env.state.sweep.proofPage;
+ assert.equal(cursor.kind,'backupWindowCursor');
+ assert.equal([...x.f.files.values()].filter(f=>f.name?.includes('-backupProofPage-')).length,0);
+ // Rehydrate precisely the old primary-pointer format, as if resuming an
+ // earlier candidate. This object is derived, not independent evidence.
+ const body={coverage:cursor.coverage,end:cursor.end,link:cursor.link,before:null},
+  text=c({epoch:x.f.cfg.epoch,kind:'backupProofPage',body}),sha=hash(text);
+ const f=x.f.io.create('portfolio-c4-'+x.f.cfg.epoch+'-backupProofPage-'+sha+'.json',text,'appDataFolder');
+ x.env.state.sweep.proofPage={kind:'backupProofPage',sha,id:f.id};
+ x.run();assert.equal(x.env.state.sweep.proofPage.kind,'backupWindowCursor');
+ let ticks=2;while(x.run().backupPending)assert.ok(++ticks<12);
+ assert.equal(x.owner().restore(x.env.state.head).display.latest.count,18);
+ assert.equal(x.env.count,1);
+ console.log('C42_CURSOR_RECOVERY_COST',JSON.stringify({calls:Object.values(x.f.calls).reduce((a,b)=>a+b)-before,ticks}));
+});
+
+// Old KOFIA exact official display replay uses the original three anchors.
+for(const name of ['_normalizeIndependentNavExtract734_']){
+ const src=load('confirmed-source-publication').split('function '+name+'(')[1].split('\n}')[0];
+ vm.runInContext('function '+name+'('+src+'\n}',ctx);
+}
+test('C42 retained KOFIA same-day official display: legacy class, three anchors, exact observed evidence',()=>{
+ for(const kb of [true,false]){
+ const code=kb?'F00002':'F00001',provider=kb?'KB_VALUE_ST':'HANWHA_2045_CRPE',isin=kb?'KR5223AQ0185':'K55213C50702';
+ const x=ownerFixture(),f=x.p.inputs,day=x.p.date,priorDay='2026-12-29',stamp=x.env.t;
+ const data=clone(f);for(const r of data.ledger)r[0]=priorDay;
+ data.closingPrices=[[priorDay,'100000','Synthetic 0',110,'','NH_CLOSE']];
+ data.fx=[[priorDay,'USD',1400,'KMB','MAR_2026']];
+ data.ledger.push([priorDay,'buy','','Fund',code,1,1000,'펀드','',0,'','','','fund-buy']);
+ data.fundUnits=[[code,'Fund',provider,'2026-12-24',1000,'']];
+ data.referenceData.codeRows.push([code,'Fund','펀드','','KRW','KRX']);
+ const dates=['2026-12-24','2026-12-28','2026-12-29'];
+ data.nav=dates.map(t=>[t,code,'Fund',1000,t,1000,1000,'',provider]);
+ // The original source bundle can be verified without claiming the old
+ // historical snapshot already had a newly published NAV.
+ const prior=migrationBaseline(data,priorDay).bundle,source=ctx._confirmedInputManifest_(prior,hash).source;
+ const cfg={epoch:'synthetic-original',projectId:'synthetic-project-12345',cloudAppId:'synthetic-app-123456',packageSha:hash('old-package')};
+ const cal=hash('nav-calendar'),job={kind:'NAV',code,from:day,to:day,runDate:day,runDayStatus:'OPEN',calendarEvidenceSha:cal,
+  navCalendarEvidenceSha:cal,navObservationThrough:'2026-12-31',sameDayObservation:true,closed:[]};
+ const spec={kind:'NAV',code:job.code,from:day,to:day},jobSha=hash(c(spec));
+ const str=JSON.stringify({schema:'KOFIA_PUBLIC_DISCLOSURE_V1',captureType:'RENDERED_OFFICIAL_TABLE_ROWS',
+  sourceUrl:'https://dis.kofia.or.kr/websquare/index.jsp?w2xPath=/wq/fundann/DISFundStdPrcStut.xml&divisionId=MDIS01004002000000&serviceId=SDIS01004002000',
+  isin,shortCode:kb?'AQ018':'C5070',fundName:kb?'KB 밸류 포커스 소득공제 증권 전환형 자투자신탁(주식) S-T':'한화 LIFEPLUS 적격TDF 2045 증권 투자신탁(주식혼합-재간접형) C-RPE(퇴직연금)',targetDate:day,observedAt:new Date(stamp).toISOString(),
+  visibleRows:[...dates,day].map(t=>t.replaceAll('-','/')+' 1000 '+'0 '.repeat(8)+isin)});
+ const bytes=Buffer.from(str),result=ctx._parseKofiaHanwhaDisclosure734_({today:day,code:job.code,from:day,to:day,closed:[],sameDayObservation:true},prior,{hash,hashBytes:hash},str,stamp);
+ result.retained=[{provider:result.provider,date:day,scope:code+'R1',rawSha:hash(bytes),evidenceType:'RENDERED_OFFICIAL_TABLE_ROWS',url:result.sourceUrl,ref:'kofia-raw'}];
+ const objects=new Map(),put=(kind,body)=>{const text=JSON.stringify({...cfg,kind,...body}),sha=hash(text),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json',ref={id:'synthetic-old-record-'+String(objects.size+1),name,sha};objects.set(ref.id,{name,text});return ref};
+ const planRef=put('market-source-plan',{ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',notBefore:stamp-3600000,expiresAt:stamp+3600000,jobs:[job],rollingApproval:{fixture:true}});
+ const receiptRef=put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,outcome:'SOURCE_ONLY',planSha:planRef.sha,source,job:spec,jobSha,observedAt:stamp,result});
+ const env={hash,now:()=>stamp+1000,get:()=>JSON.stringify(receiptRef),readAppData:r=>objects.get(r.id)};
+ const adapter=ctx._makeC42LegacySourceReader734_(env,cfg,{hashBytes:hash,readPrivateRaw:()=>bytes,decodeRaw:b=>b.toString(),resolveOriginalPrior:()=>prior});
+ const s={...x.spec(code,'KOFIA'),contractSha:hash(c(['KOFIA_OFFICIAL_DISPLAY',code,result.classId,cal])),calendarSha:cal,firstDue:stamp-3600000};
+ const out=adapter.read(s,{planRef,receiptRef,jobSha,job});
+ assert.equal(out.publishedAt,null);assert.equal(out.availableBy,stamp);assert.equal(hash(out.bytes),hash(bytes));
+ assert.throws(()=>adapter.read({...s,sourceDate:'2026-12-29'},{planRef,receiptRef,jobSha,job}),/NAV_SCOPE/);
+ }
+});
+
+test('C42 mixed legacy archive to isolated candidate successor: exact prior rows, roles, retained provider evidence and independent recovery',()=>{
+ const f=retainedNhFixture(),x=f.x,prior=f.prior,anchor='2026-12-29',target='2026-12-30';
+ x.f.cfg.epoch='candidate_123456789012';const cfg={epoch:x.f.cfg.epoch,projectId:'synthetic-project',scope:'C4_ISOLATED734'};
+ const priorData=Object.fromEntries(Object.entries(prior.inputs).map(([k,v])=>[k,clone(v.data)]));
+ x.p.date=anchor;x.p.inputs=clone(priorData);x.p.inputs.closingPrices=[];
+ for(const s of x.p.calendar){s.date=s.sourceDate=anchor;}
+ x.io.receive=s=>({status:200,provider:'NH',asset:s.asset,contractSha:s.contractSha,observedAt:x.env.t,publishedAt:x.env.t-100,
+  bytes:Buffer.from(JSON.stringify({Output_0:[{iem_cd:s.asset,bsop_date:anchor,stck_clpr:110}]})),unadjustedVerified:true});
+ assert.equal(x.run().financial,'READ_BACK');
+ const head=x.env.state.head,baseline=x.owner().restore(head),old=migrationBaseline(priorData,anchor);
+ eq(baseline.result.rows,old.snapshot.rows);
+ for(const k of Object.keys(prior.inputs))eq(baseline.components[k].data,prior.inputs[k].data);
+ const stored=legacyPortFixture(old),capture=stored.legacy.capture(),compiler=ctx._makeC42ConnectionPlan734_(hash),idx=compiler.index(capture);
+ const shadow={scope:'C42_INACTIVE_BASELINE',verified:true,readOnly:true,basisSha:capture.basisSha,snapshotDigest:capture.basis.snapshotDigest,ledgerRoot:idx.ledgerRoot,
+  head,date:anchor,externalRestoreSha:hash(c(baseline.manifest)),displayParitySha:hash(c([baseline.result.rows,old.snapshot.rows]))};
+ const roles={dispatch:'mixed-dispatch',backup:'mixed-backup',control:'mixed-control'};
+ const obligation={scope:'C42_EXACT_SOURCE_OBLIGATION',basisSha:capture.basisSha,base:head,date:target,requireFx:false,calendar:f.specs.map(s=>({...s,retained:f.pin}))};
+ const request={scope:'C42_PREPARE_READ_ONLY',archive:stored.proof,shadow,obligation,roles};
+ const preparation=ctx._makeC42ReleasePreparation734_({hash,legacy:stored.legacy,verifyReadPermit:r=>r===request,
+  verifyReadScope:r=>r===stored.proof?r:null,readArchive:()=>stored.stored,
+  verifyShadow:(s,b)=>c(s)===c(shadow)&&b.basis.snapshotDigest===old.snapshot.digest&&
+   c(x.owner().restore(head).result.rows)===c(old.snapshot.rows),
+  verifyObligation:v=>c(v)===c(obligation)},cfg).prepare(request);
+ assert.equal(preparation.summary.status,'PREPARED_INACTIVE');
+ const p=preparation.prepared,baseAuth=x.io.authority(),t=x.env.t;
+ const body={...baseAuth,scope:cfg.scope,epoch:cfg.epoch,releaseSha:p.releaseSha,planSha:p.planSha,physical:[roles.dispatch,roles.backup,roles.control],backupUid:roles.backup};
+ delete body.grantSha;const a={...body,grantSha:hash(c(body))};
+ const approval={scope:'C42_ACCEPT_INACTIVE_RELEASE',ownerApproved:true,releaseSha:p.releaseSha,grantSha:a.grantSha,approvedAt:a.from,expiresAt:a.until};
+ const fence={scope:'C42_INACTIVE_FENCE',releaseSha:p.releaseSha,captureSha:p.captureSha,candidateIsolated:true,productionWriteOpen:false,pending:false};
+ const host=ctx._makeC42InactiveHost734_(cfg,{hash,now:()=>t,isOwner:()=>true,readCandidateApproval:()=>approval,verifyCandidateApproval:v=>v===approval,
+  readFence:()=>fence,readCandidateNavGroup:()=>null,measure:()=>true,verifyReadScope:r=>r,readArchive:()=>stored.stored,
+  sourceReader:f.reader,display:x.io.display},p);
+ x.io.authority=()=>{assert.equal(host.verifyOwnerGrant(a,{triggerUid:roles.dispatch}),true);return a};
+ x.io.current=()=>host.recheckFence(a);x.io.readPlan=host.readPlan;x.io.verifyGlobalIds=host.verifyGlobalIds;
+ x.io.readHistoricalNavGroups=host.readHistoricalNavGroups;x.io.receive=host.receive;
+ const before=stored.writes();assert.equal(x.run().financial,'READ_BACK');assert.equal(stored.writes(),before);
+ const next=x.env.state.head,anchorRef=x.env.state.backedReceipt;
+ for(const [id,v] of x.f.files)if(v.spaces?.includes('appDataFolder')){x.f.files.delete(id);x.f.texts.delete(id)}
+ x.env.state=null;const restored=x.owner().restore(next,anchorRef);
+ assert.equal(restored.display.latest.value,2400);
+ assert.equal(restored.display.history.length,2);
+ assert.ok(restored.components.closingPrices.data.every(r=>r[5]==='NH_CLOSE'));
+ assert.equal(restored.manifest.sourceRefs.filter(r=>r.kind==='rawReceiptSet').length,1);
+ eq(f.reads(),{record:2,raw:2,prior:1});
+});
+
+test('C42 fragmented cursor meter: identical 18-source workload, bounded durable backup and independent restore',()=>{
+ const x=ownerFixture(18);
+ for(let i=0;i<18;i++)x.p.calendar[i].firstDue=x.env.t+i*1000;
+ for(let i=0;i<18;i++){x.run(1);x.env.t+=1000;}
+ const start=Object.values(x.f.calls).reduce((a,b)=>a+b),t=performance.now();let n=0,y;
+ do{y=x.run();assert.ok(++n<=10);}while(y.backupPending);
+ const end=Object.values(x.f.calls).reduce((a,b)=>a+b);
+ const localCursor=[...x.f.files.values()].filter(f=>f.name?.includes('-backupProofPage-')).length;
+ const restored=x.owner().restore(x.env.state.head);
+ assert.equal(restored.manifest.sourceRefs.length,36);assert.equal(restored.display.latest.count,18);assert.equal(x.env.count,1);assert.equal(x.calls.length,18);
+ console.log('C42_FRAGMENT_METER',JSON.stringify({calls:end-start,localCursor,rounds:n,elapsed:performance.now()-t}));
+});
+test('C42 shadow proof checks complete restored legacy archive and exact external checkpoint rather than accepting claimed parity',()=>{
+ const f=retainedNhFixture(),x=f.x,anchor='2026-12-29',priorData=Object.fromEntries(Object.entries(f.prior.inputs).map(([k,v])=>[k,clone(v.data)]));
+ x.p.date=anchor;x.p.inputs=clone(priorData);x.p.inputs.closingPrices=[];
+ for(const s of x.p.calendar)s.date=s.sourceDate=anchor;
+ x.io.receive=s=>({status:200,provider:'NH',asset:s.asset,contractSha:s.contractSha,observedAt:x.env.t,publishedAt:x.env.t-100,
+  bytes:Buffer.from(JSON.stringify({Output_0:[{iem_cd:s.asset,bsop_date:anchor,stck_clpr:110}]})),unadjustedVerified:true});
+ assert.equal(x.run().financial,'READ_BACK');
+ const old=migrationBaseline(priorData,anchor),legacy=legacyPortFixture(old),capture=legacy.legacy.capture();
+ const migration=ctx._makeC4Migration734_({hash,verifyBaseline:()=>old},{epoch:'shadow-proof',ledgerSpan:'MONTH',rowsPerChunk:80});
+ const p=migration.plan(null),objects=new Map(p.objects.map(o=>[hash(c(o)),o]));
+ const stage={status:'EXACT_ARCHIVE',archiveSha:old.archiveSha},heads=[{month:anchor.slice(0,7),date:anchor,head:x.env.state.head,anchor:x.env.state.backedReceipt}];
+ const port={hash,readHistory:()=>migration.restore(p.manifest,p.manifestSha,r=>objects.get(r.sha)),restoreCheckpoint:(head,a)=>x.owner().restore(head,a)};
+ const verifier=ctx._makeC42ShadowBaselineProof734_(port),proof=verifier.prove(capture,stage,heads);
+ assert.equal(proof.verified,true);eq(proof.head,x.env.state.head);
+ const missing=()=>({...port.readHistory(),snapshot:{...old.snapshot,rows:[]}});
+ assert.throws(()=>ctx._makeC42ShadowBaselineProof734_({...port,readHistory:missing}).prove(capture,stage,heads),/HISTORY/);
+ assert.throws(()=>verifier.prove(capture,stage,[]),/COVERAGE/);
+ const invalid=()=>{const r=port.restoreCheckpoint(heads[0].head,heads[0].anchor);return {...r,result:{...r.result,rows:[]}}};
+ assert.throws(()=>ctx._makeC42ShadowBaselineProof734_({...port,restoreCheckpoint:invalid}).prove(capture,stage,heads),/PARITY/);
+});
+test('C42 damaged compact backup locator resets only derived debt and resumes independent proof',()=>{
+ const x=ownerFixture(18);for(let i=0;i<18;i++)x.p.calendar[i].firstDue=x.env.t+i*1000;
+ for(let i=0;i<18;i++){x.run(1);x.env.t+=1000;}
+ x.run();const head=x.env.state.head;assert.equal(x.env.state.sweep.proofPage.kind,'backupWindowCursor');
+ x.env.state.sweep.proofPage.coverage='malformed';
+ x.run();assert.equal(x.env.state.sweep.cursor,0);assert.equal(x.env.state.backed,null);eq(x.env.state.head,head);
+ let n=0;while(x.run().backupPending)assert.ok(++n<10);
+ assert.equal(x.env.count,1);eq(x.env.state.backed,head);assert.equal(x.owner().restore(head).display.latest.count,18);
 });

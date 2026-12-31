@@ -73,6 +73,17 @@ function _c4PeriodTrades734_(ledger,date){
   .map(r=>({date:r[0],tradeType:r[1],acct:r[2],name:r[3],code:r[4],qty:r[5],price:r[6],assetType:r[7],ratio:r[9],fractionalCash:r[10]}));
 }
 
+// Compact derived projection, not a duplicate ledger. Exact economic values
+// are kept in the immutable financial commit; this is rebuilt and checked on
+// independent restore. Column order is fixed. No trade IDs or raw source data.
+const C42_MONTH_TRADE_FIELDS_=['date','tradeType','acct','name','code','qty','price','assetType','ratio','fractionalCash'];
+function _c42MonthProjection734_(ledger,date){
+ return {schema:1,month:date.slice(0,7),date,rows:_c4PeriodTrades734_(ledger,date).map(r=>C42_MONTH_TRADE_FIELDS_.map(k=>r[k]))};
+}
+function _c42ProjectionTrades734_(p){
+ if(p?.schema!==1||!Array.isArray(p.rows)||!p.rows.every(r=>Array.isArray(r)&&r.length===C42_MONTH_TRADE_FIELDS_.length))throw Error('C42_MONTH_PROJECTION');
+ return p.rows.map(r=>Object.fromEntries(C42_MONTH_TRADE_FIELDS_.map((k,i)=>[k,r[i]])));
+}
 // Authenticated read-only API candidate. No provider, writer or triggers.
 // Month pointer adapter must use exact indexed month (not scan preceding years).
 function _makeC4ReadApi734_(io,cfg){
@@ -89,12 +100,30 @@ function _makeC4ReadApi734_(io,cfg){
   io.beginInvocation?.();const snap=io.readSnapshot?.(),head=snap?snap.head:io.readHead();if(!head)return {status:'WAIT',readOnly:true};
   const fast=req.action==='LATEST'?snap?.view:null;
   if(fast&&fast.headSha!==head.sha)fail('STALE_PROJECTION');
+  if(req.action==='MONTH'){
+   if(typeof req.month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(req.month))return {status:'INVALID_MONTH',readOnly:true};
+   const current=snap?.view;
+   if(current&&current.headSha!==head.sha)fail('STALE_PROJECTION');
+   // Historical pointers are separately verified by the exact month index;
+   // if unavailable, use the existing month manifest and delta expansion.
+   const historic=current?.month&&req.month<current.month?io.readMonthDisplayPointer?.(req.month):null;
+   const p=current?.month===req.month?current:(historic?.verified===true?historic:null);
+   if(p&&p.month===req.month&&/^[a-f0-9]{64}$/.test(p.monthProjectionSha??'')&&p.display?.kind==='display'&&(p.monthProjectionStorage==='DISPLAY'||p.monthProjectionStorage==='CONTROL'&&p.monthProjection)){
+    const v=read(p.display),m=p.monthProjectionStorage==='CONTROL'?p.monthProjection:v.monthProjection;
+    if(v.scope!=='C4_CANDIDATE_READ_ONLY'||v.month!==req.month||m?.month!==req.month||m.date!==p.ledgerCutoff||
+      !Array.isArray(m.rows)||io.hash(c(m))!==p.monthProjectionSha)fail('MONTH_PROJECTION');
+    const dividends=io.readDividendsMonth(req.month);
+    return {status:'OK',month:req.month,date:m.date,history:v.history,trades:_c42ProjectionTrades734_(m),
+     dividends:dividends?.verified===true?dividends.rows:null,dividendState:dividends?.verified===true?'VERIFIED':'UNCONFIRMED',readOnly:true,candidate:true};
+   }
+  }
   const m=fast?{schema:'C4_PACKED_COMMIT_V1',display:fast.display}:read(head);if(!['C4_MONTH_COMMIT_V1','C4_PACKED_COMMIT_V1'].includes(m.schema))fail('HEAD');
   if(req.action==='LATEST'){
    if(req.knownSha!==undefined&&(!/^[a-f0-9]{64}$/.test(req.knownSha)))return {status:'INVALID_CACHE_HINT',readOnly:true};
    if(req.knownSha===m.display.sha)return {status:'NOT_MODIFIED',sha:m.display.sha,readOnly:true,candidate:true};
    const view=read(m.display);if(view.scope!=='C4_CANDIDATE_READ_ONLY')fail('VIEW');
-   return {status:'OK',sha:m.display.sha,view,readOnly:true,candidate:true};
+   const {monthProjection,...publicView}=view;
+   return {status:'OK',sha:m.display.sha,view:publicView,readOnly:true,candidate:true};
   }
   if(typeof req.month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(req.month))return {status:'INVALID_MONTH',readOnly:true};
   const pointer=req.month===m.month?head:io.readMonthPointer(req.month);

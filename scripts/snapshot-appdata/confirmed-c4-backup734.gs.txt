@@ -109,7 +109,7 @@ function _makeC4Backup734_(transport,control,cfg){
   if(start){
    let page;
    try{
-    page=decode(storage.readLocal(j.proofPage));
+    page=j.proofPage?.kind==='backupWindowCursor'?j.proofPage:decode(storage.readLocal(j.proofPage));
     ok(page.coverage===coverage&&page.end===start&&page.link,'CURSOR');
     link=page.link;check=decode(storage.readExternal(link));
     ok(check.schema==='C41_PAGE'&&check.coverage===coverage&&check.end===start&&check.start>=0&&
@@ -123,7 +123,8 @@ function _makeC4Backup734_(transport,control,cfg){
    }
    const last=items.slice(check.start,start);
    if(storage.verifyExternalBatch(last).length!==last.length){
-    ok(control.rewind(j,check.start,page.before),'REWIND');
+    const previous=check.start===0?null:(page.before??{kind:'backupWindowCursor',coverage,end:check.start,link:check.link});
+    ok(control.rewind(j,check.start,previous),'REWIND');
     return {status:'RESUME',reason:'VERSION_DRIFT',candidate:true};
    }
   }
@@ -161,9 +162,11 @@ function _makeC4Backup734_(transport,control,cfg){
   const anchor={...r,externalId:saved.externalId,externalVersion:saved.externalVersion};
   if(done)ok(control.commitWindow(j,heads,anchor),'WINDOW_CAS');
   else{
-   const cursor={coverage,end,link:anchor,before:j.proofPage??null},ptr=ref('backupProofPage',cursor);
-   const local=storage.ensureLocal(ptr,c({epoch:cfg.epoch,kind:ptr.kind,body:cursor}));
-   ok(control.commitBackup(j,end,false,local.ref),'PAGE_CAS');
+   // The independent external page already contains the complete proof
+   // list, coverage and previous pinned link. Inline the small cursor in
+   // existing CAS; no duplicate primary pointer object or re-read.
+   const cursor={kind:'backupWindowCursor',coverage,end,link:anchor};
+   ok(control.commitBackup(j,end,false,cursor),'PAGE_CAS');
   }
   return {status:done?'BACKED_UP':'RESUME',generations:done?heads.length:0,reused:stable.length,written:slice.length-stable.length,candidate:true};
  }

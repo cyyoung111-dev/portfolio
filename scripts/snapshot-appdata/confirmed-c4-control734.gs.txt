@@ -8,19 +8,33 @@ function _makeC4Control734_(io,cfg){
  ok(cfg&&Number.isSafeInteger(cfg.pageSize)&&cfg.pageSize>=4&&cfg.pageSize<=12&&
   ['readControl','casControl','readCommit','putPage','readPage','verifyCommitScope'].every(k=>typeof io[k]==='function'),'PORT');
  const initial=()=>({schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null,...(cfg.requireReceipt?{backedReceipt:null}:{})});
- const receiptRef=r=>r&&r.kind==='backupReceipt'&&/^[a-f0-9]{64}$/.test(r.sha),proofPageRef=r=>r&&r.kind==='backupProofPage'&&/^[a-f0-9]{64}$/.test(r.sha);
+ const receiptRef=r=>r&&r.kind==='backupReceipt'&&/^[a-f0-9]{64}$/.test(r.sha);
+ const inlineCursor=r=>r?.kind==='backupWindowCursor'&&/^[a-f0-9]{64}$/.test(r.coverage)&&Number.isSafeInteger(r.end)&&r.end>0&&r.end<=552&&
+  receiptRef(r.link)&&/^[A-Za-z0-9_-]{15,180}$/.test(r.link.externalId??'')&&/^[0-9]{1,32}$/.test(r.link.externalVersion??'');
+ const proofPageRef=r=>r&&r.kind==='backupProofPage'&&/^[a-f0-9]{64}$/.test(r.sha)||inlineCursor(r);
+ const cursorMatches=(r,n)=>proofPageRef(r)&&(!inlineCursor(r)||r.end===n);
  function read(){
   const x=io.readControl()??initial();
   ok(x.schema==='C4_CONTROL_V1'&&(x.head===null||ref(x.head))&&(x.backed===null||ref(x.backed)),'STATE');
   if(cfg.requireReceipt)ok((x.backed===null&&x.backedReceipt===null)||(ref(x.backed)&&receiptRef(x.backedReceipt)),'RECEIPT_STATE');
+  // A damaged tagged *derived* inline cursor is not authority. Window
+  // verification resets it from exact head/backed; commits still validate it.
   if(x.sweep){
    const s=x.sweep;
    ok(ref(s.target)&&(s.scan===null||ref(s.scan))&&(s.stack===null||pageRef(s.stack))&&Array.isArray(s.page)&&s.page.length<=cfg.pageSize&&
-    s.page.every(ref)&&(s.active===null||ref(s.active))&&Number.isSafeInteger(s.cursor)&&s.cursor>=0&&['DISCOVER','DRAIN'].includes(s.phase)&&(!cfg.requireReceipt||s.proofPage===null||proofPageRef(s.proofPage)),'SWEEP');
+    s.page.every(ref)&&(s.active===null||ref(s.active))&&Number.isSafeInteger(s.cursor)&&s.cursor>=0&&['DISCOVER','DRAIN'].includes(s.phase)&&(!cfg.requireReceipt||s.proofPage===null||cursorMatches(s.proofPage,s.cursor)||s.proofPage?.kind==='backupWindowCursor'),'SWEEP');
   }
   return x;
  }
- function cas(before,after){return io.casControl(before,after)===true}
+ function cas(before,after){
+  // Derived UI shortcut may be omitted to protect the single bounded
+  // control record during a backup sweep. Financial commit/backup ACK and
+  // independent restoration are unchanged; MONTH falls back to exact data.
+  if(after.view?.monthProjection&&typeof io.bytes==='function'&&io.bytes(c(after))>6800){
+   const {monthProjection,...view}=after.view;after={...after,view};
+  }
+  return io.casControl(before,after)===true;
+ }
  function commitHead(expected,next,scope){
   ok(ref(next)&&scope&&same(scope.backup,next)&&io.verifyCommitScope(expected,next,scope)===true,'COMMIT_SCOPE');
   const before=read();
@@ -30,7 +44,12 @@ function _makeC4Control734_(io,cfg){
   ok(m&&same(m.previous,expected),'PREDECESSOR');
   // No backup queue mutation or provider read is required for financial commit.
   // An unbacked predecessor cannot block a newer verified valuation.
-  const projection=m.basisSha?{view:{headSha:next.sha,display:m.display,asOf:m.lastValuationDate,ledgerRoot:m.ledgerRoot}}:{};
+  const compact=scope.monthProjection;
+  if(m.monthProjectionStorage==='CONTROL')ok(compact&&typeof io.hash==='function'&&typeof io.bytes==='function'&&
+    io.hash(c(compact))===m.monthProjectionSha&&io.bytes(c(compact))<=1800,'MONTH_PROJECTION');
+  const projection=m.basisSha?{view:{headSha:next.sha,display:m.display,asOf:m.lastValuationDate,ledgerRoot:m.ledgerRoot,
+   month:m.month,ledgerCutoff:m.date,...(m.monthProjectionSha?{monthProjectionSha:m.monthProjectionSha,monthProjectionStorage:m.monthProjectionStorage}:{}) ,
+   ...(m.monthProjectionStorage==='CONTROL'?{monthProjection:compact}:{})}}:{};
   return cas(before,{...before,head:next,...projection});
  }
  function nextBackup(){
@@ -75,7 +94,7 @@ function _makeC4Control734_(io,cfg){
   if(!s||!s.active||!same(s.active,job.head)||s.cursor!==job.cursor||!Number.isSafeInteger(next)||next<job.cursor)return false;
   if(cfg.requireReceipt){
    ok(same(job.proofPage??null,s.proofPage??null),'PROOF_CURSOR');
-   ok(done?receiptRef(receipt):proofPageRef(receipt),'RECEIPT_REQUIRED');
+   ok(done?receiptRef(receipt):cursorMatches(receipt,next),'RECEIPT_REQUIRED');
   }
   if(!done)return cas(before,{...before,sweep:{...s,cursor:next,...(cfg.requireReceipt?{proofPage:receipt}:{})}});
   // Require exact predecessor of the active job to already be acknowledged.
@@ -104,7 +123,7 @@ function _makeC4Control734_(io,cfg){
  function rewind(job,cursor,proofPage){
   const before=read(),s=before.sweep;
   if(!s||!same(s.active,job.head)||s.cursor!==job.cursor||!same(s.proofPage,job.proofPage)||
-    !Number.isSafeInteger(cursor)||cursor<0||cursor>=job.cursor||!(cursor===0?proofPage===null:proofPageRef(proofPage)))return false;
+    !Number.isSafeInteger(cursor)||cursor<0||cursor>=job.cursor||!(cursor===0?proofPage===null:cursorMatches(proofPage,cursor)))return false;
   return cas(before,{...before,sweep:{...s,cursor,proofPage}});
  }
  function resetBackup(job){const before=read(),s=before.sweep;if(!s||!s.active||!same(s.active,job.head)||s.cursor!==job.cursor)return false;return cas(before,{...before,sweep:{...s,cursor:0,...(cfg.requireReceipt?{proofPage:null}:{})}})}

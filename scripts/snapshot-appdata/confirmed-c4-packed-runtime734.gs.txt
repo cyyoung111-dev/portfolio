@@ -116,9 +116,23 @@ function _makeC4PackedRuntime734_(io,cfg){
   const previousDisplay=p?read(p.display):null;
   const displayBody=!published&&p?previousDisplay:_makeC4CompactDisplay734_({date:w.date,month:m,rows:result.rows,
    attribution:result.attribution,account:account.projection,previous:previousDisplay});
+  let monthProjectionSha=null,monthProjectionStorage=null,compactProjection=null;
   if(w.basisSha&&published){
    displayBody.sourceDates=w.sourceDates;
    displayBody.valuationScope='CANDIDATE_COST_BASIS';
+   const monthProjection=_c42MonthProjection734_(inputData.ledger,w.date);
+   // Bounded projection in the existing immutable display; no new object.
+   // LATEST does not transmit these drilldown rows. Large months retain the
+   // exact old read path rather than risking the storage object limit.
+   const encoded=c(monthProjection);
+   if(encoded.length<=80000){
+    monthProjectionSha=io.hash(encoded);
+    // Common small months use the existing bounded CAS read projection, with
+    // only its digest in the immutable commit. No repeated trade bytes in
+    // daily display/backup. Large months use display or the exact old path.
+    if(typeof io.bytes==='function'&&io.bytes(encoded)<=1800){compactProjection=monthProjection;monthProjectionStorage='CONTROL';}
+    else{displayBody.monthProjection=monthProjection;monthProjectionStorage='DISPLAY';}
+   }
   }
   const display=!published&&p?p.display:put('display',displayBody);
 
@@ -130,6 +144,7 @@ function _makeC4PackedRuntime734_(io,cfg){
    manifest.lastValuationDate=published?w.date:previousDisplay.date;
    manifest.ledgerRoot=w.ledgerRoot;manifest.identity=w.identity;
    manifest.sourceDates=w.sourceDates;
+   if(monthProjectionSha){manifest.monthProjectionSha=monthProjectionSha;manifest.monthProjectionStorage=monthProjectionStorage;}
    if(p&&!roll&&w.date>p.date&&(p.deltaDepth||0)<6&&!seal){
     manifest.deltaDepth=(p.deltaDepth||0)+1;
     for(const [k,x] of Object.entries(period)){
@@ -144,7 +159,7 @@ function _makeC4PackedRuntime734_(io,cfg){
   // persist the backup obligation (or derive it from the committed chain).
   // Lost response is reconciled by reading the exact head, never a second write.
   let acknowledged=false;
-  try{acknowledged=io.commitHead(h??null,head,{backup:head,workSha:w.workSha,verifiedScope:w.scope})===true;}catch(_){}
+  try{acknowledged=io.commitHead(h??null,head,{backup:head,workSha:w.workSha,verifiedScope:w.scope,...(compactProjection?{monthProjection:compactProjection}:{})})===true;}catch(_){}
   if(!same(io.readHead(),head))return {status:'COMMIT_HELD',candidate:true};
   return {status:acknowledged?'COMMITTED':'RECONCILED',head,candidate:true};
  }
@@ -226,9 +241,17 @@ function _makeC4PackedRuntime734_(io,cfg){
   if(result.cutoffOnly)ok(!m.published&&m.sealed&&nextOpening&&result.rows.length===0&&m.lastValuationDate===display.date,'CUTOFF');
   else ok(same(replay.rows,result.rows)&&same(replay.attribution,result.attribution),'RESTORE_PARITY');
   if(nextOpening)ok(same(replay.opening,nextOpening),'RESTORE_PARITY');
+  let computedMonthProjection=null;
+  if(m.monthProjectionSha){
+   computedMonthProjection=_c42MonthProjection734_(components.ledger.data,m.date);
+   ok(m.published&&['CONTROL','DISPLAY'].includes(m.monthProjectionStorage)&&
+    (m.monthProjectionStorage!=='DISPLAY'||same(display.monthProjection,computedMonthProjection))&&
+    io.hash(c(computedMonthProjection))===m.monthProjectionSha,'RESTORE_MONTH_PROJECTION');
+  }
   if(m.published)ok(same(display.positions,result.rows.map(r=>r.slice(0,11)))&&display.date===m.date&&same(display.accountRows,account.projection.accountRows)&&same(display.unverifiedCodes,account.projection.unverifiedCodes),'RESTORE_DISPLAY');
 
-  return {head,manifest:m,components,opening,result,display,candidate:true,readOnly:true};
+  const {monthProjection,...publicDisplay}=display;
+  return {head,manifest:m,components,opening,result,display:publicDisplay,...(computedMonthProjection?{monthProjection:{month:computedMonthProjection.month,date:computedMonthProjection.date,trades:_c42ProjectionTrades734_(computedMonthProjection)}}:{}),candidate:true,readOnly:true};
  }
  function tick(req,limit=8){
   io.beginInvocation?.();const work=apply(req,true);
