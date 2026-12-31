@@ -89,3 +89,35 @@ synthetic positive or digest match alone does not verify a real archive.
 The historical source contract/host and actual generation 14→16 continuity
 remain unverified; the old operating C15 failure is not repaired or bypassed
 by this inactive candidate. No activation or live data modification.
+
+### C4.6 common execution admission: bounded fair work (2026-12-31 KST)
+
+Process re-review reproduced three structural failures in isolated fixtures:
+two allowed RAW jobs caused four calls if all were partial; RAW consuming
+41 seconds prevented the financial backup phase; 32 older due entries with
+90-second estimates exceeded the 50-second admission envelope and excluded
+the current valuation for three consecutive dispatcher runs.
+
+The integrated candidate now reserves a single most-recent admissible date
+and fills the remaining dispatch positions in historical due order. A
+compact per-month/per-day minimum source cost excludes only work that
+provably cannot fit the available execution window. Reconciliation and
+ready valuation/settlement are not excluded. A single month page is reused
+during selection. No source, date, or provider exception is introduced.
+
+Backup has one bounded attempt envelope and an explicit financial time
+slice when independent RAW work is due. Each partial/blocked RAW attempt
+consumes a slot. The financial packed runtime and its independent backup
+window observe the same admission guard before bounded reads, copy,
+readback, closure and ACK. Durable copies remain recoverable across a
+time-budget deferral; a partial response never advances the verified
+cursor. An independently failed financial phase is HELD and does not
+fabricate success or suppress independent RAW work. A shared backup
+date inventory is read once; no extra trigger or approval is added.
+A genuinely idle finance lane releases its unused object slots to RAW.
+
+These tests demonstrate control-flow and bounded admission, not provider
+latency or live throughput. A remote call already started can overrun;
+actual host binding must honor the phase deadline and measured call cost.
+The inactive candidate still requires actual host binding, historical
+proof and operational cutover authorization. No legacy operation changed.

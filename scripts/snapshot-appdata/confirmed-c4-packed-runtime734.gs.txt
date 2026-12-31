@@ -169,19 +169,26 @@ function _makeC4PackedRuntime734_(io,cfg){
   return {status:acknowledged?'COMMITTED':'RECONCILED',head,candidate:true};
  }
  function refs(m){return [m.opening,m.nextOpening,m.master,m.display,...m.sourceRefs,...m.navGroupRefs].filter(Boolean);}
- function backupStep(limit=8,sameRun=false){
+ function backupStep(limit=8,sameRun=false,budget=null){
+  const allow=()=>!budget||typeof budget.allow==='function'&&budget.allow()===true;
+  const deferred=()=>({status:'RESUME',reason:'TIME_BUDGET',candidate:true});
+  if(!allow())return deferred();
   if(!sameRun)io.beginInvocation?.();
   ok(Number.isSafeInteger(limit)&&limit>0&&limit<=16,'BACKUP_BUDGET');
   // Durable queue returns the next unbacked commit and the bounded cursor.
-  const job=io.nextBackup();if(!job)return {status:'IDLE',candidate:true};if(job.preparing===true)return {status:'RESUME',reason:'BACKUP_DISCOVERY',candidate:true};
+  const job=io.nextBackup(budget);if(!job)return {status:'IDLE',candidate:true};if(job.preparing===true)return {status:'RESUME',reason:'BACKUP_DISCOVERY',candidate:true};
   ok(validRef(job.head)&&Number.isSafeInteger(job.cursor)&&job.cursor>=0,'BACKUP_JOB');
+  if(!allow())return deferred();
   const m=verifyManifest(read(job.head));
   const items=[...new Map([...refs(m),job.head].map(r=>[r.sha,r])).values()];
-  if(io.window&&(job.cursor||items.length>limit||io.following().length)){
+  if(!allow())return deferred();
+  const following=io.window?io.following():[];
+  if(io.window&&(job.cursor||items.length>limit||following.length)){
    const group=(head,x)=>({head,previous:x.previous,month:x.month,members:[...new Set([...refs(x),head].map(r=>r.sha))]});
    const groups=[group(job.head,m)],index=new Map(items.map(r=>[r.sha,r]));
-   for(const head of io.following()){
+   for(const head of following){
     if(index.size>=48)break;
+    if(!allow())return deferred();
     const next=verifyManifest(read(head)),added=[...refs(next),head];
     const candidate=new Map(index);
     for(const r of added){
@@ -191,29 +198,38 @@ function _makeC4PackedRuntime734_(io,cfg){
     if(candidate.size>48)break;
     groups.push(group(head,next));for(const r of added)index.set(r.sha,r);
    }
-   if(groups.length>1||items.length>limit||job.cursor)return io.window(job,groups,[...index.values()],limit);
+   if(groups.length>1||items.length>limit||job.cursor)return allow()?io.window(job,groups,[...index.values()],limit,budget):deferred();
   }
   ok(job.cursor<=items.length,'BACKUP_CURSOR');
   const batch=items.slice(job.cursor,job.cursor+limit);
   // Stable proofs are bound independently to exact scope, immutable ref, hash
   // and external version. Batch version drift is not treated as success.
+  if(!allow())return deferred();
   const verified=io.verifyExternalBatch(batch);
   ok(Array.isArray(verified)&&verified.every(x=>batch.some(r=>same(r,x)))&&new Set(verified.map(r=>r.sha)).size===verified.length,'EXTERNAL_PROOF');
-  const pending=batch.filter(r=>!verified.some(x=>same(x,r))).map(ref=>({ref,text:encode(ref.kind,read(ref))}));
-  const saved=io.ensureExternalBatch?io.ensureExternalBatch(pending):pending.map(x=>io.ensureExternal(x.ref,x.text));
+  const pending=[];for(const ref of batch.filter(r=>!verified.some(x=>same(x,r)))){
+   if(!allow())return deferred();pending.push({ref,text:encode(ref.kind,read(ref))});
+  }
+  if(!allow())return deferred();
+  let saved;try{saved=io.ensureExternalBatch?io.ensureExternalBatch(pending,allow):[];}catch(e){if(budget&&e?.message==='C4_STORAGE_WRITE_SCOPE'&&!allow())return deferred();throw e;}
+  if(!io.ensureExternalBatch)for(const x of pending){if(!allow())return deferred();saved.push(io.ensureExternal(x.ref,x.text));}
   ok(Array.isArray(saved)&&saved.length===pending.length&&saved.every((v,i)=>v?.verified===true&&same(v.ref,pending[i].ref)&&v.text===pending[i].text),'EXTERNAL_WRITE');
   const reused=verified.length,written=saved.length;
   const next=job.cursor+batch.length,done=next===items.length;
   // Independent predecessor closure is required, not inferred from successful
   // copying of only the current refs. Adapter verifies old archive lineage.
   if(done){
-   const closure=io.verifyRestoreManifest(job.head,m,items);
+   if(!allow())return deferred();
+   const closure=io.verifyRestoreManifest(job.head,m,items,budget);
+   if(closure?.status==='DEFERRED')return deferred();
    if(closure?.status==='REVALIDATE'){
+    if(!allow())return deferred();
     ok(typeof io.resetBackup==='function'&&io.resetBackup(job)===true,'BACKUP_CURSOR_HELD');
     return {status:'RESUME',reason:'BACKUP_REVALIDATION',candidate:true};
    }
    ok(closure===true,'RESTORE_CLOSURE');
   }
+  if(!allow())return deferred();
   ok(io.commitBackup(job,next,done)===true,'BACKUP_CURSOR_HELD');
   return {status:done?'BACKED_UP':'RESUME',reused,written,candidate:true};
  }

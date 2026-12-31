@@ -56,7 +56,9 @@ function _makeC4Backup734_(transport,control,cfg){
   for(const r of verified){const p=known.get(r.sha);ok(p&&same(p.ref,r),'REUSE_PROOF');batch.set(r.sha,p);}
   return verified;
  }
- function verifyRestoreManifest(head,m,refs){
+ function verifyRestoreManifest(head,m,refs,budget=null){
+  const allow=()=>!budget||budget.allow?.()===true,defer=()=>({status:'DEFERRED'});
+  if(!allow())return defer();
   ok(job&&same(job.head,head)&&Array.isArray(refs)&&refs.length<=552,'JOB');
   loadPrior();
   if(!same(prior?.head??null,m.previous??null))fail('PREDECESSOR_RECEIPT');
@@ -66,6 +68,7 @@ function _makeC4Backup734_(transport,control,cfg){
   let page=job.proofPage??null,cursor=job.cursor,steps=0;const older=new Map();
   try{
    while(page){
+    if(!allow())return defer();
     if(++steps>552)fail('PROOF_CHAIN');
     const p=decode(storage.readLocal(page));
     ok(p?.schema==='C4_BACKUP_PROOF_PAGE_V1'&&same(p.head,head)&&p.end===cursor&&Number.isSafeInteger(p.start)&&p.start<p.end&&
@@ -77,6 +80,7 @@ function _makeC4Backup734_(transport,control,cfg){
   }catch(_){return {status:'REVALIDATE'};}
   const oldRefs=[...older.values()].map(x=>x.ref);
   for(let i=0;i<oldRefs.length;i+=16){
+   if(!allow())return defer();
    const a=oldRefs.slice(i,i+16),v=storage.verifyExternalBatch(a);
    if(v.length!==a.length)return {status:'REVALIDATE'};
   }
@@ -87,6 +91,7 @@ function _makeC4Backup734_(transport,control,cfg){
   const r=ref('backupReceipt',body),text=c({epoch:cfg.epoch,kind:r.kind,body});
   // The independent receipt's own exact-byte readback is required before
   // ACK; it has no primary dependency.
+  if(!allow())return defer();
   const saved=storage.ensureExternal(r,text);ok(saved.verified===true&&same(saved.ref,r)&&saved.text===text,'RECEIPT_READBACK');
   pendingReceipt={...r,externalId:saved.externalId,externalVersion:saved.externalVersion};return true;
  }
@@ -98,9 +103,12 @@ function _makeC4Backup734_(transport,control,cfg){
   const r=ref('backupProofPage',body),text=c({epoch:cfg.epoch,kind:r.kind,body}),saved=storage.ensureLocal(r,text);
   return control.commitBackup(j,next,false,saved.ref);
  }
- function window(j,groups,items,limit){
+ function window(j,groups,items,limit,budget=null){
+  const allow=()=>!budget||budget.allow?.()===true,defer=()=>({status:'RESUME',reason:'TIME_BUDGET',candidate:true});
+  if(!allow())return defer();
   ok(same(job,j)&&items.length<=552&&limit<=16&&j.cursor<items.length,'WINDOW');
   loadPrior();
+  if(!allow())return defer();
   const hash=x=>transport.hash(c(x)),heads=groups.map(g=>g.head);
   let previous=prior?.head??null;
   for(const g of groups){ok(same(g.previous,previous),'WINDOW_LINEAGE');previous=g.head;}
@@ -108,6 +116,7 @@ function _makeC4Backup734_(transport,control,cfg){
   let link=null,check;
   if(start){
    let page;
+   if(!allow())return defer();
    try{
     page=j.proofPage?.kind==='backupWindowCursor'?j.proofPage:decode(storage.readLocal(j.proofPage));
     ok(page.coverage===coverage&&page.end===start&&page.link,'CURSOR');
@@ -121,6 +130,7 @@ function _makeC4Backup734_(transport,control,cfg){
     ok(control.resetBackup(j),'RESET');
     return {status:'RESUME',reason:'PAGE_REDISCOVERY',candidate:true};
    }
+   if(!allow())return defer();
    const last=items.slice(check.start,start);
    if(storage.verifyExternalBatch(last).length!==last.length){
     const previous=check.start===0?null:(page.before??{kind:'backupWindowCursor',coverage,end:check.start,link:check.link});
@@ -128,8 +138,13 @@ function _makeC4Backup734_(transport,control,cfg){
     return {status:'RESUME',reason:'VERSION_DRIFT',candidate:true};
    }
   }
+  if(!allow())return defer();
   const slice=items.slice(start,start+limit),stable=verifyExternalBatch(slice);
-  storage.ensureExternalBatch(slice.filter(r=>!stable.some(x=>same(x,r))).map(ref=>({ref,text:storage.readLocal(ref)})));
+  const unresolved=[];for(const ref of slice.filter(r=>!stable.some(x=>same(x,r)))){
+   if(!allow())return defer();unresolved.push({ref,text:storage.readLocal(ref)});
+  }
+  if(!allow())return defer();
+  try{storage.ensureExternalBatch(unresolved,allow);}catch(e){if(budget&&e?.message==='C4_STORAGE_WRITE_SCOPE'&&!allow())return defer();throw e;}
   const proofs=slice.map(r=>batch.get(r.sha));
   ok(proofs.every((p,i)=>p&&same(p.ref,slice[i]))&&batch.size===slice.length,'MEMBERS');
   const end=start+slice.length,done=end===items.length;
@@ -139,6 +154,7 @@ function _makeC4Backup734_(transport,control,cfg){
   if(done&&link){
    let older=check,remaining=start;
    while(older){
+    if(!allow())return defer();
     ok(older.schema==='C41_PAGE'&&older.coverage===coverage&&older.end===remaining&&
       older.start>=0&&older.start<remaining&&older.proofs.length===remaining-older.start,'HISTORY');
     for(const [i,p] of older.proofs.entries()){
@@ -157,9 +173,11 @@ function _makeC4Backup734_(transport,control,cfg){
   }
   const body={...(shared.length?{shared}:{}),schema:done?'C41_WINDOW':'C41_PAGE',coverage,start,end,link,proofs,
    ...(done?{head:previous,groups,priorReceipt:j.previousReceipt,count:items.length,monthIndex:monthIndex()}:{})};
+  if(!allow())return defer();
   const r=ref('backupReceipt',body),text=c({epoch:cfg.epoch,kind:r.kind,body}),saved=storage.ensureExternal(r,text);
   ok(saved.verified&&saved.text===text,'WINDOW_READBACK');
   const anchor={...r,externalId:saved.externalId,externalVersion:saved.externalVersion};
+  if(!allow())return defer();
   if(done)ok(control.commitWindow(j,heads,anchor),'WINDOW_CAS');
   else{
    // The independent external page already contains the complete proof

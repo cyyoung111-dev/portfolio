@@ -3051,3 +3051,52 @@ test('C46 historical digest diagnostics preserve historical source and distingui
  v.proofs.ledger.rebinding=[];assert.equal(inspect(v).components[0].reason,'SCHEMA_REVIEW');
  delete q.rebinding;v.closeoutArchive.source={sourceGeneration:16,manifestSha:hash('new head')};assert.equal(inspect(v).status,'SOURCE_BINDING');
 });
+
+test('C46 shared backup budget counts partial attempts across dates instead of successful copies',()=>{
+ const f=c46IndexedFixture();
+ for(let i=0;i<2;i++){if(i)f.advance(86400000);const d=i?'2026-12-31':f.d,p=f.plan(d);
+  p.specs=[{...f.spec(d),asset:'005930',classId:'005930'},{...f.spec(d),asset:'000660',classId:'000660'}];p.planSha=f.engine.identity(p);
+  f.engine.register(f.g,p);f.engine.step(f.g,d,f.deadline());
+ }
+ let attempted=0;f.io.rawBackup=()=>{attempted++;return {verified:false,progress:null}};
+ const z=f.engine.rawBackupStep(f.g,{...f.deadline(),backupLimit:2});
+ assert.equal(attempted,2);assert.equal(z.attempted,2);assert.equal(z.copied,0);assert.equal(z.status,'RESUME');
+});
+test('C46 both backup lanes receive a bounded opportunity and independent failure cannot hide other progress',()=>{
+ const f=c46IndexedFixture();f.engine.register(f.g,f.plan());f.engine.step(f.g,f.d,f.deadline());
+ let fin=0,raw=0;f.rt.backupStep=(limit,sameRun,budget)=>{fin++;assert.equal(sameRun,true);assert.ok(budget.allow());assert.equal(limit,4);return {status:'RESUME'}};
+ f.io.rawBackup=()=>{raw++;f.advance(41000);return {verified:false,progress:null}};
+ const z=f.engine.run(f.g,{role:'BACKUP'},f.deadline());assert.equal(fin,1);assert.equal(raw,1);assert.equal(z.financial.status,'RESUME');
+ const g=c46IndexedFixture();g.engine.register(g.g,g.plan());g.engine.step(g.g,g.d,g.deadline());
+ g.rt.backupStep=()=>{throw Error('C4_STORAGE_HASH')};let count=0;g.io.rawBackup=()=>{count++;return {verified:false}};
+ const fail=g.engine.run(g.g,{role:'BACKUP'},g.deadline());assert.equal(fail.financial.status,'HELD');assert.equal(fail.financial.reason,'C4_STORAGE_HASH');assert.equal(count,1);
+});
+test('C46 over-budget historical work cannot permanently exclude exact latest valuation',()=>{
+ const f=c46IndexedFixture();
+ for(let i=0;i<32;i++){const d=new Date(Date.parse('2026-11-20T00:00:00Z')+i*86400000).toISOString().slice(0,10);
+  const p=f.plan(d,'old'+i);p.specs[0].costMs=90000;p.planSha=f.engine.identity(p);f.engine.register(f.g,p);}
+ f.engine.register(f.g,f.plan(f.d,'today'));
+ const r=f.engine.run(f.g,{role:'DISPATCH'},f.deadline());
+ assert.ok(r.out.some(x=>x.date===f.d));assert.equal(f.stats.query,1);assert.equal(f.day().valuation.status,'VERIFIED');
+ assert.equal(f.index.financeFrontier(),'2026-11-20');assert.equal(f.stats.headWrites,0);
+});
+test('C46 latest date reservation retains historical due-order service without extra source requests',()=>{
+ const f=c46IndexedFixture();
+ for(let i=0;i<3;i++){const d='2026-12-'+(27+i),p=f.plan(d,'old'+i);f.engine.register(f.g,p);}
+ f.engine.register(f.g,f.plan(f.d,'today'));
+ const a=f.index.dueDates(f.index.readGate(),f.g,3,50000);
+ eq(a,[f.d,'2026-12-27','2026-12-28']);
+ const z=f.engine.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(z.out[0].date,f.d);
+ assert.equal(f.stats.query,4);assert.equal(f.day().valuation.status,'VERIFIED');
+});
+
+test('C46 packed financial backup obeys shared admission and does not advance cursor on budget exhaustion',()=>{
+ const f=runtimeFixture(true),machine=ctx._makeC4PackedRuntime734_(f.io,{epoch:'synthetic-c4',requirePhysicalIds:true});
+ assert.equal(machine.backupStep(2,true,{allow:()=>false}).reason,'TIME_BUDGET');
+ assert.equal(f.stats.externalChecks,0);
+ const first=machine.apply(f.req(prev,segment(fixture(),null,prev),{migration:true,seal:true}));
+ assert.ok(['COMMITTED','RECONCILED'].includes(first.status));assert.equal(f.queue.length,1);
+ const prior=f.stats.externalChecks,result=machine.backupStep(2,true,{allow:()=>f.stats.externalChecks===prior});
+ assert.equal(result.reason,'TIME_BUDGET');assert.equal(f.queue[0].cursor,0);assert.equal(f.stats.externalWrites,0);
+ const retry=machine.backupStep(2,true,{allow:()=>true});assert.ok(['RESUME','BACKED_UP'].includes(retry.status));assert.ok(f.stats.externalWrites>0);
+});

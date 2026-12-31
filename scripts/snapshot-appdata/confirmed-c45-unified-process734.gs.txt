@@ -262,21 +262,22 @@ function _makeC45Unified734_(io,cfg,runtime){
   const ref=put('display',v.body,g,'VALUATION',ctx);
   return save(x.pointer,{...b,valuation:{status:'VERIFIED',ref,workSha:v.workSha,inputStamp:ctx.currentInputStamp}},g,'VALUATION',ctx);
  }
- function rawBackupStep(g,deadline){
+ function rawBackupStep(g,deadline,dates=null){
   if(!integrated)return {status:'IDLE'};
   const limit=Math.min(16,deadline.backupLimit??8),end=Math.min(deadline.hardEnd,deadline.claimUntil,deadline.leaseUntil)-deadline.saveReserveMs;
-  if(io.now()>=end)return {status:'WAIT_UNTIL',copied:0};
-  let copied=0;
-  for(const date of io.backupDates(g,limit)){
-   if(copied>=limit||io.now()>=end)break;
+  if(io.now()>=end)return {status:'WAIT_UNTIL',copied:0,attempted:0};
+  let copied=0,attempted=0;
+  for(const date of (dates??io.backupDates(g,limit)).slice(0,limit)){
+   if(attempted>=limit||io.now()>=end)break;
    let x=get(date);if(!x)continue;
    const b=x.body,ctx={date,planSha:b.planSha,generation:b.generation};
-   if(!check(g,'BACKUP',ctx))return {status:'BLOCKED',copied};
-   const jobs=(b.rawJobs??[]).filter(j=>j.status!=='VERIFIED'&&j.nextDue<=io.now()).slice(0,limit-copied);
+   if(!check(g,'BACKUP',ctx))return {status:'BLOCKED',copied,attempted};
+   const jobs=(b.rawJobs??[]).filter(j=>j.status!=='VERIFIED'&&j.nextDue<=io.now()).slice(0,limit-attempted);
    if(!jobs.length)continue;
    const out=new Map();
    for(const j of jobs){
-    if(io.now()>=end||!check(g,'BACKUP',ctx))break;
+    if(attempted>=limit||io.now()+(cfg.backupStepCostMs??10000)>end||!check(g,'BACKUP',ctx))break;
+    attempted++;
     let v;try{v=io.rawBackup(j.ref,g,ctx,end,j.progress)}catch(e){
      // Immutable evidence mismatch must not become a repeated external
      // query, but a transient service failure remains bounded retry.
@@ -288,18 +289,33 @@ function _makeC45Unified734_(io,cfg,runtime){
    }
    if(out.size){
     const z=save(x.pointer,{...b,rawJobs:b.rawJobs.map(j=>out.get(j.ref.sha)??j)},g,'BACKUP',ctx);
-    if(!['COMMITTED','READ_BACK'].includes(z.status))return {status:'RECONCILE',copied};
+    if(!['COMMITTED','READ_BACK'].includes(z.status))return {status:'RECONCILE',copied,attempted};
    }
   }
-  return {status:copied?'BACKED_UP':'IDLE',copied};
+  return {status:copied?'BACKED_UP':attempted?'RESUME':'IDLE',copied,attempted};
  }
  function run(g,event,deadline){
   if(!check(g,event?.role==='BACKUP'?'BACKUP':'DISPATCH',{}))return {status:'BLOCKED'};
   if(event?.role==='BACKUP'){
    if(!integrated)return runtime.backupStep(Math.min(16,deadline.backupLimit??8));
-   const raw=rawBackupStep(g,deadline),end=Math.min(deadline.hardEnd,deadline.claimUntil,deadline.leaseUntil);
-   if(io.now()+deadline.saveReserveMs+(cfg.backupStepCostMs??10000)>=end)return {status:'RESUME',raw};
-   const financial=runtime.backupStep(Math.min(16,deadline.backupLimit??8));
+   // One shared admission envelope for independent backup work. Bound actual
+   // attempts, not successes, and retain time for the other lane and final ACK.
+   const end=Math.min(deadline.hardEnd,deadline.claimUntil,deadline.leaseUntil),stop=end-deadline.saveReserveMs;
+   const total=Math.min(16,deadline.backupLimit??8),cost=cfg.backupStepCostMs??10000;
+   ok(num(total)&&total>=2&&num(cost)&&cost>0,'BACKUP_BUDGET');
+   const rawDates=io.backupDates(g,total),hasRaw=rawDates.length>0,available=Math.max(0,stop-io.now());
+   const cutoff=hasRaw?io.now()+Math.floor(available/2):stop;
+   const moneyLimit=hasRaw?Math.max(1,Math.floor(total/2)):total;
+   const allow=()=>io.now()+cost<=cutoff;
+   // Packed backup observes the same admission guard at every bounded phase.
+   // A long remote call can overrun, but cannot start a second phase afterward.
+   let financial={status:'RESUME',reason:'TIME_BUDGET'};
+   if(allow())try{financial=runtime.backupStep(moneyLimit,true,{allow,end:cutoff});}catch(e){
+    // A failed independent lane cannot claim closure or consume another lane's evidence.
+    financial={status:'HELD',reason:/^[A-Z0-9_]{1,100}$/.test(e?.message??'')?e.message:'BACKUP_PHASE_FAILED'};
+   }
+   const remaining=hasRaw?(financial.status==='IDLE'?total:total-moneyLimit):0;
+   const raw=remaining>0&&io.now()+cost<=stop?rawBackupStep(g,{...deadline,backupLimit:remaining},rawDates):{status:hasRaw?'WAIT_UNTIL':'IDLE',copied:0,attempted:0};
    let archive=null;
    if(typeof io.archiveCandidate==='function'&&typeof io.prepareArchive==='function'&&io.now()+deadline.saveReserveMs+(cfg.backupStepCostMs??10000)<end){
     const m=io.archiveCandidate(g);
@@ -313,7 +329,7 @@ function _makeC45Unified734_(io,cfg,runtime){
   if(event?.role!=='DISPATCH')return {status:'BLOCKED'};
   const gate=io.readGate(g);ok(gate?.verified===true&&num(gate.nextDue),'GATE');
   if(gate.nextDue>io.now())return {status:'IDLE'};
-  const dates=io.dueDates(gate,g,32);ok(Array.isArray(dates)&&dates.length<=32&&new Set(dates).size===dates.length&&dates.every(day),'DUE');
+  const dates=io.dueDates(gate,g,32,integrated?Math.max(0,Math.min(deadline.hardEnd,deadline.leaseUntil,deadline.claimUntil)-deadline.saveReserveMs-io.now()):null);ok(Array.isArray(dates)&&dates.length<=32&&new Set(dates).size===dates.length&&dates.every(day),'DUE');
   const out=[];let active=dates.slice(),steps=0;while(active.length&&steps<32){
    const again=[];for(const d of active){
     if(steps>=32||io.now()+deadline.saveReserveMs>=Math.min(deadline.hardEnd,deadline.leaseUntil,deadline.claimUntil))break;
@@ -366,32 +382,32 @@ function _makeC45IndexedState734_(io,cfg){
  function route(s){return h([s.source,s.route,s.contractSha,s.authorityGeneration])}
  function summary(b){
   ok(day(b.date)&&Array.isArray(b.items),'DAY');
-  let capture=max,finance=max;const routes=new Map(),integrated=cfg.integration==='C46';
+  let capture=max,finance=max,minSourceCost=max;const routes=new Map(),integrated=cfg.integration==='C46';
   if(b.finance?.status!=='VERIFIED'){
    if(b.items.every(i=>i.state==='VERIFIED'))finance=b.finance?.nextDue??0;
    else for(const i of b.items){
     if(i.state==='VERIFIED'||i.state==='BLOCKED')continue;
     if(i.attempt)capture=Math.min(capture,i.nextDue);
-    else {const k=route(i.spec);routes.set(k,Math.min(routes.get(k)??max,i.nextDue));}
+    else {const k=route(i.spec);routes.set(k,Math.min(routes.get(k)??max,i.nextDue));if(num(i.spec.costMs))minSourceCost=Math.min(minSourceCost,i.spec.costMs);}
    }
   }
   const base={capture,finance,earliest:b.finance?.status==='VERIFIED'?null:b.date,routes:[...routes.entries()].sort((a,b)=>a[0].localeCompare(b[0])),pending:b.finance?.status==='VERIFIED'?0:1};
   if(!integrated)return base;
   const jobs=b.rawJobs??[],pending=jobs.filter(j=>j.status!=='VERIFIED');
-  return {...base,valuation:b.items.every(i=>i.state==='VERIFIED')&&b.valuation?.status!=='VERIFIED'?b.valuation?.nextDue??0:max,
+  return {...base,minSourceCost,valuation:b.items.every(i=>i.state==='VERIFIED')&&b.valuation?.status!=='VERIFIED'?b.valuation?.nextDue??0:max,
    valuationPending:b.valuation?.status==='VERIFIED'?0:1,
    latest:b.valuation?.status==='VERIFIED'?{date:b.date,ref:b.valuation.ref,state:'VERIFIED'}:b.valuation?.priorRef?{date:b.date,ref:b.valuation.priorRef,state:'STALE'}:null,
    rawPending:pending.length,rawDue:Math.min(max,...pending.map(j=>j.nextDue))};
  }
  function mergeSummary(xs){
-  let capture=max,finance=max,pending=0,earliest=null,valuation=max,valuationPending=0,rawPending=0,rawDue=max,latest=null;const routes=new Map();
+  let capture=max,finance=max,pending=0,earliest=null,valuation=max,valuationPending=0,rawPending=0,rawDue=max,minSourceCost=max,latest=null;const routes=new Map();
   for(const x of xs){capture=Math.min(capture,x.capture);pending+=x.pending;
    if(x.earliest&&(!earliest||x.earliest<earliest)){earliest=x.earliest;finance=x.finance;}
    for(const [k,v] of x.routes)routes.set(k,Math.min(routes.get(k)??max,v));
-   if(cfg.integration==='C46'){valuation=Math.min(valuation,x.valuation??max);valuationPending+=x.valuationPending??0;rawPending+=x.rawPending??0;rawDue=Math.min(rawDue,x.rawDue??max);
+   if(cfg.integration==='C46'){minSourceCost=Math.min(minSourceCost,x.minSourceCost??max);valuation=Math.min(valuation,x.valuation??max);valuationPending+=x.valuationPending??0;rawPending+=x.rawPending??0;rawDue=Math.min(rawDue,x.rawDue??max);
     if(x.latest&&(!latest||x.latest.date>latest.date))latest=x.latest;}
   }return {capture,finance,pending,earliest,routes:[...routes.entries()].sort((a,b)=>a[0].localeCompare(b[0])),
-   ...(cfg.integration==='C46'?{valuation,valuationPending,rawPending,rawDue,latest}:{})};
+   ...(cfg.integration==='C46'?{minSourceCost,valuation,valuationPending,rawPending,rawDue,latest}:{})};
  }
  function frontier(i){let d=null;for(const m of i.months){const x=m.summary.earliest;if(x&&(!d||x<d))d=x}return d;}
  function dueContext(i){return {earliest:frontier(i),holds:new Map(i.routes.map(v=>[v.key,v.until]))}}
@@ -445,17 +461,32 @@ function _makeC45IndexedState734_(io,cfg){
   }return false;
  }
  function readGate(){const r=root();return r?{verified:true,nextDue:r.nextDue,revision:r.revision}:null;}
- function dueDates(gate,g,limit=32){
+ function dueDates(gate,g,limit=32,available=null){
   ok(num(limit)&&limit>0&&limit<=32,'LIMIT');const r=root(),now=io.now();if(!r||r.nextDue>now)return [];
-  const i=readIndex(r),v=dueContext(i),out=[];for(const entry of i.months.filter(m=>next(m.summary,v)<=now).sort((a,b)=>next(a.summary,v)-next(b.summary,v)||a.month.localeCompare(b.month))){
-   if(out.length>=limit&&(next(entry.summary,v)>out[out.length-1].due||next(entry.summary,v)===out[out.length-1].due&&entry.month>out[out.length-1].date.slice(0,7)))break;
-   const m=read(entry.ref,'C45_MONTH_V1');ok(m.month===entry.month,'MONTH');
-   for(const d of m.days.filter(x=>next(x.summary,v)<=now))out.push({date:d.date,due:next(d.summary,v)});
-   // All later months have equal/later min due; continue only if they can
-   // outrank the current bounded prefix. Exact tie-break is date.
+  const i=readIndex(r),v=dueContext(i),out=[],integrated=cfg.integration==='C46',cache=new Map();
+  // Budget admission rejects only a source whose minimum cost cannot fit;
+  // reconciliations and independent finance/valuation remain eligible.
+  const fits=s=>!integrated||!num(available)||s.capture<=now||(s.valuation??max)<=now||
+   (s.earliest===v.earliest&&s.finance<=now)||(s.minSourceCost??0)<available;
+  const due=s=>next(s,v)<=now&&fits(s);
+  const months=i.months.filter(m=>due(m.summary));
+  const readMonth=entry=>{if(!cache.has(entry.month)){const m=read(entry.ref,'C45_MONTH_V1');ok(m.month===entry.month,'MONTH');cache.set(entry.month,m);}return cache.get(entry.month)};
+  // Reserve one position for the most recent admissible date, then service
+  // historical work in due order. The same rule applies on every calendar day.
+  let newest=null;
+  if(integrated&&limit>1)for(const m of [...months].sort((a,b)=>b.month.localeCompare(a.month))){
+   const d=readMonth(m).days.filter(x=>due(x.summary)).sort((a,b)=>b.date.localeCompare(a.date))[0];
+   if(d){newest=d.date;break;}
+  }
+  const cap=limit-(newest?1:0);
+  for(const entry of months.sort((a,b)=>next(a.summary,v)-next(b.summary,v)||a.month.localeCompare(b.month))){
+   if(out.length>=cap&&(next(entry.summary,v)>out[out.length-1].due||next(entry.summary,v)===out[out.length-1].due&&entry.month>out[out.length-1].date.slice(0,7)))break;
+   const m=readMonth(entry);
+   for(const d of m.days.filter(x=>x.date!==newest&&due(x.summary)))out.push({date:d.date,due:next(d.summary,v)});
    out.sort((a,b)=>a.due-b.due||a.date.localeCompare(b.date));
-   if(out.length>limit)out.length=limit;
-  }return out.map(x=>x.date);
+   if(out.length>cap)out.length=cap;
+  }
+  return [...(newest?[newest]:[]),...out.map(x=>x.date)];
  }
  function initialize(g,seed){
   if(root()!==null||!auth(g,'PREPARE',{})||seed?.schema!=='C45_MIGRATION_V1'||!Array.isArray(seed.months)||!num(seed.pendingCount)||
