@@ -7,7 +7,7 @@ function _makeC4Owner734_(io,cfg){
   closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
  const components=(inputs,date)=>Object.fromEntries(Object.entries(schemas).map(([k,schema])=>[k,{schema,asOf:date,confirmed:true,data:inputs[k]}]));
  let storage,guard=null,work=null,expanded=null,rawHint=null,reusedPacks=new Map();
- function slotDigest(a){return h([a.pin,a.day,a.next,a.page,a.ack,a.audit,a.auditHead,a.obligation,...(a.inline?[a.inline]:[])]);}
+ function slotDigest(a){return h([a.pin,a.day,a.next,a.page,a.ack,a.audit,a.auditHead,a.obligation,...(a.inline?[a.inline]:[]),...(a.auditReceiptPin?[a.auditReceiptPin]:[])]);}
  function unpackRows(x){
   ok(x&&Array.isArray(x.refs)&&Array.isArray(x.items)&&x.items.length<=128,'SLOT_INLINE');
   const out={};
@@ -292,23 +292,34 @@ function _makeC4Owner734_(io,cfg){
   }
   return {verified:true,date,specs,holds,carried,basisSha:h(p),seal:p.seal===true,publish:!carry};
  }
+ // Economic completion is tied to the exact current plan, operation scope
+ // and immutable heads, NOT an expiring authorization receipt. Current
+ // grant/fence checks still run on every invocation (preview + CAS).
+ const independentBackup=typeof io.rawDue==='function';
+ const economicPin=(a,state)=>h(['C42_ECONOMIC_GATE_V2',a.epoch,a.scope??null,a.planSha,
+  [a.collect===true,a.finance===true,a.backup===true,a.backupOnly===true,a.replay===true,a.physical??null,a.backupUid??null],
+  a.auditDue,a.auditIntervalMs??null,state.head,state.backed,state.backedReceipt]);
  function idleCheck(a,slot,state,date,t){
    if(!a||a.verified!==true||a.epoch!==epoch||!hex(a.planSha)||!hex(a.grantSha)||a.pending!==false||
      !Number.isSafeInteger(a.from)||a.from>t||a.until<=t||!Number.isSafeInteger(a.controlDue)||!Number.isSafeInteger(a.auditDue)||
      !Number.isSafeInteger(a.revision)||!Number.isSafeInteger(a.until)||a.backupOnly||a.replay)return null;
    if(!state||state.schema!=='C4_CONTROL_V1'||!(state.head===null||state.head?.kind==='monthCommit'&&hex(state.head.sha))||
-     !same(state.head,state.backed)||!(state.backed===null?state.backedReceipt===null:state.backedReceipt?.kind==='backupReceipt'&&hex(state.backedReceipt.sha)))return null;
-   const pin=h([a.planSha,a.revision,a.grantSha,a.auditDue,a.auditIntervalMs??null,state.head,state.backed,state.backedReceipt]);
+     !(state.backed===null?state.backedReceipt===null:state.backed?.kind==='monthCommit'&&hex(state.backed.sha)&&
+     state.backedReceipt?.kind==='backupReceipt'&&hex(state.backedReceipt.sha)))return null;
+   const pin=economicPin(a,state),debt=!same(state.head,state.backed);
    let audit=a.auditDue;
-   if(slot?.auditHead&&slot.auditHead===state.backed?.sha&&slot.pin===pin&&slot.checksum===slotDigest(slot))audit=Math.max(audit,slot.audit);
-   if(!slot||slot.pin!==pin||slot.checksum!==slotDigest(slot)||slot.day!==date||slot.next<=t||
-     Math.min(audit,a.controlDue,a.until)<=t||!same(state.head,state.backed)||state.sweep)return null;
+   if(slot?.auditHead&&slot.auditHead===state.backed?.sha&&slot.auditReceiptPin===h(state.backedReceipt)&&slot.pin===pin&&slot.checksum===slotDigest(slot)&&Number.isSafeInteger(slot.audit))audit=Math.max(audit,slot.audit);
+   if(!state.backed)audit=Number.MAX_SAFE_INTEGER; // audit only an actual independent anchor
+   if(!slot||slot.pin!==pin||slot.planSha!==a.planSha||slot.checksum!==slotDigest(slot)||slot.day!==date||slot.next<=t||
+     Math.min(audit,a.controlDue,a.until)<=t||(!independentBackup&&(debt||state.sweep)))return null;
    const g={verified:true,date,stage:'READY_PLAN',basisSha:a.planSha,checkedBasisSha:slot.planSha,
-    controlHeadSha:pin,checkedControlHeadSha:slot.pin,obligationRevision:a.revision,checkedObligationRevision:slot.revision,
+    controlHeadSha:pin,checkedControlHeadSha:slot.pin,// Authorization revision can change without changing the exact
+    // economic plan. The current grant itself was independently checked.
+    obligationRevision:a.revision,checkedObligationRevision:a.revision,
     nextSourceDue:slot.next,nextAuditDue:audit,nextControlDue:Math.min(a.until,a.controlDue),
     financePending:false,backupPending:false,replayPending:false,sourceChanged:false,integrityHeld:false};
    const idle=_c4IdleGate734_(g,t,date);
-   return idle.idle?{...idle,candidate:true,financial:slot.ack?'READ_BACK':'PENDING',obligation:slot.obligation}:null;
+   return idle.idle?{...idle,candidate:true,financial:slot.ack?'READ_BACK':'PENDING',obligation:slot.obligation,backupPending:debt,...(independentBackup?{backupLane:'INDEPENDENT'}:{})}:null;
  }
  function run(event,budget){
    // A stable read-only authority/slot/control preview can avoid taking or
@@ -323,7 +334,7 @@ function _makeC4Owner734_(io,cfg){
    }
    return io.exclusive(()=>{
    storage.beginInvocation();work=null;expanded=null;
-   const a=io.authority(event),pin=(state)=>h([a.planSha,a.revision,a.grantSha,a.auditDue,a.auditIntervalMs??null,state.head,state.backed,state.backedReceipt]);
+   const a=io.authority(event),pin=(state)=>economicPin(a,state);
    ok(Number.isSafeInteger(budget.hardEnd)&&Number.isSafeInteger(budget.safeTailMs)&&budget.safeTailMs>=10000,'BUDGET');
     guard=()=>now()<budget.hardEnd&&a.verified===true&&a.epoch===epoch&&hex(a.planSha)&&hex(a.grantSha)&&a.pending===false&&
     a.from<=now()&&now()<a.until&&io.current(a)===true;
@@ -333,8 +344,11 @@ function _makeC4Owner734_(io,cfg){
     now()+a.cost.window<Math.min(a.until,budget.hardEnd-budget.safeTailMs);
    const backupCost=wide?a.cost.window:a.cost.backup;
    const initialControl=ctrl.inspect(),initialPin=pin(initialControl);
-    let audit=a.auditDue;
-    if(slot?.auditHead&&slot.auditHead===initialControl.backed?.sha&&slot.pin===initialPin&&slot.checksum===slotDigest(slot))audit=Math.max(audit,slot.audit);
+    let audit=a.auditDue,auditedHead=null,auditReceiptPin=null;
+    if(slot?.auditHead&&slot.auditHead===initialControl.backed?.sha&&slot.auditReceiptPin===h(initialControl.backedReceipt)&&
+      slot.pin===initialPin&&slot.checksum===slotDigest(slot)&&Number.isSafeInteger(slot.audit)){
+     audit=Math.max(audit,slot.audit);auditedHead=slot.auditHead;auditReceiptPin=slot.auditReceiptPin;
+    }
     const idle=idleCheck(a,slot,initialControl,date,now());if(idle)return idle;
    // A dedicated backup invocation has no dependency on a source plan or provider.
    if(a.backupOnly===true){
@@ -374,8 +388,8 @@ function _makeC4Owner734_(io,cfg){
     if(!page&&!inline&&Object.keys(rows).length)checkpointRows();
     const save=(wake,raw=null)=>{ok(guard(),'EXPIRED');const control=ctrl.inspect();
      const z={pin:pin(control),day:date,planSha:a.planSha,revision:a.revision,next:wake,page:page??null,...(inline?{inline}:{})};
-     z.audit=audit;z.auditHead=control.backed?.sha??null;
-     z.obligation=done?'CONFIRMED':a.replay?'REPLAY':r.holds.length?'HOLD':states().some(x=>x.state==='DENIED')?'DENIED':'WAIT';
+     z.audit=audit;z.auditHead=auditedHead;if(auditReceiptPin)z.auditReceiptPin=auditReceiptPin;
+     z.obligation=done?'CONFIRMED':a.replay?'REPLAY':r.holds.length?'HOLD':states().some(x=>x.state==='DENIED')?'DENIED':authorityHeld()?'AUTHORITY_HELD':'WAIT';
      z.ack=done;z.checksum=slotDigest(z);
      if(!raw&&same(lastSaved,z))return;
      ok(io.saveSlot(z,raw)===true&&same(io.readSlot(),z),'SLOT');lastSaved=z;};
@@ -397,31 +411,43 @@ function _makeC4Owner734_(io,cfg){
     }},{epoch});
     const pending=()=>{const x=ctrl.inspect();return !same(x.head,x.backed);};
    const ready=()=>!done&&!r.holds.length&&r.specs.every(s=>rows[key(s)]?.state==='SATISFIED');
+   const authorityHeld=()=>!done&&!a.replay&&(ready()?a.finance!==true:a.collect!==true);
+   let sourceRan=false,financeRan=false;
    function plan(t){
-    const tasks=[];
+    const tasks=[],deadline=Math.min(budget.hardEnd-budget.safeTailMs,a.until);
     function add(lane,when,cost){
      tasks.push({id:lane,lane,due:when,costUpperMs:cost,until:a.until,verifiedScope:guard(),ready:true,lastServed:0,maxWaitMs:900000});
     }
     if(!done&&!a.replay){
-     const polls=source.due(p,a,32);
-     if(polls.length)add('source',polls[0].state.nextDue,a.cost.source+polls[0].spec.pollCostMs);
-     if(ready()&&a.finance===true&&!a.replay)add('finance',t,a.cost.finance);
+     const polls=source.due(p,a,32),end=Math.min(budget.hardEnd-budget.safeTailMs,a.until);
+     // An expensive first-due obligation cannot hide cheaper due work.
+     // Preserve an unfittable task as RESUME if none fits.
+     const first=polls.find(x=>t+a.cost.source+x.spec.pollCostMs<end)??polls[0];
+     if(first&&!sourceRan)add('source',first.state.nextDue,a.cost.source+first.spec.pollCostMs);
+     if(ready()&&a.finance===true&&!a.replay&&!financeRan)add('finance',t,a.cost.finance);
     }
-    if(!io.rawDue&&pending()&&a.backup===true)add('backup',t,backupCost);
+    if(!independentBackup&&pending()&&a.backup===true)add('backup',t,backupCost);
     if(a.replay)add('replay',t,a.cost.replay);
-    if(audit<=t)add('audit',audit,a.cost.audit);
+    // A due independent restore audit is not a prerequisite to confirming
+    // fresh exact values. If a financial phase fits, let it finish first;
+    // otherwise (or once serviced) the due audit remains eligible.
+    const financeFits=tasks.some(x=>['source','finance'].includes(x.lane)&&x.due<=t&&t+x.costUpperMs<deadline);
+    if(audit<=t&&ctrl.inspect().backed&&!financeFits)add('audit',audit,a.cost.audit);
     return {tasks,writerIdle:guard()};
    }
    function collect(t,limit){
+    sourceRan=true;
     let raw=null;const batch=[],accepted=[];
     // A single source phase can share one provider session; verified work
     // already collected is checkpointed even if a later provider fails.
     let failure=null;
-    const polls=source.due(p,a,32).map(x=>x.spec);
+    const fits=s=>now()+s.pollCostMs+a.cost.source<limit;
+    const polls=source.due(p,a,32).map(x=>x.spec).filter(fits);
     const groups=io.withSourceBatch?[...new Set(polls.map(s=>s.source))].map(k=>polls.filter(s=>s.source===k)):[polls];
     function gather(specs,receive){
      for(const s of specs){
-      if(!guard()||io.checkPoll?.()===false||now()+s.pollCostMs+a.cost.source>=limit)return;
+      if(!guard()||io.checkPoll?.()===false)return;
+      if(!fits(s))continue;
       const result=provider(s,p,receive);
       if(result.record)batch.push({...result,s});
       else accepted.push([s,{...result,verified:true,key:s.key,sourceDate:s.date,sha:h([s.key,result,now()])}]);
@@ -430,8 +456,9 @@ function _makeC4Owner734_(io,cfg){
     try{
      for(const group of groups){
       if(!guard()||io.checkPoll?.()===false||now()+a.cost.source>=limit)break;
-      if(io.withSourceBatch)io.withSourceBatch(group,limit,(specs,receive)=>gather(specs,receive));
-      else gather(group,io.receive);
+      const fitting=group.filter(fits);if(!fitting.length)continue;
+      if(io.withSourceBatch)io.withSourceBatch(fitting,limit,(specs,receive)=>gather(specs,receive));
+      else gather(fitting,io.receive);
      }
     }catch(e){failure=e;}
     if(batch.length){
@@ -456,6 +483,7 @@ function _makeC4Owner734_(io,cfg){
    }
    const out=_runC4Dispatcher734_({now,date:()=>date,readCompactGate:()=>null,verifyGate:()=>false,readPhasePlan:plan,
     runSource:collect,runFinance:()=>{
+     financeRan=true;
      ok(guard()&&same(ctrl.readHead(),p.base),'PRECOMMIT');
      work=source.work(p,p.base);work.basisSha=a.planSha;work.ledgerRoot=p.ledgerRoot;work.identity=identity;
      work.sourceDates=r.specs.map(s=>[s.asset,s.sourceDate,s.date]).concat(r.carried);
@@ -469,17 +497,23 @@ function _makeC4Owner734_(io,cfg){
        return io.shadow.runtime.apply(w);}}).step(1);
      return {status:result.status==='READY_FOR_REVIEW'?'DONE':'RESUME'};},
     runAudit:()=>{const x=ctrl.inspect();if(!x.backed)return {status:'WAIT'};
-     restore(x.backed);
-     if(Number.isSafeInteger(a.auditIntervalMs)&&a.auditIntervalMs>0)audit=Math.min(a.until,now()+a.auditIntervalMs);
+     restore(x.backed,x.backedReceipt);
+     auditedHead=x.backed.sha;auditReceiptPin=h(x.backedReceipt);
+     if(Number.isSafeInteger(a.auditIntervalMs)&&a.auditIntervalMs>0&&Number.isSafeInteger(now()+a.auditIntervalMs))
+      audit=now()+a.auditIntervalMs; // short authorization expiry is not the next audit due date
      return {status:'DONE'};},
     checkpoint:(t,z,ms)=>io.measure(t.lane,z.status,ms)===true},budget);
-   if(!done){
+   if(!done&&!a.replay&&!authorityHeld()){
     for(const s of r.specs)next=Math.min(next,rows[key(s)]?.nextDue??s.firstDue);
     if(ready())next=0;
    }
-    const wake=pending()||a.replay?0:Math.min(next,audit,a.controlDue,a.until);
-   save(wake);
-   return {...out,nextDue:wake,financial:done?'READ_BACK':'PENDING',backupPending:pending(),holds:r?.holds??[],
+    const debt=pending(),economicWake=(!independentBackup&&debt)||a.replay?0:next;
+   const auditWake=ctrl.inspect().backed?audit:Number.MAX_SAFE_INTEGER;
+   const wake=Math.min(economicWake,auditWake,a.controlDue,a.until);
+   // Store the economic due time, not a lease/audit wake timestamp.
+   // Current grant still bounds the returned scheduling decision.
+   save(economicWake);
+   return {...out,nextDue:wake,financial:done?'READ_BACK':'PENDING',backupPending:debt,obligation:lastSaved?.obligation,...(independentBackup?{backupLane:'INDEPENDENT'}:{}),holds:r?.holds??[],
     states:states().map(x=>x.state)};
   });
  }

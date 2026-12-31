@@ -1726,3 +1726,101 @@ test('C42 call meter: identical twelve holdings with per-asset vs shared session
  assert.equal(before.stats.quote,after.stats.quote);assert.equal(before.stats.scope,12);assert.equal(after.stats.scope,1);
  console.log('C42_ACTUAL_SESSION_AB',JSON.stringify({before:{calls:before.calls,stats:before.stats,localMs:before.elapsed},after:{calls:after.calls,stats:after.stats,localMs:after.elapsed}}));
 });
+
+test('C42 independent debt and rolling authorization: unchanged financial dispatcher does not reopen completed plan 12 times',()=>{
+ const f=privateMeterFixture(),{x}=f;const old=x.io.authority;
+ let revision=1;x.io.authority=()=>({...old(),revision,grantSha:hash('renew-'+revision),from:x.env.t-1000,until:x.env.t+600000,controlDue:x.env.t+300000});
+ f.auth();assert.equal(f.run().financial,'READ_BACK');
+ assert.notEqual(c(f.get('control').head),c(f.get('control').backed));
+ const before=f.meter(),results=[];
+ for(let i=0;i<12;i++){x.env.t+=30000;revision++;f.auth();results.push(f.run());}
+ const after=f.meter(),idle=Object.fromEntries(Object.keys(before).map(k=>[k,after[k]-before[k]]));
+ console.log('C42_RENEW_DEBT_METER',JSON.stringify({idle,status:results.map(r=>r.status),pending:results.map(r=>r.backupPending)}));
+ assert.ok(results.every(r=>r.status==='IDLE_NO_EXTERNAL_IO'&&r.financial==='READ_BACK'&&r.backupPending===true));
+ assert.equal(idle.drive,0);assert.equal(idle.provider,0);assert.equal(idle.writes,0);
+ // Dedicated backup still runs independently, then finance reads current result.
+ f.auth(true);for(let i=0;i<8;i++){f.run();const ctrl=f.get('control'),raw=f.get('raw');if(c(ctrl.head)===c(ctrl.backed)&&c(raw.through)===c(f.get('index').tail))break;}
+ assert.equal(c(f.get('control').head),c(f.get('control').backed));assert.equal(c(f.get('raw').through),c(f.get('index').tail));
+ f.auth();assert.equal(f.run().financial,'READ_BACK');
+ const a=f.meter();revision++;x.env.t+=30000;f.auth();const z=f.run();assert.equal(z.status,'IDLE_NO_EXTERNAL_IO');assert.equal(z.backupPending,false);
+ const b=f.meter();assert.equal(b.drive-a.drive,0);assert.equal(b.writes-a.writes,0);
+});
+test('C42 budget priority: expensive first-due source must not starve cheaper exact obligations',()=>{
+ const x=ownerFixture(3);
+ const sorted=x.p.calendar.slice().sort((a,b)=>hash(c([x.f.cfg.epoch,a.asset,a.source,a.date,a.contractSha,a.calendarSha])).localeCompare(hash(c([x.f.cfg.epoch,b.asset,b.source,b.date,b.contractSha,b.calendarSha]))));
+ sorted[0].pollCostMs=1000000;
+ const r=x.run(5,30000);
+ console.log('C42_BUDGET_CHEAP_METER',JSON.stringify({calls:x.calls.length,financial:r.financial,states:r.states}));
+ assert.equal(r.financial,'PENDING');assert.equal(x.calls.length,2);assert.equal(r.states.filter(v=>v==='SATISFIED').length,2);
+ sorted[0].pollCostMs=500;x.env.t+=2000;
+ assert.equal(x.run().financial,'READ_BACK');assert.equal(x.calls.length,3);assert.equal(x.calls.at(-1),sorted[0].asset);
+});
+test('C42 periodic restore audit cadence is independent of short lease renewal',()=>{
+ const x=ownerFixture(),old=x.io.authority,first=x.env.t+1000;let rev=1,audits=0;
+ x.io.authority=()=>({...old(),revision:rev,grantSha:hash('lease-audit-'+rev),from:x.env.t-1000,until:x.env.t+60000,controlDue:x.env.t+30000,auditDue:first,auditIntervalMs:900000});
+ x.io.measure=(lane,status)=>{if(lane==='audit'&&status==='DONE')audits++;return true;};
+ assert.equal(x.run().financial,'READ_BACK');
+ x.env.t=first;rev++;x.run();assert.equal(audits,1);
+ for(let i=0;i<12;i++){x.env.t+=30000;rev++;x.run();}
+ console.log('C42_AUDIT_RENEW_METER',JSON.stringify({audits,renewals:12}));
+ assert.equal(audits,1);
+ x.env.t=first+900000;rev++;x.run();assert.equal(audits,2);
+});
+test('C42 scope hold does not repeatedly read financial data; renewed permitted scope resumes exactly once',()=>{
+ const x=ownerFixture(2),old=x.io.authority;let allow=false,readPlan=0,rev=1;
+ const oldRead=x.io.readPlan;x.io.readPlan=(...args)=>{readPlan++;return oldRead(...args)};
+ x.io.authority=()=>({...old(),revision:rev,grantSha:hash('hold-'+rev),collect:allow,finance:allow});
+ assert.equal(x.run().financial,'PENDING');assert.equal(x.calls.length,0);
+ const baseline=readPlan;
+ for(let i=0;i<12;i++){x.env.t+=1000;rev++;const z=x.run();assert.equal(z.obligation,'AUTHORITY_HELD');}
+ assert.equal(readPlan,baseline);
+ allow=true;rev++;assert.equal(x.run().financial,'READ_BACK');assert.equal(x.calls.length,2);
+});
+test('C42 scope hold after collecting but before finance cannot force or repeatedly calculate; permit change commits saved receipts',()=>{
+ const x=ownerFixture(2),old=x.io.authority;let allow=false,readPlan=0,rev=1;
+ const oldRead=x.io.readPlan;x.io.readPlan=(...args)=>{readPlan++;return oldRead(...args)};
+ x.io.authority=()=>({...old(),revision:rev,grantSha:hash('hold-finance-'+rev),finance:allow});
+ assert.equal(x.run().financial,'PENDING');assert.equal(x.calls.length,2);assert.equal(x.env.count,0);
+ const baseline=readPlan;
+ for(let i=0;i<5;i++){x.env.t+=1000;rev++;const z=x.run();assert.equal(z.obligation,'AUTHORITY_HELD');}
+ assert.equal(readPlan,baseline);assert.equal(x.calls.length,2);
+ allow=true;rev++;assert.equal(x.run().financial,'READ_BACK');assert.equal(x.calls.length,2);assert.equal(x.env.count,1);
+});
+test('C42 due same-day confirmation does not lose its execution slot to an already backed restore audit',()=>{
+ const x=ownerFixture(2),p=x.p,old=x.io.authority;
+ for(const s of p.calendar)s.date=s.sourceDate='2026-12-29';
+ for(const r of p.inputs.ledger)r[0]='2026-12-29';
+ p.date='2026-12-29';assert.equal(x.run().financial,'READ_BACK');
+ const head=x.env.state.head;p.inputs.closingPrices=x.owner().restore(head).manifest.period.closingPrices.data;
+ p.base=head;p.genesis=false;p.date='2026-12-30';
+ for(const s of p.calendar)Object.assign(s,{date:p.date,sourceDate:p.date});
+ x.io.authority=()=>({...old(),auditDue:x.env.t-3600000,auditIntervalMs:900000});
+ const out=x.run(2,60000);console.log('C42_LATENCY_LANE_ORDER',JSON.stringify(out.completed.map(z=>z.lane)));
+ assert.equal(out.financial,'READ_BACK');eq(out.completed.map(z=>z.lane),['source','finance']);
+ const next=x.run(5);assert.ok(next.completed.some(z=>z.lane==='audit'));
+});
+test('C42 economic idle reuse never bypasses current grant verification, changed plan or expiry',()=>{
+ const f=privateMeterFixture(),{x}=f;
+ f.auth();assert.equal(f.run().financial,'READ_BACK');
+ const m=f.meter(),verify=f.host.verifyOwnerGrant;
+ f.host.verifyOwnerGrant=()=>false;assert.throws(()=>f.run(),/GRANT/);
+ const z=f.meter();assert.equal(z.writes,m.writes);assert.equal(z.provider,m.provider);
+ f.host.verifyOwnerGrant=verify;
+ const raw=f.get('grant');raw.until=x.env.t-1;f.props.set(f.prefix+'grant',c(raw));
+ assert.throws(()=>f.run(),/AUTHORITY|BUSY/);
+ f.auth();x.p.ledgerRoot=hash('unverified-change');f.auth();
+ assert.throws(()=>f.run(),/HEAD_CHANGED/);
+ assert.equal(f.meter().provider,m.provider);
+});
+test('C42 independent audit receipt labels the head actually restored, not a newer backup committed later in the same invocation',()=>{
+ const x=ownerFixture(2),p=x.p,old=x.io.authority;
+ for(const s of p.calendar)s.date=s.sourceDate='2026-12-29';for(const r of p.inputs.ledger)r[0]='2026-12-29';
+ p.date='2026-12-29';assert.equal(x.run().financial,'READ_BACK');const head=x.env.state.head;
+ p.inputs.closingPrices=x.owner().restore(head).manifest.period.closingPrices.data;
+ Object.assign(p,{base:head,genesis:false,date:'2026-12-30'});
+ for(const s of p.calendar)Object.assign(s,{date:p.date,sourceDate:p.date});
+ x.io.authority=()=>({...old(),auditDue:x.env.t-3600000,auditIntervalMs:900000});
+ const o=x.run(5,100000);
+ eq(o.completed.map(r=>r.lane),['source','finance','audit','backup']);
+ assert.notEqual(x.env.state.backed.sha,head.sha);assert.equal(x.env.slot.auditHead,head.sha);
+});

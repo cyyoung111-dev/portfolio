@@ -44,3 +44,13 @@
 - 한 NH 세션에서 due 자산 묶음 처리, 429/401/403 시 같은 세션 나머지 호출 중단, 정상 취득 증빙 보존, 이후 미확보분만 처리. 예외 시 이전 검증 성공 증빙 먼저 저장 후 오류 전파(잘못된 증빙으로 확정하지 않음). 누락 mailbox는 미공표(204)가 아니라 503/transient. 정확한 승인된 조기 관측 시각을 이후 예약 시각과 분리해 이미 확보한 원천 자료를 늦은 예약으로 인해 폐기하지 않음. 지연 때 자동 재시도 기준 및 기존 정상 값/보안 보호 유지.
 - 같은 합성 12종목 A/B: 공유세션 이전 모형(종목별 세션) begin 12/quote 12/finish 12 = 36 호출, 공유세션 begin 1/quote 12/finish 1 = 14(61.1% 감소); scope 검증 12→1, 현재 범위 확인 24→13. 실제 시세 조회 자체는 12→12, 병합 endpoint를 가정하지 않는다. 실제 Node 실행 12.1→13.8ms(네트워크 없음, 개선 시간으로 환산 금지). 6종목 429 중단 시 1회차 quote3, 2회차 누락분만 quote4; 정합한 정상분 2종목 재호출 없음. 12회 idle은 외부 Drive/provider 0. 현재월 16→2, 276→266 (기존 fixture), 실제 GAS 호출·시각 미확인.
 - 95/95 격리/혼합시험, 기존 후보 8dfcd63 CI 3/3. 이번 HEAD CI 별도. 실제 운영 grant/plan issuer, native input/ledger identity persistence, 실제 NAV 공급원·2027 FX, physical shadow, fixed URL/배당/누적 parity, 원본/단일 writer/예약 전환 및 원복의 실제 운영 검증 필요. 기존 C15 및 운영 대상은 변경하지 않았다. 이 후보를 실제 운영 정상화로 보지 않는다.
+
+## C4.2 지연 재검토 (2026-12-31 17:00 KST, 미설치)
+
+동일 5eb7e1f 코드/격리 fixture에서 아래 구조적 지연·정합성 결함을 재현 후 수정. 실제 GAS·금융 원본은 조회/수정/실행하지 않음.
+
+- 경제적 업무 증빙과 단기 승인 영수증을 분리. 정확 plan SHA, epoch, 작업 역할/권한, audit 정책, 금융/backup head·receipt에만 경제 gate를 결속. 매 실행 현재 grant/만료/role/fence와 read-only preview의 실제 grant/slot/control 일치 검증 유지. 데이터·권한·audit 정책·head 변경이면 검증 경로 진입. 별도 backup lane이 있는 경우 정규 금융 dispatch는 백업 미결 때문에 이미 확정한 plan을 다시 열지 않음; backupPending=true로 별도 표시, 기존 backup lane이 정확 독립 복원까지 처리. 12회 승인 갱신 동일 fixture의 property reads 264→72, property writes 36→0, Drive-like calls 24→0, provider 0→0, current approval checks 12→12. scope 미허용 상태는 AUTHORITY_HELD, 승인 변경에만 재개, 이미 확보한 영수증 재사용, 미승인 금융 실행 없음.
+- 복원 audit 다음 예정일은 audit 간격과 실제 검증 완료로 결정, 단기 승인 만료 시각이 아님. 12회 짧은 갱신에서 restore audit 13→1, 본래 15분 시점 2회째 정상. audit proof는 실제 복원한 head 및 exact backed receipt digest를 보존한다. 같은 실행에서 뒤이어 새 backup이 만들어져도 그 새 head를 검증 완료로 오인하지 않음. 기존 slot 구조는 checksum 호환; 새 pin과 receipt proof 없으면 보수적 재검증.
+- 실행 예산에서 오래 걸리는 첫 source 하나가 모든 다음 작업을 막는 구조 제거. 동일 3종목 조건에서 첫 회차 0→2개 저비용 원천 확보, 두 번째 회차 잔여1개만 조회 및 확정. 예산에 들어오지 않는 의무는 RESUME, 시세/원천 위조 없음. 과거 backed restore audit이 오래 대기했더라도 신규 정확 원천·금융 완료가 가능한 경우 먼저 처리, 기 처리 후 audit 예정 유지. 동일 2 phase 제한에서 audit→source/PENDING을 source→finance/READ_BACK으로 변경, 다음 회차 audit 정상. 별도 backup 정합성·원복은 그대로.
+- 103/103 전체 격리·혼합 시험 통과. 기존 95개 회귀와 위 8개 추가. 절감 수치는 모의 포트 A/B로 실제 GAS 시간이나 provider 네트워크 지연이 아님. 이전 5eb7e1f CI 3/3; 신규 candidate CI 별도 진행. Fresh approval/current scope issuer, native delta/index/calendar 자동 plan 발급, 실제 shadow 물리 staging, 고정 URL·배당·누적 비교, 실운영 cutover/rollback, 운영 GAS 지연 실측은 여전히 확인 필요. 기존 C15/예약/원본/운영 보안 정책 미변경.
+
