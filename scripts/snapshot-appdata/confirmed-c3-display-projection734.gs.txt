@@ -125,7 +125,15 @@ function _makeC3DisplayProjection734_(io,cfg){
  // Existing private Display sheet envelope; the authenticated standalone API
  // already validates the exact header/payload SHA and reads no financial RAW.
  function legacyChunks(){
-  const result=read(),body=JSON.stringify(result.view),sha=io.hash(body),chunks=[];
+  const result=read();
+  // The legacy standalone reader can verify the frozen copy's digest but
+  // cannot see the current producer's compact invalidation marker. Never
+  // put expiring provisional values into that durable sheet. The current
+  // authorized read model may show them, but this compatibility endpoint
+  // is confirmed-only until an independently verified live read boundary
+  // is available. Existing confirmed date/history/dividend stays intact.
+  const {closeOverlay:discarded,...confirmed}=result.view;
+  const body=JSON.stringify(confirmed),sha=io.hash(body),chunks=[];
   check(hex(sha),'HASH');
   for(let i=0;i<body.length;i+=18000)chunks.push('v1:'+body.slice(i,i+18000));
   check(chunks.length>0&&chunks.length<=120,'RANGE');

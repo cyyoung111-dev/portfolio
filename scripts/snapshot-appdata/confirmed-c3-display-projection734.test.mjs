@@ -35,7 +35,7 @@ test('existing verified display envelope becomes independent v1 read-only view; 
  f.pub.publish('dividend',f.issue('dividend',{rows:[{code:'000001',amount:1}],status:'VERIFIED'},1));
  const v=f.readOnly.legacyChunks(),token='synthetic-token-00001',request={action:['getOperatingProjection734'],accessToken:[token]};
  const out=context._displayApi734_(request,{hash,tokenHash:()=>hash(token),readHeader:()=>v.header,readChunks:()=>v.chunks});
- assert.equal(out.status,'ok');assert.equal(out.projection.date,d);assert.equal(out.projection.closeOverlay.date,n);
+ assert.equal(out.status,'ok');assert.equal(out.projection.date,d);assert.equal(out.projection.closeOverlay,undefined);assert.equal(f.readOnly.read().view.closeOverlay.date,n);
  assert.equal(out.projection.dividends.length,1);assert.equal(out.projection.generation,13);
  assert.doesNotMatch(JSON.stringify(out),/private-trade-id|private ignored|producerSha|basisSha/);
  assert.equal(f.calls.raw+f.calls.financial+f.calls.provider,0);
@@ -124,4 +124,16 @@ test('actual candidate existing sheet port targets only configured private Displ
  assert.equal(g._publishC3DisplayCopy734_(f.readOnly,io).outcome,'UNCHANGED');assert.equal(writes,1);
  g.Drive.Files.get=()=>({id,mimeType:'application/vnd.google-apps.spreadsheet',ownedByMe:true,permissions:[{type:'anyone',role:'reader'}]});
  assert.throws(()=>g._publishC3DisplayCopy734_(f.readOnly,io),/ACL/);assert.equal(writes,1);
+});
+
+test('frozen v1 sheet cannot retain expired or invalidated provisional values',()=>{
+ const f=fixture();f.pub.publish('financial',f.issue('financial',f.financial(),13));f.pub.publish('observation',f.issue('observation',f.observation(),1,n));
+ assert.equal(f.readOnly.read().view.closeOverlay.date,n);
+ const frozen=f.readOnly.legacyChunks(),token='synthetic-token-00001',request={action:['getOperatingProjection734'],accessToken:[token]};
+ const api=()=>context._displayApi734_(request,{hash,tokenHash:()=>hash(token),readHeader:()=>frozen.header,readChunks:()=>frozen.chunks});
+ for(const change of [{basisSha:hash('source-basis'),baseGeneration:13,now:now+60000},{basisSha:hash('new-source'),baseGeneration:13,now}]){
+  f.basis(change);assert.equal(f.readOnly.read().view.closeOverlay,undefined);
+  const v=api();assert.equal(v.status,'ok');assert.equal(v.projection.date,d);assert.equal(v.projection.closeOverlay,undefined);assert.equal(v.projection.history.length,0);
+ }
+ assert.equal(f.calls.raw+f.calls.financial+f.calls.provider,0);
 });
