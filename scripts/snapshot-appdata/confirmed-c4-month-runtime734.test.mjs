@@ -7,7 +7,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 const clone=x=>JSON.parse(JSON.stringify(x));
 const load=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
 const ctx=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS')},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS')}});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-c4-checkpoint-calculator734','confirmed-c4-month-runtime734','confirmed-c4-replay734'].map(load).join('\n'),ctx);
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-c4-checkpoint-calculator734','confirmed-c4-month-runtime734','confirmed-c4-replay734','confirmed-c4-migration734'].map(load).join('\n'),ctx);
 const c=ctx._confirmedInputCanonical_,eq=(a,b)=>assert.equal(c(a),c(b)),calc=ctx._makeC4CheckpointCalculator734_(),legacy=ctx._makeConfirmedFinancialCalculator_();
 const schema={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
 const prev='2026-11-30',date='2026-12-01';
@@ -149,4 +149,32 @@ test('coverage metadata is not data identity; unchanged reference data reuses ex
  const before=x.machine.restore(a.head),b=x.machine.apply(x.req(date,segment(f,date,date)));x.drain();
  const after=x.machine.restore(b.head);eq(before.manifest.components.referenceData,after.manifest.components.referenceData);
  assert.equal(before.manifest.coverage.referenceData.asOf,prev);assert.equal(after.manifest.coverage.referenceData.asOf,date);
+});
+
+function migrationBaseline(data=fixture(),d=date){
+ const f=args(d,data),bundle={generation:1,calculationVersion:f.calculationVersion,inputs:Object.fromEntries(Object.entries(data).map(([k,v])=>[k,{
+  schema:schema[k],origin:'synthetic',revision:'r1',asOf:d,marketDates:{KRX:k==='closingPrices'?d:null,US:k==='closingPrices'?d:null,FX:k==='fx'?d:null},
+  confirmed:true,contentSha:hash(c(v)),data:v}]))};
+ const rows=legacy(f).rows,snapshot={schema:1,epoch:'synthetic-original',generation:1,digest:hash(JSON.stringify(rows)),rows,journal:[],source:ctx._confirmedInputManifest_(bundle,hash).source};
+ return {verified:true,archiveSha:hash(c([bundle,snapshot])),bundle,snapshot};
+}
+test('C4 migration: exact original financial bundle and snapshot canonical roundtrip, monthly and yearly sparse ledger',()=>{
+ const f=fixture(),base=migrationBaseline(f);
+ // deliberately preserve input same-day and cross-month order from authority
+ for(const span of ['MONTH','YEAR']){
+  const codec=ctx._makeC4Migration734_({hash,verifyBaseline:r=>r},{epoch:'synthetic-c4',ledgerSpan:span,rowsPerChunk:80});
+  const p=codec.plan(base),map=new Map(p.objects.map(o=>[hash(c(o)),o]));let reads=0;
+  const read=r=>{reads++;return map.get(r.sha)};
+  const restored=codec.restore(p.manifest,p.manifestSha,read);eq(restored.bundle,base.bundle);eq(restored.snapshot,base.snapshot);
+  reads=0;eq(codec.period(p.manifest,p.manifestSha,'ledger','2026-12',read),[f.ledger[3]]);assert.ok(reads<=1);
+  reads=0;eq(codec.navGroup(p.manifest,p.manifestSha,'F00001',prev,read).rows,f.nav);assert.equal(reads,2);
+  let cursor=0;while(cursor<p.objects.length){const q=codec.page(p,cursor,3);assert.ok(q.items.length<=3);cursor=q.next}assert.equal(cursor,p.objects.length);
+  const missing=p.manifest.partitions.ledger.groups[span==='YEAR'?'2026':'2026-11'][0];map.delete(missing.sha);
+  assert.throws(()=>codec.restore(p.manifest,p.manifestSha,read),/READBACK/);
+ }
+});
+test('migration respects changed data and ambiguous baseline: no silent original omission',()=>{
+ const b=migrationBaseline(),codec=ctx._makeC4Migration734_({hash,verifyBaseline:r=>r},{epoch:'synthetic-c4',ledgerSpan:'MONTH',rowsPerChunk:80});
+ const bad=clone(b);bad.bundle.inputs.ledger.data.pop();assert.throws(()=>codec.plan(bad),/CONTENT_HASH_MISMATCH/);
+ const p=codec.plan(b);const wrong=clone(p.manifest);wrong.bundleSha=hash('wrong');assert.throws(()=>codec.restore(wrong,p.manifestSha,()=>null),/MANIFEST/);
 });
