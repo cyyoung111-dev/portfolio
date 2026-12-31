@@ -25,7 +25,29 @@ function _makeC3DisplayProjection734_(io,cfg){
   check(keyset(v,['schema','scope','date','generation','latest','history','accountRows','positions','trades','dividends','dividendReadStatus'])&&
    v.schema===1&&v.scope==='CONFIRMED_STORED_DISPLAY_ONLY'&&date(v.date)&&Number.isSafeInteger(v.generation)&&v.generation>0&&v.latest?.date===v.date&&
    [v.history,v.accountRows,v.positions,v.trades,v.dividends].every(Array.isArray),'FINANCIAL_VIEW');
-  check(v.positions.every(r=>Array.isArray(r)&&r.length===11&&r[0]===v.date),'POSITION');
+  // Match the actual browser's accounting acceptance before the pointer is
+  // published. A syntactically valid copy is not proof of a usable view.
+  const sums=new Map(),accounts=new Set(),codes=new Set(),days=new Set();
+  const finite=x=>typeof x==='number'&&Number.isFinite(x),close=(a,b)=>finite(a)&&finite(b)&&Math.abs(a-b)<0.011;
+  for(const row of v.accountRows){
+   const key=c([row?.account,row?.code]);
+   check(row&&typeof row.account==='string'&&row.account&&typeof row.code==='string'&&row.code&&typeof row.name==='string'&&row.name&&
+    [row.qty,row.cost,row.price,row.value,row.pnl].every(finite)&&row.qty>0&&row.cost>=0&&row.value>=0&&close(row.value-row.cost,row.pnl)&&!accounts.has(key),'ACCOUNT_TOTALS');
+   accounts.add(key);const sum=sums.get(row.code)||[0,0,0,0];
+   [row.qty,row.cost,row.value,row.pnl].forEach((x,i)=>sum[i]+=x);sums.set(row.code,sum);
+  }
+  for(const row of v.positions){
+   check(Array.isArray(row)&&row.length===11&&row[0]===v.date&&!codes.has(row[1])&&sums.has(row[1]),'POSITION');
+   const a=sums.get(row[1]);check([row[3],row[5],row[7],row[8]].every((x,i)=>close(a[i],x)),'POSITION_TOTALS');codes.add(row[1]);
+  }
+  check(codes.size===sums.size&&codes.size===v.latest.count,'COUNT');
+  for(const row of v.history){
+   check(row&&date(row.date)&&row.date<=v.date&&!days.has(row.date)&&[row.cost,row.value,row.pnl].every(finite)&&close(row.value-row.cost,row.pnl)&&Number.isSafeInteger(row.count)&&row.count>=0,'HISTORY');
+   days.add(row.date);
+  }
+  const last=v.history.find(x=>x.date===v.date);
+  check(last&&['cost','value','pnl','count'].every(k=>last[k]===v.latest[k])&&
+   ['cost','value','pnl'].every(k=>close(v.accountRows.reduce((n,r)=>n+r[k],0),v.latest[k])),'SUMMARY_TOTALS');
   safe(v);
   // Dividends are maintained as their own lane; do not duplicate in base.
   const {dividends,dividendReadStatus,...base}=v;

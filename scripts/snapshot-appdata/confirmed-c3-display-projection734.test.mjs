@@ -22,8 +22,8 @@ function fixture(){
  function issue(kind,value,version,date=d){const r=kind+'-'+version;receipts.set(r,{kind,proof:{producerSha:hash(r),version,date,value:clone(value)}});return r}
  function financial(generation=13,date=d){
   const cp=['synthetic',generation,hash('rows'+generation),generation,hash('manifest'+generation)];
-  return context._operatingDisplayEnvelope734_({latest:{date,count:1,value:12},checkpoint:cp,lastCommitInputMatchesCurrent:true,positions:[[date,'000001','Fixture',1,10,10,12,12,2,20,'NH_CLOSE','private ignored']],history:[]},
-   {scope:'STORED_DATE_RECONCILED_ACCOUNT_READ_ONLY',date,checkpoint:cp,unverifiedCodes:[],verifiedCodes:['000001'],accountRows:[{code:'000001',account:'Fixture'}]},
+  return context._operatingDisplayEnvelope734_({latest:{date,count:1,cost:10,value:12,pnl:2},checkpoint:cp,lastCommitInputMatchesCurrent:true,positions:[[date,'000001','Fixture',1,10,10,12,12,2,20,'NH_CLOSE','private ignored']],history:[{date,count:1,cost:10,value:12,pnl:2}]},
+   {scope:'STORED_DATE_RECONCILED_ACCOUNT_READ_ONLY',date,checkpoint:cp,unverifiedCodes:[],verifiedCodes:['000001'],accountRows:[{code:'000001',account:'Fixture',name:'Fixture',qty:1,cost:10,price:12,value:12,pnl:2}]},
    [[date,'buy','Fixture','Fixture','000001',1,10,'ETF','',0,0,'','','private-trade-id']],[]);
  }
  const observation=()=>({date:n,basisSha:hash('source-basis'),baseGeneration:13,validUntil:now+60000,overlay:{scope:'VERIFIED_DOMESTIC_CLOSE_ONLY734',date:n,count:1,prices:[{code:'000001',price:14,currency:'KRW'}],financialWrites:0}});
@@ -64,7 +64,7 @@ test('unknown producer, regression, same version collision, raw-bearing content 
  const f=fixture();assert.throws(()=>f.pub.publish('financial','unverified'),/PRODUCER/);assert.equal(f.calls.creates,0);
  f.pub.publish('financial',f.issue('financial',f.financial(),13));const before=f.calls.creates;
  assert.throws(()=>f.pub.publish('financial',f.issue('financial',f.financial(12),12)),/REGRESSION/);
- const collide=f.financial();collide.latest.value=999;assert.throws(()=>f.pub.publish('financial',f.issue('financial',collide,13)),/VERSION_COLLISION/);
+ const collide=f.financial();collide.trades=[];assert.throws(()=>f.pub.publish('financial',f.issue('financial',collide,13)),/VERSION_COLLISION/);
  const raw={...f.observation(),overlay:{...f.observation().overlay,rawRef:{sha:hash('raw')}}};assert.throws(()=>f.pub.publish('observation',f.issue('observation',raw,1,n)),/OVERLAY/);
  assert.equal(f.calls.creates,before);
 });
@@ -133,7 +133,18 @@ test('frozen v1 sheet cannot retain expired or invalidated provisional values',(
  const api=()=>context._displayApi734_(request,{hash,tokenHash:()=>hash(token),readHeader:()=>frozen.header,readChunks:()=>frozen.chunks});
  for(const change of [{basisSha:hash('source-basis'),baseGeneration:13,now:now+60000},{basisSha:hash('new-source'),baseGeneration:13,now}]){
   f.basis(change);assert.equal(f.readOnly.read().view.closeOverlay,undefined);
-  const v=api();assert.equal(v.status,'ok');assert.equal(v.projection.date,d);assert.equal(v.projection.closeOverlay,undefined);assert.equal(v.projection.history.length,0);
+  const v=api();assert.equal(v.status,'ok');assert.equal(v.projection.date,d);assert.equal(v.projection.closeOverlay,undefined);assert.equal(v.projection.history.length,1);
  }
  assert.equal(f.calls.raw+f.calls.financial+f.calls.provider,0);
+});
+
+test('candidate financial projection matches actual UI accounting validator; invalid values rejected before head or object write',()=>{
+ const f=fixture(),valid=f.financial();
+ const w=vm.createContext({getDateStr:()=> '2026-12-31'});vm.runInContext(load('../../src/web/features/settings/operating_display734.js'),w);
+ f.pub.publish('financial',f.issue('financial',valid,13));assert.equal(w._validateOperatingDisplay734(f.readOnly.read().view).latest.value,12);
+ const before=f.calls.creates,old=clone(f.head());
+ for(const bad of [{...f.financial(14),latest:{...f.financial(14).latest,value:999}},{...f.financial(14),accountRows:[{account:'Fixture',code:'000001'}]},{...f.financial(14),history:[]}]){
+  assert.throws(()=>f.pub.publish('financial',f.issue('financial',bad,14)),/C3_DISPLAY_/);
+  assert.deepEqual(f.head(),old);assert.equal(f.calls.creates,before);
+ }
 });

@@ -21,6 +21,7 @@ function _verifiedOperatingPricingRows734_() {
 }
 function _portfolioPricingUnavailable() {
   if (_verifiedOperatingPricingRows734_()) return false;
+  if(typeof _ownerTradeManaged734_==='function'&&_ownerTradeManaged734_())return true;
   const connected = typeof GSHEET_API_URL !== 'undefined' && !!GSHEET_API_URL;
   if (!connected) return false;
   const failed = typeof getGsheetSettingsLoadFailure === 'function'
@@ -87,7 +88,8 @@ function renderSummary() {
   // market-dependent values until the pending financial restore is verified.
   if (_portfolioPricingUnavailable()) {
     if ($el('s-total')) $el('s-total').textContent = '평가 확인 필요';
-    if ($el('s-total-sub')) $el('s-total-sub').textContent = 'GAS 복원 미완료 · 현재가 미검증';
+    if ($el('s-total-sub')) $el('s-total-sub').textContent = typeof _ownerTradeManaged734_==='function'&&_ownerTradeManaged734_()?'저장 평가 미확인':'GAS 복원 미완료 · 현재가 미검증';
+    if(typeof _ownerTradeManaged734_==='function'&&_ownerTradeManaged734_()&&$el('s-cost'))$el('s-cost').textContent='—';
     if ($el('s-pnl')) $el('s-pnl').textContent = '—';
     if ($el('s-pnl-pct')) $el('s-pnl-pct').textContent = '—';
     if ($el('s-net')) {

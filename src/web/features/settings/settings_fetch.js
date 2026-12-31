@@ -199,6 +199,8 @@ function _startupReadLabel(evidence) {
 
 async function fetchFromGsheet(dateStr, options) {
   const targetUrl = String(GSHEET_API_URL || '').trim();
+  // Known owner projection is never a legacy price/financial input route.
+  if(typeof _operatingProjectionRoute734==='function'&&_operatingProjectionRoute734(targetUrl))return null;
   const generation = typeof getGsheetConnectionGeneration === 'function'
     ? getGsheetConnectionGeneration()
     : 0;
@@ -894,6 +896,23 @@ async function quickFetchByDate() {
 
   if (!dateInput.value) dateInput.value = getDateStr(0);
   const targetDate = dateInput.value;
+  if(typeof _operatingProjectionRoute734==='function'&&_operatingProjectionRoute734(String(GSHEET_API_URL||'').trim())){
+    if(targetDate!==getDateStr(0)){
+      // The current v1 copy contains verified daily totals, not historical
+      // position rows. Never fall back to legacy data or show latest rows
+      // as the selected day's holdings. Preserve the latest confirmed table.
+      dateInput.value=getDateStr(0);
+      const ok=typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734({manual:true});
+      const row=ok&&typeof _operatingHistory734==='function'?(_operatingHistory734(targetDate)||[]).find(r=>r.date===targetDate):null;
+      const safeDate=/^\d{4}-\d{2}-\d{2}$/.test(targetDate)?targetDate:'선택일';
+      if(row&&[row.evalAmt,row.costAmt,row.pnl].every(Number.isFinite))setStatusLabel(safeDate+' 저장 평가 '+row.evalAmt.toLocaleString('ko-KR')+'원 · 손익 '+row.pnl.toLocaleString('ko-KR')+'원 · 종목 목록은 최신 확정 기준','info');
+      else setStatusLabel('⚠️ '+safeDate+' 저장 평가 없음 또는 조회 불가 · 기존 확정 평가 유지','warn');
+      return;
+    }
+    const ok=typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734({manual:true});
+    if(!ok)setStatusLabel('⚠️ 저장 평가 조회 불가 · 기존 금융 경로를 실행하지 않습니다.','warn');
+    return;
+  }
   if(targetDate===getDateStr(0)&&typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734({manual:true}))return;
 
   const fullUpdateStartedAt = Date.now();
@@ -1088,6 +1107,11 @@ const COMPATIBLE_GAS_VERSIONS = Object.freeze(['9.281', '9.282', '9.283', '9.284
 
 // Do not let a late startup check replace the verified manual stored-price result.
 async function autoLoadPrices() {
+  if(typeof _operatingProjectionRoute734==='function'&&_operatingProjectionRoute734(String(GSHEET_API_URL||'').trim())){
+    if(_fullPortfolioUpdateInProgress||_manualPriceRefreshInFlight)return 'SKIPPED';
+    if(typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734())return 'CONFIRMED_STORED_DISPLAY';
+    setStatusLabel('⚠️ 저장 평가 조회 불가 · 기존 금융 경로를 실행하지 않습니다.','warn');return 'FAILED';
+  }
   if(typeof _refreshOperatingDisplay734==='function'&&!_fullPortfolioUpdateInProgress&&!_manualPriceRefreshInFlight&&await _refreshOperatingDisplay734())return 'CONFIRMED_STORED_DISPLAY';
   // The startup read has lower priority than an explicit user refresh.
   // Never launch a competing read while a full restore or price-only request
@@ -1256,6 +1280,10 @@ let _pricePollingTimer = null;
 let _pricePollingVisibilityBound = false;
 
 async function pollCurrentPrices() {
+  if(typeof _operatingProjectionRoute734==='function'&&_operatingProjectionRoute734(String(GSHEET_API_URL||'').trim())){
+    if(document.hidden||_fullPortfolioUpdateInProgress)return false;
+    return typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734();
+  }
   if(!document.hidden&&!_fullPortfolioUpdateInProgress&&typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734())return true;
   if (document.hidden || !GSHEET_API_URL || _fullPortfolioUpdateInProgress) return false;
   if (_needsServerOnlyPriceLookup()) return false;
@@ -1661,13 +1689,17 @@ function startPricePolling() {
 
 // GS URL이 이미 저장돼 있으면 앱 시작 시 1회 자동 복원
 // ★ 기존 펀드·TDF 가상코드 마이그레이션 (코드 없는 종목 → F001~)
-setTimeout(() => { if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true) return; if (typeof migrateFundCodes === 'function') migrateFundCodes(); }, 0);
+setTimeout(() => { if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true) return; if(typeof _operatingProjectionRoute734==='function'&&_operatingProjectionRoute734(String(GSHEET_API_URL||'').trim()))return; if (typeof migrateFundCodes === 'function') migrateFundCodes(); }, 0);
 setTimeout(async () => {
   if (typeof window !== 'undefined' && window.PortfolioOwnerReadMode?.isActive() === true) return;
   // GAS 설정·기초정보·수동가격을 먼저 복원한 뒤 현재가를 조회합니다.
   // 두 작업을 동시에 시작하면 늦게 끝난 설정 복원이 방금 조회한 현재가를 과거 캐시로 덮어쓸 수 있습니다.
   // A confirmed read-only projection is complete for display; legacy settings
   // are not a prerequisite and can be stale. Do not initiate a restore/write.
+  if(typeof _operatingProjectionRoute734==='function'&&_operatingProjectionRoute734(String(GSHEET_API_URL||'').trim())){
+   if(!(typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734()))setStatusLabel('⚠️ 저장 평가 조회 불가 · 기존 금융 경로를 실행하지 않습니다.','warn');
+   startPricePolling();return;
+  }
   if(typeof _refreshOperatingDisplay734==='function'&&await _refreshOperatingDisplay734()){
    startPricePolling();return;
   }

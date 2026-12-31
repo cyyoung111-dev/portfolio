@@ -9,8 +9,7 @@ function _operatingProjectionRoute734(target){return String(target||'').trim()==
 let _operatingDisplay734 = null, _operatingRead734 = null;
 const _OWNER_TRADE_EDITOR734='https://script.google.com/macros/s/AKfycbzbC6cipbCiFX5IEkl8JtQ0Wrtc4h4M-z3BAqefrRswPRzenfGePHbfabNLoREfEJuw/exec?view=portfolio#sourcePanel';
 function _ownerTradeManaged734_(){
- return !!_operatingProjectionRoute734(String(GSHEET_API_URL||'').trim())&&
-   (!!_operatingDisplay734||typeof _issue734LegacyReadTargets_!=='undefined'&&_issue734LegacyReadTargets_.has(String(GSHEET_API_URL||'').trim()));
+ return !!_operatingProjectionRoute734(String(GSHEET_API_URL||'').trim());
 }
 function _openOwnerTradeManagement734_(){
  if(!_ownerTradeManaged734_())return false;
@@ -57,8 +56,9 @@ function _validateOperatingDisplay734(p){
 }
 function _operatingDisplayRows734(){
  const d=_operatingDisplay734;
- if(!d||d.target!==String(GSHEET_API_URL||'').trim()||d.connection!==getGsheetConnectionGeneration())return null;
- const q=$el('quickDateInput');if(q?.value&&q.value!==getDateStr(0))return null;
+ if(!d||d.target!==String(GSHEET_API_URL||'').trim()||d.connection!==getGsheetConnectionGeneration())return _ownerTradeManaged734_()?[]:null;
+ // The historical summary is obtained from the stored history list. The
+ // holdings table remains explicitly the last confirmed stored evaluation.
  return d.payload.accountRows.map(r=>{
   const ep=typeof getEPByCode==='function'?getEPByCode(r.code):null;
   const fund=/^F\d{5}$/.test(r.code),quantity=fund?1:r.qty,usd=String(ep?.currency||'KRW').toUpperCase()==='USD';
@@ -89,12 +89,12 @@ function _setOperatingSummaryBadge734_(p,v,previous=false){
  const badge=$el('dateBadge');
  if(badge){badge.textContent=(v?v.date:p.date)+(previous?' 이전 확인':'')+(v?' '+_operatingProvisionalStageLabel734_(v):' 확정 평가');badge.style.display='inline-block';badge.className='date-badge'+(v?' date-badge-provisional734':'');}
 }
-function _acceptOperatingDisplay734(p,target,connection){
+function _acceptOperatingDisplay734(p,target,connection,meta={}){
  if(!_operatingProjectionRoute734(target))throw Error('DISPLAY_ROUTE_UNVERIFIED');
  if(typeof _issue734LegacyReadTargets_!=='undefined')_issue734LegacyReadTargets_.add(target);
  // Invalidate quote only when the authenticated connection, generation or capability changes.
- if(!_operatingDisplay734||_operatingDisplay734.target!==target||_operatingDisplay734.connection!==connection||_operatingDisplay734.payload.generation!==p.generation||p.liveReady!==true)_clearOperatingLiveQuote734();
- _operatingDisplay734={target,connection,payload:p};
+ if(!_operatingDisplay734||_operatingDisplay734.target!==target||_operatingDisplay734.connection!==connection||_operatingDisplay734.payload.generation!==p.generation||_operatingDisplay734.projectionSha!==(meta.projectionSha||null)||p.liveReady!==true)_clearOperatingLiveQuote734();
+ _operatingDisplay734={target,connection,payload:p,projectionSha:meta.projectionSha||null,conditionalReady:meta.conditionalReady===true,lastFullAt:Date.now(),lastCheckedAt:Date.now()};
  refreshAll({preserveTabBar:true});
  _setOperatingDisplayLabels734();
  _renderOwnerTradeLink734_();
@@ -110,36 +110,60 @@ async function _probeOperatingDisplayCredential734(token,target,connection){
  if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration())return null;
  return {..._validateOperatingDisplay734(res?.projection),liveReady:res?.capabilities?.nhLiveRead===true};
 }
+function _renderOperatingUnavailable734_(){
+ if(!_ownerTradeManaged734_())return;
+ for(const id of ['s-total','s-cost','s-pnl','s-net']){const el=$el(id);if(el)el.textContent='—';}
+ for(const id of ['s-total-sub','s-pnl-pct']){const el=$el(id);if(el)el.textContent='';}
+ const badge=$el('dateBadge');if(badge){badge.textContent='저장 평가 미확인';badge.className='date-badge date-badge-initial';}
+}
 async function _refreshOperatingDisplay734({manual=false}={}){
  const target=String(GSHEET_API_URL||'').trim(),connection=getGsheetConnectionGeneration(),token=getGsheetAccessToken();
  const date=$el('quickDateInput');
  const route=_operatingProjectionRoute734(target);
- if(!route||!token||(date?.value&&date.value!==getDateStr(0)))return false;
- if(_operatingRead734?.target===target&&_operatingRead734.connection===connection)return _operatingRead734.run;
+ if(!route||!token||(date?.value&&date.value!==getDateStr(0))){if(route&&!token)_renderOperatingUnavailable734_();return false;}
+ if(_operatingRead734?.target===target&&_operatingRead734.connection===connection){
+  const active=_operatingRead734;
+  if(!manual||active.manual)return active.run;
+  await active.run;
+  if(_operatingRead734?.run===active.run)_operatingRead734=null;
+  return _refreshOperatingDisplay734({manual:true});
+ }
  const before=_operatingDisplay734;
  const run=(async()=>{
   try{
-   const res=await requestGsheetFormJson('getOperatingProjection734',{}, {targetUrl:route,timeoutMs:20000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
+   const conditional=!manual&&before?.target===target&&before.connection===connection&&before.conditionalReady===true&&
+    /^[a-f0-9]{64}$/.test(before.projectionSha||'')&&!before.payload.closeOverlay&&Date.now()-before.lastFullAt>=0&&Date.now()-before.lastFullAt<600000;
+   const res=await requestGsheetFormJson('getOperatingProjection734',conditional?{knownSha:before.projectionSha}:{}, {targetUrl:route,timeoutMs:20000,retry:0,preserveError:true,fetchOptions:{cache:'no-store'}});
    if(target!==String(GSHEET_API_URL||'').trim()||connection!==getGsheetConnectionGeneration()||(date?.value&&date.value!==getDateStr(0)))return false;
+   if(res?.notModified===true){
+    if(!conditional||res.status!=='ok'||res.projectionSha!==before.projectionSha||res.generation!==before.payload.generation||
+       res.date!==before.payload.date||_operatingDisplay734!==before)throw Error('DISPLAY_CONDITIONAL_UNVERIFIED');
+    before.lastCheckedAt=Date.now();
+    _setOperatingSummaryBadge734_(before.payload,null);
+    setStatusLabel('✅ '+before.payload.date+' 확정 평가 · 변경 없음','ok');
+    return true;
+   }
    const p={..._validateOperatingDisplay734(res?.projection),liveReady:res?.capabilities?.nhLiveRead===true};
    if(before?.target===target&&before.connection===connection&&p.generation<before.payload.generation)throw Error('DISPLAY_STALE');
-   _acceptOperatingDisplay734(p,target,connection);
+   _acceptOperatingDisplay734(p,target,connection,{projectionSha:/^[a-f0-9]{64}$/.test(res?.projectionSha||'')?res.projectionSha:null,conditionalReady:res?.capabilities?.conditionalProjection===true});
    return true;
   }catch(_){
    if(target===String(GSHEET_API_URL||'').trim()&&connection===getGsheetConnectionGeneration()&&before?.target===target&&before.connection===connection){
-    _setOperatingSummaryBadge734_(before.payload,_operatingProvisionalSummary734_(),true);
+    // A failed fresh read cannot keep a possibly invalidated provisional overlay.
+    if(before.payload.closeOverlay){before.payload={...before.payload,closeOverlay:null};_clearOperatingLiveQuote734();refreshAll({preserveTabBar:true});_renderOperatingCloseOverlay734_(before.payload);}
+    _setOperatingSummaryBadge734_(before.payload,null,true);
     setStatusLabel('⚠️ 최신 평가 재조회 실패 · 이전 확인값 표시 · 다시 조회하세요','warn');
     return true; // retain only the previously verified display; never overlay a legacy quote.
    }
-   return false;
+   _renderOperatingUnavailable734_();return false;
   }
  })();
- _operatingRead734={target,connection,run};
+ _operatingRead734={target,connection,run,manual};
  try{return await run;}finally{if(_operatingRead734?.run===run)_operatingRead734=null;}
 }
 function _operatingHistory734(from){
  const d=_operatingDisplay734;
- if(!d||d.target!==String(GSHEET_API_URL||'').trim()||d.connection!==getGsheetConnectionGeneration())return null;
+ if(!d||d.target!==String(GSHEET_API_URL||'').trim()||d.connection!==getGsheetConnectionGeneration())return _ownerTradeManaged734_()?[]:null;
  return d.payload.history.filter(r=>!from||r.date>=from).map(r=>({date:r.date,costAmt:r.cost,evalAmt:r.value,pnl:r.pnl,pct:r.cost?r.pnl/r.cost*100:0,integrityStatus:'VALID',count:r.count}));
 }
 
@@ -152,7 +176,7 @@ function _operatingDisplayStatus734(target,connection){
  if(!d||d.target!==target||d.connection!==connection||!_operatingProjectionRoute734(target))return null;
  const p=d.payload;
  const a=p.operatingStatus;
- const status=a?.state==='OWNER_LEASE_VERIFIED_NOT_FINANCIAL_PUBLICATION'&&a.storedGeneration===p.generation&&a.storedDate===p.date&&a.storedCount===p.latest.count&&a.operatingSchedules===8&&Number.isFinite(Date.parse(a.checkedAt))&&Date.parse(a.checkedAt)<=Date.now()&&Number.isSafeInteger(a.expiresAt)&&a.expiresAt>Date.now()?a:null;
+ const status=a?.state==='OWNER_LEASE_VERIFIED_NOT_FINANCIAL_PUBLICATION'&&a.storedGeneration===p.generation&&a.storedDate===p.date&&a.storedCount===p.latest.count&&a.registryVerified===true&&Number.isSafeInteger(a.operatingSchedules)&&a.operatingSchedules>=1&&Number.isFinite(Date.parse(a.checkedAt))&&Date.parse(a.checkedAt)<=Date.now()&&Number.isSafeInteger(a.expiresAt)&&a.expiresAt>Date.now()?a:null;
  return {date:p.date,generation:p.generation,count:p.latest.count,liveReady:p.liveReady===true,operatingStatus:status};
 }
 function _setOperatingDisplayLabels734(){
