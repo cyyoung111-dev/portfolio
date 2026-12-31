@@ -33,14 +33,38 @@ function _makeC45AutonomousControl734_(io,cfg,engine){
  function readQueue(r){
   if(!r.queue)return [];
   const t=io.readLocal(r.queue);ok(typeof t==='string'&&io.hash(t)===r.queue.sha,'QUEUE_HASH');
-  const x=JSON.parse(t);ok(c(x)===t&&x.epoch===cfg.epoch&&x.kind==='sourceReceipt'&&x.body?.schema==='C45_PLAN_QUEUE_V1'&&
+  const x=JSON.parse(t);
+  if(cfg.integration==='C46'&&x.body?.schema==='C46_PLAN_REFS_V1'){
+   ok(c(x)===t&&x.epoch===cfg.epoch&&x.kind==='sourceReceipt'&&Array.isArray(x.body.entries)&&new Set(x.body.entries.map(v=>v.date)).size===x.body.entries.length,'QUEUE');
+   return x.body.entries.map(v=>{
+    ok(day(v.date)&&num(v.nextDue)&&hex(v.planSha)&&num(v.generation)&&v.ref?.kind==='sourceReceipt'&&hex(v.ref.sha)&&typeof v.ref.id==='string','PLAN_REF');
+    const raw=io.readLocal(v.ref);ok(typeof raw==='string'&&io.hash(raw)===v.ref.sha,'PLAN_REF_HASH');
+    const e=JSON.parse(raw),plan=e.body?.plan;
+    ok(c(e)===raw&&e.epoch===cfg.epoch&&e.kind==='sourceReceipt'&&e.body?.schema==='C46_PLAN_REF_V1'&&plan?.date===v.date&&plan.generation===v.generation&&plan.planSha===v.planSha&&plan.planSha===engine.identity(plan),'PLAN_REF');
+    return {plan,nextDue:v.nextDue,ref:v.ref};
+   });
+  }
+  ok(c(x)===t&&x.epoch===cfg.epoch&&x.kind==='sourceReceipt'&&x.body?.schema==='C45_PLAN_QUEUE_V1'&&
    Array.isArray(x.body.entries)&&new Set(x.body.entries.map(v=>v.plan.date)).size===x.body.entries.length&&
    x.body.entries.every(v=>day(v.plan.date)&&num(v.nextDue)&&v.plan.planSha===engine.identity(v.plan)),'QUEUE');
   return x.body.entries;
  }
  function putQueue(entries,g,p,event){
   if(!entries.length)return null;
-  const text=c({epoch:cfg.epoch,kind:'sourceReceipt',body:{schema:'C45_PLAN_QUEUE_V1',entries}}),ref={kind:'sourceReceipt',sha:io.hash(text)};
+  let queueBody={schema:'C45_PLAN_QUEUE_V1',entries};
+  if(cfg.integration==='C46'){
+   ok(io.verifyGrant(g,p,event,io.now())===true,'QUEUE_SCOPE');
+   const compact=entries.map(v=>{
+    const t=c({epoch:cfg.epoch,kind:'sourceReceipt',body:{schema:'C46_PLAN_REF_V1',plan:v.plan}}),r={kind:'sourceReceipt',sha:io.hash(t)};
+    let ref=v.ref;
+    if(!ref||ref.sha!==r.sha){
+     const x=io.ensureLocal(r,t);ok(x?.verified===true&&x.text===t&&x.ref?.sha===r.sha&&typeof x.ref.id==='string','PLAN_READBACK');ref=x.ref;
+    }
+    return {date:v.plan.date,generation:v.plan.generation,planSha:v.plan.planSha,nextDue:v.nextDue,ref};
+   });
+   queueBody={schema:'C46_PLAN_REFS_V1',entries:compact};
+  }
+  const text=c({epoch:cfg.epoch,kind:'sourceReceipt',body:queueBody}),ref={kind:'sourceReceipt',sha:io.hash(text)};
   ok(io.bytes(text)<=2000000&&io.verifyGrant(g,p,event,io.now())===true,'QUEUE_SCOPE');
   const x=io.ensureLocal(ref,text);ok(x?.verified===true&&x.text===text&&x.ref?.kind===ref.kind&&x.ref.sha===ref.sha&&typeof x.ref.id==='string','QUEUE_READBACK');return x.ref;
  }
@@ -77,7 +101,7 @@ function _makeC45AutonomousControl734_(io,cfg,engine){
   }
   const g=io.resolveGrant(r.lease,p,event,io.now());
   if(r.lease.until<=io.now()||!g||io.verifyGrant(g,p,event,io.now())!==true)return {status:'BLOCKED',reason:'GRANT'};
-  if(event.role==='BACKUP')return engine.run(g,event,deadline);
+  if(event.role==='BACKUP')return engine.run(g,event,{...deadline,leaseUntil:Math.min(deadline.leaseUntil,r.lease.until)});
   const stamp=io.readInputStamp(p,g);if(!hex(stamp))return {status:'BLOCKED',reason:'INPUT_STAMP'};
   const prepare=(stamp!==r.observedStamp||r.nextPlanAt<=io.now())&&io.now()+deadline.saveReserveMs<Math.min(deadline.hardEnd,deadline.claimUntil,r.lease.until);
   let entries=null;
@@ -172,12 +196,19 @@ function _makeC45PlanIssuer734_(io,cfg,engine){
    if(contractWait){waiting.push(date);continue;}
    specs.sort((a,b)=>engine.key(a).localeCompare(engine.key(b)));
    const old=io.readDate(date,p,g),oldSpecs=old?.items?.map(i=>i.spec).slice().sort((a,b)=>engine.key(a).localeCompare(engine.key(b)));
+   const queued=ctx.pending?.find(x=>x.date===date)??null;
+   // An unregistered plan is not the admitted predecessor. Reuse exact
+   // pending identity; on input change allocate the next generation above
+   // BOTH the pending draft and the admitted plan.
+   const queuedSame=queued&&queued.inputStamp===ctx.inputStamp&&queued.financeVersion===d.financeVersion&&same(queued.specs,specs)&&same(queued.noDemandProof??null,d.noDemandProof??null)&&
+    queued.previousPlanSha===(old?.planSha??null);
    proofs.push({date,demandSha:d.demandSha,contractProofs});
+   if(queuedSame)continue;
    if(old&&old.inputStamp===ctx.inputStamp&&old.financeVersion===d.financeVersion&&same(oldSpecs,specs)&&same(old.noDemandProof??null,d.noDemandProof??null))continue;
    const reuseKeys=[];
    if(old)for(const spec of specs){const k=engine.key(spec),prior=old.items.find(i=>i.key===k);
     if(prior?.state==='VERIFIED'&&io.verifyReuse(spec,prior,d,p,g)===true)reuseKeys.push(k)}
-   const plan={date,generation:(old?.generation??0)+1,previousPlanSha:old?.planSha??null,inputStamp:ctx.inputStamp,financeVersion:d.financeVersion,
+   const plan={date,generation:Math.max(old?.generation??0,queued?.generation??0)+1,previousPlanSha:old?.planSha??null,inputStamp:ctx.inputStamp,financeVersion:d.financeVersion,
     specs,reuseKeys,...(d.noDemandProof?{noDemandProof:d.noDemandProof}:{})};
    plan.planSha=engine.identity(plan);plans.push(plan);
   }

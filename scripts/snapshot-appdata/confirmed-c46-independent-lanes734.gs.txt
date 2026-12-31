@@ -1,0 +1,125 @@
+// C46 independent valuation and RAW recovery lanes, composed with C45 index.
+// Candidate-only: exact approved input and source evidence is mandatory.
+function _makeC46DailyProjection734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+ ok=(v,k)=>{if(!v)throw Error('C46_VALUE_'+k)};
+ ok(cfg.integration==='C46'&&['hash','dailyWork','verifyDailyWork','verifyNoPositions'].every(k=>typeof io[k]==='function'),'PORT');
+ function project(b,g,ctx){
+  const w=io.dailyWork(b,g,ctx);if(!w||w.status!=='READY')return null;
+  const required=b.items.map(i=>[i.key,i.proof]).sort((a,b)=>a[0].localeCompare(b[0]));
+  if(w.date!==b.date||w.inputStamp!==ctx.currentInputStamp||w.planSha!==b.planSha||!hex(w.basisSha)||c(w.required)!==c(required)||io.verifyDailyWork(w,b,g,ctx)!==true)return null;
+  let rows=[],account={metadata:[],accountRows:[],verifiedCodes:[],unverifiedCodes:[]};
+  if(!required.length){
+   if(!b.noDemandProof||io.verifyNoPositions(w,b,g,ctx)!==true)return null;
+  }else{
+   const calc=_makeC4CheckpointCalculator734_('C4_MONTH734');
+   const r=calc({date:b.date,kind:'DAILY_CLOSE',calculationVersion:'gas-history-source-954fd4ae-r2',
+    manifest:w.manifest,inputs:w.inputs,includeAttribution:false,c4Month:b.date.slice(0,7),c4Opening:w.opening??null,c4Genesis:w.genesis===true,c4NavGroups:w.navGroups??[]});
+   ok(r.candidate==='C4_MONTH734'&&r.confirmed===false&&Array.isArray(r.rows),'CALC');
+   rows=r.rows;account=_c4AccountProjection734_(w.opening?.accountProjection??null,w.inputs.ledger,w.inputs.referenceData.codeRows,rows,b.date).projection;
+  }
+  const sum=i=>rows.reduce((n,r)=>n+r[i],0),cost=sum(5),value=sum(7),pnl=sum(8);
+  ok([cost,value,pnl].every(Number.isFinite)&&Math.abs(value-cost-pnl)<.011,'ARITHMETIC');
+  const body={schema:'C46_DAILY_VIEW_V1',scope:'C46_DAILY_CANDIDATE',date:b.date,planSha:b.planSha,
+    inputStamp:ctx.currentInputStamp,basisSha:w.basisSha,requiredSha:h(required),
+    valuation:{cost,value,pnl,returnPct:cost?Number((pnl/cost*100).toFixed(2)):null,count:rows.length},
+    positions:rows.map(r=>r.slice(0,11)),account,valuationState:'CANDIDATE_VERIFIED_INPUT',cumulativeState:'SEPARATE_SETTLEMENT',candidate:true};
+  return {body,workSha:h(body)};
+ }
+ function verify(v,b,g,ctx){
+  return v?.workSha===h(v.body)&&v.body.date===b.date&&v.body.planSha===b.planSha&&v.body.inputStamp===ctx.currentInputStamp&&
+   v.body.scope==='C46_DAILY_CANDIDATE'&&v.body.requiredSha===h(b.items.map(i=>[i.key,i.proof]).sort((a,b)=>a[0].localeCompare(b[0])));
+ }
+ return {project,verify};
+}
+function _makeC46RawBackup734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+ ok=(v,k)=>{if(!v)throw Error('C46_RAW_BACKUP_'+k)};
+ ok(cfg.integration==='C46'&&['hash','bytes','now','readLocal','readExternal','verifyExternalBatch','ensureExternalBatch','verifyRaw','canBackup'].every(k=>typeof io[k]==='function'),'PORT');
+ const codec=_makeC4RawPack734_({hash:io.hash,bytes:io.bytes,verifyRaw:io.verifyRaw,findVerifiedMember:()=>null,verifyMember:()=>false},{epoch:cfg.epoch,maxBytes:cfg.maxBytes??2000000});
+ function receipt(ref,reader){
+  const t=reader(ref);ok(typeof t==='string'&&io.hash(t)===ref.sha,'RECEIPT_HASH');
+  const e=JSON.parse(t),q=e.body;
+  ok(c(e)===t&&e.kind==='rawReceiptSet'&&e.epoch===cfg.epoch&&q?.schema==='C45_RECEIPT_SET_V1'&&Array.isArray(q.packs)&&Array.isArray(q.receipts)&&q.receipts.length===1&&
+   q.manifest?.bindings?.length===1&&h(q.manifest)===q.manifestSha&&q.manifest.bindings[0].record.receiptSha===h(q.receipts[0]),'RECEIPT');
+  const refs=new Map(q.packs.map(r=>[r.sha,r]));ok(refs.size===q.packs.length&&q.packs.every(r=>r.kind==='rawPack'&&hex(r.sha)&&typeof r.id==='string'),'PACK_REF');
+  const b=q.manifest.bindings[0],r=q.receipts[0];
+  ok(b.member.rawSha===r.rawSha&&b.record.asset===r.asset&&b.record.sourceDate===r.sourceDate&&b.record.provider===r.source&&b.member.parts.every(p=>refs.has(p.ref.sha)),'BINDING');
+  return {envelope:e,refs:[...refs.values(),ref],member:b.member};
+ }
+ function restore(ref,reader=io.readExternal){
+  const x=receipt(ref,reader),refs=new Map(x.refs.map(r=>[r.sha,r]));
+  const raw=codec.restoreMember(x.member,r=>{const p=refs.get(r.sha);const t=reader(p);ok(typeof t==='string'&&io.hash(t)===p.sha,'PACK_HASH');return JSON.parse(t)});
+  return {verified:true,receipt:x.envelope.body.receipts[0],raw,readOnly:true};
+ }
+ function copy(ref,g,ctx,end,prior){
+  if(!io.canBackup(g,ctx,end)||io.now()>=end)return {verified:false,progress:prior??null};
+  const x=receipt(ref,io.readLocal),refs=x.refs,inventorySha=h(refs);
+  let cursor=prior?.inventorySha===inventorySha&&Number.isSafeInteger(prior.cursor)&&prior.cursor>=0&&prior.cursor<=refs.length?prior.cursor:0;
+  // Recheck prior compact proof by version before advancing; only current
+  // group payloads are read/copied. No finance-head dependency.
+  if(cursor&&prior.proofSha!==h([inventorySha,cursor,refs.slice(0,cursor)]))cursor=0;
+  const group=refs.slice(cursor,cursor+8);
+  if(group.length){
+   const stable=io.verifyExternalBatch(group,true);ok(Array.isArray(stable)&&stable.every(r=>group.some(v=>c(v)===c(r))),'PROOF');
+   const missing=group.filter(r=>!stable.some(v=>c(v)===c(r)));
+   if(missing.length&&io.now()+10000>=end)return {verified:false,progress:prior??null};
+   const pairs=missing.map(r=>{const text=io.readLocal(r);ok(typeof text==='string'&&io.hash(text)===r.sha,'LOCAL_HASH');return {ref:r,text}});
+   const saved=missing.length?io.ensureExternalBatch(pairs,()=>io.now()+1000<end&&io.canBackup(g,ctx,end)):[];
+   ok(Array.isArray(saved)&&saved.length===pairs.length&&saved.every((r,i)=>r.verified===true&&c(r.ref)===c(pairs[i].ref)&&r.text===pairs[i].text),'EXTERNAL');
+   cursor+=group.length;
+  }
+  const progress={inventorySha,cursor,proofSha:h([inventorySha,cursor,refs.slice(0,cursor)])};
+  if(cursor!==refs.length)return {verified:false,progress};
+  // Final independent restore reads the exact retained objects and verifies
+  // original bytes; no financial record or provider request is involved.
+  if(io.now()+10000>=end||!io.canBackup(g,ctx,end))return {verified:false,progress};
+  const restored=restore(ref);
+  return {verified:true,proof:{schema:'C46_RAW_BACKUP_V1',ref,inventorySha,rawSha:restored.raw.rawSha,receiptSha:h(restored.receipt),closureSha:h([ref,inventorySha,restored.raw.rawSha,h(restored.receipt)])}};
+ }
+ function verify(v,ref){const p=v?.proof;return v?.verified===true&&p?.schema==='C46_RAW_BACKUP_V1'&&c(p.ref)===c(ref)&&hex(p.inventorySha)&&hex(p.rawSha)&&hex(p.receiptSha)&&p.closureSha===h([ref,p.inventorySha,p.rawSha,p.receiptSha]);}
+ return {copy,verify,restore};
+}
+// Read-only view uses separate date index and never regresses latest date.
+function _makeC46ReadApi734_(io,cfg){
+ const c=_confirmedInputCanonical_;
+ return {request(req){
+  if(!req||io.authenticate(req.token)!==true)return {status:'AUTH_REQUIRED',readOnly:true};
+  if(req.action!=='LATEST')return {status:'INVALID_ACTION',readOnly:true};
+  const r=io.readLatestDaily();if(!r)return {status:'WAIT',readOnly:true};
+  const sha=io.hash(c([r.ref.sha,r.state]));if(req.knownSha===sha)return {status:'NOT_MODIFIED',sha,readOnly:true};
+  const text=io.readLocal(r.ref);if(typeof text!=='string'||io.hash(text)!==r.ref.sha)throw Error('C46_VIEW_HASH');
+  const e=JSON.parse(text);if(c(e)!==text||e.epoch!==cfg.epoch||e.kind!=='display'||e.body.scope!=='C46_DAILY_CANDIDATE'||e.body.date!==r.date)throw Error('C46_VIEW_SCOPE');
+  return {status:r.state==='VERIFIED'?'OK':'STALE',sha,view:e.body,readOnly:true,candidate:true};
+ }};
+}
+
+// Read-only cutover assessment. Data lineage never grants operating scope.
+// All proofs must be independently read/verified by the actual owner host.
+function _makeC46TransitionReview734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+ num=x=>Number.isSafeInteger(x)&&x>=0;
+ if(cfg.integration!=='C46'||!['hash','now','verifyOperationalRead','verifyMigrationProof','verifyPolicyScope','verifyContracts','verifyRollback'].every(k=>typeof io[k]==='function'))throw Error('C46_REVIEW_PORT');
+ function review(v){
+  const missing=[],clause=(ok,name)=>{if(!ok)missing.push(name)};
+  clause(v?.projectId===cfg.projectId&&v?.candidateEpoch===cfg.epoch&&hex(v?.candidateSha)&&hex(v?.oldSourceSha)&&io.verifyOperationalRead(v)===true,'ACTUAL_READ');
+  const r=v?.roles??{},old=r.old??{},next=r.next??{};
+  clause([old.dispatch,old.control,old.backup].every(x=>typeof x==='string'&&x)&&new Set([old.dispatch,old.control,old.backup]).size===3&&
+   next.dispatch===old.dispatch&&next.backup===old.backup&&next.dispatch!==next.backup&&r.retire?.length===1&&r.retire[0]===old.control,'ROLE_MAP');
+  clause(v?.activeWriterCount===1&&v?.oldDrained===true&&v?.pendingAttempts===0,'WRITER_DRAIN');
+  const m=v?.migration??{};
+  clause(m.schema==='C46_MIGRATION_PROOF_V1'&&['pendingSha','rawSha','financeSha','backupSha','displaySha'].every(k=>hex(m[k]))&&
+   ['pendingCount','rawCount','rawPendingCount'].every(k=>num(m[k]))&&io.verifyMigrationProof(m,v)===true,'LINEAGE');
+  const p=v?.policy??{};
+  clause(hex(p.sha)&&num(p.from)&&num(p.until)&&p.from<=io.now()&&p.until>io.now()&&p.projectId===cfg.projectId&&p.epoch===cfg.epoch&&
+   c(p.roles??null)===c(next)&&io.verifyPolicyScope(p,v)===true,'AUTHORITY');
+  clause(Array.isArray(v?.contracts)&&v.contracts.every(s=>hex(s.contractSha)&&hex(s.calendarSha))&&io.verifyContracts(v.contracts,v)===true,'CONTRACTS');
+  clause(io.verifyRollback(v)===true,'RECOVERY');
+  // A review receipt permits neither install nor execution; it only proves
+  // the stated preflight. Recheck exact current generation at cutover.
+  const body={schema:'C46_PREFLIGHT_V1',status:missing.length?'HELD':'READY_FOR_SEPARATE_APPROVAL',candidateSha:v?.candidateSha??null,
+    observedAt:io.now(),missing,readOnly:true};
+  return {...body,reviewSha:h(body)};
+ }
+ return {review};
+}

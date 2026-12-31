@@ -97,7 +97,27 @@ function _makeC45PhysicalPersistence734_(io,cfg){
   if(io.verifyObservationReceipt(r,restored,s,a,g,ctx)!==true)return null;
   return {verified:true,attemptId:a.id,key:r.key,sourceDate:r.sourceDate,planGeneration:r.planGeneration,receipt:found.receipt};
  }
- return {readRoot,casRoot,readControl,casControl,readAttempt,saveAttempt,verifyAbsence,verifyAttempt,clearAttemptLookups:()=>lookups.clear()};
+ function runKey(event){ok(event?.role==='DISPATCH'||event?.role==='BACKUP','RUN_ROLE');return 'run_'+event.role;}
+ function claimRun(event,deadline){
+  ok(cfg.integration==='C46'&&typeof io.verifyRunPermit==='function'&&typeof io.verifyRunClosed==='function','RUN_PORT');
+  const n=io.now(),until=Math.min(deadline.hardEnd,deadline.claimUntil,deadline.leaseUntil),k=runKey(event),schema='C46_RUN_LEASE_V1';
+  if(!num(until)||until<=n+deadline.saveReserveMs||io.verifyRunPermit(event,deadline,n)!==true)return null;
+  const prior=readProperty(k,schema);
+  if(prior?.state==='ACTIVE'&&(prior.expires>n||io.verifyRunClosed(prior,event,n)!==true))return null;
+  const body={schema,epoch:cfg.epoch,revision:(prior?.revision??-1)+1,state:'ACTIVE',uid:event.triggerUid,role:event.role,expires:until,
+   token:h([cfg.epoch,event.triggerUid,prior?.revision??-1,n,until])},next={...body,checksum:h(body)};
+  try{if(!casProperty(k,schema,prior,next,()=>io.verifyRunPermit(event,deadline,io.now())===true))return null;}catch(_){return null}
+  return next;
+ }
+ function releaseRun(event,run,deadline){
+  const k=runKey(event),schema='C46_RUN_LEASE_V1',prior=readProperty(k,schema);
+  if(!prior||prior.token!==run?.token||prior.state!=='ACTIVE')return false;
+  const {checksum,...old}=prior,body={...old,revision:prior.revision+1,state:'CLOSED'},next={...body,checksum:h(body)};
+  // A closed record only releases the exact owned candidate execution.
+  // No authority is extended and no source/financial write is performed.
+  return casProperty(k,schema,prior,next,()=>prior.uid===event.triggerUid&&prior.token===run.token);
+ }
+ return {readRoot,casRoot,readControl,casControl,readAttempt,saveAttempt,verifyAbsence,verifyAttempt,claimRun,releaseRun,clearAttemptLookups:()=>lookups.clear()};
 }
 
 // GAS constructor: invokes only when an explicitly approved candidate is
@@ -117,7 +137,8 @@ function _makeC45GasPersistence734_(cfg,host){
  const io={...transport,...storage,projectId:()=>ScriptApp.getScriptId(),now:()=>Date.now(),
   bytes:t=>Utilities.newBlob(t).getBytes().length,getProperty:k=>props.getProperty(k),setProperty:(k,v)=>props.setProperty(k,v),atomic,verifyRaw,
   verifyScope:host.verifyScope,verifyControlWrite:host.verifyControlWrite,verifyAttemptWriter:host.verifyAttemptWriter,
-  verifyAttemptClosed:host.verifyAttemptClosed,verifyObservationReceipt:host.verifyObservationReceipt};
+  verifyAttemptClosed:host.verifyAttemptClosed,verifyObservationReceipt:host.verifyObservationReceipt,
+  verifyRunPermit:host.verifyRunPermit,verifyRunClosed:host.verifyRunClosed};
  const proof=_makeC45PhysicalPersistence734_(io,cfg);
  return {...io,...proof,beginInvocation(){storage.beginInvocation();proof.clearAttemptLookups();}};
 }
@@ -184,7 +205,16 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
  const runtime=_makeC4PackedRuntime734_({...host.financialPorts,hash:persist.hash,now:persist.now,
   readLocal:persist.readLocal,ensureLocal:persist.ensureLocal,beginInvocation:persist.beginInvocation},{epoch:cfg.epoch,requirePhysicalIds:true});
  const source=_makeC45ReviewedSourceBridge734_({...host.sourcePorts,hash:persist.hash,now:persist.now,verifyRaw:persist.verifyRaw},cfg);
- const engine=_makeC45Unified734_({...persist,...index,...source,verifySeed:host.verifySeed,verifyPlan:host.verifyPlan,verifyRouteRecovery:host.verifyRouteRecovery,
+ const integrated=cfg.integration==='C46';
+ const lanes=integrated?{
+  daily:_makeC46DailyProjection734_({...host.c46Ports,hash:persist.hash},cfg),
+  raw:_makeC46RawBackup734_({...persist,canBackup:host.c46Ports?.canBackup},cfg)
+ }:null;
+ if(integrated)ok(host.c46Ports&&typeof host.verifyRunPermit==='function'&&typeof host.verifyRunClosed==='function'&&typeof persist.claimRun==='function'&&typeof persist.releaseRun==='function','C46_RUN_PORT');
+ const engine=_makeC45Unified734_({...persist,...index,...source,
+  ...(integrated?{dailyProjection:lanes.daily.project,verifyDailyProjection:lanes.daily.verify,
+   rawBackup:lanes.raw.copy,verifyRawBackup:lanes.raw.verify,prepareArchive:host.c46Ports.prepareArchive}:{}),
+  verifySeed:host.verifySeed,verifyPlan:host.verifyPlan,verifyRouteRecovery:host.verifyRouteRecovery,
   financeWork:host.financeWork,verifyFinanceWork:host.verifyFinanceWork,finishFinance:host.finishFinance,verifyInputContinuity:host.verifyInputContinuity,
   findVerifiedMember:host.findVerifiedMember,verifyMember:host.verifyMember,resolveRawRef:host.resolveRawRef},cfg,runtime);
  const issuer=_makeC45PlanIssuer734_({...host.planPorts,hash:persist.hash},cfg,engine);
@@ -198,7 +228,15 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
    if(!prior&&!index.initialize(g,seed))return {status:'BLOCKED'};
    const old=persist.readControl();if(old)return {status:host.verifyPreparedControl(seed.control,old,persist)===true?'PREPARED':'BLOCKED'};
    const prepared=control.initialize(seed.control,p,event);return {status:prepared?'PREPARED':'BLOCKED'}},
-  tick(event,deadline){persist.beginInvocation?.();return control.tick(event,deadline)},
+  tick(event,deadline){
+   persist.beginInvocation?.();
+   if(!integrated)return control.tick(event,deadline);
+   const run=persist.claimRun(event,deadline);if(!run)return {status:'BUSY_OR_HELD'};
+   try{return control.tick(event,{...deadline,claimUntil:Math.min(deadline.claimUntil,run.expires)})}
+   finally{persist.releaseRun(event,run,deadline);}
+  },
+  ...(integrated?{reader:auth=>_makeC46ReadApi734_({authenticate:auth,hash:persist.hash,readLatestDaily:index.readLatestDaily,readLocal:persist.readLocal},cfg),
+   restoreRaw:(ref,authority)=>{ok(host.c46Ports.verifyRestorePermit?.(ref,authority)===true,'RESTORE_PERMIT');return lanes.raw.restore(ref);}}:{}),
   engine,index,control
  };
 }

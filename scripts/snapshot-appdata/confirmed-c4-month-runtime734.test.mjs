@@ -2430,7 +2430,7 @@ function c45Fixture(n=2){
  const api=ctx._makeC45Unified734_(io,cfg,rt),d='2026-12-30',spec=(i=0,route='common')=>({date:d,sourceDate:d,asset:'asset'+i,classId:'class'+i,source:'official',route,contractSha:hash('contract'),calendarSha:hash('calendar'),authorityGeneration:hash('scope1'),session:'OPEN',firstDue:now-1000,retryMs:1000,costMs:1000});
  const plan=(ss=Array.from({length:n},(_,i)=>spec(i)),gen=1,prior=null)=>{const p={date:d,generation:gen,previousPlanSha:prior,inputStamp:hash('ledger'+gen),financeVersion:hash('calc'),specs:ss};p.planSha=api.identity(p);return p};
  const deadline=()=>({hardEnd:now+60000,claimUntil:now+60000,leaseUntil:now+60000,saveReserveMs:10000,financeCostMs:1000});
- return {api,io,g,d,spec,plan,deadline,stats,body:()=>JSON.parse(pages.get(pointers.get(d).sha)).body,
+ return {api,io,g,d,spec,plan,deadline,stats,rt,body:()=>JSON.parse(pages.get(pointers.get(d).sha)).body,
   advance:n=>now+=n,status:n=>status=n,failAt:n=>failAt=n,lost:()=>lost=true,lostCapture:()=>lostAfterCapture=true,
   failSave:()=>failSave=true,unknown:()=>unknown=true,deny:()=>deny=true,routeAllowed:v=>routeAllowed=v,recover:()=>routeRecovery=true};
 }
@@ -2812,4 +2812,146 @@ test('C45 verified same-invocation marker readback avoids redundant exact lookup
  const f=c45PhysicalFixture(),p=f.packet();f.api.saveAttempt(p.id,p,f.g,f.context);const n=f.stats.lookups;
  assert.equal(f.api.readAttempt(p.id,f.g,f.context,{sameInvocationVerified:true}).status,'FOUND');assert.equal(f.stats.lookups,n);
  f.api.clearAttemptLookups();assert.equal(f.api.readAttempt(p.id,f.g,f.context,{sameInvocationVerified:true}).status,'FOUND');assert.equal(f.stats.lookups,n+1);
+});
+
+
+vm.runInContext(load('confirmed-c46-independent-lanes734'),ctx);
+function c46IndexedFixture(){
+ const f=c45Fixture(1),epoch='candidate_C45_test_123456',cfg={scope:'C45_ISOLATED734',epoch,integration:'C46',maxBytes:8192,financeRetryMs:900000};
+ let root=null,rootWrites=0,financeCalls=0,externalWrites=0,financeReady=false;const ext=new Map();
+ const ports={...f.io,readRoot:()=>clone(root),casRoot:(a,b)=>{if(c(a)!==c(root))return false;root=clone(b);rootWrites++;return true},verifySeed:()=>true};
+ const index=ctx._makeC45IndexedState734_(ports,cfg);
+ assert.equal(index.initialize(f.g,{schema:'C45_MIGRATION_V1',pendingCount:0,rawCount:0,months:[],integration:'C46',activeRawJobs:0,activeRawPending:0,activeValuationPending:0}),true);
+ Object.assign(f.io,index);
+ const daily=ctx._makeC46DailyProjection734_({hash,dailyWork:(b,g,x)=>{
+  const d=b.date,inputs={ledger:[[d,'buy','A','Domestic','005930',2,100,'주식','',0,'','','','trade-valuation']],nav:[],fundUnits:[],
+   closingPrices:[[d,'005930','Domestic',120,'','NH_CLOSE']],fx:[],referenceData:{codeRows:[['005930','Domestic','주식','','KRW','KRX']],settings:{}}};
+  return {status:'READY',date:d,inputStamp:x.currentInputStamp,planSha:b.planSha,basisSha:hash(c(inputs)),required:b.items.map(i=>[i.key,i.proof]).sort((a,b)=>a[0].localeCompare(b[0])),
+   manifest:{components:Object.fromEntries(Object.entries(schema).map(([k,s])=>[k,{schema:s,confirmed:true,asOf:d}]))},inputs,genesis:true};
+ },verifyDailyWork:(w,b)=>b.items.every(i=>i.state==='VERIFIED')&&w.required.length===b.items.length,verifyNoPositions:()=>true},cfg);
+ const raw=ctx._makeC46RawBackup734_({...f.io,canBackup:()=>true,readExternal:r=>ext.get(r.sha),
+  verifyExternalBatch:rs=>rs.filter(r=>ext.has(r.sha)),ensureExternalBatch:(pairs,canWrite)=>pairs.map(x=>{assert.ok(canWrite());ext.set(x.ref.sha,x.text);externalWrites++;return {...x,verified:true}})},cfg);
+ Object.assign(f.io,{dailyProjection:daily.project,verifyDailyProjection:daily.verify,rawBackup:raw.copy,verifyRawBackup:raw.verify,
+  financeWork:b=>{financeCalls++;return financeReady?{workSha:hash(c([b.date,b.planSha])),date:b.date}:null}});
+ const engine=ctx._makeC45Unified734_(f.io,cfg,f.rt),spec=(d=f.d,r='common')=>({...f.spec(0,r),date:d,sourceDate:d,asset:'005930',classId:'005930'}),
+  plan=(d=f.d,r='common',gen=1,prior=null,reuseKeys=[])=>{const p={...f.plan([spec(d,r)],gen,prior),date:d,reuseKeys};p.planSha=engine.identity(p);return p};
+ return {...f,index,engine,cfg,raw,ext,plan,spec,root:()=>root,day:(d=f.d)=>JSON.parse(f.io.readLocal(index.readPointer(d))).body,
+  metrics:()=>({rootWrites,financeCalls,externalWrites}),ready:()=>financeReady=true,
+  read:()=>ctx._makeC46ReadApi734_({hash,authenticate:t=>t==='token',readLatestDaily:index.readLatestDaily,readLocal:f.io.readLocal},cfg)};
+}
+test('C46 complete source evidence permits exact current valuation while cumulative finance waits',()=>{
+ const f=c46IndexedFixture(),old=f.plan(f.d,'old');f.engine.register(f.g,old);f.io.verifyQuery=s=>s.route!=='old';
+ f.engine.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,0);
+ f.advance(86400000);const d='2026-12-31',newer=f.plan(d,'new');f.engine.register(f.g,newer);f.engine.run(f.g,{role:'DISPATCH'},f.deadline());
+ assert.equal(f.stats.query,1);assert.equal(f.stats.headWrites,0);assert.equal(f.day(d).valuation.status,'VERIFIED');assert.equal(f.day(d).finance.status,'READY');
+ const view=f.read().request({token:'token',action:'LATEST'});assert.equal(view.view.date,d);assert.equal(view.view.valuation.value,240);assert.equal(view.view.valuation.pnl,40);
+ assert.equal(f.index.financeFrontier(),f.d);assert.equal(f.engine.run(f.g,{role:'DISPATCH'},f.deadline()).status,'IDLE');
+});
+test('C46 unchanged finance prerequisite does not repeatedly read or calculate',()=>{
+ const f=c46IndexedFixture();f.engine.register(f.g,f.plan());f.engine.run(f.g,{role:'DISPATCH'},f.deadline());
+ assert.equal(f.day().finance.status,'WAIT_UNTIL');const n=f.metrics().financeCalls,reads=f.stats.reads;
+ for(let i=0;i<5;i++){f.advance(60000);assert.equal(f.engine.run(f.g,{role:'DISPATCH'},f.deadline()).status,'IDLE');}
+ assert.equal(f.metrics().financeCalls,n);assert.equal(f.stats.reads,reads);assert.equal(f.stats.query,1);
+ f.ready();f.advance(900000);f.engine.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.headWrites,1);
+});
+test('C46 pending RAW backup completes independently and exact original bytes restore before finance',()=>{
+ const f=c46IndexedFixture();f.engine.register(f.g,f.plan());f.engine.run(f.g,{role:'DISPATCH'},f.deadline());
+ assert.equal(f.stats.headWrites,0);assert.equal(f.day().rawJobs.length,1);assert.equal(f.day().rawJobs[0].status,'READY');
+ const b=f.engine.run(f.g,{role:'BACKUP'},f.deadline());assert.equal(b.raw.copied,1);assert.equal(f.stats.headWrites,0);
+ const j=f.day().rawJobs[0];assert.equal(j.status,'VERIFIED');assert.equal(f.raw.restore(j.ref).raw.text,'official 005930');
+ const n=f.metrics().externalWrites;f.engine.run(f.g,{role:'BACKUP'},f.deadline());assert.equal(f.metrics().externalWrites,n);
+});
+test('C46 past valuation repair never replaces newer daily view and stale cache invalidates',()=>{
+ const f=c46IndexedFixture(),p=f.plan();f.engine.register(f.g,p);f.engine.run(f.g,{role:'DISPATCH'},f.deadline());
+ const first=f.read().request({token:'token',action:'LATEST'});
+ const revised=f.plan(f.d,'common',2,p.planSha,[f.engine.key(p.specs[0])]);f.engine.register(f.g,revised);
+ const stale=f.read().request({token:'token',action:'LATEST',knownSha:first.sha});assert.equal(stale.status,'STALE');assert.notEqual(stale.sha,first.sha);
+ f.engine.run(f.g,{role:'DISPATCH'},f.deadline());f.advance(86400000);const d='2026-12-31',p2=f.plan(d,'new');f.engine.register(f.g,p2);f.engine.run(f.g,{role:'DISPATCH'},f.deadline());
+ const latest=f.read().request({token:'token',action:'LATEST'});assert.equal(latest.view.date,d);
+ const p3=f.plan(f.d,'common',3,revised.planSha,[f.engine.key(revised.specs[0])]);f.engine.register(f.g,p3);f.engine.run(f.g,{role:'DISPATCH'},f.deadline());
+ assert.equal(f.read().request({token:'token',action:'LATEST'}).view.date,d);
+});
+test('C46 candidate run lease fences overlapping dispatch and requires prior closure',()=>{
+ const f=c45PhysicalFixture();f.cfg.integration='C46';let closed=false;f.io.verifyRunPermit=()=>true;f.io.verifyRunClosed=()=>closed;
+ const api=ctx._makeC45PhysicalPersistence734_(f.io,f.cfg),event={role:'DISPATCH',triggerUid:'dispatch'},start=f.io.now();
+ const deadline=()=>({hardEnd:f.io.now()+60000,claimUntil:f.io.now()+60000,leaseUntil:f.io.now()+60000,saveReserveMs:10000});
+ const first=api.claimRun(event,deadline());assert.ok(first);assert.equal(api.claimRun(event,deadline()),null);
+ f.advance(61000);assert.equal(api.claimRun(event,deadline()),null);closed=true;
+ const next=api.claimRun(event,deadline());assert.ok(next);assert.notEqual(first.token,next.token);assert.equal(api.releaseRun(event,first,deadline()),false);
+ assert.equal(api.releaseRun(event,next,deadline()),true);assert.ok(api.claimRun(event,deadline()));
+});
+test('C46 pending plan draft replacement uses admitted and queued generation, not duplicate generation',()=>{
+ const f=c45IssuerFixture(),epoch='candidate_C45_test_123456',start=f.io.now(),event={role:'DISPATCH',triggerUid:'dispatch'},g=f.g;
+ let state=null,stamp=hash('ledger1'),held=true,admitted=[];
+ const p={verified:true,sha:hash('policy-queue-recover'),from:start-1000,until:start+3*86400000,roles:{dispatch:'dispatch',backup:'backup'},planRetryMs:60000,renewLeadMs:3600000};
+ const lease={refSha:hash('lease'),policySha:p.sha,until:start+6*3600000,renewAt:start+5*3600000};
+ const engine={...f.api,register(grant,plan){admitted.push(plan.generation);return held?{status:'RECONCILE'}:f.api.register(grant,plan)}};
+ const ctrl=ctx._makeC45AutonomousControl734_({hash,bytes:s=>Buffer.byteLength(s),now:f.io.now,readControl:()=>clone(state),casControl:(a,b)=>{if(c(a)!==c(state))return false;state=clone(b);return true},
+  readPolicy:()=>p,verifyPolicy:()=>true,resolveGrant:()=>g,verifyGrant:()=>true,renewGrant:()=>null,verifyRenewal:()=>false,readInputStamp:()=>stamp,
+  preparePlans:f.issuer.preparePlans,verifyPlanBatch:f.issuer.verifyPlanBatch,ensureLocal:f.io.ensureLocal,readLocal:f.io.readLocal,verifySeed:()=>true},{scope:'C45_ISOLATED734',epoch,integration:'C46'},engine);
+ assert.equal(ctrl.initialize({policySha:p.sha,lease,inputStamp:stamp,cursor:null,nextPlanAt:start,queue:null,queueDue:Number.MAX_SAFE_INTEGER},p,event),true);
+ ctrl.tick(event,f.deadline());const q1=JSON.parse(f.io.readLocal(state.queue)).body.entries[0];assert.equal(q1.generation,1);
+ stamp=hash('ledger2');f.advance(1000);held=false;ctrl.tick(event,f.deadline());assert.equal(state.queue,null);eq(admitted,[1,2]);assert.equal(f.day().generation,2);
+});
+
+test('C46 migration rejects omitted active RAW or valuation totals even with permissive external seed verifier',()=>{
+ const f=c45Fixture(),epoch='candidate_C45_test_123456';let root=null;
+ const index=ctx._makeC45IndexedState734_({...f.io,readRoot:()=>root,casRoot:(a,b)=>{root=b;return true},verifySeed:()=>true},{scope:'C45_ISOLATED734',epoch,integration:'C46'});
+ assert.equal(index.initialize(f.g,{schema:'C45_MIGRATION_V1',integration:'C46',pendingCount:0,rawCount:1,months:[],activeRawJobs:1,activeRawPending:0,activeValuationPending:0}),false);
+ assert.equal(root,null);
+});
+test('C46 read-only preflight holds legacy 3 role policy and cannot authorize cutover',()=>{
+ const cfg={integration:'C46',epoch:'candidate_C45_test_123456',projectId:'project'},n=Date.parse('2026-12-31T00:00:00Z');
+ const r=ctx._makeC46TransitionReview734_({hash,now:()=>n,verifyOperationalRead:()=>true,verifyMigrationProof:()=>true,verifyPolicyScope:()=>true,verifyContracts:()=>true,verifyRollback:()=>true},cfg);
+ const old={dispatch:'D',control:'C',backup:'B'},next={dispatch:'D',backup:'B'};
+ const v={projectId:'project',candidateEpoch:cfg.epoch,candidateSha:hash('candidate'),oldSourceSha:hash('old'),roles:{old,next,retire:['C']},activeWriterCount:1,oldDrained:true,pendingAttempts:0,
+  migration:{schema:'C46_MIGRATION_PROOF_V1',pendingCount:0,rawCount:0,rawPendingCount:0,...Object.fromEntries(['pendingSha','rawSha','financeSha','backupSha','displaySha'].map(k=>[k,hash(k)]))},
+  policy:{sha:hash('approved'),from:n-1000,until:n+1000,projectId:'project',epoch:cfg.epoch,roles:old},contracts:[{contractSha:hash('source'),calendarSha:hash('calendar')}]};
+ const held=r.review(v);assert.equal(held.status,'HELD');assert.ok(held.missing.includes('AUTHORITY'));
+ const ready=r.review({...v,policy:{...v.policy,roles:next}});assert.equal(ready.status,'READY_FOR_SEPARATE_APPROVAL');assert.equal(ready.readOnly,true);
+ const drift=r.review({...v,policy:{...v.policy,roles:next},activeWriterCount:2});assert.ok(drift.missing.includes('WRITER_DRAIN'));
+});
+
+test('C46 bound physical candidate composes raw, daily valuation, existing packed finance, lease and authenticated view',()=>{
+ const f=c45PhysicalFixture();f.cfg.integration='C46';f.io.verifyRunPermit=()=>true;f.io.verifyRunClosed=()=>true;const date=f.spec.date,stamp=hash('ledger-root'),start=f.io.now(),g=f.g,event={role:'DISPATCH',triggerUid:'control'};
+ let head=null,net=0,commits=0,backup=[];const p={verified:true,sha:hash('policy'),from:start-1000,until:start+3*86400000,roles:{dispatch:'control',backup:'backup'},planRetryMs:60000,renewLeadMs:3600000};
+ const lease={refSha:hash('lease'),policySha:p.sha,until:start+6*3600000,renewAt:start+5*3600000};
+ f.io.verifyControlWrite=(p,e)=>e.triggerUid==='control';
+ const external=new Map();const persist={...f.io,...f.api,beginInvocation(){},readExternal:r=>external.get(r.sha),verifyExternalBatch:rs=>rs.filter(r=>external.has(r.sha)),ensureExternalBatch:(pairs,permit)=>pairs.map(x=>{assert.ok(permit());external.set(x.ref.sha,x.text);return {...x,verified:true}})};
+ const host={verifySeed:()=>true,verifyIndexSeed:()=>true,verifyPlan:()=>true,verifyRouteRecovery:()=>false,
+  verifyPreparedIndex:()=>true,verifyPreparedControl:()=>true,verifyInputContinuity:()=>false,findVerifiedMember:()=>null,verifyMember:()=>false,resolveRawRef:()=>null,
+  financeWork:b=>{
+   const values={},refs=[];for(const i of b.items){const r=JSON.parse(persist.readLocal(i.proof)).body;values[i.spec.asset]=r.receipts[0].value;refs.push(i.proof,...r.packs)}
+   const inputs={ledger:[[date,'buy','','Domestic','005930',2,100,'주식','',0,'','','','trade-physical-1'],[date,'buy','','Fund','F00001',1,100,'펀드','',0,'','','','trade-physical-2']],
+    nav:[[date,'F00001','Fund',values.F00001,date,1000,values.F00001,'','HANWHA_2045_CRPE']],fundUnits:[['F00001','Fund','HANWHA_2045_CRPE',date,1000]],
+    closingPrices:[[date,'005930','Domestic',values['005930'],'','NH_CLOSE']],fx:[],referenceData:{codeRows:[['005930','Domestic','주식','','KRW','KRX'],['F00001','Fund','펀드','','KRW','KRX']],settings:{}}};
+   return {status:'READY',scope:'C4_ISOLATED734',verified:true,date,base:clone(head),migration:!head,workSha:hash(c([b.planSha,refs])),sourceRefs:refs,changes:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,{schema:schema[k],asOf:date,data:v}]))};
+  },verifyFinanceWork:(w,b)=>w.sourceRefs.length===4&&b.items.every(i=>i.state==='VERIFIED'),finishFinance:(r,w)=>c(r.head)===c(head)&&JSON.parse(persist.readLocal(head)).body.workSha===w.workSha,
+  financialPorts:{readHead:()=>clone(head),verifyWork:w=>w,verifyInput:(k,x)=>({verified:true,kind:k,component:x}),readHistoricalNavGroups:()=>({verified:true,refs:[]}),
+   commitHead:(a,b,o)=>{if(c(a)!==c(head))return false;head=clone(b);commits++;backup.push(o.backup);return true},nextBackup:()=>null,verifyExternalBatch:()=>[],ensureExternal:()=>null,readExternal:()=>null,commitBackup:()=>false,verifyRestoreManifest:()=>false},
+  planPorts:{readSchedule:ctx=>({status:'READY',cursorFrom:ctx.cursor,cursorTo:date,dates:[date],nextCheck:start+86400000,scheduleSha:hash('day')}),
+   verifySchedule:()=>true,readDemand:(d,inputStamp)=>({verified:true,date:d,inputStamp,demandSha:hash('demand'),financeVersion:hash('calc'),requirements:[{asset:'005930',classId:'005930',currency:'KRW'},{asset:'F00001',classId:'HANWHA_2045_CRPE',currency:'KRW'}]}),verifyDemand:()=>true,
+   resolveContract:(x,d)=>({verified:true,...x,date:d,sourceDate:d,source:x.asset==='005930'?'NH':'KOFIA',route:x.asset==='005930'?'nh':'nav',contractSha:hash(x.asset+'contract'),calendarSha:hash('calendar'),authorityGeneration:hash('scope'),session:'OPEN',firstDue:start-1000,retryMs:1000,costMs:1000}),
+   verifyContract:()=>true,readDate:()=>null,verifyReuse:()=>false,verifyBatchProof:()=>true},
+  controlPorts:{readPolicy:()=>p,verifyPolicy:()=>true,resolveGrant:()=>g,verifyGrant:()=>true,renewGrant:()=>null,verifyRenewal:()=>false,readInputStamp:()=>stamp,verifySeed:()=>true},
+  sourcePorts:{verifyQueryContract:()=>true,mapReviewedSpec:s=>({verified:true,classId:s.classId,spec:{...s,key:hash(c([s.asset,s.source,s.date]))}}),verifyBatchScope:(m,o,g,ctx,end)=>({verified:true,until:end}),
+   sourcePort:{batch(ss,end,consume){consume(ss,s=>{net++;return {status:200,value:s.asset==='005930'?120:110}})}},
+   parseExact:(s,r)=>{const text=c({asset:s.asset,date:s.date,value:r.value});return {verified:true,asset:s.asset,source:s.source,classId:s.classId,date:s.date,sourceDate:s.sourceDate,contractSha:s.contractSha,calendarSha:s.calendarSha,observedAt:f.io.now(),rawSha:hash(text),encoding:'utf8',text,receipt:{value:r.value}}},verifyParsed:()=>true}};
+ host.verifyRunPermit=f.io.verifyRunPermit;host.verifyRunClosed=f.io.verifyRunClosed;
+ host.c46Ports={canBackup:()=>true,verifyRestorePermit:()=>true,verifyDailyWork:()=>true,verifyNoPositions:()=>false,
+  dailyWork(b,g,x){const w=host.financeWork(b);return {status:'READY',date:b.date,inputStamp:x.currentInputStamp,planSha:b.planSha,basisSha:hash(c(w.changes)),
+   required:b.items.map(i=>[i.key,i.proof]).sort((a,b)=>a[0].localeCompare(b[0])),manifest:{components:Object.fromEntries(Object.entries(w.changes).map(([k,v])=>[k,{...v,confirmed:true}]))},
+   inputs:Object.fromEntries(Object.entries(w.changes).map(([k,v])=>[k,v.data])),genesis:true};}};
+ const bound=ctx._makeC45BoundCandidate734_(f.cfg,host,persist);
+ const seed={schema:'C45_MIGRATION_V1',pendingCount:0,rawCount:0,pendingSha:hash('pending'),rawSha:hash('raw'),financeSha:hash('finance'),backupSha:hash('backup'),displaySha:hash('display'),months:[],integration:'C46',activeRawJobs:0,activeRawPending:0,activeValuationPending:0,
+  control:{policySha:p.sha,lease,inputStamp:stamp,cursor:null,nextPlanAt:start,queue:null,queueDue:Number.MAX_SAFE_INTEGER}};
+ assert.equal(bound.prepare(g,seed,p,event).status,'PREPARED');
+ const deadline={hardEnd:start+60000,claimUntil:start+60000,leaseUntil:start+60000,saveReserveMs:10000,financeCostMs:1000};
+ const run=bound.tick(event,deadline);assert.equal(run.status,'CONTROLLED');assert.equal(net,2);assert.equal(commits,1);assert.equal(backup.length,1);
+ const reader=ctx._makeC4ReadApi734_({hash,authenticate:t=>t==='private',readHead:()=>head,readLocal:persist.readLocal,readMonthPointer:()=>null,readDividendsMonth:()=>null},{epoch:f.cfg.epoch});
+ const view=reader.request({token:'private',action:'LATEST'});assert.equal(view.view.latest.value,350);assert.equal(view.view.latest.pnl,50);
+ const latest=bound.reader(t=>t==='private').request({token:'private',action:'LATEST'});assert.equal(latest.view.valuation.value,350);assert.equal(latest.view.valuation.pnl,50);
+ const raw=bound.tick({role:'BACKUP',triggerUid:'backup'},deadline);assert.equal(raw.raw.copied,2);
+ const day=JSON.parse(persist.readLocal(bound.index.readPointer(date))).body;assert.ok(day.rawJobs.every(j=>j.status==='VERIFIED'));assert.equal(bound.restoreRaw(day.rawJobs[0].ref,{}).verified,true);
+ bound.tick(event,deadline);assert.equal(net,2);assert.equal(commits,1);
 });
