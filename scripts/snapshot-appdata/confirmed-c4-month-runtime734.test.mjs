@@ -7,7 +7,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 const clone=x=>JSON.parse(JSON.stringify(x));
 const load=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
 const ctx=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS')},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS')}});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-c4-checkpoint-calculator734','confirmed-c4-month-runtime734','confirmed-c4-replay734','confirmed-c4-migration734'].map(load).join('\n'),ctx);
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-c4-checkpoint-calculator734','confirmed-c4-month-runtime734','confirmed-c4-replay734','confirmed-c4-migration734','confirmed-c4-storage734','confirmed-c4-control734'].map(load).join('\n'),ctx);
 const c=ctx._confirmedInputCanonical_,eq=(a,b)=>assert.equal(c(a),c(b)),calc=ctx._makeC4CheckpointCalculator734_(),legacy=ctx._makeConfirmedFinancialCalculator_();
 const schema={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
 const prev='2026-11-30',date='2026-12-01';
@@ -52,12 +52,12 @@ test('month boundary US effective date and auto vs manual source ranking',()=>{
  f.closingPrices.push(['2026-11-29','NVDA','US stock',5,'','NH_CLOSE'],[prev,'NVDA','US stock',6,date+' 06:00:00','NH_US_CLOSE734']);
  f.closingPrices.push([date,'005930','Domestic',900,date+' 10:00:00','MANUAL']);const r=parity(f);assert.equal(r.rows[0][7],960);assert.equal(r.rows[1][10],'NH_US_CLOSE734@'+prev);
 });
-function runtimeFixture(){
+function runtimeFixture(physical=false){
  const local=new Map(),external=new Map(),queue=[],backed=new Set(),navIndex=new Map();
  let head=null,lost=false;const stats={localReads:0,localWrites:0,externalChecks:0,externalWrites:0,externalReads:0,headWrites:0,localBytes:0,externalBytes:0};
- const readMap=(map,r,isExternal)=>{const t=map.get(r.sha);if(isExternal){stats.externalReads++;stats.externalBytes+=Buffer.byteLength(t||'')}else{stats.localReads++;stats.localBytes+=Buffer.byteLength(t||'')}return t??null};
+ const readMap=(map,r,isExternal)=>{if(physical&&!isExternal)assert.equal(r.id,'file-'+r.sha);const t=map.get(r.sha);if(isExternal){stats.externalReads++;stats.externalBytes+=Buffer.byteLength(t||'')}else{stats.localReads++;stats.localBytes+=Buffer.byteLength(t||'')}return t??null};
  const io={hash,now:()=>1000,readHead:()=>clone(head),readLocal:r=>readMap(local,r,false),readExternal:r=>readMap(external,r,true),
- ensureLocal(r,t){assert.equal(hash(t),r.sha);if(!local.has(r.sha)){stats.localWrites++;local.set(r.sha,t)}return {ref:r,text:local.get(r.sha),verified:true}},
+ ensureLocal(r,t){assert.equal(hash(t),r.sha);if(!local.has(r.sha)){stats.localWrites++;local.set(r.sha,t)}return {ref:physical?{...r,id:'file-'+r.sha}:r,text:local.get(r.sha),verified:true}},
  verifyWork:(w)=>w,verifyInput:(k,x)=>({verified:true,kind:k,component:x}),
  readHistoricalNavGroups(keys){const refs=keys.map(k=>navIndex.get(c(k)));return {verified:refs.every(Boolean),refs}},
  commitHead(expected,next,obligation){if(c(head)!==c(expected))return false;head=clone(next);stats.headWrites++;queue.push({head:clone(obligation.backup),cursor:0});if(lost){lost=false;throw Error('ACK_LOST')}return true},
@@ -67,10 +67,10 @@ function runtimeFixture(){
  verifyRestoreManifest(r,m,refs){return refs.every(x=>external.has(x.sha)&&hash(external.get(x.sha))===x.sha)&&(!m.previous||backed.has(m.previous.sha))},
  commitBackup(job,cursor,done){assert.equal(c(job),c(queue[0]));if(done){backed.add(job.head.sha);queue.shift()}else queue[0].cursor=cursor;return true}
  };
- const machine=ctx._makeC4MonthlyRuntime734_(io,{epoch:'synthetic-c4'});
+ const machine=ctx._makeC4MonthlyRuntime734_(io,{epoch:'synthetic-c4',requirePhysicalIds:physical});
  function req(d,data,extra={}){const changes=Object.fromEntries(Object.entries(data).map(([k,v])=>[k,{schema:schema[k],asOf:d,data:v}]));return {status:'READY',scope:'C4_ISOLATED734',verified:true,date:d,base:clone(head),workSha:hash(c([d,changes,extra])),changes,sourceRefs:[],...extra}}
  function drain(){let n=0;while(queue.length){assert.ok(++n<30);machine.backupStep(3)}return n}
- function navGroup(g){const body=c({epoch:'synthetic-c4',kind:'navGroup',body:g}),r={kind:'navGroup',sha:hash(body)};local.set(r.sha,body);navIndex.set(c({code:g.code,sourceDate:g.sourceDate}),r);return r}
+ function navGroup(g){const body=c({epoch:'synthetic-c4',kind:'navGroup',body:g}),r={kind:'navGroup',sha:hash(body),...(physical?{id:'file-'+hash(body)}:{})};local.set(r.sha,body);navIndex.set(c({code:g.code,sourceDate:g.sourceDate}),r);return r}
  return {machine,io,req,drain,stats,local,external,queue,head:()=>clone(head),lose:()=>lost=true,navGroup};
 }
 test('C4 single coordinated lifecycle: month seal -> new month -> one display -> independent restore; no legacy use',()=>{
@@ -177,4 +177,103 @@ test('migration respects changed data and ambiguous baseline: no silent original
  const b=migrationBaseline(),codec=ctx._makeC4Migration734_({hash,verifyBaseline:r=>r},{epoch:'synthetic-c4',ledgerSpan:'MONTH',rowsPerChunk:80});
  const bad=clone(b);bad.bundle.inputs.ledger.data.pop();assert.throws(()=>codec.plan(bad),/CONTENT_HASH_MISMATCH/);
  const p=codec.plan(b);const wrong=clone(p.manifest);wrong.bundleSha=hash('wrong');assert.throws(()=>codec.restore(wrong,p.manifestSha,()=>null),/MANIFEST/);
+});
+
+test('direct physical IDs remain in committed refs; content identity ignores coverage and provider ID',()=>{
+ const x=runtimeFixture(true),f=fixture(),a=x.machine.apply(x.req(prev,segment(f,null,prev),{migration:true,seal:true}));x.drain();
+ const first=x.machine.restore(a.head),next=x.machine.apply(x.req(date,segment(f,date,date)));x.drain();
+ const second=x.machine.restore(next.head);eq(first.manifest.components.referenceData,second.manifest.components.referenceData);
+ assert.ok(second.manifest.components.referenceData.id);assert.ok(next.head.id);eq(second.result.rows,legacy(args(date,f)).rows);
+});
+
+function storageFixture(){
+ const epoch='c4-synthetic-storage',folderId='external-folder-123456789',files=new Map(),texts=new Map(),proofs=new Map();
+ let serial=0,lost=false;const calls={meta:0,media:0,list:0,batch:0,create:0,proof:0};
+ files.set(folderId,{id:folderId,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,shared:false,trashed:false,spaces:['drive']});
+ const list=(ns,p)=>({complete:true,files:[...files.values()].filter(f=>ns.includes(f.name)&&f.parents?.includes(p)).map(clone)});
+ const io={hash,getMetadata(id){calls.meta++;return clone(files.get(id))},readBytes(id){calls.media++;return texts.get(id)},
+  findExact(n,p){calls.list++;return list([n],p)},findBatch(ns,p){calls.batch++;return list(ns,p)},
+  create(n,t,p){calls.create++;const id='c4-synthetic-file-'+String(++serial).padStart(6,'0'),f={id,name:n,parents:[p],mimeType:'application/json',ownedByMe:true,shared:false,trashed:false,spaces:[p==='appDataFolder'?'appDataFolder':'drive'],version:'1'};
+   files.set(id,f);texts.set(id,t);if(lost){lost=false;throw Error('ACK_LOST')}return clone(f)},
+  readProofs(rs){return rs.map(r=>proofs.get(r.sha)).filter(Boolean).map(clone)},
+  commitProof(p){calls.proof++;proofs.set(p.sha,clone(p));return true}
+ };
+ const cfg={epoch,externalFolderId:folderId};
+ const make=()=>ctx._makeC4Storage734_(io,cfg);
+ const payload=body=>{const text=c({epoch,kind:'ledger',body}),ref={kind:'ledger',sha:hash(text)};return {text,ref}};
+ return {io,make,cfg,calls,files,texts,proofs,payload,lose:()=>lost=true,folderId};
+}
+test('physical storage exact ID avoids list on reads; content write lost response reconciles without duplicate',()=>{
+ const f=storageFixture(),p=f.payload({rows:[1,2]}),s=f.make();
+ f.lose();assert.throws(()=>s.ensureLocal(p.ref,p.text),/ACK_LOST/);const saved=s.ensureLocal(p.ref,p.text);assert.equal(f.calls.create,1);
+ const before=clone(f.calls);assert.equal(s.readLocal(saved.ref),p.text);assert.equal(f.calls.list,before.list);assert.equal(f.calls.meta-before.meta,1);assert.equal(f.calls.media-before.media,1);
+});
+test('external proof batch uses metadata only, version drift revalidates; corrupted content and shared folder fail closed',()=>{
+ const f=storageFixture(),p=f.payload({rows:[1,2]}),s=f.make(),local=s.ensureLocal(p.ref,p.text);s.ensureExternal(local.ref,p.text);
+ const before=clone(f.calls),stable=s.verifyExternalBatch([local.ref]);eq(stable,[local.ref]);assert.equal(f.calls.media,before.media);assert.equal(f.calls.batch-before.batch,1);assert.equal(f.calls.create,before.create);
+ const proof=f.proofs.get(local.ref.sha),file=f.files.get(proof.externalId);file.version='2';
+ eq(s.verifyExternalBatch([local.ref]),[]);s.ensureExternal(local.ref,p.text);assert.equal(f.proofs.get(local.ref.sha).version,'2');assert.equal(f.calls.create,before.create);
+ f.texts.set(proof.externalId,'tampered');file.version='3';assert.throws(()=>s.ensureExternal(local.ref,p.text),/HASH/);
+ f.files.get(f.folderId).shared=true;assert.throws(()=>f.make().verifyExternalBatch([local.ref]),/FOLDER/);
+});
+test('external restore does not require primary object ID or proof index',()=>{
+ const f=storageFixture(),p=f.payload({rows:[1]}),s=f.make(),a=s.ensureLocal(p.ref,p.text);s.ensureExternal(a.ref,p.text);
+ f.files.delete(a.ref.id);f.texts.delete(a.ref.id);f.proofs.clear();
+ assert.equal(f.make().readExternal(a.ref),p.text);
+});
+
+function controlFixture(pageSize=4){
+ const commits=new Map(),pages=new Map();let state=null,reads=0,puts=0;
+ const initial={schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null};
+ const io={readControl:()=>state?clone(state):null,casControl(a,b){if(c(state??initial)!==c(a))return false;state=clone(b);return true},
+  readCommit(r){reads++;return commits.get(r.sha)},putPage(p){puts++;const r={kind:'backupQueue',sha:hash(c(p))};pages.set(r.sha,clone(p));return r},
+  readPage:r=>pages.get(r.sha),verifyCommitScope:(a,b,s)=>s.verifiedScope==='C4_ISOLATED734'};
+ const ctrl=ctx._makeC4Control734_(io,{pageSize});
+ function append(i){const prev=ctrl.readHead(),r={kind:'monthCommit',sha:hash(c([i,prev]))};commits.set(r.sha,{previous:prev});assert.equal(ctrl.commitHead(prev,r,{backup:r,verifiedScope:'C4_ISOLATED734'}),true);return r}
+ return {ctrl,append,pages,commits,reads:()=>reads,puts:()=>puts};
+}
+test('control: healthy one-commit backup uses no extra queue files; exact pointer ACK',()=>{
+ const f=controlFixture(),a=f.append(1),j=f.ctrl.nextBackup();eq(j.head,a);assert.equal(f.puts(),0);assert.equal(f.ctrl.commitBackup(j,2,false),true);
+ const sameJob=f.ctrl.nextBackup();assert.equal(sameJob.cursor,2);assert.equal(f.ctrl.commitBackup(sameJob,4,true),true);assert.equal(f.ctrl.nextBackup(),null);
+});
+test('control: 35 missed generations automatically drain FIFO with bounded discovery, new head does not block backup',()=>{
+ const f=controlFixture(),expected=[];for(let i=1;i<=35;i++)expected.push(f.append(i));
+ let emitted=[],iterations=0;
+ while(emitted.length<36){
+  assert.ok(++iterations<100);const before=f.reads(),j=f.ctrl.nextBackup();assert.ok(f.reads()-before<=4);
+  if(iterations===2)expected.push(f.append(36));if(j.preparing)continue;
+  emitted.push(j.head);assert.equal(f.ctrl.commitBackup(j,1,true),true);
+ }
+ eq(emitted,expected);assert.equal(f.ctrl.nextBackup(),null);assert.ok(f.puts()<15);eq(f.ctrl.inspect().backed,f.ctrl.readHead());
+});
+test('control: lost derived queue page is recoverable without skipping financial generation',()=>{
+ const f=controlFixture(),expected=[];for(let i=1;i<=12;i++)expected.push(f.append(i));
+ let emitted=[],i=0,deleted=false;
+ while(emitted.length<12){
+  assert.ok(++i<100);const j=f.ctrl.nextBackup();if(j.preparing)continue;
+  if(!deleted&&f.ctrl.inspect().sweep.stack){f.pages.delete(f.ctrl.inspect().sweep.stack.sha);deleted=true}
+  emitted.push(j.head);assert.equal(f.ctrl.commitBackup(j,1,true),true);
+ }
+ eq(emitted,expected);assert.equal(f.ctrl.nextBackup(),null);assert.ok(deleted);
+});
+test('integrated physical-reference storage + compact control + month calculation + external restore',()=>{
+ const f=storageFixture(),storage=f.make(),state={value:null},initial={schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null};
+ const readBody=r=>JSON.parse(storage.readLocal(r)).body;
+ const control=ctx._makeC4Control734_({readControl:()=>state.value?clone(state.value):null,
+  casControl(a,b){if(c(state.value??initial)!==c(a))return false;state.value=clone(b);return true},
+  readCommit:readBody,putPage(p){const text=c({epoch:f.cfg.epoch,kind:'backupQueue',body:p});return storage.ensureLocal({kind:'backupQueue',sha:hash(text)},text).ref},
+  readPage:readBody,verifyCommitScope:()=>true},{pageSize:4});
+ const machine=ctx._makeC4MonthlyRuntime734_({...storage,hash,now:()=>0,readHead:control.readHead,commitHead:control.commitHead,nextBackup:control.nextBackup,commitBackup:control.commitBackup,
+  verifyWork:w=>w,verifyInput:(k,x)=>({verified:true,kind:k,component:x}),readHistoricalNavGroups:()=>({verified:true,refs:[]}),
+  verifyRestoreManifest(head,m,refs){return storage.verifyExternalBatch(refs.slice(0,16)).length===refs.length&&(!m.previous||!!storage.readExternal(m.previous))}},
+  {epoch:f.cfg.epoch,requirePhysicalIds:true});
+ const data=fixture();
+ function req(d,inputs,extra={}){return {status:'READY',scope:'C4_ISOLATED734',verified:true,date:d,base:control.readHead(),workSha:hash(c([d,inputs,extra])),changes:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,{schema:schema[k],asOf:d,data:v}])),sourceRefs:[],...extra}}
+ const a=machine.tick(req(prev,segment(data,null,prev),{migration:true,seal:true}),4);assert.equal(a.work.status,'COMMITTED');
+ const b=machine.tick(req(date,segment(data,date,date)),4);assert.equal(b.work.status,'COMMITTED');
+ let loops=0;while(!sameHeads()){assert.ok(++loops<20);machine.backupStep(4)}
+ function sameHeads(){return c(control.inspect().backed)===c(control.readHead())}
+ const before=f.calls.create;const noop=machine.tick(req(date,segment(data,date,date)));assert.equal(noop.work.status,'NO_CHANGE');assert.equal(f.calls.create,before);
+ for(const [id,meta] of f.files)if(meta.spaces.includes('appDataFolder')){f.files.delete(id);f.texts.delete(id)}
+ f.proofs.clear();const restored=machine.restore(b.work.head);eq(restored.result.rows,legacy(args(date,data)).rows);assert.equal(restored.readOnly,true);
 });

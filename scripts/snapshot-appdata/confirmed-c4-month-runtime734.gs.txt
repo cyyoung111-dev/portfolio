@@ -12,7 +12,8 @@ function _makeC4MonthlyRuntime734_(io,cfg){
  const funcs=['hash','readHead','readLocal','ensureLocal','verifyWork','verifyInput','readHistoricalNavGroups','commitHead','nextBackup','verifyExternalBatch','ensureExternal','readExternal','commitBackup','verifyRestoreManifest','now'];
  ok(cfg&&typeof cfg.epoch==='string'&&cfg.epoch&&funcs.every(k=>typeof io[k]==='function'),'PORT');
  const ref=(kind,body)=>({kind,sha:io.hash(c({epoch:cfg.epoch,kind,body}))});
- const validRef=r=>r&&typeof r.kind==='string'&&hex(r.sha);
+ const logicalSame=(a,b)=>a&&b&&a.kind===b.kind&&a.sha===b.sha;
+ const validRef=r=>r&&typeof r.kind==='string'&&hex(r.sha)&&(cfg.requirePhysicalIds!==true||typeof r.id==='string'&&r.id.length>=1);
  const encode=(kind,body)=>c({epoch:cfg.epoch,kind,body});
  function read(r,external=false){
   ok(validRef(r),'REF');const text=(external?io.readExternal:io.readLocal)(r);
@@ -21,7 +22,7 @@ function _makeC4MonthlyRuntime734_(io,cfg){
  }
  function put(kind,body){
   const r=ref(kind,body),text=encode(kind,body),result=io.ensureLocal(r,text);
-  ok(result&&result.verified===true&&same(result.ref,r)&&result.text===text,'PUT_READBACK');return r;
+  ok(result&&result.verified===true&&validRef(result.ref)&&logicalSame(result.ref,r)&&result.text===text,'PUT_READBACK');return result.ref;
  }
  const nextMonth=d=>new Date(Date.parse(d+'T00:00:00Z')+86400000).toISOString().slice(0,7);
  function verifyManifest(m){
@@ -69,7 +70,8 @@ function _makeC4MonthlyRuntime734_(io,cfg){
     const content={schema:x.component.schema,data:x.component.data};
     coverage[k]={asOf:x.component.asOf};
     components[k]=ref(k,content);all[k]=content;
-    if(!p||!same(components[k],p.components[k]))changedBodies[k]=content;
+    if(p&&logicalSame(components[k],p.components[k]))components[k]=p.components[k];
+    else changedBodies[k]=content;
    }else{
     if(!p||(roll&&k!=='referenceData'))fail('MISSING_PERIOD_COMPONENT');
     components[k]=p.components[k];coverage[k]=p.coverage[k];
@@ -90,7 +92,7 @@ function _makeC4MonthlyRuntime734_(io,cfg){
   const navGroups=lookup.refs.map(r=>read(r));
   // Historical edits are ordinary replay obligations. No financial pointer is
   // advanced merely because a provider accepted old data.
-  for(const [k,body] of Object.entries(changedBodies))ok(same(put(k,body),components[k]),'PUT_IDENTITY');
+  for(const [k,body] of Object.entries(changedBodies)){const saved=put(k,body);ok(logicalSame(saved,components[k]),'PUT_IDENTITY');components[k]=saved;}
   const inputData=Object.fromEntries(kinds.map(k=>[k,all[k].data]));
   const componentMeta=Object.fromEntries(kinds.map(k=>[k,{schema:all[k].schema,confirmed:true,asOf:coverage[k].asOf}]));
   const calc=_makeC4CheckpointCalculator734_('C4_MONTH734');
@@ -118,7 +120,7 @@ function _makeC4MonthlyRuntime734_(io,cfg){
  function backupStep(limit=8){
   ok(Number.isSafeInteger(limit)&&limit>0&&limit<=16,'BACKUP_BUDGET');
   // Durable queue returns the next unbacked commit and the bounded cursor.
-  const job=io.nextBackup();if(!job)return {status:'IDLE',candidate:true};
+  const job=io.nextBackup();if(!job)return {status:'IDLE',candidate:true};if(job.preparing===true)return {status:'RESUME',reason:'BACKUP_DISCOVERY',candidate:true};
   ok(validRef(job.head)&&Number.isSafeInteger(job.cursor)&&job.cursor>=0,'BACKUP_JOB');
   const m=verifyManifest(read(job.head));
   const items=[...new Map([...refs(m),job.head].map(r=>[r.sha,r])).values()];

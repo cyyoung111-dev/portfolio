@@ -1,0 +1,125 @@
+// C4 physical storage port candidate. No provider calls until invoked by
+// explicitly wired, authorized private runtime. No delete/update operation.
+function _makeC4Storage734_(io,cfg){
+ const fail=k=>{throw Error('C4_STORAGE_'+k);},ok=(x,k)=>{if(!x)fail(k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
+ const version=x=>typeof x==='string'&&/^[0-9]{1,32}$/.test(x);
+ const methods=['hash','getMetadata','readBytes','findExact','findBatch','create','readProofs','commitProof'];
+ ok(cfg&&/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch)&&id(cfg.externalFolderId)&&io&&methods.every(k=>typeof io[k]==='function'),'PORT');
+ const allowed=new Set(['ledger','nav','fundUnits','closingPrices','fx','referenceData','opening','evaluation','display','monthCommit','navGroup','raw','sourceReceipt','navIndexMonth','snapshotRows','snapshotJournal','mutationJournal','migrationManifest','backupQueue']);
+ function name(r){
+  ok(r&&allowed.has(r.kind)&&hex(r.sha),'REF');return 'portfolio-c4-'+cfg.epoch+'-'+r.kind+'-'+r.sha+'.json';
+ }
+ function checkText(r,text){
+  ok(typeof text==='string'&&io.hash(text)===r.sha,'HASH');
+  const x=JSON.parse(text);ok(x.epoch===cfg.epoch&&x.kind===r.kind&&c(x)===text,'ENVELOPE');
+  return text;
+ }
+ let folderChecked=false; // invocation-local only; never durable permission cache
+ function folder(){
+  if(folderChecked)return;
+  const f=io.getMetadata(cfg.externalFolderId);
+  ok(f&&f.id===cfg.externalFolderId&&f.mimeType==='application/vnd.google-apps.folder'&&f.ownedByMe===true&&f.shared===false&&f.trashed===false&&Array.isArray(f.spaces)&&f.spaces.includes('drive'),'FOLDER');
+  folderChecked=true;
+ }
+ function meta(f,r,external,expectedId){
+  ok(f&&id(f.id)&&(!expectedId||f.id===expectedId)&&f.name===name(r)&&f.trashed===false&&Array.isArray(f.spaces),'METADATA');
+  if(external){
+   folder();ok(f.ownedByMe===true&&f.shared===false&&f.spaces.includes('drive')&&
+    Array.isArray(f.parents)&&f.parents.length===1&&f.parents[0]===cfg.externalFolderId&&version(f.version),'EXTERNAL_SCOPE');
+  }else ok(f.spaces.includes('appDataFolder'),'LOCAL_SCOPE');
+  return f;
+ }
+ function find(r,external){
+  if(external)folder();const list=io.findExact(name(r),external?cfg.externalFolderId:'appDataFolder');
+  ok(list&&list.complete===true&&Array.isArray(list.files)&&list.files.length<=1,'AMBIGUOUS');
+  return list.files.length?meta(list.files[0],r,external):null;
+ }
+ function readLocal(r){
+  ok(id(r?.id),'DIRECT_ID_REQUIRED');
+  const f=meta(io.getMetadata(r.id),r,false,r.id);
+  return checkText(r,io.readBytes(f.id));
+ }
+ function ensureLocal(r,text){
+  checkText(r,text);let f=find(r,false);
+  if(!f)f=meta(io.create(name(r),text,'appDataFolder'),r,false);
+  const physical={kind:r.kind,sha:r.sha,id:f.id},stored=readLocal(physical);
+  ok(stored===text,'LOCAL_READBACK');return {ref:physical,text:stored,verified:true};
+ }
+ function proofFor(r,p){
+  return p&&same(p.ref,r)&&id(p.externalId)&&p.folder===cfg.externalFolderId&&version(p.version)&&p.sha===r.sha;
+ }
+ function verifyExternalBatch(refs){
+  ok(Array.isArray(refs)&&refs.length<=16&&new Set(refs.map(r=>r.sha)).size===refs.length,'BATCH');
+  if(!refs.length)return [];
+  const proofs=io.readProofs(refs);
+  ok(Array.isArray(proofs),'PROOF_INDEX');
+  const known=refs.map(r=>({r,p:proofs.find(x=>proofFor(r,x))})).filter(x=>x.p);
+  if(!known.length)return [];
+  folder();const result=io.findBatch(known.map(x=>name(x.r)),cfg.externalFolderId);
+  ok(result&&result.complete===true&&Array.isArray(result.files),'BATCH_INCOMPLETE');
+  const byName=new Map();for(const f of result.files){
+   ok(known.some(x=>name(x.r)===f.name)&&!byName.has(f.name),'AMBIGUOUS');byName.set(f.name,f);
+  }
+  const stable=[];
+  for(const {r,p} of known){
+   const f=byName.get(name(r));if(!f)continue;
+   meta(f,r,true,p.externalId);
+   if(f.version===p.version)stable.push(r);
+  }
+  return stable;
+ }
+ function ensureExternal(r,text){
+  checkText(r,text);let f=find(r,true);
+  if(!f)f=meta(io.create(name(r),text,cfg.externalFolderId),r,true);
+  // A version certificate is acquired only from bytes read between equal
+  // exact metadata versions, under the same private folder/ownership scope.
+  const before=meta(io.getMetadata(f.id),r,true,f.id),stored=checkText(r,io.readBytes(f.id));
+  const after=meta(io.getMetadata(f.id),r,true,f.id);
+  ok(stored===text&&before.version===after.version,'VERSION_OR_BYTES_DRIFT');
+  const proof={ref:r,folder:cfg.externalFolderId,externalId:f.id,version:after.version,sha:r.sha};
+  ok(io.commitProof(proof)===true,'PROOF_SAVE');
+  return {ref:r,text:stored,verified:true};
+ }
+ function readExternal(r){
+  // Recovery is independent of local IDs and the primary proof index.
+  // Exact-name lookup is a recovery cost, never the ordinary hot path.
+  const f=find(r,true);ok(f,'EXTERNAL_MISSING');
+  const before=meta(io.getMetadata(f.id),r,true,f.id),text=checkText(r,io.readBytes(f.id));
+  const after=meta(io.getMetadata(f.id),r,true,f.id);
+  ok(before.version===after.version,'VERSION_OR_BYTES_DRIFT');return text;
+ }
+ return {readLocal,ensureLocal,verifyExternalBatch,ensureExternal,readExternal};
+}
+// Candidate GAS transport (same existing appdata/file scopes, no new OAuth
+// grants or triggers). Construction checks exact private project identity.
+// Do not call this on live storage before separate review and approval.
+function _makeC4GasStorageTransport734_(cfg,proofPort){
+ if(!cfg||ScriptApp.getScriptId()!==cfg.projectId||!proofPort||typeof proofPort.readProofs!=='function'||typeof proofPort.commitProof!=='function')
+  throw Error('C4_STORAGE_WRONG_PROJECT');
+ const fields='id,name,mimeType,parents,ownedByMe,shared,trashed,spaces,version';
+ const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8).map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+ const safeName=n=>typeof n==='string'&&/^portfolio-c4-[A-Za-z0-9_-]+\.json$/.test(n);
+ function list(names,parent){
+  if(!Array.isArray(names)||!names.length||names.length>16||!names.every(safeName))throw Error('C4_STORAGE_QUERY');
+  const app=parent==='appDataFolder';
+  if(!app&&parent!==cfg.externalFolderId)throw Error('C4_STORAGE_SCOPE');
+  const q='trashed = false and ('+names.map(n=>"name = '"+n+"'").join(' or ')+')'+(app?'':" and '"+parent+"' in parents");
+  const x=Drive.Files.list({spaces:app?'appDataFolder':'drive',q,pageSize:100,fields:'nextPageToken,incompleteSearch,files('+fields+')'});
+  return {complete:!x.nextPageToken&&!x.incompleteSearch,files:x.files||[]};
+ }
+ return {hash,getMetadata:id=>Drive.Files.get(id,{fields}),
+  readBytes(id){
+   if(!/^[A-Za-z0-9_-]{15,180}$/.test(id))throw Error('C4_STORAGE_ID');
+   const x=UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/'+id+'?alt=media',{
+    method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true});
+   if(x.getResponseCode()!==200)throw Error('C4_STORAGE_READ');
+   return x.getContentText();
+  },
+  findExact:(n,p)=>list([n],p),findBatch:(ns,p)=>list(ns,p),
+  create(n,text,p){
+   if(!safeName(n)||(p!=='appDataFolder'&&p!==cfg.externalFolderId))throw Error('C4_STORAGE_SCOPE');
+   return Drive.Files.create({name:n,parents:[p],mimeType:'application/json'},Utilities.newBlob(text,'application/json',n),{fields});
+  },readProofs:proofPort.readProofs,commitProof:proofPort.commitProof};
+}
