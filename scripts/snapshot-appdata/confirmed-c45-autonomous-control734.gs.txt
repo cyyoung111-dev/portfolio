@@ -1,0 +1,197 @@
+
+// C45 common dispatcher control: next-date admission and same-scope renewal
+// run independently of outstanding finance / backup. Candidate only.
+function _makeC45AutonomousControl734_(io,cfg,engine){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b),day=_makeConfirmedCanonicalDayValidator_(),max=Number.MAX_SAFE_INTEGER,
+  hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),num=x=>Number.isSafeInteger(x)&&x>=0,ok=(v,k)=>{if(!v)throw Error('C45_CONTROL_'+k)};
+ const ports=['hash','bytes','now','readControl','casControl','readPolicy','verifyPolicy','resolveGrant','verifyGrant','renewGrant','verifyRenewal',
+  'readInputStamp','preparePlans','verifyPlanBatch','ensureLocal','readLocal','verifySeed'];
+ ok(cfg?.scope==='C45_ISOLATED734'&&ports.every(k=>typeof io[k]==='function')&&engine&&['register','run','identity'].every(k=>typeof engine[k]==='function'),'PORT');
+ function policy(event){
+  const p=io.readPolicy(),n=io.now();
+  if(!p||p.verified!==true||!hex(p.sha)||p.from>n||p.until<=n||!num(p.from)||!num(p.until)||
+   typeof p.roles?.dispatch!=='string'||typeof p.roles?.backup!=='string'||p.roles.dispatch===p.roles.backup||
+   !num(p.planRetryMs)||p.planRetryMs<1000||!num(p.renewLeadMs)||p.renewLeadMs<1000||
+   !event||event.triggerUid!==(event.role==='DISPATCH'?p.roles.dispatch:event.role==='BACKUP'?p.roles.backup:null)||io.verifyPolicy(p,event,n)!==true)return null;
+  return p;
+ }
+ function leaseShape(l,p){return l&&hex(l.refSha)&&l.policySha===p.sha&&num(l.until)&&num(l.renewAt)&&l.renewAt<l.until&&l.until<=p.until}
+ function root(){
+  const r=io.readControl();if(!r)return null;const {checksum,...x}=r;
+  ok(r.schema==='C45_CONTROL_V1'&&r.epoch===cfg.epoch&&num(r.revision)&&num(r.renewRetryAt??0)&&hex(r.policySha)&&hex(r.inputStamp)&&hex(r.observedStamp)&&
+   (r.cursor===null||day(r.cursor))&&num(r.nextPlanAt)&&num(r.queueDue)&&
+   (r.queue===null||r.queue?.kind==='sourceReceipt'&&hex(r.queue.sha)&&typeof r.queue.id==='string')&&
+   hex(checksum)&&h(x)===checksum&&io.bytes(c(r))<=4096,'ROOT');
+  return r;
+ }
+ function save(before,body,p,event){
+  const x={...body,revision:(before?.revision??-1)+1},r={...x,checksum:h(x)};
+  ok(io.bytes(c(r))<=4096,'CAP');
+  let accepted=false;try{accepted=io.casControl(before,r,p,event)===true}catch(_){}
+  const actual=root();return same(actual,r)?{status:accepted?'COMMITTED':'READ_BACK',root:actual}:{status:'RECONCILE'};
+ }
+ function readQueue(r){
+  if(!r.queue)return [];
+  const t=io.readLocal(r.queue);ok(typeof t==='string'&&io.hash(t)===r.queue.sha,'QUEUE_HASH');
+  const x=JSON.parse(t);ok(c(x)===t&&x.epoch===cfg.epoch&&x.kind==='sourceReceipt'&&x.body?.schema==='C45_PLAN_QUEUE_V1'&&
+   Array.isArray(x.body.entries)&&new Set(x.body.entries.map(v=>v.plan.date)).size===x.body.entries.length&&
+   x.body.entries.every(v=>day(v.plan.date)&&num(v.nextDue)&&v.plan.planSha===engine.identity(v.plan)),'QUEUE');
+  return x.body.entries;
+ }
+ function putQueue(entries,g,p,event){
+  if(!entries.length)return null;
+  const text=c({epoch:cfg.epoch,kind:'sourceReceipt',body:{schema:'C45_PLAN_QUEUE_V1',entries}}),ref={kind:'sourceReceipt',sha:io.hash(text)};
+  ok(io.bytes(text)<=2000000&&io.verifyGrant(g,p,event,io.now())===true,'QUEUE_SCOPE');
+  const x=io.ensureLocal(ref,text);ok(x?.verified===true&&x.text===text&&x.ref?.kind===ref.kind&&x.ref.sha===ref.sha&&typeof x.ref.id==='string','QUEUE_READBACK');return x.ref;
+ }
+ function patch(r,fields,p,event){const {checksum,...b}=r;return save(r,{...b,...fields},p,event)}
+ function initialize(seed,p,event){
+  if(root()||!p||p.sha!==seed?.policySha||io.verifyPolicy(p,event,io.now())!==true||io.verifySeed(seed,p,event)!==true||
+   !leaseShape(seed.lease,p)||!hex(seed.inputStamp)||!(seed.cursor===null||day(seed.cursor))||!num(seed.nextPlanAt)||
+   seed.queue!==null&&!(seed.queue?.kind==='sourceReceipt'&&hex(seed.queue.sha)&&typeof seed.queue.id==='string')||!num(seed.queueDue))return false;
+  // Preserve prepared admission queue and cursor, never derive empty work
+  // from missing evidence. The indexed seed separately proves pending/RAW.
+  const body={schema:'C45_CONTROL_V1',epoch:cfg.epoch,policySha:p.sha,lease:seed.lease,renewRetryAt:0,inputStamp:seed.inputStamp,observedStamp:seed.inputStamp,
+   cursor:seed.cursor,nextPlanAt:seed.nextPlanAt,queue:seed.queue,queueDue:seed.queueDue};
+  if(body.queue){const xs=readQueue(body);if(Math.min(max,...xs.map(x=>x.nextDue))!==body.queueDue)return false;}
+  else if(body.queueDue!==max)return false;
+  return ['COMMITTED','READ_BACK'].includes(save(null,body,p,event).status);
+ }
+ function tick(event,deadline){
+  ok(num(deadline?.hardEnd)&&num(deadline?.claimUntil)&&num(deadline?.leaseUntil)&&num(deadline?.saveReserveMs)&&deadline.saveReserveMs>=10000,'BUDGET');
+  let p=policy(event),r=root(),n=io.now();if(!p||!r||r.policySha!==p.sha||!leaseShape(r.lease,p))return {status:'BLOCKED',reason:'POLICY'};
+  // Renewal is independent of financial or backup claim. Existing policy
+  // authority only; expired/revoked policy is never reused.
+  if(event.role==='DISPATCH'&&Math.max(r.lease.renewAt,r.renewRetryAt??0)<=n){
+   let l;try{l=io.renewGrant(p,r.lease,event,n)}catch(_){}
+   if(leaseShape(l,p)&&l.until>n&&l.renewAt>n&&io.verifyRenewal(l,r.lease,p,event,n)===true){
+    const s=patch(r,{lease:l,renewRetryAt:0},p,event);if(s.status==='RECONCILE')return s;r=s.root;
+   }else{
+    // A transient renewal failure does not revoke an independently still
+    // current approved lease. Never continue an expired/revoked lease.
+    if(l?.status==='DENIED'||l?.revoked===true||r.lease.until<=n||!policy(event))return {status:'BLOCKED',reason:'RENEWAL'};
+    const prior=io.resolveGrant(r.lease,p,event,n);
+    if(!prior||io.verifyGrant(prior,p,event,n)!==true)return {status:'BLOCKED',reason:'RENEWAL'};
+    const s=patch(r,{renewRetryAt:Math.min(r.lease.until,n+p.planRetryMs)},p,event);if(s.status==='RECONCILE')return s;r=s.root;
+   }
+  }
+  const g=io.resolveGrant(r.lease,p,event,io.now());
+  if(r.lease.until<=io.now()||!g||io.verifyGrant(g,p,event,io.now())!==true)return {status:'BLOCKED',reason:'GRANT'};
+  if(event.role==='BACKUP')return engine.run(g,event,deadline);
+  const stamp=io.readInputStamp(p,g);if(!hex(stamp))return {status:'BLOCKED',reason:'INPUT_STAMP'};
+  const prepare=(stamp!==r.observedStamp||r.nextPlanAt<=io.now())&&io.now()+deadline.saveReserveMs<Math.min(deadline.hardEnd,deadline.claimUntil,r.lease.until);
+  let entries=null;
+  if(prepare||r.queueDue<=io.now())entries=readQueue(r);
+  if(prepare){
+   const b=io.preparePlans({cursor:r.cursor,inputStamp:stamp,previousStamp:r.inputStamp,pending:entries.map(x=>x.plan)},p,g,io.now(),deadline);
+   if(!b||b.status==='WAIT'){
+    const due=num(b?.nextCheck)&&b.nextCheck>io.now()?b.nextCheck:io.now()+p.planRetryMs;
+    const s=patch(r,{observedStamp:stamp,nextPlanAt:due},p,event);if(s.status==='RECONCILE')return s;r=s.root;
+   }else{
+    ok(b.status==='READY'&&b.inputStamp===stamp&&b.cursorFrom===r.cursor&&
+     (b.cursorTo===null||day(b.cursorTo))&&(!r.cursor||b.cursorTo!==null&&b.cursorTo>=r.cursor)&&
+     Array.isArray(b.plans)&&b.plans.length<=32&&new Set(b.plans.map(v=>v.date)).size===b.plans.length&&
+     b.plans.every(v=>v.planSha===engine.identity(v))&&num(b.nextCheck)&&b.nextCheck>io.now()&&
+     io.verifyPlanBatch(b,{cursor:r.cursor,inputStamp:stamp,pending:entries.map(x=>x.plan)},p,g)===true,'PLAN_BATCH');
+    const byDate=new Map(entries.map(v=>[v.plan.date,v]));
+    for(const plan of b.plans){
+     const old=byDate.get(plan.date);
+     if(old&&old.plan.planSha===plan.planSha)continue;
+     if(old)ok(plan.generation>old.plan.generation,'PLAN_SUPERSESSION');
+     byDate.set(plan.date,{plan,nextDue:io.now()});
+    }
+    entries=[...byDate.values()].sort((a,b)=>a.plan.date.localeCompare(b.plan.date));const queue=putQueue(entries,g,p,event);
+    // Admission is durably queued before advancing calendar cursor. A
+    // blocked old plan cannot prevent future dates from being staged.
+    const s=patch(r,{queue,queueDue:Math.min(max,...entries.map(x=>x.nextDue)),cursor:b.cursorTo,inputStamp:stamp,observedStamp:stamp,nextPlanAt:b.nextCheck},p,event);
+    if(s.status==='RECONCILE')return s;r=s.root;
+   }
+  }
+  if(r.queueDue<=io.now()){
+   if(entries===null)entries=readQueue(r);const left=[];
+   for(const v of entries){
+    if(v.nextDue>io.now()||io.now()+deadline.saveReserveMs>=Math.min(deadline.hardEnd,deadline.claimUntil,r.lease.until)){left.push(v);continue;}
+    const z=engine.register(g,v.plan);
+    if(!['COMMITTED','READ_BACK','NO_CHANGE'].includes(z.status))left.push({...v,nextDue:io.now()+p.planRetryMs});
+   }
+   if(!same(left,entries)){
+    const queue=putQueue(left,g,p,event),s=patch(r,{queue,queueDue:Math.min(max,...left.map(x=>x.nextDue))},p,event);
+    if(s.status==='RECONCILE')return s;r=s.root;
+   }
+  }
+  // Exact current scope is checked by the unified runtime again. The
+  // ordinary empty due path reads only its compact indexed root.
+  if(io.verifyGrant(g,p,event,io.now())!==true)return {status:'BLOCKED',reason:'GRANT_DRIFT'};
+  return {status:'CONTROLLED',nextPlanAt:r.nextPlanAt,queueDue:r.queueDue,renewAt:Math.max(r.lease.renewAt,r.renewRetryAt??0),
+   dispatch:engine.run(g,event,{...deadline,inputStamp:stamp,leaseUntil:Math.min(deadline.leaseUntil,r.lease.until)})};
+ }
+ return {initialize,tick};
+}
+
+// Independent date plan issuer: exact verified holdings/demand and contract
+// data, not the previous financial close or provider-specific exceptions.
+function _makeC45PlanIssuer734_(io,cfg,engine){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b),day=_makeConfirmedCanonicalDayValidator_(),
+  hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),num=x=>Number.isSafeInteger(x)&&x>=0,ok=(v,k)=>{if(!v)throw Error('C45_ISSUER_'+k)};
+ ok(cfg?.scope==='C45_ISOLATED734'&&['hash','readSchedule','verifySchedule','readDemand','verifyDemand','resolveContract','verifyContract',
+  'readDate','verifyReuse','verifyBatchProof'].every(k=>typeof io[k]==='function')&&engine&&typeof engine.identity==='function'&&typeof engine.key==='function','PORT');
+ function preparePlans(ctx,p,g,now,deadline){
+  const s=io.readSchedule(ctx,p,g,now);
+  if(!s||s.status==='WAIT')return {status:'WAIT',nextCheck:s?.nextCheck};
+  ok(s.status==='READY'&&s.cursorFrom===ctx.cursor&&(s.cursorTo===null||day(s.cursorTo))&&Array.isArray(s.dates)&&s.dates.length<=32&&
+   s.dates.every(day)&&new Set(s.dates).size===s.dates.length&&num(s.nextCheck)&&s.nextCheck>now&&hex(s.scheduleSha)&&io.verifySchedule(s,ctx,p,g)===true,'SCHEDULE');
+  const plans=[],proofs=[],waiting=[];
+  for(const date of s.dates){
+   // readDemand is an independently verified ledger/holding checkpoint.
+   // Its required set includes only actual positions + proven valuation
+   // dependencies; no previous evaluation or RAW market price required.
+   const d=io.readDemand(date,ctx.inputStamp,p,g);
+   if(!d||d.status==='WAIT'){waiting.push(date);continue;}
+   ok(d.verified===true&&d.date===date&&d.inputStamp===ctx.inputStamp&&hex(d.demandSha)&&hex(d.financeVersion)&&Array.isArray(d.requirements)&&
+    d.requirements.length<=128&&d.requirements.every(x=>typeof x.asset==='string'&&x.asset&&typeof x.classId==='string'&&x.classId&&typeof x.currency==='string')&&
+    new Set(d.requirements.map(x=>c([x.asset,x.classId,x.currency]))).size===d.requirements.length&&
+    (d.requirements.length||hex(d.noDemandProof))&&io.verifyDemand(d,p,g)===true,'DEMAND');
+   const specs=[],contractProofs=[];let contractWait=false;
+   for(const item of d.requirements){
+    const v=io.resolveContract(item,date,p,g);
+    if(!v||v.status==='WAIT'){contractWait=true;break;}
+    ok(v.verified===true&&v.asset===item.asset&&v.classId===item.classId&&v.currency===item.currency&&v.date===date&&
+     typeof v.source==='string'&&typeof v.route==='string'&&day(v.sourceDate)&&hex(v.contractSha)&&hex(v.calendarSha)&&hex(v.authorityGeneration)&&
+     ['OPEN','CARRY'].includes(v.session)&&io.verifyContract(v,item,date,p,g)===true,'CONTRACT');
+    // Contract metadata can describe an unavailable/denied transport. Its
+    // exact source spec remains required and verifyQuery blocks any network.
+    const common={date,asset:item.asset,classId:item.classId,source:v.source,route:v.route,sourceDate:v.sourceDate,contractSha:v.contractSha,
+     calendarSha:v.calendarSha,authorityGeneration:v.authorityGeneration,session:v.session};
+    if(v.session==='CARRY'){
+     ok(v.sourceDate<=date&&v.carry,'CARRY');specs.push({...common,carry:v.carry});
+    }else{
+     ok(v.sourceDate===date&&num(v.firstDue)&&num(v.earliestObservation??v.firstDue)&&num(v.retryMs)&&v.retryMs>0&&num(v.costMs)&&v.costMs>0,'DUE');
+     specs.push({...common,firstDue:v.firstDue,earliestObservation:v.earliestObservation??v.firstDue,retryMs:v.retryMs,costMs:v.costMs});
+    }contractProofs.push(h(v));
+   }
+   if(contractWait){waiting.push(date);continue;}
+   specs.sort((a,b)=>engine.key(a).localeCompare(engine.key(b)));
+   const old=io.readDate(date,p,g),oldSpecs=old?.items?.map(i=>i.spec).slice().sort((a,b)=>engine.key(a).localeCompare(engine.key(b)));
+   proofs.push({date,demandSha:d.demandSha,contractProofs});
+   if(old&&old.inputStamp===ctx.inputStamp&&old.financeVersion===d.financeVersion&&same(oldSpecs,specs)&&same(old.noDemandProof??null,d.noDemandProof??null))continue;
+   const reuseKeys=[];
+   if(old)for(const spec of specs){const k=engine.key(spec),prior=old.items.find(i=>i.key===k);
+    if(prior?.state==='VERIFIED'&&io.verifyReuse(spec,prior,d,p,g)===true)reuseKeys.push(k)}
+   const plan={date,generation:(old?.generation??0)+1,previousPlanSha:old?.planSha??null,inputStamp:ctx.inputStamp,financeVersion:d.financeVersion,
+    specs,reuseKeys,...(d.noDemandProof?{noDemandProof:d.noDemandProof}:{})};
+   plan.planSha=engine.identity(plan);plans.push(plan);
+  }
+  // Never advance past an unstaged date. Verified later dates may still
+  // enter the independent source queue; rereads use their exact plan identity.
+  const cursorTo=waiting.length?ctx.cursor:s.cursorTo;
+  const batch={status:'READY',inputStamp:ctx.inputStamp,cursorFrom:ctx.cursor,cursorTo,nextCheck:s.nextCheck,
+   scheduleSha:s.scheduleSha,proofs,waiting,plans};
+  return {...batch,proofSha:h(batch)};
+ }
+ function verifyPlanBatch(b,ctx,p,g){
+  if(!b)return false;const {proofSha,...body}=b;
+  return hex(proofSha)&&h(body)===proofSha&&b.inputStamp===ctx.inputStamp&&b.cursorFrom===ctx.cursor&&
+   Array.isArray(b.plans)&&b.plans.every(x=>x.planSha===engine.identity(x))&&io.verifyBatchProof(b,ctx,p,g)===true;
+ }
+ return {preparePlans,verifyPlanBatch};
+}

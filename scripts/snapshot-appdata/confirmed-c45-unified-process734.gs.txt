@@ -188,12 +188,14 @@ function _makeC45Unified734_(io,cfg,runtime){
   const next=x.body.items.map(i=>{const y=outcomes.get(i.key);return y&&i.attempt?.id===group.find(v=>v.key===i.key)?.attempt.id?y:i});
   return save(x.pointer,{...x.body,items:next},g,'SOURCE',ctx);
  }
- function finance(g,date){
+ function finance(g,date,control={}){
   const x=get(date);if(!x)return {status:'WAIT_UNTIL'};
-  const b=x.body,ctx={date,planSha:b.planSha,generation:b.generation};
+  const b=x.body,ctx={date,planSha:b.planSha,generation:b.generation,...(control.inputStamp?{currentInputStamp:control.inputStamp}:{})};
   if(!check(g,'FINANCE',ctx))return {status:'BLOCKED'};
   if(b.finance?.status==='VERIFIED')return {status:'NO_CHANGE'};
   if(b.items.some(i=>i.state!=='VERIFIED')||io.financeFrontier()!==date)return {status:'WAIT_UNTIL'};
+  if(control.inputStamp&&control.inputStamp!==b.inputStamp&&
+    (typeof io.verifyInputContinuity!=='function'||io.verifyInputContinuity(b,control.inputStamp,g,ctx)!==true))return {status:'WAIT_UNTIL'};
   const w=io.financeWork(b,g,ctx);
   if(!w||io.verifyFinanceWork(w,b,g,ctx)!==true)return {status:'WAIT_UNTIL'};
   const result=runtime.apply(w);
@@ -214,7 +216,7 @@ function _makeC45Unified734_(io,cfg,runtime){
    const again=[];for(const d of active){
     if(steps>=32||io.now()+deadline.saveReserveMs>=Math.min(deadline.hardEnd,deadline.leaseUntil,deadline.claimUntil))break;
     steps++;const source=step(g,d,deadline),end=Math.min(deadline.hardEnd,deadline.leaseUntil,deadline.claimUntil);
-    const f=num(deadline.financeCostMs)&&io.now()+deadline.financeCostMs+deadline.saveReserveMs<end?finance(g,d):{status:'WAIT_UNTIL'};
+    const f=num(deadline.financeCostMs)&&io.now()+deadline.financeCostMs+deadline.saveReserveMs<end?finance(g,d,{inputStamp:deadline.inputStamp}):{status:'WAIT_UNTIL'};
     out.push({date:d,source:source.status,finance:f.status});
     if((source.routeHeld===true||source.status==='COMMITTED'&&source.body?.nextDue<=io.now()&&source.body.items.some(i=>i.state!=='VERIFIED'))&&!['COMMITTED','NO_CHANGE','READ_BACK'].includes(f.status))again.push(d);
    }active=again;

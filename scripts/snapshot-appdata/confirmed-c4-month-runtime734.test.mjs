@@ -2576,3 +2576,125 @@ test('C45 verified non-publication carry uses no provider request',()=>{
  const f=c45Fixture(1),s={...f.spec(),session:'CARRY',sourceDate:'2026-12-29',carry:{kind:'rawReceiptSet',sha:hash('verified previous')}};
  delete s.firstDue;delete s.costMs;delete s.retryMs;f.api.register(f.g,f.plan([s]));f.api.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,0);assert.equal(f.stats.headWrites,1);
 });
+
+
+vm.runInContext(load('confirmed-c45-autonomous-control734'),ctx);
+function c45AutoFixture(){
+ const f=c45IndexedFixture(1),epoch='candidate_C45_test_123456',start=f.io.now();let controlState=null,stamp=hash('input1'),wait=false,lost=false,prepareCalls=0,renewals=0,admissions=0,holdDate=null,renewFailure=false;
+ const roles={dispatch:'dispatch-uid',backup:'backup-uid'},p={verified:true,sha:hash('policy'),from:start-1000,until:start+4*86400000,roles,planRetryMs:60000,renewLeadMs:3600000};
+ const event={role:'DISPATCH',triggerUid:roles.dispatch},backup={role:'BACKUP',triggerUid:roles.backup};
+ const lease=(n)=>({refSha:hash('lease'+n),policySha:p.sha,until:Math.min(p.until,n+6*3600000),renewAt:Math.min(p.until,n+6*3600000)-3600000});
+ const planDate=()=>new Date(f.io.now()+9*3600000).toISOString().slice(0,10);
+ const makePlan=(d,gen=1,previous=null)=>{const sp={...f.spec(0),date:d,sourceDate:d,firstDue:f.io.now()-1000};
+  const x={...f.plan([sp],gen,previous),date:d,inputStamp:stamp};x.planSha=f.api.identity(x);return x};
+ const engine={...f.api,register(g,plan){admissions++;if(plan.date===holdDate)return {status:'RECONCILE'};return f.api.register(g,plan)}};
+ const io={hash,bytes:s=>Buffer.byteLength(s),now:f.io.now,readControl:()=>clone(controlState),casControl:(a,b)=>{if(c(a)!==c(controlState))return false;controlState=clone(b);if(lost){lost=false;throw Error('ACK_LOST')}return true},
+  readPolicy:()=>p,verifyPolicy:(x,e,n)=>x.sha===p.sha&&x.from<=n&&x.until>n,resolveGrant:()=>f.g,
+  verifyGrant:(g,x,e,n)=>g.approved===true&&x.until>n,renewGrant:(x,l,e,n)=>{renewals++;if(renewFailure)throw Error('TRANSIENT');return lease(n)},
+  verifyRenewal:(n,o,p)=>n.policySha===p.sha&&n.until>=o.until,readInputStamp:()=>stamp,
+  preparePlans(ctx,p,g,n){prepareCalls++;if(wait)return {status:'WAIT',nextCheck:n+60000};const d=planDate(),next=Date.parse(d+'T00:00:00+09:00')+86400000;
+   const plans=ctx.cursor!==d?[makePlan(d)]:[];return {status:'READY',inputStamp:stamp,cursorFrom:ctx.cursor,cursorTo:d,plans,nextCheck:next}},
+  verifyPlanBatch:(b,x)=>b.cursorFrom===x.cursor&&b.inputStamp===x.inputStamp,ensureLocal:f.io.ensureLocal,readLocal:f.io.readLocal,verifySeed:()=>true};
+ const auto=ctx._makeC45AutonomousControl734_(io,{scope:'C45_ISOLATED734',epoch},engine);
+ assert.equal(auto.initialize({policySha:p.sha,lease:lease(start),inputStamp:stamp,cursor:null,nextPlanAt:start,queue:null,queueDue:Number.MAX_SAFE_INTEGER},p,event),true);
+ return {...f,auto,event,backup,p,control:()=>controlState,metrics:()=>({prepareCalls,renewals,admissions}),setStamp:v=>stamp=hash(v),wait:v=>wait=v,
+  lostControl:()=>lost=true,hold:d=>holdDate=d,renewFailure:v=>renewFailure=v};
+}
+test('C45 autonomous next date registers and processes without manual plan creation',()=>{
+ const f=c45AutoFixture();f.auto.tick(f.event,f.deadline());assert.equal(f.stats.query,1);assert.equal(f.stats.headWrites,1);
+ f.advance(86400000);const x=f.auto.tick(f.event,f.deadline());assert.equal(x.status,'CONTROLLED');assert.equal(f.stats.query,2);assert.equal(f.stats.headWrites,2);
+ assert.equal(f.metrics().prepareCalls,2);assert.equal(f.metrics().renewals,1);
+});
+test('C45 independent control renewal occurs on idle day without source or plan reread',()=>{
+ const f=c45AutoFixture();f.auto.tick(f.event,f.deadline());const before=f.metrics();f.advance(5*3600000);
+ const r=f.auto.tick(f.event,f.deadline());assert.equal(r.dispatch.status,'IDLE');assert.equal(f.metrics().renewals,before.renewals+1);
+ assert.equal(f.metrics().prepareCalls,before.prepareCalls);assert.equal(f.stats.query,1);
+});
+test('C45 unchanged input and plan time skip planning payload on repeated normal wakes',()=>{
+ const f=c45AutoFixture();f.auto.tick(f.event,f.deadline());for(let i=0;i<5;i++){f.advance(60000);f.auto.tick(f.event,f.deadline())}
+ assert.equal(f.metrics().prepareCalls,1);assert.equal(f.stats.query,1);assert.equal(f.stats.headWrites,1);
+});
+test('C45 verified input change waiting checkpoint prevents repeated full plan preparation',()=>{
+ const f=c45AutoFixture();f.auto.tick(f.event,f.deadline());f.setStamp('input2');f.wait(true);f.auto.tick(f.event,f.deadline());
+ const before=f.metrics().prepareCalls;for(let i=0;i<3;i++)f.auto.tick(f.event,f.deadline());
+ assert.equal(f.metrics().prepareCalls,before);assert.equal(f.stats.query,1);
+});
+test('C45 pending older admission does not prevent next date staging',()=>{
+ const f=c45AutoFixture();f.hold(f.d);f.auto.tick(f.event,f.deadline());assert.equal(f.stats.query,0);assert.ok(f.control().queue);
+ f.advance(86400000);f.auto.tick(f.event,f.deadline());assert.equal(f.control().cursor,'2026-12-31');assert.ok(f.control().queue);assert.equal(f.stats.query,1);
+ assert.equal(f.metrics().prepareCalls,2);
+});
+test('C45 lost control CAS acknowledgment reconciles exact queued plan before admission',()=>{
+ const f=c45AutoFixture();f.lostControl();f.auto.tick(f.event,f.deadline());assert.equal(f.stats.query,1);assert.equal(f.stats.headWrites,1);
+ f.auto.tick(f.event,f.deadline());assert.equal(f.stats.query,1);assert.equal(f.stats.headWrites,1);assert.equal(f.metrics().prepareCalls,1);
+});
+test('C45 backup dispatch is independent from planning and expired policy never renews',()=>{
+ const f=c45AutoFixture();f.auto.tick(f.backup,f.deadline());assert.equal(f.stats.backup,1);assert.equal(f.metrics().prepareCalls,0);
+ f.advance(5*86400000);assert.equal(f.auto.tick(f.event,f.deadline()).status,'BLOCKED');assert.equal(f.metrics().renewals,0);assert.equal(f.stats.query,0);
+});
+test('C45 wrong physical trigger role cannot activate control',()=>{
+ const f=c45AutoFixture();assert.equal(f.auto.tick({role:'DISPATCH',triggerUid:'wrong'},f.deadline()).status,'BLOCKED');assert.equal(f.metrics().prepareCalls,0);assert.equal(f.stats.query,0);
+});
+
+function c45IssuerFixture(){
+ const f=c45IndexedFixture(2),epoch='candidate_C45_test_123456',stamp=hash('ledger-v1'),date=f.d;let dates=[date],waitDate=null,carry=false,empty=false;
+ const io={hash,readSchedule:ctx=>({status:'READY',cursorFrom:ctx.cursor,cursorTo:dates.at(-1)??ctx.cursor,dates:dates.slice(),scheduleSha:hash(c(dates)),nextCheck:f.io.now()+60000}),
+  verifySchedule:(s,x)=>s.cursorFrom===x.cursor,readDemand:(d,inputStamp)=>d===waitDate?{status:'WAIT'}:{verified:true,date:d,inputStamp,financeVersion:hash('calc'),
+   demandSha:hash(c([d,inputStamp])),requirements:empty?[]:[{asset:'005930',classId:'005930',currency:'KRW'},{asset:'F00001',classId:'HANWHA_2045_CRPE',currency:'KRW'}],...(empty?{noDemandProof:hash('verified no holdings')}:{})},
+  verifyDemand:(d)=>d.verified===true,resolveContract:(item,d)=>({verified:true,...item,date:d,source:item.asset==='F00001'?'KOFIA':'NH',
+   route:item.asset==='F00001'?'nav':'nh',sourceDate:carry?'2026-12-29':d,contractSha:hash(item.asset+'contract'),calendarSha:hash(d+item.asset),authorityGeneration:hash('scope'),
+   session:carry?'CARRY':'OPEN',firstDue:Date.parse(d+'T00:00:00+09:00')+3600000*8,retryMs:1000,costMs:1000,...(carry?{carry:{kind:'rawReceiptSet',sha:hash('old'+item.asset)}}:{})}),
+  verifyContract:(v,item)=>v.asset===item.asset&&v.classId===item.classId,readDate:d=>{const r=f.index.readPointer(d);return r?JSON.parse(f.io.readLocal(r)).body:null},
+  verifyReuse:()=>true,verifyBatchProof:()=>true};
+ const issuer=ctx._makeC45PlanIssuer734_(io,{scope:'C45_ISOLATED734',epoch},f.api),context=(inputStamp=stamp)=>({cursor:null,inputStamp,pending:[]});
+ return {...f,issuer,context,dates:x=>dates=x,waitDate:d=>waitDate=d,carry:()=>carry=true,empty:()=>empty=true};
+}
+test('C45 plan issuer derives exact domestic and fund demand without unrelated FX',()=>{
+ const f=c45IssuerFixture(),ctx=f.context(),b=f.issuer.preparePlans(ctx,{},f.g,f.io.now(),f.deadline());assert.equal(b.plans.length,1);
+ eq(b.plans[0].specs.map(s=>s.asset).sort(),['005930','F00001']);assert.ok(f.issuer.verifyPlanBatch(b,ctx,{},f.g));
+ assert.equal(f.api.register(f.g,b.plans[0]).status,'COMMITTED');const same=f.issuer.preparePlans(ctx,{},f.g,f.io.now(),f.deadline());assert.equal(same.plans.length,0);
+});
+test('C45 independent issuer does not drop unverified earlier date or prevent later plan',()=>{
+ const f=c45IssuerFixture();f.dates(['2026-12-30','2026-12-31']);f.waitDate('2026-12-30');const b=f.issuer.preparePlans(f.context(),{},f.g,f.io.now(),f.deadline());
+ eq(b.waiting,['2026-12-30']);assert.equal(b.cursorTo,null);assert.equal(b.plans.length,1);assert.equal(b.plans[0].date,'2026-12-31');
+});
+test('C45 plan issuer preserves verified non-publication and verified zero-demand proof',()=>{
+ const f=c45IssuerFixture();f.carry();let b=f.issuer.preparePlans(f.context(),{},f.g,f.io.now(),f.deadline());
+ assert.ok(b.plans[0].specs.every(s=>s.session==='CARRY'&&s.sourceDate==='2026-12-29'));f.empty();b=f.issuer.preparePlans(f.context(),{},f.g,f.io.now(),f.deadline());
+ assert.equal(b.plans[0].specs.length,0);assert.ok(b.plans[0].noDemandProof);
+});
+test('C45 plan issuer reuses verified exact source evidence after input generation change',()=>{
+ const f=c45IssuerFixture(),b=f.issuer.preparePlans(f.context(),{},f.g,f.io.now(),f.deadline());f.api.register(f.g,b.plans[0]);f.api.run(f.g,{role:'DISPATCH'},f.deadline());
+ const p=f.issuer.preparePlans(f.context(hash('ledger-v2')),{},f.g,f.io.now(),f.deadline()).plans[0];assert.equal(p.generation,2);assert.equal(p.reuseKeys.length,2);
+ f.api.register(f.g,p);f.api.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,2);
+});
+
+test('C45 autonomous controller uses independent plan issuer then exact source/store/finance chain',()=>{
+ const f=c45IssuerFixture(),epoch='candidate_C45_test_123456',start=f.io.now(),stamp=hash('input'),event={role:'DISPATCH',triggerUid:'dispatch'};
+ const p={verified:true,sha:hash('policy-auto-issuer'),from:start-1000,until:start+3*86400000,roles:{dispatch:'dispatch',backup:'backup'},planRetryMs:60000,renewLeadMs:3600000};
+ let state=null;const lease=n=>({refSha:hash('lease'+n),policySha:p.sha,until:n+6*3600000,renewAt:n+5*3600000});
+ // The fixture schedule is the independently authorized calendar source;
+ // its exact next date is not derived from the financial head.
+ const issuer=f.issuer,auto=ctx._makeC45AutonomousControl734_({hash,bytes:s=>Buffer.byteLength(s),now:f.io.now,readControl:()=>clone(state),casControl:(a,b)=>{if(c(a)!==c(state))return false;state=clone(b);return true},
+  readPolicy:()=>p,verifyPolicy:()=>true,resolveGrant:()=>f.g,verifyGrant:()=>true,renewGrant:(p,l,e,n)=>lease(n),verifyRenewal:()=>true,readInputStamp:()=>stamp,
+  preparePlans:issuer.preparePlans,verifyPlanBatch:issuer.verifyPlanBatch,ensureLocal:f.io.ensureLocal,readLocal:f.io.readLocal,verifySeed:()=>true},{scope:'C45_ISOLATED734',epoch},f.api);
+ assert.equal(auto.initialize({policySha:p.sha,lease:lease(start),inputStamp:stamp,cursor:null,nextPlanAt:start,queue:null,queueDue:Number.MAX_SAFE_INTEGER},p,event),true);
+ auto.tick(event,f.deadline());assert.equal(f.stats.query,2);assert.equal(f.stats.headWrites,1);
+ f.advance(86400000);f.dates(['2026-12-31']);auto.tick(event,f.deadline());assert.equal(f.stats.query,4);assert.equal(f.stats.headWrites,2);
+ assert.equal(state.cursor,'2026-12-31');assert.equal(state.queue,null);
+});
+
+test('C45 current input drift cannot publish stale cumulative finance without exact continuity proof',()=>{
+ const f=c45Fixture(1),p=f.plan();f.api.register(f.g,p);f.api.step(f.g,f.d,f.deadline());
+ const stamp=hash('new verified ledger pointer');
+ assert.equal(f.api.finance(f.g,f.d,{inputStamp:stamp}).status,'WAIT_UNTIL');assert.equal(f.stats.headWrites,0);
+ f.io.verifyInputContinuity=(b,s)=>s===stamp&&b.date===f.d;
+ assert.equal(f.api.finance(f.g,f.d,{inputStamp:stamp}).status,'COMMITTED');assert.equal(f.stats.headWrites,1);
+});
+
+test('C45 transient renewal waits while independently valid existing lease continues; expiry never bypassed',()=>{
+ const f=c45AutoFixture();f.auto.tick(f.event,f.deadline());f.advance(5*3600000);f.renewFailure(true);
+ const r=f.auto.tick(f.event,f.deadline());assert.equal(r.status,'CONTROLLED');assert.equal(r.dispatch.status,'IDLE');const n=f.metrics().renewals;
+ f.auto.tick(f.event,f.deadline());assert.equal(f.metrics().renewals,n);
+ f.advance(3600000);assert.equal(f.auto.tick(f.event,f.deadline()).status,'BLOCKED');
+});
