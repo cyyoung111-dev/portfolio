@@ -6,7 +6,8 @@ import vm from 'node:vm';
 const load=n=>readFileSync(new URL(n+'.gs.txt',import.meta.url),'utf8');
 const hash=t=>createHash('sha256').update(t).digest('hex');
 function setup(){
- const db=new Map(),files=new Map(),calls={reads:0,writes:0},now=Date.now(),future=Number.MAX_SAFE_INTEGER;
+ const db=new Map(),files=new Map(),calls={reads:0,writes:0},now=Date.parse("2027-01-01T03:00:00+09:00"),future=Number.MAX_SAFE_INTEGER;
+ let clock=now;class Clock extends Date{static now(){return clock}}
  const roles={DISPATCH:'dispatch',CONTROL:'control',BACKUP:'backup'};
  const cfg={scope:'C45_ISOLATED734',integration:'C46',commonConnection:true,epoch:'candidate_private_test734',
   projectId:'test_private_project_734',externalFolderId:'external_folder_id',candidateSha:hash('candidate'),verifierSha:hash('verifier')};
@@ -15,9 +16,9 @@ function setup(){
   maxObjectBytes:2000000,credentialSha:hash('current'),legacyCredentialSha:hash('old'),release:hash('package'),packageSha:hash('package'),
   triggers:{runConfirmedC15Dispatcher734:{uid:roles.DISPATCH},runConfirmedPortableBackup2230:{uid:roles.BACKUP}}};
  const props={getProperty:k=>db.get(k)??null,getProperties:()=>Object.fromEntries(db),setProperty:(k,v)=>{calls.writes++;db.set(k,v)}};
- const env={get:props.getProperty,projectId:()=>cfg.projectId,hash,hashBase64:t=>hash(Buffer.from(t,'base64')),now:Date.now,
+ const env={get:props.getProperty,projectId:()=>cfg.projectId,hash,hashBase64:t=>hash(Buffer.from(t,'base64')),now:Clock.now,
   readAppData:r=>{calls.reads++;return files.get(r.id)}};
- const gas={PropertiesService:{getScriptProperties:()=>props},ScriptApp:{getScriptId:env.projectId},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
+ const gas={Date:Clock,PropertiesService:{getScriptProperties:()=>props},ScriptApp:{getScriptId:env.projectId},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
   Utilities:{newBlob:x=>({getBytes:()=>Buffer.from(x),getDataAsString:()=>Buffer.from(x).toString()}),base64Encode:b=>Buffer.from(b).toString('base64'),base64Decode:b=>Buffer.from(b,'base64'),
    Charset:{UTF_8:1},DigestAlgorithm:{SHA_256:1},computeDigest:(k,t)=>Array.from(Buffer.from(hash(t),'hex'))},
   _snapshotGasOwnerTriggerInventory_:()=>['runConfirmedC15Dispatcher734','ownerRefreshSingleWriterClock734','runConfirmedPortableBackup2230'].map((handler,i)=>({handler,uid:Object.values(roles)[i],eventType:'CLOCK'}))};
@@ -54,7 +55,7 @@ function setup(){
  write('control',{schema:'C45_CONTROL_V1',epoch:cfg.epoch,revision:1,policySha,lease:{refSha:h(g),renewAt:g.renewAt,until:g.until,policySha},
   renewRetryAt:0,inputStamp:stamp,observedStamp:stamp,cursor:null,queue:null,queueDue:future,nextPlanAt:future});
  const run=role=>x._c46Callback734_(role,{triggerUid:roles[role]},assert.fail);
- return {x,run,db,c,h,base,terms,pin,next,calls,env,cfg,legacy,write,now};
+ return {advance:ms=>clock+=ms,x,run,db,c,h,base,terms,pin,next,calls,env,cfg,legacy,write,now};
 }
 test('private installed owner: real dispatch lease successor and independent backup use the same physical route',()=>{
  const {run,db,base,h,next}=setup();
@@ -69,11 +70,12 @@ test('native lease rejects unapproved successors, broadened operations and ambig
  assert.throws(()=>run('DISPATCH'),/GRANT/);
  assert.equal(JSON.parse(db.get(base+'control')).revision,1);
 });
-function seeded(){
+function seeded(append=false){
  const f=setup(),{x,c,h,cfg,legacy,base,terms,pin,write,db}=f,files=new Map(),max=Number.MAX_SAFE_INTEGER;
  const date='2026-12-30',prev='2026-12-29',asset='005930',epoch=cfg.epoch,asOf=date;
  const month=date.slice(0,7),codeRows=[[asset,'Domestic','주식','','KRW','KRX']];
  const ledger=[[prev,'buy','','Domestic',asset,2,100,'주식','',0,'','','','trade-native-1']];
+ if(append)ledger.push([date,"buy","","Domestic",asset,1,100,"주식","",0,"","","",append==='duplicate'?'trade-native-1':'trade-native-2']);
  const data={ledger,nav:[],fundUnits:[],closingPrices:[[prev,asset,'Domestic',110,'','NH_CLOSE']],fx:[],referenceData:{codeRows,settings:{}}};
  const schemas={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
  const bundle={generation:1,calculationVersion:'gas-history-source-954fd4ae-r2',inputs:Object.fromEntries(Object.entries(data).map(([k,v])=>[k,
@@ -126,17 +128,17 @@ function seeded(){
  write('index',{...root,index:ir,nextDue:0,rawDue:0});
  const period={},contentIds={},coverage={};
  for(const [k,v] of Object.entries(data)){
-  const part={schema:schemas[k],data:v};coverage[k]={asOf:prev};contentIds[k]=put(k,part);
+  const part={schema:schemas[k],data:k==="ledger"?v.slice(0,1):v};coverage[k]={asOf:prev};contentIds[k]=put(k,part);
   if(k!=='referenceData')period[k]=part;
  }
  const inputProofRef=put('sourceReceipt',{source:stamp});
  const head=put('monthCommit',{schema:'C4_PACKED_COMMIT_V1',month,date:prev,workSha:h('before'),previous:null,priorMonth:null,
   opening:null,nextOpening:null,master:contentIds.referenceData,period,contentIds,coverage,resultData:{candidate:true,rows:[]},
   display:put('display',{date:prev}),sourceRefs:[inputProofRef],inputProofRef,published:true,sealed:false,navGroupRefs:[],
-  ledgerRoot:h(ledger.map(r=>[r[13],{month,digest:h(r)}])),identity:h('identity')});
+  ledgerRoot:h(ledger.slice(0,1).map(r=>[r[13],{month,digest:h(r)}])),identity:h('identity')});
  const controlKey='portfolio_c4_'+epoch+'_control';
  db.set(controlKey,c({schema:'C4_CONTROL_V1',head,backed:null,sweep:null,backedReceipt:null}));
- return {...f,files,proof,head,getHead:()=>JSON.parse(db.get(controlKey)).head};
+ return {...f,files,proof,head,bundle,stamp,put,getHead:()=>JSON.parse(db.get(controlKey)).head};
 }
 test('retained original NH bytes through owned GAS callback and monthly calculation, pointer and idle replay',()=>{
  const f=seeded(),result=f.run('DISPATCH');
@@ -168,4 +170,77 @@ test('unrelated FX and omitted domestic holding cannot be introduced by an appro
  bundle.inputs={ledger:{data:rows,contentSha:f.h(rows),confirmed:true,asOf:d.plan.date},referenceData:{data:ref,contentSha:f.h(ref),confirmed:true}};
  assert.throws(()=>f.x._c46NativeDemand734_(empty,bundle,hash),/COVERAGE/);
  assert.throws(()=>f.x._c46NativeDemand734_({...d,plan:{...d.plan,specs:[...d.plan.specs,{asset:'USD'}]}},bundle,hash),/COVERAGE/);
+});
+
+function calendarFixture(f){
+ const d=f.terms.days[0],v=d.contracts[0],date=d.plan.date;
+ const rules={schema:'C46_CALENDAR_V1',from:date,through:'2027-01-04',financeVersion:d.plan.financeVersion,
+  masterSha:d.masterSha,calendarEvidenceSha:f.h('reviewed-calendar'),allowAppend:true,
+  sessions:[{date,kind:'VALUATION',markets:{KRX:v.calendar}},{date:'2026-12-31',kind:'CLOSED'}],
+  catalog:[{contract:v.contract,market:'KRX',route:v.spec.route,authorityGeneration:v.spec.authorityGeneration,retryMs:60000,costMs:5000}]};
+ f.terms.days=[];f.terms.rolling=rules;f.pin();return rules;
+}
+test('calendar-only owner terms derive holdings, verify append prefix and preserve exact RAW on idle',()=>{
+ const f=seeded(true);calendarFixture(f);
+ const result=f.run('DISPATCH');
+ assert.equal(result.dispatch.out[0].finance,'COMMITTED',JSON.stringify(result));
+ const head=f.getHead(),view=JSON.parse(f.files.get(JSON.parse(f.db.get(f.base+'index')).latest.ref.id).text).body;
+ assert.equal(view.valuation.cost,300);assert.equal(view.valuation.value,375);
+ assert.equal(f.run('DISPATCH').dispatch.status,'IDLE');assert.deepEqual(f.getHead(),head);
+});
+test('regular factory registers new date from calendar and waits for publication without calling provider',()=>{
+ const f=seeded(),rules=calendarFixture(f);
+ rules.sessions[0].markets.KRX.publishAfter=f.now+180000;f.pin();
+ const replace=(name,patch)=>{
+  const old=JSON.parse(f.db.get(f.base+name));delete old.checksum;
+  f.write(name,{...old,...patch});
+ };
+ replace('index',{index:f.put('sourceReceipt',{schema:'C45_INDEX_V1',months:[],routes:[],archive:null,previous:null}),nextDue:Number.MAX_SAFE_INTEGER,rawDue:Number.MAX_SAFE_INTEGER});
+ replace('control',{nextPlanAt:0});
+ const result=f.run('DISPATCH');
+ const root=JSON.parse(f.db.get(f.base+'index'));
+ assert.equal(root.nextDue,rules.sessions[0].markets.KRX.publishAfter,JSON.stringify(result));
+ assert.deepEqual(f.getHead(),f.head);
+ assert.equal(f.run('DISPATCH').dispatch.status,'IDLE');
+});
+test('year boundary requires matching provider interval, skips closure, preserves exact pending attempt',()=>{
+ const f=seeded(),rules=calendarFixture(f),date='2027-01-04',at=Date.parse(date+'T16:00:00+09:00');
+ rules.sessions.shift();rules.sessions.push({date,kind:'VALUATION',markets:{KRX:{date,sourceDate:date,session:'OPEN',publishAfter:at}}});
+ const bundle=structuredClone(f.bundle);bundle.inputs.ledger.asOf=date;
+ const compile=old=>f.x._c46RollingDays734_(rules,bundle,f.stamp,at,{identity:f.h,key:f.h},()=>old,hash);
+ assert.equal(compile(null).length,0);
+ const k=rules.catalog[0];
+ rules.catalog.push({...k,contract:{...k.contract,validFrom:'2027-01-01',validUntil:'2027-02-01',until:at+86400000}});
+ const [d]=compile(null);
+ assert.equal(d.plan.date,date);assert.equal(d.plan.specs.length,1);
+ const old={...d.plan,items:[{spec:d.plan.specs[0],attempt:'pending'}]};
+ assert.equal(compile(old)[0].existing,true);
+ assert.equal(compile({...old,inputStamp:f.h('changed')}).length,0);
+});
+test('ledger ID conflict cannot advance committed month',()=>{
+ const f=seeded('duplicate');calendarFixture(f);
+ try{f.run('DISPATCH')}catch(e){assert.match(e.message,/LEDGER|DUPLICATE|TRADE/)}
+ assert.deepEqual(f.getHead(),f.head);
+});
+test('fresh normal dispatch acquires one exact observation then backs it up independently',()=>{
+ const f=seeded(true),rules=calendarFixture(f);
+ rules.sessions[0].markets.KRX.publishAfter=f.now+90000;f.pin();
+ const replace=(name,patch)=>{
+  const old=JSON.parse(f.db.get(f.base+name));delete old.checksum;
+  f.write(name,{...old,...patch});
+ };
+ replace('index',{index:f.put('sourceReceipt',{schema:'C45_INDEX_V1',months:[],routes:[],archive:null,previous:null}),nextDue:Number.MAX_SAFE_INTEGER,rawDue:Number.MAX_SAFE_INTEGER});
+ replace('control',{nextPlanAt:0});
+ vm.runInContext(load('owner-nh-operating-wire734'),f.x);
+ f.db.set('NH_LIBRARY_OWNER_BINDING734',f.c({enabled:true,reviewed:true,consumerSha:f.h('consumer')}));
+ f.db.set('NH_LIBRARY_OWNER_PROOF734',f.h('proof'));
+ let calls=0;
+ f.x.NhShared734={nhBeginRegular734:()=>({status:'ok',leaseId:'fixture'}),nhFinishRegular734:()=>({status:'ok'}),nhSyncDisplayMaster734:assert.fail,
+  nhDailyClose734:({input})=>{calls++;return {status:200,bytes:Buffer.from(f.c({Output_0:[{bsop_date:'26/12/30',iem_cd:input.iem_cd,stck_clpr:'125'}]}))}}};
+ f.run('DISPATCH');assert.equal(calls,0);assert.deepEqual(f.getHead(),f.head);
+ f.advance(95000);
+ const result=f.run('DISPATCH');
+ assert.equal(calls,1,JSON.stringify(result));
+ assert.notEqual(f.getHead().sha,f.head.sha,JSON.stringify(result));
+ assert.equal(f.run('BACKUP').raw.copied,1);f.run('DISPATCH');assert.equal(calls,1);
 });
