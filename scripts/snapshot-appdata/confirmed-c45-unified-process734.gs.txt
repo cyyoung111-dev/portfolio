@@ -495,7 +495,7 @@ function _makeC45IndexedState734_(io,cfg){
  function initialize(g,seed,preflight=null){
   if(root()!==null||!auth(g,'PREPARE',{})||seed?.schema!=='C45_MIGRATION_V1'||!Array.isArray(seed.months)||!num(seed.pendingCount)||
    !num(seed.rawCount)||io.verifySeed(seed,g)!==true)return false;
-  const months=[];let count=0,rawJobs=0,rawPending=0,valuationPending=0;const seen=new Set(),dueWork=new Set();
+  const months=[];let count=0,rawJobs=0,rawPending=0,valuationPending=0;const seen=new Set(),dueWork=new Set(),rawJobKeys=new Set();
   for(const ref of seed.months){
    const m=read(ref,'C45_MONTH_V1');ok(!seen.has(m.month)&&Array.isArray(m.days),'MONTH_SEED');seen.add(m.month);
    const dates=new Set();for(const d of m.days){const b=read(d.ref,'C45_DAY_V1');
@@ -505,6 +505,7 @@ function _makeC45IndexedState734_(io,cfg){
       b.rawJobs.every(j=>j.ref?.kind==='rawReceiptSet'&&hex(j.ref.sha)&&['READY','WAIT_UNTIL','BLOCKED','VERIFIED'].includes(j.status)&&num(j.nextDue)&&
        (j.status!=='VERIFIED'||j.proof?.schema==='C46_RAW_BACKUP_V1'))&&
       b.items.filter(j=>j.state==='VERIFIED'&&j.spec.session==='OPEN').every(j=>b.rawJobs.some(x=>x.ref.sha===j.proof?.sha)),'RAW_SEED');
+     for(const j of b.rawJobs)rawJobKeys.add(c([b.date,j.ref.sha]));
      rawJobs+=b.rawJobs.length;rawPending+=d.summary.rawPending;valuationPending+=d.summary.valuationPending;
      if(d.summary.pending>0||d.summary.valuationPending>0)dueWork.add(b.date);
     }dates.add(d.date)}
@@ -514,9 +515,13 @@ function _makeC45IndexedState734_(io,cfg){
   if(cfg.integration==='C46'&&(seed.integration!=='C46'||seed.activeRawJobs!==rawJobs||seed.activeRawPending!==rawPending||seed.activeValuationPending!==valuationPending))return false;
   if(preflight){
    const p=preflight.body,dates=seed.requiredDates;
-   if(cfg.integration!=='C46'||p?.schema!=='C46_OWNER_PREFLIGHT_PROOF_V1'||!hex(preflight.proofSha)||h(p)!==preflight.proofSha||
+   if(cfg.integration!=='C46'||p?.schema!==(cfg.commonConnection===true?'C46_OWNER_PREFLIGHT_PROOF_V2':'C46_OWNER_PREFLIGHT_PROOF_V1')||!hex(preflight.proofSha)||h(p)!==preflight.proofSha||
     p.pairSha!==seed.pairSha||!Array.isArray(dates)||new Set(dates).size!==dates.length||dates.some(d=>!day(d)||!dueWork.has(d))||
     h(dates.slice().sort())!==p.requiredDatesSha)return false;
+   if(cfg.commonConnection===true){const retained=seed.retainedRawJobs??[];
+    if(!Array.isArray(retained)||retained.length!==p.retainedRawJobsCount||new Set(retained.map(c)).size!==retained.length||
+     retained.some(x=>!Array.isArray(x)||x.length!==2||!day(x[0])||!hex(x[1])||!rawJobKeys.has(c(x)))||
+     h(retained.slice().sort((a,b)=>c(a).localeCompare(c(b))))!==p.retainedRawJobsSha)return false;}
   }
   const routes=seed.routes??[];ok(Array.isArray(routes)&&new Set(routes.map(v=>v.key)).size===routes.length&&routes.every(v=>hex(v.key)&&num(v.until)&&hex(v.authorityGeneration)&&['WAIT_UNTIL','BLOCKED'].includes(v.state)),'ROUTE_SEED');
   return commit(null,{schema:'C45_INDEX_V1',months:months.sort((a,b)=>a.month.localeCompare(b.month)),routes,archive:seed.archive??null,previous:null},g,'PREPARE',{},preflight).committed;
@@ -541,7 +546,9 @@ function _makeC45IndexedState734_(io,cfg){
  }
  function readPreflightProof(sha){
   const r=root(),p=r?.preflight;
-  if(cfg.integration!=='C46'||!p||p.proofSha!==sha||!hex(sha)||h(p.body)!==sha)return null;
+  if(cfg.integration!=='C46'||!p)return null;
+  if(sha===null&&cfg.commonConnection===true)sha=p.proofSha;
+  if(p.proofSha!==sha||!hex(sha)||h(p.body)!==sha)return null;
   return {body:p.body,rootSha:r.checksum,revision:r.revision};
  }
  function readLatestDaily(){const r=root();return cfg.integration==='C46'?r?.latest??null:null;}

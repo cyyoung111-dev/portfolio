@@ -408,3 +408,296 @@ function _verifyCommonMigrationPair734_(io,cap,previous,plan){
 }
 
 function _makeC46GasOwnerPreflight734_(legacyCfg,cfg,owner){return _makeC46OwnerPreflightPorts734_(_makeC46GasOwnerPreflightIo734_(legacyCfg,cfg,owner),cfg);}
+
+// Common transition connection. Immutable proof is not a live grant.
+// The only write of a proof is the existing inactive index initialization.
+// All metadata/object reads are scoped by the already verified owner fence.
+function _c46CommonSeedSha734_(seed,hash){
+ if(!seed?.control?.lease)return null;
+ // Dynamic authorization belongs solely to the current owner fence.
+ const {lease,policySha,...control}=seed.control;
+ return hash(_confirmedInputCanonical_({...seed,control}));
+}
+function _c46CommonTransitionNodes734_(cfg,v,hash){
+ const c=_confirmedInputCanonical_,h=x=>hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const n=v?.native,m=v?.migration;
+ if(!n||!m||![n.headSha,n.historySha,n.pendingSha,n.roleSha,n.storeSha,cfg.candidateSha,m.pendingSha,m.pairSha,m.seedSha].every(hex))throw Error('C46_COMMON_NATIVE');
+ const release=[cfg.projectId,cfg.epoch,cfg.candidateSha],contracts=[v.demand,v.contracts.slice().sort((a,b)=>a.key.localeCompare(b.key))];
+ // The dependency keys are transitive. A change to a parent invalidates its
+ // children even when the child's own object reference stayed unchanged.
+ const defs=[
+  ['SOURCE_PAIR',h([release,n.headSha,n.pendingSha,v.oldSourceSha,v.sourceGeneration,m.pendingSha,m.pairSha]),[]],
+  ['HISTORY',h([release,n.historySha,n.pendingSha,m.rawSha,m.financeSha,m.backupSha,m.displaySha,m.lineageAudit]),['SOURCE_PAIR']],
+  ['CONTRACTS',h([release,contracts]),[]],
+  ['CONNECTION',h([release,n.roleSha,v.roles,v.connectionSha]),['CONTRACTS']],
+  ['RECOVERY',h([release,n.storeSha,v.rollbackSha,m.seedSha]),['SOURCE_PAIR','HISTORY']]
+ ];
+ const keys=new Map();
+ return defs.map(([name,subject,parents])=>{
+  const k=h([cfg.verifierSha,name,subject,parents.map(p=>keys.get(p))]);keys.set(name,k);return {name,subject,parents,key:k};
+ });
+}
+// Complete required dependency closure, plus exact retained pending obligations.
+// A WAIT can cross only if it is not a required calculation/restore ancestor,
+// its original receipt remains pinned, and its target raw job is in the seed.
+function _verifyC46CommonCoverage734_(io,cap,summary,coverage){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+ ok=(x,k)=>{if(!x)throw Error('C46_COVERAGE_'+k);};
+ if(summary.schema==='C46_LINEAGE_COVERAGE_V1')return {rawJobsSha:h([]),rawJobsCount:0};
+ const es=coverage?.entries,roots=coverage?.requiredRoots,sort=x=>x.slice().sort(),map=new Map(),closure=new Set(),visited=new Set();
+ ok(Array.isArray(es)&&es.length===summary.total&&Array.isArray(roots)&&roots.every(hex)&&new Set(roots).size===roots.length&&
+  es.every(e=>hex(e?.key)&&Array.isArray(e.parents)&&e.parents.every(hex)&&new Set(e.parents).size===e.parents.length&&['VERIFIED','WAIT'].includes(e.status)),'SHAPE');
+ for(const e of es){ok(!map.has(e.key),'DUPLICATE');map.set(e.key,e);}
+ function visit(k,path,target){ok(!path.includes(k)&&map.has(k),'DEPENDENCY');if(target.has(k))return;target.add(k);
+  for(const p of map.get(k).parents)visit(p,[...path,k],target);}
+ for(const k of map.keys())visit(k,[],visited);
+ for(const k of roots)visit(k,[],closure);
+ ok(h(sort([...map.keys()]))===summary.inventorySha&&h(sort(roots))===summary.requiredRootsSha&&
+  h(sort([...closure]))===summary.requiredKeysSha&&closure.size===summary.requiredCount&&
+  [...closure].every(k=>map.get(k).status==='VERIFIED'),'REQUIRED');
+ const ordered=es.slice().sort((a,b)=>a.key.localeCompare(b.key));
+ ok(h(ordered)===summary.coverageSha&&ordered.filter(e=>e.status==='VERIFIED').length===summary.verified,'COVERAGE');
+ const known=cap.evidence?.pendingMarketReceipts;
+ ok(Array.isArray(known),'ACTUAL_PENDING');
+ const wait=ordered.filter(e=>e.status==='WAIT'),jobs=[];
+ for(const e of wait){
+  ok(!closure.has(e.key)&&hex(e.jobSha)&&hex(e.rawJobSha)&&hex(e.retentionProofSha)&&/^\d{4}-\d{2}-\d{2}$/.test(e.date??'')&&
+   known.some(p=>p.jobSha===e.jobSha&&c(p.ref)===c(e.receiptRef)),'RETAINED_RECEIPT');
+  jobs.push([e.date,e.rawJobSha]);
+ }
+ const unique=[...new Map(jobs.map(x=>[c(x),x])).values()].sort((a,b)=>c(a).localeCompare(c(b)));
+ ok(wait.length===summary.waiting&&h(wait.map(e=>[e.key,e.jobSha,e.receiptRef.sha,e.rawJobSha,e.date,e.retentionProofSha]))===summary.retainedPendingSha&&
+  h(unique)===summary.retainedRawJobsSha&&unique.length===summary.retainedRawJobsCount,'PENDING_BINDING');
+ return {rawJobsSha:h(unique),rawJobsCount:unique.length};
+}
+function _makeC46CommonTransition734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+ num=x=>Number.isSafeInteger(x)&&x>=0,id=x=>typeof x==='string'&&x.length>0&&x.length<=180;
+ const ok=(x,k)=>{if(!x)throw Error('C46_COMMON_'+k);};
+ ok(cfg.integration==='C46'&&cfg.commonConnection===true&&hex(cfg.verifierSha)&&hex(cfg.candidateSha)&&
+  ['hash','now','verifyReadPermit','readCurrent','verifyCurrentRead','captureRead','stillCurrent','readSection','verifySection','verifyStoredProof','verifyHistorical','verifySnapshot','verifyReconciliation','manifest'].every(k=>typeof io[k]==='function'),'PORT');
+ let last=null;
+ const req=(phase)=>({purpose:'C46_COMMON_TRANSITION_READ_ONLY',phase,projectId:cfg.projectId,epoch:cfg.epoch,candidateSha:cfg.candidateSha});
+ function current(phase){
+  const r=req(phase),start=io.now();ok(io.verifyReadPermit(r)===true,'PERMIT');
+  const live=io.readCurrent(r),v=live?.projection,p=v?.policy,l=live?.lease,m=v?.migration,n=v?.native;
+  ok(live?.schema==='C46_COMMON_CURRENT_V1'&&live.readOnly===true&&io.verifyCurrentRead(live,r)===true&&
+   io.verifyReadPermit(r)===true&&num(live.checkedAt)&&live.checkedAt>=start&&live.checkedAt<=io.now(),'CURRENT_READ');
+  const roles=v.roles,old=roles?.old,next=roles?.next;
+  ok(v.projectId===cfg.projectId&&v.candidateEpoch===cfg.epoch&&v.candidateSha===cfg.candidateSha&&
+   hex(v.oldSourceSha)&&hex(v.oldHeadSha)&&num(v.sourceGeneration)&&v.sourceGeneration>0&&
+   [old?.dispatch,old?.control,old?.backup].every(id)&&new Set([old.dispatch,old.control,old.backup]).size===3&&
+   next?.dispatch===old.dispatch&&next?.backup===old.backup&&Object.keys(next).length===2&&
+   same(roles.retire,[old.control])&&v.activeWriterCount===1&&num(v.pendingAttempts)&&typeof v.oldDrained==='boolean','WRITER_OR_ROLE');
+  ok(p&&p.projectId===cfg.projectId&&p.epoch===cfg.epoch&&same(p.roles,next)&&hex(p.sha)&&num(p.from)&&num(p.until)&&
+   p.from<=io.now()&&p.until>io.now()&&hex(l?.refSha)&&num(l?.until)&&num(l?.renewAt)&&l.renewAt<l.until&&
+   l.until>io.now()&&l.until<=p.until,'CURRENT_AUTHORITY');
+  ok(n?.headSha===v.oldHeadSha&&hex(n.historySha)&&hex(n.pendingSha)&&hex(n.roleSha)&&hex(n.storeSha)&&
+   m?.schema==='C46_MIGRATION_PROOF_V1'&&['pendingSha','rawSha','financeSha','backupSha','displaySha','seedSha','pairSha'].every(k=>hex(m[k]))&&
+   ['pendingCount','rawCount','rawPendingCount'].every(k=>num(m[k]))&&m.rawPendingCount<=m.rawCount,'NATIVE_OR_MIGRATION');
+  // A historical obligation cannot be removed merely to obtain readiness.
+  // The verified coverage/retention contract must identify every object.
+  const a=m.lineageAudit;
+  ok(a&&['C46_LINEAGE_COVERAGE_V1','C46_LINEAGE_COVERAGE_V2'].includes(a.schema)&&[a.inventorySha,a.coverageSha,a.verifierSha].every(hex)&&num(a.total)&&a.total>0&&
+   [a.verified,a.blocked,a.waiting].every(num)&&a.verified+a.blocked+a.waiting===a.total&&a.blocked===0&&
+   (a.schema==='C46_LINEAGE_COVERAGE_V1'?a.waiting===0:
+    [a.requiredRootsSha,a.requiredKeysSha,a.retainedPendingSha,a.retainedRawJobsSha].every(hex)&&num(a.requiredCount)&&a.requiredCount>0&&a.requiredCount<=a.verified&&
+    num(a.retainedRawJobsCount)&&a.retainedRawJobsCount<=a.waiting),'LINEAGE');
+  const d=v.demand,cs=v.contracts;
+  ok(hex(d?.sha)&&Array.isArray(d.keys)&&d.keys.every(id)&&new Set(d.keys).size===d.keys.length&&
+   Array.isArray(cs)&&cs.every(s=>id(s?.key)&&hex(s.contractSha)&&hex(s.calendarSha))&&new Set(cs.map(s=>s.key)).size===cs.length&&
+   same([...d.keys].sort(),cs.map(s=>s.key).sort())&&hex(v.connectionSha)&&hex(v.rollbackSha),'CONTRACTS');
+  return {r,live,v,nodes:_c46CommonTransitionNodes734_(cfg,v,io.hash)};
+ }
+ function authenticated(p,r){
+  if(!p||p.schema!=='C46_OWNER_PREFLIGHT_PROOF_V2'||p.projectId!==cfg.projectId||p.epoch!==cfg.epoch||p.candidateSha!==cfg.candidateSha||p.verifierSha!==cfg.verifierSha||
+   !hex(p.pairSha)||!hex(p.requiredDatesSha)||!hex(p.retainedRawJobsSha)||!num(p.retainedRawJobsCount)||!hex(p.subjectSha)||!hex(p.seedSha)||!Array.isArray(p.entries)||p.entries.length!==5||
+   p.entries.some(e=>!Array.isArray(e)||e.length!==4||!id(e[0])||!e.slice(1).every(hex))||new Set(p.entries.map(e=>e[0])).size!==5)return false;
+  return last&&h(last)===h(p)||io.verifyStoredProof(p,r)===true;
+ }
+ function loadPrior(r,sha=null){
+  if(last&&(!sha||h(last)===sha))return last;
+  const p=io.readVerifiedProof?.(sha,r);
+  return (!sha||p&&h(p)===sha)&&authenticated(p,r)?p:null;
+ }
+ function subject(nodes){return h(nodes.map(n=>[n.name,n.key]));}
+ function receipt(live,v,proof){
+  const body={schema:'C46_COMMON_REVIEW_V1',status:v.oldDrained&&v.pendingAttempts===0?'READY_FOR_SEPARATE_APPROVAL':'READY_FOR_PREPARE',
+   proofSha:h(proof),candidateSha:cfg.candidateSha,subjectSha:proof.subjectSha,seedSha:proof.seedSha,checkedAt:live.checkedAt,
+   policySha:v.policy.sha,policyUntil:v.policy.until,missing:[],readOnly:true,activationAuthorized:false};
+  return {...body,reviewSha:h(body)};
+ }
+ function review(expected=null){
+  try{
+   const {r,live,v,nodes}=current('REVIEW');
+   if(expected!==null)ok(same(expected,v),'CALLER_PROJECTION');
+   const old=loadPrior(r),prior=new Map((old?.entries??[]).map(e=>[e[0],e])),entries=[],resolved=new Map();
+   let cap=null,pair=null,retained=null,reused=0,verified=0;
+   for(const n of nodes){
+    const parents=n.parents.map(p=>resolved.get(p)),dependency=h(parents),e=prior.get(n.name);
+    if(e&&e[1]===n.key&&e[2]===dependency){
+     if(n.name==='SOURCE_PAIR'){ok(old.pairSha===v.migration.pairSha,'PAIR_REUSE');pair={proofSha:old.pairSha,requiredDatesSha:old.requiredDatesSha};}
+     if(n.name==='HISTORY'){
+      ok(hex(old.retainedRawJobsSha)&&num(old.retainedRawJobsCount),'HISTORY_REUSE');
+      retained={rawJobsSha:old.retainedRawJobsSha,rawJobsCount:old.retainedRawJobsCount};
+     }
+     entries.push(e);resolved.set(n.name,e[3]);reused++;continue;
+    }
+    if(!cap){
+     cap=io.captureRead(r);
+     ok(cap?.kind==='C42_LEGACY_READ_ONLY'&&cap.readOnly===true&&h(cap.basis)===cap.basisSha&&
+      h(cap.basis.head)===v.oldHeadSha&&cap.basis.source?.manifestSha===v.oldSourceSha&&cap.basis.source?.sourceGeneration===v.sourceGeneration&&
+      same(cap.native,v.native),'CAPTURE');
+    }
+    const evidence=io.readSection(r,cap,n,parents);
+    ok(evidence?.name===n.name&&evidence.subject===n.subject&&evidence.dependencySha===dependency&&
+     io.verifySection(evidence,r,cap,n,parents)===true&&hex(evidence.proofSha),'SECTION_'+n.name);
+    if(n.name==='SOURCE_PAIR'){
+     const x=evidence.pairInput;ok(x,'PAIR_INPUT');
+     const p=_verifyCommonMigrationPair734_(io,cap,x.historical,x.plan);
+     ok(p.proofSha===v.migration.pairSha&&p.basis.pendingSha===v.migration.pendingSha&&evidence.proofSha===p.proofSha,'PAIR_BINDING');
+     pair={proofSha:p.proofSha,requiredDatesSha:h(p.pendingDates)};
+    }
+    if(n.name==='HISTORY')retained=_verifyC46CommonCoverage734_(io,cap,v.migration.lineageAudit,evidence.coverage);
+    entries.push([n.name,n.key,dependency,evidence.proofSha]);resolved.set(n.name,evidence.proofSha);verified++;
+   }
+   ok(pair&&retained&&(!cap||io.stillCurrent(cap)===true)&&io.verifyReadPermit(r)===true&&io.now()<v.policy.until&&io.now()<live.lease.until,'DRIFT');
+   // Only immutable commitments persist. No policy timestamps or live grant.
+   const proof={schema:'C46_OWNER_PREFLIGHT_PROOF_V2',projectId:cfg.projectId,epoch:cfg.epoch,candidateSha:cfg.candidateSha,verifierSha:cfg.verifierSha,
+    subjectSha:subject(nodes),seedSha:v.migration.seedSha,pairSha:pair.proofSha,requiredDatesSha:pair.requiredDatesSha,retainedRawJobsSha:retained.rawJobsSha,retainedRawJobsCount:retained.rawJobsCount,entries};
+   last=proof;return {...receipt(live,v,proof),verification:{verified,reused}};
+  }catch(e){return {schema:'C46_COMMON_REVIEW_V1',status:'HELD',missing:[String(e.message??e)],readOnly:true,activationAuthorized:false};}
+ }
+ function recheck(rec,phase,expected){
+  try{
+   ok(['PREPARE','CUTOVER'].includes(phase)&&rec?.schema==='C46_COMMON_REVIEW_V1'&&['READY_FOR_PREPARE','READY_FOR_SEPARATE_APPROVAL'].includes(rec.status),'REVIEW');
+   const {reviewSha,verification,...body}=rec;
+   ok(h(body)===reviewSha&&rec.readOnly===true&&rec.activationAuthorized===false&&rec.candidateSha===cfg.candidateSha&&hex(rec.proofSha)&&num(rec.checkedAt)&&rec.checkedAt<=io.now(),'RECEIPT');
+   const {r,live,v,nodes}=current(phase),proof=loadPrior(r,rec.proofSha);
+   ok(proof&&proof.subjectSha===rec.subjectSha&&proof.subjectSha===subject(nodes)&&proof.seedSha===rec.seedSha&&
+    v.migration.pairSha===proof.pairSha&&v.migration.seedSha===proof.seedSha&&expected?.candidateSha===cfg.candidateSha&&expected.seedSha===proof.seedSha&&
+    expected.policySha===v.policy.sha&&expected.leaseRefSha===live.lease.refSha&&expected.leaseUntil===live.lease.until&&expected.leaseRenewAt===live.lease.renewAt,'CURRENT_DRIFT');
+   const verified=new Map();
+   for(let i=0;i<nodes.length;i++){
+    const n=nodes[i],e=proof.entries[i],parents=n.parents.map(k=>verified.get(k));
+    ok(e?.[0]===n.name&&e[1]===n.key&&e[2]===h(parents)&&hex(e[3]),'DEPENDENCY_BINDING');
+    verified.set(n.name,e[3]);
+   }
+   if(phase==='CUTOVER'){
+    ok(v.oldDrained===true&&v.pendingAttempts===0,'WRITER_DRAIN');
+    ok(live.prepared===true&&hex(live.preparedSha)&&live.preparedSeedSha===proof.seedSha,'INACTIVE_PREPARATION');
+   }
+   return {status:phase==='PREPARE'?'READY_FOR_PREPARE':'READY_FOR_SEPARATE_APPROVAL',reviewSha,checkedAt:live.checkedAt,
+    verifiedProof:proof,binding:{candidateSha:cfg.candidateSha,seedSha:proof.seedSha,policySha:v.policy.sha,policyUntil:v.policy.until,subjectSha:proof.subjectSha},
+    ...(phase==='CUTOVER'?{preparedSha:live.preparedSha}:{}),readOnly:true,activationAuthorized:false};
+  }catch(e){return {status:'HELD',missing:[String(e.message??e)],readOnly:true,activationAuthorized:false};}
+ }
+ return {review,recheck};
+}
+
+// Concrete read-only legacy connection. The same GAS fence, owner-private
+// storage and actual trigger inventory are used; no added scope or trigger.
+// Native authority and business proofs remain independent: the owner adapter
+// must prove demand, replay, restore and approvals, not supply success flags.
+function _openC46NativeHistoricalArchive734_(legacyCfg,ref,backup,hash){
+ const ok=(x,k)=>{if(!x)throw Error('C46_NATIVE_ARCHIVE_'+k);};
+ ok(ref&&typeof ref.id==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)&&/^[a-f0-9]{64}$/.test(ref.sha??'')&&
+  ref.name==='portfolio-backup-'+legacyCfg.epoch+'-'+ref.sha+'.json'&&typeof backup?.read==='function','REF');
+ const file=backup.read(ref,true);
+ ok(file?.name===ref.name&&typeof file.text==='string'&&/^[0-9]{1,32}$/.test(file.version??'')&&
+  (ref.version===undefined||ref.version===file.version),'READ');
+ const r=_openConfirmedPortableBackup_(JSON.parse(file.text),hash);
+ ok(r.readOnly===true&&r.routeChanged===false&&r.epoch===legacyCfg.epoch&&r.archiveSha===ref.sha,'RESTORE');
+ return {...r,verified:true,archiveRef:ref};
+}
+function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo){
+ const c=_confirmedInputCanonical_,h=x=>port.hash(c(x)),same=(a,b)=>c(a)===c(b),ok=(x,k)=>{if(!x)throw Error('C46_NATIVE_'+k);};
+ ok(cfg.commonConnection===true&&cfg.projectId===legacyCfg.projectId&&
+  ['hash','getHead','getPending','lock','bytes','readObject'].every(k=>typeof port[k]==='function')&&
+  ['withVerifiedReadFence','readOwnerControl','readBackupPolicy','readBackupEvidenceCapture','listOwnerTriggers','openExternalBackup'].every(k=>typeof ownerIo[k]==='function')&&
+  ['verifyReadPermit','deriveCurrent','verifyCurrentRead','readSection','verifySection','verifyStoredProof','verifyHistorical','verifySnapshot','verifyReconciliation','verifyArchiveRef'].every(k=>typeof owner[k]==='function'),'PORT');
+ const capture=_makeC42LegacyCapture734_(port,legacyCfg);
+ let active=null,archiveProofs=new Map();
+ const normalize=xs=>[...new Set(xs.map(c))].sort();
+ function nativeRead(req){
+  ok(owner.verifyReadPermit(req,legacyCfg)===true,'PERMIT');
+  return ownerIo.withVerifiedReadFence(()=>{
+   const ctrl=ownerIo.readOwnerControl(),head=port.getHead(),pending=port.getPending(),cap=ownerIo.readBackupEvidenceCapture(),store=ownerIo.readBackupPolicy(),triggers=ownerIo.listOwnerTriggers();
+   ok(ctrl.ownerVerified===true&&ctrl.projectId===legacyCfg.projectId&&ctrl.epoch===legacyCfg.epoch&&ctrl.routeActive===true&&ctrl.newWritersOpen===true&&ctrl.legacyExcluded===true&&head?.input&&pending===null,'LEGACY_ROUTE');
+   ok(Array.isArray(cap.roots)&&Array.isArray(cap.pendingMarketReceipts)&&Array.isArray(triggers)&&triggers.length===3&&
+    typeof cap.controlChanged==='function'&&!cap.controlChanged(),'INVENTORY');
+   const byRole={dispatch:'runConfirmedC15Dispatcher734',control:'ownerRefreshSingleWriterClock734',backup:'runConfirmedPortableBackup2230'};
+   const old={};for(const [role,handler] of Object.entries(byRole)){
+    const hits=triggers.filter(t=>t.handler===handler&&t.eventType==='CLOCK'&&typeof t.uid==='string'&&t.uid);
+    ok(hits.length===1,'ROLE_'+role);old[role]=hits[0].uid;
+   }
+   ok(new Set(Object.values(old)).size===3&&same(head,port.getHead())&&port.getPending()===null,'HEAD_OR_ROLE');
+   // Only the independently verified *current* schedule approval is dynamic.
+   // Historic approval refs reached from publication/plan remain in history.
+   const schedule=cap.roots.filter(r=>_confirmedPortableEvidenceKind734_(legacyCfg,r)==='schedule-approval');
+   ok(schedule.length===1,'CURRENT_SCHEDULE');
+   const history=cap.roots.filter(r=>_confirmedPortableEvidenceKind734_(legacyCfg,r)!=='schedule-approval');
+   const native={headSha:h(head),historySha:h(normalize(history)),pendingSha:h(normalize(cap.pendingMarketReceipts)),
+    roleSha:h(old),storeSha:h({folderId:store.folderId,seed:store.seed,retention:store.retention})};
+   return {native,head,old,currentSchedule:schedule[0],ownerControl:ctrl,store,cap,history};
+  });
+ }
+ function readCurrent(req){
+  active=null;archiveProofs=new Map();const first=nativeRead(req);
+  // The owner derives its compact projection from true owner state, not the
+  // request. It must independently authenticate current grant and pending work.
+  const v=owner.deriveCurrent(req,{native:first.native,head:first.head,old:first.old,ownerControl:first.ownerControl,
+   currentSchedule:first.currentSchedule,store:first.store,roots:first.history,pendingMarketReceipts:first.cap.pendingMarketReceipts});
+  ok(v?.schema==='C46_COMMON_CURRENT_V1'&&v.readOnly===true&&same(v.projection?.native,first.native)&&
+   v.projection.oldHeadSha===first.native.headSha&&v.projection.sourceGeneration===first.head.input.seq&&
+   same(v.projection.roles.old,first.old)&&v.projection.activeWriterCount===1&&
+   owner.verifyCurrentRead(v,req,first)===true&&!first.cap.controlChanged()&&same(first.head,port.getHead())&&port.getPending()===null,'CURRENT_BINDING');
+  active={req,first,value:c(v)};return v;
+ }
+ function captureRead(req){
+  ok(active&&same(active.req,req)&&owner.verifyReadPermit(req,legacyCfg)===true,'CAPTURE_ORDER');
+  const prior=active.first,cap=ownerIo.withVerifiedReadFence(()=>capture.capture());
+  ok(same(prior.head,cap.basis.head)&&!prior.cap.controlChanged(),'CAPTURE_DRIFT');
+  // Avoid exposing any write or checkpoint publication functions to the
+  // section readers. Only exact references and existing read resolver.
+  const e=prior.cap,evidence={roots:prior.history,pendingMarketReceipts:e.pendingMarketReceipts,checkpointRef:e.checkpointRef,
+   read:e.read,resolveMarketReceipt:e.resolveMarketReceipt,resolvePredecessorPublication:e.resolvePredecessorPublication,resolveLineageWitness:e.resolveLineageWitness,hash:e.hash,hashBase64:e.hashBase64};
+  return {...cap,native:prior.native,evidence,backupPolicy:prior.store};
+ }
+ function stillCurrent(cap){
+  if(!active||!same(cap.native,active.first.native)||!capture.stillCurrent(cap))return false;
+  const next=nativeRead(active.req);
+  return same(next.native,cap.native)&&same(next.currentSchedule,active.first.currentSchedule)&&!active.first.cap.controlChanged();
+ }
+ function readSection(req,cap,node,parents){
+  ok(active&&same(req,active.req)&&same(cap.native,active.first.native)&&owner.verifyReadPermit(req,legacyCfg)===true,'SECTION_SCOPE');
+  const evidence=owner.readSection(req,cap,node,parents);
+  if(node.name!=='SOURCE_PAIR')return evidence;
+  const p=evidence?.pairInput,ref=p?.historical?.archiveRef;
+  ok(ref&&owner.verifyArchiveRef(ref,req,cap)===true,'HISTORICAL_ARCHIVE_SCOPE');
+  if(!archiveProofs.has(ref.sha)){
+   const backup=ownerIo.openExternalBackup(cap.backupPolicy);
+   const restored=_openC46NativeHistoricalArchive734_(legacyCfg,ref,{read:(r,version)=>backup.read(r,version)},port.hash);
+   archiveProofs.set(ref.sha,restored);
+  }
+  const historical=archiveProofs.get(ref.sha);
+  // Independent restore supplies the input bytes; a projection or a caller's
+  // claimed historical bundle is never the authority.
+  return {...evidence,pairInput:{...p,historical}};
+ }
+ return {...owner,hash:port.hash,now:ownerIo.now??owner.now,verifyReadPermit:r=>owner.verifyReadPermit(r,legacyCfg)===true,
+  captureRead,stillCurrent,readCurrent,verifyCurrentRead:(v,r)=>!!active&&same(r,active.req)&&c(v)===active.value,
+  readSection,verifyHistorical:p=>!!p&&archiveProofs.has(p.archiveSha)&&same(p,archiveProofs.get(p.archiveSha))&&owner.verifyHistorical(p)===true,
+  manifest:b=>_confirmedInputManifest_(b,port.hash),
+  verifySnapshot:(s,previous)=>port.hash(JSON.stringify(_verifyIndependentSnapshotRows_(s.rows)))===s.digest&&
+   s.journal.length===s.generation-1&&owner.verifySnapshot(s,previous)===true};
+}
+function _makeC46GasCommonCandidate734_(legacyCfg,cfg,host){
+ if(!legacyCfg||!cfg||cfg.commonConnection!==true||ScriptApp.getScriptId()!==legacyCfg.projectId||cfg.projectId!==legacyCfg.projectId||!host?.nativeOwner)
+  throw Error('C46_COMMON_GAS_SCOPE');
+ const env=_confirmedInstalledOwnerGasEnv734_(),original=JSON.parse(env.get('confirmed_install_config_v1')||'null');
+ if(_confirmedInputCanonical_(original)!==_confirmedInputCanonical_(legacyCfg))throw Error('C46_COMMON_GAS_CONFIG');
+ const legacy=_makeConfirmedInstalledOwnerPorts_(env).ownerIo,port=_confirmedInputGasPort_(legacyCfg),
+  owner=_makeC46NativeReadConnection734_(legacyCfg,cfg,host.nativeOwner,port,legacy);
+ return _makeC45BoundCandidate734_(cfg,{...host,ownerPreflightPorts:owner});
+}

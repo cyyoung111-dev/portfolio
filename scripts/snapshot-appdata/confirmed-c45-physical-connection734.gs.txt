@@ -276,6 +276,7 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
   host.financialPorts&&host.planPorts&&host.controlPorts&&host.sourcePorts,'PORT');
  const persist=persistenceOverride??_makeC45GasPersistence734_(cfg,host),integrated=cfg.integration==='C46';
  let preparationProof=null;
+ const common=integrated&&cfg.commonConnection===true,seedHash=s=>common?_c46CommonSeedSha734_(s,persist.hash):_c46PreflightSeedSha734_(s,persist.hash);
  // The complete owner adapter is mandatory for the C46 bound engine.
  // Across invocations the proof is read from the already prepared index root.
  let storedRead=null,authenticatedRead=null;
@@ -284,7 +285,7 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
   readVerifiedProof:(sha,req)=>{storedRead=index.readPreflightProof(sha);return storedRead?.body??null;},
   verifyStoredProof:(body,req)=>{const x=storedRead;storedRead=null;const accepted=!!x&&host.ownerPreflightPorts.verifyStoredProof(body,req,{rootSha:x.rootSha,revision:x.revision})===true;if(accepted)authenticatedRead=x;return accepted;}
  }:null;
- const preflight=integrated?_makeC46TransitionReview734_({..._makeC46OwnerPreflightPorts734_(ownerPorts,cfg),hash:persist.hash,now:persist.now},cfg):null;
+ const preflight=integrated?(common?_makeC46CommonTransition734_(ownerPorts,cfg):_makeC46TransitionReview734_({..._makeC46OwnerPreflightPorts734_(ownerPorts,cfg),hash:persist.hash,now:persist.now},cfg)):null;
  const index=_makeC45IndexedState734_({...persist,verifySeed:integrated?(seed,g)=>host.verifyIndexSeed(seed,g,preparationProof):host.verifyIndexSeed,
   verifyArchive:host.verifyArchive,readArchivedMonth:host.readArchivedMonth},cfg);
  const runtime=_makeC4PackedRuntime734_({...host.financialPorts,hash:persist.hash,now:persist.now,
@@ -312,7 +313,7 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
    if(integrated){
     authenticatedRead=null;
     if(!seed||!p)return {status:'BLOCKED',missing:['PREFLIGHT']};
-    const check=preflight.recheck(receipt,'PREPARE',{candidateSha:cfg.candidateSha,seedSha:_c46PreflightSeedSha734_(seed,persist.hash),policySha:p?.sha,leaseRefSha:seed.control?.lease?.refSha,leaseUntil:seed.control?.lease?.until,leaseRenewAt:seed.control?.lease?.renewAt});
+    const check=preflight.recheck(receipt,'PREPARE',{candidateSha:cfg.candidateSha,seedSha:seedHash(seed),policySha:p?.sha,leaseRefSha:seed.control?.lease?.refSha,leaseUntil:seed.control?.lease?.until,leaseRenewAt:seed.control?.lease?.renewAt});
     if(check.status!=='READY_FOR_PREPARE')return {status:'BLOCKED',missing:check.missing};
     const q=check.verifiedProof;
     if(!q||q.pairSha!==seed.pairSha||!Array.isArray(seed.requiredDates)||
@@ -340,7 +341,7 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
   },checkCutover:(receipt,seed,p)=>{
    authenticatedRead=null;
    const ready=preflight.recheck(receipt,'CUTOVER',
-   {candidateSha:cfg.candidateSha,seedSha:_c46PreflightSeedSha734_(seed,persist.hash),policySha:p?.sha,leaseRefSha:seed?.control?.lease?.refSha,leaseUntil:seed?.control?.lease?.until,leaseRenewAt:seed?.control?.lease?.renewAt});
+   {candidateSha:cfg.candidateSha,seedSha:seedHash(seed),policySha:p?.sha,leaseRefSha:seed?.control?.lease?.refSha,leaseUntil:seed?.control?.lease?.until,leaseRenewAt:seed?.control?.lease?.renewAt});
    if(ready.status!=='READY_FOR_SEPARATE_APPROVAL')return ready;
    const q=ready.verifiedProof,stored=authenticatedRead??index.readPreflightProof(receipt.proofSha);
    if(!q||q.pairSha!==seed?.pairSha||!stored||_confirmedInputCanonical_(stored.body)!==_confirmedInputCanonical_(q))return {status:'HELD',missing:['PREPARED_PROOF'],readOnly:true,activationAuthorized:false};

@@ -294,3 +294,56 @@ availability of the predecessor publication and exact original witness
 for the observed December 28 record is not yet revalidated after this
 candidate change. Operational installation, RAW convergence, financial
 completion and unattended transition remain unverified.
+
+## C46 common operating connection — 2027-01-01 KST (inactive candidate)
+
+The repeated hold was structural: an immutable migration proof included the current
+policy lifetime, one stale section forced the entire historical review, and the
+candidate's actual owner connection remained a separate obligation. The common
+connection now has five transitive immutable proof nodes (source/valuation pair,
+history and pending inventory, contracts, route connection, recovery). The current
+owner grant, lease and actual writer drain are validated separately on each
+prepare/cutover check. A renewal does not rewrite historical proofs. A changed
+node and its actual dependent nodes are reverified; an authenticated existing
+index-root proof is the only cross-invocation cache. A provider failure is not
+a cached success. No extra job, trigger, grant, property or backup file.
+
+The native GAS constructor `_makeC46GasCommonCandidate734_` connects the existing
+owner-private verified read fence, exact input/snapshot head, actual three legacy
+CLOCK role IDs, pinned backup evidence and independently scoped external backup.
+The compact snapshot reads current pointers and inventory; the full capture and
+external financial archive restore happen only for changed required nodes.
+Original source/valuation pair reconstruction uses the restored archive bytes,
+not caller-supplied financial material. Current schedule approval is captured
+as current authority; historical approval references reached from publication
+or plan remain in their historical graph.
+
+Required historical dependency closure must be independently verified. With
+coverage V2 a non-required WAIT is admissible only after the independently
+verified exact retained receipt is matched to the actual pinned inventory and
+its replacement raw job is included in the authenticated seed index. Required
+ancestor, missing original, corrupt proof, missing raw job, unknown/ambiguous
+coverage, cyclic dependencies, writer overlap, expired grant or actual drift
+hold. There are no date/provider-specific bypasses. Coverage V1 retains its
+previous all-verified contract. An unverified historical record is never
+represented as restored.
+
+For real use, `cfg.commonConnection=true` selects the new path and requires the
+actual owner-derived current projection and independent per-section verifier
+ports (including approval/contract/recovery proof and original archive ref).
+The existing C45 isolated/V1 path remains for old fixtures; the native constructor
+does not fall back to it. The proof body stored in the existing index root is
+V2 and small; the seed hash excludes only dynamic lease and policy SHA, still
+binding exact work, pending jobs, input stamp, and all immutable migration data.
+Current grant still must be independently verified and match the supplied
+current policy and lease exactly.
+
+The native constructor is a code-level connection, not an operating install.
+Its remaining production-specific proof/finance/source/authority port bindings
+must be independently matched to the installed owner code and existing approved
+scope. Real source-15 original archive, predecessor/witness, current required
+dependency inventory and retained RAW binding need an actual owner read, which
+is not performed by these isolated tests. No switch, provider request, financial
+Writer, trigger or deployed file is authorized by this candidate. Do not claim
+normalization until the real unattended evaluation/display and independent
+restoration converge.
