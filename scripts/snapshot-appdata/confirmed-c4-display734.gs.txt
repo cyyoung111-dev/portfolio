@@ -86,8 +86,8 @@ function _makeC4ReadApi734_(io,cfg){
  function request(req){
   if(!req||io.authenticate(req.token)!==true)return {status:'AUTH_REQUIRED',readOnly:true};
   if(!['LATEST','MONTH'].includes(req.action))return {status:'INVALID_ACTION',readOnly:true};
-  io.beginInvocation?.();const head=io.readHead();if(!head)return {status:'WAIT',readOnly:true};
-  const fast=req.action==='LATEST'?io.projection?.():null;
+  io.beginInvocation?.();const snap=io.readSnapshot?.(),head=snap?snap.head:io.readHead();if(!head)return {status:'WAIT',readOnly:true};
+  const fast=req.action==='LATEST'?snap?.view:null;
   if(fast&&fast.headSha!==head.sha)fail('STALE_PROJECTION');
   const m=fast?{schema:'C4_PACKED_COMMIT_V1',display:fast.display}:read(head);if(!['C4_MONTH_COMMIT_V1','C4_PACKED_COMMIT_V1'].includes(m.schema))fail('HEAD');
   if(req.action==='LATEST'){

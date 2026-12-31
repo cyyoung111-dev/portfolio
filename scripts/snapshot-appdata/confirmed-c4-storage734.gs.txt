@@ -49,7 +49,8 @@ function _makeC4Storage734_(io,cfg){
  function ensureLocal(r,text){
   checkText(r,text);let f=find(r,false);
   if(!f)f=meta(io.create(name(r),text,'appDataFolder'),r,false);
-  const physical={kind:r.kind,sha:r.sha,id:f.id},stored=readLocal(physical,true);
+  const physical={kind:r.kind,sha:r.sha,id:f.id},stored=checkText(physical,io.readBytes(f.id));
+  keep(physical,stored);
   ok(stored===text,'LOCAL_READBACK');return {ref:physical,text:stored,verified:true};
  }
  function proofFor(r,p){

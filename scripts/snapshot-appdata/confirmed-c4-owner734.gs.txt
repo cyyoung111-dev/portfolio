@@ -6,7 +6,11 @@ function _makeC4Owner734_(io,cfg){
  const {epoch}=cfg,schemas={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
   closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
  const components=(inputs,date)=>Object.fromEntries(Object.entries(schemas).map(([k,schema])=>[k,{schema,asOf:date,confirmed:true,data:inputs[k]}]));
- let storage,guard=null,work=null;
+ let storage,guard=null,work=null,expanded=null;
+ function expand(head){
+  if(!expanded||!same(expanded.head,head))expanded={head,value:_c41Expand734_(read(head),r=>read(r))};
+  return expanded.value;
+ }
  const put=(kind,body)=>{
   ok(guard(),'FENCE');
   const text=c({epoch,kind,body});ok(io.bytes(text)<=2000000,'SIZE');
@@ -22,10 +26,18 @@ function _makeC4Owner734_(io,cfg){
   io.hashBytes(io.decode(r.text))===r.rawSha,findVerifiedMember:()=>null,verifyMember:()=>false},{epoch,maxBytes:cfg.maxBytes});
  function unpack(ref,external=false){
   const set=read(ref,external),packs=new Map(set.packs.map(p=>[p.sha,p]));
+  const byHash=new Map(set.receipts.map(x=>[h(x),x]));
+  if(set.members){
+   set.manifest={schema:'C4_RAW_RECEIPT_SET_V1',bindings:set.members.map(([receiptSha,member])=>{
+    const r=byHash.get(receiptSha);ok(r,'RECEIPT');
+    const record={provider:r.source,asset:r.asset,sourceDate:r.sourceDate,effectiveDate:r.date,receiptSha};
+    return {record,key:c([r.source,r.asset,r.sourceDate,r.date,receiptSha]),member};
+   })};
+  }
   ok(ref.kind==='rawReceiptSet'&&set.manifestSha===h(set.manifest)&&set.manifest.bindings.length===set.receipts.length,'MEMBERS');
   const result=new Map(),cache=new Map();
   for(const b of set.manifest.bindings){
-   const r=set.receipts.find(x=>h(x)===b.record.receiptSha);
+   const r=byHash.get(b.record.receiptSha);
    ok(r&&same(b.record,{receiptSha:h(r),provider:r.source,asset:r.asset,sourceDate:r.sourceDate,effectiveDate:r.date})&&
     r.rawSha===b.member.rawSha&&!result.has(r.key),'RECEIPT');
    codec.restoreMember(b.member,p=>{
@@ -38,7 +50,7 @@ function _makeC4Owner734_(io,cfg){
   ok(cache.size===packs.size,'CLOSURE');return {result,packs:set.packs};
  }
  const runtime=_makeC4PackedRuntime734_({...storage,hash,now,readHead:ctrl.readHead,commitHead:ctrl.commitHead,
-  verifyWork:()=>work,verifyInput:(kind,component)=>({kind,component,verified:work.changes[kind]===component}),
+  expand,verifyWork:()=>work,verifyInput:(kind,component)=>({kind,component,verified:work.changes[kind]===component}),
   readHistoricalNavGroups:io.readHistoricalNavGroups},{epoch,requirePhysicalIds:true});
  function restore(head,anchor=ctrl.inspect().backedReceipt){
   ok(anchor?.kind==='backupReceipt'&&anchor.externalId&&anchor.externalVersion,'ANCHOR');
@@ -105,7 +117,7 @@ function _makeC4Owner734_(io,cfg){
    rawSha,encoding:'base64',text:io.encode(res.bytes),receiptSha:h(receipt)}};
  }
  function prepare(p){
-  const {date,inputs}=p,month=date.slice(0,7),head=ctrl.readHead(),prior=head?_c41Expand734_(read(head),r=>read(r)):null;
+  const {date,inputs}=p,month=date.slice(0,7),head=ctrl.readHead(),prior=head?expand(head):null;
   ok(day(date)&&date<=kst(now())&&same(head,p.base)&&(!prior?p.genesis===true:prior.date<date),'BASE');
   const opening=prior?(prior.month===month?prior.opening:prior.nextOpening):null;
   ok(!prior||prior.month===month||opening,'SEAL_REQUIRED');
@@ -151,12 +163,18 @@ function _makeC4Owner734_(io,cfg){
    }
    if(s.session==='UNKNOWN'){holds.push('UNKNOWN');continue;}
    if(s.session==='CLOSED'){
-    if(!carry){
+    if(carry){
+     const last=prior.sourceDates?.find(v=>v[0]===s.asset);
+     if(!last)holds.push('MISSING_CARRY');
+     else carried.push([s.asset,last[1],date]);
+    }else{
      const old=prior?.sourceDates?.find(v=>v[0]===s.asset);
      const series=inputs[x.kind].filter(row=>row[1]===s.asset);
      const last=series.at(-1);
-     if(!old||s.carryHeadSha!==head.sha||s.sourceDate!==old[1]||!last||
-       (x.kind==='nav'?last[4]:last[0])!==s.sourceDate||s.sourceDate>=date)holds.push('CLOSED');
+     const market=!last&&opening?read(opening).market:null;
+     const priorEntry=market?.[x.kind==='nav'?'nav':x.kind==='fx'?'fx':'prices']?.[s.asset]?.at(-1);
+     const observed=last?(x.kind==='nav'?last[4]:last[0]):priorEntry?.sourceDate??priorEntry?.date;
+     if(!old||s.carryHeadSha!==head.sha||s.sourceDate!==old[1]||observed!==s.sourceDate||s.sourceDate>=date)holds.push('CLOSED');
      else carried.push([s.asset,s.sourceDate,date]);
     }
     continue;
@@ -171,7 +189,7 @@ function _makeC4Owner734_(io,cfg){
  }
  function run(event,budget){
   return io.exclusive(()=>{
-   storage.beginInvocation();work=null;
+   storage.beginInvocation();work=null;expanded=null;
    const a=io.authority(event),pin=(state)=>h([a.planSha,a.revision,a.grantSha,a.auditDue,a.auditIntervalMs??null,state.head,state.backed]);
    ok(Number.isSafeInteger(budget.hardEnd)&&Number.isSafeInteger(budget.safeTailMs)&&budget.safeTailMs>=10000,'BUDGET');
    guard=()=>now()<budget.hardEnd&&a.verified===true&&a.epoch===epoch&&hex(a.planSha)&&hex(a.grantSha)&&a.pending===false&&
@@ -181,36 +199,38 @@ function _makeC4Owner734_(io,cfg){
    const initialControl=ctrl.inspect(),initialPin=pin(initialControl);
    let audit=a.auditDue;
    if(slot?.auditHead&&slot.auditHead===initialControl.backed?.sha&&slot.pin===initialPin&&
-    slot.checksum===h([slot.pin,slot.day,slot.next,slot.page,slot.ack,slot.audit,slot.auditHead]))audit=Math.max(audit,slot.audit);
+    slot.checksum===h([slot.pin,slot.day,slot.next,slot.page,slot.ack,slot.audit,slot.auditHead,slot.obligation]))audit=Math.max(audit,slot.audit);
    const due=Math.min(audit,a.controlDue,a.until);
-   if(slot&&slot.pin===initialPin&&slot.checksum===h([slot.pin,slot.day,slot.next,slot.page,slot.ack,slot.audit,slot.auditHead])&&slot.day===date&&slot.next>now()&&due>now()&&same(initialControl.head,initialControl.backed)&&!a.replay){
+   if(slot&&slot.pin===initialPin&&slot.checksum===h([slot.pin,slot.day,slot.next,slot.page,slot.ack,slot.audit,slot.auditHead,slot.obligation])&&slot.day===date&&slot.next>now()&&due>now()&&same(initialControl.head,initialControl.backed)&&!a.replay){
     const d=initialPin,g={verified:true,date,stage:'READY_PLAN',basisSha:a.planSha,checkedBasisSha:slot.planSha,
      controlHeadSha:d,checkedControlHeadSha:slot.pin,obligationRevision:a.revision,checkedObligationRevision:slot.revision,
      nextSourceDue:slot.next,nextAuditDue:audit,nextControlDue:Math.min(a.until,a.controlDue),
      financePending:false,backupPending:false,replayPending:false,sourceChanged:false,integrityHeld:false};
-    const idle=_c4IdleGate734_(g,now(),date);if(idle.idle)return {...idle,candidate:true};
+    const idle=_c4IdleGate734_(g,now(),date);if(idle.idle)return {...idle,candidate:true,financial:slot.ack?'READ_BACK':'PENDING',obligation:slot.obligation};
    }
    // A dedicated backup invocation has no dependency on a source plan or provider.
    if(a.backupOnly===true){
     ok(a.backup===true&&a.collect===false&&a.finance===false,'LANE');
-    return _runC4MeasuredPhases734_({now,readPlan:t=>({tasks:['backup','raw'].map(id=>({id,lane:'backup',due:t,until:a.until,
+    return _runC4MeasuredPhases734_({now,readPlan:t=>({tasks:['raw','backup'].map(id=>({id,lane:'backup',due:id==='raw'?t-1:t,until:a.until,
      verifiedScope:guard(),ready:id==='raw'?!!io.rawDue?.():!same(ctrl.readHead(),ctrl.inspect().backed),costUpperMs:a.cost.backup,lastServed:0,maxWaitMs:900000}))}),
      runPhase:t=>t.id==='raw'?io.drain():({status:runtime.backupStep(8,true).status==='BACKED_UP'?'DONE':'RESUME'}),
      checkpoint:(t,z,ms)=>io.measure(t.lane,z.status,ms)===true},budget);
    }
    const p=io.readPlan(a.planSha);ok(h(p)===a.planSha&&guard(),'BASIS');
    const currentHead=ctrl.readHead();
+   const {revision:planRevision,...economic}=p;
+   const identity=h(economic);
    const finished=()=>!!currentHead&&!same(currentHead,p.base)&&read(currentHead).date===p.date;
    let done=!a.replay&&finished(),r=null,rows={},next=Number.MAX_SAFE_INTEGER;
    if(done)ok(read(ctrl.readHead()).previous!==undefined&&same(read(ctrl.readHead()).previous,p.base)&&
-    read(ctrl.readHead()).basisSha===a.planSha,'HEAD_CHANGED');
+    (read(currentHead).basisSha===a.planSha||read(currentHead).identity===identity),'HEAD_CHANGED');
    else if(a.replay){
     // The corrected plan may intentionally be older than the current head.
     r={specs:[],holds:['REPLAY'],verified:true,date:p.date,basisSha:a.planSha};
    }else{
     r=prepare(p);
     if(slot?.page){
-     ok(slot.checksum===h([slot.pin,slot.day,slot.next,slot.page,slot.ack,slot.audit,slot.auditHead]),'SLOT_DIGEST');
+     ok(slot.checksum===h([slot.pin,slot.day,slot.next,slot.page,slot.ack,slot.audit,slot.auditHead,slot.obligation]),'SLOT_DIGEST');
      const page=read(slot.page);ok(page.planSha===slot.planSha,'STATE');
      for(const s of r.specs){
       const id=h([epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]),x=page.rows[id];
@@ -221,7 +241,8 @@ function _makeC4Owner734_(io,cfg){
    const states=()=>Object.values(rows),key=s=>h([epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]);
    const save=(wake,page,raw=null)=>{ok(guard(),'EXPIRED');const z={pin:pin(ctrl.inspect()),day:date,planSha:a.planSha,revision:a.revision,next:wake,page};
     z.audit=audit;z.auditHead=ctrl.inspect().backed?.sha??null;
-    z.checksum=h([z.pin,z.day,z.next,z.page,done,audit,z.auditHead]);
+    z.obligation=done?'CONFIRMED':a.replay?'REPLAY':r.holds.length?'HOLD':states().some(x=>x.state==='DENIED')?'DENIED':'WAIT';
+    z.checksum=h([z.pin,z.day,z.next,z.page,done,audit,z.auditHead,z.obligation]);
     z.ack=done;ok(io.saveSlot(z,raw)===true&&same(io.readSlot(),z),'SLOT');};
    let page=slot?.planSha===a.planSha?slot.page:null;
    if(!page&&Object.keys(rows).length)page=put('sourceReceipt',{planSha:a.planSha,rows});
@@ -268,7 +289,7 @@ function _makeC4Owner734_(io,cfg){
     }
     if(batch.length){
      const z=codec.plan(batch.map(x=>x.record)),packs=z.packs.map(x=>put('rawPack',x.envelope.body));
-     const ref=put('rawReceiptSet',{packs,receipts:batch.map(x=>x.receipt),manifest:z.manifest,manifestSha:z.manifestSha});
+     const ref=put('rawReceiptSet',{packs,receipts:batch.map(x=>x.receipt),members:z.manifest.bindings.map(b=>[b.record.receiptSha,b.member]),manifestSha:z.manifestSha});
      raw={ref,date:p.date};const u=unpack(ref);
      for(const {s,receipt} of batch){
       ok(same(u.result.get(s.key),receipt),'RAW_READBACK');
@@ -282,7 +303,7 @@ function _makeC4Owner734_(io,cfg){
    const out=_runC4Dispatcher734_({now,date:()=>date,readCompactGate:()=>null,verifyGate:()=>false,readPhasePlan:plan,
     runSource:collect,runFinance:()=>{
      ok(guard()&&same(ctrl.readHead(),p.base),'PRECOMMIT');
-     work=source.work(p,p.base);work.basisSha=a.planSha;work.ledgerRoot=p.ledgerRoot;
+     work=source.work(p,p.base);work.basisSha=a.planSha;work.ledgerRoot=p.ledgerRoot;work.identity=identity;
      work.sourceDates=r.specs.map(s=>[s.asset,s.sourceDate,s.date]).concat(r.carried);
      const result=runtime.apply(null,true);
      done=['COMMITTED','RECONCILED'].includes(result.status)&&same(ctrl.readHead(),result.head);
@@ -309,7 +330,7 @@ function _makeC4Owner734_(io,cfg){
  }
  const migration=_makeC4Migration734_({hash,verifyBaseline:_makeC4LegacyBaseline734_({hash,verifyReadScope:io.verifyReadScope,
   readArchive:io.readArchive},{})},{epoch,ledgerSpan:'YEAR',rowsPerChunk:160});
- const display=_makeC4ReadApi734_({...io.display,projection:()=>ctrl.inspect().view,hash,readHead:ctrl.readHead,readLocal:storage.readLocal,beginInvocation:storage.beginInvocation},{epoch});
+ const display=_makeC4ReadApi734_({...io.display,readSnapshot:ctrl.inspect,hash,readHead:ctrl.readHead,readLocal:storage.readLocal,beginInvocation:storage.beginInvocation},{epoch});
  function request(req){
   const x=display.request(req);
   if(x.status!=='OK'||req.action!=='MONTH')return x;
@@ -382,7 +403,14 @@ function _makeC4PrivateGas734_(cfg,host){
   if(raw)tail=page({month:raw.date.slice(0,7),ref:raw.ref,previous:tail,planSha:s.planSha});
   return atomic(()=>fence()&&c(old)===c(read('index'))&&write('index',{hot:s,pending,tail}));
  }
- const external=_makeC4Storage734_({...transport,commitProof:()=>true},cfg);
+ // A bounded cache is only a locator. Every reuse still checks folder,
+ // exact immutable identity, external id and version against Drive.
+ function recent(state){
+  if(!state?.recent)return [];
+  if(state.digest!==transport.hash(c([state.proof,state.recent])))fail('PROOF_INDEX');
+  return state.recent.map(p=>({ref:p.ref,sha:p.ref.sha,folder:cfg.externalFolderId,externalId:p.id,version:p.version}));
+ }
+ const external=_makeC4Storage734_({...transport,readProofs:()=>recent(read('raw')),commitProof:()=>true},cfg);
  function rawDue(){return c(read('index')?.tail??null)!==c(read('raw')?.through??null);}
  function drain(){
   const old=read('raw'),tail=read('index')?.tail;
@@ -390,8 +418,10 @@ function _makeC4PrivateGas734_(cfg,host){
   // Capture a fixed high-water mark. New arrivals cannot starve this walk.
   const target=old?.target??tail,node=old?.node??target,j=history(node);
   const refs=[...history(j.ref).packs,j.ref],start=old?.cursor??0;
-  const proofs=[];
-  for(const r of refs.slice(start,start+6)){
+  const proofs=[],slice=refs.slice(start,start+6);
+  const stable=external.verifyExternalBatch(slice);
+  for(const r of slice){
+   if(stable.some(x=>c(x)===c(r))){proofs.push(old.recent.find(x=>c(x.ref)===c(r)));continue;}
    if(!current(lease))fail('EXPIRED');
    const stored=external.ensureExternal(r,index.readLocal(r));
    proofs.push({ref:r,id:stored.externalId,version:stored.externalVersion});
@@ -404,6 +434,12 @@ function _makeC4PrivateGas734_(cfg,host){
   const proof={...ref,externalId:saved.externalId,externalVersion:saved.externalVersion};
   const through=old?.through??null,finished=complete&&c(j.previous)===c(through);
   const next=finished?{through:target,proof}:{through,proof,target,node:complete?j.previous:node,cursor:complete?0:end};
+  next.recent=[...new Map([...proofs,...(old?.recent??[])].map(x=>[x.ref.sha,x.ref.sha])).keys()].slice(0,16)
+   .map(sha=>proofs.find(x=>x.ref.sha===sha)??old.recent.find(x=>x.ref.sha===sha));
+  next.digest=transport.hash(c([proof,next.recent]));
+  while(bytes(c(next)).length>7900&&next.recent.length){
+   next.recent.pop();next.digest=transport.hash(c([proof,next.recent]));
+  }
   if(!atomic(()=>fence()&&c(read('raw'))===c(old)&&write('raw',next)))fail('RAW_CAS');
   return {status:finished?'DONE':'RESUME'};
  }
@@ -436,7 +472,8 @@ function _makeC4PrivateGas734_(cfg,host){
   },current,readControl:()=>read('control'),casControl:(old,next)=>atomic(()=>fence()&&
     c(read('control')??initial)===c(old)&&(!lease.backupOnly||c(old.head)===c(next.head))&&write('control',next)),
   rawProofs:()=>{
-   const anchor=read('raw')?.proof;if(!anchor)return [];
+   const state=read('raw'),anchor=state?.proof;if(!anchor)return [];
+   if(state.recent)return recent(state);
    const x=JSON.parse(external.readExternal(anchor)).body;
    if(x.schema!=='C4_RAW_PAGE734')fail('RAW_PAGE');
    return x.proofs.map(p=>({ref:p.ref,sha:p.ref.sha,folder:cfg.externalFolderId,externalId:p.id,version:p.version}));

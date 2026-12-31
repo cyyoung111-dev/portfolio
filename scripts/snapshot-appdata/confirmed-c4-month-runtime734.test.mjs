@@ -863,3 +863,63 @@ test('C4.1 meter bounded daily and idle owner work, duplicate trade and zero exi
  sale[13]='exit';assert.throws(()=>x.run(),/COVERAGE/);
  p.closedPositionHead=p.base.sha;assert.equal(x.run().holds[0],'ZERO_POSITION_REVIEW');assert.equal(x.env.count,1);
 });
+test('C41 cost multi-date active month plus debt',()=>{
+ const x=ownerFixture(20),p=x.p,auth=x.io.authority;
+ let backup=false,bytes=0,reads=0,authority=0;
+ x.io.authority=()=>({...auth(),backup});
+ for(const k of ['readControl','casControl','readSlot','saveSlot','authority','current']){
+  const fn=x.io[k];x.io[k]=(...args)=>{if(['authority','current'].includes(k))authority++;else reads++;return fn(...args)};
+ }
+ const read=x.f.io.readBytes,create=x.f.io.create;
+ x.f.io.readBytes=id=>{const t=read(id);bytes+=Buffer.byteLength(t);return t};
+ x.f.io.create=(n,t,parent)=>{bytes+=Buffer.byteLength(t);return create(n,t,parent)};
+ const days=['21','22','23','24','28','29','30'].map(v=>'2026-12-'+v);
+ for(const r of p.inputs.ledger)r[0]=days[0];
+ const measure=(stage,fn)=>{
+  const start=performance.now(),prev=Object.values(x.f.calls).reduce((a,b)=>a+b),prior=x.calls.length;
+  bytes=reads=authority=0;const ticks=fn();
+  console.log('C41_COST',stage,ticks,Object.values(x.f.calls).reduce((a,b)=>a+b)-prev,bytes,reads,authority,x.calls.length-prior,Math.round(performance.now()-start));
+ };
+ measure('month',()=>{
+  for(const date of days){
+   p.date=date;p.genesis=!x.env.state;p.base=x.env.state?.head??null;
+   for(const s of p.calendar)s.date=s.sourceDate=date;
+   assert.equal(x.run().financial,'READ_BACK');
+   const m=JSON.parse(x.f.texts.get(x.env.state.head.id)).body;
+   p.inputs.closingPrices.push(...m.period.closingPrices.data.filter(r=>r[0]===date));
+  }
+  return days.length;
+ });
+ p.inputs.closingPrices=p.inputs.closingPrices.filter(r=>r[0]!==p.date);
+ backup=true;
+ measure('debt',()=>{let i=0;while(x.run().backupPending)assert.ok(++i<20);return i+1});
+ measure('idle',()=>{for(let i=0;i<12;i++)x.run();return 12});
+ assert.equal(x.owner().restore(x.env.state.head).display.history.length,7);
+});
+test('C41 cost revision and read projection use one authenticated snapshot, hold is not completion',()=>{
+ const x=ownerFixture();x.run();const sha=x.env.state.view.display.sha;
+ const prev=x.io.readControl;let reads=0;x.io.readControl=()=>{reads++;return prev()};
+ const before=clone(x.f.calls);
+ assert.equal(x.owner().request({token:'device',action:'LATEST',knownSha:sha}).status,'NOT_MODIFIED');
+ eq(before,x.f.calls);assert.equal(reads,1);
+ x.p.revision=3;x.env.revision++;
+ assert.equal(x.run().financial,'READ_BACK');assert.equal(x.calls.length,1);assert.equal(x.env.count,1);
+ const y=ownerFixture();y.env.status=403;y.run();
+ const idle=y.run();assert.equal(idle.obligation,'DENIED');assert.equal(idle.financial,'PENDING');
+});
+test('C41 cutoff keeps prior source provenance into independently approved mixed calendar',()=>{
+ const x=ownerFixture(2),p=x.p;x.run();const first=x.env.state.head;
+ p.inputs.closingPrices=x.owner().restore(first).manifest.period.closingPrices.data;
+ Object.assign(p,{date:'2026-12-31',base:first,genesis:false,closedSeal:true,seal:true,carryHeadSha:first.sha});
+ for(const s of p.calendar)Object.assign(s,{date:p.date,session:'CLOSED'});
+ x.env.t+=86400000;x.run();
+ const sealed=x.env.state.head;
+ p.inputs.ledger=[];p.inputs.closingPrices=[];
+ Object.assign(p,{date:'2027-01-04',base:sealed,closedSeal:false,seal:false});
+ x.env.t+=4*86400000;
+ Object.assign(p.calendar[0],{date:p.date,carryHeadSha:sealed.sha});
+ Object.assign(p.calendar[1],{date:p.date,sourceDate:p.date,session:'OPEN',firstDue:x.env.t-1000});
+ assert.equal(x.run().financial,'READ_BACK');
+ const r=x.owner().restore(x.env.state.head);assert.equal(r.display.sourceDates.find(x=>x[0]==='100000')[1],'2026-12-30');
+ assert.equal(x.calls.length,3);
+});
