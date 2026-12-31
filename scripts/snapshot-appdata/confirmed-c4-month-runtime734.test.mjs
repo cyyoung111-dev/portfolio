@@ -1192,7 +1192,7 @@ test('C42 RAW shared pack reader checks canonical hash once and owns its verifie
 
 // C42 release wiring tests use the actual legacy authority and source replayer,
 // not production data or network. Functions are loaded from existing modules.
-vm.runInContext(load('confirmed-c42-release-connection734'),ctx);
+vm.runInContext(['confirmed-c42-public-nav734','confirmed-c42-release-connection734'].map(load).join('\n'),ctx);
 for(const name of ['_readJointCashRecord734_','_replayScheduledMarketResultAgainstAnchor734_','_normalizeIndependentCloseExtract734_','_independentDomesticCloseCodes734_','_effectiveRollingNavJob734_']){
  const src=load('confirmed-source-publication').split('function '+name+'(')[1].split('\n}')[0];
  vm.runInContext('function '+name+'('+src+'\n}',ctx);
@@ -1956,7 +1956,7 @@ test('C42 actual candidate GAS composition: control tick issues exact plan, disp
   LockService:{getScriptLock:()=>({tryLock:()=>{assert.ok(!locked);locked=true;return true},releaseLock:()=>locked=false})}});
  vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-source-publication',
   ...['owner','control','raw-pack','display','storage','migration','backup','packed-runtime','dispatch','budget','source','checkpoint-calculator'].map(s=>'confirmed-c4-'+s+'734'),
-  'confirmed-owner-kmb-collector','owner-nh-operating-wire734','confirmed-c42-release-connection734','confirmed-c42-rolling-control734'].map(load).join('\n'),gas);
+  'confirmed-owner-kmb-collector','owner-nh-operating-wire734','confirmed-c42-public-nav734','confirmed-c42-release-connection734','confirmed-c42-rolling-control734'].map(load).join('\n'),gas);
  gas.Date=class extends Date{static now(){return x.env.t}};
  gas._makeC4GasStorageTransport734_=()=>new Proxy(x.f.io,{get(t,k){assert.ok(!locked||k==='hash');return t[k]}});
  const binding={enabled:true,reviewed:true,consumerSha:hash('private-consumer')};
@@ -2144,4 +2144,50 @@ test('C42 same-date replan reuses only receipts within new explicit earliest obs
  x.p.revision='changed-review';x.env.revision++;x.env.t+=2000;
  x.p.calendar[0].firstDue=stamp+1000;x.p.calendar[0].earliestObservation=stamp+1000;
  assert.equal(x.run().financial,'READ_BACK');assert.equal(x.calls.length,3);assert.equal(x.calls.at(-1),x.p.calendar[0].asset);
+});
+test('C42 reviewed prior-date direct public NAV adapter: both exact class APIs, raw bytes and anchor mismatch, no same-day/denied fetch',()=>{
+ const date='2026-12-29',observed=Date.parse('2026-12-30T09:00:00+09:00'),dates=['2026-12-23','2026-12-24','2026-12-28',date];
+ for(const kb of [false,true]){
+  const asset=kb?'F00002':'F00001',channel=kb?'FUNETF_KB':'HANWHA_PRIMARY',provider=kb?'KB_VALUE_ST':'HANWHA_2045_CRPE';
+  const s={asset,source:'KOFIA',sourceDate:date,date,navChannel:channel,contractSha:hash(channel),calendarSha:hash('calendar')};
+  let now=observed,allow=true,status=200,calls=0;
+  const payload=kb?dates.map(d=>({gijunYmd:d.replace(/-/g,''),gijunGa:d===date?1020:1000})):
+   {list:dates.map(d=>({wkdate:d,price:d===date?'1,020.00':'1,000.00'}))};
+  const adapter=ctx._makeC42ReviewedPublicNav734_({hash,hashBytes:hash,now:()=>now,encode:t=>Buffer.from(t),decode:b=>b.toString(),
+   verifyContract:(s,scope,req)=>allow&&req.classId===(kb?'KR5223AQ0185':'008942'),fetch:(url,o)=>{calls++;assert.equal(o.followRedirects,false);
+    assert.ok(url.startsWith(kb?'https://www.funetf.co.kr/':'https://www.hanwhafund.co.kr/'));return {status,bytes:Buffer.from(JSON.stringify(payload))}}});
+  const anchors=dates.slice(0,3).map(d=>[d,asset,'Fund',1000,d,1000,1000,'',provider]);
+  const result=adapter.read(s,{});assert.equal(result.status,200);assert.equal(result.rawFormat,'C42_NAV_PUBLIC_SERIES');assert.equal(calls,1);
+  const parsed=ctx._decodeC42PublicNav734_(result.bytes.toString(),s,anchors,observed,hash);assert.equal(parsed.nav,1020);assert.equal(parsed.provider,provider);
+  const bad=clone(anchors);bad[1][3]=999;assert.throws(()=>ctx._decodeC42PublicNav734_(result.bytes.toString(),s,bad,observed,hash),/ANCHOR/);
+  now=Date.parse(date+'T14:00:00+09:00');const sameDay=adapter.read(s,{});assert.equal(sameDay.status,503);assert.equal(calls,1);assert.ok(sameDay.retryAfter>now);
+  now=observed;allow=false;assert.equal(adapter.read(s,{}).status,403);assert.equal(calls,1);
+  allow=true;status=403;assert.equal(adapter.read(s,{}).status,403);assert.equal(calls,2);
+ }
+});
+test('C42 direct approved prior-date NAV flows through shared source phase, exact raw backup/restore; no manual inbox or second writer',()=>{
+ const x=ownerFixture(1),p=x.p,date='2026-12-29',stamp=x.env.t;
+ p.date=date;p.inputs.ledger[0][0]=date;p.calendar[0].date=p.calendar[0].sourceDate=date;
+ p.calendar[0].firstDue=Date.parse('2026-12-29T16:00:00+09:00');
+ const rows=['2026-12-23','2026-12-24','2026-12-28',date];let calls=0;
+ for(const [asset,provider,channel] of [['F00001','HANWHA_2045_CRPE','HANWHA_PRIMARY'],['F00002','KB_VALUE_ST','FUNETF_KB']]){
+  p.inputs.ledger.push([date,'buy','','Fund '+asset,asset,1,1000,'펀드','',0,'','','','trade-'+asset]);
+  p.inputs.fundUnits.push([asset,'Fund '+asset,provider,date,1000,'']);
+  p.inputs.referenceData.codeRows.push([asset,'Fund '+asset,'펀드','','KRW','KRX']);
+  p.calendar.push({...x.spec(asset,'KOFIA'),date,sourceDate:date,navChannel:channel,contractSha:hash(channel),
+   firstDue:Date.parse('2026-12-30T08:00:00+09:00'),earliestObservation:Date.parse('2026-12-29T00:00:00+09:00'),closed:[],sameDay:false});
+  (p.anchors??=[]).push(...rows.slice(0,3).map(d=>[d,asset,'Fund '+asset,1000,d,1000,1000,'',provider]));
+ }
+ const reader=ctx._makeC42ReviewedPublicNav734_({hash,hashBytes:hash,now:()=>x.env.t,encode:t=>Buffer.from(t),decode:b=>b.toString(),
+  verifyContract:()=>true,fetch:url=>{calls++;const payload=url.includes('hanwhafund')?{list:rows.map(d=>({wkdate:d,price:'1000'}))}:rows.map(d=>({gijunYmd:d.replace(/-/g,''),gijunGa:1000}));return {status:200,bytes:Buffer.from(JSON.stringify(payload))}}});
+ const grant={grantSha:hash('source-grant'),planSha:hash('plan'),releaseSha:hash('release'),until:stamp+120000};
+ const fresh=ctx._makeC42FreshSourcePort734_({hash,hashBytes:hash,now:()=>x.env.t,
+  verifyScope:(g,requested)=>({...g,scope:'C42_EXACT_SOURCE_ONLY',verified:true,requested}),stillCurrent:()=>true,nhBinding:()=>null,
+  readKofia:()=>assert.fail('no manual inbox'),readKmb:()=>null,readReviewedNav:reader.read});
+ x.io.withSourceBatch=(ss,limit,consume)=>ss[0].source==='KOFIA'?fresh.batch(ss,limit,consume,grant):consume(ss,x.io.receive);
+ assert.equal(x.run().financial,'READ_BACK');assert.equal(calls,2);assert.equal(x.calls.length,1);
+ const restored=x.owner().restore(x.env.state.head);assert.equal(restored.display.latest.value,3200);
+ const raw=restored.manifest.sourceRefs.filter(r=>r.kind==='rawReceiptSet').flatMap(r=>JSON.parse(x.f.texts.get(r.id)).body.receipts);
+ assert.equal(raw.filter(r=>r.rawFormat==='C42_NAV_PUBLIC_SERIES').length,2);
+ assert.ok(raw.filter(r=>r.rawFormat==='C42_NAV_PUBLIC_SERIES').every(r=>r.publishedAt===null&&r.navChannel&&r.observationSha));
 });

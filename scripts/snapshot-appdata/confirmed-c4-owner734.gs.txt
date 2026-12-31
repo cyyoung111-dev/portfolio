@@ -188,11 +188,13 @@ function _makeC4Owner734_(io,cfg){
     Number.isSafeInteger(res.observedAt)&&res.observedAt>=(s.earliestObservation??s.firstDue)&&res.observedAt<=now()&&
     Number.isSafeInteger(availableBy)&&availableBy<=res.observedAt&&kst(availableBy)>=target&&
     (!observedOnly||(res.publishedAt===null&&availableBy===res.observedAt&&(fresh?hex(res.observationSha):hex(res.retainedReceiptSha))))&&
-    (!res.rawFormat||(s.source==='KMB'&&observedOnly&&res.rawFormat==='KMB_DATED_ENVELOPE')),'ORIGIN');
+    (!res.rawFormat||(observedOnly&&(s.source==='KMB'&&res.rawFormat==='KMB_DATED_ENVELOPE'||
+    s.source==='KOFIA'&&res.rawFormat==='C42_NAV_PUBLIC_SERIES'&&['HANWHA_PRIMARY','FUNETF_KB'].includes(s.navChannel)))),'ORIGIN');
   const text=io.utf8(res.bytes),rawSha=io.hashBytes(res.bytes);
   ok(hex(rawSha)&&hash(text)===rawSha,'BYTES');
   if(fresh)ok(res.observationSha===h([s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,res.observedAt,rawSha]),'OBSERVATION');
   let row;
+  if(['HANWHA_PRIMARY','FUNETF_KB'].includes(s.navChannel))ok(res.rawFormat==='C42_NAV_PUBLIC_SERIES','NAV_CHANNEL');
   if(s.source==='NH'){
    const parsed=_collectIndependentNhClose734_({date:target,codes:[s.asset]},{hash,hashBytes:io.hashBytes,now:()=>at,
     session:()=>({date:target,market:'KRX',verified:true,evidenceSha:s.calendarSha,status:'OPEN'}),
@@ -208,6 +210,11 @@ function _makeC4Owner734_(io,cfg){
     ok(hit?.length===1&&Number.isFinite(Number(hit[0][1])),'FX_ENVELOPE');
     row=[target,'USD',Number(hit[0][1]),'KMB','MAR_2026'];
    }else row=[target,'USD',_decodeKmbFinancialHtml734_(text,target,false),'KMB','MAR'];
+  }else if(res.rawFormat==='C42_NAV_PUBLIC_SERIES'){
+   const parsed=_decodeC42PublicNav734_(text,s,p.anchors,res.observedAt,hash);
+   if(!parsed)return {status:'TRANSIENT',reason:'TARGET_NOT_OBSERVED'};
+   ok(parsed.rawSha===rawSha&&parsed.provider===s.fund.provider,'PUBLIC_NAV_CLASS');
+   row=[s.date,s.asset,s.name,parsed.nav,target,s.fund.units,Math.round(parsed.nav*s.fund.units/1000),'',parsed.provider];
   }else{
    const parsed=_parseKofiaHanwhaDisclosure734_({code:s.asset,from:target,to:target,today:kst(at),sameDayObservation:s.sameDay===true,
     closed:s.closed},{inputs:{nav:{data:p.anchors}}},{hash},text,res.observedAt);
@@ -216,7 +223,7 @@ function _makeC4Owner734_(io,cfg){
    row=[s.date,s.asset,s.name,v,target,u,Math.round(v*u/1000),'',parsed.provider];
   }
   const receipt={key:s.key,source:s.source,asset:s.asset,sourceDate:target,date:s.date,row,rawSha,
-   contractSha:s.contractSha,calendarSha:s.calendarSha,publishedAt:res.publishedAt,observedAt:res.observedAt,
+   contractSha:s.contractSha,calendarSha:s.calendarSha,...(s.navChannel?{navChannel:s.navChannel}:{}),publishedAt:res.publishedAt,observedAt:res.observedAt,
    ...(observedOnly?{publicationBasis:'OBSERVED_BY',availableBy,...(fresh?{observationScope:res.observationScope,observationSha:res.observationSha}:{retainedReceiptSha:res.retainedReceiptSha}),...(res.rawFormat?{rawFormat:res.rawFormat}:{})}:{})};
   return {receipt,record:{provider:s.source,asset:s.asset,sourceDate:target,effectiveDate:s.date,
    rawSha,encoding:'base64',text:io.encode(res.bytes),receiptSha:h(receipt)}};
@@ -384,11 +391,11 @@ function _makeC4Owner734_(io,cfg){
        // approved earliest-time and explicit mailbox evidence envelope.
        const lower=s.earliestObservation??s.firstDue;
        if(Number.isSafeInteger(x.observedAt)&&x.observedAt<lower)continue;
-       if(!Number.isSafeInteger(x.observedAt)||s.inbox){
+       if(!Number.isSafeInteger(x.observedAt)||s.inbox||s.navChannel){
         if(!verifiedSets.has(x.ref.sha))verifiedSets.set(x.ref.sha,unpack(x.ref).result);
         const proof=verifiedSets.get(x.ref.sha).get(id);
         ok(proof&&h(proof)===x.receiptSha,'REUSED_RECEIPT');
-        if(proof.observedAt<lower||(s.inbox&&proof.rawSha!==s.inbox.receiptSha))continue;
+        if(proof.observedAt<lower||(s.inbox&&proof.rawSha!==s.inbox.receiptSha)||(proof.navChannel??null)!==(s.navChannel??null))continue;
        }
       }
       if(slot.planSha===a.planSha||x.state==='SATISFIED'||x.state==='DENIED')rows[id]=x;
@@ -419,7 +426,7 @@ function _makeC4Owner734_(io,cfg){
       if(!sets.has(ref.sha)){const u=unpack(ref);sets.set(ref.sha,u);rawRefs.push(...u.packs);}
       const proof=sets.get(ref.sha).result.get(s.key);
       ok(proof&&h(proof)===item.receiptSha&&proof.date===p.date&&proof.sourceDate===s.sourceDate&&Number.isSafeInteger(proof.observedAt)&&
-       proof.observedAt>=(s.earliestObservation??s.firstDue)&&proof.observedAt<=now()&&(!s.inbox||proof.rawSha===s.inbox.receiptSha)&&proof.asset===s.asset&&proof.source===s.source&&proof.contractSha===s.contractSha&&proof.calendarSha===s.calendarSha,'BINDING');
+       proof.observedAt>=(s.earliestObservation??s.firstDue)&&proof.observedAt<=now()&&(!s.inbox||proof.rawSha===s.inbox.receiptSha)&&proof.asset===s.asset&&proof.source===s.source&&proof.contractSha===s.contractSha&&proof.calendarSha===s.calendarSha&&(proof.navChannel??null)===(s.navChannel??null),'BINDING');
       inputs[s.kind].push(proof.row);
      }
      return {verified:true,basisSha:required.basisSha,date:p.date,base,rawRefs,changes:components(inputs,p.date),migration:!base};

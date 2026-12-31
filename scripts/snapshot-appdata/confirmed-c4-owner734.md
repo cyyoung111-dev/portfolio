@@ -63,3 +63,21 @@
 - 날짜 선택 뒤 실제 승인된 delta를 반영한 demand-only 공식 계산기로 보유종목을 다시 산출, 필요한 source 달력만 정확 생성. 기존 stale 보유 목록이면 grant/receipt 발급 없이 HOLD, 신규 등록종목 포함 또는 청산 제외. `C42CalendarBinder`는 명시 검증된 공식 날짜/클래스/계약 evidence에서만 KRX·NAV·FX의 OPEN/CLOSED/UNKNOWN/early observation을 정하며, 휴장 달력으로 NAV/FX를 추정하지 않음. 실제 provider별 날짜/공표 자료·2027 FX 계약·KOFIA 수신함 자동 공급·NH 공유 library 계약과 승인 stamped resolver는 실제 미연결.
 - 114/114 전체 격리·혼합시험. 실제 GAS composition을 mock private GAS slot/control/RAW/restore 포트에서 테스트. 현재 이전 a344a1d CI3/3, 신규 HEAD CI 별도. 원본·실운영·보안·예약 미변경. 원천 미확보 이전 일자와 다음 일자의 금융 확정은 순서를 지켜야 하며 이전 미확정 중 새 일자 source-only 선확보/정정 shadow 자동 재개 및 실제 발급 달력·공표 계약을 추가 확인해야 함. 단일 Writer cutover/실물 shadow materialization/seed receipt 승인·복원/고정 URL PC·Android 및 배당·누적 parity/실제 시간·외부 호출량을 확인하지 않았으므로 운영 정상화 NO-GO.
 
+
+## Source-only NAV 직접 연결·기존 GitHub 지연 실측 (2026-12-31 17:36 KST, 미설치)
+
+실제 최신 main의 `.github/workflows/kb-fund-nav-collect.yml` workflow state=active, KST 09:30/18:10/19:17 세 cron. Public source job은 경과시간을 승인 gate로 사용하고, 별도 KB/Hanwha protected writer job은 다시 시간창을 검증하고 통과 시 원천을 독립적으로 재조회한다. 최신 4 scheduled runs 모두 기존 시간창을 놓쳐 public 3 source steps skipped, KB/Hanwha protected admission failure (각 gasCalls=0, financialWrites=0):
+
+| 예정(KST) | 실제 admission 검사(KST) | 지연 | run |
+|---|---|---:|---|
+| 12/30 09:30 | 12/30 15:59 | 6h29m | 52699115567 |
+| 12/30 18:10 | 12/31 01:58 | 7h48m | 52797106075 |
+| 12/30 19:17 | 12/31 02:40 | 7h23m | 52804631832 |
+| 12/31 09:30 | 12/31 16:04 | 6h34m | 52920547811 |
+
+결론: 정확한 시간창에 의존하는 기존 scheduled NAV writer를 계속 유지하는 안은 불필요한 지연/중복 실패. C4 전환 후 실제 원천 연결/복원·single Writer 승인 확인을 조건으로 기존 NAV workflow schedule 3개를 더 이상 사용하지 않고, 기존 C4 dispatcher의 source-only 작업으로 통합하는 안을 우선. 직접 공개 source가 실제 GAS에서 허용되지 않는 경우에만 기존 외부 실행을 source-only artifact/기존 허용된 receipt 전달로 축소하는 별도 승인 후보를 검토. 실패한 GitHub 시간을 넓혀 protected writer를 다시 시작하는 방식은 채택하지 않는다. 실제 workflow state·cron·Writer를 변경하지 않았다.
+
+- `confirmed-c42-public-nav734.gs.txt` 후보는 기존 repo `collect-hanwha-public-nav.mjs`와 `collect-kb-fund-nav.mjs`가 사용한 exact class endpoints(Hanwha primary 008942, FunETF KB KR5223AQ0185)를 기존 source-only GAS 흐름에 연결. 별도 인증 정보/예약/Writer 없음. 정확 이전 KST 공표 기준일만 허용; same-day 단순 quote는 final NAV 근거가 아니므로 다음 관측 가능 시각까지 보류. 공식 KOFIA rendered exact same-day 증빙은 기존 독립 경로 유지. 원천 HTTP refuse/401/403 시 차단, provider 변경·우회 없음. RAW는 원문 JSON, 정확 request URL/클래스/날짜/계약/관측 SHA, 기존 3일 anchor 대사 및 exact parser, 독립 backup 복원. 동일 prior-date 두 펀드 격리 source calls2; 기존 public+private 각각 동일 원천 재조회 구조는 정상 admission 가정 시 4 source invocations, 실제 4회 stale runs는 0이다. 기존 직접 fetch 가능성은 아직 실제 GAS 미검증, 절감 시간 미제시.
+- Hanwha 대상 펀드 [신탁계약서 제30조](https://www.hanwhafund.co.kr/webapp/upload/fund/J260410838%EC%8B%A0%ED%83%81%EA%B3%84%EC%95%BD%EC%84%9C-%ED%95%9C%ED%99%94%20LIFEPLUS%20%EC%A0%81%EA%B2%A9TDF%202045%20%EC%A6%9D%EA%B6%8C%20%ED%88%AC%EC%9E%90%EC%8B%A0%ED%83%81%28%EC%A3%BC%EC%8B%9D%ED%98%BC%ED%95%A9-%EC%9E%AC%EA%B0%84%EC%A0%91%ED%98%95%29-008930-20260401.pdf#page=14) 공개 원문상 당일 공고 기준가격과 전일 재무상태를 구분한다. 공식적으로 공고된 기준일과 내부 평가일/관측 시각을 혼동 금지. 이것이 direct API의 same-day final flag/정확 공표 시각 확인을 대체하지 않는다. KOFIA 공식 지원 OpenAPI same-day final feed는 공개 문서 검색으로 확인되지 않았음. [펀드상품기본정보 API](https://www.data.go.kr/data/15094792/openapi.do)는 상품 기본 정보이며 당일 NAV 공표 feed로 간주하지 않음.
+- 116/116 전체 격리·혼합 시험. 이전 4070320 CI3/3. 직접 출처 채널은 정확 계약/plan/source permit에 명시, 같은 source/date라도 승인된 endpoint/earliest 범위 변경 시 불일치 증빙 재사용 금지. 실제 source endpoint GAS access, published same-day proof supply, 공식 공표일 resolver/2027 FX contract, native input-only route·seed/shadow materialization·실 운영 route/예약·PC/Android/배당/누적·원복 및 실제 무인 실행은 여전히 미검증. 기존 C15, 원본, 예약, 보안의 실제 변경 없음.
+

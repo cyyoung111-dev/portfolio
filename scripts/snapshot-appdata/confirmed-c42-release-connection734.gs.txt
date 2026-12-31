@@ -293,7 +293,7 @@ function _makeC42InactiveHost734_(cfg,io,prepared){
   for(const s of specs){
    ok(calendar.some(x=>x.asset===s.asset&&x.source===s.source&&x.sourceDate===s.sourceDate&&x.date===s.date&&
     x.contractSha===s.contractSha&&x.calendarSha===s.calendarSha&&x.session==='OPEN'&&x.firstDue===s.firstDue&&
-    (x.earliestObservation??x.firstDue)===(s.earliestObservation??s.firstDue))&&
+    (x.earliestObservation??x.firstDue)===(s.earliestObservation??s.firstDue)&&(x.navChannel??null)===(s.navChannel??null))&&
     s.key===h([cfg.epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]),'EXACT_PLAN');
    const key=c([s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha]);
    (retained.has(key)?pinned:fresh).push(s);
@@ -478,7 +478,7 @@ function _makeC42FreshSourcePort734_(io){
   ok(['NH','KOFIA','KMB'].includes(type)&&specs.every(s=>s.source===type&&s.sourceDate===s.date&&day(s.date)&&hex(s.key)&&
    hex(s.contractSha)&&hex(s.calendarSha)&&Number.isSafeInteger(s.firstDue)&&s.firstDue<=t)&&
    new Set(specs.map(s=>s.key)).size===specs.length,'SPEC');
-  const requested=specs.map(s=>[s.key,s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,s.firstDue,s.earliestObservation??s.firstDue]);
+  const requested=specs.map(s=>[s.key,s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,s.firstDue,s.earliestObservation??s.firstDue,s.navChannel??null]);
   const scope=io.verifyScope(grant,requested,t);
   ok(scope?.verified===true&&scope.scope==='C42_EXACT_SOURCE_ONLY'&&scope.grantSha===grant.grantSha&&scope.planSha===grant.planSha&&scope.releaseSha===grant.releaseSha&&
    c(scope.requested)===c(requested)&&Number.isSafeInteger(scope.until)&&scope.until>t&&scope.until<=grant.until,'AUTHORITY');
@@ -518,6 +518,13 @@ function _makeC42FreshSourcePort734_(io){
    if(!live(s))return {status:503,reason:'SCOPE_OR_BUDGET'};
    if(type==='KOFIA'){
     ok(['F00001','F00002'].includes(s.asset),'FUND');
+    if(s.navChannel==='HANWHA_PRIMARY'||s.navChannel==='FUNETF_KB'){
+     if(typeof io.readReviewedNav!=='function')return {status:503,reason:'REVIEWED_NAV_PORT_UNBOUND'};
+     const r=io.readReviewedNav(s,scope);
+     if(!r||r.status!==200)return r??{status:503,reason:'NAV_UNAVAILABLE'};
+     ok(r.rawSha===io.hashBytes(r.bytes)&&r.rawFormat==='C42_NAV_PUBLIC_SERIES','PUBLIC_NAV_RAW');
+     return observed(s,r.bytes,r.observedAt,{rawFormat:r.rawFormat});
+    }
     const r=io.readKofia(s,scope);
     if(!r)return {status:503,reason:'EXACT_DISCLOSURE_NOT_OBSERVED'};
     if(r.status&&r.status!==200)return r;
@@ -540,7 +547,12 @@ function _makeC42FreshSourcePort734_(io){
 // private library is reused as one session; no new login or fallback token.
 function _makeC42GasFreshSourcePort734_(legacyCfg,env,scopePort){
  const hashBytes=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ const reviewedNav=_makeC42ReviewedPublicNav734_({hash:env.hash,hashBytes,now:env.now,
+  encode:t=>Utilities.newBlob(t).getBytes(),decode:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),
+  verifyContract:(s,scope,req)=>typeof scopePort.verifyReviewedNavContract==='function'&&scopePort.verifyReviewedNavContract(s,scope,req)===true,
+  fetch:(url,options)=>{const response=UrlFetchApp.fetch(url,options);return {status:response.getResponseCode(),bytes:response.getContent()}}});
  return _makeC42FreshSourcePort734_({hash:env.hash,hashBytes,now:env.now,verifyScope:scopePort.verifyScope,stillCurrent:scopePort.stillCurrent,
+  readReviewedNav:reviewedNav.read,
   nhBinding:(scope,specs)=>{
    const library=typeof NhShared734==='undefined'?null:NhShared734;
    const auth=_ownerNhConnection734_(env.get('NH_LIBRARY_OWNER_BINDING734'),env.get('NH_LIBRARY_OWNER_PROOF734'),library);

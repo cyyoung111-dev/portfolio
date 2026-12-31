@@ -37,7 +37,7 @@ function _makeC42RollingControl734_(io,cfg){
  }
  function contract(p,s){
   const hits=p.contracts.filter(x=>x.source===s.source&&x.contractSha===s.contractSha&&(x.assets.includes(s.asset)||x.assetScope==='REGISTERED_KRX'&&/^\d{6}$/.test(s.asset))&&
-   s.sourceDate>=x.from&&s.sourceDate<x.until);
+   s.sourceDate>=x.from&&s.sourceDate<x.until&&(s.navChannel??null)===(x.navChannel??null));
   return hits.length===1;
  }
  function planOK(p,r){
@@ -182,7 +182,7 @@ function _makeC42RollingHost734_(cfg,io,control){
     !Array.isArray(requested)||new Set(requested.map(r=>r[0])).size!==requested.length)return null;
   const g=active.g,p=active.p;
   const allowed=record.plan.calendar.filter(s=>s.session==='OPEN'&&s.date===s.sourceDate&&control.contract(p,s))
-   .map(s=>[h([cfg.epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]),s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,s.firstDue,s.earliestObservation??s.firstDue]);
+   .map(s=>[h([cfg.epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]),s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,s.firstDue,s.earliestObservation??s.firstDue,s.navChannel??null]);
   if(!requested.every(x=>allowed.some(y=>same(x,y)))||requested.some(x=>x[6]>t))return null;
   return {scope:'C42_EXACT_SOURCE_ONLY',verified:true,requested,grantSha:g.grantSha,planSha:g.planSha,releaseSha:g.releaseSha,until:g.until};
  }
@@ -202,7 +202,7 @@ function _makeC42RollingHost734_(cfg,io,control){
    const retained=[],missing=[],results=new Map();
    const hasRetained=typeof io.readRetainedExact==='function';
    if(hasRetained){
-    const requested=ss.map(s=>[s.key,s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,s.firstDue,s.earliestObservation??s.firstDue]);
+    const requested=ss.map(s=>[s.key,s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,s.firstDue,s.earliestObservation??s.firstDue,s.navChannel??null]);
     ok(verifySourceScope(active.g,requested,io.now())?.verified===true,'RETAINED_SCOPE');
    }
    for(const s of ss){

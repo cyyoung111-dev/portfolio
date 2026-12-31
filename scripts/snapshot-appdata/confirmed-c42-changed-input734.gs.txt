@@ -280,7 +280,7 @@ function _makeC42CalendarBinder734_(io){
    const e=matches[0];
    if(!['OPEN','CLOSED','UNKNOWN'].includes(e.status)||!hex(e.calendarSha)||!hex(e.contractSha))return null;
    const common={asset:x.asset,source:x.source,date:o.date,sourceDate:o.date,session:e.status,calendarSha:e.calendarSha,contractSha:e.contractSha,
-    ...(e.closed!==undefined?{closed:e.closed}:{}),...(e.sameDay!==undefined?{sameDay:e.sameDay}:{}),
+    ...(e.closed!==undefined?{closed:e.closed}:{}),...(e.sameDay!==undefined?{sameDay:e.sameDay}:{}),...(e.navChannel!==undefined?{navChannel:e.navChannel}:{}),
     ...(e.method!==undefined?{method:e.method,validFrom:e.validFrom,validUntil:e.validUntil}:{})};
    if(e.status==='OPEN'){
     if(!Number.isSafeInteger(e.firstDue)||e.firstDue<at||!Number.isSafeInteger(e.earliestObservation??e.firstDue)||
