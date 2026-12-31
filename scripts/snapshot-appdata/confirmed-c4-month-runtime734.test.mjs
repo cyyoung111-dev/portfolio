@@ -7,7 +7,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 const clone=x=>JSON.parse(JSON.stringify(x));
 const load=n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8');
 const ctx=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS')},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS')}});
-vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority','confirmed-portable-backup','confirmed-financial-calculator','confirmed-portfolio-runtime','confirmed-c4-checkpoint-calculator734','confirmed-c4-month-runtime734','confirmed-c4-replay734','confirmed-c4-migration734','confirmed-c4-storage734','confirmed-c4-control734','confirmed-c4-source734','confirmed-c4-backup734','confirmed-c4-display734','confirmed-c4-packed-runtime734','confirmed-c4-budget734'].map(load).join('\n'),ctx);
+vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority','confirmed-portable-backup','confirmed-financial-calculator','confirmed-portfolio-runtime','confirmed-c4-checkpoint-calculator734','confirmed-c4-month-runtime734','confirmed-c4-replay734','confirmed-c4-migration734','confirmed-c4-storage734','confirmed-c4-control734','confirmed-c4-source734','confirmed-c4-backup734','confirmed-c4-display734','confirmed-c4-packed-runtime734','confirmed-c4-budget734','confirmed-c4-dispatch734','confirmed-c4-raw-pack734'].map(load).join('\n'),ctx);
 const c=ctx._confirmedInputCanonical_,eq=(a,b)=>assert.equal(c(a),c(b)),calc=ctx._makeC4CheckpointCalculator734_(),legacy=ctx._makeConfirmedFinancialCalculator_();
 const schema={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
 const prev='2026-11-30',date='2026-12-01';
@@ -426,7 +426,7 @@ test('legacy unchanged scheduled primary backup still reads full authority objec
 });
 
 test('compare component-per-file vs bounded active-month packed transport: choose fewer physical requests, same calculation and restore',()=>{
- function run(factory,cacheReadBytes=0){
+ function run(factory,cacheReadBytes=0,rawMode=null){
   const f=storageFixture(),local=f.make(),state={value:null},initial={schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null,backedReceipt:null};
   let backup;const readBody=r=>JSON.parse((backup||local).readLocal(r)).body;
   const control=ctx._makeC4Control734_({readControl:()=>state.value?clone(state.value):null,
@@ -441,9 +441,21 @@ test('compare component-per-file vs bounded active-month packed transport: choos
   function req(d,inputs,extra={}){return {status:'READY',scope:'C4_ISOLATED734',verified:true,date:d,base:control.readHead(),workSha:hash(c([d,inputs,extra])),changes:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,{schema:schema[k],asOf:d,data:v}])),sourceRefs:[],...extra}}
   function drain(){let i=0;while(c(control.inspect().backed)!==c(control.readHead())){assert.ok(++i<30);machine.backupStep(8)}}
   const a=machine.apply(req(prev,segment(data,null,prev),{migration:true,seal:true}));assert.equal(a.status,'COMMITTED');drain();
-  const before=clone(f.calls),b=machine.apply(req(date,segment(data,date,date)));drain();const after=clone(f.calls);
+  const before=clone(f.calls);let sourceRefs=[];
+  if(rawMode){
+   const records=Array.from({length:20},(_,i)=>{const text='exact-raw-'+i+'-'+('x'.repeat(200));return {provider:'NH',asset:'asset-'+i,sourceDate:date,effectiveDate:date,receiptSha:hash('raw-receipt-'+i),rawSha:hash(text),encoding:'utf8',text}});
+   if(rawMode==='individual'){
+    sourceRefs=records.map(body=>{const text=c({epoch:f.cfg.epoch,kind:'raw',body});return local.ensureLocal({kind:'raw',sha:hash(text)},text).ref});
+    const text=c({epoch:f.cfg.epoch,kind:'rawReceiptSet',body:{refs:sourceRefs}});sourceRefs.push(local.ensureLocal({kind:'rawReceiptSet',sha:hash(text)},text).ref);
+   }else{
+    const codec=ctx._makeC4RawPack734_({hash,bytes:s=>Buffer.byteLength(s),verifyRaw:r=>hash(r.text)===r.rawSha,findVerifiedMember:()=>null,verifyMember:()=>false},{epoch:f.cfg.epoch,maxBytes:16384});
+    const plan=codec.plan(records);sourceRefs=plan.packs.map(p=>local.ensureLocal(p.ref,c(p.envelope)).ref);
+    const text=c({epoch:f.cfg.epoch,kind:'rawReceiptSet',body:plan.manifest});sourceRefs.push(local.ensureLocal({kind:'rawReceiptSet',sha:hash(text)},text).ref);
+   }
+  }
+  const b=machine.apply(req(date,segment(data,date,date),{sourceRefs}));drain();const after=clone(f.calls);
   const metrics=Object.fromEntries(Object.keys(before).map(k=>[k,after[k]-before[k]]));
-  const noop=machine.tick(req(date,segment(data,date,date)));assert.equal(noop.work.status,'NO_CHANGE');
+  const noop=machine.tick(req(date,segment(data,date,date),{sourceRefs}));assert.equal(noop.work.status,'NO_CHANGE');
   const nochange=Object.fromEntries(Object.keys(after).map(k=>[k,f.calls[k]-after[k]]));
   const readApi=ctx._makeC4ReadApi734_({hash,authenticate:t=>t==='read',readHead:control.readHead,readLocal:local.readLocal,readMonthPointer:m=>m==='2026-11'?a.head:null,readDividendsMonth:()=>null},{epoch:f.cfg.epoch});
   assert.equal(readApi.request({token:'read',action:'MONTH',month:'2026-11'}).trades.length,3);
@@ -456,6 +468,8 @@ test('compare component-per-file vs bounded active-month packed transport: choos
  eq(component.rows,packed.rows);eq(component.accountRows,packed.accountRows);eq(component.history,packed.history);
  eq(packed.rows,cached.rows);eq(packed.accountRows,cached.accountRows);assert.ok(calls(packed)<calls(component));assert.ok(packed.metrics.create<component.metrics.create);assert.ok(calls(cached)<calls(packed));
  console.log('C4_LAYOUT_COMPARISON '+JSON.stringify({component:component.metrics,packed:packed.metrics,componentCalls:calls(component),packedCalls:calls(packed),packedInvocationCache:cached.metrics,cachedCalls:calls(cached),unchangedPacked:cached.nochange}));
+ const singleRaw=run(ctx._makeC4PackedRuntime734_,2000000,'individual'),groupedRaw=run(ctx._makeC4PackedRuntime734_,2000000,'packed');
+ eq(singleRaw.rows,groupedRaw.rows);assert.ok(calls(groupedRaw)<calls(singleRaw));console.log('C4_RAW_LAYOUT_COMPARISON '+JSON.stringify({individual:singleRaw.metrics,packed:groupedRaw.metrics,individualCalls:calls(singleRaw),packedCalls:calls(groupedRaw),syntheticRawResponses:20}));
 });
 
 test('legacy changed generation benchmark uses actual input authority and portable backup path, no RAW or display included',()=>{
@@ -494,4 +508,40 @@ test('source due budget is measured rather than fixed two-per-run limit',()=>{
  const x=sourceFixture();x.time(1200);const plan={...x.plan,specs:x.specs.map(s=>({...s,pollCostMs:700}))};
  const due=x.machine.due(plan,x.scope,32,{hardEnd:12000,safeTailMs:10000});assert.equal(due.length,0); // authorization expires before safe tail
  const scope={...x.scope,until:50000};const all=x.machine.due(plan,scope,32,{hardEnd:14000,safeTailMs:10000});assert.equal(all.length,3);
+});
+
+test('verified compact idle gate means zero external reads or lease renewal, but due/pending/stale/changed always enters phase plan',()=>{
+ const now=1000,basis=hash('basis'),head=hash('head');
+ const g={verified:true,date,basisSha:basis,checkedBasisSha:basis,controlHeadSha:head,checkedControlHeadSha:head,obligationRevision:1,checkedObligationRevision:1,stage:'READY_PLAN',
+  nextSourceDue:2000,nextAuditDue:3000,nextControlDue:4000,financePending:false,backupPending:false,replayPending:false,sourceChanged:false,integrityHeld:false};
+ let gate=g,phasePlans=0,gateReads=0,external=0,verified=true;
+ const io={now:()=>now,date:()=>date,readCompactGate(){gateReads++;return gate},verifyGate:()=>verified,
+  readPhasePlan(){phasePlans++;return {tasks:[]}},
+  runSource(){external++},runFinance(){external++},runBackup(){external++},runReplay(){external++},runAudit(){external++},checkpoint(){throw Error('NO_WORK')}};
+ const cfg={hardEnd:50000,safeTailMs:10000,maxPhases:4};
+ const r=ctx._runC4Dispatcher734_(io,cfg);assert.equal(r.status,'IDLE_NO_EXTERNAL_IO');assert.equal(gateReads,1);assert.equal(phasePlans,0);assert.equal(external,0);
+ for(const patch of [{date:prev},{sourceChanged:true},{financePending:true},{backupPending:true},{replayPending:true},{integrityHeld:true},{nextSourceDue:900},{nextAuditDue:900},{nextControlDue:900},{controlHeadSha:hash('changed')},{obligationRevision:2},{basisSha:hash('changed-basis')}]){
+  gate={...g,...patch};assert.equal(ctx._runC4Dispatcher734_(io,cfg).status,'IDLE');
+ }
+ assert.equal(phasePlans,12);gate=g;verified=false;ctx._runC4Dispatcher734_(io,cfg);assert.equal(phasePlans,13);
+});
+
+test('RAW packing: 20 separate exact responses become bounded shared packs; capture/date identity retained, no duplicate bytes',()=>{
+ const known=new Map(),io={hash,bytes:s=>Buffer.byteLength(s),verifyRaw:r=>hash(r.text)===r.rawSha,findVerifiedMember:r=>known.get(c([r.encoding,r.rawSha,r.textSha])),verifyMember:(m,x)=>m.rawSha===x.rawSha&&m.textSha===x.textSha};
+ const p=ctx._makeC4RawPack734_(io,{epoch:'synthetic-c4',maxBytes:16384});
+ const rows=Array.from({length:20},(_,i)=>{const text='provider-original-'+i+'-'+('x'.repeat(200));return {provider:'NH',asset:'asset-'+i,sourceDate:date,effectiveDate:date,receiptSha:hash('receipt-'+i),rawSha:hash(text),encoding:'utf8',text}});
+ const duplicate={...rows[0],asset:'same-original-different-logical-record',sourceDate:prev,receiptSha:hash('separate-receipt')};
+ const plan=p.plan(rows.concat(duplicate)),map=new Map(plan.packs.map(x=>[x.ref.sha,x.envelope]));
+ assert.equal(plan.manifest.bindings.length,21);assert.ok(plan.packs.length<=2);assert.ok(plan.packs.every(x=>Buffer.byteLength(c(x.envelope))<=16384));
+ for(const b of plan.manifest.bindings){const r=p.restoreMember(b.member,ref=>map.get(ref.sha));assert.equal(r.rawSha,b.member.rawSha);known.set(c([b.member.encoding,b.member.rawSha,b.member.textSha]),b.member)}
+ const reused=p.plan(rows);assert.equal(reused.packs.length,0);assert.equal(reused.manifest.bindings.length,20);
+ const a=plan.manifest.bindings[0].member;assert.throws(()=>p.restoreMember(a,()=>null),/PACK_HASH/);
+});
+test('large RAW exact Unicode fragmentation and restore preserve original text; bad hash fails closed',()=>{
+ const text='원본🙂'.repeat(5000),io={hash,bytes:s=>Buffer.byteLength(s),verifyRaw:r=>hash(r.text)===r.rawSha,findVerifiedMember:()=>null,verifyMember:()=>false};
+ const p=ctx._makeC4RawPack734_(io,{epoch:'synthetic-c4',maxBytes:8192});
+ const record={provider:'synthetic',asset:'large',sourceDate:date,effectiveDate:date,receiptSha:hash('r'),rawSha:hash(text),encoding:'utf8',text};
+ const result=p.plan([record]);assert.ok(result.packs.length>1);assert.ok(result.packs.every(x=>Buffer.byteLength(c(x.envelope))<=8192));
+ const map=new Map(result.packs.map(x=>[x.ref.sha,x.envelope]));assert.equal(p.restoreMember(result.manifest.bindings[0].member,r=>map.get(r.sha)).text,text);
+ assert.throws(()=>p.plan([{...record,rawSha:hash('wrong')}]),/RAW_PROOF/);
 });

@@ -7,7 +7,7 @@ function _makeC4Storage734_(io,cfg){
  const version=x=>typeof x==='string'&&/^[0-9]{1,32}$/.test(x);
  const methods=['hash','getMetadata','readBytes','findExact','findBatch','create','readProofs','commitProof'];
  ok(cfg&&/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch)&&id(cfg.externalFolderId)&&io&&methods.every(k=>typeof io[k]==='function'),'PORT');
- const allowed=new Set(['ledger','nav','fundUnits','closingPrices','fx','referenceData','opening','evaluation','display','monthCommit','navGroup','raw','sourceReceipt','navIndexMonth','snapshotRows','snapshotJournal','mutationJournal','migrationManifest','backupQueue','backupProofPage','backupReceipt','monthSummary']);
+ const allowed=new Set(['ledger','nav','fundUnits','closingPrices','fx','referenceData','opening','evaluation','display','monthCommit','navGroup','raw','sourceReceipt','navIndexMonth','snapshotRows','snapshotJournal','mutationJournal','migrationManifest','backupQueue','backupProofPage','backupReceipt','monthSummary','rawPack','rawReceiptSet']);
  function name(r){
   ok(r&&allowed.has(r.kind)&&hex(r.sha),'REF');return 'portfolio-c4-'+cfg.epoch+'-'+r.kind+'-'+r.sha+'.json';
  }

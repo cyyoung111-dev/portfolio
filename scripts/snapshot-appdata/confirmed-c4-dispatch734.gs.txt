@@ -1,0 +1,33 @@
+// C4 single dispatcher candidate. Normal idle path reads only the compact
+// verified control gate; it does not read financial files, source providers,
+// external backups, or renew a lease merely because a trigger fired.
+function _c4IdleGate734_(g,now,date){
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),day=_makeConfirmedCanonicalDayValidator_();
+ if(!g||g.verified!==true||!day(date)||g.date!==date||!Number.isSafeInteger(now)||
+    !hex(g.basisSha)||g.checkedBasisSha!==g.basisSha||!hex(g.controlHeadSha)||g.checkedControlHeadSha!==g.controlHeadSha||
+    !Number.isSafeInteger(g.obligationRevision)||g.checkedObligationRevision!==g.obligationRevision||g.stage!=='READY_PLAN'||
+    !Number.isSafeInteger(g.nextSourceDue)||!Number.isSafeInteger(g.nextAuditDue)||
+    !Number.isSafeInteger(g.nextControlDue)||typeof g.financePending!=='boolean'||typeof g.backupPending!=='boolean'||
+    typeof g.replayPending!=='boolean'||typeof g.sourceChanged!=='boolean'||typeof g.integrityHeld!=='boolean')
+  return {idle:false,reason:'RECHECK_PLAN'};
+ if(g.financePending||g.backupPending||g.replayPending||g.sourceChanged||g.integrityHeld)return {idle:false,reason:'PENDING'};
+ if(Math.min(g.nextSourceDue,g.nextAuditDue,g.nextControlDue)<=now)return {idle:false,reason:'DUE'};
+ // This is not a financial verification statement; it is a verified absence
+ // of scheduled/changed work until the earliest due time.
+ return {idle:true,status:'IDLE_NO_EXTERNAL_IO',nextDue:Math.min(g.nextSourceDue,g.nextAuditDue,g.nextControlDue)};
+}
+function _runC4Dispatcher734_(io,cfg){
+ const fail=k=>{throw Error('C4_DISPATCH_'+k);},ok=(x,k)=>{if(!x)fail(k);};
+ ok(io&&['now','date','readCompactGate','verifyGate','readPhasePlan','runSource','runFinance','runBackup','runReplay','runAudit','checkpoint'].every(k=>typeof io[k]==='function'),'PORT');
+ const now=io.now(),date=io.date(),g=io.readCompactGate();
+ if(io.verifyGate(g)===true){
+  const idle=_c4IdleGate734_(g,now,date);if(idle.idle)return {...idle,candidate:true};
+ }
+ // Verified due tasks are independent, budgeted phases. No source or finance
+ // phase waits for backups, and no UI read creates collection work.
+ const execute=(t,limit)=>{
+  const phase={source:io.runSource,finance:io.runFinance,backup:io.runBackup,replay:io.runReplay,audit:io.runAudit}[t.lane];
+  ok(typeof phase==='function','LANE');return phase(t,limit);
+ };
+ return _runC4MeasuredPhases734_({now:io.now,readPlan:io.readPhasePlan,runPhase:execute,checkpoint:io.checkpoint},cfg);
+}
