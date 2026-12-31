@@ -1587,7 +1587,12 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   }
   return pinned;
  }
- const ownerIo={evidenceRegistryVersion:'COMMON_REFERENCE_CALENDAR_V1',readPreparedPreview,withVerifiedReadFence:lease,withScheduledBackupReadFence:(fn,budget)=>lease(fn,true,budget),beginScheduledBackupWindow,finishScheduledBackupWindow,pinJointBackupCloseout,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,verifyPublicationWriteAuthority,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,readBackupEvidenceCapture,
+ const ownerIo={c46:(rec,state,control,pin)=>{
+   if(prop(prefix+'c46_release_ref')!==pin||!same(_readJointCashRecord734_(env,cfg,JSON.parse(pin),'c46-release-734'),rec))
+    fail('C46_RELEASE');
+   const terms=_c46NativeTerms734_(env,cfg,rec,state,control);
+   return {financeCostMs:terms.financeCostMs,run:(event,deadline,id)=>_c46NativeScheduled734_(env,cfg,rec,terms,state,pin,event,deadline,id)};
+  },evidenceRegistryVersion:'COMMON_REFERENCE_CALENDAR_V1',readPreparedPreview,withVerifiedReadFence:lease,withScheduledBackupReadFence:(fn,budget)=>lease(fn,true,budget),beginScheduledBackupWindow,finishScheduledBackupWindow,pinJointBackupCloseout,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,verifyPublicationWriteAuthority,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,readBackupEvidenceCapture,
   openExternalBackup:env.openExternalBackup,listOwnerTriggers:env.listOwnerTriggers,runNonce:env.nonce,
   verifyOwnerApproval,verifyHistoricalCorrectionApproval,now,hash,today:env.today};
  return {cfg,operatingIo,ownerIo};

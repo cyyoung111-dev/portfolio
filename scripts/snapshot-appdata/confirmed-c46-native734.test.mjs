@@ -170,7 +170,7 @@ test('C46 active release reads exact owner envelope, immutable preparation and f
  x._confirmedInstalledPorts_=()=>({cfg:legacy,ownerIo:{}});
  pin(release);assert.throws(read,/PRIVATE_BUSINESS_PORTS_REQUIRED/);
  x._confirmedInstalledPorts_=()=>({cfg:legacy,ownerIo:{c46:{operatingRoute:{roles}}}});
- assert.equal(read().deadline.hardEnd,now+60000);
+ assert.throws(read,/PRIVATE_BUSINESS_PORTS_REQUIRED/); // A roles-only object is not an executable owner factory.
  pin({...release,policySha:hash('different')});assert.throws(read,/RELEASE_DRIFT/);
  pin(release);control(now-1);assert.throws(read,/RELEASE_DRIFT/);
  db.set('portfolio_c4_'+cfg.epoch+'_c45_index','{}');assert.throws(read,/ROOT/);

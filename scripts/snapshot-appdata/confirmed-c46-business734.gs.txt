@@ -1,0 +1,281 @@
+// Private scheduled path. Only pre-approved, immutable owner records are
+// accepted. No seed, PREPARE, approval creation, deletion or trigger API.
+function _c46NativeTerms734_(env,legacy,rec,state,control){
+ const c=_confirmedInputCanonical_,h=v=>env.hash(c(v)),same=(a,b)=>c(a)===c(b);
+ const fail=k=>{throw Error('C46_TERMS_'+k)};
+ const ref=rec.termsRef,t=_readJointCashRecord734_(env,legacy,ref,'c46-terms-734');
+ const p=t.policy,n=env.now(),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(t.scope!=='C46_REVIEWED_OPERATIONS_ONLY'||t.ownerApproved!==true||!t.approvalReceipt||
+  t.candidateSha!==state.candidateSha||!same(t.binding,state.binding)||!p||h(p)!==rec.policySha||
+  p.roles.dispatch!==state.roles.DISPATCH||p.roles.backup!==state.roles.BACKUP||
+  !Number.isSafeInteger(p.from)||!Number.isSafeInteger(p.until)||p.from>n||n>=p.until||p.until>rec.until||
+  !Number.isSafeInteger(t.financeCostMs)||t.financeCostMs<=0||!Array.isArray(t.grants)||!Array.isArray(t.days))fail('BINDING');
+ const leases=new Map(),days=new Map();
+ for(const g of t.grants){
+  const {refSha,...body}=g;
+  if(!hex(refSha)||h(body)!==refSha||leases.has(refSha)||g.policySha!==rec.policySha||
+    ![g.from,g.until,g.renewAt].every(Number.isSafeInteger)||g.from<p.from||g.until>p.until||
+    g.from>=g.renewAt||g.renewAt>=g.until||!Array.isArray(g.operations)||!g.operations.length||
+    !g.operations.every(k=>['DISPATCH','PLAN','SOURCE','FINANCE','VALUATION','BACKUP'].includes(k)))fail('GRANT');
+  leases.set(refSha,g);
+ }
+ for(const d of t.days){
+  const plan=d.plan;
+  if(!plan||days.has(plan.date)||!hex(plan.planSha)||!hex(plan.inputStamp)||!Array.isArray(plan.specs)||
+    h([plan.date,plan.generation,plan.previousPlanSha??null,plan.inputStamp,plan.specs,plan.financeVersion,plan.noDemandProof??null,plan.reuseKeys??[]])!==plan.planSha||
+    !Array.isArray(d.contracts)||plan.specs.length!==d.contracts.length||
+    d.contracts.some((v,i)=>v.spec.date!==plan.date||!same(v.spec,plan.specs[i])||h(v.contract)!==v.spec.contractSha||
+     h(v.calendar)!==v.spec.calendarSha||v.calendar.date!==plan.date||v.calendar.sourceDate!==v.spec.sourceDate||
+     v.calendar.session!==v.spec.session||v.contract.source!==v.spec.source||v.contract.classId!==v.spec.classId||
+     v.contract.asset!==v.spec.asset))fail('PLAN');
+  days.set(plan.date,d);
+ }
+ const resolve=l=>{
+  const v=leases.get(l?.refSha),at=env.now();
+  return v&&v.from<=at&&at<v.until&&v.until===l.until&&v.renewAt===l.renewAt&&l.policySha===rec.policySha?v:null;
+ };
+ const current=resolve(control.lease);if(!current)fail('LEASE');
+ function successor(old){
+  const v=resolve(old),xs=[...leases.values()].filter(g=>g.previous===v?.refSha&&g.from<=env.now()&&env.now()<g.renewAt);
+  if(!v||env.now()<v.renewAt||xs.length!==1||xs[0].until<=v.until||!same(xs[0].operations,v.operations))return null;
+  const {refSha,policySha,renewAt,until}=xs[0];return {refSha,policySha,renewAt,until};
+ }
+ return {days,current,resolve,successor,policy:{...p,verified:true,sha:rec.policySha},financeCostMs:t.financeCostMs};
+}
+
+// Replay the same bytes on capture and restore. A network response is
+// never accepted solely because of its HTTP status or the caller's price.
+function _c46NativeQuote734_(env,v,bytes,at){
+ const s=v.spec,k=v.contract,day=s.sourceDate,cal=v.calendar;
+ const decodeText=b=>Utilities.newBlob(b).getDataAsString('UTF-8');
+ const hashBytes=b=>env.hashBase64(Utilities.base64Encode(b)),hash=env.hash;
+ if(![k.validFrom,k.validUntil,day].every(x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x)||
+    !Number.isSafeInteger(k.until)||at>=k.until||!Number.isSafeInteger(at)||at>env.now()||at<(s.earliestObservation??s.firstDue)||
+    s.session!=='OPEN'||day!==s.date||day<k.validFrom||day>=k.validUntil||cal.session!=='OPEN'||
+    !Number.isSafeInteger(cal.publishAfter)||at<cal.publishAfter)throw Error('C46_QUOTE_WINDOW');
+ let value;
+ if(s.source==='NH'&&k.unadjusted===true){
+  const q=_collectIndependentNhClose734_({date:day,codes:[s.asset]},
+   {now:()=>at,hash,hashBytes,session:()=>({date:day,market:'KRX',verified:true,status:cal.session,evidenceSha:s.calendarSha}),
+    post:()=>({status:200,bytes,text:decodeText(bytes),unadjustedVerified:k.unadjusted})});
+  if(q.outcome==='SOURCE_ONLY'&&q.rows.length===1)value=q.rows[0].price;
+ }else if(s.source==='KOFIA'&&k.channel==='OFFICIAL_INBOX'){
+  const q=_parseKofiaHanwhaDisclosure734_({code:s.asset,from:day,to:day,today:new Date(at+32400000).toISOString().slice(0,10),
+   sameDayObservation:k.sameDayObservation===true,closed:cal.closed},{inputs:{nav:{data:v.anchors}}},{hash},decodeText(bytes),at);
+  if(q.classId===s.classId&&q.provider===k.provider&&q.rows[0]?.date===day)value=q.rows[0].nav;
+ }else if(s.source==='KMB'&&s.asset==='USD'&&k.method==='MAR'&&k.provider==='KMB_MAR_2026'&&day<'2027-01-01'){
+  const rows=_decodeKmbDatedEnvelope734_(bytes,day,{decodeText,decodeRaw:b=>Utilities.base64Decode(b),hashBytes},false,cal.closed);
+  const hits=rows?.slice(1).filter(r=>r[0]===day.replace(/-/g,'/'));
+  if(hits?.length===1)value=Number(hits[0][1]);
+ }
+ if(!Number.isFinite(value)||value<=0)throw Error('C46_QUOTE_EXACT');
+ return {value,rawSha:hashBytes(bytes),observedAt:at};
+}
+
+function _c46NativeDemand734_(d,bundle,hash){
+ const c=_confirmedInputCanonical_,p=d.plan,{ledger,referenceData}=bundle.inputs;
+ if(!ledger?.confirmed||!referenceData?.confirmed||hash(c(ledger.data))!==ledger.contentSha||
+   hash(c(referenceData.data))!==referenceData.contentSha||d.ledgerSha!==ledger.contentSha||
+   d.masterSha!==referenceData.contentSha)throw Error('C46_DEMAND_INPUT');
+ const held=_makeC4CheckpointCalculator734_('C46_HOLDINGS')(ledger.data,p.date,ledger.asOf);
+ const required=new Set(held),master=referenceData.data.codeRows;
+ for(const code of held){
+  const all=master.filter(r=>r[0]===code);
+  if(all.length!==1||!['KRW','USD',''].includes(all[0][4]))throw Error('C46_DEMAND_MASTER');
+  if(all[0][4]==='USD')required.add('USD');
+ }
+ const actual=p.specs.map(s=>s.asset).sort();
+ if(c([...required].sort())!==c(actual)||!actual.length&&p.noDemandProof!==hash(c([p.date,p.inputStamp,ledger.contentSha,[]])))
+  throw Error('C46_DEMAND_COVERAGE');
+ return held;
+}
+
+function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,outer){
+ const cfg=rec.config,c=_confirmedInputCanonical_,h=v=>env.hash(c(v)),same=(a,b)=>c(a)===c(b);
+ const role=event.role,now=env.now,store=_c46NativeRouteStore734_(cfg,state.roles);
+ const input=_makeC42LegacyInputStamp734_(_confirmedInputGasPort_(legacy),legacy);
+ const prefix='portfolio_c4_'+cfg.epoch+'_c45_',release='confirmed_install_'+legacy.epoch+'_c46_release_ref';
+ const policy=terms.policy,deny=()=>false,stop=()=>{throw Error('C46_ACTIVE_ONLY')};
+ let active=terms.current,run=null,persist,engine,index,bundle=null,work=null,daily=null;
+ const proofPort=_c46NativeProofPort734_(cfg),end=Math.min(deadline.hardEnd,deadline.leaseUntil,deadline.claimUntil);
+ function live(){
+  const s=store.read();
+  if(s.mode!=='C46'||s.claims[role]?.id!==outer||!same(s.binding,state.binding)||env.get(release)!==pin||
+   event.triggerUid!==state.roles[role]||now()>=Math.min(active.until,end))return false;
+  return !run||env.get(prefix+'run_'+role)===c(run);
+ }
+ function eligible(d){
+  if(!d||!live()||input.readInputStamp()!==d.plan.inputStamp)return false;
+  if(!bundle){
+   const ptr=input.readPointer();if(!ptr||h(ptr)!==d.plan.inputStamp)return false;
+   bundle=input.readVerifiedInput(ptr).bundle;
+  }
+  if(!(bundle.inputs.ledger.asOf>=d.plan.date))return false;
+  _c46NativeDemand734_(d,bundle,env.hash);return true;
+ }
+ function scope(g,{op,epoch,scope,context:x}){
+  if(!same(g,active)||epoch!==cfg.epoch||scope!==cfg.scope||!active.operations.includes(op)||!live())return false;
+  if(role==='BACKUP')return op==='BACKUP';
+  if(op==='DISPATCH')return role==='DISPATCH';
+  const p=terms.days.get(x?.date)?.plan;
+  return role==='DISPATCH'&&op!=='BACKUP'&&p&&p.planSha===x.planSha&&p.generation===x.generation&&input.fastInputStamp()===p.inputStamp;
+ }
+ const contract=s=>terms.days.get(s.date)?.contracts.find(x=>same(x.spec,s));
+ function query(s){
+  const v=contract(s),k=v?.contract,t=now();
+  return !!k&&active.operations.includes('SOURCE')&&s.session==='OPEN'&&s.date===s.sourceDate&&
+   k.validFrom<=s.date&&s.date<k.validUntil&&Number.isSafeInteger(k.until)&&t<k.until&&
+   t>=v.calendar.publishAfter&&t>=s.firstDue&&t>=(s.earliestObservation??s.firstDue)&&
+   (s.source==='NH'&&k.unadjusted===true||s.source==='KOFIA'&&k.channel==='OFFICIAL_INBOX'||
+    s.source==='KMB'&&k.method==='MAR'&&k.provider==='KMB_MAR_2026'&&s.date<'2027-01-01')&&eligible(terms.days.get(s.date));
+ }
+ function replay(r,raw,s){
+  if(!raw||raw.encoding!=='base64'||r.rawSha!==raw.rawSha)return false;
+  const q=_c46NativeQuote734_(env,contract(s),Utilities.base64Decode(raw.text),r.observedAt);
+  return q.rawSha===r.rawSha&&q.value===r.value;
+ }
+ const guard={proofPort,verifyScope:scope,verifyRunPermit:(e,d)=>same(e,event)&&same(d,deadline)&&live(),
+  verifyRunClosed:deny,verifyAttemptClosed:deny,verifyAttemptWriter:deny,
+  verifyControlWrite:(p,e)=>same(p,policy)&&same(e,event)&&live()&&role==='DISPATCH',
+  verifyCaptureIntentWriter:(id,v,g,x)=>v.observation.attemptId===id&&v.planGeneration===x.generation&&
+   v.observation.key===v.key&&v.observation.date===x.date&&scope(g,{op:'SOURCE',epoch:cfg.epoch,scope:cfg.scope,context:x}),
+  verifyObservationReceipt:replay};
+ persist=_makeC45GasPersistence734_(cfg,guard);
+ const physical=_c46NativeFinancial734_(cfg,state.roles,store,_makeC4GasStorageTransport734_(cfg,proofPort),{
+  verifyFinancialFence:r=>r===role&&live()&&(r==='BACKUP'||active.operations.includes('FINANCE')&&eligible(terms.days.get(work?.date))),
+  verifyLocalFence:r=>r===role&&live()&&(r==='BACKUP'||input.fastInputStamp()===work?.inputStamp),
+  verifyCommitScope:(old,next,q)=>role==='DISPATCH'&&work?.workSha===q.workSha&&same(work.base,old)
+ });
+ const raw=_makeC46RawBackup734_({...persist,canBackup:(g,x,stopAt)=>role==='BACKUP'&&same(g,active)&&live()&&now()<stopAt},cfg);
+ index=_makeC45IndexedState734_({...persist,verifySeed:deny},cfg);
+ let batch=null;
+ const transport=_makeC42GasFreshSourcePort734_(legacy,env,{
+  verifyScope:(g,requested)=>batch&&same(g,batch.grant)&&same(requested,batch.requested)&&live()?{...g,requested}:null,
+  stillCurrent:q=>batch&&q.grantSha===batch.grant.grantSha&&now()<q.until&&live(),
+  verifyNhContract:(q,ss,auth)=>auth?.reviewed&&ss.every(s=>batch.specs.some(m=>same(s,m)))?{verified:true,contractSha:ss[0].contractSha}:null,
+  verifyKofiaContract:(q,s)=>batch.specs.some(m=>same(s,m))&&live(),
+  verifiedKmbBasis:s=>{
+   const v=batch.original.find(o=>o.asset===s.asset&&o.sourceDate===s.sourceDate);
+   if(!v||!query(v))return null;
+   return {verified:true,contractSha:v.contractSha,target:v.sourceDate,existing:bundle.inputs.fx.data};
+  }
+ });
+ const source=_makeC45ReviewedSourceBridge734_({...persist,sourcePort:transport,verifyQueryContract:query,
+  mapReviewedSpec:s=>({verified:query(s),classId:s.classId,spec:{...s,key:engine.key(s),pollCostMs:s.costMs,
+   validFrom:contract(s).contract.validFrom,validUntil:contract(s).contract.validUntil,method:contract(s).contract.method??null,closed:contract(s).calendar.closed??[]}}),
+  verifyBatchScope:(specs,original,g,x,limit)=>{
+   if(!same(g,active)||!original.every(query))return null;
+   const requested=specs.map(s=>[s.key,s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,s.firstDue,s.earliestObservation??s.firstDue,null]);
+   const grant={verified:true,scope:'C42_EXACT_SOURCE_ONLY',grantSha:g.refSha,planSha:x.planSha,releaseSha:cfg.candidateSha,
+    until:Math.min(end,limit,...original.map(s=>contract(s).contract.until))};
+   batch={specs,original,requested,grant};return grant;
+  },
+  parseExact(s,r){
+   const v=_c46NativeQuote734_(env,contract(s),r.bytes,r.observedAt);
+   return {...s,...v,verified:true,encoding:'base64',text:Utilities.base64Encode(r.bytes),receipt:{value:v.value}};
+  },
+  verifyParsed:(x,s,r)=>r.asset===s.asset&&r.provider===s.source&&r.contractSha===s.contractSha&&
+   r.observationSha===h([s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,x.observedAt,x.rawSha])
+ },cfg);
+ const read=ref=>JSON.parse(persist.readLocal(ref)).body;
+ function build(b){
+  const d=terms.days.get(b.date),p=d?.plan,base=physical.readHead();
+  if(!base||!eligible(d)||b.planSha!==p.planSha||b.inputStamp!==p.inputStamp||
+    !same(b.items.map(i=>i.spec),p.specs)||b.items.some(i=>i.state!=='VERIFIED'))return null;
+  const prior=_c41Expand734_(read(base),read),month=b.date.slice(0,7),roll=prior.month!==month;
+  if(prior.date>b.date||!prior.published||!prior.identity||!prior.inputProofRef||
+   roll&&(!prior.sealed||!prior.nextOpening||new Date(Date.parse(prior.date)+86400000).toISOString().slice(0,7)!==month))return null;
+  const inputs=bundle.inputs,master=read(prior.master),ledger=inputs.ledger.data;
+  const ledgerRoot=h(ledger.map(r=>[r[13],{month:r[0].slice(0,7),digest:h(r)}]));
+  // A changed ledger needs the separately reviewed delta/global ID path.
+  if(ledgerRoot!==prior.ledgerRoot||!same(master.data,inputs.referenceData.data)||
+    inputs.fundUnits.asOf<b.date||ledger.some((r,i)=>i&&r[0]<ledger[i-1][0]))return null;
+  const opening=roll?prior.nextOpening:prior.opening,changes={},refs=[prior.inputProofRef];
+  for(const k of ['ledger','nav','fundUnits','closingPrices','fx']){
+   const data=roll?[]:prior.period[k].data.slice();
+   if(k==='ledger'||k==='fundUnits'){
+    const j=k==='ledger'?0:3,rows=inputs[k].data.filter(r=>r[j]<=b.date&&(!opening||r[j].slice(0,7)===month));
+    if(!same(rows.slice(0,data.length),data))return null;
+    data.push(...rows.slice(data.length));
+   }
+   changes[k]={schema:prior.period[k].schema,asOf:b.date,data};
+  }
+  changes.referenceData={...master,asOf:b.date};
+  for(const i of b.items){
+   const s=i.spec,v=contract(s);
+   if(!v||s.session!=='OPEN'||s.date!==b.date||s.sourceDate!==b.date)return null;
+   const {receipt:r,raw:member}=raw.restore(i.proof,persist.readLocal);
+   if(r.key!==engine.key(s)||r.date!==b.date||r.sourceDate!==s.sourceDate||r.contractSha!==s.contractSha||
+    r.calendarSha!==s.calendarSha||r.source!==s.source||r.asset!==s.asset||!replay(r,member,s))return null;
+   refs.push(i.proof,...read(i.proof).packs);
+   const name=master.data.codeRows.find(x=>x[0]===s.asset)?.[1];
+   const [kind,row]=s.source==='NH'?['closingPrices',[b.date,s.asset,name,r.value,'','NH_REGULAR_CLOSE']]:
+    s.source==='KOFIA'?['nav',[b.date,s.asset,name,r.value,s.sourceDate,v.contract.units,r.value,'',v.contract.provider]]:
+    ['fx',[b.date,s.asset,r.value,v.contract.provider,v.contract.method]];
+   if(kind==='nav'&&(!Number.isFinite(v.contract.units)||v.contract.units<=0))return null;
+   const data=changes[kind].data,old=data.filter(x=>x[0]===b.date&&x[1]===s.asset);
+   if(old.length){if(old.length!==1||!same(old[0],row))return null;}else data.push(row);
+  }
+  const sourceRefs=[...new Map(refs.map(r=>[c(r),r])).values()];
+  const basisSha=h([p.planSha,changes,sourceRefs,ledgerRoot]),workSha=h([b.date,basisSha]);
+  if(prior.date===b.date&&prior.workSha!==workSha)return null;
+  return {status:'READY',verified:true,scope:'C4_ISOLATED734',base,workSha,basisSha,ledgerRoot,identity:prior.identity,
+   date:b.date,inputStamp:p.inputStamp,opening,inputProofRef:prior.inputProofRef,sourceRefs,changes,
+   sourceDates:p.specs.map(s=>[s.asset,s.sourceDate,s.date]),seal:d.seal===true};
+ }
+ const dailyPort=_makeC46DailyProjection734_({hash:env.hash,dailyWork(b,g,x){
+  const w=build(b);if(!w)return null;
+  daily={...w,opening:w.opening?read(w.opening):null,genesis:!w.opening,planSha:b.planSha,
+   required:b.items.map(i=>[i.key,i.proof]).sort((a,b)=>a[0].localeCompare(b[0])),
+   inputs:Object.fromEntries(Object.entries(w.changes).map(([k,v])=>[k,v.data])),
+   manifest:{components:Object.fromEntries(Object.entries(w.changes).map(([k,v])=>[k,{asOf:v.asOf,schema:v.schema,confirmed:true}]))}};
+  return daily;
+ },verifyDailyWork:w=>w===daily&&live()&&same(physical.readHead(),w.base),
+ verifyNoPositions:(w,b)=>w===daily&&b.noDemandProof===h([b.date,b.inputStamp,bundle.inputs.ledger.contentSha,[]])},cfg);
+ const runtime=_makeC4PackedRuntime734_({...physical,hash:env.hash,now,bytes:persist.bytes,
+  verifyWork:w=>w===work&&live()&&same(physical.readHead(),w.base)?w:null,
+  verifyInput:(kind,component,w)=>w===work&&same(component,work.changes[kind])?{verified:true,kind,component}:null,
+  readHistoricalNavGroups:()=>null},{epoch:cfg.epoch,requirePhysicalIds:true});
+ const admitted=p=>same(terms.days.get(p.date)?.plan??null,p)&&eligible(terms.days.get(p.date))&&engine.identity(p)===p.planSha;
+ engine=_makeC45Unified734_({...persist,...index,...source,verifySeed:deny,verifyPlan:admitted,verifyRouteRecovery:deny,
+  findVerifiedMember:()=>null,verifyMember:deny,dailyProjection:dailyPort.project,verifyDailyProjection:dailyPort.verify,
+  rawBackup:raw.copy,verifyRawBackup:raw.verify,verifyInputContinuity:deny,
+  financeWork:b=>work=build(b),verifyFinanceWork:w=>w===work&&live()&&w.inputStamp===input.fastInputStamp(),
+  finishFinance:(r,w)=>{
+   if(!live()||!same(physical.readHead(),r.head)||w!==work)return false;
+   const m=JSON.parse(physical.readLocal(r.head,true)).body;
+   return m.workSha===w.workSha&&m.date===w.date&&m.published===true&&same(m.sourceRefs,w.sourceRefs)&&
+    JSON.parse(physical.readLocal(m.display,true)).body.date===w.date&&same(physical.readHead(),r.head);
+  }
+ },cfg,runtime);
+ let planned=null;
+ const controller=_makeC45AutonomousControl734_({...persist,verifySeed:deny,readPolicy:()=>policy,
+  verifyPolicy:(p,e,n)=>p===policy&&same(e,event)&&live()&&n>=p.from&&n<p.until,
+  renewGrant:(p,l)=>terms.successor(l),verifyRenewal:(next,l)=>same(terms.successor(l),next)&&live(),
+  resolveGrant:l=>{
+   const g=terms.resolve(l);if(!g||!g.operations.includes(role)||!same(persist.readControl()?.lease,l))return null;
+   active=g;return g;
+  },verifyGrant:g=>same(g,active)&&live(),readInputStamp:input.readInputStamp,
+  preparePlans(ctx,p,g,n){
+   const plans=[];
+   for(const d of terms.days.values()){
+    if(d.plan.inputStamp!==ctx.inputStamp||!Number.isSafeInteger(d.admitAt)||d.admitAt>n||!admitted(d.plan))continue;
+    const ref=index.readPointer(d.plan.date);
+    if(ref&&read(ref).planSha===d.plan.planSha)continue;
+    if(ref||d.plan.previousPlanSha!==null||d.plan.reuseKeys?.length)continue;
+    plans.push(d.plan);if(plans.length===32)break;
+   }
+   planned={status:'READY',inputStamp:ctx.inputStamp,cursorFrom:ctx.cursor,cursorTo:ctx.cursor,nextCheck:n+p.planRetryMs,plans};
+   return planned;
+  },verifyPlanBatch:b=>b===planned&&live()&&b.plans.every(admitted)
+ },cfg,engine);
+ run=persist.claimRun(event,deadline);
+ if(!run)throw Error('C46_INNER_CLAIM_HELD');
+ try{
+  physical.bindRun(run,outer);
+  return {result:controller.tick(event,deadline),token:run.token};
+ }finally{
+  physical.bindRun(null,null);
+  if(!persist.releaseRun(event,run,deadline))throw Error('C46_INNER_CLOSE_HELD');
+ }
+}

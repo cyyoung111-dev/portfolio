@@ -185,10 +185,24 @@ function _c46Callback734_(role,event,original){
   }
   return {status:'CLOSE_HELD'};
  }
- const bound=_makeC46GasCommonCandidate734_(legacyCfg,cfg,{...host,operatingRoute:{...host.operatingRoute,
-  legacy(){throw Error('C46_OWNER_ROUTE_CHANGED')}}});
- const result=bound.operatingRoute.run(role,event,deadline);
- return result.status==='EXECUTED'?result.outcome:result;
+ const deny=()=>false;
+ const route=_makeC46OperatingRoute734_({...input.storage,hash:input.hashText,verifyTransition:deny,
+  checkPrepared:deny,verifyRollback:deny,legacy(){throw Error('C46_OWNER_ROUTE_CHANGED')},
+  candidate(r,e,d,b,id){
+   if(r!==role||_confirmedInputCanonical_(b)!==_confirmedInputCanonical_(input.binding))throw Error('C46_BINDING_CHANGED');
+   const result=host.run({...e,role:r},d,id);
+   return {result,closeProof:{id,token:result.token}};
+  },
+  verifyClosed(s,r,a,proof){
+   const raw=PropertiesService.getScriptProperties().getProperty('portfolio_c4_'+cfg.epoch+'_c45_run_'+r);
+   if(!raw||proof?.id!==a.id||!proof.token)return false;
+   const {checksum,...v}=JSON.parse(raw);
+   return v.role===r&&v.uid===event.triggerUid&&v.epoch===cfg.epoch&&v.token===proof.token&&v.state==='CLOSED'&&
+    checksum===input.hashText(_confirmedInputCanonical_(v));
+  }
+ },{...cfg,roles:input.roles});
+ const result=route.run(role,event,deadline);
+ return result.status==='EXECUTED'?result.outcome.result:{status:result.status};
 }
 
 // Owner-only, metadata CAS only. Never creates/deletes triggers. Each edge
@@ -285,8 +299,9 @@ function _c46ReviewedOwnerInputs734_(role,event,start){
    !Number.isSafeInteger(start)||start>now)fail('BUDGET');
  const hardEnd=Math.min(start+budgetMs,lease.until,rec.until);
  if(hardEnd<=now+saveReserveMs)fail('BUDGET');
- const installed=_confirmedInstalledPorts_(),host=installed.ownerIo?.c46;
- if(!host||c(installed.cfg)!==c(legacyCfg)||host.operatingRoute?.roles?.[role]!==event.triggerUid||
-    c(host.operatingRoute.roles)!==c(state.roles))fail('PRIVATE_BUSINESS_PORTS_REQUIRED');
- return {legacyCfg,cfg,host,deadline:{hardEnd,leaseUntil:lease.until,claimUntil:hardEnd,saveReserveMs}};
+ const installed=_confirmedInstalledPorts_();
+ if(typeof installed.ownerIo?.c46!=='function'||c(installed.cfg)!==c(legacyCfg))fail('PRIVATE_BUSINESS_PORTS_REQUIRED');
+ const host=installed.ownerIo.c46(rec,state,control,pin);
+ return {legacyCfg,cfg,host,roles:state.roles,storage:store,binding:state.binding,hashText:env.hash,
+  deadline:{hardEnd,leaseUntil:lease.until,claimUntil:hardEnd,saveReserveMs,financeCostMs:host.financeCostMs}};
 }

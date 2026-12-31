@@ -4,7 +4,7 @@
 function _makeC4CheckpointCalculator734_(mode){
  // The provisional factory is reachable only from the private display lane.
  // Its output is never a confirmed calculation or a writer input.
- if(mode!==undefined&&mode!=='C4_MONTH734')throw Error('C4_MODE');
+ if(mode!==undefined&&mode!=='C4_MONTH734'&&mode!=='C46_HOLDINGS')throw Error('C4_MODE');
  const _issue507GateInside_=true;
  const CONFIG=Object.freeze({SHEET_TRADES:'거래이력',SHEET_CODES:'종목코드',SHEET_PH:'가격이력',SHEET_SNAPSHOT:'스냅샷',TIMEZONE:'Asia/Seoul'});
  const FUND_NAV_SHEET='펀드기준가격',FUND_UNITS_SHEET='펀드좌수';
@@ -490,6 +490,12 @@ function _historySourceRows(index, date) {
  const positive=v=>numeric(v)&&v>0;
  const schemas=Object.freeze({ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
    closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'});
+ if(mode==='C46_HOLDINGS')return (rows,date,asOf)=>{
+  const day=_makeConfirmedCanonicalDayValidator_();
+  if(!day(date)||!day(asOf)||date>asOf)fail('DEMAND_DATE');
+  _validateConfirmedFinancialLedgerRows_(rows,asOf,fail);
+  return Object.values(_buildHoldingsByRequestedDate(rows,[date],{})[date]).map(h=>h.code).sort();
+ };
  return function calculateDay(args){
   const day=_makeConfirmedCanonicalDayValidator_();
   if(!args||args.calculationVersion!=='gas-history-source-954fd4ae-r2'||!day(args.date)||
