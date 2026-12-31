@@ -41,18 +41,22 @@ function _makeC4RawPack734_(io,cfg){
    const body={schema:'C4_RAW_PACK_V1',month,items:b.items.map(z=>z.item)},envelope={epoch:cfg.epoch,kind:'rawPack',body},sha=h(envelope);
    ok(io.bytes(c(envelope))<=cfg.maxBytes,'PACK_SIZE');
    const r={kind:'rawPack',sha};packs.push({ref:r,envelope});
-   b.items.forEach((z,index)=>z.member.parts.push({ref:r,index,ordinal:z.item.ordinal,partSha:z.item.partSha}));b.items=[];
+   b.items.forEach((z,index)=>z.member.parts.push({ref:r,index,ordinal:z.item.ordinal,partSha:z.item.partSha}));b.items=[];b.size=b.base;
   };
   for(const x of order){
    const old=io.findVerifiedMember({encoding:x.encoding,rawSha:x.rawSha,textSha:x.textSha});
    if(old&&io.verifyMember(old,x)===true){x.member=old;continue;}
    const member={encoding:x.encoding,rawSha:x.rawSha,textSha:x.textSha,parts:[]};x.member=member;
-   const parts=fragments(x),b=buckets.get(x.month)||{items:[]};buckets.set(x.month,b);
+   const parts=fragments(x),empty=io.bytes(c({epoch:cfg.epoch,kind:'rawPack',body:{schema:'C4_RAW_PACK_V1',month:x.month,items:[]}}));
+   const b=buckets.get(x.month)||{items:[],base:empty,size:empty};buckets.set(x.month,b);
    for(let ordinal=0;ordinal<parts.length;ordinal++){
     const text=parts[ordinal],item={encoding:x.encoding,rawSha:x.rawSha,textSha:x.textSha,ordinal,total:parts.length,partSha:io.hash(text),text};
-    const probe={epoch:cfg.epoch,kind:'rawPack',body:{schema:'C4_RAW_PACK_V1',month:x.month,items:b.items.map(z=>z.item).concat(item)}};
-    if(io.bytes(c(probe))>cfg.maxBytes)flush(x.month,b);
-    b.items.push({item,member});
+    // Canonical array bytes are the sum of the serialized item bytes and
+    // ASCII commas; avoid reserializing the entire growing pack per item.
+    const size=io.bytes(c(item));
+    if(b.size+size+(b.items.length?1:0)>cfg.maxBytes)flush(x.month,b);
+    ok(b.size+size+(b.items.length?1:0)<=cfg.maxBytes,'PACK_SIZE');
+    b.size+=size+(b.items.length?1:0);b.items.push({item,member});
    }
   }
   for(const [m,b] of buckets)flush(m,b);
@@ -61,16 +65,28 @@ function _makeC4RawPack734_(io,cfg){
   const refs=[...new Map(bindings.flatMap(x=>x.member.parts.map(p=>p.ref)).map(r=>[r.sha,r])).values()];
   return {packs,manifest,manifestSha:h(manifest),refs,candidate:true};
  }
- function restoreMember(member,read){
-  ok(member&&hex(member.rawSha)&&hex(member.textSha)&&Array.isArray(member.parts)&&member.parts.length,'MEMBER');
-  const items=member.parts.slice().sort((a,b)=>a.ordinal-b.ordinal).map((p,i)=>{
-   ok(p.ordinal===i&&p.ref.kind==='rawPack','MEMBER_ORDER');
-   const x=read(p.ref);ok(x&&x.epoch===cfg.epoch&&x.kind==='rawPack'&&h(x)===p.ref.sha&&x.body?.schema==='C4_RAW_PACK_V1','PACK_HASH');
-   const z=x.body.items[p.index];ok(z&&z.ordinal===i&&z.total===member.parts.length&&z.encoding===member.encoding&&z.rawSha===member.rawSha&&z.textSha===member.textSha&&
-    z.partSha===p.partSha&&io.hash(z.text)===z.partSha,'FRAGMENT');return z.text;
-  });
-  const text=items.join('');ok(io.hash(text)===member.textSha&&io.verifyRaw({...member,text})===true,'RAW_RESTORE');
-  return {encoding:member.encoding,rawSha:member.rawSha,textSha:member.textSha,text,readOnly:true};
+ // A receipt set may refer to the same exact physical pack many times.
+ // Verify its canonical whole hash once in this reader, then keep a private
+ // snapshot of fragment fields; the caller cannot mutate the verified copy.
+ function memberReader(read){
+  const packs=new Map();
+  function load(r){
+   if(packs.has(r.sha))return packs.get(r.sha);
+   const x=read(r);ok(x&&x.epoch===cfg.epoch&&x.kind==='rawPack'&&h(x)===r.sha&&x.body?.schema==='C4_RAW_PACK_V1'&&Array.isArray(x.body.items),'PACK_HASH');
+   const items=x.body.items.map(z=>({encoding:z.encoding,rawSha:z.rawSha,textSha:z.textSha,ordinal:z.ordinal,total:z.total,partSha:z.partSha,text:z.text}));
+   packs.set(r.sha,items);return items;
+  }
+  return member=>{
+   ok(member&&hex(member.rawSha)&&hex(member.textSha)&&Array.isArray(member.parts)&&member.parts.length,'MEMBER');
+   const items=member.parts.slice().sort((a,b)=>a.ordinal-b.ordinal).map((p,i)=>{
+    ok(p.ordinal===i&&p.ref.kind==='rawPack','MEMBER_ORDER');
+    const z=load(p.ref)[p.index];ok(z&&z.ordinal===i&&z.total===member.parts.length&&z.encoding===member.encoding&&z.rawSha===member.rawSha&&z.textSha===member.textSha&&
+     z.partSha===p.partSha&&io.hash(z.text)===z.partSha,'FRAGMENT');return z.text;
+   });
+   const text=items.join('');ok(io.hash(text)===member.textSha&&io.verifyRaw({...member,text})===true,'RAW_RESTORE');
+   return {encoding:member.encoding,rawSha:member.rawSha,textSha:member.textSha,text,readOnly:true};
+  };
  }
- return {plan,restoreMember};
+ function restoreMember(member,read){return memberReader(read)(member);}
+ return {plan,restoreMember,memberReader};
 }

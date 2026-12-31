@@ -1023,3 +1023,169 @@ test('C41 binary: multi-generation page checkpoint resumes with latest external 
  x.f.files.get(link.externalId).version='99';
  assert.throws(()=>x.owner().restore(heads[0],anchor),/VERSION/);
 });
+
+test('C42 batched post-read metadata: exact independent version and ID, lost/create retry, no partial proof',()=>{
+ const f=storageFixture(),s=f.make(),xs=[1,2,3,4].map(n=>f.payload({rows:[n]}));
+ const pairs=xs.map(x=>({ref:s.ensureLocal(x.ref,x.text).ref,text:x.text}));
+ s.verifyExternalBatch(pairs.map(x=>x.ref),true);
+ const before=clone(f.calls);
+ assert.equal(s.ensureExternalBatch(pairs).length,4);
+ assert.equal(f.calls.batch-before.batch,1);assert.equal(f.calls.meta-before.meta,0);
+ assert.equal(f.calls.media-before.media,4);assert.equal(f.proofs.size,4);
+ const y=storageFixture(),z=y.make(),other=[1,2,3].map(n=>y.payload({rows:[n]}));
+ const ps=other.map(x=>({ref:z.ensureLocal(x.ref,x.text).ref,text:x.text}));
+ z.verifyExternalBatch(ps.map(x=>x.ref),true);
+ const original=y.io.findBatch;
+ // Change an external file after all exact byte readbacks but before closure.
+ let drift=true;
+ y.io.findBatch=(names,parent)=>{
+  if(drift){drift=false;const t=[...y.files.values()].find(x=>x.parents?.includes(parent)&&names.includes(x.name));if(t)t.version='2';}
+  return original(names,parent);
+ };
+ // Reconstruct storage to observe modified transport; stage now before any files.
+ const zz=y.make();zz.verifyExternalBatch(ps.map(x=>x.ref),true);drift=true;
+ assert.throws(()=>zz.ensureExternalBatch(ps),/VERSION_OR_BYTES_DRIFT/);
+ assert.equal(y.proofs.size,0);
+ zz.beginInvocation();zz.verifyExternalBatch(ps.map(x=>x.ref),true);const count=y.calls.create;
+ assert.equal(zz.ensureExternalBatch(ps).length,3);assert.equal(y.calls.create,count);
+ const w=storageFixture(),u=w.make(),p=w.payload({rows:[7]});
+ const pp={ref:u.ensureLocal(p.ref,p.text).ref,text:p.text};
+ const created=w.calls.create;assert.throws(()=>u.ensureExternalBatch([pp],()=>false),/WRITE_SCOPE/);assert.equal(w.calls.create,created);
+});
+
+test('C42 external cache: repeated reference checks fresh metadata, changed version or different ID cannot be silently reused',()=>{
+ const f=storageFixture(),s=ctx._makeC4Storage734_(f.io,{...f.cfg,cacheReadBytes:10000}),p=f.payload({rows:[1,2,3]});
+ const r=s.ensureLocal(p.ref,p.text).ref,a=s.ensureExternal(r,p.text),ext={...r,externalId:a.externalId,externalVersion:a.externalVersion};
+ assert.equal(s.readExternal(ext),p.text);const before=clone(f.calls);
+ assert.equal(s.readExternal(ext),p.text);assert.equal(f.calls.meta-before.meta,1);assert.equal(f.calls.media-before.media,0);
+ f.files.get(a.externalId).version='2';
+ assert.throws(()=>s.readExternal(ext),/VERSION_OR_BYTES_DRIFT/);
+ f.texts.set(a.externalId,'corrupt');assert.throws(()=>s.readExternal(r),/HASH/);
+});
+
+function privateMeterFixture(){
+ const x=ownerFixture(2),props=new Map(),prefix='portfolio_c4_candidate_123456789012_';
+ let locked=false,uuid=0,reads=0,writes=0,fences=0,auths=0;
+ const gas=vm.createContext({ScriptApp:{getScriptId:()=>'project'},PropertiesService:{getScriptProperties:()=>({
+  getProperty:k=>{reads++;return props.get(k)??null},setProperty(k,v){assert.ok(locked);writes++;props.set(k,v)}})},
+  Utilities:{getUuid:()=>String(++uuid),newBlob:b=>({getBytes:()=>Buffer.from(b),getDataAsString:()=>Buffer.from(b).toString()}),
+   base64Encode:x.io.encode,base64Decode:x.io.decode,DigestAlgorithm:{SHA_256:1},computeDigest:(_,b)=>[...createHash('sha256').update(b).digest()]},
+  LockService:{getScriptLock:()=>({tryLock:()=>{assert.ok(!locked);locked=true;return true},releaseLock:()=>locked=false})}});
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-source-publication',
+  ...['owner','control','raw-pack','display','storage','migration','backup','packed-runtime','dispatch','budget','source','checkpoint-calculator'].map(s=>'confirmed-c4-'+s+'734')].map(load).join('\n'),gas);
+ gas.Date=class extends Date{static now(){return x.env.t}};
+ gas._makeC4GasStorageTransport734_=()=>new Proxy(x.f.io,{get(t,k){assert.ok(!locked||k==='hash');return t[k]}});
+ const cfg={...x.f.cfg,epoch:'candidate_123456789012',scope:'C4_ISOLATED734',projectId:'project',maxBytes:65536};
+ const host={...x.io,isOwner:()=>true,verifyOwnerGrant:()=>{auths++;return true},recheckFence:()=>{fences++;return true}};
+ const owner=()=>gas._makeC4PrivateGas734_(cfg,host);
+ const run=()=>owner().run({triggerUid:'d'},{hardEnd:x.env.t+90000,maxPhases:4,safeTailMs:10000});
+ function auth(backupOnly=false){props.set(prefix+'grant',c({...x.io.authority(),epoch:cfg.epoch,scope:cfg.scope,
+  physical:['d','b','r'],backupOnly,collect:!backupOnly,finance:!backupOnly}))}
+ const get=k=>JSON.parse(props.get(prefix+k)??'null');
+ const meter=()=>({reads,writes,fences,auths,drive:Object.values(x.f.calls).reduce((a,b)=>a+b),provider:x.calls.length});
+ const count=kind=>[...x.f.files.values()].filter(f=>f.spaces?.includes('appDataFolder')&&f.name?.includes('-'+kind+'-')).length;
+ return {x,host,owner,run,auth,get,meter,count,props,prefix};
+}
+test('C42 private meter: same two-asset workflow, no gratuitous idle claim/writes',()=>{
+ const f=privateMeterFixture();
+ f.auth();assert.equal(f.run().financial,'READ_BACK');
+ f.auth(true);for(let i=0;i<5;i++){f.run();const ctrl=f.get('control'),raw=f.get('raw');if(c(ctrl.head)===c(ctrl.backed)&&c(raw.through)===c(f.get('index').tail))break}
+ f.auth();assert.equal(f.run().financial,'READ_BACK');
+ const before=f.meter();
+ for(let i=0;i<12;i++)assert.equal(f.run().status,'IDLE_NO_EXTERNAL_IO');
+ const after=f.meter(),idle=Object.fromEntries(Object.keys(before).map(k=>[k,after[k]-before[k]]));
+ assert.equal(idle.drive,0);assert.equal(idle.provider,0);assert.equal(idle.writes,0);assert.equal(idle.fences,0);
+ console.log('C42_PRIVATE_METER',JSON.stringify({changed:before,idle}));
+});
+test('C42 compact source rows and exact RAW reuse across approved plan revisions; both receipts recover independently',()=>{
+ const f=privateMeterFixture(),{x}=f;
+ f.host.receive=s=>s.asset==='100001'?{status:204}:x.io.receive(s);
+ f.auth();assert.equal(f.run().financial,'PENDING');
+ const first=f.get('index'),packCount=f.count('rawPack');
+ assert.equal(first.tail.kind,'rawReceiptSet');assert.ok(first.hot.inline);assert.equal(first.hot.page,null);
+ assert.equal(packCount,1);assert.equal(f.count('sourceReceipt'),0);
+ // Different exact calendar commitment requires a fresh source receipt but
+ // identical underlying provider bytes must reuse the verified physical pack.
+ x.p.calendar[0].calendarSha=hash('revised-calendar');x.env.revision++;x.env.t+=2000;
+ f.auth();assert.equal(f.run().financial,'PENDING');
+ const second=f.get('index');
+ assert.notEqual(first.tail.sha,second.tail.sha);assert.equal(f.count('rawPack'),packCount);
+ const raw=JSON.parse(x.f.texts.get(second.tail.id)).body;
+ eq(raw.previousRaw,first.tail);
+ assert.equal(raw.packs.length,1);
+ assert.equal(x.calls.length,2); // actual approved provider observation repeated, not fabricated
+ f.auth(true);
+ for(let i=0;i<5;i++){f.run();if(c(f.get('raw')?.through)===c(second.tail))break}
+ eq(f.get('raw').through,second.tail);
+ assert.equal(f.owner().restoreRaw(first.tail).result.size,1);
+ assert.equal(f.owner().restoreRaw(second.tail).result.size,1);
+ assert.equal([...x.f.files.values()].filter(x=>x.spaces?.includes('drive')&&x.name?.includes('-rawPack-')).length,1);
+});
+
+test('C42 selected old month resolves from latest exact external anchor; primary removed, old/new formats remain readable',()=>{
+ const x=ownerFixture(),p=x.p,old=x.io.authority,heads=[],anchors=[];
+ x.io.authority=()=>({...old(),from:x.env.t-10000,until:x.env.t+86400000,controlDue:x.env.t+86400000,auditDue:x.env.t+86400000});
+ const days=['2026-11-30','2026-12-31','2027-01-04'];
+ // Synthetic provider calendar: not a statement of live KRX holidays.
+ for(let i=0;i<days.length;i++){
+  const d=days[i];x.env.t=Date.parse(d+'T17:00:00+09:00');
+  if(!i)p.inputs.ledger[0][0]=d;
+  if(i&&d.slice(0,7)!==days[i-1].slice(0,7)){p.inputs.ledger=[];p.inputs.closingPrices=[];}
+  Object.assign(p,{date:d,base:heads.at(-1)??null,genesis:!i,seal:i<2});
+  for(const s of p.calendar)Object.assign(s,{date:d,sourceDate:d,firstDue:x.env.t-5000});
+  const r=x.run();assert.equal(r.financial,'READ_BACK');assert.equal(r.backupPending,false);
+  const head=x.env.state.head;heads.push(head);anchors.push(x.env.state.backedReceipt);
+  const body=JSON.parse(x.f.texts.get(head.id)).body;p.inputs.closingPrices.push(...body.period.closingPrices.data.filter(r=>r[0]===d));
+ }
+ const root=JSON.parse(x.f.texts.get(anchors.at(-1).externalId)).body;
+ const latest=anchors.at(-1);
+ for(const [id,file] of x.f.files)if(file.spaces.includes('appDataFolder')){x.f.files.delete(id);x.f.texts.delete(id)}
+ x.env.state=null;
+ const trace=[],read=x.f.io.readBytes;x.f.io.readBytes=id=>{trace.push(id);return read(id)};
+ const before=Object.values(x.f.calls).reduce((a,b)=>a+b);
+ const restored=x.owner().restore(heads[0],latest);assert.equal(restored.display.latest.value,1200);
+ const cost=Object.values(x.f.calls).reduce((a,b)=>a+b)-before;
+ const skipped=!trace.includes(anchors[1].externalId);assert.equal(skipped,true);assert.equal(root.monthIndex.length,2);
+ assert.equal(x.owner().restore(heads.at(-1),latest).display.latest.value,1200);
+ console.log('C42_MONTH_RESTORE',JSON.stringify({cost,rootIndex:root.monthIndex?.length??0,skipped}));
+ // Old root format without index, and mismatched derived lookup, must still
+ // restore through exact prior receipts, not treat the locator as authorization.
+ for(const variant of ['legacy','wrong-index']){
+  const body=clone(root);
+  if(variant==='legacy'){delete body.month;delete body.monthIndex;}
+  else body.monthIndex=[[days[0].slice(0,7),anchors[1]]];
+  const text=c({epoch:x.f.cfg.epoch,kind:'backupReceipt',body}),sha=hash(text);
+  const f=x.f.io.create('portfolio-c4-'+x.f.cfg.epoch+'-backupReceipt-'+sha+'.json',text,x.f.folderId);
+  const a={kind:'backupReceipt',sha,externalId:f.id,externalVersion:f.version};
+  assert.equal(x.owner().restore(heads[0],a).display.latest.value,1200);
+ }
+
+});
+
+test('C42 reads legacy on-disk source state and rejects changed compact state before financial commit',()=>{
+ const x=ownerFixture();x.run(1);
+ const slot=clone(x.env.slot),{refs,items}=slot.inline,rows={};
+ for(const [key,state,revision,nextDue,i,receiptSha,sourceDate] of items)
+  rows[key]={key,state,revision,nextDue,ref:i<0?null:refs[i],receiptSha,...(sourceDate===null?{}:{sourceDate})};
+ const text=c({epoch:x.f.cfg.epoch,kind:'sourceReceipt',body:{planSha:slot.planSha,rows}}),sha=hash(text);
+ const f=x.f.io.create('portfolio-c4-'+x.f.cfg.epoch+'-sourceReceipt-'+sha+'.json',text,'appDataFolder');
+ delete slot.inline;slot.page={kind:'sourceReceipt',sha,id:f.id};slot.checksum=hash(c([slot.pin,slot.day,slot.next,slot.page,slot.ack,slot.audit,slot.auditHead,slot.obligation]));
+ x.env.slot=slot;assert.equal(x.run().financial,'READ_BACK');assert.equal(x.calls.length,1);
+ const y=ownerFixture();y.run(1);y.env.slot.inline.items[0][2]++;
+ assert.throws(()=>y.run(),/SLOT_DIGEST/);assert.equal(y.env.count,0);
+});
+
+test('C42 RAW shared pack reader checks canonical hash once and owns its verified immutable snapshot',()=>{
+ const epoch='synthetic-c42-raw',bytes=s=>Buffer.byteLength(s),raw=s=>({provider:'NH',asset:s,sourceDate:'2026-12-30',effectiveDate:'2026-12-30',receiptSha:hash('receipt'+s),rawSha:hash(s),encoding:'utf8',text:s});
+ const codec=ctx._makeC4RawPack734_({hash,bytes,verifyRaw:r=>hash(r.text)===r.rawSha,findVerifiedMember:()=>null,verifyMember:()=>false},{epoch,maxBytes:65536});
+ const z=codec.plan([raw('one'),raw('two'),raw('three')]);assert.equal(z.packs.length,1);
+ const pack=clone(z.packs[0].envelope),calls=[];
+ const read=codec.memberReader(r=>{calls.push(r.sha);return pack});
+ const members=z.manifest.bindings.map(b=>b.member);
+ assert.equal(read(members[0]).text,raw(z.manifest.bindings[0].record.asset).text);
+ // Same invocation reader stores verified bytes, not a mutable caller object.
+ pack.body.items[1].text='tampered';
+ for(let i=1;i<members.length;i++)assert.equal(read(members[i]).text,z.manifest.bindings[i].record.asset);
+ assert.equal(calls.length,1);
+ assert.throws(()=>codec.restoreMember(members[0],()=>pack),/PACK_HASH/);
+});

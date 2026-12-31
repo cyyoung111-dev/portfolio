@@ -23,7 +23,7 @@ function _makeC4PackedRuntime734_(io,cfg){
   const x=JSON.parse(text);ok(x.epoch===cfg.epoch&&x.kind===r.kind&&c(x)===text,'ENVELOPE');return x.body;
  }
  function put(kind,body){
-  const r=ref(kind,body),text=encode(kind,body),result=io.ensureLocal(r,text);
+  const text=encode(kind,body),r={kind,sha:io.hash(text)},result=io.ensureLocal(r,text);
   ok(result&&result.verified===true&&validRef(result.ref)&&logicalSame(result.ref,r)&&result.text===text,'PUT_READBACK');return result.ref;
  }
  const nextMonth=d=>new Date(Date.parse(d+'T00:00:00Z')+86400000).toISOString().slice(0,7);
@@ -158,7 +158,7 @@ function _makeC4PackedRuntime734_(io,cfg){
   const m=verifyManifest(read(job.head));
   const items=[...new Map([...refs(m),job.head].map(r=>[r.sha,r])).values()];
   if(io.window&&(job.cursor||items.length>limit||io.following().length)){
-   const group=(head,x)=>({head,previous:x.previous,members:[...new Set([...refs(x),head].map(r=>r.sha))]});
+   const group=(head,x)=>({head,previous:x.previous,month:x.month,members:[...new Set([...refs(x),head].map(r=>r.sha))]});
    const groups=[group(job.head,m)],index=new Map(items.map(r=>[r.sha,r]));
    for(const head of io.following()){
     if(index.size>=48)break;
@@ -179,13 +179,10 @@ function _makeC4PackedRuntime734_(io,cfg){
   // and external version. Batch version drift is not treated as success.
   const verified=io.verifyExternalBatch(batch);
   ok(Array.isArray(verified)&&verified.every(x=>batch.some(r=>same(r,x)))&&new Set(verified.map(r=>r.sha)).size===verified.length,'EXTERNAL_PROOF');
-  let reused=0,written=0;
-  for(const r of batch){
-   if(verified.some(x=>same(x,r))){reused++;continue;}
-   const body=read(r),text=encode(r.kind,body),saved=io.ensureExternal(r,text);
-   ok(saved&&saved.verified===true&&same(saved.ref,r)&&saved.text===text,'EXTERNAL_WRITE');
-   written++;
-  }
+  const pending=batch.filter(r=>!verified.some(x=>same(x,r))).map(ref=>({ref,text:encode(ref.kind,read(ref))}));
+  const saved=io.ensureExternalBatch?io.ensureExternalBatch(pending):pending.map(x=>io.ensureExternal(x.ref,x.text));
+  ok(Array.isArray(saved)&&saved.length===pending.length&&saved.every((v,i)=>v?.verified===true&&same(v.ref,pending[i].ref)&&v.text===pending[i].text),'EXTERNAL_WRITE');
+  const reused=verified.length,written=saved.length;
   const next=job.cursor+batch.length,done=next===items.length;
   // Independent predecessor closure is required, not inferred from successful
   // copying of only the current refs. Adapter verifies old archive lineage.
@@ -200,8 +197,8 @@ function _makeC4PackedRuntime734_(io,cfg){
   ok(io.commitBackup(job,next,done)===true,'BACKUP_CURSOR_HELD');
   return {status:done?'BACKED_UP':'RESUME',reused,written,candidate:true};
  }
- function restore(head){
-  io.beginInvocation?.();
+ function restore(head,sameRun=false){
+  if(!sameRun)io.beginInvocation?.();
   // Read-only restore only. One period plus predecessor checkpoint; historical
   // priorMonth and previous links remain traversable independently when requested.
   const m=verifyManifest(_c41Expand734_(read(head,true),r=>read(r,true)),true);

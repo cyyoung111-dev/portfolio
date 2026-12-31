@@ -6,7 +6,29 @@ function _makeC4Owner734_(io,cfg){
  const {epoch}=cfg,schemas={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',
   closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
  const components=(inputs,date)=>Object.fromEntries(Object.entries(schemas).map(([k,schema])=>[k,{schema,asOf:date,confirmed:true,data:inputs[k]}]));
- let storage,guard=null,work=null,expanded=null;
+ let storage,guard=null,work=null,expanded=null,rawHint=null,reusedPacks=new Map();
+ function slotDigest(a){return h([a.pin,a.day,a.next,a.page,a.ack,a.audit,a.auditHead,a.obligation,...(a.inline?[a.inline]:[])]);}
+ function unpackRows(x){
+  ok(x&&Array.isArray(x.refs)&&Array.isArray(x.items)&&x.items.length<=128,'SLOT_INLINE');
+  const out={};
+  for(const t of x.items){
+   ok(Array.isArray(t)&&t.length===7&&typeof t[0]==='string'&&!Object.prototype.hasOwnProperty.call(out,t[0])&&
+      Number.isSafeInteger(t[4])&&t[4]>=-1&&t[4]<x.refs.length,'SLOT_ROW');
+   const [key,state,revision,nextDue,i,receiptSha,sourceDate]=t;
+   out[key]={key,state,revision,nextDue,ref:i<0?null:x.refs[i],receiptSha,...(sourceDate===null?{}:{sourceDate})};
+  }
+  return out;
+ }
+ function compactRows(rows){
+  const refs=[],items=[];
+  for(const [key,x] of Object.entries(rows)){
+   let i=-1;
+   if(x.ref){i=refs.findIndex(r=>same(r,x.ref));if(i<0){i=refs.length;refs.push(x.ref);}}
+   items.push([key,x.state,x.revision,x.nextDue,i,x.receiptSha,x.sourceDate??null]);
+  }
+  const y={refs,items};
+  return io.bytes(c(y))<=3800&&same(unpackRows(y),rows)?y:null;
+ }
  function expand(head){
   if(!expanded||!same(expanded.head,head))expanded={head,value:_c41Expand734_(read(head),r=>read(r))};
   return expanded.value;
@@ -23,7 +45,23 @@ function _makeC4Owner734_(io,cfg){
   {pageSize:8,requireReceipt:true,windows:true});
  storage=_makeC4Backup734_(io.transport,ctrl,{...cfg,windows:true,rawProofs:io.rawProofs,cacheReadBytes:2000000});
  const codec=_makeC4RawPack734_({hash,bytes:io.bytes,verifyRaw:r=>r.encoding==='base64'&&io.encode(io.decode(r.text))===r.text&&
-  io.hashBytes(io.decode(r.text))===r.rawSha,findVerifiedMember:()=>null,verifyMember:()=>false},{epoch,maxBytes:cfg.maxBytes});
+  io.hashBytes(io.decode(r.text))===r.rawSha,
+   findVerifiedMember:x=>{
+    if(!rawHint?.ref||!rawHint.digests.includes(x.rawSha))return null;
+    if(!rawHint.set)rawHint.set=read(rawHint.ref);
+    return (rawHint.set.members||[]).map(t=>t[1]).find(m=>m.encoding===x.encoding&&m.rawSha===x.rawSha&&m.textSha===x.textSha)??null;
+   },verifyMember:(old,x)=>{
+    const found=new Map();
+    const v=codec.restoreMember(old,r=>{
+     const physical=rawHint.set.packs.find(p=>p.sha===r.sha);
+     ok(physical?.id&&physical.kind==='rawPack','REUSE_PACK');
+     found.set(r.sha,physical);
+     return {epoch,kind:r.kind,body:read(physical)};
+    });
+    if(v.text!==x.text)return false;
+    for(const [sha,p] of found)reusedPacks.set(sha,p);
+    return true;
+   }},{epoch,maxBytes:cfg.maxBytes});
  function unpack(ref,external=false){
   const set=read(ref,external),packs=new Map(set.packs.map(p=>[p.sha,p]));
   const byHash=new Map(set.receipts.map(x=>[h(x),x]));
@@ -35,56 +73,82 @@ function _makeC4Owner734_(io,cfg){
    })};
   }
   ok(ref.kind==='rawReceiptSet'&&set.manifestSha===h(set.manifest)&&set.manifest.bindings.length===set.receipts.length,'MEMBERS');
-  const result=new Map(),cache=new Map();
+  const result=new Map(),seen=new Set();
+  const restoreOne=codec.memberReader(p=>{
+   const physical=packs.get(p.sha);ok(physical?.id&&physical.kind==='rawPack','PACK_ID');
+   seen.add(p.sha);return {epoch,kind:p.kind,body:read(physical,external)};
+  });
   for(const b of set.manifest.bindings){
    const r=byHash.get(b.record.receiptSha);
    ok(r&&same(b.record,{receiptSha:h(r),provider:r.source,asset:r.asset,sourceDate:r.sourceDate,effectiveDate:r.date})&&
     r.rawSha===b.member.rawSha&&!result.has(r.key),'RECEIPT');
-   codec.restoreMember(b.member,p=>{
-    const physical=packs.get(p.sha);ok(physical?.id&&physical.kind==='rawPack','PACK_ID');
-    if(!cache.has(p.sha))cache.set(p.sha,{epoch,kind:p.kind,body:read(physical,external)});
-    return cache.get(p.sha);
-   });
-   result.set(r.key,r);
+   restoreOne(b.member);result.set(r.key,r);
   }
-  ok(cache.size===packs.size,'CLOSURE');return {result,packs:set.packs};
+  ok(seen.size===packs.size,'CLOSURE');return {result,packs:set.packs};
  }
  const runtime=_makeC4PackedRuntime734_({...storage,hash,now,readHead:ctrl.readHead,commitHead:ctrl.commitHead,
   expand,verifyWork:()=>work,verifyInput:(kind,component)=>({kind,component,verified:work.changes[kind]===component}),
   readHistoricalNavGroups:io.readHistoricalNavGroups},{epoch,requirePhysicalIds:true});
  function restore(head,anchor=ctrl.inspect().backedReceipt){
   ok(anchor?.kind==='backupReceipt'&&anchor.externalId&&anchor.externalVersion,'ANCHOR');
-  let certificate=read(anchor,true);
-  const visited=new Set();
-  for(;;){
-   ok(certificate.head?.sha&&!visited.has(certificate.head.sha),'ANCHOR_CYCLE');
-   visited.add(certificate.head.sha);
-   if(certificate.schema==='C4_BACKUP_RECEIPT_V1'){
-    if(same(certificate.head,head))break;
-    const previous=read(certificate.head,true).previous;
-    ok(previous&&certificate.priorReceipt,'MISSING_ANCESTOR');
-    certificate=read(certificate.priorReceipt,true);ok(same(previous,certificate.head),'BROKEN_CHAIN');
-    continue;
+   storage.beginInvocation();
+   let certificate=read(anchor,true);
+   const targetMonth=read(head,true).month,visited=new Set();
+   ok(/^\d{4}-(0[1-9]|1[0-2])$/.test(targetMonth),'TARGET_MONTH');
+   function shortcut(root){
+    const entries=root.monthIndex??[],seen=new Set();
+    ok(Array.isArray(entries)&&entries.length<=24,'MONTH_INDEX');
+    for(const entry of entries){
+     ok(Array.isArray(entry)&&entry.length===2&&/^\d{4}-(0[1-9]|1[0-2])$/.test(entry[0])&&!seen.has(entry[0])&&
+       entry[1]?.kind==='backupReceipt'&&hex(entry[1].sha)&&typeof entry[1].externalId==='string'&&typeof entry[1].externalVersion==='string','MONTH_INDEX');
+     seen.add(entry[0]);
+    }
+    const ownMonths=root.schema==='C41_WINDOW'?root.groups.map(g=>g.month):[root.month];
+    const ref=entries.find(x=>x[0]===targetMonth)?.[1];
+    if(!ref||ownMonths.includes(targetMonth)||!ownMonths.every(m=>typeof m==='string'&&m>targetMonth))return null;
+    try{
+     const next=read(ref,true),months=next.schema==='C41_WINDOW'?next.groups.map(g=>g.month):[next.month];
+     return months.includes(targetMonth)?next:null;
+    }catch(_){return null;} // derived locator only; exact predecessor chain remains authoritative
    }
-   ok(certificate.schema==='C41_WINDOW','WINDOW_SCHEMA');
-   const root=certificate,proofs=[];let page=root,remaining=root.count;
-   ok(Number.isInteger(remaining)&&remaining>0&&remaining<=552&&root.groups.length<=3,'WINDOW_SIZE');
    for(;;){
-    ok(page.coverage===root.coverage&&page.end===remaining&&page.proofs.length>0&&page.proofs.length<=16&&
-     page.start===remaining-page.proofs.length,'PAGE_RANGE');
-    proofs.unshift(...page.proofs);remaining=page.start;
-    if(!page.link)break;
-    page=read(page.link,true);ok(page.schema==='C41_PAGE','PAGE_TYPE');
+    ok(certificate.head?.sha&&!visited.has(certificate.head.sha),'ANCHOR_CYCLE');
+    visited.add(certificate.head.sha);
+    if(certificate.schema==='C4_BACKUP_RECEIPT_V1'){
+     if(same(certificate.head,head))break;
+     const jump=shortcut(certificate);if(jump){certificate=jump;continue;}
+     const previous=read(certificate.head,true).previous;
+     ok(previous&&certificate.priorReceipt,'MISSING_ANCESTOR');
+     certificate=read(certificate.priorReceipt,true);ok(same(previous,certificate.head),'BROKEN_CHAIN');
+     continue;
+    }
+    ok(certificate.schema==='C41_WINDOW','WINDOW_SCHEMA');
+    const root=certificate;
+    ok(Number.isInteger(root.count)&&root.count>0&&root.count<=552&&Array.isArray(root.groups)&&root.groups.length>0&&root.groups.length<=3,'WINDOW_SIZE');
+    const selected=root.groups.find(g=>same(g.head,head));
+    const ancestor=root.priorReceipt?read(root.priorReceipt,true):null;let previous=ancestor?.head??null;
+    for(const g of root.groups){ok(same(previous,g.previous),'WINDOW_HISTORY');previous=g.head;}
+    ok(same(previous,root.head),'WINDOW_HEAD');
+    // The root hash authenticates its exact group list and prior anchor. No
+    // unrelated descendant page bytes are required to restore an older head.
+    // Full page coverage is still checked for any selected window and audits.
+    if(!selected){
+     const jump=shortcut(root);if(jump){certificate=jump;continue;}
+     ok(ancestor,'WINDOW_MEMBER');certificate=ancestor;continue;
+    }
+    const proofs=[];let page=root,remaining=root.count;
+    for(;;){
+     ok(page.coverage===root.coverage&&page.end===remaining&&page.proofs.length>0&&page.proofs.length<=16&&
+      page.start===remaining-page.proofs.length,'PAGE_RANGE');
+     proofs.unshift(...page.proofs);remaining=page.start;
+     if(!page.link)break;
+     page=read(page.link,true);ok(page.schema==='C41_PAGE','PAGE_TYPE');
+    }
+    ok(remaining===0&&h([root.groups,proofs.map(p=>p.ref)])===root.coverage,'WINDOW_DIGEST');
+    certificate={schema:'C4_BACKUP_RECEIPT_V1',head,proofs:proofs.filter(p=>selected.members.includes(p.sha))};break;
    }
-   ok(remaining===0&&h([root.groups,proofs.map(p=>p.ref)])===root.coverage,'WINDOW_DIGEST');
-   const ancestor=root.priorReceipt?read(root.priorReceipt,true):null;let previous=ancestor?.head??null;
-   for(const g of root.groups){ok(same(previous,g.previous),'WINDOW_HISTORY');previous=g.head;}
-   ok(same(previous,root.head),'WINDOW_HEAD');
-   const selected=root.groups.find(g=>same(g.head,head));if(!selected){ok(ancestor,'WINDOW_MEMBER');certificate=ancestor;continue;}
-   certificate={schema:'C4_BACKUP_RECEIPT_V1',head,proofs:proofs.filter(p=>selected.members.includes(p.sha))};break;
-  }
   ok(certificate.schema==='C4_BACKUP_RECEIPT_V1'&&same(certificate.head,head),'ANCHOR_HEAD');
-  const restored=runtime.restore(head),refs=restored.manifest.sourceRefs;
+  const restored=runtime.restore(head,true),refs=restored.manifest.sourceRefs;
   const m=restored.manifest;
   const all=[...new Map([head,m.master,m.display,m.opening,m.nextOpening,...refs,...m.navGroupRefs].filter(Boolean).map(x=>[x.sha,x])).values()];
   ok(certificate.proofs.length===all.length,'PROOF_COUNT');
@@ -215,12 +279,40 @@ function _makeC4Owner734_(io,cfg){
   }
   return {verified:true,date,specs,holds,carried,basisSha:h(p),seal:p.seal===true,publish:!carry};
  }
+ function idleCheck(a,slot,state,date,t){
+   if(!a||a.verified!==true||a.epoch!==epoch||!hex(a.planSha)||!hex(a.grantSha)||a.pending!==false||
+     !Number.isSafeInteger(a.from)||a.from>t||a.until<=t||!Number.isSafeInteger(a.controlDue)||!Number.isSafeInteger(a.auditDue)||
+     !Number.isSafeInteger(a.revision)||!Number.isSafeInteger(a.until)||a.backupOnly||a.replay)return null;
+   if(!state||state.schema!=='C4_CONTROL_V1'||!(state.head===null||state.head?.kind==='monthCommit'&&hex(state.head.sha))||
+     !same(state.head,state.backed)||!(state.backed===null?state.backedReceipt===null:state.backedReceipt?.kind==='backupReceipt'&&hex(state.backedReceipt.sha)))return null;
+   const pin=h([a.planSha,a.revision,a.grantSha,a.auditDue,a.auditIntervalMs??null,state.head,state.backed,state.backedReceipt]);
+   let audit=a.auditDue;
+   if(slot?.auditHead&&slot.auditHead===state.backed?.sha&&slot.pin===pin&&slot.checksum===slotDigest(slot))audit=Math.max(audit,slot.audit);
+   if(!slot||slot.pin!==pin||slot.checksum!==slotDigest(slot)||slot.day!==date||slot.next<=t||
+     Math.min(audit,a.controlDue,a.until)<=t||!same(state.head,state.backed)||state.sweep)return null;
+   const g={verified:true,date,stage:'READY_PLAN',basisSha:a.planSha,checkedBasisSha:slot.planSha,
+    controlHeadSha:pin,checkedControlHeadSha:slot.pin,obligationRevision:a.revision,checkedObligationRevision:slot.revision,
+    nextSourceDue:slot.next,nextAuditDue:audit,nextControlDue:Math.min(a.until,a.controlDue),
+    financePending:false,backupPending:false,replayPending:false,sourceChanged:false,integrityHeld:false};
+   const idle=_c4IdleGate734_(g,t,date);
+   return idle.idle?{...idle,candidate:true,financial:slot.ack?'READ_BACK':'PENDING',obligation:slot.obligation}:null;
+ }
  function run(event,budget){
-  return io.exclusive(()=>{
+   // A stable read-only authority/slot/control preview can avoid taking or
+   // writing a claim solely to report that nothing is due. Never use it to write.
+   if(io.previewIdle){
+    const p=io.previewIdle(event),t=now();
+    ok(Number.isSafeInteger(budget.hardEnd)&&Number.isSafeInteger(budget.safeTailMs)&&budget.safeTailMs>=10000,'BUDGET');
+    if(p&&p.state?.schema==='C4_CONTROL_V1'&&t<budget.hardEnd){
+     const idle=idleCheck(p.authority,p.slot,p.state,kst(t),t);
+     if(idle&&io.previewStillCurrent(p))return idle;
+    }
+   }
+   return io.exclusive(()=>{
    storage.beginInvocation();work=null;expanded=null;
-   const a=io.authority(event),pin=(state)=>h([a.planSha,a.revision,a.grantSha,a.auditDue,a.auditIntervalMs??null,state.head,state.backed]);
+   const a=io.authority(event),pin=(state)=>h([a.planSha,a.revision,a.grantSha,a.auditDue,a.auditIntervalMs??null,state.head,state.backed,state.backedReceipt]);
    ok(Number.isSafeInteger(budget.hardEnd)&&Number.isSafeInteger(budget.safeTailMs)&&budget.safeTailMs>=10000,'BUDGET');
-   guard=()=>now()<budget.hardEnd&&a.verified===true&&a.epoch===epoch&&hex(a.planSha)&&hex(a.grantSha)&&a.pending===false&&
+    guard=()=>now()<budget.hardEnd&&a.verified===true&&a.epoch===epoch&&hex(a.planSha)&&hex(a.grantSha)&&a.pending===false&&
     a.from<=now()&&now()<a.until&&io.current(a)===true;
    ok(guard()&&Number.isSafeInteger(a.controlDue)&&Number.isSafeInteger(a.auditDue)&&Number.isSafeInteger(a.revision)&&Number.isSafeInteger(a.until),'AUTHORITY');
    const slot=a.backupOnly?null:io.readSlot(),date=kst(now());
@@ -228,17 +320,9 @@ function _makeC4Owner734_(io,cfg){
     now()+a.cost.window<Math.min(a.until,budget.hardEnd-budget.safeTailMs);
    const backupCost=wide?a.cost.window:a.cost.backup;
    const initialControl=ctrl.inspect(),initialPin=pin(initialControl);
-   let audit=a.auditDue;
-   if(slot?.auditHead&&slot.auditHead===initialControl.backed?.sha&&slot.pin===initialPin&&
-    slot.checksum===h([slot.pin,slot.day,slot.next,slot.page,slot.ack,slot.audit,slot.auditHead,slot.obligation]))audit=Math.max(audit,slot.audit);
-   const due=Math.min(audit,a.controlDue,a.until);
-   if(slot&&slot.pin===initialPin&&slot.checksum===h([slot.pin,slot.day,slot.next,slot.page,slot.ack,slot.audit,slot.auditHead,slot.obligation])&&slot.day===date&&slot.next>now()&&due>now()&&same(initialControl.head,initialControl.backed)&&!a.replay){
-    const d=initialPin,g={verified:true,date,stage:'READY_PLAN',basisSha:a.planSha,checkedBasisSha:slot.planSha,
-     controlHeadSha:d,checkedControlHeadSha:slot.pin,obligationRevision:a.revision,checkedObligationRevision:slot.revision,
-     nextSourceDue:slot.next,nextAuditDue:audit,nextControlDue:Math.min(a.until,a.controlDue),
-     financePending:false,backupPending:false,replayPending:false,sourceChanged:false,integrityHeld:false};
-    const idle=_c4IdleGate734_(g,now(),date);if(idle.idle)return {...idle,candidate:true,financial:slot.ack?'READ_BACK':'PENDING',obligation:slot.obligation};
-   }
+    let audit=a.auditDue;
+    if(slot?.auditHead&&slot.auditHead===initialControl.backed?.sha&&slot.pin===initialPin&&slot.checksum===slotDigest(slot))audit=Math.max(audit,slot.audit);
+    const idle=idleCheck(a,slot,initialControl,date,now());if(idle)return idle;
    // A dedicated backup invocation has no dependency on a source plan or provider.
    if(a.backupOnly===true){
     ok(a.backup===true&&a.collect===false&&a.finance===false,'LANE');
@@ -260,9 +344,9 @@ function _makeC4Owner734_(io,cfg){
     r={specs:[],holds:['REPLAY'],verified:true,date:p.date,basisSha:a.planSha};
    }else{
     r=prepare(p);
-    if(slot?.page){
-     ok(slot.checksum===h([slot.pin,slot.day,slot.next,slot.page,slot.ack,slot.audit,slot.auditHead,slot.obligation]),'SLOT_DIGEST');
-     const page=read(slot.page);ok(page.planSha===slot.planSha,'STATE');
+     if(slot?.page||slot?.inline){
+      ok(slot.checksum===slotDigest(slot)&&!(slot.page&&slot.inline),'SLOT_DIGEST');
+      const page=slot.inline?{planSha:slot.planSha,rows:unpackRows(slot.inline)}:read(slot.page);ok(page.planSha===slot.planSha,'STATE');
      for(const s of r.specs){
       const id=h([epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]),x=page.rows[id];
       if(x&&x.key===id&&(slot.planSha===a.planSha||x.state==='SATISFIED'||x.state==='DENIED'))rows[id]=x;
@@ -270,13 +354,18 @@ function _makeC4Owner734_(io,cfg){
     }
    }
    const states=()=>Object.values(rows),key=s=>h([epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]);
-   const save=(wake,page,raw=null)=>{ok(guard(),'EXPIRED');const z={pin:pin(ctrl.inspect()),day:date,planSha:a.planSha,revision:a.revision,next:wake,page};
-    z.audit=audit;z.auditHead=ctrl.inspect().backed?.sha??null;
-    z.obligation=done?'CONFIRMED':a.replay?'REPLAY':r.holds.length?'HOLD':states().some(x=>x.state==='DENIED')?'DENIED':'WAIT';
-    z.checksum=h([z.pin,z.day,z.next,z.page,done,audit,z.auditHead,z.obligation]);
-    z.ack=done;ok(io.saveSlot(z,raw)===true&&same(io.readSlot(),z),'SLOT');};
-   let page=slot?.planSha===a.planSha?slot.page:null;
-   if(!page&&Object.keys(rows).length)page=put('sourceReceipt',{planSha:a.planSha,rows});
+    let lastSaved=slot,page=slot?.planSha===a.planSha?slot.page:null,inline=slot?.planSha===a.planSha?slot.inline??null:null;
+    function checkpointRows(){
+     inline=compactRows(rows);page=inline?null:put('sourceReceipt',{planSha:a.planSha,rows});
+    }
+    if(!page&&!inline&&Object.keys(rows).length)checkpointRows();
+    const save=(wake,raw=null)=>{ok(guard(),'EXPIRED');const control=ctrl.inspect();
+     const z={pin:pin(control),day:date,planSha:a.planSha,revision:a.revision,next:wake,page:page??null,...(inline?{inline}:{})};
+     z.audit=audit;z.auditHead=control.backed?.sha??null;
+     z.obligation=done?'CONFIRMED':a.replay?'REPLAY':r.holds.length?'HOLD':states().some(x=>x.state==='DENIED')?'DENIED':'WAIT';
+     z.ack=done;z.checksum=slotDigest(z);
+     if(!raw&&same(lastSaved,z))return;
+     ok(io.saveSlot(z,raw)===true&&same(io.readSlot(),z),'SLOT');lastSaved=z;};
    const source=_makeC4Source734_({now,hash,verifyRequired:()=>r,verifyScope:()=>guard()&&a.collect===true?
     {verified:true,scope:'C4_SOURCE_READ734',keys:r.specs.map(key),until:a.until}:null,
     read:k=>rows[k],compareAndSet:(k,v,x)=>{if((rows[k]?.revision||0)!==v)return false;rows[k]=x;return true;},
@@ -293,7 +382,7 @@ function _makeC4Owner734_(io,cfg){
      }
      return {verified:true,basisSha:required.basisSha,date:p.date,base,rawRefs,changes:components(inputs,p.date),migration:!base};
     }},{epoch});
-   const pending=()=>!same(ctrl.readHead(),ctrl.inspect().backed);
+    const pending=()=>{const x=ctrl.inspect();return !same(x.head,x.backed);};
    const ready=()=>!done&&!r.holds.length&&r.specs.every(s=>rows[key(s)]?.state==='SATISFIED');
    function plan(t){
     const tasks=[];
@@ -319,16 +408,22 @@ function _makeC4Owner734_(io,cfg){
      else accepted.push([s,{...result,verified:true,key:s.key,sourceDate:s.date,sha:h([s.key,result,now()])}]);
     }
     if(batch.length){
-     const z=codec.plan(batch.map(x=>x.record)),packs=z.packs.map(x=>put('rawPack',x.envelope.body));
-     const ref=put('rawReceiptSet',{packs,receipts:batch.map(x=>x.receipt),members:z.manifest.bindings.map(b=>[b.record.receiptSha,b.member]),manifestSha:z.manifestSha});
-     raw={ref,date:p.date};const u=unpack(ref);
+      rawHint=io.rawTailHint?.()??null;reusedPacks=new Map();
+      const z=codec.plan(batch.map(x=>x.record)),packs=z.packs.map(x=>put('rawPack',x.envelope.body));
+      const bySha=new Map([...reusedPacks,...packs.map(p=>[p.sha,p])]);
+      const physical=z.refs.map(r=>{const f=bySha.get(r.sha);ok(f,'RAW_PHYSICAL');return f;});
+      const direct=!!io.rawTailHint,previous=rawHint?.ref??null;
+      const ref=put('rawReceiptSet',{packs:physical,receipts:batch.map(x=>x.receipt),members:z.manifest.bindings.map(b=>[b.record.receiptSha,b.member]),manifestSha:z.manifestSha,
+        ...(direct?{rawMonth:p.date.slice(0,7),previousRaw:previous}:{})});
+      raw={ref,date:p.date,...(direct?{direct:true,previous,digests:[...new Set(batch.map(x=>x.record.rawSha))].slice(0,8)}:{})};
+      const u=unpack(ref);
      for(const {s,receipt} of batch){
       ok(same(u.result.get(s.key),receipt),'RAW_READBACK');
       accepted.push([s,{verified:true,key:s.key,official:true,status:'AVAILABLE',sourceDate:s.date,sha:h(receipt),ref}]);
      }
     }
     for(const [s,v] of accepted)source.accept(s,a,v);
-    if(accepted.length){page=put('sourceReceipt',{planSha:a.planSha,rows});save(0,page,raw);}
+     if(accepted.length){checkpointRows();save(0,raw);}
     return {status:ready()?'DONE':states().some(x=>x.state==='DENIED')?'HELD':'WAIT'};
    }
    const out=_runC4Dispatcher734_({now,date:()=>date,readCompactGate:()=>null,verifyGate:()=>false,readPhasePlan:plan,
@@ -354,8 +449,9 @@ function _makeC4Owner734_(io,cfg){
     for(const s of r.specs)next=Math.min(next,rows[key(s)]?.nextDue??s.firstDue);
     if(ready())next=0;
    }
-   save(pending()||a.replay?0:Math.min(next,audit,a.controlDue,a.until),page);
-   return {...out,financial:done?'READ_BACK':'PENDING',backupPending:pending(),holds:r?.holds??[],
+    const wake=pending()||a.replay?0:Math.min(next,audit,a.controlDue,a.until);
+   save(wake);
+   return {...out,nextDue:wake,financial:done?'READ_BACK':'PENDING',backupPending:pending(),holds:r?.holds??[],
     states:states().map(x=>x.state)};
   });
  }
@@ -431,8 +527,14 @@ function _makeC4PrivateGas734_(cfg,host){
    if(archived){for(const key of Object.keys(entries))delete entries[key];}
    pending=page({month:prev.day.slice(0,7),previous:pending,prior:prev,entries,archived});
   }
-  if(raw)tail=page({month:raw.date.slice(0,7),ref:raw.ref,previous:tail,planSha:s.planSha});
-  return atomic(()=>fence()&&c(old)===c(read('index'))&&write('index',{hot:s,pending,tail}));
+   let rawDigests=old?.rawDigests??[];
+   if(raw){
+    if(raw.direct===true){
+     if(c(raw.previous)!==c(tail)||raw.ref.kind!=='rawReceiptSet')fail('RAW_TAIL_CHANGED');
+     tail=raw.ref;rawDigests=raw.digests;
+    }else {tail=page({month:raw.date.slice(0,7),ref:raw.ref,previous:tail,planSha:s.planSha});rawDigests=[];}
+   }
+   return atomic(()=>fence()&&c(old)===c(read('index'))&&write('index',{hot:s,pending,tail,rawDigests}));
  }
  // A bounded cache is only a locator. Every reuse still checks folder,
  // exact immutable identity, external id and version against Drive.
@@ -447,20 +549,27 @@ function _makeC4PrivateGas734_(cfg,host){
   const old=read('raw'),tail=read('index')?.tail;
   if(!tail||!rawDue())return {status:'NO_CHANGE'};
   // Capture a fixed high-water mark. New arrivals cannot starve this walk.
-  const target=old?.target??tail,node=old?.node??target,j=history(node);
-  const refs=[...history(j.ref).packs,j.ref],start=old?.cursor??0;
+   const target=old?.target??tail,node=old?.node??target,savedNode=history(node);
+   const direct=node.kind==='rawReceiptSet';
+   const j=direct?{ref:node,month:savedNode.rawMonth,previous:savedNode.previousRaw}:savedNode;
+   if(direct&&(!/^\d{4}-\d{2}$/.test(j.month)||!(j.previous===null||j.previous?.kind==='rawReceiptSet'||j.previous?.kind==='sourceReceipt')))fail('RAW_TAIL');
+   const refs=[...(direct?savedNode:history(j.ref)).packs,j.ref],start=old?.cursor??0;
   const proofs=[],slice=refs.slice(start,start+6);
-  const stable=external.verifyExternalBatch(slice);
+  const stable=external.verifyExternalBatch(slice,true);
+  if(!current(lease))fail('EXPIRED');
+  const pending=slice.filter(r=>!stable.some(x=>c(x)===c(r)));
+  const fresh=external.ensureExternalBatch(pending.map(ref=>({ref,text:index.readLocal(ref)})),()=>current(lease));
+  if(!current(lease))fail('EXPIRED');
   for(const r of slice){
    if(stable.some(x=>c(x)===c(r))){proofs.push(old.recent.find(x=>c(x.ref)===c(r)));continue;}
-   if(!current(lease))fail('EXPIRED');
-   const stored=external.ensureExternal(r,index.readLocal(r));
+   const stored=fresh.find(x=>c(x.ref)===c(r));if(!stored)fail('RAW_READBACK');
    proofs.push({ref:r,id:stored.externalId,version:stored.externalVersion});
   }
   const end=start+proofs.length,complete=end===refs.length;
   const body={schema:'C4_RAW_PAGE734',target,node,set:j.ref,month:j.month,start,end,complete,proofs,prior:old?.proof??null};
   const text=c({epoch:cfg.epoch,kind:'backupReceipt',body});
   const ref={kind:'backupReceipt',sha:transport.hash(text)};
+  if(!current(lease))fail('EXPIRED');
   const saved=external.ensureExternal(ref,text);
   const proof={...ref,externalId:saved.externalId,externalVersion:saved.externalVersion};
   const through=old?.through??null,finished=complete&&c(j.previous)===c(through);
@@ -474,7 +583,25 @@ function _makeC4PrivateGas734_(cfg,host){
   if(!atomic(()=>fence()&&c(read('raw'))===c(old)&&write('raw',next)))fail('RAW_CAS');
   return {status:finished?'DONE':'RESUME'};
  }
- const io={...host,transport,now:()=>Date.now(),bytes:s=>bytes(s).length,
+  function eventGrant(event){
+   const a=read('grant');
+   if(!a||a.scope!==cfg.scope||typeof event?.triggerUid!=='string'||!event.triggerUid||
+    !Array.isArray(a.physical)||a.physical.length!==3||new Set(a.physical).size!==3||
+    !a.physical.includes(event.triggerUid)||host.verifyOwnerGrant(a,event,cfg)!==true)fail('GRANT');
+   return a;
+  }
+  let previewGrant=null;
+  const io={...host,transport,now:()=>Date.now(),bytes:s=>bytes(s).length,
+   previewIdle:event=>{
+    const a=eventGrant(event);previewGrant=a;
+    if(a.backupOnly||event.triggerUid===a.backupUid||a.replay)return null;
+    const index=read('index'),state=read('control')??initial;
+    return index?.hot?.planSha===a.planSha?{authority:a,slot:index.hot,state}:null;
+   },
+   previewStillCurrent:p=>{
+    const sameNow=c(read('grant'))===c(p.authority)&&c(read('index')?.hot)===c(p.slot)&&c(read('control')??initial)===c(p.state);
+    if(sameNow)previewGrant=null;return sameNow;
+   },
   hashBytes:b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>('0'+((x+256)%256).toString(16)).slice(-2)).join(''),
   utf8:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),encode:b=>Utilities.base64Encode(b),decode:x=>Utilities.base64Decode(x),
   exclusive:fn=>{
@@ -485,11 +612,10 @@ function _makeC4PrivateGas734_(cfg,host){
    }
   },
   authority:event=>{
-   const a=read('grant');
-   if(!a||a.scope!==cfg.scope||typeof event?.triggerUid!=='string'||!event.triggerUid||
-    !Array.isArray(a.physical)||a.physical.length!==3||new Set(a.physical).size!==3||
-    !a.physical.includes(event.triggerUid)||host.verifyOwnerGrant(a,event,cfg)!==true)fail('GRANT');
-   const backup=a.backupOnly===true||event.triggerUid===a.backupUid;
+    // Preview was validated for this same event. Atomic claim still rechecks
+    // current exact grant and external fence before any write.
+    const a=previewGrant??eventGrant(event);previewGrant=null;
+    const backup=a.backupOnly===true||event.triggerUid===a.backupUid;
    if(backup&&a.backup!==true)fail('BACKUP_AUTHORITY');
    lane=backup?'backupClaim':'sourceClaim';
    const token={id:Utilities.getUuid(),end:Math.min(a.until,Date.now()+300000)};
@@ -508,7 +634,10 @@ function _makeC4PrivateGas734_(cfg,host){
    const x=JSON.parse(external.readExternal(anchor)).body;
    if(x.schema!=='C4_RAW_PAGE734')fail('RAW_PAGE');
    return x.proofs.map(p=>({ref:p.ref,sha:p.ref.sha,folder:cfg.externalFolderId,externalId:p.id,version:p.version}));
-  },readSlot,saveSlot,rawDue,drain,checkPoll:()=>c(read(lane))===c(claim)&&c(read('grant'))===c(grant)};
+   },readSlot,saveSlot,rawDue,drain,rawTailHint:()=>{
+    const x=read('index');
+    return {ref:x?.tail??null,digests:x?.tail?.kind==='rawReceiptSet'&&Array.isArray(x.rawDigests)?x.rawDigests.slice(0,8):[]};
+   },checkPoll:()=>c(read(lane))===c(claim)&&c(read('grant'))===c(grant)};
  io.mailbox={metadata:id=>Drive.Files.get(id,{fields:'id,name,mimeType,ownedByMe,shared,trashed,spaces,version,size,sha256Checksum'}),
   media:id=>{
    const response=UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/'+id+'?alt=media',

@@ -7,6 +7,21 @@ function _makeC4Backup734_(transport,control,cfg){
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  ok(control&&['nextBackup','commitBackup','resetBackup'].every(k=>typeof control[k]==='function'),'CONTROL');
  let job=null,prior=null,priorLoaded=false,pendingReceipt=null;const batch=new Map(),known=new Map();
+ const month=x=>typeof x==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x);
+ function monthIndex(){
+  if(!prior||!job?.previousReceipt)return [];
+  const priorIndex=prior.monthIndex??[];
+  ok(Array.isArray(priorIndex)&&priorIndex.length<=24,'MONTH_INDEX');
+  const map=new Map();
+  for(const entry of priorIndex){
+   ok(Array.isArray(entry)&&entry.length===2&&month(entry[0])&&!map.has(entry[0])&&entry[1]?.kind==='backupReceipt'&&
+     hex(entry[1].sha)&&typeof entry[1].externalId==='string'&&typeof entry[1].externalVersion==='string','MONTH_INDEX');
+   map.set(entry[0],entry[1]);
+  }
+  const months=prior.schema==='C41_WINDOW'?prior.groups.map(g=>g.month):[prior.month];
+  for(const m of months.filter(month))map.set(m,job.previousReceipt);
+  return [...map].sort((a,b)=>b[0].localeCompare(a[0])).slice(0,24);
+ }
  const ref=(kind,body)=>({kind,sha:transport.hash(c({epoch:cfg.epoch,kind,body}))});
  function decode(text){const a=JSON.parse(text);return a.body}
  function loadPrior(){
@@ -67,7 +82,7 @@ function _makeC4Backup734_(transport,control,cfg){
   }
   const all=new Map([...older,...batch]);
   ok(all.size===refs.length&&refs.every(r=>all.has(r.sha)&&same(all.get(r.sha).ref,r)),'COVERAGE');
-  const body={schema:'C4_BACKUP_RECEIPT_V1',head,priorReceipt:job.previousReceipt??null,
+  const body={schema:'C4_BACKUP_RECEIPT_V1',head,priorReceipt:job.previousReceipt??null,month:m.month,monthIndex:monthIndex(),
    proofs:refs.map(r=>all.get(r.sha))};
   const r=ref('backupReceipt',body),text=c({epoch:cfg.epoch,kind:r.kind,body});
   // The independent receipt's own exact-byte readback is required before
@@ -113,7 +128,7 @@ function _makeC4Backup734_(transport,control,cfg){
    }
   }
   const slice=items.slice(start,start+limit),stable=verifyExternalBatch(slice);
-  for(const r of slice)if(!stable.some(x=>same(x,r)))storage.ensureExternal(r,storage.readLocal(r));
+  storage.ensureExternalBatch(slice.filter(r=>!stable.some(x=>same(x,r))).map(ref=>({ref,text:storage.readLocal(ref)})));
   const proofs=slice.map(r=>batch.get(r.sha));
   ok(proofs.every((p,i)=>p&&same(p.ref,slice[i]))&&batch.size===slice.length,'MEMBERS');
   const end=start+slice.length,done=end===items.length;
@@ -140,7 +155,7 @@ function _makeC4Backup734_(transport,control,cfg){
    ok(!remaining,'COVERAGE_GAP');
   }
   const body={...(shared.length?{shared}:{}),schema:done?'C41_WINDOW':'C41_PAGE',coverage,start,end,link,proofs,
-   ...(done?{head:previous,groups,priorReceipt:j.previousReceipt,count:items.length}:{})};
+   ...(done?{head:previous,groups,priorReceipt:j.previousReceipt,count:items.length,monthIndex:monthIndex()}:{})};
   const r=ref('backupReceipt',body),text=c({epoch:cfg.epoch,kind:r.kind,body}),saved=storage.ensureExternal(r,text);
   ok(saved.verified&&saved.text===text,'WINDOW_READBACK');
   const anchor={...r,externalId:saved.externalId,externalVersion:saved.externalVersion};

@@ -16,10 +16,18 @@ function _makeC4Storage734_(io,cfg){
   const x=JSON.parse(text);ok(x.epoch===cfg.epoch&&x.kind===r.kind&&c(x)===text,'ENVELOPE');
   return text;
  }
+ // The exact expected canonical text was already verified. Equality with
+ // the independently fetched logical bytes proves the same SHA and envelope
+ // without hashing/serializing the identical payload a second time.
+ function exactReadback(r,expected,id){
+  const actual=io.readBytes(id);
+  if(actual!==expected){checkText(r,actual);fail('READBACK_MISMATCH');}
+  return actual;
+ }
  let folderChecked=false,cacheBytes=0; // invocation-local only; never durable permission cache
- const cache=new Map(),cacheMax=Number.isSafeInteger(cfg.cacheReadBytes)?Math.min(2000000,Math.max(0,cfg.cacheReadBytes)):0;
- function beginInvocation(){staged.clear();folderChecked=false;cacheBytes=0;cache.clear();}
- function keep(r,text){if(!cacheMax||cache.has(r.sha)||cache.size>=16||cacheBytes+text.length>cacheMax)return;cache.set(r.sha,{ref:r,text});cacheBytes+=text.length;}
+ const cache=new Map(),externalCache=new Map(),cacheMax=Number.isSafeInteger(cfg.cacheReadBytes)?Math.min(2000000,Math.max(0,cfg.cacheReadBytes)):0;
+ function beginInvocation(){staged.clear();folderChecked=false;cacheBytes=0;cache.clear();externalCache.clear();}
+ function keep(r,text){if(!cacheMax||cache.has(r.sha)||cache.size+externalCache.size>=16||cacheBytes+text.length>cacheMax)return;cache.set(r.sha,{ref:r,text});cacheBytes+=text.length;}
  function folder(){
   if(folderChecked)return;
   const f=io.getMetadata(cfg.externalFolderId);
@@ -49,7 +57,7 @@ function _makeC4Storage734_(io,cfg){
  function ensureLocal(r,text){
   checkText(r,text);let f=find(r,false);
   if(!f)f=meta(io.create(name(r),text,'appDataFolder'),r,false);
-  const physical={kind:r.kind,sha:r.sha,id:f.id},stored=checkText(physical,io.readBytes(f.id));
+  const physical={kind:r.kind,sha:r.sha,id:f.id},stored=exactReadback(physical,text,f.id);
   keep(physical,stored);
   ok(stored===text,'LOCAL_READBACK');return {ref:physical,text:stored,verified:true};
  }
@@ -87,22 +95,76 @@ function _makeC4Storage734_(io,cfg){
   // exact metadata versions, under the same private folder/ownership scope.
   // find/create response already contains the full exact scope/version.
   // It is the first observation; the post-byte metadata is independent.
-  const before=meta(f,r,true,f.id),stored=checkText(r,io.readBytes(f.id));
+  const before=meta(f,r,true,f.id),stored=exactReadback(r,text,f.id);
   const after=meta(io.getMetadata(f.id),r,true,f.id);
   ok(stored===text&&before.version===after.version,'VERSION_OR_BYTES_DRIFT');
   const proof={ref:r,folder:cfg.externalFolderId,externalId:f.id,version:after.version,sha:r.sha};
   ok(io.commitProof(proof)===true,'PROOF_SAVE');
   return {ref:r,text:stored,verified:true,externalId:f.id,externalVersion:after.version};
  }
+ // Stage exact names once, write/read exact bytes one at a time, then
+ // validate every post-read version in a single complete metadata query.
+ function ensureExternalBatch(pairs,canWrite=()=>true){
+  ok(Array.isArray(pairs)&&pairs.length<=16&&new Set(pairs.map(x=>name(x.ref))).size===pairs.length,'BATCH_WRITE');
+  ok(typeof canWrite==='function'&&canWrite(),'WRITE_SCOPE');
+  if(pairs.length<2)return pairs.map(x=>ensureExternal(x.ref,x.text));
+  folder();
+  for(const x of pairs)checkText(x.ref,x.text);
+  const missing=pairs.filter(x=>!staged.has(name(x.ref)));
+  function query(xs){
+   const names=xs.map(x=>name(x.ref)),q=io.findBatch(names,cfg.externalFolderId),m=new Map();
+   ok(q&&q.complete===true&&Array.isArray(q.files),'BATCH_INCOMPLETE');
+   for(const f of q.files){ok(names.includes(f.name)&&!m.has(f.name),'AMBIGUOUS');m.set(f.name,f);}
+   return m;
+  }
+  if(missing.length){
+   const found=query(missing);
+   for(const x of missing)staged.set(name(x.ref),found.get(name(x.ref))??null);
+  }
+  const checked=pairs.map(x=>{
+   ok(canWrite(),'WRITE_SCOPE');
+   const r=x.ref,key=name(r);let f=staged.get(key);staged.delete(key);
+   if(!f)f=meta(io.create(key,x.text,cfg.externalFolderId),r,true);
+   const before=meta(f,r,true,f.id),stored=exactReadback(r,x.text,before.id);
+   ok(stored===x.text,'EXTERNAL_READBACK');
+   return {...x,before};
+  });
+  ok(canWrite(),'WRITE_SCOPE');
+  const after=query(pairs);
+  const proofs=checked.map(x=>{
+   const f=meta(after.get(name(x.ref)),x.ref,true,x.before.id);
+   ok(f.version===x.before.version,'VERSION_OR_BYTES_DRIFT');
+   return {ref:x.ref,folder:cfg.externalFolderId,externalId:f.id,version:f.version,sha:x.ref.sha};
+  });
+  // No control/receipt ACK and no proof publication until all readbacks and
+  // scopes pass. A lost response is reconciled by exact-name next invocation.
+  ok(canWrite(),'WRITE_SCOPE');
+  for(const proof of proofs)ok(io.commitProof(proof)===true,'PROOF_SAVE');
+  return checked.map((x,i)=>({ref:x.ref,text:x.text,verified:true,externalId:proofs[i].externalId,externalVersion:proofs[i].version}));
+ }
  function readExternal(r){
   // Recovery is independent of local IDs and the primary proof index.
   // Exact-name lookup is a recovery cost, never the ordinary hot path.
+  const hit=externalCache.get(r.sha);
+  if(hit){
+   ok(hit.kind===r.kind&&(!r.externalId||hit.id===r.externalId),'CACHE_REFERENCE');
+   // Fresh metadata check on every reuse, never a durable authorization cache.
+   // If exact version changed, reread data (or fail for a pinned version).
+   const current=meta(io.getMetadata(hit.id),r,true,hit.id);
+   ok(r.externalVersion===undefined||r.externalVersion===current.version,'VERSION_OR_BYTES_DRIFT');
+   if(current.version===hit.version)return hit.text;
+   externalCache.delete(r.sha);cacheBytes-=hit.text.length;
+  }
   const f=id(r.externalId)?meta(io.getMetadata(r.externalId),r,true,r.externalId):find(r,true);ok(f,'EXTERNAL_MISSING');
   const before=meta(f,r,true,f.id),text=checkText(r,io.readBytes(f.id));
   const after=meta(io.getMetadata(f.id),r,true,f.id);
-  ok(before.version===after.version&&(r.externalVersion===undefined||r.externalVersion===after.version),'VERSION_OR_BYTES_DRIFT');return text;
+  ok(before.version===after.version&&(r.externalVersion===undefined||r.externalVersion===after.version),'VERSION_OR_BYTES_DRIFT');
+  if(cacheMax&&cache.size+externalCache.size<16&&cacheBytes+text.length<=cacheMax){
+   externalCache.set(r.sha,{kind:r.kind,id:after.id,version:after.version,text});cacheBytes+=text.length;
+  }
+  return text;
  }
- return {beginInvocation,readLocal,ensureLocal,verifyExternalBatch,ensureExternal,readExternal};
+ return {beginInvocation,readLocal,ensureLocal,verifyExternalBatch,ensureExternal,ensureExternalBatch,readExternal};
 }
 // Candidate GAS transport (same existing appdata/file scopes, no new OAuth
 // grants or triggers). Construction checks exact private project identity.
