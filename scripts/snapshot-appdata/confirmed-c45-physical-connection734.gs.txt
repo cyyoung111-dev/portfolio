@@ -276,7 +276,7 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
   host.financialPorts&&host.planPorts&&host.controlPorts&&host.sourcePorts,'PORT');
  const persist=persistenceOverride??_makeC45GasPersistence734_(cfg,host),integrated=cfg.integration==='C46';
  let preparationProof=null;
- const preflight=integrated?_makeC46TransitionReview734_({...host.preflightPorts,hash:persist.hash,now:persist.now},cfg):null;
+ const preflight=integrated?_makeC46TransitionReview734_({...(host.ownerPreflightPorts?_makeC46OwnerPreflightPorts734_({...host.ownerPreflightPorts,hash:persist.hash,now:persist.now},cfg):host.preflightPorts),hash:persist.hash,now:persist.now},cfg):null;
  const index=_makeC45IndexedState734_({...persist,verifySeed:integrated?(seed,g)=>host.verifyIndexSeed(seed,g,preparationProof):host.verifyIndexSeed,
   verifyArchive:host.verifyArchive,readArchivedMonth:host.readArchivedMonth},cfg);
  const runtime=_makeC4PackedRuntime734_({...host.financialPorts,hash:persist.hash,now:persist.now,

@@ -158,3 +158,35 @@ activation. The actual owner host must authenticate the prior proof and
 bind all physical ports; the candidate fixture cannot establish actual
 connection or exact historical RAW recovery. No live setup, migration,
 policy change, writer execution or trigger change performed.
+
+### C4.6 common owner read connection candidate (2027-01-01 KST)
+
+The previous preflight required a trusted verifier but its example host
+simply returned fields copied from the caller. The common owner adapter
+now separates the verified C42 read-only capture from the bundle of
+independently authenticated evidence and the compact current owner read.
+It recomputes source generation, source/head, capture, bundle and snapshot
+bindings, requires the six exact section subjects/proofs and an independent
+owner verification, and checks that the original capture is still current.
+The common binding function is shared with the transition review. The
+bound candidate can consume this adapter; the existing GAS capture factory
+is reused through a separately verified read permit. No new provider call,
+permission, trigger, approval or write is introduced.
+
+An invocation keeps at most eight verified proof identities in memory.
+Current checks consume one independently verified compact projection, not
+a caller-supplied expected projection; a forged receipt, changed connection,
+lost read authorization, changed original, missing proof, expired lease,
+undrained writer or absent inactive preparation holds at the shared gate.
+Cross-invocation reuse is allowed only through an independently authenticated
+existing proof lookup, otherwise the candidate holds; it does not create
+a receipt or silently re-run a full archive scan. The isolated connected
+fixture verifies one capture/one evidence read and two compact checks,
+including lease renewal; no live service is called. 
+
+The production section/current verifiers and operational receipt resolver
+are not yet bound or verified. Existing archived financial generation
+14→16 append restoration matched 78 additional evaluation rows and two
+journal records; this does not prove current RAW failure lineage or complete
+live migration. The actual diagnosis is explicitly deferred. No production
+installation, cutover, trigger change, approval change or financial data write.

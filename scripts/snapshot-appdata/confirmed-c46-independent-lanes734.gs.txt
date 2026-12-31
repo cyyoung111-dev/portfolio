@@ -228,17 +228,7 @@ function _makeC46TransitionReview734_(io,cfg){
   clause(hex(v?.connectionSha),'CONNECTION');clause(hex(v?.rollbackSha),'RECOVERY');
   return missing;
  }
- function bind(v){
-  // Pending inventory and source/head are part of the live anchor. A change
-  // requires a new exact review, never rebinding old evidence to new data.
-  const anchor={projectId:v.projectId,epoch:v.candidateEpoch,candidateSha:v.candidateSha,sourceGeneration:v.sourceGeneration,
-   sourceSha:v.oldSourceSha,headSha:v.oldHeadSha,roles:v.roles,pendingSha:v.migration.pendingSha,policySha:v.policy.sha};
-  const immutable={migration:v.migration,demand:v.demand,contracts:[...v.contracts].sort((a,b)=>a.key.localeCompare(b.key)),
-   connectionSha:v.connectionSha,rollbackSha:v.rollbackSha};
-  const anchorSha=h(anchor),immutableSha=h(immutable);
-  return {candidateSha:v.candidateSha,seedSha:v.migration.seedSha,policySha:v.policy.sha,policyUntil:v.policy.until,connectionSha:v.connectionSha,rollbackSha:v.rollbackSha,anchorSha,immutableSha,
-   subjectSha:h([anchorSha,immutableSha,v.policy.from,v.policy.until])};
- }
+ function bind(v){return _c46PreflightBinding734_(v,io.hash);}
  function review(v){
   const missing=shape(v),n=io.now();
   if(missing.length)return {schema:'C46_PREFLIGHT_V2',status:'HELD',missing,readOnly:true};
@@ -280,4 +270,100 @@ function _makeC46TransitionReview734_(io,cfg){
    binding:b,...(phase==='CUTOVER'?{preparedSha:live.preparedSha}:{}),readOnly:true,activationAuthorized:false};
  }
  return {review,recheck};
+}
+
+function _c46PreflightBinding734_(v,hash){
+ const h=x=>hash(_confirmedInputCanonical_(x));
+  // Pending inventory and source/head are part of the live anchor. A change
+  // requires a new exact review, never rebinding old evidence to new data.
+  const anchor={projectId:v.projectId,epoch:v.candidateEpoch,candidateSha:v.candidateSha,sourceGeneration:v.sourceGeneration,
+   sourceSha:v.oldSourceSha,headSha:v.oldHeadSha,roles:v.roles,pendingSha:v.migration.pendingSha,policySha:v.policy.sha};
+  const immutable={migration:v.migration,demand:v.demand,contracts:[...v.contracts].sort((a,b)=>a.key.localeCompare(b.key)),
+   connectionSha:v.connectionSha,rollbackSha:v.rollbackSha};
+  const anchorSha=h(anchor),immutableSha=h(immutable);
+  return {candidateSha:v.candidateSha,seedSha:v.migration.seedSha,policySha:v.policy.sha,policyUntil:v.policy.until,connectionSha:v.connectionSha,rollbackSha:v.rollbackSha,anchorSha,immutableSha,
+   subjectSha:h([anchorSha,immutableSha,v.policy.from,v.policy.until])};
+ }
+
+/* Common owner read adapter. This is deliberately not a live entrypoint.
+ * The existing C42 capture is the source authority; no input-supplied status
+ * or proof may substitute for capture, the authenticated owner read, or restore.
+ * Owner reads must be scoped by the existing verified read permit. */
+function _makeC46OwnerPreflightPorts734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b),
+  hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),num=x=>Number.isSafeInteger(x)&&x>=0;
+ const sections=['ACTUAL_READ','HISTORICAL_LINEAGE','CONTRACTS','CONNECTION','RECOVERY','AUTHORITY'];
+ const require=(v,k)=>{if(!v)throw Error('C46_OWNER_READ_'+k);};
+ require(cfg?.integration==='C46'&&['hash','now','verifyReadPermit','captureRead','stillCurrent','readEvidence','readCurrent','verifyEvidence','verifyCurrentRead'].every(k=>typeof io[k]==='function'),'PORT');
+ const proofs=new Map();
+ // All sections are bound to one exact candidate and one original capture.
+ // Their proof commitments must come from independent existing verifiers.
+ function sectionSubjects(v,b){
+  return {ACTUAL_READ:b.anchorSha,HISTORICAL_LINEAGE:h(v.migration),CONTRACTS:h([v.demand,v.contracts.slice().sort((a,b)=>a.key.localeCompare(b.key))]),
+   CONNECTION:v.connectionSha,RECOVERY:v.rollbackSha,AUTHORITY:h(v.policy)};
+ }
+ function permitted(req){return io.verifyReadPermit(req)===true;}
+ function verifyPreflight(v,b){
+  const n=io.now(),req={purpose:'C46_PREFLIGHT_READ_ONLY',projectId:cfg.projectId,epoch:cfg.epoch,candidateSha:cfg.candidateSha};
+  require(permitted(req),'PERMIT');
+  require(same(_c46PreflightBinding734_(v,io.hash),b),'REQUEST_BINDING');
+  const cap=io.captureRead(req);
+  require(cap?.kind==='C42_LEGACY_READ_ONLY'&&cap.readOnly===true&&cap.coherent===true&&
+   h(cap.basis)===cap.basisSha&&cap.basis.source?.sourceGeneration===v.sourceGeneration&&
+   cap.basis.source?.manifestSha===v.oldSourceSha&&h(cap.basis.head)===v.oldHeadSha&&
+   h(cap.bundle)===cap.basis.bundleSha&&h(cap.snapshot)===cap.basis.snapshotSha,'CAPTURE');
+  const bundle=io.readEvidence(req,cap);
+  require(bundle?.schema==='C46_OWNER_EVIDENCE_V1'&&bundle.captureSha===cap.basisSha&&bundle.readOnly===true&&
+   same(bundle.projection,v)&&same(_c46PreflightBinding734_(bundle.projection,io.hash),b)&&
+   num(bundle.checkedAt)&&bundle.checkedAt>=n&&bundle.checkedAt<=io.now()&&num(bundle.validUntil)&&
+   bundle.validUntil>io.now()&&bundle.validUntil<=v.policy.until,'EVIDENCE');
+  const subjects=sectionSubjects(v,b),es=bundle.sections;
+  require(Array.isArray(es)&&es.length===sections.length&&new Set(es.map(e=>e?.section)).size===sections.length&&
+   es.every(e=>sections.includes(e?.section)&&e.subjectSha===subjects[e.section]&&hex(e.proofSha)&&e.verified===true&&e.readOnly===true)&&
+   io.verifyEvidence(bundle,cap,req)===true&&io.stillCurrent(cap)===true&&permitted(req),'SECTIONS_OR_DRIFT');
+  const body={schema:'C46_OWNER_PREFLIGHT_PROOF_V1',subjectSha:b.subjectSha,captureSha:cap.basisSha,
+   evidenceSha:h(bundle),sections:es.map(e=>[e.section,e.subjectSha,e.proofSha]).sort((a,b)=>a[0].localeCompare(b[0])),
+   checkedAt:bundle.checkedAt,validUntil:bundle.validUntil};
+  const proofSha=h(body);proofs.set(proofSha,body);
+  // Bound invocation cache. Cross-invocation reuse requires an independently
+  // authenticated existing receipt; this adapter never writes a new receipt.
+  if(proofs.size>8)proofs.delete(proofs.keys().next().value);
+  return {verified:true,readOnly:true,subjectSha:b.subjectSha,proofSha,checkedAt:body.checkedAt,validUntil:body.validUntil,sections};
+ }
+ function verifyCurrent(receipt,phase){
+  const n=io.now(),req={purpose:'C46_PREFLIGHT_CURRENT_READ_ONLY',projectId:cfg.projectId,epoch:cfg.epoch,candidateSha:cfg.candidateSha,phase};
+  require(permitted(req),'PERMIT');
+  let p=proofs.get(receipt.proofSha);
+  if(!p&&typeof io.readVerifiedProof==='function'&&typeof io.verifyStoredProof==='function'){
+   const stored=io.readVerifiedProof(receipt.proofSha,req);
+   if(stored&&io.verifyStoredProof(stored,req)===true)p=stored;
+  }
+  require(p?.schema==='C46_OWNER_PREFLIGHT_PROOF_V1'&&h(p)===receipt.proofSha&&p.subjectSha===receipt.binding.subjectSha&&
+   p.checkedAt===receipt.checkedAt&&p.validUntil===receipt.validUntil&&n<p.validUntil,'PROOF');
+  // This compact read must independently derive the projection from actual
+  // owner state, policy and inactive candidate, not echo receipt/expected.
+  const live=io.readCurrent(req);
+  require(live?.schema==='C46_OWNER_CURRENT_V1'&&live.readOnly===true&&
+   io.verifyCurrentRead(live,req)===true&&permitted(req)&&num(live.checkedAt)&&live.checkedAt>=n&&live.checkedAt<=io.now(),'CURRENT');
+  const v=live.projection,b=_c46PreflightBinding734_(v,io.hash),lease=live.lease;
+  require(v.projectId===cfg.projectId&&v.candidateEpoch===cfg.epoch&&v.candidateSha===cfg.candidateSha&&
+   b.subjectSha===p.subjectSha&&same(b,receipt.binding)&&hex(lease?.refSha)&&num(lease?.until)&&num(lease?.renewAt)&&
+   lease.renewAt<lease.until&&lease.until>io.now()&&lease.until<=v.policy.until,'CURRENT_BINDING');
+  return {verified:true,readOnly:true,anchorSha:b.anchorSha,immutableSha:b.immutableSha,proofSha:receipt.proofSha,
+   seedSha:b.seedSha,policySha:b.policySha,connectionSha:b.connectionSha,rollbackSha:b.rollbackSha,
+   leaseRefSha:lease.refSha,leaseUntil:lease.until,leaseRenewAt:lease.renewAt,
+   activeWriterCount:v.activeWriterCount,oldDrained:v.oldDrained,pendingAttempts:v.pendingAttempts,
+   checkedAt:live.checkedAt,prepared:live.prepared===true,preparedSeedSha:live.preparedSeedSha,preparedSha:live.preparedSha};
+ }
+ return {verifyPreflight,verifyCurrent};
+}
+
+// Concrete candidate composition with the installed owner's existing read-only
+// fenced legacy reader. Existing section/current proof adapters must be
+// supplied and independently verified; nothing is granted by this factory.
+function _makeC46GasOwnerPreflight734_(legacyCfg,cfg,owner){
+ if(!owner||typeof owner.verifyReadPermit!=='function'||cfg.projectId!==legacyCfg.projectId)throw Error('C46_GAS_OWNER_PREFLIGHT_PORT');
+ const legacy=_makeC42GasLegacyReadPorts734_(legacyCfg,owner.verifyReadPermit);
+ return _makeC46OwnerPreflightPorts734_({...owner,hash:legacy.hash,now:()=>Date.now(),
+  verifyReadPermit:legacy.verifyReadPermit,captureRead:legacy.captureRead,stillCurrent:legacy.stillCurrent},cfg);
 }
