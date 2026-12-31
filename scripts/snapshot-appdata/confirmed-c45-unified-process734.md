@@ -349,3 +349,33 @@ normalization until the real unattended evaluation/display and independent
 restoration converge.
 
 Before reusing the native source-pair proof, the selected independent financial archive's exact private Drive ID/name/version is read through the existing verified folder. Media is not downloaded on an unchanged version. Changed version invalidates SOURCE_PAIR, HISTORY and RECOVERY; the current external evidence checkpoint also participates in the historical commitment. This retains proof reuse while detecting deletion, relocation, sharing or version drift through the existing least-privilege route.
+
+## Common reference/calendar registry — 2027-01-01 KST (inactive)
+
+Actual one-time authorized read (01:52 KST) confirmed original source 14,
+successor 15, current source 16, snapshot generation 25 and three existing
+CLOCK triggers. The exact retained plan SHA was present more than once in
+the captured root references, so the diagnostic stopped before any external
+archive read. The diagnostic did not establish whether the two physical
+references were byte-for-byte identical; it did not prove the original
+archive or witness. No live state was altered and the temporary file was
+removed.
+
+The shared registry now normalizes repeated *exact* immutable references
+before cardinality checks or object traversal, independent of which property
+or lane referred to them. Same SHA with different physical ID/name or
+different bindings of the same physical ID remain a real integrity conflict.
+Approved calendar targets are derived from the verified immutable policy
+draft for both historic fixed and rolling scopes; there is no manually
+enumerated 12/18–30 observation loop in the common capture. Historical fixed
+approvals are retained for reading their existing records, not permissions
+to initiate new work. All original records remain stored. The rolling policy
+root itself is also deduplicated using the same identity rule.
+
+The common native constructor refuses the older owner registry and GAS
+persistence refuses a C46 legacy preflight fallback. Isolated historical
+compatibility fixtures remain supported. The new common route has no
+date-specific operating exception. This is not an operational installation:
+actual reference identity, exact predecessor/witness, incumbent owner scope,
+and production host binding still require evidence. An apparent duplicate
+that differs in identity must never be silently selected or deleted.

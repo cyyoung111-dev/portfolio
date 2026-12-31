@@ -634,9 +634,10 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo){
    ok(new Set(Object.values(old)).size===3&&same(head,port.getHead())&&port.getPending()===null,'HEAD_OR_ROLE');
    // Only the independently verified *current* schedule approval is dynamic.
    // Historic approval refs reached from publication/plan remain in history.
-   const schedule=cap.roots.filter(r=>_confirmedPortableEvidenceKind734_(legacyCfg,r)==='schedule-approval');
+   const canonicalRoots=_confirmedCanonicalEvidenceRefSet734_(legacyCfg,cap.roots);
+   const schedule=canonicalRoots.filter(r=>_confirmedPortableEvidenceKind734_(legacyCfg,r)==='schedule-approval');
    ok(schedule.length===1,'CURRENT_SCHEDULE');
-   const history=cap.roots.filter(r=>_confirmedPortableEvidenceKind734_(legacyCfg,r)!=='schedule-approval');
+   const history=canonicalRoots.filter(r=>_confirmedPortableEvidenceKind734_(legacyCfg,r)!=='schedule-approval');
    const native={headSha:h(head),historySha:h([normalize(history),cap.checkpointRef??null]),pendingSha:h(normalize(cap.pendingMarketReceipts)),
     roleSha:h(old),storeSha:h({folderId:store.folderId,seed:store.seed,retention:store.retention})};
    return {native,head,old,currentSchedule:schedule[0],ownerControl:ctrl,store,cap,history};
@@ -706,7 +707,8 @@ function _makeC46GasCommonCandidate734_(legacyCfg,cfg,host){
   throw Error('C46_COMMON_GAS_SCOPE');
  const env=_confirmedInstalledOwnerGasEnv734_(),original=JSON.parse(env.get('confirmed_install_config_v1')||'null');
  if(_confirmedInputCanonical_(original)!==_confirmedInputCanonical_(legacyCfg))throw Error('C46_COMMON_GAS_CONFIG');
- const legacy=_makeConfirmedInstalledOwnerPorts_(env).ownerIo,port=_confirmedInputGasPort_(legacyCfg),
-  owner=_makeC46NativeReadConnection734_(legacyCfg,cfg,host.nativeOwner,port,legacy);
+ const legacy=_makeConfirmedInstalledOwnerPorts_(env).ownerIo;
+ if(legacy.evidenceRegistryVersion!=='COMMON_REFERENCE_CALENDAR_V1')throw Error('C46_COMMON_OWNER_REGISTRY_REQUIRED');
+ const port=_confirmedInputGasPort_(legacyCfg),owner=_makeC46NativeReadConnection734_(legacyCfg,cfg,host.nativeOwner,port,legacy);
  return _makeC45BoundCandidate734_(cfg,{...host,ownerPreflightPorts:owner});
 }

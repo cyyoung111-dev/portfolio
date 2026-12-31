@@ -3423,7 +3423,7 @@ test('C46 native compact connection derives owner scope, actual three roles and 
  const head={epoch:legacy.epoch,revision:40,input:{seq:16},snapshot:{seq:25}},ref=(kind,x)=>{const sha=hash(x);return {id:'offline-native-'+x+'-12345678',name:'portfolio-owner-'+legacy.epoch+'-'+kind+'-'+sha+'.json',sha}};
  let reads=0,leaseReads=0,derive=0,denied=false,pending=null,modified=false,version='1',versionReads=0;
  const archiveSha=hash('financial archive'),archiveRef={id:'offline-native-financial-archive',name:'portfolio-backup-'+legacy.epoch+'-'+archiveSha+'.json',sha:archiveSha,version:'1'};
- const roots=[ref('publication','pub'),ref('schedule-approval','scope')],pendingRefs=[{ref:ref('market-source-result','raw'),jobSha:hash('job')}];
+ const plan=ref('market-source-plan','active-stage'),roots=[ref('publication','pub'),ref('schedule-approval','scope'),plan,clone(plan)],pendingRefs=[{ref:ref('market-source-result','raw'),jobSha:hash('job')}];
  const triggers=[{handler:'runConfirmedC15Dispatcher734',uid:'D',eventType:'CLOCK'},{handler:'ownerRefreshSingleWriterClock734',uid:'legacy-control',eventType:'CLOCK'},{handler:'runConfirmedPortableBackup2230',uid:'B',eventType:'CLOCK'}];
  const port={hash,bytes:x=>x.length,getHead:()=>clone(head),getPending:()=>pending,lock:fn=>fn(),readObject:()=>{throw Error('UNEXPECTED_FINANCIAL_READ')}};
  const ownerIo={withVerifiedReadFence:fn=>{leaseReads++;return fn()},readOwnerControl:()=>({ownerVerified:true,projectId:'project',epoch:legacy.epoch,routeActive:true,newWritersOpen:true,legacyExcluded:true}),
@@ -3436,10 +3436,13 @@ test('C46 native compact connection derives owner scope, actual three roles and 
  const native=ctx._makeC46NativeReadConnection734_(legacy,f.cfg,owner,port,ownerIo);
  const req={purpose:'C46_COMMON_TRANSITION_READ_ONLY',phase:'REVIEW',projectId:'project',epoch:f.cfg.epoch,candidateSha:f.cfg.candidateSha};
  const one=native.readCurrent(req);assert.equal(native.verifyCurrentRead(one,req),true);assert.equal(reads,1);assert.equal(leaseReads,1);assert.equal(derive,1);assert.equal(versionReads,1);
- const history=one.projection.native.historySha;roots[1]=ref('schedule-approval','renewal');
+ const history=one.projection.native.historySha;roots.pop();
+ const dedup=native.readCurrent(req);assert.equal(dedup.projection.native.historySha,history);
+ roots[1]=ref('schedule-approval','renewal');
  const two=native.readCurrent(req);assert.equal(two.projection.native.historySha,history);
  modified=true;assert.notEqual(native.readCurrent(req).projection.native.historySha,history);
  version='2';assert.throws(()=>native.readCurrent(req),/ARCHIVE_VERSION/);version='1';
+ modified=false;roots.push({...plan,id:'different-physical-id-123456'});assert.throws(()=>native.readCurrent(req),/REFERENCE_COLLISION/);roots.pop();
  pending={inflight:true};assert.throws(()=>native.readCurrent(req),/LEGACY_ROUTE/);pending=null;denied=true;
  assert.throws(()=>native.readCurrent(req),/PERMIT/);assert.equal(native.verifyCurrentRead(one,req),false);
 });
@@ -3556,4 +3559,22 @@ test('C46 common archive version change invalidates the source pair and dependen
  f.v.native.archiveVersionSha=hash('changed archive version');f.sync();const next=f.review.review();assert.equal(next.status,'READY_FOR_SEPARATE_APPROVAL');
  eq(next.verification,{verified:3,reused:2});eq(f.counts.sections.slice(5),['SOURCE_PAIR','HISTORY','RECOVERY']);
  assert.equal(f.review.recheck(r,'CUTOVER',f.expected()).status,'HELD');
+});
+
+test('common evidence registry folds repeated exact physical refs but rejects same SHA or ID conflicts',()=>{
+ const epoch='offline-common-refs-734',cfg={epoch},sha=hash('owner plan'),ref={id:'offline-owner-plan-1234567',name:'portfolio-owner-'+epoch+'-market-source-plan-'+sha+'.json',sha},
+  anotherSha=hash('other plan'),next={id:'offline-owner-next-1234567',name:'portfolio-owner-'+epoch+'-market-source-plan-'+anotherSha+'.json',sha:anotherSha};
+ eq(ctx._confirmedCanonicalEvidenceRefSet734_(cfg,[ref,clone(ref),next,clone(next)]),[ref,next]);
+ assert.throws(()=>ctx._confirmedCanonicalEvidenceRefSet734_(cfg,[ref,{...ref,id:next.id}]),/REFERENCE_COLLISION/);
+ assert.throws(()=>ctx._confirmedCanonicalEvidenceRefSet734_(cfg,[ref,{...next,id:ref.id}]),/REFERENCE_COLLISION/);
+});
+test('common lineage evidence plan shares identical root reference and preserves all proven dependencies',()=>{
+ const f=commonLineageFixture(commonLineageVm());
+ const one=f.g._confirmedPortableEvidencePlan734_(f.cfg,f.io.roots,f.io);
+ const two=f.g._confirmedPortableEvidencePlan734_(f.cfg,[...f.io.roots,clone(f.root),clone(f.planRef)],f.io);
+ eq(one,two);
+ assert.throws(()=>f.g._confirmedPortableEvidencePlan734_(f.cfg,[...f.io.roots,{...f.planRef,id:'different-plan-copy-123456'}],f.io),/REFERENCE_COLLISION/);
+});
+test('native C46 GAS connection does not silently fall back to old isolated preflight path',()=>{
+ assert.throws(()=>ctx._makeC45GasPersistence734_({integration:'C46'},{}),/C46_COMMON_GAS_REQUIRED/);
 });

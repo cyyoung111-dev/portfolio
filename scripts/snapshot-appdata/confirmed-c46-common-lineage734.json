@@ -2,7 +2,7 @@
   "schema": "COMMON_LINEAGE_CANDIDATE_V1",
   "status": "UNINSTALLED",
   "base": "45cebb6caa132a13f38c20dd638af4dd90c06404",
-  "assembly": "Load after existing C15 writer, portable backup, owner and C46 candidate modules; preserve all historical installation manifests.",
+  "assembly": "Load the shared canonical reference/approved-calendar declarations from confirmed-portable-backup.gs.txt before the existing C15 writer, portable backup, owner and C46 candidate modules; load this overlay last. Native C46 requires COMMON_REFERENCE_CALENDAR_V1. Preserve historical installation manifests.",
   "declarations": [
     {
       "name": "_commonJointWitnessShape734_",
@@ -34,7 +34,7 @@
     },
     {
       "name": "_confirmedPortableEvidencePlan734_",
-      "candidateSha": "48a0dd6a7855236f55372444c57a399aaabf54173867fb22fcea676036b03ee9"
+      "candidateSha": "ea7b9855ed410011b754608277bc7f2a1c202e924836d18ddceda9958ec4694a"
     },
     {
       "name": "_writeConfirmedPortableEvidencePlan734_",
@@ -50,7 +50,7 @@
     },
     {
       "name": "_makeConfirmedInstalledOwnerPorts_",
-      "candidateSha": "48557cd8424b0093a201ff92a9dd34fe5fe48150efdc4a3781841a683df36809"
+      "candidateSha": "a12de00e1372a75bfe3913d7e261a1a8f746e6d7cf6a5bfefab9a9abaecd89f9"
     },
     {
       "name": "_confirmedInstalledOwnerGasEnv734_",
@@ -73,5 +73,17 @@
       "candidateSha": "393c8615cf6c2bd0ec5f7f77d27c84290b84c0447fec82cdb803f2006bc8d4e4"
     }
   ],
-  "liveVerificationRequired": true
+  "liveVerificationRequired": true,
+  "requiredBaseDeclarations": [
+    {
+      "name": "_confirmedCanonicalEvidenceRefSet734_",
+      "candidateSha": "07f798ce3a682379aa16752ad0a4de44c098d0c26c9ca043a5010072ea9c03b0",
+      "source": "confirmed-portable-backup.gs.txt"
+    },
+    {
+      "name": "_confirmedOwnerEvidenceTargets734_",
+      "candidateSha": "5762506b6f2f613052b9b82bec887e3adfac2ebacf33d642e0e31537165adca8",
+      "source": "confirmed-portable-backup.gs.txt"
+    }
+  ]
 }

@@ -71,6 +71,43 @@ function _confirmedPortableEvidenceKind734_(cfg,ref){
   throw Error('CONFIRMED_EVIDENCE_KIND');
  return kind;
 }
+
+// A pinned root can be reached through several properties. Canonicalize by
+// exact immutable physical reference, never by caller order or date. A
+// duplicate identical ref is one obligation; different IDs/names for one
+// SHA (or one ID for different content) are a genuine collision.
+function _confirmedCanonicalEvidenceRefSet734_(cfg,refs){
+ if(!Array.isArray(refs)||refs.length>2000)throw Error('CONFIRMED_EVIDENCE_REFERENCE_SET');
+ const canonical=_confirmedInputCanonical_,bySha=new Map(),byId=new Map(),byName=new Map(),out=[];
+ for(const ref of refs){
+  _confirmedPortableEvidenceKind734_(cfg,ref);
+  const value=canonical(ref),a=bySha.get(ref.sha),b=byId.get(ref.id),n=byName.get(ref.name);
+  if([a,b,n].some(v=>v!==undefined&&v!==value))throw Error('CONFIRMED_EVIDENCE_REFERENCE_COLLISION');
+  if(a!==undefined)continue;
+  bySha.set(ref.sha,value);byId.set(ref.id,value);byName.set(ref.name,value);out.push(ref);
+ }
+ return out;
+}
+// Retained calendar evidence is derived from the immutable reviewed draft,
+// not a list of the dates that happened to exist when the code was written.
+// This is read/backup discovery only: no expired approval grants new work.
+function _confirmedOwnerEvidenceTargets734_(policy,hash){
+ const c=_confirmedInputCanonical_,hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+ day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString().slice(0,10)===x;
+ const fail=()=>{throw Error('CONFIRMED_EVIDENCE_CALENDAR_DRAFT');};
+ const draft=policy?.draft,scope=policy?.scope;
+ if(!['JOINT_YEAR_END_EXACT_SCHEDULED_734','JOINT_ROLLING_EXACT_SCHEDULED_734'].includes(scope)||policy.ownerApproved!==true||
+    !hex(policy.draftSha)||hash(c(draft))!==policy.draftSha||!hex(draft?.calendarEvidenceSha)||
+    !Array.isArray(draft.targets)||!draft.targets.length||draft.targets.length>31||!draft.targets.every(t=>day(t?.date)))fail();
+ const dates=draft.targets.map(t=>t.date);
+ if(new Set(dates).size!==dates.length)fail();
+ if(scope==='JOINT_ROLLING_EXACT_SCHEDULED_734'){
+  if(typeof _jointRollingCalendar734_!=='function')fail();
+  const actual=_jointRollingCalendar734_(draft).open;
+  if(c(actual.slice().sort())!==c(dates.slice().sort()))fail();
+ }else if(draft.scope!=='JOINT_YEAR_END_CONTINUITY_DRAFT_734')fail();
+ return dates.slice().sort();
+}
 // Standalone source receipts are admitted by their exact immutable SHA,
 // not by a fabricated CLOSE/NAV job or by a later financial publication.
 function _confirmedStandaloneEvidenceKind734_(kind){
@@ -584,6 +621,7 @@ function _advanceConfirmedRetirementHistory734_(cfg,archiveSha,head,headRef,prio
 function _confirmedPortableEvidencePlan734_(cfg,roots,io){
  if(!Array.isArray(roots)||(!roots.length&&io.allowEmptyRootsForCycle!==true)||typeof io.read!=='function'||typeof io.hash!=='function'||
     typeof io.hashBase64!=='function'||typeof io.resolveMarketReceipt!=='function')throw Error('CONFIRMED_EVIDENCE_PORT');
+ roots=_confirmedCanonicalEvidenceRefSet734_(cfg,roots);
  const segment=io.retirementSegment===undefined?null:_confirmedRetirementSegment734_(cfg,io.retirementSegment);
  const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
  if(segment&&(roots.length!==1||!same(roots[0],segment.root)||(io.pendingMarketReceipts??[]).length))

@@ -296,6 +296,7 @@ function _verifyJointCashBackupCloseout734_(cfg,v,backup,hash,lookup=null){
 function _confirmedPortableEvidencePlan734_(cfg,roots,io){
  if(!Array.isArray(roots)||(!roots.length&&io.allowEmptyRootsForCycle!==true)||typeof io.read!=='function'||typeof io.hash!=='function'||
     typeof io.hashBase64!=='function'||typeof io.resolveMarketReceipt!=='function')throw Error('CONFIRMED_EVIDENCE_PORT');
+ roots=_confirmedCanonicalEvidenceRefSet734_(cfg,roots);
  const segment=io.retirementSegment===undefined?null:_confirmedRetirementSegment734_(cfg,io.retirementSegment);
  const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
  if(segment&&(roots.length!==1||!same(roots[0],segment.root)||(io.pendingMarketReceipts??[]).length))
@@ -1114,12 +1115,22 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   const fx=readProp('rolling_kmb_mar_policy_ref');
   if(fx!==null&&!Array.isArray(fx))fail('BACKUP_EVIDENCE_POLICY');
   (fx||[]).forEach(add);
-  if(readProp('joint_year_end_policy_ref')){
-   for(const d of ['18','21','22','23','24','28','29','30']){
-    const x=readProp('joint_auto_kmb_2026-12-'+d);
+  // One reviewed calendar resolver for every retained policy. Historic dates
+  // remain readable without a special month/day list or a new permission.
+  const policyEvidenceSeen=new Map(),addPolicyEvidence=(ref,requiredScope=null)=>{
+   add(ref);
+   const seen=policyEvidenceSeen.get(ref.sha);
+   if(seen){if(requiredScope&&seen!==requiredScope)fail('BACKUP_EVIDENCE_POLICY');return;}
+   const v=record(ref,'joint-year-end-policy-734');
+   if(requiredScope&&v.scope!==requiredScope)fail('BACKUP_EVIDENCE_POLICY');
+   policyEvidenceSeen.set(ref.sha,v.scope);
+   for(const date of _confirmedOwnerEvidenceTargets734_(v,hash)){
+    const x=readProp('joint_auto_kmb_'+date);
     if(x?.yearEndObservation===true)add(x.morningObservationRef);
    }
-  }
+  };
+  const fixedPolicy=readProp('joint_year_end_policy_ref');
+  if(fixedPolicy)addPolicyEvidence(fixedPolicy);
   const rollingJoint=readProp('joint_rolling_policy_refs');
   if(rollingJoint!==null){
    const refs=Array.isArray(rollingJoint)?rollingJoint:rollingJoint?.refs;
@@ -1129,16 +1140,9 @@ function _makeConfirmedInstalledOwnerPorts_(env){
     if(retirement.scope!=='VERIFIED_ROLLING_RETIREMENT_734')fail('BACKUP_EVIDENCE_POLICY');
     add(rollingJoint.retired);
    }
-   if(!Array.isArray(refs)||!refs.length||refs.length>24||new Set(refs.map(r=>r?.sha)).size!==refs.length)
-    fail('BACKUP_EVIDENCE_POLICY');
-   for(const ref of refs){
-    const v=record(ref,'joint-year-end-policy-734');
-    if(v.scope!=='JOINT_ROLLING_EXACT_SCHEDULED_734'||typeof _jointRollingCalendar734_!=='function')fail('BACKUP_EVIDENCE_POLICY');
-    add(ref);
-    for(const date of _jointRollingCalendar734_(v.draft).open){
-     const x=readProp('joint_auto_kmb_'+date);
-     if(x?.yearEndObservation===true)add(x.morningObservationRef);
-    }
+   if(!Array.isArray(refs)||!refs.length||refs.length>24)fail('BACKUP_EVIDENCE_POLICY');
+   for(const ref of _confirmedCanonicalEvidenceRefSet734_(cfg,refs)){
+    addPolicyEvidence(ref,'JOINT_ROLLING_EXACT_SCHEDULED_734');
    }
   }
   // Snapshot exact owner-pinned collection receipts, including ones not yet published.
@@ -1148,7 +1152,8 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   const checkpointKey=prefix+'backup_evidence_checkpoint_v1',before=prop(checkpointKey)??null;
   const checkpointRef=before===null?null:JSON.parse(before);
   const normalize=xs=>xs.map(x=>_confirmedInputCanonical_(x)).sort();
-  const capturedRoots=normalize(roots),capturedInventory=normalize(pendingMarketReceipts);
+  const canonicalRoots=_confirmedCanonicalEvidenceRefSet734_(cfg,roots);
+  const capturedRoots=normalize(canonicalRoots),capturedInventory=normalize(pendingMarketReceipts);
   let evidencePolicyExpiresAt=null;
   const publishCheckpoint=(ref,hooks)=>lease(()=>{
    // Never replan or retry a competing or uncertain pointer write.
@@ -1247,7 +1252,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   const resolveMarketReceipt=_confirmedBackupMarketReceiptResolver734_(pendingMarketReceipts,
    jobSha=>readProp('market_source_'+jobSha),receiptSha=>typeof env.findBackupEvidence==='function'
     ?env.findBackupEvidence('market-source-result',receiptSha,cfg.epoch):null);
-  return {roots,pendingMarketReceipts,checkpointRef,publishCheckpoint,controlChanged,backupStorePolicySha:hex(policySha)?policySha:null,workProgress,hash,hashBase64:env.hashBase64,
+  return {roots:canonicalRoots,pendingMarketReceipts,checkpointRef,publishCheckpoint,controlChanged,backupStorePolicySha:hex(policySha)?policySha:null,workProgress,hash,hashBase64:env.hashBase64,
    read:ref=>env.readAppData(ref),resolveMarketReceipt,
    resolvePredecessorPublication:sha=>typeof env.findBackupEvidence==='function'?env.findBackupEvidence('publication',sha,cfg.epoch):null,
    resolveLineageWitness:(date,sha)=>{if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)||!hex(sha))return null;const w=readProp('joint_auto_closeout_'+date+'_continuity');return w&&hash(_confirmedInputCanonical_(w))===sha?w:null;}};
@@ -1582,7 +1587,7 @@ function _makeConfirmedInstalledOwnerPorts_(env){
   }
   return pinned;
  }
- const ownerIo={readPreparedPreview,withVerifiedReadFence:lease,withScheduledBackupReadFence:(fn,budget)=>lease(fn,true,budget),beginScheduledBackupWindow,finishScheduledBackupWindow,pinJointBackupCloseout,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,verifyPublicationWriteAuthority,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,readBackupEvidenceCapture,
+ const ownerIo={evidenceRegistryVersion:'COMMON_REFERENCE_CALENDAR_V1',readPreparedPreview,withVerifiedReadFence:lease,withScheduledBackupReadFence:(fn,budget)=>lease(fn,true,budget),beginScheduledBackupWindow,finishScheduledBackupWindow,pinJointBackupCloseout,readOwnerControl,readVerifiedSeed,readVerifiedPublication,readLinkedPublication,verifyPublicationWriteAuthority,readVerifiedNavFile,readScheduleApproval,readBackupPolicy,readBackupEvidenceCapture,
   openExternalBackup:env.openExternalBackup,listOwnerTriggers:env.listOwnerTriggers,runNonce:env.nonce,
   verifyOwnerApproval,verifyHistoricalCorrectionApproval,now,hash,today:env.today};
  return {cfg,operatingIo,ownerIo};

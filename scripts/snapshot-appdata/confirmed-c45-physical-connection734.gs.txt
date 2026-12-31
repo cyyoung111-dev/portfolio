@@ -199,6 +199,7 @@ function _makeC45PhysicalPersistence734_(io,cfg){
 // bound in the exact existing project; all financial/original writers and
 // trigger operations remain outside this module.
 function _makeC45GasPersistence734_(cfg,host){
+ if(cfg?.integration==='C46'&&cfg.commonConnection!==true)throw Error('C46_COMMON_GAS_REQUIRED');
  if(!cfg||ScriptApp.getScriptId()!==cfg.projectId||cfg.scope!=='C45_ISOLATED734'||
   !host||!['verifyScope','verifyControlWrite','verifyAttemptWriter','verifyAttemptClosed','verifyObservationReceipt'].every(k=>typeof host[k]==='function')||
   !host.proofPort||!['readProofs','commitProof'].every(k=>typeof host.proofPort[k]==='function'))throw Error('C45_GAS_SCOPE');

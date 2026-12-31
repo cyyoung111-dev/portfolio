@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const ctx=vm.createContext({});
 vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link','confirmed-owner-staged-readiness','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-owner-release-rebind734','confirmed-portable-backup'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),ctx);
-function fixture(){
+function fixture(context=ctx){
  const cfg={epoch:'synthetic-adapter-1211',projectId:'fixture_project_123456789',cloudAppId:'fixture_cloud_app_123456789',packageSha:hash('pkg'),release:hash('pkg'),identity:'fixture_cloud_app_123456789',credentialSha:hash('fixture-credential'),legacyCredentialSha:hash('old'),maxObjectBytes:5000000,triggers:{}};
  const prefix='confirmed_install_'+cfg.epoch+'_',props=new Map([['confirmed_install_config_v1',JSON.stringify(cfg)]]),files=new Map();
  const id='fixture_approval_123456789';let now=1000,locked=false,seq=0;
@@ -21,7 +21,7 @@ function fixture(){
  withUserLock(fn){assert.equal(locked,false);locked=true;try{return fn()}finally{locked=false}},listOwnerTriggers:()=>[],readAppData:ref=>files.get(ref.id),
  findAppData:name=>[...files.entries()].filter(([,v])=>v.name===name).map(([id,v])=>({id,name:v.name})),
  createAppData(name,text){const id='fixture_issued_'+(++seq)+'_123456789';files.set(id,{name,text});return {id,name};}};
- const p=ctx._makeConfirmedInstalledOwnerPorts_(env);
+ const p=context._makeConfirmedInstalledOwnerPorts_(env);
  return {p,cfg,props,prefix,id,files,control,put,setControl,env,expire:()=>{now=2000}};
 }
 test('backup capture preserves current and next activation approvals and stage references without writes',()=>{
@@ -1428,4 +1428,45 @@ test('C15 real owner publication produces readiness for all six logical routes a
  const targets=JSON.parse(JSON.stringify(ctx._rollingPublicationTargets734_(f.cfg,batch)));
  assert.deepEqual(targets.filter(t=>t.route!=='DEVICE').map(t=>t.route).sort(),handlers);
  assert(!targets.some(t=>t.route==='runConfirmedC15Dispatcher734'));
+});
+
+function canonicalOwnerContext734(){
+ const g=vm.createContext({});
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-installed-owner-ports','confirmed-owner-publication-link','confirmed-owner-staged-readiness','confirmed-owner-kmb-collector','confirmed-owner-fx-publication734','confirmed-owner-release-rebind734','confirmed-portable-backup','confirmed-c46-common-lineage734'].map(n=>readFileSync(new URL('./'+n+'.gs.txt',import.meta.url),'utf8')).join('\n'),g);
+ return g;
+}
+test('common owner capture deduplicates active and staged plan references without excluding a different actual plan',()=>{
+ const g=canonicalOwnerContext734(),f=fixture(g),active=f.put('market-source-plan',{}),next=f.put('market-source-plan',{candidate:true});
+ assert.equal(f.p.ownerIo.evidenceRegistryVersion,'COMMON_REFERENCE_CALENDAR_V1');
+ for(const [k,r] of Object.entries({market_source_plan_ref:active,rolling_domestic_staged_plan_ref:active}))f.props.set(f.prefix+k,JSON.stringify(r));
+ const before=JSON.stringify([...f.props]),count=f.files.size;
+ const read=()=>f.p.ownerIo.withVerifiedReadFence(()=>f.p.ownerIo.readBackupEvidenceCapture());
+ assert.deepEqual(Array.from(read().roots,r=>r.sha),[active.sha]);
+ assert.equal(JSON.stringify([...f.props]),before);assert.equal(f.files.size,count);
+ f.props.set(f.prefix+'rolling_domestic_staged_plan_ref',JSON.stringify(next));
+ assert.deepEqual(Array.from(read().roots,r=>r.sha),[active.sha,next.sha]);
+ f.props.set(f.prefix+'rolling_domestic_staged_plan_ref',JSON.stringify({...active,id:next.id}));
+ assert.throws(read,/REFERENCE_COLLISION/);
+});
+test('common owner capture reads each approved calendar target, not hardcoded historical date exceptions',()=>{
+ const g=canonicalOwnerContext734(),f=fixture(g),c=g._confirmedInputCanonical_,target='2026-12-29',future='2027-01-04';
+ const draft={scope:'JOINT_YEAR_END_CONTINUITY_DRAFT_734',calendarEvidenceSha:hash('legacy calendar'),targets:[{date:target}]};
+ const fixed=f.put('joint-year-end-policy-734',{scope:'JOINT_YEAR_END_EXACT_SCHEDULED_734',ownerApproved:true,draft,draftSha:hash(c(draft))});
+ const provider=g._jointRollingFxProvider734_(future),calendarEvidenceSha=hash('rolling day'),lanes=['NH_REGULAR_CLOSE','HANWHA_2045_CRPE','KB_VALUE_ST',provider];
+ const rd={scope:'JOINT_ROLLING_CONTINUITY_DRAFT_734',periodStart:future,periodEnd:future,calendarEvidenceSha:hash('rolling calendar'),
+  calendarDays:[{date:future,status:'OPEN',evidenceSha:calendarEvidenceSha}],
+  targets:[{date:future,window:'ROLLING_SUCCESSOR',closeSessionSha:hash('close'),suppliers:Object.fromEntries(lanes.map(k=>[k,{calendarEvidenceSha,firstObservationDate:future,lastObservationDate:future}]))}]};
+ const rolling=f.put('joint-year-end-policy-734',{scope:'JOINT_ROLLING_EXACT_SCHEDULED_734',ownerApproved:true,draft:rd,draftSha:hash(c(rd))});
+ const legacyObs=f.put('joint-cash-kmb-observation-734',{date:target}),newObs=f.put('joint-cash-kmb-observation-734',{date:future}),other=f.put('joint-cash-kmb-observation-734',{date:'2026-12-18'});
+ f.props.set(f.prefix+'joint_year_end_policy_ref',JSON.stringify(fixed));
+ f.props.set(f.prefix+'joint_rolling_policy_refs',JSON.stringify([rolling,rolling]));
+ for(const [d,r] of [[target,legacyObs],[future,newObs],['2026-12-18',other]])f.props.set(f.prefix+'joint_auto_kmb_'+d,JSON.stringify({yearEndObservation:true,morningObservationRef:r}));
+ const get=f.env.get,queries=[];f.env.get=k=>{if(k.includes('joint_auto_kmb_'))queries.push(k);return get(k);};
+ const before=JSON.stringify([...f.props]),count=f.files.size,capture=f.p.ownerIo.withVerifiedReadFence(()=>f.p.ownerIo.readBackupEvidenceCapture());
+ assert.deepEqual(Array.from(capture.roots,r=>r.sha).sort(),[fixed,rolling,legacyObs,newObs].map(r=>r.sha).sort());
+ assert.deepEqual(queries.sort(),[f.prefix+'joint_auto_kmb_'+target,f.prefix+'joint_auto_kmb_'+future].sort());
+ assert.equal(JSON.stringify([...f.props]),before);assert.equal(f.files.size,count);assert.ok(f.props.has(f.prefix+'joint_auto_kmb_2026-12-18'));
+ const invalid=f.put('joint-year-end-policy-734',{scope:'JOINT_YEAR_END_EXACT_SCHEDULED_734',ownerApproved:true,draft,draftSha:hash('wrong')});
+ f.props.set(f.prefix+'joint_year_end_policy_ref',JSON.stringify(invalid));
+ assert.throws(()=>f.p.ownerIo.withVerifiedReadFence(()=>f.p.ownerIo.readBackupEvidenceCapture()),/CALENDAR_DRAFT/);
 });
