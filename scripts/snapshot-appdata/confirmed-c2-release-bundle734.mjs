@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { parse } from 'acorn';
 import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
 import {renderOwnerOperatorContract734} from './confirmed-c2-operator-plan734.mjs';
 const sha=s=>createHash('sha256').update(s,'utf8').digest('hex');
 const lf=s=>s.replace(/\r\n/g,'\n');
@@ -266,5 +267,5 @@ export function buildOwnerBootstrapHelper(template,bundle,boot){
   " const core=chosen?chosen.release.ownerOpenCore:_confirmedC15Rebind734_;\n"+
   " if(typeof core!=='function'||sha(core)!==sha(_confirmedC15Rebind734_))throw Error('C2_RELEASE_BOOTSTRAP_CORE');\n"+
   " return env.withUserLock(()=>core(env,cfg,input,authority,phase,grantRef,idleRef,operationSha,priorClockRaw,resultMode,clockFence));",'open routing');
- const source=outer+'\n\n'+bundle.rebindCore+'\n\n'+stage+'\n\n'+renderOwnerOperatorContract734();new vm.Script(source);return source;
+ const source=outer+'\n\n'+bundle.rebindCore+'\n\n'+stage+'\n\n'+renderOwnerOperatorContract734()+'\n'+lf(readFileSync(new URL('./confirmed-c2-operator-adapter734.gs.txt',import.meta.url),'utf8'));new vm.Script(source);return source;
 }

@@ -159,6 +159,7 @@ test('one-time bootstrap emits exact staged, wrapper-only and rollback images pl
  assert.ok(helper.includes(JSON.stringify(p.originalFiles.map(x=>x.sha))));
  assert.ok(helper.includes('chosen.release.ownerOpenCore'));
  assert.ok(helper.includes('function _ownerC2OperatorContract734_()'));
+ assert.ok(helper.includes('function _ownerC2OperatorActual734_(req)'));
  assert.ok(helper.includes('retainExpiredObservationOnly:disposition'));
  assert.ok(helper.includes('chosen.release.entries._confirmedInputGasPort_'));
  assert.ok(!helper.includes('5a90727a4f0121aada821d0f22611a2f78ddb174d11a46ebcc811bed6c9ba99d'));

@@ -1,0 +1,55 @@
+// Private, one-time operator adapter. Fixed code and separately reviewed
+// input literals; no public financial route, no scheduled handler, no new
+// persistent property. Existing private immutable record and rebind ports only.
+function _ownerC2OperatorActual734_(req){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')),root='confirmed_install_'+cfg.epoch+'_';
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),read=k=>JSON.parse(env.get(root+k)||'null'),get=(r,k)=>_readJointCashRecord734_(env,cfg,r,k),issue=(k,v)=>_issueJointCashRecord734_(env,cfg,k,v);
+ const contract=_ownerC2OperatorContract734_(),hex=x=>/^[a-f0-9]{64}$/.test(x||''),fail=k=>{throw Error('C2_OPERATOR_ADAPTER_'+k);};
+ if(!cfg||cfg.projectId!==env.projectId()||!req||!['PREPARE','STAGE_FENCE','OPEN','ROLLBACK'].includes(req.mode)||!hex(req.candidate?.consumerSha))fail('REQUEST');
+ // Operator has independently re-read the complete GAS source before passing
+ // these witnesses. The underlying exact runtime code guards are independent.
+ const cand=req.candidate,base=req.mode==='OPEN'?cand.bootstrapFiles:cand.stagedFiles;
+ if(!same(req.readback,base)||!same(req.tempWitness,cand.tempWitness)||!hex(cand.tempWitness?.sha))fail('FILE_READBACK');
+ const ports={now:env.now,issueGrant:g=>issue('c15-consumer-rebind-734',g),readGrant:r=>get(r,'c15-consumer-rebind-734'),
+  stage:r=>_ownerRebindC15ConsumerGas734_('STAGE',r,null),readIntent:r=>get(r,'c15-rebind-intent-734'),
+  issueIdle:v=>issue('c15-owner-idle-734',v),readIdle:r=>get(r,'c15-owner-idle-734'),
+  invoke:(phase,g,idle)=>_ownerRebindC15ConsumerGas734_(phase,g,idle)};
+ const pending=()=>env.get('confirmed_input_v1_'+cfg.epoch+'_pending')!=null;
+ const actualInventory=()=>env.hash(c(_snapshotGasOwnerTriggerInventory_().slice().sort((a,b)=>a.uid.localeCompare(b.uid))));
+ if(req.mode==='PREPARE'){
+  if(pending()||!read('control_ref')||read('c2_route'))fail('PREPARE_LIVE');
+  const p=_ownerRebindC15ConsumerGas734_('PREPARE',cand.consumerSha,null);
+  if(p.outcome!=='PREPARED_NO_AUTHORITY'||p.publicationAuthorized!==false)fail('PREPARE_PROOF');
+  return {outcome:p.outcome,ref:p.ref,preparedAt:p.preparedAt,expiresAt:p.expiresAt,consumerSha:cand.consumerSha,publicationAuthorized:false};
+ }
+ let grantRef,stage,stageRecord,fence,plan;
+ if(req.mode==='STAGE_FENCE'){
+  if(pending()||!read('control_ref')||read('c2_route'))fail('STAGE_LIVE');
+  const p=get(req.preparedRef,'c15-consumer-prepared-734'),q=_ownerRebindC15ConsumerGas734_('PREVIEW',cand.consumerSha,null);
+  const aKey=Object.keys(q.before).filter(k=>/^rolling_domestic_activation_[a-f0-9]{64}$/.test(k));if(aKey.length!==1)fail('ACTIVATION');
+  const activationRef=q.before[aKey[0]],approval=get(q.before.c15_owner_approval_ref,'c15-approval-734'),activation=get(activationRef,'rolling-domestic-activation-734'),navRef=q.before.rolling_nav_inbox_observation_ref;
+  const live={pending:pending(),routeAbsent:read('c2_route')===null,consumerSha:_rollingPublicationConsumerSha734_(env.hash),before:q.before,predecessorRef:q.predecessorRef,predecessorTerminal:q.predecessorTerminal,baseline:q.baseline,inventorySha:actualInventory(),clockFence:q.clockFence,stagedFiles:req.readback,tempWitness:req.tempWitness};
+  const st=contract.runCheckedOwnerStage734({prepared:p,preparedRef:req.preparedRef,approval:req.approval,live,records:{approval,activation,activationRef,nav:navRef?get(navRef,'rolling-nav-inbox-observation-734'):null},candidate:cand,phaseBudget:req.phaseBudget,now:env.now(),canonical:c,hash:env.hash},ports);
+  ({plan,grantRef,stage,stageRecord}=st);
+  // Never close control after the witnessed idle window or grant has become
+  // too short. Stage is inert and may safely remain as an unreferenced proof.
+  const phaseInput={phase:'FENCE',now:env.now(),observedAt:req.idle.observedAt,safeUntil:req.idle.safeUntil,activeExecutions:req.idle.activeExecutions,inventorySha:actualInventory(),grantRef,intentRef:stage.intent,stage,stageRecord,currentIntentRef:read('c15_consumer_rebind_734'),currentPins:Object.fromEntries(Object.keys(plan.grant.before).map(k=>[k,read(k)])),readback:req.readback,tempWitness:req.tempWitness,controlPresent:!!read('control_ref'),pending:pending(),canonical:c,hash:env.hash};
+  try{contract.checkOperatorPhase734(plan,phaseInput);}catch(e){return {outcome:'STAGED_NOT_FENCED',grantRef,stage,reason:String(e.message||e),publicationAuthorized:false};}
+  fence=contract.runCheckedOwnerPhase734(plan,phaseInput,ports);
+  return {outcome:fence.outcome,grantRef,stage,fence,expiresAt:plan.grant.expiresAt,publicationAuthorized:false};
+ }
+ // Reconstruct plan only from actual immutable grant and the verified
+ // candidate source witness, not from a manually fabricated stage body.
+ grantRef=req.grantRef;const grant=get(grantRef,'c15-consumer-rebind-734');
+ const intent=read('c15_consumer_rebind_734');if(!intent?.sha||!same(intent,req.intentRef)||pending()||read('control_ref'))fail('FENCED_LIVE');
+ stageRecord=get(intent,'c15-rebind-intent-734');
+ if(!same(stageRecord.grantRef,grantRef)||!same(grant.preparedRef,req.preparedRef)||grant.consumerSha!==cand.consumerSha)fail('GRANT_BINDING');
+ stage=req.stage;fence=req.fence;
+ if(stage?.outcome!=='STAGED_NOT_FENCED'||stage.published!==false||!same(stage.intent,intent)||fence?.outcome!=='FENCED'||fence.published!==false||!same(fence.intent,intent))fail('ACTUAL_PHASE_RECEIPTS');
+ // The actual current FENCE pointer and absence of control are required,
+ // not a claim that an earlier run returned successfully.
+ plan={grant,originalReadbackShas:cand.originalFiles.map(f=>f.sha),stageWitness:cand.stagedFiles,openWitness:cand.bootstrapFiles,tempWitness:cand.tempWitness};
+ const evidence={phase:req.mode,now:env.now(),observedAt:req.idle.observedAt,safeUntil:req.idle.safeUntil,activeExecutions:req.idle.activeExecutions,inventorySha:actualInventory(),grantRef,intentRef:intent,stage,fence,stageRecord,currentIntentRef:intent,currentPins:Object.fromEntries(Object.keys(grant.before).map(k=>[k,read(k)])),readback:req.readback,tempWitness:req.tempWitness,controlPresent:false,pending:pending(),effectUnknown:req.effectUnknown!==false,canonical:c,hash:env.hash};
+ const result=contract.runCheckedOwnerPhase734(plan,evidence,ports);
+ return {outcome:result.outcome,published:result.published,controlPresent:!!read('control_ref'),consumer:_rollingPublicationConsumerSha734_(env.hash),publicationAuthorized:false};
+}
