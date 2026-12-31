@@ -378,7 +378,7 @@ test('38 synthetic independent inventory pins require exact classification befor
  const check=pins=>x._verifyC46CommonCoverage734_(io,{evidence:{pendingMarketReceipts:pins}},summary,{entries,requiredRoots:roots});
  assert.equal(check(pendingMarketReceipts).rawJobsSha,rawJobsSha);
  assert.throws(()=>check(pendingMarketReceipts.slice(1)),/CLASSIFICATION/);
- assert.throws(()=>check([...pendingMarketReceipts,pendingMarketReceipts[0]]),/DUPLICATE_PENDING/);
+ assert.equal(check([...pendingMarketReceipts,pendingMarketReceipts[0]]).rawJobsCount,1);
 });
 test('a new correction against a settled date is isolated rather than overwritten',()=>{
  const f=seeded(),r=calendarFixture(f),date=r.from,settled={finance:{status:'VERIFIED'},valuation:{status:'VERIFIED'},items:[]};

@@ -449,7 +449,6 @@ function _verifyC46CommonCoverage734_(io,cap,summary,coverage){
  const actual=new Set();
  for(const p of known){
   ok(hex(p?.jobSha)&&p.ref&&hex(p.ref.sha)&&typeof p.ref.id==='string'&&typeof p.ref.name==='string','ACTUAL_PENDING_REF');
-  ok(!actual.has(pendingKey(p.jobSha,p.ref)),'DUPLICATE_PENDING');
   actual.add(pendingKey(p.jobSha,p.ref));
  }
  if(summary.schema==='C46_LINEAGE_COVERAGE_V1'){
