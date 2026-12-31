@@ -20,3 +20,5 @@
 | Old GitHub NAV schedule | Do not remove until common source intake is operationally verified |
 
 Tests: same-contract denial across 35 holdings, distinct independent contract, expiry/restart, batch cap filtering, budget deferral, real GAS unverified NAV guard, existing raw/session/financial tests. Counts in test log are synthetic, not live reduction. No production changes.
+
+- A new independently authorized plan may explicitly pin an already durable exact receipt through the existing mailbox route after direct denial. The old exact DENIED obligation is not carried to that distinct receipt route only when the persisted direct denial can be verified and the new receipt route is not itself held. The direct denial remains in the health index. No provider fallback is issued, and receipt/date/class/digest/approval/RAW readback are still enforced. Unknown prior route state fails closed.

@@ -399,6 +399,9 @@ function _makeC4Owner734_(io,cfg){
         if(proof.observedAt<lower||(s.inbox&&proof.rawSha!==s.inbox.receiptSha)||(proof.navChannel??null)!==(s.navChannel??null))continue;
        }
       }
+      if(x.state==='DENIED'&&slot.planSha!==a.planSha&&s.inbox&&hex(s.inbox.receiptSha)&&
+       typeof s.inbox.id==='string'&&slot.transportHolds&&!transportHealth.denied(s)&&!transportHealth.blocked(s)&&
+       transportHealth.denied({...s,inbox:null}))continue; // exact pinned receipt only, no new direct query
       if(slot.planSha===a.planSha||x.state==='SATISFIED'||x.state==='DENIED')rows[id]=x;
       // Upgrade an old exact refusal without performing another request.
       if(x.state==='DENIED')transportHealth.note(s,{transportState:'DENIED'});

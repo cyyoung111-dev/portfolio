@@ -2256,3 +2256,26 @@ test('C43 physical GAS NAV transport without actual reviewed feasibility stays c
  let result;port.batch([s],now+5000,(specs,receive)=>{result=receive(specs[0])},grant);
  assert.equal(result.status,503);assert.equal(result.reason,'ROUTE_CONTRACT_HELD'); // no live access
 });
+
+test('C43 independently authorized pinned receipt can satisfy a denied direct obligation without reopening transport',()=>{
+ const x=ownerFixture(),d=x.p.date,f=x.p.inputs,isin='KR5223AQ0185',baseReceive=x.io.receive;
+ f.ledger.push([d,'buy','','Fund','F00002',1,1000,'펀드','',0,'','','','fund-buy']);
+ f.fundUnits.push(['F00002','Fund','KB_VALUE_ST',d,1000,'']);
+ f.referenceData.codeRows.push(['F00002','Fund','펀드','','KRW','KRX']);
+ x.p.calendar.push({...x.spec('F00002','KOFIA'),closed:[],sameDay:true,firstDue:x.env.t-9*3600000});
+ x.p.anchors=['2026-12-24','2026-12-28','2026-12-29'].map(t=>[t,'F00002','Fund',1000,t,1000,1000,'','KB_VALUE_ST']);
+ let direct=0,mail=0;
+ x.io.receive=s=>s.source==='KOFIA'?(direct++,{status:403}):baseReceive(s);
+ let out=x.run();assert.equal(out.financial,'PENDING');assert.equal(direct,1);assert.equal(x.env.count,0);
+ const s=x.p.calendar[1],stamp=x.env.t,id='synthetic-inbox-123456';
+ const raw=JSON.stringify({schema:'KOFIA_PUBLIC_DISCLOSURE_V1',captureType:'RENDERED_OFFICIAL_TABLE_ROWS',
+  sourceUrl:'https://dis.kofia.or.kr/websquare/index.jsp?w2xPath=/wq/fundann/DISFundStdPrcStut.xml&divisionId=MDIS01004002000000&serviceId=SDIS01004002000',
+  isin,shortCode:'AQ018',fundName:'KB 밸류 포커스 소득공제 증권 전환형 자투자신탁(주식) S-T',targetDate:d,observedAt:new Date(stamp).toISOString(),
+  visibleRows:[...x.p.anchors.map(r=>r[0]),d].map(t=>t.replaceAll('-','/')+' 1000 '+'0 '.repeat(8)+isin)});
+ const box=Buffer.from(JSON.stringify({schema:'KOFIA_PUBLIC_DISCLOSURE_MAILBOX_V1',receipts:[{date:d,text:raw,sha:hash(raw)}]}));
+ s.inbox={id,receiptSha:hash(raw),publishedAt:stamp-100};x.env.revision++;
+ x.io.mailbox={metadata:()=>({id,name:'Portfolio734-KOFIA-AQ018-Inbox-v1.json',mimeType:'application/json',ownedByMe:true,shared:false,trashed:false,
+  spaces:['drive'],version:'1',size:String(box.length),sha256Checksum:hash(box)}),media:()=>{mail++;return box},hashBytes:hash,decodeRaw:b=>b.toString(),encodeText:t=>Buffer.from(t)};
+ out=x.run();assert.equal(out.financial,'READ_BACK');assert.equal(mail,1);assert.equal(direct,1);assert.equal(x.env.count,1);
+ assert.equal(x.env.slot.transportHolds.length,1); // direct denial retained, not reset
+});
