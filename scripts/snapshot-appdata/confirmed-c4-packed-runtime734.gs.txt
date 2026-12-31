@@ -51,7 +51,7 @@ function _makeC4PackedRuntime734_(io,cfg){
   ok(w.status==='READY'&&w.scope==='C4_ISOLATED734'&&day(w.date)&&hex(w.workSha)&&w.verified===true&&
     w.changes&&typeof w.changes==='object'&&Object.keys(w.changes).every(k=>kinds.includes(k))&&
     Array.isArray(w.sourceRefs)&&w.sourceRefs.length<=512&&w.sourceRefs.every(validRef),'WORK');
-  const h=io.readHead(),p=h?verifyManifest(read(h)):null;
+  const h=io.readHead(),p=h?verifyManifest(_c41Expand734_(read(h),r=>read(r)),true):null;
   // A repeated identical accepted work receipt is an idempotent no-op.
   if(p&&p.workSha===w.workSha&&p.date===w.date)return {status:'NO_CHANGE',head:h,candidate:true};
   ok(same(w.base??null,h??null),'STALE_PLAN');
@@ -112,15 +112,33 @@ function _makeC4PackedRuntime734_(io,cfg){
   const account=_c4AccountProjection734_(openingState?.accountProjection??null,inputData.ledger,inputData.referenceData.codeRows,result.rows,w.date);
   if(seal)result.opening.accountProjection=account.state;
   const nextOpening=seal?put('opening',result.opening):null;
-  const resultData={date:w.date,rows:result.rows,attribution:result.attribution,candidate:true};
+  const resultData=w.basisSha&&!published?{candidate:true,cutoffOnly:true,rows:[]}: {date:w.date,rows:result.rows,attribution:result.attribution,candidate:true};
   const previousDisplay=p?read(p.display):null;
   const displayBody=!published&&p?previousDisplay:_makeC4CompactDisplay734_({date:w.date,month:m,rows:result.rows,
    attribution:result.attribution,account:account.projection,previous:previousDisplay});
+  if(w.basisSha&&published){
+   displayBody.sourceDates=w.sourceDates;
+   displayBody.valuationScope='CANDIDATE_COST_BASIS';
+  }
   const display=!published&&p?p.display:put('display',displayBody);
 
   const period=Object.fromEntries(kinds.filter(k=>k!=='referenceData').map(k=>[k,all[k]]));
   const manifest={...(w.basisSha?{basisSha:w.basisSha}:{}),schema:'C4_PACKED_COMMIT_V1',month:m,date:w.date,workSha:w.workSha,previous:h??null,priorMonth,
     opening,nextOpening,master,period,contentIds,coverage,resultData,display,sourceRefs:w.sourceRefs,published,sealed:seal,navGroupRefs:lookup.refs};
+  if(w.basisSha){
+   manifest.ledgerCutoff=w.date;
+   manifest.lastValuationDate=published?w.date:previousDisplay.date;
+   manifest.ledgerRoot=w.ledgerRoot;
+   manifest.sourceDates=w.sourceDates;
+   if(p&&!roll&&w.date>p.date&&(p.deltaDepth||0)<6&&!seal){
+    manifest.deltaDepth=(p.deltaDepth||0)+1;
+    for(const [k,x] of Object.entries(period)){
+     const base=p.period[k].data;
+     ok(same(x.data.slice(0,base.length),base),'DELTA_PREFIX');
+     period[k]={schema:x.schema,data:x.data.slice(base.length)};
+    }
+   }
+  }
   const head=put('monthCommit',manifest);
   // Single CAS is the only mutable logical commit. The adapter must atomically
   // persist the backup obligation (or derive it from the committed chain).
@@ -170,7 +188,7 @@ function _makeC4PackedRuntime734_(io,cfg){
   io.beginInvocation?.();
   // Read-only restore only. One period plus predecessor checkpoint; historical
   // priorMonth and previous links remain traversable independently when requested.
-  const m=verifyManifest(read(head,true),true);
+  const m=verifyManifest(_c41Expand734_(read(head,true),r=>read(r,true)),true);
   // A selected restore proves the immediate causal edge and month opening
   // from the external namespace itself. It does not enumerate older history.
   if(m.previous){
@@ -192,7 +210,9 @@ function _makeC4PackedRuntime734_(io,cfg){
    c4Month:m.month,c4Opening:opening,c4Genesis:!opening,c4Seal:m.sealed,c4NavGroups:navGroups});
   const account=_c4AccountProjection734_(opening?.accountProjection??null,components.ledger.data,components.referenceData.data.codeRows,replay.rows,m.date);
   if(replay.opening)replay.opening.accountProjection=account.state;
-  ok(same(replay.rows,result.rows)&&same(replay.attribution,result.attribution)&&(!nextOpening||same(replay.opening,nextOpening)),'RESTORE_PARITY');
+  if(result.cutoffOnly)ok(!m.published&&m.sealed&&nextOpening&&result.rows.length===0&&m.lastValuationDate===display.date,'CUTOFF');
+  else ok(same(replay.rows,result.rows)&&same(replay.attribution,result.attribution),'RESTORE_PARITY');
+  if(nextOpening)ok(same(replay.opening,nextOpening),'RESTORE_PARITY');
   if(m.published)ok(same(display.positions,result.rows.map(r=>r.slice(0,11)))&&display.date===m.date&&same(display.accountRows,account.projection.accountRows)&&same(display.unverifiedCodes,account.projection.unverifiedCodes),'RESTORE_DISPLAY');
 
   return {head,manifest:m,components,opening,result,display,candidate:true,readOnly:true};
@@ -204,4 +224,19 @@ function _makeC4PackedRuntime734_(io,cfg){
   const backup=backupStep(limit,true);return {work,backup,candidate:true};
  }
  return {apply,backupStep,restore,tick};
+}
+
+// Checkpoint every seventh publication. The predecessor's exact digest is
+// mandatory even when the delta contains no new market rows.
+function _c41Expand734_(m,read){
+ if(!m.deltaDepth)return m;
+ if(!Number.isInteger(m.deltaDepth)||m.deltaDepth<1||m.deltaDepth>6||!m.previous)throw Error('C41_DEPTH');
+ const prev=read(m.previous);
+ if(prev.month!==m.month||prev.date>=m.date||(prev.deltaDepth||0)!==m.deltaDepth-1)throw Error('C41_PREDECESSOR');
+ const base=_c41Expand734_(prev,read),period={};
+ for(const [k,x] of Object.entries(m.period)){
+  if(x.schema!==base.period[k].schema)throw Error('C41_SCHEMA');
+  period[k]={schema:x.schema,data:base.period[k].data.concat(x.data)};
+ }
+ return {...m,period};
 }

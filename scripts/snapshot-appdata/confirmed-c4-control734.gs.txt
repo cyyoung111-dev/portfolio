@@ -30,7 +30,8 @@ function _makeC4Control734_(io,cfg){
   ok(m&&same(m.previous,expected),'PREDECESSOR');
   // No backup queue mutation or provider read is required for financial commit.
   // An unbacked predecessor cannot block a newer verified valuation.
-  return cas(before,{...before,head:next});
+  const projection=m.basisSha?{view:{headSha:next.sha,display:m.display,asOf:m.lastValuationDate,ledgerRoot:m.ledgerRoot}}:{};
+  return cas(before,{...before,head:next,...projection});
  }
  function nextBackup(){
   const before=read();if(same(before.head,before.backed)&&!before.sweep)return null;

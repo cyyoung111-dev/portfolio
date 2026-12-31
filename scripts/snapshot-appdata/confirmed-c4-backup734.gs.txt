@@ -12,10 +12,11 @@ function _makeC4Backup734_(transport,control,cfg){
  function loadPrior(){
   if(priorLoaded)return;
   priorLoaded=true;
+  if(cfg.rawProofs)for(const p of cfg.rawProofs())known.set(p.sha,p);
   if(!job?.previousReceipt)return;
   const p=decode(storage.readExternal(job.previousReceipt));
   ok(p?.schema==='C4_BACKUP_RECEIPT_V1'&&Array.isArray(p.proofs)&&p.proofs.length<=552&&p.head&&hex(p.head.sha),'PRIOR_RECEIPT');
-  prior=p;for(const x of p.proofs){ok(x&&x.ref&&x.sha===x.ref.sha&&!known.has(x.sha),'PROOF');known.set(x.sha,x);}
+  prior=p;for(const x of p.proofs){ok(x&&x.ref&&x.sha===x.ref.sha&&(!known.has(x.sha)||same(known.get(x.sha).ref,x.ref)),'PROOF');known.set(x.sha,x);}
  }
  const proofPort={
   readProofs(refs){loadPrior();return refs.map(r=>known.get(r.sha)).filter(p=>p&&refs.some(r=>same(r,p.ref)))},

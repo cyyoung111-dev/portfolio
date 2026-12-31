@@ -87,7 +87,9 @@ function _makeC4ReadApi734_(io,cfg){
   if(!req||io.authenticate(req.token)!==true)return {status:'AUTH_REQUIRED',readOnly:true};
   if(!['LATEST','MONTH'].includes(req.action))return {status:'INVALID_ACTION',readOnly:true};
   io.beginInvocation?.();const head=io.readHead();if(!head)return {status:'WAIT',readOnly:true};
-  const m=read(head);if(!['C4_MONTH_COMMIT_V1','C4_PACKED_COMMIT_V1'].includes(m.schema))fail('HEAD');
+  const fast=req.action==='LATEST'?io.projection?.():null;
+  if(fast&&fast.headSha!==head.sha)fail('STALE_PROJECTION');
+  const m=fast?{schema:'C4_PACKED_COMMIT_V1',display:fast.display}:read(head);if(!['C4_MONTH_COMMIT_V1','C4_PACKED_COMMIT_V1'].includes(m.schema))fail('HEAD');
   if(req.action==='LATEST'){
    if(req.knownSha!==undefined&&(!/^[a-f0-9]{64}$/.test(req.knownSha)))return {status:'INVALID_CACHE_HINT',readOnly:true};
    if(req.knownSha===m.display.sha)return {status:'NOT_MODIFIED',sha:m.display.sha,readOnly:true,candidate:true};
@@ -97,7 +99,7 @@ function _makeC4ReadApi734_(io,cfg){
   if(typeof req.month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(req.month))return {status:'INVALID_MONTH',readOnly:true};
   const pointer=req.month===m.month?head:io.readMonthPointer(req.month);
   if(!pointer)return {status:'UNAVAILABLE',readOnly:true,candidate:true};
-  const period=read(pointer);if(period.month!==req.month)fail('PERIOD_INDEX');
+  const period=_c41Expand734_(read(pointer),read);if(period.month!==req.month)fail('PERIOD_INDEX');
   const ledger=period.schema==='C4_PACKED_COMMIT_V1'?period.period.ledger:read(period.components.ledger),view=read(period.display),summary=period.monthSummary?read(period.monthSummary):null;
   const dividends=io.readDividendsMonth(req.month);
   // Dividends have their own verified evidence. Missing data is unknown,

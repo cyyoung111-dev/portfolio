@@ -785,3 +785,81 @@ test('C4 owner fragmented obligations exceed 32 physical references and restore 
  assert.equal(restored.manifest.sourceRefs.length,36);assert.equal(restored.display.latest.count,18);
  assert.equal(x.env.count,1);assert.equal(x.calls.length,18);
 });
+
+test('C4.1 daily delta, mixed calendar, cache, year close, external-only chain',()=>{
+ const x=ownerFixture(2),p=x.p;
+ for(const s of p.calendar)s.date=s.sourceDate='2026-12-29';
+ for(const r of p.inputs.ledger)r[0]='2026-12-29';
+ p.date='2026-12-29';x.run();
+ const old=x.env.state.head;
+ p.inputs.closingPrices=x.owner().restore(old).manifest.period.closingPrices.data;
+ p.base=old;p.genesis=false;p.date='2026-12-30';
+ Object.assign(p.calendar[0],{date:p.date,session:'CLOSED',carryHeadSha:old.sha});
+ Object.assign(p.calendar[1],{date:p.date,sourceDate:p.date});
+ assert.equal(x.run().financial,'READ_BACK');assert.equal(x.calls.length,3);
+ const head=x.env.state.head;
+ const stored=JSON.parse(x.f.texts.get(head.id)).body;
+ assert.equal(stored.deltaDepth,1);assert.equal(stored.period.ledger.data.length,0);
+ assert.equal(stored.period.closingPrices.data.length,1);
+ const before=clone(x.f.calls),sha=x.env.state.view.display.sha;
+ assert.equal(x.owner().request({token:'device',action:'LATEST',knownSha:sha}).status,'NOT_MODIFIED');
+ eq(before,x.f.calls);
+ assert.equal(x.owner().request({token:'device',action:'MONTH',month:'2026-12'}).trades.length,2);
+ const anchor=x.env.state.backedReceipt;
+ for(const [id,file] of x.f.files)if(file.spaces.includes('appDataFolder')){x.f.files.delete(id);x.f.texts.delete(id)}
+ x.env.state=null;
+ const restored=x.owner().restore(head,anchor);
+ assert.equal(restored.manifest.period.ledger.data.length,2);
+ assert.equal(restored.display.latest.value,2400);
+});
+test('C4.1 changed plan reuses exact receipt, independent authorized audit advances',()=>{
+ const x=ownerFixture(),old=x.io.authority;
+ x.run(1);x.p.revision='new';x.env.revision++;
+ assert.equal(x.run().financial,'READ_BACK');assert.equal(x.calls.length,1);
+ const due=x.env.t;x.io.authority=()=>({...old(),auditDue:due,auditIntervalMs:900000});
+ assert.ok(x.run().completed.some(t=>t.lane==='audit'));
+ assert.equal(x.run().status,'IDLE_NO_EXTERNAL_IO');
+});
+test('C4.1 closed month cutoff separates year-end trades from last valuation',()=>{
+ const x=ownerFixture();x.run();
+ const head=x.env.state.head,p=x.p;
+ p.inputs.closingPrices=x.owner().restore(head).manifest.period.closingPrices.data;
+ Object.assign(p,{date:'2026-12-31',seal:true,closedSeal:true,carryHeadSha:head.sha,genesis:false,base:head});
+ p.inputs.ledger.push([p.date,'buy','','Synthetic 0','100000',1,110,'주식','',0,'','','','year-end']);
+ Object.assign(p.calendar[0],{session:'CLOSED',date:p.date});
+ x.env.t+=86400000;x.run();
+ const r=x.owner().restore(x.env.state.head);
+ assert.equal(r.manifest.ledgerCutoff,p.date);assert.equal(r.manifest.lastValuationDate,'2026-12-30');
+ assert.equal(r.display.latest.cost,1000);assert.equal(r.manifest.published,false);
+ p.base=x.env.state.head;p.date='2027-01-04';p.seal=p.closedSeal=false;
+ p.inputs.ledger=[];p.inputs.closingPrices=[];x.env.t+=4*86400000;
+ Object.assign(p.calendar[0],{session:'OPEN',date:p.date,sourceDate:p.date,firstDue:x.env.t-1000});
+ x.run();assert.equal(x.owner().restore(x.env.state.head).display.latest.cost,1110);
+});
+test('C4.1 meter bounded daily and idle owner work, duplicate trade and zero exit',()=>{
+ for(const size of [1,20,128]){
+  const x=ownerFixture(size);let bytes=0,props=0,auth=0;
+  const read=x.f.io.readBytes,create=x.f.io.create;
+  x.f.io.readBytes=id=>{const text=read(id);bytes+=Buffer.byteLength(text);return text};
+  x.f.io.create=(name,text,parent)=>{bytes+=Buffer.byteLength(text);return create(name,text,parent)};
+  for(const key of ['readSlot','saveSlot','readControl','casControl','authority','current']){
+   const fn=x.io[key];x.io[key]=(...args)=>{if(['authority','current'].includes(key))auth++;else props++;return fn(...args)};
+  }
+  const start=performance.now();let ticks=0,r;
+  do{r=x.run();assert.ok(++ticks<16)}while(r.financial==='PENDING'||r.backupPending);
+  const elapsed=performance.now()-start,changed={size,ticks,bytes,auth,props,elapsed,provider:x.calls.length,drive:clone(x.f.calls)};
+  assert.equal(x.calls.length,size);
+  const before=bytes;auth=props=0;
+  for(let i=0;i<12;i++)assert.equal(x.run().status,'IDLE_NO_EXTERNAL_IO');
+  assert.equal(bytes,before);assert.equal(x.calls.length,size);
+  console.log('C41_BENCH',JSON.stringify({changed,idle:{auth,props,bytes:bytes-before}}));
+ }
+ const x=ownerFixture(),p=x.p;
+ x.run();p.base=x.env.state.head;p.genesis=false;
+ p.inputs.closingPrices=x.owner().restore(p.base).manifest.period.closingPrices.data;
+ p.date='2026-12-31';x.env.t+=86400000;p.calendar=[];
+ const sale=[p.date,'sell','','Synthetic 0','100000',10,120,'주식','',0,'','','','trade-0'];
+ p.inputs.ledger.push(sale);assert.throws(()=>x.run(),/LEDGER/);
+ sale[13]='exit';assert.throws(()=>x.run(),/COVERAGE/);
+ p.closedPositionHead=p.base.sha;assert.equal(x.run().holds[0],'ZERO_POSITION_REVIEW');assert.equal(x.env.count,1);
+});
