@@ -1,0 +1,77 @@
+{
+  "schema": "COMMON_LINEAGE_CANDIDATE_V1",
+  "status": "UNINSTALLED",
+  "base": "45cebb6caa132a13f38c20dd638af4dd90c06404",
+  "assembly": "Load after existing C15 writer, portable backup, owner and C46 candidate modules; preserve all historical installation manifests.",
+  "declarations": [
+    {
+      "name": "_commonJointWitnessShape734_",
+      "candidateSha": "fa459adde3a6d11e885e32eac6fd3837b0ab60b4b5b9472f8a92b5487e72f3c1"
+    },
+    {
+      "name": "_commonJointComponentProofSha734_",
+      "candidateSha": "fd16e768b4333fa11f3116a36d6afab350be2f92824ac1977a2de0087754b2f8"
+    },
+    {
+      "name": "_commonJointMidnightLineage734_",
+      "candidateSha": "533b5fdffeb112b2a7b3a05c7df043dfb516219e96ddd96c2883cbe8add0c71f"
+    },
+    {
+      "name": "_commonJointVerifyMidnightLineage734_",
+      "candidateSha": "a339057dfeaaf6a1c2bd76539a2728df8085ad5d4d31d129ca63ddbef05536f2"
+    },
+    {
+      "name": "_prepareJointScheduledCashCandidate734_",
+      "candidateSha": "aee254fa2a477a45f1197ebf5c76553d22a243640073a6d2ce0aa2faa4f74ee0"
+    },
+    {
+      "name": "_verifyExactDec17BackupArchive734_",
+      "candidateSha": "f84a29a92311492e0fae2c4a375a5ead881b3f32b89039291cca915375f15d4c"
+    },
+    {
+      "name": "_verifyJointCashBackupCloseout734_",
+      "candidateSha": "423c8f18c42f4433da89db29093a82475c209ed9d16d68321b76a60c8fc8a807"
+    },
+    {
+      "name": "_confirmedPortableEvidencePlan734_",
+      "candidateSha": "48a0dd6a7855236f55372444c57a399aaabf54173867fb22fcea676036b03ee9"
+    },
+    {
+      "name": "_writeConfirmedPortableEvidencePlan734_",
+      "candidateSha": "b37b6f046b8554baf488b29f7b7d688401c1f470f25bab214feaa1402ae7d22d"
+    },
+    {
+      "name": "_openConfirmedPortableEvidence734_",
+      "candidateSha": "8586c35103881b9fa8bd4c1769a26b9c0d416481fe841541dada3c960d8735ff"
+    },
+    {
+      "name": "_runConfirmedPortableEvidenceBudgetedCycle734_",
+      "candidateSha": "4b4510f6e896f35a438527ca7c7b01ad6ac26e67c58fae8f107faed3f0d19fea"
+    },
+    {
+      "name": "_makeConfirmedInstalledOwnerPorts_",
+      "candidateSha": "48557cd8424b0093a201ff92a9dd34fe5fe48150efdc4a3781841a683df36809"
+    },
+    {
+      "name": "_confirmedInstalledOwnerGasEnv734_",
+      "candidateSha": "ec1e07f15dca65665539603f55c07be74d87cd4b932ace81a4334c3e06af1461"
+    },
+    {
+      "name": "_c46JointComponentAudit734_",
+      "candidateSha": "6384a04535028c89ce037f9eb577ef87131de60707e1f3df55a32878fbc60ee9"
+    },
+    {
+      "name": "_makeC46CommonHistoricalVerifier734_",
+      "candidateSha": "ad8a78667ca6863d7e45def08859ac71a3e274e00e671d62fc9f4c17435ac6e8"
+    },
+    {
+      "name": "_makeC46LineageAudit734_",
+      "candidateSha": "2a15042b01b73f568f5f1b471941b1c69bf9ee7065d5d6e8f9f51668d57cf0e1"
+    },
+    {
+      "name": "_assertExactDec17PortableGraph734_",
+      "candidateSha": "393c8615cf6c2bd0ec5f7f77d27c84290b84c0447fec82cdb803f2006bc8d4e4"
+    }
+  ],
+  "liveVerificationRequired": true
+}

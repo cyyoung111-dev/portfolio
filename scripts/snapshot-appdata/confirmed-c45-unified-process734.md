@@ -236,3 +236,61 @@ preservation after normal candidate processing. No actual diagnostics,
 provider requests, source changes, owner approval changes or operational
 installation. Actual section/contract/current/policy verifiers, live
 RAW lineage, and cutover remain unverified.
+
+### Common source-lineage generation, copy and restore overlay (2027-01-01 KST)
+
+Actual approved read-only diagnostic at 00:58:55 KST completed with control
+stable, source generation 16, snapshot generation 25, pending journal
+false, three physical triggers, 16 roots and 38 pending RAW receipts.
+The current joint evidence (December 28, source generation 15) had one
+rebinding in each of ledger, fund units and reference data. All three
+writer digests matched and all three deployed restore digests did not.
+The actual deployed restore returned JOINT_CASH_BACKUP734_COMPONENT_DIGEST;
+an independent attempt using the *current* source returned
+CONFIRMED_JOINT_CLOSEOUT734_SOURCE. The temporary diagnostic file was
+removed and saved. No financial or provider action or operational change.
+
+The original writer's generation-rebind producer references the original
+archive, original source, current source, predecessor publication and
+midnight witness. It hashes the rebinding as part of each component proof.
+The previous normal restore both omitted this field from its digest and
+tried to restore the original archive as the rebound generation. Allowing
+either mismatch or substituting the current head would be incorrect.
+
+The uninstalled common overlay uses one canonical proof hash function for
+writer, original archive restore, existing direct archive validation and
+C46 historical diagnostics; direct archive policy guards are unchanged.
+For a normal midnight source rebind, it authenticates the exact original
+witness, original archive and old source, exact retained authorized plan,
+exact predecessor publication, reconstructs its successor using the
+original source publication function, independently calculates its
+predecessor rows, and confirms unchanged nonmarket component hashes.
+Rebind semantics are verified according to explicit original provenance,
+not by accepting multiple hashes or using a date/provider exception.
+Unknown schema, missing witness/publication/plan, changed component or
+wrong generation remain HELD.
+
+The existing active graph includes exact plan/RAW evidence. Only the
+exact predecessor publication is added as a leaf if not already present;
+the compact witness is carried in the existing evidence manifest.
+No recursive predecessor archive chain, new independent backup, trigger,
+approval policy or financial write. The leaf is valid only for a verified
+source lineage and is SHA-addressed for existing immutable copy reuse.
+The owner capture and budgeted graph use the existing read-only private
+source receipt lookup and pinned midnight witness. Restore uses only its
+own archived copies and the same verifier, not live AppData. C46 history
+audit invokes this verifier for joint evidence and salts the verifier
+identity to prevent reuse of older incomplete verification; no generic
+success Boolean may replace an actual original proof.
+
+The overlay must load after the prior writer/backup/owner and C46
+candidate modules. Original historical installation manifests and source
+records are not edited. The adjacent declaration manifest is a candidate
+inventory, not a live installation grant or operational fingerprint.
+Isolated tests include original/target generation replay, one external
+archive read, exact graph copy/restore, missing or changed evidence,
+historical verification cache and direct legacy compatibility. Actual
+availability of the predecessor publication and exact original witness
+for the observed December 28 record is not yet revalidated after this
+candidate change. Operational installation, RAW convergence, financial
+completion and unattended transition remain unverified.

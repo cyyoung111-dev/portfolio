@@ -866,3 +866,11 @@ test('recovery-only policy archives and restores the already-issued partial seal
  assert.equal(s.f.writes(),after);
 
 });
+
+if(!new URL(import.meta.url).searchParams.has('operatingPortable'))test('common lineage overlay retains strict preexisting direct archive graph without new witness or date exemption',()=>{
+ const f=fixture();vm.runInContext(readFileSync(new URL('./confirmed-c46-common-lineage734.gs.txt',import.meta.url),'utf8'),f.ctx);
+ const manifest=f.manifest(),after=f.writes(),r=f.read(manifest);
+ assert.equal(r.complete,true);assert.equal(r.readOnly,true);assert.equal(f.writes(),after);
+ assert.equal(manifest.payload.lineageWitnesses,undefined);
+ assert.ok(r.objects.some(x=>x.ref.sha===f.evidenceRef.sha));
+});

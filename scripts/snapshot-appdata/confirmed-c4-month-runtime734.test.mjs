@@ -3251,3 +3251,101 @@ test('C46 common index seed preserves every required work date and stores proof 
  assert.equal(make().readPreflightProof(hash('fake')),null);
  assert.ok(f.io.bytes(c(root))<=4096);
 });
+
+function commonLineageFixture(g,date='2026-12-17',previous='2026-12-16'){
+ const epoch='offline-common-lineage-734',cfg={epoch,projectId:'offline-project',cloudAppId:'offline-owner',packageSha:hash('package')},
+  c=g._confirmedInputCanonical_,h=x=>hash(c(x)),oldDate='2026-12-15',map=new Map(),external=new Map(),counts={read:0,write:0,predecessor:0,witness:0};
+ let id=0;
+ function record(kind,fields){const text=JSON.stringify({...cfg,kind,...fields}),sha=hash(text),ref={id:'offline-lineage-record-'+(++id),name:'portfolio-owner-'+epoch+'-'+kind+'-'+sha+'.json',sha};map.set(ref.id,{name:ref.name,text});return ref;}
+ const sourceData={ledger:[[oldDate,'buy','A','Domestic','005930',2,100,'주식','',0,'','','','trade-1']],nav:[],fundUnits:[],
+  closingPrices:[[oldDate,'005930','Domestic',110,'','KRX']],fx:[[oldDate,'USD',1400,'KMB','MAR_2026']],
+  referenceData:{codeRows:[['005930','Domestic','주식','','KRW','KRX']],settings:{}}};
+ const evidence=(data,d,revision)=>Object.fromEntries(Object.entries(data).map(([k,v])=>[k,{revision,schema:schema[k],origin:'synthetic',asOf:d,
+  marketDates:{KRX:k==='closingPrices'?d:null,US:k==='closingPrices'?d:null,FX:k==='fx'?d:null},confirmed:true,contentSha:h(v)}]));
+ const prior=g._prepareConfirmedSourcePublication_(sourceData,evidence(sourceData,oldDate,'original'),null,hash).bundle,oldSource=g._confirmedInputManifest_(prior,hash).source;
+ const data=clone(sourceData);data.closingPrices.push([previous,'005930','Domestic',120,'','KRX']);data.fx.push([previous,'USD',1401,'KMB','MAR_2026']);
+ const ev=evidence(data,previous,'predecessor'),next=g._prepareConfirmedSourcePublication_(data,ev,prior,hash),current=next.source;
+ const rows=g._makeConfirmedFinancialCalculator_()({kind:'DAILY_CLOSE',date:previous,calculationVersion:next.bundle.calculationVersion,
+  manifest:g._confirmedInputManifest_(next.bundle,hash).manifest,inputs:data}).rows;
+ assert.ok(rows.length);
+ const pub=record('publication',{ownerReviewed:true,sourceEvidenceVerified:true,expectedSource:oldSource,targetDates:[previous],data,evidence:ev});
+ const text=JSON.stringify({epoch,kind:'input',value:prior}),inputRef={id:'offline-lineage-input-object',name:'old-input.json',sha:hash(text)};
+ const payload={schema:1,epoch,current:{epoch,input:inputRef},evidence:{pending:false},objects:[{ref:inputRef,text}]},archiveSha=h(payload);
+ const archiveRef={id:'offline-lineage-archive-object',name:'portfolio-backup-'+epoch+'-'+archiveSha+'.json',sha:archiveSha};
+ external.set(archiveRef.id,{name:archiveRef.name,text:JSON.stringify({archiveSha,payload})});
+ const capturedAt=Date.parse(date+'T22:10:00+09:00'),midnight=Date.parse(date+'T00:00:00+09:00')+86400000;
+ const witness={...cfg,date,state:'MIDNIGHT_VERIFIED',startedAt:capturedAt,lastAt:midnight+1000,lastControlSha:hash('prior control'),coveredThrough:midnight+900000,
+  archiveSha,inputObjectSha:inputRef.sha,source:oldSource,witnessSha:hash('witness chain'),observedThrough:midnight+1000};
+ const planRef=record('market-source-plan',{scope:'SOURCE_COLLECTION_ONLY',ownerReviewed:true,jobs:[{kind:'CLOSE',handler:'runDailyPortfolioClose1900',runDayStatus:'OPEN',runDate:date,targetDate:date}]});
+ const controlSha=hash('control'),anchor={date,previousDate:previous,oldSource,currentSource:current,controlSha,publicationSha:pub.sha,
+  predecessorRowsSha:h(rows),archiveSha,witnessSha:h(witness),planSha:planRef.sha};
+ const continuity={verified:true,date,archiveSha,source:current,controlSha,coveredThrough:witness.observedThrough,proofSha:h(anchor)};
+ const keys=['ledger','fundUnits','referenceData'],components=Object.fromEntries(keys.map(k=>[k,{sha:prior.inputs[k].contentSha,asOf:prior.inputs[k].asOf}]));
+ const closeoutArchive={date,capturedAt,archiveRef,inputObjectSha:inputRef.sha,components,source:current,originalSource:oldSource,sourceRebinding:anchor};
+ const bytes='synthetic fx receipt',fxRef=record('kmb-fx-source',{rawSha:hash(bytes),base64:Buffer.from(bytes).toString('base64')});
+ const proofs={fx:{kind:'fx',date,status:'CHANGED_VERIFIED',refs:[fxRef],rebinding:[{...anchor,kind:'fx',basis:'EXISTING_CURRENT_GENERATION_EXACT_RECEIPT',originalReceiptSha:fxRef.sha,replaySha:h(data.fx)}]}};
+ proofs.fx.proofSha=g._commonJointComponentProofSha734_(hash,'fx',date,current,proofs.fx.refs,undefined,proofs.fx.rebinding);
+ for(const k of keys){const q={kind:k,date,status:'UNCHANGED_VERIFIED',refs:[archiveRef],rebinding:[{...anchor,kind:k,originalReceiptSha:archiveSha,replaySha:h([anchor.witnessSha,components[k].sha])}]};
+  q.proofSha=g._commonJointComponentProofSha734_(hash,k,date,current,q.refs,continuity.proofSha,q.rebinding);proofs[k]=q;}
+ const v={...cfg,kind:'joint-cash-evidence-734',date,source:current,controlSha,closeoutArchive,continuity,proofs,extractRefs:[fxRef]};
+ if(date!=='2026-12-17'){v.draftSha=hash('rolling draft');v.rollingPolicy=true;v.policyRef=record('joint-year-end-policy-734',{});}
+ const root=record('joint-cash-evidence-734',v);
+ const backup={read:r=>{counts.read++;const x=external.get(r.id);if(!x)throw Error('ABSENT');return x;},create:(name,text)=>{counts.write++;const ref={id:'offline-lineage-copy-'+(++id),name};external.set(ref.id,{name,text});return ref;}};
+ const lookup={publication:sha=>sha===pub.sha?{ref:pub,text:map.get(pub.id).text}:null,witness:sha=>sha===anchor.witnessSha?witness:null,plan:sha=>sha===planRef.sha?{ref:planRef,text:map.get(planRef.id).text}:null};
+ const io={hash,hashBase64:b64=>hash(Buffer.from(b64,'base64')),read:r=>map.get(r.id),resolveMarketReceipt:()=>null,
+  resolvePredecessorPublication:sha=>{counts.predecessor++;return sha===pub.sha?pub:null},resolveLineageWitness:(d,sha)=>{counts.witness++;return d===date&&sha===anchor.witnessSha?witness:null},assertStable:()=>true,roots:[root,planRef]};
+ return {g,c,h,cfg,root,planRef,v,backup,lookup,io,counts,witness,anchor,pub,map,external,current,oldSource};
+}
+
+function commonLineageVm(){
+ const g=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS')},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS')}});
+ for(const n of ['independent-writer-gate','confirmed-input-manifest','confirmed-source-publication','confirmed-financial-calculator','confirmed-portable-backup','confirmed-c46-common-lineage734'])vm.runInContext(load(n),g);
+ return g;
+}
+test('C46 common lineage original archive and predecessor independently replay on a regular rolling date',()=>{
+ const f=commonLineageFixture(commonLineageVm(),'2027-01-04','2026-12-24'),g=f.g;
+ const r=g._verifyJointCashBackupCloseout734_(f.cfg,f.v,f.backup,hash,f.lookup);
+ assert.equal(r.readOnly,true);assert.equal(r.originalSource.sourceGeneration,1);assert.equal(r.currentSource.sourceGeneration,2);assert.equal(f.counts.read,1);assert.equal(f.counts.write,0);
+ const broken=clone(f.v);broken.proofs.ledger.proofSha=hash('wrong');
+ assert.throws(()=>g._verifyJointCashBackupCloseout734_(f.cfg,broken,f.backup,hash,f.lookup),/COMPONENT_DIGEST/);
+ assert.throws(()=>g._verifyJointCashBackupCloseout734_(f.cfg,f.v,f.backup,hash,{...f.lookup,witness:()=>null}),/WITNESS/);
+ assert.throws(()=>g._verifyJointCashBackupCloseout734_(f.cfg,f.v,f.backup,hash,{...f.lookup,publication:()=>null}),/PREDECESSOR/);
+ assert.throws(()=>g._verifyJointCashBackupCloseout734_(f.cfg,f.v,f.backup,hash,{...f.lookup,plan:()=>null}),/PLAN/);
+});
+test('C46 common lineage retains exact predecessor leaf and witness in existing manifest and restores independently',()=>{
+ const f=commonLineageFixture(commonLineageVm()),g=f.g;
+ const plan=g._confirmedPortableEvidencePlan734_(f.cfg,f.io.roots,f.io);
+ assert.equal(plan.lineageWitnesses.length,1);assert.equal(plan.objects.filter(x=>x.lineagePredecessor).length,1);
+ assert.equal(f.counts.predecessor,1);assert.equal(f.counts.witness,1);
+ const result=g._writeConfirmedPortableEvidencePlan734_(f.cfg,hash('financial archive'),{source:f.current},f.backup,f.io,plan);
+ assert.equal(result.result.kind,'CONFIRMED_PORTABLE_EVIDENCE_VERIFIED');
+ const manifest=JSON.parse(f.external.get(result.ref.id).text),r=g._openConfirmedPortableEvidence734_(f.cfg,manifest,f.backup,{hash,hashBase64:f.io.hashBase64});
+ assert.equal(r.complete,true);assert.equal(r.readOnly,true);
+ const altered=clone(manifest);delete altered.payload.lineageWitnesses;altered.sha=f.h(altered.payload);
+ assert.throws(()=>g._openConfirmedPortableEvidence734_(f.cfg,altered,f.backup,{hash,hashBase64:f.io.hashBase64}),/WITNESS/);
+});
+test('C46 common lineage missing predecessor or changed witness cannot fabricate a completed plan or historical audit',()=>{
+ const f=commonLineageFixture(commonLineageVm()),g=f.g;
+ assert.throws(()=>g._confirmedPortableEvidencePlan734_(f.cfg,[f.root],{...f.io,resolvePredecessorPublication:()=>null}),/PREDECESSOR_UNAVAILABLE/);
+ assert.throws(()=>g._confirmedPortableEvidencePlan734_(f.cfg,[f.root],{...f.io,resolveLineageWitness:()=>({...f.witness,observedThrough:0})}),/WITNESS_UNAVAILABLE/);
+ const port=g._makeC46CommonHistoricalVerifier734_(f.cfg,{hash,readArchived:f.backup.read,lookupPredecessor:f.lookup.publication,lookupWitness:f.lookup.witness,lookupPlan:f.lookup.plan});
+ const record=f.map.get(f.root.id),ref={...f.root,lane:'HISTORY',sourceGeneration:f.current.sourceGeneration,sourceSha:f.current.manifestSha};
+ assert.equal(port(ref,record.text,{dependencySha:hash('dep')}).verified,true);
+ const incomplete=g._makeC46CommonHistoricalVerifier734_(f.cfg,{hash,readArchived:f.backup.read,lookupPredecessor:()=>null,lookupWitness:f.lookup.witness,lookupPlan:f.lookup.plan});
+ assert.equal(incomplete(ref,record.text,{dependencySha:hash('dep')}).verified,false);
+});
+
+test('C46 common lineage invalidates old audit receipts and cannot substitute generic verified history for joint proof',()=>{
+ const f=commonLineageFixture(commonLineageVm()),g=f.g,ref={...f.root,lane:'HISTORY',sourceGeneration:f.current.sourceGeneration,sourceSha:f.current.manifestSha};
+ const inventory={schema:'C46_LINEAGE_PAGE_V1',page:'test',refs:[ref]},dep=hash('dependencies');
+ const io={hash,verifyInventory:()=>true,verifyPrior:()=>true,versions:()=>[{id:ref.id,version:'1',dependencySha:dep}],
+  readExact:()=>({id:ref.id,name:ref.name,version:'1',text:f.map.get(ref.id).text}),
+  verifyOriginal:()=>({verified:true,readOnly:true,sourceGeneration:ref.sourceGeneration,sourceSha:ref.sourceSha,dependencySha:dep,proofSha:hash('generic')})};
+ const cfg={integration:'C46',verifierSha:hash('old code')};
+ const a=g._makeC46LineageAudit734_(io,cfg).audit(inventory);
+ assert.equal(a.receipt.complete,false);assert.equal(a.receipt.counts.HISTORY.waiting,1);
+ const actual=g._makeC46LineageAudit734_({...io,legacyConfig:f.cfg,commonHistoryPorts:{hash,readArchived:f.backup.read,lookupPredecessor:f.lookup.publication,lookupWitness:f.lookup.witness,lookupPlan:f.lookup.plan}},cfg);
+ const b=actual.audit(inventory,a.receipt);assert.equal(b.receipt.complete,true);assert.equal(b.reads,1);
+ const reused=actual.audit(inventory,b.receipt);assert.equal(reused.reads,0);assert.equal(reused.reused,1);
+ assert.notEqual(b.receipt.verifierSha,cfg.verifierSha);
+});
