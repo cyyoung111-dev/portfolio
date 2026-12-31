@@ -2698,3 +2698,118 @@ test('C45 transient renewal waits while independently valid existing lease conti
  f.auto.tick(f.event,f.deadline());assert.equal(f.metrics().renewals,n);
  f.advance(3600000);assert.equal(f.auto.tick(f.event,f.deadline()).status,'BLOCKED');
 });
+
+
+// C45 concrete physical persistence and exact reviewed source bridge.
+vm.runInContext(load('confirmed-c45-physical-connection734'),ctx);
+function c45PhysicalFixture(){
+ const epoch='candidate_C45_physical_123456',cfg={scope:'C45_ISOLATED734',epoch,projectId:'private-project',maxBytes:8192},g={approved:true};
+ let now=Date.parse('2026-12-30T09:00:00+09:00'),closed=false,denied=false,lostCreate=false,incomplete=false,serial=0;
+ const props=new Map(),files=new Map(),data=new Map(),stats={writes:0,creates:0,lookups:0,reads:0};
+ const ref=(kind,sha)=>({kind,sha,id:'file-'+sha});
+ const io={hash,bytes:t=>Buffer.byteLength(t),now:()=>now,projectId:()=>cfg.projectId,getProperty:k=>props.get(k)??null,setProperty:(k,v)=>{props.set(k,v);stats.writes++},atomic:fn=>fn(),
+  verifyScope:(g)=>g.approved===true&&!denied,verifyControlWrite:(p,e)=>!denied&&e.triggerUid==='control',
+  findExact:(name,parent)=>{stats.lookups++;return {complete:!incomplete,files:[...files.values()].filter(x=>x.name===name&&x.spaces.includes(parent))}},
+  create:(name,text,parent)=>{const id='marker-000000000000'+(++serial),f={id,name,trashed:false,spaces:[parent]};files.set(id,f);data.set(id,text);stats.creates++;if(lostCreate){lostCreate=false;throw Error('ACK_LOST')}return f},
+  readBytes:id=>{stats.reads++;return data.get(id)},ensureLocal:(r,t)=>{assert.equal(hash(t),r.sha);const q=ref(r.kind,r.sha);if(!data.has(q.id))data.set(q.id,t);return {verified:true,ref:q,text:data.get(q.id)}},
+  readLocal:r=>{stats.reads++;return data.get(r.id)},verifyRaw:r=>hash(r.text)===r.rawSha,verifyAttemptWriter:()=>!denied,verifyAttemptClosed:()=>closed,
+  verifyObservationReceipt:(r,restored,s,a)=>r.asset===s.asset&&r.attemptId===a.id&&hash(restored.text)===r.rawSha};
+ const api=ctx._makeC45PhysicalPersistence734_(io,cfg),date='2026-12-30',spec={asset:'005930',source:'NH',classId:'005930',sourceDate:date,date,contractSha:hash('contract'),calendarSha:hash('calendar')},context={date,generation:1,planSha:hash('plan')};
+ function packet(id=hash('attempt1')){
+  const key=hash(c([spec.asset,spec.source,spec.sourceDate,spec.classId,spec.contractSha,spec.calendarSha])),text='official exact fixture',rawSha=hash(text),
+   r={asset:spec.asset,source:spec.source,sourceDate:date,date,key,rawSha,contractSha:spec.contractSha,calendarSha:spec.calendarSha,attemptId:id,planGeneration:1,observedAt:now},
+   record={provider:r.source,asset:r.asset,sourceDate:date,effectiveDate:date,receiptSha:hash(c(r)),rawSha,encoding:'utf8',text};
+  const codec=ctx._makeC4RawPack734_({hash,bytes:t=>Buffer.byteLength(t),verifyRaw:io.verifyRaw,findVerifiedMember:()=>null,verifyMember:()=>false},{epoch,maxBytes:8192}),p=codec.plan([record]);
+  const packs=p.packs.map(z=>io.ensureLocal(z.ref,c(z.envelope)).ref),body={schema:'C45_RECEIPT_SET_V1',packs,receipts:[r],manifest:p.manifest,manifestSha:p.manifestSha},
+   t=c({epoch,kind:'rawReceiptSet',body}),receipt=io.ensureLocal({kind:'rawReceiptSet',sha:hash(t)},t).ref;
+  return {id,receipt,key,sourceDate:date,planGeneration:1,pack:packs[0]};
+ }
+ return {api,io,cfg,g,context,spec,packet,stats,props,files,data,advance:n=>now+=n,close:()=>closed=true,deny:()=>denied=true,lost:()=>lostCreate=true,incomplete:()=>incomplete=true};
+}
+test('C45 physical compact CAS stays in private candidate namespace and checks exact expected revision',()=>{
+ const f=c45PhysicalFixture(),r={schema:'C45_INDEX_ROOT_V1',epoch:f.cfg.epoch,revision:0,nextDue:0,index:{kind:'sourceReceipt',sha:hash('idx'),id:'file-'+hash('idx')}};
+ const a={...r,checksum:hash(c(r))};assert.equal(f.api.casRoot(null,a,f.g,'PLAN',{}),true);eq(f.api.readRoot(),a);assert.equal(f.stats.writes,1);
+ assert.equal(f.api.casRoot(null,a,f.g,'PLAN',{}),false);assert.equal(f.stats.writes,1);assert.ok([...f.props.keys()].every(k=>k.includes(f.cfg.epoch)));
+ f.deny();const b={...r,revision:1};assert.equal(f.api.casRoot(a,{...b,checksum:hash(c(b))},f.g,'PLAN',{}),false);
+});
+test('C45 attempt marker lost create acknowledgment, exact readback, no duplicate creation',()=>{
+ const f=c45PhysicalFixture(),p=f.packet();f.lost();assert.equal(f.api.saveAttempt(p.id,p,f.g,f.context),true);assert.equal(f.stats.creates,1);
+ assert.equal(f.api.saveAttempt(p.id,p,f.g,f.context),true);assert.equal(f.stats.creates,1);
+ const found=f.api.readAttempt(p.id,f.g,f.context),a={id:p.id,expires:f.io.now()+1000};const proof=f.api.verifyAttempt(found,a,f.spec,f.g,f.context);
+ assert.equal(proof.verified,true);assert.equal(proof.receipt.sha,p.receipt.sha);
+});
+test('C45 deterministic absence needs complete lookup and closed lease, not speculative retry',()=>{
+ const f=c45PhysicalFixture(),id=hash('missing'),a={id,expires:f.io.now()+1000};let v=f.api.readAttempt(id,f.g,f.context);
+ assert.equal(v.status,'ABSENT');assert.equal(f.api.verifyAbsence(a,f.spec,v,f.g,f.context),false);
+ f.advance(1000);assert.equal(f.api.verifyAbsence(a,f.spec,v,f.g,f.context),false);f.close();assert.equal(f.api.verifyAbsence(a,f.spec,v,f.g,f.context),true);
+ assert.equal(f.api.verifyAbsence(a,f.spec,{...v,lookupSha:hash('forged')},f.g,f.context),false);f.incomplete();assert.equal(f.api.readAttempt(id,f.g,f.context).status,'UNKNOWN');
+});
+test('C45 rejected scope and corrupted marker never create or confirm evidence',()=>{
+ const f=c45PhysicalFixture(),p=f.packet();assert.equal(f.api.saveAttempt(p.id,p,f.g,f.context),true);const marker=[...f.files.values()][0];f.data.set(marker.id,'invalid json');
+ const v=f.api.readAttempt(p.id,f.g,f.context);assert.equal(v.invalid,true);assert.equal(f.api.saveAttempt(p.id,p,f.g,f.context),false);assert.equal(f.stats.creates,1);
+ f.deny();assert.equal(f.api.saveAttempt(hash('other'),{...p,id:hash('other')},f.g,f.context),false);assert.equal(f.stats.creates,1);
+});
+test('C45 actual RAW bytes are independently checked when recovering exact physical marker',()=>{
+ const f=c45PhysicalFixture(),p=f.packet();f.api.saveAttempt(p.id,p,f.g,f.context);const v=f.api.readAttempt(p.id,f.g,f.context);
+ f.data.set(p.pack.id,'corrupted RAW');assert.equal(f.api.verifyAttempt(v,{id:p.id,expires:f.io.now()+1000},f.spec,f.g,f.context),null);
+});
+function c45SourceBridgeFixture(){
+ const f=c45PhysicalFixture(),calls={network:0,batches:0};let denied=false;
+ const io={hash,now:f.io.now,verifyQueryContract:()=>!denied,mapReviewedSpec:s=>({verified:true,classId:s.classId,spec:{...s,key:hash(c([s.asset,s.source,s.date,s.contractSha,s.calendarSha]))}}),
+  verifyBatchScope:(mapped,original,g,ctx,end)=>({verified:true,until:end}),
+  sourcePort:{batch(ss,end,consume,g){calls.batches++;consume(ss,s=>{calls.network++;return {status:200,value:100}})}},
+  parseExact:(s,r)=>{const text='original '+s.asset;return {verified:true,asset:s.asset,source:s.source,classId:s.classId,date:s.date,sourceDate:s.sourceDate,contractSha:s.contractSha,calendarSha:s.calendarSha,observedAt:f.io.now(),rawSha:hash(text),encoding:'utf8',text,receipt:{value:r.value}}},
+  verifyParsed:()=>true,verifyRaw:r=>hash(r.text)===r.rawSha};
+ const bridge=ctx._makeC45ReviewedSourceBridge734_(io,f.cfg);return {...f,bridge,calls,denyRoute:()=>denied=true};
+}
+test('C45 reviewed source adapter uses one authorized session and only acknowledged request closures',()=>{
+ const f=c45SourceBridgeFixture(),a={...f.spec,firstDue:f.io.now()-1000},b={...a,asset:'000660',classId:'000660'};
+ let observations=0;f.bridge.queryBatch([a,b],f.g,f.context,f.io.now()+10000,(s,request)=>{if(s.asset===a.asset){const r=request({id:hash('attempt')},f.io.now()+5000);assert.equal(f.bridge.verifyObservation(s,r,{},f.g,f.context).verified,true);observations++}});
+ assert.equal(f.calls.batches,1);assert.equal(f.calls.network,1);assert.equal(observations,1);
+});
+test('C45 source bridge denied contract never opens actual source session',()=>{
+ const f=c45SourceBridgeFixture();f.denyRoute();assert.equal(f.bridge.verifyQuery(f.spec,f.g,f.context),false);
+ assert.throws(()=>f.bridge.queryBatch([f.spec],f.g,f.context,f.io.now()+10000,()=>{}),/CONTRACT/);assert.equal(f.calls.batches,0);assert.equal(f.calls.network,0);
+});
+
+test('C45 bound candidate connects verified date issuer, physical marker, monthly state, old packed finance and view',()=>{
+ const f=c45PhysicalFixture(),date=f.spec.date,stamp=hash('ledger-root'),start=f.io.now(),g=f.g,event={role:'DISPATCH',triggerUid:'control'};
+ let head=null,net=0,commits=0,backup=[];const p={verified:true,sha:hash('policy'),from:start-1000,until:start+3*86400000,roles:{dispatch:'control',backup:'backup'},planRetryMs:60000,renewLeadMs:3600000};
+ const lease={refSha:hash('lease'),policySha:p.sha,until:start+6*3600000,renewAt:start+5*3600000};
+ f.io.verifyControlWrite=(p,e)=>e.triggerUid==='control';
+ const persist={...f.io,...f.api,beginInvocation(){}};
+ const host={verifySeed:()=>true,verifyIndexSeed:()=>true,verifyPlan:()=>true,verifyRouteRecovery:()=>false,
+  verifyPreparedIndex:()=>true,verifyPreparedControl:()=>true,verifyInputContinuity:()=>false,findVerifiedMember:()=>null,verifyMember:()=>false,resolveRawRef:()=>null,
+  financeWork:b=>{
+   const values={},refs=[];for(const i of b.items){const r=JSON.parse(persist.readLocal(i.proof)).body;values[i.spec.asset]=r.receipts[0].value;refs.push(i.proof,...r.packs)}
+   const inputs={ledger:[[date,'buy','','Domestic','005930',2,100,'주식','',0,'','','','trade-physical-1'],[date,'buy','','Fund','F00001',1,100,'펀드','',0,'','','','trade-physical-2']],
+    nav:[[date,'F00001','Fund',values.F00001,date,1000,values.F00001,'','HANWHA_2045_CRPE']],fundUnits:[['F00001','Fund','HANWHA_2045_CRPE',date,1000]],
+    closingPrices:[[date,'005930','Domestic',values['005930'],'','NH_CLOSE']],fx:[],referenceData:{codeRows:[['005930','Domestic','주식','','KRW','KRX'],['F00001','Fund','펀드','','KRW','KRX']],settings:{}}};
+   return {status:'READY',scope:'C4_ISOLATED734',verified:true,date,base:clone(head),migration:!head,workSha:hash(c([b.planSha,refs])),sourceRefs:refs,changes:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,{schema:schema[k],asOf:date,data:v}]))};
+  },verifyFinanceWork:(w,b)=>w.sourceRefs.length===4&&b.items.every(i=>i.state==='VERIFIED'),finishFinance:(r,w)=>c(r.head)===c(head)&&JSON.parse(persist.readLocal(head)).body.workSha===w.workSha,
+  financialPorts:{readHead:()=>clone(head),verifyWork:w=>w,verifyInput:(k,x)=>({verified:true,kind:k,component:x}),readHistoricalNavGroups:()=>({verified:true,refs:[]}),
+   commitHead:(a,b,o)=>{if(c(a)!==c(head))return false;head=clone(b);commits++;backup.push(o.backup);return true},nextBackup:()=>null,verifyExternalBatch:()=>[],ensureExternal:()=>null,readExternal:()=>null,commitBackup:()=>false,verifyRestoreManifest:()=>false},
+  planPorts:{readSchedule:ctx=>({status:'READY',cursorFrom:ctx.cursor,cursorTo:date,dates:[date],nextCheck:start+86400000,scheduleSha:hash('day')}),
+   verifySchedule:()=>true,readDemand:(d,inputStamp)=>({verified:true,date:d,inputStamp,demandSha:hash('demand'),financeVersion:hash('calc'),requirements:[{asset:'005930',classId:'005930',currency:'KRW'},{asset:'F00001',classId:'HANWHA_2045_CRPE',currency:'KRW'}]}),verifyDemand:()=>true,
+   resolveContract:(x,d)=>({verified:true,...x,date:d,sourceDate:d,source:x.asset==='005930'?'NH':'KOFIA',route:x.asset==='005930'?'nh':'nav',contractSha:hash(x.asset+'contract'),calendarSha:hash('calendar'),authorityGeneration:hash('scope'),session:'OPEN',firstDue:start-1000,retryMs:1000,costMs:1000}),
+   verifyContract:()=>true,readDate:()=>null,verifyReuse:()=>false,verifyBatchProof:()=>true},
+  controlPorts:{readPolicy:()=>p,verifyPolicy:()=>true,resolveGrant:()=>g,verifyGrant:()=>true,renewGrant:()=>null,verifyRenewal:()=>false,readInputStamp:()=>stamp,verifySeed:()=>true},
+  sourcePorts:{verifyQueryContract:()=>true,mapReviewedSpec:s=>({verified:true,classId:s.classId,spec:{...s,key:hash(c([s.asset,s.source,s.date]))}}),verifyBatchScope:(m,o,g,ctx,end)=>({verified:true,until:end}),
+   sourcePort:{batch(ss,end,consume){consume(ss,s=>{net++;return {status:200,value:s.asset==='005930'?120:110}})}},
+   parseExact:(s,r)=>{const text=c({asset:s.asset,date:s.date,value:r.value});return {verified:true,asset:s.asset,source:s.source,classId:s.classId,date:s.date,sourceDate:s.sourceDate,contractSha:s.contractSha,calendarSha:s.calendarSha,observedAt:f.io.now(),rawSha:hash(text),encoding:'utf8',text,receipt:{value:r.value}}},verifyParsed:()=>true}};
+ const bound=ctx._makeC45BoundCandidate734_(f.cfg,host,persist);
+ const seed={schema:'C45_MIGRATION_V1',pendingCount:0,rawCount:0,pendingSha:hash('pending'),rawSha:hash('raw'),financeSha:hash('finance'),backupSha:hash('backup'),displaySha:hash('display'),months:[],
+  control:{policySha:p.sha,lease,inputStamp:stamp,cursor:null,nextPlanAt:start,queue:null,queueDue:Number.MAX_SAFE_INTEGER}};
+ assert.equal(bound.prepare(g,seed,p,event).status,'PREPARED');
+ const deadline={hardEnd:start+60000,claimUntil:start+60000,leaseUntil:start+60000,saveReserveMs:10000,financeCostMs:1000};
+ const run=bound.tick(event,deadline);assert.equal(run.status,'CONTROLLED');assert.equal(net,2);assert.equal(commits,1);assert.equal(backup.length,1);
+ const reader=ctx._makeC4ReadApi734_({hash,authenticate:t=>t==='private',readHead:()=>head,readLocal:persist.readLocal,readMonthPointer:()=>null,readDividendsMonth:()=>null},{epoch:f.cfg.epoch});
+ const view=reader.request({token:'private',action:'LATEST'});assert.equal(view.view.latest.value,350);assert.equal(view.view.latest.pnl,50);
+ bound.tick(event,deadline);assert.equal(net,2);assert.equal(commits,1);
+});
+
+test('C45 verified same-invocation marker readback avoids redundant exact lookup',()=>{
+ const f=c45PhysicalFixture(),p=f.packet();f.api.saveAttempt(p.id,p,f.g,f.context);const n=f.stats.lookups;
+ assert.equal(f.api.readAttempt(p.id,f.g,f.context,{sameInvocationVerified:true}).status,'FOUND');assert.equal(f.stats.lookups,n);
+ f.api.clearAttemptLookups();assert.equal(f.api.readAttempt(p.id,f.g,f.context,{sameInvocationVerified:true}).status,'FOUND');assert.equal(f.stats.lookups,n+1);
+});

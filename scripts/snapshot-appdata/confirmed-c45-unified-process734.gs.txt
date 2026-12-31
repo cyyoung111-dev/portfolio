@@ -95,8 +95,8 @@ function _makeC45Unified734_(io,cfg,runtime){
    return true;
   }return false;
  }
- function reconcile(i,g,ctx){
-  const found=io.readAttempt(i.attempt.id,g,ctx);
+ function reconcile(i,g,ctx,sameCapture=false){
+  const found=io.readAttempt(i.attempt.id,g,ctx,{sameInvocationVerified:sameCapture});
   if(found?.status==='FOUND'){
    let v;try{v=io.verifyAttempt(found,i.attempt,i.spec,g,ctx)}catch(_){return {...i,state:'RECONCILE',nextDue:io.now()+Math.max(i.spec.retryMs,60000)}}
    if(v?.status==='UNKNOWN')return {...i,state:'RECONCILE',nextDue:io.now()+Math.max(i.spec.retryMs,60000)};
@@ -134,8 +134,8 @@ function _makeC45Unified734_(io,cfg,runtime){
   const receipt=put('rawReceiptSet',{schema:'C45_RECEIPT_SET_V1',packs:physical,receipts:[observation],manifest:pack.manifest,manifestSha:pack.manifestSha},g,'SOURCE',ctx);
   // Attempt locator is durable before the next outbound request. Lost ACK
   // is reconciled by the exact attempt, not by a new provider request.
-  try{io.saveAttempt(i.attempt.id,{receipt,planGeneration:ctx.generation,key:i.key,sourceDate:i.spec.sourceDate},g,ctx)}catch(_){}
-  return reconcile(i,g,ctx);
+  let saved=false;try{saved=io.saveAttempt(i.attempt.id,{receipt,planGeneration:ctx.generation,key:i.key,sourceDate:i.spec.sourceDate},g,ctx)===true}catch(_){}
+  return reconcile(i,g,ctx,saved);
  }
  function step(g,date,deadline){
   let x=get(date);if(!x)return {status:'NO_CHANGE'};
@@ -198,7 +198,7 @@ function _makeC45Unified734_(io,cfg,runtime){
     (typeof io.verifyInputContinuity!=='function'||io.verifyInputContinuity(b,control.inputStamp,g,ctx)!==true))return {status:'WAIT_UNTIL'};
   const w=io.financeWork(b,g,ctx);
   if(!w||io.verifyFinanceWork(w,b,g,ctx)!==true)return {status:'WAIT_UNTIL'};
-  const result=runtime.apply(w);
+  const result=runtime.apply(w,control.sameRun===true);
   if(!['COMMITTED','RECONCILED','NO_CHANGE'].includes(result?.status))return result;
   // Actual head/readback and exact proof binding must be verified by port;
   // repeated runtime.apply of the same work is an existing C4 no-op.
@@ -216,7 +216,7 @@ function _makeC45Unified734_(io,cfg,runtime){
    const again=[];for(const d of active){
     if(steps>=32||io.now()+deadline.saveReserveMs>=Math.min(deadline.hardEnd,deadline.leaseUntil,deadline.claimUntil))break;
     steps++;const source=step(g,d,deadline),end=Math.min(deadline.hardEnd,deadline.leaseUntil,deadline.claimUntil);
-    const f=num(deadline.financeCostMs)&&io.now()+deadline.financeCostMs+deadline.saveReserveMs<end?finance(g,d,{inputStamp:deadline.inputStamp}):{status:'WAIT_UNTIL'};
+    const f=num(deadline.financeCostMs)&&io.now()+deadline.financeCostMs+deadline.saveReserveMs<end?finance(g,d,{inputStamp:deadline.inputStamp,sameRun:true}):{status:'WAIT_UNTIL'};
     out.push({date:d,source:source.status,finance:f.status});
     if((source.routeHeld===true||source.status==='COMMITTED'&&source.body?.nextDue<=io.now()&&source.body.items.some(i=>i.state!=='VERIFIED'))&&!['COMMITTED','NO_CHANGE','READ_BACK'].includes(f.status))again.push(d);
    }active=again;
