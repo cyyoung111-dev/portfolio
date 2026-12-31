@@ -180,12 +180,17 @@ function _makeC45PhysicalPersistence734_(io,cfg){
   const prior=readProperty(k,schema);
   if(prior?.state==='ACTIVE'&&(prior.expires>n||io.verifyRunClosed(prior,event,n)!==true))return null;
   const body={schema,epoch:cfg.epoch,revision:(prior?.revision??-1)+1,state:'ACTIVE',uid:event.triggerUid,role:event.role,expires:until,
-   ...(cfg.idBinding?.schema==='C46_FIXED_ID_V1'&&event.role==='BACKUP'?
-    {fixedScope:h([cfg.projectId,cfg.candidateSha,cfg.epoch,cfg.externalFolderId,cfg.idBinding])}:{}),
+   ...(cfg.idBinding?.schema==='C46_FIXED_ID_V2'&&(event.role==='BACKUP'||cfg.idBinding.revokeDispatch===true)?
+    {...(event.role==='DISPATCH'?{exposure:'LOCAL',baseHead:event.baseHead,releaseSha:event.releaseSha}:{}),fixedScope:h([cfg.projectId,cfg.candidateSha,cfg.epoch,cfg.externalFolderId,cfg.idBinding])}:{}),
    ...(event.outerClaim?{outerClaim:event.outerClaim}:{}),
    token:h([cfg.epoch,event.triggerUid,prior?.revision??-1,n,until])},next={...body,checksum:h(body)};
   try{if(!casProperty(k,schema,prior,next,()=>io.verifyRunPermit(event,deadline,io.now())===true))return null;}catch(_){return null}
   return next;
+ }
+ function markProvider(event,run,deadline){
+  if(run.exposure!=='LOCAL')return run;
+  const {checksum,...v}=run,body={...v,revision:v.revision+1,exposure:'PROVIDER'},next={...body,checksum:h(body)};
+  return casProperty(runKey(event),run.schema,run,next,()=>io.verifyRunPermit(event,deadline,io.now())===true)?next:null;
  }
  function releaseRun(event,run,deadline){
   const k=runKey(event),schema='C46_RUN_LEASE_V1',prior=readProperty(k,schema);
@@ -195,7 +200,7 @@ function _makeC45PhysicalPersistence734_(io,cfg){
   // No authority is extended and no source/financial write is performed.
   return casProperty(k,schema,prior,next,()=>prior.uid===event.triggerUid&&prior.token===run.token);
  }
- return {readRoot,casRoot,readControl,casControl,readAttempt,saveAttempt,saveCaptureIntent,recoverCapture,verifyAbsence,verifyAttempt,claimRun,releaseRun,clearAttemptLookups:()=>lookups.clear()};
+ return {readRoot,casRoot,readControl,casControl,readAttempt,saveAttempt,saveCaptureIntent,recoverCapture,verifyAbsence,verifyAttempt,claimRun,markProvider,releaseRun,clearAttemptLookups:()=>lookups.clear()};
 }
 
 // GAS constructor: invokes only when an explicitly approved candidate is

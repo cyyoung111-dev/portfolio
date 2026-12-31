@@ -193,6 +193,11 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
    validFrom:contract(s).contract.validFrom,validUntil:contract(s).contract.validUntil,method:contract(s).contract.method??null,closed:contract(s).calendar.closed??[]}}),
   verifyBatchScope:(specs,original,g,x,limit)=>{
    if(!same(g,active)||!original.every(query))return null;
+   if(run?.exposure==='LOCAL'){
+    const next=persist.markProvider(event,run,deadline);
+    if(!next)return null;
+    run=next;physical.bindRun(run,outer);
+   }
    const requested=specs.map(s=>[s.key,s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,s.firstDue,s.earliestObservation??s.firstDue,null]);
    const grant={verified:true,scope:'C42_EXACT_SOURCE_ONLY',grantSha:g.refSha,planSha:x.planSha,releaseSha:cfg.candidateSha,
     until:Math.min(end,limit,...original.map(s=>contract(s).contract.until))};
@@ -466,6 +471,9 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
    return planned;
   },verifyPlanBatch:b=>b===planned&&live()&&b.plans.every(admitted)
  },cfg,engine);
+ if(role==='DISPATCH'&&cfg.idBinding?.revokeDispatch===true){
+  event={...event,baseHead:physical.readHead(),releaseSha:env.hash(pin)};
+ }
  run=persist.claimRun(event,deadline);
  if(!run)throw Error('C46_INNER_CLAIM_HELD');
  try{

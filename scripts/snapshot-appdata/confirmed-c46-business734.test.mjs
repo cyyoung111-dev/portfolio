@@ -252,7 +252,7 @@ for(const variant of ['normal','interrupt','mixed','absent','reuse','ids'])test(
  };
  replace('index',{index:f.put('sourceReceipt',{schema:'C45_INDEX_V1',months:[],routes:[],archive:null,previous:null}),nextDue:Number.MAX_SAFE_INTEGER,rawDue:Number.MAX_SAFE_INTEGER});
  replace('control',{nextPlanAt:0});
- if(variant==='ids')fixedIdFixture(f);
+ if(variant==='ids'){fixedIdFixture(f);f.cfg.idBinding.revokeDispatch=true;f.pin()}
  vm.runInContext(load('owner-nh-operating-wire734'),f.x);
  f.db.set('NH_LIBRARY_OWNER_BINDING734',f.c({enabled:true,reviewed:true,consumerSha:f.h('consumer')}));
  f.db.set('NH_LIBRARY_OWNER_PROOF734',f.h('proof'));
@@ -472,7 +472,7 @@ function fixedIdFixture(f=seeded()){
  };
  const previous={readProofs:()=>[],commitProof:()=>true},plain=x._makeC4GasStorageTransport734_(cfg,previous);
  const inventory=[...files.values()].filter(v=>v.meta.name.startsWith('portfolio-c4-')).map(v=>({parent:app,id:v.meta.id,name:v.meta.name,sha:hash(v.text)}));
- cfg.idBinding={schema:'C46_FIXED_ID_V1',seedSha:h(inventory)};
+ cfg.idBinding={schema:'C46_FIXED_ID_V2',seedSha:h(inventory)};
  const seed=x._c46IdSeed734_(cfg,inventory,plain);
  for(const [k,v] of Object.entries(seed))db.set(k,v);
  f.pin();
@@ -521,7 +521,7 @@ test('fixed Drive ID duplicate batch and access rejection never publish',()=>{
  assert.throws(()=>a.ensureLocal(...args),/403/);
 });
 test('fixed Drive ID sealed bucket survives restart and rejects archive corruption',()=>{
- const f=fixedIdFixture(),a=f.client(),cfg=f.cfg,ns=f.h([cfg.projectId,cfg.epoch,cfg.externalFolderId,cfg.idBinding.seedSha]);
+ const f=fixedIdFixture(),a=f.client(),cfg=f.cfg,ns=f.h([cfg.idBinding.schema,cfg.projectId,cfg.epoch,cfg.externalFolderId,cfg.idBinding.seedSha]);
  const items=[];
  for(let j=0;items.length<18&&j<2000;j++){
   const args=f.data(j),name='portfolio-c4-'+cfg.epoch+'-rawPack-'+args[0].sha+'.json';
@@ -563,4 +563,76 @@ test('fixed Drive ID expired capability between mint and intent cannot write',()
  api.generateIds=q=>{const issued=orig(q);f.rotate();return issued};
  assert.throws(()=>client.ensureLocal(...f.data(52)),/FENCED/);
  assert.equal(f.stats.creates.length,0);
+});
+
+test('indexed ID reviewed migration 2500 records, cold lookups and idle costs',()=>{
+ const f=fixedIdFixture(),{cfg,x,files,inventory,app,plain}=f;
+ const all=inventory.slice(),inputs=[];
+ for(let i=0;i<2500;i++){
+  const args=f.data(i),[r,text]=args,name='portfolio-c4-'+cfg.epoch+'-rawPack-'+r.sha+'.json',id=f.h(name);
+  files.set(id,{text,meta:{id,name,trashed:false,spaces:[app]}});
+  inputs.push(args);all.push({name,parent:app,id,sha:r.sha});
+ }
+ cfg.idBinding={schema:'C46_FIXED_ID_V2',seedSha:f.h(all),exclusiveNames:true};
+ let pages=0;
+ const slots=x._c46IdSeed734_(cfg,all,{...plain,seedPage({name,text}){
+  const id=f.h(name);pages++;files.set(id,{text,meta:{id,name,trashed:false,spaces:[app]}});return id;
+ }});
+ for(const [k,v] of Object.entries(slots)){assert.ok(v.length<=8000);f.db.set(k,v)}
+ f.pin();
+ const counts={get:0,list:0,media:0,create:0};
+ for(const [o,k,n] of [[x.Drive.Files,'get','get'],[x.Drive.Files,'list','list'],[x.UrlFetchApp,'fetch','media'],[x.Drive.Files,'create','create']]){
+  const old=o[k];o[k]=(...args)=>{counts[n]++;return old(...args)};
+ }
+ const sample=()=>{const result={...counts};for(const k in counts)counts[k]=0;return result};
+ for(const i of [0,1234,2499]){
+  assert.ok(f.client().ensureLocal(...inputs[i]).verified);
+  assert.deepEqual(sample(),{get:3,list:0,media:3,create:0});
+ }
+ const a=f.client(),args=f.data('new');assert.ok(a.ensureLocal(...args).verified);
+ const fresh=sample();assert.deepEqual(fresh,{get:2,list:0,media:3,create:1});
+ assert.ok(a.ensureLocal(...args).verified);const hot=sample();
+ assert.deepEqual(hot,{get:1,list:0,media:1,create:0});
+ assert.equal(f.run('DISPATCH').dispatch.out[0].finance,'COMMITTED');sample();
+ assert.equal(f.run('DISPATCH').dispatch.status,'IDLE');const idle=sample();
+ assert.deepEqual(idle,{get:0,list:0,media:0,create:0});
+ console.log({pages,fresh,hot,idle});
+});
+test('indexed ID unsubmitted locator after CAS resumes once, ambiguous metadata holds',()=>{
+ const f=fixedIdFixture(),a=f.client(),id=f.h('pre'),n='portfolio-c4-'+f.cfg.epoch+'-attempt-'+id+'.json';
+ const t=f.c({epoch:f.cfg.epoch,attemptId:id}),set=f.db.set.bind(f.db);
+ f.db.set=(k,v)=>{set(k,v);if(k.startsWith('portfolio_c46_ids_'))f.rotate()};
+ assert.throws(()=>a.create(n,t,f.app),/FENCED/);
+ assert.equal(f.stats.creates.length,0);f.db.set=set;
+ const b=f.client(),q=b.findExact(n,f.app);
+ assert.equal(b.readBytes(q.files[0].id),t);assert.equal(f.stats.creates.length,1);
+ f.x.Drive.Files.list=()=>({files:[]});
+ for(const code of [401,403,404,500]){
+  f.x.Drive.Files.get=()=>{throw Error(String(code))};
+  assert.throws(()=>b.findExact(n,f.app),new RegExp(String(code)));
+ }
+ assert.equal(f.stats.creates.length,1);
+});
+test('indexed ID dispatch interruption after financial CAS reconciles without republishing',()=>{
+ const f=fixedIdFixture();f.cfg.idBinding.revokeDispatch=true;f.pin();
+ const save=f.db.set.bind(f.db),k=f.base+'run_DISPATCH',financial='portfolio_c4_'+f.cfg.epoch+'_control';
+ let commits=0,interrupt=true;
+ f.db.set=(key,v)=>{
+  if(key===financial)commits++;
+  if(interrupt&&commits&&(key===f.base+'index'||key===k))throw Error('STOP');
+  return save(key,v);
+ };
+ assert.throws(()=>f.run('DISPATCH'));interrupt=false;
+ const head=f.getHead(),prior=JSON.parse(f.db.get(k)),{checksum,...body}=prior;
+ assert.equal(commits,1);assert.equal(prior.exposure,'LOCAL');
+ f.advance(151000);
+ f.write('run_DISPATCH',{...body,exposure:'PROVIDER'});
+ assert.equal(f.run('DISPATCH').status,'BUSY_OR_HELD');
+ save(k,f.c(prior));
+ const effect=f.db.get(f.base+'effect');assert.ok(effect);
+ save(f.base+'effect','{}');assert.equal(f.run('DISPATCH').status,'BUSY_OR_HELD');
+ save(f.base+'effect',effect);
+ const r=f.run('DISPATCH');assert.notEqual(r.status,'BUSY_OR_HELD');
+ assert.equal(commits,1);assert.deepEqual(f.getHead(),head);
+ assert.equal(f.run('DISPATCH').dispatch.status,'IDLE');
 });

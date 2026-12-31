@@ -141,6 +141,12 @@ function _c46NativeFinancial734_(cfg,roles,route,transport,checks){
    const old=readControl();
    if(!live(role)||!same(old??{schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null,backedReceipt:null},a)||
      checks.verifyLocalFence(role,run)!==true||Date.now()>=run.expires)return false;
+   if(role==='DISPATCH'&&run.exposure==='LOCAL'){
+    const k=base+'c45_effect',intent=c({token:run.token,claim:run.outer,base:a.head,next:b.head});
+    if(bytes(intent)>4000)return false;
+    props.setProperty(k,intent);
+    if(props.getProperty(k)!==intent||!live(role)||checks.verifyLocalFence(role,run)!==true)return false;
+   }
    try{props.setProperty(key,text)}catch(e){if(props.getProperty(key)!==text)throw e;}
    return props.getProperty(key)===text;
   }finally{lock.releaseLock();}
@@ -197,7 +203,7 @@ function _c46Callback734_(role,event,original){
    const raw=PropertiesService.getScriptProperties().getProperty('portfolio_c4_'+cfg.epoch+'_c45_run_'+r);
    if(!raw||proof?.id!==a.id||!proof.token)return false;
    const {checksum,...v}=JSON.parse(raw);
-   return v.schema==='C46_RUN_LEASE_V1'&&v.outerClaim===a.id&&v.role===r&&v.uid===event.triggerUid&&v.epoch===cfg.epoch&&v.token===proof.token&&(v.state==='CLOSED'||r==='BACKUP'&&v.state==='REVOKED'&&input.revoked===checksum)&&
+   return v.schema==='C46_RUN_LEASE_V1'&&v.outerClaim===a.id&&v.role===r&&v.uid===event.triggerUid&&v.epoch===cfg.epoch&&v.token===proof.token&&(v.state==='CLOSED'||v.state==='REVOKED'&&input.revoked===checksum)&&
     checksum===input.hashText(_confirmedInputCanonical_(v));
   }
  },{...cfg,roles:input.roles});
@@ -309,28 +315,57 @@ function _c46ReviewedOwnerInputs734_(role,event,start){
  const installed=_confirmedInstalledPorts_();
  if(typeof installed.ownerIo?.c46!=='function'||c(installed.cfg)!==c(legacyCfg))fail('PRIVATE_BUSINESS_PORTS_REQUIRED');
  const host=installed.ownerIo.c46(rec,state,control,pin);
- // A revoked BACKUP is not a completion receipt. Only reclaim its execution
+ // A revoked lease is not a completion receipt. Only reclaim its execution
  // capability. Resume from the independently validated backup cursor.
  let revoked=null;
- if(role==='BACKUP'&&state.claims.BACKUP&&cfg.idBinding?.schema==='C46_FIXED_ID_V1'&&cfg.idBinding.revokeBackup===true){
-  const k=base+'run_BACKUP',old=env.get(k),prior=JSON.parse(old||'null');
+ const dispatch=role==='DISPATCH';
+ if(state.claims[role]&&cfg.idBinding?.schema==='C46_FIXED_ID_V2'&&
+   (dispatch?cfg.idBinding.revokeDispatch===true:role==='BACKUP'&&cfg.idBinding.revokeBackup===true)){
+  const k=base+'run_'+role,old=env.get(k),prior=JSON.parse(old||'null');
   if(prior&&['ACTIVE','REVOKED'].includes(prior.state)){
    const {checksum,...v}=prior,scope=hash([cfg.projectId,cfg.candidateSha,cfg.epoch,cfg.externalFolderId,cfg.idBinding]);
    const grant=_c46NativeTerms734_(env,legacyCfg,rec,state,control).current;
    if(v.schema==='C46_RUN_LEASE_V1'&&v.epoch===cfg.epoch&&v.role===role&&v.uid===event.triggerUid&&
-    v.outerClaim===state.claims.BACKUP.id&&v.fixedScope===scope&&c(prior)===old&&checksum===hash(v)&&
+    v.outerClaim===state.claims[role].id&&v.fixedScope===scope&&c(prior)===old&&checksum===hash(v)&&
     Number.isSafeInteger(v.expires)&&v.expires<=now&&Number.isSafeInteger(v.revision)&&v.revision>=0&&
     /^[a-f0-9]{64}$/.test(v.token)&&grant.operations.includes(role)&&grant.from<=now&&grant.until>now){
+    const financeKey='portfolio_c4_'+cfg.epoch+'_control',finance=env.get(financeKey),effect=dispatch?env.get(base+'effect'):null;
+    // Only local, single-commit runs can be fenced. No provider attempt
+    // or unknown branch is inferred from an absent response.
+    function reconciled(){
+     if(!dispatch)return true;
+     if(v.exposure!=='LOCAL'||v.releaseSha!==env.hash(pin)||!v.baseHead||!finance)return false;
+     const ctrl=JSON.parse(finance),head=ctrl.head;
+     if(ctrl.schema!=='C4_CONTROL_V1'||!head||!grant.operations.includes('FINANCE'))return false;
+     const transport=_makeC4GasStorageTransport734_(cfg,{readProofs:()=>[],commitProof:()=>false,
+      beforeCreate:()=>false,generation:()=>null});
+     const storage=_makeC4Storage734_(transport,cfg);
+     function read(ref){
+      const name='portfolio-c4-'+cfg.epoch+'-'+ref.kind+'-'+ref.sha+'.json';
+      const q=transport.findExact(name,'appDataFolder');
+      if(!q.complete||q.files.length!==1||q.files[0].id!==ref.id)fail('REVOKE_REF');
+      return JSON.parse(storage.readLocal(ref,true)).body;
+     }
+     const m=read(head);
+     if(head.kind!=='monthCommit'||!m.published||!m.display||read(m.display).date!==m.date)return false;
+     if(c(head)===c(v.baseHead))return true;
+     if(effect!==c({token:v.token,claim:v.outerClaim,base:v.baseHead,next:head}))return false;
+     if(!m.previous||c(m.previous)!==c(v.baseHead)||!m.workSha||!m.sourceRefs?.length)return false;
+     const prior=read(v.baseHead);
+     return prior.date<m.date&&prior.workSha!==m.workSha;
+    }
+    if(reconciled()){
     const lock=LockService.getScriptLock();
     if(lock.tryLock(100))try{
      if(env.get(k)===old&&env.get(key)===pin&&c(store.read())===raw&&env.get(base+'control')===c(control)&&
-      env.get(base+'index')===c(index)&&env.now()<Math.min(grant.until,hardEnd)){
+      env.get(base+'index')===c(index)&&(!dispatch||env.get(financeKey)===finance&&env.get(base+'effect')===effect)&&env.now()<Math.min(grant.until,hardEnd)){
       const body=v.state==='ACTIVE'?{...v,state:'REVOKED',revision:v.revision+1,revokedAt:now,priorSha:checksum}:v;
       const text=c({...body,checksum:hash(body)});
       if(v.state==='ACTIVE')props.setProperty(k,text);
       if(env.get(k)===text&&body.revokedAt>=v.expires&&body.revokedAt<=now&&/^[a-f0-9]{64}$/.test(body.priorSha))revoked=hash(body);
      }
     }finally{lock.releaseLock()}
+    }
    }
   }
  }
