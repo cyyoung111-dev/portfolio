@@ -1,0 +1,152 @@
+// Private candidate only. No bootstrap on missing configuration, no timer creation.
+function _c46NativeRouteStore734_(cfg,roles){
+ const c=_confirmedInputCanonical_,props=PropertiesService.getScriptProperties();
+ // One project key across releases. An epoch-specific key could admit two Writers.
+ const key='portfolio_c46_operating_route_v1';
+ if(!cfg?.projectId||cfg.projectId!==ScriptApp.getScriptId())throw Error('C46_ROUTE_PROJECT');
+ const names={DISPATCH:'runConfirmedC15Dispatcher734',BACKUP:'runConfirmedPortableBackup2230',CONTROL:'ownerRefreshSingleWriterClock734'};
+ const physical=_snapshotGasOwnerTriggerInventory_();
+ if(physical.length!==3||Object.keys(names).some(k=>physical.filter(t=>t.handler===names[k]&&t.uid===roles[k]&&t.eventType==='CLOCK').length!==1))
+  throw Error('C46_ROUTE_INVENTORY');
+ function read(){
+  const raw=props.getProperty(key),s=JSON.parse(raw||'null');
+  if(!s||c(s)!==raw||s.projectId!==cfg.projectId||s.epoch!==cfg.epoch||s.candidateSha!==cfg.candidateSha||c(s.roles)!==c(roles))
+   throw Error('C46_ROUTE_UNBOUND');
+  return s;
+ }
+ // On rare mode changes only, pin the whole local store before reviewing
+ // the owner grant. This includes the legacy approval, candidate index,
+ // lease, both financial heads and any retained pointers. Never log it.
+ let fence=null;
+ function pin(authority){
+  fence=null;
+  if(!Number.isSafeInteger(authority?.until)||authority.until<=Date.now())return false;
+  const all=props.getProperties();
+  for(const role of ['DISPATCH','BACKUP']){
+   const lease=all['portfolio_c4_'+cfg.epoch+'_c45_run_'+role];
+   if(lease!==undefined&&JSON.parse(lease)?.state!=='CLOSED')return false;
+  }
+  fence={until:authority.until,expected:c(all)};return true;
+ }
+ function cas(before,next){
+  const expected=c(before),text=c(next);
+  if(next.revision!==before.revision+1||Utilities.newBlob(text).getBytes().length>8000)return false;
+  const lock=LockService.getScriptLock();if(!lock.tryLock(100))return false;
+  try{
+   if(c(read())!==expected)return false;
+   if(before.mode!==next.mode){
+    const f=fence;fence=null;
+    if(!f||c(props.getProperties())!==f.expected||Date.now()>=f.until)return false;
+   }
+   // A delayed acknowledgement is not a reason to repeat a callback.
+   try{props.setProperty(key,text)}catch(e){if(props.getProperty(key)!==text)throw e;}
+   return props.getProperty(key)===text;
+  }finally{lock.releaseLock();}
+ }
+ return {read,cas,pin,now:()=>Date.now()};
+}
+
+// Per-invocation locator cache only. A cache miss forces full storage readback.
+// Never used as a durable backup ACK or as a substitute for independent restore.
+function _c46NativeProofPort734_(cfg){
+ const saved=new Map(),c=_confirmedInputCanonical_;
+ return {readProofs:refs=>refs.map(r=>saved.get(c(r))).filter(Boolean).map(p=>JSON.parse(p)),
+  commitProof(p){
+   if(!p?.ref||p.sha!==p.ref.sha||!p.externalId||!p.version||!p.folder||p.folder!==cfg.externalFolderId)return false;
+   const key=c(p.ref);if(saved.size>=64&&!saved.has(key))saved.delete(saved.keys().next().value);
+   saved.set(key,c(p));return saved.get(key)===c(p);
+  }};
+}
+
+// Native receipt identity is independent of backup membership. Read each
+// immutable object once, even if several retained results share one raw file.
+function _c46ReadRetained734_(legacyCfg,evidence){
+ const c=_confirmedInputCanonical_,objects=new Map(),ids=new Map(),seen=new Set(),out=[];
+ function get(ref){
+  const kind=_confirmedPortableEvidenceKind734_(legacyCfg,ref),old=objects.get(ref.sha);
+  if(old&&old.identity!==c(ref)||ids.has(ref.id)&&ids.get(ref.id)!==ref.sha)throw Error('C46_PIN_COLLISION');
+  if(old)return old;
+  const file=evidence.read(ref);
+  if(file?.name!==ref.name)throw Error('C46_PIN_NAME');
+  const {v}=_confirmedPortableEvidenceBody734_(legacyCfg,ref,file.text,evidence);
+  const x={identity:c(ref),kind,rawSha:v.meta?.rawSha};
+  if(kind!=='market-raw')x.value=v;
+  ids.set(ref.id,ref.sha);objects.set(ref.sha,x);return x;
+ }
+ for(const {jobSha,ref} of evidence.pendingMarketReceipts){
+  if(!/^[a-f0-9]{64}$/.test(jobSha)||seen.has(c([jobSha,ref])))throw Error('C46_PIN_DUPLICATE');
+  seen.add(c([jobSha,ref]));
+  const {kind,value:v}=get(ref);
+  if(!_confirmedEvidenceReceiptBinding734_(kind,v,ref,jobSha,evidence))throw Error('C46_PIN_BINDING');
+  const raw=[];
+  if(kind==='market-source-result')for(const entry of v.result.retained??[]){
+   const r=JSON.parse(entry.ref),x=get(r);
+   if(x.kind!=='market-raw'||x.rawSha!==entry.rawSha)throw Error('C46_PIN_RAW');
+   raw.push([r,x.rawSha]);
+  }
+  const type=_confirmedEvidenceReceiptOnly734_(kind,v)?'RESULT_ONLY':kind==='market-source-result'?'RETAINED':'STANDALONE';
+  out.push({jobSha,ref,type,raw});
+ }
+ return out;
+}
+
+// Financial commit and independent backup use the same physical C4 control.
+// The inner run lease and the outer claim must both be live at the actual CAS.
+function _c46NativeFinancial734_(cfg,roles,route,transport,checks){
+ const props=PropertiesService.getScriptProperties(),base='portfolio_c4_'+cfg.epoch+'_',key=base+'control';
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hash=transport.hash;
+ const bytes=t=>Utilities.newBlob(t).getBytes().length;
+ let storage,run=null;
+ function read(r){
+  const t=storage.readLocal(r),x=JSON.parse(t);
+  if(hash(t)!==r.sha||x.kind!==r.kind||x.epoch!==cfg.epoch||c(x)!==t)throw Error('C46_FINANCIAL_READ');
+  return x.body;
+ }
+ function readControl(){return JSON.parse(props.getProperty(key)??'null')}
+ function live(role){
+  if(!run||run.role!==role||run.uid!==roles[role]||run.expires<=Date.now())return false;
+  const s=route.read(),raw=props.getProperty(base+'c45_run_'+role);
+  if(s.mode!=='C46'||!s.binding||!run.outer||s.claims[role]?.id!==run.outer||!raw)return false;
+  const {outer,...lease}=run;
+  return c(lease)===raw&&lease.state==='ACTIVE'&&lease.epoch===cfg.epoch;
+ }
+ function casControl(a,b){
+  const role=same(a.head,b.head)?'BACKUP':'DISPATCH',text=c(b);
+  if(bytes(text)>8000||!live(role)||checks.verifyFinancialFence(role,a,b,run)!==true)return false;
+  const lock=LockService.getScriptLock();if(!lock.tryLock(100))return false;
+  try{
+   const old=readControl();
+   if(!live(role)||!same(old??{schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null,backedReceipt:null},a)||
+     checks.verifyLocalFence(role,run)!==true||Date.now()>=run.expires)return false;
+   try{props.setProperty(key,text)}catch(e){if(props.getProperty(key)!==text)throw e;}
+   return props.getProperty(key)===text;
+  }finally{lock.releaseLock();}
+ }
+ const ctrl=_makeC4Control734_({hash,bytes,readControl,casControl,readCommit:read,readPage:read,
+  putPage:body=>{
+   if(!live('BACKUP'))throw Error('C46_PAGE_FENCE');
+   const text=c({epoch:cfg.epoch,kind:'backupQueue',body});
+   return storage.ensureLocal({kind:'backupQueue',sha:hash(text)},text).ref;
+  },
+  verifyCommitScope:(a,b,s)=>live('DISPATCH')&&read(b).workSha===s.workSha&&checks.verifyCommitScope(a,b,s)===true
+ },{pageSize:8,requireReceipt:true,windows:true});
+ storage=_makeC4Backup734_(transport,ctrl,{...cfg,windows:true,cacheReadBytes:2000000});
+ return {...checks,...storage,readHead:ctrl.readHead,commitHead:ctrl.commitHead,
+  bindRun(lease,id){run=lease?{...lease,outer:id}:null;storage.beginInvocation();}};
+}
+
+// Only a reviewed private binding may supply the policy/contract inputs.
+// Missing bootstrap, invalid inventory or an uncertain claim never falls back.
+function _c46Callback734_(role,event,original){
+ if(typeof _c46ReviewedOwnerInputs734_!=='function')throw Error('C46_OWNER_INPUTS_REQUIRED');
+ const start=Date.now(),{cfg,legacyCfg,host,deadline}=_c46ReviewedOwnerInputs734_(role,event,start);
+ const op=host.operatingRoute;
+ const legacy=(r,e,d,b,id)=>{
+  if(r!==role||e!==event||b!==null)throw Error('C46_CALLBACK_IDENTITY');
+  const result=original(e);
+  return {result,closeProof:op.legacyCloseProof(r,e,id,result)};
+ };
+ const bound=_makeC46GasCommonCandidate734_(legacyCfg,cfg,{...host,operatingRoute:{...op,legacy}});
+ const result=bound.operatingRoute.run(role,event,deadline);
+ return result.status==='EXECUTED'?result.outcome:result;
+}

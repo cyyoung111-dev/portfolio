@@ -303,7 +303,19 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
   verifySeed:integrated?(seed,g)=>host.verifySeed(seed,g,preparationProof):host.verifySeed,verifyPlan:host.verifyPlan,verifyRouteRecovery:host.verifyRouteRecovery,
   financeWork:host.financeWork,verifyFinanceWork:host.verifyFinanceWork,finishFinance:host.finishFinance,verifyInputContinuity:host.verifyInputContinuity,
   findVerifiedMember:host.findVerifiedMember,verifyMember:host.verifyMember,resolveRawRef:host.resolveRawRef},cfg,runtime);
- const issuer=_makeC45PlanIssuer734_({...host.planPorts,hash:persist.hash},cfg,engine);
+ // A reviewed schedule cannot replace the admitted predecessor with a
+ // caller projection. Read the immutable date page from the same index.
+ const planPorts=common&&!persistenceOverride?{...host.planPorts,readDate(date,p,g){
+  if(typeof host.readArchivedMonth!=='function'||host.verifyScope(g,{epoch:cfg.epoch,scope:cfg.scope,op:'SOURCE',context:{date}},persist.now())!==true)
+   throw Error('C46_PLAN_DATE_SCOPE');
+  const ref=index.readPointer(date);
+  if(!ref)return null;
+  const text=persist.readLocal(ref),doc=JSON.parse(text);
+  if(doc.body?.schema!=='C45_DAY_V1'||doc.epoch!==cfg.epoch||doc.kind!=='sourceReceipt'||doc.body.date!==date||
+    _confirmedInputCanonical_(doc)!==text||persist.hash(text)!==ref.sha)throw Error('C46_PLAN_DATE_DRIFT');
+  return doc.body;
+ }}:host.planPorts;
+ const issuer=_makeC45PlanIssuer734_({...planPorts,hash:persist.hash},cfg,engine);
  const control=_makeC45AutonomousControl734_({...persist,...host.controlPorts,...issuer,hash:persist.hash,bytes:persist.bytes,now:persist.now,
   readControl:persist.readControl,casControl:persist.casControl,ensureLocal:persist.ensureLocal,readLocal:persist.readLocal,
   verifySeed:integrated?(seed,p,event)=>host.controlPorts.verifySeed(seed,p,event,preparationProof):host.controlPorts.verifySeed},cfg,engine);
@@ -348,12 +360,17 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
    if(!q||q.pairSha!==seed?.pairSha||!stored||_confirmedInputCanonical_(stored.body)!==_confirmedInputCanonical_(q))return {status:'HELD',missing:['PREPARED_PROOF'],readOnly:true,activationAuthorized:false};
    return ready;
   }}:{}),
-  tick(event,deadline){
+  tick(event,deadline,outerClaim){
    persist.beginInvocation?.();
    if(!integrated)return control.tick(event,deadline);
    const run=persist.claimRun(event,deadline);if(!run)return {status:'BUSY_OR_HELD'};
-   try{return control.tick(event,{...deadline,claimUntil:Math.min(deadline.claimUntil,run.expires)})}
-   finally{persist.releaseRun(event,run,deadline);}
+   try{
+    host.financialPorts.bindRun?.(run,outerClaim);
+    return control.tick(event,{...deadline,claimUntil:Math.min(deadline.claimUntil,run.expires)});
+   }finally{
+    host.financialPorts.bindRun?.(null,null);
+    if(!persist.releaseRun(event,run,deadline))throw Error('C46_RUN_RELEASE_UNCERTAIN');
+   }
   },
   ...(integrated?{reader:auth=>_makeC46ReadApi734_({authenticate:auth,hash:persist.hash,readLatestDaily:index.readLatestDaily,readLocal:persist.readLocal},cfg),
    restoreRaw:(ref,authority)=>{ok(host.c46Ports.verifyRestorePermit?.(ref,authority)===true,'RESTORE_PERMIT');return lanes.raw.restore(ref);}}:{}),

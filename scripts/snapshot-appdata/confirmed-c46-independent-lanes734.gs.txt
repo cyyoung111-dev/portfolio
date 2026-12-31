@@ -704,6 +704,11 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo){
  }
  function readSection(req,cap,node,parents){
   ok(active&&same(req,active.req)&&same(cap.native,active.first.native)&&owner.verifyReadPermit(req,legacyCfg)===true,'SECTION_SCOPE');
+  if(node.name==='HISTORY'){
+   const inventory=_c46ReadRetained734_(legacyCfg,cap.evidence);
+   cap.retainedInventory=inventory;
+   ok(owner.verifyReadPermit(req,legacyCfg)===true&&!active.first.cap.controlChanged(),'HISTORY_DRIFT');
+  }
   const evidence=owner.readSection(req,cap,node,parents);
   if(node.name!=='SOURCE_PAIR')return evidence;
   const p=evidence?.pairInput,ref=p?.historical?.archiveRef;
@@ -737,15 +742,26 @@ function _makeC46GasCommonCandidate734_(legacyCfg,cfg,host){
  // existing scheduled entry points must supply a concrete shared owner route
  // port and all native proof/business ports before this can be installed.
  const op=host.operatingRoute;
- if(!op||!['read','cas','now','verifyTransition','checkPrepared','verifyClosed','verifyRollback','legacy','candidateCloseProof'].every(k=>typeof op[k]==='function'))
+ if(!op||!['verifyTransition','checkPrepared','verifyClosed','verifyRollback','legacy','candidateCloseProof'].every(k=>typeof op[k]==='function'))
   throw Error('C46_NATIVE_OPERATING_ROUTE_REQUIRED');
- const bound=_makeC45BoundCandidate734_(cfg,{...host,ownerPreflightPorts:owner});
+
  const roles=op.roles;
  if(!roles||roles.DISPATCH!==legacyCfg.triggers?.runConfirmedC15Dispatcher734?.uid||
   roles.BACKUP!==legacyCfg.triggers?.runConfirmedPortableBackup2230?.uid)
   throw Error('C46_NATIVE_OPERATING_ROLE_BINDING');
- const route=_makeC46OperatingRoute734_({...op,hash:port.hash,candidate:(role,event,deadline,binding,id)=>{
-  const result=bound.tick({...event,role},deadline);
+ const store=_c46NativeRouteStore734_(cfg,roles),proofPort=_c46NativeProofPort734_(cfg);
+ const checks=host.financialPorts,scope=host.sourcePorts?.scopePort;
+ if(!scope||!['verifyFinancialFence','verifyLocalFence','verifyCommitScope'].every(k=>typeof checks?.[k]==='function'))
+  throw Error('C46_NATIVE_FENCE_REQUIRED');
+ const financialPorts=_c46NativeFinancial734_(cfg,roles,store,_makeC4GasStorageTransport734_(cfg,proofPort),checks);
+ const sourcePorts={...host.sourcePorts,sourcePort:_makeC42GasFreshSourcePort734_(legacyCfg,env,scope)};
+ const input=_makeC42LegacyInputStamp734_(port,legacyCfg);
+ const controlPorts={...host.controlPorts,readInputStamp:input.readInputStamp};
+ const bound=_makeC45BoundCandidate734_(cfg,{...host,ownerPreflightPorts:owner,proofPort,financialPorts,sourcePorts,controlPorts});
+ const route=_makeC46OperatingRoute734_({...op,...store,hash:port.hash,
+  verifyTransition:(action,authority,state,binding)=>store.pin(authority)&&op.verifyTransition(action,authority,state,binding)===true,
+  candidate:(role,event,deadline,binding,id)=>{
+  const result=bound.tick({...event,role},deadline,id);
   return {result,closeProof:op.candidateCloseProof(role,event,binding,id,result)};
  }},{...cfg,roles});
  return {reviewPreflight:bound.reviewPreflight,prepareVerified:bound.prepareVerified,checkCutover:bound.checkCutover,
