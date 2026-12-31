@@ -5,12 +5,30 @@ function _c46NativeRouteStore734_(cfg,roles){
  const key='portfolio_c46_operating_route_v1';
  if(!cfg?.projectId||cfg.projectId!==ScriptApp.getScriptId())throw Error('C46_ROUTE_PROJECT');
  const names={DISPATCH:'runConfirmedC15Dispatcher734',BACKUP:'runConfirmedPortableBackup2230',CONTROL:'ownerRefreshSingleWriterClock734'};
- const physical=_snapshotGasOwnerTriggerInventory_();
- if(physical.length!==3||Object.keys(names).some(k=>physical.filter(t=>t.handler===names[k]&&t.uid===roles[k]&&t.eventType==='CLOCK').length!==1))
-  throw Error('C46_ROUTE_INVENTORY');
+ // A physical change is allowed only behind an explicit, quiescent intent.
+ // In RESTORING a newly created UID is observable, never runnable.
+ function inventory(s,physical){
+  const phase=s?.inventory?.phase??'ATTACHED',seen={};
+  const fail=()=>{throw Error('C46_ROUTE_INVENTORY')};
+  if(!['ATTACHED','RETIRING','RETIRED','RESTORING','RESTORED'].includes(phase)||
+    (phase!=='ATTACHED'&&phase!=='RESTORED'&&s?.mode!=='C46')||
+    (s?.inventory&&(!/^[a-f0-9]{64}$/.test(s.inventory.grantSha)||s.inventory.phase==='ATTACHED')))fail();
+  for(const t of physical){
+   const role=Object.keys(names).find(k=>names[k]===t.handler);
+   if(!role||seen[role]||!t.uid||t.eventType!=='CLOCK'||t.source)fail();
+   seen[role]=t.uid;
+  }
+  if(!seen.DISPATCH||!seen.BACKUP||seen.DISPATCH!==roles.DISPATCH||seen.BACKUP!==roles.BACKUP||
+    new Set(Object.values(seen)).size!==physical.length)fail();
+  if(phase==='RETIRED'&&seen.CONTROL||phase==='RETIRING'&&seen.CONTROL&&seen.CONTROL!==roles.CONTROL||
+    ['ATTACHED','RESTORED'].includes(phase)&&(!seen.CONTROL||seen.CONTROL!==(s?.roles??roles).CONTROL))fail();
+  return seen;
+ }
+ const start=JSON.parse(props.getProperty(key)||'null');
+ const observed=inventory(start,_snapshotGasOwnerTriggerInventory_());
  function read(){
   const raw=props.getProperty(key),s=JSON.parse(raw||'null');
-  if(!s||c(s)!==raw||s.projectId!==cfg.projectId||s.epoch!==cfg.epoch||s.candidateSha!==cfg.candidateSha||c(s.roles)!==c(roles))
+  if(c(s?.inventory??null)!==c(start?.inventory??null)||!s||c(s)!==raw||s.projectId!==cfg.projectId||s.epoch!==cfg.epoch||s.candidateSha!==cfg.candidateSha||c(s.roles)!==c(roles))
    throw Error('C46_ROUTE_UNBOUND');
   return s;
  }
@@ -31,10 +49,15 @@ function _c46NativeRouteStore734_(cfg,roles){
  function cas(before,next){
   const expected=c(before),text=c(next);
   if(next.revision!==before.revision+1||Utilities.newBlob(text).getBytes().length>8000)return false;
+  const changing=before.mode!==next.mode||c(before.inventory??null)!==c(next.inventory??null);
+  if(changing){
+    const physical=_snapshotGasOwnerTriggerInventory_();
+    if(c(inventory(before,physical))!==c(observed)||c(inventory(next,physical))!==c(observed))return false;
+  }
   const lock=LockService.getScriptLock();if(!lock.tryLock(100))return false;
   try{
    if(c(read())!==expected)return false;
-   if(before.mode!==next.mode){
+   if(changing){
     const f=fence;fence=null;
     if(!f||c(props.getProperties())!==f.expected||Date.now()>=f.until)return false;
    }
@@ -43,7 +66,7 @@ function _c46NativeRouteStore734_(cfg,roles){
    return props.getProperty(key)===text;
   }finally{lock.releaseLock();}
  }
- return {read,cas,pin,now:()=>Date.now()};
+ return {read,cas,pin,observed,now:()=>Date.now()};
 }
 
 // Per-invocation locator cache only. A cache miss forces full storage readback.
@@ -139,14 +162,131 @@ function _c46NativeFinancial734_(cfg,roles,route,transport,checks){
 // Missing bootstrap, invalid inventory or an uncertain claim never falls back.
 function _c46Callback734_(role,event,original){
  if(typeof _c46ReviewedOwnerInputs734_!=='function')throw Error('C46_OWNER_INPUTS_REQUIRED');
- const start=Date.now(),{cfg,legacyCfg,host,deadline}=_c46ReviewedOwnerInputs734_(role,event,start);
- const op=host.operatingRoute;
- const legacy=(r,e,d,b,id)=>{
-  if(r!==role||e!==event||b!==null)throw Error('C46_CALLBACK_IDENTITY');
-  const result=original(e);
-  return {result,closeProof:op.legacyCloseProof(r,e,id,result)};
- };
- const bound=_makeC46GasCommonCandidate734_(legacyCfg,cfg,{...host,operatingRoute:{...op,legacy}});
+ const start=Date.now(),input=_c46ReviewedOwnerInputs734_(role,event,start);
+ if(input.inert)return {status:'INERT'};
+ const {cfg,legacyCfg,host,deadline,store,state,hash}=input;
+ if(state){
+  // Keep C15's real UID, renewal and original authority checks. A thrown
+  // callback leaves its durable claim in place. Returning only proves that
+  // this invocation ended, never that any financial write succeeded.
+  if(state.claims[role])return {status:'BUSY_OR_HELD'};
+  const id=hash([state.revision,state.mode,role,event.triggerUid,start]);
+  const claims={...state.claims,[role]:{id,startedAt:start}};
+  if(!store.cas(state,{...state,claims,revision:state.revision+1}))return {status:'BUSY_OR_HELD'};
+  const result=original(event);
+  const properties=PropertiesService.getScriptProperties();
+  if(properties.getProperty('confirmed_input_v1_'+legacyCfg.epoch+'_pending')!==null||
+    /UNCERTAIN|UNKNOWN/.test(String(result?.status??'')+' '+String(result?.outcome??'')))return {status:'CLOSE_HELD'};
+  for(let i=0;i<3;i++){
+   const s=store.read();
+   if(!['LEGACY','DRAINING'].includes(s.mode)||s.claims[role]?.id!==id)break;
+   const left={...s.claims};delete left[role];
+   if(store.cas(s,{...s,claims:left,revision:s.revision+1}))return result;
+  }
+  return {status:'CLOSE_HELD'};
+ }
+ const bound=_makeC46GasCommonCandidate734_(legacyCfg,cfg,{...host,operatingRoute:{...host.operatingRoute,
+  legacy(){throw Error('C46_OWNER_ROUTE_CHANGED')}}});
  const result=bound.operatingRoute.run(role,event,deadline);
  return result.status==='EXECUTED'?result.outcome:result;
+}
+
+// Owner-only, metadata CAS only. Never creates/deletes triggers. Each edge
+// requires a separately pinned immutable approval for this exact revision.
+function _c46InventoryTransition734_(cfg,legacyCfg){
+ const c=_confirmedInputCanonical_,env=_confirmedInstalledOwnerGasEnv734_(),h=v=>env.hash(c(v));
+ const held=reason=>({status:'HELD',reason});
+ const route=JSON.parse(env.get('portfolio_c46_operating_route_v1')||'null');
+ if(!route||route.mode!=='C46'||!route.binding||Object.keys(route.claims).length||
+  cfg.projectId!==legacyCfg.projectId||c(legacyCfg)!==c(JSON.parse(env.get('confirmed_install_config_v1')||'null')))return held('ROUTE');
+ const store=_c46NativeRouteStore734_(cfg,route.roles),seen=store.observed;
+ if(c(store.read())!==c(route))return held('CHANGED');
+ const phase=route.inventory?.phase??'ATTACHED';
+ const key='confirmed_install_'+legacyCfg.epoch+'_c46_inventory_approval_ref';
+ const ref=JSON.parse(env.get(key)||'null');
+ if(!ref)return held('NO_APPROVAL');
+ const grant=_readJointCashRecord734_(env,legacyCfg,ref,'c46-inventory-approval-734');
+ const next=grant.to,allowed={ATTACHED:['RETIRING'],RETIRING:['RETIRED','RESTORED'],
+  RETIRED:['RESTORING'],RESTORING:['RESTORED','RETIRED'],RESTORED:['RETIRING']};
+ const now=env.now();
+ if(!Object.hasOwn(allowed,phase)||!allowed[phase].includes(next)||grant.from!==phase||grant.scope!=='C46_EXACT_INVENTORY_ONLY'||
+  grant.ownerApproved!==true||!grant.approvalReceipt||grant.routeSha!==h(route)||c(grant.observed)!==c(seen)||
+  !Number.isSafeInteger(grant.approvedAt)||!Number.isSafeInteger(grant.until)||grant.approvedAt<=0||
+  grant.approvedAt>now||grant.until<=now||!store.pin(grant)||c(JSON.parse(env.get(key)||'null'))!==c(ref))
+  return held('GRANT');
+ if((next==='RETIRED'||next==='RESTORING')&&seen.CONTROL||
+    (next==='RETIRING'||next==='RESTORED')&&!seen.CONTROL)return held('PHYSICAL_READBACK');
+ const inventory={phase:next,grantSha:ref.sha,previousRouteSha:grant.routeSha,previousControl:route.roles.CONTROL};
+ if(next==='RESTORED'){
+  // Newly created clocks have new UIDs. The old registry and expired control
+  // cannot authorize the replacement. Verify actual schedule and readiness.
+  const state=_confirmedC15OwnerState734_(env,legacyCfg,_makeConfirmedInstalledOwnerPorts_(env),_snapshotGasOwnerTriggerInventory_());
+  if(state.approval.ref.sha!==grant.recoveryApprovalSha||state.controlSha!==grant.controlSha||
+    state.controlUntil<=env.now()||state.approval.expiresAt<=env.now())return held('RECOVERY');
+  inventory.recoveryApprovalSha=state.approval.ref.sha;inventory.controlSha=state.controlSha;
+ }
+ const updated={...route,roles:next==='RESTORED'?seen:route.roles,inventory,revision:route.revision+1};
+ return {status:store.cas(route,updated)?next:'RETRY'};
+}
+
+// Read the owner's pinned records. No approval creation or consumption.
+// Configuration never contains executable functions. The private installation
+// supplies the reviewed business methods, not serialized provider code.
+function _c46ReviewedOwnerInputs734_(role,event,start){
+ const props=PropertiesService.getScriptProperties(),c=_confirmedInputCanonical_;
+ const fail=k=>{throw Error('C46_OWNER_'+k)};
+ const raw=props.getProperty('portfolio_c46_operating_route_v1');
+ if(!raw)fail('INPUTS_REQUIRED');
+ const state=JSON.parse(raw),legacyCfg=JSON.parse(props.getProperty('confirmed_install_config_v1')||'null');
+ if(state?.schema!=='C46_SINGLE_ROUTE_V1'||!['LEGACY','DRAINING','C46'].includes(state.mode)||
+    !Number.isSafeInteger(state.revision)||state.revision<0||!state.claims||
+    !/^[a-f0-9]{64}$/.test(state.candidateSha)||!legacyCfg||state.projectId!==legacyCfg.projectId||legacyCfg.projectId!==ScriptApp.getScriptId()||
+    !['DISPATCH','BACKUP','CONTROL'].includes(role)||!event?.triggerUid||event.triggerUid!==state.roles?.[role]||
+    state.roles.DISPATCH!==legacyCfg.triggers?.runConfirmedC15Dispatcher734?.uid||
+    state.roles.BACKUP!==legacyCfg.triggers?.runConfirmedPortableBackup2230?.uid)fail('UID');
+ const store=_c46NativeRouteStore734_(state,state.roles);
+ if(c(store.read())!==raw)fail('DRIFT');
+ if(state.mode==='DRAINING'||['RETIRING','RESTORING'].includes(state.inventory?.phase)||
+   state.mode==='C46'&&role==='CONTROL')return {inert:true};
+ const env=_confirmedInstalledOwnerGasEnv734_(),hash=v=>env.hash(c(v));
+ const prefix='confirmed_install_'+legacyCfg.epoch+'_';
+ if(state.mode==='LEGACY'){
+  if(state.binding!==null||state.inventory&&state.inventory.phase!=='RESTORED')fail('LEGACY');
+  const renewal=JSON.parse(env.get(prefix+'renew_uid_734')||'null');
+  if(renewal?.uid!==state.roles.CONTROL||['projectId','cloudAppId','epoch'].some(k=>renewal[k]!==legacyCfg[k]))fail('CONTROL_UID');
+  return {state,store,legacyCfg,hash};
+ }
+ if(state.mode!=='C46'||!state.binding)fail('MODE');
+ const key=prefix+'c46_release_ref',pin=env.get(key);
+ if(!pin)fail('RELEASE_REQUIRED');
+ const rec=_readJointCashRecord734_(env,legacyCfg,JSON.parse(pin),'c46-release-734');
+ const cfg=rec.config,base='portfolio_c4_'+state.epoch+'_c45_';
+ function verified(k,schema){
+  const text=env.get(base+k),v=JSON.parse(text||'null');
+  if(!v||v.schema!==schema||v.epoch!==state.epoch||c(v)!==text)fail('ROOT');
+  const {checksum,...body}=v;if(hash(body)!==checksum)fail('CHECKSUM');
+  return v;
+ }
+ const index=verified('index','C45_INDEX_ROOT_V1'),control=verified('control','C45_CONTROL_V1');
+ const proof=index.preflight,lease=control.lease,now=env.now();
+ if(![state.binding.proofSha,state.binding.seedSha,state.binding.preparedSha,rec.policySha,lease?.refSha,cfg?.verifierSha].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||
+    rec.scope!=='C46_REVIEWED_RELEASE_ONLY'||rec.ownerApproved!==true||!rec.approvalReceipt||
+    cfg?.integration!=='C46'||cfg.commonConnection!==true||cfg.projectId!==state.projectId||
+    cfg.epoch!==state.epoch||cfg.candidateSha!==state.candidateSha||c(rec.binding)!==c(state.binding)||
+    rec.dispatchUid!==state.roles.DISPATCH||rec.backupUid!==state.roles.BACKUP||
+    !Number.isSafeInteger(rec.approvedAt)||rec.approvedAt<=0||rec.approvedAt>now||!Number.isSafeInteger(rec.until)||rec.until<=now||
+    proof?.proofSha!==state.binding.proofSha||hash(proof.body)!==proof.proofSha||
+    proof.body.seedSha!==state.binding.seedSha||proof.body.candidateSha!==state.candidateSha||
+    proof.body.verifierSha!==cfg.verifierSha||control.policySha!==rec.policySha||lease?.policySha!==rec.policySha||
+    !Number.isSafeInteger(lease.until)||lease.until<=now||lease.until>rec.until||env.get(key)!==pin||
+    c(store.read())!==raw)fail('RELEASE_DRIFT');
+ const {budgetMs,saveReserveMs}=rec;
+ if(!Number.isSafeInteger(budgetMs)||budgetMs<=0||!Number.isSafeInteger(saveReserveMs)||saveReserveMs<10000||
+   !Number.isSafeInteger(start)||start>now)fail('BUDGET');
+ const hardEnd=Math.min(start+budgetMs,lease.until,rec.until);
+ if(hardEnd<=now+saveReserveMs)fail('BUDGET');
+ const installed=_confirmedInstalledPorts_(),host=installed.ownerIo?.c46;
+ if(!host||c(installed.cfg)!==c(legacyCfg)||host.operatingRoute?.roles?.[role]!==event.triggerUid||
+    c(host.operatingRoute.roles)!==c(state.roles))fail('PRIVATE_BUSINESS_PORTS_REQUIRED');
+ return {legacyCfg,cfg,host,deadline:{hardEnd,leaseUntil:lease.until,claimUntil:hardEnd,saveReserveMs}};
 }

@@ -92,3 +92,102 @@ test('mode CAS rejects grant expiry, competing legacy head, active lease and sta
  assert.equal(route.pin(grant),true);db.set('portfolio_c4_'+cfg.epoch+'_control','changed');
  assert.equal(route.cas(after,{...initial,revision:2}),false);
 });
+
+function ownerFixture(){
+ const f=fixture(),{x,c,db,initial,key}=f;
+ const legacy={...cfg,epoch:'legacy_native',cloudAppId:'cloud',packageSha:hash('pkg'),triggers:{
+  runConfirmedC15Dispatcher734:{uid:'d'},runConfirmedPortableBackup2230:{uid:'b'}}};
+ const prefix='confirmed_install_'+legacy.epoch+'_',files=new Map(),env={hash,get:k=>db.get(k)??null,now:Date.now,readAppData:r=>files.get(r.id)};
+ db.set('confirmed_install_config_v1',c(legacy));db.set(prefix+'renew_uid_734',c({...legacy,uid:'c'}));
+ db.set(key,c(initial));
+ x._confirmedInstalledOwnerGasEnv734_=()=>env;
+ const src=load('confirmed-source-publication'),a=src.indexOf('function _readJointCashRecord734_');
+ vm.runInContext(src.slice(a,src.indexOf('\n}',a)+2),x);
+ function put(k,kind,body){
+  const text=c({...legacy,kind,...body}),sha=hash(text),id=sha.slice(0,24),name='portfolio-owner-'+legacy.epoch+'-'+kind+'-'+sha+'.json';
+  files.set(id,{text,name});db.set(prefix+k,c({sha,id,name}));
+ }
+ const state=()=>JSON.parse(db.get(key));
+ const active=()=>db.set(key,c({...initial,mode:'C46',binding:{proofSha:hash('proof'),seedSha:hash('seed'),preparedSha:hash('prep')}}));
+ function approve(to,override={}){
+  const s=state(),observed=Object.fromEntries(f.triggers.map(t=>[Object.keys(roles)[names.indexOf(t.handler)],t.uid]));
+  put('c46_inventory_approval_ref','c46-inventory-approval-734',{from:s.inventory?.phase??'ATTACHED',to,
+   routeSha:hash(c(s)),observed,ownerApproved:true,scope:'C46_EXACT_INVENTORY_ONLY',approvalReceipt:'synthetic',
+   approvedAt:Date.now()-10,until:Date.now()+30000,...override});
+ }
+ return {...f,state,active,approve,put,legacy,move:()=>x._c46InventoryTransition734_(cfg,legacy)};
+}
+test('C46 retirement and recovery require separately approved edges, physical observation and a new verified C15 graph',()=>{
+ const {x,active,approve,move,state,triggers}=ownerFixture();active();
+ assert.equal(move().status,'HELD');approve('RETIRING',{until:1});assert.equal(move().status,'HELD');
+ approve('RETIRING');assert.equal(move().status,'RETIRING');assert.equal(move().status,'HELD');
+ approve('RETIRED');assert.equal(move().status,'HELD');
+ const old=triggers.pop();assert.equal(move().status,'HELD');
+ approve('RETIRED');assert.equal(move().status,'RETIRED');
+ assert.equal(x._c46NativeRouteStore734_(cfg,roles).read().mode,'C46');
+ assert.equal(x._c46Callback734_('CONTROL',{triggerUid:'c'},assert.fail).status,'INERT');
+ approve('RESTORING');assert.equal(move().status,'RESTORING');
+ assert.equal(x._c46Callback734_('DISPATCH',{triggerUid:'d'},assert.fail).status,'INERT');
+ triggers.push({...old,uid:'new'});
+ const recoveryApprovalSha=hash('replacement'),controlSha=hash('control');
+ x._makeConfirmedInstalledOwnerPorts_=()=>({});
+ x._confirmedC15OwnerState734_=()=>({approval:{ref:{sha:recoveryApprovalSha},expiresAt:Date.now()+5000},controlUntil:Date.now()+5000,controlSha});
+ approve('RESTORED',{recoveryApprovalSha:hash('old'),controlSha});assert.equal(move().status,'HELD');
+ approve('RESTORED',{recoveryApprovalSha,controlSha});assert.equal(move().status,'RESTORED');
+ assert.equal(state().roles.CONTROL,'new');assert.equal(state().inventory.previousControl,'c');
+ assert.throws(()=>x._c46Callback734_('CONTROL',{triggerUid:'c'},assert.fail),/UID/);
+});
+test('C46 unapproved removal, wrong backup UID, duplicate UID and physical source fail closed',()=>{
+ const {x,active,triggers}=ownerFixture();active();
+ const check=()=>x._c46NativeRouteStore734_(cfg,roles);
+ const t=triggers.pop();assert.throws(check,/INVENTORY/);triggers.push(t);
+ for(const patch of [{uid:'d'},{uid:'changed'},{uid:'b',source:'spreadsheet'}]){
+  Object.assign(triggers[1],patch);assert.throws(check,/INVENTORY/);
+ }
+});
+test('legacy callback holds on throw, suppresses nested call and does not infer C46 authority',()=>{
+ const {x,state,active}=ownerFixture(),e={triggerUid:'d'},run=fn=>x._c46Callback734_('DISPATCH',e,fn);
+ assert.equal(run(event=>{assert.equal(e,event);assert.equal(run(assert.fail).status,'BUSY_OR_HELD');return 'C15'}),'C15');
+ assert.deepEqual(state().claims,{});
+ assert.throws(()=>run(()=>{throw Error('uncertain')}),/uncertain/);
+ assert.equal(run(assert.fail).status,'BUSY_OR_HELD');
+ active();assert.throws(()=>run(assert.fail),/RELEASE_REQUIRED/);
+});
+test('C46 active release reads exact owner envelope, immutable preparation and finite lease before private ports',()=>{
+ const {x,db,c,key,active,state,put,legacy}=ownerFixture();active();
+ const now=Date.now(),policySha=hash('policy'),config={...cfg,verifierSha:hash('verifier')};
+ const proof={candidateSha:cfg.candidateSha,seedSha:state().binding.seedSha,verifierSha:config.verifierSha};
+ const binding={...state().binding,proofSha:hash(c(proof))};
+ db.set(key,c({...state(),binding}));
+ const write=(k,b)=>db.set('portfolio_c4_'+cfg.epoch+'_c45_'+k,c({...b,checksum:hash(c(b))}));
+ write('index',{epoch:cfg.epoch,schema:'C45_INDEX_ROOT_V1',preflight:{proofSha:binding.proofSha,body:proof}});
+ const control=until=>write('control',{epoch:cfg.epoch,schema:'C45_CONTROL_V1',policySha,lease:{until,policySha,refSha:hash('lease')}});
+ control(now+60000);
+ const release={scope:'C46_REVIEWED_RELEASE_ONLY',ownerApproved:true,approvalReceipt:'synthetic',approvedAt:now-1,until:now+90000,
+  binding,dispatchUid:'d',backupUid:'b',policySha,config,budgetMs:80000,saveReserveMs:10000};
+ const pin=b=>put('c46_release_ref','c46-release-734',b);
+ const read=()=>x._c46ReviewedOwnerInputs734_('DISPATCH',{triggerUid:'d'},now);
+ x._confirmedInstalledPorts_=()=>({cfg:legacy,ownerIo:{}});
+ pin(release);assert.throws(read,/PRIVATE_BUSINESS_PORTS_REQUIRED/);
+ x._confirmedInstalledPorts_=()=>({cfg:legacy,ownerIo:{c46:{operatingRoute:{roles}}}});
+ assert.equal(read().deadline.hardEnd,now+60000);
+ pin({...release,policySha:hash('different')});assert.throws(read,/RELEASE_DRIFT/);
+ pin(release);control(now-1);assert.throws(read,/RELEASE_DRIFT/);
+ db.set('portfolio_c4_'+cfg.epoch+'_c45_index','{}');assert.throws(read,/ROOT/);
+});
+test('C46 retired inventory cannot roll back before recovery and does not dispatch during physical changes',()=>{
+ const {x,active,approve,move,state,triggers}=ownerFixture();active();
+ const auth={until:Date.now()+60000},config={...cfg,roles};
+ function engine(){
+  const store=x._c46NativeRouteStore734_(cfg,roles);
+  return x._makeC46OperatingRoute734_({...store,hash,verifyTransition:assert.fail,checkPrepared:assert.fail,verifyClosed:assert.fail,
+   verifyRollback:assert.fail,legacy:assert.fail,candidate:assert.fail},config);
+ }
+ approve('RETIRING');assert.equal(move().status,'RETIRING');
+ assert.equal(engine().run('BACKUP',{triggerUid:'b'}).status,'INERT');
+ triggers.pop();approve('RETIRED');assert.equal(move().status,'RETIRED');
+ assert.equal(engine().rollback(state().binding,auth).status,'HELD');
+ approve('RESTORING');assert.equal(move().status,'RESTORING');
+ assert.equal(engine().run('DISPATCH',{triggerUid:'d'}).status,'INERT');
+ approve('RETIRED');assert.equal(move().status,'RETIRED');
+});

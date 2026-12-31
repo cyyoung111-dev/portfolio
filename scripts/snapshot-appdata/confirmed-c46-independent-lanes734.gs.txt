@@ -759,7 +759,15 @@ function _makeC46GasCommonCandidate734_(legacyCfg,cfg,host){
  const controlPorts={...host.controlPorts,readInputStamp:input.readInputStamp};
  const bound=_makeC45BoundCandidate734_(cfg,{...host,ownerPreflightPorts:owner,proofPort,financialPorts,sourcePorts,controlPorts});
  const route=_makeC46OperatingRoute734_({...op,...store,hash:port.hash,
-  verifyTransition:(action,authority,state,binding)=>store.pin(authority)&&op.verifyTransition(action,authority,state,binding)===true,
+  verifyTransition:(action,authority,state,binding)=>{
+   if(!store.pin(authority)||op.verifyTransition(action,authority,state,binding)!==true)return false;
+   if(action==='ROLLBACK'&&state.inventory?.phase==='RESTORED'){
+    const live=_confirmedC15OwnerState734_(env,legacyCfg,_makeConfirmedInstalledOwnerPorts_(env),_snapshotGasOwnerTriggerInventory_());
+    if(live.approval.ref.sha!==state.inventory.recoveryApprovalSha||live.controlSha!==state.inventory.controlSha||
+      live.controlUntil<=env.now()||live.approval.expiresAt<=env.now())return false;
+   }
+   return true;
+  },
   candidate:(role,event,deadline,binding,id)=>{
   const result=bound.tick({...event,role},deadline,id);
   return {result,closeProof:op.candidateCloseProof(role,event,binding,id,result)};
@@ -809,6 +817,7 @@ function _makeC46OperatingRoute734_(io,cfg){
   if(s.mode==='LEGACY')return {status:'LEGACY'};
   // A new financial head or incomplete backup cannot be rolled back to a
   // stale legacy head: independent reverse/unchanged proof is mandatory.
+  if(s.inventory&&s.inventory.phase!=='RESTORED')return {status:'HELD'};
   if(!same(s.binding,b)||Object.keys(s.claims).length||io.verifyTransition('ROLLBACK',authority,s,b)!==true||
    io.verifyRollback(s,b,authority)!==true)return {status:'HELD'};
   return {status:put(s,{...s,mode:'LEGACY',binding:null})?'LEGACY':'RETRY'};
@@ -825,7 +834,7 @@ function _makeC46OperatingRoute734_(io,cfg){
  function run(role,event,deadline){
   const s=read();
   ok(roles.includes(role)&&event?.triggerUid===cfg.roles[role],'TRIGGER');
-  if(s.mode==='DRAINING'||s.mode==='C46'&&role==='CONTROL')return {status:'INERT'};
+  if(['RETIRING','RESTORING'].includes(s.inventory?.phase)||s.mode==='DRAINING'||s.mode==='C46'&&role==='CONTROL')return {status:'INERT'};
   if(s.claims[role])return {status:'BUSY_OR_HELD'};
   const at=io.now(),id=h([s.revision,s.mode,role,event.triggerUid,at]);
   const claim={id,startedAt:at},claims={...s.claims,[role]:claim};
