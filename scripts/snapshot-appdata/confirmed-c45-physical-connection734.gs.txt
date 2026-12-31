@@ -40,6 +40,18 @@ function _makeC45PhysicalPersistence734_(io,cfg){
    !day(m.sourceDate)||!num(m.planGeneration)||m.planGeneration<1||m.receipt?.kind!=='rawReceiptSet'||!hex(m.receipt.sha)||typeof m.receipt.id!=='string')return false;
   const {checksum,...body}=m;return h(body)===checksum&&io.bytes(c(m))<=4096;
  }
+ function intentShape(m,id){
+  if(!m||m.schema!=='C46_CAPTURE_INTENT_V1'||m.epoch!==cfg.epoch||m.attemptId!==id||!hex(m.checksum)||!hex(m.key)||
+   !day(m.sourceDate)||!num(m.planGeneration)||m.planGeneration<1||!m.observation||m.observation.attemptId!==id||
+   m.observation.key!==m.key||m.observation.sourceDate!==m.sourceDate||m.observation.planGeneration!==m.planGeneration||
+   !hex(m.observation.rawSha)||!hex(m.manifestSha)||h(m.manifest)!==m.manifestSha||m.manifest?.bindings?.length!==1||
+   !Array.isArray(m.refs)||!m.refs.length||new Set(m.refs.map(r=>r.sha)).size!==m.refs.length||
+   !m.refs.every(r=>r.kind==='rawPack'&&hex(r.sha))||m.manifest.bindings[0].record.receiptSha!==h(m.observation)||
+   m.manifest.bindings[0].member.rawSha!==m.observation.rawSha||
+   !Array.isArray(m.manifest.bindings[0].member.parts)||m.manifest.bindings[0].member.parts.some(p=>!m.refs.some(r=>r.sha===p.ref?.sha))||
+   m.refs.some(r=>!m.manifest.bindings[0].member.parts.some(p=>p.ref?.sha===r.sha)))return false;
+  const {checksum,...body}=m;return h(body)===checksum&&io.bytes(c(m))<=2000000;
+ }
  function markerMeta(f,id){return f&&typeof f.id==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(f.id)&&f.name===name(id)&&f.trashed===false&&Array.isArray(f.spaces)&&f.spaces.includes('appDataFolder')}
  function markLookup(id,status,extra={}){
   const body={status,attemptId:id,observedAt:io.now(),...extra},v={...body,lookupSha:h(body)};
@@ -47,14 +59,19 @@ function _makeC45PhysicalPersistence734_(io,cfg){
  }
  function readAttempt(id,g,ctx,option={}){
   ok(hex(id),'ATTEMPT_ID');if(!scope(g,'SOURCE',ctx))return {status:'UNKNOWN'};
-  const cached=lookups.get(id);if(option.sameInvocationVerified===true&&cached?.status==='FOUND')return cached;
+  const cached=lookups.get(id);if(option.sameInvocationVerified===true&&['FOUND','CAPTURE'].includes(cached?.status))return cached;
   let q;try{q=io.findExact(name(id),'appDataFolder')}catch(_){return {status:'UNKNOWN'}}
   if(!q||q.complete!==true||!Array.isArray(q.files))return {status:'UNKNOWN'};
   if(q.files.length===0)return markLookup(id,'ABSENT');
   if(q.files.length!==1||!markerMeta(q.files[0],id))return {status:'FOUND',invalid:true,reason:'LOCATOR_IDENTITY'};
   let text,m;try{text=io.readBytes(q.files[0].id)}catch(_){return {status:'UNKNOWN'}}
   try{m=JSON.parse(text)}catch(_){return {status:'FOUND',invalid:true,reason:'LOCATOR_HASH'}}
-  if(c(m)!==text||!markerShape(m,id))return {status:'FOUND',invalid:true,reason:'LOCATOR_HASH'};
+  if(c(m)!==text)return {status:'FOUND',invalid:true,reason:'LOCATOR_HASH'};
+  if(cfg.integration==='C46'&&m.schema==='C46_CAPTURE_INTENT_V1'){
+   if(!intentShape(m,id))return {status:'FOUND',invalid:true,reason:'LOCATOR_HASH'};
+   return markLookup(id,'CAPTURE',{intent:m,key:m.key,sourceDate:m.sourceDate,planGeneration:m.planGeneration,markerId:q.files[0].id});
+  }
+  if(!markerShape(m,id))return {status:'FOUND',invalid:true,reason:'LOCATOR_HASH'};
   return markLookup(id,'FOUND',{receipt:m.receipt,key:m.key,sourceDate:m.sourceDate,planGeneration:m.planGeneration,markerId:q.files[0].id});
  }
  function saveAttempt(id,v,g,ctx){
@@ -71,12 +88,30 @@ function _makeC45PhysicalPersistence734_(io,cfg){
   try{io.create(name(id),text,'appDataFolder')}catch(_){}
   return matches(readAttempt(id,g,ctx));
  }
+ // One exact immutable attempt locator is committed before any RAW pack.
+ // It replaces (rather than supplements) the old post-capture marker.
+ function saveCaptureIntent(id,v,g,ctx){
+  ok(cfg.integration==='C46'&&typeof io.verifyCaptureIntentWriter==='function','CAPTURE_PORT');
+  const body={schema:'C46_CAPTURE_INTENT_V1',epoch:cfg.epoch,attemptId:id,...v},m={...body,checksum:h(body)},t=c(m);
+  if(!intentShape(m,id)||m.planGeneration!==ctx.generation)return {status:'BLOCKED'};
+  if(!scope(g,'SOURCE',ctx)||io.verifyCaptureIntentWriter(id,v,g,ctx)!==true)return false;
+  const matches=x=>x?.status==='CAPTURE'&&same(x.intent,m);
+  const prior=readAttempt(id,g,ctx);
+  if(matches(prior))return true;
+  if(prior.status!=='ABSENT')return prior.status==='FOUND'||prior.status==='CAPTURE'?{status:'BLOCKED'}:false;
+  if(!scope(g,'SOURCE',ctx)||io.verifyCaptureIntentWriter(id,v,g,ctx)!==true)return false;
+  try{io.create(name(id),t,'appDataFolder')}catch(_){}
+  return matches(readAttempt(id,g,ctx));
+ }
  function verifyAbsence(attempt,s,found,g,ctx){
   return found?.status==='ABSENT'&&found.attemptId===attempt.id&&same(lookups.get(attempt.id),found)&&io.now()>=attempt.expires&&
    scope(g,'SOURCE',ctx)&&io.verifyAttemptClosed(attempt,s,g,ctx)===true;
  }
  function verifyAttempt(found,a,s,g,ctx){
   if(found?.status!=='FOUND'||found.invalid||found.attemptId!==a.id||!same(lookups.get(a.id),found)||!scope(g,'SOURCE',ctx))return null;
+  return verifyReceipt(found,a,s,g,ctx);
+ }
+ function verifyReceipt(found,a,s,g,ctx){
   let text;try{text=io.readLocal(found.receipt)}catch(_){return {status:'UNKNOWN'}}
   if(typeof text!=='string')return {status:'UNKNOWN'};
   if(io.hash(text)!==found.receipt.sha)return null;
@@ -96,6 +131,46 @@ function _makeC45PhysicalPersistence734_(io,cfg){
   }catch(err){return /RAW_READ|READBACK|STORAGE_READ/.test(String(err))?{status:'UNKNOWN'}:null}
   if(io.verifyObservationReceipt(r,restored,s,a,g,ctx)!==true)return null;
   return {verified:true,attemptId:a.id,key:r.key,sourceDate:r.sourceDate,planGeneration:r.planGeneration,receipt:found.receipt};
+ }
+ function recoverCapture(found,a,s,g,ctx,receiptHint){
+  if(cfg.integration!=='C46'||found?.status!=='CAPTURE'||found.attemptId!==a.id||!same(lookups.get(a.id),found)||!scope(g,'SOURCE',ctx))return null;
+  const m=found.intent,o=m.observation;
+  if(!intentShape(m,a.id)||m.planGeneration!==ctx.generation||o.asset!==s.asset||o.source!==s.source||o.sourceDate!==s.sourceDate||o.date!==ctx.date||
+   o.contractSha!==s.contractSha||o.calendarSha!==s.calendarSha||m.key!==h([s.asset,s.source,s.sourceDate,s.classId??null,s.contractSha,s.calendarSha])||!num(o.observedAt)||o.observedAt>a.expires||o.observedAt<(s.earliestObservation??s.firstDue))return null;
+  const exactBody=refs=>({schema:'C45_RECEIPT_SET_V1',packs:refs,receipts:[o],manifest:m.manifest,manifestSha:m.manifestSha});
+  function result(ref){
+   return verifyReceipt({receipt:ref,attemptId:a.id,key:m.key,sourceDate:m.sourceDate,planGeneration:m.planGeneration},a,s,g,ctx);
+  }
+  if(receiptHint?.kind==='rawReceiptSet'&&hex(receiptHint.sha)){
+   let t,e;try{t=io.readLocal(receiptHint);e=JSON.parse(t)}catch(_){return {status:'UNKNOWN'}}
+   if(typeof t!=='string'||io.hash(t)!==receiptHint.sha||!Array.isArray(e.body?.packs)||
+    !same(e.body,exactBody(e.body.packs))||!same(e.body.packs.map(r=>({kind:r.kind,sha:r.sha})),m.refs))return null;
+   return result(receiptHint);
+  }
+  const refs=[];
+  for(const r of m.refs){
+   let q;try{q=io.findExact('portfolio-c4-'+cfg.epoch+'-rawPack-'+r.sha+'.json','appDataFolder')}catch(_){return {status:'UNKNOWN'}}
+   if(!q||q.complete!==true||!Array.isArray(q.files))return {status:'UNKNOWN'};
+   if(q.files.length===0){
+    // Exact complete lookup plus independently closed original attempt.
+    // A partial capture is never treated as a lost ACK of a complete one.
+    return io.now()>=a.expires&&io.verifyAttemptClosed(a,s,g,ctx)===true?{status:'INCOMPLETE',absenceVerified:true}:{status:'UNKNOWN'};
+   }
+   const f=q.files[0];if(q.files.length!==1||!f||typeof f.id!=='string'||!/^[A-Za-z0-9_-]{15,180}$/.test(f.id)||
+    f.name!=='portfolio-c4-'+cfg.epoch+'-rawPack-'+r.sha+'.json'||f.trashed!==false||!Array.isArray(f.spaces)||!f.spaces.includes('appDataFolder'))return null;
+   refs.push({...r,id:f.id});
+  }
+  // Verify the full original bytes before writing/reusing receipt metadata.
+  const bySha=new Map(refs.map(r=>[r.sha,r]));let restored;
+  try{
+   const codec=_makeC4RawPack734_({hash:io.hash,bytes:io.bytes,verifyRaw:io.verifyRaw,findVerifiedMember:()=>null,verifyMember:()=>false},{epoch:cfg.epoch,maxBytes:cfg.maxBytes??2000000});
+   restored=codec.restoreMember(m.manifest.bindings[0].member,r=>{const t=io.readLocal(bySha.get(r.sha));ok(typeof t==='string','RAW_READ');return JSON.parse(t)});
+  }catch(e){return /RAW_READ|READBACK|STORAGE_READ/.test(String(e))?{status:'UNKNOWN'}:null}
+  if(io.verifyObservationReceipt(o,restored,s,a,g,ctx)!==true||!scope(g,'SOURCE',ctx))return null;
+  const text=c({epoch:cfg.epoch,kind:'rawReceiptSet',body:exactBody(refs)}),q={kind:'rawReceiptSet',sha:io.hash(text)};
+  let v;try{v=io.ensureLocal(q,text)}catch(_){return {status:'UNKNOWN'}}
+  if(v?.verified!==true||v.text!==text||v.ref?.kind!==q.kind||v.ref.sha!==q.sha||typeof v.ref.id!=='string')return {status:'UNKNOWN'};
+  return {verified:true,attemptId:a.id,key:m.key,sourceDate:m.sourceDate,planGeneration:m.planGeneration,receipt:v.ref};
  }
  function runKey(event){ok(event?.role==='DISPATCH'||event?.role==='BACKUP','RUN_ROLE');return 'run_'+event.role;}
  function claimRun(event,deadline){
@@ -117,7 +192,7 @@ function _makeC45PhysicalPersistence734_(io,cfg){
   // No authority is extended and no source/financial write is performed.
   return casProperty(k,schema,prior,next,()=>prior.uid===event.triggerUid&&prior.token===run.token);
  }
- return {readRoot,casRoot,readControl,casControl,readAttempt,saveAttempt,verifyAbsence,verifyAttempt,claimRun,releaseRun,clearAttemptLookups:()=>lookups.clear()};
+ return {readRoot,casRoot,readControl,casControl,readAttempt,saveAttempt,saveCaptureIntent,recoverCapture,verifyAbsence,verifyAttempt,claimRun,releaseRun,clearAttemptLookups:()=>lookups.clear()};
 }
 
 // GAS constructor: invokes only when an explicitly approved candidate is
@@ -138,7 +213,7 @@ function _makeC45GasPersistence734_(cfg,host){
   bytes:t=>Utilities.newBlob(t).getBytes().length,getProperty:k=>props.getProperty(k),setProperty:(k,v)=>props.setProperty(k,v),atomic,verifyRaw,
   verifyScope:host.verifyScope,verifyControlWrite:host.verifyControlWrite,verifyAttemptWriter:host.verifyAttemptWriter,
   verifyAttemptClosed:host.verifyAttemptClosed,verifyObservationReceipt:host.verifyObservationReceipt,
-  verifyRunPermit:host.verifyRunPermit,verifyRunClosed:host.verifyRunClosed};
+  verifyRunPermit:host.verifyRunPermit,verifyRunClosed:host.verifyRunClosed,verifyCaptureIntentWriter:host.verifyCaptureIntentWriter};
  const proof=_makeC45PhysicalPersistence734_(io,cfg);
  return {...io,...proof,beginInvocation(){storage.beginInvocation();proof.clearAttemptLookups();}};
 }
@@ -210,7 +285,7 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
   daily:_makeC46DailyProjection734_({...host.c46Ports,hash:persist.hash},cfg),
   raw:_makeC46RawBackup734_({...persist,canBackup:host.c46Ports?.canBackup},cfg)
  }:null;
- if(integrated)ok(host.c46Ports&&typeof host.verifyRunPermit==='function'&&typeof host.verifyRunClosed==='function'&&typeof persist.claimRun==='function'&&typeof persist.releaseRun==='function','C46_RUN_PORT');
+ if(integrated)ok(host.c46Ports&&typeof host.verifyRunPermit==='function'&&typeof host.verifyRunClosed==='function'&&typeof host.verifyCaptureIntentWriter==='function'&&typeof persist.claimRun==='function'&&typeof persist.releaseRun==='function','C46_RUN_PORT');
  const engine=_makeC45Unified734_({...persist,...index,...source,
   ...(integrated?{dailyProjection:lanes.daily.project,verifyDailyProjection:lanes.daily.verify,
    rawBackup:lanes.raw.copy,verifyRawBackup:lanes.raw.verify,prepareArchive:host.c46Ports.prepareArchive}:{}),

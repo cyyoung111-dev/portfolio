@@ -11,7 +11,7 @@ function _makeC45Unified734_(io,cfg,runtime){
   runtime&&typeof runtime.apply==='function'&&typeof runtime.backupStep==='function','PORT');
  const codec=_makeC4RawPack734_(io,{epoch:cfg.epoch,maxBytes:cfg.maxBytes??2000000});
  const integrated=cfg.integration==='C46';
- if(integrated)ok(['dailyProjection','verifyDailyProjection','rawBackup','backupDates','verifyRawBackup'].every(k=>typeof io[k]==='function'),'C46_PORT');
+ if(integrated)ok(['dailyProjection','verifyDailyProjection','rawBackup','backupDates','verifyRawBackup','saveCaptureIntent','recoverCapture'].every(k=>typeof io[k]==='function'),'C46_PORT');
  const refOk=r=>r?.kind==='sourceReceipt'&&hex(r.sha)&&typeof r.id==='string';
  function check(g,op,ctx){return io.verifyScope(g,{epoch:cfg.epoch,scope:cfg.scope,op,context:ctx},io.now())===true}
  function put(kind,body,g,op,context){
@@ -109,10 +109,14 @@ function _makeC45Unified734_(io,cfg,runtime){
    return true;
   }return false;
  }
- function reconcile(i,g,ctx,sameCapture=false){
+ function reconcile(i,g,ctx,sameCapture=false,receiptHint=null){
   const found=io.readAttempt(i.attempt.id,g,ctx,{sameInvocationVerified:sameCapture});
-  if(found?.status==='FOUND'){
-   let v;try{v=io.verifyAttempt(found,i.attempt,i.spec,g,ctx)}catch(_){return {...i,state:'RECONCILE',nextDue:io.now()+Math.max(i.spec.retryMs,60000)}}
+  if(found?.status==='FOUND'||integrated&&found?.status==='CAPTURE'){
+   let v;try{
+    v=found.status==='CAPTURE'?io.recoverCapture(found,i.attempt,i.spec,g,ctx,receiptHint):io.verifyAttempt(found,i.attempt,i.spec,g,ctx);
+   }catch(_){return {...i,state:'RECONCILE',nextDue:io.now()+Math.max(i.spec.retryMs,60000)}}
+   if(v?.status==='INCOMPLETE'&&v.absenceVerified===true&&io.now()>=i.attempt.expires)
+    return {...i,state:'WAIT_UNTIL',nextDue:io.now()+i.spec.retryMs,attempt:null};
    if(v?.status==='UNKNOWN')return {...i,state:'RECONCILE',nextDue:io.now()+Math.max(i.spec.retryMs,60000)};
    if(v?.verified===true&&v.attemptId===i.attempt.id&&v.key===i.key&&v.sourceDate===i.spec.sourceDate&&
     v.planGeneration===ctx.generation&&v.receipt?.kind==='rawReceiptSet'&&hex(v.receipt.sha)){
@@ -138,16 +142,29 @@ function _makeC45Unified734_(io,cfg,runtime){
   const receiptSha=h(observation);
   const records=[{provider:i.spec.source,asset:i.spec.asset,sourceDate:i.spec.sourceDate,effectiveDate:ctx.date,
    receiptSha,rawSha:v.rawSha,encoding:v.encoding,text:v.text}];
-  const pack=codec.plan(records),packs=pack.packs.map(p=>put('rawPack',p.envelope.body,g,'SOURCE',ctx));
+  const pack=codec.plan(records);
+  if(integrated){
+   // Write the one deterministic attempt locator BEFORE writing any raw
+   // content. It contains only exact receipt/manifest and content addresses.
+   // If a later write/ack is interrupted, these are sufficient to find
+   // existing physical RAW and reconstruct the exact receipt.
+   const intent={key:i.key,sourceDate:i.spec.sourceDate,planGeneration:ctx.generation,observation,
+    manifest:pack.manifest,manifestSha:pack.manifestSha,refs:pack.refs.map(r=>({kind:r.kind,sha:r.sha}))};
+   let z;try{z=io.saveCaptureIntent(i.attempt.id,intent,g,ctx)}catch(_){}
+   if(z?.status==='BLOCKED')return {...i,state:'BLOCKED',nextDue:max,reason:'EVIDENCE_INVALID'};
+   if(z!==true)return {...i,state:'RECONCILE',nextDue:io.now()+Math.max(i.spec.retryMs,60000)};
+  }
+  const packs=pack.packs.map(p=>put('rawPack',p.envelope.body,g,'SOURCE',ctx));
   const map=new Map(packs.map(r=>[r.sha,r]));
   for(const r of pack.refs)if(!map.has(r.sha)){
    const existing=io.resolveRawRef?.(r,g,ctx);ok(existing?.kind==='rawPack'&&existing.sha===r.sha&&typeof existing.id==='string','RAW_REF');map.set(r.sha,existing);
   }
   const physical=pack.refs.map(r=>map.get(r.sha)),reader=codec.memberReader(r=>JSON.parse(io.readLocal(map.get(r.sha))));
-  for(const m of pack.manifest.bindings)ok(reader(m.member).text===v.text,'RAW_READBACK');
+  if(!integrated)for(const m of pack.manifest.bindings)ok(reader(m.member).text===v.text,'RAW_READBACK');
   const receipt=put('rawReceiptSet',{schema:'C45_RECEIPT_SET_V1',packs:physical,receipts:[observation],manifest:pack.manifest,manifestSha:pack.manifestSha},g,'SOURCE',ctx);
   // Attempt locator is durable before the next outbound request. Lost ACK
   // is reconciled by the exact attempt, not by a new provider request.
+  if(integrated)return reconcile(i,g,ctx,true,receipt);
   let saved=false;try{saved=io.saveAttempt(i.attempt.id,{receipt,planGeneration:ctx.generation,key:i.key,sourceDate:i.spec.sourceDate},g,ctx)===true}catch(_){}
   return reconcile(i,g,ctx,saved);
  }

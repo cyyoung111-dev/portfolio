@@ -2711,7 +2711,7 @@ function c45PhysicalFixture(){
   verifyScope:(g)=>g.approved===true&&!denied,verifyControlWrite:(p,e)=>!denied&&e.triggerUid==='control',
   findExact:(name,parent)=>{stats.lookups++;return {complete:!incomplete,files:[...files.values()].filter(x=>x.name===name&&x.spaces.includes(parent))}},
   create:(name,text,parent)=>{const id='marker-000000000000'+(++serial),f={id,name,trashed:false,spaces:[parent]};files.set(id,f);data.set(id,text);stats.creates++;if(lostCreate){lostCreate=false;throw Error('ACK_LOST')}return f},
-  readBytes:id=>{stats.reads++;return data.get(id)},ensureLocal:(r,t)=>{assert.equal(hash(t),r.sha);const q=ref(r.kind,r.sha);if(!data.has(q.id))data.set(q.id,t);return {verified:true,ref:q,text:data.get(q.id)}},
+  readBytes:id=>{stats.reads++;return data.get(id)},ensureLocal:(r,t)=>{assert.equal(hash(t),r.sha);const q=ref(r.kind,r.sha);if(!data.has(q.id)){data.set(q.id,t);files.set(q.id,{id:q.id,name:'portfolio-c4-'+cfg.epoch+'-'+r.kind+'-'+r.sha+'.json',trashed:false,spaces:['appDataFolder']});}return {verified:true,ref:q,text:data.get(q.id)}},
   readLocal:r=>{stats.reads++;return data.get(r.id)},verifyRaw:r=>hash(r.text)===r.rawSha,verifyAttemptWriter:()=>!denied,verifyAttemptClosed:()=>closed,
   verifyObservationReceipt:(r,restored,s,a)=>r.asset===s.asset&&r.attemptId===a.id&&hash(restored.text)===r.rawSha};
  const api=ctx._makeC45PhysicalPersistence734_(io,cfg),date='2026-12-30',spec={asset:'005930',source:'NH',classId:'005930',sourceDate:date,date,contractSha:hash('contract'),calendarSha:hash('calendar')},context={date,generation:1,planSha:hash('plan')};
@@ -2745,7 +2745,7 @@ test('C45 deterministic absence needs complete lookup and closed lease, not spec
  assert.equal(f.api.verifyAbsence(a,f.spec,{...v,lookupSha:hash('forged')},f.g,f.context),false);f.incomplete();assert.equal(f.api.readAttempt(id,f.g,f.context).status,'UNKNOWN');
 });
 test('C45 rejected scope and corrupted marker never create or confirm evidence',()=>{
- const f=c45PhysicalFixture(),p=f.packet();assert.equal(f.api.saveAttempt(p.id,p,f.g,f.context),true);const marker=[...f.files.values()][0];f.data.set(marker.id,'invalid json');
+ const f=c45PhysicalFixture(),p=f.packet();assert.equal(f.api.saveAttempt(p.id,p,f.g,f.context),true);const marker=[...f.files.values()].find(x=>x.name.endsWith('-attempt-'+p.id+'.json'));f.data.set(marker.id,'invalid json');
  const v=f.api.readAttempt(p.id,f.g,f.context);assert.equal(v.invalid,true);assert.equal(f.api.saveAttempt(p.id,p,f.g,f.context),false);assert.equal(f.stats.creates,1);
  f.deny();assert.equal(f.api.saveAttempt(hash('other'),{...p,id:hash('other')},f.g,f.context),false);assert.equal(f.stats.creates,1);
 });
@@ -2823,6 +2823,17 @@ function c46IndexedFixture(){
  const index=ctx._makeC45IndexedState734_(ports,cfg);
  assert.equal(index.initialize(f.g,{schema:'C45_MIGRATION_V1',pendingCount:0,rawCount:0,months:[],integration:'C46',activeRawJobs:0,activeRawPending:0,activeValuationPending:0}),true);
  Object.assign(f.io,index);
+ const intents=new Map(),legacyRead=f.io.readAttempt;
+ f.io.saveCaptureIntent=(id,v)=>{if(intents.has(id))return c(intents.get(id))===c(v);intents.set(id,clone(v));return true};
+ f.io.readAttempt=(id,...args)=>intents.has(id)?{status:'CAPTURE',attemptId:id,intent:clone(intents.get(id))}:legacyRead(id,...args);
+ f.io.recoverCapture=(found,a,s,g,x,hint)=>{
+  const v=found.intent,refs=v.refs.map(r=>({...r,id:'file-'+r.sha}));
+  if(refs.some(r=>typeof f.io.readLocal(r)!=='string'))return {status:'UNKNOWN'};
+  const body={schema:'C45_RECEIPT_SET_V1',packs:refs,receipts:[v.observation],manifest:v.manifest,manifestSha:v.manifestSha};
+  const text=c({epoch,kind:'rawReceiptSet',body}),ref={kind:'rawReceiptSet',sha:hash(text)};
+  const receipt=hint??f.io.ensureLocal(ref,text).ref;
+  return {verified:true,attemptId:a.id,key:v.key,sourceDate:v.sourceDate,planGeneration:v.planGeneration,receipt};
+ };
  const daily=ctx._makeC46DailyProjection734_({hash,dailyWork:(b,g,x)=>{
   const d=b.date,inputs={ledger:[[d,'buy','A','Domestic','005930',2,100,'주식','',0,'','','','trade-valuation']],nav:[],fundUnits:[],
    closingPrices:[[d,'005930','Domestic',120,'','NH_CLOSE']],fx:[],referenceData:{codeRows:[['005930','Domestic','주식','','KRW','KRX']],settings:{}}};
@@ -2913,7 +2924,7 @@ test('C46 read-only preflight holds legacy 3 role policy and cannot authorize cu
 });
 
 test('C46 bound physical candidate composes raw, daily valuation, existing packed finance, lease and authenticated view',()=>{
- const f=c45PhysicalFixture();f.cfg.integration='C46';f.io.verifyRunPermit=()=>true;f.io.verifyRunClosed=()=>true;const date=f.spec.date,stamp=hash('ledger-root'),start=f.io.now(),g=f.g,event={role:'DISPATCH',triggerUid:'control'};
+ const f=c45PhysicalFixture();f.cfg.integration='C46';f.io.verifyRunPermit=()=>true;f.io.verifyRunClosed=()=>true;f.io.verifyCaptureIntentWriter=()=>true;const date=f.spec.date,stamp=hash('ledger-root'),start=f.io.now(),g=f.g,event={role:'DISPATCH',triggerUid:'control'};
  let head=null,net=0,commits=0,backup=[];const p={verified:true,sha:hash('policy'),from:start-1000,until:start+3*86400000,roles:{dispatch:'control',backup:'backup'},planRetryMs:60000,renewLeadMs:3600000};
  const lease={refSha:hash('lease'),policySha:p.sha,until:start+6*3600000,renewAt:start+5*3600000};
  f.io.verifyControlWrite=(p,e)=>e.triggerUid==='control';
@@ -2937,7 +2948,7 @@ test('C46 bound physical candidate composes raw, daily valuation, existing packe
   sourcePorts:{verifyQueryContract:()=>true,mapReviewedSpec:s=>({verified:true,classId:s.classId,spec:{...s,key:hash(c([s.asset,s.source,s.date]))}}),verifyBatchScope:(m,o,g,ctx,end)=>({verified:true,until:end}),
    sourcePort:{batch(ss,end,consume){consume(ss,s=>{net++;return {status:200,value:s.asset==='005930'?120:110}})}},
    parseExact:(s,r)=>{const text=c({asset:s.asset,date:s.date,value:r.value});return {verified:true,asset:s.asset,source:s.source,classId:s.classId,date:s.date,sourceDate:s.sourceDate,contractSha:s.contractSha,calendarSha:s.calendarSha,observedAt:f.io.now(),rawSha:hash(text),encoding:'utf8',text,receipt:{value:r.value}}},verifyParsed:()=>true}};
- host.verifyRunPermit=f.io.verifyRunPermit;host.verifyRunClosed=f.io.verifyRunClosed;
+ host.verifyRunPermit=f.io.verifyRunPermit;host.verifyRunClosed=f.io.verifyRunClosed;host.verifyCaptureIntentWriter=f.io.verifyCaptureIntentWriter;
  host.c46Ports={canBackup:()=>true,verifyRestorePermit:()=>true,verifyDailyWork:()=>true,verifyNoPositions:()=>false,
   dailyWork(b,g,x){const w=host.financeWork(b);return {status:'READY',date:b.date,inputStamp:x.currentInputStamp,planSha:b.planSha,basisSha:hash(c(w.changes)),
    required:b.items.map(i=>[i.key,i.proof]).sort((a,b)=>a[0].localeCompare(b[0])),manifest:{components:Object.fromEntries(Object.entries(w.changes).map(([k,v])=>[k,{...v,confirmed:true}]))},
@@ -2954,4 +2965,38 @@ test('C46 bound physical candidate composes raw, daily valuation, existing packe
  const raw=bound.tick({role:'BACKUP',triggerUid:'backup'},deadline);assert.equal(raw.raw.copied,2);
  const day=JSON.parse(persist.readLocal(bound.index.readPointer(date))).body;assert.ok(day.rawJobs.every(j=>j.status==='VERIFIED'));assert.equal(bound.restoreRaw(day.rawJobs[0].ref,{}).verified,true);
  bound.tick(event,deadline);assert.equal(net,2);assert.equal(commits,1);
+});
+
+test('C46 capture locator precedes RAW and exact recovery never repeats provider after receipt write loss',()=>{
+ const f=c46IndexedFixture();f.engine.register(f.g,f.plan());
+ const old=f.io.ensureLocal;let failed=false;f.io.ensureLocal=(r,t)=>{if(r.kind==='rawReceiptSet'&&!failed){failed=true;throw Error('LOST_RECEIPT_WRITE')}return old(r,t)};
+ f.engine.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,1);assert.equal(f.stats.rawWrites,1);assert.equal(f.day().items[0].state,'RECONCILE');
+ f.advance(61000);f.engine.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,1);assert.equal(f.stats.rawWrites,1);
+ assert.equal(f.day().items[0].state,'VERIFIED');assert.equal(f.day().rawJobs.length,1);
+});
+test('C46 physical deterministic locator survives lost create ACK and restores previously written RAW without receipt marker',()=>{
+ const f=c45PhysicalFixture();f.cfg.integration='C46';f.io.verifyCaptureIntentWriter=()=>true;
+ const api=ctx._makeC45PhysicalPersistence734_(f.io,f.cfg),p=f.packet(),q=JSON.parse(f.io.readLocal(p.receipt)).body;
+ const intent={key:p.key,sourceDate:p.sourceDate,planGeneration:p.planGeneration,observation:q.receipts[0],manifest:q.manifest,manifestSha:q.manifestSha,refs:q.packs.map(r=>({kind:r.kind,sha:r.sha}))};
+ const raw=f.data.get(p.pack.id);f.data.delete(p.receipt.id);f.files.delete(p.receipt.id);
+ f.data.delete(p.pack.id);f.files.delete(p.pack.id);
+ f.lost();assert.equal(api.saveCaptureIntent(p.id,intent,f.g,f.context),true);assert.equal(f.stats.creates,1);
+ const a={id:p.id,expires:f.io.now()+1000},s={...f.spec,firstDue:f.io.now()-1000};
+ let found=api.readAttempt(p.id,f.g,f.context);assert.equal(found.status,'CAPTURE');
+ assert.equal(api.recoverCapture(found,a,s,f.g,f.context).status,'UNKNOWN');
+ f.io.ensureLocal({kind:p.pack.kind,sha:p.pack.sha},raw);
+ api.clearAttemptLookups();found=api.readAttempt(p.id,f.g,f.context);
+ const r=api.recoverCapture(found,a,s,f.g,f.context);assert.equal(r.verified,true);assert.equal(r.receipt.sha,p.receipt.sha);assert.equal(f.stats.creates,1);
+ assert.equal(hash(f.io.readLocal(r.receipt)),p.receipt.sha);
+});
+test('C46 capture incomplete only retries after complete exact absence and independently closed lease',()=>{
+ const f=c45PhysicalFixture();f.cfg.integration='C46';f.io.verifyCaptureIntentWriter=()=>true;
+ const api=ctx._makeC45PhysicalPersistence734_(f.io,f.cfg),p=f.packet(),q=JSON.parse(f.io.readLocal(p.receipt)).body;
+ const intent={key:p.key,sourceDate:p.sourceDate,planGeneration:p.planGeneration,observation:q.receipts[0],manifest:q.manifest,manifestSha:q.manifestSha,refs:q.packs.map(r=>({kind:r.kind,sha:r.sha}))};
+ f.data.delete(p.pack.id);f.files.delete(p.pack.id);assert.equal(api.saveCaptureIntent(p.id,intent,f.g,f.context),true);
+ const a={id:p.id,expires:f.io.now()+1000},s={...f.spec,firstDue:f.io.now()-1000};
+ f.advance(2000);let found=api.readAttempt(p.id,f.g,f.context);assert.equal(api.recoverCapture(found,a,s,f.g,f.context).status,'UNKNOWN');
+ f.close();found=api.readAttempt(p.id,f.g,f.context);const r=api.recoverCapture(found,a,s,f.g,f.context);
+ assert.equal(r.status,'INCOMPLETE');assert.equal(r.absenceVerified,true);
+ f.incomplete();found=api.readAttempt(p.id,f.g,f.context);assert.equal(found.status,'UNKNOWN');
 });
