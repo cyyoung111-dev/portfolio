@@ -548,7 +548,7 @@ test('large RAW exact Unicode fragmentation and restore preserve original text; 
 
 // Private boundary. Load just the stateless contracts, never old operating routes.
 for(const [file,name] of [['confirmed-source-publication','_collectIndependentNhClose734_'],
- ['confirmed-source-publication','_parseKofiaHanwhaDisclosure734_'],['confirmed-owner-kmb-collector','_decodeKmbFinancialHtml734_']]){
+ ['confirmed-source-publication','_readKofiaHanwhaDisclosureInbox734_'],['confirmed-source-publication','_parseKofiaHanwhaDisclosure734_'],['confirmed-owner-kmb-collector','_decodeKmbFinancialHtml734_']]){
  const src=load(file).split('function '+name+'(')[1].split('\n}')[0];
  vm.runInContext('function '+name+'('+src+'\n}',ctx);
 }
@@ -622,7 +622,7 @@ test('C4 owner lock, incomplete calendar, stale plan, global IDs, bad authority,
  x.p.ledgerRoot=hash('changed');assert.throws(()=>x.run(),/HEAD_CHANGED/);
 });
 test('C4 owner official KMB exact MAR, wrong day, 2027 FX hold independent of domestic work',()=>{
- const x=ownerFixture();x.p.requireFx=true;x.p.calendar.push({...x.spec('USD','KMB'),method:'MAR'});
+ const x=ownerFixture();x.p.requireFx=true;x.p.calendar.push({...x.spec('USD','KMB'),method:'MAR',validFrom:'2026-01-01',validUntil:'2026-12-31'});
  x.env.payload=s=>s.source==='KMB'?'<div>기준일자 : '+s.date+' 미화 매매기준율 (M.A.R) : 1234.50 </div><tr><td>미국 달러 (USD)</td><td>1</td><td>1234.50</td></tr>':null;
  assert.equal(x.run().financial,'READ_BACK');
  const z=ownerFixture();z.env.payload=()=>JSON.stringify({Output_0:[{bsop_date:'26122900',stck_clpr:100}]});
@@ -647,6 +647,12 @@ test('C4 owner KOFIA class + anchors, morning NAV before NH close, late recovery
   isin:wrong?'INVALID':isin,shortCode:'AQ018',fundName:'KB 밸류 포커스 소득공제 증권 전환형 자투자신탁(주식) S-T',targetDate:d,observedAt:new Date(x.env.t).toISOString(),
   visibleRows:[...x.p.anchors.map(r=>r[0]),d].map(t=>t.replaceAll('-','/')+' 1000 '+'0 '.repeat(8)+isin)}):null;
  assert.throws(()=>x.run(),/KOFIA_NAV_IDENTITY/);wrong=false;
+ const s=x.p.calendar[1],text=x.env.payload(s),id='synthetic-inbox-123456';
+ const box=Buffer.from(JSON.stringify({schema:'KOFIA_PUBLIC_DISCLOSURE_MAILBOX_V1',receipts:[{date:d,text,sha:hash(text)}]}));
+ s.inbox={id,receiptSha:hash(text),publishedAt:x.env.t-100};
+ x.io.mailbox={metadata:()=>({id,name:'Portfolio734-KOFIA-AQ018-Inbox-v1.json',mimeType:'application/json',ownedByMe:true,shared:false,
+  trashed:false,spaces:['drive'],version:'1',size:String(box.length),sha256Checksum:hash(box)}),media:()=>{x.calls.push('F00002');return box},
+  hashBytes:hash,decodeRaw:b=>b.toString(),encodeText:t=>Buffer.from(t)};
  assert.equal(x.run().financial,'PENDING');x.env.t=close;
  assert.equal(x.run().financial,'READ_BACK');eq(x.calls,['F00002','F00002','100000']);
  assert.equal(x.owner().restore(x.env.state.head).display.latest.value,2200);
@@ -726,7 +732,7 @@ test('C4 owner real private GAS wrapper refuses non-registered physical callback
  vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator',
   ...['owner','control','raw-pack','display','storage','migration','backup','packed-runtime'].map(s=>'confirmed-c4-'+s+'734')].map(load).join('\n'),gas);
  const app=gas._makeC4PrivateGas734_({...x.f.cfg,projectId,scope,epoch,maxBytes:65536},{...x.io,isOwner:()=>true});
- assert.throws(()=>app.run({triggerUid:'unregistered'},{}),/PRIVATE_GRANT/);assert.equal(releases,1);
+ assert.throws(()=>app.run({triggerUid:'unregistered'},{}),/PRIVATE_GRANT/);assert.equal(releases,0);
 });
 test('C4 owner independent backup receipt version drift, compact state damage and ledger cash flow',()=>{
  const x=ownerFixture();x.run(1);const old=clone(x.env.slot);
@@ -735,4 +741,47 @@ test('C4 owner independent backup receipt version drift, compact state damage an
  assert.equal(x.owner().request({action:'MONTH',month:'2026-12',token:'device'}).tradeCashFlow.net,-1000);
  const receipt=x.env.state.backedReceipt;x.f.files.get(receipt.externalId).version='3';
  assert.throws(()=>x.owner().restore(x.env.state.head),/VERSION_OR_BYTES_DRIFT/);
+});
+test('C4 owner private lifecycle serializes only claims and CAS, bounded slots, RAW before finance',()=>{
+ const x=ownerFixture(2),props=new Map(),prefix='portfolio_c4_candidate_123456789012_';
+ let locked=false,id=0,once=true,checks=0;
+ const gas=vm.createContext({ScriptApp:{getScriptId:()=>'project'},PropertiesService:{getScriptProperties:()=>({
+  getProperty:k=>props.get(k)??null,setProperty(k,v){assert.ok(locked);props.set(k,v);if(k===prefix+'index'&&once){once=false;throw Error('response lost')}}})},
+  Utilities:{getUuid:()=>String(++id),newBlob:b=>({getBytes:()=>Buffer.from(b),getDataAsString:()=>Buffer.from(b).toString()}),
+   base64Encode:x.io.encode,base64Decode:x.io.decode,DigestAlgorithm:{SHA_256:1},computeDigest:(_,b)=>[...createHash('sha256').update(b).digest()]},
+  LockService:{getScriptLock:()=>({tryLock:()=>{assert.ok(!locked);locked=true;return true},releaseLock:()=>locked=false})}});
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-source-publication',
+  ...['owner','control','raw-pack','display','storage','migration','backup','packed-runtime','dispatch','budget','source','checkpoint-calculator'].map(s=>'confirmed-c4-'+s+'734')].map(load).join('\n'),gas);
+ gas.Date=class extends Date{static now(){return x.env.t}};
+ gas._makeC4GasStorageTransport734_=()=>new Proxy(x.f.io,{get(t,k){assert.ok(!locked||k==='hash');return t[k]}});
+ const cfg={...x.f.cfg,epoch:'candidate_123456789012',scope:'C4_ISOLATED734',projectId:'project',maxBytes:65536};
+ const host={...x.io,isOwner:()=>true,verifyOwnerGrant:()=>true,recheckFence:()=>{checks++;return true}};
+ const run=()=>gas._makeC4PrivateGas734_(cfg,host).run({triggerUid:'d'},{hardEnd:x.env.t+90000,maxPhases:4,safeTailMs:10000});
+ function auth(backupOnly=false){props.set(prefix+'grant',c({...x.io.authority(),epoch:cfg.epoch,scope:cfg.scope,physical:['d','b','r'],backupOnly,collect:!backupOnly,finance:!backupOnly}))}
+ host.receive=s=>{
+  assert.ok(!locked);assert.throws(run,/BUSY/);
+  return s.asset==='100001'?{status:204}:x.io.receive(s);
+ };
+ auth();assert.equal(run().financial,'PENDING');assert.ok(!props.has(prefix+'control'));
+ auth(true);run();const checkpoint=JSON.parse(props.get(prefix+'raw'));
+ const proof=JSON.parse(x.f.texts.get(checkpoint.proof.externalId)).body;
+ assert.equal(proof.complete,true);
+ const owner=gas._makeC4PrivateGas734_(cfg,host);
+ assert.equal(owner.restoreRaw(proof.set).result.size,1);
+ const calls=clone(x.f.calls);run();eq(x.f.calls,calls);
+ host.receive=x.io.receive;x.env.t+=2000;x.env.revision++;auth();
+ assert.equal(run().financial,'READ_BACK');eq(x.calls,['100000','100001']);
+ assert.ok(![...props.keys()].some(k=>k.includes('slot_')));assert.ok(!locked);
+ console.log('C4_PRIVATE',checks,props.size,JSON.stringify(x.f.calls));
+});
+test('C4 owner fragmented obligations exceed 32 physical references and restore via bounded receipt pages',()=>{
+ const x=ownerFixture(18);
+ for(let i=0;i<18;i++)x.p.calendar[i].firstDue=x.env.t+i*1000;
+ for(let i=0;i<18;i++){x.run(1);x.env.t+=1000;}
+ assert.equal(x.calls.length,18);
+ let n=0,y;
+ do{y=x.run();assert.ok(++n<=10);}while(y.backupPending);
+ const restored=x.owner().restore(x.env.state.head);
+ assert.equal(restored.manifest.sourceRefs.length,36);assert.equal(restored.display.latest.count,18);
+ assert.equal(x.env.count,1);assert.equal(x.calls.length,18);
 });

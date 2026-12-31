@@ -14,7 +14,7 @@ function _makeC4Backup734_(transport,control,cfg){
   priorLoaded=true;
   if(!job?.previousReceipt)return;
   const p=decode(storage.readExternal(job.previousReceipt));
-  ok(p?.schema==='C4_BACKUP_RECEIPT_V1'&&Array.isArray(p.proofs)&&p.proofs.length<=96&&p.head&&hex(p.head.sha),'PRIOR_RECEIPT');
+  ok(p?.schema==='C4_BACKUP_RECEIPT_V1'&&Array.isArray(p.proofs)&&p.proofs.length<=552&&p.head&&hex(p.head.sha),'PRIOR_RECEIPT');
   prior=p;for(const x of p.proofs){ok(x&&x.ref&&x.sha===x.ref.sha&&!known.has(x.sha),'PROOF');known.set(x.sha,x);}
  }
  const proofPort={
@@ -36,7 +36,7 @@ function _makeC4Backup734_(transport,control,cfg){
   return verified;
  }
  function verifyRestoreManifest(head,m,refs){
-  ok(job&&same(job.head,head)&&Array.isArray(refs)&&refs.length<=96,'JOB');
+  ok(job&&same(job.head,head)&&Array.isArray(refs)&&refs.length<=552,'JOB');
   loadPrior();
   if(!same(prior?.head??null,m.previous??null))fail('PREDECESSOR_RECEIPT');
   // Earlier completed proof pages are bounded by this one generation, not
@@ -45,7 +45,7 @@ function _makeC4Backup734_(transport,control,cfg){
   let page=job.proofPage??null,cursor=job.cursor,steps=0;const older=new Map();
   try{
    while(page){
-    if(++steps>96)fail('PROOF_CHAIN');
+    if(++steps>552)fail('PROOF_CHAIN');
     const p=decode(storage.readLocal(page));
     ok(p?.schema==='C4_BACKUP_PROOF_PAGE_V1'&&same(p.head,head)&&p.end===cursor&&Number.isSafeInteger(p.start)&&p.start<p.end&&
       Array.isArray(p.proofs)&&p.proofs.length===p.end-p.start&&p.proofs.length<=16,'PROOF_PAGE');

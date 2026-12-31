@@ -37,7 +37,7 @@ function _makeC4PackedRuntime734_(io,cfg){
     kinds.filter(k=>k!=='referenceData').every(k=>m.period[k]&&(!deep||logicalSame(ref(k,m.period[k]),m.contentIds[k])))&&
     logicalSame(m.master,m.contentIds.referenceData)&&typeof m.published==='boolean'&&typeof m.sealed==='boolean'&&
     Array.isArray(m.navGroupRefs)&&m.navGroupRefs.length<=32&&m.navGroupRefs.every(r=>validRef(r)&&r.kind==='navGroup')&&
-    Array.isArray(m.sourceRefs)&&m.sourceRefs.length<=32&&m.sourceRefs.every(validRef),'MANIFEST');
+    Array.isArray(m.sourceRefs)&&m.sourceRefs.length<=512&&m.sourceRefs.every(validRef),'MANIFEST');
   return m;
  }
  function apply(req,sameRun=false){
@@ -50,7 +50,7 @@ function _makeC4PackedRuntime734_(io,cfg){
   if(w.status==='REPLAY')return {status:'REPLAY_REQUIRED',from:w.from,candidate:true};
   ok(w.status==='READY'&&w.scope==='C4_ISOLATED734'&&day(w.date)&&hex(w.workSha)&&w.verified===true&&
     w.changes&&typeof w.changes==='object'&&Object.keys(w.changes).every(k=>kinds.includes(k))&&
-    Array.isArray(w.sourceRefs)&&w.sourceRefs.length<=32&&w.sourceRefs.every(validRef),'WORK');
+    Array.isArray(w.sourceRefs)&&w.sourceRefs.length<=512&&w.sourceRefs.every(validRef),'WORK');
   const h=io.readHead(),p=h?verifyManifest(read(h)):null;
   // A repeated identical accepted work receipt is an idempotent no-op.
   if(p&&p.workSha===w.workSha&&p.date===w.date)return {status:'NO_CHANGE',head:h,candidate:true};

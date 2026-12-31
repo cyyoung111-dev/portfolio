@@ -97,7 +97,7 @@ function _makeC4Source734_(io,cfg){
   const material=io.materializePeriod(r,items.map(x=>({spec:x.s,ref:x.x.ref,sourceDate:x.x.sourceDate,receiptSha:x.x.receiptSha})),expectedHead);
   ok(material?.verified===true&&material.basisSha===r.basisSha&&material.date===r.date&&material.changes&&same(material.base??null,expectedHead??null),'MATERIALIZE');
   const rawRefs=material.rawRefs??[];ok(Array.isArray(rawRefs)&&rawRefs.every(ref),'RAW_CLOSURE');
-  const closure=[...new Map(sourceRefs.concat(rawRefs).map(r=>[c(r),r])).values()];ok(closure.length<=32,'RAW_CLOSURE_PAGE');
+  const closure=[...new Map(sourceRefs.concat(rawRefs).map(r=>[c(r),r])).values()];ok(closure.length<=512,'RAW_CLOSURE_PAGE');
   return {status:'READY',scope:'C4_ISOLATED734',verified:true,date:r.date,base:expectedHead??null,workSha,
    sourceRefs:closure,changes:material.changes,seal,publish,migration:material.migration===true,
    ...(material.opening?{opening:material.opening}:{})};

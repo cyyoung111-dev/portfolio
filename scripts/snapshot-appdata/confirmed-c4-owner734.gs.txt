@@ -61,7 +61,15 @@ function _makeC4Owner734_(io,cfg){
  function provider(s,p){
   const target=s.sourceDate,at=now();
   let res;
-  try{res=io.receive(s);}catch(e){
+  try{
+   if(s.source==='KOFIA'&&s.inbox){
+    const x=_readKofiaHanwhaDisclosureInbox734_(s.inbox.id,target,io.mailbox,s.asset);
+    if(!x)return {status:'UNPUBLISHED'};
+    ok(x.sha===s.inbox.receiptSha&&Number.isSafeInteger(s.inbox.publishedAt),'MAILBOX_SCOPE');
+    res={status:200,provider:s.source,asset:s.asset,contractSha:s.contractSha,bytes:x.bytes,
+      publishedAt:s.inbox.publishedAt,observedAt:Date.parse(JSON.parse(x.text).observedAt)};
+   }else res=io.receive(s);
+  }catch(e){
    if(e?.code==='PROVIDER_TIMEOUT')return {status:'TRANSIENT'};
    throw e;
   }
@@ -82,7 +90,7 @@ function _makeC4Owner734_(io,cfg){
    ok(parsed.raw[0].rawSha===rawSha,'NH_HASH');
    row=[target,s.asset,s.name,parsed.rows[0].price,'','NH_REGULAR_CLOSE'];
   }else if(s.source==='KMB'){
-   ok(s.method==='MAR'&&target<'2027-01-01'&&p.date<'2027-01-01','FX_METHOD');
+   ok(s.method==='MAR'&&target>=s.validFrom&&target<s.validUntil,'FX_METHOD');
    row=[target,'USD',_decodeKmbFinancialHtml734_(text,target,false),'KMB','MAR'];
   }else{
    const parsed=_parseKofiaHanwhaDisclosure734_({code:s.asset,from:target,to:target,today:kst(at),sameDayObservation:s.sameDay===true,
@@ -135,11 +143,12 @@ function _makeC4Owner734_(io,cfg){
   for(const s of p.calendar){
    const x=expected.get(s.asset);ok(x&&x.source===s.source&&s.date===date&&hex(s.calendarSha)&&hex(s.contractSha),'CALENDAR');
    expected.delete(s.asset);
+   if(s.session==='UNKNOWN'){holds.push('UNKNOWN');continue;}
    if(s.session==='CLOSED'){if(!carry)holds.push('CLOSED');continue;}
    ok(Number.isSafeInteger(s.firstDue)&&s.firstDue>=Date.parse(date+'T00:00:00+09:00'),'DUE_DAY');
    ok(s.session==='OPEN'&&s.sourceDate===date&&Number.isSafeInteger(s.pollCostMs)&&s.pollCostMs>0,'EXACT_DATE');
    if(s.source==='KOFIA'&&s.sameDay!==true&&kst(s.firstDue)===date){holds.push('NAV_OBSERVATION');continue;}
-   if(s.source==='KMB'&&(date>='2027-01-01'||s.method!=='MAR')){holds.push('FX_CONTRACT');continue;}
+   if(s.source==='KMB'&&(s.method!=='MAR'||!day(s.validFrom)||!day(s.validUntil)||date<s.validFrom||date>=s.validUntil)){holds.push('FX_CONTRACT');continue;}
    specs.push({...s,...x});
   }
   return {verified:true,date,specs,holds,basisSha:h(p),seal:p.seal===true,publish:!carry};
@@ -152,8 +161,8 @@ function _makeC4Owner734_(io,cfg){
    guard=()=>now()<budget.hardEnd&&a.verified===true&&a.epoch===epoch&&hex(a.planSha)&&hex(a.grantSha)&&a.pending===false&&
     a.from<=now()&&now()<a.until&&io.current(a)===true;
    ok(guard()&&Number.isSafeInteger(a.controlDue)&&Number.isSafeInteger(a.auditDue)&&Number.isSafeInteger(a.revision)&&Number.isSafeInteger(a.until),'AUTHORITY');
-   const slot=io.readSlot(),date=kst(now()),due=Math.min(a.auditDue,a.controlDue,a.until);
-   if(slot&&slot.pin===pin()&&slot.checksum===h([slot.pin,slot.day,slot.next,slot.page])&&slot.day===date&&slot.next>now()&&due>now()&&same(ctrl.readHead(),ctrl.inspect().backed)&&!a.replay){
+   const slot=a.backupOnly?null:io.readSlot(),date=kst(now()),due=Math.min(a.auditDue,a.controlDue,a.until);
+   if(slot&&slot.pin===pin()&&slot.checksum===h([slot.pin,slot.day,slot.next,slot.page,slot.ack])&&slot.day===date&&slot.next>now()&&due>now()&&same(ctrl.readHead(),ctrl.inspect().backed)&&!a.replay){
     const d=pin(),g={verified:true,date,stage:'READY_PLAN',basisSha:a.planSha,checkedBasisSha:slot.planSha,
      controlHeadSha:d,checkedControlHeadSha:slot.pin,obligationRevision:a.revision,checkedObligationRevision:slot.revision,
      nextSourceDue:slot.next,nextAuditDue:a.auditDue,nextControlDue:Math.min(a.until,a.controlDue),
@@ -163,9 +172,9 @@ function _makeC4Owner734_(io,cfg){
    // A dedicated backup invocation has no dependency on a source plan or provider.
    if(a.backupOnly===true){
     ok(a.backup===true&&a.collect===false&&a.finance===false,'LANE');
-    return _runC4MeasuredPhases734_({now,readPlan:t=>({tasks:[{id:'backup',lane:'backup',due:t,until:a.until,
-     verifiedScope:guard(),ready:!same(ctrl.readHead(),ctrl.inspect().backed),costUpperMs:a.cost.backup,lastServed:0,maxWaitMs:900000}]}),
-     runPhase:()=>({status:runtime.backupStep(8,true).status==='BACKED_UP'?'DONE':'RESUME'}),
+    return _runC4MeasuredPhases734_({now,readPlan:t=>({tasks:['backup','raw'].map(id=>({id,lane:'backup',due:t,until:a.until,
+     verifiedScope:guard(),ready:id==='raw'?!!io.rawDue?.():!same(ctrl.readHead(),ctrl.inspect().backed),costUpperMs:a.cost.backup,lastServed:0,maxWaitMs:900000}))}),
+     runPhase:t=>t.id==='raw'?io.drain():({status:runtime.backupStep(8,true).status==='BACKED_UP'?'DONE':'RESUME'}),
      checkpoint:(t,z,ms)=>io.measure(t.lane,z.status,ms)===true},budget);
    }
    const p=io.readPlan(a.planSha);ok(h(p)===a.planSha&&guard(),'BASIS');
@@ -180,14 +189,14 @@ function _makeC4Owner734_(io,cfg){
    }else{
     r=prepare(p);
     if(slot?.planSha===a.planSha&&slot.page){
-     ok(slot.checksum===h([slot.pin,slot.day,slot.next,slot.page]),'SLOT_DIGEST');
+     ok(slot.checksum===h([slot.pin,slot.day,slot.next,slot.page,slot.ack]),'SLOT_DIGEST');
      const page=read(slot.page);ok(page.planSha===a.planSha,'STATE');rows=page.rows;
     }
    }
    const states=()=>Object.values(rows),key=s=>h([epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]);
-   const save=(wake,page)=>{ok(guard(),'EXPIRED');const z={pin:pin(),day:date,planSha:a.planSha,revision:a.revision,next:wake,page};
-    z.checksum=h([z.pin,z.day,z.next,z.page]);
-    ok(io.saveSlot(z)===true&&same(io.readSlot(),z),'SLOT');};
+   const save=(wake,page,raw=null)=>{ok(guard(),'EXPIRED');const z={pin:pin(),day:date,planSha:a.planSha,revision:a.revision,next:wake,page};
+    z.checksum=h([z.pin,z.day,z.next,z.page,done]);
+    z.ack=done;ok(io.saveSlot(z,raw)===true&&same(io.readSlot(),z),'SLOT');};
    let page=slot?.planSha===a.planSha?slot.page:null;
    const source=_makeC4Source734_({now,hash,verifyRequired:()=>r,verifyScope:()=>guard()&&a.collect===true?
     {verified:true,scope:'C4_SOURCE_READ734',keys:r.specs.map(key),until:a.until}:null,
@@ -197,7 +206,7 @@ function _makeC4Owner734_(io,cfg){
      const inputs=JSON.parse(c(p.inputs)),sets=new Map(),rawRefs=[];
      for(const item of items){
       const {spec:s,ref}=item;
-      if(!sets.has(ref.sha)){const u=unpack(ref);sets.set(ref.sha,u);rawRefs.push(...u.packs);}
+      if(!sets.has(ref.sha)){raw={ref,date:p.date};const u=unpack(ref);sets.set(ref.sha,u);rawRefs.push(...u.packs);}
       const proof=sets.get(ref.sha).result.get(s.key);
       ok(proof&&h(proof)===item.receiptSha&&proof.date===p.date&&proof.sourceDate===s.sourceDate&&
        proof.asset===s.asset&&proof.source===s.source&&proof.contractSha===s.contractSha&&proof.calendarSha===s.calendarSha,'BINDING');
@@ -223,9 +232,9 @@ function _makeC4Owner734_(io,cfg){
     return {tasks,writerIdle:guard()};
    }
    function collect(t,limit){
-    const batch=[],accepted=[];
+    let raw=null;const batch=[],accepted=[];
     for(const {spec:s} of source.due(p,a,32)){
-     if(!guard()||now()+s.pollCostMs+a.cost.source>=limit)break;
+     if(!guard()||io.checkPoll?.()===false||now()+s.pollCostMs+a.cost.source>=limit)break;
      const result=provider(s,p);
      if(result.record)batch.push({...result,s});
      else accepted.push([s,{...result,verified:true,key:s.key,sourceDate:s.date,sha:h([s.key,result,now()])}]);
@@ -233,14 +242,14 @@ function _makeC4Owner734_(io,cfg){
     if(batch.length){
      const z=codec.plan(batch.map(x=>x.record)),packs=z.packs.map(x=>put('rawPack',x.envelope.body));
      const ref=put('rawReceiptSet',{packs,receipts:batch.map(x=>x.receipt),manifest:z.manifest,manifestSha:z.manifestSha});
-     const u=unpack(ref);
+     raw={ref,date:p.date};const u=unpack(ref);
      for(const {s,receipt} of batch){
       ok(same(u.result.get(s.key),receipt),'RAW_READBACK');
       accepted.push([s,{verified:true,key:s.key,official:true,status:'AVAILABLE',sourceDate:s.date,sha:h(receipt),ref}]);
      }
     }
     for(const [s,v] of accepted)source.accept(s,a,v);
-    if(accepted.length){page=put('sourceReceipt',{planSha:a.planSha,rows});save(0,page);}
+    if(accepted.length){page=put('sourceReceipt',{planSha:a.planSha,rows});save(0,page,raw);}
     return {status:ready()?'DONE':states().some(x=>x.state==='DENIED')?'HELD':'WAIT'};
    }
    const out=_runC4Dispatcher734_({now,date:()=>date,readCompactGate:()=>null,verifyGate:()=>false,readPhasePlan:plan,
@@ -284,7 +293,7 @@ function _makeC4Owner734_(io,cfg){
   }
   return {...x,tradeCashFlow:{...flow,net:flow.sell-flow.buy+flow.fractionalCash,scope:'LEDGER_ONLY'}};
  }
- return {run,request,migration,restore};
+ return {run,request,migration,restore,restoreRaw:ref=>unpack(ref,true)};
 }
 
 // Private GAS composition. Trusted owner bindings supplied by the host only.
@@ -298,28 +307,104 @@ function _makeC4PrivateGas734_(cfg,host){
  const props=PropertiesService.getScriptProperties(),prefix='portfolio_c4_'+cfg.epoch+'_';
  const read=k=>JSON.parse(props.getProperty(prefix+k)||'null'),bytes=s=>Utilities.newBlob(s).getBytes();
  const initial={schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null,backedReceipt:null};
- let locked=false,lease=null;
- function current(a){return locked&&a===lease&&a.pending===false&&Date.now()>=a.from&&Date.now()<a.until&&
-  host.recheckFence(a)===true&&c(read('grant'))===c(a);}
+ let active=false,lease=null,grant=null,claim=null,lane=null;
+ function atomic(fn){
+  const lock=LockService.getScriptLock();if(!lock.tryLock(0))return false;
+  try{return fn();}finally{lock.releaseLock();}
+ }
+ function current(a){return active&&a===lease&&a.pending===false&&Date.now()>=a.from&&Date.now()<a.until&&claim&&Date.now()<claim.end;}
+ function fence(){return current(lease)&&c(read(lane))===c(claim)&&c(read('grant'))===c(grant)&&host.recheckFence(grant)===true;}
  function write(k,value){
-  const text=c(value);if(!lease||!current(lease)||bytes(text).length>8000)fail('FENCE');
-  props.setProperty(prefix+k,text);return props.getProperty(prefix+k)===text;
+  const text=c(value);if(bytes(text).length>8000)fail('CAPACITY');
+  try{props.setProperty(prefix+k,text);}catch(e){if(props.getProperty(prefix+k)!==text)throw e;}
+  return props.getProperty(prefix+k)===text;
+ }
+ const index=_makeC4Storage734_(transport,cfg);
+ const history=r=>JSON.parse(index.readLocal(r)).body;
+ function page(body){
+  const kind='sourceReceipt',text=c({epoch:cfg.epoch,kind,body});
+  if(bytes(text).length>2000000)fail('PAGE');
+  return index.ensureLocal({kind,sha:transport.hash(text)},text).ref;
+ }
+ function readSlot(){
+  const root=read('index');if(!root)return null;
+  if(root.hot.planSha===lease.planSha)return root.hot;
+  return root.pending?history(root.pending).entries[lease.planSha]??null:null;
+ }
+ function saveSlot(s,raw){
+  const old=read('index'),prev=old?.hot;
+  let pending=old?.pending??null,tail=old?.tail??null;
+  if(prev&&prev.planSha!==s.planSha){
+   const entries=pending?history(pending).entries:{};
+   if(!prev.ack)entries[prev.planSha]=prev;
+   delete entries[s.planSha];
+   if(Object.keys(entries).length>128)fail('PENDING_CAPACITY');
+   pending=page({month:prev.day.slice(0,7),previous:pending,prior:prev,entries});
+  }
+  if(raw)tail=page({month:raw.date.slice(0,7),ref:raw.ref,previous:tail,planSha:s.planSha});
+  return atomic(()=>fence()&&c(old)===c(read('index'))&&write('index',{hot:s,pending,tail}));
+ }
+ const external=_makeC4Storage734_({...transport,commitProof:()=>true},cfg);
+ function rawDue(){return c(read('index')?.tail??null)!==c(read('raw')?.through??null);}
+ function drain(){
+  const old=read('raw'),tail=read('index')?.tail;
+  if(!tail||!rawDue())return {status:'NO_CHANGE'};
+  // Capture a fixed high-water mark. New arrivals cannot starve this walk.
+  const target=old?.target??tail,node=old?.node??target,j=history(node);
+  const refs=[...history(j.ref).packs,j.ref],start=old?.cursor??0;
+  const proofs=[];
+  for(const r of refs.slice(start,start+6)){
+   if(!current(lease))fail('EXPIRED');
+   const stored=external.ensureExternal(r,index.readLocal(r));
+   proofs.push({ref:r,id:stored.externalId,version:stored.externalVersion});
+  }
+  const end=start+proofs.length,complete=end===refs.length;
+  const body={schema:'C4_RAW_PAGE734',target,node,set:j.ref,month:j.month,start,end,complete,proofs,prior:old?.proof??null};
+  const text=c({epoch:cfg.epoch,kind:'backupReceipt',body});
+  const ref={kind:'backupReceipt',sha:transport.hash(text)};
+  const saved=external.ensureExternal(ref,text);
+  const proof={...ref,externalId:saved.externalId,externalVersion:saved.externalVersion};
+  const through=old?.through??null,finished=complete&&c(j.previous)===c(through);
+  const next=finished?{through:target,proof}:{through,proof,target,node:complete?j.previous:node,cursor:complete?0:end};
+  if(!atomic(()=>fence()&&c(read('raw'))===c(old)&&write('raw',next)))fail('RAW_CAS');
+  return {status:finished?'DONE':'RESUME'};
  }
  const io={...host,transport,now:()=>Date.now(),bytes:s=>bytes(s).length,
   hashBytes:b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>('0'+((x+256)%256).toString(16)).slice(-2)).join(''),
   utf8:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),encode:b=>Utilities.base64Encode(b),decode:x=>Utilities.base64Decode(x),
   exclusive:fn=>{
-   const lock=LockService.getScriptLock();if(locked||!lock.tryLock(0))return {status:'BUSY'};
-   locked=true;try{return fn();}finally{lease=null;locked=false;lock.releaseLock();}
+   if(active)return {status:'BUSY'};
+   active=true;try{return fn();}finally{
+    try{if(claim)atomic(()=>c(read(lane))===c(claim)&&write(lane,null));}
+    finally{claim=null;lease=null;grant=null;active=false;}
+   }
   },
   authority:event=>{
    const a=read('grant');
    if(!a||a.scope!==cfg.scope||typeof event?.triggerUid!=='string'||!event.triggerUid||
     !Array.isArray(a.physical)||a.physical.length!==3||new Set(a.physical).size!==3||
     !a.physical.includes(event.triggerUid)||host.verifyOwnerGrant(a,event,cfg)!==true)fail('GRANT');
-   lease=a;return a;
-  },current,readControl:()=>read('control'),casControl:(old,next)=>c(read('control')??initial)===c(old)&&write('control',next),
-  readSlot:()=>lease?read('slot_'+lease.planSha):null,saveSlot:s=>write('slot_'+lease.planSha,s)};
+   const backup=a.backupOnly===true||event.triggerUid===a.backupUid;
+   if(backup&&a.backup!==true)fail('BACKUP_AUTHORITY');
+   lane=backup?'backupClaim':'sourceClaim';
+   const token={id:Utilities.getUuid(),end:Math.min(a.until,Date.now()+300000)};
+   if(!atomic(()=>{
+    const prior=read(lane);
+    return (!prior||prior.end<=Date.now())&&c(read('grant'))===c(a)&&host.recheckFence(a)===true&&write(lane,token);
+   }))fail('BUSY');
+   claim=token;grant=a;
+   lease=backup?{...a,backupOnly:true,collect:false,finance:false}:a;
+   return lease;
+  },current,readControl:()=>read('control'),casControl:(old,next)=>atomic(()=>fence()&&
+    c(read('control')??initial)===c(old)&&(!lease.backupOnly||c(old.head)===c(next.head))&&write('control',next)),
+  readSlot,saveSlot,rawDue,drain,checkPoll:()=>c(read(lane))===c(claim)&&c(read('grant'))===c(grant)};
+ io.mailbox={metadata:id=>Drive.Files.get(id,{fields:'id,name,mimeType,ownedByMe,shared,trashed,spaces,version,size,sha256Checksum'}),
+  media:id=>{
+   const response=UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/'+id+'?alt=media',
+    {headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true});
+   if(response.getResponseCode()!==200)fail('MAILBOX_READ');
+   return response.getContent();
+  },hashBytes:io.hashBytes,decodeRaw:io.utf8,encodeText:bytes};
  return _makeC4Owner734_(io,cfg);
 }
 
