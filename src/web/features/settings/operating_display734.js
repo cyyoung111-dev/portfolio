@@ -6,6 +6,42 @@
 const _OPERATING_PROJECTION_LEGACY734 = 'https://script.google.com/macros/s/AKfycbyX82IyOI6U3qfJpgqij-abQXHyXd9at3sqH3Z3C9GjvKOUdTZmhTrSwUaCykRBQCgYGQ/exec';
 const _OPERATING_PROJECTION_API734 = 'https://script.google.com/macros/s/AKfycbyLdmNehBetKe3yq1Uxn9pQ_VX3cMOibkjE4i_ZB76podNeu93QEbRV59eBA5gYGik/exec';
 function _operatingProjectionRoute734(target){return String(target||'').trim()===_OPERATING_PROJECTION_LEGACY734?_OPERATING_PROJECTION_API734:'';}
+// Keep the historically reviewed legacy transport file byte-for-byte. The
+// C3 boundary wraps it only for the explicitly mapped operating connection.
+// No fallback or call to a caller-selected alternate URL.
+function _makeC3OperatingTransportFence734_(ports){
+ const held=()=>({status:'error',errorCode:'LEGACY_READ_ONLY',message:'독립 조회 전용 연결',legacyReadOnly:true});
+ const send=(kind,action,params,opts)=>{
+  const o=opts||{},target=String(o.targetUrl||ports.current()||'').trim(),mapped=ports.route(target),fixed=ports.route(String(ports.current()||'').trim());
+  if(mapped||fixed&&target===fixed){
+   // The stored-read and explicit indicative-live requests are the only
+   // actions admitted to the fixed projection copy. Both must use POST.
+   if(['getOperatingProjection734','getOperatingLiveQuotes734'].includes(action)){
+    const url=mapped||fixed;if(!url||url!==fixed)return Promise.resolve(held());
+    const p=params||{},keys=Object.keys(p).sort().join(',');
+    if(action==='getOperatingProjection734'&&!(keys===''||keys==='knownSha'&&/^[a-f0-9]{64}$/.test(p.knownSha||'')))return Promise.resolve(held());
+    if(action==='getOperatingLiveQuotes734'&&keys!=='codes,generation')return Promise.resolve(held());
+    const token=Object.prototype.hasOwnProperty.call(o,'accessTokenOverride')?String(o.accessTokenOverride||'').trim():ports.token();
+    if(!token)return Promise.resolve(held());
+    const form=new URLSearchParams();form.set('action',action);form.set('accessToken',token);
+    for(const [k,v] of Object.entries(p))form.set(k,String(v));
+    // Do not let caller fetchOptions override the authenticated POST contract.
+    return ports.request(url,{...o,action,targetUrl:url,fetchOptions:{cache:'no-store',method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form.toString()}});
+   }
+   // Explicit legacy read-only settings supported by the old guarded
+   // transport are unchanged; live/current price and all writes are closed.
+   if(!mapped||action==='getPrices'||!ports.legacyRead({...params,action},'POST'))return Promise.resolve(held());
+  }
+  return (kind==='form'?ports.form:ports.action)(action,params,opts);
+ };
+ return {form:(a,p,o)=>send('form',a,p,o),action:(a,p,o)=>send('action',a,p,o)};
+}
+if(typeof requestGsheetFormJson==='function'&&typeof requestGsheetActionJson==='function'&&typeof requestJsonWithPolicy==='function'&&typeof _issue734LegacyReadPolicy_==='function'){
+ const _c3Transport734=_makeC3OperatingTransportFence734_({route:_operatingProjectionRoute734,current:()=>GSHEET_API_URL,token:getGsheetAccessToken,
+  legacyRead:_issue734LegacyReadPolicy_,form:requestGsheetFormJson,action:requestGsheetActionJson,request:requestJsonWithPolicy});
+ requestGsheetFormJson=_c3Transport734.form;requestGsheetActionJson=_c3Transport734.action;
+}
+
 let _operatingDisplay734 = null, _operatingRead734 = null;
 const _OWNER_TRADE_EDITOR734='https://script.google.com/macros/s/AKfycbzbC6cipbCiFX5IEkl8JtQ0Wrtc4h4M-z3BAqefrRswPRzenfGePHbfabNLoREfEJuw/exec?view=portfolio#sourcePanel';
 function _ownerTradeManaged734_(){

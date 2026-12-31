@@ -34,6 +34,9 @@ test('managed startup and polling never enter legacy code after failure, ordinar
 test('managed network boundary blocks price and writes prior to learned fence; live quote goes only to fixed projection',async()=>{
  let calls=0;const c=vm.createContext({URLSearchParams,GSHEET_API_URL:legacy,_operatingProjectionRoute734:route,getGsheetAccessToken:()=> 'fixture-token-123456789',requestJsonWithPolicy:async()=>{calls++;return {status:'ok'}}});
  vm.runInContext(take(netCode,'const _issue734LegacyReadTargets_','function saveGsheetUrl'),c);
+ vm.runInContext(take(webCode,'function _makeC3OperatingTransportFence734_','if(typeof requestGsheetFormJson'),c);
+ c.testRoute=route;
+ vm.runInContext("const fenced=_makeC3OperatingTransportFence734_({route:testRoute,current:()=>GSHEET_API_URL,token:getGsheetAccessToken,legacyRead:_issue734LegacyReadPolicy_,form:requestGsheetFormJson,action:requestGsheetActionJson,request:requestJsonWithPolicy});requestGsheetFormJson=fenced.form;requestGsheetActionJson=fenced.action",c);
  for(const [target,action,params] of [[legacy,'getPrices',{codes:'000001',persist:'0'}],[legacy,'getPrices',{codes:'000001',persist:'1'}],[legacy,'syncTrades',{}],[projection,'getPrices',{codes:'000001'}],[projection,'syncTrades',{}]]){
   assert.equal((await c.requestGsheetFormJson(action,params,{targetUrl:target})).errorCode,'LEGACY_READ_ONLY');
  }

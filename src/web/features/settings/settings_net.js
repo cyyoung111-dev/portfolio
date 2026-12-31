@@ -103,16 +103,9 @@ async function requestJsonWithPolicy(url, opts) {
 }
 
 const _issue734LegacyReadTargets_ = new Set();
-// The operating route is an explicit connection identity, not a capability
-// learned only after the first successful projection request.
-function _issue734ManagedLegacyTarget_(target){return typeof _operatingProjectionRoute734==='function'&&!!_operatingProjectionRoute734(String(target||'').trim());}
-function _issue734ManagedProjectionTarget_(target){return typeof _operatingProjectionRoute734==='function'&&_operatingProjectionRoute734(String(GSHEET_API_URL||'').trim())===String(target||'').trim()&&!!String(target||'').trim();}
-function _issue734LegacyReadPolicy_(p,method,target){
+function _issue734LegacyReadPolicy_(p,method){
   if(!p||typeof p.action!=="string")return false;
-  if(_issue734ManagedProjectionTarget_(target))return method==='POST'&&['getOperatingProjection734','getOperatingLiveQuotes734'].includes(p.action);
   if(p.action==="getOperatingProjection734")return method==="POST";
-  if(p.action==="getOperatingLiveQuotes734")return method==="POST"&&_issue734ManagedProjectionTarget_(target);
-  if(p.action==="getPrices"&&_issue734ManagedLegacyTarget_(target))return false;
   if(p.action==="getPortfolioSyncReceipt")return method==="POST"&&p.kind==="syncTradesV2"&&String(p.tradeLedgerProtocolVersion)==="2";
   if(p.action==="getPrices")return typeof p.codes==="string"&&p.codes.trim()!==""&&(p.persist===undefined||p.persist===""||p.persist==="0");
   return ["getBootstrap","getSettings","getCodeList","getCodeListReadOnly","getTrades","getHoldings","getPriceHistory","getHistory","getHistoryDetail","getHistorySource","getHistorySourceDetail","getExchangeRateHistory","getDividendSettings","getRealEstateSettings","getFundUnits"].indexOf(p.action)>=0;
@@ -122,7 +115,7 @@ async function requestGsheetActionJson(action, params, opts) {
     return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };
   const o = opts || {};
   const targetUrl = String(o.targetUrl || GSHEET_API_URL || '').trim();
-  if ((_issue734LegacyReadTargets_.has(targetUrl)||_issue734ManagedLegacyTarget_(targetUrl)||_issue734ManagedProjectionTarget_(targetUrl)) && !_issue734LegacyReadPolicy_({...params,action}, (getGsheetAccessToken()?'POST':'GET'),targetUrl)) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
+  if (_issue734LegacyReadTargets_.has(targetUrl) && !_issue734LegacyReadPolicy_({...params,action}, (getGsheetAccessToken()?'POST':'GET'))) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
   const accessToken = String(lsGet('gsheet_access_token', '') || '').trim();
   if (accessToken) return requestGsheetFormJson(action, params, { ...o, targetUrl });
   const url = buildGsheetActionUrl(action, params, targetUrl);
@@ -134,7 +127,7 @@ async function requestGsheetFormJson(action, params, opts) {
     return { status:'error', errorCode:'OWNER_OPERATING_READ_ONLY', message:'독립 운영 조회 모드에서 기존 GAS 요청을 보내지 않습니다.' };
   const o = opts || {};
   const targetUrl = String(o.targetUrl || GSHEET_API_URL || '').trim();
-  if ((_issue734LegacyReadTargets_.has(targetUrl)||_issue734ManagedLegacyTarget_(targetUrl)||_issue734ManagedProjectionTarget_(targetUrl)) && !_issue734LegacyReadPolicy_({...params,action}, "POST",targetUrl)) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
+  if (_issue734LegacyReadTargets_.has(targetUrl) && !_issue734LegacyReadPolicy_({...params,action}, "POST")) return {status:'error',errorCode:'LEGACY_READ_ONLY',message:'기존 저장소 읽기 전용',legacyReadOnly:true};
   if (!targetUrl || !action) return null;
   const form = new URLSearchParams();
   form.set('action', action);
