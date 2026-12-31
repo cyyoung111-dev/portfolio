@@ -443,7 +443,18 @@ function _c46CommonTransitionNodes734_(cfg,v,hash){
 function _verifyC46CommonCoverage734_(io,cap,summary,coverage){
  const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
  ok=(x,k)=>{if(!x)throw Error('C46_COVERAGE_'+k);};
- if(summary.schema==='C46_LINEAGE_COVERAGE_V1')return {rawJobsSha:h([]),rawJobsCount:0};
+ const known=cap.evidence?.pendingMarketReceipts??[];
+ ok(Array.isArray(known),'ACTUAL_PENDING');
+ const pendingKey=(jobSha,ref)=>c([jobSha,ref]);
+ const actual=new Set();
+ for(const p of known){
+  ok(hex(p?.jobSha)&&p.ref&&hex(p.ref.sha)&&typeof p.ref.id==='string'&&typeof p.ref.name==='string','ACTUAL_PENDING_REF');
+  actual.add(pendingKey(p.jobSha,p.ref));
+ }
+ if(summary.schema==='C46_LINEAGE_COVERAGE_V1'){
+  ok(actual.size===0,'UNCLASSIFIED_PENDING');
+  return {rawJobsSha:h([]),rawJobsCount:0};
+ }
  const es=coverage?.entries,roots=coverage?.requiredRoots,sort=x=>x.slice().sort(),map=new Map(),closure=new Set(),visited=new Set();
  ok(Array.isArray(es)&&es.length===summary.total&&Array.isArray(roots)&&roots.every(hex)&&new Set(roots).size===roots.length&&
   es.every(e=>hex(e?.key)&&Array.isArray(e.parents)&&e.parents.every(hex)&&new Set(e.parents).size===e.parents.length&&['VERIFIED','WAIT'].includes(e.status)),'SHAPE');
@@ -457,12 +468,24 @@ function _verifyC46CommonCoverage734_(io,cap,summary,coverage){
   [...closure].every(k=>map.get(k).status==='VERIFIED'),'REQUIRED');
  const ordered=es.slice().sort((a,b)=>a.key.localeCompare(b.key));
  ok(h(ordered)===summary.coverageSha&&ordered.filter(e=>e.status==='VERIFIED').length===summary.verified,'COVERAGE');
- const known=cap.evidence?.pendingMarketReceipts;
- ok(Array.isArray(known),'ACTUAL_PENDING');
+ // Every native pinned receipt must be classified exactly once, regardless of
+ // whether it is already independently backed or remains a pending raw job.
+ // The existing history verifier authenticates each classification/proof;
+ // this structural check prevents omitted/extra/duplicate inventory entries.
+ const classified=new Set();
+ for(const e of ordered){
+  if(e.status!=='WAIT'&&e.receiptRef===undefined&&e.jobSha===undefined)continue;
+  ok(hex(e.jobSha)&&e.receiptRef&&hex(e.receiptRef.sha),'PENDING_CLASSIFICATION');
+  const k=pendingKey(e.jobSha,e.receiptRef);
+  ok(actual.has(k)&&!classified.has(k),'PENDING_CLASSIFICATION');
+  if(e.status==='VERIFIED')ok(hex(e.receiptProofSha),'VERIFIED_RECEIPT_PROOF');
+  classified.add(k);
+ }
+ ok(classified.size===actual.size,'UNCLASSIFIED_PENDING');
  const wait=ordered.filter(e=>e.status==='WAIT'),jobs=[];
  for(const e of wait){
   ok(!closure.has(e.key)&&hex(e.jobSha)&&hex(e.rawJobSha)&&hex(e.retentionProofSha)&&/^\d{4}-\d{2}-\d{2}$/.test(e.date??'')&&
-   known.some(p=>p.jobSha===e.jobSha&&c(p.ref)===c(e.receiptRef)),'RETAINED_RECEIPT');
+   actual.has(pendingKey(e.jobSha,e.receiptRef)),'RETAINED_RECEIPT');
   jobs.push([e.date,e.rawJobSha]);
  }
  const unique=[...new Map(jobs.map(x=>[c(x),x])).values()].sort((a,b)=>c(a).localeCompare(c(b)));
@@ -710,5 +733,92 @@ function _makeC46GasCommonCandidate734_(legacyCfg,cfg,host){
  const legacy=_makeConfirmedInstalledOwnerPorts_(env).ownerIo;
  if(legacy.evidenceRegistryVersion!=='COMMON_REFERENCE_CALENDAR_V1')throw Error('C46_COMMON_OWNER_REGISTRY_REQUIRED');
  const port=_confirmedInputGasPort_(legacyCfg),owner=_makeC46NativeReadConnection734_(legacyCfg,cfg,host.nativeOwner,port,legacy);
- return _makeC45BoundCandidate734_(cfg,{...host,ownerPreflightPorts:owner});
+ // No production constructor may expose the candidate tick directly. The
+ // existing scheduled entry points must supply a concrete shared owner route
+ // port and all native proof/business ports before this can be installed.
+ const op=host.operatingRoute;
+ if(!op||!['read','cas','now','verifyTransition','checkPrepared','verifyClosed','verifyRollback','legacy','candidateCloseProof'].every(k=>typeof op[k]==='function'))
+  throw Error('C46_NATIVE_OPERATING_ROUTE_REQUIRED');
+ const bound=_makeC45BoundCandidate734_(cfg,{...host,ownerPreflightPorts:owner});
+ const roles=op.roles;
+ if(!roles||roles.DISPATCH!==legacyCfg.triggers?.runConfirmedC15Dispatcher734?.uid||
+  roles.BACKUP!==legacyCfg.triggers?.runConfirmedPortableBackup2230?.uid)
+  throw Error('C46_NATIVE_OPERATING_ROLE_BINDING');
+ const route=_makeC46OperatingRoute734_({...op,hash:port.hash,candidate:(role,event,deadline,binding,id)=>{
+  const result=bound.tick({...event,role},deadline);
+  return {result,closeProof:op.candidateCloseProof(role,event,binding,id,result)};
+ }},{...cfg,roles});
+ return {reviewPreflight:bound.reviewPreflight,prepareVerified:bound.prepareVerified,checkCutover:bound.checkCutover,
+  reader:bound.reader,restoreRaw:bound.restoreRaw,operatingRoute:route};
+}
+
+
+// A single durable owner route controls both existing callbacks and rollback.
+// This contract is independent of source, date and asset. The storage port
+// must do exact atomic CAS; verification cannot be inferred from a status flag.
+function _makeC46OperatingRoute734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b),
+  hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+  roles=['DISPATCH','BACKUP','CONTROL'],ok=(x,k)=>{if(!x)throw Error('C46_ROUTE_'+k)};
+ ok(cfg?.integration==='C46'&&cfg.commonConnection===true&&hex(cfg.candidateSha)&&
+  roles.every(k=>typeof cfg.roles?.[k]==='string'&&cfg.roles[k])&&new Set(Object.values(cfg.roles)).size===3&&
+  ['hash','read','cas','now','verifyTransition','checkPrepared','verifyClosed','verifyRollback','legacy','candidate'].every(k=>typeof io[k]==='function'),'PORT');
+ const clone=x=>JSON.parse(c(x)),valid=s=>s?.schema==='C46_SINGLE_ROUTE_V1'&&s.projectId===cfg.projectId&&s.epoch===cfg.epoch&&
+  s.candidateSha===cfg.candidateSha&&same(s.roles,cfg.roles)&&Number.isSafeInteger(s.revision)&&s.revision>=0&&
+  ['LEGACY','DRAINING','C46'].includes(s.mode)&&
+  (s.mode==='LEGACY'?s.binding===null:hex(s.binding?.proofSha)&&hex(s.binding?.seedSha)&&hex(s.binding?.preparedSha))&&
+  s.claims&&Object.keys(s.claims).every(k=>roles.includes(k)&&hex(s.claims[k]?.id)&&Number.isSafeInteger(s.claims[k]?.startedAt))&&
+  (s.mode!=='C46'||!s.claims.CONTROL);
+ function read(){const s=io.read();ok(valid(s),'STATE');return s;}
+ function put(a,b){return io.cas(a,{...b,revision:a.revision+1})===true}
+ function binding(p){ok(p&&hex(p.proofSha)&&hex(p.seedSha)&&hex(p.preparedSha),'BINDING');return {proofSha:p.proofSha,seedSha:p.seedSha,preparedSha:p.preparedSha}}
+ // Staging is performed only against the same active legacy route and an
+ // exact, independently reviewed inactive candidate. It blocks NEW work; an
+ // existing claimed invocation may drain, but cannot be silently forgotten.
+ function drain(p,authority){
+  const s=read(),b=binding(p);
+  if(s.mode==='DRAINING'&&same(s.binding,b))return {status:'DRAINING'};
+  if(s.mode!=='LEGACY'||io.verifyTransition('DRAIN',authority,s,b)!==true||io.checkPrepared(b,s)!==true)return {status:'HELD'};
+  return {status:put(s,{...s,mode:'DRAINING',binding:b})?'DRAINING':'RETRY'};
+ }
+ function activate(p,authority){
+  const s=read(),b=binding(p);
+  if(s.mode==='C46'&&same(s.binding,b))return {status:'ACTIVE'};
+  if(s.mode!=='DRAINING'||!same(s.binding,b)||Object.keys(s.claims).length||
+    io.verifyTransition('ACTIVATE',authority,s,b)!==true||io.checkPrepared(b,s)!==true)return {status:'HELD'};
+  return {status:put(s,{...s,mode:'C46'})?'ACTIVE':'RETRY'};
+ }
+ function rollback(p,authority){
+  const s=read(),b=binding(p);
+  if(s.mode==='LEGACY')return {status:'LEGACY'};
+  // A new financial head or incomplete backup cannot be rolled back to a
+  // stale legacy head: independent reverse/unchanged proof is mandatory.
+  if(!same(s.binding,b)||Object.keys(s.claims).length||io.verifyTransition('ROLLBACK',authority,s,b)!==true||
+   io.verifyRollback(s,b,authority)!==true)return {status:'HELD'};
+  return {status:put(s,{...s,mode:'LEGACY',binding:null})?'LEGACY':'RETRY'};
+ }
+ function close(role,id,proof){
+  for(let n=0;n<3;n++){
+   const s=read(),a=s.claims[role];
+   if(!a||a.id!==id||io.verifyClosed(s,role,a,proof)!==true)return false;
+   const claims={...s.claims};delete claims[role];
+   if(put(s,{...s,claims}))return true;
+  }
+  return false;
+ }
+ function run(role,event,deadline){
+  const s=read();
+  ok(roles.includes(role)&&event?.triggerUid===cfg.roles[role],'TRIGGER');
+  if(s.mode==='DRAINING'||s.mode==='C46'&&role==='CONTROL')return {status:'INERT'};
+  if(s.claims[role])return {status:'BUSY_OR_HELD'};
+  const at=io.now(),id=h([s.revision,s.mode,role,event.triggerUid,at]);
+  const claim={id,startedAt:at},claims={...s.claims,[role]:claim};
+  if(!put(s,{...s,claims}))return {status:'BUSY_OR_HELD'};
+  // No fallback to the other engine on failure. An unacknowledged completion
+  // remains claimed until independently reconciled; elapsed time is not proof.
+  const outcome=(s.mode==='LEGACY'?io.legacy:io.candidate)(role,event,deadline,clone(s.binding),id);
+  const released=close(role,id,outcome?.closeProof);
+  return {status:released?'EXECUTED':'CLOSE_HELD',outcome:outcome?.result};
+ }
+ return {drain,activate,rollback,run,close};
 }

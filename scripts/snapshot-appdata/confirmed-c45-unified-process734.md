@@ -379,3 +379,43 @@ date-specific operating exception. This is not an operational installation:
 actual reference identity, exact predecessor/witness, incumbent owner scope,
 and production host binding still require evidence. An apparent duplicate
 that differs in identity must never be silently selected or deleted.
+
+
+## Common exhaustive pending inventory and operating route contract (2027-01-01 KST, inactive)
+
+A native read at 02:07 KST proved seven original evidence sections, using
+one existing same-physical-reference deduplication, source generation 16 /
+snapshot generation 25, 38 retained market receipt pointers and the three
+existing clocks. Offline actual archived data was restored exactly (13,149
+snapshot rows, 13 months) and month-end numerical parity/backup restoration
+was checked; this was not a production write or 38-pointer transfer proof.
+
+The native common coverage validator now requires a complete set partition
+of the captured original job/receipt identities. Every actual pinned pair
+is classified exactly once, either independently verified with its receipt
+proof or retained with its original and target raw-job reference. An omitted,
+invented, conflicting, duplicate classification, a missing proof, or a V1
+coverage claim over nonempty inventory is held. Identical repeated physical
+references are deduplicated by the complete identity. This is a shared
+inventory requirement, not a date/provider exception. The actual owner
+section verifier remains responsible for verifying the original receipt
+and evidence backing each classification; a digest alone is not authority.
+
+The shared route contract is LEGACY -> DRAINING -> C46. All callbacks
+acquire a durable role claim through the single route CAS. DRAINING blocks
+new work while existing claims close; activation requires the same prepared
+binding, current explicit authority, and zero live claims. The retired
+control-role callback is inert in C46. Failure never falls back to the old
+engine. Rollback requires exact same binding, zero claims, current approval
+and verified current-to-legacy continuity; a stale legacy head is never
+accepted. Lost completion proof remains held, not released by timeout.
+The native candidate constructor now requires a concrete operating route
+port and exposes the guarded operating route instead of a direct tick.
+
+The isolated route/coverage tests prove these contracts using synthetic
+state; the actual production owner host (including exact classification,
+source/finance/backup/read ports, callback wiring, real shared CAS and
+reverse-continuity verifier) is still required. Existing live callback
+entry points have not been switched. There is no live install, preparation,
+trigger change, scope change or financial write. Do not interpret these
+contract tests as a real cutover.

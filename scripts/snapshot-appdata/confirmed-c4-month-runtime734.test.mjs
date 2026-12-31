@@ -3578,3 +3578,59 @@ test('common lineage evidence plan shares identical root reference and preserves
 test('native C46 GAS connection does not silently fall back to old isolated preflight path',()=>{
  assert.throws(()=>ctx._makeC45GasPersistence734_({integration:'C46'},{}),/C46_COMMON_GAS_REQUIRED/);
 });
+
+
+test('C46 exhaustive pinned receipt inventory rejects omitted, extra, duplicate and unproved classifications',()=>{
+ const ref=n=>({id:'offline-original-receipt-'+n,name:'original-'+n,sha:hash('receipt-'+n)}),job=n=>hash('job-'+n);
+ const a=hash('active'),b=hash('backup'),x=hash('wait'),date='2027-01-01',raw=hash('raw-job');
+ const entries=[{key:a,parents:[b],status:'VERIFIED'},
+  {key:b,parents:[],status:'VERIFIED',jobSha:job(1),receiptRef:ref(1),receiptProofSha:hash('independent backup')},
+  {key:x,parents:[],status:'WAIT',jobSha:job(2),receiptRef:ref(2),rawJobSha:raw,date,retentionProofSha:hash('retention')}];
+ const pendingMarketReceipts=[{jobSha:job(1),ref:ref(1)},{jobSha:job(2),ref:ref(2)}];
+ function audit(es,known=pendingMarketReceipts){
+  const ordered=es.slice().sort((a,b)=>a.key.localeCompare(b.key)),wait=ordered.filter(e=>e.status==='WAIT');
+  const summary={schema:'C46_LINEAGE_COVERAGE_V2',total:ordered.length,verified:ordered.length-wait.length,waiting:wait.length,
+   inventorySha:hash(c(ordered.map(e=>e.key).sort())),coverageSha:hash(c(ordered)),requiredRootsSha:hash(c([a])),
+   requiredKeysSha:hash(c([a,b].sort())),requiredCount:2,retainedPendingSha:hash(c(wait.map(e=>[e.key,e.jobSha,e.receiptRef.sha,e.rawJobSha,e.date,e.retentionProofSha]))),
+   retainedRawJobsSha:hash(c(wait.map(e=>[e.date,e.rawJobSha]))),retainedRawJobsCount:wait.length};
+  return ctx._verifyC46CommonCoverage734_({hash},{evidence:{pendingMarketReceipts:known}},summary,{entries:ordered,requiredRoots:[a]});
+ }
+ assert.equal(audit(entries).rawJobsCount,1);
+ assert.equal(audit(entries,[...pendingMarketReceipts,clone(pendingMarketReceipts[0])]).rawJobsCount,1);
+ assert.throws(()=>audit(entries.slice(0,2)),/UNCLASSIFIED_PENDING/);
+ assert.throws(()=>audit(entries,[...pendingMarketReceipts,{jobSha:job(3),ref:ref(3)}]),/UNCLASSIFIED_PENDING/);
+ assert.throws(()=>audit(entries,[pendingMarketReceipts[0]]),/PENDING_CLASSIFICATION/);
+ assert.throws(()=>audit([...entries,{...entries[1],key:hash('another entry')}]),/PENDING_CLASSIFICATION/);
+ const unproved=clone(entries);delete unproved[1].receiptProofSha;
+ assert.throws(()=>audit(unproved),/VERIFIED_RECEIPT_PROOF/);
+ assert.throws(()=>ctx._verifyC46CommonCoverage734_({hash},{evidence:{pendingMarketReceipts}},{schema:'C46_LINEAGE_COVERAGE_V1'},{}),/UNCLASSIFIED_PENDING/);
+});
+
+test('C46 common operating route drains all existing callbacks, atomically changes one route and restores only with verified continuity',()=>{
+ const cfg={integration:'C46',commonConnection:true,projectId:'project',epoch:'candidate_route',candidateSha:hash('route code'),
+  roles:{DISPATCH:'d',BACKUP:'b',CONTROL:'c'}};
+ const p={proofSha:hash('proof'),seedSha:hash('seed'),preparedSha:hash('prepared')};
+ let state={schema:'C46_SINGLE_ROUTE_V1',projectId:cfg.projectId,epoch:cfg.epoch,candidateSha:cfg.candidateSha,roles:cfg.roles,revision:0,mode:'LEGACY',binding:null,claims:{}};
+ let route,old=0,next=0,closed=true,reverse=true,canPrepare=true,deny=false,nested=false;
+ const auth='owner-grant',io={hash,now:()=>1000,read:()=>clone(state),cas:(a,b)=>{if(c(a)!==c(state))return false;state=clone(b);return true},
+  verifyTransition:(_k,x)=>!deny&&x===auth,checkPrepared:()=>canPrepare,verifyClosed:(_s,_r,a,proof)=>closed&&a.id===proof,
+  verifyRollback:()=>reverse,
+  legacy:(role,e,d,b,id)=>{old++;if(nested){assert.equal(route.drain(p,auth).status,'DRAINING');assert.equal(route.activate(p,auth).status,'HELD');assert.equal(route.run('BACKUP',{triggerUid:'b'}).status,'INERT');}return {result:role,closeProof:id}},
+  candidate:(role,e,d,b,id)=>{next++;eq(b,p);return {result:role,closeProof:id}}};
+ route=ctx._makeC46OperatingRoute734_(io,cfg);
+ assert.equal(route.run('DISPATCH',{triggerUid:'d'}).status,'EXECUTED');
+ assert.throws(()=>route.run('DISPATCH',{triggerUid:'b'}),/TRIGGER/);
+ assert.equal(route.drain(p,'wrong').status,'HELD');
+ canPrepare=false;assert.equal(route.drain(p,auth).status,'HELD');canPrepare=true;
+ nested=true;assert.equal(route.run('DISPATCH',{triggerUid:'d'}).status,'EXECUTED');nested=false;
+ assert.equal(route.activate(p,auth).status,'ACTIVE');assert.equal(route.run('CONTROL',{triggerUid:'c'}).status,'INERT');
+ assert.equal(route.run('DISPATCH',{triggerUid:'d'}).status,'EXECUTED');assert.equal(route.run('BACKUP',{triggerUid:'b'}).status,'EXECUTED');
+ assert.equal(old,2);assert.equal(next,2);
+ closed=false;assert.equal(route.run('DISPATCH',{triggerUid:'d'}).status,'CLOSE_HELD');
+ assert.equal(route.run('DISPATCH',{triggerUid:'d'}).status,'BUSY_OR_HELD');
+ assert.equal(route.rollback(p,auth).status,'HELD');
+ closed=true;assert.equal(route.close('DISPATCH',state.claims.DISPATCH.id,state.claims.DISPATCH.id),true);
+ reverse=false;assert.equal(route.rollback(p,auth).status,'HELD');reverse=true;
+ assert.equal(route.rollback(p,auth).status,'LEGACY');assert.equal(route.run('CONTROL',{triggerUid:'c'}).status,'EXECUTED');
+ assert.equal(old,3);assert.equal(next,3);
+});
