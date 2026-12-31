@@ -2911,22 +2911,69 @@ test('C46 migration rejects omitted active RAW or valuation totals even with per
  assert.equal(index.initialize(f.g,{schema:'C45_MIGRATION_V1',integration:'C46',pendingCount:0,rawCount:1,months:[],activeRawJobs:1,activeRawPending:0,activeValuationPending:0}),false);
  assert.equal(root,null);
 });
+function c46PreflightFixture(cfg,now,seedSha=hash('seed'),policy=null){
+ const n=now(),next=policy?.roles??{dispatch:'D',backup:'B'},old={...next,control:'legacy-control'};
+ let calls=0,currentCalls=0,drift=false,drained=true,active=1,prepared=true;
+ const v={projectId:cfg.projectId,candidateEpoch:cfg.epoch,candidateSha:cfg.candidateSha,oldSourceSha:hash('old-source'),
+  oldHeadSha:hash('old-head'),sourceGeneration:16,roles:{old,next,retire:[old.control]},activeWriterCount:1,oldDrained:true,pendingAttempts:0,
+  migration:{schema:'C46_MIGRATION_PROOF_V1',pendingCount:0,rawCount:0,rawPendingCount:0,seedSha,
+   lineageAudit:{schema:'C46_LINEAGE_COVERAGE_V1',inventorySha:hash('inventory'),verifierSha:hash('verifier'),coverageSha:hash('coverage'),total:3,verified:3,blocked:0,waiting:0},
+   ...Object.fromEntries(['pendingSha','rawSha','financeSha','backupSha','displaySha'].map(k=>[k,hash(k)]))},
+  policy:{sha:policy?.sha??hash('policy'),from:policy?.from??n-1000,until:policy?.until??n+1000,projectId:cfg.projectId,epoch:cfg.epoch,roles:next},
+  demand:{sha:hash('exact-demand'),keys:['NH','NAV']},contracts:['NH','NAV'].map(key=>({key,contractSha:hash(key),calendarSha:hash(key+'calendar')})),
+  connectionSha:hash('connection'),rollbackSha:hash('rollback')};
+ const host={verifyPreflight:(x,b)=>{calls++;return {verified:true,readOnly:true,subjectSha:b.subjectSha,proofSha:hash(c(['proof',b.subjectSha])),
+  checkedAt:now(),validUntil:x.policy.until,sections:['ACTUAL_READ','HISTORICAL_LINEAGE','CONTRACTS','CONNECTION','RECOVERY','AUTHORITY']}},
+ verifyCurrent:(r,phase,expected)=>{currentCalls++;return {verified:true,readOnly:true,anchorSha:drift?hash('changed'):r.binding.anchorSha,
+  immutableSha:r.binding.immutableSha,proofSha:r.proofSha,seedSha:r.binding.seedSha,policySha:r.binding.policySha,connectionSha:r.binding.connectionSha,rollbackSha:r.binding.rollbackSha,prepared,preparedSeedSha:r.binding.seedSha,preparedSha:hash('real inactive fingerprint'),
+  leaseRefSha:expected.leaseRefSha,leaseUntil:expected.leaseUntil,leaseRenewAt:expected.leaseRenewAt,checkedAt:now(),activeWriterCount:active,oldDrained:drained,pendingAttempts:drained?0:1}}};
+ const review=ctx._makeC46TransitionReview734_({...host,hash,now},cfg),expected={candidateSha:cfg.candidateSha,seedSha,policySha:v.policy.sha,leaseRefSha:hash('lease'),leaseUntil:v.policy.until,leaseRenewAt:v.policy.until-100};
+ return {v,host,review,expected,counts:()=>[calls,currentCalls],drift:()=>drift=true,drain:x=>drained=x,writers:x=>active=x,prepared:x=>prepared=x};
+}
 test('C46 read-only preflight holds legacy 3 role policy and cannot authorize cutover',()=>{
- const cfg={integration:'C46',epoch:'candidate_C45_test_123456',projectId:'project'},n=Date.parse('2026-12-31T00:00:00Z');
- const r=ctx._makeC46TransitionReview734_({hash,now:()=>n,verifyOperationalRead:()=>true,verifyMigrationProof:()=>true,verifyPolicyScope:()=>true,verifyContracts:()=>true,verifyRollback:()=>true},cfg);
- const old={dispatch:'D',control:'C',backup:'B'},next={dispatch:'D',backup:'B'};
- const v={projectId:'project',candidateEpoch:cfg.epoch,candidateSha:hash('candidate'),oldSourceSha:hash('old'),roles:{old,next,retire:['C']},activeWriterCount:1,oldDrained:true,pendingAttempts:0,
-  migration:{schema:'C46_MIGRATION_PROOF_V1',pendingCount:0,rawCount:0,rawPendingCount:0,lineageAudit:{schema:'C46_LINEAGE_COVERAGE_V1',inventorySha:hash('inventory'),verifierSha:hash('verifier'),coverageSha:hash('coverage'),total:3,verified:3,blocked:0,waiting:0},...Object.fromEntries(['pendingSha','rawSha','financeSha','backupSha','displaySha'].map(k=>[k,hash(k)]))},
-  policy:{sha:hash('approved'),from:n-1000,until:n+1000,projectId:'project',epoch:cfg.epoch,roles:old},contracts:[{contractSha:hash('source'),calendarSha:hash('calendar')}]};
- const held=r.review(v);assert.equal(held.status,'HELD');assert.ok(held.missing.includes('AUTHORITY'));
- const ready=r.review({...v,policy:{...v.policy,roles:next}});assert.equal(ready.status,'READY_FOR_SEPARATE_APPROVAL');assert.equal(ready.readOnly,true);
- const drift=r.review({...v,policy:{...v.policy,roles:next},activeWriterCount:2});assert.ok(drift.missing.includes('WRITER_DRAIN'));
- const incomplete=r.review({...v,policy:{...v.policy,roles:next},migration:{...v.migration,lineageAudit:{...v.migration.lineageAudit,verified:2,blocked:1}}});assert.ok(incomplete.missing.includes('HISTORICAL_LINEAGE'));
- const noAudit=r.review({...v,policy:{...v.policy,roles:next},migration:{...v.migration,lineageAudit:undefined}});assert.ok(noAudit.missing.includes('HISTORICAL_LINEAGE'));
+ const cfg={integration:'C46',epoch:'candidate_C45_test_123456',projectId:'project',candidateSha:hash('candidate')},n=Date.parse('2026-12-31T00:00:00Z');
+ const f=c46PreflightFixture(cfg,()=>n),v=f.v,r=f.review;
+ const held=r.review({...v,policy:{...v.policy,roles:v.roles.old}});assert.equal(held.status,'HELD');assert.ok(held.missing.includes('AUTHORITY'));
+ const incomplete=r.review({...v,migration:{...v.migration,lineageAudit:{...v.migration.lineageAudit,verified:2,blocked:1}}});assert.ok(incomplete.missing.includes('HISTORICAL_LINEAGE'));
+ const noAudit=r.review({...v,migration:{...v.migration,lineageAudit:undefined}});assert.ok(noAudit.missing.includes('HISTORICAL_LINEAGE'));
+ const noContracts=r.review({...v,contracts:[]});assert.ok(noContracts.missing.includes('CONTRACTS'));eq(f.counts(),[0,0]);
+ const ready=r.review(v);assert.equal(ready.status,'READY_FOR_SEPARATE_APPROVAL');assert.equal(ready.readOnly,true);assert.equal(ready.activationAuthorized,false);
+ const drift=r.review({...v,activeWriterCount:2});assert.ok(drift.missing.includes('WRITER_DRAIN'));eq(f.counts(),[1,0]);
+});
+test('C46 preflight receipt binds candidate, exact old source, seed, demand and rollback in one proof',()=>{
+ const cfg={integration:'C46',epoch:'candidate_C45_test_123456',projectId:'project',candidateSha:hash('candidate')},n=Date.parse('2026-12-31T00:00:00Z');
+ const f=c46PreflightFixture(cfg,()=>n),r=f.review,v=f.v,one=r.review(v);
+ const two=r.review({...v,oldSourceSha:hash('different original')});
+ assert.notEqual(one.reviewSha,two.reviewSha);assert.notEqual(one.binding.anchorSha,two.binding.anchorSha);
+ const three=r.review({...v,rollbackSha:hash('different rollback')});assert.notEqual(one.binding.immutableSha,three.binding.immutableSha);
+ const wrong=r.recheck(one,'PREPARE',{...f.expected,seedSha:hash('different seed')});assert.equal(wrong.status,'HELD');eq(f.counts(),[3,0]);
+ const altered={...one,binding:{...one.binding,anchorSha:hash('fabricated anchor')}};assert.equal(r.recheck(altered,'CUTOVER',f.expected).status,'HELD');eq(f.counts(),[3,0]);
+});
+test('C46 shared preflight permits inactive preparation, not a live cutover until exact writer drain',()=>{
+ const cfg={integration:'C46',epoch:'candidate_C45_test_123456',projectId:'project',candidateSha:hash('candidate')};let n=Date.parse('2026-12-31T00:00:00Z');
+ const f=c46PreflightFixture(cfg,()=>n);f.drain(false);const receipt=f.review.review({...f.v,oldDrained:false,pendingAttempts:1});
+ assert.equal(receipt.status,'READY_FOR_PREPARE');assert.equal(f.review.recheck(receipt,'PREPARE',f.expected).status,'READY_FOR_PREPARE');
+ const held=f.review.recheck(receipt,'CUTOVER',f.expected);assert.ok(held.missing.includes('WRITER_DRAIN'));
+ f.drain(true);f.prepared(false);assert.ok(f.review.recheck(receipt,'CUTOVER',f.expected).missing.includes('INACTIVE_PREPARATION'));f.prepared(true);const ready=f.review.recheck(receipt,'CUTOVER',f.expected);assert.equal(ready.status,'READY_FOR_SEPARATE_APPROVAL');assert.equal(ready.activationAuthorized,false);eq(f.counts(),[1,4]);
+ f.drift();assert.ok(f.review.recheck(receipt,'CUTOVER',f.expected).missing.includes('CURRENT_DRIFT'));
+ n+=1001;assert.ok(f.review.recheck(receipt,'CUTOVER',f.expected).missing.includes('BINDING_OR_EXPIRY'));eq(f.counts(),[1,5]);
+});
+test('C46 routine lease renewal reuses immutable preflight but exact live lease must verify',()=>{
+ const cfg={integration:'C46',epoch:'candidate_C45_test_123456',projectId:'project',candidateSha:hash('candidate')},n=100000;
+ const seed={schema:'C45_MIGRATION_V1',pendingSha:hash('pending'),financeSha:hash('finance'),control:{policySha:hash('policy'),lease:{refSha:hash('old lease'),until:n+500},cursor:null,queue:null}};
+ const next={...seed,control:{...seed.control,lease:{refSha:hash('new lease'),until:n+900}}};
+ const seedSha=ctx._c46PreflightSeedSha734_(seed,hash);assert.equal(seedSha,ctx._c46PreflightSeedSha734_(next,hash));
+ assert.notEqual(seedSha,ctx._c46PreflightSeedSha734_({...next,pendingSha:hash('changed pending')},hash));
+ const f=c46PreflightFixture(cfg,()=>n,seedSha),receipt=f.review.review(f.v);
+ const renewed={...f.expected,leaseRefSha:next.control.lease.refSha,leaseUntil:next.control.lease.until,leaseRenewAt:next.control.lease.until-100};
+ assert.equal(f.review.recheck(receipt,'PREPARE',renewed).status,'READY_FOR_PREPARE');eq(f.counts(),[1,1]);
+ const invalid={...renewed,leaseRefSha:undefined};assert.equal(f.review.recheck(receipt,'PREPARE',invalid).status,'HELD');eq(f.counts(),[1,1]);
+ const badHost={...f.host,verifyCurrent:(r,p,e)=>({...f.host.verifyCurrent(r,p,e),leaseUntil:n})};const check=ctx._makeC46TransitionReview734_({...badHost,hash,now:()=>n},cfg);
+ assert.ok(check.recheck(receipt,'PREPARE',renewed).missing.includes('CURRENT_DRIFT'));
 });
 
 test('C46 bound physical candidate composes raw, daily valuation, existing packed finance, lease and authenticated view',()=>{
- const f=c45PhysicalFixture();f.cfg.integration='C46';f.io.verifyRunPermit=()=>true;f.io.verifyRunClosed=()=>true;f.io.verifyCaptureIntentWriter=()=>true;const date=f.spec.date,stamp=hash('ledger-root'),start=f.io.now(),g=f.g,event={role:'DISPATCH',triggerUid:'control'};
+ const f=c45PhysicalFixture();f.cfg.integration='C46';f.cfg.projectId='project';f.cfg.candidateSha=hash('candidate');f.io.verifyRunPermit=()=>true;f.io.verifyRunClosed=()=>true;f.io.verifyCaptureIntentWriter=()=>true;const date=f.spec.date,stamp=hash('ledger-root'),start=f.io.now(),g=f.g,event={role:'DISPATCH',triggerUid:'control'};
  let head=null,net=0,commits=0,backup=[];const p={verified:true,sha:hash('policy'),from:start-1000,until:start+3*86400000,roles:{dispatch:'control',backup:'backup'},planRetryMs:60000,renewLeadMs:3600000};
  const lease={refSha:hash('lease'),policySha:p.sha,until:start+6*3600000,renewAt:start+5*3600000};
  f.io.verifyControlWrite=(p,e)=>e.triggerUid==='control';
@@ -2955,10 +3002,17 @@ test('C46 bound physical candidate composes raw, daily valuation, existing packe
   dailyWork(b,g,x){const w=host.financeWork(b);return {status:'READY',date:b.date,inputStamp:x.currentInputStamp,planSha:b.planSha,basisSha:hash(c(w.changes)),
    required:b.items.map(i=>[i.key,i.proof]).sort((a,b)=>a[0].localeCompare(b[0])),manifest:{components:Object.fromEntries(Object.entries(w.changes).map(([k,v])=>[k,{...v,confirmed:true}]))},
    inputs:Object.fromEntries(Object.entries(w.changes).map(([k,v])=>[k,v.data])),genesis:true};}};
- const bound=ctx._makeC45BoundCandidate734_(f.cfg,host,persist);
  const seed={schema:'C45_MIGRATION_V1',pendingCount:0,rawCount:0,pendingSha:hash('pending'),rawSha:hash('raw'),financeSha:hash('finance'),backupSha:hash('backup'),displaySha:hash('display'),months:[],integration:'C46',activeRawJobs:0,activeRawPending:0,activeValuationPending:0,
   control:{policySha:p.sha,lease,inputStamp:stamp,cursor:null,nextPlanAt:start,queue:null,queueDue:Number.MAX_SAFE_INTEGER}};
- assert.equal(bound.prepare(g,seed,p,event).status,'PREPARED');
+ const common=c46PreflightFixture(f.cfg,f.io.now,ctx._c46PreflightSeedSha734_(seed,hash),p);
+ host.preflightPorts=common.host;
+ const proofSeen=[];host.verifySeed=(_s,_g,proof)=>{proofSeen.push(proof.reviewSha);return true};host.verifyIndexSeed=(_s,_g,proof)=>{proofSeen.push(proof.reviewSha);return true};
+ host.controlPorts.verifySeed=(_s,_p,_e,proof)=>{proofSeen.push(proof.reviewSha);return true};
+ const bound=ctx._makeC45BoundCandidate734_(f.cfg,host,persist);
+ assert.equal(bound.prepare(g,seed,p,event).status,'BLOCKED');assert.equal(bound.index.readGate(),null);
+ const receipt=bound.reviewPreflight(common.v);assert.equal(receipt.status,'READY_FOR_SEPARATE_APPROVAL');
+ assert.equal(bound.prepare(g,seed,p,event,receipt).status,'PREPARED');assert.equal(proofSeen.length,3);assert.ok(proofSeen.every(x=>x===receipt.reviewSha));
+ eq(common.counts(),[1,1]);assert.equal(bound.checkCutover(receipt,seed,p).activationAuthorized,false);
  const deadline={hardEnd:start+60000,claimUntil:start+60000,leaseUntil:start+60000,saveReserveMs:10000,financeCostMs:1000};
  const run=bound.tick(event,deadline);assert.equal(run.status,'CONTROLLED');assert.equal(net,2);assert.equal(commits,1);assert.equal(backup.length,1);
  const reader=ctx._makeC4ReadApi734_({hash,authenticate:t=>t==='private',readHead:()=>head,readLocal:persist.readLocal,readMonthPointer:()=>null,readDividendsMonth:()=>null},{epoch:f.cfg.epoch});

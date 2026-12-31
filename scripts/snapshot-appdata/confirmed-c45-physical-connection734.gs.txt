@@ -274,13 +274,14 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
  ok(cfg?.scope==='C45_ISOLATED734'&&host&&['verifySeed','verifyIndexSeed','verifyPlan','verifyRouteRecovery','financeWork','verifyFinanceWork',
   'finishFinance','verifyInputContinuity','verifyPreparedIndex','verifyPreparedControl','findVerifiedMember','verifyMember','resolveRawRef'].every(k=>typeof host[k]==='function')&&
   host.financialPorts&&host.planPorts&&host.controlPorts&&host.sourcePorts,'PORT');
- const persist=persistenceOverride??_makeC45GasPersistence734_(cfg,host);
- const index=_makeC45IndexedState734_({...persist,verifySeed:host.verifyIndexSeed,
+ const persist=persistenceOverride??_makeC45GasPersistence734_(cfg,host),integrated=cfg.integration==='C46';
+ let preparationProof=null;
+ const preflight=integrated?_makeC46TransitionReview734_({...host.preflightPorts,hash:persist.hash,now:persist.now},cfg):null;
+ const index=_makeC45IndexedState734_({...persist,verifySeed:integrated?(seed,g)=>host.verifyIndexSeed(seed,g,preparationProof):host.verifyIndexSeed,
   verifyArchive:host.verifyArchive,readArchivedMonth:host.readArchivedMonth},cfg);
  const runtime=_makeC4PackedRuntime734_({...host.financialPorts,hash:persist.hash,now:persist.now,
   readLocal:persist.readLocal,ensureLocal:persist.ensureLocal,beginInvocation:persist.beginInvocation},{epoch:cfg.epoch,requirePhysicalIds:true});
  const source=_makeC45ReviewedSourceBridge734_({...host.sourcePorts,hash:persist.hash,now:persist.now,verifyRaw:persist.verifyRaw},cfg);
- const integrated=cfg.integration==='C46';
  const lanes=integrated?{
   daily:_makeC46DailyProjection734_({...host.c46Ports,hash:persist.hash},cfg),
   raw:_makeC46RawBackup734_({...persist,canBackup:host.c46Ports?.canBackup},cfg)
@@ -289,20 +290,33 @@ function _makeC45BoundCandidate734_(cfg,host,persistenceOverride){
  const engine=_makeC45Unified734_({...persist,...index,...source,
   ...(integrated?{dailyProjection:lanes.daily.project,verifyDailyProjection:lanes.daily.verify,
    rawBackup:lanes.raw.copy,verifyRawBackup:lanes.raw.verify,prepareArchive:host.c46Ports.prepareArchive}:{}),
-  verifySeed:host.verifySeed,verifyPlan:host.verifyPlan,verifyRouteRecovery:host.verifyRouteRecovery,
+  verifySeed:integrated?(seed,g)=>host.verifySeed(seed,g,preparationProof):host.verifySeed,verifyPlan:host.verifyPlan,verifyRouteRecovery:host.verifyRouteRecovery,
   financeWork:host.financeWork,verifyFinanceWork:host.verifyFinanceWork,finishFinance:host.finishFinance,verifyInputContinuity:host.verifyInputContinuity,
   findVerifiedMember:host.findVerifiedMember,verifyMember:host.verifyMember,resolveRawRef:host.resolveRawRef},cfg,runtime);
  const issuer=_makeC45PlanIssuer734_({...host.planPorts,hash:persist.hash},cfg,engine);
  const control=_makeC45AutonomousControl734_({...persist,...host.controlPorts,...issuer,hash:persist.hash,bytes:persist.bytes,now:persist.now,
-  readControl:persist.readControl,casControl:persist.casControl,ensureLocal:persist.ensureLocal,readLocal:persist.readLocal},cfg,engine);
+  readControl:persist.readControl,casControl:persist.casControl,ensureLocal:persist.ensureLocal,readLocal:persist.readLocal,
+  verifySeed:integrated?(seed,p,event)=>host.controlPorts.verifySeed(seed,p,event,preparationProof):host.controlPorts.verifySeed},cfg,engine);
  return {
   // Separate preparation only. Actual host must independently verify every
   // old pending/RAW/finance/display/backup proof before initializing candidate.
-  prepare(g,seed,p,event){if(!engine.validateSeed(g,seed))return {status:'BLOCKED'};
-   const prior=index.readGate();if(prior&&host.verifyPreparedIndex(seed,prior,persist)!==true)return {status:'BLOCKED'};
-   if(!prior&&!index.initialize(g,seed))return {status:'BLOCKED'};
-   const old=persist.readControl();if(old)return {status:host.verifyPreparedControl(seed.control,old,persist)===true?'PREPARED':'BLOCKED'};
-   const prepared=control.initialize(seed.control,p,event);return {status:prepared?'PREPARED':'BLOCKED'}},
+  prepare(g,seed,p,event,receipt=null){
+   if(integrated){
+    if(!seed||!p)return {status:'BLOCKED',missing:['PREFLIGHT']};
+    const check=preflight.recheck(receipt,'PREPARE',{candidateSha:cfg.candidateSha,seedSha:_c46PreflightSeedSha734_(seed,persist.hash),policySha:p?.sha,leaseRefSha:seed.control?.lease?.refSha,leaseUntil:seed.control?.lease?.until,leaseRenewAt:seed.control?.lease?.renewAt});
+    if(check.status!=='READY_FOR_PREPARE')return {status:'BLOCKED',missing:check.missing};
+    preparationProof=check;
+   }
+   try{
+    if(!engine.validateSeed(g,seed))return {status:'BLOCKED'};
+    const prior=index.readGate();if(prior&&host.verifyPreparedIndex(seed,prior,persist,preparationProof)!==true)return {status:'BLOCKED'};
+    if(!prior&&!index.initialize(g,seed))return {status:'BLOCKED'};
+    const old=persist.readControl();if(old)return {status:host.verifyPreparedControl(seed.control,old,persist,preparationProof)===true?'PREPARED':'BLOCKED'};
+    const prepared=control.initialize(seed.control,p,event);return {status:prepared?'PREPARED':'BLOCKED'};
+   }finally{preparationProof=null;}
+  },
+  ...(integrated?{reviewPreflight:v=>preflight.review(v),checkCutover:(receipt,seed,p)=>preflight.recheck(receipt,'CUTOVER',
+   {candidateSha:cfg.candidateSha,seedSha:_c46PreflightSeedSha734_(seed,persist.hash),policySha:p?.sha,leaseRefSha:seed?.control?.lease?.refSha,leaseUntil:seed?.control?.lease?.until,leaseRenewAt:seed?.control?.lease?.renewAt})}:{}),
   tick(event,deadline){
    persist.beginInvocation?.();
    if(!integrated)return control.tick(event,deadline);

@@ -121,3 +121,40 @@ latency or live throughput. A remote call already started can overrun;
 actual host binding must honor the phase deadline and measured call cost.
 The inactive candidate still requires actual host binding, historical
 proof and operational cutover authorization. No legacy operation changed.
+
+### C4.6 single preflight proof and compact current gate (2026-12-31 KST)
+
+Static review found that the former preflight independently invoked five
+Boolean verifiers while its review digest bound only candidate hash, time,
+and missing labels. Different original sources could yield the same review
+identity at the same timestamp; an empty contract list could pass a vacuous
+array check; inactive preparation did not consume that review receipt.
+The unified preflight V2 binds exact project/candidate, source generation
+and head, pending inventory, role topology, durable approved policy,
+complete migration/restore evidence, exact demand-contract set, actual
+connection fingerprint and rollback proof. A single typed host verifier
+must independently verify all six required sections together. An empty
+demand list is valid only if the exact verified demand inventory itself is
+empty; no per-asset exceptions.
+
+The immutable migration seed excludes the renewable execution lease only.
+Current lease ref/expiry/renewal and authority are verified with the exact
+existing policy at each separate action gate; routine renewal does not
+change immutable seed identity. Loss, version or source/head/pending/role
+change holds instead of rebinding the old evidence. No arbitrary new short
+expiration or authority is imposed; the host proof cannot outlive the
+original approval. Valid prior immutable proof may be reused by the host.
+ 
+Inactive PREPARE and final CUTOVER share the same authenticated review
+receipt. Preparation must check the exact seed and fresh live anchor before
+any isolated write. The existing engine/index/control checks receive the
+same verified preparation context, while retaining their own local
+integrity and authorization invariants. Candidate preparation need not be
+blocked solely because the single old Writer has not yet drained. Final
+CUTOVER additionally requires actual inactive prepared fingerprint, exact
+current connection and rollback fingerprints, one Writer and zero pending
+attempts. Both results are read-only and never grant installation or
+activation. The actual owner host must authenticate the prior proof and
+bind all physical ports; the candidate fixture cannot establish actual
+connection or exact historical RAW recovery. No live setup, migration,
+policy change, writer execution or trigger change performed.

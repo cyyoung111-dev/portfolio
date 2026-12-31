@@ -188,36 +188,96 @@ function _makeC46LineageAudit734_(io,cfg){
  return {audit};
 }
 
-// Read-only cutover assessment. Data lineage never grants operating scope.
-// All proofs must be independently read/verified by the actual owner host.
+// Mutable execution lease is verified at action time, not mixed into the
+// immutable migration seed. A routine renewal under the exact same policy
+// must not invalidate the historical archive evidence.
+function _c46PreflightSeedSha734_(seed,hash){
+ if(!seed||!seed.control||typeof seed.control!=='object'||!seed.control.lease)return null;
+ const {lease,...control}=seed.control;
+ return hash(_confirmedInputCanonical_({...seed,control}));
+}
+// Common read-only preflight. Immutable evidence and the current execution
+// anchor are bound once; the final check reads only the current anchor.
+// No review receipt is authority to install, publish, run or change triggers.
 function _makeC46TransitionReview734_(io,cfg){
  const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
- num=x=>Number.isSafeInteger(x)&&x>=0;
- if(cfg.integration!=='C46'||!['hash','now','verifyOperationalRead','verifyMigrationProof','verifyPolicyScope','verifyContracts','verifyRollback'].every(k=>typeof io[k]==='function'))throw Error('C46_REVIEW_PORT');
- function review(v){
-  const missing=[],clause=(ok,name)=>{if(!ok)missing.push(name)};
-  clause(v?.projectId===cfg.projectId&&v?.candidateEpoch===cfg.epoch&&hex(v?.candidateSha)&&hex(v?.oldSourceSha)&&io.verifyOperationalRead(v)===true,'ACTUAL_READ');
-  const r=v?.roles??{},old=r.old??{},next=r.next??{};
-  clause([old.dispatch,old.control,old.backup].every(x=>typeof x==='string'&&x)&&new Set([old.dispatch,old.control,old.backup]).size===3&&
-   next.dispatch===old.dispatch&&next.backup===old.backup&&next.dispatch!==next.backup&&r.retire?.length===1&&r.retire[0]===old.control,'ROLE_MAP');
-  clause(v?.activeWriterCount===1&&v?.oldDrained===true&&v?.pendingAttempts===0,'WRITER_DRAIN');
-  const m=v?.migration??{};
-  clause(m.schema==='C46_MIGRATION_PROOF_V1'&&['pendingSha','rawSha','financeSha','backupSha','displaySha'].every(k=>hex(m[k]))&&
-   ['pendingCount','rawCount','rawPendingCount'].every(k=>num(m[k])) ,'LINEAGE');
-  const lineage=m.lineageAudit;
+ num=x=>Number.isSafeInteger(x)&&x>=0,id=x=>typeof x==='string'&&x.length>0&&x.length<=180;
+ const same=(a,b)=>c(a)===c(b),sections=['ACTUAL_READ','HISTORICAL_LINEAGE','CONTRACTS','CONNECTION','RECOVERY','AUTHORITY'];
+ if(cfg.integration!=='C46'||!id(cfg.projectId)||!hex(cfg.candidateSha)||
+  !['hash','now','verifyPreflight','verifyCurrent'].every(k=>typeof io[k]==='function'))throw Error('C46_REVIEW_PORT');
+ function shape(v){
+  const missing=[],clause=(ok,name)=>{if(!ok)missing.push(name)},n=io.now();
+  const r=v?.roles??{},old=r.old??{},next=r.next??{},m=v?.migration??{},lineage=m.lineageAudit,p=v?.policy??{};
+  clause(v?.projectId===cfg.projectId&&v?.candidateEpoch===cfg.epoch&&v?.candidateSha===cfg.candidateSha&&
+   hex(v?.oldSourceSha)&&hex(v?.oldHeadSha)&&num(v?.sourceGeneration)&&v.sourceGeneration>0,'ACTUAL_READ');
+  clause([old.dispatch,old.control,old.backup].every(id)&&new Set([old.dispatch,old.control,old.backup]).size===3&&
+   next.dispatch===old.dispatch&&next.backup===old.backup&&Object.keys(next).length===2&&
+   r.retire?.length===1&&r.retire[0]===old.control,'ROLE_MAP');
+  clause(v?.activeWriterCount===1&&typeof v?.oldDrained==='boolean'&&num(v?.pendingAttempts),'WRITER_DRAIN');
+  clause(m.schema==='C46_MIGRATION_PROOF_V1'&&['pendingSha','rawSha','financeSha','backupSha','displaySha','seedSha'].every(k=>hex(m[k]))&&
+   ['pendingCount','rawCount','rawPendingCount'].every(k=>num(m[k]))&&m.rawPendingCount<=m.rawCount,'LINEAGE');
   clause(lineage?.schema==='C46_LINEAGE_COVERAGE_V1'&&hex(lineage.inventorySha)&&hex(lineage.verifierSha)&&hex(lineage.coverageSha)&&
-   Number.isSafeInteger(lineage.total)&&lineage.total>0&&lineage.verified===lineage.total&&lineage.blocked===0&&lineage.waiting===0&&
-   !missing.includes('LINEAGE')&&io.verifyMigrationProof(m,v)===true,'HISTORICAL_LINEAGE');
-  const p=v?.policy??{};
-  clause(hex(p.sha)&&num(p.from)&&num(p.until)&&p.from<=io.now()&&p.until>io.now()&&p.projectId===cfg.projectId&&p.epoch===cfg.epoch&&
-   c(p.roles??null)===c(next)&&io.verifyPolicyScope(p,v)===true,'AUTHORITY');
-  clause(Array.isArray(v?.contracts)&&v.contracts.every(s=>hex(s.contractSha)&&hex(s.calendarSha))&&io.verifyContracts(v.contracts,v)===true,'CONTRACTS');
-  clause(io.verifyRollback(v)===true,'RECOVERY');
-  // A review receipt permits neither install nor execution; it only proves
-  // the stated preflight. Recheck exact current generation at cutover.
-  const body={schema:'C46_PREFLIGHT_V1',status:missing.length?'HELD':'READY_FOR_SEPARATE_APPROVAL',candidateSha:v?.candidateSha??null,
-    observedAt:io.now(),missing,readOnly:true};
+   num(lineage.total)&&lineage.total>0&&lineage.verified===lineage.total&&lineage.blocked===0&&lineage.waiting===0,'HISTORICAL_LINEAGE');
+  clause(hex(p.sha)&&num(p.from)&&num(p.until)&&p.from<=n&&p.until>n&&p.projectId===cfg.projectId&&p.epoch===cfg.epoch&&
+   same(p.roles??null,next),'AUTHORITY');
+  const d=v?.demand??{},contracts=v?.contracts;
+  clause(hex(d.sha)&&Array.isArray(d.keys)&&d.keys.every(id)&&new Set(d.keys).size===d.keys.length&&
+   Array.isArray(contracts)&&contracts.every(s=>id(s?.key)&&hex(s.contractSha)&&hex(s.calendarSha))&&
+   new Set(contracts.map(s=>s.key)).size===contracts.length&&
+   same([...d.keys].sort(),contracts.map(s=>s.key).sort()),'CONTRACTS');
+  clause(hex(v?.connectionSha),'CONNECTION');clause(hex(v?.rollbackSha),'RECOVERY');
+  return missing;
+ }
+ function bind(v){
+  // Pending inventory and source/head are part of the live anchor. A change
+  // requires a new exact review, never rebinding old evidence to new data.
+  const anchor={projectId:v.projectId,epoch:v.candidateEpoch,candidateSha:v.candidateSha,sourceGeneration:v.sourceGeneration,
+   sourceSha:v.oldSourceSha,headSha:v.oldHeadSha,roles:v.roles,pendingSha:v.migration.pendingSha,policySha:v.policy.sha};
+  const immutable={migration:v.migration,demand:v.demand,contracts:[...v.contracts].sort((a,b)=>a.key.localeCompare(b.key)),
+   connectionSha:v.connectionSha,rollbackSha:v.rollbackSha};
+  const anchorSha=h(anchor),immutableSha=h(immutable);
+  return {candidateSha:v.candidateSha,seedSha:v.migration.seedSha,policySha:v.policy.sha,policyUntil:v.policy.until,connectionSha:v.connectionSha,rollbackSha:v.rollbackSha,anchorSha,immutableSha,
+   subjectSha:h([anchorSha,immutableSha,v.policy.from,v.policy.until])};
+ }
+ function review(v){
+  const missing=shape(v),n=io.now();
+  if(missing.length)return {schema:'C46_PREFLIGHT_V2',status:'HELD',missing,readOnly:true};
+  const binding=bind(v);
+  // One host verification reads the real source, operation graph,
+  // independently restored inventory, authority, connection and rollback
+  // together; valid immutable proof reuse is its responsibility.
+  let proof;try{proof=io.verifyPreflight(v,binding);}catch(_){return {schema:'C46_PREFLIGHT_V2',status:'HELD',missing:['COMMON_PROOF'],readOnly:true};}
+  const checkedNow=io.now();
+  if(proof?.verified!==true||proof.readOnly!==true||proof.subjectSha!==binding.subjectSha||
+   !hex(proof.proofSha)||!num(proof.checkedAt)||proof.checkedAt<n||proof.checkedAt>checkedNow||!num(proof.validUntil)||proof.validUntil<=checkedNow||proof.validUntil>binding.policyUntil||
+   !Array.isArray(proof.sections)||!same([...proof.sections].sort(),[...sections].sort()))
+   return {schema:'C46_PREFLIGHT_V2',status:'HELD',missing:['COMMON_PROOF'],readOnly:true};
+  const body={schema:'C46_PREFLIGHT_V2',status:v.oldDrained&&v.pendingAttempts===0?'READY_FOR_SEPARATE_APPROVAL':'READY_FOR_PREPARE',
+   binding,proofSha:proof.proofSha,checkedAt:proof.checkedAt,validUntil:proof.validUntil,missing:[],readOnly:true,activationAuthorized:false};
   return {...body,reviewSha:h(body)};
  }
- return {review};
+ function recheck(receipt,phase,expected){
+  const held=k=>({status:'HELD',missing:[k],readOnly:true,activationAuthorized:false});
+  if(!['PREPARE','CUTOVER'].includes(phase)||!receipt||receipt.schema!=='C46_PREFLIGHT_V2'||
+   !['READY_FOR_PREPARE','READY_FOR_SEPARATE_APPROVAL'].includes(receipt.status))return held('PREFLIGHT');
+  const {reviewSha,...body}=receipt,b=body.binding,n=io.now();
+  if(!b||!hex(reviewSha)||!hex(receipt.proofSha)||h(body)!==reviewSha||receipt.readOnly!==true||receipt.activationAuthorized!==false||
+   b.candidateSha!==cfg.candidateSha||b.candidateSha!==expected?.candidateSha||b.seedSha!==expected?.seedSha||b.policySha!==expected?.policySha||!hex(expected?.leaseRefSha)||!num(expected?.leaseUntil)||!num(expected?.leaseRenewAt)||expected.leaseRenewAt>=expected.leaseUntil||
+   ![b.anchorSha,b.immutableSha,b.subjectSha,b.seedSha,b.policySha,b.connectionSha,b.rollbackSha].every(hex)||
+   !num(receipt.checkedAt)||receipt.checkedAt>n||!num(receipt.validUntil)||!num(b.policyUntil)||receipt.validUntil>b.policyUntil||n>=receipt.validUntil||n>=b.policyUntil)return held('BINDING_OR_EXPIRY');
+  // Check the actual host's current compact fingerprint and live fence once.
+  // Do not fetch/restore historical objects again unless the anchor changed.
+  let live;try{live=io.verifyCurrent(receipt,phase,expected);}catch(_){return held('CURRENT_READ_UNAVAILABLE');}
+  if(live?.verified!==true||live.readOnly!==true||live.anchorSha!==b.anchorSha||live.immutableSha!==b.immutableSha||
+   live.proofSha!==receipt.proofSha||live.seedSha!==b.seedSha||live.policySha!==b.policySha||live.connectionSha!==b.connectionSha||live.rollbackSha!==b.rollbackSha||live.leaseRefSha!==expected.leaseRefSha||live.leaseUntil!==expected.leaseUntil||live.leaseRenewAt!==expected.leaseRenewAt||!num(live.leaseUntil)||live.leaseUntil<=io.now()||live.leaseUntil>b.policyUntil||live.activeWriterCount!==1||!num(live.pendingAttempts)||
+   typeof live.oldDrained!=='boolean'||!num(live.checkedAt)||live.checkedAt<n||live.checkedAt<receipt.checkedAt||live.checkedAt>io.now()||
+   io.now()>=receipt.validUntil)return held('CURRENT_DRIFT');
+  if(phase==='CUTOVER'){
+   if(!live.oldDrained||live.pendingAttempts!==0)return held('WRITER_DRAIN');
+   if(live.prepared!==true||!hex(live.preparedSha)||live.preparedSeedSha!==b.seedSha)return held('INACTIVE_PREPARATION');
+  }
+  return {status:phase==='PREPARE'?'READY_FOR_PREPARE':'READY_FOR_SEPARATE_APPROVAL',reviewSha,checkedAt:live.checkedAt,
+   binding:b,...(phase==='CUTOVER'?{preparedSha:live.preparedSha}:{}),readOnly:true,activationAuthorized:false};
+ }
+ return {review,recheck};
 }
