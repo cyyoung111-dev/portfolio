@@ -176,3 +176,63 @@ function _makeC3PrivateProjectionStore734_(env,cfg,props,lock,verifyProducer,ver
  }
  return Object.freeze({hash:env.hash,readHead,readObject:lookup,putObject,compareAndSetHead,verifyProducer,currentObservationBasis:readBasis});
 }
+
+// Existing private read-only endpoint uses a v1 materialized sheet. Publishing
+// that projection is independent of RAW and finance. This is the only writer
+// in this module, and it writes the display copy exclusively, never original
+// financial source/snapshot. The owner-supplied sheet port must use the
+// existing display-only ID/private ACL and atomic batch update.
+function _publishC3DisplayCopy734_(model,io){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),check=(ok,k)=>{if(!ok)throw Error('C3_COPY_'+k);};
+ check(model&&typeof model.legacyChunks==='function'&&['hash','readHeader','readChunks','withPrivateCopyFence','writeAtomic','stillCurrent'].every(k=>typeof io[k]==='function'),'PORT');
+ const next=model.legacyChunks();
+ const expected=io.readHeader();
+ check(Array.isArray(expected)&&expected[0]==='PORTFOLIO734_DISPLAY_ONLY'&&Number.isSafeInteger(Number(expected[1]))&&Number(expected[1])<=next.header[1],'TARGET');
+ const verify=()=>{
+  const h=io.readHeader(),chunks=io.readChunks(next.chunks.length);
+  return same(h,next.header)&&same(chunks,next.chunks)&&io.hash(chunks.map(s=>s.slice(3)).join(''))===next.header[2]&&same(io.readHeader(),h);
+ };
+ return io.withPrivateCopyFence(()=>{
+  check(io.stillCurrent(next.headSha,next.revision)===true&&same(io.readHeader(),expected),'DRIFT');
+  if(same(expected,next.header)&&verify())return {outcome:'UNCHANGED',generation:next.header[1],date:next.header[4],financialWrites:0};
+  // A failed response is not a reason to write again. First exact readback.
+  try{io.writeAtomic(next.header,next.chunks);}catch(_){}
+  check(verify(),'READBACK_UNCERTAIN');
+  if(io.stillCurrent(next.headSha,next.revision)!==true)return {outcome:'NEWER_PROJECTION_PENDING',generation:next.header[1],date:next.header[4],financialWrites:0};
+  return {outcome:'PUBLISHED_READBACK',generation:next.header[1],date:next.header[4],financialWrites:0};
+ });
+}
+
+// Real existing owner GAS sheet boundary, candidate only. Reads the existing
+// configured private display ID, not a caller supplied path. Requires an
+// independently approved display-only lease supplied by the owner runtime.
+function _makeC3ExistingDisplayCopyPort734_(props,store,env,withDisplayLease){
+ const check=(ok,k)=>{if(!ok)throw Error('C3_COPY_PORT_'+k);};
+ const fileId=props.getProperty('issue734_display_copy_id_v1');
+ check(/^[A-Za-z0-9_\-]{20,180}$/.test(fileId||'')&&typeof withDisplayLease==='function','CONFIG');
+ const read=range=>Sheets.Spreadsheets.Values.get(fileId,range,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+ const readHeader=()=>read('Display!A1:E1')[0]||[];
+ const readChunks=n=>read('Display!A2:A'+(n+1)).map(r=>r[0]);
+ let inside=false;
+ function withPrivateCopyFence(fn){
+  return withDisplayLease(()=>{
+   check(!inside&&props.getProperty('issue734_display_copy_id_v1')===fileId,'FENCE');
+   const m=Drive.Files.get(fileId,{fields:'id,mimeType,trashed,ownedByMe,permissions(type,role)'});
+   check(m.id===fileId&&m.mimeType==='application/vnd.google-apps.spreadsheet'&&m.trashed!==true&&m.ownedByMe===true&&
+    Array.isArray(m.permissions)&&m.permissions.length===1&&m.permissions[0].type==='user'&&m.permissions[0].role==='owner','ACL');
+   const sheets=Sheets.Spreadsheets.get(fileId,{fields:'sheets(properties(sheetId,title,gridProperties))'}).sheets;
+   check(sheets?.length===1&&sheets[0].properties.title==='Display','TAB');
+   inside=true;try{return fn();}finally{inside=false;}
+  });
+ }
+ function writeAtomic(header,chunks){
+  check(inside&&props.getProperty('issue734_display_copy_id_v1')===fileId&&header[0]==='PORTFOLIO734_DISPLAY_ONLY'&&
+   header[3]===chunks.length&&chunks.length>0&&chunks.length<=120,'FENCE');
+  const meta=Sheets.Spreadsheets.get(fileId,{fields:'sheets(properties(sheetId,title))'}).sheets;
+  check(meta?.length===1&&meta[0].properties.title==='Display','TAB');
+  const vals=[header.map(v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:v}}))].concat(chunks.map(x=>[{userEnteredValue:{stringValue:x}}]));
+  Sheets.Spreadsheets.batchUpdate({requests:[{updateCells:{range:{sheetId:meta[0].properties.sheetId,startRowIndex:0,endRowIndex:121,startColumnIndex:0,endColumnIndex:5},rows:vals.map(values=>({values})),fields:'userEnteredValue'}}]},fileId);
+ }
+ return Object.freeze({hash:env.hash,readHeader,readChunks,withPrivateCopyFence,writeAtomic,
+  stillCurrent:(sha,rev)=>{const h=store.readHead();return h?.sha===sha&&h.revision===rev;}});
+}

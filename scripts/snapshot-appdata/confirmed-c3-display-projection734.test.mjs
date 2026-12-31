@@ -95,3 +95,15 @@ test('private GAS store only writes read-model namespace; CAS rejects live produ
  const ref=JSON.parse([...properties.values()][0]).financial.ref;const target=[...files.values()].find(f=>f.name.endsWith(ref+'.json'));files.set('synthetic-duplicate-0000001',{...target,id:'synthetic-duplicate-0000001'});
  assert.throws(()=>model.read(),/AMBIGUOUS/);
 });
+
+test('existing sheet copy atomically publishes composed read model; lost ACK reconciles, unchanged avoids rewrite',()=>{
+ const f=fixture();f.pub.publish('financial',f.issue('financial',f.financial(),13));
+ const first=f.readOnly.legacyChunks(),head0=['PORTFOLIO734_DISPLAY_ONLY',12,hash('old'),1,'2026-12-27'];let header=head0,chunks=['v1:old'],writes=0,inside=false;
+ const io={hash,readHeader:()=>clone(header),readChunks:()=>clone(chunks),stillCurrent:(s,r)=>f.head().sha===s&&f.head().revision===r,
+  withPrivateCopyFence:fn=>{inside=true;try{return fn()}finally{inside=false}},
+  writeAtomic:(h,c)=>{assert.ok(inside);writes++;header=clone(h);chunks=clone(c);throw Error('lost response')}};
+ assert.equal(context._publishC3DisplayCopy734_(f.readOnly,io).outcome,'PUBLISHED_READBACK');assert.deepEqual(header,clone(first.header));
+ assert.equal(context._publishC3DisplayCopy734_(f.readOnly,io).outcome,'UNCHANGED');assert.equal(writes,1);
+ f.pub.publish('observation',f.issue('observation',f.observation(),1,n));io.stillCurrent=()=>false;
+ assert.throws(()=>context._publishC3DisplayCopy734_(f.readOnly,io),/DRIFT/);assert.equal(writes,1);
+});
