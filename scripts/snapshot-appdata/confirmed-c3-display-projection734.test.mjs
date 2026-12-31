@@ -107,3 +107,21 @@ test('existing sheet copy atomically publishes composed read model; lost ACK rec
  f.pub.publish('observation',f.issue('observation',f.observation(),1,n));io.stillCurrent=()=>false;
  assert.throws(()=>context._publishC3DisplayCopy734_(f.readOnly,io),/DRIFT/);assert.equal(writes,1);
 });
+
+test('source basis changes during composition cannot expose provisional values',()=>{
+ const f=fixture();f.pub.publish('financial',f.issue('financial',f.financial(),13));f.pub.publish('observation',f.issue('observation',f.observation(),1,n));
+ let reads=0;const read=context._makeC3DisplayProjection734_({hash,readHead:f.io.readHead,readObject:f.io.readObject,currentObservationBasis:()=>({basisSha:hash(++reads===1?'source-basis':'changed'),baseGeneration:13,now})},{epoch:'synthetic'});
+ assert.equal(read.read().view.closeOverlay,undefined);assert.equal(reads,2);
+});
+test('actual candidate existing sheet port targets only configured private Display sheet',()=>{
+ const f=fixture();f.pub.publish('financial',f.issue('financial',f.financial(),13));
+ const id='synthetic-private-file-123456',header0=['PORTFOLIO734_DISPLAY_ONLY',12,hash('old'),'1','2026-12-27'];let header=header0,chunks=['v1:old'],writes=0;
+ const g=vm.createContext({_confirmedInputCanonical_:canonical,Drive:{Files:{get:(target)=>{assert.equal(target,id);return {id,mimeType:'application/vnd.google-apps.spreadsheet',ownedByMe:true,trashed:false,permissions:[{type:'user',role:'owner'}]}}}},
+  Sheets:{Spreadsheets:{Values:{get:(target,range)=>{assert.equal(target,id);return {values:range==='Display!A1:E1'?[header]:chunks.map(x=>[x])}}},get:target=>{assert.equal(target,id);return {sheets:[{properties:{sheetId:7,title:'Display'}}]}},batchUpdate:(req,target)=>{assert.equal(target,id);const u=req.requests[0].updateCells;assert.equal(u.range.sheetId,7);writes++;const rows=u.rows.map(row=>row.values.map(c=>c.userEnteredValue.stringValue??c.userEnteredValue.numberValue));header=rows[0];chunks=rows.slice(1).map(r=>r[0])}}}});
+ vm.runInContext(load('./confirmed-c3-display-projection734.gs.txt'),g);
+ const io=g._makeC3ExistingDisplayCopyPort734_({getProperty:k=>k==='issue734_display_copy_id_v1'?id:null},{readHead:()=>f.head()},{hash},fn=>fn());
+ assert.equal(g._publishC3DisplayCopy734_(f.readOnly,io).outcome,'PUBLISHED_READBACK');assert.equal(writes,1);
+ assert.equal(g._publishC3DisplayCopy734_(f.readOnly,io).outcome,'UNCHANGED');assert.equal(writes,1);
+ g.Drive.Files.get=()=>({id,mimeType:'application/vnd.google-apps.spreadsheet',ownedByMe:true,permissions:[{type:'anyone',role:'reader'}]});
+ assert.throws(()=>g._publishC3DisplayCopy734_(f.readOnly,io),/ACL/);assert.equal(writes,1);
+});

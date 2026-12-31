@@ -113,7 +113,11 @@ function _makeC3DisplayProjection734_(io,cfg){
   if(before.observation){
    const o=content('observation',before.observation),basis=io.currentObservationBasis();
    if(basis&&hex(basis.basisSha)&&basis.basisSha===o.basisSha&&basis.baseGeneration===o.baseGeneration&&Number.isSafeInteger(basis.now)&&basis.now<o.validUntil&&
-      o.baseGeneration===base.generation&&o.date>base.date&&o.overlay!==null)view.closeOverlay=clone(o.overlay);
+      o.baseGeneration===base.generation&&o.date>base.date&&o.overlay!==null){
+    const current=io.currentObservationBasis();
+    if(current&&current.basisSha===basis.basisSha&&current.baseGeneration===basis.baseGeneration&&
+       Number.isSafeInteger(current.now)&&current.now<o.validUntil)view.closeOverlay=clone(o.overlay);
+   }
   }
   check(same(head(),before),'READ_DRIFT');
   return {view,revision:before.revision,headSha:before.sha,financialWrites:0};
@@ -194,7 +198,7 @@ function _publishC3DisplayCopy734_(model,io){
  };
  return io.withPrivateCopyFence(()=>{
   check(io.stillCurrent(next.headSha,next.revision)===true&&same(io.readHeader(),expected),'DRIFT');
-  if(same(expected,next.header)&&verify())return {outcome:'UNCHANGED',generation:next.header[1],date:next.header[4],financialWrites:0};
+  if(same(expected,next.header)&&verify())return {outcome:io.stillCurrent(next.headSha,next.revision)===true?'UNCHANGED':'NEWER_PROJECTION_PENDING',generation:next.header[1],date:next.header[4],financialWrites:0};
   // A failed response is not a reason to write again. First exact readback.
   try{io.writeAtomic(next.header,next.chunks);}catch(_){}
   check(verify(),'READBACK_UNCERTAIN');
