@@ -1,0 +1,75 @@
+// C3 candidate: individual exact-date source obligations; no provider,
+// financial publication, new authorization or physical schedule here.
+function _makeC3SourceObligations734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),check=(v,k)=>{if(!v)throw Error('C3_SOURCE_'+k);},hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const same=(a,b)=>c(a)===c(b);
+ check(cfg&&typeof cfg.epoch==='string'&&['hash','now','verifyScope','verifyReceipt','verifyDenialRecovery','read','compareAndSet'].every(k=>typeof io[k]==='function'),'PORT');
+ function normalize(z){
+  check(z&&day(z.date)&&typeof z.asset==='string'&&z.asset&&typeof z.provider==='string'&&z.provider&&
+   typeof z.method==='string'&&z.method&&hex(z.contractSha)&&hex(z.calendarSha)&&
+   Number.isSafeInteger(z.firstDue)&&['OPEN','CLOSED','NO_PUBLICATION','UNKNOWN'].includes(z.calendar),'SPEC');
+  const spec={date:z.date,asset:z.asset,provider:z.provider,method:z.method,contractSha:z.contractSha,calendarSha:z.calendarSha,calendar:z.calendar,firstDue:z.firstDue};
+  return {...spec,key:h([cfg.epoch,spec.date,spec.asset,spec.provider,spec.method,spec.contractSha,spec.calendarSha])};
+ }
+ function plan(specs,grantRef,limit=2){
+  check(Array.isArray(specs)&&specs.length<=32&&Number.isSafeInteger(limit)&&limit>0&&limit<=2,'LIMIT');
+  const now=io.now(),g=io.verifyScope(grantRef,now);
+  if(!g||g.scope!=='C3_SOURCE_ONLY'||!hex(g.sha)||g.financialPublicationAuthorized!==false||!Number.isSafeInteger(g.expiresAt)||g.expiresAt<=now)return [];
+  const keys=new Set(g.keys||[]),jobs=[],seen=new Set();
+  for(const input of specs){
+   const x=normalize(input);if(seen.has(x.key))continue;seen.add(x.key);const state=io.read(x.date.slice(0,7),x.key);
+   if(!keys.has(x.key)||x.calendar!=='OPEN'||x.firstDue>now||state&&['VERIFIED','DENIED','CLOSED','CORRECTION_REVIEW','UNKNOWN_WRITE'].includes(state.state))continue;
+   if(state?.nextDue>now)continue;
+   jobs.push({...x,createdAt:state?.createdAt??x.firstDue});
+  }
+  // Actual provider count stays <= 2. Old overdue work receives first chance;
+  // chronologically new source jobs cannot permanently monopolize the queue.
+  return jobs.sort((a,b)=>a.createdAt-b.createdAt||a.key.localeCompare(b.key)).slice(0,limit);
+ }
+ function observe(specInput,grantRef,receiptRef){
+  const spec=normalize(specInput),now=io.now(),g=io.verifyScope(grantRef,now);
+  check(g&&g.scope==='C3_SOURCE_ONLY'&&hex(g.sha)&&g.financialPublicationAuthorized===false&&g.expiresAt>now&&g.keys.includes(spec.key),'GRANT');
+  // Actual receipt validates exact provider, date, method, contract, RAW
+  // hash/value and publication/applicability. Never infer from batch status.
+  const r=io.verifyReceipt(receiptRef,spec);
+  check(r&&r.key===spec.key&&r.date===spec.date&&r.provider===spec.provider&&r.method===spec.method&&r.contractSha===spec.contractSha&&hex(r.receiptSha),'RECEIPT');
+  const m=spec.date.slice(0,7),old=io.read(m,spec.key),base={key:spec.key,createdAt:old?.createdAt??spec.firstDue,receiptSha:r.receiptSha};
+  let next;
+  if(r.kind==='EXACT'||r.kind==='APPROVED_CARRY'){
+   check(hex(r.rawSha)&&hex(r.valueSha)&&day(r.appliedDate)&&
+    (r.kind==='EXACT'?r.appliedDate===spec.date:r.appliedDate<spec.date&&['CLOSED','NO_PUBLICATION'].includes(spec.calendar)&&hex(r.carryPolicySha)),'PROOF');
+   if(old?.state==='VERIFIED'){
+    if(old.valueSha===r.valueSha&&old.appliedDate===r.appliedDate)return {state:'VERIFIED',reused:true,financialWrites:0};
+    next={...base,state:'CORRECTION_REVIEW',previous:old,proposedValueSha:r.valueSha,proposedRawSha:r.rawSha,appliedDate:r.appliedDate};
+   }else {
+    check(old?.state!=='DENIED'&&old?.state!=='CORRECTION_REVIEW','HOLD');
+    next={...base,state:'VERIFIED',rawSha:r.rawSha,valueSha:r.valueSha,appliedDate:r.appliedDate,sourceKind:r.kind};
+   }
+  }else{
+   // Explicit receipt enums and exact HTTP status, not aggregate regex.
+   check(!old||!['VERIFIED','DENIED','CORRECTION_REVIEW'].includes(old.state),'HOLD');
+   const status=r.httpStatus;
+   if(status===401||status===403)next={...base,state:'DENIED',reason:'ACCESS_DENIED',deniedGrantSha:g.sha};
+   else if(status===429)next={...base,state:'RATE_LIMIT',nextDue:Math.max(now+7200000,Number.isSafeInteger(r.retryAfter)?r.retryAfter:0)};
+   else if(r.kind==='NOT_PUBLISHED')next={...base,state:'UNPUBLISHED',nextDue:Math.max(now+1200000,Number.isSafeInteger(r.retryAfter)?r.retryAfter:0)};
+   else if(r.kind==='TRANSIENT'||Number.isSafeInteger(status)&&status>=500&&status<=599)next={...base,state:'TRANSIENT',nextDue:Math.max(now+3600000,Number.isSafeInteger(r.retryAfter)?r.retryAfter:0)};
+   else if(r.kind==='CLOSED'&&spec.calendar==='CLOSED')next={...base,state:'CLOSED',reason:'CALENDAR_CLOSED'};
+   else next={...base,state:'READBACK_REQUIRED',nextDue:now+1200000};
+  }
+  // Per-date/asset pointer CAS; adapter revalidates current exact scope
+  // and receipt under lock. No shared state across a different provider.
+  const nextBody={...next,revision:(old?.revision||0)+1};
+  check(io.compareAndSet(m,spec.key,old??null,nextBody,grantRef,receiptRef)===true&&same(io.read(m,spec.key),nextBody),'CAS');
+  return {state:next.state,financialWrites:0};
+ }
+ function reopenDenied(specInput,grantRef,recoveryRef){
+  const spec=normalize(specInput),m=spec.date.slice(0,7),old=io.read(m,spec.key),now=io.now(),g=io.verifyScope(grantRef,now);
+  check(old?.state==='DENIED'&&g&&g.scope==='C3_SOURCE_ONLY'&&hex(g.sha)&&g.sha!==old.deniedGrantSha&&g.financialPublicationAuthorized===false&&g.expiresAt>now&&g.keys.includes(spec.key)&&
+   io.verifyDenialRecovery(recoveryRef,spec,old,g)===true,'RECOVERY_SCOPE');
+  const next={key:spec.key,createdAt:old.createdAt,previousDenialReceipt:old.receiptSha,previousDeniedGrantSha:old.deniedGrantSha,state:'READBACK_REQUIRED',nextDue:now,revision:old.revision+1};
+  check(io.compareAndSet(m,spec.key,old,next,grantRef,recoveryRef)===true&&same(io.read(m,spec.key),next),'CAS');
+  return {state:next.state,financialWrites:0};
+ }
+ return Object.freeze({normalize,plan,observe,reopenDenied});
+}
