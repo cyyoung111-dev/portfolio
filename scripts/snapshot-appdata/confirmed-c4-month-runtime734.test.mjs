@@ -2421,6 +2421,7 @@ function c45Fixture(n=2){
    const values=body.items.filter(x=>x.state!=='VERIFIED'&&x.state!=='BLOCKED').map(x=>Math.max(x.nextDue,x.attempt?0:routes.get(api.route(x.spec))?.until??0));
    due.set(d,body.finance.status==='VERIFIED'?Number.MAX_SAFE_INTEGER:body.items.every(x=>x.state==='VERIFIED')?0:Math.min(Number.MAX_SAFE_INTEGER,...values));}return true},
   verifyRouteRecovery:()=>routeRecovery,dueDates:()=>[...due.entries()].filter(x=>x[1]<=now).map(x=>x[0]).slice(0,32),
+  financeFrontier:()=>[...pointers.entries()].filter(([d,r])=>JSON.parse(pages.get(r.sha)).body.finance.status!=='VERIFIED').map(x=>x[0]).sort()[0]??null,
   financeWork:b=>({workSha:hash(c([b.date,b.planSha,b.generation,b.items.map(i=>i.proof)])),date:b.date}),
   verifyFinanceWork:(w,b)=>b.items.every(i=>i.state==='VERIFIED'),
   finishFinance:(r,w)=>r.head?.sha===actualHead?.sha&&r.workSha===w.workSha,
@@ -2496,7 +2497,7 @@ test('C45 source receipts feed existing packed calculator and single read-only p
   return {verified:true,key:api.key(s),sourceDate:s.sourceDate,observedAt:f.io.now(),rawSha:hash(text),encoding:'utf8',text,receipt:{date:s.sourceDate,asset:s.asset,value}}};
  f.io.financeWork=b=>{
   const vals={},refs=[];for(const i of b.items){const text=f.io.readLocal(i.proof);assert.equal(hash(text),i.proof.sha);const r=JSON.parse(text).body;
-   assert.equal(r.sourceDate,date);assert.equal(r.key,i.key);assert.equal(r.observation.asset,i.spec.asset);vals[i.spec.asset]=r.observation.value;refs.push(i.proof,...r.packs)}
+   const o=r.receipts[0];assert.equal(o.sourceDate,date);assert.equal(o.key,i.key);assert.equal(o.asset,i.spec.asset);vals[i.spec.asset]=o.value;refs.push(i.proof,...r.packs)}
   const inputs={ledger:[[date,'buy','','Domestic','005930',2,100,'주식','',0,'','','','trade-c45-1'],[date,'buy','','Fund','F00001',1,100,'펀드','',0,'','','','trade-c45-2']],
    nav:[[date,'F00001','Fund',vals.F00001,date,1000,vals.F00001,'','HANWHA_2045_CRPE']],fundUnits:[['F00001','Fund','HANWHA_2045_CRPE',date,1000]],
    closingPrices:[[date,'005930','Domestic',vals['005930'],'','NH_CLOSE']],fx:[],referenceData:{codeRows:[['005930','Domestic','주식','','KRW','KRX'],['F00001','Fund','펀드','','KRW','KRX']],settings:{}}};
@@ -2530,7 +2531,7 @@ function c45IndexedFixture(n=2){
   verifySeed:m=>m.pendingCount===0||m.pendingCount===3,verifyArchive:()=>true,readArchivedMonth:(r,month)=>JSON.parse(f.io.readLocal(r)).body.month===month?JSON.parse(f.io.readLocal(r)).body.ref:null};
  const index=ctx._makeC45IndexedState734_(p,{scope:'C45_ISOLATED734',epoch});
  const seed={schema:'C45_MIGRATION_V1',pendingCount:0,rawCount:0,months:[]};assert.equal(index.initialize(f.g,seed),true);
- Object.assign(f.io,{readPointer:index.readPointer,casPointer:index.casPointer,routeState:index.routeState,noteRoute:index.noteRoute,readGate:index.readGate,dueDates:index.dueDates});
+ Object.assign(f.io,{readPointer:index.readPointer,casPointer:index.casPointer,routeState:index.routeState,noteRoute:index.noteRoute,readGate:index.readGate,dueDates:index.dueDates,financeFrontier:index.financeFrontier});
  return {...f,index,root:()=>root,rootWrites:()=>rootWrites,lostRoot:()=>lost=true,day:()=>JSON.parse(f.io.readLocal(index.readPointer(f.d))).body};
 }
 test('C45 concrete immutable monthly index, compact idle root, normal source and finance reuse',()=>{
@@ -2557,4 +2558,21 @@ test('C45 archive does not move unresolved month and exact completed month remai
  f.api.run(f.g,{role:'DISPATCH'},f.deadline());const r=f.root(),i=JSON.parse(f.io.readLocal(r.index)).body,m=i.months[0];
  const text=c({epoch:'candidate_C45_test_123456',kind:'sourceReceipt',body:{month:m.month,ref:m.ref}}),archive=f.io.ensureLocal({kind:'sourceReceipt',sha:hash(text)},text).ref;
  assert.equal(f.index.archiveMonth(f.g,m.month,{archiveRef:archive}),true);assert.ok(f.index.readPointer(f.d));assert.notEqual(f.index.readPointer(f.d).sha,before.sha);assert.equal(f.index.readGate().nextDue,Number.MAX_SAFE_INTEGER);
+});
+
+test('C45 later exact source acquisition is independent of earlier pending cumulative finance',()=>{
+ const f=c45IndexedFixture(1),s=f.spec(0,'old'),p=f.plan([s]);f.api.register(f.g,p);f.io.verifyQuery=x=>x.route!=='old';f.api.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,0);
+ f.advance(86400000);const d='2026-12-31',s2={...f.spec(1,'new'),date:d,sourceDate:d},p2={...f.plan([s2]),date:d};p2.planSha=f.api.identity(p2);
+ f.api.register(f.g,p2);f.api.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,1);assert.equal(f.stats.headWrites,0);
+ assert.equal(JSON.parse(f.io.readLocal(f.index.readPointer(d))).body.items[0].state,'VERIFIED');assert.equal(f.index.financeFrontier(),f.d);
+ assert.equal(f.api.run(f.g,{role:'DISPATCH'},f.deadline()).status,'IDLE');
+});
+test('C45 raw receipt set preserves existing canonical C4 receipt binding',()=>{
+ const f=c45Fixture(1);f.api.register(f.g,f.plan());f.api.step(f.g,f.d,f.deadline());const d=f.body().items[0],q=JSON.parse(f.io.readLocal(d.proof)).body;
+ assert.equal(q.receipts.length,1);assert.equal(q.manifest.bindings[0].record.receiptSha,hash(c(q.receipts[0])));assert.equal(q.manifest.bindings[0].record.provider,q.receipts[0].source);
+ assert.equal(q.manifest.bindings[0].member.rawSha,q.receipts[0].rawSha);assert.equal(q.manifestSha,hash(c(q.manifest)));
+});
+test('C45 verified non-publication carry uses no provider request',()=>{
+ const f=c45Fixture(1),s={...f.spec(),session:'CARRY',sourceDate:'2026-12-29',carry:{kind:'rawReceiptSet',sha:hash('verified previous')}};
+ delete s.firstDue;delete s.costMs;delete s.retryMs;f.api.register(f.g,f.plan([s]));f.api.run(f.g,{role:'DISPATCH'},f.deadline());assert.equal(f.stats.query,0);assert.equal(f.stats.headWrites,1);
 });

@@ -6,7 +6,7 @@ function _makeC45Unified734_(io,cfg,runtime){
   ok=(x,k)=>{if(!x)throw Error('C45_'+k)},max=Number.MAX_SAFE_INTEGER;
  const methods=['hash','bytes','now','verifyScope','readGate','verifySeed','readPointer','casPointer','ensureLocal','readLocal',
   'verifyPlan','verifyQuery','queryBatch','verifyObservation','readAttempt','saveAttempt','verifyAttempt','verifyAbsence',
-  'routeState','noteRoute','verifyRouteRecovery','dueDates','financeWork','verifyFinanceWork','finishFinance','verifyRaw','findVerifiedMember','verifyMember'];
+  'routeState','noteRoute','verifyRouteRecovery','dueDates','financeFrontier','financeWork','verifyFinanceWork','finishFinance','verifyRaw','findVerifiedMember','verifyMember'];
  ok(cfg?.scope==='C45_ISOLATED734'&&/^candidate_[A-Za-z0-9_-]{12,60}$/.test(cfg.epoch)&&methods.every(k=>typeof io[k]==='function')&&
   runtime&&typeof runtime.apply==='function'&&typeof runtime.backupStep==='function','PORT');
  const codec=_makeC4RawPack734_(io,{epoch:cfg.epoch,maxBytes:cfg.maxBytes??2000000});
@@ -33,8 +33,8 @@ function _makeC45Unified734_(io,cfg,runtime){
    Array.isArray(p.specs)&&p.specs.length<=128&&new Set(p.specs.map(key)).size===p.specs.length&&
    p.specs.every(s=>s.date===p.date&&day(s.sourceDate)&&typeof s.asset==='string'&&s.asset&&typeof s.source==='string'&&
     typeof s.route==='string'&&s.route&&typeof s.classId==='string'&&s.classId&&hex(s.contractSha)&&hex(s.calendarSha)&&hex(s.authorityGeneration)&&
-    num(s.firstDue)&&num(s.earliestObservation??s.firstDue)&&(s.earliestObservation??s.firstDue)<=s.firstDue&&num(s.retryMs)&&s.retryMs>0&&num(s.costMs)&&s.costMs>0&&
-    ['OPEN','CARRY'].includes(s.session)&&(s.session==='OPEN'?s.sourceDate===p.date:s.sourceDate<=p.date&&!!s.carry))&&
+    ['OPEN','CARRY'].includes(s.session)&&(s.session==='CARRY'?s.sourceDate<=p.date&&!!s.carry:
+     s.sourceDate===p.date&&num(s.firstDue)&&s.firstDue>=Date.parse(p.date+'T00:00:00+09:00')&&num(s.earliestObservation??s.firstDue)&&(s.earliestObservation??s.firstDue)>=Date.parse(p.date+'T00:00:00+09:00')&&(s.earliestObservation??s.firstDue)<=s.firstDue&&num(s.retryMs)&&s.retryMs>0&&num(s.costMs)&&s.costMs>0))&&
    (p.reuseKeys===undefined||(Array.isArray(p.reuseKeys)&&new Set(p.reuseKeys).size===p.reuseKeys.length&&p.reuseKeys.every(k=>p.specs.some(s=>key(s)===k))))&&
    (p.specs.length>0||hex(p.noDemandProof))&&p.planSha===identity(p);
  }
@@ -42,10 +42,10 @@ function _makeC45Unified734_(io,cfg,runtime){
  function dueOf(b){
   if(b.finance?.status==='VERIFIED')return max;
   if(b.items.every(i=>i.state==='VERIFIED'))return b.finance?.nextDue??0;
-  let next=max;
+  let next=max;const routes=new Map();
   for(const i of b.items){
    if(i.state==='VERIFIED'||i.state==='BLOCKED')continue;
-   const hold=io.routeState(route(i.spec));
+   const k=route(i.spec);if(!routes.has(k))routes.set(k,io.routeState(k));const hold=routes.get(k);
    // Existing attempt reconciliation does not depend on direct transport health.
    const t=i.attempt?i.nextDue:Math.max(i.nextDue,hold?.until??0);
    next=Math.min(next,t);
@@ -104,8 +104,9 @@ function _makeC45Unified734_(io,cfg,runtime){
     v.planGeneration===ctx.generation&&v.receipt?.kind==='rawReceiptSet'&&hex(v.receipt.sha)){
     let text;try{text=io.readLocal(v.receipt)}catch(_){return {...i,state:'RECONCILE',nextDue:io.now()+Math.max(i.spec.retryMs,60000)}}
     if(typeof text!=='string')return {...i,state:'RECONCILE',nextDue:io.now()+Math.max(i.spec.retryMs,60000)};
-    if(io.hash(text)===v.receipt.sha){let e;try{e=JSON.parse(text)}catch(_){return {...i,state:'BLOCKED',nextDue:max,reason:'EVIDENCE_INVALID'}}const q=e.body;
-     if(e&&c(e)===text&&e.epoch===cfg.epoch&&e.kind==='rawReceiptSet'&&q?.schema==='C45_RECEIPT_SET_V1'&&q.attemptId===i.attempt.id&&q.key===i.key&&q.planGeneration===ctx.generation&&q.sourceDate===i.spec.sourceDate&&q.manifestSha===h(q.manifest))
+    if(io.hash(text)===v.receipt.sha){let e;try{e=JSON.parse(text)}catch(_){return {...i,state:'BLOCKED',nextDue:max,reason:'EVIDENCE_INVALID'}}const q=e?.body;
+     const o=q?.receipts?.[0];
+     if(e&&c(e)===text&&e.epoch===cfg.epoch&&e.kind==='rawReceiptSet'&&q?.schema==='C45_RECEIPT_SET_V1'&&q.receipts.length===1&&o?.attemptId===i.attempt.id&&o.key===i.key&&o.planGeneration===ctx.generation&&o.sourceDate===i.spec.sourceDate&&q.manifestSha===h(q.manifest)&&q.manifest?.bindings?.length===1&&q.manifest.bindings[0].record.receiptSha===h(o))
       return {...i,state:'VERIFIED',nextDue:max,proof:v.receipt,attempt:null};}
    }
    return {...i,state:'BLOCKED',nextDue:max,reason:'EVIDENCE_INVALID'}; // immutable attempt retained
@@ -118,7 +119,9 @@ function _makeC45Unified734_(io,cfg,runtime){
   const v=io.verifyObservation(i.spec,response,i.attempt,g,ctx);
   if(v?.verified!==true||v.sourceDate!==i.spec.sourceDate||v.key!==i.key||!num(v.observedAt)||
     v.observedAt>i.attempt.expires||v.observedAt<(i.spec.earliestObservation??i.spec.firstDue))return {...i,state:'BLOCKED',nextDue:max,reason:'EVIDENCE_INVALID'};
-  const receiptSha=h([cfg.epoch,i.key,i.attempt.id,ctx.generation,v.rawSha,v.observedAt]);
+  const observation={...(v.receipt??{}),key:i.key,source:i.spec.source,asset:i.spec.asset,sourceDate:i.spec.sourceDate,date:ctx.date,
+   rawSha:v.rawSha,contractSha:i.spec.contractSha,calendarSha:i.spec.calendarSha,observedAt:v.observedAt,attemptId:i.attempt.id,planGeneration:ctx.generation};
+  const receiptSha=h(observation);
   const records=[{provider:i.spec.source,asset:i.spec.asset,sourceDate:i.spec.sourceDate,effectiveDate:ctx.date,
    receiptSha,rawSha:v.rawSha,encoding:v.encoding,text:v.text}];
   const pack=codec.plan(records),packs=pack.packs.map(p=>put('rawPack',p.envelope.body,g,'SOURCE',ctx));
@@ -128,8 +131,7 @@ function _makeC45Unified734_(io,cfg,runtime){
   }
   const physical=pack.refs.map(r=>map.get(r.sha)),reader=codec.memberReader(r=>JSON.parse(io.readLocal(map.get(r.sha))));
   for(const m of pack.manifest.bindings)ok(reader(m.member).text===v.text,'RAW_READBACK');
-  const receipt=put('rawReceiptSet',{schema:'C45_RECEIPT_SET_V1',attemptId:i.attempt.id,key:i.key,planGeneration:ctx.generation,sourceDate:i.spec.sourceDate,
-   packs:physical,manifest:pack.manifest,manifestSha:pack.manifestSha,observation:v.receipt??null},g,'SOURCE',ctx);
+  const receipt=put('rawReceiptSet',{schema:'C45_RECEIPT_SET_V1',packs:physical,receipts:[observation],manifest:pack.manifest,manifestSha:pack.manifestSha},g,'SOURCE',ctx);
   // Attempt locator is durable before the next outbound request. Lost ACK
   // is reconciled by the exact attempt, not by a new provider request.
   try{io.saveAttempt(i.attempt.id,{receipt,planGeneration:ctx.generation,key:i.key,sourceDate:i.spec.sourceDate},g,ctx)}catch(_){}
@@ -146,8 +148,8 @@ function _makeC45Unified734_(io,cfg,runtime){
    const changed=new Map(prior.slice(0,32).map(i=>[i.key,reconcile(i,g,ctx)]));
    return save(x.pointer,{...b,items:b.items.map(i=>changed.get(i.key)??i)},g,'SOURCE',ctx);
   }
-  const eligible=b.items.filter(i=>!i.attempt&&['READY','WAIT_UNTIL'].includes(i.state)&&i.nextDue<=n&&
-   (io.routeState(route(i.spec))?.until??0)<=n);
+  const cache=new Map(),until=s=>{const k=route(s);if(!cache.has(k))cache.set(k,io.routeState(k));return cache.get(k)?.until??0};
+  const eligible=b.items.filter(i=>!i.attempt&&['READY','WAIT_UNTIL'].includes(i.state)&&i.nextDue<=n&&until(i.spec)<=n);
   const first=eligible.find(i=>n+i.spec.costMs<end);
   if(!first)return {status:'WAIT_UNTIL'};
   let left=end-n,group=[];
@@ -191,7 +193,7 @@ function _makeC45Unified734_(io,cfg,runtime){
   const b=x.body,ctx={date,planSha:b.planSha,generation:b.generation};
   if(!check(g,'FINANCE',ctx))return {status:'BLOCKED'};
   if(b.finance?.status==='VERIFIED')return {status:'NO_CHANGE'};
-  if(b.items.some(i=>i.state!=='VERIFIED'))return {status:'WAIT_UNTIL'};
+  if(b.items.some(i=>i.state!=='VERIFIED')||io.financeFrontier()!==date)return {status:'WAIT_UNTIL'};
   const w=io.financeWork(b,g,ctx);
   if(!w||io.verifyFinanceWork(w,b,g,ctx)!==true)return {status:'WAIT_UNTIL'};
   const result=runtime.apply(w);
@@ -214,7 +216,7 @@ function _makeC45Unified734_(io,cfg,runtime){
     steps++;const source=step(g,d,deadline),end=Math.min(deadline.hardEnd,deadline.leaseUntil,deadline.claimUntil);
     const f=num(deadline.financeCostMs)&&io.now()+deadline.financeCostMs+deadline.saveReserveMs<end?finance(g,d):{status:'WAIT_UNTIL'};
     out.push({date:d,source:source.status,finance:f.status});
-    if((source.routeHeld===true||source.status==='COMMITTED'&&source.body?.nextDue<=io.now())&&!['COMMITTED','NO_CHANGE','READ_BACK'].includes(f.status))again.push(d);
+    if((source.routeHeld===true||source.status==='COMMITTED'&&source.body?.nextDue<=io.now()&&source.body.items.some(i=>i.state!=='VERIFIED'))&&!['COMMITTED','NO_CHANGE','READ_BACK'].includes(f.status))again.push(d);
    }active=again;
   }return {status:'PROCESSED',out};
  }
@@ -268,19 +270,19 @@ function _makeC45IndexedState734_(io,cfg){
     else {const k=route(i.spec);routes.set(k,Math.min(routes.get(k)??max,i.nextDue));}
    }
   }
-  return {capture,finance,routes:[...routes.entries()].sort((a,b)=>a[0].localeCompare(b[0])),pending:b.finance?.status==='VERIFIED'?0:1};
+  return {capture,finance,earliest:b.finance?.status==='VERIFIED'?null:b.date,routes:[...routes.entries()].sort((a,b)=>a[0].localeCompare(b[0])),pending:b.finance?.status==='VERIFIED'?0:1};
  }
  function mergeSummary(xs){
-  let capture=max,finance=max,pending=0;const routes=new Map();
-  for(const x of xs){capture=Math.min(capture,x.capture);finance=Math.min(finance,x.finance);pending+=x.pending;
+  let capture=max,finance=max,pending=0,earliest=null;const routes=new Map();
+  for(const x of xs){capture=Math.min(capture,x.capture);pending+=x.pending;
+   if(x.earliest&&(!earliest||x.earliest<earliest)){earliest=x.earliest;finance=x.finance;}
    for(const [k,v] of x.routes)routes.set(k,Math.min(routes.get(k)??max,v));
-  }return {capture,finance,pending,routes:[...routes.entries()].sort((a,b)=>a[0].localeCompare(b[0]))};
+  }return {capture,finance,pending,earliest,routes:[...routes.entries()].sort((a,b)=>a[0].localeCompare(b[0]))};
  }
- function next(s,index){
-  const holds=new Map(index.routes.map(v=>[v.key,v.until]));
-  return Math.min(s.capture,s.finance,...s.routes.map(([k,t])=>Math.max(t,holds.get(k)??0)));
- }
- function indexDue(i){return Math.min(max,...i.months.map(m=>next(m.summary,i)))}
+ function frontier(i){let d=null;for(const m of i.months){const x=m.summary.earliest;if(x&&(!d||x<d))d=x}return d;}
+ function dueContext(i){return {earliest:frontier(i),holds:new Map(i.routes.map(v=>[v.key,v.until]))}}
+ function next(s,v){return Math.min(s.capture,s.earliest===v.earliest?s.finance:max,...s.routes.map(([k,t])=>Math.max(t,v.holds.get(k)??0)));}
+ function indexDue(i){const v=dueContext(i);return Math.min(max,...i.months.map(m=>next(m.summary,v)))}
  function pointer(i,d){
   const entry=i.months.find(x=>x.month===d.slice(0,7));
   if(entry){const m=read(entry.ref,'C45_MONTH_V1');ok(m.month===entry.month,'MONTH');return {entry,month:m,day:m.days.find(x=>x.date===d)??null};}
@@ -325,10 +327,10 @@ function _makeC45IndexedState734_(io,cfg){
  function readGate(){const r=root();return r?{verified:true,nextDue:r.nextDue,revision:r.revision}:null;}
  function dueDates(gate,g,limit=32){
   ok(num(limit)&&limit>0&&limit<=32,'LIMIT');const r=root(),now=io.now();if(!r||r.nextDue>now)return [];
-  const i=readIndex(r),out=[];for(const entry of i.months.filter(m=>next(m.summary,i)<=now).sort((a,b)=>next(a.summary,i)-next(b.summary,i)||a.month.localeCompare(b.month))){
-   if(out.length>=limit&&next(entry.summary,i)>out[out.length-1].due)break;
+  const i=readIndex(r),v=dueContext(i),out=[];for(const entry of i.months.filter(m=>next(m.summary,v)<=now).sort((a,b)=>next(a.summary,v)-next(b.summary,v)||a.month.localeCompare(b.month))){
+   if(out.length>=limit&&(next(entry.summary,v)>out[out.length-1].due||next(entry.summary,v)===out[out.length-1].due&&entry.month>out[out.length-1].date.slice(0,7)))break;
    const m=read(entry.ref,'C45_MONTH_V1');ok(m.month===entry.month,'MONTH');
-   for(const d of m.days.filter(x=>next(x.summary,i)<=now))out.push({date:d.date,due:next(d.summary,i)});
+   for(const d of m.days.filter(x=>next(x.summary,v)<=now))out.push({date:d.date,due:next(d.summary,v)});
    // All later months have equal/later min due; continue only if they can
    // outrank the current bounded prefix. Exact tie-break is date.
    out.sort((a,b)=>a.due-b.due||a.date.localeCompare(b.date));
@@ -357,5 +359,6 @@ function _makeC45IndexedState734_(io,cfg){
   return commit(r,{...i,previous:r.index,months:i.months.filter(x=>x.month!==month),archive:proof.archiveRef},g,'ARCHIVE',ctx).committed;
  }
  function refOkArchive(r){return r?.kind==='sourceReceipt'&&hex(r.sha)&&typeof r.id==='string'}
- return {readPointer,casPointer,routeState,noteRoute,readGate,dueDates,initialize,archiveMonth};
+ function financeFrontier(){const r=root();return r?frontier(readIndex(r)):null;}
+ return {readPointer,casPointer,routeState,noteRoute,readGate,dueDates,financeFrontier,initialize,archiveMonth};
 }
