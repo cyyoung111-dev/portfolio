@@ -1824,3 +1824,324 @@ test('C42 independent audit receipt labels the head actually restored, not a new
  eq(o.completed.map(r=>r.lane),['source','finance','audit','backup']);
  assert.notEqual(x.env.state.backed.sha,head.sha);assert.equal(x.env.slot.auditHead,head.sha);
 });
+
+// Rolling authority is exercised against the existing native owner runtime,
+// source-only parser and physical immutable plan storage, not a live project.
+vm.runInContext(load('confirmed-c42-rolling-control734'),ctx);
+function rollingFixture(trackInput=false){
+ const x=ownerFixture(2),cfg={...x.f.cfg,epoch:'candidate_123456789012',projectId:'synthetic-project',scope:'C4_ISOLATED734',releaseSha:hash('rolling-release')};
+ x.f.cfg.epoch=cfg.epoch;const p=x.p,prior='2026-12-29';
+ for(const s of p.calendar)s.date=s.sourceDate=prior;
+ for(const r of p.inputs.ledger)r[0]=prior;p.date=prior;
+ assert.equal(x.run().financial,'READ_BACK');const seed=clone(x.env.state.head),root=p.ledgerRoot;
+ const roles={dispatch:'dispatch',backup:'backup',control:'control'};
+ const cost=x.io.authority().cost,policyBody={scope:'C42_ROLLING_INACTIVE_POLICY',epoch:cfg.epoch,projectId:cfg.projectId,releaseSha:cfg.releaseSha,
+  ownerApproved:true,approvedAt:x.env.t-86400000,from:x.env.t-86400000,until:Date.parse('2027-01-05T00:00:00+09:00'),seedHead:seed,
+  firstPlanCheck:x.env.t,calendarPolicySha:hash('calendar-policy'),roles,leaseMs:1800000,renewBeforeMs:600000,pendingRecheckMs:900000,
+  auditDue:Date.parse('2027-01-04T23:00:00+09:00'),auditIntervalMs:86400000,operations:{collect:true,finance:true,backup:true},cost,...(trackInput?{inputPolicySha:hash('input-only-policy')}:{}),
+  contracts:[{source:'NH',contractSha:hash('NH'),from:'2026-12-01',until:'2027-01-05',assets:p.calendar.map(s=>s.asset)}]};
+ let approved={...policyBody,policySha:hash(c(policyBody))},grant=null,sourceClaim=null,backupClaim=null,allow=true,drift=false,lost=false,inputStamp=hash('initial-input'),added=[];
+ const counts={policy:0,grantRead:0,state:0,plan:0,planRead:0,planStore:0,grantWrite:0,completion:0,nhBegin:0,nhFinish:0,quote:0};
+ const compiled=new Map(),proofs=new Map(),getHead=()=>clone(x.env.state.head);
+ const store=()=>ctx._makeC4Storage734_(x.f.io,cfg);
+ const fence=()=>({scope:'C42_INACTIVE_FENCE',releaseSha:cfg.releaseSha,policySha:approved.policySha,candidateIsolated:true,productionWriteOpen:false,pending:false});
+ const readGrant=()=>{counts.grantRead++;return clone(grant)};
+ const readState=()=>{counts.state++;return {grant:readGrant(),head:getHead(),pending:false,sourceClaim,backupClaim}};
+ const next=(head,old,approved,t,context)=>{
+  counts.plan++;
+  if(trackInput&&context.inputChanged&&!context.priorPending&&old)return {status:'CORRECTION_REQUIRED'};
+  const raw=JSON.parse(x.f.texts.get(head.id)).body;
+  const nextDate=raw.date==='2026-12-29'?'2026-12-30':raw.date==='2026-12-30'?'2026-12-31':raw.date==='2026-12-31'?'2027-01-04':null;
+  if(!nextDate)return {status:'WAIT',nextDue:approved.until};
+  const start=Date.parse(nextDate+'T00:00:00+09:00');
+  if(t<start)return {status:'WAIT',nextDue:start};
+  const closed=nextDate==='2026-12-31',calendar=p.calendar.map(s=>({...s,date:nextDate,sourceDate:closed?raw.date:nextDate,
+   session:closed?'CLOSED':'OPEN',firstDue:closed?start:Math.max(start,t-1000),...(closed?{carryHeadSha:head.sha}:{})}));
+  const o={scope:'C42_NATIVE_NEXT_OBLIGATION',base:head,priorDate:raw.date,date:nextDate,requireFx:false,calendar,seal:closed,closedSeal:closed};
+  const delta={scope:'C42_NATIVE_INPUT_DELTA',date:nextDate,base:head,priorLedgerRoot:root,ledgerRoot:added.length?hash(c([root,added])):root,ledger:clone(added),fundUnits:[]};
+  if(trackInput){
+   const text=c({epoch:cfg.epoch,kind:'sourceReceipt',body:{schema:'C42_NATIVE_INPUT_RECEIPT_V1',deltaSha:hash(c(delta)),inputStamp}});
+   delta.inputProofRef=store().ensureLocal({kind:'sourceReceipt',sha:hash(text)},text).ref;
+  }
+  const compiler=ctx._makeC42NativeNextPlan734_({hash,readHead:getHead,readLocal:r=>store().readLocal(r),verifyObligation:v=>v===o,verifyDelta:v=>v===delta,
+   verifyLedgerProof:(d,m,ids,rows,b)=>d===delta&&b===root&&ids.every((v,i)=>rows[i][13]===v),readNavAnchors:()=>null},cfg);
+  const z=compiler.compile(o,delta),proofSha=hash(c([o,delta]));
+  const record={scope:'C42_ROLLING_PLAN_V1',policySha:approved.policySha,releaseSha:approved.releaseSha,base:head,date:nextDate,plan:z.plan,
+   planSha:z.planSha,proofSha,...(trackInput?{inputStamp}:{}),nextPlanCheck:Date.parse((closed?'2027-01-04':nextDate==='2027-01-04'?'2027-01-05':'2026-12-31')+'T00:00:00+09:00')};
+  compiled.set(z.planSha,z);proofs.set(z.planSha,clone(record));return {status:'READY',record};
+ };
+ const io={hash,now:()=>x.env.t,isOwner:()=>true,readPolicy:()=>{counts.policy++;return clone(approved)},verifyPolicy:q=>allow&&samePolicy(q,approved),
+  readFence:fence,readGrant,readState,readInputStamp:()=>inputStamp,fastInputStamp:()=>inputStamp,prepareNext:next,verifyPlanRecord:r=>samePolicy(r,proofs.get(r.planSha)),
+  ensurePlanRecord:(r,t)=>{counts.planStore++;return store().ensureLocal(r,t)},readPlanRecord:r=>{counts.planRead++;return store().readLocal(r)},
+  verifyCompletion:(head,g)=>{counts.completion++;const m=JSON.parse(store().readLocal(head)).body;return m.date===g.planDate&&m.basisSha===g.planSha&&c(m.previous)===c(g.planBase)},
+  compareAndSetGrant:(st,g,q)=>{if(drift||!samePolicy(st,readState())||q.policySha!==approved.policySha)return false;counts.grantWrite++;grant=clone(g);if(lost){lost=false;throw Error('ACK_LOST')}return true}};
+ const control=ctx._makeC42RollingControl734_(io,cfg);
+ const library={nhBeginRegular734(){counts.nhBegin++;return {status:'ok',leaseId:'test'}},nhDailyClose734({input}){counts.quote++;const row={Output_0:[{iem_cd:input.iem_cd,bsop_date:grant.planDate,stck_clpr:120}]};return {status:200,bytes:Buffer.from(JSON.stringify(row))}},nhFinishRegular734(){counts.nhFinish++;return {status:'ok'}}};
+ const host=ctx._makeC42RollingHost734_(cfg,{...io,verifyGlobalIds:(r,keys,m,root,rows)=>compiled.get(r.planSha).verifyGlobalIds(keys,m,root,rows),
+  readHistoricalNavGroups:()=>null,measure:()=>true,verifyReadScope:r=>r,readArchive:()=>null,display:x.io.display,
+  sourcePort:scope=>ctx._makeC42FreshSourcePort734_({hash,hashBytes:hash,now:io.now,...scope,
+   nhBinding:()=>({library,contractSha:hash('NH'),auth:{reviewed:true,nhUnadjustedReviewed:true,proof:'test',consumerSha:hash('consumer')}}),
+   readKofia:()=>null,readKmb:()=>null})},control);
+ x.io.authority=()=>{assert.equal(host.verifyOwnerGrant(grant,{triggerUid:roles.dispatch}),true);return clone(grant)};
+ x.io.current=host.recheckFence;x.io.readPlan=host.readPlan;x.io.verifyGlobalIds=host.verifyGlobalIds;x.io.readHistoricalNavGroups=host.readHistoricalNavGroups;
+ x.io.receive=host.receive;x.io.withSourceBatch=host.withSourceBatch;x.io.verifyPlanCurrent=host.verifyPlanCurrent;
+ return {x,counts,roles,control,host,io,policy:()=>clone(approved),grant:()=>clone(grant),tick:()=>control.tick({triggerUid:roles.control}),
+  setClaim:v=>{sourceClaim=v},deny:()=>{allow=false},drift:v=>{drift=v},lose:()=>{lost=true},setPolicy:p=>{approved=p},
+  setGrant:g=>{grant=clone(g)},changeInput:(rows)=>{added=clone(rows);inputStamp=hash(c(rows))},verifyGlobalIds:(r,keys,m,root,rows)=>compiled.get(r.planSha).verifyGlobalIds(keys,m,root,rows)};
+ function samePolicy(a,b){return c(a)===c(b)}
+}
+test('C42 rolling policy: next-day native planning, finance, holiday seal and next-year date without manual daily grant or fresh duplicate plan',()=>{
+ const r=rollingFixture(),x=r.x;
+ assert.equal(r.tick().status,'PLAN_ISSUED');assert.equal(r.grant().planDate,'2026-12-30');
+ assert.equal(x.run().financial,'READ_BACK');assert.equal(r.counts.quote,2);assert.equal(r.counts.nhBegin,1);
+ const before=clone(r.counts);
+ for(let i=0;i<12;i++){x.env.t+=300000;r.tick();assert.equal(x.run().financial,'READ_BACK')}
+ const after=clone(r.counts),diff=Object.fromEntries(Object.keys(before).map(k=>[k,after[k]-before[k]]));
+ console.log('C42_ROLLING_METER',JSON.stringify({controlTicks:12,diff}));
+ assert.equal(diff.plan,0);assert.equal(diff.planStore,0);assert.equal(diff.quote,0);assert.equal(diff.grantWrite,3);assert.equal(diff.planRead,0);
+ x.env.t=Date.parse('2026-12-31T17:00:00+09:00');assert.equal(r.tick().status,'PLAN_ISSUED');assert.equal(x.run().financial,'READ_BACK');
+ assert.equal(r.counts.quote,2);assert.equal(x.owner().restore(x.env.state.head).manifest.published,false);
+ x.env.t=Date.parse('2027-01-04T17:00:00+09:00');assert.equal(r.tick().status,'PLAN_ISSUED');assert.equal(x.run().financial,'READ_BACK');
+ assert.equal(r.counts.quote,4);assert.equal(x.owner().restore(x.env.state.head).display.latest.value,2400);
+ assert.equal(r.counts.plan,3);assert.equal(r.counts.planStore,3);
+});
+test('C42 rolling policy: missing approval, wrong UID, expiry, active claim and concurrent change never issue or widen grant',()=>{
+ const f=rollingFixture();assert.throws(()=>f.control.tick({triggerUid:f.roles.dispatch}),/CONTROL_ROLE/);
+ f.setClaim({end:f.x.env.t+100000});assert.equal(f.tick().status,'BUSY');assert.equal(f.counts.planStore,0);f.setClaim(null);
+ f.drift(true);assert.equal(f.tick().status,'RETRY_STATE_CHANGED');assert.equal(f.counts.grantWrite,0);f.drift(false);
+ f.lose();assert.equal(f.tick().status,'PLAN_ISSUED');assert.equal(f.counts.grantWrite,1);assert.equal(f.counts.quote,0);
+ const g=f.grant();assert.equal(f.host.verifyOwnerGrant(g,{triggerUid:f.roles.control}),false);
+ assert.equal(f.host.verifyOwnerGrant({...g,until:g.until+1000},{triggerUid:f.roles.dispatch}),false);
+ f.deny();assert.throws(()=>f.tick(),/POLICY/);assert.throws(()=>f.host.verifyOwnerGrant(g,{triggerUid:f.roles.dispatch}),/POLICY/);
+});
+test('C42 rolling unresolved prior date renews only the existing exact obligation, does not advance the financial writer',()=>{
+ const f=rollingFixture();assert.equal(f.tick().status,'PLAN_ISSUED');
+ const initial=f.grant();f.x.env.t=Date.parse('2026-12-31T09:00:00+09:00');
+ assert.equal(f.tick().status,'LEASE_RENEWED');const g=f.grant();
+ assert.equal(g.planDate,initial.planDate);assert.equal(g.planSha,initial.planSha);assert.equal(g.planRef.sha,initial.planRef.sha);
+ assert.equal(f.counts.plan,1);assert.equal(f.counts.planStore,1);
+ assert.equal(g.nextPlanCheck-f.x.env.t,900000);
+});
+test('C42 rolling concrete GAS control port: exact compact CAS, separate claim and policy gate, no live IO',()=>{
+ const f=rollingFixture();assert.equal(f.tick().status,'PLAN_ISSUED');const p=f.policy(),g=f.grant(),x=f.x;
+ const cfg={...x.f.cfg,epoch:p.epoch,projectId:p.projectId,scope:'C4_ISOLATED734',releaseSha:p.releaseSha};
+ const prefix='portfolio_c4_'+cfg.epoch+'_',props=new Map([[prefix+'control',c(x.env.state)]]);let locked=false,writes=0,policySha=p.policySha;
+ const gas=vm.createContext({ScriptApp:{getScriptId:()=>cfg.projectId},PropertiesService:{getScriptProperties:()=>({
+  getProperty:k=>props.get(k)??null,setProperty(k,v){assert.equal(locked,true);writes++;props.set(k,v)}})},
+  Utilities:{newBlob:b=>({getBytes:()=>Buffer.from(b)})},
+  LockService:{getScriptLock:()=>({tryLock:()=>{assert.equal(locked,false);locked=true;return true},releaseLock:()=>locked=false})}});
+ gas.Date=class extends Date{static now(){return x.env.t}};
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-c4-storage734','confirmed-c42-rolling-control734'].map(load).join('\n'),gas);
+ gas._makeC4GasStorageTransport734_=()=>new Proxy(x.f.io,{get(t,k){assert.ok(!locked||k==='hash');return t[k]}});
+ const ports=gas._makeC42RollingGasControlPorts734_(cfg,{isOwner:()=>true,readPolicy:()=>p,verifyPolicy:()=>true,
+  readFence:f.io.readFence,fastPolicySha:()=>policySha,fastFence:f.io.readFence,prepareNext:()=>null,verifyPlanRecord:()=>true});
+ let st=ports.readState();assert.equal(ports.compareAndSetGrant(st,g,p).committed,true);assert.equal(writes,1);eq(ports.readGrant(),g);
+ st=ports.readState();props.set(prefix+'sourceClaim',c({end:x.env.t+1000}));
+ assert.equal(ports.compareAndSetGrant(st,g,p),false);assert.equal(ports.compareAndSetGrant(ports.readState(),g,p),false);
+ props.delete(prefix+'sourceClaim');policySha=hash('other-policy');assert.equal(ports.compareAndSetGrant(ports.readState(),g,p),false);
+ policySha=p.policySha;assert.equal(ports.compareAndSetGrant(ports.readState(),{...g,finance:false},p),false);assert.equal(writes,1);
+ assert.ok(ports.readPlanRecord(g.planRef).includes(g.planSha));
+});
+test('C42 actual candidate GAS composition: control tick issues exact plan, dispatcher uses it, backup lane restores, no separate daily approval',()=>{
+ const f=rollingFixture(),x=f.x,p=f.policy(),cfg={...x.f.cfg,projectId:p.projectId,scope:'C4_ISOLATED734',releaseSha:p.releaseSha,maxBytes:65536};
+ const prefix='portfolio_c4_'+cfg.epoch+'_',props=new Map([[prefix+'control',c(x.env.state)]]);
+ let locked=false,quotes=0,begins=0,finishes=0,writes=0,policyReads=0;
+ const lib={nhBeginRegular734(){begins++;return {status:'ok',leaseId:'candidate-test'}},nhDailyClose734({input}){
+  quotes++;return {status:200,bytes:Buffer.from(JSON.stringify({Output_0:[{iem_cd:input.iem_cd,bsop_date:'2026-12-30',stck_clpr:120}]}))}},
+  nhFinishRegular734(){finishes++;return {status:'ok'}},nhSyncDisplayMaster734(){assert.fail('source-only')}}
+ const gas=vm.createContext({ScriptApp:{getScriptId:()=>cfg.projectId},PropertiesService:{getScriptProperties:()=>({
+  getProperty:k=>props.get(k)??null,setProperty(k,v){assert.ok(locked);writes++;props.set(k,v)}})},NhShared734:lib,
+  Utilities:{getUuid:(()=>{let n=0;return ()=>String(++n)})(),newBlob:b=>({getBytes:()=>Buffer.from(b),getDataAsString:()=>Buffer.from(b).toString()}),
+   base64Encode:x.io.encode,base64Decode:x.io.decode,DigestAlgorithm:{SHA_256:1},computeDigest:(_,b)=>[...createHash('sha256').update(b).digest()]},
+  LockService:{getScriptLock:()=>({tryLock:()=>{assert.ok(!locked);locked=true;return true},releaseLock:()=>locked=false})}});
+ vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-financial-calculator','confirmed-source-publication',
+  ...['owner','control','raw-pack','display','storage','migration','backup','packed-runtime','dispatch','budget','source','checkpoint-calculator'].map(s=>'confirmed-c4-'+s+'734'),
+  'confirmed-owner-kmb-collector','owner-nh-operating-wire734','confirmed-c42-release-connection734','confirmed-c42-rolling-control734'].map(load).join('\n'),gas);
+ gas.Date=class extends Date{static now(){return x.env.t}};
+ gas._makeC4GasStorageTransport734_=()=>new Proxy(x.f.io,{get(t,k){assert.ok(!locked||k==='hash');return t[k]}});
+ const binding={enabled:true,reviewed:true,consumerSha:hash('private-consumer')};
+ const b={isOwner:()=>true,readPolicy:()=>{assert.equal(locked,false);policyReads++;return p},verifyPolicy:v=>c(v)===c(p),
+  readFence:()=>{assert.equal(locked,false);return f.io.readFence()},fastPolicySha:()=>p.policySha,fastFence:f.io.readFence,
+  prepareNext:f.io.prepareNext,verifyPlanRecord:f.io.verifyPlanRecord,verifyGlobalIds:f.verifyGlobalIds,
+  readHistoricalNavGroups:()=>null,measure:()=>true,verifyReadScope:v=>v,readArchive:()=>null,display:x.io.display,
+  legacyCfg:{epoch:'synthetic-legacy'},sourceEnv:{hash,now:()=>x.env.t,get:k=>k==='NH_LIBRARY_OWNER_BINDING734'?JSON.stringify(binding):'synthetic-proof-12345678901234567890'},
+  sourceContractPorts:{verifyNhContract:(scope,ss,auth)=>auth?.consumerSha===binding.consumerSha&&ss.every(s=>s.contractSha===hash('NH'))?{verified:true,contractSha:hash('NH')}:null,
+   verifyKofiaContract:()=>false,verifiedKmbBasis:()=>null}};
+ const factory=()=>gas._makeC42RollingGasCandidate734_(cfg,b),budget=()=>({hardEnd:x.env.t+100000,safeTailMs:10000,maxPhases:5});
+ const get=k=>JSON.parse(props.get(prefix+k)??'null');
+ assert.equal(factory().controlTick({triggerUid:p.roles.control}).status,'PLAN_ISSUED');
+ assert.equal(factory().run({triggerUid:p.roles.dispatch},budget()).financial,'READ_BACK');
+ eq([begins,quotes,finishes],[1,2,1]);assert.equal(get('grant').planDate,'2026-12-30');
+ assert.equal(factory().request({token:'device',action:'LATEST'}).view.latest.value,2400);
+ for(let i=0;i<8;i++){factory().run({triggerUid:p.roles.backup},budget());const z=get('control');if(c(z.head)===c(z.backed)&&c(get('raw')?.through)===c(get('index')?.tail))break;}
+ assert.equal(c(get('control').head),c(get('control').backed));
+ const result=factory().restore(get('control').head);assert.equal(result.display.latest.value,2400);
+ eq([begins,quotes,finishes],[1,2,1]);
+ const before=writes;for(let i=0;i<3;i++){x.env.t+=300000;assert.equal(factory().controlTick({triggerUid:p.roles.control}).status,'IDLE_NO_PLAN_IO')}
+ assert.equal(writes,before);assert.ok(policyReads>0);
+});
+test('C42 changed authoritative input while a plan is pending: stale commit held, same-date plan replaces it, all exact RAW reused',()=>{
+ const f=rollingFixture(true),x=f.x;assert.equal(f.tick().status,'PLAN_ISSUED');const before=f.grant();
+ assert.equal(x.run(1).financial,'PENDING');assert.equal(f.counts.quote,2);
+ const seed=clone(x.env.state.head),r=['2026-12-30','buy','','Synthetic 0','100000',1,100,'주식','',0,'','','','trade-new'];
+ f.changeInput([r]);const held=x.run();assert.equal(held.financial,'PENDING');assert.ok(held.holds.includes('INPUT_CHANGED'));eq(x.env.state.head,seed);
+ const replan=f.tick();assert.equal(replan.status,'PLAN_ISSUED');assert.equal(replan.inputReplanned,true);
+ const next=f.grant();assert.equal(next.planDate,before.planDate);assert.notEqual(next.planSha,before.planSha);
+ assert.equal(x.run().financial,'READ_BACK');assert.equal(f.counts.quote,2);
+ const restored=x.owner().restore(x.env.state.head);assert.equal(restored.display.latest.value,2520);
+ assert.ok(restored.manifest.inputProofRef&&restored.manifest.sourceRefs.some(r=>c(r)===c(restored.manifest.inputProofRef)));
+ f.changeInput([r,{...r}]);assert.equal(f.tick().status,'REPLAY_REQUIRED');eq(f.grant(),next);
+});
+vm.runInContext(load('confirmed-c42-changed-input734'),ctx);
+test('C42 changed-input bridge uses exact compact pointer on no-trade day, one legacy object only on real change; pending suffix retained',()=>{
+ const f=legacyPortFixture(),capture=f.legacy.capture(),cfg={scope:'C4_ISOLATED734'},
+  idx=ctx._makeC42ConnectionPlan734_(hash).index(capture),master=capture.bundle.inputs.referenceData.data;
+ const base={ref:{kind:'monthCommit',sha:hash('native-seed'),id:'native-seed-id'},date:capture.basis.latest,ledgerRoot:idx.ledgerRoot,masterSha:hash(c(master))};
+ const published=new Map(),port=ctx._makeC42LegacyInputStamp734_(f.port,f.cfg);
+ const bridge=ctx._makeC42ChangedInputBridge734_({hash,...port,verifySeed:(x,b)=>x===capture&&b===base,
+  verifyPrior:(proof,b)=>published.get(proof.receiptSha)===b.ref.sha,verifyMasterChange:()=>false},cfg);
+ const seed=bridge.seed(capture,base);published.set(seed.receiptSha,base.ref.sha);
+ const begin=f.reads(),writes=f.writes();
+ const no=bridge.compile(base,seed,'2026-12-02');assert.equal(no.status,'READY');assert.equal(no.legacyInputObjectReads,0);assert.equal(f.reads()-begin,0);assert.equal(f.writes(),writes);
+ const b=clone(capture.bundle);b.generation++;b.inputs.ledger.data.push(['2026-12-02','buy','','Domestic','005930',1,100,'주식','',0,'','','','new-1'],
+  ['2026-12-03','buy','','Domestic','005930',1,100,'주식','',0,'','','','new-2']);
+ b.inputs.ledger.asOf='2026-12-03';b.inputs.ledger.contentSha=hash(c(b.inputs.ledger.data));
+ assert.equal(f.authority.publishInputs(b,capture.basis.source).outcome,'PERSISTED');
+ const afterMutation=f.reads(),afterWrites=f.writes(),changed=bridge.compile(base,seed,'2026-12-02');
+ assert.equal(changed.status,'READY');assert.equal(changed.legacyInputObjectReads,1);assert.equal(f.reads()-afterMutation,1);
+ assert.equal(changed.delta.ledger.length,1);assert.equal(changed.proof.pendingLedger.length,1);assert.equal(f.writes(),afterWrites);
+ const nextBase={...base,ref:{kind:'monthCommit',sha:hash('next-head'),id:'native-next-id'},date:'2026-12-02',ledgerRoot:changed.delta.ledgerRoot};
+ published.set(changed.proof.receiptSha,nextBase.ref.sha);
+ const samePointer=f.reads(),next=bridge.compile(nextBase,changed.proof,'2026-12-03');
+ assert.equal(next.status,'READY');assert.equal(next.delta.ledger[0][13],'new-2');assert.equal(next.proof.pendingLedger.length,0);assert.equal(f.reads()-samePointer,0);
+ console.log('C42_INPUT_CHANGE_METER',JSON.stringify({unchangedInputReads:no.legacyInputObjectReads,changedInputReads:changed.legacyInputObjectReads,nextDayInputReads:next.legacyInputObjectReads}));
+ const modified=clone(b);modified.generation++;modified.inputs.ledger.data[0][5]++;
+ modified.inputs.ledger.contentSha=hash(c(modified.inputs.ledger.data));
+ f.authority.publishInputs(modified,ctx._confirmedInputManifest_(b,hash).source);
+ assert.equal(bridge.compile(nextBase,changed.proof,'2026-12-03').status,'CORRECTION_REQUIRED');
+ f.pending({unknown:true});assert.equal(port.readInputStamp(),null);assert.equal(port.fastInputStamp(),null);
+});
+test('C42 native issuer from existing manual input authority: zero full reads on unchanged days, one on edit, backed receipt and next year parity',()=>{
+ const x=ownerFixture(2),cfg={...x.f.cfg,epoch:'candidate_123456789012',projectId:'synthetic-project',scope:'C4_ISOLATED734',releaseSha:hash('native-issuer')};
+ x.f.cfg.epoch=cfg.epoch;const p=x.p,prior='2026-12-29';
+ p.date=prior;for(const s of p.calendar)s.date=s.sourceDate=prior;for(const r of p.inputs.ledger)r[0]=prior;
+ p.ledgerRoot=hash(c(p.inputs.ledger.map(r=>[r[13],{month:r[0].slice(0,7),digest:hash(c(r))}])));
+ assert.equal(x.run().financial,'READ_BACK');const seedHead=clone(x.env.state.head),oldNative=x.owner().restore(seedHead);
+ const data=Object.fromEntries(Object.entries(oldNative.components).map(([k,v])=>[k,clone(v.data)]));
+ const legacy=legacyPortFixture(migrationBaseline(data,prior)),capture=legacy.legacy.capture(),input=ctx._makeC42LegacyInputStamp734_(legacy.port,legacy.cfg);
+ const base={ref:seedHead,date:prior,ledgerRoot:p.ledgerRoot,masterSha:hash(c(data.referenceData))};
+ const bridge=ctx._makeC42ChangedInputBridge734_({hash,...input,verifySeed:(a,b)=>a===capture&&b===base,verifyPrior:()=>false,verifyMasterChange:()=>false},cfg);
+ const seed=bridge.seed(capture,base);
+ const storage=()=>ctx._makeC4Storage734_(x.f.io,cfg),text=c({epoch:cfg.epoch,kind:'sourceReceipt',body:seed}),seedRef=storage().ensureLocal({kind:'sourceReceipt',sha:hash(text)},text).ref;
+ const roles={dispatch:'d',backup:'b',control:'c'},body={scope:'C42_ROLLING_INACTIVE_POLICY',epoch:cfg.epoch,projectId:cfg.projectId,
+  releaseSha:cfg.releaseSha,ownerApproved:true,approvedAt:x.env.t-86400000,from:x.env.t-86400000,until:Date.parse('2027-01-05T00:00:00+09:00'),
+  seedHead,seedInputProofRef:seedRef,inputPolicySha:hash('manual-input-only'),firstPlanCheck:x.env.t,calendarPolicySha:hash('verified-calendar'),roles,
+  leaseMs:1800000,renewBeforeMs:600000,pendingRecheckMs:900000,auditDue:Date.parse('2027-01-05T00:00:00+09:00'),auditIntervalMs:86400000,
+  operations:{collect:true,finance:true,backup:true},cost:x.io.authority().cost,
+  contracts:[{source:'NH',contractSha:hash('NH'),from:'2026-12-01',until:'2027-01-05',assets:p.calendar.map(s=>s.asset)}]};
+ const policy={...body,policySha:hash(c(body))},getHead=()=>clone(x.env.state.head);
+ let grant=null;const calendar=(b,old,q,n,context)=>{
+  const date=b.date==='2026-12-29'?'2026-12-30':b.date==='2026-12-30'?'2026-12-31':'2027-01-04',closed=date==='2026-12-31';
+  const specs=p.calendar.map(s=>({...s,date,sourceDate:closed?b.date:date,session:closed?'CLOSED':'OPEN',firstDue:Math.max(Date.parse(date+'T00:00:00+09:00'),n-1000),
+   ...(closed?{carryHeadSha:b.ref.sha}:{})}));
+  return {status:'READY',nextPlanCheck:Date.parse((closed?'2027-01-04':date==='2026-12-30'?'2026-12-31':'2027-01-05')+'T00:00:00+09:00'),
+   obligation:{scope:'C42_NATIVE_NEXT_OBLIGATION',base:b.ref,priorDate:b.date,date,requireFx:false,calendar:specs,seal:closed,closedSeal:closed}};
+ };
+ const makeIssuer=()=>ctx._makeC42NativePlanIssuer734_({hash,readHead:getHead,readLocal:r=>storage().readLocal(r),ensureProof:(r,t)=>storage().ensureLocal(r,t),input,
+  readCalendar:calendar,verifyObligation:(o,q,b)=>q.policySha===policy.policySha&&c(o.base)===c(b.ref)&&o.priorDate===b.date,
+  readNavAnchors:()=>null,verifySeedProof:(r,h,q)=>c(r)===c(seed)&&c(h)===c(seedHead),verifyMasterChange:()=>false},cfg);
+ let issuer=makeIssuer();
+ const fence=()=>({scope:'C42_INACTIVE_FENCE',policySha:policy.policySha,releaseSha:cfg.releaseSha,pending:false,candidateIsolated:true,productionWriteOpen:false});
+ const readGrant=()=>clone(grant);
+ const io={hash,now:()=>x.env.t,isOwner:()=>true,readPolicy:()=>policy,verifyPolicy:v=>c(v)===c(policy),readFence:fence,readGrant,
+  readState:()=>({grant:readGrant(),head:getHead(),pending:false,sourceClaim:null,backupClaim:null}),
+  readInputStamp:input.readInputStamp,fastInputStamp:input.fastInputStamp,prepareNext:(...args)=>issuer.prepareNext(...args),
+  verifyPlanRecord:(...args)=>issuer.verifyPlanRecord(...args),ensurePlanRecord:(r,t)=>storage().ensureLocal(r,t),readPlanRecord:r=>storage().readLocal(r),
+  verifyCompletion:(head,g)=>{const m=JSON.parse(storage().readLocal(head)).body;return m.basisSha===g.planSha&&m.date===g.planDate&&c(m.previous)===c(g.planBase)},
+  compareAndSetGrant:(s,g)=>{grant=clone(g);return true}};
+ const control=ctx._makeC42RollingControl734_(io,cfg);
+ const sourcePort=scope=>ctx._makeC42FreshSourcePort734_({hash,hashBytes:hash,now:io.now,...scope,
+  nhBinding:()=>({contractSha:hash('NH'),auth:{reviewed:true,nhUnadjustedReviewed:true,proof:'test',consumerSha:hash('consumer')},
+   library:{nhBeginRegular734:()=>({status:'ok',leaseId:'test'}),nhFinishRegular734:()=>({status:'ok'}),
+    nhDailyClose734:({input})=>({status:200,bytes:Buffer.from(JSON.stringify({Output_0:[{iem_cd:input.iem_cd,bsop_date:grant.planDate,stck_clpr:120}]}))})}}),
+  readKofia:()=>null,readKmb:()=>null});
+ const host=ctx._makeC42RollingHost734_(cfg,{...io,verifyGlobalIds:(...args)=>issuer.verifyGlobalIds(...args),readHistoricalNavGroups:()=>null,
+  measure:()=>true,verifyReadScope:r=>r,readArchive:()=>null,display:x.io.display,sourcePort},control);
+ x.io.authority=()=>{assert.ok(host.verifyOwnerGrant(grant,{triggerUid:roles.dispatch}));return clone(grant)};
+ Object.assign(x.io,{current:host.recheckFence,readPlan:host.readPlan,verifyGlobalIds:host.verifyGlobalIds,readHistoricalNavGroups:host.readHistoricalNavGroups,
+  receive:host.receive,withSourceBatch:host.withSourceBatch,verifyPlanCurrent:host.verifyPlanCurrent});
+ const start=legacy.reads();assert.equal(control.tick({triggerUid:roles.control}).status,'PLAN_ISSUED');assert.equal(legacy.reads()-start,0);
+ issuer=makeIssuer();assert.equal(x.run().financial,'READ_BACK');assert.equal(legacy.reads()-start,0);
+ const first=x.owner().restore(x.env.state.head);assert.ok(first.manifest.inputProofRef);assert.equal(first.display.latest.value,2400);
+ const newBundle=clone(capture.bundle);newBundle.generation++;newBundle.inputs.ledger.data.push(['2026-12-31','buy','','Synthetic 0','100000',1,100,'주식','',0,'','','','manual-new']);
+ newBundle.inputs.ledger.asOf='2026-12-31';newBundle.inputs.ledger.contentSha=hash(c(newBundle.inputs.ledger.data));
+ legacy.authority.publishInputs(newBundle,capture.basis.source);
+ const afterEdit=legacy.reads();x.env.t=Date.parse('2026-12-31T17:00:00+09:00');issuer=makeIssuer();
+ assert.equal(control.tick({triggerUid:roles.control}).status,'PLAN_ISSUED');assert.equal(legacy.reads()-afterEdit,1);
+ issuer=makeIssuer();assert.equal(x.run().financial,'READ_BACK');assert.equal(legacy.reads()-afterEdit,1);
+ const seal=x.owner().restore(x.env.state.head);assert.equal(seal.manifest.published,false);assert.ok(seal.manifest.inputProofRef);
+ x.env.t=Date.parse('2027-01-04T17:00:00+09:00');issuer=makeIssuer();const beforeNext=legacy.reads();
+ assert.equal(control.tick({triggerUid:roles.control}).status,'PLAN_ISSUED');issuer=makeIssuer();assert.equal(x.run().financial,'READ_BACK');
+ assert.equal(legacy.reads()-beforeNext,0);const latest=x.owner().restore(x.env.state.head);assert.equal(latest.display.latest.value,2520);
+ assert.ok(latest.manifest.inputProofRef);
+ const finalHead=clone(x.env.state.head),anchor=clone(x.env.state.backedReceipt);
+ for(const [id,v] of x.f.files)if(v.spaces?.includes('appDataFolder')){x.f.files.delete(id);x.f.texts.delete(id)}
+ x.env.state=null;const rebuilt=x.owner().restore(finalHead,anchor);
+ assert.equal(rebuilt.display.latest.value,2520);eq(rebuilt.manifest.inputProofRef,latest.manifest.inputProofRef);
+});
+test('C42 official-calendar binder distinguishes KRX closure, independent NAV opening, FX unknown; rejects absent evidence',()=>{
+ const date='2026-12-31',at=Date.parse(date+'T00:00:00+09:00'),p={calendarPolicySha:hash('calendar')};
+ const base={ref:{kind:'monthCommit',sha:hash('previous'),id:'previous-id'}},b={base,m:{sourceDates:[['005930','2026-12-30','2026-12-30']]}};
+ const evidence={scope:'C42_OFFICIAL_DAY_EVIDENCE',verified:true,date,calendarPolicySha:p.calendarPolicySha,lanes:[
+  {source:'NH',asset:'REGISTERED_KRX',status:'CLOSED',calendarSha:hash('KRX'),contractSha:hash('NH')},
+  {source:'KOFIA',asset:'F00001',status:'OPEN',calendarSha:hash('NAV'),contractSha:hash('FUND'),firstDue:at+3600000,earliestObservation:at,retryMs:60000,pollCostMs:1000,closed:[],sameDay:true},
+  {source:'KMB',asset:'USD',status:'UNKNOWN',calendarSha:hash('FX'),contractSha:hash('KMB'),method:'MAR',validFrom:'2026-01-01',validUntil:'2027-01-01'}]};
+ const binder=ctx._makeC42CalendarBinder734_({hash,readDayEvidence:()=>evidence,verifyDayEvidence:d=>d===evidence});
+ const o={date,base:base.ref,seal:true,requireFx:true};
+ const final=binder.resolve(o,[{asset:'005930',source:'NH'},{asset:'F00001',source:'KOFIA'},{asset:'USD',source:'KMB'}],p,b);
+ eq(final.calendar.map(s=>s.session),['CLOSED','OPEN','UNKNOWN']);assert.equal(final.calendar[0].sourceDate,'2026-12-30');assert.equal(final.closedSeal,false);
+ assert.equal(final.calendar[1].firstDue,at+3600000);
+ assert.equal(binder.resolve(o,[{asset:'F00002',source:'KOFIA'}],p,b),null);
+ assert.equal(binder.resolve(o,[{asset:'000660',source:'NH'}],p,b),null); // no prior verified carry
+});
+test('C42 new registered holding after input change: source coverage derived from approved delta before grant, stale list held without proof write',()=>{
+ const x=ownerFixture(2),cfg={...x.f.cfg,epoch:'candidate_123456789012',scope:'C4_ISOLATED734',releaseSha:hash('coverage')};x.f.cfg.epoch=cfg.epoch;
+ const p=x.p,date='2026-12-30',prior='2026-12-29';
+ p.date=prior;for(const s of p.calendar)s.date=s.sourceDate=prior;for(const r of p.inputs.ledger)r[0]=prior;
+ p.inputs.referenceData.codeRows.push(['100002','New registered domestic','주식','','KRW','KRX']);
+ p.ledgerRoot=hash(c(p.inputs.ledger.map(r=>[r[13],{month:r[0].slice(0,7),digest:hash(c(r))}])));
+ assert.equal(x.run().financial,'READ_BACK');
+ const head=clone(x.env.state.head),native=x.owner().restore(head);
+ const data=Object.fromEntries(Object.entries(native.components).map(([k,v])=>[k,clone(v.data)]));
+ const old=legacyPortFixture(migrationBaseline(data,prior)),cap=old.legacy.capture(),input=ctx._makeC42LegacyInputStamp734_(old.port,old.cfg);
+ const base={ref:head,date:prior,ledgerRoot:p.ledgerRoot,masterSha:hash(c(data.referenceData))};
+ const bridge=ctx._makeC42ChangedInputBridge734_({hash,...input,verifySeed:()=>true,verifyPrior:()=>false,verifyMasterChange:()=>false},cfg);
+ const seed=bridge.seed(cap,base),storage=()=>ctx._makeC4Storage734_(x.f.io,cfg);
+ const t=c({epoch:cfg.epoch,kind:'sourceReceipt',body:seed}),seedRef=storage().ensureLocal({kind:'sourceReceipt',sha:hash(t)},t).ref;
+ const bundle=clone(cap.bundle);bundle.generation++;bundle.inputs.ledger.data.push([date,'buy','','New registered domestic','100002',1,100,'주식','',0,'','','','new-asset']);
+ bundle.inputs.ledger.asOf=date;bundle.inputs.ledger.contentSha=hash(c(bundle.inputs.ledger.data));old.authority.publishInputs(bundle,cap.basis.source);
+ const policy={seedHead:head,seedInputProofRef:seedRef,releaseSha:cfg.releaseSha,policySha:hash('policy'),calendarPolicySha:hash('calendar'),pendingRecheckMs:900000};
+ const obligation={scope:'C42_NATIVE_NEXT_OBLIGATION',base:head,priorDate:prior,date,requireFx:false,
+  calendar:p.calendar.map(s=>({...s,date,sourceDate:date})),seal:false};
+ let proofWrites=0;
+ const io={hash,readHead:()=>head,readLocal:r=>storage().readLocal(r),ensureProof:(r,t)=>{proofWrites++;return storage().ensureLocal(r,t)},input,
+  readCalendar:()=>({status:'READY',obligation,nextPlanCheck:x.env.t+86400000}),verifyObligation:()=>true,readNavAnchors:()=>null,
+  verifySeedProof:()=>true,verifyMasterChange:()=>false};
+ const context={inputStamp:input.readInputStamp(),inputChanged:true,priorPending:false};
+ const held=ctx._makeC42NativePlanIssuer734_(io,cfg).prepareNext(head,null,policy,x.env.t,context);
+ assert.equal(held.status,'WAIT');assert.equal(held.reason,'CALENDAR_COVERAGE_HELD');assert.equal(proofWrites,0);
+ const evidence={scope:'C42_OFFICIAL_DAY_EVIDENCE',verified:true,date,calendarPolicySha:policy.calendarPolicySha,
+  lanes:[{source:'NH',asset:'REGISTERED_KRX',status:'OPEN',calendarSha:hash('KRX-day'),contractSha:hash('NH'),firstDue:x.env.t-1000,
+   earliestObservation:x.env.t-1000,retryMs:1000,pollCostMs:500}]};
+ const binder=ctx._makeC42CalendarBinder734_({hash,readDayEvidence:()=>evidence,verifyDayEvidence:()=>true});
+ const issuer=ctx._makeC42NativePlanIssuer734_({...io,resolveCalendar:binder.resolve},cfg);
+ const out=issuer.prepareNext(head,null,policy,x.env.t,context);
+ assert.equal(out.status,'READY');eq(out.record.plan.calendar.map(s=>s.asset),['100000','100001','100002']);assert.equal(proofWrites,1);
+ assert.equal(issuer.verifyPlanRecord(out.record,policy),true);
+});
+test('C42 same-date replan reuses only receipts within new explicit earliest observation bound',()=>{
+ const x=ownerFixture(2),stamp=x.env.t;assert.equal(x.run(1).financial,'PENDING');assert.equal(x.calls.length,2);
+ x.p.revision='changed-review';x.env.revision++;x.env.t+=2000;
+ x.p.calendar[0].firstDue=stamp+1000;x.p.calendar[0].earliestObservation=stamp+1000;
+ assert.equal(x.run().financial,'READ_BACK');assert.equal(x.calls.length,3);assert.equal(x.calls.at(-1),x.p.calendar[0].asset);
+});

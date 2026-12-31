@@ -24,7 +24,7 @@ function _makeC4Source734_(io,cfg){
   const x=io.read(s.key);
   if(!x)return {key:s.key,state:'DUE',revision:0,nextDue:s.firstDue,ref:null,receiptSha:null};
   ok(x.key===s.key&&states.includes(x.state)&&Number.isSafeInteger(x.revision)&&Number.isSafeInteger(x.nextDue)&&
-   (x.ref===null||ref(x.ref)),'STATE');
+   (x.ref===null||ref(x.ref))&&(x.observedAt===undefined||Number.isSafeInteger(x.observedAt)),'STATE');
   return x;
  }
  function due(plan,scope,max=32,budget=null){
@@ -63,7 +63,7 @@ function _makeC4Source734_(io,cfg){
    if(before.state==='SATISFIED'&&(!same(before.ref,v.ref)||before.sourceDate!==v.sourceDate)){
     next={...next,state:'REPLAY',correctionRef:v.ref,impactFrom:v.impactFrom&&day(v.impactFrom)?v.impactFrom:s.date};
    }else if(before.state==='REPLAY')return {status:'REPLAY_REQUIRED',from:before.impactFrom,candidate:true};
-   else next={...next,state:'SATISFIED',ref:v.ref,sourceDate:v.sourceDate,nextDue:Number.MAX_SAFE_INTEGER};
+   else next={...next,state:'SATISFIED',ref:v.ref,sourceDate:v.sourceDate,nextDue:Number.MAX_SAFE_INTEGER,...(Number.isSafeInteger(v.observedAt)?{observedAt:v.observedAt}:{})};
   }else if(v.status==='CORRECTION'){
    ok(ref(v.ref)&&day(v.impactFrom)&&v.impactFrom<=s.date,'CORRECTION');
    next={...next,state:'REPLAY',correctionRef:v.ref,impactFrom:v.impactFrom};

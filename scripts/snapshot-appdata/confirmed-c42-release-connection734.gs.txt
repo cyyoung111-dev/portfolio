@@ -609,7 +609,9 @@ function _makeC42NativeNextPlan734_(io,cfg){
     a.rows.every(r=>r[1]===spec.asset&&day(r[4])&&r[4]<date)&&new Set(a.rows.map(r=>r[4])).size<=3,'NAV_ANCHORS');
    anchors.push(...a.rows);
   }
+  if(delta.inputProofRef!==undefined)ok(delta.inputProofRef.kind==='sourceReceipt'&&hex(delta.inputProofRef.sha)&&typeof delta.inputProofRef.id==='string','INPUT_PROOF_REF');
   const plan={date,requireFx:obligation.requireFx,genesis:false,base:head,inputs,ledgerRoot:delta.ledgerRoot,
+   ...(delta.inputProofRef?{inputProofRef:delta.inputProofRef}:{}),
    calendar:cal,anchors,seal:obligation.seal===true,...(obligation.closedSeal===true?{closedSeal:true,carryHeadSha:head.sha}:{})};
   // Concurrent write or policy change invalidates preparation. A later CAS
   // verifies the head again; compilation itself never writes or grants.

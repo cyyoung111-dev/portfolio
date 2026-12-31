@@ -37,7 +37,8 @@ function _makeC4PackedRuntime734_(io,cfg){
     kinds.filter(k=>k!=='referenceData').every(k=>m.period[k]&&(!deep||logicalSame(ref(k,m.period[k]),m.contentIds[k])))&&
     logicalSame(m.master,m.contentIds.referenceData)&&typeof m.published==='boolean'&&typeof m.sealed==='boolean'&&
     Array.isArray(m.navGroupRefs)&&m.navGroupRefs.length<=32&&m.navGroupRefs.every(r=>validRef(r)&&r.kind==='navGroup')&&
-    Array.isArray(m.sourceRefs)&&m.sourceRefs.length<=512&&m.sourceRefs.every(validRef),'MANIFEST');
+    Array.isArray(m.sourceRefs)&&m.sourceRefs.length<=512&&m.sourceRefs.every(validRef)&&
+    (m.inputProofRef===undefined||(validRef(m.inputProofRef)&&m.inputProofRef.kind==='sourceReceipt'&&m.sourceRefs.some(r=>same(r,m.inputProofRef)))),'MANIFEST');
   return m;
  }
  function apply(req,sameRun=false){
@@ -143,6 +144,10 @@ function _makeC4PackedRuntime734_(io,cfg){
    manifest.ledgerCutoff=w.date;
    manifest.lastValuationDate=published?w.date:previousDisplay.date;
    manifest.ledgerRoot=w.ledgerRoot;manifest.identity=w.identity;
+   if(w.inputProofRef){
+    ok(validRef(w.inputProofRef)&&w.inputProofRef.kind==='sourceReceipt'&&w.sourceRefs.some(r=>same(r,w.inputProofRef)),'INPUT_PROOF');
+    manifest.inputProofRef=w.inputProofRef;
+   }
    manifest.sourceDates=w.sourceDates;
    if(monthProjectionSha){manifest.monthProjectionSha=monthProjectionSha;manifest.monthProjectionStorage=monthProjectionStorage;}
    if(p&&!roll&&w.date>p.date&&(p.deltaDepth||0)<6&&!seal){

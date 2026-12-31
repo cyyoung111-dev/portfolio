@@ -1,0 +1,278 @@
+// C4.2 durable rolling control for the inactive candidate only.
+// No global trigger, no live grant creation, no source or financial execution.
+// Operation policy is a separately approved immutable owner record, not a
+// migration hash, prior execution grant, or inferred authorization.
+function _makeC42RollingControl734_(io,cfg){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),h=x=>io.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+  day=_makeConfirmedCanonicalDayValidator_(),ok=(x,k)=>{if(!x)throw Error('C42_ROLL_'+k);};
+ const time=x=>Number.isSafeInteger(x)&&x>=0,ref=(x,k)=>x?.kind===k&&hex(x.sha)&&typeof x.id==='string'&&x.id.length>0;
+ const methods=['hash','now','isOwner','readPolicy','verifyPolicy','readFence','readGrant','readState','prepareNext','verifyPlanRecord',
+  'ensurePlanRecord','readPlanRecord','verifyCompletion','compareAndSetGrant'];
+ ok(cfg?.scope==='C4_ISOLATED734'&&/^candidate_[A-Za-z0-9_-]{12,60}$/.test(cfg.epoch)&&hex(cfg.releaseSha)&&
+   io&&methods.every(k=>typeof io[k]==='function'),'PORT');
+ const physical=p=>[p.roles.dispatch,p.roles.backup,p.roles.control];
+ function policy(){
+  const p=io.readPolicy(),n=io.now(),{policySha,...body}=p??{};
+  ok(io.isOwner()===true&&p?.scope==='C42_ROLLING_INACTIVE_POLICY'&&p.epoch===cfg.epoch&&p.projectId===cfg.projectId&&
+   p.releaseSha===cfg.releaseSha&&p.ownerApproved===true&&hex(policySha)&&h(body)===policySha&&io.verifyPolicy(p)===true&&
+   time(p.approvedAt)&&time(p.from)&&time(p.until)&&p.approvedAt<=p.from&&p.from<=n&&p.until>n&&
+   ref(p.seedHead,'monthCommit')&&time(p.firstPlanCheck)&&p.firstPlanCheck>=p.from&&hex(p.calendarPolicySha)&&p.roles&&physical(p).every(x=>typeof x==='string'&&x)&&new Set(physical(p)).size===3&&
+   time(p.leaseMs)&&p.leaseMs>=60000&&p.leaseMs<=3600000&&time(p.renewBeforeMs)&&p.renewBeforeMs>=10000&&p.renewBeforeMs<p.leaseMs&&
+   time(p.pendingRecheckMs)&&p.pendingRecheckMs>=60000&&p.pendingRecheckMs<=900000&&
+   (p.inputPolicySha===undefined||(hex(p.inputPolicySha)&&typeof io.readInputStamp==='function'))&&time(p.auditDue)&&time(p.auditIntervalMs)&&p.auditIntervalMs>0&&
+   p.operations?.collect===true&&p.operations.finance===true&&p.operations.backup===true&&
+   ['source','finance','backup','window','audit','replay'].every(k=>time(p.cost?.[k])&&p.cost[k]>0)&&
+   Array.isArray(p.contracts)&&p.contracts.length>0&&p.contracts.length<=128&&p.contracts.every(x=>
+    ['NH','KOFIA','KMB'].includes(x.source)&&hex(x.contractSha)&&day(x.from)&&day(x.until)&&x.from<x.until&&
+    Array.isArray(x.assets)&&x.assets.length<=128&&x.assets.every(a=>typeof a==='string'&&a)&&
+    new Set(x.assets).size===x.assets.length&&
+    (x.assets.length>0||x.source==='NH'&&x.assetScope==='REGISTERED_KRX')&&
+    (x.assetScope===undefined||x.source==='NH'&&x.assetScope==='REGISTERED_KRX')),'POLICY');
+  return p;
+ }
+ function fence(p){
+  const f=io.readFence();
+  return f?.scope==='C42_INACTIVE_FENCE'&&f.releaseSha===p.releaseSha&&f.policySha===p.policySha&&
+   f.candidateIsolated===true&&f.productionWriteOpen===false&&f.pending===false;
+ }
+ function contract(p,s){
+  const hits=p.contracts.filter(x=>x.source===s.source&&x.contractSha===s.contractSha&&(x.assets.includes(s.asset)||x.assetScope==='REGISTERED_KRX'&&/^\d{6}$/.test(s.asset))&&
+   s.sourceDate>=x.from&&s.sourceDate<x.until);
+  return hits.length===1;
+ }
+ function planOK(p,r){
+  const x=r?.plan;
+  return r?.scope==='C42_ROLLING_PLAN_V1'&&r.policySha===p.policySha&&r.releaseSha===p.releaseSha&&
+   ref(r.base,'monthCommit')&&same(r.base,x?.base)&&day(r.date)&&x.date===r.date&&hex(r.planSha)&&h(x)===r.planSha&&
+   hex(r.proofSha)&&(p.inputPolicySha===undefined||(hex(r.inputStamp)&&ref(x.inputProofRef,'sourceReceipt')))&&time(r.nextPlanCheck)&&r.nextPlanCheck>=Date.parse(r.date+'T00:00:00+09:00')&&
+   Array.isArray(x.calendar)&&x.calendar.length<=128&&new Set(x.calendar.map(s=>s.asset)).size===x.calendar.length&&
+   x.calendar.every(s=>s.date===r.date&&day(s.sourceDate)&&hex(s.calendarSha)&&['OPEN','CLOSED','UNKNOWN'].includes(s.session)&&
+    (s.session==='OPEN'?s.sourceDate===s.date&&contract(p,s)&&time(s.firstDue)&&
+     s.firstDue>=Date.parse(s.date+'T00:00:00+09:00')&&time(s.earliestObservation??s.firstDue)&&(s.earliestObservation??s.firstDue)<=s.firstDue&&
+     (s.earliestObservation??s.firstDue)>=Date.parse(s.date+'T00:00:00+09:00'):true))&&
+   io.verifyPlanRecord(r,p)===true;
+ }
+ // Structural integrity of an issued grant remains useful after expiry only
+ // for locating the exact durable work. It never authorizes execution.
+ function grantShape(g,p){
+  if(!g)return false;
+  const {grantSha,...body}=g;
+  return hex(grantSha)&&h(body)===grantSha&&g.scope===cfg.scope&&g.epoch===cfg.epoch&&g.releaseSha===p.releaseSha&&
+   g.policySha===p.policySha&&(p.inputPolicySha===undefined||hex(g.inputStamp))&&hex(g.planSha)&&ref(g.planRef,'sourceReceipt')&&ref(g.planBase,'monthCommit')&&day(g.planDate)&&
+   time(g.from)&&g.from<=io.now()&&time(g.until)&&g.from<g.until&&g.from>=p.from&&g.until<=p.until&&g.until-g.from<=p.leaseMs&&g.controlDue===g.until-p.renewBeforeMs&&
+   time(g.nextPlanCheck)&&time(g.revision)&&g.verified===true&&g.pending===false&&g.collect===true&&g.finance===true&&g.backup===true&&
+   g.backupOnly!==true&&g.replay!==true&&same(g.physical,physical(p))&&g.backupUid===p.roles.backup&&
+   g.auditDue===p.auditDue&&g.auditIntervalMs===p.auditIntervalMs&&same(g.cost,p.cost);
+ }
+ function grantCurrent(g,p,event){
+  const n=io.now();
+  return grantShape(g,p)&&g.from<=n&&g.until>n&&[p.roles.dispatch,p.roles.backup].includes(event?.triggerUid)&&
+   same(io.readGrant(),g)&&fence(p);
+ }
+ function issue(p,old,record,planRef,next){
+  const n=io.now(),until=Math.min(p.until,n+p.leaseMs);
+  if(until-n<=p.renewBeforeMs)return null; // never issue beyond durable approval or spin near its expiry
+  const body={scope:cfg.scope,epoch:cfg.epoch,releaseSha:p.releaseSha,policySha:p.policySha,
+   planSha:record?.planSha??old.planSha,planRef:planRef??old.planRef,planBase:record?.base??old.planBase,
+   planDate:record?.date??old.planDate,nextPlanCheck:next,...(p.inputPolicySha!==undefined?{inputStamp:record?.inputStamp??old.inputStamp}:{}),
+   verified:true,pending:false,from:n,until,controlDue:until-p.renewBeforeMs,revision:(old?.revision??0)+1,
+   physical:physical(p),backupUid:p.roles.backup,collect:true,finance:true,backup:true,
+   auditDue:p.auditDue,auditIntervalMs:p.auditIntervalMs,cost:p.cost};
+  return {...body,grantSha:h(body)};
+ }
+ function tick(event){
+  const p=policy(),n=io.now();
+  ok(event?.triggerUid===p.roles.control&&fence(p),'CONTROL_ROLE');
+  const old=io.readGrant();
+  if(!old&&n<p.firstPlanCheck)return {status:'IDLE_NO_PLAN_IO',nextDue:p.firstPlanCheck};
+  if(old)ok(grantShape(old,p),'PRIOR_GRANT'); // changed policy requires distinct verified transition
+  const stamp=p.inputPolicySha===undefined?null:io.readInputStamp(p);
+  if(p.inputPolicySha!==undefined&&!hex(stamp))return {status:'INPUT_AUTHORITY_HELD'};
+  const inputChanged=!!old&&p.inputPolicySha!==undefined&&old.inputStamp!==stamp;
+  const renew=!old||old.controlDue<=n,check=!old||old.nextPlanCheck<=n||inputChanged;
+  if(!renew&&!check)return {status:'IDLE_NO_PLAN_IO',nextDue:Math.min(old.controlDue,old.nextPlanCheck)};
+  const st=io.readState();
+  ok(st?.pending===false&&same(st.grant,old)&&ref(st.head,'monthCommit'),'STATE');
+  if((st.sourceClaim?.end??0)>n||(st.backupClaim?.end??0)>n)return {status:'BUSY',nextDue:n+p.pendingRecheckMs};
+  let record=null,planRef=null,next=old?.nextPlanCheck??n;
+  if(check){
+   let completed=false;
+   if(old&&!same(st.head,old.planBase)){
+    // A lost acknowledgement is resolved against the immutable exact commit,
+    // not by rerunning finance or accepting the slot flag alone.
+    ok(io.verifyCompletion(st.head,old,p)===true,'COMPLETION');completed=true;
+   }
+   if(!old)ok(same(st.head,p.seedHead),'SEED');
+   if(!old||completed||inputChanged){
+    const out=io.prepareNext(st.head,old,p,n,{inputChanged,priorPending:!!old&&!completed,inputStamp:stamp});
+    ok(out&&['READY','WAIT','CORRECTION_REQUIRED'].includes(out.status),'NEXT');
+    if(out.status==='CORRECTION_REQUIRED')return {status:'REPLAY_REQUIRED',candidate:true};
+    if(inputChanged&&out.status==='WAIT')return {status:'INPUT_REPLAN_HELD',nextDue:out.nextDue,candidate:true};
+    if(out.status==='READY'){
+     record=out.record;ok(planOK(p,record)&&same(record.base,st.head)&&
+      (!old||(completed?record.date>old.planDate:inputChanged&&record.date===old.planDate&&record.planSha!==old.planSha))&&
+      (p.inputPolicySha===undefined||record.inputStamp===stamp)&&record.nextPlanCheck>n,'PLAN');
+     // Do not persist a future plan if the current owner approval can no
+     // longer issue a usable bounded grant.
+     if(p.until-n<=p.renewBeforeMs)return {status:'POLICY_EXPIRING'};
+     const text=c({epoch:cfg.epoch,kind:'sourceReceipt',body:record}),expected={kind:'sourceReceipt',sha:io.hash(text)};
+     const stored=io.ensurePlanRecord(expected,text);
+     ok(stored?.verified===true&&ref(stored.ref,'sourceReceipt')&&stored.ref.sha===expected.sha&&stored.text===text,'PLAN_READBACK');
+     planRef=stored.ref;next=record.nextPlanCheck;
+    }else{
+     ok(time(out.nextDue)&&out.nextDue>n,'NEXT_DUE');
+     if(!old)return {status:'WAIT_NEXT_OBLIGATION',nextDue:out.nextDue};
+     next=out.nextDue;
+    }
+   }else next=n+p.pendingRecheckMs; // unresolved earlier obligation; never issue a conflicting writer
+  }
+  const g=issue(p,old,record,planRef,next);
+  if(!g)return {status:'POLICY_EXPIRING'};
+  // Single compact CAS checks exact old grant/head/claims/current policy.
+  // Lost write acknowledgement is reconciled only by exact reread.
+  let accepted=false,readback=null;
+  try{
+   const result=io.compareAndSetGrant(st,g,p);
+   if(result?.committed===true){readback=result.readback;accepted=same(readback,g);}
+   else accepted=result===true;
+  }catch(e){readback=io.readGrant();if(!same(readback,g))throw e;accepted=true;}
+  if(!accepted){readback=io.readGrant();if(!same(readback,g))return {status:'RETRY_STATE_CHANGED'};}
+  if(!readback)readback=io.readGrant();
+  ok(same(readback,g),'GRANT_READBACK');
+  return {status:record?'PLAN_ISSUED':renew?'LEASE_RENEWED':'NEXT_CHECK_DEFERRED',
+   planDate:g.planDate,planSha:g.planSha,nextDue:Math.min(g.controlDue,g.nextPlanCheck),...(inputChanged?{inputReplanned:true}:{}),candidate:true};
+ }
+ function readPlan(g,p){
+  ok(grantShape(g,p)&&g.from<=io.now()&&g.until>io.now()&&fence(p),'GRANT');
+  const text=io.readPlanRecord(g.planRef);
+  ok(typeof text==='string'&&io.hash(text)===g.planRef.sha,'PLAN_HASH');
+  const e=JSON.parse(text);
+  ok(e.epoch===cfg.epoch&&e.kind==='sourceReceipt'&&c(e)===text&&planOK(p,e.body)&&e.body.planSha===g.planSha&&
+   same(e.body.base,g.planBase)&&e.body.date===g.planDate&&(p.inputPolicySha===undefined||e.body.inputStamp===g.inputStamp),'PLAN_CONTENT');
+  return e.body;
+ }
+ return {tick,policy,grantCurrent,readPlan,contract,fence};
+}
+
+// Host adapter for the existing candidate private dispatcher. The compact
+// authorization is verified every invocation; the plan is only read for
+// due work. The source permit binds requested exact keys to that plan.
+function _makeC42RollingHost734_(cfg,io,control){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b),ok=(x,k)=>{if(!x)throw Error('C42_ROLL_HOST_'+k);};
+ ok(['hash','now','isOwner','verifyGlobalIds','readHistoricalNavGroups','measure','verifyReadScope','readArchive'].every(k=>typeof io[k]==='function')&&
+   io.display&&typeof io.readFence==='function'&&typeof io.readGrant==='function'&&typeof io.sourcePort==='function','PORT');
+ let active=null,record=null;
+ function verifyOwnerGrant(g,event){
+  active=null;record=null;
+  const p=control.policy();
+  if(!control.grantCurrent(g,p,event))return false;
+  active={g,p,role:event.triggerUid===p.roles.dispatch?'dispatch':'backup'};
+  return true;
+ }
+ function recheckFence(g){
+  return active!==null&&same(g,active.g)&&io.now()<g.until&&io.now()<active.p.until&&
+   same(io.readGrant(),g)&&(typeof io.fastCurrent==='function'?io.fastCurrent(active.p)===true:control.fence(active.p));
+ }
+ function readPlan(sha){
+  ok(active?.role==='dispatch'&&sha===active.g.planSha&&recheckFence(active.g),'PLAN_ROLE');
+  record=control.readPlan(active.g,active.p);return JSON.parse(c(record.plan));
+ }
+ function verifySourceScope(grant,requested,t){
+  if(!active||active.role!=='dispatch'||!record||grant.grantSha!==active.g.grantSha||!recheckFence(active.g)||
+    !Array.isArray(requested)||new Set(requested.map(r=>r[0])).size!==requested.length)return null;
+  const g=active.g,p=active.p;
+  const allowed=record.plan.calendar.filter(s=>s.session==='OPEN'&&s.date===s.sourceDate&&control.contract(p,s))
+   .map(s=>[h([cfg.epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]),s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,s.firstDue,s.earliestObservation??s.firstDue]);
+  if(!requested.every(x=>allowed.some(y=>same(x,y)))||requested.some(x=>x[6]>t))return null;
+  return {scope:'C42_EXACT_SOURCE_ONLY',verified:true,requested,grantSha:g.grantSha,planSha:g.planSha,releaseSha:g.releaseSha,until:g.until};
+ }
+ function inputCurrent(g){
+  if(!active||active.role!=='dispatch'||!same(g,active.g))return false;
+  if(active.p.inputPolicySha===undefined)return true;
+  return typeof io.fastInputStamp==='function'&&io.fastInputStamp(active.p)===g.inputStamp;
+ }
+ function currentScope(s){return active?.role==='dispatch'&&s.grantSha===active.g.grantSha&&s.planSha===active.g.planSha&&recheckFence(active.g);}
+ const fresh=io.sourcePort({verifyScope:verifySourceScope,stillCurrent:currentScope});
+ return {isOwner:io.isOwner,verifyOwnerGrant,recheckFence,readPlan,verifyPlanCurrent:(p,g)=>inputCurrent(g),verifyFinancialCommit:(g)=>inputCurrent(g),
+  verifyGlobalIds:(keys,m,root,rows)=>!!record&&io.verifyGlobalIds(record,keys,m,root,rows,active.p)===true,
+  readHistoricalNavGroups:(ks,opening)=>io.readHistoricalNavGroups(ks,opening,record),
+  receive:()=>{throw Error('C42_ROLL_HOST_BATCH_REQUIRED')},
+  withSourceBatch:(ss,limit,consume)=>{
+   ok(active?.role==='dispatch'&&record&&recheckFence(active.g),'SOURCE_ROLE');
+   const retained=[],missing=[],results=new Map();
+   const hasRetained=typeof io.readRetainedExact==='function';
+   if(hasRetained){
+    const requested=ss.map(s=>[s.key,s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha,s.firstDue,s.earliestObservation??s.firstDue]);
+    ok(verifySourceScope(active.g,requested,io.now())?.verified===true,'RETAINED_SCOPE');
+   }
+   for(const s of ss){
+    // A retained reader must authenticate the original receipt and exact
+    // source date under the current plan. Absence is not non-publication.
+    const r=hasRetained?io.readRetainedExact(s,record,active.p):null;
+    if(r){retained.push(s);results.set(s.key,r);}else missing.push(s);
+   }
+   if(retained.length)consume(retained,s=>results.get(s.key));
+   if(missing.length)return fresh.batch(missing,limit,consume,active.g);
+  },
+  display:io.display,measure:io.measure,verifyReadScope:io.verifyReadScope,readArchive:io.readArchive};
+}
+
+// Concrete candidate GAS control ports use the same compact grant property
+// and locks as _makeC4PrivateGas734_. All policy and native input/calendar
+// proof authorities are supplied by reviewed bindings; no production
+// policy, external credential, trigger, or old Writer is created here.
+function _makeC42RollingGasControlPorts734_(cfg,b){
+ const c=_confirmedInputCanonical_,same=(a,z)=>c(a)===c(z),ok=(x,k)=>{if(!x)throw Error('C42_ROLL_GAS_'+k);};
+ ok(cfg?.scope==='C4_ISOLATED734'&&/^candidate_[A-Za-z0-9_-]{12,60}$/.test(cfg.epoch)&&cfg.projectId===ScriptApp.getScriptId()&&
+   ['isOwner','readPolicy','verifyPolicy','readFence','fastPolicySha','fastFence','prepareNext','verifyPlanRecord'].every(k=>typeof b[k]==='function')&&b.isOwner()===true,'PORT');
+ const transport=_makeC4GasStorageTransport734_(cfg,{readProofs:()=>{throw Error('C42_ROLL_GAS_BACKUP')},commitProof:()=>false});
+ const storage=_makeC4Storage734_(transport,cfg),props=PropertiesService.getScriptProperties(),prefix='portfolio_c4_'+cfg.epoch+'_';
+ const read=k=>JSON.parse(props.getProperty(prefix+k)||'null');
+ function local(p){
+  const f=b.fastFence();
+  return b.fastPolicySha()===p.policySha&&f?.scope==='C42_INACTIVE_FENCE'&&f.policySha===p.policySha&&
+   f.releaseSha===p.releaseSha&&f.candidateIsolated===true&&f.productionWriteOpen===false&&f.pending===false;
+ }
+ function state(){
+  const control=read('control'),grant=read('grant');
+  return {grant,head:control?.head??null,pending:control?.schema!=='C4_CONTROL_V1'||control.pending===true,
+   sourceClaim:read('sourceClaim'),backupClaim:read('backupClaim')};
+ }
+ function cas(old,g,p){
+  const lock=LockService.getScriptLock();if(!lock.tryLock(0))return false;
+  try{
+   const n=Date.now(),current=state();
+   if(!local(p)||!same(old,current)||current.pending||(current.sourceClaim?.end??0)>n||(current.backupClaim?.end??0)>n||
+      (p.inputPolicySha!==undefined&&(typeof b.fastInputStamp!=='function'||b.fastInputStamp(p)!==g.inputStamp))||
+      p.until<=n||g.until>p.until||g.from>n||g.until<=n||g.scope!==cfg.scope||g.epoch!==cfg.epoch||
+      g.releaseSha!==p.releaseSha||g.policySha!==p.policySha||g.pending!==false||g.verified!==true||
+      g.grantSha!==transport.hash(c(Object.fromEntries(Object.entries(g).filter(([k])=>k!=='grantSha')))))return false;
+   const text=c(g);ok(Utilities.newBlob(text).getBytes().length<=8000,'CAPACITY');
+   let actual;
+   try{props.setProperty(prefix+'grant',text);}catch(e){actual=props.getProperty(prefix+'grant');if(actual!==text)throw e;}
+   if(actual===undefined)actual=props.getProperty(prefix+'grant');
+   return actual===text?{committed:true,readback:JSON.parse(actual)}:false;
+  }finally{lock.releaseLock();}
+ }
+ function verifyCompletion(head,g){
+  const text=storage.readLocal(head),x=JSON.parse(text),m=x.body;
+  return x.kind==='monthCommit'&&x.epoch===cfg.epoch&&m.schema==='C4_PACKED_COMMIT_V1'&&m.date===g.planDate&&
+   m.basisSha===g.planSha&&same(m.previous,g.planBase)&&m.resultData?.candidate===true;
+ }
+ return {hash:transport.hash,now:()=>Date.now(),isOwner:b.isOwner,readPolicy:b.readPolicy,verifyPolicy:b.verifyPolicy,readFence:b.readFence,
+  readGrant:()=>read('grant'),readState:state,fastCurrent:local,...(typeof b.readInputStamp==='function'?{readInputStamp:b.readInputStamp,fastInputStamp:b.fastInputStamp}:{}),prepareNext:b.prepareNext,verifyPlanRecord:b.verifyPlanRecord,verifyCompletion,
+  ensurePlanRecord:(r,t)=>storage.ensureLocal(r,t),readPlanRecord:r=>storage.readLocal(r),compareAndSetGrant:cas};
+}
+
+// One composition point for inactive candidate installation reviews.
+// This is a factory, not a trigger or production activation entry point.
+function _makeC42RollingGasCandidate734_(cfg,bindings){
+ const native=bindings.nativeInput?_makeC42NativeGasPlanIssuer734_(cfg,bindings.nativeInput):{};
+ const bound={...bindings,...native};
+ const ports=_makeC42RollingGasControlPorts734_(cfg,bound),control=_makeC42RollingControl734_(ports,cfg);
+ const host=_makeC42RollingHost734_(cfg,{...bound,...ports,
+  sourcePort:scope=>_makeC42GasFreshSourcePort734_(bindings.legacyCfg,bindings.sourceEnv,{...bindings.sourceContractPorts,...scope})},control);
+ const runtime=_makeC4PrivateGas734_(cfg,host);
+ return {controlTick:event=>control.tick(event),run:(event,budget)=>runtime.run(event,budget),
+  request:req=>runtime.request(req),restore:(head,anchor)=>runtime.restore(head,anchor)};
+}

@@ -1,0 +1,301 @@
+// C4.2 input-only bridge: the existing immutable input authority is only a
+// source of approved user ledger/master changes, never the old market Writer.
+// Compare its exact compact input pointer on normal days. Read the full old
+// input object only after a changed pointer, then keep only bounded pending
+// suffixes and an immutable proof rooted in the native committed head.
+// No financial write, provider call, or authority renewal is performed here.
+function _makeC42ChangedInputBridge734_(io,cfg){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),h=x=>io.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+  day=_makeConfirmedCanonicalDayValidator_(),ok=(x,k)=>{if(!x)throw Error('C42_INPUT_'+k);};
+ ok(cfg?.scope==='C4_ISOLATED734'&&['hash','readPointer','readVerifiedInput','verifySeed','verifyPrior','verifyMasterChange','stillCurrent'].every(k=>typeof io[k]==='function'),'PORT');
+ const copy=x=>JSON.parse(c(x));
+ function ledgerRoot(rows,asOf){
+  _validateConfirmedFinancialLedgerRows_(rows,asOf,k=>{throw Error('C42_INPUT_LEDGER_'+k);});
+  ok(rows.every((r,i)=>!i||r[0]>=rows[i-1][0]),'ORDER');
+  return h(rows.map(r=>[r[13],{month:r[0].slice(0,7),digest:h(r)}]));
+ }
+ const validHead=x=>x?.ref?.kind==='monthCommit'&&hex(x.ref.sha)&&typeof x.ref.id==='string'&&day(x.date)&&hex(x.ledgerRoot)&&hex(x.masterSha);
+ const validPointer=x=>x&&typeof x.epoch==='string'&&x.ref&&Number.isSafeInteger(x.ref.seq)&&x.ref.seq>=1&&hex(x.ref.sha)&&
+  typeof x.ref.id==='string'&&x.ref.name==='portfolio-confirmed-'+x.epoch+'-input-'+x.ref.seq+'-'+x.ref.sha+'.json';
+ function unitRows(rows){ok(Array.isArray(rows)&&rows.every(r=>Array.isArray(r)&&day(r[3])),'UNITS');return rows;}
+ function receipt(body){
+  ok(validPointer(body.pointer)&&day(body.throughDate)&&hex(body.ledgerRoot)&&hex(body.unitRoot)&&hex(body.masterSha)&&
+   Number.isSafeInteger(body.knownLedgerCount)&&body.knownLedgerCount>=0&&Number.isSafeInteger(body.knownUnitCount)&&body.knownUnitCount>=0&&
+   Array.isArray(body.pendingLedger)&&body.pendingLedger.length<=1024&&body.pendingLedger.every(r=>r[0]>body.throughDate)&&
+   Array.isArray(body.pendingUnits)&&body.pendingUnits.length<=128&&body.pendingUnits.every(r=>r[3]>body.throughDate),'RECEIPT');
+  return {...body,receiptSha:h(body)};
+ }
+ function seed(capture,base){
+  const b=capture?.basis,inputs=capture?.bundle?.inputs;
+  ok(validHead(base)&&capture?.kind==='C42_LEGACY_READ_ONLY'&&capture.coherent===true&&
+   capture.basisSha===h(b)&&b.bundleSha===h(capture.bundle)&&b.latest===base.date&&io.verifySeed(capture,base)===true,'SEED');
+  const pointer={epoch:b.head.epoch,ref:b.head.input},ledger=inputs.ledger.data,units=unitRows(inputs.fundUnits.data),master=inputs.referenceData.data;
+  const root=ledgerRoot(ledger,inputs.ledger.asOf);ok(root===base.ledgerRoot&&h(master)===base.masterSha,'SEED_ROOT');
+  return receipt({schema:'C42_NATIVE_INPUT_RECEIPT_V1',pointer,throughDate:base.date,ledgerRoot:root,knownLedgerCount:ledger.length,
+   unitRoot:h(units),knownUnitCount:units.length,masterSha:h(master),pendingLedger:ledger.filter(r=>r[0]>base.date),
+   pendingUnits:units.filter(r=>r[3]>base.date),priorReceiptSha:null,deltaSha:null,base:base.ref});
+ }
+ function compile(base,prior,target){
+  const {receiptSha,...body}=prior??{};
+  ok(validHead(base)&&day(target)&&target>base.date&&prior?.schema==='C42_NATIVE_INPUT_RECEIPT_V1'&&hex(receiptSha)&&h(body)===receiptSha&&
+   prior.throughDate===base.date&&prior.ledgerRoot===base.ledgerRoot&&prior.masterSha===base.masterSha&&io.verifyPrior(prior,base)===true,'PRIOR');
+  receipt(body);
+  const pointer=io.readPointer();ok(validPointer(pointer)&&pointer.epoch===prior.pointer.epoch&&pointer.ref.seq>=prior.pointer.ref.seq,'POINTER');
+  const unchanged=same(pointer,prior.pointer);
+  let ledger=copy(prior.pendingLedger),units=copy(prior.pendingUnits),ledgerCount=prior.knownLedgerCount,unitCount=prior.knownUnitCount,
+   nextRoot=prior.ledgerRoot,unitRoot=prior.unitRoot,masterSha=prior.masterSha,master;
+  if(!unchanged){
+   ok(pointer.ref.seq>prior.pointer.ref.seq,'POINTER_DRIFT');
+   const verified=io.readVerifiedInput(pointer),b=verified?.bundle,v=b?.inputs;
+   ok(verified?.verified===true&&same(verified.pointer,pointer)&&b.generation===pointer.ref.seq&&
+    same(_confirmedInputManifest_(b,io.hash).source,verified.source),'INPUT_OBJECT');
+   const all=v.ledger.data,allUnits=unitRows(v.fundUnits.data);
+   nextRoot=ledgerRoot(all,v.ledger.asOf);
+   // A single full input read on an actual mutation, never every valuation.
+   // Previously verified rows must form the exact unchanged prefix.
+   ok(all.length>=ledgerCount&&allUnits.length>=unitCount,'HISTORICAL_REMOVAL');
+   if(ledgerRoot(all.slice(0,ledgerCount),v.ledger.asOf)!==prior.ledgerRoot||
+      h(allUnits.slice(0,unitCount))!==prior.unitRoot||
+      all.slice(ledgerCount).some(r=>r[0]<=base.date)||allUnits.slice(unitCount).some(r=>r[3]<=base.date))
+    return {status:'CORRECTION_REQUIRED',readOnly:true};
+   ledger=all.filter(r=>r[0]>base.date);units=allUnits.filter(r=>r[3]>base.date);
+   ledgerCount=all.length;unitCount=allUnits.length;unitRoot=h(allUnits);
+   masterSha=h(v.referenceData.data);
+   if(masterSha!==prior.masterSha){
+    if(io.verifyMasterChange(prior,verified,base)!==true)return {status:'CORRECTION_REQUIRED',readOnly:true};
+    master=copy(v.referenceData.data);
+   }
+  }
+  if(!io.stillCurrent(pointer))return {status:'INPUT_DRIFT',readOnly:true};
+  const delta={scope:'C42_NATIVE_INPUT_DELTA',date:target,base:base.ref,priorLedgerRoot:prior.ledgerRoot,ledgerRoot:nextRoot,
+   ledger:ledger.filter(r=>r[0]<=target),fundUnits:units.filter(r=>r[3]<=target),...(master?{master}:{})};
+  const proof=receipt({schema:'C42_NATIVE_INPUT_RECEIPT_V1',pointer,throughDate:target,ledgerRoot:nextRoot,knownLedgerCount:ledgerCount,
+   unitRoot,knownUnitCount:unitCount,masterSha,pendingLedger:ledger.filter(r=>r[0]>target),pendingUnits:units.filter(r=>r[3]>target),
+   priorReceiptSha:receiptSha,deltaSha:h(delta),base:base.ref});
+  // Only the pending suffix, new root and exact immutable pointer are
+  // retained. The full cumulative old bundle is not copied into the plan.
+  return {status:'READY',delta,proof,inputStamp:h(pointer),legacyInputObjectReads:unchanged?0:1,readOnly:true};
+ }
+ return {seed,compile,stamp:p=>{ok(validPointer(p),'POINTER');return h(p)}};
+}
+
+// Existing input authority, read-only. A compact head pointer read performs
+// no provider call or full input/snapshot download. Changed input proof is
+// authenticated once under the same ScriptLock, then immediately discarded.
+// fastPointer is used only inside the already-held common ScriptLock for
+// final native finance/plan CAS. The approved manual-input route must use
+// this same lock; if that cannot be established, the live link is not safe.
+function _makeC42LegacyInputStamp734_(port,legacyCfg){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),ok=(x,k)=>{if(!x)throw Error('C42_INPUT_PORT_'+k);};
+ const deny=()=>{throw Error('C42_INPUT_PORT_READ_ONLY')};
+ const ro={hash:port.hash,bytes:port.bytes,lock:port.lock,getHead:port.getHead,getPending:port.getPending,readObject:port.readObject,
+  setHead:deny,setPending:deny,createObject:deny};
+ const authority=_makeConfirmedInputAuthority_(ro,legacyCfg);
+ function fastPointer(){
+  const before=ro.getHead(),r=before?.input;
+  if(!before||ro.getPending()!==null||before.epoch!==legacyCfg.epoch||!r||!Number.isSafeInteger(r.seq)||r.seq<1||
+    !/^[A-Za-z0-9_-]{15,180}$/.test(r.id??'')||!/^[a-f0-9]{64}$/.test(r.sha??'')||
+    r.name!=='portfolio-confirmed-'+legacyCfg.epoch+'-input-'+r.seq+'-'+r.sha+'.json')return null;
+  return {epoch:legacyCfg.epoch,ref:r};
+ }
+ function readPointer(){
+  // Optimistic compact read: no ScriptLock claim just to see unchanged
+  // input. The changed-object read and final CAS still use the common lock.
+  const a=fastPointer(),b=fastPointer();return a&&same(a,b)?a:null;
+ }
+ function readVerifiedInput(expected){
+  return authority.io.lock(()=>{
+   const before=fastPointer();ok(before&&same(before,expected),'POINTER_DRIFT');
+   const v=authority.io.readVerifiedInputForDashboard();
+   ok(same(fastPointer(),before),'OBJECT_DRIFT');
+   return {verified:true,pointer:before,bundle:v.bundle,source:v.source};
+  });
+ }
+ const stamp=p=>p?ro.hash(c(p)):null;
+ return {readPointer,readVerifiedInput,stillCurrent:p=>same(readPointer(),p),
+  readInputStamp:()=>stamp(readPointer()),fastInputStamp:()=>stamp(fastPointer())};
+}
+
+// One native plan issuer. Reads the current native checkpoint and its exact
+// input receipt, reads an old cumulative input object only after a real
+// mutation, and compiles the next verified calendar obligation. The input
+// receipt is included in the financial commit's existing backup closure.
+function _makeC42NativePlanIssuer734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+  ok=(x,k)=>{if(!x)throw Error('C42_ISSUER_'+k);};
+ ok(cfg?.scope==='C4_ISOLATED734'&&['hash','readHead','readLocal','ensureProof','readCalendar','verifyObligation','readNavAnchors',
+  'verifySeedProof','verifyMasterChange'].every(k=>typeof io[k]==='function')&&io.input,'PORT');
+ const verified=new Map();
+ function read(ref,kind){
+  ok(ref?.kind===kind&&hex(ref.sha)&&typeof ref.id==='string','REF');
+  const t=io.readLocal(ref);ok(typeof t==='string'&&io.hash(t)===ref.sha,'HASH');
+  const x=JSON.parse(t);ok(c(x)===t&&x.epoch===cfg.epoch&&x.kind===kind,'ENVELOPE');return x.body;
+ }
+ function baseline(head,p){
+  const m=_c41Expand734_(read(head,'monthCommit'),r=>read(r,r.kind)),master=read(m.master,'referenceData').data;
+  ok(m.schema==='C4_PACKED_COMMIT_V1'&&hex(m.ledgerRoot),'NATIVE_HEAD');
+  const ref=m.inputProofRef??p.seedInputProofRef;
+  const prior=read(ref,'sourceReceipt'),{receiptSha,...body}=prior??{};
+  ok(prior?.schema==='C42_NATIVE_INPUT_RECEIPT_V1'&&hex(receiptSha)&&h(body)===receiptSha&&
+   prior.ledgerRoot===m.ledgerRoot&&prior.throughDate===m.date&&prior.masterSha===h(master),'RECEIPT');
+  if(m.inputProofRef){
+   ok(m.sourceRefs.some(r=>same(r,ref))&&prior.deltaSha&&same(prior.base,m.previous),'RECEIPT_LINEAGE');
+  }else ok(same(head,p.seedHead)&&same(ref,p.seedInputProofRef)&&io.verifySeedProof(prior,head,p)===true,'SEED_PROOF');
+  return {base:{ref:head,date:m.date,ledgerRoot:m.ledgerRoot,masterSha:h(master)},m,prior,master};
+ }
+ // Use the same demand-only financial calculator as the actual owner
+ // to derive held instruments AFTER the approved ledger delta. This
+ // prevents a stale previous-day list from blocking the new plan or
+ // fetching quotes for liquidated assets.
+ function demand(b,delta,o){
+  const m=b.m,date=delta.date,month=date.slice(0,7),sameMonth=m.month===month;
+  const inputs={referenceData:delta.master??b.master};
+  for(const k of ['ledger','nav','fundUnits','closingPrices','fx']){
+   const prefix=sameMonth?m.period[k].data:[];
+   inputs[k]=prefix.concat(k==='ledger'?delta.ledger:k==='fundUnits'?delta.fundUnits:[]);
+  }
+  const schemas={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
+  const opening=sameMonth?m.opening:m.nextOpening;
+  const held=_makeC4CheckpointCalculator734_('C4_MONTH734')({date,inputs,
+   manifest:{components:Object.fromEntries(Object.entries(schemas).map(([k,schema])=>[k,{schema,asOf:date,confirmed:true}]))},
+   calculationVersion:'gas-history-source-954fd4ae-r2',kind:'DAILY_CLOSE',c4Month:month,
+   c4Opening:opening?read(opening,'opening'):null,c4Genesis:sameMonth&&opening===null,c4DemandOnly:true,c4NavGroups:o.navGroups??[]});
+  const expected=[];
+  for(const x of held){
+   ok(x.currency==='KRW'&&(!/^F\d{5}$/.test(x.code)||x.fund),'UNSUPPORTED_HOLDING');
+   expected.push({asset:x.code,source:x.fund?'KOFIA':'NH'});
+  }
+  if(o.requireFx===true)expected.push({asset:'USD',source:'KMB'});
+  return expected.sort((a,b)=>a.asset.localeCompare(b.asset));
+ }
+ function exactCoverage(calendar,expected){
+  return Array.isArray(calendar)&&same(calendar.map(s=>({asset:s.asset,source:s.source})).sort((a,b)=>a.asset.localeCompare(b.asset)),expected);
+ }
+ function compileNative(b,obligation,delta,proof,p){
+  const {base,prior}=b;
+  ok(exactCoverage(obligation.calendar,demand(b,delta,obligation)),'CALENDAR_COVERAGE');
+  const {inputProofRef,...plain}=delta;
+  const raw=read(inputProofRef,'sourceReceipt'),{receiptSha,...body}=proof;
+  ok(proof.schema==='C42_NATIVE_INPUT_RECEIPT_V1'&&hex(receiptSha)&&h(body)===receiptSha&&
+   same(raw,proof)&&proof.priorReceiptSha===prior.receiptSha&&proof.deltaSha===h(plain)&&
+   proof.ledgerRoot===delta.ledgerRoot&&proof.throughDate===delta.date&&same(proof.base,base.ref),'DELTA_PROOF');
+  const compiler=_makeC42NativeNextPlan734_({hash:io.hash,readHead:()=>base.ref,
+   readLocal:io.readLocal,verifyObligation:o=>same(o,obligation)&&io.verifyObligation(o,p,base)===true,
+   verifyDelta:d=>same(d,delta),verifyLedgerProof:(d,month,keys,rows,root)=>
+    same(d,delta)&&root===base.ledgerRoot&&keys.length===rows.length&&keys.every((k,i)=>k===rows[i][13])&&
+    new Set(keys).size===keys.length&&same(rows.slice(rows.length-d.ledger.length),d.ledger),
+   readNavAnchors:io.readNavAnchors},cfg);
+  const native=compiler.compile(obligation,delta);
+  ok(h(native.plan.inputs.referenceData)===proof.masterSha,'MASTER_PROOF');
+  return native;
+ }
+ function prepareNext(head,old,p,now,context={}){
+  const b=baseline(head,p),{base,prior}=b;
+  const cal=io.readCalendar(base,old,p,now,context);
+  ok(cal&&['READY','WAIT','CORRECTION_REQUIRED'].includes(cal.status),'CALENDAR');
+  if(cal.status!=='READY')return cal;
+  let o=cal.obligation;
+  ok(o?.scope==='C42_NATIVE_NEXT_OBLIGATION'&&same(o.base,head)&&io.verifyObligation(o,p,base)===true&&
+   Number.isSafeInteger(cal.nextPlanCheck)&&cal.nextPlanCheck>now,'OBLIGATION');
+  if(context.priorPending)ok(context.inputChanged===true&&o.date===old.planDate,'SAME_DAY');
+  const bridge=_makeC42ChangedInputBridge734_({...io.input,hash:io.hash,verifySeed:()=>false,
+   verifyPrior:r=>same(r,prior),verifyMasterChange:io.verifyMasterChange},cfg);
+  const result=bridge.compile(base,prior,o.date);
+  if(result.status==='CORRECTION_REQUIRED')return result;
+  if(result.status==='INPUT_DRIFT')return {status:'WAIT',nextDue:now+p.pendingRecheckMs};
+  ok(result.status==='READY'&&result.inputStamp===context.inputStamp,'INPUT_STAMP');
+  const expectedAssets=demand(b,result.delta,o);
+  if(typeof io.resolveCalendar==='function'){
+   const final=io.resolveCalendar(o,expectedAssets,p,b);
+   if(!final)return {status:'WAIT',reason:'CALENDAR_EVIDENCE_HELD',nextDue:now+p.pendingRecheckMs};
+   ok(final?.date===o.date&&same(final.base,o.base)&&io.verifyObligation(final,p,base)===true,'CALENDAR_RESOLUTION');
+   o=final;
+  }
+  // The earlier ledger edit may add/remove an instrument. Never publish a
+  // stale or incomplete source list just to get the plan issued.
+  if(!exactCoverage(o.calendar,expectedAssets))return {status:'WAIT',reason:'CALENDAR_COVERAGE_HELD',nextDue:now+p.pendingRecheckMs};
+  const text=c({epoch:cfg.epoch,kind:'sourceReceipt',body:result.proof}),expected={kind:'sourceReceipt',sha:io.hash(text)};
+  const stored=io.ensureProof(expected,text);
+  ok(stored?.verified===true&&stored.ref.kind==='sourceReceipt'&&stored.ref.sha===expected.sha&&stored.text===text,'INPUT_PROOF_SAVE');
+  const delta={...result.delta,inputProofRef:stored.ref},native=compileNative(b,o,delta,result.proof,p);
+  ok(same(io.readHead(),head),'HEAD_DRIFT');
+  const record={scope:'C42_ROLLING_PLAN_V1',policySha:p.policySha,releaseSha:p.releaseSha,base:head,date:o.date,inputStamp:result.inputStamp,
+   plan:native.plan,planSha:native.planSha,proofSha:h([result.proof.receiptSha,h(o),h(result.delta)]),obligation:o,delta,
+   nextPlanCheck:cal.nextPlanCheck};
+  verified.set(record.planSha,{record,native});
+  return {status:'READY',record,legacyInputObjectReads:result.legacyInputObjectReads};
+ }
+ function verifyPlanRecord(record,p){
+  if(record.policySha!==p.policySha||record.releaseSha!==p.releaseSha||record.planSha!==h(record.plan))return false;
+  const hit=verified.get(record.planSha);if(hit&&same(hit.record,record))return true;
+  const b=baseline(record.base,p),proof=read(record.delta.inputProofRef,'sourceReceipt');
+  const {inputProofRef,...delta}=record.delta;
+  if(record.proofSha!==h([proof.receiptSha,h(record.obligation),h(delta)])||record.inputStamp!==h(proof.pointer))return false;
+  const native=compileNative(b,record.obligation,record.delta,proof,p);
+  if(!same(native.plan,record.plan)||native.planSha!==record.planSha)return false;
+  verified.set(record.planSha,{record,native});return true;
+ }
+ function verifyGlobalIds(record,keys,month,root,rows,p){
+  if(!verifyPlanRecord(record,p))return false;
+  return verified.get(record.planSha).native.verifyGlobalIds(keys,month,root,rows);
+ }
+ return {prepareNext,verifyPlanRecord,verifyGlobalIds};
+}
+
+// Concrete native issuer storage wiring; the official calendar and historical
+// NAV anchor authorities must be reviewed separately, not inferred from a
+// weekday, stale result, or data absence. Existing user mutation authority
+// may be retained as input-only, with its old scheduled market Writer off.
+function _makeC42NativeGasPlanIssuer734_(cfg,b){
+ if(cfg?.scope!=='C4_ISOLATED734'||cfg.projectId!==ScriptApp.getScriptId()||!/^candidate_[A-Za-z0-9_-]{12,60}$/.test(cfg.epoch))
+  throw Error('C42_ISSUER_GAS_SCOPE');
+ const transport=_makeC4GasStorageTransport734_(cfg,{readProofs:()=>{throw Error('C42_ISSUER_GAS_READ_ONLY')},commitProof:()=>false});
+ const storage=_makeC4Storage734_(transport,{...cfg,cacheReadBytes:2000000}),props=PropertiesService.getScriptProperties();
+ const input=_makeC42LegacyInputStamp734_(_confirmedInputGasPort_(b.legacyCfg),b.legacyCfg);
+ const issuer=_makeC42NativePlanIssuer734_({hash:transport.hash,
+  readHead:()=>JSON.parse(props.getProperty('portfolio_c4_'+cfg.epoch+'_control')||'null')?.head??null,
+  readLocal:storage.readLocal,ensureProof:storage.ensureLocal,input,
+  readCalendar:b.readCalendar,verifyObligation:b.verifyObligation,readNavAnchors:b.readNavAnchors,resolveCalendar:b.resolveCalendar,
+  verifySeedProof:b.verifySeedProof,verifyMasterChange:b.verifyMasterChange},cfg);
+ return {...issuer,readInputStamp:input.readInputStamp,fastInputStamp:input.fastInputStamp};
+}
+
+// Build exact asset-level obligations from a verified official day record.
+// KRX, fund NAV and FX have independent calendars; an absent or unknown
+// provider observation is never silently converted to a holiday/carry.
+// The evidence reader/verifier is supplied by the reviewed calendar policy.
+function _makeC42CalendarBinder734_(io){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+  day=_makeConfirmedCanonicalDayValidator_(),ok=(x,k)=>{if(!x)throw Error('C42_CALENDAR_'+k);};
+ ok(['hash','readDayEvidence','verifyDayEvidence'].every(k=>typeof io[k]==='function'),'PORT');
+ function resolve(o,expected,p,b){
+  const d=io.readDayEvidence(o.date,p.calendarPolicySha);
+  if(!d||d.scope!=='C42_OFFICIAL_DAY_EVIDENCE'||d.verified!==true||d.date!==o.date||d.calendarPolicySha!==p.calendarPolicySha||
+    !Array.isArray(d.lanes)||d.lanes.length>256||io.verifyDayEvidence(d,p)!==true)return null;
+  const calendar=[],at=Date.parse(o.date+'T00:00:00+09:00');
+  for(const x of expected){
+   const exact=d.lanes.filter(e=>e.source===x.source&&e.asset===x.asset);
+   const matches=exact.length?exact:d.lanes.filter(e=>e.source==='NH'&&x.source==='NH'&&e.asset==='REGISTERED_KRX'&&/^\d{6}$/.test(x.asset));
+   if(matches.length!==1)return null;
+   const e=matches[0];
+   if(!['OPEN','CLOSED','UNKNOWN'].includes(e.status)||!hex(e.calendarSha)||!hex(e.contractSha))return null;
+   const common={asset:x.asset,source:x.source,date:o.date,sourceDate:o.date,session:e.status,calendarSha:e.calendarSha,contractSha:e.contractSha,
+    ...(e.closed!==undefined?{closed:e.closed}:{}),...(e.sameDay!==undefined?{sameDay:e.sameDay}:{}),
+    ...(e.method!==undefined?{method:e.method,validFrom:e.validFrom,validUntil:e.validUntil}:{})};
+   if(e.status==='OPEN'){
+    if(!Number.isSafeInteger(e.firstDue)||e.firstDue<at||!Number.isSafeInteger(e.earliestObservation??e.firstDue)||
+      (e.earliestObservation??e.firstDue)<at||(e.earliestObservation??e.firstDue)>e.firstDue||
+      !Number.isSafeInteger(e.retryMs)||e.retryMs<=0||!Number.isSafeInteger(e.pollCostMs)||e.pollCostMs<=0)return null;
+    calendar.push({...common,firstDue:e.firstDue,earliestObservation:e.earliestObservation??e.firstDue,retryMs:e.retryMs,pollCostMs:e.pollCostMs});
+   }else if(e.status==='CLOSED'){
+    const last=b.m.sourceDates?.find(r=>r[0]===x.asset);
+    // A closed market is not proof of a previous verified price/rate.
+    if(!last||!day(last[1])||last[1]>=o.date)return null;
+    calendar.push({...common,sourceDate:last[1],carryHeadSha:b.base.ref.sha});
+   }else calendar.push(common);
+  }
+  const sealed=o.seal===true&&calendar.length>0&&calendar.every(s=>s.session==='CLOSED');
+  return {...o,calendar,calendarProofSha:h(d),closedSeal:sealed};
+ }
+ return {resolve};
+}

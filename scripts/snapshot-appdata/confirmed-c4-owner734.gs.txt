@@ -12,10 +12,11 @@ function _makeC4Owner734_(io,cfg){
   ok(x&&Array.isArray(x.refs)&&Array.isArray(x.items)&&x.items.length<=128,'SLOT_INLINE');
   const out={};
   for(const t of x.items){
-   ok(Array.isArray(t)&&t.length===7&&typeof t[0]==='string'&&!Object.prototype.hasOwnProperty.call(out,t[0])&&
+   ok(Array.isArray(t)&&(t.length===7||t.length===8)&&typeof t[0]==='string'&&!Object.prototype.hasOwnProperty.call(out,t[0])&&
       Number.isSafeInteger(t[4])&&t[4]>=-1&&t[4]<x.refs.length,'SLOT_ROW');
-   const [key,state,revision,nextDue,i,receiptSha,sourceDate]=t;
-   out[key]={key,state,revision,nextDue,ref:i<0?null:x.refs[i],receiptSha,...(sourceDate===null?{}:{sourceDate})};
+   const [key,state,revision,nextDue,i,receiptSha,sourceDate,observedAt]=t;
+   ok(observedAt===undefined||Number.isSafeInteger(observedAt),'SLOT_OBSERVATION');
+   out[key]={key,state,revision,nextDue,ref:i<0?null:x.refs[i],receiptSha,...(sourceDate===null?{}:{sourceDate}),...(observedAt===undefined?{}:{observedAt})};
   }
   return out;
  }
@@ -24,7 +25,7 @@ function _makeC4Owner734_(io,cfg){
   for(const [key,x] of Object.entries(rows)){
    let i=-1;
    if(x.ref){i=refs.findIndex(r=>same(r,x.ref));if(i<0){i=refs.length;refs.push(x.ref);}}
-   items.push([key,x.state,x.revision,x.nextDue,i,x.receiptSha,x.sourceDate??null]);
+   items.push([key,x.state,x.revision,x.nextDue,i,x.receiptSha,x.sourceDate??null,...(x.observedAt===undefined?[]:[x.observedAt])]);
   }
   const y={refs,items};
   return io.bytes(c(y))<=3800&&same(unpackRows(y),rows)?y:null;
@@ -374,9 +375,23 @@ function _makeC4Owner734_(io,cfg){
      if(slot?.page||slot?.inline){
       ok(slot.checksum===slotDigest(slot)&&!(slot.page&&slot.inline),'SLOT_DIGEST');
       const page=slot.inline?{planSha:slot.planSha,rows:unpackRows(slot.inline)}:read(slot.page);ok(page.planSha===slot.planSha,'STATE');
+     const verifiedSets=new Map();
      for(const s of r.specs){
       const id=h([epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]),x=page.rows[id];
-      if(x&&x.key===id&&(slot.planSha===a.planSha||x.state==='SATISFIED'||x.state==='DENIED'))rows[id]=x;
+      if(!x||x.key!==id)continue;
+      if(slot.planSha!==a.planSha&&x.state==='SATISFIED'){
+       // Reuse only the exact observation still within the updated
+       // approved earliest-time and explicit mailbox evidence envelope.
+       const lower=s.earliestObservation??s.firstDue;
+       if(Number.isSafeInteger(x.observedAt)&&x.observedAt<lower)continue;
+       if(!Number.isSafeInteger(x.observedAt)||s.inbox){
+        if(!verifiedSets.has(x.ref.sha))verifiedSets.set(x.ref.sha,unpack(x.ref).result);
+        const proof=verifiedSets.get(x.ref.sha).get(id);
+        ok(proof&&h(proof)===x.receiptSha,'REUSED_RECEIPT');
+        if(proof.observedAt<lower||(s.inbox&&proof.rawSha!==s.inbox.receiptSha))continue;
+       }
+      }
+      if(slot.planSha===a.planSha||x.state==='SATISFIED'||x.state==='DENIED')rows[id]=x;
      }
     }
    }
@@ -403,8 +418,8 @@ function _makeC4Owner734_(io,cfg){
       const {spec:s,ref}=item;
       if(!sets.has(ref.sha)){const u=unpack(ref);sets.set(ref.sha,u);rawRefs.push(...u.packs);}
       const proof=sets.get(ref.sha).result.get(s.key);
-      ok(proof&&h(proof)===item.receiptSha&&proof.date===p.date&&proof.sourceDate===s.sourceDate&&
-       (!s.inbox||proof.rawSha===s.inbox.receiptSha)&&proof.asset===s.asset&&proof.source===s.source&&proof.contractSha===s.contractSha&&proof.calendarSha===s.calendarSha,'BINDING');
+      ok(proof&&h(proof)===item.receiptSha&&proof.date===p.date&&proof.sourceDate===s.sourceDate&&Number.isSafeInteger(proof.observedAt)&&
+       proof.observedAt>=(s.earliestObservation??s.firstDue)&&proof.observedAt<=now()&&(!s.inbox||proof.rawSha===s.inbox.receiptSha)&&proof.asset===s.asset&&proof.source===s.source&&proof.contractSha===s.contractSha&&proof.calendarSha===s.calendarSha,'BINDING');
       inputs[s.kind].push(proof.row);
      }
      return {verified:true,basisSha:required.basisSha,date:p.date,base,rawRefs,changes:components(inputs,p.date),migration:!base};
@@ -473,7 +488,7 @@ function _makeC4Owner734_(io,cfg){
       const u=unpack(ref);
      for(const {s,receipt} of batch){
       ok(same(u.result.get(s.key),receipt),'RAW_READBACK');
-      accepted.push([s,{verified:true,key:s.key,official:true,status:'AVAILABLE',sourceDate:s.date,sha:h(receipt),ref}]);
+      accepted.push([s,{verified:true,key:s.key,official:true,status:'AVAILABLE',sourceDate:s.date,sha:h(receipt),ref,observedAt:receipt.observedAt}]);
      }
     }
     for(const [s,v] of accepted)source.accept(s,a,v);
@@ -485,7 +500,13 @@ function _makeC4Owner734_(io,cfg){
     runSource:collect,runFinance:()=>{
      financeRan=true;
      ok(guard()&&same(ctrl.readHead(),p.base),'PRECOMMIT');
+     if(io.verifyPlanCurrent&&io.verifyPlanCurrent(p,a)!==true){r.holds.push('INPUT_CHANGED');return {status:'HELD'};}
      work=source.work(p,p.base);work.basisSha=a.planSha;work.ledgerRoot=p.ledgerRoot;work.identity=identity;
+     if(p.inputProofRef){
+      ok(p.inputProofRef.kind==='sourceReceipt'&&hex(p.inputProofRef.sha)&&typeof p.inputProofRef.id==='string','INPUT_PROOF');
+      work.inputProofRef=p.inputProofRef;
+      work.sourceRefs=[...new Map(work.sourceRefs.concat([p.inputProofRef]).map(r=>[c(r),r])).values()];
+     }
      work.sourceDates=r.specs.map(s=>[s.asset,s.sourceDate,s.date]).concat(r.carried);
      const result=runtime.apply(null,true);
      done=['COMMITTED','RECONCILED'].includes(result.status)&&same(ctrl.readHead(),result.head);
@@ -689,7 +710,8 @@ function _makeC4PrivateGas734_(cfg,host){
    lease=backup?{...a,backupOnly:true,collect:false,finance:false}:a;
    return lease;
   },current,readControl:()=>read('control'),casControl:(old,next)=>atomic(()=>fence()&&
-    c(read('control')??initial)===c(old)&&(!lease.backupOnly||c(old.head)===c(next.head))&&write('control',next)),
+    c(read('control')??initial)===c(old)&&(!lease.backupOnly||c(old.head)===c(next.head))&&
+    (c(old.head)===c(next.head)||!host.verifyFinancialCommit||host.verifyFinancialCommit(grant,old.head,next.head)===true)&&write('control',next)),
   rawProofs:()=>{
    const state=read('raw'),anchor=state?.proof;if(!anchor)return [];
    if(state.recent)return recent(state);
