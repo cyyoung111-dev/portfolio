@@ -900,3 +900,78 @@ test('continuity: next rotation cannot discard an earlier unresolved carry or cl
  assert.equal(f.wake().lanes.finance,'PRIOR_FINANCE_UNRESOLVED')
  assert.equal(f.calls.writer,0)
 })
+
+test('C46 compiled handoff carries fifteen elapsed occurrences through the year without treating ACK as a receipt',async()=>{
+ const {commissionUnit}=await import('./confirmed-c46-commission734.mjs')
+ const f=fixture({asOf:'2027-01-02'}),{x,cfg,env,b,owner,live,h,issue,put,root,t,calls}=f
+ const {text}=commissionUnit(true);vm.runInContext(text,x)
+ const inspect=x._ownerC46Runtime734_().inspectOutstanding
+ const a=owner.approval,roles={DISPATCH:'uid0',BACKUP:'uid1',CONTROL:'uid2'}
+ const basis={live:owner,a,roles,dueStatus:'CURRENT',transitionUntil:t.now+50000}
+ const state={mode:'LEGACY',epoch:'test',candidateSha:h('candidate'),roles,claims:{},retainedPermit:{until:t.now-1}}
+ const routes=['MARKET_DATE','MARKET_DATE','MARKET_DATE','MARKET_DATE','DISPLAY','FX_DATE','JOINT_DATE','EVALUATE_DATE','HISTORY_DATE','DISPLAY','JOINT_DATE','EVALUATE_DATE','HISTORY_DATE','NH_SESSION','HISTORY_DATE']
+ a.windows=routes.map((s,i)=>{
+  const date='2026-12-'+[30,29,29,30,30,30,29,29,29,31,30,30,30,30,29][i],route='C_'+s
+  const k=[date,route,i===2||i===3?'NAV':'base']
+  return {...a.windows[0],date,route,operation:route,jobSha:h(k),obligationSha:h(k),runDay:date,
+   earliest:Date.parse(date)+i,deadline:Date.parse(date)+3600000+i}
+ })
+ a.workRef=issue('c15-work-734',{ownerReviewed:true,targetSha:a.targetSha,policySha:a.policySha,source:live.source,
+  expiresAt:a.expiresAt,tasks:a.windows.map(w=>({...w,windowSha:h(w)}))})
+ put('c15_work_ref',a.workRef);put('backup_evidence_checkpoint_v1',{sha:h('checkpoint')})
+ const clock={positions:[4,1,0],workSha:a.workRef.sha,deferred:{position:6,claimSha:h('deferred'),sourceSha:h(live.source),headSha:h(live.head),sourceGeneration:16}}
+ put('c15_clock_ack',{...clock,sha:h(clock)})
+ delete b[root+"c2_route"]
+ const reads=calls.read,run=()=>inspect(env,cfg,basis,state,b),start=performance.now(),p=run(),rows=p.body.groups.flatMap(g=>g.occurrences)
+ console.log('synthetic C46 proposal',performance.now()-start,'ms, immutable reads',calls.read-reads)
+ assert.equal(rows.length,15);assert.equal(rows.filter(r=>r.ack).length,3);assert.equal(rows.find(r=>r.deferred).position,6)
+ assert.equal(p.body.groups.length,14);assert.equal(p.body.groups.filter(g=>g.proof).length,0)
+ assert.deepEqual([...p.body.requiredDates],['2026-12-29','2026-12-30'])
+ state.mode='DRAINING';assert.equal(run().sha,p.sha);state.mode='LEGACY';assert.equal(run().sha,p.sha)
+ const c=x._confirmedInputCanonical_,next={...cfg,epoch:state.epoch,candidateSha:state.candidateSha,integration:'C46',commonConnection:true,roles}
+ const routeKey='portfolio_c46_operating_route_v1'
+ Object.assign(state,{schema:'C46_SINGLE_ROUTE_V1',binding:null,projectId:cfg.projectId,revision:7})
+ b[routeKey]=c(state)
+ const body={requiredDatesSha:h(p.body.requiredDates)},binding={proofSha:h(body),seedSha:h('seed'),preparedSha:h('prepared')}
+ b['portfolio_c4_test_c45_index']=c({preflight:{body,proofSha:h(body)}})
+ const rec={scope:'C46_REVIEWED_RELEASE_ONLY',ownerApproved:true,approvalReceipt:'isolated',approvedAt:t.now-1,until:basis.transitionUntil,
+  config:next,binding,dispatchUid:'uid0',backupUid:'uid1',runtimeBodySha:hash(x._ownerC46Runtime734_.toString()),handoff:p,requiredDates:p.body.requiredDates}
+ const publish=r=>put('c46_release_ref',issue('c46-release-734',r))
+ for(const name of ['dependency-plan','independent-lanes','native'])vm.runInContext(read('confirmed-c46-'+name+'734.gs.txt'),x)
+ Object.assign(x,{_c46LegacyBasis734_:()=>basis,Date:class extends Date{static now(){return env.now()}},Utilities:{newBlob:s=>({getBytes:()=>Buffer.from(s)})},
+  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})}})
+ const store=x._c46NativeRouteStore734_(next,roles)
+ const check=(action,u,s,k)=>store.pin(u)&&(action==='ROLLBACK'||x._c46CheckOutstanding734_(env,cfg,next,{},s,k,store))
+ const reject=()=>{throw Error('no execution')}
+ const route=x._makeC46OperatingRoute734_({...store,hash,verifyTransition:check,verifyClosed:reject,legacy:reject,candidate:reject,
+  verifyRollback:()=>run().sha===p.sha,checkPrepared:k=>c(k)===c(binding)},next)
+ for(const patch of [{requiredDates:[]},{runtimeBodySha:h('obsolete')},{until:t.now},{dispatchUid:'other'}]){
+  publish({...rec,...patch});assert.equal(route.drain(binding,rec).status,'HELD')
+ }
+ publish(rec);assert.equal(route.drain(binding,rec).status,'DRAINING')
+ assert.equal(route.activate(binding,rec).status,'ACTIVE')
+ assert.equal(route.activate(binding,rec).status,'ACTIVE')
+ assert.equal(route.rollback(binding,rec).status,'LEGACY')
+ assert.equal(store.read().revision,10)
+ for(const status of ['STARTED','PERSISTED','unknown']){
+  put('joint_market734_'+past,{state:status});assert.throws(run,/UNCERTAIN/)
+ }
+ const rows29=[[past,1]];f.state.rows=rows29
+ const j={state:'VERIFIED_READBACK',verifiedAt:t.now,publicationSha:h('publication'),intent:{date:past,expectedSource:{...live.source,sourceGeneration:15},nextSource:live.source,
+  policySha:h(1),reviewSha:h(2),evidenceSha:h(3),controlSha:h(4),impacts:[{date:past,rowsSha:h(rows29)}]}}
+ put('joint_market734_'+past,j);assert.throws(run,/READBACK/)
+ f.state.journal=[{eventId:x._confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',past,live.source,hash),dates:[past],source:live.source,
+  batchSha:hash(JSON.stringify([{date:past,rows:rows29}])),payloadSha:h(1),beforeDigest:h(2),afterDigest:h(3),generation:25,outcome:'PERSISTED'}]
+ assert.equal(run().body.groups.filter(g=>g.proof).length,2)
+ f.state.rows=[];assert.throws(run,/READBACK/);delete b[root+'joint_market734_'+past]
+ assert.throws(run,/DETACHED_RESULT/);f.state.journal=[]
+ put('rolling734_'+past+'_runDailyPortfolioClose1900',{state:'STARTED'});assert.throws(run,/UNCERTAIN/)
+ delete b[root+'rolling734_'+past+'_runDailyPortfolioClose1900']
+ put('archive_day_'+past+'_save',{});assert.throws(run,/ARCHIVE/);delete b[root+'archive_day_'+past+'_save']
+ live.pending=true;assert.throws(run,/EFFECT/);live.pending=false
+ live.head.revision++;assert.throws(run,/RENEWAL/);live.head.revision--
+ state.claims.BACKUP={};assert.throws(run,/FENCE/);state.claims={}
+ basis.dueStatus='POINTER_MISMATCH';assert.throws(run,/FENCE/);basis.dueStatus='CURRENT'
+ f.auth.inspectRollback=()=>({pending:true});assert.throws(run,/RESTORE/)
+ assert.equal(calls.source+calls.writer,0)
+})

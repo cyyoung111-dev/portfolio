@@ -839,6 +839,7 @@ function _makeC46GasCommonCandidate734_(legacyCfg,cfg,host){
    if(!store.pin(authority))return false;
    if(action==='DRAIN'||action==='ACTIVATE'){
     if(!_c46FenceTransition734_(action,env,legacyCfg,{ownerIo:legacy},cfg,store,state))return false;
+    if(!_c46CheckOutstanding734_(env,legacyCfg,cfg,installed,state,binding,store))return false;
    }
    if(op.verifyTransition(action,authority,state,binding)!==true)return false;
    if(action==='ROLLBACK'&&state.inventory?.phase==='RESTORED'){

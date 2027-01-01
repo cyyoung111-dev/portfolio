@@ -479,3 +479,100 @@ function _c46PreservationFits734_(index,bytes){
   ref,retry:null,retrying:false,done:true,externalAnchor:ref};
  return bytes(_confirmedInputCanonical_({...index,revision:limit,preservation}))<=4096;
 }
+
+// Private proposal only. Completion is a readback fact, never a clock position.
+function _c46Outstanding734_(env,legacy,basis,state,batch){
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),root='confirmed_install_'+legacy.epoch+'_';
+ const fail=k=>{throw Error('C46_HANDOFF_'+k)};
+ if(basis.dueStatus!=='CURRENT'||basis.transitionUntil<=env.now()||Object.keys(state.claims).length||
+    !['LEGACY','DRAINING'].includes(state.mode)||c(state.roles)!==c(basis.roles))fail('FENCE');
+ const port=_confirmedInputGasPort_(legacy),authority=_makeConfirmedInputAuthority_(port,legacy),live=authority.inspect();
+ const m=_c2Migration734_(env,legacy,basis.live,live,batch),a=basis.a,b=m.before;
+ if(!m.eligible||m.legacy.kind!=='CLEAN'||!b.clock||!b.raw||!m.windows.every(w=>w.elapsed))fail('EFFECT_OR_OPEN');
+ const restore=_readJointCashRecord734_(env,legacy,a.restoreRef,'c15-restore-734');
+ if(!restore.ownerReviewed||!restore.backupReadback||!restore.restoreReadOnly||h(restore.source)!==h(m.work.source)||
+    !_confirmedC15RestoreModeAllowed734_(restore,a,basis.live.plan.targetSha)||
+    !(_confirmedC15RestoreAnchor734_(authority,restore,live)||a.sourceContinuityApproved===true&&
+     _confirmedC15VerifyContinuity734_(port,authority,legacy,restore,live)))fail('RESTORE');
+ const linked=Object.keys(batch).filter(k=>k.startsWith(root)&&/^(rolling734_|pilot734_|market_source_|market_replay_|joint_auto_|joint_market734_|archive_day_)/.test(k.slice(root.length))).sort();
+ const effectsSha=h(linked.map(k=>{
+  if(/^(rolling734_|pilot734_|joint_market734_|archive_day_)/.test(k.slice(root.length))&&
+    ['STARTED','PERSISTED'].includes(JSON.parse(batch[k])?.state))fail('FINANCE_UNCERTAIN');
+  return [k,h(batch[k])];
+ }));
+ const snapshot=authority.io.lock(()=>{
+  if(port.getPending()!==null||h(port.getHead())!==h(live.head))fail('HEAD');
+  return authority.io.readState();
+ });
+ if(snapshot.generation!==live.snapshotGeneration||!snapshot.digest)fail('SNAPSHOT');
+ const history=_confirmedC15Historical734_(env,legacy,port,authority,restore,live,a.active.sha);
+ const days=new Map(),groups=new Map(),required=new Set();
+ const pin=k=>{const v=batch[root+k]??null;if(env.get(root+k)!==v)fail('PIN_DRIFT');return v};
+ function result(date){
+  if(days.has(date))return days.get(date);
+  const raw=pin('joint_market734_'+date),j=JSON.parse(raw||'null');
+  const side=['consent','publish','save'].map(k=>pin('archive_day_'+date+'_'+k));
+  let proof=null;
+  if(raw!==null){
+   if(j?.state!=='VERIFIED_READBACK')fail('FINANCE_UNCERTAIN');
+   const old=history.lookup(date);
+   if(old)proof=old.readbackSha;
+   else{
+    const pub=_confirmedC15VerifiedTask734_(env,legacy,authority,{date},live.source);
+    const saved=_confirmedC15VerifiedEvaluation734_(env,legacy,authority,{date},live,port,snapshot.digest);
+    if(!pub||!saved)fail('READBACK');
+    proof=h([pub,saved]);
+   }
+   if(!proof)fail('READBACK');
+  }
+  if(!proof&&(snapshot.rows.some(r=>r[0]===date)||snapshot.journal.some(j=>j.dates.includes(date))))fail('DETACHED_RESULT');
+  if(side.some(x=>x!==null))fail('ARCHIVE_RECONCILE');
+  const v={date,proof,journalSha:h(raw)};days.set(date,v);return v;
+ }
+ const tasks=m.work.tasks;
+ const rank=r=>['C_JOINT_DATE','C_EVALUATE_DATE','C_HISTORY_DATE'].indexOf(r);
+ const ids=tasks.map(({windowSha,earliest,deadline,expiresAt,costMs,...scope})=>h([a.active,scope]));
+ tasks.forEach((t,i)=>{
+  const r=rank(t.route),economic=r>=0||['C_MARKET_DATE','C_FX_DATE','C_DIVIDEND'].includes(t.route);
+  const pred=r<0?[]:[...new Set(tasks.flatMap((p,n)=>p.date===t.date&&
+   (r===0?['C_MARKET_DATE','C_FX_DATE'].includes(p.route):rank(p.route)===r-1)?[ids[n]]:[]))].sort();
+  const key=h([ids[i],pred]),w=m.windows[i];
+  if(!groups.has(key)){
+   const readback=economic?result(t.date):null;
+   const proof=(r===0||r===1)?readback.proof:null;
+   if(!proof&&economic&&!readback.proof)required.add(t.date);
+   groups.set(key,{key,route:t.route,date:t.date,pred,proof,status:proof?'VERIFIED_READBACK':'PENDING_REVIEW',occurrences:[]});
+  }
+  groups.get(key).occurrences.push({position:i,windowSha:w.windowSha,ack:w.priorAck,deferred:m.deferred?.position===i});
+ });
+ history.stable();
+ const body={schema:'C46_LEGACY_OBLIGATIONS_V1',exact:m.exact,clock:b.clock,work:b.work,approval:b.approval,
+  restore:b.restore,raw:b.raw,head:b.head,source:b.source,snapshot:b.snapshotGeneration,inventory:b.inventory,
+  route:{epoch:state.epoch,candidateSha:state.candidateSha,roles:state.roles,retainedRef:state.retainedRef??null,
+   priorPermitSha:h(state.retainedPermit??null)},deferred:m.deferred,terminal:m.rebindTerminalSha,
+  effectsSha,snapshotDigest:snapshot.digest,results:[...days.values()],groups:[...groups.values()],requiredDates:[...required].sort(),executionAuthorized:false};
+ return {body,sha:h(body)};
+}
+
+// Same immutable release at both CAS boundaries. No separate authority or clock repair.
+function _c46CheckOutstanding734_(env,legacy,cfg,ports,state,binding,store){
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),all=PropertiesService.getScriptProperties().getProperties();
+ const key='confirmed_install_'+legacy.epoch+'_c46_release_ref',ref=all[key];
+ if(!ref)return false;
+ const rec=_readJointCashRecord734_(env,legacy,JSON.parse(ref),'c46-release-734');
+ const basis=_c46LegacyBasis734_(env,legacy,ports,all),now=env.now();
+ if(rec.scope!=='C46_REVIEWED_RELEASE_ONLY'||rec.ownerApproved!==true||!rec.approvalReceipt||
+    !Number.isSafeInteger(rec.approvedAt)||rec.approvedAt<=0||rec.approvedAt>now||
+    !Number.isSafeInteger(rec.until)||rec.until<=now||rec.until>basis.a.expiresAt||
+    c(rec.config)!==c(cfg)||c(rec.binding)!==c(binding)||state.candidateSha!==cfg.candidateSha||
+    rec.dispatchUid!==state.roles.DISPATCH||rec.backupUid!==state.roles.BACKUP||
+    rec.runtimeBodySha!==env.hash(_ownerC46Runtime734_.toString()))return false;
+ const proposal=_c46Outstanding734_(env,legacy,basis,state,all);
+ const dates=rec.requiredDates;
+ const index=JSON.parse(all['portfolio_c4_'+cfg.epoch+'_c45_index']||'null'),proof=index?.preflight;
+ return c(rec.handoff)===c(proposal)&&Array.isArray(dates)&&new Set(dates).size===dates.length&&
+  proposal.body.requiredDates.every(d=>dates.includes(d))&&
+  !proposal.body.results.some(r=>r.proof&&dates.includes(r.date))&&proof?.proofSha===binding.proofSha&&
+  h(proof.body)===binding.proofSha&&proof.body.requiredDatesSha===h(dates.slice().sort())&&
+  env.get(key)===ref&&store.limitFence(Math.min(rec.until,basis.transitionUntil));
+}

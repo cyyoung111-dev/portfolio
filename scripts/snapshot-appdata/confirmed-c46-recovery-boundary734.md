@@ -632,3 +632,64 @@ mandatory. An old digest alone cannot identify the original changed pin.
 On mismatch hold before activating. Never synthesize a CLEAN pointer or
 extend an expired permit. Rollback requires quiescence, preserved anchors
 and reconciliation of any later effects before using the existing route CAS.
+
+### 2027-01-02 KST — expired C15 occurrence handoff (candidate only)
+
+The 07:47 owner observation reported head 40/input 16/snapshot 25, no pending
+input, three UIDs, CLEAN generation 36, two outstanding items and one missed
+maintenance window. All 15 windows elapsed. Positions 4,1,0 and deferred
+position 6 establish occurrence history only. No action in this change reads
+or alters that installation.
+
+1. Build with `node confirmed-c46-commission734.mjs --runtime --source` (stdout is the
+   generated unit). Compare every declaration and
+   external dependency in confirmed-c46-commission734.manifest.json against
+   server readback under separate approval. Preserve the previous unit,
+   route, work, approval, activation, terminal rebind receipt, clock, due, UID
+   inventory, restore and evidence checkpoint, both heads and journal references.
+   The inactive unit stays byte-identical. The reviewed runtime file SHA is
+   distinct from the inner function digest and the LEGACY candidate identity.
+   Never edit the old permit or use it to issue authority.
+2. Under a fresh owner-authorized read, take one property batch. Use
+   _c46LegacyBasis734_ and the runtime's private inspectOutstanding(env,
+   legacy,basis,state,batch). Require CURRENT by natural C15 reconciliation,
+   eligible owner, valid lease, projection and C15 work/approval, restore
+   continuity, idle roles and no pending effect. This inspection does not
+   dispatch or reset anything. Preserve the entire returned {body,sha} in
+   the reviewed immutable release as handoff. Include requiredDates equal
+   to the sorted unique preparation seed dates and runtimeBodySha equal to
+   hash(_ownerC46Runtime734_.toString()) after exact server-source comparison.
+   Require a new reviewed release and transition authority. No signing,
+   approval registration or release-pointer writes are implemented here.
+3. The proposal keeps all positions and groups only equal economic scope
+   and predecessor sets. Exact historical append continuity or current joint
+   publication plus matching snapshot journal and rows proves JOINT/EVALUATE.
+   Other routes remain PENDING_REVIEW, including ACK-only sources. This
+   queue is evidence for reconciliation, never permission to retry. Require
+   exact new provider windows before any future fetch. No inferred FX contract.
+   A date with verified publication cannot enter the finance seed again.
+   Missing journal with rows, partial journal, independent STARTED, archive
+   side effects, clock mismatch, active lease conflict or head drift means stop.
+4. Reuse the owner's existing reviewed common dependency pair, independent
+   restore anchor and preservation lane. Verify every necessary source and
+   prepared index receipt. Keep optional archival debt independently queued.
+   Only after unexpired approval, call operatingRoute.drain then activate with
+   the identical prepared binding. Both recompute the reviewed handoff and
+   require the current preflight date hash. Each existing fenced CAS checks
+   physical inventory and the local batch. Read back each outcome before any
+   retry. Keep DISPATCH and BACKUP UIDs and the attached CONTROL UID unchanged.
+5. On failure before CAS leave LEGACY unchanged. After DRAIN or OPEN use
+   operatingRoute.rollback only after independent reverse/unchanged-head
+   verification, no claims, valid old authority and complete backup. Recheck
+   the mode, head, work, clock and exact physical UIDs. If effects advanced,
+   fence and reconcile instead of restoring old pointers. Keep all records.
+   A different candidate identity requires a separately reviewed route
+   migration and retained-index scope verification. This candidate deliberately
+   refuses that mismatch. An expired C15 authority cannot be revived here.
+
+The synthetic test runs the compiled inspector and real route store against
+isolated owner ports. It does not establish native owner authorization,
+absolute provider coverage, live work identity, or a verified external restore.
+The existing private operatingRoute host remains mandatory. The owner must
+confirm its independent verifyTransition/checkPrepared/verifyRollback and
+the single Writer exclusion before installation. No GO based on CI alone.
