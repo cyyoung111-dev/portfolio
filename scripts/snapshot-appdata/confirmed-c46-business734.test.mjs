@@ -837,3 +837,28 @@ test('complete commissioning units pass the shared conservative GAS grammar and 
  assert.deepEqual({...manifest,runtime:runtime.manifest},JSON.parse(readFileSync(new URL('confirmed-c46-commission734.manifest.json',import.meta.url),'utf8')));
  for(const op of ['??=','||=','&&='])assert.throws(()=>validateGasUnit('function sample(){let value=null;value '+op+' []; }'),SyntaxError);
 });
+
+test('single native BACKUP handles both receipt formats without invoking a second Writer',()=>{
+ const f=fixedIdFixture(),{x,c,h,cfg,legacy,db,env,run,client}=f;
+ for(const n of ['confirmed-portable-backup','confirmed-c46-dependency-plan734'])vm.runInContext(load(n),x);
+ const job={kind:'NAV',date:'2026-12-29'},jobSha=h(job),outcome='PROVIDER_UNAVAILABLE';
+ const ref=f.file('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,
+  job,jobSha,outcome,result:{outcome,reason:'INDEPENDENT_NAV_FALLBACK_UNAVAILABLE'}});
+ const r={ref,jobSha},keys=[c([jobSha,ref])],checkpointRef={sha:h('prior')},fromSha=h('inactive');
+ const scope=h(['C46_RETAINED_V1',legacy.projectId,legacy.epoch,cfg.epoch,fromSha,cfg.verifierSha,cfg.idBinding]);
+ const storage=client(),key=h(keys),page=(label,body)=>{
+  const text=c({kind:'migrationManifest',epoch:cfg.epoch,scope,label,body});
+  return storage.ensureLocal({kind:'migrationManifest',sha:hash(text)},text).ref;
+ };
+ const slot=page(key,{projectId:legacy.projectId,epoch:legacy.epoch,checkpoint:checkpointRef,verifierSha:cfg.verifierSha,receipts:[{...r,type:'RESULT_ONLY',raw:[]}]});
+ const indexRef=page('INDEX',{slots:[{key,ref:slot}]}),pin={indexRef,checkpointRef,inventorySha:key,fromSha,folderId:cfg.externalFolderId,idBinding:cfg.idBinding,verifierSha:cfg.verifierSha};
+ const k='portfolio_c46_operating_route_v1';
+ db.set(k,c({...JSON.parse(db.get(k)),retainedRef:indexRef}));
+ db.set('confirmed_install_'+legacy.epoch+'_backup_evidence_checkpoint_v1',c(checkpointRef));
+ env.listBackupCollectionReceipts=()=>[r];
+ cfg.legacyRetention={pin,anchorSha:h([legacy.projectId,scope,pin,[slot]])};f.pin();
+ const result=run('BACKUP');
+ assert.equal(result.raw.copied,1);assert.equal(result.preservation.status,'CHECKPOINTED',JSON.stringify(result));
+ assert.deepEqual(f.getHead(),f.head);
+ assert.equal(run('BACKUP').preservation.status,'IDLE');
+});

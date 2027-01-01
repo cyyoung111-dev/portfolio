@@ -422,7 +422,7 @@ function _c46CommonTransitionNodes734_(cfg,v,hash){
  const c=_confirmedInputCanonical_,h=x=>hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const n=v?.native,m=v?.migration;
  if(!n||!m||n.retainedSha!==undefined&&!hex(n.retainedSha)||![n.headSha,n.historySha,n.pendingSha,n.roleSha,n.storeSha,n.archiveVersionSha,cfg.candidateSha,m.pendingSha,m.pairSha,m.seedSha].every(hex))throw Error('C46_COMMON_NATIVE');
- const release=[cfg.projectId,cfg.epoch,cfg.candidateSha],contracts=[v.demand,v.contracts.slice().sort((a,b)=>a.key.localeCompare(b.key))];
+ const release=[cfg.projectId,cfg.epoch,cfg.candidateSha,...(cfg.legacyRetention?[h(cfg.legacyRetention)]:[])],contracts=[v.demand,v.contracts.slice().sort((a,b)=>a.key.localeCompare(b.key))];
  // The dependency keys are transitive. A change to a parent invalidates its
  // children even when the child's own object reference stayed unchanged.
  const defs=[
@@ -472,6 +472,11 @@ function _verifyC46CommonCoverage734_(io,cap,summary,coverage){
  // whether it is already independently backed or remains a pending raw job.
  // The existing history verifier authenticates each classification/proof;
  // this structural check prevents omitted/extra/duplicate inventory entries.
+ const legacy=cap.legacyRetention;
+ const archivedWait=e=>!!legacy&&e.status==='WAIT'&&e.lane==='LEGACY'&&e.retentionProofSha===legacy.anchorSha&&
+  e.rawJobSha===undefined&&e.date===undefined&&legacy.pin.inventorySha===h([...actual].sort())&&
+  cap.dependencyClassification?.rows.some(r=>!r.required&&pendingKey(r.jobSha,r.ref)===pendingKey(e.jobSha,e.receiptRef)&&
+    ['ORIGINAL_WAIT','RETAINED_ORIGINAL'].includes(r.status));
  const classified=new Set();
  for(const e of ordered){
   if(e.status!=='WAIT'&&e.receiptRef===undefined&&e.jobSha===undefined)continue;
@@ -479,7 +484,7 @@ function _verifyC46CommonCoverage734_(io,cap,summary,coverage){
   const k=pendingKey(e.jobSha,e.receiptRef);
   if(cap.retainedReport){
    const row=cap.retainedReport.rows.find(r=>pendingKey(r.jobSha,r.ref)===k);
-   ok(row&&row.type!=='UNKNOWN'&&(e.status==='WAIT'||row.status==='VERIFIED'&&['RETAINED','STANDALONE','RESULT_ONLY'].includes(row.localStatus)&&hex(row.archiveProofSha)),'RETENTION_UNVERIFIED');
+   ok(row&&(row.type!=='UNKNOWN'||archivedWait(e))&&(e.status==='WAIT'||row.status==='VERIFIED'&&['RETAINED','STANDALONE','RESULT_ONLY'].includes(row.localStatus)&&hex(row.archiveProofSha)),'RETENTION_UNVERIFIED');
   }
   ok(actual.has(k)&&!classified.has(k),'PENDING_CLASSIFICATION');
   if(e.status==='VERIFIED')ok(hex(e.receiptProofSha),'VERIFIED_RECEIPT_PROOF');
@@ -493,22 +498,24 @@ function _verifyC46CommonCoverage734_(io,cap,summary,coverage){
   const v=cap.dependencyClassification,{classificationSha,...body}=v;
   ok(v.schema==='C46_DEPENDENCY_CLASSIFICATION_V1'&&v.readOnly===true&&v.activationAuthorized===false&&
    hex(classificationSha)&&h(body)===classificationSha&&v.retainedSha===cap.retainedReport?.dependencySha&&
-   !v.missingRequired.length&&!v.counts.requiredWaiting&&!v.counts.originalWaiting,'NATIVE_DEPENDENCY');
+   !v.missingRequired.length&&!v.counts.requiredWaiting&&(!v.counts.originalWaiting||!!legacy),'NATIVE_DEPENDENCY');
   const byReceipt=new Map(ordered.filter(e=>e.receiptRef&&e.jobSha).map(e=>[pendingKey(e.jobSha,e.receiptRef),e]));
   for(const r of v.rows){
    const entry=byReceipt.get(pendingKey(r.jobSha,r.ref));ok(entry,'NATIVE_DEPENDENCY_RECEIPT');
+   if(r.status==='ORIGINAL_WAIT')ok(archivedWait(entry)&&!closure.has(entry.key),'ORIGINAL_QUEUE');
    if(r.required)ok(closure.has(entry.key)&&entry.status==='VERIFIED','NATIVE_REQUIRED_RECEIPT');
    else if(r.status==='RETAINED_ORIGINAL')ok(entry.status==='WAIT'&&!closure.has(entry.key),'NATIVE_RETAINED_RECEIPT');
   }
  }
  const wait=ordered.filter(e=>e.status==='WAIT'),jobs=[];
  for(const e of wait){
+  if(archivedWait(e)){ok(!closure.has(e.key)&&hex(e.retentionProofSha),'LEGACY_SCOPE');continue;}
   ok(!closure.has(e.key)&&hex(e.jobSha)&&hex(e.rawJobSha)&&hex(e.retentionProofSha)&&/^\d{4}-\d{2}-\d{2}$/.test(e.date??'')&&
    actual.has(pendingKey(e.jobSha,e.receiptRef)),'RETAINED_RECEIPT');
   jobs.push([e.date,e.rawJobSha]);
  }
  const unique=[...new Map(jobs.map(x=>[c(x),x])).values()].sort((a,b)=>c(a).localeCompare(c(b)));
- ok(wait.length===summary.waiting&&h(wait.map(e=>[e.key,e.jobSha,e.receiptRef.sha,e.rawJobSha,e.date,e.retentionProofSha]))===summary.retainedPendingSha&&
+ ok(wait.length===summary.waiting&&h(wait.map(e=>archivedWait(e)?[e.key,e.jobSha,e.receiptRef,'LEGACY',e.retentionProofSha]:[e.key,e.jobSha,e.receiptRef.sha,e.rawJobSha,e.date,e.retentionProofSha]))===summary.retainedPendingSha&&
   h(unique)===summary.retainedRawJobsSha&&unique.length===summary.retainedRawJobsCount,'PENDING_BINDING');
  return {rawJobsSha:h(unique),rawJobsCount:unique.length};
 }
@@ -745,6 +752,12 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo,hando
    cap.retainedInventory=report?.rows??[];
    if(report){
     cap.retainedReport=report;
+    if(cfg.legacyRetention){
+     const legacy=cfg.legacyRetention;
+     ok(legacy.pin.inventorySha===h([...new Set(cap.evidence.pendingMarketReceipts.map(p=>c([p.jobSha,p.ref])))].sort())&&
+      same(legacy.pin.checkpointRef,cap.evidence.checkpointRef)&&legacy.pin.verifierSha===cfg.verifierSha,'RETENTION_BINDING');
+     cap.legacyRetention=legacy;
+    }
     const graph=_c46RequiredDependencyPlan734_(legacyCfg,cap.evidence);
     if(owner.prior){
      const lane=_c46RetentionPage734_(graph,report,legacyCfg,port.hash,owner.prior.indexRef);

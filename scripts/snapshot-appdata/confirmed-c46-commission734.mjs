@@ -48,7 +48,7 @@ export function commissionUnit(active=false){
   vm.runInContext(readFileSync(new URL(source,import.meta.url),'utf8'),ctx);
   for(const [name,fn] of Object.entries(ctx))if(typeof fn==='function')symbols.set(name,{source,code:fn.toString()});
  }
- const roots=active?['_c46Callback734_','_makeC46GasCommonCandidate734_']:[];
+ const roots=active?['_c46Callback734_','_makeC46GasCommonCandidate734_','_c46InspectPreservation734_']:[];
  const queue=new Set([...roots,...refs(parts.join('\n'))]);
  for(const name of queue){
   if(declarations.some(d=>d.name===name)||!symbols.has(name))continue;
@@ -59,7 +59,7 @@ export function commissionUnit(active=false){
  }
  const body=parts.join('\n');
  const text=active?
-  'function _ownerC46Runtime734_(){\n'+body+'\nreturn {callback:_c46Callback734_,connect:_makeC46GasCommonCandidate734_};\n}\n'+
+  'function _ownerC46Runtime734_(){\n'+body+'\nreturn {callback:_c46Callback734_,connect:_makeC46GasCommonCandidate734_,inspectPreservation:_c46InspectPreservation734_};\n}\n'+
   'function _c46Callback734_(role,event,legacy){return _ownerC46Runtime734_().callback(role,event,legacy);}\n':
   'function _ownerC46Inactive734_(action,page){\n'+body+'\nreturn _c46Commission734_(action,page);\n}\n';
  validateGasUnit(text);

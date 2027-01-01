@@ -608,6 +608,11 @@ test('required legacy roots traverse real immutable approval/receipt/RAW edges a
  assert.throws(()=>x._verifyC46CommonCoverage734_({hash},cap,summary([alternate]),{entries,requiredRoots:[alternate]}),/NATIVE_REQUIRED_RECEIPT/);
  assert.throws(()=>x._verifyC46CommonCoverage734_({hash},{...cap,dependencyClassification:{...v,classificationSha:hash('tampered')}},summary([requiredKey]),{entries,requiredRoots:[requiredKey]}),/NATIVE_DEPENDENCY/);
  assert.throws(()=>x._c46ClassifyDependencyPlan734_(cfg,graph,{...report,rows:report.rows.slice(1)},hash),/INVENTORY/);
+ const legacyRetention={anchorSha:hash('bounded archive'),pin:{inventorySha:hash(c(pins.map(p=>c([p.jobSha,p.ref])).sort()))}};
+ const le=entries.map(e=>e!==wait?e:{key:e.key,parents:[],jobSha:e.jobSha,receiptRef:e.receiptRef,lane:'LEGACY',status:'WAIT',retentionProofSha:legacyRetention.anchorSha});
+ const ls={...summary([requiredKey]),coverageSha:hash(c(le)),retainedPendingSha:hash(c([[wait.key,wait.jobSha,wait.receiptRef,'LEGACY',legacyRetention.anchorSha]])),retainedRawJobsSha:hash(c([])),retainedRawJobsCount:0};
+ assert.equal(x._verifyC46CommonCoverage734_({hash},{...cap,legacyRetention},ls,{entries:le,requiredRoots:[requiredKey]}).rawJobsCount,0);
+ assert.throws(()=>x._verifyC46CommonCoverage734_({hash},cap,ls,{entries:le,requiredRoots:[requiredKey]}),/RETAINED_RECEIPT/);
  const changed={...report,rows:report.rows.map((r,i)=>i===0?{...r,status:'WAIT',archiveProofSha:null}:r)};
  assert.equal(x._c46ClassifyDependencyPlan734_(cfg,graph,changed,hash).counts.requiredWaiting,1);
  const missing=x._c46RequiredDependencyPlan734_(cfg,{...capture,resolveMarketReceipt:()=>null});
@@ -682,4 +687,91 @@ test('prior review bounded archive queue separates missing originals from requir
  assert.equal(run(final).anchorSha,ready.anchorSha);
  assert.throws(()=>run({...final,rows:[...final.rows,final.rows[0]]}),/DUPLICATE/);
  assert.throws(()=>run({...final,rows:final.rows.slice(1)}),/INVENTORY/);
+});
+
+function legacyArchiveFixture(){
+ const {x,c}=fixture(),h=v=>hash(c(v));
+ for(const n of ['confirmed-financial-calculator','confirmed-c4-raw-pack734','confirmed-c45-unified-process734'])vm.runInContext(load(n),x);
+ const target={...cfg,scope:'C45_ISOLATED734',epoch:'candidate_retention734',idBinding:{schema:'C46_FIXED_ID_V2'},verifierSha:h('verifier')};
+ const pin={fromSha:h('old'),checkpointRef:{sha:h('checkpoint')}},local=new Map(),external=new Map(),old=new Map();
+ const scope=h(['C46_RETAINED_V1',cfg.projectId,cfg.epoch,target.epoch,pin.fromSha,target.verifierSha,target.idBinding]);
+ const save=(kind,body)=>{
+  const text=c({...cfg,kind,...body}),sha=hash(text),ref={sha,id:sha.slice(0,24),name:'portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json'};
+  local.set(ref.id,{text,name:ref.name});return ref;
+ };
+ const page=(label,body)=>{
+  const text=c({kind:'migrationManifest',epoch:target.epoch,scope,label,body}),sha=hash(text);
+  local.set(sha,text);return {kind:'migrationManifest',id:sha,sha};
+ };
+ const rows=[];
+ for(let i=0;i<38;i++){
+  const raw=[],job={kind:'NAV',date:i%2?'2026-12-29':'2026-12-30',i},base64=Buffer.from('fx'+i).toString('base64');
+  const type=i<15?'STANDALONE':i===15?'RESULT_ONLY':'RETAINED';
+  for(let j=0;j<(i>15?(i<36?21:20):0);j++){
+   const bytes=Buffer.from(i+'-'+j),sha=hash(bytes);
+   raw.push([save('market-raw',{base64:bytes.toString('base64'),meta:{rawSha:sha}}),sha]);
+  }
+  const outcome=raw.length?'RETAINED':'PROVIDER_UNAVAILABLE';
+  const ref=i<15?save('kmb-fx-source',{base64,rawSha:hash(Buffer.from(base64,'base64')),scope:'KMB_MAR_SOURCE_ONLY',provider:'KMB_MAR_2026'}):
+   save('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,job,jobSha:h(job),outcome,
+   result:raw.length?{retained:raw.map(([r,rawSha])=>({ref:c(r),rawSha}))}:{outcome,reason:'INDEPENDENT_NAV_FALLBACK_UNAVAILABLE'}});
+  rows.push({ref,jobSha:i<15?ref.sha:h(job),type,raw,status:i<3?'VERIFIED':'WAIT'});
+ }
+ const inventory=rows.map(({jobSha,ref})=>({jobSha,ref})),keys=inventory.map(p=>c([p.jobSha,p.ref])).sort();
+ pin.inventorySha=h(keys);
+ const groups=Array.from({length:5},(_,i)=>({receipts:inventory.slice(i,i===4?6:i+1),files:Array.from({length:17},(_,j)=>({ref:{id:i+'-'+j,name:'e'+i+'-'+j},version:'1'}))}));
+ const slots=[];
+ for(let i=0;i<38;i+=8){
+  const part=keys.slice(i,i+8),key=h(part),receipts=part.map(k=>rows.find(r=>c([r.jobSha,r.ref])===k));
+  slots.push({key,pending:true,ref:page(key,{projectId:cfg.projectId,epoch:cfg.epoch,verifierSha:target.verifierSha,checkpoint:pin.checkpointRef,
+   receipts,rebound:i?[]:Array.from({length:8},(_,n)=>n)})});
+ }
+ pin.indexRef=page('INDEX',{slots,scan:{checkpoint:pin.checkpointRef,inventorySha:pin.inventorySha,current:groups.slice(0,1),refs:[page('GROUPS',groups.slice(1))],next:null}});
+ for(const r of rows.slice(0,6))old.set(r.ref.sha,{name:'portfolio-evidence-object-'+cfg.epoch+'-'+r.ref.sha+'.json',version:'1',text:local.get(r.ref.id).text});
+ const state={root:{revision:0},now:0,reads:0,writes:0,expiry:200000,checkpoint:pin.checkpointRef};
+ const io={hash,hashBase64:b=>hash(Buffer.from(b,'base64')),inventory:()=>inventory,checkpoint:()=>state.checkpoint,readLocal:r=>local.get(r.id),
+  now:()=>state.now,canBackup:g=>g==='grant'&&state.now<state.expiry,readRoot:()=>state.root,
+  casRoot(a,b){if(state.conflict||a!==state.root)return false;state.root=b;if(state.lost)throw Error('ACK')},
+  original:r=>{state.reads++;return local.get(r.id)},oldFind:r=>old.has(r.sha)?{id:r.sha,name:old.get(r.sha).name}:null,oldRead:r=>old.get(r.id),
+  ensureExternal(r,t){if(!external.has(r.sha)){external.set(r.sha,t);state.writes++}
+   if(state.interrupt){state.interrupt=false;throw Error('UPLOAD_LOST')}
+   return {ref:r,text:external.get(r.sha),externalId:r.sha,externalVersion:'1',verified:external.get(r.sha)===t}},
+  readExternal:r=>external.get(r.sha)};
+ const inventoryView=()=>x._c46LegacyInventory734_(cfg,target,io,pin);
+ io.anchorSha=inventoryView().anchorSha;
+ const lane=()=>x._c46LegacyBackup734_(cfg,target,io,pin);
+ const forbidden=()=>{throw Error('unexpected financial effect')};
+ const ports=Object.fromEntries('readGate verifySeed readPointer casPointer ensureLocal verifyPlan verifyQuery queryBatch verifyObservation readAttempt saveAttempt verifyAttempt verifyAbsence routeState noteRoute verifyRouteRecovery dueDates financeFrontier financeWork verifyFinanceWork finishFinance verifyRaw findVerifiedMember verifyMember dailyProjection verifyDailyProjection rawBackup verifyRawBackup saveCaptureIntent recoverCapture'.split(' ').map(n=>[n,forbidden]));
+ const run=()=>x._makeC45Unified734_({...ports,...io,bytes:Buffer.byteLength,verifyScope:(g,s)=>s.op==='BACKUP'&&io.canBackup(g),
+  backupDates:()=>[],preserveLegacy:(g,end)=>lane().step(g,end)},target,{apply:forbidden,backupStep:()=>({status:'IDLE'})})
+  .run('grant',{role:'BACKUP'},{hardEnd:190000,claimUntil:190000,leaseUntil:190000,saveReserveMs:15000});
+ return {inventoryView,run,io,state,old,external,local,inventory,lane};
+}
+test('shared BACKUP legacy 38/460 immutable originals, independent restore, lost upload and CAS ACK',()=>{
+ const {inventoryView,run,state,external,local,lane,old}=legacyArchiveFixture(),inv=inventoryView();
+ assert.deepEqual([inv.rows.length,inv.rows.reduce((n,r)=>n+r.raw.length,0),inv.mapped,inv.objects],[38,460,6,85]);
+ state.interrupt=true;assert.equal(run().preservation.status,'HELD');assert.equal(state.root.revision,0);
+ state.lost=true;let calls=0;
+ while(!state.root.preservation?.done&&calls++<200){
+  const r=run();assert.ok(['RESUME','CHECKPOINTED'].includes(r.preservation.status),JSON.stringify(r));
+ }
+ assert.equal(state.root.preservation.row,38);
+ assert.equal(state.writes,492+state.root.revision);
+ const reads=state.reads;assert.equal(run().preservation.status,'IDLE');assert.equal(state.reads,reads);
+ local.clear();let ref=state.root.preservation.ref,count=0,existingPage;
+ while(ref){const p=lane().restore(ref);count+=p.items.length;if(p.items.some(i=>i.existing))existingPage=ref;ref=p.previous}
+ assert.equal(count,498);
+ const oldPage=lane().restore(existingPage),existing=oldPage.items.find(i=>i.existing).existing;
+ old.get(existing.ref.id).version='2';
+ assert.throws(()=>lane().restore(existingPage),/VERSION/);
+ console.log({calls,reads,writes:state.writes,restored:count});
+ external.set(state.root.preservation.ref.sha,'{}');assert.throws(()=>lane().restore(state.root.preservation.ref),/EXTERNAL/);
+});
+test('shared BACKUP legacy blocks duplicate, changed pointer, lost lock, expiry and version drift',()=>{
+ const {run,state,inventory,inventoryView,lane,old}=legacyArchiveFixture();
+ inventory.push(inventory[0]);assert.throws(inventoryView,/DRIFT/);inventory.pop();
+ state.checkpoint={sha:hash('moved')};assert.equal(run().preservation.status,'HELD');state.checkpoint=undefined;
+ const f=legacyArchiveFixture();f.state.conflict=true;assert.equal(f.run().preservation.status,'HELD');assert.equal(f.state.root.revision,0);
+ f.state.expiry=0;assert.equal(f.run().status,'BLOCKED');
+ f.state.expiry=200000;f.state.conflict=false;f.state.now=174000;assert.equal(f.run().preservation,null);
 });

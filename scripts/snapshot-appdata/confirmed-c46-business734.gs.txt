@@ -442,10 +442,37 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
   recovery=e;
   try{engine.reauthorize(active,s,e)}finally{recovery=null}
  }
+ const retainedCache=new Map();
  const admitted=p=>same(terms.days.get(p.date)?.plan??null,p)&&eligible(terms.days.get(p.date))&&engine.identity(p)===p.planSha;
  engine=_makeC45Unified734_({...persist,...index,...source,verifySeed:deny,verifyPlan:admitted,verifyRouteRecovery:(s,e,g)=>!!recovery&&recovery===e&&same(g,active)&&engine.key(s)===e.key&&live(),
   findVerifiedMember,verifyMember,resolveRawRef:r=>parts.get(r.sha),dailyProjection:dailyPort.project,verifyDailyProjection:dailyPort.verify,
   rawBackup:raw.copy,verifyRawBackup:raw.verify,verifyInputContinuity:deny,
+  ...(role==='BACKUP'&&cfg.legacyRetention?{preserveLegacy(g,stopAt){
+   const {anchorSha,pin:old}=cfg.legacyRetention,root='confirmed_install_'+legacy.epoch+'_';
+   if(!cfg.idBinding||old.verifierSha!==cfg.verifierSha||!same(old.idBinding,cfg.idBinding)||
+    !same(state.retainedRef,old.indexRef)||old.folderId!==cfg.externalFolderId)throw Error('C46_RETENTION_SCOPE');
+   let external;
+   const io={...persist,hashBase64:env.hashBase64,anchorSha,original:env.readAppData,
+    readLocal:r=>{
+     const k=c(r);if(!retainedCache.has(k))retainedCache.set(k,persist.readLocal(r,true));
+     return retainedCache.get(k);
+    },
+    inventory:()=>env.listBackupCollectionReceipts(root),
+    checkpoint:()=>JSON.parse(env.get(root+'backup_evidence_checkpoint_v1')||'null'),
+    canBackup:(grant,ctx,t)=>same(grant,active)&&active.operations.includes('BACKUP')&&live()&&now()<t&&same(store.read().retainedRef,old.indexRef),
+    oldRead:r=>{
+     if(!external)external=env.openExternalBackup({folderId:cfg.externalFolderId});
+     return external.read(r,true);
+    },
+    oldFind:r=>{
+     const name='portfolio-evidence-object-'+legacy.epoch+'-'+r.sha+'.json';
+     if(!/^[a-zA-Z0-9_-]{15,180}$/.test(cfg.externalFolderId))throw Error('C46_RETENTION_FOLDER');
+     const page=Drive.Files.list({spaces:'drive',q:"'"+cfg.externalFolderId+"' in parents and name = '"+name+"' and trashed = false",pageSize:2,fields:'nextPageToken,incompleteSearch,files(id,name)'});
+     if(page.nextPageToken||page.incompleteSearch||!Array.isArray(page.files)||page.files.length>1||page.files.some(f=>f.name!==name))throw Error('C46_RETENTION_AMBIGUOUS');
+     return page.files[0]??null;
+    }};
+   return _c46LegacyBackup734_(legacy,cfg,io,old).step(g,stopAt);
+  }}:{}),
   financeWork,verifyFinanceWork:w=>w===work&&live()&&w.inputStamp===input.fastInputStamp(),
   finishFinance:(r,w)=>{
    if(!live()||!same(physical.readHead(),r.head)||w!==work)return false;

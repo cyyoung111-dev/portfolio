@@ -528,3 +528,52 @@ Isolated tests: 9 passed. Synthetic warm 38 pins / 344 RAW, seven staging
 iterations, 6 index/page reads (128308 bytes), zero receipt or RAW body reads,
 42.895 ms on local VM. Excludes network; does not estimate live latency.
 Actual earlier partial run remains 6 archive matches / 38 and 32 waiting.
+
+## 2027-01-01 22:42 KST — single BACKUP candidate, not installed
+
+This supersedes the absence of a preservation consumer noted above.
+Generate the single runtime from confirmed-c46-commission734.mjs with
+--runtime --source. Keep the inactive verifier unchanged. In private owner
+context inspectPreservation(legacy,cfg) derives the release's legacyRetention
+field from the existing LEGACY index and pending tuples. Never log the raw
+returned pin. It references the older namespace, not the old permit. It
+does not require c46_review_ref, issue an approval, or prepare the route.
+The current work/head/owner/UID fence remains mandatory. A stale CLEAN
+projection is a diagnostic, and still prevents DRAIN and ACTIVATE.
+
+Bind the derived field in the existing reviewed release config and seed
+history proof. Each unrelated WAIT uses lane LEGACY, original jobSha and
+receiptRef, retentionProofSha equal to the derived anchorSha, no date or
+synthetic rawJobSha. Hash [key,jobSha,receiptRef,'LEGACY',anchorSha] within
+retainedPendingSha. Required closure still needs exact VERIFIED evidence.
+Keep the original retainedRef across the transition. Recheck all immutable
+pages at activation; no copied aggregate or private review pin is a release.
+A changed namespace or checkpoint requires a new inspection, never a reset.
+
+The existing BACKUP callback admits up to four objects per preservation
+slice using remaining attempt and time budget. It verifies actual C15 bytes
+including job/RAW links and external versions, reuses existing private files,
+and saves missing originals losslessly via fixed-ID migrationManifest objects.
+External page readback precedes the existing compact index CAS. The prior page
+chain is independently readable from preservation.ref; follow previous until
+null and verify each page in the isolated restore reader. Preserve that latest
+locator when exporting a recovery anchor. No primary head change is involved.
+A missing mapped ID, ambiguous lookup, stale grant, inconsistent slot, or
+untraversed standalone approval edge stops preservation. Do not infer an
+unbacked or lost original from a missing prior mapping. A stopped row can
+delay later preservation rows. The financial and native RAW lanes still run.
+
+Synthetic test only: 38 receipts and 460 RAW links, 6 legacy files already
+present, 492 new payloads and 148 page objects. One lost upload and CAS ACK
+injection. 19 admitted ticks after interruption with zero simulated network
+latency, 493 local payload reads, 498 external restorations; these are not
+HTTP counts or live timing. Actual prior read measured 21.379 seconds for
+seven index bodies and seven metadata reads. Cached 3 and mapped 6 are not
+physical certifications. Recheck release fit (4096-byte index), private
+namespace, remaining linked standalone edges, external recovery locator
+export, full reviewed seed and rollback before a live decision. No automatic
+grant or migration of the original LEGACY route is part of this change.
+Rollback before any installation is a source revert. After a future cutover
+preserve the entire page chain and updated root, stop new claims, reconcile
+pending effects and use verified route rollback only; never overwrite a newer
+head, delete archives or revive the inactive permit.

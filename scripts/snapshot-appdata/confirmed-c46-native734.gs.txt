@@ -1133,6 +1133,17 @@ function _c46FenceTransition734_(action,env,legacyCfg,ports,cfg,store,state){
  if(action==='ACTIVATE'){
   const release=_c46ExecutionRelease734_(env,legacyCfg,store,state,env.now());
   if(c(release.cfg)!==c(cfg)||release.rec.until>basis.a.expiresAt)return false;
+  if(state.retainedRef||cfg.legacyRetention){
+   const archive=cfg.legacyRetention,pin=archive?.pin;
+   if(!pin||c(pin.indexRef)!==c(state.retainedRef)||pin.folderId!==cfg.externalFolderId||
+     pin.verifierSha!==cfg.verifierSha||c(pin.idBinding)!==c(cfg.idBinding))return false;
+   const prefix='confirmed_install_'+legacyCfg.epoch+'_';
+   const inventory=()=>env.listBackupCollectionReceipts(prefix),checkpoint=()=>JSON.parse(env.get(prefix+'backup_evidence_checkpoint_v1')||'null');
+   const proof={..._c46NativeProofPort734_(cfg),generation:()=>null,beforeCreate:()=>false};
+   const storage=_makeC4Storage734_(_makeC4GasStorageTransport734_(cfg,proof),cfg);
+   const inv=_c46LegacyInventory734_(legacyCfg,cfg,{hash:env.hash,readLocal:storage.readLocal,inventory,checkpoint},pin);
+   if(inv.anchorSha!==archive.anchorSha)return false;
+  }
   const terms=_c46NativeTerms734_(env,legacyCfg,release.rec,state,release.control);
   end=Math.min(end,release.hardEnd-release.saveReserveMs,terms.current.until);
  }else if(action!=='DRAIN')return false;

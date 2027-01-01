@@ -305,9 +305,10 @@ function _makeC45Unified734_(io,cfg,runtime){
    const end=Math.min(deadline.hardEnd,deadline.claimUntil,deadline.leaseUntil),stop=end-deadline.saveReserveMs;
    const total=Math.min(16,deadline.backupLimit??8),cost=cfg.backupStepCostMs??10000;
    ok(num(total)&&total>=2&&num(cost)&&cost>0,'BACKUP_BUDGET');
+   const hasLegacy=typeof io.preserveLegacy==='function';
    const rawDates=io.backupDates(g,total),hasRaw=rawDates.length>0,available=Math.max(0,stop-io.now());
-   const cutoff=hasRaw?io.now()+Math.floor(available/2):stop;
-   const moneyLimit=hasRaw?Math.max(1,Math.floor(total/2)):total;
+   const cutoff=hasRaw||hasLegacy?io.now()+Math.floor(available/2):stop;
+   const moneyLimit=hasRaw||hasLegacy?Math.max(1,Math.floor(total/2)):total;
    const allow=()=>io.now()+cost<=cutoff;
    // Packed backup observes the same admission guard at every bounded phase.
    // A long remote call can overrun, but cannot start a second phase afterward.
@@ -316,8 +317,22 @@ function _makeC45Unified734_(io,cfg,runtime){
     // A failed independent lane cannot claim closure or consume another lane's evidence.
     financial={status:'HELD',reason:/^[A-Z0-9_]{1,100}$/.test(e?.message??'')?e.message:'BACKUP_PHASE_FAILED'};
    }
-   const remaining=hasRaw?(financial.status==='IDLE'?total:total-moneyLimit):0;
+   const spare=financial.status==='IDLE'?total:total-moneyLimit;
+   const reserve=hasLegacy&&(!hasRaw||spare>1)?1:0;
+   const remaining=hasRaw?spare-reserve:0;
    const raw=remaining>0&&io.now()+cost<=stop?rawBackupStep(g,{...deadline,backupLimit:remaining},rawDates):{status:hasRaw?'WAIT_UNTIL':'IDLE',copied:0,attempted:0};
+   let preservation=null;
+   if(hasLegacy&&spare>raw.attempted&&io.now()+cost<=stop&&check(g,'BACKUP',{})){
+    try{
+     let items=0;
+     for(let i=0;i<spare-raw.attempted&&io.now()+cost<=stop;i++){
+      const step=io.preserveLegacy(g,stop);
+      items+=step.items??0;preservation={...step,items};
+      if(step.status!=='RESUME'||!check(g,'BACKUP',{}))break;
+     }
+    }
+    catch(e){preservation={status:'HELD',reason:/^[A-Z0-9_]{1,80}$/.test(e?.message??'')?e.message:'LEGACY_READBACK'}}
+   }
    let archive=null;
    if(typeof io.archiveCandidate==='function'&&typeof io.prepareArchive==='function'&&io.now()+deadline.saveReserveMs+(cfg.backupStepCostMs??10000)<end){
     const m=io.archiveCandidate(g);
@@ -326,7 +341,7 @@ function _makeC45Unified734_(io,cfg,runtime){
      if(proof)archive={month:m.month,archived:io.archiveMonth(g,m.month,proof)===true};
     }
    }
-   return {status:'BACKUP',raw,financial,archive};
+   return {status:'BACKUP',raw,financial,archive,...(hasLegacy?{preservation}:{})};
   }
   if(event?.role!=='DISPATCH')return {status:'BLOCKED'};
   const gate=io.readGate(g);ok(gate?.verified===true&&num(gate.nextDue),'GATE');
@@ -433,6 +448,7 @@ function _makeC45IndexedState734_(io,cfg){
    // not an additional file, backup, or control property.
    const retained=before?.preflight??preflight;
    if(retained)b.preflight=retained;
+   if(before?.preservation)b.preservation=before.preservation;
    b.nextArchiveAt=Math.min(max,...i.months.filter(m=>m.summary.pending===0&&m.summary.rawPending===0&&m.summary.valuationPending===0).map(m=>Date.parse(m.month+'-01T00:00:00+09:00')).map(n=>{const d=new Date(n+9*3600000);return Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)-9*3600000;}));
    b.latest=summary.latest&&(!archived||summary.latest.date>=archived.date)?summary.latest:archived;
   }
