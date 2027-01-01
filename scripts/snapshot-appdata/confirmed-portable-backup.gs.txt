@@ -1376,13 +1376,8 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
      recovery.setsLeft--;visited.add(previous.sha);audit.historySets++;
      let historyIndex,historyPrev;
      try{
-      const f=backup.read(previous);
-      if(f?.name!==previous.name||typeof f.text!=='string'||f.text.length>2000000)throw Error('CONFIRMED_EVIDENCE_HISTORY');
-      const h=JSON.parse(f.text),hp=h?.payload;
-      if(h.sha!==previous.sha||io.hash(canonical(hp))!==previous.sha||hp?.schema!=='portfolio-evidence-set-v1'||hp.epoch!==cfg.epoch||
-         hp.readOnly!==true||!hp.continuation)throw Error('CONFIRMED_EVIDENCE_HISTORY');
-      historyPrev=hp.continuation.previousSetRef;
-      historyIndex=_confirmedEvidenceProofIndex734_(cfg,hp.continuation.proofIndex);
+      const page=_confirmedEvidenceHistoryPage734_(cfg,previous,backup,io.hash);
+      historyPrev=page.previous;historyIndex=page.index;
      }catch(err){
       if(err?.message==='CONFIRMED_EVIDENCE_BUDGET_DEFERRED')audit.historyDeferred=true;else audit.historyRejected++;
       break;
@@ -2085,4 +2080,17 @@ function _verifyJointCashBackupCloseout734_(cfg,v,backup,hash){
   expectedSource:v.source,components:a.components},backup,hash,null,date,true);
  if(restored.archiveSha!==a.archiveRef.sha||!same(restored.source,v.source))fail('EXTERNAL_ARCHIVE');
  return {archiveSha:restored.archiveSha,date,components:keys.length,readOnly:true};
+}
+
+// Shared by portable recovery and inactive migration. Never discover by name.
+function _confirmedEvidenceHistoryPage734_(cfg,ref,backup,hash){
+ const fail=()=>{throw Error('CONFIRMED_EVIDENCE_HISTORY')};
+ if(!/^[a-f0-9]{64}$/.test(ref?.sha)||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||
+   ref.name!=='portfolio-evidence-set-'+cfg.epoch+'-'+ref.sha+'.json')fail();
+ const f=backup.read(ref);
+ if(f?.name!==ref.name||typeof f.text!=='string'||f.text.length>2000000)fail();
+ const {payload:p,sha}=JSON.parse(f.text);
+ if(sha!==ref.sha||hash(_confirmedInputCanonical_(p))!==sha||p?.schema!=='portfolio-evidence-set-v1'||
+   p.epoch!==cfg.epoch||p.readOnly!==true||!p.continuation)fail();
+ return {previous:p.continuation.previousSetRef??null,index:_confirmedEvidenceProofIndex734_(cfg,p.continuation.proofIndex)};
 }

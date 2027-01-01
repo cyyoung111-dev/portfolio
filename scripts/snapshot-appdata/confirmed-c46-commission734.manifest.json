@@ -1,0 +1,189 @@
+{
+  "unit": "OwnerC46Inactive734.gs",
+  "sha256": "0fd81fe6ddd9e1b046b53d6cc8365189dda83069e2bc599e221bb87801aab0a1",
+  "declarations": [
+    {
+      "source": "confirmed-c46-native734.gs.txt",
+      "name": "_c46Commission734_",
+      "sha256": "cb1ac40e8a4a18667930ad68b3c795f52113af587f0cdbbdce423671614d03ee"
+    },
+    {
+      "source": "confirmed-c46-native734.gs.txt",
+      "name": "_c46RetainedHandoff734_",
+      "sha256": "5d1a8696e97f2c40923cb3f322fd7c18ecf72397351990298e3f0bb868b34830"
+    },
+    {
+      "source": "confirmed-c46-native734.gs.txt",
+      "name": "_c46NativeRouteStore734_",
+      "sha256": "f225bc69bbf7505048d3f79ec9bad32d6ddd1613c68184e85aa0ede1f3faee51"
+    },
+    {
+      "source": "confirmed-c46-native734.gs.txt",
+      "name": "_c46NativeProofPort734_",
+      "sha256": "13eb6f1b4425b7d9a279acb0588cce4b7fb9ab04e75a1186f12e2e098eedabdb"
+    },
+    {
+      "source": "confirmed-c46-native734.gs.txt",
+      "name": "_c46LocalPinMetadata734_",
+      "sha256": "64b915ceadc8ce5515ae68e3d91127526d87cfe80c4964e70f7d292bf54f6cf8"
+    },
+    {
+      "source": "confirmed-c46-native734.gs.txt",
+      "name": "_c46ReadRetained734_",
+      "sha256": "8565a06bc988d5d0aed39a88bb93a2e7a4ac0b3e4f750ff41d5a0f2088e44260"
+    },
+    {
+      "source": "confirmed-c46-native734.gs.txt",
+      "name": "_c46RetainedPreflight734_",
+      "sha256": "7aa75a1f4bce36fb23c4fb84e5d90298666673eb01d5a74870c31ef4b6763bf2"
+    },
+    {
+      "source": "confirmed-c46-common-lineage734.gs.txt",
+      "name": "_makeConfirmedInstalledOwnerPorts_",
+      "sha256": "6b376e5dbb3a19d5e4a990306653edf9e01186c446ea464e0ef3e1833c40cfd3"
+    },
+    {
+      "source": "confirmed-c46-common-lineage734.gs.txt",
+      "name": "_confirmedInstalledOwnerGasEnv734_",
+      "sha256": "37c3a0ea3f8b0f9e007a51cda1641affb50e195cf2e2a59fa018bd6e065c9dc9"
+    },
+    {
+      "source": "confirmed-c46-independent-lanes734.gs.txt",
+      "name": "_makeC46LineageAudit734_",
+      "sha256": "f63cf222b2b028c10f57e9a94694d83a095193c95be9000397698497937d9f5d"
+    },
+    {
+      "source": "confirmed-c46-independent-lanes734.gs.txt",
+      "name": "_c46JointComponentAudit734_",
+      "sha256": "346ee0e101b207dc666b86fb6d1be91498aab890c9d2c6a5ebe48e651e9bb189"
+    },
+    {
+      "source": "confirmed-c4-storage734.gs.txt",
+      "name": "_makeC4Storage734_",
+      "sha256": "5e516b96b0d8d4a7d5cc0715ad0adbcc186d2c6717a88d634c92291bbc43f98a"
+    },
+    {
+      "source": "confirmed-c4-storage734.gs.txt",
+      "name": "_makeC4GasStorageTransport734_",
+      "sha256": "898c41e2aad80807cf06771d98197f6f098e819ae987ae6d1c30f0b9a37e21b5"
+    },
+    {
+      "source": "confirmed-c4-storage734.gs.txt",
+      "name": "_c41Wire734_",
+      "sha256": "979b69d6441cb54af48e5ad8db10e523dbb6713cc30f23c0923dae283086aa28"
+    },
+    {
+      "source": "confirmed-c4-storage734.gs.txt",
+      "name": "_c46IdStore734_",
+      "sha256": "f5045813312ac5c25f96a2e3ff43316dede0dff9ab1fb513e80c3332d5e13276"
+    },
+    {
+      "source": "confirmed-c4-storage734.gs.txt",
+      "name": "_c46IdSeed734_",
+      "sha256": "bbe945e5d281211a4958a066d366c4f709f208d70b680d58ce852ba91fcfad2f"
+    },
+    {
+      "source": "confirmed-portable-backup.gs.txt",
+      "name": "_confirmedEvidenceHistoryPage734_",
+      "sha256": "ff0929cfbfbf3b935201f69a6b3a8197137bc097f73fca4fc62231d3e83645b7"
+    },
+    {
+      "source": "confirmed-portable-backup.gs.txt",
+      "name": "_confirmedEvidenceProofIndex734_",
+      "sha256": "947fbbf27fd84e346a3cba42b4a60e4f998e00744007c4ae752fbd2788b9fd6b"
+    },
+    {
+      "source": "confirmed-portable-backup.gs.txt",
+      "name": "_confirmedPortableEvidenceKind734_",
+      "sha256": "358af23d1a4f0998fbee35db149c399a2d32e218726a056ce19812a5694bd7be"
+    },
+    {
+      "source": "confirmed-portable-backup.gs.txt",
+      "name": "_confirmedPortableEvidenceBody734_",
+      "sha256": "824dbe8a9e7cdfcc194738619247e3ff4e657624dfca4535c6c9c824452f8d12"
+    },
+    {
+      "source": "confirmed-portable-backup.gs.txt",
+      "name": "_confirmedEvidenceReceiptBinding734_",
+      "sha256": "60647bec185bbddf99eb9e1fcc594a3459ddbbd0648bbfd6ec04c8eb8cb0ed3a"
+    },
+    {
+      "source": "confirmed-portable-backup.gs.txt",
+      "name": "_confirmedEvidenceReceiptOnly734_",
+      "sha256": "b76c1c67c0c0c35b4c1c75ae6af58b5b48dc42e508aa31bfd9f4f1c07762f995"
+    },
+    {
+      "source": "confirmed-portable-backup.gs.txt",
+      "name": "_confirmedEvidenceReceiptKind734_",
+      "sha256": "4221a5d38c455970ef9f417f7d4e92ffd0fad19d325e10470b6262a2f4dda00e"
+    },
+    {
+      "source": "confirmed-portable-backup.gs.txt",
+      "name": "_confirmedStandaloneEvidenceKind734_",
+      "sha256": "ab7fb1501a43c1f12e3b1edc4ea0fa8d3cc9208477d3ed7ad7aaa73d7b058932"
+    },
+    {
+      "source": "confirmed-portable-backup.gs.txt",
+      "name": "_confirmedCanonicalEvidenceRefSet734_",
+      "sha256": "86939ba78ae516401351fccda79503c83ae834839c203f5be90389ca8b4bac5d"
+    },
+    {
+      "source": "confirmed-portable-backup.gs.txt",
+      "name": "_confirmedOwnerEvidenceTargets734_",
+      "sha256": "5762506b6f2f613052b9b82bec887e3adfac2ebacf33d642e0e31537165adca8"
+    },
+    {
+      "source": "confirmed-installed-owner-ports.gs.txt",
+      "name": "_confirmedBackupMarketReceiptResolver734_",
+      "sha256": "1b29fba16512d189c8805de06c7e5b00e80b81d7947a2c3998f66972944ddd13"
+    },
+    {
+      "source": "confirmed-installed-owner-ports.gs.txt",
+      "name": "_confirmedBackupCollectionPointers734_",
+      "sha256": "bd740cb6d60bafe3376a6805bfa683019bd3dc11569e9422116098e024dc158c"
+    },
+    {
+      "source": "confirmed-installed-owner-ports.gs.txt",
+      "name": "_ownerReadAppDataMetadata734_",
+      "sha256": "14bc15c1460f6950d5a7f1e346134092612c683734b2a15d31c86a2663aaac0b"
+    },
+    {
+      "source": "confirmed-installed-owner-ports.gs.txt",
+      "name": "_ownerControlEnvelopeGasRead734_",
+      "sha256": "778f448abb1e92aaa9d9734fa8367f1b22e5ddb666b187a943c411a66e58ecfd"
+    },
+    {
+      "source": "confirmed-installed-owner-ports.gs.txt",
+      "name": "_withConfirmedScheduledUserLock734_",
+      "sha256": "66fdd988514bb65308cfc097ddf514b02c70f8d393c3f4ad92f38c94a3d18dcb"
+    },
+    {
+      "source": "confirmed-installed-owner-ports.gs.txt",
+      "name": "_ownerAppDataEnvelopeCodec734_",
+      "sha256": "507878f7558c0c4ce68ee4b29390c3d15c9cc5e7085b8cfa76247902e222c9c5"
+    },
+    {
+      "source": "confirmed-installed-owner-ports.gs.txt",
+      "name": "_ownerControlEnvelopeName734_",
+      "sha256": "05b414b7592e732dc82b3f8b960ca289564c73e054c5e8c9dd0af84bfd0db75e"
+    }
+  ],
+  "external": [
+    "_approvedPublicationRecord734_",
+    "_archiveKbOriginalBinding734_",
+    "_c46NativeScheduled734_",
+    "_c46NativeTerms734_",
+    "_confirmedC15GasPorts734_",
+    "_confirmedC15OwnerState734_",
+    "_confirmedC15Role734_",
+    "_confirmedInputCanonical_",
+    "_confirmedLegacyExclusionValid_",
+    "_jointRollingCalendar734_",
+    "_makeConfirmedC15Adapter734_",
+    "_pinJointScheduledArtifact734_",
+    "_readJointCashRecord734_",
+    "_snapshotGasOwnerTriggerInventory_",
+    "_verifyDec18PolicyRecord734_",
+    "_verifyIndependentSnapshotRows_"
+  ]
+}

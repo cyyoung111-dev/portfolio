@@ -337,3 +337,65 @@ test('durable retained local fallback resumes exact originals across page bounda
  const r=run(false);assert.equal(r.metrics.rawReads,0);assert.equal(r.counts.localWaiting,0);assert.equal(r.counts.waiting,10);
  f.meta.get(f.raw[0].id).version='9';assert.equal(run(false).metrics.rawReads,1);
 });
+
+function previousSet(f,groups,previousSetRef=null){
+ const proofIndex=f.x._confirmedEvidenceProofIndex734_(cfg,null,groups);
+ const payload={schema:'portfolio-evidence-set-v1',epoch:cfg.epoch,readOnly:true,continuation:{proofIndex,previousSetRef}};
+ const sha=f.h(payload),id=sha.slice(0,24),name='portfolio-evidence-set-'+cfg.epoch+'-'+sha+'.json';
+ f.external.set(id,{name,text:f.c({sha,payload})});return {name,id,sha};
+}
+test('commission history 2 current + 36 historical pins, bounded resume, no history sweep on warm review',()=>{
+ const {run,f,g}=handoff({width:10,negative:true,limit:344});
+ const prior=previousSet(f,f.groups),current=previousSet(f,f.groups.slice(0,2),prior);
+ f.e.checkpointRef=current;
+ for(let i=0;i<5;i++){const r=run();assert.ok(r.metrics.historySets<=4&&r.metrics.historyGroups<=8)}
+ const staged=f.stats(),r=run(false);
+ console.log({staged,final:f.stats(),metrics:r.metrics});
+ assert.equal(r.counts.archiveMatched,38);assert.equal(r.metrics.historySets,0);assert.equal(r.metrics.rawReads+r.metrics.receiptReads,0);
+ const rev=g.route.read().revision;assert.equal(run().status,'UNCHANGED');assert.equal(g.route.read().revision,rev);
+ f.external.get(f.groups[10].files[0].ref.id).version='999';
+ assert.equal(run(false).counts.waiting,1);
+});
+test('commission history bounded four-link resume, damaged and absent predecessor cannot certify coverage',()=>{
+ const {run,f}=handoff({n:2,width:2});
+ let p=previousSet(f,[f.groups[1]]);
+ for(let i=0;i<5;i++)p=previousSet(f,[f.groups[0]],p);
+ f.e.checkpointRef=p;
+ assert.equal(run().metrics.historySets,4);assert.equal(run().counts.archiveMatched,2);
+ const changed=previousSet(f,[f.groups[0]],p);f.e.checkpointRef=changed;
+ f.external.get(p.id).text='{}';assert.throws(()=>run(),/HISTORY/);
+ f.external.delete(p.id);assert.throws(()=>run(),/HISTORY/);
+ f.e.checkpointRef=previousSet(f,[f.groups[0]]);assert.equal(run().counts.waiting,1);
+});
+test('commission native C15 CLEAN mismatch, absent route, inactive seed, actual CAS retry and expiry',()=>{
+ const f=retainedFixture({n:1,width:1}),g=fixture(),{x,db,key,c}=g;
+ for(const n of ['confirmed-c-process734-c15','confirmed-c15-source-frontier734'])vm.runInContext(load(n),x);
+ const now=Date.now(),until=now+300000,legacy={...cfg,triggers:{runConfirmedC15Dispatcher734:{uid:'d'},runConfirmedPortableBackup2230:{uid:'b'}}};
+ const config={...cfg,epoch:'candidate_734_test',idBinding:{schema:'C46_FIXED_ID_V2',seedSha:f.h([])},verifierSha:f.io.verifierSha};
+ const root='confirmed_install_'+cfg.epoch+'_',input='confirmed_input_v1_'+cfg.epoch+'_';
+ const put=(k,v)=>db.set(root+k,c(v)),ref=n=>({sha:hash(n)}),head={input:{seq:16}},plan={targetSha:hash('target'),target:g.triggers};
+ const a={ref:ref('approval'),workRef:ref('work'),registryRef:ref('registry'),active:ref('plan'),activation:ref('activation'),consumerSha:hash('consumer'),expiresAt:until};
+ const grant={scope:'C46_INACTIVE_RETAINED_ONLY',ownerApproved:true,approvalReceipt:'fixture',approvalSha:a.ref.sha,workSha:a.workRef.sha,headSha:f.h(head),roles,config,inventory:[],approvedAt:now-5,until};
+ db.set('confirmed_install_config_v1',c(legacy));db.set(input+'head',c(head));
+ put('renew_uid_734',{uid:'c'});put('control_ref',ref('control'));put('c15_owner_approval_ref',a.ref);put('c15_work_ref',a.workRef);put('c15_registry_ref',a.registryRef);
+ put('market_source_plan_ref',a.active);put('rolling_domestic_activation_'+a.active.sha,a.activation);
+ put('renew_receipt_734',{outcome:'RENEWED',triggerVerified:true,mode:'CONFIRMED',operatingSchedules:2,controlSha:hash('control'),sourceGeneration:16,expiresAt:until});
+ put('c15_projection_v1',{headSha:f.h(head),registryDigest:f.h(legacy.triggers),targetSha:plan.targetSha,consumerSha:a.consumerSha,sourceGeneration:16,sourceSha:hash('source'),changeVersion:1,expiresAt:until});
+ const owner={evidenceRegistryVersion:'COMMON_REFERENCE_CALENDAR_V1',withVerifiedReadFence:fn=>fn(),readBackupEvidenceCapture:()=>({...f.e,roots:[],controlChanged:()=>false}),readBackupPolicy:()=>({folderId:cfg.externalFolderId}),openExternalBackup:()=>f.io.backup};
+ x._confirmedInstalledOwnerGasEnv734_=()=>({hash,now:Date.now});x._makeConfirmedInstalledOwnerPorts_=()=>({ownerIo:owner});
+ x._confirmedC15OwnerState734_=()=>({approval:a,plan,controlSha:hash('control'),controlUntil:until});
+ x._readJointCashRecord734_=()=>grant;
+ const io=x._confirmedC15GasPorts734_(legacy,plan,{hash}),pointerSha=x._makeConfirmedC15Adapter734_(legacy,plan,io).pointers(io.batch(root+'c15_due_v1'));
+ const body={state:'CLEAN',generation:1,version:1,pointerSha,expiresAt:until,view:{auditAt:until}};
+ Object.assign(x.Utilities,{DigestAlgorithm:{SHA_256:1},Charset:{UTF_8:1},computeDigest:(_,t)=>Array.from(Buffer.from(hash(t),"hex"))});
+ const run=x._c46Commission734_;
+ assert.equal(run().status,'C15_RECONCILE_REQUIRED');
+ put('c15_due_v1',{body,sha:f.h(body)});assert.equal(run().status,'COMMISSION_GRANT_REQUIRED');
+ put('c46_release_ref',ref('grant'));assert.equal(run().status,'INACTIVE_ROUTE_NOT_PROVISIONED');
+ g.state.busy=true;assert.throws(()=>run('SEED'),/ROUTE_ACK/);assert.equal(db.has(key),false);
+ g.state.busy=false;assert.equal(run('SEED').status,'INACTIVE_READY');
+ const writes=g.state.writes;assert.equal(run('SEED').status,'INACTIVE_READY');assert.equal(g.state.writes,writes);
+ x._c46LocalPinMetadata734_=f.io.metadata;assert.equal(run('VERIFY').counts.archiveMatched,1);
+ put('c15_change_epoch',1);assert.equal(run().status,'C15_RECONCILE_REQUIRED');db.delete(root+'c15_change_epoch');
+ grant.until=now-1;assert.throws(()=>run('ADVANCE'),/GRANT/);assert.equal(x._c46NativeRouteStore734_(config,roles).read().mode,'LEGACY');
+});

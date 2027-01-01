@@ -164,3 +164,79 @@ for final checks. Even without overhead the remaining 150s implies under
 Do not proceed if measured budget is insufficient. No claim of live fit.
 The prior 17 aggregate, 37 archived and 38 pending are not joined without
 exact IDs. No 2027 FX contract inferred.
+
+## 2027-01-01 12:27 KST — inactive commissioning from ab04281
+
+**Not cleared for live cutover.** No live access in this review. The reported
+10:57 KST 14.285s inspection identified 38 unique pending receipts, 2 exact
+current matches in one group of 74 objects, 36 unknown. Source 16, snapshot
+25, three C15 roles and no pending Writer were observed then. Neither that
+lease nor the old aggregate counts authorize this candidate.
+
+From scripts/snapshot-appdata, generate and compare locally only:
+
+    node confirmed-c46-commission734.mjs | diff - confirmed-c46-commission734.manifest.json
+    node confirmed-c46-commission734.mjs --source | sha256sum
+    node --test --test-name-pattern='commission |durable retained|bounded retained|812 .*history|812 .*predecessor' confirmed-{c46-native734,c46-business734,regular-operations}.test.mjs
+
+The single private OwnerC46Inactive734.gs unit embeds the common owner registry,
+immutable ID transport and verifier in lexical scope. No callback replacement,
+C15 global factory swap, duplicate Writer, separate backup or detached approval
+database. Its SHA and exact declaration sources are in the adjacent manifest.
+External references are a conservative static list, not verified server hashes.
+Scheduled C46 business/terms functions and write paths in the private owner
+factory are dormant and not called. Verify all reachable C15 declarations
+against private server copies before installation. Do not install entire source
+files. The C15 source refactor shares the history page validator in repository
+tests, but updating the live C15 cycle is unnecessary for this private unit.
+
+### Owner gates for a later separately authorized operation
+
+1. Check actual script SHA, restore copies and consumer binding, current owner
+   grant, approval expiry and role UIDs. Run private _ownerC46Inactive734_('INSPECT')
+   only with new permission. CLEAN is insufficient. The real adapter's pointers,
+   due digest, expiry and auditAt must agree. On C15_RECONCILE_REQUIRED let the
+   existing natural dispatcher reconcile and re-read. Never synthesize a claim,
+   reset due or assume why the 10:57 observation failed. Inspect a persistent
+   hold under existing C15 recovery policy before proceeding.
+2. Owner must independently review and pin one immutable c46-release-734 record
+   via the existing c46_release_ref. No grant issuer here. Scope
+   C46_INACTIVE_RETAINED_ONLY, ownerApproved, approvalReceipt, approvedAt, until
+   within the current C15 limit, approvalSha/workSha/headSha, roles, config
+   (distinct candidate epoch, verifier and release digests, same backup folder,
+   fixed ID V2) and exhaustive owner-reviewed namespace inventory whose canonical
+   digest equals idBinding.seedSha. No implicit empty inventory. For large existing
+   shards requiring preassigned seedPage input, provision verified pages separately
+   or stop. No fresh FX permissions or authority extension inferred.
+3. SEED under explicit metadata permission only. Prevalidate the inventory and
+   initialize missing identical ID buckets under the existing script lock,
+   then publish the single LEGACY route last. Partial identical seed can resume.
+   Changed grant needs explicit replaces matching the previous release SHA,
+   same scope and newer owner approval. ADVANCE performs one retained page.
+   VERIFY independently verifies the entire retained inventory and returns
+   counts only. Repeat ADVANCE for outstanding slices under the same valid
+   permit. This is a resumable private operation, not a new periodic task.
+4. Current proof wins. Walk at most four authenticated predecessor sets and
+   eight relevant groups per slice, with no name search. Persist continuation
+   and exact groups only via the private route. New checkpoint invalidates
+   historical links. Every review still verifies exact physical versions,
+   local identity and manifest edges. Missing/ambiguous data cannot count as
+   verified. The synthetic two-current-plus-36 fixture used 344 RAW, five
+   staging pages, 38 receipt reads, 70 local batches, 108 external version
+   batches and 48 envelope reads. Final verification used zero receipt/RAW
+   media reads, 65 local and 106 external batches and one current envelope.
+   Neither HTTP time nor actual 36 matches can be inferred from that model.
+5. RETAINED_VERIFIED is only an input to the existing common review. A real
+   owner-provided nativeOwner projection/section and restoration proofs, exact
+   historical lineage, authorized policy, binding and rollback plus financial,
+   control and source ports are still required by _makeC46GasCommonCandidate734_.
+   No authenticated deployment inputs were supplied here. No unattended
+   invocation has been installed. Do not switch on this artifact alone.
+   After separate review require matching reviewPreflight, prepareVerified,
+   checkCutover, frozen original roles, no claims or uncertain effects, DRAIN,
+   independently verified active release pin and ACTIVATE under fresh authority.
+   Otherwise stay LEGACY. Before activation revert only verified metadata by
+   exact CAS, preserve all ID reservations, receipts and original back-ups,
+   remove the isolated unit only after disconnection. After any candidate effect
+   use the existing approved rollback and continuity proofs. Never restore a
+   stale financial head or relaunch an uncertain Writer.

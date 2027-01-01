@@ -736,3 +736,28 @@ test('durable retained native REVIEW and advance use fixed ID storage, no grant 
  assert.equal(native.advanceRetained().counts.resultOnly,1);
  assert.equal(native.advanceRetained().status,'UNCHANGED');assert.equal(reads,1);assert.equal(stats.creates.length,2);
 });
+
+test('commission private unit preserves global C15 declarations and cannot self-provision',async()=>{
+ const {commissionUnit}=await import('./confirmed-c46-commission734.mjs');
+ const {x,db,legacy,c,h,now}=setup(),{text,manifest}=commissionUnit(),root='confirmed_install_'+legacy.epoch+'_';
+ const key='portfolio_c46_operating_route_v1';db.delete(key);
+ const old=x._makeConfirmedInstalledOwnerPorts_,inventory=x._snapshotGasOwnerTriggerInventory_();
+ vm.runInContext(load('confirmed-c-process734-c15'),x);
+ vm.runInContext(load('confirmed-c15-source-frontier734'),x);
+ const plan={target:inventory,targetSha:h('target')},a={ref:{sha:h('approval')},workRef:{sha:h('work')},registryRef:{sha:h('registry')},
+  active:{sha:h('plan')},activation:{sha:h('activation')},consumerSha:h('consumer'),expiresAt:now+120000};
+ const ctrl=h('control'),head=JSON.parse(db.get('confirmed_input_v1_'+legacy.epoch+'_head'));
+ const put=(k,v)=>db.set(root+k,c(v));
+ put('control_ref',{sha:ctrl});put('renew_uid_734',{uid:'control'});put('market_source_plan_ref',a.active);
+ put('rolling_domestic_activation_'+a.active.sha,a.activation);put('c15_owner_approval_ref',a.ref);put('c15_work_ref',a.workRef);put('c15_registry_ref',a.registryRef);
+ put('renew_receipt_734',{outcome:'RENEWED',mode:'CONFIRMED',triggerVerified:true,operatingSchedules:2,controlSha:ctrl,expiresAt:a.expiresAt,sourceGeneration:1});
+ put('c15_projection_v1',{sourceGeneration:1,headSha:h(head),registryDigest:h(legacy.triggers),targetSha:plan.targetSha,consumerSha:a.consumerSha,sourceSha:h('source'),changeVersion:1,expiresAt:a.expiresAt});
+ db.delete(root+'c46_release_ref');
+ x._confirmedC15OwnerState734_=(_env,_legacy,ports)=>{
+  assert.equal(ports.ownerIo.evidenceRegistryVersion,'COMMON_REFERENCE_CALENDAR_V1');
+  return {plan,approval:a,controlSha:ctrl,controlUntil:a.expiresAt};
+ };
+ vm.runInContext(text,x);assert.equal(hash(text),manifest.sha256);assert.equal(x._makeConfirmedInstalledOwnerPorts_,old);
+ assert.equal(x._ownerC46Inactive734_().status,'C15_RECONCILE_REQUIRED');
+ assert.throws(()=>x._ownerC46Inactive734_('ACTIVATE'),/SCOPE/);assert.equal(db.has(key),false);
+});

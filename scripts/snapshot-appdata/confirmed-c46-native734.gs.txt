@@ -461,13 +461,52 @@ function _c46RetainedPreflight734_(cfg,e,io){
   ok(hex(sha)&&sha===ref.sha&&sha===h(p)&&p.schema===schema&&p.epoch===cfg.epoch&&p.readOnly===true,'ARCHIVE_HASH');
   return p;
  }
+ let history=null;
  if(checkpoint&&permitted()){
   ok(checkpoint.name==='portfolio-evidence-set-'+cfg.epoch+'-'+checkpoint.sha+'.json'&&/^[A-Za-z0-9_-]{15,180}$/.test(checkpoint.id),'CHECKPOINT');
   const p=envelope(checkpoint,'portfolio-evidence-set-v1'),proof=_confirmedEvidenceProofIndex734_(cfg,p.continuation?.proofIndex);
-  const selectedGroups=[],unique=new Map();
-  for(const w of proof?.groups??[]){
-   const hits=w.receipts.filter(x=>seen.has(tuple(x.jobSha,x.ref)));
+  const selectedGroups=[],unique=new Map(),current=proof?.groups??[];
+  const missing=new Set(seen.keys()),key=x=>tuple(x.jobSha,x.ref);
+  for(const w of current)for(const x of w.receipts)missing.delete(key(x));
+  // Cached links are admissible only from the private anchor, for this exact
+  // checkpoint. Still revalidate physical versions and local identities below.
+  const saved=trusted&&same(io.prior.checkpoint??null,checkpoint)?io.prior.history:null;
+  const oldGroups=new Map(),pick=(w,needed)=>{
+   const hits=w.receipts.filter(x=>needed.has(key(x)));
+   if(!hits.length)return;
+   const prior=oldGroups.get(w.member.sha);
+   ok(!prior||same(prior,w),'HISTORY_CONFLICT');
+   oldGroups.set(w.member.sha,w);
+   for(const x of hits)missing.delete(key(x));
+  };
+  for(const w of saved?.groups??[])pick(w,missing);
+  let link=saved?saved.next:p.continuation?.previousSetRef??null;
+  const visited=new Set(saved?.visited??[checkpoint.sha]);
+  let sets=0,groups=0;
+  while(missing.size&&link&&sets<4&&groups<8&&permitted()&&io.now()<io.until-45000){
+   ok(!visited.has(link.sha)&&visited.size<512,'HISTORY_CYCLE');
+   metrics.externalReads++;sets++;
+   const page=_confirmedEvidenceHistoryPage734_(cfg,link,backup,e.hash);
+   const needed=new Set(missing),claimed=new Set();
+   let incomplete=false;
+   for(const w of page.index?.groups??[]){
+    const hits=w.receipts.filter(x=>needed.has(key(x)));
+    if(!hits.length)continue;
+    for(const x of hits){ok(!claimed.has(key(x)),'HISTORY_AMBIGUOUS');claimed.add(key(x))}
+    if(groups>=8){incomplete=true;break}
+    groups++;pick(w,needed);
+   }
+   if(incomplete)break;
+   visited.add(link.sha);link=page.previous;
+  }
+  history={visited:[...visited],next:missing.size?link:null,groups:[...oldGroups.values()]};
+  metrics.historySets=sets;metrics.historyGroups=groups;
+  const selected=new Set();
+  for(const w of [...current,...history.groups]){
+   const hits=w.receipts.filter(x=>seen.has(tuple(x.jobSha,x.ref))&&
+    (current.includes(w)||!selected.has(key(x))));
    if(!hits.length)continue;
+   for(const x of hits)selected.add(key(x));
    for(const f of w.files){
     ok((!externalIds.has(f.ref.id)||externalIds.get(f.ref.id)===c(f))&&(!externalNames.has(f.ref.name)||externalNames.get(f.ref.name)===f.ref.id),'EXTERNAL_COLLISION');
     externalIds.set(f.ref.id,c(f));externalNames.set(f.ref.name,f.ref.id);
@@ -614,7 +653,7 @@ function _c46RetainedPreflight734_(cfg,e,io){
   return {...row,localStatus,archiveProofSha:matched.get(k)??null,
    status:localStatus!=='WAIT'&&matched.has(k)?'VERIFIED':'WAIT'};
  });
- const audit={projectId:cfg.projectId,epoch:cfg.epoch,verifierSha:io.verifierSha,pages:audits,cursor:last,
+ const audit={projectId:cfg.projectId,epoch:cfg.epoch,checkpoint:checkpoint??null,history,verifierSha:io.verifierSha,pages:audits,cursor:last,
   receipts:rows.filter(r=>r.type!=='UNKNOWN'&&receiptMeta.has(r.ref.id)).map(r=>({...r,stamp:receiptMeta.get(r.ref.id)}))};
  const dependencySha=h([cfg.projectId,cfg.epoch,io.verifierSha,rows,[...receiptMeta].sort(),local.map(x=>[x.ref,meta.get(x.ref.id)??null,verified.get(x.ref.id)??null])]);
  ok(stable()&&permitted(),'DRIFT');
@@ -641,7 +680,7 @@ function _c46RetainedHandoff734_(legacy,cfg,route,open){
   const scope=h(['C46_RETAINED_V1',legacy.projectId,legacy.epoch,cfg.epoch,cfg.candidateSha,io.verifierSha,cfg.idBinding]);
   const current=()=>io.now()<io.until&&io.permit()===true;
   const grant=s.retainedPermit;
-  const local=()=>advance&&s.mode==='LEGACY'&&s.binding===null&&s.schema==='C46_SINGLE_ROUTE_V1'&&
+  const local=()=>advance&&(!io.localGuard||io.localGuard()===true)&&s.mode==='LEGACY'&&s.binding===null&&s.schema==='C46_SINGLE_ROUTE_V1'&&
    Object.keys(s.claims).length===0&&grant?.purpose==='C46_RETAINED_CACHE_ONLY'&&grant.scope===scope&&
    Number.isSafeInteger(grant.from)&&Number.isSafeInteger(grant.until)&&grant.from<=io.now()&&io.now()<Math.min(grant.until,io.until)&&
    c(route.read())===c(s);
@@ -676,8 +715,16 @@ function _c46RetainedHandoff734_(legacy,cfg,route,open){
   function load(i){return slots[i]?get(slots[i].ref,h(parts[i])):null}
   if(!advance){
    const prior={epoch:legacy.epoch,projectId:legacy.projectId,verifierSha:io.verifierSha,receipts:[],pages:[]};
+   const recovered=[];
    for(let i=0;i<parts.length;i++){
-    const a=load(i);if(a){prior.receipts.push(...a.receipts);prior.pages.push(...a.pages)}
+    const a=load(i);if(a){
+     prior.receipts.push(...a.receipts);prior.pages.push(...a.pages);
+     if(a.history&&c(a.checkpoint)===c(e.checkpointRef))recovered.push(a.history);
+    }
+   }
+   if(recovered.length===parts.length&&recovered.every(a=>!a.next)){
+    prior.checkpoint=e.checkpointRef;
+    prior.history={groups:recovered.flatMap(a=>a.groups),next:null,visited:[e.checkpointRef.sha]};
    }
    return _c46ReadRetained734_(legacy,e,{...io,prior,priorSha:h(prior)});
   }
@@ -693,7 +740,7 @@ function _c46RetainedHandoff734_(legacy,cfg,route,open){
   ok(current()&&local()&&io.stable()===true&&current()&&local(),'CHANGED');
   if(prior&&c(prior)===c(report.audit))return {...out,status:'UNCHANGED'};
   const key=h(parts[i]);
-  slots[i]={key,ref:put(key,report.audit),pending:report.counts.localWaiting>0&&report.metrics.rawReads===io.maxRaw};
+  slots[i]={key,ref:put(key,report.audit),pending:!!report.audit.history?.next||report.counts.localWaiting>0&&report.metrics.rawReads===io.maxRaw};
   const waiting=report.counts.localWaiting>0&&report.metrics.rawReads>=io.maxRaw&&report.audit.cursor!==prior?.cursor;
   const retainedRef=put('INDEX',{slots,next:waiting?i:(i+1)%parts.length});
   ok(current()&&route.pin({until:Math.min(grant.until,io.until)})&&io.stable()===true&&current()&&route.cas(s,{...s,revision:s.revision+1,retainedRef},local)&&
@@ -701,4 +748,97 @@ function _c46RetainedHandoff734_(legacy,cfg,route,open){
   return {...out,status:'CHECKPOINTED'};
  }
  return {run};
+}
+
+// Owner-only commissioning uses the existing private release pin before a
+// prepared binding exists. It cannot DRAIN, issue approvals or execute work.
+function _c46Commission734_(action='INSPECT',page){
+ const c=_confirmedInputCanonical_,env=_confirmedInstalledOwnerGasEnv734_(),h=v=>env.hash(c(v));
+ const ok=(v,k)=>{if(!v)throw Error('C46_COMMISSION_'+k)};
+ const props=PropertiesService.getScriptProperties(),all=props.getProperties();
+ const key='portfolio_c46_operating_route_v1',legacy=JSON.parse(all.confirmed_install_config_v1||'null');
+ ok(['INSPECT','SEED','ADVANCE','VERIFY'].includes(action)&&legacy?.projectId===ScriptApp.getScriptId(),'SCOPE');
+ const root='confirmed_install_'+legacy.epoch+'_',read=k=>JSON.parse(all[root+k]||'null');
+ const ports=_makeConfirmedInstalledOwnerPorts_(env),owner=ports.ownerIo;
+ ok(owner.evidenceRegistryVersion==='COMMON_REFERENCE_CALENDAR_V1','REGISTRY');
+ const inventory=_snapshotGasOwnerTriggerInventory_(),live=_confirmedC15OwnerState734_(env,legacy,ports,inventory);
+ const io=_confirmedC15GasPorts734_(legacy,live.plan,{hash:env.hash,firstBatch:()=>all});
+ const view=io.batch(root+'c15_due_v1'),due=JSON.parse(view.raw||'null'),b=due?.body,a=live.approval;
+ const roles={DISPATCH:legacy.triggers.runConfirmedC15Dispatcher734.uid,BACKUP:legacy.triggers.runConfirmedPortableBackup2230.uid,CONTROL:read('renew_uid_734')?.uid};
+ const now=env.now();
+ ok(view.pending===false&&view.head&&view.renewalVerified&&live.controlSha===view.controlSha&&
+   a.ref.sha===view.approval?.sha&&a.consumerSha===view.consumerSha&&a.expiresAt>now&&live.controlUntil>now&&
+   c(view.active)===c(a.active)&&c(view.activation)===c(a.activation)&&view.registrySha===live.plan.targetSha&&
+   c(read('c15_work_ref'))===c(a.workRef)&&a.workRef?.sha&&c(read('c15_registry_ref'))===c(a.registryRef),'LIVE');
+ const exact=b?.state==='CLEAN'&&b.version===1&&Number.isSafeInteger(b.generation)&&b.generation>0&&
+   io.bytes(view.raw)<=8192&&due.sha===h(b)&&b.pointerSha===_makeConfirmedC15Adapter734_(legacy,live.plan,io).pointers(view)&&
+   Number.isSafeInteger(b.expiresAt)&&b.expiresAt>now&&Number.isSafeInteger(b.view?.auditAt)&&b.view.auditAt>now;
+ if(!exact)return {status:'C15_RECONCILE_REQUIRED',activationAuthorized:false};
+ const pin=read('c46_release_ref');
+ if(!pin)return {status:'COMMISSION_GRANT_REQUIRED',activationAuthorized:false};
+ const rec=_readJointCashRecord734_(env,legacy,pin,'c46-release-734'),cfg=rec.config;
+ ok(rec.scope==='C46_INACTIVE_RETAINED_ONLY'&&rec.ownerApproved===true&&typeof rec.approvalReceipt==='string'&&
+   rec.approvalReceipt.trim()&&rec.approvalSha===a.ref.sha&&rec.workSha===a.workRef.sha&&rec.headSha===h(view.head)&&
+   c(rec.roles)===c(roles)&&cfg.integration==='C46'&&cfg.commonConnection===true&&cfg.projectId===legacy.projectId&&
+   cfg.epoch!==legacy.epoch&&/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch)&&cfg.idBinding?.schema==='C46_FIXED_ID_V2'&&
+   [cfg.verifierSha,cfg.candidateSha,cfg.idBinding.seedSha].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))&&
+   Number.isSafeInteger(rec.approvedAt)&&rec.approvedAt>0&&rec.approvedAt<=now&&Number.isSafeInteger(rec.until)&&
+   rec.until>now&&rec.until<=a.expiresAt,'GRANT');
+ const route=_c46NativeRouteStore734_(cfg,roles);
+ const scope=h(['C46_RETAINED_V1',legacy.projectId,legacy.epoch,cfg.epoch,cfg.candidateSha,cfg.verifierSha,cfg.idBinding]);
+ const permit={scope,purpose:'C46_RETAINED_CACHE_ONLY',from:rec.approvedAt,until:rec.until,releaseSha:pin.sha};
+ const initial={schema:'C46_SINGLE_ROUTE_V1',mode:'LEGACY',binding:null,claims:{},revision:0,projectId:cfg.projectId,
+  epoch:cfg.epoch,candidateSha:cfg.candidateSha,roles,retainedPermit:permit};
+ const bound=()=>env.now()<Math.min(rec.until,live.controlUntil,view.renewalUntil,b.expiresAt,b.view.auditAt)&&
+  ['control_ref','c15_owner_approval_ref','c46_release_ref','c15_work_ref','c15_due_v1','c15_registry_ref'].every(k=>
+   props.getProperty(root+k)===(all[root+k]??null))&&
+  props.getProperty('confirmed_input_v1_'+legacy.epoch+'_pending')===null&&
+  props.getProperty('confirmed_input_v1_'+legacy.epoch+'_head')===all['confirmed_input_v1_'+legacy.epoch+'_head'];
+ ok(bound(),'STALE');
+ if(!all[key]){
+  if(action!=='SEED')return {status:'INACTIVE_ROUTE_NOT_PROVISIONED',activationAuthorized:false};
+  // Exact pre-reviewed namespace inventory. Never issue another ID or
+  // create immutable content while provisioning the passive route.
+  const t=_makeC4GasStorageTransport734_({...cfg,idBinding:undefined},_c46NativeProofPort734_(cfg));
+  const seeds=_c46IdSeed734_(cfg,rec.inventory,t);
+  const expected={...all};
+  ok(c(_snapshotGasOwnerTriggerInventory_())===c(inventory),'UID_DRIFT');
+  io.tryLock(()=>{
+   ok(bound()&&c(props.getProperties())===c(all),'RACE');
+   for(const [k,v] of Object.entries(seeds))ok(all[k]===undefined||all[k]===v,'SEED_CONFLICT');
+   for(const [k,v] of Object.entries(seeds)){
+    if(all[k]===undefined)props.setProperty(k,v);
+    expected[k]=v;
+   }
+   ok(bound()&&c(props.getProperties())===c(expected),'SEED_ACK');
+   try{props.setProperty(key,c(initial))}catch(err){if(props.getProperty(key)!==c(initial))throw err}
+   return true;
+  });
+  ok(props.getProperty(key)===c(initial),'ROUTE_ACK');
+ }
+ let state=route.read();
+ if(action==='SEED'&&state.mode==='LEGACY'&&state.binding===null&&c(state.claims)==='{}'&&
+    state.retainedPermit?.purpose===permit.purpose&&state.retainedPermit.scope===scope&&
+    state.retainedPermit.releaseSha!==pin.sha&&rec.replaces===state.retainedPermit.releaseSha&&
+    rec.approvedAt>state.retainedPermit.from){
+  ok(route.pin({until:Math.min(rec.until,live.controlUntil)})&&route.cas(state,
+    {...state,revision:state.revision+1,retainedPermit:permit},bound),'RENEWAL_RACE');
+  state=route.read();
+ }
+ ok(state.mode==='LEGACY'&&state.binding===null&&c(state.roles)===c(roles)&&c(state.retainedPermit)===c(permit)&&
+   c(state.claims)==='{}'&&bound(),'ROUTE');
+ if(action==='INSPECT'||action==='SEED')return {status:'INACTIVE_READY',activationAuthorized:false};
+ const cap=owner.withVerifiedReadFence(()=>owner.readBackupEvidenceCapture()),policy=owner.withVerifiedReadFence(()=>owner.readBackupPolicy());
+ ok(policy.folderId===cfg.externalFolderId&&!cap.controlChanged()&&bound(),'STORE');
+ const pins=v=>h([v.checkpointRef??null,v.pendingMarketReceipts.map(c).sort(),v.roots.map(c).sort()]);
+ const digest=pins(cap);
+ const cache=_c46RetainedHandoff734_(legacy,cfg,route,(guard,generation)=>{
+  const proof={..._c46NativeProofPort734_(cfg),generation:()=>generation,beforeCreate:p=>p==='appDataFolder'&&guard()&&bound()};
+  return _makeC4Storage734_(_makeC4GasStorageTransport734_(cfg,proof),cfg);
+ });
+ const stable=()=>bound()&&!cap.controlChanged()&&owner.withVerifiedReadFence(()=>pins(owner.readBackupEvidenceCapture())===digest);
+ const r=cache.run(cap,{page,now:env.now,until:now+180000,permit:bound,localGuard:bound,stable,maxRaw:24,metadata:_c46LocalPinMetadata734_,
+  backup:owner.openExternalBackup(policy),sourceGeneration:view.head.input.seq,verifierSha:cfg.verifierSha},action==='ADVANCE');
+ ok(stable(),'PIN_DRIFT');
+ return {status:r.status??(r.counts.waiting?'WAIT':'RETAINED_VERIFIED'),counts:r.counts,metrics:r.metrics,activationAuthorized:false};
 }
