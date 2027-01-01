@@ -1,0 +1,57 @@
+// Read-only common dependency plan from the actual legacy evidence capture.
+// This is an input to, never a replacement for, independent archive/seed
+// proof and current cutover authority. No date/provider special cases.
+function _c46RequiredDependencyPlan734_(cfg,e){
+ const c=_confirmedInputCanonical_,h=v=>e.hash(c(v)),ok=(v,k)=>{if(!v)throw Error('C46_DEPENDENCY_'+k)};
+ ok(e&&typeof e.read==='function'&&typeof e.hash==='function'&&typeof e.hashBase64==='function'&&
+   Array.isArray(e.pendingMarketReceipts)&&Array.isArray(e.roots),'CAPTURE');
+ const roots=_confirmedCanonicalEvidenceRefSet734_(cfg,e.roots);
+ // Read only the actual required reference graph. Collection receipts not
+ // reached by its transitive edges are not promoted into required roots.
+ const result=_confirmedPortableEvidencePlan734_(cfg,roots,{...e,pendingMarketReceipts:[],allowEmptyRootsForCycle:true});
+ const required=_confirmedCanonicalEvidenceRefSet734_(cfg,result.objects.map(v=>v.ref)).sort((a,b)=>a.sha.localeCompare(b.sha));
+ const bySha=new Map(required.map(r=>[r.sha,c(r)])),byId=new Map(required.map(r=>[r.id,c(r)])),byName=new Map(required.map(r=>[r.name,c(r)]));
+ const all=_confirmedCanonicalEvidenceRefSet734_(cfg,e.pendingMarketReceipts.map(p=>p.ref));
+ for(const ref of all)ok([bySha.get(ref.sha),byId.get(ref.id),byName.get(ref.name)].every(v=>v===undefined||v===c(ref)),'COLLISION');
+ const key=(jobSha,ref)=>c([jobSha,ref]),pins=new Map();
+ for(const p of e.pendingMarketReceipts){
+  ok(/^[a-f0-9]{64}$/.test(p?.jobSha),'JOB');
+  pins.set(key(p.jobSha,p.ref),p);
+ }
+ const rows=[...pins.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([k,p])=>({
+  jobSha:p.jobSha,ref:p.ref,required:bySha.get(p.ref.sha)===c(p.ref)
+ }));
+ const body={schema:'C46_REQUIRED_REFERENCE_PLAN_V1',epoch:cfg.epoch,rootSha:h(roots.map(c).sort()),requiredSha:h(required),
+  requiredCount:required.length,inventorySha:h(rows),missingRequired:result.missing.slice().sort(),rows};
+ return {...body,planSha:h(body),required,readOnly:true,activationAuthorized:false};
+}
+function _c46ClassifyDependencyPlan734_(cfg,plan,report,hash){
+ const c=_confirmedInputCanonical_,h=v=>hash(c(v)),ok=(v,k)=>{if(!v)throw Error('C46_DEPENDENCY_'+k)};
+ const {planSha,required,readOnly,activationAuthorized,...body}=plan;
+ ok(body.schema==='C46_REQUIRED_REFERENCE_PLAN_V1'&&body.epoch===cfg.epoch&&h(body)===planSha&&
+    h(required)===body.requiredSha&&h(body.rows)===body.inventorySha&&readOnly===true&&activationAuthorized===false,'PLAN');
+ const k=(j,r)=>c([j,r]),lookup=new Map();
+ ok(report?.readOnly===true&&Array.isArray(report.rows)&&/^[a-f0-9]{64}$/.test(report.dependencySha),'RETAINED_REPORT');
+ for(const r of report.rows){
+  const id=k(r.jobSha,r.ref);ok(!lookup.has(id),'DUPLICATE');lookup.set(id,r);
+ }
+ const rows=body.rows.map(p=>{
+  const id=k(p.jobSha,p.ref),r=lookup.get(id);ok(r,'INVENTORY');lookup.delete(id);
+  const local=['RETAINED','STANDALONE','RESULT_ONLY'].includes(r.type)&&r.localStatus===r.type,
+   backed=local&&r.status==='VERIFIED'&&/^[a-f0-9]{64}$/.test(r.archiveProofSha||'');
+  // A nonrequired receipt cannot satisfy a required calculation. Verified
+  // original-only evidence is a retention obligation, not an active RAW
+  // receipt set. Actual seed and archival-lane proof remain mandatory.
+  const status=p.required?(backed?'REQUIRED_VERIFIED':'REQUIRED_WAIT'):
+    backed?'ARCHIVED':local?'RETAINED_ORIGINAL':'ORIGINAL_WAIT';
+  const raw=Array.isArray(r.raw)?r.raw:[];
+  for(const [ref,sha] of raw)ok(_confirmedPortableEvidenceKind734_(cfg,ref)==='market-raw'&&/^[a-f0-9]{64}$/.test(sha),'RAW');
+  return {...p,status,raw,archiveProofSha:backed?r.archiveProofSha:null};
+ });
+ ok(!lookup.size,'INVENTORY');
+ const counts={requiredVerified:0,requiredWaiting:0,archived:0,retainedOriginal:0,originalWaiting:0};
+ for(const r of rows)counts[{REQUIRED_VERIFIED:'requiredVerified',REQUIRED_WAIT:'requiredWaiting',ARCHIVED:'archived',RETAINED_ORIGINAL:'retainedOriginal',ORIGINAL_WAIT:'originalWaiting'}[r.status]]++;
+ const v={schema:'C46_DEPENDENCY_CLASSIFICATION_V1',planSha,retainedSha:report.dependencySha,rows,counts,
+  missingRequired:body.missingRequired,readOnly:true,activationAuthorized:false};
+ return {...v,classificationSha:h(v)};
+}

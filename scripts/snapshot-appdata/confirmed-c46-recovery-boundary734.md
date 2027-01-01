@@ -457,3 +457,29 @@ entry; financial state, current scheduling and production grants are unchanged.
    verification separately before installation.
 
 All tests here are isolated/synthetic and not an executed owner approval.
+
+## 2027-01-01 20:28 KST — required closure vs retained source, candidate only
+
+Actual prior inactive checkpoint run: seven successful ADVANCE pages, 38 exact
+receipt pins, final VERIFY archiveMatched=6, waiting=32, localWaiting=19,
+receiptReads=0, rawReads=24, localBatches=85, versionChecks=175, externalReads=6.
+Counts may overlap; versionChecks is object count, not HTTP count. Financial
+head, existing three trigger UIDs, LEGACY route and grant remained unchanged.
+Temporary execution-only file removal was confirmed. C15 POINTER_MISMATCH persists.
+
+The new runtime-only dependency classifier reuses the actual immutable rooted
+evidence graph with pending receipts excluded from graph expansion. It joins
+the authenticated retained report by exact job/ref identity, separates required
+calculation/restore ancestors from archived and retained originals, and rejects
+a native HISTORY coverage proof that leaves a required receipt outside its
+verified closure or silently treats an unbacked original as an active RAW
+receipt. The installed inactive verifier bytes are unchanged; the updated
+runtime candidate is uninstalled. This does not authorize a route transition.
+
+The real nativeOwner/section/seed/business host and a separately authorized
+legacy-to-candidate retained-evidence connection remain required. In particular,
+C46 coverage WAIT currently expects an independently proved native rawReceiptSet
+job in its seed; a retained historical receipt cannot be fabricated into one.
+Design the common archival continuity lane or an exact validated conversion
+without date/provider exceptions. Retain the existing cache under its original
+scope; a changed runtime candidate never inherits activation permission.

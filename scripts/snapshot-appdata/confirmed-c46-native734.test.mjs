@@ -16,7 +16,7 @@ function fixture(){
  const x=vm.createContext({ScriptApp:{getScriptId:()=>cfg.projectId},PropertiesService:{getScriptProperties:()=>props},
   LockService:{getScriptLock:()=>({tryLock:()=>!state.busy,releaseLock(){}})},Utilities:{newBlob:t=>({getBytes:()=>Buffer.from(t)})},
   _snapshotGasOwnerTriggerInventory_:()=>triggers});
- for(const n of ['confirmed-input-manifest','confirmed-portable-backup','confirmed-c4-control734','confirmed-c4-backup734','confirmed-c4-storage734','confirmed-c46-independent-lanes734','confirmed-c46-native734'])vm.runInContext(load(n),x);
+ for(const n of ['confirmed-input-manifest','confirmed-portable-backup','confirmed-c4-control734','confirmed-c4-backup734','confirmed-c4-storage734','confirmed-c46-independent-lanes734','confirmed-c46-native734','confirmed-c46-dependency-plan734'])vm.runInContext(load(n),x);
  const c=x._confirmedInputCanonical_,route=x._c46NativeRouteStore734_(cfg,roles),key='portfolio_c46_operating_route_v1';
  const initial={schema:'C46_SINGLE_ROUTE_V1',projectId:cfg.projectId,epoch:cfg.epoch,candidateSha:cfg.candidateSha,roles,revision:0,mode:'LEGACY',binding:null,claims:{}};
  return {x,db,state,c,route,key,initial,triggers};
@@ -575,4 +575,42 @@ test('unified registry 74 version objects repair in bounded segments without fal
  }
  assert.equal(repaired,74);const warm=run(false);
  assert.equal(warm.metrics.externalReads,1);assert.equal(warm.metrics.physical.reboundFiles,0);
+});
+
+test('required legacy roots traverse real immutable approval/receipt/RAW edges and never expand to all pending receipts',()=>{
+ const {x,c}=fixture(),files=new Map(),pins=[],reads=[];
+ function put(kind,body){const text=c({...cfg,kind,...body}),sha=hash(text),ref={id:sha.slice(0,24),sha,name:'portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json'};files.set(ref.id,{name:ref.name,text});return ref}
+ const bytes=Buffer.from('source original'),rawSha=hash(bytes),raw=put('market-raw',{base64:bytes.toString('base64'),meta:{rawSha}});
+ for(let i=0;i<38;i++){
+  const job={kind:'NAV',index:i},jobSha=hash(c(job)),outcome='RETAINED';
+  const ref=put('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,result:{retained:[{ref:c(raw),rawSha}]},outcome,confirmed:false,sourceEvidenceVerified:false});
+  pins.push({ref,jobSha})
+ }
+ const replay=put('market-source-replay',{jobSha:pins[0].jobSha,receiptSha:pins[0].ref.sha});
+ const extract=put('market-date-extract',{replayRef:replay}),review=put('publication-review',{policyApproval:{extractRefs:[extract]}}),publication=put('publication',{sourceReviewRef:review});
+ const capture={roots:[publication,publication],pendingMarketReceipts:[...pins,pins[0]],hash,hashBase64:b=>hash(Buffer.from(b,'base64')),resolveMarketReceipt:(j,s)=>pins.find(p=>p.jobSha===j&&p.ref.sha===s)?.ref,read:r=>{reads.push(r.sha);return files.get(r.id)}};
+ const graph=x._c46RequiredDependencyPlan734_(cfg,capture);
+ assert.equal(graph.rows.length,38);assert.equal(graph.rows.filter(r=>r.required).length,1);
+ assert.equal(graph.requiredCount,6);assert.equal(reads.length,6);assert.equal(new Set(reads).size,6);
+ assert.equal(graph.activationAuthorized,false);
+ const report={readOnly:true,dependencySha:hash('independent proof fixture'),rows:pins.map((p,i)=>({...p,type:'RETAINED',localStatus:i===37?'WAIT':'RETAINED',status:i===0||i===1?'VERIFIED':'WAIT',archiveProofSha:i===0||i===1?hash('proof'+i):null,raw:[[raw,rawSha]]}))};
+ const out=x._c46ClassifyDependencyPlan734_(cfg,graph,report,hash);
+ assert.deepEqual(JSON.parse(JSON.stringify(out.counts)),{requiredVerified:1,requiredWaiting:0,archived:1,retainedOriginal:35,originalWaiting:1});
+ assert.equal(out.activationAuthorized,false);
+ const finalReport={...report,rows:report.rows.map((r,i)=>({...r,localStatus:'RETAINED',status:i===37?'WAIT':'VERIFIED',archiveProofSha:i===37?null:hash('backed'+i)}))};
+ const v=x._c46ClassifyDependencyPlan734_(cfg,graph,finalReport,hash);
+ const entries=v.rows.map((r,i)=>({key:hash(c([r.jobSha,r.ref])),parents:[],jobSha:r.jobSha,receiptRef:r.ref,...(r.status==='RETAINED_ORIGINAL'?{status:'WAIT',date:'2027-01-04',rawJobSha:hash('native queue fixture'),retentionProofSha:hash('retained fixture')}:{status:'VERIFIED',receiptProofSha:r.archiveProofSha})})).sort((a,b)=>a.key.localeCompare(b.key));
+ const requiredKey=entries.find(e=>e.receiptRef.sha===pins[0].ref.sha).key,alternate=entries.find(e=>e.receiptRef.sha===pins[1].ref.sha).key;
+ const wait=entries.find(e=>e.status==='WAIT');
+ const summary=roots=>({schema:'C46_LINEAGE_COVERAGE_V2',total:entries.length,verified:37,waiting:1,inventorySha:hash(c(entries.map(e=>e.key).sort())),requiredRootsSha:hash(c(roots)),requiredKeysSha:hash(c(roots)),requiredCount:roots.length,coverageSha:hash(c(entries)),retainedPendingSha:hash(c([[wait.key,wait.jobSha,wait.receiptRef.sha,wait.rawJobSha,wait.date,wait.retentionProofSha]])),retainedRawJobsSha:hash(c([[wait.date,wait.rawJobSha]])),retainedRawJobsCount:1});
+ const cap={evidence:{pendingMarketReceipts:pins},retainedReport:finalReport,dependencyClassification:v};
+ assert.equal(x._verifyC46CommonCoverage734_({hash},cap,summary([requiredKey]),{entries,requiredRoots:[requiredKey]}).rawJobsCount,1);
+ assert.throws(()=>x._verifyC46CommonCoverage734_({hash},cap,summary([alternate]),{entries,requiredRoots:[alternate]}),/NATIVE_REQUIRED_RECEIPT/);
+ assert.throws(()=>x._verifyC46CommonCoverage734_({hash},{...cap,dependencyClassification:{...v,classificationSha:hash('tampered')}},summary([requiredKey]),{entries,requiredRoots:[requiredKey]}),/NATIVE_DEPENDENCY/);
+ assert.throws(()=>x._c46ClassifyDependencyPlan734_(cfg,graph,{...report,rows:report.rows.slice(1)},hash),/INVENTORY/);
+ const changed={...report,rows:report.rows.map((r,i)=>i===0?{...r,status:'WAIT',archiveProofSha:null}:r)};
+ assert.equal(x._c46ClassifyDependencyPlan734_(cfg,graph,changed,hash).counts.requiredWaiting,1);
+ const missing=x._c46RequiredDependencyPlan734_(cfg,{...capture,resolveMarketReceipt:()=>null});
+ assert.deepEqual([...missing.missingRequired],[pins[0].ref.sha]);
+ assert.throws(()=>x._c46RequiredDependencyPlan734_(cfg,{...capture,pendingMarketReceipts:[...pins,{...pins[0],ref:{...pins[0].ref,id:'different-id-1234567'}}]}),/COLLISION/);
 });

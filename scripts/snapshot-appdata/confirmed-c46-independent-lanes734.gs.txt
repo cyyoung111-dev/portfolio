@@ -486,6 +486,21 @@ function _verifyC46CommonCoverage734_(io,cap,summary,coverage){
   classified.add(k);
  }
  ok(classified.size===actual.size,'UNCLASSIFIED_PENDING');
+ // The native read connection derives the mandatory receipt closure from
+ // authenticated root edges. A host cannot omit one of those receipt keys
+ // from the required dependency closure or label it as retained WAIT.
+ if(cap.dependencyClassification){
+  const v=cap.dependencyClassification,{classificationSha,...body}=v;
+  ok(v.schema==='C46_DEPENDENCY_CLASSIFICATION_V1'&&v.readOnly===true&&v.activationAuthorized===false&&
+   hex(classificationSha)&&h(body)===classificationSha&&v.retainedSha===cap.retainedReport?.dependencySha&&
+   !v.missingRequired.length&&!v.counts.requiredWaiting&&!v.counts.originalWaiting,'NATIVE_DEPENDENCY');
+  const byReceipt=new Map(ordered.filter(e=>e.receiptRef&&e.jobSha).map(e=>[pendingKey(e.jobSha,e.receiptRef),e]));
+  for(const r of v.rows){
+   const entry=byReceipt.get(pendingKey(r.jobSha,r.ref));ok(entry,'NATIVE_DEPENDENCY_RECEIPT');
+   if(r.required)ok(closure.has(entry.key)&&entry.status==='VERIFIED','NATIVE_REQUIRED_RECEIPT');
+   else if(r.status==='RETAINED_ORIGINAL')ok(entry.status==='WAIT'&&!closure.has(entry.key),'NATIVE_RETAINED_RECEIPT');
+  }
+ }
  const wait=ordered.filter(e=>e.status==='WAIT'),jobs=[];
  for(const e of wait){
   ok(!closure.has(e.key)&&hex(e.jobSha)&&hex(e.rawJobSha)&&hex(e.retentionProofSha)&&/^\d{4}-\d{2}-\d{2}$/.test(e.date??'')&&
@@ -728,7 +743,11 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo,hando
   if(node.name==='HISTORY'){
    const report=active.first.retained;
    cap.retainedInventory=report?.rows??[];
-   if(report)cap.retainedReport=report;
+   if(report){
+    cap.retainedReport=report;
+    const graph=_c46RequiredDependencyPlan734_(legacyCfg,cap.evidence);
+    cap.dependencyClassification=_c46ClassifyDependencyPlan734_(legacyCfg,graph,report,port.hash);
+   }
    ok(owner.verifyReadPermit(req,legacyCfg)===true&&!active.first.cap.controlChanged(),'HISTORY_DRIFT');
   }
   const evidence=owner.readSection(req,cap,node,parents);

@@ -16,7 +16,7 @@ export function commissionUnit(active=false){
   'c46-common-lineage734':'_makeConfirmedInstalledOwnerPorts_ _confirmedInstalledOwnerGasEnv734_',
   'c46-independent-lanes734':'_makeC46LineageAudit734_ _c46JointComponentAudit734_',
   'c4-storage734':'_makeC4Storage734_ _makeC4GasStorageTransport734_ _c41Wire734_ _c46IdStore734_ _c46IdSeed734_',
-  'source-publication':'_issueJointCashRecord734_',
+  'source-publication':'_issueJointCashRecord734_'+(active?' _jointCalendarDay734_':''),
   'portable-backup':'_confirmedVersionProof734_ _confirmedEvidenceHistoryPage734_ _confirmedEvidenceProofIndex734_ _confirmedPortableEvidenceKind734_ _confirmedPortableEvidenceBody734_ _confirmedEvidenceReceiptBinding734_ _confirmedEvidenceReceiptOnly734_ _confirmedEvidenceReceiptKind734_ _confirmedStandaloneEvidenceKind734_ _confirmedCanonicalEvidenceRefSet734_ _confirmedOwnerEvidenceTargets734_',
   'installed-owner-ports':'_confirmedBackupMarketReceiptResolver734_ _confirmedBackupCollectionPointers734_ _ownerReadAppDataMetadata734_ _ownerControlEnvelopeGasRead734_ _withConfirmedScheduledUserLock734_ _ownerAppDataEnvelopeCodec734_ _ownerControlEnvelopeName734_'
  };
@@ -40,7 +40,7 @@ export function commissionUnit(active=false){
  // Keep legacy globals untouched, even when a candidate declaration shadows one.
  const refs=t=>[...new Set(t.match(/\b_[A-Za-z0-9]+_\b/g))];
  const symbols=new Map();
- for(const file of ['c4-display734','c4-control734','c4-backup734','c4-packed-runtime734','c4-raw-pack734',
+ for(const file of [...(active?['portable-backup','c46-dependency-plan734']:[]),'c4-display734','c4-control734','c4-backup734','c4-packed-runtime734','c4-raw-pack734',
   'c4-checkpoint-calculator734','c42-public-nav734','c42-changed-input734','c42-release-connection734',
   'c45-autonomous-control734','c45-physical-connection734','c45-unified-process734',
   'c46-common-lineage734','c46-independent-lanes734','c46-native734','c46-business734']){
