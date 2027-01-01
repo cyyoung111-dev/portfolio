@@ -240,3 +240,104 @@ tests, but updating the live C15 cycle is unnecessary for this private unit.
    remove the isolated unit only after disconnection. After any candidate effect
    use the existing approved rollback and continuity proofs. Never restore a
    stale financial head or relaunch an uncertain Writer.
+
+## 2027-01-01 12:53 KST — combined review from 3219c18 (uninstalled)
+
+The 12:42 production observation took 48.223 seconds. Two current and four
+historical exact matches were observed, 32 remained unexplored. Five groups
+gave 370 version inputs before deduplication and zero positive results. No
+callback diagnostics were available. Do not infer physical loss or version drift.
+The observed lease is not a reusable grant.
+
+The C15 cycle and C46 private unit now share _confirmedVersionProof734_.
+Only a complete drift callback permits media repair. Verify the exact file
+identity, version bracket, immutable object SHA or canonical manifest plus its
+complete archived edges and receipt references, then check versions again.
+Never publish a partially repaired group. At most eight changed files per pass.
+A failed batch without reliable detail stays unverified. Missing or hidden,
+duplicate, incomplete, identity/scope mismatch, denied and unknown are distinct
+when reported by the transport. Neither 404 nor a missing list entry proves loss.
+No repair writes to the external backup. The C15 source change is a repo
+refactor, not a live patch. Never install the changed portable cycle alone.
+
+All eight-receipt pages share one private indexed predecessor walk keyed by
+exact inventory. Follow four authenticated links and at most eight matched
+groups per call. A new directly linked checkpoint can inherit the verified chain,
+with current groups first and fresh version checks. A detached checkpoint or
+changed inventory starts a fresh bounded walk. A group only becomes eligible
+after checking the current local receipt/RAW graph. Failed metadata never
+causes blind per-group retry in the same pass. If a group spans batches,
+inconclusive metadata can hold the group. Version drift after the scan
+invalidates final review. Immutable pages and the cursor survive owner renewal
+only under the prior exact scope and independent route anchor.
+
+### Measured in synthetic Node transport, not GAS or HTTP
+
+38 pins including 344 RAW, two current matches and one matching group in each
+of 36 older sets. Old baseline from 3219c18 ran each page through the last
+short slice. Shared traversal ran nine advances. Both then reviewed all pins.
+
+|Metric|3219c18|Combined|
+|---|---:|---:|
+|History set reads|163|36|
+|Original receipt + RAW reads|299|38|
+|Local metadata batches|659|194|
+|External list batches|650|222|
+|External media reads|245|84|
+|External body bytes|886755|333916|
+|Cache get / ensure calls|86 / 84|43 / 27|
+|Cache logical bytes read / submitted|1969917 / 1925885|855550 / 504782|
+|Elapsed ms in one comparison|584|178|
+
+Counts exclude network, authentication, Properties, directory and authority
+checks. Cache submissions are not physical create counts. No runtime SLA.
+Actual 74-file groups may take many slices. The 74-file all-drift case took
+ten synthetic slices. Large documents, history beyond the guard, unknown
+versions, incomplete closure, denied access or timeout must hold. No US or
+FX authorization follows from this verification.
+
+### Deterministic selection and rollback
+
+    node confirmed-c46-commission734.mjs | diff - confirmed-c46-commission734.manifest.json
+    node confirmed-c46-commission734.mjs --source | sha256sum
+    node confirmed-c46-commission734.mjs --runtime --source | sha256sum
+
+The manifest contains both precise source lists. Inactive contains 34 private
+declarations and 14 external references. Its scoped owner factory omits the
+entire business execution capability. Runtime contains 84 private declarations,
+including the missing _c46NativeScheduled734_ and _c46NativeTerms734_, and 30
+external references. The external list is a conservative static inventory,
+not proof of installed bytes. Runtime exposes only the private factory and
+callback bridge. Compare private server hashes and exact reverse transformations
+for each of the three original callbacks with confirmed-c46-callbacks734.mjs.
+Never overwrite another global declaration, install a source overlay wholesale
+or assume that availability of the 14 names verifies the 30 references.
+
+1. Retain the actual original route, release, code and trigger inventory in a
+   verified rollback package. Confirm the current owner, UID, renewal, work,
+   project, immutable head, restore and pending states. CLEAN with a valid
+   digest can still point at stale inputs. The control-only hash is outside
+   the C15 pointer. Changes to head, activation, approval, consumer, projection
+   revision, work/registry/guard or clock pins can invalidate it. The real
+   scheduled adapter must reconcile with verified work/restore under lock.
+   Missing restore proof blocks that repair. No manual reset. Exact live cause
+   is unknown. Never run a dispatcher to force a repair.
+2. Under separate permission follow INSPECT → SEED → ADVANCE → VERIFY above.
+   Only an inactive metadata grant allows the existing route CAS. No grant
+   supplied here. Re-enter on approved owner maintenance calls until bounded
+   work finishes. No autonomous maintenance callback has been registered.
+3. Only after separate staging approval and complete deployment-specific host
+   verification use _ownerC46Runtime734_().connect(legacy,cfg,host). Require the
+   authenticated nativeOwner sections, source/finance/control ports, original
+   archive and current policy, restored input continuity, all actual pending
+   classifications, separate active release and reverse proof. Use review,
+   prepareVerified and checkCutover before DRAIN, recheck claims and actual
+   permissions before ACTIVATE. Preserve physical UIDs. The generated callback
+   test exercises a pre-bound synthetic host. Separate transition tests use
+   synthetic trust ports. They do not demonstrate an authenticated live host
+   or authorize a switch. Real pin issuance, review signer, cutover execution,
+   installation, external closure and recovery are unverified.
+4. Before first effect reverse the matching fenced route only with verified
+   unchanged authority and heads. After any possible financial effect hold
+   until independent real continuity and rollback proofs are available.
+   Retain historical audit objects, exact ID assignments and financial data.

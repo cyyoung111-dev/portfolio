@@ -453,9 +453,10 @@ function _c46RetainedPreflight734_(cfg,e,io){
   }
  }
  const backup=io.backup,checkpoint=e.checkpointRef,matched=new Map(),versions=new Map(),externalIds=new Map(),externalNames=new Map();
+ const mediaCache=new Map(),rebound=new Map();
  function envelope(ref,schema,version){
-  metrics.externalReads++;
-  const f=backup.read(ref,!!version);
+  if(!version||!mediaCache.has(ref.id))metrics.externalReads++;
+  const f=version&&mediaCache.has(ref.id)?mediaCache.get(ref.id):backup.read(ref,!!version);
   ok(f?.name===ref.name&&typeof f.text==='string'&&f.text.length<=2000000&&(!version||version===f.version),'ARCHIVE');
   const {payload:p,sha}=JSON.parse(f.text);
   ok(hex(sha)&&sha===ref.sha&&sha===h(p)&&p.schema===schema&&p.epoch===cfg.epoch&&p.readOnly===true,'ARCHIVE_HASH');
@@ -466,11 +467,14 @@ function _c46RetainedPreflight734_(cfg,e,io){
   ok(checkpoint.name==='portfolio-evidence-set-'+cfg.epoch+'-'+checkpoint.sha+'.json'&&/^[A-Za-z0-9_-]{15,180}$/.test(checkpoint.id),'CHECKPOINT');
   const p=envelope(checkpoint,'portfolio-evidence-set-v1'),proof=_confirmedEvidenceProofIndex734_(cfg,p.continuation?.proofIndex);
   const selectedGroups=[],unique=new Map(),current=proof?.groups??[];
-  const missing=new Set(seen.keys()),key=x=>tuple(x.jobSha,x.ref);
+  const key=x=>tuple(x.jobSha,x.ref),missing=new Set(io.inventory?io.inventory.map(key):seen.keys());
   for(const w of current)for(const x of w.receipts)missing.delete(key(x));
   // Cached links are admissible only from the private anchor, for this exact
   // checkpoint. Still revalidate physical versions and local identities below.
-  const saved=trusted&&same(io.prior.checkpoint??null,checkpoint)?io.prior.history:null;
+  const former=trusted&&io.prior.history;
+  const direct=former&&same(io.prior.checkpoint??null,checkpoint);
+  const appended=former&&!direct&&same(p.continuation?.previousSetRef??null,io.prior.checkpoint)&&former.current;
+  const saved=direct||appended?former:null;
   const oldGroups=new Map(),pick=(w,needed)=>{
    const hits=w.receipts.filter(x=>needed.has(key(x)));
    if(!hits.length)return;
@@ -479,9 +483,10 @@ function _c46RetainedPreflight734_(cfg,e,io){
    oldGroups.set(w.member.sha,w);
    for(const x of hits)missing.delete(key(x));
   };
+  if(appended)for(const w of former.current)pick(w,missing);
   for(const w of saved?.groups??[])pick(w,missing);
   let link=saved?saved.next:p.continuation?.previousSetRef??null;
-  const visited=new Set(saved?.visited??[checkpoint.sha]);
+  const visited=new Set([checkpoint.sha,...saved?.visited??[]]);
   let sets=0,groups=0;
   while(missing.size&&link&&sets<4&&groups<8&&permitted()&&io.now()<io.until-45000){
    ok(!visited.has(link.sha)&&visited.size<512,'HISTORY_CYCLE');
@@ -499,8 +504,9 @@ function _c46RetainedPreflight734_(cfg,e,io){
    if(incomplete)break;
    visited.add(link.sha);link=page.previous;
   }
-  history={visited:[...visited],next:missing.size?link:null,groups:[...oldGroups.values()]};
+  history={visited:[...visited],next:missing.size?link:null,groups:[...oldGroups.values()],current:current.filter(w=>w.receipts.some(r=>(io.inventory??e.pendingMarketReceipts).some(x=>key(x)===key(r))))};
   metrics.historySets=sets;metrics.historyGroups=groups;
+  const oldVersions=new Map((trusted?io.prior.rebound??[]:[]).map(r=>[c(r.original),r]));
   const selected=new Set();
   for(const w of [...current,...history.groups]){
    const hits=w.receipts.filter(x=>seen.has(tuple(x.jobSha,x.ref))&&
@@ -511,24 +517,83 @@ function _c46RetainedPreflight734_(cfg,e,io){
     ok((!externalIds.has(f.ref.id)||externalIds.get(f.ref.id)===c(f))&&(!externalNames.has(f.ref.name)||externalNames.get(f.ref.name)===f.ref.id),'EXTERNAL_COLLISION');
     externalIds.set(f.ref.id,c(f));externalNames.set(f.ref.name,f.ref.id);
    }
-   selectedGroups.push({w,hits});
-   for(const f of w.files)unique.set(f.ref.id,f);
+   const files=w.files.map(f=>{
+    const v=oldVersions.get(c(f));
+    if(!v||!same(v.next.ref,f.ref)||f.ref.id===w.member.ref.id&&v.member!==h([w.member,w.files]))return f;
+    return v.next;
+   });
+   selectedGroups.push({w:{...w,files},original:w,hits});
+   for(const f of files)unique.set(f.ref.id,f);
   }
-  // Pool by physical identity. A negative batch cannot attest any member.
-  // Isolate a bad group with bounded fallback, never retry transport errors.
-  const all=[...unique.values()];
-  for(let i=0;i<all.length&&permitted()&&io.now()<io.until-30000;i+=88){
-   const batch=all.slice(i,i+88);metrics.versionChecks+=batch.length;
-   if(backup.verifyEvidenceVersions(batch)===true)for(const f of batch)versions.set(f.ref.id,f);
-  }
-  for(const {w,hits} of selectedGroups){
-   if(!permitted()||io.now()>=io.until-30000)break;
-   const missing=w.files.filter(f=>!versions.has(f.ref.id));
-   if(missing.length){
-    metrics.versionChecks+=missing.length;
-    if(backup.verifyEvidenceVersions(missing)!==true)continue;
-    for(const f of missing)versions.set(f.ref.id,f);
+  // All complete batches are checked once. A negative without a complete
+  // drift callback is never evidence for a retry or a physical rebind.
+  const cache=new Set(),repairs=new Map(),failed=new Set(),drifts=new Map(),media=mediaCache;
+  const repairBudget={left:8},all=[...unique.values()];
+  const reasons=metrics.physical={versionMismatch:0,metadataRejected:0,reboundFiles:0,manifestRebound:0,issues:{}};
+  const issue=k=>{reasons.issues[k]=(reasons.issues[k]??0)+1};
+  const allowed=()=>permitted()&&io.now()<io.until-30000;
+  const check=(batch,onDrift)=>{
+   let why='UNKNOWN';metrics.versionChecks+=batch.length;
+   try{
+    const valid=backup.verifyEvidenceVersions(batch,onDrift?a=>{why='DRIFT';onDrift(a)}:undefined,k=>{why=k});
+    if(valid!==true&&why!=='DRIFT')issue(why);
+    return valid===true;
+   }catch(err){
+    if(!['C46_ACCESS_DENIED','C46_NOT_FOUND','C46_METADATA_UNKNOWN'].includes(err.message))throw err;
+    issue(err.message);return false;
    }
+  };
+  for(let i=0;i<all.length&&allowed();i+=88){
+   const batch=all.slice(i,i+88);let changed=null;
+   const pass=check(batch,a=>{ok(changed===null,'DUPLICATE_CALLBACK');changed=a});
+   ok(!pass||changed===null,'AMBIGUOUS_VERSION');
+   if(!pass&&(!Array.isArray(changed)||!changed.length)){
+    reasons.metadataRejected++;
+    for(const f of batch)failed.add(f.ref.id);
+    continue;
+   }
+   for(const v of changed??[]){
+    const prior=batch.find(f=>same(v.ref,f.ref));
+    ok(prior&&prior.version!==v.version&&!drifts.has(v.ref.id)&&typeof v.version==='string'&&/^\d{1,32}$/.test(v.version),'DRIFT_ID');
+    drifts.set(v.ref.id,v);
+   }
+   for(const f of batch)if(!drifts.has(f.ref.id))cache.add(c(f));
+  }
+  const verify=_confirmedVersionProof734_(cfg,{
+   read(r){
+    metrics.externalReads++;const f=backup.read(r,true);
+    if(r.name.startsWith('portfolio-evidence-manifest-'))media.set(r.id,f);
+    return f;
+   },
+   verifyEvidenceVersions(files,callback){
+    if(callback){
+     const values=files.map(f=>drifts.get(f.ref.id));
+     if(values.every(Boolean))callback(values);
+     return false;
+    }
+    return check(files);
+   }
+  },{hash:e.hash,repairBudget,mayVerifyPrior:allowed},true,repairs,cache,reasons,()=>issue('DEFERRED'));
+  for(const item of selectedGroups){
+   if(!allowed())break;
+   const {hits}=item,w={...item.w,files:item.w.files.slice()};
+   if(w.files.some(f=>failed.has(f.ref.id)))continue;
+   // Split repair across invocations. A verified subset is never a group ACK.
+   for(const f of w.files.slice().sort((a,b)=>Number(a.ref.id===w.member.ref.id)-Number(b.ref.id===w.member.ref.id))){
+    if(!drifts.has(f.ref.id)||repairs.has(c(f))||failed.has(f.ref.id))continue;
+    if(!repairBudget.left||!allowed()){issue('DEFERRED');break}
+    const isManifest=f.ref.id===w.member.ref.id;
+    if(isManifest&&w.files.some(v=>v!==f&&!cache.has(c(v))&&!repairs.has(c(v))))continue;
+    const candidate=isManifest?{...w,files:w.files.slice()}:{...w,files:[f]};
+    if(verify(candidate)!==true){failed.add(f.ref.id);issue('UNVERIFIED_DRIFT')}
+   }
+   w.files=w.files.map(f=>repairs.get(c(f))??f);
+   w.files.forEach((f,i)=>{
+    const original=item.original.files[i];
+    if(cache.has(c(f))&&!same(original,f))rebound.set(c(original),{original,next:f,member:h([w.member,item.original.files])});
+   });
+   if(w.files.some(f=>!cache.has(c(f))))continue;
+   for(const f of w.files)versions.set(f.ref.id,f);
    const keys=hits.map(x=>tuple(x.jobSha,x.ref));
    const proof=k=>h([k,seen.get(k).raw,seen.get(k).type,w.member,w.files]);
    if(keys.every(k=>cached.get(k)?.archiveProofSha===proof(k))){
@@ -617,7 +682,7 @@ function _c46RetainedPreflight734_(cfg,e,io){
    if(p?.status==='VERIFIED'&&p.version===t.version&&p.dependencySha===t.dependencySha)skip.add(r.id);
   });
  }
- for(const x of ordered)if(!skip.has(x.ref.id)&&selected.size<io.maxRaw){last=x.ref.id;selected.add(last)}
+ for(const x of ordered)if(!(io.inventory&&history?.next)&&!skip.has(x.ref.id)&&selected.size<io.maxRaw){last=x.ref.id;selected.add(last)}
  for(let i=0;i<pending.length;i+=64){
   const part=pending.slice(i,i+64),inventory=page(part);
   const engine=_makeC46LineageAudit734_({hash:e.hash,verifyInventory:q=>q===inventory,versions:rs=>rs.map(version),
@@ -653,7 +718,7 @@ function _c46RetainedPreflight734_(cfg,e,io){
   return {...row,localStatus,archiveProofSha:matched.get(k)??null,
    status:localStatus!=='WAIT'&&matched.has(k)?'VERIFIED':'WAIT'};
  });
- const audit={projectId:cfg.projectId,epoch:cfg.epoch,checkpoint:checkpoint??null,history,verifierSha:io.verifierSha,pages:audits,cursor:last,
+ const audit={projectId:cfg.projectId,epoch:cfg.epoch,checkpoint:checkpoint??null,history,rebound:[...rebound.values()],verifierSha:io.verifierSha,pages:audits,cursor:last,
   receipts:rows.filter(r=>r.type!=='UNKNOWN'&&receiptMeta.has(r.ref.id)).map(r=>({...r,stamp:receiptMeta.get(r.ref.id)}))};
  const dependencySha=h([cfg.projectId,cfg.epoch,io.verifierSha,rows,[...receiptMeta].sort(),local.map(x=>[x.ref,meta.get(x.ref.id)??null,verified.get(x.ref.id)??null])]);
  ok(stable()&&permitted(),'DRIFT');
@@ -713,12 +778,17 @@ function _c46RetainedHandoff734_(legacy,cfg,route,open){
   const byKey=new Map(root.slots.filter(Boolean).map(v=>[v.key,v]));
   const slots=parts.map(p=>byKey.get(h(p))??null);
   function load(i){return slots[i]?get(slots[i].ref,h(parts[i])):null}
+  // One authenticated walk for the complete inventory. Page-specific local
+  // witnesses do not carry separate search positions. Never splice by date.
+  const inventorySha=h(keys),scan=root.scan?.inventorySha===inventorySha?root.scan:null;
+  const shared=scan?{checkpoint:scan.checkpoint,history:{visited:scan.visited,next:scan.next,
+   current:scan.current,groups:scan.refs.flatMap(ref=>get(ref,'GROUPS'))}}:{};
   if(!advance){
    const prior={epoch:legacy.epoch,projectId:legacy.projectId,verifierSha:io.verifierSha,receipts:[],pages:[]};
    const recovered=[];
    for(let i=0;i<parts.length;i++){
     const a=load(i);if(a){
-     prior.receipts.push(...a.receipts);prior.pages.push(...a.pages);
+     prior.receipts.push(...a.receipts);prior.pages.push(...a.pages);(prior.rebound??=[]).push(...a.rebound??[]);
      if(a.history&&c(a.checkpoint)===c(e.checkpointRef))recovered.push(a.history);
     }
    }
@@ -726,23 +796,36 @@ function _c46RetainedHandoff734_(legacy,cfg,route,open){
     prior.checkpoint=e.checkpointRef;
     prior.history={groups:recovered.flatMap(a=>a.groups),next:null,visited:[e.checkpointRef.sha]};
    }
+   Object.assign(prior,shared);
    return _c46ReadRetained734_(legacy,e,{...io,prior,priorSha:h(prior)});
   }
   // One page per invocation. A caller may select a page for drift repair,
   // but can never supply the pins, receipt body, digest or approval.
   const next=slots.indexOf(null),start=root.next%parts.length;
-  const unfinished=parts.map((_,j)=>(start+j)%parts.length).find(j=>slots[j]?.pending);
+  const cursor=scan?.next?start:(start+Math.floor(io.now()/180000))%parts.length;
+  const unfinished=parts.map((_,j)=>(cursor+j)%parts.length).find(j=>slots[j]?.pending);
   const i=io.page??(next<0?(unfinished??(Math.floor(io.now()/180000)%parts.length)):next);
   ok(Number.isSafeInteger(i)&&parts[i],'PAGE');
-  const prior=load(i),report=_c46ReadRetained734_(legacy,{...e,pendingMarketReceipts:parts[i].map(k=>pins.get(k))},
-    {...io,prior,priorSha:h(prior)});
+  const before=load(i),prior=before||scan?{epoch:legacy.epoch,projectId:legacy.projectId,verifierSha:io.verifierSha,
+   pages:[],receipts:[],...before,...shared}:null,report=_c46ReadRetained734_(legacy,{...e,pendingMarketReceipts:parts[i].map(k=>pins.get(k))},
+    {...io,inventory:[...pins.values()],prior,priorSha:h(prior)});
   const out={page:i,pages:parts.length,counts:report.counts,metrics:report.metrics,activationAuthorized:false};
   ok(current()&&local()&&io.stable()===true&&current()&&local(),'CHANGED');
-  if(prior&&c(prior)===c(report.audit))return {...out,status:'UNCHANGED'};
+  const {history,...pageAudit}=report.audit;
+  const changed=!before||c(before)!==c(pageAudit);
+  let search=null;
+  if(history&&(history.groups.length||history.next||history.visited.length>1)){
+   const {groups,...fields}=history,refs=[];
+   for(let j=0;j<groups.length;j+=8){
+    const chunk=groups.slice(j,j+8),old=scan?.refs[j/8];
+    refs.push(old&&c(chunk)===c(shared.history.groups.slice(j,j+8))?old:put('GROUPS',chunk));
+   }
+   search={...fields,inventorySha,checkpoint:e.checkpointRef,refs};
+  }
+  if(!changed&&c(search)===c(root.scan??null))return {...out,status:'UNCHANGED'};
   const key=h(parts[i]);
-  slots[i]={key,ref:put(key,report.audit),pending:!!report.audit.history?.next||report.counts.localWaiting>0&&report.metrics.rawReads===io.maxRaw};
-  const waiting=report.counts.localWaiting>0&&report.metrics.rawReads>=io.maxRaw&&report.audit.cursor!==prior?.cursor;
-  const retainedRef=put('INDEX',{slots,next:waiting?i:(i+1)%parts.length});
+  if(changed)slots[i]={key,ref:put(key,pageAudit),pending:report.counts.localWaiting>0||!!e.checkpointRef&&report.counts.waiting>0};
+  const retainedRef=put('INDEX',{slots,scan:search,next:(i+1)%parts.length});
   ok(current()&&route.pin({until:Math.min(grant.until,io.until)})&&io.stable()===true&&current()&&route.cas(s,{...s,revision:s.revision+1,retainedRef},local)&&
     c(route.read().retainedRef)===c(retainedRef),'CAS');
   return {...out,status:'CHECKPOINTED'};
@@ -789,7 +872,8 @@ function _c46Commission734_(action='INSPECT',page){
  const permit={scope,purpose:'C46_RETAINED_CACHE_ONLY',from:rec.approvedAt,until:rec.until,releaseSha:pin.sha};
  const initial={schema:'C46_SINGLE_ROUTE_V1',mode:'LEGACY',binding:null,claims:{},revision:0,projectId:cfg.projectId,
   epoch:cfg.epoch,candidateSha:cfg.candidateSha,roles,retainedPermit:permit};
- const bound=()=>env.now()<Math.min(rec.until,live.controlUntil,view.renewalUntil,b.expiresAt,b.view.auditAt)&&
+ const liveTime=()=>env.now()<Math.min(rec.until,live.controlUntil,view.renewalUntil,b.expiresAt,b.view.auditAt);
+ const bound=()=>liveTime()&&
   ['control_ref','c15_owner_approval_ref','c46_release_ref','c15_work_ref','c15_due_v1','c15_registry_ref'].every(k=>
    props.getProperty(root+k)===(all[root+k]??null))&&
   props.getProperty('confirmed_input_v1_'+legacy.epoch+'_pending')===null&&
@@ -837,7 +921,7 @@ function _c46Commission734_(action='INSPECT',page){
   return _makeC4Storage734_(_makeC4GasStorageTransport734_(cfg,proof),cfg);
  });
  const stable=()=>bound()&&!cap.controlChanged()&&owner.withVerifiedReadFence(()=>pins(owner.readBackupEvidenceCapture())===digest);
- const r=cache.run(cap,{page,now:env.now,until:now+180000,permit:bound,localGuard:bound,stable,maxRaw:24,metadata:_c46LocalPinMetadata734_,
+ const r=cache.run(cap,{page,now:env.now,until:now+180000,permit:()=>liveTime()&&!cap.controlChanged(),localGuard:bound,stable,maxRaw:24,metadata:_c46LocalPinMetadata734_,
   backup:owner.openExternalBackup(policy),sourceGeneration:view.head.input.seq,verifierSha:cfg.verifierSha},action==='ADVANCE');
  ok(stable(),'PIN_DRIFT');
  return {status:r.status??(r.counts.waiting?'WAIT':'RETAINED_VERIFIED'),counts:r.counts,metrics:r.metrics,activationAuthorized:false};

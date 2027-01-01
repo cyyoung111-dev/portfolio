@@ -761,3 +761,16 @@ test('commission private unit preserves global C15 declarations and cannot self-
  assert.equal(x._ownerC46Inactive734_().status,'C15_RECONCILE_REQUIRED');
  assert.throws(()=>x._ownerC46Inactive734_('ACTIVATE'),/SCOPE/);assert.equal(db.has(key),false);
 });
+
+test('unified generated callback loads both native business declarations, commits once and remains idle',async()=>{
+ const {commissionUnit}=await import('./confirmed-c46-commission734.mjs');
+ const f=seeded(),{x,db,env,legacy,files}=f,{manifest,text}=commissionUnit(true);
+ const ref=JSON.parse(db.get('confirmed_install_'+legacy.epoch+'_c46_release_ref'));
+ files.set(ref.id,{meta:{...ref,spaces:['appDataFolder'],trashed:false},text:env.readAppData(ref).text});
+ for(const name of ['_c46NativeScheduled734_','_c46NativeTerms734_']){
+  delete x[name];assert.ok(manifest.declarations.some(d=>d.name===name));assert.ok(!manifest.external.includes(name));
+ }
+ vm.runInContext(text,x);
+ const result=f.run('DISPATCH');assert.equal(result.dispatch.out[0].finance,'COMMITTED');
+ const head=f.getHead();assert.equal(f.run('DISPATCH').dispatch.status,'IDLE');assert.deepEqual(f.getHead(),head);
+});

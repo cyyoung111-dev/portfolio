@@ -3513,13 +3513,31 @@ test('C46 common connection bound candidate persists proof in existing root and 
  assert.ok(restarted.index.readPreflightProof(receipt.proofSha).body.schema==='C46_OWNER_PREFLIGHT_PROOF_V2');
  assert.equal(net,0);assert.equal(commits,0);
  const deadline={hardEnd:start+60000,claimUntil:start+60000,leaseUntil:start+60000,saveReserveMs:10000,financeCostMs:1000};
- const run=bound.tick(event,deadline);assert.equal(run.status,'CONTROLLED');assert.equal(net,2);assert.equal(commits,1);assert.equal(backup.length,1);
+ const roles={DISPATCH:event.triggerUid,BACKUP:'backup',CONTROL:'renewal'};
+ const binding={preparedSha:hash(c(prepared)),seedSha:hash(c(seed)),proofSha:receipt.proofSha};
+ const authority={until:deadline.hardEnd,subject:hash(c(binding))};
+ let state={schema:'C46_SINGLE_ROUTE_V1',projectId:f.cfg.projectId,epoch:f.cfg.epoch,candidateSha:f.cfg.candidateSha,
+  roles,revision:0,mode:'LEGACY',claims:{},binding:null};
+ const route=ctx._makeC46OperatingRoute734_({hash,now:f.io.now,read:()=>state,
+  cas(a,b){if(c(a)!==c(state))return false;state=b;return true},
+  verifyTransition:(_,g,s,b)=>g===authority&&g.until>f.io.now()&&hash(c(b))===g.subject,
+  checkPrepared:b=>c(b)===c(binding)&&restarted.checkCutover(receipt,seed,p).status==='READY_FOR_SEPARATE_APPROVAL',
+  verifyClosed:(_,role,claim,proof)=>claim.id===proof,verifyRollback:()=>commits===0,
+  legacy:()=>assert.fail(),candidate:(role,e,d,b,id)=>({result:restarted.tick(e,d),closeProof:id})},{...f.cfg,roles});
+ assert.equal(route.drain(binding,null).status,'HELD');
+ assert.equal(route.drain(binding,authority).status,'DRAINING');
+ assert.equal(route.run('DISPATCH',event,deadline).status,'INERT');
+ assert.equal(route.rollback(binding,authority).status,'LEGACY');
+ assert.equal(route.drain(binding,authority).status,'DRAINING');
+ assert.equal(route.activate(binding,authority).status,'ACTIVE');
+ const run=route.run('DISPATCH',event,deadline).outcome;assert.equal(run.status,'CONTROLLED');assert.equal(net,2);assert.equal(commits,1);assert.equal(backup.length,1);
  const reader=ctx._makeC4ReadApi734_({hash,authenticate:t=>t==='private',readHead:()=>head,readLocal:persist.readLocal,readMonthPointer:()=>null,readDividendsMonth:()=>null},{epoch:f.cfg.epoch});
  const view=reader.request({token:'private',action:'LATEST'});assert.equal(view.view.latest.value,350);assert.equal(view.view.latest.pnl,50);
  const latest=bound.reader(t=>t==='private').request({token:'private',action:'LATEST'});assert.equal(latest.view.valuation.value,350);assert.equal(latest.view.valuation.pnl,50);
- const raw=bound.tick({role:'BACKUP',triggerUid:'backup'},deadline);assert.equal(raw.raw.copied,2);
+ const raw=route.run('BACKUP',{role:'BACKUP',triggerUid:'backup'},deadline).outcome;assert.equal(raw.raw.copied,2);
  const day=JSON.parse(persist.readLocal(bound.index.readPointer(date))).body;assert.ok(day.rawJobs.every(j=>j.status==='VERIFIED'));assert.equal(bound.restoreRaw(day.rawJobs[0].ref,{}).verified,true);
- bound.tick(event,deadline);assert.equal(net,2);assert.equal(commits,1);
+ route.run('DISPATCH',event,deadline);assert.equal(net,2);assert.equal(commits,1);
+ assert.equal(route.rollback(binding,authority).status,'HELD');
  assert.equal(bound.index.readPreflightProof(receipt.proofSha).body.pairSha,seed.pairSha);
 });
 

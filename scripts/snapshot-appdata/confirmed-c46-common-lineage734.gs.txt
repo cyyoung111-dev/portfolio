@@ -1607,6 +1607,8 @@ function _confirmedInstalledOwnerGasEnv734_(){
   const opts={method,headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true};
   if(body!==undefined){opts.payload=body;opts.contentType=contentType;}
   const r=UrlFetchApp.fetch('https://www.googleapis.com'+path,opts);
+  if(method==='get'&&[401,403,404].includes(r.getResponseCode()))
+   throw Error(r.getResponseCode()===404?'C46_NOT_FOUND':'C46_ACCESS_DENIED');
   if(r.getResponseCode()<200||r.getResponseCode()>=300)throw Error('CONFIRMED_PORT_APPDATA_UNVERIFIED');
   return r.getContentText();
  }
@@ -1700,7 +1702,8 @@ function _confirmedInstalledOwnerGasEnv734_(){
    verifyFile(ref);
    return ref;
   }
-  function verifyEvidenceVersions(items,reportDrift){
+  function verifyEvidenceVersions(items,reportDrift,reportIssue){
+   const reject=k=>{if(typeof reportIssue==='function')reportIssue(k);return false};
    const drift=[];
    if(!Array.isArray(items)||!items.length||items.length>89)return false;
    const names=new Set(),ids=new Set();
@@ -1716,18 +1719,20 @@ function _confirmedInstalledOwnerGasEnv734_(){
     const a=items.slice(offset,offset+8),map=new Map(a.map(x=>[x.ref.name,x]));
     const q="'"+id+"' in parents and trashed = false and ("+a.map(x=>"name = '"+x.ref.name+"'").join(' or ')+")";
     const data=JSON.parse(get('/drive/v3/files?spaces=drive&pageSize=100&fields=nextPageToken,incompleteSearch,files(id,name,parents,ownedByMe,shared,trashed,spaces,version)&q='+encodeURIComponent(q)));
-    if(data.nextPageToken||data.incompleteSearch||!Array.isArray(data.files)||data.files.length!==a.length)return false;
+    if(data.nextPageToken||data.incompleteSearch||!Array.isArray(data.files))return reject('INCOMPLETE');
+    if(new Set(data.files.map(f=>f.name)).size!==data.files.length||new Set(data.files.map(f=>f.id)).size!==data.files.length)return reject('DUPLICATE');
+    if(data.files.length<a.length)return reject('MISSING_OR_HIDDEN');
     for(const f of data.files){
      const x=map.get(f.name);
      if(!x||f.id!==x.ref.id||typeof f.version!=='string'||!/^\d{1,32}$/.test(f.version)||f.ownedByMe!==true||f.shared!==false||f.trashed!==false||
-        !Array.isArray(f.parents)||f.parents.length!==1||f.parents[0]!==id||!f.spaces?.includes('drive'))return false;
+        !Array.isArray(f.parents)||f.parents.length!==1||f.parents[0]!==id||!f.spaces?.includes('drive'))return reject('IDENTITY_OR_SCOPE');
      if(f.version!==x.version)drift.push({ref:x.ref,version:f.version});
      map.delete(f.name);
     }
     if(map.size)return false;
    }
    // Never label an incomplete, ambiguous or unowned batch as version drift.
-   if(drift.length){if(typeof reportDrift==='function')reportDrift(drift);return false;}
+   if(drift.length){if(typeof reportDrift==='function')reportDrift(drift);return reject('DRIFT');}
    return true;
   }
   // Batch only exact requested immutable object names. Never cache a miss or

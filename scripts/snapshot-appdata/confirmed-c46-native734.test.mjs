@@ -229,7 +229,14 @@ function retainedFixture({n=38,width=21,limit=Infinity,negative=false,omit=-1,wr
  const checkpointRef=pack('set',{schema:'portfolio-evidence-set-v1',epoch:cfg.epoch,readOnly:true,continuation:{proofIndex}});
  const e={checkpointRef,hash,hashBase64:b=>hash(Buffer.from(b,'base64')),pendingMarketReceipts:pins,read:r=>{reads++;return files.get(r.id)}};
  const io={maxRaw:24,now:()=>0,until:180000,permit:()=>true,verifierSha:h('verifier'),sourceGeneration:16,
-  backup:{read:r=>{extReads++;return external.get(r.id)},verifyEvidenceVersions:xs=>{versions+=Math.ceil(xs.length/8);
+  backup:{read:r=>{extReads++;return external.get(r.id)},verifyEvidenceVersions:(xs,drift,reason)=>{versions+=Math.ceil(xs.length/8);
+   const changed=[];
+   for(const x of xs){
+    const v=external.get(x.ref.id);
+    if(!v||v.name!==x.ref.name){reason?.('MISSING_OR_HIDDEN');return false}
+    if(x.version!==v.version)changed.push({ref:x.ref,version:v.version});
+   }
+   if(changed.length){drift?.(changed);return false}
    return xs.every(f=>external.get(f.ref.id)?.version===f.version&&external.get(f.ref.id).name===f.ref.name)}},
   metadata:rs=>{batches++;return rs.map(r=>meta.get(r.id)).filter(Boolean)}};
  return {x,c,h,e,io,files,meta,groups,pins,raw,external,stats:()=>({reads,batches,versions,extReads}),
@@ -256,7 +263,7 @@ test('bounded retained exact archive and local version drift, interruption and i
  const f=retainedFixture({n:3,width:2}),a=f.audit();
  const m=f.meta.get(f.raw[0].id);m.version='3';assert.notEqual(a.dependencySha,f.audit().dependencySha);
  delete m.version;assert.equal(f.audit().counts.waiting,1);m.version='4';
- const archived=f.external.get(f.groups[0].files[1].ref.id);archived.version='5';
+ const archived=f.external.get(f.groups[0].files[1].ref.id);archived.version='5';archived.text+='tampered';
  const p=f.audit({maxRaw:1});assert.equal(p.counts.archiveMatched,2);assert.equal(p.counts.waiting,1);
  assert.equal(f.audit({prior:p.audit,priorSha:f.h('wrong'),maxRaw:1}).counts.waiting,1);
  const next=f.audit({prior:p.audit,priorSha:f.h(p.audit),maxRaw:1});assert.equal(next.counts.localWaiting,0);assert.equal(next.counts.waiting,1);
@@ -300,11 +307,13 @@ function handoff(options){
  const grant={purpose:'C46_RETAINED_CACHE_ONLY',scope:f.h(['C46_RETAINED_V1',cfg.projectId,cfg.epoch,cfg.epoch,cfg.candidateSha,f.io.verifierSha,conf.idBinding]),from:0,until:Date.now()+300000};
  db.set(key,c({...g.initial,retainedPermit:grant}));
  const io={...f.io,now:Date.now,until:Date.now()+180000,stable:()=>true};
- const storage={readLocal:r=>files.get(r.id),ensureLocal(r,text){
+ const traffic={readBytes:0,writeBytes:0,gets:0,puts:0};
+ const storage={readLocal:r=>{traffic.gets++;traffic.readBytes+=Buffer.byteLength(files.get(r.id));return files.get(r.id)},ensureLocal(r,text){
+  traffic.puts++;traffic.writeBytes+=Buffer.byteLength(text);
   const ref={...r,id:r.sha.slice(0,32)};files.set(ref.id,text);return {ref,text,verified:true};
  }};
  const run=(write=true,extra={})=>f.x._c46RetainedHandoff734_(cfg,conf,route,()=>storage).run(f.e,{...io,...extra},write);
- return {f,g,files,run,storage};
+ return {f,g,files,run,storage,traffic};
 }
 test('durable retained 38 pins reload from private route after restart, receipts and RAW never reread on warm review',()=>{
  for(const opts of [{},{width:10,negative:true,limit:344}]){
@@ -352,8 +361,9 @@ test('commission history 2 current + 36 historical pins, bounded resume, no hist
  const staged=f.stats(),r=run(false);
  console.log({staged,final:f.stats(),metrics:r.metrics});
  assert.equal(r.counts.archiveMatched,38);assert.equal(r.metrics.historySets,0);assert.equal(r.metrics.rawReads+r.metrics.receiptReads,0);
+ for(let i=0;i<5;i++)run(true,{page:i});
  const rev=g.route.read().revision;assert.equal(run().status,'UNCHANGED');assert.equal(g.route.read().revision,rev);
- f.external.get(f.groups[10].files[0].ref.id).version='999';
+ Object.assign(f.external.get(f.groups[10].files[0].ref.id),{version:'999',text:'{}'});
  assert.equal(run(false).counts.waiting,1);
 });
 test('commission history bounded four-link resume, damaged and absent predecessor cannot certify coverage',()=>{
@@ -363,6 +373,8 @@ test('commission history bounded four-link resume, damaged and absent predecesso
  f.e.checkpointRef=p;
  assert.equal(run().metrics.historySets,4);assert.equal(run().counts.archiveMatched,2);
  const changed=previousSet(f,[f.groups[0]],p);f.e.checkpointRef=changed;
+ assert.equal(run().metrics.historySets,0);
+ f.e.checkpointRef=previousSet(f,[],p);
  f.external.get(p.id).text='{}';assert.throws(()=>run(),/HISTORY/);
  f.external.delete(p.id);assert.throws(()=>run(),/HISTORY/);
  f.e.checkpointRef=previousSet(f,[f.groups[0]]);assert.equal(run().counts.waiting,1);
@@ -398,4 +410,58 @@ test('commission native C15 CLEAN mismatch, absent route, inactive seed, actual 
  x._c46LocalPinMetadata734_=f.io.metadata;assert.equal(run('VERIFY').counts.archiveMatched,1);
  put('c15_change_epoch',1);assert.equal(run().status,'C15_RECONCILE_REQUIRED');db.delete(root+'c15_change_epoch');
  grant.until=now-1;assert.throws(()=>run('ADVANCE'),/GRANT/);assert.equal(x._c46NativeRouteStore734_(config,roles).read().mode,'LEGACY');
+});
+
+test('unified registry 38 pins 36 predecessor sets visits each once, survives rollover and late append',()=>{
+ const {run,f,traffic}=handoff({width:10,negative:true,limit:344});
+ let prior=null;
+ for(const group of f.groups.slice(2).reverse())prior=previousSet(f,[group],prior);
+ const root=previousSet(f,f.groups.slice(0,2),prior);f.e.checkpointRef=root;
+ const read=f.io.backup.read,visited=new Set();let bytes=0;
+ f.io.backup.read=(r,...args)=>{
+  const v=read(r,...args);bytes+=Buffer.byteLength(v.text);
+  if(r.id!==root.id&&r.name.includes('evidence-set-')){assert.ok(!visited.has(r.id));visited.add(r.id)}
+  return v;
+ };
+ const t=performance.now();
+ for(let i=0;i<9;i++)assert.equal(run().metrics.historySets,4);
+ assert.equal(visited.size,36);
+ const result=run(false);
+ assert.equal(result.metrics.historySets,0);assert.equal(result.counts.archiveMatched,38);
+ console.log({traffic,sets:visited.size,bytes,stats:f.stats(),ms:performance.now()-t});
+ f.e.checkpointRef=previousSet(f,[f.groups[1]],root);
+ const after=run(false);assert.equal(after.metrics.historySets,0);assert.equal(after.counts.archiveMatched,38);
+});
+test('unified registry exact drift repairs one object and one manifest, sealed reuse and tamper hold',()=>{
+ const f=retainedFixture({n:3,width:3}),w=f.groups[0],media=w.files.slice(0,2).map(q=>f.external.get(q.ref.id));
+ media.forEach(q=>q.version='9');
+ const a=f.audit();assert.equal(a.metrics.physical.reboundFiles,2);assert.equal(a.metrics.physical.manifestRebound,1);assert.equal(a.counts.waiting,0);
+ const warm={prior:a.audit,priorSha:f.h(a.audit)},b=f.audit(warm);
+ assert.equal(b.metrics.physical.reboundFiles,0);assert.equal(b.metrics.externalReads,1);
+ media[0].text='{}';media[0].version='10';
+ assert.equal(f.audit(warm).counts.waiting,1);
+ assert.throws(()=>f.audit({backup:{...f.io.backup,verifyEvidenceVersions:(xs,cb)=>{cb([{ref:{...xs[0].ref,id:'wrong'},version:'4'}]);return false}}}),/DRIFT_ID/);
+});
+test('unified registry five unverified metadata groups never retried as drift or acknowledged',()=>{
+ const f=retainedFixture({n:5,width:72});
+ let calls=0;
+ const errors=['INCOMPLETE','MISSING_OR_HIDDEN','DUPLICATE','IDENTITY_OR_SCOPE','C46_ACCESS_DENIED'];
+ const r=f.audit({maxRaw:0,backup:{...f.io.backup,verifyEvidenceVersions:(xs,cb,why)=>{
+  const k=errors[calls++];if(k==='C46_ACCESS_DENIED')throw Error(k);why(k);return false;
+ }}});
+ assert.equal(calls,5);assert.equal(r.metrics.physical.metadataRejected,5);
+ assert.equal(r.metrics.externalReads,1);assert.equal(r.counts.waiting,5);
+ assert.deepEqual(Object.keys(r.metrics.physical.issues),errors);
+});
+
+test('unified registry 74 version objects repair in bounded segments without false completion',()=>{
+ const {run,f}=handoff({n:1,width:72});
+ for(const q of f.groups[0].files)f.external.get(q.ref.id).version='12';
+ let repaired=0;
+ for(let i=0;i<10;i++){
+  const r=run();assert.ok(r.metrics.physical.reboundFiles<=8);
+  repaired+=r.metrics.physical.reboundFiles;assert.equal(r.counts.waiting,i<9?1:0);
+ }
+ assert.equal(repaired,74);const warm=run(false);
+ assert.equal(warm.metrics.externalReads,1);assert.equal(warm.metrics.physical.reboundFiles,0);
 });

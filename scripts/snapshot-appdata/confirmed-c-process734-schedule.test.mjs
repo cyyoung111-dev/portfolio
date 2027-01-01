@@ -2281,3 +2281,16 @@ import './confirmed-c2-state-machine734.test.mjs';
 
 import './confirmed-c2-persistence734.test.mjs';
 import './confirmed-c2-raw-frontier734.test.mjs';
+
+test('unified C15 renewal alone retains pointer, changed inputs require authenticated reconciliation before dispatch',()=>{
+ const x=c15();x.seed(x.task(1,1140,1200));x.at(610);
+ const raw=x.s.raw;x.s.controlSha=hash('renewed');
+ assert.equal(x.run(),'IDLE');assert.equal(x.s.raw,raw);
+ x.s.inputPins=hash('clock changed');
+ assert.equal(x.run(),'RECONCILE_REQUIRED');
+ x.m.restore=false;
+ assert.throws(()=>x.index.scheduled(x.event),/C15_RECONCILE/);assert.equal(x.s.raw,raw);
+ x.m.restore=true;
+ assert.equal(x.index.scheduled(x.event).outcome,'IDLE');
+ assert.notEqual(x.s.raw,raw);assert.equal(x.counters.lanes,0);
+});

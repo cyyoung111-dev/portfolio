@@ -1214,80 +1214,7 @@ function _runConfirmedPortableEvidenceCycle734_(cfg,archiveSha,head,backup,io){
   historySets:0,historyGroups:0,historyRecovered:0,historyReused:0,historyRejected:0,historyDeferred:false};
  const repairs=io.versionRepairs??new Map();
  const unmatched=w=>w.files.filter(f=>!versionCache.has(canonical(f)));
- // A manifest name binds its canonical payload, not its serialized envelope.
- // The previously SHA-bound witness certifies the exact member and every
- // archived object. Revalidate the entire reference set before a version rebind.
- const exactManifest=(file,ref,w)=>{
-  if(!same(ref,w.member.ref)||ref.name!==mstem+w.member.sha+'.json'||!hex(w.member.sha))return false;
-  let manifest;try{manifest=JSON.parse(file.text);}catch(_){return false;}
-  const a=manifest?.payload;
-  if(!a||!same(Object.keys(manifest).sort(),['payload','sha'])||manifest.sha!==w.member.sha||
-     io.hash(canonical(a))!==w.member.sha||a.schema!=='portfolio-evidence-manifest-v1'||a.epoch!==cfg.epoch||a.readOnly!==true||
-     !hex(a.financialArchiveSha)||!hex(a.source?.manifestSha)||!Number.isSafeInteger(a.source?.sourceGeneration)||a.source.sourceGeneration<1||
-     !Array.isArray(a.refs)||!a.refs.length||a.refs.length>88||!Array.isArray(a.missing)||!a.missing.every(hex))return false;
-  // No extra/missing member references; only the exact original witness.
-  const expected=new Map(w.files.filter(f=>!same(f.ref,w.member.ref)).map(f=>[f.ref.name,f.ref]));
-  if(expected.size!==w.files.length-1||a.refs.length!==expected.size)return false;
-  const originals=new Map();
-  for(const r of a.refs){
-   if(!r?.original||!hex(r.original.sha)||originals.has(r.original.sha)||
-      r.kind!==_confirmedPortableEvidenceKind734_(cfg,r.original)||
-      r.archived?.name!==rootObjectsPrefix+r.original.sha+'.json'||
-      !expected.has(r.archived.name)||!same(expected.get(r.archived.name),r.archived))return false;
-   expected.delete(r.archived.name);originals.set(r.original.sha,r.original);
-  }
-  return expected.size===0&&w.receipts.every(r=>originals.has(r.ref.sha)&&same(originals.get(r.ref.sha),r.ref)&&!a.missing.includes(r.ref.sha));
- };
- const tryVersionProof=(w,mandatory=false)=>{
-  if(proofMode){
-   // A reused manifest repair belongs only to the same member witness.
-   if(w.files.some(f=>repairs.has(canonical(f))&&f.ref.name.startsWith(mstem)&&!same(f.ref,w.member.ref)))return false;
-   w.files=w.files.map(f=>repairs.get(canonical(f))??f);
-  }
-  const files=unmatched(w);
-  if(!files.length)return true;
-  if(!mandatory&&typeof io.mayVerifyPrior==='function'&&!io.mayVerifyPrior()){priorProofDeferred=true;return null;}
-  try{
-   let drift=null;
-   if(backup.verifyEvidenceVersions(files,items=>{drift=items;})!==true){
-    if(!proofMode||!Array.isArray(drift)||!drift.length){audit.metadataRejected++;return false;}
-    audit.versionMismatch++;
-    // Rebind authenticated content-addressed objects or the witness's
-    // exact manifest. Never transfer a version on a filename alone.
-    const replacements=new Map(),manifestRepairs=new Set();
-    for(const next of drift){
-     const old=files.find(f=>same(f.ref,next.ref));
-     const object=old?.ref.name.startsWith(rootObjectsPrefix)&&hex(old.ref.name.slice(rootObjectsPrefix.length,-5));
-     const manifest=old&&same(old.ref,w.member.ref)&&old.ref.name===mstem+w.member.sha+'.json'&&hex(w.member.sha);
-     if(!old||(!object&&!manifest)||
-        typeof next.version!=='string'||!/^\d{1,32}$/.test(next.version)||next.version===old.version||
-        replacements.has(canonical(old)))return false;
-     if(manifest)manifestRepairs.add(old.ref.name);
-     replacements.set(canonical(old),next);
-    }
-    if(!io.repairBudget)return false;
-    if(drift.length>8)return false;
-    if(io.repairBudget.left<drift.length||!io.mayVerifyPrior()){priorProofDeferred=true;return null;}
-    io.repairBudget.left-=drift.length;
-    for(const next of drift){
-     const file=backup.read(next.ref,true);
-     if(file?.name!==next.ref.name||file.version!==next.version||typeof file.text!=='string')return false;
-     if(manifestRepairs.has(next.ref.name)){
-      try{if(!exactManifest(file,next.ref,w))return false;}catch(_){return false;}
-     }else if(io.hash(file.text)!==next.ref.name.slice(-69,-5))return false;
-    }
-    const replace=f=>replacements.get(canonical(f))??f;
-    if(backup.verifyEvidenceVersions(files.map(replace))!==true)return false;
-    for(const [k,v] of replacements)repairs.set(k,v);
-    audit.reboundFiles+=drift.length;audit.manifestRebound+=manifestRepairs.size;
-    w.files=w.files.map(replace);
-    for(const f of files)versionCache.add(canonical(replace(f)));
-    return true;
-   }
-   for(const f of files)versionCache.add(canonical(f));
-   return true;
-  }catch(err){if(err?.message==='CONFIRMED_EVIDENCE_BUDGET_DEFERRED'){priorProofDeferred=true;return null;}throw err;}
- };
+ const tryVersionProof=_confirmedVersionProof734_(cfg,backup,io,proofMode,repairs,versionCache,audit,()=>{priorProofDeferred=true});
  if(priorRef!==null){
   if(!id(priorRef.id)||!hex(priorRef.sha)||priorRef.name!==stem+priorRef.sha+'.json')fail();
   const f=stage('PRIOR_PROOF_REVALIDATION',()=>backup.read(priorRef));
@@ -2093,4 +2020,87 @@ function _confirmedEvidenceHistoryPage734_(cfg,ref,backup,hash){
  if(sha!==ref.sha||hash(_confirmedInputCanonical_(p))!==sha||p?.schema!=='portfolio-evidence-set-v1'||
    p.epoch!==cfg.epoch||p.readOnly!==true||!p.continuation)fail();
  return {previous:p.continuation.previousSetRef??null,index:_confirmedEvidenceProofIndex734_(cfg,p.continuation.proofIndex)};
+}
+
+// Shared C15/C46. Only version-bracketed exact immutable media can replace a witness.
+function _confirmedVersionProof734_(cfg,backup,io,proofMode,repairs,versionCache,audit,defer){
+ const canonical=_confirmedInputCanonical_,same=(a,b)=>canonical(a)===canonical(b);
+ const mstem='portfolio-evidence-manifest-'+cfg.epoch+'-',rootObjectsPrefix='portfolio-evidence-object-'+cfg.epoch+'-';
+ const unmatched=w=>w.files.filter(f=>!versionCache.has(canonical(f)));
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ // A manifest name binds its canonical payload, not its serialized envelope.
+ // The previously SHA-bound witness certifies the exact member and every
+ // archived object. Revalidate the entire reference set before a version rebind.
+ const exactManifest=(file,ref,w)=>{
+  if(!same(ref,w.member.ref)||ref.name!==mstem+w.member.sha+'.json'||!hex(w.member.sha))return false;
+  let manifest;try{manifest=JSON.parse(file.text);}catch(_){return false;}
+  const a=manifest?.payload;
+  if(!a||!same(Object.keys(manifest).sort(),['payload','sha'])||manifest.sha!==w.member.sha||
+     io.hash(canonical(a))!==w.member.sha||a.schema!=='portfolio-evidence-manifest-v1'||a.epoch!==cfg.epoch||a.readOnly!==true||
+     !hex(a.financialArchiveSha)||!hex(a.source?.manifestSha)||!Number.isSafeInteger(a.source?.sourceGeneration)||a.source.sourceGeneration<1||
+     !Array.isArray(a.refs)||!a.refs.length||a.refs.length>88||!Array.isArray(a.missing)||!a.missing.every(hex))return false;
+  // No extra/missing member references; only the exact original witness.
+  const expected=new Map(w.files.filter(f=>!same(f.ref,w.member.ref)).map(f=>[f.ref.name,f.ref]));
+  if(expected.size!==w.files.length-1||a.refs.length!==expected.size)return false;
+  const originals=new Map();
+  for(const r of a.refs){
+   if(!r?.original||!hex(r.original.sha)||originals.has(r.original.sha)||
+      r.kind!==_confirmedPortableEvidenceKind734_(cfg,r.original)||
+      r.archived?.name!==rootObjectsPrefix+r.original.sha+'.json'||
+      !expected.has(r.archived.name)||!same(expected.get(r.archived.name),r.archived))return false;
+   expected.delete(r.archived.name);originals.set(r.original.sha,r.original);
+  }
+  return expected.size===0&&w.receipts.every(r=>originals.has(r.ref.sha)&&same(originals.get(r.ref.sha),r.ref)&&!a.missing.includes(r.ref.sha));
+ };
+ const tryVersionProof=(w,mandatory=false)=>{
+  if(proofMode){
+   // A reused manifest repair belongs only to the same member witness.
+   if(w.files.some(f=>repairs.has(canonical(f))&&f.ref.name.startsWith(mstem)&&!same(f.ref,w.member.ref)))return false;
+   w.files=w.files.map(f=>repairs.get(canonical(f))??f);
+  }
+  const files=unmatched(w);
+  if(!files.length)return true;
+  if(!mandatory&&typeof io.mayVerifyPrior==='function'&&!io.mayVerifyPrior()){defer();return null;}
+  try{
+   let drift=null;
+   if(backup.verifyEvidenceVersions(files,items=>{drift=items;})!==true){
+    if(!proofMode||!Array.isArray(drift)||!drift.length){audit.metadataRejected++;return false;}
+    audit.versionMismatch++;
+    // Rebind authenticated content-addressed objects or the witness's
+    // exact manifest. Never transfer a version on a filename alone.
+    const replacements=new Map(),manifestRepairs=new Set();
+    for(const next of drift){
+     const old=files.find(f=>same(f.ref,next.ref));
+     const object=old?.ref.name.startsWith(rootObjectsPrefix)&&hex(old.ref.name.slice(rootObjectsPrefix.length,-5));
+     const manifest=old&&same(old.ref,w.member.ref)&&old.ref.name===mstem+w.member.sha+'.json'&&hex(w.member.sha);
+     if(!old||(!object&&!manifest)||
+        typeof next.version!=='string'||!/^\d{1,32}$/.test(next.version)||next.version===old.version||
+        replacements.has(canonical(old)))return false;
+     if(manifest)manifestRepairs.add(old.ref.name);
+     replacements.set(canonical(old),next);
+    }
+    if(!io.repairBudget)return false;
+    if(drift.length>8)return false;
+    if(io.repairBudget.left<drift.length||!io.mayVerifyPrior()){defer();return null;}
+    io.repairBudget.left-=drift.length;
+    for(const next of drift){
+     const file=backup.read(next.ref,true);
+     if(file?.name!==next.ref.name||file.version!==next.version||typeof file.text!=='string')return false;
+     if(manifestRepairs.has(next.ref.name)){
+      try{if(!exactManifest(file,next.ref,w))return false;}catch(_){return false;}
+     }else if(io.hash(file.text)!==next.ref.name.slice(-69,-5))return false;
+    }
+    const replace=f=>replacements.get(canonical(f))??f;
+    if(backup.verifyEvidenceVersions(files.map(replace))!==true)return false;
+    for(const [k,v] of replacements)repairs.set(k,v);
+    audit.reboundFiles+=drift.length;audit.manifestRebound+=manifestRepairs.size;
+    w.files=w.files.map(replace);
+    for(const f of files)versionCache.add(canonical(replace(f)));
+    return true;
+   }
+   for(const f of files)versionCache.add(canonical(f));
+   return true;
+  }catch(err){if(err?.message==='CONFIRMED_EVIDENCE_BUDGET_DEFERRED'){defer();return null;}throw err;}
+ };
+ return tryVersionProof;
 }
