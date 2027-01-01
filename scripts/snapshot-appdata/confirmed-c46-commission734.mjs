@@ -2,8 +2,14 @@
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import vm from 'node:vm';
+import {parse} from 'acorn';
 import {pathToFileURL} from 'node:url';
 const digest=s=>createHash('sha256').update(s).digest('hex');
+// Conservative GAS deployment grammar, not a substitute for actual editor save.
+export function validateGasUnit(text){
+ parse(text,{ecmaVersion:2020,sourceType:'script'});
+ new vm.Script(text);
+}
 export function commissionUnit(active=false){
  const files={
   'c46-native734':'_c46Commission734_ _c46CommissionGrant734_ _c46GrantNamespace734_ _c46GrantRecordPort734_ _c46RetainedHandoff734_ _c46NativeRouteStore734_ _c46NativeProofPort734_ _c46LocalPinMetadata734_ _c46ReadRetained734_ _c46RetainedPreflight734_',
@@ -56,7 +62,7 @@ export function commissionUnit(active=false){
   'function _ownerC46Runtime734_(){\n'+body+'\nreturn {callback:_c46Callback734_,connect:_makeC46GasCommonCandidate734_};\n}\n'+
   'function _c46Callback734_(role,event,legacy){return _ownerC46Runtime734_().callback(role,event,legacy);}\n':
   'function _ownerC46Inactive734_(action,page){\n'+body+'\nreturn _c46Commission734_(action,page);\n}\n';
- new vm.Script(text);
+ validateGasUnit(text);
  const external=refs(body).filter(n=>n!=='_c45_'&&!declarations.some(d=>d.name===n)).sort();
  return {text,manifest:{unit:active?'OwnerC46Runtime734.gs':'OwnerC46Inactive734.gs',sha256:digest(text),declarations,external}};
 }

@@ -767,7 +767,7 @@ function _c46RetainedHandoff734_(legacy,cfg,route,open){
    const recovered=[];
    for(let i=0;i<parts.length;i++){
     const a=load(i);if(a){
-     prior.receipts.push(...a.receipts);prior.pages.push(...a.pages);(prior.rebound??=[]).push(...a.rebound??[]);
+     prior.receipts.push(...a.receipts);prior.pages.push(...a.pages);if(prior.rebound==null)prior.rebound=[];prior.rebound.push(...a.rebound??[]);
      if(a.history&&c(a.checkpoint)===c(e.checkpointRef))recovered.push(a.history);
     }
    }

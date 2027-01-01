@@ -807,3 +807,11 @@ test('phase fence requires freshly reconciled C15 and the real candidate release
  pin();assert.equal(gate(),true);advance(5000);assert.equal(commit(),false);
  assert.equal(store.read().mode,'DRAINING');assert.equal(gate(),false);
 });
+
+test('complete commissioning units pass the shared conservative GAS grammar and match the release manifest',async()=>{
+ const {commissionUnit,validateGasUnit}=await import('./confirmed-c46-commission734.mjs');
+ const {text,manifest}=commissionUnit(),runtime=commissionUnit(true);
+ assert.doesNotThrow(()=>validateGasUnit(text));assert.doesNotThrow(()=>validateGasUnit(runtime.text));
+ assert.deepEqual({...manifest,runtime:runtime.manifest},JSON.parse(readFileSync(new URL('confirmed-c46-commission734.manifest.json',import.meta.url),'utf8')));
+ for(const op of ['??=','||=','&&='])assert.throws(()=>validateGasUnit('function sample(){let value=null;value '+op+' []; }'),SyntaxError);
+});
