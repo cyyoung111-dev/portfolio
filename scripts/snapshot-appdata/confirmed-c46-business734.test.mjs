@@ -767,10 +767,43 @@ test('unified generated callback loads both native business declarations, commit
  const f=seeded(),{x,db,env,legacy,files}=f,{manifest,text}=commissionUnit(true);
  const ref=JSON.parse(db.get('confirmed_install_'+legacy.epoch+'_c46_release_ref'));
  files.set(ref.id,{meta:{...ref,spaces:['appDataFolder'],trashed:false},text:env.readAppData(ref).text});
+ const terms=JSON.parse(env.readAppData(ref).text).termsRef;
+ files.set(terms.id,{meta:{...terms,spaces:['appDataFolder'],trashed:false},text:env.readAppData(terms).text});
+ x._confirmedInstalledPorts_=()=>{throw Error('UNREVIEWED_GLOBAL_FACTORY')};
  for(const name of ['_c46NativeScheduled734_','_c46NativeTerms734_']){
   delete x[name];assert.ok(manifest.declarations.some(d=>d.name===name));assert.ok(!manifest.external.includes(name));
  }
  vm.runInContext(text,x);
  const result=f.run('DISPATCH');assert.equal(result.dispatch.out[0].finance,'COMMITTED');
  const head=f.getHead();assert.equal(f.run('DISPATCH').dispatch.status,'IDLE');assert.deepEqual(f.getHead(),head);
+});
+
+test('phase fence requires freshly reconciled C15 and the real candidate release under the same CAS',()=>{
+ const {x,env,db,c,h,cfg,legacy,now,advance,terms,pin}=setup();
+ for(const file of ['confirmed-c-process734-c15','confirmed-c15-source-frontier734'])vm.runInContext(load(file),x);
+ const key='portfolio_c46_operating_route_v1',root='confirmed_install_'+legacy.epoch+'_',set=(k,v)=>db.set(root+k,c(v));
+ const state={...JSON.parse(db.get(key)),mode:'DRAINING'};db.set(key,c(state));
+ const store=x._c46NativeRouteStore734_(cfg,state.roles);
+ const plan={target:x._snapshotGasOwnerTriggerInventory_(),targetSha:h('target')},ref=n=>({sha:h(n)});
+ const a={ref:ref('approval'),workRef:ref('work'),registryRef:ref('registry'),active:ref('plan'),activation:ref('activation'),consumerSha:h('consumer'),expiresAt:terms.policy.until};
+ const ctrl=h('control'),head=JSON.parse(db.get('confirmed_input_v1_'+legacy.epoch+'_head'));
+ set('control_ref',{sha:ctrl});set('renew_uid_734',{uid:'control'});set('market_source_plan_ref',a.active);
+ set('rolling_domestic_activation_'+a.active.sha,a.activation);set('c15_owner_approval_ref',a.ref);set('c15_work_ref',a.workRef);set('c15_registry_ref',a.registryRef);
+ set('renew_receipt_734',{outcome:'RENEWED',mode:'CONFIRMED',triggerVerified:true,operatingSchedules:2,controlSha:ctrl,expiresAt:a.expiresAt,sourceGeneration:1});
+ set('c15_projection_v1',{sourceGeneration:1,headSha:h(head),registryDigest:h(legacy.triggers),targetSha:plan.targetSha,consumerSha:a.consumerSha,sourceSha:h('source'),changeVersion:1,expiresAt:a.expiresAt});
+ x._confirmedC15OwnerState734_=()=>({plan,approval:a,controlSha:ctrl,controlUntil:a.expiresAt});
+ const io=x._confirmedC15GasPorts734_(legacy,plan,{hash});
+ const reconcile=()=>{
+  const pointerSha=x._makeConfirmedC15Adapter734_(legacy,plan,io).pointers(io.batch(root+'c15_due_v1'));
+  const body={state:'CLEAN',generation:1,version:1,pointerSha,expiresAt:a.expiresAt,view:{auditAt:now+5000}};
+  set('c15_due_v1',{body,sha:h(body)});
+ };
+ const gate=()=>{assert.ok(store.pin({until:a.expiresAt}));return x._c46FenceTransition734_('ACTIVATE',env,legacy,{},cfg,store,state)};
+ const commit=()=>store.cas(state,{...state,mode:'C46',revision:state.revision+1});
+ reconcile();set('c15_change_epoch',1);assert.equal(gate(),false);
+ reconcile();assert.equal(gate(),true);
+ set('c15_change_epoch',2);assert.equal(commit(),false);reconcile();
+ const refKey=root+'c46_release_ref';db.delete(refKey);assert.throws(gate,/RELEASE_REQUIRED/);
+ pin();assert.equal(gate(),true);advance(5000);assert.equal(commit(),false);
+ assert.equal(store.read().mode,'DRAINING');assert.equal(gate(),false);
 });

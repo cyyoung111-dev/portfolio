@@ -1,11 +1,11 @@
 {
   "unit": "OwnerC46Inactive734.gs",
-  "sha256": "f3f48f8f8effeaeb7b42502fde994edb1074d1caa85ab6f2ce01cff8eddc3496",
+  "sha256": "7a4eb5a7807b4f35858b3bc79e5d7c1412b3b0d4078b7c93c76dcda59975f195",
   "declarations": [
     {
       "source": "confirmed-c46-native734.gs.txt",
       "name": "_c46Commission734_",
-      "sha256": "e7aef7010ac41aa51aacfca62e74f679c06ccdaff6affa5d36347e75938d7bd1"
+      "sha256": "4447fd997a5112eabf02b886042808f1ec4bec29dfcb6cf05094a09cc93e893a"
     },
     {
       "source": "confirmed-c46-native734.gs.txt",
@@ -15,7 +15,7 @@
     {
       "source": "confirmed-c46-native734.gs.txt",
       "name": "_c46NativeRouteStore734_",
-      "sha256": "f225bc69bbf7505048d3f79ec9bad32d6ddd1613c68184e85aa0ede1f3faee51"
+      "sha256": "2db7057d614438ec27b9a6497b8d74acbf37b60e647fb2f79609587891c463db"
     },
     {
       "source": "confirmed-c46-native734.gs.txt",
@@ -171,6 +171,11 @@
       "source": "confirmed-installed-owner-ports.gs.txt",
       "name": "_ownerControlEnvelopeName734_",
       "sha256": "05b414b7592e732dc82b3f8b960ca289564c73e054c5e8c9dd0af84bfd0db75e"
+    },
+    {
+      "source": "confirmed-c46-native734.gs.txt",
+      "name": "_c46LegacyBasis734_",
+      "sha256": "f04e1ea3560b21338cfc269e067aeeb71858c8e3f135b6b5a519e64310fb5db6"
     }
   ],
   "external": [
@@ -191,12 +196,12 @@
   ],
   "runtime": {
     "unit": "OwnerC46Runtime734.gs",
-    "sha256": "96e02d57de0cf2ac3c2da0620af92a0c8de2d814b55a17983212f877a1b44e6f",
+    "sha256": "29ce3a099b995cd6c4e6a324ce35e675d293d6965574657a5815b113ba6a43fa",
     "declarations": [
       {
         "source": "confirmed-c46-native734.gs.txt",
         "name": "_c46Commission734_",
-        "sha256": "e7aef7010ac41aa51aacfca62e74f679c06ccdaff6affa5d36347e75938d7bd1"
+        "sha256": "4447fd997a5112eabf02b886042808f1ec4bec29dfcb6cf05094a09cc93e893a"
       },
       {
         "source": "confirmed-c46-native734.gs.txt",
@@ -206,7 +211,7 @@
       {
         "source": "confirmed-c46-native734.gs.txt",
         "name": "_c46NativeRouteStore734_",
-        "sha256": "f225bc69bbf7505048d3f79ec9bad32d6ddd1613c68184e85aa0ede1f3faee51"
+        "sha256": "2db7057d614438ec27b9a6497b8d74acbf37b60e647fb2f79609587891c463db"
       },
       {
         "source": "confirmed-c46-native734.gs.txt",
@@ -371,7 +376,12 @@
       {
         "source": "confirmed-c46-independent-lanes734.gs.txt",
         "name": "_makeC46GasCommonCandidate734_",
-        "sha256": "88ff44b2deccb45a4eec53a7e8e19592bf8f6f5d71372da52c1742ff6209b4cf"
+        "sha256": "708f553b71a7fa21b4bbd7c48fdffd726c861e9ae2f0da09932dd01bbdaebd0b"
+      },
+      {
+        "source": "confirmed-c46-native734.gs.txt",
+        "name": "_c46LegacyBasis734_",
+        "sha256": "f04e1ea3560b21338cfc269e067aeeb71858c8e3f135b6b5a519e64310fb5db6"
       },
       {
         "source": "confirmed-c46-business734.gs.txt",
@@ -386,7 +396,7 @@
       {
         "source": "confirmed-c46-native734.gs.txt",
         "name": "_c46ReviewedOwnerInputs734_",
-        "sha256": "6d919b789cebecbf42f35a02d60464a8b1c108ad5d7eb54eb5465891346fccca"
+        "sha256": "354448cd211e4ac97a42086e6fb11213e792c156bcdd332165596e8a137a3fe1"
       },
       {
         "source": "confirmed-c46-independent-lanes734.gs.txt",
@@ -417,6 +427,11 @@
         "source": "confirmed-c45-physical-connection734.gs.txt",
         "name": "_makeC45BoundCandidate734_",
         "sha256": "e14e5fd7101764ed6ecad387e49582cc54f49fc947a607ec33a1d3e539064ba0"
+      },
+      {
+        "source": "confirmed-c46-native734.gs.txt",
+        "name": "_c46FenceTransition734_",
+        "sha256": "6a89f93fef0b7ba04051f2fad21b554b2b2bd2347c84576a466dc57d0b3577c8"
       },
       {
         "source": "confirmed-c46-business734.gs.txt",
@@ -482,6 +497,11 @@
         "source": "confirmed-c46-business734.gs.txt",
         "name": "_c46RollingDays734_",
         "sha256": "74c1cc8146f955388d33ef0f142282b636123905083c1653df6b66d9a15b3967"
+      },
+      {
+        "source": "confirmed-c46-native734.gs.txt",
+        "name": "_c46ExecutionRelease734_",
+        "sha256": "a07594965c1680b8a9ef37a313e2ed07d6b45987ca95dec07692b9fee540d4c8"
       },
       {
         "source": "confirmed-c42-release-connection734.gs.txt",
@@ -624,7 +644,6 @@
       "_confirmedInputCanonical_",
       "_confirmedInputGasPort_",
       "_confirmedInputManifest_",
-      "_confirmedInstalledPorts_",
       "_confirmedLegacyExclusionValid_",
       "_decodeKmbDatedEnvelope734_",
       "_issue507GateInside_",

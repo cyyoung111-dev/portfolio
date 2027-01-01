@@ -787,7 +787,11 @@ function _makeC46GasCommonCandidate734_(legacyCfg,cfg,host){
  const bound=_makeC45BoundCandidate734_(cfg,{...host,ownerPreflightPorts:owner,proofPort,financialPorts,sourcePorts,controlPorts});
  const route=_makeC46OperatingRoute734_({...op,...store,hash:port.hash,
   verifyTransition:(action,authority,state,binding)=>{
-   if(!store.pin(authority)||op.verifyTransition(action,authority,state,binding)!==true)return false;
+   if(!store.pin(authority))return false;
+   if(action==='DRAIN'||action==='ACTIVATE'){
+    if(!_c46FenceTransition734_(action,env,legacyCfg,{ownerIo:legacy},cfg,store,state))return false;
+   }
+   if(op.verifyTransition(action,authority,state,binding)!==true)return false;
    if(action==='ROLLBACK'&&state.inventory?.phase==='RESTORED'){
     const live=_confirmedC15OwnerState734_(env,legacyCfg,_makeConfirmedInstalledOwnerPorts_(env),_snapshotGasOwnerTriggerInventory_());
     if(live.approval.ref.sha!==state.inventory.recoveryApprovalSha||live.controlSha!==state.inventory.controlSha||
@@ -799,8 +803,9 @@ function _makeC46GasCommonCandidate734_(legacyCfg,cfg,host){
   const result=bound.tick({...event,role},deadline,id);
   return {result,closeProof:op.candidateCloseProof(role,event,binding,id,result)};
  }},{...cfg,roles});
- return {advanceRetained:owner.advanceRetained,reviewPreflight:bound.reviewPreflight,prepareVerified:bound.prepareVerified,checkCutover:bound.checkCutover,
-  reader:bound.reader,restoreRaw:bound.restoreRaw,operatingRoute:route};
+ // No second executable ingress. Only installed callbacks can run a lane.
+ return {reviewPreflight:bound.reviewPreflight,prepareVerified:bound.prepareVerified,checkCutover:bound.checkCutover,
+  reader:bound.reader,restoreRaw:bound.restoreRaw,operatingRoute:{drain:route.drain,activate:route.activate,rollback:route.rollback}};
 }
 
 

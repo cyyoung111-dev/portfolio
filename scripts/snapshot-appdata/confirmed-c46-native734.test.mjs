@@ -403,12 +403,45 @@ test('commission native C15 CLEAN mismatch, absent route, inactive seed, actual 
  const run=x._c46Commission734_;
  assert.equal(run().status,'C15_RECONCILE_REQUIRED');
  put('c15_due_v1',{body,sha:f.h(body)});assert.equal(run().status,'COMMISSION_GRANT_REQUIRED');
+ put('c15_change_epoch',1);
+ assert.equal(run().preparationEligible,false);assert.equal(run().dueStatus,'POINTER_MISMATCH');
  put('c46_release_ref',ref('grant'));assert.equal(run().status,'INACTIVE_ROUTE_NOT_PROVISIONED');
+ assert.equal(run().preparationEligible,true);
+ const originalDue=db.get(root+'c15_due_v1');
  g.state.busy=true;assert.throws(()=>run('SEED'),/ROUTE_ACK/);assert.equal(db.has(key),false);
  g.state.busy=false;assert.equal(run('SEED').status,'INACTIVE_READY');
  const writes=g.state.writes;assert.equal(run('SEED').status,'INACTIVE_READY');assert.equal(g.state.writes,writes);
  x._c46LocalPinMetadata734_=f.io.metadata;assert.equal(run('VERIFY').counts.archiveMatched,1);
- put('c15_change_epoch',1);assert.equal(run().status,'C15_RECONCILE_REQUIRED');db.delete(root+'c15_change_epoch');
+ const env={hash,now:Date.now,get:k=>db.get(k)},route=x._c46NativeRouteStore734_(config,roles);
+ const gate=action=>{assert.ok(route.pin({until}));return x._c46FenceTransition734_(action,env,legacy,{ownerIo:owner},config,route,route.read())};
+ for(const action of ['DRAIN','ACTIVATE'])assert.equal(gate(action),false);
+ assert.equal(db.get(root+'c15_due_v1'),originalDue);
+ const docs=new Map();let seq=0;
+ x.Utilities.newBlob=t=>({getBytes:()=>Buffer.from(t),getDataAsString:()=>Buffer.from(t).toString()});
+ x.ScriptApp.getOAuthToken=()=> 'isolated';
+ x.Drive={Files:{list:q=>({files:[...docs.values()].map(x=>x.meta).filter(m=>q.q.includes(m.name))}),
+  get:id=>docs.get(id).meta,generateIds:({count})=>({ids:Array.from({length:count},()=>hash(String(++seq)).slice(0,24))}),
+  create:({id,name},blob)=>{assert.ok(!docs.has(id));const meta={id,name,spaces:['appDataFolder'],trashed:false};
+   docs.set(id,{meta,text:blob.getDataAsString()});return meta}}};
+ x.UrlFetchApp={fetch:url=>({getResponseCode:()=>200,getContent:()=>Array.from(Buffer.from(docs.get(url.split('/').pop().split('?')[0]).text))})};
+ assert.equal(run('ADVANCE').status,'CHECKPOINTED');assert.equal(run('ADVANCE').status,'UNCHANGED');
+ assert.equal(docs.size,2);assert.equal(db.get(root+'c15_due_v1'),originalDue);
+ const staged=db.get(key);db.delete(root+'c15_change_epoch');
+ assert.equal(run().dueStatus,'CURRENT');assert.equal(gate('DRAIN'),true);
+ const setDue=b=>put('c15_due_v1',{body:b,sha:f.h(b)});
+ for(const [fields,status] of [[{expiresAt:now-1},'DUE_EXPIRED'],[{view:{auditAt:now-1}},'AUDIT_DUE']]){
+  setDue({...body,...fields});assert.equal(run('VERIFY').dueStatus,status);assert.equal(gate('DRAIN'),false);
+ }
+ setDue({...body,state:'DIRTY'});assert.equal(run('ADVANCE').preparationEligible,false);
+ put('c15_due_v1',{body,sha:hash('tamper')});assert.equal(run('SEED').status,'C15_RECONCILE_REQUIRED');
+ setDue(body);const open=owner.openExternalBackup;
+ owner.openExternalBackup=p=>{db.set(input+'pending','{}');return open(p)};
+ assert.throws(()=>run('ADVANCE'),/PIN_DRIFT|CHANGED|STALE|AUTHORITY/);
+ db.delete(input+'pending');owner.openExternalBackup=open;
+ assert.equal(db.get(key),staged);assert.equal(docs.size,2);
+ db.set(key,c({...route.read(),claims:{DISPATCH:{id:hash('active'),startedAt:now}}}));
+ assert.throws(()=>run('ADVANCE'),/ROUTE/);db.set(key,staged);
+ assert.equal(run('VERIFY').activationAuthorized,false);
  grant.until=now-1;assert.throws(()=>run('ADVANCE'),/GRANT/);assert.equal(x._c46NativeRouteStore734_(config,roles).read().mode,'LEGACY');
 });
 

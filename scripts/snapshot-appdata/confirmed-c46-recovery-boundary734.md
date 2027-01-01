@@ -341,3 +341,65 @@ or assume that availability of the 14 names verifies the 30 references.
    unchanged authority and heads. After any possible financial effect hold
    until independent real continuity and rollback proofs are available.
    Retain historical audit objects, exact ID assignments and financial data.
+
+## 2027-01-01 15:20 KST — stage-specific gates, supersedes 38255aa
+
+**Candidate only.** The old due pointer is a derived scheduling view. Its
+digest protects the integrity of its claim envelope, but its freshness
+cannot authenticate immutable RAW. Requiring a fresh hint on every
+inactive page made independent evidence review depend on the previous
+scheduler. Dropping the envelope altogether would admit an outstanding
+claim. The candidate keeps envelope integrity and checks projection
+freshness separately. It never repairs or writes a C15 hint.
+
+|Stage|Required now|Effect|
+|---|---|---|
+|INSPECT|Current owner + C15 control and source projection, verified renewal, real UID inventory, work/registry/activation, no pending effects|Report dueStatus, reconciliationRequired, preparationEligible and activationAuthorized=false. No side effects.|
+|SEED, ADVANCE, VERIFY|Authenticated CLEAN envelope and independent owner permit, distinct candidate epoch, exact legacy head and roles, immutable namespace, no claims, stable live controls and provenance|Only SEED/ADVANCE may write private inactive metadata. Stale pointer or elapsed due audit/expiry is reported. Missing, DIRTY, malformed or tampered envelope blocks.|
+|DRAIN|Full current C15 pointer recomputed by the installed adapter, live audit and expiry, separate real transition authority and exact prepared proof|Stop new work only. A changed pin or expiry before CAS aborts.|
+|ACTIVATE|All DRAIN gates again plus no claims, exact active release, config, bound preflight/index, lease, approved terms and time remaining under the old approval cap|Use the same release verifier as the installed callback. An inactive permit never satisfies it.|
+|Scheduled C46|Verified candidate authority, actual UID, single route claim and original financial/storage fences|Only physical callbacks run. No secondary tick through the connection object, no dependency on a retired C15 scheduling view.|
+
+The two owner grants belong to different phases. Never infer a new grant from
+an eligible inspection. Missing grant or route is reported separately.
+Routine control renewal between slices requires a fresh live check, not a
+new immutable evidence identity. A competing renewal during the short CAS
+can still abort a slice. Actual data, pending, role or approval drift holds.
+Retain the last valid anchor and use the next permitted slice. An expired
+or invalid owner lease always blocks. The 13:19:30 KST lease from the earlier
+observation is unusable. No proof of the current live condition is implied.
+
+### One coordinated owner review and exact rollback
+
+1. Regenerate the two units offline using the commands above. Compare the
+   current JSON manifest, server SHA, same-name conflicts and authenticated
+   reverse bytes for the existing callbacks. Inactive unit now has 35 scoped
+   declarations and 14 static external references. Runtime has 87 and 29.
+   The runtime now resolves the packaged private owner factory directly.
+   Neither dependency list is a live signature check. Keep the existing
+   three physical UIDs. Preserve all route, role, release and restore refs.
+2. Under separate authority, use one owner inspection to verify current
+   control/lease, approval cap, inventory, work and registry, actual financial
+   head/projection and pending state, current checkpoint, receipt counts,
+   restore anchor, candidate epoch, permission and storage namespace. Record
+   both preparation and transition status without exposing any private IDs.
+   No owner permit means no stage. Inactive preparation does not call the
+   Writer, collect sources, issue grants, replace callbacks or reset due.
+3. With approved metadata scope only, seed once and advance bounded slices.
+   Verify exact results and physical reasons for unresolved originals.
+   Preserve WAIT classifications. Actual 6/38 discovered, 32 unexplored
+   and zero of five passing version batches remain historical observations.
+   Retained verification cannot replace the full common review or required
+   financial, source, migration, authority and independent recovery proofs.
+4. Let existing C15 scheduled reconciliation refresh the projection. If
+   stale, stop at preparation. Do not call dispatch manually. Check the
+   real owner host, proof, prepared binding, policy, restored continuity
+   and separately authorized active release. If they are unavailable do
+   not drain. Require enough time for both gates and rollback. Never carry
+   approval past expiry or assume a 2027 FX contract.
+5. Before DRAIN, rollback preserves LEGACY and all immutable objects. Restore
+   only reviewed metadata by exact revision CAS with no outstanding claims.
+   From DRAINING, use the authorized verified rollback if activation is
+   blocked. Restore the original callbacks only after verified disconnection.
+   After possible effects require current reverse continuity and independent
+   readback before rollback. Never replace the financial head from an old copy.
