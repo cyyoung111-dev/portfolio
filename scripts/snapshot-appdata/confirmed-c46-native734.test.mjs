@@ -614,3 +614,72 @@ test('required legacy roots traverse real immutable approval/receipt/RAW edges a
  assert.deepEqual([...missing.missingRequired],[pins[0].ref.sha]);
  assert.throws(()=>x._c46RequiredDependencyPlan734_(cfg,{...capture,pendingMarketReceipts:[...pins,{...pins[0],ref:{...pins[0].ref,id:'different-id-1234567'}}]}),/COLLISION/);
 });
+
+test('prior review 38 immutable pins across releases, no write or inherited grant',()=>{
+ const {f,g,storage,traffic,run}=handoff({width:10,negative:true,limit:344});
+ for(let i=0;i<7;i++)run();
+ const {x,c,route}=g,verifierSha=f.io.verifierSha,idBinding={schema:'C46_FIXED_ID_V2',seedSha:hash('seed')};
+ const next={...cfg,candidateSha:hash('new release'),verifierSha,idBinding};
+ const pin={fromSha:cfg.candidateSha,toSha:next.candidateSha,indexRef:route.read().retainedRef,verifierSha,idBinding};
+ const read=(p=pin)=>x._c46PriorEvidence734_(cfg,next,route,()=>storage,p);
+ const io={...f.io,stable:()=>!g.state.busy},before={...traffic},t=performance.now();
+ const report=read().run(f.e,io);
+ console.log({warmMs:performance.now()-t,gets:traffic.gets-before.gets,bytes:traffic.readBytes-before.readBytes,raw:report.metrics.rawReads,receipt:report.metrics.receiptReads});
+ assert.equal(report.rows.length,38);assert.equal(report.metrics.rawReads+report.metrics.receiptReads,0);
+ assert.equal(traffic.puts,before.puts);
+ assert.throws(()=>read().run(f.e,io,true),/PRIOR_SCOPE/);
+ for(const k of ['fromSha','toSha','indexRef','verifierSha','idBinding'])assert.throws(()=>read({...pin,[k]:hash('other')}).run(f.e,io),/PRIOR_SCOPE/);
+ g.state.busy=true;assert.throws(()=>read().run(f.e,io),/PRIOR_SCOPE/);
+});
+test('prior review authenticated private owner evidence refuses expiry, pointer substitution and execution phases',()=>{
+ const {x,c}=fixture();
+ vm.runInContext(load('confirmed-source-publication'),x);
+ const legacy={...cfg,cloudAppId:'isolated',packageSha:hash('package')};
+ const h=v=>hash(c(v)),head={input:{seq:16}},a={ref:{sha:hash('approval')},workRef:{sha:hash('work')},expiresAt:200};
+ const basis={view:{raw:'clean',sourceSha:hash('source'),head},a,until:150,clean:s=>s==='clean'};
+ const db=new Map(),save=v=>{
+  const text=c({...v,kind:'c46-review-734',...legacy}),sha=hash(text),id=sha.slice(0,24),name='portfolio-owner-'+cfg.epoch+'-c46-review-734-'+sha+'.json';
+  db.set(id,{text,name});return {id,name,sha};
+ };
+ const node={name:'HISTORY',subject:hash('h'),key:hash('key')},evidence={name:node.name,subject:node.subject,dependencySha:h([]),proofSha:hash('proof')};
+ const sections={HISTORY:save({scope:'C46_SECTION_ONLY',nodeKey:node.key,configSha:h(cfg),evidence})};
+ const ref=save({scope:'C46_READ_EVIDENCE_ONLY',configSha:h(cfg),headSha:h(head),sourceSha:basis.view.sourceSha,approvalSha:a.ref.sha,workSha:a.workRef.sha,sections,from:1,until:120});
+ let pin=c(ref),now=5;
+ const env={get:()=>pin,readAppData:r=>db.get(r.id),hash,now:()=>now};
+ const r={...cfg,purpose:'C46_COMMON_TRANSITION_READ_ONLY',phase:'REVIEW'};
+ const owner=x._c46ReviewOwner734_(env,legacy,cfg,basis);
+ assert.equal(owner.verifyReadPermit(r),true);
+ assert.equal(owner.verifySection(owner.readSection(r,{},node,[]),r,{},node,[]),true);
+ assert.throws(()=>owner.readSection(r,{},node,['wrong']),/SECTION_SCOPE/);
+ for(const phase of ['CUTOVER','PREPARE'])assert.equal(owner.verifyReadPermit({...r,phase}),false);
+ now=120;assert.equal(owner.verifyReadPermit(r),false);
+ now=10;pin='null';assert.equal(owner.verifyReadPermit(r),false);
+ pin=c(ref);db.get(ref.id).text+=' ';assert.throws(()=>x._c46ReviewOwner734_(env,legacy,cfg,basis),/DIGEST/);
+});
+
+test('prior review bounded archive queue separates missing originals from required 12/29 and 12/30 pins',()=>{
+ const {x,e,c,h,files,pins,audit,meta,raw}=retainedFixture({width:1,negative:true,omit:37});
+ const indexRef={id:'legacy-immutable-index',kind:'migrationManifest',sha:hash('index')};
+ function put(kind,body){
+  const text=c({...cfg,kind,...body}),sha=hash(text),ref={id:sha.slice(0,24),sha,name:'portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json'};
+  files.set(ref.id,{text,name:ref.name});return ref;
+ }
+ const roots=['2026-12-29','2026-12-30'].map((date,i)=>{
+  const p=pins[i+1],replayRef=put('market-source-replay',{jobSha:p.jobSha,receiptSha:p.ref.sha});
+  const extract=put('market-date-extract',{date,replayRef});
+  return put('publication',{date,sourceReviewRef:put('publication-review',{policyApproval:{extractRefs:[extract]}})});
+ });
+ const plan=x._c46RequiredDependencyPlan734_(cfg,{...e,roots,resolveMarketReceipt:(j,s)=>pins.find(p=>p.jobSha===j&&p.ref.sha===s)?.ref});
+ const run=report=>x._c46RetentionPage734_(plan,report,cfg,hash,indexRef);
+ const stamp=meta.get(raw[0].id);meta.delete(raw[0].id);
+ const first=audit({maxRaw:0}),held=run(first);
+ assert.equal(held.requiredReady,false);
+ meta.set(raw[0].id,stamp);
+ const final=audit({maxRaw:128,prior:first.audit,priorSha:h(first.audit)}),ready=run(final);
+ assert.equal(ready.requiredReady,true);assert.equal(ready.classification.rows.length,38);
+ assert.equal(ready.queue.length,1);assert.equal(ready.queue[0][0],pins[37].jobSha);
+ assert.equal(ready.activationAuthorized,false);
+ assert.equal(run(final).anchorSha,ready.anchorSha);
+ assert.throws(()=>run({...final,rows:[...final.rows,final.rows[0]]}),/DUPLICATE/);
+ assert.throws(()=>run({...final,rows:final.rows.slice(1)}),/INVENTORY/);
+});

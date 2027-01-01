@@ -483,3 +483,48 @@ job in its seed; a retained historical receipt cannot be fabricated into one.
 Design the common archival continuity lane or an exact validated conversion
 without date/provider exceptions. Retain the existing cache under its original
 scope; a changed runtime candidate never inherits activation permission.
+
+## 2027-01-01 21:31 KST — release-independent evidence inspection (candidate)
+
+Keep the inactive verifier unchanged. Generate the private runtime with
+`node confirmed-c46-commission734.mjs --runtime --source` and compare its SHA-256
+and all external dependencies with the adjacent manifest. Runtime digest
+05e0e2da0d0bbb88b44bfc5dbb726a014e09e6d628c328b36ea80e227611959c.
+No callback replacement, trigger edits or active migration in this review.
+
+The private connect mode PRIOR_REVIEW_ONLY exposes inspectRetention and
+reviewPreflight only. It needs a separately reviewed immutable c46-review-734
+record pinned under the installed legacy prefix c46_review_ref. No pin issuer
+or grant inheritance. Bind the exact config, existing approval, work, original
+head, source and validity interval. Bind prior.fromSha, toSha, verifierSha,
+idBinding and indexRef to the existing LEGACY route. Recheck the three real
+UIDs, clean digest, pending state and unchanged route. Never move this pointer
+to make a mismatch pass. The old index is opened read-only in its old namespace.
+A missing or replaced pin blocks review. The grant must not outlive C15.
+
+Inspect the required graph before preparing owner projections. The retention
+anchor commits all keyed statuses and the legacy index. Pages are hints for
+the original verifier's eight-pin ADVANCE under separate valid cache authority.
+Reinspect after any CAS with the newly authenticated reference. No rawReceiptSet
+is invented. Original-only items remain preservation debt. A required WAIT
+blocks readiness. An unrelated WAIT does not prevent inventory inspection.
+A new owner-reviewed currentRef, scheduleRef, control digest and five exact
+section refs are needed for full review. The reviewed snapshot, original
+archive and reconciliation commitments must match actual readback. A read
+receipt cannot authorize PREPARE, DRAIN, ACTIVATE or release registration.
+
+Open blockers: no installed review pin or attested section contents verified.
+No active legacy archive queue consumer or reviewed conversion into the
+C45 seed. No live operation, rollback or authorization inferred from a fixture.
+Do not activate with outstanding unrepresented preservation debt. Keep all
+legacy receipts and the original index. C15 POINTER_MISMATCH requires natural
+owner reconciliation with current work, input and clock pins; the specific
+changed field is unknown. Existing transition CAS still requires CURRENT.
+Rollback of the offline candidate is a source revert only. After any separately
+authorized release change, stop before DRAIN on drift; never restore an old
+head over newer commits or recreate retired UIDs by assumption.
+
+Isolated tests: 9 passed. Synthetic warm 38 pins / 344 RAW, seven staging
+iterations, 6 index/page reads (128308 bytes), zero receipt or RAW body reads,
+42.895 ms on local VM. Excludes network; does not estimate live latency.
+Actual earlier partial run remains 6 archive matches / 38 and 32 waiting.

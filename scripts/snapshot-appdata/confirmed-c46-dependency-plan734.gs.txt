@@ -55,3 +55,134 @@ function _c46ClassifyDependencyPlan734_(cfg,plan,report,hash){
   missingRequired:body.missingRequired,readOnly:true,activationAuthorized:false};
  return {...v,classificationSha:h(v)};
 }
+
+// Only read the previous, independently pinned LEGACY index. Never expose
+// its cache-write grant or use its candidate as the new release identity.
+function _c46PriorEvidence734_(legacy,cfg,route,open,pin){
+ const c=_confirmedInputCanonical_,fail=()=>{throw Error('C46_PRIOR_SCOPE')};
+ function read(){
+  const s=route.read();
+  if(!pin||s.schema!=='C46_SINGLE_ROUTE_V1'||s.mode!=='LEGACY'||s.binding!==null||
+    Object.keys(s.claims).length||s.projectId!==legacy.projectId||s.epoch!==cfg.epoch||
+    s.candidateSha!==pin.fromSha||pin.fromSha===cfg.candidateSha||pin.toSha!==cfg.candidateSha||
+    pin.verifierSha!==cfg.verifierSha||c(pin.idBinding)!==c(cfg.idBinding)||
+    !s.retainedRef||c(s.retainedRef)!==c(pin.indexRef))fail();
+  return s;
+ }
+ return {run(e,io,advance=false){
+  if(advance)fail();
+  const s=read(),old={...cfg,candidateSha:s.candidateSha};
+  const report=_c46RetainedHandoff734_(legacy,old,{read},open).run(e,io,false);
+  if(c(read())!==c(s)||!io.stable()||!io.permit())fail();
+  return report;
+ }};
+}
+
+// Materialize the next legacy archival page from the existing durable index.
+// No invented date, RAW conversion, proof of completion or new Writer.
+function _c46RetentionPage734_(plan,report,legacy,hash,indexRef){
+ const c=_confirmedInputCanonical_,h=v=>hash(c(v)),v=_c46ClassifyDependencyPlan734_(legacy,plan,report,hash);
+ if(!indexRef?.id||indexRef.kind!=='migrationManifest'||!/^[a-f0-9]{64}$/.test(indexRef.sha))throw Error('C46_RETENTION_INDEX');
+ const pending=v.rows.filter(r=>!r.required&&['ORIGINAL_WAIT','RETAINED_ORIGINAL'].includes(r.status));
+ const queue=pending.map(r=>[r.jobSha,r.ref,r.status,h(r.raw)]);
+ // The existing verifier sorts canonical tuples, partitions eight pins at a
+ // time and rechecks the original index under its own live permit.
+ const keys=v.rows.map(r=>c([r.jobSha,r.ref])).sort();
+ const pages=[...new Set(pending.map(r=>Math.floor(keys.indexOf(c([r.jobSha,r.ref]))/8)))].sort((a,b)=>a-b);
+ const anchor={schema:'C46_LEGACY_RETENTION_V1',indexRef,inventorySha:plan.inventorySha,classificationSha:v.classificationSha,
+  pendingSha:h(queue),count:queue.length,pages};
+ return {anchor,anchorSha:h(anchor),queue,classification:v,requiredReady:!v.missingRequired.length&&!v.counts.requiredWaiting,
+  readOnly:true,activationAuthorized:false};
+}
+
+// Read-only owner evidence. The trust pin is fetched from private installed
+// state, never from a caller projection. No prepare/activate capability.
+function _c46ReviewOwner734_(env,legacy,cfg,basis){
+ const c=_confirmedInputCanonical_,h=v=>env.hash(c(v)),same=(a,b)=>c(a)===c(b);
+ const key='confirmed_install_'+legacy.epoch+'_c46_review_ref',pin=env.get(key);
+ if(!pin)throw Error('C46_OWNER_REVIEW_PIN_REQUIRED');
+ const read=ref=>_readJointCashRecord734_(env,legacy,ref,'c46-review-734');
+ const grant=read(JSON.parse(pin)),memo=new Map();
+ function permit(r){
+  const now=env.now();
+  return r?.phase==='REVIEW'&&r.purpose==='C46_COMMON_TRANSITION_READ_ONLY'&&r.projectId===legacy.projectId&&
+   r.candidateSha===cfg.candidateSha&&r.epoch===cfg.epoch&&env.get(key)===pin&&
+   grant.scope==='C46_READ_EVIDENCE_ONLY'&&grant.configSha===h(cfg)&&grant.approvalSha===basis.a.ref.sha&&
+   grant.workSha===basis.a.workRef.sha&&grant.headSha===h(basis.view.head)&&grant.sourceSha===basis.view.sourceSha&&
+   Number.isSafeInteger(grant.from)&&Number.isSafeInteger(grant.until)&&grant.from<=now&&now<grant.until&&
+   grant.until<=basis.a.expiresAt&&now<basis.until&&basis.clean(basis.view.raw);
+ }
+ function load(ref){
+  if(!memo.has(c(ref)))memo.set(c(ref),read(ref));
+  return JSON.parse(c(memo.get(c(ref))));
+ }
+ let current,ctx,summary=null;
+ function section(r,node,parents){
+  if(!permit(r))throw Error('C46_OWNER_REVIEW_EXPIRED');
+  const d=load(grant.sections[node.name]);
+  if(d.scope!=='C46_SECTION_ONLY'||d.nodeKey!==node.key||d.configSha!==grant.configSha||
+   d.evidence.name!==node.name||d.evidence.dependencySha!==h(parents)||!same(d.evidence.subject,node.subject))
+   throw Error('C46_OWNER_SECTION_SCOPE');
+  return d.evidence;
+ }
+ return {verifyReadPermit:permit,prior:grant.prior,
+  observeRetention(lane,metrics){summary={anchor:lane.anchor,anchorSha:lane.anchorSha,requiredReady:lane.requiredReady,counts:lane.classification.counts,metrics}},
+  retentionSummary:()=>summary,
+  deriveCurrent(r,input){
+   if(!permit(r)||h(input.head)!==grant.headSha||h(input.ownerControl)!==grant.controlSha||
+    !same(input.currentSchedule,grant.scheduleRef))throw Error('C46_OWNER_REVIEW_DRIFT');
+   const live=load(grant.currentRef);
+   if(live.scope!=='C46_CURRENT_ONLY'||live.configSha!==grant.configSha||
+    !same(live.projection.native,{...input.native,archiveVersionSha:h(live.originalArchiveRef)})||
+    live.projection.policy.until>basis.a.expiresAt||live.lease.until>basis.until)throw Error('C46_OWNER_CURRENT_SCOPE');
+   ctx=live;
+   current={schema:'C46_COMMON_CURRENT_V1',readOnly:true,checkedAt:env.now(),projection:live.projection,
+    originalArchiveRef:live.originalArchiveRef,lease:live.lease};
+   return JSON.parse(c(current));
+  },
+  verifyCurrentRead:(v,r)=>permit(r)&&same(current,v),
+  readSection:(r,cap,node,parents)=>section(r,node,parents),
+  verifySection(v,r,cap,node,parents){
+   const expected=section(r,node,parents);
+   if(node.name==='SOURCE_PAIR')v={...v,pairInput:{...v.pairInput,historical:{archiveRef:v.pairInput.historical.archiveRef}}};
+   return same(expected,v);
+  },
+  verifyStoredProof:(p,r)=>permit(r)&&!!grant.proofRef&&same(load(grant.proofRef).proof,p),
+  readVerifiedProof:(sha,r)=>permit(r)&&grant.proofRef?load(grant.proofRef).proof:null,
+  verifyArchiveRef:(ref,r)=>permit(r)&&same(ref,ctx.originalArchiveRef),
+  verifyHistorical:p=>same(p.archiveRef,ctx.originalArchiveRef)&&p.archiveSha===ctx.originalArchiveRef.sha&&h(p.bundle)===ctx.historicalBundleSha,
+  verifySnapshot:(s,p)=>h(s)===ctx.snapshotSha&&same(s.source,_confirmedInputManifest_(p.bundle,env.hash).source),
+  verifyReconciliation:(plan,b,cap,p)=>h([plan,b,cap.basisSha,p.archiveSha])===ctx.reconciliationSha
+ };
+}
+
+function _c46PriorReview734_(env,legacy,cfg,port,installed){
+ const c=_confirmedInputCanonical_,get=()=>_c46LegacyBasis734_(env,legacy,installed,PropertiesService.getScriptProperties().getProperties());
+ const basis=get(),owner=_c46ReviewOwner734_(env,legacy,cfg,basis),pin=owner.prior;
+ const priorCfg={...cfg,candidateSha:pin.fromSha};
+ const route=_c46NativeRouteStore734_(priorCfg,basis.roles);
+ const open=(_,generation)=>{
+  const proof={..._c46NativeProofPort734_(priorCfg),generation:()=>generation,beforeCreate:()=>false};
+  const storage=_makeC4Storage734_(_makeC4GasStorageTransport734_(priorCfg,proof),priorCfg);
+  return {readLocal:storage.readLocal};
+ };
+ const cache=_c46PriorEvidence734_(legacy,cfg,route,open,pin);
+ const io=_makeC46NativeReadConnection734_(legacy,cfg,owner,port,installed.ownerIo,cache);
+ function stable(before){
+  const end=get();
+  if(c(route.read())!==before||basis.a.ref.sha!==end.a.ref.sha||c(basis.view.head)!==c(end.view.head)||
+   basis.view.sourceSha!==end.view.sourceSha||basis.a.workRef.sha!==end.a.workRef.sha||
+   !end.clean(end.view.raw)||env.now()>=Math.min(end.until,basis.until)||
+   !owner.verifyReadPermit({purpose:'C46_COMMON_TRANSITION_READ_ONLY',phase:'REVIEW',projectId:cfg.projectId,epoch:cfg.epoch,candidateSha:cfg.candidateSha}))
+   throw Error('C46_PRIOR_REVIEW_DRIFT');
+  return end.dueStatus;
+ }
+ return {inspectRetention(){
+  const before=c(route.read()),retention=io.inspectPrior();
+  return {retention,dueStatus:stable(before),readOnly:true,activationAuthorized:false};
+ },reviewPreflight(){
+  const before=c(route.read()),result=_makeC46CommonTransition734_(io,cfg).review();
+  return {status:result.status==='HELD'?'HELD':'EVIDENCE_REVIEW_ONLY',dueStatus:stable(before),
+   proofSha:result.proofSha??null,missing:result.missing,retention:owner.retentionSummary(),readOnly:true,activationAuthorized:false};
+ }};
+}

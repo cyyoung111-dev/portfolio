@@ -735,6 +735,28 @@ test('durable retained native REVIEW and advance use fixed ID storage, no grant 
  db.set(k,c({...state,retainedPermit:{scope,purpose:'C46_RETAINED_CACHE_ONLY',from:now,until:now+300000}}));
  assert.equal(native.advanceRetained().counts.resultOnly,1);
  assert.equal(native.advanceRetained().status,'UNCHANGED');assert.equal(reads,1);assert.equal(stats.creates.length,2);
+ // Cross-release read through the actual private reference decoder and fixed ID store.
+ vm.runInContext(load('confirmed-c46-dependency-plan734'),x);
+ const next={...cfg,candidateSha:h('next')},prior={fromSha:cfg.candidateSha,toSha:next.candidateSha,
+  indexRef:route.read().retainedRef,idBinding:cfg.idBinding,verifierSha:cfg.verifierSha};
+ const basis={until:now+30000,a:{ref:{sha:h('approval')},workRef:{sha:h('work')},expiresAt:now+60000},
+  view:{head,sourceSha:h('source'),raw:'clean'},clean:s=>s==='clean'};
+ const body=c({kind:'c46-review-734',epoch:legacy.epoch,projectId:legacy.projectId,cloudAppId:legacy.cloudAppId,packageSha:legacy.packageSha,
+  scope:'C46_READ_EVIDENCE_ONLY',configSha:h(next),headSha:h(head),sourceSha:h('source'),approvalSha:h('approval'),workSha:h('work'),prior,from:now,until:now+50000});
+ const grantRef=ref('c46-review-734',hash(body));
+ const actual=x._c46ReviewOwner734_({hash,now:()=>now,get:()=>c(grantRef),readAppData:()=>({text:body,name:grantRef.name})},legacy,next,basis);
+ const bridge=x._c46PriorEvidence734_(legacy,next,route,(_,generation)=>{
+  const proof={...x._c46NativeProofPort734_(cfg),generation:()=>generation,beforeCreate:()=>false};
+  return x._makeC4Storage734_(x._makeC4GasStorageTransport734_(cfg,proof),cfg);
+ },actual.prior);
+ const cap=ownerIo.readBackupEvidenceCapture();
+ ownerIo.readBackupEvidenceCapture=()=>({...cap,hashBase64:b=>hash(Buffer.from(b,'base64')),resolveMarketReceipt:()=>null});
+ const connection=x._makeC46NativeReadConnection734_(legacy,next,actual,port,ownerIo,bridge);
+ const status=connection.inspectPrior();
+ assert.equal(status.anchor.count,1);assert.equal(status.counts.retainedOriginal,1);
+ assert.equal(reads,1);assert.equal(stats.creates.length,2);
+ assert.throws(()=>connection.advanceRetained(),/PRIOR_SCOPE/);
+
 });
 
 test('commission private unit preserves global C15 declarations and cannot self-provision',async()=>{

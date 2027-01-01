@@ -746,7 +746,11 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo,hando
    if(report){
     cap.retainedReport=report;
     const graph=_c46RequiredDependencyPlan734_(legacyCfg,cap.evidence);
-    cap.dependencyClassification=_c46ClassifyDependencyPlan734_(legacyCfg,graph,report,port.hash);
+    if(owner.prior){
+     const lane=_c46RetentionPage734_(graph,report,legacyCfg,port.hash,owner.prior.indexRef);
+     owner.observeRetention(lane,report.metrics);
+     cap.dependencyClassification=lane.classification;
+    }else cap.dependencyClassification=_c46ClassifyDependencyPlan734_(legacyCfg,graph,report,port.hash);
    }
    ok(owner.verifyReadPermit(req,legacyCfg)===true&&!active.first.cap.controlChanged(),'HISTORY_DRIFT');
   }
@@ -765,6 +769,18 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo,hando
   return {...evidence,pairInput:{...p,historical}};
  }
  return {...owner,hash:port.hash,now:ownerIo.now??owner.now,verifyReadPermit:r=>owner.verifyReadPermit(r,legacyCfg)===true,
+  inspectPrior(){
+   if(!owner.prior||!handoff)throw Error('C46_PRIOR_REQUIRED');
+   const r={purpose:'C46_COMMON_TRANSITION_READ_ONLY',phase:'REVIEW',projectId:cfg.projectId,epoch:cfg.epoch,candidateSha:cfg.candidateSha};
+   const first=nativeRead(r),report=retained(r,first),e=first.cap;
+   const graph=_c46RequiredDependencyPlan734_(legacyCfg,{roots:first.history,pendingMarketReceipts:e.pendingMarketReceipts,checkpointRef:e.checkpointRef,
+    read:e.read,resolveMarketReceipt:e.resolveMarketReceipt,resolvePredecessorPublication:e.resolvePredecessorPublication,resolveLineageWitness:e.resolveLineageWitness,hash:e.hash,hashBase64:e.hashBase64});
+   const lane=_c46RetentionPage734_(graph,report,legacyCfg,port.hash,owner.prior.indexRef);
+   const end=nativeRead(r);
+   ok(!e.controlChanged()&&same(first.native,end.native)&&same(first.currentSchedule,end.currentSchedule)&&owner.verifyReadPermit(r,legacyCfg),'INSPECTION_DRIFT');
+   owner.observeRetention(lane,report.metrics);
+   return owner.retentionSummary();
+  },
   advanceRetained,captureRead,stillCurrent,readCurrent,verifyCurrentRead:(v,r)=>!!active&&same(r,active.req)&&c(v)===active.value,
   readSection,verifyHistorical:p=>!!p&&archiveProofs.has(p.archiveSha)&&same(p,archiveProofs.get(p.archiveSha))&&owner.verifyHistorical(p)===true,
   manifest:b=>_confirmedInputManifest_(b,port.hash),
@@ -772,13 +788,14 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo,hando
    s.journal.length===s.generation-1&&owner.verifySnapshot(s,previous)===true};
 }
 function _makeC46GasCommonCandidate734_(legacyCfg,cfg,host){
- if(!legacyCfg||!cfg||cfg.commonConnection!==true||ScriptApp.getScriptId()!==legacyCfg.projectId||cfg.projectId!==legacyCfg.projectId||!host?.nativeOwner)
+ if(!legacyCfg||!cfg||cfg.commonConnection!==true||ScriptApp.getScriptId()!==legacyCfg.projectId||cfg.projectId!==legacyCfg.projectId||(!host?.nativeOwner&&host?.mode!=='PRIOR_REVIEW_ONLY'))
   throw Error('C46_COMMON_GAS_SCOPE');
  const env=_confirmedInstalledOwnerGasEnv734_(),original=JSON.parse(env.get('confirmed_install_config_v1')||'null');
  if(_confirmedInputCanonical_(original)!==_confirmedInputCanonical_(legacyCfg))throw Error('C46_COMMON_GAS_CONFIG');
- const legacy=_makeConfirmedInstalledOwnerPorts_(env).ownerIo;
+ const installed=_makeConfirmedInstalledOwnerPorts_(env),legacy=installed.ownerIo;
  if(legacy.evidenceRegistryVersion!=='COMMON_REFERENCE_CALENDAR_V1')throw Error('C46_COMMON_OWNER_REGISTRY_REQUIRED');
  const port=_confirmedInputGasPort_(legacyCfg);
+ if(host.mode==='PRIOR_REVIEW_ONLY')return _c46PriorReview734_(env,legacyCfg,cfg,port,installed);
  // No production constructor may expose the candidate tick directly. The
  // existing scheduled entry points must supply a concrete shared owner route
  // port and all native proof/business ports before this can be installed.
