@@ -83,7 +83,8 @@ function _c46NativeProofPort734_(cfg){
 
 // Native receipt identity is independent of backup membership. Read each
 // immutable object once, even if several retained results share one raw file.
-function _c46ReadRetained734_(legacyCfg,evidence){
+function _c46ReadRetained734_(legacyCfg,evidence,options){
+ if(options)return _c46RetainedPreflight734_(legacyCfg,evidence,options);
  const c=_confirmedInputCanonical_,objects=new Map(),ids=new Map(),seen=new Set(),out=[];
  function get(ref){
   const kind=_confirmedPortableEvidenceKind734_(legacyCfg,ref),old=objects.get(ref.sha);
@@ -97,7 +98,8 @@ function _c46ReadRetained734_(legacyCfg,evidence){
   ids.set(ref.id,ref.sha);objects.set(ref.sha,x);return x;
  }
  for(const {jobSha,ref} of evidence.pendingMarketReceipts){
-  if(!/^[a-f0-9]{64}$/.test(jobSha)||seen.has(c([jobSha,ref])))throw Error('C46_PIN_DUPLICATE');
+  if(!/^[a-f0-9]{64}$/.test(jobSha))throw Error('C46_PIN_JOB');
+  if(seen.has(c([jobSha,ref])))continue;
   seen.add(c([jobSha,ref]));
   const {kind,value:v}=get(ref);
   if(!_confirmedEvidenceReceiptBinding734_(kind,v,ref,jobSha,evidence))throw Error('C46_PIN_BINDING');
@@ -398,4 +400,209 @@ function _c46ReviewedOwnerInputs734_(role,event,start){
  }
  return {legacyCfg,cfg,host,revoked,roles:state.roles,storage:store,binding:state.binding,hashText:env.hash,
   deadline:{hardEnd,leaseUntil:lease.until,claimUntil:hardEnd,saveReserveMs,financeCostMs:host.financeCostMs}};
+}
+
+// Read only exact owner pins. The external witness proves a prior restored
+// edge, not the present local file. A local version and digest are independent.
+function _c46RetainedPreflight734_(cfg,e,io){
+ const c=_confirmedInputCanonical_,h=x=>e.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const ok=(x,k)=>{if(!x)throw Error('C46_PIN_'+k)},same=(a,b)=>c(a)===c(b);
+ const tuple=(j,r)=>c([j,r.id,r.name,r.sha]),seen=new Map(),ids=new Map(),names=new Map(),raw=new Map(),shaRefs=new Map();
+ const metrics={receiptReads:0,rawReads:0,externalReads:0,versionChecks:0,localBatches:0,reused:0};
+ const permitted=()=>io.now()<io.until&&io.permit()===true;
+ ok(hex(io.verifierSha)&&Number.isSafeInteger(io.maxRaw)&&io.maxRaw>=0&&io.maxRaw<=128,'BUDGET');
+ function bind(r){
+  const kind=_confirmedPortableEvidenceKind734_(cfg,r);
+  ok((!ids.has(r.id)||ids.get(r.id)===c(r))&&(!names.has(r.name)||names.get(r.name)===r.id),'COLLISION');
+  ok(!shaRefs.has(r.sha)||shaRefs.get(r.sha)===c(r),'SHA_COLLISION');shaRefs.set(r.sha,c(r));
+  ids.set(r.id,c(r));names.set(r.name,r.id);return kind;
+ }
+ for(const {jobSha,ref} of e.pendingMarketReceipts){
+  ok(hex(jobSha),'JOB');bind(ref);
+  const key=tuple(jobSha,ref);if(!seen.has(key))seen.set(key,{jobSha,ref,type:'UNKNOWN',raw:[]});
+ }
+ // The prior digest must be pinned independently in the reviewed owner
+ // configuration. Never accept an aggregate count or self-signed resume.
+ const trusted=io.prior&&hex(io.priorSha)&&h(io.prior)===io.priorSha&&
+  io.prior.verifierSha===io.verifierSha&&io.prior.epoch===cfg.epoch&&io.prior.projectId===cfg.projectId;
+ const cached=new Map((trusted?io.prior.receipts:[]).map(v=>[tuple(v.jobSha,v.ref),v]));
+ const receiptMeta=observe([...seen.values()]);
+ function edge(row,r,rawSha){
+  ok(bind(r)==='market-raw'&&hex(rawSha)&&(!raw.has(r.id)||raw.get(r.id).rawSha===rawSha),'RAW');
+  if(!raw.has(r.id))raw.set(r.id,{ref:r,rawSha});
+  row.raw.push([r,rawSha]);
+ }
+ // First enumerate every receipt; never let the largest RAW graph hide
+ // the remaining jobs. A missing read is not a negative observation.
+ for(const row of seen.values()){
+  if(!permitted())break;
+  const {ref,jobSha}=row,old=cached.get(tuple(jobSha,ref)),stamp=receiptMeta.get(ref.id);
+  if(old&&stamp?.[1]===ref.sha&&same(stamp,old.stamp)){
+   row.type=old.type;
+   for(const [r,sha] of old.raw)edge(row,r,sha);
+   continue;
+  }
+  let file;try{metrics.receiptReads++;file=e.read(ref)}catch(_){continue}
+  if(!file)continue;
+  ok(file.name===ref.name,'NAME');
+  const {v}=_confirmedPortableEvidenceBody734_(cfg,ref,file.text,e),kind=bind(ref);
+  ok(_confirmedEvidenceReceiptBinding734_(kind,v,ref,jobSha,e),'BINDING');
+  row.type=_confirmedEvidenceReceiptOnly734_(kind,v)?'RESULT_ONLY':kind==='market-source-result'?'RETAINED':'STANDALONE';
+  if(row.type==='RETAINED')for(const x of v.result.retained){
+   edge(row,JSON.parse(x.ref),x.rawSha);
+  }
+ }
+ const backup=io.backup,checkpoint=e.checkpointRef,matched=new Map(),versions=new Map(),externalIds=new Map(),externalNames=new Map();
+ function envelope(ref,schema,version){
+  metrics.externalReads++;
+  const f=backup.read(ref,!!version);
+  ok(f?.name===ref.name&&typeof f.text==='string'&&f.text.length<=2000000&&(!version||version===f.version),'ARCHIVE');
+  const {payload:p,sha}=JSON.parse(f.text);
+  ok(hex(sha)&&sha===ref.sha&&sha===h(p)&&p.schema===schema&&p.epoch===cfg.epoch&&p.readOnly===true,'ARCHIVE_HASH');
+  return p;
+ }
+ if(checkpoint&&permitted()){
+  ok(checkpoint.name==='portfolio-evidence-set-'+cfg.epoch+'-'+checkpoint.sha+'.json'&&/^[A-Za-z0-9_-]{15,180}$/.test(checkpoint.id),'CHECKPOINT');
+  const p=envelope(checkpoint,'portfolio-evidence-set-v1'),proof=_confirmedEvidenceProofIndex734_(cfg,p.continuation?.proofIndex);
+  for(const w of proof?.groups??[]){
+   const hits=w.receipts.filter(x=>seen.has(tuple(x.jobSha,x.ref)));
+   if(!hits.length)continue;
+   for(const f of w.files){
+    ok((!externalIds.has(f.ref.id)||externalIds.get(f.ref.id)===c(f))&&(!externalNames.has(f.ref.name)||externalNames.get(f.ref.name)===f.ref.id),'EXTERNAL_COLLISION');
+    externalIds.set(f.ref.id,c(f));externalNames.set(f.ref.name,f.ref.id);
+   }
+   if(!permitted()||io.now()>=io.until-30000)break;
+   const todo=w.files.filter(f=>!versions.has(f.ref.id));
+   if(todo.length){
+    metrics.versionChecks+=todo.length;
+    if(backup.verifyEvidenceVersions(todo)!==true)continue;
+    for(const f of todo)versions.set(f.ref.id,f);
+   }
+   const keys=hits.map(x=>tuple(x.jobSha,x.ref));
+   const proof=k=>h([k,seen.get(k).raw,seen.get(k).type,w.member,w.files]);
+   if(keys.every(k=>cached.get(k)?.archiveProofSha===proof(k))){
+    for(const k of keys){ok(!matched.has(k)||matched.get(k)===proof(k),'AMBIGUOUS_GROUP');matched.set(k,proof(k))}
+    continue;
+   }
+   const member=versions.get(w.member.ref.id);
+   const m=envelope({...w.member.ref,sha:w.member.sha},'portfolio-evidence-manifest-v1',member.version);
+   ok(hex(m.financialArchiveSha)&&hex(m.source?.manifestSha)&&Number.isSafeInteger(m.source.sourceGeneration)&&m.source.sourceGeneration>0&&
+    Array.isArray(m.refs)&&m.refs.length===w.files.length-1&&Array.isArray(m.missing),'MANIFEST');
+   const refs=new Map(),remaining=new Map(w.files.filter(f=>f!==member&&f.ref.id!==member.ref.id).map(f=>[f.ref.id,f]));
+   for(const q of m.refs){
+    const r=q.original,f=remaining.get(q.archived?.id);
+    ok(f&&same(q.archived,f.ref)&&q.kind===_confirmedPortableEvidenceKind734_(cfg,r)&&
+     f.ref.name==='portfolio-evidence-object-'+cfg.epoch+'-'+r.sha+'.json'&&!refs.has(r.sha),'MANIFEST_EDGE');
+    refs.set(r.sha,r);remaining.delete(f.ref.id);
+   }
+   ok(!remaining.size,'MANIFEST_EXTRA');
+   for(const x of hits){
+    const k=tuple(x.jobSha,x.ref),row=seen.get(k);
+    if(row.type==='UNKNOWN')continue;
+    const required=[row.ref,...row.raw.map(([r])=>r)];
+    ok(required.every(r=>refs.has(r.sha)&&same(refs.get(r.sha),r)&&!m.missing.includes(r.sha)),'MANIFEST_CLOSURE');
+    ok((w.receiptOnlyShas??[]).includes(x.ref.sha)===(row.type==='RESULT_ONLY'),'RESULT_CLASS');
+    const digest=proof(k);
+    ok(!matched.has(k)||matched.get(k)===digest,'AMBIGUOUS_GROUP');matched.set(k,digest);
+   }
+  }
+ }
+ const local=[...raw.values()].sort((a,b)=>a.ref.id.localeCompare(b.ref.id)),meta=new Map(),archiveEdges=new Map();
+ for(const [k,row] of seen)if(matched.has(k))for(const [r] of row.raw)archiveEdges.set(r.id,matched.get(k));
+ function observe(rows){
+  const result=new Map();
+  for(let i=0;i<rows.length&&permitted();i+=12){
+   const part=rows.slice(i,i+12),wanted=new Map(part.map(x=>[x.ref.id,x.ref]));
+   metrics.localBatches++;
+   const files=io.metadata(part.map(x=>x.ref));
+   ok(Array.isArray(files),'METADATA');
+   for(const f of files){
+    const r=wanted.get(f.id);ok(r&&f.name===r.name&&!result.has(f.id)&&f.trashed===false&&f.spaces?.includes('appDataFolder'),'LOCAL_SCOPE');
+    if(!/^[0-9]{1,32}$/.test(f.version??'')||typeof f.version!=='string')continue;
+    if(f.sha256Checksum!=null)ok(f.sha256Checksum===r.sha,'LOCAL_DIGEST');
+    result.set(f.id,[f.version,f.sha256Checksum??null]);
+   }
+  }
+  return result;
+ }
+ for(const [i,v] of observe(local))meta.set(i,v);
+ const verified=new Map(),pending=[],audits=[];
+ for(const x of local){
+  const id=x.ref.id,t=meta.get(id);
+  if(t?.[1]===x.ref.sha&&archiveEdges.has(id)){
+   verified.set(id,h([x,t,archiveEdges.get(id)]));metrics.reused++;
+  }else if(t)pending.push(x);
+ }
+ // Private, owner-pinned local receipts only. A digest supplied by the
+ // untrusted resume document itself is never the trust anchor.
+ const prior=new Map();
+ if(trusted)
+  for(const a of io.prior.pages)prior.set(a.inventorySha,a);
+ const byId=new Map(local.map(x=>[x.ref.id,x]));
+ // Keep page membership stable. Rotate only the read allowance so a broken
+ // early object cannot consume the entire allowance every time.
+ const cursor=trusted?io.prior.cursor??'':'',ordered=pending.filter(x=>x.ref.id>cursor).concat(pending.filter(x=>x.ref.id<=cursor));
+ let last=cursor;
+ const version=r=>({id:r.id,version:meta.get(r.id)[0],dependencySha:h([cfg.projectId,cfg.epoch,byId.get(r.id),meta.get(r.id)])});
+ const page=part=>({schema:'C46_LINEAGE_PAGE_V1',page:h(part),refs:part.map(x=>({
+  ...x.ref,lane:'RAW',sourceGeneration:io.sourceGeneration,sourceSha:x.rawSha}))});
+ const skip=new Set(),selected=new Set();
+ for(let i=0;i<pending.length;i+=64){
+  const q=page(pending.slice(i,i+64)),a=prior.get(h(q));
+  q.refs.forEach((r,j)=>{
+   const t=version(r),p=a?.entries[j];
+   if(p?.status==='VERIFIED'&&p.version===t.version&&p.dependencySha===t.dependencySha)skip.add(r.id);
+  });
+ }
+ for(const x of ordered)if(!skip.has(x.ref.id)&&selected.size<io.maxRaw){last=x.ref.id;selected.add(last)}
+ for(let i=0;i<pending.length;i+=64){
+  const part=pending.slice(i,i+64),inventory=page(part);
+  const engine=_makeC46LineageAudit734_({hash:e.hash,verifyInventory:q=>q===inventory,versions:rs=>rs.map(version),
+   verifyPrior:p=>prior.get(h(inventory))===p,
+   readExact(r,v){
+    if(!selected.has(r.id)||metrics.rawReads>=io.maxRaw||!permitted()||io.now()>=io.until-15000)return null;
+    metrics.rawReads++;const f=e.read(byId.get(r.id).ref);
+    return {id:r.id,name:f.name,text:f.text,version:v};
+   },
+   verifyOriginal(r,text,z){
+    const x=byId.get(r.id),{v}=_confirmedPortableEvidenceBody734_(cfg,x.ref,text,e);
+    if(v.meta.rawSha!==x.rawSha)return null;
+    return {verified:true,readOnly:true,sourceGeneration:r.sourceGeneration,sourceSha:r.sourceSha,dependencySha:z.dependencySha,proofSha:h([x,z])};
+   }
+  },{integration:'C46',verifierSha:io.verifierSha});
+  const a=engine.audit(inventory,prior.get(h(inventory))).receipt;
+  audits.push(a);
+  a.entries.forEach((v,j)=>{if(v.status==='VERIFIED')verified.set(part[j].ref.id,v.proofSha)});
+ }
+ function stable(){
+  const pins=[...seen.values()],after=observe(local.concat(pins));
+  return pins.every(x=>same(receiptMeta.get(x.ref.id)??null,after.get(x.ref.id)??null))&&local.every(x=>same(meta.get(x.ref.id)??null,after.get(x.ref.id)??null));
+ }
+ // Recheck the external version set after local reads. No late drift
+ // may silently turn a stale group into a VERIFIED classification.
+ const bound=[...versions.values()];
+ for(let i=0;i<bound.length;i+=88){
+  const part=bound.slice(i,i+88);metrics.versionChecks+=part.length;
+  ok(permitted()&&backup.verifyEvidenceVersions(part)===true,'EXTERNAL_DRIFT');
+ }
+ const rows=[...seen].sort(([a],[b])=>a.localeCompare(b)).map(([k,row])=>{
+  const localStatus=row.type==='UNKNOWN'||!receiptMeta.has(row.ref.id)||row.raw.some(([r])=>!verified.has(r.id))?'WAIT':row.type;
+  return {...row,localStatus,archiveProofSha:matched.get(k)??null,
+   status:localStatus!=='WAIT'&&matched.has(k)?'VERIFIED':'WAIT'};
+ });
+ const audit={projectId:cfg.projectId,epoch:cfg.epoch,verifierSha:io.verifierSha,pages:audits,cursor:last,
+  receipts:rows.filter(r=>r.type!=='UNKNOWN'&&receiptMeta.has(r.ref.id)).map(r=>({...r,stamp:receiptMeta.get(r.ref.id)}))};
+ const dependencySha=h([cfg.projectId,cfg.epoch,io.verifierSha,rows,[...receiptMeta].sort(),local.map(x=>[x.ref,meta.get(x.ref.id)??null,verified.get(x.ref.id)??null])]);
+ ok(stable()&&permitted(),'DRIFT');
+ return {rows,audit,dependencySha,metrics,readOnly:true,
+  counts:{total:rows.length,archiveMatched:matched.size,waiting:rows.filter(r=>r.status==='WAIT').length,localWaiting:rows.filter(r=>r.localStatus==='WAIT').length,
+   retained:rows.filter(r=>r.localStatus==='RETAINED').length,resultOnly:rows.filter(r=>r.localStatus==='RESULT_ONLY').length}};
+}
+
+function _c46LocalPinMetadata734_(refs){
+ if(!refs.length||refs.length>12||refs.some(r=>!/^portfolio-owner-[a-zA-Z0-9_-]+[.]json$/.test(r.name)))throw Error('C46_PIN_METADATA_SCOPE');
+ const q='trashed = false and ('+refs.map(r=>"name = '"+r.name+"'").join(' or ')+')';
+ const v=Drive.Files.list({spaces:'appDataFolder',q,fields:'nextPageToken,incompleteSearch,files(id,name,spaces,trashed,version,sha256Checksum)',pageSize:100});
+ if(v.nextPageToken||v.incompleteSearch||!Array.isArray(v.files))throw Error('C46_PIN_METADATA_INCOMPLETE');
+ return v.files;
 }

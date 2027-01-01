@@ -421,13 +421,13 @@ function _c46CommonSeedSha734_(seed,hash){
 function _c46CommonTransitionNodes734_(cfg,v,hash){
  const c=_confirmedInputCanonical_,h=x=>hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const n=v?.native,m=v?.migration;
- if(!n||!m||![n.headSha,n.historySha,n.pendingSha,n.roleSha,n.storeSha,n.archiveVersionSha,cfg.candidateSha,m.pendingSha,m.pairSha,m.seedSha].every(hex))throw Error('C46_COMMON_NATIVE');
+ if(!n||!m||n.retainedSha!==undefined&&!hex(n.retainedSha)||![n.headSha,n.historySha,n.pendingSha,n.roleSha,n.storeSha,n.archiveVersionSha,cfg.candidateSha,m.pendingSha,m.pairSha,m.seedSha].every(hex))throw Error('C46_COMMON_NATIVE');
  const release=[cfg.projectId,cfg.epoch,cfg.candidateSha],contracts=[v.demand,v.contracts.slice().sort((a,b)=>a.key.localeCompare(b.key))];
  // The dependency keys are transitive. A change to a parent invalidates its
  // children even when the child's own object reference stayed unchanged.
  const defs=[
   ['SOURCE_PAIR',h([release,n.headSha,n.pendingSha,n.archiveVersionSha,v.oldSourceSha,v.sourceGeneration,m.pendingSha,m.pairSha]),[]],
-  ['HISTORY',h([release,n.historySha,n.pendingSha,m.rawSha,m.financeSha,m.backupSha,m.displaySha,m.lineageAudit]),['SOURCE_PAIR']],
+  ['HISTORY',h([release,n.historySha,n.pendingSha,m.rawSha,m.financeSha,m.backupSha,m.displaySha,m.lineageAudit,n.retainedSha??null]),n.retainedSha?[]:['SOURCE_PAIR']],
   ['CONTRACTS',h([release,contracts]),[]],
   ['CONNECTION',h([release,n.roleSha,v.roles,v.connectionSha]),['CONTRACTS']],
   ['RECOVERY',h([release,n.storeSha,v.rollbackSha,m.seedSha]),['SOURCE_PAIR','HISTORY']]
@@ -477,6 +477,10 @@ function _verifyC46CommonCoverage734_(io,cap,summary,coverage){
   if(e.status!=='WAIT'&&e.receiptRef===undefined&&e.jobSha===undefined)continue;
   ok(hex(e.jobSha)&&e.receiptRef&&hex(e.receiptRef.sha),'PENDING_CLASSIFICATION');
   const k=pendingKey(e.jobSha,e.receiptRef);
+  if(cap.retainedReport){
+   const row=cap.retainedReport.rows.find(r=>pendingKey(r.jobSha,r.ref)===k);
+   ok(row&&row.type!=='UNKNOWN'&&(e.status==='WAIT'||row.status==='VERIFIED'&&['RETAINED','STANDALONE','RESULT_ONLY'].includes(row.localStatus)&&hex(row.archiveProofSha)),'RETENTION_UNVERIFIED');
+  }
   ok(actual.has(k)&&!classified.has(k),'PENDING_CLASSIFICATION');
   if(e.status==='VERIFIED')ok(hex(e.receiptProofSha),'VERIFIED_RECEIPT_PROOF');
   classified.add(k);
@@ -668,14 +672,23 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo){
  }
  function readCurrent(req){
   active=null;archiveProofs=new Map();const first=nativeRead(req);
+  if(first.cap.pendingMarketReceipts.length){
+   const now=ownerIo.now??owner.now,until=now()+180000;
+   first.retained=_c46ReadRetained734_(legacyCfg,first.cap,{
+    verifierSha:cfg.verifierSha,sourceGeneration:first.head.input.seq,now,until,maxRaw:24,
+    metadata:_c46LocalPinMetadata734_,backup:ownerIo.openExternalBackup(first.store),
+    permit:()=>owner.verifyReadPermit(req,legacyCfg)===true,
+    prior:cfg.retainedAudit,priorSha:cfg.retainedAuditSha
+   });
+  }
   // The owner derives its compact projection from true owner state, not the
   // request. It must independently authenticate current grant and pending work.
-  const v=owner.deriveCurrent(req,{native:first.native,head:first.head,old:first.old,ownerControl:first.ownerControl,
+  const v=owner.deriveCurrent(req,{native:{...first.native,...(first.retained?{retainedSha:first.retained.dependencySha}:{})},retained:first.retained?.rows??[],head:first.head,old:first.old,ownerControl:first.ownerControl,
    currentSchedule:first.currentSchedule,store:first.store,roots:first.history,pendingMarketReceipts:first.cap.pendingMarketReceipts});
   const archiveRef=v?.originalArchiveRef,baseNative=first.native;
   ok(archiveRef&&typeof archiveRef.id==='string'&&/^[a-f0-9]{64}$/.test(archiveRef.sha??'')&&/^[0-9]{1,32}$/.test(archiveRef.version??'')&&
     archiveRef.name==='portfolio-backup-'+legacyCfg.epoch+'-'+archiveRef.sha+'.json','ARCHIVE_VERSION_REF');
-  const native={...baseNative,archiveVersionSha:h(archiveRef)};
+  const native={...baseNative,...(first.retained?{retainedSha:first.retained.dependencySha}:{}),archiveVersionSha:h(archiveRef)};
   first.native=native;first.baseNative=baseNative;first.archiveRef=archiveRef;
   ok(v?.schema==='C46_COMMON_CURRENT_V1'&&v.readOnly===true&&same(v.projection?.native,native)&&
    v.projection.oldHeadSha===first.native.headSha&&v.projection.sourceGeneration===first.head.input.seq&&
@@ -705,8 +718,9 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo){
  function readSection(req,cap,node,parents){
   ok(active&&same(req,active.req)&&same(cap.native,active.first.native)&&owner.verifyReadPermit(req,legacyCfg)===true,'SECTION_SCOPE');
   if(node.name==='HISTORY'){
-   const inventory=_c46ReadRetained734_(legacyCfg,cap.evidence);
-   cap.retainedInventory=inventory;
+   const report=active.first.retained;
+   cap.retainedInventory=report?.rows??[];
+   if(report)cap.retainedReport=report;
    ok(owner.verifyReadPermit(req,legacyCfg)===true&&!active.first.cap.controlChanged(),'HISTORY_DRIFT');
   }
   const evidence=owner.readSection(req,cap,node,parents);

@@ -45,7 +45,7 @@ test('38 synthetic pins remain separate from 37 retained jobs and one negative o
  const read=()=>x._c46ReadRetained734_(cfg,{hash,hashBase64:b=>hash(Buffer.from(b,'base64')),pendingMarketReceipts:pins,read:r=>{reads++;return files.get(r.id)}});
  const inventory=read();assert.equal(inventory.length,38);assert.equal(reads,39);
  assert.equal(inventory.filter(i=>i.type==='RETAINED').length,37);assert.equal(inventory[0].type,'RESULT_ONLY');
- pins.push(pins[0]);assert.throws(read,/DUPLICATE/);pins.pop();
+ pins.push(pins[0]);assert.equal(read().length,38);pins.pop();
  files.get(raw.id).text+=' ';assert.throws(read,/HASH/);
 });
 test('actual dispatcher and backup declarations + synthetic private renewal reverse exactly and reject missing owner inputs',()=>{
@@ -190,4 +190,106 @@ test('C46 retired inventory cannot roll back before recovery and does not dispat
  approve('RESTORING');assert.equal(move().status,'RESTORING');
  assert.equal(engine().run('DISPATCH',{triggerUid:'d'}).status,'INERT');
  approve('RETIRED');assert.equal(move().status,'RETIRED');
+});
+
+function retainedFixture({n=38,width=21,limit=Infinity,negative=false,omit=-1,wrongJob=-1,badManifest=false}={}){
+ const {x,c}=fixture(),h=v=>hash(c(v)),files=new Map(),external=new Map(),pins=[],groups=[],raw=[],meta=new Map();
+ let reads=0,batches=0,versions=0,extReads=0;
+ function local(kind,body){
+  const text=c({...cfg,kind,...body}),sha=hash(text),ref={id:sha.slice(0,24),sha,name:'portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json'};
+  files.set(ref.id,{name:ref.name,text});
+  meta.set(ref.id,{id:ref.id,name:ref.name,version:'1',sha256Checksum:sha,spaces:['appDataFolder'],trashed:false});return ref;
+ }
+ function remote(type,sha,text){
+  const name='portfolio-evidence-'+type+'-'+cfg.epoch+'-'+sha+'.json',id=hash(name).slice(0,24);
+  external.set(id,{name,text,version:'2'});return {name,id};
+ }
+ function pack(type,payload){
+  const sha=h(payload);return {...remote(type,sha,c({sha,payload})),sha};
+ }
+ for(let i=0;i<n;i++){
+  const empty=negative&&(i===0||raw.length>=limit),job={kind:'NAV',index:i},jobSha=h(job),retained=[],refs=[];
+  for(let j=0;j<(empty?0:width)&&raw.length<limit;j++){
+   const bytes=Buffer.from('synthetic-'+i+'-'+j),rawSha=hash(bytes);
+   const ref=local('market-raw',{base64:bytes.toString('base64'),meta:{rawSha}});
+   retained.push({ref:c(ref),rawSha});refs.push(ref);raw.push(ref);
+  }
+  const outcome=empty?'PROVIDER_UNAVAILABLE':'RETAINED',result=empty?{outcome,reason:'INDEPENDENT_NAV_FALLBACK_UNAVAILABLE'}:{retained};
+  const ref=local('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',job,jobSha,result,outcome,confirmed:false,sourceEvidenceVerified:false});
+  pins.push({jobSha,ref});if(i===omit)continue;
+  refs.push(ref);
+  const items=refs.map(original=>({original,kind:x._confirmedPortableEvidenceKind734_(cfg,original),archived:remote('object',original.sha,files.get(original.id).text)}));
+  if(badManifest&&i===0)items[0].original={...items[0].original,id:hash('substitution')};
+  const {sha,...member}=pack('manifest',{schema:'portfolio-evidence-manifest-v1',epoch:cfg.epoch,readOnly:true,
+   financialArchiveSha:h('financial'),source:{manifestSha:h('source'),sourceGeneration:14},refs:items,missing:[]});
+  groups.push({receipts:[{jobSha:i===wrongJob?h('other'):jobSha,ref}],member:{ref:member,sha},
+   files:[member,...items.map(q=>q.archived)].map(ref=>({ref,version:'2'})),...(empty?{receiptOnlyShas:[ref.sha]}:{})});
+ }
+ const proofIndex=x._confirmedEvidenceProofIndex734_(cfg,null,groups);
+ const checkpointRef=pack('set',{schema:'portfolio-evidence-set-v1',epoch:cfg.epoch,readOnly:true,continuation:{proofIndex}});
+ const e={checkpointRef,hash,hashBase64:b=>hash(Buffer.from(b,'base64')),pendingMarketReceipts:pins,read:r=>{reads++;return files.get(r.id)}};
+ const io={maxRaw:24,now:()=>0,until:180000,permit:()=>true,verifierSha:h('verifier'),sourceGeneration:16,
+  backup:{read:r=>{extReads++;return external.get(r.id)},verifyEvidenceVersions:xs=>{versions+=Math.ceil(xs.length/8);
+   return xs.every(f=>external.get(f.ref.id)?.version===f.version&&external.get(f.ref.id).name===f.ref.name)}},
+  metadata:rs=>{batches++;return rs.map(r=>meta.get(r.id)).filter(Boolean)}};
+ return {x,c,h,e,io,files,meta,groups,pins,raw,external,stats:()=>({reads,batches,versions,extReads}),
+  audit:(options={})=>x._c46ReadRetained734_(cfg,e,{...io,...options})};
+}
+test('bounded retained 38 x 21 via the actual HISTORY reader, all tuples and exact local digests',()=>{
+ const f=retainedFixture(),t=performance.now();
+ assert.equal(f.x._c46ReadRetained734_(cfg,f.e).length,38);
+ const before=f.stats(),mid=performance.now();
+ f.pins.push(f.pins[0]);const r=f.audit(),end=performance.now();
+ assert.equal(before.reads,836);assert.equal(r.counts.archiveMatched,38);assert.equal(r.counts.waiting,0);
+ assert.equal(r.metrics.rawReads,0);assert.equal(r.metrics.reused,798);
+ console.log({before,after:f.stats(),metrics:r.metrics,oldMs:mid-t,newMs:end-mid});
+});
+test('bounded retained 344 originals distinguish receipt only, omitted and wrong job, duplicate and conflict',()=>{
+ const f=retainedFixture({width:10,limit:344,negative:true,omit:1,wrongJob:2}),r=f.audit({maxRaw:4});
+ console.log({objects:f.raw.length,stats:f.stats(),metrics:r.metrics});assert.equal(f.raw.length,344);assert.equal(r.counts.resultOnly,3);assert.equal(r.counts.archiveMatched,36);assert.equal(r.counts.waiting,2);assert.equal(r.metrics.rawReads,4);
+ const next=f.audit({prior:r.audit,priorSha:f.h(r.audit),maxRaw:16});
+ assert.equal(next.metrics.rawReads,16);assert.equal(next.counts.localWaiting,0);assert.equal(next.counts.waiting,2);
+ assert.equal(next.rows.filter(row=>!row.archiveProofSha).length,2);
+ f.pins.push({...f.pins[0],ref:{...f.pins[0].ref,id:f.pins[2].ref.id}});assert.throws(()=>f.audit(),/COLLISION/);
+});
+test('bounded retained exact archive and local version drift, interruption and invalid prior',()=>{
+ const f=retainedFixture({n:3,width:2}),a=f.audit();
+ const m=f.meta.get(f.raw[0].id);m.version='3';assert.notEqual(a.dependencySha,f.audit().dependencySha);
+ delete m.version;assert.equal(f.audit().counts.waiting,1);m.version='4';
+ const archived=f.external.get(f.groups[0].files[1].ref.id);archived.version='5';
+ const p=f.audit({maxRaw:1});assert.equal(p.counts.archiveMatched,2);assert.equal(p.counts.waiting,1);
+ assert.equal(f.audit({prior:p.audit,priorSha:f.h('wrong'),maxRaw:1}).counts.waiting,1);
+ const next=f.audit({prior:p.audit,priorSha:f.h(p.audit),maxRaw:1});assert.equal(next.counts.localWaiting,0);assert.equal(next.counts.waiting,1);
+ assert.equal(next.rows.filter(r=>r.archiveProofSha===null).length,1);
+ let scans=0;
+ assert.throws(()=>f.audit({metadata:rs=>{if(++scans===3)m.version='7';return f.io.metadata(rs)}}),/DRIFT/);
+ assert.throws(()=>f.audit({permit:()=>false}),/DRIFT/);
+ m.sha256Checksum=f.h('wrong');assert.throws(()=>f.audit(),/LOCAL_DIGEST/);
+ assert.throws(()=>retainedFixture({n:1,width:1,badManifest:true}).audit(),/MANIFEST_CLOSURE/);
+});
+test('bounded retained sealed review survives renewal without rereading RAW or receipts, changed version invalidates history',()=>{
+ const f=retainedFixture({width:10,negative:true,limit:344});
+ const a=f.audit(),warm={prior:a.audit,priorSha:f.h(a.audit),lease:'renewed'},b=f.audit(warm);
+ assert.equal(a.dependencySha,b.dependencySha);assert.equal(b.metrics.receiptReads+b.metrics.rawReads,0);assert.equal(b.metrics.externalReads,1);
+ console.log({warm:b.metrics});
+ f.meta.get(f.pins[2].ref.id).version='7';
+ const d=f.audit(warm);assert.equal(d.metrics.receiptReads,1);assert.notEqual(d.dependencySha,b.dependencySha);
+ const damaged=structuredClone(a.audit);damaged.receipts.pop();
+ assert.equal(f.audit({...warm,prior:damaged}).metrics.receiptReads,38);
+ const orig=f.io.backup.verifyEvidenceVersions;let count=0;
+ assert.throws(()=>f.audit({...warm,backup:{...f.io.backup,verifyEvidenceVersions:xs=>++count<=38&&orig(xs)}}),/EXTERNAL_DRIFT/);
+});
+test('bounded retained repeated unreadable original cannot starve later work, lease refresh and rollback',()=>{
+ const f=retainedFixture({width:3,n:1,omit:0}),first=f.raw.map(r=>r.id).sort()[0];
+ const get=f.e.read,attempted=[];
+ f.e.read=r=>{if(r.name.includes('market-raw'))attempted.push(r.id);if(r.id===first)throw Error('unavailable');return get(r)};
+ let prior;
+ for(let step=0;step<4;step++){
+  const p=f.audit({maxRaw:1,...(prior?{prior,priorSha:f.h(prior)}:{})});prior=p.audit;
+  assert.equal(p.counts.waiting,1);
+ }
+ assert.equal(new Set(attempted.slice(0,3)).size,3);assert.equal(attempted[3],first);
+ f.e.read=get;const p=f.audit({prior,priorSha:f.h(prior),maxRaw:1});
+ assert.equal(p.counts.localWaiting,0);assert.equal(p.counts.archiveMatched,0);
+ assert.equal(f.audit({maxRaw:0}).counts.localWaiting,1);
 });

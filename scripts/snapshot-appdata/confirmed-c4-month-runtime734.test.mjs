@@ -2816,6 +2816,7 @@ test('C45 verified same-invocation marker readback avoids redundant exact lookup
 
 
 vm.runInContext(load('confirmed-c46-independent-lanes734'),ctx);
+vm.runInContext(load('confirmed-c46-native734'),ctx);
 function c46IndexedFixture(){
  const f=c45Fixture(1),epoch='candidate_C45_test_123456',cfg={scope:'C45_ISOLATED734',epoch,integration:'C46',maxBytes:8192,financeRetryMs:900000};
  let root=null,rootWrites=0,financeCalls=0,externalWrites=0,financeReady=false;const ext=new Map();
@@ -3418,25 +3419,41 @@ test('C46 common proof is candidate and verifier specific; seed excludes only li
  assert.equal(ctx._c46CommonSeedSha734_(seed,hash),ctx._c46CommonSeedSha734_({...seed,control:{...seed.control,policySha:hash('new'),lease:{until:2}}},hash));
  assert.notEqual(ctx._c46CommonSeedSha734_(seed,hash),ctx._c46CommonSeedSha734_({...seed,control:{...seed.control,inputStamp:hash('other')}},hash));
 });
-test('C46 native compact connection derives owner scope, actual three roles and exact pinned inventory, no financial or provider calls',()=>{
+test('C46 native compact connection derives owner scope, actual three roles and exact pinned inventory, no financial or provider calls',t=>{
  const f=c46CommonConnectionFixture(),legacy={epoch:'legacy_C15_test_123456',projectId:'project',maxObjectBytes:500000};
  const head={epoch:legacy.epoch,revision:40,input:{seq:16},snapshot:{seq:25}},ref=(kind,x)=>{const sha=hash(x);return {id:'offline-native-'+x+'-12345678',name:'portfolio-owner-'+legacy.epoch+'-'+kind+'-'+sha+'.json',sha}};
  let reads=0,leaseReads=0,derive=0,denied=false,pending=null,modified=false,version='1',versionReads=0;
  const archiveSha=hash('financial archive'),archiveRef={id:'offline-native-financial-archive',name:'portfolio-backup-'+legacy.epoch+'-'+archiveSha+'.json',sha:archiveSha,version:'1'};
- const plan=ref('market-source-plan','active-stage'),roots=[ref('publication','pub'),ref('schedule-approval','scope'),plan,clone(plan)],pendingRefs=[{ref:ref('market-source-result','raw'),jobSha:hash('job')}];
+ const plan=ref('market-source-plan','active-stage'),roots=[ref('publication','pub'),ref('schedule-approval','scope'),plan,clone(plan)],pendingRefs=[];
+ const job={index:1,kind:'NAV'},jobSha=hash(c(job)),outcome='PROVIDER_UNAVAILABLE';
+ const receipt=c({...legacy,kind:'market-source-result',job,jobSha,outcome,result:{outcome,reason:'INDEPENDENT_NAV_FALLBACK_UNAVAILABLE'},
+  confirmed:false,scope:'SOURCE_COLLECTION_ONLY',sourceEvidenceVerified:false});
+ pendingRefs.push({jobSha,ref:{...ref('market-source-result',receipt),id:'offline-native-retained-123456'}});
  const triggers=[{handler:'runConfirmedC15Dispatcher734',uid:'D',eventType:'CLOCK'},{handler:'ownerRefreshSingleWriterClock734',uid:'legacy-control',eventType:'CLOCK'},{handler:'runConfirmedPortableBackup2230',uid:'B',eventType:'CLOCK'}];
  const port={hash,bytes:x=>x.length,getHead:()=>clone(head),getPending:()=>pending,lock:fn=>fn(),readObject:()=>{throw Error('UNEXPECTED_FINANCIAL_READ')}};
  const ownerIo={withVerifiedReadFence:fn=>{leaseReads++;return fn()},readOwnerControl:()=>({ownerVerified:true,projectId:'project',epoch:legacy.epoch,routeActive:true,newWritersOpen:true,legacyExcluded:true}),
   readBackupPolicy:()=>({folderId:'private-folder',seed:{epoch:legacy.epoch,revision:1},retention:'KEEP_ALL_UNTIL_OWNER_REVIEW'}),
-  readBackupEvidenceCapture:()=>{reads++;return {roots:modified?[...roots,ref('dividend-history','new')]:roots,pendingMarketReceipts:pendingRefs,controlChanged:()=>false}},
+  readBackupEvidenceCapture:()=>{reads++;return {roots:modified?[...roots,ref('dividend-history','new')]:roots,pendingMarketReceipts:pendingRefs,hash,read:r=>({name:r.name,text:receipt}),controlChanged:()=>false}},
   listOwnerTriggers:()=>clone(triggers),openExternalBackup:()=>({verifyFinancialArchiveVersion:r=>{versionReads++;return r.version===version},read:()=>{throw Error('UNEXPECTED_ARCHIVE_MEDIA')}}),now:f.io.now};
  const owner={...f.io,verifyArchiveRef:()=>true,verifyReadPermit:()=>!denied,
   deriveCurrent:(r,b)=>{derive++;const v=clone(f.live);v.schema='C46_COMMON_CURRENT_V1';v.checkedAt=f.io.now();v.originalArchiveRef=archiveRef;v.projection.native={...b.native,archiveVersionSha:hash(c(archiveRef))};v.projection.oldHeadSha=b.native.headSha;v.projection.roles.old=b.old;return v},
   verifyCurrentRead:(v,r,b)=>v.projection.native.headSha===hash(c(b.head))};
+ let rawVersion='1';
+ ctx.Drive={Files:{list:q=>{
+  assert.equal(q.spaces,'appDataFolder');assert.ok(q.q.includes(pendingRefs[0].ref.name));
+  return {files:pendingRefs.map(({ref:r})=>({name:r.name,id:r.id,version:rawVersion,sha256Checksum:r.sha,trashed:false,spaces:[q.spaces]}))};
+ }}};
+ t.after(()=>{delete ctx.Drive});
  const native=ctx._makeC46NativeReadConnection734_(legacy,f.cfg,owner,port,ownerIo);
  const req={purpose:'C46_COMMON_TRANSITION_READ_ONLY',phase:'REVIEW',projectId:'project',epoch:f.cfg.epoch,candidateSha:f.cfg.candidateSha};
  const one=native.readCurrent(req);assert.equal(native.verifyCurrentRead(one,req),true);assert.equal(reads,1);assert.equal(leaseReads,1);assert.equal(derive,1);assert.equal(versionReads,1);
  const history=one.projection.native.historySha;roots.pop();
+ const keys=v=>Object.fromEntries(ctx._c46CommonTransitionNodes734_(f.cfg,v.projection,hash).map(n=>[n.name,n.key]));
+ rawVersion='2';const moved=native.readCurrent(req);
+ assert.notEqual(keys(one).HISTORY,keys(moved).HISTORY);assert.equal(keys(one).SOURCE_PAIR,keys(moved).SOURCE_PAIR);
+ const other=clone(moved);other.projection.native.headSha=hash('later');other.projection.native.archiveVersionSha=hash('later-archive');
+ assert.equal(keys(moved).HISTORY,keys(other).HISTORY);assert.notEqual(keys(moved).RECOVERY,keys(other).RECOVERY);
+
  const dedup=native.readCurrent(req);assert.equal(dedup.projection.native.historySha,history);
  roots[1]=ref('schedule-approval','renewal');
  const two=native.readCurrent(req);assert.equal(two.projection.native.historySha,history);
@@ -3587,14 +3604,19 @@ test('C46 exhaustive pinned receipt inventory rejects omitted, extra, duplicate 
   {key:b,parents:[],status:'VERIFIED',jobSha:job(1),receiptRef:ref(1),receiptProofSha:hash('independent backup')},
   {key:x,parents:[],status:'WAIT',jobSha:job(2),receiptRef:ref(2),rawJobSha:raw,date,retentionProofSha:hash('retention')}];
  const pendingMarketReceipts=[{jobSha:job(1),ref:ref(1)},{jobSha:job(2),ref:ref(2)}];
- function audit(es,known=pendingMarketReceipts){
+ function audit(es,known=pendingMarketReceipts,retainedReport){
   const ordered=es.slice().sort((a,b)=>a.key.localeCompare(b.key)),wait=ordered.filter(e=>e.status==='WAIT');
   const summary={schema:'C46_LINEAGE_COVERAGE_V2',total:ordered.length,verified:ordered.length-wait.length,waiting:wait.length,
    inventorySha:hash(c(ordered.map(e=>e.key).sort())),coverageSha:hash(c(ordered)),requiredRootsSha:hash(c([a])),
    requiredKeysSha:hash(c([a,b].sort())),requiredCount:2,retainedPendingSha:hash(c(wait.map(e=>[e.key,e.jobSha,e.receiptRef.sha,e.rawJobSha,e.date,e.retentionProofSha]))),
    retainedRawJobsSha:hash(c(wait.map(e=>[e.date,e.rawJobSha]))),retainedRawJobsCount:wait.length};
-  return ctx._verifyC46CommonCoverage734_({hash},{evidence:{pendingMarketReceipts:known}},summary,{entries:ordered,requiredRoots:[a]});
+  return ctx._verifyC46CommonCoverage734_({hash},{evidence:{pendingMarketReceipts:known},retainedReport},summary,{entries:ordered,requiredRoots:[a]});
  }
+ const report={rows:pendingMarketReceipts.map((p,i)=>({...p,type:'RETAINED',localStatus:i?'WAIT':'RETAINED',
+  status:i?'WAIT':'VERIFIED',archiveProofSha:i?null:hash('witness')}))};
+ assert.equal(audit(entries,undefined,report).rawJobsCount,1);
+ report.rows[0].localStatus='WAIT';
+ assert.throws(()=>audit(entries,undefined,report),/RETENTION_UNVERIFIED/);
  assert.equal(audit(entries).rawJobsCount,1);
  assert.equal(audit(entries,[...pendingMarketReceipts,clone(pendingMarketReceipts[0])]).rawJobsCount,1);
  assert.throws(()=>audit(entries.slice(0,2)),/UNCLASSIFIED_PENDING/);
