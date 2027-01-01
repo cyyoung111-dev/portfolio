@@ -577,3 +577,58 @@ Rollback before any installation is a source revert. After a future cutover
 preserve the entire page chain and updated root, stop new claims, reconcile
 pending effects and use verified route rollback only; never overwrite a newer
 head, delete archives or revive the inactive permit.
+
+## 2027-01-02 00:24 KST — V2 shared preservation candidate
+
+Only for a fresh, separately authorized cutover. Do not install V2 over an
+in-progress V1 cursor. The immutable legacy index and original data stay
+unchanged. The runtime manifest has 111 declarations and 27 external names.
+The inactive verifier digest remains unchanged.
+
+A private BACKUP invocation reuses a verified slot and resolves known external
+IDs directly. Unmapped objects use bounded exact-name queries (up to 12 names
+per Drive request). One checkpoint contains at most 32 members with a time
+and payload admission threshold. Large payloads stay separately addressed.
+The existing external create/readback version bracket supplies the ACK.
+Linked standalone receipts use the portable dependency planner at intake
+and independent restore. No provider request or new financial write.
+An identified row failure persists its offset and reason in the same chain
+and yields to other rows. Uncertain upload, authority loss and broken inventory
+still stop that preservation pass. Native RAW errors cannot certify completion.
+A completed cursor releases the reserved budget. Property checks remain.
+
+Synthetic equivalent fixture, lost first upload response, lost CAS responses,
+38 receipts, 460 RAW links, 6 pre-existing payloads. Counts through completion,
+excluding subsequent restore, measured at fixture ports in the same Node VM
+environment, with zero simulated network latency:
+
+| Measure | 6847a1e | V2 |
+| --- | ---: | ---: |
+| Ticks after interruption | 19 | 5 |
+| Checkpoint pages | 148 | 38 |
+| Inventory / checkpoint reads each | 297 | 44 |
+| Local index body calls | 447 | 18 |
+| Lookup calls | 499 single | 39 batch |
+| Original reads | 493 | 493 |
+| External ensure calls including uncertain response | 641 | 40 |
+| Separate external reads / prior reads | 640 / 12 | 0 / 6 |
+| Body bytes, including write and readback | 11606261 | 1927406 |
+| Wall time, single sample ms | 935.96 | 105.56 |
+
+These are logical calls, not Drive request counts. Native cache, metadata,
+OAuth, encoding, retries and GAS timing are not modeled. The earlier live
+21.379 seconds covered only seven index bodies and metadata, not this job.
+In particular, an archive mapping is not proof of physical coverage.
+
+After a future authorized run retain the exact versioned externalAnchor from
+the verified compact root in the existing independent recovery handoff.
+recoverExternal(anchor) verifies a complete external-only chain with the
+trusted original pin, anchorSha and exact versions. It does not write restored
+data. Automated off-primary export/discovery of the locator and real GAS
+restore timing remain unverified. Keep the prior recovery locator and legacy
+route until separately validated. There is a conservative root capacity check
+at activation and exact byte limit at CAS. Natural C15 reconciliation remains
+mandatory. An old digest alone cannot identify the original changed pin.
+On mismatch hold before activating. Never synthesize a CLEAN pointer or
+extend an expired permit. Rollback requires quiescence, preserved anchors
+and reconciliation of any later effects before using the existing route CAS.

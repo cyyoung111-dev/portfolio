@@ -216,7 +216,7 @@
   ],
   "runtime": {
     "unit": "OwnerC46Runtime734.gs",
-    "sha256": "29d8c3bfc349073cd9cfdcc5eebe475e5a397b93ff0bf4c0724ad44a18c13a02",
+    "sha256": "b52347ad8187239bf3cf4fba45ea082e0f4f644c9bfcdba59a07a7736f0bd81f",
     "declarations": [
       {
         "source": "confirmed-c46-native734.gs.txt",
@@ -441,7 +441,7 @@
       {
         "source": "confirmed-c46-business734.gs.txt",
         "name": "_c46NativeScheduled734_",
-        "sha256": "bbf17dd979388b9bf02277a01df81f3785e1c35f1a8fcb29da71cde573b362bd"
+        "sha256": "0bb5f230e7e0b74ad7b0a2010d2e0409ff22f540946e9266d9d9285619f26db7"
       },
       {
         "source": "confirmed-portable-backup.gs.txt",
@@ -491,7 +491,7 @@
       {
         "source": "confirmed-c46-native734.gs.txt",
         "name": "_c46FenceTransition734_",
-        "sha256": "01165a52cfd2ef4b9db30f7d042f22ab871e35a3549bd3c2df77c09290727139"
+        "sha256": "449f5dace00626f853b20f6c8f6a0645dbaba5928984b2dbb06d78ac2c83bb1a"
       },
       {
         "source": "confirmed-c46-dependency-plan734.gs.txt",
@@ -551,12 +551,12 @@
       {
         "source": "confirmed-c45-unified-process734.gs.txt",
         "name": "_makeC45Unified734_",
-        "sha256": "5ad8bc17b5b3a2d96bb0de917e41dec29123a72d553b3da5f4a1545a8f254b24"
+        "sha256": "935ebeab9fd1d86865517d50e3cfe3020b6bc7aee7c12cbb4433c0f3281a2957"
       },
       {
         "source": "confirmed-c46-dependency-plan734.gs.txt",
         "name": "_c46LegacyBackup734_",
-        "sha256": "fc5e7646adaa1ae9ff0f8a05357ada2bd2904898fa7cfb45eb4375e2d516c984"
+        "sha256": "218f52cb2f4970ef49a0a119f33b7793186632ec15da6e874e32ccad97105240"
       },
       {
         "source": "confirmed-c45-autonomous-control734.gs.txt",
@@ -669,6 +669,11 @@
         "sha256": "0b66ebb46cecf1ad8ab9295c59c56a6b1965ace30427957334dd9b97d4b2136d"
       },
       {
+        "source": "confirmed-c46-dependency-plan734.gs.txt",
+        "name": "_c46PreservationFits734_",
+        "sha256": "3f76388bedead77811a054408dd9535b8cda77810dfe38eb0efabdd922b85f12"
+      },
+      {
         "source": "confirmed-c4-checkpoint-calculator734.gs.txt",
         "name": "_makeC4CheckpointCalculator734_",
         "sha256": "6c69423ccad4511ee047233cccf70565fb0de1b4aae7a5811b122f58c8a9bd70"
@@ -704,9 +709,9 @@
         "sha256": "d6353133bbe0d5edc7465e04287a3078880c6d092c42b89a32388e665c36fe12"
       },
       {
-        "source": "confirmed-portable-backup.gs.txt",
-        "name": "_confirmedBackupApprovalEdges734_",
-        "sha256": "6a87d3e4a9f592a3ff01a9631e25454f8df45cbf8c7f048cd9b64a40b96986e3"
+        "source": "confirmed-c46-common-lineage734.gs.txt",
+        "name": "_confirmedPortableEvidencePlan734_",
+        "sha256": "ea7b9855ed410011b754608277bc7f2a1c202e924836d18ddceda9958ec4694a"
       },
       {
         "source": "confirmed-c46-independent-lanes734.gs.txt",
@@ -722,11 +727,6 @@
         "source": "confirmed-c46-independent-lanes734.gs.txt",
         "name": "_verifyC46CommonCoverage734_",
         "sha256": "e417db17d78b38820a14e942caf55a19b84f76012be29b208ec008b6e3dfbe3d"
-      },
-      {
-        "source": "confirmed-c46-common-lineage734.gs.txt",
-        "name": "_confirmedPortableEvidencePlan734_",
-        "sha256": "ea7b9855ed410011b754608277bc7f2a1c202e924836d18ddceda9958ec4694a"
       },
       {
         "source": "confirmed-portable-backup.gs.txt",
@@ -747,6 +747,11 @@
         "source": "confirmed-portable-backup.gs.txt",
         "name": "_confirmedRetirementSegment734_",
         "sha256": "268ce4f339aa97eb0bd3af96b76b824e0152df5e29420c35b334cc10cc085f69"
+      },
+      {
+        "source": "confirmed-portable-backup.gs.txt",
+        "name": "_confirmedBackupApprovalEdges734_",
+        "sha256": "6a87d3e4a9f592a3ff01a9631e25454f8df45cbf8c7f048cd9b64a40b96986e3"
       },
       {
         "source": "confirmed-portable-backup.gs.txt",

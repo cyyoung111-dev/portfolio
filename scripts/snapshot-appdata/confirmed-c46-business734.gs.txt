@@ -128,7 +128,14 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
    recovery.route===x.route&&recovery.authorityGeneration===x.generation&&recovery.until>now()&&
    recovery.rootSha===h(persist.readRoot())&&recovery.inputStamp===input.fastInputStamp();
   if(!active.operations.includes(op))return false;
-  if(role==='BACKUP')return op==='BACKUP';
+  if(role==='BACKUP'){
+   if(op!=='BACKUP')return false;
+   if(!x?.preservation)return true;
+   const target=cfg.legacyRetention?.pin,base='confirmed_install_'+legacy.epoch+'_';
+   return !!target&&same(store.read().retainedRef,target.indexRef)&&
+    same(JSON.parse(env.get(base+'backup_evidence_checkpoint_v1')||'null'),target.checkpointRef)&&
+    h(env.listBackupCollectionReceipts(base).map(p=>c([p.jobSha,p.ref])).sort())===target.inventorySha;
+  }
   if(op==='DISPATCH')return role==='DISPATCH';
   if(op==='PLAN'&&replacementHeads.has(x.date)&&!same(physical.readHead(),replacementHeads.get(x.date)))return false;
   const p=terms.days.get(x?.date)?.plan;
@@ -442,12 +449,17 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
   recovery=e;
   try{engine.reauthorize(active,s,e)}finally{recovery=null}
  }
- const retainedCache=new Map();
+ const retainedCache=new Map();let preservationLane=null;
  const admitted=p=>same(terms.days.get(p.date)?.plan??null,p)&&eligible(terms.days.get(p.date))&&engine.identity(p)===p.planSha;
  engine=_makeC45Unified734_({...persist,...index,...source,verifySeed:deny,verifyPlan:admitted,verifyRouteRecovery:(s,e,g)=>!!recovery&&recovery===e&&same(g,active)&&engine.key(s)===e.key&&live(),
   findVerifiedMember,verifyMember,resolveRawRef:r=>parts.get(r.sha),dailyProjection:dailyPort.project,verifyDailyProjection:dailyPort.verify,
   rawBackup:raw.copy,verifyRawBackup:raw.verify,verifyInputContinuity:deny,
-  ...(role==='BACKUP'&&cfg.legacyRetention?{preserveLegacy(g,stopAt){
+  ...(role==='BACKUP'&&cfg.legacyRetention?{legacyDue:()=>{
+   const p=persist.readRoot()?.preservation;
+   return !p?.done||p.format!==2||p.anchorSha!==cfg.legacyRetention.anchorSha||
+    p.pinSha!==h(cfg.legacyRetention.pin)||!scope(active,{op:'BACKUP',epoch:cfg.epoch,scope:cfg.scope,context:{preservation:true}});
+  },preserveLegacy(g,stopAt){
+   if(preservationLane)return preservationLane.step(g,stopAt);
    const {anchorSha,pin:old}=cfg.legacyRetention,root='confirmed_install_'+legacy.epoch+'_';
    if(!cfg.idBinding||old.verifierSha!==cfg.verifierSha||!same(old.idBinding,cfg.idBinding)||
     !same(state.retainedRef,old.indexRef)||old.folderId!==cfg.externalFolderId)throw Error('C46_RETENTION_SCOPE');
@@ -464,6 +476,17 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
      if(!external)external=env.openExternalBackup({folderId:cfg.externalFolderId});
      return external.read(r,true);
     },
+    oldBatch:refs=>{
+     if(!/^[a-zA-Z0-9_-]{15,180}$/.test(cfg.externalFolderId))throw Error('C46_RETENTION_FOLDER');
+     const hits=[];
+     for(let j=0;j<refs.length;j+=12){
+      const names=refs.slice(j,j+12).map(r=>"name = 'portfolio-evidence-object-"+legacy.epoch+"-"+r.sha+".json'");
+      const p=Drive.Files.list({spaces:'drive',q:"'"+cfg.externalFolderId+"' in parents and trashed = false and ("+names.join(' or ')+")",pageSize:100,fields:'nextPageToken,incompleteSearch,files(id,name)'});
+      if(p.nextPageToken||p.incompleteSearch||!Array.isArray(p.files))throw Error('C46_RETENTION_AMBIGUOUS');
+      hits.push(...p.files);
+     }
+     return hits;
+    },
     oldFind:r=>{
      const name='portfolio-evidence-object-'+legacy.epoch+'-'+r.sha+'.json';
      if(!/^[a-zA-Z0-9_-]{15,180}$/.test(cfg.externalFolderId))throw Error('C46_RETENTION_FOLDER');
@@ -471,7 +494,7 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
      if(page.nextPageToken||page.incompleteSearch||!Array.isArray(page.files)||page.files.length>1||page.files.some(f=>f.name!==name))throw Error('C46_RETENTION_AMBIGUOUS');
      return page.files[0]??null;
     }};
-   return _c46LegacyBackup734_(legacy,cfg,io,old).step(g,stopAt);
+   preservationLane=_c46LegacyBackup734_(legacy,cfg,io,old);return preservationLane.step(g,stopAt);
   }}:{}),
   financeWork,verifyFinanceWork:w=>w===work&&live()&&w.inputStamp===input.fastInputStamp(),
   finishFinance:(r,w)=>{

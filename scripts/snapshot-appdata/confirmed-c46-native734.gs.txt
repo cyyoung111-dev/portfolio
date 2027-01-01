@@ -1142,7 +1142,7 @@ function _c46FenceTransition734_(action,env,legacyCfg,ports,cfg,store,state){
    const proof={..._c46NativeProofPort734_(cfg),generation:()=>null,beforeCreate:()=>false};
    const storage=_makeC4Storage734_(_makeC4GasStorageTransport734_(cfg,proof),cfg);
    const inv=_c46LegacyInventory734_(legacyCfg,cfg,{hash:env.hash,readLocal:storage.readLocal,inventory,checkpoint},pin);
-   if(inv.anchorSha!==archive.anchorSha)return false;
+   if(inv.anchorSha!==archive.anchorSha||!_c46PreservationFits734_(release.index,t=>Utilities.newBlob(t).getBytes().length))return false;
   }
   const terms=_c46NativeTerms734_(env,legacyCfg,release.rec,state,release.control);
   end=Math.min(end,release.hardEnd-release.saveReserveMs,terms.current.until);

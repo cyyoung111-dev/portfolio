@@ -270,67 +270,177 @@ function _c46LegacyBackup734_(legacy,cfg,io,pin){
   const type=_confirmedEvidenceReceiptOnly734_(k,v)?'RESULT_ONLY':k==='market-source-result'?'RETAINED':'STANDALONE';
   ok(type===row.type,'TYPE');
   if(type==='RETAINED')ok(eq(row.raw,v.result.retained.map(x=>[JSON.parse(x.ref),x.rawSha])),'EDGES');
-  // Never certify a standalone record with untraversed linked obligations.
-  if(type==='STANDALONE')ok(!_confirmedBackupApprovalEdges734_(legacy,k,v)?.length,'LINKED');
+ }
+ function graph(row,text,read){
+  const plan=_confirmedPortableEvidencePlan734_(legacy,[row.ref],{hash:io.hash,hashBase64:io.hashBase64,
+   read:r=>eq(r,row.ref)?{name:r.name,text}:read(r),resolveMarketReceipt:()=>null});
+  ok(!plan.missing.length,'LINKED');
+  return plan.objects.filter(o=>!eq(o.ref,row.ref));
+ }
+ function existingText(x){
+  const f=io.oldRead(x.ref);
+  ok(f.name===x.ref.name&&f.version===x.version,'VERSION');return f.text;
+ }
+ function body(item){
+  if(item.existing)return existingText(item.existing);
+  if(typeof item.text==='string')return item.text;
+  const b=open(item.copy);ok(eq(b.original,item.original),'ORIGINAL');return b.text;
  }
  function restore(ref){
   const p=open(ref);
-  ok(p.schema==='C46_RETENTION_PAGE_V1'&&p.pinSha===h(pin)&&p.items.length>0&&p.items.length<=4,'PAGE');
-  p.items.forEach((item,j)=>{
-   const i=p.offset+j,r=i?p.row.raw[i-1][0]:p.row.ref;
-   ok(eq(r,item.original),'IDENTITY');
-   let text;
-   if(item.existing){
-    const f=io.oldRead(item.existing.ref);
-    ok(f.name===item.existing.ref.name&&f.version===item.existing.version,'VERSION');text=f.text;
+  ok(p.schema==='C46_RETENTION_PAGE_V2'&&p.pinSha===h(pin)&&p.items.length<=32,'PAGE');
+  for(const item of p.items){
+   const text=body(item);
+   if(item.rawSha){
+    ok(_confirmedPortableEvidenceKind734_(legacy,item.original)==='market-raw'&&
+     _confirmedPortableEvidenceBody734_(legacy,item.original,text,io).v.meta.rawSha===item.rawSha,'RAW');
    }else{
-    const b=open(item.copy);ok(eq(b.original,r),'ORIGINAL');text=b.text;
+    ok(!p.offset&&item===p.items[0]&&eq(item.original,p.row.ref),'IDENTITY');
+    validate(p.row,0,text);
+    if(p.row.type==='STANDALONE'){
+     const edges=new Map(item.edges.map(z=>[c(z.original),z]));
+     const links=graph(p.row,text,r=>({name:r.name,text:body(edges.get(c(r)))}));
+     ok(links.length===edges.size&&edges.size===item.edges.length,'LINKED');
+    }
    }
-   validate(p.row,i,text);
-  });
+  }
   return p;
  }
+ // Independent recovery from the last committed locator, with no primary
+ // reads. Verify inventory, raw order and all page links before accepting it.
+ function recover(locator){
+  if(locator.externalAnchor){
+   const saved=open(locator.externalAnchor);
+   const {externalAnchor,...root}=locator;
+   ok(saved.schema==='C46_RETENTION_ROOT_V2'&&eq(saved.locator,root)&&eq(saved.pin,pin),'LOCATOR');
+  }
+  ok(locator.done&&locator.pinSha===h(pin)&&locator.anchorSha===io.anchorSha,'LOCATOR');
+  const pages=new Set(),rows=new Map();
+  let r=locator.ref,total=0;
+  while(r){
+   ok(!pages.has(r.sha),'CYCLE');pages.add(r.sha);
+   const p=restore(r);r=p.previous;
+   if(!p.items.length)continue;
+   const k=p.rowSha,group=rows.get(k)??new Map();
+   if(!p.offset)ok(h(p.row)===k,'ROW');
+   ok(!group.has(p.offset),'OVERLAP');group.set(p.offset,{row:p.row,items:p.items.map(({original,rawSha})=>({original,rawSha}))});rows.set(k,group);
+  }
+  const keys=[];
+  for(const group of rows.values()){
+   const row=group.get(0)?.row;ok(row,'GAP');
+   keys.push(c([row.jobSha,row.ref]));
+   const refs=[[row.ref,null],...row.raw];let i=0;
+   while(i<refs.length){
+    const p=group.get(i);ok(p,'GAP');group.delete(i);
+    for(const item of p.items)ok(eq(refs[i++],[item.original,item.rawSha??null]),'LINK');
+   }
+   ok(!group.size,'EXTRA');total+=i;
+  }
+  ok(keys.length===locator.row&&h(keys.sort())===pin.inventorySha,'INVENTORY');
+  return {verified:true,total,pages:pages.size,receipts:keys.length,readOnly:true};
+ }
+ const view=new Map();
  function step(g,end){
   const root=io.readRoot(),prior=root.preservation??null;
-  ok(!prior||prior.pinSha===h(pin),'PIN');
-  if(prior?.done){
-   ok(prior.anchorSha===io.anchorSha&&eq(io.checkpoint(),pin.checkpointRef)&&
-    h(io.inventory().map(p=>c([p.jobSha,p.ref])).sort())===pin.inventorySha,'DRIFT');
-   return {status:'IDLE',attempted:0};
-  }
+  const stable=()=>eq(io.checkpoint(),pin.checkpointRef)&&h(io.inventory().map(p=>c([p.jobSha,p.ref])).sort())===pin.inventorySha;
+  ok(!prior||prior.pinSha===h(pin)&&prior.anchorSha===io.anchorSha&&prior.format===2,'PIN');
+  if(prior?.done){ok(stable(),'DRIFT');return {status:'IDLE',attempted:0}}
   const guard=()=>io.now()+1000<end&&io.canBackup(g,{},end);
   if(!guard())return {status:'WAIT_UNTIL',attempted:0};
-  const n=prior?.row??0,offset=prior?.offset??0,inv=_c46LegacyInventory734_(legacy,cfg,io,pin,n);
-  ok(inv.anchorSha===io.anchorSha&&(!prior||prior.anchorSha===inv.anchorSha),'ANCHOR');
+  const debt=prior?.retry?open(prior.retry):null;
+  if(debt)ok(debt.pinSha===h(pin)&&Array.isArray(debt.queue)&&debt.queue.length>0,'DEBT');
+  const retry=debt?.queue??[],priorQueue=c(retry);
+  const cursor=prior?.cursor??0,isRetry=!!prior?.retrying;
+  const n=isRetry?retry[0].n:cursor,offset=isRetry?retry[0].offset:prior?.offset??0;
+  const slot=Math.floor(n/8);
+  if(!view.has(slot))view.set(slot,_c46LegacyInventory734_(legacy,cfg,io,pin,n));
+  const inv=view.get(slot);ok(inv.anchorSha===io.anchorSha,'ANCHOR');
   const row=inv.rows[n%8],refs=[row.ref,...row.raw.map(x=>x[0])],items=[];
-  for(let i=offset;i<refs.length&&items.length<4;i++){
-   if(!guard()||io.now()+6000>=end)break;
-   const original=refs[i],existing=io.oldFind(original);
-   const name='portfolio-evidence-object-'+legacy.epoch+'-'+original.sha+'.json';
-   ok((!existing||existing.name===name)&&(!inv.byName.has(name)||inv.byName.get(name)===existing?.id),'IDENTITY');
-   if(existing){
-    const f=io.oldRead(existing);
-    ok(f.name===existing.name&&f.version,'OLD');validate(row,i,f.text);
-    items.push({original,existing:{ref:existing,version:f.version}});
-   }else{
-    const file=io.original(original);ok(file?.name===original.name,'SOURCE');validate(row,i,file.text);
-    items.push({original,copy:save({original,text:file.text},guard)});
-   }
+  const capacity=Math.max(1,Math.min(32,Math.floor((end-io.now()-6000)/1000)));
+  const batch=refs.slice(offset,offset+capacity),known=new Map(),unknown=[];
+  const name=r=>'portfolio-evidence-object-'+legacy.epoch+'-'+r.sha+'.json';
+  for(const r of batch){
+   const id=inv.byName.get(name(r));
+   if(id)known.set(name(r),{id,name:name(r)});else unknown.push(r);
   }
-  if(!items.length)return {status:'WAIT_UNTIL',attempted:0};
-  const pinSha=h(pin),page={schema:'C46_RETENTION_PAGE_V1',pinSha,previous:prior?.ref??null,row,offset,items};
-  const ref=save(page,guard);
-  ok(guard()&&eq(restore(ref),page),'RESTORE');
-  const complete=offset+items.length===refs.length,next=n+Number(complete);
-  const preservation={pinSha,anchorSha:inv.anchorSha,row:next,offset:complete?0:offset+items.length,ref,done:next===inv.count};
-  const {checksum,...body}=root;body.revision++;body.preservation=preservation;
-  const after={...body,checksum:h(body)};
-  ok(guard()&&eq(io.checkpoint(),pin.checkpointRef)&&h(io.inventory().map(p=>c([p.jobSha,p.ref])).sort())===pin.inventorySha,'DRIFT');
-  try{io.casRoot(root,after,g,'BACKUP',{})}catch(_){}
+  let reason=null,bytes=0;
+  function lookup(r){
+   if(!guard())throw Error('C46_PRESERVE_FENCE');
+   const found=known.get(name(r));
+   if(found){
+    const f=io.oldRead(found);
+    ok(f.name===found.name&&f.version,'VERSION');
+    return {text:f.text,existing:{ref:found,version:f.version}};
+   }
+   const file=io.original(r);ok(file?.name===r.name,'SOURCE');return {text:file.text};
+  }
+  function pack(original,x){
+   if(x.existing)return {original,existing:x.existing};
+   if(x.text.length>60000)return {original,copy:save({original,text:x.text},guard)};
+   return {original,text:x.text};
+  }
+  try{
+   if(!guard())throw Error('C46_PRESERVE_FENCE');
+   if(unknown.length){
+    const hits=io.oldBatch?io.oldBatch(unknown):unknown.map(r=>io.oldFind(r)).filter(Boolean);
+    for(const f of hits){
+     ok(unknown.some(r=>name(r)===f.name)&&!known.has(f.name),'AMBIGUOUS');
+     known.set(f.name,f);
+    }
+   }
+   for(let i=offset;i<offset+batch.length&&bytes<250000&&io.now()+6000<end;i++){
+    const original=refs[i],x=lookup(original);
+    validate(row,i,x.text);
+    const item=pack(original,x);
+    if(i)item.rawSha=row.raw[i-1][1];
+    else if(row.type==='STANDALONE'){
+     const links=new Map();
+     const edges=graph(row,x.text,r=>{
+      const pinned=inv.byName.get(name(r));
+      const f=pinned?{id:pinned,name:name(r)}:io.oldFind(r);
+      if(f){ok(f.name===name(r),'IDENTITY');known.set(f.name,f)}
+      const a=lookup(r);links.set(c(r),a);return {name:r.name,text:a.text};
+     });
+     item.edges=edges.map(o=>pack(o.ref,links.get(c(o.ref))));
+    }
+    bytes+=c(item).length;items.push(item);
+   }
+  }catch(err){
+   if(!guard()||!/^C46_PRESERVE_(SOURCE|VERSION|AMBIGUOUS|IDENTITY|TYPE|RAW|EDGES|LINKED|JOB)$|^CONFIRMED_EVIDENCE_|^C46_RETENTION_AMBIGUOUS$|^CONFIRMED_BACKUP_FILE_UNVERIFIED$|^CONFIRMED_PORT_APPDATA_IDENTITY$/.test(err.message))throw err;
+   reason=err.message;
+  }
+  if(!items.length&&!reason)return {status:'WAIT_UNTIL',attempted:0};
+  const pinSha=h(pin),page={schema:'C46_RETENTION_PAGE_V2',pinSha,previous:prior?.ref??null,
+   rowSha:h(row),...(offset?{}:{row}),offset,items};
+  // ensureExternal returns the exact version-bracketed remote readback;
+  // never download the same immutable page a second time for its ACK.
+  const ref=items.length?save(page,guard):prior?.ref??null;
+  const complete=offset+items.length===refs.length,advance=complete||!!reason;
+  if(isRetry)retry.shift();
+  if(reason)retry.push({n,offset:offset+items.length,reason});
+  else if(isRetry&&!complete)retry.unshift({n,offset:offset+items.length});
+  const next=cursor+Number(!isRetry&&advance),retrying=next===inv.count&&retry.length>0;
+  if(isRetry&&reason&&!items.length&&priorQueue===c(retry))
+   return {status:'DEFERRED',attempted:1,items:0,completed:prior.row,waiting:retry.length,reason};
+  const preservation={format:2,pinSha,anchorSha:inv.anchorSha,row:(prior?.row??0)+Number(complete),
+   cursor:next,offset:advance?0:offset+items.length,ref,retrying,
+   retry:retry.length?(priorQueue===c(retry)?prior.retry:save({pinSha,queue:retry},guard)):null,done:next===inv.count&&!retrying};
+  if(preservation.done)preservation.externalAnchor=save({schema:'C46_RETENTION_ROOT_V2',locator:preservation,pin},guard);
+  const {checksum,...b}=root;b.revision++;b.preservation=preservation;
+  const after={...b,checksum:h(b)};
+  ok((io.bytes?io.bytes(c(after)):c(after).length)<=4096,'ROOT_CAP');
+  ok(guard()&&stable(),'DRIFT');
+  try{io.casRoot(root,after,g,'BACKUP',{preservation:true})}catch(_){}
   ok(eq(io.readRoot(),after),'CAS');
-  return {status:preservation.done?'CHECKPOINTED':'RESUME',attempted:1,items:items.length,completed:next};
+  return {status:preservation.done?'CHECKPOINTED':retrying&&reason?'DEFERRED':'RESUME',attempted:1,
+   items:items.length,completed:preservation.row,waiting:retry.length,reason};
  }
- return {step,restore};
+ function recoverExternal(anchor){
+  const record=open(anchor);
+  ok(record.schema==='C46_RETENTION_ROOT_V2'&&eq(record.pin,pin),'LOCATOR');
+  return recover(record.locator);
+ }
+ return {step,restore,recover,recoverExternal};
 }
 
 // Compile from the current private inventory. The prior release describes
@@ -357,4 +467,15 @@ function _c46InspectPreservation734_(legacy,cfg){
   digest()!==pin.inventorySha||c(checkpoint())!==c(pin.checkpointRef)||env.now()>=Math.min(b.until,end.until))throw Error('C46_PRESERVATION_DRIFT');
  return {readOnly:true,activationAuthorized:false,dueStatus:end.dueStatus,count:result.count,mapped:result.mapped,
   legacyRetention:{pin,anchorSha:result.anchorSha}};
+}
+
+
+// Size reservation only. Neither these widths nor their placeholders are
+// written to a root or used to attest any object.
+function _c46PreservationFits734_(index,bytes){
+ const digest='0'.repeat(64),limit=Number.MAX_SAFE_INTEGER;
+ const ref={kind:'migrationManifest',sha:digest,externalId:'x'.repeat(180),externalVersion:'9'.repeat(32)};
+ const preservation={format:2,pinSha:digest,anchorSha:digest,row:limit,cursor:limit,offset:limit,
+  ref,retry:null,retrying:false,done:true,externalAnchor:ref};
+ return bytes(_confirmedInputCanonical_({...index,revision:limit,preservation}))<=4096;
 }

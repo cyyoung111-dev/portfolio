@@ -305,8 +305,10 @@ function _makeC45Unified734_(io,cfg,runtime){
    const end=Math.min(deadline.hardEnd,deadline.claimUntil,deadline.leaseUntil),stop=end-deadline.saveReserveMs;
    const total=Math.min(16,deadline.backupLimit??8),cost=cfg.backupStepCostMs??10000;
    ok(num(total)&&total>=2&&num(cost)&&cost>0,'BACKUP_BUDGET');
-   const hasLegacy=typeof io.preserveLegacy==='function';
-   const rawDates=io.backupDates(g,total),hasRaw=rawDates.length>0,available=Math.max(0,stop-io.now());
+   const configured=typeof io.preserveLegacy==='function',hasLegacy=configured&&(!io.legacyDue||io.legacyDue());
+   let rawDates=[],rawFailure=false;
+   try{rawDates=io.backupDates(g,total)}catch(_){rawFailure=true}
+   const hasRaw=rawDates.length>0,available=Math.max(0,stop-io.now());
    const cutoff=hasRaw||hasLegacy?io.now()+Math.floor(available/2):stop;
    const moneyLimit=hasRaw||hasLegacy?Math.max(1,Math.floor(total/2)):total;
    const allow=()=>io.now()+cost<=cutoff;
@@ -320,8 +322,10 @@ function _makeC45Unified734_(io,cfg,runtime){
    const spare=financial.status==='IDLE'?total:total-moneyLimit;
    const reserve=hasLegacy&&(!hasRaw||spare>1)?1:0;
    const remaining=hasRaw?spare-reserve:0;
-   const raw=remaining>0&&io.now()+cost<=stop?rawBackupStep(g,{...deadline,backupLimit:remaining},rawDates):{status:hasRaw?'WAIT_UNTIL':'IDLE',copied:0,attempted:0};
-   let preservation=null;
+   let raw;try{raw=remaining>0&&io.now()+cost<=stop?rawBackupStep(g,{...deadline,backupLimit:remaining},rawDates):{status:hasRaw?'WAIT_UNTIL':'IDLE',copied:0,attempted:0};
+   }catch(_){rawFailure=true}
+   if(rawFailure)raw={status:'HELD',reason:'RAW_RECONCILE',attempted:remaining,copied:0};
+   let preservation=configured&&!hasLegacy?{status:'IDLE',attempted:0}:null;
    if(hasLegacy&&spare>raw.attempted&&io.now()+cost<=stop&&check(g,'BACKUP',{})){
     try{
      let items=0;
@@ -341,7 +345,7 @@ function _makeC45Unified734_(io,cfg,runtime){
      if(proof)archive={month:m.month,archived:io.archiveMonth(g,m.month,proof)===true};
     }
    }
-   return {status:'BACKUP',raw,financial,archive,...(hasLegacy?{preservation}:{})};
+   return {status:'BACKUP',raw,financial,archive,...(configured?{preservation}:{})};
   }
   if(event?.role!=='DISPATCH')return {status:'BLOCKED'};
   const gate=io.readGate(g);ok(gate?.verified===true&&num(gate.nextDue),'GATE');
