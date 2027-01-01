@@ -6,10 +6,11 @@ import {pathToFileURL} from 'node:url';
 const digest=s=>createHash('sha256').update(s).digest('hex');
 export function commissionUnit(active=false){
  const files={
-  'c46-native734':'_c46Commission734_ _c46RetainedHandoff734_ _c46NativeRouteStore734_ _c46NativeProofPort734_ _c46LocalPinMetadata734_ _c46ReadRetained734_ _c46RetainedPreflight734_',
+  'c46-native734':'_c46Commission734_ _c46CommissionGrant734_ _c46GrantNamespace734_ _c46GrantRecordPort734_ _c46RetainedHandoff734_ _c46NativeRouteStore734_ _c46NativeProofPort734_ _c46LocalPinMetadata734_ _c46ReadRetained734_ _c46RetainedPreflight734_',
   'c46-common-lineage734':'_makeConfirmedInstalledOwnerPorts_ _confirmedInstalledOwnerGasEnv734_',
   'c46-independent-lanes734':'_makeC46LineageAudit734_ _c46JointComponentAudit734_',
   'c4-storage734':'_makeC4Storage734_ _makeC4GasStorageTransport734_ _c41Wire734_ _c46IdStore734_ _c46IdSeed734_',
+  'source-publication':'_issueJointCashRecord734_',
   'portable-backup':'_confirmedVersionProof734_ _confirmedEvidenceHistoryPage734_ _confirmedEvidenceProofIndex734_ _confirmedPortableEvidenceKind734_ _confirmedPortableEvidenceBody734_ _confirmedEvidenceReceiptBinding734_ _confirmedEvidenceReceiptOnly734_ _confirmedEvidenceReceiptKind734_ _confirmedStandaloneEvidenceKind734_ _confirmedCanonicalEvidenceRefSet734_ _confirmedOwnerEvidenceTargets734_',
   'installed-owner-ports':'_confirmedBackupMarketReceiptResolver734_ _confirmedBackupCollectionPointers734_ _ownerReadAppDataMetadata734_ _ownerControlEnvelopeGasRead734_ _withConfirmedScheduledUserLock734_ _ownerAppDataEnvelopeCodec734_ _ownerControlEnvelopeName734_'
  };

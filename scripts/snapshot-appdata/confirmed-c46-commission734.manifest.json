@@ -1,11 +1,26 @@
 {
   "unit": "OwnerC46Inactive734.gs",
-  "sha256": "7a4eb5a7807b4f35858b3bc79e5d7c1412b3b0d4078b7c93c76dcda59975f195",
+  "sha256": "b6f542eb2db6891e249d64e548f3cd62bc58f6b620d121c9157261e422e25859",
   "declarations": [
     {
       "source": "confirmed-c46-native734.gs.txt",
       "name": "_c46Commission734_",
-      "sha256": "4447fd997a5112eabf02b886042808f1ec4bec29dfcb6cf05094a09cc93e893a"
+      "sha256": "fb88ff848f788b5b76ca8d305a76c34e85703ec018c95e962f2025dbd2d283b7"
+    },
+    {
+      "source": "confirmed-c46-native734.gs.txt",
+      "name": "_c46CommissionGrant734_",
+      "sha256": "2ffede7d082c29f6a8cc52e62df0ad2252a8f96b8bb552eb7becab2fdca71ff5"
+    },
+    {
+      "source": "confirmed-c46-native734.gs.txt",
+      "name": "_c46GrantNamespace734_",
+      "sha256": "ca97fcdb455732233d10f15024ed75ae20143618d788dac1b306a3488e1e1474"
+    },
+    {
+      "source": "confirmed-c46-native734.gs.txt",
+      "name": "_c46GrantRecordPort734_",
+      "sha256": "24e5ba4f9664d12ba54b22d73da114d635e4ee9fd406a40cd54e5c7916bc6dc9"
     },
     {
       "source": "confirmed-c46-native734.gs.txt",
@@ -81,6 +96,11 @@
       "source": "confirmed-c4-storage734.gs.txt",
       "name": "_c46IdSeed734_",
       "sha256": "bbe945e5d281211a4958a066d366c4f709f208d70b680d58ce852ba91fcfad2f"
+    },
+    {
+      "source": "confirmed-source-publication.gs.txt",
+      "name": "_issueJointCashRecord734_",
+      "sha256": "906d5e30f526b43269b6a103cdd4b6243af3e3699a30da36bdb6882422959d56"
     },
     {
       "source": "confirmed-portable-backup.gs.txt",
@@ -196,12 +216,27 @@
   ],
   "runtime": {
     "unit": "OwnerC46Runtime734.gs",
-    "sha256": "29ce3a099b995cd6c4e6a324ce35e675d293d6965574657a5815b113ba6a43fa",
+    "sha256": "8da9384dd68d60a0e2c967b03a0b8a31b0d7b066bb29d0d985b7e99b76e370f5",
     "declarations": [
       {
         "source": "confirmed-c46-native734.gs.txt",
         "name": "_c46Commission734_",
-        "sha256": "4447fd997a5112eabf02b886042808f1ec4bec29dfcb6cf05094a09cc93e893a"
+        "sha256": "fb88ff848f788b5b76ca8d305a76c34e85703ec018c95e962f2025dbd2d283b7"
+      },
+      {
+        "source": "confirmed-c46-native734.gs.txt",
+        "name": "_c46CommissionGrant734_",
+        "sha256": "2ffede7d082c29f6a8cc52e62df0ad2252a8f96b8bb552eb7becab2fdca71ff5"
+      },
+      {
+        "source": "confirmed-c46-native734.gs.txt",
+        "name": "_c46GrantNamespace734_",
+        "sha256": "ca97fcdb455732233d10f15024ed75ae20143618d788dac1b306a3488e1e1474"
+      },
+      {
+        "source": "confirmed-c46-native734.gs.txt",
+        "name": "_c46GrantRecordPort734_",
+        "sha256": "24e5ba4f9664d12ba54b22d73da114d635e4ee9fd406a40cd54e5c7916bc6dc9"
       },
       {
         "source": "confirmed-c46-native734.gs.txt",
@@ -277,6 +312,11 @@
         "source": "confirmed-c4-storage734.gs.txt",
         "name": "_c46IdSeed734_",
         "sha256": "bbe945e5d281211a4958a066d366c4f709f208d70b680d58ce852ba91fcfad2f"
+      },
+      {
+        "source": "confirmed-source-publication.gs.txt",
+        "name": "_issueJointCashRecord734_",
+        "sha256": "906d5e30f526b43269b6a103cdd4b6243af3e3699a30da36bdb6882422959d56"
       },
       {
         "source": "confirmed-portable-backup.gs.txt",

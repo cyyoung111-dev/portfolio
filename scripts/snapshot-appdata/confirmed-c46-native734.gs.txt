@@ -847,26 +847,174 @@ function _c46LegacyBasis734_(env,legacy,ports,all){
   transitionUntil:dueStatus==='CURRENT'?Math.min(until,b.expiresAt,b.view.auditAt):0};
 }
 
+// Reuse the owner record format but expose only the exact immutable grant
+// name in appDataFolder. No general Drive writer or financial artifact port.
+function _c46GrantRecordPort734_(env,legacy,guard){
+ const safe=n=>typeof n==='string'&&n.startsWith('portfolio-owner-'+legacy.epoch+'-c46-release-734-')&&
+  /^[a-f0-9]{64}\.json$/.test(n.slice(('portfolio-owner-'+legacy.epoch+'-c46-release-734-').length));
+ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
+ return {hash:env.hash,readAppData:env.readAppData,
+  find(name){
+   if(!safe(name))throw Error('C46_GRANT_NAME');
+   const p=Drive.Files.list({spaces:'appDataFolder',pageSize:100,fields:'nextPageToken,incompleteSearch,files(id,name,spaces)',
+    q:"name = '"+name+"' and trashed = false"});
+   if(!p||p.nextPageToken||p.incompleteSearch||!Array.isArray(p.files)||p.files.some(f=>!id(f.id)||f.name!==name||!f.spaces?.includes('appDataFolder')))
+    throw Error('C46_GRANT_LOOKUP');
+   return p.files;
+  },
+  create(name,text){
+   if(!safe(name)||env.hash(text)!==name.slice(-69,-5)||Utilities.newBlob(text).getBytes().length>100000||!guard())
+    throw Error('C46_GRANT_CREATE_FENCE');
+   const f=Drive.Files.create({name,parents:['appDataFolder'],mimeType:'application/json'},Utilities.newBlob(text,'application/json',name),
+    {fields:'id,name,spaces'});
+   if(!f||!id(f.id)||f.name!==name||!f.spaces?.includes('appDataFolder'))throw Error('C46_GRANT_CREATE_UNCERTAIN');
+   return f;
+  }};
+}
+
+// Verify the ENTIRE candidate prefix in both approved namespaces, not merely
+// the supplied IDs. Keep bounded pages, reject ambiguous/inaccessible listings.
+function _c46GrantNamespace734_(cfg,inventory){
+ const c=_confirmedInputCanonical_,prefix='portfolio-c4-'+cfg.epoch+'-',actual=[],seen=new Set();
+ for(const parent of ['appDataFolder',cfg.externalFolderId]){
+  const app=parent==='appDataFolder';
+  let pageToken='',pages=0;
+  do{
+   if(++pages>5)throw Error('C46_GRANT_NAMESPACE_LIMIT');
+   const q="trashed = false and name contains '"+prefix+"'"+(app?'':" and '"+parent+"' in parents");
+   const p=Drive.Files.list({spaces:app?'appDataFolder':'drive',q,pageSize:100,
+    fields:'nextPageToken,incompleteSearch,files(id,name,spaces,parents,trashed,ownedByMe,shared)',...(pageToken?{pageToken}:{})});
+   if(!p||p.incompleteSearch||!Array.isArray(p.files))throw Error('C46_GRANT_NAMESPACE');
+   for(const f of p.files){
+    if(!/^[A-Za-z0-9_-]{15,180}$/.test(f?.id||'')||typeof f.name!=='string'||!f.name.startsWith(prefix)||
+     !f.spaces?.includes(app?'appDataFolder':'drive')||f.trashed!==false||seen.has(f.id)||
+     (!app&&(f.ownedByMe!==true||f.shared!==false||c(f.parents)!==c([parent]))))throw Error('C46_GRANT_NAMESPACE_IDENTITY');
+    seen.add(f.id);actual.push(c([parent,f.id,f.name]));
+   }
+   pageToken=p.nextPageToken||'';
+  }while(pageToken);
+ }
+ const expected=inventory.map(f=>c([f.parent,f.id,f.name]));
+ if(c(actual.sort())!==c(expected.sort()))throw Error('C46_GRANT_NAMESPACE_INVENTORY');
+}
+
+// Private owner editor only. PROPOSE_GRANT has no side effects. ISSUE_SEED
+// consumes the externally reviewed exact proposal digest; a caller-supplied
+// ownerApproved flag or an ordinary schedule approval is never a grant.
+// Receipt syntax is not authentication. The operator must independently verify
+// the actual owner's approval of the exact proposal SHA before invoking ISSUE_SEED.
+// The existing _c46LegacyBasis734_ proves the project owner fence, active owner
+// approval, registry, work, control, renewal and head. Active/effective identity
+// is only an additional editor-session check, not proof of project ownership.
+// No web or trigger entry; this code cannot read or authenticate a GitHub comment.
+function _c46CommissionGrant734_(action,request,ctx){
+ const {env,legacy,props,all,basis,owner}=ctx,{inventory:physical,live,io,view,a,roles,now,clean}=basis;
+ const c=_confirmedInputCanonical_,h=v=>env.hash(c(v)),ok=(v,k)=>{if(!v)throw Error('C46_GRANT_'+k)};
+ const root='confirmed_install_'+legacy.epoch+'_',key=root+'c46_release_ref',routeKey='portfolio_c46_operating_route_v1';
+ const prior=JSON.parse(all[key]||'null'),route=JSON.parse(all[routeKey]||'null');
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const ownerEmail=Session.getActiveUser().getEmail(),effective=Session.getEffectiveUser().getEmail();
+ ok(ownerEmail&&ownerEmail===effective,'OWNER_EDITOR');
+ ok(clean(view.raw)&&view.pending===false&&basis.until>now,'LIVE');
+ ok(request&&Object.keys(request).sort().join(',')===(action==='PROPOSE_GRANT'?'config,inventory,replaces,until':'approval,config,inventory,replaces,until'),'REQUEST');
+ const {config:cfg,inventory,until,replaces}=request;
+ ok(cfg?.integration==='C46'&&cfg.commonConnection===true&&cfg.projectId===legacy.projectId&&cfg.epoch!==legacy.epoch&&
+  /^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch)&&/^[A-Za-z0-9_-]{15,180}$/.test(cfg.externalFolderId||'')&&
+  cfg.idBinding?.schema==='C46_FIXED_ID_V2'&&[cfg.verifierSha,cfg.candidateSha,cfg.idBinding.seedSha].every(hex)&&
+  Array.isArray(inventory)&&inventory.length<=1000&&h(inventory)===cfg.idBinding.seedSha&&
+  Number.isSafeInteger(until)&&until>now&&until<=a.expiresAt&&(replaces===null||hex(replaces)),'CONFIG');
+ const policy=owner.withVerifiedReadFence(()=>owner.readBackupPolicy());
+ ok(policy.folderId===cfg.externalFolderId,'FOLDER');
+ // Confirm the approved private folder through the same scoped backup
+ // transport; this opens a read-only handle, never creates or uploads.
+ owner.openExternalBackup(policy);
+ const proposal={schema:'C46_INACTIVE_GRANT_PROPOSAL_V1',scope:'C46_INACTIVE_RETAINED_ONLY',
+  projectId:legacy.projectId,legacyEpoch:legacy.epoch,approvalSha:a.ref.sha,workSha:a.workRef.sha,
+  registrySha:a.registryRef.sha,headSha:h(view.head),consumerSha:a.consumerSha,roles,config:cfg,inventory,until,replaces};
+ const proposalSha=h(proposal);
+ let old=null;
+ if(prior)old=_readJointCashRecord734_(env,legacy,prior,'c46-release-734');
+ const retry=old?.proposalSha===proposalSha&&old.scope===proposal.scope;
+ ok(!prior&&replaces===null||retry||old?.scope===proposal.scope&&prior.sha===replaces,'REPLACE');
+ if(route){
+  ok(route.mode==='LEGACY'&&route.binding===null&&c(route.claims)==='{}'&&c(route.roles)===c(roles)&&
+   route.projectId===cfg.projectId&&route.epoch===cfg.epoch&&route.candidateSha===cfg.candidateSha&&
+   old?.scope===proposal.scope&&c(old.config)===c(cfg)&&c(old.inventory)===c(inventory)&&
+   (route.retainedPermit?.releaseSha===prior.sha||retry&&route.retainedPermit?.releaseSha===replaces),'ROUTE');
+ }
+ const pinned=()=>env.now()<Math.min(basis.until,until)&&
+  c(props.getProperties())===c(all)&&c(_snapshotGasOwnerTriggerInventory_())===c(physical);
+ ok(pinned(),'STALE');
+ let seeds=null;
+ if(!route){
+  _c46GrantNamespace734_(cfg,inventory);
+  seeds=_c46IdSeed734_(cfg,inventory,_makeC4GasStorageTransport734_({...cfg,idBinding:undefined},_c46NativeProofPort734_(cfg)));
+ }
+ if(action==='PROPOSE_GRANT'){
+  ok(pinned(),'NAMESPACE_DRIFT');
+  return {proposalSha,scope:proposal.scope,inventoryCount:inventory.length,expiresAt:until,activationAuthorized:false};
+ }
+ const review=request.approval;
+ ok(review&&Object.keys(review).sort().join(',')==='approvalReceipt,approvedAt,proposalSha'&&
+  review.proposalSha===proposalSha&&/^issue734-comment-[1-9]\d*$/.test(review.approvalReceipt||'')&&
+  Number.isSafeInteger(review.approvedAt)&&review.approvedAt>0&&review.approvedAt<=now&&review.approvedAt<until&&
+  (!old||retry||review.approvedAt>old.approvedAt),'REVIEW');
+ const fields=JSON.parse(c({...proposal,proposalSha,ownerApproved:true,approvalReceipt:review.approvalReceipt,approvedAt:review.approvedAt}));
+ if(retry){
+  if(!route)ok(pinned(),'RETRY_DRIFT');
+  ok(c(old)===c({...fields,...Object.fromEntries(['epoch','projectId','cloudAppId','packageSha'].map(k=>[k,legacy[k]])),kind:'c46-release-734'}),'RETRY');
+  return {pin:prior,record:old,seeds};
+ }
+ let pin;
+ // Serialize grant issue and exact pointer readback with the existing script
+ // lock. An uncertain immutable create stays orphaned and is reconciled by
+ // exact name on retry. Never publish a pointer on stale live state.
+ const done=io.tryLock(()=>{
+  ok(pinned(),'RACE');
+  pin=_issueJointCashRecord734_(_c46GrantRecordPort734_(env,legacy,pinned),legacy,'c46-release-734',fields);
+  ok(pinned(),'DRIFT');
+  const text=c(pin);
+  try{props.setProperty(key,text)}catch(e){if(props.getProperty(key)!==text)throw e;}
+  ok(props.getProperty(key)===text,'ACK');
+  return true;
+ });
+ ok(done===true&&pin,'BUSY');
+ return {pin,record:_readJointCashRecord734_(env,legacy,pin,'c46-release-734'),seeds};
+}
+
 // Owner-only commissioning uses the existing private release pin before a
-// prepared binding exists. It cannot DRAIN, issue approvals or execute work.
+// prepared binding exists. It cannot DRAIN, activate or execute work.
 function _c46Commission734_(action='INSPECT',page){
  const c=_confirmedInputCanonical_,env=_confirmedInstalledOwnerGasEnv734_(),h=v=>env.hash(c(v));
  const ok=(v,k)=>{if(!v)throw Error('C46_COMMISSION_'+k)};
- const props=PropertiesService.getScriptProperties(),all=props.getProperties();
+ const props=PropertiesService.getScriptProperties();let all=props.getProperties();
  const key='portfolio_c46_operating_route_v1',legacy=JSON.parse(all.confirmed_install_config_v1||'null');
- ok(['INSPECT','SEED','ADVANCE','VERIFY'].includes(action)&&legacy?.projectId===ScriptApp.getScriptId(),'SCOPE');
+ ok(['INSPECT','SEED','ADVANCE','VERIFY','PROPOSE_GRANT','ISSUE_SEED'].includes(action)&&legacy?.projectId===ScriptApp.getScriptId(),'SCOPE');
  const root='confirmed_install_'+legacy.epoch+'_',read=k=>JSON.parse(all[root+k]||'null');
  const ports=_makeConfirmedInstalledOwnerPorts_(env),owner=ports.ownerIo;
  ok(owner.evidenceRegistryVersion==='COMMON_REFERENCE_CALENDAR_V1','REGISTRY');
- const {inventory,live,io,view,a,roles,now,clean,dueStatus}=_c46LegacyBasis734_(env,legacy,ports,all);
+ const basis=_c46LegacyBasis734_(env,legacy,ports,all);
+ const {inventory,live,io,view,a,roles,now,clean,dueStatus}=basis;
  const result=(status,preparationEligible=false)=>({status,preparationEligible,dueStatus,
   reconciliationRequired:dueStatus!=='CURRENT',activationAuthorized:false});
  if(!clean(view.raw))return result('C15_RECONCILE_REQUIRED');
- const pin=read('c46_release_ref');
+ let pin=read('c46_release_ref'),rec,seedsFromGrant=null;
+ if(action==='PROPOSE_GRANT'||action==='ISSUE_SEED'){
+  const g=_c46CommissionGrant734_(action,page,{env,legacy,props,all,basis,owner});
+  if(action==='PROPOSE_GRANT')return {...result('GRANT_REVIEW_REQUIRED'),...g};
+  pin=g.pin;rec=g.record;seedsFromGrant=g.seeds;
+  // Reuse the exact projection with only the verified grant pin changed.
+  const expected={...all,[root+'c46_release_ref']:c(pin)};
+  ok(c(props.getProperties())===c(expected),'ISSUE_DRIFT');all=expected;action='SEED';
+ }
  if(!pin)return result('COMMISSION_GRANT_REQUIRED');
- const rec=_readJointCashRecord734_(env,legacy,pin,'c46-release-734'),cfg=rec.config;
- ok(rec.scope==='C46_INACTIVE_RETAINED_ONLY'&&rec.ownerApproved===true&&typeof rec.approvalReceipt==='string'&&
-   rec.approvalReceipt.trim()&&rec.approvalSha===a.ref.sha&&rec.workSha===a.workRef.sha&&rec.headSha===h(view.head)&&
+ rec=rec||_readJointCashRecord734_(env,legacy,pin,'c46-release-734');const cfg=rec.config;
+ const proposalFields=['schema','scope','projectId','legacyEpoch','approvalSha','workSha','registrySha','headSha','consumerSha','roles','config','inventory','until','replaces'];
+ const proposal=Object.fromEntries(proposalFields.map(k=>[k,rec[k]]));
+ ok(proposalFields.every(k=>rec[k]!==undefined)&&rec.schema==='C46_INACTIVE_GRANT_PROPOSAL_V1'&&rec.proposalSha===h(proposal)&&
+   rec.legacyEpoch===legacy.epoch&&rec.projectId===legacy.projectId&&rec.registrySha===a.registryRef.sha&&rec.consumerSha===a.consumerSha&&
+   (rec.replaces===null||/^[a-f0-9]{64}$/.test(rec.replaces))&&rec.scope==='C46_INACTIVE_RETAINED_ONLY'&&rec.ownerApproved===true&&
+   /^issue734-comment-[1-9]\d*$/.test(rec.approvalReceipt||'')&&rec.approvalSha===a.ref.sha&&rec.workSha===a.workRef.sha&&rec.headSha===h(view.head)&&
    c(rec.roles)===c(roles)&&cfg.integration==='C46'&&cfg.commonConnection===true&&cfg.projectId===legacy.projectId&&
    cfg.epoch!==legacy.epoch&&/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch)&&cfg.idBinding?.schema==='C46_FIXED_ID_V2'&&
    [cfg.verifierSha,cfg.candidateSha,cfg.idBinding.seedSha].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))&&
@@ -897,7 +1045,7 @@ function _c46Commission734_(action='INSPECT',page){
   // Exact pre-reviewed namespace inventory. Never issue another ID or
   // create immutable content while provisioning the passive route.
   const t=_makeC4GasStorageTransport734_({...cfg,idBinding:undefined},_c46NativeProofPort734_(cfg));
-  const seeds=_c46IdSeed734_(cfg,rec.inventory,t);
+  const seeds=seedsFromGrant||_c46IdSeed734_(cfg,rec.inventory,t);
   const expected={...all};
   ok(c(_snapshotGasOwnerTriggerInventory_())===c(inventory),'UID_DRIFT');
   io.tryLock(()=>{

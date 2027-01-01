@@ -403,3 +403,57 @@ observation is unusable. No proof of the current live condition is implied.
    blocked. Restore the original callbacks only after verified disconnection.
    After possible effects require current reverse continuity and independent
    readback before rollback. Never replace the financial head from an old copy.
+
+
+## 2027-01-01 — private owner grant proposal/issuance candidate (uninstalled)
+
+The 15:53 KST preflight observed source 16/snapshot 25, three triggers, no pending
+effect, valid owner approval/lease at that observation, CLEAN digest valid but
+C15 pointer stale, all 14 previously required external function bodies matched,
+no C46 private unit, no grant pin and no route. The 10.220-second observation
+is **not** reusable authority and the 32 unexplored retained receipts remain
+unverified. This candidate only completes the missing inactive commissioning
+entry; financial state, current scheduling and production grants are unchanged.
+
+1. Regenerate the full private unit and verify byte hashes and no collisions.
+   `_ownerC46Inactive734_('PROPOSE_GRANT',{config,inventory,until,replaces:null})`
+   runs only in the owner editor. It independently verifies the existing
+   project/owner approval/work/registry/head/renewal and CLEAN claim envelope;
+   checks active/effective identity as an additional session check, verifies
+   the approved private backup folder, exact candidate namespace inventory
+   across appDataFolder and that folder (bounded five pages each; no partial
+   listing), verifies all existing file/identity/seed digests, and returns only
+   the exact proposal SHA, scope, count and deadline. No writes. For renewal
+   after LEGACY route seeding, supply the exact same config/inventory and
+   explicit `replaces` matching the prior immutable grant. Do not sweep the
+   post-seed namespace as though created cache objects were original seeds.
+2. An actual owner must explicitly approve that exact proposal SHA and its
+   metadata-only scope. The human operator must independently verify the real
+   decision and record its actual Issue #734 comment receipt and approval time.
+   Neither a string of the right shape nor a previous generic approval is
+   evidence of this decision. No GitHub read/authentication is implemented by
+   the GAS code; it trusts the verified owner editor operation, not an
+   unauthenticated public caller. The supplied review tuple is
+   `{proposalSha,approvalReceipt:'issue734-comment-<actual-id>',approvedAt}`.
+   Never manufacture a receipt or infer grant permission from CI.
+3. Under separate explicit real metadata authorization, call
+   `_ownerC46Inactive734_('ISSUE_SEED',{config,inventory,until,replaces,approval})`.
+   Recompute the proposal and current live fences, retain the existing immutable
+   `c46-release-734` record format with its reviewed proposal digest, verify
+   the grant by scoped exact-name/content/ID readback, publish only its exact pin
+   under script lock and re-read it, reuse prevalidated seed heads, then publish
+   the LEGACY route last through the existing seed procedure. Exact retry uses
+   the same immutable object (including uncertain create recovery); changed
+   approval bytes or stale state hold. If the pin succeeded but seed did not,
+   the same approved ISSUE_SEED or existing SEED resumes safely. No new
+   trigger, Writer, RAW, archive, public route, or operating-mode change.
+4. The issuance helper is included in the generated private unit. The shared
+   existing immutable record issuer is packaged, not added as an external
+   unverified dependency. Inactive and active units remain separately scoped;
+   DRAIN/ACTIVATE continue to require the real current C15 projection and
+   independent active-release permission plus actual host, preparation,
+   restoration and rollback proof. An inactive grant can never authorize
+   activation. Review actual server signatures and complete actual source
+   verification separately before installation.
+
+All tests here are isolated/synthetic and not an executed owner approval.

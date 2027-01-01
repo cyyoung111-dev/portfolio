@@ -167,9 +167,9 @@ test('C46 active release reads exact owner envelope, immutable preparation and f
   binding,dispatchUid:'d',backupUid:'b',policySha,config,budgetMs:80000,saveReserveMs:10000};
  const pin=b=>put('c46_release_ref','c46-release-734',b);
  const read=()=>x._c46ReviewedOwnerInputs734_('DISPATCH',{triggerUid:'d'},now);
- x._confirmedInstalledPorts_=()=>({cfg:legacy,ownerIo:{}});
+ x._makeConfirmedInstalledOwnerPorts_=()=>({cfg:legacy,operatingIo:{},ownerIo:{}});
  pin(release);assert.throws(read,/PRIVATE_BUSINESS_PORTS_REQUIRED/);
- x._confirmedInstalledPorts_=()=>({cfg:legacy,ownerIo:{c46:{operatingRoute:{roles}}}});
+ x._makeConfirmedInstalledOwnerPorts_=()=>({cfg:legacy,operatingIo:{},ownerIo:{c46:{operatingRoute:{roles}}}});
  assert.throws(read,/PRIVATE_BUSINESS_PORTS_REQUIRED/); // A roles-only object is not an executable owner factory.
  pin({...release,policySha:hash('different')});assert.throws(read,/RELEASE_DRIFT/);
  pin(release);control(now-1);assert.throws(read,/RELEASE_DRIFT/);
@@ -387,7 +387,9 @@ test('commission native C15 CLEAN mismatch, absent route, inactive seed, actual 
  const root='confirmed_install_'+cfg.epoch+'_',input='confirmed_input_v1_'+cfg.epoch+'_';
  const put=(k,v)=>db.set(root+k,c(v)),ref=n=>({sha:hash(n)}),head={input:{seq:16}},plan={targetSha:hash('target'),target:g.triggers};
  const a={ref:ref('approval'),workRef:ref('work'),registryRef:ref('registry'),active:ref('plan'),activation:ref('activation'),consumerSha:hash('consumer'),expiresAt:until};
- const grant={scope:'C46_INACTIVE_RETAINED_ONLY',ownerApproved:true,approvalReceipt:'fixture',approvalSha:a.ref.sha,workSha:a.workRef.sha,headSha:f.h(head),roles,config,inventory:[],approvedAt:now-5,until};
+ const proposal={schema:'C46_INACTIVE_GRANT_PROPOSAL_V1',scope:'C46_INACTIVE_RETAINED_ONLY',projectId:legacy.projectId,legacyEpoch:legacy.epoch,
+  approvalSha:a.ref.sha,workSha:a.workRef.sha,registrySha:a.registryRef.sha,headSha:f.h(head),consumerSha:a.consumerSha,roles,config,inventory:[],until,replaces:null};
+ const grant={...proposal,proposalSha:f.h(proposal),ownerApproved:true,approvalReceipt:'issue734-comment-123',approvedAt:now-5};
  db.set('confirmed_install_config_v1',c(legacy));db.set(input+'head',c(head));
  put('renew_uid_734',{uid:'c'});put('control_ref',ref('control'));put('c15_owner_approval_ref',a.ref);put('c15_work_ref',a.workRef);put('c15_registry_ref',a.registryRef);
  put('market_source_plan_ref',a.active);put('rolling_domestic_activation_'+a.active.sha,a.activation);
@@ -443,6 +445,82 @@ test('commission native C15 CLEAN mismatch, absent route, inactive seed, actual 
  assert.throws(()=>run('ADVANCE'),/ROUTE/);db.set(key,staged);
  assert.equal(run('VERIFY').activationAuthorized,false);
  grant.until=now-1;assert.throws(()=>run('ADVANCE'),/GRANT/);assert.equal(x._c46NativeRouteStore734_(config,roles).read().mode,'LEGACY');
+});
+
+test('private owner grant proposal to immutable issue + seed, exact replay and fail closed',()=>{
+ const f=retainedFixture({n:1,width:1}),g=fixture(),{x,db,key,c,state}=g;
+ for(const n of ['confirmed-c-process734-c15','confirmed-c15-source-frontier734'])vm.runInContext(load(n),x);
+ for(const name of ['_readJointCashRecord734_','_issueJointCashRecord734_']){
+  const text=load('confirmed-source-publication'),start=text.indexOf('function '+name+'(');
+  vm.runInContext(text.slice(start,text.indexOf('\n}',start)+2),x);
+ }
+ const now=Date.now(),until=now+300000,legacy={...cfg,cloudAppId:'cloud',packageSha:hash('pkg'),
+  triggers:{runConfirmedC15Dispatcher734:{uid:'d'},runConfirmedPortableBackup2230:{uid:'b'}}};
+ const config={...cfg,epoch:'candidate_734_grant',idBinding:{schema:'C46_FIXED_ID_V2',seedSha:f.h([])},verifierSha:f.io.verifierSha};
+ const root='confirmed_install_'+legacy.epoch+'_',input='confirmed_input_v1_'+legacy.epoch+'_',pinKey=root+'c46_release_ref',dueKey=root+'c15_due_v1';
+ const put=(k,v)=>db.set(root+k,c(v)),ref=n=>({sha:hash(n)}),head={input:{seq:16}},plan={targetSha:hash('target'),target:g.triggers};
+ const a={ref:ref('approval'),workRef:ref('work'),registryRef:ref('registry'),active:ref('plan'),activation:ref('activation'),consumerSha:hash('consumer'),expiresAt:until};
+ db.set('confirmed_install_config_v1',c(legacy));db.set(input+'head',c(head));
+ put('renew_uid_734',{uid:'c'});put('control_ref',ref('control'));put('c15_owner_approval_ref',a.ref);put('c15_work_ref',a.workRef);put('c15_registry_ref',a.registryRef);
+ put('market_source_plan_ref',a.active);put('rolling_domestic_activation_'+a.active.sha,a.activation);
+ put('renew_receipt_734',{outcome:'RENEWED',triggerVerified:true,mode:'CONFIRMED',operatingSchedules:2,controlSha:hash('control'),sourceGeneration:16,expiresAt:until});
+ put('c15_projection_v1',{headSha:f.h(head),registryDigest:f.h(legacy.triggers),targetSha:plan.targetSha,consumerSha:a.consumerSha,sourceGeneration:16,sourceSha:hash('source'),changeVersion:1,expiresAt:until});
+ const owner={evidenceRegistryVersion:'COMMON_REFERENCE_CALENDAR_V1',withVerifiedReadFence:fn=>fn(),readBackupPolicy:()=>({folderId:cfg.externalFolderId}),openExternalBackup:()=>({})};
+ const docs=new Map();let creates=0,hidden=false,ownerEmail='owner@example.invalid',duringCreate=null;
+ x.Session={getActiveUser:()=>({getEmail:()=>ownerEmail}),getEffectiveUser:()=>({getEmail:()=> 'owner@example.invalid'})};
+ Object.assign(x.Utilities,{DigestAlgorithm:{SHA_256:1},Charset:{UTF_8:1},computeDigest:(_,t)=>Array.from(Buffer.from(hash(t),'hex')),
+  newBlob:t=>({getBytes:()=>Buffer.from(t),getDataAsString:()=>Buffer.from(t).toString()})});
+ x.Drive={Files:{list(q){
+   if(q.q.includes('name contains'))return {files:hidden&&q.spaces==='appDataFolder'?[{name:'portfolio-c4-'+config.epoch+'-test.json',id:'hidden_namespace_id',spaces:['appDataFolder'],trashed:false}]:[]};
+   return {files:[...docs.values()].map(d=>d.meta).filter(m=>q.q.includes(m.name))};
+  },create({name,parents},blob){assert.deepEqual(Array.from(parents),['appDataFolder']);assert.match(name,/c46-release-734/);
+   const meta={id:hash(name).slice(0,24),name,spaces:['appDataFolder']};assert.ok(!docs.has(meta.id));
+   docs.set(meta.id,{meta,text:blob.getDataAsString()});creates++;duringCreate?.();return meta;
+  }}};
+ x._confirmedInstalledOwnerGasEnv734_=()=>({hash,now:Date.now,readAppData:r=>({name:docs.get(r.id).meta.name,text:docs.get(r.id).text})});
+ x._makeConfirmedInstalledOwnerPorts_=()=>({ownerIo:owner});x._confirmedC15OwnerState734_=()=>({approval:a,plan,controlSha:hash('control'),controlUntil:until});
+ const io=x._confirmedC15GasPorts734_(legacy,plan,{hash}),pointerSha=x._makeConfirmedC15Adapter734_(legacy,plan,io).pointers(io.batch(dueKey));
+ const body={state:'CLEAN',generation:1,version:1,pointerSha,expiresAt:until,view:{auditAt:until}};
+ put('c15_due_v1',{body,sha:f.h(body)});put('c15_change_epoch',1);
+ const originalDue=db.get(dueKey),originalHead=db.get(input+'head'),base={config,inventory:[],until,replaces:null};
+ const run=(action,request)=>x._c46Commission734_(action,request);
+ ownerEmail='other@example.invalid';assert.throws(()=>run('PROPOSE_GRANT',base),/OWNER_EDITOR/);
+ ownerEmail='owner@example.invalid';hidden=true;assert.throws(()=>run('PROPOSE_GRANT',base),/NAMESPACE_INVENTORY/);hidden=false;
+ const proposal=run('PROPOSE_GRANT',base);assert.equal(proposal.status,'GRANT_REVIEW_REQUIRED');assert.equal(proposal.dueStatus,'POINTER_MISMATCH');
+ assert.equal(proposal.activationAuthorized,false);assert.equal(creates,0);assert.equal(db.has(pinKey),false);
+ const approval={approvalReceipt:'issue734-comment-123456',approvedAt:now-1,proposalSha:proposal.proposalSha};
+ const reviewed={...base,approval};
+ assert.throws(()=>run('ISSUE_SEED',{...reviewed,approval:{...approval,proposalSha:hash('forged')}}),/REVIEW/);
+ assert.throws(()=>run('ISSUE_SEED',{...reviewed,approval:{...approval,approvalReceipt:'forged'}}),/REVIEW/);
+ assert.throws(()=>run('ISSUE_SEED',{...reviewed,config:{...config,epoch:'alternate_734_grant'}}),/REVIEW/);
+ assert.throws(()=>run('ISSUE_SEED',{...reviewed,until:until+1}),/CONFIG/);
+ db.set(input+'pending','{}');assert.throws(()=>run('ISSUE_SEED',reviewed),/LIVE/);db.delete(input+'pending');
+ state.busy=true;assert.throws(()=>run('ISSUE_SEED',reviewed),/BUSY/);state.busy=false;
+ assert.equal(creates,0);assert.equal(db.has(pinKey),false);assert.equal(db.has(key),false);
+ // Create may succeed just as a claim/pending state changes: no pin or route.
+ duringCreate=()=>db.set(input+'pending','{}');assert.throws(()=>run('ISSUE_SEED',reviewed),/DRIFT/);
+ assert.equal(creates,1);assert.equal(db.has(pinKey),false);assert.equal(db.has(key),false);
+ db.delete(input+'pending');duringCreate=null;
+ // Pointer lost ACK is read back. A subsequent partial seed remains resumable.
+ state.loss=true;assert.throws(()=>run('ISSUE_SEED',reviewed),/ACK/);state.loss=false;
+ assert.equal(creates,1);assert.equal(db.has(pinKey),true);assert.equal(db.has(key),false);
+ const result=run('ISSUE_SEED',reviewed);assert.equal(result.status,'INACTIVE_READY');assert.equal(result.activationAuthorized,false);
+ assert.equal(creates,1);assert.equal(db.has(pinKey),true);assert.equal(JSON.parse(db.get(key)).mode,'LEGACY');
+ assert.equal(db.get(dueKey),originalDue);assert.equal(db.get(input+'head'),originalHead);
+ const writes=state.writes;assert.equal(run('ISSUE_SEED',reviewed).status,'INACTIVE_READY');
+ assert.equal(state.writes,writes);assert.equal(creates,1);
+ assert.throws(()=>run('ISSUE_SEED',{...reviewed,approval:{...approval,approvalReceipt:'issue734-comment-987654'}}),/RETRY/);
+ assert.throws(()=>run('ACTIVATE',reviewed),/SCOPE/);
+ const former=JSON.parse(db.get(pinKey)),replacement={...base,replaces:former.sha};
+ const next=run('PROPOSE_GRANT',replacement);assert.notEqual(next.proposalSha,proposal.proposalSha);
+ const reviewedNext={...replacement,approval:{approvalReceipt:'issue734-comment-123457',approvedAt:now,proposalSha:next.proposalSha}};
+ assert.throws(()=>run('ISSUE_SEED',{...reviewedNext,approval:{...reviewedNext.approval,approvedAt:now-1}}),/REVIEW/);
+ assert.equal(run('ISSUE_SEED',reviewedNext).status,'INACTIVE_READY');assert.equal(creates,2);
+ assert.equal(JSON.parse(db.get(key)).retainedPermit.releaseSha,JSON.parse(db.get(pinKey)).sha);
+ assert.deepEqual(JSON.parse(db.get(key)).claims,{});
+ assert.equal(run('ISSUE_SEED',reviewedNext).status,'INACTIVE_READY');assert.equal(creates,2);
+ assert.equal(db.get(dueKey),originalDue);assert.equal(db.get(input+'head'),originalHead);
+ assert.equal(JSON.parse(db.get(key)).mode,'LEGACY');
 });
 
 test('unified registry 38 pins 36 predecessor sets visits each once, survives rollover and late append',()=>{
