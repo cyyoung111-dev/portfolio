@@ -95,3 +95,72 @@
 - 별도 읽기 승인 후 정확한 38건 교집합, 버전·로컬 체크섬 조회 가능 여부, 이전 감사 원문 인증과 커서 보존, 제어 갱신 이후 최종 일치 여부를 확인한다. 실제 운영에서 새 진단을 실행하지 않았다.
 - USD 평가 의무는 등록 보유자산과 실제 적용일 기준이다. rolling FX 정책 배열이 비어 있다는 인계는 신규 계약의 근거가 아니다. 2027 공급자 미확인 시 관련 평가를 보류하며 기존 승인 만료를 연장하지 않는다.
 - 원복은 미설치 후보와 감사 입력만 제외하고 이전 C15를 그대로 유지한다. 별도 설치 승인이 생기면 전환 전 현행 원문·그래프·저장 증빙을 다시 대조하고 전환 후 금융 효과가 있으면 단순 이전 head 복귀를 금지한다.
+
+## 2027-01-01 10:40 KST — retained handoff candidate, inactive
+
+Review manifest against 6dcdafc. In confirmed-c46-native734.gs.txt change
+`_c46NativeRouteStore734_`, `_c46RetainedPreflight734_` and add
+`_c46RetainedHandoff734_`. In confirmed-c46-independent-lanes734.gs.txt
+change `_makeC46NativeReadConnection734_` and `_makeC46GasCommonCandidate734_`.
+Select together with existing native proof port, fixed-ID V2 C4 storage,
+lineage verifier, canonical evidence set, owner capture and portable backup
+version adapter. No public endpoint, trigger, operating mode or business grant change.
+
+Offline verification from scripts/snapshot-appdata
+
+    node --test --test-name-pattern='durable retained|bounded retained|C46 native compact|physical route requires' confirmed-c{4-month-runtime,46-native,46-business}734.test.mjs
+
+1. Before any staging confirm reviewed script fingerprints, exclusive seeded AppData
+   namespace, current owner and read authority, exact project, three UIDs, inactive
+   LEGACY route, no claims or pending effects and complete rollback copy. A missing
+   control is a stop. This package never creates its own authority. The existing
+   private owner transition authorization must explicitly include permission for
+   the two immutable migrationManifest writes per changed page, fixed-ID reservations
+   and the route CAS. Its trusted LEGACY record must pin retainedPermit with purpose
+   C46_RETAINED_CACHE_ONLY, from inclusive and until exclusive in epoch ms and scope
+   SHA256(canonical(['C46_RETAINED_V1',legacy.projectId,legacy.epoch,cfg.epoch,
+   cfg.candidateSha,cfg.verifierSha,cfg.idBinding])). No additional per-page grants.
+   A read-only permit alone never enables this. No actual grant assumed.
+2. Only in a separately authorized owner context, invoke the private candidate's
+   advanceRetained() once per available maintenance slice. It reads current pins,
+   prioritizes missing pages of eight, then bounded RAW backlog (24 media reads),
+   then rotates rechecks. advanceRetained(i) selects a zero-based page for repair.
+   Each return covers only that page. Re-enter after interruption, never submit
+   caller audit bytes. The private route retainedRef points at a verified immutable
+   index, not a completion flag. 128 pages maximum, 500000 canonical code units
+   per document plus underlying storage limits. CAS after local property fence
+   and owner reread. On conflict discard the attempted pointer, retain objects,
+   reread existing route. An identical page does not advance revision.
+3. Run reviewPreflight() in the existing owner flow. All current receipt identities,
+   RAW metadata, checkpoint group edges and external versions are checked again.
+   Only exact verified entries survive repartition. WAIT remains WAIT. Require
+   current closure, archive, owner lease and all existing cutover gates independently.
+   No PREPARE, cutover, automatic new schedule or production authorization here.
+   Roll back only while quiescent and LEGACY, under renewed current authority
+   and exact revision CAS restoring the verified prior retainedRef (or absence)
+   with increasing revision. Preserve UID bindings, IDs, receipts and immutable
+   history. Restore matching code together. After mode changes use existing
+   controlled rollback. Never overwrite intervening claims or financial heads.
+
+Synthetic 38 unique receipts, complete independent witnesses. Five staging
+calls then one full read-only review. Numbers are transport models, not live timing.
+
+|RAW|staging receipt / local list / external list / envelope|warm receipt / RAW media|warm local + external lists before → after|warm isolated CPU wall ms|
+|---|---|---|---|---|
+|798|38 / 143 / 220 / 43|0 / 0|141 + 224 → 141 + 220|149|
+|344|38 / 70 / 108 / 43|0 / 0|65 + 125 → 65 + 106|24|
+
+Cold staging adds 10 documents and five route CAS in this model. It spreads
+work and is more expensive than a single uninterrupted review. Avoid staging
+when a single authorized read suffices. The warm retained portion models
+397 / 197 service requests respectively if every list is one request,
+plus one folder open, 20 / 10 folder checks for version batches, three
+checkpoint reads and 12 direct metadata/media reads for six cache documents
+(all included in the totals). Extra owner capture, authentication, ID directory
+pages, other closure checks, drift fallback, retries and service overhead excluded.
+These are not observed HTTP counts. Reserve 30s of the 180s retained budget
+for final checks. Even without overhead the remaining 150s implies under
+378 / 761 ms mean per modeled request. Blocking RPCs cannot be preempted.
+Do not proceed if measured budget is insufficient. No claim of live fit.
+The prior 17 aggregate, 37 archived and 38 pending are not joined without
+exact IDs. No 2027 FX contract inferred.

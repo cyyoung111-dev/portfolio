@@ -277,7 +277,7 @@ test('bounded retained sealed review survives renewal without rereading RAW or r
  const damaged=structuredClone(a.audit);damaged.receipts.pop();
  assert.equal(f.audit({...warm,prior:damaged}).metrics.receiptReads,38);
  const orig=f.io.backup.verifyEvidenceVersions;let count=0;
- assert.throws(()=>f.audit({...warm,backup:{...f.io.backup,verifyEvidenceVersions:xs=>++count<=38&&orig(xs)}}),/EXTERNAL_DRIFT/);
+ assert.throws(()=>f.audit({...warm,backup:{...f.io.backup,verifyEvidenceVersions:xs=>++count<=5&&orig(xs)}}),/EXTERNAL_DRIFT/);
 });
 test('bounded retained repeated unreadable original cannot starve later work, lease refresh and rollback',()=>{
  const f=retainedFixture({width:3,n:1,omit:0}),first=f.raw.map(r=>r.id).sort()[0];
@@ -292,4 +292,48 @@ test('bounded retained repeated unreadable original cannot starve later work, le
  f.e.read=get;const p=f.audit({prior,priorSha:f.h(prior),maxRaw:1});
  assert.equal(p.counts.localWaiting,0);assert.equal(p.counts.archiveMatched,0);
  assert.equal(f.audit({maxRaw:0}).counts.localWaiting,1);
+});
+
+function handoff(options){
+ const f=retainedFixture(options),g=fixture(),{route,db,key,c}=g;
+ const conf={...cfg,verifierSha:f.io.verifierSha,idBinding:{schema:'C46_FIXED_ID_V2',seedSha:hash('seed')}},files=new Map();
+ const grant={purpose:'C46_RETAINED_CACHE_ONLY',scope:f.h(['C46_RETAINED_V1',cfg.projectId,cfg.epoch,cfg.epoch,cfg.candidateSha,f.io.verifierSha,conf.idBinding]),from:0,until:Date.now()+300000};
+ db.set(key,c({...g.initial,retainedPermit:grant}));
+ const io={...f.io,now:Date.now,until:Date.now()+180000,stable:()=>true};
+ const storage={readLocal:r=>files.get(r.id),ensureLocal(r,text){
+  const ref={...r,id:r.sha.slice(0,32)};files.set(ref.id,text);return {ref,text,verified:true};
+ }};
+ const run=(write=true,extra={})=>f.x._c46RetainedHandoff734_(cfg,conf,route,()=>storage).run(f.e,{...io,...extra},write);
+ return {f,g,files,run,storage};
+}
+test('durable retained 38 pins reload from private route after restart, receipts and RAW never reread on warm review',()=>{
+ for(const opts of [{},{width:10,negative:true,limit:344}]){
+  const {run,f,g,files}=handoff(opts);
+  for(let i=0;i<5;i++)assert.equal(run().page,i);
+  const stats=f.stats(),writes=g.state.writes,n=files.size,t=performance.now(),r=run(false);
+  assert.equal(r.counts.waiting,0);assert.equal(r.metrics.rawReads+r.metrics.receiptReads,0);
+  console.log({objects:f.raw.length,staging:stats,warmMs:performance.now()-t,total:f.stats(),documents:n});
+  assert.equal(run().status,'UNCHANGED');assert.equal(g.state.writes,writes);assert.equal(files.size,n);
+  f.meta.get(f.pins[0].ref.id).version='17';assert.equal(run(false).metrics.receiptReads,1);
+  const ref=g.route.read().retainedRef;files.set(ref.id,'{}');assert.throws(()=>run(false),/DIGEST/);
+ }
+});
+test('durable retained interrupt between immutable writes and CAS, lost ACK, scope loss and competing pins',()=>{
+ const {run,g,files,storage}=handoff({n:10,width:2}),old=g.route.read(),put=storage.ensureLocal;
+ storage.ensureLocal=(r,t)=>{if(files.size)throw Error('INTERRUPTED');return put(r,t)};
+ assert.throws(()=>run(),/INTERRUPTED/);assert.deepEqual(g.route.read(),old);
+ storage.ensureLocal=put;g.state.loss=true;assert.equal(run().page,0);
+ const checkpoint=g.route.read();let calls=0;
+ assert.throws(()=>run(true,{stable:()=>{if(++calls===2)g.db.set('pin','changed');return true}}),/CAS/);
+ assert.deepEqual(g.route.read(),checkpoint);
+ assert.equal(run().page,1);
+ assert.throws(()=>run(true,{permit:()=>false}),/AUTHORITY/);
+ g.db.set(g.key,g.c({...g.route.read(),retainedPermit:null}));
+ assert.throws(()=>run(),/AUTHORITY/);assert.equal(run(false).metrics.receiptReads,0);
+});
+test('durable retained local fallback resumes exact originals across page boundaries without promoting missing backup',()=>{
+ const {run,f}=handoff({n:10,width:4});f.e.checkpointRef=null;
+ for(let i=0;i<3;i++)run();
+ const r=run(false);assert.equal(r.metrics.rawReads,0);assert.equal(r.counts.localWaiting,0);assert.equal(r.counts.waiting,10);
+ f.meta.get(f.raw[0].id).version='9';assert.equal(run(false).metrics.rawReads,1);
 });

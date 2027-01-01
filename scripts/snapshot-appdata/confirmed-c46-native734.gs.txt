@@ -46,7 +46,7 @@ function _c46NativeRouteStore734_(cfg,roles){
   }
   fence={until:authority.until,expected:c(all)};return true;
  }
- function cas(before,next){
+ function cas(before,next,guard=null){
   const expected=c(before),text=c(next);
   if(next.revision!==before.revision+1||Utilities.newBlob(text).getBytes().length>8000)return false;
   const changing=before.mode!==next.mode||c(before.inventory??null)!==c(next.inventory??null);
@@ -56,8 +56,8 @@ function _c46NativeRouteStore734_(cfg,roles){
   }
   const lock=LockService.getScriptLock();if(!lock.tryLock(100))return false;
   try{
-   if(c(read())!==expected)return false;
-   if(changing){
+   if(c(read())!==expected||guard&&guard()!==true)return false;
+   if(changing||guard){
     const f=fence;fence=null;
     if(!f||c(props.getProperties())!==f.expected||Date.now()>=f.until)return false;
    }
@@ -464,6 +464,7 @@ function _c46RetainedPreflight734_(cfg,e,io){
  if(checkpoint&&permitted()){
   ok(checkpoint.name==='portfolio-evidence-set-'+cfg.epoch+'-'+checkpoint.sha+'.json'&&/^[A-Za-z0-9_-]{15,180}$/.test(checkpoint.id),'CHECKPOINT');
   const p=envelope(checkpoint,'portfolio-evidence-set-v1'),proof=_confirmedEvidenceProofIndex734_(cfg,p.continuation?.proofIndex);
+  const selectedGroups=[],unique=new Map();
   for(const w of proof?.groups??[]){
    const hits=w.receipts.filter(x=>seen.has(tuple(x.jobSha,x.ref)));
    if(!hits.length)continue;
@@ -471,12 +472,23 @@ function _c46RetainedPreflight734_(cfg,e,io){
     ok((!externalIds.has(f.ref.id)||externalIds.get(f.ref.id)===c(f))&&(!externalNames.has(f.ref.name)||externalNames.get(f.ref.name)===f.ref.id),'EXTERNAL_COLLISION');
     externalIds.set(f.ref.id,c(f));externalNames.set(f.ref.name,f.ref.id);
    }
+   selectedGroups.push({w,hits});
+   for(const f of w.files)unique.set(f.ref.id,f);
+  }
+  // Pool by physical identity. A negative batch cannot attest any member.
+  // Isolate a bad group with bounded fallback, never retry transport errors.
+  const all=[...unique.values()];
+  for(let i=0;i<all.length&&permitted()&&io.now()<io.until-30000;i+=88){
+   const batch=all.slice(i,i+88);metrics.versionChecks+=batch.length;
+   if(backup.verifyEvidenceVersions(batch)===true)for(const f of batch)versions.set(f.ref.id,f);
+  }
+  for(const {w,hits} of selectedGroups){
    if(!permitted()||io.now()>=io.until-30000)break;
-   const todo=w.files.filter(f=>!versions.has(f.ref.id));
-   if(todo.length){
-    metrics.versionChecks+=todo.length;
-    if(backup.verifyEvidenceVersions(todo)!==true)continue;
-    for(const f of todo)versions.set(f.ref.id,f);
+   const missing=w.files.filter(f=>!versions.has(f.ref.id));
+   if(missing.length){
+    metrics.versionChecks+=missing.length;
+    if(backup.verifyEvidenceVersions(missing)!==true)continue;
+    for(const f of missing)versions.set(f.ref.id,f);
    }
    const keys=hits.map(x=>tuple(x.jobSha,x.ref));
    const proof=k=>h([k,seen.get(k).raw,seen.get(k).type,w.member,w.files]);
@@ -546,9 +558,21 @@ function _c46RetainedPreflight734_(cfg,e,io){
  const version=r=>({id:r.id,version:meta.get(r.id)[0],dependencySha:h([cfg.projectId,cfg.epoch,byId.get(r.id),meta.get(r.id)])});
  const page=part=>({schema:'C46_LINEAGE_PAGE_V1',page:h(part),refs:part.map(x=>({
   ...x.ref,lane:'RAW',sourceGeneration:io.sourceGeneration,sourceSha:x.rawSha}))});
+ // Repartition authenticated pages without depending on their original boundaries.
+ const entries=new Map();
+ for(const a of prior.values()){
+  const {auditSha,...body}=a;
+  ok(auditSha===h(body)&&a.verifierSha===io.verifierSha,'PAGE');
+  for(const p of a.entries)if(p.status==='VERIFIED')entries.set(h([p.key,p.version,p.dependencySha]),p);
+ }
  const skip=new Set(),selected=new Set();
  for(let i=0;i<pending.length;i+=64){
-  const q=page(pending.slice(i,i+64)),a=prior.get(h(q));
+  const q=page(pending.slice(i,i+64));
+  const body={schema:'C46_LINEAGE_AUDIT_V1',inventorySha:h(q),verifierSha:io.verifierSha,entries:q.refs.map(r=>{
+   const key=h([r.lane,r.id,r.name,r.sha,r.sourceGeneration,r.sourceSha]),t=version(r);
+   return entries.get(h([key,t.version,t.dependencySha]))??{key,status:'WAIT'};
+  })};
+  const a={...body,auditSha:h(body)};prior.set(h(q),a);
   q.refs.forEach((r,j)=>{
    const t=version(r),p=a?.entries[j];
    if(p?.status==='VERIFIED'&&p.version===t.version&&p.dependencySha===t.dependencySha)skip.add(r.id);
@@ -605,4 +629,76 @@ function _c46LocalPinMetadata734_(refs){
  const v=Drive.Files.list({spaces:'appDataFolder',q,fields:'nextPageToken,incompleteSearch,files(id,name,spaces,trashed,version,sha256Checksum)',pageSize:100});
  if(v.nextPageToken||v.incompleteSearch||!Array.isArray(v.files))throw Error('C46_PIN_METADATA_INCOMPLETE');
  return v.files;
+}
+
+// Inactive candidate only. The private route is the independent root of trust.
+// A read request cannot install an anchor or attest arbitrary report bytes.
+function _c46RetainedHandoff734_(legacy,cfg,route,open){
+ const c=_confirmedInputCanonical_,ok=(v,k)=>{if(!v)throw Error('C46_HANDOFF_'+k)};
+ function run(e,io,advance=false){
+  const s=route.read(),h=x=>e.hash(c(x)),kind='migrationManifest';
+  ok(cfg.projectId===legacy.projectId&&cfg.verifierSha===io.verifierSha&&cfg.idBinding?.schema==='C46_FIXED_ID_V2','SCOPE');
+  const scope=h(['C46_RETAINED_V1',legacy.projectId,legacy.epoch,cfg.epoch,cfg.candidateSha,io.verifierSha,cfg.idBinding]);
+  const current=()=>io.now()<io.until&&io.permit()===true;
+  const grant=s.retainedPermit;
+  const local=()=>advance&&s.mode==='LEGACY'&&s.binding===null&&s.schema==='C46_SINGLE_ROUTE_V1'&&
+   Object.keys(s.claims).length===0&&grant?.purpose==='C46_RETAINED_CACHE_ONLY'&&grant.scope===scope&&
+   Number.isSafeInteger(grant.from)&&Number.isSafeInteger(grant.until)&&grant.from<=io.now()&&io.now()<Math.min(grant.until,io.until)&&
+   c(route.read())===c(s);
+  ok(current()&&(!advance||local()),'AUTHORITY');
+  const storage=open(local,h([scope,s.revision])),pins=new Map(),ids=new Map(),names=new Map();
+  for(const {jobSha,ref} of e.pendingMarketReceipts){
+   const key=c([jobSha,ref]);
+   ok((!ids.has(ref.id)||ids.get(ref.id)===c(ref))&&(!names.has(ref.name)||names.get(ref.name)===ref.id),'COLLISION');
+   ids.set(ref.id,c(ref));names.set(ref.name,ref.id);pins.set(key,{jobSha,ref});
+  }
+  const keys=[...pins.keys()].sort(),parts=[];
+  for(let i=0;i<keys.length;i+=8)parts.push(keys.slice(i,i+8));
+  ok(parts.length>0&&parts.length<=128,'BOUND');
+  function get(ref,label){
+   ok(current()&&ref?.kind===kind,'REF');
+   const text=storage.readLocal(ref,true),v=JSON.parse(text);
+   ok(e.hash(text)===ref.sha&&c(v)===text&&v.kind===kind&&v.epoch===cfg.epoch&&v.scope===scope&&v.label===label,'DIGEST');
+   return v.body;
+  }
+  function put(label,body){
+   ok(current()&&local(),'STALE');
+   const text=c({epoch:cfg.epoch,kind,scope,label,body}),sha=e.hash(text);
+   ok(text.length<=500000,'SIZE');
+   const r=storage.ensureLocal({kind,sha},text);
+   ok(r.verified===true&&r.text===text&&r.ref.sha===sha&&r.ref.kind===kind,'ACK');
+   return r.ref;
+  }
+  const root=s.retainedRef?get(s.retainedRef,'INDEX'):{slots:[],next:0};
+  ok(Array.isArray(root.slots)&&root.slots.length<=128&&Number.isSafeInteger(root.next)&&root.next>=0,'INDEX');
+  const byKey=new Map(root.slots.filter(Boolean).map(v=>[v.key,v]));
+  const slots=parts.map(p=>byKey.get(h(p))??null);
+  function load(i){return slots[i]?get(slots[i].ref,h(parts[i])):null}
+  if(!advance){
+   const prior={epoch:legacy.epoch,projectId:legacy.projectId,verifierSha:io.verifierSha,receipts:[],pages:[]};
+   for(let i=0;i<parts.length;i++){
+    const a=load(i);if(a){prior.receipts.push(...a.receipts);prior.pages.push(...a.pages)}
+   }
+   return _c46ReadRetained734_(legacy,e,{...io,prior,priorSha:h(prior)});
+  }
+  // One page per invocation. A caller may select a page for drift repair,
+  // but can never supply the pins, receipt body, digest or approval.
+  const next=slots.indexOf(null),start=root.next%parts.length;
+  const unfinished=parts.map((_,j)=>(start+j)%parts.length).find(j=>slots[j]?.pending);
+  const i=io.page??(next<0?(unfinished??(Math.floor(io.now()/180000)%parts.length)):next);
+  ok(Number.isSafeInteger(i)&&parts[i],'PAGE');
+  const prior=load(i),report=_c46ReadRetained734_(legacy,{...e,pendingMarketReceipts:parts[i].map(k=>pins.get(k))},
+    {...io,prior,priorSha:h(prior)});
+  const out={page:i,pages:parts.length,counts:report.counts,metrics:report.metrics,activationAuthorized:false};
+  ok(current()&&local()&&io.stable()===true&&current()&&local(),'CHANGED');
+  if(prior&&c(prior)===c(report.audit))return {...out,status:'UNCHANGED'};
+  const key=h(parts[i]);
+  slots[i]={key,ref:put(key,report.audit),pending:report.counts.localWaiting>0&&report.metrics.rawReads===io.maxRaw};
+  const waiting=report.counts.localWaiting>0&&report.metrics.rawReads>=io.maxRaw&&report.audit.cursor!==prior?.cursor;
+  const retainedRef=put('INDEX',{slots,next:waiting?i:(i+1)%parts.length});
+  ok(current()&&route.pin({until:Math.min(grant.until,io.until)})&&io.stable()===true&&current()&&route.cas(s,{...s,revision:s.revision+1,retainedRef},local)&&
+    c(route.read().retainedRef)===c(retainedRef),'CAS');
+  return {...out,status:'CHECKPOINTED'};
+ }
+ return {run};
 }

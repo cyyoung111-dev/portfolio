@@ -706,3 +706,33 @@ for(const phase of ['request','response','intent','raw','finance','independent',
  }
  assert.notEqual(f.run('BACKUP').status,'BUSY_OR_HELD');
 });
+
+test('durable retained native REVIEW and advance use fixed ID storage, no grant from read request',()=>{
+ const {x,c,h,db,legacy,cfg,now,stats}=fixedIdFixture(),k='portfolio_c46_operating_route_v1',s=JSON.parse(db.get(k));
+ const state={...s,mode:'LEGACY',binding:null};db.set(k,c(state));
+ vm.runInContext(load("confirmed-portable-backup"),x);
+ const route=x._c46NativeRouteStore734_(cfg,s.roles);
+ const cache=x._c46RetainedHandoff734_(legacy,cfg,route,(guard,generation)=>{
+  const proof={...x._c46NativeProofPort734_(cfg),generation:()=>generation,beforeCreate:p=>p==='appDataFolder'&&guard()};
+  return x._makeC4Storage734_(x._makeC4GasStorageTransport734_(cfg,proof),cfg);
+ });
+ const job={index:1,kind:'NAV'},jobSha=h(job),outcome='PROVIDER_UNAVAILABLE',text=c({...legacy,kind:'market-source-result',job,jobSha,outcome,
+  result:{outcome,reason:'INDEPENDENT_NAV_FALLBACK_UNAVAILABLE'},confirmed:false,scope:'SOURCE_COLLECTION_ONLY',sourceEvidenceVerified:false});
+ const ref=(kind,sha)=>({name:'portfolio-owner-'+legacy.epoch+'-'+kind+'-'+sha+'.json',id:sha.slice(0,24),sha});
+ const r=ref('market-source-result',hash(text)),head={input:{seq:16}},noop=()=>true;
+ const port={hash,getHead:()=>head,getPending:()=>null,lock:noop,bytes:noop,readObject:noop};
+ let reads=0;
+ const old=x.Drive.Files.list;
+ x.Drive.Files.list=q=>q.q.includes(r.name)?{files:[{...r,spaces:['appDataFolder'],trashed:false,sha256Checksum:r.sha,version:'1'}]}:old(q);
+ const ownerIo={now:()=>now,withVerifiedReadFence:fn=>fn(),readOwnerControl:()=>({...legacy,ownerVerified:true,routeActive:true,newWritersOpen:true,legacyExcluded:true}),
+ readBackupPolicy:()=>({folderId:'private',seed:{},retention:'KEEP'}),listOwnerTriggers:x._snapshotGasOwnerTriggerInventory_,
+ readBackupEvidenceCapture:()=>({hash,read:()=>{reads++;return {text,name:r.name}},roots:[ref('schedule-approval',h('schedule'))],pendingMarketReceipts:[{jobSha,ref:r}],controlChanged:()=>false}),
+ openExternalBackup:()=>({})};
+ const owner=Object.fromEntries('verifyReadPermit deriveCurrent verifyCurrentRead readSection verifySection verifyStoredProof verifyHistorical verifySnapshot verifyReconciliation verifyArchiveRef'.split(' ').map(n=>[n,noop]));
+ const native=x._makeC46NativeReadConnection734_(legacy,cfg,owner,port,ownerIo,cache);
+ assert.throws(()=>native.advanceRetained(),/AUTHORITY/);
+ const scope=h(['C46_RETAINED_V1',legacy.projectId,legacy.epoch,cfg.epoch,cfg.candidateSha,cfg.verifierSha,cfg.idBinding]);
+ db.set(k,c({...state,retainedPermit:{scope,purpose:'C46_RETAINED_CACHE_ONLY',from:now,until:now+300000}}));
+ assert.equal(native.advanceRetained().counts.resultOnly,1);
+ assert.equal(native.advanceRetained().status,'UNCHANGED');assert.equal(reads,1);assert.equal(stats.creates.length,2);
+});

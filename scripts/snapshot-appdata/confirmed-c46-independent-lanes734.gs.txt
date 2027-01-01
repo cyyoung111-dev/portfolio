@@ -637,7 +637,7 @@ function _openC46NativeHistoricalArchive734_(legacyCfg,ref,backup,hash){
  ok(r.readOnly===true&&r.routeChanged===false&&r.epoch===legacyCfg.epoch&&r.archiveSha===ref.sha,'RESTORE');
  return {...r,verified:true,archiveRef:ref};
 }
-function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo){
+function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo,handoff=null){
  const c=_confirmedInputCanonical_,h=x=>port.hash(c(x)),same=(a,b)=>c(a)===c(b),ok=(x,k)=>{if(!x)throw Error('C46_NATIVE_'+k);};
  ok(cfg.commonConnection===true&&cfg.projectId===legacyCfg.projectId&&
   ['hash','getHead','getPending','lock','bytes','readObject'].every(k=>typeof port[k]==='function')&&
@@ -670,17 +670,25 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo){
    return {native,head,old,currentSchedule:schedule[0],ownerControl:ctrl,store,cap,history};
   });
  }
+ function retained(req,first,advance=false,page){
+  const now=ownerIo.now??owner.now,until=now()+180000;
+  const io={verifierSha:cfg.verifierSha,sourceGeneration:first.head.input.seq,now,until,maxRaw:24,page,
+   metadata:_c46LocalPinMetadata734_,backup:ownerIo.openExternalBackup(first.store),
+   permit:()=>owner.verifyReadPermit(req,legacyCfg)===true,
+   stable:()=>!first.cap.controlChanged()&&same(first.head,port.getHead())&&port.getPending()===null&&
+    same(first.native,nativeRead(req).native)};
+  if(handoff)return handoff.run(first.cap,io,advance);
+  ok(!advance,'NO_CACHE');
+  return _c46ReadRetained734_(legacyCfg,first.cap,io);
+ }
+ function advanceRetained(page){
+  active=null;
+  const req={purpose:'C46_COMMON_TRANSITION_READ_ONLY',phase:'REVIEW',projectId:cfg.projectId,epoch:cfg.epoch,candidateSha:cfg.candidateSha};
+  return retained(req,nativeRead(req),true,page);
+ }
  function readCurrent(req){
   active=null;archiveProofs=new Map();const first=nativeRead(req);
-  if(first.cap.pendingMarketReceipts.length){
-   const now=ownerIo.now??owner.now,until=now()+180000;
-   first.retained=_c46ReadRetained734_(legacyCfg,first.cap,{
-    verifierSha:cfg.verifierSha,sourceGeneration:first.head.input.seq,now,until,maxRaw:24,
-    metadata:_c46LocalPinMetadata734_,backup:ownerIo.openExternalBackup(first.store),
-    permit:()=>owner.verifyReadPermit(req,legacyCfg)===true,
-    prior:cfg.retainedAudit,priorSha:cfg.retainedAuditSha
-   });
-  }
+  if(first.cap.pendingMarketReceipts.length)first.retained=retained(req,first);
   // The owner derives its compact projection from true owner state, not the
   // request. It must independently authenticate current grant and pending work.
   const v=owner.deriveCurrent(req,{native:{...first.native,...(first.retained?{retainedSha:first.retained.dependencySha}:{})},retained:first.retained?.rows??[],head:first.head,old:first.old,ownerControl:first.ownerControl,
@@ -738,7 +746,7 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo){
   return {...evidence,pairInput:{...p,historical}};
  }
  return {...owner,hash:port.hash,now:ownerIo.now??owner.now,verifyReadPermit:r=>owner.verifyReadPermit(r,legacyCfg)===true,
-  captureRead,stillCurrent,readCurrent,verifyCurrentRead:(v,r)=>!!active&&same(r,active.req)&&c(v)===active.value,
+  advanceRetained,captureRead,stillCurrent,readCurrent,verifyCurrentRead:(v,r)=>!!active&&same(r,active.req)&&c(v)===active.value,
   readSection,verifyHistorical:p=>!!p&&archiveProofs.has(p.archiveSha)&&same(p,archiveProofs.get(p.archiveSha))&&owner.verifyHistorical(p)===true,
   manifest:b=>_confirmedInputManifest_(b,port.hash),
   verifySnapshot:(s,previous)=>port.hash(JSON.stringify(_verifyIndependentSnapshotRows_(s.rows)))===s.digest&&
@@ -751,7 +759,7 @@ function _makeC46GasCommonCandidate734_(legacyCfg,cfg,host){
  if(_confirmedInputCanonical_(original)!==_confirmedInputCanonical_(legacyCfg))throw Error('C46_COMMON_GAS_CONFIG');
  const legacy=_makeConfirmedInstalledOwnerPorts_(env).ownerIo;
  if(legacy.evidenceRegistryVersion!=='COMMON_REFERENCE_CALENDAR_V1')throw Error('C46_COMMON_OWNER_REGISTRY_REQUIRED');
- const port=_confirmedInputGasPort_(legacyCfg),owner=_makeC46NativeReadConnection734_(legacyCfg,cfg,host.nativeOwner,port,legacy);
+ const port=_confirmedInputGasPort_(legacyCfg);
  // No production constructor may expose the candidate tick directly. The
  // existing scheduled entry points must supply a concrete shared owner route
  // port and all native proof/business ports before this can be installed.
@@ -764,6 +772,11 @@ function _makeC46GasCommonCandidate734_(legacyCfg,cfg,host){
   roles.BACKUP!==legacyCfg.triggers?.runConfirmedPortableBackup2230?.uid)
   throw Error('C46_NATIVE_OPERATING_ROLE_BINDING');
  const store=_c46NativeRouteStore734_(cfg,roles),proofPort=_c46NativeProofPort734_(cfg);
+ const cache=_c46RetainedHandoff734_(legacyCfg,cfg,store,(guard,generation)=>{
+  const proof={..._c46NativeProofPort734_(cfg),generation:()=>generation,beforeCreate:p=>p==='appDataFolder'&&guard()};
+  return _makeC4Storage734_(_makeC4GasStorageTransport734_(cfg,proof),cfg);
+ });
+ const owner=_makeC46NativeReadConnection734_(legacyCfg,cfg,host.nativeOwner,port,legacy,cache);
  const checks=host.financialPorts,scope=host.sourcePorts?.scopePort;
  if(!scope||!['verifyFinancialFence','verifyLocalFence','verifyCommitScope'].every(k=>typeof checks?.[k]==='function'))
   throw Error('C46_NATIVE_FENCE_REQUIRED');
@@ -786,7 +799,7 @@ function _makeC46GasCommonCandidate734_(legacyCfg,cfg,host){
   const result=bound.tick({...event,role},deadline,id);
   return {result,closeProof:op.candidateCloseProof(role,event,binding,id,result)};
  }},{...cfg,roles});
- return {reviewPreflight:bound.reviewPreflight,prepareVerified:bound.prepareVerified,checkCutover:bound.checkCutover,
+ return {advanceRetained:owner.advanceRetained,reviewPreflight:bound.reviewPreflight,prepareVerified:bound.prepareVerified,checkCutover:bound.checkCutover,
   reader:bound.reader,restoreRaw:bound.restoreRaw,operatingRoute:route};
 }
 
