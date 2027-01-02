@@ -134,8 +134,19 @@ function _c46Cold734_(action='PROPOSE',request={}){
  stable();
  const summary={proposal,proposalSha:h(proposal),occurrences:projection.body.history.work.tasks.length,
   outstanding:projection.body.pending.length,required:plan.requiredCount,retained:retained.count,executionAuthorized:false};
- if(action==='PROPOSE')return {...summary,status:'OWNER_REVIEW_REQUIRED'};
+ const pin=env.get('portfolio_c46_owner_channel_v1'),channel=JSON.parse(pin||'null');
+ if(!channel||c(channel)!==pin||channel.projectId!==ScriptApp.getScriptId()||
+   channel.emailSha!==env.hash(Session.getActiveUser().getEmail()))fail('CHANNEL');
+ const binding={scope:proposal.scope,proposal,channelSha:h(channel),ceiling:proposal.ceiling,
+   from:request.decision?.from,until:request.decision?.until};
+ const approval=_c46TransferReview734_(channel,binding,action==='PROPOSE'?null:request.comment,env.now(),env.hash,url=>{
+  const r=UrlFetchApp.fetch(url,{method:'get',muteHttpExceptions:true,followRedirects:false});
+  if(r.getResponseCode()!==200)fail('GITHUB_UNAVAILABLE');
+  return JSON.parse(r.getContentText());
+ });
+ if(action==='PROPOSE')return {...summary,approval,status:'OWNER_REVIEW_REQUIRED'};
  const receipt=_c46ColdReview734_(env.hash,policy.folderId,proposal,request.decision,env.now());
+ receipt.approval=approval;
  function guard(){stable();if(env.now()>=receipt.until)fail('EXPIRY')}
  const proof={..._c46NativeProofPort734_(cfg),generation:()=>h(receipt),beforeCreate:p=>{
   if(action!=='ARCHIVE'||p!==policy.folderId)return false;
@@ -154,7 +165,7 @@ function _c46Cold734_(action='PROPOSE',request={}){
 
 // Offline-held locator + expected proposal, without the legacy Properties,
 // AppData, active route, ID allocator, provider or a write-capable callback.
-function _c46ColdRecover734_(cfg,proposal,locator){
+function _c46ColdRecover734_(cfg,proposal,locator,internal=false){
  const deny=()=>{throw Error('C46_COLD_READ_ONLY')};
  const readCfg={projectId:cfg.projectId,epoch:cfg.epoch,externalFolderId:cfg.externalFolderId};
  const io=_makeC4GasStorageTransport734_(readCfg,{readProofs:deny,commitProof:deny,beforeCreate:deny});
@@ -168,6 +179,7 @@ function _c46ColdRecover734_(cfg,proposal,locator){
     value.plan.missingRequired.length||value.evidence.length!==value.plan.requiredCount||
     h(value.evidence.map(x=>x.ref))!==value.plan.requiredSha||
     value.evidence.some(x=>io.hash(x.text)!==x.ref.sha))deny();
+ if(internal)return {value,restored};
  return {status:'VERIFIED_COPY_ONLY',archiveSha:restored.archiveSha,headSha:h(restored.head),
   snapshotDigest:restored.snapshot.digest,required:value.evidence.length,executionAuthorized:false};
 }

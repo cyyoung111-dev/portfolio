@@ -935,3 +935,98 @@ test('C46 owner epoch brackets renewal once and fences DRAIN against subsequent 
  const race=scenario();race.hook(n=>race.renew(200000+n));assert.throws(race.sample,/UNSTABLE/)
  const stale=scenario();stale.set('c15_change_epoch',3);assert.equal(stale.drain(stale.sample()),false)
 })
+
+for(const exercise of [true,false])test(exercise+' C46 owner transfer through compiled entry, review, prepare, release, rollback and callbacks',async()=>{
+ const {commissionUnit}=await import('./confirmed-c46-commission734.mjs')
+ const f=fixedIdFixture(),{x,c,h,env,db,legacy,cfg,base,now,terms,bundle}=f
+ const prefix='confirmed_install_'+legacy.epoch+'_',route='portfolio_c46_operating_route_v1',read=k=>JSON.parse(db.get(k))
+ const roles=read(route).roles,head=read('confirmed_input_v1_'+legacy.epoch+'_head')
+ for(const k of [base+'index',base+'control','portfolio_c4_'+cfg.epoch+'_control'])db.delete(k)
+ const inventory=Array.from({length:38},(_,i)=>({jobSha:h(i),ref:f.file('market-source-result',{i})}))
+ inventory.sort((a,b)=>c([a.jobSha,a.ref])<c([b.jobSha,b.ref])?-1:1)
+ const keys=inventory.map(r=>c([r.jobSha,r.ref])),checkpointRef={sha:h('checkpoint')},storage=f.client()
+ const scope=h(['C46_RETAINED_V1',legacy.projectId,legacy.epoch,cfg.epoch,cfg.candidateSha,cfg.verifierSha,cfg.idBinding])
+ function page(label,body){const t=c({kind:'migrationManifest',epoch:cfg.epoch,scope,label,body});return storage.ensureLocal({kind:'migrationManifest',sha:hash(t)},t).ref}
+ const slots=[]
+ for(let i=0;i<38;i+=8){
+  const key=h(keys.slice(i,i+8))
+  slots.push({key,ref:page(key,{projectId:legacy.projectId,epoch:legacy.epoch,checkpoint:checkpointRef,verifierSha:cfg.verifierSha,
+   receipts:inventory.slice(i,i+8).map(p=>({...p,type:'RESULT_ONLY',raw:[]}))})})
+ }
+ const indexRef=page('INDEX',{slots}),pin={indexRef,checkpointRef,inventorySha:h(keys),fromSha:cfg.candidateSha,folderId:cfg.externalFolderId,idBinding:cfg.idBinding,verifierSha:cfg.verifierSha}
+ const retention={pin,anchorSha:h([legacy.projectId,scope,pin,slots.map(s=>s.ref)])}
+ db.set(prefix+'backup_evidence_checkpoint_v1',c(checkpointRef))
+ env.listBackupCollectionReceipts=()=>inventory
+ const previous={...read(route),revision:7,mode:'LEGACY',binding:null,retainedRef:indexRef,retainedPermit:{until:now-1}}
+ db.set(route,c(previous));db.set(prefix+'c46_release_ref',c(f.file('c46-release-734',{config:cfg})))
+ const channel={repo:'owner/demo',repoId:7,issue:1000,issueId:999,ownerId:8,login:'owner',parent:734,projectId:cfg.projectId,emailSha:hash('owner@example.invalid')}
+ db.set('portfolio_c46_owner_channel_v1',c(channel))
+ const actor={getEmail:()=> 'owner@example.invalid'}
+ x.Session={getActiveUser:()=>actor,getEffectiveUser:()=>actor}
+ const {text}=commissionUnit(true)
+ // Substitute only the previously tested original capture / offline archive
+ // boundaries and GAS I/O. Route, grants, hash checks and both engines run.
+ const inject=`
+ _confirmedInstalledOwnerGasEnv734_=()=>fixtureEnv;
+ _c46ReadEpoch734_=()=>()=>({basis:fixtureBasis,all:PropertiesService.getScriptProperties().getProperties()});
+ _c46ColdProjection734_=()=>fixtureProjection;
+ _c46ColdRecover734_=()=>fixtureCopy;
+ _openConfirmedPortableBackup_=()=>fixtureCopy.restored;
+ const realPorts=_makeConfirmedInstalledOwnerPorts_;
+ _makeConfirmedInstalledOwnerPorts_=e=>{const p=realPorts(e);Object.assign(p.ownerIo,fixtureBackup);return p};
+ `
+ vm.runInContext(text.replace('return {transfer:_c46OwnerTransfer734_',inject+'return {transfer:_c46OwnerTransfer734_'),x)
+ const oldRead=env.readAppData,written=new Map()
+ env.readAppData=r=>written.get(r.name)??oldRead(r)
+ x._ownerControlRecordGasEnv1680_=()=>({...env,find:n=>written.has(n)?[written.get(n)]:[],create(name,text){
+  const f={name,text,id:hash(text).slice(0,24)};written.set(name,f);return f}})
+ const user={login:'owner',type:'User',id:8},comments=new Map(),fetch=x.UrlFetchApp.fetch
+ x.UrlFetchApp.fetch=url=>{
+  if(!url.startsWith('https://api.github.com/'))return fetch(url)
+  const v=url.endsWith('/demo')?{id:7,full_name:'owner/demo',owner:user,archived:false,disabled:false}:url.endsWith('/1000')?
+   {id:999,number:1000,state:'open',user,html_url:'https://github.com/owner/demo/issues/1000',body:'C46 owner approvals for https://github.com/owner/demo/issues/734'}:comments.get(+url.split('/').pop())
+  return {getResponseCode:()=>v?200:404,getContentText:()=>c(v)}
+ }
+ const approve=(id,p,offset)=>{const at=new Date(now-offset).toISOString();comments.set(id,{id,user:{...user},author_association:'OWNER',body:p.body,created_at:at,updated_at:at,
+  issue_url:'https://api.github.com/repos/owner/demo/issues/1000',html_url:'https://github.com/owner/demo/issues/1000#issuecomment-'+id})}
+ const at=terms.days[0].plan.date,groups=Array.from({length:15},(_,i)=>({position:i,ack:[4,1,0].includes(i),deferred:i===6}))
+ const projection={body:{head,history:{prior:previous},runtimeBodySha:hash(x._ownerC46Runtime734_.toString()),handoff:{body:{requiredDates:[at],groups,deferred:6}}}}
+ const source=x._confirmedInputManifest_(bundle,hash).source
+ const inputs=Object.fromEntries(Object.entries(bundle.inputs).map(([k,v])=>[k,Array.isArray(v.data)?v.data.filter(r=>r[k==='fundUnits'?3:0]<at):v.data]))
+ const prev='2026-12-29',rows=x._makeC4CheckpointCalculator734_('C4_MONTH734')({date:prev,kind:'DAILY_CLOSE',calculationVersion:bundle.calculationVersion,manifest:{components:bundle.inputs},inputs,includeAttribution:true,c4Month:'2026-12',c4Opening:null,c4Genesis:true,c4Seal:false,c4NavGroups:[]}).rows
+ const snapshot={source,rows,digest:hash(JSON.stringify(rows))}
+ projection.body.handoff.body.snapshotDigest=snapshot.digest;projection.sha=h(projection.body)
+ const restored={bundle,head,archiveSha:h('archive'),snapshot,readOnly:true},archive={id:'private_archive_734',name:'backup',sha:restored.archiveSha}
+ const r=f.file('publication',{scope:'fixture'}),required=[r],body={schema:'C46_REQUIRED_REFERENCE_PLAN_V1',epoch:legacy.epoch,requiredCount:1,requiredSha:h(required),missingRequired:[],rows:inventory.map(p=>({...p,required:false}))}
+ body.inventorySha=h(body.rows)
+ const plan={...body,required,planSha:h(body),readOnly:true,activationAuthorized:false}
+ x.fixtureCopy={restored,value:{projection,retained:{legacyRetention:retention},plan,evidence:[{ref:r,text:oldRead(r).text}]}}
+ x.fixtureEnv=env;x.fixtureProjection=projection;x.fixtureBasis={view:{head},a:{expiresAt:now+900000,consumerSha:h('old')},roles,until:now+700000}
+ x.fixtureBackup={withVerifiedReadFence:fn=>fn(),readBackupPolicy:()=>({folderId:cfg.externalFolderId}),openExternalBackup:()=>({
+  findFinancialArchive:()=>archive,read:()=>({name:archive.name,version:'5',text:'{}'}),verifyFinancialArchiveVersion:r=>r.sha===archive.sha&&r.version==='5'})}
+ const proposal={baselineSha:projection.sha,runtimeBodySha:projection.body.runtimeBodySha,consumerSha:h('old'),ceiling:now+900000}
+ const req={proposal,locator:{sha:h('locator')},terms,from:now-10000,until:now+300000}
+ const transfer=(a,v=req)=>x._ownerC46Runtime734_().transfer(a,v)
+ const p=transfer('PROPOSE');approve(201,p,5000)
+ req.comment=201;comments.get(201).user.id=9
+ assert.throws(()=>transfer('PREPARE'),/AUTHOR/);comments.get(201).user.id=8
+ comments.get(201).body+=' '
+ assert.throws(()=>transfer('PREPARE'),/AUTHOR/);approve(201,p,5000)
+ assert.throws(()=>transfer('PREPARE',{...req,until:now}),/TIME_SCOPE/)
+ assert.throws(()=>transfer('PREPARE',{...req,comment:555}),/GITHUB_UNAVAILABLE/)
+ const prepared=transfer('PREPARE');req.seedRef=prepared.seedRef
+ assert.deepEqual(transfer('PREPARE').seedRef,prepared.seedRef)
+ assert.equal(prepared.executionAuthorized,false)
+ assert.equal(read(route).mode,'LEGACY')
+ const release=transfer('PROPOSE_RELEASE');approve(202,release,1000);req.comment=202
+ assert.throws(()=>transfer('DRAIN',{...req,comment:201}),/ACTION/)
+ assert.equal(transfer('DRAIN').status,'DRAINING')
+ assert.equal(transfer('DRAIN').status,'DRAINING')
+ assert.equal(transfer('ACTIVATE').status,'ACTIVE')
+ assert.equal(transfer('ACTIVATE').status,'ACTIVE')
+ const run=role=>x._ownerC46Runtime734_().callback(role,{triggerUid:roles[role]},assert.fail)
+ assert.equal(run('CONTROL').status,'INERT')
+ if(exercise){const a=run('DISPATCH'),b=run('BACKUP'),d=run('DISPATCH');assert.equal(a.status,'CONTROLLED');assert.equal(b.financial.status,'BACKED_UP');assert.equal(d.status,'CONTROLLED');assert.throws(()=>transfer('PROPOSE_ROLLBACK'),/ROUTE|EFFECT/);return}
+ const roll=transfer('PROPOSE_ROLLBACK');approve(203,roll,0);req.comment=203
+ assert.equal(transfer('ROLLBACK').status,'LEGACY')
+})

@@ -857,3 +857,72 @@ runtime.recoverCopy(readCfg, proposal, locator)
    개통 전 중단 시 기존 LEGACY를 그대로 두고 원문·허가·ID 예약·사본을 보존한다.
    코드 원복은 변경 선언만 서버 SHA 대조 후 역적용한다. 효과 발생 이후에는 해당 세대의
    역승계와 독립 복원 증거 없이는 과거 head나 경로를 복구하지 않는다.
+
+## Owner transfer candidate after 2001c69 — no live authorization
+
+Use only a private owner editor. Build with
+`node confirmed-c46-commission734.mjs --runtime --source` and compare its exact
+bytes with runtime.sha256 in confirmed-c46-commission734.manifest.json.
+Check all runtime.external names and body provenance, the three callback
+hooks and the installed consumer. Preserve the inactive unit and previous
+configuration. No web endpoint, new trigger, service or OAuth scope.
+Save the prior source, property snapshot and UID inventory privately.
+
+1. Separately authorize a channel. Pin canonical JSON in
+   `portfolio_c46_owner_channel_v1` with repo (personal login/name), repoId,
+   login, ownerId, issue, issueId (numeric GitHub IDs), parent 734, projectId
+   and emailSha (SHA-256 of the exact GAS owner email). Only an open owner
+   issue with body `C46 owner approvals for https://github.com/LOGIN/REPO/issues/734`
+   qualifies. This code creates no issue/comment. GitHub REST is anonymous
+   read only. Inaccessible/private repository, absent existing scopes, redirect,
+   unverifiable identity, rate limit or edited comment means STOP. Do not paste
+   private proposal fields into GitHub. Review the full proposal locally and
+   post only the exact returned approval body. Keep each distinct decision
+   within 15 minutes and inside the existing authority ceiling. No automatic
+   renewal. Pin the issue and configuration independently of operator input.
+2. Set `const R=_ownerC46Runtime734_()`. Use integer epoch milliseconds.
+   Call `R.cold('PROPOSE',{decision:{from,until}})`. Review the archive-only
+   binding and obtain the exact approval.body from the identified owner.
+   Call `R.cold('ARCHIVE',{decision:{from,until,scope:proposal.scope,proposalSha},comment})`
+   using the returned proposal and proposalSha and numeric comment ID.
+   Keep returned locator and proposal outside primary storage. Prove recovery
+   with `R.recoverCopy(cfg,proposal,locator)`. This is separate from the
+   verified exact private financial backup which must exist at the same head.
+3. Assemble `q={proposal,locator,terms,from,until}`. Terms are the reviewed
+   native policy, grant chain, financeCostMs and exact days with plans,
+   contracts, calendars, ledgerSha and masterSha. No synthetic quote, lease,
+   calendar or entitlement. Require plans for every unresolved date in the
+   handoff. This version supports nonempty first-generation open plans after
+   the verified snapshot only. Mixed carry/holds, unsupported FX contracts,
+   earlier corrections or unmatched anchor rows require separate review.
+   Call `R.transfer('PROPOSE',q)`, review body and scope independently, then
+   `R.transfer('PREPARE',{...q,comment})`. Only inactive metadata, immutable
+   candidate objects, the reconstructed initial anchor and verified monthly
+   pages may be initialized. Retain seedRef. Retry the same decision only
+   against unchanged data. Never clear an existing root to force retry.
+4. Set `r={...q,seedRef,from,until}` with fresh decision times. Review
+   `R.transfer('PROPOSE_RELEASE',r)` against restored financial source,
+   pending obligations, exact terms, runtime body (distinct from file digest),
+   legacy consumer, namespace and physical UIDs. A different, later GitHub
+   comment is mandatory. Execute `R.transfer('DRAIN',{...r,comment})` then
+   `R.transfer('ACTIVATE',{...r,comment})` only on DRAINING. Verify ACTIVE,
+   immutable decision and release pin, no concurrent claims, original three
+   UIDs, inert CONTROL and natural DISPATCH/BACKUP readbacks. ACK is not
+   valuation. Preserve the original mismatched due, ledger, journals, RAW
+   and all deferred work. Confirm real publication, valuation and independent
+   recovery separately. No provider calls for acceptance testing.
+5. Before an effect, obtain another owner decision via
+   `R.transfer('PROPOSE_ROLLBACK',r)` and `R.transfer('ROLLBACK',{...r,comment})`
+   with valid fresh times. Verify LEGACY before restoring prior code. Never
+   erase candidate records. After claim/revision, lease/authority loss,
+   ambiguous write, changed control or inventory, stop. Reconcile journals
+   against current readback and require independently reviewed reverse
+   migration before restoring any older pointer. No direct rollback after
+   effects. A changed baseline during preparation requires a new review.
+
+Synthetic coverage uses the compiled entry with substituted original capture,
+restored archive and service boundaries. It cannot establish production time
+budget, access to the channel, full production history reproducibility,
+owner permissions or an actual external restore. Repeated archive reads and
+a changing legacy route revision can invalidate a proposal. Require a
+measured quiescent window and exact readback before operational GO.

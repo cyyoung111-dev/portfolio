@@ -95,7 +95,7 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
  event={...event,outerClaim:outer};
  const role=event.role,now=env.now,store=_c46NativeRouteStore734_(cfg,state.roles);
  const input=_makeC42LegacyInputStamp734_(_confirmedInputGasPort_(legacy),legacy);
- const prefix='portfolio_c4_'+cfg.epoch+'_c45_',release='confirmed_install_'+legacy.epoch+'_c46_release_ref';
+ const prefix='portfolio_c4_'+cfg.epoch+'_c45_',release='confirmed_install_'+legacy.epoch+(state.transferSha?'_c46_release_'+state.transferSha:'_c46_release_ref');
  const policy=terms.policy,deny=()=>false,stop=()=>{throw Error('C46_ACTIVE_ONLY')};
  const corrections=new Set(),replacementHeads=new Map();
  let active=terms.current,run=null,persist,engine,index,bundle=null,work=null,daily=null;

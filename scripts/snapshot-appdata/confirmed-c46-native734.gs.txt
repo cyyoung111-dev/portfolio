@@ -131,7 +131,11 @@ function _c46NativeFinancial734_(cfg,roles,route,transport,checks){
   if(hash(t)!==r.sha||x.kind!==r.kind||x.epoch!==cfg.epoch||c(x)!==t)throw Error('C46_FINANCIAL_READ');
   return x.body;
  }
- function readControl(){return JSON.parse(props.getProperty(key)??'null')}
+ function readControl(){
+  const current=JSON.parse(props.getProperty(key)??'null');
+  if(current||!cfg.transferBase)return current;
+  throw Error('C46_BASE_DRIFT');
+ }
  function live(role){
   if(!run||run.role!==role||run.uid!==roles[role]||run.expires<=Date.now())return false;
   const s=route.read(),raw=props.getProperty(base+'c45_run_'+role);
@@ -1094,9 +1098,12 @@ function _c46Commission734_(action='INSPECT',page){
 function _c46ExecutionRelease734_(env,legacyCfg,store,state,start){
  const c=_confirmedInputCanonical_,hash=v=>env.hash(c(v)),raw=c(state);
  const prefix='confirmed_install_'+legacyCfg.epoch+'_',fail=k=>{throw Error('C46_OWNER_'+k)};
- const key=prefix+'c46_release_ref',pin=env.get(key);
+ const key=prefix+(state.transferSha?'c46_release_'+state.transferSha:'c46_release_ref'),pin=env.get(key);
  if(!pin)fail('RELEASE_REQUIRED');
  const rec=_readJointCashRecord734_(env,legacyCfg,JSON.parse(pin),'c46-release-734');
+ if(state.transferSha&&(JSON.parse(pin).sha!==state.transferSha||!rec.decisionRef||!state.transferBase||
+   c(rec.transferBase)!==c(state.transferBase)||c(rec.config.transferBase)!==c(state.transferBase)||
+   rec.runtimeBodySha!==env.hash(_ownerC46Runtime734_.toString())))fail('TRANSFER');
  const cfg=rec.config,base='portfolio_c4_'+state.epoch+'_c45_';
  function verified(k,schema){
   const text=env.get(base+k),v=JSON.parse(text||'null');

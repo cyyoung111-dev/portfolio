@@ -216,7 +216,7 @@
   ],
   "runtime": {
     "unit": "OwnerC46Runtime734.gs",
-    "sha256": "275ded4eaa0b1ee837d81a8ab641216b799906c36680e928798b088e01ee7dc5",
+    "sha256": "1083d79dadf43d80563c36f3030c2facde3d4ea367aa99d2111f3dccad5e2a02",
     "declarations": [
       {
         "source": "confirmed-c46-native734.gs.txt",
@@ -271,7 +271,7 @@
       {
         "source": "confirmed-c46-common-lineage734.gs.txt",
         "name": "_makeConfirmedInstalledOwnerPorts_",
-        "sha256": "6b376e5dbb3a19d5e4a990306653edf9e01186c446ea464e0ef3e1833c40cfd3"
+        "sha256": "c81624327985f0f680654feb810592e2161dc7abe22ec645f6f03061fe9c81af"
       },
       {
         "source": "confirmed-c46-common-lineage734.gs.txt",
@@ -414,14 +414,19 @@
         "sha256": "05b414b7592e732dc82b3f8b960ca289564c73e054c5e8c9dd0af84bfd0db75e"
       },
       {
+        "source": "confirmed-c46-owner-transfer734.gs.txt",
+        "name": "_c46OwnerTransfer734_",
+        "sha256": "4f0b07208dab35a24bc29c79a7a014b744abcd9cf678cd3b51c258ebf2d440c2"
+      },
+      {
         "source": "confirmed-c46-cold734.gs.txt",
         "name": "_c46ColdRecover734_",
-        "sha256": "44d24e952089cda7148713e9f510e273a6c82e24109dd3898bdb11b14c3e564b"
+        "sha256": "1b1d31f4755522d55f9ea52cad9a856dfdd0b7feec449f81e3e6e550b109224d"
       },
       {
         "source": "confirmed-c46-cold734.gs.txt",
         "name": "_c46Cold734_",
-        "sha256": "f2ebb09f878b52707f8ba636f1914ef754cdf5be7a7082b53d48b6ec52df2bd4"
+        "sha256": "895cda5aa448c085dc616580d9e37e21e01944afeba3a2cc5a898af1d9ad75cb"
       },
       {
         "source": "confirmed-c46-cold734.gs.txt",
@@ -466,7 +471,7 @@
       {
         "source": "confirmed-c46-business734.gs.txt",
         "name": "_c46NativeScheduled734_",
-        "sha256": "0bb5f230e7e0b74ad7b0a2010d2e0409ff22f540946e9266d9d9285619f26db7"
+        "sha256": "6eaee56b2a0d68384bc406154f490735806d8db0ffe83620c4f40865019b6cae"
       },
       {
         "source": "confirmed-portable-backup.gs.txt",
@@ -479,14 +484,64 @@
         "sha256": "cc0208ffe8da9f7c6751ecb12702cac45117ce796cecde07b68f1c6e153c36b5"
       },
       {
-        "source": "confirmed-c46-dependency-plan734.gs.txt",
-        "name": "_c46RequiredDependencyPlan734_",
-        "sha256": "553409c05d5f1514c48b00db41ab8b3d8880d75fe5f540e14ccd7e9e634a2e82"
-      },
-      {
         "source": "confirmed-portable-backup.gs.txt",
         "name": "_openConfirmedPortableBackup_",
         "sha256": "cbbbf6cbcafc6cd74f238869147c0c0a8300af7af83b0c1ad7b4450025b68d1d"
+      },
+      {
+        "source": "confirmed-c46-business734.gs.txt",
+        "name": "_c46NativeDemand734_",
+        "sha256": "4f7e99eab601081af428903cc2bd6d30bea28596aaf713b70de7af8db0c631bd"
+      },
+      {
+        "source": "confirmed-c46-business734.gs.txt",
+        "name": "_c46MarAdapter734_",
+        "sha256": "9d47f24daf429ccbf61e311088bbacb521ac1ad8e0d58fed84b1b4ee388b31b8"
+      },
+      {
+        "source": "confirmed-c46-dependency-plan734.gs.txt",
+        "name": "_c46LegacyInventory734_",
+        "sha256": "0623ec4f4749b9ed9e31e1338c7e82f95a4d7833792578dd66a1425ab9864879"
+      },
+      {
+        "source": "confirmed-c46-owner-transfer734.gs.txt",
+        "name": "_c46ColdCoverage734_",
+        "sha256": "b74980da38b2ae5e69e0be21e86f5253dcc2276621778f1d9e35a41a42563310"
+      },
+      {
+        "source": "confirmed-c46-owner-transfer734.gs.txt",
+        "name": "_c46TransferReview734_",
+        "sha256": "27800e9270457f4b6a5ce026abe44f0aecf30da09dac1069e7a8328126beedca"
+      },
+      {
+        "source": "confirmed-c46-owner-transfer734.gs.txt",
+        "name": "_c46TransferSwitch734_",
+        "sha256": "8cb9b11cedfb961198d591981031f5ac0d79350cdf51abdcd610cadfcdbe8d6f"
+      },
+      {
+        "source": "confirmed-c45-physical-connection734.gs.txt",
+        "name": "_makeC45GasPersistence734_",
+        "sha256": "069fe8850b2d39ed1562966b923e92c6f45c79a3023d971c0e531094d626accf"
+      },
+      {
+        "source": "confirmed-c46-owner-transfer734.gs.txt",
+        "name": "_c46StageTransfer734_",
+        "sha256": "790a0bc719c0308d1b1cffef80734274141054d42801a69aa0e7765c47d4b0cd"
+      },
+      {
+        "source": "confirmed-c46-owner-transfer734.gs.txt",
+        "name": "_c46TransferAnchor734_",
+        "sha256": "e3e017f16cd64d8f63aa6a58ba3006c717e62492fd6b52b2825accd9311b6747"
+      },
+      {
+        "source": "confirmed-c46-owner-transfer734.gs.txt",
+        "name": "_c46PrepareTransfer734_",
+        "sha256": "98ab5b918d1ab0e0c0952f25fb0ef5eec85ef6d7c327c0ce9a574f6f27be213a"
+      },
+      {
+        "source": "confirmed-c46-dependency-plan734.gs.txt",
+        "name": "_c46RequiredDependencyPlan734_",
+        "sha256": "553409c05d5f1514c48b00db41ab8b3d8880d75fe5f540e14ccd7e9e634a2e82"
       },
       {
         "source": "confirmed-c46-dependency-plan734.gs.txt",
@@ -516,7 +571,7 @@
       {
         "source": "confirmed-c46-native734.gs.txt",
         "name": "_c46NativeFinancial734_",
-        "sha256": "9ced73590386136b1f74ee8fdf1d2e915a25ebeebec22941cf7536f057630dc5"
+        "sha256": "a7c0a8233bcd0ae26cad5b5b1be15502a3051067f127d08439b7b5984f138dc5"
       },
       {
         "source": "confirmed-c42-release-connection734.gs.txt",
@@ -544,29 +599,9 @@
         "sha256": "679e93c957d6617906f258c4c2b9c582b3bc7fa7333f2738aad480a23ffeaaea"
       },
       {
-        "source": "confirmed-c46-dependency-plan734.gs.txt",
-        "name": "_c46LegacyInventory734_",
-        "sha256": "0623ec4f4749b9ed9e31e1338c7e82f95a4d7833792578dd66a1425ab9864879"
-      },
-      {
-        "source": "confirmed-c46-business734.gs.txt",
-        "name": "_c46NativeDemand734_",
-        "sha256": "4f7e99eab601081af428903cc2bd6d30bea28596aaf713b70de7af8db0c631bd"
-      },
-      {
-        "source": "confirmed-c46-business734.gs.txt",
-        "name": "_c46MarAdapter734_",
-        "sha256": "9d47f24daf429ccbf61e311088bbacb521ac1ad8e0d58fed84b1b4ee388b31b8"
-      },
-      {
         "source": "confirmed-c46-business734.gs.txt",
         "name": "_c46NativeQuote734_",
         "sha256": "e13d0baa44cec9f9109f9f68cbfdf382272e416fdf9c079760beacfeb833b20e"
-      },
-      {
-        "source": "confirmed-c45-physical-connection734.gs.txt",
-        "name": "_makeC45GasPersistence734_",
-        "sha256": "069fe8850b2d39ed1562966b923e92c6f45c79a3023d971c0e531094d626accf"
       },
       {
         "source": "confirmed-c46-independent-lanes734.gs.txt",
@@ -576,7 +611,7 @@
       {
         "source": "confirmed-c45-unified-process734.gs.txt",
         "name": "_makeC45IndexedState734_",
-        "sha256": "29dab7df98bb00f27aae2ff2e670f7c83eb3f56738898b626d23d2a6dd634f2d"
+        "sha256": "b526d59534b1b6e556e292fc8f92071cc73ee3c012e8881bca766da9ecc7cfef"
       },
       {
         "source": "confirmed-c45-physical-connection734.gs.txt",
@@ -619,6 +654,46 @@
         "sha256": "74c1cc8146f955388d33ef0f142282b636123905083c1653df6b66d9a15b3967"
       },
       {
+        "source": "confirmed-c4-checkpoint-calculator734.gs.txt",
+        "name": "_makeC4CheckpointCalculator734_",
+        "sha256": "6c69423ccad4511ee047233cccf70565fb0de1b4aae7a5811b122f58c8a9bd70"
+      },
+      {
+        "source": "confirmed-c46-dependency-plan734.gs.txt",
+        "name": "_c46ClassifyDependencyPlan734_",
+        "sha256": "387d5e5078f62f6a71220f00737efad3a2b6e8a1ba8a59f2132af6d86cfd28a9"
+      },
+      {
+        "source": "confirmed-c46-independent-lanes734.gs.txt",
+        "name": "_verifyC46CommonCoverage734_",
+        "sha256": "e417db17d78b38820a14e942caf55a19b84f76012be29b208ec008b6e3dfbe3d"
+      },
+      {
+        "source": "confirmed-c46-independent-lanes734.gs.txt",
+        "name": "_c46CommonSeedSha734_",
+        "sha256": "9b2d0fc1e446d5868c38a15de6b555ef13ceb20db6f1f9b885e2a64e9cce5cfe"
+      },
+      {
+        "source": "confirmed-c46-native734.gs.txt",
+        "name": "_c46ExecutionRelease734_",
+        "sha256": "70bbe091e6b1f24c30aebfdd6dac329d5899e8b11e95fca930af627001cc2a31"
+      },
+      {
+        "source": "confirmed-c45-physical-connection734.gs.txt",
+        "name": "_makeC45PhysicalPersistence734_",
+        "sha256": "674fff5f418f5ed42bfd43f91ec8a34af680fdb5a9d0dc7e8572da1b5a5dd3c7"
+      },
+      {
+        "source": "confirmed-c46-independent-lanes734.gs.txt",
+        "name": "_verifyCommonMigrationPair734_",
+        "sha256": "341e8a28c02839dc3e316242a85016010c6de3e7217a835176ba393fa25ee548"
+      },
+      {
+        "source": "confirmed-c46-independent-lanes734.gs.txt",
+        "name": "_makeC46CommonTransition734_",
+        "sha256": "02d0d0ab8d0d8a8c89fb33f99c2b5f65a02dd55ce0501f6a23906c7565f45287"
+      },
+      {
         "source": "confirmed-c46-common-lineage734.gs.txt",
         "name": "_confirmedPortableEvidencePlan734_",
         "sha256": "ea7b9855ed410011b754608277bc7f2a1c202e924836d18ddceda9958ec4694a"
@@ -634,11 +709,6 @@
         "sha256": "b2ad9cefb32abbb566862b6d381d8a8e983c555e60d5c94c32f863b03ada6e5e"
       },
       {
-        "source": "confirmed-c46-native734.gs.txt",
-        "name": "_c46ExecutionRelease734_",
-        "sha256": "a07594965c1680b8a9ef37a313e2ed07d6b45987ca95dec07692b9fee540d4c8"
-      },
-      {
         "source": "confirmed-c46-dependency-plan734.gs.txt",
         "name": "_c46ReviewOwner734_",
         "sha256": "ca99ab0efc39355cf9e8eed35e5a7804a49e7392603cf8e66b754fc63a622770"
@@ -649,11 +719,6 @@
         "sha256": "4aacefbf33d01dd1bdeba1dbde20320bddfe1cba768568d1c65d852bb370c00a"
       },
       {
-        "source": "confirmed-c46-independent-lanes734.gs.txt",
-        "name": "_makeC46CommonTransition734_",
-        "sha256": "02d0d0ab8d0d8a8c89fb33f99c2b5f65a02dd55ce0501f6a23906c7565f45287"
-      },
-      {
         "source": "confirmed-c42-release-connection734.gs.txt",
         "name": "_makeC42LegacyCapture734_",
         "sha256": "c712f2af138446c8ced006cb250b1c9ddb5ef476554dcb8a89c173e63f096ae0"
@@ -662,11 +727,6 @@
         "source": "confirmed-c46-dependency-plan734.gs.txt",
         "name": "_c46RetentionPage734_",
         "sha256": "711a80adc47ccd91363db8dd0a00fcd5beec9b36759c2df01c4951ebcb996ede"
-      },
-      {
-        "source": "confirmed-c46-dependency-plan734.gs.txt",
-        "name": "_c46ClassifyDependencyPlan734_",
-        "sha256": "387d5e5078f62f6a71220f00737efad3a2b6e8a1ba8a59f2132af6d86cfd28a9"
       },
       {
         "source": "confirmed-c46-independent-lanes734.gs.txt",
@@ -705,11 +765,6 @@
       },
       {
         "source": "confirmed-c46-independent-lanes734.gs.txt",
-        "name": "_c46CommonSeedSha734_",
-        "sha256": "9b2d0fc1e446d5868c38a15de6b555ef13ceb20db6f1f9b885e2a64e9cce5cfe"
-      },
-      {
-        "source": "confirmed-c46-independent-lanes734.gs.txt",
         "name": "_c46PreflightSeedSha734_",
         "sha256": "ee6058e80a1427c05e4e0576e81e2dd9c8b9791c3f42f94b10c8a99ebcbdd239"
       },
@@ -739,16 +794,6 @@
         "sha256": "3f76388bedead77811a054408dd9535b8cda77810dfe38eb0efabdd922b85f12"
       },
       {
-        "source": "confirmed-c4-checkpoint-calculator734.gs.txt",
-        "name": "_makeC4CheckpointCalculator734_",
-        "sha256": "6c69423ccad4511ee047233cccf70565fb0de1b4aae7a5811b122f58c8a9bd70"
-      },
-      {
-        "source": "confirmed-c45-physical-connection734.gs.txt",
-        "name": "_makeC45PhysicalPersistence734_",
-        "sha256": "674fff5f418f5ed42bfd43f91ec8a34af680fdb5a9d0dc7e8572da1b5a5dd3c7"
-      },
-      {
         "source": "confirmed-c4-raw-pack734.gs.txt",
         "name": "_makeC4RawPack734_",
         "sha256": "1415caa19e6a312248f645794859fd3a08f19c2c68d13ba42f297c3b3ab5368a"
@@ -772,6 +817,11 @@
         "source": "confirmed-c4-display734.gs.txt",
         "name": "_c42ProjectionTrades734_",
         "sha256": "d6353133bbe0d5edc7465e04287a3078880c6d092c42b89a32388e665c36fe12"
+      },
+      {
+        "source": "confirmed-c46-independent-lanes734.gs.txt",
+        "name": "_c46CommonTransitionNodes734_",
+        "sha256": "d9cf8a34b8e31691f15697d8b74d538a03cd166a3d24ba66767c3d8781f3f97d"
       },
       {
         "source": "confirmed-portable-backup.gs.txt",
@@ -802,21 +852,6 @@
         "source": "confirmed-c46-reference734.gs.txt",
         "name": "_c15ReferenceParent734_",
         "sha256": "d7e26b02ab3c72358c505dae719fe1769be6c2dd308cdca920d2238e830c3e55"
-      },
-      {
-        "source": "confirmed-c46-independent-lanes734.gs.txt",
-        "name": "_c46CommonTransitionNodes734_",
-        "sha256": "d9cf8a34b8e31691f15697d8b74d538a03cd166a3d24ba66767c3d8781f3f97d"
-      },
-      {
-        "source": "confirmed-c46-independent-lanes734.gs.txt",
-        "name": "_verifyCommonMigrationPair734_",
-        "sha256": "341e8a28c02839dc3e316242a85016010c6de3e7217a835176ba393fa25ee548"
-      },
-      {
-        "source": "confirmed-c46-independent-lanes734.gs.txt",
-        "name": "_verifyC46CommonCoverage734_",
-        "sha256": "e417db17d78b38820a14e942caf55a19b84f76012be29b208ec008b6e3dfbe3d"
       },
       {
         "source": "confirmed-c2-owner734.gs.txt",
@@ -864,6 +899,7 @@
       "_makeConfirmedC15Adapter734_",
       "_makeConfirmedCanonicalDayValidator_",
       "_makeConfirmedInputAuthority_",
+      "_ownerControlRecordGasEnv1680_",
       "_ownerNhConnection734_",
       "_parseKofiaHanwhaDisclosure734_",
       "_pinJointScheduledArtifact734_",

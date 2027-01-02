@@ -55,7 +55,7 @@ export function commissionUnit(active=false){
  // Keep legacy globals untouched, even when a candidate declaration shadows one.
  const refs=t=>[...new Set(t.match(/\b_[A-Za-z0-9]+_\b/g))];
  const symbols=new Map();
- for(const file of [...(active?['c46-cold734','portable-backup','c2-owner734','c46-dependency-plan734','c46-reference734']:[]),'c4-display734','c4-control734','c4-backup734','c4-packed-runtime734','c4-raw-pack734',
+ for(const file of [...(active?['c46-owner-transfer734','c46-cold734','portable-backup','c2-owner734','c46-dependency-plan734','c46-reference734']:[]),'c4-display734','c4-control734','c4-backup734','c4-packed-runtime734','c4-raw-pack734',
   'c4-checkpoint-calculator734','c42-public-nav734','c42-changed-input734','c42-release-connection734',
   'c45-autonomous-control734','c45-physical-connection734','c45-unified-process734',
   'c46-common-lineage734','c46-independent-lanes734','c46-native734','c46-business734']){
@@ -63,7 +63,7 @@ export function commissionUnit(active=false){
   vm.runInContext(readFileSync(new URL(source,import.meta.url),'utf8'),ctx);
   for(const [name,fn] of Object.entries(ctx))if(typeof fn==='function'&&(file!=='c46-reference734'||name==='_c15ReferenceParent734_'))symbols.set(name,{source,code:fn.toString()});
  }
- const roots=active?['_c46ColdRecover734_','_c46Cold734_','_c46ColdProjection734_','_c46ColdArchive734_','_c46ColdReview734_','_c46Callback734_','_makeC46GasCommonCandidate734_','_c46InspectPreservation734_']:[];
+ const roots=active?['_c46OwnerTransfer734_','_c46ColdRecover734_','_c46Cold734_','_c46ColdProjection734_','_c46ColdArchive734_','_c46ColdReview734_','_c46Callback734_','_makeC46GasCommonCandidate734_','_c46InspectPreservation734_']:[];
  const queue=new Set([...roots,...refs(parts.join('\n'))]);
  for(const name of queue){
   if(declarations.some(d=>d.name===name)||!symbols.has(name))continue;
@@ -74,7 +74,7 @@ export function commissionUnit(active=false){
  }
  const body=parts.join('\n');
  const text=active?
-  'function _ownerC46Runtime734_(){\n'+body+'\nreturn {projectCold:_c46ColdProjection734_,recoverCopy:_c46ColdRecover734_,cold:_c46Cold734_,callback:_c46Callback734_,connect:_makeC46GasCommonCandidate734_,inspectPreservation:_c46InspectPreservation734_,inspectOutstanding:_c46Outstanding734_};\n}\n'+
+  'function _ownerC46Runtime734_(){\n'+body+'\nreturn {transfer:_c46OwnerTransfer734_,projectCold:_c46ColdProjection734_,recoverCopy:_c46ColdRecover734_,cold:_c46Cold734_,callback:_c46Callback734_,connect:_makeC46GasCommonCandidate734_,inspectPreservation:_c46InspectPreservation734_,inspectOutstanding:_c46Outstanding734_};\n}\n'+
   'function _c46Callback734_(role,event,legacy){return _ownerC46Runtime734_().callback(role,event,legacy);}\n':
   'function _ownerC46Inactive734_(action,page){\n'+body+'\nreturn _c46Commission734_(action,page);\n}\n';
  validateGasUnit(text);

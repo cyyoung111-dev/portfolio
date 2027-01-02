@@ -514,6 +514,32 @@ function _makeC45IndexedState734_(io,cfg){
   }
   return [...(newest?[newest]:[]),...out.map(x=>x.date)];
  }
+ // Only inactive immutable pages. No mutable pointer or scheduled capability.
+ function stageMonths(g,plans){
+  ok(cfg.integration==='C46'&&auth(g,'PREPARE',{})&&Array.isArray(plans),'PREPARE');
+  const months=new Map(),dates=new Set();
+  for(const p of plans){
+   ok(day(p.date)&&!dates.has(p.date)&&p.generation===1&&!p.previousPlanSha&&!p.reuseKeys?.length&&
+    hex(p.financeVersion)&&hex(p.inputStamp)&&p.planSha===h([p.date,1,null,p.inputStamp,p.specs,p.financeVersion,p.noDemandProof??null,[]])&&
+    p.specs.length>0&&p.specs.length<=128,'PLAN');
+   dates.add(p.date);
+   const items=p.specs.map(s=>{
+    ok(s.date===p.date&&s.sourceDate===p.date&&s.session==='OPEN'&&s.asset&&s.source&&s.classId&&s.route&&
+     [s.contractSha,s.calendarSha,s.authorityGeneration].every(hex)&&num(s.firstDue)&&
+     s.firstDue>=Date.parse(p.date+'T00:00:00+09:00')&&num(s.costMs)&&s.costMs>0&&num(s.retryMs)&&s.retryMs>0,'SPEC');
+    return {key:h([s.asset,s.source,s.sourceDate,s.classId,s.contractSha,s.calendarSha]),spec:s,state:'READY',nextDue:s.firstDue,seq:0};
+   });
+   ok(new Set(items.map(x=>x.key)).size===items.length,'DUPLICATE');
+   const body={schema:'C45_DAY_V1',previous:null,date:p.date,planSha:p.planSha,generation:1,inputStamp:p.inputStamp,
+    financeVersion:p.financeVersion,noDemandProof:p.noDemandProof??null,items,finance:{status:'READY',nextDue:0},
+    rawJobs:[],valuation:{status:'READY',nextDue:0},nextDue:Math.min(...items.map(i=>i.nextDue))};
+   const month=p.date.slice(0,7),ref=put(body,g,'PREPARE',{});
+   if(!months.has(month))months.set(month,[]);
+   months.get(month).push({date:p.date,ref,summary:summary(body)});
+  }
+  return [...months.keys()].sort().map(month=>put({schema:'C45_MONTH_V1',month,
+   days:months.get(month).sort((a,b)=>a.date.localeCompare(b.date))},g,'PREPARE',{}));
+ }
  function initialize(g,seed,preflight=null){
   if(root()!==null||!auth(g,'PREPARE',{})||seed?.schema!=='C45_MIGRATION_V1'||!Array.isArray(seed.months)||!num(seed.pendingCount)||
    !num(seed.rawCount)||io.verifySeed(seed,g)!==true)return false;
@@ -579,5 +605,5 @@ function _makeC45IndexedState734_(io,cfg){
   const i=readIndex(r),month=new Date(io.now()+9*3600000).toISOString().slice(0,7);
   return i.months.find(m=>m.month<month&&m.summary.pending===0&&m.summary.rawPending===0&&m.summary.valuationPending===0)??null;
  }
- return {readPointer,casPointer,routeState,noteRoute,readGate,dueDates,financeFrontier,initialize,archiveMonth,backupDates,readLatestDaily,archiveCandidate,readPreflightProof};
+ return {stageMonths,readPointer,casPointer,routeState,noteRoute,readGate,dueDates,financeFrontier,initialize,archiveMonth,backupDates,readLatestDaily,archiveCandidate,readPreflightProof};
 }
