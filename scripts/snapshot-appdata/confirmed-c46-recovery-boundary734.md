@@ -693,3 +693,36 @@ absolute provider coverage, live work identity, or a verified external restore.
 The existing private operatingRoute host remains mandatory. The owner must
 confirm its independent verifyTransition/checkPrepared/verifyRollback and
 the single Writer exclusion before installation. No GO based on CI alone.
+
+### 2027-01-02 KST — coherent owner reads
+
+The 09:35:33 LIVE failure overlaps a renewal. The original failing field
+remains unknown. The immutable inactive verifier is unchanged. Its direct
+INSPECT and a direct single legacy basis call do not provide this bracket.
+Use the compiled runtime's inspectPreservation / PRIOR_REVIEW_ONLY paths
+only under independently valid read authority. Preserve the old permit
+without extending it. Verify the unit SHA and external declarations first.
+
+Within one review, bracket live owner verification with local property
+batches and exact UID inventory. A changed control ref or renewal receipt
+allows one new observation only after matching the old and new SHA-verified
+control, readiness, schedule and receipt scopes. Only expiry fields and
+physical child refs are normalized in control documents. Receipt outcome
+must be RENEWED or UNCHANGED_NOT_DUE and both receipts must match their
+own control. Unknown changed fields, a split pair, repeated race, expired
+lease, different approval/source/effects or pending claim stop the phase.
+Private renewal fields not present in the fixture still require verification.
+Only exact immutable content is shared inside the invocation. Synthetic
+owner verifier reads four records per pass. Two stable passes cost four
+body reads instead of eight, a renewal changing three records costs seven.
+Local property batches and UID checks are additional. No live savings claimed.
+
+DRAIN and ACTIVATE each acquire their own coherent snapshot and use it for
+both the release and obligation gates. After admission pin the entire batch,
+require exact equality again, then use the existing short locked CAS with
+unchanged authority limits. A later renewal invalidates the CAS. Re-read
+mode and binding before resuming. Never replay a financial action. Require
+CURRENT, intact restore and journal proofs, unexpired independent release
+and an owner-verified handoff. POINTER_MISMATCH or AUDIT_DUE still stops
+cutover. No automatic pointer repair or transition from a read observation.
+Rollback remains subject to the preceding unchanged-head/reverse proof.

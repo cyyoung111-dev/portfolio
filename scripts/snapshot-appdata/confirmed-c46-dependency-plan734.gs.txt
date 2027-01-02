@@ -157,7 +157,7 @@ function _c46ReviewOwner734_(env,legacy,cfg,basis){
 }
 
 function _c46PriorReview734_(env,legacy,cfg,port,installed){
- const c=_confirmedInputCanonical_,get=()=>_c46LegacyBasis734_(env,legacy,installed,PropertiesService.getScriptProperties().getProperties());
+ const c=_confirmedInputCanonical_,epoch=_c46ReadEpoch734_(env,legacy,installed),get=()=>epoch().basis;
  const basis=get(),owner=_c46ReviewOwner734_(env,legacy,cfg,basis),pin=owner.prior;
  const priorCfg={...cfg,candidateSha:pin.fromSha};
  const route=_c46NativeRouteStore734_(priorCfg,basis.roles);
@@ -447,8 +447,8 @@ function _c46LegacyBackup734_(legacy,cfg,io,pin){
 // namespaces only; no expired permit is consulted as authority.
 function _c46InspectPreservation734_(legacy,cfg){
  const env=_confirmedInstalledOwnerGasEnv734_(),c=_confirmedInputCanonical_,h=v=>env.hash(c(v));
- const all=()=>PropertiesService.getScriptProperties().getProperties(),installed=_makeConfirmedInstalledOwnerPorts_(env);
- const basis=()=>_c46LegacyBasis734_(env,legacy,installed,all()),b=basis(),prefix='confirmed_install_'+legacy.epoch+'_';
+ const installed=_makeConfirmedInstalledOwnerPorts_(env);
+ const epoch=_c46ReadEpoch734_(env,legacy,installed),basis=()=>epoch().basis,b=basis(),prefix='confirmed_install_'+legacy.epoch+'_';
  const ref=env.get(prefix+'c46_release_ref'),prior=_readJointCashRecord734_(env,legacy,JSON.parse(ref),'c46-release-734');
  const old=prior.config,route=_c46NativeRouteStore734_(old,b.roles),s=route.read();
  if(prior.scope!=='C46_INACTIVE_RETAINED_ONLY'||s.mode!=='LEGACY'||s.binding!==null||Object.keys(s.claims).length||
@@ -555,12 +555,12 @@ function _c46Outstanding734_(env,legacy,basis,state,batch){
 }
 
 // Same immutable release at both CAS boundaries. No separate authority or clock repair.
-function _c46CheckOutstanding734_(env,legacy,cfg,ports,state,binding,store){
- const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),all=PropertiesService.getScriptProperties().getProperties();
+function _c46CheckOutstanding734_(env,legacy,cfg,ports,state,binding,store,snapshot){
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),all=snapshot?.all||PropertiesService.getScriptProperties().getProperties();
  const key='confirmed_install_'+legacy.epoch+'_c46_release_ref',ref=all[key];
  if(!ref)return false;
  const rec=_readJointCashRecord734_(env,legacy,JSON.parse(ref),'c46-release-734');
- const basis=_c46LegacyBasis734_(env,legacy,ports,all),now=env.now();
+ const basis=snapshot?.basis||_c46LegacyBasis734_(env,legacy,ports,all),now=env.now();
  if(rec.scope!=='C46_REVIEWED_RELEASE_ONLY'||rec.ownerApproved!==true||!rec.approvalReceipt||
     !Number.isSafeInteger(rec.approvedAt)||rec.approvedAt<=0||rec.approvedAt>now||
     !Number.isSafeInteger(rec.until)||rec.until<=now||rec.until>basis.a.expiresAt||
@@ -575,4 +575,64 @@ function _c46CheckOutstanding734_(env,legacy,cfg,ports,state,binding,store){
   !proposal.body.results.some(r=>r.proof&&dates.includes(r.date))&&proof?.proofSha===binding.proofSha&&
   h(proof.body)===binding.proofSha&&proof.body.requiredDatesSha===h(dates.slice().sort())&&
   env.get(key)===ref&&store.limitFence(Math.min(rec.until,basis.transitionUntil));
+}
+
+// Invocation-local only. Reuse SHA-bound immutable owner records, never
+// mutable pointers, control admission, live inventory or a previous CAS.
+function _c46ReadEpoch734_(env,legacy,ports){
+ const props=PropertiesService.getScriptProperties(),c=_confirmedInputCanonical_,root='confirmed_install_'+legacy.epoch+'_';
+ const ctrl=root+'control_ref',lease=root+'renew_receipt_734',cache=new Map();
+ const fail=k=>{throw Error('C46_EPOCH_'+k)};
+ const io={...env,readAppData(ref){
+  if(!ref?.id||!ref.name||!/^[a-f0-9]{64}$/.test(ref.sha||''))return env.readAppData(ref);
+  const k=c([ref.id,ref.name,ref.sha]);
+  if(cache.has(k))return {...cache.get(k)};
+  const f=env.readAppData(ref);
+  if(f?.name===ref.name&&typeof f.text==='string'&&env.hash(f.text)===ref.sha)cache.set(k,{...f});
+  return f;
+ }};
+ let previous=null;
+ function scope(all){
+  const get=k=>JSON.parse(all[k]||'null'),ref=get(ctrl),r=get(lease);
+  if(!ref?.sha||!r||r.controlSha!==ref.sha||!['RENEWED','UNCHANGED_NOT_DUE'].includes(r.outcome)||
+   r.triggerVerified!==true||r.operatingSchedules!==2||r.mode!=='CONFIRMED'||
+   !Number.isSafeInteger(r.expiresAt)||r.expiresAt<=env.now())fail('LEASE');
+  const record=(pin,kind)=>{
+   const {expiresAt,...body}=_readJointCashRecord734_(io,legacy,pin,kind);
+   if(!Number.isSafeInteger(expiresAt)||expiresAt<=env.now())fail('EXPIRED');
+   return body;
+  };
+  const {scheduleApprovalRef,readinessRef,...body}=record(ref,'control');
+  const {expiresAt,controlSha,outcome,...receipt}=r;
+  return c([receipt,body,record(scheduleApprovalRef,'schedule-approval'),record(readinessRef,'readiness')]);
+ }
+ function compare(before,after){
+  if(!before)return false;
+  const changes=Object.keys({...before,...after}).filter(k=>before[k]!==after[k]);
+  if(!changes.length)return false;
+  if(changes.some(k=>k!==ctrl&&k!==lease))fail('STATE_DRIFT');
+  if(scope(before)!==scope(after))fail('SCOPE_DRIFT');
+  return true;
+ }
+ function read(){
+  let all=props.getProperties();
+  compare(previous,all);
+  for(let i=0;i<2;i++){
+   let basis,error;
+   try{basis=_c46LegacyBasis734_(io,legacy,ports,all)}catch(e){error=e}
+   const end=props.getProperties();
+   if(compare(all,end)){
+    if(i)fail('UNSTABLE');
+    if(error&&!['C15_OWNER_DRIFT','C46_COMMISSION_LIVE'].includes(error.message))throw error;
+    all=end;continue;
+   }
+   if(error)throw error;
+   const ids=list=>list.map(t=>c(t)).sort();
+   if(!Number.isSafeInteger(basis.until)||env.now()>=basis.until||
+      c(ids(basis.inventory))!==c(ids(_snapshotGasOwnerTriggerInventory_())))fail('AUTHORITY');
+   previous=end;
+   return {basis,all:end};
+  }
+ }
+ return read;
 }

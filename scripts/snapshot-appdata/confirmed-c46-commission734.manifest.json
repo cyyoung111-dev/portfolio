@@ -216,7 +216,7 @@
   ],
   "runtime": {
     "unit": "OwnerC46Runtime734.gs",
-    "sha256": "f2f97f2456afd2c94d3713d2bab1e2f3855e0fd75a169ee9a517aef3f7374e32",
+    "sha256": "e6e5d13e941d3915257bdb75e52188822566018b566f67b56888cdca9b5f495e",
     "declarations": [
       {
         "source": "confirmed-c46-native734.gs.txt",
@@ -421,12 +421,12 @@
       {
         "source": "confirmed-c46-independent-lanes734.gs.txt",
         "name": "_makeC46GasCommonCandidate734_",
-        "sha256": "cdccfc7c6a0f236cb68de709754d71ba849e1bf7e47d54005ffaa4f121c3e40e"
+        "sha256": "065a6511301bed255cccc117c289829efc8f1964f53b2b2275e1e2726f663853"
       },
       {
         "source": "confirmed-c46-dependency-plan734.gs.txt",
         "name": "_c46InspectPreservation734_",
-        "sha256": "f7583f336f8fca1418f063f21cc1ce3c03f25dba4f4811af853b2c02f1358e0b"
+        "sha256": "3d6db04c9797b8b8b74e9fedd693a4f6c1dd22e12491c629dda364c6ce655484"
       },
       {
         "source": "confirmed-c46-native734.gs.txt",
@@ -461,7 +461,7 @@
       {
         "source": "confirmed-c46-dependency-plan734.gs.txt",
         "name": "_c46PriorReview734_",
-        "sha256": "f00960620b7e1daf13181b87f951c7e10962cf62174f05979220d8286c68d7b2"
+        "sha256": "50222f510ab6eb35932931c742a6bc9fb73caf644b9abaaaccff7de1549e417e"
       },
       {
         "source": "confirmed-c46-independent-lanes734.gs.txt",
@@ -489,14 +489,19 @@
         "sha256": "e14e5fd7101764ed6ecad387e49582cc54f49fc947a607ec33a1d3e539064ba0"
       },
       {
+        "source": "confirmed-c46-dependency-plan734.gs.txt",
+        "name": "_c46ReadEpoch734_",
+        "sha256": "cc0208ffe8da9f7c6751ecb12702cac45117ce796cecde07b68f1c6e153c36b5"
+      },
+      {
         "source": "confirmed-c46-native734.gs.txt",
         "name": "_c46FenceTransition734_",
-        "sha256": "449f5dace00626f853b20f6c8f6a0645dbaba5928984b2dbb06d78ac2c83bb1a"
+        "sha256": "f54a77dd61a569f8c39bae716874262508d894d1e7b67daad68c12a5ba9f86b4"
       },
       {
         "source": "confirmed-c46-dependency-plan734.gs.txt",
         "name": "_c46CheckOutstanding734_",
-        "sha256": "fe3fc7d1c379d11f60bbb3614436811643c1ba42a5e066baa1b8b3d526c491bd"
+        "sha256": "8d48321be2f2b321ea3f363b185c5268efa3fcfb94553c9d4732cb103a21851b"
       },
       {
         "source": "confirmed-c46-dependency-plan734.gs.txt",

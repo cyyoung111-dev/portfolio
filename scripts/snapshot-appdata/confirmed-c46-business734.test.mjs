@@ -862,3 +862,76 @@ test('single native BACKUP handles both receipt formats without invoking a secon
  assert.deepEqual(f.getHead(),f.head);
  assert.equal(run('BACKUP').preservation.status,'IDLE');
 });
+
+test('C46 owner epoch brackets renewal once and fences DRAIN against subsequent changes',()=>{
+ function scenario(){
+  const {x,env,db,c,h,file,calls,cfg,legacy,now,advance}=setup()
+  for(const n of ['confirmed-c-process734-c15','confirmed-c15-source-frontier734','confirmed-c46-dependency-plan734'])vm.runInContext(load(n),x)
+  const root='confirmed_install_'+legacy.epoch+'_',set=(k,v)=>db.set(root+k,c(v)),read=k=>JSON.parse(env.get(root+k))
+  const plan={target:x._snapshotGasOwnerTriggerInventory_(),targetSha:h('target')},ref=n=>({sha:h(n)})
+  const a={ref:ref('approval'),workRef:ref('work'),registryRef:ref('registry'),active:ref('plan'),activation:ref('activation'),consumerSha:h('consumer'),expiresAt:now+600000}
+  const head=JSON.parse(db.get('confirmed_input_v1_'+legacy.epoch+'_head'))
+  set('renew_uid_734',{uid:'control'});set('market_source_plan_ref',a.active)
+  set('rolling_domestic_activation_'+a.active.sha,a.activation);set('c15_owner_approval_ref',a.ref);set('c15_work_ref',a.workRef);set('c15_registry_ref',a.registryRef)
+  set('c15_projection_v1',{sourceGeneration:1,headSha:h(head),registryDigest:h(legacy.triggers),targetSha:plan.targetSha,consumerSha:a.consumerSha,sourceSha:h('source'),changeVersion:1,expiresAt:a.expiresAt})
+  const renew=(ms,scope='same')=>{
+   const expiresAt=now+ms
+   const control=file('control',{expiresAt,scope,readinessRef:file('readiness',{expiresAt,scope}),
+    scheduleApprovalRef:file('schedule-approval',{expiresAt,scope})})
+   set('control_ref',control)
+   set('renew_receipt_734',{outcome:'RENEWED',mode:'CONFIRMED',triggerVerified:true,operatingSchedules:2,controlSha:control.sha,expiresAt,sourceGeneration:1})
+  }
+  renew(180000)
+  const io=x._confirmedC15GasPorts734_(legacy,plan,{hash})
+  const pointerSha=x._makeConfirmedC15Adapter734_(legacy,plan,io).pointers(io.batch(root+'c15_due_v1'))
+  const body={state:'CLEAN',generation:36,version:1,pointerSha,expiresAt:a.expiresAt,view:{auditAt:a.expiresAt}}
+  set('c15_due_v1',{body,sha:h(body)})
+  let hook=null,checks=0
+  const invariant=file('c15-approval-734',{workRef:a.workRef})
+  x._confirmedC15OwnerState734_=e=>{
+   checks++
+   const control=read('control_ref'),ctl=x._readJointCashRecord734_(e,legacy,control,'control')
+   x._readJointCashRecord734_(e,legacy,invariant,'c15-approval-734')
+   for(const [k,r] of [['readiness',ctl.readinessRef],['schedule-approval',ctl.scheduleApprovalRef]])x._readJointCashRecord734_(e,legacy,r,k)
+   hook?.(checks)
+   if(read('control_ref').sha!==control.sha)throw Error('C15_OWNER_DRIFT')
+   return {plan,approval:a,controlSha:control.sha,controlUntil:ctl.expiresAt}
+  }
+  const state=JSON.parse(db.get('portfolio_c46_operating_route_v1'))
+  Object.assign(state,{mode:'LEGACY',claims:{},binding:null})
+  db.set('portfolio_c46_operating_route_v1',c(state))
+  const store=x._c46NativeRouteStore734_(cfg,state.roles),sample=x._c46ReadEpoch734_(env,legacy,{})
+  const drain=s=>store.pin({until:now+200000})&&x._c46FenceTransition734_('DRAIN',env,legacy,{},cfg,store,state,s)
+  return {sample,renew,advance,set,read,store,drain,db,state,root,now,calls,hook:f=>hook=f}
+ }
+ const stable=scenario(),before=stable.calls.reads
+ stable.sample();stable.sample()
+ assert.equal(stable.calls.reads-before,4)
+ assert.equal(stable.store.pin({until:stable.now-1}),false)
+ const split=scenario()
+ split.hook(n=>{if(n===1)split.set('renew_receipt_734',{...split.read('renew_receipt_734'),controlSha:hash('orphan')})})
+ assert.throws(split.sample,/EPOCH_LEASE/)
+ const f=scenario(),initial=f.calls.reads
+ f.hook(n=>{if(n===1){f.advance(72164);f.renew(300000)}})
+ const s=f.sample()
+ assert.equal(s.basis.dueStatus,'CURRENT');assert.equal(s.basis.live.controlSha,f.read('control_ref').sha)
+ assert.equal(f.calls.reads-initial,7)
+ assert.equal(f.drain(s),true)
+ f.renew(350000)
+ assert.equal(f.store.cas(f.state,{...f.state,mode:'DRAINING',revision:1}),false)
+ assert.equal(f.drain(f.sample()),true)
+ for(const [change,code] of [
+  [g=>g.renew(300000,'changed'),/SCOPE_DRIFT/],
+  [g=>g.set('c15_work_ref',{}),/STATE_DRIFT/],
+  [g=>g.db.set('confirmed_input_v1_legacy_epoch734_pending','{}'),/STATE_DRIFT/],
+  [g=>g.set('joint_market734_day',{state:'STARTED'}),/STATE_DRIFT/],
+  [g=>g.set('c15_owner_approval_ref',{}),/STATE_DRIFT/],
+  [g=>g.set('c46_release_ref',{}),/STATE_DRIFT/],
+  [g=>g.db.set('confirmed_input_v1_legacy_epoch734_head','{}'),/STATE_DRIFT/],
+  [g=>g.advance(200000),/COMMISSION_LIVE/]
+ ]){
+  const g=scenario();g.hook(()=>change(g));assert.throws(g.sample,code)
+ }
+ const race=scenario();race.hook(n=>race.renew(200000+n));assert.throws(race.sample,/UNSTABLE/)
+ const stale=scenario();stale.set('c15_change_epoch',3);assert.equal(stale.drain(stale.sample()),false)
+})

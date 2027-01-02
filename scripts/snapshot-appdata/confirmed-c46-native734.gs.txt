@@ -1125,8 +1125,8 @@ function _c46ExecutionRelease734_(env,legacyCfg,store,state,start){
  return {key,pin,rec,cfg,base,index,control,lease,now,saveReserveMs,hardEnd};
 }
 
-function _c46FenceTransition734_(action,env,legacyCfg,ports,cfg,store,state){
- const basis=_c46LegacyBasis734_(env,legacyCfg,ports,PropertiesService.getScriptProperties().getProperties());
+function _c46FenceTransition734_(action,env,legacyCfg,ports,cfg,store,state,snapshot){
+ const basis=snapshot?.basis||_c46LegacyBasis734_(env,legacyCfg,ports,PropertiesService.getScriptProperties().getProperties());
  const c=_confirmedInputCanonical_;
  if(basis.dueStatus!=='CURRENT'||basis.transitionUntil<=env.now()||c(basis.roles)!==c(state.roles))return false;
  let end=basis.transitionUntil;
